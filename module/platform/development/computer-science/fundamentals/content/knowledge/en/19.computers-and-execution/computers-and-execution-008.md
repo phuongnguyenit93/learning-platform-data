@@ -1,247 +1,247 @@
-# Phần cứng, hệ điều hành và môi trường thực thi phối hợp như thế nào
+# How Hardware, the Operating System, and Runtime Environments Work Together
 
-Khi ta viết `print("Xin chào")` hoặc nhấn nút “Đăng nhập” trên một ứng dụng, nhiều tầng của máy tính cùng tham gia thực hiện yêu cầu. **CPU** thực thi chỉ thị, **RAM và cache** giữ dữ liệu đang dùng, **hệ điều hành** quản lý tiến trình và quyền tiếp cận tài nguyên, còn **môi trường thực thi** của ngôn ngữ (runtime) cung cấp các quy tắc vận hành phù hợp cho chương trình. Khi cần tệp, màn hình, mạng hay cơ sở dữ liệu, yêu cầu tiếp tục đi qua những giao diện và thiết bị khác.
+When we write `print("Xin chào")` or click a "Log in" button in an app, multiple layers of a computer collaborate to fulfill the request. The **CPU** executes instructions, **RAM and caches** hold active data, the **operating system** manages processes and resource permissions, and the language **runtime environment** enforces rules for the program's execution. When files, screens, networks, or databases are needed, requests pass onward through additional interfaces and devices.
 
-Ba tầng này **không làm cùng một việc**, cũng không hoạt động hoàn toàn độc lập. CPU không tự hiểu khái niệm “tệp Python”; kernel không tự biết ý nghĩa nghiệp vụ của một đơn hàng; còn Python interpreter không thể tự cho phép một tiến trình truy cập mọi vùng nhớ hoặc thiết bị. Chúng phối hợp nhờ **hợp đồng giao diện, chỉ thị máy, cơ chế bảo vệ, lời gọi hệ thống và những cấu trúc dữ liệu dùng chung theo quy tắc**.
+These three layers **do not perform the same job**, nor do they operate completely independently. The CPU does not inherently understand "Python file"; the kernel does not inherently know the business meaning of an order; and the Python interpreter cannot unilaterally grant a process access to arbitrary memory or hardware. They cooperate through **interface contracts, machine instructions, protection mechanisms, system calls, and governed shared data structures**.
 
-Trong học phần **Máy tính và thực thi** của nền tảng khoa học máy tính, bài này giúp trả lời:
+In the **Computers and Execution** module of computer science fundamentals, this lesson answers:
 
-- Một dòng mã nguồn được chuyển thành hoạt động của CPU ra sao?
-- Vì sao chương trình cần kernel và các dịch vụ hệ điều hành?
-- Process, thread, địa chỉ ảo, cache, system call và runtime liên quan nhau thế nào?
-- Khi chương trình đọc tệp, gửi HTTP hoặc truy vấn database, những thành phần nào được sử dụng?
-- CPU-bound, memory-bound và I/O-bound khác nhau ra sao?
-- Tại sao cùng một chương trình có thể chạy nhanh/chậm hoặc lỗi khác nhau tùy phần cứng, hệ điều hành và môi trường?
+- How is a line of source code translated into CPU activity?
+- Why do programs need a kernel and OS services?
+- How do processes, threads, virtual addresses, caches, system calls, and runtimes relate?
+- Which components participate when reading a file, sending HTTP, or querying a database?
+- How do CPU-bound, memory-bound, and I/O-bound workloads differ?
+- Why can the same program run faster/slower or fail differently across hardware, OSes, and environments?
 
-Các ví dụ chủ yếu theo **máy tính hiện đại có CPU, hệ điều hành đa nhiệm và bộ nhớ ảo**. Một số thiết bị nhúng, bộ tăng tốc, kernel chuyên dụng và runtime đặc biệt có thiết kế khác; không nên xem mọi sơ đồ dưới đây là ABI hoặc kiến trúc vật lý duy nhất.
+Examples mainly target **modern computers with CPUs, multitasking OSes, and virtual memory**. Embedded devices, accelerators, specialized kernels, and special runtimes can differ in design; do not treat every diagram below as the sole ABI or physical architecture.
 
-## 1. Bức tranh tổng thể: từ ý định đến tác động vật lý
+## 1. The big picture: from intent to physical effect
 
-Hãy hình dung người dùng yêu cầu ứng dụng đọc một tệp cấu hình, tính một kết quả và gửi kết quả qua mạng.
+Imagine a user asks an app to read a config file, compute a result, and send the result over the network.
 
 ```mermaid
 flowchart TB
-    U["Người dùng / yêu cầu"] --> APP["Chương trình ứng dụng"]
-    APP --> RT["Runtime / thư viện ngôn ngữ"]
-    RT --> API["API hệ điều hành / system calls"]
-    API --> K["Kernel: tiến trình, bộ nhớ, I/O, quyền"]
-    K --> DRV["Driver và giao thức thiết bị"]
-    DRV --> HW["CPU / RAM / SSD / NIC và thiết bị"]
-    HW -. "Sự kiện, dữ liệu, hoàn tất" .-> K
-    K -. "Kết quả, lỗi, đánh thức" .-> RT
-    RT -. "Giá trị / ngoại lệ" .-> APP
+    U["User / request"] --> APP["Application program"]
+    APP --> RT["Runtime / language libraries"]
+    RT --> API["OS APIs / system calls"]
+    API --> K["Kernel: processes, memory, I/O, permissions"]
+    K --> DRV["Drivers and device protocols"]
+    DRV --> HW["CPU / RAM / SSD / NIC and devices"]
+    HW -. "Events, data, completion" .-> K
+    K -. "Results, errors, wakeups" .-> RT
+    RT -. "Values / exceptions" .-> APP
 ```
 
-Sơ đồ chỉ thể hiện **con đường logic**. Trong thực tế:
+The diagram shows only the **logical path**. In practice:
 
-- Mã của ứng dụng và runtime **đều được CPU thực thi**, không phải runtime nằm trên một CPU riêng.
-- Kernel cũng được CPU thực thi khi xử lý system call, interrupt, page fault và các công việc của hệ điều hành.
-- Không phải mọi phép toán đều đi qua kernel: phép cộng hai giá trị trong thanh ghi có thể thực hiện hoàn toàn trong **user mode**.
-- Không phải mọi I/O đều di chuyển từng byte “qua CPU”: thiết bị có thể dùng **DMA** để chuyển dữ liệu giữa thiết bị và vùng RAM theo sự quản lý, bảo vệ phù hợp.
-- Một số runtime dùng JIT, sandbox, syscall trực tiếp hoặc cơ chế I/O chuyên biệt; đường thực tế có thể khác mà vẫn giữ nguyên các ý tưởng nền tảng.
+- Both application code and runtime code **execute on the CPU**; the runtime does not sit on a separate CPU.
+- Kernel code also runs on the CPU when handling system calls, interrupts, page faults, and OS tasks.
+- Not every operation enters the kernel: adding two register values happens entirely in **user mode**.
+- Not every I/O copies every byte "through the CPU": devices can use **DMA** to transfer data between devices and RAM under proper management and protection.
+- Some runtimes use JIT compilation, sandboxes, direct syscalls, or specialized I/O; real paths may differ while keeping the same core ideas.
 
-### Trách nhiệm của từng tầng
+### Responsibilities of each layer
 
-| Tầng | Vai trò chính | Ví dụ |
+| Layer | Primary role | Examples |
 | --- | --- | --- |
-| **Phần cứng** | Thực thi lệnh máy, lưu/chuyển bit, phát tín hiệu và cơ chế bảo vệ phần cứng | CPU, thanh ghi, cache, RAM, SSD, NIC, MMU |
-| **Kernel hệ điều hành** | Điều phối tài nguyên, bảo vệ giữa các tiến trình, cung cấp trừu tượng hóa và giao diện dịch vụ | Scheduler, process, virtual memory, file descriptor, socket, driver |
-| **Runtime ngôn ngữ** | Hiện thực ngữ nghĩa của ngôn ngữ và quản lý đối tượng/tác vụ theo cơ chế riêng | Python interpreter, JVM, .NET runtime, JS engine |
-| **Thư viện** | Cung cấp API tiện dụng trên nền runtime và dịch vụ OS | Đọc tệp, JSON, HTTP client, thư viện SQL |
-| **Ứng dụng** | Quyết định thuật toán và hành vi nghiệp vụ | Đếm, sắp xếp, kiểm tra đăng nhập, lập đơn hàng |
+| **Hardware** | Executes machine instructions, stores/moves bits, raises signals, enforces hardware protection | CPU, registers, cache, RAM, SSD, NIC, MMU |
+| **OS kernel** | Coordinates resources, isolates processes, provides abstractions and service interfaces | Scheduler, processes, virtual memory, file descriptors, sockets, drivers |
+| **Language runtime** | Implements language semantics and manages objects/tasks via its mechanisms | Python interpreter, JVM, .NET runtime, JS engine |
+| **Libraries** | Provide convenient APIs atop runtime and OS services | File I/O, JSON, HTTP client, SQL driver |
+| **Application** | Defines algorithms and business behavior | Counting, sorting, login checks, order placement |
 
-Một ứng dụng có thể kết hợp nhiều tầng trong một process, như chương trình Java chạy trên JVM gọi thư viện native và kernel. **Tên tầng biểu thị trách nhiệm, không phải nhất thiết một file, một thread hoặc một tiến trình riêng.**
+One application can combine multiple layers in one process, such as a Java program on the JVM calling native libraries and the kernel. **Layer names denote responsibilities, not necessarily separate files, threads, or processes.**
 
-## 2. Phần cứng: CPU thực thi chỉ thị, không thực thi trực tiếp mã nguồn
+## 2. Hardware: the CPU executes instructions, not source code directly
 
-CPU thực hiện các **chỉ thị của kiến trúc tập lệnh** (*Instruction Set Architecture — ISA*). Một ISA quy định những thao tác máy có thể biểu đạt, các thanh ghi, cách định địa chỉ, quy tắc ngoại lệ và những đặc điểm quan sát được của chương trình máy.
+The CPU executes **Instruction Set Architecture (ISA)** instructions. An ISA specifies expressible machine operations, registers, addressing modes, exception rules, and observable behavior of machine programs.
 
-Ví dụ các thao tác khái niệm:
+Conceptual operations example:
 
 ```text
-LOAD   r1, [address]    ; nạp dữ liệu từ bộ nhớ theo ISA
-ADD    r2, r1, r3       ; tính tổng
-STORE  [address2], r2   ; ghi kết quả
-BRANCH condition, L     ; chuyển điều khiển nếu điều kiện đúng
+LOAD   r1, [address]    ; load data from memory per ISA
+ADD    r2, r1, r3       ; compute sum
+STORE  [address2], r2   ; write result
+BRANCH condition, L     ; transfer control if condition holds
 ```
 
-Đây là **mã giả assembly**, không phải cú pháp hợp lệ chung cho tất cả CPU. x86-64, AArch64, RISC-V và nhiều ISA khác có quy tắc và mã lệnh riêng. Các CPU thực tế còn có thể giải mã thành micro-operations, chạy ngoài thứ tự (*out-of-order execution*) và dùng pipeline, trong khi vẫn phải đáp ứng **ngữ nghĩa kiến trúc** thích hợp.
+This is **assembly pseudocode**, not valid syntax across all CPUs. x86-64, AArch64, RISC-V, and other ISAs have distinct rules and encodings. Real CPUs can decode instructions into micro-operations, use *out-of-order execution*, and pipeline work while preserving required **architectural semantics**.
 
-### Chu kỳ thực thi khái niệm
+### Conceptual execution cycle
 
-1. **Lấy chỉ thị (fetch):** xác định và lấy các byte chỉ thị.
-2. **Giải mã (decode):** xác định thao tác và toán hạng.
-3. **Thực thi (execute):** tính toán, so sánh, đọc/ghi bộ nhớ hoặc điều khiển luồng.
-4. **Cập nhật trạng thái kiến trúc:** thanh ghi, cờ và kết quả quan sát được thay đổi theo quy tắc ISA.
+1. **Fetch:** identify and read instruction bytes.
+2. **Decode:** identify the operation and operands.
+3. **Execute:** compute, compare, read/write memory, or alter control flow.
+4. **Update architectural state:** registers, flags, and observable results change per ISA rules.
 
-Chuỗi trên là mô hình để học, **không phải khẳng định mọi CPU hoàn thành tuần tự bốn bước cho từng lệnh**. CPU hiện đại có nhiều chỉ thị đang xử lý song song, cơ chế dự đoán nhánh và lưu kết quả theo thứ tự đã quy định.
+This sequence is a teaching model, **not a claim every CPU completes four sequential steps per instruction**. Modern CPUs process multiple instructions concurrently, predict branches, and commit results in prescribed order.
 
-### Thanh ghi, ALU và cache
+### Registers, ALU, and caches
 
-- **Thanh ghi (register):** vùng trạng thái rất nhỏ, được CPU truy cập trực tiếp theo ISA.
-- **ALU/FPU/vector units:** đơn vị thực hiện phép toán số nguyên, dấu phẩy động hoặc SIMD.
-- **Cache:** các tầng bộ nhớ nhanh giữa CPU và DRAM, tận dụng tính cục bộ không gian/thời gian.
-- **RAM/DRAM:** lưu mã và dữ liệu của nhiều tiến trình dưới sự quản lý bộ nhớ.
-- **Thiết bị lưu trữ:** SSD/HDD lưu dữ liệu bền hơn RAM thông thường nhưng có đặc tính độ trễ và giao thức I/O khác.
+- **Registers:** very small state storage accessed directly by the CPU per ISA.
+- **ALU/FPU/vector units:** execute integer, floating-point, or SIMD operations.
+- **Caches:** fast memory tiers between CPU and DRAM exploiting spatial/temporal locality.
+- **RAM/DRAM:** holds code and data of multiple processes under memory management.
+- **Storage devices:** SSD/HDD store data more persistently than ordinary RAM, with different latency characteristics and I/O protocols.
 
-CPU có thể tính rất nhanh nhưng phải **chờ dữ liệu** nếu nó không nằm ở tầng bộ nhớ gần. Đó là lý do lựa chọn cấu trúc dữ liệu và mẫu truy cập đôi khi quan trọng không kém số phép toán.
+A CPU can compute very quickly yet **stall waiting on data** if it is absent from nearby memory tiers. That is why choosing data structures and access patterns can matter as much as operation count.
 
-### ISA khác microarchitecture
+### ISA differs from microarchitecture
 
-**ISA** là giao diện tập lệnh mà mã máy dựa vào. **Microarchitecture** là cách một CPU hiện thực giao diện ấy: số lõi, cache, pipeline, khả năng thực thi song song, prefetcher...
+**ISA** is the instruction interface relied upon by machine code. **Microarchitecture** is how a CPU implements that interface: core counts, caches, pipelines, parallel issue width, prefetchers...
 
-Hai CPU cùng hỗ trợ một ISA có thể chạy **cùng chương trình máy** nhưng có hiệu năng và giới hạn phần cứng khác nhau. Ngược lại, một chương trình được biên dịch riêng cho các ISA khác nhau có thể có **mã máy khác** dù cùng mã nguồn.
+Two CPUs supporting the same ISA can run **the exact same machine program** while exhibiting different performance and hardware limits. Conversely, a program compiled separately for different ISAs has **different machine code** from identical source code.
 
-## 3. Từ mã nguồn đến chỉ thị CPU: không chỉ một con đường
+## 3. From source code to CPU instructions: more than one path
 
-Chương trình được viết bằng Python, C, Java hoặc JavaScript không được CPU “đọc” như văn bản thông thường. Cần một chuỗi thành phần chuyển đổi/diễn giải để cuối cùng **có chỉ thị máy thực sự chạy**.
+Programs written in Python, C, Java, or JavaScript are not "read" by the CPU as plain text. A chain of translation/interpretation components is needed so **machine instructions actually execute**.
 
-### Con đường thường gặp của chương trình C
+### Typical path of a C program
 
 ```mermaid
 flowchart LR
-    SRC["Mã nguồn C"] --> PP["Tiền xử lý / biên dịch"]
-    PP --> OBJ["Mã đối tượng"]
+    SRC["C source code"] --> PP["Preprocess / compile"]
+    PP --> OBJ["Object code"]
     OBJ --> LINK["Linker"]
-    LIB["Thư viện"] --> LINK
-    LINK --> EXE["Executable / thư viện"]
+    LIB["Libraries"] --> LINK
+    LINK --> EXE["Executable / libraries"]
     EXE --> LOAD["OS loader + dynamic linker"]
-    LOAD --> PROC["Process đã ánh xạ mã/dữ liệu"]
-    PROC --> CPU["CPU thực thi mã máy"]
+    LOAD --> PROC["Process with mapped code/data"]
+    PROC --> CPU["CPU executes machine code"]
 ```
 
-Trong hệ thống thông thường:
+In a typical system:
 
-1. Compiler phân tích mã nguồn, kiểm tra quy tắc ngôn ngữ và tạo mã đối tượng/mã máy cho kiến trúc đích.
-2. Linker ghép các object và giải quyết nhiều liên kết ký hiệu, thư viện theo quy tắc công cụ.
-3. Loader và các thành phần của hệ điều hành ánh xạ executable/thư viện vào không gian địa chỉ tiến trình.
-4. CPU thực thi chỉ thị ở điểm bắt đầu thích hợp, với runtime khởi tạo C và các thành phần cần thiết trước khi gọi `main`.
+1. The compiler parses source, checks language rules, and produces object/machine code for the target architecture.
+2. The linker merges objects and resolves symbol references and libraries per toolchain rules.
+3. The loader and OS components map the executable/libraries into the process address space.
+4. The CPU executes instructions from the startup entry point, with C runtime startup initializing before calling `main`.
 
-Quy trình có biến thể: compile-time optimization, static linking, dynamic linking, interpreters, cross-compilation và các executable format như ELF, PE/COFF hoặc Mach-O. Không phải mọi hệ đều đi qua đúng thứ tự hoặc định dạng trong sơ đồ.
+Variations exist: compile-time optimizations, static linking, dynamic linking, interpreters, cross-compilation, and executable formats like ELF, PE/COFF, or Mach-O. Not every system follows the diagram's exact sequence or format.
 
-### Python: interpreter là chương trình đã chạy trên CPU
+### Python: the interpreter is a program already running on the CPU
 
 ```python
 total = 2 + 3
 print(total)
 ```
 
-Với CPython thông thường, mã Python được biên dịch thành **bytecode CPython**, rồi máy ảo/interpreter thực thi bytecode bằng **mã máy của chính runtime CPython**. Những thao tác runtime như phép cộng object, quản lý tham chiếu hoặc gọi hàm thư viện vẫn phải được hiện thực bằng hoạt động của CPU.
+With standard CPython, Python code is compiled into **CPython bytecode**, then the virtual machine/interpreter executes bytecode using **machine code of the CPython runtime itself**. Runtime tasks like object addition, reference management, or library calls are realized by CPU activity.
 
-Không nên nói “Python không được biên dịch”: CPython có giai đoạn tạo bytecode, chỉ khác hệ thống biên dịch thành executable native kiểu C. Những triển khai Python khác có thể dùng JIT hoặc mô hình khác.
+Never say "Python is never compiled": CPython has a bytecode compilation phase, simply differing from compiling straight to a native C-style executable. Other Python implementations may use JIT or different models.
 
-### Java và JavaScript
+### Java and JavaScript
 
-- **Java:** mã nguồn thường được biên dịch thành bytecode JVM; JVM có thể thông dịch và JIT-biên dịch những đoạn phù hợp thành mã máy.
-- **JavaScript:** engine có thể parse, tạo biểu diễn trung gian/bytecode, thông dịch, JIT và tối ưu/giải tối ưu tùy engine.
-- **WebAssembly:** một định dạng chỉ thị máy ảo cần runtime/engine hoặc môi trường thích hợp để kiểm tra, biên dịch/diễn giải và thực thi trên phần cứng đích.
+- **Java:** source typically compiles to JVM bytecode; the JVM can interpret and JIT-compile hot paths into machine code.
+- **JavaScript:** engines can parse, build intermediate representations/bytecode, interpret, JIT-compile, and optimize/deoptimize depending on the engine.
+- **WebAssembly:** a virtual-machine binary format requiring a compatible runtime/engine to validate, compile/interpret, and run on target hardware.
 
-**“Biên dịch” và “thông dịch” là chiến lược thực thi; chúng không phải hai loại ngôn ngữ loại trừ nhau tuyệt đối.** Runtime có thể phối hợp cả hai.
+**"Compilation" and "interpretation" are execution strategies, not mutually exclusive language categories.** Runtimes frequently combine both.
 
-## 4. Runtime: hiện thực ngữ nghĩa ngôn ngữ trên máy tính
+## 4. Runtime: implementing language semantics on the machine
 
-Một **môi trường thực thi (runtime)** có thể gồm mã, thư viện, metadata và các thành phần quản lý cần thiết để một chương trình tuân theo ngữ nghĩa của ngôn ngữ hoặc nền tảng.
+A **runtime environment** can include code, libraries, metadata, and management services needed for a program to obey language or platform semantics.
 
-Tùy ngôn ngữ, runtime có thể xử lý:
+Depending on the language, a runtime may handle:
 
-- Tạo/giải phóng đối tượng, cấp phát heap, đếm tham chiếu hoặc **garbage collection**.
-- Nạp module/class, giải quyết ký hiệu, quản lý ngoại lệ.
-- Điều phối interpreter/VM hoặc mã JIT.
-- Thực thi lời gọi thư viện và FFI.
-- Quản lý luồng, coroutine hoặc event loop theo mô hình của runtime.
-- Cung cấp các kiểu số, chuỗi, collection và quy tắc thao tác.
+- Object creation/destruction, heap allocation, reference counting, or **garbage collection**.
+- Module/class loading, symbol resolution, exception handling.
+- Driving an interpreter/VM or JIT-compiled code.
+- Library calls and FFI.
+- Managing threads, coroutines, or event loops per runtime model.
+- Providing numeric, string, collection types, and their operation rules.
 
-### Thư viện, runtime và kernel không phải một thứ
+### Libraries, runtime, and kernel are not the same thing
 
 ```python
 data = [1, 2, 3]
 total = sum(data)
 ```
 
-Tạo list và gọi `sum` được runtime/thư viện Python thực hiện; phép tính không cần gọi kernel ở từng phép cộng. Kernel vẫn có thể tham gia **gián tiếp** khi runtime cần thêm bộ nhớ, khi tiến trình bị scheduler ngắt hoặc khi xảy ra page fault.
+Building the list and calling `sum` are handled by the Python runtime/libraries; the arithmetic does not invoke the kernel on each addition. The kernel can still participate **indirectly** when the runtime requests more memory, when the scheduler preempts the process, or on a page fault.
 
 ```python
 with open("settings.txt", encoding="utf-8") as handle:
     text = handle.read()
 ```
 
-Lời gọi `open` của Python dùng các tầng thư viện và cuối cùng cần **dịch vụ hệ điều hành** để truy cập tệp trong mô hình OS thông thường. Khi tệp đã mở, runtime còn có thể giữ **bộ đệm đọc**: một `read` ở tầng Python không nhất thiết tương ứng đúng một system call.
+Python's `open` passes through library layers and ultimately requires **OS services** to access files in standard OS models. Once open, the runtime may also keep a **read buffer**: one Python `read` does not necessarily correspond to exactly one system call.
 
-### Garbage collector không thay thế kernel
+### A garbage collector does not replace the kernel
 
-Một GC quyết định object nào không còn được truy cập theo cơ chế của runtime và quản lý vùng heap của runtime. Kernel quản lý **trang bộ nhớ, bảo vệ địa chỉ và tài nguyên hệ thống**. Giải phóng object trong GC có thể chỉ trả vùng nhớ cho allocator của tiến trình, **không lập tức trả mọi trang vật lý về hệ điều hành**.
+A GC decides which objects are unreachable under runtime rules and manages the runtime heap. The kernel manages **memory pages, address protection, and system resources**. Freeing an object in GC may return space only to the process's allocator, **not immediately return physical pages to the OS**.
 
-### Những phần không có “runtime lớn”
+### Environments without a "heavy runtime"
 
-Một chương trình C tối giản vẫn thường dựa vào thư viện khởi tạo, ABI và dịch vụ OS, nhưng không bắt buộc có VM hoặc GC. Một ứng dụng nhúng **bare-metal** có thể chạy không có kernel đa nhiệm, dùng startup code và trực tiếp điều khiển thiết bị theo phần cứng cho phép.
+A minimal C program still relies on startup code, ABI, and OS services, without requiring a VM or GC. A **bare-metal** embedded application can run without a multitasking kernel, using startup code to drive hardware directly where permitted.
 
-Vì vậy “mọi chương trình đều phải chạy qua JVM hoặc interpreter” là sai. Điều phổ quát hơn là **mọi hành vi phần mềm cuối cùng phải được hiện thực bằng cơ chế thực thi của phần cứng và môi trường mà nó phụ thuộc**.
+Hence "every program must run via a JVM or interpreter" is false. What is universal is that **all software behavior must ultimately be realized by the execution mechanisms of the hardware and environment on which it depends**.
 
-## 5. Hệ điều hành cung cấp trừu tượng hóa và phân chia quyền lực
+## 5. The operating system provides abstractions and divides privilege
 
-Nếu mỗi chương trình được phép tự ý ghi vào mọi địa chỉ RAM, sửa trạng thái thiết bị hoặc đọc tất cả tệp, các chương trình khó hoạt động an toàn cùng nhau. **Hệ điều hành** giúp tổ chức việc dùng chung tài nguyên, che giấu phần khác nhau của thiết bị và kiểm soát quyền truy cập.
+If every program could freely write to any RAM address, alter device state, or read all files, programs could not coexist safely. The **operating system** organizes resource sharing, abstracts hardware differences, and enforces access control.
 
-Những trách nhiệm thường thấy của kernel hiện đại:
+Common responsibilities of modern kernels:
 
-| Trách nhiệm | Cơ chế hoặc giao diện | Lợi ích |
+| Responsibility | Mechanism or interface | Benefit |
 | --- | --- | --- |
-| Quản lý thực thi | Process, thread, scheduler | Nhiều công việc có thể sử dụng CPU |
-| Quản lý bộ nhớ | Virtual memory, page table, memory mapping | Cô lập địa chỉ, cấp phát/bảo vệ và quản lý trang |
-| Hệ thống tệp | File, directory, descriptor/handle, filesystem | Tổ chức dữ liệu bền vững và quyền truy cập |
-| I/O thiết bị | Driver, interrupt, DMA, request queue | Giao tiếp nhiều loại thiết bị |
-| Giao tiếp | Pipe, socket, IPC, signal | Phối hợp tiến trình hoặc máy |
-| Bảo mật | User identity, permissions, isolation, credentials | Hạn chế truy cập tài nguyên |
-| Quan sát/quản trị | Process accounting, logging, tracing, counters | Theo dõi và chẩn đoán vận hành |
+| Execution management | Processes, threads, scheduler | Multiple tasks can share the CPU |
+| Memory management | Virtual memory, page tables, mappings | Address isolation, allocation/protection, paging |
+| Filesystem | Files, directories, descriptors/handles, filesystems | Persistent organization and permissions |
+| Device I/O | Drivers, interrupts, DMA, request queues | Communicating with diverse hardware |
+| IPC / networking | Pipes, sockets, IPC, signals | Coordination across processes or machines |
+| Security | User identities, permissions, isolation, credentials | Restricting resource access |
+| Observability/admin | Process accounting, logging, tracing, counters | Monitoring and operational diagnosis |
 
-**Hệ điều hành không chỉ là giao diện cửa sổ**. Một máy chủ chạy không có màn hình đồ họa vẫn có kernel, scheduler, virtual memory, network stack và nhiều dịch vụ khác.
+**An operating system is not just a GUI desktop.** A headless server with no display still runs a kernel, scheduler, virtual memory, network stack, and system services.
 
-### User mode và kernel mode
+### User mode and kernel mode
 
-Nhiều kiến trúc CPU hỗ trợ các mức đặc quyền. Trên hệ điều hành đa nhiệm thông thường:
+Many CPU architectures support privilege levels. On typical multitasking OSes:
 
-- **User mode:** tiến trình chạy mã ứng dụng với quyền hạn bị giới hạn.
-- **Kernel mode:** mã kernel có thể thực hiện các thao tác đặc quyền cần để điều phối bộ nhớ, thiết bị và hệ thống.
+- **User mode:** processes execute application code with restricted privileges.
+- **Kernel mode:** kernel code executes privileged operations needed to coordinate memory, devices, and the system.
 
-Khi ứng dụng muốn một dịch vụ hệ thống như mở tệp, nó đi qua **system call**. Phần cứng hỗ trợ chuyển quyền theo cơ chế có kiểm soát; kernel xác minh tham số và quyền trước khi thao tác.
+When an application wants a system service like opening a file, it makes a **system call**. Hardware supports controlled privilege transitions; the kernel validates parameters and permissions before acting.
 
 ```text
-Ứng dụng: read(fd, buffer, size)
+Application: read(fd, buffer, size)
      |
      v
 System-call interface / trap
      |
      v
-Kernel kiểm tra descriptor, quyền và buffer
+Kernel checks descriptor, permissions, and buffer
      |
-     +--> Filesystem / page cache / driver khi cần
-     |
-     v
-Trả số byte, trạng thái lỗi hoặc kết quả thích hợp
+     +--> Filesystem / page cache / driver as needed
      |
      v
-Ứng dụng tiếp tục trong user mode
+Return byte count, error status, or result
+     |
+     v
+Application resumes in user mode
 ```
 
-**Không phải cứ chuyển user→kernel là tạo process mới**. Trong system call thông thường, cùng thread thực thi qua một ranh giới đặc quyền rồi trở về; việc scheduler đổi sang thread khác là một cơ chế khác có thể xảy ra khi cần.
+**Transitioning user→kernel does not create a new process.** In a typical system call, the same execution thread crosses a privilege boundary and returns; switching to another thread is a separate scheduler decision when needed.
 
-### Kernel khác dịch vụ chạy ở user space
+### Kernel differs from user-space services
 
-Một hệ điều hành thực tế thường gồm **kernel và các dịch vụ chạy bên ngoài kernel**: daemon, service manager, trình quản lý cửa sổ, DNS resolver, service log... Một ứng dụng có thể gọi thư viện người dùng, kết nối daemon hoặc gửi syscall tùy chức năng.
+A real OS includes both the **kernel and services running outside the kernel**: daemons, service managers, window systems, DNS resolvers, logging services... Applications may call user libraries, talk to daemons, or issue syscalls depending on the feature.
 
-Không phải tất cả thứ “thuộc hệ điều hành” đều phải chạy ở kernel mode. Điều này quan trọng khi chẩn đoán: lỗi có thể ở ứng dụng, thư viện, daemon, kernel, driver hoặc thiết bị.
+Not everything "belonging to the OS" runs in kernel mode. This matters when diagnosing failures: the bug could live in the app, a library, a daemon, the kernel, a driver, or hardware.
 
-## 6. Process: một chương trình đang được thực thi trong môi trường riêng
+## 6. Process: a running program in its own environment
 
-Một **process (tiến trình)** là một đơn vị thực thi do OS quản lý, thường bao gồm **không gian địa chỉ ảo, tài nguyên mở, danh tính/quyền truy cập và một hoặc nhiều thread**.
+A **process** is an OS-managed execution unit, typically encompassing **a virtual address space, open resources, security identity/permissions, and one or more threads**.
 
-Tệp executable nằm trên đĩa **không phải chính process**. Một executable có thể được chạy thành hai process khác nhau, mỗi process có:
+An executable file on disk **is not the process itself**. One executable can launch two separate processes, each having:
 
-- Không gian địa chỉ ảo riêng theo mức cô lập OS cung cấp.
-- Trạng thái tiến trình, các thread và ngăn xếp của chúng.
-- Bảng mô tả những tài nguyên như file descriptor/handle.
-- Thông tin môi trường, tham số, quyền và metadata.
+- Its own virtual address space under OS isolation.
+- Process state, threads, and their stacks.
+- Resource tables such as file descriptors/handles.
+- Environment, arguments, permissions, and metadata.
 
-### Chạy cùng chương trình hai lần
+### Running the same program twice
 
 ```python
 # counter.py
@@ -250,34 +250,34 @@ counter += 1
 print(counter)
 ```
 
-Nếu khởi động **hai process Python riêng biệt** để chạy tệp này, thông thường mỗi process in `1`. Chúng không có một biến toàn cục `counter` của Python được tự động chia sẻ giữa hai process.
+If **two separate Python processes** run this file, each normally prints `1`. They do not automatically share a global Python variable `counter` between processes.
 
-Để chúng cùng tăng một bộ đếm toàn hệ thống, cần thiết kế một nguồn trạng thái chung: database, shared memory, file với giao thức đồng bộ, server quản lý trạng thái hoặc một cơ chế IPC khác.
+To have them increment one system-wide counter, design an explicit shared source of truth: a database, shared memory, synchronized file, state-managing server, or another IPC mechanism.
 
-### Bảng khái niệm
+### Concept table
 
-| Khái niệm | Ý nghĩa | Có thể chia sẻ? |
+| Concept | Meaning | Shareable? |
 | --- | --- | --- |
-| Executable trên disk | Mã và dữ liệu tĩnh để nạp | Có thể được ánh xạ cho nhiều process theo cơ chế OS |
-| Process | Đơn vị tài nguyên và cách ly thực thi | Có thể trao đổi qua IPC, shared memory |
-| Thread | Một luồng điều khiển có ngăn xếp/trạng thái CPU riêng | Thường chia sẻ address space của process |
-| File descriptor | Tham chiếu tới tài nguyên do kernel quản lý | Có thể kế thừa/chuyển giao/chia sẻ theo cơ chế OS |
-| Mã nguồn | Văn bản mô tả chương trình | Không phải một thực thể đang chạy |
+| Executable on disk | Static code and data to load | Can be mapped into multiple processes per OS rules |
+| Process | Resource and isolation boundary | Can communicate via IPC, shared memory |
+| Thread | Control stream with private stack/CPU state | Usually shares its process's address space |
+| File descriptor | Reference to kernel-managed resource | Can be inherited/transferred/shared per OS rules |
+| Source code | Text describing a program | Not a running entity |
 
-### PID không phải danh tính vĩnh viễn
+### PID is not a permanent identity
 
-Hệ điều hành thường gán một **process ID (PID)** để quản lý tiến trình. PID có thể được tái sử dụng sau khi process kết thúc; không nên xem PID một mình là định danh toàn cầu bền vững cho hồ sơ nghiệp vụ.
+The OS typically assigns a **process ID (PID)** to manage a process. PIDs can be reused after a process exits; never use a PID alone as a durable global identifier for business records.
 
-## 7. Thread: nhiều luồng điều khiển trong một tiến trình
+## 7. Thread: multiple control streams inside one process
 
-Một **thread** có trạng thái thực thi như program counter, thanh ghi và stack; các thread trong cùng process thông thường chia sẻ **không gian địa chỉ và nhiều tài nguyên process**.
+A **thread** has execution state such as a program counter, registers, and a stack; threads in the same process typically share **the process address space and many process resources**.
 
-Ví dụ hai thread cùng truy cập một dictionary Python có thể nhìn thấy cùng object. Đây là lợi thế khi cần phối hợp nhưng cũng tạo **nguy cơ tranh chấp** nếu đồng thời đọc/sửa dữ liệu mà không có quy tắc thích hợp.
+For instance, two threads accessing the same Python dictionary see the same object. This aids coordination while creating **race hazards** when reading/modifying shared data without synchronization.
 
-### Process và thread trên sơ đồ
+### Process and threads diagram
 
 ```text
-Process P — không gian địa chỉ ảo
+Process P — virtual address space
 +--------------------------------------------+
 | Code, heap, globals, shared libraries       |
 |                                            |
@@ -287,132 +287,132 @@ Process P — không gian địa chỉ ảo
 | | PC, reg |          | PC, reg |            |
 | +---------+          +---------+            |
 |                                            |
-| File descriptors, process resources         |
+| File descriptors, process resources        |
 +--------------------------------------------+
 ```
 
-Đây là mô hình khái niệm. Vị trí stack, TLS, mapping và cách runtime triển khai thread có thể khác; một số “thread” ở cấp ngôn ngữ là **green thread/coroutine** do runtime điều phối, không tương ứng một-một với OS thread.
+This is a conceptual model. Stack locations, TLS, mappings, and runtime thread implementation vary; some language-level "threads" are **green threads/coroutines** scheduled by a runtime rather than mapping 1:1 to OS threads.
 
-### Concurrency và parallelism
+### Concurrency and parallelism
 
-- **Concurrency (đồng thời):** nhiều tác vụ có tiến triển xen kẽ hoặc chồng lấp về thời gian.
-- **Parallelism (song song):** nhiều tác vụ thực sự thực hiện tính toán đồng thời trên nhiều đơn vị xử lý.
+- **Concurrency:** multiple tasks make interleaved or overlapping progress over time.
+- **Parallelism:** multiple tasks genuinely compute simultaneously on multiple execution units.
 
-Một CPU chỉ có một lõi vẫn có thể thực thi nhiều thread **đồng thời theo nghĩa xen kẽ lịch**. Để thực hiện hai chuỗi lệnh cùng lúc theo nghĩa vật lý, cần tài nguyên thực thi phù hợp như nhiều core hoặc SMT với những giới hạn tương ứng.
+A single-core CPU can execute multiple threads **concurrently by time-slicing**. Executing two instruction streams simultaneously in physical hardware requires sufficient resources such as multiple cores or SMT within their limits.
 
-### Scheduler quyết định ai được chạy
+### The scheduler decides who runs
 
-Scheduler chọn thread/tác vụ có thể chạy để cấp thời gian CPU dựa trên chính sách, độ ưu tiên, mức tải và ràng buộc OS. Một thread có thể:
+The scheduler selects runnable threads/tasks for CPU time based on policy, priority, load, and OS constraints. A thread can be:
 
-1. **Running:** đang chiếm đơn vị xử lý.
-2. **Runnable/ready:** đủ điều kiện nhưng đang chờ CPU.
-3. **Blocked/waiting:** chờ I/O, lock, timer hoặc điều kiện khác.
-4. **Terminated:** đã kết thúc.
+1. **Running:** currently occupying a processor unit.
+2. **Runnable/ready:** eligible yet waiting for a CPU turn.
+3. **Blocked/waiting:** waiting on I/O, locks, timers, or other conditions.
+4. **Terminated:** finished.
 
-Tên và cách chia trạng thái cụ thể thay đổi theo hệ điều hành. Một thread **blocked** không đồng nghĩa nó đang chiếm 100% CPU: nó có thể được đánh thức khi sự kiện chờ hoàn thành.
+Exact state names and subdivisions vary by OS. A **blocked** thread is not consuming 100% CPU: it waits to be woken when its awaited event completes.
 
-### Context switch là gì?
+### What is a context switch?
 
-Khi scheduler chuyển việc thực thi từ một thread/process sang thread/process khác, hệ thống phải bảo toàn/cập nhật **trạng thái thực thi cần thiết**, như thanh ghi và thông tin điều khiển. Có thể có chi phí cache/TLB và đồng bộ liên quan.
+When the scheduler switches execution from one thread/process to another, the system preserves/updates **necessary execution state**, such as registers and control info. Cache/TLB and synchronization costs may apply.
 
-**Context switch** không đồng nghĩa mọi lần gọi hàm hay mọi lần syscall. System call có thể hoàn tất mà vẫn quay về cùng thread; ngược lại ngắt timer hoặc chờ I/O có thể khiến scheduler chọn thread khác.
+**Context switch** does not mean every function call or every syscall. A syscall can return straight to the same thread; conversely, a timer interrupt or I/O wait can prompt the scheduler to pick another thread.
 
-## 8. Virtual memory: mỗi process nhìn thấy không gian địa chỉ của mình
+## 8. Virtual memory: each process sees its own address space
 
-CPU chạy lệnh truy cập bộ nhớ nhưng ứng dụng thường sử dụng **địa chỉ ảo (virtual address)**, không thao tác trực tiếp trên mọi địa chỉ vật lý RAM. Với kiến trúc hỗ trợ **MMU**, CPU dùng các cấu trúc dịch địa chỉ do OS cấu hình để ánh xạ địa chỉ ảo sang địa chỉ vật lý phù hợp.
+The CPU runs memory-access instructions, yet applications normally use **virtual addresses** rather than directly manipulating physical RAM addresses. On architectures with an **MMU**, the CPU uses OS-configured translation structures to map virtual addresses to physical addresses.
 
 ```mermaid
 flowchart LR
-    App["Lệnh load/store dùng địa chỉ ảo"] --> MMU["MMU + TLB"]
-    PT["Page tables do kernel quản lý"] --> MMU
-    MMU --> RAM["Trang vật lý trong RAM"]
-    MMU -. "Không có ánh xạ / vi phạm quyền" .-> FAULT["Page fault / protection fault"]
-    FAULT --> K["Kernel xử lý hoặc báo lỗi"]
+    App["Load/store using virtual address"] --> MMU["MMU + TLB"]
+    PT["Kernel-managed page tables"] --> MMU
+    MMU --> RAM["Physical page in RAM"]
+    MMU -. "Unmapped / permission fault" .-> FAULT["Page fault / protection fault"]
+    FAULT --> K["Kernel handles or reports error"]
 ```
 
-### Trang và phân quyền
+### Pages and permissions
 
-Hệ thống thường chia không gian địa chỉ thành **trang (pages)**; một số nền tảng dùng trang 4 KiB phổ biến, đồng thời có thể hỗ trợ kích thước lớn hơn. Kernel thiết lập thuộc tính như:
+Systems typically divide address spaces into **pages**; 4 KiB is common on many platforms alongside larger page sizes. The kernel configures attributes such as:
 
-- Trang có ánh xạ hợp lệ hay không.
-- Quyền đọc, ghi, thực thi.
-- Mức chia sẻ/cơ chế copy-on-write trong những cấu hình phù hợp.
-- Quan hệ tới RAM, tệp ánh xạ hoặc bộ nhớ được quản lý theo cơ chế OS.
+- Whether the page has a valid mapping.
+- Read, write, and execute permissions.
+- Sharing / copy-on-write state where applicable.
+- Backing relationship to RAM, mapped files, or OS-managed memory.
 
-Nhờ vậy, process A thường không thể tự ý đọc/ghi không gian địa chỉ riêng của process B chỉ bằng một con trỏ thường trong user mode.
+Consequently, process A cannot read/write process B's private address space simply via an ordinary user-mode pointer.
 
-### TLB và page fault không phải cùng một sự kiện
+### TLB miss and page fault are not the same event
 
-**TLB (Translation Lookaside Buffer)** là cache cho kết quả dịch địa chỉ. Khi TLB không có một mục cần thiết, CPU/hệ thống có thể thực hiện page-table walk để tìm ánh xạ hợp lệ.
+The **TLB (Translation Lookaside Buffer)** caches address translations. When the TLB lacks an entry, CPU/system hardware can perform a page-table walk to locate a valid mapping.
 
-**TLB miss không đồng nghĩa page fault.** Nếu page table có ánh xạ hợp lệ, việc thiếu mục trong TLB có thể được giải quyết mà không phải lấy trang từ đĩa. **Page fault** xảy ra khi cơ chế truy cập trang gặp tình huống cần hệ thống xử lý theo quy tắc; nó có thể là:
+**A TLB miss does not mean a page fault.** If the page table holds a valid mapping, the TLB miss resolves without fetching a page from disk. A **page fault** occurs when page access hits a condition requiring system handling; it can be:
 
-- **Minor fault:** ví dụ thiết lập ánh xạ tới trang đã có trong RAM, không cần I/O đĩa.
-- **Major fault:** cần I/O để đưa dữ liệu trang từ backing storage vào RAM.
-- **Protection/invalid access:** có thể dẫn tới tín hiệu/lỗi truy cập nếu kernel không thể hoặc không cho phép xử lý như yêu cầu.
+- **Minor fault:** e.g., wiring up a mapping to a page already in RAM, no disk I/O needed.
+- **Major fault:** requires I/O to read page data from backing storage into RAM.
+- **Protection/invalid access:** can trigger a fault/signal if the kernel cannot or will not permit the access.
 
-Các thuật ngữ phân loại và số liệu báo cáo có thể khác theo OS; **page fault không tự động là lỗi chương trình**, nhưng lỗi bảo vệ không thể khắc phục thường làm chương trình bị báo lỗi.
+Terminology and counters differ across OSes; **a page fault is not automatically a program bug**, though unrecoverable protection faults normally terminate or fault the program.
 
-### Virtual memory không đồng nghĩa toàn bộ chương trình đã ở RAM
+### Virtual memory does not mean the whole program is in RAM
 
-Một vùng địa chỉ ảo có thể:
+A virtual address region may:
 
-- Chưa được gắn trang vật lý cho tới lần truy cập đầu.
-- Được backed bởi file và nạp theo nhu cầu.
-- Được chia sẻ giữa nhiều process.
-- Bị hoán đổi theo chính sách hệ thống.
+- Not yet have physical pages assigned until first touched.
+- Be file-backed and loaded on demand.
+- Be shared across multiple processes.
+- Be swapped out per system policy.
 
-Ứng dụng có thể **cấp phát không gian địa chỉ lớn hơn lượng RAM thực đang chiếm**, nhưng chính sách overcommit, cgroup, commit charge và hành vi khi thiếu bộ nhớ khác nhau tùy nền tảng.
+An application can **allocate virtual address space exceeding occupied physical RAM**, though overcommit policies, cgroups, commit charges, and OOM behavior vary by platform.
 
-## 9. Stack, heap, globals và memory mapping
+## 9. Stack, heap, globals, and memory mappings
 
-Trong mô hình lập trình quen thuộc, người ta chia vùng nhớ của process thành:
+In familiar programming models, process memory regions divide into:
 
-- **Code/text:** chỉ thị máy và có thể một số hằng số.
-- **Data/BSS:** dữ liệu tĩnh đã khởi tạo và chưa khởi tạo theo quy tắc toolchain.
-- **Stack:** lời gọi hàm, địa chỉ trở về, biến cục bộ hoặc thông tin frame theo ABI/runtime.
-- **Heap:** cấp phát động và các object có vòng đời không gắn đơn giản với một frame.
-- **Mapped regions:** shared libraries, file mappings, vùng stack của thread, memory allocations...
+- **Code/text:** machine instructions and potentially some constants.
+- **Data/BSS:** initialized and zero-initialized static data per toolchain rules.
+- **Stack:** function calls, return addresses, local variables, or frame info per ABI/runtime.
+- **Heap:** dynamic allocations and objects whose lifetimes are not tied simply to one call frame.
+- **Mapped regions:** shared libraries, file mappings, thread stacks, memory allocations...
 
 ```text
-Không gian địa chỉ ảo (minh họa, không đúng thứ tự cho mọi OS)
+Virtual address space (illustrative, order varies across OSes)
 +-------------------------------------+
-| Kernel / vùng không khả dụng user    |
+| Kernel / unavailable to user mode   |
 |          ...                        |
 | Thread stacks                       |
-| Mapped files / shared libraries      |
+| Mapped files / shared libraries     |
 | Heap / anonymous memory             |
-| Static data / BSS                    |
-| Program code                         |
+| Static data / BSS                   |
+| Program code                        |
 |          ...                        |
 +-------------------------------------+
 ```
 
-**Không được suy từ sơ đồ rằng mọi stack luôn tăng xuống, heap luôn tăng lên hoặc các vùng nằm sát nhau.** ASLR, architecture, allocator và loader có thể tạo những layout khác nhau.
+**Do not infer from diagrams that stacks always grow down, heaps always grow up, or regions always sit adjacent.** ASLR, architectures, allocators, and loaders produce diverse layouts.
 
-### Stack không phải nơi mọi biến cục bộ tồn tại
+### The stack is not where every local variable lives
 
-Compiler có thể giữ một biến cục bộ trong **thanh ghi**, tối ưu bỏ nó hoặc đặt dữ liệu vào vùng khác theo quy tắc ngôn ngữ. Trong Python, local name có thể tham chiếu tới một object được quản lý trên heap CPython; điều đó không biến toàn bộ object thành “dữ liệu trên stack” chỉ vì tên được khai báo trong hàm.
+Compilers can hold local variables in **registers**, optimize them away, or place data elsewhere per language rules. In Python, a local name can reference an object managed on the CPython heap; declaring a name inside a function does not make that object "stack data".
 
-### Heap của runtime nằm trên cơ sở bộ nhớ do OS cung cấp
+### Runtime heaps sit atop OS-provided memory
 
-Một runtime có thể gọi allocator, và allocator có thể dùng những cơ chế như `mmap`, `brk` hoặc API nền tảng để lấy vùng nhớ. Sau đó nó quản lý object và khối nhớ trong phạm vi process.
+A runtime invokes an allocator, which may use `mmap`, `brk`, or platform APIs to acquire memory regions from the OS. It then manages objects and blocks inside the process.
 
-Khi chương trình gọi hàm “free object”, có thể chỉ có metadata allocator thay đổi; trang vật lý không nhất thiết được trả ngay. Ngược lại, hệ điều hành có thể thu hồi trang backed bởi file khi thích hợp dù dữ liệu vẫn có thể được nạp lại.
+When a program calls "free object", often only allocator metadata changes; physical pages are not necessarily returned immediately. Conversely, the OS can reclaim file-backed pages when appropriate since data can be reloaded.
 
-## 10. System call: ranh giới giữa chương trình và kernel
+## 10. System calls: the boundary between program and kernel
 
-Một **system call (lời gọi hệ thống)** là một giao diện để chương trình yêu cầu kernel thực hiện một dịch vụ cần quyền hoặc tài nguyên do OS quản lý.
+A **system call** is an interface through which a program asks the kernel to perform a service requiring kernel privileges or OS-managed resources.
 
-Ví dụ điển hình:
+Typical examples:
 
-- Mở/đọc/ghi/đóng file.
-- Tạo process/thread hoặc thiết lập một số tài nguyên.
-- Tạo và sử dụng socket.
-- Ánh xạ/cấp phát vùng bộ nhớ ảo.
-- Chờ sự kiện I/O hoặc timer.
+- Open/read/write/close files.
+- Create processes/threads or configure resources.
+- Create and use sockets.
+- Map/allocate virtual memory regions.
+- Wait on I/O events or timers.
 
-### Ví dụ mức C trên hệ POSIX
+### C example on POSIX systems
 
 ```c
 #include <fcntl.h>
@@ -429,79 +429,79 @@ int main(void) {
         close(fd);
         return 2;
     }
-    /* Chỉ count byte đầu của buffer chứa dữ liệu đọc thành công.
-       Đây chưa chắc là chuỗi kết thúc bằng NUL. */
+    /* Only the first count bytes of buffer hold read data.
+       This is not guaranteed to be a NUL-terminated string. */
     close(fd);
     return 0;
 }
 ```
 
-**Chú ý phạm vi:** đây là mẫu API POSIX, không phải ví dụ portable nguyên vẹn sang Windows. Lời gọi `open` trả file descriptor là số nguyên không âm khi thành công, âm khi lỗi. `read` có thể trả **ít byte hơn số đã yêu cầu**, bằng 0 nếu EOF trong tình huống file thông thường, hoặc giá trị âm báo lỗi. Một lần `read` không bảo đảm lấy đủ toàn bộ tệp.
+**Scope note:** this uses POSIX APIs and is not portable verbatim to Windows. `open` returns a non-negative file descriptor on success, negative on failure. `read` may return **fewer bytes than requested**, 0 on EOF for regular files, or negative on error. A single `read` does not guarantee reading an entire file.
 
-### Điều gì xảy ra khi gọi `read`?
+### What happens when calling `read`?
 
-Mô hình tuần tự khái niệm:
+Conceptual sequential model:
 
-1. Ứng dụng gọi hàm `read` của thư viện/runtime.
-2. Lớp gọi hệ thống chuyển yêu cầu tới kernel theo ABI/syscall convention.
-3. Kernel kiểm tra descriptor, quyền và vùng đích hợp lệ theo cơ chế OS.
-4. Hệ thống tệp/driver có thể cung cấp dữ liệu từ **page cache** hoặc cần yêu cầu I/O thiết bị.
-5. Khi dữ liệu sẵn sàng, kernel sao chép/chuyển dữ liệu phù hợp vào buffer của user, cập nhật vị trí đọc và trả kết quả.
-6. Runtime chuyển giá trị/errno thành giao diện phù hợp của ngôn ngữ, đôi khi thành exception.
+1. App calls library/runtime `read`.
+2. Syscall wrapper passes request to kernel per ABI/syscall convention.
+3. Kernel checks descriptor, permissions, and destination buffer validity per OS rules.
+4. Filesystem/driver serves data from **page cache** or issues device I/O.
+5. When ready, kernel copies/transfers data into user buffer, updates file offset, and returns count.
+6. Runtime converts return value/`errno` into language interface, sometimes raising an exception.
 
-Không phải mọi bước đều xảy ra trên cùng CPU, cùng thời điểm hoặc cùng lần đọc. Nếu dữ liệu đã có trong bộ đệm runtime, lời gọi mức cao có thể **không cần syscall mới**; nếu đợi I/O, thread có thể bị block và scheduler chuyển sang việc khác.
+Not all steps happen on the same CPU, at the same instant, or on every call. If data is already in a runtime buffer, a high-level read may **need no new syscall**; if waiting on I/O, the thread may block and the scheduler runs another task.
 
-### Kernel kiểm tra tham số vì ranh giới tin cậy
+### Kernel validates arguments because of trust boundaries
 
-Con trỏ buffer từ user space **không được tự tin cậy**. Kernel không nên tùy ý dereference mọi địa chỉ do process cung cấp như một địa chỉ kernel. Các cơ chế copy từ/to user, xác thực địa chỉ và bảo vệ vùng nhớ giúp ngăn một tiến trình thông thường đọc/ghi bộ nhớ kernel chỉ bằng cách truyền con trỏ xấu.
+User-space buffer pointers **must never be trusted blindly**. The kernel must not arbitrarily dereference any address passed by a process as a kernel address. Copy-from/to-user mechanisms, address checks, and memory protection prevent normal processes from reading/writing kernel memory via bad pointers.
 
-Đây là một ví dụ quan trọng của **hardware protection + OS checking**: phần cứng tạo cơ chế phân quyền, kernel thực thi chính sách.
+This is a prime example of **hardware protection + OS checking**: hardware enforces privilege separation, and the kernel enforces policy.
 
-## 11. Thiết bị, driver, interrupt và DMA phối hợp thế nào?
+## 11. How do devices, drivers, interrupts, and DMA coordinate?
 
-Máy tính có nhiều thiết bị: bàn phím, SSD, ổ mạng, GPU, USB. Chúng khác nhau về giao thức, tốc độ, hàng đợi và khả năng truy cập bộ nhớ.
+Computers contain diverse devices: keyboards, SSDs, network cards, GPUs, USB peripherals. They differ in protocols, speeds, queues, and memory access capabilities.
 
-### Driver là gì?
+### What is a driver?
 
-**Device driver** là thành phần phần mềm giúp kernel/hệ thống giao tiếp với một loại thiết bị hoặc giao diện phần cứng cụ thể, gửi yêu cầu và xử lý trạng thái/kết quả của thiết bị. Một số driver ở kernel, một số kiến trúc cho phép driver hoặc phần của driver chạy ở user space.
+A **device driver** is software enabling the kernel/system to communicate with a specific device type or hardware interface, issuing requests and handling device status/results. Some drivers run in kernel space; some architectures allow drivers or parts of drivers in user space.
 
-Chương trình muốn đọc tệp không cần biết chính xác command register của từng loại SSD. Nó sử dụng **file abstraction**; kernel, filesystem, block layer và driver phối hợp với thiết bị theo những tầng phù hợp.
+A program reading a file does not need to know the exact command registers of every SSD model. It uses the **file abstraction**; the kernel, filesystem, block layer, and driver cooperate across layers.
 
-### Interrupt khác polling
+### Interrupts vs. polling
 
-- **Interrupt:** thiết bị hoặc thành phần phần cứng tạo sự kiện làm CPU/hệ thống thực thi một trình xử lý ngắt phù hợp.
-- **Polling:** phần mềm chủ động kiểm tra trạng thái thiết bị hoặc hàng đợi theo chu kỳ/logic.
+- **Interrupt:** a device or hardware unit raises an event causing the CPU/system to run an interrupt handler.
+- **Polling:** software actively checks device or queue status periodically or in a loop.
 
-Hệ thống hiệu năng cao có thể **kết hợp interrupt và polling**, hoặc dùng các kỹ thuật giảm số interrupt, để cân bằng độ trễ và tải CPU.
+High-performance systems often **combine interrupts and polling**, or coalesce interrupts, balancing latency and CPU load.
 
-### DMA: thiết bị chuyển dữ liệu không cần CPU copy từng byte
+### DMA: devices transferring data without the CPU copying every byte
 
-**Direct Memory Access (DMA)** cho phép controller/thiết bị chuyển dữ liệu tới/từ vùng bộ nhớ đã được chuẩn bị và cấp quyền thích hợp, thường không yêu cầu CPU thực hiện một chỉ thị load/store cho từng byte.
+**Direct Memory Access (DMA)** allows controllers/devices to transfer data to/from prepared and authorized memory regions, typically without requiring the CPU to execute load/store instructions for each byte.
 
-Một vòng đời khái niệm khi đọc từ thiết bị:
+Conceptual lifecycle when reading from a device:
 
 ```mermaid
 sequenceDiagram
-    participant A as Ứng dụng
+    participant A as Application
     participant K as Kernel / driver
-    participant D as Thiết bị I/O
+    participant D as I/O device
     participant M as RAM
-    A->>K: Yêu cầu đọc
-    K->>D: Đặt lệnh I/O và buffer phù hợp
-    D->>M: DMA dữ liệu vào vùng được cấp quyền
-    D-->>K: Thông báo hoàn tất / lỗi
-    K-->>A: Đánh thức / trả số byte và trạng thái
+    A->>K: Read request
+    K->>D: Issue I/O command and buffer
+    D->>M: DMA data into authorized region
+    D-->>K: Notify completion / error
+    K-->>A: Wake up / return byte count and status
 ```
 
-Sơ đồ không có nghĩa DMA bỏ qua mọi **chi phí CPU**, mọi bước sao chép buffer hoặc mọi cơ chế bảo vệ. Hệ thống vẫn phải thiết lập descriptor, mapping IOMMU khi dùng, quản lý cache coherency, xử lý interrupt/completion và có thể copy sang buffer của ứng dụng.
+This diagram does not mean DMA eliminates all **CPU cost**, all buffer copies, or all protection checks. The system still sets up descriptors, IOMMU mappings when used, cache coherency, interrupt/completion handling, and potentially copies to user buffers.
 
-### Vì sao DMA cần bảo vệ?
+### Why does DMA need protection?
 
-Nếu thiết bị có thể ghi tùy ý vào RAM, nó có thể phá dữ liệu process khác hoặc kernel. **IOMMU**, quyền truy cập DMA, driver và các quy tắc quản lý buffer giúp giới hạn vùng bộ nhớ thiết bị được phép truy cập. Mức độ bảo vệ phụ thuộc phần cứng và cấu hình hệ thống.
+If a device could write anywhere in RAM, it could corrupt another process or the kernel. **IOMMU**, DMA access permissions, drivers, and buffer rules restrict which memory regions a device can access. Protection strength depends on hardware and system configuration.
 
-## 12. Đọc tệp từ Python: nhiều lớp nhưng chỉ một lời gọi ở mã nguồn
+## 12. Reading a file in Python: many layers behind one source call
 
-Xét:
+Consider:
 
 ```python
 from pathlib import Path
@@ -510,55 +510,55 @@ content = Path("config.txt").read_text(encoding="utf-8")
 print(content)
 ```
 
-Đây là mã nguồn rất ngắn, nhưng nhiều bước có thể diễn ra:
+This source snippet is tiny, yet many steps can happen:
 
 ```text
-Ứng dụng Python
+Python application
   |
-  +-- pathlib -> lớp I/O/text decoding của Python
+  +-- pathlib -> Python I/O / text decoding layer
   |
-  +-- API mở/đọc/đóng file của hệ điều hành
+  +-- OS file open/read/close APIs
          |
-         +-- Xác định đường dẫn, quyền, metadata, descriptor
+         +-- Resolve path, permissions, metadata, descriptor
          |
          +-- Filesystem / page cache
                 |
-                +-- Nếu cần: driver -> SSD/HDD -> dữ liệu trong RAM
+                +-- If needed: driver -> SSD/HDD -> data in RAM
   |
-  +-- Decode bytes bằng UTF-8 -> Python str
+  +-- Decode bytes as UTF-8 -> Python str
   |
-  +-- Print -> stdout stream / terminal / nơi nhận khác
+  +-- Print -> stdout stream / terminal / other sink
 ```
 
-### Mỗi tầng diễn giải dữ liệu khác nhau
+### Each layer interprets data differently
 
-| Tầng | Đơn vị chính | Có thể phát sinh lỗi gì? |
+| Layer | Main unit | Possible errors |
 | --- | --- | --- |
-| File system | Path, inode/metadata, file bytes | Không có tệp, quyền bị từ chối |
-| Block device/driver | Request, block, buffer | I/O lỗi, thiết bị không phản hồi |
-| Python binary I/O | Byte stream | EOF, read lỗi |
-| Text decoder | Byte sequence và encoding | `UnicodeDecodeError` nếu dữ liệu sai UTF-8 theo chính sách |
-| Ứng dụng | Cấu hình hoặc nội dung có ý nghĩa | Sai định dạng, thiếu trường, giá trị không hợp lệ |
+| Filesystem | Path, inode/metadata, file bytes | File missing, permission denied |
+| Block device/driver | Request, block, buffer | I/O error, device unresponsive |
+| Python binary I/O | Byte stream | EOF, read error |
+| Text decoder | Byte sequence and encoding | `UnicodeDecodeError` if bytes violate UTF-8 policy |
+| Application | Config or meaningful content | Bad syntax, missing fields, invalid values |
 
-Lỗi “không đọc được file” có thể đến từ **nhiều tầng**. Khi một file chứa bytes hợp lệ nhưng sai JSON, kernel và driver có thể hoàn thành nhiệm vụ đúng; lỗi thuộc **parser hoặc hợp đồng ứng dụng**.
+A "cannot read file" error can come from **many layers**. If a file holds valid UTF-8 bytes yet invalid JSON, the kernel and driver succeeded; the error belongs to the **parser or application contract**.
 
-### Page cache giải thích vì sao lần đọc thứ hai có thể nhanh hơn
+### Page cache explains why the second read can be faster
 
-Hệ điều hành thường có **page cache** để giữ những trang dữ liệu tệp đã đọc trong RAM. Khi chương trình đọc lại, kernel có thể đáp ứng từ cache thay vì phát sinh lượt đọc thiết bị mới.
+Operating systems typically maintain a **page cache** keeping recently read file pages in RAM. On a subsequent read, the kernel can satisfy it from cache without issuing a new device read.
 
-Điều đó không bảo đảm lần thứ hai luôn nhanh hơn: hiệu năng còn phụ thuộc cạnh tranh bộ nhớ, cache eviction, filesystem, trạng thái thiết bị, buffering của ngôn ngữ và chi phí xử lý nội dung.
+This does not guarantee the second read is always faster: performance also depends on memory pressure, cache eviction, filesystem behavior, device state, language buffering, and content processing costs.
 
-### `flush` và độ bền
+### `flush` and durability
 
-Một chương trình gọi `file.write(...)` hoặc `flush()` có thể đã đưa dữ liệu qua các tầng bộ đệm nhưng **không nhất thiết bảo đảm dữ liệu đã bền vững trên thiết bị lưu trữ**. Để đạt bảo đảm phù hợp có thể cần `fsync` hoặc API đồng bộ bền vững cùng quy trình đúng về metadata và giao dịch/tệp.
+Calling `file.write(...)` or `flush()` pushes data through certain buffer layers, yet **does not automatically guarantee durability on the storage device**. Appropriate durability may require `fsync` or durable sync APIs alongside proper directory metadata and transactional/file protocols.
 
-Ngay cả như vậy, độ bền thực còn phụ thuộc filesystem, firmware, thiết bị, cách ghi và các bảo đảm của hệ thống. Phải phân biệt **“lệnh write thành công”**, **“người khác đọc thấy”** và **“mất điện vẫn còn”**.
+Even then, actual durability depends on filesystem, firmware, device, write mode, and system guarantees. Distinguish **"write returned success"**, **"visible to other readers"**, and **"survives power loss"**.
 
-## 13. Mạng: socket nối chương trình với ngăn xếp giao thức
+## 13. Networking: sockets connect programs to protocol stacks
 
-Một client HTTP không tự đưa trực tiếp chuỗi JSON lên dây mạng. Trong hệ điều hành thông thường, nó dùng thư viện mạng và **socket API**, còn OS và card mạng xử lý nhiều bước của truyền nhận.
+An HTTP client does not put a JSON string directly onto the wire. In typical operating systems, it uses networking libraries and the **socket API**, while the OS and NIC handle many transmission layers.
 
-Ví dụ:
+Example:
 
 ```python
 import urllib.request
@@ -571,107 +571,107 @@ with urllib.request.urlopen(
 print(len(body))
 ```
 
-Ví dụ chỉ mô tả cách sử dụng API; muốn chạy thành công cần mạng, DNS, chứng chỉ, quyền truy cập và máy chủ phản hồi. Nó có thể phát sinh timeout, lỗi TLS hoặc HTTP, và không phù hợp để khẳng định luôn trả kết quả trong 5 giây tổng cộng: ý nghĩa timeout chi tiết phụ thuộc thư viện và các giai đoạn.
+This example only shows API usage; running it successfully requires network connectivity, DNS, certificates, permissions, and a responsive server. It can hit timeouts, TLS or HTTP errors, and cannot be assumed to always finish within 5 total seconds: exact timeout behavior depends on libraries and stages.
 
-### Những thành phần có thể tham gia
+### Components that may participate
 
-1. **Ứng dụng/HTTP client:** tạo yêu cầu, header, body và xử lý response.
-2. **DNS resolver:** tìm địa chỉ thích hợp từ tên miền, có thể dùng cache và dịch vụ mạng.
-3. **TLS stack:** thiết lập/kiểm tra phiên bảo mật phù hợp nếu dùng HTTPS.
-4. **TCP/IP hoặc giao thức khác:** quản lý kết nối, truyền gói, định tuyến, truyền lại theo giao thức.
-5. **Socket/kernel network stack:** hàng đợi send/receive, sự kiện và quản lý kết nối.
-6. **NIC/driver:** giao tiếp vật lý/ảo với mạng.
-7. **Máy chủ đối diện:** cũng có CPU, OS, runtime, socket và logic ứng dụng của riêng nó.
+1. **Application / HTTP client:** constructs request, headers, body, and handles response.
+2. **DNS resolver:** resolves domain name to IP address, potentially using caches and network queries.
+3. **TLS stack:** establishes/validates encrypted session for HTTPS.
+4. **TCP/IP or another protocol:** manages connections, packets, routing, retransmissions per protocol.
+5. **Socket / kernel network stack:** send/receive queues, events, connection state.
+6. **NIC/driver:** physical/virtual interface with the network.
+7. **Remote server:** has its own CPU, OS, runtime, sockets, and app logic.
 
-### Đường đi khái niệm của request HTTP
+### Conceptual path of an HTTP request
 
 ```mermaid
 sequenceDiagram
     participant C as HTTP client
     participant R as Runtime / TLS
     participant K as Kernel network stack
-    participant N as NIC + mạng
-    participant S as Máy chủ
-    C->>R: Tạo request
-    R->>K: Gửi bytes qua socket
-    K->>N: Đóng gói/truyền
-    N->>S: Đưa dữ liệu tới máy chủ
+    participant N as NIC + network
+    participant S as Server
+    C->>R: Build request
+    R->>K: Send bytes via socket
+    K->>N: Encapsulate/transmit
+    N->>S: Deliver data to server
     S-->>N: Response bytes
-    N-->>K: Nhận gói
-    K-->>R: Bytes có sẵn trên socket
-    R-->>C: Parse/giải mã response
+    N-->>K: Receive packets
+    K-->>R: Bytes readable on socket
+    R-->>C: Parse/decode response
 ```
 
-Sơ đồ đơn giản hóa: một HTTP request có thể tái dùng kết nối, dùng HTTP/2 hoặc HTTP/3 (QUIC), proxy, CDN, nhiều lần trao đổi và các cơ chế TLS/giao thức khác. Không phải mọi bước luôn nằm ở cùng lớp user/kernel như minh họa.
+Simplified diagram: an HTTP request may reuse connections, use HTTP/2 or HTTP/3 (QUIC), traverse proxies, CDNs, multiple round-trips, and other TLS/protocol mechanisms. Not all steps necessarily live in the exact user/kernel split depicted.
 
-### Vì sao socket write không đồng nghĩa phía bên kia xử lý thành công?
+### Why `socket.send` does not mean the peer processed successfully
 
-Khi một lời gọi `send` hoàn tất, điều đó thường thể hiện những bytes đã được chấp nhận vào **cơ chế gửi** theo hợp đồng API, không tự bảo đảm:
+When a `send` call completes, it usually means bytes were accepted into the **send mechanism** per API contract; it does not guarantee:
 
-- Gói đã qua toàn bộ mạng.
-- Phía nhận đã đọc bytes.
-- Ứng dụng máy chủ đã xử lý nghiệp vụ.
-- Giao dịch database đã commit.
-- Phản hồi sẽ đến đúng thời hạn.
+- Packets traversed the entire network.
+- The receiver read the bytes.
+- The server application executed business logic.
+- A database transaction committed.
+- A response will arrive on time.
 
-Vì vậy, giao thức ứng dụng cần **xác nhận, idempotency, timeout và retry** theo loại tác dụng phụ. Không thể suy “đã gọi hàm gửi” đồng nghĩa “khách đã thanh toán”.
+Therefore, application protocols need **acknowledgments, idempotency, timeouts, and retries** matched to side effects. Never equate "called send" with "customer paid".
 
-## 14. Khởi động máy, khởi chạy ứng dụng và kết thúc tiến trình
+## 14. Machine boot, application launch, and process exit
 
-Để hiểu hệ điều hành có mặt từ đâu, hãy phân biệt **boot máy tính** với **start một ứng dụng**.
+To understand where the OS comes from, distinguish **booting the computer** from **starting an application**.
 
-### Boot máy tính (khái quát)
+### Machine boot (overview)
 
 ```text
 Power on / reset
    |
    v
-Firmware (ví dụ UEFI hoặc firmware khác)
+Firmware (e.g., UEFI or other firmware)
    |
    v
-Boot manager / bootloader theo nền tảng
+Platform boot manager / bootloader
    |
    v
-Kernel khởi tạo quản lý CPU, memory, thiết bị
+Kernel initializes CPU, memory, devices
    |
    v
-Init/service manager và dịch vụ hệ thống
+Init/service manager and system services
    |
    v
-Ứng dụng và tương tác người dùng
+Applications and user interaction
 ```
 
-Không phải mọi máy có cùng firmware, bootloader hoặc dịch vụ init; nhiều thiết bị nhúng có chuỗi khác. **Secure Boot**, TPM, chữ ký và đo lường khởi động có thể được bổ sung để xây dựng chuỗi tin cậy tùy nền tảng.
+Not all machines share identical firmware, bootloaders, or init systems; embedded devices use different chains. **Secure Boot**, TPM, signatures, and measured boot can be added to build a chain of trust per platform.
 
-### Bắt đầu một process
+### Starting a process
 
-Khi một chương trình được yêu cầu khởi chạy, OS và runtime phối hợp:
+When launching a program, OS and runtime cooperate:
 
-1. Kiểm tra quyền/chính sách tạo process và đường dẫn executable.
-2. Tạo hoặc thiết lập không gian địa chỉ và tài nguyên process.
-3. Ánh xạ executable, thư viện, stack, dữ liệu khởi tạo theo định dạng và ABI.
-4. Cung cấp đối số, biến môi trường và những handle/descriptor theo quy tắc kế thừa hoặc truyền giao.
-5. Khởi tạo runtime/loader và đưa thread tới điểm bắt đầu.
-6. Scheduler cho thread chạy khi có tài nguyên CPU thích hợp.
+1. Check permissions/policy to create a process and resolve executable path.
+2. Create or set up address space and process resources.
+3. Map executable, libraries, stack, initialized data per format and ABI.
+4. Provide arguments, environment variables, and inherited/passed handles or descriptors.
+5. Initialize runtime/loader and place thread at start point.
+6. Scheduler runs the thread when CPU resources permit.
 
-Trên Unix/POSIX, các cơ chế như `fork`, `execve`, `posix_spawn` có ngữ nghĩa khác nhau. Trên Windows thường dùng họ API như `CreateProcess`. Không nên mô tả một lời gọi `fork` là bước **bắt buộc trên mọi hệ điều hành**.
+On Unix/POSIX, `fork`, `execve`, and `posix_spawn` have specific semantics. Windows typically uses APIs such as `CreateProcess`. Do not treat calling `fork` as **mandatory on every OS**.
 
-### Kết thúc process và thu hồi tài nguyên
+### Process exit and resource cleanup
 
-Khi process kết thúc, OS quản lý việc thu hồi không gian địa chỉ, đóng/release nhiều tài nguyên OS và ghi nhận trạng thái kết thúc theo quy tắc. Nhưng:
+When a process terminates, the OS reclaims address spaces, closes/releases OS resources, and records exit status per rules. However:
 
-- Dữ liệu đã ghi xuống file/database có thể **vẫn tồn tại**, tùy độ bền.
-- Kết nối mạng của đối tác không tự nhận một cam kết nghiệp vụ “đã hoàn tất”.
-- Process có thể kết thúc bất thường trước khi kịp flush user-space buffers.
-- Một process con có thể cần được parent thu nhận trạng thái để tránh những tài nguyên trạng thái còn giữ theo mô hình OS.
+- Data written to files/databases may **still persist**, depending on durability.
+- Peer network connections do not receive an automatic business commitment "completed".
+- The process may crash before flushing user-space buffers.
+- A child process may need its parent to reap its status to release remaining OS state entries.
 
-**Phạm vi sống của đối tượng runtime, thread, process và dữ liệu bền vững là bốn khái niệm khác nhau.** Đừng dùng “chương trình đã thoát” làm bằng chứng mọi tác dụng phụ trước đó thành công.
+**Lifetimes of runtime objects, threads, processes, and persistent data are four distinct concepts.** Do not use "the program exited" as proof all prior side effects succeeded.
 
-## 15. Đa nhiệm, đồng thời và vấn đề dữ liệu chia sẻ
+## 15. Multitasking, concurrency, and shared data issues
 
-Khi một hệ điều hành cho phép nhiều thread cùng hoạt động, các thao tác trên **trạng thái dùng chung** cần được thiết kế cẩn thận. Một biểu thức ngắn trong mã nguồn không nhất thiết là một thao tác **nguyên tử** ở máy.
+When an OS lets multiple threads run, operations on **shared state** must be designed carefully. A short source expression is not necessarily **atomic** at the machine level.
 
-Xét mã giả:
+Consider pseudocode:
 
 ```text
 shared_counter = 0
@@ -680,57 +680,57 @@ Thread A: shared_counter = shared_counter + 1
 Thread B: shared_counter = shared_counter + 1
 ```
 
-Nếu mỗi phép tăng thực chất gồm **đọc → cộng → ghi**, có thể xảy ra:
+If each increment consists of **read → add → write**, this interleaving can occur:
 
-| Bước | Thread A | Thread B | Bộ nhớ dùng chung |
+| Step | Thread A | Thread B | Shared memory |
 | --- | --- | --- | --- |
-| 1 | Đọc 0 | | 0 |
-| 2 | | Đọc 0 | 0 |
-| 3 | Tính 1 | | 0 |
-| 4 | | Tính 1 | 0 |
-| 5 | Ghi 1 | | 1 |
-| 6 | | Ghi 1 | 1 |
+| 1 | Read 0 | | 0 |
+| 2 | | Read 0 | 0 |
+| 3 | Compute 1 | | 0 |
+| 4 | | Compute 1 | 0 |
+| 5 | Write 1 | | 1 |
+| 6 | | Write 1 | 1 |
 
-Hai lần tăng nhưng kết quả chỉ 1: **lost update**.
+Two increments yield 1: a **lost update**.
 
-### Race condition và data race
+### Race condition and data race
 
-- **Race condition:** tính đúng hoặc hành vi phụ thuộc vào thứ tự/timing thực thi không được kiểm soát đúng.
-- **Data race:** thuật ngữ có định nghĩa chặt theo **mô hình bộ nhớ của ngôn ngữ**, thường liên quan các truy cập đồng thời xung đột thiếu đồng bộ theo quy tắc.
+- **Race condition:** correctness or behavior depends on uncontrolled execution ordering/timing.
+- **Data race:** a term strictly defined by a **language's memory model**, typically involving conflicting concurrent accesses without proper synchronization.
 
-Hai khái niệm có liên hệ nhưng không hoàn toàn đồng nhất. Chẳng hạn một hệ thống dùng các biến **atomic** có thể không có data race theo mô hình C++ nhưng vẫn có **race condition ở cấp nghiệp vụ** nếu kiểm tra “còn hàng” và “đặt hàng” tách rời.
+The two concepts relate yet are not identical. For example, a system using **atomic** variables may have zero C++ data races yet still suffer a **business-level race condition** if checking "in stock" and "place order" are separated.
 
-### Cơ chế đồng bộ
+### Synchronization mechanisms
 
-| Cơ chế | Bảo vệ/điều phối gì? | Rủi ro/đánh đổi |
+| Mechanism | What it protects/coordinates | Risks/trade-offs |
 | --- | --- | --- |
-| Mutex/lock | Bảo vệ vùng thao tác tới hạn | Chờ khóa, deadlock, contention |
-| Semaphore | Giới hạn số tác vụ được phép vào vùng tài nguyên | Cần giữ đúng số permit và thứ tự |
-| Atomic operation | Thao tác trên biến theo memory model | Không tự làm nhiều bước thành một transaction |
-| Condition variable | Chờ một điều kiện liên quan trạng thái chia sẻ | Cần vòng kiểm tra điều kiện và khóa theo giao thức |
-| Channel/message queue | Truyền dữ liệu tới tác vụ sở hữu trạng thái | Thứ tự, độ bền, backpressure và xử lý trùng |
-| Database transaction | Đồng bộ nhiều thao tác dữ liệu theo mức cô lập | Khóa/phiên bản, deadlock, rollback và chi phí |
+| Mutex/lock | Protects critical sections | Lock waits, deadlocks, contention |
+| Semaphore | Limits task count entering a resource | Must track permit counts and order |
+| Atomic operation | Single-variable ops per memory model | Does not turn multi-step logic into one transaction |
+| Condition variable | Waits for a condition on shared state | Needs loop check and lock protocol |
+| Channel/message queue | Passes data to an owning task | Ordering, durability, backpressure, duplicates |
+| Database transaction | Synchronizes multi-op data changes at isolation level | Locks/versions, deadlocks, rollbacks, overhead |
 
-**Khóa phải bao toàn bộ bất biến**. Nếu chỉ khóa lúc đọc số dư rồi thả khóa trước khi ghi, hai thread vẫn có thể chồng lấp kiểm tra và cập nhật sai.
+**Locks must span the entire invariant.** Locking only when reading a balance and unlocking before writing still allows two threads to interleave checks and corrupt updates.
 
-### Memory model: thứ tự quan sát cũng quan trọng
+### Memory models: observed ordering also matters
 
-Compiler và CPU có thể sắp xếp lại hoặc thực hiện thao tác theo cơ chế tối ưu, trong khi vẫn giữ các ràng buộc về thứ tự quan sát được của ngôn ngữ/ISA. Trong mã concurrent, việc chỉ “nhìn thấy dòng lệnh theo thứ tự” không đảm bảo các thread khác nhìn thấy các thay đổi cùng thứ tự.
+Compilers and CPUs can reorder or optimize operations while preserving language/ISA observable ordering constraints. In concurrent code, seeing "lines written in order" does not guarantee other threads observe writes in that same order.
 
-C++, Java, Rust và nhiều ngôn ngữ có **memory model** quy định quan hệ như *happens-before*, atomic và synchronization. Một chương trình C/C++ có data race trên biến thông thường có thể rơi vào **undefined behavior**; trong các ngôn ngữ runtime quản lý, các bảo đảm khác nhau.
+C++, Java, Rust, and other languages define **memory models** specifying *happens-before*, atomics, and synchronization. A C/C++ data race on ordinary variables causes **undefined behavior**; managed runtimes offer different guarantees.
 
-Không nên tự thay lock bằng `sleep(0.01)` hoặc dựa vào “CPU thường chạy đúng thứ tự này”. Thời gian chờ không tạo ra hợp đồng đồng bộ.
+Never replace a lock with `sleep(0.01)` or rely on "the CPU usually runs in this order". Waiting does not create a synchronization contract.
 
-## 16. OS thread, coroutine, async và event loop
+## 16. OS threads, coroutines, async, and event loops
 
-Một ứng dụng mạng có hàng nghìn kết nối có nhiều cách tổ chức:
+A networked server handling thousands of connections has several architectural options:
 
-1. **Nhiều OS thread:** mỗi thread có thể chặn để chờ một hoặc nhiều thao tác.
-2. **Event loop / async I/O:** một hoặc vài thread tiếp tục xử lý những coroutine đã sẵn sàng, khi I/O chưa xong thì tạm nhường.
-3. **Nhiều process:** tách không gian địa chỉ để dùng nhiều core hoặc tăng khả năng cô lập.
-4. **Kết hợp:** event loop có thread pool/process pool cho công việc blocking hoặc CPU-bound.
+1. **Many OS threads:** each thread can block waiting on one or more operations.
+2. **Event loop / async I/O:** one or a few threads drive ready coroutines, yielding whenever I/O is pending.
+3. **Multiple processes:** separate address spaces to utilize multiple cores or strengthen isolation.
+4. **Hybrid:** an event loop backed by thread/process pools for blocking or CPU-bound tasks.
 
-### Async không có nghĩa CPU tự chạy nhiều lệnh cùng lúc
+### Async does not mean the CPU runs multiple instructions simultaneously
 
 ```python
 import asyncio
@@ -749,50 +749,50 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-Hai coroutine có thể cùng chờ timer, không cần giữ một OS thread riêng để **bận quay vòng** trong mỗi lần chờ. Nhưng ví dụ này không minh họa hai phép tính CPU-heavy chạy song song trên hai core.
+Both coroutines can wait on timers concurrently without holding a dedicated OS thread **busy-spinning** during waits. Yet this does not illustrate two CPU-heavy computations running in parallel across two cores.
 
-Nếu một coroutine dùng vòng lặp CPU dài **không có điểm nhường**, nó có thể **chặn event loop** và làm các coroutine khác không được tiếp tục đúng thời gian kỳ vọng.
+If one coroutine executes a long CPU loop **without yielding**, it **blocks the event loop** and delays all other coroutines beyond expected schedules.
 
-### Blocking và non-blocking
+### Blocking and non-blocking
 
-- **Blocking operation:** lời gọi có thể giữ thread chờ trước khi trả về.
-- **Non-blocking I/O:** lời gọi có thể trả ngay với thông tin chưa có dữ liệu, kết hợp cơ chế thông báo sẵn sàng hoặc completion.
-- **Asynchronous interface:** cho phép thể hiện công việc chưa xong và xử lý kết quả về sau; không có nghĩa mọi bước bên trong đều non-blocking.
+- **Blocking operation:** call may pause the calling thread until completion.
+- **Non-blocking I/O:** call returns immediately with "not yet ready" if data is absent, paired with readiness or completion notifications.
+- **Asynchronous interface:** expresses incomplete work with deferred completion; does not guarantee every internal step is non-blocking.
 
-Các hệ điều hành có cơ chế hỗ trợ như `select/poll/epoll/kqueue` hoặc asynchronous I/O APIs theo nền tảng. Runtime có thể xây dựng event loop trên những cơ chế đó và hỗ trợ timer, socket, task scheduling.
+Operating systems offer primitives like `select/poll/epoll/kqueue` or async I/O APIs per platform. Runtimes build event loops atop those mechanisms alongside timers, sockets, and task scheduling.
 
-### GIL và thực thi Python
+### GIL and Python execution
 
-Trong các cấu hình CPython truyền thống có **Global Interpreter Lock (GIL)**, nhiều Python thread không mặc định thực thi bytecode Python đồng thời trên nhiều core theo cách tăng tốc tác vụ CPU-bound thuần Python. Nhưng thread có thể hữu ích cho I/O, và một số thư viện native giải phóng GIL khi thực hiện công việc.
+In traditional CPython configurations with the **Global Interpreter Lock (GIL)**, multiple Python threads do not by default execute Python bytecode concurrently across multiple cores to speed up pure-Python CPU-bound loops. Still, threads help with I/O, and some native extensions release the GIL during work.
 
-Các phiên bản/build CPython mới có thể có cấu hình **free-threaded** hoặc chiến lược khác, nên không nên khẳng định “mọi Python luôn chỉ dùng một core”. **Đánh giá concurrency cần nêu runtime/version/build và workload cụ thể.**
+Newer CPython versions/builds may offer **free-threaded** configurations or different strategies, so never claim "all Python always uses only one core". **Concurrency evaluations must state the specific runtime, version, build, and workload.**
 
-## 17. Bảo vệ tài nguyên: OS phối hợp phần cứng để cô lập ứng dụng
+## 17. Resource protection: OS and hardware cooperate to isolate applications
 
-Một ứng dụng lỗi không nên dễ dàng làm hỏng mọi process khác. Hệ điều hành dùng **cơ chế phần cứng và chính sách phần mềm** để tạo các ranh giới.
+One buggy app should not easily corrupt other processes. The OS combines **hardware mechanisms and software policies** to enforce boundaries.
 
-### Các lớp bảo vệ
+### Protection layers
 
-1. **MMU/page protection:** kiểm soát trang được đọc/ghi/thực thi theo quyền.
-2. **Privilege levels:** cản mã user thực hiện một số thao tác đặc quyền.
-3. **Identity/permissions:** người dùng/nhóm/ACL, chính sách truy cập tài nguyên.
-4. **Process isolation:** không gian địa chỉ và tài nguyên được quản lý theo process.
-5. **Sandboxing:** giới hạn system calls, namespace, tài nguyên hoặc quyền của chương trình.
-6. **Application security:** xác thực, ủy quyền, validation, xử lý input và secret.
+1. **MMU/page protection:** enforces read/write/execute rights per page.
+2. **Privilege levels:** block user code from executing privileged hardware ops.
+3. **Identity/permissions:** users/groups/ACLs and resource policies.
+4. **Process isolation:** per-process virtual address spaces and resource tables.
+5. **Sandboxing:** restricts system calls, namespaces, resources, or capabilities.
+6. **Application security:** authentication, authorization, validation, input/secret handling.
 
-Phần cứng tạo **cơ chế bảo vệ nền**, OS áp dụng **chính sách hệ thống**, còn ứng dụng phải bảo vệ **hợp đồng nghiệp vụ**. Kernel không thể tự biết một người dùng có được xem hóa đơn của người khác hay không nếu ứng dụng cung cấp API truy vấn không kiểm tra quyền.
+Hardware provides **foundational protection mechanisms**, the OS enforces **system policies**, and the app must enforce **business contracts**. The kernel cannot know whether user A is allowed to view user B's invoice if an app API queries without checking authorization.
 
-### Virtual memory không chống mọi lỗi bảo mật
+### Virtual memory does not stop every security bug
 
-Trong cùng một process, các thư viện thường có thể truy cập nhiều vùng dữ liệu cùng address space theo quyền của process. Một lỗi tràn buffer trong mã native hoặc code độc hại chạy với quyền của ứng dụng có thể làm hỏng dữ liệu process đó dù vẫn không thể ghi thẳng trang kernel được bảo vệ.
+Within one process, libraries share access to mapped regions per process permissions. A buffer overflow in native code or malicious code running inside the app's privileges can corrupt that process's data even though protected kernel pages remain inaccessible.
 
-Các biện pháp như ASLR, DEP/NX, stack canaries, memory-safe languages và sandbox giúp giảm rủi ro ở các lớp khác nhau, nhưng **không phải một công tắc duy nhất bảo đảm an toàn tuyệt đối**.
+Mitigations like ASLR, DEP/NX, stack canaries, memory-safe languages, and sandboxes cut risks at different layers, yet **none is a single toggle guaranteeing total safety**.
 
-### Container và máy ảo khác nhau
+### Containers and virtual machines differ
 
-**Container** trên Linux thường dùng namespace, cgroups, capability, filesystem isolation và những cơ chế khác để cô lập/quản lý process; các container thông thường **chia sẻ kernel host**.
+Linux **containers** typically use namespaces, cgroups, capabilities, filesystem isolation, and related controls to isolate/manage processes; standard containers **share the host kernel**.
 
-**Virtual machine (VM)** được hỗ trợ bởi hypervisor và phần cứng ảo hóa có thể chạy **guest OS/kernel riêng**, với ranh giới cô lập kiểu khác.
+A **virtual machine (VM)** backed by a hypervisor and virtualization hardware can run a **separate guest OS/kernel**, offering a different isolation boundary.
 
 ```text
 Container:
@@ -816,103 +816,103 @@ Hypervisor / host infrastructure
 Hardware
 ```
 
-**Container không mặc nhiên là “máy ảo nhẹ có kernel riêng”**. Ngược lại, một VM không tự giải quyết lỗi phân quyền nghiệp vụ bên trong ứng dụng.
+**A container is not automatically a "lightweight VM with its own kernel".** Conversely, a VM does not fix application-level authorization bugs inside it.
 
-### Quyền truy cập I/O và syscall
+### I/O and syscall permissions
 
-Process không được mặc định mở mọi file chỉ vì có đường dẫn. Kernel kiểm tra quyền OS, nhưng còn có thể có **sandbox policy, MAC, container restrictions và các cơ chế bảo vệ khác**. Một API HTTP có thể bị từ chối bởi ứng dụng/máy chủ dù socket và mạng hoạt động bình thường.
+A process cannot open every file merely by knowing its path. The kernel checks OS permissions, and **sandbox policies, MAC, container restrictions, and other guards** may also apply. An HTTP API can reject a request at the app/server layer even when sockets and networking work fine.
 
-## 18. CPU-bound, memory-bound và I/O-bound
+## 18. CPU-bound, memory-bound, and I/O-bound
 
-Khi một chương trình chạy chậm, hỏi “CPU có mạnh không?” chưa đủ. Ta cần tìm **tài nguyên chi phối độ trễ hoặc thông lượng của công việc**.
+When a program runs slowly, asking "is the CPU strong?" is insufficient. Locate **which resource dominates latency or throughput**.
 
-### CPU-bound: chi phí tính toán chi phối
+### CPU-bound: compute cost dominates
 
-Ví dụ tính một hàm số học rất nhiều lần trên dữ liệu đã nằm trong cache. Thời gian có thể phụ thuộc số chỉ thị, pipeline, vectorization, khả năng song song và hiệu suất CPU.
+Example: running heavy arithmetic over data already in cache. Runtime depends on instruction count, pipelining, vectorization, parallelism, and CPU efficiency.
 
-Tối ưu thường hướng vào:
+Typical optimizations:
 
-- Chọn thuật toán có ít thao tác hữu ích hơn.
-- Tránh tính toán lặp không cần thiết.
-- Dùng thuật toán vector hóa, batch hoặc phần cứng phù hợp.
-- Phân bổ công việc trên nhiều core khi dữ liệu và hợp đồng cho phép.
+- Pick algorithms doing fewer useful operations.
+- Avoid redundant recomputation.
+- Use vectorized/batched algorithms or appropriate accelerators.
+- Distribute work across multiple cores when data and contracts permit.
 
-### Memory-bound: truy cập/chuyển dữ liệu chi phối
+### Memory-bound: data access/transfer dominates
 
-Ví dụ quét hàng trăm GB dữ liệu với rất ít phép toán trên mỗi byte. CPU có thể còn năng lực tính toán nhưng phải chờ dữ liệu từ cache/DRAM.
+Example: scanning hundreds of GB with minimal arithmetic per byte. The CPU may have spare compute capacity yet stall waiting on cache/DRAM.
 
-Tối ưu thường hướng vào:
+Typical optimizations:
 
-- Giảm **byte cần đọc/ghi**.
-- Duyệt liên tiếp để tăng locality.
-- Chọn cấu trúc dày đặc thay vì pointer chasing không cần thiết.
-- Nén/phân khối dữ liệu khi chi phí giải nén cho phép.
-- Tận dụng cache và NUMA awareness khi workload lớn.
+- Reduce **bytes read/written**.
+- Traverse contiguously to improve locality.
+- Use dense structures instead of unnecessary pointer chasing.
+- Compress/chunk data when decompression cost is justified.
+- Exploit cache blocking and NUMA awareness for large workloads.
 
-### I/O-bound: thiết bị hoặc mạng chi phối
+### I/O-bound: devices or network dominate
 
-Ví dụ gọi database từ xa 1.000 lần tuần tự; nếu mỗi lượt có overhead/latency mạng, CPU có thể dành nhiều thời gian chờ.
+Example: calling a remote database 1,000 times sequentially; network round-trip overhead/latency causes the CPU to spend most of its time waiting.
 
-Tối ưu:
+Optimizations:
 
-- **Batch** nhiều truy vấn khi API và nghiệp vụ cho phép.
-- Dùng concurrency/async cho các tác vụ độc lập.
-- Giảm request/round-trip, chọn chỉ mục và cấu trúc truy vấn phù hợp.
-- Sử dụng caching với quy tắc độ mới và nhất quán rõ ràng.
+- **Batch** queries when APIs and business rules allow.
+- Use concurrency/async for independent tasks.
+- Cut request/round-trips, add proper indexes and query shapes.
+- Cache with clear freshness and consistency rules.
 
-### Bảng quan sát
+### Observation table
 
-| Dấu hiệu | Giả thuyết đáng thử | Cần đo thêm |
+| Symptom | Plausible hypothesis | Measure further |
 | --- | --- | --- |
-| Một core bận liên tục, ít chờ I/O | CPU-bound | CPU time, cycles, flame graph |
-| Nhiều cache miss, băng thông RAM cao | Memory-bound | Cache/TLB, memory bandwidth, bytes touched |
-| Thread ngủ/chờ nhiều, CPU thấp | I/O-bound hoặc lock-bound | Blocked time, request latency, lock contention |
-| Bộ nhớ tăng nhanh và GC dày | Allocation/GC pressure | Heap profile, allocation rate, pause/latency |
-| Disk latency cao | Storage bottleneck | IOPS, throughput, queue depth, filesystem metrics |
-| p99 tăng khi lưu lượng cao | Queueing/contended resource | Queue depth, utilization, tail latency |
+| One core maxed out, little I/O wait | CPU-bound | CPU time, cycles, flame graph |
+| High cache misses, high RAM bandwidth | Memory-bound | Cache/TLB, memory bandwidth, bytes touched |
+| Threads sleeping/waiting, low CPU | I/O-bound or lock-bound | Blocked time, request latency, lock contention |
+| Memory climbing, frequent GC | Allocation/GC pressure | Heap profile, allocation rate, pause/latency |
+| High disk latency | Storage bottleneck | IOPS, throughput, queue depth, filesystem metrics |
+| p99 spikes under higher traffic | Queueing/contended resource | Queue depth, utilization, tail latency |
 
-Chỉ số CPU thấp không **tự chứng minh** I/O-bound: thread có thể đang chờ lock, timer, scheduler hoặc rate limit. Cần quan sát thực tế thay vì gán nhãn từ một chỉ số.
+Low CPU usage **does not prove I/O-bound**: threads might be waiting on locks, timers, the scheduler, or rate limits. Always verify with observations rather than guessing from one number.
 
-### Mô hình hiệu năng định lượng đơn giản
+### Simple quantitative performance models
 
-Nếu cần xử lý `B` byte với băng thông hiệu dụng `R` byte/giây và bỏ qua phần chồng lấp, thời gian chuyển dữ liệu có cận mang tính trực giác:
+To process `B` bytes at effective bandwidth `R` bytes/s ignoring overlap, transfer time has the intuitive bound:
 
 \[
 T_{\mathrm{transfer}}\gtrsim \frac{B}{R}.
 \]
 
-Nếu phải thực hiện `n` lượt gọi mạng **tuần tự**, mỗi lượt có độ trễ `L` trong mô hình giản lược:
+For `n` **sequential** network calls, each with latency `L` in a simplified model:
 
 \[
 T_{\mathrm{network}}\approx nL + T_{\mathrm{payload}}.
 \]
 
-Các biểu thức này không phải công thức chính xác cho mọi workload: cache, truyền song song, pipelining, retransmission, queueing và server-side work có thể thay đổi đáng kể.
+These are not exact formulas for every workload: caching, parallel transfers, pipelining, retransmissions, queueing, and server-side work can change numbers dramatically.
 
-### Amdahl: song song không giúp phần tuần tự biến mất
+### Amdahl: parallelism does not erase serial fractions
 
-Nếu tỉ lệ `p` của thời gian công việc có thể tăng tốc vô hạn, trong khi `1-p` là phần vẫn tuần tự, tốc độ tăng tối đa theo mô hình Amdahl là:
+If fraction `p` of runtime can speed up infinitely while `1-p` remains strictly serial, maximum speedup in Amdahl's model is:
 
 \[
 S_{\max}=\frac{1}{1-p}.
 \]
 
-Ví dụ `p=0.8` thì `S_{\max}=5`. Dù có rất nhiều core, phần tuần tự còn lại ngăn tốc độ tăng vô hạn. Trên thực tế còn có chi phí tạo task, đồng bộ, truyền dữ liệu và cạnh tranh bộ nhớ.
+For `p=0.8`, `S_{\max}=5`. Even with vast core counts, the remaining serial work caps speedup. In practice, task creation, synchronization, data transfer, and memory contention apply further drag.
 
-## 19. Quan sát chương trình theo tầng: đo trước khi tối ưu
+## 19. Observing programs by layer: measure before optimizing
 
-Khi ứng dụng chậm, một câu hỏi quan trọng không phải “mã có bao nhiêu dòng?”, mà là **thời gian đã trôi qua ở tầng nào**. Tập trung vào tầng sai có thể làm chương trình phức tạp hơn nhưng không nhanh hơn.
+When an app is slow, the key question is not "how many lines of code?", but **at which layer did the time elapse**. Focusing on the wrong layer adds complexity without speed.
 
-### Thời gian thực và thời gian CPU
+### Wall time vs. CPU time
 
-- **Wall-clock time (thời gian thực):** khoảng thời gian từ khi tác vụ bắt đầu tới khi kết thúc, bao gồm lúc chờ CPU, I/O, lock và dịch vụ khác.
-- **CPU time:** lượng thời gian CPU thực thi mã trong chế độ người dùng/kernel cho process hoặc thread theo cách OS đo.
-- **Latency:** thời gian một request/tác vụ phản hồi.
-- **Throughput:** số đơn vị công việc hoàn tất mỗi giây.
+- **Wall-clock time:** actual elapsed time from start to finish, including waiting for CPU, I/O, locks, and external services.
+- **CPU time:** CPU execution time billed in user/kernel mode for a process or thread per OS accounting.
+- **Latency:** response time for one request/task.
+- **Throughput:** work units completed per second.
 
-Một process có thể mất 5 giây wall-clock để đợi một yêu cầu mạng, trong khi CPU time rất nhỏ. Ngược lại, một vòng lặp CPU-bound có CPU time gần với wall-clock trong những điều kiện giản lược.
+A process can spend 5 seconds wall-clock waiting on a network call while burning tiny CPU time. Conversely, a CPU-bound loop has CPU time close to wall-clock time under simplified conditions.
 
-### Ví dụ đo bằng Python
+### Python measurement example
 
 ```python
 from time import perf_counter, process_time
@@ -931,32 +931,32 @@ def measure(task):
     }
 ```
 
-`perf_counter` thích hợp cho đo khoảng thời gian trôi qua; `process_time` đo CPU time process, không tính thời gian ngủ theo ngữ nghĩa Python. Đây là khung minh họa; benchmark nghiêm túc cần chạy lặp, xử lý warm-up, thống nhất dữ liệu và quan sát phân bố.
+`perf_counter` measures elapsed time; `process_time` measures process CPU time, excluding sleep per Python semantics. This is an illustrative harness; serious benchmarks require repeated runs, warm-up handling, fixed inputs, and inspecting distributions.
 
-### Dùng công cụ theo tầng
+### Picking tools by layer
 
-| Mục tiêu | Phương pháp/công cụ thường dùng | Ghi chú |
+| Goal | Common method/tool | Notes |
 | --- | --- | --- |
-| Tìm hàm tốn CPU | Profiler, sampling, flame graph | Phân biệt user-space/native/JIT khi có |
-| Tìm lời gọi OS | Syscall tracing, ETW hoặc cơ chế tương đương | Chi phí tracing có thể ảnh hưởng chương trình |
-| Tìm memory pressure | RSS, heap profiling, allocation profiling | RSS khác tổng kích thước object của runtime |
-| Phân tích cache/TLB | Hardware counters, performance profiler | Cần hiểu định nghĩa counter và phần cứng |
-| Đo I/O storage | IOPS, bytes, queue depth, latency | Phải phân biệt page cache với truy cập thiết bị |
-| Đo network | RTT, retransmissions, throughput, socket queues | Độ trễ server cũng có thể chi phối |
-| Tìm contention | Thread traces, lock metrics, blocked time | CPU thấp không tự kết luận là lỗi network |
-| Theo dõi request | Logs có correlation ID, metrics, distributed traces | Tránh log dữ liệu nhạy cảm |
+| Find CPU-heavy functions | Profilers, sampling, flame graphs | Distinguish user-space/native/JIT where relevant |
+| Trace OS calls | Syscall tracing, ETW, or equivalent | Tracing overhead can perturb timing |
+| Diagnose memory pressure | RSS, heap profiling, allocation profiling | RSS differs from total runtime object sizes |
+| Analyze caches/TLB | Hardware counters, performance profilers | Must understand counter definitions and hardware |
+| Measure storage I/O | IOPS, bytes, queue depth, latency | Separate page cache hits from device accesses |
+| Measure network | RTT, retransmissions, throughput, socket queues | Server latency can also dominate |
+| Find contention | Thread traces, lock metrics, blocked time | Low CPU does not prove a network bug |
+| Trace requests | Correlation-ID logs, metrics, distributed traces | Avoid logging sensitive data |
 
-Ví dụ tên công cụ thường gặp là `strace` hoặc `perf` trên Linux, Windows Performance Recorder/Analyzer hoặc ETW trên Windows. Công cụ cụ thể thay đổi theo OS và yêu cầu quyền truy cập; ở đây không cần chạy lệnh hệ thống để hiểu mô hình.
+Common tool names include `strace` or `perf` on Linux, Windows Performance Recorder/Analyzer or ETW on Windows. Exact tools vary by OS and permissions; you do not need to run OS commands here to understand the model.
 
-### Phân biệt “runtime lỗi” với “kernel lỗi”
+### Distinguishing "runtime error" from "kernel error"
 
-Một ứng dụng Python bị `MemoryError` có thể gặp giới hạn heap/runtime, giới hạn process hoặc thiếu bộ nhớ OS. Một chương trình C bị segmentation fault có thể do truy cập địa chỉ không hợp lệ. Một lời gọi I/O trả lỗi có thể xuất phát từ quyền, quota, thiết bị hoặc định dạng đường dẫn.
+A Python app raising `MemoryError` may hit a runtime/heap cap, process limit, or OS out-of-memory. A C program crashing with segmentation fault may have accessed an invalid address. An I/O error may come from permissions, quotas, device failure, or bad paths.
 
-Không có quy tắc rằng **tên ngoại lệ chỉ ra duy nhất thành phần bị hỏng**. Cần phối hợp stack trace, trạng thái tài nguyên và nhật ký ở các tầng.
+There is no rule that **an exception name pinpoints a single broken layer**. Combine stack traces, resource metrics, and logs across layers.
 
-## 20. Case study: một request “tạo đơn hàng” đi qua toàn hệ thống
+## 20. Case study: an "create order" request traversing the entire system
 
-Giả sử một dịch vụ web nhận JSON:
+Suppose a web service receives JSON:
 
 ```json
 {
@@ -968,53 +968,53 @@ Giả sử một dịch vụ web nhận JSON:
 }
 ```
 
-Yêu cầu là kiểm tra dữ liệu, tính tổng, lưu vào database rồi trả kết quả. Ta xét **đường đi khái niệm** từ thiết bị mạng tới phản hồi.
+It must validate inputs, compute the total, save to the database, and respond. Let us trace the **conceptual path** from NIC to response.
 
-### Bước 1 — NIC nhận dữ liệu, OS quản lý packet/socket
+### Step 1 — NIC receives data, OS manages packets/sockets
 
-Thiết bị mạng nhận khung dữ liệu phù hợp và chuyển dữ liệu vào vùng bộ nhớ/queue theo cơ chế driver/DMA. Kernel network stack và các tầng bảo mật/giao thức liên quan xử lý cho tới khi các bytes cần thiết sẵn sàng để ứng dụng nhận qua socket.
+The NIC receives frames and transfers data into memory/queues via driver/DMA mechanisms. The kernel network stack and security/protocol layers process packets until bytes are ready for the app to read from its socket.
 
-**Lưu ý:** Nếu HTTP server sử dụng TLS termination ở proxy hoặc QUIC, đường đi có thể phân chia giữa nhiều process/máy và nhiều thành phần khác. Cấu trúc cụ thể không cố định.
+**Note:** if the HTTP server uses TLS termination at a proxy or QUIC, the path spans additional processes/machines and components. Real topologies vary.
 
-### Bước 2 — Scheduler cho thread hoặc event-loop task tiến hành
+### Step 2 — Scheduler runs a thread or event-loop task
 
-Khi socket có dữ liệu hoặc I/O hoàn tất, server được thông báo/đánh thức theo mô hình API. Scheduler cấp CPU cho thread phù hợp; runtime server cho một coroutine hoặc request handler tiếp tục nếu dùng async.
+When the socket becomes readable or I/O completes, the server is notified/woken per API model. The scheduler grants CPU to the appropriate thread; an async server resumes the corresponding coroutine or request handler.
 
-Không phải server phải tạo một OS thread mới cho từng request. Nó có thể dùng worker thread pool, process pool hoặc event loop.
+Servers need not spawn a new OS thread per request. They may use worker thread pools, process pools, or event loops.
 
-### Bước 3 — Runtime và thư viện phân tích giao thức
+### Step 3 — Runtime and libraries parse the protocol
 
-HTTP server/framework đọc bytes, phân tích header/body, kiểm tra độ dài/encoding và chuyển JSON thành kiểu dữ liệu của ngôn ngữ. Ví dụ trong Python có thể nhận `dict` và `list`.
+The HTTP server/framework reads bytes, parses headers/body, checks content length/encoding, and converts JSON into language data types (e.g., Python `dict` and `list`).
 
-Nếu JSON sai cú pháp hoặc body quá lớn, yêu cầu có thể bị từ chối **trước khi chạy logic đơn hàng**. Nếu có JSON hợp lệ nhưng `quantity=-3`, cần **validation nghiệp vụ** ở tầng ứng dụng.
+If JSON is malformed or the body exceeds limits, the request may be rejected **before running order logic**. If JSON is valid yet `quantity=-3`, **business validation** at the application layer must reject it.
 
-### Bước 4 — CPU thực hiện tính toán và runtime quản lý object
+### Step 4 — CPU executes calculations and runtime manages objects
 
-Giả sử đầu vào đã được xác nhận là hai dòng số nguyên không âm:
+Assuming inputs are validated as two non-negative integer lines:
 
 \[
 T=1250\times2+300\times3=3400.
 \]
 
-Runtime tạo/truy cập object số, list và dict theo ngôn ngữ; CPU thực thi chỉ thị máy của runtime hoặc mã đã biên dịch. Nếu một số giá trị nằm trong cache, phép cộng có thể gần như không cần I/O; không có lý do để gọi kernel **cho từng phép nhân**.
+The runtime creates/accesses numeric, list, and dict objects per language rules; the CPU executes machine instructions of the runtime or compiled code. If values sit in cache, addition needs virtually no I/O; there is no reason to invoke the kernel **for each multiplication**.
 
-### Bước 5 — Gọi database qua network hoặc IPC
+### Step 5 — Calling the database over network or IPC
 
-Thư viện database biến thao tác lưu thành giao thức của hệ quản trị. Nếu database là một process khác hoặc ở máy khác, OS xử lý socket/IPC. Máy chủ database có scheduler, runtime/native code, buffer pool, transaction manager và đường I/O đĩa của riêng nó.
+The database driver encodes the save operation into the DBMS protocol. If the DB lives in another process or host, the OS handles sockets/IPC. The DB server has its own scheduler, native/runtime code, buffer pool, transaction manager, and disk I/O path.
 
-Một câu lệnh SQL có thể dẫn đến:
+A single SQL statement may trigger:
 
-- Tra cứu chỉ mục.
-- Kiểm tra khóa duy nhất và ràng buộc.
-- Giữ lock hoặc kiểm tra phiên bản.
-- Ghi log giao dịch (WAL) và quản lý commit.
-- Trả xác nhận thành công hoặc lỗi.
+- Index lookups.
+- Unique key and constraint checks.
+- Locks or MVCC version checks.
+- Write-ahead log (WAL) writes and commit management.
+- Returning success acknowledgment or error.
 
-**“Ứng dụng đã gửi câu SQL” không tương đương “database đã commit”.** Phải chờ/kiểm tra phản hồi theo giao thức và quy định độ bền, nhất quán.
+**"The app sent the SQL statement" is not equal to "the database committed".** Always await/check the response per protocol and durability/consistency rules.
 
-### Bước 6 — Server tạo response
+### Step 6 — Server builds the response
 
-Sau khi lưu thành công, handler xây object phản hồi, serialize thành JSON bytes, rồi dùng HTTP server/socket gửi đi. CPU thực hiện những bước tính/serialize, OS và thiết bị chuyển dữ liệu.
+After saving successfully, the handler builds the response object, serializes it to JSON bytes, and sends it over the socket. The CPU handles formatting/serialization; the OS and NIC transmit the bytes.
 
 ```mermaid
 sequenceDiagram
@@ -1023,52 +1023,52 @@ sequenceDiagram
     participant A as App runtime + handler
     participant D as Database service
     C->>N: HTTP POST JSON
-    N->>A: Bytes sẵn sàng
-    A->>A: Parse và validate
-    A->>A: Tính total_minor = 3400
+    N->>A: Bytes ready
+    A->>A: Parse and validate
+    A->>A: Compute total_minor = 3400
     A->>D: INSERT/transaction
-    D-->>A: Commit/ack hoặc lỗi
+    D-->>A: Commit/ack or error
     A->>N: Serialize response
     N-->>C: HTTP response
 ```
 
-### Các lớp lỗi có thể xuất hiện
+### Failure modes across layers
 
-| Điểm hỏng | Biểu hiện có thể | Cần xử lý ở đâu? |
+| Failure point | Possible symptoms | Where to handle |
 | --- | --- | --- |
-| Network/client | Timeout, kết nối đứt, packet loss | Client/server timeout và giao thức |
-| HTTP/parser | JSON sai, body quá lớn | Framework và validation |
-| Business logic | Giá âm, số lượng quá giới hạn | Hợp đồng ứng dụng |
-| Runtime | Thiếu bộ nhớ, lỗi kiểu | Runtime/error handling |
-| Database | Trùng `order_id`, deadlock, hết quota | DB adapter/transaction/retry |
-| Storage | Thiết bị lỗi, đầy đĩa | OS/DB và giám sát |
-| Concurrency | Hai request tạo cùng đơn | Idempotency và uniqueness/transaction |
+| Network/client | Timeout, dropped connection, packet loss | Client/server timeouts and protocol |
+| HTTP/parser | Invalid JSON, oversized body | Framework and validation |
+| Business logic | Negative price, quantity out of bounds | Application contract |
+| Runtime | Out of memory, type error | Runtime/error handling |
+| Database | Duplicate `order_id`, deadlock, quota exceeded | DB adapter/transactions/retries |
+| Storage | Device error, disk full | OS/DB and monitoring |
+| Concurrency | Two requests create the same order | Idempotency and uniqueness/transactions |
 
-### Tại sao cần idempotency?
+### Why is idempotency needed?
 
-Nếu database **đã commit**, nhưng phản hồi HTTP bị mất, client có thể retry. Nếu server tạo thêm đơn hoặc thu tiền lần nữa, nghiệp vụ bị lặp.
+If the database **committed**, yet the HTTP response is lost, the client may retry. If the server creates a duplicate order or charges twice, business state corrupts.
 
-Một thiết kế dùng `order_id` hoặc một **idempotency key** có phạm vi rõ có thể đảm bảo những yêu cầu lặp được nhận biết và trả kết quả phù hợp, kết hợp **ràng buộc duy nhất và giao dịch**. Retry “trên lỗi mạng” không tự biến một lệnh có tác dụng phụ thành thao tác an toàn lặp.
+A design using `order_id` or a scoped **idempotency key** recognizes repeated requests and returns consistent results, backed by **unique constraints and transactions**. Retrying "on network error" never automatically makes a side-effecting call safe to repeat.
 
-### Tối ưu tại đúng điểm nghẽn
+### Optimizing at the real bottleneck
 
-Nếu mất 3 ms để parse/tính tổng nhưng 200 ms để chờ database, tối ưu phép cộng nhanh hơn 50% chỉ tiết kiệm tối đa khoảng 1,5 ms theo mô hình đơn giản. Có thể cần giảm round trip, sửa truy vấn/index, giới hạn tải hoặc tối ưu transaction trước.
+If parsing/summing takes 3 ms while waiting on the DB takes 200 ms, speeding up addition by 50% saves at most ~1.5 ms in a simple model. Focus first on reducing round-trips, fixing queries/indexes, bounding load, or tuning transactions.
 
-**Sức mạnh của tư duy nhiều tầng** là tìm đúng nơi cần can thiệp mà vẫn giữ nguyên hợp đồng kết quả.
+**The strength of multi-layer thinking** is intervening at the right layer while keeping result contracts intact.
 
-## 21. Case study thứ hai: chương trình dòng lệnh xử lý tệp lớn
+## 21. Second case study: a CLI program processing a large file
 
-Một chương trình cần tính tổng số dòng hợp lệ trong tệp văn bản rất lớn. Hai cách:
+A program needs to count valid lines in a massive text file. Two approaches:
 
 ```python
-# Cách 1: có thể giữ toàn bộ nội dung dưới dạng str trong RAM.
+# Approach 1: may retain entire contents as str objects in RAM.
 with open("events.txt", encoding="utf-8") as f:
     lines = f.readlines()
 valid_count = sum(1 for line in lines if line.startswith("OK "))
 ```
 
 ```python
-# Cách 2: đọc và xử lý từng dòng, không giữ toàn bộ tệp.
+# Approach 2: read and process line by line without holding the whole file.
 valid_count = 0
 with open("events.txt", encoding="utf-8") as f:
     for line in f:
@@ -1076,111 +1076,111 @@ with open("events.txt", encoding="utf-8") as f:
             valid_count += 1
 ```
 
-Hai cách đều duyệt `n` dòng theo một mô hình đơn giản, nhưng cách 1 giữ nhiều object chuỗi và tham chiếu list cùng lúc, còn cách 2 chỉ cần lưu dữ liệu dòng đang xử lý và buffer liên quan ở tầng I/O.
+Both scan `n` lines in a simple model, yet Approach 1 holds all string objects and list references simultaneously, whereas Approach 2 retains only the active line and I/O buffers.
 
-### Phân tích theo từng tầng
+### Layer-by-layer breakdown
 
-- **Ứng dụng/thuật toán:** kiểm tra tiền tố dòng.
-- **Runtime Python:** cấp phát chuỗi, thực hiện vòng lặp, decode UTF-8 và buffer.
-- **Kernel:** quyền tệp, file descriptor, page cache và yêu cầu đọc.
-- **Phần cứng:** DRAM/cache, thiết bị lưu trữ khi cần, CPU thực hiện kiểm tra.
+- **Application/algorithm:** check line prefix.
+- **Python runtime:** string allocation, loop iteration, UTF-8 decoding, buffering.
+- **Kernel:** file permissions, file descriptor, page cache, read requests.
+- **Hardware:** DRAM/caches, storage devices if needed, CPU checking bytes.
 
-### Vì sao cách 2 thường tiết kiệm RAM?
+### Why does Approach 2 normally save RAM?
 
-Nếu tệp có hàng triệu dòng, `readlines()` giữ một list tham chiếu tới nhiều chuỗi. Cách đọc streaming **không cần giữ mọi dòng**, do đó footprint ứng dụng có thể nhỏ hơn nhiều.
+For millions of lines, `readlines()` retains a list referencing millions of strings. Streaming **avoids holding all lines**, keeping the application memory footprint far smaller.
 
-Tuy nhiên, không nên nói “streaming chỉ dùng đúng O(1) byte với mọi đầu vào”: nếu có một dòng cực dài, buffer/chuỗi của dòng ấy có thể rất lớn; chi phí tính theo **độ dài dòng tối đa** và buffering. Nếu bài toán cần sắp xếp toàn bộ dữ liệu, việc xử lý streaming đơn giản còn có thể không đủ.
+However, do not claim "streaming always uses O(1) bytes for any input": an extraordinarily long single line still requires a huge buffer/string; memory scales with **maximum line length** and buffering. Furthermore, if the problem requires sorting the entire dataset, single-pass streaming alone won't suffice.
 
-### Khi nào nút thắt thay đổi?
+### When does the bottleneck shift?
 
-- Với ổ đĩa lạnh và tệp rất lớn, đọc storage có thể chi phối.
-- Với dữ liệu đã nằm trong page cache, CPU decode và phân tích dòng có thể chi phối.
-- Với tệp nén, chi phí giải nén có thể thay đổi cân bằng CPU/I/O.
-- Với nhiều process cùng đọc, RAM bandwidth và I/O queue có thể trở thành giới hạn chung.
+- On cold storage with huge files, storage reads can dominate.
+- When data already sits in page cache, CPU decoding and line parsing can dominate.
+- On compressed files, decompression shifts the CPU/I/O balance.
+- With many concurrent readers, RAM bandwidth and I/O queues can become shared limits.
 
-Vì vậy trước khi tối ưu, cần đo đúng môi trường và workload.
+Therefore, measure in the actual target environment and workload before optimizing.
 
-## 22. ISA, ABI, API và runtime contract khác nhau thế nào?
+## 22. How do ISA, ABI, API, and runtime contracts differ?
 
-Một nguồn nhầm lẫn lớn là nhiều tầng đều có “giao diện”, nhưng **đối tượng sử dụng và nội dung bảo đảm** khác nhau.
+A major source of confusion is that many layers have "interfaces", yet their **consumers and guarantees** differ.
 
-### ISA — giao diện phần cứng cho mã máy
+### ISA — hardware interface for machine code
 
-**Instruction Set Architecture** mô tả chỉ thị, thanh ghi, cơ chế ngoại lệ và những hành vi kiến trúc mà mã máy sử dụng. Một executable chứa mã máy x86-64 không tự chạy trực tiếp như mã native AArch64 nếu không có biên dịch lại, binary translation hoặc môi trường tương thích.
+The **Instruction Set Architecture** specifies instructions, registers, exception mechanisms, and architectural behavior used by machine code. An x86-64 binary does not run natively on AArch64 without recompilation, binary translation, or a compatibility layer.
 
-### ABI — quy ước tương tác ở mức nhị phân
+### ABI — binary-level interaction conventions
 
-**Application Binary Interface** có thể quy định:
+The **Application Binary Interface** specifies:
 
-- Cách truyền tham số và trả kết quả qua thanh ghi/stack.
-- Cách bố trí stack frame, alignment, layout của kiểu dữ liệu.
-- Tên symbol, quy tắc liên kết thư viện và một số quy ước xử lý ngoại lệ.
-- Giao diện syscall hoặc binary interface khác theo nền tảng.
+- How arguments pass and results return via registers/stack.
+- Stack frame layout, alignment, and type layouts.
+- Symbol naming, library linking rules, and exception-unwinding conventions.
+- Syscall interfaces or platform binary conventions.
 
-Hai thư viện được biên dịch cho cùng ISA nhưng **ABI không tương thích** có thể vẫn không gọi nhau đúng. Ví dụ có thể khác về calling convention, cách đặt tên symbol hoặc layout một struct.
+Two libraries compiled for the same ISA yet **incompatible ABIs** can fail to call each other properly—for instance, differing in calling conventions, symbol mangling, or struct layout.
 
-### API — hợp đồng lập trình ở mức nguồn
+### API — source-level programming contract
 
-Một API như:
+An API like:
 
 ```python
 def read_config(path: str) -> dict[str, str]:
     ...
 ```
 
-cam kết về cách gọi và ý nghĩa kết quả ở mức chương trình. Hai implementation có thể cung cấp cùng API nhưng được biên dịch cho ISA khác nhau, hoặc dùng OS syscall khác nhau.
+commits to how callers invoke it and what results mean at the program level. Two implementations can share the same API while compiled for different ISAs or using different OS syscalls.
 
-### Runtime contract — ngữ nghĩa ngôn ngữ và thư viện
+### Runtime contract — language and library semantics
 
-Python `list.append`, Java `synchronized`, JavaScript `Promise` hay Rust ownership dựa trên các quy tắc ngôn ngữ/runtime. Cách hiện thực có thể dùng CPU, kernel, heap và thư viện native theo nhiều cách mà vẫn phải giữ **ngữ nghĩa được cam kết**.
+Python `list.append`, Java `synchronized`, JavaScript `Promise`, or Rust ownership rely on language/runtime rules. Implementations can leverage CPU, kernel, heap, and native libraries differently while preserving **promised semantics**.
 
-### Bảng phân biệt
+### Distinction table
 
-| Lớp hợp đồng | Người dùng chính | Ví dụ lỗi khi không tương thích |
+| Contract layer | Primary consumer | Example incompatibility error |
 | --- | --- | --- |
-| ISA | Mã máy và CPU | Chạy chỉ thị không được CPU hỗ trợ |
-| ABI | Object code, thư viện native, loader | Tham số bị đọc sai, struct khác layout |
-| OS system-call API | Runtime/thư viện/ứng dụng gọi OS | Syscall không có hoặc tham số không hợp lệ |
-| Language runtime | Mã ngôn ngữ, thư viện | Bytecode/runtime version không tương thích |
-| Application API | Các module/client nghiệp vụ | Đổi đơn vị tiền, thay ngữ nghĩa lỗi |
+| ISA | Machine code and CPU | Executing an unsupported CPU instruction |
+| ABI | Object code, native libs, loader | Misread arguments, mismatched struct layout |
+| OS syscall API | Runtimes/libraries/apps calling OS | Missing syscall or invalid parameters |
+| Language runtime | Language code and libraries | Incompatible bytecode/runtime versions |
+| Application API | Business modules/clients | Changed currency units, altered error semantics |
 
-**Tính portable** có nhiều cấp: mã nguồn có thể portable, binary chưa chắc portable; API có thể giống nhau, hành vi của filesystem hoặc OS scheduler vẫn có điểm khác.
+**Portability** has multiple levels: source code may be portable while binaries are not; APIs may match while filesystem or OS scheduler semantics differ slightly.
 
-## 23. Khi hệ thống lỗi: truy tìm đúng tầng
+## 23. When a system fails: tracing to the right layer
 
-Hãy giả sử một dịch vụ thỉnh thoảng trả HTTP 500 khi lưu dữ liệu. Không nên lập tức kết luận “CPU hỏng”, “Python chậm” hay “database luôn sai”. Cần đặt giả thuyết theo đường dữ liệu và kiểm chứng.
+Suppose a service occasionally returns HTTP 500 when saving data. Do not immediately jump to "broken CPU", "Python is slow", or "database is always buggy". Form hypotheses along the data path and verify them.
 
-### Một sơ đồ chẩn đoán khái niệm
+### A conceptual diagnostic flowchart
 
 ```mermaid
 flowchart TD
-    A["Request lỗi hoặc chậm"] --> B{"Handler đã được gọi?"}
-    B -- "Không" --> C["Kiểm tra proxy, kết nối, TLS, server queue"]
-    B -- "Có" --> D{"Lỗi trước khi truy vấn DB?"}
-    D -- "Có" --> E["Kiểm tra parse, validation, runtime exceptions"]
-    D -- "Không" --> F{"DB đã commit?"}
-    F -- "Không rõ" --> G["Trace transaction, timeout, idempotency"]
-    F -- "Đã commit" --> H["Kiểm tra serialize, network response và retry"]
-    F -- "Chưa commit" --> I["Kiểm tra constraint, lock, storage và DB error"]
+    A["Request failed or slow"] --> B{"Was handler reached?"}
+    B -- "No" --> C["Check proxy, connection, TLS, server queue"]
+    B -- "Yes" --> D{"Failed before DB query?"}
+    D -- "Yes" --> E["Check parsing, validation, runtime exceptions"]
+    D -- "No" --> F{"Did DB commit?"}
+    F -- "Unknown" --> G["Trace transaction, timeout, idempotency"]
+    F -- "Committed" --> H["Check serialization, network response, retries"]
+    F -- "Not committed" --> I["Check constraints, locks, storage, DB errors"]
 ```
 
-### Đừng nhầm lỗi tầng thấp với ý nghĩa nghiệp vụ
+### Do not confuse low-level faults with business meaning
 
-| Biểu hiện | Có thể bắt nguồn từ | Cách kiểm tra |
+| Symptom | Possible origin | How to check |
 | --- | --- | --- |
-| `PermissionError` khi mở tệp | Quyền filesystem/sandbox hoặc đường dẫn | Quyền hiệu lực, owner, path, sandbox |
-| `UnicodeDecodeError` | Bytes không đúng encoding đã chọn | Encoding và dữ liệu nguồn |
-| `ConnectionTimeout` | Network, server load, policy timeout | RTT, logs, trace, queue |
-| `MemoryError`/OOM | Object growth, giới hạn RAM/cgroup, allocator | Heap/RSS, usage, cgroup/OS logs |
-| Tăng CPU bất thường | Vòng lặp, GC, spin lock, retry | CPU profiler, stack traces |
-| Ghi dữ liệu thành công nhưng client báo lỗi | Mất response hoặc lỗi sau commit | Transaction IDs, idempotency keys |
-| Kết quả sai dù không exception | Logic, kiểu số, concurrency, cache stale | Contract tests, tracing, invariants |
+| `PermissionError` opening file | Filesystem/sandbox permissions or path | Effective permissions, owner, path, sandbox |
+| `UnicodeDecodeError` | Bytes invalid under chosen encoding | Encoding and source data |
+| `ConnectionTimeout` | Network, server load, timeout policy | RTT, logs, traces, queues |
+| `MemoryError`/OOM | Object growth, RAM/cgroup limits, allocator | Heap/RSS, usage, cgroup/OS logs |
+| Sudden CPU spike | Loops, GC, spin locks, retries | CPU profiler, stack traces |
+| Data saved yet client saw error | Lost response or post-commit error | Transaction IDs, idempotency keys |
+| Wrong result without exception | Logic, numeric types, concurrency, stale cache | Contract tests, tracing, invariants |
 
-Không có dấu hiệu nào xác định **một nguyên nhân duy nhất**. Cần đủ dữ liệu: log theo request, trace theo span, số liệu hệ thống, kết quả kiểm tra và điều kiện tái hiện.
+No single symptom pinpoints **one unique root cause**. Gather request logs, span traces, system metrics, test results, and reproduction conditions.
 
-### Thiết lập ngân sách thời gian của một request
+### Building a request time budget
 
-Một request có thể gồm:
+A request may consist of:
 
 \[
 T_{\mathrm{total}}
@@ -1188,464 +1188,464 @@ T_{\mathrm{total}}
 +T_{\mathrm{DB}}+T_{\mathrm{serialize}}+T_{\mathrm{network}}.
 \]
 
-Đây là phép phân rã *khái niệm* cho các bước chủ yếu tuần tự. Trong hệ thống có chồng lấp I/O/tính toán, không thể luôn cộng các số đo span một cách đơn giản do thời gian có thể trùng lặp.
+This is a *conceptual* breakdown for mostly sequential steps. In systems overlapping I/O and computation, span durations cannot simply be summed because intervals overlap.
 
-Một số câu hỏi chẩn đoán tốt:
+Good diagnostic questions:
 
-1. Thời gian chủ yếu dành **chạy CPU** hay **chờ**?
-2. Nếu chờ, đang chờ **I/O, khóa, CPU, bộ nhớ hay giới hạn ngoài**?
-3. Đã có **trạng thái phía máy chủ** đổi trước khi timeout chưa?
-4. Có bản ghi/sự kiện nào xác nhận transaction thành công không?
-5. Có phát sinh nhiều request lặp vì retry, khiến tải tăng thêm?
+1. Is time mostly spent **running on CPU** or **waiting**?
+2. If waiting, waiting on **I/O, locks, CPU, memory, or external limits**?
+3. Did **server-side state** already change before the timeout?
+4. Is there a record/event confirming transaction success?
+5. Are retries generating extra duplicate requests, amplifying load?
 
-### Cơ chế retry có thể khuếch đại lỗi
+### Retries can amplify failures
 
-Nếu database chậm, ứng dụng tăng retry không giới hạn, số request có thể tăng và làm database càng chậm. Hệ thống cần **giới hạn retry, backoff, jitter, timeout và kiểm soát idempotency** theo loại thao tác.
+If the database slows down and the app retries without bounds, request volume surges and slows the database even further. Systems need **bounded retries, backoff, jitter, timeouts, and idempotency controls** matched to operation types.
 
-Tất cả đều là vấn đề phối hợp giữa **logic ứng dụng, runtime quản lý request, scheduler và tài nguyên phần cứng/OS**.
+All of these require coordination among **application logic, runtime request handling, OS scheduling, and hardware/OS resources**.
 
-## 24. Những ngộ nhận thường gặp
+## 24. Common misconceptions
 
-### “CPU đọc trực tiếp và hiểu mã Python”
+### "The CPU reads and understands Python directly"
 
-Không. CPU thực thi mã máy; interpreter, compiler hoặc runtime hiện thực ý nghĩa của Python bằng mã máy và các dịch vụ liên quan.
+No. The CPU executes machine code; an interpreter, compiler, or runtime implements Python's semantics using machine code and supporting services.
 
-### “Kernel là một chương trình chạy trên CPU thứ hai”
+### "The kernel is a program running on a second CPU"
 
-Không mặc định. Kernel và mã user được các CPU core thực thi theo cơ chế đặc quyền, ngắt và lập lịch. Kernel không phải một máy tính riêng.
+Not by default. Kernel and user code share the same CPU cores via privilege modes, interrupts, and scheduling. The kernel is not a separate physical computer.
 
-### “Mọi phép toán đều cần system call”
+### "Every computation needs a system call"
 
-Không. Tính toán trong thanh ghi/cache và nhiều thao tác user-space chạy không cần vào kernel tại mỗi bước.
+No. Arithmetic in registers/caches and many user-space operations run without entering the kernel on every step.
 
-### “Một system call đồng nghĩa tạo process mới”
+### "One system call means creating a new process"
 
-Không. System call chuyển quyền thực thi để dùng dịch vụ OS; process creation chỉ là **một nhóm chức năng** cụ thể.
+No. System calls switch privilege to invoke OS services; process creation is just **one specific category** of syscalls.
 
-### “System call luôn làm thread bị context switch”
+### "A system call always triggers a thread context switch"
 
-Không. Kernel có thể phục vụ rồi trả về cùng thread; context switch xảy ra khi scheduler thực sự chuyển luồng thực thi.
+No. The kernel can serve the call and return to the same thread; a context switch happens when the scheduler switches to a different execution thread.
 
-### “Process và thread là một”
+### "Processes and threads are the same"
 
-Không. Process là ranh giới tài nguyên/address space; thread là luồng điều khiển. Nhiều thread thường chia sẻ address space trong cùng process.
+No. A process is a resource/address-space boundary; a thread is a control stream. Multiple threads typically share the address space within one process.
 
-### “Đồng thời nghĩa là nhiều core chạy cùng lúc”
+### "Concurrency means multiple cores running at once"
 
-Không. Đồng thời có thể là xen kẽ trên một core. Song song vật lý cần khả năng thực thi đồng thời thực tế.
+No. Concurrency can be interleaved execution on a single core. Physical parallelism requires actual simultaneous execution hardware.
 
-### “Thread bị block là đang dùng hết một CPU core”
+### "A blocked thread is burning 100% of a CPU core"
 
-Không. Chờ I/O hoặc lock có thể cho phép scheduler chạy thread khác. Tuy nhiên polling/spin loop lại có thể tiêu tốn CPU.
+No. Waiting on I/O or a lock lets the scheduler run another thread. Conversely, busy-polling/spin loops can burn high CPU.
 
-### “Biến cục bộ luôn lưu trên stack”
+### "Local variables always live on the stack"
 
-Không. Compiler có thể dùng register hoặc tối ưu bỏ biến, và object được tham chiếu bởi local name có thể nằm trên heap.
+No. Compilers may use registers or optimize variables away, and objects referenced by local names can live on the heap.
 
-### “Heap là toàn bộ RAM của tiến trình”
+### "The heap is the process's entire RAM"
 
-Không. Process còn có stack, code, mapping, dữ liệu tĩnh, page cache liên quan và các vùng tài nguyên khác.
+No. Processes also have stacks, code, mappings, static data, associated page cache, and other resource regions.
 
-### “TLB miss nghĩa là phải đọc đĩa”
+### "A TLB miss means reading from disk"
 
-Không. TLB miss có thể được xử lý bằng page-table walk khi trang đã ánh xạ hợp lệ trong RAM.
+No. A TLB miss can resolve via a page-table walk when the page already has a valid RAM mapping.
 
-### “Page fault luôn là segmentation fault”
+### "Page faults are always segmentation faults"
 
-Không. Nhiều page fault hợp lệ được OS xử lý để cấp trang hoặc nạp dữ liệu. Truy cập trái quyền/không hợp lệ có thể dẫn tới lỗi bị báo cho tiến trình.
+No. Many valid page faults are handled transparently by the OS to allocate or load pages. Unauthorized/invalid accesses can trigger process error signals.
 
-### “`malloc` luôn gọi kernel và cấp phát RAM vật lý ngay”
+### "`malloc` always calls the kernel and allocates physical RAM immediately"
 
-Không. Allocator có thể dùng vùng nhớ đã lấy trước, OS có thể cấp phát trang theo nhu cầu và các nền tảng có quy tắc khác nhau.
+No. Allocators reuse pre-allocated pools, OSes allocate physical pages lazily on touch, and platforms differ in rules.
 
-### “Đọc tệp lần hai nhanh hơn là vì CPU đã ghi nhớ toàn bộ”
+### "Reading a file a second time is faster because the CPU memorized it all"
 
-Không hẳn. Page cache của OS, cache thiết bị và buffering runtime có thể góp phần. CPU cache không phải nơi duy nhất lưu dữ liệu được đọc lại.
+Not quite. The OS page cache, device caches, and runtime buffering contribute. CPU caches are not the only place caching re-read data.
 
-### “File `write` thành công nghĩa là mất điện không mất dữ liệu”
+### "Successful file `write` means data survives power loss"
 
-Không. Các tầng buffer, cache, filesystem và thiết bị có bảo đảm bền vững riêng. `flush` user-space cũng không nhất thiết tương đương `fsync`.
+No. Buffer layers, caches, filesystems, and devices have separate durability guarantees. User-space `flush` also differs from `fsync`.
 
-### “DMA nghĩa là CPU không làm gì cho I/O”
+### "DMA means the CPU does zero work for I/O"
 
-Không. CPU vẫn có thể phải cấu hình yêu cầu, quản lý bộ đệm, driver, completion, copy dữ liệu, đồng bộ và error handling.
+No. The CPU still configures requests, manages buffers, runs drivers, handles completions, copies data if needed, synchronizes, and handles errors.
 
-### “Một socket send thành công nghĩa là server đã xử lý request”
+### "Successful `socket.send` means the server processed the request"
 
-Không. Send không tự xác nhận ứng dụng bên kia đã nhận và commit nghiệp vụ.
+No. `send` does not confirm the peer application received or committed business state.
 
-### “Async tự làm đoạn mã CPU-bound nhanh hơn trên nhiều core”
+### "Async automatically speeds up CPU-bound code across multiple cores"
 
-Không. Async chủ yếu giúp **phối hợp chờ bất đồng bộ**; CPU parallelism cần cơ chế và tài nguyên thực thi phù hợp.
+No. Async primarily helps **overlap asynchronous waits**; CPU parallelism requires suitable parallel mechanisms and execution resources.
 
-### “GIL bảo đảm mọi cập nhật trạng thái Python đều nguyên tử”
+### "The GIL makes every Python state update atomic"
 
-Không. Các thao tác nhiều bước trên trạng thái chia sẻ vẫn cần thiết kế đồng bộ đúng; cách triển khai Python còn có thể thay đổi theo phiên bản/build.
+No. Multi-step updates on shared state still need proper synchronization; Python implementations also vary across versions and builds.
 
-### “Container có kernel riêng như VM”
+### "Containers have their own separate kernel like VMs"
 
-Không trong mô hình Linux container thông thường. Container chia sẻ kernel host, còn VM có thể chạy guest kernel riêng trên phần cứng ảo hóa.
+Not in standard Linux container models. Containers share the host kernel, whereas VMs can run separate guest kernels on virtualized hardware.
 
-### “Có kiểu dữ liệu hợp lệ thì nghiệp vụ luôn đúng”
+### "Valid data types guarantee business logic is correct"
 
-Không. Hệ thống kiểu giúp loại trừ một số thao tác sai, nhưng không chứng minh phân quyền, số dư, thứ tự hoặc giao dịch chính xác.
+No. Type systems reject certain invalid operations, yet do not verify authorization, balances, ordering, or transactions.
 
-### “Chỉ cần tăng số core là hệ thống tăng tốc tuyến tính”
+### "Just doubling core count scales system speed linearly"
 
-Không. Phần tuần tự, memory bandwidth, lock, I/O, queue và overhead song song hạn chế tăng tốc.
+No. Serial fractions, memory bandwidth, locks, I/O, queues, and parallel overhead limit speedup.
 
-### “CPU thấp nghĩa là chương trình không có vấn đề hiệu năng”
+### "Low CPU usage means there is no performance problem"
 
-Không. Nó có thể đang chờ network, disk, lock, timer hoặc bị rate limit. Đo đúng bottleneck mới là bước đầu.
+No. The program could be stalled on network, disk, locks, timers, or rate limits. Locating the real bottleneck comes first.
 
-## 25. Bài tập thực hành: lần theo các tầng thực thi
+## 25. Practice exercises: tracing execution layers
 
-Hãy làm trước khi xem đáp án. Với mỗi bài, chỉ rõ **phần nào do ứng dụng, runtime, kernel hay phần cứng đảm trách**; nếu cần đưa ra số liệu, ghi các giả định của phép tính.
+Solve before checking answers. For each exercise, specify **which parts are handled by the application, runtime, kernel, or hardware**; when giving numbers, state assumptions explicitly.
 
-**Bài 1 — Các tầng.** Một chương trình Python gọi `print("OK")`. Hãy mô tả ít nhất ba tầng liên quan từ mã nguồn tới việc ký tự xuất hiện ở terminal. CPU có hiểu trực tiếp từ khóa `print` của Python không?
+**Exercise 1 — Layers.** A Python program calls `print("OK")`. Describe at least three layers involved from source code to characters appearing on the terminal. Does the CPU directly understand Python's `print` keyword?
 
-**Bài 2 — ISA và ABI.** Hai máy có CPU cùng ISA nhưng hệ điều hành và ABI khác nhau. Có thể khẳng định cùng một executable native luôn chạy được trên cả hai không? Vì sao?
+**Exercise 2 — ISA and ABI.** Two machines have CPUs with the same ISA yet different operating systems and ABIs. Can we claim the same native executable always runs on both? Why?
 
-**Bài 3 — Biên dịch và thông dịch.** Giải thích vì sao nói “Python không bao giờ biên dịch” là sai đối với CPython thông thường. Bytecode CPython có phải chính là lệnh CPU của mọi kiến trúc không?
+**Exercise 3 — Compilation and interpretation.** Explain why saying "Python is never compiled" is wrong for standard CPython. Is CPython bytecode the native CPU instruction set of every architecture?
 
-**Bài 4 — System call.** Một ứng dụng tính `a+b` rồi mở tệp. Phần nào có thể chạy hoàn toàn trong user mode và phần nào thường cần kernel? Một system call có bắt buộc tạo process mới không?
+**Exercise 4 — System calls.** An application computes `a+b` and then opens a file. Which part can run entirely in user mode and which typically requires the kernel? Does a system call always create a new process?
 
-**Bài 5 — Process và thread.** Một máy chủ chạy hai process của cùng executable, mỗi process có bốn OS thread. Hỏi có bao nhiêu process và bao nhiêu thread trong ví dụ? Những thread nào thường chia sẻ không gian địa chỉ?
+**Exercise 5 — Processes and threads.** A server runs two processes of the same executable, each with four OS threads. How many processes and threads exist in the example? Which threads typically share an address space?
 
-**Bài 6 — Context switch.** Hãy phân biệt (a) thread gọi `read` và nhận kết quả ngay, (b) thread gọi `read` và bị block đợi dữ liệu, scheduler chuyển sang thread khác. Trường hợp nào rõ ràng có context switch?
+**Exercise 6 — Context switches.** Distinguish (a) a thread calling `read` and receiving cached data immediately, and (b) a thread calling `read`, blocking on I/O, and the scheduler switching to another thread. Which clearly involves a context switch?
 
-**Bài 7 — TLB và page fault.** Một CPU tra cứu địa chỉ ảo không thấy trong TLB nhưng page table có ánh xạ hợp lệ. Có nhất thiết xảy ra page fault hoặc truy cập đĩa không?
+**Exercise 7 — TLB and page faults.** A CPU looks up a virtual address, misses in the TLB, yet the page table holds a valid mapping. Must a page fault or disk read occur?
 
-**Bài 8 — Đếm trang.** Một vùng dữ liệu liên tiếp 64 KiB được căn chỉnh trang, trang có kích thước 4 KiB. Vùng đó cần bao nhiêu trang để chứa dữ liệu? Con số ấy có tự bảo đảm các trang đã có sẵn trong RAM không?
+**Exercise 8 — Counting pages.** A contiguous page-aligned data region is 64 KiB, with 4 KiB pages. How many pages does the region span? Does that number guarantee all pages are already resident in RAM?
 
-**Bài 9 — Cache line.** Một mảng số nguyên 64 bit được căn chỉnh và lưu liên tiếp, cache line 64 byte. Mỗi line tối đa chứa bao nhiêu phần tử nguyên vẹn theo giả định không có padding? Điều này liên quan gì tới locality?
+**Exercise 9 — Cache lines.** A contiguous, aligned array of 64-bit integers with 64-byte cache lines. At most how many whole elements fit per line assuming no padding? How does this relate to locality?
 
-**Bài 10 — Bộ nhớ và bố trí dữ liệu.** Một mảng dày đặc 2 triệu phần tử, mỗi phần tử 8 byte. Tính payload thập phân MB. Vì sao một `list[int]` Python không nhất thiết có footprint đúng bằng phép tính đó?
+**Exercise 10 — Memory and data layout.** A dense array of 2 million elements, 8 bytes each. Compute decimal MB payload. Why does a Python `list[int]` not necessarily have a footprint equal to that calculation?
 
-**Bài 11 — Blocking.** Trong mô hình thread OS thông thường, một thread đợi I/O trong trạng thái blocked có phải đang dùng 100% CPU core không? Khi nào một cách đợi có thể tiêu tốn CPU cao?
+**Exercise 11 — Blocking.** In ordinary OS thread models, does a thread blocked waiting on I/O burn 100% of a CPU core? When can waiting consume high CPU?
 
-**Bài 12 — Async.** Hai coroutine mỗi cái `await asyncio.sleep(1)` có thể có khoảng thời gian chờ chồng lấp. Từ điều đó có thể kết luận hai phép tính CPU-bound thuần Python sẽ được chạy song song trên hai core nhờ cùng một event loop không?
+**Exercise 12 — Async.** Two coroutines each call `await asyncio.sleep(1)` and overlap their wait times. From that, can we conclude two pure-Python CPU-bound computations run in parallel on two cores via one event loop?
 
-**Bài 13 — Lost update.** Hai thread cùng đọc bộ đếm 10, tính 11 rồi ghi 11. Kết quả cuối là bao nhiêu? Cần loại cơ chế nào để hai phép tăng liên tiếp có thể được bảo đảm đúng?
+**Exercise 13 — Lost updates.** Two threads both read counter 10, compute 11, and write 11. What is the final value? What kind of mechanism is needed to ensure two consecutive increments are preserved?
 
-**Bài 14 — Cập nhật tồn kho.** Một cửa hàng chỉ còn 1 sản phẩm. Hai request đồng thời gọi `if stock > 0: stock -= 1`. Vì sao check riêng và update riêng không đủ? Nêu một giải pháp trong một tiến trình và một giải pháp trong SQL.
+**Exercise 14 — Inventory updates.** A store has 1 item left. Two concurrent requests call `if stock > 0: stock -= 1`. Why are separate check and update insufficient? Name one solution in a single process and one in SQL.
 
-**Bài 15 — File read.** Khi chương trình đọc file lần thứ hai nhanh hơn lần đầu, có thể là nhờ những cache/buffer nào? `read` ở Python có bắt buộc tương ứng chính xác một syscall `read` của OS không?
+**Exercise 15 — File reads.** When a second file read is faster than the first, which caches/buffers might be responsible? Does one Python `read` call strictly equal one OS `read` syscall?
 
-**Bài 16 — File và encoding.** Kernel đọc thành công bytes của file, nhưng Python báo `UnicodeDecodeError` khi dùng UTF-8. Tầng nào đang báo dữ liệu không thỏa quy tắc? Điều đó có chứng minh SSD hỏng không?
+**Exercise 16 — Files and encoding.** The kernel successfully reads file bytes, yet Python raises `UnicodeDecodeError` with UTF-8. Which layer reports invalid data? Does that prove the SSD is failing?
 
-**Bài 17 — Độ bền.** Một lời gọi `write` trả thành công và `flush` đã được gọi ở user space. Có thể kết luận dữ liệu chắc chắn còn nguyên sau khi mất điện đột ngột không? Cần xem thêm gì?
+**Exercise 17 — Durability.** A `write` call returns success and `flush` was called in user space. Can we conclude the data will definitely survive sudden power loss? What else must be checked?
 
-**Bài 18 — DMA.** Một NIC sử dụng DMA để đưa dữ liệu vào RAM. CPU có hoàn toàn không tham gia quá trình nhận không? Vì sao quyền truy cập DMA quan trọng?
+**Exercise 18 — DMA.** A NIC uses DMA to place packet data into RAM. Is the CPU completely uninvolved in receiving? Why do DMA access permissions matter?
 
-**Bài 19 — HTTP.** Client gọi `socket.send` thành công, nhưng response bị timeout. Có thể chắc chắn server chưa xử lý hoặc database chưa commit không? Khi retry thao tác tạo đơn, cần bảo vệ gì?
+**Exercise 19 — HTTP.** A client calls `socket.send` successfully, yet the response times out. Can we be sure the server did not process or the database did not commit? When retrying order creation, what protection is needed?
 
-**Bài 20 — CPU và I/O.** Một ứng dụng thực hiện 1.000 request mạng tuần tự, mỗi request có khoảng 5 ms latency tính trong mô hình giản lược, bỏ qua chi phí khác. Thời gian tối thiểu theo phép cộng tuần tự xấp xỉ bao nhiêu giây? Vì sao batching/concurrency có thể giúp nhưng không miễn phí?
+**Exercise 20 — CPU and I/O.** An app makes 1,000 sequential network requests, each taking ~5 ms latency in a simplified model ignoring other overhead. Roughly how many seconds is the sequential sum? Why do batching/concurrency help yet aren't free?
 
-**Bài 21 — Amdahl.** Nếu `75%` thời gian có thể song song hóa vô hạn, phần còn lại không đổi, tốc độ tăng tối đa theo Amdahl là bao nhiêu? Có đạt được mức đó với bốn core thực tế không?
+**Exercise 21 — Amdahl.** If `75%` of time can be parallelized infinitely while the rest stays fixed, what is maximum speedup per Amdahl? Can that ceiling be reached with 4 real cores?
 
-**Bài 22 — Quan sát.** Một request mất 2 giây wall-clock nhưng process chỉ dùng 20 ms CPU time cho yêu cầu trong điều kiện cô lập. Nên điều tra những nguồn chờ nào trước khi tối ưu phép nhân và phép cộng?
+**Exercise 22 — Observation.** A request takes 2 seconds wall-clock yet the process consumes only 20 ms CPU time in isolation. Which wait sources should be investigated before optimizing multiplications and additions?
 
-**Bài 23 — Container và VM.** Một container Linux và một VM dùng cùng máy chủ có sử dụng kernel theo cùng cách không? Cần tránh nhầm lẫn nào khi chọn biện pháp cô lập?
+**Exercise 23 — Containers and VMs.** Do a Linux container and a VM on the same host use kernels the same way? What misconception must be avoided when choosing isolation boundaries?
 
-**Bài 24 — Vòng đời dữ liệu.** Một process kết thúc bất thường sau khi ghi vào bộ đệm Python nhưng trước khi gọi các thao tác bảo đảm ghi bền phù hợp. Có thể suy rằng mọi bytes đã vào disk không? Những tài nguyên nào thường được OS thu hồi khi process kết thúc?
+**Exercise 24 — Data lifecycles.** A process crashes after writing to a Python buffer and before calling proper durable sync operations. Can we assume all bytes reached disk? Which resources does the OS normally reclaim when a process exits?
 
-**Bài 25 — Tính tổng đơn hàng.** Với hai dòng `(1250,2)` và `(300,3)`, tính tổng. Nếu database đã commit nhưng client không nhận được response, logic tính tổng có cần thay đổi để xử lý retry không? Hệ thống cần thêm cam kết nào?
+**Exercise 25 — Order total and retries.** Given lines `(1250,2)` and `(300,3)`, compute the total. If the database committed yet the client lost the response, does the summation logic need changing to handle retries? What additional guarantees does the system need?
 
-**Bài 26 — Stream file lớn.** Vì sao `for line in f` thường cần RAM ứng dụng ít hơn `f.readlines()`? Có được khẳng định cách streaming dùng hằng số byte không phụ thuộc độ dài dòng không?
+**Exercise 26 — Streaming large files.** Why does `for line in f` usually use far less app RAM than `f.readlines()`? Can we claim streaming uses constant bytes independent of line length?
 
-**Bài 27 — Lỗi phân quyền.** Một process có con trỏ hợp lệ trong vùng heap của chính nó nhưng user không có quyền đọc file `secret.txt`. Vì sao việc sở hữu địa chỉ heap không cho phép bypass cơ chế bảo vệ file của OS?
+**Exercise 27 — Authorization vs. RAM addresses.** A process holds a valid pointer into its own heap, yet the user lacks permission to read `secret.txt`. Why does owning a heap address not bypass OS file permissions?
 
-**Bài 28 — Số core và năng suất.** Một chương trình xử lý mảng liên tiếp lớn, CPU không sử dụng hết ALU nhưng băng thông DRAM đã ở giới hạn. Tăng số thread tính toán có chắc tăng throughput không? Nêu giải pháp khác.
+**Exercise 28 — Cores and throughput.** A program scans a large contiguous array; CPU ALUs are underutilized while DRAM bandwidth is saturated. Will adding compute threads surely raise throughput? Suggest other remedies.
 
-**Bài 29 — ABI/đường gọi.** Một thư viện native được biên dịch với quy ước truyền tham số và layout struct khác chương trình gọi. Dù hai bên cùng ISA, điều gì có thể xảy ra? API ở mã nguồn có đủ để bảo đảm binary compatibility không?
+**Exercise 29 — ABI/call boundary.** A native library was compiled with a different calling convention and struct layout than the caller. Even on the same ISA, what can go wrong? Is matching source-level API enough for binary compatibility?
 
-**Bài 30 — Câu hỏi tổng hợp.** Hãy tự vẽ đường đi của một request HTTP nhận JSON, phân tích dữ liệu, truy vấn SQL rồi trả JSON. Gắn nhãn **CPU, RAM/cache, runtime, kernel, socket/NIC, database, storage** và nêu một lỗi có thể phát sinh tại mỗi tầng.
+**Exercise 30 — Synthesis.** Sketch the path of an HTTP request receiving JSON, parsing data, running SQL, and returning JSON. Label **CPU, RAM/cache, runtime, kernel, socket/NIC, database, storage** and state one possible failure at each layer.
 
-## 26. Đáp án và giải thích bài tập
+## 26. Answers and explanations
 
-### Bài 1 — Mã nguồn tới terminal
+### Exercise 1 — Source to terminal
 
-Runtime/interpreter Python hiểu và thực thi lời gọi `print`; mã máy của runtime chạy trên CPU, xử lý chuỗi và gọi giao diện output. Thư viện I/O và OS chuyển bytes đến stdout (terminal, pipe hoặc file tùy cấu hình), thiết bị/ứng dụng terminal hiển thị ký tự. **CPU không trực tiếp hiểu tên `print` của Python**.
+The Python runtime/interpreter parses and executes `print("OK")`; runtime machine code runs on the CPU, formats strings, and calls output APIs. I/O libraries and the OS deliver bytes to stdout (terminal, pipe, or file per config), and the terminal app/device renders characters. **The CPU does not directly understand Python's `print` keyword.**
 
-### Bài 2 — ISA không đồng nghĩa ABI
+### Exercise 2 — ISA does not equal ABI
 
-**Không.** Dù cùng ISA, executable có thể dùng định dạng file, ABI, loader, thư viện và syscall khác. Có thể cần biên dịch lại hoặc một lớp tương thích. Ví dụ một binary nhắm vào ABI Windows không mặc định chạy trực tiếp theo native ABI Linux chỉ vì cùng CPU x86-64.
+**No.** Even on the same ISA, executables can differ in file format, ABI, loader, libraries, and syscalls. Recompilation or a compatibility layer may be needed. For example, a Windows x86-64 binary does not natively run under Linux x86-64 ABI simply because both CPUs are x86-64.
 
-### Bài 3 — CPython và bytecode
+### Exercise 3 — CPython and bytecode
 
-CPython thông thường biên dịch mã nguồn Python thành bytecode cho máy ảo Python; interpreter chạy bytecode bằng mã máy của CPython. **Bytecode CPython không phải lệnh máy chung cho mọi CPU** và không được bảo đảm tương thích giữa mọi phiên bản triển khai.
+Standard CPython compiles Python source into bytecode for the Python VM; the interpreter executes bytecode via CPython's native machine code. **CPython bytecode is not universal CPU machine code** and is not guaranteed compatible across all implementation versions.
 
-### Bài 4 — System call
+### Exercise 4 — System calls
 
-`a+b` có thể được tính trong user mode bằng chỉ thị CPU/routine runtime mà không cần syscall riêng cho phép cộng. Mở tệp thường cần OS kiểm tra path, quyền và cấp descriptor/handle. **System call không mặc định tạo process**.
+`a+b` can compute in user mode via CPU instructions / runtime routines without a syscall per addition. Opening a file typically needs the OS to verify path, permissions, and allocate a descriptor/handle. **System calls do not automatically spawn processes.**
 
-### Bài 5 — Process và thread
+### Exercise 5 — Processes and threads
 
-Có **2 process, 8 OS thread** theo đề bài. Bốn thread trong **cùng một process** thường chia sẻ address space và nhiều tài nguyên process; thread của hai process khác nhau không tự chia sẻ biến toàn cục trong RAM, dù có thể dùng shared memory hoặc IPC.
+There are **2 processes and 8 OS threads**. The four threads within **the same process** usually share an address space and process resources; threads in separate processes do not automatically share global RAM variables, though they can use shared memory or IPC.
 
-### Bài 6 — Context switch
+### Exercise 6 — Context switches
 
-(a) Syscall có thể được kernel phục vụ rồi trả về cùng thread; không nhất thiết đổi thread. (b) Thread block và scheduler chuyển CPU cho thread khác thì **có context switch** theo mô hình khái niệm. Không phải mọi syscall đều block.
+(a) The syscall may be served by the kernel and return to the same thread; no thread switch required. (b) The thread blocks and the scheduler hands the CPU to another thread, producing a **context switch** in the conceptual model. Not every syscall blocks.
 
-### Bài 7 — TLB miss
+### Exercise 7 — TLB misses
 
-**Không.** CPU/hệ thống có thể thực hiện page-table walk, tìm ánh xạ hợp lệ rồi tiếp tục. TLB miss không tự đồng nghĩa page fault và không đòi đọc đĩa khi mapping hợp lệ sẵn.
+**No.** The CPU/system can walk page tables, locate the valid mapping, and resume. A TLB miss does not automatically trigger a page fault or disk read when a valid mapping exists.
 
-### Bài 8 — Số trang
+### Exercise 8 — Page count
 
 \[
-64\ \mathrm{KiB}/4\ \mathrm{KiB}=16\ \text{trang}.
+64\ \mathrm{KiB}/4\ \mathrm{KiB}=16\ \text{pages}.
 \]
 
-Đây là số trang **địa chỉ** cần để phủ vùng đã căn chỉnh. Không bảo đảm cả 16 trang đều đã được cấp khung trang vật lý hoặc đang cư trú trong RAM. Cấp phát theo nhu cầu, file mapping và swap có thể tác động.
+That is the count of **address** pages covering the aligned region. It does not guarantee all 16 pages have physical frames allocated or currently reside in RAM. Demand allocation, file mapping, and swap can affect residency.
 
-### Bài 9 — Cache line
+### Exercise 9 — Cache lines
 
-Mỗi phần tử 8 byte, cache line 64 byte nên có thể chứa **8 phần tử** liên tiếp theo giả định căn chỉnh và không padding. Duyệt tuần tự có thể tận dụng nhiều phần tử trong một line; truy cập ngẫu nhiên/stride lớn có thể bỏ lỡ lợi ích đó.
+Each element is 8 bytes and cache lines are 64 bytes, fitting **8 contiguous elements** per line assuming alignment and no padding. Sequential scans utilize multiple elements per fetched line; random/large-stride accesses miss that benefit.
 
-### Bài 10 — Payload mảng
+### Exercise 10 — Array payload
 
 \[
-2\,000\,000\times8=16\,000\,000\ \text{byte}=16\ \text{MB thập phân}.
+2\,000\,000\times8=16\,000\,000\ \text{bytes}=16\ \text{decimal MB}.
 \]
 
-Một `list[int]` Python (đặc biệt ở CPython phổ biến) thường chứa **tham chiếu tới object số nguyên**, với thêm object header, allocator và overhead container, không chỉ 16 MB payload dày đặc.
+A Python `list[int]` (especially in standard CPython) typically holds **pointers to integer objects**, adding object headers, allocator metadata, and container overhead beyond 16 MB of dense payload.
 
-### Bài 11 — Thread chờ I/O
+### Exercise 11 — Threads waiting on I/O
 
-Thread blocked thường **không dùng liên tục một CPU core** chỉ để chờ: scheduler có thể chạy thread khác. Nếu phần mềm dùng **busy-wait/polling liên tục hoặc spin lock**, nó có thể tiêu tốn CPU cao dù đang “chờ”.
+A blocked thread typically **does not occupy a CPU core** continuously while waiting: the scheduler runs other threads. If software uses **busy-waiting / tight polling or spin locks**, it can burn high CPU while "waiting".
 
-### Bài 12 — Async và tính toán song song
+### Exercise 12 — Async and parallel compute
 
-**Không.** `await` trên timer/I/O giúp các khoảng chờ chồng lấp; một event loop đơn thread không tự chạy hai đoạn CPU-heavy đồng thời trên hai core. Có thể cần thread/process pool, nhiều process hoặc runtime có hỗ trợ parallel execution phù hợp.
+**No.** `await` on timers/I/O overlaps wait intervals; a single-threaded event loop does not execute two pure-Python CPU-heavy functions simultaneously on two cores. Parallel CPU work requires thread/process pools, multiple processes, or runtimes supporting parallel execution.
 
-### Bài 13 — Lost update
+### Exercise 13 — Lost update
 
-Kết quả cuối có thể là **11** thay vì 12. Để bảo đảm hai lần tăng, cần atomic increment, lock bao thao tác đọc–sửa–ghi, hoặc một cơ chế đồng bộ phù hợp theo memory model.
+The final value can be **11** instead of 12. Preserving both increments requires an atomic increment, a lock covering the read–modify–write sequence, or appropriate memory-model synchronization.
 
-### Bài 14 — Đặt hàng còn một đơn vị
+### Exercise 14 — Ordering the last item
 
-Hai request có thể cùng thấy `stock=1` rồi cùng chấp nhận. Trong một process có thể dùng lock để **check và decrement trong cùng critical section**. Trong SQL, có thể dùng transaction hoặc cập nhật có điều kiện kiểu `UPDATE ... SET stock=stock-1 WHERE stock>0` và **kiểm tra affected rows**, kết hợp chính sách cô lập và khóa phù hợp.
+Both requests can read `stock=1` and both accept the order. In one process, use a lock to wrap **check and decrement in one critical section**. In SQL, use a transaction or conditional update like `UPDATE ... SET stock=stock-1 WHERE stock>0` and **check affected rows**, paired with suitable isolation and locking.
 
-### Bài 15 — Đọc tệp lần hai
+### Exercise 15 — Second file read
 
-Page cache của OS, cache lưu trữ và buffering của thư viện/runtime có thể tham gia. **Một lời gọi `read` của Python không bắt buộc tương ứng một system call `read`**, vì có buffer, decoding, đọc trước hoặc nhiều lần đọc tùy lớp I/O.
+OS page cache, storage device caches, and runtime/library buffering can all contribute. **One Python `read` call does not strictly equal one OS `read` syscall**, due to buffering, decoding, read-ahead, or chunked reads across I/O layers.
 
-### Bài 16 — Encoding
+### Exercise 16 — Encoding
 
-Kernel đã cung cấp bytes; **text decoder ở runtime/thư viện Python** phát hiện chuỗi byte không hợp lệ theo UTF-8 và chính sách decode đang dùng. Điều đó **không tự chứng minh thiết bị lưu trữ hỏng**: file có thể được tạo bằng encoding khác hoặc chứa dữ liệu không phải văn bản UTF-8.
+The kernel supplied raw bytes; the **text decoder in the Python runtime/library** flagged a byte sequence invalid under UTF-8 and the chosen decode policy. That **does not prove the storage drive is damaged**: the file may have been created in another encoding or hold non-UTF-8 binary data.
 
-### Bài 17 — Ghi bền vững
+### Exercise 17 — Durable writes
 
-**Không thể chắc chắn.** Cần xem flush buffer ở tầng nào, `fsync` hoặc API tương đương, filesystem, metadata, storage cache và bảo đảm của thiết bị. Hoàn tất lời gọi API ở tầng ứng dụng khác với bảo đảm dữ liệu tồn tại sau sự cố nguồn điện.
+**Cannot be certain.** Check which buffer layers were flushed, `fsync` or equivalent APIs, filesystem semantics, directory metadata, storage caches, and device power-loss guarantees. Returning from an application write API differs from surviving power failure.
 
-### Bài 18 — DMA
+### Exercise 18 — DMA
 
-CPU vẫn có thể cấu hình DMA descriptors, ra lệnh driver, xử lý interrupt/completion, quản lý memory mapping/IOMMU và giao tiếp với ứng dụng. Quyền DMA quan trọng để thiết bị không ghi/đọc vượt vùng RAM được phép.
+The CPU may still configure DMA descriptors, issue driver commands, handle interrupts/completions, manage memory mappings/IOMMU, and pass data to apps. DMA permissions prevent devices from reading/writing outside authorized RAM regions.
 
-### Bài 19 — Send và commit
+### Exercise 19 — Send and commit
 
-**Không.** Máy chủ có thể đã nhận, xử lý và commit nhưng response bị mất. Retry phải gắn với idempotency key hoặc quy tắc nhận biết yêu cầu lặp, transaction và ràng buộc duy nhất/đối soát phù hợp với nghiệp vụ.
+**No.** The server may have received, processed, and committed before the response was lost. Retries require idempotency keys or duplicate-detection rules, transactions, and unique constraints/reconciliation appropriate to business logic.
 
-### Bài 20 — Thời gian mạng tuần tự
+### Exercise 20 — Sequential network time
 
 \[
 1000\times5\ \mathrm{ms}=5000\ \mathrm{ms}=5\ \mathrm{s}.
 \]
 
-Theo mô hình tuần tự bỏ qua các chi phí khác, khoảng **5 giây**. Batching/concurrency có thể giảm thời gian đợi chồng lấp, nhưng bị giới hạn bởi tải server, số connection, rate limit, backpressure và yêu cầu thứ tự/tính đúng.
+In the sequential model ignoring extra overhead, about **5 seconds**. Batching/concurrency can cut overlapped wait time, yet face limits from server load, connection pools, rate limits, backpressure, and ordering/correctness requirements.
 
-### Bài 21 — Amdahl
+### Exercise 21 — Amdahl
 
-Với `p=0.75`:
+With `p=0.75`:
 
 \[
 S_{\max}=\frac{1}{1-0.75}=4.
 \]
 
-**4×** là cận tối đa khi phần song song nhanh vô hạn trong mô hình, không phải cam kết có thể đạt bằng đúng 4 core. Với `N=4` và không tính overhead, mô hình:
+**4×** is the theoretical limit if the parallel portion became infinitely fast, not a guarantee achievable on 4 real cores. With `N=4` and zero overhead, the model gives:
 
 \[
 S(4)=\frac{1}{0.25+0.75/4}
 =\frac{16}{7}\approx2.29.
 \]
 
-Trên máy thật còn chi phí scheduling, contention và giới hạn băng thông.
+Real machines also incur scheduling, contention, and bandwidth limits.
 
-### Bài 22 — Wall-clock lớn, CPU nhỏ
+### Exercise 22 — Large wall-clock, tiny CPU time
 
-Nên kiểm tra **I/O/DB/network latency, hàng đợi, lock contention, timer/sleep, giới hạn tài nguyên, thời gian chờ scheduler** và dịch vụ bên ngoài trước khi tối ưu phần CPU. Cần xem dữ liệu tracing/profiling vì hai số đo đơn lẻ không xác định đúng nút thắt.
+Investigate **I/O/DB/network latency, queues, lock contention, timers/sleeps, resource limits, scheduler wait time**, and external services before micro-optimizing CPU math. Inspect tracing/profiling data because two standalone numbers do not pinpoint the bottleneck.
 
-### Bài 23 — Container và VM
+### Exercise 23 — Containers and VMs
 
-Container Linux thông thường dùng **kernel host** với isolation/resource control; VM có thể chạy **guest OS/kernel riêng** qua hypervisor. Không coi container là máy ảo có kernel độc lập, và không coi VM tự giải quyết mọi vấn đề phân quyền ứng dụng.
+Standard Linux containers use the **host kernel** with isolation/resource controls; VMs can run **separate guest OSes/kernels** via a hypervisor. Never assume containers carry independent kernels, and never assume VMs automatically solve application authorization bugs.
 
-### Bài 24 — Dữ liệu và kết thúc process
+### Exercise 24 — Data and process exit
 
-Không thể suy rằng mọi bytes đã bền trên đĩa; có thể còn ở user-space buffer hoặc OS/device cache. Khi process kết thúc, OS thường thu hồi address space và nhiều handle/tài nguyên theo quy tắc, nhưng **không tự biến các ghi chưa commit thành giao dịch thành công**.
+You cannot assume bytes persisted to disk; they may still sit in user-space buffers or OS/device caches. When a process exits, the OS reclaims its address space and handles/resources per rules, yet **never turns uncommitted writes into successful transactions**.
 
-### Bài 25 — Tổng đơn hàng và retry
+### Exercise 25 — Order total and retries
 
 \[
 1250\times2+300\times3=2500+900=3400.
 \]
 
-Công thức tính tổng vẫn đúng; vấn đề nằm ở **hợp đồng tạo đơn và trạng thái giao dịch**, không phải phép cộng. Cần idempotency key, uniqueness/transaction và đường xử lý “đã commit nhưng response mất”.
+The summation formula stays right; the issue is **order-creation contract and transaction state**, not addition. Add idempotency keys, uniqueness/transactions, and handling for "committed yet response lost".
 
-### Bài 26 — Streaming file
+### Exercise 26 — Streaming files
 
-`readlines()` có thể giữ tất cả dòng trong RAM dưới dạng list chuỗi; `for line in f` thường đọc/giải mã dần, giảm bộ nhớ ứng dụng. Không thể hứa hằng số byte **độc lập độ dài dòng**: một dòng dài bất thường có thể vẫn cần buffer/chuỗi rất lớn.
+`readlines()` can keep every line in RAM as a list of strings; `for line in f` reads/decodes incrementally, lowering application memory footprint. You cannot guarantee constant bytes **independent of line length**: an unusually long line still requires a large buffer/string.
 
-### Bài 27 — Quyền file khác địa chỉ RAM
+### Exercise 27 — File permissions differ from RAM addresses
 
-Con trỏ hợp lệ cho vùng heap chỉ cho phép truy cập theo quyền memory mapping của process. Mở `secret.txt` là yêu cầu tới **file abstraction và chính sách quyền của OS**; có con trỏ không tự cho phép bypass quyền tệp hoặc sandbox.
+A valid heap pointer grants access only within the process's mapped memory permissions. Opening `secret.txt` invokes **file abstractions and OS access policies**; holding a pointer never bypasses file permissions or sandboxes.
 
-### Bài 28 — Giới hạn DRAM
+### Exercise 28 — DRAM-limited workloads
 
-**Không chắc.** Nếu memory bandwidth đã là điểm nghẽn, thêm thread có thể tăng tranh chấp và không tăng throughput. Có thể giảm byte đọc/ghi, thay layout để tăng locality, nén dữ liệu khi có lợi, chia block hoặc dùng cache hiệu quả hơn.
+**Uncertain.** If memory bandwidth is already saturated, adding threads can worsen contention without boosting throughput. Reduce bytes read/written, change layouts for locality, compress when worthwhile, block data, or improve cache reuse.
 
-### Bài 29 — ABI
+### Exercise 29 — ABI
 
-Các bên có thể truyền/đọc sai tham số, stack không khớp, diễn giải sai trường struct, gây lỗi hoặc hành vi không xác định tùy môi trường. **API nguồn giống nhau không đủ bảo đảm tương thích nhị phân**; cần cùng ABI/calling convention/layout và những ràng buộc liên kết liên quan.
+Caller and callee can misread arguments, misalign the stack, or misinterpret struct fields, causing crashes or undefined behavior depending on environment. **Matching source API does not ensure binary compatibility**; matching ABI, calling conventions, struct layouts, and linkage constraints are required.
 
-### Bài 30 — Sơ đồ nhiều tầng
+### Exercise 30 — Multi-layer diagram
 
-Một sơ đồ đáp án:
+An answer diagram:
 
 ```text
 NIC -> kernel network/socket -> HTTP server/runtime
-    -> parse JSON/validation -> tính toán trên CPU/RAM/cache
-    -> database client -> socket/IPC -> DB process
-    -> DB transaction/buffer pool -> storage qua kernel/driver
-    -> DB response -> application serialize JSON
+    -> parse JSON/validation -> compute on CPU/RAM/cache
+    -> DB client -> socket/IPC -> DB process
+    -> DB transaction/buffer pool -> storage via kernel/driver
+    -> DB response -> app serialize JSON
     -> socket/kernel/NIC -> client
 ```
 
-Ví dụ lỗi theo tầng:
+Example failures per layer:
 
-- NIC/network: packet loss hoặc link down.
-- Kernel/socket: thiếu descriptor, timeout hoặc bộ đệm/hàng đợi bị nghẽn.
-- Runtime: exception khi parse hoặc thiếu bộ nhớ.
-- Ứng dụng: số lượng âm hoặc sai công thức.
-- CPU/RAM: memory pressure hoặc access violation trong mã native.
-- Database: unique constraint, transaction deadlock hoặc kết quả không nhất quán theo hợp đồng.
-- Storage: đầy đĩa hoặc I/O failure.
+- NIC/network: packet loss or link down.
+- Kernel/socket: descriptor exhaustion, timeouts, or congested queues/buffers.
+- Runtime: parse exception or out-of-memory.
+- Application: negative quantity or wrong formula.
+- CPU/RAM: memory pressure or access violation in native code.
+- Database: unique constraint violation, transaction deadlock, or inconsistent outcome.
+- Storage: disk full or I/O failure.
 
-Đáp án tốt không chỉ gọi tên tầng mà còn **phân biệt dữ liệu, kết quả, lỗi và trạng thái đã commit** ở mỗi ranh giới.
+Strong answers do not merely name layers — they **separate data, results, errors, and committed state** at every boundary.
 
-## 27. Checklist khi phân tích đường thực thi của một chương trình
+## 27. Checklist when analyzing a program's execution path
 
-Trước khi tối ưu, chẩn đoán hoặc triển khai một ứng dụng, hãy trả lời:
+Before optimizing, diagnosing, or deploying an app, answer:
 
-1. **Ứng dụng đang thực hiện công việc gì?** Có đặc tả đầu vào, đầu ra và lỗi nghiệp vụ không?
-2. **Chương trình được thực thi bằng cơ chế nào?** Native executable, interpreter, VM, JIT, WebAssembly hay mô hình kết hợp?
-3. **Mã máy tương thích với ISA và ABI nào?** Binary, thư viện native và runtime có đúng nền tảng không?
-4. **Quá trình nạp/chạy gồm những thành phần nào?** Loader, dynamic linker, thư viện, runtime startup và quyền process đã phù hợp chưa?
-5. **Có bao nhiêu process và thread?** Những trạng thái nào được chia sẻ, những vùng nào được cô lập?
-6. **Scheduler đang cho task chạy hay task đang chờ?** Có thể phân biệt runnable, running và blocked không?
-7. **Ứng dụng truy cập những vùng nhớ nào?** Heap, stack, mappings, cache và object runtime có chi phí ra sao?
-8. **Có hiểu địa chỉ ảo và quyền bộ nhớ không?** TLB miss, page fault và lỗi protection có bị nhầm lẫn không?
-9. **Các syscall quan trọng là gì?** Mở/đọc file, socket, memory mapping, process creation có thể gây chi phí/lỗi nào?
-10. **Lớp runtime có buffering hoặc GC không?** Một lời gọi API có tương ứng nhiều/không có syscall không?
-11. **I/O có thể được đáp ứng từ cache không?** Có phân biệt cache CPU, page cache, buffer runtime và cache database không?
-12. **Thiết bị và driver tham gia thế nào?** Interrupt, DMA, I/O queue, filesystem và quyền thiết bị có thể ảnh hưởng gì?
-13. **Giao thức mạng có bảo đảm điều gì?** Gửi bytes thành công có đủ để kết luận đối tác đã xử lý nghiệp vụ không?
-14. **Độ bền dữ liệu được định nghĩa rõ chưa?** Write, flush, fsync, database commit và backup có ý nghĩa khác nhau như thế nào?
-15. **Có trạng thái mutable dùng chung không?** Check–then–act, lost update, race và data race cần cơ chế gì?
-16. **Thread, process hay async có phù hợp workload không?** Có cần CPU parallelism hay chỉ cần chồng lấp thời gian chờ?
-17. **Có giới hạn quyền và tài nguyên không?** File permissions, sandbox, cgroup, container, VM và user identity có tác động gì?
-18. **Bottleneck hiện tại là gì?** CPU, cache/RAM, allocation/GC, I/O, lock, queue hay database?
-19. **Đã đo đúng đại lượng chưa?** Wall-clock, CPU time, throughput, p95/p99, RSS, bytes và tracing có sẵn không?
-20. **Tối ưu có giữ hợp đồng nghiệp vụ không?** Kết quả, thứ tự, tính nhất quán, timeout, idempotency và transaction có thay đổi không?
-21. **Thử nghiệm đã đúng môi trường chưa?** ISA, OS, runtime version, dữ liệu, tải nền và trạng thái cache có giống triển khai thực không?
-22. **Kế hoạch xử lý lỗi đã rõ chưa?** Có retry có giới hạn, backpressure, logging thích hợp và đường phục hồi khi lỗi từng phần không?
-23. **Có phụ thuộc nào ngoài process không?** DNS, proxy, filesystem, container runtime, database, cloud storage, identity provider?
-24. **Khi process chết giữa chừng, điều gì còn tồn tại?** Dữ liệu bền, connection, lock, cache, transaction và trạng thái request được xử lý theo quy tắc nào?
+1. **What work is the app performing?** Are input, output, and business error specs clear?
+2. **Which execution mechanism runs the program?** Native executable, interpreter, VM, JIT, WebAssembly, or hybrid?
+3. **Which ISA and ABI does the machine code target?** Do binaries, native libs, and runtimes match the platform?
+4. **Which components participate in launch/load?** Loader, dynamic linker, libraries, runtime startup, and permissions aligned?
+5. **How many processes and threads exist?** Which state is shared, which is isolated?
+6. **Is the scheduler running the task or is it waiting?** Can runnable, running, and blocked states be distinguished?
+7. **Which memory regions does the app access?** What are heap, stack, mappings, caches, and runtime object costs?
+8. **Are virtual addresses and memory permissions clear?** Are TLB misses, page faults, and protection faults distinguished?
+9. **Which syscalls matter?** Which costs/errors can file opens/reads, sockets, mappings, or process creation incur?
+10. **Does the runtime buffer or run GC?** Does one API call correspond to multiple or zero syscalls?
+11. **Can I/O be served from cache?** Are CPU cache, page cache, runtime buffers, and DB caches distinguished?
+12. **How do devices and drivers participate?** How do interrupts, DMA, I/O queues, filesystems, and permissions affect behavior?
+13. **What does the network protocol guarantee?** Does sending bytes prove the peer processed business work?
+14. **Is data durability clearly defined?** How do `write`, `flush`, `fsync`, DB commit, and backups differ?
+15. **Is there shared mutable state?** Do check–then–act, lost updates, races, and data races need protection?
+16. **Do threads, processes, or async fit the workload?** Is CPU parallelism needed or just overlapped I/O waits?
+17. **What permission and resource limits apply?** How do file permissions, sandboxes, cgroups, containers, VMs, and identities act?
+18. **Where is the current bottleneck?** CPU, cache/RAM, allocation/GC, I/O, locks, queues, or DB?
+19. **Are the right metrics measured?** Are wall-clock, CPU time, throughput, p95/p99, RSS, bytes, and traces available?
+20. **Do optimizations preserve business contracts?** Are results, ordering, consistency, timeouts, idempotency, and transactions intact?
+21. **Are experiments run in realistic environments?** Do ISA, OS, runtime versions, inputs, background load, and cache states match production?
+22. **Is the error-handling plan explicit?** Are bounded retries, backpressure, safe logging, and partial-failure recovery in place?
+23. **Which external dependencies exist?** DNS, proxies, filesystems, container runtimes, DBs, cloud storage, identity providers?
+24. **If the process dies mid-flight, what survives?** How are persistent data, connections, locks, caches, transactions, and request states handled?
 
-### Bảng kiểm tra nhanh: thành phần và câu hỏi thường gặp
+### Quick check table: components and common pitfalls
 
-| Thành phần | Câu hỏi cần biết | Không nên mặc định |
+| Component | Questions to know | Do not assume |
 | --- | --- | --- |
-| CPU | ISA, số core, các thao tác đang thực hiện | CPU hiểu ngôn ngữ nguồn |
-| Cache/RAM/MMU | Locality, address translation, protection | Tất cả địa chỉ ảo đều đã nằm trong RAM |
-| Kernel | Syscall, scheduling, resource permission | Mọi phép cộng đều gọi kernel |
-| Loader/ABI | Binary format, linking, calling convention | Cùng ISA thì binary chắc chắn tương thích |
-| Runtime | Object, GC, VM/JIT, buffer, event loop | Runtime luôn có GC hoặc interpreter |
-| Process/thread | Isolation, shared state, lifecycle | Thread và process như nhau |
-| File I/O | Buffer, encoding, page cache, durability | `write` trả về là dữ liệu bền sau mất điện |
-| Network | Socket, timeout, protocol, peer acknowledgment | `send` thành công nghĩa là DB đã commit |
-| Database | Transaction, consistency, indexing, disk I/O | SQL đã gửi nghĩa là đã lưu |
-| Công cụ đo | Wall/CPU, heap, tracing, queue và counters | Một chỉ số là đủ để biết root cause |
+| CPU | ISA, core count, active operations | CPU understands source language |
+| Cache/RAM/MMU | Locality, address translation, protection | All virtual addresses sit in RAM |
+| Kernel | Syscalls, scheduling, resource permissions | Every addition calls the kernel |
+| Loader/ABI | Binary format, linking, calling convention | Same ISA guarantees binary compatibility |
+| Runtime | Objects, GC, VM/JIT, buffers, event loop | Runtime always has GC or an interpreter |
+| Process/thread | Isolation, shared state, lifecycle | Threads and processes are the same |
+| File I/O | Buffers, encoding, page cache, durability | `write` returning means safe across power loss |
+| Network | Sockets, timeouts, protocols, peer acks | `send` success means DB committed |
+| Database | Transactions, consistency, indexing, disk I/O | Sending SQL means data is saved |
+| Measurement tools | Wall/CPU, heap, traces, queues, counters | One metric suffices to pinpoint root cause |
 
-## 28. Tổng hợp: ghép các tầng thành một mô hình đúng
+## 28. Synthesis: assembling the layers into an accurate model
 
-Hãy quay lại câu hỏi mở đầu: **Điều gì xảy ra khi một chương trình Python xử lý yêu cầu rồi trả kết quả?**
+Returning to the opening question: **What happens when a Python program handles a request and returns a result?**
 
-1. **Người lập trình** diễn đạt thuật toán bằng cú pháp và kiểu dữ liệu của ngôn ngữ.
-2. **Compiler/interpreter/runtime** chuyển diễn đạt ấy thành những thao tác có thể được CPU thực thi, quản lý object và ngoại lệ theo ngữ nghĩa ngôn ngữ.
-3. **OS loader** cùng runtime thiết lập process và không gian thực thi; **scheduler** cấp CPU cho những thread/tác vụ có thể chạy.
-4. **CPU** thực hiện chỉ thị, dùng thanh ghi/cache và truy cập bộ nhớ ảo qua **MMU/TLB**.
-5. **Kernel** cung cấp những dịch vụ như file, socket, page mapping, I/O và bảo vệ quyền, phối hợp với driver/thiết bị.
-6. **Thư viện ứng dụng** chuyển các dịch vụ đó thành giao diện quen thuộc như `open`, HTTP client hoặc database driver.
-7. **Ứng dụng** xác thực dữ liệu, giữ bất biến, thực hiện thuật toán và xử lý lỗi theo hợp đồng nghiệp vụ.
-8. **Hệ thống vận hành** cần kiểm soát độ trễ, thông lượng, tính đồng thời, độ bền và các lỗi một phần trong suốt vòng đời.
+1. **The programmer** expresses an algorithm using language syntax and data types.
+2. **Compiler/interpreter/runtime** translates that expression into operations executable by the CPU, managing objects and exceptions per language semantics.
+3. **The OS loader** and runtime set up the process and execution space; the **scheduler** grants CPU turns to runnable threads/tasks.
+4. **The CPU** executes instructions using registers/caches and accesses virtual memory through the **MMU/TLB**.
+5. **The kernel** provides services such as files, sockets, page mappings, I/O, and permission enforcement alongside drivers/devices.
+6. **Application libraries** wrap those services into familiar interfaces like `open`, HTTP clients, or database drivers.
+7. **The application** validates inputs, maintains invariants, executes algorithms, and handles errors per business contracts.
+8. **The operating system/environment** requires managing latency, throughput, concurrency, durability, and partial failures across its lifecycle.
 
-### Sơ đồ nhớ nhanh
+### Quick memory diagram
 
 ```text
-Người dùng / sự kiện / dữ liệu
+User / events / data
              |
              v
-Ứng dụng (thuật toán, cấu trúc dữ liệu, hợp đồng)
+Application (algorithms, data structures, contracts)
              |
              v
-Runtime + thư viện (VM/JIT, object, GC, I/O API)
+Runtime + libraries (VM/JIT, objects, GC, I/O APIs)
              |
        +-----+----------------------------------+
        |                                        |
        v                                        v
-CPU thực thi mã máy                  System call / dịch vụ OS
+CPU executes machine code            System calls / OS services
        |                                        |
        v                                        v
-Thanh ghi / cache / MMU             Kernel + scheduler + memory
+Registers / caches / MMU             Kernel + scheduler + memory
        |                                        |
        +----------------+-----------------------+
                         |
                         v
-              RAM / driver / SSD / NIC
+              RAM / drivers / SSD / NIC
                         |
                         v
-          Tệp, mạng, database, người dùng
+          Files, network, database, user
 ```
 
-Đây không phải thứ tự vật lý cứng. CPU thực thi cả mã runtime lẫn mã kernel; memory subsystem hoạt động xuyên suốt các bước; nhiều công việc I/O và tính toán có thể chồng lấp.
+This is not a rigid physical timeline. The CPU runs both runtime code and kernel code; the memory subsystem operates throughout; and I/O and computation frequently overlap.
 
-### Từ vựng then chốt
+### Key vocabulary
 
-| Thuật ngữ | Nghĩa ngắn |
+| Term | Short meaning |
 | --- | --- |
-| **ISA** | Tập chỉ thị và ngữ nghĩa kiến trúc cho mã máy |
-| **ABI** | Quy ước tương tác nhị phân giữa mã máy/thư viện/hệ thống |
-| **Runtime** | Môi trường hiện thực ngữ nghĩa ngôn ngữ và dịch vụ thực thi |
-| **Kernel** | Thành phần lõi OS quản lý tài nguyên và bảo vệ |
-| **System call** | Cơ chế ứng dụng yêu cầu dịch vụ từ kernel |
-| **Process** | Đơn vị tài nguyên thực thi, thường có address space riêng |
-| **Thread** | Luồng điều khiển có trạng thái CPU/stack và có thể chia sẻ process resources |
-| **Context switch** | Chuyển ngữ cảnh thực thi giữa các thread/process theo scheduler |
-| **Virtual memory** | Cơ chế trừu tượng và bảo vệ không gian địa chỉ |
-| **MMU/TLB** | Cơ chế dịch địa chỉ và cache kết quả dịch |
-| **Page fault** | Sự kiện truy cập trang cần xử lý theo cơ chế memory management |
-| **Cache locality** | Khả năng tái sử dụng dữ liệu/địa chỉ gần nhau ở tầng bộ nhớ nhanh |
-| **DMA** | Thiết bị chuyển dữ liệu trực tiếp với vùng nhớ được chuẩn bị theo quyền |
-| **Blocking/async** | Các cách tổ chức chờ và hoàn tất công việc |
-| **Data race** | Truy cập xung đột thiếu đồng bộ theo memory model của ngôn ngữ |
-| **Transaction** | Nhóm thao tác có bảo đảm về nguyên tử/nhất quán theo hệ thống dữ liệu |
-| **Idempotency** | Khả năng lặp yêu cầu mà không lặp hiệu ứng nghiệp vụ không mong muốn |
-| **Throughput/latency** | Tốc độ hoàn tất công việc và thời gian phản hồi |
+| **ISA** | Instruction set and architectural semantics for machine code |
+| **ABI** | Binary interaction conventions among machine code, libraries, and system |
+| **Runtime** | Environment implementing language semantics and execution services |
+| **Kernel** | Core OS component managing resources and protection |
+| **System call** | Mechanism for applications to request kernel services |
+| **Process** | Execution resource unit, typically with its own address space |
+| **Thread** | Control stream with CPU state/stack, able to share process resources |
+| **Context switch** | Switching execution state across threads/processes per scheduler |
+| **Virtual memory** | Mechanism abstracting and protecting address spaces |
+| **MMU/TLB** | Address translation hardware and translation cache |
+| **Page fault** | Page access event requiring memory-management handling |
+| **Cache locality** | Reuse of nearby data/addresses in fast memory tiers |
+| **DMA** | Direct device data transfer with authorized memory regions |
+| **Blocking/async** | Ways of organizing waiting and task completion |
+| **Data race** | Conflicting unsynchronized accesses under a language's memory model |
+| **Transaction** | Group of operations with atomicity/consistency guarantees per datastore |
+| **Idempotency** | Ability to repeat requests without repeating unwanted business effects |
+| **Throughput/latency** | Rate of completed work and response time |
 
-### Kết luận
+### Conclusion
 
-**Phần cứng** cung cấp khả năng tính toán, lưu trữ, truyền dữ liệu và bảo vệ ở mức máy. **Hệ điều hành** phân phối những khả năng ấy thành các trừu tượng hóa an toàn hơn như process, thread, virtual memory, file và socket. **Runtime** hiện thực các quy tắc của ngôn ngữ trên nền mã máy và dịch vụ OS, để **ứng dụng** có thể tập trung vào thuật toán và nghiệp vụ.
+**Hardware** supplies computation, storage, data movement, and machine-level protection. The **operating system** parcels those capabilities into safer abstractions like processes, threads, virtual memory, files, and sockets. The **runtime** implements language rules atop machine code and OS services so **applications** can focus on algorithms and business logic.
 
-Khi những tầng này phối hợp đúng, một vài dòng mã nguồn có thể phục vụ hàng nghìn yêu cầu, lưu dữ liệu và trao đổi thông tin qua mạng. Khi gặp lỗi hoặc chậm, cần xác định **tầng nào giữ dữ liệu, tầng nào thực thi, tầng nào đang chờ và hợp đồng nào chưa được đáp ứng**. Cách nhìn đó kết nối khoa học máy tính cơ bản với việc thiết kế, kiểm thử và vận hành phần mềm đáng tin cậy trong thực tế.
+When these layers cooperate cleanly, a few lines of source code can serve thousands of requests, persist data, and exchange information over networks. When errors or slowdowns strike, ask **which layer holds the data, which layer executes, which layer is waiting, and which contract failed**. That perspective connects computer science fundamentals directly to designing, testing, and operating reliable real-world software.

@@ -1,53 +1,53 @@
-# Entitlement inheritance: kế thừa quyền sử dụng mà không mở rộng sai quyền
+# Entitlement inheritance: inheriting usage rights without unsafe privilege expansion
 
-## 1. Kế thừa entitlement giải quyết vấn đề gì?
+## 1. What problem does entitlement inheritance solve?
 
-Trong chương **Entitlement Rules** của module **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY**, bài học này xem xét cách quyền sử dụng được kế thừa qua tổ chức, workspace, project hoặc tài nguyên. Trọng tâm là bảo vệ quy tắc nghiệp vụ khi cấp quyền, thu hồi quyền, thay đổi cấu trúc và thực thi các yêu cầu đồng thời.
+In the **Entitlement Rules** chapter of the **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY** module, this lesson examines how usage rights are inherited across organizations, workspaces, projects, or resources. The focus is on protecting business rules during granting, revocation, structural changes, and concurrent request execution.
 
-Entitlement thể hiện quyền được dùng một tính năng, năng lực hoặc mức dịch vụ theo các điều kiện cụ thể. Ví dụ, một tổ chức mua tính năng xuất báo cáo; các workspace bên trong được phép sử dụng tính năng đó mà không cần tạo từng quyền độc lập bằng tay.
+An entitlement represents the right to use a feature, capability, or service tier under specific conditions. For example, an organization purchases report export; workspaces inside it are allowed to use that feature without manually creating separate entitlements for each one.
 
-Kế thừa làm giảm công việc quản trị nhưng tạo ra nhiều câu hỏi bảo mật:
+Inheritance reduces administrative overhead but introduces several security questions:
 
-- Quyền của cha có áp dụng cho mọi con và mọi loại tính năng không?
-- Quyền dùng tính năng có đồng thời cho phép đọc mọi dữ liệu bên dưới không?
-- Một nhánh bị hạn chế có thể tự cấp quyền trực tiếp để vượt hạn chế không?
-- Khi nguồn quyền hết hạn hoặc bị thu hồi, các quyền suy ra có mất hiệu lực đúng lúc không?
-- Khi chuyển tài nguyên sang nhánh khác, quyền cũ có còn được giữ lại qua cache hoặc job nền không?
-- Nhiều tài nguyên cùng kế thừa một quota có đang dùng chung một ngân sách hay vô tình nhận mỗi nơi một bản sao?
+- Does a parent's right apply to every child and every feature type?
+- Does the right to use a feature also allow reading all underlying data?
+- Can a restricted branch grant itself rights directly to bypass the restriction?
+- When a grant source expires or is revoked, do derived rights lose validity on time?
+- When moving a resource to another branch, might old rights persist via caches or background jobs?
+- When multiple resources inherit the same quota, are they sharing one budget or accidentally each receiving their own copy?
 
-Một lỗ hổng điển hình là sao chép `canExport = true` từ tổ chức xuống từng project rồi coi các bản sao là quyền độc lập. Khi tổ chức bị thu hồi tính năng, những bản sao chưa được cập nhật vẫn cho phép xuất dữ liệu.
+A classic vulnerability is copying `canExport = true` from the organization down to every project and treating the copies as independent rights. When the organization has the feature revoked, un-updated copies continue permitting data export.
 
-Kế thừa an toàn phải giữ được **nguồn quyền, đường áp dụng, điều kiện và thời hạn**. Nó không chỉ là việc sao chép một cờ boolean xuống các bản ghi con.
+Safe inheritance must preserve **grant source, applicability path, conditions, and validity period**. It is not merely copying a boolean flag down to child records.
 
-## 2. Phân biệt entitlement, membership và quyền trên đối tượng
+## 2. Separating entitlement, membership, and object-level permissions
 
-Ba lớp kiểm tra thường cùng xuất hiện nhưng có ý nghĩa khác nhau:
+Three check layers often appear together yet carry distinct meanings:
 
-| Lớp kiểm tra | Câu hỏi cần trả lời | Ví dụ |
+| Check layer | Question to answer | Example |
 | --- | --- | --- |
-| Membership | Người gọi có quan hệ hợp lệ với tenant hoặc tổ chức không? | Người dùng đang là thành viên của công ty A |
-| Quyền trên đối tượng | Người gọi có được thực hiện hành động trên tài nguyên này không? | Được đọc project P và xuất dữ liệu của P |
-| Entitlement | Phạm vi đang thao tác có được dùng tính năng theo điều khoản sản phẩm không? | Project P được dùng tính năng xuất PDF từ gói của tổ chức |
+| Membership | Does the caller have a valid relationship with the tenant or organization? | User is an active member of company A |
+| Object-level permission | Is the caller allowed to perform the action on this resource? | Permitted to read project P and export P's data |
+| Entitlement | Is the operating scope permitted to use the feature per product terms? | Project P may use PDF export from the organization's plan |
 
-Điều kiện cho một hành động có thể là:
+The condition for an action may be:
 
 ```text
 canExport(actor, project) =
-    membership đang hợp lệ trong tenant của project
-    AND quyền EXPORT trên đúng project được cho phép
-    AND entitlement EXPORT_PDF có hiệu lực tại project
-    AND các giới hạn và điều kiện của hành động được đáp ứng
+    membership is active within the project's tenant
+    AND EXPORT permission on the exact project is allowed
+    AND entitlement EXPORT_PDF is effective at the project
+    AND action limits and conditions are satisfied
 ```
 
-Một entitlement cấp ở tổ chức không làm mọi thành viên trở thành quản trị viên. Người được dùng tính năng cũng không tự được sửa nguồn quyền, chuyển gói hoặc cấp tính năng cho tenant khác.
+An entitlement granted at the organization does not make every member an administrator. Someone permitted to use a feature also does not automatically gain permission to edit grant sources, switch plans, or grant features to other tenants.
 
-Tương tự, vai trò `PROJECT_ADMIN` có thể cho phép cấu hình project nhưng không mặc nhiên cho phép bật một tính năng trả phí chưa có căn cứ cấp quyền. Kế thừa entitlement và kế thừa vai trò phải được mô hình hóa, kiểm thử riêng dù chúng cùng tham gia một quyết định cuối.
+Similarly, a `PROJECT_ADMIN` role may allow configuring a project yet does not automatically allow enabling a paid feature lacking granting grounds. Entitlement inheritance and role inheritance must be modeled and tested separately even though both participate in a final decision.
 
-## 3. Chọn mô hình kế thừa và quy tắc kết hợp rõ ràng
+## 3. Choosing an inheritance model and explicit combination rules
 
-### 3.1. Mô hình cây trong bài
+### 3.1. Tree model in this lesson
 
-Ví dụ sử dụng cây tài nguyên trong một tenant:
+Example using a resource tree within a tenant:
 
 ```mermaid
 flowchart TD
@@ -59,88 +59,88 @@ flowchart TD
     W2 --> P3[Project Gamma]
 ```
 
-Mỗi node có một cha trong cùng tenant, trừ gốc. Quan hệ cha lấy từ dữ liệu có thẩm quyền phía server; `parentId` trong request không được dùng để chứng minh quyền mà không kiểm tra.
+Each node has one parent within the same tenant, except the root. Parent relationships come from authoritative server-side data; a client-supplied `parentId` in the request must not be used to prove rights without verification.
 
-Một grant nên có các thuộc tính như nguồn, node áp dụng, feature, chủ thể được hưởng nếu có, trạng thái, thời hạn, cờ cho phép kế thừa và các giới hạn. Không phải feature nào cũng được kế thừa: quyền sử dụng báo cáo có thể đi xuống project, trong khi một dịch vụ chỉ mua cho một workspace cụ thể có thể không được chuyển tiếp.
+A grant should carry attributes such as source, target node, feature, beneficiary if any, state, validity period, inheritance-allowed flag, and limits. Not every feature is inheritable: report usage rights may flow down to projects, whereas a service purchased solely for a specific workspace might not propagate further.
 
-### 3.2. Chính sách minh họa: hợp các nguồn cho phép, chặn bằng deny áp dụng
+### 3.2. Illustrative policy: union of allowing sources, blocked by applicable denies
 
-Không có một quy tắc kết hợp allow/deny đúng cho mọi sản phẩm. Bài này chọn chính sách sau để phân tích:
+No single allow/deny combination rule fits every product. This lesson selects the following policy for analysis:
 
-1. Mặc định từ chối nếu không tìm được nguồn quyền hợp lệ.
-2. Grant ở node cha chỉ áp dụng xuống con nếu feature và mọi cạnh đi qua cho phép kế thừa.
-3. Một deny áp dụng cho chủ thể và feature trên đường từ gốc đến tài nguyên sẽ chặn hành động, kể cả khi tài nguyên có grant trực tiếp.
-4. Khi không có deny áp dụng, chỉ cần một nguồn grant hợp lệ để đủ điều kiện entitlement dạng boolean.
-5. Các giới hạn bắt buộc của phạm vi vẫn ràng buộc mọi nguồn grant; không tự loại chúng khi có grant trực tiếp ở con.
+1. Deny by default if no valid grant source is found.
+2. A grant at a parent node applies downward to children only if the feature and every traversed edge allow inheritance.
+3. A deny applicable to the subject and feature along the path from root to resource blocks the action, even if the resource has a direct grant.
+4. When no applicable deny exists, a single valid grant source suffices for a boolean entitlement.
+5. Mandatory scope limits still constrain every grant source; do not waive them simply because a child has a direct grant.
 
-Một ranh giới `inheritance_blocked` trong mô hình này chỉ chặn truyền **allow** từ phía trên. Nó không xóa các deny bắt buộc áp dụng xuống nhánh. Nếu sản phẩm cần loại ranh giới khác, phải đặt tên và ngữ nghĩa riêng.
+An `inheritance_blocked` boundary in this model blocks only downward propagation of **allow**. It does not erase mandatory denies applying down the branch. If a product needs a different boundary type, give it a separate name and semantics.
 
 ```text
 effectiveEntitlement(subject, resource, feature) =
-    cùng ranh giới tenant hợp lệ
-    AND không có deny áp dụng trên đường tổ tiên
-    AND tồn tại grant hợp lệ đến được resource
+    within the same valid tenant boundary
+    AND no applicable deny along the ancestor path
+    AND there exists a valid grant reachable to resource
 ```
 
-`subject` phải khớp điều kiện của grant. Grant cấp riêng cho một người không được biến thành grant cho mọi người trong node chỉ vì node đó có con.
+`subject` must match the grant's condition. A grant issued individually to one person must not become a grant for everyone under a node merely because that node has children.
 
-### 3.3. Những trường hợp phải phân biệt
+### 3.3. Cases to distinguish
 
-| Tình huống | Kết quả theo chính sách của bài |
+| Scenario | Outcome under this lesson's policy |
 | --- | --- |
-| Cha có allow kế thừa, con không có hạn chế | Con có thể nhận entitlement |
-| Cha có allow nhưng grant không cho kế thừa | Con không nhận quyền từ grant đó |
-| Cha có allow, giữa đường có ranh giới chặn allow | Quyền từ cha không đi qua ranh giới |
-| Có deny áp dụng ở cha, con tự thêm allow | Vẫn bị chặn |
-| Nguồn G bị thu hồi nhưng còn nguồn H độc lập và hợp lệ | Có thể tiếp tục được phép nhờ H |
-| Không xác định được đường cha do dữ liệu lỗi | Không suy đoán allow từ phần đường đã đọc được |
+| Parent has inheritable allow, child has no restriction | Child may receive the entitlement |
+| Parent has allow, but grant forbids inheritance | Child does not receive rights from that grant |
+| Parent has allow, allow-blocking boundary in between | Parent rights do not cross the boundary |
+| Applicable deny at parent, child adds direct allow | Still blocked |
+| Source G is revoked, independent source H remains valid | May continue to be allowed thanks to H |
+| Ancestor path indeterminate due to corrupted data | Do not infer allow from partially read path |
 
-Thu hồi một nguồn grant không đồng nghĩa đặt một deny toàn cục. Nếu nghiệp vụ muốn cấm tuyệt đối một feature cho cả nhánh, cần một quy tắc cấm có phạm vi rõ ràng thay vì chỉ xóa một trong nhiều nguồn cấp.
+Revoking a grant source is not equivalent to placing a global deny. If business rules want to forbid a feature across an entire branch unconditionally, use an explicitly scoped deny rule rather than deleting only one of several sources.
 
-## 4. Kế thừa điều kiện phải giữ giới hạn của nguồn
+## 4. Inheriting conditions must preserve source limits
 
-### 4.1. Thời hạn hiệu lực là giao các khoảng
+### 4.1. Effective validity is the intersection of intervals
 
-Giả sử grant nguồn có hiệu lực từ ngày 1 đến ngày 30, còn điều kiện của project chỉ cho dùng từ ngày 5 đến ngày 20. Quyền suy ra không thể có thời hạn dài hơn một trong hai điều kiện.
+Suppose a source grant is valid from day 1 to day 30, while project conditions permit usage only from day 5 to day 20. Derived rights cannot outlast either condition.
 
-Với các khoảng nửa mở `[valid_from, valid_until)`:
+With half-open intervals `[valid_from, valid_until)`:
 
 ```text
-effective_from  = max(các mốc bắt đầu áp dụng)
-effective_until = min(các mốc kết thúc áp dụng)
+effective_from  = max(applicable start times)
+effective_until = min(applicable end times)
 
-Có hiệu lực khi:
+Effective when:
     effective_from <= now < effective_until
 ```
 
-Nếu `effective_from >= effective_until`, giao là rỗng và không cấp quyền. Mốc kết thúc không bao gồm chính thời điểm kết thúc, giúp tránh hai kỳ chồng lên nhau tại biên.
+If `effective_from >= effective_until`, the intersection is empty and no right is granted. The end bound excludes the exact end timestamp, avoiding overlap between adjacent periods at the boundary.
 
-Chọn thời gian do server hoặc nguồn thời gian đáng tin của hệ thống xác định. Không cho client gửi `now` để kéo dài trial. Nếu có điều kiện phụ thuộc thời gian ở dịch vụ khác, cần quy định độ mới và giới hạn sai lệch được chấp nhận.
+Use time determined by the server or a trusted system time source. Do not let clients send `now` to extend trials. If time-dependent conditions live in another service, define acceptable freshness and clock-skew bounds.
 
-### 4.2. Ràng buộc phạm vi là điều kiện đồng thời
+### 4.2. Scope constraints apply concurrently
 
-Ví dụ nguồn cho phép xuất dữ liệu trong khu vực X, còn project chỉ cho xuất tập dữ liệu đã được phân loại Y. Quyền hiệu lực phải thỏa cả hai điều kiện. Không lấy một phép hợp khiến dữ liệu thuộc X hoặc Y đều được xuất.
+For example, a source allows exporting data in region X, while a project permits exporting only datasets classified as Y. Effective rights must satisfy both conditions. Do not take a union letting data in either X or Y be exported.
 
-Các điều kiện như chỉ đọc, loại tài nguyên, môi trường hoặc nhóm người dùng cũng cần quy tắc kết hợp cụ thể. Khi engine không hiểu một điều kiện bắt buộc của phiên bản chính sách mới, không được bỏ qua điều kiện đó rồi cho phép phần còn lại.
+Conditions like read-only, resource type, environment, or user group also require explicit combination rules. When the engine does not understand a mandatory condition from a new policy version, do not ignore that condition and allow the rest.
 
-### 4.3. Quota không tự nhân theo số node con
+### 4.3. Quotas do not multiply with the number of child nodes
 
-Giả sử tổ chức có 1.000 lượt xuất mỗi tháng, workspace W có giới hạn 300 lượt và project P có giới hạn 100 lượt. Một lượt xuất tại P phải đáp ứng cả ngân sách tổ chức, workspace và project.
+Suppose an organization has 1,000 exports per month, workspace W has a 300-export limit, and project P has a 100-export limit. An export in P must satisfy the organization, workspace, and project budgets alike.
 
 ```text
-Khả năng tiêu thụ thêm tại P bị giới hạn bởi:
-    ngân sách còn lại của tổ chức
-    AND ngân sách còn lại của W
-    AND ngân sách còn lại của P
+Additional consumption capacity at P is bounded by:
+    remaining budget of organization
+    AND remaining budget of W
+    AND remaining budget of P
 ```
 
-Không được sao chép quota 1.000 thành một ngân sách độc lập cho từng project. Nếu có 10 project, thao tác đó vô tình biến 1.000 lượt thành 10.000 lượt.
+Do not copy a 1,000 quota into an independent budget for each project. With 10 projects, doing so accidentally turns 1,000 exports into 10,000 exports.
 
-Cũng không tự cộng quota của nhiều nguồn grant. Hai nguồn cùng cho phép feature boolean không chứng minh hai ngân sách được phép gộp. Sản phẩm cần xác định nguồn nào dùng chung pool, nguồn nào độc lập, có được cộng dồn hay không và thứ tự tiêu thụ ra sao.
+Also do not automatically sum quotas across multiple grant sources. Two sources both enabling a boolean feature do not prove their budgets may be merged. The product must define which sources share a pool, which are independent, whether pooling is additive, and consumption ordering.
 
-## 5. Giữ nguồn gốc của quyền suy ra
+## 5. Preserving provenance of derived rights
 
-Một bản ghi suy ra hoặc một kết quả đánh giá có thể lưu thông tin như sau:
+A derived record or evaluation result may store information like:
 
 ```json
 {
@@ -162,118 +162,118 @@ Một bản ghi suy ra hoặc một kết quả đánh giá có thể lưu thôn
 }
 ```
 
-Đây là ví dụ dữ liệu giải thích nguồn quyền, không phải một token mà client được tự tạo để nhận quyền. Nếu kết quả được chuyển qua dịch vụ khác, bên nhận phải có cơ chế xác thực, kiểm tra phạm vi, phiên bản và độ mới phù hợp.
+This is an example of provenance data explaining the entitlement source, not a token a client may forge to claim access. If passed to another service, the recipient needs appropriate authentication, scope, version, and freshness checks.
 
-### 5.1. Bản materialize không phải nguồn quyền độc lập
+### 5.1. Materialized records are not independent grant sources
 
-Để tăng tốc, hệ thống có thể tính trước entitlement ở các node con. Bản tính trước phải giữ liên kết tới nguồn và phiên bản cần thiết. Không cho công cụ quản trị sửa nó thành `DIRECT_GRANT` để thoát phụ thuộc vào grant cha.
+For speed, systems may precompute entitlements on child nodes. Precomputed records must preserve links to the source and required versions. Do not allow admin tools to edit one into `DIRECT_GRANT` to escape dependency on the parent grant.
 
-Việc xóa một bản suy ra chỉ là thay đổi dữ liệu dẫn xuất. Nếu nguồn vẫn cho phép, lần tính tiếp theo có thể tạo lại. Muốn cấm một nhánh, phải dùng quy tắc deny hoặc thay đổi cấu hình kế thừa theo chính sách.
+Deleting a derived record only alters derived data. If the source still permits it, the next computation may recreate it. To ban a branch, use a deny rule or change inheritance settings per policy.
 
-Ngược lại, khi nguồn không còn hợp lệ, việc bản suy ra vẫn tồn tại trong database không có nghĩa entitlement vẫn được phép. Điểm thực thi phải biết bản đó còn khớp nguồn quyền hiện tại hay không.
+Conversely, when a source ceases to be valid, a derived record remaining in the database does not mean the entitlement is still permitted. Enforcement points must know whether that record still matches current grant sources.
 
-### 5.2. Kế thừa quyền dùng không phải quyền cấp tiếp
+### 5.2. Inheriting usage rights is not authority to re-grant
 
-Một người được hưởng feature từ tổ chức không tự có quyền tạo grant mới hoặc chia sẻ feature sang tổ chức khác. Nếu hỗ trợ ủy quyền cấp tiếp, phải kiểm tra riêng:
+Someone enjoying a feature from an organization does not automatically have permission to create new grants or share the feature with other organizations. If sub-delegation is supported, verify separately:
 
-- Actor có quyền ủy quyền đối với nguồn đó.
-- Phạm vi đích nằm trong phạm vi được phép.
-- Thời hạn và điều kiện mới không rộng hơn nguồn.
-- Quyền cấp tiếp có tiếp tục được chuyển giao hay không.
-- Thu hồi nguồn có làm mất hiệu lực các grant phụ thuộc đúng như chính sách không.
+- The actor has delegation authority over that source.
+- The target scope lies within permitted scope.
+- New validity periods and conditions are no broader than the source.
+- Whether sub-delegation rights themselves can be passed further.
+- Whether revoking the source invalidates dependent grants per policy.
 
-Với một grant phụ thuộc, không được đặt ngày kết thúc muộn hơn nguồn rồi coi phần thời gian dư là quyền độc lập. Cấp quyền độc lập mới phải có căn cứ nghiệp vụ và thẩm quyền riêng.
+For a dependent grant, never set an end date later than the source and treat the excess time as an independent right. Issuing new independent rights requires its own business grounds and authority.
 
-## 6. Thu hồi và hết hạn phải tác động đúng chuỗi phụ thuộc
+## 6. Revocation and expiration must affect the exact dependency chain
 
-Một vòng đời đơn giản của grant nguồn:
+A simple lifecycle of a source grant:
 
 ```mermaid
 stateDiagram-v2
     [*] --> SCHEDULED
-    SCHEDULED --> ACTIVE: Đến thời điểm bắt đầu
-    SCHEDULED --> REVOKED: Thu hồi trước hiệu lực
-    ACTIVE --> EXPIRED: Đến thời điểm kết thúc
-    ACTIVE --> REVOKED: Thu hồi hợp lệ
+    SCHEDULED --> ACTIVE: Start time reached
+    SCHEDULED --> REVOKED: Revoked prior to effect
+    ACTIVE --> EXPIRED: End time reached
+    ACTIVE --> REVOKED: Validly revoked
 ```
 
-Không nên chỉ dựa vào tác vụ nền chuyển `ACTIVE` sang `EXPIRED` để chặn sử dụng. Nếu worker chậm, điều kiện thời gian tại điểm đánh giá vẫn phải làm quyền hết hiệu lực đúng mốc đã quy định.
+Do not rely solely on a background job transitioning `ACTIVE` to `EXPIRED` to block usage. If the worker lags, time checks at the evaluation point must still expire the right on schedule.
 
-Khi thu hồi một grant:
+When revoking a grant:
 
-1. Cập nhật nguồn có thẩm quyền trong transaction và tăng phiên bản hoặc epoch thích hợp.
-2. Ghi audit và outbox cùng thay đổi nguồn.
-3. Làm cho điểm thực thi nhận biết nguồn đã mất hiệu lực theo mức nhất quán yêu cầu.
-4. Cập nhật hoặc dọn các bản materialize và cache bằng quy trình có thể retry.
+1. Update the authoritative source in a transaction and increment the appropriate version or epoch.
+2. Record audit and outbox alongside the source change.
+3. Make enforcement points aware the source lost validity at the required consistency level.
+4. Update or clean up materialized records and caches via retryable workflows.
 
-Nếu có hàng triệu node con, không nhất thiết cập nhật toàn bộ trong một transaction dài. Có thể thu hồi nguồn trước và dùng cổng kiểm tra nguồn hoặc epoch để chặn ngay, trong khi dữ liệu dẫn xuất được dọn sau.
+If millions of child nodes exist, updating all of them inside one long transaction is unnecessary. You can revoke the source first and use a source/epoch gate to block immediately while cleaning up derived data afterward.
 
-Việc này chỉ đạt bảo đảm thu hồi tức thời khi điểm thực thi thực sự kiểm tra trạng thái hoặc thế hệ hiện tại. Một hàng `REVOKED` trong database không tự vô hiệu hóa một token ngoại tuyến còn hạn hoặc cache allow không được kiểm tra lại.
+This achieves immediate revocation only if enforcement points actually check current state or generation. A `REVOKED` row in the database does not automatically invalidate an unexpired offline token or an unchecked allow cache.
 
-### 6.1. Phân biệt ba thay đổi
+### 6.1. Distinguishing three changes
 
-| Thay đổi | Ý nghĩa |
+| Change | Meaning |
 | --- | --- |
-| Thu hồi grant G | Không được tiếp tục dựa vào nguồn G |
-| Thêm deny áp dụng cho feature F tại nhánh N | Chặn F trong phạm vi của deny theo chính sách kết hợp |
-| Xóa membership của người U | U không còn được thao tác nhờ quan hệ thành viên đã mất |
+| Revoke grant G | Can no longer rely on source G |
+| Add applicable deny for feature F at branch N | Blocks F within the deny's scope per combination policy |
+| Remove user U's membership | U can no longer act via the lost membership relationship |
 
-Ba thay đổi có thể tạo cùng kết quả từ chối cho một request nhưng không tương đương về phạm vi. Thu hồi quá rộng có thể làm mất quyền hợp lệ từ nguồn khác; thu hồi quá hẹp có thể vẫn để người bị cấm dùng một đường cấp khác.
+These three changes may produce the same denial for one request, yet are not equivalent in scope. Overly broad revocation can strip valid rights from another source; overly narrow revocation can leave a banned user with another granting path.
 
-### 6.2. Không hồi sinh nguồn cũ khi nhận sự kiện trễ
+### 6.2. Never resurrect old sources on late events
 
-Consumer nhận `grant_activated(version=7)` sau `grant_revoked(version=8)` không được chuyển nguồn trở lại active chỉ vì thông điệp đến sau.
+A consumer receiving `grant_activated(version=7)` after `grant_revoked(version=8)` must not reactivate the source merely because the message arrived later.
 
-Cần kiểm tra phiên bản nguồn hoặc quy tắc state machine tương ứng. Giữ thông tin thu hồi hoặc mốc phiên bản đủ lâu theo giao thức xử lý lại; không xóa sạch mọi dấu vết rồi coi sự kiện cũ là nguồn mới. Nếu cấp lại quyền, nên dùng grant mới hoặc một vòng đời được định danh rõ, không tái sử dụng mơ hồ ID của nguồn đã kết thúc.
+Check source versions or corresponding state-machine rules. Retain revocation markers or version watermarks long enough per the reprocessing protocol; never wipe all traces and treat an old event as a new source. If re-granting, use a new grant or clearly identified lifecycle rather than ambiguously reusing the ended source's ID.
 
-## 7. Đổi cấu trúc cây là thay đổi bảo mật
+## 7. Tree restructuring is a security-sensitive change
 
-### 7.1. Reparent làm thay đổi cả quyền lẫn giới hạn
+### 7.1. Reparenting changes both rights and limits
 
-Giả sử Project Alpha chuyển từ workspace Research sang Operations. Sau chuyển, nó có thể:
+Suppose Project Alpha moves from workspace Research to Operations. After moving, it may:
 
-- Mất nguồn grant chỉ có ở Research.
-- Nhận nguồn grant hoặc deny từ Operations.
-- Chịu quota và các ràng buộc mới.
-- Làm các bản suy ra theo đường cũ không còn hợp lệ.
+- Lose grant sources present only on Research.
+- Inherit grant sources or denies from Operations.
+- Become subject to new quotas and constraints.
+- Render derived records along the old path invalid.
 
-Không được chỉ đổi `parent_id` rồi để quyền cũ tồn tại vô thời hạn. Cũng không được cho actor tự chọn một cha giàu entitlement để mở khóa tính năng khi họ không có quyền di chuyển tài nguyên.
+Do not merely update `parent_id` and let old rights linger indefinitely. Also do not allow an actor to pick an entitlement-rich parent to unlock features when they lack authority to move the resource.
 
-Lệnh chuyển cần kiểm tra quyền với tài nguyên, vị trí nguồn và đích, cùng các quy tắc sản phẩm liên quan. Backend phải kiểm tra tenant của cả ba đối tượng. Trong mô hình của bài, chuyển trực tiếp qua tenant khác bị từ chối; nếu sản phẩm hỗ trợ di chuyển liên tenant, đó là một quy trình riêng có ranh giới dữ liệu và đồng ý của các bên.
+Move commands must verify permissions on the resource, source location, destination location, and relevant product rules. The backend must verify the tenant of all three objects. In this lesson's model, direct cross-tenant moves are rejected; if a product supports cross-tenant migration, that is a separate workflow with data boundaries and mutual consent.
 
-### 7.2. Ngăn chu trình và race condition
+### 7.2. Preventing cycles and race conditions
 
-Trước khi đặt A làm con của B, phải chứng minh B không nằm trong cây con của A. Nhưng kiểm tra riêng lẻ chưa đủ khi hai lệnh đồng thời đưa A vào B và B vào A.
+Before making A a child of B, prove B is not inside A's subtree. Yet an isolated check is insufficient when two concurrent commands move A into B and B into A.
 
-Một thiết kế đơn giản là dùng bản ghi kiểm soát topology theo tenant:
+A simple design uses a tenant-scoped topology control record:
 
 ```text
-Lệnh thay đổi cấu trúc:
-    Khóa ghi topology của tenant
-    → đọc lại đường và kiểm tra quyền, chu trình, độ sâu
-    → cập nhật quan hệ cha
-    → tăng hierarchy_epoch
-    → ghi audit và outbox
+Structure change command:
+    Lock tenant topology write gate
+    → re-read paths and check permissions, cycles, depth
+    → update parent relationship
+    → increment hierarchy_epoch
+    → record audit and outbox
     → commit
 ```
 
-Các thao tác cần bảo đảm đường kế thừa không đổi đến commit phải phối hợp với cổng này, chẳng hạn lấy khóa đọc trong transaction thích hợp. Phải chọn và kiểm chứng cơ chế tương ứng với cơ sở dữ liệu thực tế; một biến khóa trong tiến trình không đồng bộ được nhiều instance.
+Operations needing assurance that the inheritance path has not changed until commit must coordinate with this gate, such as taking a read lock within an appropriate transaction. Choose and test mechanisms matching the actual database; an in-process lock variable does not synchronize multiple instances.
 
-Nếu dùng thuật toán khác như khóa tập node hoặc optimistic validation, cần chứng minh nó ngăn được cả chu trình do cạnh tranh và việc quyết định dựa trên đường đã cũ.
+If using another algorithm like node-set locking or optimistic validation, prove it prevents both race-induced cycles and decisions based on stale paths.
 
-### 7.3. Khi có nhiều cha
+### 7.3. When multiple parents exist
 
-Nếu mô hình là DAG thay vì cây, cần xác định một grant áp dụng theo đường nào, deny có chặn mọi đường đến đích hay chỉ một đường và các quota được khử trùng ra sao. Đi theo một đường khác không được vô tình né một lệnh cấm bắt buộc.
+If the model is a DAG rather than a tree, define which paths a grant propagates along, whether a deny blocks all paths to the target or just one path, and how quotas are deduplicated. Following an alternate path must not accidentally bypass a mandatory ban.
 
-Không tự mở rộng thuật toán cây bằng cách lặp qua mọi cha rồi OR toàn bộ kết quả. Cần giữ nguồn gốc từng đường, phát hiện chu trình, giới hạn độ sâu và xử lý nguồn lặp. Một pool được gặp qua hai đường vẫn có thể chỉ là một ngân sách duy nhất.
+Do not naively extend a tree algorithm by looping over all parents and OR-ing all results. Preserve per-path provenance, detect cycles, bound traversal depth, and handle duplicate sources. A pool encountered along two paths may still be a single budget.
 
-Khi vượt giới hạn duyệt đồ thị hoặc gặp cấu trúc không hợp lệ, trả lỗi quyết định hoặc từ chối theo chính sách; không trả allow từ tập kết quả mới tính được một phần.
+When hitting graph-traversal limits or encountering invalid structure, return a decision error or deny per policy; do not return allow from partially computed results.
 
-## 8. Đánh giá quyền tại điểm thực thi
+## 8. Evaluating rights at the enforcement point
 
-### 8.1. Không đánh giá bằng dữ liệu phân cấp do client cung cấp
+### 8.1. Do not evaluate using client-supplied hierarchy data
 
-Request có thể chứa ID tài nguyên đích và lựa chọn nghiệp vụ, nhưng các trường sau không phải bằng chứng:
+Requests may contain target resource IDs and business options, but the following fields are not evidence:
 
 ```json
 {
@@ -285,11 +285,11 @@ Request có thể chứa ID tài nguyên đích và lựa chọn nghiệp vụ, 
 }
 ```
 
-Backend phải lấy tenant, đường tổ tiên, nguồn grant và bộ đếm quota từ các nguồn có thẩm quyền. Việc giao diện ẩn một nút không bảo vệ endpoint khi người dùng tự gửi HTTP request.
+The backend must obtain tenant, ancestor path, grant sources, and quota counters from authoritative sources. Hiding a button in the UI does not protect the endpoint when users craft HTTP requests directly.
 
-### 8.2. Mã giả Java cho quyết định có giải thích
+### 8.2. Java pseudocode for explainable decisions
 
-Đoạn sau là **mã giả**, mô tả hợp đồng của engine; các hàm không phải API thư viện cụ thể:
+The following is **pseudocode** describing the engine's contract; the functions are not concrete library APIs:
 
 ```java
 EntitlementDecision evaluate(
@@ -298,7 +298,7 @@ EntitlementDecision evaluate(
     membership.requireActive(actor, resource.tenantId());
     objectAuthorization.requireAction(actor, resource, feature.requiredAction());
 
-    // Snapshot phải nhất quán theo giao thức phiên bản/khóa đã chọn.
+    // Snapshot must be consistent under the chosen version/locking protocol.
     var context = entitlementContexts.loadConsistent(resource, actor, now);
     context.requireValidTopology();
     context.requireSupportedPolicy();
@@ -318,187 +318,187 @@ EntitlementDecision evaluate(
         return EntitlementDecision.denied("NO_VALID_SOURCE", context.versions());
     }
 
-    // Nếu có quota, chọn nguồn và pool theo chính sách, không tự cộng tất cả.
+    // If quotas apply, select source and pool per policy; do not auto-sum all.
     var proof = context.selectAndBuildProof(candidates, feature);
     return EntitlementDecision.allowed(proof);
 }
 ```
 
-`EntitlementDecision` nên chứa lý do, nguồn được chọn, thời hạn và các phiên bản phụ thuộc. Thông tin này giúp giải thích và kiểm tra lại; nó không tự biến thành quyền dùng vĩnh viễn.
+`EntitlementDecision` should carry the reason, chosen source, validity period, and dependent versions. This supports explainability and re-verification; it does not turn into a perpetual usage right.
 
-`now` trong ví dụ là thời gian do tầng server đáng tin cung cấp. API công khai không được cho client điều khiển tham số này.
+`now` in the example is time supplied by a trusted server layer. Public APIs must not let clients control this parameter.
 
-### 8.3. Quyết định đúng lúc kiểm tra chưa chắc đúng lúc sử dụng
+### 8.3. A decision valid at check time may not hold at usage time
 
-Nếu kiểm tra allow rồi chờ lâu trước khi ghi dữ liệu, nguồn có thể đã bị thu hồi hoặc tài nguyên đã chuyển nhánh. Đây là TOCTOU giữa kiểm tra entitlement và hành động sử dụng.
+If you check allow and wait long before writing data, the source may have been revoked or the resource moved branches. This is TOCTOU between entitlement check and usage action.
 
-Với thao tác cần bảo đảm đến commit, transaction phải giữ các điều kiện bằng khóa thích hợp hoặc kiểm tra phiên bản nguyên tử phối hợp với đường thay đổi. Chỉ so sánh phiên bản rồi ghi trong hai bước không được bảo vệ vẫn có khe thời gian.
+For operations requiring guarantees through commit, the transaction must hold conditions via appropriate locks or atomic version checks coordinated with mutation paths. Checking a version and then writing in two unprotected steps still leaves a race window.
 
-Với job dài, cần quy định quyền được chốt tại thời điểm nào và những điểm nào phải kiểm tra lại. Ví dụ, có thể yêu cầu kiểm tra khi nhận job, khi bắt đầu đọc dữ liệu và khi giao file kết quả. Không mặc định job đã vào hàng đợi sẽ được chạy mãi dù membership hoặc nguồn quyền đã bị thu hồi.
+For long jobs, define when rights are pinned and which points must re-check. For example, require checks at job acceptance, when starting to read data, and when delivering the output file. Never assume a queued job may run forever even after membership or grant sources are revoked.
 
-## 9. Quota kế thừa cần transaction và idempotency
+## 9. Inherited quotas require transactions and idempotency
 
-Giả sử tổ chức chỉ còn 1 lượt xuất. Hai project cùng thừa hưởng pool đó và cùng nhận request xuất một lượt.
+Suppose the organization has only 1 export left. Two projects inheriting that pool receive concurrent requests to export one run each.
 
 ```text
-Project A đọc remaining = 1 → cho phép.
-Project B đọc remaining = 1 → cho phép.
-Cả hai cùng chạy → tổ chức dùng 2 lượt dù chỉ còn 1.
+Project A reads remaining = 1 → allow.
+Project B reads remaining = 1 → allow.
+Both run → organization uses 2 runs despite having only 1 left.
 ```
 
-Khóa riêng project không giải quyết được tranh chấp trên pool tổ chức. Mọi lệnh tiêu thụ phải phối hợp tại cùng bộ đếm ngân sách có thẩm quyền.
+Project-level locks alone do not resolve contention on the organization pool. Every consuming command must coordinate at the same authoritative budget counter.
 
-Một luồng minh họa:
+An illustrative flow:
 
 ```text
 BEGIN
-    Xác minh actor, tài nguyên và ngữ cảnh kế thừa hiện tại.
-    Sở hữu khóa idempotency của lệnh theo phạm vi nghiệp vụ.
-    Nếu lệnh đã hoàn tất và actor còn quyền xem, trả biên nhận cũ.
+    Verify actor, resource, and current inheritance context.
+    Claim command idempotency lock within business scope.
+    If command already completed and actor may still view, return old receipt.
 
-    Khóa các pool và bộ đếm bắt buộc theo thứ tự cố định.
-    Kiểm tra lại nguồn, đường, thời hạn và điều kiện cần giữ đến commit.
-    Kiểm tra từng giới hạn còn đủ cho lượng cần giữ.
-    Tạo reservation duy nhất cho lệnh.
-    Giữ lượng tương ứng trong mọi bộ đếm bắt buộc.
-    Ghi audit và outbox của job.
-    Lưu biên nhận.
+    Lock mandatory pools and counters in a fixed order.
+    Re-check source, path, validity, and conditions needed until commit.
+    Verify each limit suffices for the requested reservation.
+    Create unique reservation for the command.
+    Reserve corresponding amount in all mandatory counters.
+    Write audit and job outbox.
+    Save receipt.
 COMMIT
 ```
 
-Đây là mô tả nghiệp vụ; cách sắp thứ tự khóa giữa cổng quyền, topology, pool và bản ghi lệnh phải được thống nhất cho các đường có giao nhau để hạn chế deadlock. Không triển khai mỗi endpoint theo một thứ tự tùy ý.
+This is a business description; lock ordering across permission gates, topology, pools, and command records must be standardized across intersecting paths to minimize deadlocks. Do not implement each endpoint with an arbitrary ordering.
 
-Nếu root pool đã giữ 1 lượt và bộ đếm project thất bại, toàn bộ lần giữ phải rollback. Khi hoàn tất job, chuyển reservation sang đã tiêu thụ; khi hủy hợp lệ, giải phóng đúng một lần theo chính sách tính lượt.
+If the root pool reserved 1 unit and the project counter fails, the entire reservation must roll back. Upon job completion, transition the reservation to consumed; upon valid cancellation, release exactly once per counting policy.
 
-Một reservation cần lưu pool đã chọn, kỳ quota, số lượng, command và phiên bản nguồn liên quan. Không đổi sang một pool khác trong lần retry rồi để cả hai pool bị trừ.
+A reservation should store the selected pool, quota window, quantity, command, and relevant source version. Do not switch to another pool on retry and let both pools be deducted.
 
-Nếu các bộ đếm ở nhiều dịch vụ, transaction cục bộ không bảo đảm nguyên tử xuyên tất cả. Cần giao thức reservation có định danh ổn định, trạng thái đang chờ và phục hồi rõ ràng; chỉ bắt đầu hiệu ứng không thể thu hồi khi điều kiện cam kết đã được đáp ứng.
+If counters live across multiple services, local transactions do not guarantee cross-service atomicity. Use a reservation protocol with stable identifiers, pending states, and explicit recovery; start irreversible effects only after commit conditions are met.
 
-Đối với chuyển project sang nhánh khác, phải quy định lượt đã tiêu thụ hoặc đang giữ thuộc kỳ và pool nào. Không tự hoàn trả lịch sử ở nguồn rồi cho tiêu thụ lại toàn bộ ở đích nếu chính sách không cho phép.
+When moving a project to another branch, define which period and pool own already-consumed or reserved units. Do not automatically refund history at the source and allow full re-consumption at the destination unless policy allows it.
 
-## 10. Cache và cập nhật bất đồng bộ phải giữ đúng mức bảo đảm
+## 10. Caches and async updates must preserve guarantees
 
-### 10.1. Khóa cache cần đủ ngữ cảnh
+### 10.1. Cache keys need full context
 
-Cache theo `(userId, feature)` có thể trả quyền của tenant A khi cùng người đó đang thao tác ở tenant B. Cache chỉ theo `(tenantId, feature)` cũng có thể bỏ qua deny tại workspace hoặc quyền riêng của người dùng.
+Caching by `(userId, feature)` may return tenant A's rights when the same person acts in tenant B. Caching solely by `(tenantId, feature)` may ignore workspace denies or per-user rights.
 
-Tùy nội dung được cache, khóa và bằng chứng cần có tenant, tài nguyên hoặc phạm vi, subject khi phụ thuộc subject, feature, chính sách và phiên bản liên quan. Một kết quả allow thường phụ thuộc ít nhất vào nguồn grant, cấu trúc cây và các điều kiện chặn.
+Depending on what is cached, keys and evidence need tenant, resource or scope, subject when subject-dependent, feature, policy, and relevant versions. An allow result typically depends at least on grant sources, tree topology, and blocking conditions.
 
-TTL không được kéo dài hiệu lực qua `valid_until` của nguồn. Tuy nhiên, TTL ngắn vẫn không bảo đảm thu hồi ngay trước khi TTL hết.
+TTLs must not extend validity past the source's `valid_until`. Yet short TTLs still do not guarantee immediate revocation before the TTL expires.
 
-### 10.2. Epoch chỉ hữu ích khi được kiểm tra
+### 10.2. Epochs help only when checked
 
-Có thể tăng `hierarchy_epoch`, `grant_epoch` hoặc phiên bản quyền khi thay đổi. Nhưng nếu request chỉ đọc kết quả cache cũ mà không đối chiếu epoch hiện tại, trường phiên bản trong cache không giúp chặn quyền cũ.
+You can increment `hierarchy_epoch`, `grant_epoch`, or entitlement versions on changes. Yet if requests read stale cache entries without verifying current epochs, the cached version field does not block stale rights.
 
-Với thao tác nhạy cảm cần thu hồi tức thời, điểm thực thi phải kiểm tra nguồn hoặc cổng phiên bản hiện tại bằng cơ chế nhất quán phù hợp. Nếu không truy cập được cổng đó, không tự cho phép dựa trên một allow chưa chứng minh còn hợp lệ.
+For sensitive operations needing immediate revocation, enforcement points must check current sources or version gates using an appropriate consistency mechanism. If that gate is unreachable, do not auto-allow based on an unverified allow.
 
-Với thao tác chấp nhận độ trễ hữu hạn, có thể dùng TTL, sự kiện vô hiệu hóa và giới hạn thời hạn token. Phải nêu rõ mức trễ được phép và xử lý outage tương ứng, thay vì gọi đó là thu hồi tức thời.
+For operations tolerating bounded lag, TTLs, invalidation events, and token lifetimes can be used. Explicitly state allowed lag and outage behavior rather than calling it immediate revocation.
 
-### 10.3. Consumer phải xử lý lặp và sai thứ tự
+### 10.3. Consumers must handle duplicates and out-of-order events
 
-- Khử trùng theo định danh sự kiện trong phạm vi nguồn thích hợp.
-- Chỉ áp dụng phiên bản mới hơn theo quy tắc của từng nguồn, không dùng một timestamp chung để suy ra mọi thứ tự.
-- Không để sự kiện cấp quyền cũ ghi đè trạng thái thu hồi mới.
-- Khi mất chuỗi hoặc gặp phiên bản không hiểu, đối soát từ nguồn có thẩm quyền thay vì đoán allow.
-- Giữ bản materialize là dữ liệu dẫn xuất có thể xây dựng lại theo snapshot và watermark rõ ràng.
+- Deduplicate by event identifier within the appropriate source scope.
+- Apply only newer versions per each source's rules; do not use a single global timestamp to infer all ordering.
+- Never let an old grant event overwrite a newer revocation state.
+- When sequences are missing or versions are unknown, reconcile from the authoritative source rather than guessing allow.
+- Treat materialized records as derived data rebuildable from snapshots and explicit watermarks.
 
-Transactional outbox giúp không mất sự kiện sau thay đổi nguồn nhưng không làm mọi consumer cập nhật đồng thời. Thiết kế bảo mật phải xét cả khoảng trễ giữa commit và cập nhật dữ liệu dẫn xuất.
+Transactional outbox prevents losing events after source changes, yet does not make all consumers update simultaneously. Security design must account for the lag between commit and derived data updates.
 
-## 11. Những cách lạm dụng logic thường gặp
+## 11. Common logic abuse patterns
 
-| Cách lạm dụng | Sai sót bị khai thác | Kiểm soát cần có |
+| Abuse pattern | Flaw exploited | Control needed |
 | --- | --- | --- |
-| Gửi `parentId` của tổ chức có gói cao hơn | Tin quan hệ phân cấp từ client | Dùng topology có thẩm quyền và kiểm tra quyền chuyển |
-| Tạo grant ở con để vượt deny của cha | Quy tắc kết hợp không rõ | Thực thi deny bắt buộc theo phạm vi đã xác định |
-| Dùng quyền của tenant A trên tài nguyên B | Thiếu ranh giới tenant hoặc cache sai khóa | Kiểm tra đối tượng, tenant và ngữ cảnh cache |
-| Sửa bản suy ra thành grant trực tiếp | Nhầm materialize với nguồn quyền | Tách mô hình, hạn chế đường ghi và giữ provenance |
-| Kéo dài ngày hết hạn của quyền con | Không giữ điều kiện nguồn | Giao thời hạn và kiểm tra giới hạn khi cấp tiếp |
-| Chia quota thành nhiều project để nhân ngân sách | Mỗi con nhận một pool sao chép | Dùng nguồn ngân sách chung và transaction |
-| Gửi lại lệnh để giữ thêm lượt | Thiếu idempotency và unique reservation | Khử trùng lệnh và bảo vệ dữ liệu |
-| Đổi nhánh liên tục để dùng quyền hoặc quota cũ | Không quản lý epoch và pool đang dùng | Kiểm tra chuyển nhánh, phiên bản và chính sách quota |
-| Gửi sự kiện kích hoạt cũ sau thu hồi | Consumer áp dụng theo thứ tự nhận | Phiên bản nguồn, dấu vết thu hồi và đối soát |
-| Tạo chu trình để làm engine lỗi rồi dùng fallback allow | Topology không được bảo vệ | Ngăn chu trình, giới hạn duyệt và từ chối khi không quyết định được |
-| Dùng role quản trị project để tự bật gói trả phí | Gộp quyền quản trị với entitlement | Tách quyền thao tác và căn cứ cấp dịch vụ |
+| Send `parentId` of an org on a higher plan | Trusting hierarchy relationships from client | Use authoritative topology and check move permissions |
+| Create grant on child to bypass parent deny | Unclear combination rules | Enforce mandatory denies across defined scope |
+| Use tenant A rights on tenant B resource | Missing tenant boundary or bad cache key | Check object, tenant, and cache context |
+| Edit derived record into direct grant | Confusing materialized rows with grant sources | Separate models, restrict write paths, keep provenance |
+| Extend expiration date of child grant | Not enforcing source constraints | Intersect validity and check bounds on sub-grants |
+| Split quota across projects to multiply budget | Each child gets a duplicated pool | Use shared budget sources and transactions |
+| Replay commands to reserve extra runs | Missing idempotency and unique reservations | Deduplicate commands and protect data |
+| Repeatedly switch branches to reuse rights or quotas | Missing epoch and active-pool tracking | Check move permissions, versions, and quota policy |
+| Send old activation event after revocation | Consumer applies in arrival order | Source versions, revocation markers, and reconciliation |
+| Create cycle to crash engine and hit fallback allow | Unprotected topology | Prevent cycles, bound traversal, deny when indeterminate |
+| Use project admin role to enable paid plan | Conflating admin roles with entitlements | Separate operational roles from service-granting grounds |
 
-Các đường quản trị, import, batch và API nội bộ cũng phải giữ invariants này. Chặn request công khai nhưng cho phép công cụ hỗ trợ sửa tự do `parent_id`, trạng thái nguồn hoặc quota vẫn tạo đường bỏ qua quy tắc.
+Admin paths, imports, batch jobs, and internal APIs must uphold these invariants too. Blocking public requests while letting support tools freely alter `parent_id`, source states, or quotas still creates rule-bypass paths.
 
-## 12. Kiểm thử theo invariants và tình huống cạnh tranh
+## 12. Testing by invariants and race scenarios
 
-### 12.1. Bộ dữ liệu kiểm thử
+### 12.1. Test dataset
 
-Tạo hai tenant A và B. Trong A có hai workspace, mỗi workspace có project. Tạo một grant kế thừa từ tổ chức, một grant trực tiếp ở project, một deny ở workspace và một người dùng thuộc cả A lẫn B với vai trò khác nhau.
+Create two tenants, A and B. Within A, create two workspaces, each with projects. Create an inherited grant from the organization, a direct grant on a project, a deny on a workspace, and a user belonging to both A and B with different roles.
 
-Trường hợp nhiều tenant và nhiều nguồn giúp phát hiện lỗi OR quyền quá rộng hoặc thu hồi quá mức. Không chỉ kiểm thử một cây toàn allow.
+Multi-tenant and multi-source setups catch overly broad OR logic or over-revocation bugs. Do not test only an all-allow tree.
 
-### 12.2. Ma trận đánh giá quyền
+### 12.2. Decision evaluation matrix
 
-| Kịch bản | Kết quả cần xác nhận |
+| Scenario | Outcome to verify |
 | --- | --- |
-| Grant tổ chức hợp lệ, đường cho kế thừa, actor đủ quyền đối tượng | Được phép với nguồn và đường giải thích được |
-| Grant nguồn không cho kế thừa | Node con không nhận quyền từ nguồn đó |
-| Có ranh giới chặn allow giữa nguồn và đích | Không dùng nguồn phía trên ranh giới |
-| Có deny áp dụng ở workspace, project có allow trực tiếp | Bị chặn theo chính sách của bài |
-| Nguồn G bị thu hồi, H độc lập vẫn hợp lệ | Chỉ dựa vào H, không dùng proof của G |
-| Grant hợp lệ nhưng actor không được xuất project | Không cho xuất chỉ nhờ entitlement |
-| Grant riêng cho một người, người khác cùng node gọi API | Không lan quyền sang sai subject |
-| Thời điểm đúng `valid_until` | Không còn quyền từ khoảng đã kết thúc |
-| Giao thời hạn rỗng | Không cấp entitlement |
-| ID đích thuộc tenant khác | Không suy quyền từ tenant đang chọn trên giao diện |
-| Policy có điều kiện bắt buộc không được engine hỗ trợ | Không bỏ qua điều kiện để cho phép |
+| Valid org grant, inheritable path, actor has object permission | Permitted with explainable source and path |
+| Source grant forbids inheritance | Child node does not receive rights from that source |
+| Allow-blocking boundary between source and target | Does not use sources above the boundary |
+| Applicable deny at workspace, project has direct allow | Blocked under this lesson's policy |
+| Source G revoked, independent H still valid | Relies only on H, uses no proof from G |
+| Valid grant, actor lacks export permission on project | Cannot export based solely on entitlement |
+| Grant specific to one user, another user on same node calls API | Rights do not leak to wrong subject |
+| Exact timestamp `valid_until` | No longer entitled in the ended interval |
+| Empty validity intersection | No entitlement granted |
+| Target ID belongs to another tenant | Does not infer rights from UI-selected tenant |
+| Policy has mandatory condition unsupported by engine | Does not skip condition to allow |
 
-Kiểm tra response cùng dữ liệu thực tế và hiệu ứng: job có được tạo không, quota có bị giữ không, proof có nguồn nào và audit có đúng lý do không. Một lỗi HTTP không đủ chứng minh an toàn nếu job đã được đưa vào outbox trước đó.
+Inspect responses alongside actual data and side effects: was a job created, was quota reserved, which source is in the proof, and does audit have the right reason? An HTTP error alone proves nothing if a job already hit the outbox beforehand.
 
-### 12.3. Thử nghiệm quota dùng chung
+### 12.3. Testing shared quotas
 
 ```text
 Given:
-    Root pool còn 1 lượt
-    Project A và B đều dùng root pool đó
-    Mỗi lệnh cần giữ 1 lượt và có khóa idempotency riêng
+    Root pool has 1 run remaining
+    Projects A and B both use that root pool
+    Each command needs 1 run reserved with its own idempotency key
 
 When:
-    Hai transaction cạnh tranh tại bước giữ ngân sách
+    Two transactions contend at the budget reservation step
 
 Then:
-    Chỉ một lệnh giữ được lượt
-    Tổng reserved không vượt ngân sách
-    Chỉ job có reservation hợp lệ được phép bắt đầu
+    At most one command reserves a run
+    Total reserved does not exceed budget
+    Only the job with a valid reservation may start
 ```
 
-Dùng barrier hoặc cơ chế điều phối để tạo cạnh tranh thực sự. Chạy trên cơ sở dữ liệu có ngữ nghĩa khóa tương ứng với môi trường triển khai; mock repository không chứng minh được hành vi transaction.
+Use barriers or coordination mechanisms to create real contention. Run against a database whose locking semantics match production; mock repositories do not prove transaction behavior.
 
-Các ca đồng thời và phục hồi khác:
+Other concurrency and recovery cases:
 
-- Thu hồi nguồn cạnh tranh với hành động sử dụng: kết quả tuân theo điểm tuần tự hóa đã thiết kế.
-- Đổi nhánh cạnh tranh với đánh giá quyền: không ghép grant ở đường cũ với giới hạn ở đường mới.
-- Hai lệnh reparent tạo chu trình nếu chạy độc lập: cơ chế đồng bộ phải chặn ít nhất một lệnh.
-- Retry cùng lệnh sau mất phản hồi: cùng biên nhận, một reservation và một job nghiệp vụ.
-- Cùng khóa nhưng đổi tài nguyên hoặc số lượng: xung đột, không có hiệu ứng mới.
-- Gây lỗi sau giữ root pool nhưng trước giữ project pool: rollback toàn bộ lần giữ.
-- Nhận sự kiện kích hoạt cũ sau sự kiện thu hồi mới: không hồi sinh nguồn.
-- Cache vẫn chứa allow sau đổi epoch: thao tác yêu cầu kiểm tra tức thời phải bị chặn khi proof cũ không còn hợp lệ.
-- Job được tạo trước thu hồi nhưng chạy sau thu hồi: đáp ứng đúng quy tắc kiểm tra lại đã công bố.
+- Source revocation racing with usage: outcome follows the designed serialization point.
+- Branch move racing with authorization evaluation: never combine a grant from the old path with limits from the new path.
+- Two reparent commands forming a cycle if run independently: synchronization must block at least one command.
+- Retry of the same command after lost response: same receipt, one reservation, one business job.
+- Same key with changed resource or quantity: conflict, no new effect.
+- Inject failure after reserving root pool but before reserving project pool: entire reservation rolls back.
+- Receiving old activation event after new revocation event: source does not resurrect.
+- Cache still holds allow after epoch change: operations requiring immediate checks are blocked once old proof is invalid.
+- Job created before revocation yet runs after revocation: obeys published re-check rules.
 
-### 12.4. Thuộc tính hữu ích để kiểm thử sinh dữ liệu
+### 12.4. Useful properties for generative testing
 
-Với chính sách của bài, có thể kiểm tra các thuộc tính sau trên nhiều cây và chuỗi thao tác:
+Under this lesson's policy, verify these properties across varied trees and operation sequences:
 
-- Bỏ một nguồn allow không làm phát sinh một nguồn allow mới.
-- Thêm deny áp dụng không làm một hành động đang bị chặn trở thành được phép.
-- Quyền phụ thuộc không có thời hạn rộng hơn nguồn mà nó dựa vào.
-- Không có quyết định hợp lệ dựa trên đường vượt ranh giới tenant.
-- Mọi entitlement suy ra giải thích được nguồn và đường áp dụng.
-- Tổng tiêu thụ và giữ chỗ tuân theo từng pool bắt buộc.
+- Removing an allow source never creates a new allow source.
+- Adding an applicable deny never turns a blocked action into allowed.
+- Dependent rights never have broader validity than the source they rely on.
+- No valid decision relies on a path crossing tenant boundaries.
+- Every derived entitlement can explain its source and applicability path.
+- Total consumption and reservations respect every mandatory pool.
 
-Đây là thuộc tính của mô hình đã chọn. Nếu sản phẩm dùng quy tắc ưu tiên hoặc ngoại lệ khác, cần sửa thuộc tính theo chính sách chính thức thay vì coi mọi engine đều phải có cùng ngữ nghĩa.
+These are properties of the chosen model. If a product uses different precedence or exception rules, adapt properties to the formal policy rather than assuming all engines share identical semantics.
 
-## 13. Audit và giải thích quyết định kế thừa
+## 13. Audits and explaining inheritance decisions
 
-Khi bị từ chối, người dùng cần một thông báo phù hợp; nhóm vận hành cần thông tin đủ sâu để phân biệt thiếu gói, thiếu quyền đối tượng, nguồn hết hạn, deny ở nhánh hoặc quota đã cạn.
+When denied, users need an appropriate message; operations teams need deep enough details to distinguish missing plan, missing object permission, expired source, branch deny, or exhausted quota.
 
-Audit thay đổi quan trọng nên ghi actor thực tế, tenant, node nguồn/đích, grant, phiên bản trước/sau, `hierarchy_epoch`, chính sách, thời hạn, lý do và correlation ID. Với quota, ghi command, reservation, pool và kỳ ngân sách liên quan.
+Audits of significant changes should capture real actor, tenant, source/target nodes, grant, before/after versions, `hierarchy_epoch`, policy, validity period, reason, and correlation ID. For quotas, log command, reservation, pool, and quota window.
 
-Đối với giải thích quyết định, có thể dùng mã như:
+For decision explanations, codes like these help:
 
 ```text
 NO_VALID_SOURCE
@@ -511,25 +511,25 @@ STALE_HIERARCHY_CONTEXT
 SHARED_QUOTA_EXHAUSTED
 ```
 
-Không trả toàn bộ cấu trúc tổ chức, hợp đồng hoặc grant của người khác cho client chỉ để giải thích một lỗi. Nội dung chi tiết cần quyền xem phù hợp và tránh ghi token hay dữ liệu nhạy cảm không cần thiết.
+Do not return the entire organization hierarchy, contracts, or another party's grants to clients just to explain an error. Detailed contents require appropriate view privileges and should avoid logging tokens or unnecessary sensitive data.
 
-Audit của thao tác đã commit nên được ghi cùng transaction với thay đổi. Các nỗ lực sai quyền hoặc cấu trúc lỗi có thể cần kênh security event riêng để không biến mất do rollback của transaction nghiệp vụ.
+Audits of committed operations should commit in the same transaction as the change. Unauthorized attempts or malformed structures may need a separate security event channel so they do not vanish on business transaction rollback.
 
-Đối soát có thể tìm các bản suy ra không còn nguồn, đường kế thừa sai epoch, quyền còn cấp qua ranh giới bị chặn, reservation sai pool hoặc node thuộc sai tenant. Bản materialize bị lệch cần được sửa từ nguồn có thẩm quyền; không sửa nguồn để hợp thức hóa một cache sai.
+Reconciliation can find derived records lacking sources, paths with stale epochs, rights granted across blocked boundaries, reservations on wrong pools, or nodes in wrong tenants. Drifted materialized records should be fixed from authoritative sources; never alter sources to legitimize a bad cache.
 
-## 14. Tự kiểm tra thiết kế
+## 14. Design self-checklist
 
-Trước khi đưa kế thừa entitlement vào sử dụng, cần trả lời rõ:
+Before shipping entitlement inheritance, answer clearly:
 
-1. Cấu trúc là cây hay DAG, ranh giới tenant nằm ở đâu và ai được đổi cha?
-2. Feature nào được kế thừa, ranh giới nào chặn allow và deny có phạm vi ra sao?
-3. Entitlement có đang bị nhầm thành quyền đọc dữ liệu hoặc quyền quản trị không?
-4. Mỗi kết quả allow có giải thích được nguồn, đường, subject, thời hạn và điều kiện không?
-5. Thu hồi một nguồn có tác động đúng các quyền phụ thuộc mà không xóa nhầm nguồn độc lập không?
-6. Grant con có giữ giới hạn của nguồn hay có thể tự kéo dài, mở rộng hoặc cấp tiếp sai quyền?
-7. Quota là pool chung hay ngân sách riêng, và transaction có bảo vệ đúng nguồn dùng chung không?
-8. Đổi nhánh, thu hồi và sử dụng đồng thời có điểm tuần tự hóa rõ ràng không?
-9. Cache, token và consumer có thực thi đúng mức trễ thu hồi được chấp nhận không?
-10. Retry, lỗi giữa chừng và sự kiện cũ có thể nhân quyền hoặc hồi sinh nguồn đã kết thúc không?
+1. Is the structure a tree or a DAG, where are tenant boundaries, and who may change parents?
+2. Which features are inherited, which boundaries block allows, and what is the scope of denies?
+3. Are entitlements being confused with data read permissions or administrative roles?
+4. Can every allow outcome explain its source, path, subject, validity, and conditions?
+5. Does revoking one source affect exact dependent rights without mistakenly deleting independent sources?
+6. Do child grants preserve source bounds, or can they self-extend, widen, or sub-grant improperly?
+7. Are quotas shared pools or separate budgets, and do transactions protect shared sources properly?
+8. Do concurrent reparenting, revocation, and usage have a clear serialization point?
+9. Do caches, tokens, and consumers enforce the accepted revocation latency bounds?
+10. Can retries, partial failures, or old events multiply rights or resurrect ended sources?
 
-Kế thừa entitlement an toàn giữ nguyên các ràng buộc của nguồn trong khi cho phép quyền được áp dụng xuống đúng phạm vi. Nguồn có thẩm quyền, quy tắc kết hợp rõ ràng và cơ chế thực thi nhất quán giúp hệ thống tránh biến một tiện ích quản trị thành đường mở rộng quyền ngoài ý muốn.
+Safe entitlement inheritance preserves source constraints while allowing rights to apply down to the right scope. Authoritative sources, explicit combination rules, and consistent enforcement prevent turning an administrative convenience into an unintended privilege-escalation path.

@@ -1,134 +1,134 @@
-# Đưa quy tắc nghiệp vụ chi tiết vào tầng kiểm tra phù hợp
+# Placing Granular Business Rules at the Appropriate Verification Level
 
-**Chương:** Đơn vị và tích hợp  
-**Phạm vi module:** `VALIDATION_TESTING_STRATEGY`
+**Chapter:** Unit and Integration  
+**Module Scope:** `VALIDATION_TESTING_STRATEGY`
 
-Một hệ thống có thể chứa hàng trăm quy tắc nghiệp vụ: điều kiện áp dụng khuyến mãi, giới hạn số lượng đặt hàng, cách tính phí, quyền chuyển trạng thái, thời điểm ghi nhận giao dịch và cách xử lý yêu cầu lặp. Nếu chỉ kiểm tra các luồng tổng thể, nhiều tổ hợp điều kiện có thể không được xác minh. Nếu chỉ kiểm tra từng hàm riêng lẻ, nhóm lại có thể bỏ sót lỗi khi các thành phần phối hợp với cơ sở dữ liệu, hàng đợi hoặc dịch vụ bên ngoài.
+A system can contain hundreds of business rules: promotion eligibility conditions, order quantity limits, fee calculations, state transition permissions, transaction recording timing, and duplicate request handling. If only end-to-end flows are checked, many condition combinations may go unverified. If only individual functions are checked in isolation, the team may miss defects when components collaborate with databases, queues, or external services.
 
-Vì vậy, cần đưa mỗi quy tắc vào tầng kiểm tra phù hợp với nơi quy tắc được quyết định và các phụ thuộc mà quy tắc cần dùng. Quy tắc thuần túy, có đầu vào và đầu ra xác định, thường phù hợp với kiểm thử đơn vị. Quy tắc phụ thuộc vào giao dịch dữ liệu, ràng buộc cơ sở dữ liệu hoặc tương tác giữa các thành phần cần được kiểm tra thêm bằng kiểm thử tích hợp. Những luồng quan trọng nhất có thể cần kiểm thử đầu cuối để xác minh hành vi xuyên suốt.
+Therefore, each rule must be placed at the verification level that matches where the rule is decided and what dependencies it uses. Pure rules with deterministic inputs and outputs generally belong in unit tests. Rules that depend on data transactions, database constraints, or cross-component interactions require additional coverage through integration tests. The most critical flows may also require end-to-end tests to verify behavior across the full stack.
 
-Bài học này trình bày cách phân rã quy tắc nghiệp vụ, chọn tầng kiểm tra, thiết kế dữ liệu và bằng chứng, đồng thời tránh cả hai tình trạng: kiểm thử quá nhiều ở tầng chậm và kiểm thử quá ít ở ranh giới tích hợp.
+This lesson explains how to decompose business rules, select verification levels, design test data and evidence, and avoid both extremes: testing too much at slow levels and testing too little at integration boundaries.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt quy tắc nghiệp vụ thuần túy với quy tắc phụ thuộc vào hạ tầng hoặc tương tác hệ thống.
-- Chọn kiểm thử đơn vị, tích hợp, hợp đồng hoặc đầu cuối theo hành vi cần chứng minh.
-- Chuyển quy tắc nhiều điều kiện thành các trường hợp kiểm thử có thể đọc và bảo trì.
-- Kiểm tra tính nhất quán, giao dịch, tính lặp an toàn và hành vi khi có lỗi ở ranh giới tích hợp.
-- Dùng test double đúng mục đích và nhận biết giới hạn của chúng.
-- Xây dựng bộ kiểm thử cân bằng giữa tốc độ phản hồi, độ tin cậy và mức độ bao phủ rủi ro.
+- Distinguish pure business rules from rules that depend on infrastructure or system interactions.
+- Select unit, integration, contract, or end-to-end tests according to the behavior that needs to be proven.
+- Translate multi-condition rules into readable and maintainable test cases.
+- Verify consistency, transactions, idempotency, and failure behavior at integration boundaries.
+- Use test doubles for their intended purpose and recognize their limitations.
+- Build a test suite that balances feedback speed, reliability, and risk coverage.
 
-## 1. Bắt đầu từ quy tắc nghiệp vụ, không bắt đầu từ tên tầng kiểm thử
+## 1. Start from the Business Rule, Not the Test Level Name
 
-Quy tắc nghiệp vụ mô tả điều kiện, giới hạn hoặc quyết định mà sản phẩm phải tuân theo để đáp ứng mục tiêu của tổ chức và người dùng. Ví dụ:
+A business rule describes a condition, constraint, or decision that the product must obey to meet organizational and user goals. For example:
 
-- Mã giảm giá chỉ áp dụng khi đơn hàng đạt giá trị tối thiểu và mã còn hiệu lực.
-- Khách hàng không thể đặt số lượng vượt quá giới hạn được phép.
-- Một đơn hàng chỉ được chuyển sang trạng thái đã thanh toán khi nhận được xác nhận hợp lệ.
-- Một yêu cầu thanh toán gửi lại không được tạo giao dịch mới nếu đó là cùng một thao tác.
-- Chỉ người có vai trò phù hợp mới được hủy đơn hàng đã xác nhận.
+- A discount code applies only when the order meets the minimum subtotal and the code is still valid.
+- A customer cannot order a quantity exceeding the allowed limit.
+- An order transitions to paid status only after receiving a valid confirmation.
+- A retried payment request must not create a new transaction if it represents the same operation.
+- Only users with the appropriate role may cancel a confirmed order.
 
-Trước khi chọn tầng kiểm thử, hãy viết rõ:
+Before choosing a test level, write down clearly:
 
-1. **Điều kiện đầu vào:** những dữ kiện nào ảnh hưởng đến quyết định?
-2. **Quyết định hoặc hành vi:** hệ thống phải cho phép, từ chối, tính toán hay chuyển trạng thái như thế nào?
-3. **Kết quả quan sát được:** giá trị trả về, trạng thái, bản ghi hoặc sự kiện nào chứng minh quy tắc đã được áp dụng?
-4. **Phụ thuộc:** quyết định cần dữ liệu đã lưu, đồng hồ, dịch vụ bên ngoài, giao dịch hoặc nhiều thành phần phối hợp hay không?
-5. **Rủi ro nếu sai:** lỗi có gây sai số tiền, mất dữ liệu, vượt quyền, đặt hàng vượt tồn kho hoặc vi phạm cam kết không?
+1. **Input conditions:** which facts influence the decision?
+2. **Decision or behavior:** how must the system allow, reject, calculate, or transition state?
+3. **Observable outcome:** which return value, state, record, or event proves the rule was applied?
+4. **Dependencies:** does the decision require stored data, a clock, external services, transactions, or multiple collaborating components?
+5. **Risk if wrong:** could a bug cause incorrect amounts, data loss, privilege escalation, overselling inventory, or SLA breaches?
 
-Tên tầng kiểm thử không quyết định bản chất của quy tắc. Một quy tắc “không được bán hàng khi hết tồn kho” có thể có phần quyết định thuần túy, nhưng việc bảo đảm không bán vượt tồn kho khi hai yêu cầu đồng thời đến lại phụ thuộc vào đồng bộ và giao dịch dữ liệu. Cần kiểm tra cả hai khía cạnh ở nơi phù hợp.
+The name of a test level does not determine the nature of the rule. A rule such as "do not sell out-of-stock items" may have a pure decision part, yet ensuring no overselling occurs when two concurrent requests arrive depends on synchronization and data transactions. Both aspects must be verified in the appropriate places.
 
-## 2. Phân biệt các tầng kiểm tra
+## 2. Distinguishing Verification Levels
 
-### 2.1. Kiểm thử đơn vị (unit test)
+### 2.1. Unit Tests
 
-Kiểm thử đơn vị xác minh một phần nhỏ của chương trình trong phạm vi có thể cô lập, thường là một hàm, phương thức, đối tượng hoặc nhóm đối tượng có trách nhiệm rõ ràng. Mục tiêu là kiểm tra hành vi cụ thể với đầu vào xác định và kết quả mong đợi.
+A unit test verifies a small part of a program within an isolatable scope, typically a function, method, object, or small group of objects with a clear responsibility. The goal is to test specific behavior with deterministic inputs and expected outcomes.
 
-Kiểm thử đơn vị thường phù hợp với:
+Unit tests are generally well suited for:
 
-- Quy tắc tính toán như tổng tiền, thuế, chiết khấu và phí.
-- Điều kiện đủ tư cách, giới hạn, phân loại và ưu tiên.
-- Quy tắc chuyển trạng thái có thể mô tả bằng đầu vào và trạng thái hiện tại.
-- Xử lý giá trị biên, dữ liệu không hợp lệ và tổ hợp điều kiện.
-- Các bất biến trong miền nghiệp vụ, chẳng hạn số tiền không âm hoặc ngày kết thúc không trước ngày bắt đầu.
+- Calculation rules such as totals, taxes, discounts, and fees.
+- Eligibility conditions, limits, classifications, and priorities.
+- State transition rules describable in terms of inputs and current state.
+- Boundary value handling, invalid inputs, and condition combinations.
+- Domain invariants, such as non-negative monetary amounts or end dates not preceding start dates.
 
-Một kiểm thử đơn vị tốt thường chạy nhanh, độc lập với mạng và cơ sở dữ liệu, có thể lặp lại và chỉ thất bại khi hành vi cần kiểm tra bị sai.
+A good unit test typically runs fast, is independent of networks and databases, is repeatable, and fails only when the behavior under test is broken.
 
-### 2.2. Kiểm thử tích hợp (integration test)
+### 2.2. Integration Tests
 
-Kiểm thử tích hợp xác minh nhiều thành phần hoạt động đúng khi kết nối với nhau. Tùy phạm vi, các thành phần có thể gồm mã ứng dụng và cơ sở dữ liệu thật, repository, bộ quản lý giao dịch, hàng đợi, bộ tuần tự hóa hoặc dịch vụ phụ thuộc trong môi trường kiểm thử.
+An integration test verifies that multiple components work properly when connected together. Depending on scope, the components may include application code and a real database, repositories, transaction managers, queues, serializers, or dependent services in a test environment.
 
-Kiểm thử tích hợp phù hợp khi cần chứng minh:
+Integration tests are appropriate when you need to prove:
 
-- Truy vấn và ánh xạ dữ liệu hoạt động đúng với cơ sở dữ liệu.
-- Ràng buộc, chỉ mục, khóa ngoại và giao dịch bảo vệ được bất biến dữ liệu.
-- Một thao tác cập nhật nhiều bản ghi được commit hoặc rollback đúng.
-- Sự kiện được phát ra hoặc lưu vào outbox theo cùng giao dịch nghiệp vụ.
-- Callback, yêu cầu lặp hoặc thông điệp trùng được xử lý an toàn.
-- Cấu hình, chuyển đổi dữ liệu và giao tiếp giữa các thành phần đúng như thiết kế.
+- Queries and data mappings work properly with the database.
+- Constraints, indexes, foreign keys, and transactions protect data invariants.
+- An operation updating multiple records commits or rolls back properly.
+- Events are emitted or saved to an outbox in the same business transaction.
+- Callbacks, retried requests, or duplicate messages are handled safely.
+- Configuration, data transformations, and inter-component communication behave as designed.
 
-Kiểm thử tích hợp thường chậm và cần môi trường chuẩn bị kỹ hơn unit test. Tuy nhiên, nó cung cấp bằng chứng về hành vi thật tại ranh giới mà test cô lập không thể chứng minh.
+Integration tests are typically slower and require more careful environment setup than unit tests. However, they provide evidence of real behavior at boundaries that isolated tests cannot prove.
 
-### 2.3. Kiểm thử hợp đồng và kiểm thử đầu cuối
+### 2.3. Contract Tests and End-to-End Tests
 
-**Kiểm thử hợp đồng (contract test)** xác minh các bên giao tiếp tuân thủ cấu trúc và quy tắc trao đổi đã thống nhất. Nó hữu ích khi dịch vụ được phát triển độc lập hoặc API có nhiều bên sử dụng.
+**Contract tests** verify that communicating parties adhere to an agreed structure and exchange rules. They are useful when services are developed independently or an API has multiple consumers.
 
-**Kiểm thử đầu cuối (end-to-end test)** xác minh một luồng quan trọng qua nhiều lớp của hệ thống, từ điểm vào của người dùng đến kết quả cuối cùng. Ví dụ: người mua tạo đơn, áp dụng khuyến mãi, thanh toán và nhận xác nhận.
+**End-to-end tests** verify a critical flow across multiple layers of the system, from the user entry point to the final outcome. For example: a buyer creates an order, applies a promotion, pays, and receives confirmation.
 
-Hai loại kiểm thử này bổ sung cho unit test và integration test. Không nên dùng một số ít kiểm thử đầu cuối để thay thế việc kiểm tra chi tiết các quy tắc ở tầng thấp hơn, vì khi thất bại, việc tìm nguyên nhân thường khó và tốn thời gian hơn.
+These two test types complement unit and integration tests. You should not use a handful of end-to-end tests to replace granular rule testing at lower levels, because diagnosing failures there is usually harder and more time-consuming.
 
-### 2.4. So sánh theo bằng chứng cần có
+### 2.4. Comparison by Required Evidence
 
-| Câu hỏi cần chứng minh | Tầng phù hợp để bắt đầu | Bằng chứng chính |
+| Question to Prove | Appropriate Level to Start | Primary Evidence |
 |---|---|---|
-| Quy tắc tính giá cho đầu vào cụ thể có đúng không? | Đơn vị | Kết quả tính toán và các trường hợp biên |
-| Tổ hợp điều kiện khuyến mãi có được xử lý đúng không? | Đơn vị | Bảng trường hợp đầu vào và quyết định áp dụng/từ chối |
-| Dữ liệu được lưu và đọc lại đúng không? | Tích hợp | Bản ghi trong cơ sở dữ liệu sau thao tác |
-| Hai yêu cầu đồng thời có thể vượt giới hạn tồn kho không? | Tích hợp với cơ sở dữ liệu và giao dịch thực | Trạng thái kho và kết quả của cả hai yêu cầu |
-| Dịch vụ gửi và nhận thông điệp có tuân thủ hợp đồng không? | Hợp đồng và tích hợp | Payload, mã phản hồi và hành vi tương thích |
-| Khách hàng có thể hoàn tất luồng đặt hàng quan trọng không? | Đầu cuối | Kết quả xuyên suốt từ giao diện đến trạng thái cuối |
+| Is the pricing calculation rule correct for specific inputs? | Unit | Calculation results and boundary cases |
+| Are promotion condition combinations handled properly? | Unit | Input case table and apply/reject decisions |
+| Is data saved and read back properly? | Integration | Database records after the operation |
+| Can two concurrent requests exceed inventory limits? | Integration with real database and transactions | Inventory state and outcomes of both requests |
+| Do services send and receive messages complying with the contract? | Contract and integration | Payloads, status codes, and compatibility behavior |
+| Can a customer complete the critical checkout flow? | End-to-end | End-to-end result from UI to final state |
 
-## 3. Đặt quy tắc thuần túy ở nơi dễ kiểm tra
+## 3. Placing Pure Rules Where They Are Easy to Test
 
-Quy tắc thuần túy (pure business rule) tạo ra quyết định hoặc kết quả từ dữ liệu đầu vào mà không cần truy cập trực tiếp vào cơ sở dữ liệu, mạng, hệ thống tệp hay trạng thái toàn cục. Cùng một đầu vào sẽ cho cùng một kết quả.
+A pure business rule produces a decision or result from input data without directly accessing databases, networks, file systems, or global state. The same inputs yield the same outputs.
 
-Ví dụ, chính sách giảm giá có thể nhận tổng tiền hàng, loại khách hàng, thông tin mã khuyến mãi và ngày đánh giá rồi trả về quyết định áp dụng cùng số tiền giảm. Nếu chính sách cần biết ngày hiện tại, hãy truyền ngày đánh giá vào như một đầu vào để kiểm thử không phụ thuộc đồng hồ thật.
+For example, a discount policy can take the item subtotal, customer tier, promo code details, and evaluation date, then return an applicability decision and discount amount. If the policy needs the current date, pass the evaluation date in as an input so tests do not depend on the real clock.
 
-### 3.1. Tách quyết định khỏi thao tác hạ tầng
+### 3.1. Separating Decisions from Infrastructure Operations
 
-Một thiết kế dễ kiểm tra có thể phân chia trách nhiệm như sau:
+A testable design can divide responsibilities as follows:
 
-- **Miền nghiệp vụ:** xác định quy tắc, điều kiện hợp lệ và quyết định.
-- **Tầng ứng dụng:** điều phối luồng, lấy dữ liệu cần thiết, gọi quy tắc và yêu cầu lưu kết quả.
-- **Tầng hạ tầng:** truy cập cơ sở dữ liệu, hàng đợi, đồng hồ hệ thống và dịch vụ bên ngoài.
+- **Domain layer:** defines rules, eligibility conditions, and decisions.
+- **Application layer:** orchestrates the flow, fetches required data, invokes rules, and requests saving results.
+- **Infrastructure layer:** accesses databases, queues, system clocks, and external services.
 
-Ví dụ, chính sách khuyến mãi nên quyết định một đơn hàng có đủ điều kiện hay không. Repository chịu trách nhiệm lấy lịch sử sử dụng mã. Tầng ứng dụng kết hợp dữ liệu rồi gọi chính sách. Kiểm thử đơn vị xác minh chính sách; kiểm thử tích hợp xác minh repository và việc ghi nhận sử dụng mã không vượt giới hạn.
+For instance, a promotion policy should decide whether an order is eligible. A repository is responsible for retrieving code usage history. The application layer combines the data and invokes the policy. Unit tests verify the policy; integration tests verify the repository and ensure recording code usage does not exceed limits.
 
 ```mermaid
 flowchart TD
-    A[ Yêu cầu đặt hàng ] --> B[ Tầng ứng dụng lấy dữ liệu ]
-    B --> C[ Chính sách nghiệp vụ quyết định ]
-    C --> D{ Đủ điều kiện? }
-    D -- Có --> E[ Tính giá và tạo quyết định ]
-    D -- Không --> F[ Trả lý do từ chối ]
-    E --> G[ Tầng ứng dụng lưu kết quả ]
-    G --> H[ Repository / cơ sở dữ liệu ]
-    H --> I[ Kết quả tích hợp được xác minh ]
+    A[ Order Request ] --> B[ Application Layer Fetches Data ]
+    B --> C[ Business Policy Decides ]
+    C --> D{ Eligible? }
+    D -- Yes --> E[ Calculate Price and Create Decision ]
+    D -- No --> F[ Return Rejection Reason ]
+    E --> G[ Application Layer Persists Result ]
+    G --> H[ Repository / Database ]
+    H --> I[ Integration Outcome Verified ]
 ```
 
-Sơ đồ thể hiện một cách phân chia trách nhiệm. Kiến trúc thực tế có thể khác, nhưng ranh giới giữa quyết định nghiệp vụ và thao tác hạ tầng nên đủ rõ để kiểm tra từng phần.
+The diagram shows one way to separate responsibilities. Actual architectures may vary, but the boundary between business decisions and infrastructure operations should be clear enough to test each part.
 
-### 3.2. Ví dụ unit test cho chính sách giảm giá
+### 3.2. Unit Test Example for a Discount Policy
 
-Giả sử quy tắc gồm các điều kiện:
+Suppose the rule includes these conditions:
 
-- Mã phải đang hoạt động trong khoảng ngày hiệu lực.
-- Đơn hàng phải đạt giá trị tối thiểu.
-- Khách hàng phải thuộc nhóm được áp dụng.
-- Một số danh mục sản phẩm bị loại trừ.
-- Số tiền giảm không vượt quá mức tối đa.
+- The code must be active within its validity date range.
+- The order must meet the minimum value.
+- The customer must belong to an eligible tier.
+- Certain product categories are excluded.
+- The discount amount must not exceed the maximum cap.
 
-Ta có thể kiểm tra chính sách bằng các đầu vào cụ thể. Đoạn mã dưới đây minh họa cấu trúc với Java và JUnit 5; kiểu dữ liệu và API thực tế phụ thuộc vào dự án.
+We can test the policy with concrete inputs. The snippet below illustrates the structure with Java and JUnit 5; actual types and APIs depend on the project.
 
 ```java
 enum CustomerTier { GUEST, MEMBER }
@@ -169,7 +169,7 @@ final class DiscountPolicy {
 }
 ```
 
-Một vài trường hợp kiểm thử:
+A few test cases:
 
 ```java
 class DiscountPolicyTest {
@@ -208,380 +208,380 @@ class DiscountPolicyTest {
 }
 ```
 
-Ví dụ này minh họa việc truyền ngày đánh giá vào chính sách, nhờ đó kiểm thử không phụ thuộc ngày chạy thật. Điều kiện trong mã coi cả ngày bắt đầu và ngày kết thúc là hợp lệ. Số tiền `long` được hiểu là đơn vị tiền nhỏ nhất; phép chia nguyên trong ví dụ làm tròn xuống. Hệ thống thực tế phải thống nhất quy tắc làm tròn, kiểu số tiền và cách tránh tràn số. Cũng cần kiểm tra mức tối đa bằng 0, số tiền biên và trường hợp có danh mục bị loại trừ.
+This example illustrates passing the evaluation date into the policy so tests do not depend on the date they run. The conditions in the code treat both the start date and end date as inclusive. The `long` monetary amounts represent the smallest currency unit; integer division in the example truncates downward. Production systems must standardize rounding rules, money types, and overflow protection. You should also test a maximum cap of 0, boundary amounts, and cases with excluded categories.
 
-### 3.3. Dùng kiểm thử tham số hóa cho nhiều điều kiện
+### 3.3. Using Parameterized Tests for Multiple Conditions
 
-Khi một quy tắc có nhiều tổ hợp đầu vào, kiểm thử tham số hóa giúp tránh lặp mã và làm bảng trường hợp dễ đọc.
+When a rule has many input combinations, parameterized tests help avoid code duplication and keep case tables readable.
 
-| Trường hợp | Khách hàng | Ngày đánh giá | Giá trị đơn hàng | Kết quả mong đợi |
+| Case | Customer | Evaluation Date | Order Value | Expected Outcome |
 |---|---|---|---:|---|
-| Mã hợp lệ và đủ điều kiện | Thành viên | Trong thời hạn | Đạt ngưỡng | Áp dụng |
-| Chưa đến ngày hiệu lực | Thành viên | Trước thời hạn | Đạt ngưỡng | Từ chối |
-| Đã hết hạn | Thành viên | Sau thời hạn | Đạt ngưỡng | Từ chối |
-| Không đạt giá trị tối thiểu | Thành viên | Trong thời hạn | Dưới ngưỡng | Từ chối |
-| Nhóm khách hàng không đủ điều kiện | Khách | Trong thời hạn | Đạt ngưỡng | Từ chối |
-| Đạt điều kiện nhưng vượt mức giảm tối đa | Thành viên | Trong thời hạn | Giá trị lớn | Giảm đúng mức trần |
+| Valid code and eligible | Member | Within validity period | Meets threshold | Apply |
+| Before start date | Member | Before validity period | Meets threshold | Reject |
+| Expired | Member | After validity period | Meets threshold | Reject |
+| Below minimum value | Member | Within validity period | Below threshold | Reject |
+| Ineligible customer tier | Guest | Within validity period | Meets threshold | Reject |
+| Eligible but exceeds max discount | Member | Within validity period | High value | Cap at maximum limit |
 
-Mỗi trường hợp nên có tên hoặc mã giúp người đọc hiểu quy tắc đang được xác minh. Với các tổ hợp rất lớn, không cần liệt kê mọi kết hợp một cách máy móc. Hãy dùng phân vùng tương đương, giá trị biên, bảng quyết định và phân tích rủi ro để chọn trường hợp có giá trị.
+Each case should have a name or identifier helping readers understand the rule being verified. For very large combinations, there is no need to enumerate every combination mechanically. Use equivalence partitioning, boundary values, decision tables, and risk analysis to select high-value cases.
 
-### 3.4. Kiểm tra bất biến và thuộc tính
+### 3.4. Testing Invariants and Properties
 
-Ngoài các ví dụ cụ thể, có thể xác minh các tính chất phải luôn đúng:
+Beyond concrete examples, you can verify properties that must always hold:
 
-- Số tiền giảm không âm.
-- Số tiền giảm không vượt quá mức tối đa hoặc giá trị đơn hàng theo quy tắc.
-- Tổng tiền phải bằng tổng các thành phần theo cùng quy tắc làm tròn.
-- Một chính sách được đánh giá với cùng đầu vào phải cho cùng quyết định.
-- Áp dụng cùng một phép chuẩn hóa nhiều lần không làm thay đổi kết quả sau lần đầu.
+- Discount amount is non-negative.
+- Discount amount does not exceed the maximum limit or order value per the rule.
+- Total amount equals the sum of its components under the same rounding rule.
+- A policy evaluated with the same inputs produces the same decision.
+- Applying the same normalization multiple times does not change the result after the first application.
 
-Kiểm thử dựa trên thuộc tính (property-based testing) có thể sinh nhiều dữ liệu đầu vào để tìm trường hợp biên. Nó hữu ích khi miền dữ liệu lớn, nhưng thuộc tính phải phản ánh đúng quy tắc. Một thuộc tính sai sẽ tạo ra test xanh nhưng xác minh sai yêu cầu.
+Property-based testing can generate many input datasets to uncover edge cases. It is useful when the input domain is large, provided the properties accurately reflect the rules. A flawed property produces passing tests that verify the wrong requirement.
 
-## 4. Khi nào quy tắc cần kiểm thử tích hợp?
+## 4. When Does a Rule Need Integration Testing?
 
-Một quy tắc có thể được mô tả bằng một câu đơn giản nhưng việc thực thi lại phụ thuộc vào nhiều thành phần. Khi đó, unit test cho logic cục bộ là cần thiết nhưng chưa đủ.
+A rule may be described in a single sentence while its enforcement depends on multiple components. In such cases, unit tests for local logic are necessary but not sufficient.
 
-### 4.1. Quy tắc phụ thuộc dữ liệu đã lưu
+### 4.1. Rules Depending on Persisted Data
 
-Ví dụ: mỗi khách hàng chỉ được sử dụng một mã khuyến mãi một lần. Chính sách có thể xác định một khách hàng đủ điều kiện nếu được truyền số lần đã sử dụng. Nhưng hệ thống phải chứng minh rằng:
+For example: each customer may use a promotion code only once. A policy can decide whether a customer is eligible if given the usage count. However, the system must prove that:
 
-- Lịch sử sử dụng được truy vấn đúng.
-- Việc ghi nhận lần sử dụng được lưu bền vững.
-- Hai yêu cầu đồng thời không cùng vượt qua kiểm tra rồi cùng ghi nhận sử dụng.
-- Nếu lưu đơn hàng thất bại, trạng thái sử dụng mã không bị ghi lại sai.
+- Usage history is queried accurately.
+- Recording a usage is persisted durably.
+- Two concurrent requests cannot both pass the check and both record usage.
+- If saving the order fails, the code usage status is not wrongly recorded.
 
-Các hành vi này cần kiểm thử tích hợp với repository và cơ sở dữ liệu thực tế của môi trường kiểm thử.
+These behaviors require integration tests against the repository and a realistic database for the test environment.
 
-### 4.2. Quy tắc phụ thuộc giao dịch và tính nhất quán
+### 4.2. Rules Depending on Transactions and Consistency
 
-Giả sử khi tạo đơn hàng, hệ thống phải lưu đơn hàng, chi tiết hàng hóa, lần sử dụng khuyến mãi và bản ghi outbox để phát sự kiện. Nếu một thao tác bắt buộc thất bại, hệ thống không được để lại dữ liệu nửa chừng.
+Suppose when creating an order, the system must save the order, line items, promotion usage, and an outbox record to publish an event. If a mandatory operation fails, the system must not leave partial data behind.
 
-Unit test có thể xác minh tầng ứng dụng yêu cầu các thao tác theo đúng thứ tự, nhưng mock repository không chứng minh cơ sở dữ liệu thực sự rollback. Integration test cần xác minh:
+Unit tests can verify that the application layer invokes operations in the right order, but a mock repository does not prove that the database actually rolls back. Integration tests must verify:
 
-- Khi tất cả thao tác thành công, dữ liệu liên quan được commit đầy đủ.
-- Khi một thao tác giữa chừng thất bại, các thay đổi trong cùng giao dịch được rollback.
-- Bản ghi outbox được lưu cùng giao dịch với thay đổi nghiệp vụ.
-- Việc đọc lại dữ liệu sau commit phản ánh đúng trạng thái cuối.
+- When all operations succeed, related data is fully committed.
+- When an intermediate operation fails, changes within the same transaction are rolled back.
+- The outbox record is saved in the same transaction as the business change.
+- Reading data back after commit reflects the final state accurately.
 
-### 4.3. Quy tắc phụ thuộc đồng thời
+### 4.3. Rules Depending on Concurrency
 
-Quy tắc “không được bán nhiều hơn số lượng tồn kho” đặc biệt dễ bị kiểm tra thiếu. Một unit test tuần tự có thể chứng minh rằng một yêu cầu đơn lẻ bị từ chối khi tồn kho bằng 0. Nhưng nó không chứng minh hai yêu cầu đồng thời không cùng đọc một số lượng tồn kho cũ rồi cùng trừ hàng.
+The rule "never sell more than available inventory" is especially prone to under-testing. A sequential unit test can prove that a single request is rejected when stock is 0. However, it does not prove that two concurrent requests cannot read the same stale stock count and both deduct inventory.
 
-Để kiểm tra tình huống này, integration test cần dùng cơ sở dữ liệu và cơ chế giao dịch gần với thực tế. Tạo số lượng tồn kho nhỏ, gửi hai yêu cầu đặt hàng đồng thời và xác minh tổng số lượng được chấp nhận không vượt số lượng ban đầu. Kết quả cần kiểm tra gồm:
+To verify this scenario, integration tests need a database and transaction mechanism close to production. Create a small stock quantity, send two concurrent order requests, and verify that the total accepted quantity does not exceed the initial stock. Checks should include:
 
-- Chỉ số lượng cho phép được đặt thành công.
-- Số lượng tồn kho cuối cùng không âm.
-- Không có bản ghi giữ chỗ hoặc đơn hàng mồ côi.
-- Yêu cầu bị từ chối nhận lý do phù hợp.
+- Only the permitted quantity is successfully ordered.
+- Final inventory count is non-negative.
+- No orphaned reservations or orders exist.
+- Rejected requests receive an appropriate reason.
 
-Không nên giả định một kiểm thử với cơ sở dữ liệu giả lập trong bộ nhớ chứng minh được khóa, mức cô lập giao dịch hoặc hành vi đồng thời của cơ sở dữ liệu sản xuất. Cần dùng cùng loại công nghệ hoặc một môi trường đủ tương đồng để xác minh thuộc tính phụ thuộc hạ tầng.
+Do not assume a test using an in-memory simulated database proves locking, transaction isolation levels, or concurrency behavior of a production database. Use the same technology or a sufficiently similar environment to verify infrastructure-dependent properties.
 
-### 4.4. Quy tắc phụ thuộc thời gian hoặc dịch vụ bên ngoài
+### 4.4. Rules Depending on Time or External Services
 
-Nếu quy tắc liên quan đến thời điểm hết hạn, lịch làm việc, múi giờ hoặc thời gian chờ, hãy kiểm soát nguồn thời gian. Unit test có thể truyền `Clock` hoặc thời điểm đánh giá giả định để xác minh logic. Integration test có thể xác minh cách lưu và truy vấn thời gian, chuyển đổi múi giờ và cấu hình thực tế.
+If a rule involves expiration times, business calendars, time zones, or timeouts, control the time source. Unit tests can pass a simulated `Clock` or evaluation timestamp to verify logic. Integration tests can verify how timestamps are stored and queried, time zone conversions, and real configurations.
 
-Nếu quyết định phụ thuộc vào dịch vụ bên ngoài, unit test nên kiểm tra phần logic với dữ liệu đầu vào đã kiểm soát. Contract test hoặc integration test cần xác minh giao thức, ánh xạ phản hồi, lỗi, timeout và cách thử lại. Không nên gọi dịch vụ thật trong mọi unit test vì kết quả sẽ chậm, tốn kém và không ổn định.
+If a decision depends on an external service, unit tests should verify the logic with controlled input data. Contract or integration tests must verify the protocol, response mapping, errors, timeouts, and retry behavior. Avoid calling real external services in every unit test, as results become slow, costly, and flaky.
 
-## 5. Thiết kế integration test có ý nghĩa
+## 5. Designing Meaningful Integration Tests
 
-Integration test cần xác minh một ranh giới thực sự có thể gây lỗi. Chạy nhiều thành phần cùng nhau không tự động làm cho test có giá trị; cần biết điều gì sẽ thất bại nếu tích hợp sai.
+Integration tests must verify a boundary where real failures can occur. Running multiple components together does not automatically make a test valuable; you need to know what would fail if integration were wrong.
 
-### 5.1. Chọn ranh giới tích hợp
+### 5.1. Choosing Integration Boundaries
 
-Các ranh giới thường cần kiểm tra:
+Common boundaries that need verification:
 
-- Repository với cơ sở dữ liệu.
-- Bộ quản lý giao dịch với nhiều thao tác ghi.
-- Bộ tuần tự hóa và giải tuần tự hóa dữ liệu.
-- API với bộ xác thực và phân quyền.
-- Ứng dụng với hàng đợi hoặc hệ thống sự kiện.
-- Dịch vụ nội bộ với API của nhà cung cấp.
-- Bộ lập lịch với đồng hồ, múi giờ và lịch nghiệp vụ.
+- Repository with database.
+- Transaction manager with multiple write operations.
+- Data serializers and deserializers.
+- APIs with authentication and authorization.
+- Application with queues or event systems.
+- Internal services with vendor APIs.
+- Schedulers with clocks, time zones, and business calendars.
 
-Mỗi test nên có một mục tiêu rõ. Nếu test bao gồm quá nhiều thành phần và nhiều hành vi, khi thất bại sẽ khó xác định ranh giới gây lỗi.
+Each test should have one clear goal. If a test spans too many components and behaviors, pinpointing the failing boundary when it fails becomes difficult.
 
-### 5.2. Chuẩn bị dữ liệu và trạng thái ban đầu
+### 5.2. Preparing Initial Data and State
 
-Test cần tự chuẩn bị dữ liệu hoặc dùng fixture có kiểm soát. Tránh phụ thuộc vào dữ liệu do test trước tạo ra hoặc thứ tự chạy. Nên dùng mã định danh riêng cho mỗi test, khởi tạo các bản ghi cần thiết và dọn dẹp sau khi chạy nếu môi trường cho phép.
+Tests should prepare their own data or use controlled fixtures. Avoid depending on data created by previous tests or execution order. Use unique identifiers per test, initialize required records, and clean up afterward if the environment permits.
 
-Với cơ sở dữ liệu, cần lưu ý:
+For databases, keep in mind:
 
-- Dùng migration và schema tương thích với ứng dụng.
-- Chuẩn bị dữ liệu đủ để kiểm tra khóa ngoại, ràng buộc duy nhất và chỉ mục.
-- Xác minh dữ liệu qua truy vấn hoặc API đọc lại, không chỉ dựa vào giá trị trả về trong bộ nhớ.
-- Tránh dùng chung một cơ sở dữ liệu có trạng thái khó dự đoán giữa các test.
-- Kiểm tra rollback và dọn dẹp khi test thất bại giữa chừng.
+- Use migrations and schemas compatible with the application.
+- Prepare enough data to verify foreign keys, unique constraints, and indexes.
+- Verify data via queries or read-back APIs, rather than relying only on in-memory return values.
+- Avoid sharing a single database with unpredictable state across tests.
+- Check rollback and cleanup when a test fails mid-execution.
 
-### 5.3. Kiểm tra cả kết quả và tác dụng phụ
+### 5.3. Verifying Both Outcomes and Side Effects
 
-Một thao tác có thể trả về kết quả đúng nhưng vẫn để lại tác dụng phụ sai. Ví dụ, API trả về “đặt hàng thành công” nhưng không tạo bản ghi tồn kho, hoặc tạo hai sự kiện thanh toán.
+An operation can return a correct result while leaving wrong side effects. For example, an API returns "order placed successfully" without creating an inventory record, or emits two payment events.
 
-Với quy tắc nghiệp vụ quan trọng, hãy xác minh:
+For critical business rules, verify:
 
-- Giá trị trả về hoặc mã trạng thái.
-- Trạng thái của các bản ghi liên quan sau thao tác.
-- Số lượng sự kiện hoặc thông điệp được tạo.
-- Dữ liệu không được thay đổi khi thao tác thất bại.
-- Khả năng đọc lại và đối soát sau commit.
+- Return value or status code.
+- State of related records after the operation.
+- Number of events or messages created.
+- Data remains unchanged when the operation fails.
+- Read-back and reconciliation accuracy after commit.
 
-### 5.4. Kiểm tra rollback và lỗi giữa chừng
+### 5.4. Testing Rollback and Mid-Operation Failures
 
-Không chỉ kiểm tra đường thành công. Hãy cố ý làm một thao tác ở giữa thất bại để xác minh tính nguyên tử theo thiết kế. Ví dụ, nếu ghi đơn hàng thành công nhưng ghi chi tiết đơn hàng thất bại, giao dịch phải rollback toàn bộ phần dữ liệu thuộc cùng giao dịch.
+Do not test only the happy path. Deliberately cause an intermediate operation to fail to verify designed atomicity. For example, if inserting the order succeeds but inserting order line items fails, the transaction must roll back all data belonging to that transaction.
 
-Nếu một hành động gọi dịch vụ ngoài không thể rollback, cần xác minh cơ chế bù trừ (compensation), trạng thái trung gian hoặc quy trình đối soát. Không nên mô tả một quy trình phân tán như thể nó có một giao dịch ACID duy nhất.
+If an action calls an external service that cannot be rolled back, verify compensation mechanisms, intermediate states, or reconciliation workflows. Do not model a distributed process as if it had a single ACID transaction.
 
-### 5.5. Ví dụ integration test cho giới hạn tồn kho
+### 5.5. Integration Test Example for Inventory Limits
 
-Giả sử repository dùng cơ sở dữ liệu quan hệ và dịch vụ đặt hàng thực hiện cập nhật tồn kho trong giao dịch. Một integration test có thể:
+Suppose the repository uses a relational database and the ordering service updates inventory within a transaction. An integration test can:
 
-1. Tạo sản phẩm có tồn kho bằng 1.
-2. Chuẩn bị hai yêu cầu đặt cùng sản phẩm, mỗi yêu cầu một đơn vị.
-3. Khởi chạy hai yêu cầu gần như đồng thời qua tầng ứng dụng.
-4. Chờ cả hai hoàn tất và đọc lại tồn kho, đơn hàng cùng bản ghi giữ chỗ.
-5. Xác minh chỉ một yêu cầu được chấp nhận, tồn kho bằng 0 và không có dữ liệu giữ chỗ dư thừa.
+1. Create a product with stock equal to 1.
+2. Prepare two requests to order the same product, one unit each.
+3. Launch both requests nearly simultaneously through the application layer.
+4. Wait for both to finish and read back inventory, orders, and reservation records.
+5. Verify that only one request is accepted, stock equals 0, and no excess reservation data remains.
 
-Kết quả chính xác của từng yêu cầu có thể phụ thuộc vào thứ tự thực thi, nhưng bất biến phải luôn đúng: tổng lượng được chấp nhận không vượt quá số lượng ban đầu. Test này cần được thiết kế để thật sự tạo cạnh tranh đồng thời, không chỉ gọi hai thao tác tuần tự rồi gọi đó là concurrency test.
+The exact outcome of each individual request may depend on execution order, but the invariant must always hold: total accepted quantity never exceeds initial stock. This test must be designed to generate genuine concurrent contention, rather than calling two sequential operations and labeling it a concurrency test.
 
-## 6. Dùng test double đúng mục đích
+## 6. Using Test Doubles for Their Intended Purpose
 
-Test double là đối tượng thay thế một phụ thuộc trong kiểm thử. Các dạng thường gặp gồm:
+A test double is an object replacing a dependency during testing. Common forms include:
 
-- **Stub:** trả về dữ liệu đã định trước để điều khiển tình huống.
-- **Fake:** triển khai đơn giản nhưng có thể hoạt động, ví dụ repository lưu dữ liệu trong bộ nhớ.
-- **Mock:** cho phép xác minh tương tác hoặc lời gọi được kỳ vọng.
-- **Spy:** ghi nhận tương tác trong khi vẫn giữ một phần hành vi thật.
+- **Stub:** returns predefined data to steer a scenario.
+- **Fake:** a simplified but working implementation, such as an in-memory repository.
+- **Mock:** allows verifying expected interactions or calls.
+- **Spy:** records interactions while retaining part of the real behavior.
 
-Test double hữu ích để cô lập logic và mô phỏng lỗi khó tái tạo. Tuy nhiên, chúng chỉ chứng minh hành vi của mã đang được kiểm tra trong điều kiện giả lập.
+Test doubles are useful for isolating logic and simulating hard-to-reproduce errors. However, they only prove the behavior of the code under test under simulated conditions.
 
-### 6.1. Khi nào nên dùng mock hoặc stub?
+### 6.1. When to Use a Mock or Stub?
 
-Nên cân nhắc khi:
+Consider using them when:
 
-- Cần mô phỏng timeout, lỗi mạng hoặc phản hồi hiếm của dịch vụ ngoài.
-- Cần xác minh tầng ứng dụng yêu cầu một hành động hoặc truyền đúng dữ liệu.
-- Cần kiểm soát thời gian hoặc dữ liệu đầu vào.
-- Muốn cô lập quy tắc thuần túy khỏi phụ thuộc hạ tầng.
+- You need to simulate timeouts, network errors, or rare external service responses.
+- You need to verify that the application layer requests an action or passes accurate data.
+- You need to control time or input data.
+- You want to isolate pure rules from infrastructure dependencies.
 
-Ví dụ, unit test của dịch vụ đặt hàng có thể dùng stub cho cổng thanh toán để trả về thành công, từ chối hoặc timeout. Mục tiêu là kiểm tra cách dịch vụ ứng dụng phản ứng với từng kết quả.
+For instance, a unit test for an ordering service can stub the payment gateway to return success, decline, or timeout. The goal is to verify how the application service reacts to each outcome.
 
-### 6.2. Khi nào test double không đủ?
+### 6.2. When Are Test Doubles Insufficient?
 
-Mock repository có thể xác minh rằng phương thức `save` được gọi, nhưng không chứng minh:
+Mocking a repository can verify that the `save` method was called, but does not prove:
 
-- SQL được tạo đúng.
-- Mapping giữa đối tượng và cột dữ liệu đúng.
-- Ràng buộc duy nhất hoạt động.
-- Transaction rollback khi lỗi.
-- Mức cô lập giao dịch ngăn được cập nhật cạnh tranh.
+- The generated SQL is valid.
+- Mapping between objects and table columns is correct.
+- Unique constraints work.
+- Transactions roll back on error.
+- Transaction isolation levels prevent concurrent update anomalies.
 
-Những thuộc tính này cần kiểm thử với thành phần thật hoặc một triển khai đủ tương đồng. Một fake repository có thể hữu ích cho unit test, nhưng không nên được coi là bằng chứng về hành vi của cơ sở dữ liệu sản xuất.
+These properties require testing with real components or a sufficiently similar implementation. A fake repository can be useful for unit tests, but should not be treated as evidence of production database behavior.
 
-### 6.3. Tránh kiểm thử tương tác quá mức
+### 6.3. Avoiding Over-Testing Interactions
 
-Nếu unit test xác minh từng lời gọi nội bộ, test có thể thất bại khi nhóm tái cấu trúc mã dù hành vi nghiệp vụ không thay đổi. Hãy ưu tiên kiểm tra kết quả có ý nghĩa và các tương tác ở ranh giới quan trọng. Chỉ kiểm tra thứ tự hoặc số lần gọi khi đó là một phần của hợp đồng hoặc yêu cầu nghiệp vụ.
+If unit tests verify every internal call, tests may break when the team refactors code even though business behavior has not changed. Prioritize verifying meaningful outcomes and interactions at critical boundaries. Only verify call counts or ordering when they are part of a contract or business requirement.
 
-## 7. Chuyển quy tắc thành bộ trường hợp kiểm thử
+## 7. Translating Rules into a Test Case Suite
 
-Một quy tắc chi tiết thường cần nhiều trường hợp để bao phủ các điều kiện. Có thể dùng quy trình sau:
+A granular rule often requires multiple cases to cover its conditions. You can follow this process:
 
-1. Viết quy tắc dưới dạng điều kiện và kết quả.
-2. Xác định đầu vào, trạng thái và phụ thuộc ảnh hưởng đến quyết định.
-3. Chia miền đầu vào thành các nhóm tương đương.
-4. Chọn giá trị biên và tổ hợp điều kiện quan trọng.
-5. Xác định tầng kiểm thử phù hợp cho từng phần hành vi.
-6. Viết kết quả mong đợi có thể quan sát.
-7. Liên kết test với yêu cầu hoặc rủi ro.
-8. Bổ sung tình huống lỗi, cạnh tranh và phục hồi ở tầng tích hợp nếu cần.
+1. Write the rule in condition-and-outcome form.
+2. Identify inputs, states, and dependencies affecting the decision.
+3. Partition input domains into equivalence classes.
+4. Select boundary values and important condition combinations.
+5. Identify the appropriate verification level for each part of the behavior.
+6. Write observable expected results.
+7. Link tests to requirements or risks.
+8. Add failure, contention, and recovery scenarios at the integration level if needed.
 
-### 7.1. Ví dụ bảng quyết định cho khuyến mãi
+### 7.1. Decision Table Example for Promotions
 
-Giả sử một mã chỉ áp dụng cho thành viên, trong thời hạn, với đơn hàng đạt ngưỡng và không chứa sản phẩm bị loại trừ.
+Suppose a code applies only to members, within the validity period, for orders meeting the threshold, and containing no excluded products.
 
-| Thành viên | Trong hạn | Đạt ngưỡng | Có sản phẩm loại trừ | Kết quả |
+| Member | Within Period | Meets Threshold | Has Excluded Product | Outcome |
 |---|---|---|---|---|
-| Có | Có | Có | Không | Áp dụng |
-| Không | Có | Có | Không | Từ chối |
-| Có | Không | Có | Không | Từ chối |
-| Có | Có | Không | Không | Từ chối |
-| Có | Có | Có | Có | Từ chối hoặc chỉ tính phần đủ điều kiện theo quy tắc đã định |
+| Yes | Yes | Yes | No | Apply |
+| No | Yes | Yes | No | Reject |
+| Yes | No | Yes | No | Reject |
+| Yes | Yes | No | No | Reject |
+| Yes | Yes | Yes | Yes | Reject or calculate only eligible items per defined rule |
 
-Trường hợp cuối cần được nghiệp vụ làm rõ: chỉ cần một sản phẩm bị loại trừ thì từ chối toàn bộ mã, hay chỉ loại sản phẩm đó khỏi giá trị tính giảm? Không nên tự suy đoán rồi viết test theo giả định chưa được chấp thuận.
+The last case requires business clarification: does a single excluded product reject the entire code, or only exclude that product from the discountable amount? Do not guess and write tests based on unapproved assumptions.
 
-Các tổ hợp quyết định thuần túy có thể được kiểm tra bằng unit test. Nếu điều kiện “thành viên” hoặc “đã dùng mã” được lấy từ cơ sở dữ liệu, cần integration test xác minh việc truy xuất và ghi nhận dữ liệu đúng.
+Pure decision combinations can be tested with unit tests. If the "member" or "code already used" condition is fetched from a database, integration tests are needed to verify accurate data retrieval and recording.
 
-### 7.2. Bao phủ giá trị biên
+### 7.2. Covering Boundary Values
 
-Với ngưỡng tối thiểu 100.000 đồng, các trường hợp có giá trị cao:
+For a minimum threshold of 100,000 VND, high-value cases are:
 
-- 99.999 đồng: dưới ngưỡng.
-- 100.000 đồng: đúng ngưỡng.
-- 100.001 đồng: trên ngưỡng.
+- 99,999 VND: below threshold.
+- 100,000 VND: at threshold.
+- 100,001 VND: above threshold.
 
-Với thời hạn hiệu lực, cần xác định rõ ngày bắt đầu và kết thúc có bao gồm hay không, múi giờ nào được dùng và thời điểm hết hạn được tính theo ngày hay theo timestamp. Kiểm thử đơn vị có thể xác minh logic so sánh với thời điểm truyền vào; integration test có thể xác minh cách lưu và chuyển đổi thời gian.
+For validity periods, clarify whether the start and end dates are inclusive, which time zone is used, and whether expiration is evaluated by date or timestamp. Unit tests can verify comparison logic against an injected timestamp; integration tests can verify how time is stored and converted.
 
-### 7.3. Bao phủ chuyển trạng thái
+### 7.3. Covering State Transitions
 
-Với quy tắc chuyển trạng thái đơn hàng, kiểm tra:
+For order state transition rules, verify:
 
-- Chuyển đổi hợp lệ.
-- Chuyển đổi bị cấm.
-- Chuyển đổi lặp.
-- Sự kiện đến sai thứ tự.
-- Hai sự kiện cạnh tranh.
-- Lỗi xảy ra giữa lúc cập nhật trạng thái và phát sự kiện.
+- Valid transitions.
+- Forbidden transitions.
+- Duplicate transitions.
+- Out-of-order events.
+- Two competing events.
+- Failures occurring between updating state and emitting an event.
 
-Logic quyết định chuyển trạng thái có thể được unit test. Việc lưu trạng thái, xử lý sự kiện lặp và bảo đảm tính nhất quán giữa dữ liệu với thông điệp cần integration test.
+State transition decision logic can be unit tested. Persisting state, handling duplicate events, and maintaining consistency between data and messages require integration tests.
 
-## 8. Cân bằng bộ kiểm thử theo rủi ro
+## 8. Balancing the Test Suite by Risk
 
-Một bộ kiểm thử hiệu quả thường có nhiều kiểm thử đơn vị, một số lượng phù hợp kiểm thử tích hợp và một nhóm nhỏ kiểm thử đầu cuối cho luồng quan trọng. Đây là định hướng phổ biến, không phải tỷ lệ cứng cho mọi dự án.
+An effective test suite usually has many unit tests, an appropriate number of integration tests, and a small set of end-to-end tests for critical flows. This is a common guideline, not a rigid ratio for every project.
 
 ```mermaid
 flowchart TB
-    A[ Luồng nghiệp vụ quan trọng ] --> B[ Kiểm thử đầu cuối: một số hành trình đại diện ]
-    A --> C[ Ranh giới thành phần: kiểm thử tích hợp và hợp đồng ]
-    A --> D[ Quy tắc chi tiết: nhiều kiểm thử đơn vị nhanh ]
-    D --> E[ Quyết định và tính toán thuần túy ]
-    C --> F[ Cơ sở dữ liệu, giao dịch, thông điệp, API ]
-    B --> G[ Xác minh hành vi xuyên suốt ]
+    A[ Critical Business Flow ] --> B[ End-to-End Tests: a few representative journeys ]
+    A --> C[ Component Boundaries: integration and contract tests ]
+    A --> D[ Granular Rules: many fast unit tests ]
+    D --> E[ Pure decisions and calculations ]
+    C --> F[ Databases, transactions, messages, APIs ]
+    B --> G[ End-to-end behavior verification ]
 ```
 
-Khi lựa chọn phạm vi, hãy cân nhắc:
+When selecting scope, consider:
 
-- Mức độ nghiêm trọng nếu quy tắc sai.
-- Khả năng xảy ra và phạm vi người dùng bị ảnh hưởng.
-- Độ phức tạp của điều kiện và số lượng tổ hợp.
-- Phụ thuộc vào dữ liệu, giao dịch hoặc dịch vụ ngoài.
-- Khả năng phát hiện lỗi ở tầng thấp hơn.
-- Chi phí và thời gian phản hồi của từng tầng.
+- Severity if the rule is wrong.
+- Likelihood of occurrence and scope of affected users.
+- Complexity of conditions and number of combinations.
+- Dependence on data, transactions, or external services.
+- Ability to detect defects at lower levels.
+- Cost and feedback time of each level.
 
-Quy tắc tính tiền có nhiều giá trị biên nên có nhiều unit test. Quy tắc chống đặt vượt tồn kho cần thêm integration test về đồng thời. Luồng đặt hàng hoàn chỉnh cần một số test đầu cuối để xác minh các thành phần kết nối đúng. Mức độ kiểm thử phải phản ánh rủi ro chứ không chỉ số dòng mã.
+Pricing rules have many boundary values and therefore many unit tests. Rules preventing overselling require additional concurrency integration tests. The complete checkout flow needs a few end-to-end tests to verify components connect properly. Verification effort should reflect risk rather than just lines of code.
 
-## 9. Ví dụ xuyên suốt: đặt hàng, khuyến mãi và thanh toán
+## 9. End-to-End Example: Ordering, Promotions, and Payment
 
-Giả sử một cửa hàng trực tuyến có các quy tắc:
+Suppose an online store has these rules:
 
-1. Khách hàng phải có quyền đặt sản phẩm.
-2. Số lượng đặt không vượt tồn kho có thể bán.
-3. Mã giảm giá phải hợp lệ và không vượt giới hạn.
-4. Tổng tiền được tính từ giá sản phẩm, thuế, phí và giảm giá theo thứ tự quy định.
-5. Đơn hàng chỉ được đánh dấu đã thanh toán sau xác nhận hợp lệ.
-6. Gửi lại yêu cầu thanh toán không được tạo giao dịch trùng.
+1. The customer must be authorized to order the product.
+2. Order quantity must not exceed sellable inventory.
+3. Discount codes must be valid and within usage limits.
+4. Total amount is calculated from product prices, taxes, fees, and discounts in the specified order.
+5. An order is marked paid only after valid confirmation.
+6. Retrying a payment request must not create duplicate transactions.
 
-Có thể phân chia hoạt động kiểm tra như sau:
+Testing activities can be divided as follows:
 
-| Quy tắc | Unit test | Integration / contract test | End-to-end test |
+| Rule | Unit Test | Integration / Contract Test | End-to-End Test |
 |---|---|---|---|
-| Điều kiện đủ tư cách và mã giảm giá | Kiểm tra mọi điều kiện, ngày hiệu lực và giá trị biên | Kiểm tra lấy lịch sử sử dụng và ghi nhận giới hạn dùng | Một hành trình mua hàng có áp dụng mã |
-| Tính tổng tiền | Kiểm tra thứ tự tính, làm tròn, thuế và phí | Kiểm tra dữ liệu giá và cấu hình được đọc đúng | Xác minh tổng tiền hiển thị và lưu cuối cùng |
-| Giới hạn tồn kho | Kiểm tra quyết định với số lượng đã biết | Kiểm tra cập nhật đồng thời, giao dịch và ràng buộc dữ liệu | Một luồng đặt hàng đại diện |
-| Chuyển trạng thái thanh toán | Kiểm tra chuyển đổi hợp lệ và bị cấm | Kiểm tra callback, lưu trạng thái và xử lý lặp | Xác minh đơn hàng hiển thị trạng thái cuối phù hợp |
-| Hợp đồng cổng thanh toán | Kiểm tra logic ánh xạ phản hồi với đầu vào cố định | Kiểm tra schema, chữ ký, mã lỗi và timeout theo hợp đồng | Có thể dùng một luồng sandbox quan trọng nếu cần |
+| Eligibility and discount codes | Test all conditions, validity dates, and boundary values | Test fetching usage history and recording usage limits | One purchase journey applying a code |
+| Total calculation | Test calculation order, rounding, taxes, and fees | Test reading pricing data and configuration properly | Verify final displayed and persisted total |
+| Inventory limit | Test decision with known quantities | Test concurrent updates, transactions, and data constraints | One representative checkout flow |
+| Payment state transitions | Test valid and forbidden transitions | Test callbacks, state persistence, and duplicate handling | Verify order displays appropriate final status |
+| Payment gateway contract | Test response mapping logic with fixed inputs | Test schema, signatures, error codes, and timeouts per contract | Use one critical sandbox flow if needed |
 
-### 9.1. Kết quả mong đợi cần phân biệt theo tầng
+### 9.1. Distinguishing Expected Results by Level
 
-Với quy tắc tồn kho, unit test có thể xác minh hàm quyết định từ chối số lượng lớn hơn lượng có thể bán. Integration test phải xác minh hai yêu cầu đồng thời không cùng được chấp nhận vượt quá tồn kho. End-to-end test chỉ cần xác minh một hành trình đặt hàng tiêu biểu qua giao diện và trạng thái cuối.
+For the inventory rule, unit tests can verify that the decision function rejects quantities larger than sellable stock. Integration tests must verify that two concurrent requests are not both accepted beyond stock limits. End-to-end tests only need to verify one representative checkout journey through the UI and final state.
 
-Nếu chỉ có end-to-end test, lỗi đồng thời có thể khó tái tạo và khó xác định nguyên nhân. Nếu chỉ có unit test, nhóm chưa có bằng chứng về hành vi khóa hoặc giao dịch. Kết hợp các tầng giúp mỗi test trả lời một câu hỏi cụ thể.
+With only end-to-end tests, concurrency defects may be hard to reproduce and diagnose. With only unit tests, the team lacks evidence of locking or transaction behavior. Combining levels lets each test answer a specific question.
 
-### 9.2. Theo dõi liên kết giữa quy tắc và bằng chứng
+### 9.2. Tracking Links Between Rules and Evidence
 
-Với mỗi quy tắc quan trọng, ghi mã yêu cầu hoặc rủi ro, unit test liên quan, integration test liên quan và báo cáo thực thi. Khi quy tắc thay đổi, nhóm có thể xác định test nào cần cập nhật. Khi test thất bại, người xử lý hiểu hành vi nghiệp vụ nào đang bị ảnh hưởng.
+For each critical rule, record the requirement or risk ID, related unit tests, related integration tests, and execution reports. When a rule changes, the team can identify which tests need updating. When a test fails, investigators understand which business behavior is affected.
 
-Không cần tạo bảng truy vết thủ công nếu công cụ quản lý test hoặc mã nguồn đã cung cấp liên kết đáng tin cậy. Điều quan trọng là liên kết có thể tìm được, còn hiệu lực và được duy trì khi thay đổi.
+You do not need to maintain manual traceability tables if test management tools or source code already provide reliable links. What matters is that links are discoverable, current, and maintained as changes occur.
 
-## 10. Tổ chức dữ liệu, môi trường và độ ổn định
+## 10. Organizing Data, Environments, and Stability
 
-Tầng kiểm thử phù hợp vẫn có thể cho kết quả sai nếu dữ liệu hoặc môi trường không được kiểm soát.
+Even the right test level can produce misleading results if data or environments are not controlled.
 
-### 10.1. Dữ liệu kiểm thử có ý nghĩa
+### 10.1. Meaningful Test Data
 
-Chuẩn bị dữ liệu đại diện cho các điều kiện quan trọng: khách hàng đủ và không đủ điều kiện, sản phẩm còn và hết hàng, mã đang hiệu lực và hết hạn, giao dịch thành công và thất bại. Tránh dùng một bộ dữ liệu duy nhất chỉ đại diện cho đường thành công.
+Prepare data representing key conditions: eligible and ineligible customers, in-stock and out-of-stock products, active and expired codes, successful and failed transactions. Avoid using a single dataset representing only the happy path.
 
-Với dữ liệu nhạy cảm, sử dụng dữ liệu tổng hợp hoặc đã được xử lý theo chính sách. Không đưa thông tin bí mật hoặc dữ liệu cá nhân thật vào log và báo cáo nếu không có cơ sở cho phép.
+For sensitive data, use synthetic or sanitized data in accordance with policy. Do not expose secrets or real personal data in logs and reports without authorization.
 
-### 10.2. Kiểm soát đồng hồ và múi giờ
+### 10.2. Controlling Clocks and Time Zones
 
-Các quy tắc hết hạn, ngày làm việc và thời điểm chốt sổ cần dùng nguồn thời gian có thể kiểm soát. Unit test nên truyền thời điểm hoặc `Clock` giả định. Integration test cần xác minh cách lưu timestamp, múi giờ và truy vấn khoảng thời gian trong công nghệ thực tế.
+Expiration rules, business days, and cutoff times require controllable time sources. Unit tests should pass simulated timestamps or `Clock` instances. Integration tests should verify how timestamps, time zones, and time-range queries behave in the real technology stack.
 
-### 10.3. Làm cho test độc lập và lặp lại được
+### 10.3. Making Tests Independent and Repeatable
 
-- Mỗi test tự tạo dữ liệu cần thiết hoặc dùng fixture được quản lý rõ.
-- Không dựa vào thứ tự chạy test.
-- Dọn dẹp trạng thái sau test, kể cả khi có lỗi.
-- Dùng định danh riêng để tránh xung đột giữa các test chạy song song.
-- Ghi log và mã tương quan để tìm nguyên nhân khi thất bại.
-- Theo dõi test không ổn định và phân biệt lỗi môi trường với lỗi sản phẩm.
+- Each test creates its own required data or uses explicitly managed fixtures.
+- Do not rely on test execution order.
+- Clean up state after each test, even on failure.
+- Use unique identifiers to avoid collisions across parallel tests.
+- Log context and correlation IDs to diagnose failures.
+- Monitor flaky tests and distinguish environment issues from product defects.
 
-### 10.4. Chọn môi trường tích hợp phù hợp
+### 10.4. Choosing Appropriate Integration Environments
 
-Test về SQL, khóa, transaction và mức cô lập nên dùng loại cơ sở dữ liệu phù hợp với sản xuất hoặc có hành vi đủ tương đồng. Test về message broker cần xác minh các đặc tính quan trọng của broker như giao nhận, thứ tự hoặc xác nhận thông điệp nếu chúng thuộc hợp đồng. Một mock đơn giản không thể chứng minh các đặc tính này.
+Tests for SQL, locking, transactions, and isolation levels should use a database engine matching production or having sufficiently similar behavior. Message broker tests must verify key broker semantics such as delivery, ordering, or acknowledgements if part of the contract. A simple mock cannot prove these characteristics.
 
-## 11. Đánh giá chất lượng của bộ kiểm thử
+## 11. Evaluating Test Suite Quality
 
-Không nên chỉ đếm số lượng test. Một bộ test lớn vẫn có thể bỏ sót quy tắc quan trọng hoặc kiểm tra các chi tiết triển khai dễ thay đổi.
+Do not merely count tests. A large suite can still miss critical rules or assert fragile implementation details.
 
-Hãy xem xét:
+Consider:
 
-- **Độ bao phủ quy tắc:** mỗi quy tắc quan trọng có test và bằng chứng phù hợp không?
-- **Độ bao phủ điều kiện:** các nhánh, giá trị biên và trường hợp bị từ chối có được xem xét không?
-- **Độ tin cậy:** test có ổn định và lặp lại được không?
-- **Khả năng chẩn đoán:** khi thất bại, thông báo có chỉ ra điều kiện hoặc ranh giới gây lỗi không?
-- **Tốc độ phản hồi:** test có chạy đủ nhanh ở thời điểm cần thiết không?
-- **Tính đại diện:** môi trường và dữ liệu có phản ánh các phụ thuộc quan trọng không?
-- **Khả năng bảo trì:** test có mô tả hành vi nghiệp vụ hay phụ thuộc quá nhiều vào cấu trúc nội bộ?
+- **Rule coverage:** does every critical rule have appropriate tests and evidence?
+- **Condition coverage:** are branches, boundary values, and rejection cases covered?
+- **Reliability:** are tests stable and repeatable?
+- **Diagnosability:** when failing, do messages identify the failing condition or boundary?
+- **Feedback speed:** do tests run fast enough when needed?
+- **Representativeness:** do environments and data reflect critical dependencies?
+- **Maintainability:** do tests describe business behavior or depend too tightly on internal structure?
 
-Độ bao phủ mã (code coverage) có thể giúp nhận ra mã chưa được thực thi, nhưng không chứng minh rằng quy tắc đã được xác minh. Một nhánh có thể được chạy mà không có assertion đúng. Cần xem nội dung kiểm tra và kết quả mong đợi cùng với số liệu coverage.
+Code coverage can help spot unexecuted code, but it does not prove that rules have been verified. A branch can execute without meaningful assertions. Inspect the actual checks and expected outcomes alongside coverage metrics.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-### 12.1. Đưa mọi quy tắc vào unit test
+### 12.1. Putting Every Rule into Unit Tests
 
-Unit test không chứng minh được ràng buộc cơ sở dữ liệu, giao dịch thật hoặc hành vi đồng thời nếu các phần đó đã bị thay thế bằng mock. Hãy bổ sung integration test cho các thuộc tính phụ thuộc hạ tầng.
+Unit tests do not prove database constraints, real transactions, or concurrency behavior if those parts are replaced with mocks. Add integration tests for infrastructure-dependent properties.
 
-### 12.2. Đưa mọi quy tắc vào end-to-end test
+### 12.2. Putting Every Rule into End-to-End Tests
 
-Test đầu cuối chậm, dễ bị ảnh hưởng bởi môi trường và khó chẩn đoán. Hãy kiểm tra chi tiết quy tắc ở unit test và ranh giới tích hợp; giữ end-to-end test cho hành trình quan trọng.
+End-to-end tests are slow, sensitive to environments, and hard to diagnose. Verify granular rules in unit tests and at integration boundaries; reserve end-to-end tests for critical journeys.
 
-### 12.3. Kiểm tra lời gọi mock thay vì hành vi
+### 12.3. Verifying Mock Calls Instead of Behavior
 
-Việc một phương thức được gọi không chứng minh kết quả nghiệp vụ đúng. Ưu tiên xác minh quyết định, trạng thái và tác dụng phụ quan trọng. Chỉ xác minh tương tác khi nó thuộc hợp đồng cần bảo vệ.
+The fact that a method was called does not prove the business outcome is right. Prioritize verifying decisions, states, and critical side effects. Verify interactions only when they belong to a contract that must be protected.
 
-### 12.4. Dùng cơ sở dữ liệu giả để kết luận về cơ sở dữ liệu thật
+### 12.4. Using Fake Databases to Conclude About Real Databases
 
-Fake hoặc database trong bộ nhớ có thể không mô phỏng đúng kiểu dữ liệu, ràng buộc, transaction hoặc concurrency. Dùng công nghệ đủ tương đồng cho các test cần chứng minh thuộc tính đó.
+In-memory fakes or substitutes may not accurately emulate data types, constraints, transactions, or concurrency. Use sufficiently similar technology for tests meant to prove those properties.
 
-### 12.5. Chỉ kiểm tra đường thành công
+### 12.5. Testing Only the Happy Path
 
-Quy tắc nghiệp vụ thường thể hiện rõ nhất ở trường hợp bị từ chối, biên và lỗi. Cần kiểm tra các nhánh này, nhất là khi hậu quả sai có thể ảnh hưởng tiền, dữ liệu hoặc quyền truy cập.
+Business rules often show up most clearly in rejections, boundaries, and error cases. Verify those branches, especially when mistakes can impact money, data, or access permissions.
 
-### 12.6. Trộn quá nhiều hành vi trong một test
+### 12.6. Mixing Too Many Behaviors in One Test
 
-Test kiểm tra nhiều quy tắc không liên quan thường khó chẩn đoán. Tách mục tiêu để mỗi test thất bại cung cấp thông tin rõ ràng. Có thể dùng một số test tổng thể để xác minh phối hợp, nhưng không nên biến chúng thành bằng chứng duy nhất.
+Tests checking multiple unrelated rules are hard to diagnose. Split goals so each failing test gives clear information. You can use a few broader tests to verify coordination, but do not make them the sole evidence.
 
-### 12.7. Không xác định rõ nguồn dữ liệu và thời gian
+### 12.7. Failing to Control Data Sources and Time
 
-Test phụ thuộc vào ngày chạy, múi giờ, dữ liệu cũ hoặc thứ tự chạy sẽ dễ thất bại ngẫu nhiên. Hãy truyền thời gian, chuẩn bị dữ liệu và cô lập trạng thái.
+Tests depending on the current date, time zones, stale data, or execution order fail unpredictably. Inject time, prepare fresh data, and isolate state.
 
-## 13. Danh sách rà soát khi chọn tầng kiểm thử
+## 13. Checklist for Selecting Verification Levels
 
-Trước khi quyết định một quy tắc sẽ được kiểm tra ở đâu, hãy rà soát:
+Before deciding where a rule will be verified, review:
 
-- [ ] Quy tắc và kết quả mong đợi được mô tả rõ.
-- [ ] Đầu vào, trạng thái và điều kiện biên đã được xác định.
-- [ ] Phần quyết định thuần túy có thể được kiểm thử độc lập.
-- [ ] Các phụ thuộc dữ liệu, giao dịch và dịch vụ ngoài được nhận diện.
-- [ ] Unit test bao phủ điều kiện, nhánh và bất biến quan trọng.
-- [ ] Integration test xác minh các ranh giới thực sự có rủi ro.
-- [ ] Các thuộc tính đồng thời, rollback và xử lý lặp được kiểm tra khi cần.
-- [ ] Contract test xác minh giao tiếp giữa các bên độc lập.
-- [ ] End-to-end test tập trung vào một số hành trình quan trọng.
-- [ ] Test double không bị dùng làm bằng chứng cho hành vi hạ tầng chưa được kiểm tra.
-- [ ] Dữ liệu, thời gian, môi trường và trạng thái được kiểm soát.
-- [ ] Kết quả test liên kết được với quy tắc, rủi ro và phiên bản.
+- [ ] The rule and expected outcome are clearly described.
+- [ ] Inputs, states, and boundary conditions are identified.
+- [ ] Pure decision logic can be tested independently.
+- [ ] Data, transaction, and external service dependencies are identified.
+- [ ] Unit tests cover key conditions, branches, and invariants.
+- [ ] Integration tests verify boundaries with genuine risk.
+- [ ] Concurrency, rollback, and duplicate-handling properties are tested when needed.
+- [ ] Contract tests verify communication between independent parties.
+- [ ] End-to-end tests focus on a few critical journeys.
+- [ ] Test doubles are not used as evidence for untested infrastructure behavior.
+- [ ] Data, time, environments, and state are controlled.
+- [ ] Test results can be traced to rules, risks, and versions.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Đưa quy tắc nghiệp vụ vào đúng tầng kiểm tra bắt đầu bằng việc hiểu quy tắc, đầu vào, kết quả và các phụ thuộc cần thiết. Quyết định thuần túy, tính toán, điều kiện và chuyển trạng thái có thể kiểm tra nhanh bằng unit test. Quy tắc liên quan đến dữ liệu đã lưu, giao dịch, tính đồng thời, thông điệp và dịch vụ bên ngoài cần integration test hoặc contract test để xác minh hành vi tại ranh giới thực. Một số hành trình quan trọng cần end-to-end test để chứng minh các thành phần phối hợp đúng.
+Placing business rules at the right verification level starts with understanding the rule, its inputs, outcomes, and required dependencies. Pure decisions, calculations, conditions, and state transitions can be verified quickly with unit tests. Rules involving persisted data, transactions, concurrency, messaging, and external services require integration or contract tests to verify behavior at real boundaries. A few critical journeys need end-to-end tests to prove components collaborate properly.
 
-Không có một tầng nào đủ để chứng minh mọi khía cạnh của quy tắc nghiệp vụ. Hãy để mỗi kiểm thử trả lời một câu hỏi cụ thể, dùng test double có chủ đích, kiểm tra các bất biến tại nơi chúng được bảo đảm và liên kết kết quả với yêu cầu hoặc rủi ro. Cách phân chia này tạo phản hồi nhanh mà vẫn cung cấp bằng chứng đáng tin cậy về hành vi của hệ thống.
+No single level is sufficient to prove every aspect of a business rule. Let each test answer a specific question, use test doubles deliberately, verify invariants where they are enforced, and link results to requirements or risks. This separation delivers fast feedback while maintaining reliable evidence of system behavior.

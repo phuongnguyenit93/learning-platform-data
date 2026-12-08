@@ -1,80 +1,80 @@
-# Thứ tự ưu tiên và xử lý thuộc tính trùng tên trong Gradle
+# Precedence Order and Handling Same-Named Properties in Gradle
 
-Một dự án Gradle có thể khai báo cùng tên `buildMode` trong file `gradle.properties`, biến môi trường của máy chạy, tham số `-P`, system property `-D`, và cả `ext` trong `build.gradle`. Khi kết quả build thay đổi giữa máy cá nhân và CI, câu hỏi cần giải đáp là: **giá trị nào thật sự được Gradle đọc, lấy từ đâu, và vì sao?**
+A Gradle project may declare the same name `buildMode` in a `gradle.properties` file, an environment variable on the host machine, a `-P` flag, a `-D` system property, and even `ext` in `build.gradle`. When build results differ between a personal machine and CI, the question to answer is: **which value is Gradle actually reading, where does it come from, and why?**
 
-Điều khó là Gradle có **nhiều họ thuộc tính khác nhau**, với cơ chế tra cứu và thứ tự ưu tiên riêng. Không có một bảng “`-P` luôn cao hơn mọi thứ, rồi đến `-D`, rồi đến môi trường” áp dụng cho tất cả đối tượng.
+The tricky part is that Gradle has **several distinct families of properties**, each with its own lookup mechanism and precedence order. There is no single table saying "`-P` always beats everything, then `-D`, then environment" that applies to every object.
 
-Bài học này giúp bạn:
+This lesson helps you:
 
-1. Phân biệt **project properties**, **Gradle properties**, **JVM system properties**, **environment variables**, thuộc tính của **Project/task/extension** và biến cục bộ Groovy/Kotlin DSL.
-2. Nhớ đúng thứ tự nguồn của `providers.gradleProperty("key")` và thứ tự giữa các file `gradle.properties`.
-3. Giải thích tại sao `project.findProperty("key")` có thể khác `providers.gradleProperty("key")` dù cùng một tên.
-4. Điều tra và sửa trường hợp giá trị bị ghi đè hoặc trùng tên; tránh làm thay đổi cấu hình của cả nhóm chỉ để sửa một máy.
-5. Thực hành bằng ví dụ Gradle Wrapper với Groovy DSL, có kết quả đầu ra cụ thể.
+1. Distinguish **project properties**, **Gradle properties**, **JVM system properties**, **environment variables**, **Project/task/extension** properties, and local variables in Groovy/Kotlin DSL.
+2. Remember the exact source order of `providers.gradleProperty("key")` and the precedence among `gradle.properties` files.
+3. Explain why `project.findProperty("key")` can differ from `providers.gradleProperty("key")` even for the same name.
+4. Investigate and resolve overridden or colliding values without changing team-wide configuration just to fix one machine.
+5. Practice with Gradle Wrapper examples in Groovy DSL with concrete outputs.
 
-Phần cú pháp dưới đây dùng `build.gradle` (Groovy DSL). Với Kotlin DSL `build.gradle.kts`, nguyên tắc nguồn vẫn tương ứng nhưng cú pháp truy cập API khác. Tên phiên bản và chính sách được nêu theo tài liệu Gradle hiện hành; khi bảo trì dự án thật, luôn kiểm tra phiên bản bằng `./gradlew --version` và tra tài liệu phù hợp với Gradle Wrapper đó.
+The syntax below uses `build.gradle` (Groovy DSL). In Kotlin DSL `build.gradle.kts`, the source rules correspond directly, though the API call syntax differs. Version names and policies are stated per current Gradle documentation; when maintaining a real project, always check the version via `./gradlew --version` and consult documentation matching that Gradle Wrapper.
 
-## 1. Tách đúng các loại thuộc tính trước khi hỏi “ai thắng?”
+## 1. Separate the Property Families Before Asking "Who Wins?"
 
-| Loại / đối tượng | Ví dụ nguồn thiết lập | Cách đọc phù hợp | Dùng để làm gì? |
+| Type / Object | Example Source | Appropriate API to Read | Purpose |
 | --- | --- | --- | --- |
-| **Project property từ môi trường build** | `-PbuildMode=release`, `ORG_GRADLE_PROJECT_buildMode`, `buildMode=dev` trong `gradle.properties` | `providers.gradleProperty('buildMode')` | Giá trị tham số hóa build, cấu hình plugin/task. |
-| **Gradle property** | `org.gradle.caching=true`, `org.gradle.parallel=true` | Gradle tự áp dụng; thường đặt ở `gradle.properties` hoặc `-Dorg.gradle.*` | Điều khiển cơ chế của Gradle. |
-| **JVM system property** | `-Dapp.region=local`, `systemProp.app.region=local` | `providers.systemProperty('app.region')`; đôi khi `System.getProperty` | Thuộc tính JVM chạy Gradle. |
-| **Environment variable** | `JAVA_HOME`, `BUILD_MODE`, `ORG_GRADLE_PROJECT_buildMode` | `providers.environmentVariable('BUILD_MODE')` cho biến thô; `providers.gradleProperty('buildMode')` cho biến có tiền tố đặc biệt | Thông tin do hệ điều hành/CI cung cấp. |
-| **Thuộc tính sẵn có của Project** | `project.version`, `project.group`, `project.name` | `project.version`, `project.property('version')` | Trạng thái mô hình Project trong Gradle. |
-| **Extra property của Project** | `project.ext.set('buildMode', 'preview')` | `project.extensions.extraProperties.get('buildMode')` hoặc dynamic lookup | Giá trị được thêm động vào đối tượng Project. |
-| **Biến local trong script** | `def buildMode = 'local'` | Tên biến `buildMode` trong phạm vi local | Tính toán nội bộ của Groovy script; không tự thành Project property. |
+| **Build-environment project property** | `-PbuildMode=release`, `ORG_GRADLE_PROJECT_buildMode`, `buildMode=dev` in `gradle.properties` | `providers.gradleProperty('buildMode')` | Parameterizing the build, configuring plugins/tasks. |
+| **Gradle property** | `org.gradle.caching=true`, `org.gradle.parallel=true` | Applied automatically by Gradle; usually set in `gradle.properties` or `-Dorg.gradle.*` | Controlling Gradle's own mechanisms. |
+| **JVM system property** | `-Dapp.region=local`, `systemProp.app.region=local` | `providers.systemProperty('app.region')`; sometimes `System.getProperty` | Property of the JVM running Gradle. |
+| **Environment variable** | `JAVA_HOME`, `BUILD_MODE`, `ORG_GRADLE_PROJECT_buildMode` | `providers.environmentVariable('BUILD_MODE')` for raw var; `providers.gradleProperty('buildMode')` for specially prefixed var | Information supplied by the OS/CI. |
+| **Built-in Project property** | `project.version`, `project.group`, `project.name` | `project.version`, `project.property('version')` | State of the Project model in Gradle. |
+| **Project extra property** | `project.ext.set('buildMode', 'preview')` | `project.extensions.extraProperties.get('buildMode')` or dynamic lookup | Value dynamically added to the Project object. |
+| **Local script variable** | `def buildMode = 'local'` | Local variable name `buildMode` in lexical scope | Internal Groovy script computation; does not automatically become a Project property. |
 
-Phải xác định **API đọc** trước khi quyết định giá trị. Chẳng hạn, `providers.environmentVariable('buildMode')` đọc đúng biến môi trường tên `buildMode`; nó không tự tìm `-PbuildMode`. Ngược lại, `providers.gradleProperty('buildMode')` tra cứu những nguồn **project property** mà Gradle quy định; nó không đọc mọi biến môi trường bất kỳ.
+You must identify the **reading API** before determining the value. For example, `providers.environmentVariable('buildMode')` reads an environment variable literally named `buildMode`; it does not look up `-PbuildMode`. Conversely, `providers.gradleProperty('buildMode')` searches the **project property** sources defined by Gradle; it does not read arbitrary environment variables.
 
-Một tên có thể xuất hiện ở nhiều tầng mà **không có xung đột trực tiếp**, nếu mỗi tầng là một namespace khác. Ví dụ `-Dcolor=blue` tạo system property `color`; `-Pcolor=red` tạo project property `color`. `providers.systemProperty('color')` và `providers.gradleProperty('color')` có thể trả **hai giá trị khác nhau** trong cùng một lần build.
+One name can appear at multiple layers **without direct conflict** if each layer is a different namespace. For instance, `-Dcolor=blue` creates system property `color`; `-Pcolor=red` creates project property `color`. `providers.systemProperty('color')` and `providers.gradleProperty('color')` can return **two different values** in the same build run.
 
-## 2. Nguồn project property: `providers.gradleProperty()` ưu tiên thế nào?
+## 2. Project Property Sources: How `providers.gradleProperty()` Prioritizes
 
-Với một tên thông thường như `buildMode`, khi đọc bằng **`providers.gradleProperty('buildMode')`**, thứ tự từ **cao đến thấp** theo API Provider của Gradle hiện hành:
+For an ordinary name like `buildMode`, when read via **`providers.gradleProperty('buildMode')`**, the order from **highest to lowest** according to the current Gradle Provider API is:
 
-| Ưu tiên | Nguồn | Ví dụ cùng khóa `buildMode` |
+| Precedence | Source | Example with Key `buildMode` |
 | --- | --- | --- |
-| **1** | Tham số project property trên CLI: `-P` hoặc `--project-prop` | `./gradlew showMode -PbuildMode=cli` |
-| **2** | JVM system property có tiền tố đặc biệt `org.gradle.project.` | `-Dorg.gradle.project.buildMode=system` |
-| **3** | Environment variable có tiền tố `ORG_GRADLE_PROJECT_` | `ORG_GRADLE_PROJECT_buildMode=env` |
-| **4** | `gradle.properties` ở **Gradle User Home** (`GRADLE_USER_HOME`) | `buildMode=user-home` |
-| **5** | `gradle.properties` ở **thư mục root của build** | `buildMode=root-file` |
-| **6** | `gradle.properties` ở **thư mục cài Gradle** (`GRADLE_HOME`, nếu có) | `buildMode=installation` |
+| **1** | CLI project property flag: `-P` or `--project-prop` | `./gradlew showMode -PbuildMode=cli` |
+| **2** | JVM system property with special prefix `org.gradle.project.` | `-Dorg.gradle.project.buildMode=system` |
+| **3** | Environment variable with prefix `ORG_GRADLE_PROJECT_` | `ORG_GRADLE_PROJECT_buildMode=env` |
+| **4** | `gradle.properties` in **Gradle User Home** (`GRADLE_USER_HOME`) | `buildMode=user-home` |
+| **5** | `gradle.properties` in the **build root directory** | `buildMode=root-file` |
+| **6** | `gradle.properties` in the **Gradle installation directory** (`GRADLE_HOME`, if present) | `buildMode=installation` |
 
-Đây là bảng cho **project property của build được đọc qua Provider API**. `providers.gradleProperty()` **không** tìm `gradle.properties` riêng của subproject, `ext` hay thuộc tính được thêm động vào Project. Không áp dụng bảng này máy móc cho `project.findProperty()`, `System.getProperty()` hoặc một thuộc tính Gradle như `org.gradle.caching`.
+This table is for **build project properties read through the Provider API**. `providers.gradleProperty()` **does not** search subproject-specific `gradle.properties`, `ext`, or dynamically added `Project` properties. Do not apply this table mechanically to `project.findProperty()`, `System.getProperty()`, or a Gradle property like `org.gradle.caching`.
 
-Ví dụ, nếu cùng lúc có:
+For example, if you have:
 
 ```properties
-# gradle.properties ở root build
+# gradle.properties at build root
 buildMode=root-file
 ```
 
-Và chạy:
+And you run:
 
 ```bash
 ./gradlew showMode -PbuildMode=cli
 ```
 
-thì `providers.gradleProperty('buildMode')` đọc **`cli`**. Khi bỏ `-P`, kết quả có thể trở về `root-file` **nếu không có** nguồn ưu tiên cao hơn như `-Dorg.gradle.project.buildMode`, biến `ORG_GRADLE_PROJECT_buildMode` hoặc file User Home.
+then `providers.gradleProperty('buildMode')` reads **`cli`**. When `-P` is omitted, the result can return to `root-file` **if there is no** higher-precedence source such as `-Dorg.gradle.project.buildMode`, `ORG_GRADLE_PROJECT_buildMode`, or the User Home file.
 
-### 2.1. Vì sao không phải mọi `-D` đều là project property?
+### 2.1. Why Not Every `-D` Is a Project Property
 
-So sánh:
+Compare:
 
 ```bash
 ./gradlew showMode -DbuildMode=system
 ./gradlew showMode -Dorg.gradle.project.buildMode=system
 ```
 
-- `-DbuildMode=system`: thiết lập **system property JVM** tên `buildMode`; đọc bằng `providers.systemProperty('buildMode')`.
-- `-Dorg.gradle.project.buildMode=system`: thiết lập system property có tên được Gradle quy ước để **đưa giá trị vào nguồn project property** `buildMode`; đọc được bằng `providers.gradleProperty('buildMode')`.
+- `-DbuildMode=system`: sets a **JVM system property** named `buildMode`; read via `providers.systemProperty('buildMode')`.
+- `-Dorg.gradle.project.buildMode=system`: sets a system property whose name follows Gradle's convention to **feed a value into the `buildMode` project property source**; read via `providers.gradleProperty('buildMode')`.
 
-Vì thế, nói “`-D` mạnh hơn `-P`” là sai trong ngữ cảnh này: khi hai nguồn cùng cung cấp **project property `buildMode`**, `-PbuildMode` có ưu tiên cao hơn `-Dorg.gradle.project.buildMode`.
+Therefore, saying "`-D` is stronger than `-P`" is wrong in this context: when both sources provide **project property `buildMode`**, `-PbuildMode` has higher precedence than `-Dorg.gradle.project.buildMode`.
 
-### 2.2. Biến môi trường đặc biệt khác biến môi trường thông thường
+### 2.2. Prefixed Environment Variables Differ from Ordinary Environment Variables
 
 ```bash
 export BUILD_MODE=development
@@ -82,29 +82,29 @@ export ORG_GRADLE_PROJECT_buildMode=ci
 ./gradlew showMode
 ```
 
-- `providers.environmentVariable('BUILD_MODE')` trả giá trị `development` từ biến thô.
-- `providers.gradleProperty('buildMode')` có thể lấy `ci`, theo quy tắc `ORG_GRADLE_PROJECT_`.
-- `providers.environmentVariable('ORG_GRADLE_PROJECT_buildMode')` trả `ci` nếu bạn chủ động đọc đúng tên đó; nhưng cách đọc project property nên dùng `providers.gradleProperty`.
+- `providers.environmentVariable('BUILD_MODE')` returns `development` from the raw variable.
+- `providers.gradleProperty('buildMode')` can retrieve `ci`, following the `ORG_GRADLE_PROJECT_` rule.
+- `providers.environmentVariable('ORG_GRADLE_PROJECT_buildMode')` returns `ci` if you explicitly read that exact name; however, reading a project property should use `providers.gradleProperty`.
 
-Các tên biến môi trường có thể phân biệt chữ hoa/chữ thường trên hệ điều hành nhất định; hãy giữ nguyên chính xác phần tên sau `ORG_GRADLE_PROJECT_`. `ORG_GRADLE_PROJECT_buildMode` và `ORG_GRADLE_PROJECT_BUILDMODE` không nên được coi là cùng một khóa trên mọi môi trường.
+Environment variable names can be case-sensitive on certain operating systems; keep the exact casing of the name after `ORG_GRADLE_PROJECT_`. `ORG_GRADLE_PROJECT_buildMode` and `ORG_GRADLE_PROJECT_BUILDMODE` should not be assumed to be the same key across all environments.
 
-Lưu ý: việc viết `export` áp dụng cho shell Unix. Với PowerShell, có thể thiết lập phiên làm việc bằng `$env:ORG_GRADLE_PROJECT_buildMode = 'ci'`. Đừng đặt biến chứa giá trị thật nhạy cảm vào ví dụ chụp log hoặc lưu trong lịch sử lệnh.
+Note: using `export` applies to Unix shells. In PowerShell, you can set a session variable with `$env:ORG_GRADLE_PROJECT_buildMode = 'ci'`. Do not put variables containing real sensitive values into logged examples or command history.
 
-## 3. Thứ tự của nhiều file `gradle.properties`
+## 3. Precedence Among Multiple `gradle.properties` Files
 
-Gradle có thể đọc file `gradle.properties` ở nhiều vị trí. Với **thuộc tính cấu hình Gradle** như `org.gradle.parallel`, giữa những file chuẩn này Gradle ưu tiên:
+Gradle can read `gradle.properties` files from multiple locations. For **Gradle configuration properties** like `org.gradle.parallel`, among these standard files Gradle prioritizes:
 
 ```text
 GRADLE_USER_HOME/gradle.properties
-             ↓ ưu tiên cao hơn
+             ↓ higher priority than
 <build-root>/gradle.properties
-             ↓ ưu tiên cao hơn
-<GRADLE_HOME>/gradle.properties   (nếu dùng Gradle cài riêng)
+             ↓ higher priority than
+<GRADLE_HOME>/gradle.properties   (if using a standalone Gradle installation)
 ```
 
-Nói cách khác, **User Home thắng build root, build root thắng installation** khi cùng một khóa Gradle property có giá trị khác nhau ở các file đó (trừ nguồn CLI có quyền ưu tiên cao hơn).
+In other words, **User Home beats build root, and build root beats installation** when the same Gradle property key has different values across those files (excluding higher-precedence CLI sources).
 
-Ví dụ:
+Example:
 
 ```properties
 # <build-root>/gradle.properties
@@ -116,36 +116,36 @@ org.gradle.parallel=false
 org.gradle.parallel=true
 ```
 
-Trong cấu hình này, giá trị **`true` từ Gradle User Home** được Gradle ưu tiên. Nếu một đồng nghiệp có `true` trong User Home còn bạn không có, cùng một repository có thể build khác nhau về mức độ song song.
+In this setup, the value **`true` from Gradle User Home** is prioritized by Gradle. If a colleague has `true` in User Home and you do not, the same repository may build with different levels of parallelism.
 
-**Đừng nhầm `GRADLE_USER_HOME` với `GRADLE_HOME`:**
+**Do not confuse `GRADLE_USER_HOME` with `GRADLE_HOME`:**
 
-- `GRADLE_USER_HOME` mặc định là thư mục `.gradle` trong home của người dùng, chứa cấu hình cá nhân, cache, log, wrapper downloads; có thể thay bằng biến môi trường hoặc tham số `-g`.
-- `GRADLE_HOME` là thư mục cài bản Gradle độc lập, nếu tồn tại. Khi dùng Wrapper, nhiều dự án không cần quản lý thủ công `GRADLE_HOME`.
+- `GRADLE_USER_HOME` defaults to the `.gradle` directory in the user's home, containing personal configuration, caches, logs, and wrapper downloads; it can be changed via an environment variable or `-g`.
+- `GRADLE_HOME` is the installation directory of a standalone Gradle distribution, if present. When using the Wrapper, many projects do not need to manually manage `GRADLE_HOME`.
 
-### 3.1. Project property trong file của subproject
+### 3.1. Project Properties in a Subproject's File
 
-Với một multi-project build, có thể có `app/gradle.properties` bên cạnh root `gradle.properties`. Không nên mặc định mọi API đều quét toàn bộ file subproject.
+In a multi-project build, `app/gradle.properties` may exist alongside root `gradle.properties`. You should not assume every API scans all subproject files.
 
-- `providers.gradleProperty('buildMode')`: đọc **các nguồn ở cấp build** như bảng mục 2, **không lấy** từ file `gradle.properties` nằm riêng trong subproject `app/`.
-- `project.findProperty('buildMode')`: tra cứu **mô hình Project động** và trong những phiên bản Gradle hỗ trợ có thể nhận giá trị gắn với project hiện tại; tài liệu hiện hành phân biệt rõ `gradle.properties` trong current project directory với nguồn cấp build. Cần xác nhận phiên bản và nơi đang gọi API.
+- `providers.gradleProperty('buildMode')`: reads **build-level sources** as shown in Section 2's table; it **does not read** from a `gradle.properties` file located inside subproject `app/`.
+- `project.findProperty('buildMode')`: queries the **dynamic Project model**, and in supported Gradle versions may pick up values attached to the current project; current documentation clearly distinguishes `gradle.properties` in the current project directory from build-level sources. Confirm your Gradle version and call site.
 
-Để dữ liệu được truy cập nhất quán ở nhiều subproject, ưu tiên đặt project properties cần chia sẻ ở **root build** hoặc truyền rõ qua convention/plugin API. Nếu muốn một module có cấu hình riêng, cần thiết kế nguồn và API đọc theo scope module đó, thay vì dựa vào may mắn từ thứ tự tra cứu ngầm.
+So data is accessed consistently across multiple subprojects, prefer placing shared project properties at the **build root** or passing them explicitly via convention/plugin APIs. If a module needs its own configuration, design the source and reading API specifically for that module's scope instead of relying on luck from implicit lookup order.
 
-### 3.2. Thuộc tính `systemProp.*` trong multi-project
+### 3.2. `systemProp.*` Properties in Multi-Project Builds
 
-Khi khai báo JVM system property qua `gradle.properties`, dùng tiền tố **`systemProp.`**:
+When declaring a JVM system property via `gradle.properties`, use the **`systemProp.`** prefix:
 
 ```properties
-# gradle.properties ở build root
+# gradle.properties at build root
 systemProp.lesson.region=from-file
 ```
 
-Gradle dùng giá trị này để đặt system property `lesson.region` cho quá trình Gradle. Trong multi-project build, Gradle **chỉ xét các khai báo `systemProp` ở root project**, không áp dụng `systemProp` khai báo trong file `gradle.properties` của mọi subproject. Đây là điểm dễ sai khi một module được di chuyển từ single-project sang multi-project.
+Gradle uses this value to set the `lesson.region` system property for the Gradle process. In a multi-project build, Gradle **only considers `systemProp` declarations in the root project**, ignoring `systemProp` declarations in subproject `gradle.properties` files. This is a common mistake when moving a module from a single-project to a multi-project build.
 
-## 4. Gradle property `org.gradle.*`: thứ tự riêng, mục đích riêng
+## 4. `org.gradle.*` Gradle Properties: Separate Order, Separate Purpose
 
-Các khóa như:
+Keys such as:
 
 ```properties
 org.gradle.caching=true
@@ -154,48 +154,48 @@ org.gradle.jvmargs=-Xmx2g
 org.gradle.warning.mode=all
 ```
 
-được Gradle nhận biết như **cấu hình của build tool**. Thông thường bạn đặt chúng ở `gradle.properties` ở root để nhóm chia sẻ, hoặc ở User Home cho lựa chọn cá nhân. Có thể dùng các CLI option tương ứng, ví dụ `--build-cache` / `--no-build-cache` cho build cache, hoặc dùng `-D` đối với khóa Gradle property như:
+are recognized by Gradle as **build tool configuration**. Normally you place them in root `gradle.properties` for team sharing, or in User Home for personal choices. Corresponding CLI options can be used, such as `--build-cache` / `--no-build-cache` for the build cache, or `-D` for Gradle property keys such as:
 
 ```bash
 ./gradlew build -Dorg.gradle.caching=false
 ```
 
-Với thuộc tính Gradle được hỗ trợ theo cơ chế này, `-Dorg.gradle.caching=false` có ưu tiên cao hơn các file `gradle.properties`. Với một tùy chọn CLI có cờ trực tiếp, cờ đó điều khiển hành vi theo quy tắc CLI của Gradle.
+For Gradle properties supported through this mechanism, `-Dorg.gradle.caching=false` takes precedence over `gradle.properties` files. For a CLI option with a direct flag, that flag controls behavior according to Gradle's CLI rules.
 
-**`-Porg.gradle.caching=false` không phải cách tương đương** để bật/tắt build cache. `-P` khai báo một **project property** có tên `org.gradle.caching`; nó không được hiểu là cờ thiết lập Gradle property theo cùng cơ chế `-Dorg.gradle.caching=false`.
+**`-Porg.gradle.caching=false` is not an equivalent way** to toggle the build cache. `-P` declares a **project property** named `org.gradle.caching`; it is not interpreted as setting the Gradle property via the same mechanism as `-Dorg.gradle.caching=false`.
 
-Đừng nhầm `org.gradle.jvmargs` (cấu hình JVM/daemon thực thi Gradle) với `java.toolchain.languageVersion` (JDK dùng cho task Java) hoặc `JAVA_HOME` (đường dẫn JDK do môi trường cung cấp). Chúng liên quan môi trường Java nhưng không tạo thành một “cùng khóa, ai thắng” đơn giản.
+Do not confuse `org.gradle.jvmargs` (configuring the JVM/daemon running Gradle) with `java.toolchain.languageVersion` (the JDK used by Java tasks) or `JAVA_HOME` (the JDK path provided by the environment). They all relate to Java environments, yet do not form a simple "same key, who wins" competition.
 
-**Gợi ý thực hành:** đặt cấu hình build được dùng chung, ổn định trong root `gradle.properties` có quản lý phiên bản. Dùng CLI cho kiểm tra ngắn hạn; tránh phụ thuộc vào tham số mà đồng nghiệp/CI dễ quên. Khi kết quả giữa máy khác nhau, kiểm tra `GRADLE_USER_HOME/gradle.properties` trước khi sửa cấu hình chung.
+**Practical suggestion:** put shared, stable build configuration in version-controlled root `gradle.properties`. Use CLI flags for short-term testing; avoid relying on flags that teammates or CI easily forget. When results differ across machines, check `GRADLE_USER_HOME/gradle.properties` before changing shared configuration.
 
-## 5. System property: `-D` và `systemProp.*` khác project property
+## 5. System Properties: `-D` and `systemProp.*` Differ from Project Properties
 
-JVM system property có namespace của JVM chạy Gradle, ví dụ `service.region`:
+A JVM system property lives in the namespace of the JVM running Gradle, such as `service.region`:
 
 ```properties
 # root gradle.properties
 systemProp.service.region=local
 ```
 
-Có thể ghi đè cho một lần chạy Gradle:
+It can be overridden for a single Gradle run:
 
 ```bash
 ./gradlew showSystem -Dservice.region=temporary
 ```
 
-Theo cơ chế system property của Gradle, giá trị `-Dservice.region` trên CLI có ưu tiên hơn khai báo `systemProp.service.region` từ file tương ứng. Đọc đúng bằng:
+Under Gradle's system property mechanism, the CLI `-Dservice.region` value takes precedence over the corresponding `systemProp.service.region` declaration in the file. Read it properly using:
 
 ```groovy
 def region = providers.systemProperty('service.region')
 ```
 
-Đối với biến hệ điều hành:
+For an OS environment variable:
 
 ```groovy
 def regionFromEnv = providers.environmentVariable('SERVICE_REGION')
 ```
 
-Hai Provider có thể trả các giá trị khác nhau: `SERVICE_REGION` **không tự ghi đè** system property JVM `service.region`. Nếu muốn có logic “CLI hoặc system property trước, rồi environment variable”, bạn phải **thiết kế chính sách fallback rõ ràng**:
+The two Providers can return different values: `SERVICE_REGION` **does not automatically override** the JVM system property `service.region`. If you want logic like "CLI or system property first, then environment variable", you must **design an explicit fallback policy**:
 
 ```groovy
 def effectiveRegion = providers.systemProperty('service.region')
@@ -203,11 +203,11 @@ def effectiveRegion = providers.systemProperty('service.region')
     .orElse('local')
 ```
 
-Đây là **quy tắc do bạn viết** trong build script, không phải một thứ tự mặc định Gradle tự áp dụng giữa hai tên `service.region` và `SERVICE_REGION`.
+This is a **rule you wrote** in the build script, not a default precedence Gradle automatically applies between `service.region` and `SERVICE_REGION`.
 
-### 5.1. JVM chạy Gradle và JVM chạy ứng dụng Java khác nhau
+### 5.1. The JVM Running Gradle and the JVM Running a Java App Are Different
 
-Giả sử bạn có lớp Java 17:
+Suppose you have a Java 17 class:
 
 ```java
 // src/main/java/demo/ShowRegion.java
@@ -220,7 +220,7 @@ public final class ShowRegion {
 }
 ```
 
-Biên dịch và chạy trực tiếp bằng JDK 17+:
+Compile and run directly with JDK 17+:
 
 ```bash
 mkdir -p out
@@ -228,15 +228,15 @@ javac -d out src/main/java/demo/ShowRegion.java
 java -cp out -Dservice.region=from-app demo.ShowRegion
 ```
 
-Đầu ra chính xác:
+Exact output:
 
 ```text
 from-app
 ```
 
-`-Dservice.region=from-app` ở **lệnh `java`** là system property của JVM chạy ứng dụng. Trong khi đó `./gradlew -Dservice.region=from-gradle ...` đặt property ở **quá trình Gradle**; các JVM con của task `JavaExec`, `Test` hoặc ứng dụng được fork **không mặc nhiên nhận mọi `-D` của Gradle**. Muốn chuyển giá trị sang ứng dụng/test, hãy cấu hình `systemProperty` trên task tương ứng, hoặc truyền rõ qua cách mà ứng dụng nhận cấu hình.
+`-Dservice.region=from-app` in the **`java` command** is a system property of the application JVM. Meanwhile, `./gradlew -Dservice.region=from-gradle ...` sets the property on **the Gradle process**; child JVMs of `JavaExec`, `Test`, or forked applications **do not automatically inherit all `-D` properties from Gradle**. To pass a value to an app/test, configure `systemProperty` on the corresponding task, or forward it explicitly through whatever configuration mechanism the app reads.
 
-Ví dụ minh họa phần cấu hình này trong một build Groovy đã áp dụng plugin `application` và đặt `mainClass`:
+Example illustrating this configuration snippet in a Groovy build that already applies the `application` plugin and sets `mainClass`:
 
 ```groovy
 def regionValue = providers.systemProperty('service.region').orElse('local')
@@ -246,11 +246,11 @@ tasks.named('run', JavaExec) {
 }
 ```
 
-Đoạn trên **chỉ là mảnh cấu hình** cho task `run` đã có; không phải file `build.gradle` chạy độc lập. Hợp đồng với ứng dụng vẫn là system property `service.region` truyền cho JVM chạy `ShowRegion`. Nếu không khai báo cách truyền, dựa vào `-D` của Gradle để cấu hình ứng dụng có thể dẫn đến kết quả bất ngờ.
+The snippet above is **only a configuration fragment** for the existing `run` task; it is not a standalone `build.gradle` file. The contract with the application remains the `service.region` system property passed to the JVM running `ShowRegion`. Without declaring how to forward it, relying on Gradle's `-D` to configure the application can lead to unexpected results.
 
-## 6. Thực hành số 1: quan sát giá trị nào thắng trong một project
+## 6. Lab 1: Observing Which Value Wins in a Project
 
-Tạo thư mục riêng:
+Create a dedicated directory:
 
 ```text
 priority-lab/
@@ -264,7 +264,7 @@ priority-lab/
     └── gradle-wrapper.properties
 ```
 
-Ví dụ giả định đã có Gradle Wrapper được tạo bằng một phiên bản Gradle phù hợp, với `java`/JDK khả dụng để chạy Gradle. Nếu chưa có Wrapper, trên máy có sẵn Gradle tương thích, tại root chạy `gradle wrapper --gradle-version 8.5`, rồi lưu đủ bốn file Wrapper được tạo. Mục tiêu ở đây là quan sát project properties nên chưa cần thêm mã nguồn Java.
+The example assumes a Gradle Wrapper generated with an appropriate Gradle version and an available `java`/JDK to run Gradle. If you do not yet have a Wrapper, on a machine with a compatible Gradle installed, run `gradle wrapper --gradle-version 8.5` at the root and keep all four generated Wrapper files. The goal here is observing project properties, so no Java source code is needed yet.
 
 **`settings.gradle`:**
 
@@ -296,94 +296,94 @@ tasks.register('showValues') {
 }
 ```
 
-Khi chạy từ root, trên Linux/macOS:
+When run from the root on Linux/macOS:
 
 ```bash
 ./gradlew -q showValues
 ```
 
-Nếu **không có** nguồn `buildMode`/ `lesson.region` ưu tiên cao hơn trong môi trường và User Home, kết quả chính xác là:
+If there are **no** higher-precedence `buildMode`/`lesson.region` sources in the environment or User Home, the exact result is:
 
 ```text
 projectMode=from-root-file
 jvmRegion=from-root-systemprop
 ```
 
-Trên Windows có thể chạy `gradlew.bat -q showValues`. `-q` chỉ giảm log Gradle, không thay thứ tự ưu tiên.
+On Windows you can run `gradlew.bat -q showValues`. `-q` only reduces Gradle logging; it does not change precedence order.
 
-### 6.1. Ghi đè project property bằng `-P`
+### 6.1. Overriding a Project Property with `-P`
 
 ```bash
 ./gradlew -q showValues -PbuildMode=from-cli
 ```
 
-Giữ nguyên file root, nếu không có xung đột khác với tên cần thử, output là:
+Keeping the root file unchanged and with no other conflicting sources for the tested key, the output is:
 
 ```text
 projectMode=from-cli
 jvmRegion=from-root-systemprop
 ```
 
-Bạn thấy `-P` làm thay đổi **projectMode**; `jvmRegion` độc lập vì nó là system property khác tên.
+You see `-P` changes **projectMode**; `jvmRegion` is independent because it is a differently named system property.
 
-### 6.2. Dùng tiền tố system property dành cho project property
+### 6.2. Using the System Property Prefix for Project Properties
 
 ```bash
 ./gradlew -q showValues -Dorg.gradle.project.buildMode=from-system
 ```
 
-Với các điều kiện nguồn ưu tiên khác giống ban đầu, kết quả:
+With the same baseline environment conditions, the result is:
 
 ```text
 projectMode=from-system
 jvmRegion=from-root-systemprop
 ```
 
-Nếu truyền **cả hai**:
+If **both** are passed:
 
 ```bash
 ./gradlew -q showValues -PbuildMode=from-cli -Dorg.gradle.project.buildMode=from-system
 ```
 
-kết quả của dòng `projectMode` là:
+the `projectMode` output line is:
 
 ```text
 projectMode=from-cli
 ```
 
-Lý do: `-PbuildMode` đứng trước nguồn `-Dorg.gradle.project.buildMode` trong bảng ưu tiên của **project property**.
+Reason: `-PbuildMode` ranks ahead of `-Dorg.gradle.project.buildMode` in the **project property** precedence table.
 
-### 6.3. Ghi đè system property độc lập
+### 6.3. Overriding an Independent System Property
 
 ```bash
 ./gradlew -q showValues -Dlesson.region=from-cli-system
 ```
 
-Nếu project property vẫn lấy từ root file, output:
+If the project property still comes from the root file, the output is:
 
 ```text
 projectMode=from-root-file
 jvmRegion=from-cli-system
 ```
 
-Lưu ý tên `-Dlesson.region` ở đây **không có** tiền tố `org.gradle.project.`, nên nó **không ghi đè** `buildMode`.
+Note that `-Dlesson.region` here **does not have** the `org.gradle.project.` prefix, so it **does not override** `buildMode`.
 
-### 6.4. Thử biến môi trường của project property
+### 6.4. Testing a Project Property Environment Variable
 
-Trên Linux/macOS, dùng biến chỉ cho đúng một invocation:
+On Linux/macOS, set the variable for a single invocation only:
 
 ```bash
 ORG_GRADLE_PROJECT_buildMode=from-env ./gradlew -q showValues
 ```
 
-Theo thứ tự tra cứu `providers.gradleProperty` của Gradle hiện hành, nếu không có `-P` hoặc `-Dorg.gradle.project.buildMode` và không có nguồn trùng có ưu tiên cao hơn, bạn sẽ thấy:
+According to current Gradle's `providers.gradleProperty` lookup order, if there is no `-P`, no `-Dorg.gradle.project.buildMode`, and no higher-precedence colliding source, you will see:
 
 ```text
 projectMode=from-env
 jvmRegion=from-root-systemprop
 ```
 
-Trên PowerShell, có thể thiết lập trong phiên terminal rồi xóa sau khi thử:
+In PowerShell, you can set it for the terminal session and then delete it after testing:
 
 ```powershell
 $env:ORG_GRADLE_PROJECT_buildMode = 'from-env'
@@ -391,103 +391,103 @@ $env:ORG_GRADLE_PROJECT_buildMode = 'from-env'
 Remove-Item Env:ORG_GRADLE_PROJECT_buildMode
 ```
 
-**Đừng để biến thử nghiệm tồn tại trong mọi lần chạy sau** rồi kết luận root `gradle.properties` “không hoạt động”. Khi tên trùng, biến môi trường đặc biệt có thể là nguồn đang chi phối. Để lặp lại thí nghiệm, loại những nguồn ngoài phạm vi đang kiểm tra hoặc dùng Gradle User Home riêng cho phòng lab; không xóa bừa cấu hình thật của người dùng.
+**Do not leave test variables active across later runs** and then conclude root `gradle.properties` "doesn't work". When names collide, the special environment variable may be the dominating source. To repeat the experiment cleanly, clear sources outside the scope being tested or use a dedicated Gradle User Home for the lab; do not carelessly delete real user configuration.
 
-## 7. Thực hành số 2: hai file `gradle.properties` trùng tên
+## 7. Lab 2: Two `gradle.properties` Files with the Same Key
 
-Trong lab trên, root có:
+In the lab above, root has:
 
 ```properties
 buildMode=from-root-file
 ```
 
-Bạn có thể tạo một **Gradle User Home riêng cho thử nghiệm** trong cùng thư mục, ví dụ `lab-user-home/gradle.properties`:
+You can create an **isolated Gradle User Home for testing** in the same directory, e.g., `lab-user-home/gradle.properties`:
 
 ```properties
 buildMode=from-user-home
 ```
 
-Trên Linux/macOS, gọi:
+On Linux/macOS, invoke:
 
 ```bash
 ./gradlew -g ./lab-user-home -q showValues
 ```
 
-Trong môi trường không có `-P`, `-Dorg.gradle.project.buildMode`, `ORG_GRADLE_PROJECT_buildMode`, nguồn project property theo file User Home thắng root file; dòng tương ứng dự kiến:
+In an environment without `-P`, `-Dorg.gradle.project.buildMode`, or `ORG_GRADLE_PROJECT_buildMode`, the User Home file's project property source beats the root file; the corresponding line is expected to be:
 
 ```text
 projectMode=from-user-home
 ```
 
-Có thể có thêm log/việc tải Gradle theo môi trường Wrapper và Gradle User Home mới; ví dụ chỉ cố định **dòng mà task in**.
+There may be additional logs or Gradle distribution downloads depending on the Wrapper and the new Gradle User Home; the example specifies only **the line printed by the task**.
 
-Thêm `-PbuildMode=from-cli` vào cùng lệnh sẽ làm giá trị trở thành `from-cli`, cho thấy CLI project property có ưu tiên cao hơn file User Home. Nhờ dùng `-g`, bạn có thể kiểm chứng quy tắc mà không sửa `~/.gradle/gradle.properties` đang dùng thật.
+Adding `-PbuildMode=from-cli` to the same command changes the value to `from-cli`, showing that CLI project properties outrank the User Home file. Thanks to `-g`, you can verify the rule without modifying your real `~/.gradle/gradle.properties`.
 
-Đối với một khóa Gradle property như `org.gradle.parallel`, có thể thử cùng quy luật User Home > root. Để **quan sát** đúng hiệu ứng của `org.gradle.parallel`, cần một build multi-project có task phù hợp; đừng chỉ dựa vào số dòng log một lần chạy nhỏ để kết luận parallelism đã thực sự phát huy hiệu quả.
+For a Gradle property key like `org.gradle.parallel`, you can test the same User Home > root rule. To properly **observe** the effect of `org.gradle.parallel`, you need a multi-project build with suitable tasks; do not rely solely on log line counts from a tiny single run to conclude parallelism actually improved performance.
 
-## 8. Vì sao `project.findProperty()` có thể khác `providers.gradleProperty()`?
+## 8. Why Can `project.findProperty()` Differ from `providers.gradleProperty()`?
 
-Đây là trường hợp trùng tên **cấp mô hình Project**, khác với hai file cùng khai báo một property.
+This is a **Project-model-level** name collision, distinct from two files declaring the same property.
 
-`providers.gradleProperty('key')` là API đọc **nguồn property ở cấp build**, trả về một `Provider<String>` và hỗ trợ mô hình cấu hình lazy. Nó không tra cứu extra properties và extension được thêm vào Project.
+`providers.gradleProperty('key')` is an API that reads **build-level property sources**, returning a `Provider<String>` and supporting lazy configuration. It does not search extra properties and extensions added to `Project`.
 
-Trong khi đó, `project.findProperty('key')`, `project.property('key')` và `project.hasProperty('key')` tra cứu **mô hình Project động**. Theo tài liệu Gradle hiện hành, trong phạm vi Project hiện tại, thứ tự có thể gồm:
+Meanwhile, `project.findProperty('key')`, `project.property('key')`, and `project.hasProperty('key')` search the **dynamic Project model**. According to current Gradle documentation, within the current `Project` scope, the lookup order can include:
 
-1. **Thuộc tính sẵn có/cấu hình trực tiếp trên Project**, như `version`, `group`, `description`.
-2. **Extra properties** của chính Project.
-3. **Extension** có tên được hỏi.
-4. **Task** có tên được hỏi.
-5. Trong các phiên bản còn hỗ trợ, extra properties/extension của các **Project cha**, từ gần đến root.
+1. **Built-in/directly configured properties on `Project`**, such as `version`, `group`, `description`.
+2. **Extra properties** of the `Project` itself.
+3. **An extension** with the requested name.
+4. **A task** with the requested name.
+5. In versions that still support it, extra properties/extensions of **parent Projects**, from nearest ancestor to root.
 
-Trong Gradle 9.6, tra cứu ngầm lên Project cha thuộc diện deprecated, và tài liệu hướng tới loại bỏ ở Gradle 10. Điều này là lý do nên truy cập cross-project bằng API tường minh như `rootProject.ext.foo` hoặc thiết kế convention riêng; với dự án dùng Gradle 8.x, hãy đối chiếu chính sách phiên bản khi nâng cấp.
+In Gradle 9.6, implicit lookup up to parent Projects is deprecated, and documentation targets removal in Gradle 10. This is why cross-project access should use explicit APIs like `rootProject.ext.foo` or a dedicated convention design; for projects on Gradle 8.x, consult version policies when upgrading.
 
-Ngoài thứ tự các đối tượng mô hình, **những project properties từ Gradle sources** còn được đưa vào extra properties hoặc thuộc tính Project phù hợp. Một `ext.set('key', value)` **gán tường minh** có thể che giá trị từ `-P` khi bạn đọc qua dynamic lookup. Vì thế không được nói `-P` luôn là giá trị cuối của `findProperty` nếu build script đã ghi đè vào Project bằng API khác.
+In addition to model object ordering, **project properties from Gradle sources** are also populated into extra properties or matching Project properties. An explicit `ext.set('key', value)` **assignment** can shadow a `-P` value when read via dynamic lookup. Therefore you must never claim `-P` is always the final value of `findProperty` if the build script overwrote it on `Project` using another API.
 
-### 8.1. Ví dụ có hai kết quả khác nhau nhưng cả hai đều đúng
+### 8.1. Example with Two Different Results Where Both Are Correct
 
-Giả sử root `gradle.properties`:
+Suppose root `gradle.properties` has:
 
 ```properties
 buildMode=from-file
 ```
 
-Và đoạn sau trong `build.gradle` (dùng để quan sát khi cấu hình):
+And the following snippet is in `build.gradle` (to observe during configuration):
 
 ```groovy
 def inputMode = providers.gradleProperty('buildMode')
 
-// Ghi tường minh một extra property cùng tên vào Project.
+// Explicitly write an extra property with the same name onto Project.
 project.extensions.extraProperties.set('buildMode', 'from-extra')
 
 println 'provider=' + inputMode.getOrElse('missing')
 println 'dynamic=' + project.findProperty('buildMode')
 ```
 
-Chạy `./gradlew help -q`, nếu không có nguồn ưu tiên cao hơn `buildMode`:
+Run `./gradlew help -q`; with no higher-precedence source for `buildMode`:
 
 ```text
 provider=from-file
 dynamic=from-extra
 ```
 
-Giải thích:
+Explanation:
 
-- **`provider`** vẫn lấy từ build-level project property được khai báo trong file.
-- **`dynamic`** thấy extra property đã được gán tường minh trên Project.
+- **`provider`** still reads from the build-level project property declared in the file.
+- **`dynamic`** sees the extra property explicitly assigned on `Project`.
 
-Ngay cả nếu có `-PbuildMode=from-cli`, Provider có thể đọc `from-cli` còn `findProperty` vẫn thấy `from-extra` sau khi script gán `ext`. Đây không phải lỗi Gradle “quên ưu tiên `-P`”; bạn đang dùng **hai API với phạm vi tra cứu khác nhau**.
+Even with `-PbuildMode=from-cli`, the Provider can read `from-cli` while `findProperty` still sees `from-extra` after the script sets `ext`. This is not a Gradle bug "forgetting `-P` precedence"; you are using **two APIs with different lookup scopes**.
 
-Ví dụ dùng `println` ở top level chỉ để minh họa trong lab: nó chạy trong **giai đoạn cấu hình**, kể cả với task `help`. Trong build thực tế, tránh in cấu hình nhạy cảm và tránh side effect ở top level.
+Using `println` at the top level is only for illustration in this lab: it runs during the **configuration phase**, even for the `help` task. In real builds, avoid printing sensitive configuration and avoid top-level side effects.
 
-### 8.2. Biến local có thể che tên khác khi viết DSL
+### 8.2. Local Variables Can Shadow Other Names in DSL Code
 
 ```groovy
 def buildMode = 'local-value'
 ```
 
-Đây là **local variable** trong script Groovy, không tự thêm `buildMode` vào `Project` hay `providers.gradleProperty`. Ở nơi lexical scope thấy local này, viết `buildMode` có thể trả `local-value` dù Gradle project property cùng tên có giá trị `from-file`.
+This is a **local variable** in the Groovy script; it does not automatically add `buildMode` to `Project` or `providers.gradleProperty`. Wherever lexical scope sees this local variable, writing `buildMode` can return `local-value` even if a Gradle project property with the same name has value `from-file`.
 
-Cách so sánh rõ ràng là:
+A clear way to compare them is:
 
 ```groovy
 def buildMode = 'local-value'
@@ -497,40 +497,40 @@ println 'local=' + buildMode
 println 'external=' + externalMode
 ```
 
-Trong lab có `buildMode=from-file` và không có override khác:
+In a lab with `buildMode=from-file` and no other overrides:
 
 ```text
 local=local-value
 external=from-file
 ```
 
-Để tránh nhầm, đặt tên local diễn đạt rõ như `effectiveMode`, `configuredMode`, `modeProvider`; khi muốn kiểm tra nguồn cụ thể, luôn dùng API có ghi tên nguồn thay vì tên không qualify.
+To avoid confusion, give local variables descriptive names like `effectiveMode`, `configuredMode`, or `modeProvider`; when checking a specific source, always call the source-explicit API instead of an unqualified name.
 
-## 9. Phương thức đọc, fallback và lỗi khi khóa không tồn tại
+## 9. Read Methods, Fallbacks, and Errors When a Key Is Missing
 
-| API | Nguồn tra cứu | Khi không có khóa | Khi nên dùng |
+| API | Lookup Source | When Key Is Absent | When to Use |
 | --- | --- | --- | --- |
-| `providers.gradleProperty('key')` | Project property **cấp build** từ `-P`, `-Dorg.gradle.project.*`, env đặc biệt và file chuẩn | Provider **không có giá trị**; `.get()` sẽ lỗi khi gọi | Cấu hình đầu vào build, laziness, tích hợp task inputs. |
-| `providers.systemProperty('key')` | JVM system property | Provider không có giá trị | Cấu hình JVM Gradle cần đọc. |
-| `providers.environmentVariable('KEY')` | Biến môi trường nguyên tên | Provider không có giá trị | Cấu hình ngoài, CI; không giả định mapping thành project property. |
-| `project.findProperty('key')` | Dynamic Project lookup, gồm ext/extension/task/ancestor theo phiên bản | Trả `null` | Phải đọc mô hình Project động. |
-| `project.property('key')` | Cùng phạm vi dynamic lookup | Báo lỗi nếu không có thuộc tính | Thuộc tính bắt buộc theo hợp đồng. |
-| `project.hasProperty('key')` | Cùng phạm vi dynamic lookup | Trả `false` | Kiểm tra tồn tại, không tự giải quyết xung đột. |
-| `project.extensions.extraProperties.has('key')` | Extra properties **của Project được chỉ rõ** | Trả `false` | Kiểm tra đúng scope của `ext`. |
+| `providers.gradleProperty('key')` | **Build-level** project property from `-P`, `-Dorg.gradle.project.*`, special env, and standard files | Provider **has no value**; `.get()` throws when called | Build input configuration, laziness, task input wiring. |
+| `providers.systemProperty('key')` | JVM system property | Provider has no value | Gradle JVM configuration that needs to be read. |
+| `providers.environmentVariable('KEY')` | OS environment variable by exact name | Provider has no value | External/CI config; do not assume mapping to project property. |
+| `project.findProperty('key')` | Dynamic Project lookup, including ext/extension/task/ancestor depending on version | Returns `null` | When dynamic Project model lookup is required. |
+| `project.property('key')` | Same dynamic lookup scope | Throws an error if property is missing | Required property by contract. |
+| `project.hasProperty('key')` | Same dynamic lookup scope | Returns `false` | Existence check; does not resolve collisions itself. |
+| `project.extensions.extraProperties.has('key')` | Extra properties **of the specified Project** | Returns `false` | Checking the exact scope of `ext`. |
 
-Có thể sử dụng fallback **tường minh**:
+You can use an **explicit** fallback:
 
 ```groovy
 def mode = providers.gradleProperty('buildMode').orElse('development')
 ```
 
-`orElse('development')` chỉ dùng giá trị thay thế **khi Provider không có giá trị**; nó **không ghi lại** vào file và không làm xuất hiện `buildMode` trong mọi API lookup. Nếu property được cung cấp là chuỗi rỗng, bạn cần tự định nghĩa chính sách chấp nhận hay bác bỏ chuỗi rỗng; đừng mặc định Provider coi nó như “không có”.
+`orElse('development')` uses the fallback **only when the Provider has no value**; it **does not write back** to any file and does not make `buildMode` appear in other lookup APIs. If the supplied property is an empty string, you must define your own policy on whether to accept or reject empty strings; do not assume the Provider treats it as "absent".
 
-Đối với thiết lập bắt buộc, có thể cố ý yêu cầu giá trị bằng `.get()` tại thời điểm thích hợp, hoặc cấu hình validation task rõ ràng. Tuy nhiên đừng gọi `.get()` ở top level quá sớm khi giá trị cần được cấu hình sau đó hoặc khi muốn giữ cấu hình lazy.
+For required settings, you can intentionally demand the value with `.get()` at the appropriate time, or configure an explicit validation task. However, do not call `.get()` at the top level too early when the value may be configured later or when you want to keep configuration lazy.
 
-### 9.1. Phân biệt fallback với thứ tự ưu tiên mặc định
+### 9.1. Distinguishing Fallback from Default Precedence
 
-Ví dụ:
+Example:
 
 ```groovy
 def apiBaseUrl = providers.gradleProperty('apiBaseUrl')
@@ -538,15 +538,15 @@ def apiBaseUrl = providers.gradleProperty('apiBaseUrl')
     .orElse('http://localhost:8080')
 ```
 
-Đây là chính sách riêng mà **bạn** thiết kế: dùng Gradle project property nếu hiện diện, nếu không thì biến thô `API_BASE_URL`, cuối cùng là URL mặc định. Nó **không chứng minh** biến `API_BASE_URL` có vị trí trong thứ tự ưu tiên của `providers.gradleProperty('apiBaseUrl')`.
+This is a custom policy that **you** designed: use the Gradle project property if present, otherwise the raw `API_BASE_URL` environment variable, and finally the default URL. It **does not prove** that `API_BASE_URL` has a built-in position in `providers.gradleProperty('apiBaseUrl')`'s precedence order.
 
-Cách này tốt hơn việc gọi `System.getenv()` hoặc dùng `findProperty()` rải rác trong nhiều task khiến mỗi nơi có chính sách khác nhau.
+This approach is better than scattering `System.getenv()` or `findProperty()` calls across multiple tasks with inconsistent orderings.
 
-## 10. Xung đột tên với thuộc tính sẵn có, task và extension
+## 10. Name Collisions with Built-in Properties, Tasks, and Extensions
 
-Một số tên như `name`, `version`, `group`, `description` đã có nghĩa trong mô hình Project. Các plugin cũng có thể thêm extension như `java`, `application`, hoặc task tên `test`, `build`, `jar`.
+Names such as `name`, `version`, `group`, and `description` already have meaning in the `Project` model. Plugins may also add extensions like `java` or `application`, or tasks named `test`, `build`, or `jar`.
 
-Hãy cân nhắc khác nhau giữa:
+Consider the differences among:
 
 ```groovy
 project.version
@@ -554,60 +554,60 @@ providers.gradleProperty('version')
 project.findProperty('version')
 ```
 
-`project.version` là property của Project. `providers.gradleProperty('version')` tra cứu **nguồn project property cấp build** tên `version`; hai API có thể nhìn thấy các giá trị đã được áp dụng theo đường khác nhau. `project.findProperty('version')` ưu tiên property của chính Project theo dynamic lookup. Nếu cần một biến tùy biến cho quy trình phát hành, đặt tên rõ như `releaseVersion` thay vì vô tình ghi đè `version` hoặc thêm extension `version`.
+`project.version` is the Project's property. `providers.gradleProperty('version')` looks up the **build-level project property source** named `version`; the two APIs can observe values applied along different paths. `project.findProperty('version')` prioritizes the Project's own property under dynamic lookup. If you need a custom variable for your release process, choose a clear name like `releaseVersion` instead of accidentally shadowing `version` or adding a `version` extension.
 
-Tương tự, task `test` và project property `test` là hai thực thể khác nhau; không nên đặt cùng một tên chỉ để giảm chữ. Nếu cần tham chiếu task, gọi `tasks.named('test')` thay vì suy luận giá trị từ `project.findProperty('test')`.
+Similarly, the `test` task and a `test` project property are two different entities; do not reuse the same name just to save keystrokes. To reference a task, call `tasks.named('test')` rather than inferring values from `project.findProperty('test')`.
 
-Một nguyên tắc hữu ích trong multi-project:
+A helpful rule in multi-project builds:
 
 ```groovy
-// Rõ ràng tên và nơi sở hữu property:
+// Explicit name and owner of the property:
 rootProject.extensions.extraProperties.get('releaseChannel')
 project.extensions.extraProperties.get('moduleChannel')
 ```
 
-Hai phép đọc chỉ hợp lệ khi key thực sự được khai báo trên đối tượng tương ứng. Chúng **không phải** là phương pháp đồng bộ property giữa root và tất cả subproject; bạn cần một thiết kế cấu hình/chia sẻ thích hợp.
+Both reads are valid only when the key is actually declared on the corresponding object. They are **not** a mechanism for synchronizing properties between the root and all subprojects; you need an appropriate configuration/sharing design for that.
 
-## 11. Xử lý trùng tên trong cùng một file
+## 11. Handling Duplicate Keys Within the Same File
 
-Nếu một file `gradle.properties` có hai dòng:
+If a `gradle.properties` file contains two lines:
 
 ```properties
 buildMode=dev
 buildMode=release
 ```
 
-thì bản thân file đã mơ hồ với người bảo trì. Trình đọc `.properties` sẽ thu được một giá trị cho cùng khóa theo cơ chế parse, nhưng **đừng lấy việc lặp key làm cơ chế thiết kế thứ tự ưu tiên**. Hãy giữ mỗi khóa xuất hiện **một lần** trong file, rồi dùng `-P`, env hoặc biến thể cấu hình được thiết kế rõ khi cần override.
+then the file itself is ambiguous to maintainers. The `.properties` parser will retain one value for the duplicate key according to its parsing rules, yet **never use key repetition as a precedence design mechanism**. Keep each key occurring **once** in a file, and use `-P`, environment variables, or clearly designed configuration variants when overrides are needed.
 
-Tương tự, tránh gọi cùng một CLI option trùng tên nhiều lần để dựa vào “giá trị cuối”. Quy định trong tài liệu và cách parser xử lý lệnh sẽ dễ thay đổi hơn một cấu hình duy nhất. Khi muốn thay giá trị một lần chạy, đặt một override rõ ràng.
+Likewise, avoid passing the same CLI option twice hoping to rely on "last value wins". Documentation rules and command parser behavior can change more easily than a single unambiguous setting. When overriding a single run, pass one clear override.
 
-Với file được build bằng tool/script tự động, cân nhắc kiểm tra duplicate key trước khi ghi; cách đơn giản là review `gradle.properties` trong code review hoặc dùng công cụ lint phù hợp. Tên khóa có dấu chấm, dấu gạch nối, chữ hoa/chữ thường hoặc ký tự escape có thể được trình đọc properties diễn giải theo quy tắc Java properties; đừng đoán khóa tương đương chỉ từ mắt thường.
+For files generated by automated tools/scripts, consider checking for duplicate keys before writing; a simple habit is reviewing `gradle.properties` in code review or using an appropriate linter. Key names with dots, hyphens, casing differences, or escape sequences may be interpreted according to Java `.properties` rules; do not guess key equivalence by eye alone.
 
-## 12. Chẩn đoán “máy tôi ra giá trị khác CI”
+## 12. Diagnosing "My Machine Produces a Different Value from CI"
 
-Một tình huống thực tế: repository có:
+A real-world scenario: the repository has:
 
 ```properties
-# Root gradle.properties được commit
+# Committed root gradle.properties
 buildMode=development
 ```
 
-Máy của bạn chạy `./gradlew showMode` ra `development`; CI chạy tương tự nhưng ra `release`. Trước khi sửa file root, hãy kiểm tra theo hướng sau:
+Your machine runs `./gradlew showMode` and gets `development`; CI runs the same command and gets `release`. Before editing the root file, investigate in this direction:
 
-1. **API nào đã đọc giá trị?** `providers.gradleProperty`, `project.findProperty`, `providers.systemProperty` hay `System.getenv`? Không thể tìm đúng nguồn nếu chưa biết API.
-2. **CI có truyền `-PbuildMode=release` không?** Kiểm tra command thực tế trong workflow/job template.
-3. **Có `-Dorg.gradle.project.buildMode=release` không?** Không nhầm với `-DbuildMode`.
-4. **Có `ORG_GRADLE_PROJECT_buildMode` không?** Xem cấu hình biến môi trường của pipeline, runner hoặc secret injection.
-5. **`GRADLE_USER_HOME` trỏ tới đâu?** Một runner có thể dùng User Home khác với máy cá nhân; file `gradle.properties` trong đó có thể ghi đè root file.
-6. **Có script/plugin gán `ext.buildMode` không?** Nếu code đọc qua `findProperty`, extra property có thể che nguồn project property.
-7. **Có subproject context khác nhau không?** Trong multi-project, nơi gọi dynamic lookup và parent/child property có thể làm giá trị đổi.
-8. **Đã so đúng Gradle Wrapper và daemon/JVM chưa?** Nên chạy `./gradlew --version` và dùng Wrapper trong cả local lẫn CI để thống nhất cách xử lý cấu hình.
+1. **Which API read the value?** `providers.gradleProperty`, `project.findProperty`, `providers.systemProperty`, or `System.getenv`? You cannot trace the source without knowing the API.
+2. **Did CI pass `-PbuildMode=release`?** Check the actual command in the workflow/job template.
+3. **Is `-Dorg.gradle.project.buildMode=release` set?** Do not confuse it with `-DbuildMode`.
+4. **Is `ORG_GRADLE_PROJECT_buildMode` set?** Check pipeline, runner, or secret injection environment configuration.
+5. **Where does `GRADLE_USER_HOME` point?** A runner may use a different User Home than your personal machine; a `gradle.properties` file there can override the root file.
+6. **Does any script/plugin set `ext.buildMode`?** If code reads via `findProperty`, an extra property can shadow the project property source.
+7. **Is the subproject context different?** In multi-project builds, where dynamic lookup is called and parent/child properties can change the resolved value.
+8. **Have you compared the Gradle Wrapper and daemon/JVM?** Run `./gradlew --version` and use the Wrapper both locally and in CI to keep configuration handling consistent.
 
-Để điều tra an toàn, in **tên nguồn** và trạng thái “có/không” trước. Chỉ in giá trị khi biết chắc không chứa secret. Với property nhạy cảm, có thể log `present=true` và một nhãn môi trường chung mà không ghi trực tiếp token/password.
+To investigate safely, print the **source name** and "present/absent" status first. Print values only when certain they contain no secrets. For sensitive properties, you can log `present=true` and a generic environment label without writing tokens/passwords directly.
 
-### 12.1. Một task hỗ trợ kiểm tra sự hiện diện
+### 12.1. A Helper Task to Check Presence
 
-Trong một project Groovy DSL có thể tạo:
+In a Groovy DSL project you can create:
 
 ```groovy
 def propertyInput = providers.gradleProperty('buildMode')
@@ -621,96 +621,96 @@ tasks.register('diagnoseMode') {
 }
 ```
 
-Dòng log này giúp biết một nguồn có được đặt hay không, nhưng `envOverride.present=true` **chưa chứng minh** nó là nguồn cuối khi có `-P` hoặc `-Dorg.gradle.project.*` với ưu tiên cao hơn. Tương tự, `buildMode.present=true` chỉ biết Provider có giá trị, **không truy ngược được** nguồn chính xác đã thắng.
+These log lines tell you whether a source is set, though `envOverride.present=true` **does not prove** it is the final winning source if a higher-precedence `-P` or `-Dorg.gradle.project.*` is present. Likewise, `buildMode.present=true` only tells you the Provider has a value; it **does not trace back** to the exact winning source.
 
-Muốn phân biệt sâu, hãy kiểm tra nguồn được cấp trong CLI, hệ thống quản lý CI và file cấu hình có quyền truy cập. Không nên “debug bằng cách in toàn bộ `System.getenv()` / `System.getProperties()`” vì có thể lộ dữ liệu nhạy cảm trong log.
+To distinguish deeply, inspect the sources supplied on the CLI, in CI management settings, and in accessible configuration files. You should not "debug by printing all of `System.getenv()` / `System.getProperties()`" because that can leak sensitive data into logs.
 
-## 13. Các tình huống xung đột và kết quả cần nhớ
+## 13. Collision Scenarios and Outcomes to Remember
 
-| Tình huống | Giá trị / cách xử lý đúng |
+| Scenario | Correct Value / Handling |
 | --- | --- |
-| `-PbuildMode=cli` và root file `buildMode=file` | `providers.gradleProperty('buildMode')` chọn `cli`. |
-| `-PbuildMode=cli` và `-Dorg.gradle.project.buildMode=sys` | Provider project property chọn `cli`. |
-| `-DbuildMode=sys` và root file `buildMode=file` | `providers.systemProperty('buildMode')` thấy `sys`; `providers.gradleProperty('buildMode')` vẫn có thể thấy `file`. |
-| Biến thô `BUILD_MODE=env` và root file `buildMode=file` | Không tự cùng một key; dùng `providers.environmentVariable('BUILD_MODE')` nếu muốn biến thô. |
-| `ORG_GRADLE_PROJECT_buildMode=env` và root file `buildMode=file` | Theo thứ tự Provider hiện hành, `env` được ưu tiên hơn root file nếu không có `-P`/`-Dorg.gradle.project.*` đứng trước. |
-| User Home `buildMode=user` và root `buildMode=file` | Trong cùng nhóm file chuẩn, User Home được ưu tiên hơn root. |
-| Root `org.gradle.parallel=false`, User Home `org.gradle.parallel=true` | Gradle property từ User Home được ưu tiên, trừ override CLI cao hơn. |
-| Root `systemProp.service.region=local`, CLI `-Dservice.region=ci` | System property đọc bằng `providers.systemProperty('service.region')` có giá trị từ CLI. |
-| `ext.set('buildMode','extra')` và root `buildMode=file` | Dynamic lookup `findProperty('buildMode')` có thể thấy `extra`; Provider cấp build vẫn đọc nguồn file. |
-| `def buildMode='local'` và `-PbuildMode=ci` | Biến local `buildMode` ở đúng scope vẫn là `local`; Provider cấp build thấy `ci`. |
-| `-Porg.gradle.caching=false` | Là một project property mang tên đặc biệt; đừng dùng nó thay `-Dorg.gradle.caching=false` để cấu hình build cache. |
-| `project.version` và `providers.gradleProperty('version')` | Phải xác định API và thời điểm gán; không suy ra chúng luôn bằng nhau. |
+| `-PbuildMode=cli` and root file `buildMode=file` | `providers.gradleProperty('buildMode')` selects `cli`. |
+| `-PbuildMode=cli` and `-Dorg.gradle.project.buildMode=sys` | The project property Provider selects `cli`. |
+| `-DbuildMode=sys` and root file `buildMode=file` | `providers.systemProperty('buildMode')` sees `sys`; `providers.gradleProperty('buildMode')` can still see `file`. |
+| Raw var `BUILD_MODE=env` and root file `buildMode=file` | Not automatically the same key; use `providers.environmentVariable('BUILD_MODE')` if you want the raw var. |
+| `ORG_GRADLE_PROJECT_buildMode=env` and root file `buildMode=file` | Under current Provider order, `env` takes precedence over the root file if no `-P`/`-Dorg.gradle.project.*` precedes it. |
+| User Home `buildMode=user` and root `buildMode=file` | Among standard files, User Home takes precedence over root. |
+| Root `org.gradle.parallel=false`, User Home `org.gradle.parallel=true` | Gradle property from User Home takes precedence, unless a higher CLI override is given. |
+| Root `systemProp.service.region=local`, CLI `-Dservice.region=ci` | System property read by `providers.systemProperty('service.region')` gets the CLI value. |
+| `ext.set('buildMode','extra')` and root `buildMode=file` | Dynamic lookup `findProperty('buildMode')` can see `extra`; the build-level Provider still reads the file source. |
+| `def buildMode='local'` and `-PbuildMode=ci` | The local variable `buildMode` in its scope remains `local`; the build-level Provider sees `ci`. |
+| `-Porg.gradle.caching=false` | A project property with a special-looking name; do not use it in place of `-Dorg.gradle.caching=false` to configure the build cache. |
+| `project.version` and `providers.gradleProperty('version')` | Check the API and assignment timing; do not assume they are always equal. |
 
-Các kết quả có điều kiện “không có nguồn ưu tiên cao hơn” để tránh việc một file User Home hoặc runner thay đổi kỳ vọng. **Đúng phạm vi và đúng API** quan trọng hơn học thuộc một sơ đồ ưu tiên tổng quát.
+These outcomes carry the condition "assuming no higher-precedence source" so a User Home file or runner setting does not alter expectations. **Right scope and right API** matter more than memorizing a single universal precedence chart.
 
-## 14. Quy tắc thiết kế để tránh lỗi trùng tên
+## 14. Design Rules to Prevent Name Collisions
 
-**Đặt tên theo mục đích.** Nên dùng `releaseChannel`, `dependencyMirrorUrl`, `runIntegrationTests` thay vì những tên chung như `name`, `version`, `test` vốn dễ trùng Project/task/extension. Nếu cần dùng `version` của Project, truy cập `project.version` rõ ràng.
+**Name by purpose.** Prefer `releaseChannel`, `dependencyMirrorUrl`, `runIntegrationTests` over generic names like `name`, `version`, `test` that easily collide with Project/task/extension members. When you need the Project's `version`, access `project.version` explicitly.
 
-**Chọn một nguồn mặc định cho cả nhóm.** Đặt giá trị không nhạy cảm, được chia sẻ vào root `gradle.properties` hoặc convention plugin. Hạn chế cấu hình khác nhau không được ghi nhận giữa máy.
+**Choose one default source for the team.** Place non-sensitive, shared values in root `gradle.properties` or a convention plugin. Minimize undocumented configuration differences across machines.
 
-**Chọn một đường override được tài liệu hóa.** Với một tham số thay đổi theo job, `-P` hoặc env có tiền tố đặc biệt là những cơ chế rõ. Nếu chọn env cho CI, ghi chính xác tên `ORG_GRADLE_PROJECT_...` trong hướng dẫn triển khai và quản lý secret bằng tính năng bảo mật của nền tảng CI.
+**Choose one documented override path.** For a parameter that changes per job, `-P` or a specially prefixed env var are clear mechanisms. If using env vars in CI, document the exact `ORG_GRADLE_PROJECT_...` name in deployment guides and manage secrets with the CI platform's security features.
 
-**Dùng Provider API cho input môi trường build.** `providers.gradleProperty`, `providers.environmentVariable` và `providers.systemProperty` hỗ trợ đọc lazy và tích hợp với cách Gradle theo dõi cấu hình. Dùng `findProperty` khi thật sự cần mô hình động của Project.
+**Use the Provider API for build environment inputs.** `providers.gradleProperty`, `providers.environmentVariable`, and `providers.systemProperty` support lazy reading and integrate with Gradle's configuration tracking. Use `findProperty` only when you genuinely need the dynamic Project model.
 
-**Khai báo fallback tại một nơi.** Một `Provider` có `orElse` rõ ràng tốt hơn nhiều đoạn `System.getenv() ?: project.findProperty()` được sao chép với thứ tự khác nhau. Tránh vô ý dùng hai “nguồn truth” cho một quyết định.
+**Declare fallbacks in one place.** A single `Provider` with an explicit `orElse` is far better than duplicated `System.getenv() ?: project.findProperty()` snippets with varying orders. Avoid accidentally maintaining two "sources of truth" for one decision.
 
-**Không ghi đè input bằng `ext` tùy tiện.** Nếu đã công bố `-PbuildMode` là đầu vào của build, việc thêm `project.ext.buildMode = ...` rồi dùng `findProperty` có thể làm kết quả bất ngờ. Nếu cần giá trị sau xử lý, đặt tên khác như `effectiveBuildMode`.
+**Do not overwrite inputs with `ext` arbitrarily.** If `-PbuildMode` is declared as a build input, adding `project.ext.buildMode = ...` and then calling `findProperty` can produce surprising results. If you need a post-processed value, give it a different name such as `effectiveBuildMode`.
 
-**Không commit secret vào root `gradle.properties`.** File User Home cũng là plaintext nên cần bảo vệ quyền truy cập. Với CI, dùng secret store và injection phù hợp; không log trực tiếp credentials. “Có thứ tự ưu tiên đúng” không có nghĩa là “đã an toàn để ghi mật khẩu ra console”.
+**Never commit secrets to root `gradle.properties`.** User Home files are also plaintext and need file permission protection. In CI, use a secret store and proper injection; never log credentials directly. "Having the right precedence order" does not mean "safe to print passwords to the console".
 
-**Nhớ sự khác nhau giữa Gradle JVM và app JVM.** Một `-D` trên `gradlew` không bảo đảm mọi JavaExec/Test nhận nó. Nếu app/test cần property, cấu hình truyền rõ từ Provider sang task đúng loại.
+**Remember the difference between the Gradle JVM and the app JVM.** A `-D` on `gradlew` does not guarantee every `JavaExec`/`Test` sees it. If the app/test needs a property, explicitly forward it from a Provider to the right task.
 
-**Đối chiếu phiên bản khi nâng Gradle.** Nguồn Provider API tương đối ổn định, nhưng các hành vi dynamic lookup, parent project và API tiện ích có lộ trình deprecation. Dùng Wrapper và kiểm tra [tài liệu build environment theo phiên bản](https://docs.gradle.org/current/userguide/build_environment.html) để tránh nhầm hướng dẫn mới với Gradle cũ.
+**Verify versions when upgrading Gradle.** Provider API sources are relatively stable, whereas dynamic lookup, parent project lookup, and convenience APIs have deprecation timelines. Use the Wrapper and check the [version-matched build environment documentation](https://docs.gradle.org/current/userguide/build_environment.html) to avoid confusing newer guidance with older Gradle behavior.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-**1.** Root `gradle.properties` có `buildMode=dev`; chạy `./gradlew help -PbuildMode=release`. `providers.gradleProperty('buildMode')` cho gì?
+**1.** Root `gradle.properties` has `buildMode=dev`; you run `./gradlew help -PbuildMode=release`. What does `providers.gradleProperty('buildMode')` yield?
 
-**Đáp án:** `release`, do nguồn `-P` đứng trước file.
+**Answer:** `release`, because the `-P` source precedes the file.
 
-**2.** Có đồng thời `-DbuildMode=one` và `-PbuildMode=two`. Cùng một tên, liệu `providers.systemProperty('buildMode')` và `providers.gradleProperty('buildMode')` có phải trả cùng giá trị?
+**2.** Both `-DbuildMode=one` and `-PbuildMode=two` are passed. Even with the same name, must `providers.systemProperty('buildMode')` and `providers.gradleProperty('buildMode')` return the same value?
 
-**Đáp án:** Không. Một API trả `one` từ JVM system property, API kia trả `two` từ Gradle project property.
+**Answer:** No. One API returns `one` from the JVM system property; the other returns `two` from the Gradle project property.
 
-**3.** Vì sao `-Dorg.gradle.project.buildMode=system` khác `-DbuildMode=system`?
+**3.** Why is `-Dorg.gradle.project.buildMode=system` different from `-DbuildMode=system`?
 
-**Đáp án:** Tiền tố `org.gradle.project.` là quy ước Gradle để map system property sang **project property**; `-DbuildMode` thông thường chỉ là system property JVM.
+**Answer:** The `org.gradle.project.` prefix is Gradle's convention to map a system property to a **project property**; ordinary `-DbuildMode` is only a JVM system property.
 
-**4.** User Home có `org.gradle.parallel=true`, root có `org.gradle.parallel=false`. Nếu không có CLI override, Gradle dùng gì?
+**4.** User Home has `org.gradle.parallel=true`, root has `org.gradle.parallel=false`. With no CLI override, which does Gradle use?
 
-**Đáp án:** `true` từ User Home vì file User Home ưu tiên cao hơn root cho Gradle property.
+**Answer:** `true` from User Home, because the User Home file takes precedence over root for Gradle properties.
 
-**5.** Root file có `buildMode=file`, còn script gọi `ext.set('buildMode', 'extra')`. Có thể có một API đọc `file` và API khác đọc `extra` không?
+**5.** The root file has `buildMode=file`, while the script calls `ext.set('buildMode', 'extra')`. Can one API read `file` and another read `extra`?
 
-**Đáp án:** Có. `providers.gradleProperty('buildMode')` chỉ xem nguồn project property của build; `project.findProperty('buildMode')` tra cứu mô hình Project động, nơi `ext` được gán tường minh.
+**Answer:** Yes. `providers.gradleProperty('buildMode')` only inspects build project property sources; `project.findProperty('buildMode')` searches the dynamic Project model where `ext` was explicitly set.
 
-**6.** `ORG_GRADLE_PROJECT_buildMode=ci` và `BUILD_MODE=local` có phải hai cách viết của cùng tên biến môi trường không?
+**6.** Are `ORG_GRADLE_PROJECT_buildMode=ci` and `BUILD_MODE=local` two ways of writing the same environment variable name?
 
-**Đáp án:** Không. Biến có tiền tố đặc biệt cung cấp project property `buildMode`; biến `BUILD_MODE` thô chỉ được dùng khi code chủ động đọc nó.
+**Answer:** No. The specially prefixed variable supplies project property `buildMode`; raw `BUILD_MODE` is used only if code explicitly reads it.
 
-**7.** Thêm `systemProp.service.region=ci` vào `app/gradle.properties` của một multi-project build có chắc được Gradle áp dụng không?
+**7.** Will adding `systemProp.service.region=ci` to `app/gradle.properties` in a multi-project build definitely be applied by Gradle?
 
-**Đáp án:** Không. Với cơ chế `systemProp` từ file `gradle.properties`, chỉ root project được Gradle xét trong multi-project build.
+**Answer:** No. For the `systemProp` mechanism in `gradle.properties`, only the root project is evaluated by Gradle in a multi-project build.
 
-**8.** Vì sao `System.getProperty('buildMode')` không phải lựa chọn tốt để đọc giá trị truyền bằng `-PbuildMode=release`?
+**8.** Why is `System.getProperty('buildMode')` not a good choice for reading a value passed with `-PbuildMode=release`?
 
-**Đáp án:** `-P` cung cấp Gradle project property; system property là namespace khác. Dùng `providers.gradleProperty('buildMode')`.
+**Answer:** `-P` supplies a Gradle project property; system properties are a different namespace. Use `providers.gradleProperty('buildMode')`.
 
-**9.** Tại sao log `BUILD SUCCESSFUL` không chứng minh giá trị cấu hình giống máy CI?
+**9.** Why does `BUILD SUCCESSFUL` in logs not prove configuration values matched CI?
 
-**Đáp án:** Build có thể thành công với nhiều giá trị khác nhau. Cần so command, env, User Home, project source, API lookup và các override dynamic.
+**Answer:** A build can succeed with different values. You must compare commands, env vars, User Home, project sources, lookup APIs, and dynamic overrides.
 
-**10.** Một task cần giá trị mặc định `development` nhưng cho phép `-PbuildMode=release`. Cách đọc rõ là gì?
+**10.** A task needs default `development` while allowing `-PbuildMode=release`. What is the clean way to read it?
 
-**Đáp án:** `providers.gradleProperty('buildMode').orElse('development')`, sau đó gắn kết quả vào cấu hình/task phù hợp.
+**Answer:** `providers.gradleProperty('buildMode').orElse('development')`, then wire the result into the appropriate configuration/task.
 
-## 16. Nguồn tham khảo
+## 16. References
 
-- [Gradle User Manual — Build Environment Configuration](https://docs.gradle.org/current/userguide/build_environment.html): các nguồn và thứ tự ưu tiên, Gradle User Home, `-P`, `-D`, `systemProp.*`, Project API và environment variables.
-- [Gradle ProviderFactory API — `gradleProperty`](https://docs.gradle.org/current/javadoc/org/gradle/api/provider/ProviderFactory.html): thứ tự nguồn dành riêng cho `ProviderFactory.gradleProperty` và giới hạn không tra cứu extra/subproject dynamic properties.
-- [Gradle Command-Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html): cú pháp `-P`, `-D`, `-g` và những tùy chọn Gradle liên quan.
-- [Gradle — Best Practices](https://docs.gradle.org/current/userguide/best_practices_general.html): cách dùng `gradle.properties` để chia sẻ cấu hình build ổn định.
+- [Gradle User Manual — Build Environment Configuration](https://docs.gradle.org/current/userguide/build_environment.html): sources and precedence order, Gradle User Home, `-P`, `-D`, `systemProp.*`, Project API, and environment variables.
+- [Gradle ProviderFactory API — `gradleProperty`](https://docs.gradle.org/current/javadoc/org/gradle/api/provider/ProviderFactory.html): source order specific to `ProviderFactory.gradleProperty` and the limitation of not searching extra/subproject dynamic properties.
+- [Gradle Command-Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html): syntax for `-P`, `-D`, `-g`, and related Gradle options.
+- [Gradle — Best Practices](https://docs.gradle.org/current/userguide/best_practices_general.html): using `gradle.properties` to share stable build configuration.
 
-**Ghi nhớ:** muốn giải quyết trùng tên trong Gradle, hãy hỏi **“thuộc tính thuộc loại nào và đang được đọc bằng API nào?”** trước. `providers.gradleProperty` áp dụng ưu tiên của project property cấp build; `org.gradle.*` có thứ tự riêng; `-D` thông thường là JVM system property; `project.findProperty` còn xét thuộc tính/extra/extension/task của Project. Một khi xác định đúng namespace và nguồn, bạn sẽ biết cách sửa xung đột mà không tạo thêm những override khó kiểm soát.
+**Key takeaway:** To resolve name collisions in Gradle, always ask **"what kind of property is it and which API is reading it?"** first. `providers.gradleProperty` applies build-level project property precedence; `org.gradle.*` has its own order; ordinary `-D` is a JVM system property; `project.findProperty` also inspects Project properties/extra/extensions/tasks. Once you identify the namespace and source, you can fix collisions without creating hard-to-control overrides.

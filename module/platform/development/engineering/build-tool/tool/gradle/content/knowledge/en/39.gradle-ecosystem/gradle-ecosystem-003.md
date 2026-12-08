@@ -1,42 +1,42 @@
-# Spring Boot plugin: bootRun, bootJar và ranh giới với Java plugin trong Gradle
+# Spring Boot Plugin: `bootRun`, `bootJar`, and Boundaries with the Java Plugin in Gradle
 
-## 1. Mục tiêu và bức tranh tổng quan
+## 1. Objectives and Overview
 
-Trong một dự án Java sử dụng Gradle, `org.springframework.boot` **không thay thế** plugin `java`. Gradle Java plugin cung cấp model để biên dịch Java, chạy unit tests, tạo `jar` và tổ chức source sets. Spring Boot plugin phát hiện khi Java plugin được áp dụng và cấu hình thêm các task cần thiết cho Spring Boot application: **`bootRun`** để chạy ứng dụng trên runtime classpath, **`bootJar`** để tạo executable JAR và các conventions phục vụ development/deployment.
+In a Java project using Gradle, `org.springframework.boot` **does not replace** the `java` plugin. The Gradle Java plugin provides the model for compiling Java, running unit tests, creating a `jar`, and organizing source sets. The Spring Boot plugin detects when the Java plugin is applied and configures additional tasks required for a Spring Boot application: **`bootRun`** to run the application on the runtime classpath, **`bootJar`** to create an executable JAR, and conventions for development and deployment.
 
-Bài học tập trung vào các câu hỏi:
-- Task nào được tạo bởi Java plugin, task nào do Spring Boot plugin tạo?
-- Vì sao `./gradlew bootRun` **không cần** `bootJar` và không tạo executable archive?
-- Vì sao `./gradlew bootJar` tạo một file chạy được bằng `java -jar` mà **không** khởi động process?
-- Vì sao cùng một project có `jar` (plain) và `bootJar` (executable), và khi nào dùng cái nào?
-- `application`, `java-library`, `war` và `io.spring.dependency-management` tích hợp với Boot plugin ra sao?
-- Tại sao không nên áp Spring Boot plugin vào mọi library module?
-- Cách kiểm chứng bằng Java 17, Kotlin/Groovy DSL, JUnit, HTTP request, task graph và CI.
+This lesson focuses on the following questions:
+- Which tasks are created by the Java plugin, and which by the Spring Boot plugin?
+- Why does `./gradlew bootRun` **not need** `bootJar` and not create an executable archive?
+- Why does `./gradlew bootJar` produce a file runnable with `java -jar` without starting a process?
+- Why does the same project have both `jar` (plain) and `bootJar` (executable), and when is each used?
+- How do `application`, `java-library`, `war`, and `io.spring.dependency-management` integrate with the Boot plugin?
+- Why should the Spring Boot plugin not be applied to every library module?
+- How to verify everything with Java 17, Kotlin/Groovy DSL, JUnit, HTTP requests, task graphs, and CI.
 
-Ví dụ được cố định ở **Spring Boot 4.1.0** và Java 17 để người học có tài liệu tham chiếu nhất quán. Theo tài liệu Spring Boot 4.x, plugin hỗ trợ Gradle **8.x từ 8.14 trở lên** hoặc **9.x**; Java 17 là baseline tối thiểu. Khi thực hành, chọn Gradle Wrapper và dependencies tương thích với đúng phiên bản Spring Boot đã được dự án phê duyệt. Đừng coi một plugin version từ bài học là lời khẳng định đó là phiên bản mới nhất tại mọi thời điểm.
+Examples are pinned to **Spring Boot 4.1.0** and Java 17 so learners have a consistent reference. According to Spring Boot 4.x documentation, the plugin supports Gradle **8.x from 8.14 onward** or **9.x**; Java 17 is the minimum baseline. When practicing, choose a Gradle Wrapper and dependencies compatible with the exact Spring Boot version approved by your project. Do not treat a plugin version in a lesson as a claim that it is the latest version at all times.
 
-## 2. So sánh các task quan trọng
+## 2. Comparing Key Tasks
 
-| Task | Plugin tạo hoặc cấu hình | Chức năng | Kết quả |
+| Task | Creating or Configuring Plugin | Function | Result |
 | --- | --- | --- | --- |
-| `compileJava` | Gradle `java` | Compile source Java của `main` source set. | Class files dưới `build/classes/java/main`. |
-| `processResources` | Gradle `java` | Copy resources từ `src/main/resources`. | `build/resources/main`. |
-| `classes` | Gradle `java` | Lifecycle gom compile/resources. | Đầu ra từ các task phụ thuộc. |
-| `compileTestJava` | Gradle `java` | Compile tests. | Test classes. |
-| `test` | Gradle `java` | Chạy JUnit/TestNG tests đã cấu hình. | Test results và reports. |
-| `jar` | Gradle `java` | Tạo plain JAR từ main classes/resources. | Thường `...-plain.jar` khi Boot plugin điều chỉnh classifier. |
-| `bootRun` | Spring Boot + Java plugin | Chạy main class của app bằng `BootRun`/`JavaExec`. | Running Java process, không cần archive. |
-| `bootJar` | Spring Boot + Java plugin | Tạo executable JAR với Boot loader/nested dependencies. | Thường `...jar` không classifier. |
-| `bootTestRun` | Spring Boot + Java plugin | Chạy main class thuộc test source set. | Test-classpath application launch; không thay `test`. |
-| `assemble` | Gradle Java lifecycle, Boot nối dependency | Gom artifacts. | Có Boot archive khi `bootJar` được cấu hình. |
-| `build` | Gradle Java lifecycle | `assemble` + `check`/tests. | Artifacts và kết quả verification. |
-| `bootWar` | Spring Boot + Gradle `war` | Tạo executable WAR. | `.war` theo Boot archive format. |
-| `bootBuildImage` | Spring Boot + Java plugin | Build OCI image qua Buildpacks. | Image, cần container/buildpack prerequisites. |
-| `run` | Gradle `application` | Chạy main class dưới JavaExec. | Khác Boot-specific `bootRun`. |
+| `compileJava` | Gradle `java` | Compiles Java sources of the `main` source set. | Class files under `build/classes/java/main`. |
+| `processResources` | Gradle `java` | Copies resources from `src/main/resources`. | `build/resources/main`. |
+| `classes` | Gradle `java` | Lifecycle task aggregating compile/resources. | Outputs from dependent tasks. |
+| `compileTestJava` | Gradle `java` | Compiles tests. | Test classes. |
+| `test` | Gradle `java` | Runs configured JUnit/TestNG tests. | Test results and reports. |
+| `jar` | Gradle `java` | Creates a plain JAR from main classes/resources. | Usually `...-plain.jar` when Boot plugin adjusts the classifier. |
+| `bootRun` | Spring Boot + Java plugin | Runs the app's main class using `BootRun`/`JavaExec`. | Running Java process; no archive needed. |
+| `bootJar` | Spring Boot + Java plugin | Creates an executable JAR with Boot loader/nested dependencies. | Usually `...jar` with no classifier. |
+| `bootTestRun` | Spring Boot + Java plugin | Runs a main class belonging to the test source set. | Test-classpath application launch; does not replace `test`. |
+| `assemble` | Gradle Java lifecycle; Boot wires dependency | Aggregates artifacts. | Includes Boot archive when `bootJar` is configured. |
+| `build` | Gradle Java lifecycle | `assemble` + `check`/tests. | Artifacts and verification results. |
+| `bootWar` | Spring Boot + Gradle `war` | Creates an executable WAR. | `.war` in Boot archive format. |
+| `bootBuildImage` | Spring Boot + Java plugin | Builds an OCI image via Buildpacks. | Image; requires container/buildpack prerequisites. |
+| `run` | Gradle `application` | Runs the main class under `JavaExec`. | Distinct from Boot-specific `bootRun`. |
 
-Tên output có thể được tùy biến bằng `archiveBaseName`, `archiveVersion`, `archiveClassifier`. Nếu bạn apply mỗi Boot plugin **không có Java plugin**, đừng giả định những task phụ thuộc `main` source set như `bootJar` đã tồn tại.
+Output names can be customized with `archiveBaseName`, `archiveVersion`, and `archiveClassifier`. If you apply only the Boot plugin **without the Java plugin**, do not assume tasks depending on the `main` source set such as `bootJar` exist.
 
-### 2.1. Sơ đồ quan hệ
+### 2.1. Relationship Diagram
 
 ```text
 Gradle Java plugin
@@ -58,11 +58,11 @@ Spring Boot plugin reacts when Java plugin is present:
    +--> Boot-specific configurations/conventions
 ```
 
-Đây là sơ đồ khái niệm, không phải output đầy đủ của Gradle `--dry-run`. Gradle có thể bổ sung `processResources`, `resolveMainClassName`, tasks từ annotation processors/plugins khác và task avoidance outcomes.
+This is a conceptual diagram, not the full output of Gradle `--dry-run`. Gradle may include `processResources`, `resolveMainClassName`, tasks from annotation processors/other plugins, and task avoidance outcomes.
 
-## 3. Phản ứng của Spring Boot plugin với các plugin khác
+## 3. How the Spring Boot Plugin Reacts to Other Plugins
 
-### 3.1. Plugin Boot đứng một mình
+### 3.1. Boot Plugin Alone
 
 ```kotlin
 plugins {
@@ -70,9 +70,9 @@ plugins {
 }
 ```
 
-Spring Boot plugin có ít tác động nếu không có plugin Java/JVM tương thích. Nó **không tự tạo nguồn Java compilation model** đầy đủ. Theo tài liệu Spring Boot, `bootJar` được tự động đăng ký khi Gradle `java` plugin có mặt vì task cần source set `main`, compiled outputs và runtime classpath.
+The Spring Boot plugin has little effect without a compatible Java/JVM plugin. It **does not create a full Java compilation model on its own**. According to Spring Boot documentation, `bootJar` is automatically registered when the Gradle `java` plugin is present because the task needs the `main` source set, compiled outputs, and runtime classpath.
 
-### 3.2. Boot kết hợp Java plugin
+### 3.2. Boot Combined with the Java Plugin
 
 ```kotlin
 plugins {
@@ -81,46 +81,46 @@ plugins {
 }
 ```
 
-Khi có Gradle Java plugin, Boot:
-1. Tạo `BootJar` task `bootJar` để package executable archive.
-2. Nối `bootJar` vào lifecycle `assemble`.
-3. Cấu hình ordinary `jar` với convention classifier `plain`.
-4. Đăng ký `BootRun` task `bootRun` dùng main source set.
-5. Đăng ký `bootTestRun` dùng test source set.
-6. Thêm `bootBuildImage` và các configurations liên quan `bootArchives`, `developmentOnly`, `testAndDevelopmentOnly` và production runtime.
-7. Cung cấp conventions cho JavaCompile, như UTF-8 khi chưa có encoding và compiler `-parameters`.
-8. Tích hợp với các plugin khác khi chúng được áp dụng.
+When the Gradle Java plugin is present, Boot:
+1. Creates the `BootJar` task `bootJar` to package an executable archive.
+2. Wires `bootJar` into the `assemble` lifecycle.
+3. Configures the ordinary `jar` with the conventional `plain` classifier.
+4. Registers the `BootRun` task `bootRun` using the `main` source set.
+5. Registers `bootTestRun` using the `test` source set.
+6. Adds `bootBuildImage` and related configurations `bootArchives`, `developmentOnly`, `testAndDevelopmentOnly`, and production runtime.
+7. Provides conventions for `JavaCompile`, such as UTF-8 when no encoding is set and compiler `-parameters`.
+8. Integrates with other plugins when they are applied.
 
-**Java plugin vẫn chịu trách nhiệm** `compileJava`, `test`, ordinary `jar`. Spring Boot không có “Spring Java compiler” thay cho `javac`.
+**The Java plugin remains responsible** for `compileJava`, `test`, and ordinary `jar`. Spring Boot does not have a "Spring Java compiler" replacing `javac`.
 
-### 3.3. Boot kết hợp war plugin
+### 3.3. Boot Combined with the `war` Plugin
 
-Khi có `war`, Boot tạo `bootWar` và điều chỉnh ordinary `war` classifier `plain`. Một WAR có thể chạy dưới Boot launcher hoặc được deploy lên external container nếu cấu hình đúng, nhưng cần xem Servlet API/container compatibility và `providedRuntime`.
+When `war` is present, Boot creates `bootWar` and adjusts the ordinary `war` classifier to `plain`. A WAR can run under the Boot launcher or be deployed to an external container if configured properly, though Servlet API/container compatibility and `providedRuntime` must be checked.
 
-### 3.4. Boot kết hợp application plugin
+### 3.4. Boot Combined with the `application` Plugin
 
-Gradle `application` tạo `run`, distributions và `application.mainClass`. Boot plugin có thể dùng cấu hình main class đó và tạo Boot-specific distributions/start scripts. **`run` và `bootRun` là hai task khác**: chúng đều có thể launch Java nhưng BootRun có runtime/startup conventions của Spring Boot.
+Gradle `application` creates `run`, distributions, and `application.mainClass`. The Boot plugin can use that main class configuration and create Boot-specific distributions/start scripts. **`run` and `bootRun` are two distinct tasks**: both can launch Java, but `BootRun` applies Spring Boot runtime/startup conventions.
 
-### 3.5. Boot và dependency management
+### 3.5. Boot and Dependency Management
 
-Chỉ apply `org.springframework.boot` **không tự đảm bảo mọi dependency thiếu version đều resolve được**. Có hai con đường:
+Applying only `org.springframework.boot` **does not guarantee that every versionless dependency can resolve**. There are two paths:
 - Native Gradle `platform("org.springframework.boot:spring-boot-dependencies:<version>")`.
-- Apply `io.spring.dependency-management`, khi đó Boot plugin tự import BOM `spring-boot-dependencies` cùng version Spring Boot.
+- Apply `io.spring.dependency-management`, in which case the Boot plugin automatically imports the `spring-boot-dependencies` BOM matching the Spring Boot version.
 
-Chọn rõ một cơ chế và dùng thống nhất. Không âm thầm trộn version constraints khác nhau từ nhiều BOM/plugins.
+Choose one mechanism explicitly and use it consistently. Do not silently mix different version constraints from multiple BOMs/plugins.
 
-## 4. Lab Spring Boot 4.1.0, Java 17 và Kotlin DSL
+## 4. Lab: Spring Boot 4.1.0, Java 17, and Kotlin DSL
 
-Bài lab tạo ứng dụng HTTP nhỏ:
-- `GET /hello` trả `Hello, Gradle!`.
-- `GET /hello?name=Java%2017` trả `Hello, Java 17!`.
-- Formatter Java có `main` dùng standard library để chạy độc lập qua `javac/java` và xác nhận stdout chính xác.
-- JUnit Jupiter test kiểm tra pure Java logic.
-- Chạy app qua `bootRun` hoặc executable `bootJar` + `java -jar` để so kết quả.
+The lab builds a small HTTP application:
+- `GET /hello` returns `Hello, Gradle!`.
+- `GET /hello?name=Java%2017` returns `Hello, Java 17!`.
+- A Java formatter with `main` uses the standard library to run standalone via `javac`/`java` and confirm exact stdout.
+- A JUnit Jupiter test checks pure Java logic.
+- Run the app via `bootRun` or executable `bootJar` + `java -jar` to compare results.
 
-### 4.1. Điều kiện và cấu trúc project
+### 4.1. Prerequisites and Project Structure
 
-Dùng JDK 17 và Gradle Wrapper 8.14+ hoặc 9.x tương thích Boot plugin. Cần Maven Central hoặc approved mirrors để tải Spring Boot dependencies và plugin. Port 18080 cần còn trống.
+Use JDK 17 and a Gradle Wrapper 8.14+ or 9.x compatible with the Boot plugin. Maven Central or approved mirrors are needed to download Spring Boot dependencies and the plugin. Port 18080 must be free.
 
 ```text
 boot-gradle-lab/
@@ -140,17 +140,17 @@ boot-gradle-lab/
         └── HelloFormatterTest.java
 ```
 
-Wrapper files cần tạo và commit bằng Gradle installation đáng tin, không lấy từ URL bất kỳ. Nếu phải nâng Wrapper, kiểm tra Gradle/Boot/Java version compatibility và cân nhắc `distributionSha256Sum` sau khi xác minh checksum chính thức.
+Wrapper files must be generated and committed from a trusted Gradle installation, not fetched from arbitrary URLs. If upgrading the Wrapper, verify Gradle/Boot/Java version compatibility and consider `distributionSha256Sum` after verifying the official checksum.
 
-### 4.2. settings.gradle.kts
+### 4.2. `settings.gradle.kts`
 
 ```kotlin
 rootProject.name = "boot-gradle-lab"
 ```
 
-Plugin repositories thường gồm Gradle Plugin Portal mặc định. Nếu tổ chức có mirror, cấu hình `pluginManagement.repositories` ở Settings; `repositories { mavenCentral() }` trong build script là nơi tải Java dependencies, **không phải** Gradle plugin repository.
+Plugin repositories typically include the Gradle Plugin Portal by default. If an organization uses a mirror, configure `pluginManagement.repositories` in Settings; `repositories { mavenCentral() }` in the build script is where Java dependencies are fetched, **not** the Gradle plugin repository.
 
-### 4.3. build.gradle.kts hoàn chỉnh
+### 4.3. Complete `build.gradle.kts`
 
 ```kotlin
 plugins {
@@ -197,17 +197,17 @@ tasks.test {
 }
 ```
 
-**Phân tích DSL:**
-- `plugins { java }` tạo source sets/classes/test/JAR model.
-- `id("org.springframework.boot")` tạo BootRun/BootJar conventions khi Java plugin hiện diện.
-- `group`/`version` giúp xác định archive name và Maven coordinates khi publish.
-- Java toolchain 17 chọn compiler/launcher cho Gradle Java tasks; Gradle Daemon JVM có thể là JDK khác được hỗ trợ.
-- Native BOM cung cấp versions của `spring-boot-starter-webmvc`, JUnit và dependencies liên quan. `platform` là Gradle dependency constraint mechanism; nó không yêu cầu apply `io.spring.dependency-management`.
-- `springBoot.mainClass` chỉ rõ Java main class để tránh discovery ambiguity.
-- `useJUnitPlatform()` cần thiết khi Gradle Test chạy JUnit Jupiter tests.
-- `spring-boot-starter-webmvc` là starter Spring MVC/embedded web server phù hợp Boot 4.x. Trong các bản Boot cũ, tên `spring-boot-starter-web` phổ biến hơn; không copy tên starter theo hướng dẫn cho version khác mà bỏ qua migration.
+**DSL breakdown:**
+- `plugins { java }` creates source sets/classes/test/JAR model.
+- `id("org.springframework.boot")` creates `BootRun`/`BootJar` conventions when the Java plugin is present.
+- `group`/`version` determine archive names and Maven coordinates when publishing.
+- Java toolchain 17 selects the compiler/launcher for Gradle Java tasks; the Gradle Daemon JVM can be another supported JDK.
+- Native BOM supplies versions for `spring-boot-starter-webmvc`, JUnit, and related dependencies. `platform` is Gradle's dependency constraint mechanism; it does not require applying `io.spring.dependency-management`.
+- `springBoot.mainClass` explicitly specifies the Java main class to avoid discovery ambiguity.
+- `useJUnitPlatform()` is needed for the Gradle `Test` task to run JUnit Jupiter tests.
+- `spring-boot-starter-webmvc` is the Spring MVC/embedded web server starter appropriate for Boot 4.x. In older Boot releases, `spring-boot-starter-web` was more common; do not copy starter names from guides for other versions while skipping migration notes.
 
-### 4.4. src/main/java/demo/boot/DemoApplication.java
+### 4.4. `src/main/java/demo/boot/DemoApplication.java`
 
 ```java
 package demo.boot;
@@ -223,9 +223,9 @@ public class DemoApplication {
 }
 ```
 
-`@SpringBootApplication` đưa vào Spring configuration, component scanning và auto-configuration. Đặt `HelloController` cùng package `demo.boot` để component scan nhìn thấy controller.
+`@SpringBootApplication` brings in Spring configuration, component scanning, and auto-configuration. Place `HelloController` in the same `demo.boot` package so component scan sees the controller.
 
-### 4.5. src/main/java/demo/boot/HelloFormatter.java
+### 4.5. `src/main/java/demo/boot/HelloFormatter.java`
 
 ```java
 package demo.boot;
@@ -246,7 +246,7 @@ public final class HelloFormatter {
 }
 ```
 
-Đây là **Java standard-library code chạy độc lập**. Trên JDK 17:
+This is **standalone Java standard-library code**. On JDK 17:
 
 ```bash
 mkdir -p manual-out
@@ -255,15 +255,15 @@ javac --release 17 -d manual-out \
 java -cp manual-out demo.boot.HelloFormatter
 ```
 
-Stdout **chính xác**:
+**Exact** stdout:
 
 ```text
 Hello, Gradle!
 ```
 
-Lệnh này chỉ compile Java helper; **không compile Spring Boot app** vì `DemoApplication.java` cần Spring dependencies. Phân biệt rõ `javac` standalone validation với Gradle JavaCompile (được cấu hình đầy đủ classpath).
+This command only compiles the Java helper; **it does not compile the Spring Boot app** because `DemoApplication.java` needs Spring dependencies. Clearly distinguish standalone `javac` validation from Gradle `JavaCompile` (configured with the full classpath).
 
-### 4.6. src/main/java/demo/boot/HelloController.java
+### 4.6. `src/main/java/demo/boot/HelloController.java`
 
 ```java
 package demo.boot;
@@ -284,9 +284,9 @@ public class HelloController {
 }
 ```
 
-`@RestController` trả response body. `@GetMapping` định nghĩa HTTP GET path. `@RequestParam` lấy query param `name` với default `Gradle`. String trả từ controller chính xác theo formatter; Spring Boot có thể thêm HTTP headers và startup logs, nhưng HTTP body không đổi khi input cố định.
+`@RestController` returns the response body. `@GetMapping` defines the HTTP GET path. `@RequestParam` reads query param `name` with default `Gradle`. The string returned from the controller comes directly from the formatter; Spring Boot may add HTTP headers and startup logs, but the HTTP body stays unchanged for fixed inputs.
 
-### 4.7. src/test/java/demo/boot/HelloFormatterTest.java
+### 4.7. `src/test/java/demo/boot/HelloFormatterTest.java`
 
 ```java
 package demo.boot;
@@ -313,11 +313,11 @@ public class HelloFormatterTest {
 }
 ```
 
-Test này không khởi tạo Spring ApplicationContext nên nhanh. Với REST API production, thêm integration tests nếu cần kiểm tra servlet routing/security/serialization. `bootRun` khởi động server thành công **không thay** cho `./gradlew test`.
+This test does not initialize a Spring `ApplicationContext`, so it is fast. For production REST APIs, add integration tests if servlet routing/security/serialization need verification. `bootRun` starting the server successfully **does not replace** `./gradlew test`.
 
-## 5. Chạy bootRun và kiểm tra HTTP
+## 5. Running `bootRun` and Testing HTTP
 
-Terminal thứ nhất:
+First terminal:
 
 ```bash
 ./gradlew --version
@@ -326,23 +326,23 @@ Terminal thứ nhất:
 ./gradlew bootRun --args='--server.port=18080'
 ```
 
-Task `bootRun` sử dụng compiled runtime classpath; nó không cần `bootJar` chạy trước. Vì ứng dụng là web server, command `bootRun` **giữ terminal** cho đến khi bạn tắt process (Ctrl+C). Điều này là expected behavior.
+The `bootRun` task uses the compiled runtime classpath; it does not need `bootJar` to run beforehand. Because the application is a web server, `bootRun` **holds the terminal** until you stop the process (Ctrl+C). That is expected behavior.
 
-Terminal thứ hai:
+Second terminal:
 
 ```bash
 curl -fsS "http://localhost:18080/hello"
 curl -fsS "http://localhost:18080/hello?name=Java%2017"
 ```
 
-**HTTP response body của từng request**:
+**HTTP response body of each request**:
 
 ```text
 Hello, Gradle!
 Hello, Java 17!
 ```
 
-Đây không phải toàn bộ stdout từ `bootRun`: Spring Boot có thể ghi banner, startup logs, port, profile và framework messages. `curl` không tự chèn newline nếu response body không có newline nên chạy hai lệnh liên tiếp có thể làm hai bodies dính cùng dòng trong terminal; trong Bash bạn có thể thêm `; printf '\n'` sau mỗi lệnh để dễ xem.
+This is not the entire stdout of `bootRun`: Spring Boot may print a banner, startup logs, port, profile, and framework messages. `curl` does not append a newline if the response body has none, so running two commands back-to-back can print both bodies on the same terminal line; in Bash you can append `; printf '\n'` after each command for readability.
 
 PowerShell:
 
@@ -350,40 +350,40 @@ PowerShell:
 .\gradlew.bat bootRun --args="--server.port=18080"
 ```
 
-Terminal thứ hai:
+Second terminal:
 
 ```powershell
 (Invoke-WebRequest -Uri "http://localhost:18080/hello").Content
 ```
 
-Expected body: `Hello, Gradle!`. Khi port 18080 đã được process khác chiếm dụng, Spring Boot startup có thể fail; dùng `--server.port` khác hoặc dừng process cũ.
+Expected body: `Hello, Gradle!`. If port 18080 is already occupied by another process, Spring Boot startup can fail; use another `--server.port` or stop the previous process.
 
-## 6. BootRun là JavaExec: main class, args, JVM options
+## 6. `BootRun` Is `JavaExec`: Main Class, Args, JVM Options
 
-### 6.1. Cơ chế
+### 6.1. Mechanism
 
-`BootRun` là subclass của Gradle `JavaExec`. Nó chạy main class từ **main source set runtime classpath** (`build/classes`, `build/resources` và runtime dependencies), cho phép truyền:
-- `--args` của task/`args(...)` để truyền **application program arguments**.
-- `jvmArgs(...)` cho JVM options như heap.
-- `systemProperty(...)` cho Java system properties của ứng dụng.
-- `environment(...)` cho biến môi trường của Java child process.
-- `mainClass` và Java launcher khi muốn thay default main.
-- `workingDir`, `standardInput` trong trường hợp phù hợp.
+`BootRun` is a subclass of Gradle `JavaExec`. It runs the main class from the **main source set runtime classpath** (`build/classes`, `build/resources`, and runtime dependencies), allowing you to pass:
+- Task `--args`/`args(...)` for **application program arguments**.
+- `jvmArgs(...)` for JVM options such as heap.
+- `systemProperty(...)` for application Java system properties.
+- `environment(...)` for child Java process environment variables.
+- `mainClass` and Java launcher to override the default main.
+- `workingDir`, `standardInput` when appropriate.
 
-Không đánh đồng `-Pprofile=dev` với `--spring.profiles.active=dev`. `-P` là **Gradle project property**; Spring application không mặc nhiên nhận nó.
+Do not equate `-Pprofile=dev` with `--spring.profiles.active=dev`. `-P` is a **Gradle project property**; the Spring application does not automatically receive it.
 
-### 6.2. Truyền Spring Boot CLI args
+### 6.2. Passing Spring Boot CLI Args
 
 ```bash
 ./gradlew bootRun \
   --args='--server.port=18080 --spring.profiles.active=dev'
 ```
 
-`--server.port` và `--spring.profiles.active` là Spring application properties. Chúng đi đến ứng dụng qua chương trình `main(String[] args)`. Khi đóng gói bootJar, version/profile không được “ghi nhớ” từ lần bootRun vừa chạy.
+`--server.port` and `--spring.profiles.active` are Spring application properties. They reach the application via `main(String[] args)`. When packaging `bootJar`, the version/profile is not "remembered" from the previous `bootRun` invocation.
 
-### 6.3. Truyền system property qua Gradle Property
+### 6.3. Passing a System Property via a Gradle Property
 
-Kotlin DSL snippet **bổ sung** (đã có `org.springframework.boot`/`java`):
+**Supplemental** Kotlin DSL snippet (assumes `org.springframework.boot`/`java` already applied):
 
 ```kotlin
 import org.springframework.boot.gradle.tasks.run.BootRun
@@ -396,15 +396,15 @@ tasks.named<BootRun>("bootRun") {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew bootRun -PdemoMode=ci
 ```
 
-Lúc đó Java application JVM có `System.getProperty("demo.mode") == "ci"`. HTTP controller lab không đọc property này, nên **không khẳng định output HTTP sẽ thay đổi**. Muốn dùng property ở Spring context, phải có application configuration tương ứng.
+Then the Java application JVM has `System.getProperty("demo.mode") == "ci"`. The lab's HTTP controller does not read this property, so **do not claim the HTTP output will change**. To use the property in the Spring context, matching application configuration is required.
 
-### 6.4. JVM options khác daemon options
+### 6.4. JVM Options Differ from Daemon Options
 
 ```kotlin
 tasks.named<BootRun>("bootRun") {
@@ -412,11 +412,11 @@ tasks.named<BootRun>("bootRun") {
 }
 ```
 
-Cấu hình này áp dụng cho **Java process của bootRun**, không mặc nhiên cho Gradle daemon. Với container production, memory policies cần thiết kế theo workload và cgroups; con số trong snippet chỉ minh họa.
+This configuration applies to the **`bootRun` Java process**, not automatically to the Gradle daemon. In production containers, memory policies must be designed around workload and cgroups; the numbers in the snippet are purely illustrative.
 
-### 6.5. BootRun có optimizedLaunch
+### 6.5. `BootRun` Has `optimizedLaunch`
 
-BootRun có thuộc tính `optimizedLaunch` giúp tối ưu startup trong development. Có thể tắt khi debug behavior:
+`BootRun` has an `optimizedLaunch` property to optimize startup during development. It can be disabled when debugging behavior:
 
 ```kotlin
 import org.springframework.boot.gradle.tasks.run.BootRun
@@ -426,34 +426,34 @@ tasks.named<BootRun>("bootRun") {
 }
 ```
 
-Không tự cho rằng tắt nó luôn nhanh hơn/đúng hơn; chỉ thay khi có lý do chẩn đoán. Với devtools, Gradle `developmentOnly` thường chứa `spring-boot-devtools` để hỗ trợ restart/reload; compile classes vẫn cần thay đổi để devtools phát hiện.
+Do not assume turning it off is always faster or more accurate; only change it for diagnostic reasons. With DevTools, Gradle `developmentOnly` typically holds `spring-boot-devtools` for restart/reload; compiled classes still need to change for DevTools to detect updates.
 
-## 7. bootJar: executable JAR độc lập với task chạy app
+## 7. `bootJar`: Executable JAR Independent of the Run Task
 
-### 7.1. Build archive
+### 7.1. Building the Archive
 
-Dừng `bootRun`, rồi:
+Stop `bootRun`, then:
 
 ```bash
 ./gradlew clean bootJar
 ```
 
-Với root name `boot-gradle-lab` và project version `1.0.0`, output mặc định:
+With root name `boot-gradle-lab` and project version `1.0.0`, the default output is:
 
 ```text
 build/libs/boot-gradle-lab-1.0.0.jar
 ```
 
-`bootJar` tự động phụ thuộc các outputs cần thiết từ Java plugin, nhưng **không chạy server**. Nó chỉ tạo file archive.
+`bootJar` automatically depends on the necessary outputs from the Java plugin, but **does not start the server**. It only creates the archive file.
 
-### 7.2. Chạy đúng executable JAR
+### 7.2. Running the Executable JAR Correctly
 
 ```bash
 java -jar build/libs/boot-gradle-lab-1.0.0.jar \
   --server.port=18080
 ```
 
-Terminal thứ hai:
+Second terminal:
 
 ```bash
 curl -fsS "http://localhost:18080/hello"
@@ -465,9 +465,9 @@ HTTP body:
 Hello, Gradle!
 ```
 
-Đây là **smoke test của packaged artifact**, quan trọng vì nó kiểm tra classpath layout/nested dependency loading giống deployment hơn so với `bootRun`. Java runtime dùng cho `java -jar` phải tương thích bytecode và Spring Boot runtime; `java.toolchain` trong Gradle không tự thay `java` từ shell PATH.
+This is a **smoke test of the packaged artifact**, important because it tests classpath layout and nested dependency loading closer to deployment than `bootRun`. The Java runtime used for `java -jar` must be compatible with the bytecode and Spring Boot runtime; `java.toolchain` in Gradle does not change the `java` binary in your shell `PATH`.
 
-### 7.3. Nội dung executable Boot JAR
+### 7.3. Contents of an Executable Boot JAR
 
 ```text
 boot-gradle-lab-1.0.0.jar
@@ -485,56 +485,56 @@ boot-gradle-lab-1.0.0.jar
     └── ...
 ```
 
-Đây là layout khái niệm, không phải danh sách đầy đủ runtime dependencies. `BOOT-INF/classes` chứa source main compiled outputs; `BOOT-INF/lib` chứa nested JAR dependencies. Boot loader xử lý nested archive classpath khi gọi `java -jar`.
+This is a conceptual layout, not a complete list of runtime dependencies. `BOOT-INF/classes` holds compiled main source outputs; `BOOT-INF/lib` holds nested JAR dependencies. The Boot loader handles nested archive classpaths when `java -jar` is invoked.
 
-Xem nội dung:
+Inspect contents:
 
 ```bash
 jar tf build/libs/boot-gradle-lab-1.0.0.jar
 unzip -p build/libs/boot-gradle-lab-1.0.0.jar META-INF/MANIFEST.MF
 ```
 
-`jar` đi cùng JDK; `unzip` cần cài riêng trên một số OS. Manifest Boot executable thường có launcher `Main-Class` và application `Start-Class` (`demo.boot.DemoApplication`). Không hard-code tên Boot loader class giữa các Spring Boot major versions nếu không có lý do cụ thể.
+`jar` comes with the JDK; `unzip` may need separate installation on some OSes. A Boot executable manifest typically defines a launcher `Main-Class` and application `Start-Class` (`demo.boot.DemoApplication`). Do not hardcode Boot loader class names across Spring Boot major versions without a specific reason.
 
-### 7.4. Vì sao java -cp BootJar không giống java -jar?
+### 7.4. Why `java -cp BootJar` Is Not the Same as `java -jar`
 
-Khi chạy:
+When running:
 
 ```bash
 java -cp build/libs/boot-gradle-lab-1.0.0.jar \
   demo.boot.DemoApplication
 ```
 
-JVM standard classpath **không tự coi `BOOT-INF/classes` là JAR root** và không giải quyết nested libraries theo Boot loader. Vì vậy invocation này có thể thất bại, dù `java -jar` cùng file chạy tốt. Đây là định dạng executable Spring Boot, không phải một “plain library JAR”.
+The standard JVM classpath **does not treat `BOOT-INF/classes` as a JAR root** and does not resolve nested libraries via the Boot loader. Therefore this invocation can fail, even though `java -jar` on the same file works fine. This is a Spring Boot executable format, not a "plain library JAR".
 
-## 8. Plain JAR từ Java plugin: vì sao -plain.jar vẫn xuất hiện?
+## 8. Plain JAR from the Java Plugin: Why Does `-plain.jar` Still Appear?
 
-### 8.1. Hai output tasks có mục đích khác nhau
+### 8.1. Two Output Tasks with Different Purposes
 
 ```bash
 ./gradlew jar bootJar
 ```
 
-Kỳ vọng với defaults của lab:
+Expected with the lab defaults:
 
 ```text
 build/libs/boot-gradle-lab-1.0.0-plain.jar
 build/libs/boot-gradle-lab-1.0.0.jar
 ```
 
-`jar` đóng gói classes/resources theo Gradle Java plugin. `bootJar` đóng gói executable Boot JAR có loader + runtime dependencies. Spring Boot plugin 4.x đặt classifier `plain` trên `jar` mặc định để hai archive không ghi trùng đường dẫn.
+`jar` packages classes/resources per the Gradle Java plugin. `bootJar` packages an executable Boot JAR with loader + runtime dependencies. The Spring Boot 4.x plugin assigns the `plain` classifier to `jar` by default so the two archives do not overwrite each other's paths.
 
-**`jar` không bị xóa.** Một số tài liệu Spring Boot đời cũ mô tả `jar` bị disable, nhưng không áp kết luận đó cho phiên bản 4.1 đang học.
+**`jar` is not removed.** Some older Spring Boot documentation describes `jar` as disabled, but do not apply that conclusion to version 4.1 studied here.
 
-### 8.2. Vì sao plain JAR thường không chạy bằng java -jar?
+### 8.2. Why Plain JARs Usually Do Not Run with `java -jar`
 
 ```bash
 java -jar build/libs/boot-gradle-lab-1.0.0-plain.jar
 ```
 
-Thông thường fail vì thiếu executable manifest hoặc runtime dependencies (tùy project), không phải Gradle Java plugin sai. Plain JAR phù hợp làm classpath artifact/library, executable JAR dành cho deployment. Nếu Java plugin tự cấu hình một `Main-Class` cho plain jar nhưng không có dependencies, vẫn không tương đương nested Boot archive.
+This typically fails due to missing executable manifest or runtime dependencies (depending on the project), not a bug in the Gradle Java plugin. A plain JAR is suitable as a classpath artifact/library, whereas an executable JAR is for deployment. Even if the Java plugin configures a `Main-Class` on the plain JAR without dependencies, it is still not equivalent to the nested Boot archive.
 
-### 8.3. Thay classifier nếu có lý do
+### 8.3. Changing Classifiers When Needed
 
 Kotlin DSL snippet:
 
@@ -549,7 +549,7 @@ tasks.named<Jar>("jar") {
 }
 ```
 
-Khi đó Boot JAR thường `...-boot.jar`, ordinary Java JAR là `....jar`. Chỉ thay khi CI/artifact registry/distribution contract muốn như vậy, đồng thời cập nhật paths/script/dockerfile.
+Then the Boot JAR is typically `...-boot.jar` and the ordinary Java JAR is `....jar`. Only change this when CI/artifact registry/distribution contracts require it, and update paths/scripts/Dockerfiles at the same time.
 
 Groovy snippet:
 
@@ -562,7 +562,7 @@ tasks.named('jar') {
 }
 ```
 
-### 8.4. Cẩn thận khi disable jar
+### 8.4. Be Careful When Disabling `jar`
 
 ```kotlin
 tasks.named<Jar>("jar") {
@@ -570,45 +570,45 @@ tasks.named<Jar>("jar") {
 }
 ```
 
-Có thể phù hợp một application project chỉ cần Boot executable, nhưng `jar` có thể được dùng bởi Java component publication, plugin khác, native-image integration hoặc multi-project dependency variants. Spring Boot docs có lưu ý không disable `jar` trong một số native-image scenarios. **Không disable mọi ordinary JAR chỉ vì nhìn thấy hai artifacts.**
+This can be appropriate for an application project needing only the Boot executable, but `jar` may be used by Java component publications, other plugins, native-image integration, or multi-project dependency variants. Spring Boot docs note not to disable `jar` in certain native-image scenarios. **Do not disable every ordinary JAR just because you see two artifacts.**
 
-## 9. Ranh giới của Java, Java Library, Application và Boot plugins
+## 9. Boundaries of `java`, `java-library`, `application`, and Boot Plugins
 
-### 9.1. Java plugin làm gì?
+### 9.1. What Does the Java Plugin Do?
 
 `java`:
-- Định nghĩa `main` và `test` source sets.
-- Cấu hình `compileJava`, `compileTestJava`, `processResources`.
-- Tạo `jar`, `javadoc`, `test` và lifecycle `assemble`, `check`, `build`.
-- Cung cấp `compileClasspath`, `runtimeClasspath`, `testRuntimeClasspath`.
+- Defines `main` and `test` source sets.
+- Configures `compileJava`, `compileTestJava`, `processResources`.
+- Creates `jar`, `javadoc`, `test`, and lifecycles `assemble`, `check`, `build`.
+- Provides `compileClasspath`, `runtimeClasspath`, `testRuntimeClasspath`.
 
-Không có Java plugin/source model, Spring Boot plugin không thể tự biết compiled Java application classes và dependencies theo cách trên.
+Without the Java plugin/source model, the Spring Boot plugin cannot automatically discover compiled Java application classes and dependencies in this way.
 
-### 9.2. Java Library plugin làm gì khác?
+### 9.2. How Does the Java Library Plugin Differ?
 
-`java-library` áp dụng Java plugin và bổ sung `api`/`implementation` variant separation cho **library**. Một thư viện domain có thể được gọi từ Spring Boot nhưng **không phải một Spring Boot application**. Đừng apply Boot plugin chỉ để compile Java code trong thư viện.
+`java-library` applies the Java plugin and adds `api`/`implementation` variant separation for a **library**. A domain library can be called by Spring Boot, yet it **is not a Spring Boot application**. Do not apply the Boot plugin just to compile Java code in a library.
 
-### 9.3. Application plugin làm gì?
+### 9.3. What Does the `application` Plugin Do?
 
-`application` thêm `run`, startup scripts và distributions; `application.mainClass` là main-class contract. Khi tích hợp Boot, Spring Boot có thể dùng main class đó làm convention cho BootRun/BootJar và thêm Boot-aware distributions. Nhưng:
-- `application:run` là Gradle JavaExec.
-- `bootRun` là Spring Boot BootRun.
-- BootRun có Boot-specific optimizedLaunch và classpath/dev conventions.
-- Không cần apply `application` chỉ để có BootRun.
+`application` adds `run`, startup scripts, and distributions; `application.mainClass` is the main-class contract. When integrating with Boot, Spring Boot can use that main class as a convention for `BootRun`/`BootJar` and add Boot-aware distributions. However:
+- `application:run` is Gradle `JavaExec`.
+- `bootRun` is Spring Boot `BootRun`.
+- `BootRun` has Boot-specific `optimizedLaunch` and classpath/dev conventions.
+- You do not need to apply `application` just to get `BootRun`.
 
-### 9.4. bootWar và bootBuildImage khác bootJar
+### 9.4. `bootWar` and `bootBuildImage` Differ from `bootJar`
 
-`bootWar` cần `war` plugin và servlet packaging contract. `bootBuildImage` dùng Cloud Native Buildpacks/container runtime để tạo OCI image. `bootJar` tạo executable archive, **không tự tạo Docker image**. Một `java -jar` deployment và một OCI image deployment có thể dùng artifact khác nhau nhưng build pipeline phải kiểm tra chúng rõ ràng.
+`bootWar` requires the `war` plugin and a servlet packaging contract. `bootBuildImage` uses Cloud Native Buildpacks/container runtime to build an OCI image. `bootJar` builds an executable archive and **does not automatically create a Docker image**. A `java -jar` deployment and an OCI image deployment may use different artifacts, and the build pipeline must verify them explicitly.
 
-## 10. Dependency management và Spring Boot BOM
+## 10. Dependency Management and Spring Boot BOM
 
-### 10.1. Vì sao plugin ID khác dependency version constraints?
+### 10.1. Why a Plugin ID Differs from Dependency Version Constraints
 
-`org.springframework.boot` là **Gradle plugin**, resolve qua `plugins {}`/plugin repositories. `spring-boot-dependencies` là **Maven BOM**, được dùng trong Java dependency resolution. Applying plugin không đồng nghĩa tự add BOM vào tất cả configurations nếu bạn không chọn cơ chế dependency management.
+`org.springframework.boot` is a **Gradle plugin**, resolved via `plugins {}`/plugin repositories. `spring-boot-dependencies` is a **Maven BOM**, used during Java dependency resolution. Applying the plugin does not automatically add the BOM to all configurations unless you choose a dependency management mechanism.
 
-### 10.2. Phương án native Gradle BOM
+### 10.2. Native Gradle BOM Approach
 
-Trong lab:
+In the lab:
 
 ```kotlin
 dependencies {
@@ -621,11 +621,11 @@ dependencies {
 }
 ```
 
-`platform` đưa dependency version constraints vào configuration và các configurations kế thừa. Bạn vẫn có thể khai báo `implementation("org.springframework.boot:spring-boot-starter-webmvc")` mà không cần ghi version riêng. `enforcedPlatform` là cơ chế khác, áp version mạnh hơn và có thể gây tác dụng lan truyền; không dùng tràn lan để ép mọi dependency theo BOM.
+`platform` introduces dependency version constraints to the configuration and inheriting configurations. You can then declare `implementation("org.springframework.boot:spring-boot-starter-webmvc")` without specifying a separate version. `enforcedPlatform` is a different mechanism that enforces versions more strictly and can propagate effects; do not use it broadly to force every dependency to match the BOM.
 
-### 10.3. Phương án dependency-management plugin
+### 10.3. Dependency Management Plugin Approach
 
-Thay native BOM bằng:
+Replace the native BOM with:
 
 ```kotlin
 plugins {
@@ -640,9 +640,9 @@ dependencies {
 }
 ```
 
-Khi `io.spring.dependency-management` được áp dụng, Boot plugin tự import BOM của đúng version Boot plugin. Cơ chế này hỗ trợ property-based managed version customization; native Gradle BOM thường nhẹ hơn. Nếu dùng cả hai, phải hiểu rõ version precedence, không chồng constraints chỉ vì thấy hai ví dụ.
+When `io.spring.dependency-management` is applied, the Boot plugin automatically imports the BOM matching the exact Boot plugin version. This mechanism supports property-based managed version customization; the native Gradle BOM is generally lighter. If using both, you must understand version precedence and avoid stacking constraints just because you saw two examples.
 
-### 10.4. So dependency graph thực tế
+### 10.4. Inspecting the Actual Dependency Graph
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
@@ -651,17 +651,17 @@ Khi `io.spring.dependency-management` được áp dụng, Boot plugin tự impo
   --configuration runtimeClasspath
 ```
 
-Không suy đoán selected dependency version từ tên starter. Với Spring Boot 4, naming/module packaging khác một số hướng dẫn Boot 3 (ví dụ starter `webmvc`); ưu tiên đúng reference cho target release.
+Do not guess a selected dependency version from the starter name. In Spring Boot 4, naming/module packaging differs from some Boot 3 guides (for example starter `webmvc`); prioritize the exact reference for your target release.
 
-## 11. Groovy DSL: cùng Java project, khác syntax
+## 11. Groovy DSL: Same Java Project, Different Syntax
 
-Để chuyển lab, giữ nguyên Java sources và Wrapper. Chọn `settings.gradle`:
+To convert the lab, keep the Java sources and Wrapper unchanged. Choose `settings.gradle`:
 
 ```groovy
 rootProject.name = 'boot-gradle-lab'
 ```
 
-Thay `build.gradle.kts` bằng `build.gradle`:
+Replace `build.gradle.kts` with `build.gradle`:
 
 ```groovy
 plugins {
@@ -704,11 +704,11 @@ tasks.named('test', Test) {
 }
 ```
 
-Kết quả logic giống Kotlin DSL: compile Java 17, kiểm thử JUnit, `bootRun` chạy web app và `bootJar` tạo executable archive. Không trộn Groovy `id 'java'` vào `.gradle.kts` hoặc syntax Kotlin `id("java")` vào Groovy mà không hiểu cú pháp.
+The logical result matches the Kotlin DSL: Java 17 compilation, JUnit testing, `bootRun` running the web app, and `bootJar` creating the executable archive. Do not mix Groovy `id 'java'` into `.gradle.kts` or Kotlin syntax `id("java")` into Groovy without understanding the syntax.
 
-## 12. Cấu hình main class và lỗi main discovery
+## 12. Main Class Configuration and Main Discovery Errors
 
-Spring Boot có thể tự tìm một class có `public static void main(String[])` trong output main source set. Khi project có **nhiều** main methods hoặc package/class name phức tạp, nên cấu hình explicit.
+Spring Boot can automatically find a class with `public static void main(String[])` in the main source set output. When a project has **multiple** main methods or complex package/class structures, configure it explicitly.
 
 Kotlin:
 
@@ -726,7 +726,7 @@ springBoot {
 }
 ```
 
-Có thể cấu hình riêng từng task:
+It can also be configured per task:
 
 ```kotlin
 import org.springframework.boot.gradle.tasks.bundling.BootJar
@@ -740,18 +740,18 @@ tasks.named<BootRun>("bootRun") {
 }
 ```
 
-Đây là **cách thay thế**, không nên tùy tiện đặt ba nơi khác nhau khiến `bootRun` và `bootJar` chạy khác main classes. Với Kotlin source file top-level `main`, JVM class name có thể mang hậu tố `Kt` (trừ `@JvmName`); với Java lab là `demo.boot.DemoApplication`.
+This is an **alternative approach**; do not arbitrarily configure three different places so that `bootRun` and `bootJar` end up running different main classes. With a top-level Kotlin `main`, the JVM class name may carry a `Kt` suffix (unless `@JvmName` is used); in the Java lab it is `demo.boot.DemoApplication`.
 
-## 13. Profile, port, external configuration
+## 13. Profiles, Ports, and External Configuration
 
-### 13.1. Runtime args không phải packaging config
+### 13.1. Runtime Args Are Not Packaging Config
 
 ```bash
 ./gradlew bootRun \
   --args='--server.port=18080 --spring.profiles.active=dev'
 ```
 
-Khi đóng gói:
+When packaging:
 
 ```bash
 ./gradlew bootJar
@@ -760,9 +760,9 @@ java -jar build/libs/boot-gradle-lab-1.0.0.jar \
   --spring.profiles.active=dev
 ```
 
-Cùng Boot JAR có thể chạy với nhiều profiles khác nhau. Profile `dev` không tự được bake vào archive vì bạn đã chạy bootRun với profile này.
+The same Boot JAR can run with multiple different profiles. The `dev` profile is not baked into the archive just because you ran `bootRun` with that profile.
 
-### 13.2. application.properties và Gradle properties khác nhau
+### 13.2. `application.properties` and Gradle Properties Differ
 
 `src/main/resources/application.properties` (runtime):
 
@@ -776,11 +776,11 @@ server.port=8080
 org.gradle.caching=true
 ```
 
-`--server.port=18080` truyền cho app ghi đè default port 8080 theo Spring Environment property sources. `org.gradle.caching` tác động Gradle task Build Cache, không phải Spring app property.
+`--server.port=18080` passed to the app overrides the default port 8080 per Spring Environment property sources. `org.gradle.caching` affects the Gradle task Build Cache, not Spring app properties.
 
-### 13.3. Development-only dependencies
+### 13.3. Development-Only Dependencies
 
-Spring Boot plugin có `developmentOnly` cho dependencies dùng khi phát triển như Devtools. Snippet khi BOM đã cấu hình:
+The Spring Boot plugin provides `developmentOnly` for development-time dependencies such as DevTools. Snippet when a BOM is configured:
 
 ```kotlin
 dependencies {
@@ -788,11 +788,11 @@ dependencies {
 }
 ```
 
-`developmentOnly` không được đóng vào executable JAR mặc định, giúp production runtime clean hơn. Đừng nhầm việc `bootRun` có devtools với việc `java -jar` production artifact cũng có nó.
+`developmentOnly` is not packaged into the default executable JAR, keeping the production runtime clean. Do not confuse `bootRun` having DevTools with the production `java -jar` artifact also having it.
 
-## 14. Multi-project: application và library nên có plugin scope khác nhau
+## 14. Multi-Project: Applications and Libraries Should Have Different Plugin Scopes
 
-Cấu trúc:
+Structure:
 
 ```text
 repo/
@@ -840,11 +840,11 @@ dependencies {
 }
 ```
 
-Fragment này chưa có repositories/main class/test configs, nên dùng full lab ở mục 4 để làm project độc lập. Điểm quan trọng: **`:core` có ordinary `jar` và không cần Boot executable**, `:app` có `bootJar`.
+This fragment omits repositories/main class/test configs, so use the full lab in Section 4 for a standalone project. Key point: **`:core` has an ordinary `jar` and needs no Boot executable**, while `:app` has `bootJar`.
 
-Nếu áp Boot vào `:core`, `:core:bootJar` có thể báo không tìm thấy main method; `jar`/variants của core cũng bị tác động không cần thiết. Tách runnable app khỏi reusable library là architecture rõ ràng hơn.
+If Boot is applied to `:core`, `:core:bootJar` may report no main method found; `:core`'s `jar`/variants are also needlessly altered. Separating runnable apps from reusable libraries is a cleaner architecture.
 
-### 14.1. Root chỉ khai báo plugin version mà chưa apply
+### 14.1. Root Declares Plugin Version Without Applying It
 
 ```kotlin
 plugins {
@@ -852,7 +852,7 @@ plugins {
 }
 ```
 
-Ở `:app` có thể áp plugin không lặp version theo resolved plugin setup:
+In `:app`, the plugin can be applied without repeating the version per the resolved plugin setup:
 
 ```kotlin
 plugins {
@@ -861,11 +861,11 @@ plugins {
 }
 ```
 
-Không apply Boot plugin cho mọi subproject bằng `subprojects { apply(plugin="org.springframework.boot") }` chỉ để “tiện”; dễ tạo task thừa và sai archive semantics.
+Do not apply the Boot plugin to every subproject using `subprojects { apply(plugin="org.springframework.boot") }` just for "convenience"; that easily creates redundant tasks and incorrect archive semantics.
 
-## 15. Publishing: plain Java component không tự biến thành Boot JAR
+## 15. Publishing: A Plain Java Component Does Not Automatically Become a Boot JAR
 
-`maven-publish` có hai cách khai báo artifact với ý nghĩa khác nhau.
+`maven-publish` has two ways of declaring artifacts with different meanings.
 
 **Java component publication**:
 ```kotlin
@@ -878,7 +878,7 @@ publishing {
 }
 ```
 
-Đây là Java component/variants model, thường nhằm **ordinary JAR** và module metadata, không đảm bảo publication là executable Boot archive.
+This uses the Java component/variants model, normally targeting an **ordinary JAR** and module metadata, and does not guarantee the publication is an executable Boot archive.
 
 **Boot executable publication**:
 ```kotlin
@@ -897,29 +897,29 @@ publishing {
 }
 ```
 
-Snippet Boot publication phải gắn vào **project đã có `bootJar`** do Java + Spring Boot plugins. Nó mới khai báo publication, chưa có remote repository, nên chưa upload được gì. Trên CI release, dùng scoped credentials và immutable GAV/version policy; không đưa Maven write secrets vào PR `test` jobs.
+The Boot publication snippet must be attached to a **project that already has `bootJar`** from the Java + Spring Boot plugins. It only declares a publication and has no remote repository yet, so it does not upload anything. In release CI, use scoped credentials and immutable GAV/version policies; never put Maven write secrets into PR `test` jobs.
 
-**Quan trọng:** executable Boot JAR chứa classes trong `BOOT-INF/classes`, không phù hợp làm API/library JAR cho downstream Gradle Java consumers. Muốn chia sẻ domain code, publish `:core` từ `java-library`.
+**Important:** An executable Boot JAR stores classes under `BOOT-INF/classes`, making it unsuitable as an API/library JAR for downstream Gradle Java consumers. To share domain code, publish `:core` using `java-library`.
 
-## 16. bootWar, containers và native integration
+## 16. `bootWar`, Containers, and Native Integration
 
-### 16.1. bootWar
+### 16.1. `bootWar`
 
-Khi áp `war` plugin, Spring Boot tạo `bootWar`, có `WEB-INF/classes`/`WEB-INF/lib` và `WEB-INF/lib-provided` khi cấu hình provided runtime. WAR có thể dùng cho external servlet containers trong điều kiện tương thích. Spring Boot 4 dùng Servlet 6.x ecosystem; đừng giả định Tomcat 9/Servlet 4 của ứng dụng cũ tương thích.
+When applying the `war` plugin, Spring Boot creates `bootWar`, containing `WEB-INF/classes`/`WEB-INF/lib` and `WEB-INF/lib-provided` when `providedRuntime` is configured. A WAR can be used with external servlet containers under compatible conditions. Spring Boot 4 uses the Servlet 6.x ecosystem; do not assume Tomcat 9/Servlet 4 from older applications is compatible.
 
-### 16.2. bootBuildImage
+### 16.2. `bootBuildImage`
 
-`bootBuildImage` dùng Cloud Native Buildpacks tạo OCI image. Nó cần Docker/OCI build environment, builder image và network/registry permissions tương ứng.
+`bootBuildImage` uses Cloud Native Buildpacks to create an OCI image. It requires a Docker/OCI build environment, builder image, and appropriate network/registry permissions.
 
 ```bash
 ./gradlew bootBuildImage
 ```
 
-Chỉ chạy khi đã chuẩn bị container infrastructure và security policy. `bootJar` chỉ tạo JAR, không “âm thầm” tạo Docker image. GraalVM native executable cũng là quy trình khác.
+Run it only when container infrastructure and security policies are prepared. `bootJar` only creates a JAR and does not "silently" build a Docker image. GraalVM native executables are also a separate workflow.
 
-## 17. Kiểm tra thực tế bằng Gradle commands
+## 17. Practical Verification with Gradle Commands
 
-### 17.1. Xem task list và descriptions
+### 17.1. Viewing Task List and Descriptions
 
 ```bash
 ./gradlew tasks --all
@@ -928,9 +928,9 @@ Chỉ chạy khi đã chuẩn bị container infrastructure và security policy.
 ./gradlew help --task jar
 ```
 
-Nếu `bootRun`/`bootJar` không tồn tại, kiểm tra đúng project module, plugin ID/version, Java plugin và lỗi configuration. `:app:bootJar` là task thuộc app project, không phải `:core:bootJar`.
+If `bootRun`/`bootJar` do not exist, verify the right project module, plugin ID/version, Java plugin, and configuration errors. `:app:bootJar` belongs to the app project, not `:core:bootJar`.
 
-### 17.2. So task graph, không chạy app
+### 17.2. Inspecting the Task Graph Without Running the App
 
 ```bash
 ./gradlew bootRun --dry-run
@@ -938,9 +938,9 @@ Nếu `bootRun`/`bootJar` không tồn tại, kiểm tra đúng project module, 
 ./gradlew build --dry-run
 ```
 
-`--dry-run` liệt kê task graph dự kiến, không chạy task actions, không khởi động server và không tạo Boot JAR thực. Nó giúp chứng minh `bootRun` không bắt buộc `bootJar` trước đó, và `build` có những lifecycle tasks liên quan.
+`--dry-run` lists the planned task graph without executing task actions, starting the server, or creating an actual Boot JAR. It proves `bootRun` does not require `bootJar` beforehand and shows which lifecycle tasks `build` involves.
 
-### 17.3. Xem runtime dependencies
+### 17.3. Inspecting Runtime Dependencies
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
@@ -949,9 +949,9 @@ Nếu `bootRun`/`bootJar` không tồn tại, kiểm tra đúng project module, 
   --configuration runtimeClasspath
 ```
 
-Dùng để xem selected versions, Boot starter và transitive libraries. Nếu versionless starter fail, xem native BOM hoặc dependency management plugin. Không mặc định chọn một Spring Framework release riêng với Boot BOM mà chưa kiểm tra compatibility.
+Use these to inspect selected versions, Boot starters, and transitive libraries. If a versionless starter fails, check the native BOM or dependency management plugin. Do not arbitrarily pin a separate Spring Framework release alongside the Boot BOM without checking compatibility.
 
-### 17.4. So bootJar và plain jar layout
+### 17.4. Comparing `bootJar` and Plain `jar` Layout
 
 ```bash
 ./gradlew jar bootJar
@@ -959,45 +959,45 @@ jar tf build/libs/boot-gradle-lab-1.0.0.jar
 jar tf build/libs/boot-gradle-lab-1.0.0-plain.jar
 ```
 
-Boot archive có `BOOT-INF` và nested libs, plain archive thường chỉ có compiled class paths ở JAR root. Đó là khác biệt **đúng theo thiết kế**, không phải duplicate bug.
+The Boot archive contains `BOOT-INF` and nested libs, while the plain archive normally only has compiled class paths at the JAR root. That difference is **by design**, not a duplicate bug.
 
-## 18. Troubleshooting: lỗi hay gặp và cách xử lý
+## 18. Troubleshooting: Common Errors and Solutions
 
-| Triệu chứng | Nguyên nhân khả dĩ | Kiểm chứng/sửa |
+| Symptom | Possible Cause | Verification / Fix |
 | --- | --- | --- |
-| `Task 'bootJar' not found` | Chưa áp Boot/Java trong đúng project. | `tasks --all`, kiểm tra `plugins {}` và `:app:bootJar`. |
-| `Task 'bootRun' not found` | Plugin reaction thiếu Java source model. | Apply `java`, kiểm tra module path. |
-| `compileJava` fail | Java plugin/toolchain/dependencies. | `javaToolchains`, `--stacktrace`, Java compiler errors. |
-| `bootRun` không tìm main class | Main discovery ambiguous/không có main output. | `springBoot.mainClass` và `DemoApplication.main()`. |
-| `bootJar` không tìm main class | Library bị apply Boot hoặc main ở test source set. | Chọn app module đúng và explicit mainClass. |
-| `java -jar ...-plain.jar` fail | Plain JAR không phải executable. | Dùng `bootJar` output không classifier. |
-| `java -cp <BootJar> DemoApplication` fail | `BOOT-INF/classes` không nằm ở ordinary JAR root. | Dùng `java -jar`. |
-| `bootRun` giữ terminal | Server tiếp tục listen HTTP port. | Expected; Ctrl+C khi xong. |
+| `Task 'bootJar' not found` | Boot/Java not applied in the right project. | `tasks --all`, check `plugins {}` and `:app:bootJar`. |
+| `Task 'bootRun' not found` | Plugin reaction missing Java source model. | Apply `java`, check module path. |
+| `compileJava` fails | Java plugin/toolchain/dependencies. | `javaToolchains`, `--stacktrace`, Java compiler errors. |
+| `bootRun` cannot find main class | Main discovery ambiguous / no main output. | `springBoot.mainClass` and `DemoApplication.main()`. |
+| `bootJar` cannot find main class | Library had Boot applied or main is in test source set. | Choose proper app module and explicit `mainClass`. |
+| `java -jar ...-plain.jar` fails | Plain JAR is not executable. | Use the `bootJar` output without classifier. |
+| `java -cp <BootJar> DemoApplication` fails | `BOOT-INF/classes` is not at the ordinary JAR root. | Use `java -jar`. |
+| `bootRun` holds the terminal | Server keeps listening on HTTP port. | Expected; Ctrl+C when done. |
 | `Port 8080 already in use` | Port collision. | `--args='--server.port=18080'`. |
-| `curl` 404 | Mapping/component scan sai. | `@GetMapping("/hello")`, package root. |
-| Java 17 class chạy sai JVM | Java toolchain vs shell Java runtime khác. | `java -version` và `javaToolchains`. |
-| `Could not resolve spring-boot-starter-webmvc` | Maven repo/BOM/cache/network. | Kiểm tra `repositories` và runtimeClasspath. |
-| Versionless dependency không resolve | Chưa áp BOM/dependency-management. | Chọn native `platform` hoặc DM plugin. |
-| Version conflict | BOM bị override sai. | `dependencyInsight` và dependency constraints. |
-| JUnit tests không chạy | Thiếu JUnit engine/launcher hoặc `useJUnitPlatform`. | Kiểm tra test deps/Test task. |
-| Hai JAR trong build/libs | Plain `jar` và executable `bootJar`. | Bình thường; chọn đúng artifact. |
-| CI deploy nhầm -plain.jar | Archive glob/path quá rộng. | Dùng explicit bootJar file/version và checksum. |
-| `jar` bị disable gây publish failure | Java variant/module artifact cần jar. | Không disable vô điều kiện. |
-| `bootBuildImage` fail | Docker/registry/builder network thiếu. | Kiểm tra container environment. |
-| `bootWar` không deploy | Servlet/container API mismatch. | Kiểm tra Spring Boot 4 container requirements. |
-| Devtools xuất hiện production | Không phân biệt developmentOnly/runtime. | Dùng `developmentOnly`, inspect `BOOT-INF/lib`. |
-| `bootRun` và `java -jar` khác profile | Runtime args/env khác. | So `--args`, Spring config, JVM flags. |
-| IDE Run pass, bootRun fail | IDE dùng classpath/JVM args khác. | Delegate Gradle run, so tools. |
-| Boot plugin Gradle version lỗi | Wrapper quá cũ so với Boot. | Dùng Gradle 8.14+/9.x tương thích. |
+| `curl` 404 | Wrong mapping/component scan. | `@GetMapping("/hello")`, package root. |
+| Java 17 class runs on wrong JVM | Java toolchain vs shell Java runtime differ. | `java -version` and `javaToolchains`. |
+| `Could not resolve spring-boot-starter-webmvc` | Maven repo/BOM/cache/network. | Check `repositories` and `runtimeClasspath`. |
+| Versionless dependency fails to resolve | Missing BOM/dependency-management. | Choose native `platform` or DM plugin. |
+| Version conflict | BOM overridden incorrectly. | `dependencyInsight` and dependency constraints. |
+| JUnit tests do not run | Missing JUnit engine/launcher or `useJUnitPlatform`. | Check test deps / `Test` task. |
+| Two JARs in `build/libs` | Plain `jar` and executable `bootJar`. | Normal; choose the right artifact. |
+| CI deploys `-plain.jar` by mistake | Overly broad archive glob/path. | Use explicit `bootJar` file/version and checksum. |
+| Disabling `jar` breaks publishing | Java variant/module artifact needs `jar`. | Do not disable unconditionally. |
+| `bootBuildImage` fails | Missing Docker/registry/builder network. | Check container environment. |
+| `bootWar` fails to deploy | Servlet/container API mismatch. | Check Spring Boot 4 container requirements. |
+| DevTools present in production | Confused `developmentOnly` with runtime. | Use `developmentOnly`, inspect `BOOT-INF/lib`. |
+| `bootRun` and `java -jar` use different profiles | Different runtime args/env. | Compare `--args`, Spring config, JVM flags. |
+| IDE Run passes, `bootRun` fails | IDE uses different classpath/JVM args. | Delegate run to Gradle, compare tools. |
+| Boot plugin Gradle version error | Wrapper too old for Boot. | Use compatible Gradle 8.14+/9.x. |
 
-## 19. CI verification thay vì chạy bootRun vô hạn
+## 19. CI Verification Instead of Running `bootRun` Indefinitely
 
-CI không nên gọi `bootRun` trực tiếp như một blocking build step mà không quản lý process. Thường:
-1. Chạy `./gradlew clean test`.
-2. Chạy `./gradlew bootJar` hoặc `./gradlew build`.
-3. Kiểm tra archive path/layout và checksum.
-4. Tạo một smoke-test process có timeout/port được quản lý khi cần chạy `java -jar` và assert HTTP.
-5. Stop process trong teardown kể cả khi test fail.
+CI should not invoke `bootRun` directly as a blocking build step without process management. Typically:
+1. Run `./gradlew clean test`.
+2. Run `./gradlew bootJar` or `./gradlew build`.
+3. Verify archive path/layout and checksum.
+4. Spawn a smoke-test process with a managed timeout/port when needed to run `java -jar` and assert HTTP responses.
+5. Stop the process in teardown even if tests fail.
 
 GitHub Actions example:
 
@@ -1039,60 +1039,60 @@ jobs:
             | grep -F 'BOOT-INF/classes/demo/boot/DemoApplication.class'
 ```
 
-Ví dụ chỉ minh họa verify job không có secrets; `jar tf` chưa phải full smoke test. Actions `@v4` là major refs minh họa; với pipeline thực nên pin reviewed full action commit SHAs, dependency versions, Gradle Wrapper checksum và publication permissions. Không dùng `bootJar` success làm bằng chứng HTTP server chạy production nếu chưa smoke test runtime.
+This example only illustrates a verify job without secrets; `jar tf` is not a full smoke test. Action `@v4` tags are illustrative major refs; for real pipelines pin reviewed full action commit SHAs, dependency versions, Gradle Wrapper checksums, and publication permissions. Do not use `bootJar` success as proof that the HTTP server runs in production without a runtime smoke test.
 
-## 20. Các nguyên tắc lựa chọn plugin và task
+## 20. Principles for Choosing Plugins and Tasks
 
-1. Gradle Java plugin làm source model/compilation/tests/ordinary JAR.
-2. Spring Boot plugin mở rộng Java model cho application run/packaging, không thay Gradle.
-3. `bootRun` cho development runtime, `bootJar` cho executable deployment artifact.
-4. `bootRun` không cần `bootJar`; `bootJar` không tự khởi động app.
-5. `jar` plain không tương đương `bootJar`; phân biệt classifier và nested layout.
-6. Chọn `java-library` cho core reusable code, chỉ apply Boot ở runnable app modules.
-7. Không apply `application` chỉ để có `bootRun`; dùng khi cần `run`/distributions riêng.
-8. Dùng native BOM `platform` hoặc dependency-management plugin nhất quán.
-9. Chốt Java toolchain và Gradle Wrapper phù hợp Spring Boot version.
-10. Test qua Gradle `test`/`check` và verify HTTP endpoint khi cần, không dựa vào startup logs.
-11. Đừng disable ordinary `jar` khi chưa xem multi-project/publication/native-image consumers.
-12. Publish executable Boot archive bằng artifact(task bootJar) khi thật sự muốn, không nhầm với Java component.
-13. Dùng `--dry-run`, `tasks --all`, `dependencyInsight` và inspect JAR manifest trước khi kết luận plugin lỗi.
-14. Tách runtime profile/secrets khỏi packaging; dùng environment và least-privilege CI credentials.
-15. Khi migrate Boot 3 → 4, kiểm tra starter naming, Gradle/JDK compatibility, Servlet API, launcher, BOM và plugins.
+1. The Gradle Java plugin handles source model/compilation/tests/ordinary JAR.
+2. The Spring Boot plugin extends the Java model for application running/packaging; it does not replace Gradle.
+3. `bootRun` is for development runtime; `bootJar` is for the executable deployment artifact.
+4. `bootRun` does not need `bootJar`; `bootJar` does not start the app.
+5. Plain `jar` is not equivalent to `bootJar`; distinguish classifiers and nested layouts.
+6. Choose `java-library` for core reusable code; apply Boot only to runnable app modules.
+7. Do not apply `application` just to get `bootRun`; use it when separate `run`/distributions are needed.
+8. Use native BOM `platform` or the dependency-management plugin consistently.
+9. Lock the Java toolchain and Gradle Wrapper to match the Spring Boot version.
+10. Test via Gradle `test`/`check` and verify HTTP endpoints when needed, rather than relying on startup logs.
+11. Do not disable ordinary `jar` without checking multi-project/publication/native-image consumers.
+12. Publish the executable Boot archive via `artifact(tasks.named("bootJar"))` when intentional; do not confuse it with the Java component.
+13. Use `--dry-run`, `tasks --all`, `dependencyInsight`, and inspect the JAR manifest before concluding a plugin is broken.
+14. Separate runtime profiles/secrets from packaging; use environment config and least-privilege CI credentials.
+15. When migrating Boot 3 → 4, check starter naming, Gradle/JDK compatibility, Servlet API, launcher, BOM, and plugins.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. **Ai tạo `compileJava`?** — Gradle Java plugin.
-2. **Ai tạo `bootJar`?** — Spring Boot plugin khi Java plugin có mặt.
-3. **`bootRun` kế thừa từ loại task nào?** — `BootRun` là subclass của `JavaExec`.
-4. **`bootRun` có bắt buộc tạo Boot JAR?** — Không.
-5. **`bootJar` có khởi động server?** — Không, nó tạo file executable.
-6. **`java -jar` nên dùng file nào?** — Boot executable JAR, không phải plain JAR.
-7. **`bootJar` chứa application classes ở đâu?** — `BOOT-INF/classes`.
-8. **Runtime dependencies nằm đâu?** — `BOOT-INF/lib`.
-9. **Vì sao ordinary `jar` có classifier `plain`?** — Tránh trùng file output với Boot JAR.
-10. **`build` có thể tạo bootJar?** — Có, vì Boot nối task vào `assemble` khi Java plugin hiện diện.
-11. **Chỉ apply Boot plugin đã có BOM management chưa?** — Cần native platform hoặc dependency-management plugin.
-12. **Có cần Boot plugin ở core library module?** — Thường không.
-13. **`application:run` và `bootRun` luôn giống nhau?** — Không.
-14. **`bootBuildImage` có phải `bootJar`?** — Không; nó build OCI image qua Buildpacks.
-15. **Java toolchain 17 có ép CLI `java` thành 17 không?** — Không.
-16. **`from(components["java"])` có chắc publish bootJar không?** — Không; dùng `artifact(tasks.named("bootJar"))` khi có chủ đích.
-17. **Dùng `--args` hay `-P` để truyền server.port?** — `--args='--server.port=...'` truyền Spring application args.
-18. **Một service chạy qua bootRun pass đã chứng minh CI tests pass?** — Không; cần `test`/`check`.
+1. **Who creates `compileJava`?** — The Gradle Java plugin.
+2. **Who creates `bootJar`?** — The Spring Boot plugin when the Java plugin is present.
+3. **Which task type does `bootRun` extend?** — `BootRun` is a subclass of `JavaExec`.
+4. **Does `bootRun` require creating a Boot JAR?** — No.
+5. **Does `bootJar` start the server?** — No, it creates an executable file.
+6. **Which file should `java -jar` use?** — The Boot executable JAR, not the plain JAR.
+7. **Where does `bootJar` store application classes?** — `BOOT-INF/classes`.
+8. **Where do runtime dependencies reside?** — `BOOT-INF/lib`.
+9. **Why does ordinary `jar` have the `plain` classifier?** — To avoid colliding with the Boot JAR output path.
+10. **Can `build` produce `bootJar`?** — Yes, because Boot wires the task into `assemble` when the Java plugin is present.
+11. **Does applying only the Boot plugin provide BOM management?** — You need native `platform` or the dependency-management plugin.
+12. **Is the Boot plugin needed in a core library module?** — Usually not.
+13. **Are `application:run` and `bootRun` always identical?** — No.
+14. **Is `bootBuildImage` the same as `bootJar`?** — No; it builds an OCI image via Buildpacks.
+15. **Does Java toolchain 17 force the CLI `java` command to be 17?** — No.
+16. **Does `from(components["java"])` reliably publish `bootJar`?** — No; use `artifact(tasks.named("bootJar"))` when intentional.
+17. **Should you use `--args` or `-P` to pass `server.port`?** — `--args='--server.port=...'` passes Spring application args.
+18. **Does a service starting successfully with `bootRun` prove CI tests pass?** — No; you need `test`/`check`.
 
-**Kết luận:** Spring Boot plugin **xây trên** Gradle Java plugin. Java plugin cung cấp compilation, tests, source sets và ordinary JAR; Boot plugin phát hiện Java model rồi bổ sung `bootRun` để chạy application trên runtime classpath và `bootJar` để tạo executable archive với loader/nested dependencies. Khi phân biệt rõ hai trách nhiệm này, ta dễ chọn task cho local dev/CI/deployment, tránh nhầm plain vs executable JAR, cấu hình dependency management đúng và giữ library modules sạch khỏi application-specific build logic.
+**Conclusion:** The Spring Boot plugin **builds on top of** the Gradle Java plugin. The Java plugin provides compilation, tests, source sets, and ordinary JARs; the Boot plugin detects the Java model and adds `bootRun` to run the application on the runtime classpath and `bootJar` to create an executable archive with the loader and nested dependencies. Separating these two responsibilities makes it easy to pick the right task for local dev/CI/deployment, avoid confusing plain vs executable JARs, configure dependency management properly, and keep library modules clean of application-specific build logic.
 
-### Tài liệu chính thức
+### Official Documentation
 
-- [Spring Boot Gradle Plugin — Getting Started](https://docs.spring.io/spring-boot/gradle-plugin/getting-started.html): plugin `org.springframework.boot` và Java plugin integration.
-- [Spring Boot Gradle Plugin — Reacting to Other Plugins](https://docs.spring.io/spring-boot/gradle-plugin/reacting.html): task/convention creation khi áp Java, War, Application, Kotlin và dependency management.
-- [Spring Boot Gradle Plugin — Running with Gradle](https://docs.spring.io/spring-boot/gradle-plugin/running.html): BootRun, `--args`, JavaExec options, devtools.
+- [Spring Boot Gradle Plugin — Getting Started](https://docs.spring.io/spring-boot/gradle-plugin/getting-started.html): `org.springframework.boot` plugin and Java plugin integration.
+- [Spring Boot Gradle Plugin — Reacting to Other Plugins](https://docs.spring.io/spring-boot/gradle-plugin/reacting.html): task/convention creation when applying Java, War, Application, Kotlin, and dependency management.
+- [Spring Boot Gradle Plugin — Running with Gradle](https://docs.spring.io/spring-boot/gradle-plugin/running.html): `BootRun`, `--args`, `JavaExec` options, DevTools.
 - [Spring Boot Gradle Plugin — Packaging](https://docs.spring.io/spring-boot/gradle-plugin/packaging.html): executable/plain JARs, nested archive layout, main class, layers.
-- [Spring Boot Gradle Plugin — Managing Dependencies](https://docs.spring.io/spring-boot/gradle-plugin/managing-dependencies.html): native BOM/platform, dependency-management plugin.
-- [Spring Boot Gradle Plugin — Publishing](https://docs.spring.io/spring-boot/gradle-plugin/publishing.html): publish Boot executable artifact với Maven Publish.
+- [Spring Boot Gradle Plugin — Managing Dependencies](https://docs.spring.io/spring-boot/gradle-plugin/managing-dependencies.html): native BOM/`platform`, dependency-management plugin.
+- [Spring Boot Gradle Plugin — Publishing](https://docs.spring.io/spring-boot/gradle-plugin/publishing.html): publishing the Boot executable artifact with Maven Publish.
 - [Spring Boot — System Requirements](https://docs.spring.io/spring-boot/system-requirements.html): Java/Gradle/Servlet compatibility.
-- [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): source sets, compileJava, jar, test, assemble.
-- [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): api/implementation separation và library variants.
-- [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): `run` và distributions.
+- [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): source sets, `compileJava`, `jar`, `test`, `assemble`.
+- [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): `api`/`implementation` separation and library variants.
+- [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): `run` and distributions.
 - [Gradle — Platforms](https://docs.gradle.org/current/userguide/platforms.html): native BOM/constraints.
-- [Gradle — Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): uniform Gradle distribution trong IDE/CI.
+- [Gradle — Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): uniform Gradle distribution across IDE/CI.

@@ -1,22 +1,22 @@
-# `src/main/resources` và tài nguyên của ứng dụng trong Maven
+# `src/main/resources` and Application Resources in Maven
 
-## 1. `src/main/resources` dùng để làm gì?
+## 1. What is `src/main/resources` used for?
 
-Trong một dự án Maven Java, mã nguồn Java của ứng dụng thường nằm ở `src/main/java`, còn **tài nguyên cần được đưa vào classpath lúc chạy** được đặt trong `src/main/resources`. Tài nguyên có thể là tệp `.properties`, mẫu văn bản, JSON, XML, SQL, thông báo theo ngôn ngữ, chứng chỉ công khai hoặc hình ảnh nhỏ mà ứng dụng cần đọc.
+In a Maven Java project, the application's Java source code typically resides in `src/main/java`, while **resources that need to be placed on the runtime classpath** are placed in `src/main/resources`. Resources can be `.properties` files, text templates, JSON, XML, SQL, localized messages, public certificates, or small images that the application needs to read.
 
-Maven dùng quy ước thư mục để xử lý chúng trong quá trình build: đối với dự án JAR thông thường, các tệp trong `src/main/resources` được sao chép vào **`target/classes`**, giữ nguyên đường dẫn tương đối. Khi đóng gói với pha `package`, chúng thường trở thành **các entry trong JAR**, bên cạnh bytecode Java. Nhờ đó, ứng dụng có thể đọc tài nguyên qua **classpath** mà không phụ thuộc vào thư mục làm việc hiện tại.
+Maven uses directory conventions to handle them during the build: for a standard JAR project, files in `src/main/resources` are copied into **`target/classes`**, preserving their relative paths. When packaged with the `package` phase, they usually become **entries inside the JAR** alongside the Java bytecode. As a result, the application can read resources via the **classpath** without depending on the current working directory.
 
-Có ba ý quan trọng cần phân biệt từ đầu:
+Three important concepts to distinguish from the start:
 
-- `src/main/resources` là **vị trí của nguồn tài nguyên trong dự án**, không phải một đường dẫn bắt buộc tồn tại khi triển khai JAR.
-- `target/classes` là **đầu ra build** chứa các lớp `.class` và tài nguyên đã được xử lý/sao chép. Không nên sửa thủ công các tệp trong đây vì build sau có thể ghi đè.
-- Classpath là **cơ chế tìm lớp và tài nguyên** của JVM. Nó có thể chỉ tới một thư mục như `target/classes` hoặc tới một tệp JAR; tài nguyên classpath không nhất thiết là một `java.io.File` thông thường.
+- `src/main/resources` is the **source location of resources in the project**, not a path required to exist when deploying the JAR.
+- `target/classes` is the **build output** containing `.class` files and processed/copied resources. You should not manually edit files here because subsequent builds may overwrite them.
+- The classpath is the JVM's **mechanism for locating classes and resources**. It can point to a directory like `target/classes` or to a JAR file; a classpath resource is not necessarily a regular `java.io.File`.
 
-Bài này tạo một dự án Java 17 chạy được, đọc cấu hình `.properties` và một mẫu thông báo UTF-8. Sau đó ta quan sát đường đi của tài nguyên qua build, JAR và quá trình chạy chương trình.
+This article builds a runnable Java 17 project that reads a `.properties` configuration and a UTF-8 message template. Afterward, we observe how resources flow through the build, into the JAR, and during program execution.
 
-## 2. Cây thư mục ví dụ
+## 2. Example Directory Tree
 
-Tạo dự án Maven `resources-demo`:
+Create a Maven project `resources-demo`:
 
 ~~~text
 resources-demo/
@@ -34,22 +34,22 @@ resources-demo/
                 └── greeting.txt
 ~~~
 
-Ở đây:
+Here:
 
-| Đường dẫn | Vai trò |
+| Path | Role |
 | --- | --- |
-| `pom.xml` | Khai báo tọa độ dự án, Java release và cấu hình Maven. |
-| `src/main/java/com/example/App.java` | Lớp Java đọc và sử dụng các tài nguyên. |
-| `src/main/resources/config/app.properties` | Các cặp khóa–giá trị cấu hình của ứng dụng. |
-| `src/main/resources/templates/greeting.txt` | Mẫu thông báo văn bản UTF-8. |
-| `target/classes/config/app.properties` | Bản sao resource xuất hiện sau khi Maven xử lý resources. |
-| `target/classes/templates/greeting.txt` | Mẫu thông báo được copy sau build. |
+| `pom.xml` | Declares project coordinates, Java release, and Maven configuration. |
+| `src/main/java/com/example/App.java` | Java class that reads and uses the resources. |
+| `src/main/resources/config/app.properties` | Key-value configuration pairs for the application. |
+| `src/main/resources/templates/greeting.txt` | UTF-8 text message template. |
+| `target/classes/config/app.properties` | Copied resource that appears after Maven processes resources. |
+| `target/classes/templates/greeting.txt` | Message template copied after build. |
 
-Thư mục con `config/` và `templates/` không có ý nghĩa đặc biệt với Maven; ta chọn chúng để tổ chức nội dung dễ hiểu. Đường dẫn **tương đối tính từ `src/main/resources`** sẽ trở thành đường dẫn dùng để tra cứu tài nguyên trên classpath.
+The subdirectories `config/` and `templates/` have no special meaning to Maven; we choose them to organize content clearly. The path **relative to `src/main/resources`** becomes the path used to look up the resource on the classpath.
 
-Ví dụ, tệp ở `src/main/resources/config/app.properties` có tên tài nguyên classpath là **`config/app.properties`**. Không đưa tiền tố `src/main/resources` vào tên tài nguyên khi đọc bằng ClassLoader.
+For example, the file at `src/main/resources/config/app.properties` has the classpath resource name **`config/app.properties`**. Do not include the `src/main/resources` prefix in the resource name when loading via a ClassLoader.
 
-Có thể tạo thư mục bằng shell Bash trên Linux/macOS:
+You can create the directories using Bash on Linux/macOS:
 
 ~~~bash
 mkdir -p resources-demo/src/main/java/com/example
@@ -58,7 +58,7 @@ mkdir -p resources-demo/src/main/resources/templates
 cd resources-demo
 ~~~
 
-Hoặc dùng Windows PowerShell:
+Or using Windows PowerShell:
 
 ~~~powershell
 New-Item -ItemType Directory -Force -Path "resources-demo\src\main\java\com\example" | Out-Null
@@ -67,11 +67,11 @@ New-Item -ItemType Directory -Force -Path "resources-demo\src\main\resources\tem
 Set-Location resources-demo
 ~~~
 
-Sau đó tạo các tệp bên dưới bằng trình soạn thảo và lưu bằng UTF-8. Các lệnh tạo thư mục không tự tạo nội dung các tệp.
+Then create the files below using a text editor and save them as UTF-8. Directory creation commands do not automatically create file contents.
 
-## 3. Tạo `pom.xml` cho dự án Java 17
+## 3. Creating `pom.xml` for a Java 17 Project
 
-Tại thư mục gốc `resources-demo`, tạo `pom.xml`:
+At the root directory `resources-demo`, create `pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -101,38 +101,38 @@ Tại thư mục gốc `resources-demo`, tạo `pom.xml`:
 </project>
 ~~~
 
-POM này cố ý **không khai báo `<resources>`**. Maven đã có quy ước mặc định cho `src/main/resources`, nên ví dụ đơn giản không cần cấu hình thêm. `maven.compiler.release` đặt đích Java 17; thuộc tính `project.build.sourceEncoding` giúp các plugin có hỗ trợ xác định charset của mã nguồn/tài nguyên văn bản. Phiên bản Maven Compiler Plugin được khai báo rõ để việc biên dịch Java 17 không phụ thuộc vào phiên bản plugin compiler do Maven mặc định chọn.
+This POM intentionally **does not declare `<resources>`**. Maven already has a default convention for `src/main/resources`, so a simple example needs no extra configuration. `maven.compiler.release` targets Java 17; the `project.build.sourceEncoding` property tells supporting plugins the charset of source code/text resources. The Maven Compiler Plugin version is explicitly declared so Java 17 compilation does not rely on the default compiler plugin version chosen by Maven.
 
-Tệp JAR dự kiến sau `mvn package` là `target/resources-demo-1.0-SNAPSHOT.jar`. Vì ví dụ chưa cấu hình manifest `Main-Class`, ta sẽ chạy bằng `java -cp`, không dựa vào `java -jar`.
+The expected JAR file after `mvn package` is `target/resources-demo-1.0-SNAPSHOT.jar`. Because the example does not configure a `Main-Class` manifest attribute yet, we will run it using `java -cp` rather than relying on `java -jar`.
 
-## 4. Tạo tài nguyên cấu hình và mẫu thông báo
+## 4. Creating Configuration Resources and Message Templates
 
-Tệp **`src/main/resources/config/app.properties`** có nội dung:
+The file **`src/main/resources/config/app.properties`** contains:
 
 ~~~properties
 app.name=Demo tài nguyên Maven
 ~~~
 
-Tệp **`src/main/resources/templates/greeting.txt`** có nội dung:
+The file **`src/main/resources/templates/greeting.txt`** contains:
 
 ~~~text
 Xin chào, {name}!
 ~~~
 
-Các tệp này cần được lưu bằng **UTF-8** để dấu tiếng Việt giữ nguyên. Trong mẫu trên, `{name}` chỉ là dấu thay thế do mã Java của chúng ta tự xử lý; Maven không tự suy diễn hay thay thế nội dung đó.
+These files need to be saved in **UTF-8** so Vietnamese diacritics are preserved. In the template above, `{name}` is just a placeholder handled by our own Java code; Maven does not automatically interpret or replace that content.
 
-Tệp `.properties` dùng cú pháp cơ bản `key=value`. Có thể lưu nhiều cặp cấu hình:
+A `.properties` file uses basic `key=value` syntax. Multiple configuration pairs can be stored:
 
 ~~~properties
 app.name=Demo tài nguyên Maven
 app.mode=local
 ~~~
 
-Nhưng chương trình bên dưới chỉ cần `app.name`. Việc đặt tệp này dưới `src/main/resources` không khiến nó tự trở thành biến môi trường hay tự được Java nạp: **chương trình phải chủ động yêu cầu đọc**.
+However, the program below only needs `app.name`. Placing this file under `src/main/resources` does not turn it into environment variables or cause Java to load it automatically: **the program must explicitly request to read it**.
 
-## 5. Viết Java đọc tài nguyên từ classpath
+## 5. Writing Java Code to Read Resources from the Classpath
 
-Tạo tệp **`src/main/java/com/example/App.java`**:
+Create the file **`src/main/java/com/example/App.java`**:
 
 ~~~java
 package com.example;
@@ -176,21 +176,21 @@ public final class App {
 }
 ~~~
 
-Đây là **một chương trình Java 17 hoàn chỉnh**: không dùng thư viện ngoài JDK, không cần framework, không truy cập file bằng đường dẫn tuyệt đối của máy. Hai kiểu đọc tài nguyên cùng được dùng để giải thích API:
+This is **a complete Java 17 program**: it uses no libraries outside the JDK, needs no framework, and does not access files using absolute machine paths. Both resource-reading styles are used to illustrate the APIs:
 
-- `App.class.getResourceAsStream("/config/app.properties")`: phương thức của `Class`. **Dấu `/` đầu tiên** chỉ đường dẫn tuyệt đối tính từ **gốc classpath**. Nếu không có dấu `/`, tên tài nguyên được giải nghĩa tương đối với package của class `App`, tức `com/example`.
-- `App.class.getClassLoader().getResourceAsStream("templates/greeting.txt")`: phương thức của `ClassLoader`. Tên truyền vào phải tương đối với **gốc classpath**, thông thường **không có dấu `/` đứng đầu**.
-- Cả hai trả về `InputStream` nếu tìm thấy. Nếu không thấy, chúng thường trả về **`null`**; vì vậy chương trình kiểm tra `null` trước khi đọc, tránh `NullPointerException` không rõ nguyên nhân.
-- `try-with-resources` đóng stream sau khi đọc xong, kể cả khi có ngoại lệ. Đây là cách đúng để quản lý tài nguyên I/O.
-- `StandardCharsets.UTF_8` làm rõ cách giải mã byte thành chuỗi ký tự. `InputStreamReader` giúp `Properties.load(Reader)` đọc đúng văn bản Unicode UTF-8.
-- `input.readAllBytes()` phù hợp với tệp mẫu rất nhỏ trong ví dụ. Với tệp lớn, nên đọc theo luồng hoặc theo bộ đệm để không giữ toàn bộ nội dung trong RAM.
-- `String.strip()` loại bỏ ký tự xuống dòng/cuối khoảng trắng trong mẫu; `replace("{name}", "Maven")` tạo thông báo đầu ra.
+- `App.class.getResourceAsStream("/config/app.properties")`: a method on `Class`. **The leading `/`** indicates an absolute path starting from the **classpath root**. Without `/`, the resource name is resolved relative to the `App` class's package, i.e., `com/example`.
+- `App.class.getClassLoader().getResourceAsStream("templates/greeting.txt")`: a method on `ClassLoader`. The passed name must be relative to the **classpath root**, normally **without a leading `/`**.
+- Both return an `InputStream` if found. If not found, they normally return **`null`**; therefore, the program checks for `null` before reading to avoid an unclear `NullPointerException`.
+- `try-with-resources` closes the stream when reading finishes, even if an exception occurs. This is the proper way to manage I/O resources.
+- `StandardCharsets.UTF_8` explicitly defines how bytes are decoded into characters. `InputStreamReader` enables `Properties.load(Reader)` to read UTF-8 Unicode text properly.
+- `input.readAllBytes()` is suitable for the very small sample file in this example. For large files, read via streams or buffers so the entire content is not held in RAM.
+- `String.strip()` removes trailing newlines/whitespace in the template; `replace("{name}", "Maven")` produces the output message.
 
-**Vì sao `Properties.load(new InputStreamReader(..., UTF_8))` quan trọng?** Cách gọi `Properties.load(InputStream)` truyền thống diễn giải byte theo quy tắc ISO-8859-1 của định dạng properties, chứ không tự hiểu mọi tệp đều là UTF-8. Để đọc trực tiếp ký tự tiếng Việt như `tài nguyên`, dùng **`load(Reader)` với charset rõ ràng** như trên. Nếu chỉ có tệp ASCII và dùng escape Unicode thì hai cách có thể cho kết quả tương đương, nhưng chúng không phải API đồng nhất về encoding.
+**Why does `Properties.load(new InputStreamReader(..., UTF_8))` matter?** The traditional `Properties.load(InputStream)` call interprets bytes according to the properties format's ISO-8859-1 rule rather than assuming every file is UTF-8. To read Vietnamese characters like `tài nguyên` directly, use **`load(Reader)` with an explicit charset** as shown above. If a file contains only ASCII and Unicode escapes, the two approaches may produce equivalent results, but they are not identical APIs regarding encoding.
 
-## 6. Build, kiểm tra các bản sao resource và chạy ứng dụng
+## 6. Building, Inspecting Resource Copies, and Running the Application
 
-Trước tiên, kiểm tra công cụ:
+First, check the tools:
 
 ~~~bash
 mvn --version
@@ -198,21 +198,21 @@ java -version
 javac -version
 ~~~
 
-Dùng JDK 17 trở lên và Maven có thể chạy với JDK đó. Chạy lệnh ở thư mục có `pom.xml`:
+Use JDK 17 or higher and a Maven installation that runs with that JDK. Run in the directory containing `pom.xml`:
 
 ~~~bash
 mvn clean package
 ~~~
 
-Maven xử lý tài nguyên trong pha **`process-resources`** của vòng đời build. Đối với dự án JAR này, Maven Resources Plugin sao chép tài nguyên ở `src/main/resources` sang `target/classes`; sau đó Maven Compiler Plugin biên dịch lớp Java và pha `package` tạo tệp JAR.
+Maven processes resources in the **`process-resources`** phase of the build lifecycle. For this JAR project, the Maven Resources Plugin copies resources in `src/main/resources` to `target/classes`; then the Maven Compiler Plugin compiles Java classes and the `package` phase creates the JAR file.
 
-Đoạn log kết thúc thành công thường có:
+The successful completion log typically includes:
 
 ~~~text
 [INFO] BUILD SUCCESS
 ~~~
 
-Kiểm tra thư mục sau build:
+Inspect the directory after the build:
 
 ~~~text
 resources-demo/
@@ -231,43 +231,43 @@ resources-demo/
     └── resources-demo-1.0-SNAPSHOT.jar
 ~~~
 
-Cây trên chỉ hiển thị các tệp quan trọng: Maven có thể tạo thêm thư mục metadata hoặc báo cáo trong `target`.
+The tree above shows only the key files: Maven may create additional metadata or report directories inside `target`.
 
-Chạy trực tiếp từ thư mục lớp đã build:
+Run directly from the built classes directory:
 
 ~~~bash
 java -cp target/classes com.example.App
 ~~~
 
-**Stdout dự kiến chính xác:**
+**Exact expected stdout:**
 
 ~~~text
 Ứng dụng: Demo tài nguyên Maven
 Xin chào, Maven!
 ~~~
 
-Tiếp theo, chạy **chính các lớp và resource ở trong JAR**:
+Next, run **the classes and resources directly from inside the JAR**:
 
 ~~~bash
 java -cp target/resources-demo-1.0-SNAPSHOT.jar com.example.App
 ~~~
 
-**Stdout dự kiến chính xác vẫn là:**
+**Exact expected stdout remains:**
 
 ~~~text
 Ứng dụng: Demo tài nguyên Maven
 Xin chào, Maven!
 ~~~
 
-Đây là bằng chứng quan trọng: cùng đường dẫn classpath `config/app.properties` và `templates/greeting.txt` hoạt động khi classpath trỏ tới thư mục `target/classes` **hoặc** JAR. Khi đưa JAR sang máy khác, không cần gửi kèm cả cây `src/main/resources` để đọc hai tệp đã được đóng gói trong JAR.
+This is key proof: the same classpath paths `config/app.properties` and `templates/greeting.txt` work whether the classpath points to `target/classes` **or** the JAR. When moving the JAR to another machine, you do not need to ship the `src/main/resources` tree alongside it to read the two files already packaged in the JAR.
 
-Có thể liệt kê entry trong JAR bằng công cụ của JDK:
+You can list entries inside the JAR using the JDK tool:
 
 ~~~bash
 jar tf target/resources-demo-1.0-SNAPSHOT.jar
 ~~~
 
-Tìm những entry có tên:
+Look for entries named:
 
 ~~~text
 com/example/App.class
@@ -275,36 +275,36 @@ config/app.properties
 templates/greeting.txt
 ~~~
 
-Danh sách hoàn chỉnh sẽ có thêm metadata như `META-INF/`. Đường dẫn tài nguyên trong JAR là **`config/app.properties`**, không phải `src/main/resources/config/app.properties`.
+The complete list will also include metadata such as `META-INF/`. The resource path inside the JAR is **`config/app.properties`**, not `src/main/resources/config/app.properties`.
 
-Lệnh `java -jar target/resources-demo-1.0-SNAPSHOT.jar` **chưa chắc hoạt động** với POM này vì manifest chưa có `Main-Class`. Để chạy ví dụ đúng và có thể kiểm chứng, hãy dùng `java -cp ... com.example.App` như trên.
+The command `java -jar target/resources-demo-1.0-SNAPSHOT.jar` **will not necessarily work** with this POM because the manifest does not yet declare `Main-Class`. To run the example properly and verifiably, use `java -cp ... com.example.App` as shown above.
 
-## 7. Classpath và đường dẫn filesystem khác nhau thế nào?
+## 7. How Do Classpath and Filesystem Paths Differ?
 
-Giả sử chương trình được chạy trong thư mục gốc dự án, bạn có thể thử:
+Suppose the program is run inside the project root directory; you might be tempted to try:
 
 ~~~java
 new java.io.File("src/main/resources/config/app.properties");
 ~~~
 
-Đây là đường dẫn filesystem **tương đối với working directory** của tiến trình Java. Nó có thể hoạt động ở môi trường phát triển khi đang đứng trong thư mục dự án, nhưng thường thất bại khi chỉ triển khai tệp JAR tại thư mục khác. Đó là lý do không nên dùng `new File("src/main/resources/...")` để đọc tài nguyên đã đóng gói.
+This is a filesystem path **relative to the working directory** of the Java process. It may work in a development environment when run from the project directory, but typically fails when only the JAR file is deployed in a different directory. That is why you should not use `new File("src/main/resources/...")` to read packaged resources.
 
-Tương tự, việc gọi `getResource(...)` rồi chuyển URL thành `Path`/`File` không an toàn cho mọi trường hợp: khi resource nằm trong JAR, URL thường dùng lược đồ `jar:` thay vì đường dẫn `file:` thông thường. Dùng `getResourceAsStream` là cách phù hợp khi chỉ muốn đọc nội dung byte bất kể nguồn là thư mục hay JAR.
+Similarly, calling `getResource(...)` and converting the URL into a `Path`/`File` is not safe in all cases: when a resource lives inside a JAR, the URL typically uses the `jar:` scheme rather than a regular `file:` path. Using `getResourceAsStream` is the right approach when you only want to read bytes regardless of whether the source is a directory or a JAR.
 
-So sánh:
+Comparison:
 
-| Nhu cầu | Cách đọc phù hợp | Lưu ý |
+| Need | Suitable reading approach | Notes |
 | --- | --- | --- |
-| Đọc tệp đóng gói cùng ứng dụng | `Class.getResourceAsStream` hoặc `ClassLoader.getResourceAsStream` | Dùng tên tương đối với classpath. |
-| Đọc tệp bên ngoài có đường dẫn cố định, ví dụ tệp cấu hình của môi trường triển khai | `Files.newInputStream(Path)`, `Files.readString(Path, charset)` | Đường dẫn file phải do môi trường chạy cung cấp; không giả định file nằm trong JAR. |
-| Ghi dữ liệu khi chạy | Thư mục dữ liệu ngoài JAR, cơ sở dữ liệu hoặc storage được cấp quyền | Tài nguyên đã đóng gói trong JAR không phải vùng ghi dữ liệu runtime. |
-| Đọc một phần nội dung tệp lớn | Dùng stream và buffer | Tránh `readAllBytes()` nếu kích thước lớn/không kiểm soát được. |
+| Read a file packaged with the application | `Class.getResourceAsStream` or `ClassLoader.getResourceAsStream` | Use a path relative to the classpath. |
+| Read an external file at a fixed path, such as a deployment environment config file | `Files.newInputStream(Path)`, `Files.readString(Path, charset)` | The file path must be provided by the runtime environment; do not assume the file is inside the JAR. |
+| Write data at runtime | External data directory outside the JAR, database, or authorized storage | Resources packaged inside a JAR are not runtime write targets. |
+| Read part of a large file | Use a stream and buffer | Avoid `readAllBytes()` if size is large or unbounded. |
 
-**Classpath resource** thường lý tưởng cho tài nguyên đi cùng phiên bản mã nguồn: thông điệp mặc định, template, mẫu dữ liệu, schema hoặc file cấu hình mặc định công khai. **Cấu hình triển khai** có thể khác theo môi trường (địa chỉ database, cổng, credential, đường dẫn lưu file), nên thường cần cơ chế external configuration phù hợp thay vì gắn cứng mọi giá trị trong JAR.
+**Classpath resources** are generally ideal for assets that ship with the source code version: default messages, templates, sample data, schemas, or public default configuration files. **Deployment configurations** often differ across environments (database addresses, ports, credentials, storage paths), so they usually need an appropriate external configuration mechanism rather than hardcoding every value inside the JAR.
 
-## 8. `src/main/resources` và `src/test/resources`
+## 8. `src/main/resources` and `src/test/resources`
 
-Maven phân biệt tài nguyên dùng khi chạy ứng dụng với tài nguyên dành cho test:
+Maven distinguishes resources used when running the application from resources dedicated to testing:
 
 ~~~text
 src/
@@ -318,39 +318,39 @@ src/
         └── fixtures/sample.json
 ~~~
 
-- `src/main/resources` được xử lý trong pha `process-resources`, thường đưa vào `target/classes` và đưa vào artifact JAR chính.
-- `src/test/resources` được xử lý trong pha `process-test-resources`, thường đưa vào `target/test-classes` để test truy cập được khi chạy.
-- Với JAR thông thường, `src/test/resources` **không được đóng gói vào JAR ứng dụng chính**. Nó là dữ liệu phục vụ test, ví dụ file fixture JSON, XML, tệp đầu vào cho parser, dữ liệu giả hoặc cấu hình test.
+- `src/main/resources` is processed in the `process-resources` phase, usually placed into `target/classes`, and included in the main JAR artifact.
+- `src/test/resources` is processed in the `process-test-resources` phase, usually placed into `target/test-classes` so tests can access it when executed.
+- For a standard JAR, `src/test/resources` **is not packaged into the main application JAR**. It holds test data such as JSON/XML fixtures, parser input files, mock data, or test configurations.
 
-Một test Maven có thể đọc `fixtures/sample.json` từ classpath test mà không cần biết đường dẫn `src/test/resources` trên máy. Khi test chạy, classpath thường có cả `target/test-classes` lẫn `target/classes`; nếu đặt **trùng tên resource** ở test và main, resource của test có thể che resource ứng dụng tùy classpath order. Vì vậy nên đặt tên/đường dẫn rõ ràng và kiểm tra đúng dữ liệu khi kết quả test bất thường.
+A Maven test can read `fixtures/sample.json` from the test classpath without knowing the machine path of `src/test/resources`. When tests run, the classpath usually includes both `target/test-classes` and `target/classes`; if a **resource has the exact same name and path** in both test and main, the test resource may shadow the application resource depending on classpath order. Therefore, use clear names/paths and inspect the actual data used if test results look unexpected.
 
-Không đặt secret thật hay dữ liệu cá nhân vào fixture commit lên repository. Chúng có thể xuất hiện trong lịch sử Git hoặc artifact CI.
+Do not place real secrets or personal data into fixtures committed to the repository. They could end up in Git history or CI artifacts.
 
-## 9. Maven xử lý resource mặc định ra sao?
+## 9. How Does Maven Handle Resources by Default?
 
-Đối với dự án Java JAR thông thường không tùy chỉnh resource, Maven lấy các tài nguyên phù hợp trong `src/main/resources` rồi sao chép sang output directory mặc định là `target/classes`. Các đặc điểm chính:
+For a standard Java JAR project without custom resource settings, Maven takes matching resources in `src/main/resources` and copies them to the default output directory `target/classes`. Key characteristics:
 
-1. **Giữ cấu trúc thư mục tương đối.** `images/logo.png` ở gốc tài nguyên sẽ có tên `images/logo.png` trên classpath/JAR.
-2. **Sao chép nội dung như tài nguyên**, không biên dịch file `.properties`, `.txt` hay `.png` thành bytecode Java.
-3. **Resource filtering mặc định không bật cho các tài nguyên ứng dụng của cấu hình ví dụ**. Chuỗi như `@project.version@` thường vẫn giữ nguyên nếu không cấu hình filtering.
-4. **Không tự quét mọi thư mục bất kỳ.** Nếu đặt file ngoài thư mục resource được Maven khai báo, Maven không tự biết phải đưa vào artifact.
-5. **`mvn clean`** xóa output build cũ theo cấu hình clean; vì thế nếu vừa sửa resource, chạy `mvn clean package` sẽ giúp đảm bảo không bị nhầm tệp cũ trong `target`.
+1. **Preserves relative directory structure.** `images/logo.png` at the resource root will be named `images/logo.png` on the classpath/JAR.
+2. **Copies content as resources**, without compiling `.properties`, `.txt`, or `.png` files into Java bytecode.
+3. **Resource filtering is disabled by default for application resources in the example configuration.** Strings like `@project.version@` usually remain unchanged unless filtering is configured.
+4. **Does not automatically scan arbitrary directories.** If you place files outside the resource directories declared to Maven, Maven will not automatically include them in the artifact.
+5. **`mvn clean`** deletes old build outputs per the clean configuration; thus, after editing resources, running `mvn clean package` ensures no stale files in `target` cause confusion.
 
-Có thể kiểm tra resource đã được copy **trước khi biên dịch Java** bằng:
+You can check that resources are copied **before Java compilation** with:
 
 ~~~bash
 mvn resources:resources
 ~~~
 
-Lệnh này gọi trực tiếp goal `resources` của Maven Resources Plugin. Trong dự án thực tế, cú pháp này có thể dùng phiên bản plugin được resolve từ cấu hình; để kiểm chứng build đầy đủ vẫn nên dùng lệnh lifecycle chuẩn `mvn clean package`. Không cần gọi riêng goal đó trước mỗi lần build bình thường.
+This directly invokes the `resources` goal of the Maven Resources Plugin. In real projects, this syntax may use the plugin version resolved from configuration; to verify a full build, still run the standard lifecycle command `mvn clean package`. You do not need to call that goal separately before every normal build.
 
-## 10. Khi nào cần cấu hình `<resources>` trong `pom.xml`?
+## 10. When Do You Need to Configure `<resources>` in `pom.xml`?
 
-Khi không theo quy ước mặc định hoặc muốn điều chỉnh tài nguyên được copy, bạn có thể khai báo `<resources>` bên trong `<build>`.
+When deviating from default conventions or wanting to customize which resources are copied, you can declare `<resources>` inside `<build>`.
 
-### 10.1. Chọn lọc tài nguyên bằng `includes` / `excludes`
+### 10.1. Filtering Resources with `includes` / `excludes`
 
-Ví dụ dưới đây **chỉ là một mảnh cấu hình** để chèn vào bên trong thẻ `<build>` của POM, ngang cấp `<plugins>`. Nó chọn copy các tệp `.properties` và `.txt`, bỏ những tệp còn lại:
+The example below **is only a configuration snippet** to insert inside the POM's `<build>` element, alongside `<plugins>`. It selects `.properties` and `.txt` files to copy, omitting all other files:
 
 ~~~xml
 <resources>
@@ -365,27 +365,27 @@ Ví dụ dưới đây **chỉ là một mảnh cấu hình** để chèn vào b
 </resources>
 ~~~
 
-Với cấu hình này, file `config/app.properties` và `templates/greeting.txt` vẫn được copy; một file `images/logo.png` nằm trong cùng thư mục sẽ không được copy vì không khớp `includes`. **Khi đã khai báo `<resources>` tùy chỉnh, cần bao gồm đầy đủ những thư mục và loại file bạn muốn đóng gói.** Không giả định cấu hình mặc định vẫn tự cộng thêm tất cả file ở `src/main/resources`.
+With this configuration, `config/app.properties` and `templates/greeting.txt` are still copied; an `images/logo.png` file in the same directory will not be copied because it does not match `includes`. **Once `<resources>` is explicitly declared, you must include all directories and file types you want packaged.** Do not assume the default configuration still automatically adds all files in `src/main/resources`.
 
-Để thay đổi thư mục đầu ra bên trong `target/classes`, một resource còn có thể dùng `<targetPath>`; đây là tính năng có ích trong một số kiểu đóng gói chuyên biệt nhưng không cần cho cấu trúc mặc định.
+To change the output directory inside `target/classes`, a resource can also use `<targetPath>`; this feature is useful in some specialized packaging setups but is unnecessary for the default layout.
 
-### 10.2. Resource filtering: thay placeholder trong lúc build
+### 10.2. Resource Filtering: Replacing Placeholders at Build Time
 
-**Filtering** nghĩa là Maven thay các biểu thức được nhận diện trong file resource bằng giá trị cấu hình khi **build**, trước khi đưa file vào `target/classes`. Chẳng hạn tạo thêm `src/main/resources/build-info.properties`:
+**Filtering** means Maven replaces recognized expressions in resource files with configuration values at **build time**, before placing the files into `target/classes`. For instance, suppose you add `src/main/resources/build-info.properties`:
 
 ~~~properties
 build.version=@project.version@
 ~~~
 
-Khi bật resource filtering cho tệp `.properties`, Maven Resources Plugin có thể thay `@project.version@` bằng phiên bản `1.0-SNAPSHOT` của POM:
+When resource filtering is enabled for `.properties` files, the Maven Resources Plugin can replace `@project.version@` with the POM's version `1.0-SNAPSHOT`:
 
 ~~~properties
 build.version=1.0-SNAPSHOT
 ~~~
 
-Đây là giá trị được gắn tại **thời điểm build**. Nếu chuyển JAR đã build sang máy khác, nó không tự đổi theo biến môi trường của máy đó.
+This value is baked in at **build time**. If you move the built JAR to another machine, it does not automatically update to match that machine's environment variables.
 
-Để chỉ lọc `.properties` mà **không lọc file khác**, bạn có thể dùng mảnh cấu hình sau bên trong `<build>`:
+To filter only `.properties` files while **not filtering other files**, you can use the following snippet inside `<build>`:
 
 ~~~xml
 <resources>
@@ -406,42 +406,42 @@ build.version=1.0-SNAPSHOT
 </resources>
 ~~~
 
-Mảnh cấu hình này có hai nhóm không trùng nhau: các tệp `.properties` được filtering; các tệp còn lại được copy nguyên nội dung. Dùng nó để **thay thế phần `<resources>` tùy chỉnh cũ**, không thêm nhiều thẻ `<resources>` song song. Trong ví dụ đơn giản ban đầu, bạn không cần bật filtering.
+This snippet defines two non-overlapping groups: `.properties` files are filtered; all remaining files are copied verbatim. Use it to **replace the previous custom `<resources>` section**, rather than adding multiple `<resources>` blocks side by side. In the initial simple example, you do not need to enable filtering.
 
-**Không bật filtering tùy tiện cho ảnh, font, file nén, PDF hay các tệp nhị phân.** Xử lý chúng như văn bản có thể làm hỏng byte và khiến resource không đọc được. Ngoài ra filtering có thể vô tình thay chuỗi placeholder mà ứng dụng dự định xử lý lúc runtime. Với nội dung Unicode, cần nhất quán về encoding; thuộc tính `project.build.sourceEncoding` và cấu hình Maven Resources Plugin liên quan phải phù hợp charset thực tế của tệp.
+**Do not indiscriminately enable filtering for images, fonts, archives, PDFs, or binary files.** Processing them as text can corrupt bytes and render the resource unreadable. Filtering can also accidentally replace placeholder strings that the application expects to process at runtime. For Unicode content, keep encoding consistent; `project.build.sourceEncoding` and relevant Maven Resources Plugin settings must match the actual file charset.
 
-**Filtering không phải công cụ để đưa mật khẩu/secret vào JAR.** Các giá trị được thay ở build time có thể tồn tại nguyên văn trong artifact và dễ bị trích xuất. Với secret hay cấu hình thay đổi theo môi trường, hãy dùng cơ chế cấu hình bên ngoài, biến môi trường hoặc secret manager do môi trường vận hành cung cấp.
+**Filtering is not a mechanism for embedding passwords/secrets into a JAR.** Values substituted at build time remain verbatim inside the artifact and can be easily extracted. For secrets or environment-dependent settings, use external configuration mechanisms, environment variables, or a secret manager provided by the operational environment.
 
-## 11. Những nhầm lẫn và lỗi thường gặp
+## 11. Common Misconceptions and Errors
 
-| Triệu chứng | Giải thích có khả năng xảy ra | Kiểm tra và sửa |
+| Symptom | Likely explanation | How to check and fix |
 | --- | --- | --- |
-| `getResourceAsStream(...)` trả về `null` | Sai tên tài nguyên, thiếu file trên classpath, khác chữ hoa/chữ thường hoặc copy chưa được thực hiện. | Kiểm tra `src/main/resources`, `target/classes` và `jar tf`; so chính xác ký tự trong tên file. |
-| Chạy trong IDE được nhưng chỉ chạy JAR thì không thấy resource | Mã đang dùng đường dẫn filesystem như `src/main/resources/...` hoặc IDE thêm thư mục nguồn vào classpath. | Đổi sang classpath stream; kiểm tra tài nguyên có nằm trong JAR. |
-| `App.class.getResourceAsStream("config/app.properties")` không tìm thấy | `Class.getResourceAsStream` không có `/` hiểu tên theo package `com/example`. | Dùng `App.class.getResourceAsStream("/config/app.properties")` hoặc ClassLoader với `"config/app.properties"`. |
-| `ClassLoader.getResourceAsStream("/config/app.properties")` không tìm thấy | ClassLoader thường yêu cầu tên tương đối từ gốc, không có dấu `/` đầu. | Dùng `"config/app.properties"`. |
-| Tiếng Việt bị méo như `Ã...` | Tệp có charset khác charset lúc đọc; hoặc dùng `Properties.load(InputStream)` trên UTF-8. | Lưu UTF-8, nạp `Properties.load(Reader)` với `StandardCharsets.UTF_8`; đọc text theo UTF-8. |
-| Tên resource khác nhau giữa máy Windows và Linux | Tên file có chữ hoa/thường không khớp; hệ điều hành/filesystem có quy tắc khác nhau. | Đặt tên thống nhất và kiểm tra đúng case. |
-| File `.png` bị lỗi sau build | Resource filtering đã xử lý nhầm file nhị phân. | Đặt binary trong resource group `<filtering>false</filtering>` rồi build lại. |
-| Placeholder như `@project.version@` không được thay | Resource filtering chưa bật, hoặc file bị loại khỏi nhóm được filtering. | Kiểm tra `<resources>`, `includes`, cú pháp placeholder và output trong `target/classes`. |
-| Tệp nằm trong nguồn nhưng không có trong JAR | Đặt file sai chỗ, bị `excludes` loại, hoặc build chưa chạy lại. | Kiểm tra cấu hình resources, `mvn clean package` và `jar tf`. |
-| Resource được đọc thành công nhưng lúc runtime không ghi sửa được | Một entry trong JAR không phải file cấu hình ghi trực tiếp. | Ghi vào vị trí ngoài JAR do ứng dụng kiểm soát. |
-| Sau thay đổi file kết quả vẫn cũ | Dùng artifact build trước hoặc chạy nhầm một JAR khác. | `mvn clean package`, kiểm tra timestamp/đường dẫn artifact và classpath thực tế. |
+| `getResourceAsStream(...)` returns `null` | Wrong resource name, file missing from classpath, case mismatch, or copy step has not run. | Check `src/main/resources`, `target/classes`, and `jar tf`; match exact characters in the filename. |
+| Works in IDE but resource is missing when running JAR | Code uses a filesystem path like `src/main/resources/...` or the IDE adds source folders to classpath. | Switch to a classpath stream; verify the resource is inside the JAR. |
+| `App.class.getResourceAsStream("config/app.properties")` not found | `Class.getResourceAsStream` without `/` resolves relative to package `com/example`. | Use `App.class.getResourceAsStream("/config/app.properties")` or ClassLoader with `"config/app.properties"`. |
+| `ClassLoader.getResourceAsStream("/config/app.properties")` not found | ClassLoader typically expects a path relative to root without a leading `/`. | Use `"config/app.properties"`. |
+| Vietnamese text garbled like `Ã...` | File charset differs from read charset; or `Properties.load(InputStream)` used on UTF-8. | Save as UTF-8, load with `Properties.load(Reader)` and `StandardCharsets.UTF_8`; read text as UTF-8. |
+| Resource names behave differently between Windows and Linux | Filename case mismatch; OS/filesystems have different case sensitivity rules. | Use consistent naming and verify exact case. |
+| `.png` file corrupted after build | Resource filtering mistakenly processed binary files. | Place binaries in a resource group with `<filtering>false</filtering>` and rebuild. |
+| Placeholder like `@project.version@` is not replaced | Resource filtering is not enabled, or file is excluded from the filtered group. | Check `<resources>`, `includes`, placeholder syntax, and output in `target/classes`. |
+| File exists in source but is missing from JAR | File placed in wrong folder, excluded by `excludes`, or build not re-run. | Check resources configuration, `mvn clean package`, and `jar tf`. |
+| Resource read successfully, but cannot be written/modified at runtime | An entry inside a JAR is not a directly writable config file. | Write to an application-controlled location outside the JAR. |
+| Output remains stale after editing file | Running a previously built artifact or invoking the wrong JAR. | Run `mvn clean package`, check artifact timestamp/path and actual classpath. |
 
-Một nguyên tắc chẩn đoán tốt là lần lượt kiểm tra: **file nguồn có tồn tại → Maven có copy vào `target/classes` → JAR có entry tương ứng → classpath lúc chạy có chứa thư mục/JAR đó → tên resource và cách đọc có chính xác không**. Không nên sửa code đọc stream trước khi chắc chắn artifact có chứa resource.
+A good diagnostic principle is to check sequentially: **does the source file exist → did Maven copy it into `target/classes` → does the JAR have the matching entry → does the runtime classpath contain that directory/JAR → are the resource name and reading code accurate**. Do not rewrite stream-reading code before confirming the artifact contains the resource.
 
-## 12. Bài thực hành áp dụng và kiểm chứng
+## 12. Hands-On Practice and Verification
 
-Với dự án `resources-demo` vừa tạo, thực hiện tuần tự:
+On the `resources-demo` project just created, perform sequentially:
 
-1. Chạy `mvn clean package` và xác nhận `BUILD SUCCESS`.
-2. Tìm `target/classes/config/app.properties` và `target/classes/templates/greeting.txt`. So sánh nội dung với file nguồn.
-3. Chạy `jar tf target/resources-demo-1.0-SNAPSHOT.jar` và xác nhận cả hai resource ở đường dẫn tương đối.
-4. Chạy `java -cp target/resources-demo-1.0-SNAPSHOT.jar com.example.App` và đối chiếu đúng hai dòng stdout.
-5. Sửa `templates/greeting.txt` thành `Chúc bạn học tốt, {name}!`, chạy lại `mvn clean package` rồi chạy ứng dụng. Dòng đầu giữ nguyên; dòng thứ hai phải trở thành `Chúc bạn học tốt, Maven!`.
-6. Đổi đường dẫn từ `templates/greeting.txt` sang `templates/missing.txt` trong Java, build rồi chạy lại. Quan sát ngoại lệ có thông báo tài nguyên không tìm thấy; sửa lại đường dẫn và kiểm chứng.
-7. Thử thêm `src/test/resources/fixtures/data.txt` và kiểm tra rằng resource này không tự được đưa vào JAR ứng dụng chính.
+1. Run `mvn clean package` and confirm `BUILD SUCCESS`.
+2. Locate `target/classes/config/app.properties` and `target/classes/templates/greeting.txt`. Compare contents with the source files.
+3. Run `jar tf target/resources-demo-1.0-SNAPSHOT.jar` and confirm both resources appear at their relative paths.
+4. Run `java -cp target/resources-demo-1.0-SNAPSHOT.jar com.example.App` and verify the exact two lines of stdout.
+5. Edit `templates/greeting.txt` to `Chúc bạn học tốt, {name}!`, run `mvn clean package` again, and run the application. The first line stays the same; the second line should become `Chúc bạn học tốt, Maven!`.
+6. Change the path from `templates/greeting.txt` to `templates/missing.txt` in Java, build, and run again. Observe the exception reporting the missing resource; revert the path and verify.
+7. Try adding `src/test/resources/fixtures/data.txt` and verify that this resource is not automatically included in the main application JAR.
 
-**Câu hỏi tự đánh giá:** Tại sao code đọc resource bằng classpath vẫn chạy được từ JAR? Vì sao đường dẫn nguồn `src/main/resources/config/app.properties` không phải tên resource khi dùng ClassLoader? Hai phương thức `Class.getResourceAsStream` và `ClassLoader.getResourceAsStream` khác nhau ở dấu `/` thế nào? Filtering xảy ra lúc build hay runtime? Tại sao cần giữ file cấu hình nhạy cảm ở ngoài JAR?
+**Self-assessment questions:** Why does classpath-based resource loading still work from a JAR? Why is the source path `src/main/resources/config/app.properties` not the resource name when using ClassLoader? How do `Class.getResourceAsStream` and `ClassLoader.getResourceAsStream` differ regarding `/`? Does filtering happen at build time or runtime? Why should sensitive configuration files be kept outside the JAR?
 
-Khi trả lời được bằng chính kết quả build và chạy, bạn đã hiểu vai trò của `src/main/resources` trong vòng đời Maven: **tài nguyên nguồn → process-resources → target/classes → đóng gói JAR → đọc từ classpath**.
+When you can answer using your own build and execution results, you understand the role of `src/main/resources` in the Maven lifecycle: **source resources → process-resources → target/classes → JAR packaging → reading from classpath**.

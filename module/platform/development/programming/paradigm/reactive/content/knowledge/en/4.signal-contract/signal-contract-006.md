@@ -1,104 +1,104 @@
-# Nguồn không tuân thủ hợp đồng và hệ quả cho bên tiêu thụ
+# Non-Compliant Sources and Consequences for Consumers
 
-Trong Reactive Streams, Publisher và Subscriber phối hợp qua một hợp đồng tín hiệu và nhu cầu dữ liệu. Hợp đồng này giúp các thành phần được viết độc lập vẫn có thể nối thành một pipeline: Subscriber yêu cầu số phần tử nó sẵn sàng nhận, Publisher phát dữ liệu theo nhu cầu đó, rồi kết thúc bằng hoàn tất hoặc lỗi. Nếu một nguồn không tuân thủ hợp đồng, các toán tử downstream có thể nhận dữ liệu sai nhịp, tín hiệu sai thứ tự hoặc trạng thái kết thúc không hợp lệ. Hậu quả có thể xuất hiện dưới dạng mất dữ liệu, xử lý trùng, lỗi khó truy vết, treo pipeline hoặc cạn tài nguyên.
+In Reactive Streams, a Publisher and Subscriber coordinate through a contract of signals and data demand. This contract allows independently written components to be connected into a pipeline: the Subscriber requests the number of elements it is ready to receive, the Publisher emits data according to that demand, and then terminates with completion or an error. If a source does not comply with the contract, downstream operators may receive data at the wrong pace, signals out of order, or invalid termination states. The consequences can manifest as lost data, duplicate processing, hard-to-trace bugs, hung pipelines, or resource exhaustion.
 
-Chủ đề này thuộc chương **Hợp đồng tín hiệu** của REACTIVE_PROGRAMMING. Module tập trung vào tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams; sau đó thực hành Mono, Flux, kết hợp toán tử, scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Hiểu cách nhận diện nguồn vi phạm hợp đồng giúp ta đánh giá đúng độ tin cậy của adapter, thư viện tích hợp và Publisher tự triển khai.
+This topic belongs to the **Signal Contract** chapter of REACTIVE_PROGRAMMING. The module focuses on reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; followed by hands-on practice with Mono, Flux, operator composition, schedulers, error handling, and pipeline testing in the Java ecosystem. Understanding how to recognize contract-violating sources helps evaluate the reliability of adapters, integration libraries, and custom Publisher implementations.
 
-## Hợp đồng tồn tại để bảo vệ bên tiêu thụ
+## The contract exists to protect the consumer
 
-Một Subscriber không cần biết Publisher dùng socket, callback, hàng đợi, luồng riêng hay bộ đếm thời gian để tạo dữ liệu. Subscriber chỉ dựa vào các quy tắc giao tiếp đã thống nhất:
+A Subscriber does not need to know whether a Publisher uses a socket, callback, queue, dedicated thread, or timer to produce data. The Subscriber relies solely on the agreed communication rules:
 
-- Publisher gọi `onSubscribe` trước các tín hiệu khác và cung cấp một `Subscription` để Subscriber điều khiển nhu cầu hoặc hủy.
-- Subscriber gọi `request(n)` để yêu cầu tối đa `n` phần tử bổ sung; nhu cầu tích lũy quyết định số `onNext` Publisher được phép phát.
-- Publisher phát các tín hiệu tuần tự cho một subscription. Các tín hiệu không được gọi chồng lấn theo cách làm mất quan hệ thứ tự.
-- Publisher kết thúc bằng tối đa một tín hiệu kết thúc: `onComplete` hoặc `onError`. Sau tín hiệu kết thúc, không được phát thêm `onNext` hay một tín hiệu kết thúc khác.
-- Phần tử `onNext` không được là `null`; lỗi được truyền qua `onError` phải là một đối tượng lỗi hợp lệ.
-- Khi Subscriber gọi `cancel`, Publisher phải dừng phát dữ liệu cho subscription đó sau khi xử lý các tín hiệu đang diễn ra theo cách phù hợp với hợp đồng.
+- The Publisher calls `onSubscribe` before any other signals and provides a `Subscription` so the Subscriber can control demand or cancel.
+- The Subscriber calls `request(n)` to request up to `n` additional elements; accumulated demand governs how many `onNext` calls the Publisher is allowed to emit.
+- The Publisher emits signals serially for a given subscription. Signals must not be invoked concurrently in a way that breaks ordering.
+- The Publisher terminates with at most one terminal signal: `onComplete` or `onError`. After a terminal signal, no more `onNext` or another terminal signal may be emitted.
+- An `onNext` element must not be `null`; an error delivered via `onError` must be a valid Throwable object.
+- When the Subscriber calls `cancel`, the Publisher must stop emitting data for that subscription after handling in-flight signals in a contract-compliant manner.
 
-Đây là những quy tắc cốt lõi để hiểu các ví dụ trong bài. Reactive Streams còn quy định chi tiết về tính an toàn luồng và hành vi của `request`/`cancel`. Khi triển khai Publisher, cần đối chiếu đầy đủ đặc tả thay vì chỉ mô phỏng các callback nhìn thấy trong một ví dụ đơn giản.
+These are the core rules for understanding the examples in this lesson. Reactive Streams also specifies details regarding thread safety and the behavior of `request`/`cancel`. When implementing a Publisher, consult the full specification rather than merely imitating the callbacks seen in a simple example.
 
-### Nhu cầu là giới hạn của lượng dữ liệu được phát
+### Demand is the limit on how much data may be emitted
 
-Giả sử Subscriber chỉ yêu cầu một phần tử:
+Suppose the Subscriber requests only one element:
 
 ```text
 Subscriber                 Publisher
     |                          |
     |------ request(1) ------->|
     |<------- onNext(A) -------|
-    |                          |  Không được tự phát B
+    |                          |  Must not emit B unrequested
 ```
 
-Publisher có thể phát ít hơn số phần tử được yêu cầu, ví dụ phát một phần tử rồi hoàn tất. Nhưng nếu nhu cầu hiện tại chỉ là một, Publisher không được phát hai phần tử. `request(n)` là số phần tử bổ sung mà Subscriber cho phép phát, không phải gợi ý tùy chọn để Publisher bỏ qua khi nguồn đang có nhiều dữ liệu.
+The Publisher may emit fewer elements than requested, for instance emitting one element and completing. However, if current demand is only one, the Publisher must not emit two elements. `request(n)` specifies the number of additional elements the Subscriber allows to be emitted, not an optional hint that the Publisher can ignore when the source has plenty of data.
 
-Khi `request` nhận giá trị không dương, đó là yêu cầu không hợp lệ theo Reactive Streams. Publisher tuân thủ đặc tả phải báo lỗi cho subscription thay vì coi số âm hoặc số không là nhu cầu hợp lệ. Nhu cầu có thể được gọi nhiều lần; Publisher cần tính đúng tổng nhu cầu còn lại và không phát vượt quá giới hạn đó.
+When `request` receives a non-positive value, that is an invalid request under Reactive Streams. A spec-compliant Publisher must signal an error to the subscription rather than treating zero or negative numbers as valid demand. Demand can be requested multiple times; the Publisher must accurately track total remaining demand and never emit beyond that limit.
 
-## Những dạng vi phạm thường gặp
+## Common types of violations
 
-Các nguồn dễ gây vi phạm thường nằm ở ranh giới tích hợp: adapter từ thư viện callback, wrapper quanh API cũ, Publisher tự viết, hoặc cầu nối giữa event bus và Reactor. Các Publisher và toán tử chuẩn trong Reactor được xây dựng để tuân thủ hợp đồng; lỗi thường xuất hiện khi mã tích hợp tự quản lý callback, luồng và hàng đợi.
+Sources prone to violations often sit at integration boundaries: adapters over callback libraries, wrappers around legacy APIs, hand-written Publishers, or bridges between an event bus and Reactor. Standard Publishers and operators in Reactor are built to comply with the contract; bugs typically appear when integration code manually manages callbacks, threads, and queues.
 
-| Vi phạm | Biểu hiện | Hệ quả với Subscriber |
+| Violation | Manifestation | Consequences for the Subscriber |
 |---|---|---|
-| Phát vượt nhu cầu | Subscriber chỉ request một nhưng nhận nhiều `onNext` | Hỏng giả định backpressure; hàng đợi hoặc bộ đệm downstream có thể tăng, dữ liệu có thể bị loại bỏ hoặc lỗi phát sinh tùy adapter |
-| Phát tín hiệu đồng thời | Nhiều luồng cùng gọi `onNext` cho một subscription mà không tuần tự hóa | Callback có thể chạy chồng lấn, trạng thái dùng chung bị race, thứ tự quan sát không còn đáng tin cậy |
-| Gọi `onSubscribe` sai | Gọi nhiều lần hoặc phát `onNext` trước khi gọi `onSubscribe` | Subscriber có thể không quản lý được subscription, request hoặc cancel; nguồn có thể tạo đăng ký trùng |
-| Kết thúc sai | Gọi cả `onComplete` và `onError`, gọi kết thúc nhiều lần, hoặc tiếp tục `onNext` sau khi kết thúc | Downstream nhận tín hiệu ngoài giao thức; lỗi đến muộn có thể bị bỏ hoặc ghi nhận như lỗi bị drop |
-| Phát `null` | Gọi `onNext(null)` | Vi phạm hợp đồng; thường dẫn đến `NullPointerException` tại ranh giới kiểm tra hoặc trong xử lý |
-| Không tôn trọng hủy | Tiếp tục tạo và gửi dữ liệu sau khi Subscriber cancel | Tốn CPU, kết nối và bộ nhớ; callback hoặc side effect không còn cần thiết vẫn tiếp tục |
-| Không bao giờ kết thúc ngoài dự kiến | Nguồn hữu hạn không gửi `onComplete`/`onError` khi công việc đã xong | Subscriber chờ mãi, tài nguyên gắn với subscription có thể bị giữ lại |
+| Emitting beyond demand | Subscriber only requested one, yet receives multiple `onNext` calls | Breaks backpressure assumptions; downstream queues or buffers may grow, data may be dropped, or errors may be raised depending on the adapter |
+| Concurrent signal emission | Multiple threads call `onNext` on one subscription without serialization | Callbacks may overlap, shared state suffers data races, and observed ordering becomes unreliable |
+| Incorrect `onSubscribe` invocation | Called multiple times or `onNext` emitted before `onSubscribe` | Subscriber may fail to manage the subscription, request, or cancel; the source may create duplicate subscriptions |
+| Invalid termination | Calling both `onComplete` and `onError`, calling terminal signals multiple times, or continuing `onNext` after termination | Downstream receives out-of-protocol signals; late errors may be ignored or logged as dropped errors |
+| Emitting `null` | Calling `onNext(null)` | Violates the contract; typically results in a `NullPointerException` at the validation boundary or during processing |
+| Ignoring cancellation | Continuing to produce and emit data after the Subscriber cancels | Wastes CPU, connections, and memory; unneeded callbacks or side effects keep running |
+| Unexpectedly never terminating | A finite source fails to send `onComplete`/`onError` once work is done | Subscriber waits indefinitely; resources tied to the subscription may be held open |
 
-Không phải mọi luồng chưa kết thúc đều vi phạm. Một Publisher có thể hợp lệ khi phát vô hạn hoặc không phát tín hiệu nào, miễn hành vi đó đúng với ý nghĩa nguồn và hợp đồng. Ví dụ `Flux.never()` chủ ý không phát `onNext`, `onComplete` hay `onError`. Vi phạm chỉ được xác định khi hành vi thực tế trái với giao thức hoặc cam kết của nguồn.
+Not every non-terminating stream is a violation. A Publisher can validly emit indefinitely or emit no signals at all, provided that behavior matches the source's semantics and the contract. For example, `Flux.never()` intentionally emits no `onNext`, `onComplete`, or `onError`. A violation is determined only when actual behavior contradicts the protocol or the source's guarantees.
 
-## Hệ quả khi Publisher phát vượt nhu cầu
+## Consequences when a Publisher emits beyond demand
 
-Backpressure cho phép Subscriber điều tiết lượng dữ liệu được yêu cầu. Nếu Publisher bỏ qua nhu cầu và tiếp tục phát, các thành phần downstream không còn có thể dựa vào giới hạn đó để kiểm soát tải. Một operator có thể phải xếp dữ liệu vào hàng đợi trong lúc consumer chưa sẵn sàng; nếu tốc độ phát cao hơn tốc độ xử lý trong thời gian dài, hàng đợi có thể tăng đến mức tốn nhiều bộ nhớ hoặc gây `OutOfMemoryError`.
+Backpressure enables a Subscriber to throttle the amount of data requested. If a Publisher ignores demand and keeps emitting, downstream components can no longer rely on that limit to control load. An operator may have to queue data while the consumer is not ready; if the emission rate exceeds the processing rate for a prolonged time, queues can grow to consume excessive memory or trigger `OutOfMemoryError`.
 
-Tùy adapter và operator ở ranh giới, phần tử vượt nhu cầu có thể bị phát hiện và chuyển thành lỗi, bị loại bỏ, bị lưu đệm hoặc làm lộ ra hành vi ngoài dự kiến. Không nên dựa vào một kết quả tình cờ như “consumer vẫn nhận đủ dữ liệu” để kết luận Publisher tuân thủ. Khi nguồn đã vi phạm giao thức, hành vi của những thành phần dựa trên giao thức có thể không còn được bảo đảm.
+Depending on the adapter and operators at the boundary, excess elements may be detected and turned into an error, dropped, buffered, or expose unexpected behavior. Do not rely on an accidental outcome like "the consumer still received all the data" to conclude that a Publisher is compliant. Once a source violates the protocol, the behavior of components relying on that protocol is no longer guaranteed.
 
-Ví dụ về cách đọc tình huống:
+Example of how to read the situation:
 
 ```text
-Nhu cầu ban đầu: request(1)
+Initial demand: request(1)
 
 Subscriber  ---------------- request(1) ----------------> Publisher
 Subscriber  <---------------- onNext(A) ----------------- Publisher
 Subscriber  <---------------- onNext(B) ----------------- Publisher
                                       ^
-                                      Vi phạm: B vượt nhu cầu
+                                      Violation: B exceeds demand
 ```
 
-Nếu `A` và `B` đều được đưa vào một hàng đợi, độ trễ xử lý có thể tăng. Nếu adapter chọn báo lỗi, pipeline kết thúc ngoài dự đoán nghiệp vụ. Nếu adapter loại bỏ `B`, ứng dụng có thể mất một sự kiện quan trọng. Do đó, giải pháp đúng bắt đầu từ việc sửa nguồn hoặc định nghĩa chính sách rõ ràng tại adapter, không phải giả định downstream sẽ tự khôi phục mọi vi phạm.
+If both `A` and `B` are placed into a queue, processing latency can increase. If the adapter chooses to signal an error, the pipeline terminates outside business expectations. If the adapter drops `B`, the application may lose an important event. Therefore, the proper fix starts by correcting the source or defining an explicit policy at the adapter, rather than assuming downstream will automatically recover from every violation.
 
-## Hệ quả khi tín hiệu không được tuần tự hóa
+## Consequences when signals are not serialized
 
-Reactive Streams yêu cầu các tín hiệu tới một Subscriber phải được tuần tự hóa. Điều này không có nghĩa mọi tín hiệu phải chạy trên cùng một thread; tín hiệu có thể được phát từ các thread khác nhau, nhưng thứ tự gọi phải có quan hệ tuần tự phù hợp và không chồng lấn.
+Reactive Streams requires signals sent to a Subscriber to be serialized. This does not mean every signal must execute on the same thread; signals may be emitted from different threads, but invocation order must maintain proper sequential ordering without overlapping.
 
-Hãy xét một event bus gọi listener từ hai thread. Nếu adapter trực tiếp chuyển từng callback thành `sink.next(event)` mà không bảo đảm tuần tự hóa theo mô hình nguồn, hai callback có thể cạnh tranh. Consumer đang cộng dồn trạng thái hoặc ghi một đối tượng mutable có thể quan sát race condition. Log có thể hiển thị thứ tự khác nhau giữa các lần chạy, khiến lỗi khó tái hiện.
+Consider an event bus invoking listeners from two threads. If an adapter directly forwards each callback into `sink.next(event)` without ensuring serialization matching the source model, two callbacks can race. A consumer accumulating state or writing to a mutable object may observe race conditions. Logs may display different orderings across runs, making bugs difficult to reproduce.
 
 ```text
-Thread A:  ---- onNext(A) bắt đầu -------- kết thúc
-Thread B:       ---- onNext(B) bắt đầu -------- kết thúc
+Thread A:  ---- onNext(A) starts -------- finishes
+Thread B:       ---- onNext(B) starts -------- finishes
                          ^
-                         Hai callback chồng lấn
+                         Two callbacks overlap
 ```
 
-Vấn đề không được giải quyết chỉ bằng cách chuyển downstream sang scheduler khác. Ranh giới nhận callback cần bảo đảm tín hiệu được tuần tự hóa trước khi phát vào pipeline. Nếu nguồn có thể gọi đồng thời, hãy dùng cơ chế sink/adapter được thiết kế cho nhiều producer hoặc một hàng đợi tuần tự hóa; nếu nguồn chỉ cho phép một producer, ghi rõ và bảo vệ giả định đó.
+The issue is not solved merely by switching downstream to another scheduler. The boundary receiving callbacks must ensure signals are serialized before emitting into the pipeline. If the source can invoke callbacks concurrently, use a sink/adapter designed for multiple producers or a serializing queue; if the source permits only one producer, document and enforce that assumption.
 
-## Hệ quả khi tín hiệu kết thúc sai
+## Consequences of invalid terminal signals
 
-`onComplete` và `onError` là hai cách kết thúc thay thế nhau cho một subscription. Khi đã gửi một trong hai, Publisher không được gửi thêm dữ liệu hoặc tín hiệu kết thúc khác. Nếu Publisher phát `onComplete` rồi mới gửi `onError`, Subscriber có thể đã giải phóng tài nguyên sau khi hoàn tất; lỗi đến sau không còn vị trí hợp lệ trong luồng. Framework có thể ghi nhận lỗi đó là lỗi bị drop để tránh làm hỏng một luồng đã kết thúc.
+`onComplete` and `onError` are mutually exclusive ways for a subscription to terminate. Once either has been sent, the Publisher must not send further data or another terminal signal. If a Publisher emits `onComplete` and then sends `onError`, the Subscriber may already have released resources after completion; the late error no longer has a valid place in the stream. The framework may record that error as dropped to avoid corrupting an already terminated stream.
 
-Tương tự, `onNext` sau `onComplete` là tín hiệu ngoài giao thức. Một consumer có thể đã chốt giao dịch, đóng file hoặc trả response cho client; dữ liệu đến muộn có thể không được xử lý, hoặc gây side effect ngoài dự kiến nếu adapter cho phép callback đi tiếp.
+Similarly, `onNext` after `onComplete` is an out-of-protocol signal. A consumer might have already committed a transaction, closed a file, or sent a response to a client; late data might go unprocessed or trigger unintended side effects if an adapter lets the callback proceed.
 
-Nếu `onSubscribe` bị gọi hai lần, Subscriber có thể nhận hai subscription cho một lần đăng ký logic. Nếu cả hai đều được request, nguồn có nguy cơ tạo dữ liệu hoặc side effect trùng. Nếu Publisher phát dữ liệu trước `onSubscribe`, Subscriber chưa có cơ hội thiết lập demand và cơ chế hủy. Đây là lỗi ở ranh giới giao thức, không phải lỗi có thể sửa bằng một `map` phía sau.
+If `onSubscribe` is called twice, the Subscriber may receive two subscriptions for a single logical subscription. If both receive requests, the source risks generating duplicate data or side effects. If a Publisher emits data before `onSubscribe`, the Subscriber has not yet had a chance to establish demand or cancellation. This is a protocol-boundary bug, not something that can be fixed with a downstream `map`.
 
-## Hủy là một phần của vòng đời tài nguyên
+## Cancellation is part of the resource lifecycle
 
-Subscriber thường hủy khi người dùng rời màn hình, request HTTP bị đóng, timeout xảy ra hoặc kết quả đã đủ. Publisher cần tôn trọng việc hủy và dừng công việc càng sớm càng tốt. Với nguồn có callback, adapter cần tháo listener; với nguồn polling, cần dừng tác vụ định kỳ; với nguồn đọc file hoặc socket, cần đóng tài nguyên phù hợp.
+Subscribers commonly cancel when a user leaves a screen, an HTTP request closes, a timeout expires, or enough results have been obtained. A Publisher must respect cancellation and stop work as soon as feasible. For callback-based sources, the adapter must remove the listener; for polling sources, it must stop periodic tasks; for file or socket readers, it must close the corresponding resources.
 
-Việc hủy không nhất thiết là một ranh giới đồng bộ tức thời. Một callback đã bắt đầu hoặc một tín hiệu đang được phát có thể cạnh tranh với thao tác cancel. Thiết kế consumer nên chịu được tình huống tín hiệu đang bay tới tại thời điểm hủy, còn Publisher phải ngừng tiếp tục tạo và phát dữ liệu sau khi xử lý hủy. Không nên coi cancel như tín hiệu `onComplete`; Subscriber không cần chờ một terminal signal để xác nhận rằng nó đã hủy.
+Cancellation is not necessarily an instantaneous synchronous boundary. A callback that has already started or a signal currently being emitted may race with the cancel operation. Consumer design should tolerate in-flight signals arriving at the time of cancellation, while the Publisher must stop producing and emitting new data after processing the cancel. Do not treat cancel as an `onComplete` signal; a Subscriber does not need to wait for a terminal signal to confirm it has cancelled.
 
-Một adapter tốt gắn vòng đời listener với vòng đời subscription. Ví dụ khái niệm:
+A well-behaved adapter binds listener lifecycle to subscription lifecycle. Conceptual example:
 
 ```java
 Flux<Event> events = Flux.create(sink -> {
@@ -109,41 +109,41 @@ Flux<Event> events = Flux.create(sink -> {
 });
 ```
 
-Khi subscription bị dispose/cancel, callback `onDispose` tháo listener để nguồn không tiếp tục giữ tham chiếu tới consumer. Ví dụ này giả định `eventSource` có API đăng ký và gỡ listener tương ứng; hệ thống thực tế cần chọn overflow strategy phù hợp nếu tốc độ callback vượt khả năng tiêu thụ. Nếu nguồn gọi listener từ nhiều thread, adapter cũng phải bảo đảm cách phát tín hiệu phù hợp với đặc tính producer.
+When the subscription is disposed/cancelled, the `onDispose` callback removes the listener so the source stops holding a reference to the consumer. This example assumes `eventSource` exposes corresponding listener registration and removal APIs; real systems must also pick an appropriate overflow strategy if callback rates exceed consumption capacity. If the source invokes listeners from multiple threads, the adapter must also ensure signal emission matches producer characteristics.
 
-## Phân biệt nguồn vi phạm với consumer xử lý chậm
+## Distinguishing a non-compliant source from a slow consumer
 
-Một Subscriber xử lý chậm không tự động là vi phạm hợp đồng. Đó là tình huống backpressure được thiết kế để xử lý: Subscriber yêu cầu dữ liệu theo khả năng của mình. Publisher tuân thủ có thể phát chậm lại, chờ demand, hoặc chỉ phát khi dữ liệu sẵn sàng.
+A slow Subscriber is not automatically a contract violation. That is the exact scenario backpressure is designed to handle: the Subscriber requests data at its own capacity. A compliant Publisher can slow down, wait for demand, or emit only when data is ready.
 
-Tương tự, một nguồn có thể phát nhanh theo nhịp bên ngoài và vẫn hợp lệ nếu adapter có chính sách tiếp nhận phù hợp với giao thức. Vấn đề xảy ra khi adapter phát vượt demand, tích lũy dữ liệu không giới hạn, hoặc âm thầm loại bỏ dữ liệu mà nghiệp vụ yêu cầu phải giữ. Cần phân biệt:
+Likewise, a source emitting quickly at an external pace can still be valid if the adapter applies an ingestion policy aligned with the protocol. Problems arise when the adapter emits beyond demand, buffers data without bound, or silently drops data that business logic requires keeping. Keep these distinct:
 
-| Tình huống | Có phải tự thân là vi phạm? | Cách xử lý |
+| Situation | Is it inherently a violation? | How to handle |
 |---|---|---|
-| Subscriber request ít vì xử lý chậm | Không | Để Publisher tuân thủ demand; đo độ trễ và throughput |
-| Nguồn hợp lệ phát ít hơn demand rồi hoàn tất | Không | Xử lý terminal signal bình thường |
-| Nguồn liên tục không gửi terminal signal | Không, nếu đó là ngữ nghĩa đã công bố | Quản lý timeout, cancel và vòng đời subscription |
-| Adapter phát nhiều `onNext` hơn demand | Có | Sửa adapter hoặc Publisher; kiểm thử giao thức |
-| Callback đồng thời được chuyển thành tín hiệu chồng lấn | Có, nếu phá vỡ tuần tự hóa | Tuần tự hóa ở ranh giới producer |
-| Buffer tăng liên tục vì consumer chậm | Chưa đủ để kết luận nguồn vi phạm | Đặt giới hạn, chính sách overflow và quan sát tải |
+| Subscriber requests small amounts due to slow processing | No | Let the Publisher honor demand; measure latency and throughput |
+| Compliant source emits fewer elements than demand and completes | No | Handle the terminal signal normally |
+| Continuous source sends no terminal signal | No, if that is its documented semantics | Manage timeouts, cancel, and subscription lifecycle |
+| Adapter emits more `onNext` calls than demand | Yes | Fix the adapter or Publisher; test protocol compliance |
+| Concurrent callbacks turned into overlapping signals | Yes, if serialization is broken | Serialize at the producer boundary |
+| Buffer grows continuously because consumer is slow | Not enough by itself to conclude source violation | Set bounds, an overflow policy, and monitor load |
 
-## Cách xây dựng adapter an toàn
+## How to build a safe adapter
 
-Khi chuyển một API callback hoặc event listener thành `Flux`, cần quyết định rõ các điểm sau:
+When converting a callback or event listener API into a `Flux`, make clear decisions on the following points:
 
-1. **Số producer:** nguồn gọi callback từ một thread hay nhiều thread? Nếu nhiều thread, adapter phải xử lý việc phát đồng thời.
-2. **Chính sách khi consumer chậm:** buffer có giới hạn, bỏ phần tử cũ, bỏ phần tử mới hay báo lỗi? Chính sách phải phù hợp với ý nghĩa nghiệp vụ.
-3. **Vòng đời:** khi subscription bị hủy, listener, timer, socket hoặc tác vụ nền nào cần được tháo dỡ?
-4. **Lỗi nguồn:** exception từ callback hoặc lỗi kết nối được chuyển thành `sink.error` như thế nào? Có bảo đảm chỉ kết thúc một lần không?
-5. **Giá trị phát:** payload có thể null không? Nếu API cũ dùng null để biểu diễn “không có dữ liệu”, adapter cần chuyển nó thành kiểu biểu diễn rõ ràng như `Optional`, một sự kiện trạng thái riêng hoặc bỏ qua theo quy tắc nghiệp vụ.
-6. **Nhu cầu:** nguồn có hỗ trợ pull/demand thật sự không? Nếu nguồn là push-only, adapter cần chính sách buffer/overflow có giới hạn thay vì giả vờ rằng `request(n)` đã điều khiển được thiết bị bên ngoài.
+1. **Producer count:** does the source invoke callbacks from one thread or multiple threads? If multiple threads, the adapter must handle concurrent emission.
+2. **Slow-consumer policy:** bounded buffer, drop oldest, drop newest, or signal error? The policy must fit business semantics.
+3. **Lifecycle:** when the subscription is cancelled, which listeners, timers, sockets, or background tasks need to be torn down?
+4. **Source errors:** how are callback exceptions or connection failures converted into `sink.error`? Is single-termination guaranteed?
+5. **Emitted values:** can payloads be null? If a legacy API uses null to represent "no data," the adapter must convert it to an explicit representation such as `Optional`, a dedicated status event, or skip it according to business rules.
+6. **Demand:** does the source truly support pull/demand? If the source is push-only, the adapter needs a bounded buffer/overflow policy rather than pretending `request(n)` throttles an external device.
 
-Trong Reactor, `Flux.create` thường phù hợp khi callback có thể đến từ nhiều thread; `Flux.push` dành cho trường hợp một producer phát tín hiệu. Chọn đúng loại sink giúp thể hiện đặc tính nguồn. Các overflow strategy như `BUFFER`, `DROP`, `LATEST` hoặc `ERROR` là chính sách tiếp nhận dữ liệu của adapter; chúng không làm cho một Publisher vốn vi phạm giao thức trở thành tuân thủ. `BUFFER` không giới hạn có thể tiêu thụ hết bộ nhớ, còn `DROP`/`LATEST` chỉ phù hợp nếu nghiệp vụ chấp nhận mất hoặc thay thế sự kiện.
+In Reactor, `Flux.create` is generally suited when callbacks can arrive from multiple threads; `Flux.push` is intended for single-producer signal emission. Choosing the right sink reflects source characteristics. Overflow strategies such as `BUFFER`, `DROP`, `LATEST`, or `ERROR` are adapter ingestion policies; they do not turn an already protocol-violating Publisher into a compliant one. Unbounded `BUFFER` can exhaust memory, while `DROP`/`LATEST` are suitable only if business logic tolerates losing or superseding events.
 
-## Kiểm thử để phát hiện giả định sai
+## Testing to uncover false assumptions
 
-Kiểm thử pipeline nên xác nhận cả dữ liệu và vòng đời: số phần tử nhận được, thứ tự, tín hiệu kết thúc, hành vi khi hủy và chính sách khi nguồn phát nhanh. `StepVerifier` giúp viết các kỳ vọng rõ ràng về demand và terminal signal. `TestPublisher` của Reactor Test có thể tạo nguồn kiểm thử, bao gồm chế độ không tuân thủ cho một số loại vi phạm, để kiểm tra adapter và consumer có phụ thuộc vào hành vi sai hay không.
+Pipeline tests should verify both data and lifecycle: element counts received, order, terminal signals, cancellation behavior, and behavior when the source emits rapidly. `StepVerifier` helps express clear expectations about demand and terminal signals. `TestPublisher` from Reactor Test can create test sources—including non-compliant modes for specific violation types—to check whether adapters and consumers depend on incorrect behavior.
 
-Ví dụ kiểm thử demand bình thường:
+Example of testing normal demand:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -165,42 +165,42 @@ class DemandContractTest {
 }
 ```
 
-Verifier bắt đầu với demand bằng không, yêu cầu một phần tử rồi yêu cầu thêm hai phần tử. Bài kiểm thử xác nhận nguồn hữu hạn chỉ phát theo demand và gửi `onComplete` sau phần tử cuối. Đây là kiểm thử hành vi của một nguồn tuân thủ; khi cần kiểm tra adapter chống lại nguồn lỗi, hãy tạo test case riêng với `TestPublisher` không tuân thủ và xác định rõ kết quả ứng dụng cần bảo đảm, chẳng hạn không xử lý trùng side effect hoặc không giữ listener sau cancel.
+The verifier starts with zero demand, requests one element, and then requests two more. The test confirms that a finite source emits strictly according to demand and sends `onComplete` after the final element. This tests a compliant source's behavior; when testing an adapter against misbehaving sources, write dedicated test cases with a non-compliant `TestPublisher` and assert the guarantees the application must uphold—such as no duplicate side effects or no retained listeners after cancellation.
 
-Không nên viết kiểm thử dựa trên giả định rằng mọi vi phạm đều được Reactor tự động sửa hoặc luôn biến thành cùng một exception. Kết quả phụ thuộc điểm vi phạm, adapter, operator và cách consumer được triển khai. Mục tiêu của test là phát hiện nguồn/adapter không đúng giao thức và xác nhận chính sách phòng vệ đã chọn.
+Do not write tests assuming Reactor will automatically fix every violation or always convert them into the exact same exception. Outcomes depend on the violation point, adapter, operators, and consumer implementation. The goal of testing is to detect non-compliant sources/adapters and validate the chosen defensive policy.
 
-## Quy trình điều tra khi nghi ngờ Publisher vi phạm
+## Investigation workflow when suspecting a Publisher violation
 
-Khi thấy phần tử bị lặp, tín hiệu đến sau khi pipeline đã kết thúc hoặc bộ nhớ tăng bất thường, hãy khoanh vùng theo thứ tự:
+When you observe duplicated elements, signals arriving after pipeline termination, or abnormal memory growth, narrow down the issue in order:
 
-1. Xác định Publisher gốc và các adapter nằm giữa nguồn với pipeline.
-2. Ghi lại `onSubscribe`, các lần `request(n)`, `onNext`, terminal signal và `cancel` tại ranh giới nguồn.
-3. Kiểm tra số phần tử phát so với tổng demand đã nhận.
-4. Kiểm tra callback có thể chạy đồng thời hoặc gọi terminal nhiều lần không.
-5. Kiểm tra listener/tác vụ nền có được tháo khi cancel hoặc dispose không.
-6. Tạo test nhỏ tái hiện vi phạm bằng Publisher hoặc `TestPublisher` kiểm thử, rồi xác nhận cách sửa ở nguồn.
+1. Identify the root Publisher and any adapters sitting between the source and the pipeline.
+2. Record `onSubscribe`, `request(n)` calls, `onNext`, terminal signals, and `cancel` at the source boundary.
+3. Compare the number of emitted elements against total demand received.
+4. Check whether callbacks can execute concurrently or invoke terminal signals multiple times.
+5. Check whether listeners/background tasks are torn down upon cancel or dispose.
+6. Create a minimal test reproducing the violation using a test Publisher or `TestPublisher`, then verify the fix at the source.
 
-Log nên bao gồm subscription/request ID, tên thread, số thứ tự phần tử và trạng thái kết thúc. Tránh ghi payload nhạy cảm hoặc log toàn bộ dữ liệu tốc độ cao; một bộ đếm và dấu thời gian thường đủ để xác định nguồn phát vượt nhu cầu hay phát đồng thời.
+Logs should include subscription/request ID, thread name, element sequence number, and termination status. Avoid logging sensitive payloads or full high-throughput data; counters and timestamps are usually enough to identify whether a source emits beyond demand or emits concurrently.
 
-## Những nhầm lẫn thường gặp
+## Common misconceptions
 
-**Cho rằng `Flux.from(publisher)` sửa mọi Publisher sai giao thức.** `Flux.from` chuyển một Publisher sang kiểu Reactor để dùng operator; nó không thể tự biết ý nghĩa nghiệp vụ để sửa mọi lỗi giao thức của nguồn.
+**Assuming `Flux.from(publisher)` fixes every protocol-violating Publisher.** `Flux.from` adapts a Publisher to a Reactor type so operators can be used; it cannot infer business semantics to repair every source protocol violation.
 
-**Dùng buffer để che giấu nguồn phát vượt demand.** Buffer có thể hấp thụ chênh lệch tốc độ trong một giới hạn, nhưng buffer không giới hạn có nguy cơ cạn bộ nhớ. Nếu nguồn vi phạm giao thức, cần sửa nguồn hoặc adapter và chọn chính sách overflow có chủ đích.
+**Using a buffer to hide a source emitting beyond demand.** A buffer can absorb rate differences up to a limit, but an unbounded buffer risks exhausting memory. If the source violates the protocol, fix the source or adapter and select an intentional overflow policy.
 
-**Cho rằng cancel đồng nghĩa với complete.** Cancel là yêu cầu từ Subscriber; complete là terminal signal từ Publisher. Hủy không cần phát `onComplete` để xác nhận.
+**Assuming cancel is synonymous with complete.** Cancel is a request from the Subscriber; complete is a terminal signal from the Publisher. Cancellation does not require emitting `onComplete` as confirmation.
 
-**Coi mọi callback muộn là vi phạm.** Callback đã bắt đầu trước khi cancel có thể đang trong quá trình hoàn tất. Cần phân biệt tín hiệu đang bay tới với nguồn tiếp tục tạo dữ liệu sau khi đã xử lý hủy.
+**Treating every late callback as a violation.** A callback that started before cancellation may be finishing up. Distinguish in-flight signals from a source continuing to produce new data after processing cancellation.
 
-**Coi consumer chậm là lỗi Publisher.** Consumer chậm là tình huống bình thường. Chỉ khi nguồn phát vượt demand hoặc phá vỡ quy tắc tín hiệu mới là vi phạm hợp đồng.
+**Blaming a slow consumer as a Publisher bug.** A slow consumer is a normal situation. Only when the source emits beyond demand or breaks signal rules is it a contract violation.
 
-## Tự kiểm tra
+## Self-check
 
-1. Subscriber chỉ gọi `request(1)` nhưng Publisher phát hai `onNext`. Quy tắc nào bị vi phạm và downstream có thể gặp những hậu quả gì?
-2. Vì sao hai thread cùng gọi `onNext` cho một Subscriber có thể làm hỏng trạng thái dùng chung dù mỗi phần tử đều hợp lệ?
-3. Publisher đã gọi `onComplete` rồi tiếp tục gọi `onNext`. Vì sao Subscriber không thể coi phần tử đến sau là dữ liệu bình thường?
-4. Một Subscriber cancel nhưng nguồn callback vẫn tiếp tục giữ listener và tạo sự kiện. Adapter cần bổ sung cơ chế vòng đời nào?
-5. Khi nào `BUFFER`, `DROP` hoặc `LATEST` là chính sách hợp lý cho nguồn push-only? Vì sao chúng không thay thế việc tuân thủ Reactive Streams?
-6. Một Publisher không bao giờ kết thúc có nhất thiết vi phạm hợp đồng không? Nêu một trường hợp hợp lệ và một trường hợp ứng dụng cần điều tra.
+1. A Subscriber calls only `request(1)`, yet the Publisher emits two `onNext` signals. Which rule is violated and what consequences can downstream face?
+2. Why can two threads calling `onNext` on the same Subscriber corrupt shared state even if each individual element is valid?
+3. A Publisher calls `onComplete` and then continues calling `onNext`. Why can the Subscriber not treat the late element as normal data?
+4. A Subscriber cancels, yet a callback source keeps its listener registered and continues producing events. What lifecycle mechanism does the adapter need to add?
+5. When is `BUFFER`, `DROP`, or `LATEST` a reasonable policy for a push-only source? Why do they not replace Reactive Streams compliance?
+6. Does a Publisher that never terminates necessarily violate the contract? Give one valid case and one case the application needs to investigate.
 
-Khi kiểm tra được demand, thứ tự tín hiệu, terminal signal và vòng đời cancel tại ranh giới nguồn, bạn có thể xác định Publisher nào đang vi phạm hợp đồng, đánh giá đúng tác động tới consumer và xây dựng adapter có chính sách tải, lỗi và dọn dẹp tài nguyên rõ ràng.
+When you inspect demand, signal ordering, terminal signals, and the cancellation lifecycle at the source boundary, you can identify which Publisher is violating the contract, accurately assess the impact on consumers, and build adapters with clear load, error, and resource-cleanup policies.

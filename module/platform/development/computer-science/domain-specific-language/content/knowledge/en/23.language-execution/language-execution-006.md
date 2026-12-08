@@ -1,8 +1,8 @@
-# Giao dịch
+# Transactions
 
-Trong một **Domain-Specific Language (DSL)** dùng để mô tả nghiệp vụ, workflow, truy vấn hoặc thao tác dữ liệu, một lệnh thường không chỉ tính ra một giá trị. Nó có thể đọc nhiều bản ghi, cập nhật trạng thái, tạo đơn hàng, ghi nhận thanh toán hoặc phát sinh sự kiện. Nếu chương trình dừng giữa chừng, hệ thống có thể bị để lại ở trạng thái chỉ hoàn thành một phần. **Giao dịch (transaction)** cung cấp một ranh giới để nhóm nhiều thao tác thành một đơn vị xử lý có kết quả nhất quán.
+In a **Domain-Specific Language (DSL)** used to describe business logic, workflows, queries, or data operations, a command often does more than compute a single value. It may read multiple records, update state, create orders, record payments, or emit events. If the program stops partway through, the system can be left in a partially completed state. **Transactions** provide a boundary to group multiple operations into a single processing unit with a consistent outcome.
 
-Ví dụ, một DSL xử lý chuyển tiền có thể mô tả:
+For example, a DSL handling fund transfers might describe:
 
 ~~~text
 transaction "transfer" {
@@ -12,26 +12,26 @@ transaction "transfer" {
 }
 ~~~
 
-Ý định của giao dịch là khoản tiền được trừ ở tài khoản nguồn, cộng ở tài khoản đích và ghi nhận lịch sử chuyển tiền như một đơn vị. Nếu một thao tác thất bại trước khi giao dịch hoàn tất, hệ thống cần xử lý theo chính sách đã định để không giữ lại một phần cập nhật.
+The intent of the transaction is that the amount is deducted from the source account, added to the destination account, and the transfer history is recorded as one unit. If an operation fails before the transaction completes, the system must handle it according to the defined policy so partial updates are not retained.
 
-Trong ngữ cảnh thực thi DSL, giao dịch là hợp đồng giữa ngôn ngữ, runtime và các dịch vụ mà chương trình sử dụng. Nó xác định thao tác nào thuộc cùng một đơn vị, khi nào thay đổi trở nên có hiệu lực, cách xử lý lỗi và cách phối hợp với dữ liệu hoặc hệ thống bên ngoài.
+In the context of DSL execution, a transaction is a contract among the language, the runtime, and the services the program uses. It specifies which operations belong to the same unit, when changes take effect, how errors are handled, and how to coordinate with external data or systems.
 
-## 1. Giao dịch là gì?
+## 1. What is a Transaction?
 
-**Transaction** là một đơn vị công việc gồm một hoặc nhiều thao tác được quản lý như một thể thống nhất. Hệ thống thường cung cấp hai kết quả chính:
+A **transaction** is a unit of work comprising one or more operations managed as a single whole. The system typically provides two primary outcomes:
 
-- **Commit:** xác nhận giao dịch thành công và làm cho các thay đổi được chấp nhận theo chính sách lưu trữ.
-- **Rollback:** hủy các thay đổi chưa được commit và đưa dữ liệu được quản lý về trạng thái phù hợp trước giao dịch.
+- **Commit:** confirms the transaction succeeded and makes the changes accepted according to the storage policy.
+- **Rollback:** discards uncommitted changes and returns managed data to an appropriate pre-transaction state.
 
-Một giao dịch thường có trình tự:
+A transaction typically follows this sequence:
 
-1. Bắt đầu giao dịch.
-2. Đọc dữ liệu và thực hiện các thao tác.
-3. Kiểm tra các điều kiện và bất biến.
-4. Commit nếu tất cả điều kiện cần thiết được thỏa mãn.
-5. Rollback nếu có lỗi hoặc điều kiện không đạt.
+1. Begin the transaction.
+2. Read data and perform operations.
+3. Verify conditions and invariants.
+4. Commit if all required conditions are satisfied.
+5. Roll back if an error occurs or conditions are not met.
 
-Trong DSL, ranh giới giao dịch có thể được thể hiện bằng block, câu lệnh hoặc annotation:
+In a DSL, transaction boundaries can be expressed via blocks, statements, or annotations:
 
 ~~~text
 transaction {
@@ -42,15 +42,15 @@ transaction {
 }
 ~~~
 
-Đây là cú pháp minh họa. Một DSL khác có thể không cho người viết gọi commit tường minh; runtime tự commit khi block kết thúc bình thường và rollback khi block ném lỗi.
+This syntax is illustrative. Another DSL might not let authors call `commit` explicitly; the runtime automatically commits when the block exits normally and rolls back when the block throws an error.
 
-Giao dịch không nhất thiết chỉ liên quan đến database. Nó có thể quản lý một tập thay đổi trong bộ nhớ, một nhóm thao tác trên kho dữ liệu, một quy trình cập nhật trạng thái hoặc một workflow phân tán. Tuy nhiên, mức bảo đảm khác nhau tùy tài nguyên và cơ chế tham gia giao dịch.
+Transactions are not necessarily tied only to databases. They can manage a set of in-memory changes, a group of operations on a data store, a state update process, or a distributed workflow. However, the level of guarantee varies depending on the participating resources and mechanisms.
 
-## 2. Vì sao DSL cần hỗ trợ giao dịch?
+## 2. Why Do DSLs Need Transaction Support?
 
-DSL thường giúp người dùng mô tả nghiệp vụ ở mức cao. Khi một quy tắc hoặc workflow gồm nhiều thao tác có liên quan, ngôn ngữ cần biểu diễn cách chúng thành công hoặc thất bại cùng nhau.
+DSLs typically let users describe business logic at a high level. When a rule or workflow comprises multiple related operations, the language needs to express how they succeed or fail together.
 
-Ví dụ quy trình tạo đơn hàng:
+Example order creation process:
 
 ~~~text
 process order(input) {
@@ -61,29 +61,29 @@ process order(input) {
 }
 ~~~
 
-Nếu thanh toán thất bại sau khi kho đã giữ hàng, hệ thống cần biết có phải giải phóng hàng đã giữ hay không. Nếu tạo đơn thành công nhưng bước xác nhận thất bại, trạng thái đơn hàng cần được xử lý thế nào? Những câu hỏi đó là vấn đề giao dịch và điều phối, không chỉ là vấn đề cú pháp.
+If payment fails after the warehouse has reserved stock, the system needs to know whether the reserved stock must be released. If order creation succeeds yet the confirmation step fails, how should order status be handled? Those questions are transaction and orchestration problems, not merely syntax problems.
 
-Hỗ trợ giao dịch giúp DSL:
+Supporting transactions helps a DSL:
 
-- Nhóm thao tác dữ liệu thành một đơn vị nghiệp vụ.
-- Bảo vệ các bất biến khi cập nhật nhiều bản ghi.
-- Xác định hành vi khi một bước thất bại.
-- Quản lý xung đột giữa các lần thực thi đồng thời.
-- Phối hợp cập nhật dữ liệu và phát sự kiện.
-- Làm rõ trách nhiệm của runtime và ứng dụng chủ.
-- Cung cấp cách viết nhất quán cho các thao tác có tính nguyên tử.
+- Group data operations into one business unit.
+- Protect invariants when updating multiple records.
+- Specify behavior when a step fails.
+- Manage conflicts between concurrent executions.
+- Coordinate data updates and event emission.
+- Clarify responsibilities between the runtime and the host application.
+- Provide a consistent notation for atomic operations.
 
-Không phải mọi thao tác trong DSL đều cần transaction. Một biểu thức thuần chỉ tính giá trị thường không cần ranh giới commit. Giao dịch có ý nghĩa khi có trạng thái hoặc hiệu ứng cần được quản lý theo một đơn vị.
+Not every operation in a DSL needs a transaction. A pure expression that only computes a value typically needs no commit boundary. Transactions matter when state or effects must be managed as a unit.
 
-## 3. Bốn thuộc tính ACID
+## 3. The Four ACID Properties
 
-Các hệ quản trị giao dịch thường mô tả bốn thuộc tính ACID: Atomicity, Consistency, Isolation và Durability. Đây là một mô hình quan trọng khi thiết kế transaction trong DSL, đặc biệt khi runtime làm việc với cơ sở dữ liệu.
+Transaction management systems typically describe four ACID properties: Atomicity, Consistency, Isolation, and Durability. This is an essential model when designing transactions in a DSL, especially when the runtime interacts with databases.
 
-### 3.1. Atomicity — Tính nguyên tử
+### 3.1. Atomicity
 
-Tính nguyên tử có nghĩa giao dịch được chấp nhận như một đơn vị: các thay đổi thuộc giao dịch cùng được commit hoặc được rollback theo khả năng của hệ thống tham gia.
+Atomicity means the transaction is accepted as a single unit: changes belonging to the transaction are committed together or rolled back according to the capabilities of participating systems.
 
-Ví dụ chuyển tiền:
+Fund transfer example:
 
 ~~~text
 transaction {
@@ -92,55 +92,55 @@ transaction {
 }
 ~~~
 
-Nếu withdraw thành công nhưng deposit thất bại, hệ thống không được để khoản tiền bị trừ mà không được cộng vào tài khoản đích. Một transaction manager có thể rollback cả hai cập nhật nếu chúng nằm trong cùng một transaction resource hỗ trợ atomic commit.
+If `withdraw` succeeds but `deposit` fails, the system must not leave money deducted without crediting the destination account. A transaction manager can roll back both updates if they reside within the same transaction resource supporting atomic commit.
 
-Atomicity không tự động hoàn tác được email đã gửi, tin nhắn đã phát ra ngoài hoặc thao tác trên một API không hỗ trợ rollback. Với những side effect đó, cần thiết kế cơ chế khác như outbox, retry hoặc saga compensation.
+Atomicity cannot automatically undo an email already sent, a message already published externally, or an operation on an API that does not support rollback. For such side effects, other mechanisms like outbox, retries, or saga compensation must be designed.
 
-### 3.2. Consistency — Tính nhất quán
+### 3.2. Consistency
 
-Consistency nghĩa là giao dịch phải đưa hệ thống từ một trạng thái hợp lệ sang một trạng thái hợp lệ khác, theo các invariant được xác định.
+Consistency means a transaction must move the system from one valid state to another valid state, adhering to defined invariants.
 
-Ví dụ:
+Example:
 
 ~~~text
 invariant account.balance >= 0
 invariant order.total == sum(order.items.amount)
 ~~~
 
-Một giao dịch cập nhật số dư phải bảo đảm số dư không âm nếu đó là quy tắc miền. Một giao dịch cập nhật đơn hàng phải giữ tổng tiền khớp với các dòng hàng và chiết khấu.
+A transaction updating a balance must ensure the balance remains non-negative if that is a domain rule. A transaction updating an order must keep the total matching line items and discounts.
 
-Database constraint có thể bảo vệ một phần invariant, nhưng DSL thường cần kiểm tra thêm các quy tắc nghiệp vụ. Runtime phải xác định kiểm tra diễn ra trước commit, ở database hay trong một service miền.
+Database constraints can protect some invariants, while DSLs often need to verify additional business rules. The runtime must determine whether checks occur before commit, in the database, or inside a domain service.
 
-### 3.3. Isolation — Tính cô lập
+### 3.3. Isolation
 
-Isolation kiểm soát cách các giao dịch đồng thời nhìn thấy thay đổi của nhau. Mục tiêu là ngăn các lần thực thi tương tác theo cách tạo ra trạng thái không hợp lệ.
+Isolation controls how concurrent transactions observe each other's changes. The goal is to prevent executions from interleaving in ways that produce invalid states.
 
-Ví dụ, hai yêu cầu cùng đọc số lượng tồn kho là 1 rồi cùng đặt mua một sản phẩm. Nếu cả hai cùng quyết định có thể đặt hàng dựa trên cùng dữ liệu cũ, hệ thống có thể bán vượt số lượng.
+For example, two requests both read an inventory count of 1 and both place an order for one item. If both decide they can place the order based on the same stale data, the system may oversell inventory.
 
-Isolation không nhất thiết có nghĩa mọi giao dịch phải chạy tuần tự hoàn toàn. Hệ thống có thể dùng khóa, MVCC hoặc phát hiện xung đột để đạt mức cô lập được công bố.
+Isolation does not necessarily mean every transaction must run strictly serially. Systems can use locks, MVCC, or conflict detection to achieve the advertised isolation level.
 
-### 3.4. Durability — Tính bền vững
+### 3.4. Durability
 
-Durability nghĩa là sau khi commit thành công, thay đổi được lưu bền vững theo cam kết của hệ thống, kể cả khi tiến trình hoặc máy chủ gặp sự cố.
+Durability means that after a successful commit, changes are stored persistently per the system's guarantees, even if the process or server crashes.
 
-Runtime DSL thường không tự bảo đảm durability. Nó dựa vào database, log bền vững hoặc dịch vụ lưu trữ tham gia giao dịch. Khi runtime báo commit thành công, cần hiểu chính xác dịch vụ lưu trữ đã xác nhận điều gì.
+A DSL runtime typically does not guarantee durability on its own. It relies on the database, durable log, or storage service participating in the transaction. When the runtime reports a successful commit, it is critical to understand exactly what the storage service confirmed.
 
-### 3.5. Tóm tắt ACID
+### 3.5. ACID Summary
 
-| Thuộc tính | Câu hỏi cần trả lời | Ví dụ |
+| Property | Question to Answer | Example |
 |---|---|---|
-| Atomicity | Các thay đổi có được chấp nhận hoặc hủy như một đơn vị không? | Không trừ tiền nếu không thể ghi có |
-| Consistency | Trạng thái sau giao dịch có giữ invariant không? | Số dư không âm |
-| Isolation | Giao dịch đồng thời có nhìn thấy nhau theo quy tắc nào? | Không bán vượt tồn kho |
-| Durability | Commit thành công có tồn tại sau sự cố không? | Đơn hàng đã commit vẫn được lưu |
+| Atomicity | Are changes accepted or discarded as a unit? | Do not debit if unable to credit |
+| Consistency | Does post-transaction state preserve invariants? | Balance is non-negative |
+| Isolation | By what rules do concurrent transactions see each other? | No overselling inventory |
+| Durability | Does a successful commit survive a crash? | Committed order remains saved |
 
-ACID là tập bảo đảm của cơ chế giao dịch, không phải một từ khóa cú pháp. Việc DSL có block transaction không tự động chứng minh runtime hoặc database thực hiện đủ cả bốn thuộc tính.
+ACID is a set of guarantees provided by a transaction mechanism, not a syntax keyword. Having a `transaction` block in a DSL does not automatically prove that the runtime or database delivers all four properties.
 
-## 4. Ranh giới giao dịch trong DSL
+## 4. Transaction Boundaries in a DSL
 
-Ranh giới giao dịch xác định thao tác nào thuộc cùng một đơn vị commit hoặc rollback. Thiết kế ranh giới cần phù hợp với đơn vị nghiệp vụ và giới hạn của tài nguyên lưu trữ.
+A transaction boundary defines which operations belong to the same unit of commit or rollback. Boundary design should align with business units and the limits of storage resources.
 
-Ví dụ:
+Example:
 
 ~~~text
 transaction "confirm-order" {
@@ -151,11 +151,11 @@ transaction "confirm-order" {
 }
 ~~~
 
-Trong ví dụ này, việc giữ hàng và chuyển trạng thái đơn hàng cần được xem xét cùng nhau. Nếu hai thao tác cùng dùng một database transaction, chúng có thể commit nguyên tử. Nếu reserveInventory gọi một dịch vụ kho độc lập, một transaction database đơn lẻ không thể tự bảo đảm atomicity xuyên hai hệ thống.
+In this example, reserving inventory and transitioning order status must be considered together. If both operations share a single database transaction, they can commit atomically. If `reserveInventory` calls an independent inventory service, a single database transaction cannot guarantee atomicity across both systems by itself.
 
-### 4.1. Transaction block
+### 4.1. Transaction Blocks
 
-Một cú pháp block thường giúp người đọc nhìn thấy phạm vi:
+Block syntax typically makes scope visible to readers:
 
 ~~~text
 transaction {
@@ -165,17 +165,17 @@ transaction {
 }
 ~~~
 
-Runtime có thể tự động:
+The runtime can automatically:
 
-- Mở transaction trước khi chạy block.
-- Gắn transaction context vào các lời gọi bên trong.
-- Commit khi block kết thúc bình thường.
-- Rollback khi có exception hoặc lỗi được quy định là fatal.
-- Giải phóng khóa và tài nguyên khi kết thúc.
+- Open a transaction before running the block.
+- Attach the transaction context to calls inside.
+- Commit when the block finishes normally.
+- Roll back on exceptions or errors designated as fatal.
+- Release locks and resources on exit.
 
-### 4.2. Commit tường minh và commit tự động
+### 4.2. Explicit Commit vs. Auto-Commit
 
-**Commit tường minh** cho phép chương trình chỉ ra điểm xác nhận:
+**Explicit commit** allows the program to indicate the confirmation point:
 
 ~~~text
 transaction {
@@ -185,7 +185,7 @@ transaction {
 }
 ~~~
 
-**Commit tự động** thường dùng quy tắc: kết thúc block bình thường thì commit; thoát do lỗi thì rollback:
+**Auto-commit** typically uses the rule: normal block exit commits; error exit rolls back:
 
 ~~~text
 transaction {
@@ -194,19 +194,19 @@ transaction {
 }
 ~~~
 
-Commit tự động làm cú pháp gọn hơn và giảm nguy cơ quên commit. Commit tường minh có thể hữu ích khi DSL có nhiều nhánh hoặc cần biểu diễn rõ thời điểm xác nhận. Dù chọn cách nào, hành vi khi return, break, cancellation và exception phải được xác định.
+Auto-commit makes syntax cleaner and reduces the risk of forgetting to commit. Explicit commit can be useful when a DSL has multiple branches or needs to express confirmation timing explicitly. Whichever option is chosen, behavior on `return`, `break`, cancellation, and exceptions must be specified.
 
-### 4.3. Ranh giới quá rộng hoặc quá hẹp
+### 4.3. Overly Broad or Overly Narrow Boundaries
 
-Giao dịch quá rộng có thể giữ khóa lâu, tăng xung đột và làm rollback nhiều công việc. Giao dịch quá hẹp có thể để lộ trạng thái trung gian không hợp lệ.
+An overly broad transaction can hold locks too long, increase contention, and roll back excessive work. An overly narrow transaction can expose invalid intermediate states.
 
-Ví dụ, nếu cập nhật từng dòng đơn hàng trong một transaction riêng, người đọc khác có thể nhìn thấy đơn hàng mới chỉ có một phần dòng hàng. Nếu toàn bộ quy trình gồm gọi API bên ngoài kéo dài nhiều phút được giữ trong một database transaction, khóa có thể bị giữ quá lâu.
+For example, if each order line item updates in a separate transaction, another reader might observe an order with only partial line items. If an entire process involving external API calls lasting several minutes is held inside one database transaction, locks may be held far too long.
 
-Ranh giới tốt nên bao phủ những cập nhật cần nguyên tử với nhau và giữ thời gian thực thi ngắn nhất có thể.
+Good boundaries should encompass updates that must be atomic together and keep execution duration as short as possible.
 
-## 5. Vòng đời của một giao dịch
+## 5. Lifecycle of a Transaction
 
-Một transaction thường trải qua các trạng thái:
+A transaction typically passes through these states:
 
 ~~~mermaid
 stateDiagram-v2
@@ -220,17 +220,17 @@ stateDiagram-v2
     RolledBack --> [*]
 ~~~
 
-Ý nghĩa:
+Meanings:
 
-- **Active:** các thao tác được thực hiện trong transaction context.
-- **Preparing:** runtime hoặc resource participant kiểm tra điều kiện commit.
-- **Committed:** các thay đổi được xác nhận.
-- **RollingBack:** hệ thống đang hoàn tác các thay đổi có thể rollback.
-- **RolledBack:** giao dịch đã bị hủy.
+- **Active:** operations execute within the transaction context.
+- **Preparing:** the runtime or resource participants check commit conditions.
+- **Committed:** changes are confirmed.
+- **RollingBack:** the system is undoing rollback-capable changes.
+- **RolledBack:** the transaction has been discarded.
 
-Một số database có thêm trạng thái như prepared, failed hoặc in-doubt trong distributed transaction. DSL không nhất thiết phải expose tất cả trạng thái nội bộ, nhưng runtime cần xử lý chúng.
+Some databases have additional states such as `prepared`, `failed`, or `in-doubt` in distributed transactions. A DSL does not necessarily expose all internal states, yet the runtime must handle them.
 
-### 5.1. Pseudocode của transaction manager
+### 5.1. Transaction Manager Pseudocode
 
 ~~~text
 executeTransaction(block):
@@ -247,26 +247,26 @@ executeTransaction(block):
         transactionManager.release(tx)
 ~~~
 
-Đây là mã giả. Một implementation thực tế cần xử lý lỗi trong commit, lỗi trong rollback, cancellation, timeout và trạng thái không xác định khi kết nối bị ngắt đúng lúc server đang commit.
+This is pseudocode. A real implementation must handle errors during commit, errors during rollback, cancellation, timeouts, and indeterminate states when the connection drops right as the server commits.
 
-## 6. Commit và rollback
+## 6. Commit and Rollback
 
 ### 6.1. Commit
 
-Commit là bước yêu cầu hệ thống xác nhận những thay đổi đã thực hiện. Trước khi commit, runtime có thể chạy:
+Commit is the step asking the system to confirm the changes made. Before committing, the runtime may run:
 
-- Kiểm tra invariant nghiệp vụ.
-- Kiểm tra constraint.
-- Xác thực read/write set.
-- Kiểm tra xung đột đồng thời.
-- Chuẩn bị ghi log hoặc dữ liệu bền vững.
-- Yêu cầu các resource participant xác nhận.
+- Business invariant checks.
+- Constraint checks.
+- Read/write set validation.
+- Concurrency conflict checks.
+- Preparing log or durable storage writes.
+- Asking resource participants to confirm.
 
-Khi commit thành công, runtime có thể trả kết quả cho caller hoặc phát thông báo theo chính sách đã thiết kế.
+Upon successful commit, the runtime can return the result to the caller or emit notifications per the designed policy.
 
 ### 6.2. Rollback
 
-Rollback hủy các thay đổi chưa commit trong phạm vi tài nguyên hỗ trợ rollback. Ví dụ:
+Rollback discards uncommitted changes within the scope of rollback-capable resources. Example:
 
 ~~~text
 transaction {
@@ -279,35 +279,35 @@ transaction {
 }
 ~~~
 
-Nếu rollback là lệnh tường minh, DSL cần quy định block kết thúc như thế nào sau lệnh đó: dừng ngay, trả một kết quả đặc biệt hay cho phép nhánh xử lý khác. Không nên để lệnh rollback tiếp tục chạy các thao tác ghi như thể transaction vẫn hoạt động.
+If `rollback` is an explicit statement, the DSL must define how the block terminates afterward: stop immediately, return a special result, or allow another handling branch. A `rollback` statement should not allow subsequent write operations to keep running as if the transaction were still active.
 
-### 6.3. Lỗi trong lúc commit
+### 6.3. Errors During Commit
 
-Một trường hợp khó là client gửi yêu cầu commit nhưng mất kết nối trước khi nhận phản hồi. Client không biết transaction đã commit hay chưa. Đây là **kết quả không xác định (in-doubt outcome)**.
+A difficult scenario is when a client sends a commit request and loses connection before receiving a response. The client does not know whether the transaction committed. This is an **in-doubt outcome**.
 
-Không nên tự động kết luận rằng commit thất bại chỉ vì không nhận được response. Hệ thống có thể cần transaction ID, idempotency key hoặc truy vấn trạng thái để xác định kết quả.
+One should not automatically conclude that commit failed merely because no response arrived. The system may need a transaction ID, idempotency key, or status query to determine the outcome.
 
-## 7. Isolation và các bất thường đồng thời
+## 7. Isolation and Concurrency Anomalies
 
-Khi nhiều transaction chạy cùng lúc, việc đọc và ghi có thể xen kẽ. Isolation level mô tả mức độ mà các giao dịch được cô lập.
+When multiple transactions run concurrently, reads and writes can interleave. Isolation levels describe the degree to which transactions are isolated.
 
-### 7.1. Dirty read
+### 7.1. Dirty Read
 
-Một transaction đọc dữ liệu do transaction khác ghi nhưng chưa commit. Nếu transaction ghi sau đó rollback, transaction đọc đã sử dụng dữ liệu không bao giờ được xác nhận.
+A transaction reads data written by another transaction that has not yet committed. If the writing transaction later rolls back, the reading transaction used data that was never confirmed.
 
-### 7.2. Non-repeatable read
+### 7.2. Non-Repeatable Read
 
-Một transaction đọc cùng một bản ghi hai lần nhưng nhận giá trị khác nhau vì transaction khác đã commit cập nhật ở giữa.
+A transaction reads the same record twice and receives different values because another transaction committed an update in between.
 
-### 7.3. Phantom read
+### 7.3. Phantom Read
 
-Một transaction chạy lại truy vấn theo điều kiện và nhận thêm hoặc mất các dòng vì transaction khác chèn hoặc xóa dữ liệu phù hợp với điều kiện đó.
+A transaction reruns a conditional query and sees additional or missing rows because another transaction inserted or deleted data matching that condition.
 
-### 7.4. Lost update
+### 7.4. Lost Update
 
-Hai transaction cùng đọc một giá trị, tính giá trị mới rồi ghi đè nhau. Một cập nhật có thể bị mất nếu không có khóa hoặc kiểm tra version.
+Two transactions both read a value, compute a new value, and overwrite each other. An update can be lost without locking or version checking.
 
-Ví dụ:
+Example:
 
 ~~~text
 T1 reads balance = 100
@@ -316,26 +316,26 @@ T1 writes balance = 90
 T2 writes balance = 80
 ~~~
 
-Nếu mục tiêu là trừ 10 và trừ 20, kết quả đúng có thể phải là 70. Ghi đè tuần tự theo dữ liệu cũ tạo kết quả sai.
+If the intent was to subtract 10 and subtract 20, the right answer should be 70. Sequential overwrites based on stale reads yield the wrong result.
 
-### 7.5. Write skew
+### 7.5. Write Skew
 
-Hai transaction đọc cùng một tập dữ liệu, mỗi transaction cập nhật một bản ghi khác nhau và cả hai cùng thỏa điều kiện dựa trên snapshot cũ. Kết quả kết hợp có thể vi phạm invariant.
+Two transactions read the same dataset, each updates a different record, and both satisfy a condition based on the stale snapshot. The combined outcome can violate an invariant.
 
-Ví dụ, quy tắc yêu cầu luôn có ít nhất một bác sĩ trực. Hai transaction đồng thời kiểm tra người còn lại vẫn trực rồi mỗi transaction tắt lịch trực của chính mình. Nếu không có cơ chế cô lập đủ mạnh, cả hai có thể commit và không còn ai trực.
+For instance, a rule requires at least one doctor on call at all times. Two concurrent transactions verify the other doctor is still on call and each turns off their own on-call status. Without sufficiently strong isolation, both can commit and leave zero doctors on call.
 
-## 8. Isolation level
+## 8. Isolation Levels
 
-Các database thường cung cấp một số mức cô lập. Tên và bảo đảm chính xác có thể khác giữa hệ quản trị.
+Databases typically provide several isolation levels. Exact names and guarantees can vary across database engines.
 
-| Mức | Ý tưởng | Đánh đổi thường gặp |
+| Level | Idea | Common Trade-off |
 |---|---|---|
-| Read Uncommitted | Có thể đọc dữ liệu chưa commit | Cho phép nhiều bất thường |
-| Read Committed | Chỉ đọc dữ liệu đã commit | Cùng một transaction có thể đọc hai giá trị khác nhau |
-| Repeatable Read | Bảo vệ việc đọc lặp lại theo định nghĩa của hệ thống | Phantom hoặc write skew có thể còn tùy engine |
-| Serializable | Kết quả tương đương một thứ tự chạy tuần tự | Có thể tăng khóa, xung đột hoặc retry |
+| Read Uncommitted | Can read uncommitted data | Permits many anomalies |
+| Read Committed | Reads only committed data | Same transaction may read two different values |
+| Repeatable Read | Protects repeated reads per system definition | Phantoms or write skew may remain depending on engine |
+| Serializable | Outcome equivalent to some serial execution order | May increase locking, conflicts, or retries |
 
-DSL có thể cho phép chỉ định isolation:
+A DSL may allow specifying isolation:
 
 ~~~text
 transaction isolation serializable {
@@ -345,27 +345,27 @@ transaction isolation serializable {
 }
 ~~~
 
-Đây là cú pháp minh họa. Runtime cần chuyển lựa chọn này tới resource manager và phải báo nếu backend không hỗ trợ mức yêu cầu. Không nên âm thầm hạ xuống một mức yếu hơn mà không có chính sách rõ ràng.
+This syntax is illustrative. The runtime must pass this choice to the resource manager and report an error if the backend does not support the requested level. It should not silently downgrade to a weaker level without an explicit policy.
 
 ### 8.1. Serializable
 
-Serializable là mức bảo đảm mạnh: kết quả của các transaction đồng thời tương đương với một thứ tự thực hiện tuần tự nào đó. Cơ chế thực tế có thể dùng locking, serialization validation hoặc phương pháp khác.
+Serializable is a strong guarantee: the result of concurrent transactions is equivalent to some serial execution order. Actual mechanisms may use locking, serialization validation, or other methods.
 
-### 8.2. Snapshot isolation
+### 8.2. Snapshot Isolation
 
-Snapshot isolation thường cho transaction đọc một snapshot nhất quán tại một thời điểm. Nó giảm nhiều xung đột đọc nhưng không đồng nghĩa với serializable trong mọi trường hợp; write skew vẫn có thể xảy ra.
+Snapshot isolation typically lets a transaction read a consistent snapshot at a point in time. It reduces many read conflicts yet is not equivalent to serializable in all cases; write skew can still happen.
 
-### 8.3. Chọn isolation theo invariant
+### 8.3. Choosing Isolation Based on Invariants
 
-Không nên chọn mức isolation chỉ dựa vào tốc độ. Cần xác định invariant nào phải giữ, loại anomaly nào có thể làm vi phạm nó và database/runtime cung cấp bảo đảm nào. Một số thao tác cần atomic update hoặc constraint ở database thay vì chỉ đọc rồi kiểm tra trong DSL.
+Isolation levels should not be chosen solely for speed. One must identify which invariants must hold, which anomalies could violate them, and which guarantees the database/runtime provides. Some operations require atomic updates or database constraints instead of simply reading and checking in the DSL.
 
-## 9. Locking và MVCC
+## 9. Locking and MVCC
 
-Runtime thường dựa vào database hoặc transaction resource để điều phối truy cập đồng thời.
+Runtimes typically rely on databases or transaction resources to coordinate concurrent access.
 
-### 9.1. Pessimistic locking
+### 9.1. Pessimistic Locking
 
-Pessimistic locking giả định xung đột có thể xảy ra và khóa tài nguyên trước hoặc trong lúc cập nhật.
+Pessimistic locking assumes conflicts may occur and locks resources before or during updates.
 
 ~~~text
 transaction {
@@ -375,13 +375,13 @@ transaction {
 }
 ~~~
 
-Khóa giúp ngăn transaction khác sửa cùng tài nguyên theo cách không tương thích trong thời gian khóa. Tuy nhiên, khóa lâu có thể gây chờ, deadlock và giảm throughput.
+Locks prevent other transactions from incompatibly modifying the same resource while held. However, long locks can cause waiting, deadlocks, and lower throughput.
 
-### 9.2. Optimistic concurrency control
+### 9.2. Optimistic Concurrency Control
 
-Optimistic concurrency control cho phép nhiều transaction làm việc mà chưa khóa độc quyền ngay từ đầu. Khi ghi, hệ thống kiểm tra version hoặc read/write set để phát hiện xung đột.
+Optimistic concurrency control allows multiple transactions to work without acquiring exclusive locks upfront. On write, the system checks versions or read/write sets to detect conflicts.
 
-Ví dụ:
+Example:
 
 ~~~text
 transaction {
@@ -395,41 +395,41 @@ transaction {
 }
 ~~~
 
-Nếu version đã thay đổi, update thất bại và transaction có thể được thử lại theo chính sách.
+If the version has changed, the update fails and the transaction can be retried per policy.
 
 ### 9.3. MVCC
 
-Multi-Version Concurrency Control lưu nhiều phiên bản dữ liệu để reader có thể đọc snapshot trong khi writer tạo phiên bản mới. MVCC có thể tăng concurrency, nhưng vẫn cần quy tắc phát hiện xung đột và dọn phiên bản cũ.
+Multi-Version Concurrency Control maintains multiple versions of data so readers can read snapshots while writers create new versions. MVCC can increase concurrency, though conflict detection and old-version cleanup rules are still needed.
 
-DSL thường không cần expose chi tiết MVCC. Tuy nhiên, runtime nên hiểu backend đang dùng cơ chế nào để diễn giải đúng lỗi conflict và retry.
+DSLs usually do not need to expose MVCC details. However, the runtime should understand which mechanism the backend uses so it can interpret conflict errors and retries accurately.
 
-## 10. Deadlock và xử lý xung đột
+## 10. Deadlocks and Conflict Handling
 
-Deadlock xảy ra khi các transaction giữ tài nguyên và chờ tài nguyên của nhau theo một chu trình.
+Deadlocks occur when transactions hold resources and wait on each other's resources in a cycle.
 
-Ví dụ:
+Example:
 
 ~~~text
 T1 locks account A, waits for account B
 T2 locks account B, waits for account A
 ~~~
 
-Database có thể phát hiện deadlock và hủy một transaction làm nạn nhân. Runtime cần phân loại lỗi này để có thể retry toàn bộ transaction nếu thao tác an toàn.
+A database may detect the deadlock and abort one transaction as a victim. The runtime needs to classify this error so it can retry the entire transaction if the operation is safe to repeat.
 
-Một số cách giảm nguy cơ:
+Ways to reduce risk:
 
-- Truy cập tài nguyên theo thứ tự thống nhất.
-- Giữ transaction ngắn.
-- Tránh gọi API bên ngoài khi đang giữ khóa.
-- Giới hạn số lượng bản ghi khóa.
-- Chọn isolation phù hợp với invariant.
-- Retry có giới hạn và có backoff khi gặp lỗi retryable.
+- Access resources in a consistent order.
+- Keep transactions short.
+- Avoid calling external APIs while holding locks.
+- Limit the number of locked records.
+- Choose isolation matching the invariants.
+- Retry with bounds and backoff on retryable errors.
 
-Không phải mọi lỗi commit đều là deadlock. Lỗi constraint, quyền truy cập hoặc dữ liệu không hợp lệ thường không được giải quyết bằng cách retry nguyên trạng.
+Not every commit error is a deadlock. Constraint errors, permission errors, or invalid data typically cannot be resolved by retrying as-is.
 
-## 11. Transaction lồng nhau và savepoint
+## 11. Nested Transactions and Savepoints
 
-DSL có thể cho phép một transaction block nằm trong một block khác:
+A DSL may permit one transaction block inside another:
 
 ~~~text
 transaction {
@@ -441,15 +441,15 @@ transaction {
 }
 ~~~
 
-Tuy nhiên, “nested transaction” có nhiều cách hiểu.
+However, "nested transaction" has multiple interpretations.
 
-### 11.1. Join transaction cha
+### 11.1. Joining the Parent Transaction
 
-Block con tham gia cùng transaction với block cha. Nếu block con thất bại và lỗi được truyền lên, toàn bộ transaction cha có thể rollback. Commit trong block con không thực sự commit độc lập; transaction cha mới quyết định kết quả cuối.
+The child block participates in the parent block's transaction. If the child fails and the error propagates up, the whole parent transaction can roll back. Committing inside the child does not actually commit independently; the parent decides the final outcome.
 
-### 11.2. Savepoint
+### 11.2. Savepoints
 
-Một số database cho phép tạo savepoint trong transaction. Block con có thể rollback về savepoint mà vẫn giữ những thay đổi trước savepoint trong transaction cha:
+Some databases support creating savepoints inside a transaction. A child block can roll back to a savepoint while keeping changes made before the savepoint in the parent transaction:
 
 ~~~text
 transaction {
@@ -466,35 +466,35 @@ transaction {
 }
 ~~~
 
-Savepoint không tương đương một transaction độc lập đã commit. Các thay đổi sau savepoint vẫn thuộc transaction cha và có thể bị rollback khi cha thất bại.
+A savepoint is not equivalent to an independently committed transaction. Changes after the savepoint still belong to the parent transaction and can be rolled back if the parent fails.
 
-### 11.3. Transaction độc lập
+### 11.3. Independent Transactions
 
-Một số hệ thống cho phép block con chạy bằng transaction riêng. Điều này có nghĩa block con có thể commit dù transaction cha rollback. Cần thiết kế rõ vì nó phá vỡ giả định rằng mọi thao tác trong block ngoài cùng cùng thành công hoặc thất bại.
+Some systems allow a child block to run in its own separate transaction. This means the child block can commit even if the parent transaction rolls back. This must be designed explicitly because it breaks the assumption that all operations in the outermost block succeed or fail together.
 
-### 11.4. Quy tắc cần công bố
+### 11.4. Rules to Declare
 
-DSL cần xác định:
+The DSL needs to specify:
 
-- Transaction lồng nhau join, tạo savepoint hay độc lập?
-- Commit của block con có hiệu lực ngay không?
-- Lỗi block con có làm rollback block cha không?
-- Có thể rollback tới savepoint nào?
-- Isolation level có được kế thừa không?
-- Runtime xử lý transaction context khi gọi hàm lồng nhau ra sao?
+- Do nested transactions join, create a savepoint, or run independently?
+- Does a child block's commit take effect immediately?
+- Does a child block error roll back the parent block?
+- Which savepoints can be rolled back to?
+- Is the isolation level inherited?
+- How does the runtime handle transaction context across nested function calls?
 
-Nếu không có nhu cầu rõ ràng, hỗ trợ một transaction context duy nhất và savepoint có thể dễ hiểu hơn việc giả lập nested transaction độc lập.
+If there is no clear need, supporting a single transaction context plus savepoints can be easier to reason about than simulating independent nested transactions.
 
-## 12. Exception, lỗi và rollback
+## 12. Exceptions, Errors, and Rollback
 
-Một giao dịch cần quy định lỗi nào làm rollback. Có thể phân loại:
+A transaction must define which errors trigger rollback. Categories can include:
 
-- **Fatal error:** lỗi khiến transaction không thể tiếp tục, ví dụ lỗi constraint hoặc dữ liệu không hợp lệ.
-- **Retryable error:** xung đột hoặc lỗi tạm thời có thể thử lại toàn bộ transaction.
-- **Business rejection:** điều kiện nghiệp vụ không đạt, có thể trả kết quả từ chối mà không coi là lỗi hệ thống.
-- **Recoverable error:** có thể xử lý trong transaction nếu trạng thái vẫn hợp lệ.
+- **Fatal error:** an error making continuation impossible, such as a constraint failure or invalid data.
+- **Retryable error:** a conflict or transient failure where the entire transaction can be retried.
+- **Business rejection:** a business condition not met, which may return a rejection outcome without being treated as a system error.
+- **Recoverable error:** can be handled within the transaction if state remains valid.
 
-Ví dụ:
+Example:
 
 ~~~text
 transaction {
@@ -510,9 +510,9 @@ transaction {
 }
 ~~~
 
-DSL cần định nghĩa return trong transaction có tự commit hay rollback. Nếu block kết thúc bình thường thì commit tự động, return có thể được xem như kết thúc bình thường; nhưng nếu business rejection cần rollback, chương trình phải có cách thể hiện rõ.
+The DSL must define whether `return` inside a transaction auto-commits or rolls back. If exiting the block normally auto-commits, `return` might be considered a normal exit; however, if a business rejection needs rollback, the program must have a clear way to express it.
 
-Một cách khác:
+Another approach:
 
 ~~~text
 transaction {
@@ -527,13 +527,13 @@ transaction {
 }
 ~~~
 
-Điểm quan trọng là exception handling và transaction handling phải có thứ tự rõ ràng. Bắt lỗi rồi tiếp tục không tự động có nghĩa transaction còn hợp lệ; runtime hoặc database có thể đã đánh dấu transaction là aborted.
+The key point is that exception handling and transaction handling must have a clear order of precedence. Catching an error and continuing does not automatically mean the transaction remains valid; the runtime or database may have already marked the transaction as aborted.
 
-## 13. Retry giao dịch
+## 13. Transaction Retries
 
-Một số lỗi như serialization conflict hoặc deadlock có thể được giải quyết bằng cách chạy lại toàn bộ transaction.
+Some errors such as serialization conflicts or deadlocks can be resolved by re-running the entire transaction.
 
-DSL có thể biểu diễn:
+A DSL can express:
 
 ~~~text
 transaction retry {
@@ -545,33 +545,33 @@ transaction retry {
 }
 ~~~
 
-### 13.1. Vì sao retry toàn bộ block?
+### 13.1. Why Retry the Whole Block?
 
-Nếu transaction thất bại do dữ liệu đã thay đổi, các giá trị đọc trước đó có thể đã lỗi thời. Chỉ chạy lại câu lệnh cuối có thể không giữ được logic ban đầu. Thường cần chạy lại toàn bộ block để đọc snapshot mới và tính lại quyết định.
+If a transaction fails because data changed, values read earlier may be stale. Re-running only the last statement may fail to preserve original logic. Typically, the whole block must rerun to read a fresh snapshot and recompute decisions.
 
-### 13.2. Chỉ retry lỗi phù hợp
+### 13.2. Retry Only Appropriate Errors
 
-Nên retry các lỗi được phân loại là tạm thời hoặc conflict. Không nên retry vô hạn các lỗi như:
+Retry errors classified as transient or conflicts. Do not retry indefinitely for errors such as:
 
-- Sai kiểu hoặc vi phạm schema.
-- Không đủ quyền.
-- Dữ liệu đầu vào không hợp lệ.
-- Vi phạm invariant nghiệp vụ không thể tự thay đổi.
-- Tài nguyên không tồn tại.
+- Type mismatches or schema violations.
+- Insufficient permissions.
+- Invalid input data.
+- Business invariant violations that cannot change on their own.
+- Nonexistent resources.
 
-### 13.3. Backoff và jitter
+### 13.3. Backoff and Jitter
 
-Nếu nhiều transaction cùng retry ngay lập tức, chúng có thể tiếp tục xung đột. Exponential backoff tăng thời gian chờ sau mỗi lần thử; jitter thêm độ lệch ngẫu nhiên để giảm việc các client retry đồng bộ.
+If many transactions retry immediately together, they may continue colliding. Exponential backoff increases wait time after each attempt; jitter adds a random offset to reduce synchronized client retries.
 
-### 13.4. Giới hạn retry
+### 13.4. Retry Limits
 
-Runtime cần giới hạn số lần thử và tổng thời gian. Khi hết giới hạn, nó trả lỗi hoặc kết quả phù hợp để ứng dụng chủ quyết định.
+The runtime must cap attempt counts and total duration. When limits are exhausted, it returns an error or appropriate outcome for the host application to decide.
 
-## 14. Idempotency và an toàn khi thử lại
+## 14. Idempotency and Retry Safety
 
-Một thao tác **idempotent** là thao tác mà việc thực hiện lặp lại cùng một yêu cầu không tạo thêm hiệu ứng ngoài kết quả đã định. Idempotency đặc biệt quan trọng khi client không biết một yêu cầu đã commit hay chưa.
+An **idempotent** operation is one where repeating the exact same request produces no additional effects beyond the intended outcome. Idempotency is especially critical when the client does not know whether a request committed.
 
-Ví dụ, API tạo thanh toán có thể nhận một idempotency key:
+For example, a payment creation API can accept an idempotency key:
 
 ~~~text
 transaction {
@@ -583,25 +583,25 @@ transaction {
 }
 ~~~
 
-Nếu request được gửi lại do timeout, hệ thống có thể nhận ra key đã xử lý và trả lại kết quả cũ thay vì tạo một khoản thu mới.
+If the request is resent due to a timeout, the system can recognize the already-processed key and return the previous result instead of creating a new charge.
 
-### 14.1. Idempotency key
+### 14.1. Idempotency Keys
 
-Key nên gắn với một thao tác nghiệp vụ duy nhất, có phạm vi và thời gian lưu giữ được xác định. Nếu cùng key được dùng cho payload khác, hệ thống cần từ chối hoặc có quy tắc rõ ràng.
+Keys should bind to a single business operation, with defined scope and retention duration. If the same key is reused with a different payload, the system must reject it or have clear rules.
 
-### 14.2. Không nhầm retry với idempotency
+### 14.2. Do Not Confuse Retry with Idempotency
 
-Retry là cơ chế thực hiện lại. Idempotency là thuộc tính hoặc hợp đồng giúp việc lặp lại không nhân đôi hiệu ứng. Retry một thao tác không idempotent có thể tạo bản ghi hoặc side effect trùng lặp.
+Retry is the mechanism of executing again. Idempotency is the property or contract ensuring repetition does not duplicate effects. Retrying a non-idempotent operation can produce duplicate records or side effects.
 
-### 14.3. Transaction ID và trạng thái kết quả
+### 14.3. Transaction ID and Outcome Status
 
-Khi commit outcome không rõ, runtime có thể dùng transaction ID hoặc request ID để truy vấn trạng thái. Hệ thống phải phân biệt transaction chưa bắt đầu, đang xử lý, đã commit, đã rollback và trạng thái không thể xác định.
+When the commit outcome is unknown, the runtime can use a transaction ID or request ID to query status. The system must distinguish not started, in progress, committed, rolled back, and indeterminate states.
 
-## 15. Side effect bên ngoài transaction
+## 15. Side Effects Outside the Transaction
 
-Database transaction có thể rollback các thay đổi trong database, nhưng không thể tự động hoàn tác mọi side effect bên ngoài.
+A database transaction can roll back database changes, but cannot automatically undo every external side effect.
 
-Ví dụ:
+Example:
 
 ~~~text
 transaction {
@@ -611,22 +611,22 @@ transaction {
 }
 ~~~
 
-Nếu sendEmail đã gửi thành công rồi updateInventory thất bại, rollback database không thể thu hồi email đã gửi. Người nhận vẫn nhận được thông báo về một đơn hàng chưa được xác nhận.
+If `sendEmail` succeeded and then `updateInventory` fails, rolling back the database cannot recall the sent email. The recipient still receives a notice for an unconfirmed order.
 
-### 15.1. Phân loại thao tác
+### 15.1. Operation Classification
 
-Khi thiết kế DSL, có thể phân loại effect:
+When designing a DSL, effects can be classified:
 
-- Transactional data operation: được resource transaction quản lý.
-- Read-only external operation: đọc dữ liệu từ service bên ngoài.
-- Non-transactional side effect: gửi email, gọi webhook hoặc phát message.
-- Compensatable operation: có hành động nghiệp vụ ngược để bù trừ.
+- Transactional data operation: managed by a transaction resource.
+- Read-only external operation: reads data from an external service.
+- Non-transactional side effect: sending emails, calling webhooks, or publishing messages.
+- Compensatable operation: has a reverse business action to compensate.
 
-Runtime có thể dùng effect metadata để cảnh báo khi một block transaction chứa side effect không thể rollback.
+The runtime can use effect metadata to warn when a transaction block contains non-rollbackable side effects.
 
-### 15.2. Transactional outbox
+### 15.2. Transactional Outbox
 
-Một mẫu phổ biến là ghi dữ liệu nghiệp vụ và một bản ghi sự kiện vào cùng database transaction:
+A common pattern writes business data and an event record in the same database transaction:
 
 ~~~text
 transaction {
@@ -638,13 +638,13 @@ transaction {
 }
 ~~~
 
-Một worker riêng đọc outbox và gửi sự kiện sau khi transaction commit. Nếu gửi thất bại, worker có thể thử lại. Consumer nên xử lý message idempotently vì việc gửi có thể lặp.
+A separate worker reads the outbox and dispatches events after the transaction commits. If dispatch fails, the worker can retry. Consumers should process messages idempotently since delivery may repeat.
 
-Outbox giúp gắn thay đổi dữ liệu với ý định phát sự kiện trong cùng transaction lưu trữ. Nó không tự bảo đảm message chỉ được gửi đúng một lần.
+An outbox binds data changes with the intent to emit an event in the same storage transaction. It does not by itself guarantee the message is delivered only once.
 
-### 15.3. Gửi side effect sau commit
+### 15.3. Dispatching Side Effects After Commit
 
-DSL có thể cung cấp hook:
+A DSL can provide a hook:
 
 ~~~text
 transaction {
@@ -656,13 +656,13 @@ transaction {
 }
 ~~~
 
-Hook afterCommit chỉ chạy sau khi commit thành công. Tuy nhiên, nếu tiến trình dừng sau commit nhưng trước khi hook chạy, sự kiện có thể bị mất. Với yêu cầu độ tin cậy cao, outbox thường phù hợp hơn callback trong bộ nhớ.
+The `afterCommit` hook runs only after a successful commit. However, if the process stops after commit yet before the hook executes, the event can be lost. For high reliability requirements, an outbox is typically more suitable than an in-memory callback.
 
-## 16. Giao dịch phân tán
+## 16. Distributed Transactions
 
-Khi một DSL workflow thao tác với nhiều hệ thống độc lập, một transaction database đơn lẻ không thể tự bảo đảm atomicity xuyên mọi dịch vụ.
+When a DSL workflow interacts with multiple independent systems, a single database transaction cannot automatically guarantee atomicity across all services.
 
-Ví dụ:
+Example:
 
 ~~~text
 process checkout {
@@ -673,14 +673,14 @@ process checkout {
 }
 ~~~
 
-Các thao tác có thể thuộc database, kho hàng, payment provider và dịch vụ vận chuyển khác nhau. Mỗi hệ thống có transaction manager riêng.
+Operations may span separate databases, warehouses, payment providers, and shipping services. Each system has its own transaction manager.
 
-### 16.1. Two-phase commit (2PC)
+### 16.1. Two-Phase Commit (2PC)
 
-Two-phase commit phối hợp các participant qua hai pha:
+Two-phase commit coordinates participants across two phases:
 
-1. **Prepare:** coordinator yêu cầu các participant chuẩn bị commit và giữ trạng thái cần thiết.
-2. **Commit/Abort:** nếu tất cả participant sẵn sàng, coordinator yêu cầu commit; nếu không, yêu cầu abort.
+1. **Prepare:** the coordinator asks participants to prepare to commit and hold required state.
+2. **Commit/Abort:** if all participants are ready, the coordinator asks them to commit; otherwise, it asks them to abort.
 
 ~~~mermaid
 sequenceDiagram
@@ -697,13 +697,13 @@ sequenceDiagram
     B-->>C: Committed
 ~~~
 
-2PC có thể cung cấp atomic commit cho các resource participant hỗ trợ protocol, nhưng có chi phí phối hợp và trạng thái chờ. Coordinator hoặc participant gặp sự cố có thể làm giao dịch bị kẹt ở trạng thái in-doubt. Nhiều API bên ngoài không hỗ trợ 2PC.
+2PC can provide atomic commit for resource participants supporting the protocol, but introduces coordination overhead and blocking wait states. Failures in the coordinator or participants can leave transactions stuck in-doubt. Many external APIs do not support 2PC.
 
-### 16.2. Saga
+### 16.2. Sagas
 
-Saga chia một quy trình phân tán thành nhiều local transaction. Mỗi bước có thể có một hành động bù trừ (compensation) nếu bước sau thất bại.
+A saga splits a distributed process into multiple local transactions. Each step can have a compensating action if a subsequent step fails.
 
-Ví dụ:
+Example:
 
 ~~~text
 saga "checkout" {
@@ -724,35 +724,35 @@ saga "checkout" {
 }
 ~~~
 
-Nếu chargePayment thất bại, saga có thể chạy compensation cho reserveStock rồi createOrder theo thứ tự ngược. Compensation là thao tác nghiệp vụ mới, không phải rollback vật lý của transaction đã commit. Nó cũng có thể thất bại và cần retry hoặc xử lý thủ công.
+If `chargePayment` fails, the saga can run compensations for `reserveStock` and then `createOrder` in reverse order. Compensation is a new business operation, not a physical rollback of already-committed transactions. It can also fail and require retries or manual handling.
 
-### 16.3. Chọn 2PC hay saga
+### 16.3. Choosing Between 2PC and Sagas
 
-| Tiêu chí | Two-phase commit | Saga |
+| Criterion | Two-phase commit | Saga |
 |---|---|---|
-| Mô hình | Một distributed transaction | Chuỗi local transaction |
-| Hoàn tác | Abort trước commit toàn cục | Compensation sau các bước đã commit |
-| Participant | Cần hỗ trợ protocol | Có thể là các service độc lập |
-| Trạng thái trung gian | Có thể bị giữ trong thời gian prepare | Có trạng thái nghiệp vụ từng bước |
-| Phù hợp | Các resource phối hợp được | Workflow dài và hệ thống phân tán |
+| Model | Single distributed transaction | Sequence of local transactions |
+| Undo | Abort before global commit | Compensation after committed steps |
+| Participants | Must support protocol | Can be independent services |
+| Intermediate state | Held during prepare phase | Explicit per-step business state |
+| Best suited for | Tightly coordinated resources | Long workflows and distributed systems |
 
-DSL cần biểu diễn đúng mức bảo đảm. Không nên gọi một saga là transaction ACID nếu các bước đã commit riêng và chỉ được bù trừ sau đó.
+The DSL must accurately represent the level of guarantee. A saga should not be called an ACID transaction when steps commit individually and are only compensated later.
 
-## 17. Transaction trong workflow dài
+## 17. Transactions in Long-Running Workflows
 
-Một workflow có thể chạy trong vài phút hoặc vài ngày. Giữ một database transaction mở suốt thời gian đó thường không phù hợp vì khóa và snapshot bị giữ lâu, tài nguyên bị chiếm và lỗi mạng có thể làm trạng thái khó phục hồi.
+A workflow can run for minutes or days. Keeping a database transaction open for that entire duration is usually inappropriate because locks and snapshots are held too long, resources are tied up, and network failures make recovery difficult.
 
-Thay vào đó, workflow dài thường dùng:
+Instead, long-running workflows typically use:
 
-- Local transaction ngắn cho từng bước.
-- Lưu trạng thái tiến trình bền vững.
-- Event hoặc message để tiếp tục bước sau.
-- Retry có giới hạn.
-- Timeout và cancellation.
-- Compensation cho bước đã hoàn thành.
-- Idempotency cho thao tác có thể lặp.
+- Short local transactions for each step.
+- Durable persistence of process progress.
+- Events or messages to resume subsequent steps.
+- Bounded retries.
+- Timeouts and cancellation.
+- Compensation for completed steps.
+- Idempotency for repeatable operations.
 
-Ví dụ:
+Example:
 
 ~~~text
 workflow "onboard-customer" {
@@ -774,11 +774,11 @@ workflow "onboard-customer" {
 }
 ~~~
 
-Ở đây mỗi transaction ngắn bảo vệ một nhóm cập nhật cục bộ. Toàn bộ workflow được điều phối bởi state machine hoặc saga, thay vì giữ một transaction database mở qua mọi bước.
+Here, each short transaction protects a local group of updates. The overall workflow is orchestrated by a state machine or saga rather than keeping one database transaction open across every step.
 
-## 18. Truyền transaction context qua các lời gọi
+## 18. Propagating Transaction Context Across Calls
 
-Một hàm DSL có thể gọi hàm khác:
+One DSL function can call another:
 
 ~~~text
 transaction {
@@ -791,15 +791,15 @@ function confirmOrder(id) {
 }
 ~~~
 
-Runtime cần quyết định các lời gọi bên trong có tự động tham gia transaction hiện tại hay không.
+The runtime needs to decide whether inner calls automatically join the active transaction.
 
-### 18.1. Context propagation
+### 18.1. Context Propagation
 
-Transaction context có thể được truyền ngầm qua execution context hoặc truyền tường minh qua tham số. Truyền ngầm giúp cú pháp gọn nhưng cần bảo đảm context không bị mất qua async boundary, callback hoặc task mới.
+Transaction context can be passed implicitly via the execution context or explicitly via parameters. Implicit propagation keeps syntax concise, but must ensure context is not lost across async boundaries, callbacks, or new tasks.
 
-### 18.2. Async execution
+### 18.2. Async Execution
 
-Nếu DSL cho phép:
+If the DSL allows:
 
 ~~~text
 transaction {
@@ -808,24 +808,24 @@ transaction {
 }
 ~~~
 
-Runtime phải xác định transaction có tồn tại qua thời gian await không, connection có được giữ không và cancellation xử lý thế nào. Một số resource không cho phép dùng cùng transaction context đồng thời từ nhiều task.
+The runtime must define whether the transaction persists across the `await`, whether the connection stays held, and how cancellation is handled. Some resources do not allow sharing the same transaction context concurrently across multiple tasks.
 
-### 18.3. Task con
+### 18.3. Child Tasks
 
-Nếu block transaction tạo nhiều task song song, cần quy định:
+If a transaction block spawns multiple parallel tasks, it must specify:
 
-- Các task có dùng chung transaction không?
-- Có được phép ghi đồng thời trên cùng connection không?
-- Khi một task lỗi, các task khác bị hủy hay tiếp tục?
-- Commit chỉ diễn ra sau khi tất cả task hoàn tất hay không?
+- Do tasks share the same transaction?
+- Are concurrent writes allowed on the same connection?
+- When one task fails, are others cancelled or allowed to continue?
+- Does commit occur only after all tasks complete?
 
-Không nên tự động chia sẻ transaction context cho các task song song nếu resource manager không hỗ trợ cách dùng đó.
+Transaction contexts should not automatically be shared across parallel tasks if the resource manager does not support that usage pattern.
 
-## 19. Read-only transaction
+## 19. Read-Only Transactions
 
-Một transaction chỉ đọc có thể bảo đảm các lần đọc nhất quán theo snapshot hoặc isolation level được chọn mà không thực hiện cập nhật.
+A read-only transaction can guarantee consistent reads according to a snapshot or selected isolation level without performing updates.
 
-Ví dụ:
+Example:
 
 ~~~text
 transaction readOnly isolation repeatableRead {
@@ -835,18 +835,18 @@ transaction readOnly isolation repeatableRead {
 }
 ~~~
 
-Read-only transaction có thể giúp:
+Read-only transactions can help:
 
-- Tạo báo cáo nhất quán từ nhiều truy vấn.
-- Ngăn accidental write.
-- Cho database tối ưu cách thực thi.
-- Tách quyền đọc và quyền ghi.
+- Generate consistent reports across multiple queries.
+- Prevent accidental writes.
+- Allow the database to optimize execution.
+- Separate read permissions from write permissions.
 
-Read-only không có nghĩa kết quả không thay đổi theo thời gian giữa các transaction. Nó chỉ quy định cách transaction hiện tại đọc dữ liệu và có thể phụ thuộc isolation được hỗ trợ.
+Read-only does not mean results never change over time across transactions. It specifies only how the current transaction reads data and depends on supported isolation.
 
-## 20. Timeout, cancellation và giới hạn giao dịch
+## 20. Timeouts, Cancellation, and Transaction Limits
 
-Giao dịch có thể chờ khóa, gọi service hoặc thực hiện nhiều thao tác. Runtime cần giới hạn thời gian và tài nguyên:
+Transactions can wait on locks, invoke services, or execute many operations. The runtime needs time and resource limits:
 
 ~~~text
 transaction timeout 5s {
@@ -855,29 +855,29 @@ transaction timeout 5s {
 }
 ~~~
 
-Khi timeout:
+On timeout:
 
-- Runtime yêu cầu hủy thao tác đang chạy nếu có thể.
-- Transaction được rollback nếu còn khả năng.
-- Tài nguyên và khóa được giải phóng.
-- Caller nhận timeout error hoặc trạng thái phù hợp.
+- The runtime requests cancellation of the running operation if possible.
+- The transaction is rolled back if still possible.
+- Resources and locks are released.
+- The caller receives a timeout error or appropriate status.
 
-Cancellation phức tạp hơn việc dừng một luồng thực thi. Một lời gọi external service có thể đã hoàn thành dù caller hủy request. Vì vậy, runtime cần định nghĩa cancellation propagation và xử lý kết quả không xác định.
+Cancellation is more complex than halting an execution thread. An external service call may have already completed even if the caller cancelled the request. Hence, the runtime needs to define cancellation propagation and handling of indeterminate outcomes.
 
-Các giới hạn khác có thể gồm:
+Other limits may include:
 
-- Số lượng câu lệnh hoặc record được xử lý.
-- Số lần gọi service.
-- Kích thước read/write set.
-- Số lượng lock.
-- Bộ nhớ tạm.
-- Số lần retry.
+- Number of statements or records processed.
+- Number of service calls.
+- Size of read/write sets.
+- Number of locks.
+- Temporary memory.
+- Retry counts.
 
-## 21. Giao dịch và hiệu ứng trong ngữ nghĩa DSL
+## 21. Transactions and Effects in DSL Semantics
 
-DSL có thể mô hình hóa thao tác theo effect để xác định hành động nào được phép trong transaction.
+A DSL can model operations using effects to determine which actions are allowed inside a transaction.
 
-Ví dụ:
+Example:
 
 ~~~text
 effect ReadDatabase
@@ -886,24 +886,24 @@ effect SendMessage
 effect ExternalCall
 ~~~
 
-Một block transaction database có thể chỉ cho phép ReadDatabase và WriteDatabase. SendMessage hoặc ExternalCall cần được đưa vào afterCommit hoặc xử lý qua outbox/saga.
+A database transaction block might permit only `ReadDatabase` and `WriteDatabase`. `SendMessage` or `ExternalCall` must move to `afterCommit` or be handled via outbox/saga.
 
-Một khai báo hàm có thể ghi effect:
+A function declaration can declare effects:
 
 ~~~text
 function updateOrder(order): Order
     effects { ReadDatabase, WriteDatabase }
 ~~~
 
-Compiler có thể kiểm tra hàm được gọi trong transaction có effect tương thích hay không. Cơ chế này giúp phát hiện sớm việc một block được cho là atomic nhưng lại chứa side effect không thể rollback.
+The compiler can verify whether functions called inside a transaction have compatible effects. This catches early any case where an allegedly atomic block contains non-rollbackable side effects.
 
-Effect system là một lựa chọn thiết kế, không bắt buộc cho mọi DSL. Với ngôn ngữ nhỏ, có thể dùng metadata hoặc quy tắc runtime đơn giản hơn.
+An effect system is a design choice, not mandatory for every DSL. Smaller languages can use simpler metadata or runtime checks.
 
-## 22. Diagnostics cho giao dịch
+## 22. Diagnostics for Transactions
 
-Thông báo lỗi cần chỉ ra giao dịch thất bại ở đâu và loại vấn đề nào xảy ra.
+Error messages must pinpoint where the transaction failed and what kind of issue occurred.
 
-Ví dụ lỗi constraint:
+Constraint error example:
 
 ~~~text
 orders.dsl:18:5
@@ -911,7 +911,7 @@ Transaction rejected: order total must be greater than zero.
 No changes were committed.
 ~~~
 
-Ví dụ lỗi isolation conflict:
+Isolation conflict example:
 
 ~~~text
 Transaction conflict while updating account 42.
@@ -919,7 +919,7 @@ The record changed after it was read.
 Retry the whole transaction if the operation is safe to repeat.
 ~~~
 
-Ví dụ side effect không được phép:
+Disallowed side-effect example:
 
 ~~~text
 workflow.dsl:12:9
@@ -928,7 +928,7 @@ is not rollback-safe.
 Move the operation to afterCommit or use an outbox event.
 ~~~
 
-Ví dụ timeout:
+Timeout example:
 
 ~~~text
 Transaction exceeded its 5-second deadline.
@@ -936,112 +936,112 @@ The runtime requested rollback; external operations may need
 their own cancellation or compensation handling.
 ~~~
 
-Diagnostics tốt nên phân biệt:
+Good diagnostics should distinguish:
 
-- Lỗi trong logic nghiệp vụ.
-- Vi phạm constraint.
-- Xung đột concurrency.
-- Deadlock hoặc timeout.
-- Lỗi kết nối resource.
-- Lỗi commit có kết quả chưa xác định.
-- Side effect không tương thích với transaction.
+- Business logic errors.
+- Constraint violations.
+- Concurrency conflicts.
+- Deadlocks or timeouts.
+- Resource connection failures.
+- Commit errors with indeterminate outcomes.
+- Side effects incompatible with transactions.
 
-## 23. Kiểm thử giao dịch
+## 23. Testing Transactions
 
-Kiểm thử transaction cần xác nhận cả kết quả thành công lẫn hành vi khi thất bại.
+Transaction testing must confirm both success outcomes and failure behavior.
 
-### 23.1. Kiểm thử commit
+### 23.1. Commit Tests
 
-- Các thao tác hợp lệ được commit.
-- Dữ liệu sau commit phản ánh toàn bộ thay đổi.
-- Kết quả trả về phù hợp.
-- Event hoặc outbox record được ghi đúng.
+- Valid operations commit.
+- Post-commit data reflects all changes.
+- Return results match expectations.
+- Events or outbox records are written properly.
 
-### 23.2. Kiểm thử rollback
+### 23.2. Rollback Tests
 
-- Lỗi giữa các thao tác làm rollback các thay đổi được quản lý.
-- Constraint failure không để lại dữ liệu một phần.
-- Exception được truyền theo hợp đồng.
-- Tài nguyên và khóa được giải phóng.
+- Errors midway roll back managed changes.
+- Constraint failures leave no partial data.
+- Exceptions propagate per contract.
+- Resources and locks are released.
 
-### 23.3. Kiểm thử isolation
+### 23.3. Isolation Tests
 
-- Hai transaction cập nhật cùng bản ghi.
-- Kiểm tra lost update và conflict.
-- Kiểm tra snapshot hoặc repeatable read theo mức hỗ trợ.
-- Kiểm tra invariant dưới tải đồng thời.
+- Two transactions updating the same record.
+- Check for lost updates and conflicts.
+- Check snapshot or repeatable read per supported level.
+- Verify invariants under concurrent load.
 
-### 23.4. Kiểm thử retry và idempotency
+### 23.4. Retry and Idempotency Tests
 
-- Retry chỉ xảy ra với lỗi được phân loại retryable.
-- Số lần retry và backoff tuân theo cấu hình.
-- Request lặp với cùng idempotency key không tạo side effect trùng.
-- Kết quả commit không xác định được xử lý qua transaction/request ID.
+- Retries trigger only for errors classified as retryable.
+- Attempt counts and backoff follow configuration.
+- Repeated requests with the same idempotency key do not create duplicate side effects.
+- Indeterminate commit outcomes resolve via transaction/request IDs.
 
-### 23.5. Kiểm thử distributed workflow
+### 23.5. Distributed Workflow Tests
 
-- Compensation chạy theo thứ tự đã định.
-- Compensation có thể retry.
-- Workflow có thể phục hồi sau khi process khởi động lại.
-- Message gửi lặp không làm nhân đôi hiệu ứng.
-- Trạng thái saga phản ánh đúng bước đã hoàn thành.
+- Compensations run in defined order.
+- Compensations can be retried.
+- Workflows recover after process restarts.
+- Duplicate messages do not double effects.
+- Saga state accurately reflects completed steps.
 
-### 23.6. Kiểm thử lỗi bất ngờ
+### 23.6. Unexpected Failure Tests
 
-Mô phỏng mất kết nối trước, trong và sau commit; runtime dừng giữa hai thao tác; participant không phản hồi; timeout khi đang giữ khóa. Những trường hợp này giúp xác nhận hệ thống không đưa ra cam kết sai về kết quả transaction.
+Simulate connection loss before, during, and after commit; runtime crashes between two operations; unresponsive participants; and timeouts while holding locks. These scenarios verify that the system makes no false promises about transaction outcomes.
 
-## 24. Những lỗi thiết kế thường gặp
+## 24. Common Design Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Coi transaction block là ACID mặc định | Runtime có thể không bảo đảm atomicity hoặc durability | Công bố resource và mức bảo đảm thực tế |
-| Giữ transaction quá lâu | Khóa và snapshot bị giữ, tăng xung đột | Giữ transaction ngắn và tách workflow dài |
-| Gọi API ngoài trong transaction rồi mong rollback | Side effect đã xảy ra không thể tự hoàn tác | Dùng outbox, afterCommit hoặc saga |
-| Retry mọi exception | Lặp lại lỗi không thể khắc phục và side effect | Phân loại retryable error |
-| Retry thao tác không idempotent | Có thể tạo thanh toán hoặc message trùng | Idempotency key và kiểm tra trạng thái |
-| Cho rằng nested transaction luôn độc lập | Commit con có thể không có hiệu lực độc lập | Định nghĩa join, savepoint hoặc independent transaction |
-| Không xác định hành vi khi return | Transaction có thể commit/rollback ngoài dự kiến | Đặc tả mọi đường thoát khỏi block |
-| Hạ isolation âm thầm | Invariant có thể bị vi phạm | Kiểm tra khả năng backend và báo rõ |
-| Chỉ kiểm tra lỗi trước commit | Constraint hoặc conflict vẫn có thể xuất hiện khi commit | Xử lý lỗi commit và outcome không xác định |
-| Chạy task song song dùng chung transaction không an toàn | Race hoặc lỗi connection | Định nghĩa context propagation và concurrency |
-| Gửi event trước commit | Consumer có thể thấy dữ liệu chưa tồn tại | Ghi outbox hoặc phát sau commit |
-| Gọi saga compensation là rollback | Người dùng hiểu sai mức bảo đảm | Mô tả compensation là hành động nghiệp vụ bù trừ |
+| Treating a transaction block as ACID by default | Runtime may not ensure atomicity or durability | Declare resources and actual guarantees |
+| Holding transactions too long | Locks and snapshots held, increasing contention | Keep transactions short and split long workflows |
+| Calling external APIs in a transaction expecting rollback | Side effects already occurred cannot auto-undo | Use outbox, `afterCommit`, or sagas |
+| Retrying every exception | Repeats unrecoverable errors and side effects | Classify retryable errors |
+| Retrying non-idempotent operations | May create duplicate payments or messages | Idempotency keys and status checks |
+| Assuming nested transactions are always independent | Child commits may have no independent effect | Define join, savepoint, or independent transactions |
+| Leaving `return` behavior undefined | Transactions may commit/roll back unexpectedly | Specify every exit path from the block |
+| Silently downgrading isolation | Invariants can be violated | Check backend capability and report explicitly |
+| Checking errors only before commit | Constraints or conflicts can still fail at commit | Handle commit errors and indeterminate outcomes |
+| Sharing a transaction unsafely across parallel tasks | Races or connection errors | Define context propagation and concurrency |
+| Emitting events before commit | Consumers may see nonexistent data | Write to outbox or emit after commit |
+| Calling saga compensation a rollback | Users misunderstand guarantees | Describe compensation as a compensating business action |
 
-## 25. Quy trình thiết kế giao dịch cho DSL
+## 25. Process for Designing Transactions for a DSL
 
-Khi thêm transaction vào DSL, có thể đi theo các bước:
+When adding transactions to a DSL, follow these steps:
 
-1. **Xác định loại trạng thái:** database, object trong bộ nhớ, file, service hoặc workflow.
-2. **Xác định invariant:** những điều kiện nào phải đúng trước và sau mỗi đơn vị công việc?
-3. **Chọn ranh giới:** thao tác nào phải commit hoặc rollback cùng nhau?
-4. **Chọn mô hình commit:** tự động hay tường minh; xử lý return và exception ra sao?
-5. **Xác định resource participant:** những tài nguyên nào thực sự hỗ trợ transaction?
-6. **Chọn isolation:** cần bảo vệ trước anomaly nào và backend hỗ trợ mức nào?
-7. **Quy định nested transaction:** join, savepoint hay transaction độc lập.
-8. **Phân loại effect:** thao tác nào rollback được, thao tác nào cần outbox hoặc compensation?
-9. **Thiết kế retry:** lỗi nào được thử lại, số lần, backoff và idempotency ra sao?
-10. **Thiết kế distributed workflow:** dùng 2PC khi participant hỗ trợ hoặc saga cho quy trình nhiều service.
-11. **Định nghĩa context propagation:** transaction đi qua lời gọi hàm, async và task con như thế nào?
-12. **Thiết kế diagnostics và quan sát:** transaction ID, trạng thái, lỗi và trace được ghi nhận ra sao?
-13. **Kiểm thử failure mode:** commit, rollback, conflict, timeout, crash và kết quả không xác định.
+1. **Identify state kinds:** database, in-memory objects, files, services, or workflows.
+2. **Identify invariants:** which conditions must hold before and after each unit of work?
+3. **Choose boundaries:** which operations must commit or roll back together?
+4. **Choose commit model:** automatic or explicit; how are `return` and exceptions handled?
+5. **Identify resource participants:** which resources truly support transactions?
+6. **Choose isolation:** which anomalies must be prevented and what levels does the backend support?
+7. **Specify nested transactions:** join, savepoint, or independent transaction.
+8. **Classify effects:** which operations are rollbackable, and which need outbox or compensation?
+9. **Design retries:** which errors retry, attempt counts, backoff, and idempotency?
+10. **Design distributed workflows:** use 2PC when participants support it, or sagas for multi-service processes.
+11. **Define context propagation:** how do transactions traverse function calls, async boundaries, and child tasks?
+12. **Design diagnostics and observability:** how are transaction IDs, states, errors, and traces recorded?
+13. **Test failure modes:** commit, rollback, conflicts, timeouts, crashes, and indeterminate outcomes.
 
-Một đặc tả transaction cần nói rõ bảo đảm nào do DSL, runtime, database và service bên ngoài cung cấp. Nếu không có ranh giới này, người dùng có thể tưởng một block transaction bảo vệ cả những side effect mà runtime không thể kiểm soát.
+A transaction specification must state clearly which guarantees come from the DSL, runtime, database, and external services. Without this boundary, users may assume a transaction block protects side effects the runtime cannot control.
 
-## 26. Tiêu chí của cơ chế giao dịch tốt
+## 26. Criteria for a Good Transaction Mechanism
 
-Một cơ chế giao dịch tốt giúp người viết DSL xác định rõ đơn vị công việc, hiểu điều gì được commit, điều gì được rollback và cách hệ thống phản ứng khi nhiều lần thực thi xảy ra đồng thời. Runtime phải thực thi hợp đồng đó nhất quán, quản lý lỗi và tài nguyên, đồng thời phân biệt transaction cục bộ với quy trình phân tán.
+A good transaction mechanism helps DSL authors define units of work clearly, understand what commits, what rolls back, and how the system responds when multiple executions occur concurrently. The runtime must enforce that contract consistently, manage errors and resources, and distinguish local transactions from distributed workflows.
 
-Các câu hỏi quan trọng:
+Key questions:
 
-- Ranh giới giao dịch được xác định bằng block, câu lệnh hay context?
-- Kết thúc bình thường, return, exception và cancellation ảnh hưởng transaction thế nào?
-- Những resource nào tham gia atomic commit?
-- Isolation level nào được hỗ trợ và có anomaly nào còn tồn tại?
-- Nested block join transaction cha hay dùng savepoint?
-- Side effect bên ngoài được xử lý bằng outbox, afterCommit hay saga?
-- Retry có giới hạn và idempotency được thiết kế ra sao?
-- Transaction context được truyền qua lời gọi và async boundary thế nào?
-- Commit timeout hoặc mất kết nối được biểu diễn như kết quả nào?
-- Diagnostics có đủ thông tin để xác định transaction và nguyên nhân thất bại không?
+- Are transaction boundaries defined by blocks, statements, or context?
+- How do normal completion, `return`, exceptions, and cancellation affect the transaction?
+- Which resources participate in atomic commit?
+- Which isolation levels are supported and which anomalies remain possible?
+- Do nested blocks join the parent transaction or use savepoints?
+- Are external side effects handled with outbox, `afterCommit`, or sagas?
+- How are bounded retries and idempotency designed?
+- How is transaction context propagated across calls and async boundaries?
+- How are commit timeouts or dropped connections represented as outcomes?
+- Do diagnostics provide enough information to identify the transaction and failure cause?
 
-Giao dịch là cơ chế giúp DSL mô tả những thay đổi trạng thái cần được quản lý như một đơn vị. Khi ranh giới, ACID, isolation, commit/rollback, retry và side effect được đặc tả rõ, runtime có thể thực thi các thao tác nghiệp vụ đáng tin cậy hơn. Với quy trình phân tán hoặc kéo dài, DSL cần dùng mô hình điều phối như outbox và saga thay vì hứa hẹn một transaction nguyên tử vượt quá khả năng của các hệ thống tham gia.
+Transactions are the mechanism that lets a DSL describe state changes managed as a unit. When boundaries, ACID guarantees, isolation, commit/rollback, retries, and side effects are specified clearly, the runtime can execute business operations far more reliably. For distributed or long-running processes, a DSL should adopt orchestration patterns like outbox and sagas rather than promising an atomic transaction beyond what participating systems can deliver.

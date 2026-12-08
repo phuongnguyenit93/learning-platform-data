@@ -1,48 +1,48 @@
-# Nhận diện giới hạn khi nghiệp vụ phụ thuộc trực tiếp vào công nghệ lưu trữ
+# Recognizing Limits When Business Logic Depends Directly on Storage Technology
 
-Trong kiến trúc phân tầng, phần nghiệp vụ cần biết dữ liệu nào cần được đọc hoặc thay đổi để hoàn thành một ca sử dụng. Nhưng nếu mã nghiệp vụ phụ thuộc trực tiếp vào JPA, Hibernate, Spring Data, JDBC hoặc câu lệnh SQL cụ thể, cách lưu trữ bắt đầu chi phối cách viết và kiểm thử nghiệp vụ.
+In layered architecture, the business side needs to know which data must be read or modified to complete a use case. However, if business code depends directly on JPA, Hibernate, Spring Data, JDBC, or specific SQL statements, storage mechanics begin dictating how business logic is written and tested.
 
-Sự phụ thuộc đó không phải lúc nào cũng sai. Một ứng dụng CRUD nhỏ có ít quy tắc có thể dùng trực tiếp JPA entity và Spring Data repository để giảm số lớp và mã chuyển đổi. Giới hạn xuất hiện khi quy tắc quan trọng, vòng đời nghiệp vụ hoặc hợp đồng của use case bị gắn chặt với chi tiết lưu trữ đến mức thay đổi schema, ORM hoặc cơ sở dữ liệu làm lan rộng thay đổi sang nhiều phần của ứng dụng.
+That dependency is not always wrong. A small CRUD application with few rules can use JPA entities and Spring Data repositories directly to reduce class count and mapping boilerplate. Limits appear when important rules, business lifecycles, or use case contracts become so tightly bound to storage details that changing the schema, ORM, or database spreads changes across many parts of the application.
 
-Bài học này thuộc module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED**, có mục tiêu học cách tổ chức phần mềm theo kiến trúc phân tầng. Trọng tâm là nhận ra dấu hiệu coupling với công nghệ lưu trữ, hiểu hệ quả và chọn mức tách biệt phù hợp với độ phức tạp thực tế.
+This lesson belongs to the **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** module, aimed at learning how to organize software with layered architecture. The focus is on recognizing signs of coupling to storage technology, understanding the consequences, and choosing a level of separation suited to real complexity.
 
-## 1. Phân biệt nghiệp vụ với cách lưu dữ liệu
+## 1. Distinguishing Business Logic from How Data Is Stored
 
-Nghiệp vụ mô tả hệ thống phải làm gì và những quy tắc nào luôn phải đúng. Công nghệ lưu trữ mô tả cách trạng thái được ghi và truy xuất: bảng, cột, khóa ngoại, câu SQL, entity mapping, transaction manager và cơ chế ORM.
+Business logic describes what the system must do and which rules must always hold true. Storage technology describes how state is recorded and retrieved: tables, columns, foreign keys, SQL statements, entity mappings, transaction managers, and ORM mechanisms.
 
-Ví dụ trong hệ thống bán hàng:
+For example, in a sales system:
 
-- Quy tắc nghiệp vụ: đơn hàng đã giao không được hủy theo luồng hủy thông thường.
-- Quy tắc nghiệp vụ: tổng tiền phải được tính từ các dòng hàng và chính sách giá được áp dụng.
-- Nhu cầu ứng dụng: tải đơn hàng, yêu cầu hủy, lưu trạng thái mới và trả kết quả.
-- Chi tiết lưu trữ: bảng `orders`, bảng `order_items`, cột `status`, quan hệ JPA và truy vấn SQL.
+- Business rule: an already delivered order must not be cancelled through the standard cancellation flow.
+- Business rule: the total amount must be calculated from line items and applied pricing policies.
+- Application need: load the order, request cancellation, persist the new state, and return the result.
+- Storage details: `orders` table, `order_items` table, `status` column, JPA relationships, and SQL queries.
 
-Quy tắc nghiệp vụ có thể tồn tại dù hệ thống dùng PostgreSQL, MySQL, một kho dữ liệu khác hoặc một adapter lưu trữ giả trong kiểm thử. Nếu quy tắc chỉ hoạt động khi có `EntityManager`, `JpaRepository` hoặc một truy vấn SQL cụ thể, ranh giới giữa nghiệp vụ và lưu trữ đã bị thu hẹp.
+Business rules can exist regardless of whether the system uses PostgreSQL, MySQL, another data store, or a fake storage adapter in tests. If a rule only works when an `EntityManager`, `JpaRepository`, or a specific SQL query is present, the boundary between business logic and storage has narrowed.
 
 ```mermaid
 flowchart TB
-    subgraph Core[Phần cốt lõi của ứng dụng]
+    subgraph Core[Core of the application]
         A[Application use case]
-        D[Domain model và quy tắc]
+        D[Domain model and rules]
         A --> D
     end
-    subgraph Storage[Chi tiết hạ tầng lưu trữ]
+    subgraph Storage[Storage infrastructure details]
         P[Repository port]
-        AD[Adapter JPA / JDBC]
+        AD[JPA / JDBC Adapter]
         DB[(Database)]
         AD --> DB
     end
     A --> P
-    AD -. triển khai hợp đồng .-> P
+    AD -. implements contract .-> P
 ```
 
-Trong thiết kế có port, phần cốt lõi diễn đạt nhu cầu đọc hoặc lưu qua một hợp đồng. Adapter lưu trữ phụ thuộc vào hợp đồng đó để thực hiện bằng công nghệ đã chọn. Lúc chạy, application service vẫn gọi adapter thông qua interface được inject; hướng phụ thuộc trong mã nguồn được giữ hướng về hợp đồng.
+In a design with ports, the core expresses its need to read or save through a contract. The storage adapter depends on that contract to fulfill it using the chosen technology. At runtime, the application service still calls the adapter through the injected interface; the dependency direction in source code is kept pointing toward the contract.
 
-## 2. Dấu hiệu nghiệp vụ đang phụ thuộc trực tiếp vào lưu trữ
+## 2. Signs That Business Logic Depends Directly on Storage
 
-Không phải cứ nhìn thấy annotation JPA là có thể kết luận kiến trúc đã hỏng. Cần xem công nghệ lưu trữ có đang quyết định cấu trúc và hành vi nghiệp vụ hay không. Một số dấu hiệu thường gặp:
+Simply seeing JPA annotations does not mean the architecture is broken. One must examine whether storage technology is dictating business structure and behavior. Some common signs include:
 
-### Lớp nghiệp vụ sử dụng API lưu trữ trực tiếp
+### Business Classes Using Storage APIs Directly
 
 ```java
 @Service
@@ -61,40 +61,40 @@ class CancelOrderService {
 }
 ```
 
-Lớp có tên gắn với use case đang trực tiếp phụ thuộc `EntityManager`, entity mapping và cơ chế flush của JPA. Nó vừa điều phối thao tác hủy, vừa truy cập persistence context và thay đổi biểu diễn lưu trữ. Nếu sau này muốn dùng JDBC, một dịch vụ lưu trữ từ xa hoặc fake repository trong unit test, lớp này phải thay đổi.
+A class named after a use case depends directly on `EntityManager`, entity mappings, and JPA's flush mechanism. It simultaneously orchestrates cancellation, accesses the persistence context, and mutates the storage representation. If later switching to JDBC, a remote storage service, or a fake repository in unit tests, this class must change.
 
-### Quy tắc nghiệp vụ bị viết trong truy vấn hoặc adapter
+### Business Rules Written Inside Queries or Adapters
 
-Ví dụ, điều kiện một đơn hàng có được hủy hay không chỉ xuất hiện trong câu SQL cập nhật hoặc trong callback của ORM. Một tác vụ nền hoặc một API khác có thể bỏ qua điều kiện đó. Khi quy tắc được bảo vệ chỉ bởi một câu truy vấn, các đường đi khác nhau trong ứng dụng dễ tạo ra hành vi không nhất quán.
+For example, the condition on whether an order can be cancelled appears only inside an update SQL statement or an ORM callback. A background job or another API might bypass that condition. When a rule is enforced solely by a single query, different execution paths in the application easily produce inconsistent behavior.
 
-Truy vấn có thể thực hiện lọc hiệu quả, nhưng quyết định nghiệp vụ cần được thể hiện rõ và được bảo vệ tại ranh giới phù hợp. Nếu dùng cập nhật có điều kiện để chống race condition, kết quả cập nhật phải được diễn giải thành kết quả nghiệp vụ; không nên để một câu SQL âm thầm trở thành nơi duy nhất chứa ý nghĩa quy tắc.
+Queries can perform filtering efficiently, yet business decisions must be expressed clearly and enforced at appropriate boundaries. If conditional updates are used to prevent race conditions, the update outcome must be interpreted into a business result; a SQL statement should not silently become the sole holder of rule semantics.
 
-### Kiểu dữ liệu persistence lọt vào hợp đồng use case
+### Persistence Data Types Leaking into Use Case Contracts
 
-Một use case nhận `Pageable`, `Sort`, `JpaSpecificationExecutor`, `EntityManager` hoặc trả trực tiếp `OrderEntity` cho controller có thể khiến phần cốt lõi và giao diện phụ thuộc vào Spring Data/JPA. Những kiểu này có ích trong adapter, nhưng không nhất thiết là kiểu phù hợp cho hợp đồng nghiệp vụ.
+A use case accepting `Pageable`, `Sort`, `JpaSpecificationExecutor`, `EntityManager`, or returning `OrderEntity` directly to a controller can cause both the core and the UI layer to depend on Spring Data/JPA. Such types are useful inside adapters, yet are not necessarily appropriate types for business contracts.
 
-### Mô hình miền bị định hình bởi ORM
+### Domain Model Shaped by the ORM
 
-Entity có thể phải có constructor rỗng, setter công khai, quan hệ hai chiều, lazy proxy, cascade hoặc collection được ORM quản lý. Nếu các yêu cầu này khiến đối tượng không còn bảo vệ được bất biến hoặc buộc quy tắc nghiệp vụ phải gọi `Hibernate.initialize`, `Session` hay `EntityManager`, ORM đã ảnh hưởng đáng kể tới mô hình miền.
+Entities may have to provide a no-arg constructor, public setters, bidirectional relationships, lazy proxies, cascades, or ORM-managed collections. If these requirements prevent objects from protecting invariants or force business rules to call `Hibernate.initialize`, `Session`, or `EntityManager`, the ORM has substantially influenced the domain model.
 
-Một số nhóm dùng JPA entity làm luôn domain model. Cách đó có thể chấp nhận được khi mô hình đơn giản và nhóm chủ động với sự phụ thuộc. Điều cần đánh giá là liệu các yêu cầu mapping có làm thiết kế nghiệp vụ khó hiểu, khó kiểm thử hoặc khó thay đổi hay không.
+Some teams use JPA entities directly as the domain model. That approach can be acceptable when the model is simple and the team knowingly accepts the dependency. What must be evaluated is whether mapping requirements make the business design hard to understand, hard to test, or hard to change.
 
-## 3. Hệ quả khi coupling tăng
+## 3. Consequences When Coupling Increases
 
-| Hệ quả | Vì sao xảy ra | Dấu hiệu trong công việc |
+| Consequence | Why It Happens | Signs in Daily Work |
 |---|---|---|
-| Khó thay đổi công nghệ lưu trữ | API và kiểu dữ liệu của ORM xuất hiện trong nhiều lớp | Đổi JPA sang JDBC kéo theo sửa use case và domain |
-| Khó kiểm thử quy tắc độc lập | Khởi tạo lớp nghiệp vụ cần Spring context, persistence context hoặc database | Unit test phải dựng database chỉ để kiểm tra một quy tắc đơn giản |
-| Rò rỉ mô hình dữ liệu | Cột, quan hệ và entity mapping chi phối hợp đồng ứng dụng | Controller nhận/trả entity JPA hoặc dùng tên trường bảng |
-| Quy tắc bị phân tán | Logic nằm trong query, entity listener, service và callback ORM | Cùng một thao tác có kết quả khác nhau tùy đường gọi |
-| Lỗi vòng đời ORM khó truy vết | Lazy loading, dirty checking, cascade và transaction ảnh hưởng hành vi | `LazyInitializationException`, truy vấn N+1 hoặc ghi dữ liệu ngoài dự kiến |
-| Thay đổi schema lan rộng | Nhiều lớp biết cấu trúc bảng và chi tiết truy vấn | Đổi quan hệ hoặc tên cột làm hỏng nhiều use case |
+| Hard to change storage technology | ORM APIs and data types appear across many classes | Switching JPA to JDBC requires editing use cases and domain |
+| Hard to test rules independently | Instantiating business classes requires a Spring context, persistence context, or database | Unit tests must spin up a database just to verify a simple rule |
+| Data model leakage | Columns, relationships, and entity mappings dictate application contracts | Controllers accept/return JPA entities or use table column names |
+| Scattered rules | Logic sits in queries, entity listeners, services, and ORM callbacks | The same operation yields different outcomes depending on call path |
+| Hard-to-trace ORM lifecycle bugs | Lazy loading, dirty checking, cascades, and transactions affect behavior | `LazyInitializationException`, N+1 queries, or unexpected writes |
+| Widespread schema change impact | Many classes know table structures and query details | Changing a relation or column name breaks multiple use cases |
 
-Các hệ quả này làm tăng chi phí bảo trì, nhưng không có nghĩa mọi ứng dụng phải tách domain model và persistence model ngay từ đầu. Nếu ứng dụng có ít quy tắc, vòng đời ngắn và chỉ một công nghệ lưu trữ, chi phí tạo abstraction có thể lớn hơn lợi ích. Vấn đề cần giải quyết là coupling đang gây trở ngại thực tế nào.
+These consequences increase maintenance costs, yet do not mean every application must separate domain models from persistence models from day one. If an application has few rules, a short lifespan, and a single storage technology, the cost of introducing abstractions may exceed the benefits. The problem to solve is what practical obstacles coupling is currently causing.
 
-## 4. Ví dụ: tách nhu cầu nghiệp vụ khỏi JPA
+## 4. Example: Separating Business Needs from JPA
 
-Giả sử use case hủy đơn hàng cần tải đơn hàng, yêu cầu domain kiểm tra trạng thái và lưu thay đổi. Thay vì để application service gọi `EntityManager`, có thể định nghĩa một repository port:
+Suppose the cancel order use case needs to load an order, ask the domain to check status, and save changes. Instead of having the application service call `EntityManager`, a repository port can be defined:
 
 ```java
 public interface OrderRepository {
@@ -103,7 +103,7 @@ public interface OrderRepository {
 }
 ```
 
-Hợp đồng này sử dụng kiểu `Order` và `OrderId` của ứng dụng hoặc domain, không để lộ `OrderEntity`, `EntityManager` hay `JpaRepository`. Application service điều phối use case:
+This contract uses application or domain types `Order` and `OrderId`, without exposing `OrderEntity`, `EntityManager`, or `JpaRepository`. The application service orchestrates the use case:
 
 ```java
 @Service
@@ -125,7 +125,7 @@ class CancelOrderService {
 }
 ```
 
-Quy tắc trạng thái nằm trong domain model:
+Status rules reside in the domain model:
 
 ```java
 public final class Order {
@@ -144,7 +144,7 @@ public final class Order {
 }
 ```
 
-Adapter hạ tầng chuyển đổi giữa domain model và JPA entity:
+The infrastructure adapter converts between the domain model and the JPA entity:
 
 ```java
 @Repository
@@ -167,30 +167,30 @@ class JpaOrderRepositoryAdapter implements OrderRepository {
 }
 ```
 
-Các lớp `OrderMapper`, `OrderEntity` và `SpringDataOrderRepository` là chi tiết triển khai của adapter. Khi đổi mapping hoặc công nghệ lưu trữ, phần lớn thay đổi được giữ trong adapter và cấu hình lắp ráp. Ví dụ đã lược bỏ constructor/factory, ánh xạ đầy đủ trường và chi tiết xử lý đồng thời để tập trung vào ranh giới.
+`OrderMapper`, `OrderEntity`, and `SpringDataOrderRepository` are implementation details of the adapter. When changing mappings or storage technology, most changes are contained within the adapter and wiring configuration. The example omits constructors/factories, full field mappings, and concurrency handling details to focus on the boundary.
 
-### Ai sở hữu repository port?
+### Who Owns the Repository Port?
 
-Không có quy tắc bắt buộc rằng mọi repository interface phải nằm trong một package cụ thể. Nếu repository diễn đạt cách tải và lưu aggregate theo ngôn ngữ miền, domain có thể sở hữu hợp đồng. Nếu hợp đồng chỉ phục vụ một use case hoặc trả projection được định hình theo nhu cầu ứng dụng, application có thể sở hữu port đó. Trong cả hai trường hợp, adapter hạ tầng phụ thuộc vào interface để triển khai.
+There is no mandatory rule that every repository interface must live in one specific package. If a repository expresses loading and saving aggregates in domain language, domain can own the contract. If the contract serves a single use case or returns projections shaped to application needs, application can own that port. In both cases, the infrastructure adapter depends on the interface to implement it.
 
-Điều cần tránh là domain phụ thuộc ngược vào một application service hoặc package hạ tầng chỉ để sử dụng repository. Chọn vị trí hợp đồng theo ý nghĩa mà nó đại diện, rồi giữ quy tắc phụ thuộc nhất quán.
+What must be avoided is domain depending backward on an application service or infrastructure package merely to use a repository. Choose the contract location according to the meaning it represents, and keep dependency rules consistent.
 
-## 5. Những chi tiết ORM cần được nhận diện
+## 5. ORM Details That Need Recognition
 
-JPA/Hibernate mang lại nhiều tiện ích: ánh xạ đối tượng, quản lý quan hệ, dirty checking, lazy loading và transaction integration. Những tiện ích này cũng có hành vi cần hiểu rõ.
+JPA/Hibernate brings many conveniences: object mapping, relationship management, dirty checking, lazy loading, and transaction integration. These conveniences also come with behaviors that must be understood well.
 
-- **Lazy loading:** truy cập một quan hệ có thể phát sinh truy vấn bổ sung. Nếu truy cập ngoài persistence context, ứng dụng có thể gặp `LazyInitializationException`.
-- **Dirty checking:** thay đổi entity đang được quản lý có thể được ghi khi flush/commit dù không gọi `save` ở đúng chỗ mà người đọc mong đợi. Vì vậy cần hiểu vòng đời persistence context.
-- **Cascade và orphan removal:** thao tác trên một entity có thể kéo theo insert, update hoặc delete đối tượng liên quan. Cấu hình không phù hợp có thể gây thay đổi dữ liệu ngoài dự kiến.
-- **Proxy và collection ORM:** kiểu thực tế có thể là proxy hoặc collection do Hibernate quản lý, ảnh hưởng tới kiểm tra kiểu, serialization và cách so sánh.
-- **Transaction:** `@Transactional` và transaction manager của Spring điều khiển phạm vi persistence context. Annotation này cũng là một phụ thuộc framework, dù thường được chấp nhận ở application service như một quyết định kiến trúc thực dụng.
-- **Truy vấn và phân trang:** fetch join trên collection kết hợp phân trang có thể nhân số dòng hoặc làm ORM phải xử lý phân trang trong bộ nhớ. Projection hoặc truy vấn riêng có thể phù hợp hơn.
+- **Lazy loading:** accessing a relationship may trigger additional queries. If accessed outside a persistence context, the application may encounter `LazyInitializationException`.
+- **Dirty checking:** modifying a managed entity can be written on flush/commit even without calling `save` where a reader might expect. Thus understanding persistence context lifecycles is necessary.
+- **Cascade and orphan removal:** operations on one entity can trigger inserts, updates, or deletes on related objects. Inappropriate configuration can cause unintended data modifications.
+- **Proxies and ORM collections:** the actual runtime type may be a proxy or Hibernate-managed collection, affecting type checks, serialization, and equality comparisons.
+- **Transactions:** `@Transactional` and Spring's transaction manager control persistence context scope. This annotation is also a framework dependency, though commonly accepted on application services as a pragmatic architectural decision.
+- **Queries and pagination:** fetch joins on collections combined with pagination can multiply rows or force the ORM to paginate in memory. Projections or dedicated queries may be more appropriate.
 
-Nhận diện các hành vi này giúp nhóm quyết định phần nào có thể dùng trực tiếp ORM và phần nào cần adapter hoặc mô hình riêng. Không phải mọi ứng dụng đều cần loại bỏ annotation JPA khỏi entity; cần hiểu rõ chi phí của lựa chọn đó.
+Recognizing these behaviors helps the team decide which parts can use the ORM directly and which parts need an adapter or separate model. Not every application needs to strip JPA annotations from entities; the cost of that choice must simply be understood.
 
-## 6. Kiểm thử khi nghiệp vụ tách khỏi công nghệ lưu trữ
+## 6. Testing When Business Logic Is Separated from Storage Technology
 
-Khi domain không cần database để thực thi quy tắc, unit test có thể kiểm tra hành vi trực tiếp:
+When domain does not require a database to enforce rules, unit tests can verify behavior directly:
 
 ```java
 @Test
@@ -201,66 +201,66 @@ void cannotCancelDeliveredOrder() {
 }
 ```
 
-Application service có thể được kiểm thử bằng fake repository để xác nhận điều phối: khi không tìm thấy đơn hàng thì báo lỗi; khi hủy hợp lệ thì yêu cầu lưu; khi domain từ chối thì không lưu trạng thái mới. Những test này không cần khởi động JPA.
+Application services can be tested with a fake repository to confirm orchestration: throwing an error when the order is not found; requesting save when cancellation is valid; not saving new state when domain rejects. These tests do not need to start JPA.
 
-Adapter vẫn cần integration test để kiểm tra mapping, truy vấn, khóa ngoại, transaction và hành vi thực tế của database. Có thể dùng Testcontainers với cùng hệ quản trị hoặc phiên bản gần với production. Unit test không thể thay thế integration test cho các chi tiết phụ thuộc ORM hoặc SQL.
+Adapters still require integration tests to verify mappings, queries, foreign keys, transactions, and actual database behavior. Testcontainers with the same database engine or a version close to production can be used. Unit tests cannot replace integration tests for details depending on ORM or SQL.
 
-| Mức kiểm thử | Mục tiêu | Phụ thuộc database? |
+| Testing Level | Objective | Database Dependency? |
 |---|---|---|
-| Domain unit test | Bất biến và quy tắc nghiệp vụ | Không |
-| Application unit test | Điều phối use case qua repository port | Không, dùng fake/mock |
-| Mapper test | Chuyển đổi domain model và persistence model | Thường không |
-| Repository integration test | Truy vấn, mapping, transaction và ràng buộc | Có |
-| End-to-end test | Luồng thực từ API tới lưu trữ | Có |
+| Domain unit test | Invariants and business rules | No |
+| Application unit test | Use case orchestration via repository port | No, uses fake/mock |
+| Mapper test | Conversion between domain model and persistence model | Usually no |
+| Repository integration test | Queries, mappings, transactions, and constraints | Yes |
+| End-to-end test | Real flow from API to storage | Yes |
 
-Tách ranh giới không có nghĩa là bỏ kiểm thử database. Nó giúp mỗi loại test tập trung vào đúng rủi ro: quy tắc nghiệp vụ được kiểm tra nhanh, còn adapter được kiểm tra với công nghệ thật.
+Separating boundaries does not mean skipping database tests. It lets each test type focus on the right risk: business rules are tested fast, while adapters are tested against real technology.
 
-## 7. Chi phí của việc tách abstraction
+## 7. Costs of Separating Abstractions
 
-Một thiết kế có port và adapter thường thêm interface, adapter, mapper và đôi khi thêm một mô hình persistence riêng. Điều này tạo ra chi phí:
+A design with ports and adapters usually adds interfaces, adapters, mappers, and sometimes a separate persistence model. This introduces costs:
 
-- Nhiều kiểu dữ liệu và mã chuyển đổi cần duy trì.
-- Cần quyết định rõ transaction nằm ở đâu và adapter tham gia transaction thế nào.
-- Có thể phải viết truy vấn riêng để chuyển projection hoặc aggregate.
-- Người mới cần hiểu thêm các ranh giới và cách Spring lắp ráp implementation.
+- More data types and conversion code to maintain.
+- Need to decide clearly where transactions live and how adapters participate in transactions.
+- Possibly writing custom queries to transform projections or aggregates.
+- Newcomers need to understand additional boundaries and how Spring wires implementations.
 
-Đổi lại, phần nghiệp vụ ít phụ thuộc ORM hơn, có thể kiểm thử độc lập và thay đổi công nghệ lưu trữ trong phạm vi nhỏ hơn. Giá trị của abstraction tăng khi quy tắc nghiệp vụ phức tạp, có nhiều use case dùng chung dữ liệu, có nhiều adapter hoặc cần thay đổi công nghệ thường xuyên.
+In return, business logic depends less on the ORM, can be tested independently, and storage technology changes stay in a smaller scope. The value of abstractions grows when business rules are complex, multiple use cases share data, multiple adapters exist, or technology changes frequently.
 
-| Bối cảnh | Lựa chọn có thể hợp lý | Điều cần theo dõi |
+| Context | Potentially Reasonable Choice | What to Watch |
 |---|---|---|
-| CRUD nhỏ, quy tắc ít, một database | Dùng JPA entity và Spring Data trực tiếp ở application service | Không để controller chứa SQL hoặc quy tắc phức tạp |
-| Nghiệp vụ có nhiều bất biến | Domain model độc lập hơn, repository port và adapter | Tránh tạo abstraction không mang ý nghĩa |
-| Có nhiều nguồn lưu trữ hoặc tích hợp | Port theo nhu cầu, nhiều adapter | Hợp đồng phải ổn định và có ngữ nghĩa rõ |
-| Truy vấn đọc/reporting phức tạp | Query port hoặc projection riêng cho use case | Không tải aggregate không cần thiết |
-| Cần kiểm thử nghiệp vụ nhanh | Domain thuần và application port | Vẫn phải có integration test cho adapter |
+| Small CRUD, few rules, one database | Use JPA entities and Spring Data directly in application service | Do not let controllers contain SQL or complex rules |
+| Business logic with many invariants | More independent domain model, repository ports and adapters | Avoid creating meaningless abstractions |
+| Multiple storage sources or integrations | Need-based ports, multiple adapters | Contracts must be stable and semantically clear |
+| Complex read/reporting queries | Dedicated query ports or projections per use case | Do not load unnecessary aggregates |
+| Need fast business rule testing | Pure domain and application ports | Still must have integration tests for adapters |
 
-Không nên tách chỉ vì một quy tắc hình thức như “mọi interface phải có adapter riêng”. Nếu một abstraction không bảo vệ ranh giới, không giúp kiểm thử hoặc không làm thay đổi dễ hơn, nó có thể chỉ làm codebase dài dòng. Cũng không nên để sự tiện lợi ban đầu khiến mọi quy tắc bị nhúng vào JPA entity hoặc query rồi trở nên khó tách khi hệ thống lớn lên.
+Do not separate merely because of a formal rule like "every interface must have a separate adapter." If an abstraction does not protect a boundary, aid testing, or make changes easier, it may merely make the codebase verbose. Nor should initial convenience allow all rules to be embedded into JPA entities or queries and become hard to untangle as the system grows.
 
-## 8. Tách dần khi hệ thống đã phụ thuộc sâu
+## 8. Gradual Decoupling When a System Is Already Deeply Coupled
 
-Không nhất thiết phải viết lại toàn bộ persistence layer để giảm coupling. Có thể tiến hành từng bước theo một use case có thay đổi thường xuyên hoặc đang khó kiểm thử:
+It is not necessary to rewrite the entire persistence layer to reduce coupling. You can proceed incrementally for a use case that changes frequently or is currently hard to test:
 
-1. **Tìm điểm rò rỉ:** xác định service nghiệp vụ nào import `EntityManager`, `JpaRepository`, `Pageable`, entity JPA hoặc SQL trực tiếp.
-2. **Xác định nhu cầu:** mô tả thao tác cần thiết bằng ngôn ngữ use case, ví dụ `loadOrder`, `saveOrder` hoặc `findOpenOrders`.
-3. **Đặt hợp đồng:** tạo repository/query port ở phía sở hữu nhu cầu, dùng kiểu dữ liệu không làm lộ chi tiết ORM khi lợi ích của việc tách là rõ ràng.
-4. **Tạo adapter:** chuyển truy vấn hiện tại vào adapter JPA/JDBC và ánh xạ dữ liệu ở ranh giới.
-5. **Giữ ranh giới giao dịch:** xác định transaction bao quanh use case hoặc thao tác phù hợp; kiểm tra rollback và cập nhật đồng thời.
-6. **Kiểm thử hai phía:** unit test domain/application bằng dữ liệu giả, integration test adapter với database.
-7. **Lặp lại theo nhu cầu:** tách những điểm coupling tiếp tục gây trở ngại, tránh tạo lớp mới cho mọi truy vấn nhỏ nếu không có lợi ích rõ.
+1. **Find leak points:** identify which business services import `EntityManager`, `JpaRepository`, `Pageable`, JPA entities, or raw SQL directly.
+2. **Identify needs:** describe required operations in use case language, e.g., `loadOrder`, `saveOrder`, or `findOpenOrders`.
+3. **Place contracts:** create repository/query ports on the side owning the need, using data types that do not leak ORM details when the benefit of separation is clear.
+4. **Create adapters:** move existing queries into JPA/JDBC adapters and map data at the boundary.
+5. **Preserve transaction boundaries:** determine transactions wrapping the use case or appropriate operations; verify rollbacks and concurrent updates.
+6. **Test both sides:** unit test domain/application with fake data, integration test adapters against a database.
+7. **Iterate as needed:** decouple remaining coupling points that continue to cause friction, avoiding new classes for every tiny query without clear benefit.
 
-Composition root (thường là cấu hình Spring và cơ chế component scanning/DI) lắp ráp application service với adapter. Application không tự khởi tạo `JpaOrderRepositoryAdapter`; nó nhận interface qua constructor. Cấu hình lắp ráp là nơi biết implementation cụ thể.
+The composition root (typically Spring configuration and component scanning/DI) wires the application service with the adapter. Application does not instantiate `JpaOrderRepositoryAdapter` itself; it receives the interface via constructor. Assembly configuration is where concrete implementations are known.
 
-## 9. Câu hỏi để đánh giá mức coupling
+## 9. Questions to Evaluate Coupling Level
 
-Khi xem xét một module, hãy thử trả lời:
+When reviewing a module, try answering:
 
-- Có thể kiểm thử quy tắc hủy đơn hàng mà không khởi động Spring hoặc database không?
-- Nếu thay JPA bằng JDBC, những lớp nào ngoài adapter phải sửa?
-- Controller hoặc application API có trả về entity JPA, `Pageable` hay `Specification` trực tiếp không?
-- Quy tắc nghiệp vụ có bị phân tán giữa service, query, entity listener và callback ORM không?
-- Có thể thay đổi cấu trúc bảng mà không phải thay đổi ngôn ngữ của use case không?
-- Chi phí thêm port, mapper và adapter có tương xứng với lợi ích mà nhóm cần không?
+- Can the order cancellation rule be tested without starting Spring or a database?
+- If replacing JPA with JDBC, which classes outside the adapter must be edited?
+- Do controllers or application APIs return JPA entities, `Pageable`, or `Specification` directly?
+- Are business rules scattered across services, queries, entity listeners, and ORM callbacks?
+- Can table structures change without altering use case language?
+- Is the cost of adding ports, mappers, and adapters proportional to the benefits the team needs?
 
-Không cần đạt câu trả lời “không phụ thuộc công nghệ” cho mọi câu hỏi. Mục tiêu là hiểu sự phụ thuộc đang nằm ở đâu, nó gây ra chi phí nào và có đáng xử lý ở thời điểm hiện tại hay không.
+You do not have to achieve a "zero technology dependency" answer for every question. The goal is to understand where dependencies lie, what costs they impose, and whether they are worth addressing right now.
 
-Kiến trúc phân tầng giúp tách trách nhiệm trình bày, điều phối ứng dụng, quy tắc nghiệp vụ và truy cập dữ liệu. Khi nghiệp vụ phụ thuộc trực tiếp vào công nghệ lưu trữ, ranh giới đó trở nên mờ và thay đổi kỹ thuật dễ lan vào quy tắc cốt lõi. Nhận diện đúng giới hạn, chọn abstraction có ích và tách dần theo nhu cầu sẽ giúp ứng dụng dễ kiểm thử, dễ bảo trì mà không áp đặt một mức độ phức tạp giống nhau cho mọi dự án.
+Layered architecture helps separate presentation, application orchestration, business rules, and data access responsibilities. When business logic depends directly on storage technology, those boundaries blur and technical changes easily bleed into core rules. Recognizing limits accurately, choosing useful abstractions, and decoupling gradually as needed will keep the application easy to test and maintain without imposing the same level of complexity on every project.

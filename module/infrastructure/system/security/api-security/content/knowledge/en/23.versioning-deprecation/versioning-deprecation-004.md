@@ -1,177 +1,177 @@
-# Thu hồi version cũ đúng thời hạn
+# Retiring Old Versions on Schedule
 
-API version cũ thường tiếp tục tồn tại lâu sau khi phiên bản mới đã được phát hành. Một số consumer chưa chuyển đổi, SDK cũ vẫn được cài đặt, batch job chạy theo chu kỳ hoặc đối tác tích hợp không theo dõi thông báo thay đổi. Nếu giữ phiên bản cũ vô thời hạn, tổ chức phải tiếp tục vá lỗi, vận hành và bảo vệ nhiều contract cùng lúc. Nếu tắt quá sớm, hệ thống có thể làm gián đoạn khách hàng và quy trình nghiệp vụ.
+Old API versions often continue to exist long after a new version has been released. Some consumers have not migrated, old SDKs remain installed, batch jobs run on periodic schedules, or integration partners do not track change notices. Keeping an old version indefinitely forces the organization to keep patching, operating, and protecting multiple contracts simultaneously. Shutting it down too early can disrupt customers and business workflows.
 
-**Thu hồi version cũ đúng thời hạn** là quy trình có kế hoạch để thông báo deprecation, hỗ trợ consumer chuyển đổi, đo mức sử dụng còn lại, ngừng nhận request và loại bỏ route/implementation cũ tại thời điểm đã công bố. Quy trình cần có owner, lịch trình, bằng chứng sử dụng, tiêu chí go/no-go và phương án xử lý ngoại lệ.
+**Retiring old versions on schedule** is a planned process to announce deprecation, support consumer migration, measure remaining usage, stop accepting requests, and remove old routes/implementations at the published time. The process requires an owner, a schedule, usage evidence, go/no-go criteria, and an exception-handling procedure.
 
-Trong API Security, version cũ còn hoạt động cũng là một bề mặt tấn công. Nó có thể chứa endpoint thiếu authorization, validation yếu, thuật toán token lỗi thời hoặc chính sách dữ liệu không còn phù hợp. Vì vậy, deprecation và sunset là một phần của quản trị vòng đời bảo mật: phải chuyển consumer sang contract được hỗ trợ và thực sự ngừng các đường truy cập cũ sau khi kết thúc thời gian chuyển đổi.
+In API Security, a live old version is also an attack surface. It may contain endpoints lacking authorization, weak validation, outdated token algorithms, or data policies that are no longer appropriate. Therefore, deprecation and sunset are part of security lifecycle governance: consumers must be transitioned to supported contracts, and old access paths must actually be shut down once the transition period ends.
 
-## 1. Phân biệt versioning, deprecation, sunset và retirement
+## 1. Distinguishing Versioning, Deprecation, Sunset, and Retirement
 
-Các khái niệm này có liên quan nhưng không đồng nghĩa:
+These concepts are related but not synonymous:
 
-| Khái niệm | Ý nghĩa | Kết quả mong đợi |
+| Concept | Meaning | Expected Outcome |
 | --- | --- | --- |
-| Versioning | Định danh các contract API khác nhau, ví dụ `/v1` và `/v2` | Consumer biết đang dùng contract nào. |
-| Deprecation | Thông báo một version/endpoint không còn được khuyến nghị và sẽ kết thúc hỗ trợ | Consumer có thời gian lập kế hoạch chuyển đổi. |
-| Sunset | Thời điểm dự kiến hoặc đã công bố API không còn được cung cấp | Consumer biết hạn cuối để hoàn tất migration. |
-| Retirement / removal | Ngừng route, method, credential hoặc implementation cũ | Request đến phiên bản đã thu hồi không còn thực hiện nghiệp vụ. |
+| Versioning | Identifying distinct API contracts, e.g., `/v1` and `/v2` | Consumers know which contract they are using. |
+| Deprecation | Announcing that a version/endpoint is no longer recommended and support will end | Consumers have time to plan migration. |
+| Sunset | Planned or published time when the API is no longer provided | Consumers know the deadline to finish migration. |
+| Retirement / removal | Discontinuing old routes, methods, credentials, or implementations | Requests to the retired version no longer execute business logic. |
 
-Một API có thể được đánh dấu deprecated trước nhiều tháng rồi mới sunset. Deprecation không tự động vô hiệu hóa route; sunset cũng không có tác dụng nếu gateway hoặc application vẫn tiếp tục dispatch request như trước. Retirement là hành động kỹ thuật thực sự loại bỏ đường truy cập.
+An API may be marked deprecated months before sunset. Deprecation does not automatically disable a route; sunset also has no effect if the gateway or application continues dispatching requests as before. Retirement is the technical action that actually removes the access path.
 
-### 1.1. Version API không nhất thiết là version ứng dụng
+### 1.1. API Version Is Not Necessarily Application Version
 
-Một service có thể triển khai build `2026.11.18` nhưng vẫn hỗ trợ API `/v1` và `/v2`. Ngược lại, một API `/v2` có thể được phục vụ bởi nhiều bản build khác nhau trong quá trình rollout. Quyết định sunset cần gắn với contract, route, method và consumer cụ thể, không chỉ với số phiên bản artifact.
+A service might deploy build `2026.11.18` while still supporting API `/v1` and `/v2`. Conversely, API `/v2` may be served by multiple different builds during a rollout. Sunset decisions must be tied to specific contracts, routes, methods, and consumers—not merely artifact version numbers.
 
-Nếu API version được chọn qua URL, media type hoặc header, inventory phải ghi rõ cách định tuyến đó. Cùng một path có thể phục vụ nhiều contract nếu content negotiation được dùng; chỉ xóa route URL không đủ để thu hồi media type cũ.
+If the API version is selected via URL, media type, or header, the inventory must specify that routing mechanism. The same path can serve multiple contracts when content negotiation is used; deleting only a URL route is not enough to retire an old media type.
 
-### 1.2. Deprecation không phải là thông báo thay đổi breaking bất ngờ
+### 1.2. Deprecation Is Not an Abrupt Breaking Change Notice
 
-Deprecation cần đi kèm successor version, migration guide, thời gian hỗ trợ, ngày sunset và kênh hỗ trợ. Một thông báo chỉ nói “v1 sắp ngừng” nhưng không cho biết consumer cần đổi endpoint, schema, scope hay hành vi nghiệp vụ nào thì chưa đủ để migration.
+Deprecation must be accompanied by a successor version, migration guide, support window, sunset date, and support channel. A notice that simply says “v1 will stop soon” without telling consumers which endpoints, schemas, scopes, or business behaviors must change is insufficient for migration.
 
-## 2. Xây dựng chính sách hỗ trợ version
+## 2. Building a Version Support Policy
 
-Trước khi phát hành version mới, tổ chức nên xác định chính sách hỗ trợ để consumer có thể dự đoán vòng đời API.
+Before releasing a new version, an organization should define a support policy so consumers can predict the API lifecycle.
 
-Chính sách thường cần nêu:
+The policy typically needs to specify:
 
-- Version nào đang ở trạng thái current, supported, deprecated hoặc retired.
-- Thời gian hỗ trợ tối thiểu cho public, partner và internal API.
-- Khoảng thời gian từ lúc thông báo deprecation đến sunset.
-- Cách thông báo: response header, developer portal, email/partner contact, changelog và API catalog.
-- Mức hỗ trợ trong giai đoạn chuyển đổi: bug fix, security fix, hỗ trợ migration và SLA.
-- Điều kiện ngoại lệ, gia hạn và người có quyền phê duyệt.
-- Cách xử lý version có lỗ hổng nghiêm trọng hoặc credential bị xâm phạm cần thu hồi sớm.
+- Which versions are current, supported, deprecated, or retired.
+- Minimum support durations for public, partner, and internal APIs.
+- The interval between deprecation announcement and sunset.
+- Notification methods: response headers, developer portal, email/partner contacts, changelogs, and API catalog.
+- Level of support during the transition period: bug fixes, security fixes, migration assistance, and SLAs.
+- Conditions for exceptions, extensions, and who holds approval authority.
+- How to handle versions with severe vulnerabilities or compromised credentials requiring early retirement.
 
-Không nên dùng một thời gian hỗ trợ cứng cho mọi loại API. Public API có nhiều consumer bên ngoài có thể cần thời gian dài hơn internal API do tổ chức kiểm soát. API nội bộ có thể chuyển đổi nhanh nếu tất cả consumer có owner và pipeline deploy đồng bộ. Partner API có thể cần cửa sổ theo hợp đồng và quy trình phối hợp.
+Do not apply a rigid support duration across all API types. Public APIs with many external consumers may need longer windows than internal APIs controlled by the organization. Internal APIs can migrate quickly if all consumers have owners and synchronized deployment pipelines. Partner APIs may require contractually defined windows and coordinated processes.
 
-| Loại API | Cân nhắc khi đặt thời hạn |
+| API Type | Considerations When Setting Timelines |
 | --- | --- |
-| Public API | Số lượng consumer, chu kỳ phát hành client, khả năng cập nhật ứng dụng di động và nghĩa vụ thông báo. |
-| Partner API | Hợp đồng, lịch tích hợp, thời gian kiểm thử hai bên và đầu mối kỹ thuật. |
-| Internal API | Mức độ kiểm soát consumer, khả năng rollout đồng bộ, dependency giữa service và release train. |
-| Admin/operations API | Mức độ nhạy cảm, khả năng tiếp cận mạng quản trị và nhu cầu duy trì tương thích với công cụ vận hành. |
+| Public API | Number of consumers, client release cycles, ability to update mobile apps, and notification obligations. |
+| Partner API | Contracts, integration schedules, bilateral testing time, and technical points of contact. |
+| Internal API | Control over consumers, ability for coordinated rollout, inter-service dependencies, and release trains. |
+| Admin/operations API | Sensitivity level, administrative network reachability, and compatibility needs with operational tooling. |
 
-Thời hạn phải được công bố bằng ngày và múi giờ rõ ràng. Với API có consumer ở nhiều khu vực, UTC giúp tránh hiểu nhầm giữa các múi giờ. Tránh các thông báo mơ hồ như “cuối quý”, “trong vài tháng tới” hoặc “sẽ sớm đóng”.
+Deadlines must be published with clear dates and timezones. For APIs with consumers across multiple regions, UTC prevents timezone confusion. Avoid vague notices such as “end of quarter,” “in the next few months,” or “closing soon.”
 
-## 3. Lập inventory consumer trước khi deprecate
+## 3. Building a Consumer Inventory Before Deprecation
 
-Không thể thu hồi an toàn một version nếu không biết ai đang sử dụng nó. Inventory cần liên kết version với consumer thực tế, không chỉ liệt kê route trong source code.
+A version cannot be safely retired without knowing who is using it. The inventory must map versions to actual consumers, not just list routes in source code.
 
-Các nguồn dữ liệu có thể gồm:
+Data sources may include:
 
-- API gateway, ingress và access log theo version, route template, method và client identity.
-- OAuth client, API key, service account hoặc workload identity đã đăng ký.
-- Developer portal, partner registry, hợp đồng và danh sách integration owner.
-- SDK/client version, user-agent đã chuẩn hóa và metadata do consumer đăng ký.
-- Service dependency map, service mesh telemetry, tracing và job scheduler.
-- Batch job, webhook callback, mobile app và consumer chạy theo chu kỳ dài.
+- API gateways, ingress controllers, and access logs by version, route template, method, and client identity.
+- Registered OAuth clients, API keys, service accounts, or workload identities.
+- Developer portals, partner registries, contracts, and integration owner lists.
+- SDK/client versions, normalized user-agents, and consumer-registered metadata.
+- Service dependency maps, service mesh telemetry, tracing, and job schedulers.
+- Batch jobs, webhook callbacks, mobile apps, and long-cycle consumers.
 
-Một bảng inventory nên có:
+An inventory table should include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| API/version/route/method | Xác định chính xác contract và operation cần thu hồi. |
-| Consumer/client ID | Nhận diện ứng dụng hoặc workload đang gọi. |
-| Owner/contact | Người chịu trách nhiệm migration. |
-| Tenant/partner | Phạm vi tổ chức hoặc hợp đồng liên quan. |
-| Last seen / request volume | Đo thời điểm cuối và mức sử dụng theo cửa sổ thời gian. |
-| Data/action sensitivity | Xác định tác động nếu tiếp tục duy trì version cũ. |
-| Successor version | Phiên bản thay thế đã được xác định. |
-| Migration status | Chưa bắt đầu, đang test, đã chuyển, ngoại lệ hoặc không xác định. |
-| Sunset date / exception expiry | Mốc ngừng hỗ trợ và thời hạn ngoại lệ. |
+| API/version/route/method | Identify the exact contract and operation to retire. |
+| Consumer/client ID | Identify the calling application or workload. |
+| Owner/contact | Person accountable for migration. |
+| Tenant/partner | Associated organization or contract scope. |
+| Last seen / request volume | Measure latest activity and usage volume over a time window. |
+| Data/action sensitivity | Assess impact if the old version remains live. |
+| Successor version | Identified replacement version. |
+| Migration status | Not started, testing, migrated, exempted, or unknown. |
+| Sunset date / exception expiry | Support cutoff and exception expiration deadline. |
 
-### 3.1. Định danh consumer đáng tin cậy
+### 3.1. Reliable Consumer Identification
 
-Không nên dựa duy nhất vào IP hoặc user-agent để xác định consumer. Nhiều ứng dụng có thể dùng chung NAT, proxy hoặc user-agent; user-agent cũng có thể bị giả mạo. Với machine-to-machine, dùng OAuth client ID, workload identity, API key đã quản lý hoặc mTLS identity. Với user-facing API, có thể cần kết hợp application/client metadata với user và tenant đã xác thực.
+Do not rely solely on IP or user-agent to identify consumers. Many applications share NATs, proxies, or user-agents; user-agents can also be spoofed. For machine-to-machine traffic, use OAuth client IDs, workload identities, managed API keys, or mTLS identities. For user-facing APIs, you may need to combine application/client metadata with authenticated user and tenant context.
 
-Không ghi raw access token vào inventory hoặc log để phân biệt consumer. Dùng định danh client đã xác minh, subject pseudonymous hoặc token metadata tối thiểu.
+Do not record raw access tokens in inventories or logs to distinguish consumers. Use verified client identifiers, pseudonymous subjects, or minimal token metadata.
 
-### 3.2. Đo đủ chu kỳ nghiệp vụ
+### 3.2. Measuring Across Full Business Cycles
 
-Không có traffic trong 7 ngày không chứng minh version không còn consumer. Một job có thể chạy hàng tháng; đối tác chỉ đồng bộ cuối kỳ; ứng dụng cũ chỉ được dùng khi có sự kiện đặc biệt. Cần chọn cửa sổ quan sát phù hợp với chu kỳ dài nhất đã biết, đồng thời xác nhận bằng registry và owner.
+Zero traffic for 7 days does not prove a version has no remaining consumers. A job may run monthly; a partner may sync only at period-end; an old app may be used only during special events. Choose an observation window matching the longest known cycle, and confirm via registries and owners.
 
-Khi không xác định được consumer, ghi nhận đó là unknown consumer và điều tra thêm. Không tự kết luận endpoint có thể gỡ chỉ vì log không thấy request gần đây.
+When a consumer cannot be identified, record it as an unknown consumer and investigate further. Do not assume an endpoint can be removed simply because recent logs show no requests.
 
-## 4. Quy trình deprecation đến retirement
+## 4. Process from Deprecation to Retirement
 
-Một quy trình có thể chia thành các giai đoạn sau:
+A workflow can be divided into the following phases:
 
 ```mermaid
 flowchart TD
-    A[Đề xuất thay thế version cũ] --> B[Inventory consumer và đánh giá tác động]
-    B --> C[Phê duyệt successor, migration guide và lịch]
-    C --> D[Thông báo deprecation]
-    D --> E[Theo dõi usage và hỗ trợ migration]
-    E --> F{Đạt tiêu chí sunset?}
-    F -->|Chưa| G[Gia hạn có kiểm soát hoặc xử lý blocker]
+    A[Propose replacing old version] --> B[Inventory consumers and assess impact]
+    B --> C[Approve successor, migration guide, and schedule]
+    C --> D[Announce deprecation]
+    D --> E[Monitor usage and support migration]
+    E --> F{Sunset criteria met?}
+    F -->|Not yet| G[Controlled extension or resolve blockers]
     G --> E
-    F -->|Đạt| H[Thông báo final và khóa thay đổi]
-    H --> I[Disable route/version tại gateway và service]
-    I --> J[Kiểm thử không còn side effect]
-    J --> K[Retire code, config, credential và tài liệu cũ]
-    K --> L[Audit và cập nhật inventory]
+    F -->|Met| H[Send final notice and freeze changes]
+    H --> I[Disable route/version at gateway and service]
+    I --> J[Test that no side effects remain]
+    J --> K[Retire old code, config, credentials, and docs]
+    K --> L[Audit and update inventory]
 ```
 
-### 4.1. Giai đoạn 1: Đánh giá lý do và successor
+### 4.1. Phase 1: Evaluate Rationale and Successor
 
-Ghi rõ lý do deprecate: breaking change, schema không còn phù hợp, endpoint trùng, auth model cũ, thuật toán yếu, lỗi bảo mật, chi phí vận hành hoặc thay đổi nghiệp vụ. Xác định version thay thế và migration path. Nếu chưa có successor hoặc chưa có cách chuyển dữ liệu, chưa nên phát thông báo sunset chắc chắn.
+Document the reason for deprecation: breaking change, unsuitable schema, duplicate endpoint, legacy auth model, weak algorithm, security flaw, operational cost, or business change. Identify the replacement version and migration path. If no successor or data migration path exists yet, do not issue a firm sunset announcement.
 
-Đánh giá tương thích theo request, response, error code, pagination, idempotency, authorization scope, rate limit, webhook/event và semantics nghiệp vụ. Một API mới có cùng path nhưng thay đổi quyền hoặc trạng thái có thể vẫn là breaking change đối với consumer.
+Assess compatibility across requests, responses, error codes, pagination, idempotency, authorization scopes, rate limits, webhooks/events, and business semantics. A new API with the same path that changes permissions or states can still be a breaking change for consumers.
 
-### 4.2. Giai đoạn 2: Công bố deprecation
+### 4.2. Phase 2: Announce Deprecation
 
-Thông báo cho consumer qua nhiều kênh. Response header giúp consumer kỹ thuật tự động phát hiện; developer portal và thông báo trực tiếp giúp owner hiểu tác động và kế hoạch chuyển đổi. Ghi rõ:
+Notify consumers across multiple channels. Response headers help technical consumers detect deprecation automatically; developer portals and direct notices help owners understand impact and plan migration. Clearly state:
 
-- Version/route/method bị deprecate.
-- Ngày bắt đầu deprecation.
-- Ngày sunset chính xác theo UTC.
-- Successor version và link migration guide.
-- Các thay đổi cần thực hiện: URL, schema, auth scope, credential, pagination, retry hoặc workflow.
-- Kênh hỗ trợ, quy trình báo blocker và chính sách ngoại lệ.
+- Deprecated version/route/method.
+- Deprecation start date.
+- Exact sunset date in UTC.
+- Successor version and link to the migration guide.
+- Required changes: URL, schema, auth scopes, credentials, pagination, retries, or workflows.
+- Support channels, blocker reporting process, and exception policy.
 
-Không chỉ thông báo trên changelog. Một consumer cũ có thể không theo dõi changelog; thông tin cần được đưa đến owner qua developer portal, email/partner contact hoặc kênh quản trị đã đăng ký.
+Do not announce only in a changelog. Legacy consumers may not follow changelogs; information must reach owners via the developer portal, email/partner contacts, or registered administrative channels.
 
-### 4.3. Giai đoạn 3: Hỗ trợ migration
+### 4.3. Phase 3: Support Migration
 
-Trong thời gian deprecation, cung cấp ví dụ request/response mới, SDK, test environment, contract test hoặc compatibility adapter nếu phù hợp. Có thể tổ chức migration window, dashboard theo client và office hour cho partner. Theo dõi lỗi `4xx`/`5xx`, tỷ lệ request version mới, scope thiếu và response schema mismatch.
+During the deprecation period, provide new request/response examples, SDKs, test environments, contract tests, or compatibility adapters where appropriate. You can run migration windows, per-client dashboards, and partner office hours. Monitor `4xx`/`5xx` errors, new-version request ratios, missing scopes, and response schema mismatches.
 
-Không nên âm thầm thay đổi response của version cũ để ép consumer chuyển đổi. Nếu cần hạn chế rủi ro, áp dụng giới hạn được công bố và có kế hoạch. Version cũ vẫn phải nhận security fix trong thời gian hỗ trợ theo chính sách.
+Do not silently alter old-version responses to force consumers to migrate. If risk mitigation is needed, apply announced and planned limits. Old versions must still receive security fixes during the support window according to policy.
 
-### 4.4. Giai đoạn 4: Quyết định go/no-go trước sunset
+### 4.4. Phase 4: Go/No-Go Decision Before Sunset
 
-Trước ngày sunset, owner cần đánh giá tiêu chí đã thống nhất:
+Before the sunset date, owners must evaluate agreed criteria:
 
-- Consumer quan trọng đã chuyển đổi hoặc có kế hoạch ngoại lệ được phê duyệt.
-- Không còn unknown consumer có rủi ro cao.
-- Version mới đáp ứng chức năng và security control tương đương hoặc tốt hơn.
-- Dashboard cho thấy traffic còn lại ở mức chấp nhận được và đã giải thích.
-- Partner, mobile app và batch job đã được thông báo theo đúng thời hạn.
-- Runbook tắt route, rollback và hỗ trợ sự cố đã được chuẩn bị.
-- Legal/compliance và hợp đồng đã được xem xét nếu dữ liệu hoặc dịch vụ có nghĩa vụ duy trì.
+- Critical consumers have migrated or have approved exception plans.
+- No high-risk unknown consumers remain.
+- The new version delivers equivalent or stronger functionality and security controls.
+- Dashboards show remaining traffic is at an acceptable level and accounted for.
+- Partners, mobile apps, and batch jobs have been notified within required timelines.
+- Runbooks for disabling routes, rolling back, and incident support are ready.
+- Legal/compliance and contracts have been reviewed if data or services carry retention obligations.
 
-Nếu chưa đạt, quyết định gia hạn phải có người phê duyệt, lý do, phạm vi consumer và ngày hết hạn mới. Không gia hạn vô thời hạn hoặc biến ngoại lệ thành trạng thái mặc định.
+If criteria are not met, any extension decision must have an approver, justification, consumer scope, and new expiration date. Do not extend indefinitely or let exceptions become the default state.
 
-### 4.5. Giai đoạn 5: Tắt và xác minh
+### 4.5. Phase 5: Disable and Verify
 
-Đến thời điểm đã công bố, disable version ở gateway/ingress và application router; ngừng cấp credential/scope chỉ phục vụ version cũ nếu phù hợp; xác minh mọi region và đường truy cập nội bộ. Request cũ không được thực hiện side effect.
+At the announced cutoff time, disable the version at the gateway/ingress and application router; stop issuing credentials/scopes dedicated to the old version if appropriate; verify across all regions and internal access paths. Old requests must not trigger side effects.
 
-Có thể trả `410 Gone` cho version đã retire để consumer biết endpoint đã bị loại bỏ và tham khảo migration guide. Một số hệ thống có thể chọn `404` theo chính sách che giấu route hoặc contract; hành vi cần nhất quán. Không trả `200` với dữ liệu rỗng hoặc âm thầm chuyển request sang version mới nếu semantics khác nhau.
+You can return `410 Gone` for retired versions so consumers know the endpoint was removed and can refer to the migration guide. Some systems may choose `404` under route-hiding policies or contracts; behavior must be consistent. Do not return `200` with empty data or silently forward requests to the new version if semantics differ.
 
-### 4.6. Giai đoạn 6: Dọn dẹp hoàn tất
+### 4.6. Phase 6: Complete Cleanup
 
-Sau khi traffic cũ đã bị chặn và không còn dependency, xóa route, controller, serializer, feature flag, schema, database compatibility code, gateway mapping, DNS alias, SDK generation và tài liệu cũ không còn cần. Thu hồi API key/client registration/scope riêng cho version nếu không còn consumer hợp lệ. Giữ audit record và dữ liệu cần thiết theo retention policy.
+Once old traffic is blocked and no dependencies remain, delete unneeded old routes, controllers, serializers, feature flags, schemas, database compatibility code, gateway mappings, DNS aliases, SDK generation configs, and old documentation. Revoke API keys/client registrations/scopes dedicated to the version if no valid consumers remain. Retain audit records and necessary data according to retention policy.
 
-## 5. Sử dụng HTTP Deprecation và Sunset headers
+## 5. Using HTTP Deprecation and Sunset Headers
 
-Có thể dùng hai HTTP response header chuẩn để truyền thông tin vòng đời:
+Two standard HTTP response headers can communicate lifecycle information:
 
-- `Deprecation` theo RFC 9745: cho biết resource đã bị deprecate từ thời điểm nào. Giá trị là Structured Field Date, ví dụ `@1794960000`.
-- `Sunset` theo RFC 8594: cho biết thời điểm resource dự kiến không còn hoạt động. Giá trị dùng HTTP-date, ví dụ `Wed, 30 Jun 2027 23:59:59 GMT`.
+- `Deprecation` per RFC 9745: indicates since when the resource has been deprecated. Its value is a Structured Field Date, e.g., `@1794960000`.
+- `Sunset` per RFC 8594: indicates when the resource is expected to stop operating. Its value uses HTTP-date, e.g., `Wed, 30 Jun 2027 23:59:59 GMT`.
 
-Có thể thêm `Link` với quan hệ `deprecation` để trỏ đến tài liệu chính sách, và `successor-version` để trỏ đến phiên bản thay thế nếu phù hợp.
+You can add `Link` with relation `deprecation` pointing to policy documentation, and `successor-version` pointing to the replacement version where appropriate.
 
-Ví dụ response minh họa:
+Illustrative response example:
 
 ```http
 HTTP/1.1 200 OK
@@ -182,13 +182,13 @@ Link: <https://api.example.com/v2/orders>; rel="successor-version"
 Content-Type: application/json
 ```
 
-Header chỉ thông báo vòng đời; nó không tự tắt endpoint và không thay thế thông báo trực tiếp tới consumer. Đảm bảo date value đúng format, UTC và nhất quán giữa gateway, application và developer portal. Không dùng `Sunset` như thời điểm bắt đầu deprecation; hai mốc có ý nghĩa khác nhau. Nếu consumer chạy trong browser khác origin, cấu hình CORS `Access-Control-Expose-Headers: Deprecation, Sunset, Link` để JavaScript có thể đọc các header này; việc expose header không thay thế authorization.
+Headers only communicate lifecycle state; they do not automatically disable endpoints and do not replace direct consumer notifications. Ensure date values are properly formatted, in UTC, and consistent across gateways, applications, and developer portals. Do not use `Sunset` as the deprecation start time; the two milestones have distinct meanings. If consumers run in cross-origin browsers, configure CORS `Access-Control-Expose-Headers: Deprecation, Sunset, Link` so JavaScript can read these headers; exposing headers does not replace authorization.
 
-### 5.1. Gắn header tại gateway hoặc application
+### 5.1. Attaching Headers at the Gateway or Application
 
-Nếu gateway quản lý toàn bộ route, có thể thêm header tập trung theo version. Nếu response được phát từ nhiều service hoặc có đường nội bộ bypass gateway, application cần có cấu hình tương ứng. Không để một số response có header còn response lỗi hoặc pagination response lại thiếu.
+If a gateway manages all routes, headers can be added centrally by version. If responses originate from multiple services or have internal paths bypassing the gateway, the application needs corresponding configuration. Do not leave error responses or paginated responses missing headers that normal responses include.
 
-Ví dụ Spring filter minh họa cho route cũ:
+Illustrative Spring filter example for an old route:
 
 ```java
 @Component
@@ -215,11 +215,11 @@ public class ApiDeprecationHeaderFilter extends OncePerRequestFilter {
 }
 ```
 
-Ví dụ cần được điều chỉnh theo route matching, cấu hình date và cách đăng ký filter của ứng dụng. Trong production, không nên hard-code ngày trong source; đưa các mốc và link vào cấu hình có version control, validation và owner. Nếu route có prefix overlap, dùng route matcher chính xác để không gắn nhầm header cho version mới.
+The example must be adapted to the application's route matching, date configuration, and filter registration. In production, do not hard-code dates in source code; place milestones and links in version-controlled configuration with validation and an owner. If routes have overlapping prefixes, use exact route matchers so headers are not mistakenly attached to new versions.
 
-### 5.2. Hành vi sau sunset
+### 5.2. Post-Sunset Behavior
 
-Sau khi route được retire, response có thể là:
+After a route is retired, the response can be:
 
 ```http
 HTTP/1.1 410 Gone
@@ -233,147 +233,147 @@ Link: <https://developer.example.com/migrations/orders-v2>; rel="deprecation"
 }
 ```
 
-Không trả dữ liệu cũ hoặc thực hiện nghiệp vụ rồi mới báo sunset. Nếu dùng `410`, response nên an toàn, ổn định và không tiết lộ chi tiết nội bộ. Với endpoint nhạy cảm, có thể chọn `404` theo policy nhưng cần ghi rõ trong contract và migration guide.
+Do not return old data or execute business logic before reporting sunset. If using `410`, the response should be safe, stable, and not reveal internal details. For sensitive endpoints, `404` may be chosen by policy, but this must be documented in the contract and migration guide.
 
-## 6. Không tự động chuyển request cũ sang version mới
+## 6. Do Not Automatically Forward Old Requests to the New Version
 
-Một proxy có thể được cấu hình rewrite `/v1` thành `/v2`, nhưng cách này chỉ an toàn nếu semantics tương đương. Nếu `v2` thay đổi field bắt buộc, quyền, cách tính giá, state transition hoặc error behavior, rewrite có thể tạo side effect ngoài ý muốn.
+A proxy can be configured to rewrite `/v1` to `/v2`, but this is only safe if semantics are equivalent. If `v2` changes required fields, permissions, pricing calculations, state transitions, or error behavior, rewriting can produce unintended side effects.
 
-Chỉ dùng compatibility adapter khi:
+Only use a compatibility adapter when:
 
-- Có mapping request/response rõ ràng và được kiểm thử.
-- Authorization được đánh giá theo consumer và action thực tế.
-- Không nâng quyền hoặc bỏ qua field validation.
-- Idempotency, retry và business semantics được bảo toàn.
-- Có metrics cho request đi qua adapter và thời hạn loại bỏ adapter.
+- Request/response mappings are clear and tested.
+- Authorization is evaluated based on the actual consumer and action.
+- Privileges are not escalated and field validation is not skipped.
+- Idempotency, retries, and business semantics are preserved.
+- Metrics exist for requests traversing the adapter and a deadline exists to remove it.
 
-Không dùng adapter như cách duy trì version cũ vô thời hạn. Adapter cũng là code cần vá, test và vận hành.
+Do not use an adapter as a way to maintain an old version indefinitely. An adapter is also code that must be patched, tested, and operated.
 
-## 7. Ưu tiên security fix và thu hồi khẩn cấp
+## 7. Prioritizing Security Fixes and Emergency Retirement
 
-Chính sách sunset thông thường có thể bị rút ngắn khi version cũ có lỗ hổng nghiêm trọng. Ví dụ:
+Standard sunset policies may be shortened when an old version contains a severe vulnerability. For example:
 
-- Endpoint cũ thiếu object-level authorization hoặc cho phép mass assignment.
-- Token dùng thuật toán yếu, khóa bị lộ hoặc không kiểm tra audience.
-- Version cũ làm lộ dữ liệu nhạy cảm hoặc có SSRF không được kiểm soát.
-- Credential của integration bị compromise.
-- Có hành vi khai thác đang diễn ra và chưa thể giảm rủi ro bằng biện pháp tạm thời.
+- Old endpoints lack object-level authorization or allow mass assignment.
+- Tokens use weak algorithms, compromised keys, or fail to verify audience.
+- The old version exposes sensitive data or has uncontrolled SSRF.
+- An integration's credentials are compromised.
+- Active exploitation is occurring and risk cannot yet be mitigated by temporary controls.
 
-Khi cần thu hồi khẩn cấp, phải đánh giá tác động và có quyết định incident/security owner. Có thể chặn route hoặc scope ngay, thu hồi credential, giới hạn IP/workload, yêu cầu migration khẩn cấp hoặc tắt endpoint. Thông báo rõ lý do, phạm vi, thời điểm và hướng khắc phục; lưu bằng chứng và audit.
+When emergency retirement is needed, assess impact and obtain an incident/security owner decision. You can immediately block routes or scopes, revoke credentials, restrict IPs/workloads, mandate urgent migration, or shut down endpoints. Clearly communicate reason, scope, timing, and remediation steps; preserve evidence and audit logs.
 
-Không để thời hạn hỗ trợ thông thường buộc tổ chức tiếp tục cung cấp một endpoint đang bị khai thác. Ngược lại, không dùng lý do “security” chung chung để bỏ qua hợp đồng hoặc gây gián đoạn mà không có đánh giá và thông báo phù hợp.
+Do not let normal support timelines force the organization to keep serving an actively exploited endpoint. Conversely, do not use a vague “security” excuse to ignore contracts or cause disruption without proper assessment and notification.
 
-## 8. Thu hồi credential và quyền gắn với version cũ
+## 8. Revoking Credentials and Permissions Tied to Old Versions
 
-Một version có thể có OAuth client, scope, API key hoặc mTLS certificate riêng. Khi retire, rà soát:
+A version may have dedicated OAuth clients, scopes, API keys, or mTLS certificates. Upon retirement, review:
 
-- Client registration chỉ dùng cho version cũ.
-- Scope như `orders:v1:read` hoặc permission cũ.
-- API key, secret, certificate và workload identity không còn cần.
-- Webhook endpoint/callback và subscription gắn với version cũ.
-- Refresh token hoặc access token có quyền truy cập route cũ.
-- Allowlist tại gateway, firewall và service mesh.
+- Client registrations used exclusively for the old version.
+- Old scopes such as `orders:v1:read` or legacy permissions.
+- Unneeded API keys, secrets, certificates, and workload identities.
+- Webhook endpoints/callbacks and subscriptions tied to the old version.
+- Refresh tokens or access tokens with permissions to call old routes.
+- Allowlists at gateways, firewalls, and service meshes.
 
-Không thu hồi credential dùng chung nếu consumer vẫn cần nó cho version mới. Ưu tiên tách client/scope theo use case từ đầu để có thể thu hồi chính xác. Nếu access token tự chứa vẫn còn hạn, cần cân nhắc TTL, audience/scope, denylist hoặc introspection theo mức rủi ro. Tắt route ở server vẫn là kiểm soát cuối cùng để bảo đảm token cũ không thực hiện được hành động.
+Do not revoke shared credentials if consumers still need them for the new version. Prefer separating clients/scopes by use case from the start so they can be revoked precisely. If self-contained access tokens have not yet expired, evaluate TTL, audience/scope, denylists, or introspection according to risk level. Disabling the route on the server remains the final control to ensure old tokens cannot execute actions.
 
-## 9. Xử lý dữ liệu và tài nguyên sau khi retire
+## 9. Handling Data and Resources After Retirement
 
-Thu hồi API version không đồng nghĩa xóa toàn bộ dữ liệu do version đó tạo ra. Cần phân biệt:
+Retiring an API version does not mean deleting all data created by that version. Distinguish between:
 
-- **API implementation:** route, controller, adapter và schema cũ có thể được xóa sau khi không còn consumer.
-- **Stored data:** dữ liệu đã tạo qua version cũ có thể vẫn cần phục vụ version mới hoặc nghĩa vụ lưu trữ.
-- **Migration artifacts:** bảng trung gian, field legacy và dữ liệu cần chuyển đổi phải có kế hoạch riêng.
-- **Logs/audit:** giữ theo retention và yêu cầu điều tra, không xóa chỉ vì API đã sunset.
-- **Secrets/credentials:** thu hồi hoặc xóa khi không còn mục đích, theo quy trình quản lý secret.
-- **Backups:** xử lý theo lịch backup/retention; không xóa tùy tiện nếu có nghĩa vụ khôi phục hoặc lưu trữ.
+- **API implementation:** old routes, controllers, adapters, and schemas can be deleted once no consumers remain.
+- **Stored data:** data created via the old version may still be needed by the new version or retention obligations.
+- **Migration artifacts:** staging tables, legacy fields, and data needing conversion must have their own plan.
+- **Logs/audit:** retain per retention and investigative requirements; do not delete simply because the API was sunsetted.
+- **Secrets/credentials:** revoke or delete when no longer needed, following secret management procedures.
+- **Backups:** handle per backup/retention schedules; do not delete arbitrarily if recovery or archival obligations exist.
 
-Nếu schema v1 có field bị loại bỏ trong v2, cần xác định dữ liệu cũ được giữ, chuyển đổi, ẩn hoặc xóa theo policy. Không xóa dữ liệu khách hàng chỉ vì route tạo ra nó đã bị retire.
+If the v1 schema had fields removed in v2, determine whether old data is retained, converted, hidden, or deleted per policy. Do not delete customer data simply because the route that created it was retired.
 
-## 10. Ví dụ kế hoạch sunset cho Orders API v1
+## 10. Sample Sunset Plan for Orders API v1
 
-Giả sử `orders-api v2` đã thay thế `v1` và cung cấp schema rõ hơn, scope tách theo action và kiểm tra tenant thống nhất. Kế hoạch minh họa:
+Suppose `orders-api v2` replaces `v1` and provides a clearer schema, action-separated scopes, and consistent tenant checks. Illustrative plan:
 
-| Mốc | Hoạt động | Tiêu chí hoàn tất |
+| Milestone | Activity | Completion Criteria |
 | --- | --- | --- |
-| 18/11/2026 | Công bố v1 deprecated | Portal, changelog, email consumer và response headers đã cập nhật. |
-| 18/12/2026 | Hoàn tất thử nghiệm migration | SDK/partner test thành công; lỗi contract đã xử lý. |
-| 31/03/2027 | Kiểm tra giữa kỳ | Dashboard có owner cho từng consumer còn traffic; ngoại lệ có hạn. |
-| 31/05/2027 | Final notice | Consumer chưa chuyển nhận thông báo cuối và hướng dẫn hỗ trợ. |
-| 30/06/2027 23:59:59 UTC | Sunset v1 | Gateway/application chặn route; không còn side effect qua v1. |
-| Sau sunset | Cleanup | Gỡ mapping, scope riêng, adapter và tài liệu cũ; lưu audit. |
+| 18/11/2026 | Announce v1 deprecated | Portal, changelog, consumer emails, and response headers updated. |
+| 18/12/2026 | Complete migration testing | SDK/partner tests succeed; contract errors resolved. |
+| 31/03/2027 | Mid-point review | Dashboard shows an owner for every consumer with remaining traffic; exceptions have deadlines. |
+| 31/05/2027 | Final notice | Unmigrated consumers receive final notice and support guidance. |
+| 30/06/2027 23:59:59 UTC | Sunset v1 | Gateway/application blocks route; no more side effects via v1. |
+| Post-sunset | Cleanup | Remove mappings, dedicated scopes, adapters, and old docs; retain audit logs. |
 
-Kế hoạch thực tế cần được điều chỉnh theo hợp đồng, số lượng consumer và mức độ rủi ro. Nếu v1 có lỗ hổng đang bị khai thác, mốc sunset có thể phải sớm hơn và cần quy trình khẩn cấp.
+Actual plans must be adjusted according to contracts, consumer count, and risk level. If v1 has an actively exploited vulnerability, the sunset milestone may need to move earlier and follow emergency procedures.
 
-### 10.1. Dashboard theo dõi migration
+### 10.1. Migration Tracking Dashboard
 
-Các chỉ số nên có:
+Metrics to include:
 
-- Request count theo version, route, method, client và tenant.
-- Distinct consumer còn sử dụng v1 và last seen.
-- Tỷ lệ traffic v1/v2 theo thời gian.
-- Consumer đã chuyển, đang migration, chưa phản hồi và ngoại lệ.
-- Tỷ lệ lỗi `4xx`/`5xx`, authorization failure và schema mismatch của v2.
-- Số credential/scope chỉ phục vụ v1 còn hoạt động.
-- Request đến v1 sau ngày sunset và nguồn gọi.
+- Request counts by version, route, method, client, and tenant.
+- Distinct consumers still using v1 and their last seen timestamp.
+- Ratio of v1/v2 traffic over time.
+- Consumers migrated, migrating, unresponsive, and exempted.
+- `4xx`/`5xx` error rates, authorization failures, and schema mismatches on v2.
+- Number of active v1-only credentials/scopes.
+- Requests hitting v1 after the sunset date and their sources.
 
-Không đưa raw token, email hoặc user ID vào metric label. Dùng client ID/tenant reference đã được kiểm soát và lưu chi tiết điều tra ở hệ thống có phân quyền.
+Do not put raw tokens, emails, or user IDs into metric labels. Use controlled client IDs/tenant references and store investigative details in an access-controlled system.
 
-## 11. Kiểm thử deprecation và retirement
+## 11. Testing Deprecation and Retirement
 
-Kiểm thử phải bao phủ cả thông báo trước sunset và hành vi sau khi retire.
+Testing must cover both pre-sunset notifications and post-retirement behavior.
 
-| Kịch bản | Điều kiện | Kết quả mong đợi |
+| Scenario | Condition | Expected Outcome |
 | --- | --- | --- |
-| Version current | Gọi version đang được hỗ trợ | Hoạt động theo contract. |
-| Deprecated version | Gọi v1 trước sunset | Vẫn xử lý theo policy và có `Deprecation`, `Sunset`, migration link chính xác. |
-| Header date | Kiểm tra format và timezone | `Deprecation` là Structured Field Date; `Sunset` là HTTP-date theo UTC. |
-| Successor link | Consumer đọc link thay thế | Link trỏ đúng version/guide đang được hỗ trợ. |
-| Consumer đã migrate | Client dùng v2 | Không còn phụ thuộc route hoặc scope v1. |
-| Consumer chưa migrate | Client vẫn dùng v1 khi đến sunset | Nhận response retired theo contract; không có side effect. |
-| Gateway bypass | Gọi trực tiếp backend hoặc internal ingress | v1 vẫn bị chặn theo chính sách, không chỉ chặn ở public gateway. |
-| Credential cũ | Dùng scope/API key chỉ dành cho v1 sau thu hồi | Không truy cập được route đã retire. |
-| Shared credential | Credential còn dùng cho v2 | Không bị thu hồi nhầm; v2 tiếp tục hoạt động. |
-| Compatibility adapter | Request v1 được map sang v2 | Mapping bảo toàn authorization, validation và idempotency; có telemetry. |
-| Exception | Consumer có gia hạn được duyệt | Chỉ client/route trong phạm vi được miễn, có ngày hết hạn và owner. |
-| Emergency sunset | Version có lỗ hổng nghiêm trọng | Có thể chặn sớm; audit và thông báo incident đầy đủ. |
-| Cleanup | Xóa controller/config cũ | Không còn alias hoặc route khác dispatch vào implementation đã retire. |
+| Current version | Call supported version | Operates per contract. |
+| Deprecated version | Call v1 before sunset | Still handled per policy with accurate `Deprecation`, `Sunset`, and migration link. |
+| Header date | Verify format and timezone | `Deprecation` is Structured Field Date; `Sunset` is UTC HTTP-date. |
+| Successor link | Consumer follows replacement link | Link points to the supported version/guide. |
+| Migrated consumer | Client uses v2 | No remaining dependency on v1 routes or scopes. |
+| Unmigrated consumer | Client still calls v1 at sunset | Receives retired response per contract; no side effects. |
+| Gateway bypass | Call backend or internal ingress directly | v1 is still blocked per policy, not only at public gateway. |
+| Old credentials | Use v1-only scope/API key after revocation | Cannot access retired routes. |
+| Shared credentials | Credential still used for v2 | Not mistakenly revoked; v2 continues working. |
+| Compatibility adapter | v1 request mapped to v2 | Mapping preserves authorization, validation, and idempotency; telemetry exists. |
+| Exception | Consumer has approved extension | Only exempted client/route allowed, with expiration date and owner. |
+| Emergency sunset | Version has severe vulnerability | Can be blocked early; full audit and incident notice. |
+| Cleanup | Remove old controllers/configs | No aliases or other routes dispatch to retired implementation. |
 
-### 11.1. Kiểm tra không còn side effect
+### 11.1. Verifying No Remaining Side Effects
 
-Sau khi tắt version, gửi request hợp lệ trước đây qua tất cả đường truy cập được hỗ trợ: public gateway, internal load balancer, service mesh và test environment. Xác minh response retired, database không đổi, không tạo message/event, không gọi payment hoặc downstream service và không phát hành signed URL.
+After shutting down a version, send previously valid requests through all supported access paths: public gateway, internal load balancer, service mesh, and test environments. Verify the retired response is returned, the database is unchanged, no messages/events are produced, no payment or downstream service calls occur, and no signed URLs are issued.
 
-Đối với webhook, callback và async consumer, kiểm tra cả event cũ đang nằm trong queue. Việc retire HTTP route không tự động xử lý message đã được phát hành trước đó. Cần quy định consumer version, schema compatibility và thời điểm ngừng nhận event cũ.
+For webhooks, callbacks, and async consumers, also check old events sitting in queues. Retiring an HTTP route does not automatically process messages emitted earlier. Consumer versions, schema compatibility, and cutoffs for accepting old events must be defined.
 
-## 12. Rollback và ngoại lệ sau sunset
+## 12. Rollback and Post-Sunset Exceptions
 
-Không phải mọi sự cố sau sunset đều nên bật lại version cũ. Trước khi rollback, cần xác định lỗi ở version mới, gateway, DNS, credential hay consumer migration. Ưu tiên sửa version mới hoặc adapter có giới hạn nếu cách đó an toàn.
+Not every post-sunset incident warrants re-enabling the old version. Before rolling back, determine whether the failure is in the new version, gateway, DNS, credentials, or consumer migration. Prefer fixing the new version or using a scoped adapter if safe.
 
-Nếu buộc phải mở lại v1:
+If reopening v1 is unavoidable:
 
-- Chỉ người có thẩm quyền incident/release phê duyệt.
-- Giới hạn consumer, route, method và thời gian mở lại.
-- Giữ nguyên security fix; không phục hồi endpoint có lỗ hổng đã biết nếu chưa có biện pháp giảm rủi ro.
-- Ghi audit, bật monitoring tăng cường và công bố ngày đóng lại.
-- Tạo kế hoạch khắc phục có owner và deadline; không biến rollback thành hỗ trợ vô thời hạn.
+- Only authorized incident/release personnel may approve it.
+- Restrict consumers, routes, methods, and reopening duration.
+- Keep security fixes intact; do not restore endpoints with known vulnerabilities without mitigations.
+- Record audit logs, enable heightened monitoring, and announce the re-closing date.
+- Create a remediation plan with an owner and deadline; do not turn a rollback into indefinite support.
 
-Ngoại lệ migration cần lưu client/tenant, route, lý do, rủi ro, người phê duyệt, biện pháp bù, ngày hết hạn và tiêu chí đóng. Hệ thống nên tự cảnh báo ngoại lệ sắp hết hạn và không cho phép gia hạn chỉ bằng một thay đổi cấu hình không có review.
+Migration exceptions must record client/tenant, route, rationale, risk, approver, compensating controls, expiration date, and closure criteria. The system should alert automatically when exceptions approach expiration and disallow extensions via unreviewed config changes alone.
 
-## 13. Checklist thu hồi version cũ
+## 13. Checklist for Retiring Old Versions
 
-- [ ] Có chính sách support window, deprecation và sunset theo loại API.
-- [ ] Inventory xác định version, route, method, consumer, owner và tenant/partner.
-- [ ] Đã quan sát đủ chu kỳ nghiệp vụ và xác minh unknown consumer.
-- [ ] Successor version và migration guide đã sẵn sàng, bao gồm thay đổi auth/schema/workflow.
-- [ ] Deprecation được thông báo qua portal, changelog, contact và response headers.
-- [ ] Ngày sunset chính xác theo UTC và có owner chịu trách nhiệm.
-- [ ] Consumer migration được theo dõi bằng telemetry và dashboard.
-- [ ] Go/no-go có tiêu chí rõ, ngoại lệ có người phê duyệt và ngày hết hạn.
-- [ ] Gateway và application cùng chặn version cũ sau sunset.
-- [ ] Request cũ không thể tạo side effect hoặc truy cập dữ liệu qua đường nội bộ.
-- [ ] Credential, scope, key, callback và allowlist chỉ dành cho version cũ được rà soát.
-- [ ] Dữ liệu lưu trữ, audit, backup và retention được xử lý riêng với API code.
-- [ ] Có test header, 410/404, gateway bypass, credential cũ, async event và rollback.
-- [ ] Route, adapter, config, SDK và tài liệu cũ được dọn dẹp sau khi xác nhận không còn dependency.
-- [ ] Inventory và API catalog được cập nhật trạng thái retired.
+- [ ] Support window, deprecation, and sunset policies exist per API type.
+- [ ] Inventory identifies version, route, method, consumer, owner, and tenant/partner.
+- [ ] Observed across full business cycles and investigated unknown consumers.
+- [ ] Successor version and migration guide are ready, covering auth/schema/workflow changes.
+- [ ] Deprecation announced via portal, changelog, contacts, and response headers.
+- [ ] Sunset date is exact in UTC with an accountable owner.
+- [ ] Consumer migration is tracked with telemetry and dashboards.
+- [ ] Go/no-go has clear criteria; exceptions have approvers and expiration dates.
+- [ ] Both gateway and application block the old version after sunset.
+- [ ] Old requests cannot trigger side effects or access data via internal paths.
+- [ ] Credentials, scopes, keys, callbacks, and allowlists dedicated to the old version are reviewed.
+- [ ] Stored data, audits, backups, and retention are handled separately from API code.
+- [ ] Tests cover headers, 410/404, gateway bypass, old credentials, async events, and rollback.
+- [ ] Old routes, adapters, configs, SDKs, and docs are cleaned up after confirming zero dependencies.
+- [ ] Inventory and API catalog updated to retired status.
 
-Thu hồi version cũ đúng thời hạn cần dựa trên inventory consumer, chính sách hỗ trợ công khai, telemetry và tiêu chí go/no-go có thể kiểm chứng. Deprecation tạo thời gian chuyển đổi; sunset đặt mốc kết thúc; retirement phải thực sự chặn mọi đường truy cập cũ và dọn dẹp quyền liên quan. Khi thực hiện đủ các bước này, tổ chức vừa giảm gián đoạn cho consumer vừa loại bỏ được bề mặt tấn công và chi phí duy trì contract lỗi thời.
+Retiring old versions on schedule depends on a consumer inventory, published support policies, telemetry, and verifiable go/no-go criteria. Deprecation provides transition time; sunset sets the end date; retirement must actually block all old access paths and clean up related permissions. Completing all of these steps lets the organization minimize consumer disruption while removing the attack surface and maintenance cost of outdated contracts.

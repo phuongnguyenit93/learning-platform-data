@@ -1,73 +1,73 @@
-# Thiết lập SLO và diễn tập phục hồi sau lỗi availability zone
+# Defining SLOs and Rehearsing Recovery from an Availability Zone Failure
 
-Khi ứng dụng thương mại điện tử chạy trên Alibaba Cloud, việc tạo nhiều ECS hoặc Kubernetes pods không tự động bảo đảm dịch vụ vẫn hoạt động nếu một **availability zone (AZ)** bị cô lập. ALB có thể được triển khai trên nhiều zone nhưng backend chỉ nằm trong một zone; RDS có thể dùng High-availability Edition nhưng primary và secondary lại ở cùng zone; OSS có thể đang dùng locally redundant storage; hay các pod còn lại không đủ công suất chịu toàn bộ lưu lượng. Khi sự cố xảy ra, “có hạ tầng dự phòng” và “khách hàng vẫn đặt hàng được” là hai tuyên bố rất khác nhau.
+When an e-commerce application runs on Alibaba Cloud, deploying multiple ECS instances or Kubernetes pods does not automatically guarantee the service survives if an **availability zone (AZ)** becomes isolated. An ALB might span multiple zones while all backends sit in one zone; RDS might use High-availability Edition yet place primary and secondary in the same zone; OSS might use locally redundant storage; or surviving pods might lack capacity to handle full traffic. When an outage hits, "having redundant infrastructure" and "customers can still place orders" are two very different claims.
 
-Trong chương **Dự án thực hành tổng hợp** của module **CLOUD_PROVIDERS_ALIBABA**, người học vận dụng kiến thức về tài khoản/RAM, VPC, ECS, OSS, cơ sở dữ liệu, ACK, phân phối lưu lượng, giám sát, bảo mật, quản lý thay đổi và chi phí để thiết kế, triển khai và **diễn tập khả năng chịu lỗi AZ** cho một ứng dụng mẫu. Đầu ra không chỉ là sơ đồ HA mà còn có **SLI/SLO đo được, error budget, runbook, kịch bản lỗi, dữ liệu kiểm chứng và báo cáo RTO/RPO thực tế**.
+In the **Capstone Projects** chapter of the **CLOUD_PROVIDERS_ALIBABA** module, learners apply knowledge of accounts/RAM, VPC, ECS, OSS, databases, ACK, traffic distribution, monitoring, security, change management, and cost control to design, deploy, and **rehearse AZ fault tolerance** for a sample application. The deliverables are not just an HA diagram, but also **measurable SLIs/SLOs, error budgets, runbooks, fault scenarios, verification data, and observed RTO/RPO reports**.
 
-**Phạm vi:** dự án đặt trong **một Alibaba Cloud region có ít nhất hai AZ** với dịch vụ và instance types được vùng đó hỗ trợ. Mất một AZ khác với mất toàn bộ region: multi-AZ không thay thế chiến lược cross-region disaster recovery (DR), backup định kỳ hoặc kiểm thử khôi phục dữ liệu.
+**Scope:** placed inside **a single Alibaba Cloud region with at least two AZs** supporting the chosen services and instance types. Losing one AZ differs from losing an entire region: multi-AZ does not replace cross-region disaster recovery (DR), periodic backups, or data restore drills.
 
-> **Nguyên tắc trung tâm:** xác định trải nghiệm người dùng cần bảo vệ → chọn chỉ số SLI và ngưỡng SLO → kiến trúc không có điểm lỗi đơn ở cấp AZ → diễn tập bằng fault injection có ranh giới an toàn → đo mất dịch vụ, tính đúng dữ liệu, khả năng phục hồi và chi phí → cải tiến rồi diễn tập lại.
+> **Core principle:** identify user journeys to protect → choose SLIs and SLO targets → architect without single-AZ points of failure → rehearse via safely bounded fault injection → measure service loss, data correctness, recovery, and cost → improve and re-rehearse.
 
-## 1. Đề bài và sản phẩm bàn giao
+## 1. Problem Statement and Deliverables
 
-### 1.1. Câu chuyện nghiệp vụ
+### 1.1. Business Story
 
-Một doanh nghiệp vận hành hệ thống `shop-platform` bằng Spring Boot:
+An enterprise operates `shop-platform` in Spring Boot:
 
-- `shop-web`/`order-api` nhận HTTP requests qua **Application Load Balancer (ALB)**.
-- `order-api` chạy trên **Container Service for Kubernetes (ACK)**, kết nối **ApsaraDB RDS for MySQL** để đọc và tạo đơn hàng.
-- Ảnh sản phẩm, hóa đơn test lưu ở **Object Storage Service (OSS)**.
-- Một background worker xử lý sự kiện đơn hàng, có thể chạy trên ACK hoặc hệ thống sự kiện được hỗ trợ.
-- **CloudMonitor**, **ARMS Application Monitoring**, **Simple Log Service (SLS)** và, nếu đã có triển khai **Alibaba Cloud Service Mesh (ASM)**, khả năng giám sát **SLO** cung cấp telemetry.
-- RAM/STS/KMS và VPC security groups bảo vệ đường truy cập; CI/CD hoặc IaC quản lý rollout.
+- `shop-web`/`order-api` receives HTTP requests through an **Application Load Balancer (ALB)**.
+- `order-api` runs on **Container Service for Kubernetes (ACK)**, connecting to **ApsaraDB RDS for MySQL** to read and create orders.
+- Product images and test invoices reside in **Object Storage Service (OSS)**.
+- A background worker processes order events, running on ACK or a supported event service.
+- **CloudMonitor**, **ARMS Application Monitoring**, **Simple Log Service (SLS)**, and—if **Alibaba Cloud Service Mesh (ASM)** is deployed—**SLO** monitoring provide telemetry.
+- RAM/STS/KMS and VPC security groups guard access paths; CI/CD or IaC manages rollouts.
 
-Ứng dụng phải giữ **checkout và truy vấn đơn hàng** có ý nghĩa khi AZ chứa một phần pod hoặc primary RDS gặp sự cố. Để có thể đo, dự án dùng giao dịch **giả lập** và giả lập nguồn thanh toán; không kết nối payment provider thật.
+The application must keep **checkout and order lookup** working meaningfully when the AZ hosting part of the pods or the RDS primary fails. To measure safely, the project uses **synthetic** transactions and mock payment providers—never connecting real payment processors.
 
-### 1.2. Mục tiêu kỹ thuật minh họa
+### 1.2. Illustrative Technical Targets
 
-| Mục tiêu | Giá trị giả định cho capstone | Cách đo và chứng minh |
-|---|---|---|
-| Availability SLO | 99,9% requests hợp lệ thành công trong rolling 30 ngày | SLI request success ở ingress/giao dịch |
-| Latency SLO | 99% requests checkout hoàn thành dưới 1.200 ms trong rolling 30 ngày | Histogram/traces end-to-end, loại dữ liệu thử theo chính sách |
-| RTO sau lỗi một AZ | ≤ 10 phút từ thời điểm fault được kích hoạt đến khi user journey phục hồi ổn định | Timestamp UTC của fault, synthetic probe và thời gian quan sát |
-| RPO dữ liệu giao dịch | ≤ 5 phút theo chính sách nghiệp vụ lab; ưu tiên không mất giao dịch đã ack | Đối soát order IDs, commit outcomes, recovery points |
-| Không nhân side effect | 0 đơn hàng trùng/0 thanh toán mô phỏng bị xử lý hai lần | Idempotency keys, unique constraints, event log |
-| Khả năng chịu tải sau lỗi | Các AZ còn lại phục vụ ít nhất 100% **tải lab đã phê duyệt** | Load test đo request rate, latency, error rate, resource headroom |
-| Chi phí | Không vượt ngân sách sandbox và không giữ tài nguyên lỗi/test quá hạn | Billing/Expenses and Costs, instance/node metrics |
+| Target | Hypothetical Capstone Value | How to Measure and Prove |
+| --- | --- | --- |
+| Availability SLO | 99.9% of valid requests succeed over rolling 30 days | Request success SLI at ingress/transaction layer |
+| Latency SLO | 99% of checkout requests finish under 1,200 ms over rolling 30 days | End-to-end histograms/traces; exclude test traffic per policy |
+| RTO after single-AZ failure | ≤ 10 minutes from fault trigger to stable user-journey recovery | UTC fault timestamp, synthetic probes, and observation window |
+| Transactional data RPO | ≤ 5 minutes per lab business policy; prefer zero lost acked transactions | Reconciliation of order IDs, commit outcomes, recovery points |
+| Zero duplicate side effects | 0 duplicate orders / 0 double-processed mock payments | Idempotency keys, unique constraints, event logs |
+| Post-failure capacity | Surviving AZs serve at least 100% of **approved lab load** | Load test measuring request rate, latency, error rate, headroom |
+| Cost | Stay within sandbox budget; do not leave failed/test resources running | Billing/Expenses and Costs, instance/node metrics |
 
-Các giá trị trên **không phải SLA, RTO hay RPO do Alibaba Cloud cam kết**. Nhóm thực hiện phải thương lượng giá trị phù hợp với product owner và quy mô test. Riêng **RPO 5 phút** là mục tiêu **không thể suy từ việc dùng RDS Multi-zone**: RDS High-availability Edition có thể dùng replication bán đồng bộ hoặc bất đồng bộ, có khả năng giảm cấp sang async; phải xác minh dữ liệu và cấu hình thực tế.
+These numbers are **not SLAs, RTOs, or RPOs guaranteed by Alibaba Cloud**. The team must negotiate targets fitting the product owner and test scale. Specifically, a **5-minute RPO** cannot be **assumed solely from using Multi-zone RDS**: RDS High-availability Edition uses semi-synchronous or asynchronous replication and can degrade to async, so actual data and settings must be verified.
 
-### 1.3. Sản phẩm đầu ra bắt buộc
+### 1.3. Mandatory Deliverables
 
-1. Sơ đồ kiến trúc, danh sách region/AZ, data flow, fault domains và ranh giới quyền.
-2. Bản định nghĩa SLI/SLO chính thức: công thức, phân loại request, nguồn dữ liệu, cửa sổ đo, owner, cảnh báo và error budget.
-3. IaC hoặc manifest được review cho ALB, ACK topology spread/node pools, RDS đa AZ, OSS redundancy, backup, RAM và observability.
-4. Báo cáo preflight: capacity còn lại, trạng thái app/DB/OSS, readiness, backups và phương án khôi phục.
-5. Kế hoạch diễn tập: fault được mô phỏng, phạm vi, phê duyệt, stop conditions, rollback và thời gian thực hiện.
-6. Log bằng chứng timeline UTC: khi nào tạo lỗi, khi nào cảnh báo, khi nào hành động, khi nào phục hồi; có request IDs và metric snapshots.
-7. Báo cáo sau thử nghiệm: SLI, error-budget consumption, RTO/RPO quan sát, số giao dịch đúng/sai, chi phí và corrective actions.
-8. Bộ runbook có thể dùng lại cho sự cố một AZ và checklist bảo vệ production.
+1. Architecture diagram, region/AZ inventory, data flows, fault domains, and permission boundaries.
+2. Formal SLI/SLO specification: formulas, request classification, data sources, windows, owners, alerts, and error budgets.
+3. Reviewed IaC or manifests for ALB, ACK topology spread/node pools, multi-AZ RDS, OSS redundancy, backups, RAM, and observability.
+4. Preflight report: spare capacity, app/DB/OSS health, readiness, backups, and recovery procedures.
+5. Rehearsal plan: simulated fault, scope, approvals, stop conditions, rollback, and execution schedule.
+6. UTC timeline evidence logs: fault start, alert firing, response actions, recovery, request IDs, and metric snapshots.
+7. Post-drill report: SLIs, error-budget consumption, observed RTO/RPO, transaction correctness counts, costs, and corrective actions.
+8. Reusable runbooks for single-AZ outages and a production-protection checklist.
 
-## 2. Từ SLA đến SLI, SLO, error budget và RTO/RPO
+## 2. From SLA to SLI, SLO, Error Budgets, and RTO/RPO
 
-Các khái niệm này thường bị dùng lẫn. Dự án phải viết rõ chúng ngay từ đầu.
+These terms are often conflated. Define each precisely upfront.
 
-| Thuật ngữ | Định nghĩa thực hành | Ví dụ |
-|---|---|---|
-| **SLI** (Service Level Indicator) | Phép đo có thể quan sát về chất lượng dịch vụ. | Tỷ lệ request checkout hợp lệ thành công. |
-| **SLO** (Service Level Objective) | Mục tiêu cho một SLI trong cửa sổ thời gian xác định. | Checkout availability ≥ 99,9% trong rolling 30 ngày. |
-| **SLA** (Service Level Agreement) | Cam kết hợp đồng với điều kiện và biện pháp theo thỏa thuận. | Cam kết cung cấp dịch vụ, không đồng nghĩa SLO nội bộ. |
-| **Error budget** | Tỷ lệ/lượng request “được phép không đạt” trước khi vi phạm SLO. | Với 99,9%, budget 0,1% request hợp lệ. |
-| **Burn rate** | Tốc độ tiêu hao budget tại thời điểm đo so với tốc độ bình quân cho phép. | Error rate 1% với budget 0,1% cho burn rate ≈ 10×. |
-| **RTO** (Recovery Time Objective) | Thời gian tối đa cho phép để **phục hồi dịch vụ** sau sự cố. | ≤ 10 phút cho bài lab. |
-| **RPO** (Recovery Point Objective) | Lượng dữ liệu có thể mất theo **độ cũ của điểm phục hồi**. | ≤ 5 phút trong bài lab, phải đo từ dữ liệu. |
-| **MTTD / MTTA / MTTR** | Thời gian phát hiện, xác nhận, khôi phục theo định nghĩa tổ chức. | Alert lúc 09:02, ack 09:03, phục hồi 09:06. |
+| Term | Practical Definition | Example |
+| --- | --- | --- |
+| **SLI** (Service Level Indicator) | An observable measurement of service quality. | Ratio of valid checkout requests that succeed. |
+| **SLO** (Service Level Objective) | Target for an SLI over a defined window. | Checkout availability ≥ 99.9% over rolling 30 days. |
+| **SLA** (Service Level Agreement) | Contractual commitment with agreed remedies/terms. | Service availability commitment; distinct from internal SLOs. |
+| **Error budget** | Share/count of requests "allowed to fail" before breaching the SLO. | At 99.9%, budget is 0.1% of eligible requests. |
+| **Burn rate** | Speed of budget consumption relative to the sustainable average rate. | A 1% error rate against a 0.1% budget yields burn rate ≈ 10×. |
+| **RTO** (Recovery Time Objective) | Maximum acceptable time to **restore service** after an incident. | ≤ 10 minutes for the lab exercise. |
+| **RPO** (Recovery Point Objective) | Tolerable data loss measured by **age of the recovery point**. | ≤ 5 minutes in lab; must be measured from data. |
+| **MTTD / MTTA / MTTR** | Time to detect, acknowledge, and recover per org definitions. | Alert at 09:02, ack at 09:03, recovered at 09:06. |
 
-**SLO là mục tiêu thống kê trong cửa sổ; RTO/RPO là mục tiêu khi xảy ra sự cố.** Một hệ thống có thể đạt SLO tháng nhưng thất bại RTO của một sự cố lớn, hoặc phục hồi trong RTO nhưng tiêu tốn nhiều error budget do lỗi lặp đi lặp lại.
+**SLOs are statistical targets over a window; RTO/RPO are per-incident recovery targets.** A system can meet its monthly SLO yet breach RTO on a major outage, or meet RTO while burning excessive error budget through repeated brief glitches.
 
-### 2.1. Định nghĩa availability SLI
+### 2.1. Defining the Availability SLI
 
-Đối với HTTP API đồng bộ, lấy **requests hợp lệ được tiếp nhận tại ingress** làm mẫu số. Ví dụ:
+For synchronous HTTP APIs, use **eligible requests received at ingress** as the denominator. For example:
 
 \[
 \operatorname{AvailabilitySLI} =
@@ -75,18 +75,18 @@ Các khái niệm này thường bị dùng lẫn. Dự án phải viết rõ ch
      {N_{\mathrm{eligible}}} \times 100\%
 \]
 
-Trong đó:
-- `N_eligible`: requests hợp lệ đến endpoint được đo (ví dụ `POST /orders` và `GET /orders/{id}`), sau khi loại traffic test/healthcheck theo chính sách rõ ràng.
-- `N_good`: request tạo kết quả hợp lệ về nghiệp vụ. Một `200` giả trả dù không lưu đơn **không** được tính là good.
-- `5xx`, `429` vì hệ thống quá tải, upstream timeout và failed checkout được tính **bad**, trừ các ngoại lệ được định nghĩa và phê duyệt rõ.
-- `4xx` do người dùng truyền dữ liệu không hợp lệ thường **không** làm lỗi availability của hệ thống; tuy nhiên `403` sai do IAM rollout hay `404` cho đơn hàng đã tồn tại cần điều tra theo business correctness.
-- Client disconnect, proxy error và requests không đến app có thể không xuất hiện trong application metrics; nên đo thêm ALB/gateway và synthetic external probes.
+Where:
+- `N_eligible`: valid requests hitting measured endpoints (e.g., `POST /orders` and `GET /orders/{id}`), excluding test/healthcheck traffic per explicit rules.
+- `N_good`: requests yielding a valid business outcome. A fake `200` returned without saving the order is **not** counted as good.
+- `5xx`, system-overload `429`, upstream timeouts, and failed checkouts count as **bad**, barring explicitly approved exceptions.
+- Client-side `4xx` validation errors typically do **not** indicate system unavailability; however, `403` spikes from bad IAM rollouts or `404`s for existing orders warrant business-correctness investigation.
+- Client disconnects, proxy errors, and requests dropped before reaching the app may be missing from app metrics; supplement with ALB/gateway metrics and external synthetic probes.
 
-Để tránh dashboard “đẹp giả”, trước khi chọn query cần xác định response nào là `good`, `bad`, `excluded`; mọi nhóm phải được mapping từ status/code/route. Nếu `N_eligible=0` trong cửa sổ, trả **NO DATA / chưa đủ mẫu**, không coi tỷ lệ là 100%.
+To avoid misleadingly rosy dashboards, classify every status/code/route into `good`, `bad`, or `excluded` before writing queries. When `N_eligible=0` in a window, report **NO DATA / insufficient samples** rather than claiming 100%.
 
-### 2.2. Định nghĩa latency SLI
+### 2.2. Defining the Latency SLI
 
-Có thể dùng SLI “tỷ lệ requests hợp lệ hoàn thành trong 1.200 ms”:
+You can define an SLI as "percentage of eligible requests completing within 1,200 ms":
 
 \[
 \operatorname{LatencySLI} =
@@ -94,58 +94,58 @@ Có thể dùng SLI “tỷ lệ requests hợp lệ hoàn thành trong 1.200 ms
      {N_{\mathrm{eligible}}} \times 100\%
 \]
 
-Đặt SLO `LatencySLI ≥ 99%` trong 30 ngày. Nếu định nghĩa này bao gồm thất bại vào mẫu số, **cả request lỗi và request quá chậm** đều tiêu latency budget. Một cách khác là tính latency chỉ trên success requests và có availability SLO riêng; cả hai cách đều có tradeoff. **Đội phải chọn một cách nhất quán và nêu rõ định nghĩa**, không trộn percentile p99 từ success-only với tỷ lệ good end-to-end.
+Set SLO `LatencySLI ≥ 99%` over 30 days. Including failures in the denominator means **both failed and slow requests** burn the latency budget. Another option measures latency over successful requests only alongside a separate availability SLO; both carry trade-offs. **Choose one consistently and state it clearly**, never mixing a success-only p99 with an end-to-end good ratio.
 
-Tránh dùng **mean latency** làm SLI duy nhất vì một số request cực chậm làm hỏng trải nghiệm mà mean có thể chưa thay đổi nhiều. Ghi cả p50/p95/p99, timeout và sampling coverage.
+Avoid relying on **mean latency** as the sole SLI, since a few multi-second stalls ruin user experience without moving the mean much. Track p50/p95/p99, timeouts, and sampling coverage too.
 
-### 2.3. Ví dụ tính error budget
+### 2.3. Error Budget Calculation Example
 
-Giả sử trong rolling 30 ngày có **1.200.000 requests hợp lệ**:
+Suppose over rolling 30 days there are **1,200,000 eligible requests**:
 
 \[
 B_{\mathrm{bad}} = 1.200.000 \times (1-0{,}999)=1.200
 \]
 
-Hệ thống được phép tối đa **1.200 bad requests** trong cửa sổ nếu muốn giữ availability SLO 99,9%. Nếu đã có 800 bad requests, còn:
+The system allows at most **1,200 bad requests** in the window to meet a 99.9% availability SLO. If 800 bad requests have already occurred:
 
 \[
 B_{\mathrm{remaining}} = 1.200 - 800 = 400
 \]
 
-Nếu một incident AZ làm thêm 500 requests thất bại thì tổng bad=1.300, SLO tháng bị vi phạm dù phục hồi sau vài phút.
+If an AZ incident causes 500 more failed requests, total bad hits 1,300, breaching the monthly SLO even if recovery took only minutes.
 
-**Quy đổi sang thời gian:** với yêu cầu uptime liên tục và giả định tải đều, 0,1% của 30 ngày là **43,2 phút**. Đây chỉ là một phép xấp xỉ *time-based downtime budget*, **không được thay** cho request-based budget trong một hệ thống tải dao động: 2 phút lỗi lúc flash sale có thể đốt nhiều budget hơn 20 phút lỗi giữa đêm.
+**Time conversion:** assuming continuous uniform traffic, 0.1% of 30 days equals **43.2 minutes**. This is merely a *time-based downtime budget* approximation and **must not replace** request-based budgets under variable traffic: 2 minutes of errors during a flash sale can burn more budget than 20 minutes overnight.
 
-### 2.4. Burn rate và cảnh báo hai cửa sổ
+### 2.4. Burn Rate and Multi-Window Alerting
 
-Cho một mục tiêu 99,9%, tỷ lệ lỗi được phép là `0,001`. Khi trong cửa sổ 5 phút error rate=2%, burn rate:
+For a 99.9% target, the allowed error ratio is `0.001`. If a 5-minute window experiences a 2% error rate, the burn rate is:
 
 \[
 \mathrm{BurnRate} = \frac{0{,}02}{0{,}001} = 20
 \]
 
-Nghĩa là hệ thống đang đốt error budget ở **20 lần tốc độ bình quân** nếu tình trạng kéo dài. Chọn alert có **cửa sổ dài + ngắn** để tránh cảnh báo do vài requests lỗi ngẫu nhiên và để phát hiện nhanh sự cố lớn.
+That means error budget is burning at **20× the sustainable average rate** if sustained. Use **long + short alert windows** to avoid paging on brief noise while catching major incidents quickly.
 
-Ví dụ minh họa, không phải mặc định ASM:
+Illustrative example (not an ASM default):
 
-| Mức | Điều kiện tối thiểu | Hành động |
-|---|---|---|
-| Page trực | Burn rate > 14× trong cả 1 giờ **và** 5 phút; đủ số requests. | SEV theo ảnh hưởng, kiểm tra ALB/ACK/RDS ngay. |
-| Ticket ưu tiên | Burn rate > 6× trong cả 6 giờ **và** 30 phút. | Điều tra tăng lỗi kéo dài, chuẩn bị remediation. |
-| Alert latency | Latency SLI xấu, p99 tăng, synthetic checkout fail. | Kiểm tra dependency, capacity AZ còn lại. |
-| No data | Thiếu metrics trong lúc synthetic hoặc ALB vẫn thấy traffic. | Phục hồi telemetry, không kết luận hệ thống khỏe. |
+| Tier | Minimum Condition | Action |
+| --- | --- | --- |
+| Page on-call | Burn rate > 14× over both 1 hour **and** 5 minutes with sufficient requests. | Severity escalation per impact; inspect ALB/ACK/RDS immediately. |
+| Priority ticket | Burn rate > 6× over both 6 hours **and** 30 minutes. | Investigate sustained error increase; prepare remediation. |
+| Latency alert | Latency SLI degrading, p99 spiking, synthetic checkout failing. | Check dependencies and capacity in surviving AZ. |
+| No data | Metrics vanish while synthetic probes or ALB show traffic. | Restore telemetry; never assume the system is healthy. |
 
-Cần hiệu chỉnh ngưỡng theo traffic, error budget và cách tính SLI. Nếu ASM đã được triển khai, có thể dùng hệ thống SLO của **Alibaba Cloud Service Mesh**; nếu không, triển khai bằng **ARMS, CloudMonitor, SLS** hoặc hệ thống metrics của ứng dụng. Đừng cấu hình một trang ASM SLO khi cluster **không dùng ASM** rồi báo đã giám sát đầy đủ.
+Tune thresholds to traffic, error budgets, and SLI definitions. If ASM is deployed, you can use **Alibaba Cloud Service Mesh** SLOs; otherwise implement with **ARMS, CloudMonitor, SLS**, or app metrics. Never configure an ASM SLO page when the cluster **does not run ASM** and claim full monitoring coverage.
 
-### 2.5. Thử nghiệm AZ và RTO/RPO
+### 2.5. AZ Testing and RTO/RPO
 
-Quy ước trước khi đo:
+Conventions before measuring:
 
-- `T_fault`: lúc bắt đầu fault injection thực sự ảnh hưởng đến thành phần thí nghiệm.
-- `T_detect`: khi alert giám sát phát hiện.
-- `T_ack`: khi on-call nhận xử lý.
-- `T_service_recovered`: lúc **user journey thực** đạt điều kiện phục hồi liên tục trong cửa sổ quan sát (ví dụ ba cửa sổ 60 giây hoặc 5 phút theo chính sách).
-- `T_restore_point`: thời điểm dữ liệu cuối cùng có thể khôi phục mà đã xác minh.
+- `T_fault`: timestamp when fault injection actually impacts the target component.
+- `T_detect`: timestamp when monitoring alerts detect the issue.
+- `T_ack`: timestamp when on-call acknowledges.
+- `T_service_recovered`: timestamp when the **real user journey** stays healthy across a defined observation window (e.g., three consecutive 60-second windows or 5 minutes per policy).
+- `T_restore_point`: latest verified recoverable data timestamp.
 
 \[
 \mathrm{MeasuredRTO} =
@@ -157,29 +157,29 @@ T_{\mathrm{service\_recovered}} - T_{\mathrm{fault}}
 T_{\mathrm{incident}} - T_{\mathrm{restore\_point}}
 \]
 
-Với hệ thống có primary/secondary failover và **không dùng backup restore**, hãy đo **sự toàn vẹn của giao dịch được xác nhận trước và trong lỗi**, không suy ra RPO=0 chỉ vì RDS “Running” sau failover. Nếu không thể xác minh điểm dữ liệu đã commit hoặc thời điểm khôi phục, kết quả RPO là **chưa xác nhận**, không điền số 0 để đạt báo cáo.
+For primary/secondary failover **without backup restores**, verify **the integrity of every transaction acknowledged before and during the fault**, never assuming `RPO=0` just because RDS shows `Running` after failover. If committed data or recovery points cannot be verified, report RPO as **unverified** rather than writing `0`.
 
-## 3. Kiến trúc tham chiếu đa AZ trên Alibaba Cloud
+## 3. Multi-AZ Reference Architecture on Alibaba Cloud
 
 ~~~mermaid
 flowchart TD
   C[Client / synthetic probe] --> D[DNS / ALB domain]
-  D --> A[ALB multi-zone]
-  subgraph V["Một Region / VPC"]
+  D --> A[Multi-zone ALB]
+  subgraph V["One Region / VPC"]
     subgraph AZA["Availability Zone A"]
       A1[ACK node pool A]
       P1[order-api replicas A]
       A1 --> P1
-      R1[(RDS primary hoặc secondary)]
+      R1[(RDS primary or secondary)]
     end
     subgraph AZB["Availability Zone B"]
       B1[ACK node pool B]
       P2[order-api replicas B]
       B1 --> P2
-      R2[(RDS secondary hoặc primary)]
+      R2[(RDS secondary or primary)]
     end
     subgraph SHARED["Regional managed services"]
-      O[(OSS ZRS khi hỗ trợ)]
+      O[(OSS ZRS where supported)]
       T[CloudMonitor / ARMS / SLS]
     end
   end
@@ -195,49 +195,49 @@ flowchart TD
   T -. logs / tracing .-> P2
 ~~~
 
-Sơ đồ biểu diễn **khả năng bố trí**, không ấn định RDS primary phải ở AZ A trong suốt vòng đời. Ứng dụng **kết nối bằng endpoint RDS** được hỗ trợ, không hardcode địa chỉ primary riêng. Khi switchover xảy ra, endpoint có thể giữ nguyên nhưng các kết nối TCP hiện tại bị ngắt và app phải **kết nối lại an toàn**.
+The diagram illustrates **placement flexibility**, not that the RDS primary must stay in AZ A forever. Applications **connect via the supported RDS endpoint**, never a hardcoded primary IP. During switchovers, the endpoint can stay unchanged while existing TCP connections break, requiring the app to **reconnect safely**.
 
-### 3.1. Ma trận tránh điểm lỗi đơn
+### 3.1. Single-Point-of-Failure Avoidance Matrix
 
-| Thành phần | Yêu cầu đa AZ | Kiểm tra có thể đo |
-|---|---|---|
-| **Region/VPC** | Ít nhất hai AZ độc lập với vSwitch/CIDR/IP khả dụng; network route/SG đã xét các vSwitch. | Inventory region/AZ, vSwitch available IPs, VPC routes. |
-| **ALB** | Tạo ALB ở **ít nhất hai AZ** trong vùng được hỗ trợ; backend healthy ở nhiều AZ. | ALB zone config, server groups, health checks, access logs. |
-| **ACK/ECS** | Node pools trải trên nhiều AZ; có placement/scheduling giúp pods phân tán. | Node labels `topology.kubernetes.io/zone`, pod distribution. |
-| **Kubernetes workload** | ≥ 2 replicas, đủ năng lực ở zone còn lại, readiness/liveness/startup đúng chức năng. | Pods Ready, EndpointSlices, topology spread, PDB. |
-| **RDS MySQL** | Chọn High-availability/Cluster Edition **triển khai multi-zone**, primary/secondary khác AZ. | RDS edition, topology, switchover logs, DB health. |
-| **OSS** | Bucket dùng **ZRS** tại vùng/storage class được hỗ trợ nếu muốn bảo vệ mất AZ; LRS không đủ. | OSS redundancy type, upload/read/correct checksum. |
-| **State/session** | Session/idempotency state không nằm duy nhất trên một pod hay disk local AZ. | Restart pod và xác minh user session/data consistency. |
-| **Observability** | Metrics và logs còn đủ từ zone sống, synthetic từ ngoài cluster. | SLI sources, no-data alerts, log retention/permissions. |
-| **Backup/DR** | Restore được dữ liệu, key và role sau sự cố; kịch bản **mất region** có kế hoạch riêng. | Backup status, restore drill, IAM/KMS và DR test. |
+| Component | Multi-AZ Requirement | Measurable Verification |
+| --- | --- | --- |
+| **Region/VPC** | At least two independent AZs with vSwitches/CIDRs/available IPs; routes/SGs cover all vSwitches. | Region/AZ inventory, available vSwitch IPs, VPC routes. |
+| **ALB** | Deployed in **at least two AZs** in a supported region; healthy backends across multiple AZs. | ALB zone config, server groups, health checks, access logs. |
+| **ACK/ECS** | Node pools span multiple AZs; placement/scheduling spreads pods. | Node `topology.kubernetes.io/zone` labels, pod placement. |
+| **Kubernetes workload** | ≥ 2 replicas, sufficient surviving-zone capacity, valid readiness/liveness/startup probes. | Ready Pods, EndpointSlices, topology spread, PDBs. |
+| **RDS MySQL** | High-availability/Cluster Edition **multi-zone deployment** with primary/secondary in different AZs. | RDS edition, topology, switchover logs, DB health. |
+| **OSS** | Bucket uses **ZRS** in supported regions/storage classes for AZ fault protection; LRS is insufficient. | OSS redundancy type, upload/read/checksum checks. |
+| **State/session** | Session/idempotency state never lives solely inside one pod or single-AZ local disk. | Restart pods and verify user session/data consistency. |
+| **Observability** | Metrics/logs survive from healthy zone; external synthetic probes run outside cluster. | SLI sources, no-data alerts, log retention/permissions. |
+| **Backup/DR** | Data, keys, and roles can be restored after incidents; separate plan for **region loss**. | Backup status, restore drills, IAM/KMS and DR tests. |
 
-### 3.2. Những giới hạn cần biết trước khi hứa HA
+### 3.2. Limits to Know Before Promising HA
 
-**ALB:** triển khai multi-zone hỗ trợ chịu lỗi một zone nhưng không tự tạo backend khỏe ở zone khác. ALB có thể thay đổi đường định tuyến và backend health theo hành vi dịch vụ; client lâu sống hoặc DNS cache vẫn có thể gặp gián đoạn. Không viết “ALB đa AZ thì HTTP không bao giờ lỗi”.
+**ALB:** multi-zone deployment handles one zone failing, yet cannot conjure healthy backends in the other zone. ALB may shift routing paths and backend health checks, while long-lived clients or DNS caches can still see brief disruptions. Never write "multi-AZ ALB means HTTP never fails."
 
-**ACK:** số lượng pods=6 không chứng minh phân tán. Scheduler có thể đặt cả sáu lên hai nodes cùng một AZ nếu không có constraints, capacity hoặc labels phù hợp. PDB hỗ trợ thao tác **voluntary eviction** (như drain) nhưng không chặn mất node đột ngột khi AZ thực sự hỏng.
+**ACK:** having 6 pods does not prove spread. The scheduler can pack all six onto two nodes in one AZ without constraints, capacity, and proper labels. PDBs govern **voluntary evictions** (like drains), not sudden hardware loss when an AZ actually goes dark.
 
-**RDS:** Basic Edition không có standby cho kiểu failover này. RDS High-availability Edition có primary/secondary, nhưng có thể cấu hình **single-zone**. Multi-zone giữ primary/secondary ở hai AZ, song switchover gây gián đoạn kết nối; replication mode có thể async nên không thể khẳng định mọi commit đều luôn đạt RPO 0.
+**RDS:** Basic Edition lacks standby failover. RDS High-availability Edition provides primary/secondary, yet can still be deployed **single-zone**. Multi-zone separates primary and secondary across two AZs, yet switchovers interrupt connections and async replication means you cannot guarantee RPO 0 for every commit.
 
-**OSS:** **ZRS** bảo vệ dữ liệu ở nhiều AZ trong cùng region khi hỗ trợ, không bảo vệ toàn bộ region; cần backup, versioning và cross-region strategy cho rủi ro rộng hơn. OSS ZRS có mức phí cao hơn LRS theo sản phẩm/storage class thực tế.
+**OSS:** **ZRS** protects data across multiple AZs within a region where supported, not across entire regions; backups, versioning, and cross-region strategies are still needed for broader risks. OSS ZRS costs more than LRS depending on product/storage class.
 
-**SLS và telemetry:** logging/metrics cũng có loại lưu trữ và giới hạn theo region. Không assume log luôn còn sẵn sau mất AZ nếu Logstore/ingest được cấu hình thiếu redundancy; có nguồn giám sát dự phòng và lưu audit với retention phù hợp.
+**SLS and telemetry:** logging/metrics also have regional storage semantics and limits. Do not assume logs stay available after an AZ failure if Logstores/ingestion lack redundancy; maintain independent synthetic checks and compliant audit retention.
 
-## 4. Thiết kế ứng dụng: một AZ mất, AZ còn lại vẫn phục vụ được
+## 4. Application Design: When One AZ Fails, the Surviving AZ Must Serve
 
-### 4.1. Phân phối node pools và pods trên ACK
+### 4.1. Distributing Node Pools and Pods on ACK
 
-Trước khi chạy workload:
+Before running workloads:
 
-1. Chọn region thật sự có ít nhất hai AZ hỗ trợ **loại ECS instance** và vSwitch cần dùng.
-2. Tạo/kiểm tra vSwitch ở mỗi AZ, subnet IP, NAT/SG/routes, kết nối RDS và OSS. Không chỉ chọn zone trên UI mà chưa xác minh đường mạng.
-3. Tạo ACK node pools có thể triển khai nhiều vSwitch/AZ, sử dụng chính sách **Distribution Balancing** khi phù hợp; hoặc có node pool riêng mỗi AZ để dễ kiểm soát capacity/drill.
-4. Đảm bảo mỗi AZ có đủ nodes, resource requests/limits và khả năng scale-out của node pool. Đừng tính năng lực phục vụ từ `kubectl get nodes` mà không xem CPU, memory, Disk I/O và app throughput.
-5. Dùng Kubernetes `topologySpreadConstraints` và/hoặc preferred pod anti-affinity để workload không tập trung một nơi; kiểm tra placement thực tế, không chỉ manifest.
-6. Thêm readiness/startup probes; chỉ mở traffic tới backend sau khi ứng dụng đã sẵn sàng nhận request trong SLO.
-7. Với workload **có trạng thái**, xem xét storage class, PVC access mode và đặc tính zone affinity. Không dùng `hostPath` hoặc một local disk trong AZ như nơi lưu dữ liệu giao dịch duy nhất.
+1. Pick a region with at least two AZs supporting your required **ECS instance types** and vSwitches.
+2. Verify vSwitches in each AZ, IP subnets, NAT/SG/routes, and RDS/OSS connectivity—do not just tick zones in the UI without checking network paths.
+3. Configure ACK node pools spanning multiple vSwitches/AZs with **Distribution Balancing** where fitting, or separate per-AZ node pools for clear capacity/drill control.
+4. Ensure each AZ has enough nodes, resource requests/limits, and scale-out headroom. Never infer serving capacity from `kubectl get nodes` without checking CPU, memory, Disk I/O, and app throughput.
+5. Apply Kubernetes `topologySpreadConstraints` and/or preferred pod anti-affinity to avoid single-AZ clustering; verify actual pod placement, not just YAML.
+6. Configure readiness/startup probes so traffic hits backends only once ready to serve within SLO.
+7. For **stateful** workloads, evaluate storage classes, PVC access modes, and zone affinity. Never treat `hostPath` or single-AZ local disks as sole transactional storage.
 
-Ví dụ deployment cho **ứng dụng stateless** và mục tiêu dàn 6 replicas ra hai AZ. Đây là mẫu thực hành cần điều chỉnh image, resources, namespace, host, probes và labels theo hạ tầng lab:
+Deployment example for a **stateless application** targeting 6 replicas across two AZs. Adapt images, resources, namespaces, hosts, probes, and labels to your lab infrastructure:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -315,88 +315,88 @@ spec:
       app: order-api
 ~~~
 
-**Giải thích điểm quan trọng:**
+**Key design notes:**
 
-- `whenUnsatisfiable: ScheduleAnyway` là **soft spreading**: cố gắng cân bằng nhưng vẫn cho scheduler đặt pod vào zone còn sống khi một zone mất. Nó **không bảo đảm** phân phối ban đầu 3–3 nếu một AZ thiếu capacity. Đội phải **đo placement thực tế và sửa thiếu headroom**; nếu muốn phân phối nghiêm ngặt, cân nhắc `DoNotSchedule` cùng thiết kế failover để tránh pod Pending khi AZ biến mất.
-- `minAvailable: 3` cho phép xử lý một số **voluntary evictions** nhưng không làm cho AZ bất khả xâm phạm. PDB không ngăn **involuntary disruption** như node crash hoặc mất điện. Cần thử giá trị với số pods, rolling upgrades và zone loss thực tế.
-- Readiness phục vụ **loại pod khỏi routing** khi chưa sẵn; liveness không nên phụ thuộc quá mạnh vào RDS ngoài hệ thống, khiến database failover làm toàn bộ pods restart đồng loạt.
-- `maxUnavailable: 1` quản lý rolling rollout, **không** đặt giới hạn số pods thực sự có thể mất khi một AZ mất. Pod topology và capacity mới quyết định tác động.
-- `registry.example.invalid` là **placeholder không truy cập được**. Thay bằng registry/image lab được ký/kiểm tra bảo mật trước khi apply; mẫu không có secrets trong YAML.
-- App cần bật các health endpoints Spring Boot Actuator tương ứng; nếu chưa bật readiness/liveness probe paths thì chỉnh theo phiên bản Spring và kiểm tra 200/503 đúng semantics.
+- `whenUnsatisfiable: ScheduleAnyway` is **soft spreading**: it prefers balanced placement while still letting the scheduler place pods into the surviving zone if one zone fails. It **does not guarantee** an initial 3–3 split if one AZ lacks capacity. Measure **actual placement and fix headroom gaps**; if strict spreading is required, weigh `DoNotSchedule` alongside failover plans so pods don't get stuck Pending when an AZ vanishes.
+- `minAvailable: 3` protects against excessive **voluntary evictions** without making an AZ indestructible. PDBs do not stop **involuntary disruptions** like node crashes or power loss. Test PDB values against replica counts, rolling updates, and zone loss.
+- Readiness removes unready pods from routing; liveness should avoid tight coupling to external RDS so a database failover does not restart every pod simultaneously.
+- `maxUnavailable: 1` governs rolling rollouts, **not** how many pods vanish during an AZ outage. Topology and capacity determine outage impact.
+- `registry.example.invalid` is an **unreachable placeholder**. Substitute a scanned/signed lab image before applying; this sample embeds no secrets.
+- Enable the corresponding Spring Boot Actuator health endpoints; adjust paths per Spring Boot version and verify accurate 200/503 responses.
 
-**Khi dùng Kubernetes Service + ALB Ingress**: cấu hình phù hợp theo ACK ALB Ingress Controller đang dùng, đảm bảo backend server group phản ánh pod/node health ở nhiều AZ. Không coi riêng việc ALB đã chọn hai AZ đồng nghĩa endpoints được trải đều hai AZ.
+**With Kubernetes Service + ALB Ingress:** configure according to your ACK ALB Ingress Controller so backend server groups track multi-AZ pod/node health. Having two AZs enabled on the ALB alone does not prove endpoints are spread across both AZs.
 
-### 4.2. Bảng budget năng lực phục vụ nếu mất một zone
+### 4.2. Capacity Budget Table When Losing a Zone
 
-Giả sử ở baseline, traffic peak lab là **120 requests/s**, mỗi healthy pod đã benchmark phục vụ **25 req/s** trong SLO khi RDS khỏe.
+Suppose lab peak traffic is **120 requests/s**, and each healthy pod is benchmarked at **25 req/s** within SLO when RDS is healthy:
 
-| Kịch bản | Số pods Ready | Năng lực tính toán sơ bộ | Kết luận |
-|---|---:|---:|---|
-| Hai AZ, 3 pods/AZ | 6 | 6 × 25 = 150 req/s | Vừa đủ headroom 30 req/s. |
-| Mất AZ A, còn 3 pods AZ B | 3 | 3 × 25 = 75 req/s | **Không đủ** giữ 120 req/s nếu chưa kịp scale. |
-| Mất AZ A, AZ B có sẵn 5 pods Ready | 5 | 5 × 25 = 125 req/s | Về lý thuyết đủ, headroom rất thấp; phải đo p99/DB. |
-| Mất AZ A, còn 3 rồi HPA/node autoscaler lên 6 | 6 sau warm-up | 150 req/s sau scale | RTO phụ thuộc thời gian phát hiện, scheduler, node allocation, image pull và readiness. |
+| Scenario | Ready Pods | Rough Capacity | Conclusion |
+| --- | ---: | ---: | --- |
+| Two AZs, 3 pods/AZ | 6 | 6 × 25 = 150 req/s | Comfortable 30 req/s headroom. |
+| Lose AZ A, 3 pods left in AZ B | 3 | 3 × 25 = 75 req/s | **Insufficient** for 120 req/s before scaling. |
+| Lose AZ A, AZ B pre-warmed with 5 Ready pods | 5 | 5 × 25 = 125 req/s | Barely enough in theory; very tight headroom—measure p99/DB. |
+| Lose AZ A, 3 pods scale via HPA/node autoscaler to 6 | 6 after warm-up | 150 req/s post-scale | RTO depends on detection, scheduling, node boot, image pull, and readiness. |
 
-Những số liệu đều **giả lập**; `25 req/s` là throughput mỗi pod **ở đúng request shape, concurrency và SLO thử nghiệm**, không phải số cố định cho Spring Boot. RDS có thể không chịu được tổng 120 req/s dù ACK đã đủ pods.
+All numbers are **hypothetical**; `25 req/s` per pod holds only for that tested request shape, concurrency, and SLO, not universally for Spring Boot. RDS itself might bottleneck below 120 req/s even with enough ACK pods.
 
-**Quyết định kiến trúc:** nếu business yêu cầu **không gián đoạn ngay khi mất AZ**, phải có **warm capacity đủ trong các zone còn lại** (mô hình N+1) hoặc mức load shedding được nghiệp vụ chấp thuận. Nếu RTO cho phép 5–10 phút, có thể dùng autoscaling để bổ sung capacity, nhưng cần có metric/alerts và readiness gating.
+**Architectural decision:** if the business requires **zero capacity interruption on AZ loss**, pre-provision **warm capacity in surviving zones** (N+1 model) or agree on acceptable load shedding. If a 5–10 minute RTO is acceptable, autoscaling can replenish capacity provided metrics, alerts, and readiness gating are verified.
 
-### 4.3. RDS MySQL multi-zone và tính đúng dữ liệu
+### 4.3. Multi-Zone RDS MySQL and Data Correctness
 
-Chọn RDS for MySQL **High-availability Edition** (primary + secondary) hoặc **Cluster Edition** phù hợp, cấu hình **multi-zone deployment**, xác minh primary/secondary nằm ở AZ khác nhau. Nếu đang dùng Basic Edition hoặc HA **single-zone**, không tự báo hệ thống đáp ứng AZ failure.
+Select RDS for MySQL **High-availability Edition** (primary + secondary) or **Cluster Edition** with **multi-zone deployment**, verifying primary and secondary sit in separate AZs. If using Basic Edition or **single-zone** HA, never claim AZ fault tolerance.
 
-Cần kiểm tra:
+Verify:
 
-- Endpoint database mà app dùng; **không hardcode primary host IP**.
-- Replication mode thực tế (`semi-sync` hay `async`), phiên bản DB và hỗ trợ failover.
-- Connection pool (HikariCP), socket/read timeouts, transaction timeouts, max connections và retry behavior.
-- Trạng thái backup/PITR, RDS switchover log, CloudMonitor DB metrics.
-- Mỗi node/app instance mới có thể mở DB pool; total connections có thể tăng đột biến sau scale-out.
+- The database endpoint used by the app; **never hardcode a primary host IP**.
+- Actual replication mode (`semi-sync` vs. `async`), DB version, and failover behavior.
+- Connection pool (HikariCP), socket/read timeouts, transaction timeouts, max connections, and retry logic.
+- Backup/PITR health, RDS switchover logs, and CloudMonitor DB metrics.
+- New nodes/app replicas open new DB pools; total connections can spike during scale-out.
 
-**Khi RDS switchover**, kết nối hiện có có thể bị ngắt; app phải reconnect và xử lý trạng thái transaction không rõ. **Không retry thao tác ghi chỉ vì socket timeout** — commit có thể đã xảy ra. Với `POST /orders`, lưu idempotency key, trả trạng thái có thể truy vấn và đối soát dữ liệu trước khi tạo đơn lần hai.
+**During RDS switchover**, open connections break; apps must reconnect and handle indeterminate transactions cleanly. **Never retry writes solely on socket timeout**—the commit may have succeeded. For `POST /orders`, persist idempotency keys, expose queryable status, and reconcile before creating a second order.
 
-**RPO không đương nhiên bằng 0.** Tài liệu RDS High-availability nêu semi-synchronous có thể fallback sang asynchronous khi standby/network bất thường; với asynchronous replication, mất primary có thể để lại độ lệch dữ liệu giữa primary và standby. Xác minh tất cả order IDs được hệ thống thừa nhận thành công trong fault window.
+**RPO is not automatically 0.** RDS High-availability docs note semi-synchronous replication can fall back to asynchronous mode during standby/network anomalies; under async replication, losing the primary can lose recent commits. Reconcile all order IDs acknowledged as successful across the fault window.
 
-### 4.4. OSS ZRS, caching và lưu trữ trạng thái
+### 4.4. OSS ZRS, Caching, and State Storage
 
-Trước ngày diễn tập:
+Before rehearsal day:
 
-- Kiểm tra bucket có **ZRS** trong region/storage class hỗ trợ; bucket LRS có thể không truy cập được khi AZ gắn với nó mất. Không giả định mọi bucket OSS tự có multi-zone redundancy.
-- Test upload/read object qua SDK từ pod ở cả AZ, kiểm tra size/checksum và quyền RAM, bucket policy.
-- Dùng object key/version/ETag phù hợp; với multipart upload, **ETag không luôn là MD5 hoặc SHA-256 của nội dung**.
-- Nếu ứng dụng có Redis session/cache, đặt phiên bản dịch vụ có khả năng HA phù hợp hoặc thiết kế reconnect/rebuild; Redis chạy một pod single-AZ là SPOF dù app có sáu replicas.
-- Idempotency store, queue offset, trạng thái payment và token không được giữ duy nhất trong bộ nhớ pod bị lỗi.
-- Dữ liệu sinh ra trong bài tập là giả; không public-read bucket hay tắt encryption để “cho test dễ qua”.
+- Confirm the bucket uses **ZRS** in a supported region/storage class; an LRS bucket can become inaccessible if its AZ fails. Never assume OSS buckets have multi-zone redundancy by default.
+- Test SDK uploads/reads from pods in both AZs, verifying sizes, checksums, RAM permissions, and bucket policies.
+- Use proper object keys, versions, and ETags; for multipart uploads, **ETag is not always MD5 or SHA-256**.
+- If the app uses Redis for sessions/caches, provision an HA edition or design safe reconnects/cache rebuilds; a single-pod single-AZ Redis is a SPOF even with six app replicas.
+- Never store idempotency stores, queue offsets, payment states, or tokens solely in pod memory.
+- Keep lab data synthetic; never enable `public-read` or turn off encryption just to "make tests pass."
 
-### 4.5. ALB, DNS và health checks
+### 4.5. ALB, DNS, and Health Checks
 
-- Xác minh ALB thực sự có ít nhất hai AZ, mỗi AZ có vSwitch đủ IP và backend trong zone còn lại.
-- Bật health checks với path/liveness phù hợp; mức unhealthy threshold và interval quyết định phần độ trễ failover.
-- Ghi nhận **status code tại ALB**, backend healthy count, request latency, 5xx/502/503/504 và timeout; ứng dụng lỗi có thể bị ALB 502/503 mà không hiện trong app logs.
-- Nếu client sử dụng DNS CNAME tới ALB, vẫn có caching/connection reuse. Không hứa cutover DNS hoàn toàn tức thời.
-- Xem cả **readiness application** lẫn **ALB health**; pod Ready nhưng routing ALB sai SG/port sẽ không phục vụ được người dùng.
-- Nếu một AZ bị hỏng thật, route/endpoint đa AZ của ALB được hỗ trợ; **drain một node lab không kiểm thử toàn bộ cơ chế thất bại của ALB zone-level**.
+- Verify the ALB actually spans at least two AZs, each with a vSwitch containing enough IPs and healthy backends in the surviving zone.
+- Configure health checks with appropriate paths/liveness; unhealthy thresholds and intervals drive part of failover delay.
+- Record **ALB status codes**, healthy backend counts, latencies, 5xx/502/503/504, and timeouts; ALB 502/503 errors may not appear in app logs.
+- Client DNS CNAMEs to ALB still experience DNS caching and connection reuse; never promise instantaneous DNS cutover.
+- Monitor both **app readiness** and **ALB health**; a Ready pod blocked by wrong SG/port rules still fails user traffic.
+- During a real AZ outage, ALB's multi-AZ data plane handles routing; **draining one lab node does not exercise full ALB zone-level failover**.
 
-## 5. Thiết lập quan sát SLI và cảnh báo
+## 5. Setting Up SLI Telemetry and Alerting
 
-### 5.1. Tập nguồn dữ liệu và quyền truy cập
+### 5.1. Data Sources and Access Permissions
 
-| Nguồn | Metric/record cần có | Công việc trước drill |
-|---|---|---|
-| **ALB** | Inbound request, 5xx/4xx, response latency, backend/server group health, zone-level signals khi có. | Bật access logs/monitoring, xác minh IAM/retention, biết metric có chậm bao lâu. |
-| **ACK / Kubernetes** | Node `Ready`, pod `Ready`, restart, Pending, pod zone placement, events, EndpointSlices. | Cấu hình metrics, kiểm tra node labels và on-call access read-only. |
-| **ARMS** | Request latency/error, throughput, traces đến RDS/OSS, dependency timings. | Đảm bảo instrumentation và trace sampling đủ dùng cho root cause. |
-| **CloudMonitor** | RDS instance status, switchovers, CPU/connections, ALB/ECS/ACK metrics và service events. | Alert routing và retention đã thử; có dashboard source khác. |
-| **SLS** | App logs, ALB logs, health probe, correlation IDs, event trail. | Index field cần tìm, che PII/secrets, no-data alert. |
-| **ASM SLO** (nếu dùng) | Availability/latency SLI, error budget/burn rate, SLO windows. | Chỉ dùng khi cluster thật sự có ASM và telemetry tương ứng. |
-| **Synthetic probes** | HTTP từ ngoài ACK, giả lập request read và checkout an toàn. | Đo endpoint thật, interval/timeouts, ghi kết quả tại vùng quan sát độc lập. |
-| **Business database** | Order IDs, idempotency keys, outcome records, checksum/tổng tiền giả. | Có query read-only và audit evidence được phê duyệt. |
+| Source | Required Metrics / Records | Pre-Drill Work |
+| --- | --- | --- |
+| **ALB** | Inbound requests, 5xx/4xx, response latency, target group health, zone signals if available. | Enable access logs/monitoring; verify IAM/retention and metric delay. |
+| **ACK / Kubernetes** | Node `Ready`, pod `Ready`, restarts, `Pending`, zone placement, events, EndpointSlices. | Configure metrics; verify node labels and read-only on-call access. |
+| **ARMS** | Latency/errors, throughput, traces to RDS/OSS, dependency timings. | Ensure sufficient instrumentation and trace sampling for root cause. |
+| **CloudMonitor** | RDS status, switchovers, CPU/connections, ALB/ECS/ACK metrics, service events. | Test alert routing and retention; verify backup dashboard source. |
+| **SLS** | App logs, ALB logs, health probes, correlation IDs, event trails. | Index search fields, mask PII/secrets, add no-data alerts. |
+| **ASM SLO** (if used) | Availability/latency SLIs, error budgets/burn rates, SLO windows. | Use only when the cluster actually runs ASM and its telemetry. |
+| **Synthetic probes** | External HTTP probing safe read and checkout paths. | Target real endpoint, set intervals/timeouts, run from independent observer. |
+| **Business database** | Order IDs, idempotency keys, outcome records, mock totals/checksums. | Prepare approved read-only audit queries. |
 
-**Đừng dựa vào duy nhất ARMS traces** cho tỷ lệ SLI vì tracing có thể sampling. Availability SLI cần nguồn **request counter đủ bao phủ** tại ingress hoặc server, có kiểm chứng missing data. Nếu SLS ingest ngừng sau khi AZ lỗi, thiếu log không có nghĩa không còn lỗi.
+**Never rely solely on ARMS traces** for SLI counts because traces may be sampled. Availability SLIs need **comprehensive request counters** at ingress or server level with missing-data detection. If SLS ingestion stops during an AZ outage, zero logged errors does not mean zero actual errors.
 
-### 5.2. Metric schema mẫu và PromQL
+### 5.2. Sample Metric Schema and PromQL
 
-Một nhóm tự instrument Spring Boot/ingress để xuất counter **tự định nghĩa**, không phải metric mặc định của Alibaba Cloud:
+A team can instrument Spring Boot/ingress to expose a **custom counter** (not a built-in Alibaba Cloud metric):
 
 ~~~text
 shop_checkout_requests_total{
@@ -407,7 +407,7 @@ shop_checkout_requests_total{
 }
 ~~~
 
-Ở đây chuỗi `good|bad|excluded` chỉ minh họa **các giá trị nhãn có thể dùng**, không phải một nhãn thật chứa dấu `|`. Mỗi request được tính một lần vào đúng một loại kết quả. Mẫu query PromQL:
+Here `good|bad|excluded` illustrates **allowed label values**, not a literal label containing `|`. Count each request once under exactly one outcome. Sample PromQL query:
 
 ~~~promql
 sum(rate(shop_checkout_requests_total{env="lab",result="good"}[5m]))
@@ -418,14 +418,14 @@ clamp_min(
 )
 ~~~
 
-Query trên chỉ **minh họa phép chia**. Trong production phải kiểm tra trường hợp denominator thật bằng 0: công cụ quản trị SLO nên xuất **NO DATA**, không âm thầm coi ratio bằng 0% hoặc 100%. Tại tải thấp, phép tính theo 5 phút có thể rất nhiễu; cần kết hợp cửa sổ dài, số mẫu và synthetic traffic.
+This query **illustrates division only**. In production, handle zero denominators explicitly: SLO tools should report **NO DATA**, never silently output 0% or 100%. At low traffic, 5-minute windows are noisy; combine longer windows, minimum sample counts, and synthetic traffic.
 
-Nếu đo latency good events có một counter riêng `shop_checkout_under_1200ms_total`, phải bảo đảm sample space và request labels đồng nhất với counter mẫu số. Không lấy percentile histogram từ một đường ứng dụng rồi so với `ALB request count` khác phạm vi mà không điều chỉnh.
+If tracking fast requests with a separate counter like `shop_checkout_under_1200ms_total`, ensure its sample space and labels match the denominator counter exactly. Never divide an app-layer percentile against an unaligned `ALB request count`.
 
-### 5.3. SLO policy minh họa
+### 5.3. Illustrative SLO Policy
 
 ~~~yaml
-# Ví dụ HỢP ĐỒNG SLO nội bộ, không phải format API có thể apply trực tiếp.
+# Internal SLO CONTRACT example, NOT a directly applyable API format.
 service: shop-platform
 owner: shop-sre
 environment: lab
@@ -452,222 +452,222 @@ alerts:
 approval: "lab-owner-and-data-owner"
 ~~~
 
-Nếu dùng ASM SLO, mapping các điều kiện theo loại SLI **ASM hiện hỗ trợ**, ví dụ availability theo 429/5xx và latency threshold. Các business correctness assertions như “đơn đã lưu đúng” vẫn cần metric/test ngoài ASM.
+When using ASM SLOs, map conditions to SLI types **actually supported by ASM**, such as 429/5xx availability and latency thresholds. Business-correctness assertions (e.g., "order persisted properly") still require external metrics/checks.
 
-### 5.4. Chính sách alert cho diễn tập
+### 5.4. Alerting Policy for Drills
 
-**Tín hiệu page:** synthetic checkout fail liên tục, error budget burn rate tăng, ALB 5xx đột biến, RDS switchover kèm mất kết nối, ACK mất pods/node theo zone hoặc không đủ backend Healthy. **Tín hiệu ticket:** placement lệch zone, node pool giảm khả năng dự phòng, replication mode khác kỳ vọng, backlog tăng hoặc thiếu backup point mới.
+**Paging signals:** sustained synthetic checkout failures, rising error-budget burn rate, ALB 5xx spikes, RDS switchover with connection drops, ACK node/pod loss in a zone, or insufficient Healthy backends. **Ticketing signals:** uneven zone placement, depleted node-pool spare capacity, unexpected replication mode, growing backlogs, or missing recent backups.
 
-Mỗi alert cần:
-- `service`, `env`, `region`, `affected_zone` (khi xác định được), `severity`, `owner`, `runbook_url`;
-- time window, sample count, SLO impact và routing tới primary/secondary on-call;
-- tiêu chí alert **resolved** và hướng xử lý **no data**;
-- cơ chế silence có scope và TTL cho **lab drill**, không mute alert production vì đang thử nghiệm.
+Every alert needs:
+- `service`, `env`, `region`, `affected_zone` (when known), `severity`, `owner`, `runbook_url`;
+- evaluation window, minimum samples, SLO impact, and routing to primary/secondary on-call;
+- explicit **resolved** criteria and **no-data** handling;
+- scoped, TTL-bounded silences for **lab drills**—never mute production alerts during exercises.
 
-**Cảnh báo không thay kiểm chứng:** một rule gửi thông báo đúng chỉ chứng minh notification path, không chứng minh failover của ALB/RDS hay business correctness.
+**Alerts do not replace verification:** an alert firing proves only the notification pipe works, not that ALB/RDS failover or business correctness works.
 
-## 6. Preflight: các cửa an toàn bắt buộc trước diễn tập
+## 6. Preflight: Mandatory Safety Gates Before Drilling
 
-Trước khi gây lỗi trong lab, chuẩn bị và lưu **evidence**:
+Before injecting faults in the lab, prepare and archive **evidence**:
 
-1. **Phê duyệt phạm vi:** account/region/ACK namespace/node pool/RDS instance IDs, giờ thử, owner, ngân sách và business/data owner. Production và shared staging **ngoài phạm vi** trừ khi có quy trình riêng.
-2. **Kiểm tra không dùng chung:** chọn **node pool hoặc cluster lab chuyên dụng**, không chia nodes với service khác; fault injection không được ảnh hưởng người dùng thật.
-3. **Bảo toàn dữ liệu:** backup RDS/OSS và xác minh restore hoặc test query an toàn; synthetic order IDs dùng dữ liệu giả. Có cách khôi phục pipeline/IaC/RAM.
-4. **Capacity headroom:** tối thiểu một AZ còn lại phải có đủ vCPU, memory, IP, ECS quota và RDS connections; prewarm nếu mục tiêu RTO không chờ node provision.
-5. **Routing:** ALB healthy trên nhiều AZ, VPC/vSwitch/SG và DNS đến đúng account, Spring Boot readiness đã hoạt động.
-6. **SLO/observability:** baseline SLI ≥ mục tiêu trong cửa sổ lab, synthetic probes chạy, SLS/ARMS/CloudMonitor metrics hiện tại, alert gửi đúng kênh.
-7. **Runbook và quyền:** chỉ người có RAM/Kubernetes RBAC phù hợp được thao tác; lưu Change ID, kế hoạch rollback và liên hệ support.
-8. **Stop conditions:** ngay lập tức abort nếu thấy production traffic, shared resource bị ảnh hưởng, backup không dùng được, RDS data divergence, mất giám sát hoặc chi phí/429 vượt budget.
-9. **T0 và clock:** tất cả logs chuyển UTC hoặc kèm timezone, ghi rõ nguồn thời gian; tránh so mốc từ máy không đồng bộ.
-10. **Dọn dẹp:** xác định ai sẽ `uncordon`, khôi phục replicas, quotas, alerts, xóa tài nguyên lab và so billing sau thử nghiệm.
+1. **Scope approval:** account/region/ACK namespace/node pool/RDS instance IDs, drill window, owner, budget, and business/data owners. Production and shared staging remain **out of scope** unless governed by a separate process.
+2. **Isolation check:** use a **dedicated lab node pool or cluster** not shared with other services; fault injection must never impact real users.
+3. **Data protection:** back up RDS/OSS and verify restores or safe read-only queries; use synthetic order IDs. Keep pipeline/IaC/RAM recovery steps ready.
+4. **Capacity headroom:** surviving AZs must hold enough vCPU, memory, IPs, ECS quotas, and RDS connections; pre-warm if RTO cannot wait for node provisioning.
+5. **Routing:** multi-AZ ALB healthy, VPC/vSwitch/SGs and DNS verified, Spring Boot readiness functioning.
+6. **SLO/observability:** baseline SLI meets target in the lab window, synthetic probes running, SLS/ARMS/CloudMonitor current, alerts reaching channels.
+7. **Runbooks and permissions:** only operators with proper RAM/K8s RBAC execute steps; record Change ID, rollback steps, and support contacts.
+8. **Stop conditions:** abort immediately if production traffic or shared resources are touched, backups fail, RDS data diverges, telemetry vanishes, or spend/429s exceed budgets.
+9. **T0 and clocks:** standardize all logs to UTC (or include timezone) with a common clock source; avoid comparing unsynchronized laptop clocks.
+10. **Cleanup:** designate who runs `uncordon`, restores replicas/quotas/alerts, removes lab resources, and verifies post-drill billing.
 
-**Nếu một cửa NO-GO, không chạy fault injection.** Chỉ mô phỏng logic hoặc viết runbook, không giả định vì là lab nên có thể làm mất dữ liệu hoặc dùng tài nguyên khác.
+**If any gate is NO-GO, do not inject faults.** Run logic simulations or tabletop reviews instead of risking data loss or shared environments.
 
-## 7. Kịch bản fault injection: mất workload ở một AZ
+## 7. Fault-Injection Scenario: Losing Workload Capacity in One AZ
 
-**Mục tiêu:** chứng minh rằng khi toàn bộ **workload nodes của AZ A trong môi trường lab** không còn tiếp nhận pods, dịch vụ còn hoạt động trong AZ B, lỗi được phát hiện và công suất phục vụ được khôi phục theo RTO.
+**Objective:** prove that when all **lab workload nodes in AZ A** stop accepting pods, the service continues operating in AZ B, errors are detected, and serving capacity recovers within RTO.
 
-**Cảnh báo giới hạn kiểm thử:** `cordon`/`drain` trên các nodes của AZ A là **mô phỏng ở cấp workload/node**, **không phải tắt một availability zone thật**. Nó **không** kiểm thử sự mất điện của toàn AZ, hành vi zone-level DNS/ALB forwarding, ECS infrastructure loss, RDS primary failover, VPC cross-zone routing hoặc OSS ZRS. Các thành phần đó phải kiểm tra bằng kịch bản **riêng** và kết quả bài lab phải ghi đúng phạm vi.
+**Test limitation warning:** running `cordon`/`drain` on AZ A nodes is a **workload/node-level simulation**, **not an actual availability zone outage**. It does **not** test full-AZ power loss, zone-level DNS/ALB forwarding failures, ECS control-plane loss, RDS primary failover, VPC cross-zone routing failures, or OSS ZRS internals. Test those components in **separate** scenarios and document exact test coverage honestly.
 
-### 7.1. P0 — Xác minh baseline
+### 7.1. P0 — Baseline Verification
 
-Các lệnh sau chỉ để **quan sát** trên context và namespace lab đã được phê duyệt:
+**Read-only** commands using the approved lab context and namespace:
 
 ~~~bash
-# Chỉ chạy với kubeconfig/context lab; kiểm tra context trước.
+# Run only with lab kubeconfig/context; verify context first.
 kubectl config current-context
 
-# Hiển thị node placement theo availability zone.
+# Show node placement by availability zone.
 kubectl get nodes -L topology.kubernetes.io/zone
 
-# Pods, số lượng Ready và node placement trong namespace lab.
+# Pods, Ready counts, and node placement in the lab namespace.
 kubectl -n shop-lab get pods -l app=order-api -o wide
 kubectl -n shop-lab get deploy order-api
 kubectl -n shop-lab get pdb order-api-pdb
 kubectl -n shop-lab get endpointslices \
   -l kubernetes.io/service-name=order-api
 
-# Đọc trạng thái và events của deployment.
+# Inspect deployment status and events.
 kubectl -n shop-lab describe deploy order-api
 kubectl -n shop-lab get events --sort-by=.lastTimestamp
 ~~~
 
-**Mục tiêu trước fault:** sáu pods đang Ready và trải trên các AZ dự kiến; application traffic đang được cân bằng; ALB backend healthy; RDS endpoint, backup, OSS read/write và SLI metrics hoạt động; stress test tải lab đã xác minh công suất vùng còn lại.
+**Pre-fault goals:** six Ready pods spread across target AZs; traffic balanced; ALB backends healthy; RDS endpoint, backups, OSS reads/writes, and SLI metrics active; lab stress test confirming surviving-zone capacity.
 
-Ngoài pods, đo **logical requests** và business orders: tạo 100 order IDs thử nghiệm với idempotency key, ghi `expected_ids` và timestamp, đồng thời cho synthetic request thử `POST /orders` và `GET /orders/{id}` ở lưu lượng thấp. Không tạo giao dịch tài chính thật.
+Beyond pod state, measure **logical requests** and business orders: create 100 test order IDs with idempotency keys, record `expected_ids` and timestamps, and run low-rate synthetic `POST /orders` and `GET /orders/{id}` probes. Never generate real financial transactions.
 
-### 7.2. P1 — Gây lỗi một AZ ở lab
+### 7.2. P1 — Simulating Loss of One AZ in the Lab
 
-**Chỉ thực hiện sau phê duyệt bằng văn bản** và sau khi đã xác minh chính xác tên nodes thuộc **node pool riêng của bài lab**. Ví dụ, chỉ một node chuyên dụng có tên giả `NODE_LAB_A_1`:
+**Execute only with written approval** after confirming exact node names belonging to the **dedicated lab node pool**. Example targeting a single dedicated placeholder node `NODE_LAB_A_1`:
 
 ~~~bash
-# THAO TÁC THAY ĐỔI: chỉ áp dụng trên node LAB ĐÃ ĐƯỢC DUYỆT.
-# Mã lệnh là mẫu; thay tên node và kiểm tra toàn bộ pods trên node.
+# STATE-CHANGING OPERATION: apply only to APPROVED LAB nodes.
+# Example command; substitute exact node name and inspect all running pods first.
 kubectl cordon NODE_LAB_A_1
 kubectl drain NODE_LAB_A_1 --ignore-daemonsets --timeout=180s
 ~~~
 
-**Không tự thêm** các cờ `--force`, `--delete-emptydir-data` hoặc thay node name bằng wildcard để “drain bằng được”. Nếu drain bị PDB, local storage hoặc workload khác ngăn, **dừng**, ghi bằng chứng và review thiết kế, không phá policy để đạt bài thử. Không chạy trên nodes shared hoặc namespace production.
+**Never blindly add** `--force`, `--delete-emptydir-data`, or wildcard node names just to "force a drain." If PDBs, local storage, or other workloads block the drain, **stop**, record evidence, and review the design rather than bypassing guardrails. Never run against shared nodes or production namespaces.
 
-Nếu trong AZ A có **nhiều nodes chuyên dụng** chứa workload lab, quy trình phải được điều phối **từng node trong danh sách đã phê duyệt**, theo dõi live metrics và PDB giữa các bước. Đừng dùng một loop tự sinh trên toàn bộ nodes có label AZ A nếu label/scope chưa được đối chiếu.
+If AZ A has **multiple dedicated nodes** hosting lab workloads, drain them **explicitly one by one from an approved list**, watching live metrics and PDBs between steps. Never loop automatically over every node matching an AZ A label without verifying ownership.
 
-Một số sự cố thật xảy ra quá nhanh để PDB can thiệp. Vì `drain` là voluntary eviction có kiểm soát, kết quả thu được **không phải upper bound** của downtime mất AZ đột ngột. Có thể dùng công cụ chaos engineering mô phỏng abrupt node loss/network partition trong **sandbox chuyên dụng**, nhưng phải có blast radius isolation, quota và approval riêng; bài này không cung cấp lệnh phá kết nối diện rộng.
+Real outages occur too abruptly for PDBs to intervene. Because `drain` is a controlled voluntary eviction, measured downtime **is not an upper bound** on abrupt AZ loss. Chaos tools simulating sudden node loss or network partitions may be run in a **dedicated sandbox** under separate blast-radius controls, quotas, and approvals; this lesson omits destructive wide-area network commands.
 
-### 7.3. P2 — Quan sát sự suy giảm
+### 7.3. P2 — Observing Degradation
 
-Ngay khi P1 bắt đầu:
+Once P1 starts:
 
-1. Ghi `T_fault`, thời gian kubectl commands, change ID và node list.
-2. Đọc Kubernetes events: pods terminating/evicted, Pending, replacement pods scheduling trên AZ B hoặc node pool khác; theo dõi `Ready`.
-3. Kiểm tra ALB healthy backend count, 502/503/504 và phân phối traffic (nếu metric cung cấp); so với synthetic probes từ ngoài cluster.
-4. Theo dõi ARMS traces, request success/latency, RDS connections, CPU, DB lock/slow SQL và OSS errors. Đừng chỉ xem pod Ready.
-5. Nếu HPA/node autoscaler tạo pods mới ở AZ B, đo **node provisioning → image pull → pod startup → readiness** và so với RTO.
-6. Đếm số requests thất bại/timeout/429 và tính lượng error budget được tiêu trong giai đoạn fault.
-7. Liên tục xác minh order IDs và idempotency keys để phát hiện giao dịch commit nhưng response bị mất.
-8. Nếu metrics biến mất, dùng synthetic/ALB log dự phòng; gắn trạng thái **observability degraded**, không điền error rate=0.
+1. Record `T_fault`, exact `kubectl` timestamps, change ID, and affected nodes.
+2. Watch Kubernetes events: pods terminating/evicted, `Pending`, replacement pods scheduling onto AZ B or another pool, and transitions to `Ready`.
+3. Watch ALB healthy backend counts, 502/503/504 codes, and traffic distribution (where metrics exist), cross-checked with external synthetic probes.
+4. Monitor ARMS traces, request success/latency, RDS connections, CPU, DB locks/slow SQL, and OSS errors—never watch Pod `Ready` status alone.
+5. If HPA/node autoscaler adds pods in AZ B, measure **node provisioning → image pull → pod startup → readiness** against RTO.
+6. Count failed/timed-out/429 requests and compute error budget burned during the fault.
+7. Continuously verify order IDs and idempotency keys to catch transactions that committed despite lost HTTP responses.
+8. If metrics drop out, rely on backup synthetic/ALB logs and mark **observability degraded** rather than reporting 0% errors.
 
-**Tiêu chí dừng tức thời:** lỗi lan sang production/shared infrastructure; app ghi trùng/mất dữ liệu; RDS CPU/connections vượt guardrail; synthetic checkout mất hoàn toàn quá giới hạn dừng đã đặt; đích có thể chạm phí/quota không kiểm soát hoặc on-call mất khả năng quan sát.
+**Immediate abort criteria:** impact leaks into production/shared infra; app duplicates or drops data; RDS CPU/connections hit guardrails; total synthetic checkout failure crosses abort limits; runaway spend/quota exhaustion; or on-call loses observability.
 
-### 7.4. P3 — Phục hồi và hoàn nguyên fault
+### 7.4. P3 — Recovery and Reverting the Fault
 
-Khi AZ B đã phục vụ đúng hành trình user hoặc cần abort:
+Once AZ B serves user journeys reliably or if aborting:
 
 ~~~bash
-# Thao tác hoàn nguyên node LAB, chỉ sau khi đã review trạng thái.
+# Revert LAB node state only after verifying cluster health.
 kubectl uncordon NODE_LAB_A_1
 
-# Kiểm tra controller hồi phục và placement sau uncordon.
+# Verify controller recovery and placement after uncordon.
 kubectl -n shop-lab rollout status deployment/order-api --timeout=300s
 kubectl -n shop-lab get pods -l app=order-api -o wide
 kubectl get nodes -L topology.kubernetes.io/zone
 ~~~
 
-**Uncordon không tự bảo đảm pods sẽ được rebalance 3–3**. Scheduler không nhất thiết di chuyển pods đang Ready từ AZ B về AZ A chỉ vì node cũ đã nhận lịch. Muốn cân bằng lại cần quy trình rebalance/rollout có PDB, capacity và approval, **không tự xóa pods hàng loạt**.
+**`uncordon` does not automatically rebalance pods 3–3.** The scheduler does not evict healthy Ready pods in AZ B back to AZ A simply because an old node became schedulable. Rebalancing requires a controlled rollout/drain respecting PDBs, capacity, and approvals—**never bulk-delete pods manually**.
 
-Sau khi hết fault:
+Post-fault verification:
 
-- Xác nhận HTTP synthetic success, ALB health và RDS/OSS hoạt động theo kỳ quan sát đã định.
-- Đối soát giao dịch được xác nhận thành công trong cửa sổ và các request trạng thái không rõ.
-- Kiểm tra namespace/node pools không còn taint/cordon/batch job treo và alert silence đã hết hạn.
-- Ghi thời điểm `T_service_recovered`, tính RTO và so với 10 phút.
-- Xác minh tải phục hồi đủ representative; trường hợp traffic thấp do client đã bỏ đi không phải dấu hiệu hệ thống đã xử lý tải peak.
+- Confirm HTTP synthetic success, ALB health, and RDS/OSS health across the defined stabilization window.
+- Reconcile transactions acknowledged during the window and resolve any unknown-outcome requests.
+- Confirm namespaces/node pools retain no stray taints, cordons, or stuck jobs, and any drill alert silences have expired.
+- Record `T_service_recovered`, compute RTO, and compare against the 10-minute objective.
+- Confirm traffic during recovery is representative; low error rates caused by clients giving up do not prove peak resilience.
 
-## 8. Kịch bản RDS switchover: thử đường dữ liệu riêng biệt
+## 8. RDS Switchover Scenario: Testing the Data Path Separately
 
-**Không thực hiện đồng thời** với thử nghiệm pod eviction lần đầu. Khi đã có baseline ổn, có thể diễn tập **manual primary/secondary switchover** của **RDS MySQL lab instance** chạy High-availability/Cluster Edition được hỗ trợ. Chỉ DBA hoặc người được phê duyệt thực hiện qua console/API chính thức; không tự tắt primary host hoặc dùng network fault injection trên managed database.
+**Do not run simultaneously** with your first pod eviction drill. Once baseline behavior is stable, rehearse a **manual primary/secondary switchover** on a **lab RDS MySQL** instance running a supported High-availability/Cluster Edition. Only a DBA or authorized operator executes this via the official console/API—never kill the primary host manually or inject raw network faults against a managed database.
 
-### 8.1. Trước thao tác
+### 8.1. Pre-Switchover
 
-1. Xác nhận RDS là **multi-zone** với primary và standby/secondary ở AZ khác nhau, engine/version/billing/instance ID đúng.
-2. Backup/PITR đang hoạt động và database không chứa dữ liệu có giá trị thật.
-3. Có 100 đơn hàng giả/transaction IDs và phép kiểm tra counts/keysets/checksum sau failover.
-4. Ứng dụng dùng **RDS endpoint** thay vì IP primary. Connection pool có timeouts, retry budget và reconnection; code ghi có idempotency key.
-5. Mở dashboard RDS Service Availability, switchover logs, CloudMonitor, Hikari metrics và ARMS traces.
-6. Chọn mốc `T_fault` khi sự kiện switchover thực sự bắt đầu; lịch thực hiện chỉ là reference.
+1. Confirm RDS is **multi-zone** with primary and standby/secondary in separate AZs, verifying engine, version, billing, and instance ID.
+2. Confirm backups/PITR are active and the database holds zero real valuable data.
+3. Seed 100 synthetic orders/transaction IDs and prepare post-failover count, keyset, and checksum queries.
+4. Confirm the app connects via the **RDS endpoint** (never a primary IP), with Hikari timeouts, retry budgets, reconnect handling, and idempotency keys on writes.
+5. Open RDS Service Availability, switchover logs, CloudMonitor, Hikari metrics, and ARMS traces.
+6. Set `T_fault` to when the switchover event actually begins; scheduled time is only a reference.
 
-### 8.2. Trong switchover
+### 8.2. During Switchover
 
-- DBA sử dụng **Primary/Secondary Switchover** được Alibaba Cloud hỗ trợ cho loại instance đó, giữ timestamp và request ID.
-- Application có thể gặp lỗi connection reset/SQL transaction timeout trong thời gian chuyển.
-- Theo dõi failed checkout, tình trạng kết nối lại, RDS instance status và log switchover.
-- Không “chữa” lỗi bằng cách tắt TLS, tăng connection pool gấp 10 hoặc lặp lại `INSERT` đã có khả năng commit.
-- Nếu failover ảnh hưởng nhiều services, incident commander phối hợp theo runbook, không tiếp tục diễn tập để lấy số liệu.
+- DBA triggers **Primary/Secondary Switchover** as supported by Alibaba Cloud for that instance type, logging the timestamp and request ID.
+- The app may experience connection resets or SQL timeouts during cutover.
+- Monitor failed checkouts, reconnection recovery, RDS status, and switchover logs.
+- Never "fix" errors by disabling TLS, increasing connection pools 10×, or replaying potentially committed `INSERT`s blindly.
+- If failover affects multiple services unexpectedly, follow the incident commander's runbook rather than pushing the drill forward for metrics.
 
-### 8.3. Kết thúc và giới hạn bằng chứng
+### 8.3. Completion and Evidence Limits
 
-Tài liệu RDS nêu endpoint vẫn giữ nguyên sau switchover, nhưng connection đang tồn tại **bị đóng**, nên phải kiểm tra ứng dụng tự tái kết nối và retry transaction một cách an toàn. **Thời gian switchover ngắn được công bố không phải bảo đảm toàn bộ user journey chỉ gián đoạn cùng số giây đó**; connection pool, DNS, ORM, transactions và clients có thể kéo dài thời gian phục hồi ứng dụng.
+RDS docs note the endpoint stays the same after switchover while existing connections **are closed**, so verify the app reconnects cleanly and retries safely. **A short documented switchover window does not guarantee the entire user journey interrupts for only those few seconds**; connection pools, DNS caches, ORMs, in-flight transactions, and clients can lengthen recovery.
 
-Đối soát từng **acknowledged order ID**, tổng số tiền giả, foreign key references và query kết quả. Nếu replication mode là async hoặc degraded, không khẳng định `RPO=0` từ switchover status một mình.
+Reconcile every **acknowledged order ID**, synthetic totals, foreign-key integrity, and query outputs. If replication was async or degraded, never claim `RPO=0` based solely on switchover status.
 
-**Manual switchover** kiểm tra primary/secondary path, nhưng không tái hiện đầy đủ **mất toàn bộ AZ đồng thời** (ALB, network, ACK pods và RDS). Trong báo cáo nêu phạm vi được bao phủ, những đường chưa kiểm tra và lý do.
+**Manual switchover** tests the DB primary/secondary path, not **simultaneous full-AZ loss** across ALB, VPC, ACK pods, and RDS. Document clearly what was covered, what remained untested, and why.
 
-## 9. Kịch bản OSS và các dependencies phụ trợ
+## 9. OSS and Supporting Dependency Scenarios
 
-### 9.1. Kiểm chứng OSS ZRS mà không gây sự cố AZ thật
+### 9.1. Verifying OSS ZRS Without Breaking a Real AZ
 
-Trong lab:
+In the lab:
 
-1. Kiểm tra OSS bucket **Redundancy Type = ZRS** hoặc nguồn metadata được công bố cho bucket tại region/storage class tương ứng.
-2. Dùng hai pods ở hai AZ upload và read cùng file test; so checksum chuẩn được ứng dụng tính và access policy.
-3. Mô phỏng một pod/AZ workload không còn phục vụ, rồi thử từ AZ sống đọc/ghi OSS thành công.
-4. Giả lập OSS client timeout/5xx bằng **mock/stub có kiểm soát**, quan sát retries/backoff/idempotency.
-5. Không chạy lệnh thực sự làm hỏng AZ OSS: OSS là managed service và không thể “tắt một zone của OSS” qua kịch bản drain node.
+1. Verify the OSS bucket **Redundancy Type = ZRS** (or equivalent metadata published for your region/storage class).
+2. Use two pods in different AZs to upload and read the same test file, verifying app-computed checksums and access policies.
+3. Simulate one pod/AZ workload stopping, then confirm reads/writes from the surviving AZ succeed.
+4. Simulate OSS client timeouts/5xx using a **controlled mock/stub** and observe retries, backoff, and idempotency.
+5. Never attempt to break an OSS AZ directly: OSS is a managed service, and node drains cannot "turn off an OSS zone."
 
-**Chứng minh đạt:** cấu hình redundancy phù hợp và data path từ AZ sống hoạt động; điều này **không chứng minh** failover nội bộ của OSS đã được kích hoạt. Tính năng AZ redundancy được đánh giá dựa trên service design và tài liệu hỗ trợ, không gán kết quả test node là proof của storage infrastructure fault tolerance.
+**What this proves:** proper redundancy configuration and live data paths from the surviving AZ; it **does not prove** internal OSS failover executed. Provider-level AZ redundancy is evaluated via service design and official docs, never by misrepresenting a node test as proof of storage infrastructure fault tolerance.
 
-### 9.2. Session, queue và consumer ownership
+### 9.2. Sessions, Queues, and Consumer Ownership
 
-Nếu `order-api` có session/state nằm duy nhất trong pod memory, khi AZ A lỗi khách hàng có thể bị logout hoặc mất idempotency state. Giải pháp: dùng external session state khi có yêu cầu hoặc stateless JWT thích hợp, nhưng vẫn quản lý revocation/security; không sao chép JWT secret không kiểm soát.
+If `order-api` stores session/idempotency state solely in pod memory, an AZ A outage logs users out or loses idempotency tracking. Use external HA session state where needed or stateless JWTs with proper revocation/security, never copying JWT secrets carelessly.
 
-Với message queue:
+For message queues:
 
-- Phân biệt producer đã publish, broker đã nhận, consumer đã xử lý và side effect đã commit.
-- Consumer ở AZ sống có thể nhận lại event do ACK bị mất trước `ack`; sử dụng event ID/idempotency key và durable dedup.
-- Có backpressure, retry budget/DLQ và TTL theo nghiệp vụ. Không xóa backlog để làm metric đẹp.
-- Một broker/Redis/mysql bên ngoài ACK nếu lại chỉ có một AZ thì vẫn là SPOF. Kiểm tra kiến trúc HA riêng cho từng dịch vụ, không suy luận từ việc app dùng ACK.
-- Nếu dùng ApsaraMQ/RocketMQ hay Redis managed, cần kiểm tra topology/service edition, zone distribution và failover behavior cụ thể trong account/region; bài không khẳng định mọi edition đều tự HA.
+- Distinguish producer published, broker accepted, consumer processed, and side effect committed.
+- Surviving-AZ consumers may receive redeliveries if an ACK drops before completing; rely on event IDs, idempotency keys, and durable deduplication.
+- Enforce backpressure, retry budgets/DLQs, and business TTLs; never purge backlogs just to make dashboards look clean.
+- An external broker, Redis, or MySQL sitting in a single AZ remains a SPOF even if the app runs on multi-AZ ACK. Verify HA topology for every external dependency individually.
+- If using managed ApsaraMQ/RocketMQ or Redis, inspect exact edition/topology, zone distribution, and failover semantics in your account/region rather than assuming every edition is multi-AZ HA.
 
-### 9.3. Phương án mô phỏng hư hỏng mạng
+### 9.3. Network Fault-Injection Considerations
 
-Một phương án fault-injection khác là **network latency, packet loss hoặc chặn đường tới dependency** trong namespace/node pool lab. Chỉ dùng công cụ có thể giới hạn **đúng pod/namespace/target IP**, có TTL và cách hoàn nguyên; tránh thao tác security group/VPC route toàn VPC hoặc chặn RDS dùng chung.
+Another technique injects **network latency, packet loss, or dependency blocks** inside a lab namespace or node pool. Use only tooling strictly scoped to **target pods/namespaces/IPs** with TTLs and clean rollback; avoid editing VPC-wide Security Groups, route tables, or blocking shared RDS instances.
 
-Để không gây ảnh hưởng ngoài phạm vi, bài mặc định dùng **dependency stub** trả timeout/503 trên một số requests, rồi đo circuit breaker, retry budget và error budget. Đừng gọi đây là “thử mất AZ thật”; đó là bài test **khả năng ứng dụng chịu network/dependency failure**.
+To contain blast radius, this lesson defaults to **dependency stubs** returning timeouts/503s on select requests to test circuit breakers, retry budgets, and error budgets. Never label stub tests "proving real AZ loss"—they test **application resilience to network/dependency failures**.
 
-### 9.4. Ma trận coverage của các thử nghiệm
+### 9.4. Coverage Matrix Across Tests
 
-| Thử nghiệm | Có thể chứng minh | **Không** thể kết luận |
-|---|---|---|
-| Cordon/drain nodes AZ A | Voluntary evacuation; scheduling qua AZ B; app/readiness, PDB, capacity. | Hành vi khi toàn AZ mất điện/mạng; PDB khi node crash; ALB zone failover thật. |
-| RDS manual switchover | App reconnection, transaction handling, RDS role change, dữ liệu kiểm chứng. | Đồng thời mất ALB/ACK/network ở AZ RDS primary. |
-| OSS read/write với AZ A pods bị drain | Network path từ AZ B, bucket policy, client retry/permissions. | Internal OSS ZRS failover ở tầng provider. |
-| Mock network loss | Deadline, circuit breaker, DB/OSS client resiliency, retry budgets. | Thời gian khắc phục outage VPC/AZ ngoài đời. |
-| Kịch bản tổng hợp đã được duyệt | Tương tác nhiều fault domains trong phạm vi sandbox. | Disaster recovery **toàn region**, nếu không có mô phỏng riêng. |
+| Test | What It Proves | What It **Cannot** Conclude |
+| --- | --- | --- |
+| Cordon/drain AZ A nodes | Voluntary eviction; rescheduling to AZ B; app readiness, PDBs, capacity. | Power/network loss across an entire AZ; PDBs during hard node crash; real ALB zone failover. |
+| Manual RDS switchover | App reconnection, transaction handling, RDS role swap, data verification. | Simultaneous loss of ALB, ACK, and network in the RDS primary's AZ. |
+| OSS read/write while AZ A pods drained | Network path from AZ B, bucket policies, client retries/permissions. | Provider-internal OSS ZRS storage failover. |
+| Mock network loss | Deadlines, circuit breakers, DB/OSS client resilience, retry budgets. | Real-world VPC/AZ outage restoration time. |
+| Approved combined scenario | Multi-domain interaction within sandbox bounds. | **Region-wide** disaster recovery without a separate DR drill. |
 
-Đặt **mức độ tin cậy của kết luận** trong báo cáo theo coverage. Không báo “chúng tôi đã chứng minh AZ disaster recovery production” khi mới thử `kubectl drain` một node lab.
+Assign a **confidence level** to conclusions matching actual coverage. Never report "we proved production AZ disaster recovery" when you only ran `kubectl drain` on one lab node.
 
-## 10. Đo thực tế trong và sau fault
+## 10. Measuring Actuals During and After Faults
 
-### 10.1. Timeline chuẩn UTC
+### 10.1. Standard UTC Timeline
 
-Ví dụ **dữ liệu giả lập** cho bài thử pod/node:
+Example **simulated data** for a pod/node drill:
 
-| UTC | Sự kiện | Nguồn bằng chứng |
-|---|---|---|
-| 09:00:00 | Fault injection start ở lab node AZ A | Change record / kubectl events |
-| 09:00:25 | ALB healthy backend count giảm | ALB monitoring |
-| 09:00:40 | Synthetic ghi nhận checkout 5xx tăng | Probe và ingress logs |
-| 09:00:55 | On-call nhận thông báo | Alert receiver |
-| 09:01:20 | Chuyển/lập lịch pod replacement ở AZ B | ACK events |
-| 09:02:50 | Pods AZ B đạt Ready và request p99 giảm | ACK + ARMS |
-| 09:04:10 | Checkout SLI đạt điều kiện **3 cửa sổ liên tiếp** | Synthetic/ingress |
-| 09:05:00 | Uncordon và bắt đầu hậu kiểm | Change ticket |
-| 09:10:00 | Data reconciliation và cleanup hoàn tất | RDS/OSS IDs + runbook |
+| UTC | Event | Evidence Source |
+| --- | --- | --- |
+| 09:00:00 | Fault injection begins on AZ A lab node | Change record / `kubectl` events |
+| 09:00:25 | ALB healthy backend count drops | ALB monitoring |
+| 09:00:40 | Synthetic probes record rising checkout 5xx | Probes and ingress logs |
+| 09:00:55 | On-call receives alert | Alert receiver |
+| 09:01:20 | Replacement pods scheduled in AZ B | ACK events |
+| 09:02:50 | AZ B pods reach Ready and request p99 drops | ACK + ARMS |
+| 09:04:10 | Checkout SLI meets condition across **3 consecutive windows** | Synthetics/ingress |
+| 09:05:00 | `uncordon` executed and post-checks begin | Change ticket |
+| 09:10:00 | Data reconciliation and cleanup finish | RDS/OSS IDs + runbook |
 
-Theo quy ước `MeasuredRTO=T_service_recovered−T_fault`, bài mô phỏng đạt **4 phút 10 giây**. Không tính từ khi on-call ack đến lúc pod Ready vì như thế sẽ bỏ thời gian phát hiện và thời gian ứng dụng chưa phục vụ được.
+Using `MeasuredRTO = T_service_recovered − T_fault`, this simulation achieves **4 minutes 10 seconds**. Do not measure from on-call ack to pod `Ready`, which hides detection time and post-startup traffic recovery lag.
 
-### 10.2. Tác động lên SLO và error budget
+### 10.2. Impact on SLO and Error Budget
 
-Giả sử trước drill còn **800 bad requests** trong cửa sổ rolling 30 ngày có 1.200.000 requests hợp lệ. Trong fault window có thêm **250 bad requests**:
+Suppose before the drill there were **800 bad requests** in a rolling 30-day window of 1,200,000 eligible requests, and the fault window added **250 bad requests**:
 
 \[
 B_{\mathrm{used}} = 800 + 250 = 1050
@@ -677,120 +677,120 @@ B_{\mathrm{used}} = 800 + 250 = 1050
 B_{\mathrm{remaining}} = 1200 - 1050 = 150
 \]
 
-Cửa sổ SLO **vẫn đạt 99,9%** tại thời điểm tính minh họa, nhưng đã tiêu 87,5% budget (1.050/1.200). Một sự cố khác nhỏ có thể làm vi phạm SLO; cần cân nhắc freeze deployments hay tăng thử nghiệm/phòng ngừa theo chính sách error-budget.
+The SLO **still meets 99.9%** at this snapshot, yet 87.5% of the budget (1,050/1,200) is spent. Another minor outage could breach the SLO; consider freezing risky deployments or prioritizing reliability fixes per error-budget policy.
 
-Trong báo cáo thật, rolling request count có thể biến động khi cửa sổ trượt và các requests cũ rời window. Không “cố định mẫu số 1.200.000” để báo cáo hàng tuần nếu traffic đã thay đổi; tính lại SLI từ nguồn dữ liệu thực.
+In live reports, the rolling denominator shifts as old requests age out of the window. Never freeze `1,200,000` weekly if traffic fluctuates; recompute SLIs from live data sources.
 
-### 10.3. Phép đối soát RPO và tính đúng
+### 10.3. RPO and Correctness Reconciliation
 
-Ví dụ lab ghi lại:
-- `orders_confirmed_before_fault`: danh sách 10.000 order IDs đã nhận **ack success**.
-- `orders_confirmed_during_fault`: danh sách 100 order IDs có response success trong sự cố.
-- `orders_ambiguous`: 12 requests timeout nhưng chưa biết transaction đã commit.
-- `orders_recovered`: snapshot sau khi AZ ổn định.
+Example lab tracking:
+- `orders_confirmed_before_fault`: list of 10,000 order IDs receiving **ack success**.
+- `orders_confirmed_during_fault`: list of 100 order IDs returning success during the fault.
+- `orders_ambiguous`: 12 requests that timed out with unknown commit status.
+- `orders_recovered`: DB snapshot after the AZ stabilizes.
 
-Đầu tiên truy vấn order IDs trong **confirmed** và đối chiếu set equality/tổng số tiền giả; không chỉ `COUNT(*)`. Với 12 requests ambiguous, tra cứu bằng **idempotency key** để biết đã tạo chưa rồi mới cho phép replay. Nếu có confirmed order thiếu trong DB phục hồi, ghi **data loss detected** và mở incident: không tự ghi RPO=0.
+First query all **confirmed** order IDs and verify set equality and mock totals—not merely `COUNT(*)`. For the 12 ambiguous requests, look up by **idempotency key** to confirm commit status before allowing safe replays. If any confirmed order is missing from the recovered DB, record **data loss detected** and open an incident—never report `RPO=0`.
 
-Có thể so thêm:
-- OSS object IDs/checksums tương ứng với confirmed orders;
-- event IDs/outbox trạng thái producer–consumer, DLQ và side effects;
-- RDS logs/switched primary, binlog/replication mode, backup recoverable point;
-- application traces/logs và idempotency store để không double-charge hoặc tạo hóa đơn trùng.
+Also reconcile:
+- OSS object IDs/checksums linked to confirmed orders;
+- producer–consumer event IDs, outbox states, DLQs, and downstream side effects;
+- RDS logs/primary switches, binlog/replication mode, and recoverable backup points;
+- app traces/logs and idempotency stores to guarantee zero double-charges or duplicate invoices.
 
-**RPO đo thực tế** khi dùng backup restore phải dựa vào thời điểm restore point và dữ liệu restore được; khi dùng HA failover, nên dùng **watermarks/committed transaction evidence**. Nếu test không thể chứng minh mọi acknowledged write còn tồn tại, kết quả báo cáo là **INCONCLUSIVE** hoặc **FAILED** theo tiêu chí nghiệp vụ, không làm tròn thành 0 phút.
+**Measured RPO** for backup restores derives from the restore point timestamp and verified restored records; for HA failovers, use **watermarks and committed-transaction evidence**. If tests cannot prove every acknowledged write survived, mark the result **`INCONCLUSIVE`** or **`FAILED`** per business rules—never round down to `0` minutes.
 
-## 11. Runbook RB-AZ-OUTAGE: khi một availability zone suy giảm
+## 11. Runbook RB-AZ-OUTAGE: When an Availability Zone Degrades
 
-**Trigger:** cùng lúc nhiều nodes/pods ở một zone `NotReady` hoặc unreachable, ALB backend healthy giảm, RDS switchover, synthetic checkout 5xx và SLO burn rate tăng. **Owner:** Incident Commander (IC), platform/ACK on-call, DBA, network on-call và service owner.
+**Trigger:** multiple nodes/pods in one zone simultaneously go `NotReady`/unreachable, ALB healthy backend count drops, RDS switches over, synthetic checkout 5xx rises, and SLO burn rate spikes. **Owners:** Incident Commander (IC), platform/ACK on-call, DBA, network on-call, and service owner.
 
-**Severity:** tùy user impact, không gán SEV chỉ vì tên AZ. Nếu đa số requests checkout thất bại hoặc có rủi ro mất dữ liệu, ưu tiên escalation cao; nếu chỉ một node lab bị drain mà user journey vẫn đạt SLO, severity có thể thấp hơn.
+**Severity:** based on user impact, not zone name. If checkout broadly fails or data loss is suspected, escalate immediately; if a single lab node drained while user journeys stayed within SLO, severity is lower.
 
-### 11.1. Phút đầu: xác minh vùng lỗi và bảo vệ người dùng
+### 11.1. First Minutes: Confirm Fault Zone and Protect Users
 
-1. **Xác định phạm vi:** account, region, AZ, services, thời điểm đầu tiên, lượng khách hàng bị ảnh hưởng; kiểm tra liệu có chung một deployment/change hay sự cố provider.
-2. **Kiểm tra hai nguồn độc lập:** ALB healthy backend/error rate và ACK node Ready/zone events, thêm CloudMonitor/RDS status hoặc synthetic probe từ ngoài cluster. Không kết luận “mất AZ” từ một log app đơn lẻ.
-3. **Đóng băng thay đổi không cần thiết:** tạm dừng rollout, node recycle, batch jobs và load tests liên quan theo owner; đừng tiếp tục fault injection trong lúc production thật đang sự cố.
-4. **Giảm tải có kiểm soát:** rate limit batch, giảm retries, ưu tiên giao dịch quan trọng, backpressure với queue. Không cắt bỏ toàn bộ traffic cần thiết chỉ để giảm biểu đồ lỗi.
-5. **Xem ALB backend và mạng:** còn healthy targets ở AZ sống không? Có SG/VPC route/DNS/connection issue chung nào? Đừng xóa listener/ALB để “ép failover” không có approval.
-6. **Xem RDS primary:** có switchover hay không, endpoint vẫn dùng được không, pool reconnect, replication và data correctness. Không ép manual failover lần hai khi chưa hiểu trạng thái.
-7. **Xem ứng dụng/ACK:** pods Pending vì topology hard constraint, thiếu vSwitch IP hoặc ECS stock? Node autoscaler được phép scale vào AZ sống không? Có PDB/daemonsets/probes chặn recovery?
-8. **Thông báo:** IC ghi incident ID, SLI impact, RTO target, next update, risk to data, từng action và owner.
+1. **Scope the incident:** account, region, AZ, affected services, start time, customer impact; check whether a recent deployment/change correlates or a provider issue is occurring.
+2. **Corroborate across two independent sources:** ALB healthy backends/error rates and ACK node `Ready`/zone events, plus CloudMonitor/RDS status or external synthetic probes. Never declare "AZ down" from one app log alone.
+3. **Freeze non-essential changes:** pause rollouts, node recycles, batch jobs, and load tests per owner; halt any active fault injection immediately if real production experiences issues.
+4. **Shed load cleanly:** rate-limit batch work, curb aggressive retries, prioritize critical paths, and apply queue backpressure—never drop vital traffic purely to make error graphs look better.
+5. **Inspect ALB backends and networking:** are healthy targets running in surviving AZs? Are there shared SG/VPC route/DNS/connection limits? Never delete listeners/ALBs to "force failover" without approval.
+6. **Inspect RDS primary:** did a switchover occur? Is the endpoint reachable? Check pool reconnects, replication, and data integrity. Never trigger a second manual failover before understanding current state.
+7. **Inspect app/ACK:** are pods stuck `Pending` due to hard topology constraints, exhausted vSwitch IPs, or ECS stockouts? Can the node autoscaler scale in the surviving AZ? Are PDBs/DaemonSets/probes blocking recovery?
+8. **Communicate:** IC logs incident ID, SLI impact, RTO target, next update ETA, data risks, actions, and owners.
 
-### 11.2. Kế hoạch mitigation theo nguyên nhân
+### 11.2. Cause-Specific Mitigation Plan
 
-| Nguyên nhân đã xác minh | Mitigation trước tiên | Điều kiện dừng |
-|---|---|---|
-| Pods chỉ nằm trong AZ hỏng | Bổ sung/khởi động node capacity ở AZ còn lại, điều chỉnh scheduling qua controller ACK; kiểm tra HPA/PDB. | Không đủ IP/EC2? Kiểm tra EPC/ECS quota và chi phí; không tạo resource sai account. |
-| ALB không còn backend healthy | Kiểm tra target registration, health probes, SG, port/path và readiness; chỉ hướng traffic tới backend đã xác minh. | Cần tắt health checks hoặc mở SG rộng bất thường. |
-| RDS primary AZ không sẵn | Đợi/kiểm tra automatic switchover, reconnect, query status, DB CPU/connections. | Replication diverged hoặc transaction commit không rõ, cần DBA trước khi ghi lại. |
-| RDS vẫn khỏe nhưng pool storm | Giới hạn connection/retry, dùng backpressure/scale hợp lý; theo dõi DB max connections. | Hành động gây thêm downtime hoặc có nguy cơ duplicate payment. |
-| OSS LRS hoặc đường OSS không truy cập | Xác định bucket redundancy và endpoint/region; dùng backup/DR được hỗ trợ theo RPO. | Không có đường dữ liệu nhất quán; không công bố ảnh đã khôi phục khi checksum chưa đạt. |
-| Thiếu telemetry | Sử dụng synthetic/ALB dự phòng, sửa pipeline SLS/ARMS. | Không có bằng chứng để xác nhận phục hồi; giữ incident mở. |
-| Lỗi ở nhiều AZ đồng thời | Mở rộng phạm vi incident tới region/network/shared service, kích hoạt DR tương ứng. | Không ép chuyển region nếu chưa có RPO/RTO, replication và data-owner approval. |
+| Verified Cause | First Mitigation | Stop Condition |
+| --- | --- | --- |
+| Pods stranded in failing AZ | Add/start node capacity in surviving AZ; adjust scheduling via ACK controllers; inspect HPA/PDBs. | Out of IPs/ECS? Check VPC/ECS quotas and cost; never deploy to wrong account. |
+| ALB has zero healthy backends | Check target registration, health probes, SGs, ports/paths, and readiness; route only to verified backends. | Requires disabling health checks or dangerously opening SGs. |
+| RDS primary AZ unavailable | Monitor/verify automatic switchover, reconnects, query health, DB CPU/connections. | Replication diverged or uncertain transaction commits—involve DBA before resuming writes. |
+| RDS healthy, connection pool storm | Bound connections/retries; apply backpressure/controlled scaling; monitor DB max connections. | Action worsens downtime or risks duplicate payments. |
+| OSS LRS or OSS path unreachable | Verify bucket redundancy and endpoint/region; restore from supported backup/DR per RPO. | Lacks consistent data path; never mark images recovered without checksum match. |
+| Missing telemetry | Fall back to synthetic/ALB logs; repair SLS/ARMS pipeline. | Lacks evidence to verify recovery; keep incident open. |
+| Simultaneous multi-AZ failure | Expand incident to region/network/shared services; evaluate DR activation. | Never force region cutover without RPO/RTO, replication, and data-owner sign-off. |
 
-Không hứa “failover sang AZ B trong 30 giây” cho toàn application nếu chưa có dữ liệu thử nghiệm. Hành vi của ALB/RDS/ACK là các quá trình **khác nhau**; RTO end-to-end phụ thuộc đường chậm nhất, user journey, thời gian phát hiện và mức headroom còn lại.
+Never promise "30-second failover to AZ B" for the full application without empirical test data. ALB, RDS, and ACK recover on **different timelines**; end-to-end RTO is bounded by the slowest path, user journey checks, detection time, and remaining headroom.
 
-### 11.3. Điều kiện service recovered và đóng incident
+### 11.3. Conditions for Service Recovery and Incident Closure
 
-Đóng incident chỉ khi:
-- Synthetic check và request SLI đạt ngưỡng liên tục trong cửa sổ được thống nhất.
-- Có đủ backend healthy/ready pods ở AZ sống để chịu tải thực tế; p95/p99 không xấu vượt SLO.
-- RDS endpoint hoạt động, pool có kết nối, replication/failover logs được review; writes được đối soát, không double commit.
-- OSS objects và metadata cần thiết truy cập được từ app, checksum/ACL không sai.
-- MQ consumers/backlogs trong ngưỡng nghiệp vụ, DLQ không tăng không kiểm soát.
-- Monitoring từ SLS/ARMS/CloudMonitor còn hoạt động và alert được gửi đúng on-call.
-- Đã hoàn nguyên thay đổi thử nghiệm, giải phóng reserved resources không còn cần thiết, hoặc mở ticket rõ owner/ETA cho phần còn tồn tại.
+Close the incident only when:
+- Synthetic checks and request SLIs stay within target across the agreed stabilization window.
+- Surviving-AZ healthy/ready pods handle real load with p95/p99 inside SLO.
+- RDS endpoint works, pools are connected, replication/failover logs are reviewed, and writes reconcile without double commits.
+- Required OSS objects/metadata are readable with matching checksums and intact ACLs.
+- MQ consumers/backlogs sit within business bounds without runaway DLQ growth.
+- SLS/ARMS/CloudMonitor telemetry and on-call alert routing are operational.
+- Temporary drill overrides are reverted and extra temporary resources released (or tracked with owners/ETAs).
 
-**RTO phục hồi** và **thời điểm incident resolved** có thể khác nhau: có thể service đã khỏe nhưng người trực vẫn cần một cửa sổ theo dõi, đối soát dữ liệu và dọn thay đổi. Tránh làm đẹp RTO bằng cách dời `T_fault` tới lúc on-call bắt đầu điều tra.
+**Service recovery time (RTO)** and **incident resolution time** can differ: the service may be healthy while on-call finishes a monitoring window, data reconciliation, and cleanup. Never massage RTO by shifting `T_fault` forward to when an engineer joined the call.
 
-### 11.4. Failback sau khi AZ lỗi phục hồi
+### 11.4. Failback After the Failed AZ Recovers
 
-Đừng tự chuyển primary RDS về AZ ban đầu hoặc ép pods rebalance ngay khi provider báo một AZ đang lên lại. Cần:
+Never immediately switch the RDS primary back or force pods to rebalance the instant a provider marks the AZ healthy. Follow these steps:
 
-1. Chờ zone health ổn định và dữ liệu/replication status đáng tin.
-2. Xem capacity headroom và scheduler placement; pods hiện tại có đủ phân tán theo fault domain không?
-3. Nếu cần cân bằng lại, dùng rolling update/drain **có kiểm soát**, PDB và health gating.
-4. Đánh giá RDS nếu có lịch primary/secondary switchover; không thực hiện manual failback không cần thiết.
-5. Bảo vệ network/instance quota để tránh startup stampede, DB connection storm và chi phí bất thường.
-6. Theo dõi ít nhất một chu kỳ traffic đại diện, cập nhật capacity plan và error budget.
+1. Wait for zone health and replication status to stabilize reliably.
+2. Check capacity headroom and scheduler placement: are existing pods already spread adequately across fault domains?
+3. If rebalancing is warranted, use **controlled** rolling updates/drains with PDBs, capacity checks, and health gating.
+4. Evaluate whether an RDS switchover is even needed; avoid unnecessary manual failbacks.
+5. Guard network/instance quotas to prevent startup stampedes, DB connection storms, and cost spikes.
+6. Monitor across at least one representative traffic cycle, updating capacity plans and error budgets.
 
-**Failback là một change độc lập**, có thể cần maintenance window, phê duyệt và rollback riêng.
+**Failback is a separate change** potentially requiring its own maintenance window, approvals, and rollback plan.
 
-## 12. Kế hoạch vận hành và trách nhiệm của đội dự án
+## 12. Operational Plan and Team Responsibilities
 
-### 12.1. Vai trò RACI rút gọn
+### 12.1. Abbreviated RACI Matrix
 
-| Hoạt động | Migration/Project lead | SRE/ACK | DBA | Security/IAM | Product owner |
-|---|---|---|---|---|---|
-| Định nghĩa SLO và chấp nhận user impact | C | R | C | C | **A** |
-| Thiết kế multi-AZ, node capacity | C | **A/R** | C | C | I |
-| Kiểm chứng RDS multi-zone/RPO | C | C | **A/R** | C | I |
-| Quyền lab và fault injection | A | R | R khi DB involved | **R** | I |
-| Bắt đầu hoặc dừng game day | **A** | R | C | C | I |
-| Theo dõi SLO/alert, RTO | C | **A/R** | R cho DB | I | I |
-| Ký duyệt kết quả và corrective actions | **R** | R | R | R | **A** |
+| Activity | Migration / Project Lead | SRE / ACK | DBA | Security / IAM | Product Owner |
+| --- | --- | --- | --- | --- | --- |
+| Define SLOs and accept user impact | C | R | C | C | **A** |
+| Multi-AZ design, node capacity | C | **A/R** | C | C | I |
+| Verify multi-zone RDS / RPO | C | C | **A/R** | C | I |
+| Lab permissions and fault injection | A | R | R when DB involved | **R** | I |
+| Start or abort game day | **A** | R | C | C | I |
+| Monitor SLOs/alerts and RTO | C | **A/R** | R for DB | I | I |
+| Sign off results and corrective actions | **R** | R | R | R | **A** |
 
-`A` = Accountable, `R` = Responsible, `C` = Consulted, `I` = Informed. Mỗi thao tác ảnh hưởng DB/RAM/network phải có **owner có thẩm quyền**; bảng không thay policy của doanh nghiệp.
+`A` = Accountable, `R` = Responsible, `C` = Consulted, `I` = Informed. Every action touching DB/RAM/networking needs an **authorized owner**; this table does not supersede enterprise policy.
 
-### 12.2. Các giai đoạn đề xuất cho capstone
+### 12.2. Recommended Capstone Phases
 
-| Giai đoạn | Công việc | Điều kiện chuyển bước |
-|---|---|---|
-| **G1 — Design** | SLI/SLO, RTO/RPO, fault map, architecture, budget và risk register. | Product/SRE/DBA đồng ý định nghĩa. |
-| **G2 — Build** | Triển khai ALB, ACK đa AZ, RDS multi-zone, OSS ZRS, IAM/monitoring, smoke tests. | Healthy, correct, quan sát đầy đủ. |
-| **G3 — Baseline** | Load test an toàn, đo headroom, data checksum, on-call và error-budget dashboard. | Đạt SLO trước fault, không có NO DATA. |
-| **G4 — Game day** | Node pool AZ fault simulation, riêng RDS switchover, OSS dependency tests. | Stop conditions được tôn trọng, có timeline. |
-| **G5 — Verify** | Đo RTO/RPO/SLI, đối soát orders, cost, so với tiêu chí. | Evidence đủ để PASS/FAIL/INCONCLUSIVE. |
-| **G6 — Improve** | Postmortem, update IaC/runbooks, diễn tập lại phần FAILED. | Corrective actions có owner và cách kiểm thử. |
+| Phase | Work | Gate to Advance |
+| --- | --- | --- |
+| **G1 — Design** | SLIs/SLOs, RTO/RPO, fault map, architecture, budget, risk register. | Product/SRE/DBA agree on definitions. |
+| **G2 — Build** | Provision ALB, multi-AZ ACK, multi-zone RDS, OSS ZRS, IAM/monitoring, smoke tests. | Healthy, accurate, full observability. |
+| **G3 — Baseline** | Safe load test, headroom measurement, data checksums, on-call, error-budget dashboard. | Meets pre-fault SLO with zero NO DATA. |
+| **G4 — Game day** | Lab AZ node-pool fault sim, separate RDS switchover, OSS dependency tests. | Stop conditions respected; UTC timeline captured. |
+| **G5 — Verify** | Measure RTO/RPO/SLI, reconcile orders, check cost, evaluate criteria. | Sufficient evidence for `PASS`/`FAIL`/`INCONCLUSIVE`. |
+| **G6 — Improve** | Postmortem, update IaC/runbooks, re-drill any `FAILED` areas. | Corrective actions have owners and verification methods. |
 
-Người học không cần mua mọi dịch vụ doanh nghiệp ở môi trường nhỏ nếu chi phí vượt khả năng; có thể **mô phỏng** phần không được cấp quota bằng stub, nhưng báo cáo phải đánh dấu rõ **mô phỏng ≠ đã triển khai và kiểm chứng cloud service thật**.
+Learners on small budgets do not need to buy every enterprise SKU; unprovisioned quotas can be **modeled with stubs**, provided the report states clearly that **simulation ≠ live cloud-service verification**.
 
-## 13. Mẫu hồ sơ kết quả và bảng chấm điểm
+## 13. Results Template and Grading Rubric
 
-### 13.1. Báo cáo diễn tập dạng YAML quản trị
+### 13.1. Governance YAML Drill Report
 
 ~~~yaml
-# Mẫu báo cáo, KHÔNG phải Alibaba Cloud API config hay kết quả thật.
+# Report template, NOT Alibaba Cloud API config or real results.
 game_day:
   id: "CAPSTONE-AZ-LAB-01"
   module: "CLOUD_PROVIDERS_ALIBABA"
@@ -841,81 +841,81 @@ game_day:
     final_status: "INCONCLUSIVE"
 ~~~
 
-Không đổi `final_status` sang `PASS` chỉ vì mọi pods đã Ready. Cần có **đường dẫn evidence thực tế** và owner xác nhận; có thể đặt `PARTIAL` khi một kịch bản PASS nhưng kịch bản RDS hoặc coverage còn thiếu.
+Never flip `final_status` to `PASS` simply because pods show Ready. Require **links to real evidence** and owner sign-off; use `PARTIAL` when one drill passes while RDS or coverage gaps remain.
 
-### 13.2. Rubric 100 điểm
+### 13.2. 100-Point Rubric
 
-| Tiêu chí | Điểm | Cách đánh giá |
-|---|---:|---|
-| **Định nghĩa SLI/SLO** | 15 | Mẫu số đúng, good/bad/excluded rõ, có error budget/burn-rate và dữ liệu NO DATA. |
-| **Kiến trúc đa AZ** | 20 | ALB, ACK placement/capacity, RDS edition/zone, OSS ZRS và stateful dependencies không có SPOF hiển nhiên. |
-| **IaC/security** | 10 | RAM least privilege, SG/VPC, secret handling, tags, reproducible manifests. |
-| **Quan sát và alerting** | 15 | Ingress + app + DB + synthetic, cảnh báo/tuyến trực và correlation IDs có kiểm tra. |
-| **Diễn tập an toàn** | 15 | Preflight, stop conditions, blast radius, đúng scope, fault/rollback logs. |
-| **RTO/RPO và dữ liệu** | 15 | Timestamp UTC, service-level RTO, order idempotency/reconciliation, không tự nhận RPO=0. |
-| **Chi phí và cải tiến** | 10 | Cost baseline vs failover, postmortem, owner/deadline và repeat drill. |
-| **Tổng** | **100** | Mỗi nhóm cần evidence; không có evidence phải ghi INCONCLUSIVE. |
+| Criterion | Points | Evaluation |
+| --- | ---: | --- |
+| **SLI/SLO definition** | 15 | Accurate denominator, clear good/bad/excluded, error budget/burn rate, NO DATA rules. |
+| **Multi-AZ architecture** | 20 | ALB, ACK placement/capacity, RDS edition/zones, OSS ZRS, and stateful dependencies free of obvious SPOFs. |
+| **IaC / security** | 10 | RAM least privilege, SGs/VPC, secret hygiene, tags, reproducible manifests. |
+| **Observability and alerting** | 15 | Ingress + app + DB + synthetics, alert routing, no-data signals, verified correlation IDs. |
+| **Safe rehearsal** | 15 | Preflight, stop conditions, blast-radius containment, exact scope, fault/rollback logs. |
+| **RTO/RPO and data integrity** | 15 | UTC timestamps, service-level RTO, order idempotency/reconciliation, no unproven `RPO=0`. |
+| **Cost and improvement** | 10 | Baseline vs. failover cost, postmortem, owner/due dates, repeat drill plan. |
+| **Total** | **100** | Every category requires evidence; missing evidence forces `INCONCLUSIVE`. |
 
-Đề xuất: đạt từ **80/100** và **bắt buộc không có lỗi dữ liệu nghiêm trọng** để công nhận capstone. Nhóm đạt điểm kiến trúc cao nhưng làm mất orders/commit trùng phải **chưa đạt**, dù tổng điểm theo các mục khác cao.
+Recommendation: require **≥ 80/100** and **zero severe data-integrity failures** to pass. A team scoring well on diagrams yet dropping or duplicating orders must **fail** regardless of points elsewhere.
 
-### 13.3. Câu hỏi phản biện khi bảo vệ dự án
+### 13.3. Project Defense Cross-Examination Questions
 
-1. Vì sao ALB có hai AZ không bảo đảm `order-api` chịu lỗi một AZ nếu toàn bộ pods nằm trong một AZ?
-2. Với 6 pods, tải 120 req/s và mỗi pod chịu 25 req/s, vì sao AZ còn 3 pods không đủ capacity?
-3. `DoNotSchedule` và `ScheduleAnyway` khác nhau thế nào sau khi một topology domain không còn node?
-4. PDB hỗ trợ voluntary eviction nhưng vì sao không bảo vệ được khỏi AZ mất điện đột ngột?
-5. Vì sao RDS HA Edition **single-zone** khác **multi-zone**? Điểm khó của ứng dụng khi RDS switchover?
-6. Vì sao RDS endpoint giữ nguyên không có nghĩa transaction cũ chắc chắn đã commit?
-7. Vì sao bucket OSS LRS không thay thế ZRS cho mục tiêu chịu lỗi AZ?
-8. Tại sao một SLO request-based 99,9% không có nghĩa có đúng 43,2 phút downtime bất kể traffic?
-9. Làm thế nào phát hiện synthetic probes báo xanh nhưng người dùng thật không tạo được đơn?
-10. Trong báo cáo, khi nào phải dùng `INCONCLUSIVE` thay vì `PASS` hoặc `RPO=0`?
-11. Nếu failover làm số pods tăng gấp đôi trong AZ sống, rủi ro ở RDS và chi phí là gì?
-12. Nếu một service còn lỗi 3% nhưng dùng lỗi giả trả HTTP 200, SLI phải thiết kế thế nào để không bị đánh lừa?
+1. Why does a two-AZ ALB not guarantee `order-api` survives an AZ loss if all pods run in one AZ?
+2. With 6 pods, 120 req/s load, and 25 req/s per pod, why aren't the 3 remaining pods in the surviving AZ enough?
+3. How do `DoNotSchedule` and `ScheduleAnyway` behave differently when an entire topology domain loses all nodes?
+4. PDBs govern voluntary evictions—why don't they protect against sudden AZ power loss?
+5. How does **single-zone** RDS HA Edition differ from **multi-zone**? What happens to the app during RDS switchover?
+6. Why does an unchanged RDS endpoint not mean in-flight transactions committed safely?
+7. Why can't an LRS OSS bucket replace ZRS for AZ fault tolerance?
+8. Why doesn't a 99.9% request-based SLO equal exactly 43.2 minutes of downtime under uneven traffic?
+9. How can you catch situations where synthetic probes show green while real users cannot create orders?
+10. When must a report record `INCONCLUSIVE` instead of `PASS` or `RPO=0`?
+11. If failover doubles pod counts in the surviving AZ, what RDS and cost risks follow?
+12. If a service errors 3% of the time while returning fake HTTP 200s, how must the SLI prevent false reporting?
 
-## 14. Chi phí, security, rollback và dọn dẹp
+## 14. Cost, Security, Rollback, and Cleanup
 
-### 14.1. Đánh đổi chi phí của multi-AZ
+### 14.1. Cost Trade-Offs of Multi-AZ
 
-| Nguồn chi phí | Vì sao phát sinh | Cách kiểm soát |
-|---|---|---|
-| ECS/ACK worker capacity | Duy trì pods/nodes ở ít nhất hai AZ, extra headroom trước fault. | Rightsizing, HPA/node scaling có giới hạn, đo RTO trước khi giảm warm capacity. |
-| ALB và data transfer | ALB capacity, network traffic, traffic chuyển qua các AZ. | Theo dõi LCU/QPS, bandwidth và cấu hình vùng; không giảm AZ vì tiết kiệm ít phí nhưng mất SLO. |
-| RDS High-availability/Cluster | Node standby, storage, backup, IOPS/capacity. | Định cỡ đúng theo peak và failover, chọn edition theo RPO/RTO thay vì rẻ nhất. |
-| OSS ZRS | Redundancy cao hơn LRS, storage class và requests. | Lựa chọn bucket/class theo yêu cầu dữ liệu, lifecycle/retention có kiểm soát. |
-| Telemetry | SLS ingest/retention, ARMS tracing và CloudMonitor. | Sampling phù hợp nhưng không bỏ mất nguồn SLI đủ mẫu; retention theo policy. |
-| Drill/chaos | Test nodes, extra provisioned capacity, synthetic requests, network và logs. | Sandbox budget cap, TTL, cleanup, dùng dữ liệu nhỏ và loại bỏ tài nguyên sau test. |
+| Cost Source | Why It Occurs | How to Control |
+| --- | --- | --- |
+| ECS/ACK worker capacity | Maintaining pods/nodes across ≥ 2 AZs with pre-fault headroom. | Rightsizing, bounded HPA/node scaling; measure RTO before cutting warm capacity. |
+| ALB and data transfer | ALB capacity, traffic, cross-AZ transfers. | Track LCUs/QPS, bandwidth, zone configs; never drop an AZ for tiny savings at the cost of SLO. |
+| RDS High-availability/Cluster | Standby nodes, storage, backups, IOPS/capacity. | Size to peak + failover; pick edition by RPO/RTO rather than cheapest SKU. |
+| OSS ZRS | Higher redundancy than LRS, storage class, requests. | Match redundancy/class to data value; apply controlled lifecycles/retention. |
+| Telemetry | SLS ingestion/retention, ARMS traces, CloudMonitor. | Tune sampling while keeping sufficient SLI samples; enforce retention policies. |
+| Drill/chaos | Test nodes, extra capacity, synthetic traffic, network, logs. | Sandbox budget caps, TTLs, cleanup, small synthetic payloads, post-test deletion. |
 
-Không có một công thức chi phí chung để nói “HA tăng 30% bill”; giá phụ thuộc region, instance types, backup, storage redundancy, số zone và traffic. Đo **Expenses and Costs**, tags, actual ECS-hours, RDS billing, ALB, OSS và log usage để có **cost per successful checkout** trước/sau drill.
+There is no universal rule like "HA adds 30% to the bill"; costs vary by region, instance types, backups, storage redundancy, zone count, and traffic. Measure **Expenses and Costs**, tags, ECS-hours, RDS bills, ALB, OSS, and logs to compute **cost per successful checkout** before and after drills.
 
-### 14.2. Guardrails về quyền và dữ liệu
+### 14.2. Permission and Data Guardrails
 
-- RAM/STS least privilege cho application, monitoring, IaC, drill operator và DBA; không dùng AccessKey root hoặc `AdministratorAccess` cho demo.
-- Kubernetes RBAC chỉ cho phép fault injection vào namespace/node pool chuyên dụng, có change ID và audit.
-- Không chia sẻ credential, internal IP sensitive, dữ liệu người dùng hoặc payment tokens vào logs và báo cáo.
-- Bảo vệ backups và KMS keys riêng khỏi principals có quyền chạy drill; không xóa backup để tiết kiệm chi phí thử nghiệm.
-- Khi mô phỏng AZ failure, **không** tác động các thành phần managed/shared: RDS, ALB multi-tenant, VPC routes hoặc OSS nếu không có workflow và approval riêng.
-- Alert production không được silence vì các experiments trong sandbox. Nếu cần silence lab alerts, phải ghi scope và TTL.
-- Sau thử nghiệm, xóa test data theo retention, thu hồi credentials tạm, tắt test jobs/triggers, kiểm tra billed resources không còn ngoài dự kiến.
+- Apply RAM/STS least privilege for apps, monitoring, IaC, drill operators, and DBAs; never use root AccessKeys or `AdministratorAccess` for demos.
+- Scope Kubernetes RBAC so fault injection touches only dedicated lab namespaces/node pools with change IDs and audits.
+- Never leak credentials, sensitive internal IPs, user data, or payment tokens in logs or reports.
+- Isolate backups and KMS keys from drill operators; never delete backups to trim test costs.
+- When simulating AZ failures, **never** disrupt shared/managed components (RDS, multi-tenant ALBs, shared VPC routes, OSS) without separate workflows and approvals.
+- Never silence production alerts during sandbox experiments; lab silences require strict scope and TTLs.
+- Post-drill, purge test data per retention, revoke temporary credentials, stop test jobs/triggers, and verify no unexpected billed resources linger.
 
-### 14.3. Rollback runbook cho game day
+### 14.3. Game Day Rollback Runbook
 
-1. **Dừng fault injection:** không mở rộng tác động sang node/zone thứ hai.
-2. **Hoàn nguyên các nodes lab:** `uncordon`/gỡ taints theo đúng danh sách và kiểm tra trạng thái Ready; không gỡ taints dùng để bảo vệ production.
-3. **Khôi phục workload config** từ manifest/commit được duyệt nếu có thay đổi HPA, PDB, topology spread hoặc traffic routing.
-4. **Không tự ép RDS failback:** DBA xác minh new primary và transaction consistency trước bất kỳ thay đổi DB nào.
-5. **Khôi phục quan sát:** query SLS, ARMS/CloudMonitor, synthetic và alert notifications hoạt động sau fault.
-6. **Đối soát business data:** các requests ambiguous được giải quyết qua idempotency key và query status, không replay hàng loạt.
-7. **So cost và cleanup:** dừng synthetic load tests, xóa extra lab instances do game day tạo sau khi chắc không còn cần giữ evidence.
-8. **Chốt change:** lưu ảnh/links dashboards, timeline UTC, phạm vi coverage và các ticket cần sửa.
+1. **Halt fault injection:** do not expand disruption to a second node or zone.
+2. **Restore lab nodes:** `uncordon`/remove taints strictly on the approved list and confirm `Ready`; never strip taints protecting production.
+3. **Restore workload configs** from approved manifests/commits if HPA, PDB, topology spread, or routing was altered.
+4. **Never force RDS failback:** let DBAs verify the new primary and transaction consistency before any DB changes.
+5. **Restore observability:** verify SLS, ARMS/CloudMonitor, synthetic probes, and alert notifications work post-fault.
+6. **Reconcile business data:** resolve ambiguous requests via idempotency keys and status queries—never blind-replay batches.
+7. **Check costs and clean up:** stop synthetic load generators and release extra game-day lab instances once evidence is saved.
+8. **Close change:** archive dashboard links/snapshots, UTC timeline, coverage scope, and follow-up tickets.
 
-**Tất cả các bước liên quan mất dữ liệu hoặc môi trường production phải được dừng và phê duyệt riêng.** Trạng thái “RTO PASS” không cho phép bỏ qua kiểm tra RPO hoặc bảo mật.
+**Any step involving data loss or production must pause for separate approval.** Passing RTO does not excuse skipping RPO or security checks.
 
-## 15. Hậu kiểm (postmortem) và cải tiến sau diễn tập
+## 15. Postmortem and Post-Drill Improvements
 
-Một bài diễn tập tốt là bài **phát hiện được điểm yếu trước khi nó ảnh hưởng khách hàng**. Postmortem không đổ lỗi cho người trực mà tìm nguyên nhân hệ thống.
+A successful drill **exposes weaknesses before customers feel them**. Blameless postmortems focus on systemic fixes rather than blaming operators.
 
-### 15.1. Cấu trúc báo cáo
+### 15.1. Report Structure
 
 ~~~text
 Exercise ID: CAPSTONE-AZ-LAB-01
@@ -925,7 +925,7 @@ Start UTC: 2026-11-29 09:00:00
 Detected UTC: 2026-11-29 09:00:40
 Service restored UTC: 2026-11-29 09:04:10
 Measured RTO: 4m10s
-RTO objective: <= 10m  -> PASS (trong scope lab)
+RTO objective: <= 10m  -> PASS (within lab scope)
 Availability SLI: <measured percentage and denominator>
 Error budget consumed: <measured requests and fraction>
 RPO: <measured or INCONCLUSIVE after data reconciliation>
@@ -937,63 +937,63 @@ Coverage limitation: ALB zone/network failure and OSS ZRS internals untested
 Approval: <SRE / DBA / product owner>
 ~~~
 
-Mọi số liệu trong ví dụ là **giả lập**. Khi chạy bài thật, thay bằng timestamps và metric evidence; nếu không có nguồn dữ liệu xác thực, ghi `UNKNOWN` hoặc `INCONCLUSIVE`.
+All numbers above are **simulated**. Replace with verified timestamps and metrics; record `UNKNOWN` or `INCONCLUSIVE` wherever verified data is missing.
 
-### 15.2. Các dạng corrective actions thường gặp
+### 15.2. Common Corrective Actions
 
-| Kết quả diễn tập | Cải tiến | Cách chứng minh |
-|---|---|---|
-| Tất cả pods tập trung AZ A | Thêm topology spread/node pool balancing và capacity per-AZ. | Placement snapshot trước/sau, rerun drain lab. |
-| Pods AZ B Ready nhưng thiếu throughput | Prewarm, giới hạn autoscaler latency, tuning CPU/DB, failover capacity. | Load test 100% peak trong một AZ vẫn đạt SLO. |
-| ALB unhealthy lâu | Sửa health path, backend registration, SG và readiness. | Access logs/backend healthy, synthetic recovery nhanh hơn. |
-| App không reconnect sau DB switch | Timeout/driver/pool retry có giới hạn, idempotency, reconnect tests. | RDS switchover riêng và order reconciliation. |
-| Một vài acknowledged orders mất | Rà replication mode, write semantics, backup/RPO và data-owner risk. | Test tập dữ liệu, so idempotency IDs và commit log. |
-| Retry storm khi AZ mất | Single retry layer, backoff+jitter, budget, circuit breaker/bulkhead. | Attempts per logical request có giới hạn sau fault. |
-| Monitoring không có dữ liệu | Giám sát độc lập, sửa log pipeline và no-data alert. | Canary alert và synthetic probe được nhận. |
-| Chi phí tăng cao sau failback | Dọn node pool thừa theo policy và kiểm tra tags. | Billing/inventory không còn resource không được duyệt. |
+| Drill Finding | Improvement | Verification |
+| --- | --- | --- |
+| All pods clustered in AZ A | Add topology spread, balanced node pools, and per-AZ capacity. | Pre/post placement snapshots; rerun lab drain. |
+| AZ B pods Ready but lack throughput | Pre-warm capacity, bound autoscaler lag, tune CPU/DB, size failover headroom. | 100% peak load test in single AZ passes SLO. |
+| Slow ALB health recovery | Fix health path, target registration, SGs, and readiness. | Access logs / target health; faster synthetic recovery. |
+| App fails to reconnect after DB switch | Add bounded pool/driver retries, idempotency, reconnect tests. | Isolated RDS switchover + order reconciliation. |
+| Some acknowledged orders lost | Review replication mode, write semantics, backups/RPO, data-owner risk. | Dataset checks comparing idempotency IDs and commit logs. |
+| Retry storm during AZ loss | Single retry layer, backoff+jitter, budgets, circuit breakers/bulkheads. | Bounded attempts per logical request during faults. |
+| Monitoring went dark | Add independent probes, fix log pipelines and no-data alerts. | Canary alerts and synthetic probes verified. |
+| High cost after failback | Clean up excess node pools per policy and audit tags. | Billing/inventory free of unapproved resources. |
 
-Nếu chạy lại sau thay đổi, **giữ tải và fault shape tương đương** để biết cải tiến thực sự có hiệu quả, nhưng đồng thời bảo đảm mọi kiểm thử vẫn an toàn và nằm trong ngân sách.
+When re-testing after fixes, **keep load and fault shapes comparable** to verify real improvement while staying safe and within budget.
 
-## 16. Checklist cuối cùng trước khi nộp capstone
+## 16. Final Pre-Submission Capstone Checklist
 
-- [ ] SLO gồm chỉ số availability/latency, phạm vi request, đơn vị, window, target, owner và rules cho missing data.
-- [ ] Có tính toán error budget và burn rate bằng **số lượng requests thực**, không chỉ đổi % sang phút.
-- [ ] RTO/RPO được định nghĩa với timestamp và hành trình người dùng, không suy từ SLA cloud.
-- [ ] ALB được cấu hình đa AZ, backend healthy ở các AZ dự kiến.
-- [ ] ACK nodes và pods được kiểm tra actual placement, có capacity/quotas/IP của AZ còn lại.
-- [ ] TopologySpread/PDB/health probes đã được hiểu đúng; không gán PDB chức năng ngăn mất node đột ngột.
-- [ ] RDS không phải Basic/single-zone cho mục tiêu HA; primary/secondary topology và replication mode được xác nhận.
-- [ ] App dùng RDS endpoint, reconnect và idempotency cho tình huống transaction response mất.
-- [ ] OSS bucket dùng ZRS khi yêu cầu và được hỗ trợ; checksums/permissions/backup được kiểm tra.
-- [ ] External sessions, queues và background jobs không trở thành SPOF trong một AZ.
-- [ ] CloudMonitor/ARMS/SLS/synthetic có dashboard, alert routing, no-data signal và trace correlation.
-- [ ] Lab fault injection chỉ ảnh hưởng dedicated resources; có approval/stop condition/rollback.
-- [ ] Kết quả phân biệt rõ **node drain** với **mất AZ thật**, RDS switch và OSS provider resilience.
-- [ ] Bài đo có UTC timeline, user-visible SLI, request counts, p95/p99, burn rate và RTO.
-- [ ] Đã đối soát acknowledged/ambiguous order IDs, event IDs, OSS object keys và RPO hoặc ghi INCONCLUSIVE.
-- [ ] Manual failover và các thay đổi DB thực hiện riêng, không ép trong production.
-- [ ] Báo cáo có RACI, risk register, ngân sách, bằng chứng, score và corrective actions với owner/hạn hoàn thành.
-- [ ] Sau drill đã uncordon/dọn resources lab, mở lại alerts và kiểm tra hóa đơn.
+- [ ] SLOs specify availability/latency indicators, request scope, units, windows, targets, owners, and missing-data rules.
+- [ ] Error budget and burn rates are computed from **real request counts**, not merely percentage-to-minutes conversions.
+- [ ] RTO/RPO are defined with UTC timestamps and user-journey checks, never inferred from cloud SLAs.
+- [ ] Multi-AZ ALB configured with healthy backends in expected AZs.
+- [ ] Actual ACK node/pod placement verified alongside surviving-AZ capacity, quotas, and vSwitch IPs.
+- [ ] TopologySpread, PDBs, and probes properly understood; PDBs are not claimed to stop sudden node crashes.
+- [ ] RDS is not Basic or single-zone for HA goals; primary/secondary topology and replication mode verified.
+- [ ] App uses the RDS endpoint with reconnects and idempotency for lost transaction responses.
+- [ ] OSS bucket uses ZRS where required/supported; checksums, permissions, and backups checked.
+- [ ] External sessions, queues, and background jobs are not single-AZ SPOFs.
+- [ ] CloudMonitor/ARMS/SLS/synthetics provide dashboards, alert routing, no-data signals, and trace correlation.
+- [ ] Lab fault injection affects only dedicated resources with approvals, stop conditions, and rollbacks.
+- [ ] Report clearly distinguishes **node drain** from **real AZ outage**, RDS switchover, and OSS provider resilience.
+- [ ] Measurements include UTC timeline, user-visible SLIs, request counts, p95/p99, burn rate, and RTO.
+- [ ] Acknowledged/ambiguous order IDs, event IDs, and OSS keys reconciled—or RPO marked `INCONCLUSIVE`.
+- [ ] Manual DB failovers/changes executed separately and never forced in production.
+- [ ] Report contains RACI, risk register, budget, evidence, score, and corrective actions with owners/deadlines.
+- [ ] Post-drill `uncordon`/lab cleanup completed, alerts restored, and bills verified.
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official References
 
-Tài liệu dưới đây được dùng để đối chiếu hành vi Alibaba Cloud năm 2026. Trước khi thực hành, cần kiểm tra **region/zone, edition, instance type, quyền và phiên bản tài liệu** hiện hành.
+Used to verify 2026 Alibaba Cloud behavior. Always re-check current **region/zone, edition, instance type, permissions, and documentation versions** before practicing:
 
-1. [Alibaba Cloud ACK — Recommended configurations for cluster high availability architecture](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/cluster-high-availability-architecture-recommend-configuration) (2026): node pools đa zone, topology spread, PDB và health checks.
-2. [Alibaba Cloud ACK — Auto scaling overview](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/auto-scaling-overview/) (17/09/2026): HPA/compute resource scaling, node provisioning và giới hạn.
-3. [Alibaba Cloud ACK — Enable rapid multi-zone auto scaling](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/configure-auto-scaling-for-cross-zone-deployment) (14/09/2026): giới hạn multi-zone scaling, zone-specific node pools và placeholders.
-4. [Alibaba Cloud Service Mesh — DR for zone-level failures](https://www.alibabacloud.com/help/en/asm/sidecar/use-cases/use-asm-to-implement-disaster-recovery-to-deal-with-zone-level-failures) (2026): cách cô lập workloads/nodes và định tuyến khi một AZ suy giảm.
-5. [Alibaba Cloud ASM — SLO overview](https://www.alibabacloud.com/help/en/asm/sidecar/use-cases/slo-overview-1694487233437) (21/09/2026): SLI, error budget, burn rate và multi-window alerting.
-6. [Alibaba Cloud ALB — High availability and disaster recovery features](https://www.alibabacloud.com/help/en/slb/application-load-balancer/functional-characteristics) (2026): ALB triển khai nhiều AZ.
-7. [Alibaba Cloud ALB — Create and manage ALB instances](https://www.alibabacloud.com/help/en/slb/application-load-balancer/create-and-manage-alb-instances) (10/2026): vSwitch IP planning, chọn AZ và health checks.
-8. [Alibaba Cloud ALB — Supported regions and zones](https://www.alibabacloud.com/help/en/slb/application-load-balancer/supported-regions-and-zones) (26/10/2026): vùng hỗ trợ AZ khác nhau.
-9. [Alibaba Cloud RDS — Create an RDS for MySQL instance](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/create-an-apsaradb-rds-for-mysql-instance-1) (2026): HA/Cluster Edition và multi-zone deployment.
-10. [Alibaba Cloud RDS — High-availability Edition](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/rds-high-availability-edition) (27/10/2026): primary/secondary, replication mode, auto failover và biến động consistency.
-11. [Alibaba Cloud RDS — Manage primary/secondary switchover](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/switch-workloads-over-between-primary-and-secondary-apsaradb-rds-for-mysql-instances) (28/09/2026): switchover thủ công, endpoint và kết nối.
-12. [Alibaba Cloud RDS — Disaster recovery solution for MySQL](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/instance-disaster-recovery) (2026): multi-zone failover và thử kết nối lại.
-13. [Alibaba Cloud OSS — Storage redundancy types](https://www.alibabacloud.com/help/en/oss/user-guide/overview-of-storage-redundancy-types/) (01/09/2026): ZRS/LRS và sự khác biệt giữa mất zone và mất region.
-14. [Alibaba Cloud OSS — Create a ZRS bucket](https://www.alibabacloud.com/help/en/oss/user-guide/zrs) (08/10/2026): cấu hình và chi phí redundancy.
-15. [Alibaba Cloud SLS — Storage redundancy](https://www.alibabacloud.com/help/en/sls/storage-redundancy) (26/08/2026): tính sẵn sàng của vùng lưu logs.
-16. [Alibaba Cloud ActionTrail — Product overview](https://www.alibabacloud.com/help/en/actiontrail/product-overview/what-is-actiontrail): audit các thay đổi kiểm thử/production.
-17. [Kubernetes documentation — Pod topology spread constraints](https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/): `maxSkew` và `whenUnsatisfiable`.
-18. [Kubernetes documentation — Disruptions and PodDisruptionBudget](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/): voluntary/involuntary disruptions và ranh giới PDB.
+1. [Alibaba Cloud ACK — Recommended configurations for cluster high availability architecture](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/cluster-high-availability-architecture-recommend-configuration) (2026): multi-zone node pools, topology spread, PDBs, and health checks.
+2. [Alibaba Cloud ACK — Auto scaling overview](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/auto-scaling-overview/) (2026-09-17): HPA/compute scaling, node provisioning, and limits.
+3. [Alibaba Cloud ACK — Enable rapid multi-zone auto scaling](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/configure-auto-scaling-for-cross-zone-deployment) (2026-09-14): multi-zone scaling limits, zone-specific node pools, and placeholders.
+4. [Alibaba Cloud Service Mesh — DR for zone-level failures](https://www.alibabacloud.com/help/en/asm/sidecar/use-cases/use-asm-to-implement-disaster-recovery-to-deal-with-zone-level-failures) (2026): isolating workloads/nodes and routing during AZ degradation.
+5. [Alibaba Cloud ASM — SLO overview](https://www.alibabacloud.com/help/en/asm/sidecar/use-cases/slo-overview-1694487233437) (2026-09-21): SLIs, error budgets, burn rates, and multi-window alerting.
+6. [Alibaba Cloud ALB — High availability and disaster recovery features](https://www.alibabacloud.com/help/en/slb/application-load-balancer/functional-characteristics) (2026): multi-AZ ALB deployment.
+7. [Alibaba Cloud ALB — Create and manage ALB instances](https://www.alibabacloud.com/help/en/slb/application-load-balancer/create-and-manage-alb-instances) (10/2026): vSwitch IP planning, AZ selection, and health checks.
+8. [Alibaba Cloud ALB — Supported regions and zones](https://www.alibabacloud.com/help/en/slb/application-load-balancer/supported-regions-and-zones) (2026-10-26): regional AZ availability.
+9. [Alibaba Cloud RDS — Create an RDS for MySQL instance](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/create-an-apsaradb-rds-for-mysql-instance-1) (2026): HA/Cluster Edition and multi-zone deployment.
+10. [Alibaba Cloud RDS — High-availability Edition](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/rds-high-availability-edition) (2026-10-27): primary/secondary, replication modes, auto failover, and consistency trade-offs.
+11. [Alibaba Cloud RDS — Manage primary/secondary switchover](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/switch-workloads-over-between-primary-and-secondary-apsaradb-rds-for-mysql-instances) (2026-09-28): manual switchover, endpoints, and connections.
+12. [Alibaba Cloud RDS — Disaster recovery solution for MySQL](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/instance-disaster-recovery) (2026): multi-zone failover and reconnection.
+13. [Alibaba Cloud OSS — Storage redundancy types](https://www.alibabacloud.com/help/en/oss/user-guide/overview-of-storage-redundancy-types/) (2026-09-01): ZRS/LRS and zone loss vs. region loss.
+14. [Alibaba Cloud OSS — Create a ZRS bucket](https://www.alibabacloud.com/help/en/oss/user-guide/zrs) (2026-10-08): redundancy setup and pricing.
+15. [Alibaba Cloud SLS — Storage redundancy](https://www.alibabacloud.com/help/en/sls/storage-redundancy) (2026-08-26): log storage availability.
+16. [Alibaba Cloud ActionTrail — Product overview](https://www.alibabacloud.com/help/en/actiontrail/product-overview/what-is-actiontrail): auditing lab and production changes.
+17. [Kubernetes documentation — Pod topology spread constraints](https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/): `maxSkew` and `whenUnsatisfiable`.
+18. [Kubernetes documentation — Disruptions and PodDisruptionBudget](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/): voluntary/involuntary disruptions and PDB boundaries.

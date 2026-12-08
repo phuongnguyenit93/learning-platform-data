@@ -1,16 +1,16 @@
-# Xóa đầu ra cũ: mục đích và giới hạn của thao tác clean
+# Deleting Old Outputs: Purpose and Limits of the Clean Operation
 
-Trong vòng đời build Java, đầu ra được tạo ra ở nhiều giai đoạn: source được biên dịch thành class files, resource được xử lý, test tạo báo cáo, rồi các class và resource được đóng gói thành JAR hoặc một artifact khác. Những file này thường được lưu dưới thư mục build của từng Gradle project. Khi build lại, Gradle có thể sử dụng các đầu ra đã tồn tại nếu xác định chúng vẫn hợp lệ.
+In the Java build lifecycle, outputs are generated across many stages: sources are compiled into class files, resources are processed, tests generate reports, and classes and resources are packaged into a JAR or another artifact. These files are typically stored under each Gradle project's build directory. When rebuilding, Gradle can reuse existing outputs if it determines they remain valid.
 
-Thao tác `clean` giải quyết một nhu cầu cụ thể: xóa các đầu ra build để lần chạy tiếp theo tạo lại chúng. Việc này hữu ích khi cần kiểm tra một build từ trạng thái output sạch, loại bỏ file cũ gây nhiễu trong quá trình điều tra, hoặc chuẩn bị một workspace trước khi tạo artifact mới.
+The `clean` operation addresses a specific need: deleting build outputs so the next run recreates them. This is useful when verifying a build from a clean output state, removing stale files that cause noise during investigation, or preparing a workspace before producing a new artifact.
 
-Tuy nhiên, `clean` không phải nút “đặt lại toàn bộ máy”. Nó không xóa mọi cache, dependency đã tải, trạng thái bên ngoài dự án hay mọi file mà một script từng tạo ra. Hiểu đúng phạm vi của thao tác này giúp tránh mất dữ liệu, tránh tốn thời gian build không cần thiết và quan trọng hơn là không dùng `clean` để che giấu lỗi trong cách khai báo task.
+However, `clean` is not a "reset the entire machine" button. It does not delete all caches, downloaded dependencies, external project state, or every file a script has ever written. Understanding the exact scope of this operation helps prevent data loss, avoid unnecessary build time, and more importantly, avoid using `clean` to mask bugs in task declarations.
 
-## 1. `clean` làm gì trong Gradle?
+## 1. What Does `clean` Do in Gradle?
 
-Với Gradle, task `clean` thường được cung cấp bởi Base Plugin và xóa thư mục build của project. Java plugin áp dụng các thành phần nền tảng cần thiết để có lifecycle task này. Thư mục build mặc định thường là `build/` nằm trong project directory, nhưng dự án có thể cấu hình vị trí khác thông qua build directory.
+With Gradle, the `clean` task is typically provided by the Base Plugin and deletes the project's build directory. The Java plugin applies the foundational plugins needed to provide this lifecycle task. The default build directory is usually `build/` inside the project directory, though a project can configure a different location for its build directory.
 
-Ví dụ, một project Java có thể có cấu trúc:
+For example, a Java project may have the layout:
 
 ~~~text
 orders-service/
@@ -29,66 +29,66 @@ orders-service/
     └── tmp/
 ~~~
 
-Sau khi chạy:
+After running:
 
 ~~~bash
 ./gradlew :orders-service:clean
 ~~~
 
-Gradle xóa build directory của project `orders-service` theo cấu hình hiện hành. Các file được tạo trong những lần build trước như class files, processed resources, test reports và JAR trong thư mục đó sẽ bị xóa. Lần chạy tiếp theo sẽ phải tạo lại những output cần thiết.
+Gradle deletes the `orders-service` project's build directory according to current configuration. Files generated in previous builds—such as class files, processed resources, test reports, and JARs inside that directory—will be removed. The next run will have to recreate the needed outputs.
 
-Với Windows PowerShell, có thể gọi Gradle Wrapper như sau:
+With Windows PowerShell, the Gradle Wrapper can be invoked as follows:
 
 ~~~powershell
 .\gradlew.bat :orders-service:clean
 ~~~
 
-Đường dẫn và task path trong ví dụ chỉ minh họa. Hãy dùng đúng project path và wrapper của repository đang làm việc.
+Paths and task paths in the examples are illustrative only. Use the actual project path and wrapper of the repository you are working in.
 
-### 1.1. `clean` xóa output, không xóa source
+### 1.1. `clean` Deletes Outputs, Not Sources
 
-Mục đích của build directory là chứa các file có thể được tạo lại từ source, cấu hình và dependency. Vì vậy, source code và dữ liệu đầu vào do nhóm quản lý nên nằm ở các vị trí riêng, chẳng hạn:
+The purpose of the build directory is to hold files that can be regenerated from sources, configurations, and dependencies. Therefore, source code and team-managed input data should reside in separate locations, such as:
 
-- `src/main/java`: mã nguồn Java chính.
-- `src/test/java`: mã nguồn kiểm thử.
-- `src/main/resources`: resource do dự án quản lý.
-- `build.gradle` hoặc `build.gradle.kts`: build logic của project.
-- Các file schema, template hoặc cấu hình nguồn được quản lý trong repository.
+- `src/main/java`: main Java source code.
+- `src/test/java`: test source code.
+- `src/main/resources`: project-managed resources.
+- `build.gradle` or `build.gradle.kts`: project build logic.
+- Schema, template, or source configuration files managed in the repository.
 
-Những file này không thuộc output mặc định cần xóa của task `clean`. Nếu dự án đặt file nguồn hoặc dữ liệu do con người quản lý bên trong build directory, cấu hình đó tạo ra rủi ro mất dữ liệu khi clean. Hãy giữ source input và output được sinh ra ở những vùng riêng biệt.
+These files do not belong to the default outputs meant to be deleted by `clean`. If a project places source files or human-managed data inside the build directory, that configuration creates a risk of data loss on clean. Keep source inputs and generated outputs in separate areas.
 
-### 1.2. Vì sao cần xóa output cũ?
+### 1.2. Why Delete Old Outputs?
 
-Gradle có thể bỏ qua task khi output được xem là up-to-date. Đây là hành vi mong muốn trong build thông thường vì không cần làm lại công việc nếu input không đổi và task mô tả đúng input/output.
+Gradle can skip tasks when outputs are deemed up-to-date. This is desirable behavior in normal builds because work need not be repeated when inputs have not changed and tasks accurately describe their inputs/outputs.
 
-Nhưng trong một số tình huống, output còn sót có thể làm khó việc xác định nguyên nhân:
+However, in certain situations, leftover outputs can make root-cause analysis difficult:
 
-- Một task tùy biến đã tạo file nhưng không khai báo đầy đủ input.
-- Một script bên ngoài đã chép file vào build directory.
-- Một task từng dùng đường dẫn output cũ, sau đó build logic được thay đổi.
-- Một bước sinh mã bị dừng giữa chừng và để lại một phần file.
-- Một artifact cũ vẫn còn trong thư mục output, khiến người dùng tưởng đó là artifact mới.
-- Một lỗi chỉ xuất hiện khi build từ trạng thái sạch, nhưng không xuất hiện khi dùng output của lần chạy trước.
+- A custom task created files without declaring complete inputs.
+- An external script copied files into the build directory.
+- A task previously used an old output path, and build logic was subsequently changed.
+- A code generation step aborted midway and left partial files behind.
+- An old artifact remained in the output directory, leading users to mistake it for a new artifact.
+- A failure only manifests when building from a clean state, not when reusing outputs from a prior run.
 
-Xóa output rồi build lại giúp kiểm tra liệu kết quả có phụ thuộc vào trạng thái build directory trước đó hay không.
+Deleting outputs and rebuilding helps test whether results depend on previous build directory state.
 
-## 2. Phạm vi của task `clean`
+## 2. Scope of the `clean` Task
 
-Không nên suy luận phạm vi xóa chỉ từ tên task. Gradle là hệ thống multi-project; mỗi project có thể có build directory và task riêng. Cần biết task nào thực sự được chọn trong lệnh.
+Do not infer deletion scope solely from the task name. Gradle is a multi-project system; each project can have its own build directory and tasks. You need to know which tasks are actually selected by a command.
 
-Ví dụ:
+For example:
 
 ~~~bash
-# Chọn task clean của project orders-service
+# Select the clean task of project orders-service
 ./gradlew :orders-service:clean
 
-# Xem các task clean được chọn khi gọi từ root
+# Preview which clean tasks are selected when invoked from root
 ./gradlew clean --dry-run
 ~~~
 
-Task path đầy đủ giúp giới hạn rõ project cần thao tác. Khi chạy task selector không có project path, Gradle có thể chọn các task cùng tên trong phạm vi project phù hợp của build. Hãy đọc output của `--dry-run` hoặc task list để xác nhận chính xác những project nào sẽ bị clean.
+A full task path explicitly scopes the target project. When running a task selector without a project path, Gradle may select identically named tasks across matching projects in the build. Read the `--dry-run` output or task list to confirm exactly which projects will be cleaned.
 
-Trong một multi-project build, có thể có các thư mục:
+In a multi-project build, directories may include:
 
 ~~~text
 repository/
@@ -101,166 +101,166 @@ repository/
     └── build/
 ~~~
 
-Mỗi project có thể có build directory riêng. Việc xóa output của một module không mặc nhiên có nghĩa là mọi output trong toàn repository đã bị xóa. Ngược lại, một task selector có thể chọn nhiều task clean nếu build được cấu hình theo cách đó. Khi dữ liệu quan trọng nằm ở nhiều project, xác định phạm vi task trước khi thực hiện.
+Each project can have its own build directory. Deleting one module's outputs does not automatically mean every output across the repository has been removed. Conversely, a task selector might pick up multiple clean tasks if the build is configured that way. When important data spans multiple projects, verify task scope before executing.
 
-### 2.1. Build directory có thể được cấu hình lại
+### 2.1. The Build Directory Can Be Reconfigured
 
-Mặc định, Gradle thường dùng thư mục `build` trong project. Tuy nhiên, build logic có thể thay đổi vị trí này, ví dụ để đưa output vào một thư mục dùng chung hoặc một vùng riêng cho CI.
+By default, Gradle usually uses the `build` directory inside the project. However, build logic can change this location, for example to place outputs into a shared directory or a dedicated area for CI.
 
-Vì task clean hoạt động theo build directory được cấu hình, không nên mặc định rằng nó luôn xóa chính xác một đường dẫn cố định. Nếu project thay đổi `layout.buildDirectory`, hãy xác định giá trị thực tế và kiểm tra task graph.
+Because the clean task operates on the configured build directory, do not assume it always deletes one fixed path. If a project alters `layout.buildDirectory`, determine its actual value and inspect the task graph.
 
-Một task tùy biến cũng có thể ghi output ra ngoài build directory, chẳng hạn:
+A custom task can also write outputs outside the build directory, such as:
 
-- Thư mục generated source được cấu hình ở một vị trí khác.
-- Một file được ghi vào thư mục gốc repository.
-- Artifact được copy sang thư mục distribution.
-- File được tạo ở thư mục tạm của hệ điều hành.
-- Output được ghi vào một volume hoặc storage bên ngoài.
+- A generated source directory configured at another location.
+- A file written to the repository root directory.
+- Artifacts copied to a distribution directory.
+- Files created in the operating system's temp directory.
+- Outputs written to an external volume or storage.
 
-Những file này có thể không bị task clean mặc định xóa. Nếu chúng là output thuộc quy trình build, cần khai báo và quản lý vòng đời của chúng một cách rõ ràng. Không nên mở rộng task clean thành thao tác xóa rộng tùy tiện chỉ để “dọn cho sạch”.
+These files may not be deleted by the default clean task. If they are outputs belonging to the build pipeline, their lifecycle must be declared and managed explicitly. Do not expand the clean task into an arbitrary broad deletion just to "wipe everything clean."
 
-## 3. Những thứ `clean` thường không xóa
+## 3. Things `clean` Usually Does Not Delete
 
-Một nhầm lẫn phổ biến là cho rằng chạy `clean` sẽ xóa mọi thứ Gradle từng sử dụng. Trên thực tế, task clean chủ yếu xử lý build directory của project. Nhiều loại cache và trạng thái khác nằm ngoài phạm vi đó.
+A common misconception is that running `clean` deletes everything Gradle has ever used. In reality, the clean task primarily handles the project's build directory. Many caches and other states lie outside that scope.
 
-| Thành phần | Vị trí thường gặp | Task `clean` mặc định có xóa không? |
+| Component | Common location | Does the default `clean` task delete it? |
 |---|---|---|
-| Compiled classes và processed resources | Project `build/` | Có, nếu nằm trong build directory được clean |
-| JAR/WAR trong output directory | Project `build/libs/` hoặc output đã cấu hình trong build directory | Có, nếu thuộc build directory đó |
-| Test reports và test results | Project `build/reports/`, `build/test-results/` | Có, nếu nằm trong build directory đó |
-| Gradle project cache | Project `.gradle/` | Không |
-| Gradle User Home caches | Thường là `~/.gradle/caches/` hoặc vị trí GRADLE_USER_HOME | Không |
-| Gradle Wrapper distributions | Thường nằm trong Gradle User Home | Không |
-| Source code và file cấu hình | `src/`, build scripts và các file nguồn khác | Không |
-| Docker images, containers và volumes | Docker daemon/storage | Không |
-| Database hoặc service bên ngoài | Hệ thống riêng | Không |
-| Output tùy biến nằm ngoài build directory | Đường dẫn do build logic hoặc script chọn | Không, trừ khi task clean được cấu hình xử lý rõ ràng |
+| Compiled classes and processed resources | Project `build/` | Yes, if inside the cleaned build directory |
+| JAR/WAR in output directory | Project `build/libs/` or configured output inside build directory | Yes, if part of that build directory |
+| Test reports and test results | Project `build/reports/`, `build/test-results/` | Yes, if inside that build directory |
+| Gradle project cache | Project `.gradle/` | No |
+| Gradle User Home caches | Typically `~/.gradle/caches/` or `GRADLE_USER_HOME` location | No |
+| Gradle Wrapper distributions | Typically inside Gradle User Home | No |
+| Source code and configuration files | `src/`, build scripts, and other source files | No |
+| Docker images, containers, and volumes | Docker daemon/storage | No |
+| External databases or services | Separate systems | No |
+| Custom outputs outside build directory | Paths chosen by build logic or scripts | No, unless the clean task is explicitly configured to handle them |
 
-### 3.1. Gradle User Home và dependency cache
+### 3.1. Gradle User Home and Dependency Cache
 
-Khi Gradle tải plugin hoặc thư viện Maven, các artifact và metadata thường được lưu trong Gradle User Home. Trên nhiều máy, thư mục này là `~/.gradle`; nó có thể được thay đổi bằng biến môi trường `GRADLE_USER_HOME`.
+When Gradle downloads plugins or Maven libraries, artifacts and metadata are typically stored in Gradle User Home. On many machines, this directory is `~/.gradle`; it can be changed via the `GRADLE_USER_HOME` environment variable.
 
-Chạy `clean` không xóa các dependency đã tải về. Đây là chủ ý: xóa output của project không cần thiết phải tải lại toàn bộ thư viện. Nhờ vậy, một clean build vẫn có thể sử dụng dependency cache để tiết kiệm thời gian và băng thông.
+Running `clean` does not delete downloaded dependencies. This is intentional: deleting project outputs does not require re-downloading all libraries. As a result, a clean build can still use the dependency cache to save time and bandwidth.
 
-Nếu muốn điều tra vấn đề dependency resolution, cần phân biệt task clean với các thao tác liên quan đến dependency cache. Ví dụ, `--refresh-dependencies` yêu cầu Gradle kiểm tra lại trạng thái dependency theo cơ chế resolution của nó. Đây là lựa chọn khác với việc xóa build directory và không nên thêm vào mọi lần clean một cách máy móc.
+To investigate dependency resolution issues, distinguish the clean task from operations targeting the dependency cache. For example, `--refresh-dependencies` asks Gradle to re-verify dependency states according to its resolution mechanism. This is a different option from deleting the build directory and should not be appended mechanically to every clean.
 
-### 3.2. Gradle project cache và daemon
+### 3.2. Gradle Project Cache and Daemon
 
-Gradle có thể lưu trạng thái dự án trong thư mục `.gradle/` ở project và sử dụng Gradle Daemon để tăng tốc các lần chạy. Task `clean` không có nghĩa là dừng daemon hoặc xóa toàn bộ trạng thái Gradle.
+Gradle may store project state in the `.gradle/` directory inside the project and use the Gradle Daemon to speed up runs. The `clean` task does not stop the daemon or wipe all Gradle state.
 
-Nếu đang điều tra một vấn đề cụ thể liên quan tới daemon hoặc project cache, hãy dùng biện pháp chẩn đoán phù hợp với triệu chứng và tài liệu Gradle. Xóa toàn bộ cache hoặc dừng daemon không phải bước mặc định để xử lý mọi lỗi build.
+If investigating a specific issue related to the daemon or project cache, use diagnostic measures appropriate to the symptoms and Gradle documentation. Deleting all caches or stopping the daemon is not a default step for resolving every build error.
 
-### 3.3. Công cụ bên ngoài và môi trường runtime
+### 3.3. External Tools and Runtime Environment
 
-Một dự án có thể sử dụng Docker Compose, database, message broker, file được tải từ hệ thống khác hoặc một service đang chạy trên máy. Các tài nguyên đó không nằm trong build directory của Gradle.
+A project may use Docker Compose, databases, message brokers, files downloaded from other systems, or a locally running service. Those resources do not live inside Gradle's build directory.
 
-Chạy `clean` không xóa container, volume, database record hoặc file dữ liệu bên ngoài. Điều này rất quan trọng khi một quy trình build hoặc test có side effect ra môi trường ngoài. Hãy quản lý vòng đời những tài nguyên đó bằng công cụ và lệnh có phạm vi rõ ràng của chúng.
+Running `clean` does not delete containers, volumes, database records, or external data files. This is critical when a build or test pipeline has side effects on external environments. Manage the lifecycle of those resources with tools and commands properly scoped to them.
 
-## 4. `clean build` có ý nghĩa gì?
+## 4. What Does `clean build` Mean?
 
-Cụm từ “clean build” thường được dùng để chỉ việc xóa output cũ rồi chạy lại build. Ví dụ:
+The phrase "clean build" is commonly used to refer to deleting old outputs and then running the build again. For example:
 
 ~~~bash
 ./gradlew clean build
 ~~~
 
-Trong một Gradle invocation, các task được chọn và quan hệ phụ thuộc sẽ được đưa vào task graph. Task clean được thực hiện trước những task phụ thuộc vào nó theo thứ tự graph. Tuy nhiên, với multi-project build, cần xác định task clean nào đã được chọn và những project nào nằm trong phạm vi.
+Within a single Gradle invocation, selected tasks and their dependencies are placed into the task graph. The clean task runs before tasks that depend on it according to graph order. However, in a multi-project build, verify which clean tasks were selected and which projects are in scope.
 
-Clean build hữu ích trong các trường hợp:
+A clean build is useful in cases such as:
 
-- Kiểm tra dự án có thể tạo lại output từ source và cấu hình hay không.
-- Điều tra lỗi có thể do output cũ hoặc trạng thái build directory.
-- Xác minh thay đổi trong task sinh mã hoặc resource processing.
-- Tạo lại artifact trước một lần kiểm chứng hoặc đóng gói quan trọng.
-- Kiểm tra workspace CI có phụ thuộc vào output không được quản lý hay không.
+- Checking whether the project can regenerate outputs from sources and configuration.
+- Investigating errors potentially caused by stale outputs or build directory state.
+- Verifying changes in code generation or resource processing tasks.
+- Regenerating artifacts before an important verification or packaging step.
+- Checking whether a CI workspace depends on unmanaged outputs.
 
-Một clean build là phép thử hữu ích, nhưng không phải bằng chứng đầy đủ rằng build có thể tái lập ở mọi môi trường. Nó vẫn có thể sử dụng dependency cache, build cache, toolchain đã cài, biến môi trường hoặc service bên ngoài.
+A clean build is a useful test, yet it is not full proof that the build is reproducible across all environments. It may still use the dependency cache, build cache, installed toolchains, environment variables, or external services.
 
-### 4.1. Clean build không đồng nghĩa với cold build
+### 4.1. Clean Build Is Not Synonymous with Cold Build
 
-Có ít nhất ba khái niệm cần phân biệt:
+At least three concepts should be distinguished:
 
-- **Clean build:** xóa build output theo task clean rồi chạy build.
-- **Build không dùng build cache:** tắt việc tái sử dụng output từ Gradle build cache trong invocation đó.
-- **Cold environment build:** chạy trong môi trường mới hoặc được cô lập, với trạng thái local tối thiểu và các đầu vào được xác định.
+- **Clean build:** deletes build outputs via the clean task and then runs the build.
+- **Build without build cache:** disables reusing outputs from the Gradle build cache in that invocation.
+- **Cold environment build:** runs in a fresh or isolated environment, with minimal local state and explicitly defined inputs.
 
-Sau `clean build`, Gradle vẫn có thể phục hồi output từ build cache nếu task hỗ trợ cache và cache được bật. Dependency cache cũng vẫn có thể được sử dụng. Do đó, “đã chạy clean” không đồng nghĩa với “mọi task đã thực thi lại từ đầu” hoặc “đã tải lại mọi dependency”.
+After `clean build`, Gradle can still restore outputs from the build cache if tasks are cacheable and caching is enabled. The dependency cache can also still be used. Therefore, "having run clean" does not mean "every task re-executed from scratch" or "every dependency was re-downloaded."
 
-Khi cần kiểm tra việc tái sử dụng build cache, có thể so sánh với invocation có `--no-build-cache`:
+When needing to check build cache reuse, compare against an invocation with `--no-build-cache`:
 
 ~~~bash
 ./gradlew clean build --no-build-cache
 ~~~
 
-Nếu cần yêu cầu task chạy lại và bỏ qua kiểm tra up-to-date, có thể cân nhắc `--rerun-tasks`. Cờ này thay đổi hành vi thực thi task và có thể làm build lâu hơn; chỉ dùng khi mục tiêu điều tra yêu cầu. Hãy xem task outcome trong log để xác nhận điều gì thực sự đã chạy.
+If you need to force tasks to re-run and bypass up-to-date checks, consider `--rerun-tasks`. This flag alters task execution behavior and can make builds slower; use it only when the investigation calls for it. Check task outcomes in the log to confirm what actually ran.
 
-Không nên ghép mọi cờ này vào một lệnh chuẩn cho mọi tình huống. Mỗi cờ kiểm tra một khía cạnh khác nhau; dùng quá nhiều có thể làm thay đổi điều kiện build mà ta đang muốn quan sát.
+Do not combine all of these flags into a standard command for every situation. Each flag tests a different aspect; overusing them can alter the very build conditions you are trying to observe.
 
-## 5. `clean` khác gì với các thao tác khác?
+## 5. How Does `clean` Differ from Other Operations?
 
-Một số lệnh có thể tạo cảm giác tương tự nhưng tác động vào những lớp trạng thái khác nhau.
+Several commands may seem similar yet act on different layers of state.
 
-| Thao tác | Mục đích chính | Phạm vi điển hình |
+| Operation | Primary purpose | Typical scope |
 |---|---|---|
-| `clean` | Xóa output build của project | Build directory |
-| `build` | Chạy lifecycle build | Các task verification và assembly theo cấu hình |
-| `assemble` | Tạo artifact | Các task đóng gói |
-| `check` | Chạy các bước kiểm chứng | Test và các verification task đã được gắn |
-| `--no-build-cache` | Không dùng Gradle build cache trong invocation | Cách tái sử dụng output task |
-| `--rerun-tasks` | Yêu cầu chạy lại task, bỏ qua up-to-date checks | Quyết định thực thi task |
-| `--refresh-dependencies` | Kiểm tra lại dependency resolution | Dependency metadata/artifact resolution |
-| `gradle --stop` | Dừng Gradle Daemon | Các daemon Gradle liên quan |
-| Xóa `.gradle/` hoặc Gradle User Home | Xóa trạng thái/cache Gradle rộng hơn | Project cache hoặc cache dùng chung |
-| Rebuild trong IDE | Phụ thuộc cách IDE tích hợp build | Có thể gọi Gradle task hoặc dùng cơ chế riêng |
+| `clean` | Delete project build outputs | Build directory |
+| `build` | Run the build lifecycle | Configured verification and assembly tasks |
+| `assemble` | Produce artifacts | Packaging tasks |
+| `check` | Run verification steps | Tests and wired verification tasks |
+| `--no-build-cache` | Disable Gradle build cache for the invocation | How task outputs are reused |
+| `--rerun-tasks` | Force tasks to re-run, bypassing up-to-date checks | Task execution decisions |
+| `--refresh-dependencies` | Re-verify dependency resolution | Dependency metadata/artifact resolution |
+| `gradle --stop` | Stop the Gradle Daemon | Relevant Gradle daemons |
+| Deleting `.gradle/` or Gradle User Home | Delete broader Gradle state/caches | Project cache or shared cache |
+| Rebuild in IDE | Depends on how the IDE integrates builds | May call Gradle tasks or use its own mechanism |
 
-Không nên dùng các thao tác này thay thế lẫn nhau. Nếu vấn đề là một file class cũ trong build directory, clean có thể phù hợp. Nếu vấn đề là phiên bản dependency được resolve, cần điều tra dependency. Nếu vấn đề là daemon, xem xét daemon. Nếu vấn đề nằm trong database test, phải quản lý database test riêng.
+Do not use these operations interchangeably. If the issue is a stale class file in the build directory, clean may be appropriate. If the issue is a resolved dependency version, investigate dependencies. If the issue is the daemon, inspect the daemon. If the issue lies in a test database, manage the test database separately.
 
-## 6. Giới hạn của clean khi chẩn đoán lỗi build
+## 6. Limits of Clean When Diagnosing Build Errors
 
-Một clean build có thể làm lỗi biến mất, nhưng điều đó không có nghĩa nguyên nhân đã được sửa.
+A clean build may make an error disappear, but that does not mean the root cause was fixed.
 
-Ví dụ, một task tùy biến đọc file cấu hình nhưng không khai báo file đó là input. Khi file thay đổi, Gradle có thể cho rằng task vẫn up-to-date và giữ output cũ. Chạy clean xóa output; task buộc phải tạo lại và kết quả có vẻ đúng.
+For example, a custom task reads a configuration file without declaring that file as an input. When the file changes, Gradle may consider the task still up-to-date and keep stale outputs. Running clean deletes the outputs; the task is forced to regenerate them and the result appears correct.
 
-Nếu chỉ thêm clean vào mọi lệnh build, nhóm có thể che đi lỗi khai báo input/output. Build sẽ luôn làm lại nhiều việc, mất lợi ích incremental build và vẫn còn lỗi nền tảng trong task.
+If the team merely adds clean to every build command, they may mask broken input/output declarations. Builds will repeatedly redo work, lose incremental build benefits, and still harbor the underlying task bug.
 
-Một ví dụ khác là script copy file vào build directory mà không gắn file đó với task nào. Clean xóa file, nhưng lần chạy tiếp theo script lại tạo ra nó. Nếu không biết script là nguồn tạo file, người điều tra có thể mất nhiều thời gian tìm nguyên nhân.
+Another example is a script copying files into the build directory without associating them with any task. Clean deletes the files, but on the next run the script creates them again. Without knowing the script is the source of the files, an investigator can spend a long time hunting for the cause.
 
-Khi clean làm lỗi biến mất, hãy tiếp tục điều tra:
+When clean makes an error vanish, continue investigating:
 
-1. Xác định task nào đã tạo file liên quan.
-2. Tìm tất cả input thực tế mà task đọc.
-3. So sánh input đó với những input Gradle đã được khai báo.
-4. Kiểm tra output path và task dependency.
-5. Xác định có script hoặc công cụ ngoài Gradle ghi vào cùng thư mục hay không.
-6. Chạy lại theo cùng điều kiện để xác nhận nguyên nhân đã được sửa.
+1. Identify which task produced the relevant files.
+2. Find all actual inputs that the task reads.
+3. Compare those inputs against the inputs declared to Gradle.
+4. Check output paths and task dependencies.
+5. Determine whether any script or external tool writes into the same directory.
+6. Re-run under the same conditions to confirm the root cause is fixed.
 
-Clean là công cụ chẩn đoán trạng thái output. Nó không thay thế việc sửa task contract hoặc xử lý nguồn gốc của file sai.
+Clean is a tool for diagnosing output state. It does not replace fixing the task contract or addressing the source of incorrect files.
 
-## 7. Chi phí và rủi ro khi clean quá thường xuyên
+## 7. Costs and Risks of Cleaning Too Frequently
 
-Xóa output trước mọi lần build có một số chi phí:
+Deleting outputs before every build carries several costs:
 
-- Compiler phải biên dịch lại source thay vì dùng output up-to-date.
-- Resource processing và các bước sinh file phải chạy lại.
-- Test classes và những output phụ thuộc phải được tạo lại.
-- Packaging phải tạo lại artifact.
-- Build có thể kéo dài hơn đáng kể với dự án nhiều module.
-- Một số báo cáo cũ bị xóa, làm mất bằng chứng cần thiết nếu chưa lưu.
-- Những file được đặt nhầm trong build directory có thể bị xóa dù chúng không phải output có thể tái tạo.
+- The compiler must recompile sources instead of reusing up-to-date outputs.
+- Resource processing and file generation steps must re-run.
+- Test classes and dependent outputs must be regenerated.
+- Packaging must recreate artifacts.
+- Builds can take significantly longer in multi-module projects.
+- Old reports are deleted, losing needed evidence if not yet saved.
+- Files mistakenly placed in the build directory can be deleted even if they are not reproducible outputs.
 
-Build cache có thể giảm một phần chi phí nếu output task có thể được phục hồi. Tuy nhiên, clean liên tục vẫn làm mất output trong workspace và có thể gây thêm thao tác I/O hoặc cache restore.
+The build cache can reduce some of this cost if task outputs can be restored. Nevertheless, constant cleaning still discards workspace outputs and can cause extra I/O or cache restoration overhead.
 
-Trong phát triển hằng ngày, incremental build thường là lựa chọn hiệu quả. Clean nên được dùng khi có mục đích cụ thể: xác minh từ trạng thái sạch, điều tra output cũ, hoặc chuẩn bị môi trường theo yêu cầu của pipeline.
+In daily development, incremental builds are usually the efficient choice. Clean should be used with a specific purpose: verifying from a clean state, investigating stale outputs, or preparing the environment as required by a pipeline.
 
-### 7.1. Cẩn thận với dữ liệu cần giữ lại
+### 7.1. Be Careful with Data That Needs to Be Kept
 
-Một thư mục build có thể chứa test report, log hoặc file trung gian hữu ích cho việc điều tra. Trước khi chạy clean sau một build thất bại, hãy lưu các báo cáo và log cần thiết.
+A build directory can contain test reports, logs, or intermediate files useful for investigation. Before running clean after a failed build, save necessary reports and logs.
 
-Nếu một task tùy biến ghi file do người dùng chỉnh sửa vào build directory, đó là dấu hiệu thiết kế output chưa phù hợp. Clean có thể xóa file đó. Hãy chuyển dữ liệu được quản lý bởi con người ra khỏi build directory hoặc điều chỉnh vị trí output theo một hợp đồng rõ ràng.
+If a custom task writes user-edited files into the build directory, that indicates an inappropriate output design. Clean can delete those files. Move human-managed data out of the build directory or adjust the output location according to an explicit contract.
 
-## 8. Dùng clean trong dự án nhiều module
+## 8. Using Clean in Multi-Module Projects
 
-Trong multi-project build, mỗi subproject có thể có output riêng. Ví dụ:
+In a multi-project build, each subproject can have its own outputs. For example:
 
 ~~~text
 repository/
@@ -273,80 +273,80 @@ repository/
     └── build/
 ~~~
 
-Nếu chỉ muốn xóa output của `service-a`, dùng task path cụ thể:
+If you only want to delete outputs of `service-a`, use the specific task path:
 
 ~~~bash
 ./gradlew :service-a:clean
 ~~~
 
-Nếu muốn kiểm tra task clean nào sẽ được chọn khi chạy từ root:
+If you want to inspect which clean tasks will be selected when running from root:
 
 ~~~bash
 ./gradlew clean --dry-run
 ~~~
 
-Sau đó xem output task graph để biết các project bị ảnh hưởng. Không nên giả định lệnh root chỉ xóa một build directory hoặc chắc chắn xóa mọi build directory mà không kiểm tra cấu hình build.
+Then review the task graph output to see which projects are affected. Do not assume a root command deletes only one build directory or certainly deletes every build directory without checking build configuration.
 
-Một số repository có thể định nghĩa task aggregate riêng ở root hoặc có custom build logic thay đổi quan hệ giữa các task. Task path, project structure và plugin đang áp dụng quyết định phạm vi thực tế.
+Some repositories may define custom aggregate tasks at root or have custom build logic altering task relationships. Task paths, project structure, and applied plugins dictate actual scope.
 
-## 9. Dùng clean trong CI
+## 9. Using Clean in CI
 
-CI thường tạo workspace mới cho mỗi job, nhưng không phải hệ thống nào cũng dùng workspace hoàn toàn mới. Một số runner tái sử dụng thư mục làm việc hoặc mount cache giữa các lần chạy.
+CI typically creates a fresh workspace per job, yet not every system uses a completely fresh workspace. Some runners reuse working directories or mount caches across runs.
 
-Nếu workspace đã sạch và không chứa build output cũ, chạy clean có thể không mang lại nhiều giá trị. Nếu runner tái sử dụng workspace, clean có thể giúp loại bỏ output project còn sót trước khi build. Dù vậy, cần phân biệt build output với cache mà CI cố ý giữ lại.
+If a workspace is already clean and contains no stale build outputs, running clean may add little value. If a runner reuses workspaces, clean can help remove leftover project outputs before building. Even then, distinguish project build outputs from caches that CI intentionally preserves.
 
-Một cấu hình CI tốt nên xác định rõ:
+A good CI configuration should clearly define:
 
-- Workspace được tạo mới hay tái sử dụng.
-- Build directory nào được giữ giữa các job.
-- Gradle build cache được bật ở đâu.
-- Dependency cache được chia sẻ như thế nào.
-- Artifact và report nào cần upload sau khi job kết thúc.
-- Cách lưu báo cáo khi build fail.
+- Whether workspaces are freshly created or reused.
+- Which build directories are retained across jobs.
+- Where the Gradle build cache is enabled.
+- How the dependency cache is shared.
+- Which artifacts and reports must be uploaded after the job finishes.
+- How reports are preserved when a build fails.
 
-Không nên xóa cache CI một cách định kỳ chỉ vì muốn build “sạch”. Cache dependency và build cache là các cơ chế tối ưu riêng; nếu cần kiểm tra tính đúng đắn của cache, hãy thiết kế một lần chạy so sánh có mục tiêu và ghi nhận điều kiện.
+Do not wipe CI caches periodically simply to get a "clean" build. The dependency cache and build cache are separate optimization mechanisms; if cache correctness needs testing, design a targeted comparative run and record conditions.
 
-## 10. Một quy trình clean có kiểm soát
+## 10. A Controlled Clean Workflow
 
-Khi cần kiểm tra từ trạng thái output sạch, có thể làm theo quy trình sau.
+When needing to verify from a clean output state, follow this workflow.
 
-### Bước 1: Xác định project và output cần làm sạch
+### Step 1: Identify the Project and Outputs to Clean
 
-Kiểm tra project path, build directory và task clean tương ứng. Nếu là multi-project build, xác định rõ chỉ cần clean một module hay nhiều module.
+Check the project path, build directory, and corresponding clean task. In a multi-project build, clarify whether only one module or multiple modules need cleaning.
 
-### Bước 2: Giữ lại bằng chứng cần thiết
+### Step 2: Preserve Necessary Evidence
 
-Nếu lần build trước thất bại, lưu log, test report hoặc file cần điều tra trước khi xóa build directory. Đừng xóa output rồi mới nhận ra báo cáo lỗi đã mất.
+If the previous build failed, save logs, test reports, or diagnostic files before deleting the build directory. Do not delete outputs and only then realize failure reports are gone.
 
-### Bước 3: Kiểm tra task graph
+### Step 3: Check the Task Graph
 
-Dùng dry run để xem task nào được chọn:
+Use a dry run to see which tasks are selected:
 
 ~~~bash
 ./gradlew :orders-service:clean --dry-run
 ~~~
 
-Dry run chỉ giúp quan sát task selection; nó không thực hiện thao tác xóa.
+Dry run only allows observing task selection; it does not perform deletion.
 
-### Bước 4: Chạy clean và build
+### Step 4: Run Clean and Build
 
 ~~~bash
 ./gradlew :orders-service:clean :orders-service:build
 ~~~
 
-Dùng đúng task path và lifecycle phù hợp với module. Với library, artifact có thể được tạo bởi jar; với Spring Boot application, cần xác nhận bootJar được thực hiện theo cấu hình.
+Use the exact task paths and lifecycle suited to the module. For a library, the artifact may be produced by `jar`; for a Spring Boot application, confirm `bootJar` executes per configuration.
 
-### Bước 5: Kiểm tra kết quả
+### Step 5: Inspect the Results
 
-Xác nhận task outcome, test report và artifact. Kiểm tra artifact được tạo trong lần chạy này, có cấu trúc đúng và gắn với đúng project. Nếu cần so sánh với build trước, lưu checksum và metadata của cả hai lần chạy.
+Verify task outcomes, test reports, and artifacts. Check that the artifact was produced in this run, has the right structure, and belongs to the right project. If comparing with a prior build, store checksums and metadata from both runs.
 
-### Bước 6: Điều tra nếu clean làm thay đổi kết quả
+### Step 6: Investigate If Clean Changed the Outcome
 
-Nếu build chỉ thành công sau khi clean, tìm task có output cũ hoặc input chưa được khai báo. Sửa nguyên nhân, rồi chạy lại incremental build để kiểm tra rằng task vẫn cập nhật đúng khi input thay đổi.
+If the build only succeeded after clean, locate the task with stale outputs or undeclared inputs. Fix the root cause, then re-run an incremental build to verify the task updates properly when inputs change.
 
-## 11. Ví dụ: task sinh mã bị thiếu input
+## 11. Example: Code Generation Task Missing an Input
 
-Giả sử một task tạo file Java từ schema:
+Suppose a task generates Java files from a schema:
 
 ~~~text
 src/main/schema/order.json
@@ -361,54 +361,54 @@ build/generated/sources/order/Order.java
 compileJava
 ~~~
 
-Nếu task sinh mã không khai báo schema là input, Gradle có thể không nhận ra schema đã thay đổi. Khi đó:
+If the code generation task does not declare the schema as an input, Gradle may fail to notice when the schema changes. Then:
 
-1. Lần build đầu tạo Order.java.
-2. Người phát triển sửa order.json.
-3. Gradle không thấy input đã khai báo thay đổi và có thể giữ output cũ.
-4. Build tiếp tục với source sinh từ schema cũ.
-5. Chạy clean xóa build directory, nên task sinh mã chạy lại và tạo source mới.
+1. The first build generates Order.java.
+2. A developer edits order.json.
+3. Gradle sees no change in declared inputs and may retain the stale output.
+4. The build proceeds with sources generated from the old schema.
+5. Running clean wipes the build directory, forcing the generator task to re-run and produce new sources.
 
-Kết quả sau clean có thể đúng, nhưng lỗi gốc là task chưa khai báo input đầy đủ. Cách sửa là mô tả schema như input của task và file source được sinh như output. Khi đó Gradle có thể đánh giá trạng thái task chính xác mà không cần clean mỗi lần.
+The result after clean may be right, but the root bug is that the task did not declare full inputs. The fix is to model the schema as a task input and the generated source files as outputs. Then Gradle can evaluate task state accurately without needing clean every time.
 
-Ví dụ này cho thấy clean có giá trị trong việc phát hiện trạng thái output cũ, đồng thời cũng cho thấy vì sao không nên biến clean thành cách khắc phục thường trực.
+This example shows why clean is valuable for uncovering stale output state, while also showing why clean should not become a permanent workaround.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| Clean xóa toàn bộ cache Gradle | Clean chủ yếu xóa build directory của project |
-| Clean xóa dependency đã tải | Dependency cache thường nằm trong Gradle User Home và vẫn được giữ |
-| Clean đảm bảo mọi task chạy lại từ đầu | Build cache hoặc cơ chế task khác vẫn có thể tái sử dụng output |
-| Clean sửa được lỗi build | Clean chỉ xóa output; lỗi trong source, cấu hình hoặc task logic vẫn còn |
-| Clean luôn cần trước build | Incremental build là hành vi bình thường; clean chỉ cần khi có mục tiêu cụ thể |
-| Clean root chắc chắn chỉ xóa root build | Task selector và task graph có thể chọn nhiều project; cần kiểm tra |
-| File nằm trong build directory nào cũng an toàn để xóa | Dự án có thể đã đặt nhầm dữ liệu do con người quản lý vào đó |
-| Clean sẽ xóa container hoặc database test | Tài nguyên bên ngoài cần được quản lý riêng |
-| Build thành công sau clean chứng minh build reproducible | Cần kiểm soát input, môi trường và so sánh kết quả theo mức yêu cầu |
+| Clean deletes all Gradle caches | Clean primarily deletes the project's build directory |
+| Clean deletes downloaded dependencies | Dependency caches typically live in Gradle User Home and remain preserved |
+| Clean guarantees every task re-runs from scratch | The build cache or other task mechanisms may still reuse outputs |
+| Clean fixes build errors | Clean only deletes outputs; bugs in source, configuration, or task logic remain |
+| Clean is always needed before building | Incremental builds are normal behavior; clean is needed only for specific purposes |
+| Root clean certainly deletes only the root build | Task selectors and task graphs can select multiple projects; verify first |
+| Any file inside a build directory is safe to delete | A project may have mistakenly placed human-managed data there |
+| Clean deletes test containers or databases | External resources must be managed separately |
+| Build success after clean proves a reproducible build | Inputs, environment, and result comparisons must be controlled at the required level |
 
-## 13. Checklist trước và sau khi chạy clean
+## 13. Checklist Before and After Running Clean
 
-Trước khi chạy:
+Before running:
 
-- [ ] Xác định rõ lý do cần clean.
-- [ ] Xác định project path và phạm vi task.
-- [ ] Biết build directory thực tế của project.
-- [ ] Kiểm tra có dữ liệu hoặc báo cáo cần giữ lại không.
-- [ ] Xác nhận source input không nằm trong build directory.
-- [ ] Xác định output tùy biến nằm ngoài build directory có cần xử lý riêng không.
+- [ ] Clearly identify the reason clean is needed.
+- [ ] Identify the project path and task scope.
+- [ ] Know the project's actual build directory.
+- [ ] Check whether any data or reports need to be preserved.
+- [ ] Confirm source inputs do not reside inside the build directory.
+- [ ] Identify whether custom outputs outside the build directory need separate handling.
 
-Sau khi chạy:
+After running:
 
-- [ ] Task clean đã thực hiện trên đúng project.
-- [ ] Build tiếp theo tạo lại output cần thiết.
-- [ ] Test và verification task được chạy hoặc có trạng thái skip giải thích được.
-- [ ] Artifact mới được xác định đúng, không lấy nhầm file cũ ở nơi khác.
-- [ ] Nếu kết quả thay đổi sau clean, đã tìm nguyên nhân output/input thay vì chỉ giữ clean như một workaround.
-- [ ] Báo cáo và artifact cần lưu đã được giữ theo chính sách dự án.
+- [ ] The clean task executed on the intended project(s).
+- [ ] The subsequent build recreated required outputs.
+- [ ] Test and verification tasks ran or have an explainable skip status.
+- [ ] The new artifact is accurately identified, without mistaking an old file elsewhere.
+- [ ] If outcomes changed after clean, investigate the input/output cause rather than keeping clean as a workaround.
+- [ ] Required reports and artifacts have been preserved per project policy.
 
-## Kết luận
+## Conclusion
 
-Task `clean` của Gradle xóa build output trong phạm vi build directory được cấu hình cho project. Nó hữu ích khi cần tạo lại output, kiểm tra trạng thái sạch hoặc điều tra lỗi có thể liên quan tới file cũ. Nó không xóa source, dependency cache, Gradle User Home, daemon hay tài nguyên bên ngoài theo mặc định.
+Gradle's `clean` task deletes build outputs within the configured build directory of a project. It is useful when outputs need regeneration, a clean state needs verification, or errors potentially tied to stale files are investigated. By default, it does not delete sources, the dependency cache, Gradle User Home, the daemon, or external resources.
 
-Clean cũng không chứng minh mọi task đã chạy lại, không đảm bảo build reproducible và không sửa được lỗi trong cách khai báo input/output. Khi dùng có mục tiêu, xác định đúng phạm vi và kiểm tra task outcome sau đó, clean là công cụ hữu ích trong vòng đời build. Khi dùng thay cho việc sửa nguyên nhân, nó chỉ làm quy trình chậm hơn và có thể che giấu vấn đề cần giải quyết.
+Nor does clean prove every task re-executed, guarantee reproducible builds, or fix bugs in input/output declarations. When used purposefully, with verified scope and inspected task outcomes afterward, clean is a valuable tool in the build lifecycle. When used in place of fixing root causes, it merely slows down the workflow and can conceal problems that need resolution.

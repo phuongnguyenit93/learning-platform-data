@@ -1,54 +1,54 @@
-# logging.properties và cấu hình JULI
+# logging.properties and JULI Configuration
 
-Apache Tomcat cần ghi lại những gì xảy ra trong container và trong từng ứng dụng web: quá trình khởi động, triển khai WAR, lỗi kết nối, exception của Servlet, thay đổi vòng đời và hoạt động của các thành phần nội bộ. Nếu log không được cấu hình đúng, người vận hành có thể thấy ứng dụng trả về lỗi nhưng không biết request dừng ở Connector, Catalina, Filter hay mã nghiệp vụ. Log quá nhiều cũng gây tốn dung lượng, làm tăng I/O và khiến tín hiệu quan trọng bị chìm trong dữ liệu nhiễu.
+Apache Tomcat needs to record what happens inside the container and inside each web application: startup, WAR deployment, connection errors, Servlet exceptions, lifecycle changes, and internal component activity. If logging is misconfigured, operators may see an application returning errors without knowing whether the request stopped at the Connector, Catalina, a Filter, or business code. Excessive logging also consumes disk space, increases I/O, and buries important signals in noise.
 
-Tomcat sử dụng JULI làm hệ thống logging mặc định. JULI dựa trên API java.util.logging (JUL) của Java và bổ sung khả năng cấu hình theo classloader, phù hợp với môi trường có nhiều web application cùng chạy trong một JVM. File cấu hình toàn cục thường là CATALINA_BASE/conf/logging.properties. Hiểu logger, level, handler, formatter và cách JULI phân tách log giúp ta kiểm soát nơi ghi, định dạng, mức chi tiết và thời gian lưu log.
+Tomcat uses JULI as its default logging system. JULI builds upon Java's `java.util.logging` (JUL) API and adds classloader-aware configuration, making it well suited for environments where multiple web applications run in the same JVM. The global configuration file is typically `CATALINA_BASE/conf/logging.properties`. Understanding loggers, levels, handlers, formatters, and how JULI isolates logs helps control where logs are written, their format, detail level, and retention period.
 
-## 1. JULI là gì và giải quyết vấn đề nào?
+## 1. What Is JULI and What Problem Does It Solve?
 
-JULI là hệ thống logging được đóng gói cùng Tomcat. Phần logging nội bộ của Tomcat sử dụng facade thuộc package org.apache.juli.logging và được nối với java.util.logging. Điều này cho phép Tomcat sử dụng một API logging ổn định trong khi vẫn có thể cấu hình nơi nhận và cách định dạng log.
+JULI is the logging system packaged with Tomcat. Tomcat's internal logging uses a facade in the `org.apache.juli.logging` package wired to `java.util.logging`. This allows Tomcat to use a stable logging API while configuring log destinations and formatting.
 
-Java cung cấp java.util.logging (JUL) với các thành phần cơ bản:
+Java provides `java.util.logging` (JUL) with these core components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Logger | Tạo log record theo tên category, ví dụ org.apache.catalina.startup |
-| LogRecord | Chứa sự kiện log, level, message, thời gian, logger name và exception nếu có |
-| Level | Xác định mức độ chi tiết hoặc nghiêm trọng |
-| Handler | Nhận log record và ghi ra console, file hoặc đích khác |
-| Formatter | Chuyển log record thành chuỗi hoặc định dạng đầu ra |
-| Filter | Lọc log record theo điều kiện bổ sung |
-| LogManager | Quản lý logger và cấu hình logging trong JVM |
+| Logger | Produces log records by category name, e.g., `org.apache.catalina.startup` |
+| LogRecord | Holds the log event, level, message, timestamp, logger name, and optional exception |
+| Level | Determines verbosity or severity |
+| Handler | Receives log records and writes them to console, file, or another target |
+| Formatter | Converts a log record into a string or output format |
+| Filter | Filters log records using additional criteria |
+| LogManager | Manages loggers and logging configuration within the JVM |
 
-JULI thay thế LogManager mặc định bằng org.apache.juli.ClassLoaderLogManager. Điểm quan trọng là LogManager này hiểu nhiều classloader trong cùng một Tomcat. Một web application có thể có cấu hình JUL riêng, còn Tomcat vẫn giữ cấu hình logging nội bộ của container. Khi ứng dụng bị undeploy, JULI được Tomcat thông báo để giải phóng các tham chiếu liên quan đến classloader của ứng dụng, giúp giảm nguy cơ giữ lại classloader cũ và gây memory leak khi redeploy.
+JULI replaces the default `LogManager` with `org.apache.juli.ClassLoaderLogManager`. Crucially, this `LogManager` understands multiple classloaders inside a single Tomcat instance. A web application can have its own JUL configuration while Tomcat maintains the container's internal logging configuration. When an application is undeployed, Tomcat notifies JULI to release references associated with the application's classloader, helping reduce the risk of retaining old classloaders and causing memory leaks on redeploy.
 
-JULI không có nghĩa mọi thư viện logging trong mọi ứng dụng đều tự động dùng chung cấu hình logging.properties. Ứng dụng có thể dùng Logback, Log4j hoặc framework khác. Nếu thư viện ứng dụng ghi trực tiếp hoặc gián tiếp qua java.util.logging thì một phần JUL được chia sẻ trong JVM và cần xem xét tương tác classloader. Cấu hình JULI không thay thế file cấu hình riêng của Logback hay Log4j.
+JULI does not mean every logging library in every application automatically shares `logging.properties`. Applications may use Logback, Log4j, or other frameworks. If an application library logs directly or indirectly through `java.util.logging`, part of JUL is shared in the JVM and classloader interactions must be considered. JULI configuration does not replace Logback's or Log4j's own configuration files.
 
-## 2. Các lớp cấu hình logging trong Tomcat
+## 2. Logging Configuration Layers in Tomcat
 
-Với cấu hình mặc định, JULI có thể đọc cấu hình ở hai phạm vi:
+In the default setup, JULI can read configuration at two scopes:
 
-1. **Toàn cục:** file CATALINA_BASE/conf/logging.properties. Startup script của Tomcat đặt system property java.util.logging.config.file để chỉ đến file này.
-2. **Theo web application:** file WEB-INF/classes/logging.properties nằm bên trong ứng dụng. JULI có thể nạp cấu hình riêng cho classloader của web application.
+1. **Global:** the file `CATALINA_BASE/conf/logging.properties`. Tomcat's startup scripts set the `java.util.logging.config.file` system property to point to this file.
+2. **Per web application:** the file `WEB-INF/classes/logging.properties` inside the application. JULI can load separate configuration for the web application's classloader.
 
-Khi không tìm thấy hoặc không đọc được file cấu hình toàn cục, Java có thể quay về file logging.properties mặc định trong Java runtime. Vì vậy, nếu log của Tomcat không xuất hiện ở vị trí dự kiến, cần xác minh đường dẫn cấu hình thực tế thay vì giả định Tomcat luôn đọc file trong CATALINA_HOME.
+When the global configuration file cannot be found or read, Java may fall back to the default `logging.properties` inside the Java runtime. Therefore, if Tomcat logs do not appear in the expected location, verify the actual configuration file path instead of assuming Tomcat always reads the file in `CATALINA_HOME`.
 
-### Hai system property khởi tạo JULI
+### Two System Properties That Initialize JULI
 
-Các startup script chuẩn của Tomcat thiết lập hai thuộc tính quan trọng:
+Standard Tomcat startup scripts set two critical properties:
 
 ~~~text
 -Djava.util.logging.manager=org.apache.juli.ClassLoaderLogManager
 -Djava.util.logging.config.file=<CATALINA_BASE>/conf/logging.properties
 ~~~
 
-Thuộc tính thứ nhất chọn LogManager của JULI. Thuộc tính thứ hai chỉ định file cấu hình toàn cục. Khi khởi chạy Tomcat bằng công cụ khác, chẳng hạn jsvc, IDE, service wrapper tùy chỉnh hoặc một script riêng, cần bảo đảm các thuộc tính này được thiết lập trước khi Java khởi tạo logging system. Nếu LogManager mặc định đã được khởi tạo quá sớm, việc đặt property sau đó không bảo đảm JULI được kích hoạt đúng.
+The first property selects JULI's `LogManager`. The second specifies the global configuration file. When launching Tomcat with other tools—such as `jsvc`, an IDE, a custom service wrapper, or a custom script—ensure these properties are set before Java initializes the logging system. If the default `LogManager` has already been initialized too early, setting the property later will not guarantee JULI is activated properly.
 
-Với bản cài tiêu chuẩn, nên giữ startup script của Tomcat và cấu hình CATALINA_BASE đúng cách. Khi tự viết lệnh khởi chạy, hãy đối chiếu command line của tiến trình Java để xác minh hai property có mặt.
+For standard installations, keep Tomcat's startup scripts and configure `CATALINA_BASE` properly. When writing custom launch commands, inspect the Java process command line to confirm both properties are present.
 
-### Vị trí file và ý nghĩa CATALINA_BASE
+### File Locations and the Meaning of CATALINA_BASE
 
-Ví dụ một instance có:
+Example instance layout:
 
 ~~~text
 /opt/tomcat/
@@ -66,25 +66,25 @@ Ví dụ một instance có:
 └── work/
 ~~~
 
-Trong ví dụ này, cấu hình logging toàn cục nằm ở /srv/tomcat/shop/conf/logging.properties và các handler có thể ghi vào /srv/tomcat/shop/logs. Nếu chạy nhiều instance bằng nhiều CATALINA_BASE, mỗi instance có thể có cấu hình và thư mục log riêng, dù cùng dùng một CATALINA_HOME.
+In this example, the global logging configuration sits at `/srv/tomcat/shop/conf/logging.properties` and handlers can write into `/srv/tomcat/shop/logs`. When running multiple instances using multiple `CATALINA_BASE` directories, each instance can have its own logging configuration and log directory while sharing a single `CATALINA_HOME`.
 
-## 3. Đọc cấu trúc của logging.properties
+## 3. Reading the Structure of logging.properties
 
-logging.properties là file Java Properties. Mỗi dòng thường có dạng:
+`logging.properties` is a Java Properties file. Each line generally follows the format:
 
 ~~~properties
-ten-thuoc-tinh = gia-tri
+property-name = value
 ~~~
 
-Dòng bắt đầu bằng # là comment. Một giá trị dài có thể tiếp tục sang dòng sau bằng dấu gạch chéo ngược ở cuối dòng. Tên thuộc tính phải khớp chính xác; sai tên hoặc sai class handler có thể khiến handler không được tạo.
+Lines starting with `#` are comments. Long values can continue onto the next line using a trailing backslash at the end of the line. Property names must match exactly; a misspelled name or handler class can prevent the handler from being created.
 
-File mặc định của Tomcat thường có ba nhóm cấu hình:
+Tomcat's default file usually contains three configuration groups:
 
-- Danh sách handler sẽ được tạo.
-- Thuộc tính riêng của từng handler.
-- Cấu hình logger/category: level, handler và quan hệ với logger cha.
+- The list of handlers to be instantiated.
+- Properties specific to each handler.
+- Logger/category configuration: level, handlers, and relationship to parent loggers.
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ~~~properties
 handlers = 1catalina.org.apache.juli.AsyncFileHandler, \
@@ -116,17 +116,17 @@ org.apache.catalina.core.ContainerBase.[Catalina].[localhost].handlers = \
     2localhost.org.apache.juli.AsyncFileHandler
 ~~~
 
-Đây là ví dụ minh họa cách tách log container và log Host localhost. Cần điều chỉnh theo tên Engine, Host, context, phiên bản Tomcat và chính sách lưu log của môi trường. Nếu dùng cấu hình mặc định được cung cấp trong bản phân phối, hãy chỉnh sửa có kiểm soát và lưu lại bản gốc để đối chiếu.
+This example illustrates how to separate container logs from `localhost` Host logs. Adjust it for your Engine name, Host, context, Tomcat version, and environment log retention policy. When modifying the default configuration shipped with the distribution, make controlled edits and keep a copy of the original for comparison.
 
-### handlers và .handlers
+### handlers and .handlers
 
-Thuộc tính handlers khai báo các handler được JULI khởi tạo từ cấu hình. Thuộc tính .handlers chỉ định danh sách handler gắn với root logger của classloader/cấu hình tương ứng. Vì vậy, hai thuộc tính này không hoàn toàn thay thế nhau.
+The `handlers` property declares the handlers initialized by JULI from the configuration. The `.handlers` property specifies the list of handlers attached to the root logger of that classloader/configuration. Therefore, these two properties are not interchangeable.
 
-Logger có thể có handler riêng. Một logger không có handler riêng có thể chuyển log lên logger cha theo quy tắc parent handlers. Trong JULI, mặc định logger đã có handler sẽ không chuyển tiếp lên logger cha; có thể điều chỉnh bằng thuộc tính loggerName.useParentHandlers. Cần hiểu quan hệ này để tránh ghi một message nhiều lần vào console và file.
+A logger can have its own handlers. A logger without its own handler can forward logs to its parent logger according to parent handler rules. In JULI, by default a logger that already has handlers does not forward to parent handlers; this can be adjusted via `loggerName.useParentHandlers`. Understand this relationship to avoid writing the same message multiple times to console and file.
 
-### Prefix để tạo nhiều handler cùng loại
+### Prefixes for Creating Multiple Handlers of the Same Type
 
-JULI mở rộng cú pháp JUL bằng cách cho phép đặt prefix bắt đầu bằng chữ số và kết thúc bằng dấu chấm trước tên class handler. Ví dụ:
+JULI extends JUL syntax by allowing a prefix starting with a digit and ending with a dot before the handler class name. For example:
 
 ~~~properties
 1catalina.org.apache.juli.AsyncFileHandler
@@ -134,97 +134,97 @@ JULI mở rộng cú pháp JUL bằng cách cho phép đặt prefix bắt đầu
 3manager.org.apache.juli.AsyncFileHandler
 ~~~
 
-Ba tên này tạo ba instance handler độc lập của cùng một class. Nhờ vậy, Tomcat có thể ghi log Catalina, localhost và Manager vào các file riêng với prefix, retention và level khác nhau. Prefix là tên định danh trong file cấu hình; chữ số không phải priority hay log level.
+These three names create three independent handler instances of the same class. This enables Tomcat to write Catalina, localhost, and Manager logs to separate files with different prefixes, retention periods, and levels. The prefix is an identifier in the configuration file; the digit is neither a priority nor a log level.
 
-## 4. Logger và tên category trong Tomcat
+## 4. Loggers and Category Names in Tomcat
 
-Logger nhận diện nguồn phát log bằng tên. Tên thường theo package hoặc category của thành phần. Ví dụ:
+Loggers identify the log source by name. Names usually follow the component's package or category. For example:
 
-| Logger | Phạm vi log thường gặp |
+| Logger | Typical log scope |
 |---|---|
-| org.apache.catalina.startup.Catalina | Khởi tạo và điều phối startup/shutdown |
-| org.apache.catalina.core | Thành phần lõi Catalina |
-| org.apache.catalina.session | Quản lý session |
-| org.apache.coyote | Xử lý giao thức và Connector |
-| org.apache.tomcat.util.net | Lớp mạng và endpoint |
-| org.apache.catalina.util.LifecycleBase | Chuyển trạng thái vòng đời của component |
+| org.apache.catalina.startup.Catalina | Startup/shutdown initialization and orchestration |
+| org.apache.catalina.core | Core Catalina components |
+| org.apache.catalina.session | Session management |
+| org.apache.coyote | Protocol handling and Connectors |
+| org.apache.tomcat.util.net | Network layer and endpoints |
+| org.apache.catalina.util.LifecycleBase | Component lifecycle state transitions |
 
-Tên logger thường phân cấp theo dấu chấm. Cấu hình level cho org.apache.catalina có thể ảnh hưởng đến các logger con nếu chúng không đặt level riêng. Khi cần debug một vấn đề cụ thể, hãy cấu hình đúng category hẹp nhất có thể thay vì bật FINEST cho toàn bộ Tomcat.
+Logger names are dot-hierarchical. Setting a level for `org.apache.catalina` can affect child loggers if they do not define their own level. When debugging a specific issue, configure the narrowest category possible rather than enabling `FINEST` across all of Tomcat.
 
-### Logger của một web application
+### Logger for a Web Application
 
-Tomcat có thể tạo category riêng cho Context. Ví dụ ứng dụng /shop trong Engine Catalina và Host localhost có logger dạng:
+Tomcat can create a dedicated category for a Context. For example, the `/shop` application under Engine `Catalina` and Host `localhost` has a logger like:
 
 ~~~properties
 org.apache.catalina.core.ContainerBase.[Catalina].[localhost].[/shop].level = INFO
 org.apache.catalina.core.ContainerBase.[Catalina].[localhost].[/shop].handlers = 2localhost.org.apache.juli.AsyncFileHandler
 ~~~
 
-Tên category thực tế phụ thuộc tên Engine, Host và context path. Ứng dụng ROOT có context path rỗng nên tên category cũng khác ứng dụng có context path /shop.
+The actual category name depends on the Engine name, Host name, and context path. The `ROOT` application has an empty context path, so its category name differs from an application with context path `/shop`.
 
-Các lời gọi jakarta.servlet.ServletContext.log(...) được Tomcat chuyển vào category theo Engine, Host và Context. Trong triển khai Tomcat, log dạng chuỗi được ghi ở mức INFO; lời gọi có Throwable được ghi ở mức SEVERE. API này đơn giản và không cung cấp đầy đủ khả năng điều khiển level như java.util.logging.Logger.
+Calls to `jakarta.servlet.ServletContext.log(...)` are routed by Tomcat to the category matching Engine, Host, and Context. In Tomcat's implementation, string-only log calls are recorded at `INFO` level; calls with a `Throwable` are recorded at `SEVERE` level. This API is simple and does not provide full level control like `java.util.logging.Logger`.
 
-## 5. Log level và cách lọc sự kiện
+## 5. Log Levels and Event Filtering
 
-JUL có các mức logging sau, từ chi tiết nhất đến nghiêm trọng nhất:
+JUL has the following logging levels, from most verbose to most severe:
 
-| Level | Ý nghĩa sử dụng |
+| Level | Usage meaning |
 |---|---|
-| ALL | Cho phép mọi mức log |
-| FINEST | Chi tiết rất sâu, thường phục vụ debug nội bộ |
-| FINER | Thông tin debug chi tiết |
-| FINE | Debug thông thường |
-| CONFIG | Thông tin cấu hình |
-| INFO | Sự kiện vận hành bình thường |
-| WARNING | Tình huống bất thường cần chú ý |
-| SEVERE | Lỗi nghiêm trọng |
-| OFF | Tắt log |
+| ALL | Permits all log levels |
+| FINEST | Very deep detail, usually for internal debugging |
+| FINER | Detailed debugging information |
+| FINE | General debugging |
+| CONFIG | Configuration information |
+| INFO | Normal operational events |
+| WARNING | Abnormal situations needing attention |
+| SEVERE | Serious errors |
+| OFF | Disables logging |
 
-Một log record chỉ được ghi nếu vượt qua các điều kiện lọc liên quan. Cần phân biệt:
+A log record is only written if it passes the relevant filter criteria. Distinguish:
 
-- Level ở logger quyết định logger có tạo/chấp nhận record ở mức đó hay không.
-- Level ở handler quyết định handler có nhận record ở mức đó hay không.
-- Filter có thể loại bỏ record theo điều kiện khác.
+- Logger level determines whether the logger creates/accepts a record at that level.
+- Handler level determines whether the handler accepts a record at that level.
+- Filters can discard records based on additional conditions.
 
-Ví dụ, nếu logger được đặt FINE nhưng handler chỉ nhận INFO, các log FINE không xuất hiện trong file. Muốn bật debug, cần kiểm tra cả logger và handler đích.
+For instance, if the logger is set to `FINE` but the handler only accepts `INFO`, `FINE` logs will not appear in the file. To enable debug logging, check both the logger and the target handler.
 
 ~~~properties
 org.apache.catalina.session.level = FINE
 1catalina.org.apache.juli.AsyncFileHandler.level = FINE
 ~~~
 
-Không nên bật ALL hoặc FINEST trên toàn bộ hệ thống trong production lâu dài. Các logger nội bộ có thể phát ra lượng dữ liệu lớn, ghi nhiều thông tin nhạy cảm hoặc làm tăng I/O. Hãy bật trong phạm vi hẹp, tái hiện lỗi trong một khoảng thời gian ngắn rồi đưa level về mức bình thường.
+Do not enable `ALL` or `FINEST` system-wide in production for long periods. Internal loggers can emit massive volumes of data, record sensitive details, or increase I/O. Enable them in a narrow scope, reproduce the issue over a short window, and then restore normal levels.
 
-## 6. Handler: nơi nhận và ghi log
+## 6. Handlers: Where Logs Are Sent and Written
 
-Handler quyết định log record được đưa đến đâu. Tomcat sử dụng các handler JUL chuẩn và các handler bổ sung của JULI.
+Handlers determine where log records go. Tomcat uses standard JUL handlers alongside additional JULI handlers.
 
-| Handler | Công dụng |
+| Handler | Purpose |
 |---|---|
-| java.util.logging.ConsoleHandler | Ghi log ra System.err/console |
-| org.apache.juli.FileHandler | Ghi log vào file, hỗ trợ cấu hình buffer và xoay vòng theo ngày |
-| org.apache.juli.AsyncFileHandler | Xếp log vào queue rồi ghi file ở luồng nền |
-| java.util.logging.SocketHandler | Gửi log qua socket đến endpoint hỗ trợ JUL |
-| java.util.logging.MemoryHandler | Giữ tạm record trong bộ nhớ trước khi chuyển cho handler đích |
+| java.util.logging.ConsoleHandler | Writes logs to `System.err`/console |
+| org.apache.juli.FileHandler | Writes logs to files, supporting buffer configuration and daily rotation |
+| org.apache.juli.AsyncFileHandler | Enqueues logs and writes to file on a background thread |
+| java.util.logging.SocketHandler | Sends logs over a socket to a JUL-compatible endpoint |
+| java.util.logging.MemoryHandler | Buffers records in memory before forwarding to a target handler |
 
-Với cấu hình mặc định, Tomcat thường dùng AsyncFileHandler cho các file log nội bộ. AsyncFileHandler kế thừa thuộc tính của FileHandler và bổ sung cơ chế queue để luồng ứng dụng không phải trực tiếp thực hiện mọi thao tác ghi file.
+In default configurations, Tomcat typically uses `AsyncFileHandler` for internal log files. `AsyncFileHandler` inherits `FileHandler` properties and adds a queue mechanism so application threads do not directly perform every file write operation.
 
-### Thuộc tính thường dùng của FileHandler
+### Common FileHandler Properties
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| directory | Thư mục ghi log; Tomcat thường dùng ${catalina.base}/logs |
-| prefix | Phần đầu tên file, ví dụ catalina. hoặc localhost. |
-| suffix | Phần cuối tên file, thường là .log |
-| rotatable | Nếu true, chuyển sang file ngày mới ở lần ghi đầu tiên sau nửa đêm |
-| maxDays | Số ngày giữ file; giá trị nhỏ hơn hoặc bằng 0 giữ vô thời hạn |
-| encoding | Charset dùng để ghi log, thường chọn UTF-8 |
-| level | Ngưỡng level mà handler nhận |
-| formatter | Class chuyển record thành nội dung file |
-| filter | Class lọc record |
-| bufferSize | Cấu hình buffer ghi file |
+| directory | Directory for log files; Tomcat typically uses `${catalina.base}/logs` |
+| prefix | Filename prefix, e.g., `catalina.` or `localhost.` |
+| suffix | Filename suffix, typically `.log` |
+| rotatable | If `true`, switches to a new day's file on the first write after midnight |
+| maxDays | Number of days to retain files; values less than or equal to 0 retain indefinitely |
+| encoding | Charset used for writing logs, typically `UTF-8` |
+| level | Level threshold accepted by the handler |
+| formatter | Class converting records into file content |
+| filter | Class filtering records |
+| bufferSize | File write buffer configuration |
 
-Khi rotatable=true, tên file thường theo mẫu prefix + ngày yyyy-MM-dd + suffix. Ví dụ:
+When `rotatable=true`, filenames typically follow the pattern `prefix` + `yyyy-MM-dd` + `suffix`. For example:
 
 ~~~text
 catalina.2026-11-28.log
@@ -232,43 +232,43 @@ localhost.2026-11-28.log
 manager.2026-11-28.log
 ~~~
 
-Xoay vòng của FileHandler là theo ngày, không phải theo kích thước file. Một ngày có lượng request rất lớn vẫn có thể tạo file lớn. maxDays kiểm soát số ngày giữ file do handler quản lý, không phải giới hạn dung lượng tổng theo GB. Nếu yêu cầu retention theo dung lượng hoặc theo chính sách tập trung, cần phối hợp hệ thống log bên ngoài và giám sát dung lượng đĩa.
+`FileHandler` rotation is date-based, not file-size-based. A single day with very high request volume can still produce a large file. `maxDays` controls the number of days files are retained by the handler, not a total disk usage cap in GB. If size-based retention or centralized policy enforcement is required, coordinate with external log systems and monitor disk space.
 
-### FileHandler và AsyncFileHandler
+### FileHandler and AsyncFileHandler
 
-FileHandler ghi log qua writer và có thể cấu hình buffer. bufferSize=0 sử dụng buffering mặc định của hệ thống; giá trị âm buộc flush sau mỗi lần ghi; giá trị dương chỉ định buffer bổ sung. Flush mỗi lần ghi giảm độ trễ trước khi log xuất hiện trên đĩa nhưng làm tăng I/O.
+`FileHandler` writes logs through a writer and supports configurable buffering. `bufferSize=0` uses default system buffering; negative values force a flush after every write; positive values specify additional buffer size. Flushing on every write reduces latency before logs hit disk but increases I/O.
 
-AsyncFileHandler đưa log record vào queue và ghi file bất đồng bộ. Cách này giảm công việc I/O trên thread ghi log, nhưng tạo ra một giới hạn bộ nhớ và hành vi khi queue đầy. Trong Tomcat 11, thuộc tính hệ thống org.apache.juli.AsyncMaxRecordCount mặc định là 10000 record trên toàn hệ thống JULI; org.apache.juli.AsyncOverflowDropType quyết định cách xử lý khi queue đầy. Mặc định, record mới có thể bị loại bỏ khi queue quá tải. Chế độ chặn thread ghi log có thể giảm mất log nhưng cũng có thể làm chậm request hoặc thread ứng dụng.
+`AsyncFileHandler` places log records into a queue and writes files asynchronously. This reduces I/O work on logging threads, at the cost of a memory bound and overflow behavior when the queue fills up. In Tomcat 11, the system property `org.apache.juli.AsyncMaxRecordCount` defaults to `10000` records across the JULI system; `org.apache.juli.AsyncOverflowDropType` controls behavior when the queue is full. By default, new records may be dropped when the queue overflows. Blocking the logging thread can reduce lost logs but may also slow down requests or application threads.
 
-Vì vậy, async không có nghĩa log luôn được ghi ngay lập tức hoặc không bao giờ mất. Nếu hệ thống ghi log chậm hơn tốc độ sinh log trong thời gian dài, cần xử lý nguyên nhân như đĩa chậm, dung lượng đầy, handler quá tải hoặc log level quá chi tiết. Chỉ thay đổi chính sách queue sau khi hiểu tác động lên latency và độ đầy đủ của log.
+Therefore, async does not guarantee logs are always written immediately or never lost. If logging falls behind generation rate over a sustained period, address the root cause—such as slow disk, full disk, overloaded handler, or overly verbose log level. Only alter queue policies after understanding their impact on latency and log completeness.
 
-## 7. Formatter: định dạng bản ghi
+## 7. Formatters: Formatting Log Records
 
-Formatter chuyển LogRecord thành nội dung mà người vận hành đọc hoặc hệ thống thu thập có thể phân tích. Một số formatter của JULI:
+Formatters convert a `LogRecord` into content humans can read or collectors can parse. Some JULI formatters:
 
-- OneLineFormatter: ghi thông tin trên một dòng, thuận tiện grep và đọc trong terminal.
-- VerbatimFormatter: ghi nội dung message gần như nguyên văn, không thêm nhiều trường phụ.
-- JdkLoggerFormatter: định dạng gọn theo phong cách JUL.
-- JsonFormatter: tạo đầu ra JSON trong các phiên bản Tomcat có cung cấp formatter này.
+- `OneLineFormatter`: writes information on a single line, convenient for grepping and reading in terminals.
+- `VerbatimFormatter`: writes the message content nearly verbatim, without adding many extra fields.
+- `JdkLoggerFormatter`: compact formatting in JUL style.
+- `JsonFormatter`: produces JSON output in Tomcat versions that provide this formatter.
 
-Ví dụ cấu hình ConsoleHandler:
+Example `ConsoleHandler` configuration:
 
 ~~~properties
 java.util.logging.ConsoleHandler.formatter = org.apache.juli.OneLineFormatter
 java.util.logging.ConsoleHandler.encoding = UTF-8
 ~~~
 
-Với log JSON, cần xác minh formatter có trong đúng phiên bản Tomcat đang chạy và kiểm thử đầu ra với hệ thống thu thập log. Không giả định mọi formatter có sẵn ở mọi nhánh Tomcat. Khi tích hợp log aggregator, nên thống nhất timestamp, timezone, tên service, môi trường, logger, level, thread và correlation ID để việc tìm kiếm thuận tiện.
+For JSON logging, verify the formatter is included in the exact Tomcat version running and test the output with your log collector. Do not assume every formatter exists in every Tomcat branch. When integrating with a log aggregator, standardize timestamp, timezone, service name, environment, logger, level, thread, and correlation ID for convenient searching.
 
-## 8. Cấu hình log toàn cục cho Tomcat
+## 8. Global Logging Configuration for Tomcat
 
-File CATALINA_BASE/conf/logging.properties thường chứa cấu hình cho Catalina, Host, Manager và Host Manager. Cần xác định ứng dụng nào thực sự được cài trên instance để không tạo handler thừa.
+`CATALINA_BASE/conf/logging.properties` typically configures Catalina, Host, Manager, and Host Manager. Check which applications are actually installed on the instance to avoid creating unnecessary handlers.
 
-### Phân tách log Catalina và localhost
+### Separating Catalina and localhost Logs
 
-Trong cấu hình mặc định, catalina handler nhận log ở phạm vi container. Handler localhost thường nhận log liên quan đến Host localhost và các Context bên dưới. Các handler manager và host-manager có thể tách riêng log của hai ứng dụng quản trị.
+In the default configuration, the `catalina` handler receives container-scoped logs. The `localhost` handler typically receives logs related to the `localhost` Host and its Contexts. The `manager` and `host-manager` handlers can isolate logs for those two management applications.
 
-Ví dụ:
+Example:
 
 ~~~properties
 handlers = 1catalina.org.apache.juli.AsyncFileHandler, \
@@ -306,31 +306,31 @@ org.apache.catalina.core.ContainerBase.[Catalina].[localhost].[/manager].handler
     3manager.org.apache.juli.AsyncFileHandler
 ~~~
 
-Ví dụ trên lược bỏ một số logger và handler thường có trong file mặc định. Khi sử dụng, hãy xác nhận tên Host/Engine thực tế và giữ cấu hình cho các ứng dụng quản trị cần thiết. Đặt .handlers chỉ có catalina handler nghĩa là root logger không tự ghi thêm một bản vào ConsoleHandler. ConsoleHandler vẫn có thể được khai báo để logger khác gắn trực tiếp, nếu cần.
+The example omits some loggers and handlers normally present in the default file. When applying it, verify the actual Host/Engine names and retain configuration for needed administrative applications. Having `.handlers` include only the `catalina` handler means the root logger does not automatically write a duplicate copy to `ConsoleHandler`. `ConsoleHandler` can still be declared so other loggers can attach it directly if needed.
 
-### Bật log chi tiết cho một thành phần
+### Enabling Verbose Logging for a Single Component
 
-Nếu cần xem chuyển trạng thái lifecycle:
+To inspect lifecycle state transitions:
 
 ~~~properties
 org.apache.catalina.util.LifecycleBase.level = FINE
 1catalina.org.apache.juli.AsyncFileHandler.level = FINE
 ~~~
 
-Nếu cần điều tra session:
+To investigate sessions:
 
 ~~~properties
 org.apache.catalina.session.level = FINE
 1catalina.org.apache.juli.AsyncFileHandler.level = FINE
 ~~~
 
-Không nên thêm các dòng này vĩnh viễn khi không còn điều tra. Sau khi thu thập đủ dữ liệu, khôi phục INFO hoặc level phù hợp với chính sách.
+Do not leave these lines enabled permanently once the investigation finishes. After collecting sufficient data, restore `INFO` or the level mandated by policy.
 
-## 9. Cấu hình JULI riêng cho web application
+## 9. Per-Web-Application JULI Configuration
 
-Một ứng dụng có thể đặt logging.properties trong WEB-INF/classes. JULI sử dụng classloader của ứng dụng để nạp cấu hình này. Nhờ vậy, các ứng dụng khác trong cùng Tomcat có thể giữ mức log và handler riêng.
+An application can place `logging.properties` in `WEB-INF/classes`. JULI uses the application's classloader to load this configuration. Consequently, different applications in the same Tomcat can maintain separate log levels and handlers.
 
-Ví dụ cấu hình cho một ứng dụng:
+Example configuration for an application:
 
 ~~~properties
 handlers = org.apache.juli.AsyncFileHandler
@@ -345,11 +345,11 @@ org.apache.juli.AsyncFileHandler.formatter = org.apache.juli.OneLineFormatter
 .level = INFO
 ~~~
 
-Trong ví dụ, property ${classloader.webappName} được JULI thay bằng tên web application. JULI còn hỗ trợ các placeholder ${classloader.hostName} và ${classloader.serviceName}. Các placeholder này có ý nghĩa khi classloader hỗ trợ interface WebappProperties, như web application classloader của Tomcat.
+In the example, `${classloader.webappName}` is substituted by JULI with the web application's name. JULI also supports `${classloader.hostName}` and `${classloader.serviceName}`. These placeholders work when the classloader supports the `WebappProperties` interface, such as Tomcat's web application classloader.
 
-Không phải mọi framework logging đều đọc WEB-INF/classes/logging.properties. Cấu hình này áp dụng cho JULI/JUL của classloader tương ứng. Nếu ứng dụng dùng Logback, cần cấu hình logback.xml; nếu dùng Log4j2, cần cấu hình log4j2.xml hoặc cơ chế tương ứng của thư viện.
+Not every logging framework reads `WEB-INF/classes/logging.properties`. This configuration applies to JULI/JUL for the corresponding classloader. If an application uses Logback, configure `logback.xml`; if it uses Log4j2, configure `log4j2.xml` or the library's corresponding mechanism.
 
-### Ví dụ dùng java.util.logging trong mã ứng dụng
+### Example Using java.util.logging in Application Code
 
 ~~~java
 import java.util.logging.Level;
@@ -363,7 +363,7 @@ public class OrderService {
         LOG.info(() -> "Start processing order " + orderId);
 
         try {
-            // Thực hiện xử lý đơn hàng.
+            // Execute order processing.
         } catch (RuntimeException ex) {
             LOG.log(Level.SEVERE,
                     "Unable to process order " + orderId, ex);
@@ -373,42 +373,42 @@ public class OrderService {
 }
 ~~~
 
-Logger lấy tên từ class để cấu hình package/class có thể áp dụng theo phân cấp. Dùng lambda cho message tốn chi phí tạo chuỗi khi level INFO bị tắt. Khi ghi exception, truyền Throwable vào log method để formatter có thể ghi stack trace; không chỉ nối ex.getMessage() vào message.
+Obtaining the logger name from the class allows package/class configuration to apply hierarchically. Using a lambda avoids string construction cost when `INFO` level is disabled. When logging exceptions, pass the `Throwable` to the log method so the formatter can record the stack trace; do not merely concatenate `ex.getMessage()` into the message.
 
-### Chọn giữa JUL, ServletContext.log và framework ứng dụng
+### Choosing Between JUL, ServletContext.log, and Application Frameworks
 
-| Cách ghi log | Điểm phù hợp | Giới hạn cần biết |
+| Logging approach | Strengths | Limitations to know |
 |---|---|---|
-| java.util.logging.Logger | Ứng dụng nhỏ hoặc cần dùng trực tiếp JULI | Cấu hình theo classloader cần được kiểm tra; API và handler theo JUL |
-| ServletContext.log | Thông báo đơn giản gắn với Context | Ít khả năng tùy chỉnh level và định tuyến |
-| Logback/Log4j2 | Ứng dụng cần structured logging, filter, rolling policy hoặc tích hợp framework | Có cấu hình, dependency và vòng đời riêng; phải quản lý classloader và appender |
+| java.util.logging.Logger | Small apps or when using JULI directly | Classloader-based configuration needs verification; API and handlers follow JUL |
+| ServletContext.log | Simple messages tied to Context | Limited level customization and routing capabilities |
+| Logback/Log4j2 | Apps needing structured logging, filters, rolling policies, or framework integration | Has its own config, dependencies, and lifecycle; must manage classloader and appenders |
 
-Không nên cấu hình nhiều framework bridge chồng chéo mà không kiểm soát. Ví dụ, nếu SLF4J bridge sang JUL và JUL lại được chuyển ngược về SLF4J, có thể tạo vòng lặp logging. Kiểm tra dependency tree và kiến trúc bridge trước khi triển khai.
+Do not configure overlapping logging bridges without control. For example, if SLF4J bridges to JUL and JUL is routed back to SLF4J, a logging loop can occur. Check the dependency tree and bridge architecture before deployment.
 
-## 10. Phân biệt log nội bộ, console và access log
+## 10. Distinguishing Internal Logs, Console Output, and Access Logs
 
-Tomcat có nhiều nguồn log khác nhau. Không phải tất cả đều được điều khiển bởi logging.properties.
+Tomcat has several different log sources. Not all of them are controlled by `logging.properties`.
 
-| Nguồn log | Nội dung | Cơ chế cấu hình |
+| Log source | Contents | Configuration mechanism |
 |---|---|---|
-| catalina log | Startup, shutdown, lỗi và hoạt động container | JULI trong logging.properties |
-| localhost log | Log của Host/Context theo cấu hình logger | JULI trong logging.properties |
-| manager/host-manager log | Hoạt động ứng dụng quản trị | JULI trong logging.properties |
-| catalina.out trên Unix-like | Nội dung stdout/stderr của tiến trình Tomcat | Startup script, service manager hoặc container runtime |
-| Access log | Method, URI, status, bytes, thời gian xử lý | AccessLogValve trong server.xml/Context |
-| Log framework ứng dụng | Log nghiệp vụ từ Logback, Log4j2 hoặc framework khác | File cấu hình riêng của framework |
+| catalina log | Startup, shutdown, errors, and container activity | JULI in `logging.properties` |
+| localhost log | Host/Context logs per logger configuration | JULI in `logging.properties` |
+| manager/host-manager log | Administrative app activity | JULI in `logging.properties` |
+| catalina.out on Unix-like | stdout/stderr of the Tomcat process | Startup scripts, service manager, or container runtime |
+| Access log | Method, URI, status, bytes, processing time | `AccessLogValve` in `server.xml`/Context |
+| Application framework logs | Business logs from Logback, Log4j2, or other frameworks | Framework's own configuration file |
 
-### catalina.out không phải catalina.YYYY-MM-DD.log
+### catalina.out Is Not catalina.YYYY-MM-DD.log
 
-Trên Unix-like, stdout và stderr của Tomcat thường được startup script chuyển vào catalina.out. File này có thể chứa System.out, System.err, uncaught exception hoặc thread dump. Trong khi đó, catalina.YYYY-MM-DD.log là file do handler JULI ghi theo cấu hình.
+On Unix-like systems, Tomcat's stdout and stderr are usually redirected by startup scripts into `catalina.out`. This file can contain `System.out`, `System.err`, uncaught exceptions, or thread dumps. Meanwhile, `catalina.YYYY-MM-DD.log` is written by JULI handlers as configured.
 
-Nếu cấu hình JULI ghi cùng message ra ConsoleHandler và AsyncFileHandler, message có thể xuất hiện ở cả catalina.out và catalina log. Khi vận hành production, hãy xem xét bỏ ConsoleHandler nếu stdout đã được thu thập theo cách khác để tránh lưu hai bản giống nhau.
+If JULI is configured to write the same message to both `ConsoleHandler` and `AsyncFileHandler`, the message can appear in both `catalina.out` and the `catalina` log. In production operations, consider removing `ConsoleHandler` if stdout is already collected differently to avoid storing duplicate copies.
 
-### Access log là AccessLogValve
+### Access Log Is AccessLogValve
 
-Access log ghi một dòng cho mỗi HTTP request hoặc theo cấu hình Valve. Nó thường chứa client address, method, request URI, status code, response bytes và thời gian xử lý. AccessLogValve có cấu hình riêng, không phải logger của JULI.
+The access log records one line per HTTP request or per Valve configuration. It usually includes client address, method, request URI, status code, response bytes, and processing time. `AccessLogValve` has its own configuration and is not a JULI logger.
 
-Ví dụ cấu hình AccessLogValve trong Host:
+Example `AccessLogValve` configuration inside Host:
 
 ~~~xml
 <Valve className="org.apache.catalina.valves.AccessLogValve"
@@ -418,106 +418,106 @@ Ví dụ cấu hình AccessLogValve trong Host:
        pattern="%h %l %u %t &quot;%r&quot; %s %b %D" />
 ~~~
 
-Pattern phải được chọn theo yêu cầu điều tra và quyền riêng tư. Nếu ghi query string, cookie hoặc header tùy chỉnh, cần đánh giá nguy cơ lộ token và dữ liệu cá nhân. Access log giúp trả lời request nào đã đến server và phản hồi ra sao; application log giải thích logic nghiệp vụ bên trong request.
+The pattern must be chosen based on investigation needs and privacy requirements. If logging query strings, cookies, or custom headers, assess the risk of exposing tokens and personal data. Access logs answer which requests reached the server and how it responded; application logs explain business logic inside the request.
 
-## 11. Cấu hình logging cho production
+## 11. Configuring Logging for Production
 
-Mục tiêu của cấu hình production là giữ được sự kiện cần điều tra, giới hạn chi phí ghi log và bảo vệ dữ liệu. Một baseline có thể gồm:
+The goal of production configuration is to retain events needed for investigation, limit logging overhead, and protect data. A baseline may include:
 
-1. Đặt log directory dưới CATALINA_BASE hoặc mount volume riêng có quyền phù hợp.
-2. Dùng UTF-8 để tránh lỗi encoding khi có tiếng Việt hoặc dữ liệu đa ngôn ngữ.
-3. Chọn INFO cho logger thông thường; bật WARNING/SEVERE khi cần tập trung lỗi.
-4. Dùng FINE có thời hạn và trong phạm vi logger cụ thể khi điều tra.
-5. Thiết lập maxDays theo yêu cầu lưu trữ và quy định của tổ chức.
-6. Giám sát dung lượng đĩa, tốc độ tăng log và lỗi ghi file.
-7. Chỉ giữ handler cho những ứng dụng thực sự triển khai trên instance.
-8. Tránh ghi trùng console và file nếu hệ thống thu thập log đã lưu cả hai.
-9. Đồng bộ timestamp/timezone và thêm request/correlation ID ở tầng ứng dụng hoặc proxy.
-10. Thu thập log ra hệ thống tập trung nếu cần tìm kiếm xuyên nhiều instance.
+1. Place the log directory under `CATALINA_BASE` or mount a dedicated volume with appropriate permissions.
+2. Use `UTF-8` to prevent encoding issues with Vietnamese or multilingual data.
+3. Choose `INFO` for regular loggers; enable `WARNING`/`SEVERE` where error focus is needed.
+4. Use `FINE` temporarily and within a narrow logger scope during troubleshooting.
+5. Set `maxDays` according to storage capacity and organizational policy.
+6. Monitor disk space, log growth rate, and file write errors.
+7. Keep handlers only for applications actually deployed on the instance.
+8. Avoid duplicating console and file output if the log collector already captures both.
+9. Synchronize timestamps/timezones and add request/correlation IDs at the application or proxy layer.
+10. Forward logs to a centralized system if searching across multiple instances is required.
 
-### Ví dụ chính sách retention
+### Example Retention Policy
 
-Giả sử hệ thống yêu cầu giữ log nội bộ 30 ngày:
+Suppose the system requires retaining internal logs for 30 days:
 
 ~~~properties
 1catalina.org.apache.juli.AsyncFileHandler.maxDays = 30
 2localhost.org.apache.juli.AsyncFileHandler.maxDays = 30
 ~~~
 
-Nếu file log chứa dữ liệu cần lưu lâu hơn theo quy định, không nên chỉ tăng maxDays vô hạn trên máy ứng dụng. Hãy chuyển log cần thiết sang kho lưu trữ tập trung có kiểm soát quyền truy cập, mã hóa, retention và audit.
+If log files contain data that must be retained longer by policy, do not simply increase `maxDays` indefinitely on the application server. Ship required logs to a centralized archive with access controls, encryption, retention management, and auditing.
 
-### Quyền truy cập và dữ liệu nhạy cảm
+### Permissions and Sensitive Data
 
-Thư mục logs cần cho phép tài khoản chạy Tomcat tạo và ghi file. Người dùng không liên quan không nên có quyền đọc rộng rãi. Quyền quá rộng có thể làm lộ thông tin nội bộ; quyền quá chặt khiến handler không mở được file và log bị mất.
+The `logs` directory must allow the Tomcat service account to create and write files. Unrelated users should not have broad read access. Overly permissive permissions expose internal details; overly restrictive permissions prevent handlers from opening files and cause log loss.
 
-Không ghi password, access token, session ID, private key, authorization header hoặc toàn bộ dữ liệu request nếu không có nhu cầu được phê duyệt. Dữ liệu trong exception message cũng có thể chứa thông tin nhạy cảm. Hãy log định danh kỹ thuật đã được kiểm soát, không log bí mật.
+Do not log passwords, access tokens, session IDs, private keys, authorization headers, or full request payloads without approved need. Exception messages can also contain sensitive data. Log controlled technical identifiers, not secrets.
 
-### Container và stdout/stderr
+### Containers and stdout/stderr
 
-Trong container, nhiều nền tảng thu thập stdout/stderr của process. Có thể chọn ConsoleHandler và cấu hình formatter phù hợp để đẩy log ra luồng chuẩn, sau đó để runtime hoặc agent thu thập. Nếu đồng thời ghi file trong container, cần quyết định file có được mount ra volume hay không; nếu không, log có thể mất khi container bị thay thế.
+In containers, many platforms collect process stdout/stderr. You can choose `ConsoleHandler` with an appropriate formatter to emit logs to standard streams for the runtime or agent to collect. If simultaneously writing files inside the container, decide whether those files are mounted to a volume; otherwise, logs may be lost when the container is replaced.
 
-Nếu triển khai trên Kubernetes hoặc nền tảng tương tự, nên ưu tiên quy ước logging của nền tảng: log ra stdout/stderr, metadata môi trường/service được thêm bởi collector, retention được quản lý ở backend. Đừng mặc định mọi file trong container sẽ tồn tại sau khi pod bị xóa.
+When deploying on Kubernetes or similar platforms, prefer platform logging conventions: write to stdout/stderr, let the collector enrich environment/service metadata, and manage retention at the backend. Do not assume files inside a container persist after a pod is deleted.
 
-## 12. Chẩn đoán lỗi logging.properties và JULI
+## 12. Diagnosing logging.properties and JULI Issues
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | Inspection step |
 |---|---|---|
-| Không có catalina log | File cấu hình không đọc được, handler sai class hoặc không có quyền ghi | Kiểm tra startup log, property config.file, thư mục logs và quyền service |
-| Log chỉ xuất hiện trong catalina.out | ConsoleHandler hoạt động nhưng file handler không khởi tạo hoặc không ghi được | Kiểm tra handler class, directory, permission và lỗi mở file |
-| Log bị ghi hai lần | Console và file cùng nhận record; logger vừa có handler riêng vừa propagate lên parent | Kiểm tra handlers, .handlers và useParentHandlers |
-| Không thấy FINE/FINEST | Logger hoặc handler vẫn đặt INFO trở lên | Kiểm tra cả logger.level và handler.level |
-| Log ứng dụng không dùng cấu hình mong muốn | Ứng dụng dùng Logback/Log4j2 thay vì JUL hoặc file đặt sai vị trí | Xác định logging API/framework thực tế và file config tương ứng |
-| Không có log riêng theo webapp | JULI chưa được bật hoặc WEB-INF/classes/logging.properties không được nạp | Kiểm tra system properties, classloader và tên file |
-| File log tăng quá nhanh | Bật level quá chi tiết hoặc ứng dụng log trong vòng lặp/request dày | Thu hẹp logger, giảm level, kiểm tra tần suất và retention |
-| Không xóa file cũ | maxDays không đặt đúng, handler không quản lý file đó hoặc retention do hệ thống khác quản lý | Kiểm tra tên handler, maxDays và cơ chế rotation thực tế |
-| Log bị trễ hoặc thiếu khi tải cao | Async queue quá tải, I/O chậm hoặc ổ đĩa đầy | Kiểm tra queue policy, tốc độ ghi, dung lượng và lỗi handler |
-| Tiếng Việt bị lỗi ký tự | Encoding của handler/collector không thống nhất | Đặt encoding UTF-8 và kiểm tra toàn tuyến thu thập |
+| No catalina log | Configuration file unreadable, wrong handler class, or missing write permission | Check startup log, `config.file` property, `logs` directory, and service permissions |
+| Logs appear only in catalina.out | `ConsoleHandler` works but file handler failed to initialize or write | Check handler class, directory, permissions, and file open errors |
+| Logs are written twice | Console and file both receive records; logger has own handler and propagates to parent | Check `handlers`, `.handlers`, and `useParentHandlers` |
+| FINE/FINEST logs missing | Logger or handler is still set to `INFO` or higher | Check both `logger.level` and `handler.level` |
+| App logs do not use expected config | App uses Logback/Log4j2 instead of JUL, or file is in the wrong path | Identify actual logging API/framework and corresponding config file |
+| No per-webapp log | JULI not enabled or `WEB-INF/classes/logging.properties` not loaded | Check system properties, classloader, and filename |
+| Log file grows too fast | Overly verbose level enabled or app logs inside tight loops/requests | Narrow logger, lower level, check frequency and retention |
+| Old files are not deleted | `maxDays` misconfigured, handler doesn't manage that file, or external retention | Check handler name, `maxDays`, and actual rotation mechanism |
+| Logs delayed or dropped under load | Async queue overloaded, slow I/O, or disk full | Check queue policy, write throughput, disk space, and handler errors |
+| Garbled Vietnamese characters | Mismatched encoding across handler/collector | Set `UTF-8` encoding and inspect the full collection pipeline |
 
-### Bật debug của ClassLoaderLogManager
+### Enabling ClassLoaderLogManager Debug Mode
 
-Để điều tra việc JULI đọc cấu hình theo classloader, có thể bật property:
+To investigate how JULI reads configuration per classloader, you can enable:
 
 ~~~text
 -Dorg.apache.juli.ClassLoaderLogManager.debug=true
 ~~~
 
-Thông tin debug ngắn được gửi ra System.err. Chỉ bật khi cần chẩn đoán và tắt sau khi đã xác định vấn đề; thông tin này không thay thế log ứng dụng thông thường.
+Brief debug output is sent to `System.err`. Enable it only when diagnosing and disable it once the issue is identified; this output does not replace normal application logs.
 
-### Kiểm tra system properties của tiến trình
+### Inspecting Process System Properties
 
-Khi Tomcat chạy, cần xem đúng tiến trình Java đang phục vụ ứng dụng. Dùng công cụ phù hợp với môi trường để kiểm tra command line hoặc JVM system properties, chẳng hạn jcmd khi được cài và có quyền truy cập.
+While Tomcat is running, inspect the exact Java process serving the application. Use tools appropriate for the environment to inspect command-line flags or JVM system properties, such as `jcmd` when installed and permitted.
 
 ~~~bash
 jcmd <PID> VM.system_properties
 ~~~
 
-Tìm hai property:
+Look for two properties:
 
 ~~~text
 java.util.logging.manager
 java.util.logging.config.file
 ~~~
 
-Nếu Tomcat được chạy bằng service manager, hãy kiểm tra cấu hình service và tiến trình service. Biến môi trường của một terminal khác không chứng minh tiến trình Tomcat đang dùng cùng giá trị.
+If Tomcat runs under a service manager, inspect the service configuration and service process. Environment variables in another terminal do not prove the Tomcat process uses the same values.
 
-## 13. Thay đổi cấu hình và xác minh sau khi triển khai
+## 13. Modifying Configuration and Post-Deployment Verification
 
-logging.properties được đọc khi logging system khởi tạo. Đối với thay đổi handler, đường dẫn file hoặc cấu hình classloader, cách triển khai dễ dự đoán nhất là cập nhật file theo quy trình kiểm soát và khởi động lại Tomcat trong cửa sổ bảo trì phù hợp. Không giả định mọi thay đổi trong file sẽ tự động được nạp ngay khi lưu.
+`logging.properties` is read when the logging system initializes. For changes to handlers, file paths, or classloader configuration, the most predictable deployment approach is updating the file via a controlled process and restarting Tomcat during an appropriate maintenance window. Do not assume every edit in the file is reloaded automatically upon saving.
 
-Quy trình kiểm tra:
+Verification procedure:
 
-1. Sao lưu file logging.properties hiện tại.
-2. Thay đổi một nhóm cấu hình nhỏ, ghi rõ mục tiêu và handler/logger bị tác động.
-3. Kiểm tra cú pháp properties, tên class handler, directory và quyền ghi.
-4. Khởi động lại Tomcat nếu thay đổi yêu cầu nạp lại LogManager/handler.
-5. Kiểm tra startup log để phát hiện lỗi tạo handler hoặc lỗi mở file.
-6. Tạo một sự kiện kiểm thử có chủ đích ở level phù hợp.
-7. Xác nhận record xuất hiện đúng file, đúng định dạng và không bị ghi trùng.
-8. Kiểm tra access log riêng nếu mục tiêu là theo dõi HTTP request.
-9. Theo dõi dung lượng file và CPU/I/O sau thay đổi.
-10. Nếu có vấn đề, khôi phục bản cấu hình trước đó và xác minh lại.
+1. Back up the current `logging.properties`.
+2. Modify a small configuration set, clearly noting the goal and affected handlers/loggers.
+3. Verify properties syntax, handler class names, directory, and write permissions.
+4. Restart Tomcat if the change requires reloading `LogManager`/handlers.
+5. Inspect startup logs for handler creation errors or file open failures.
+6. Trigger an intentional test event at the appropriate log level.
+7. Verify the record appears in the right file, in the right format, and without duplication.
+8. Check access logs separately if the goal is tracking HTTP requests.
+9. Monitor disk usage and CPU/I/O after the change.
+10. If issues arise, restore the previous configuration and verify again.
 
-Ví dụ kiểm tra đơn giản bằng Java:
+Simple Java verification snippet:
 
 ~~~java
 import java.util.logging.Logger;
@@ -532,18 +532,18 @@ public class LoggingCheck {
 }
 ~~~
 
-Đoạn mã này chỉ kiểm tra JUL trong JVM nơi nó chạy. Để xác minh cấu hình của Tomcat, cần tạo log từ đúng ứng dụng hoặc thành phần chạy bên trong Tomcat, vì classloader và cấu hình có thể khác một chương trình Java độc lập.
+This snippet only tests JUL in the JVM where it runs. To verify Tomcat's configuration, generate logs from the actual application or component running inside Tomcat, since classloaders and configuration may differ from a standalone Java program.
 
-## 14. Thực hành: tách log cho một web application
+## 14. Practice: Separating Logs for a Web Application
 
-Giả sử Tomcat có Host localhost và ứng dụng /shop. Yêu cầu là:
+Suppose Tomcat has Host `localhost` and application `/shop`. Requirements:
 
-- Log nội bộ Catalina tiếp tục ghi vào catalina log.
-- Log category của Context /shop được ghi vào file riêng.
-- File log ứng dụng giữ 14 ngày.
-- Log dùng UTF-8 và một dòng để dễ tìm kiếm.
+- Catalina internal logs continue writing to the `catalina` log.
+- Logs for the `/shop` Context category are written to a separate file.
+- Application log files are kept for 14 days.
+- Logs use `UTF-8` and a single-line format for easy searching.
 
-Có thể cấu hình handler trong CATALINA_BASE/conf/logging.properties:
+You can configure the handler in `CATALINA_BASE/conf/logging.properties`:
 
 ~~~properties
 handlers = 1catalina.org.apache.juli.AsyncFileHandler, \
@@ -569,22 +569,22 @@ org.apache.catalina.core.ContainerBase.[Catalina].[localhost].[/shop].handlers =
     2shop.org.apache.juli.AsyncFileHandler
 ~~~
 
-Sau khi áp dụng, kiểm tra tên Engine và Host khớp cấu hình thực tế. Gọi endpoint thử nghiệm trong /shop và kiểm tra file shop.YYYY-MM-DD.log. Nếu ứng dụng ghi qua Logback hoặc Log4j2, cấu hình JULI này không tự chuyển các record của framework sang file shop; khi đó phải cấu hình appender tương ứng hoặc dùng cơ chế bridge có kiểm soát.
+After applying, verify Engine and Host names match the actual configuration. Call a test endpoint in `/shop` and inspect `shop.YYYY-MM-DD.log`. If the application logs via Logback or Log4j2, this JULI configuration will not automatically route the framework's records to the `shop` file; in that case, configure the corresponding appender or use a controlled bridge mechanism.
 
-## 15. Những nguyên tắc cần nhớ
+## 15. Principles to Remember
 
-- JULI là logging mặc định của Tomcat, dựa trên java.util.logging và có ClassLoaderLogManager để hỗ trợ cấu hình theo web application.
-- Cấu hình toàn cục thường nằm trong CATALINA_BASE/conf/logging.properties; cấu hình JUL của web application có thể nằm trong WEB-INF/classes/logging.properties.
-- Logger xác định category và level; handler xác định đích ghi; formatter xác định định dạng record.
-- Cả logger level và handler level đều ảnh hưởng việc record có xuất hiện hay không.
-- AsyncFileHandler ghi bất đồng bộ qua queue; queue quá tải có thể làm mất record theo overflow policy.
-- FileHandler hỗ trợ xoay vòng theo ngày và retention theo số ngày; đây không phải cơ chế giới hạn kích thước file.
-- AccessLogValve là cơ chế riêng cho HTTP access log, không được điều khiển bằng logging.properties.
-- Console output/catalina.out khác file catalina log do JULI ghi.
-- Cấu hình production cần giới hạn dữ liệu nhạy cảm, quyền file, retention, dung lượng và log duplication.
-- Khi thay đổi cấu hình, phải xác minh bằng log phát ra từ đúng JVM và classloader của Tomcat.
+- JULI is Tomcat's default logging system, built on `java.util.logging` with `ClassLoaderLogManager` to support per-web-application configuration.
+- Global configuration typically resides in `CATALINA_BASE/conf/logging.properties`; per-web-application JUL configuration can reside in `WEB-INF/classes/logging.properties`.
+- Loggers determine category and level; handlers determine output destination; formatters determine record format.
+- Both logger level and handler level affect whether a record appears.
+- `AsyncFileHandler` writes asynchronously through a queue; an overloaded queue may drop records per overflow policy.
+- `FileHandler` supports daily rotation and day-based retention; it is not a file-size cap mechanism.
+- `AccessLogValve` is a separate mechanism for HTTP access logs and is not controlled by `logging.properties`.
+- Console output/`catalina.out` differs from `catalina` log files written by JULI.
+- Production configuration must restrict sensitive data, file permissions, retention, disk usage, and log duplication.
+- After modifying configuration, verify using logs emitted from the exact Tomcat JVM and classloader.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Tomcat 11 - Logging in Tomcat](https://tomcat.apache.org/tomcat-11.0-doc/logging.html)
 - [Apache Tomcat 11 - FileHandler Javadoc](https://tomcat.apache.org/tomcat-11.0-doc/api/org/apache/juli/FileHandler.html)

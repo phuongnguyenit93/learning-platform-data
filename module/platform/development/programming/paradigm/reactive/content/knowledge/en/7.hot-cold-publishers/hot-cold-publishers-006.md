@@ -1,29 +1,29 @@
-# Nguồn nóng và lạnh
+# Hot and Cold Publishers
 
-## Phát lại dữ liệu, bộ nhớ đệm và giới hạn lưu giữ
+## Replay, Caching, and Retention Limits
 
-Với một Publisher, subscriber đăng ký muộn có thể cần xem lại một phần dữ liệu đã phát trước đó. Ví dụ, bảng điều khiển vừa mở cần nhận vài cập nhật gần nhất để dựng trạng thái ban đầu; một dịch vụ khác cần đọc lại kết quả truy vấn đã thực hiện; hoặc một luồng sự kiện cần giữ một cửa sổ dữ liệu ngắn để consumer mới không bắt đầu từ trạng thái trống.
+With a Publisher, a late-subscribing subscriber may need to see a portion of data emitted earlier. For example, a newly opened dashboard needs to receive the last few updates to build its initial state; another service needs to read an already executed query result again; or an event stream needs to keep a short data window so new consumers do not start from an empty state.
 
-Phát lại (replay) cho phép publisher gửi lại những tín hiệu đã lưu cho subscriber đến sau. Bộ nhớ đệm (cache) kết hợp việc chia sẻ nguồn với việc lưu giữ tín hiệu để những lần đăng ký tiếp theo có thể dùng lại dữ liệu. Trong Project Reactor, các API như **replay**, **cache** và **share** có ngữ nghĩa khác nhau về thời điểm kết nối, lịch sử được giữ và vòng đời nguồn. Chọn đúng chính sách lưu giữ giúp cân bằng trải nghiệm consumer, độ mới của dữ liệu và giới hạn bộ nhớ.
+Replay allows a publisher to resend stored signals to later subscribers. Caching combines sharing a source with retaining signals so subsequent subscriptions can reuse the data. In Project Reactor, APIs such as **replay**, **cache**, and **share** have different semantics regarding connection timing, retained history, and source lifecycle. Choosing the right retention policy balances consumer experience, data freshness, and memory limits.
 
-### 1. Vì sao cần phát lại dữ liệu?
+### 1. Why Is Data Replay Needed?
 
-Một hot publisher có thể phát độc lập với từng subscriber. Nếu một subscriber đăng ký sau khi nguồn đã phát một số sự kiện, subscriber đó thường chỉ nhận các sự kiện mới từ thời điểm đăng ký. Điều này phù hợp với consumer chỉ quan tâm dữ liệu tương lai, nhưng không đủ cho consumer cần trạng thái gần nhất để khởi tạo.
+A hot publisher can emit independently of individual subscribers. If a subscriber subscribes after the source has emitted some events, that subscriber typically receives only new events from subscription time onward. This suits consumers that care only about future data, but is insufficient for consumers needing the latest state to initialize.
 
-Ví dụ, một luồng giá đã phát các cập nhật 100, 101 và 102. Subscriber thứ nhất đã nhận cả ba. Nếu subscriber thứ hai đăng ký sau khi giá 102 được phát, nó có thể chỉ nhận giá trị 103 tiếp theo. Nếu giao diện cần hiển thị ngay giá gần nhất, chờ đến lần cập nhật tiếp theo có thể tạo cảm giác dữ liệu bị thiếu.
+For example, a price stream has emitted updates 100, 101, and 102. The first subscriber received all three. If a second subscriber subscribes after price 102 was emitted, it may receive only the next value 103. If the UI needs to display the most recent price immediately, waiting for the next update can make data appear missing.
 
-Replay giải quyết vấn đề bằng cách lưu giữ một phần lịch sử. Subscriber đến muộn có thể nhận các phần tử được lưu trước khi tiếp tục nhận dữ liệu mới. Phạm vi lịch sử cần giữ phụ thuộc vào mục đích:
+Replay solves this by retaining a portion of history. Late subscribers can receive stored elements before continuing to receive new data. How much history to retain depends on the purpose:
 
-- Một hoặc vài giá trị gần nhất để dựng trạng thái ban đầu.
-- Một số lượng sự kiện cố định để hỗ trợ consumer đến muộn.
-- Các sự kiện trong một khoảng thời gian để giữ cửa sổ gần đây.
-- Toàn bộ kết quả của một tác vụ hữu hạn để tránh thực hiện lại công việc tốn kém.
+- One or a few most recent values to construct initial state.
+- A fixed number of events to support late-arriving consumers.
+- Events within a time window to maintain a recent sliding window.
+- The entire result of a finite task to avoid repeating expensive work.
 
-Không phải luồng nào cũng cần replay. Nếu dữ liệu cũ không còn ý nghĩa hoặc có thể được truy vấn từ nguồn lưu trữ chính, chỉ phát sự kiện mới có thể đơn giản và tiết kiệm tài nguyên hơn.
+Not every stream needs replay. If older data is no longer meaningful or can be queried from a primary data store, emitting only new events may be simpler and more resource-efficient.
 
-### 2. Replay trong Project Reactor
+### 2. Replay in Project Reactor
 
-Toán tử **replay()** trên một Flux tạo ra **ConnectableFlux** có khả năng lưu và phát lại các tín hiệu đã phát. Có thể đăng ký các subscriber trước, sau đó chủ động gọi **connect()** để bắt đầu nguồn:
+The **replay()** operator on a Flux creates a **ConnectableFlux** capable of storing and replaying emitted signals. Subscribers can be subscribed beforehand, and then **connect()** is explicitly called to start the source:
 
 ~~~java
 import reactor.core.Disposable;
@@ -37,13 +37,13 @@ replayed.subscribe(value -> System.out.println("A: " + value));
 
 Disposable connection = replayed.connect();
 
-// Nguồn đã phát xong; subscriber B nhận lại hai phần tử cuối.
+// The source has finished emitting; subscriber B receives the last two elements.
 replayed.subscribe(value -> System.out.println("B: " + value));
 ~~~
 
-Với giới hạn lịch sử là hai phần tử, subscriber A nhận các giá trị từ 1 đến 5. Khi subscriber B đăng ký sau khi nguồn hoàn tất, nó nhận lại hai giá trị cuối là 4 và 5, sau đó nhận tín hiệu hoàn tất. Đối tượng trả về từ **connect()** cho phép quản lý kết nối nguồn.
+With a history limit of two elements, subscriber A receives values 1 through 5. When subscriber B subscribes after the source completes, it receives the last two values, 4 and 5, followed by the completion signal. The object returned from **connect()** lets you manage the source connection.
 
-Có thể cấu hình replay theo thời gian:
+Replay can also be configured by time:
 
 ~~~java
 import java.time.Duration;
@@ -55,13 +55,13 @@ ConnectableFlux<PriceUpdate> recentPrices =
         .replay(100, Duration.ofMinutes(2));
 ~~~
 
-Ví dụ này giữ tối đa 100 cập nhật trong cửa sổ hai phút. Subscriber mới chỉ nhận những phần tử còn trong phạm vi lưu giữ, sau đó tiếp tục nhận dữ liệu mới nếu nguồn vẫn đang hoạt động. Giới hạn số lượng và thời gian bổ sung cho nhau: giới hạn số lượng ngăn cửa sổ tăng quá lớn khi nguồn phát dày; giới hạn thời gian ngăn dữ liệu cũ tồn tại lâu khi nguồn phát thưa.
+This example retains at most 100 updates within a two-minute window. New subscribers receive only elements still within the retention bounds, then continue receiving new data if the source is still active. Count limits and time limits complement each other: the count limit prevents the window from growing too large during bursty emission; the time limit prevents stale data from lingering when emissions are sparse.
 
-Các overload của **replay** có thể dùng giới hạn số phần tử, khoảng thời gian hoặc cả hai. Vì đây là **ConnectableFlux**, cần quyết định cách kết nối: gọi **connect()** thủ công, dùng **autoConnect(n)** để kết nối sau khi đủ subscriber, hoặc dùng **refCount(n)** để quản lý kết nối theo số subscriber đang tham gia.
+The **replay** overloads support count limits, time windows, or both. Because this produces a **ConnectableFlux**, decide how to connect: call **connect()** manually, use **autoConnect(n)** to connect after enough subscribers attach, or use **refCount(n)** to manage connection by active subscriber count.
 
-### 3. Cache: chia sẻ nguồn và lưu lại tín hiệu
+### 3. Cache: Sharing a Source and Storing Signals
 
-**cache()** biến một Flux thành nguồn nóng có lưu giữ lịch sử. Subscriber đầu tiên kích hoạt nguồn; những subscriber sau có thể nhận lại các tín hiệu đã được cache. Khác với **replay()**, cách dùng cơ bản của **cache()** không yêu cầu gọi **connect()** thủ công.
+**cache()** turns a Flux into a hot source with history retention. The first subscriber activates the source; subsequent subscribers can receive the cached signals. Unlike **replay()**, basic usage of **cache()** does not require calling **connect()** manually.
 
 ~~~java
 Flux<Product> products =
@@ -72,13 +72,13 @@ products.subscribe(this::renderCatalog);
 products.subscribe(this::updateRecommendationPanel);
 ~~~
 
-Nếu publisher nguồn là cold, subscription đầu tiên kích hoạt việc đọc dữ liệu. Các subscriber sau dùng lại những tín hiệu đã được cache thay vì tạo một lần đọc upstream mới. Điều này hữu ích khi dữ liệu hữu hạn, ít thay đổi và nhiều thành phần cần cùng kết quả.
+If the source publisher is cold, the first subscription triggers reading the data. Subsequent subscribers reuse the cached signals rather than creating a new upstream read. This is useful when data is finite, changes infrequently, and multiple components need the same result.
 
-Mặc định, **cache()** giữ lịch sử không giới hạn trong vòng đời của publisher và phát lại cả tín hiệu kết thúc. Với một luồng hữu hạn, điều đó có thể phù hợp. Với luồng sự kiện vô hạn, mỗi phần tử mới có thể tiếp tục được giữ lại, khiến bộ nhớ tăng theo thời gian. Vì vậy, không nên dùng cache không giới hạn cho nguồn dài hạn hoặc tốc độ cao nếu không có chính sách lưu giữ rõ ràng.
+By default, **cache()** retains unbounded history for the lifetime of the publisher and replays the terminal signal as well. For a finite stream, that can be appropriate. For an infinite event stream, every new element continues to be retained, causing memory to grow over time. Therefore, do not use unbounded cache for long-lived or high-rate sources without an explicit retention policy.
 
-### 4. Giới hạn cache theo số phần tử
+### 4. Bounding Cache by Element Count
 
-Overload **cache(history)** giới hạn số phần tử được giữ để phát lại:
+The **cache(history)** overload limits the number of elements retained for replay:
 
 ~~~java
 Flux<OrderEvent> recentOrderEvents =
@@ -86,13 +86,13 @@ Flux<OrderEvent> recentOrderEvents =
         .cache(200);
 ~~~
 
-Publisher chỉ giữ tối đa 200 phần tử lịch sử gần nhất cho subscriber đến sau. Đây là lựa chọn phù hợp khi cần cửa sổ theo số lượng, chẳng hạn hiển thị 200 sự kiện gần nhất trong màn hình theo dõi.
+The publisher retains at most the 200 most recent historical elements for later subscribers. This is suitable when a count-based window is needed, such as displaying the last 200 events in a monitoring screen.
 
-Giới hạn theo số phần tử không đảm bảo giới hạn bộ nhớ tuyệt đối. Một phần tử có thể chứa payload rất nhỏ hoặc một đối tượng lớn với nhiều dữ liệu lồng nhau. Nếu kích thước phần tử biến động mạnh, 200 phần tử vẫn có thể chiếm nhiều bộ nhớ. Khi đó cần cân nhắc giới hạn kích thước payload, chuyển sang lưu trữ ngoài hoặc chỉ cache dữ liệu đã được rút gọn.
+A count limit does not guarantee an absolute memory limit. An element may contain a tiny payload or a large object with deeply nested data. If element size varies widely, 200 items can still occupy substantial memory. In that case, consider bounding payload size, moving to external storage, or caching only trimmed data.
 
-### 5. Giới hạn cache theo thời gian sống
+### 5. Bounding Cache by Time-to-Live
 
-Overload **cache(ttl)** đặt thời gian sống cho các tín hiệu được lưu:
+The **cache(ttl)** overload sets a time-to-live for stored signals:
 
 ~~~java
 Flux<PriceUpdate> priceWindow =
@@ -100,9 +100,9 @@ Flux<PriceUpdate> priceWindow =
         .cache(Duration.ofMinutes(3));
 ~~~
 
-Các cập nhật chỉ được giữ trong cửa sổ thời gian cấu hình. Subscriber đến muộn không nhận những tín hiệu đã hết hạn lưu giữ. Cách này hữu ích khi dữ liệu cũ mất giá trị sau một khoảng thời gian, chẳng hạn trạng thái theo dõi gần đây hoặc kết quả tạm thời.
+Updates are retained only within the configured time window. Late subscribers do not receive signals whose retention period has expired. This is helpful when old data loses value after a period, such as recent monitoring status or temporary results.
 
-Chỉ giới hạn TTL vẫn có thể giữ nhiều phần tử nếu nguồn phát hàng nghìn sự kiện trong khoảng thời gian đó. Khi tốc độ phát không ổn định, nên cân nhắc giới hạn đồng thời cả số lượng và thời gian:
+A TTL-only limit can still retain many elements if the source emits thousands of events within that period. When emission rate fluctuates, consider bounding both count and duration simultaneously:
 
 ~~~java
 Flux<OrderEvent> boundedRecentEvents =
@@ -110,13 +110,13 @@ Flux<OrderEvent> boundedRecentEvents =
         .cache(500, Duration.ofMinutes(10));
 ~~~
 
-Ví dụ đặt hai giới hạn: tối đa 500 phần tử lịch sử và thời gian lưu tối đa mười phút. Hãy kiểm tra overload phù hợp với phiên bản Reactor của dự án và xác định chính sách cho cả tín hiệu kết thúc. Cache có TTL cũng có quy tắc hết hạn và tải lại nguồn; cần hiểu rõ hành vi của overload đang dùng trước khi dựa vào nó cho dữ liệu nghiệp vụ.
+This example sets two limits: at most 500 historical elements and a maximum retention duration of ten minutes. Check the overload suitable for the project's Reactor version and define policies for terminal signals as well. TTL caches also have expiration and source-reload rules; understand the exact behavior of the overload in use before relying on it for business data.
 
-### 6. Cache tín hiệu kết thúc và lỗi
+### 6. Caching Terminal Signals and Errors
 
-Cache trong Reactor lưu cả tín hiệu kết thúc của nguồn, không chỉ các phần tử dữ liệu. Vì vậy, nếu nguồn hoàn tất, subscriber đến sau có thể nhận lại các phần tử còn được lưu cùng tín hiệu hoàn tất. Nếu nguồn kết thúc bằng lỗi, lỗi đó cũng có thể được phát lại cho subscriber tiếp theo.
+Cache in Reactor stores the source's terminal signal, not just data elements. Thus, if the source completes, a later subscriber can receive the still-retained elements along with the completion signal. If the source terminates with an error, that error can also be replayed to subsequent subscribers.
 
-Ví dụ:
+For example:
 
 ~~~java
 Mono<Configuration> configuration =
@@ -124,9 +124,9 @@ Mono<Configuration> configuration =
         .cache();
 ~~~
 
-Với **Mono**, cache có thể giữ một giá trị, trạng thái rỗng hoặc lỗi. Nếu lần gọi đầu tiên thất bại và lỗi được cache, những subscriber tiếp theo có thể nhận lại lỗi đã lưu thay vì tự động gọi dịch vụ lại. Đây là lý do cần quyết định rõ có muốn cache lỗi hay không, và trong bao lâu.
+With **Mono**, cache can store a value, an empty state, or an error. If the first call fails and the error is cached, subsequent subscribers may receive the stored error instead of automatically calling the service again. This is why you must decide explicitly whether errors should be cached and for how long.
 
-Vị trí đặt toán tử phục hồi và cache làm thay đổi hành vi:
+Placement of recovery and cache operators changes behavior:
 
 ~~~java
 Mono<Configuration> recoveredThenCached =
@@ -140,7 +140,7 @@ Mono<Configuration> cachedThenRetried =
         .retry(2);
 ~~~
 
-Ở pipeline thứ nhất, lỗi được chuyển sang nguồn dự phòng trước khi tín hiệu được cache. Các subscriber có thể nhận cấu hình dự phòng đã được lưu. Ở pipeline thứ hai, lỗi upstream có thể đã được cache; retry ở downstream đăng ký lại vào cache và có thể nhận lại chính lỗi đã lưu thay vì thực hiện lại yêu cầu gốc. Nếu mục tiêu là thử lại thao tác nguồn trước khi lưu kết quả cuối cùng, hãy đặt **retry** trước **cache**:
+In the first pipeline, errors fall back to the alternative source before signals are cached. Subscribers can receive the stored fallback configuration. In the second pipeline, an upstream error may already be cached; downstream retry resubscribes to the cache and can receive the same stored error rather than re-executing the original request. If the goal is to retry the source operation before storing the final outcome, place **retry** before **cache**:
 
 ~~~java
 Mono<Configuration> retriedThenCached =
@@ -149,61 +149,61 @@ Mono<Configuration> retriedThenCached =
         .cache();
 ~~~
 
-Retry vẫn cần giới hạn và bảo đảm thao tác an toàn để lặp. Cache không thay thế chiến lược retry, fallback hay xử lý lỗi nghiệp vụ.
+Retries still need bounds and safe repeatability. Cache does not replace retry strategies, fallbacks, or business error handling.
 
-### 7. Phân biệt share, replay và cache
+### 7. Distinguishing `share`, `replay`, and `cache`
 
-Ba toán tử thường được dùng để chia sẻ publisher, nhưng chính sách lịch sử khác nhau:
+These three operators are commonly used to share publishers, but their history policies differ:
 
-| Cơ chế | Kết nối nguồn | Subscriber đến muộn | Lịch sử lưu giữ |
+| Mechanism | Source Connection | Late Subscribers | Retained History |
 | --- | --- | --- | --- |
-| **share()** | Tự kết nối khi có subscriber | Nhận dữ liệu mới trong thời gian chia sẻ còn hoạt động | Không replay các phần tử đã phát |
-| **replay(n)** | Kết nối qua **connect()**, **autoConnect** hoặc **refCount** | Nhận lại tối đa n phần tử gần nhất còn lưu | Có thể giới hạn theo số lượng và/hoặc thời gian |
-| **cache(n)** | Subscriber đầu tiên kích hoạt nguồn | Nhận lại lịch sử đã cache | Giới hạn theo số lượng |
-| **cache(ttl)** | Subscriber đầu tiên kích hoạt nguồn | Nhận lại tín hiệu còn trong TTL | Giới hạn theo thời gian |
-| **cache(n, ttl)** | Subscriber đầu tiên kích hoạt nguồn | Nhận lại phần tử còn trong cả hai giới hạn | Giới hạn theo số lượng và thời gian |
+| **share()** | Auto-connects when subscribers attach | Receive new data while sharing remains active | Does not replay already emitted elements |
+| **replay(n)** | Connects via **connect()**, **autoConnect**, or **refCount** | Replay up to `n` most recent retained elements | Can be bounded by count and/or time |
+| **cache(n)** | First subscriber activates the source | Replay cached history | Bounded by count |
+| **cache(ttl)** | First subscriber activates the source | Replay signals still within TTL | Bounded by time |
+| **cache(n, ttl)** | First subscriber activates the source | Replay elements within both limits | Bounded by count and time |
 
-**share()** phù hợp khi các subscriber đang hoạt động cần dùng chung nguồn và không cần lịch sử. **replay()** phù hợp khi muốn điều khiển thời điểm kết nối và chính sách phát lại. **cache()** phù hợp khi muốn tự động khởi động nguồn ở subscriber đầu tiên và lưu kết quả cho những lần đăng ký tiếp theo.
+**share()** fits when active subscribers need to share a source and do not need history. **replay()** fits when you want to control connection timing and replay policy. **cache()** fits when you want the source to start automatically on the first subscriber and retain results for subsequent subscriptions.
 
-Không nên chọn cache chỉ để tránh gọi nguồn nhiều lần mà không xem xét độ mới của dữ liệu. Nếu dữ liệu thay đổi thường xuyên, cache không có TTL có thể trả kết quả cũ vô thời hạn. Ngược lại, TTL quá ngắn có thể làm nguồn bị gọi lại thường xuyên và tăng tải hệ thống.
+Do not choose cache solely to avoid calling the source multiple times without examining data freshness. If data changes frequently, a cache without TTL can return stale data indefinitely. Conversely, an overly short TTL can cause frequent source calls and increase system load.
 
-### 8. Tính toán giới hạn lưu giữ và ngân sách bộ nhớ
+### 8. Estimating Retention Limits and Memory Budget
 
-Giới hạn số phần tử là một cách kiểm soát đơn giản, nhưng cần ước lượng bộ nhớ dựa trên kích thước dữ liệu thực tế. Một ước lượng sơ bộ:
-
-\[
-\text{Bộ nhớ cache}
-\approx
-\text{Số phần tử được giữ}
-\times
-\text{Kích thước trung bình mỗi phần tử}
-\]
-
-Nếu giữ 500 phần tử, mỗi phần tử trung bình 8 KB, payload đã vào khoảng 4 MB, chưa tính overhead của đối tượng, cấu trúc lưu trữ, tham chiếu và các vùng đệm khác trong pipeline. Nếu mỗi phần tử giữ tham chiếu đến một đồ thị đối tượng lớn, chi phí thực tế có thể cao hơn đáng kể.
-
-Với cache theo TTL, cần ước lượng tốc độ phát:
+Limiting element count is a simple control, but memory should be estimated from actual data sizes. A rough estimate:
 
 \[
-\text{Số phần tử trong cửa sổ}
+\text{Cache memory}
 \approx
-\text{Tốc độ phát mỗi giây}
+\text{Retained element count}
 \times
-\text{TTL tính bằng giây}
+\text{Average size per element}
 \]
 
-Nếu nguồn phát trung bình 300 sự kiện mỗi giây và TTL là 120 giây, cửa sổ có thể chứa khoảng 36.000 sự kiện. Một TTL nghe có vẻ ngắn vẫn có thể tạo cache lớn khi nguồn phát dày. Kết hợp giới hạn số lượng giúp kiểm soát trường hợp tải tăng đột biến.
+If 500 elements are retained and each averages 8 KB, the payload alone is roughly 4 MB, excluding object overhead, storage structures, references, and other buffers in the pipeline. If each element holds a reference to a large object graph, the actual cost can be significantly higher.
 
-### 9. Cache trong bộ nhớ không phải kho lưu trữ bền vững
+For TTL-based cache, estimate the emission rate:
 
-Cache của Reactor tồn tại trong bộ nhớ tiến trình. Khi ứng dụng khởi động lại, dữ liệu cache mất đi. Nó không thay thế database, event store, message broker có retention hoặc kho lưu trữ dùng để khôi phục sau sự cố.
+\[
+\text{Elements in window}
+\approx
+\text{Emission rate per second}
+\times
+\text{TTL in seconds}
+\]
 
-Với dữ liệu cần phát lại qua nhiều lần triển khai, nhiều instance hoặc sau khi tiến trình dừng, hãy dùng cơ chế lưu trữ bền vững và offset/sequence number phù hợp. Cache cục bộ có thể bổ sung để giảm truy vấn lặp, nhưng mỗi instance có thể có cache riêng và thời điểm hết hạn khác nhau. Nếu nhiều instance cùng phục vụ một dữ liệu, cần cân nhắc tính nhất quán và chiến lược invalidation.
+If a source emits an average of 300 events per second and the TTL is 120 seconds, the window can hold about 36,000 events. A seemingly short TTL can still create a large cache when the source emits densely. Combining a count limit helps guard against traffic spikes.
 
-Ngoài ra, dữ liệu nhạy cảm cần được lưu giữ đúng phạm vi và thời gian cho phép. Không nên cache thông tin cá nhân hoặc dữ liệu xác thực lâu hơn nhu cầu thực tế. Việc giới hạn TTL, số lượng và payload giúp giảm cả chi phí bộ nhớ lẫn phạm vi dữ liệu tồn tại trong tiến trình.
+### 9. In-Memory Cache Is Not Durable Storage
 
-### 10. Kiểm thử replay và giới hạn lịch sử
+Reactor's cache lives in process memory. When the application restarts, cached data is lost. It does not replace a database, event store, message broker with retention, or storage used for crash recovery.
 
-Có thể dùng **StepVerifier** để xác nhận subscriber đến muộn nhận lại đúng số phần tử gần nhất:
+For data that must be replayed across deployments, multiple instances, or process restarts, use durable storage and appropriate offsets/sequence numbers. Local caching can supplement it to reduce repeated queries, though each instance may have its own cache and expiration timing. If multiple instances serve the same data, consider consistency and invalidation strategies.
+
+Additionally, sensitive data must be retained only within permitted scope and duration. Do not cache personal information or authentication data longer than actually necessary. Limiting TTL, count, and payload size reduces both memory cost and the exposure of data held in process.
+
+### 10. Testing Replay and History Limits
+
+You can use **StepVerifier** to verify that a late subscriber receives the exact number of most recent elements:
 
 ~~~java
 import reactor.core.publisher.ConnectableFlux;
@@ -220,9 +220,9 @@ StepVerifier.create(replayed)
     .verifyComplete();
 ~~~
 
-Nguồn đã phát và hoàn tất trước khi StepVerifier đăng ký. Replay giữ hai phần tử cuối, vì vậy subscriber mới nhận 4 và 5 rồi nhận tín hiệu hoàn tất.
+The source emitted and completed before StepVerifier subscribed. Replay retains the last two elements, so the new subscriber receives 4 and 5 and then receives the completion signal.
 
-Với cache, có thể xác nhận nguồn cold chỉ được đăng ký một lần trong các subscriber cùng dùng cache:
+With cache, you can verify that a cold source is subscribed only once across subscribers sharing the cache:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -251,23 +251,23 @@ StepVerifier.create(cached)
 assertEquals(1, subscriptions.get());
 ~~~
 
-Subscriber đầu tiên nhận toàn bộ ba phần tử. Subscriber thứ hai nhận lại hai phần tử cuối theo giới hạn lịch sử. Bộ đếm xác nhận nguồn chỉ được đăng ký một lần trong vòng đời cache này. Trong kiểm thử thực tế, cần đặt các import và assertion phù hợp với JUnit đang dùng.
+The first subscriber receives all three elements. The second subscriber receives the last two elements according to the history limit. The counter verifies that the source was subscribed only once during this cache's lifecycle. In real tests, place imports and assertions matching the JUnit version in use.
 
-Với TTL, nên dùng công cụ thời gian ảo của Reactor để kiểm thử hết hạn mà không phải chờ thật. Bài kiểm thử cần xác minh cả phần tử được phát lại, tín hiệu kết thúc, thời điểm cache hết hạn và việc nguồn có được đăng ký lại theo overload đã chọn hay không.
+For TTL, use Reactor's virtual time tools to test expiration without waiting in real time. Tests should verify replayed elements, terminal signals, cache expiration timing, and whether the source is resubscribed according to the chosen overload.
 
-### 11. Chọn chính sách replay và cache
+### 11. Choosing a Replay and Cache Policy
 
-Trước khi thêm replay hoặc cache, hãy trả lời:
+Before adding replay or cache, answer:
 
-- Subscriber đến muộn cần nhận bao nhiêu phần tử lịch sử?
-- Dữ liệu cũ còn hữu ích trong bao lâu?
-- Nguồn có hữu hạn hay phát liên tục?
-- Có cần phát lại tín hiệu hoàn tất hoặc lỗi không?
-- Khi cache hết hạn, nguồn cần được tải lại theo cách nào?
-- Tốc độ phát và kích thước phần tử tạo ra ngân sách bộ nhớ bao nhiêu?
-- Nhiều instance có cần dùng chung lịch sử và trạng thái cache không?
-- Có dữ liệu nhạy cảm cần giới hạn thời gian lưu giữ không?
+- How many historical elements do late subscribers need to receive?
+- How long does old data remain useful?
+- Is the source finite or continuously emitting?
+- Should completion or error signals be replayed?
+- When the cache expires, how should the source be reloaded?
+- What memory budget do the emission rate and element size imply?
+- Do multiple instances need to share history and cache state?
+- Is there sensitive data whose retention duration must be restricted?
 
-Với một kết quả tra cứu hữu hạn, **Mono.cache(Duration)** có thể giảm các lần gọi lặp trong một khoảng ngắn. Với một luồng sự kiện dài hạn, **replay(history, ttl)** hoặc **cache(history, ttl)** giúp giữ một cửa sổ có giới hạn. Với consumer chỉ cần nhận dữ liệu mới, **share()** có thể đủ. Khi cần khôi phục lịch sử sau khi tiến trình dừng, hãy dùng kho lưu trữ bền vững thay vì cache trong bộ nhớ.
+For a finite lookup result, **Mono.cache(Duration)** can reduce repeated calls over a short window. For a long-running event stream, **replay(history, ttl)** or **cache(history, ttl)** maintains a bounded window. For consumers needing only new data, **share()** may suffice. When history must be recovered after a process stops, use durable storage instead of in-memory cache.
 
-Trong module REACTIVE_PROGRAMMING, hiểu replay và giới hạn lưu giữ giúp phân biệt vòng đời hot/cold publisher, kiểm soát số lần subscription và quản lý tài nguyên. Chính sách lưu giữ cần được xem là một phần của hợp đồng dữ liệu: nó quyết định subscriber đến muộn nhìn thấy điều gì, dữ liệu tồn tại bao lâu và nguồn được thực thi lại vào thời điểm nào.
+In the REACTIVE_PROGRAMMING module, understanding replay and retention bounds helps distinguish hot/cold publisher lifecycles, control subscription counts, and manage resources. A retention policy should be treated as part of the data contract: it determines what late subscribers see, how long data lives, and when the source is re-executed.

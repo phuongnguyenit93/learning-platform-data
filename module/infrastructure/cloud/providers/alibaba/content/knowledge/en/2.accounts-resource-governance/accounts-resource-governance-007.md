@@ -1,33 +1,33 @@
-# Chính sách kiểm soát trong Resource Directory
+# Control Policies in Resource Directory
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Khi tổ chức vận hành nhiều tài khoản trên **Alibaba Cloud**, từng nhóm phát triển có thể quản lý riêng VPC, ECS, OSS, ApsaraDB RDS, ACK, Function Compute và các dịch vụ khác. Nếu chỉ dựa vào chính sách quyền bên trong từng tài khoản, một quản trị viên dự án có thể vô tình được cấp quyền xóa cấu hình ghi log, thay đổi những quyền nhạy cảm hoặc tạo tài nguyên vượt ngoài quy định của doanh nghiệp.
+When an organization operates multiple accounts on **Alibaba Cloud**, individual development teams may independently manage VPC, ECS, OSS, ApsaraDB RDS, ACK, Function Compute, and other services. Relying solely on permission policies inside each account risks a project administrator accidentally receiving permissions to delete logging configurations, alter sensitive permissions, or create resources outside corporate standards.
 
-**Resource Directory** cung cấp cây tổ chức tài khoản (management account, Root folder, folder và member account). Trong cây đó, **Control Policy** là cơ chế áp dụng những giới hạn quyền tập trung cho RAM user/role thuộc các member account. Đây là phần quan trọng của quản trị tài nguyên trong module **CLOUD_PROVIDERS_ALIBABA**: xây dựng và vận hành ứng dụng Alibaba Cloud với hạ tầng an toàn, có khả năng mở rộng, giám sát được và kiểm soát chi phí.
+**Resource Directory** provides an account organization tree (management account, Root folder, folders, and member accounts). Within that tree, **Control Policy** is the mechanism for applying centralized permission boundaries to RAM users/roles belonging to member accounts. This is a core part of resource governance in the **CLOUD_PROVIDERS_ALIBABA** module: building and operating Alibaba Cloud applications with infrastructure that is secure, scalable, observable, and cost-controlled.
 
-Sau bài này, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **Control Policy** với chính sách cấp quyền **RAM** và các cơ chế kiểm tra cấu hình.
-- Hiểu cách policy kế thừa từ Root/folder xuống member và cách một yêu cầu được đánh giá.
-- Đọc và xây dựng policy JSON dùng **Allow**, **Deny**, **Action**, **Resource** và **Condition**.
-- Thiết kế guardrail cho production, development và đơn vị nghiệp vụ mà không khóa nhầm workload.
-- Thực hành tạo, gắn, xác minh và khôi phục một Control Policy ở phạm vi thử nghiệm.
-- Nhận biết giới hạn bảo vệ, sự khác biệt giữa principal thường, owner/root account và service-linked role.
+- Distinguish **Control Policy** from **RAM** permission policies and configuration compliance checks.
+- Understand how policies inherit from Root/folders down to members and how a request is evaluated.
+- Read and write policy JSON using **Allow**, **Deny**, **Action**, **Resource**, and **Condition**.
+- Design guardrails for production, development, and business units without accidentally breaking workloads.
+- Practice creating, attaching, verifying, and rolling back a Control Policy in a test scope.
+- Recognize protection limits and the differences between standard principals, member owners/root accounts, and service-linked roles.
 
-**Phạm vi bài:** tập trung vào Control Policy trong Resource Directory. Quản trị tổ chức, quyền RAM, audit và quản lý chi phí được giải thích ở mức cần thiết để dùng Control Policy đúng cách. Các ví dụ JSON dành cho học tập và phải được kiểm tra bằng tài liệu/console hiện hành trước khi dùng trên production.
+**Lesson scope:** Focuses on Control Policies in Resource Directory. Organization governance, RAM permissions, auditing, and cost management are explained to the extent necessary to use Control Policies properly. JSON examples are for learning purposes and must be verified against current documentation/console before production use.
 
-## 2. Tại sao doanh nghiệp cần Control Policy?
+## 2. Why Does an Enterprise Need Control Policies?
 
-Giả sử doanh nghiệp có ba nhóm triển khai: ứng dụng thương mại điện tử, phân tích dữ liệu và nền tảng dùng chung. Mỗi nhóm có member account riêng, và nhóm dự án cần quyền rộng để tạo máy chủ, bucket, database. Trong khi đó, nhóm bảo mật muốn giữ nguyên ActionTrail, hạn chế cấp quyền RAM và chặn một số dịch vụ ở môi trường thử nghiệm.
+Suppose an enterprise has three deployment teams: e-commerce applications, data analytics, and shared platform. Each team has its own member account, and project teams need broad permissions to create servers, buckets, and databases. Meanwhile, the security team wants to preserve ActionTrail, restrict RAM privilege changes, and block certain services in test environments.
 
-Nếu áp đặt bằng RAM policy đơn lẻ, người quản trị từng tài khoản phải duy trì nhiều bản policy giống nhau; khi tài khoản hoặc RAM role mới xuất hiện, chính sách có thể bị thiếu. Nếu người dùng được cấp một RAM policy quá rộng, nguyên tắc kiểm soát tập trung cũng khó bảo đảm. Control Policy cho phép quản trị viên đặt **ranh giới tối đa** tại cấp folder hoặc member: bất kể RAM policy của dự án cấp thêm quyền gì, lời gọi thuộc phạm vi **Deny** của Control Policy vẫn bị từ chối.
+Enforcing this solely with standalone RAM policies requires each account's administrator to maintain duplicate copies; when new accounts or RAM roles appear, policies may be missed. If a user is granted an overly broad RAM policy, centralized control is also hard to guarantee. Control Policies let administrators set **maximum boundaries** at the folder or member level: regardless of what permissions a project's RAM policy grants, calls falling under a Control Policy's **Deny** scope are still rejected.
 
-Ví dụ cây tài khoản:
+Example account tree:
 
 ~~~mermaid
 flowchart TD
-    M["Management account: quản trị Resource Directory"]
+    M["Management account: governs Resource Directory"]
     M --> ROOT["Root folder"]
     ROOT --> SEC["Folder: Security"]
     ROOT --> PROD["Folder: Production"]
@@ -36,148 +36,148 @@ flowchart TD
     PROD --> SHOP["Member: shop-prod"]
     PROD --> DATA["Member: analytics-prod"]
     DEV --> TEST["Member: shop-dev"]
-    ROOT -. "Guardrail chung được kế thừa" .-> SHOP
-    DEV -. "Guardrail Sandbox bổ sung" .-> TEST
+    ROOT -. "Shared guardrail inherited" .-> SHOP
+    DEV -. "Additional Sandbox guardrail" .-> TEST
 ~~~
 
-Sơ đồ biểu thị ý tưởng tổ chức: management account quản lý cây nhưng **không phải member trong Root folder**. Ví dụ có thể đặt policy ngăn dừng ghi ActionTrail tại Root folder, và policy hạn chế tạo một số loại kết nối Internet tại folder Sandbox. Account **shop-dev** chịu cả hai lớp; account **shop-prod** chỉ chịu lớp chung và các policy riêng khác nếu có.
+The diagram illustrates the organizational concept: the management account governs the tree but **is not a member under the Root folder**. For instance, you can attach a policy preventing ActionTrail logging from being stopped at the Root folder, and a policy restricting certain public Internet connectivity APIs at the Sandbox folder. Account **shop-dev** is subject to both layers; account **shop-prod** is subject only to the shared layer and any other applicable policies.
 
-Control Policy hữu ích cho:
+Control Policies are useful for:
 
-| Nhu cầu quản trị | Guardrail có thể xem xét | Cơ chế bổ sung |
+| Governance need | Guardrail to consider | Complementary mechanisms |
 | --- | --- | --- |
-| Giữ khả năng điều tra sự cố | Hạn chế cập nhật, xóa, dừng ActionTrail | ActionTrail, lưu log tập trung, bảo vệ nơi lưu log |
-| Phân tách môi trường | Hạn chế một số API tạo tài nguyên công khai ở Sandbox | Thiết kế VPC, network policy, RAM |
-| Giữ quyền quản trị danh tính | Chặn thay đổi RAM role hoặc policy nhạy cảm | RAM least privilege, phê duyệt quyền, CloudSSO |
-| Giới hạn sản phẩm sử dụng | Thiết kế allowlist dịch vụ phù hợp | Quy trình kiến trúc, catalogue dịch vụ, budget |
-| Kiểm soát chia sẻ tài nguyên | Hạn chế tạo chia sẻ ngoài tổ chức khi API hỗ trợ | Resource Sharing, kiểm toán chia sẻ |
-| Giám sát và chi phí | Chặn một số thao tác làm vô hiệu hóa giám sát hoặc mua loại tài nguyên không cho phép | CloudMonitor, ngân sách, cảnh báo chi phí |
+| Preserve incident investigation capability | Restrict updating, deleting, or stopping ActionTrail | ActionTrail, centralized log storage, protecting log destinations |
+| Environment isolation | Restrict certain APIs that create public resources in Sandbox | VPC design, network policies, RAM |
+| Protect identity governance | Block changes to sensitive RAM roles or policies | Least-privilege RAM, permission approvals, CloudSSO |
+| Restrict product usage | Design an appropriate service allowlist | Architecture review, service catalog, budgets |
+| Control resource sharing | Restrict creating external shares where supported by APIs | Resource Sharing, share auditing |
+| Monitoring and cost | Block certain actions that disable monitoring or purchase disallowed resource types | CloudMonitor, budgets, cost alerts |
 
-Control Policy **không tự cấu hình** tài nguyên bảo mật, **không phát hiện** mọi thay đổi sai chuẩn và **không đặt hạn mức tiền** như một hệ thống billing. Kết hợp nó với RAM, ActionTrail, Cloud Config hoặc công cụ kiểm tra cấu hình, cơ chế giám sát và quy trình vận hành.
+Control Policies **do not automatically configure** security settings on resources, **do not detect** existing misconfigurations, and **do not enforce monetary caps** like a billing system. Combine them with RAM, ActionTrail, Cloud Config or configuration-checking tools, monitoring, and operational processes.
 
-## 3. Resource Directory và phạm vi áp dụng chính sách
+## 3. Resource Directory and Policy Enforcement Scope
 
-Các thành phần cần phân biệt:
+Components to distinguish:
 
-| Thành phần | Ý nghĩa | Mối quan hệ với Control Policy |
+| Component | Meaning | Relationship to Control Policy |
 | --- | --- | --- |
-| **Management account** | Tài khoản quản lý Resource Directory, folder và member | Điều phối policy; principal trong account này không bị ràng buộc bởi Control Policy của directory |
-| **Root folder** | Điểm gốc của cây thư mục tổ chức | Policy gắn ở đây ảnh hưởng đến member trong các folder con |
-| **Folder** | Đơn vị tổ chức theo môi trường, dự án hoặc bộ phận | Policy gắn vào folder được kế thừa bởi folder/member phía dưới |
-| **Member account** | Tài khoản chứa tài nguyên và principal thực thi workload | Policy gắn trực tiếp vào member và kế thừa từ tổ tiên cùng có hiệu lực |
-| **RAM user / RAM role** | Principal thực hiện API trong member account | Phải qua kiểm tra Control Policy, sau đó mới xét quyền RAM liên quan |
-| **Chủ sở hữu/root user của member** | Danh tính chủ của tài khoản thành viên | Không thuộc phạm vi Control Policy; cần biện pháp quản trị tài khoản riêng |
-| **Service-linked role** | Vai trò được quản lý cho tích hợp của dịch vụ Alibaba Cloud | Không chịu Control Policy; khác với những service role thông thường có thể bị tác động |
+| **Management account** | Account managing Resource Directory, folders, and members | Orchestrates policies; principals in this account are not constrained by directory Control Policies |
+| **Root folder** | Root point of the organizational directory tree | Policies attached here affect members across child folders |
+| **Folder** | Organizational unit by environment, project, or department | Policies attached to a folder are inherited by descendant folders/members |
+| **Member account** | Account hosting resources and principals executing workloads | Policies attached directly to the member and inherited from ancestors both apply |
+| **RAM user / RAM role** | Principal invoking APIs inside a member account | Evaluated by Control Policy first, then relevant RAM permissions |
+| **Member owner / root user** | Root owner identity of a member account | Outside Control Policy scope; requires separate account governance controls |
+| **Service-linked role** | Managed role for Alibaba Cloud service integration | Exempt from Control Policy; distinct from regular service roles that may be affected |
 
-Alibaba Cloud phân biệt **resource account** (member tạo bên trong Resource Directory, tài khoản root user bị vô hiệu hóa) và **cloud account** (tài khoản có sẵn được mời tham gia). Việc chọn loại member phù hợp giúp giảm nguy cơ truy cập bỏ qua guardrail qua root user, nhưng vẫn phải thiết kế quyền và kiểm soát khôi phục tài khoản.
+Alibaba Cloud distinguishes between a **resource account** (a member created inside Resource Directory whose root user is disabled) and a **cloud account** (an existing account invited to join). Choosing the right member type helps reduce the risk of bypassing guardrails via root users, though permission design and account recovery controls remain necessary.
 
-**Điểm hay bị hiểu sai:** Control Policy không ràng buộc tất cả danh tính trong toàn bộ Alibaba Cloud. Với các ngoại lệ ở bảng trên, không được tuyên bố rằng nó đủ để ngăn mọi hành động rủi ro.
+**Common misconception:** Control Policies do not constrain every identity across all of Alibaba Cloud. Given the exemptions in the table above, never claim that a Control Policy alone prevents all risky actions.
 
-## 4. Control Policy khác RAM policy ở đâu?
+## 4. How Does Control Policy Differ from RAM Policy?
 
-**RAM policy** dùng để cấp hoặc từ chối quyền của một principal trong tài khoản, có thể kèm điều kiện theo tài nguyên. **Control Policy** định ra quyền tối đa mà các RAM principal thuộc member có thể sử dụng theo đơn vị tổ chức.
+A **RAM policy** grants or denies permissions to a principal inside an account, optionally with resource conditions. A **Control Policy** defines the maximum permissions that RAM principals within member accounts can exercise by organizational unit.
 
-| Tiêu chí | Control Policy (Resource Directory) | RAM permission policy |
+| Criterion | Control Policy (Resource Directory) | RAM permission policy |
 | --- | --- | --- |
-| Nơi quản lý | Tập trung theo cây tổ chức | Trong ngữ cảnh quản trị danh tính, tài nguyên và tài khoản |
-| Đối tượng áp dụng | Folder/member và các RAM principal trong member | RAM user/role/group hoặc cơ chế quyền liên quan |
-| Mục đích | Đặt guardrail, giới hạn quyền tối đa | Cấp quyền cần thiết cho công việc, đồng thời có thể từ chối quyền |
-| Policy có thể tự cấp quyền API? | **Không** | **Có**, khi có Allow hợp lệ và các kiểm tra khác thông qua |
-| Tính kế thừa | Từ folder cha xuống folder/member con | Theo binding RAM, không kế thừa theo cây Resource Directory |
-| Ai điều hành | Quản trị tập trung của Resource Directory | Quản trị RAM và quyền ứng dụng |
-| Ví dụ | Không cho RAM role dừng ActionTrail ở folder Production | Cho role vận hành xem instance và restart một nhóm ECS cụ thể |
+| Where managed | Centrally across the organization tree | Within identity, resource, and account governance |
+| Target | Folders/members and RAM principals inside members | RAM users/roles/groups or related permission mechanisms |
+| Purpose | Set guardrails, cap maximum permissions | Grant permissions needed for tasks; can also deny |
+| Can policy grant API access by itself? | **No** | **Yes**, when a valid Allow exists and other checks pass |
+| Inheritance | From parent folders down to child folders/members | Per RAM bindings; does not inherit down the Resource Directory tree |
+| Operator | Central Resource Directory administration | RAM and application permission administration |
+| Example | Prevent RAM roles from stopping ActionTrail in the Production folder | Allow an ops role to view instances and restart a specific group of ECS instances |
 
-Có thể diễn giải khái niệm quyền hiệu lực theo cách dễ nhớ:
+Effective permissions can be conceptualized simply as:
 
 ~~~text
-Yêu cầu được phép
-  = vượt qua mọi kiểm tra Control Policy có áp dụng
-  AND vượt qua các chính sách RAM / session / resource liên quan
-  AND đáp ứng những điều kiện và kiểm soát bổ sung của dịch vụ
+Request allowed
+  = passes all applicable Control Policy checks
+  AND passes relevant RAM / session / resource policies
+  AND satisfies additional service conditions and controls
 ~~~
 
-Không dùng công thức trên như đặc tả đầy đủ của mọi dịch vụ; đó là cách đặt câu hỏi khi xử lý một yêu cầu API bị từ chối.
+Do not treat this formula as a complete specification for every service; use it as a mental checklist when troubleshooting a denied API request.
 
-Ví dụ: RAM policy của role **Developer** cho phép tạo EIP. Folder **Sandbox** có Control Policy Deny hành động **vpc:AllocateEipAddress**. Role vẫn **không thể** thực hiện hành động đó. Ngược lại, nếu Control Policy cho phép nhưng RAM policy không cấp quyền, role vẫn không tạo được EIP.
+Example: A **Developer** role's RAM policy allows allocating EIPs. The **Sandbox** folder has a Control Policy denying **vpc:AllocateEipAddress**. The role still **cannot** perform that action. Conversely, if the Control Policy allows it but the RAM policy does not grant it, the role still cannot allocate an EIP.
 
-## 5. Các loại policy và nguyên tắc kế thừa
+## 5. Policy Types and Inheritance Rules
 
-Resource Directory có hai loại Control Policy:
+Resource Directory has two types of Control Policies:
 
-1. **System Control Policy:** policy tích hợp sẵn **FullAliyunAccess**. Khi bật tính năng, hệ thống tự gắn nó vào những folder và member để giữ nguyên hành vi truy cập trước lúc doanh nghiệp áp dụng guardrail riêng. Policy này không phải lời cấp quyền RAM cho mọi principal.
-2. **Custom Control Policy:** policy do người quản trị tạo từ trình biên tập trực quan hoặc JSON; chỉ có hiệu lực sau khi **attach** vào folder/member.
+1. **System Control Policy:** Built-in policy **FullAliyunAccess**. When the feature is enabled, the system automatically attaches it to folders and members to preserve existing access behavior before the enterprise introduces custom guardrails. This policy is not a RAM permission grant for every principal.
+2. **Custom Control Policy:** Created by administrators via visual editor or JSON; takes effect only after being **attached** to a folder/member.
 
-Giả sử:
+Suppose:
 
-- Root folder gắn policy **Guard-ActionTrail**, từ chối **actiontrail:StopLogging**.
-- Folder Sandbox gắn policy **Guard-Internet**, từ chối **vpc:AllocateEipAddress**.
-- Account shop-dev nằm trong Sandbox; account shop-prod nằm trong Production.
+- The Root folder has **Guard-ActionTrail** attached, denying **actiontrail:StopLogging**.
+- The Sandbox folder has **Guard-Internet** attached, denying **vpc:AllocateEipAddress**.
+- Account shop-dev is in Sandbox; account shop-prod is in Production.
 
-Khi role của **shop-dev** gọi **vpc:AllocateEipAddress**, policy ở Sandbox chặn yêu cầu dù RAM cấp quyền. Khi role của **shop-prod** gọi hành động đó, guardrail chỉ đặt tại Sandbox không ảnh hưởng trực tiếp đến nó. Cả hai account đều bị policy ở Root chặn khi role cố gọi **actiontrail:StopLogging**.
+When a role in **shop-dev** calls **vpc:AllocateEipAddress**, the Sandbox policy blocks the request even if RAM grants permission. When a role in **shop-prod** calls that action, the guardrail placed only on Sandbox does not directly affect it. Both accounts are blocked by the Root policy if a role tries to call **actiontrail:StopLogging**.
 
-Một **Deny** khớp tại member hoặc bất kỳ folder tổ tiên nào có quyền ưu tiên cao hơn những **Allow** khác. Một folder con không thể "mở lại" quyền đã bị folder cha từ chối bằng cách gắn thêm Allow.
+A matching **Deny** at a member or any ancestor folder takes precedence over other **Allows**. A child folder cannot "re-open" a permission denied by a parent folder by attaching another Allow.
 
-**Việc di chuyển member từ folder A sang folder B làm thay đổi các policy được kế thừa.** Trước khi di chuyển một account đang chạy ứng dụng, đánh giá lại quyền API của deployment pipeline, mạng, database, sao lưu và các dịch vụ tích hợp.
+**Moving a member from folder A to folder B changes its inherited policies.** Before moving an account running active applications, re-evaluate API permissions for deployment pipelines, networking, databases, backups, and integrated services.
 
-## 6. Quy trình đánh giá một yêu cầu
+## 6. Request Evaluation Flow
 
-Với lời gọi API do RAM user hoặc role trong member thực hiện:
+For an API call made by a RAM user or role inside a member account:
 
-1. Hệ thống xét Control Policy tại member sở hữu tài nguyên đích, sau đó lần lượt ở những folder cha tới Root.
-2. Tại một cấp, nếu gặp **Deny** khớp, yêu cầu bị từ chối ngay.
-3. Nếu không có Deny nhưng không có Allow nào khớp tại một cấp, yêu cầu cũng bị từ chối theo mặc định.
-4. Khi vượt qua các cấp tới Root, hệ thống tiếp tục kiểm tra quyền RAM và các chính sách liên quan.
-5. Chỉ khi toàn bộ bước bắt buộc đều cho phép thì API mới có thể thực thi; bản thân API vẫn có thể báo lỗi vì quota, cấu hình, trạng thái tài nguyên hoặc điều kiện của dịch vụ.
+1. The system evaluates Control Policies on the member owning the target resource, and then successively up through parent folders to Root.
+2. At any level, if a matching **Deny** is found, the request is denied immediately.
+3. If there is no Deny, yet no matching Allow exists at a given level, the request is also denied by default.
+4. After passing all levels up to Root, the system proceeds to check RAM permissions and related policies.
+5. Only when all required checks allow it can the API execute; the API itself may still fail due to quotas, configuration, resource state, or service conditions.
 
 ~~~mermaid
 flowchart TD
-    A["RAM principal trong member gọi API"] --> B["Control Policy tại member"]
-    B --> C{"Có Deny khớp?"}
-    C -->|Có| X["AccessDenied"]
-    C -->|Không| D{"Có Allow khớp ở cấp này?"}
-    D -->|Không| X
-    D -->|Có| E{"Còn folder cha tới Root?"}
-    E -->|Có| F["Kiểm tra policy cấp cha"]
+    A["RAM principal in member calls API"] --> B["Control Policy at member"]
+    B --> C{"Matching Deny?"}
+    C -->|Yes| X["AccessDenied"]
+    C -->|No| D{"Matching Allow at this level?"}
+    D -->|No| X
+    D -->|Yes| E{"Parent folder up to Root?"}
+    E -->|Yes| F["Evaluate parent-level policy"]
     F --> C
-    E -->|Không| G["Kiểm tra RAM / session / resource policy"]
-    G --> H{"Đủ quyền và điều kiện?"}
-    H -->|Không| X
-    H -->|Có| OK["Qua kiểm tra phân quyền; dịch vụ xử lý request"]
+    E -->|No| G["Evaluate RAM / session / resource policies"]
+    G --> H{"Sufficient permissions and conditions?"}
+    H -->|No| X
+    H -->|Yes| OK["Passes authorization; service processes request"]
 ~~~
 
-Ví dụ ma trận suy luận:
+Example reasoning matrix:
 
-| Control Policy hiệu lực | RAM permission | Kết quả phân quyền |
+| Effective Control Policy | RAM permission | Authorization result |
 | --- | --- | --- |
-| FullAliyunAccess được giữ, không có Deny liên quan | Có Allow cho API | Có thể được cho phép nếu các kiểm tra khác đạt |
-| Có Deny khớp ở folder cha | Có Allow cho API | **Từ chối** |
-| Có Allow phù hợp ở mỗi cấp | Không có RAM Allow | **Từ chối** |
-| Tại một cấp không có Allow khớp | Có RAM Allow | **Từ chối** |
-| Không có Deny, mọi cấp cho phép | Có RAM Allow nhưng thiếu điều kiện session policy | **Từ chối** |
+| FullAliyunAccess retained, no relevant Deny | Allow exists for API | May be allowed if other checks pass |
+| Matching Deny at parent folder | Allow exists for API | **Denied** |
+| Matching Allow at every level | No RAM Allow | **Denied** |
+| One level lacks a matching Allow | RAM Allow exists | **Denied** |
+| No Deny, all levels allow | RAM Allow exists, but session policy condition missing | **Denied** |
 
-**Allowlist và policy mặc định:** Việc thêm một custom policy chỉ có **Allow** thường không thu hẹp quyền nếu tại cùng cấp vẫn tồn tại **FullAliyunAccess** cho phép mọi hành động. Hướng dẫn thiết kế allowlist của Alibaba Cloud yêu cầu điều chỉnh policy mặc định ở folder tương ứng. Vì thay đổi này có thể gây mất quyền trên diện rộng, cần kiểm tra khả năng detach, điều kiện hệ thống và các quyền nền tảng bằng console/tài liệu hiện hành, rồi thử tại một nhánh không quan trọng trước khi triển khai. Hãy giữ hành động quản lý/khôi phục và những API cần cho đăng nhập, automation trong danh sách được kiểm tra.
+**Allowlists and default policy:** Adding a custom policy containing only **Allow** usually does not restrict permissions if **FullAliyunAccess** (which allows all actions) remains attached at the same level. Alibaba Cloud's allowlist design guide requires adjusting the default policy on the corresponding folder. Because changing this can cause widespread loss of access, verify detachment rules, system prerequisites, and foundational permissions in the current console/documentation, and test on a non-critical branch before rollout. Keep management/recovery actions and APIs required for login and automation in your verified list.
 
-**Denylist** thường dễ triển khai hơn khi chỉ cần chặn một vài thao tác nhạy cảm: giữ allow mặc định và thêm Deny có phạm vi rõ ràng. **Allowlist** phù hợp khi doanh nghiệp cần hạn chế chặt danh sách dịch vụ, nhưng phải tính đến API phụ thuộc và quyền đăng nhập chéo tài khoản.
+**Denylists** are generally easier to roll out when only a few sensitive operations need blocking: keep the default allow and add clearly scoped Denys. **Allowlists** suit organizations needing strict service whitelisting, though dependent APIs and cross-account logins must be accounted for.
 
-## 7. Ngôn ngữ JSON của Control Policy
+## 7. Control Policy JSON Language
 
-Tài liệu chính thức mô tả các phần tử cơ bản:
+Official documentation describes the core elements:
 
-| Phần tử | Chức năng | Ghi chú |
+| Element | Function | Notes |
 | --- | --- | --- |
-| **Version** | Phiên bản ngôn ngữ policy | Các ví dụ chính thức dùng chuỗi **"1"** |
-| **Statement** | Danh sách quy tắc | Có thể chứa nhiều câu lệnh độc lập |
-| **Effect** | **Allow** hoặc **Deny** | Explicit Deny có ưu tiên cao nhất |
-| **Action** | Những thao tác API cần khớp | Thường ở dạng mã dịch vụ:danh sách API, ví dụ **ecs:DescribeInstances** |
-| **NotAction** | Các thao tác không thuộc nhóm được chỉ định | Dùng thay Action, cần hiểu rõ ranh giới |
-| **Resource** | ARN hoặc **"*"** | Một số API không hỗ trợ ràng buộc từng tài nguyên |
-| **Condition** | Điều kiện theo principal/request/tài nguyên | Tùy API hỗ trợ; chú ý phân biệt hoa thường ở condition key |
+| **Version** | Policy language version | Official examples use string **"1"** |
+| **Statement** | List of rules | Can contain multiple independent statements |
+| **Effect** | **Allow** or **Deny** | Explicit Deny has highest priority |
+| **Action** | API operations to match | Usually in service-code:API format, e.g., **ecs:DescribeInstances** |
+| **NotAction** | Operations outside the specified group | Used instead of Action; requires clear understanding of boundaries |
+| **Resource** | ARN or **"*"** | Some APIs do not support per-resource constraints |
+| **Condition** | Conditions by principal/request/resource | Depends on API support; note case sensitivity in condition keys |
 
-Hãy kiểm tra tài liệu RAM authorization của từng dịch vụ để chọn đúng **Action**, **Resource ARN** và **Condition**; một tên API gần giống không đảm bảo là tên action hợp lệ.
+Consult each service's RAM authorization documentation to select exact **Action**, **Resource ARN**, and **Condition** names; a similarly named API is not guaranteed to be a valid action name.
 
-### Ví dụ 1 — Không cho dừng hoặc xóa ActionTrail
+### Example 1 — Prevent Stopping or Deleting ActionTrail
 
-Policy học tập dưới đây chặn hai thao tác thường liên quan đến việc tắt hoặc xóa dấu vết audit:
+The learning policy below blocks two actions commonly associated with disabling or deleting audit trails:
 
 ~~~json
 {
@@ -195,9 +195,9 @@ Policy học tập dưới đây chặn hai thao tác thường liên quan đế
 }
 ~~~
 
-Nếu gắn vào Root folder, RAM user/role trong các member nằm dưới Root bị ngăn gọi hai thao tác đó, kể cả khi RAM cấp quyền. Policy này **chưa bao phủ toàn bộ** cách vô hiệu hóa giám sát: ví dụ **actiontrail:UpdateTrail** và cấu hình điểm lưu log cũng cần được phân tích theo mục tiêu bảo vệ. Tài liệu chính thức có mẫu rộng hơn cho các thao tác chỉnh sửa ActionTrail. Tạo một policy production phải dựa trên danh sách hoạt động cần chặn, phụ thuộc dịch vụ và kế hoạch vận hành.
+If attached to the Root folder, RAM users/roles in members beneath Root are prevented from calling these two actions, even if RAM grants them. This policy **does not cover every way** to disable monitoring: for example, **actiontrail:UpdateTrail** and log destination configurations must also be analyzed against protection goals. Official documentation provides broader templates for ActionTrail modification operations. Building a production policy must be based on the list of actions to block, service dependencies, and operational plans.
 
-### Ví dụ 2 — Giới hạn một số API tạo kết nối Internet ở Sandbox
+### Example 2 — Restrict Certain Internet-Creation APIs in Sandbox
 
 ~~~json
 {
@@ -215,11 +215,11 @@ Nếu gắn vào Root folder, RAM user/role trong các member nằm dưới Root
 }
 ~~~
 
-Chỉ nên gắn thử vào một member/folder Sandbox. Đây là ví dụ **chặn hai Action được nêu**, không phải cơ chế đầy đủ để cấm mọi hình thức truy cập Internet: các biến thể EIP, cấu hình ECS, load balancer và dịch vụ khác còn có API riêng. Nếu mục tiêu là kiểm soát hoàn toàn tài nguyên internet-facing, phải rà soát các hành động liên quan và kết hợp topology mạng, kiểm tra cấu hình và chính sách dịch vụ.
+Attach this for testing only on a Sandbox member/folder. This example **blocks only the two listed Actions** and is not a complete mechanism to prohibit all forms of Internet access: EIP variants, ECS settings, load balancers, and other services have separate APIs. If the goal is full control over internet-facing resources, review all related actions and combine network topology, configuration checks, and service policies.
 
-### Ví dụ 3 — Yêu cầu MFA khi xóa ECS
+### Example 3 — Require MFA When Deleting ECS
 
-Alibaba Cloud cung cấp mẫu dùng condition key **acs:MFAPresent** để từ chối xóa instance khi yêu cầu không có MFA:
+Alibaba Cloud provides a sample using the condition key **acs:MFAPresent** to deny instance deletion when a request lacks MFA:
 
 ~~~json
 {
@@ -239,11 +239,11 @@ Alibaba Cloud cung cấp mẫu dùng condition key **acs:MFAPresent** để từ
 }
 ~~~
 
-Điểm cần kiểm tra là MFA được biểu diễn thế nào trong **ngữ cảnh xác thực thực tế** (RAM user, AssumeRole, SSO, automation). Nếu các pipeline dùng role không có ngữ cảnh MFA như người dùng tương tác, policy có thể chặn luồng tự động; nên thiết kế role vận hành và quy trình xóa qua phê duyệt thay vì áp dụng mẫu này trực tiếp cho mọi account.
+Verify how MFA is represented in **actual authentication contexts** (RAM user, AssumeRole, SSO, automation). If pipelines use roles without interactive user MFA context, this policy can block automated workflows; design operational roles and approval-gated deletion workflows rather than applying this sample directly to every account.
 
-### Ví dụ 4 — Ngoại lệ cho một RAM role đã được xác minh
+### Example 4 — Exception for a Verified RAM Role
 
-Khi một dịch vụ dùng RAM service role thông thường để thực hiện thao tác mà policy cấm, có thể cần ngoại lệ theo principal. Ví dụ minh họa:
+When a service uses a standard RAM service role to perform an action prohibited by policy, a principal-based exception may be needed. Illustrative example:
 
 ~~~json
 {
@@ -263,205 +263,205 @@ Khi một dịch vụ dùng RAM service role thông thường để thực hiệ
 }
 ~~~
 
-Với principal có ARN khớp mẫu role, câu lệnh Deny này không kích hoạt; **đây không phải lời cấp quyền** và role vẫn cần quyền RAM phù hợp. Không dùng mẫu tên role chung trong môi trường thật khi chưa xác minh role ARN, trust policy, người được phép assume role và phạm vi account. Tài liệu ngôn ngữ policy nêu **acs:PrincipalARN** dành cho RAM role ARN và yêu cầu chữ thường. Ngoại lệ không áp dụng để biện minh cho việc bỏ qua cơ chế bảo vệ owner/root account.
+For principals whose ARN matches the role pattern, this Deny statement does not trigger; **this is not an Allow grant**, and the role still needs appropriate RAM permissions. Never use generic role-name patterns in real environments without verifying the role ARN, trust policy, who may assume the role, and account scope. Policy language documentation states **acs:PrincipalARN** applies to RAM role ARNs and requires lowercase. Exceptions must not be used to justify bypassing owner/root account protections.
 
-## 8. Thiết kế cấu trúc guardrail theo môi trường
+## 8. Designing Guardrail Structure by Environment
 
-Một doanh nghiệp đang vận hành nhiều ứng dụng có thể chia theo **phân cấp thực sự cần kiểm soát**:
+An enterprise operating multiple applications can organize along **the hierarchy where control actually differs**:
 
-| Vị trí trong cây | Mục tiêu | Ví dụ kiểm soát | Người chịu trách nhiệm |
+| Tree location | Goal | Control examples | Responsible party |
 | --- | --- | --- | --- |
-| Root folder | Bảo vệ quy định chung toàn tổ chức | Không dừng ActionTrail, không xóa những cấu hình kiểm toán được bảo vệ | Nhóm bảo mật nền tảng |
-| Production | Giảm thay đổi nguy hiểm đối với tài nguyên vận hành | Kiểm soát thay đổi RAM và xóa tài nguyên nhạy cảm | Security + SRE + chủ ứng dụng |
-| Sandbox | Giảm chi phí và hạn chế mở bề mặt mạng | Chặn API tạo một số tài nguyên công khai, hạn chế purchase nếu phù hợp | Platform + FinOps |
-| Account chứa dữ liệu nhạy cảm | Giới hạn đặc thù của workload | Chỉ một số role được thực hiện API được phê duyệt | Data owner + Security |
+| Root folder | Protect organization-wide baselines | Prevent stopping ActionTrail, prevent deleting protected audit configs | Platform security team |
+| Production | Reduce dangerous changes to live resources | Control RAM changes and deletion of critical resources | Security + SRE + app owners |
+| Sandbox | Reduce cost and limit public network surface | Block APIs creating certain public resources, restrict purchases where suitable | Platform + FinOps |
+| Accounts with sensitive data | Workload-specific restrictions | Allow only certain roles to call approved APIs | Data owner + Security |
 
-Không cần tạo policy riêng cho mỗi developer; nên đặt rule chung ở folder, quy tắc đặc thù ở member và quyền công việc hàng ngày trong RAM. Việc dùng nhiều custom policy có giới hạn quota và kích thước tài liệu; hãy ưu tiên policy ngắn, có chủ đích và tên dễ tìm.
+Avoid creating separate Control Policies for every developer; place shared rules at folders, specific constraints on members, and day-to-day job permissions in RAM. Custom policies have quotas on count and document size; favor concise, purposeful policies with clear names.
 
-### Phân quyền quản trị
+### Administrative Privilege Separation
 
-- **Management account:** ít sử dụng cho workload; bảo vệ đăng nhập, MFA, hoạt động quyền cao và dấu vết audit. Dùng RAM principal được ủy quyền phù hợp cho các tác vụ hàng ngày.
-- **Platform/Security administrator:** quản lý chính sách tổ chức, được giám sát thay đổi và có quy trình xử lý sự cố/rollback.
-- **Member administrator:** vận hành tài nguyên trong member account với RAM tối thiểu, vẫn phải tuân theo guardrail.
-- **Automation role:** chỉ cấp Action cần thiết cho CI/CD hoặc provisioning; kiểm tra tác động của policy với role và các role phụ thuộc.
-- **Application runtime role:** chỉ gọi các API phục vụ ứng dụng, ví dụ đọc OSS object hoặc ghi log; không cấp quyền tổ chức hoặc quyền quản trị rộng.
+- **Management account:** Rarely used for workloads; protect sign-in, MFA, high-privilege operations, and audit trails. Use appropriately delegated RAM principals for routine tasks.
+- **Platform/Security administrator:** Manages organizational policies, with change monitoring and incident/rollback procedures.
+- **Member administrator:** Operates resources in member accounts with least-privilege RAM while remaining subject to guardrails.
+- **Automation role:** Grants only Actions required for CI/CD or provisioning; test policy impact on the role and dependent roles.
+- **Application runtime role:** Calls only APIs needed by the application, such as reading OSS objects or writing logs; never grant organizational or broad admin rights.
 
-Một guardrail không thay thế phân tách trách nhiệm. Nếu toàn bộ người dùng có thể thay đổi chính sách tổ chức thì guardrail mất tính độc lập; nếu đội ứng dụng không có đường xin cấp ngoại lệ được phê duyệt, họ có thể tìm cách vận hành ngoài quy trình.
+A guardrail does not replace separation of duties. If everyone can edit organizational policies, guardrails lose independence; if app teams lack an approved exception workflow, they may work around processes.
 
-## 9. Triển khai bằng console: từ thử nghiệm đến production
+## 9. Console Deployment: From Testing to Production
 
-Điều kiện chuẩn bị: Resource Directory đã tồn tại; bạn dùng **management account** hoặc principal được ủy quyền hợp lệ để quản trị Control Policy; đã chọn một member/folder thử nghiệm và có danh sách API cần kiểm chứng.
+Prerequisites: Resource Directory already exists; you operate from the **management account** or an authorized delegated principal for Control Policy administration; a test member/folder is selected; and you have a list of APIs to verify.
 
-**Bước 1 — Bật tính năng**
+**Step 1 — Enable the Feature**
 
-1. Đăng nhập **Resource Management console**.
-2. Vào **Resource Directory > Control Policy**.
-3. Chọn **Enable Control Policy**, xác nhận và kiểm tra trạng thái.
-4. Xác minh **FullAliyunAccess** hiện diện theo cơ chế mặc định để tránh giả định sai rằng custom policy đã tự hạn chế tất cả quyền.
+1. Sign in to the **Resource Management console**.
+2. Go to **Resource Directory > Control Policy**.
+3. Select **Enable Control Policy**, confirm, and verify status.
+4. Confirm **FullAliyunAccess** is present by default to avoid mistakenly assuming custom policies already restrict all permissions.
 
-**Bước 2 — Tạo custom policy**
+**Step 2 — Create a Custom Policy**
 
-1. Trong **Resource Directory > Control Policy**, chọn **Create Policy**.
-2. Chọn **Visual editor** hoặc **JSON**. Với ví dụ bài học, dùng JSON để thấy rõ Action và Effect.
-3. Nhập policy ở mục 7; đặt tên rõ phạm vi, ví dụ **guard-sandbox-no-selected-public-network-actions**.
-4. Kiểm tra tên Action, tài nguyên và condition theo tài liệu; chọn **OK**, điền tên/mô tả.
-5. Ghi lại người sở hữu, lý do, kết quả mong đợi và đường dẫn tài liệu phê duyệt.
+1. In **Resource Directory > Control Policy**, choose **Create Policy**.
+2. Choose **Visual editor** or **JSON**. For lesson examples, use JSON to clearly see Actions and Effects.
+3. Enter the policy from Section 7; give it a scope-descriptive name, e.g., **guard-sandbox-no-selected-public-network-actions**.
+4. Verify Action names, resources, and conditions against documentation; select **OK**, and fill in name/description.
+5. Record the owner, rationale, expected outcome, and approval document link.
 
-**Bước 3 — Gắn policy vào phạm vi nhỏ**
+**Step 3 — Attach the Policy to a Small Scope**
 
-1. Vào **Resource Directory > Management**.
-2. Chọn **Resource Organization View**, mở folder/member thử nghiệm.
-3. Tại tab **Policy**, chọn **Attach Policy** và chọn custom policy vừa tạo.
-4. Ghi lại thời điểm attach và account chịu tác động; việc gắn policy có thể phát huy hiệu lực ngay trên member/folder con.
+1. Go to **Resource Directory > Management**.
+2. Select **Resource Organization View** and open the test folder/member.
+3. Under the **Policy** tab, select **Attach Policy** and pick the custom policy just created.
+4. Record the attachment timestamp and affected accounts; attaching a policy can take effect immediately on descendant members/folders.
 
-**Bước 4 — Xác minh bằng RAM principal trong member**
+**Step 4 — Verify Using a RAM Principal in a Member**
 
-1. Dùng RAM role trong member thử nghiệm đã có quyền RAM phù hợp cho API kiểm tra.
-2. Thử API đúng với Action bị Deny **trên tài nguyên thử nghiệm không quan trọng** hoặc dùng công cụ xác minh quyền phù hợp nếu được hỗ trợ; xác nhận kết quả từ chối.
-3. Thực hiện API **không bị guardrail chặn** để chắc rằng hoạt động bình thường không bị ảnh hưởng.
-4. Kiểm tra ít nhất một member con khác nếu policy gắn vào folder.
-5. Kiểm tra kết quả ActionTrail và thông báo lỗi/API request ID khi cần xử lý sự cố.
+1. Use a RAM role in the test member that holds appropriate RAM permissions for the test API.
+2. Call the API matching the Denied Action **on a non-critical test resource** or use a supported permission-testing tool; confirm the denial result.
+3. Call an API **not blocked by the guardrail** to ensure normal operations are unaffected.
+4. Check at least one other child member if the policy was attached to a folder.
+5. Inspect ActionTrail records and error messages / API request IDs for troubleshooting readiness.
 
-**Bước 5 — Triển khai theo từng lớp**
+**Step 5 — Roll Out in Layers**
 
-Sau khi có bằng chứng, mở rộng từ member thử nghiệm sang folder phù hợp, theo dõi lỗi truy cập và quy trình công việc bị ảnh hưởng. Với policy đã gắn, **sửa nội dung policy có hiệu lực ngay trên các mục tiêu gắn**; thay đổi ở Root cần quy trình review chặt hơn. Lưu chính sách trong version control hoặc kho ADR đã duyệt để truy nguyên thay đổi.
+Once evidence is confirmed, expand from the test member to the target folder, monitoring access errors and affected workflows. For an attached policy, **editing its content takes effect immediately across all attached targets**; changes at Root require stricter review. Store policies in version control or an approved ADR repository to track changes.
 
-Không bật/tắt toàn bộ Control Policy như phương án rollback thường xuyên: việc tắt tính năng sẽ tháo các policy đang gắn trên folder/member và thay đổi ranh giới quyền rộng khắp tổ chức. Hãy chuẩn bị phương án gỡ **custom policy cụ thể** hoặc phục hồi bản JSON trước đó theo phạm vi được phê duyệt.
+Do not toggle the entire Control Policy feature on/off as a routine rollback mechanism: disabling the feature detaches active policies across folders/members and alters permission boundaries organization-wide. Prepare a plan to detach the **specific custom policy** or restore the prior JSON revision within the approved scope.
 
-## 10. Bảng kiểm thử trước khi phát hành
+## 10. Pre-Release Test Matrix
 
-Một bảng test tối thiểu nên bao gồm cả điều **phải bị chặn** và điều **phải còn hoạt động**:
+A minimal test table should verify both what **must be blocked** and what **must keep working**:
 
-| Tình huống | Account / principal | Kỳ vọng | Bằng chứng nên lưu |
+| Scenario | Account / principal | Expected result | Evidence to retain |
 | --- | --- | --- | --- |
-| Gọi Action bị Deny | RAM role có RAM Allow tương ứng trong Sandbox | AccessDenied do Control Policy | Action, principal, thời điểm, request ID |
-| Gọi API đọc dữ liệu hợp lệ | Cùng role, không bị Deny | Hoạt động bình thường nếu đủ RAM Allow | Kết quả API và quyền RAM đã dùng |
-| Gọi Action bị Deny tại folder cha | Member thuộc folder con | Bị từ chối theo kế thừa | Đường dẫn folder/member và policy hiệu lực |
-| Gọi API không bị policy giới hạn nhưng thiếu RAM Allow | RAM user hạn chế | AccessDenied | RAM policy đã kiểm tra |
-| Triển khai CI/CD và autoscaling | Automation role | Không bị chặn ngoài dự kiến | Log pipeline, tạo và cập nhật tài nguyên thử |
-| Sao lưu, giám sát, event integration | Role dịch vụ đang dùng | Các luồng thiết yếu vẫn chạy | Trạng thái job, metrics, sự kiện |
-| Di chuyển account sang folder thử nghiệm khác | Member được kiểm soát | Policy kế thừa thay đổi theo đường dẫn mới | Bảng trước/sau và kết quả kiểm tra |
+| Call Denied Action | RAM role with matching RAM Allow in Sandbox | AccessDenied due to Control Policy | Action, principal, timestamp, request ID |
+| Call valid read API | Same role, not Denied | Succeeds normally if RAM Allow exists | API result and RAM permissions used |
+| Call Action Denied at parent folder | Member under child folder | Denied by inheritance | Folder/member path and effective policies |
+| Call API not restricted by Control Policy but lacking RAM Allow | Restricted RAM user | AccessDenied | Inspected RAM policy |
+| CI/CD deployment and autoscaling | Automation role | Not unexpectedly blocked | Pipeline logs, test resource creation/updates |
+| Backups, monitoring, event integration | Active service roles | Essential flows continue running | Job status, metrics, events |
+| Move account to another test folder | Controlled member | Inherited policies change per new path | Before/after table and verification results |
 
-**Chú ý an toàn trong kiểm thử:** không cố thực hiện lệnh xóa hoặc dừng log thật chỉ để xem policy có chặn hay không. Dùng tài nguyên giả lập/thử nghiệm, cơ chế đánh giá quyền của nền tảng khi có, hoặc phép thử được phê duyệt với thao tác có thể phục hồi.
+**Testing safety note:** Do not attempt real destructive deletes or disable live logging just to verify whether a policy blocks them. Use dummy/test resources, platform permission evaluation tools where available, or approved reversible tests.
 
-## 11. Troubleshooting: vì sao vẫn được phép hoặc bị từ chối?
+## 11. Troubleshooting: Why Is It Still Allowed or Denied?
 
-### Tình huống A — Đã gắn custom policy nhưng API vẫn chạy
+### Scenario A — Custom Policy Attached, Yet API Still Runs
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. Policy có chứa **Deny khớp** đúng Action, Resource, Condition hay chỉ chứa Allow?
-2. Policy đã **attach** vào đúng member hoặc folder tổ tiên chưa?
-3. Member có còn ở đúng nhánh hay vừa được **move** sang folder khác?
-4. Request có thực sự đến từ **RAM user/role trong member**, hay là management account, member owner/root hoặc service-linked role?
-5. Action hoặc engine/phiên bản dịch vụ đó có hỗ trợ Control Policy không? Một số dịch vụ có giới hạn hỗ trợ theo sản phẩm hoặc phiên bản.
-6. Có hành động khác với tên gần giống đang được gọi? Đối chiếu API thật trong log/tracing.
+1. Does the policy contain a **matching Deny** for the exact Action, Resource, and Condition, or only an Allow?
+2. Is the policy **attached** to the right member or ancestor folder?
+3. Is the member still on the expected branch, or was it recently **moved** to another folder?
+4. Did the request truly come from a **RAM user/role inside the member**, or from the management account, member owner/root, or a service-linked role?
+5. Does that Action or service engine/version support Control Policy? Some services have product- or version-specific support limits.
+6. Is a different action with a similar name being called? Check the actual API in logs/traces.
 
-Không kết luận policy vô hiệu chỉ từ một lần test bằng tài khoản có quyền đặc biệt.
+Never conclude a policy is ineffective from a single test performed with a privileged exempt account.
 
-### Tình huống B — RAM role có Allow nhưng vẫn AccessDenied
+### Scenario B — RAM Role Has Allow, Yet Still Gets AccessDenied
 
-Kiểm tra policy tại **member, folder cha và Root**. Một Deny ở bất kỳ cấp nào đủ để chặn. Với mô hình allowlist, có thể thiếu Allow cho Action hoặc quyền phụ thuộc ở một cấp. Sau đó mới kiểm tra RAM permission, session policy và quyền theo tài nguyên.
+Inspect policies at the **member, parent folders, and Root**. A single Deny at any level suffices to block. In an allowlist model, an Allow for the Action or a dependent permission may be missing at one level. Check RAM permissions, session policies, and resource policies next.
 
-Ví dụ console đôi khi cần quyền đọc/list tài nguyên để hiển thị danh sách trước khi thực hiện hành động chính. Nếu allowlist chỉ cho API tạo/sửa nhưng thiếu API Describe/List, trang console có thể báo lỗi dù API nghiệp vụ tương ứng được phép.
+For example, consoles sometimes require read/list permissions to display resource lists before performing the main action. If an allowlist permits only create/modify APIs without Describe/List APIs, the console page may show errors even though the core business API is allowed.
 
-### Tình huống C — Sau khi siết policy, workload tự động bị lỗi
+### Scenario C — After Tightening Policy, Automated Workloads Fail
 
-Một số dịch vụ Alibaba Cloud gọi API qua **service role** hoặc RAM role do ứng dụng assume. Nếu role đó không phải service-linked role được loại trừ, guardrail có thể ngăn thao tác thiết yếu. Cách xử lý là:
+Some Alibaba Cloud services call APIs via a **service role** or an application-assumed RAM role. If that role is not an exempt service-linked role, a guardrail may block essential actions. Resolution:
 
-1. Xác định API, role ARN, account và điều kiện thực sự của request.
-2. Phân biệt **service-linked role** với RAM service role thường.
-3. Thu hẹp rule Deny hoặc tạo ngoại lệ role được duyệt bằng condition hỗ trợ, chỉ khi cần và có đủ bằng chứng.
-4. Kiểm thử lại toàn bộ chuỗi phụ thuộc và cập nhật tài liệu ngoại lệ.
+1. Identify the exact API, role ARN, account, and request conditions.
+2. Distinguish a **service-linked role** from a regular RAM service role.
+3. Narrow the Deny rule or add an exception for the approved role via supported conditions, only when necessary and backed by evidence.
+4. Re-test the entire dependency chain and update exception documentation.
 
-**Không mặc định bỏ toàn bộ Deny** khi pipeline gặp lỗi. Một ngoại lệ rộng có thể khiến hệ thống tự động có nhiều quyền vượt mức cần thiết.
+**Never blindly remove the entire Deny** when a pipeline fails. A broad exception can leave automated systems with excessive permissions.
 
-### Tình huống D — Có bản ghi log nhưng không rõ policy nào đã gây Deny
+### Scenario D — Log Record Exists, Yet Unclear Which Policy Caused Deny
 
-Ghi lại **account ID, RAM principal ARN, Action, Resource ARN, thời gian, request ID**, đường dẫn member trong Resource Directory, nội dung policy tại từng cấp và RAM policies liên quan. Đối chiếu bản JSON đã deploy với bản được phê duyệt; ActionTrail và thông tin API hỗ trợ truy vết nhưng không nên giả định mọi dịch vụ đều ghi đủ nguyên nhân từ chối.
+Record the **account ID, RAM principal ARN, Action, Resource ARN, timestamp, request ID**, the member's path in Resource Directory, policy contents at each level, and relevant RAM policies. Compare the deployed JSON with the approved version; ActionTrail and API responses help trace issues, though you should not assume every service logs full denial reasons.
 
-## 12. Giới hạn cần biết khi thiết kế quản trị
+## 12. Limits to Know When Designing Governance
 
-1. **Không cấp quyền:** **FullAliyunAccess** ở Control Policy không đồng nghĩa RAM user có toàn quyền. Muốn gọi API, vẫn cần quyền RAM và các điều kiện khác.
-2. **Không áp dụng cho management account, member owner/root và service-linked role:** phải có kiểm soát tài khoản, quyền và vận hành riêng. Một số **service role thông thường** vẫn chịu ảnh hưởng, cần phân biệt bằng ARN và mô tả dịch vụ.
-3. **Không phải tất cả dịch vụ đều tích hợp giống nhau:** tài liệu Resource Directory công bố các giới hạn theo dịch vụ/phiên bản; không coi một Deny là bảo vệ tổng thể nếu API cụ thể chưa được xác nhận.
-4. **Policy không có khả năng phát hiện/sửa cấu hình sai chuẩn:** nó chặn các lời gọi được kiểm soát. Dùng cơ chế kiểm tra tài nguyên và giám sát liên tục để phát hiện cấu hình đã tồn tại.
-5. **Guardrail không đồng nghĩa với quota hoặc budget:** cần ngân sách, cảnh báo chi phí, quản lý quota và đánh giá sử dụng riêng.
-6. **Mọi thay đổi kế thừa đều có tác động:** attach, detach, sửa nội dung hoặc di chuyển member có thể thay đổi quyền trong toàn nhánh.
-7. **Có giới hạn số lượng policy, kích thước policy và số policy gắn:** tra quota đang áp dụng thay vì tạo vô hạn policy nhỏ.
-8. **Deny bằng wildcard dễ khóa nhầm:** dùng tên API cụ thể khi có thể; với điều kiện/ARN, kiểm tra từng sản phẩm, loại tài nguyên và principal.
+1. **Does not grant permissions:** **FullAliyunAccess** in Control Policy does not mean RAM users have full permissions. Calling APIs still requires RAM permissions and other checks.
+2. **Does not apply to management account, member owner/root, or service-linked roles:** Separate account, permission, and operational controls are required. Some **standard service roles** are still affected; distinguish them by ARN and service docs.
+3. **Not all services integrate identically:** Resource Directory docs list per-service/version limits; do not treat a Deny as blanket protection unless the specific API is confirmed.
+4. **Policies cannot detect or fix existing misconfigurations:** They intercept controlled API calls. Use resource auditing tools and continuous monitoring to catch existing drift.
+5. **Guardrails do not equal quotas or budgets:** Separate budgets, cost alerts, quota management, and usage reviews are required.
+6. **All inheritance changes carry blast radius:** Attaching, detaching, editing policy text, or moving members can change permissions across an entire branch.
+7. **Limits exist on policy count, policy size, and attachment count:** Check active quotas instead of creating unlimited tiny policies.
+8. **Wildcard Denys easily lock out unintended operations:** Prefer explicit API names; for conditions/ARNs, verify per product, resource type, and principal.
 
-## 13. Case study: quản trị một nền tảng bán hàng
+## 13. Case Study: Governing an E-Commerce Platform
 
-**Bối cảnh:** doanh nghiệp bán hàng đang xây dựng frontend tại OSS/CDN, backend ECS/ACK, database RDS, xử lý sự kiện bằng Function Compute/EventBridge và thu thập metric/log. Tài khoản **shop-prod** thuộc folder Production; **shop-dev** thuộc folder Sandbox; **audit-account** thuộc folder Security.
+**Context:** An e-commerce company runs its frontend on OSS/CDN, backend on ECS/ACK, database on RDS, event processing on Function Compute/EventBridge, and collects metrics/logs. Account **shop-prod** is in the Production folder; **shop-dev** is in Sandbox; **audit-account** is in Security.
 
-**Yêu cầu doanh nghiệp:**
+**Business requirements:**
 
-- Không cho developer hoặc automation thông thường dừng một số cơ chế ghi ActionTrail.
-- Hạn chế một số thao tác cấp hạ tầng mạng công khai ở Sandbox để giảm rủi ro và chi phí.
-- Đội production vẫn cần tạo ECS, cập nhật image, kết nối RDS và sử dụng OSS theo quyền RAM được duyệt.
-- Role thu thập audit và những tích hợp bắt buộc phải tiếp tục hoạt động.
+- Do not allow developers or routine automation to stop certain ActionTrail logging mechanisms.
+- Restrict certain public network infrastructure APIs in Sandbox to reduce risk and cost.
+- The production team still needs to create ECS instances, update images, connect to RDS, and use OSS per approved RAM permissions.
+- Audit collection roles and mandatory integrations must continue working.
 
-**Phương án:**
+**Approach:**
 
-1. Đặt **Guard-ActionTrail** tại Root folder để chặn các Action cần bảo vệ; kiểm thử các service role bị ảnh hưởng trước khi đưa vào tổ chức.
-2. Đặt **Guard-Sandbox-PublicNetwork** tại folder Sandbox để chặn tập API tạo kết nối mạng công khai đã được liệt kê và xác minh.
-3. Giữ RAM policy của từng đội theo least privilege cho ECS, RDS, OSS, VPC, ACK và dịch vụ khác; không dùng Control Policy để cấp các quyền đó.
-4. Dùng quy trình thay đổi được phê duyệt cho ngoại lệ cấp cao, ghi rõ role, phạm vi và thời hạn.
-5. Dùng ActionTrail/CloudMonitor và theo dõi hóa đơn để phát hiện hoạt động không mong muốn ngoài khả năng của guardrail.
+1. Attach **Guard-ActionTrail** at the Root folder to block protected Actions; test affected service roles before organization-wide rollout.
+2. Attach **Guard-Sandbox-PublicNetwork** at the Sandbox folder to block the listed and verified public-network creation APIs.
+3. Keep each team's RAM policies following least privilege for ECS, RDS, OSS, VPC, ACK, and other services; do not use Control Policy to grant those permissions.
+4. Use an approved change process for high-level exceptions, recording role, scope, and expiration.
+5. Use ActionTrail/CloudMonitor and billing monitoring to detect unwanted activity outside guardrail coverage.
 
-Ma trận kết quả dự kiến:
+Expected result matrix:
 
-| Yêu cầu API | shop-dev | shop-prod | Giải thích |
+| API request | shop-dev | shop-prod | Explanation |
 | --- | --- | --- | --- |
-| Dừng ActionTrail bằng RAM role thường | Chặn | Chặn | Deny kế thừa từ Root |
-| Tạo EIP bằng API bị chặn trong Sandbox | Chặn | Tùy RAM và kiểm soát khác | Chỉ nhánh Sandbox nhận Deny này |
-| Đọc thông tin ECS | Tùy RAM | Tùy RAM | Không có Control Policy nào tự cấp quyền |
-| Gọi API RDS của ứng dụng | Tùy RAM, điều kiện dịch vụ | Tùy RAM, điều kiện dịch vụ | Phải xét đầy đủ permissions của workload |
-| Quản trị từ management account | Ngoài phạm vi Control Policy của member | Ngoài phạm vi Control Policy của member | Bảo vệ bằng kiểm soát riêng đối với management account |
+| Stop ActionTrail using regular RAM role | Blocked | Blocked | Deny inherited from Root |
+| Create EIP via Sandbox-blocked API | Blocked | Depends on RAM & other controls | Only Sandbox branch receives this Deny |
+| Read ECS information | Depends on RAM | Depends on RAM | No Control Policy grants permissions |
+| Call application RDS APIs | Depends on RAM, service conditions | Depends on RAM, service conditions | Must evaluate full workload permissions |
+| Administration from management account | Outside member Control Policy scope | Outside member Control Policy scope | Protected by separate management account controls |
 
-**Đánh giá thành công** không chỉ là số API bị từ chối. Cần đo thêm tỷ lệ pipeline thành công sau rollout, số yêu cầu ngoại lệ, thời gian xử lý sự cố phân quyền, độ phủ policy trên member dự kiến, các lần thay đổi không qua phê duyệt và chi phí vận hành.
+**Evaluating success** goes beyond counting denied API calls. Measure post-rollout pipeline success rates, number of exception requests, permission-incident resolution time, policy coverage across target members, unapproved changes, and operational overhead.
 
-## 14. Bài thực hành
+## 14. Practice Exercise
 
-Thiết kế chính sách theo tình huống sau:
+Design policies for the following scenario:
 
-> Một tổ chức có Root folder, folder Production gồm hai member, folder Sandbox gồm ba member. Tất cả workload cần ActionTrail. Dự án Sandbox chỉ được tạo các thành phần mạng công khai qua quy trình review. Một role CI/CD cần quyền tạo ECS, OSS và cập nhật ứng dụng; một role vận hành được ủy quyền có nhiệm vụ bảo trì hệ thống giám sát.
+> An organization has a Root folder, a Production folder with two members, and a Sandbox folder with three members. All workloads require ActionTrail. Sandbox projects may only create public network components through a review process. A CI/CD role needs permission to create ECS/OSS and update applications; an authorized operations role is responsible for maintaining the monitoring system.
 
-**Yêu cầu đầu ra:**
+**Required outputs:**
 
-1. Vẽ cây Resource Directory và ghi tại mỗi folder/member các guardrail sẽ có hiệu lực.
-2. Chọn một hành động bảo vệ audit và một hành động hạn chế mạng trong Sandbox. Giải thích vì sao chọn **Deny** hoặc **Allow**.
-3. Viết hai policy JSON độc lập và chỉ rõ Action, Resource, Condition nếu cần. Kiểm tra tên Action theo tài liệu chính thức.
-4. Lập ma trận kết quả cho **RAM role có Allow**, **RAM role thiếu Allow**, **role CI/CD**, **member owner/root**.
-5. Viết quy trình thử trên một member Sandbox; nêu hai phép kiểm tra không bị chặn và đường khôi phục policy nếu phát sinh lỗi.
-6. Phân biệt cách phát hiện tài nguyên đã tồn tại vi phạm chuẩn với cách chặn API tạo/chỉnh sửa tài nguyên.
+1. Draw the Resource Directory tree and note which guardrails take effect at each folder/member.
+2. Choose one audit-protection action and one Sandbox network-restriction action. Explain why **Deny** or **Allow** is chosen.
+3. Write two standalone JSON policies specifying Action, Resource, and Condition if needed. Verify Action names against official documentation.
+4. Build an outcome matrix for **RAM role with Allow**, **RAM role without Allow**, **CI/CD role**, and **member owner/root**.
+5. Write a test procedure on one Sandbox member; list two non-blocked verification checks and a policy rollback path if errors occur.
+6. Distinguish detecting existing non-compliant resources from blocking API calls that create/modify resources.
 
-**Gợi ý đánh giá:** một bài đạt yêu cầu phải có bảng kế thừa rõ ràng; chính sách JSON hợp lệ; giải thích đúng **Control Policy không tự cấp quyền**; đề cập ngoại lệ phạm vi, service role, thử nghiệm ở nhánh nhỏ và kiểm soát rollback.
+**Evaluation criteria:** A passing submission includes a clear inheritance table; valid JSON policies; accurate explanation that **Control Policy does not grant permissions**; coverage of scope exemptions, service roles, small-branch testing, and rollback controls.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Nếu một RAM role có policy FullAccess nhưng folder cha gắn Deny cho một Action, role có gọi được Action đó không? **Không**, Deny ở folder cha được ưu tiên.
-2. Nếu custom Control Policy chỉ có Allow cho ECS, role chưa được RAM cấp quyền ECS có tạo instance được không? **Không**, Control Policy không cấp quyền.
-3. Policy gắn ở Production có tự ảnh hưởng đến Sandbox là nhánh anh em không? **Không**, trừ khi còn có policy ở cấp tổ tiên hoặc member.
-4. Vì sao service-linked role không bị đánh giá giống RAM role thông thường? Vì Alibaba Cloud liệt kê nó là **ngoại lệ phạm vi Control Policy**; vẫn phải kiểm soát tích hợp và quyền liên quan bằng cơ chế khác.
-5. Vì sao không nên thử guardrail bằng cách tắt ActionTrail production? Vì nếu cấu hình policy sai, thao tác thực có thể làm mất khả năng ghi audit; cần dùng môi trường thử và cách kiểm chứng an toàn.
-6. Khi di chuyển member từ Sandbox sang Production, cần kiểm tra gì? Chính sách kế thừa mới, RAM/automation, kết nối và các luồng vận hành chịu ảnh hưởng.
+1. If a RAM role has a FullAccess policy, but its parent folder attaches a Deny for an Action, can the role call that Action? **No**, the parent folder's Deny takes precedence.
+2. If a custom Control Policy has only an Allow for ECS, can a role not granted ECS permissions in RAM create an instance? **No**, Control Policies do not grant permissions.
+3. Does a policy attached to Production automatically affect the sibling Sandbox branch? **No**, unless another policy exists at an ancestor level or on the member.
+4. Why isn't a service-linked role evaluated the same way as a regular RAM role? Because Alibaba Cloud lists it as a **Control Policy scope exemption**; integrations and related permissions must still be governed via other mechanisms.
+5. Why shouldn't you test guardrails by shutting down production ActionTrail? Because if the policy is misconfigured, the live action could break audit logging; use a test environment and safe verification methods.
+6. When moving a member from Sandbox to Production, what must be checked? New inherited policies, RAM/automation, connectivity, and affected operational flows.
 
-## 16. Tài liệu chính thức
+## 16. Official Documentation
 
-Các đường dẫn sau dùng để đối chiếu khi triển khai; ưu tiên tài liệu mới nhất và khả năng dịch vụ trong Region/tài khoản thực tế:
+Use the links below for verification during implementation; prioritize current documentation and actual service capabilities in your Region/account:
 
-- [Resource Directory – Overview of Control Policy](https://www.alibabacloud.com/help/en/resource-management/resource-directory/user-guide/control-policy-overview): mục đích, cách đánh giá, phạm vi và ngoại lệ.
-- [Enable Control Policy](https://www.alibabacloud.com/help/en/resource-management/resource-directory/user-guide/enable-the-control-policy-feature): bật tính năng, FullAliyunAccess mặc định.
-- [Create a custom Control Policy](https://www.alibabacloud.com/help/en/resource-management/resource-directory/user-guide/create-a-custom-access-control-policy): tạo bằng Visual editor hoặc JSON.
+- [Resource Directory – Overview of Control Policy](https://www.alibabacloud.com/help/en/resource-management/resource-directory/user-guide/control-policy-overview): purpose, evaluation, scope, and exemptions.
+- [Enable Control Policy](https://www.alibabacloud.com/help/en/resource-management/resource-directory/user-guide/enable-the-control-policy-feature): enabling the feature, default FullAliyunAccess.
+- [Create a custom Control Policy](https://www.alibabacloud.com/help/en/resource-management/resource-directory/user-guide/create-a-custom-access-control-policy): creating via Visual editor or JSON.
 - [Access Control Policy language](https://www.alibabacloud.com/help/en/resource-management/resource-directory/user-guide/languages-of-access-control-policies): Effect, Action/NotAction, Resource, Condition.
-- [Examples of custom Control Policies](https://www.alibabacloud.com/help/en/resource-management/resource-directory/user-guide/examples-of-custom-access-control-policies): mẫu về RAM, ActionTrail, ECS, VPC và resource sharing.
-- [Attach a custom Control Policy](https://www.alibabacloud.com/help/en/resource-management/resource-directory/user-guide/attach-a-custom-access-control-policy): gắn policy vào folder/member.
-- [Use an Allow-type Control Policy to define accessible cloud services](https://www.alibabacloud.com/help/en/resource-management/resource-directory/use-cases/use-access-control-policies-to-define-services-that-can-be-accessed-by-an-enterprise): allowlist dịch vụ và policy mặc định.
-- [Move a member](https://www.alibabacloud.com/help/en/resource-management/resource-directory/user-guide/move-a-member): ảnh hưởng của việc chuyển folder.
-- [RAM policy evaluation process](https://www.alibabacloud.com/help/en/ram/policy-evaluation-process): các lớp đánh giá quyền.
-- [Best practices for management account](https://www.alibabacloud.com/help/en/resource-management/resource-directory/use-cases/resource-directory-management-account-best-practices): bảo vệ account quyền cao.
-- [Resource Management limits](https://www.alibabacloud.com/help/en/resource-management/product-overview/limits): quota folder, member và số lượng/kích thước custom policy.
+- [Examples of custom Control Policies](https://www.alibabacloud.com/help/en/resource-management/resource-directory/user-guide/examples-of-custom-access-control-policies): samples for RAM, ActionTrail, ECS, VPC, and resource sharing.
+- [Attach a custom Control Policy](https://www.alibabacloud.com/help/en/resource-management/resource-directory/user-guide/attach-a-custom-access-control-policy): attaching policies to folders/members.
+- [Use an Allow-type Control Policy to define accessible cloud services](https://www.alibabacloud.com/help/en/resource-management/resource-directory/use-cases/use-access-control-policies-to-define-services-that-can-be-accessed-by-an-enterprise): service allowlists and default policy.
+- [Move a member](https://www.alibabacloud.com/help/en/resource-management/resource-directory/user-guide/move-a-member): impact of moving folders.
+- [RAM policy evaluation process](https://www.alibabacloud.com/help/en/ram/policy-evaluation-process): permission evaluation layers.
+- [Best practices for management account](https://www.alibabacloud.com/help/en/resource-management/resource-directory/use-cases/resource-directory-management-account-best-practices): securing the high-privilege account.
+- [Resource Management limits](https://www.alibabacloud.com/help/en/resource-management/product-overview/limits): quotas for folders, members, and custom policy count/size.
 
-**Kết luận thực hành:** xác định guardrail từ rủi ro, đặt đúng cấp trong Resource Directory, kiểm tra đầy đủ principal và API, gắn thử ở phạm vi nhỏ, theo dõi ứng dụng rồi mới nhân rộng. Hãy lưu chính sách cùng lý do và bằng chứng kiểm thử để đội vận hành có thể đánh giá tác động khi thay đổi tổ chức hoặc dịch vụ.
+**Practical takeaway:** Derive guardrails from risks, place them at the right Resource Directory level, verify all principals and APIs, test on a small scope, monitor applications, and only then expand. Store policies along with rationale and test evidence so operations teams can assess impact whenever organization structure or services change.

@@ -1,41 +1,41 @@
-# Nhận diện scattering và tangling trong chương trình mẫu
+# Identifying scattering and tangling in a sample program
 
-Một trong những lý do quan trọng để tìm hiểu **lập trình hướng khía cạnh (aspect-oriented programming, AOP)** là nhận ra khi nào các chức năng xuyên suốt bị phân tán ở nhiều vị trí và bị trộn với nghiệp vụ. Hai hiện tượng thường được nhắc đến là **scattering** và **tangling**. Chúng khác nhau nhưng thường cùng tồn tại: một yêu cầu như ghi audit có thể xuất hiện ở hàng chục phương thức (scattering), trong khi ở từng phương thức, audit lại xen giữa kiểm tra đầu vào, tính toán và trả kết quả (tangling).
+One of the most important reasons to learn **aspect-oriented programming (AOP)** is to recognize when cross-cutting functionality is scattered across multiple places and mixed with business logic. Two commonly cited phenomena are **scattering** and **tangling**. They are distinct yet often coexist: a requirement such as audit logging may appear across dozens of methods (scattering), while inside each method, auditing is interleaved with input validation, computation, and returning results (tangling).
 
-Bài học này là một **bài tập tổng hợp**. Bạn sẽ đọc chương trình Java 17+ chạy được, xác định các concern, đánh dấu bằng chứng scattering/tangling, phân tích rủi ro bảo trì, đề xuất điểm chặn (*join point*) và điều kiện chọn (*pointcut*), rồi so sánh hành vi trước/sau khi tách xử lý xuyên suốt bằng một proxy minh họa. Mục tiêu không phải biến mọi đoạn code trùng lặp thành aspect: chỉ chọn tách khi đó thật sự là một *cross-cutting concern* và cấu trúc mới bảo toàn các yêu cầu chức năng.
+This lesson is a **capstone exercise**. You will read a runnable Java 17+ program, identify its concerns, mark evidence of scattering/tangling, analyze maintenance risks, propose interception points (*join points*) and selection conditions (*pointcuts*), and compare behavior before and after separating cross-cutting handling using an illustrative proxy. The goal is not to turn every piece of duplicated code into an aspect: only extract something when it is genuinely a *cross-cutting concern* and the new structure preserves all functional requirements.
 
-## 1. Phân biệt chính xác hai hiện tượng
+## 1. Precisely distinguishing the two phenomena
 
-**Concern** là một trách nhiệm hoặc yêu cầu mà chương trình phải đáp ứng, ví dụ tính giá hóa đơn, kiểm tra tồn kho, ghi sự kiện kiểm toán, theo dõi thời gian xử lý hay xác thực quyền truy cập.
+A **concern** is a responsibility or requirement that a program must fulfill, such as calculating invoice prices, checking inventory, recording audit events, tracking processing time, or validating access permissions.
 
-**Scattering (phân tán)** xuất hiện khi **cùng một concern** phải được triển khai hoặc sửa ở **nhiều vị trí khác nhau** của codebase. Ví dụ mọi thao tác thay đổi dữ liệu đều tự ghi hai dòng audit; khi đổi cấu trúc sự kiện audit phải sửa trên hàng chục lớp.
+**Scattering** occurs when **the same concern** must be implemented or modified in **many different places** across a codebase. For example, every data-mutating operation manually writes two audit lines; when the audit event structure changes, dozens of classes must be edited.
 
-**Tangling (đan xen)** xuất hiện khi **nhiều concern riêng biệt bị trộn vào cùng một đơn vị mã**, thường cùng phương thức hoặc lớp, khiến luồng nghiệp vụ bị ngắt bởi logging, audit, xử lý quyền hoặc cơ chế hạ tầng.
+**Tangling** occurs when **multiple distinct concerns are mixed into the same unit of code**, usually the same method or class, causing the business flow to be interrupted by logging, auditing, permission checks, or infrastructure mechanisms.
 
-Để ghi nhớ:
+To remember:
 
-| Thuộc tính | Scattering | Tangling |
+| Attribute | Scattering | Tangling |
 |---|---|---|
-| Góc quan sát | Một concern trải rộng ra nhiều chỗ | Nhiều concern đan trong một chỗ |
-| Câu hỏi nhận diện | “Muốn đổi concern này phải sửa bao nhiêu vị trí?” | “Phương thức này đang xử lý bao nhiêu trách nhiệm?” |
-| Ví dụ | `TRACE begin/end` lặp trong 20 service | `TRACE`, kiểm tra input, tính tiền, `AUDIT` nằm trong cùng phương thức |
-| Rủi ro thường thấy | Sửa thiếu, không đồng nhất hành vi, khó thay chính sách | Khó hiểu luồng chính, khó kiểm thử riêng, dễ sai thứ tự xử lý |
-| Hướng cải thiện | Gom chính sách xuyên suốt về nơi thống nhất | Tách xử lý xuyên suốt khỏi logic nghiệp vụ |
-| Điều cần bảo vệ | Không bỏ sót điểm nghiệp vụ phải chặn | Không đổi thứ tự tác dụng phụ, outcome hoặc ngoại lệ |
+| Perspective | One concern spread across many places | Many concerns intertwined in one place |
+| Diagnostic question | “How many places must be edited to change this concern?” | “How many responsibilities is this method handling?” |
+| Example | `TRACE begin/end` repeated in 20 services | `TRACE`, input validation, pricing, and `AUDIT` inside the same method |
+| Common risks | Missed edits, inconsistent behavior, hard to change policy | Hard to understand main flow, hard to test in isolation, easy to break execution order |
+| Improvement direction | Consolidate cross-cutting policy into a unified place | Separate cross-cutting handling from business logic |
+| What must be protected | Do not miss any business point that must be intercepted | Do not alter the order of side effects, outcomes, or exceptions |
 
-**Không phải cứ xuất hiện hai dòng giống nhau là scattering đáng tách bằng AOP.** Công thức nghiệp vụ hoặc điều kiện đầu vào trùng nhau có thể thuộc một hàm domain chung, value object hoặc policy domain, không phải aspect. **Không phải phương thức dài nào cũng tangling:** độ dài là tín hiệu đọc mã, còn tangling liên quan ranh giới trách nhiệm.
+**Not every two identical lines constitute scattering worth extracting with AOP.** Duplicated business formulas or input conditions may belong to a shared domain function, value object, or domain policy, not an aspect. **Not every long method is tangling:** length is a readability signal, whereas tangling concerns responsibility boundaries.
 
-## 2. Chương trình mẫu: hai nghiệp vụ cùng lặp tracing và audit
+## 2. Sample program: two business operations duplicating tracing and auditing
 
-Tình huống: một hệ thống có dịch vụ lập hóa đơn và dịch vụ giữ hàng. Mỗi phương thức cần làm ba nhóm việc:
+Scenario: a system has an invoicing service and a stock reservation service. Each method needs to perform three groups of tasks:
 
-1. **Nghiệp vụ:** kiểm tra số lượng và tính tổng tiền hoặc số hàng còn lại.
-2. **Tracing:** in dấu thời điểm đi vào/đi ra để quan sát đường gọi.
-3. **Audit thành công:** ghi sự kiện khi thao tác nghiệp vụ hoàn tất bình thường.
+1. **Business logic:** validate quantities and calculate total price or remaining stock.
+2. **Tracing:** print entry/exit timestamps or markers to observe the call path.
+3. **Success auditing:** record an event when the business operation completes normally.
 
-Trong phiên bản đầu, mỗi dịch vụ tự viết các thao tác tracing và audit. Mã cố ý không sử dụng bất kỳ công cụ AOP nào để người học nhận diện từ cấu trúc Java thông thường.
+In the initial version, each service manually writes the tracing and auditing operations. The code intentionally avoids any AOP tool so learners can identify the issues from plain Java structure.
 
-Tạo tệp `ScatteringTanglingBefore.java`:
+Create the file `ScatteringTanglingBefore.java`:
 
 ```java
 public class ScatteringTanglingBefore {
@@ -93,14 +93,14 @@ public class ScatteringTanglingBefore {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac ScatteringTanglingBefore.java
 java ScatteringTanglingBefore
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 TRACE invoice.enter
@@ -116,105 +116,105 @@ TRACE stock.exit
 Error: units out of range
 ```
 
-**Đọc luồng thực thi trước khi trả lời.** Khi `issue(3)` thành công, audit được in sau phép tính, còn `finally` in dấu thoát trước khi caller nhận kết quả. Khi `reserve(25)` ném ngoại lệ, audit thành công **không được in**, nhưng dấu thoát vẫn được in vì `finally` chạy cả trên đường lỗi. Các chi tiết này là hợp đồng cần bảo toàn nếu tái cấu trúc.
+**Read the execution flow before answering.** When `issue(3)` succeeds, the audit is printed after the calculation, while `finally` prints the exit trace before the caller receives the result. When `reserve(25)` throws an exception, the success audit is **not printed**, yet the exit trace is still printed because `finally` runs on the failure path as well. These details form the contract that must be preserved when refactoring.
 
-## 3. Bài tập A: đánh dấu concern trên mã gốc
+## 3. Exercise A: marking concerns on the original code
 
-Không đọc đáp án ở phần tiếp theo trước khi tự trả lời:
+Do not read the solution in the next section before answering on your own:
 
-1. Trong mỗi phương thức, xác định concern nghiệp vụ và các concern hỗ trợ. Chúng có độc lập về ý định thay đổi không?
-2. Hai nhóm dòng nào minh họa **scattering** giữa `InvoiceService` và `StockService`?
-3. Dòng nào trong `issue()` cho thấy **tangling**? Nếu xóa riêng tracing thì còn những concern nào cùng nằm trong phương thức?
-4. Tại sao `I2` và `S2` chưa đủ để kết luận “validation là scattering nên phải chuyển hết sang advice”?
-5. Nếu đổi định dạng audit thành JSON, phải xem xét những vị trí nào của phiên bản hiện tại? Nếu thêm dịch vụ thứ ba, rủi ro sao chép là gì?
-6. Đường lỗi `reserve(25)` có audit thành công hay không? Có tracing thoát không? Vì sao câu trả lời quan trọng?
-7. Hãy chỉ ra một thay đổi tưởng là tái cấu trúc nhưng **làm đổi kết quả quan sát được** của chương trình.
-8. Liệu AOP có thể gom tracing và audit mà không xóa kiểm tra input của domain không? Đề xuất phạm vi pointcut thích hợp.
+1. In each method, identify the business concern and the supporting concerns. Are they independent in their reasons to change?
+2. Which two groups of lines illustrate **scattering** between `InvoiceService` and `StockService`?
+3. Which lines in `issue()` demonstrate **tangling**? If tracing alone were removed, which concerns would still remain inside the method?
+4. Why are `I2` and `S2` insufficient to conclude that “validation is scattering so all of it must be moved into advice”?
+5. If the audit format changes to JSON, which places in the current version must be inspected? If a third service is added, what is the risk of copy-pasting?
+6. Does the error path `reserve(25)` produce a success audit? Does it produce an exit trace? Why is the answer important?
+7. Point out a change that looks like a refactoring yet **alters the observable output** of the program.
+8. Can AOP consolidate tracing and auditing without removing domain input checks? Propose an appropriate pointcut scope.
 
-Hãy trình bày đáp án dưới dạng bảng gồm **concern — bằng chứng — nhiều nơi hay trộn cùng nơi — yêu cầu hành vi**. Cách làm này buộc nhận diện bằng chứng trên mã nguồn thay vì chỉ gọi tên khái niệm.
+Present your answers as a table with **concern — evidence — multiple places or mixed in one place — behavioral requirement**. This approach forces you to cite evidence in the source code rather than merely naming concepts.
 
-## 4. Đáp án phân tích chương trình mẫu
+## 4. Solution analysis of the sample program
 
-### 4.1. Phân loại các dòng
+### 4.1. Line-by-line classification
 
-| Dòng | Concern | Vai trò | Bằng chứng |
+| Line | Concern | Role | Evidence |
 |---|---|---|---|
-| `I1`, `I6` | Tracing | Xử lý xuyên suốt | Ghi dấu vào/ra quanh nghiệp vụ hóa đơn |
-| `S1`, `S6` | Tracing | Xử lý xuyên suốt | Cùng chính sách dấu vào/ra cho tồn kho |
-| `I4` | Audit thành công | Xử lý xuyên suốt nhưng cần nội dung nghiệp vụ | Ghi sự kiện `invoice.issued` sau khi tính thành công |
-| `S4` | Audit thành công | Xử lý xuyên suốt nhưng cần nội dung nghiệp vụ | Ghi sự kiện `stock.reserved` sau khi tính thành công |
-| `I2` | Kiểm tra điều kiện nghiệp vụ | Bảo vệ quy tắc của hóa đơn | Số lượng phải dương |
-| `S2` | Kiểm tra điều kiện nghiệp vụ | Bảo vệ quy tắc giữ hàng | Số lượng phải trong phạm vi được hỗ trợ |
-| `I3`, `I5` | Tính tổng và trả kết quả | Nghiệp vụ | `count * 10` |
-| `S3`, `S5` | Tính tồn kho và trả kết quả | Nghiệp vụ | `20 - units` |
+| `I1`, `I6` | Tracing | Cross-cutting handling | Prints entry/exit markers around invoice business logic |
+| `S1`, `S6` | Tracing | Cross-cutting handling | Same entry/exit marker policy for stock |
+| `I4` | Success auditing | Cross-cutting handling that requires business content | Records the `invoice.issued` event after successful calculation |
+| `S4` | Success auditing | Cross-cutting handling that requires business content | Records the `stock.reserved` event after successful calculation |
+| `I2` | Business condition check | Protects invoice rule | Count must be positive |
+| `S2` | Business condition check | Protects stock reservation rule | Units must be within supported range |
+| `I3`, `I5` | Total calculation and return | Business logic | `count * 10` |
+| `S3`, `S5` | Stock calculation and return | Business logic | `20 - units` |
 
-**Scattering của tracing:** cặp `I1/I6` và `S1/S6` thể hiện cùng yêu cầu “ghi entry/exit” được phân bố ở hai dịch vụ. Muốn đổi chiến lược tracing hoặc gắn correlation ID, nhiều vị trí phải được sửa hoặc dễ bị quên.
+**Scattering of tracing:** the pairs `I1/I6` and `S1/S6` represent the same “log entry/exit” requirement distributed across two services. To change the tracing strategy or attach a correlation ID, multiple places must be edited or can easily be missed.
 
-**Scattering của audit:** `I4` và `S4` đều thực hiện chính sách ghi nhận sau thành công. Tuy mỗi sự kiện có nhãn và payload nghiệp vụ khác nhau, **cơ chế xuất audit** có thể là mối quan tâm xuyên suốt, còn **ý nghĩa sự kiện** là dữ liệu nghiệp vụ phải được chỉ rõ.
+**Scattering of auditing:** `I4` and `S4` both implement the post-success recording policy. Although each event has a different label and business payload, the **audit emission mechanism** can be a cross-cutting concern, while the **event meaning** is business data that must be specified explicitly.
 
-**Tangling tại `issue()`:** phương thức vừa ghi trace, kiểm tra input, tính tiền, xuất audit, xử lý dọn cuối đường gọi. Trách nhiệm observability/audit được trộn trong đường tính hóa đơn. `reserve()` có tình trạng tương tự.
+**Tangling in `issue()`:** the method simultaneously writes traces, validates input, calculates the total, emits an audit, and performs end-of-call cleanup. Observability/audit responsibilities are mixed into the invoice calculation path. `reserve()` has the same issue.
 
-**Validation không mặc nhiên là scattering AOP:** `count > 0` và `0 < units <= 20` thuộc hai bất biến domain khác nhau. Ngay cả khi lặp một điều kiện giống nhau, cách sửa tốt có thể là giá trị kiểu mạnh, helper thuần hoặc domain policy dùng chung. Nếu một kiểm tra quyền truy cập có quy tắc xuyên suốt tất cả thao tác nhạy cảm, nó có thể là ứng viên aspect; nhưng không được chuyển kiểm tra bảo vệ ra khỏi nơi đáng tin mà chưa chứng minh mọi đường gọi bắt buộc đều được chặn.
+**Validation is not automatically AOP scattering:** `count > 0` and `0 < units <= 20` belong to two different domain invariants. Even when a similar condition repeats, a better fix may be strongly typed values, pure helpers, or a shared domain policy. If an access-control check has a cross-cutting rule across all sensitive operations, it may be an aspect candidate; however, protective checks must not be moved away from a trusted boundary without proving that every mandatory call path is intercepted.
 
-### 4.2. “Scattering + tangling” không phải hai nhãn thay thế nhau
+### 4.2. “Scattering + tangling” are not mutually exclusive labels
 
-Hai nhãn mô tả **hai chiều độc lập**. Nhìn từ tracing, các lệnh xuất hiện ở nhiều lớp → scattering. Nhìn từ `InvoiceService.issue()`, tracing được ghép vào tính toán nghiệp vụ → tangling. Một concern có thể vừa rải rác trên nhiều mô-đun, vừa đan vào mỗi phương thức đó.
+The two labels describe **two independent dimensions**. Viewed from the tracing perspective, statements appear across many classes → scattering. Viewed from `InvoiceService.issue()`, tracing is woven into business computation → tangling. One concern can be scattered across many modules and also tangled into each of those methods.
 
-Một chương trình nhỏ có thể chỉ có tangling mà chưa cho thấy scattering (ví dụ một hàm rất dài pha nhiều concern). Một concern có thể scattering nhưng không tangling quá nặng nếu mỗi lớp gọi một helper rõ ràng. Do vậy không suy luận hai hiện tượng luôn xuất hiện cùng mức độ.
+A small program might exhibit only tangling without showing scattering yet (for example, one very long function mixing several concerns). A concern might be scattered without severe tangling if each class calls a clean helper. Therefore, do not assume the two phenomena always appear to the same degree.
 
-### 4.3. Phân biệt tín hiệu và nguyên nhân
+### 4.3. Distinguishing signals from root causes
 
-Các dấu hiệu như “nhiều `println`”, “nhiều `try/finally`” hoặc “hai lớp giống nhau” mới là **tín hiệu điều tra**. Cần đặt câu hỏi trách nhiệm: có cùng lý do thay đổi không, có trải qua nhiều ranh giới nghiệp vụ không, có cần chính sách tập trung không, có điểm chặn ổn định không?
+Signs such as “many `println` calls”, “many `try/finally` blocks”, or “two similar classes” are only **investigation signals**. You must ask responsibility questions: do they share the same reason to change, do they span multiple business boundaries, do they need a centralized policy, and is there a stable interception point?
 
-Ví dụ hai phương thức cùng gọi `validatePositive()` có thể chỉ đang tái sử dụng kiểm tra dữ liệu bình thường, không cần aspect. Ngược lại, logging và audit có thể không chứa dòng mã y hệt nhưng vẫn có cùng lý do thay đổi và là mối quan tâm xuyên suốt.
+For example, two methods both calling `validatePositive()` might simply be reusing normal data validation without needing an aspect. Conversely, logging and auditing might not contain identical lines of code yet still share the same reason to change and constitute a cross-cutting concern.
 
-## 5. Bài tập B: dự đoán hệ quả khi sửa phiên bản ban đầu
+## 5. Exercise B: predicting consequences when modifying the initial version
 
-Hãy xét các yêu cầu mới và xác định nhóm mã chịu tác động:
+Consider the new requirements and identify the affected code groups:
 
-| Thay đổi yêu cầu | Nơi phải xem xét ở bản gốc | Rủi ro scattering/tangling |
+| Requirement change | Places to inspect in original | Scattering/tangling risk |
 |---|---|---|
-| Thêm correlation ID vào mọi dấu tracing | `I1/I6`, `S1/S6` và các dịch vụ tương tự | Sửa thiếu hoặc quên dọn context trên đường lỗi |
-| Chuyển audit từ console sang kênh lưu trữ | `I4`, `S4` và các vị trí audit khác | Trộn lỗi I/O của hạ tầng vào nghiệp vụ |
-| Audit cả thao tác thất bại | Các nhánh `catch/finally` tương ứng, định nghĩa event lỗi | Sai ngữ nghĩa nếu gắn “success” cho lời gọi lỗi |
-| Đổi đơn giá hóa đơn | `I3` | Thay đổi nghiệp vụ, không cần thay tracing |
-| Đổi giới hạn tồn kho từ 20 thành cấu hình | `S2/S3` | Thay đổi luật tồn kho, không nên ép vào aspect logging |
-| Đo thời gian mọi thao tác quan trọng | Phần bao quanh từng điểm được chọn | Nếu copy thủ công dễ rải logic đo ở nhiều nơi |
+| Add correlation ID to all trace markers | `I1/I6`, `S1/S6`, and similar services | Missed edits or forgetting context cleanup on error paths |
+| Move audit from console to storage channel | `I4`, `S4`, and other audit sites | Mixing infrastructure I/O errors into business logic |
+| Audit failed operations as well | Corresponding `catch/finally` branches, error event definitions | Wrong semantics if marking failed calls as “success” |
+| Change invoice unit price | `I3` | Business change, no need to touch tracing |
+| Change stock limit from 20 to configuration | `S2/S3` | Stock rule change, should not be forced into logging aspect |
+| Measure duration of all critical operations | Wrappers around each selected point | Manual copy-pasting easily scatters timing logic everywhere |
 
-Khi refactor, không chỉ đếm số dòng giảm được. Cần chứng minh sự thay đổi đã **giảm số vị trí phải sửa cho cùng một chính sách** mà vẫn giữ hành vi đích: kết quả thành công, thứ tự side effect, loại ngoại lệ, điều kiện ghi audit và cleanup.
+When refactoring, do not merely count lines removed. You must prove that the change **reduced the number of places to edit for the same policy** while preserving the target behavior: success results, order of side effects, exception types, audit recording conditions, and cleanup.
 
-## 6. Thiết kế AOP cho ví dụ: chọn join point, pointcut và advice
+## 6. AOP design for the example: choosing join points, pointcuts, and advice
 
-Một thiết kế hướng AOP có thể tách phần cơ chế tracing/audit khỏi thân nghiệp vụ:
+An AOP-oriented design can separate the tracing/auditing mechanism from the business body:
 
-- **Join point:** thời điểm thực thi các thao tác quan trọng như lập hóa đơn hoặc giữ hàng.
-- **Pointcut:** chọn đúng các thao tác đã được định nghĩa là cần observability/audit; không mặc định chặn mọi getter hay helper.
-- **Around advice:** ghi trace khi vào; gọi `proceed()` để chạy đích; chỉ ghi audit thành công nếu đích hoàn tất bình thường; ghi trace thoát trong `finally`.
-- **Context:** định danh thao tác (ví dụ `invoice`/`stock`), sự kiện audit và các trường thật sự cần; không tự động sao chép toàn bộ object graph.
-- **Bộ máy can thiệp:** proxy hoặc weaving tùy công cụ, ranh giới target, khả năng chặn self-invocation và loại join point cần hỗ trợ.
+- **Join point:** the execution time of critical operations such as issuing an invoice or reserving stock.
+- **Pointcut:** select exactly the operations defined as needing observability/auditing; do not intercept every getter or helper by default.
+- **Around advice:** log entry trace; call `proceed()` to run the target; log success audit only if the target completes normally; log exit trace in `finally`.
+- **Context:** operation identifier (for example `invoice`/`stock`), audit event, and only genuinely needed fields; do not automatically copy the entire object graph.
+- **Interception machinery:** proxy or weaving depending on the tool, target boundaries, self-invocation interception capability, and supported join point kinds.
 
-Logic cơ chế có thể mô tả bằng pseudocode:
+The mechanism logic can be described in pseudocode:
 
 ```text
 around(operation, auditEvent):
     trace(operation, "enter")
     try:
-        result = proceed()               // chạy nghiệp vụ
-        audit(auditEvent, "success")       // chỉ sau thành công
+        result = proceed()               // run business logic
+        audit(auditEvent, "success")       // only after success
         return result
     finally:
-        trace(operation, "exit")          // luôn chạy cả khi có lỗi
+        trace(operation, "exit")          // always runs even on error
 ```
 
-Đây là **pseudocode mô tả advice**, không phải cú pháp của một framework hay một chương trình Java độc lập. Ý định chính là chỉ có một nơi định nghĩa quy tắc tracing; audit dùng cấu hình sự kiện riêng; phương thức nghiệp vụ không cần biết cách xuất trace.
+This is **pseudocode describing advice**, not the syntax of any specific framework or a standalone Java program. The main intent is to define the tracing rule in a single place; auditing uses its own event configuration; business methods do not need to know how traces are emitted.
 
-Tuy nhiên, muốn có ngữ nghĩa “audit phản ánh tác vụ đã commit thật” thì ghi audit sau return của phương thức **chưa chắc đủ** nếu hệ thống còn có giao dịch hoặc thao tác bất đồng bộ. Chính sách phải định nghĩa “thành công” ở biên nào: hoàn tất lời gọi, cam kết dữ liệu hay sự kiện nghiệp vụ đã bền vững. Refactor không được âm thầm thay đổi mốc này.
+However, if the desired semantics is “the audit reflects a truly committed task”, emitting the audit after a method returns is **not necessarily sufficient** when the system also involves transactions or asynchronous operations. The policy must define “success” at the right boundary: call completion, data commit, or durable business event. Refactoring must never silently shift this boundary.
 
-## 7. Phiên bản sau: dùng proxy để minh họa tách concern
+## 7. After version: using a proxy to illustrate concern separation
 
-Chương trình sau dùng **JDK dynamic proxy** và một hàm `observed()` chứa phần tracing/audit dùng chung. Đây là **một cách triển khai AOP**, không khẳng định mọi mô hình aspect đều yêu cầu proxy. Hai lớp domain chỉ giữ logic kiểm tra input và tính toán.
+The following program uses a **JDK dynamic proxy** and an `observed()` helper containing the shared tracing/auditing logic. This is **one way to implement AOP**, not a claim that every aspect model requires proxies. Both domain classes retain only input validation and calculation logic.
 
-Tạo tệp `ScatteringTanglingAfter.java`:
+Create the file `ScatteringTanglingAfter.java`:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -255,7 +255,7 @@ public class ScatteringTanglingAfter {
             Operation.class.getClassLoader(),
             new Class<?>[] { Operation.class },
             (proxy, method, args) -> {
-                // Demo chỉ gọi Operation.execute().
+                // Demo only invokes Operation.execute().
                 System.out.println("TRACE " + name + ".enter");
                 try {
                     Object result = method.invoke(target, args);
@@ -290,14 +290,14 @@ public class ScatteringTanglingAfter {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac ScatteringTanglingAfter.java
 java ScatteringTanglingAfter
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 TRACE invoice.enter
@@ -313,65 +313,65 @@ TRACE stock.exit
 Error: units out of range
 ```
 
-Đầu ra trên **giống bản trước từng dòng** đối với ba ca thử đã chọn. Điều đó là bằng chứng cần thiết cho các đường này, nhưng chưa chứng minh toàn bộ ngữ nghĩa production. Ví dụ thực tế còn phải kiểm tra overload, cách xử lý `equals/hashCode/toString` của proxy, ngoại lệ checked, gọi nội bộ, concurrency và những phương thức không thuộc pointcut.
+The output above **matches the Before version line by line** for the three chosen test cases. That is necessary evidence for those paths, but it does not prove full production semantics. Real-world code must also examine overloads, how the proxy handles `equals/hashCode/toString`, checked exceptions, internal calls, concurrency, and methods outside the pointcut.
 
-### Tại sao phiên bản sau giảm scattering và tangling?
+### Why does the After version reduce scattering and tangling?
 
-- Tracing `enter/exit` chỉ được mô tả một lần trong `observed()`, thay vì lặp trong `issue()` và `reserve()`.
-- Quy tắc audit khi thành công chỉ được triển khai một lần; từng hành động vẫn truyền tên sự kiện `invoice.issued` hoặc `stock.reserved`.
-- `InvoiceCore.execute()` tập trung vào “số lượng hợp lệ → tính tổng”; `StockCore.execute()` tập trung vào “số lượng hợp lệ → tính tồn kho”. Đây là giảm tangling trong mã nghiệp vụ.
-- Chính sách có thể được sửa tập trung trong interceptor minh họa, trong khi các quy tắc domain vẫn ở lớp domain.
+- `enter/exit` tracing is described only once in `observed()`, instead of being repeated in `issue()` and `reserve()`.
+- The success-audit rule is implemented only once; each action still supplies its event name `invoice.issued` or `stock.reserved`.
+- `InvoiceCore.execute()` focuses on “valid count → compute total”; `StockCore.execute()` focuses on “valid units → compute remaining stock”. This reduces tangling in business code.
+- Policies can be updated centrally in the illustrative interceptor while domain rules stay in domain classes.
 
-**Giới hạn quan trọng:** Bản demo không loại bỏ mọi khả năng tangling. Hàm `observed()` đang thực hiện cả tracing và audit; nếu hai chính sách phát triển độc lập, có thể tách thành hai interceptor/advice riêng trong một chuỗi với thứ tự có chủ đích. Việc gộp hai concern vào một wrapper là **bước chuyển để minh họa cơ chế**, chưa phải thiết kế sản phẩm cuối cùng tối ưu cho mọi hoàn cảnh.
+**Important limitation:** The demo does not eliminate all possibilities of tangling. The `observed()` method currently handles both tracing and auditing; if the two policies evolve independently, they can be split into two separate interceptors/advice in a chain with an intentional order. Merging two concerns into one wrapper is **a transitional step to illustrate the mechanism**, not the final production design optimal for every scenario.
 
-## 8. Phân tích thay đổi ngữ nghĩa khi refactor
+## 8. Analyzing semantic changes during refactoring
 
-| Thuộc tính | Bản đầu | Bản sau | Điều cần giữ |
+| Attribute | Initial version | After version | What must be preserved |
 |---|---|---|---|
-| Kiểm tra số lượng hóa đơn | Trong `issue()` | Trong `InvoiceCore.execute()` | `count <= 0` vẫn báo lỗi |
-| Kiểm tra giới hạn tồn kho | Trong `reserve()` | Trong `StockCore.execute()` | `units <= 0 || units > 20` vẫn báo lỗi |
-| Tracing entry | Đầu mỗi phương thức | Đầu handler `observed()` | Một lần trước nghiệp vụ |
-| Tracing exit | `finally` riêng của từng phương thức | `finally` chung | Chạy trên thành công và lỗi |
-| Audit success | Sau phép tính thành công | Sau `Method.invoke` hoàn tất | Không ghi success khi target lỗi |
-| Ngoại lệ của target | Ném trực tiếp | Reflection bọc rồi handler mở cause | Caller nhận đúng `IllegalArgumentException` |
-| Kết quả | `30` và `16` | `30` và `16` | Cùng đầu ra |
-| Đường gọi ngoài | Gọi trực tiếp đối tượng domain | Đi qua proxy | Phải có cùng chính sách can thiệp |
+| Invoice count validation | Inside `issue()` | Inside `InvoiceCore.execute()` | `count <= 0` still throws an error |
+| Stock limit validation | Inside `reserve()` | Inside `StockCore.execute()` | `units <= 0 || units > 20` still throws an error |
+| Entry tracing | Start of each method | Start of `observed()` handler | Once before business logic |
+| Exit tracing | Each method's own `finally` | Shared `finally` | Runs on both success and failure |
+| Success audit | After successful calculation | After `Method.invoke` completes | Do not record success when target fails |
+| Target exception | Thrown directly | Reflection wraps it, handler unwraps cause | Caller receives the exact `IllegalArgumentException` |
+| Result | `30` and `16` | `30` and `16` | Same output |
+| External call path | Calls domain object directly | Goes through proxy | Must have the same interception policy |
 
-Điểm cần cảnh giác: với một proxy bọc quanh đối tượng, nếu caller giữ tham chiếu tới `new InvoiceCore()` và gọi trực tiếp thì lời gọi **không đi qua interceptor**. Vì thế một chính sách bắt buộc như kiểm soát truy cập không nên chỉ phụ thuộc vào một proxy có thể bị bỏ qua; cần thiết kế ranh giới tin cậy và kiểm thử mọi đường gọi hợp lệ. Với cơ chế weaving, phạm vi join point và khả năng chặn lời gọi nội bộ có thể khác.
+Point of caution: with a proxy wrapping an object, if a caller holds a reference to `new InvoiceCore()` and calls it directly, the call **does not go through the interceptor**. Therefore, a mandatory policy such as access control must not rely solely on a bypassable proxy; you need to design trusted boundaries and test every valid call path. With weaving mechanisms, the join point scope and ability to intercept internal calls can differ.
 
-Bản `observed()` minh họa chỉ một phương thức interface `execute()`. Nếu caller gọi các phương thức `Object` trên proxy, handler có thể cũng nhận các lời gọi đó; sản phẩm thực tế cần thiết kế riêng cho identity, equality, logging proxy object và những method không thuộc pointcut.
+The illustrative `observed()` handles only one interface method `execute()`. If a caller invokes `Object` methods on the proxy, the handler may receive those calls too; production code needs dedicated design for identity, equality, logging the proxy object, and methods outside the pointcut.
 
-## 9. Bài tập C: thiết kế hai advice độc lập
+## 9. Exercise C: designing two independent advice
 
-Hãy giả sử tracing và audit có vòng đời phát triển khác nhau:
+Suppose tracing and auditing have different evolution lifecycles:
 
-- Nhóm vận hành muốn tracing thêm duration hoặc correlation ID, với chính sách lấy mẫu.
-- Nhóm nghiệp vụ muốn audit thành công hoặc thất bại theo định dạng kiểm toán bắt buộc.
-- Tracing có thể tắt trong một số phép đo hiệu năng; audit bắt buộc không được bỏ qua.
+- The operations team wants tracing to add duration or correlation ID, with a sampling policy.
+- The business team wants success or failure auditing in a mandatory compliance format.
+- Tracing can be disabled during certain performance benchmarks; mandatory auditing must never be skipped.
 
-Hãy tách thiết kế thành:
+Split the design into:
 
 ```text
 Caller
   → TracingAdvice (before / finally)
-     → AuditAdvice (after returning / after throwing nếu chính sách yêu cầu)
+     → AuditAdvice (after returning / after throwing if policy requires)
         → TargetOperation
 ```
 
-Trả lời:
+Answer:
 
-1. Thứ tự hai advice thay đổi điều gì? Nếu tracing ở ngoài audit, khoảng đo có bao gồm chi phí audit không?
-2. Audit có được phép chạy khi nghiệp vụ ném lỗi hay phải có sự kiện lỗi riêng?
-3. Nếu audit ném lỗi ngay sau khi target đã thành công, caller nên nhận thành công hay thất bại? Chính sách nghiệp vụ phải quyết định trước khi code.
-4. Nếu tracing chỉ lấy mẫu 1%, audit bắt buộc vẫn chạy 100% hay không?
-5. Nếu một advice around quên gọi `proceed()`, điều gì xảy ra?
-6. Nếu retry gọi `proceed()` nhiều lần, mỗi lần target và audit sẽ được ghi như thế nào?
+1. What does the order of the two advice change? If tracing wraps outside auditing, does the measured duration include audit cost?
+2. Is auditing allowed to run when business logic throws an error, or must there be a separate failure event?
+3. If auditing throws an error right after the target has succeeded, should the caller receive success or failure? Business policy must decide before coding.
+4. If tracing only samples 1%, does mandatory auditing still run 100%?
+5. If an around advice forgets to call `proceed()`, what happens?
+6. If retry calls `proceed()` multiple times, how will each target execution and audit be recorded?
 
-**Đáp án hướng dẫn:** mỗi concern nên có vòng đời, chính sách lỗi và phạm vi riêng. Độ đo tracing của wrapper ngoài có thể gồm cả thời gian audit nếu audit nằm bên trong. `finally` giúp cleanup dù có lỗi, còn “after returning” chỉ chạy khi hoàn tất bình thường. Sampling tracing không được tự tác động tới audit bắt buộc. Không được gộp các quyết định này thành một interceptor chỉ để giảm số dòng nếu nghĩa vụ của chúng khác nhau.
+**Guideline answer:** each concern should have its own lifecycle, error policy, and scope. The outer wrapper's tracing measurement may include audit time if auditing sits inside. `finally` handles cleanup despite errors, whereas “after returning” runs only upon normal completion. Tracing sampling must never automatically affect mandatory auditing. Do not merge these decisions into a single interceptor merely to reduce line count when their obligations differ.
 
-## 10. Bài tập D: tự nhận diện từ một chương trình khác
+## 10. Exercise D: identifying concerns from another program
 
-Hãy đọc pseudocode sau:
+Read the following pseudocode:
 
 ```text
 function createPayment(request):
@@ -393,149 +393,149 @@ function cancelPayment(request):
     return payment
 ```
 
-Hãy xác định:
+Identify:
 
-- Concern nào có cùng lý do thay đổi ở hai phương thức?
-- Những đoạn nào thuộc nghiệp vụ thanh toán và hủy thanh toán?
-- Điểm nào cho thấy tangling trong từng phương thức?
-- Điều gì xảy ra nếu `validatePayment` hoặc `cancelStoredPayment` ném lỗi? Dấu “end” có được ghi không?
-- Nếu dời `ensureAuthenticated` vào advice, phải kiểm chứng ranh giới nào để không tạo đường gọi thiếu kiểm soát?
-- Muốn có audit chỉ khi dữ liệu **đã cam kết bền vững**, nên đặt policy ở đâu so với biên commit?
-- Hai thao tác có cần cùng audit payload không, hay chỉ nên chia sẻ cơ chế phát sự kiện?
+- Which concerns share the same reason to change across both methods?
+- Which parts belong to payment creation and payment cancellation business logic?
+- Which points demonstrate tangling within each method?
+- What happens if `validatePayment` or `cancelStoredPayment` throws an error? Is the “end” marker logged?
+- If `ensureAuthenticated` is moved into advice, which boundaries must be verified so no unchecked call path is left open?
+- To audit only when data has been **durably committed**, where should the policy sit relative to the commit boundary?
+- Do both operations need the same audit payload, or should they only share the event-emission mechanism?
 
-**Gợi ý đáp án:** xác thực, ghi dấu và cơ chế audit là ứng viên cross-cutting; hai thao tác có logic domain và quy tắc kiểm tra đầu vào khác nhau. Trong pseudocode, “end” ở cuối chỉ chạy trên đường thành công; muốn bảo toàn cleanup trên đường lỗi thì phải định nghĩa lại yêu cầu và có cấu trúc tương đương `finally`. Xác thực là bảo vệ bắt buộc, do đó refactor an toàn phải chứng minh **mọi đường truy cập dữ liệu cần bảo vệ** đều đi qua biên kiểm soát. Audit về commit không thể được bảo đảm chỉ bằng “đã return thành công” nếu cơ chế lưu trữ còn có giao dịch chưa hoàn tất.
+**Suggested answer:** authentication, trace logging, and the audit mechanism are cross-cutting candidates; the two operations have distinct domain logic and input validation rules. In the pseudocode, “end” at the bottom runs only on the success path; to preserve cleanup on the error path, the requirement must be redefined and structured like `finally`. Authentication is a mandatory guard, so safe refactoring must prove that **every call path accessing protected data** passes through the enforcement boundary. Commit-level auditing cannot be guaranteed merely by “returned normally” if storage still has an uncommitted transaction.
 
-## 11. Kiểm thử bằng chứng về scattering và tangling
+## 11. Testing evidence of scattering and tangling
 
-Một kế hoạch kiểm thử nên chứa:
+A test plan should include:
 
-**A. Contract trước/sau**
+**A. Before/after contract**
 
-- `issue(3)` hoặc thao tác tương đương cho tổng 30.
-- `reserve(4)` hoặc thao tác tương đương trả 16.
-- `reserve(25)` ném `IllegalArgumentException` với thông điệp mong đợi.
-- Trên hai lần thành công có hai sự kiện audit success; trên lần lỗi không có audit success.
-- Mỗi lần đi qua điểm được chọn phải có dấu enter và exit, kể cả khi lỗi.
-- Nếu thay thứ tự advice, so lại thứ tự dấu/log và side effects.
+- `issue(3)` or equivalent operation yields total 30.
+- `reserve(4)` or equivalent operation returns 16.
+- `reserve(25)` throws `IllegalArgumentException` with the expected message.
+- On the two successes there are two success audit events; on the error there is no success audit.
+- Every pass through a selected point must produce enter and exit markers, even on error.
+- If advice ordering changes, re-verify marker/log ordering and side effects.
 
-**B. Kiểm chứng đúng phạm vi**
+**B. Scope verification**
 
-- Phương thức thuộc pointcut có advice.
-- Phương thức không thuộc pointcut không bị audit sai.
-- Gọi trực tiếp target, lời gọi qua proxy, self-invocation và đường async được kiểm tra theo cơ chế AOP chọn.
-- Không đánh đồng số lần advice gọi với số lần nghiệp vụ hoàn thành khi có retry hoặc short-circuit.
+- Methods matching the pointcut receive advice.
+- Methods outside the pointcut are not erroneously audited.
+- Direct target calls, proxy calls, self-invocation, and async paths are tested according to the chosen AOP mechanism.
+- Do not equate the number of advice invocations with the number of completed business operations when retries or short-circuits exist.
 
-**C. Độ bao phủ và hồi quy**
+**C. Coverage and regression**
 
-- Unit test của core để bảo vệ quy tắc domain.
-- Test integration trên đường được instrument để khẳng định advice.
-- Negative test cho input lỗi và pointcut không khớp.
-- So sánh kết quả, ngoại lệ, số sự kiện và thứ tự khi điều kiện thay đổi.
-- Dùng công cụ coverage dòng/nhánh cho code, kết hợp ma trận join point/advice vì 100% line coverage không tự bảo đảm pointcut đúng.
+- Unit tests on the core to protect domain rules.
+- Integration tests on the instrumented path to assert advice execution.
+- Negative tests for invalid inputs and non-matching pointcuts.
+- Compare results, exceptions, event counts, and order as conditions vary.
+- Use line/branch coverage tools for code, combined with a join point/advice matrix because 100% line coverage does not automatically guarantee a correct pointcut.
 
-**D. Hiệu năng sau khi đúng chức năng**
+**D. Performance after functional correctness**
 
-- Đo số lần chạy advice trước/sau: hai dòng code được gom thành một vị trí định nghĩa không đồng nghĩa runtime chạy ít hơn.
-- Đo overhead của proxy/weaving và context trên những hot path thực tế.
-- Tránh đặt I/O đồng bộ hoặc dựng stack trace ở mọi invocation để “xác nhận AOP hoạt động”.
-- Nếu cần, dùng JMH cho microbenchmark và đo tải thực tế cho throughput, allocation, p95/p99.
+- Measure advice execution counts before/after: consolidating two lines of code into one definition site does not mean fewer runtime executions.
+- Measure proxy/weaving and context overhead on realistic hot paths.
+- Avoid putting synchronous I/O or stack trace construction on every invocation just to “confirm AOP works”.
+- If needed, use JMH for microbenchmarks and realistic load tests for throughput, allocation, and p95/p99.
 
-Trong ví dụ đã cho, bản trước và bản sau đều tạo **ba dấu enter, ba dấu exit và hai dòng audit thành công** khi chạy ba lượt. Mục tiêu của refactor ở đây là **tập trung hóa trách nhiệm và giảm tangling**, không phải cắt bớt các sự kiện bắt buộc. Mức overhead của bản sau có thể khác vì proxy/reflection; phải đo trước khi tuyên bố phiên bản sau nhanh hơn.
+In the given example, both the Before and After versions emit **three enter markers, three exit markers, and two success audit lines** across the three calls. The goal of refactoring here is **centralizing responsibilities and reducing tangling**, not cutting mandatory events. Runtime overhead in the After version may differ due to proxy/reflection; measure before claiming the After version is faster.
 
-## 12. Những trường hợp không nên đưa ngay vào aspect
+## 12. Cases that should not be rushed into an aspect
 
-**Quy tắc tính toán nghiệp vụ:** việc tính `count * 10` và `20 - units` khác nhau theo miền domain. Ép chúng vào một advice chỉ vì đều có phép toán là làm mờ trách nhiệm, không giải quyết scattering thực chất.
+**Business calculation rules:** computing `count * 10` and `20 - units` differ by domain. Forcing them into one advice merely because both perform arithmetic obscures responsibilities rather than solving genuine scattering.
 
-**Validation gắn với bất biến object:** nhiều kiểm tra dữ liệu thuộc domain model hoặc API contract. Nếu tách khỏi nơi dữ liệu có thể được tạo/sửa mà không có cơ chế bao phủ đáng tin, invariant dễ bị bỏ qua.
+**Validation tied to object invariants:** many data checks belong to the domain model or API contract. Separating them from where data can be created or mutated without reliable coverage leaves invariants easy to bypass.
 
-**Quy trình nhiều bước có trạng thái:** không phải mọi thao tác khởi tạo, kiểm tra, lưu và xác nhận đều là cross-cutting concern; đôi khi đó là orchestration nghiệp vụ. Tách một khâu cốt lõi vào advice có thể khiến người đọc không thấy quy trình quan trọng.
+**Stateful multi-step workflows:** not every sequence of initialization, checking, saving, and confirmation is a cross-cutting concern; sometimes it is business orchestration. Moving a core step into advice can hide an essential workflow from readers.
 
-**Concern không thực sự đồng nhất:** audit giữa các nghiệp vụ có thể chia sẻ cơ chế phát sự kiện nhưng có payload, mức độ bắt buộc, thời điểm commit và cách xử lý lỗi khác nhau. Nếu cố gộp tất cả thành một advice với nhiều điều kiện phân nhánh, chính advice sẽ trở thành một khối tangling mới.
+**Concerns that are not genuinely uniform:** auditing across business operations may share an emission mechanism yet differ in payload, mandatory status, commit timing, and error handling. Forcing all of them into one advice with many conditional branches turns the advice itself into a new tangled blob.
 
-**Điểm chặn không bảo đảm:** nếu cơ chế proxy không thấy self-invocation hoặc đường gọi trực tiếp, không chuyển một kiểm tra bảo mật quan trọng vào interception mà không giải quyết ranh giới này. Có trường hợp explicit wrapper/decorator hoặc policy domain rõ ràng dễ kiểm chứng hơn.
+**Unenforced interception points:** if a proxy mechanism cannot see self-invocation or direct calls, do not move a critical security check into interception without resolving that boundary. Sometimes an explicit wrapper/decorator or an explicit domain policy is easier to verify.
 
-AOP là một cách tổ chức *cross-cutting concerns*, không phải câu trả lời tự động cho mọi duplicate code.
+AOP is one way to organize *cross-cutting concerns*, not an automatic answer for every piece of duplicated code.
 
-## 13. Quy trình nhận diện trong codebase lớn
+## 13. Identification workflow in a large codebase
 
-Có thể áp dụng bảy bước:
+Seven steps can be applied:
 
-1. **Lập danh sách concern.** Gọi tên chính xác: audit thành công, log lỗi, trace duration, xác thực quyền, transaction boundary, cache invalidation, chứ không gom mọi thứ vào nhãn “infrastructure”.
-2. **Đánh dấu vị trí.** Tìm các mẫu lời gọi/annotation/hook có cùng mục đích trên nhiều lớp. Dùng tìm kiếm mã để lập một bảng vị trí, nhưng đọc ngữ cảnh trước khi kết luận.
-3. **Vẽ ma trận concern × module.** Trục ngang là các lớp/phương thức; trục dọc là concern. Một hàng xuất hiện ở nhiều cột cho thấy nguy cơ scattering; nhiều concern trong một cột cho thấy nguy cơ tangling.
-4. **Phân biệt policy chung và dữ liệu đặc thù.** Quy tắc “log enter/exit trong `finally`” có thể dùng chung; tên sự kiện audit hoặc cấu trúc payload có thể vẫn cần khai báo ở nghiệp vụ.
-5. **Xác định join point và tập pointcut mong đợi.** Viết cả positive và negative case, đặc biệt với overload, gọi nội bộ, ngoại lệ và concurrency.
-6. **Thiết kế lifecycle và kiểm thử.** Xác định advice chạy trước/sau, có được short-circuit/retry không, tương tác với transaction và cleanup ra sao. Lưu baseline trước khi đổi.
-7. **Đánh giá tác động.** So sánh số vị trí phải sửa khi thay policy, mức độ dễ đọc của core, test bảo vệ semantics và chi phí runtime. Nếu cấu trúc mới khó debug hoặc overhead lớn mà lợi ích nhỏ, cân nhắc giải pháp đơn giản hơn.
+1. **List concerns.** Name them precisely: success audit, error logging, trace duration, permission check, transaction boundary, cache invalidation—rather than lumping everything under “infrastructure”.
+2. **Mark locations.** Find call patterns, annotations, or hooks serving the same purpose across multiple classes. Use code search to build a location table, but read the context before concluding.
+3. **Draw a concern × module matrix.** Horizontal axis lists classes/methods; vertical axis lists concerns. A row spanning many columns signals scattering risk; multiple concerns in one column signals tangling risk.
+4. **Separate shared policy from specific data.** The rule “log enter/exit in `finally`” can be shared; audit event names or payload structures may still need to be declared in business code.
+5. **Define join points and expected pointcuts.** Write both positive and negative cases, especially for overloads, internal calls, exceptions, and concurrency.
+6. **Design lifecycle and tests.** Specify before/after advice execution, whether short-circuiting or retrying is allowed, interaction with transactions, and cleanup. Capture a baseline before changing anything.
+7. **Evaluate impact.** Compare the number of places to edit when changing policy, readability of the core, tests protecting semantics, and runtime cost. If the new structure is hard to debug or adds high overhead for little benefit, consider a simpler alternative.
 
-### Ví dụ ma trận concern × vị trí
+### Example concern × location matrix
 
-| Concern \ Vị trí | `Invoice.issue` | `Stock.reserve` | `Invoice.calculateTax` | Interceptor chung |
+| Concern \ Location | `Invoice.issue` | `Stock.reserve` | `Invoice.calculateTax` | Shared interceptor |
 |---|---|---|---|---|
-| Tính tiền/tồn kho | Tính tổng | Giảm tồn kho | Tính thuế | Không |
-| Tracing | Có (bản trước) | Có (bản trước) | Không cần nếu policy không yêu cầu | Có (bản sau) |
-| Audit thành công | Có (bản trước) | Có (bản trước) | Không cần | Có (bản sau) |
-| Kiểm tra invariant domain | Số lượng dương | Trong giới hạn | Quy tắc thuế | Không |
+| Pricing/stock calculation | Compute total | Reduce stock | Compute tax | No |
+| Tracing | Yes (Before) | Yes (Before) | Not needed unless policy requires | Yes (After) |
+| Success auditing | Yes (Before) | Yes (Before) | Not needed | Yes (After) |
+| Domain invariant check | Positive count | Within range | Tax rules | No |
 
-Ma trận giúp nhìn ra **hàng tracing/audit rải nhiều cột** là scattering và **hai cột đầu kết hợp nhiều hàng concern** là tangling. Bản sau vẫn cần cấu hình chính xác các sự kiện, không được dùng một pointcut quá rộng đến mức can thiệp mọi hàm tính toán.
+The matrix highlights **tracing/audit rows spanning multiple columns** as scattering and **the first two columns combining multiple concern rows** as tangling. The After version still needs accurate event configuration and must not use a pointcut so broad that it intercepts every calculation function.
 
-## 14. Những lỗi nhận diện và refactor thường gặp
+## 14. Common identification and refactoring mistakes
 
-1. **“Scattering nghĩa là code được copy-paste y hệt.”** Không đủ. Cùng một concern có thể dùng nhiều câu lệnh khác nhau ở nhiều lớp.
-2. **“Tangling nghĩa là method có quá nhiều dòng.”** Sai trọng tâm. Một method ngắn trộn bảo mật, nghiệp vụ và logging vẫn có thể tangling.
-3. **“Mọi validation đều là aspect.”** Không. Domain validation gắn với bất biến riêng nên thường phải ở ranh giới domain phù hợp.
-4. **“Tách mã trùng là đã giải quyết scattering.”** Chỉ tạo helper chung có thể vẫn phải chèn lệnh gọi helper ở hàng trăm phương thức; chính sách có thể còn bị phân tán theo điểm kích hoạt.
-5. **“Tách vào AOP thì mọi lời gọi đều tự được chặn.”** Sai. Khả năng chặn phụ thuộc proxy, weaving, class loader, self-invocation và phạm vi join point.
-6. **“Audit có thể chạy trong `finally` mà không đổi nghĩa.”** Audit success ở `finally` sẽ chạy cả khi nghiệp vụ lỗi; cần tách success/failure theo hợp đồng.
-7. **“Trước và sau đều in đúng output một lần thì luôn tương đương.”** Chưa đủ. Cần thêm exception, concurrency, retry, side effect và đường gọi khác.
-8. **“Một advice thật lớn giải quyết mọi concern.”** Có thể chỉ chuyển tangling từ domain sang advice; nên xác định chính sách và thứ tự độc lập.
-9. **“AOP luôn tăng hiệu năng.”** AOP giúp tổ chức code; proxy, reflection, matching, allocation và I/O có thể thêm overhead. Tối ưu runtime cần đo.
-10. **“Giảm số lời gọi advice là ưu tiên hơn yêu cầu chức năng.”** Nếu audit hoặc kiểm tra quyền bắt buộc, không được bỏ chỉ vì tần suất cao.
-11. **“Scattering chỉ gây phiền khi thêm tính năng.”** Nó cũng gây rủi ro sửa thiếu, lỗi chính sách khác nhau giữa các module và khó chứng minh độ bao phủ.
-12. **“Không cần negative test khi pointcut rõ ràng.”** Pointcut rộng có thể chặn nhầm getter/helper và tạo audit thừa, latency hoặc side effect ngoài mong muốn.
+1. **“Scattering means copy-pasted identical code.”** Insufficient. The same concern can use slightly different statements across classes.
+2. **“Tangling means a method has too many lines.”** Misses the point. A short method mixing security, business logic, and logging can still be tangled.
+3. **“All validation is an aspect.”** No. Domain validation is tied to specific invariants and usually belongs at the appropriate domain boundary.
+4. **“Extracting duplicated code solves scattering.”** Simply creating a shared helper may still require inserting helper calls into hundreds of methods; the policy remains scattered at trigger points.
+5. **“Moving code into AOP automatically intercepts every call.”** False. Interception depends on proxies, weaving, class loaders, self-invocation, and join point scope.
+6. **“Auditing can run in `finally` without changing meaning.”** Success auditing in `finally` would run even when business logic throws; success and failure must be separated per contract.
+7. **“Matching stdout once means Before and After are always equivalent.”** Not enough. Exceptions, concurrency, retries, side effects, and alternative call paths must also be verified.
+8. **“One giant advice solves every concern.”** That may simply move tangling from the domain into the advice; policies and ordering should be defined independently.
+9. **“AOP always improves performance.”** AOP helps organize code; proxies, reflection, matching, allocations, and I/O can add overhead. Runtime optimization requires measurement.
+10. **“Reducing advice calls takes priority over functional requirements.”** If auditing or permission checks are mandatory, they must not be dropped merely because of high call frequency.
+11. **“Scattering is only annoying when adding features.”** It also risks missed edits, inconsistent policy behavior across modules, and difficulty proving coverage.
+12. **“No negative tests are needed when the pointcut looks obvious.”** A broad pointcut can accidentally intercept getters or helpers and cause redundant audits, latency, or unintended side effects.
 
-## 15. Bài tập mở rộng và tiêu chí đánh giá
+## 15. Extended exercises and evaluation rubric
 
-**Bài tập mở rộng 1 — thay đổi yêu cầu audit:** sửa chính sách từ “chỉ ghi thành công” thành “ghi thành công hoặc lỗi, với loại sự kiện khác nhau”. Đề xuất vị trí xử lý, payload, exception semantics và test tương ứng. Không viết nhãn success cho trường hợp thất bại.
+**Extended exercise 1 — changing audit requirements:** change the policy from “record success only” to “record success or failure, with distinct event types”. Propose handling location, payload, exception semantics, and corresponding tests. Never emit a success label on failure.
 
-**Bài tập mở rộng 2 — tách hai interceptor:** thiết kế `TracingInterceptor` và `AuditInterceptor` hoạt động theo chuỗi, xác định rõ thứ tự. Thử một interceptor ném lỗi trong pha after, giải thích caller nhìn thấy gì và cleanup còn chạy không.
+**Extended exercise 2 — separating two interceptors:** design `TracingInterceptor` and `AuditInterceptor` working in a chain, with an explicitly defined order. Make one interceptor throw in the after phase, explain what the caller sees and whether cleanup still runs.
 
-**Bài tập mở rộng 3 — pointcut hẹp:** thêm phương thức thuần `preview` không cần audit; kiểm chứng tracing/audit không chạy khi gọi `preview` nếu policy chỉ quan tâm hành động thay đổi trạng thái. Nếu vẫn qua proxy handler, phân biệt chi phí dispatch với việc advice thực sự chạy.
+**Extended exercise 3 — narrow pointcut:** add a pure `preview` method that requires no auditing; verify tracing/auditing do not run when calling `preview` if the policy targets only state-changing actions. If calls still pass through the proxy handler, distinguish dispatch cost from actual advice execution.
 
-**Bài tập mở rộng 4 — đường gọi nội bộ:** cho `InvoiceCore.execute()` gọi một helper cùng đối tượng. So sánh khả năng chặn helper qua proxy với trường hợp có weaving tương thích. Không khẳng định mọi cơ chế có kết quả giống nhau.
+**Extended exercise 4 — internal call path:** have `InvoiceCore.execute()` call a helper on the same object. Compare proxy interception of the helper against a compatible weaving setup. Do not assume all mechanisms behave identically.
 
-**Bài tập mở rộng 5 — đo tác động bảo trì:** giả sử có 30 dịch vụ đều cần đổi định dạng trace. Đếm số điểm định nghĩa chính sách cần sửa ở bản cũ so với bản có tracing được tập trung hóa. Ngoài số dòng, đánh giá độ bao phủ, tính rõ ràng khi gỡ lỗi và chi phí của lớp trừu tượng mới.
+**Extended exercise 5 — measuring maintenance impact:** suppose 30 services all need a trace format change. Count the policy definition sites requiring edits in the old version versus the centralized-tracing version. Beyond line counts, evaluate coverage, debugging clarity, and the cost of the new abstraction layer.
 
-### Rubric tự chấm
+### Self-grading rubric
 
-| Mức đạt | Dấu hiệu |
+| Level | Indicators |
 |---|---|
-| Chưa đạt | Gọi mọi đoạn lặp là aspect; nhầm scattering với tangling hoặc không chỉ ra dòng cụ thể |
-| Đạt cơ bản | Xác định đúng tracing/audit rải ở hai dịch vụ; chỉ ra nhiều concern trong một method |
-| Khá | Tách đúng nghiệp vụ và xử lý xuyên suốt, giải thích đường thành công/lỗi và pointcut |
-| Tốt | Đề xuất refactor kiểm chứng được; giữ kết quả, exception, audit count, tracing `finally`; có test phủ định |
-| Rất tốt | Phân biệt ý nghĩa nghiệp vụ của audit với cơ chế chung, xét self-invocation, proxy/weaving, concurrency, retry và trade-off hiệu năng/bảo trì |
+| Not yet passing | Calls any duplicated snippet an aspect; confuses scattering with tangling or fails to cite specific lines |
+| Basic pass | Correctly identifies tracing/auditing scattered across two services; points out multiple concerns in one method |
+| Fair | Cleanly separates business logic from cross-cutting handling; explains success/error paths and pointcuts |
+| Good | Proposes a verifiable refactoring; preserves results, exceptions, audit counts, and `finally` tracing; includes negative tests |
+| Excellent | Distinguishes business meaning of audits from shared mechanism; accounts for self-invocation, proxy vs. weaving, concurrency, retries, and performance/maintenance trade-offs |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-**1. Cùng một concern xuất hiện trong 15 lớp là gì?** Đó là dấu hiệu scattering nếu các vị trí thực sự có cùng lý do thay đổi. Cần chứng minh concern và phạm vi, không dựa vào trùng chuỗi đơn thuần.
+**1. What is the same concern appearing in 15 classes?** It is a sign of scattering if those locations genuinely share the same reason to change. You must prove the concern and scope rather than relying on mere string duplication.
 
-**2. Một phương thức gồm nghiệp vụ, tracing và audit là gì?** Có nguy cơ tangling vì nhiều trách nhiệm đan xen; mức độ đáng tách phụ thuộc tính độc lập và yêu cầu hệ thống.
+**2. What is a method containing business logic, tracing, and auditing?** It risks tangling because multiple responsibilities are intertwined; whether extraction is worthwhile depends on their independence and system requirements.
 
-**3. Trong mã mẫu, đâu là bằng chứng scattering rõ nhất?** Hai cặp trace `I1/I6` và `S1/S6` cùng chính sách, và hai lệnh audit `I4/S4` nằm ở các dịch vụ khác nhau.
+**3. In the sample code, where is the clearest evidence of scattering?** The two trace pairs `I1/I6` and `S1/S6` sharing the same policy, and the two audit statements `I4/S4` located in different services.
 
-**4. Có nên chuyển `count <= 0` và `units > 20` vào cùng một advice?** Không chỉ vì cả hai là `if`. Chúng bảo vệ những bất biến domain khác nhau; cấu trúc tốt phải giữ chúng được kiểm tra ở biên đáng tin.
+**4. Should `count <= 0` and `units > 20` be moved into the same advice?** Not merely because both are `if` statements. They protect distinct domain invariants; good structure keeps them enforced at a trusted boundary.
 
-**5. Vì sao audit success không nằm trong `finally`?** Vì `finally` chạy cả khi ném ngoại lệ. Audit success đặt sai chỗ sẽ ghi một giao dịch lỗi là thành công.
+**5. Why does success auditing not belong in `finally`?** Because `finally` executes even when an exception is thrown. Placing a success audit there would record a failed transaction as a success.
 
-**6. Refactor đã loại bỏ hoàn toàn scattering chưa?** Nó tập trung hóa cơ chế tracing/audit của ví dụ, nhưng dữ liệu sự kiện và các cấu hình áp dụng vẫn hiện diện ở biên thích hợp. Tính đúng đắn còn phụ thuộc mọi đường gọi cần can thiệp đều đi qua cơ chế.
+**6. Has the refactoring completely eliminated scattering?** It centralizes the tracing/auditing mechanism in the example, yet event data and applicability configuration still exist at appropriate boundaries. Correctness also depends on every call path needing interception passing through the mechanism.
 
-**7. Sau refactor, logic nghiệp vụ có thay đổi không?** Với các ca được chạy, kết quả/exception/stdout là như nhau. Để khẳng định hoàn toàn tương đương còn cần thêm kiểm thử cho đường gọi và trạng thái khác.
+**7. After refactoring, did the business logic change?** For the executed cases, the results, exceptions, and stdout are identical. Claiming full equivalence requires additional testing for other call paths and states.
 
-**8. Vì sao “ít code hơn” chưa đủ là bằng chứng thiết kế tốt?** Có thể làm mất chính sách bắt buộc, che giấu hành vi, làm khó debug hoặc thêm overhead. Chất lượng đánh giá theo sự phân tách trách nhiệm và các bất biến được giữ.
+**8. Why is “less code” insufficient proof of good design?** It can drop mandatory policies, hide behavior, hinder debugging, or add overhead. Quality is judged by separation of responsibilities and preserved invariants.
 
-**9. Một helper tĩnh dùng chung có giải quyết được mọi vấn đề không?** Không. Nó gom implementation nhưng điểm gọi helper vẫn phân tán; AOP có thể gom cả quy tắc kích hoạt nếu join point và pointcut phù hợp. Trong vài bài toán, helper lại dễ hiểu và đủ tốt.
+**9. Does a shared static helper solve every problem?** No. It consolidates implementation, while call sites remain scattered; AOP can centralize trigger rules too if join points and pointcuts fit. In some problems, a helper is clearer and sufficient.
 
-**10. Kết luận chính từ chương trình mẫu?** Phân tích scattering theo trục **một concern — nhiều vị trí**, tangling theo trục **một vị trí — nhiều concern**. Tách tracing/audit chỉ có giá trị nếu giữ đúng điều kiện, thứ tự, outcome và phạm vi chặn.
+**10. What is the main takeaway from the sample program?** Analyze scattering along the **one concern — many places** axis, and tangling along the **one place — many concerns** axis. Extracting tracing/auditing is valuable only if conditions, ordering, outcomes, and interception scope remain intact.
 
-**Ghi nhớ:** Bước đầu của thiết kế AOP không phải viết advice, mà là *phân loại các lý do thay đổi trong mã hiện tại*. Xác định bằng chứng scattering/tangling, giữ nghiệp vụ ở nơi thuộc về nó, chọn join point rõ ràng và dùng kiểm thử đầu ra, ngoại lệ cùng side effect để xác nhận sự tách biệt thực sự an toàn.
+**Remember:** The first step in AOP design is not writing advice, but *classifying reasons to change in the existing code*. Identify evidence of scattering/tangling, keep business logic where it belongs, choose clear join points, and use tests on outputs, exceptions, and side effects to verify that the separation is genuinely safe.

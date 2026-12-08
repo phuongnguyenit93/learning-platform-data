@@ -1,52 +1,52 @@
-# Sử dụng wrapper và toolchain nhất quán giữa máy cá nhân với CI
+# Using Wrappers and Toolchains Consistently Between Local Machines and CI
 
-Một dự án Java có thể build thành công trên máy lập trình viên nhưng thất bại trên CI, hoặc ngược lại. Nguyên nhân thường không nằm ở mã nguồn mà ở khác biệt môi trường: máy cá nhân dùng Gradle/Maven version khác, JDK khác, compiler khác, dependency được phân giải khác hoặc IDE khởi chạy build bằng một Java runtime khác với terminal.
+A Java project may build successfully on a developer's machine yet fail in CI, or vice versa. Often the cause is not in the source code itself, but in environmental differences: the local machine uses a different Gradle/Maven version, a different JDK, a different compiler, resolves dependencies differently, or the IDE launches builds with a different Java runtime than the terminal.
 
-Để giảm sai lệch, dự án cần quản lý rõ hai nhóm công cụ:
+To reduce discrepancies, a project needs to explicitly manage two groups of tools:
 
-- **Wrapper** cố định phiên bản build tool mà mọi người dùng để thực hiện build.
-- **Toolchain** xác định JDK/compiler dùng cho các tác vụ Java như biên dịch, test và tạo tài liệu.
+- **Wrapper:** pins the build tool version everyone uses to execute builds.
+- **Toolchain:** specifies the JDK/compiler used for Java tasks such as compilation, testing, and documentation generation.
 
-Hai cơ chế này bổ sung cho nhau. Gradle Wrapper không tự quyết định mọi JDK mà project dùng; Java toolchain cũng không tự cố định phiên bản Gradle. Với Maven, Maven Wrapper cố định Maven distribution, còn Maven Toolchains giúp chọn JDK cho plugin hỗ trợ toolchain. Cần cấu hình cả hai lớp và bảo đảm CI chạy đúng wrapper cùng chính sách Java của dự án.
+These two mechanisms complement each other. The Gradle Wrapper does not automatically dictate every JDK the project uses; a Java toolchain does not automatically pin the Gradle version. With Maven, the Maven Wrapper pins the Maven distribution, while Maven Toolchains helps select the JDK for toolchain-aware plugins. Both layers must be configured, and CI must run the exact wrapper along with the project's Java policy.
 
-## 1. Vì sao máy cá nhân và CI có thể build khác nhau?
+## 1. Why Can Local Machines and CI Build Differently?
 
-Một lệnh như build hoặc verify phụ thuộc vào nhiều thành phần:
+A command like `build` or `verify` depends on many components:
 
-| Thành phần | Ảnh hưởng |
+| Component | Impact |
 |---|---|
-| Gradle/Maven version | Cách đọc build script/POM, task/lifecycle, dependency resolution và hành vi plugin |
-| JDK chạy build tool | JVM khởi động Gradle/Maven, các plugin và một số process con |
-| JDK compiler/toolchain | Cú pháp Java được hỗ trợ, bytecode và API mục tiêu |
-| Java runtime khi test | Khả năng chạy test và dependency đã biên dịch |
-| Plugin version | Compiler, test runner, packaging, code generation và các bước build khác |
-| Dependency version | API, bytecode và hành vi của thư viện được sử dụng |
-| Repository/cache | Artifact nào được tải, metadata nào được dùng và thời gian phân giải |
-| IDE/terminal/CI configuration | JDK, properties, profiles, environment variables và working directory |
+| Gradle/Maven version | How build scripts/POMs are read, task/lifecycle behavior, dependency resolution, and plugin behavior |
+| JDK running build tool | The JVM launching Gradle/Maven, plugins, and certain child processes |
+| JDK compiler/toolchain | Supported Java syntax, target bytecode, and target APIs |
+| Java runtime for tests | Ability to execute tests and compiled dependencies |
+| Plugin version | Compiler, test runner, packaging, code generation, and other build steps |
+| Dependency version | APIs, bytecode, and behavior of used libraries |
+| Repository/cache | Which artifacts are downloaded, which metadata is used, and resolution timing |
+| IDE/terminal/CI configuration | JDK, properties, profiles, environment variables, and working directory |
 
-Ví dụ, máy lập trình viên có Gradle 8.x và JDK 21, còn CI gọi một Gradle cài sẵn cũ hơn với JDK 17. Dù cùng commit, build script có thể dùng API Gradle chưa tồn tại ở version CI hoặc Gradle daemon không chạy được trên JDK được chọn.
+For example, a developer's machine might have Gradle 8.x and JDK 21, while CI invokes an older pre-installed Gradle with JDK 17. Even on the exact same commit, the build script may use a Gradle API that does not exist in the CI version, or the Gradle daemon cannot start on the selected JDK.
 
-Một trường hợp khác: cả hai nơi đều dùng cùng Gradle Wrapper, nhưng máy cá nhân compile bằng JDK 21 trong khi CI dùng JDK 17. Nếu project yêu cầu release 21, CI sẽ báo lỗi compiler. Nếu project yêu cầu release 17, hai nơi có thể compile được nhưng vẫn cần kiểm tra dependency, plugin và test runtime.
+Another case: both environments use the same Gradle Wrapper, but the local machine compiles with JDK 21 while CI uses JDK 17. If the project requires release 21, CI reports a compiler error. If the project requires release 17, both may compile, yet dependencies, plugins, and test runtimes still need checking.
 
-## 2. Wrapper là gì?
+## 2. What Is a Wrapper?
 
-Wrapper là bộ script và metadata đi kèm repository để khởi chạy một phiên bản build tool đã được dự án chỉ định. Người dùng chạy wrapper của project thay vì dựa vào bản Gradle hoặc Maven cài toàn cục trên máy.
+A Wrapper is a set of scripts and metadata included with the repository to launch a build tool version specified by the project. Users run the project's wrapper instead of relying on a globally installed Gradle or Maven on the machine.
 
-Lợi ích chính:
+Main benefits:
 
-- Mọi máy dùng cùng phiên bản build tool theo cấu hình được commit.
-- CI không cần phụ thuộc vào Gradle/Maven version cài sẵn trên runner.
-- Người mới có thể build project sau khi cài Java mà không cần tự cài đúng build tool trước.
-- Việc nâng cấp build tool trở thành thay đổi có thể review trong source control.
-- Tài liệu, script và CI có thể dùng cùng một command.
+- Every machine uses the same build tool version per committed configuration.
+- CI does not depend on pre-installed Gradle/Maven versions on the runner.
+- New contributors can build the project after installing Java without manually installing the exact build tool first.
+- Upgrading the build tool becomes a reviewable change in source control.
+- Documentation, scripts, and CI can use the exact same command.
 
-Wrapper không cố định JDK, dependency hoặc plugin version. Nó chỉ kiểm soát việc tải và khởi chạy distribution của build tool. Vì vậy, Wrapper là nền tảng của build nhất quán, không phải toàn bộ giải pháp.
+The Wrapper does not pin the JDK, dependencies, or plugin versions. It only controls downloading and launching the build tool distribution. Therefore, the Wrapper is the foundation for consistent builds, not the entire solution.
 
 ## 3. Gradle Wrapper
 
-### 3.1. Các file Gradle Wrapper
+### 3.1. Gradle Wrapper Files
 
-Một project Gradle thường có các file:
+A Gradle project typically contains these files:
 
 ~~~text
 order-service/
@@ -58,18 +58,18 @@ order-service/
         └── gradle-wrapper.properties
 ~~~
 
-Vai trò của từng file:
+Role of each file:
 
-- **gradlew:** script khởi chạy trên Linux/macOS và các môi trường Unix tương thích.
-- **gradlew.bat:** script khởi chạy trên Windows.
-- **gradle-wrapper.jar:** thành phần Java thực hiện việc tải và khởi chạy Gradle distribution.
-- **gradle-wrapper.properties:** cấu hình distribution, nơi tải và một số thiết lập Wrapper.
+- **gradlew:** launch script for Linux/macOS and Unix-compatible environments.
+- **gradlew.bat:** launch script for Windows.
+- **gradle-wrapper.jar:** Java component that performs downloading and launching of the Gradle distribution.
+- **gradle-wrapper.properties:** distribution configuration, download location, and Wrapper settings.
 
-Các file wrapper script, JAR và properties cần được commit vào repository. Không nên yêu cầu mỗi lập trình viên tự tạo Wrapper trên máy của mình.
+The wrapper scripts, JAR, and properties must be committed to the repository. Each developer should not be required to generate the Wrapper on their own machine.
 
-### 3.2. Cấu hình phiên bản Gradle
+### 3.2. Configuring the Gradle Version
 
-Ví dụ gradle/wrapper/gradle-wrapper.properties:
+Example `gradle/wrapper/gradle-wrapper.properties`:
 
 ~~~properties
 distributionBase=GRADLE_USER_HOME
@@ -81,11 +81,11 @@ zipStoreBase=GRADLE_USER_HOME
 zipStorePath=wrapper/dists
 ~~~
 
-Thuộc tính quan trọng nhất là **distributionUrl**. Nó chỉ định Gradle distribution mà Wrapper sẽ tải và dùng. Hậu tố -bin thường chứa những thành phần cần thiết để chạy Gradle; -all còn kèm source và documentation hữu ích cho việc phát triển hoặc tra cứu.
+The most important property is **distributionUrl**. It specifies the Gradle distribution that the Wrapper downloads and uses. The `-bin` suffix usually contains what is needed to run Gradle; `-all` also includes sources and documentation useful for development or reference.
 
-Khi người dùng chạy Wrapper lần đầu, nó kiểm tra distribution trong cache người dùng. Nếu chưa có, nó tải distribution từ URL được cấu hình, giải nén và khởi chạy. Những lần sau có thể dùng bản đã tải.
+When a user runs the Wrapper for the first time, it checks for the distribution in the user cache. If absent, it downloads the distribution from the configured URL, extracts it, and launches it. Subsequent runs can reuse the downloaded copy.
 
-### 3.3. Chạy build bằng Wrapper
+### 3.3. Running Builds with the Wrapper
 
 Linux/macOS:
 
@@ -103,61 +103,61 @@ gradlew.bat test
 gradlew.bat --version
 ~~~
 
-Trong tài liệu dự án, script CI và hướng dẫn phát triển, nên dùng Wrapper của project. Gọi gradle build có thể dùng một bản Gradle cài toàn cục và bỏ qua version được dự án pin.
+In project documentation, CI scripts, and developer guides, use the project's Wrapper. Invoking `gradle build` can use a globally installed Gradle and bypass the version pinned by the project.
 
-### 3.4. Tạo hoặc nâng cấp Gradle Wrapper
+### 3.4. Creating or Upgrading the Gradle Wrapper
 
-Khi cần cập nhật Gradle, người quản lý build có thể dùng một Gradle hiện có để tạo Wrapper hoặc dùng Wrapper hiện tại để cập nhật distribution:
+When Gradle needs updating, a build maintainer can use an existing Gradle installation to generate the Wrapper or use the current Wrapper to update the distribution:
 
 ~~~bash
 gradle wrapper --gradle-version 8.10.2 --distribution-type bin
 ~~~
 
-Nếu project đã có Wrapper, có thể dùng:
+If the project already has a Wrapper, you can run:
 
 ~~~bash
 ./gradlew wrapper --gradle-version 8.10.2 --distribution-type bin
 ~~~
 
-Sau đó review các file thay đổi trong gradle/wrapper/ và script wrapper. Không chỉ sửa một URL bằng tay rồi mặc định mọi thành phần Wrapper đều đã được cập nhật đúng.
+Afterward, review the modified files in `gradle/wrapper/` and the wrapper scripts. Do not simply edit a URL manually and assume all Wrapper components are updated properly.
 
-Nâng cấp Wrapper là thay đổi build infrastructure. Trước khi merge, nên chạy build/test bằng version mới, xác nhận plugin tương thích và kiểm tra yêu cầu JVM của Gradle version đó.
+Upgrading the Wrapper is a build infrastructure change. Before merging, run builds and tests with the new version, confirm plugin compatibility, and check the JVM requirements of that Gradle version.
 
-### 3.5. Kiểm tra tính toàn vẹn distribution
+### 3.5. Verifying Distribution Integrity
 
-Gradle Wrapper hỗ trợ thuộc tính distributionSha256Sum trong gradle-wrapper.properties:
+The Gradle Wrapper supports the `distributionSha256Sum` property in `gradle-wrapper.properties`:
 
 ~~~properties
 distributionUrl=https://services.gradle.org/distributions/gradle-8.10.2-bin.zip
-distributionSha256Sum=<sha256-cua-distribution-da-duoc-xac-minh>
+distributionSha256Sum=<verified-distribution-sha256>
 ~~~
 
-Giá trị checksum phải được lấy từ nguồn phát hành đáng tin cậy và đối chiếu trước khi commit. Wrapper có thể xác minh distribution tải về khớp checksum được cấu hình. Không điền một giá trị tự đoán hoặc lấy từ một nguồn không đáng tin cậy.
+The checksum value must be obtained from a trusted release source and verified before committing. The Wrapper can verify that the downloaded distribution matches the configured checksum. Never enter a guessed value or one from an untrusted source.
 
-Trong CI, có thể bổ sung kiểm tra wrapper JAR bằng công cụ/action validation phù hợp với nền tảng CI. Việc này giúp phát hiện wrapper JAR bị sửa đổi ngoài ý muốn. Cần kiểm tra kết quả validation và cập nhật wrapper theo quy trình được kiểm soát.
+In CI, you can add wrapper JAR validation using a tool or action suited to the CI platform. This helps detect unintended modifications to the wrapper JAR. Inspect validation results and update the wrapper through a controlled process.
 
-### 3.6. Quyền thực thi và line ending
+### 3.6. Execution Permissions and Line Endings
 
-Trên Linux/macOS, file gradlew cần có quyền thực thi. Nếu sau khi clone script báo Permission denied, kiểm tra executable bit trong Git:
+On Linux/macOS, the `gradlew` file needs executable permission. If after cloning the script reports `Permission denied`, check the executable bit in Git:
 
 ~~~bash
 git ls-files --stage gradlew
 ~~~
 
-Mode thường cần là 100755. Nếu cần sửa quyền:
+The mode typically needs to be `100755`. To fix permissions:
 
 ~~~bash
 chmod +x gradlew
 git add gradlew
 ~~~
 
-Trên Windows, dùng gradlew.bat. Nếu script Unix gặp lỗi shell do line ending hoặc file bị chỉnh sửa, kiểm tra .gitattributes và cấu hình checkout.
+On Windows, use `gradlew.bat`. If Unix scripts fail with shell errors due to line endings or edited files, check `.gitattributes` and checkout settings.
 
 ## 4. Maven Wrapper
 
-### 4.1. Các file Maven Wrapper
+### 4.1. Maven Wrapper Files
 
-Một project Maven có thể chứa:
+A Maven project may contain:
 
 ~~~text
 order-service/
@@ -169,11 +169,11 @@ order-service/
         └── maven-wrapper.properties
 ~~~
 
-Tùy loại Wrapper được tạo, một số file hoặc cách triển khai bootstrap có thể khác nhau. Các thành phần cốt lõi là script khởi chạy và cấu hình chỉ định Maven distribution.
+Depending on the generated Wrapper type, certain files or bootstrap implementations may differ. The core components are the launch scripts and configuration specifying the Maven distribution.
 
-### 4.2. Cấu hình Maven distribution
+### 4.2. Configuring the Maven Distribution
 
-Ví dụ .mvn/wrapper/maven-wrapper.properties:
+Example `.mvn/wrapper/maven-wrapper.properties`:
 
 ~~~properties
 wrapperVersion=3.3.2
@@ -181,11 +181,11 @@ distributionType=only-script
 distributionUrl=https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.9.9/apache-maven-3.9.9-bin.zip
 ~~~
 
-**distributionUrl** chỉ định phiên bản Maven mà Wrapper sẽ tải và chạy. **wrapperVersion** liên quan đến phiên bản implementation của Maven Wrapper; nó khác với Maven distribution version. **distributionType** xác định kiểu Wrapper được tạo theo hỗ trợ của phiên bản Wrapper.
+**distributionUrl** specifies the Maven version the Wrapper downloads and runs. **wrapperVersion** refers to the Maven Wrapper implementation version; it differs from the Maven distribution version. **distributionType** specifies the Wrapper type generated as supported by the Wrapper version.
 
-Không nhầm phiên bản Maven Wrapper với phiên bản Maven. Một project có thể dùng Wrapper implementation version 3.x để tải Maven distribution 3.9.x.
+Do not confuse the Maven Wrapper version with the Maven version. A project can use Wrapper implementation version 3.x to download Maven distribution 3.9.x.
 
-### 4.3. Chạy bằng Maven Wrapper
+### 4.3. Running with the Maven Wrapper
 
 Linux/macOS:
 
@@ -203,36 +203,36 @@ mvnw.cmd test
 mvnw.cmd verify
 ~~~
 
-CI và hướng dẫn phát triển nên dùng ./mvnw hoặc mvnw.cmd thay vì gọi mvn toàn cục. Wrapper đảm bảo Maven distribution nhất quán theo cấu hình repository.
+CI and developer guides should use `./mvnw` or `mvnw.cmd` instead of invoking global `mvn`. The Wrapper ensures a consistent Maven distribution per repository configuration.
 
-### 4.4. Tạo hoặc nâng cấp Maven Wrapper
+### 4.4. Creating or Upgrading the Maven Wrapper
 
-Maven Wrapper có thể được tạo bằng plugin wrapper của Maven. Ví dụ, khi đã có Maven cài trên máy:
+The Maven Wrapper can be generated using Maven's wrapper plugin. For example, with Maven installed locally:
 
 ~~~bash
 mvn wrapper:wrapper -Dmaven=3.9.9
 ~~~
 
-Sau khi tạo, review các file mvnw, mvnw.cmd và .mvn/wrapper/. Cú pháp và các tùy chọn cụ thể phụ thuộc phiên bản Maven Wrapper Plugin; nên dùng phiên bản plugin đã được xác định trong quy trình dự án.
+After generating, review `mvnw`, `mvnw.cmd`, and `.mvn/wrapper/`. Exact syntax and options depend on the Maven Wrapper Plugin version; use the plugin version specified in the project's workflow.
 
-Khi cập nhật Maven distribution, sửa cấu hình Wrapper qua plugin hoặc theo hướng dẫn chính thức của phiên bản đang dùng, sau đó chạy ./mvnw --version để xác nhận đúng Maven distribution.
+When updating the Maven distribution, modify the Wrapper configuration via the plugin or follow official instructions for the version in use, then run `./mvnw --version` to confirm the exact Maven distribution.
 
-### 4.5. Xác minh Maven distribution
+### 4.5. Verifying the Maven Distribution
 
-Maven Wrapper hỗ trợ cấu hình checksum distribution trong các phiên bản Wrapper có hỗ trợ, ví dụ thuộc tính distributionSha256Sum trong maven-wrapper.properties:
+The Maven Wrapper supports configuring a distribution checksum in supported Wrapper versions, such as the `distributionSha256Sum` property in `maven-wrapper.properties`:
 
 ~~~properties
 distributionUrl=https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.9.9/apache-maven-3.9.9-bin.zip
-distributionSha256Sum=<sha256-cua-maven-distribution-da-duoc-xac-minh>
+distributionSha256Sum=<verified-maven-distribution-sha256>
 ~~~
 
-Hãy kiểm tra tài liệu của Maven Wrapper version mà project sử dụng để xác nhận thuộc tính và hành vi hỗ trợ. Lấy checksum từ nguồn phát hành tin cậy, lưu đúng giá trị và review thay đổi. Không dùng placeholder trong ví dụ làm giá trị thực tế.
+Check the documentation of the Maven Wrapper version used by the project to confirm supported properties and behavior. Obtain the checksum from a trusted release source, record the exact value, and review the change. Do not use example placeholders as actual values.
 
-## 5. Wrapper cố định build tool, không cố định Java
+## 5. Wrappers Pin the Build Tool, Not Java
 
-Một nhầm lẫn phổ biến là cho rằng commit gradlew hoặc mvnw đã làm build giống nhau trên mọi máy. Wrapper chỉ cố định Gradle/Maven distribution. Build vẫn phụ thuộc vào JVM khởi chạy build tool và compiler/toolchain.
+A common misconception is thinking that committing `gradlew` or `mvnw` guarantees identical builds across all machines. A Wrapper only pins the Gradle/Maven distribution. Builds still depend on the JVM launching the build tool and the compiler/toolchain.
 
-Ví dụ:
+Example:
 
 ~~~text
 Developer laptop                  CI runner
@@ -242,21 +242,21 @@ Gradle JVM: JDK 21                Gradle JVM: JDK 17
 Compile toolchain: JDK 21         Compile toolchain: JDK 21
 ~~~
 
-Hai môi trường dùng cùng Gradle distribution và compiler JDK, nhưng daemon JVM khác nhau. Build chỉ hoạt động nếu Gradle 8.10.2 hỗ trợ cả hai JVM đó và plugin tương thích. Nếu một môi trường dùng JDK không được Gradle hỗ trợ để chạy daemon, build có thể dừng trước khi compile.
+Both environments use the same Gradle distribution and compiler JDK, yet their daemon JVMs differ. The build only works if Gradle 8.10.2 supports both JVMs and plugins are compatible. If an environment uses a JDK unsupported by Gradle to run its daemon, the build may fail before compilation starts.
 
-Một cấu hình nhất quán cần xác định:
+A consistent setup must define:
 
-1. Phiên bản Wrapper.
-2. JVM tối thiểu/được hỗ trợ để chạy build tool.
-3. JDK/toolchain dùng để compile và test.
-4. Java release mà artifact cần tương thích.
-5. JDK/runtime dùng trong các bước chạy ứng dụng hoặc integration test.
+1. The Wrapper version.
+2. Minimum/supported JVM to run the build tool.
+3. JDK/toolchain used for compilation and testing.
+4. Java release the artifact must remain compatible with.
+5. JDK/runtime used in steps running the application or integration tests.
 
-## 6. Java toolchain trong Gradle
+## 6. Java Toolchains in Gradle
 
-### 6.1. Chọn JDK cho compile và test
+### 6.1. Selecting the JDK for Compilation and Testing
 
-Với Gradle Java plugin, có thể khai báo toolchain trong build.gradle.kts:
+With the Gradle Java plugin, toolchains can be declared in `build.gradle.kts`:
 
 ~~~kotlin
 plugins {
@@ -284,19 +284,19 @@ java {
 }
 ~~~
 
-Gradle dùng toolchain phù hợp cho các task Java hỗ trợ toolchain, chẳng hạn compile, test và javadoc. Điều này giúp project yêu cầu JDK 21 cho công việc Java dù Gradle daemon có thể chạy bằng một JDK khác tương thích với Gradle.
+Gradle uses the matching toolchain for toolchain-aware Java tasks, such as compile, test, and javadoc. This lets the project require JDK 21 for Java work even though the Gradle daemon might run on a different Gradle-compatible JDK.
 
-### 6.2. Toolchain không nhất thiết tự tải JDK
+### 6.2. Toolchains Do Not Automatically Download JDKs
 
-Gradle có thể phát hiện JDK đã cài trên máy. Việc tự tải/provision JDK cần cấu hình resolver hoặc cơ chế provisioning phù hợp với phiên bản Gradle và chính sách dự án.
+Gradle can detect JDKs already installed on the machine. Auto-downloading/provisioning JDKs requires configuring a resolver or provisioning mechanism compatible with the Gradle version and project policy.
 
-Trong CI, cách đơn giản và dễ kiểm soát là cài JDK cần thiết trước khi chạy Wrapper, sau đó để Gradle toolchain chọn JDK đó. Nếu dùng auto-provision, phải cấu hình nguồn tải và checksum/trust policy rõ ràng.
+In CI, a simple and controllable approach is installing required JDKs before invoking the Wrapper, then letting Gradle toolchain select that JDK. If using auto-provisioning, configure download sources and checksum/trust policies explicitly.
 
-### 6.3. Tách toolchain khỏi Java release mục tiêu
+### 6.3. Separating Toolchain from Target Java Release
 
-Toolchain xác định JDK/compiler được dùng. options.release xác định Java release mà bytecode và API Java SE cần tương thích.
+The toolchain selects the JDK/compiler used. `options.release` determines the Java release whose bytecode and Java SE APIs must be compatible.
 
-Ví dụ dùng compiler JDK 21 nhưng tạo artifact hỗ trợ Java 17:
+Example compiling with JDK 21 while producing an artifact supporting Java 17:
 
 ~~~kotlin
 java {
@@ -310,11 +310,11 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Điều này chỉ giới hạn API Java SE và bytecode theo Java 17. Dependency bên ngoài, annotation processor và runtime library vẫn phải hỗ trợ Java 17. Cần chạy test trên runtime mục tiêu nếu đó là môi trường được cam kết hỗ trợ.
+This only restricts Java SE APIs and bytecode to Java 17. External dependencies, annotation processors, and runtime libraries must still support Java 17. Run tests on the target runtime if that environment is committed as supported.
 
-### 6.4. Gradle JVM và toolchain JDK là hai cấu hình khác nhau
+### 6.4. Gradle JVM and Toolchain JDK Are Two Distinct Settings
 
-Gradle daemon JVM là JVM chạy Gradle. Java toolchain là JDK được chọn cho task Java. Có thể khác nhau:
+The Gradle daemon JVM is the JVM running Gradle. The Java toolchain is the JDK selected for Java tasks. They can differ:
 
 ~~~text
 Gradle Wrapper
@@ -327,29 +327,29 @@ Gradle daemon (JDK 17)
       +---- Test task JavaLauncher (JDK 21)
 ~~~
 
-Nếu Gradle daemon không khởi động được vì JDK không tương thích, toolchain không thể sửa lỗi đó vì toolchain chỉ được chọn sau khi Gradle đã chạy. Phải chọn JVM hỗ trợ cho Gradle trước, rồi chọn toolchain cho task Java.
+If the Gradle daemon fails to start due to an incompatible JDK, the toolchain cannot fix that error because toolchains are selected only after Gradle is running. Choose a supported JVM for Gradle first, then choose the toolchain for Java tasks.
 
-### 6.5. Kiểm tra toolchain được phát hiện
+### 6.5. Inspecting Detected Toolchains
 
-Với Java plugin, có thể dùng task:
+With the Java plugin, you can run:
 
 ~~~bash
 ./gradlew javaToolchains
 ~~~
 
-Task này liệt kê các Java toolchain Gradle phát hiện được. Nếu toolchain mong muốn không xuất hiện, kiểm tra JDK installation path, JAVA_HOME, cấu hình Gradle toolchain resolver và quyền truy cập của CI runner.
+This task lists the Java toolchains detected by Gradle. If the desired toolchain does not appear, check JDK installation paths, `JAVA_HOME`, Gradle toolchain resolver configuration, and CI runner permissions.
 
 ## 7. Maven Toolchains
 
-### 7.1. Maven JVM và compiler JDK
+### 7.1. Maven JVM and Compiler JDK
 
-Maven Wrapper cố định Maven distribution, nhưng Maven process vẫn cần một JDK để chạy. Mặc định, Maven Compiler Plugin thường dùng compiler thuộc JDK đang chạy Maven. Nếu muốn dùng một JDK khác, có thể cấu hình Maven Toolchains và plugin hỗ trợ toolchain.
+The Maven Wrapper pins the Maven distribution, yet the Maven process still needs a JDK to run. By default, the Maven Compiler Plugin typically uses the compiler from the JDK running Maven. To use a different JDK, configure Maven Toolchains and toolchain-aware plugins.
 
-Ví dụ Maven process chạy bằng JDK 21, nhưng project muốn compiler JDK 17. Maven Toolchains có thể chọn JDK 17 cho compiler plugin, trong khi Maven vẫn chạy trên JDK 21.
+For example, the Maven process runs on JDK 21, while the project wants a JDK 17 compiler. Maven Toolchains can select JDK 17 for the compiler plugin while Maven continues running on JDK 21.
 
-### 7.2. Khai báo JDK trong toolchains.xml
+### 7.2. Declaring JDKs in toolchains.xml
 
-Toolchain installation thường được khai báo trong file người dùng ~/.m2/toolchains.xml:
+Toolchain installations are typically declared in the user file `~/.m2/toolchains.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -367,11 +367,11 @@ Toolchain installation thường được khai báo trong file người dùng ~/
 </toolchains>
 ~~~
 
-Đường dẫn /opt/jdks/temurin-17 chỉ là ví dụ. Trên máy lập trình viên, đường dẫn có thể khác; trên Windows, nó có thể nằm ở thư mục cài JDK tương ứng. Không nên commit đường dẫn tuyệt đối của một máy cá nhân vào POM dùng chung.
+The path `/opt/jdks/temurin-17` is only an example. On developer machines, paths may differ; on Windows, it may reside in the corresponding JDK install directory. Never commit a personal machine's absolute path into a shared POM.
 
-### 7.3. Chọn toolchain trong POM
+### 7.3. Selecting a Toolchain in POM
 
-Ví dụ cấu hình Maven Toolchains Plugin:
+Example Maven Toolchains Plugin configuration:
 
 ~~~xml
 <build>
@@ -399,9 +399,9 @@ Ví dụ cấu hình Maven Toolchains Plugin:
 </build>
 ~~~
 
-Plugin tìm toolchain phù hợp trong cấu hình cục bộ và đặt nó làm toolchain được chọn cho các plugin hỗ trợ. Cần bảo đảm JDK đã được khai báo, version/vendor khớp và các plugin như compiler/test runner thực sự sử dụng toolchain.
+The plugin looks for a matching toolchain in local configuration and sets it as the selected toolchain for supporting plugins. Ensure the JDK is declared, version/vendor match, and plugins like compiler/test runner actually honor the toolchain.
 
-### 7.4. Cấu hình Java release cho compiler
+### 7.4. Configuring Java Release for the Compiler
 
 ~~~xml
 <properties>
@@ -422,37 +422,37 @@ Plugin tìm toolchain phù hợp trong cấu hình cục bộ và đặt nó là
 </build>
 ~~~
 
-Toolchain chọn JDK compiler; release xác định Java API/bytecode mục tiêu. Nếu compiler JDK không hỗ trợ release được chỉ định, compile sẽ thất bại. Dependency bên ngoài cũng cần tương thích với release đó.
+The toolchain selects the compiler JDK; `release` specifies the target Java API/bytecode. If the compiler JDK does not support the specified release, compilation will fail. External dependencies must also be compatible with that release.
 
-### 7.5. Giới hạn của Maven Toolchains
+### 7.5. Limitations of Maven Toolchains
 
-Không phải mọi Maven plugin đều tự động dùng toolchain. Plugin phải hỗ trợ Maven Toolchains hoặc được cấu hình để dùng JDK/executable phù hợp. Maven process vẫn chạy bằng JVM được chọn qua môi trường/CI. Vì vậy, cần kiểm tra từng plugin quan trọng và test runtime nếu dự án yêu cầu nhiều JDK khác nhau.
+Not every Maven plugin automatically uses the toolchain. Plugins must support Maven Toolchains or be configured to use the appropriate JDK/executable. The Maven process still runs under the JVM selected by the environment/CI. Therefore, check every key plugin and test runtime if the project requires multiple different JDKs.
 
-## 8. Xây dựng chính sách Java thống nhất cho team
+## 8. Building a Unified Java Policy for the Team
 
-Một dự án nên ghi rõ ba mức Java:
+A project should explicitly document three Java levels:
 
-| Mức | Câu hỏi | Ví dụ chính sách |
+| Level | Question | Policy Example |
 |---|---|---|
-| Build JVM | JDK nào đủ điều kiện chạy Gradle/Maven và plugin? | JDK 17 hoặc JDK 21 theo Gradle/Maven version được chọn |
-| Compiler toolchain | JDK nào dùng để compile/test task? | JDK 21 |
-| Runtime target | Ứng dụng/thư viện hỗ trợ runtime thấp nhất nào? | Java 17 |
+| Build JVM | Which JDK is eligible to run Gradle/Maven and plugins? | JDK 17 or JDK 21 per selected Gradle/Maven version |
+| Compiler toolchain | Which JDK is used for compile/test tasks? | JDK 21 |
+| Runtime target | What is the lowest runtime supported by the app/library? | Java 17 |
 
-Nếu build và runtime target cùng là Java 21, cấu hình có thể đơn giản hơn. Nhưng vẫn cần xác định build tool có thể chạy trên JDK nào và test đang dùng launcher nào.
+If the build and runtime target are both Java 21, configuration can be simpler. Still, clarify which JDK the build tool can run on and which launcher tests use.
 
-### 8.1. Ghi chính sách trong README hoặc tài liệu đóng góp
+### 8.1. Documenting Policy in README or Contributing Guides
 
-Hướng dẫn phát triển nên ghi:
+Developer documentation should state:
 
-- JDK cần cài để chạy build tool.
-- JDK/toolchain dùng để compile và test.
-- Java release mà artifact hỗ trợ.
-- Lệnh Wrapper trên Windows và Unix.
-- Cách kiểm tra version.
-- Cách cập nhật Wrapper/toolchain.
-- Các biến môi trường hoặc cấu hình IDE cần thiết.
+- Required JDK to run the build tool.
+- JDK/toolchain used for compilation and testing.
+- Java release supported by the artifact.
+- Wrapper commands on Windows and Unix.
+- How to check versions.
+- How to update the Wrapper/toolchain.
+- Any required environment variables or IDE settings.
 
-Ví dụ:
+Example:
 
 ~~~text
 Build tool: Gradle Wrapper (version pinned in gradle-wrapper.properties)
@@ -464,34 +464,34 @@ Linux/macOS: ./gradlew build
 Windows:     gradlew.bat build
 ~~~
 
-Đây là mẫu minh họa. Dự án phải ghi version và yêu cầu tương thích thật của mình, không để cụm newer thay thế một chính sách rõ ràng nếu plugin hoặc runtime cần giới hạn cụ thể.
+This is an illustrative template. Projects must state their real versions and compatibility requirements, avoiding vague terms like "newer" where plugins or runtimes need explicit bounds.
 
-### 8.2. IDE phải dùng đúng Wrapper và JDK
+### 8.2. IDEs Must Use the Proper Wrapper and JDK
 
-IDE có thể có Project SDK và Gradle JVM/Maven importer JDK riêng. Khi build bằng IDE:
+IDEs may have separate Project SDK and Gradle JVM/Maven importer JDK settings. When building via an IDE:
 
-- Chọn project SDK phù hợp với yêu cầu phát triển.
-- Cấu hình IDE dùng Gradle Wrapper của project thay vì Gradle cài toàn cục.
-- Chọn Gradle JVM tương thích với Gradle version.
-- Với Maven, bật sử dụng Maven Wrapper nếu IDE hỗ trợ và chọn importer/runner JDK phù hợp.
-- Đồng bộ lại project sau khi thay đổi Wrapper, toolchain hoặc dependency.
-- Nếu IDE chạy compiler riêng, kiểm tra language level và annotation processing có khớp build tool không.
+- Select the Project SDK matching development requirements.
+- Configure the IDE to use the project's Gradle Wrapper rather than a global Gradle.
+- Choose a Gradle JVM compatible with the Gradle version.
+- For Maven, enable using the Maven Wrapper if supported by the IDE and select an appropriate importer/runner JDK.
+- Re-sync the project after changing the Wrapper, toolchain, or dependencies.
+- If the IDE runs its own compiler, verify that language level and annotation processing match the build tool.
 
-Nếu terminal build thành công nhưng IDE báo lỗi, hãy so sánh cấu hình SDK và build delegation trước khi sửa POM/build script.
+If terminal builds succeed while the IDE reports errors, compare SDK settings and build delegation before altering POMs/build scripts.
 
-## 9. Cấu hình CI sử dụng Wrapper và toolchain
+## 9. Configuring CI to Use Wrappers and Toolchains
 
-CI nên thực hiện các bước theo thứ tự có thể dự đoán:
+CI should execute steps in a predictable order:
 
-1. Checkout đúng commit.
-2. Cài JDK dùng để chạy build tool.
-3. Cài hoặc cung cấp JDK/toolchain mà project yêu cầu.
-4. Kiểm tra wrapper files và quyền thực thi.
-5. Chạy wrapper để xác nhận build tool version.
-6. Chạy build/test bằng cùng command được tài liệu hóa.
-7. Lưu test report và artifact.
+1. Check out the exact commit.
+2. Install the JDK used to run the build tool.
+3. Install or provision the JDK/toolchain required by the project.
+4. Verify wrapper files and execution permissions.
+5. Run the wrapper to confirm the build tool version.
+6. Run build/tests using the exact documented commands.
+7. Save test reports and artifacts.
 
-### 9.1. Ví dụ pipeline Gradle dạng tổng quát
+### 9.1. Generic Gradle Pipeline Example
 
 ~~~yaml
 steps:
@@ -517,11 +517,11 @@ steps:
     run: upload-test-reports
 ~~~
 
-Đây là pseudoconfiguration thể hiện thứ tự và ý nghĩa bước, không phải file YAML có thể chạy trực tiếp trên một nhà cung cấp CI cụ thể. Các lệnh checkout-current-commit, install-jdk và upload-test-reports cần được thay bằng action/task tương ứng của hệ thống CI.
+This is pseudoconfiguration showing step order and intent, not a YAML file runnable directly on a specific CI provider. Commands like `checkout-current-commit`, `install-jdk`, and `upload-test-reports` must be replaced with the corresponding actions/tasks of the CI system.
 
-Nếu build JVM và compiler toolchain cùng một JDK, chỉ cần cài một JDK phù hợp. Nếu khác nhau, cài cả hai và xác nhận Gradle toolchain thực sự chọn JDK dự kiến.
+If the build JVM and compiler toolchain share the same JDK, installing one appropriate JDK suffices. If they differ, install both and confirm Gradle toolchain actually picks the intended JDK.
 
-### 9.2. Ví dụ pipeline Maven dạng tổng quát
+### 9.2. Generic Maven Pipeline Example
 
 ~~~yaml
 steps:
@@ -549,145 +549,145 @@ steps:
     run: upload-test-reports
 ~~~
 
-Đây cũng là pseudoconfiguration. Bước tạo toolchains.xml phải ghi đúng đường dẫn JDK trên runner và không đưa đường dẫn riêng của máy cá nhân vào repository.
+This is also pseudoconfiguration. The step generating `toolchains.xml` must write the exact JDK path on the runner and never commit personal machine paths into the repository.
 
-### 9.3. Chạy đúng wrapper trong CI
+### 9.3. Running the Correct Wrapper in CI
 
-Không nên cài Gradle/Maven toàn cục rồi gọi trực tiếp:
+Do not install Gradle/Maven globally and invoke them directly:
 
 ~~~bash
 gradle build
 mvn verify
 ~~~
 
-Hãy dùng:
+Instead, use:
 
 ~~~bash
 ./gradlew build
 ./mvnw -B -ntp verify
 ~~~
 
-Với Windows runner, dùng gradlew.bat và mvnw.cmd. Việc này bảo đảm CI lấy build tool version từ repository giống máy lập trình viên.
+For Windows runners, use `gradlew.bat` and `mvnw.cmd`. This guarantees CI gets the build tool version from the repository just like a developer's machine.
 
-### 9.4. Không tắt test để làm pipeline xanh
+### 9.4. Do Not Disable Tests to Make Pipelines Green
 
-Không dùng -x test, -DskipTests hoặc -Dmaven.test.skip=true như cách xử lý mặc định cho lỗi CI. Các tùy chọn đó có thể làm pipeline báo thành công trong khi kiểm thử không được thực hiện hoặc không được biên dịch. Hãy xử lý nguyên nhân test thất bại và chỉ bỏ qua test trong một job được thiết kế rõ ràng, có chính sách kiểm chứng khác.
+Do not use `-x test`, `-DskipTests`, or `-Dmaven.test.skip=true` as a default workaround for CI failures. Those flags can make a pipeline report success while tests were never executed or compiled. Address the cause of test failures and skip tests only in explicitly designed jobs that have alternative verification policies.
 
-## 10. Cache trong CI mà vẫn giữ tính nhất quán
+## 10. Caching in CI While Preserving Consistency
 
-Wrapper và toolchain giải quyết version, còn cache giúp giảm thời gian tải distribution, dependency và output build. Cache không nên làm thay đổi yêu cầu build.
+Wrappers and toolchains solve versioning, while caches reduce time spent downloading distributions, dependencies, and build outputs. Caches should not alter build requirements.
 
-### 10.1. Gradle cache
+### 10.1. Gradle Caching
 
-Gradle có các vùng cache khác nhau:
+Gradle has distinct cache areas:
 
-- Gradle distribution do Wrapper tải.
-- Dependency cache trong Gradle User Home.
-- Build cache cho output task cacheable.
-- Configuration cache cho kết quả cấu hình build.
+- Gradle distributions downloaded by the Wrapper.
+- Dependency cache in Gradle User Home.
+- Build cache for cacheable task outputs.
+- Configuration cache for build configuration results.
 
-CI có thể lưu cache Gradle User Home hoặc dùng cơ chế cache tích hợp của nền tảng. Cache key nên phản ánh các yếu tố ảnh hưởng như hệ điều hành, Wrapper, JDK hoặc dependency lock/configuration theo chính sách dự án.
+CI can cache Gradle User Home or use the platform's built-in cache mechanism. Cache keys should reflect influencing factors such as OS, Wrapper, JDK, or dependency lock/configuration per project policy.
 
-Không nên cache thư mục output build một cách tùy tiện nếu chưa hiểu quan hệ input/output và cách task incremental hoạt động. Gradle build cache được thiết kế để tái sử dụng output task theo cache key, khác với việc copy nguyên thư mục build cũ sang runner khác.
+Do not arbitrarily cache build output directories without understanding input/output relationships and how incremental tasks work. The Gradle build cache is designed to reuse task outputs by cache key, which differs from blindly copying an old `build` directory across runners.
 
-### 10.2. Maven cache
+### 10.2. Maven Caching
 
-Maven thường lưu dependency và plugin đã tải trong local repository, mặc định là ~/.m2/repository. CI có thể cache local repository để giảm tải lại artifact.
+Maven typically stores downloaded dependencies and plugins in the local repository, defaulting to `~/.m2/repository`. CI can cache this local repository to reduce re-downloading artifacts.
 
-Cache key có thể dựa trên hệ điều hành, JDK, POM và các file quản lý dependency/plugin. Nếu dependency thay đổi, cache vẫn cần được kiểm tra qua metadata/repository; không nên coi việc artifact đã có trong cache là bằng chứng version hoặc nội dung luôn đúng.
+Cache keys can be based on OS, JDK, POMs, and dependency/plugin management files. When dependencies change, caches still need validation against metadata/repositories; do not treat an artifact's presence in cache as proof that its version or contents are always correct.
 
-### 10.3. Cache không thay thế Wrapper/toolchain
+### 10.3. Caching Does Not Replace Wrappers/Toolchains
 
-Một runner có thể khôi phục dependency cache từ job trước nhưng vẫn phải dùng đúng Wrapper và JDK. Cache chỉ là tối ưu hiệu năng. Nếu cache bị miss, build vẫn phải có thể chạy đúng từ cấu hình và repository đã khai báo.
+A runner may restore a dependency cache from a previous job yet still must use the proper Wrapper and JDK. Caching is strictly a performance optimization. On a cache miss, the build must still run properly from declared configuration and repositories.
 
-Khi nghi ngờ cache làm sai kết quả, thử build trong môi trường sạch hoặc tắt cache có chủ đích để chẩn đoán, ghi lại điều kiện và so sánh output. Không xóa cache dùng chung của tổ chức nếu chưa có lý do và quyền phù hợp.
+When suspecting a cache causes wrong results, try building in a clean environment or intentionally disabling the cache to diagnose, recording conditions and comparing outputs. Do not wipe an organization's shared cache without reason and proper permissions.
 
-## 11. Ma trận kiểm tra local và CI
+## 11. Local and CI Verification Matrix
 
-Một bảng kiểm tra đơn giản giúp phát hiện sai lệch:
+A simple checklist helps catch discrepancies:
 
-| Thành phần | Máy cá nhân | CI | Cần đồng nhất? |
+| Component | Local Machine | CI | Must Match? |
 |---|---|---|---|
-| Wrapper distribution | Đọc từ repository | Đọc từ cùng repository | Có |
-| Build JVM | JDK đáp ứng yêu cầu build tool | JDK đáp ứng cùng yêu cầu | Phải tương thích; có thể khác vendor/patch nếu chính sách cho phép |
-| Compiler toolchain | Theo build configuration | Theo cùng build configuration | Nên cùng version/vendor nếu muốn kết quả ổn định cao |
-| Java release target | Theo build file/POM | Theo cùng build file/POM | Có |
-| Plugin version | Theo build file/POM | Theo cùng build file/POM | Có |
-| Dependency graph | Theo constraints/locks | Theo cùng constraints/locks | Có |
-| OS/architecture | Theo máy phát triển | Theo runner | Có thể khác, nhưng phải kiểm tra nếu có native dependency |
-| Environment variables | Giá trị local | Giá trị CI | Cần cùng semantics, không nhất thiết cùng giá trị |
-| Secrets | Lấy từ cơ chế local an toàn | Lấy từ secret store CI | Không commit hoặc in ra log |
+| Wrapper distribution | Read from repository | Read from same repository | Yes |
+| Build JVM | JDK meeting build tool requirement | JDK meeting same requirement | Must be compatible; vendor/patch may differ if policy allows |
+| Compiler toolchain | Per build configuration | Per same build configuration | Should match version/vendor for high stability |
+| Java release target | Per build file/POM | Per same build file/POM | Yes |
+| Plugin version | Per build file/POM | Per same build file/POM | Yes |
+| Dependency graph | Per constraints/locks | Per same constraints/locks | Yes |
+| OS/architecture | Per dev machine | Per runner | Can differ, but must be tested if native dependencies exist |
+| Environment variables | Local values | CI values | Need same semantics, not necessarily identical values |
+| Secrets | Retrieved via secure local mechanism | Retrieved from CI secret store | Never commit or print to logs |
 
-Không phải mọi máy phải có cùng OS hoặc cùng patch level JDK trong mọi dự án. Nhưng mọi khác biệt có thể ảnh hưởng compile, test hoặc artifact cần được hiểu và ghi nhận. Nếu mục tiêu là byte-for-byte reproducibility, cần kiểm soát môi trường chặt hơn so với mục tiêu chỉ cần build/test tương thích.
+Not every machine needs the same OS or identical JDK patch level in every project. However, every difference that can affect compilation, tests, or artifacts must be understood and documented. If the goal is byte-for-byte reproducibility, tighter environmental control is needed compared to targeting build/test compatibility.
 
-## 12. Nâng cấp Wrapper và toolchain theo quy trình
+## 12. Upgrading Wrappers and Toolchains by Process
 
-Nâng cấp Gradle/Maven hoặc JDK có thể ảnh hưởng plugin, dependency, compiler, test engine và bytecode. Không nên thay nhiều version cùng lúc rồi khó xác định thay đổi nào gây lỗi.
+Upgrading Gradle/Maven or the JDK can impact plugins, dependencies, compilers, test engines, and bytecode. Avoid changing multiple versions simultaneously, which makes it hard to identify which change broke things.
 
-Quy trình đề xuất:
+Recommended process:
 
-1. Chọn version mục tiêu dựa trên yêu cầu plugin/framework và hỗ trợ JDK.
-2. Kiểm tra Gradle/Maven version đó có chạy được trên build JVM dự kiến không.
-3. Cập nhật Wrapper files bằng quy trình chuẩn.
-4. Cập nhật toolchain và release target nếu có thay đổi.
-5. Chạy --version và xác nhận JDK thực tế.
-6. Chạy compile, test và verify trên máy cá nhân.
-7. Chạy cùng command trên CI.
-8. Review warning/deprecation, plugin compatibility và dependency graph.
-9. Lưu thay đổi Wrapper/toolchain trong một commit hoặc pull request có mô tả rõ.
+1. Select target versions based on plugin/framework requirements and JDK support.
+2. Check whether that Gradle/Maven version runs on the intended build JVM.
+3. Update Wrapper files via the standard procedure.
+4. Update toolchain and release target if changed.
+5. Run `--version` and verify the actual JDK.
+6. Run compile, test, and verify on a personal machine.
+7. Run the exact same commands on CI.
+8. Review warnings/deprecations, plugin compatibility, and dependency graph.
+9. Save Wrapper/toolchain changes in a clearly described commit or pull request.
 
-Nếu có thể, tách nâng cấp build tool khỏi nâng cấp Java release. Điều đó giúp xác định phạm vi thay đổi và giảm số nguyên nhân có thể gây lỗi.
+If possible, separate build tool upgrades from Java release upgrades. That scopes the change and reduces potential root causes of errors.
 
-## 13. Chẩn đoán các lỗi thường gặp
+## 13. Diagnosing Common Errors
 
-| Thông báo/hiện tượng | Nguyên nhân có thể có | Cách kiểm tra |
+| Message/Symptom | Possible Cause | How to Check |
 |---|---|---|
-| JAVA_HOME is set to an invalid directory | JAVA_HOME trỏ sai hoặc thư mục không phải JDK hợp lệ | In JAVA_HOME, kiểm tra bin/java và bin/javac |
-| Gradle không khởi động trên JDK hiện tại | Gradle Wrapper version không hỗ trợ JVM chạy Gradle | ./gradlew --version, đối chiếu yêu cầu JVM của Gradle |
-| invalid source release | Compiler JDK cũ hơn Java release yêu cầu | Kiểm tra toolchain và compiler release |
-| Không tìm thấy toolchain phù hợp | JDK chưa cài hoặc Gradle không nhận diện | ./gradlew javaToolchains, kiểm tra installation path/resolver |
-| Maven chạy JDK khác với compiler mong muốn | Chưa cấu hình hoặc không tìm thấy Maven toolchain | ./mvnw --version, toolchains.xml, plugin hỗ trợ toolchain |
-| Local build được, CI lỗi compiler | CI cài sai JDK hoặc toolchain chưa được provision | In version, kiểm tra setup step và toolchain config |
-| IDE build được, terminal lỗi | IDE dùng JDK/build tool khác | So sánh Project SDK, Gradle JVM/Maven importer và Wrapper |
-| CI dùng Gradle/Maven khác dự án | Pipeline gọi executable toàn cục | Thay bằng ./gradlew hoặc ./mvnw |
-| Wrapper không tải được distribution | URL, proxy, TLS, checksum hoặc network | Kiểm tra distributionUrl, network và checksum nguồn |
-| Permission denied với gradlew/mvnw | Thiếu executable bit trên Unix | Kiểm tra Git mode và chmod +x |
-| Maven compiler vẫn dùng JDK không mong muốn | Plugin không nhận toolchain hoặc fork executable riêng | Kiểm tra plugin config và toolchain support |
-| Cache restore nhưng build vẫn tải lại | Cache key không khớp hoặc cache không chứa artifact cần thiết | Kiểm tra cache key, log cache và dependency resolution |
+| `JAVA_HOME is set to an invalid directory` | `JAVA_HOME` points wrongly or directory is not a valid JDK | Print `JAVA_HOME`, inspect `bin/java` and `bin/javac` |
+| Gradle fails to start on current JDK | Gradle Wrapper version does not support the JVM running Gradle | `./gradlew --version`, compare against Gradle's JVM requirements |
+| `invalid source release` | Compiler JDK is older than requested Java release | Check toolchain and compiler release |
+| Matching toolchain not found | JDK not installed or Gradle fails to detect it | `./gradlew javaToolchains`, check installation paths/resolver |
+| Maven runs a different JDK than desired compiler | Maven toolchain not configured or not found | `./mvnw --version`, `toolchains.xml`, toolchain-aware plugins |
+| Local builds work, CI compiler fails | CI installed wrong JDK or toolchain not provisioned | Print versions, inspect setup step and toolchain config |
+| IDE builds work, terminal fails | IDE uses different JDK/build tool | Compare Project SDK, Gradle JVM/Maven importer, and Wrapper |
+| CI uses different Gradle/Maven than project | Pipeline invokes global executable | Replace with `./gradlew` or `./mvnw` |
+| Wrapper cannot download distribution | URL, proxy, TLS, checksum, or network | Check `distributionUrl`, network, and source checksum |
+| `Permission denied` on `gradlew`/`mvnw` | Missing executable bit on Unix | Check Git mode and `chmod +x` |
+| Maven compiler still uses unintended JDK | Plugin ignores toolchain or forks separate executable | Inspect plugin config and toolchain support |
+| Cache restores yet build re-downloads | Cache key mismatch or cache lacks needed artifacts | Check cache key, cache logs, and dependency resolution |
 
-### 13.1. Quy trình xử lý local/CI khác nhau
+### 13.1. Troubleshooting Local vs. CI Differences
 
-Khi local build thành công nhưng CI thất bại:
+When a local build succeeds but CI fails:
 
-1. Xác nhận CI checkout đúng commit.
-2. Kiểm tra CI gọi Wrapper hay build tool toàn cục.
-3. In build tool version bằng ./gradlew --version hoặc ./mvnw --version.
-4. In Java version và kiểm tra JDK/toolchain được chọn.
-5. So sánh compiler release, plugin version và dependency graph.
-6. Kiểm tra profiles, project properties, environment variables và working directory.
-7. Kiểm tra network, repository, credentials và cache.
-8. Chạy lại đúng command trong môi trường tương đương CI.
+1. Confirm CI checked out the exact commit.
+2. Check whether CI called the Wrapper or a global build tool.
+3. Print build tool version with `./gradlew --version` or `./mvnw --version`.
+4. Print Java version and verify the selected JDK/toolchain.
+5. Compare compiler release, plugin versions, and dependency graph.
+6. Check profiles, project properties, environment variables, and working directory.
+7. Check network, repositories, credentials, and caches.
+8. Re-run the exact command in an environment equivalent to CI.
 
-Không nên ngay lập tức đổi Java version hoặc xóa cache. Trước tiên hãy thu thập bằng chứng để biết sự khác biệt nằm ở Wrapper, JVM, toolchain hay dependency.
+Do not immediately change Java versions or wipe caches. Gather evidence first to determine whether the difference lies in the Wrapper, JVM, toolchain, or dependencies.
 
-## 14. Ví dụ hoàn chỉnh: Gradle Wrapper và Java toolchain
+## 14. Complete Example: Gradle Wrapper and Java Toolchain
 
-Giả sử dự án cần Gradle 8.10.2, dùng JDK 21 để compile/test và hỗ trợ runtime Java 17.
+Assume a project requires Gradle 8.10.2, uses JDK 21 to compile/test, and supports a Java 17 runtime.
 
 ### 14.1. Wrapper
 
-gradle/wrapper/gradle-wrapper.properties:
+`gradle/wrapper/gradle-wrapper.properties`:
 
 ~~~properties
 distributionUrl=https://services.gradle.org/distributions/gradle-8.10.2-bin.zip
-distributionSha256Sum=<checksum-da-xac-minh>
+distributionSha256Sum=<verified-checksum>
 ~~~
 
-Các file gradlew, gradlew.bat và gradle-wrapper.jar được commit cùng repository.
+The files `gradlew`, `gradlew.bat`, and `gradle-wrapper.jar` are committed to the repository.
 
-### 14.2. Build configuration
+### 14.2. Build Configuration
 
-build.gradle.kts:
+`build.gradle.kts`:
 
 ~~~kotlin
 plugins {
@@ -710,11 +710,11 @@ tasks.withType<Test>().configureEach {
 }
 ~~~
 
-### 14.3. Máy cá nhân
+### 14.3. Local Machine
 
-Máy lập trình viên cần có JDK tương thích để chạy Gradle 8.10.2 và JDK 21 để toolchain compile/test. Nếu JDK 21 được cài nhưng không được Gradle nhận diện, cần cấu hình installation path hoặc toolchain resolver theo chính sách dự án.
+A developer's machine needs a compatible JDK to run Gradle 8.10.2 and JDK 21 for the compile/test toolchain. If JDK 21 is installed yet undetected by Gradle, configure installation paths or a toolchain resolver per project policy.
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew --version
@@ -724,7 +724,7 @@ Chạy:
 
 ### 14.4. CI
 
-Runner cài JDK phù hợp để chạy Gradle và JDK 21 cho toolchain. Sau đó gọi:
+The runner installs an appropriate JDK to run Gradle and JDK 21 for the toolchain. Then invoke:
 
 ~~~bash
 ./gradlew --version
@@ -732,28 +732,28 @@ Runner cài JDK phù hợp để chạy Gradle và JDK 21 cho toolchain. Sau đ�
 ./gradlew build
 ~~~
 
-CI không cần tự cài Gradle 8.10.2 toàn cục vì Wrapper tải đúng distribution. Nếu build JVM cũng là JDK 21, có thể chỉ cần một JDK installation.
+CI does not need to install Gradle 8.10.2 globally because the Wrapper downloads the exact distribution. If the build JVM is also JDK 21, a single JDK installation may suffice.
 
-Khi build thành công ở cả hai môi trường, vẫn cần xác nhận test và runtime target Java 17 bằng môi trường chạy phù hợp. Toolchain JDK 21 không tự chứng minh ứng dụng chạy được trên Java 17.
+Even when builds succeed in both environments, still verify tests and the Java 17 runtime target using an appropriate runtime environment. A JDK 21 toolchain does not itself prove the application runs on Java 17.
 
-## 15. Ví dụ hoàn chỉnh: Maven Wrapper và Maven Toolchains
+## 15. Complete Example: Maven Wrapper and Maven Toolchains
 
-Giả sử dự án cần Maven 3.9.9, Maven process chạy trên JDK 21, compiler dùng JDK 17 và artifact hỗ trợ Java 17.
+Assume a project requires Maven 3.9.9, runs the Maven process on JDK 21, uses JDK 17 for the compiler, and supports Java 17 for artifacts.
 
 ### 15.1. Maven Wrapper
 
-.mvn/wrapper/maven-wrapper.properties:
+`.mvn/wrapper/maven-wrapper.properties`:
 
 ~~~properties
 distributionUrl=https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.9.9/apache-maven-3.9.9-bin.zip
-distributionSha256Sum=<checksum-da-xac-minh>
+distributionSha256Sum=<verified-checksum>
 ~~~
 
-Các script và file Wrapper cần được commit. Thuộc tính checksum cần được xác nhận là được Wrapper version đang dùng hỗ trợ.
+The scripts and Wrapper files must be committed. Verify that the checksum property is supported by the Wrapper version in use.
 
-### 15.2. Compiler release
+### 15.2. Compiler Release
 
-pom.xml:
+`pom.xml`:
 
 ~~~xml
 <properties>
@@ -774,11 +774,11 @@ pom.xml:
 </build>
 ~~~
 
-### 15.3. Toolchain installation
+### 15.3. Toolchain Installation
 
-Trên mỗi máy, cấu hình ~/.m2/toolchains.xml để trỏ đến JDK 17 đã cài. CI tạo file tương ứng từ đường dẫn JDK trên runner. POM chỉ yêu cầu version/vendor, không phụ thuộc đường dẫn tuyệt đối của một máy cụ thể.
+On each machine, configure `~/.m2/toolchains.xml` to point to the installed JDK 17. CI generates an equivalent file from the JDK path on the runner. The POM only requests version/vendor and does not depend on any specific machine's absolute path.
 
-### 15.4. Chạy và xác nhận
+### 15.4. Running and Verifying
 
 ~~~bash
 java -version
@@ -786,88 +786,88 @@ java -version
 ./mvnw -B -ntp verify
 ~~~
 
-./mvnw --version xác nhận Maven process đang chạy bằng JDK dự kiến. Cấu hình toolchain và log compiler cần được kiểm tra để xác nhận Maven Compiler Plugin thực sự dùng JDK 17. Sau đó chạy test trên runtime mục tiêu nếu cần bảo đảm khả năng chạy Java 17.
+`./mvnw --version` confirms the Maven process is running on the intended JDK. Toolchain configuration and compiler logs should be inspected to verify that Maven Compiler Plugin actually uses JDK 17. Then run tests on the target runtime if Java 17 execution compatibility must be ensured.
 
-## 16. Bảo mật và độ tin cậy của Wrapper
+## 16. Security and Reliability of Wrappers
 
-Wrapper là mã được thực thi trong quá trình bootstrap build. Vì vậy, thay đổi wrapper files cần được review như thay đổi build script hoặc dependency.
+Wrappers are executable code run during build bootstrap. Therefore, changes to wrapper files must be reviewed just like changes to build scripts or dependencies.
 
-Các nguyên tắc:
+Principles:
 
-- Commit wrapper scripts, JAR và properties của project.
-- Review thay đổi distributionUrl, Wrapper JAR và các script.
-- Dùng HTTPS và nguồn distribution đáng tin cậy.
-- Cấu hình checksum khi phiên bản Wrapper hỗ trợ và có checksum chính thức.
-- Kiểm tra wrapper JAR bằng validation trong CI nếu tổ chức có quy trình đó.
-- Không chạy Wrapper từ một pull request không đáng tin cậy với secrets có quyền cao.
-- Giới hạn quyền token CI và tách job build không tin cậy khỏi job phát hành.
-- Không in credentials hoặc secret trong log build.
+- Commit the project's wrapper scripts, JAR, and properties.
+- Review changes to `distributionUrl`, the Wrapper JAR, and scripts.
+- Use HTTPS and trusted distribution sources.
+- Configure checksums when supported by the Wrapper version and official checksums exist.
+- Validate the wrapper JAR in CI if the organization has such a process.
+- Do not run a Wrapper from an untrusted pull request with high-privilege secrets.
+- Restrict CI token permissions and separate untrusted build jobs from release jobs.
+- Never print credentials or secrets in build logs.
 
-Việc kiểm tra checksum distribution giúp xác nhận file tải về khớp giá trị tham chiếu. Nó không thay thế review source của Wrapper JAR hoặc bảo vệ toàn bộ pipeline nếu nguồn checksum bị xâm phạm. Cần bảo vệ cả repository, nguồn phát hành và quyền CI.
+Verifying the distribution checksum confirms the downloaded file matches the reference value. It does not replace reviewing the source of the Wrapper JAR or protect the entire pipeline if the checksum source is compromised. The repository, distribution sources, and CI permissions must all be protected.
 
-## 17. Những sai lầm thường gặp
+## 17. Common Mistakes
 
-- **Gọi gradle/mvn toàn cục trong CI.** Build có thể dùng version khác repository; dùng Wrapper của project.
-- **Cho rằng Wrapper cố định JDK.** Wrapper chỉ cố định build tool distribution; cần cấu hình build JVM và compiler toolchain riêng.
-- **Cho rằng toolchain chọn JVM chạy Gradle.** Toolchain phục vụ task Java; Gradle daemon cần JVM tương thích riêng.
-- **Chỉ kiểm tra java -version.** IDE, daemon, compiler và test worker có thể dùng JDK khác nhau.
-- **Đặt source/target mà không xem API mục tiêu.** Dùng --release hoặc cấu hình release phù hợp khi cần tương thích Java SE.
-- **Commit đường dẫn JDK tuyệt đối của máy cá nhân.** Dùng toolchain metadata chung và cấu hình installation cục bộ/CI riêng.
-- **Giả định Gradle tự tải mọi JDK.** Cần cài sẵn hoặc cấu hình resolver/provisioning.
-- **Cho rằng mọi Maven plugin tự dùng toolchain.** Kiểm tra plugin support và executable thực tế.
-- **Chỉ cập nhật distributionUrl.** Review toàn bộ Wrapper files và kiểm tra version sau cập nhật.
-- **Tắt test để giải quyết lỗi CI.** Điều đó che giấu vấn đề và làm giảm mức kiểm chứng.
-- **Coi cache là yêu cầu bắt buộc để build thành công.** Build phải có thể chạy đúng khi cache miss.
-- **Dùng checksum placeholder trong cấu hình.** Chỉ commit checksum đã xác minh từ nguồn tin cậy.
+- **Invoking global `gradle`/`mvn` in CI.** Builds may use a different version than the repository; use the project's Wrapper.
+- **Assuming the Wrapper pins the JDK.** Wrappers only pin the build tool distribution; build JVM and compiler toolchain must be configured separately.
+- **Assuming toolchain selects the JVM running Gradle.** Toolchains serve Java tasks; the Gradle daemon needs its own compatible JVM.
+- **Only checking `java -version`.** The IDE, daemon, compiler, and test workers can use different JDKs.
+- **Setting source/target without checking target APIs.** Use `--release` or appropriate release settings when Java SE compatibility is required.
+- **Committing absolute JDK paths from personal machines.** Use shared toolchain metadata and configure local/CI installations separately.
+- **Assuming Gradle auto-downloads every JDK.** Pre-install them or configure resolvers/provisioning.
+- **Assuming every Maven plugin automatically honors toolchains.** Check plugin support and the actual executable used.
+- **Only updating `distributionUrl`.** Review all Wrapper files and check versions after updating.
+- **Disabling tests to fix CI errors.** That masks problems and lowers verification confidence.
+- **Treating caches as mandatory for build success.** Builds must run properly on cache misses.
+- **Using placeholder checksums in configuration.** Only commit verified checksums from trusted sources.
 
-## 18. Bài tập vận dụng
+## 18. Practice Exercise
 
-Một project Gradle chạy được trên máy cá nhân nhưng CI báo lỗi Unsupported class file major version. Máy cá nhân dùng ./gradlew và JDK 21; CI cài Gradle toàn cục, gọi gradle build và dùng JDK 17. Build file có Java toolchain 21.
+A Gradle project builds on a personal machine, yet CI fails with `Unsupported class file major version`. The personal machine uses `./gradlew` and JDK 21; CI installs Gradle globally, calls `gradle build`, and uses JDK 17. The build file specifies Java toolchain 21.
 
-Hãy xác định:
+Determine:
 
-1. CI đang bỏ qua cơ chế nào của repository?
-2. Wrapper giải quyết vấn đề phiên bản Gradle như thế nào?
-3. Vì sao cài JDK 21 cho toolchain chưa chắc đủ nếu Gradle daemon vẫn chạy trên JDK không tương thích?
-4. Cần kiểm tra ./gradlew --version và ./gradlew javaToolchains để xác nhận điều gì?
-5. Nếu muốn build bằng JDK 21 nhưng hỗ trợ runtime Java 17, cấu hình options.release ra sao?
-6. Maven Wrapper và Maven Toolchains giải quyết hai lớp nào?
-7. Vì sao không nên commit đường dẫn JDK tuyệt đối trong toolchains.xml hoặc POM?
-8. CI cần cài JDK nào nếu Maven process chạy trên JDK 21 nhưng compiler toolchain dùng JDK 17?
-9. Những file Gradle Wrapper/Maven Wrapper nào cần commit?
-10. Checksum distribution và wrapper validation bảo vệ những thành phần nào?
-11. Vì sao cache không thay thế Wrapper và toolchain?
-12. Nếu IDE vẫn dùng JDK khác terminal, cần kiểm tra cấu hình nào?
+1. Which repository mechanism is CI bypassing?
+2. How does the Wrapper solve the Gradle versioning problem?
+3. Why might installing JDK 21 for the toolchain still be insufficient if the Gradle daemon runs on an incompatible JDK?
+4. What should `./gradlew --version` and `./gradlew javaToolchains` be inspected to confirm?
+5. If you want to build with JDK 21 while supporting a Java 17 runtime, how do you configure `options.release`?
+6. Which two layers do Maven Wrapper and Maven Toolchains solve?
+7. Why should absolute JDK paths not be committed in `toolchains.xml` or POMs?
+8. Which JDKs does CI need to install if the Maven process runs on JDK 21 while the compiler toolchain uses JDK 17?
+9. Which Gradle Wrapper/Maven Wrapper files need to be committed?
+10. Which components do distribution checksums and wrapper validation protect?
+11. Why do caches not replace Wrappers and toolchains?
+12. If the IDE still uses a different JDK than the terminal, which settings should be checked?
 
-Có thể thực hành bằng một project Gradle nhỏ: commit Wrapper, cấu hình toolchain, in --version và javaToolchains, sau đó chạy cùng lệnh từ terminal và CI. Với Maven, tạo Wrapper, cấu hình compiler release và Maven Toolchains, rồi xác nhận Maven JVM khác compiler JDK như dự định.
+You can practice with a small Gradle project: commit the Wrapper, configure a toolchain, print `--version` and `javaToolchains`, then run the exact same commands from terminal and CI. With Maven, generate the Wrapper, configure compiler release and Maven Toolchains, and confirm the Maven JVM differs from the compiler JDK as intended.
 
-## 19. Quy trình chuẩn hóa cho nhóm phát triển
+## 19. Standardization Workflow for Development Teams
 
-Một quy trình đơn giản có thể áp dụng cho mọi project:
+A simple workflow applicable to any project:
 
-1. Tạo và commit Gradle Wrapper hoặc Maven Wrapper.
-2. Chọn build tool version tương thích với plugin/framework và JDK được hỗ trợ.
-3. Xác định JDK chạy build tool.
-4. Cấu hình toolchain/compiler JDK và Java release target.
-5. Ghi hướng dẫn cài JDK, lệnh Wrapper và cấu hình IDE.
-6. Cấu hình CI cài đúng JDK, sau đó gọi Wrapper.
-7. In build tool version và Java version trong log CI.
-8. Kiểm tra dependency/plugin version và cache policy.
-9. Chạy cùng task/phase trên máy cá nhân và CI.
-10. Nâng cấp Wrapper/JDK bằng thay đổi có review và kiểm thử.
+1. Create and commit the Gradle Wrapper or Maven Wrapper.
+2. Select a build tool version compatible with plugins/frameworks and supported JDKs.
+3. Determine the JDK running the build tool.
+4. Configure toolchain/compiler JDK and Java release target.
+5. Document JDK installation instructions, Wrapper commands, and IDE configuration.
+6. Configure CI to install the right JDKs, then invoke the Wrapper.
+7. Print build tool version and Java version in CI logs.
+8. Check dependency/plugin versions and cache policies.
+9. Run identical tasks/phases on local machines and CI.
+10. Upgrade Wrappers/JDKs through reviewed and tested changes.
 
-## 20. Nguyên tắc duy trì lâu dài
+## 20. Long-Term Maintenance Principles
 
-- Dùng Wrapper đã commit làm entry point chính cho local và CI.
-- Pin build tool distribution và xác minh tính toàn vẹn của distribution khi có thể.
-- Phân biệt JVM chạy Gradle/Maven với JDK compiler/toolchain.
-- Cấu hình Java toolchain hoặc Maven Toolchains để chọn compiler có chủ đích.
-- Đặt release target rõ ràng và kiểm tra dependency có hỗ trợ target đó.
-- Đồng bộ IDE với Wrapper và chính sách JDK của dự án.
-- Cài JDK cần thiết trong CI trước khi chạy build.
-- Không commit đường dẫn JDK riêng của máy hoặc bí mật vào repository.
-- Dùng cache như tối ưu hiệu năng, không làm điều kiện bắt buộc để build đúng.
-- Kiểm tra version, toolchain và dependency graph khi local/CI có kết quả khác nhau.
-- Nâng cấp build tool và JDK theo quy trình có review, kiểm thử và ghi nhận.
+- Use the committed Wrapper as the primary entry point for local builds and CI.
+- Pin the build tool distribution and verify distribution integrity when possible.
+- Distinguish the JVM running Gradle/Maven from the compiler/toolchain JDK.
+- Configure Java toolchains or Maven Toolchains to select compilers intentionally.
+- Set an explicit release target and verify dependencies support that target.
+- Align IDEs with the project's Wrapper and JDK policy.
+- Install required JDKs in CI before running builds.
+- Never commit machine-specific JDK paths or secrets into the repository.
+- Use caches as performance optimizations, not prerequisites for correct builds.
+- Inspect versions, toolchains, and dependency graphs whenever local and CI outcomes diverge.
+- Upgrade build tools and JDKs through a process with review, testing, and documentation.
 
-Build nhất quán bắt đầu từ việc mọi người dùng cùng Wrapper và cùng chính sách Java. Wrapper cố định Gradle/Maven distribution; toolchain chọn JDK cho compiler và các task Java; release target xác định mức Java mà artifact phải hỗ trợ. Khi ba yếu tố này được ghi rõ và CI chạy đúng script của repository, sự khác biệt giữa máy cá nhân và CI sẽ dễ phát hiện, giải thích và kiểm soát hơn.
+Consistent builds begin with everyone using the same Wrapper and the same Java policy. The Wrapper pins the Gradle/Maven distribution; the toolchain selects the JDK for the compiler and Java tasks; the release target defines the Java level the artifact must support. When these three elements are explicitly documented and CI executes the repository's exact scripts, differences between local machines and CI become far easier to detect, explain, and control.

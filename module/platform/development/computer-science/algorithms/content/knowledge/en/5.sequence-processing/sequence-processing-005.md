@@ -1,53 +1,53 @@
-# Mảng hiệu và cập nhật hàng loạt trên đoạn
+# Difference Arrays and Batch Range Updates
 
-Một yêu cầu thường gặp trong thuật toán xử lý dãy là: **có rất nhiều thao tác cộng một giá trị vào mọi phần tử thuộc một đoạn**, nhưng ta chỉ cần biết toàn bộ kết quả sau khi các thao tác đã hoàn thành. Nếu mỗi lần cập nhật lại chạy vòng lặp qua từng phần tử trong đoạn, tổng thời gian có thể rất lớn. **Mảng hiệu** (difference array) giúp biến mỗi lần cập nhật đoạn thành vài phép cộng ở **hai đầu mút**, sau đó khôi phục kết quả bằng **một lần tính tổng tiền tố**.
+A common requirement in sequence processing algorithms is: **there are many operations that add a value to every element in a range**, yet we only need to know the full result after all operations have completed. Running a loop over every element in the range for each update can take too much total time. A **difference array** turns each range update into a couple of additions at **the two endpoints**, then reconstructs the final values with **a single prefix sum pass**.
 
-Kỹ thuật này còn được gọi là *difference-array technique* hoặc *Imos method* trong những bài toán đếm mức phủ, cộng dồn theo khoảng hay cập nhật hàng loạt. Đây là một ví dụ tiêu biểu cho việc **đổi cách biểu diễn dữ liệu để làm rẻ thao tác chi phối bài toán**.
+This technique is also known as the *difference-array technique* or the *Imos method* in problems involving coverage counting, interval accumulation, or batch updates. It is a classic example of **changing the data representation to make the dominant operation cheap**.
 
-## 1. Bài toán và lúc nào nên dùng mảng hiệu
+## 1. Problem and When to Use a Difference Array
 
-Cho mảng số nguyên a có n phần tử, đánh chỉ số từ 0 đến n − 1. Có q thao tác:
+Given an integer array `a` of `n` elements indexed from `0` to `n − 1`, there are `q` operations:
 
-**Cộng delta vào tất cả a[i] với l ≤ i ≤ r.**
+**Add `delta` to every `a[i]` with `l ≤ i ≤ r`.**
 
-Mỗi thao tác được mô tả bằng bộ ba (l, r, delta), với điều kiện 0 ≤ l ≤ r < n. delta có thể dương, bằng 0 hoặc âm. Sau khi thực hiện **tất cả** thao tác, cần in ra toàn bộ mảng cuối cùng.
+Each operation is specified by a triple `(l, r, delta)` satisfying `0 ≤ l ≤ r < n`. `delta` may be positive, zero, or negative. After performing **all** operations, output the entire final array.
 
-Theo định nghĩa, kết quả tại vị trí i là:
+By definition, the result at position `i` is:
 
 ~~~text
-result[i] = a[i] + tổng delta của mọi cập nhật (l, r, delta)
-                      thỏa l <= i <= r
+result[i] = a[i] + sum of delta across all updates (l, r, delta)
+                      satisfying l <= i <= r
 ~~~
 
-### Cách trực tiếp
+### Direct Approach
 
-Với từng cập nhật, chạy một vòng lặp qua toàn bộ các phần tử trong [l, r]. Một cập nhật tốn O(r − l + 1), trường hợp xấu nhất là O(n). Nếu q đoạn đều dài gần n, tổng thời gian có thể lên tới **O(nq)**; bộ nhớ phụ chỉ cần O(1) ngoài mảng đang được sửa.
+For each update, run a loop over all elements in `[l, r]`. One update takes O(r − l + 1), which is O(n) in the worst case. If `q` ranges are all nearly length `n`, total time can reach **O(nq)**; auxiliary space is only O(1) beyond the array being modified.
 
-### Ý tưởng mảng hiệu
+### Difference Array Idea
 
-Thay vì ghi giá trị mới vào từng phần tử ngay lập tức, ta lưu lại **các thay đổi ở ranh giới**. Mỗi cập nhật đoạn chỉ đòi hỏi O(1) thao tác. Cuối cùng quét từ trái sang phải để tính lại toàn bộ giá trị.
+Instead of immediately writing new values to every element, we record **changes at the boundaries**. Each range update requires only O(1) operations. Finally, scan from left to right to compute all values.
 
-Tổng thời gian là **O(n + q)**, với O(n) bộ nhớ cho mảng hiệu nếu muốn giữ nguyên mảng gốc. Lợi ích rõ nhất khi q lớn, các đoạn dài và **không cần đọc giá trị mới ngay giữa các cập nhật**.
+Total time is **O(n + q)**, with O(n) space for the difference array if preserving the original array. The benefit is greatest when `q` is large, ranges are long, and **reading intermediate values between updates is unnecessary**.
 
-## 2. Mảng hiệu là gì?
+## 2. What Is a Difference Array?
 
-Với mảng a = [a[0], a[1], ..., a[n−1]], ta định nghĩa mảng hiệu d:
+Given array `a = [a[0], a[1], ..., a[n−1]]`, define the difference array `d`:
 
 ~~~text
 d[0] = a[0]
-d[i] = a[i] - a[i-1], với 1 <= i < n
+d[i] = a[i] - a[i-1], for 1 <= i < n
 ~~~
 
-Nếu n = 0 thì mảng hiệu không có phần tử dữ liệu nào.
+If `n = 0`, the difference array has no data elements.
 
-Ví dụ:
+Example:
 
 ~~~text
 a = [5,  2,  7,  1,  4]
 d = [5, -3,  5, -6,  3]
 ~~~
 
-Ta có thể khôi phục a bằng cách cộng dồn d:
+We can recover `a` by taking cumulative sums of `d`:
 
 ~~~text
 a[0] = d[0]
@@ -57,7 +57,7 @@ a[2] = d[0] + d[1] + d[2]
 a[i] = d[0] + d[1] + ... + d[i]
 ~~~
 
-Lý do: các hiệu liên tiếp triệt tiêu nhau khi cộng:
+Reason: consecutive differences cancel each other when summed:
 
 ~~~text
 d[0] + ... + d[i]
@@ -65,71 +65,71 @@ d[0] + ... + d[i]
 = a[i]
 ~~~
 
-Đây là **tổng rút gọn** (*telescoping sum*). Mảng hiệu và phép tổng tiền tố có quan hệ nghịch đảo trong ngữ cảnh này: mảng hiệu giữ “mức thay đổi từ phần tử trước”, còn tổng tiền tố biến các thay đổi đó thành giá trị tại từng vị trí.
+This is a **telescoping sum**. Difference arrays and prefix sums are inverses in this context: the difference array holds the "change from the previous element", while the prefix sum turns those changes back into values at each position.
 
-**Lưu ý về phần tử đầu:** d[0] phải chứa a[0], chứ không phải 0, nếu mục tiêu là khôi phục đúng mảng ban đầu. Nếu ban đầu a toàn số 0 thì có thể khởi tạo toàn bộ d bằng 0.
+**Note on the first element:** `d[0]` must hold `a[0]`, not `0`, if the goal is to recover the original array accurately. If `a` starts as all zeros, `d` can be initialized to all zeros.
 
-## 3. Vì sao cập nhật một đoạn chỉ cần hai đầu mút?
+## 3. Why Does Updating a Range Only Need Two Endpoints?
 
-Xét một thao tác cộng delta vào **mọi phần tử từ l đến r, kể cả hai đầu**.
+Consider an operation adding `delta` to **every element from `l` to `r`, inclusive**.
 
-Trong biểu diễn hiệu, ta chỉ cần:
+In the difference representation, we only need:
 
 ~~~text
 d[l]     += delta
-d[r + 1] -= delta   (nếu r + 1 < n)
+d[r + 1] -= delta   (if r + 1 < n)
 ~~~
 
-Nếu d được cấp n + 1 ô thay vì n, ta có thể luôn ghi d[r + 1] mà không phải kiểm tra trường hợp r = n − 1. Ô cuối d[n] là **ô đệm**, không được dùng để dựng n phần tử kết quả.
+If `d` is allocated with `n + 1` slots instead of `n`, we can always write `d[r + 1]` without checking the `r = n − 1` case. The final slot `d[n]` is a **padding cell** and must not be included when reconstructing the `n` output elements.
 
-Tại sao đúng?
+Why does this work?
 
-- Trước l, tổng tiền tố chưa gặp thay đổi nào nên giá trị không đổi.
-- Từ l đến r, tổng tiền tố đã cộng delta tại d[l] nhưng chưa gặp khoản trừ delta, nên mọi phần tử trong đoạn tăng đúng delta.
-- Từ r + 1 trở đi, tổng tiền tố gặp cả +delta lẫn −delta, tổng tác động bằng 0; các phần tử ngoài đoạn không đổi.
+- Before `l`, the prefix sum has not encountered any change, so values remain unchanged.
+- From `l` to `r`, the prefix sum has added `delta` at `d[l]` and not yet hit the `-delta` subtraction, so every element in the range increases by `delta`.
+- From `r + 1` onward, the prefix sum has encountered both `+delta` and `−delta`, netting `0`; elements outside the range are unchanged.
 
-Có thể biểu diễn tác động của một cập nhật riêng lẻ như sau:
+The effect of a single update can be summarized as:
 
-| Chỉ số i | i < l | l ≤ i ≤ r | i > r |
+| Index `i` | `i < l` | `l ≤ i ≤ r` | `i > r` |
 | --- | ---: | ---: | ---: |
-| Tác động lên a[i] | 0 | +delta | 0 |
+| Effect on `a[i]` | `0` | `+delta` | `0` |
 
-Vì phép cộng có tính kết hợp và giao hoán, các cập nhật độc lập có thể tích lũy vào cùng mảng hiệu theo bất kỳ thứ tự nào, miễn tất cả đều hợp lệ và không xảy ra tràn số. Sau đó một lần quét tổng tiền tố sẽ tạo ra đúng tổng tác động của tất cả các đoạn.
+Because addition is associative and commutative, independent updates can accumulate into the same difference array in any order, provided all updates are valid and no overflow occurs. Afterward, a single prefix sum scan yields the exact combined effect of all ranges.
 
-**Đây là điểm mạnh nhất của kỹ thuật:** chi phí một cập nhật không phụ thuộc độ dài đoạn, kể cả khi đoạn bao phủ hàng triệu phần tử.
+**This is the greatest strength of the technique:** the cost of an update does not depend on the length of the range, even when the range spans millions of elements.
 
-## 4. Tính từng bước với một ví dụ hoàn chỉnh
+## 4. Step-by-Step Walkthrough on a Complete Example
 
-Cho mảng ban đầu:
+Given initial array:
 
 ~~~text
 a = [5, 2, 7, 1, 4]
 ~~~
 
-Thực hiện ba cập nhật theo đoạn đóng:
-1. Cộng 3 vào [1, 3].
-2. Cộng −2 vào [0, 2].
-3. Cộng 4 vào [3, 4].
+Perform three closed-range updates:
+1. Add `3` to `[1, 3]`.
+2. Add `−2` to `[0, 2]`.
+3. Add `4` to `[3, 4]`.
 
-Nếu cập nhật trực tiếp:
-
-~~~text
-Ban đầu         [5, 2, 7, 1, 4]
-Sau +3 [1, 3]   [5, 5, 10, 4, 4]
-Sau -2 [0, 2]   [3, 3,  8, 4, 4]
-Sau +4 [3, 4]   [3, 3,  8, 8, 8]
-~~~
-
-Dùng mảng hiệu có **6 ô**, trong đó chỉ 5 ô đầu biểu diễn dữ liệu:
+If updated directly:
 
 ~~~text
-d ban đầu            [5, -3, 5, -6, 3,  0]
-Sau +3 vào [1, 3]    [5,  0, 5, -6, 0,  0]
-Sau -2 vào [0, 2]    [3,  0, 5, -4, 0,  0]
-Sau +4 vào [3, 4]    [3,  0, 5,  0, 0, -4]
+Initial         [5, 2, 7, 1, 4]
+After +3 [1, 3] [5, 5, 10, 4, 4]
+After -2 [0, 2] [3, 3,  8, 4, 4]
+After +4 [3, 4] [3, 3,  8, 8, 8]
 ~~~
 
-Tổng tiền tố của **5 ô đầu**:
+Using a difference array with **6 slots**, where only the first 5 represent data:
+
+~~~text
+Initial d            [5, -3, 5, -6, 3,  0]
+After +3 to [1, 3]   [5,  0, 5, -6, 0,  0]
+After -2 to [0, 2]   [3,  0, 5, -4, 0,  0]
+After +4 to [3, 4]   [3,  0, 5,  0, 0, -4]
+~~~
+
+Prefix sums of the **first 5 slots**:
 
 ~~~text
 3
@@ -138,29 +138,29 @@ Tổng tiền tố của **5 ô đầu**:
 3 + 0 + 5 + 0 = 8
 3 + 0 + 5 + 0 + 0 = 8
 
-Kết quả: [3, 3, 8, 8, 8]
+Result: [3, 3, 8, 8, 8]
 ~~~
 
-Ô d[5] đã nhận −4 do cập nhật kết thúc ở r = 4, nhưng không thuộc các vị trí a[0] đến a[4]. Đây chỉ là kỹ thuật cấp thêm một ô để thống nhất cách viết thao tác cập nhật, **không phải phần tử thứ sáu của kết quả**.
+Slot `d[5]` received `−4` from the update ending at `r = 4`, but it does not belong to `a[0]` through `a[4]`. Allocating an extra cell is merely a technique to write updates uniformly; it is **not a sixth result element**.
 
-### Những điều cần quan sát
+### Key Observations
 
-- Hai cập nhật có thể **chồng lấn** và tổng tác động tự cộng lại.
-- delta âm tương đương giảm giá trị các phần tử trong đoạn.
-- Cập nhật toàn bộ mảng [0, n − 1] vẫn chỉ ghi ở d[0] và ô đệm d[n].
-- Không cần dựng lại a sau mỗi cập nhật; chỉ dựng một lần ở cuối.
+- Updates can **overlap**, and their effects add together automatically.
+- Negative `delta` decreases the elements in the range.
+- Updating the entire array `[0, n − 1]` still writes only to `d[0]` and the padding slot `d[n]`.
+- `a` does not need to be rebuilt after each update; it is reconstructed once at the end.
 
-## 5. Quy trình triển khai mảng hiệu một chiều
+## 5. Procedure for Implementing a 1D Difference Array
 
-Với mảng ban đầu bất kỳ, độ dài n:
+Given any initial array of length `n`:
 
-1. Cấp d có n + 1 phần tử, khởi tạo 0.
-2. Nếu n > 0, đặt d[0] = a[0]; với i từ 1 đến n − 1, đặt d[i] = a[i] − a[i−1].
-3. Với mỗi cập nhật hợp lệ [l, r], delta: thực hiện d[l] += delta và d[r+1] -= delta.
-4. Khi tất cả q cập nhật đã xử lý xong, tính running = 0, quét i từ 0 đến n − 1: running += d[i]; result[i] = running.
-5. Trả result. Không đưa d[n] vào phép khôi phục.
+1. Allocate `d` with `n + 1` elements, initialized to `0`.
+2. If `n > 0`, set `d[0] = a[0]`; for `i` from `1` to `n − 1`, set `d[i] = a[i] − a[i−1]`.
+3. For each valid update `[l, r]`, `delta`: perform `d[l] += delta` and `d[r+1] -= delta`.
+4. After all `q` updates are processed, compute `running = 0`, scan `i` from `0` to `n − 1`: `running += d[i]`; `result[i] = running`.
+5. Return `result`. Do not include `d[n]` in reconstruction.
 
-Có thể viết giả mã:
+Pseudocode:
 
 ~~~text
 buildDifference(a):
@@ -186,13 +186,13 @@ reconstruct(d, n):
     return result
 ~~~
 
-Đoạn giả mã giả sử chỉ nhận các cập nhật có **0 ≤ l ≤ r < n**. Nó không tự xác thực chỉ số.
+The pseudocode assumes it receives only updates with **0 ≤ l ≤ r < n**. It does not validate indices itself.
 
-Nếu ban đầu tất cả phần tử là 0, bỏ qua bước xây dựng hiệu từ a và cấp d toàn 0. Đây là phiên bản rất phổ biến trong bài toán **đếm số lần các đoạn phủ lên một vị trí**, số người hiện diện theo thời điểm hoặc biến động tích lũy.
+If all elements start as `0`, skip building differences from `a` and allocate `d` filled with `0`. This variant is very common in problems **counting how many intervals cover each position**, occupancy over time, or cumulative fluctuations.
 
-## 6. Ví dụ Java 17 chạy được: cập nhật đoạn 1D và hình chữ nhật 2D
+## 6. Runnable Java 17 Example: 1D Range and 2D Rectangle Updates
 
-Chương trình Java hoàn chỉnh sau áp dụng đúng ba cập nhật ở phần 4, sau đó minh họa luôn bản mở rộng sang ma trận 2 chiều. Mọi phần tử và delta dùng kiểu long để có miền giá trị rộng hơn int.
+The complete Java program below applies the exact three updates from Section 4, then demonstrates the 2D matrix extension. All elements and deltas use `long` for a wider range than `int`.
 
 ~~~java
 import java.util.Arrays;
@@ -208,7 +208,7 @@ public class DifferenceArrayDemo {
         return diff;
     }
 
-    // Đoạn đóng [left, right], đánh chỉ số từ 0.
+    // Closed range [left, right], 0-based indexing.
     static void addRange(
             long[] diff, int n, int left, int right, long delta) {
         if (left < 0 || right < left || right >= n) {
@@ -229,7 +229,7 @@ public class DifferenceArrayDemo {
         return result;
     }
 
-    // Hình chữ nhật đóng [top, bottom] x [left, right].
+    // Closed rectangle [top, bottom] x [left, right].
     static void addRectangle(
             long[][] diff, int rows, int cols,
             int top, int left, int bottom, int right, long delta) {
@@ -287,14 +287,14 @@ public class DifferenceArrayDemo {
 }
 ~~~
 
-Lưu mã thành tệp **DifferenceArrayDemo.java** và chạy bằng JDK 17+:
+Save the code as **DifferenceArrayDemo.java** and run with JDK 17+:
 
 ~~~bash
 javac DifferenceArrayDemo.java
 java DifferenceArrayDemo
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 1D: [3, 3, 8, 8, 8]
@@ -303,26 +303,26 @@ java DifferenceArrayDemo
 [2, 5, 3]
 ~~~
 
-**Giải thích 2D:** ma trận ban đầu toàn 0, có hai cập nhật hình chữ nhật:
-- Cộng 2 vào các ô thuộc hàng 0 đến 1 và cột 0 đến 1.
-- Cộng 3 vào các ô thuộc hàng 1 đến 1 và cột 1 đến 2.
+**2D Explanation:** the matrix starts as all zeros and receives two rectangle updates:
+- Add `2` to cells in rows `0` to `1` and columns `0` to `1`.
+- Add `3` to cells in row `1` to `1` and columns `1` to `2`.
 
-Ô (1, 1) nhận cả hai cập nhật nên bằng 5; ô (0, 2) không thuộc cập nhật nào nên bằng 0. Hàm reconstructGrid khôi phục tổng tiền tố 2D, sẽ được giải thích đầy đủ ở phần tiếp theo.
+Cell `(1, 1)` receives both updates, becoming `5`; cell `(0, 2)` belongs to neither update, remaining `0`. `reconstructGrid` recovers the 2D prefix sums, which will be explained fully in the next section.
 
-Đoạn mã có chủ ý dùng một ô đệm bên phải trong 1D và thêm một hàng/cột đệm trong 2D; vòng lặp trả kết quả luôn chỉ chạy trên kích thước dữ liệu gốc. Các hàm kiểm tra chỉ số cập nhật, nhưng giả sử bộ nhớ đã cấp đủ theo kích thước n hoặc rows/cols. Phép tính long cũng có thể tràn nếu đầu vào vượt miền long; kiểu long không thay thế việc xác định giới hạn tổng lớn nhất từ đề bài.
+The code intentionally uses one padding slot on the right in 1D and an extra padding row/column in 2D; the reconstruction loops always iterate only over the original data dimensions. The methods validate update indices, while assuming allocated arrays match `n` or `rows`/`cols`. `long` arithmetic can still overflow if inputs exceed the `long` range; using `long` does not replace checking the problem's maximum possible sum.
 
-## 7. Mở rộng sang mảng hiệu hai chiều
+## 7. Extending to a 2D Difference Array
 
-Bài toán 2D: cho ma trận R hàng, C cột, ban đầu toàn 0. Mỗi thao tác cộng delta vào mọi ô thuộc **hình chữ nhật đóng** từ (r1, c1) đến (r2, c2):
+2D problem: given an `R`-row, `C`-column matrix initially filled with zeros, each operation adds `delta` to every cell in a **closed rectangle** from `(r1, c1)` to `(r2, c2)`:
 
 ~~~text
 r1 <= row <= r2
 c1 <= col <= c2
 ~~~
 
-Nếu cập nhật từng ô, một thao tác tốn O((r2−r1+1) × (c2−c1+1)); trong trường hợp xấu nhất, q thao tác tốn O(qRC).
+Updating cell by cell takes O((r2 − r1 + 1) × (c2 − c1 + 1)) per operation; in the worst case, `q` operations take O(qRC).
 
-Dùng một ma trận hiệu d kích thước **(R + 1) × (C + 1)**, mỗi cập nhật chỉ sửa bốn góc:
+Using a difference matrix `d` of size **(R + 1) × (C + 1)**, each update modifies only four corners:
 
 ~~~text
 d[r1][c1]         += delta
@@ -331,23 +331,23 @@ d[r1][c2 + 1]     -= delta
 d[r2 + 1][c2 + 1] += delta
 ~~~
 
-Bốn tác động này là phiên bản 2D của quy tắc “bắt đầu cộng, kết thúc trừ” trong mảng hiệu một chiều. Hai phép trừ loại bỏ ảnh hưởng nằm ngoài ranh giới dưới và phải; phép cộng ở góc dưới-phải bù lại vùng đã bị trừ hai lần.
+These four updates are the 2D analog of "add at start, subtract past end" in 1D difference arrays. The two subtractions cancel the effect outside the bottom and right borders; the addition at the bottom-right corner compensates for the region subtracted twice.
 
-### Khôi phục bằng tổng tiền tố 2D
+### Reconstruction via 2D Prefix Sums
 
-Với 0 ≤ row < R, 0 ≤ col < C:
+For `0 ≤ row < R`, `0 ≤ col < C`:
 
 ~~~text
 result[row][col]
     = d[row][col]
-    + result[row - 1][col]          (nếu row > 0)
-    + result[row][col - 1]          (nếu col > 0)
-    - result[row - 1][col - 1]      (nếu row > 0 và col > 0)
+    + result[row - 1][col]          (if row > 0)
+    + result[row][col - 1]          (if col > 0)
+    - result[row - 1][col - 1]      (if row > 0 and col > 0)
 ~~~
 
-Các hạng có chỉ số âm được xem là 0. Đây là công thức tổng tiền tố 2D quen thuộc, dùng nguyên lý **bao hàm và loại trừ** (*inclusion–exclusion*). Ta cộng tổng phía trên và phía trái, rồi trừ vùng giao đã bị cộng hai lần.
+Terms with negative indices are treated as `0`. This is the standard 2D prefix sum formula using the **inclusion–exclusion** principle: add the prefix sums above and to the left, then subtract the overlap counted twice.
 
-**Độ phức tạp:** mỗi hình chữ nhật O(1) cập nhật hiệu; khôi phục toàn bộ ma trận O(RC), nên tổng **O(q + RC)**, bộ nhớ **O(RC)**. Nếu bài cho ma trận ban đầu khác 0, phải xây dựng hiệu 2D từ giá trị ban đầu trước khi cộng các cập nhật. Có thể dùng công thức:
+**Complexity:** each rectangle update is O(1); reconstructing the entire matrix is O(RC), giving **O(q + RC)** total time and **O(RC)** space. If the problem provides a non-zero initial matrix, build the 2D differences from the initial values before applying updates using:
 
 ~~~text
 d[r][c] = a[r][c]
@@ -356,182 +356,182 @@ d[r][c] = a[r][c]
         + (r > 0 && c > 0 ? a[r-1][c-1] : 0)
 ~~~
 
-Đây là mã giả công thức, không phải cú pháp hàm Java hoàn chỉnh. Sau khi dựng hiệu 2D như trên, vẫn có thể cập nhật bốn góc và khôi phục bằng tổng tiền tố 2D. Các ô đệm ở hàng R và cột C chỉ giúp ghi các điểm kết thúc mà không cần kiểm tra nhánh; không thuộc ma trận kết quả.
+This is formula pseudocode, not full Java method syntax. After building the 2D difference matrix as above, you can still update four corners and reconstruct via 2D prefix sums. The padding cells in row `R` and column `C` only allow writing end markers without boundary checks; they do not belong to the output matrix.
 
-## 8. Phân tích độ phức tạp và lựa chọn công cụ
+## 8. Complexity Analysis and Choosing the Right Tool
 
-Giả sử có n phần tử và q cập nhật trên các đoạn đóng.
+Assume `n` elements and `q` updates over closed intervals.
 
-| Phương án | Một lần cộng đoạn | Lấy giá trị tại một vị trí sau cập nhật | Lấy toàn bộ mảng cuối | Bộ nhớ phụ |
+| Approach | Single range-add | Value at one index after updates | Full final array | Auxiliary space |
 | --- | --- | --- | --- | --- |
-| Sửa từng phần tử trực tiếp | O(r − l + 1) | O(1) | O(n) để xuất | O(1) |
-| Mảng hiệu, chưa khôi phục | O(1) | O(n) nếu cộng lại từ đầu tại vị trí i | O(n) một lần | O(n) nếu tách mảng d |
-| Fenwick tree trên hiệu | O(log n) | O(log n) | O(n log n) nếu hỏi từng vị trí; có thể tối ưu khi truy xuất nội bộ | O(n) |
-| Segment tree có lazy propagation | O(log n) | O(log n) | O(n) khi duyệt toàn bộ cây phù hợp | O(n) |
+| Modify each element directly | O(r − l + 1) | O(1) | O(n) to output | O(1) |
+| Difference array, not yet reconstructed | O(1) | O(n) if summing from start to `i` | O(n) once | O(n) if separate `d` array |
+| Fenwick tree over differences | O(log n) | O(log n) | O(n log n) if querying each index; can optimize via internal traversal | O(n) |
+| Segment tree with lazy propagation | O(log n) | O(log n) | O(n) with proper full tree traversal | O(n) |
 
-Bảng nêu các chi phí phổ biến; cách dựng/triển khai cụ thể có thể làm một số thao tác thay đổi. Với mảng hiệu, giá trị tại vị trí i = tổng từ d[0] đến d[i]. Nếu sau mỗi lần cập nhật lại cần truy vấn giá trị hiện tại của một vị trí, tính tiền tố lại nhiều lần sẽ mất ưu thế.
+The table lists typical costs; specific constructions/implementations can alter certain operations. With a difference array, the value at index `i` equals the sum from `d[0]` to `d[i]`. If you need to query the current value of an index after each update, repeatedly recomputing the prefix loses the advantage.
 
-### Các kiểu yêu cầu nên phân biệt
+### Requirement Patterns to Distinguish
 
-**Tất cả cập nhật đến trước, cuối cùng mới cần kết quả:** mảng hiệu lý tưởng, O(n + q).
+**All updates arrive first, result needed only at the end:** a difference array is ideal, O(n + q).
 
-**Cập nhật đoạn xen kẽ truy vấn giá trị tại một chỉ số:** có thể dùng **Fenwick tree (BIT)** lưu các hiệu; cộng tại l và trừ tại r + 1 bằng hai cập nhật điểm O(log n), truy vấn tổng tiền tố đến i để biết giá trị tại i trong O(log n). Phải khởi tạo đúng giá trị ban đầu.
+**Range updates interleaved with point value queries:** use a **Fenwick tree (BIT)** storing differences; add at `l` and subtract at `r + 1` using two O(log n) point updates, and query the prefix sum up to `i` to get the value at `i` in O(log n). Initialize properly for non-zero initial values.
 
-**Cập nhật đoạn xen kẽ truy vấn tổng đoạn:** một BIT duy nhất lưu hiệu không đủ để truy vấn tổng đoạn O(log n) theo cách trên. Thường dùng hai BIT theo công thức hỗ trợ range-add/range-sum hoặc **segment tree có lazy propagation**, cần bảo đảm công thức và quy ước chỉ số nhất quán.
+**Range updates interleaved with range sum queries:** a single BIT over differences cannot support O(log n) range sum queries in the same way. Typically two BITs (using a range-add/range-sum formula) or a **segment tree with lazy propagation** is used, keeping formulas and indexing conventions consistent.
 
-**Chỉ có truy vấn tổng đoạn, không có cập nhật:** dùng **mảng tổng tiền tố (prefix sum)**. Dựng O(n), mỗi truy vấn tổng đoạn O(1).
+**Range sum queries only, no updates:** use a **prefix sum array**. Build O(n), each range sum query O(1).
 
-**Có q cập nhật hàng loạt rồi thêm t truy vấn tổng đoạn:** dựng kết quả bằng mảng hiệu O(n + q), sau đó dựng prefix sum của kết quả O(n), trả mỗi truy vấn O(1); tổng **O(n + q + t)**, nếu chỉ cần truy vấn sau khi mọi cập nhật kết thúc.
+**`q` batch updates followed by `t` range sum queries:** build the updated array with a difference array in O(n + q), then build a prefix sum array over it in O(n), answering each query in O(1); total **O(n + q + t)**, if queries only occur after all updates finish.
 
-### Mảng hiệu và prefix sum khác nhau thế nào?
+### How Do Difference Arrays and Prefix Sums Differ?
 
-- **Difference array:** làm cho **cập nhật đoạn** rẻ, nhưng muốn thấy toàn bộ giá trị thì cần tích lũy.
-- **Prefix sum:** làm cho **truy vấn tổng đoạn trên dữ liệu cố định** rẻ, nhưng một cập nhật có thể ảnh hưởng nhiều tổng tiền tố.
+- **Difference array:** makes **range updates** cheap, but requires accumulation to inspect full values.
+- **Prefix sum:** makes **range sum queries on static data** cheap, whereas a single update can affect many prefix sums.
 
-Hai cấu trúc liên hệ với nhau về phép toán cộng và tính hiệu, nhưng giải quyết **hai loại thao tác khác nhau**. Không nên nhầm “cộng đoạn” với “tính tổng đoạn”.
+Both structures are tied via addition and differencing, yet they solve **two distinct classes of operations**. Never confuse "range addition" with "range sum query".
 
-## 9. Đoạn đóng, đoạn nửa mở và sai lệch một đơn vị
+## 9. Closed Ranges, Half-Open Ranges, and Off-by-One Errors
 
-Có hai quy ước thông dụng, đều hợp lệ nếu dùng thống nhất.
+Both conventions are common and valid if used consistently.
 
-### Đoạn đóng [l, r]
+### Closed Range `[l, r]`
 
-Cập nhật các vị trí l, l + 1, ..., r:
+Updates positions `l, l + 1, ..., r`:
 
 ~~~text
 d[l]     += delta
 d[r + 1] -= delta
 ~~~
 
-Điều kiện 0 ≤ l ≤ r < n. Khi r = n − 1, r + 1 = n, cần ô đệm nếu muốn ghi không điều kiện.
+Constraint: `0 ≤ l ≤ r < n`. When `r = n − 1`, `r + 1 = n`, requiring a padding slot to write unconditionally.
 
-### Đoạn nửa mở [l, r)
+### Half-Open Range `[l, r)`
 
-Cập nhật các vị trí l, l + 1, ..., r − 1:
+Updates positions `l, l + 1, ..., r − 1`:
 
 ~~~text
 d[l] += delta
 d[r] -= delta
 ~~~
 
-Điều kiện 0 ≤ l ≤ r ≤ n. Khi l = r, đoạn rỗng: hai phép cập nhật cùng chỉ số triệt tiêu nhau. Quy ước nửa mở đặc biệt phù hợp với chỉ số mảng Java, thao tác slice và các khoảng thời gian [start, end).
+Constraint: `0 ≤ l ≤ r ≤ n`. When `l = r`, the range is empty: the two updates at the same index cancel out. The half-open convention fits Java array indices, slicing operations, and time intervals `[start, end)` especially well.
 
-Ví dụ với n = 5, “cộng vào chỉ số 1, 2, 3” có thể viết [1, 3] nếu đoạn đóng hoặc [1, 4) nếu đoạn nửa mở. Nếu lấy công thức nửa mở nhưng dữ liệu đầu vào lại là đoạn đóng, phần tử r bị bỏ sót.
+For example, with `n = 5`, "add 3 to indices 1, 2, 3" can be written `[1, 3]` as a closed interval or `[1, 4)` as a half-open interval. Applying the half-open formula when input specifies closed intervals leaves element `r` untouched.
 
-**Thói quen hữu ích:** viết một dòng ở đầu lời giải quy định rõ “đánh chỉ số từ 0; cập nhật đoạn đóng [l, r]” hoặc “đoạn nửa mở [l, r)”, đồng thời thử cập nhật đoạn dài một phần tử và cập nhật chạm cuối mảng.
+**Useful habit:** write a single comment at the top of your solution stating "0-based indexing; closed interval `[l, r]` updates" or "half-open `[l, r)`", and test both single-element updates and updates touching the end of the array.
 
-## 10. Trường hợp biên, lỗi phổ biến và giới hạn
+## 10. Edge Cases, Common Pitfalls, and Limits
 
-### Những ca cần thử
+### Cases to Test
 
-1. **n = 0, q = 0:** kết quả là mảng rỗng. Không có cập nhật đoạn đóng không rỗng nào hợp lệ nếu n = 0.
-2. **n = 1:** chỉ cập nhật hợp lệ [0, 0]; khi dùng ô đệm, trừ delta tại d[1], chỉ xuất một phần tử.
-3. **q = 0:** mảng khôi phục phải giống chính xác mảng ban đầu.
-4. **delta = 0:** kết quả không thay đổi.
-5. **delta âm:** phải giảm đúng các phần tử, không xử lý như số phần tử hay độ dài.
-6. **Các đoạn chồng lấn:** tác động được cộng dồn trên phần giao.
-7. **Cập nhật cùng đoạn nhiều lần:** tổng tác động bằng tổng các delta.
-8. **Cập nhật toàn bộ [0, n − 1]:** đầu trái bằng 0, điểm kết thúc là ô đệm n.
-9. **Đoạn đúng một phần tử [i, i]:** chỉ vị trí i thay đổi, các vị trí khác không đổi.
-10. **Giá trị lớn và nhiều lần cộng:** tính trước cận trên của tổng có thể đạt tới; long cũng có giới hạn.
+1. **`n = 0, q = 0`:** result is an empty array. No non-empty closed-range update is valid when `n = 0`.
+2. **`n = 1`:** the only valid update is `[0, 0]`; with a padding slot, subtract `delta` at `d[1]`, outputting one element.
+3. **`q = 0`:** reconstructed array must match the original array exactly.
+4. **`delta = 0`:** result remains unchanged.
+5. **Negative `delta`:** must subtract properly from elements, not be treated as a count or length.
+6. **Overlapping ranges:** effects accumulate on the overlap.
+7. **Updating the same range multiple times:** total effect equals the sum of all deltas.
+8. **Updating the whole array `[0, n − 1]`:** left endpoint is `0`, end marker goes to padding index `n`.
+9. **Single-element range `[i, i]`:** only index `i` changes; all other indices stay unchanged.
+10. **Large values and many additions:** calculate an upper bound on achievable sums beforehand; `long` also has limits.
 
-### Các lỗi thường gặp
+### Common Mistakes
 
-**Quên d[r + 1] -= delta.** Nếu không có phép trừ tại r + 1, tác động kéo dài đến hết mảng thay vì dừng tại r.
+**Forgetting `d[r + 1] -= delta`.** Without the subtraction at `r + 1`, the effect extends to the end of the array instead of stopping at `r`.
 
-**Ghi d[r] -= delta trong khi đầu vào là đoạn đóng.** Phần tử r sẽ không nhận cập nhật.
+**Writing `d[r] -= delta` when input is a closed interval.** Element `r` will miss the update.
 
-**Dùng mảng d dài n nhưng không kiểm tra r + 1 < n.** Cập nhật chạm cuối gây truy cập vượt giới hạn. Có thể dùng n + 1 ô đệm để đơn giản hóa.
+**Using a `d` array of length `n` without checking `r + 1 < n`.** An update reaching the end causes an out-of-bounds access. Use `n + 1` padding slots to simplify.
 
-**Khởi tạo d toàn 0 dù a ban đầu không phải toàn 0.** Phép khôi phục chỉ chứa tổng delta và làm mất mảng gốc; cần xây dựng hiệu từ a hoặc cộng kết quả thay đổi với a khi hoàn nguyên.
+**Initializing `d` to all `0`s when `a` is not initially all `0`s.** Reconstruction yields only the sum of deltas and loses the original array; either build differences from `a` or add the delta result back onto `a` when restoring.
 
-**Khôi phục sau mỗi cập nhật rồi lại tiếp tục chỉnh d không nhất quán.** Nên gom tất cả cập nhật vào d và khôi phục một lần. Nếu bắt buộc phải lấy kết quả hiện tại xen kẽ cập nhật, xem xét cấu trúc dữ liệu khác.
+**Reconstructing after every update and continuing to edit `d` inconsistently.** Gather all updates into `d` and reconstruct once. If current values must be read interleaved with updates, consider another data structure.
 
-**Đọc d[i] và tưởng đó là a[i].** d[i] là *mức thay đổi so với phần tử trước*; giá trị cần xem là tổng tiền tố đến i.
+**Reading `d[i]` and thinking it is `a[i]`.** `d[i]` is *the change relative to the previous element*; the actual value is the prefix sum up to `i`.
 
-**Tràn số ở phép hiệu hay tổng.** Chẳng hạn a[i] − a[i−1] có thể vượt miền int dù bản thân từng a[i] là int. Hãy xác định ràng buộc tổng quát và chọn long khi thích hợp; nếu yêu cầu vượt giới hạn long thì cần kiểu số hoặc kiểm tra tràn phù hợp.
+**Overflow in differences or sums.** For example, `a[i] − a[i−1]` can overflow `int` even when each `a[i]` fits in `int`. Determine overall constraints and choose `long` where appropriate; if values exceed `long`, use wider types or explicit overflow checks.
 
-**Chọn sai công cụ cho truy vấn trực tuyến.** Nếu giữa các lần cập nhật còn phải trả lời hàng chục nghìn truy vấn tổng đoạn, dựng lại toàn bộ mảng cho mỗi truy vấn có thể trở thành O(nq); dùng BIT/segment tree theo đúng loại thao tác.
+**Choosing the wrong tool for online queries.** If tens of thousands of range sum queries arrive between updates, rebuilding the whole array per query degrades to O(nq); use a BIT or segment tree suited to the operations.
 
-**Nhầm lẫn hàng và cột trong 2D.** Phải thống nhất cặp tọa độ (row, column), thứ tự top/left/bottom/right, và đúng bốn góc có dấu +, −, −, +.
+**Confusing rows and columns in 2D.** Keep `(row, column)` pairs, `top`/`left`/`bottom`/`right` ordering, and the four corner signs `+, −, −, +` consistent.
 
-## 11. Chứng minh tính đúng đắn một cách ngắn gọn
+## 11. Brief Proof of Correctness
 
-Ta chứng minh thuật toán mảng hiệu một chiều cho cập nhật đoạn đóng.
+We prove the 1D difference array algorithm for closed-range updates.
 
-**Bất biến dựng mảng:** sau khi xây dựng d từ a, tổng d[0] + ... + d[i] bằng a[i] với mọi 0 ≤ i < n, bởi tổng rút gọn.
+**Construction invariant:** after building `d` from `a`, `d[0] + ... + d[i] = a[i]` for all `0 ≤ i < n`, by telescoping sum.
 
-**Bất biến cập nhật:** với một cập nhật [l, r], delta, hai thay đổi của d làm tổng tiền tố đến vị trí i tăng đúng delta khi l ≤ i ≤ r, và tăng 0 nếu i nằm ngoài đoạn. Điều này đúng cả khi r = n − 1, vì phép trừ được đặt ở ô đệm n nên không ảnh hưởng giá trị hợp lệ nào.
+**Update invariant:** for an update `[l, r]`, `delta`, the two modifications to `d` increase the prefix sum at index `i` by `delta` when `l ≤ i ≤ r`, and by `0` when `i` is outside the range. This holds even when `r = n − 1`, because the subtraction is placed at padding slot `n` and affects no valid element.
 
-**Nhiều cập nhật:** tác động của các lần chỉnh d cộng tuyến tính. Do đó tổng tiền tố sau q lần cập nhật bằng a[i] cộng tổng delta của **tất cả** cập nhật chứa i, đúng theo đặc tả.
+**Multiple updates:** modifications to `d` combine linearly. Hence after `q` updates, the prefix sum at `i` equals `a[i]` plus the sum of `delta` for **all** updates containing `i`, matching the specification.
 
-**Kết thúc:** vòng khôi phục chạy qua đúng n vị trí và lấy tổng tiền tố tại mỗi vị trí, nên xuất đúng toàn bộ mảng cuối cùng. Nếu n = 0 thì vòng lặp không chạy và kết quả rỗng, phù hợp đặc tả.
+**Termination:** the reconstruction loop runs over `n` positions and takes the prefix sum at each position, outputting the entire final array accurately. If `n = 0`, the loop does not execute and the result is empty, matching the specification.
 
-Chứng minh nêu rõ **mỗi thao tác giữ nguyên ngữ nghĩa của dữ liệu**, chứ không dựa vào việc thử thành công vài ví dụ.
+The proof shows **every operation preserves the semantics of the data**, rather than relying on a few passing test cases.
 
-## 12. Biến thể sự kiện và miền chỉ số rất lớn
+## 12. Event Variants and Very Large Index Domains
 
-Một bài toán có thể hỏi **bao nhiêu đoạn đang phủ lên từng thời điểm**, với các đoạn thời gian nửa mở [start, end). Nếu thời gian được đánh chỉ số nguyên và miền nhỏ, đặt:
-- d[start] += 1
-- d[end] -= 1
+A problem might ask **how many intervals cover each point in time**, given half-open time intervals `[start, end)`. If time has integer indices in a small range, set:
+- `d[start] += 1`
+- `d[end] -= 1`
 
-Tổng tiền tố tại thời điểm t cho biết số đoạn chứa t. Nếu mỗi sự kiện có trọng số w, dùng +w và −w thay cho ±1.
+The prefix sum at time `t` gives the number of intervals containing `t`. If each event has weight `w`, use `+w` and `−w` instead of `±1`.
 
-Nếu tọa độ có thể lên tới 10^9, cấp mảng dài 10^9 chỉ để lưu vài nghìn đầu mút là lãng phí. Có thể dùng **sự kiện thưa**: lưu các thay đổi tại start/end trong một map, sắp xếp các tọa độ có sự kiện rồi quét theo thứ tự tăng dần. Trên khoảng giữa hai sự kiện liên tiếp, tổng tích lũy không đổi.
+If coordinates can reach `10^9`, allocating an array of length `10^9` just for a few thousand endpoints is wasteful. Use **sparse events**: store changes at `start`/`end` in a map, sort coordinates that have events, and sweep in ascending order. Between two consecutive events, the running total remains constant.
 
-Cần phân biệt:
-- Nếu chỉ cần **mức phủ tại các điểm truy vấn**, có thể sắp xếp mốc sự kiện và thực hiện truy vấn theo tọa độ hoặc dùng tìm kiếm nhị phân trên các mốc.
-- Nếu cần **tổng số đơn vị thời gian được phủ**, phải nhân mức phủ với **độ dài thực** giữa hai mốc liên tiếp, không được giả sử mỗi mốc nén đại diện cho đúng một đơn vị thời gian.
-- Với đoạn đóng trên số nguyên, sự kiện kết thúc đặt tại r + 1; nên dùng kiểu đủ rộng để tránh tràn khi r ở cận lớn nhất, hoặc chuyển sang quy ước mốc phù hợp.
+Distinctions to keep in mind:
+- If you only need **coverage at query points**, sort the event milestones and answer queries by coordinate or binary search over milestones.
+- If you need **total covered time units**, multiply the coverage count by the **actual length** between two consecutive milestones; do not assume each compressed milestone represents one unit of time.
+- For closed integer intervals, place the end event at `r + 1`; use a wide enough type to avoid overflow when `r` is near the maximum bound, or adapt the milestone convention.
 
-Đó là cùng một ý tưởng “ghi thay đổi tại ranh giới rồi tích lũy” nhưng áp dụng trên miền thưa bằng cấu trúc có thứ tự, không nhất thiết là mảng liên tục.
+This uses the same "record changes at boundaries, then accumulate" idea over a sparse domain with an ordered structure rather than a contiguous array.
 
-## 13. Kiểm thử bằng lời giải trực tiếp trên dữ liệu nhỏ
+## 13. Testing Against a Direct Solution on Small Inputs
 
-Để kiểm tra cách cài mảng hiệu, hãy tạo một **oracle** đơn giản:
+To verify a difference array implementation, build a simple **oracle**:
 
-1. Sinh mảng ban đầu nhỏ, ví dụ n từ 0 đến 6, giá trị từ −3 đến 3.
-2. Sinh q cập nhật hợp lệ; với n = 0 chỉ cho q = 0.
-3. Với bản sao thứ nhất, cập nhật trực tiếp từng phần tử trong [l, r].
-4. Với bản sao thứ hai, dựng d và áp dụng hai đầu mút cho mỗi cập nhật, rồi khôi phục một lần.
-5. So sánh từng phần tử. Nếu khác, in n, mảng gốc, danh sách cập nhật, đáp án trực tiếp và đáp án từ mảng hiệu.
+1. Generate small initial arrays, e.g., `n` from `0` to `6`, values from `−3` to `3`.
+2. Generate `q` valid updates; for `n = 0`, allow only `q = 0`.
+3. On the first copy, update every element in `[l, r]` directly.
+4. On the second copy, build `d`, apply the two endpoint updates for each operation, and reconstruct once.
+5. Compare element by element. On mismatch, print `n`, original array, update list, direct answer, and difference-array answer.
 
-Những ca nhỏ đáng ưu tiên là:
-- Mảng [7], cập nhật [0, 0] cộng −4 → [3].
-- Mảng [0, 0, 0], cập nhật [0, 2] cộng 5 → [5, 5, 5].
-- Mảng [1, 1, 1, 1], cập nhật [1, 2] cộng 2, sau đó [2, 3] cộng −1 → [1, 3, 2, 0].
-- Mảng [2, −2, 2] và q = 0 → kết quả không đổi.
-- Mảng rỗng không cập nhật → [].
+High-priority small cases:
+- Array `[7]`, update `[0, 0]` add `−4` → `[3]`.
+- Array `[0, 0, 0]`, update `[0, 2]` add `5` → `[5, 5, 5]`.
+- Array `[1, 1, 1, 1]`, update `[1, 2]` add `2`, then `[2, 3]` add `−1` → `[1, 3, 2, 0]`.
+- Array `[2, −2, 2]` with `q = 0` → unchanged result.
+- Empty array with no updates → `[]`.
 
-Kiểm thử đối chiếu là cách hiệu quả để phát hiện sai sót chỉ số, nhưng **không thay thế chứng minh** tính đúng đắn với mọi đầu vào hợp lệ. Khi một ca kiểm thử tìm ra lỗi, giữ lại ca đó để kiểm thử hồi quy sau khi sửa.
+Differential testing is effective for catching off-by-one indexing bugs, though it **does not replace proving** correctness for all valid inputs. Whenever a test uncovers a bug, keep that case for regression testing after fixing.
 
-## 14. Tự luyện và lời giải định hướng
+## 14. Practice Exercises and Guided Solutions
 
-**Bài 1 — đếm phủ đoạn.** Có n = 6 vị trí ban đầu đều bằng 0. Ba đoạn đóng [0, 2], [1, 4] và [3, 5] mỗi đoạn cộng 1. Hãy cho biết số lần được phủ tại mỗi vị trí.
+**Exercise 1 — Interval coverage count.** Given `n = 6` positions initially `0`, three closed intervals `[0, 2]`, `[1, 4]`, and `[3, 5]` each add `1`. Find the coverage count at each position.
 
-*Đáp án:* [1, 2, 2, 2, 2, 1]. Tại vị trí 2 có hai đoạn đầu phủ; tại vị trí 3 có hai đoạn sau phủ.
+*Answer:* `[1, 2, 2, 2, 2, 1]`. Position `2` is covered by the first two intervals; position `3` is covered by the last two.
 
-**Bài 2 — cập nhật âm.** Cho a = [4, 4, 4, 4]. Cộng −2 vào [1, 3], sau đó cộng 5 vào [0, 1]. Tìm mảng cuối bằng mảng hiệu.
+**Exercise 2 — Negative updates.** Given `a = [4, 4, 4, 4]`. Add `−2` to `[1, 3]`, then add `5` to `[0, 1]`. Find the final array using a difference array.
 
-*Đáp án:* [9, 7, 2, 2]. Từ [4,4,4,4] → [4,2,2,2] → [9,7,2,2].
+*Answer:* `[9, 7, 2, 2]`. From `[4, 4, 4, 4]` → `[4, 2, 2, 2]` → `[9, 7, 2, 2]`.
 
-**Bài 3 — phân biệt hai loại đoạn.** Muốn cộng 3 vào các chỉ số 2, 3, 4 trong mảng dài 7. Hãy viết hai công thức cập nhật tương đương cho đoạn đóng và nửa mở.
+**Exercise 3 — Distinguishing interval types.** To add `3` to indices `2, 3, 4` in an array of length `7`, write the two equivalent update formulas for closed and half-open intervals.
 
-*Đáp án:* Đoạn đóng [2, 4] ghi d[2] += 3, d[5] -= 3. Đoạn nửa mở [2, 5) cũng ghi đúng hai thay đổi ấy. Nhãn đoạn khác nhau nhưng tập chỉ số nhận cập nhật giống nhau.
+*Answer:* Closed interval `[2, 4]` writes `d[2] += 3`, `d[5] -= 3`. Half-open interval `[2, 5)` writes the exact same two changes. The interval notation differs, while the updated index set is identical.
 
-**Bài 4 — chọn cấu trúc.** Có 200.000 phần tử, 200.000 cập nhật đoạn, sau đó in toàn bộ mảng cuối. Có cần segment tree không?
+**Exercise 4 — Choosing a structure.** There are `200,000` elements, `200,000` range updates, and then the whole final array is printed. Is a segment tree needed?
 
-*Đáp án:* Nếu không có truy vấn xen kẽ hoặc yêu cầu khác, mảng hiệu O(n + q) thường đơn giản và đủ tốt. Segment tree có ích hơn khi cần cập nhật và truy vấn trực tuyến.
+*Answer:* If there are no interleaved queries or other requirements, an O(n + q) difference array is simpler and sufficient. A segment tree is more useful when online updates and queries are needed.
 
-**Bài 5 — ma trận 2D.** Ma trận 2 × 3 ban đầu 0. Cộng 2 cho hình chữ nhật [0, 0] đến [1, 1], rồi cộng 3 cho [1, 1] đến [1, 2]. Tính giá trị ô (1, 1) và ô (0, 2).
+**Exercise 5 — 2D matrix.** A `2 × 3` matrix starts at `0`. Add `2` to rectangle `[0, 0]` through `[1, 1]`, then add `3` to `[1, 1]` through `[1, 2]`. Compute cells `(1, 1)` and `(0, 2)`.
 
-*Đáp án:* (1, 1) = 5 vì được cả hai hình chữ nhật phủ; (0, 2) = 0. Ma trận đầy đủ là [2,2,0] ở hàng đầu và [2,5,3] ở hàng sau.
+*Answer:* `(1, 1) = 5` because it is covered by both rectangles; `(0, 2) = 0`. The full matrix is `[2, 2, 0]` in row 0 and `[2, 5, 3]` in row 1.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Mảng hiệu** lưu chênh lệch giữa phần tử hiện tại và phần tử trước; **tổng tiền tố** khôi phục giá trị.
-- Cộng delta lên **đoạn đóng [l, r]** chỉ cần d[l] += delta và d[r+1] -= delta.
-- Gom **q cập nhật trước, khôi phục một lần** cho tổng thời gian O(n + q).
-- Trong 2D, một cập nhật hình chữ nhật dùng **bốn góc** với dấu +, −, −, +; tổng chi phí O(q + RC).
-- Mảng hiệu đặc biệt phù hợp với **cập nhật hàng loạt/offline**; nếu cần truy vấn và cập nhật xen kẽ, xem xét Fenwick tree hay segment tree.
-- Quy ước chỉ số, đoạn đóng/nửa mở, ô đệm, giá trị gốc và giới hạn số nguyên phải được xác định rõ ngay từ đặc tả.
+- A **difference array** stores differences between the current element and the previous element; **prefix sums** recover the values.
+- Adding `delta` to a **closed interval `[l, r]`** only requires `d[l] += delta` and `d[r+1] -= delta`.
+- Batching **`q` updates first and reconstructing once** achieves O(n + q) total time.
+- In 2D, a rectangle update touches **four corners** with signs `+, −, −, +`; total cost is O(q + RC).
+- Difference arrays are especially well-suited for **batch/offline updates**; if queries and updates interleave, consider a Fenwick tree or segment tree.
+- Indexing conventions, closed vs. half-open intervals, padding slots, initial values, and integer bounds must be clearly established from the specification.

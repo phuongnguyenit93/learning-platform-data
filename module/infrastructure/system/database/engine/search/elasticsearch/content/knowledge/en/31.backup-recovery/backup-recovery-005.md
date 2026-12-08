@@ -1,40 +1,40 @@
-# Khôi phục index với tên mới hoặc cấu hình phù hợp
+# Restoring Indices with a New Name or Adjusted Settings
 
-Snapshot cho phép khôi phục index Elasticsearch về trạng thái tại thời điểm sao lưu. Trong vận hành, không phải lúc nào cũng nên khôi phục trực tiếp lên tên index cũ. Có thể cần giữ index đang chạy để đối chiếu, khôi phục một bản riêng để điều tra, chuyển dữ liệu sang cluster mới, hoặc điều chỉnh một số cấu hình để phù hợp với tài nguyên của môi trường đích.
+Snapshots allow restoring Elasticsearch indices to their state at the time of backup. In operations, restoring directly over the old index name is not always advisable. You may need to keep the running index for comparison, restore a separate copy for investigation, migrate data to a new cluster, or adjust certain settings to fit the resources of the target environment.
 
-Elasticsearch hỗ trợ hai cách xử lý phổ biến:
+Elasticsearch supports two common approaches:
 
-- **Restore với tên mới:** dùng `rename_pattern` và `rename_replacement` để đổi tên index trong lúc khôi phục. Cách này tránh xung đột tên, cho phép kiểm tra dữ liệu trước khi chuyển alias hoặc đưa index vào sử dụng.
-- **Restore với cấu hình được điều chỉnh:** dùng `index_settings` và `ignore_index_settings` để ghi đè hoặc bỏ qua một số index settings từ snapshot. Nếu cần thay đổi mapping, field type hoặc số primary shard, hãy restore rồi reindex sang index được tạo với cấu hình đích.
+- **Restoring with a new name:** use `rename_pattern` and `rename_replacement` to rename indices during restoration. This avoids name conflicts and lets you verify data before switching aliases or putting the index into service.
+- **Restoring with adjusted settings:** use `index_settings` and `ignore_index_settings` to override or ignore specific index settings from the snapshot. If you need to change mappings, field types, or the number of primary shards, restore first and then reindex into a newly created index with the target configuration.
 
-Quy trình nên giữ snapshot nguồn nguyên vẹn, khôi phục vào tên riêng, kiểm tra dữ liệu và truy vấn, sau đó mới chuyển alias hoặc ứng dụng sang index đã xác minh. Cách làm này tạo một điểm kiểm tra rõ ràng trước khi dữ liệu được đưa trở lại luồng phục vụ.
+The workflow should keep the source snapshot intact, restore under a separate name, verify data and queries, and only then switch aliases or applications to the verified index. This establishes a clear checkpoint before data returns to live traffic.
 
-## 1. Hiểu chính xác thao tác restore
+## 1. Understanding the restore operation accurately
 
-Snapshot là bản sao lưu nhất quán của dữ liệu index và metadata liên quan được Elasticsearch quản lý trong snapshot repository. Khi restore, Elasticsearch tạo lại index từ snapshot và thực hiện shard recovery để đưa các shard vào hoạt động.
+A snapshot is a consistent backup of index data and related metadata managed by Elasticsearch inside a snapshot repository. During restore, Elasticsearch recreates the index from the snapshot and runs shard recovery to bring the shards online.
 
-Restore không phải thao tác merge document từ snapshot vào index đang tồn tại. Tên index đích phải chưa được sử dụng trong cluster. Nếu index cùng tên đã tồn tại, yêu cầu restore sẽ gặp xung đột; cần chọn tên mới hoặc xử lý index hiện tại theo một kế hoạch có kiểm soát.
+Restoring is not an operation that merges documents from a snapshot into an existing index. The target index name must not already be in use in the cluster. If an index with the same name already exists, the restore request will encounter a conflict; you must choose a new name or handle the existing index under a controlled plan.
 
-Snapshot có thể được khôi phục trên cluster khác nếu cluster đích truy cập được repository và phiên bản Elasticsearch đáp ứng quy tắc tương thích của snapshot. Cần kiểm tra tương thích phiên bản trước khi thực hiện, đặc biệt khi khôi phục qua ranh giới major version. Không nên giả định snapshot tạo bởi phiên bản mới có thể restore ngược về phiên bản cũ.
+A snapshot can be restored on a different cluster if the target cluster can access the repository and the Elasticsearch version satisfies snapshot compatibility rules. Check version compatibility beforehand, especially when restoring across major version boundaries. Never assume a snapshot created by a newer version can be restored backward to an older version.
 
-Khi restore một index, các thành phần quan trọng thường được khôi phục gồm:
+When restoring an index, the key components typically restored include:
 
-- Document và dữ liệu đã commit trong các shard.
-- Mapping, analyzer và metadata của index.
-- Index settings có trong snapshot, trừ những setting được ghi đè hoặc bỏ qua trong request.
-- Alias gắn với index nếu `include_aliases` được bật.
+- Documents and committed data across shards.
+- Index mappings, analyzers, and metadata.
+- Index settings present in the snapshot, except those overridden or ignored in the request.
+- Aliases attached to the index if `include_aliases` is enabled.
 
-Cluster-wide state là phạm vi riêng. `include_global_state: true` có thể khôi phục metadata cấp cluster như persistent settings, index templates, ingest pipelines, stored scripts và các chính sách liên quan được snapshot hỗ trợ. Khi chỉ cần khôi phục một index vào cluster đang hoạt động, thường nên đặt `include_global_state: false` để tránh tác động không mong muốn đến cấu hình chung.
+Cluster-wide state is a separate scope. `include_global_state: true` can restore cluster-level metadata such as persistent settings, index templates, ingest pipelines, stored scripts, and related supported policies. When restoring only an index into an active cluster, it is usually best to set `include_global_state: false` to avoid unintended effects on shared settings.
 
-## 2. Chuẩn bị repository và snapshot
+## 2. Preparing the repository and snapshot
 
-### 2.1. Đảm bảo cluster đích truy cập được repository
+### 2.1. Ensuring the target cluster can access the repository
 
-Repository là nơi Elasticsearch lưu metadata và các segment snapshot. Cluster đích phải đăng ký repository tương ứng trước khi restore.
+The repository is where Elasticsearch stores snapshot metadata and segments. The target cluster must register the corresponding repository before restoring.
 
-Với filesystem repository, đường dẫn phải nằm trong `path.repo` được cấu hình trên tất cả node liên quan. `path.repo` là static node setting; nếu thay đổi cấu hình này, cần thực hiện quy trình cấu hình và restart node theo hướng dẫn vận hành. Các node phải truy cập cùng vùng lưu trữ được chia sẻ.
+For a filesystem repository, the path must be inside `path.repo` configured on all relevant nodes. `path.repo` is a static node setting; if you change this setting, follow the configuration and node restart procedure per operational guidelines. Nodes must access the same shared storage area.
 
-Ví dụ đăng ký filesystem repository đã được mount tại `/mnt/es-backups`:
+Example registering a filesystem repository mounted at `/mnt/es-backups`:
 
 ```http
 PUT /_snapshot/dr_repo
@@ -47,69 +47,69 @@ PUT /_snapshot/dr_repo
 }
 ```
 
-Với repository trên S3, Azure, Google Cloud hoặc dịch vụ lưu trữ khác, cần cài plugin tương ứng và cấu hình thông tin xác thực bằng secure settings theo tài liệu của deployment. Không ghi access key, secret hoặc credential trực tiếp vào request mẫu, file mapping hay tài liệu vận hành.
+For repositories on S3, Azure, Google Cloud, or other storage services, install the corresponding plugin and configure credentials via secure settings per the deployment's documentation. Never write access keys, secrets, or credentials directly in sample requests, mapping files, or operational docs.
 
-Nếu một repository được cluster nguồn sử dụng để ghi snapshot và cluster đích chỉ cần restore, hãy đăng ký repository trên cluster đích ở chế độ chỉ đọc khi phù hợp. Không để nhiều cluster cùng ghi vào một repository dùng chung. Việc ghi đồng thời từ nhiều cluster có thể làm hỏng metadata repository.
+If a repository is used by a source cluster to write snapshots and the target cluster only needs to restore, register the repository on the target cluster in read-only mode when appropriate. Never allow multiple clusters to write to the same shared repository simultaneously. Concurrent writes from multiple clusters can corrupt repository metadata.
 
-### 2.2. Kiểm tra repository
+### 2.2. Verifying the repository
 
-Sau khi đăng ký, xác minh các node có thể truy cập repository:
+After registration, verify that nodes can access the repository:
 
 ```http
 POST /_snapshot/dr_repo/_verify
 ```
 
-Nếu verify lỗi, kiểm tra tên repository, quyền truy cập, mount hoặc bucket, plugin, credential và cấu hình trên từng node. Không bắt đầu restore khi repository chưa được xác minh.
+If verification fails, check the repository name, access permissions, mount or bucket, plugins, credentials, and configuration on each node. Do not start a restore until the repository is verified.
 
-### 2.3. Kiểm tra snapshot cần khôi phục
+### 2.3. Inspecting the snapshot to restore
 
-Đọc metadata snapshot để xác nhận snapshot tồn tại, trạng thái thành công và có chứa index cần dùng:
+Read the snapshot metadata to confirm the snapshot exists, succeeded, and contains the required indices:
 
 ```http
 GET /_snapshot/dr_repo/snap-2026.11.29?verbose=true
 ```
 
-Kiểm tra các thông tin:
+Verify the following details:
 
-- `state` của snapshot là `SUCCESS`.
-- Danh sách `indices` có index cần khôi phục.
-- Thời điểm snapshot phù hợp với Recovery Point Objective (RPO) của hệ thống.
-- Snapshot được tạo từ phiên bản Elasticsearch tương thích với cluster đích.
-- Repository và snapshot không bị xóa hoặc thay đổi trong khi restore.
+- The snapshot `state` is `SUCCESS`.
+- The `indices` list contains the index to restore.
+- The snapshot timestamp matches the system's Recovery Point Objective (RPO).
+- The snapshot was created by an Elasticsearch version compatible with the target cluster.
+- Neither the repository nor the snapshot is deleted or modified during the restore.
 
-Không nên dùng snapshot `PARTIAL` cho một lần phục hồi thông thường. Snapshot partial có thể thiếu dữ liệu của một hoặc nhiều primary shard. Chỉ cân nhắc restore partial khi mục tiêu là cứu dữ liệu còn lại và đội vận hành hiểu rõ các shard bị thiếu.
+Do not use a `PARTIAL` snapshot for a standard recovery. A partial snapshot may be missing data from one or more primary shards. Only consider restoring a partial snapshot when the goal is salvaging remaining data and the operations team clearly understands which shards are missing.
 
-### 2.4. Xác định phạm vi cần restore
+### 2.4. Defining the restore scope
 
-Không nhất thiết phải khôi phục toàn bộ snapshot. Có thể chọn một index cụ thể, nhiều index hoặc pattern phù hợp. Với môi trường production, ưu tiên chỉ rõ index cần phục hồi thay vì dùng wildcard rộng.
+You do not have to restore the entire snapshot. You can select one specific index, multiple indices, or an appropriate pattern. In production environments, prefer naming exact indices to recover rather than using broad wildcards.
 
-Ví dụ snapshot chứa:
+For example, suppose a snapshot contains:
 
-| Index trong snapshot | Mục đích |
+| Index in snapshot | Purpose |
 |---|---|
-| `orders-2026.11.29` | Dữ liệu đơn hàng cần phục hồi |
-| `customers-2026.11.29` | Hồ sơ khách hàng |
-| `audit-2026.11.29` | Dữ liệu kiểm toán |
+| `orders-2026.11.29` | Order data to recover |
+| `customers-2026.11.29` | Customer profiles |
+| `audit-2026.11.29` | Audit data |
 
-Nếu chỉ cần điều tra đơn hàng, chỉ restore `orders-2026.11.29`. Việc giới hạn phạm vi giảm thời gian recovery, tài nguyên I/O và nguy cơ tác động tới các index khác.
+If you only need to investigate orders, restore only `orders-2026.11.29`. Limiting the scope reduces recovery time, I/O resources, and the risk of affecting other indices.
 
-## 3. Restore index với tên mới
+## 3. Restoring an index with a new name
 
-### 3.1. Vì sao nên dùng tên mới?
+### 3.1. Why use a new name?
 
-Khôi phục dưới một tên mới hữu ích trong các trường hợp:
+Restoring under a new name is useful in the following scenarios:
 
-- So sánh dữ liệu snapshot với index hiện tại.
-- Điều tra sự cố hoặc truy xuất dữ liệu đã bị xóa.
-- Thử nghiệm truy vấn và mapping trước khi đưa index trở lại production.
-- Khôi phục dữ liệu từ cluster khác vào cluster đang có index cùng tên.
-- Chuẩn bị index mới rồi chuyển alias sau khi kiểm tra.
+- Comparing snapshot data against the current index.
+- Investigating an incident or retrieving deleted data.
+- Testing queries and mappings before returning the index to production.
+- Recovering data from another cluster into a cluster that already has an index with the same name.
+- Preparing a new index and switching the alias after verification.
 
-`rename_pattern` là biểu thức chính quy áp dụng cho tên index được restore. `rename_replacement` xác định tên mới. Nếu pattern có capture group, có thể dùng `$1`, `$2`... trong replacement để giữ lại một phần tên cũ.
+`rename_pattern` is a regular expression applied to the restored index name. `rename_replacement` specifies the new name. If the pattern has capture groups, you can use `$1`, `$2`, etc. in the replacement to retain parts of the original name.
 
-### 3.2. Ví dụ đổi tên một index
+### 3.2. Example renaming a single index
 
-Giả sử snapshot có index `orders-2026.11.29`. Muốn restore thành `restore-orders-2026.11.29`, có thể gọi:
+Suppose the snapshot contains index `orders-2026.11.29`. To restore it as `restore-orders-2026.11.29`, call:
 
 ```http
 POST /_snapshot/dr_repo/snap-2026.11.29/_restore?wait_for_completion=true
@@ -124,19 +124,19 @@ POST /_snapshot/dr_repo/snap-2026.11.29/_restore?wait_for_completion=true
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- Chỉ index `orders-2026.11.29` được chọn.
-- `include_global_state: false` tránh khôi phục cấu hình cấp cluster.
-- `include_aliases: false` tránh đưa các alias cũ vào index tạm, giúp chủ động kiểm tra và chuyển alias sau.
-- Pattern giữ lại phần ngày ở tên cũ và thêm tiền tố `restore-`.
-- `partial: false` yêu cầu khôi phục đầy đủ dữ liệu shard theo snapshot.
+- Only index `orders-2026.11.29` is selected.
+- `include_global_state: false` avoids restoring cluster-level configuration.
+- `include_aliases: false` avoids bringing old aliases onto the temporary index, allowing controlled verification and alias switching later.
+- The pattern retains the date portion of the old name and adds the `restore-` prefix.
+- `partial: false` requires full shard data restoration per the snapshot.
 
-`wait_for_completion=true` làm request chờ thao tác restore hoàn tất. Với index lớn hoặc nhiều shard, có thể bỏ tham số này để request trả về sớm rồi theo dõi recovery và trạng thái cluster. Dù chọn cách nào, chỉ tiếp tục bước cutover sau khi xác minh restore hoàn tất.
+`wait_for_completion=true` makes the request wait until the restore completes. For large indices or many shards, omit this parameter so the request returns early, then monitor recovery and cluster status. Either way, only proceed to cutover after verifying that the restore has completed.
 
-### 3.3. Đổi tên nhiều index
+### 3.3. Renaming multiple indices
 
-Nếu cần khôi phục nhiều index với cùng một quy tắc tên, pattern tổng quát có thể thêm tiền tố:
+If you need to restore multiple indices with the same naming rule, a general pattern can add a prefix:
 
 ```http
 POST /_snapshot/dr_repo/snap-2026.11.29/_restore
@@ -154,25 +154,25 @@ POST /_snapshot/dr_repo/snap-2026.11.29/_restore
 }
 ```
 
-Kết quả là `recovered-orders-2026.11.29` và `recovered-customers-2026.11.29`. Trước khi gửi request, hãy kiểm tra các tên đích chưa tồn tại. Nếu một tên đích đã tồn tại, cần chọn tiền tố khác hoặc xử lý xung đột theo kế hoạch riêng.
+The result is `recovered-orders-2026.11.29` and `recovered-customers-2026.11.29`. Before sending the request, check that the target names do not already exist. If a target name already exists, choose another prefix or resolve the conflict under a separate plan.
 
-### 3.4. Trường hợp tên đích đã tồn tại
+### 3.4. When the target name already exists
 
-Elasticsearch không ghi đè index đang tồn tại bằng thao tác restore. Có ba hướng xử lý thường gặp:
+Elasticsearch does not overwrite an existing index during a restore operation. There are three common approaches:
 
-1. Chọn tên restore khác để giữ cả index hiện tại và bản phục hồi.
-2. Nếu cần khôi phục trực tiếp về tên cũ, xác minh bản hiện tại không còn cần thiết, bảo đảm có snapshot/backup hợp lệ rồi mới xóa index cũ và restore lại.
-3. Khôi phục sang tên mới, kiểm tra dữ liệu, rồi chuyển alias để ứng dụng sử dụng index mới.
+1. Choose a different restore name to keep both the existing index and the recovered copy.
+2. If you must restore directly to the original name, verify the existing copy is no longer needed, ensure a valid snapshot/backup exists, then delete the old index and restore again.
+3. Restore to a new name, verify the data, then switch the alias so the application uses the new index.
 
-Hướng thứ ba thường dễ kiểm soát hơn trong hệ thống đang phục vụ traffic. Không xóa index production chỉ để giải quyết lỗi xung đột tên khi chưa có kế hoạch rollback và xác nhận snapshot nguồn có thể restore.
+The third approach is usually easier to control in systems serving live traffic. Never delete a production index solely to resolve a name-conflict error without a rollback plan and confirmation that the source snapshot is restorable.
 
-## 4. Điều chỉnh index settings trong lúc restore
+## 4. Adjusting index settings during restore
 
-Snapshot lưu lại index settings của index nguồn. Cluster đích có thể có số node, tier hoặc tài nguyên khác. Restore API cho phép chỉ định `index_settings` để ghi đè một số setting và `ignore_index_settings` để bỏ qua các setting được liệt kê từ snapshot.
+A snapshot stores the index settings of the source index. The target cluster may have a different number of nodes, tiers, or resources. The Restore API lets you specify `index_settings` to override certain settings and `ignore_index_settings` to omit listed settings from the snapshot.
 
-### 4.1. Ví dụ điều chỉnh replica và refresh interval
+### 4.1. Example adjusting replicas and refresh interval
 
-Giả sử index nguồn có một replica, nhưng môi trường khôi phục chỉ có một node data. Có thể restore với replica bằng 0 và refresh interval dài hơn trong giai đoạn kiểm tra:
+Suppose the source index had one replica, but the recovery environment has only one data node. You can restore with zero replicas and a longer refresh interval during testing:
 
 ```http
 POST /_snapshot/dr_repo/snap-2026.11.29/_restore
@@ -191,19 +191,19 @@ POST /_snapshot/dr_repo/snap-2026.11.29/_restore
 }
 ```
 
-Ở đây:
+Here:
 
-- `index.number_of_replicas: 0` tránh chờ replica trên môi trường một node. Đây là cấu hình phù hợp cho một số môi trường kiểm tra; production cần chọn replica theo yêu cầu availability.
-- `index.refresh_interval: 30s` giảm tần suất refresh trong giai đoạn kiểm tra hoặc ingest bổ sung. Hãy đặt lại giá trị vận hành phù hợp trước khi phục vụ truy vấn cần độ mới dữ liệu cao.
-- `index.blocks.write: true` khóa ghi vào bản phục hồi trong lúc xác minh để tránh thay đổi dữ liệu ngoài dự kiến.
+- `index.number_of_replicas: 0` avoids waiting for replicas on a single-node environment. This is suitable for some test environments; production requires setting replicas per availability requirements.
+- `index.refresh_interval: 30s` reduces refresh frequency during validation or supplemental ingestion. Reset it to an appropriate operational value before serving queries that require high data freshness.
+- `index.blocks.write: true` blocks writes to the recovered copy during verification to prevent unintended data modifications.
 
-`index_settings` chỉ điều chỉnh index settings được Elasticsearch cho phép áp dụng trong quá trình restore. Nó không thay đổi mapping hoặc cấu trúc field đã được index trong snapshot.
+`index_settings` only adjusts index settings that Elasticsearch permits applying during restore. It does not alter mappings or field structures already indexed in the snapshot.
 
-### 4.2. Bỏ qua setting không phù hợp với cluster đích
+### 4.2. Ignoring settings incompatible with the target cluster
 
-Một index có thể mang theo allocation preference từ cluster nguồn. Nếu cluster đích dùng data tier hoặc node attribute khác, có thể bỏ qua setting cũ rồi để cluster đích áp dụng cấu hình allocation phù hợp.
+An index may carry allocation preferences from the source cluster. If the target cluster uses different data tiers or node attributes, you can ignore the old setting and let the target cluster apply appropriate allocation settings.
 
-Ví dụ:
+Example:
 
 ```http
 POST /_snapshot/dr_repo/snap-2026.11.29/_restore
@@ -219,11 +219,11 @@ POST /_snapshot/dr_repo/snap-2026.11.29/_restore
 }
 ```
 
-`ignore_index_settings` nhận danh sách tên setting cần loại khỏi cấu hình lấy từ snapshot. Hãy dùng đúng tên setting và kiểm tra allocation sau restore. Bỏ qua một setting không tự đảm bảo index sẽ được phân bổ đúng; cluster đích vẫn phải có node, tier và dung lượng phù hợp.
+`ignore_index_settings` accepts a list of setting names to exclude from the configuration taken from the snapshot. Use exact setting names and inspect allocation after restore. Ignoring a setting does not automatically guarantee proper shard allocation; the target cluster must still have suitable nodes, tiers, and capacity.
 
-### 4.3. Thay đổi setting sau khi restore
+### 4.3. Changing settings after restore
 
-Một số setting động có thể cập nhật sau khi index đã mở. Ví dụ, sau khi kiểm tra xong và chuẩn bị đưa index vào phục vụ:
+Certain dynamic settings can be updated after the index is open. For example, once verification completes and you are ready to put the index into service:
 
 ```http
 PUT /restore-orders-2026.11.29/_settings
@@ -238,28 +238,28 @@ PUT /restore-orders-2026.11.29/_settings
 }
 ```
 
-Ví dụ này gỡ write block, bật một replica và đặt refresh interval về một giây. Chỉ thực hiện khi cluster có đủ node và dung lượng để cấp phát replica. Với hệ thống cần yêu cầu refresh khác, hãy dùng giá trị đã được chuẩn hóa cho workload.
+This example removes the write block, enables one replica, and sets the refresh interval to one second. Only do this if the cluster has enough nodes and storage to allocate replicas. For systems with different refresh requirements, use the standardized value for that workload.
 
-Không phải mọi index setting đều có thể thay đổi sau khi tạo index. Nếu Elasticsearch từ chối thay đổi một setting tĩnh, cần tạo index mới với setting mong muốn rồi reindex dữ liệu sang index đó.
+Not every index setting can be changed after index creation. If Elasticsearch rejects changing a static setting, create a new index with the desired settings and reindex the data into it.
 
-## 5. Khi cần mapping hoặc số primary shard khác
+## 5. When a different mapping or primary shard count is needed
 
-Restore với `index_settings` phù hợp khi chỉ cần điều chỉnh các setting được hỗ trợ. Nếu mục tiêu là thay đổi mapping, analyzer, field type hoặc số primary shard, hãy dùng quy trình restore rồi reindex.
+Restoring with `index_settings` works when only supported settings need adjustment. If the goal is changing mappings, analyzers, field types, or the number of primary shards, use a restore-then-reindex workflow.
 
-### 5.1. Vì sao phải reindex?
+### 5.1. Why reindex?
 
-Snapshot chứa dữ liệu đã được index theo mapping và cấu trúc shard ban đầu. Restore không phân tích lại toàn bộ document để tạo inverted index theo mapping mới. Vì vậy:
+A snapshot contains data already indexed under the original mapping and shard structure. Restore does not re-analyze all documents to build an inverted index under a new mapping. Therefore:
 
-- Không thể đổi `text` thành `keyword` chỉ bằng `index_settings`.
-- Không thể thay analyzer đã dùng để index các term cũ chỉ bằng cách sửa setting.
-- Không thể thay số primary shard của index đã tồn tại bằng một setting động.
-- Không thể thêm một cấu trúc index mới cho dữ liệu cũ chỉ bằng cách đổi mapping metadata.
+- You cannot change `text` to `keyword` solely via `index_settings`.
+- You cannot change the analyzer used to index existing terms solely by editing settings.
+- You cannot change the primary shard count of an existing index via a dynamic setting.
+- You cannot add a new index structure for old data merely by changing mapping metadata.
 
-Tạo index đích với mapping và settings mong muốn, sau đó dùng `_reindex` để đọc `_source` từ index phục hồi và index lại vào cấu trúc mới.
+Create the target index with the desired mapping and settings, then use `_reindex` to read `_source` from the restored index and reindex into the new structure.
 
-### 5.2. Ví dụ tạo index mới với số primary shard khác
+### 5.2. Example creating a new index with a different primary shard count
 
-Giả sử bản phục hồi có một primary shard, nhưng workload đích cần ba primary shard. Tạo index mới trước:
+Suppose the recovered copy has one primary shard, while the target workload requires three primary shards. Create the new index first:
 
 ```http
 PUT /orders-v2
@@ -292,11 +292,11 @@ PUT /orders-v2
 }
 ```
 
-Mapping chỉ là ví dụ; index đích phải khai báo đầy đủ các field cần giữ và kiểu dữ liệu tương thích với document nguồn. Nếu cần đổi analyzer hoặc field type, hãy thiết kế mapping đích theo truy vấn thực tế.
+The mapping is only an example; the target index must declare all fields to retain with data types compatible with the source documents. If you need to change analyzers or field types, design the target mapping around actual queries.
 
-### 5.3. Reindex từ index đã phục hồi
+### 5.3. Reindexing from the restored index
 
-Sau khi index đích sẵn sàng:
+Once the target index is ready:
 
 ```http
 POST /_reindex?wait_for_completion=true
@@ -310,13 +310,13 @@ POST /_reindex?wait_for_completion=true
 }
 ```
 
-Reindex đọc document từ `_source` của index nguồn và index lại vào index đích theo mapping mới. Nếu `_source` bị tắt hoặc đã prune mất field cần thiết, dữ liệu đó không thể được tái tạo đầy đủ bằng `_reindex`; cần lấy lại từ hệ thống nguồn hoặc bản lưu khác.
+Reindex reads documents from `_source` in the source index and indexes them into the target index under the new mapping. If `_source` was disabled or necessary fields were pruned, that data cannot be fully rebuilt via `_reindex`; you must retrieve it from the source system or another backup.
 
-Với tập dữ liệu lớn, bỏ `wait_for_completion=true` để chạy bất đồng bộ và nhận task ID. Theo dõi task bằng Tasks API, kiểm tra `failures`, `version_conflicts`, số document đã tạo/cập nhật và trạng thái timeout. Reindex có thể tiêu thụ đáng kể CPU, disk I/O và network; điều chỉnh `requests_per_second` hoặc chia batch khi cần giới hạn tải.
+For large datasets, omit `wait_for_completion=true` to run asynchronously and receive a task ID. Monitor the task via the Tasks API, checking `failures`, `version_conflicts`, created/updated document counts, and timeout status. Reindex can consume significant CPU, disk I/O, and network; tune `requests_per_second` or split into batches when throttling load is needed.
 
-### 5.4. Kiểm tra kết quả reindex
+### 5.4. Verifying reindex results
 
-Không chỉ kiểm tra task hoàn tất. Hãy so sánh số lượng document, mapping, settings, kết quả truy vấn và các chỉ số nghiệp vụ:
+Do not merely check that the task finished. Compare document counts, mappings, settings, query results, and business metrics:
 
 ```http
 GET /restore-orders-2026.11.29/_count
@@ -337,31 +337,31 @@ POST /orders-v2/_search
 }
 ```
 
-Số lượng document bằng nhau là một kiểm tra cần thiết nhưng chưa đủ. Cần kiểm tra các field quan trọng, truy vấn filter, sort, aggregation, phân quyền và dữ liệu ở các khoảng thời gian khác nhau. Nếu reindex có script hoặc transform, cần xác nhận quy tắc chuyển đổi không làm mất dữ liệu.
+Matching document counts are a necessary check but not sufficient. Verify critical fields, filter queries, sorting, aggregations, authorization, and data across different time ranges. If reindex uses a script or transform, verify that transformation rules did not drop data.
 
-## 6. Theo dõi quá trình restore và shard recovery
+## 6. Monitoring the restore process and shard recovery
 
-Restore có thể hoàn tất nhanh với index nhỏ nhưng mất nhiều thời gian với index lớn hoặc repository từ xa. Trong lúc restore, theo dõi trạng thái cluster và tiến độ recovery.
+Restore can complete quickly for small indices but take substantial time for large indices or remote repositories. During restore, monitor cluster status and recovery progress.
 
-Kiểm tra sức khỏe index:
+Check index health:
 
 ```http
 GET /_cluster/health/restore-orders-2026.11.29?pretty
 ```
 
-Kiểm tra recovery:
+Check recovery:
 
 ```http
 GET /_cat/recovery/restore-orders-2026.11.29?v
 ```
 
-Kiểm tra shard allocation:
+Check shard allocation:
 
 ```http
 GET /_cat/shards/restore-orders-2026.11.29?v
 ```
 
-Nếu shard chưa được cấp phát, dùng allocation explain để tìm nguyên nhân:
+If a shard remains unassigned, use allocation explain to diagnose why:
 
 ```http
 POST /_cluster/allocation/explain
@@ -372,27 +372,27 @@ POST /_cluster/allocation/explain
 }
 ```
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | How to resolve |
 |---|---|---|
-| Repository không truy cập được | Mount, bucket, credential, plugin hoặc quyền truy cập sai | Sửa repository và verify lại |
-| Snapshot không có index cần restore | Chọn sai snapshot hoặc index pattern | Đọc metadata snapshot và chọn đúng index |
-| Index đích đã tồn tại | Tên restore xung đột | Dùng rename pattern khác hoặc xử lý index hiện tại theo kế hoạch |
-| Shard unassigned do thiếu node | Cluster đích thiếu data node hoặc tier phù hợp | Bổ sung node hoặc điều chỉnh allocation phù hợp |
-| Shard unassigned do thiếu disk | Watermark ngăn cấp phát shard | Giải phóng hoặc bổ sung dung lượng; không tùy tiện nâng watermark |
-| Restore lỗi do version | Phiên bản đích không tương thích với snapshot | Khôi phục qua phiên bản trung gian theo lộ trình hỗ trợ |
-| Reindex có failures | Mapping conflict, dữ liệu lỗi hoặc script chuyển đổi | Đọc từng failure, sửa mapping/script rồi chạy lại phần còn thiếu có kiểm soát |
-| Cluster yellow | Replica chưa được cấp phát | Kiểm tra số node, replica count và allocation; primary có thể vẫn hoạt động |
-| Cluster red | Primary shard chưa hoạt động | Ưu tiên xử lý primary recovery và kiểm tra snapshot/repository |
+| Repository unreachable | Wrong mount, bucket, credentials, plugin, or permissions | Fix the repository and re-verify |
+| Snapshot lacks the needed index | Wrong snapshot or index pattern selected | Read snapshot metadata and choose the right index |
+| Target index already exists | Restore name conflict | Use a different rename pattern or handle the existing index per plan |
+| Shards unassigned due to missing nodes | Target cluster lacks data nodes or matching tiers | Add nodes or adjust allocation appropriately |
+| Shards unassigned due to low disk | Watermarks block shard allocation | Free or add disk space; do not arbitrarily raise watermarks |
+| Restore fails due to version | Target version is incompatible with snapshot | Restore through an intermediate version per supported path |
+| Reindex has failures | Mapping conflicts, bad data, or transform script errors | Inspect each failure, fix mapping/script, and re-run missing portion safely |
+| Cluster yellow | Replicas not yet allocated | Check node count, replica count, and allocation; primaries may still work |
+| Cluster red | Primary shards not active | Prioritize primary recovery and inspect snapshot/repository |
 
-Không coi request restore trả về thành công là bằng chứng dữ liệu đã sẵn sàng phục vụ. Cần xác nhận primary shard đã active, trạng thái cluster phù hợp với mục tiêu và các kiểm tra dữ liệu đã đạt.
+Do not treat a successful restore API return as proof that data is ready to serve. Confirm primary shards are active, cluster health meets requirements, and data checks pass.
 
-## 7. Xác minh index phục hồi trước khi chuyển traffic
+## 7. Verifying the recovered index before switching traffic
 
-Sau khi restore hoàn tất, kiểm tra theo một checklist nhất quán.
+After restore finishes, verify using a consistent checklist.
 
-### 7.1. Kiểm tra metadata
+### 7.1. Checking metadata
 
 ```http
 GET /_cat/indices/restore-orders-2026.11.29?v&expand_wildcards=all
@@ -401,9 +401,9 @@ GET /restore-orders-2026.11.29/_settings?flat_settings=true
 GET /restore-orders-2026.11.29/_alias
 ```
 
-Xác nhận tên index, số primary shard, replica, mapping, analyzer, alias và các setting liên quan. Nếu đã đặt `include_aliases: false`, kết quả alias trống là điều dự kiến; alias sẽ được gắn sau khi kiểm tra.
+Confirm the index name, primary shard count, replicas, mapping, analyzers, aliases, and relevant settings. If `include_aliases: false` was set, an empty alias result is expected; aliases will be attached after verification.
 
-### 7.2. Kiểm tra số lượng và nội dung
+### 7.2. Checking counts and contents
 
 ```http
 GET /restore-orders-2026.11.29/_count
@@ -420,26 +420,26 @@ POST /restore-orders-2026.11.29/_search
 }
 ```
 
-So sánh document count với số liệu tại thời điểm snapshot hoặc báo cáo backup. Lấy mẫu các document quan trọng và kiểm tra những field thiết yếu. Với index chứa dữ liệu nhạy cảm, xác nhận quyền truy cập và chính sách masking ở ứng dụng trước khi cho phép người dùng truy vấn.
+Compare the document count against metrics from the snapshot time or backup report. Sample key documents and verify essential fields. For indices containing sensitive data, verify access permissions and application masking policies before allowing user queries.
 
-### 7.3. Kiểm tra hành vi tìm kiếm
+### 7.3. Checking search behavior
 
-Chạy một tập truy vấn đại diện cho ứng dụng:
+Run a set of queries representative of the application:
 
-- Exact match theo ID hoặc trạng thái.
-- Full-text query theo các cụm từ nghiệp vụ.
-- Range query theo thời gian hoặc số tiền.
-- Sort và aggregation quan trọng.
-- Truy vấn theo tenant hoặc quyền truy cập.
-- Get document theo ID và các API cần `_source`.
+- Exact match by ID or status.
+- Full-text queries on business phrases.
+- Range queries by timestamp or amount.
+- Critical sorts and aggregations.
+- Queries scoped by tenant or access permissions.
+- Get document by ID and APIs requiring `_source`.
 
-Nếu index được restore vào môi trường có analyzer, plugin hoặc cấu hình khác, kết quả có thể khác kỳ vọng. Kiểm tra các dependency cần thiết và so sánh kết quả với baseline đã lưu.
+If the index was restored into an environment with different analyzers, plugins, or configurations, results may differ from expectations. Check required dependencies and compare results against a saved baseline.
 
-## 8. Chuyển alias sang index đã khôi phục
+## 8. Switching the alias to the recovered index
 
-Sau khi xác minh, có thể chuyển alias để ứng dụng dùng index mới. Alias cho phép đổi đích truy cập bằng một thao tác atomic mà không cần thay đổi tên index trong code ứng dụng.
+After verification, switch the alias so the application uses the new index. Aliases let you change the access target in one atomic operation without changing index names in application code.
 
-Giả sử ứng dụng đang truy cập alias `orders`, hiện trỏ tới index `orders-current`. Bản phục hồi có tên `restore-orders-2026.11.29`. Chuyển alias bằng một request:
+Suppose the application queries alias `orders`, currently pointing to index `orders-current`. The recovered copy is named `restore-orders-2026.11.29`. Switch the alias in a single request:
 
 ```http
 POST /_aliases
@@ -462,42 +462,42 @@ POST /_aliases
 }
 ```
 
-Thao tác alias được thực hiện như một cập nhật cluster state nguyên tử. Ứng dụng nhìn thấy alias trỏ tới index cũ hoặc mới, tránh trạng thái trung gian do hai request rời rạc. Nếu alias cũ có filter, search routing, index routing hoặc các thuộc tính khác, hãy bảo toàn những thuộc tính đó trong action `add`.
+The alias operation executes as an atomic cluster state update. The application sees the alias pointing to either the old index or the new one, avoiding intermediate states caused by two separate requests. If the old alias had a filter, search routing, index routing, or other properties, preserve those properties in the `add` action.
 
-Trước khi chuyển alias:
+Before switching the alias:
 
-1. Xác nhận index đích đã active và các kiểm tra dữ liệu đã đạt.
-2. Chuẩn bị thời điểm cutover và kiểm soát ghi để tránh cập nhật mới chỉ xuất hiện ở index cũ.
-3. Nếu index restore đang có `index.blocks.write: true`, gỡ write block khi đã sẵn sàng nhận ghi.
-4. Chuyển alias đọc/ghi trong một request atomic; nếu ứng dụng dùng alias đọc và alias ghi riêng, cập nhật cả hai theo cùng một kế hoạch.
-5. Kiểm tra alias và thực hiện smoke test qua đúng endpoint mà ứng dụng sử dụng.
+1. Confirm the target index is active and data checks have passed.
+2. Prepare the cutover window and control writes so new updates do not land only on the old index.
+3. If the restored index has `index.blocks.write: true`, remove the write block once ready to accept writes.
+4. Switch read/write aliases in a single atomic request; if the application uses separate read and write aliases, update both under the same plan.
+5. Verify aliases and run a smoke test through the exact endpoint the application uses.
 
-Snapshot chỉ phản ánh dữ liệu tại thời điểm tạo. Nếu index cũ tiếp tục nhận ghi sau thời điểm snapshot, những thay đổi đó không tự xuất hiện trong index phục hồi. Cần tạm dừng ghi, replay sự kiện hoặc đồng bộ phần chênh lệch trước khi cutover để tránh mất dữ liệu mới.
+A snapshot only reflects data at the time it was created. If the old index continued receiving writes after the snapshot time, those changes do not automatically appear in the recovered index. Pause writes, replay events, or sync the delta before cutover to avoid losing recent data.
 
-Giữ index cũ trong khoảng thời gian rollback theo chính sách. Không xóa index cũ ngay sau khi alias đổi; theo dõi lỗi ứng dụng và kết quả nghiệp vụ trước khi quyết định dọn dẹp.
+Retain the old index for a rollback window per policy. Do not delete the old index immediately after switching the alias; monitor application errors and business metrics before deciding to clean up.
 
-## 9. Ví dụ quy trình phục hồi hoàn chỉnh
+## 9. Complete recovery workflow example
 
-Giả sử cần khôi phục `orders-2026.11.29` từ repository `dr_repo` trên cluster phục hồi. Index hiện tại đang phục vụ ứng dụng qua alias `orders`.
+Suppose you need to recover `orders-2026.11.29` from repository `dr_repo` on a recovery cluster. The current index serves the application via alias `orders`.
 
 ```mermaid
 flowchart TD
-    A[Đăng ký repository trên cluster đích] --> B[Verify repository]
-    B --> C[Kiểm tra snapshot và index]
-    C --> D[Restore với tên restore-orders-*]
-    D --> E[Theo dõi shard recovery]
-    E --> F[Kiểm tra mapping, settings và document]
-    F --> G{Có cần đổi mapping hoặc primary shard?}
-    G -->|Có| H[Tạo index đích và reindex]
-    G -->|Không| I[Chuẩn bị cutover]
-    H --> J[Kiểm tra index sau reindex]
+    A[Register repository on target cluster] --> B[Verify repository]
+    B --> C[Inspect snapshot and indices]
+    C --> D[Restore as restore-orders-*]
+    D --> E[Monitor shard recovery]
+    E --> F[Verify mappings, settings, and documents]
+    F --> G{Need to change mapping or primary shards?}
+    G -->|Yes| H[Create target index and reindex]
+    G -->|No| I[Prepare cutover]
+    H --> J[Verify index after reindex]
     J --> I
-    I --> K[Đồng bộ phần ghi sau snapshot]
-    K --> L[Chuyển alias atomic]
-    L --> M[Smoke test và theo dõi]
+    I --> K[Sync post-snapshot writes]
+    K --> L[Switch alias atomically]
+    L --> M[Smoke test and monitor]
 ```
 
-Trình tự API tối giản cho trường hợp chỉ đổi tên và kiểm tra:
+Minimal API sequence for the rename-and-verify case:
 
 ```http
 POST /_snapshot/dr_repo/_verify
@@ -521,55 +521,55 @@ GET /restore-orders-2026.11.29/_mapping
 GET /restore-orders-2026.11.29/_settings?flat_settings=true
 ```
 
-Các lệnh trong ví dụ được thực hiện tuần tự; chỉ gọi restore sau khi verify và metadata snapshot hợp lệ. Chỉ chuyển alias sau khi recovery, dữ liệu và smoke test đạt yêu cầu.
+Commands in the example execute sequentially; only call restore after verification and snapshot metadata checks pass. Only switch aliases after recovery, data checks, and smoke tests pass.
 
-## 10. Những sai lầm cần tránh
+## 10. Mistakes to avoid
 
-- **Restore thẳng lên tên đang tồn tại:** Elasticsearch không ghi đè index hiện tại; dùng tên mới hoặc xử lý xung đột theo kế hoạch.
-- **Khôi phục global state không cần thiết:** có thể ảnh hưởng templates, persistent settings, ingest pipelines hoặc cấu hình cluster khác.
-- **Giữ alias cũ ngoài ý muốn:** alias trong snapshot có thể trùng với alias hiện có; dùng `include_aliases: false` khi muốn kiểm soát cutover thủ công.
-- **Dùng `index_settings` để đổi mapping:** setting không thay đổi cấu trúc field hoặc analyzer đã index; cần reindex.
-- **Cố đổi số primary shard sau restore:** số primary shard không phải setting có thể thay đổi tùy ý sau khi index đã tạo; tạo index mới và reindex.
-- **Bỏ qua snapshot partial hoặc sai phiên bản:** có thể dẫn đến thiếu shard hoặc không tương thích.
-- **Cắt traffic ngay khi request restore trả về:** shard recovery có thể vẫn đang diễn ra; cần theo dõi cluster health và recovery.
-- **Không đồng bộ ghi sau thời điểm snapshot:** dữ liệu phát sinh sau snapshot có thể mất khi chuyển alias sang bản phục hồi.
-- **Cho phép ghi vào index tạm trong khi xác minh:** dữ liệu kiểm thử có thể làm bản phục hồi khác snapshot; cân nhắc write block cho giai đoạn kiểm tra.
-- **Dùng chung repository để nhiều cluster cùng ghi:** có thể làm hỏng metadata repository; cluster phục hồi nên dùng repository read-only khi phù hợp.
-- **Xóa index cũ quá sớm:** làm mất điểm rollback trước khi xác nhận ứng dụng hoạt động ổn định.
+- **Restoring directly onto an existing name:** Elasticsearch does not overwrite existing indices; use a new name or resolve the conflict per plan.
+- **Restoring global state unnecessarily:** can affect templates, persistent settings, ingest pipelines, or other cluster configurations.
+- **Unintentionally keeping old aliases:** aliases in the snapshot may conflict with existing aliases; use `include_aliases: false` when manual cutover control is desired.
+- **Using `index_settings` to change mappings:** settings do not alter field structures or already-indexed analyzers; reindexing is required.
+- **Trying to change primary shard count after restore:** primary shard count is not a setting that can be changed arbitrarily after index creation; create a new index and reindex.
+- **Ignoring partial or version-mismatched snapshots:** can lead to missing shards or incompatibility.
+- **Switching traffic immediately when the restore request returns:** shard recovery may still be running; monitor cluster health and recovery.
+- **Failing to sync writes after the snapshot timestamp:** data created after the snapshot may be lost when switching aliases to the recovered copy.
+- **Allowing writes to the temporary index during verification:** test data can make the recovered copy diverge from the snapshot; consider a write block during verification.
+- **Sharing a repository across multiple writers:** can corrupt repository metadata; recovery clusters should use a read-only repository when appropriate.
+- **Deleting the old index too early:** removes the rollback option before confirming the application operates stably.
 
-## 11. Bài thực hành
+## 11. Hands-on exercise
 
-Một ứng dụng đơn hàng có index `orders-v1` và alias `orders`. Snapshot `orders-snap-2026-11-29` được lưu trong repository `dr_repo`. Cluster phục hồi chỉ có hai data node; index nguồn có ba primary shard và hai replica. Nhóm vận hành muốn khôi phục để điều tra trước, sau đó có thể đưa dữ liệu trở lại ứng dụng.
+An order application has index `orders-v1` and alias `orders`. Snapshot `orders-snap-2026-11-29` is stored in repository `dr_repo`. The recovery cluster has only two data nodes; the source index has three primary shards and two replicas. The operations team wants to restore for investigation first, then potentially return the data to the application.
 
-Hãy thực hiện các nhiệm vụ sau trên môi trường lab:
+Perform the following tasks in a lab environment:
 
-1. Đăng ký repository và chạy verify. Ghi nhận lỗi nếu một node không truy cập được repository.
-2. Kiểm tra metadata snapshot, phiên bản tạo snapshot, trạng thái và danh sách index.
-3. Restore `orders-v1` thành `restore-orders-v1`, tắt khôi phục alias và global state.
-4. Điều chỉnh replica count về mức phù hợp với cluster lab. Đặt write block trong giai đoạn xác minh.
-5. Theo dõi cluster health, recovery và allocation explain nếu shard chưa active.
-6. So sánh document count, mapping, settings và một số truy vấn nghiệp vụ với dữ liệu kỳ vọng.
-7. Tạo `orders-v2` với mapping hoặc số primary shard khác, sau đó reindex từ index phục hồi.
-8. Xác minh số document, failures, sort, filter và aggregation của index mới.
-9. Chuẩn bị đồng bộ các thay đổi sau snapshot, sau đó chuyển alias `orders` sang index đã xác minh.
-10. Thực hiện smoke test và lập kế hoạch rollback về index cũ.
+1. Register the repository and run verify. Record any error if a node cannot access the repository.
+2. Inspect snapshot metadata, snapshot creation version, status, and index list.
+3. Restore `orders-v1` as `restore-orders-v1`, disabling alias and global state restoration.
+4. Adjust the replica count to match the lab cluster. Set a write block during the verification phase.
+5. Monitor cluster health, recovery, and allocation explain if shards are not yet active.
+6. Compare document count, mapping, settings, and representative business queries against expected data.
+7. Create `orders-v2` with a different mapping or primary shard count, then reindex from the restored index.
+8. Verify document count, failures, sort, filter, and aggregations on the new index.
+9. Prepare to synchronize post-snapshot changes, then switch the `orders` alias to the verified index.
+10. Run a smoke test and establish a rollback plan to the old index.
 
-**Câu hỏi tự kiểm tra**
+**Self-check questions**
 
-1. Vì sao restore không thể merge dữ liệu snapshot vào index đang tồn tại?
-2. `rename_pattern` và `rename_replacement` giải quyết xung đột tên như thế nào?
-3. Khi nào nên đặt `include_global_state: false` và `include_aliases: false`?
-4. Những setting nào có thể điều chỉnh trong restore request, và vì sao mapping cần quy trình reindex riêng?
-5. Vì sao không thể đổi primary shard count của index chỉ bằng cách sửa setting sau restore?
-6. Điều gì xảy ra nếu index cũ tiếp tục nhận ghi sau thời điểm snapshot nhưng ứng dụng chuyển sang index phục hồi?
-7. Vì sao cần kiểm tra shard recovery thay vì chỉ nhìn phản hồi của API restore?
-8. Những điều kiện nào cần đạt trước khi chuyển alias production?
+1. Why can't restore merge snapshot data into an existing index?
+2. How do `rename_pattern` and `rename_replacement` resolve name conflicts?
+3. When should `include_global_state: false` and `include_aliases: false` be set?
+4. Which settings can be adjusted in a restore request, and why do mappings require a separate reindex workflow?
+5. Why can't you change the primary shard count of an index simply by editing settings after restore?
+6. What happens if the old index continues receiving writes after the snapshot timestamp while the application switches to the restored index?
+7. Why is checking shard recovery necessary rather than looking only at the restore API response?
+8. What conditions must be met before switching a production alias?
 
-## 12. Tài liệu tham khảo
+## 12. References
 
-- [Elasticsearch snapshot and restore](https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore) — khái niệm repository, snapshot, restore và các lưu ý vận hành.
-- [Restore a snapshot API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-snapshot-restore) — `rename_pattern`, `rename_replacement`, `index_settings`, `ignore_index_settings`, alias và global state.
-- [Register snapshot repository](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-snapshot-create-repository) — đăng ký repository và cấu hình repository.
-- [Reindex documents](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/reindex-indices) — tạo index đích và chuyển document theo mapping mới.
-- [Cluster health API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-cluster-health) — theo dõi trạng thái shard và cluster.
-- [Cluster allocation explain API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-cluster-allocation-explain) — phân tích nguyên nhân shard chưa được cấp phát.
+- [Elasticsearch snapshot and restore](https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore) — repository, snapshot, restore concepts, and operational notes.
+- [Restore a snapshot API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-snapshot-restore) — `rename_pattern`, `rename_replacement`, `index_settings`, `ignore_index_settings`, aliases, and global state.
+- [Register snapshot repository](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-snapshot-create-repository) — registering repositories and repository settings.
+- [Reindex documents](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/reindex-indices) — creating a target index and migrating documents under a new mapping.
+- [Cluster health API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-cluster-health) — monitoring shard and cluster status.
+- [Cluster allocation explain API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-cluster-allocation-explain) — analyzing why shards are unassigned.

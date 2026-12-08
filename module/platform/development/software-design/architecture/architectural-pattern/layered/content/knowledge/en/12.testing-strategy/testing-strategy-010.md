@@ -1,37 +1,37 @@
-# Tránh kiểm thử chỉ xác nhận chuỗi gọi nội bộ mà bỏ sót hành vi nghiệp vụ
+# Avoiding Tests That Only Assert Internal Call Chains While Missing Business Behavior
 
-Trong module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** (Học tổ chức phần mềm theo kiến trúc phân tầng), bài học này tập trung vào cách kiểm thử một use case sao cho kết quả phản ánh đúng quy tắc nghiệp vụ. Ta dùng chức năng tạo đơn hàng để phân biệt kiểm thử hành vi với kiểm thử chuỗi lời gọi giữa các lớp, đồng thời tìm hiểu khi nào mock, fake và kiểm thử tích hợp thực sự hữu ích.
+In the **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** module (Learning to Organize Software with Layered Architecture), this lesson focuses on testing a use case so outcomes accurately reflect business rules. We use an order-creation feature to distinguish behavior-focused tests from tests verifying internal call sequences between classes, and explore when mocks, fakes, and integration tests are genuinely useful.
 
-Một bài test có thể xác nhận controller đã gọi service, service đã gọi repository và repository đã được yêu cầu lưu dữ liệu. Nhưng nếu tổng tiền sai, đơn được lưu ở trạng thái không hợp lệ hoặc tồn kho bị trừ sai, bài test đó vẫn có thể xanh. Mục tiêu của kiểm thử là phát hiện hành vi sai mà người dùng, hệ thống bên ngoài hoặc dữ liệu nghiệp vụ có thể quan sát được.
+A test can assert that a controller called a service, the service called a repository, and the repository was asked to save data. Yet if the total price is wrong, the order is saved in an invalid state, or inventory is deducted incorrectly, that test can still pass. The goal of testing is to catch faulty behavior observable by users, external systems, or business data.
 
-## 1. Kiểm thử điều gì: hành vi hay cách triển khai?
+## 1. What to test: behavior or implementation?
 
-Trong kiến trúc phân tầng, một yêu cầu thường đi qua controller, application service, domain model và repository. Các lớp này cộng tác để hoàn thành một mục tiêu. Tuy nhiên, người dùng không quan tâm ứng dụng đã gọi bao nhiêu phương thức nội bộ. Họ quan tâm đơn hàng được tạo đúng hay không, số tiền phải trả là bao nhiêu, tồn kho được giữ đúng số lượng hay yêu cầu bị từ chối khi không đủ hàng.
+In a layered architecture, a request typically travels through controller, application service, domain model, and repository. These classes collaborate to fulfill a goal. However, users do not care how many internal methods the application invoked. They care whether the order was created accurately, what the payable total is, whether stock was reserved in the right quantity, or whether the request was rejected when stock is insufficient.
 
-**Kiểm thử hành vi (behavior-focused test)** xác minh kết quả có ý nghĩa của một tình huống:
+**Behavior-focused tests** verify meaningful outcomes of a scenario:
 
-- Đầu vào hợp lệ tạo ra đơn hàng với các dòng hàng và tổng tiền chính xác.
-- Số lượng không hợp lệ bị từ chối.
-- Không đủ tồn kho thì đơn không được ghi nhận như một đơn đã đặt thành công.
-- Đơn đã giao không thể bị hủy theo chính sách.
-- Một yêu cầu thanh toán lặp không tạo ra lần thu tiền thứ hai.
-- API trả đúng status code và dữ liệu theo hợp đồng đã công bố.
+- Valid input creates an order with accurate lines and total amount.
+- Invalid quantities are rejected.
+- With insufficient stock, the order is not recorded as successfully placed.
+- Delivered orders cannot be cancelled according to policy.
+- A duplicate payment request does not trigger a second charge.
+- The API returns the right status code and payload per the published contract.
 
-**Kiểm thử tương tác (interaction test)** xác minh một thành phần đã giao tiếp với collaborator theo cách có ý nghĩa, ví dụ cổng thanh toán nhận đúng số tiền và mã idempotency. Loại kiểm thử này hữu ích khi chính tương tác là một phần của hợp đồng. Nó trở nên mong manh khi chỉ xác nhận thứ tự gọi các phương thức nội bộ mà không kiểm tra kết quả nghiệp vụ.
+**Interaction tests** verify that a component communicated with a collaborator in a meaningful way, such as ensuring a payment gateway receives the right amount and idempotency key. This kind of test is valuable when the interaction itself is part of the contract. It becomes brittle when it merely asserts the order of internal method calls without checking business outcomes.
 
-| Câu hỏi | Kiểm thử hành vi | Kiểm thử chuỗi gọi nội bộ |
+| Question | Behavior-focused test | Internal call-chain test |
 |---|---|---|
-| Đơn có tổng tiền đúng không? | Xác minh trực tiếp | Có thể không kiểm tra |
-| Đơn có trạng thái hợp lệ không? | Xác minh trực tiếp | Có thể chỉ kiểm tra repository đã được gọi |
-| Tồn kho có thay đổi đúng không? | Kiểm tra trạng thái sau use case | Chỉ xác nhận `reserve()` được gọi |
-| Có phụ thuộc cấu trúc lớp không? | Thường ít hơn | Thường nhiều hơn |
-| Khi nào có ích? | Hầu hết quy tắc và use case | Tương tác bên ngoài có ý nghĩa như thanh toán, gửi thông điệp |
+| Does the order have the right total? | Verified directly | Might not be checked |
+| Does the order have a valid status? | Verified directly | Might only check the repository was called |
+| Did inventory change properly? | Inspects state after the use case | Only asserts `reserve()` was called |
+| Coupled to class structure? | Typically less | Typically more |
+| When is it useful? | Most business rules and use cases | Meaningful external interactions like payments, messaging |
 
-Không phải mọi lời gọi nội bộ đều phải trở thành một assertion. Một service có thể đổi từ ba lớp helper thành một lớp, đổi thứ tự các bước không ảnh hưởng kết quả, hoặc thay repository adapter; nếu hành vi công khai vẫn đúng thì các test nghiệp vụ nên tiếp tục xanh.
+Not every internal call should become an assertion. A service may be refactored from three helper classes into one, reorder steps that do not affect the outcome, or swap repository adapters; as long as public behavior stays accurate, business tests should stay green.
 
-## 2. Vì sao test chỉ verify lời gọi có thể tạo cảm giác an toàn giả?
+## 2. Why tests that only verify calls create a false sense of security
 
-Giả sử test tạo đơn dùng Mockito và chỉ xác minh các collaborator đã được gọi:
+Suppose an order-creation test uses Mockito and only verifies expected collaborators were called:
 
 ```java
 @Test
@@ -45,57 +45,57 @@ void placeOrderCallsExpectedCollaborators() {
 }
 ```
 
-Bài test này có thể xanh trong cả những trường hợp:
+This test can still pass in all of these broken scenarios:
 
-- Service tính tổng tiền bằng đơn giá cũ thay vì giá catalog hiện hành.
-- Service lưu đơn với trạng thái `CANCELLED` thay vì `PENDING_PAYMENT`.
-- Số lượng được truyền vào inventory bị nhân đôi.
-- Service bỏ mất một dòng hàng nhưng vẫn gọi `save()`.
-- Repository nhận đúng một object nhưng object đó chứa dữ liệu sai.
+- The service calculates the total using an outdated unit price instead of the current catalog price.
+- The service saves the order with status `CANCELLED` instead of `PENDING_PAYMENT`.
+- The quantity passed to inventory is doubled.
+- The service drops an order line yet still calls `save()`.
+- The repository receives an object, but the object contains wrong data.
 
-Nó chỉ chứng minh một chuỗi tương tác đã xảy ra theo kỳ vọng của test. Nó không chứng minh nội dung được truyền đi đúng về mặt nghiệp vụ hoặc trạng thái cuối cùng hợp lệ.
+It only proves a sequence of interactions occurred as the test expected. It does not prove the transferred contents are valid for the business or that the final state is valid.
 
-Một test còn dễ gắn chặt vào triển khai hơn nếu kiểm tra quá nhiều chi tiết:
+A test becomes even more tightly coupled to implementation when checking excessive details:
 
-- Phải gọi helper A trước helper B dù thứ tự đó không phải quy tắc nghiệp vụ.
-- Phải gọi repository đúng một lần dù tối ưu hợp lệ có thể gom hoặc tách truy vấn.
-- Phải gọi một phương thức private thông qua spy.
-- Phải dùng đúng một class cụ thể dù interface và hành vi bên ngoài không đổi.
+- Requiring helper A to be called before helper B even though that order is not a business rule.
+- Requiring the repository to be called exactly once even if a valid optimization merges or splits queries.
+- Requiring a private method to be invoked via a spy.
+- Requiring a specific concrete class even though the interface and external behavior are unchanged.
 
-Khi refactor mà không thay đổi hành vi, các test kiểu này thường thất bại. Nhóm phát triển phải sửa test theo cấu trúc mới dù sản phẩm vẫn đúng. Chi phí bảo trì test tăng nhưng khả năng phát hiện lỗi nghiệp vụ không tăng tương ứng.
+When refactoring without changing behavior, tests like these often fail. Developers must rewrite tests to match the new structure even though the product remains correct. Test maintenance costs rise without a matching increase in catching business defects.
 
-## 3. Xác định kết quả có ý nghĩa trước khi viết test
+## 3. Define meaningful outcomes before writing tests
 
-Trước khi mock bất kỳ collaborator nào, hãy diễn đạt tình huống bằng ngôn ngữ nghiệp vụ:
+Before mocking any collaborator, state the scenario in business terms:
 
-**Given**: một khách hàng hợp lệ, sản phẩm đang được bán với giá 12.000 đồng và còn đủ tồn kho.
+**Given**: a valid customer, a product on sale at 12,000 VND, and sufficient stock.
 
-**When**: khách hàng đặt hai sản phẩm.
+**When**: the customer orders two units.
 
 **Then**:
 
-- Một đơn mới được tạo cho đúng khách hàng.
-- Đơn có một dòng hàng với số lượng hai.
-- Đơn giá được lấy từ catalog là 12.000 đồng.
-- Tổng tiền là 24.000 đồng.
-- Trạng thái ban đầu là `PENDING_PAYMENT`.
-- Tồn kho khả dụng giảm hai đơn vị hoặc số lượng được giữ chỗ tăng hai đơn vị theo mô hình tồn kho của ứng dụng.
+- A new order is created for the right customer.
+- The order has one line with quantity two.
+- The unit price taken from the catalog is 12,000 VND.
+- The total amount is 24,000 VND.
+- The initial status is `PENDING_PAYMENT`.
+- Available stock decreases by two units or reserved quantity increases by two units according to the application's inventory model.
 
-Các kết quả này là những điều có ý nghĩa đối với nghiệp vụ. Chúng vẫn đúng nếu nhóm phát triển đổi tên service, gộp repository, thay JPA bằng JDBC hoặc tối ưu cách truy vấn.
+These outcomes are meaningful to the business. They remain true if the team renames the service, merges repositories, switches from JPA to JDBC, or optimizes querying.
 
-Một test tốt thường có ba phần rõ ràng:
+A good test usually has three clear parts:
 
-1. **Arrange:** tạo dữ liệu ban đầu và các collaborator cần thiết.
-2. **Act:** gọi hành động công khai của đối tượng hoặc use case.
-3. **Assert:** kiểm tra kết quả, trạng thái và tác động có ý nghĩa.
+1. **Arrange:** set up initial data and required collaborators.
+2. **Act:** invoke the public action on the object or use case.
+3. **Assert:** verify results, state, and meaningful side effects.
 
-Tên test nên mô tả điều kiện và kết quả, chẳng hạn `placesOrderAtCurrentCatalogPrice`, thay vì tên triển khai như `callsCatalogThenInventoryThenRepository`.
+Test names should describe preconditions and outcomes, such as `placesOrderAtCurrentCatalogPrice`, rather than implementation names like `callsCatalogThenInventoryThenRepository`.
 
-## 4. Dùng fake để kiểm tra use case qua trạng thái quan sát được
+## 4. Using fakes to test use cases through observable state
 
-Mock rất tiện để thay thế một collaborator, nhưng với repository hoặc thành phần có trạng thái đơn giản, một fake có thể làm test tự nhiên hơn. Fake là một triển khai thay thế có hành vi đủ thật cho phạm vi kiểm thử, ví dụ repository lưu object trong bộ nhớ.
+Mocks are convenient for substituting a collaborator, yet for repositories or simple stateful components, a fake can make tests more natural. A fake is an alternative implementation with working behavior adequate for test scope, such as an in-memory repository.
 
-Giả sử application có các abstraction:
+Suppose application defines these abstractions:
 
 ```java
 public interface ProductCatalog {
@@ -114,7 +114,7 @@ public interface OrderRepository {
 }
 ```
 
-Các fake có thể lưu trạng thái trong bộ nhớ:
+Fakes can hold state in memory:
 
 ```java
 final class InMemoryOrderRepository implements OrderRepository {
@@ -164,7 +164,7 @@ final class InMemoryInventory implements Inventory {
 }
 ```
 
-Một test use case có thể kiểm tra kết quả thay vì thứ tự gọi:
+A use case test can assert outcomes instead of call order:
 
 ```java
 @Test
@@ -176,7 +176,7 @@ void placesOrderAtCurrentCatalogPriceAndReservesRequestedQuantity() {
         productId,
         new ProductSnapshot(
             productId,
-            "Bình nước",
+            "Water Bottle",
             new BigDecimal("12000")
         )
     ));
@@ -206,11 +206,11 @@ void placesOrderAtCurrentCatalogPriceAndReservesRequestedQuantity() {
 }
 ```
 
-Ví dụ giả định `PlaceOrderService` dùng giá từ `ProductCatalog`, kiểm tra và giữ tồn kho qua `Inventory`, sau đó lưu `Order`. `StubProductCatalog` cung cấp snapshot cố định cho test; các kiểu miền và command là kiểu minh họa của ứng dụng. Điểm quan trọng là test quan sát đơn đã lưu và tồn kho sau hành động. Test không cần biết service gọi helper nào hoặc repository được gọi trước hay sau một mapper cụ thể.
+This example assumes `PlaceOrderService` uses prices from `ProductCatalog`, checks and reserves stock via `Inventory`, and saves the `Order`. `StubProductCatalog` supplies a fixed snapshot for the test; domain and command types are illustrative application types. The key point is that the test observes the saved order and inventory after the action. The test needs no knowledge of which helpers the service called or whether the repository was called before or after a particular mapper.
 
-### Kiểm tra trường hợp bị từ chối
+### Testing rejected cases
 
-Test lỗi cũng nên xác minh kết quả nghiệp vụ:
+Failure tests should also verify business outcomes:
 
 ```java
 @Test
@@ -220,7 +220,7 @@ void doesNotCreateOrderWhenStockIsInsufficient() {
     var catalog = new StubProductCatalog(Map.of(
         productId,
         new ProductSnapshot(
-            productId, "Bình nước", new BigDecimal("12000"))
+            productId, "Water Bottle", new BigDecimal("12000"))
     ));
     var inventory = new InMemoryInventory(Map.of(productId, 1));
     var orders = new InMemoryOrderRepository();
@@ -238,13 +238,13 @@ void doesNotCreateOrderWhenStockIsInsufficient() {
 }
 ```
 
-Test này xác minh điều quan trọng: khi không đủ hàng, không có đơn nào được lưu và tồn kho không bị giảm. Với fake trong bộ nhớ, nếu implementation use case cần bảo đảm hoàn tác nhiều thay đổi khi một bước sau thất bại, fake phải mô phỏng đúng hợp đồng đó hoặc test cần dùng integration test với transaction thật. Không nên cho rằng fake đơn giản tự chứng minh được rollback của database.
+This test verifies an important guarantee: when stock is insufficient, no order is saved and stock is not reduced. With in-memory fakes, if the use case implementation must undo multiple changes when a later step fails, the fake must simulate that contract or the test must use an integration test with real transactions. Do not assume simple fakes automatically prove database rollbacks.
 
-## 5. Kiểm thử quy tắc miền trực tiếp
+## 5. Testing domain rules directly
 
-Các quy tắc thuộc về domain nên được kiểm tra gần mô hình miền. Không cần khởi động Spring, database hay mock repository nếu hành vi có thể kiểm tra trực tiếp trên đối tượng.
+Rules belonging to the domain should be tested close to the domain model. There is no need to boot Spring, a database, or mock repositories when behavior can be verified directly on objects.
 
-Ví dụ, đơn đã giao không được hủy:
+For example, a delivered order cannot be cancelled:
 
 ```java
 @Test
@@ -260,9 +260,9 @@ void deliveredOrderCannotBeCancelled() {
 }
 ```
 
-Test này kiểm tra cả hai điều: hành động bị từ chối và trạng thái vẫn được giữ nguyên. Nếu chỉ xác minh `requestCancellation()` ném exception mà không kiểm tra trạng thái, một implementation có thể đổi trạng thái trước khi ném lỗi mà test vẫn xanh.
+This test checks two things: the action is rejected and state remains preserved. If you only assert that `requestCancellation()` throws an exception without checking status, an implementation could mutate status before throwing and the test would still pass.
 
-Với quy tắc tính tiền, hãy kiểm tra kết quả và các biên:
+For pricing rules, check results and boundaries:
 
 ```java
 @ParameterizedTest
@@ -283,21 +283,21 @@ void calculatesLineSubtotal(int quantity, String expected) {
 }
 ```
 
-Bổ sung test cho số lượng bằng không, số lượng âm, đơn không có dòng hàng, đơn giá âm, làm tròn và đơn vị tiền tệ theo chính sách thực tế. Một test chỉ xác nhận phương thức `subtotal()` được gọi không chứng minh phép tính đúng.
+Add tests for zero quantity, negative quantity, orders with no lines, negative unit price, rounding, and currencies per actual policy. A test only asserting `subtotal()` was called does not prove the arithmetic is correct.
 
-## 6. Khi nào mock và verify tương tác là hợp lý?
+## 6. When are mocks and interaction verification appropriate?
 
-Mock không xấu. Nó hữu ích khi một collaborator khó khởi tạo, không nên gọi thật trong unit test hoặc tạo ra tác động bên ngoài. Điều cần tránh là dùng mock để mô phỏng toàn bộ hệ thống rồi chỉ xác nhận các lời gọi nội bộ.
+Mocks are not inherently bad. They are helpful when a collaborator is hard to construct, should not be called for real in unit tests, or produces external side effects. What to avoid is mocking the entire system and only asserting internal calls.
 
-Có thể kiểm tra tương tác khi tương tác đó mang ý nghĩa nghiệp vụ hoặc là hợp đồng của một ranh giới bên ngoài:
+Verifying interactions makes sense when the interaction carries business meaning or represents an external boundary contract:
 
-- Cổng thanh toán phải nhận đúng số tiền, đơn vị tiền tệ và mã idempotency.
-- Email xác nhận chỉ được yêu cầu sau khi đơn đã được tạo thành công.
-- Adapter gửi message phải phát đúng loại event và đúng mã đơn.
-- Dịch vụ bên ngoài không được gọi khi điều kiện nghiệp vụ chưa thỏa.
-- Một thao tác có chi phí hoặc tác động không thể lặp phải tuân thủ chính sách retry đã định.
+- The payment gateway must receive the right amount, currency, and idempotency key.
+- A confirmation email should only be requested after the order has been successfully created.
+- The messaging adapter must emit the right event type and order ID.
+- External services must not be called when business preconditions are unmet.
+- A costly or non-repeatable operation must obey the defined retry policy.
 
-Ví dụ, thay vì chỉ kiểm tra `paymentGateway.capture()` đã được gọi, hãy kiểm tra nội dung yêu cầu:
+For example, instead of merely checking `paymentGateway.capture()` was called, inspect the request contents:
 
 ```java
 @Test
@@ -322,81 +322,81 @@ void capturesTheExactAmountForTheOrder() {
 }
 ```
 
-Ở đây, fake ghi nhận request để test kiểm tra hợp đồng với cổng thanh toán. Nếu dùng Mockito, có thể dùng `ArgumentCaptor` để kiểm tra cùng các trường. Điều quan trọng là kiểm tra ý nghĩa của request, không chỉ xác nhận phương thức đã chạy.
+Here, a recording fake captures requests so the test can check the contract with the payment gateway. With Mockito, `ArgumentCaptor` can check the same fields. What matters is checking the meaning of the request, not merely confirming a method ran.
 
-Một số tương tác cũng cần kiểm tra số lần gọi. Ví dụ, việc thu tiền là tác động có thể gây mất tiền nếu lặp ngoài ý muốn. Test idempotency nên chứng minh hai yêu cầu cùng mã idempotency không tạo hai lần capture thực tế. Đây là quy tắc tích hợp có ý nghĩa, khác với việc xác minh một helper nội bộ được gọi đúng một lần vì implementation hiện tại có một vòng lặp.
+Some interactions also require checking call counts. For instance, charging money is a side effect that can cause financial loss if unintentionally repeated. Idempotency tests should prove two requests with the same idempotency key do not cause two actual captures. That is a meaningful integration rule, unlike asserting an internal helper is called once because the current implementation happens to have a loop.
 
-### Khi thứ tự tương tác thực sự quan trọng
+### When interaction order truly matters
 
-Có những thứ tự là một phần của hợp đồng:
+Certain orderings are part of the contract:
 
-- Phải xác thực chữ ký webhook trước khi xử lý nội dung thanh toán.
-- Phải kiểm tra quyền trước khi trả dữ liệu nhạy cảm.
-- Chỉ gửi yêu cầu hoàn tiền sau khi xác nhận đơn đủ điều kiện hủy.
-- Chỉ phát thông báo thành công sau khi thay đổi nghiệp vụ đã commit.
+- Webhook signatures must be verified before processing payment payloads.
+- Permissions must be checked before returning sensitive data.
+- Refund requests are sent only after confirming the order is eligible for cancellation.
+- Success notifications are emitted only after business changes have committed.
 
-Khi đó, hãy kiểm tra thứ tự ở ranh giới có ý nghĩa và gắn với kết quả. Ví dụ, test không chỉ xác nhận `authorize()` chạy trước `capture()`; nó cần chứng minh capture không xảy ra khi authorization thất bại và đơn không được chuyển sang trạng thái đã thanh toán.
+In such cases, check ordering at meaningful boundaries and tie it to outcomes. For example, a test should not merely assert `authorize()` ran before `capture()`; it should prove capture does not occur when authorization fails and the order does not transition to paid.
 
-Không nên kiểm tra thứ tự mọi lời gọi giữa các lớp nếu thứ tự đó không phải quy tắc. Một refactor hợp lệ có thể đổi cách phối hợp nội bộ mà không làm thay đổi kết quả.
+Do not check the order of every call between classes when order is not a rule. A valid refactoring may rearrange internal coordination without altering outcomes.
 
-## 7. Phân biệt stub, fake, mock và spy
+## 7. Distinguishing stubs, fakes, mocks, and spies
 
-Các test double có mục đích khác nhau:
+Test doubles serve different purposes:
 
-| Loại | Vai trò | Ví dụ |
+| Type | Role | Example |
 |---|---|---|
-| Dummy | Đối tượng được truyền vào nhưng không được dùng trong test | Một clock hoặc context rỗng khi đường chạy không truy cập |
-| Stub | Trả về dữ liệu định trước | Catalog luôn trả một snapshot sản phẩm |
-| Fake | Có implementation đơn giản nhưng hoạt động được | Repository trong bộ nhớ, inventory giả lập số lượng |
-| Mock | Ghi nhận hoặc xác minh tương tác mong đợi | Payment gateway mock, message publisher mock |
-| Spy | Bọc đối tượng thật và quan sát một số lời gọi | Theo dõi một adapter thật trong trường hợp cần thiết |
+| Dummy | Object passed in but unused in the test | An empty clock or context when the execution path never accesses it |
+| Stub | Returns predefined data | Catalog always returns one product snapshot |
+| Fake | Simple working alternative implementation | In-memory repository, fake inventory tracking stock counts |
+| Mock | Records or verifies expected interactions | Mock payment gateway, mock message publisher |
+| Spy | Wraps a real object and observes some calls | Tracking a real adapter when specifically needed |
 
-Không có quy tắc rằng fake luôn tốt hơn mock. Chọn loại phù hợp với mục tiêu:
+There is no rule that fakes are always better than mocks. Pick the one matching your goal:
 
-- Dùng stub để kiểm soát dữ liệu đầu vào của test.
-- Dùng fake khi cần quan sát trạng thái sau use case.
-- Dùng mock khi cần xác minh hợp đồng tương tác bên ngoài.
-- Dùng spy tiết chế vì spy thường làm test phụ thuộc cách đối tượng được triển khai.
+- Use stubs to control test input data.
+- Use fakes when you need to observe state after a use case.
+- Use mocks when you need to verify an external interaction contract.
+- Use spies sparingly because spies easily couple tests to how an object is implemented.
 
-Nếu một test phải mock quá nhiều lớp nội bộ, đó có thể là dấu hiệu use case phụ thuộc quá sâu vào chi tiết triển khai hoặc trách nhiệm chưa được phân chia hợp lý. Hãy xem lại ranh giới abstraction trước khi thêm nhiều mock và `verify()`.
+If a test has to mock too many internal classes, that may signal the use case is overly coupled to implementation details or responsibilities are poorly split. Revisit abstraction boundaries before adding more mocks and `verify()` calls.
 
-## 8. Kiểm thử theo tầng nhưng không tách rời hành vi
+## 8. Layer-scoped testing without losing business behavior
 
-Kiến trúc phân tầng cho phép chọn phạm vi kiểm thử phù hợp. Mỗi tầng có thể được kiểm thử riêng, nhưng test ở mỗi tầng vẫn cần xác minh hành vi có ý nghĩa.
+Layered architecture enables picking the right test scope. Each layer can be tested independently, yet tests at each layer must still verify meaningful behavior.
 
-| Phạm vi | Nên xác minh | Tránh chỉ xác minh |
+| Scope | What to verify | Avoid verifying only |
 |---|---|---|
-| Domain unit test | Bất biến, phép tính, chuyển trạng thái, điều kiện bị từ chối | Một phương thức nội bộ đã được gọi |
-| Application/use case test | Kết quả use case, trạng thái được lưu, lỗi và tác động có ý nghĩa | Repository được gọi với `any()` |
-| Repository/adapter integration test | Truy vấn, mapping, transaction, constraint với database thật | Mock Spring Data repository |
-| Controller/API test | HTTP status, JSON contract, validation, quyền truy cập | Controller gọi đúng một service cụ thể |
-| End-to-end test | Một luồng quan trọng hoạt động khi ghép các thành phần | Mọi chi tiết nội bộ của toàn ứng dụng |
+| Domain unit test | Invariants, calculations, state transitions, rejection conditions | That an internal method was called |
+| Application / use case test | Use case results, persisted state, errors, and meaningful side effects | That repository was called with `any()` |
+| Repository / adapter integration test | Queries, mappings, transactions, constraints against a real database | A mocked Spring Data repository |
+| Controller / API test | HTTP status, JSON contract, validation, access permissions | That controller called a specific service |
+| End-to-end test | A critical flow works when all components are wired together | Every internal detail of the entire application |
 
-### Domain unit test
+### Domain unit tests
 
-Kiểm tra nhanh, độc lập với framework. Nên có các trường hợp hợp lệ, không hợp lệ và biên. Đây là nơi phù hợp để xác minh quy tắc giá, trạng thái hoặc quyền hành động nếu quy tắc nằm trong domain.
+Fast, framework-independent checks. Include valid, invalid, and boundary cases. This is the right place to verify pricing rules, states, or action eligibility when those rules live in the domain.
 
-### Application test
+### Application tests
 
-Dùng fake hoặc mock cho các port mà use case phụ thuộc. Kiểm tra kết quả của use case và trạng thái có thể quan sát. Không cần mock các lớp domain chỉ để xác minh phương thức miền được gọi; hãy để domain chạy thật để test phát hiện lỗi quy tắc.
+Use fakes or mocks for ports the use case depends on. Verify use case outputs and observable state. Do not mock domain classes just to verify domain methods were called; let real domain objects execute so tests catch rule bugs.
 
-### Repository integration test
+### Repository integration tests
 
-Dùng database kiểm thử để xác minh JPQL, SQL, mapping, constraint và transaction. Nếu mock Spring Data repository, test chỉ chứng minh service gọi mock; nó không chứng minh truy vấn thực sự đúng hoặc database từ chối dữ liệu sai.
+Use a test database to verify JPQL, SQL, mappings, constraints, and transactions. If you mock a Spring Data repository, the test only proves the service called the mock; it does not prove the query actually works or the database rejects bad data.
 
-### Controller/API test
+### Controller / API tests
 
-Kiểm tra hợp đồng HTTP: status code, body, validation, security và định dạng. Không nên phụ thuộc vào số lần gọi một service nội bộ trừ khi đó là hành vi có ý nghĩa đối với ranh giới API.
+Verify the HTTP contract: status codes, bodies, validation, security, and formatting. Avoid relying on internal service call counts unless that is meaningful behavior at the API boundary.
 
-### End-to-end test
+### End-to-end tests
 
-Giữ số lượng vừa phải, tập trung vào các luồng quan trọng như đặt đơn, thanh toán, hủy đơn. E2E kiểm tra sự phối hợp tổng thể nhưng thường chậm và khó khoanh vùng lỗi; không nên thay thế toàn bộ unit test bằng E2E.
+Keep the count moderate, focusing on critical flows such as placing orders, payments, and cancellations. E2E tests verify overall wiring but are slower and harder to diagnose; do not replace all unit tests with E2E tests.
 
-## 9. Test transaction và side effect theo kết quả cuối
+## 9. Testing transactions and side effects by final outcome
 
-Một test application dùng fake không chứng minh transaction database thật sự rollback. Với yêu cầu như "nếu ghi dòng hàng thất bại thì đơn và dòng hàng đều không tồn tại", cần integration test chạy qua Spring transaction manager và database.
+An application test using fakes does not prove real database transactions roll back. For a requirement like "if saving an order line fails, neither the order nor any order line exists," you need an integration test running through the Spring transaction manager and a database.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 @Test
@@ -409,13 +409,13 @@ void rollsBackOrderWhenSavingALineFails() {
 }
 ```
 
-Đây là ví dụ khái niệm, giả định fixture làm cho thao tác lưu dòng hàng ném `DataAccessException` và `expectedOrderId` là ID đã biết của đơn. Sau khi bắt exception, test truy vấn lại dữ liệu bằng một transaction/EntityManager phù hợp. Cần tránh để transaction do chính test mở bao trùm toàn bộ thao tác rồi khiến test chỉ quan sát trạng thái chưa commit. Có thể dùng transaction riêng cho bước xác minh hoặc cấu hình test không tự mở transaction.
+This is a conceptual example, assuming the fixture causes line persistence to throw `DataAccessException` and `expectedOrderId` is the known ID of the order. After catching the exception, the test re-queries data with an appropriate transaction/`EntityManager`. Avoid letting a test-opened transaction wrap the whole operation and causing the test to inspect uncommitted state. You can use a separate transaction for verification or configure the test not to open an outer transaction.
 
-Với outbox hoặc message, hãy xác minh bản ghi được ghi cùng transaction nghiệp vụ. Nếu transaction rollback, không được có event thành công trong outbox. Nếu publisher có thể phát lặp, consumer cần test idempotency. Một test chỉ verify `eventPublisher.publish()` được gọi chưa chứng minh event được lưu bền vững hoặc chỉ được phát sau commit.
+For outboxes or messages, verify the record is written in the same business transaction. If the transaction rolls back, no success event may exist in the outbox. If the publisher can redeliver, consumers need idempotency tests. A test merely verifying `eventPublisher.publish()` was called does not prove the event was durably saved or emitted only after commit.
 
-## 10. Dữ liệu test và fixture nên làm rõ ý nghĩa nghiệp vụ
+## 10. Test data and fixtures should clarify business intent
 
-Test có thể trở nên khó đọc nếu dữ liệu được tạo bằng nhiều constructor, UUID và giá trị rời rạc. Builder hoặc fixture giúp mô tả bối cảnh:
+Tests become hard to read when data is built with many constructors, UUIDs, and scattered values. Builders or fixtures help express context:
 
 ```java
 Order order = anOrder()
@@ -425,79 +425,78 @@ Order order = anOrder()
     .build();
 ```
 
-Builder nên cung cấp giá trị mặc định hợp lệ và cho phép thay đổi những trường liên quan đến tình huống. Không nên ẩn quá nhiều quy tắc trong fixture khiến người đọc không biết vì sao đơn được coi là hợp lệ.
+Builders should provide valid defaults and allow overriding fields relevant to the scenario. Avoid hiding too many rules inside fixtures so readers still understand why an order is considered valid.
 
-Tránh dùng chung một object mutable giữa nhiều test. Mỗi test nên tự tạo trạng thái ban đầu hoặc dùng fixture bất biến. Với thời gian, dùng `Clock` có thể tiêm vào service để test hết hạn hoặc thời điểm thanh toán mà không phụ thuộc đồng hồ hệ thống. Với ID, có thể dùng UUID cố định nếu cần kết quả dễ đọc.
+Avoid sharing mutable objects across tests. Each test should build its own initial state or use immutable fixtures. For time, inject `Clock` into services to test expirations or payment timestamps without relying on the system clock. For IDs, fixed UUIDs can be used when readable results help.
 
-Một test thất bại cần cho biết dữ liệu nào và quy tắc nào sai. Tên biến như `paidOrderPastDeliveryWindow` có ý nghĩa hơn `order1` khi kiểm tra chính sách hoàn tiền.
+A failing test should indicate which data and which rule broke. Variable names like `paidOrderPastDeliveryWindow` carry more meaning than `order1` when testing refund policies.
 
-## 11. Tránh assertion yếu và coverage gây hiểu lầm
+## 11. Avoiding weak assertions and misleading coverage
 
-Một số test có assertion nhưng vẫn không kiểm tra đủ hành vi:
+Some tests contain assertions yet still fail to check enough behavior:
 
-- Chỉ kiểm tra kết quả khác null.
-- Chỉ kiểm tra danh sách không rỗng mà không kiểm tra phần tử.
-- Chỉ kiểm tra exception nhưng không kiểm tra trạng thái sau lỗi.
-- Chỉ kiểm tra repository nhận một entity mà không kiểm tra trường trong entity.
-- Chỉ kiểm tra status code 200 mà không kiểm tra nội dung response.
-- Chỉ kiểm tra một nhánh thành công, bỏ qua điều kiện biên và nhánh bị từ chối.
+- Checking only that the result is non-null.
+- Checking only that a list is non-empty without inspecting elements.
+- Checking only the exception without checking post-error state.
+- Checking only that the repository received an entity without checking fields inside the entity.
+- Checking only status code 200 without checking the response body.
+- Checking only one happy branch, ignoring boundary conditions and rejected branches.
 
-Code coverage cao không đồng nghĩa test tốt. Một dòng có thể được chạy qua mà không có assertion nào phát hiện kết quả sai. Branch coverage cũng không bảo đảm các tổ hợp trạng thái và dữ liệu quan trọng đã được kiểm tra.
+High code coverage does not equal good tests. A line can execute without any assertion detecting an incorrect result. Branch coverage also does not guarantee key state and data combinations were verified.
 
-Một cách đánh giá hữu ích là tự hỏi: nếu cố ý làm sai phép tính tổng tiền, bỏ điều kiện kiểm tra tồn kho hoặc cho phép hủy đơn đã giao, test nào sẽ thất bại? Nếu không có test nào thất bại, bộ test chưa bảo vệ quy tắc đó.
+A useful evaluation question is: if someone intentionally broke the total price calculation, removed the inventory check, or allowed cancelling delivered orders, which test would fail? If no test fails, the suite does not protect that rule.
 
-Có thể dùng mutation testing, chẳng hạn PIT cho Java, để thay đổi nhỏ mã nguồn trong lúc chạy test và xem test có phát hiện được không. Mutation testing giúp tìm assertion yếu hoặc nhánh chưa được bảo vệ, nhưng cũng có chi phí chạy và cần phân biệt mutant tương đương với lỗi thực sự. Không nhất thiết bật cho mọi module ngay từ đầu.
+You can use mutation testing, such as PIT for Java, to make small source mutations during test runs and see whether tests catch them. Mutation testing helps find weak assertions or unprotected branches, though it carries runtime cost and requires distinguishing equivalent mutants from real bugs. You do not need to enable it on every module from day one.
 
-## 12. Tránh test mong manh khi refactor
+## 12. Avoiding brittle tests during refactoring
 
-Test nên bảo vệ hành vi đã cam kết, không khóa implementation vào một hình dạng duy nhất.
+Tests should protect committed behaviors, not lock the implementation into a single shape.
 
-Dấu hiệu test mong manh:
+Signs of brittle tests:
 
-- Dùng `InOrder` để xác minh nhiều lời gọi nội bộ không mang ý nghĩa nghiệp vụ.
-- Verify mọi getter, mapper hoặc helper.
-- Spy vào service chỉ để xác minh private method được gọi.
-- Assert một truy vấn repository cụ thể dù hợp đồng chỉ yêu cầu kết quả đúng.
-- Mock cả domain model, khiến test không chạy quy tắc thật.
-- Kiểm tra số lần gọi nội bộ thay vì kết quả có thể quan sát.
+- Using `InOrder` to assert multiple internal calls with no business significance.
+- Verifying every getter, mapper, or helper.
+- Spying on a service just to verify a private method was called.
+- Asserting a specific repository query even though the contract only requires accurate results.
+- Mocking the domain model itself so tests do not run real rules.
+- Checking internal call counts instead of observable outcomes.
 
-Khi refactor, hãy giữ những test mô tả hợp đồng và loại bỏ assertion chỉ phản ánh cấu trúc cũ. Nếu đổi từ JPA sang JDBC mà endpoint vẫn trả đúng dữ liệu và use case vẫn bảo vệ quy tắc, test nghiệp vụ nên không cần viết lại hàng loạt.
+When refactoring, keep tests describing contracts and remove assertions that only reflect old structure. If switching from JPA to JDBC still returns accurate data from endpoints and upholds use case rules, business tests should not require wholesale rewrites.
 
-Tuy nhiên, một số chi tiết kỹ thuật là mục tiêu kiểm thử hợp lệ. Ví dụ, truy vấn danh sách phải không tạo N+1 hoặc một adapter phải gửi một request theo giao thức xác định. Khi kiểm tra hiệu năng hoặc giao thức, hãy ghi rõ lý do và phạm vi của assertion để người bảo trì hiểu đây là yêu cầu thực sự.
+However, certain technical details are valid test targets. For instance, a list query must not trigger N+1 queries, or an adapter must send requests according to a defined protocol. When testing performance or protocol requirements, document the reason and scope of the assertion so maintainers know it is a genuine requirement.
 
-## 13. Một ma trận tình huống cho use case tạo đơn
+## 13. A scenario matrix for the create-order use case
 
-Trước khi hoàn thiện test suite, lập ma trận từ các quy tắc quan trọng:
+Before finalizing the test suite, build a matrix from important rules:
 
-| Bối cảnh | Hành động | Kết quả nghiệp vụ cần xác minh |
+| Context | Action | Business outcome to verify |
 |---|---|---|
-| Sản phẩm đang bán, đủ hàng | Đặt đơn | Đơn được tạo, giá và tổng tiền đúng, tồn kho được giữ đúng |
-| Số lượng bằng 0 | Đặt đơn | Bị từ chối, không có đơn |
-| Sản phẩm không còn bán | Đặt đơn | Bị từ chối theo chính sách, không có đơn |
-| Tồn kho thấp hơn số lượng yêu cầu | Đặt đơn | Bị từ chối, tồn kho không âm, không có đơn thành công |
-| Catalog đổi giá | Đặt đơn | Dùng giá áp dụng tại thời điểm đặt theo chính sách |
-| Lưu đơn thất bại | Đặt đơn | Các thay đổi trong transaction được rollback |
-| Thanh toán xác nhận hai lần cùng reference | Xử lý webhook | Không ghi nhận thanh toán hai lần |
-| Đơn đã giao | Yêu cầu hủy | Bị từ chối và trạng thái vẫn là đã giao |
-| Người dùng không sở hữu đơn | Xem/hủy đơn | Không truy cập hoặc thay đổi đơn trái quyền |
-| Event phát lại | Cập nhật read model | Projection không bị nhân đôi dữ liệu |
+| Product on sale, enough stock | Place order | Order created, price and total accurate, stock reserved properly |
+| Quantity equals 0 | Place order | Rejected, no order created |
+| Product no longer sellable | Place order | Rejected per policy, no order created |
+| Stock lower than requested quantity | Place order | Rejected, stock non-negative, no successful order |
+| Catalog changes price | Place order | Uses price applicable at placement time per policy |
+| Saving order fails | Place order | Changes in transaction roll back |
+| Payment confirms twice with same reference | Handle webhook | Payment not recorded twice |
+| Delivered order | Request cancel | Rejected and status remains delivered |
+| User does not own order | View/cancel order | Cannot access or modify order without authorization |
+| Event replayed | Update read model | Projection does not duplicate data |
 
-Không nhất thiết mỗi dòng phải là một E2E test. Quy tắc miền có thể được kiểm tra bằng unit test; điều phối use case bằng application test; SQL và transaction bằng integration test; hợp đồng HTTP bằng controller test. Chọn phạm vi rẻ nhất nhưng đủ chứng minh hành vi.
+Not every row needs an E2E test. Domain rules can be checked with unit tests; use case orchestration with application tests; SQL and transactions with integration tests; HTTP contracts with controller tests. Pick the cheapest scope that sufficiently proves the behavior.
 
-## 14. Quy trình rà soát một bài test
+## 14. Process for reviewing a test
 
-Khi viết hoặc review test, hãy lần lượt hỏi:
+When writing or reviewing a test, ask in order:
 
-1. Test mô tả tình huống nghiệp vụ nào?
-2. Kết quả mong đợi có thể quan sát từ bên ngoài thành phần đang kiểm thử không?
-3. Assertion có kiểm tra giá trị, trạng thái, dữ liệu lưu hoặc tác động thực sự không?
-4. Nếu thay đổi thứ tự gọi helper hoặc thay repository adapter, test có còn hợp lệ không?
-5. Mock có đang thay thế một ranh giới bên ngoài hay chỉ mô phỏng toàn bộ lớp nội bộ?
-6. Nếu dùng verify, tương tác được kiểm tra có mang ý nghĩa nghiệp vụ hoặc là hợp đồng tích hợp không?
-7. Khi có lỗi, test có xác minh dữ liệu không bị thay đổi một phần ngoài ý muốn không?
-8. Test có chạy quy tắc miền thật hay đã mock mất phần quan trọng nhất?
-9. Có integration test cho những hành vi phụ thuộc database, transaction hoặc framework không?
-10. Nếu cố ý làm sai quy tắc, test nào sẽ thất bại?
+1. Which business scenario does the test describe?
+2. Is the expected outcome observable from outside the component under test?
+3. Do assertions verify real values, state, persisted data, or side effects?
+4. If helper call order changes or the repository adapter is swapped, does the test remain valid?
+5. Are mocks substituting an external boundary or merely simulating internal classes?
+6. If `verify` is used, does the checked interaction carry business meaning or an integration contract?
+7. On failure, does the test verify data was not unintentionally partially mutated?
+8. Does the test run real domain rules, or did mocks bypass the most critical part?
+9. Are there integration tests for behaviors relying on the database, transactions, or framework?
+10. If a rule is intentionally broken, which test will fail?
 
-Một bộ test có giá trị giúp nhóm phát hiện lỗi làm thay đổi kết quả nghiệp vụ, đồng thời cho phép thay đổi cấu trúc bên trong một cách an toàn. Hãy ưu tiên kiểm tra điều hệ thống phải làm và điều hệ thống phải từ chối; dùng xác minh tương tác khi ranh giới bên ngoài thực sự yêu cầu nó. Như vậy, test vừa bảo vệ tính đúng đắn vừa hỗ trợ refactor các tầng của ứng dụng.
-
+A valuable test suite helps the team catch bugs that alter business outcomes while allowing safe changes to internal structure. Prioritize checking what the system must do and what it must reject; use interaction verification when external boundaries genuinely require it. In doing so, tests both safeguard correctness and support refactoring across application layers.

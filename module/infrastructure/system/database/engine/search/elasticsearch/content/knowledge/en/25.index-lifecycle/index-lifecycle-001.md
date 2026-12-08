@@ -1,74 +1,74 @@
-# Data stream, backing index, @timestamp và dữ liệu append-only
+# Data Stream, Backing Index, @timestamp, and Append-Only Data
 
-**Data stream** là một lớp trừu tượng để ghi và tìm kiếm dữ liệu chuỗi thời gian trên nhiều index ẩn (backing indices). Ứng dụng gửi dữ liệu vào một tên stream ổn định; Elasticsearch tự định tuyến thao tác ghi đến backing index đang nhận ghi và thao tác đọc đến các backing index thuộc stream. Mô hình này phù hợp với log, event, metric và dữ liệu được sinh liên tục.
+A **data stream** is an abstraction layer for writing and searching time-series data across multiple hidden indices (backing indices). Applications send data to a stable stream name; Elasticsearch automatically routes write operations to the backing index currently receiving writes and read operations across the backing indices belonging to the stream. This model fits logs, events, metrics, and continuously generated data.
 
-Bài học thuộc chương **Vòng đời dữ liệu** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Nội dung tập trung vào cấu trúc data stream, vai trò của backing index, write index, rollover, trường bắt buộc `@timestamp` và đặc tính append-only. Bài thực hành tạo index template, cấu hình mapping, tạo stream, index một lô event, tìm kiếm qua stream, kiểm tra backing indices và theo dõi lifecycle.
+This lesson belongs to the **Index Lifecycle** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The content focuses on data stream architecture, the role of backing indices, the write index, rollover, the required `@timestamp` field, and append-only characteristics. The hands-on lab covers creating an index template, configuring mappings, creating a stream, indexing a batch of events, searching through the stream, inspecting backing indices, and monitoring the lifecycle.
 
-Data stream không phải một index lớn duy nhất. Nó là tên logic đứng trước nhiều index vật lý. Hãy gửi request vào tên stream, để Elasticsearch quản lý backing indices và tránh phụ thuộc vào tên index nội bộ.
+A data stream is not a single large index. It is a logical name standing in front of multiple physical indices. Send requests to the stream name, let Elasticsearch manage the backing indices, and avoid depending on internal index names.
 
-## 1. Khi nào nên dùng data stream?
+## 1. When should you use a data stream?
 
-Data stream phù hợp khi dữ liệu có timestamp và phần lớn thao tác là ghi thêm document mới. Những ví dụ thường gặp:
+A data stream is suitable when data has a timestamp and most operations involve appending new documents. Common examples include:
 
-- Log ứng dụng, access log, audit event.
-- Event bảo mật, event nghiệp vụ và telemetry.
-- Metric CPU, memory, network và thiết bị.
-- Sự kiện IoT, cảm biến và quan sát hệ thống.
-- Dữ liệu lịch sử chỉ được bổ sung, ít khi sửa tại chỗ.
+- Application logs, access logs, and audit events.
+- Security events, business events, and telemetry.
+- CPU, memory, network, and device metrics.
+- IoT events, sensors, and system observability.
+- Historical data that is only appended and rarely modified in place.
 
-Data stream đặc biệt hữu ích khi dữ liệu tăng liên tục và cần rollover, retention hoặc chuyển dữ liệu cũ sang tầng lưu trữ rẻ hơn.
+Data streams are especially useful when data grows continuously and requires rollover, retention, or moving older data to cheaper storage tiers.
 
-| Đặc điểm workload | Data stream |
+| Workload characteristic | Data stream |
 | --- | --- |
-| Mỗi document có thời điểm xảy ra | Phù hợp |
-| Chủ yếu ghi thêm event mới | Phù hợp |
-| Đọc dữ liệu trên nhiều khoảng thời gian | Phù hợp |
-| Muốn rollover backing index tự động | Phù hợp |
-| Thường xuyên cập nhật cùng một document theo `_id` với semantics last-write-wins | Nên cân nhắc index alias có write index |
-| Catalog hiện trạng, mỗi entity thường xuyên bị thay thế | Index thông thường hoặc alias thường phù hợp hơn |
+| Every document has an occurrence timestamp | Suitable |
+| Primarily appends new events | Suitable |
+| Reads data across multiple time ranges | Suitable |
+| Requires automatic backing index rollover | Suitable |
+| Frequently updates the same document by `_id` with last-write-wins semantics | Consider an index alias with a write index |
+| Current-state catalog where each entity is frequently replaced | A regular index or standard alias is usually more suitable |
 
-Data stream được thiết kế cho dữ liệu append-only. Elasticsearch vẫn có API để cập nhật hoặc xóa khi cần, nhưng các thao tác đó là ngoại lệ và phải nhắm đúng backing index hoặc dùng update/delete by query.
+Data streams are designed for append-only data. Elasticsearch still provides APIs to update or delete when necessary, but those operations are exceptions and must target the exact backing index or use update/delete by query.
 
-### 1.1. Sơ đồ tổng quan
+### 1.1. Overview diagram
 
 ~~~mermaid
 flowchart LR
     A["Producer / Agent"] --> B["Data stream name"]
-    B --> C["Write index hiện tại"]
+    B --> C["Current write index"]
     C --> D["Rollover"]
-    D --> E["Backing index mới"]
-    C --> F["Backing index cũ"]
-    E --> G["Search qua data stream"]
+    D --> E["New backing index"]
+    C --> F["Old backing index"]
+    E --> G["Search via data stream"]
     F --> G
     C --> G
-    H["ILM hoặc Data stream lifecycle"] --> F
+    H["ILM or Data stream lifecycle"] --> F
     H --> C
 ~~~
 
-Producer không cần tự chọn index theo ngày hoặc số generation. Nó chỉ ghi vào tên stream. Khi rollover xảy ra, write index mới được tạo và Elasticsearch chuyển hướng các lần ghi tiếp theo.
+Producers do not need to manually pick an index by date or generation number. They only write to the stream name. When rollover occurs, a new write index is created and Elasticsearch redirects subsequent writes.
 
-## 2. Data stream và backing indices
+## 2. Data stream and backing indices
 
-Một data stream gồm một hoặc nhiều backing indices ẩn, được Elasticsearch tạo và quản lý tự động. Mỗi backing index là một Elasticsearch index vật lý, có mappings, settings, shards, segments và dữ liệu riêng.
+A data stream consists of one or more hidden backing indices, automatically created and managed by Elasticsearch. Each backing index is a physical Elasticsearch index with its own mappings, settings, shards, segments, and data.
 
 ### 2.1. Write index
 
-Với data stream thông thường:
+For a standard data stream:
 
-- Backing index mới nhất là **write index**.
-- Document mới được ghi vào write index.
-- Search qua tên data stream đọc trên tất cả backing indices của stream.
-- Khi rollover, Elasticsearch tạo backing index mới và backing index này trở thành write index.
+- The newest backing index is the **write index**.
+- New documents are written to the write index.
+- Searching via the data stream name reads across all backing indices of the stream.
+- During rollover, Elasticsearch creates a new backing index, and this backing index becomes the write index.
 
-Ví dụ stream `logs-myapp-prod` có ba backing indices:
+For example, the `logs-myapp-prod` stream has three backing indices:
 
-| Backing index | Vai trò |
+| Backing index | Role |
 | --- | --- |
-| Generation 000001 | Index cũ, chỉ đọc theo luồng ghi thông thường |
-| Generation 000002 | Index cũ, chỉ đọc theo luồng ghi thông thường |
-| Generation 000003 | Write index hiện tại |
+| Generation 000001 | Older index, read-only under normal write flow |
+| Generation 000002 | Older index, read-only under normal write flow |
+| Generation 000003 | Current write index |
 
-Nếu ứng dụng gọi:
+If the application calls:
 
 ~~~http
 POST /logs-myapp-prod/_doc
@@ -83,7 +83,7 @@ Content-Type: application/json
 }
 ~~~
 
-Elasticsearch định tuyến document đến write index hiện tại. Khi ứng dụng tìm kiếm:
+Elasticsearch routes the document to the current write index. When the application searches:
 
 ~~~http
 GET /logs-myapp-prod/_search
@@ -98,76 +98,76 @@ Content-Type: application/json
 }
 ~~~
 
-Search được thực hiện trên toàn bộ backing indices đang thuộc stream.
+The search is executed across all backing indices currently belonging to the stream.
 
-### 2.2. Tên backing index
+### 2.2. Backing index naming
 
-Elasticsearch hiện dùng quy ước tên có dạng:
+Elasticsearch currently uses a naming convention of the form:
 
 ~~~text
 .ds-<data-stream>-<yyyy.MM.dd>-<generation>
 ~~~
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 .ds-logs-myapp-prod-2026.11.29-000003
 ~~~
 
-Generation là số thứ tự tăng dần, thường có sáu chữ số và bắt đầu từ `000001`. Phần ngày trong tên là ngày tạo backing index, không phải bằng chứng rằng mọi document trong index đều xảy ra vào ngày đó.
+The generation is an incrementing sequence number, typically six digits starting from `000001`. The date portion in the name is the creation date of the backing index, not proof that every document in the index occurred on that date.
 
-Tên backing index là chi tiết triển khai. Một số thao tác như shrink hoặc restore có thể thay đổi tên; generation cũng có thể thay đổi mà không tạo index mới. Vì vậy:
+Backing index names are an implementation detail. Some operations such as shrink or restore can change the name; the generation can also change without creating a new index. Therefore:
 
-- Không tự dựng tên backing index để ghi dữ liệu.
-- Không parse ngày từ tên index để xác định event time.
-- Không hard-code generation trong ứng dụng.
-- Dùng API data stream để xem backing indices và trạng thái.
+- Do not construct backing index names yourself to write data.
+- Do not parse the date from the index name to determine event time.
+- Do not hard-code generations in your application.
+- Use the data stream API to inspect backing indices and status.
 
 ### 2.3. Rollover
 
-Rollover tạo backing index mới và chuyển vai trò write index sang index đó. Điều kiện rollover có thể dựa trên tuổi index, kích thước primary shard hoặc số lượng document.
+Rollover creates a new backing index and transfers the write index role to that index. Rollover conditions can be based on index age, primary shard size, or document count.
 
-Ví dụ chính sách rollover:
+Example rollover policy:
 
-- Rollover khi tuổi write index đạt 1 ngày.
-- Hoặc khi primary shard đạt 30 GB.
-- Hoặc khi đạt một ngưỡng số document được cấu hình.
+- Rollover when the write index age reaches 1 day.
+- Or when a primary shard reaches 30 GB.
+- Or when a configured document count threshold is reached.
 
-Rollover không đồng nghĩa với xóa dữ liệu cũ. Index cũ vẫn thuộc data stream và vẫn có thể được search cho đến khi lifecycle policy xóa hoặc di chuyển nó.
+Rollover does not mean deleting old data. The old index still belongs to the data stream and can still be searched until a lifecycle policy deletes or moves it.
 
-Gọi rollover thủ công:
+Trigger a manual rollover:
 
 ~~~http
 POST /logs-myapp-prod/_rollover
 ~~~
 
-Nếu không muốn tạo một backing index rỗng khi stream ít dữ liệu, có thể trì hoãn rollover đến lần index tiếp theo:
+If you do not want to create an empty backing index when the stream has low traffic, you can defer rollover until the next index operation:
 
 ~~~http
 POST /logs-myapp-prod/_rollover?lazy
 ~~~
 
-Trong production, nên để ILM hoặc Data stream lifecycle quản lý rollover theo điều kiện đã đo từ throughput và kích thước shard. Manual rollover hữu ích cho thao tác vận hành có chủ đích hoặc kiểm thử.
+In production, let ILM or Data stream lifecycle manage rollover based on conditions measured from throughput and shard size. Manual rollover is useful for deliberate operational actions or testing.
 
-### 2.4. Data stream thường và Time Series Data Stream
+### 2.4. Standard data stream vs. Time Series Data Stream
 
-Không nên nhầm data stream thông thường với **Time Series Data Stream (TSDS)**:
+Do not confuse a standard data stream with a **Time Series Data Stream (TSDS)**:
 
-| Đặc điểm | Data stream thông thường | TSDS |
+| Characteristic | Standard data stream | TSDS |
 | --- | --- | --- |
-| Mục tiêu | Log, event, metric và dữ liệu append-only có timestamp | Metric time series |
-| Write routing | Ghi vào write index mới nhất | Chọn backing index có time range chứa `@timestamp` |
-| Trường bắt buộc | `@timestamp` | `@timestamp` và ít nhất một dimension |
-| Mapping đặc biệt | Mapping phù hợp workload | Có dimension, metric, routing path và time-series mode |
-| Document ID | Có thể dùng ID do ứng dụng cấp với create semantics | ID được Elasticsearch tạo từ dimensions và timestamp; không dùng custom ID |
+| Goal | Logs, events, metrics, and append-only data with a timestamp | Time-series metrics |
+| Write routing | Writes to the newest write index | Selects the backing index whose time range contains `@timestamp` |
+| Required fields | `@timestamp` | `@timestamp` and at least one dimension |
+| Special mapping | Mapping suited to the workload | Has dimensions, metrics, routing path, and time-series mode |
+| Document ID | Can use application-provided ID with create semantics | ID generated by Elasticsearch from dimensions and timestamp; custom IDs are not used |
 
-TSDS tối ưu cho metric đến gần thời gian thực và theo thứ tự timestamp. Với log hoặc event thông thường, hãy bắt đầu bằng data stream tiêu chuẩn; chỉ chọn TSDS khi workload thực sự đáp ứng yêu cầu time-series dimensions và metric.
+TSDS is optimized for metrics arriving near real time and in timestamp order. For standard logs or events, start with a standard data stream; choose TSDS only when the workload truly meets time-series dimension and metric requirements.
 
-## 3. Vai trò của @timestamp
+## 3. Role of @timestamp
 
-Mỗi document ghi vào data stream phải có field `@timestamp`. Field này phải được mapping thành `date` hoặc `date_nanos`.
+Every document written to a data stream must contain the `@timestamp` field. This field must be mapped as `date` or `date_nanos`.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -184,11 +184,11 @@ Ví dụ:
 }
 ~~~
 
-Nếu index template không khai báo mapping cho `@timestamp`, Elasticsearch có thể tự tạo mapping `date` với định dạng mặc định. Dù vậy, nên khai báo tường minh để hợp đồng dữ liệu rõ ràng và tránh dynamic mapping không mong muốn.
+If the index template does not declare a mapping for `@timestamp`, Elasticsearch can automatically create a `date` mapping with default formats. Even so, you should declare it explicitly so the data contract is clear and unwanted dynamic mappings are avoided.
 
-### 3.1. Định dạng timestamp
+### 3.1. Timestamp formats
 
-Các dạng thường dùng:
+Common formats:
 
 ~~~json
 {
@@ -196,7 +196,7 @@ Các dạng thường dùng:
 }
 ~~~
 
-ISO-8601 có timezone UTC là định dạng dễ đọc và ít gây nhầm lẫn. Elasticsearch cũng hỗ trợ epoch milliseconds nếu mapping format cho phép:
+ISO-8601 with UTC timezone is readable and unambiguous. Elasticsearch also supports epoch milliseconds if the mapping format allows:
 
 ~~~json
 {
@@ -204,19 +204,19 @@ ISO-8601 có timezone UTC là định dạng dễ đọc và ít gây nhầm l�
 }
 ~~~
 
-Hãy thống nhất đơn vị thời gian giữa producer và pipeline. Epoch seconds và epoch milliseconds khác nhau một nghìn lần; gửi sai đơn vị có thể làm event rơi vào thời điểm rất xa thực tế.
+Standardize the time unit between producers and pipelines. Epoch seconds and epoch milliseconds differ by a factor of one thousand; sending the wrong unit can place events far away from their actual time.
 
-### 3.2. Event time và ingest time
+### 3.2. Event time and ingest time
 
-Trong hệ thống log/event, cần phân biệt:
+In log/event systems, distinguish between:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `@timestamp` | Thời điểm event thực sự xảy ra hoặc thời điểm nghiệp vụ được chọn làm chuẩn |
-| `event.created` | Thời điểm event được tạo ở nguồn, nếu hệ thống phân biệt với thời điểm xảy ra |
-| `event.ingested` | Thời điểm event được đưa vào hệ thống ingest |
+| `@timestamp` | Time when the event actually occurred or the business timestamp chosen as the reference |
+| `event.created` | Time when the event was created at the source, if the system distinguishes it from occurrence time |
+| `event.ingested` | Time when the event entered the ingest system |
 
-Ví dụ event xảy ra lúc 10:00 nhưng đến Elasticsearch lúc 10:03:
+Example where an event occurred at 10:00 but arrived in Elasticsearch at 10:03:
 
 ~~~json
 {
@@ -228,26 +228,26 @@ Ví dụ event xảy ra lúc 10:00 nhưng đến Elasticsearch lúc 10:03:
 }
 ~~~
 
-Độ trễ ingest có thể được tính bằng `event.ingested - @timestamp`. Nếu ghi thời điểm ingest vào `@timestamp` trong khi nguồn đã có event time, truy vấn theo khoảng thời gian sẽ phản ánh lúc nhận dữ liệu thay vì lúc sự kiện xảy ra.
+Ingest latency can be calculated as `event.ingested - @timestamp`. If you write the ingest time into `@timestamp` when the source already has an event time, time-range queries will reflect when data was received rather than when the event happened.
 
-### 3.3. Event đến muộn và dữ liệu backfill
+### 3.3. Late-arriving events and backfill data
 
-Với data stream thông thường, document có `@timestamp` cũ vẫn được ghi vào write index hiện tại. `@timestamp` không tự khiến document được đưa vào backing index cũ.
+With a standard data stream, a document with an old `@timestamp` is still written to the current write index. `@timestamp` does not automatically route the document into an older backing index.
 
-Điều này có một số hệ quả:
+This has several consequences:
 
-- Backfill event lịch sử vẫn có thể ghi vào stream hiện tại.
-- Search theo `@timestamp` vẫn tìm thấy event theo thời điểm nghiệp vụ.
-- Tên backing index phản ánh thời điểm tạo index, không phản ánh khoảng thời gian event.
-- Lifecycle retention của backing index không đồng nghĩa với retention chính xác theo timestamp của từng document.
+- Historical event backfills can still be written into the current stream.
+- Searching by `@timestamp` still finds events by business time.
+- The backing index name reflects index creation time, not the event time span.
+- Backing index lifecycle retention does not equate to exact per-document timestamp retention.
 
-TSDS có quy tắc time-bound routing riêng: document được đưa vào backing index có time range nhận được @timestamp đó. Nếu không có backing index nào còn nhận được timestamp, Elasticsearch mặc định từ chối document. Có thể bật past index creation để Elasticsearch tạo backing index lịch sử còn nằm trong eligible write window; timestamp ngoài cửa sổ này hoặc nằm trong tương lai vẫn bị từ chối. Đây là khác biệt quan trọng khi nạp metric trễ hoặc backfill.
+TSDS has its own time-bound routing rules: documents are routed to the backing index whose time range accepts that `@timestamp`. If no backing index can accept the timestamp, Elasticsearch rejects the document by default. You can enable past index creation so Elasticsearch creates historical backing indices within the eligible write window; timestamps outside this window or in the future are still rejected. This is an important difference when ingesting late metrics or backfilling.
 
-## 4. Dữ liệu append-only và thao tác ghi
+## 4. Append-only data and write operations
 
-Data stream hướng đến mô hình ghi thêm. Index API phải dùng `op_type=create`; Bulk API chỉ hỗ trợ action `create`.
+Data streams target an append-only model. The Index API must use `op_type=create`; the Bulk API only supports the `create` action.
 
-### 4.1. Ghi một document với ID tự sinh
+### 4.1. Writing a single document with an auto-generated ID
 
 ~~~http
 POST /logs-myapp-prod/_doc
@@ -262,11 +262,11 @@ Content-Type: application/json
 }
 ~~~
 
-Elasticsearch tự sinh `_id`. Cách này phù hợp khi mỗi request đại diện cho một event mới.
+Elasticsearch auto-generates `_id`. This approach fits when each request represents a new event.
 
-### 4.2. Ghi một document với ID do ứng dụng cấp
+### 4.2. Writing a single document with an application-provided ID
 
-Data stream không chấp nhận dạng index request `PUT /<target>/_doc/<_id>`. Nếu cần chỉ định ID, dùng endpoint `_create`:
+Data streams do not accept index requests of the form `PUT /<target>/_doc/<_id>`. If you need to specify an ID, use the `_create` endpoint:
 
 ~~~http
 PUT /logs-myapp-prod/_create/event-0001
@@ -279,7 +279,7 @@ Content-Type: application/json
 }
 ~~~
 
-`_create` đảm bảo thao tác chỉ tạo mới. Nếu ID đã tồn tại trong cùng target, request nhận lỗi conflict thay vì ghi đè document.
+`_create` guarantees create-only semantics. If the ID already exists in the same target, the request receives a conflict error instead of overwriting the document.
 
 ### 4.3. Bulk create
 
@@ -295,25 +295,25 @@ Content-Type: application/x-ndjson
 {"@timestamp":"2026-11-29T10:18:00Z","message":"Cache refreshed","cache":"product"}
 ~~~
 
-Bulk request dùng action `create`. Không dùng action `index` cho data stream. Khi xử lý response, phải kiểm tra `errors` và từng item; HTTP request thành công không có nghĩa tất cả item đều được index thành công.
+Bulk requests use the `create` action. Do not use the `index` action for a data stream. When handling the response, check `errors` and each item; a successful HTTP request does not mean all items were indexed successfully.
 
-### 4.4. Trùng ID và idempotency
+### 4.4. Duplicate IDs and idempotency
 
-Vì chỉ tạo mới, request lặp lại cùng `_id` có thể trả HTTP 409 conflict. Đây là hành vi hữu ích để phát hiện producer gửi trùng event, nhưng ứng dụng cần xác định semantics:
+Because writes are create-only, repeated requests with the same `_id` may return HTTP 409 conflict. This behavior is helpful for detecting producers sending duplicate events, though the application must define its semantics:
 
-- Nếu event là bất biến và trùng ID nghĩa là duplicate, ghi nhận conflict như duplicate có thể chấp nhận.
-- Nếu cùng ID phải cập nhật trạng thái mới nhất, data stream không phải lựa chọn lý tưởng.
-- Nếu producer retry sau timeout, cần idempotency key và xử lý conflict có chủ đích.
-- Không coi conflict là lỗi có thể bỏ qua mà không đo đếm; duplicate rate có thể chỉ ra vấn đề ở queue hoặc producer.
+- If events are immutable and a duplicate ID means a duplicate event, recording the conflict as a duplicate may be acceptable.
+- If the same ID must update the latest state, a data stream is not the ideal choice.
+- If a producer retries after a timeout, an idempotency key and deliberate conflict handling are needed.
+- Do not treat conflicts as ignorable errors without metrics; the duplicate rate can indicate queue or producer issues.
 
-### 4.5. Update và delete là ngoại lệ
+### 4.5. Updates and deletes are exceptions
 
-Không gửi update hoặc delete document trực tiếp vào tên data stream như một index thông thường. Khi cần thay đổi dữ liệu đã ghi, Elasticsearch hỗ trợ:
+Do not send document updates or deletes directly to the data stream name as you would with a regular index. When already-written data must be modified, Elasticsearch supports:
 
-- `update_by_query` và `delete_by_query` nhắm vào tên data stream.
-- Update/delete API nhắm trực tiếp backing index chứa document.
+- `update_by_query` and `delete_by_query` targeting the data stream name.
+- Update/delete APIs targeting the specific backing index containing the document.
 
-Ví dụ update theo query:
+Example update by query:
 
 ~~~http
 POST /logs-myapp-prod/_update_by_query
@@ -331,7 +331,7 @@ Content-Type: application/json
 }
 ~~~
 
-Để cập nhật một document cụ thể trực tiếp trong backing index, cần biết tên backing index và `_id`. Khi muốn bảo vệ khỏi ghi đè thay đổi đồng thời, lấy `_seq_no` và `_primary_term` từ search response rồi dùng optimistic concurrency control.
+To update a specific document directly in a backing index, you need the backing index name and `_id`. To protect against overwriting concurrent changes, retrieve `_seq_no` and `_primary_term` from the search response and use optimistic concurrency control.
 
 ~~~http
 GET /logs-myapp-prod/_search
@@ -347,29 +347,29 @@ Content-Type: application/json
 }
 ~~~
 
-Response trả về `_index`, `_id`, `_seq_no` và `_primary_term`. Dùng đúng `_index` của hit để gọi update hoặc delete API. Không suy ra tên backing index bằng cách tự nối chuỗi.
+The response returns `_index`, `_id`, `_seq_no`, and `_primary_term`. Use the exact `_index` from the hit to call the update or delete API. Do not infer the backing index name by concatenating strings yourself.
 
-### 4.6. Khi nào nên dùng index alias?
+### 4.6. When should you use an index alias?
 
-Nếu workload cần ghi lặp cùng `_id` và mong đợi last-write-wins, index alias có write index có thể phù hợp hơn:
+If the workload needs repeated writes to the same `_id` and expects last-write-wins, an index alias with a write index may be more suitable:
 
-| Yêu cầu | Lựa chọn |
+| Requirement | Choice |
 | --- | --- |
-| Ghi event bất biến, chỉ tạo mới | Data stream |
-| Log/event tăng liên tục, search theo thời gian | Data stream |
-| Cần rollover và retention tự động cho event | Data stream |
-| Cập nhật entity hiện trạng thường xuyên theo `_id` | Index hoặc alias |
-| Muốn kiểm soát index vật lý và write index theo ứng dụng | Index alias |
+| Write immutable events, create-only | Data stream |
+| Continuously growing logs/events, searched by time | Data stream |
+| Automatic rollover and retention for events | Data stream |
+| Frequent updates to current entity state by `_id` | Index or alias |
+| Application-level control over physical indices and write index | Index alias |
 
-Data stream vẫn có thể cập nhật/xóa khi cần, nhưng nếu update là thao tác chủ đạo, mô hình alias/index sẽ đơn giản hơn.
+Data streams can still handle updates/deletes when needed, but if updates are the primary operation, the alias/index model is simpler.
 
-## 5. Index template là điều kiện để tạo data stream
+## 5. Index template as a prerequisite for creating a data stream
 
-Data stream cần một index template khớp tên stream và có cấu hình `data_stream`. Template cung cấp mappings và settings cho backing index đầu tiên và các backing index được tạo sau rollover.
+A data stream requires a matching index template that includes the `data_stream` configuration. The template provides mappings and settings for the first backing index and subsequent backing indices created on rollover.
 
-Một template composable có thể chứa trực tiếp cấu hình hoặc kết hợp component templates. Component template hữu ích khi muốn tái sử dụng mapping và settings giữa nhiều stream.
+A composable template can embed configuration directly or combine component templates. Component templates are useful when reusing mappings and settings across multiple streams.
 
-### 5.1. Mapping cho event
+### 5.1. Event mapping
 
 ~~~json
 {
@@ -404,11 +404,11 @@ Một template composable có thể chứa trực tiếp cấu hình hoặc kế
 }
 ~~~
 
-Mapping tường minh giúp các backing index cùng generation dùng schema thống nhất. Nếu cùng một field bị dynamic mapping thành các kiểu khác nhau giữa các index, query trên toàn stream có thể gặp xung đột field type.
+Explicit mappings ensure backing indices across generations share a consistent schema. If the same field is dynamically mapped to different types across indices, queries across the whole stream can hit field type conflicts.
 
-### 5.2. Tạo index template
+### 5.2. Creating an index template
 
-Ví dụ template cho stream `logs-myapp-prod`:
+Example template for the `logs-myapp-prod` stream:
 
 ~~~http
 PUT /_index_template/logs-myapp-template
@@ -458,11 +458,11 @@ Content-Type: application/json
 }
 ~~~
 
-`data_stream: {}` bật chế độ data stream cho template. `index_patterns` phải khớp tên stream. Priority 501 được dùng trong ví dụ để ưu tiên template tùy chỉnh so với các built-in templates hiện hành; trong cluster thực tế, hãy kiểm tra các template đang tồn tại và chọn priority không xung đột.
+`data_stream: {}` enables data stream mode on the template. `index_patterns` must match the stream name. Priority 501 is used in this example to take precedence over current built-in templates; in a real cluster, inspect existing templates and choose a non-conflicting priority.
 
 ### 5.3. Component templates
 
-Khi nhiều data stream dùng chung schema, có thể tách mapping:
+When multiple data streams share a schema, you can extract mappings:
 
 ~~~http
 PUT /_component_template/myapp-event-mappings
@@ -491,50 +491,51 @@ Content-Type: application/json
 }
 ~~~
 
-Sau đó tham chiếu component template trong composable index template bằng `composed_of`. Có thể tách component settings, mappings và aliases theo trách nhiệm để tái sử dụng, nhưng phải kiểm tra thứ tự merge và kết quả cuối cùng.
+Then reference the component template inside a composable index template using `composed_of`. You can separate settings, mappings, and aliases components by responsibility for reuse, but verify the merge order and final output.
 
-### 5.4. Kiểm tra template trước khi tạo stream
+### 5.4. Validating the template before creating the stream
 
-Simulate template cho tên stream:
+Simulate the template for the stream name:
 
 ~~~http
 POST /_index_template/_simulate_index/logs-myapp-prod
 ~~~
 
-Kiểm tra mapping kết quả, settings, lifecycle và template nào được áp dụng. Việc simulate giúp phát hiện template pattern bị overlap hoặc mapping bị ghi đè trước khi tạo backing index.
+Verify the resulting mappings, settings, lifecycle, and which templates were applied. Simulating helps catch overlapping template patterns or overridden mappings before creating a backing index.
 
-### 5.5. Thay đổi template sau khi stream đã tồn tại
+### 5.5. Changing a template after the stream exists
 
-Thay đổi index template chỉ ảnh hưởng index được tạo sau đó, chẳng hạn backing index mới khi rollover. Các backing index hiện hữu không tự động nhận toàn bộ mapping/settings mới.
+Modifying an index template only affects indices created afterward, such as new backing indices on rollover. Existing backing indices do not automatically receive all new mappings/settings.
 
-Với mapping có thể bổ sung, dùng put mapping API trên các index cần cập nhật theo kế hoạch. Với thay đổi field type không tương thích, thường phải tạo index mới và reindex. Luôn kiểm tra tất cả backing indices nếu search trên stream cần schema nhất quán.
-## 6. Tạo data stream hoàn chỉnh
+For additive mapping changes, use the put mapping API on the indices that need updating according to plan. For incompatible field type changes, you typically must create a new index and reindex. Always verify all backing indices if searching across the stream requires a consistent schema.
 
-Quy trình tạo data stream thủ công thường gồm:
+## 6. Creating a complete data stream
 
-1. Xác định tên stream và naming convention.
-2. Tạo lifecycle policy nếu dùng ILM.
-3. Tạo component templates nếu muốn tái sử dụng cấu hình.
-4. Tạo index template có `data_stream: {}` và mapping `@timestamp`.
-5. Kiểm tra template bằng simulate API.
-6. Tạo data stream hoặc gửi indexing request đầu tiên vào tên stream.
-7. Xác minh backing index và mapping được tạo đúng.
+A manual workflow to create a data stream typically includes:
 
-Trong hệ thống dùng Fleet, Elastic Agent hoặc Logstash, các integration có thể tạo data stream và template tự động. Khi đó cần kiểm tra cấu hình do integration quản lý trước khi tự tạo template trùng pattern.
+1. Defining the stream name and naming convention.
+2. Creating a lifecycle policy if using ILM.
+3. Creating component templates if configuration reuse is desired.
+4. Creating an index template with `data_stream: {}` and the `@timestamp` mapping.
+5. Testing the template with the simulate API.
+6. Creating the data stream or sending the first indexing request to the stream name.
+7. Verifying the backing index and mappings were created properly.
 
-### 6.1. Tạo data stream
+In systems using Fleet, Elastic Agent, or Logstash, integrations may create data streams and templates automatically. In those cases, inspect integration-managed configurations before creating templates with overlapping patterns.
 
-Sau khi template `logs-myapp-template` đã tồn tại:
+### 6.1. Creating the data stream
+
+Once the `logs-myapp-template` template exists:
 
 ~~~http
 PUT /_data_stream/logs-myapp-prod
 ~~~
 
-Tên `logs-myapp-prod` khớp với pattern `logs-myapp-*`. Elasticsearch tạo data stream và backing index đầu tiên.
+The name `logs-myapp-prod` matches the `logs-myapp-*` pattern. Elasticsearch creates the data stream and its first backing index.
 
-Có thể tạo stream tự động bằng indexing request đầu tiên nếu tên khớp template. Tạo rõ ràng trước giúp tách bước cấu hình khỏi bước nạp dữ liệu và thuận tiện kiểm tra quyền.
+A stream can be created automatically by the first indexing request if its name matches a template. Explicitly creating it beforehand separates configuration from data ingestion and makes permission checks easier.
 
-### 6.2. Nạp event bằng Bulk API
+### 6.2. Ingesting events with the Bulk API
 
 ~~~http
 POST /logs-myapp-prod/_bulk?refresh=wait_for
@@ -548,33 +549,33 @@ Content-Type: application/x-ndjson
 {"@timestamp":"2026-11-29T10:00:03Z","message":"Payment gateway timeout","service":{"name":"payment"},"log":{"level":"ERROR"},"request_id":"req-102","duration_ms":3000}
 ~~~
 
-Sau khi bulk:
+After the bulk request:
 
-- Kiểm tra `errors` trong response.
-- Đọc `items` để xác định document nào thất bại.
-- Xác nhận `@timestamp` có giá trị hợp lệ.
-- Kiểm tra mapping của field mới.
-- Tránh thêm field cùng tên với kiểu khác trong các producer khác nhau.
+- Check `errors` in the response.
+- Inspect `items` to identify which documents failed.
+- Confirm `@timestamp` has valid values.
+- Check mappings of any new fields.
+- Avoid adding fields with the same name and different types across different producers.
 
-### 6.3. Kiểm tra data stream và backing index
+### 6.3. Inspecting the data stream and backing indices
 
 ~~~http
 GET /_data_stream/logs-myapp-prod
 ~~~
 
-Response cho biết data stream, generation và các backing indices. Có thể dùng stats API:
+The response shows the data stream, generation, and backing indices. You can also use the stats API:
 
 ~~~http
 GET /_data_stream/logs-myapp-prod/_stats?human=true
 ~~~
 
-Các API này giúp quan sát stream mà không phải suy ra tên backing index từ ngày hoặc generation.
+These APIs let you inspect the stream without inferring backing index names from dates or generations.
 
-## 7. Search và truy vấn dữ liệu qua tên stream
+## 7. Searching and querying data through the stream name
 
-Ứng dụng đọc dữ liệu bằng tên data stream. Elasticsearch gửi search request đến các backing indices thuộc stream.
+Applications read data using the data stream name. Elasticsearch sends search requests to the backing indices belonging to the stream.
 
-### 7.1. Lọc theo khoảng thời gian
+### 7.1. Filtering by time range
 
 ~~~http
 GET /logs-myapp-prod/_search
@@ -599,9 +600,9 @@ Content-Type: application/json
 }
 ~~~
 
-Với dữ liệu event, filter theo `@timestamp` giúp thu hẹp khoảng thời gian cần đọc. Dùng khoảng nửa mở [gte, lt) cho truy vấn theo ngày giúp tránh trùng biên giữa hai khoảng liền kề.
+For event data, filtering on `@timestamp` narrows the time range to scan. Using a half-open interval `[gte, lt)` for daily queries avoids boundary overlaps between adjacent ranges.
 
-### 7.2. Tổng hợp theo thời gian
+### 7.2. Time-based aggregations
 
 ~~~http
 GET /logs-myapp-prod/_search
@@ -641,36 +642,36 @@ Content-Type: application/json
 }
 ~~~
 
-Data stream không thay đổi cách viết Query DSL thông thường. Tên stream hoạt động như target cho search; mapping của các backing indices cần tương thích để query và aggregation hoạt động ổn định.
+Data streams do not change how standard Query DSL is written. The stream name acts as the search target; mappings across backing indices must remain compatible for queries and aggregations to run reliably.
 
-### 7.3. Tìm kiếm theo stream và theo backing index
+### 7.3. Searching by stream vs. by backing index
 
-Thông thường, dùng tên stream:
+Normally, use the stream name:
 
 ~~~http
 GET /logs-myapp-prod/_search
 ~~~
 
-Chỉ nhắm backing index trực tiếp khi có thao tác vận hành cụ thể cần index đó, ví dụ sửa một document đã xác định hoặc kiểm tra một generation. Tránh để ứng dụng nghiệp vụ lưu backing index name vì rollover sẽ thay đổi write index.
+Target a backing index directly only for specific operational tasks, such as fixing an identified document or inspecting a generation. Avoid storing backing index names in business applications because rollover changes the write index.
 
-## 8. Quản lý vòng đời backing indices
+## 8. Managing backing index lifecycle
 
-Data stream cung cấp một tên logic; lifecycle policy quyết định backing index được rollover, chuyển tầng lưu trữ hoặc xóa khi nào. Hai cơ chế thường gặp là **Index Lifecycle Management (ILM)** và **Data stream lifecycle**.
+A data stream provides a logical name; a lifecycle policy determines when backing indices roll over, move across storage tiers, or get deleted. Two common mechanisms are **Index Lifecycle Management (ILM)** and **Data stream lifecycle**.
 
-| Tiêu chí | ILM | Data stream lifecycle |
+| Criterion | ILM | Data stream lifecycle |
 | --- | --- | --- |
-| Phạm vi | Index và backing index của data stream | Data stream |
-| Mục tiêu | Điều khiển phases, tiers và index actions | Rollover, retention, downsampling và searchable snapshots |
-| Phases | Hot, warm, cold, frozen, delete | Cấu hình lifecycle đơn giản hơn, không dùng phase model như ILM |
-| Elastic Stack có version | Có | Có |
-| Elasticsearch Serverless | Không có ILM | Có |
-| Cấu hình | Policy gắn vào backing index qua index template | Lifecycle cấu hình ở data stream hoặc template |
+| Scope | Indices and data stream backing indices | Data streams |
+| Goal | Control phases, tiers, and index actions | Rollover, retention, downsampling, and searchable snapshots |
+| Phases | Hot, warm, cold, frozen, delete | Simpler lifecycle configuration without an ILM-style phase model |
+| Versioned Elastic Stack | Yes | Yes |
+| Elasticsearch Serverless | No ILM | Yes |
+| Configuration | Policy attached to backing indices via index template | Lifecycle configured on data stream or template |
 
-Chọn một cơ chế quản lý cho backing index. Nếu một backing index có cả ILM policy và data stream lifecycle, setting `index.lifecycle.prefer_ilm` quyết định bên nào quản lý; mặc định là ưu tiên ILM. Tránh cấu hình hai bộ lifecycle mà không có chủ đích.
+Choose one management mechanism for backing indices. If a backing index has both an ILM policy and a data stream lifecycle, the `index.lifecycle.prefer_ilm` setting determines which one manages it; by default, ILM takes precedence. Avoid configuring two lifecycle mechanisms without explicit intent.
 
-### 8.1. ILM policy với rollover và retention
+### 8.1. ILM policy with rollover and retention
 
-Ví dụ policy cho log:
+Example policy for logs:
 
 ~~~http
 PUT /_ilm/policy/logs-myapp-policy
@@ -698,9 +699,9 @@ Content-Type: application/json
 }
 ~~~
 
-Policy yêu cầu rollover khi điều kiện kích hoạt đạt ngưỡng. Trong ILM, `min_age` của các phase sau hot được tính từ thời điểm rollover, không phải đơn giản từ lúc index được tạo. Vì vậy `delete.min_age: 30d` có nghĩa backing index đã rollover sẽ đủ tuổi theo mốc rollover trước khi đi vào delete phase; không diễn giải đây là thời điểm chính xác từng document tròn 30 ngày tuổi.
+The policy triggers rollover when trigger conditions hit their thresholds. In ILM, `min_age` for phases after hot is measured from rollover time, not simply from index creation time. Thus `delete.min_age: 30d` means a rolled-over backing index must age past that threshold from rollover before entering the delete phase; do not interpret this as the exact moment each individual document turns 30 days old.
 
-Gắn policy vào index template:
+Attach the policy to an index template:
 
 ~~~http
 PUT /_index_template/logs-myapp-ilm-template
@@ -737,19 +738,19 @@ Content-Type: application/json
 }
 ~~~
 
-Data stream tự quản lý write index và rollover. Với data stream, không cần cấu hình `index.lifecycle.rollover_alias` như mô hình index alias truyền thống.
+Data streams manage the write index and rollover automatically. With data streams, you do not need to configure `index.lifecycle.rollover_alias` as in the traditional index alias model.
 
-Tạo stream có tên khớp pattern:
+Create a stream whose name matches the pattern:
 
 ~~~http
 PUT /_data_stream/logs-myapp-ilm-prod
 ~~~
 
-Backing index đầu tiên và các backing index được tạo sau rollover sẽ nhận ILM policy từ template.
+The first backing index and any backing indices created after rollover inherit the ILM policy from the template.
 
-### 8.2. Data stream lifecycle với retention
+### 8.2. Data stream lifecycle with retention
 
-Data stream lifecycle phù hợp khi muốn cấu hình retention đơn giản theo data stream. Ví dụ template cho một nhóm stream khác:
+Data stream lifecycle is suitable when you want simple retention configured per data stream. Example template for another stream group:
 
 ~~~http
 PUT /_index_template/audit-events-template
@@ -782,59 +783,60 @@ Content-Type: application/json
 }
 ~~~
 
-Tạo stream:
+Create the stream:
 
 ~~~http
 PUT /_data_stream/audit-events-prod
 ~~~
 
-Retention đảm bảo dữ liệu được giữ ít nhất trong khoảng thời gian cấu hình. Elasticsearch có thể xóa backing index sau thời hạn đó khi lifecycle poll chạy; đây không phải cam kết rằng index sẽ biến mất đúng tại giây hết hạn. Lifecycle tính tuổi trên backing index đã rollover để bảo đảm dữ liệu trong index có đủ thời gian lưu giữ.
+Retention guarantees data is kept for at least the configured duration. Elasticsearch may delete the backing index after that period when the lifecycle poll runs; this is not a guarantee that the index disappears at the exact second of expiration. The lifecycle calculates age on rolled-over backing indices to ensure data in the index meets the minimum retention period.
 
-### 8.3. ILM và Data stream lifecycle không giống nhau
+### 8.3. ILM and Data stream lifecycle are not the same
 
-- ILM điều khiển từng backing index qua phases và có thể di chuyển index giữa data tiers.
-- Data stream lifecycle cấu hình ở mức data stream và tập trung vào các nhu cầu phổ biến như rollover, retention, downsampling và searchable snapshots.
-- ILM dùng được trong Elastic Stack có version; Serverless dùng Data stream lifecycle thay cho ILM.
-- Nếu một backing index đã được ILM quản lý, các bước lifecycle của Data stream lifecycle mặc định không điều khiển index đó khi `index.lifecycle.prefer_ilm` là true.
+- ILM controls individual backing indices through phases and can move indices between data tiers.
+- Data stream lifecycle is configured at the data stream level and focuses on common needs such as rollover, retention, downsampling, and searchable snapshots.
+- ILM is available in versioned Elastic Stack; Serverless uses Data stream lifecycle instead of ILM.
+- If a backing index is already managed by ILM, Data stream lifecycle steps do not control that index by default when `index.lifecycle.prefer_ilm` is true.
 
-Hãy kiểm tra tính năng có sẵn trên deployment và version thực tế trước khi chọn policy.
+Verify available features on your actual deployment and version before choosing a policy.
 
-### 8.4. Kiểm tra lifecycle
+### 8.4. Inspecting lifecycle status
 
-Với ILM:
+With ILM:
 
 ~~~http
 GET /logs-myapp-ilm-prod/_ilm/explain
 ~~~
 
-Với Data stream lifecycle:
+With Data stream lifecycle:
 
 ~~~http
 GET /logs-myapp-prod/_lifecycle/explain
 ~~~
 
-Để xem cấu hình lifecycle ở cấp data stream:
+To view lifecycle configuration at the data stream level:
 
 ~~~http
 GET /_data_stream/audit-events-prod/_lifecycle
 ~~~
 
-Đọc trạng thái, bước đang chạy, thời gian rollover, retention hiệu lực và thông báo lỗi. Nếu index không tiến triển, kiểm tra điều kiện rollover, shard allocation, giới hạn số shard và lỗi action thay vì chỉ tăng thời gian chờ.
+Review the status, current step, rollover time, effective retention, and error messages. If an index is not progressing, check rollover conditions, shard allocation, shard limits, and action errors rather than merely waiting longer.
+
 ## 9. Time Series Data Stream (TSDS)
 
-TSDS là biến thể data stream chuyên cho metric time series. Mỗi document đại diện một quan sát của một chuỗi thời gian; một chuỗi được xác định bởi tổ hợp dimension và timestamp. Document TSDS phải có @timestamp, một hoặc nhiều dimension fields và một hoặc nhiều metric fields.
+TSDS is a data stream variant specialized for time-series metrics. Each document represents an observation of a time series; a series is identified by a combination of dimensions and timestamp. TSDS documents must contain `@timestamp`, one or more dimension fields, and one or more metric fields.
 
-Ví dụ:
-- host.name xác định máy chủ.
-- cpu.core xác định lõi CPU.
-- @timestamp xác định thời điểm đo.
-- cpu.usage chứa metric thay đổi theo thời gian.
+Example:
+- `host.name` identifies the host.
+- `cpu.core` identifies the CPU core.
+- `@timestamp` identifies the measurement time.
+- `cpu.usage` holds the metric changing over time.
 
-### 9.1. Dimension và metric
+### 9.1. Dimensions and metrics
 
-Dimension là field nhận diện chuỗi, thường giữ nguyên trong các điểm đo của cùng một thực thể. Metric là field chứa giá trị đo thay đổi theo thời gian.
+Dimensions are fields that identify a series and typically stay constant across measurements of the same entity. Metrics are fields holding measured values that vary over time.
 
-Ví dụ mapping minh họa:
+Illustrative mapping example:
 
 ~~~json
 {
@@ -858,7 +860,7 @@ Ví dụ mapping minh họa:
 }
 ~~~
 
-Template cho TSDS cần cấu hình index mode và routing path phù hợp:
+A template for TSDS needs appropriate index mode and routing path settings:
 
 ~~~json
 {
@@ -900,31 +902,31 @@ Template cho TSDS cần cấu hình index mode và routing path phù hợp:
 }
 ~~~
 
-Đây là cấu hình rút gọn để minh họa các thành phần cốt lõi. TSDS có thêm ràng buộc về dimension, metric, routing và time range; hãy xác minh toàn bộ mapping theo phiên bản Elasticsearch đang chạy.
+This is an abbreviated configuration illustrating core components. TSDS has additional constraints on dimensions, metrics, routing, and time ranges; verify the complete mapping for your running Elasticsearch version.
 
 ### 9.2. Time-bound backing indices
 
-Mỗi backing index của TSDS có khoảng @timestamp được phép nhận. Elasticsearch định tuyến document đến backing index có time range chứa timestamp. Một document có thể được ghi vào backing index cũ hơn write index mới nhất nếu backing index đó vẫn tồn tại, còn writable và time range phù hợp.
+Each TSDS backing index has an allowed `@timestamp` range. Elasticsearch routes a document to the backing index whose time range covers its timestamp. A document can be written to an older backing index than the newest write index if that backing index still exists, remains writable, and has a matching time range.
 
-Mặc định, nếu không có backing index nào nhận được timestamp, Elasticsearch từ chối document. Cluster có thể bật past index creation để tự tạo backing index lịch sử trong eligible write window. Timestamp ngoài cửa sổ được phép hoặc nằm trong tương lai vẫn bị từ chối. Khi nạp dữ liệu lịch sử hoặc event đến muộn, cần kiểm tra time range, look-ahead/look-back time, retention và chính sách rollover của TSDS.
+By default, if no backing index accepts the timestamp, Elasticsearch rejects the document. A cluster can enable past index creation to automatically create historical backing indices within the eligible write window. Timestamps outside the allowed window or in the future are still rejected. When ingesting historical data or late-arriving events, verify time ranges, look-ahead/look-back times, retention, and TSDS rollover policies.
 
-### 9.3. Khi nào chọn TSDS?
+### 9.3. When to choose TSDS?
 
-Chọn TSDS khi:
+Choose TSDS when:
 
-- Dữ liệu chủ yếu là metric.
-- Producer gửi dữ liệu gần thời gian thực và theo thứ tự timestamp.
-- Mỗi document có dimension nhận diện chuỗi.
-- Có metric field với kiểu phù hợp.
-- Muốn dùng time-bound routing và tối ưu lưu trữ cho metric.
+- Data consists primarily of metrics.
+- Producers send data near real time and in timestamp order.
+- Every document has dimensions identifying the series.
+- Metric fields use supported types.
+- You want time-bound routing and storage optimization for metrics.
 
-Không cần TSDS chỉ vì document có timestamp. Log, trace và business event thường phù hợp với data stream thông thường.
+Do not choose TSDS merely because documents have a timestamp. Logs, traces, and business events are usually well served by standard data streams.
 
-## 10. Ingest pipeline và timestamp
+## 10. Ingest pipelines and timestamps
 
-Data stream luôn yêu cầu @timestamp. Nếu nguồn đã cung cấp thời điểm event, giữ giá trị nguồn đó. Nếu nguồn không có timestamp và nghiệp vụ chấp nhận thời điểm ingest làm mốc, có thể thêm timestamp bằng ingest pipeline.
+Data streams always require `@timestamp`. If the source already provides the event time, preserve that source value. If the source lacks a timestamp and the business accepts ingest time as the reference, you can add a timestamp using an ingest pipeline.
 
-### 10.1. Thêm thời điểm ingest
+### 10.1. Adding ingest time
 
 ~~~http
 PUT /_ingest/pipeline/logs-myapp-add-ingest-time
@@ -951,9 +953,9 @@ Content-Type: application/json
 }
 ~~~
 
-Processor đầu tiên chỉ điền @timestamp nếu producer chưa gửi field này. Processor thứ hai ghi nhận thời điểm ingest. Hãy map event.ingested thành date trong template nếu cần query hoặc sort theo field đó.
+The first processor populates `@timestamp` only if the producer did not send it. The second processor records the ingest timestamp. Map `event.ingested` as `date` in the template if you need to query or sort by that field.
 
-### 10.2. Gắn pipeline vào template
+### 10.2. Attaching the pipeline to the template
 
 ~~~json
 {
@@ -979,15 +981,15 @@ Processor đầu tiên chỉ điền @timestamp nếu producer chưa gửi field
 }
 ~~~
 
-Pipeline được gọi trong quá trình ingest theo setting của index. Khi thay đổi pipeline, kiểm tra template và backing index mới để bảo đảm cấu hình được áp dụng như dự kiến.
+The pipeline is invoked during ingest according to the index setting. When updating a pipeline, verify the template and new backing indices to ensure the configuration is applied as expected.
 
-Không dùng ingest timestamp để che giấu việc producer không gửi event time nếu báo cáo nghiệp vụ cần thời điểm xảy ra thật. Hãy chọn timestamp có ý nghĩa rõ ràng và tài liệu hóa semantics của nó.
+Do not use ingest timestamps to mask producers failing to send event time if business reporting needs actual occurrence time. Choose timestamps with clear meaning and document their semantics.
 
-## 11. Tích hợp ứng dụng Java
+## 11. Java application integration
 
-Khi dùng Java API Client, target của request là tên data stream. Vì data stream yêu cầu create semantics, hãy đặt opType thành Create rõ ràng nếu dùng Index API và không dựa vào default của client.
+When using the Java API Client, the request target is the data stream name. Because data streams require create semantics, explicitly set `opType` to `Create` when using the Index API rather than relying on client defaults.
 
-Ví dụ record:
+Example record:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -1000,7 +1002,7 @@ public record LogEvent(
 ) {}
 ~~~
 
-Index một event:
+Indexing an event:
 
 ~~~java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -1020,55 +1022,55 @@ IndexResponse response = client.index(i -> i
 );
 ~~~
 
-Nếu cần ID do ứng dụng cấp, đặt id("event-200") và vẫn giữ opType(OpType.Create). Nếu ID đã tồn tại, xử lý conflict theo idempotency policy của ứng dụng.
+If an application-supplied ID is needed, set `id("event-200")` while keeping `opType(OpType.Create)`. If the ID already exists, handle the conflict according to the application's idempotency policy.
 
-Với Spring Data Elasticsearch, hãy kiểm tra request semantics của phiên bản đang dùng trước khi dùng repository save cho data stream. Repository save thường được thiết kế cho thao tác lưu/cập nhật entity; data stream yêu cầu create-only. Nếu cần create semantics chắc chắn, dùng API client với OpType.Create hoặc abstraction của Spring Data có cấu hình create tương ứng.
+With Spring Data Elasticsearch, check the request semantics of your version before using repository `save` with a data stream. Repository `save` is generally designed for save/update entity operations; data streams require create-only. If strict create semantics are required, use the API client with `OpType.Create` or a Spring Data abstraction configured for create accordingly.
 
-## 12. Quyền truy cập và vận hành
+## 12. Permissions and operations
 
-Data stream là target logic cho quyền index. Cấp quyền trên data stream sẽ áp dụng tương ứng cho backing indices của stream. Hãy tách quyền producer, reader và operator.
+A data stream acts as a logical target for index privileges. Granting privileges on a data stream applies accordingly to its backing indices. Separate producer, reader, and operator permissions.
 
-| Vai trò | Quyền thường cần |
+| Role | Typical privileges needed |
 | --- | --- |
-| Producer ghi event | Quyền tạo document; quyền auto-configure nếu luồng ingest cần tự tạo index hoặc field |
-| Reader | Quyền đọc/search trên data stream |
-| Operator | Quyền xem metadata, rollover và lifecycle |
-| Template administrator | Quyền quản lý index templates và lifecycle policy |
+| Producer writing events | Document create privileges; auto-configure privileges if the ingest flow needs to create indices or fields automatically |
+| Reader | Read/search privileges on the data stream |
+| Operator | Metadata viewing, rollover, and lifecycle privileges |
+| Template administrator | Privileges to manage index templates and lifecycle policies |
 
-Dùng quyền tối thiểu cần thiết. Producer thông thường không cần quyền xóa data stream hoặc thay đổi lifecycle policy.
+Follow the principle of least privilege. Normal producers do not need permissions to delete data streams or modify lifecycle policies.
 
-### 12.1. Các API vận hành hữu ích
+### 12.1. Useful operational APIs
 
-| Mục đích | API |
+| Purpose | API |
 | --- | --- |
-| Xem data stream và backing indices | GET /_data_stream/name |
-| Xem thống kê | GET /_data_stream/name/_stats |
-| Tìm kiếm | GET /name/_search |
-| Rollover thủ công | POST /name/_rollover |
-| Xem ILM | GET /name/_ilm/explain |
-| Xem Data stream lifecycle | GET /name/_lifecycle/explain |
-| Reindex vào data stream | POST /_reindex với destination op_type=create |
+| Inspect data stream and backing indices | `GET /_data_stream/name` |
+| View statistics | `GET /_data_stream/name/_stats` |
+| Search | `GET /name/_search` |
+| Manual rollover | `POST /name/_rollover` |
+| View ILM | `GET /name/_ilm/explain` |
+| View Data stream lifecycle | `GET /name/_lifecycle/explain` |
+| Reindex into a data stream | `POST /_reindex` with destination `op_type=create` |
 
-Không gọi delete index trên write index đang hoạt động. Nếu cần xóa toàn bộ stream, dùng API quản lý data stream và hiểu rằng thao tác đó xóa stream cùng backing indices của nó.
+Do not call delete index on an active write index. If you need to delete the entire stream, use the data stream management API and understand that doing so deletes the stream along with its backing indices.
 
-## 13. Lỗi thường gặp và cách xử lý
+## 13. Common errors and troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | How to check |
 | --- | --- | --- |
-| Không tạo được data stream | Không có index template khớp tên hoặc template thiếu data_stream | Simulate index template và kiểm tra pattern |
-| Document bị từ chối vì thiếu timestamp | Document không có @timestamp | Kiểm tra producer và ingest pipeline |
-| Timestamp bị parse error | Định dạng hoặc đơn vị thời gian không đúng | Kiểm tra date mapping, timezone và epoch unit |
-| Field type conflict khi search | Các backing indices có mapping khác nhau | Xem mapping từng index và chuẩn hóa template |
-| Bulk trả errors: true | Có item bị lỗi, ví dụ thiếu timestamp hoặc duplicate ID | Đọc từng phần tử trong items |
-| HTTP 409 khi create | _id đã tồn tại | Xác định duplicate hay retry hợp lệ |
-| Không thể update bằng target stream | Data stream không hỗ trợ index-style update trực tiếp | Dùng update by query hoặc backing index |
-| Rollover không xảy ra | Policy chưa gắn, ngưỡng chưa đạt hoặc lifecycle đang lỗi | Kiểm tra ILM explain hoặc lifecycle explain |
-| Retention chưa xóa index đúng ngày mong đợi | Tuổi được tính theo rollover/generation time và lifecycle chạy theo chu kỳ | Kiểm tra effective retention và lifecycle status |
-| Event lịch sử nằm trong backing index mới | Data stream thông thường ghi vào write index hiện tại | Query theo @timestamp, không suy luận từ tên index |
-| TSDS từ chối event cũ | Không có backing index nào nhận time range của timestamp | Kiểm tra time-bound index range và backfill plan |
-| Search thiếu dữ liệu cũ | Backing index đã đóng hoặc đã bị lifecycle xóa | Kiểm tra data stream metadata và retention policy |
+| Cannot create data stream | No matching index template or template missing `data_stream` | Simulate index template and check patterns |
+| Document rejected for missing timestamp | Document lacks `@timestamp` | Check producer and ingest pipeline |
+| Timestamp parse error | Wrong date format or time unit | Check date mapping, timezone, and epoch unit |
+| Field type conflict on search | Backing indices have different mappings | Inspect mappings per index and standardize template |
+| Bulk returns `errors: true` | Some items failed, e.g., missing timestamp or duplicate ID | Inspect each entry in `items` |
+| HTTP 409 on create | `_id` already exists | Determine whether duplicate or valid retry |
+| Cannot update via stream target | Data streams do not support direct index-style updates | Use update by query or target the backing index |
+| Rollover does not happen | Policy not attached, threshold not met, or lifecycle error | Check ILM explain or lifecycle explain |
+| Retention has not deleted index on expected day | Age is calculated from rollover/generation time and lifecycle polls periodically | Check effective retention and lifecycle status |
+| Historical events end up in new backing index | Standard data streams write to current write index | Query by `@timestamp`, do not infer from index name |
+| TSDS rejects old events | No backing index accepts the timestamp's time range | Check time-bound index range and backfill plan |
+| Search missing old data | Backing index was closed or deleted by lifecycle | Check data stream metadata and retention policy |
 
-### 13.1. Kiểm tra template và mapping
+### 13.1. Checking templates and mappings
 
 ~~~http
 POST /_index_template/_simulate_index/logs-myapp-prod
@@ -1078,29 +1080,29 @@ POST /_index_template/_simulate_index/logs-myapp-prod
 GET /logs-myapp-prod/_mapping
 ~~~
 
-Nếu một field có mapping không nhất quán, xác định index nào tạo ra kiểu không mong muốn. Sửa template chỉ ảnh hưởng backing index tương lai; với index đã tồn tại, cần cập nhật mapping nếu được phép hoặc tạo index mới và reindex.
+If a field has inconsistent mappings, identify which index introduced the unexpected type. Fixing the template only affects future backing indices; for existing indices, update mappings where permitted or create a new index and reindex.
 
-### 13.2. Kiểm tra lifecycle bị lỗi
+### 13.2. Checking failed lifecycles
 
-Với ILM:
+With ILM:
 
 ~~~http
 GET /logs-myapp-ilm-prod/_ilm/explain
 ~~~
 
-Với Data stream lifecycle:
+With Data stream lifecycle:
 
 ~~~http
 GET /logs-myapp-prod/_lifecycle/explain
 ~~~
 
-Đọc error, phase, action, step và thời gian chờ. Những nguyên nhân phổ biến gồm thiếu disk space, shard allocation không thành công, giới hạn shard, snapshot repository không sẵn sàng hoặc policy có action không phù hợp với version/deployment.
+Read the error, phase, action, step, and waiting time. Common causes include insufficient disk space, failed shard allocation, shard limits, unavailable snapshot repository, or a policy containing actions incompatible with the cluster version/deployment.
 
-## 14. Lab thực hành từ đầu đến cuối
+## 14. End-to-end hands-on lab
 
-Lab sử dụng data stream logs-lab-app-prod để lưu log ứng dụng. Thực hiện theo thứ tự trong Kibana Dev Tools hoặc gửi request bằng REST client.
+This lab uses the data stream `logs-lab-app-prod` to store application logs. Run the steps in order in Kibana Dev Tools or send requests with a REST client.
 
-### Bước 1. Tạo template
+### Step 1. Create the template
 
 ~~~http
 PUT /_index_template/logs-lab-app-template
@@ -1147,21 +1149,21 @@ Content-Type: application/json
 }
 ~~~
 
-### Bước 2. Simulate template
+### Step 2. Simulate the template
 
 ~~~http
 POST /_index_template/_simulate_index/logs-lab-app-prod
 ~~~
 
-Xác nhận kết quả có data_stream mode và mapping @timestamp là date.
+Confirm the result has `data_stream` mode enabled and `@timestamp` mapped as `date`.
 
-### Bước 3. Tạo stream
+### Step 3. Create the stream
 
 ~~~http
 PUT /_data_stream/logs-lab-app-prod
 ~~~
 
-### Bước 4. Ghi event
+### Step 4. Write events
 
 ~~~http
 POST /logs-lab-app-prod/_bulk?refresh=wait_for
@@ -1175,7 +1177,7 @@ Content-Type: application/x-ndjson
 {"@timestamp":"2026-11-29T08:02:00Z","message":"Request failed","service":{"name":"checkout"},"log":{"level":"ERROR"},"request_id":"lab-003","duration_ms":1200}
 ~~~
 
-### Bước 5. Search event
+### Step 5. Search events
 
 ~~~http
 GET /logs-lab-app-prod/_search
@@ -1200,9 +1202,9 @@ Content-Type: application/json
 }
 ~~~
 
-Kết quả phải có ba event trong khoảng thời gian đã chọn.
+The result should contain all three events within the selected time range.
 
-### Bước 6. Đếm lỗi theo service
+### Step 6. Count errors by service
 
 ~~~http
 GET /logs-lab-app-prod/_search
@@ -1225,31 +1227,31 @@ Content-Type: application/json
 }
 ~~~
 
-Kết quả mong đợi có một event lỗi từ service checkout.
+The expected result shows one error event from the `checkout` service.
 
-### Bước 7. Xem backing index
+### Step 7. Inspect backing indices
 
 ~~~http
 GET /_data_stream/logs-lab-app-prod
 ~~~
 
-Ghi nhận tên backing index, generation và write index. Dùng stream name cho thao tác đọc/ghi tiếp theo.
+Note the backing index name, generation, and write index. Use the stream name for subsequent read/write operations.
 
-### Bước 8. Rollover thủ công
+### Step 8. Manual rollover
 
 ~~~http
 POST /logs-lab-app-prod/_rollover
 ~~~
 
-Xem lại metadata:
+Inspect the metadata again:
 
 ~~~http
 GET /_data_stream/logs-lab-app-prod
 ~~~
 
-Xác nhận generation tăng và backing index mới trở thành write index. Search trên tên stream vẫn phải trả về ba event đã ghi ở generation trước.
+Verify that the generation incremented and the new backing index became the write index. Searching via the stream name must still return the three events written in the previous generation.
 
-### Bước 9. Ghi event sau rollover
+### Step 9. Write an event after rollover
 
 ~~~http
 POST /logs-lab-app-prod/_doc
@@ -1269,71 +1271,71 @@ Content-Type: application/json
 }
 ~~~
 
-Document mới được ghi vào write index mới. Search qua tên stream phải trả về cả event cũ và event mới.
+The new document is written to the new write index. Searching via the stream name must return both old and new events.
 
-### Bước 10. Thử duplicate ID
+### Step 10. Test duplicate ID
 
-Gửi hai lần request _create cùng một ID. Lần đầu thành công; lần sau nhận conflict. Giải thích vì sao đây là hành vi phù hợp với append-only và xác định ứng dụng nên ghi nhận duplicate như thế nào.
+Send two `_create` requests with the same ID. The first succeeds; the second receives a conflict. Explain why this matches append-only behavior and decide how the application should record duplicates.
 
-### Bước 11. Kiểm tra lifecycle
+### Step 11. Check lifecycle
 
-Nếu lab đã gắn ILM hoặc Data stream lifecycle, gọi API explain tương ứng. Kiểm tra policy đã được áp dụng cho backing index mới sau rollover chưa. Nếu chưa, xem template pattern và settings của backing index.
+If the lab attached ILM or Data stream lifecycle, call the corresponding explain API. Verify whether the policy was applied to the new backing index after rollover. If not, inspect the template pattern and backing index settings.
 
-## 15. Checklist thiết kế data stream
+## 15. Data stream design checklist
 
-Trước khi đưa data stream vào production:
+Before deploying a data stream to production:
 
-- [ ] Workload chủ yếu ghi event mới và có timestamp.
-- [ ] Đã quyết định dùng data stream thường hay TSDS.
-- [ ] Tên stream và index template pattern được thống nhất.
-- [ ] Template có data_stream và priority không xung đột.
-- [ ] @timestamp được map thành date hoặc date_nanos.
-- [ ] Producer gửi timestamp đúng timezone và đơn vị.
-- [ ] Event time và ingest time có semantics riêng.
-- [ ] Mapping field được khai báo đủ để tránh dynamic type conflict.
-- [ ] Producer dùng create semantics; duplicate ID được xử lý.
-- [ ] Bulk client kiểm tra errors và từng item.
-- [ ] Đã chọn ILM hoặc Data stream lifecycle phù hợp deployment.
-- [ ] Rollover thresholds dựa trên kích thước shard và throughput thực tế.
-- [ ] Retention được tính đúng theo rollover/generation time.
-- [ ] Có cảnh báo cho lifecycle error và shard allocation.
-- [ ] Reader dùng tên data stream thay vì backing index name.
-- [ ] Có quy trình backfill và xử lý event đến muộn.
-- [ ] Có kế hoạch cập nhật/xóa document ngoại lệ.
-- [ ] Quyền producer, reader và operator được tách riêng.
+- [ ] Workload primarily writes new events and includes a timestamp.
+- [ ] Decided between standard data stream and TSDS.
+- [ ] Stream name and index template pattern are standardized.
+- [ ] Template includes `data_stream` and non-conflicting priority.
+- [ ] `@timestamp` is mapped as `date` or `date_nanos`.
+- [ ] Producers send timestamps with correct timezone and units.
+- [ ] Event time and ingest time have distinct semantics.
+- [ ] Field mappings are sufficiently declared to prevent dynamic type conflicts.
+- [ ] Producers use create semantics; duplicate IDs are handled.
+- [ ] Bulk clients check `errors` and individual items.
+- [ ] Chosen ILM or Data stream lifecycle fits the deployment.
+- [ ] Rollover thresholds are based on actual shard size and throughput.
+- [ ] Retention is calculated correctly from rollover/generation time.
+- [ ] Alerts exist for lifecycle errors and shard allocation.
+- [ ] Readers use the data stream name instead of backing index names.
+- [ ] Backfill and late-arriving event processes are defined.
+- [ ] Plan exists for exceptional document updates/deletes.
+- [ ] Producer, reader, and operator privileges are separated.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-check exercises
 
-1. Data stream giải quyết vấn đề gì khi lưu log và event tăng liên tục?
-2. Backing index là gì và vì sao ứng dụng không nên tự quản lý tên của nó?
-3. Write index thay đổi khi nào?
-4. Search qua tên data stream đọc dữ liệu từ những index nào?
-5. Vì sao mọi document trong data stream phải có @timestamp?
-6. @timestamp cần mapping thành những kiểu dữ liệu nào?
-7. Phân biệt event time và ingest time. Khi nào nên lưu cả hai?
-8. Với data stream thông thường, event có timestamp cũ được ghi vào backing index nào?
-9. TSDS khác data stream thông thường ở write routing như thế nào?
-10. Vì sao data stream chỉ hỗ trợ create semantics cho Index API và Bulk API?
-11. Làm thế nào ghi document có ID do ứng dụng cấp?
-12. Khi gặp HTTP 409 lúc create, producer nên xử lý thế nào?
-13. Khi nào dùng update by query hoặc thao tác trực tiếp trên backing index?
-14. Vì sao index template phải có data_stream?
-15. Template thay đổi có tự cập nhật backing indices hiện tại không?
-16. Phân biệt ILM và Data stream lifecycle.
-17. Vì sao min_age của ILM delete phase không phải thời điểm chính xác từng document đủ tuổi?
-18. Khi nào nên dùng index alias thay cho data stream?
-19. Những bước nào cần kiểm tra khi rollover không xảy ra?
-20. Thiết kế data stream cho audit log có event time, ingest time, retention 90 ngày và duplicate detection.
+1. What problem do data streams solve when storing continuously growing logs and events?
+2. What is a backing index, and why should applications not manage its name directly?
+3. When does the write index change?
+4. Which indices does a search via the data stream name read from?
+5. Why must every document in a data stream have `@timestamp`?
+6. Which data types can `@timestamp` be mapped to?
+7. Distinguish between event time and ingest time. When should both be stored?
+8. In a standard data stream, which backing index receives an event with an older timestamp?
+9. How does TSDS differ from a standard data stream in write routing?
+10. Why do data streams only support create semantics for the Index API and Bulk API?
+11. How do you write a document with an application-supplied ID?
+12. When encountering HTTP 409 on create, how should a producer handle it?
+13. When should you use update by query or operate directly on a backing index?
+14. Why must the index template include `data_stream`?
+15. Do template changes automatically update existing backing indices?
+16. Distinguish between ILM and Data stream lifecycle.
+17. Why is `min_age` in the ILM delete phase not the exact time each individual document reaches that age?
+18. When should you use an index alias instead of a data stream?
+19. What steps should you check when rollover does not occur?
+20. Design a data stream for audit logs with event time, ingest time, 90-day retention, and duplicate detection.
 
-## 17. Tổng kết
+## 17. Summary
 
-Data stream là lớp quản lý dữ liệu append-only trên nhiều backing indices. Ứng dụng ghi và tìm kiếm qua một tên stream ổn định; Elasticsearch định tuyến ghi vào write index và đọc trên toàn bộ backing indices. Rollover tạo write index mới, còn ILM hoặc Data stream lifecycle quản lý vòng đời backing indices cũ.
+A data stream is a management layer for append-only data across multiple backing indices. Applications write and search via a stable stream name; Elasticsearch routes writes to the write index and reads across all backing indices. Rollover creates a new write index, while ILM or Data stream lifecycle manages the lifecycle of older backing indices.
 
-Mỗi document phải có @timestamp được map thành date hoặc date_nanos. Hãy phân biệt event time với ingest time, chuẩn hóa timezone và đơn vị timestamp. Data stream thông thường ghi event mới vào write index hiện tại ngay cả khi event có timestamp cũ; TSDS có quy tắc time-bound routing riêng và yêu cầu dimension/metric phù hợp.
+Every document must have `@timestamp` mapped as `date` or `date_nanos`. Distinguish event time from ingest time, and standardize timezones and timestamp units. Standard data streams write new events to the current write index even when events carry older timestamps; TSDS has its own time-bound routing rules and requires appropriate dimensions and metrics.
 
-Vì data stream hướng đến append-only, Index API và Bulk API dùng create semantics. Nếu workload thường xuyên cập nhật cùng một ID theo kiểu last-write-wins, hãy cân nhắc index alias có write index. Cuối cùng, khai báo index template trước khi tạo stream, kiểm tra mapping trên mọi generation, chọn một lifecycle manager phù hợp và theo dõi rollover, retention cùng lỗi ingest trong vận hành.
+Because data streams target append-only workloads, the Index API and Bulk API use create semantics. If a workload frequently updates the same ID with last-write-wins behavior, consider an index alias with a write index. Finally, define the index template before creating the stream, verify mappings across generations, choose one lifecycle manager, and monitor rollover, retention, and ingest errors in operations.
 
-### Tài liệu tham khảo
+### References
 
 - [Elasticsearch – Data streams](https://www.elastic.co/docs/manage-data/data-store/data-streams)
 - [Elasticsearch – Set up a data stream](https://www.elastic.co/docs/manage-data/data-store/data-streams/set-up-data-stream)

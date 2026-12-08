@@ -1,78 +1,78 @@
-# Rolling update, blue-green và canary deployment trên Alibaba Cloud
+# Rolling Update, Blue-Green, and Canary Deployment on Alibaba Cloud
 
-## 1. Mục tiêu học tập và bối cảnh
+## 1. Learning Objectives and Context
 
-Một ứng dụng Java/Spring Boot đã được build, kiểm thử và đóng gói container vẫn có thể gây gián đoạn nếu phát hành phiên bản mới theo cách thay toàn bộ instance cùng lúc. Phiên bản mới có thể lỗi khi kết nối ApsaraDB RDS, sử dụng nhiều RAM hơn, thiếu cấu hình hoặc xử lý chậm với một nhóm request hiếm. **Chiến lược deployment** quyết định phiên bản mới được đưa vào phục vụ như thế nào, bao nhiêu người dùng bị ảnh hưởng khi phát sinh lỗi và nhóm vận hành có thể quay lại trạng thái trước nhanh đến đâu.
+A Java/Spring Boot application that has already been built, tested, and containerized can still cause outages if a new version replaces every instance simultaneously. The new build might fail connecting to ApsaraDB RDS, consume more RAM, miss configuration, or degrade on a rare request pattern. A **deployment strategy** dictates how the new version enters service, how many users are exposed when failures arise, and how quickly operations can revert to the prior state.
 
-Trong chương **CI/CD và GitOps** thuộc module `CLOUD_PROVIDERS_ALIBABA`, bài này sử dụng Alibaba Cloud Container Service for Kubernetes (ACK) làm môi trường thực hành chính; kiến thức còn áp dụng ở mức nguyên tắc cho ECS/Auto Scaling, các dịch vụ container và nền tảng ứng dụng hỗ trợ rollout tương ứng. Bài cũng liên hệ với Container Registry (ACR), Application Load Balancer (ALB), Alibaba Cloud ARMS/CloudMonitor, Simple Log Service (SLS), RAM, VPC và chi phí vận hành.
+Within the **CI/CD and GitOps** chapter of the `CLOUD_PROVIDERS_ALIBABA` module, this lesson uses Alibaba Cloud Container Service for Kubernetes (ACK) as the primary hands-on environment; the concepts also apply in principle to ECS/Auto Scaling, container services, and managed application platforms with equivalent rollout features. It also connects with Container Registry (ACR), Application Load Balancer (ALB), Alibaba Cloud ARMS/CloudMonitor, Simple Log Service (SLS), RAM, VPC, and operational costs.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **rolling update**, **blue-green deployment** và **canary deployment** theo cách chia tải, yêu cầu tài nguyên, thời gian rollback và rủi ro.
-2. Cấu hình `RollingUpdate` của Kubernetes Deployment và giải thích `maxSurge`, `maxUnavailable`, readiness/liveness/startup probes.
-3. Thiết kế blue-green bằng hai nhóm replica và thay đích truy cập ở Kubernetes Service/ALB với cơ chế kiểm soát.
-4. Thực hiện canary theo từng bước có đo lường, phân biệt **tỷ lệ pod** và **tỷ lệ HTTP traffic**, biết khi nào cần traffic router hoặc công cụ progressive delivery.
-5. Kết hợp GitOps với version image, policy, phê duyệt, giám sát SLO và rollback không tạo drift kéo dài.
-6. Thiết kế bài thử chức năng, hiệu năng, dữ liệu và an toàn trước khi mở rộng rollout.
+1. Distinguish **rolling update**, **blue-green deployment**, and **canary deployment** by traffic distribution, resource needs, rollback speed, and risk.
+2. Configure Kubernetes Deployment `RollingUpdate` and explain `maxSurge`, `maxUnavailable`, and readiness/liveness/startup probes.
+3. Design blue-green deployments using two replica groups and controlled traffic cutover at the Kubernetes Service/ALB layer.
+4. Execute measured, step-by-step canary releases, distinguish **Pod ratio** from **HTTP traffic ratio**, and know when a traffic router or progressive delivery controller is required.
+5. Combine GitOps with image versions, policies, approvals, SLO monitoring, and rollbacks that do not leave lasting drift.
+6. Design functional, performance, data, and safety checks before expanding rollouts.
 
-**Tình huống xuyên suốt:** dịch vụ `order-api` viết Spring Boot hiện chạy bản `v1` trên ACK, nhận request qua một Kubernetes Service và ALB/Ingress được cấu hình phù hợp. Nhóm muốn triển khai `v2` với SLO minh họa: tỷ lệ HTTP 5xx dưới 1%, p95 latency dưới 400 ms và không mất các request hợp lệ khi quá trình chuyển đổi diễn ra. Đây là tiêu chí bài tập, không phải SLO mặc định của Alibaba Cloud.
+**Running scenario:** the Spring Boot `order-api` service currently runs `v1` on ACK, receiving traffic via a properly configured Kubernetes Service and ALB/Ingress. The team wants to deploy `v2` under illustrative SLOs: HTTP 5xx rate below 1%, p95 latency under 400 ms, and zero dropped valid requests during transition. These are exercise targets, not Alibaba Cloud default SLOs.
 
-## 2. Deployment strategy khác gì CI, CD và GitOps?
+## 2. How Does Deployment Strategy Differ from CI, CD, and GitOps?
 
-**CI (Continuous Integration)** kiểm thử và tạo artifact sau khi mã nguồn thay đổi. **CD (Continuous Delivery/Deployment)** đưa artifact đã được chấp thuận tới môi trường vận hành theo một quy trình. **GitOps** coi cấu hình khai báo trong Git là trạng thái mong muốn; bộ điều khiển như Argo CD hoặc Flux quan sát Git rồi đồng bộ cluster.
+**CI (Continuous Integration)** tests and builds artifacts after source changes. **CD (Continuous Delivery/Deployment)** delivers approved artifacts to runtime environments through a controlled process. **GitOps** treats declarative configuration in Git as desired state; controllers like Argo CD or Flux watch Git and reconcile clusters.
 
-**Deployment strategy** trả lời câu hỏi *traffic và tài nguyên được chuyển từ phiên bản cũ sang mới như thế nào?* Chiến lược này có thể được triển khai bằng manifest Kubernetes, controller progressive delivery, traffic management của ingress/mesh hay tính năng rollout của một dịch vụ quản lý.
+**Deployment strategy** answers: *how are traffic and compute shifted from the old version to the new version?* It can be implemented via Kubernetes manifests, progressive delivery controllers, ingress/mesh traffic management, or built-in rollout features of managed platforms.
 
 ```mermaid
 flowchart LR
     A[Developer commit] --> B[CI: test + build image]
     B --> C[ACR: image tag/digest]
-    C --> D[Review và cập nhật Git manifests]
+    C --> D[Review and update Git manifests]
     D --> E[GitOps controller]
     E --> F[ACK: Deployment / Rollout]
     F --> G[Service / ALB / Ingress]
-    G --> H[Người dùng]
+    G --> H[Users]
     F --> I[ARMS / SLS / CloudMonitor]
-    I --> J[SLO và quyết định tiếp tục / rollback]
-    J -. cấu hình phiên bản .-> D
+    I --> J[SLOs and continue / rollback decision]
+    J -. version config .-> D
 ```
 
-Một pipeline `kubectl apply` trực tiếp có thể thực hiện rolling update mà chưa dùng GitOps. Ngược lại, GitOps không mặc nhiên có canary: nếu GitOps chỉ đồng bộ một `Deployment` thông thường thì Kubernetes vẫn dùng chiến lược của `Deployment` đó.
+A direct `kubectl apply` pipeline can perform rolling updates without GitOps. Conversely, GitOps does not inherently provide canaries: if GitOps simply syncs a standard `Deployment`, Kubernetes still executes that `Deployment`'s built-in strategy.
 
-## 3. So sánh ba chiến lược
+## 3. Comparing the Three Strategies
 
-| Tiêu chí | Rolling update | Blue-green | Canary |
+| Criterion | Rolling Update | Blue-Green | Canary |
 | --- | --- | --- | --- |
-| Cách triển khai | Thay dần pod cũ bằng pod mới | Chuẩn bị đủ nhóm xanh (green) song song với nhóm đang chạy (blue), rồi đổi tuyến truy cập | Đưa một phần request sang phiên bản mới, tăng dần sau khi đánh giá |
-| Traffic tới bản mới | Tăng theo số endpoint/pod sẵn sàng; không nhất thiết theo % request cố định | Thường chuyển từ gần 0% sang 100% tại điểm switch, có thể nâng cao tùy router | Có thể điều khiển 1%, 5%, 20%, 50%... nếu router hỗ trợ weight |
-| Tài nguyên tăng thêm | Theo `maxSurge`, có thể cần pod dư | Thường cần gần như gấp đôi sức chứa ứng dụng trong giai đoạn chuyển tiếp | Tùy số replica/baseline và cách chia traffic |
-| Thời gian thử bản mới | Trong khi rollout | Có thể smoke test green trước khi nhận traffic chính | Quan sát từng đợt với traffic thật |
-| Rollback | Đưa Deployment quay về template cũ; cần tạo/đổi pod | Chuyển đích về blue khi blue còn sẵn sàng | Dừng tăng traffic, chuyển lại stable rồi hạ canary |
-| Điểm cần chú ý | Probe, capacity, pod termination, thay phiên bản nối tiếp | Đồng bộ config, dữ liệu, phiên bản cũ còn chạy, đường chuyển traffic | Traffic weight, sample size, telemetry từng phiên bản, automation |
-| Phù hợp | Hầu hết thay đổi thông thường, app stateless tương thích | Cần cutover/rollback nhanh, có capacity dư | Thay đổi rủi ro cao, cần hạn chế phạm vi ảnh hưởng |
+| Deployment mechanics | Gradually replaces old Pods with new Pods | Prepares full green group alongside running blue group, then switches routing | Routes a slice of requests to new version, expanding gradually after evaluation |
+| Traffic to new version | Scales with ready endpoints/Pods; not strictly fixed to request % | Typically shifts from ~0% to 100% at switch point (customizable per router) | Can target 1%, 5%, 20%, 50%, etc. when router supports weighted routing |
+| Extra compute needed | Driven by `maxSurge`; may need spare Pods | Often needs nearly double application capacity during transition | Depends on baseline/replica counts and traffic split method |
+| Testing window for new build | During rollout | Smoke tests can run on green before live user traffic | Observed per step under live traffic |
+| Rollback | Revert Deployment to old template; recreates/swaps Pods | Point traffic back to blue while blue stays warm | Stop increasing weight, route back to stable, scale down canary |
+| Key considerations | Probes, capacity, Pod termination, sequential replacement | Config sync, data compatibility, keeping old version running, routing switch | Traffic weights, sample size, per-version telemetry, automation |
+| Best fit | Most routine changes, compatible stateless apps | Need fast cutover/rollback with spare capacity | High-risk changes requiring limited blast radius |
 
-Ba chiến lược **không phải một thang tuyệt đối về chất lượng**. Blue-green có thể nhanh hơn trong rollback nhưng tốn compute; canary quan sát được lỗi dưới traffic thật nhưng cần router và telemetry đủ chính xác; rolling đơn giản nhưng không cô lập ảnh hưởng tới tỷ lệ người dùng chính xác.
+These three strategies **are not a strict quality ranking**. Blue-green enables faster rollback at higher compute cost; canary exposes bugs under real traffic yet demands accurate routing and telemetry; rolling updates are simple but cannot isolate impact to an exact user percentage.
 
-Một hệ thống cũng có thể kết hợp chúng: ví dụ chuẩn bị blue-green ở mức môi trường, rồi sử dụng weighted routing để canary một phần request trên green. Khi dùng cách kết hợp, cần ghi rõ cơ chế nào điều khiển replica, cơ chế nào điều khiển request và ai là nguồn sự thật của cấu hình.
+A system can also combine them: e.g., provisioning blue-green environments and then using weighted routing to canary a slice of requests onto green. When combining strategies, document which mechanism controls replicas, which controls requests, and what serves as the configuration source of truth.
 
-## 4. Điều kiện chung để triển khai an toàn
+## 4. Shared Prerequisites for Safe Deployment
 
-Trước khi chọn chiến lược, phải bảo đảm `v1` và `v2` có thể cùng tồn tại trong khoảng rollout; đây là điều kiện thường bị bỏ qua.
+Before picking a strategy, ensure `v1` and `v2` can coexist throughout the rollout window—a commonly overlooked requirement.
 
-| Điều kiện | Vì sao cần thiết? | Cách xác minh |
+| Prerequisite | Why Necessary? | How to Verify |
 | --- | --- | --- |
-| Image bất biến | Tránh tag `latest` trỏ sang mã khác giữa hai lần triển khai | Dùng tag phiên bản có nguồn gốc rõ hoặc image digest từ ACR |
-| Readiness đúng | Pod mới chỉ nhận request khi thực sự sẵn sàng | Probe tới endpoint phản ánh khả năng phục vụ request |
-| Startup/liveness đúng | Không restart pod đang khởi động lâu hoặc cho pod lỗi đứng mãi | Thử startup chậm, deadlock và trạng thái không phục vụ |
-| Graceful shutdown | Không cắt request đang xử lý khi pod bị thay | `terminationGracePeriodSeconds`, `preStop` nếu cần, shutdown server |
-| Còn năng lực dư | Pod mới cần CPU/RAM, IP và quota; node không được bão hòa | Kiểm tra requests/limits, autoscaling, zone, HPA |
-| Tương thích schema và API | `v1` và `v2` cùng đọc/ghi RDS/queue/cache trong rollout | Expand-migrate-contract, integration tests |
-| Telemetry theo revision | Có thể xác định lỗi thuộc phiên bản mới hay cũ | Metric/log/trace gắn `service.version` hoặc revision ổn định |
-| Kiểm soát rollback | Đưa cấu hình và traffic về bản cũ mà không mất dữ liệu | Diễn tập trước trên staging |
+| Immutable images | Prevents `latest` from pointing to different code mid-rollout | Use traceable version tags or ACR image digests |
+| Accurate readiness | New Pods receive traffic only when truly ready | Probe an endpoint reflecting actual request-serving capability |
+| Accurate startup/liveness | Avoids killing slow-starting Pods or leaving wedged Pods alive | Test slow startups, deadlocks, and unserviceable states |
+| Graceful shutdown | Avoids dropping in-flight requests when Pods terminate | `terminationGracePeriodSeconds`, `preStop` if needed, server shutdown |
+| Spare capacity | New Pods need CPU/RAM, IPs, and quotas; nodes must not saturate | Check requests/limits, autoscaling, zones, HPA |
+| Schema & API compatibility | `v1` and `v2` concurrently read/write RDS/queues/caches during rollout | Expand-migrate-contract, integration tests |
+| Per-revision telemetry | Distinguishes whether errors come from new or old version | Metrics/logs/traces tagged with stable `service.version` or revision |
+| Controlled rollback | Restores old config and traffic without data loss | Rehearse upfront in staging |
 
-### 4.1. Readiness, startup và graceful shutdown
+### 4.1. Readiness, Startup, and Graceful Shutdown
 
-Spring Boot Actuator có thể cung cấp endpoint probe như `/actuator/health/liveness` và `/actuator/health/readiness` khi được cấu hình phù hợp với phiên bản Spring Boot. Một cấu hình container minh họa:
+Spring Boot Actuator can expose probe endpoints like `/actuator/health/liveness` and `/actuator/health/readiness` when configured for your Spring Boot version. Illustrative container configuration:
 
 ```yaml
 spec:
@@ -105,27 +105,27 @@ spec:
         failureThreshold: 3
 ```
 
-Đây là **đoạn PodSpec**, chưa phải manifest Deployment đầy đủ. Các endpoint Actuator và management port phải khớp cấu hình ứng dụng. Không nên đưa mọi kiểm tra database/cache vào liveness: lỗi ngắn ở dependency có thể khiến đồng loạt restart pod và làm sự cố trầm trọng hơn. Readiness nên phản ánh điều kiện pod có thể nhận traffic theo hợp đồng dịch vụ.
+This is a **PodSpec snippet**, not a full Deployment manifest. Actuator endpoints and management ports must match application settings. Never include every database/cache check inside liveness: brief dependency hiccups could trigger cluster-wide Pod restarts and worsen outages. Readiness should reflect whether the Pod can serve traffic per its service contract.
 
-Kubernetes đánh dấu pod không sẵn sàng khi readiness không đạt; endpoint controller và các tầng ingress/load balancer có thể cần thời gian cập nhật. Do đó luôn có độ trễ chuyển tuyến và có thể còn kết nối mở tới pod đang dừng. Ứng dụng nên hỗ trợ graceful shutdown, dừng nhận request mới theo cách tương thích với ingress và chờ hoàn tất request đang chạy trong giới hạn grace period.
+Kubernetes marks a Pod unready when readiness fails; the endpoint controller and ingress/load balancer layers take time to propagate changes. Thus, route-update lag always exists and open connections may linger on terminating Pods. Applications should support graceful shutdown, stop accepting new requests cleanly with ingress, and finish in-flight requests within the grace period.
 
-### 4.2. Khả năng mở rộng trong lúc rollout
+### 4.2. Capacity Headroom During Rollouts
 
-Giả sử một Deployment có **4 replica**, mỗi pod cần 500m CPU và 768 MiB RAM. Khi `maxSurge: 1`, có thể tạm xuất hiện **5 pod**. Cluster cần chỗ cho replica thứ năm; nếu không có khả năng scheduling, rollout có thể đứng ở trạng thái Pending. Với HPA, số replica thực tế có thể thay đổi theo thời điểm, nên tính capacity theo mức đỉnh của HPA và nhu cầu rollout.
+Suppose a Deployment has **4 replicas**, each requesting 500m CPU and 768 MiB RAM. With `maxSurge: 1`, **5 Pods** may coexist temporarily. The cluster needs capacity for that fifth Pod; if unschedulable, the rollout stalls in Pending. With HPA, live replica counts fluctuate, so size capacity for HPA peak plus rollout surge.
 
-PodDisruptionBudget (PDB) hữu ích khi bảo vệ ứng dụng trước các **voluntary disruption** như node drain; PDB không phải công cụ thay thế `maxUnavailable` trong cơ chế Deployment rolling update. Cần phối hợp các giới hạn thay vì cho rằng PDB luôn chặn mất replica trong lúc Deployment tự rollout.
+PodDisruptionBudget (PDB) protects apps against **voluntary disruptions** like node drains; PDB does not replace `maxUnavailable` in Deployment rolling update mechanics. Coordinate these limits rather than assuming PDB blocks replica drops during a Deployment's own rollout.
 
-## 5. Rolling update trong Kubernetes Deployment
+## 5. Rolling Update in Kubernetes Deployments
 
-**Rolling update** là chiến lược mặc định của nhiều Kubernetes Deployment. Controller tạo ReplicaSet cho template mới, tăng dần pod mới và giảm dần pod cũ dựa trên `maxSurge` và `maxUnavailable`.
+**Rolling update** is the default strategy for many Kubernetes Deployments. The controller creates a new ReplicaSet for the updated template, scaling new Pods up and old Pods down according to `maxSurge` and `maxUnavailable`.
 
-- **`maxSurge`:** số pod tối đa được phép vượt trên số replica mong muốn trong lúc cập nhật; có thể là số nguyên hoặc phần trăm, phần trăm được làm tròn lên.
-- **`maxUnavailable`:** số pod tối đa được phép không sẵn sàng so với số replica mong muốn trong lúc cập nhật; có thể là số nguyên hoặc phần trăm, phần trăm được làm tròn xuống.
-- Cả hai không thể đồng thời bằng 0; controller cần cách tạo chỗ hoặc giảm số pod để tiến hành.
-- **`minReadySeconds`:** số giây pod mới cần ở trạng thái Ready liên tục trước khi được tính là available.
-- **`progressDeadlineSeconds`:** khoảng chờ để báo rollout không tiến triển, không phải timer tự rollback về version cũ.
+- **`maxSurge`:** maximum Pods allowed above desired replicas during an update; integer or percentage (rounded up).
+- **`maxUnavailable`:** maximum Pods allowed unavailable relative to desired replicas during an update; integer or percentage (rounded down).
+- Both cannot be zero simultaneously; the controller needs room to either add or remove Pods to proceed.
+- **`minReadySeconds`:** seconds a new Pod must remain continuously Ready before counting as available.
+- **`progressDeadlineSeconds`:** wait timeout before marking rollout stalled; it is not an auto-rollback timer.
 
-### 5.1. Ví dụ Deployment và Service
+### 5.1. Deployment and Service Example
 
 ```yaml
 apiVersion: apps/v1
@@ -192,14 +192,14 @@ spec:
       targetPort: 8080
 ```
 
-Tên image `registry.example.invalid` là placeholder, phải thay bằng **ACR registry và repository thật** cùng image tag/digest đã build, được ACK cấp quyền pull. Namespace `commerce` phải tồn tại. Để chạy hoàn chỉnh còn cần cấu hình image pull, VPC/ALB, secrets và ingress theo môi trường.
+`registry.example.invalid` is a placeholder and must be replaced with a **real ACR registry and repository** plus built image tag/digest that ACK is authorized to pull. Namespace `commerce` must exist. Complete execution also requires environment-specific image pulls, VPC/ALB, secrets, and ingress configs.
 
-Với `replicas: 4`, `maxSurge: 1`, `maxUnavailable: 0`, mục tiêu là tiếp tục duy trì **ít nhất 4 pod available** trong khi tạo thêm tối đa 1 pod so với desired replicas. Đây là mục tiêu của deployment controller, không phải cam kết tuyệt đối rằng ứng dụng không bao giờ mất request: node failure, probe sai, quá tải hoặc lỗi của phiên bản cũ vẫn có thể gây outage.
+With `replicas: 4`, `maxSurge: 1`, `maxUnavailable: 0`, the goal is maintaining **at least 4 available Pods** while adding at most 1 Pod above desired replicas. That is a controller target, not an absolute zero-dropped-request guarantee: node failures, bad probes, overload, or old-version bugs can still cause outages.
 
-### 5.2. Các bước rollout thực hành
+### 5.2. Practical Rollout Steps
 
 ```bash
-# Áp dụng ở namespace lab đã được phép, nếu không sử dụng GitOps reconciliation.
+# Apply in an authorized lab namespace when not using GitOps reconciliation.
 kubectl -n commerce apply -f order-api.yaml
 kubectl -n commerce rollout status deployment/order-api --timeout=10m
 kubectl -n commerce get deployment,replicaset,pod -l app=order-api
@@ -207,56 +207,56 @@ kubectl -n commerce describe deployment order-api
 kubectl -n commerce rollout history deployment/order-api
 ```
 
-Khi thay image `v1` bằng `v2` trong `.spec.template`, Deployment tạo revision/ReplicaSet mới. Nếu pod mới không Ready, `maxUnavailable: 0` có thể giữ pod cũ hoạt động nhưng rollout không hoàn thành. Khi hết `progressDeadlineSeconds`, Deployment có thể có condition `ProgressDeadlineExceeded`; Kubernetes không mặc định tự quay về image cũ.
+Changing image `v1` to `v2` in `.spec.template` creates a new revision/ReplicaSet. If new Pods fail readiness, `maxUnavailable: 0` keeps old Pods serving, yet the rollout stalls. Once `progressDeadlineSeconds` elapses, the Deployment records `ProgressDeadlineExceeded`; Kubernetes does not automatically revert to the old image.
 
-Trong quy trình không dùng GitOps, rollback thủ công có thể dùng:
+In non-GitOps workflows, manual rollback uses:
 
 ```bash
 kubectl -n commerce rollout undo deployment/order-api
 kubectl -n commerce rollout status deployment/order-api --timeout=10m
 ```
 
-**Nếu đang dùng GitOps:** sau `kubectl rollout undo`, controller có thể phát hiện drift và đồng bộ trở lại phiên bản `v2` vẫn nằm trong Git. Quy trình rollback có hiệu lực bền vững là **revert hoặc thay đổi commit manifest/image tag trong Git**, review và để GitOps controller áp dụng. Lệnh `rollout undo` chỉ nên dùng làm ứng cứu tạm thời theo runbook có bước sửa lại nguồn trạng thái mong muốn.
+**If using GitOps:** after `kubectl rollout undo`, the controller may detect drift and re-sync back to `v2` still defined in Git. The durable rollback workflow is **reverting or updating the manifest/image commit in Git**, reviewing, and letting the GitOps controller apply it. Use `rollout undo` only as temporary emergency mitigation under a runbook that subsequently updates the desired-state source.
 
-### 5.3. Rolling update thất bại trong các trường hợp nào?
+### 5.3. When Do Rolling Updates Fail?
 
-| Dấu hiệu | Nguyên nhân khả dĩ | Kiểm tra |
+| Symptom | Potential Cause | What to Check |
 | --- | --- | --- |
-| Pod mới `ImagePullBackOff` | ACR registry/credential/tag sai | Image digest, imagePullSecret, RAM, mạng |
-| Pod mới `Pending` | Thiếu CPU/RAM, IP, zone hoặc quota | Node capacity, requests, autoscaler, taints |
-| Pod `Running` nhưng `0/1 Ready` | Readiness không đạt hoặc app chưa khởi tạo | Health endpoint, logs, dependency |
-| Deployment `ProgressDeadlineExceeded` | Rollout không đạt trạng thái tiến triển trong hạn | Events, unavailable replicas, readiness, resource quota |
-| 5xx tăng khi pod cũ dừng | Graceful shutdown/keep-alive/draining sai | SIGTERM, preStop nếu dùng, LB health và logs |
-| Database lỗi ngay sau deploy | Schema/config/credential không tương thích | Migration, secret, RDS connection pool, SQL errors |
+| New Pod `ImagePullBackOff` | Wrong ACR registry/credentials/tag | Image digest, imagePullSecret, RAM, network |
+| New Pod `Pending` | Insufficient CPU/RAM, IPs, zone, or quota | Node capacity, requests, autoscaler, taints |
+| Pod `Running` yet `0/1 Ready` | Failing readiness or app still initializing | Health endpoint, logs, dependencies |
+| Deployment `ProgressDeadlineExceeded` | Rollout made no progress within deadline | Events, unavailable replicas, readiness, resource quotas |
+| 5xx rises as old Pods stop | Misconfigured graceful shutdown/keep-alive/draining | SIGTERM, preStop if used, LB health, logs |
+| Database errors right after deploy | Incompatible schema/config/credentials | Migrations, secrets, RDS connection pool, SQL errors |
 
-## 6. Blue-green deployment
+## 6. Blue-Green Deployment
 
-**Blue-green** duy trì hai môi trường hoặc hai nhóm workload cùng tồn tại:
+**Blue-green** maintains two parallel environments or workload groups:
 
-- **Blue:** phiên bản đang nhận traffic production, ví dụ `v1`.
-- **Green:** phiên bản mới `v2` được tạo độc lập, có thể kiểm thử trước khi mở cho người dùng.
-- **Cutover:** đổi route hoặc selector để người dùng tới green.
-- **Rollback:** chuyển traffic về blue nếu blue vẫn còn chạy và dữ liệu còn tương thích.
+- **Blue:** version currently serving production traffic, e.g., `v1`.
+- **Green:** new version `v2` provisioned independently and testable before user exposure.
+- **Cutover:** switch routes or selectors so users reach green.
+- **Rollback:** switch traffic back to blue if blue remains warm and data stays compatible.
 
 ```mermaid
 flowchart TB
     U[Client] --> L[ALB / Kubernetes Service]
-    L -->|Trước cutover| B[Blue: order-api v1]
-    L -. Chuyển khi đã duyệt .-> G[Green: order-api v2]
-    T[Tester / nội bộ] -->|Preview path / service| G
+    L -->|Before cutover| B[Blue: order-api v1]
+    L -. Switch after approval .-> G[Green: order-api v2]
+    T[Testers / internal] -->|Preview path / service| G
     B --> DB[(Shared RDS)]
     G --> DB
 ```
 
-Blue-green thường cần thêm capacity để green đạt trạng thái ready trước khi chuyển; ví dụ 4 pod blue và 4 pod green cùng tồn tại trong một khoảng thời gian. Đổi Service selector không chuyển request **tức thì ở mọi kết nối**: kube-proxy/endpoint propagation, ALB và keep-alive có thể gây giai đoạn giao nhau. Luồng websocket hoặc long-running request cần chính sách drain riêng.
+Blue-green typically needs extra capacity so green becomes ready prior to switching—e.g., 4 blue Pods and 4 green Pods coexisting temporarily. Changing a Service selector does not switch **every existing connection instantaneously**: kube-proxy/endpoint propagation, ALB updates, and HTTP keep-alives create an overlap window. WebSockets or long-running requests need dedicated drain policies.
 
-### 6.1. Kubernetes Service chuyển từ blue sang green
+### 6.1. Switching a Kubernetes Service from Blue to Green
 
-Giả sử có hai Deployment riêng với các label:
+Assume two separate Deployments with labels:
 
 ```yaml
-# Deployment blue có pod labels: app=order-api, slot=blue
-# Deployment green có pod labels: app=order-api, slot=green
+# Blue Deployment has Pod labels: app=order-api, slot=blue
+# Green Deployment has Pod labels: app=order-api, slot=green
 apiVersion: v1
 kind: Service
 metadata:
@@ -271,11 +271,11 @@ spec:
       targetPort: 8080
 ```
 
-Sau khi green được kiểm tra và health/metrics đạt yêu cầu, cập nhật manifest của Service trong Git để `slot: green`. GitOps đồng bộ thay đổi; Service sau đó chọn các endpoint mang label `slot: green`.
+Once green passes verification and health/metrics checks, update the Service manifest in Git to `slot: green`. GitOps syncs the change, and the Service selects `slot: green` endpoints.
 
-**Lưu ý quan trọng:** ví dụ này chỉ minh họa **Service selector** và giả định hai Deployment đã tồn tại. Không chỉnh pod label thủ công để làm blue-green; label của Deployment selector thường là trường bất biến. Giữ cùng tên Service giúp client không cần đổi URL, nhưng cần xác minh ALB/Ingress và DNS trỏ đúng Service trước khi cutover.
+**Important note:** this example illustrates **Service selectors** only and assumes both Deployments exist. Never manually mutate Pod labels to perform blue-green; Deployment selector labels are generally immutable. Keeping the same Service name avoids changing client URLs, but verify ALB/Ingress and DNS point to the right Service before cutover.
 
-Tạo một **preview Service** riêng trỏ green giúp test mà không làm người dùng thật chuyển sang green:
+Creating a separate **preview Service** targeting green lets teams test without exposing live users to green:
 
 ```yaml
 apiVersion: v1
@@ -292,51 +292,51 @@ spec:
       targetPort: 8080
 ```
 
-Preview Service chỉ nên được truy cập từ mạng/identity thử nghiệm đã phê duyệt. Nếu mở preview qua Ingress/ALB, cần xác thực, giới hạn IP và tránh để preview endpoint lộ dữ liệu production.
+The preview Service should be reachable only from authorized testing networks/identities. If exposed via Ingress/ALB, enforce authentication, IP restrictions, and prevent preview endpoints from leaking production data.
 
-### 6.2. Runbook blue-green
+### 6.2. Blue-Green Runbook
 
-1. Build và scan image `v2`, đẩy vào ACR bằng tag/digest có thể kiểm tra.
-2. Tạo green Deployment bằng cấu hình tương thích, tách `slot` và đảm bảo số replica/capacity cần thiết.
-3. Chờ green Ready, chạy smoke/integration test qua preview Service; kiểm tra RDS, cache, OSS, SLS và secrets.
-4. Chạy kiểm thử tải có kiểm soát; so sánh p95, 5xx, CPU/memory và độ trễ dependency với blue.
-5. Thông qua change review, cập nhật selector/traffic route trong Git; theo dõi quá trình đồng bộ và metric sau cutover.
-6. Giữ blue trong một **rollback window** đã xác định; không hạ blue ngay khi vừa switch nếu yêu cầu rollback nhanh.
-7. Nếu green lỗi, revert cấu hình traffic về blue; xác nhận request quay về blue và hệ thống dữ liệu vẫn tương thích.
-8. Sau khi ổn định đủ lâu, giảm/xóa blue bằng một thay đổi Git có review, cập nhật tài liệu chi phí.
+1. Build and scan image `v2`; push to ACR with verifiable tags/digests.
+2. Create the green Deployment with compatible config, distinct `slot` label, and required replicas/capacity.
+3. Wait for green Ready; run smoke/integration tests via preview Service checking RDS, caches, OSS, SLS, and secrets.
+4. Run controlled load tests; compare p95, 5xx, CPU/memory, and dependency latency against blue.
+5. Upon change approval, update the selector/traffic route in Git; monitor sync and post-cutover metrics.
+6. Keep blue running for a defined **rollback window**; never tear down blue immediately after switching if fast rollback is required.
+7. If green fails, revert traffic config back to blue; confirm requests return to blue and data remains compatible.
+8. After sufficient stability, scale down/remove blue via a reviewed Git change and update cost records.
 
-**Giới hạn của rollback:** nếu green đã ghi dữ liệu theo schema mới hoặc phát sinh side effect không thể đảo ngược, chuyển traffic về blue không chắc khôi phục chức năng. Cần thiết kế backward-compatible database migrations và quy tắc xử lý event trong suốt giai đoạn hai phiên bản cùng sống.
+**Rollback limitation:** if green wrote data under a new schema or caused irreversible side effects, switching traffic back to blue may not restore functionality. Design backward-compatible database migrations and event handling rules while both versions coexist.
 
-## 7. Canary deployment và progressive delivery
+## 7. Canary Deployment and Progressive Delivery
 
-**Canary deployment** triển khai bản mới tới **một phần nhỏ traffic** và tăng dần nếu metric đạt tiêu chí. Một lịch canary minh họa:
+**Canary deployment** routes **a small fraction of traffic** to the new version and scales up incrementally if metrics pass criteria. Illustrative canary schedule:
 
-| Giai đoạn | Tỷ lệ request tới v2 mục tiêu | Thời gian quan sát | Điều kiện mở rộng |
+| Stage | Target v2 Request Share | Observation Window | Expansion Criteria |
 | --- | ---: | --- | --- |
-| Smoke | 0%, chỉ preview | Cho tới khi test PASS | Health, API contract, DB/queue |
-| Canary 1 | 5% | 10–15 phút | 5xx/p95 không vượt guardrail |
-| Canary 2 | 20% | 15 phút | Không tăng lỗi ở v2, dependency khỏe |
-| Canary 3 | 50% | 20 phút | Cỡ mẫu đủ, tài nguyên đáp ứng |
-| Promote | 100% | Theo cửa sổ giám sát | Toàn bộ SLO đạt, có khả năng rollback |
+| Smoke | 0%, preview only | Until tests PASS | Health, API contract, DB/queues |
+| Canary 1 | 5% | 10–15 minutes | 5xx/p95 within guardrails |
+| Canary 2 | 20% | 15 minutes | No v2 error spike, dependencies healthy |
+| Canary 3 | 50% | 20 minutes | Sufficient sample size, resources healthy |
+| Promote | 100% | Per monitoring window | All SLOs met, rollback path intact |
 
-Tỷ lệ và thời gian chỉ là **chính sách ví dụ**, không phải con số cố định. Với API ít traffic, 5% trong 10 phút có thể chỉ là vài request, không đủ để kết luận. Tùy rủi ro, canary cần quan sát tối thiểu số request, số giao dịch và lỗi theo loại trước khi quyết định.
+Percentages and durations are **policy examples**, not fixed rules. For low-traffic APIs, 5% over 10 minutes might yield only a handful of requests—too few to draw conclusions. Depending on risk, canaries must observe minimum request counts, transactions, and categorized errors before advancing.
 
-### 7.1. Phân biệt tỷ lệ pod và tỷ lệ request
+### 7.1. Distinguishing Pod Ratio from Request Ratio
 
-Nếu có 9 pod `v1` và 1 pod `v2` cùng nằm sau một Kubernetes Service, **không thể khẳng định đúng 10% HTTP request** sẽ tới v2. Kết quả thực tế chịu tác động bởi connection reuse, session affinity, routing của ALB/Ingress, số kết nối, sự khác biệt năng lực pod và thời gian cập nhật endpoints.
+If 9 `v1` Pods and 1 `v2` Pod sit behind one Kubernetes Service, **you cannot guarantee exactly 10% of HTTP requests** hit `v2`. Real splits vary due to connection reuse, session affinity, ALB/Ingress routing, connection counts, Pod performance differences, and endpoint update delays.
 
-Để định tuyến traffic theo tỷ lệ với kiểm soát tốt hơn, cần một thành phần hỗ trợ weighted routing như:
+For tighter weighted traffic control, use a component supporting weighted routing such as:
 
-- ALB/Ingress hỗ trợ quy tắc traffic splitting theo phiên bản/controller;
-- service mesh có khả năng chia traffic theo weight;
-- progressive delivery controller như **Argo Rollouts** kết hợp với một traffic provider được tích hợp và hỗ trợ ở phiên bản môi trường;
-- các tính năng traffic shifting có sẵn của dịch vụ triển khai ứng dụng nếu sản phẩm/region cung cấp.
+- ALB/Ingress supporting per-version/controller traffic splitting rules;
+- service meshes supporting weighted routing;
+- progressive delivery controllers like **Argo Rollouts** paired with a supported traffic provider integrated in your environment;
+- native traffic-shifting features offered by managed deployment services where available in your product/region.
 
-Tên và mức hỗ trợ từng tích hợp thay đổi theo phiên bản ACK/Ingress/Argo Rollouts. **Không giả định cài Argo Rollouts là tự có weighted routing trên mọi ALB Ingress**; phải kiểm tra integration và quyền ghi cấu hình traffic.
+Feature names and support levels vary by ACK/Ingress/Argo Rollouts version. **Never assume installing Argo Rollouts automatically provides weighted routing on every ALB Ingress**; verify the integration and traffic-config permissions.
 
-### 7.2. Ví dụ Argo Rollouts canary theo bước
+### 7.2. Step-by-Step Argo Rollouts Canary Example
 
-Argo Rollouts là một **custom controller** với CRD `Rollout`; phải cài CRDs/controller và cấu hình quyền trước khi dùng manifest dưới đây. Ví dụ chỉ mô tả progressive canary theo **tỷ lệ replica**, chưa kết nối một traffic router:
+Argo Rollouts is a **custom controller** using the `Rollout` CRD; install CRDs/controllers and configure permissions before using the manifest below. This example illustrates progressive canary by **replica ratio** without a traffic router attached:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -376,213 +376,213 @@ spec:
         - pause: {}
 ```
 
-Không dùng manifest `Rollout` này đồng thời với một `Deployment` khác **cùng quản lý những pod/label** mà không thiết kế lại selector và owner references. Ví dụ giả định có Service nhận pod phù hợp và controller Rollouts đang hoạt động. Trong **basic canary không cấu hình `trafficRouting`**, `setWeight` điều chỉnh tỷ lệ replica mong muốn, nên tỷ lệ HTTP thực tế chỉ gần đúng. Lệnh `pause: {}` biểu thị bước chờ phê duyệt thủ công; có thể dùng plugin CLI của Argo Rollouts hoặc giao diện điều khiển phù hợp để promote.
+Never run this `Rollout` alongside another `Deployment` **managing the same Pods/labels** without redesigning selectors and owner references. This example assumes matching Services and an active Rollouts controller. In **basic canary without `trafficRouting`**, `setWeight` adjusts desired replica ratios, making actual HTTP ratios approximate. `pause: {}` waits for manual approval; promote via the Argo Rollouts CLI plugin or compatible console.
 
-Để chia **traffic thật** theo 5%/20%/50%, cấu hình `strategy.canary.trafficRouting` theo **traffic provider được Argo Rollouts hỗ trợ và đã kiểm chứng** (ví dụ controller ingress/mesh tương thích). Tùy provider, còn cần stable/canary Services, ingress objects và annotation/configuration tương ứng. Luôn đọc documentation của đúng phiên bản controller trước khi đưa vào production.
+To split **real traffic** at 5%/20%/50%, configure `strategy.canary.trafficRouting` with a **verified traffic provider supported by Argo Rollouts** (such as a compatible ingress controller or service mesh). Depending on the provider, you will also need stable/canary Services, ingress objects, and provider annotations. Always consult docs for your exact controller version before production rollout.
 
-### 7.3. Nhóm canary theo người dùng
+### 7.3. Grouping Canaries by User Cohort
 
-Canary ngẫu nhiên trên mọi request có thể khiến cùng một người lúc tới `v1`, lúc tới `v2`. Nếu ứng dụng có session cục bộ, cache chưa đồng nhất hoặc trải nghiệm phụ thuộc nhiều request, có thể cần **sticky canary theo nhóm người dùng** (cookie, header nội bộ hoặc tenant cohort), nếu router hỗ trợ.
+Random per-request canaries can bounce a single user between `v1` and `v2`. If the app relies on local sessions, inconsistent caches, or multi-step flows, consider **sticky cohort canaries** (cookies, internal headers, or tenant cohorts) if supported by the router.
 
-Cohort phải được chọn bởi phía trusted gateway hoặc backend, không cho client tự đặt header làm bypass security hoặc lộ feature đang thử. Không dựa vào phân nhóm ngẫu nhiên đơn giản nếu mục tiêu là kiểm chứng tính ổn định của một hành trình nhiều bước.
+Cohorts must be assigned by a trusted gateway or backend—never trust client-supplied headers that could bypass security or expose unreleased features. Do not rely on simple random splits if validating stability across multi-step user journeys.
 
-### 7.4. Automated analysis và giới hạn
+### 7.4. Automated Analysis and Limitations
 
-Argo Rollouts có thể kết hợp `AnalysisTemplate`, metrics provider và ngưỡng thành công/thất bại để tự động đánh giá bước rollout khi đã cấu hình. Một kế hoạch kiểm tra nên gồm:
+Argo Rollouts can pair `AnalysisTemplate`, metric providers, and success/failure thresholds to evaluate rollout steps automatically when configured. An inspection plan should include:
 
-- Tỷ lệ 5xx của **canary**, so với baseline stable nếu có;
-- p95/p99 latency theo `service.version` hoặc revision;
-- lượng request tới canary và độ tin cậy của mẫu;
-- CPU, memory, OOM/restart, queue và RDS connection pool;
-- một số business KPI phù hợp như tỷ lệ checkout thành công hoặc lỗi tạo đơn hàng;
-- kiểm tra alarm hệ thống trước khi tự promote.
+- **Canary** 5xx rate compared against stable baseline where available;
+- p95/p99 latency broken down by `service.version` or revision;
+- canary request volume and sample confidence;
+- CPU, memory, OOM/restarts, queues, and RDS connection pools;
+- relevant business KPIs like checkout success rate or order creation failures;
+- checking system alarms before auto-promoting.
 
-Quy tắc chặn phải tránh chia cho 0 khi không có traffic và tránh kết luận từ 3 request. Nếu metrics backend chậm, dữ liệu có lag hoặc query rỗng, **không mặc định coi là thành công**; hãy quy định trạng thái inconclusive và cơ chế xác minh thủ công.
+Guard rules must avoid division by zero on zero traffic and avoid deciding from 3 requests. If the metric backend lags, returns delayed data, or yields empty queries, **never default to success**; define an inconclusive state and manual verification path.
 
-## 8. Đo hiệu quả rollout bằng SLO và observability
+## 8. Measuring Rollout Effectiveness with SLOs and Observability
 
-Không chỉ nhìn pod có `Ready` hoặc image `v2` đã xuất hiện. Cần đo mức độ phục vụ thực tế theo phiên bản ở **đúng cửa sổ thời gian**.
+Do not check only whether Pods are `Ready` or `v2` images appeared. Measure real service behavior per version over the **exact time window**.
 
-| Tầng | Metric/sự kiện | Nguồn trên Alibaba Cloud hoặc ứng dụng |
+| Layer | Metrics / Events | Alibaba Cloud or Application Source |
 | --- | --- | --- |
-| Delivery | Image digest, rollout revision, sync status, số replica Ready | ACK/Kubernetes, GitOps controller, ACR |
-| Client/gateway | RPS, HTTP 4xx/5xx, timeout, latency, traffic phân phối | ALB/Ingress logs/metrics, ARMS/SLS khi cấu hình |
-| Java service | Request duration histogram, p95/p99, exception rate, JVM heap/GC | Spring Boot Actuator/Micrometer, ARMS |
-| Dependencies | RDS query latency, connection pool, cache hit/miss, queue lag | RDS metrics, ARMS traces, CloudMonitor |
-| Logs/traces | `trace_id`, `service.version`, rollout ID, lỗi nghiệp vụ | SLS, ARMS/trace backend |
-| Operations | Pod restart, Pending, OOM, node pressure, autoscaling | ACK events, CloudMonitor |
+| Delivery | Image digest, rollout revision, sync state, Ready replicas | ACK/Kubernetes, GitOps controller, ACR |
+| Client/gateway | RPS, HTTP 4xx/5xx, timeouts, latency, traffic split | ALB/Ingress logs/metrics, ARMS/SLS if configured |
+| Java service | Request duration histograms, p95/p99, exception rate, JVM heap/GC | Spring Boot Actuator/Micrometer, ARMS |
+| Dependencies | RDS query latency, connection pools, cache hit/miss, queue lag | RDS metrics, ARMS traces, CloudMonitor |
+| Logs/traces | `trace_id`, `service.version`, rollout ID, business errors | SLS, ARMS/trace backend |
+| Operations | Pod restarts, Pending, OOM, node pressure, autoscaling | ACK events, CloudMonitor |
 
-Nếu request counter là `total_requests` và `server_errors` là số request 5xx trong cùng cửa sổ:
+If request count is `total_requests` and `server_errors` is 5xx requests in the same window:
 
 ```text
 HTTP 5xx error rate = server_errors / total_requests × 100%
 ```
 
-Ví dụ canary nhận 1.000 request, có 20 lỗi 5xx, error rate là **2%**, vượt SLO minh họa `< 1%`; nên dừng mở rộng và điều tra trước khi promote. Nếu canary chỉ nhận 20 request và không có lỗi, chưa đủ bằng chứng để kết luận bản mới an toàn. Cần so sánh theo workload và bảo đảm counters đo **request thật** chứ không đếm từng dòng log; request retry cũng có thể làm sai lệch cách nhìn nhận giao dịch nghiệp vụ.
+For instance, if the canary serves 1,000 requests with 20 5xx errors, the error rate is **2%**, exceeding our illustrative `< 1%` SLO; halt expansion and investigate before promoting. If the canary receives only 20 requests with zero errors, evidence is insufficient to declare safety. Compare under comparable workloads, verify counters measure **actual requests** rather than raw log lines, and watch for client retries distorting transaction counts.
 
-**Phân biệt baseline và canary:** lỗi chung của RDS có thể làm cả hai version tăng error rate, trong khi lỗi chỉ ở `v2` có thể là regression của canary. Theo dõi cả tuyệt đối (SLO), tương đối (so stable) và trạng thái dependency. Khi dùng traces đã sampling, không suy trực tiếp error rate tổng thể từ tỷ lệ lỗi trong tập traces được ưu tiên giữ.
+**Separating baseline from canary:** a shared RDS failure raises error rates on both versions, whereas errors isolated to `v2` signal a canary regression. Monitor absolute thresholds (SLOs), relative comparisons (vs. stable), and dependency health. When using sampled traces, never compute overall error rates directly from error-biased trace samples.
 
-## 9. Database migration và tác vụ bất đồng bộ khi có nhiều phiên bản
+## 9. Database Migrations and Async Jobs Across Multiple Versions
 
-Trong rolling, blue-green và canary, **v1 và v2 thường chạy cùng lúc**. Vì vậy migration database cần tương thích ngược theo mô hình **expand → migrate → contract**:
+During rolling, blue-green, and canary releases, **v1 and v2 often run concurrently**. Database migrations must stay backward-compatible using **expand → migrate → contract**:
 
-1. **Expand:** thêm bảng/cột/index mới ở cách tương thích, không xóa cột mà v1 còn đọc; migrate dưới quyền được kiểm soát.
-2. **Deploy v2:** v2 hiểu cả dữ liệu cũ và mới, sử dụng schema mở rộng; v1 vẫn hoạt động khi traffic còn tới.
-3. **Migrate data:** chạy backfill có kiểm soát, idempotent và đo độ trễ/lock/IOPS trên RDS.
-4. **Promote và quan sát:** sau khi toàn bộ request ổn định trên v2, xác nhận không còn job/worker dùng schema cũ.
-5. **Contract:** xóa cột/API cũ trong một đợt thay đổi riêng khi hết rollback window và có phương án phục hồi.
+1. **Expand:** add new tables/columns/indexes compatibly without dropping columns `v1` still reads; execute migrations with controlled privileges.
+2. **Deploy v2:** `v2` handles both old and new data on the expanded schema; `v1` keeps operating while still receiving traffic.
+3. **Migrate data:** run controlled, idempotent backfills while monitoring RDS latency, locks, and IOPS.
+4. **Promote and observe:** once all traffic stabilizes on `v2`, verify zero workers/jobs still read the old schema.
+5. **Contract:** drop old columns/APIs in a separate change after the rollback window closes and recovery plans are in place.
 
-Không được mặc định rằng `rollout undo` có thể rollback dữ liệu. Một schema migration phá hủy cột hoặc chuyển format dữ liệu một chiều có thể khiến v1 không đọc được sau khi hạ ứng dụng về bản cũ.
+Never assume `rollout undo` rolls back data. A schema migration dropping columns or transforming data one-way can prevent `v1` from reading data after an application downgrade.
 
-**Message queue và background jobs:** khi v1/v2 cùng tiêu thụ message, schema event, idempotency key, retry và deduplication phải tương thích. Nếu một message version mới chỉ được v2 hiểu, consumer v1 có thể thất bại. Nên áp dụng schema evolution, phân tách consumer group hoặc lộ trình chuyển đổi được kiểm thử. Side effect như thanh toán, gửi email hay ghi đơn hàng phải có cơ chế tránh thực thi trùng khi retry/rollback.
+**Message queues and background jobs:** when `v1`/`v2` consume messages concurrently, event schemas, idempotency keys, retries, and deduplication must remain compatible. If `v2` emits a message format `v1` cannot parse, `v1` consumers fail. Use schema evolution, isolated consumer groups, or tested transition paths. Side effects like payments, emails, or order writes must prevent duplicate execution across retries and rollbacks.
 
-## 10. GitOps và rollback theo nguồn sự thật
+## 10. GitOps and Rollback to the Source of Truth
 
-Trong GitOps, repository manifest là **desired state**. Pipeline CI nên đẩy image có tag/digest bất biến lên ACR; cập nhật image reference hoặc `Rollout`/routing manifest bằng PR; GitOps controller đồng bộ cluster sau khi review.
+In GitOps, the manifest repository is the **desired state**. CI pipelines push images with immutable tags/digests to ACR, open PRs updating image references or `Rollout`/routing manifests, and the GitOps controller syncs the cluster post-review.
 
-Một luồng phát hành minh họa:
+Illustrative release flow:
 
 ```text
 Commit code → CI test/build/scan → push image to ACR
-→ PR cập nhật manifest Git (v1 → v2)
+→ PR updates Git manifest (v1 → v2)
 → review approval
-→ Argo CD/Flux sync tới ACK
-→ rolling/blue-green/canary chạy theo manifest và controller
-→ SLO gate / quyết định promote hoặc rollback
+→ Argo CD/Flux syncs to ACK
+→ rolling/blue-green/canary executes per manifest and controller
+→ SLO gate / promote or rollback decision
 ```
 
-Để rollback:
+To roll back:
 
-- **Rolling:** revert image digest hoặc template về version đã xác nhận chạy ổn định, review và sync lại.
-- **Blue-green:** revert selector/traffic target về blue; sau khi điều tra có thể revert green config và dọn môi trường.
-- **Canary:** dừng promotion/đặt weight về stable hoặc abort theo controller, sau đó cập nhật Git để phản ánh phiên bản mong muốn.
+- **Rolling:** revert image digest or template to the previously verified stable version, review, and re-sync.
+- **Blue-green:** revert selector/traffic target back to blue; after triage, revert green config and clean up.
+- **Canary:** halt promotion, shift weight back to stable or abort via controller, then update Git to match the desired version.
 
-Các thao tác khẩn như `kubectl patch` hoặc `rollout undo` có thể hữu ích trong incident response nhưng phải đồng bộ lại Git. Nếu không, GitOps controller có thể tự ghi đè sửa đổi thủ công, làm lỗi tái xuất hiện.
+Emergency commands like `kubectl patch` or `rollout undo` help during incident response, yet must be synced back into Git. Otherwise, the GitOps controller may overwrite manual fixes and reintroduce the outage.
 
-**Ownership rõ ràng:** một đối tượng Kubernetes không nên bị ba bộ điều khiển/pipeline khác nhau liên tục ghi các trường mâu thuẫn. Chẳng hạn nếu Argo Rollouts quản lý traffic weight, một GitOps sync liên tục thay annotation ingress về giá trị cũ thì progressive delivery không hoạt động như dự kiến; cần cấu hình ownership/ignore differences hoặc thiết kế traffic policy thuộc một nguồn sự thật có kiểm soát.
+**Clear ownership:** a Kubernetes object must not have conflicting fields mutated continuously by three separate controllers/pipelines. For example, if Argo Rollouts manages traffic weights while GitOps sync keeps resetting ingress annotations back to old values, progressive delivery breaks; configure field ownership/`ignoreDifferences` or keep traffic policies under one controlled source of truth.
 
-## 11. Bảo mật chuỗi cung ứng và quyền triển khai
+## 11. Supply Chain Security and Deployment Permissions
 
-- **Image provenance:** gắn commit SHA, build ID, SBOM nếu có, scan lỗ hổng, dùng image digest thay tag thay đổi được; truy cập ACR được giới hạn bởi RAM/credential phù hợp.
-- **Quyền CI:** runner build không mặc định có quyền deploy production; môi trường apply dùng role hoặc credential tạm với quyền tối thiểu.
-- **GitOps:** controller có quyền thao tác cluster phải được giới hạn namespace/tài nguyên, branch/environment được bảo vệ và có audit ai thay đổi desired state.
-- **Secret:** không commit DB password, AccessKey, JWT key vào Helm values/manifest; dùng Secret manager/KMS và cơ chế cấp credential cho workload theo môi trường.
-- **Network:** preview blue-green và canary route phải có auth/TLS/rate limit; backend RDS/OSS dùng private endpoint khi phù hợp.
-- **Chính sách:** admission controls có thể cấm image không tin cậy, privileged pod và cấu hình resource thiếu; cần kiểm thử policy với rollout controller mới.
+- **Image provenance:** attach commit SHAs, build IDs, SBOMs where available, vulnerability scans, and image digests instead of mutable tags; restrict ACR access via scoped RAM/credentials.
+- **CI permissions:** build runners should not hold production deploy rights by default; deployment stages use least-privilege roles or temporary credentials.
+- **GitOps:** scope controller cluster privileges to specific namespaces/resources, protect branches/environments, and audit desired-state changes.
+- **Secrets:** never commit DB passwords, AccessKeys, or JWT keys into Helm values/manifests; use Secrets Manager/KMS and per-environment workload secret injection.
+- **Network:** enforce auth/TLS/rate limits on blue-green previews and canary routes; connect RDS/OSS backends over private endpoints where appropriate.
+- **Policies:** admission controls can block untrusted images, privileged Pods, and missing resource limits; test policies against new rollout controllers.
 
-Trong ACK, đổi chiến lược rollout có thể dẫn tới quyền mới (ví dụ controller ghi Ingress/Service). Phải review RBAC và RAM nếu controller tương tác với dịch vụ cloud; không cấp quyền cluster-admin hoặc quản trị ALB toàn account chỉ để xử lý một ứng dụng.
+In ACK, changing rollout strategies may introduce new permissions (e.g., controllers writing Ingress/Service objects). Review RBAC and RAM whenever controllers integrate with cloud services; never grant cluster-admin or account-wide ALB admin just to deploy one app.
 
-## 12. Tài nguyên và chi phí khi dùng ba chiến lược
+## 12. Resources and Costs Across the Three Strategies
 
-| Chi phí/rủi ro | Rolling | Blue-green | Canary |
+| Cost / Risk | Rolling | Blue-Green | Canary |
 | --- | --- | --- | --- |
-| Compute tạm thời | Theo `maxSurge` và overhead rollout | Có thể duy trì hai nhóm replica gần đầy đủ | Tùy số replica và cách chia traffic |
-| Network/LB | Có thể không đổi, nhưng traffic drain cần kiểm tra | Cần preview và switch route; có thể thêm rule/backend | Cần weighted router/mesh hoặc controller bổ sung |
-| Storage/image | Nhiều image versions trên ACR | Hai environment cùng tồn tại | Các revision stable/canary cùng được giữ |
-| Observability | Metric trạng thái rollout | Telemetry từng màu và cutover | SLO/metric từng phiên bản, sampling/cỡ mẫu |
-| Thời gian vận hành | Tương đối thấp | Cần kiểm tra hai môi trường và thu hồi sau rollback window | Cao hơn do từng bước đo/duyệt |
+| Temporary compute | Governed by `maxSurge` and rollout overhead | May hold two nearly full replica groups | Depends on replicas and traffic-splitting setup |
+| Network/LB | Often unchanged, though draining needs checks | Needs preview and switch routes; extra rules/backends | Needs weighted router/mesh or extra controller |
+| Storage/images | Multiple image versions in ACR | Two environments coexisting | Both stable and canary revisions retained |
+| Observability | Rollout status metrics | Per-color telemetry and cutover | Per-version SLOs/metrics, sampling/sample size |
+| Operational effort | Relatively low | Verify two environments and decommission post-window | Higher due to staged measurement/approvals |
 
-Ví dụ có 4 pod v1 mỗi pod giữ 1 vCPU, 2 GiB RAM:
+Example with 4 `v1` Pods, each reserving 1 vCPU and 2 GiB RAM:
 
-- Rolling với `maxSurge: 1` có thể cần tạm tài nguyên cho **5 pod**.
-- Blue-green với 4 pod blue và 4 pod green có thể cần **8 pod** trong thời gian chuẩn bị/cutover.
-- Canary có thể cần thêm replica hoặc nâng năng lực ổn định tùy controller; tỷ lệ traffic 5% **không có nghĩa** chi phí chỉ tăng 5%.
+- Rolling with `maxSurge: 1` may temporarily require resources for **5 Pods**.
+- Blue-green with 4 blue Pods and 4 green Pods may require **8 Pods** during preparation/cutover.
+- Canary may require extra replicas or baseline headroom depending on controller; a 5% traffic share **does not mean** costs rise by only 5%.
 
-Đây là phép đếm pod, không phải giá chính thức. Chi phí thực tế phụ thuộc ECS/ACK node capacity, cluster auto scaling, reserved capacity, ALB, cross-zone traffic, SLS/ARMS logs và thời gian vận hành. Cần dọn bản blue hoặc canary thừa sau cửa sổ rollback khi được phê duyệt, đồng thời giữ image và hồ sơ release theo chính sách.
+These are Pod counts, not official pricing. Actual costs depend on ECS/ACK node capacity, cluster autoscaling, reserved capacity, ALB, cross-zone traffic, SLS/ARMS logs, and runtime duration. Decommission spare blue or canary capacity after the approved rollback window while retaining images and release records per policy.
 
-## 13. Bài thực hành: so sánh ba chiến lược trên ACK
+## 13. Lab Exercise: Comparing the Three Strategies on ACK
 
-**Mục tiêu:** dùng ứng dụng Spring Boot lab `order-api` có endpoint `/api/orders/ping`, bộ phát tải test được phép và telemetry theo revision. Tạo `v2` có sự khác biệt quan sát được (ví dụ response header `X-App-Version: v2`) để xác định tỷ lệ traffic thực; không tạo lỗi trên dịch vụ production.
+**Goal:** use a lab Spring Boot `order-api` with `/api/orders/ping`, an authorized load generator, and per-revision telemetry. Create `v2` with an observable difference (e.g., response header `X-App-Version: v2`) to measure real traffic splits; never induce errors on production services.
 
-### Phần A — Chuẩn bị
+### Part A — Preparation
 
-1. Chọn ACK namespace riêng, ACR repository và mạng test; xác nhận quota và RAM/RBAC.
-2. Build, scan và push image `v1`, `v2` bằng tag/digest bất biến.
-3. Cấu hình readiness/liveness/startup probes, graceful shutdown, resource requests/limits.
-4. Dùng Service/Ingress tới endpoint test; bật SLS/ARMS/CloudMonitor hoặc telemetry tương đương.
-5. Chuẩn bị script phát tải đủ để đo RPS, HTTP 5xx, p95 và phân bố theo header `X-App-Version`.
+1. Pick a dedicated ACK namespace, ACR repository, and test network; verify quotas and RAM/RBAC.
+2. Build, scan, and push `v1` and `v2` images with immutable tags/digests.
+3. Configure readiness/liveness/startup probes, graceful shutdown, and resource requests/limits.
+4. Expose the test endpoint via Service/Ingress; enable SLS/ARMS/CloudMonitor or equivalent telemetry.
+5. Prepare a load script measuring RPS, HTTP 5xx, p95, and distribution by `X-App-Version`.
 
-### Phần B — Rolling update
+### Part B — Rolling Update
 
-1. Deploy `v1` với 4 replicas, bảo đảm 4 pod Ready.
-2. Đổi image sang `v2` với `maxSurge: 1` và `maxUnavailable: 0`.
-3. Quan sát ReplicaSet/pod, `rollout status`, số replica Ready, lỗi, latency và trạng thái node.
-4. Thử `v2` có readiness luôn thất bại trong môi trường test; xác nhận Deployment không tiến triển và pod cũ còn phục vụ theo điều kiện controller.
-5. Khôi phục `v1` qua Git commit revert nếu có GitOps; ghi lại thời gian khôi phục.
+1. Deploy `v1` with 4 replicas and verify 4 Pods Ready.
+2. Update the image to `v2` with `maxSurge: 1` and `maxUnavailable: 0`.
+3. Observe ReplicaSets/Pods, `rollout status`, Ready counts, errors, latency, and node capacity.
+4. Test a `v2` build with perpetually failing readiness in the test environment; verify the Deployment stalls while old Pods continue serving per controller rules.
+5. Restore `v1` via Git commit revert if using GitOps; record recovery duration.
 
-### Phần C — Blue-green
+### Part C — Blue-Green
 
-1. Tạo `order-api-blue` chạy `v1` và `order-api-green` chạy `v2`; label `slot` khác nhau.
-2. Service chính trỏ blue; Service preview trỏ green và giới hạn người được dùng.
-3. Smoke test/đo tải green rồi commit thay selector Service từ blue sang green.
-4. Ghi nhận số request vào mỗi version trong khoảng cutover; đo độ trễ cập nhật endpoints/Ingress.
-5. Revert selector về blue; xác nhận rollback hoạt động và dữ liệu tương thích.
+1. Deploy `order-api-blue` running `v1` and `order-api-green` running `v2` with distinct `slot` labels.
+2. Point the main Service to blue; point a restricted preview Service to green.
+3. Smoke/load test green, then commit a Service selector switch from blue to green.
+4. Record request counts hitting each version during cutover and measure endpoint/Ingress propagation lag.
+5. Revert the selector back to blue; confirm rollback works and data stays compatible.
 
-### Phần D — Canary
+### Part D — Canary
 
-1. Cài Argo Rollouts trong lab (hoặc sử dụng progressive deployment được cluster hỗ trợ) với quyền thích hợp.
-2. Thử `setWeight 10 → 25 → 50`; đo tỷ lệ request tới v2 thực tế và ghi rõ nếu chỉ có traffic split theo replica.
-3. Nếu cluster có ALB/Ingress/mesh integration hỗ trợ weighted routing, cấu hình test riêng và so tỷ lệ request với weight đã yêu cầu.
-4. Sinh lỗi có kiểm soát trong một subset test của v2, xác minh cảnh báo phát hiện và quy trình abort/rollback.
-5. Dừng tài nguyên lab, kiểm tra các Service/Ingress/ALB rules không còn exposed ngoài ý muốn.
+1. Install Argo Rollouts in the lab (or use cluster-supported progressive deployment) with scoped permissions.
+2. Step `setWeight 10 → 25 → 50`; measure actual request shares hitting `v2` and note if splitting occurs only by replica count.
+3. If the cluster supports ALB/Ingress/mesh weighted routing, configure a dedicated test and compare request percentages against requested weights.
+4. Inject a controlled error on a test subset of `v2`; verify alerts detect it and test abort/rollback.
+5. Tear down lab resources and verify no Service/Ingress/ALB rules remain exposed unintentionally.
 
-### Bảng ghi kết quả
+### Results Table
 
-| Chỉ số | Rolling | Blue-green | Canary |
+| Metric | Rolling | Blue-Green | Canary |
 | --- | --- | --- | --- |
-| Replica v1/v2 ở đỉnh | Điền số đo | Điền số đo | Điền số đo |
-| RPS tới v2 thực tế | Điền số đo | Điền số đo | Điền số đo |
-| p95 latency v1/v2 | Điền số đo | Điền số đo | Điền số đo |
-| HTTP 5xx v1/v2 | Điền số đo | Điền số đo | Điền số đo |
-| Thời gian phát hành | Điền số đo | Điền số đo | Điền số đo |
-| Thời gian rollback | Điền số đo | Điền số đo | Điền số đo |
-| Compute dự phòng | Điền số đo | Điền số đo | Điền số đo |
-| Vấn đề quan sát | Điền ghi chú | Điền ghi chú | Điền ghi chú |
+| Peak v1/v2 replicas | Fill measurement | Fill measurement | Fill measurement |
+| Actual RPS to v2 | Fill measurement | Fill measurement | Fill measurement |
+| p95 latency v1/v2 | Fill measurement | Fill measurement | Fill measurement |
+| HTTP 5xx v1/v2 | Fill measurement | Fill measurement | Fill measurement |
+| Rollout duration | Fill measurement | Fill measurement | Fill measurement |
+| Rollback duration | Fill measurement | Fill measurement | Fill measurement |
+| Standby compute | Fill measurement | Fill measurement | Fill measurement |
+| Observed issues | Fill notes | Fill notes | Fill notes |
 
-**Tiêu chí nghiệm thu:** ứng dụng có probes hoạt động; manifest thể hiện đúng chiến lược; quan sát được đường đi `v1/v2` dưới tải; phát hiện regression qua metric; rollback được kiểm chứng; Git và trạng thái cluster khớp lại sau rollback; ghi nhận capacity và các khoản chi phí phát sinh.
+**Acceptance criteria:** the app has working probes; manifests accurately reflect each strategy; `v1/v2` routing is observed under load; regressions are caught via metrics; rollback is verified; Git and cluster states realign post-rollback; capacity and cost impacts are documented.
 
-## 14. Sai lầm phổ biến và cách tránh
+## 14. Common Mistakes and How to Avoid Them
 
-1. **Nhầm số pod với tỷ lệ người dùng:** 1/10 pod canary không bảo đảm chính xác 10% request.
-2. **Readiness kiểm tra sai:** pod Ready nhưng API nghiệp vụ chưa phục vụ được hoặc thiếu secret.
-3. **Không dự trù surge/green capacity:** pod Pending vì thiếu node/IP, rollout đứng.
-4. **Không graceful shutdown:** request lỗi khi controller dừng pod cũ.
-5. **Coi ProgressDeadlineExceeded là tự rollback:** Deployment chỉ báo không tiến triển, cần automation/hành động rõ ràng.
-6. **Dùng rollback ứng dụng để đảo ngược database:** schema/data có thể không tương thích hoặc không thể phục hồi.
-7. **Canary không đủ số request:** không có lỗi từ vài chục request chưa chứng minh an toàn.
-8. **Không gắn telemetry theo version:** không biết lỗi do stable hay canary.
-9. **Dùng image tag `latest`:** không chắc pod nào chạy cùng artifact, khó audit và rollback.
-10. **Sửa cluster trực tiếp khi GitOps đang sync:** controller có thể ghi đè và triển khai lại bản lỗi.
-11. **Để preview green public không xác thực:** mở thêm bề mặt tấn công hoặc lộ dữ liệu thật.
-12. **Giữ hai environment mãi:** chi phí blue-green tăng kéo dài mà không còn lợi ích rollback.
-13. **Không tính long-running requests/queues:** app bị dừng khi vẫn đang xử lý message hoặc websocket.
-14. **Một controller không rõ quyền sở hữu traffic routing:** ALB annotations, GitOps và Rollouts ghi đè nhau.
+1. **Confusing Pod count with user traffic share:** 1/10 canary Pods does not guarantee exactly 10% of requests.
+2. **Broken readiness checks:** Pods report Ready before business APIs work or while missing secrets.
+3. **Forgetting surge/green capacity:** Pods stick in Pending due to missing nodes/IPs, stalling rollouts.
+4. **Missing graceful shutdown:** in-flight requests fail when controllers terminate old Pods.
+5. **Assuming ProgressDeadlineExceeded auto-rolls back:** Deployments only flag stalled progress; explicit automation/action is needed.
+6. **Using app rollback to undo database changes:** schemas/data may be incompatible or unrecoverable.
+7. **Insufficient canary request volume:** zero errors across a few dozen requests proves nothing.
+8. **Missing per-version telemetry:** unable to tell if errors come from stable or canary.
+9. **Using mutable `latest` tags:** impossible to verify all Pods run the same artifact, complicating audits and rollbacks.
+10. **Editing the cluster directly while GitOps syncs:** controllers may overwrite hotfixes and redeploy the broken version.
+11. **Leaving green previews public without auth:** expands attack surface or leaks real data.
+12. **Keeping both blue-green stacks forever:** incurs ongoing double costs without extra rollback value.
+13. **Ignoring long-running requests/queues:** apps shut down mid-message or mid-WebSocket session.
+14. **Unclear traffic routing ownership:** ALB annotations, GitOps, and Rollouts overwrite one another.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Vì sao rolling update thường cần ít tài nguyên tạm hơn blue-green nhưng không bảo đảm rollback tức thời?
-2. Với `replicas: 4`, `maxSurge: 1`, `maxUnavailable: 0`, có thể xuất hiện tối đa bao nhiêu pod trong tiến trình update?
-3. Khi readiness fail, `ProgressDeadlineExceeded` có tự đưa Deployment về image v1 không?
-4. Vì sao chuyển Service selector từ blue sang green không làm tất cả HTTP connection chuyển tức thì?
-5. Điều gì khác nhau giữa `setWeight: 10` trong Argo Rollouts không có traffic router và weighted routing ở ingress/mesh?
-6. Một canary nhận 30 request và không có lỗi. Bạn có đủ bằng chứng promote lên 100% không? Cần thêm thông tin gì?
-7. Trường hợp nào cần canary theo cohort thay vì ngẫu nhiên từng request?
-8. Vì sao cần expand-migrate-contract khi v1/v2 chạy cùng lúc và rollback có thể xảy ra?
-9. Khi Argo CD tự đồng bộ Git, `kubectl rollout undo` có thể tạo hậu quả gì?
-10. Những metric nào cho biết tăng HTTP 500 do v2, thay vì do lỗi chung từ RDS?
-11. Vai trò của ACR image digest, RAM role và audit trong quy trình GitOps là gì?
-12. Khi nào bạn chọn rolling, blue-green hoặc canary cho dịch vụ xử lý thanh toán có yêu cầu rollback nhanh?
+1. Why do rolling updates usually need less temporary capacity than blue-green yet cannot guarantee instant rollback?
+2. With `replicas: 4`, `maxSurge: 1`, `maxUnavailable: 0`, what is the maximum number of Pods that can exist mid-update?
+3. When readiness fails, does `ProgressDeadlineExceeded` automatically revert the Deployment back to `v1`?
+4. Why doesn't switching a Service selector from blue to green move all HTTP connections instantaneously?
+5. What differs between `setWeight: 10` in Argo Rollouts without a traffic router versus ingress/mesh weighted routing?
+6. A canary handles 30 requests with zero errors. Do you have enough evidence to promote to 100%? What else is needed?
+7. When is a cohort-based canary needed instead of per-request random routing?
+8. Why is expand-migrate-contract required when `v1`/`v2` coexist and rollbacks might occur?
+9. When Argo CD auto-syncs from Git, what consequences can running `kubectl rollout undo` cause?
+10. Which metrics show rising HTTP 500s are caused by `v2` rather than a shared RDS outage?
+11. What roles do ACR image digests, RAM roles, and audits play in GitOps workflows?
+12. When would you choose rolling, blue-green, or canary for a payment-processing service requiring rapid rollback?
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [Kubernetes — Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/): RollingUpdate, ReplicaSet, maxSurge, maxUnavailable và rollout conditions.
-- [Kubernetes — Configure liveness, readiness and startup probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/): cách xác định pod sẵn sàng/khỏe mạnh.
-- [Kubernetes — Pod termination](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-termination): SIGTERM, graceful shutdown và termination grace period.
-- [Argo Rollouts documentation](https://argo-rollouts.readthedocs.io/): canary steps, blue-green, traffic routing, analysis và rollback.
-- [Argo CD documentation](https://argo-cd.readthedocs.io/): GitOps reconciliation và quản lý desired state.
-- [Alibaba Cloud ACK documentation](https://www.alibabacloud.com/help/en/ack/): triển khai Kubernetes, node pools, traffic entry, bảo mật và quan sát.
-- [Alibaba Cloud Container Registry](https://www.alibabacloud.com/help/en/acr/): lưu trữ, quản trị và bảo vệ image.
-- [Alibaba Cloud ARMS documentation](https://www.alibabacloud.com/help/en/arms/): metrics, tracing và giám sát ứng dụng.
-- [Alibaba Cloud Simple Log Service](https://www.alibabacloud.com/help/en/sls/): tập trung log ứng dụng và điều tra theo phiên bản.
+- [Kubernetes — Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/): RollingUpdate, ReplicaSets, maxSurge, maxUnavailable, and rollout conditions.
+- [Kubernetes — Configure liveness, readiness and startup probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/): determining Pod readiness and health.
+- [Kubernetes — Pod termination](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-termination): SIGTERM, graceful shutdown, and termination grace periods.
+- [Argo Rollouts documentation](https://argo-rollouts.readthedocs.io/): canary steps, blue-green, traffic routing, analysis, and rollback.
+- [Argo CD documentation](https://argo-cd.readthedocs.io/): GitOps reconciliation and desired-state management.
+- [Alibaba Cloud ACK documentation](https://www.alibabacloud.com/help/en/ack/): deploying Kubernetes, node pools, ingress traffic, security, and observability.
+- [Alibaba Cloud Container Registry](https://www.alibabacloud.com/help/en/acr/): image storage, governance, and security.
+- [Alibaba Cloud ARMS documentation](https://www.alibabacloud.com/help/en/arms/): metrics, tracing, and application monitoring.
+- [Alibaba Cloud Simple Log Service](https://www.alibabacloud.com/help/en/sls/): centralizing application logs and per-version investigation.
 
-**Điểm cần ghi nhớ:** rolling update thay dần replica, blue-green chuẩn bị hai nhóm và chuyển tuyến, canary tăng dần traffic có đo lường. Trên Alibaba Cloud, hiệu quả của mỗi chiến lược phụ thuộc vào **readiness và graceful shutdown, capacity ACK, compatibility dữ liệu, routing thực tế, telemetry theo version và GitOps reconciliation**. Luôn dùng image có thể truy xuất, thay đổi có review và rollback đã thử nghiệm để phát hành ứng dụng với rủi ro và chi phí được kiểm soát.
+**Key takeaway:** rolling updates replace replicas gradually, blue-green provisions two parallel groups and switches routes, and canary ramps measured traffic incrementally. On Alibaba Cloud, each strategy's effectiveness depends on **readiness and graceful shutdown, ACK capacity, data compatibility, real traffic routing, per-version telemetry, and GitOps reconciliation**. Always use traceable images, reviewed changes, and rehearsed rollbacks to release applications with controlled risk and cost.

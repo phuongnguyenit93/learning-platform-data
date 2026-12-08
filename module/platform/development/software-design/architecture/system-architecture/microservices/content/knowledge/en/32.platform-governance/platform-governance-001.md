@@ -1,114 +1,114 @@
-# Vai trò của nhóm nền tảng trong hỗ trợ phát triển tự phục vụ
+# The Role of the Platform Team in Supporting Self-Service Development
 
-Trong một tổ chức sử dụng kiến trúc microservices, mỗi nhóm phát triển có thể sở hữu vài service, API, consumer, database và pipeline triển khai riêng. Nếu muốn tạo một service mới, developer phải tự tìm cách dựng repository, xin quyền CI/CD, tạo namespace, cấp secrets, cấu hình monitoring, đăng ký tên miền, thiết lập network policy và làm tài liệu vận hành. Khi mọi nhóm làm lại những bước này theo cách khác nhau, tổ chức gặp hai vấn đề: **tốc độ phát triển giảm** và **mức độ an toàn/vận hành thiếu nhất quán**.
+In an organization using a microservices architecture, each development team may own several services, APIs, consumers, databases, and separate deployment pipelines. To create a new service, a developer must figure out how to set up a repository, request CI/CD permissions, create a namespace, provision secrets, configure monitoring, register a domain name, set up network policies, and write operational documentation. When every team repeats these steps differently, the organization faces two problems: **development velocity decreases** and **security/operational consistency suffers**.
 
-**Nhóm nền tảng (platform team)** giải quyết phần khó lặp lại bằng cách cung cấp **sản phẩm nền tảng nội bộ** để các nhóm phát triển có thể tự phục vụ (self-service) trong những ranh giới được quản trị. Thay vì phải gửi ticket cho từng thao tác, developer có thể chọn một “đường đi chuẩn” (*golden path/paved road*), tạo service từ template, tự lấy môi trường test, triển khai qua pipeline, xem tài liệu và xác định sự cố. Nền tảng cung cấp tự động hóa, danh tính, chính sách và khả năng quan sát; nhóm sở hữu service vẫn chịu trách nhiệm về code và kết quả nghiệp vụ.
+The **platform team** solves the repetitive complexity by providing an **internal platform product** so that development teams can self-serve within governed boundaries. Instead of filing a ticket for every operation, developers can choose a "golden path" (*golden path/paved road*), generate a service from a template, provision a test environment, deploy through a pipeline, view documentation, and diagnose incidents. The platform provides automation, identity, policy, and observability; the team owning the service remains responsible for the code and business outcomes.
 
-Bài học tập trung vào **vai trò, sản phẩm, ranh giới trách nhiệm, kiến trúc, quy trình triển khai và cách đo hiệu quả** của nhóm platform engineering trong tổ chức microservices. Công cụ như Kubernetes, Backstage, Terraform, Argo CD hoặc các dịch vụ cloud chỉ là phương tiện có thể lựa chọn; mục tiêu không phải xây một portal cho đẹp mà là giảm gánh nặng nhận thức và làm cho con đường triển khai an toàn trở nên dễ sử dụng nhất.
+This lesson focuses on the **role, product, responsibility boundaries, architecture, deployment workflows, and effectiveness metrics** of the platform engineering team in a microservices organization. Tools such as Kubernetes, Backstage, Terraform, Argo CD, or cloud services are merely selectable implementation choices; the goal is not to build a pretty portal, but to reduce cognitive load and make the safe path to deployment the easiest one to use.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao platform team tồn tại và thế nào là **developer self-service có kiểm soát**.
-2. Phân biệt platform engineering với DevOps, SRE, infrastructure operations, security và nhóm sản phẩm.
-3. Xác định khách hàng nội bộ của nền tảng, các nhiệm vụ developer thường làm và vấn đề cần giải quyết trước.
-4. Thiết kế một Internal Developer Platform (IDP) gồm portal/API, service catalog, templates, CI/CD, provisioning, observability và governance.
-5. Định nghĩa golden path tạo microservice, database, môi trường preview, pipeline và các thao tác day-2.
-6. Áp dụng guardrails bằng policy-as-code, IAM/RBAC, quotas, approvals có chọn lọc và audit.
-7. Xây dựng hợp đồng trách nhiệm rõ giữa platform team và service team, kể cả khi xảy ra sự cố.
-8. Chọn mức abstraction phù hợp mà không che mất những chi tiết quan trọng của hạ tầng.
-9. Đo time-to-first-deploy, lead time, change failure, reliability, adoption và trải nghiệm developer một cách cân bằng.
-10. Lập roadmap nền tảng theo giá trị sử dụng, tránh xây quá nhiều tính năng trước khi có nhu cầu thực.
+1. Explain why a platform team exists and what **governed developer self-service** means.
+2. Distinguish platform engineering from DevOps, SRE, infrastructure operations, security, and product teams.
+3. Identify the platform's internal customers, the tasks developers commonly perform, and the problems to solve first.
+4. Design an Internal Developer Platform (IDP) comprising a portal/API, service catalog, templates, CI/CD, provisioning, observability, and governance.
+5. Define golden paths for creating a microservice, database, preview environment, pipeline, and day-2 operations.
+6. Apply guardrails using policy-as-code, IAM/RBAC, quotas, selective approvals, and audit trails.
+7. Establish clear responsibility contracts between the platform team and service teams, including during incidents.
+8. Choose the right level of abstraction without hiding important infrastructure details.
+9. Measure time-to-first-deploy, lead time, change failure, reliability, adoption, and developer experience in a balanced way.
+10. Build a platform roadmap driven by usage value, avoiding overbuilding features before real demand exists.
 
-## 2. Bài toán trước khi có nền tảng tự phục vụ
+## 2. The Problem Before a Self-Service Platform
 
-Giả sử có 25 nhóm phát triển và khoảng 160 microservices. Mỗi service cần:
+Suppose there are 25 development teams and around 160 microservices. Each service needs:
 
-- Repository, branching/pull request conventions và code quality checks.
-- Container image, registry và quản lý dependency.
-- CI pipeline, artifacts và quy trình phát hành.
-- Kubernetes Deployment, namespace, resources, health probes, ingress và service discovery.
-- Database, queue/topic, cache hoặc object storage.
-- Secrets, workload identity, IAM và network policies.
-- Tracing, metrics, logging, dashboards và alerting.
-- Runbooks, service catalog, ownership, on-call và tài liệu onboarding.
-- Chính sách cost, security, backup, retention và disaster recovery.
+- Repository, branching/pull request conventions, and code quality checks.
+- Container image, registry, and dependency management.
+- CI pipeline, artifacts, and release process.
+- Kubernetes Deployment, namespace, resources, health probes, ingress, and service discovery.
+- Database, queue/topic, cache, or object storage.
+- Secrets, workload identity, IAM, and network policies.
+- Tracing, metrics, logging, dashboards, and alerting.
+- Runbooks, service catalog, ownership, on-call, and onboarding documentation.
+- Cost, security, backup, retention, and disaster recovery policies.
 
-Nếu mỗi nhóm tự xây các thành phần trên:
+If each team builds these components independently:
 
-- Cùng một lỗi hạ tầng có thể được lặp lại ở hàng chục repositories.
-- Một số service triển khai nhanh nhưng thiếu alert, RBAC hoặc rollback.
-- Developer mới mất nhiều ngày mới biết “cách đúng để deploy”.
-- Platform/infrastructure team bị quá tải ticket tạo namespace, database và quyền.
-- Security phải kiểm tra thủ công nhiều triển khai không đồng nhất.
-- Việc tìm service owner, API contract, SLO và dependency chậm.
-- Thay đổi policy chung đòi hỏi sửa từng pipeline.
-- Chi phí hạ tầng tăng do thiếu defaults và visibility theo nhóm.
+- The same infrastructure bug can be repeated across dozens of repositories.
+- Some services deploy quickly but lack alerts, RBAC, or rollback.
+- New developers spend days just learning "the right way to deploy".
+- The platform/infrastructure team is overwhelmed with tickets to create namespaces, databases, and permissions.
+- Security has to manually inspect many inconsistent deployments.
+- Finding the service owner, API contract, SLO, and dependencies is slow.
+- Changing a shared policy requires editing every pipeline individually.
+- Infrastructure costs rise due to missing defaults and lack of per-team visibility.
 
-Tự phục vụ không có nghĩa developer nhận quyền quản trị tùy ý. Nó có nghĩa **những yêu cầu hợp lệ, lặp lại và đã được thiết kế trước có thể được thực hiện bằng workflow đáng tin, có kiểm tra tự động và có kết quả quan sát được**.
+Self-service does not mean developers receive arbitrary admin permissions. It means **valid, repeatable, pre-designed requests can be executed via reliable workflows with automated checks and observable outcomes**.
 
-## 3. Platform engineering là gì, và không phải gì?
+## 3. What Platform Engineering Is, and What It Is Not
 
-**Platform engineering** là cách xây, vận hành và phát triển một tập năng lực nội bộ được đóng gói thành sản phẩm, dùng để hỗ trợ các nhóm tạo và vận hành phần mềm an toàn, nhanh hơn, ít phải hiểu mọi chi tiết hạ tầng.
+**Platform engineering** is the practice of building, operating, and evolving a set of internal capabilities packaged as a product to help teams build and run software safely and faster, with less need to understand every infrastructure detail.
 
-Phân biệt một số vai trò:
+Distinguishing several roles:
 
-| Vai trò | Mục tiêu chính | Ví dụ |
+| Role | Primary goal | Examples |
 |---|---|---|
-| **Product/service development team** | Xây và vận hành chức năng mang giá trị nghiệp vụ | Order Service, Billing API, Notification Worker |
-| **Platform team** | Cung cấp workflow tự phục vụ và abstraction dùng chung | Service template, provisioning API, deployment workflow |
-| **SRE** | Độ tin cậy, SLO, incident response và tự động hóa vận hành | Error budget, alerting, capacity, reliability practices |
-| **Infrastructure/operations** | Năng lực hạ tầng nền, vận hành cluster/network/storage tùy mô hình tổ chức | Kubernetes clusters, network, backups |
-| **Security/IAM** | Chính sách bảo mật, nhận diện, kiểm soát quyền và bằng chứng tuân thủ | Identity federation, policy, secret governance |
-| **Architecture enablement** | Định hướng hợp đồng và tiêu chuẩn kỹ thuật xuyên nhóm | API conventions, data ownership, integration patterns |
-| **Developer experience (DevEx)** | Tối ưu hành trình phát triển và giảm ma sát công cụ/quy trình | Documentation, templates, feedback, workflow UX |
+| **Product/service development team** | Build and operate capabilities that deliver business value | Order Service, Billing API, Notification Worker |
+| **Platform team** | Provide self-service workflows and shared abstractions | Service template, provisioning API, deployment workflow |
+| **SRE** | Reliability, SLOs, incident response, and operational automation | Error budgets, alerting, capacity, reliability practices |
+| **Infrastructure/operations** | Foundational infrastructure capacity, operating clusters/networks/storage depending on org model | Kubernetes clusters, network, backups |
+| **Security/IAM** | Security policies, identity, access control, and compliance evidence | Identity federation, policy, secret governance |
+| **Architecture enablement** | Guide cross-team technical standards and contracts | API conventions, data ownership, integration patterns |
+| **Developer experience (DevEx)** | Optimize the development journey and reduce tool/process friction | Documentation, templates, feedback, workflow UX |
 
-Trong thực tế, một tổ chức nhỏ có thể gộp nhiều chức năng vào cùng nhóm; một tổ chức lớn tách thành các team chuyên biệt. Điều quan trọng là **rõ sản phẩm và trách nhiệm**, không phải tên bộ phận.
+In practice, a small organization may combine several functions into one team; a large organization separates them into specialized teams. What matters is **clarity of products and responsibilities**, not department names.
 
-### 3.1. Những hiểu nhầm thường gặp
+### 3.1. Common Misconceptions
 
-- “Có Kubernetes là có nền tảng”: Kubernetes cung cấp primitive hạ tầng nhưng không tự giải quyết đường tạo service, quyền, docs, chuẩn vận hành và trải nghiệm developer.
-- “Mọi thao tác phải qua platform team”: như vậy platform trở thành helpdesk và bottleneck, trái mục tiêu self-service.
-- “Dùng một template cho mọi use case”: các workload HTTP, batch, streaming, stateful có nhu cầu khác nhau.
-- “Platform chịu trách nhiệm mọi sự cố của mọi service”: platform giữ nền tảng và hợp đồng của nó; service team vẫn phải sở hữu hành vi nghiệp vụ, code và SLO theo thỏa thuận.
-- “Portal là sản phẩm”: portal chỉ là giao diện; giá trị nằm ở workflows hoạt động được, guardrails, APIs và support.
-- “Đã có CLI nên tài liệu không cần”: API, CLI và portal vẫn cần mô tả contract, lỗi, ví dụ và escalation.
+- "Having Kubernetes means having a platform": Kubernetes provides infrastructure primitives, but does not by itself solve service creation paths, permissions, docs, operational standards, and developer experience.
+- "Every operation must go through the platform team": That turns the platform into a helpdesk and bottleneck, contradicting self-service.
+- "Use one template for every use case": HTTP, batch, streaming, and stateful workloads have different needs.
+- "The platform is responsible for every incident of every service": The platform owns the platform and its contract; service teams still own business behavior, code, and agreed SLOs.
+- "The portal is the product": The portal is just an interface; the value lies in working workflows, guardrails, APIs, and support.
+- "We have a CLI, so documentation isn't needed": APIs, CLIs, and portals still need descriptions of contracts, errors, examples, and escalation.
 
-## 4. Nền tảng là sản phẩm dành cho người dùng nội bộ
+## 4. The Platform Is a Product for Internal Users
 
-Platform team cần tư duy như nhóm phát triển sản phẩm:
+The platform team must think like a product development team:
 
-1. **Khách hàng:** developer, tech lead, QA, SRE, security, data engineer, nhóm sản phẩm.
-2. **Jobs to be done:** tạo service, triển khai an toàn, tìm dependency, xin database, xem log, rollback, xoay credential.
-3. **Value proposition:** bớt thao tác lặp lại, ít lựa chọn khó, có mặc định tốt và phản hồi nhanh.
-4. **Product contract:** những tính năng được hỗ trợ, API, giới hạn, quyền, SLA/SLO, versioning.
-5. **Feedback:** discovery interviews, support tickets, usage telemetry, khảo sát developer, shadowing.
-6. **Roadmap:** ưu tiên vấn đề có tác động lớn tới nhiều nhóm, không chỉ công nghệ thú vị.
-7. **Support:** docs, self-diagnostics, issue tracker, on-call và lịch deprecation.
-8. **Adoption:** đo chất lượng hành trình thật, không chỉ số lượt vào portal.
+1. **Customers:** developers, tech leads, QA, SRE, security, data engineers, product teams.
+2. **Jobs to be done:** create a service, deploy safely, discover dependencies, request a database, view logs, roll back, rotate credentials.
+3. **Value proposition:** fewer repetitive tasks, fewer hard choices, good defaults, and fast feedback.
+4. **Product contract:** supported features, APIs, limits, permissions, SLA/SLO, versioning.
+5. **Feedback:** discovery interviews, support tickets, usage telemetry, developer surveys, shadowing.
+6. **Roadmap:** prioritize problems with high impact across many teams, not just interesting technology.
+7. **Support:** docs, self-diagnostics, issue tracker, on-call, and deprecation schedules.
+8. **Adoption:** measure the quality of actual user journeys, not just portal page views.
 
-Nền tảng tốt giúp developer làm việc **với nền tảng** chứ không phải **xin phép nền tảng** cho từng bước. Trong trường hợp rủi ro cao, workflow có thể yêu cầu approval; sự phê duyệt phải là điểm kiểm soát có lý do, có scope và có lịch sử, không phải cổng thủ công bắt buộc với tất cả thay đổi.
+A good platform enables developers to work **with the platform** rather than **asking the platform for permission** at every step. In high-risk cases, workflows may require approval; approval should be a justified, scoped, and audited checkpoint—not a mandatory manual gate for every change.
 
-### “Khách hàng” có thể có nhu cầu đối lập
+### "Customers" May Have Conflicting Needs
 
-- Developer muốn tạo môi trường ngay lập tức.
-- Security muốn ngăn cấp quyền quá rộng.
-- Finance muốn kiểm soát cost.
-- SRE muốn workloads có readiness, limits và alerts.
-- Platform muốn chuẩn hóa để giảm gánh vận hành.
+- Developers want to create environments immediately.
+- Security wants to prevent overly broad permissions.
+- Finance wants to control cost.
+- SRE wants workloads to have readiness probes, limits, and alerts.
+- Platform wants standardization to reduce operational burden.
 
-Thiết kế self-service phải đưa các mục tiêu này vào **defaults và policy**: tạo được môi trường nhanh nhưng chỉ trong quota; lấy được secret nhưng qua identity đúng; triển khai nhanh nhưng phải qua CI checks và giới hạn blast radius.
+Self-service design must embed these goals into **defaults and policies**: environments can be created quickly, but only within quota; secrets can be retrieved, but only via proper identity; deployments move fast, but must pass CI checks and limit blast radius.
 
-## 5. Hiểu “cognitive load” của developer
+## 5. Understanding Developer "Cognitive Load"
 
-Mỗi microservice có nhiều khái niệm ngoài bài toán nghiệp vụ: DNS, TLS, mTLS, connection pools, Kubernetes manifests, IAM roles, pipeline syntax, broker ACL, storage classes, dashboards. Khi developer phải hiểu tất cả để thực hiện một việc đơn giản, thời gian phát triển và xác suất lỗi đều tăng.
+Every microservice involves many concepts outside the business problem: DNS, TLS, mTLS, connection pools, Kubernetes manifests, IAM roles, pipeline syntax, broker ACLs, storage classes, dashboards. When developers must understand all of these to accomplish a simple task, both development time and error probability increase.
 
-**Cognitive load** là lượng kiến thức/ra quyết định mà một nhóm phải mang để hoàn thành công việc. Platform không xóa các chi tiết kỹ thuật khỏi thế giới, mà **đóng gói các quyết định lặp lại thành những lựa chọn có tên, có giới hạn và có đường thoát khi cần**.
+**Cognitive load** is the amount of knowledge and decision-making a team must carry to get work done. The platform does not erase technical details from the world; instead, it **packages repetitive decisions into named, bounded choices with escape hatches when needed**.
 
-Ví dụ nhu cầu nghiệp vụ: “Tôi muốn một HTTP service Java kết nối PostgreSQL trong staging.”
+Example business need: "I want a Java HTTP service connected to PostgreSQL in staging."
 
-Thay vì yêu cầu developer tự viết nhiều file YAML, nền tảng có thể đưa ra các lựa chọn:
+Instead of requiring the developer to hand-write multiple YAML files, the platform can offer choices:
 
 ~~~text
 Workload type: HTTP API
@@ -120,11 +120,11 @@ Availability profile: standard
 Team owner: payments
 ~~~
 
-Sau khi nhận dữ liệu, hệ thống tạo repository, pipeline, workload identity, database instance/schema, health/observability và service catalog record theo chính sách. Những gì thật sự không thể tự quyết định, như quyền truy cập dữ liệu cực nhạy cảm, vẫn phải chuyển qua workflow phê duyệt cụ thể.
+Upon receiving this input, the system creates the repository, pipeline, workload identity, database instance/schema, health/observability setup, and service catalog record according to policy. Things that truly cannot be auto-decided, such as access to highly sensitive data, still route through a specific approval workflow.
 
-## 6. Internal Developer Platform (IDP): kiến trúc tham chiếu
+## 6. Internal Developer Platform (IDP): Reference Architecture
 
-IDP không nhất thiết là một sản phẩm duy nhất. Thường nó là tập thành phần được kết nối bằng một contract chung:
+An IDP does not have to be a single product. It is usually a set of components connected by a shared contract:
 
 ~~~text
                       Developer
@@ -164,46 +164,46 @@ IDP không nhất thiết là một sản phẩm duy nhất. Thường nó là t
                 Feedback & Governance
 ~~~
 
-Các thành phần điển hình:
+Typical components:
 
-- **Service catalog:** danh sách services, owner, API, dependencies, on-call, SLO, docs.
-- **Self-service portal:** giao diện tạo service, chọn template, yêu cầu tài nguyên và xem trạng thái.
-- **Scaffolding templates:** mã khởi đầu, CI, Dockerfile, tests, configs, deployment manifests và docs.
-- **Provisioning workflows:** tạo namespace, database, broker topic, cloud storage, secrets/identity.
+- **Service catalog:** list of services, owners, APIs, dependencies, on-call, SLOs, docs.
+- **Self-service portal:** UI to create services, select templates, request resources, and view status.
+- **Scaffolding templates:** starter code, CI, Dockerfile, tests, configs, deployment manifests, and docs.
+- **Provisioning workflows:** create namespaces, databases, broker topics, cloud storage, secrets/identity.
 - **Delivery platform:** CI/CD, artifact signing, GitOps, progressive rollout, rollback.
-- **Security and governance:** RBAC/IAM, policy-as-code, approvals, audit và cost quotas.
-- **Operational experience:** dashboards, alerts, health, logs/traces, runbooks và support.
+- **Security and governance:** RBAC/IAM, policy-as-code, approvals, audit, and cost quotas.
+- **Operational experience:** dashboards, alerts, health, logs/traces, runbooks, and support.
 
-Không phải mọi nơi cần portal ngay. Một nhóm nhỏ có thể bắt đầu bằng repository template, CLI và workflow API, rồi bổ sung catalog/portal khi nhu cầu discovery và số lượng services tăng.
+Not everywhere needs a portal immediately. A small team can start with a repository template, CLI, and workflow API, then add a catalog/portal as discovery needs and service count grow.
 
-## 7. Self-service phải có hợp đồng rõ
+## 7. Self-Service Must Have a Clear Contract
 
-Một năng lực được gọi là tự phục vụ khi người dùng có thể thực hiện từ đầu đến cuối trong phạm vi được phép, không phải nhắn người vận hành để hoàn tất nửa sau.
+A capability is considered self-service when users can execute it end-to-end within permitted scope without messaging an operator to finish the second half.
 
-Ví dụ “Request PostgreSQL database” cần contract:
+For example, "Request PostgreSQL database" needs a contract:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
 | Input | Owner team, environment, data classification, sizing tier, backup profile |
-| Eligibility | Ai được tạo database trong môi trường nào |
+| Eligibility | Who is allowed to create a database in which environment |
 | Policy | Quota, region, encryption, network, naming, retention, approvals |
 | Workflow | Validate → provision → verify → register → notify |
 | Output | Database reference, connection endpoint, credential mechanism, status |
 | Failure | Error code, retry/recovery, cleanup, escalation |
-| Ownership | Ai chịu trách nhiệm DB engine, schema, queries, cost và backup |
+| Ownership | Who is responsible for DB engine, schema, queries, cost, and backups |
 | Lifecycle | Upgrade, resize, rotate, suspend, delete, restore |
-| Audit | Ai yêu cầu, policy version nào, resource IDs, kết quả |
-| SLO | Thời gian xử lý, tỷ lệ thành công, availability của control plane |
+| Audit | Who requested it, which policy version, resource IDs, outcome |
+| SLO | Processing time, success rate, control plane availability |
 
-Người dùng cần biết **được hỗ trợ điều gì, kết quả là gì và nếu thất bại phải làm gì**. Một biểu mẫu chỉ “gửi ticket tới platform team” chưa đạt self-service automation, dù giao diện đẹp.
+Users need to know **what is supported, what the output is, and what to do if it fails**. A form that merely "submits a ticket to the platform team" does not qualify as self-service automation, no matter how nice the UI looks.
 
-## 8. Golden paths: con đường mặc định an toàn
+## 8. Golden Paths: The Safe Default Route
 
-Golden path là quy trình đã được platform team đóng gói, kiểm thử và hỗ trợ để xử lý một use case phổ biến. Nó tạo **defaults đáng tin** để developer không phải tự tái phát minh từng phần.
+A golden path is a workflow packaged, tested, and supported by the platform team to handle a common use case. It establishes **reliable defaults** so developers do not have to reinvent every part themselves.
 
-Ví dụ các golden paths:
+Examples of golden paths:
 
-| Loại workload | Các năng lực mặc định |
+| Workload type | Default capabilities |
 |---|---|
 | HTTP REST API | Service skeleton, health probes, auth conventions, tracing, CI, deployment |
 | gRPC service | Protobuf structure, contract checks, service identity, observability |
@@ -213,34 +213,34 @@ Ví dụ các golden paths:
 | Public frontend | Build, CDN, caching, TLS, runtime config, monitoring |
 | Internal admin tool | Access policy, audit log, environment isolation |
 
-### Nguyên tắc thiết kế
+### Design Principles
 
-- Bắt đầu bằng **mẫu được dùng thường xuyên**, không ôm mọi trường hợp.
-- Template sinh mã có các kiểm tra tối thiểu, không chỉ thư mục trống.
-- Default có lý do và được version hóa, ví dụ timeout, resource requests, readiness.
-- Phân biệt **bắt buộc** (security invariants) và **khuyến nghị** (style/architecture).
-- Có đường tùy biến chính thức cho những workloads không khớp.
-- Template có owner, hỗ trợ, changelog, deprecation và upgrade path.
-- Developer có thể hiểu “đã tạo những gì” và sửa business code bình thường.
-- Không khóa developer vào abstraction không thể debug.
+- Start with **frequently used patterns**, without trying to cover every case.
+- Generated templates include minimal checks, not just empty folders.
+- Defaults are justified and versioned, such as timeouts, resource requests, and readiness.
+- Distinguish **mandatory** (security invariants) from **recommended** (style/architecture).
+- Provide an official customization path for workloads that do not fit.
+- Templates have owners, support, changelogs, deprecation, and upgrade paths.
+- Developers can understand "what was generated" and edit business code normally.
+- Do not lock developers into abstractions they cannot debug.
 
-Golden path là **đường được khuyến khích**, không đồng nghĩa mọi team bị buộc dùng duy nhất một stack. Những ngoại lệ có giá trị phải được xem xét theo chi phí và rủi ro, có ownership và governance rõ, tránh biến đường tắt không được hỗ trợ thành chuẩn ngầm.
+A golden path is a **recommended path**, not a mandate forcing every team onto a single stack. Justified exceptions must be evaluated by cost and risk with clear ownership and governance, avoiding turning unsupported shortcuts into shadow standards.
 
-## 9. Hành trình tạo một microservice tự phục vụ
+## 9. Journey of Creating a Self-Service Microservice
 
-Một developer muốn tạo `inventory-reservation-service`:
+A developer wants to create `inventory-reservation-service`:
 
 ~~~text
-1. Chọn "New Java HTTP Service" trong portal/CLI
+1. Select "New Java HTTP Service" in portal/CLI
                      |
                      v
-2. Nhập owner, service name, data class, repo access
+2. Enter owner, service name, data class, repo access
                      |
                      v
 3. Validate naming, permissions, quotas, policy
                      |
                      v
-4. Generate repository từ template đã version hóa
+4. Generate repository from versioned template
                      |
                      v
 5. Register service catalog + docs + on-call owner
@@ -255,23 +255,23 @@ Một developer muốn tạo `inventory-reservation-service`:
 8. Deploy to development, run smoke/health checks
                      |
                      v
-9. Trả URL, dashboards, runbook, docs, status
+9. Return URL, dashboards, runbook, docs, status
 ~~~
 
-### Những điều một workflow tốt phải bảo đảm
+### Guarantees a Good Workflow Must Uphold
 
-- Tất cả tài nguyên có owner và định danh duy nhất, tránh trùng tên.
-- Nếu bước 7 lỗi, workflow có thể tiếp tục/rollback phần đã tạo, không bỏ lại quyền và tài nguyên mồ côi.
-- Không dùng shared admin credential để thao tác theo danh tính developer.
-- Secrets được tạo qua secret manager hoặc identity flow, không in giá trị vào portal/CI logs.
-- Hành động có audit record: caller, action, approval, generated resource IDs, status.
-- Template version và commit nguồn được ghi để sau này nâng cấp.
-- Hệ thống trả **trạng thái thật**; không thông báo “success” khi cluster chưa triển khai hoặc smoke test chưa đạt.
-- Có timeouts và error messages có thể hành động, ví dụ `QUOTA_EXCEEDED` hoặc `NAME_CONFLICT`.
+- Every resource has an owner and unique identifier to avoid name collisions.
+- If step 7 fails, the workflow can resume or roll back created parts without leaving orphaned permissions or resources.
+- Never use shared admin credentials to act under a developer's identity.
+- Secrets are created via a secret manager or identity flow, never printed into portal/CI logs.
+- Actions produce an audit record: caller, action, approval, generated resource IDs, status.
+- Template version and source commit are recorded for future upgrades.
+- The system reports **actual status**; never report "success" when the cluster has not deployed or smoke tests have not passed.
+- Include timeouts and actionable error messages, such as `QUOTA_EXCEEDED` or `NAME_CONFLICT`.
 
-## 10. Ví dụ mô tả yêu cầu tạo service
+## 10. Example Service Creation Request Manifest
 
-Một API tự phục vụ có thể nhận manifest (schema minh họa, không phải định dạng bắt buộc của công cụ cụ thể):
+A self-service API can accept a manifest (illustrative schema, not a required format of a specific tool):
 
 ~~~yaml
 apiVersion: platform.example/v1
@@ -297,37 +297,37 @@ spec:
     mode: internal
 ~~~
 
-Nền tảng kiểm tra:
+The platform validates:
 
-1. `ownerTeam` có tồn tại trong hệ thống quản trị không?
-2. Caller có thuộc team và được tạo resource trong environment này không?
-3. `workloadType`/`runtime` có nằm trong supported catalog không?
-4. `tier` và quota có phù hợp chi phí không?
-5. Data classification có cho phép region/runtime đó không?
-6. Tên service/topic có va chạm hoặc vi phạm convention không?
-7. Có yêu cầu approval nếu target là production hoặc tài nguyên đắt/nhạy cảm không?
-8. Dependency và ownership có tạo sự phụ thuộc hoặc quyền truy cập không hợp lệ không?
+1. Does `ownerTeam` exist in the governance system?
+2. Does the caller belong to the team and have permission to create resources in this environment?
+3. Are `workloadType`/`runtime` in the supported catalog?
+4. Do `tier` and quota fit within cost limits?
+5. Does data classification allow that region/runtime?
+6. Does the service/topic name collide or violate conventions?
+7. Is approval required if the target is production or an expensive/sensitive resource?
+8. Do dependencies and ownership create invalid dependencies or access permissions?
 
-Sau khi validate, hệ thống tạo các tài nguyên và trả lại references, không nhúng credentials vào response. Input phải có schema, type constraints, giới hạn độ dài và versioning; không cho phép user chèn Kubernetes YAML tùy ý với quyền vượt kiểm soát.
+After validation, the system creates the resources and returns references without embedding credentials in the response. Input must have a schema, type constraints, length limits, and versioning; do not allow users to inject arbitrary Kubernetes YAML with escalated privileges.
 
-## 11. Service catalog và discoverability
+## 11. Service Catalog and Discoverability
 
-Không chỉ tạo mới; developer còn phải tìm được **service hiện có** để tránh xây trùng và biết cách tích hợp.
+Beyond creating new ones, developers must also find **existing services** to avoid duplicate builds and know how to integrate.
 
-Một service catalog có thể mô tả:
+A service catalog can describe:
 
-- Service ID, tên hiển thị, domain và business capability.
-- Team owner, contact, on-call, escalation.
-- Repository, API documentation và schema registry references.
-- Runtime, môi trường triển khai, maturity/lifecycle.
-- Upstream/downstream dependencies và dữ liệu sở hữu.
+- Service ID, display name, domain, and business capability.
+- Owner team, contact, on-call, escalation.
+- Repository, API documentation, and schema registry references.
+- Runtime, deployment environments, maturity/lifecycle.
+- Upstream/downstream dependencies and owned data.
 - SLO/SLI, dashboards, alerts, runbooks.
-- Bản release đang chạy và deployment health.
+- Currently running release and deployment health.
 - Data classification, security controls, compliance profile.
-- Cost center hoặc cost allocation tags.
-- Bằng chứng service được tạo từ template nào và version nào.
+- Cost center or cost allocation tags.
+- Evidence of which template and version created the service.
 
-### Ví dụ descriptor khái niệm
+### Conceptual Descriptor Example
 
 ~~~yaml
 service:
@@ -354,47 +354,47 @@ service:
     deploymentProfile: critical
 ~~~
 
-Đây là descriptor minh họa, không phải YAML đặc thù của Backstage hoặc Kubernetes. Với công cụ catalog cụ thể, dùng schema và định danh thật theo phiên bản.
+This is an illustrative descriptor, not YAML specific to Backstage or Kubernetes. For a concrete catalog tool, use its actual versioned schema and identifiers.
 
-### Catalog phải có owner và cập nhật được
+### The Catalog Must Have Owners and Stay Up to Date
 
-Một catalog được tạo khi onboarding rồi không được cập nhật có thể gây hại: người trực đã đổi, endpoint ngừng dùng, SLO chưa theo phiên bản hiện tại. Ưu tiên đồng bộ metadata từ repository, CI/CD, registry, IAM và monitoring **khi nguồn dữ liệu đủ tin cậy**, thay vì bắt developer điền thủ công những thông tin có thể tự lấy.
+A catalog created during onboarding and never updated can be harmful: on-call rotations change, endpoints are deprecated, SLOs fall out of sync with the current version. Prefer syncing metadata from repositories, CI/CD, registries, IAM, and monitoring **when the data source is authoritative**, rather than forcing developers to manually enter information that can be automatically collected.
 
-Không cho người dùng tự sửa `ownerTeam` của service production trong portal để trốn trách nhiệm; thay owner cần có cơ chế xác minh và bàn giao.
+Do not let users arbitrarily edit `ownerTeam` on a production service in the portal to evade accountability; ownership transfers require a verification and handover mechanism.
 
-## 12. Tài liệu là một phần của giao diện sản phẩm
+## 12. Documentation Is Part of the Product Surface
 
-Một self-service API thiếu ví dụ, limitations và cách sửa lỗi vẫn tạo support tickets. Developer documentation nên được tổ chức theo **user journey**, không chỉ liệt kê tất cả nút của portal.
+A self-service API lacking examples, limitations, and troubleshooting instructions still generates support tickets. Developer documentation should be organized by **user journey**, not just listing every portal button.
 
-Tối thiểu mỗi năng lực nên có:
+At minimum, each capability should include:
 
-1. **Quickstart:** từ trạng thái chưa có gì đến kết quả nhỏ nhưng hoạt động.
-2. **When to use:** điều kiện sử dụng và giới hạn được hỗ trợ.
-3. **Inputs/outputs:** schema, defaults, ví dụ hợp lệ.
-4. **Security:** identity, quyền, nơi lưu secret và dữ liệu.
-5. **Error handling:** nguyên nhân lỗi, self-diagnostics, retry/cleanup.
-6. **Lifecycle:** nâng phiên bản, xóa, restore, rotate, scale.
-7. **SLO/support:** trạng thái service, kênh hỗ trợ và escalation.
-8. **Advanced path:** cách vượt abstraction khi trường hợp đặc biệt hợp lệ.
-9. **Changelog:** thay đổi breaking/deprecation và migration instructions.
+1. **Quickstart:** from zero to a small but working result.
+2. **When to use:** usage conditions and supported limits.
+3. **Inputs/outputs:** schema, defaults, valid examples.
+4. **Security:** identity, permissions, where secrets and data are stored.
+5. **Error handling:** failure causes, self-diagnostics, retry/cleanup.
+6. **Lifecycle:** version upgrades, deletion, restore, rotation, scaling.
+7. **SLO/support:** service status, support channels, and escalation.
+8. **Advanced path:** how to bypass or extend the abstraction for valid special cases.
+9. **Changelog:** breaking/deprecation changes and migration instructions.
 
-Một quickstart tốt xác minh hành trình đầy đủ, không chỉ hướng dẫn chạy lệnh tạo repo. Developer nên nhìn thấy service mới trên catalog, build xanh, endpoint health trả kết quả đúng và dashboard đã xuất hiện.
+A good quickstart verifies the full journey, not just running a command to create a repo. Developers should see the new service in the catalog, a green build, a health endpoint returning the expected result, and a dashboard appearing.
 
-## 13. Nền tảng cung cấp API, CLI, portal hay cả ba?
+## 13. Should the Platform Provide an API, CLI, Portal, or All Three?
 
-Các bề mặt dùng chung không thay thế nhau hoàn toàn:
+Shared surfaces do not fully replace each other:
 
-| Bề mặt | Lợi thế | Giới hạn |
+| Surface | Advantages | Limitations |
 |---|---|---|
-| **Portal** | Dễ khám phá, tổng hợp thông tin và trạng thái | Dễ biến thành nhiều form phức tạp hoặc click ops |
-| **CLI** | Nhanh trong terminal, dễ script | Cần phân phối phiên bản, docs, xử lý credentials và error output |
-| **API** | Có thể tự động hóa, tích hợp IDE/CI/ChatOps | Cần contract, idempotency, authz, lifecycle và backward compatibility |
-| **GitOps pull request** | Review/audit rõ, reconcile desired state | Không luôn phù hợp cho hành động tức thời hoặc quy trình nhiều giai đoạn |
-| **IDE integration** | Giảm chuyển ngữ cảnh cho developer | Phải bảo đảm phù hợp API và quyền của platform |
+| **Portal** | Easy discovery, aggregates information and status | Can easily turn into complex forms or click-ops |
+| **CLI** | Fast in terminal, easy to script | Requires version distribution, docs, credential handling, and error output |
+| **API** | Automatable, integrates with IDE/CI/ChatOps | Requires contracts, idempotency, authz, lifecycle, and backward compatibility |
+| **GitOps pull request** | Clear review/audit, reconciles desired state | Not always suitable for immediate actions or multi-stage workflows |
+| **IDE integration** | Reduces developer context switching | Must align with platform APIs and permissions |
 
-Một kiến trúc hợp lý là **cùng một backend workflow và policy** cho portal, CLI và API. Nếu portal thực hiện một đường tạo namespace riêng và CLI dùng script khác, quy tắc quyền dễ lệch.
+A sensible architecture uses **the same backend workflow and policy** for the portal, CLI, and API. If the portal implements one namespace creation path and the CLI runs a different script, permission rules easily drift.
 
-Ví dụ:
+Example:
 
 ~~~text
 Portal ----\
@@ -403,16 +403,16 @@ CI/GitOps --/                         |
                                       +--> Audit / Status / Events
 ~~~
 
-API nên hỗ trợ request ID và idempotency key cho các thao tác tạo resource để retry network không vô tình tạo trùng database hoặc namespace.
+The API should support request IDs and idempotency keys for resource-creation operations so network retries do not accidentally create duplicate databases or namespaces.
 
-## 14. Control plane và data plane
+## 14. Control Plane and Data Plane
 
-Một lỗi thiết kế thường thấy là buộc mọi request người dùng chạy qua portal/backend platform. Cần phân biệt:
+A common design mistake is forcing all user requests through the platform portal/backend. We must distinguish:
 
-- **Control plane:** khai báo, cấp phát, áp policy, quản lý lifecycle và trạng thái tài nguyên.
-- **Data plane:** request của khách hàng thực sự đi qua microservice, database, cache, broker và network runtime.
+- **Control plane:** declaring, provisioning, enforcing policy, managing resource lifecycle and status.
+- **Data plane:** actual customer requests flowing through microservices, databases, caches, brokers, and the network runtime.
 
-Ví dụ:
+Example:
 
 ~~~text
 CONTROL PLANE
@@ -425,37 +425,37 @@ DATA PLANE
 Customer -> Gateway -> Order Service -> Database / Broker
 ~~~
 
-Nếu portal down, microservices production nên tiếp tục phục vụ theo thiết kế. Portal outage có thể làm chậm việc tạo mới hoặc deploy, nhưng không nên tự làm critical request path ngừng hoạt động nếu không có lý do kiến trúc cụ thể.
+If the portal goes down, production microservices should continue serving by design. A portal outage may slow down creating new services or deploying, but should not inherently take down critical request paths without a specific architectural reason.
 
-Control plane cần có HA, backup và khôi phục nhưng mục tiêu SLO khác data plane. Cần đặc biệt cẩn trọng với platform policy proxy hoặc dynamic config nằm trong từng request; nếu nó lỗi có thể ảnh hưởng dịch vụ ngay.
+The control plane needs HA, backups, and recovery, but with different SLO targets from the data plane. Be especially careful with platform policy proxies or dynamic config sitting on every request; if they fail, they can immediately impact live services.
 
-## 15. Ranh giới trách nhiệm: platform team và service teams
+## 15. Responsibility Boundaries: Platform Team vs. Service Teams
 
-Mô hình **“you build it, you run it”** và platform engineering không mâu thuẫn khi trách nhiệm được định nghĩa rõ.
+The **"you build it, you run it"** model and platform engineering do not conflict when responsibilities are clearly defined.
 
-| Phạm vi | Platform team | Service team |
+| Scope | Platform team | Service team |
 |---|---|---|
-| Cluster/runtime nền | Vận hành hoặc cung cấp contract năng lực được hỗ trợ | Sử dụng trong profile/quota hợp lệ |
-| Service template | Xây, version, kiểm thử và bảo trì template | Chọn, tùy biến business code và cập nhật dependency của service |
-| CI/CD capability | Cung cấp runner, workflow primitives, signing/policy | Sở hữu test coverage và release của service |
-| Workload identity | Cung cấp cơ chế tin cậy, policy và lifecycle | Khai báo quyền cần thiết, không dùng sai credentials |
-| Database provisioning | Tạo/vận hành hạ tầng theo profile | Sở hữu schema, query, migration và data correctness, trừ khi đã thỏa thuận khác |
-| Observability | Cung cấp pipeline và mẫu dashboard/alerts | Định nghĩa domain SLI, quan sát service và xử lý lỗi code |
-| SLO nền tảng | Định nghĩa availability của provisioning/delivery/runtime capabilities | Định nghĩa SLO của API/business operation |
-| Cost policy | Cung cấp quota, tagging, dashboards và budgets | Chọn tài nguyên phù hợp, xử lý chi phí của workload |
-| Incident | Khôi phục năng lực nền, phối hợp cross-service | Khôi phục hành vi service, xác minh dữ liệu/side effects |
+| Base cluster/runtime | Operate or provide supported capacity contract | Consume within valid profile/quota |
+| Service template | Build, version, test, and maintain templates | Select, customize business code, and update service dependencies |
+| CI/CD capability | Provide runners, workflow primitives, signing/policy | Own test coverage and service releases |
+| Workload identity | Provide trust mechanism, policy, and lifecycle | Declare needed permissions, avoid misusing credentials |
+| Database provisioning | Provision/operate infrastructure per profile | Own schema, queries, migrations, and data correctness unless agreed otherwise |
+| Observability | Provide pipeline and dashboard/alert templates | Define domain SLIs, observe service, and fix code bugs |
+| Platform SLOs | Define availability of provisioning/delivery/runtime capabilities | Define SLOs of APIs/business operations |
+| Cost policy | Provide quotas, tagging, dashboards, and budgets | Choose appropriate resources, manage workload cost |
+| Incidents | Restore foundational capabilities, coordinate cross-service | Restore service behavior, verify data/side effects |
 
-Bảng là mô hình mẫu. Khi dùng managed database hay SaaS, trách nhiệm engine/backup có thể nằm ở provider; ownership phải được mô tả theo contract thực tế, không tự suy đoán.
+This table is a sample model. When using managed databases or SaaS, engine/backup responsibilities may lie with the provider; ownership must be documented according to the actual contract, not assumed.
 
-### 15.1. Nên tránh “đẩy việc” dưới tên self-service
+### 15.1. Avoid "Shifting Work" Under the Name of Self-Service
 
-Platform chỉ đưa một file Terraform dài cho developer rồi tuyên bố “tự phục vụ” có thể chỉ chuyển việc hạ tầng xuống đội sản phẩm. Một golden path đúng phải giảm các quyết định không liên quan đến business, trong khi vẫn cho service team khả năng quan sát và xử lý khi lỗi.
+A platform that merely hands a long Terraform file to developers and declares "self-service" may just be pushing infrastructure work onto product teams. A proper golden path reduces decisions unrelated to business logic while still giving service teams visibility and control to troubleshoot failures.
 
-Ngược lại, nếu platform team phải duyệt mỗi thay đổi application code, đó là dấu hiệu platform đang chặn autonomy. Hai nhóm cần thương lượng ranh giới tự chủ và guardrails phù hợp.
+Conversely, if the platform team has to approve every application code change, that is a sign the platform is blocking autonomy. Both sides need to negotiate appropriate autonomy boundaries and guardrails.
 
-## 16. Self-service provisioning: quy trình chứ không chỉ nút bấm
+## 16. Self-Service Provisioning: A Workflow, Not Just a Button
 
-Một workflow cấp tài nguyên thường có nhiều bước không nguyên tử:
+A resource provisioning workflow typically involves multiple non-atomic steps:
 
 ~~~text
 Request
@@ -485,18 +485,18 @@ Register ownership / catalog
 Return references & operation status
 ~~~
 
-Vấn đề thực tế:
+Real-world issues:
 
-- API timeouts nhưng Terraform đã tạo resource.
-- Người dùng bấm “Create” hai lần.
-- Database tạo thành công nhưng cấp quyền thất bại.
-- Resource có nhưng chưa route network.
-- Đã tạo quyền quá rộng rồi không rollback khi provisioning fail.
-- Controller nhận request v1 nhưng template v2 vừa được nâng cấp.
+- API times out, but Terraform already created the resource.
+- User clicks "Create" twice.
+- Database is created successfully, but permission assignment fails.
+- Resource exists, but network routing is not yet configured.
+- Overly broad permissions were created and not rolled back when provisioning failed.
+- Controller receives a v1 request right as template v2 is upgraded.
 
-Giải pháp: idempotency key, operation ID, state machine bền vững, reconciliation, deadline, resource tags, ownership, retry có giới hạn và cơ chế cleanup/compensation. Không ghi `SUCCESS` trước khi kiểm tra đủ các hậu điều kiện theo contract.
+Solutions: idempotency keys, operation IDs, durable state machines, reconciliation, deadlines, resource tags, ownership, bounded retries, and cleanup/compensation mechanisms. Never record `SUCCESS` before verifying all postconditions per the contract.
 
-### 16.1. Trạng thái một workflow
+### 16.1. Workflow States
 
 ~~~text
 REQUESTED -> VALIDATING -> APPROVED? -> PROVISIONING
@@ -514,13 +514,13 @@ REQUESTED -> VALIDATING -> APPROVED? -> PROVISIONING
                               REGISTERED            RECONCILE
 ~~~
 
-State machine chỉ minh họa. Trạng thái bị lỗi phải có mã nguyên nhân, khả năng retry an toàn hoặc hướng dẫn dọn tài nguyên. Người dùng cần xem được operation history thay vì chỉ một spinner không kết thúc.
+This state machine is illustrative. Failed states must carry a reason code, safe retry capability, or resource cleanup instructions. Users need to view operation history rather than an endless spinner.
 
-## 17. Templates phải có tests và vòng đời
+## 17. Templates Must Have Tests and a Lifecycle
 
-Service template là một dependency kỹ thuật, không phải đoạn mã mẫu được copy rồi bỏ quên.
+A service template is a technical dependency, not sample code copied and forgotten.
 
-Ví dụ cấu trúc Java HTTP service:
+Example Java HTTP service structure:
 
 ~~~text
 inventory-reservation/
@@ -543,36 +543,36 @@ inventory-reservation/
     └── service.yaml
 ~~~
 
-Một template đáng dùng thường được kiểm tra:
+A reliable template is typically tested to ensure:
 
-- Scaffold tạo repository hợp lệ với tên/owner khác nhau.
-- Project compile và unit test pass.
-- Container build reproducible và không chạy với quyền không cần thiết.
-- Health/readiness và graceful shutdown hoạt động.
-- Correlation/trace context và structured logging được cấu hình an toàn.
-- Secret không nằm trong code hoặc CI logs.
-- Deployment có labels, resource requests/limits và rollout policy phù hợp.
-- Pipeline chạy cả policy checks và contract tests theo workload.
-- Dashboard/alerts có owner và SLI mặc định hữu ích.
-- Documentation và runbook link không bị hỏng.
+- Scaffolding creates a valid repository with different names/owners.
+- The project compiles and unit tests pass.
+- Container builds are reproducible and do not run with unnecessary privileges.
+- Health/readiness and graceful shutdown work.
+- Correlation/trace context and structured logging are configured safely.
+- Secrets are absent from code and CI logs.
+- Deployments have appropriate labels, resource requests/limits, and rollout policies.
+- The pipeline runs both policy checks and workload-specific contract tests.
+- Dashboards/alerts have owners and useful default SLIs.
+- Documentation and runbook links are not broken.
 
-### Nâng template sau khi đã tạo hàng trăm service
+### Upgrading Templates After Hundreds of Services Have Been Created
 
-Một khó khăn lớn là **template drift**. Khi phiên bản template mới có security fix, không thể chỉ sửa template repository và coi mọi service cũ đã được vá. Cần:
+A major challenge is **template drift**. When a new template version contains a security fix, you cannot just update the template repository and assume all existing services are patched. You need to:
 
-1. Lưu template ID/version trong catalog.
-2. Biết service nào còn dùng cấu hình/pipeline đã lỗi thời.
-3. Ưu tiên các security-critical controls có thể áp tập trung qua admission/policy.
-4. Cung cấp migration PR hoặc codemod khi cần cập nhật code/template.
-5. Có changelog, compatibility window và deprecation deadline.
-6. Đo adoption và lỗi migration.
-7. Cho teams biết thay đổi nào là bắt buộc, thay đổi nào tùy chọn.
+1. Store template ID/version in the catalog.
+2. Know which services still use outdated configurations/pipelines.
+3. Prioritize security-critical controls that can be enforced centrally via admission/policy.
+4. Provide migration PRs or codemods when code/template updates are required.
+5. Maintain a changelog, compatibility window, and deprecation deadline.
+6. Measure adoption and migration errors.
+7. Inform teams which changes are mandatory and which are optional.
 
-Không tự sửa hàng trăm repository production mà thiếu test, ownership và rollback; self-service upgrade path cũng cần kiểm soát phát hành.
+Do not mass-modify hundreds of production repositories without tests, ownership, and rollback; self-service upgrade paths also need controlled rollouts.
 
-## 18. CI/CD như một năng lực nền tảng
+## 18. CI/CD as a Platform Capability
 
-Một golden path có thể có pipeline tiêu chuẩn:
+A golden path can provide a standard pipeline:
 
 ~~~text
 Pull Request
@@ -580,7 +580,7 @@ Pull Request
   -> static analysis + secret scan
   -> contract tests
   -> build artifact
-  -> SBOM / provenance / signature theo policy
+  -> SBOM / provenance / signature per policy
   -> integration smoke tests
   -> deploy development
   -> staging verification
@@ -589,42 +589,42 @@ Pull Request
   -> release record
 ~~~
 
-Platform team có thể cung cấp reusable workflow, runner pool, artifact registry, identity federation và deployment controller. Service team sở hữu test cases của domain, compatibility với consumer và quyết định phát hành theo policy.
+The platform team can provide reusable workflows, runner pools, artifact registries, identity federation, and deployment controllers. Service teams own domain test cases, consumer compatibility, and release decisions within policy.
 
-### Điểm quan trọng
+### Key Points
 
-- **Build một lần, promote cùng artifact.** Dùng image digest bất biến.
-- **Không cấp production admin credentials cho job build** nếu job chỉ cần compile.
-- **Deploy identity khác runtime identity.** CI có quyền phù hợp với môi trường.
-- **Có concurrency control.** Hai rollout không đè nhau trên cùng service.
-- **Có rollback/abort.** “Deploy successful” chỉ là một bước, chưa chứng minh business flow hoạt động.
-- **Không bypass policy vì nhanh.** Emergency path cần owner, evidence và audit.
-- **Giữ đường thoát.** Với workload đặc thù, cho phép pipeline extension có kiểm soát.
+- **Build once, promote the same artifact.** Use immutable image digests.
+- **Do not grant production admin credentials to build jobs** if the job only needs to compile.
+- **Separate deploy identity from runtime identity.** CI holds permissions scoped to the target environment.
+- **Enforce concurrency control.** Two rollouts must not overwrite each other on the same service.
+- **Support rollback/abort.** "Deploy successful" is only one step; it does not prove business flows work.
+- **Do not bypass policy for speed.** Emergency paths need an owner, evidence, and audit.
+- **Keep an escape hatch.** For specialized workloads, allow controlled pipeline extensions.
 
-Nền tảng nên cung cấp **khả năng delivery** (deploy/rollback/observe) chứ không chỉ một file YAML CI làm mẫu.
+The platform should provide **delivery capabilities** (deploy/rollback/observe), not just a sample CI YAML file.
 
-## 19. Guardrails: tự chủ trong ranh giới quản trị
+## 19. Guardrails: Autonomy Within Governed Boundaries
 
-Đặt mọi quyết định vào approval thủ công sẽ làm chậm delivery. Cho mọi developer quyền quản trị mọi resource lại tạo rủi ro lớn. Guardrails là các quy tắc được nhúng vào workflow và runtime.
+Putting every decision behind manual approval slows delivery. Giving every developer admin access to every resource creates massive risk. Guardrails are rules embedded into workflows and runtimes.
 
-Các nhóm guardrails:
+Guardrail categories:
 
-| Nhóm | Ví dụ |
+| Category | Examples |
 |---|---|
-| **Identity & access** | Caller thuộc team owner; workload identity riêng; role tối thiểu |
-| **Security** | Image source được tin cậy, non-root, TLS, secret manager, policy admission |
-| **Reliability** | Health checks, resource requests, rollout budget, SLO/alerts |
+| **Identity & access** | Caller belongs to owner team; dedicated workload identity; least-privilege roles |
+| **Security** | Trusted image sources, non-root, TLS, secret manager, admission policy |
+| **Reliability** | Health checks, resource requests, rollout budgets, SLOs/alerts |
 | **Cost** | Namespace quotas, database tier allowlist, budget tags, idle cleanup |
-| **Data** | Region theo classification, encryption, backup, retention, access audit |
-| **Networking** | Approved ingress, egress destinations, DNS, service-to-service policy |
-| **Compliance** | Approval cho dữ liệu nhạy cảm, record thay đổi và evidence |
-| **Lifecycle** | Owner bắt buộc, expiry cho preview, policy deprecation và cleanup |
+| **Data** | Region per classification, encryption, backup, retention, access audit |
+| **Networking** | Approved ingress, egress destinations, DNS, service-to-service policies |
+| **Compliance** | Approvals for sensitive data, change records, and evidence |
+| **Lifecycle** | Mandatory owner, expiry for previews, deprecation policy, and cleanup |
 
-Tự phục vụ có kiểm soát nghĩa là một yêu cầu hợp lệ **qua nhanh**, yêu cầu không hợp lệ **bị từ chối sớm với lý do rõ**, yêu cầu ngoại lệ **đi qua quy trình có chủ sở hữu**.
+Governed self-service means valid requests **pass quickly**, invalid requests **fail early with clear reasons**, and exception requests **go through an accountable process**.
 
-### 19.1. Policy-as-code
+### 19.1. Policy-as-Code
 
-Các quy tắc có thể được kiểm tra trong CI, admission controller hoặc workflow API. Ví dụ chính sách khái niệm:
+Rules can be checked in CI, admission controllers, or workflow APIs. Conceptual policy example:
 
 ~~~text
 IF environment = production:
@@ -649,19 +649,19 @@ IF wildcard_cluster_permissions requested:
     DENY unless formally approved exception
 ~~~
 
-Đây là pseudocode, không phải cú pháp OPA/Rego hay một policy engine thực tế. Các conditions cần được kiểm thử bằng những manifest hợp lệ và cố ý vi phạm, đồng thời có policy version/audit.
+This is pseudocode, not actual OPA/Rego or policy engine syntax. Conditions must be tested against both valid and intentionally violating manifests, with policy versioning and audit trails.
 
-## 20. Không dùng “security by ticket”
+## 20. Avoid "Security by Ticket"
 
-Giả sử developer muốn service đọc một object trong storage. Một cách tốn công:
+Suppose a developer wants a service to read an object in storage. A high-friction approach:
 
 ~~~text
 Developer -> ticket -> platform operator
           -> cloud console -> shared service key
-          -> gửi key qua chat -> developer cấu hình
+          -> send key over chat -> developer configures it
 ~~~
 
-Một cách self-service có kiểm soát:
+A governed self-service approach:
 
 ~~~text
 Developer -> self-service request
@@ -672,48 +672,48 @@ Developer -> self-service request
           -> log audit and policy version
 ~~~
 
-Tập trung vào **quyền hạn được cấp**, không cung cấp access key dài hạn cho mọi Pod. Nếu cloud hỗ trợ OIDC/workload identity, dùng token ngắn hạn với audience/subject/scope phù hợp. Không coi Kubernetes ServiceAccount tự động có cloud IAM permission nếu chưa thiết lập trust policy.
+Focus on **granted permissions**, not issuing long-lived access keys to every Pod. If the cloud supports OIDC/workload identity, use short-lived tokens with appropriate audience/subject/scope. Do not assume a Kubernetes ServiceAccount automatically carries cloud IAM permissions without configuring a trust policy.
 
-Một platform team nên làm việc với Security để **chuẩn hóa phần có thể tự động**, thay vì gom mọi yêu cầu về một người có quyền root.
+A platform team should work with Security to **standardize what can be automated**, rather than funneling every request through someone with root privileges.
 
-## 21. Secrets và cấu hình dưới dạng dịch vụ tự phục vụ
+## 21. Secrets and Configuration as Self-Service
 
-Một workload có thể cần DB credential, API token, certificate hoặc signing key. Golden path nên:
+A workload may need a DB credential, API token, certificate, or signing key. The golden path should:
 
-1. Phân loại giá trị cần cấp là secret hay non-secret.
-2. Chọn cơ chế: secret manager, workload identity, managed identity hoặc Kubernetes Secret theo policy.
-3. Cấp quyền theo đúng workload/environment.
-4. Giữ secret ngoài Git, build logs và portal response.
-5. Thiết kế rotation, expiry, revocation và audit.
-6. Cho phép developer xem **trạng thái/reference/version** mà không lộ giá trị.
-7. Có hướng dẫn xử lý thiếu key, IAM denied, token refresh failure.
-8. Kiểm thử rằng secret không chảy vào log/trace/baggage.
+1. Classify values to provision as secret or non-secret.
+2. Choose the mechanism: secret manager, workload identity, managed identity, or Kubernetes Secret per policy.
+3. Grant permissions scoped to the exact workload/environment.
+4. Keep secrets out of Git, build logs, and portal responses.
+5. Design rotation, expiry, revocation, and audit.
+6. Allow developers to view **status/reference/version** without exposing the raw value.
+7. Provide troubleshooting guides for missing keys, IAM denials, and token refresh failures.
+8. Verify that secrets do not leak into logs, traces, or baggage.
 
-Self-service không nghĩa portal hiển thị raw secret của production. Một user có quyền deploy không nhất thiết có quyền xem credential. Dùng separation of duties để người tạo cấu hình, người cấp quyền và runtime identity không tự động có mọi quyền giống nhau.
+Self-service does not mean the portal displays raw production secrets. A user allowed to deploy does not necessarily have permission to read credentials. Use separation of duties so the config author, permission granter, and runtime identity do not automatically share identical privileges.
 
-### 21.1. Sự khác biệt giữa env và volume
+### 21.1. Difference Between Env Vars and Volumes
 
-Kubernetes Secret dùng dưới dạng environment variable không tự cập nhật trong process khi object thay đổi; Pod thường cần rollout/restart. Mounted Secret/ConfigMap volume có thể cập nhật theo cơ chế eventual update, nhưng ứng dụng phải reload và mount `subPath` có ngoại lệ. Platform cần cung cấp rotation workflow phù hợp, không tuyên bố “đã update secret manager” là mọi app lập tức dùng credential mới.
+Kubernetes Secrets injected as environment variables do not automatically update inside a running process when the object changes; Pods typically need a rollout/restart. Mounted Secret/ConfigMap volumes can receive eventual updates, though the application must reload them, and `subPath` mounts are an exception. The platform must provide an appropriate rotation workflow rather than claiming "the secret manager was updated" means all apps immediately use the new credential.
 
-## 22. Observability có sẵn ngay từ ngày đầu
+## 22. Built-in Observability from Day One
 
-Nếu một service được scaffold mà không có health checks, dashboards và tracing, nhóm sẽ phải bổ sung sau khi có sự cố. Platform có thể cung cấp defaults:
+If a service is scaffolded without health checks, dashboards, and tracing, teams end up adding them after an incident. The platform can provide defaults:
 
-- OpenTelemetry instrumentation/profile theo runtime.
-- Structured logging với trace correlation và redaction.
-- Metrics HTTP/gRPC/message processing và resource saturation.
-- Base dashboards theo service/version/environment.
-- Alert rules dùng SLO và dependency health.
-- Runbook template, links trong service catalog.
-- Release/config annotations trên dashboard.
-- Quy trình truy xuất log/trace theo team với RBAC.
-- Retention và sampling policy theo data classification.
+- Runtime-specific OpenTelemetry instrumentation/profile.
+- Structured logging with trace correlation and redaction.
+- HTTP/gRPC/message processing and resource saturation metrics.
+- Base dashboards broken down by service/version/environment.
+- Alert rules using SLOs and dependency health.
+- Runbook templates and links in the service catalog.
+- Release/config annotations on dashboards.
+- Per-team log/trace access workflows with RBAC.
+- Retention and sampling policies per data classification.
 
-Nhưng platform không thể tự biết business correctness của mọi service. Service team phải định nghĩa những tín hiệu như **orders completed, payments reconciled, inventory reservations valid** và mục tiêu SLO của luồng mình sở hữu.
+However, the platform cannot automatically know the business correctness of every service. Service teams must define signals such as **orders completed, payments reconciled, inventory reservations valid** and the SLO targets for the flows they own.
 
-### 22.1. Tránh metric “đẹp” nhưng không giúp vận hành
+### 22.1. Avoid "Pretty" Metrics That Don't Help Operations
 
-Một dashboard CPU xanh không chứng minh checkout hoạt động. Cần đo cả:
+A green CPU dashboard does not prove checkout works. You must also measure:
 
 ~~~text
 HTTP success ratio
@@ -725,53 +725,53 @@ data integrity / idempotency failures
 deployment health by version
 ~~~
 
-Platform cung cấp instrumentation và cơ chế query; service team cung cấp định nghĩa business-specific và xử lý suy giảm. Metadata labels không nên chứa user ID, email, raw URL hoặc secret.
+The platform provides instrumentation and query mechanisms; service teams provide business-specific definitions and handle degradations. Metadata labels must not contain user IDs, emails, raw URLs, or secrets.
 
-## 23. SLO của sản phẩm nền tảng
+## 23. Platform Product SLOs
 
-Nếu self-service API tạo database lỗi trong giờ làm việc, nhiều teams có thể bị chặn. Bản thân platform là một sản phẩm vận hành và cần SLO.
+If the self-service API to create a database fails during work hours, many teams can be blocked. The platform itself is an operational product and requires SLOs.
 
-Ví dụ các chỉ số:
+Example indicators:
 
-| Năng lực | SLI minh họa |
+| Capability | Illustrative SLI |
 |---|---|
-| Service provisioning | Tỷ lệ request hợp lệ hoàn tất trong thời hạn |
-| Deployment controller | Tỷ lệ thao tác deploy hợp lệ được xử lý đúng |
-| Artifact registry | Read/write availability và latency |
-| Secrets integration | Tỷ lệ cấp/refresh credential thành công |
-| Developer portal | Availability và thời gian phản hồi của các workflow trọng yếu |
-| Policy evaluation | Tỷ lệ quyết định chính xác/đầy đủ và latency |
-| Catalog | Độ mới metadata, tỷ lệ service có owner hợp lệ |
-| Documentation | Tỷ lệ quickstart pass trong môi trường kiểm chứng |
-| Support | Time to first meaningful response, resolution time theo priority |
+| Service provisioning | Percentage of valid requests completed within deadline |
+| Deployment controller | Percentage of valid deploy operations handled properly |
+| Artifact registry | Read/write availability and latency |
+| Secrets integration | Success rate of credential issuance/refresh |
+| Developer portal | Availability and response time of critical workflows |
+| Policy evaluation | Accuracy/completeness of decisions and latency |
+| Catalog | Metadata freshness, percentage of services with valid owners |
+| Documentation | Percentage of quickstarts passing in a verification environment |
+| Support | Time to first meaningful response, resolution time by priority |
 
-Mục tiêu không nhất thiết giống SLO của dịch vụ kinh doanh. Ví dụ portal chưa sẵn sàng trong 5 phút có thể không làm checkout production ngừng hoạt động, nhưng gây trễ việc khắc phục sự cố nếu portal là đường duy nhất mở rollback.
+Targets do not need to match business service SLOs. For example, a portal being unavailable for 5 minutes might not halt production checkout, but it delays incident recovery if the portal is the only way to trigger a rollback.
 
-### Tách control plane và runtime dependencies
+### Decoupling the Control Plane and Runtime Dependencies
 
-Một nguyên tắc tốt là runtime service không phụ thuộc đồng bộ vào portal cho mọi request. Nếu platform control plane tạm unavailable, những service đã được triển khai nên tiếp tục phục vụ khi có thể; cũng cần có đường break-glass có audit để khôi phục service nếu control plane chính bị lỗi.
+A good principle is that runtime services do not synchronously depend on the portal for every request. If the platform control plane is temporarily unavailable, already-deployed services should keep serving where possible; there must also be an audited break-glass path to recover services if the primary control plane fails.
 
-## 24. Day-2 operations: nền tảng không kết thúc ở “Create”
+## 24. Day-2 Operations: The Platform Doesn't End at "Create"
 
-Khởi tạo service chỉ là một phần rất nhỏ trong vòng đời. Nền tảng phải xử lý hoặc hỗ trợ:
+Initializing a service is only a tiny part of its lifecycle. The platform must handle or support:
 
-- Nâng runtime và dependency.
-- Thay cấu hình theo môi trường.
-- Xoay secret/certificate.
-- Scale replicas và resource limits.
-- Tạo replica/read-only database hoặc thay storage tier.
-- Thêm topic/queue, permission hoặc endpoint.
-- Mở/đóng feature flag, canary rollout và rollback.
-- Debug lỗi readiness, image pull, DNS, IAM, connection pool.
-- Nâng Kubernetes cluster, API deprecations và runtime images.
-- Restore backup, failover và disaster recovery drill.
-- Di chuyển service sang team owner khác.
-- Sunset/decommission service và dữ liệu.
-- Xem chi phí, quota, risk và trạng thái compliance.
+- Upgrading runtimes and dependencies.
+- Changing per-environment configuration.
+- Rotating secrets/certificates.
+- Scaling replicas and resource limits.
+- Creating read-only database replicas or changing storage tiers.
+- Adding topics/queues, permissions, or endpoints.
+- Toggling feature flags, canary rollouts, and rollbacks.
+- Debugging readiness, image pull, DNS, IAM, and connection pool errors.
+- Upgrading Kubernetes clusters, API deprecations, and runtime images.
+- Backup restores, failovers, and disaster recovery drills.
+- Transferring a service to another owner team.
+- Sunsetting/decommissioning services and data.
+- Viewing costs, quotas, risks, and compliance status.
 
-Nếu portal chỉ có nút “Create Service” nhưng mọi thay đổi tiếp theo đều cần ticket, phần gánh nặng lớn vẫn tồn tại.
+If the portal only has a "Create Service" button while every subsequent change requires a ticket, the bulk of the burden remains.
 
-### 24.1. Một menu day-2 minh họa
+### 24.1. An Illustrative Day-2 Menu
 
 ~~~text
 My Services
@@ -788,75 +788,75 @@ My Services
       └── Request decommission
 ~~~
 
-Không phải thao tác nào cũng hoàn toàn tự động. Ví dụ xóa database production có thể yêu cầu backup, xác nhận chủ dữ liệu và approval nhiều bước. Điều quan trọng là workflow minh bạch, có trạng thái và không phụ thuộc giao tiếp không cấu trúc.
+Not every operation should be fully automatic. For example, deleting a production database may require a backup, data owner confirmation, and multi-step approval. What matters is that the workflow is transparent, stateful, and free from unstructured communication.
 
-## 25. Xây dựng service profiles thay vì vô số tham số thấp tầng
+## 25. Building Service Profiles Instead of Endless Low-Level Flags
 
-Developer không nên phải chọn từng cờ cấu hình hạ tầng nếu nhu cầu chung đã được đóng gói. Có thể cung cấp các **profiles**:
+Developers should not have to toggle every low-level infrastructure flag when common needs can be packaged. You can provide **profiles**:
 
-| Profile | Mô tả | Defaults gợi ý |
+| Profile | Description | Suggested defaults |
 |---|---|---|
-| `development-small` | Thử nghiệm, tài nguyên hạn chế | Quota nhỏ, TTL preview, log retention ngắn |
-| `standard-http` | API bình thường | Readiness, autoscaling, basic SLO, rollout mặc định |
-| `critical-http` | Luồng nghiệp vụ trọng yếu | Redundancy, policy rollback chặt hơn, SLO/alerts nâng cao |
-| `event-consumer` | Worker bất đồng bộ | Retry budget, idempotency, DLQ, queue lag SLI |
+| `development-small` | Experimentation, limited resources | Small quota, preview TTL, short log retention |
+| `standard-http` | Normal API | Readiness, autoscaling, basic SLO, default rollout |
+| `critical-http` | Critical business flow | Redundancy, stricter rollback policy, enhanced SLO/alerts |
+| `event-consumer` | Asynchronous worker | Retry budget, idempotency, DLQ, queue lag SLI |
 | `scheduled-job` | Batch/cron | Concurrency policy, retry, result retention, timeout |
-| `sensitive-data` | Xử lý dữ liệu nhạy cảm | Region restrictions, encryption, strict access, audit |
+| `sensitive-data` | Handles sensitive data | Region restrictions, encryption, strict access, audit |
 
-Một profile cần giải thích **đổi lấy điều gì**: `critical-http` có thể tăng chi phí vì nhiều replicas/zones, nhưng cung cấp khả năng chịu lỗi và SLO phù hợp. Profile không phải giấy chứng nhận rằng ứng dụng có thể chịu mọi lỗi; code, dependency và data design vẫn quan trọng.
+A profile must explain **the tradeoffs**: `critical-http` may increase costs due to multiple replicas/zones, while providing fault tolerance and suitable SLOs. A profile is not a guarantee that an application can survive every failure; code, dependencies, and data design still matter.
 
-Đừng cho người dùng 80 cờ Kubernetes thô nhưng gọi đó là “self-service đơn giản”. Với use case nâng cao, nên có **escape hatch** chính thức có kiểm soát hơn là giấu mọi chi tiết.
+Do not hand users 80 raw Kubernetes flags and call it "simple self-service". For advanced use cases, provide a formal, governed **escape hatch** rather than hiding all details.
 
-## 26. Nền tảng và microservice boundaries
+## 26. The Platform and Microservice Boundaries
 
-Platform có thể tạo common libraries/client SDK và service templates, nhưng không nên tạo ra một **distributed monolith** bằng cách bắt mọi microservice dùng chung một data model hoặc release schedule.
+A platform can provide common libraries/client SDKs and service templates, but must not create a **distributed monolith** by forcing every microservice onto a single shared data model or release schedule.
 
-Nguyên tắc:
+Principles:
 
-- Shared library nên tập trung cross-cutting concerns như tracing, auth client, config validation; không nhúng domain logic của nhiều nhóm.
-- Libraries có semantic versioning và migration path; tránh thay đổi breaking bắt buộc mọi service deploy đồng loạt.
-- Service catalog không biến thành cơ chế chia sẻ database trực tiếp.
-- Templates hỗ trợ REST, gRPC hoặc messaging, nhưng consumer/provider contracts vẫn thuộc service owners.
-- Shared gateway/mesh policy không thay thế application authorization.
-- Tránh coupling về runtime theo một platform API nằm trên mọi request nếu không cần.
-- Nền tảng cung cấp cách triển khai và vận hành, không sở hữu mọi business schema.
+- Shared libraries should focus on cross-cutting concerns like tracing, auth clients, and config validation; avoid embedding business domain logic across teams.
+- Libraries have semantic versioning and migration paths; avoid breaking changes that force all services to deploy simultaneously.
+- The service catalog must not turn into a mechanism for direct database sharing.
+- Templates support REST, gRPC, or messaging, while consumer/provider contracts remain owned by service teams.
+- Shared gateway/mesh policies do not replace application-level authorization.
+- Avoid runtime coupling via a platform API placed on every request path unnecessarily.
+- The platform provides deployment and operational tooling, not ownership of every business schema.
 
-Mục tiêu của microservices là khả năng phát triển và phát hành có mức độc lập phù hợp. Nền tảng giúp chuẩn hóa **cách vận hành** trong khi tôn trọng **ranh giới nghiệp vụ**.
+The goal of microservices is an appropriate degree of independent development and release. The platform standardizes **how services are operated** while respecting **business boundaries**.
 
-## 27. Quyết định build, buy hoặc tích hợp
+## 27. Build, Buy, or Integrate Decisions
 
-Không phải tổ chức nào cũng nên tự xây portal, secret manager, CI system, service mesh và observability stack.
+Not every organization should build its own portal, secret manager, CI system, service mesh, and observability stack from scratch.
 
-### Cân nhắc trước khi tự xây
+### Considerations Before Building Custom
 
-1. Capability đó có tạo lợi thế khác biệt cho tổ chức không?
-2. Các giải pháp hiện có có đáp ứng security/scale/compliance không?
-3. Có thể dùng managed service với SLA và khả năng tích hợp không?
-4. Chi phí bảo trì, nâng cấp, on-call, deprecation trong 3–5 năm là bao nhiêu?
-5. Chức năng nào developer thực sự dùng, chức năng nào chỉ là mong muốn?
-6. Có đủ năng lực product management và UX cho internal users không?
-7. Dữ liệu/quyền nào sẽ đi qua nhà cung cấp mới?
-8. Chiến lược rời nền tảng/vendor nếu yêu cầu thay đổi là gì?
+1. Does that capability create a differentiating advantage for the organization?
+2. Do existing solutions meet security/scale/compliance requirements?
+3. Can a managed service be used with acceptable SLAs and integration capabilities?
+4. What is the 3–5 year cost of maintenance, upgrades, on-call, and deprecation?
+5. Which features do developers actually use versus merely wish for?
+6. Is there sufficient product management and UX capacity for internal users?
+7. What data/permissions will flow through a new vendor?
+8. What is the exit strategy if requirements change?
 
-**Tích hợp** thường là hướng đi thực dụng: dùng công cụ có sẵn để giải quyết infrastructure primitives rồi xây lớp workflow/contract và trải nghiệm nhất quán ở phần nội bộ. Dù dùng Backstage, một portal tự phát triển hay CLI, cần sở hữu product contract và lifecycle, không chỉ cấu hình một công cụ.
+**Integration** is often the pragmatic path: use off-the-shelf tools for infrastructure primitives, then build the workflow/contract layer and consistent internal experience on top. Whether using Backstage, a homegrown portal, or a CLI, you must own the product contract and lifecycle—not just configure a tool.
 
-### Ví dụ hệ sinh thái
+### Ecosystem Examples
 
-- Backstage hoặc service catalog tương đương cho discovery/scaffolding.
-- Terraform/OpenTofu hoặc infrastructure provisioning API cho tài nguyên.
-- Kubernetes cùng controller/GitOps cho runtime và desired state.
-- CI system với reusable pipelines và artifact registry.
-- Secret manager/workload identity cho credential.
-- OpenTelemetry, metrics/logs/traces backend cho observability.
-- OPA/Gatekeeper/Kyverno hoặc policy engine tương đương cho admission/policy.
+- Backstage or an equivalent service catalog for discovery/scaffolding.
+- Terraform/OpenTofu or an infrastructure provisioning API for resources.
+- Kubernetes with controllers/GitOps for runtime and desired state.
+- CI system with reusable pipelines and artifact registry.
+- Secret manager/workload identity for credentials.
+- OpenTelemetry and metrics/logs/traces backends for observability.
+- OPA/Gatekeeper/Kyverno or an equivalent policy engine for admission/policy.
 
-Tên công cụ là ví dụ về loại năng lực, không có nghĩa phải cài tất cả. Sự phù hợp phụ thuộc stack, phiên bản, hệ thống đã có và nguồn lực vận hành.
+Tool names are examples of capability categories, not a requirement to install all of them. Fit depends on stack, versions, existing systems, and operational capacity.
 
-## 28. Ví dụ: policy và provisioning cho một namespace
+## 28. Example: Policy and Provisioning for a Namespace
 
-Một yêu cầu tạo namespace có thể gồm owner team, môi trường và quota profile. Platform có thể sinh manifest theo profile thay vì cho caller tùy ý khai báo.
+A namespace creation request might include owner team, environment, and quota profile. The platform can generate manifests from the profile instead of letting the caller declare arbitrary values.
 
-Ví dụ ResourceQuota Kubernetes (tham số minh họa):
+Example Kubernetes ResourceQuota (illustrative parameters):
 
 ~~~yaml
 apiVersion: v1
@@ -873,7 +873,7 @@ spec:
     services: "10"
 ~~~
 
-Ví dụ một ServiceAccount không cần gọi Kubernetes API:
+Example ServiceAccount that does not need to call the Kubernetes API:
 
 ~~~yaml
 apiVersion: v1
@@ -884,229 +884,229 @@ metadata:
 automountServiceAccountToken: false
 ~~~
 
-Những manifest trên chỉ minh họa một phần; môi trường thực có thể cần LimitRange, Pod Security admission, NetworkPolicy, registry, storage và workload identity riêng. **Không cấp quyền `cluster-admin` mặc định chỉ vì developer tạo namespace thành công.** Quyền developer, deploy identity và runtime identity phải được tách.
+These manifests illustrate only part of a setup; real environments may require LimitRange, Pod Security admission, NetworkPolicy, registry, storage, and separate workload identity. **Never grant `cluster-admin` by default just because a developer created a namespace.** Developer permissions, deploy identity, and runtime identity must be separated.
 
-Nếu workload cần cloud resource, platform workflow tạo IAM binding theo policy và trả reference, không xuất raw cloud credential trong ticket hoặc log.
+If a workload needs a cloud resource, the platform workflow creates an IAM binding per policy and returns a reference—never printing raw cloud credentials in tickets or logs.
 
-## 29. Service catalog không phải nguồn sự thật duy nhất cho mọi thông tin
+## 29. The Service Catalog Is Not the Single Source of Truth for Everything
 
-Một nền tảng có nhiều hệ thống giữ sự thật:
+A platform has multiple systems holding authoritative truth:
 
-| Loại dữ liệu | Nguồn có thẩm quyền điển hình |
+| Data type | Typical authoritative source |
 |---|---|
 | Source code | Git repository |
 | Artifact bytes/digest | Artifact registry |
-| Desired deployment state | GitOps/config repository hoặc release controller |
+| Desired deployment state | GitOps/config repository or release controller |
 | Runtime Pods/health | Kubernetes API/runtime |
-| Service owner | Đăng ký ownership có xác minh |
-| On-call schedule | Hệ thống on-call |
+| Service owner | Verified ownership registry |
+| On-call schedule | On-call system |
 | Cloud IAM bindings | Cloud IAM/control plane |
 | Secrets | Secret manager |
-| API schema | API registry hoặc repository được version hóa |
+| API schema | Versioned API registry or repository |
 | SLI/SLO measurements | Monitoring system |
 | Cost data | Billing/cost platform |
-| Catalog display | Tổng hợp references/metadata của các nguồn trên |
+| Catalog display | Aggregated references/metadata from the sources above |
 
-Portal có thể hiển thị “Service Healthy” nhưng nếu dữ liệu lấy từ cache cũ, trạng thái có thể sai. Cần hiển thị timestamp/freshness, link tới nguồn và phân biệt desired/actual. Không cho phép cập nhật thủ công một trường phản ánh runtime mà không reconcile từ nguồn tin cậy.
+The portal may show "Service Healthy", but if data comes from a stale cache, the status can be wrong. Display timestamps/freshness, link to the source, and distinguish desired from actual state. Do not allow manual editing of a field reflecting runtime state without reconciling from an authoritative source.
 
-## 30. Quyền truy cập theo nhóm và vòng đời nhân sự
+## 30. Team-Based Access and Personnel Lifecycle
 
-Developer self-service chỉ đúng nếu danh tính và ownership đáng tin. Quy trình IAM cần hỗ trợ:
+Developer self-service is only sound if identities and ownership are trustworthy. IAM processes must support:
 
-- Người mới gia nhập team nhận đúng quyền theo vai trò.
-- Người chuyển team không tiếp tục có quyền production cũ.
-- Người nghỉ việc được thu hồi quyền và token.
-- Tài khoản bot/service account không phụ thuộc email cá nhân.
-- Temporary elevated access có approval, time-to-live và audit.
-- Team owners được xác minh, không tự điền chuỗi để cấp quyền.
-- Quyền đọc telemetry và production data tách khỏi quyền deploy khi cần.
-- Namespace/region/tenant isolation được thực thi ở backend, không chỉ giao diện portal.
+- New team joiners receiving appropriate role-based permissions.
+- Team transfers losing old production permissions.
+- Departing personnel having permissions and tokens revoked.
+- Bot/service accounts not tied to personal emails.
+- Temporary elevated access with approval, time-to-live, and audit.
+- Verified team owners rather than free-text strings granting access.
+- Separation of telemetry/production data read permissions from deploy permissions when needed.
+- Namespace/region/tenant isolation enforced in the backend, not just in the portal UI.
 
-Một portal chỉ ẩn nút “Delete DB” không đủ làm authorization. Backend API và policy engine phải kiểm tra caller dù yêu cầu đến qua CLI hoặc API trực tiếp.
+A portal merely hiding a "Delete DB" button is not authorization. Backend APIs and policy engines must verify callers even when requests arrive via CLI or direct API calls.
 
-## 31. Quản trị ngoại lệ mà không phá đường tự phục vụ
+## 31. Governing Exceptions Without Breaking Self-Service
 
-Có những trường hợp team cần một loại database chưa hỗ trợ, network egress đặc biệt hoặc runtime mới. Nền tảng nên có **exception workflow**:
+There are cases where a team needs an unsupported database type, special network egress, or a new runtime. The platform should provide an **exception workflow**:
 
-1. User giải thích nhu cầu và tại sao profile hiện tại không đủ.
-2. Hệ thống xác định policy nào bị ảnh hưởng, resource scope và mức rủi ro.
-3. Người có thẩm quyền đánh giá giải pháp thay thế và kiểm soát bổ sung.
-4. Phê duyệt có thời hạn và version; không có “permanent bypass” vô danh.
-5. Nền tảng cung cấp reference/permission cụ thể, không cấp role toàn cluster.
-6. Ghi log quyết định và theo dõi expiry/review.
-7. Nếu ngoại lệ phổ biến, đưa nó vào roadmap capability có hỗ trợ chính thức.
-8. Nếu ngoại lệ không còn cần, thu hồi quyền/tài nguyên.
+1. The user explains the need and why current profiles are insufficient.
+2. The system identifies affected policies, resource scope, and risk level.
+3. An authorized reviewer evaluates alternatives and compensating controls.
+4. Approval is time-bound and versioned; no anonymous "permanent bypass".
+5. The platform issues specific references/permissions, not cluster-wide roles.
+6. Decisions are logged and tracked for expiry/review.
+7. If an exception becomes common, add it to the roadmap of officially supported capabilities.
+8. When the exception is no longer needed, revoke permissions/resources.
 
-**Escape hatch** không có nghĩa cho người dùng tự inject shell command có quyền admin vào workflow. Nó là con đường được quản trị để xử lý những nhu cầu khác biệt có căn cứ.
+An **escape hatch** does not mean letting users inject admin-privileged shell commands into workflows. It is a governed path for handling justified special requirements.
 
-## 32. Chi phí và capacity trong self-service
+## 32. Cost and Capacity in Self-Service
 
-Nếu mỗi developer có thể bấm tạo DB không giới hạn, self-service có thể làm chi phí tăng nhanh và tài nguyên cạn. Cần cơ chế:
+If every developer can click to create unlimited databases, self-service can rapidly inflate costs and exhaust resources. Controls needed:
 
-- Quotas theo team/environment.
-- Tier và sizing profiles theo use case.
+- Quotas per team/environment.
+- Tiers and sizing profiles per use case.
 - Budget ownership/cost center tags.
-- Preview environment TTL và idle cleanup.
-- Notifications khi gần vượt quota.
-- Rightsizing gợi ý theo metrics.
-- Cơ chế request tăng quota có evidence.
-- Phân biệt production reserved capacity với ephemeral capacity.
-- Báo cáo chi phí theo service/team có tỷ lệ phân bổ đáng tin.
+- Preview environment TTLs and idle cleanup.
+- Notifications when approaching quota.
+- Metrics-based rightsizing recommendations.
+- Evidence-backed quota increase request workflows.
+- Separating production reserved capacity from ephemeral capacity.
+- Cost reporting per service/team with reliable allocation ratios.
 
-Không để cost guardrail tự động xóa tài nguyên production chưa được xác minh chỉ vì đo thiếu activity. Decommission phải hiểu data retention, ownership và recovery.
+Never let cost guardrails automatically delete unverified production resources just because measured activity looks low. Decommissioning must account for data retention, ownership, and recovery.
 
-### 32.1. Ví dụ môi trường preview
+### 32.1. Preview Environment Example
 
-Một preview environment có thể có:
+A preview environment might look like:
 
 ~~~text
 Request: PR #1842
 Owner: fulfillment
-TTL: 48 giờ sau hoạt động cuối theo policy
+TTL: 48 hours after last activity per policy
 Resources: app container + fake/test database
 Access: team only
 Data: synthetic only
-Network: không được kết nối production
+Network: no connection to production
 Cleanup: event-driven + scheduled reconciliation
 ~~~
 
-Quá trình cleanup phải có cảnh báo và policy ngoại lệ khi môi trường cần giữ cho kiểm thử, đồng thời xóa secrets/roles/network resources và dữ liệu test khi hết hạn.
+The cleanup process should issue warnings and allow exception policies when an environment must be kept for testing, while deleting secrets/roles/network resources and test data upon expiration.
 
-## 33. Cải thiện developer experience theo hành trình
+## 33. Improving Developer Experience by Journey
 
-Hãy chọn một hành trình cụ thể thay vì đo “độ hài lòng chung” rồi đoán nguyên nhân.
+Pick a specific journey rather than measuring "overall satisfaction" and guessing the cause.
 
-Ví dụ hành trình tạo service:
+Example service creation journey:
 
 ~~~text
 Developer starts
    |
-   | Tìm docs/template
+   | Find docs/template
    v
 Select a supported workload
    |
-   | Có quyền? policy có rõ?
+   | Have permissions? policy clear?
    v
 Create repository & resources
    |
-   | Workflow có thành công?
+   | Did workflow succeed?
    v
 Commit first change
    |
-   | CI có chạy?
+   | Did CI run?
    v
 Deploy to development
    |
-   | Có endpoint?
+   | Endpoint available?
    v
 Find logs, metrics, traces
    |
-   | Có tự debug được?
+   | Able to self-debug?
    v
 First meaningful change delivered
 ~~~
 
-Đo ở từng đoạn: thời gian chờ, số bước thủ công, tỷ lệ thất bại, số tickets, thời gian xử lý và mức độ developer tự giải quyết lỗi. Khi người dùng bị chặn, quan sát **nơi họ dừng**, thay vì thêm hướng dẫn chung ở trang chủ.
+Measure at each segment: wait time, manual steps, failure rate, ticket count, resolution time, and how well developers self-resolve errors. When users get blocked, observe **where they stop**, instead of adding generic instructions to the homepage.
 
-### Mục tiêu là flow, không chỉ automation
+### The Goal Is Flow, Not Just Automation
 
-Tự động hóa một thao tác sai có thể làm việc sai xảy ra nhanh hơn. Một platform feature tốt nên làm rõ **quy trình đúng**, giảm số quyết định tùy ý và trả lỗi có thể hành động. Không tối ưu thời gian tạo namespace nếu thời gian tìm owner và sửa permission còn lâu hơn nhiều.
+Automating the wrong step can make mistakes happen faster. A good platform feature clarifies **the right workflow**, reduces arbitrary decisions, and returns actionable errors. Do not optimize namespace creation time if finding the owner and fixing permissions still takes far longer.
 
-## 34. Chỉ số đo hiệu quả của platform team
+## 34. Metrics for Measuring Platform Team Effectiveness
 
-Không nên đánh giá platform chỉ bằng số lượng API endpoints hoặc số dòng Terraform đã viết. Cần một tập chỉ số phản ánh người dùng, vận hành và chi phí:
+Do not evaluate a platform solely by the number of API endpoints or lines of Terraform written. Use a set of metrics reflecting users, operations, and cost:
 
-| Nhóm | Chỉ số gợi ý | Cách diễn giải |
+| Category | Suggested metric | Interpretation |
 |---|---|---|
-| **Adoption** | Tỷ lệ services/team dùng golden path | Cao chỉ tốt nếu workflow thật hữu ích, không bị ép dùng bất hợp lý |
-| **Time-to-value** | Time to first successful deploy | Đo từ lúc bắt đầu workflow đến khi service hoạt động |
-| **Self-service success** | Tỷ lệ provisioning không cần người can thiệp | Phân biệt lỗi caller và lỗi nền tảng |
-| **Friction** | Số ticket / 100 provisioning operations | Theo dõi nhóm vấn đề thực, không đơn thuần giảm số ticket bằng cách ẩn support |
-| **Delivery** | Lead time for changes, deployment frequency | Có thể tham khảo DORA; không dùng để ép team deploy vô nghĩa |
-| **Reliability** | Change failure rate, recovery time, platform SLO | Xét cả service impact và maturity |
-| **Security** | Compliance coverage, policy violations, secret exposure | Chú ý chất lượng kiểm soát, không chỉ số cảnh báo |
-| **Cost** | Cost per workload/profile, idle resources | Cần quy ước phân bổ dùng chung |
-| **Experience** | Developer satisfaction, perceived friction, docs usefulness | Kết hợp survey với hành vi thực |
-| **Support** | First response/resolution time, recurring issues | Theo dõi root cause để giảm ticket lặp |
+| **Adoption** | % of services/teams using golden paths | High is good only if workflows are genuinely useful, not unreasonably forced |
+| **Time-to-value** | Time to first successful deploy | Measured from workflow start until the service is operational |
+| **Self-service success** | % of provisioning without human intervention | Distinguish caller errors from platform failures |
+| **Friction** | Tickets per 100 provisioning operations | Track real problem categories, not reducing tickets by hiding support |
+| **Delivery** | Lead time for changes, deployment frequency | Can reference DORA; do not force meaningless deploys |
+| **Reliability** | Change failure rate, recovery time, platform SLOs | Consider both service impact and maturity |
+| **Security** | Compliance coverage, policy violations, secret exposure | Focus on control quality, not alert volume alone |
+| **Cost** | Cost per workload/profile, idle resources | Requires shared allocation conventions |
+| **Experience** | Developer satisfaction, perceived friction, docs usefulness | Combine surveys with actual behavior |
+| **Support** | First response/resolution time, recurring issues | Track root causes to reduce repeat tickets |
 
-### 34.1. Đo có ngữ cảnh
+### 34.1. Measure with Context
 
-Nếu deployment frequency tăng nhưng change failure rate tăng mạnh, nền tảng chưa chắc tốt hơn. Nếu số tickets giảm vì người dùng bỏ cuộc hoặc chuyển sang tự quản hạ tầng không được hỗ trợ, chỉ số cũng đánh lừa. Cần kết hợp số liệu và phỏng vấn.
+If deployment frequency increases while change failure rate spikes, the platform is not necessarily better. If tickets drop because users gave up or moved to unsupported self-managed infrastructure, the metric is misleading. Combine quantitative metrics with interviews.
 
-Không dùng số lượng commits hoặc portal clicks làm thước đo năng suất cá nhân. Chỉ số platform nên phục vụ cải tiến hệ thống và developer workflows, tránh tạo incentive game metrics.
+Never use commit counts or portal clicks to measure individual productivity. Platform metrics should serve system and workflow improvement, avoiding incentives to game metrics.
 
-## 35. Ví dụ bảng mục tiêu quý đầu tiên
+## 35. Example First-Quarter Target Table
 
-Một roadmap giả định sau discovery:
+A hypothetical roadmap after discovery:
 
-| Mục tiêu | Baseline giả định | Mục tiêu minh họa | Cách kiểm chứng |
+| Goal | Hypothetical baseline | Illustrative target | Verification method |
 |---|---:|---:|---|
-| Tạo HTTP service và deploy dev | 2 ngày | Dưới 60 phút | E2E user journey test với developer mới |
-| Thao tác cấp database cần ticket | 85% | Dưới 20% | Workflow telemetry + ticket taxonomy |
-| Services có owner/on-call hợp lệ | 55% | Trên 90% | Catalog đối chiếu ownership system |
-| Service mới có tracing và alert profile | 40% | Trên 90% | Runtime inventory + dashboard availability |
-| Provisioning success rate | 82% | Trên 98% | Operation status, loại trừ yêu cầu không hợp lệ |
-| Preview env tồn tại quá TTL | 30% | Dưới 5% | Resource inventory và cleanup evidence |
+| Create HTTP service and deploy to dev | 2 days | Under 60 minutes | E2E user journey test with new developer |
+| Database provisioning ops requiring tickets | 85% | Under 20% | Workflow telemetry + ticket taxonomy |
+| Services with valid owner/on-call | 55% | Over 90% | Catalog cross-checked against ownership system |
+| New services with tracing and alert profile | 40% | Over 90% | Runtime inventory + dashboard availability |
+| Provisioning success rate | 82% | Over 98% | Operation status, excluding invalid requests |
+| Preview envs exceeding TTL | 30% | Under 5% | Resource inventory and cleanup evidence |
 
-Tất cả con số trong bảng là **ví dụ để minh họa cách đặt mục tiêu**, không phải chuẩn chung hoặc kết quả thật. Trước khi áp dụng phải xác định baseline, time window, loại request hợp lệ và khả năng đo. Một nhóm nhỏ có thể ưu tiên một hành trình hơn là cố đạt mọi chỉ số.
+All numbers in this table are **examples to illustrate target setting**, not universal benchmarks or real results. Before applying, define the baseline, time window, valid request types, and measurability. A small team may prioritize one journey rather than chasing every metric at once.
 
-## 36. Cách tổ chức platform backlog
+## 36. How to Organize the Platform Backlog
 
-Platform backlog không chỉ gồm “nâng Kubernetes” hoặc “chuyển sang tool X”. Nên phân loại theo outcomes:
+A platform backlog is not just "upgrade Kubernetes" or "migrate to tool X". Categorize by outcomes:
 
-- **Onboarding:** developer mới chưa tạo được service nhanh.
-- **Delivery:** pipeline trùng lặp, khó rollback, deploy bị chặn không rõ lý do.
-- **Provisioning:** quá nhiều ticket tạo database, topic, namespace.
-- **Reliability:** runtime/CI/secrets integration thiếu SLO và runbook.
-- **Security:** IAM cấp rộng, secret rotation thủ công, policy drift.
-- **Discoverability:** không biết owner/dependency/API của services.
-- **Cost:** preview environments không được cleanup, sizing sai.
-- **Migration:** template/library cũ khó nâng, compliance controls không đồng đều.
+- **Onboarding:** new developers cannot create services quickly.
+- **Delivery:** duplicated pipelines, hard rollbacks, opaque deploy blocks.
+- **Provisioning:** too many tickets for databases, topics, namespaces.
+- **Reliability:** runtime/CI/secrets integrations lack SLOs and runbooks.
+- **Security:** overly broad IAM, manual secret rotation, policy drift.
+- **Discoverability:** unknown service owners/dependencies/APIs.
+- **Cost:** uncleaned preview environments, poor sizing.
+- **Migration:** outdated templates/libraries hard to upgrade, uneven compliance controls.
 
-Mỗi item nên có: người dùng, vấn đề, mức ảnh hưởng, evidence, phương án, chỉ số thành công, rủi ro và owner.
+Each item should specify: user, problem, impact, evidence, approach, success metric, risk, and owner.
 
-### Ưu tiên thế nào?
+### How to Prioritize
 
-Một cách thực dụng:
+A pragmatic approach:
 
-1. Chọn những friction points xuất hiện ở nhiều nhóm.
-2. Đánh giá cost của việc tiếp tục làm thủ công.
-3. Ưu tiên security/reliability fixes có ảnh hưởng lớn.
-4. Cân nhắc effort tích hợp và chi phí vận hành dài hạn.
-5. Thử giải pháp nhỏ với nhóm pilot trước khi mở rộng.
-6. Đo adoption, lỗi và thay đổi hành trình sau khi phát hành.
+1. Pick friction points recurring across many teams.
+2. Estimate the cost of continuing manual work.
+3. Prioritize high-impact security/reliability fixes.
+4. Weigh integration effort against long-term operational cost.
+5. Test a small solution with a pilot group before expanding.
+6. Measure adoption, errors, and journey changes after release.
 
-Không xây một tính năng chỉ vì nó có trong bản demo của sản phẩm IDP khác. Một workflow sửa lỗi deployment thường có giá trị cao hơn dashboard catalog phức tạp nếu người dùng hiện tại đang phải mất hàng giờ tìm nguyên nhân deploy fail.
+Do not build a feature just because it appears in another IDP product demo. A workflow that debugs deployment failures is often worth more than a fancy catalog dashboard if users currently spend hours figuring out why deploys fail.
 
-## 37. Roadmap tăng trưởng theo giai đoạn
+## 37. Phased Growth Roadmap
 
-### Giai đoạn 1 — Tìm vấn đề và chọn pilot
+### Phase 1 — Identify Problems and Select a Pilot
 
-Phỏng vấn các service teams, lấy mẫu onboarding, thống kê support tickets và deployment incidents. Chọn 1–2 journeys có tần suất cao như tạo Java HTTP service hoặc xin database staging. Xác định owner, phạm vi và chỉ số.
+Interview service teams, sample onboarding flows, and analyze support tickets and deployment incidents. Choose 1–2 high-frequency journeys such as creating a Java HTTP service or requesting a staging database. Define owners, scope, and metrics.
 
-### Giai đoạn 2 — Chuẩn hóa primitives
+### Phase 2 — Standardize Primitives
 
-Tạo reusable CI workflows, container base image, service identity, Kubernetes profiles, secrets integration và observability conventions. Ghi rõ contract, giới hạn và chính sách nâng cấp.
+Create reusable CI workflows, container base images, service identities, Kubernetes profiles, secrets integration, and observability conventions. Document contracts, limits, and upgrade policies.
 
-### Giai đoạn 3 — Đóng gói self-service
+### Phase 3 — Package Self-Service
 
-Cung cấp API/CLI/portal templates có orchestration, idempotency, permissions, status, retry, audit và documentation. Chạy pilot với một số nhóm thực tế.
+Provide API/CLI/portal templates with orchestration, idempotency, permissions, status, retries, audit, and documentation. Run pilots with real teams.
 
-### Giai đoạn 4 — Vận hành như sản phẩm
+### Phase 4 — Operate Like a Product
 
-Thiết lập platform SLO, support, roadmap, feedback, versioned APIs, deprecation và quy trình giải quyết sự cố. Đo change failure và time-to-value, không chỉ số lượng resource tạo.
+Establish platform SLOs, support, roadmap, feedback loops, versioned APIs, deprecation, and incident resolution processes. Measure change failure and time-to-value, not just resource counts.
 
-### Giai đoạn 5 — Mở rộng an toàn
+### Phase 5 — Expand Safely
 
-Thêm workload types, day-2 workflows, production profiles, policy-as-code, costs và cross-service discoverability. Mở rộng theo evidence về nhu cầu và adoption.
+Add workload types, day-2 workflows, production profiles, policy-as-code, cost visibility, and cross-service discoverability. Expand based on evidence of demand and adoption.
 
-### Giai đoạn 6 — Giảm legacy và drift
+### Phase 6 — Reduce Legacy and Drift
 
-Gắn version cho templates, inventory các service cũ, cung cấp migration path, policy enforcement và cleanup tài nguyên/credential không còn dùng. Không bắt mọi team chuyển trong một ngày nếu migration có rủi ro downtime/data incompatibility.
+Version templates, inventory legacy services, provide migration paths, enforce policies, and clean up unused resources/credentials. Do not force all teams to migrate in one day if migration carries downtime/data incompatibility risks.
 
-## 38. Migration từ mô hình ticket thủ công
+## 38. Migrating from a Manual Ticket Model
 
-Một tổ chức thường có các yêu cầu như:
+Organizations often see requests like:
 
 ~~~text
 Ticket: "Create namespace"
@@ -1117,39 +1117,39 @@ Ticket: "Configure dashboard"
 Ticket: "Rotate API key"
 ~~~
 
-Chuyển đổi nên tiến hành có kiểm soát:
+Transition carefully:
 
-1. Phân tích ticket volume, loại thao tác và nguyên nhân phát sinh.
-2. Định nghĩa các workflows chuẩn hóa có yêu cầu ổn định.
-3. Chuyển cách cấp tài nguyên sang declarative/reconciled state khi phù hợp.
-4. Đảm bảo inventory và ownership của những tài nguyên đã có.
-5. Tự động hóa quyền cho các request được phép; các ngoại lệ đi qua approval.
-6. Chạy song song có giới hạn và theo dõi sai lệch giữa đường mới/cũ.
-7. Cung cấp hỗ trợ di chuyển cho teams có cấu hình đặc thù.
-8. Chỉ deprecate quy trình thủ công khi đường mới đủ tin cậy và có recovery.
-9. Sau deprecation, chặn các bypass không được hỗ trợ bằng policy/audit.
-10. Xem lại tickets còn lại để bổ sung capability, thay vì duy trì helpdesk vĩnh viễn.
+1. Analyze ticket volume, operation types, and root causes.
+2. Define standardized workflows for stable requirements.
+3. Move provisioning to declarative/reconciled state where appropriate.
+4. Establish inventory and ownership for existing resources.
+5. Automate permissions for allowed requests; route exceptions through approval.
+6. Run in parallel within bounds and monitor divergence between old and new paths.
+7. Provide migration support for teams with specialized configs.
+8. Deprecate manual processes only after the new path is reliable and has recovery mechanisms.
+9. After deprecation, block unsupported bypasses via policy/audit.
+10. Review remaining tickets to add capabilities rather than maintaining a permanent helpdesk.
 
-Không di chuyển nhầm production resource hoặc thay identity hiện tại khi chưa hiểu tác động đến runtime. Những việc liên quan schema/data/secret cần đường chuyển tiếp và rollback/roll-forward riêng.
+Do not accidentally migrate production resources or change existing identities without understanding runtime impact. Schema/data/secret changes require dedicated transition and rollback/roll-forward paths.
 
-## 39. Self-service và dữ liệu/stateful resources
+## 39. Self-Service and Data/Stateful Resources
 
-Tạo một stateless HTTP service thường dễ hơn quản lý database, broker hoặc storage. Với stateful capability, self-service cần nhiều thông tin hơn:
+Creating a stateless HTTP service is usually easier than managing a database, broker, or storage. For stateful capabilities, self-service needs more information:
 
-- Data classification, retention và residency.
+- Data classification, retention, and residency.
 - Availability/replication tier.
-- Backup, restore và recovery objectives.
-- Database schema ownership, migration rules.
-- Encryption và key management.
-- Access control theo workload identity, không shared admin credentials.
-- Network scope và audit.
-- Sizing, quota và cost.
-- Deletion grace period và khôi phục trước khi xóa.
-- Trạng thái resource khi provisioning, failover hoặc backup lỗi.
+- Backup, restore, and recovery objectives.
+- Database schema ownership and migration rules.
+- Encryption and key management.
+- Access control via workload identity, not shared admin credentials.
+- Network scope and auditing.
+- Sizing, quota, and cost.
+- Deletion grace period and pre-deletion recovery.
+- Resource state when provisioning, failover, or backup fails.
 
-Một nút “Create database” không nên trả mật khẩu root vào trình duyệt rồi coi như hoàn thành. Tốt hơn là tạo resource với policy, cấp identity/credential qua secret manager và trả connection reference; service owner quản lý schema và truy cập theo phạm vi được cấp.
+A "Create database" button should not dump a root password into the browser and call it done. It is better to provision the resource with policy, issue identity/credentials via a secret manager, and return a connection reference; the service owner manages schemas and access within granted scope.
 
-### 39.1. Quy trình xóa stateful resource
+### 39.1. Stateful Resource Deletion Workflow
 
 ~~~text
 Request delete
@@ -1179,11 +1179,11 @@ Revoke credentials, DNS, policies
 Verify cleanup and record outcome
 ~~~
 
-Sự tồn tại của một resource có thể kéo theo trách nhiệm dữ liệu lâu hơn vòng đời application. Không tự xóa production DB chỉ vì service catalog bị xóa.
+A resource's existence can carry data obligations longer than an application's lifecycle. Never auto-delete a production DB just because a service catalog entry was removed.
 
-## 40. Platform và reliability: hoạt động trong ngày sự cố
+## 40. Platform and Reliability: Operating During an Incident
 
-Khi một incident xảy ra, vai trò thường được tách:
+When an incident occurs, roles are usually split:
 
 ~~~text
 Service team on-call:
@@ -1201,180 +1201,180 @@ Incident commander:
   Decide cross-team mitigation
 ~~~
 
-Nếu cluster DNS lỗi, platform team có thể dẫn xử lý. Nếu Order Service phát event trùng do business code, service team dẫn xử lý, platform hỗ trợ broker observability. Nếu shared CI/CD không thể deploy hotfix, platform trở thành critical dependency của incident recovery.
+If cluster DNS fails, the platform team may lead mitigation. If Order Service emits duplicate events due to business code, the service team leads while the platform supports broker observability. If shared CI/CD cannot deploy a hotfix, the platform becomes a critical dependency for incident recovery.
 
-Cần có:
+Requirements:
 
-- Platform status page và incident severity.
-- Runbooks cho lỗi cluster, registry, GitOps, IAM, secret manager, portal.
-- Đường rollback thủ công/break-glass có audit khi control plane lỗi.
-- Capacity và failure-domain isolation.
-- DR exercise và backup restore cho metadata/catalog/workflow state.
-- Escalation rõ giữa service owner và platform.
-- Mốc SLO/error budget cho từng capability.
+- Platform status page and incident severity levels.
+- Runbooks for cluster, registry, GitOps, IAM, secret manager, and portal failures.
+- Audited manual/break-glass rollback paths when the control plane is down.
+- Capacity and failure-domain isolation.
+- DR exercises and backup/restore for metadata/catalog/workflow state.
+- Clear escalation between service owners and the platform.
+- SLO/error budget targets per capability.
 
-**Không làm platform thành single point of failure trong data plane** chỉ để đạt sự đồng nhất của portal.
+**Do not make the platform a single point of failure in the data plane** just for portal uniformity.
 
-## 41. Kiểm thử platform workflow
+## 41. Testing Platform Workflows
 
-Một tính năng nền tảng mới cần kiểm thử từ API tới resource thật, không chỉ test UI.
+A new platform feature must be tested from the API down to real resources, not just UI tests.
 
-### 41.1. Happy path
+### 41.1. Happy Path
 
-- Developer đúng team tạo service từ template.
-- Repository và pipeline hợp lệ, build pass.
-- Workload deploy vào môi trường được phép.
-- Secret/identity được cấp đúng.
-- Service có catalog owner và documentation.
-- Endpoint readiness và dashboard hoạt động.
-- Operation status chuyển READY khi hậu điều kiện thực sự được xác minh.
+- A developer on the right team creates a service from a template.
+- Repository and pipeline are valid, build passes.
+- Workload deploys to permitted environments.
+- Secrets/identities are provisioned properly.
+- Service has a catalog owner and documentation.
+- Readiness endpoint and dashboards work.
+- Operation status transitions to READY only when postconditions are actually verified.
 
-### 41.2. Failure paths
+### 41.2. Failure Paths
 
-- Tên service trùng, request bị từ chối có mã lỗi rõ.
-- Quota vượt, không tạo tài nguyên dở dang.
-- Caller thuộc team A không thể tạo resource cho team B.
-- Caller development không thể tự tạo production resource quyền cao.
-- Provisioner timeout sau khi đã tạo DB: retry không tạo DB thứ hai.
-- Policy engine unavailable: hành động nhạy cảm không được bypass.
-- Secret manager lỗi: workflow phản hồi đúng và không log giá trị.
-- GitOps apply thành công nhưng Pods không Ready: không báo READY.
-- User đóng tab giữa workflow: operation tiếp tục hoặc được cleanup theo policy.
-- Parallel requests cùng tên: một kết quả chuẩn, không race tạo hai resources.
-- Template mới không còn tương thích pipeline cũ: versioning/migration policy hoạt động.
+- Duplicate service name: request rejected with clear error code.
+- Quota exceeded: no partial resources left behind.
+- Caller from team A cannot create resources for team B.
+- Development caller cannot self-provision high-privilege production resources.
+- Provisioner times out after creating DB: retry does not create a second DB.
+- Policy engine unavailable: sensitive actions are not bypassed.
+- Secret manager fails: workflow responds properly and does not log secret values.
+- GitOps applies successfully but Pods are not Ready: do not report READY.
+- User closes tab mid-workflow: operation continues or cleans up per policy.
+- Parallel requests with the same name: one canonical outcome, no race creating two resources.
+- New template incompatible with old pipeline: versioning/migration policy functions properly.
 
-### 41.3. Day-2 tests
+### 41.3. Day-2 Tests
 
-- Nâng config revision có rollout/validation.
-- Rotation secret không làm mọi Pod mất kết nối.
-- Rollback trả service về trạng thái chấp nhận.
-- Xóa preview environment thu hồi tài nguyên/roles đúng.
-- Restore database test từ backup có thể đọc dữ liệu.
-- Policy upgrade chặn manifest không hợp lệ nhưng không phá các workload còn hợp lệ.
-- Catalog owner thay đổi có audit và propagation đến on-call/permissions.
+- Upgrading config revisions performs rollout/validation.
+- Secret rotation does not disconnect all Pods simultaneously.
+- Rollback returns the service to an acceptable state.
+- Deleting a preview environment revokes resources/roles properly.
+- Test database restore from backup yields readable data.
+- Policy upgrade blocks invalid manifests without breaking valid workloads.
+- Catalog owner transfer is audited and propagates to on-call/permissions.
 
-## 42. Kiểm thử security của self-service API
+## 42. Security Testing of the Self-Service API
 
-Nền tảng thường có quyền tạo/sửa rất nhiều tài nguyên, nên API là bề mặt nhạy cảm.
+The platform often holds privileges to create/modify many resources, making its API a sensitive attack surface.
 
-Kiểm tra:
+Verify:
 
-- Caller authentication và authorization ở **backend** cho mọi endpoint.
-- Tenant/team/environment scope không chỉ dựa vào giá trị client gửi.
-- Input schema và naming validation để ngăn path/command/template injection.
-- Không cho user cung cấp raw shell script có quyền platform-admin nếu không có sandbox/policy.
-- Không hiển thị raw secret/token trong response, errors, logs hoặc traces.
-- Workflow không dùng một token admin dài hạn chia sẻ cho tất cả tasks khi có thể dùng scoped identities.
-- Resource labels/tags và ownership không bị caller sửa để chiếm resource khác.
-- Rate limits, quotas và concurrency limits giảm abuse.
-- Sensitive actions có approval, expiring privilege và audit.
-- Supply-chain controls cho templates, plugins và third-party actions.
-- Logs/audit có eventId, actor, target, policy version nhưng không lộ PII không cần thiết.
-- Điều kiện race giữa policy evaluation và provisioning được xử lý bằng reconciliation hoặc kiểm tra lại khi thích hợp.
+- Caller authentication and authorization on the **backend** for every endpoint.
+- Tenant/team/environment scope does not blindly trust client-supplied values.
+- Input schema and naming validation to prevent path/command/template injection.
+- Do not let users supply raw shell scripts with platform-admin privileges without sandboxing/policy.
+- Never expose raw secrets/tokens in responses, errors, logs, or traces.
+- Workflows do not share one long-lived admin token across all tasks when scoped identities can be used.
+- Resource labels/tags and ownership cannot be altered by callers to hijack other resources.
+- Rate limits, quotas, and concurrency limits mitigate abuse.
+- Sensitive actions require approval, expiring privileges, and auditing.
+- Supply-chain controls for templates, plugins, and third-party actions.
+- Logs/audit include eventId, actor, target, and policy version without leaking unnecessary PII.
+- Race conditions between policy evaluation and provisioning are handled via reconciliation or re-verification where appropriate.
 
-Cần có threat model cho khả năng control plane bị xâm nhập: ảnh hưởng có thể lan toàn cluster/cloud. Platform tự phục vụ phải giảm blast radius bằng phân tách quyền và môi trường.
+Maintain a threat model for control plane compromise: impact could span entire clusters/clouds. Self-service platforms must limit blast radius through privilege and environment separation.
 
-## 43. Các tình huống vận hành thường gặp
+## 43. Common Operational Scenarios
 
-### 43.1. Developer tạo service nhưng không deploy được
+### 43.1. Developer Creates a Service That Fails to Deploy
 
-Triệu chứng: portal báo SUCCESS, CI xanh nhưng Pod `ImagePullBackOff`.
+Symptom: portal reports SUCCESS, CI is green, but Pod is in `ImagePullBackOff`.
 
-Phân tích: workflow phải phân biệt **repository created**, **artifact built**, **deployment applied** và **runtime ready**. Kiểm tra registry permissions/image digest, imagePullSecret hoặc registry identity. Không báo service đã hoạt động khi runtime chưa Ready.
+Analysis: the workflow must distinguish **repository created**, **artifact built**, **deployment applied**, and **runtime ready**. Check registry permissions/image digest, imagePullSecret, or registry identity. Do not report a service as active when runtime is not Ready.
 
-Cải tiến: operation state có bước deploy verification, link tới diagnostics và remediation rõ.
+Improvement: operation state includes a deploy verification step, diagnostic links, and clear remediation.
 
-### 43.2. Lệnh tạo database bị timeout
+### 43.2. Database Creation Command Times Out
 
-Triệu chứng: request mất kết nối; user bấm lại tạo ra hai database.
+Symptom: request loses connection; user clicks again and creates two databases.
 
-Phân tích: provisioning thiếu idempotency và operation ID. Backend phải lưu request với resource key duy nhất, trả trạng thái hiện có khi retry và cleanup khi partial failure.
+Analysis: provisioning lacks idempotency and an operation ID. The backend must persist requests with a unique resource key, return existing state on retry, and clean up on partial failure.
 
-Cải tiến: idempotency key, durable workflow state, unique constraints và reconciler.
+Improvement: idempotency keys, durable workflow state, unique constraints, and a reconciler.
 
-### 43.3. Self-service IAM cấp quyền quá rộng
+### 43.3. Self-Service IAM Grants Overly Broad Permissions
 
-Triệu chứng: một runtime service đọc được secrets của team khác.
+Symptom: a runtime service can read another team's secrets.
 
-Phân tích: quyền được cấp theo wildcard, thiếu tenant isolation hoặc caller có thể chọn ServiceAccount quyền cao. Không giải quyết chỉ bằng ẩn nút portal.
+Analysis: permissions were granted with wildcards, lacked tenant isolation, or the caller could select a high-privilege ServiceAccount. Cannot be solved merely by hiding portal buttons.
 
-Cải tiến: scoped IAM/RBAC, backend policy, admission và kiểm thử truy cập bị từ chối.
+Improvement: scoped IAM/RBAC, backend policy, admission checks, and denied-access tests.
 
-### 43.4. Template phiên bản mới phá service cũ
+### 43.4. New Template Version Breaks Older Services
 
-Triệu chứng: upgrade shared library hoặc pipeline khiến nhiều nhóm không build được.
+Symptom: upgrading a shared library or pipeline breaks builds across many teams.
 
-Phân tích: template và reusable workflows là sản phẩm có versioning. Một breaking change cần compatibility window, migration guide và pilot.
+Analysis: templates and reusable workflows are versioned products. Breaking changes require a compatibility window, migration guide, and pilot.
 
-Cải tiến: semantic/versioned contract, compatibility tests, deprecation notice và bản vá theo mức ưu tiên.
+Improvement: semantic/versioned contracts, compatibility tests, deprecation notices, and prioritized patching.
 
-### 43.5. Catalog cho biết sai team owner
+### 43.5. Catalog Shows the Wrong Owner Team
 
-Triệu chứng: incident tới sai on-call, không ai nhận trách nhiệm.
+Symptom: incidents page the wrong on-call rotation; nobody takes ownership.
 
-Phân tích: metadata được điền thủ công lâu ngày không cập nhật. Catalog cần policy owner hợp lệ và đồng bộ với hệ thống nhận diện/on-call.
+Analysis: manually entered metadata went stale. The catalog needs valid owner policies and synchronization with identity/on-call systems.
 
-Cải tiến: drift detection, owner verification và quy trình bàn giao service.
+Improvement: drift detection, owner verification, and a service handover workflow.
 
-### 43.6. Portal outage chặn rollback
+### 43.6. Portal Outage Blocks Rollback
 
-Triệu chứng: service production gặp lỗi, nhưng portal điều khiển rollout unavailable.
+Symptom: a production service is failing, but the rollout control portal is unavailable.
 
-Phân tích: quá phụ thuộc một control plane. Cần đường break-glass được bảo vệ, có runbook và source of truth không lệ thuộc chỉ vào UI.
+Analysis: over-reliance on a single control plane. An audited, protected break-glass path is needed, with runbooks and a source of truth not solely dependent on the UI.
 
-Cải tiến: độc lập điều khiển traffic/rollout ở tầng runtime hoặc CLI/API dự phòng, diễn tập và audit.
+Improvement: independent traffic/rollout control at the runtime layer or fallback CLI/API, rehearsed and audited.
 
-## 44. Những sai lầm phổ biến
+## 44. Common Mistakes
 
-1. **Xây portal trước khi hiểu nhu cầu:** có nhiều trang nhưng developer vẫn gửi ticket cho thao tác quan trọng.
-2. **Tự phục vụ thực chất là ticket form:** thiếu orchestration, status, retry và cleanup.
-3. **Gộp platform và service ownership:** khi sự cố không biết ai chịu trách nhiệm code/data.
-4. **Bắt mọi service cùng một stack:** cản use case khác biệt và tạo escape hatch không được quản trị.
-5. **Dùng template rồi không bảo trì:** drift và security fixes không tới services cũ.
-6. **Không version API/workflows:** thay platform phá integrations.
-7. **Quyền admin dùng chung:** một lỗ hổng có thể tạo blast radius toàn tổ chức.
-8. **Dựa vào giao diện để kiểm soát quyền:** API/CLI bypass được hidden buttons.
-9. **Không kiểm tra trạng thái runtime:** báo resource READY quá sớm.
-10. **Không có idempotency:** retry tạo resources trùng.
-11. **Không có cleanup:** preview DB/namespace/quyền tồn tại mãi.
-12. **Cho mọi user tạo resource không quota:** chi phí và cluster saturation tăng.
-13. **Chỉ đo số lượt click:** không biết developer có ship được service hay không.
-14. **Đẩy vận hành cho developer mà không cung cấp công cụ:** tăng cognitive load thay vì giảm.
-15. **Đưa mọi yêu cầu qua approval thủ công:** platform trở thành điểm nghẽn.
-16. **Không có cơ chế ngoại lệ hợp lệ:** teams tự xây shadow infrastructure.
-17. **Không có docs/supported versions:** support tickets lặp đi lặp lại.
-18. **Catalog không có owner đáng tin:** incident escalation thất bại.
-19. **Platform nằm trong critical request path vô cớ:** portal downtime kéo theo service outage.
-20. **Không có đường phục hồi khi nền tảng lỗi:** incident không thể triển khai hotfix.
-21. **Cấp secret trực tiếp trong portal response:** tạo điểm rò rỉ dữ liệu nhạy cảm.
-22. **Không tính cost vận hành nền tảng:** xây nhiều controllers không có on-call và lifecycle.
-23. **Giả định compliance tự động đúng vì manifest pass:** cần kiểm tra runtime và audit evidence.
-24. **Đồng nhất DevOps với một team chuyên nhận tickets:** mất mục tiêu tự chủ và chia sẻ trách nhiệm.
+1. **Building a portal before understanding needs:** lots of pages, yet developers still file tickets for key tasks.
+2. **Self-service that is really just a ticket form:** lacks orchestration, status, retries, and cleanup.
+3. **Conflating platform and service ownership:** unclear who owns code/data during incidents.
+4. **Forcing every service onto one stack:** blocks specialized use cases and breeds unmanaged escape hatches.
+5. **Creating templates and abandoning maintenance:** drift and security fixes never reach older services.
+6. **Unversioned APIs/workflows:** platform updates break integrations.
+7. **Shared admin permissions:** one vulnerability creates an org-wide blast radius.
+8. **Relying on UI for access control:** API/CLI bypasses hidden buttons.
+9. **Not verifying runtime state:** reporting resources READY prematurely.
+10. **Missing idempotency:** retries create duplicate resources.
+11. **No cleanup:** preview DBs/namespaces/permissions linger forever.
+12. **Unbounded resource creation without quotas:** costs and cluster saturation spike.
+13. **Measuring only click counts:** unaware whether developers can actually ship services.
+14. **Pushing operations onto developers without tooling:** increases cognitive load instead of reducing it.
+15. **Routing every request through manual approval:** platform becomes a bottleneck.
+16. **No valid exception mechanism:** teams build shadow infrastructure.
+17. **Missing docs/supported versions:** repetitive support tickets.
+18. **Unreliable catalog ownership:** incident escalation fails.
+19. **Placing the platform in critical request paths unnecessarily:** portal downtime causes service outages.
+20. **No recovery path when the platform fails:** cannot deploy hotfixes during incidents.
+21. **Returning raw secrets in portal responses:** creates sensitive data leaks.
+22. **Ignoring platform operational costs:** building many controllers without on-call or lifecycle plans.
+23. **Assuming compliance is automatically true because manifests pass:** runtime checks and audit evidence are still required.
+24. **Equating DevOps with a ticket-taking team:** loses autonomy and shared responsibility.
 
-## 45. Checklist xây capability tự phục vụ
+## 45. Checklist for Building a Self-Service Capability
 
-- [ ] Có người dùng mục tiêu và user journey rõ.
-- [ ] Vấn đề được xác minh bằng evidence, không chỉ giả định.
-- [ ] Input/output schema và error codes được version hóa.
-- [ ] Workflow end-to-end, có operation ID và status thật.
-- [ ] Caller được xác thực và backend áp quyền theo team/environment.
-- [ ] Policy/quota/approval được thực thi như guardrails.
-- [ ] Secrets và identities được cấp theo phạm vi tối thiểu.
-- [ ] Retry an toàn, idempotency và partial-failure cleanup.
-- [ ] Resource có owner, catalog entry và lifecycle metadata.
-- [ ] CI/CD, deployment, health và observability được cấu hình.
-- [ ] Có dashboard, documentation, runbook và support path.
-- [ ] Có SLO cho capability/platform API.
-- [ ] Có test happy path, failure path và security denied cases.
-- [ ] Có audit cho hành động nhạy cảm và resource changes.
-- [ ] Có retention, backup, restore/decommission khi liên quan stateful resource.
-- [ ] Có kế hoạch nâng version/migration/deprecation.
-- [ ] Đo adoption, lead time, friction, cost, reliability và experience.
-- [ ] Có pilot, feedback loop và đường ngoại lệ chính thức.
+- [ ] Clear target users and user journeys.
+- [ ] Problems verified with evidence, not assumptions.
+- [ ] Input/output schemas and error codes are versioned.
+- [ ] End-to-end workflow with operation IDs and real status.
+- [ ] Callers authenticated and backend enforces team/environment authorization.
+- [ ] Policies/quotas/approvals enforced as guardrails.
+- [ ] Secrets and identities provisioned with least privilege.
+- [ ] Safe retries, idempotency, and partial-failure cleanup.
+- [ ] Resources have owners, catalog entries, and lifecycle metadata.
+- [ ] CI/CD, deployment, health, and observability configured.
+- [ ] Dashboards, documentation, runbooks, and support paths exist.
+- [ ] SLOs defined for the capability/platform API.
+- [ ] Happy path, failure path, and security-denied tests exist.
+- [ ] Audit logging for sensitive actions and resource changes.
+- [ ] Retention, backup, restore/decommission defined for stateful resources.
+- [ ] Version upgrade/migration/deprecation plan exists.
+- [ ] Measure adoption, lead time, friction, cost, reliability, and experience.
+- [ ] Pilot, feedback loop, and formal exception path in place.
 
-## 46. Bài tập tình huống: nền tảng cho 30 nhóm microservices
+## 46. Case Study Exercise: Platform for 30 Microservice Teams
 
-Một tổ chức có:
+An organization has:
 
 ~~~text
 30 development teams
@@ -1383,60 +1383,60 @@ Một tổ chức có:
 Multiple PostgreSQL databases
 Managed message broker
 Cloud secret manager
-CI pipelines viết riêng từng repository
-Trung bình 120 tickets hạ tầng mỗi tháng
+Repository-specific custom CI pipelines
+Average 120 infrastructure tickets per month
 ~~~
 
-Các vấn đề:
+Problems:
 
-- Tạo service mới mất 3 ngày.
-- Mọi nhóm có Dockerfile, tracing và health probes khác nhau.
-- Tạo database staging phải chờ admin.
-- Team on-call khó tìm owner của 40 service cũ.
-- Nhiều preview environments còn chạy sau khi PR đã đóng.
-- Một số service dùng cloud access key dài hạn trong biến môi trường.
-- Security muốn kiểm soát thay đổi production mà không duyệt tay mọi deployment.
+- Creating a new service takes 3 days.
+- Every team has different Dockerfiles, tracing, and health probes.
+- Creating a staging database requires waiting for an admin.
+- On-call teams struggle to find owners for 40 legacy services.
+- Many preview environments keep running after PRs close.
+- Several services use long-lived cloud access keys in environment variables.
+- Security wants control over production changes without manually approving every deployment.
 
-### Câu hỏi
+### Questions
 
-1. Chọn hai user journeys nào để tạo MVP nền tảng? Vì sao?
-2. Phân tách trách nhiệm giữa platform team, service team, SRE và security ra sao?
-3. Một golden path Java HTTP Service phải sinh ra những artifact/metadata nào?
-4. Thiết kế workflow tạo database staging với input, policies, output và retry semantics.
-5. Làm thế nào gắn owner/on-call chính xác cho catalog mà không phụ thuộc nhập tay mãi?
-6. Làm cách nào thay cloud key dài hạn bằng danh tính workload có kiểm soát?
-7. Trình bày policy để triển khai production an toàn nhưng không bắt tất cả thay đổi qua approval.
-8. Nên theo dõi những chỉ số nào trong quý đầu để biết nền tảng thực sự giúp developer?
-9. Khi portal down nhưng Order Service đang cần rollback, đường xử lý nào nên tồn tại?
-10. Làm thế nào migration các services cũ mà không gây mass breaking change?
+1. Which two user journeys would you select for the platform MVP, and why?
+2. How would you split responsibilities among the platform team, service teams, SRE, and security?
+3. What artifacts/metadata should a Java HTTP Service golden path generate?
+4. Design a staging database creation workflow with inputs, policies, outputs, and retry semantics.
+5. How can accurate owners/on-call data be attached to the catalog without relying forever on manual entry?
+6. How would you replace long-lived cloud keys with governed workload identities?
+7. Present a policy for safe production deployments without putting every change through manual approval.
+8. Which metrics should be tracked in the first quarter to confirm the platform genuinely helps developers?
+9. When the portal is down and Order Service needs a rollback, what path should exist?
+10. How do you migrate legacy services without causing mass breaking changes?
 
-### Gợi ý triển khai
+### Implementation Hints
 
-**MVP:** chọn golden path tạo service mới và tự cấp PostgreSQL staging, vì cả hai có tần suất cao và giảm tickets trực tiếp. Có thể đưa owner/catalog/tracing/CI vào golden path ngay từ đầu, nhưng không cần xây mọi khả năng day-2 cùng lúc.
+**MVP:** Choose the new service golden path and self-service staging PostgreSQL provisioning, as both are high-frequency and directly cut tickets. Owner/catalog/tracing/CI can be included in the golden path early without building all day-2 features at once.
 
-**RACI thực dụng:** platform sở hữu provisioning workflows, CI primitives, runtime profiles và policy implementation; service teams sở hữu domain code, service SLO, data schemas và business correctness; SRE đồng thiết kế reliability; Security định nghĩa trust/policy và kiểm tra quyền.
+**Pragmatic RACI:** Platform owns provisioning workflows, CI primitives, runtime profiles, and policy implementation; service teams own domain code, service SLOs, data schemas, and business correctness; SRE co-designs reliability; Security defines trust/policies and audits access.
 
-**Golden path:** repository, code skeleton, tests, container build, CI, deployment manifests, ServiceAccount, minimal RBAC, config schema, dashboard, tracing, runbook và catalog metadata.
+**Golden path:** repository, code skeleton, tests, container build, CI, deployment manifests, ServiceAccount, minimal RBAC, config schema, dashboard, tracing, runbook, and catalog metadata.
 
-**Database workflow:** owner/environment/tier/data class → validate scope/quota → create desired state → provision → verify network/identity/backup → return reference/status. Retry bằng idempotency key, không gửi password thô.
+**Database workflow:** owner/environment/tier/data class → validate scope/quota → create desired state → provision → verify network/identity/backup → return reference/status. Retry with idempotency key, never send raw passwords.
 
-**Ownership:** liên kết catalog với team directory và on-call, kiểm tra không có owner rỗng hoặc không tồn tại, tạo chuyển giao có audit.
+**Ownership:** link the catalog to team directories and on-call schedules, reject empty or non-existent owners, and establish audited ownership transfers.
 
-**Cloud identities:** dùng cơ chế federation/workload identity và policy chỉ đọc resource cần, thay key theo lộ trình có kiểm chứng; không thay credentials production đột ngột.
+**Cloud identities:** use federation/workload identity and policies granting read access only to needed resources, replacing keys via a verified rollout; never swap production credentials abruptly.
 
-**Production delivery:** build artifact bất biến, CI checks, canary/feature flag, SLO gates, rollback và approvals theo mức rủi ro.
+**Production delivery:** immutable artifact builds, CI checks, canary/feature flags, SLO gates, rollback, and risk-based approvals.
 
-**Chỉ số:** time to first deploy, self-service completion, số tickets cần người can thiệp, template adoption, SLO của provisioning, change failure, satisfaction và cost.
+**Metrics:** time to first deploy, self-service completion, tickets requiring human intervention, template adoption, provisioning SLOs, change failure, satisfaction, and cost.
 
-**Portal outage:** có controller và runbook thao tác kiểm soát traffic/rollback tách khỏi UI, quyền break-glass có audit.
+**Portal outage:** controllers and runbooks to manage traffic/rollback independent of the UI, with audited break-glass permissions.
 
-**Migration:** theo profile/version, pilot, generated PR/codemod, backward-compatible defaults, deprecation schedule và kiểm chứng mỗi nhóm.
+**Migration:** by profile/version, pilot, generated PRs/codemods, backward-compatible defaults, deprecation schedules, and per-team verification.
 
-## 47. Bài tập thực hành: thiết kế workflow tạo môi trường preview
+## 47. Hands-on Exercise: Designing a Preview Environment Workflow
 
-Yêu cầu: Developer mở PR cho Order Service và muốn một preview environment chạy code mới mà không ảnh hưởng production.
+Requirement: A developer opens a PR for Order Service and wants a preview environment running the new code without affecting production.
 
-Hãy thiết kế một request:
+Design a request:
 
 ~~~yaml
 request:
@@ -1451,26 +1451,26 @@ request:
   exposure: team-only
 ~~~
 
-Đầu ra mong đợi:
+Expected output:
 
-- Image build từ commit PR có digest cụ thể.
-- Namespace/identifier chứa PR và team đã xác minh.
-- ResourceQuota và giới hạn CPU/memory.
-- ServiceAccount riêng, quyền tối thiểu.
-- Config không trỏ production DB.
-- Test database và message topics nếu cần.
-- URL preview chỉ nhóm được phép truy cập.
-- Logs/traces/dashboard có labels theo preview operation, không chứa secrets.
-- Cleanup tự động khi PR đóng hoặc TTL hết, có audit.
-- Retry không tạo hai environment trùng.
-- Nếu provision fail giữa chừng, cleanup hoặc reconciler xử lý.
+- Image built from the PR commit with a specific digest.
+- Namespace/identifier containing the verified PR and team.
+- ResourceQuota and CPU/memory limits.
+- Dedicated ServiceAccount with least privilege.
+- Config does not point to production DBs.
+- Test database and message topics if needed.
+- Preview URL accessible only to authorized team members.
+- Logs/traces/dashboards labeled by preview operation, without secrets.
+- Automatic cleanup when PR closes or TTL expires, with audit.
+- Retries do not create duplicate environments.
+- If provisioning fails midway, cleanup or a reconciler handles it.
 
-Câu hỏi mở rộng: Nếu developer PR tới từ fork không tin cậy, có nên cho workflow nhận production secrets hoặc cloud IAM role quyền rộng không? Cần tách trust level, hạn chế secrets, sandbox runtime và kiểm soát egress. PR không đáng tin không tự có quyền tương đương code đã được review.
+Extended question: If a developer PR comes from an untrusted fork, should the workflow receive production secrets or broad cloud IAM roles? Separate trust levels, restrict secrets, sandbox the runtime, and control egress. Untrusted PRs do not automatically inherit the same privileges as reviewed code.
 
-## 48. Ghi nhớ
+## 48. Takeaways
 
-Một nhóm nền tảng thành công không được đo bằng số lượng công cụ đã cài hoặc số thao tác họ có thể làm thay developer. Thành công thể hiện ở việc **nhóm phát triển có thể tự làm những công việc phổ biến nhanh và an toàn, hiểu rõ trách nhiệm, tìm được trợ giúp và vận hành service theo chuẩn đáng tin**.
+A successful platform team is not measured by the number of tools installed or how many operations they perform on behalf of developers. Success is shown when **development teams can complete common tasks quickly and safely, clearly understand ownership, find help, and operate services to reliable standards**.
 
-Hãy coi nền tảng là **sản phẩm nội bộ** với khách hàng, APIs, SLO, roadmap, documentation, support và lifecycle. Bắt đầu bằng vài golden paths phổ biến; triển khai self-service từ đầu tới cuối với identity, policy, idempotency, observability và audit; mở rộng sang day-2 operations khi có evidence. Platform tạo đường đi thuận tiện và guardrails, còn service team giữ quyền chủ động và trách nhiệm với hệ thống nghiệp vụ.
+Treat the platform as an **internal product** with customers, APIs, SLOs, a roadmap, documentation, support, and a lifecycle. Start with a few common golden paths; build end-to-end self-service with identity, policy, idempotency, observability, and audit; expand to day-2 operations based on evidence. The platform provides paved roads and guardrails, while service teams retain autonomy and accountability for their business systems.
 
-Mục tiêu cuối cùng là **giảm cognitive load, tăng khả năng tự chủ trong phạm vi được quản trị và cải thiện tốc độ thay đổi mà không đánh đổi reliability, security hoặc cost**.
+The ultimate goal is to **reduce cognitive load, increase autonomy within governed boundaries, and improve change velocity without sacrificing reliability, security, or cost**.

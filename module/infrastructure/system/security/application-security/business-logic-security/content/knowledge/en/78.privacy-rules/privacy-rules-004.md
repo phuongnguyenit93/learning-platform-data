@@ -1,103 +1,103 @@
 # Purpose based access
 
-## 1. Truy cập dữ liệu theo mục đích nghiệp vụ
+## 1. Data access by business purpose
 
-**Purpose based access** là kiểm soát quyền truy cập dựa trên mục đích sử dụng dữ liệu đã được hệ thống xác minh trong một ngữ cảnh nghiệp vụ cụ thể. Quyết định cần trả lời đồng thời: ai đang thao tác, thao tác gì, trên đối tượng nào, để thực hiện công việc nào và cần những dữ liệu nào cho công việc đó.
+**Purpose based access** is access control based on a system-verified data usage purpose within a specific business context. A decision must answer simultaneously: who is acting, what action, on which object, to accomplish which task, and which data is needed for that task.
 
-Ví dụ, một nhân viên hỗ trợ có nhiệm vụ xử lý phản ánh giao hàng của khách hàng. Trong tác vụ này, họ có thể cần xem trạng thái giao hàng và một phần thông tin liên hệ. Việc đang có quyền hỗ trợ không tự cấp quyền xuất toàn bộ danh sách khách hàng để chạy một chiến dịch quảng bá.
+For example, a support agent is tasked with handling a customer's delivery complaint. In this task, they may need to view delivery status and partial contact details. Holding support permissions does not automatically grant permission to export the entire customer list to run a promotional campaign.
 
-Hai hành động có thể cùng đọc bảng `customer` nhưng phục vụ các mục đích khác nhau, cần phạm vi dữ liệu khác nhau và có điều kiện phê duyệt khác nhau. Một hệ thống chỉ kiểm tra `role=SUPPORT` trước mọi truy vấn khách hàng dễ cấp quyền rộng hơn công việc đang thực hiện.
+Two actions may both read the `customer` table yet serve different purposes, require different data scopes, and have different approval conditions. A system that merely checks `role=SUPPORT` before every customer query easily grants broader permissions than the task being performed.
 
-Trong chương **Privacy Rules** của module bảo vệ logic nghiệp vụ, mục tiêu là biến quy tắc sử dụng dữ liệu thành điều kiện có thể thực thi và kiểm thử. Chủ đề kết hợp bất biến nghiệp vụ, quyền theo đối tượng, state machine của tác vụ, transaction, idempotency và kiểm thử các đường lạm dụng logic.
+In the **Privacy Rules** chapter of the business logic security module, the goal is to turn data usage rules into enforceable and testable conditions. The topic combines business invariants, object-level authorization, task state machines, transactions, idempotency, and logic abuse testing.
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Biểu diễn mục đích bằng chính sách rõ ràng và bằng chứng từ workflow.
-- Ràng buộc quyền với chủ thể, tenant, tác vụ, đối tượng, trường dữ liệu và thời hạn.
-- Thực thi quyết định ở API, truy vấn, tác vụ nền và đầu ra như file export.
-- Kiểm tra việc thay nhãn mục đích, đổi đối tượng, phát lại quyết định hoặc dùng dữ liệu sang công việc khác.
+- Express purposes using clear policies and workflow evidence.
+- Bind permissions to subject, tenant, task, object, data fields, and expiration.
+- Enforce decisions across APIs, queries, background tasks, and outputs such as export files.
+- Test relabeling purpose, switching objects, replaying decisions, or diverting data to another task.
 
-## 2. Vai trò, hành động, mục đích và điều kiện sử dụng dữ liệu
+## 2. Roles, actions, purposes, and data usage conditions
 
-Các khái niệm cần được phân biệt để tránh dùng một nhãn cho mọi quyết định:
+These concepts must be distinguished to avoid using one label for every decision:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| Chủ thể | Ai yêu cầu? | Nhân viên hỗ trợ A, worker xuất dữ liệu |
-| Vai trò hoặc khả năng | Chủ thể có thể thực hiện loại công việc nào? | Hỗ trợ đơn hàng, xử lý yêu cầu riêng tư |
-| Hành động | Muốn làm gì với tài nguyên? | Đọc, cập nhật, tìm kiếm, xuất, gửi cho bên nhận |
-| Đối tượng | Dữ liệu thuộc phạm vi nào? | Khách hàng C, đơn O, tenant T |
-| Mục đích | Công việc sử dụng dữ liệu để đạt kết quả gì? | Giải quyết phản ánh giao hàng của đơn O |
-| Ngữ cảnh tác vụ | Bằng chứng nào chứng minh công việc đang hợp lệ? | Ticket được giao, trạng thái đang xử lý, thời hạn còn hiệu lực |
-| Điều kiện dữ liệu | Dữ liệu nào được dùng và đầu ra nào được phép? | Trạng thái đơn, số điện thoại che một phần, không cho export |
+| Subject | Who is requesting? | Support agent A, data export worker |
+| Role or capability | Which kind of work can the subject perform? | Order support, privacy request handling |
+| Action | What do they want to do with the resource? | Read, update, search, export, send to recipient |
+| Object | Which data scope is targeted? | Customer C, order O, tenant T |
+| Purpose | What outcome does using the data achieve? | Resolving delivery complaint for order O |
+| Task context | What evidence proves the task is valid? | Assigned ticket, active status, valid time window |
+| Data condition | Which data may be used and which outputs are permitted? | Order status, partially masked phone, no export |
 
-Một mục đích nên đủ cụ thể để quyết định quyền. Nhãn như `BUSINESS`, `INTERNAL_USE` hoặc `CUSTOMER_CARE` thường quá rộng nếu không có quy tắc chi tiết phía sau.
+A purpose should be concrete enough to drive authorization decisions. Labels like `BUSINESS`, `INTERNAL_USE`, or `CUSTOMER_CARE` are usually too broad without detailed rules behind them.
 
-Mục đích nghiệp vụ cũng cần được phân biệt với các điều kiện sử dụng dữ liệu do tổ chức xác định. Hệ thống có thể cần kiểm tra trạng thái cho phép liên hệ, phạm vi chia sẻ hoặc phê duyệt xử lý theo chính sách áp dụng. Một chuỗi `purpose=SUPPORT` không tự chứng minh những điều kiện đó đã được đáp ứng. Không mặc định mọi hoạt động đều dùng cùng một cơ chế đồng ý, và cũng không mặc định một lần đồng ý cho phép mọi lần sử dụng về sau.
+Business purpose must also be distinguished from organization-defined data usage conditions. The system may need to check contact permission status, sharing scope, or processing approvals under applicable policy. A string `purpose=SUPPORT` does not prove those conditions are satisfied. Do not assume every activity uses the same consent mechanism, nor assume one consent allows all future uses.
 
-NIST mô tả ABAC là cách quyết định quyền bằng cách đánh giá thuộc tính của chủ thể, đối tượng, thao tác và điều kiện môi trường theo chính sách. Có thể triển khai mục đích đã xác minh như một phần ngữ cảnh của mô hình này; đây là một lựa chọn thiết kế, không phải khẳng định rằng chỉ cần thêm thuộc tính `purpose` là đã giải quyết xong kiểm soát riêng tư. Xem [NIST SP 800-162 — Guide to Attribute Based Access Control](https://csrc.nist.gov/pubs/sp/800/162/upd2/final).
+NIST describes ABAC as deciding access by evaluating attributes of subjects, objects, operations, and environmental conditions against policy. Verified purpose can be implemented as part of this model's context; this is a design choice, not a claim that merely adding a `purpose` attribute solves privacy control. See [NIST SP 800-162 — Guide to Attribute Based Access Control](https://csrc.nist.gov/pubs/sp/800/162/upd2/final).
 
-## 3. Xây dựng ma trận mục đích và phạm vi dữ liệu
+## 3. Building a purpose and data-scope matrix
 
-Trước khi viết code, cần lập ma trận cho các công việc thực sự tồn tại. Bảng sau là chính sách giả định của một nền tảng bán hàng:
+Before writing code, build a matrix for tasks that actually exist. The following table is a hypothetical policy for a commerce platform:
 
-| Mã mục đích | Bằng chứng nghiệp vụ | Đối tượng và dữ liệu cần thiết | Hành động được phép | Giới hạn bổ sung |
+| Purpose code | Business evidence | Required objects and data | Permitted actions | Additional restrictions |
 |---|---|---|---|---|
-| `DELIVERY_SUPPORT` | Ticket giao hàng đang hoạt động, được giao cho người xử lý | Đơn liên quan; trạng thái giao hàng, tên hiển thị, thông tin liên hệ theo bước xử lý | Đọc dữ liệu cần thiết, thêm phản hồi hợp lệ | Không xuất danh sách khách; chỉ mở rộng trường khi bước xử lý cần |
-| `REFUND_REVIEW` | Yêu cầu hoàn tiền đã vào bước thẩm định, người xử lý được phân công | Đơn, khoản thanh toán tham chiếu và chứng cứ cần thiết | Xem hồ sơ thẩm định, ghi nhận quyết định theo quyền | Không tự bỏ qua phê duyệt hoặc sửa giá trị đã chốt |
-| `PRIVACY_REQUEST_FULFILLMENT` | Yêu cầu đã xác minh người yêu cầu và phạm vi | Dữ liệu của đúng người, theo phạm vi đã duyệt | Tạo kết quả đáp ứng yêu cầu | Kiểm tra riêng quyền export và người nhận |
-| `SERVICE_ANALYTICS` | Công việc phân tích đã được duyệt | Tập dữ liệu và phép tổng hợp được phép | Đọc đầu ra phân tích theo chính sách | Không tự mở quyền đọc hồ sơ định danh chi tiết |
-| `CAMPAIGN_CONTACT` | Chiến dịch được duyệt, điều kiện liên hệ còn hợp lệ | Danh sách liên hệ thuộc phân khúc được phép | Gửi qua dịch vụ được chỉ định | Kiểm tra lại điều kiện tại thời điểm thực hiện |
+| `DELIVERY_SUPPORT` | Active delivery ticket assigned to handler | Related order; delivery status, display name, contact info per handling step | Read needed data, add valid responses | No customer list export; expand fields only when step requires |
+| `REFUND_REVIEW` | Refund request in review step with assigned reviewer | Order, payment reference, and required evidence | View review record, record decision per permission | Cannot bypass approval or alter locked amounts |
+| `PRIVACY_REQUEST_FULFILLMENT` | Request with verified requester and scope | Exact person's data within approved scope | Produce output fulfilling request | Separately check export permission and recipient |
+| `SERVICE_ANALYTICS` | Approved analytics job | Permitted datasets and aggregations | Read analytics output per policy | Does not automatically unlock detailed identified profiles |
+| `CAMPAIGN_CONTACT` | Approved campaign with valid contact conditions | Contact list in permitted segment | Send via designated service | Re-check conditions at execution time |
 
-Bảng cần được điều chỉnh theo hệ thống cụ thể. Một trường cần cho bước xác minh giao hàng không mặc nhiên cần cho mọi màn hình hỗ trợ. Dữ liệu đã che một phần vẫn có thể là dữ liệu nhạy cảm trong ngữ cảnh nhất định.
+The table must be tailored to the specific system. A field needed at delivery verification is not implicitly needed on every support screen. Partially masked data can still be sensitive in certain contexts.
 
-Nếu một nhân viên đồng thời có vai trò hỗ trợ và marketing, một request xử lý ticket phải lấy quyền theo ngữ cảnh hỗ trợ đang dùng. Không hợp nhất các trường của tất cả mục đích mà người đó từng được phép thực hiện rồi trả về một hồ sơ đầy đủ.
+If an employee holds both support and marketing roles, a ticket-handling request must derive permissions from the active support context. Do not merge fields across all purposes the person has ever been allowed to perform and return a full profile.
 
-Với nhiều mục đích trong một batch, cần tách các phần việc và quyết định tương ứng, hoặc định nghĩa một công việc kết hợp được duyệt rõ ràng. Client không được thêm một mục đích rộng vào danh sách để làm tăng quyền của mọi phần tử trong batch.
+With multiple purposes in one batch, separate the sub-tasks and corresponding decisions, or define an explicitly approved combined task. Clients must not append a broad purpose to a list to elevate permissions across every item in the batch.
 
-## 4. Các bất biến phải giữ đúng
+## 4. Invariants that must hold
 
-Có thể biểu diễn điều kiện cấp quyền theo dạng hội các điều kiện:
+The grant condition can be expressed as a conjunction of conditions:
 
 ```text
-ALLOW khi và chỉ khi có quy tắc cho phép và tất cả điều kiện bắt buộc đều đúng:
-  chủ thể đã được xác thực phù hợp
-  AND thuộc phạm vi tenant được phép
-  AND có quyền thực hiện hành động
-  AND tác vụ tồn tại, còn hoạt động và được giao hoặc ủy quyền hợp lệ
-  AND mục đích của tác vụ cho phép hành động trên đối tượng được yêu cầu
-  AND trường dữ liệu và phạm vi kết quả nằm trong giới hạn
-  AND các điều kiện sử dụng dữ liệu hiện tại đã được đáp ứng
-  AND không có điều kiện từ chối bắt buộc áp dụng.
+ALLOW if and only if an allow rule exists and all required conditions hold:
+  subject is appropriately authenticated
+  AND within permitted tenant scope
+  AND authorized to perform the action
+  AND task exists, is active, and is validly assigned or delegated
+  AND task purpose permits the action on the requested object
+  AND data fields and result scope are within bounds
+  AND current data usage conditions are satisfied
+  AND no mandatory deny condition applies.
 ```
 
-Những bất biến quan trọng gồm:
+Key invariants include:
 
-1. **Không tự chứng nhận mục đích:** giá trị từ client chỉ là dữ liệu đề nghị hoặc tham chiếu để máy chủ xác minh.
-2. **Không vượt đối tượng:** quyền trong tác vụ của khách hàng A không áp dụng cho khách hàng B.
-3. **Không vượt tenant:** nhiệm vụ hoặc định danh tài nguyên ở tenant khác không mở rộng quyền.
-4. **Không vượt hành động:** quyền đọc trong một màn hình không tự cho phép export, chia sẻ hoặc cập nhật.
-5. **Không vượt dữ liệu:** chỉ trả hàng và trường cần thiết cho bước đang thực hiện.
-6. **Không kéo dài ngữ cảnh:** tác vụ hoàn tất, hết hạn hoặc bị thu hồi không tiếp tục cấp quyền qua một request mới.
-7. **Không đổi mục đích qua đầu ra:** cache, file, sự kiện hoặc kết quả tìm kiếm phải được kiểm soát theo phạm vi sử dụng tương ứng.
-8. **Không cấp quyền vì thiếu thông tin:** thiếu tác vụ, không nhận diện được mục đích hoặc không lấy được thuộc tính cần thiết phải dẫn đến từ chối hoặc lỗi tạm thời theo hợp đồng.
+1. **No self-certified purpose:** client-supplied values are merely proposals or references for the server to verify.
+2. **No cross-object leakage:** permission in a task for customer A does not apply to customer B.
+3. **No cross-tenant leakage:** tasks or resource identifiers in another tenant do not expand permissions.
+4. **No action escalation:** read permission on one screen does not allow export, sharing, or updates.
+5. **No excess data:** return only rows and fields needed for the current step.
+6. **No lingering context:** completed, expired, or revoked tasks do not keep granting access through new requests.
+7. **No purpose drift via outputs:** caches, files, events, or search results must be controlled per corresponding usage scope.
+8. **Fail closed on missing info:** missing tasks, unrecognized purposes, or unavailable required attributes must result in denial or temporary error per contract.
 
-Việc điều khiển mục đích không thể tự đọc được ý định trong đầu người dùng. Hệ thống thực thi bằng cách ràng buộc quyền với công việc có bằng chứng, giảm dữ liệu có thể lấy, ghi nhận hoạt động và kiểm soát đầu ra. Dữ liệu đã hiển thị cho một người có thể bị nhớ hoặc sao chép, nên thiết kế cần giảm phạm vi và kết hợp trách nhiệm vận hành.
+Purpose control cannot read intent inside a user's mind. The system enforces it by binding permissions to evidenced tasks, minimizing retrievable data, recording activity, and controlling outputs. Data already shown to a person can be memorized or copied, so design must narrow scope and combine operational accountability.
 
-## 5. Tạo bằng chứng mục đích từ workflow
+## 5. Deriving purpose evidence from workflows
 
-### 5.1. Dữ liệu client gửi và dữ liệu máy chủ tin
+### 5.1. Client-sent data vs. server-trusted data
 
-Một API có thể nhận request:
+An API may receive:
 
 ```http
 GET /support/tasks/T-42/orders/O-17/view
 Authorization: Bearer <access-token>
 ```
 
-`T-42` và `O-17` vẫn là đầu vào chưa tin cậy. Máy chủ phải tải tác vụ trong đúng tenant, kiểm tra người xử lý, trạng thái và quan hệ giữa tác vụ với đơn hàng. Chỉ sau đó mới xác định mục đích hiệu lực.
+`T-42` and `O-17` remain untrusted inputs. The server must load the task in the right tenant, verify the assignee, status, and relationship between the task and the order. Only then is the effective purpose determined.
 
-Ví dụ ngữ cảnh do máy chủ xây dựng:
+Example server-constructed context:
 
 ```json
 {
@@ -113,104 +113,104 @@ Ví dụ ngữ cảnh do máy chủ xây dựng:
 }
 ```
 
-JSON này minh họa dữ liệu nội bộ đã xác minh. Gửi cùng cấu trúc ấy từ trình duyệt không biến nó thành ngữ cảnh đáng tin. `action` phải được ánh xạ từ thao tác API thực tế; không để client đổi thành một hành động ít hạn chế hơn trong khi máy chủ vẫn chạy truy vấn nhạy cảm.
+This JSON illustrates verified internal data. Sending the same structure from a browser does not make it trusted context. `action` must be mapped from the actual API operation; never let the client switch to a less restricted action while the server still runs a sensitive query.
 
-Nguồn thuộc tính có thể được quy định như sau:
+Attribute sources can be specified as follows:
 
-| Thuộc tính | Nguồn tin cậy dự kiến | Điều cần kiểm tra |
+| Attribute | Expected trusted source | What to check |
 |---|---|---|
-| Chủ thể và phiên | Hệ thống xác thực | Phiên còn hợp lệ, không dùng ID từ body để thay người |
-| Tenant | Phiên và quan hệ thành viên đã xác minh | Tenant được chọn phải thuộc phạm vi của chủ thể |
-| Phân công tác vụ | Kho workflow | Đúng người hoặc nhóm được ủy quyền hiện tại |
-| Mục đích, bước xử lý | Định nghĩa workflow và trạng thái tác vụ | Không cho tự sửa nhãn hoặc bỏ bước phê duyệt |
-| Phạm vi đối tượng | Quan hệ dữ liệu của tác vụ | Không dùng ID tùy ý để mở rộng phạm vi |
-| Phân loại và điều kiện dữ liệu | Kho chính sách và metadata quản trị | Giá trị hiện tại, nguồn và phiên bản rõ ràng |
-| Thời gian và ngữ cảnh môi trường | Hệ thống tin cậy | Không dùng timestamp hoặc thiết bị tự khai như bằng chứng duy nhất |
+| Subject and session | Authentication system | Session still valid; do not use body IDs to impersonate |
+| Tenant | Session and verified membership | Chosen tenant must be within subject's scope |
+| Task assignment | Workflow store | Matches current authorized person or group |
+| Purpose, handling step | Workflow definition and task state | Cannot self-edit labels or skip approval steps |
+| Object scope | Task data relationships | Cannot use arbitrary IDs to expand scope |
+| Data classification and conditions | Policy store and governance metadata | Current value, clear source, and version |
+| Time and environment context | Trusted system | Do not use self-reported timestamps or device info as sole proof |
 
-### 5.2. Không tạo nhiệm vụ giả để lấy quyền
+### 5.2. Preventing fake task creation for access
 
-Nếu bất kỳ nhân viên nào cũng có thể mở một ticket cho bất kỳ khách hàng nào rồi tự giao cho mình để xem toàn bộ hồ sơ, việc có `taskId` không còn là rào chắn hữu ích.
+If any employee can open a ticket for any customer and assign it to themselves to view full profiles, having a `taskId` ceases to be a useful barrier.
 
-Quy trình tạo và phân công tác vụ cũng cần quy tắc: ai được mở, cần chứng cứ liên quan nào, phạm vi ban đầu là gì, khi nào phải phê duyệt và ai được mở rộng dữ liệu. Một ghi chú tự do như “cần cho công việc” có thể hỗ trợ kiểm toán nhưng không thay thế điều kiện cấp quyền.
+Task creation and assignment workflows also need rules: who may open tasks, what linked evidence is required, initial scope, when approval is needed, and who may expand data. A free-text note like “needed for work” can support auditing but does not replace grant conditions.
 
-Các nhãn phân loại hoặc điều kiện dữ liệu cũng cần được bảo vệ. Người muốn đọc một trường hạn chế không được đồng thời có quyền tự đổi nó thành dữ liệu công khai chỉ qua cùng một request.
+Data classification labels and usage conditions must also be protected. Someone wanting to read a restricted field must not also hold permission to relabel it as public data within the same request.
 
-## 6. State machine của quyền theo mục đích
+## 6. State machine for purpose-based authorization
 
-Một mô hình minh họa cho tác vụ cần phê duyệt:
+An illustrative model for tasks requiring approval:
 
 ```mermaid
 stateDiagram-v2
     [*] --> REQUESTED
-    REQUESTED --> APPROVED: Người có quyền phê duyệt
-    APPROVED --> ACTIVE: Bắt đầu đúng công việc
-    ACTIVE --> COMPLETED: Hoàn tất
-    ACTIVE --> REVOKED: Thu hồi
-    ACTIVE --> EXPIRED: Hết thời hạn
-    REQUESTED --> REJECTED: Từ chối
+    REQUESTED --> APPROVED: Authorized approver
+    APPROVED --> ACTIVE: Start exact task
+    ACTIVE --> COMPLETED: Completed
+    ACTIVE --> REVOKED: Revoked
+    ACTIVE --> EXPIRED: Expired
+    REQUESTED --> REJECTED: Rejected
 ```
 
-Trong mô hình này, chỉ `ACTIVE` mới có thể cấp quyền dữ liệu theo mục đích, và vẫn phải thỏa các điều kiện còn lại. Một hệ thống đơn giản có thể không cần trạng thái `APPROVED` riêng, nhưng phải định nghĩa rõ lúc nào công việc có hiệu lực.
+In this model, only `ACTIVE` can grant purpose-based data access, and remaining conditions must still be satisfied. A simpler system might omit a separate `APPROVED` state, yet must explicitly define when work takes effect.
 
-Các thao tác sau cần được kiểm soát:
+These operations must be controlled:
 
-- Phê duyệt và kích hoạt không được thực hiện bởi chủ thể thiếu quyền.
-- Đổi người xử lý phải cập nhật quyền của người cũ và người mới theo cùng quy tắc.
-- Mở rộng phạm vi khách hàng, trường hoặc hành động cần thẩm quyền tương ứng.
-- Hoàn tất hoặc thu hồi phải ngừng cấp quyết định mới theo tác vụ đó.
-- Mở lại một tác vụ cần điều kiện hợp lệ và phiên bản mới khi chính sách yêu cầu; request cũ không tự được hồi sinh.
-- Việc sửa tên hiển thị của mục đích không được âm thầm thay nghĩa của mã chính sách.
+- Approval and activation must not be performed by subjects lacking authority.
+- Reassigning handlers must update permissions for old and new handlers under the same rules.
+- Expanding customer, field, or action scope requires corresponding authority.
+- Completion or revocation must stop issuing new decisions under that task.
+- Reopening a task requires valid conditions and a new version when policy demands; old requests must not revive automatically.
+- Editing a purpose's display name must not silently change the meaning of the policy code.
 
-Đối với dữ liệu nhạy cảm, có thể yêu cầu phê duyệt bổ sung hoặc tách người yêu cầu khỏi người phê duyệt. Cơ chế ngoại lệ khẩn cấp cần là một workflow có quyền, thời hạn, phạm vi và kiểm toán riêng; không dùng một cờ `breakGlass=true` do client gửi để bỏ qua toàn bộ chính sách.
+For sensitive data, extra approval or separating requester from approver may be required. Emergency exception mechanisms must be a dedicated workflow with their own permissions, expiration, scope, and auditing; do not use a client-sent `breakGlass=true` flag to bypass all policy.
 
-## 7. Kiến trúc quyết định và thực thi
+## 7. Decision and enforcement architecture
 
-Có thể tổ chức hệ thống thành các vai trò:
+The system can be organized into these roles:
 
-- **Điểm thực thi chính sách (PEP):** bảo vệ thao tác thực tế ở dịch vụ hoặc tầng truy cập dữ liệu.
-- **Điểm quyết định chính sách (PDP):** đánh giá các thuộc tính và trả quyết định.
-- **Nguồn thuộc tính:** cung cấp trạng thái tác vụ, phân công, phân loại và điều kiện sử dụng dữ liệu.
-- **Nơi quản lý chính sách:** lưu định nghĩa mục đích, quy tắc và phiên bản được duyệt.
+- **Policy Enforcement Point (PEP):** protects actual operations at the service or data access layer.
+- **Policy Decision Point (PDP):** evaluates attributes and returns decisions.
+- **Attribute sources:** provide task status, assignment, classification, and data usage conditions.
+- **Policy management store:** holds purpose definitions, rules, and approved versions.
 
 ```mermaid
 flowchart TD
-    A[Request hoặc công việc nền] --> B[Xác thực và xác định hành động thực tế]
-    B --> C[Tải ngữ cảnh tác vụ và thuộc tính tin cậy]
-    C --> D[Đánh giá chính sách]
-    D -->|Từ chối hoặc thiếu điều kiện| E[Không đọc dữ liệu nhạy cảm]
-    D -->|Cho phép kèm ràng buộc| F[Áp phạm vi hàng, trường và nghĩa vụ]
-    F --> G[Truy vấn hoặc thay đổi dữ liệu có kiểm soát]
-    G --> H[Đầu ra đúng mục đích và ghi nhận kiểm toán]
+    A[Request or background job] --> B[Authenticate and determine actual action]
+    B --> C[Load task context and trusted attributes]
+    C --> D[Evaluate policy]
+    D -->|Deny or missing conditions| E[Do not read sensitive data]
+    D -->|Allow with constraints| F[Apply row, field, and obligation scopes]
+    F --> G[Controlled data query or mutation]
+    G --> H[Purpose-aligned output and audit record]
 ```
 
-Quyết định hữu ích thường cần nhiều hơn một boolean:
+A useful decision usually needs more than a boolean:
 
 ```text
-effect: ALLOW hoặc DENY
-action: hành động đã đánh giá
-tenantScope: tenant được phép
-resourceConstraint: ràng buộc đối tượng được phép
-allowedFields: tập trường được phép đọc hoặc sửa
-transformations: che hoặc tổng hợp bắt buộc
-outputConstraints: giới hạn bản ghi, export, người nhận
-taskVersion và policyVersion: phiên bản đã dùng
-validUntil: giới hạn thời gian của quyết định
-auditRequirements: nghĩa vụ ghi nhận cần thực thi
+effect: ALLOW or DENY
+action: evaluated action
+tenantScope: permitted tenant
+resourceConstraint: permitted object constraints
+allowedFields: set of fields permitted to read or update
+transformations: mandatory masking or aggregation
+outputConstraints: row limits, export limits, recipients
+taskVersion and policyVersion: versions used
+validUntil: time limit of the decision
+auditRequirements: recording obligations to enforce
 ```
 
-PEP phải từ chối nếu không thực hiện được một nghĩa vụ bắt buộc. Trả `ALLOW` kèm `mask phone` sẽ không an toàn nếu tầng ứng dụng bỏ qua phần che dữ liệu.
+The PEP must deny if it cannot fulfill a mandatory obligation. Returning `ALLOW` with `mask phone` is unsafe if the application layer skips masking.
 
-OWASP khuyến nghị mặc định từ chối và kiểm tra quyền trên mọi request. Với mô hình này, các request cần kiểm tra bao gồm API chi tiết, tìm kiếm, GraphQL, đường tải file, tác vụ quản trị và worker nền; xem [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+OWASP recommends denying by default and checking authorization on every request. Under this model, requests to check include detail APIs, search, GraphQL, file downloads, admin tasks, and background workers; see [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-Không chỉ kiểm tra ở giao diện hoặc gateway rồi cho rằng mọi lời gọi nội bộ đều đúng mục đích. Dịch vụ sở hữu dữ liệu cần có kiểm soát tương ứng với đối tượng và hành động mà nó thực hiện.
+Do not check only at the UI or gateway and assume all internal calls serve the right purpose. The data-owning service needs controls matching the objects and actions it executes.
 
-## 8. Áp dụng giới hạn hàng, trường và hành động vào dữ liệu
+## 8. Applying row, field, and action limits to data
 
-### 8.1. Lọc trước khi lấy dữ liệu nhạy cảm
+### 8.1. Filter before fetching sensitive data
 
-Một thiết kế dễ bỏ sót là tải toàn bộ hồ sơ rồi xóa một vài trường ở giao diện. Dữ liệu đã có thể đi qua bộ nhớ ứng dụng, log, cache hoặc một serializer khác.
+An easy-to-miss flaw is loading the entire profile and deleting a few fields in the UI. Data has already passed through application memory, logs, caches, or another serializer.
 
-Nên xây dựng truy vấn từ quyết định đã xác minh, chỉ lấy dữ liệu cần thiết. Ví dụ SQL sau minh họa một đường đọc tên hiển thị và trạng thái đơn cho tác vụ giao hàng:
+Queries should be built from verified decisions, fetching only needed data. The SQL example below illustrates reading display name and order status for a delivery task:
 
 ```sql
 SELECT o.id AS order_id,
@@ -239,42 +239,42 @@ WHERE t.tenant_id = :trustedTenantId
   AND o.id = :requestedOrderId;
 ```
 
-`requestedTaskId` và `requestedOrderId` là tham số đầu vào được ràng buộc trong truy vấn; tên gọi không làm chúng đáng tin hơn. Các điều kiện quan hệ và tenant mới giới hạn chúng vào phạm vi cho phép. `trustedTenantId` và `authenticatedSubjectId` đến từ ngữ cảnh đã xác minh.
+`requestedTaskId` and `requestedOrderId` are bound input parameters in the query; naming does not make them trusted. Relational and tenant conditions are what constrain them to permitted scope. `trustedTenantId` and `authenticatedSubjectId` come from verified context.
 
-Truy vấn chỉ minh họa một phần điều kiện. Nó cần đi cùng kiểm tra vai trò, hành động, bước workflow, chính sách hiện tại và các nghĩa vụ khác. Ràng buộc khóa và quan hệ dữ liệu phải ngăn các bản ghi phân công hoặc phạm vi trùng làm tăng kết quả ngoài dự kiến.
+The query illustrates only part of the conditions. It must accompany checks on role, action, workflow step, current policy, and other obligations. Key constraints and data relationships must prevent duplicate assignment or scope records from inflating results unexpectedly.
 
-Khi projection thay đổi theo mục đích, ánh xạ tên trường qua allowlist do máy chủ quản lý. Không nối trực tiếp `fields` từ request thành tên cột SQL. Dùng tham số cho giá trị và cấu trúc truy vấn được xây dựng có kiểm soát.
+When projections vary by purpose, map field names via a server-managed allowlist. Never concatenate `fields` from the request directly as SQL column names. Use parameters for values and construct query structures under strict control.
 
-### 8.2. Lọc cả đường suy luận gián tiếp
+### 8.2. Filtering indirect inference paths too
 
-Các đường sau cũng có thể làm lộ dữ liệu:
+These paths can also leak data:
 
-- `count`, phân trang hoặc tổng số kết quả tính trên tập rộng hơn quyền được xem.
-- Bộ lọc hoặc sắp xếp theo một trường mà người dùng không có quyền biết.
-- Gợi ý tìm kiếm, đoạn trích, lỗi validation và thông báo “đối tượng tồn tại nhưng bị chặn”.
-- GraphQL resolver trả trường riêng qua một nhánh khác.
-- Endpoint tải ảnh, tài liệu hoặc lịch sử thay đổi thuộc đối tượng đã bị giới hạn.
+- `count`, pagination, or totals computed over a set broader than permitted view scope.
+- Filtering or sorting by a field the user is not authorized to know.
+- Search suggestions, snippets, validation errors, and “object exists but is blocked” messages.
+- GraphQL resolvers returning restricted fields via another branch.
+- Endpoints downloading attachments, images, or change histories belonging to restricted objects.
 
-Ví dụ, che ngày sinh trong response nhưng cho lọc khách hàng theo ngày sinh chính xác vẫn có thể cung cấp thông tin qua kết quả tìm kiếm. Vì vậy, chính sách phải bao phủ cả trường được trả, trường được dùng để lọc và phép tổng hợp được phép.
+For example, masking birth date in responses while allowing customer filtering by exact birth date still discloses information through search results. Thus, policies must cover returned fields, filterable fields, and permitted aggregations.
 
-Với dữ liệu phân tích, cần đánh giá nguy cơ suy ra một cá nhân từ nhóm quá nhỏ hoặc từ nhiều truy vấn kết hợp. Một ngưỡng kích thước nhóm riêng lẻ không tự chứng minh dữ liệu đã vô danh an toàn cho mọi lần sử dụng.
+For analytical data, assess the risk of inferring an individual from overly small groups or combined queries. An isolated group-size threshold does not prove data is safely anonymous for all uses.
 
-### 8.3. Giới hạn trường được sửa
+### 8.3. Restricting modifiable fields
 
-Quyền đọc một hồ sơ không tự cho phép sửa mọi thuộc tính của hồ sơ. Với tác vụ cập nhật, cần allowlist trường được thay đổi, kiểm tra giá trị mới và kiểm tra chuyển trạng thái hợp lệ.
+Read permission on a record does not allow modifying every attribute of that record. For update tasks, use an allowlist of modifiable fields, validate new values, and check valid state transitions.
 
-Không để một request hỗ trợ tự sửa `purpose`, `customerId`, nhãn phân loại dữ liệu hoặc bằng chứng cho phép liên hệ. Các trường này có thể chính là điều kiện cấp quyền và cần luồng quản trị riêng.
+Never let a support request self-modify `purpose`, `customerId`, data classification labels, or contact-permission evidence. These fields can themselves be grant conditions and require separate administrative flows.
 
-## 9. Minh họa luồng Java và ranh giới nhất quán
+## 9. Illustrating Java flow and consistency boundaries
 
-Mã giả sau minh họa một đường đọc có tác vụ. Các API là hợp đồng thiết kế, không phải mã hoàn chỉnh có thể sao chép để chạy ngay:
+The pseudocode below illustrates a task-scoped read path. The APIs represent design contracts, not complete copy-and-run code:
 
 ```java
 SupportOrderView readDeliveryOrder(Principal principal,
                                   TaskId requestedTask,
                                   OrderId requestedOrder) {
     var scope = trustedScope.from(principal);
-    var action = Action.SUPPORT_ORDER_VIEW; // Do endpoint xác định.
+    var action = Action.SUPPORT_ORDER_VIEW; // Determined by endpoint.
 
     return transactions.withAuthorizationBoundary(() -> {
         var task = tasks.requireCurrentTaskForAccess(scope, requestedTask);
@@ -297,111 +297,111 @@ SupportOrderView readDeliveryOrder(Principal principal,
 }
 ```
 
-Các thành phần cần đáp ứng những hợp đồng sau:
+Components must uphold these contracts:
 
-- `requireCurrentTaskForAccess` kiểm tra tenant, chủ thể hoặc phân công, trạng thái và thời hạn, thay vì chỉ trả bản ghi theo ID.
-- `requirePolicyMetadataWithinTask` chỉ lấy metadata tối thiểu cần cho quyết định trong phạm vi tác vụ; không tải toàn bộ hồ sơ riêng tư trước khi kiểm tra quyền.
-- `fromVerifiedWorkflow` lấy mục đích từ trạng thái tin cậy; không chép `X-Purpose` tùy ý của client.
-- `compileAllowlistedProjectionAndScope` áp điều kiện hàng và trường của quyết định vào truy vấn thực tế.
-- `applyRequiredTransformations` thực hiện nghĩa vụ che hoặc biến đổi và không serialize entity đầy đủ sau đó.
-- `withAuthorizationBoundary` và `requireStillValid` phải có cách bảo đảm nhất quán được mô tả cụ thể cho kiến trúc; tên phương thức tự nó không tạo ra bảo đảm.
-- Sự kiện từ chối cần có đường ghi nhận riêng phù hợp; không đặt mọi log từ chối trong transaction sẽ bị rollback cùng yêu cầu.
+- `requireCurrentTaskForAccess` checks tenant, subject or assignment, state, and expiration rather than merely returning records by ID.
+- `requirePolicyMetadataWithinTask` fetches only minimal metadata needed for the decision within task scope; never load full private profiles before checking authorization.
+- `fromVerifiedWorkflow` derives purpose from trusted state; never copy arbitrary client `X-Purpose`.
+- `compileAllowlistedProjectionAndScope` applies the decision's row and field conditions to the actual query.
+- `applyRequiredTransformations` enforces masking or transformation obligations and never serializes full entities afterward.
+- `withAuthorizationBoundary` and `requireStillValid` must have concrete consistency guarantees described for the architecture; method names alone create no guarantee.
+- Denial events need an appropriate separate recording path; do not place all denial logs inside a transaction that rolls back with the request.
 
-### 9.1. Khi tác vụ và dữ liệu ở cùng cơ sở dữ liệu
+### 9.1. When tasks and data are in the same database
 
-Có thể dùng khóa phù hợp, version hoặc cập nhật có điều kiện để phối hợp quyết định với thao tác. Các đường thay đổi phân công, thu hồi và mở rộng phạm vi phải tuân thủ cùng giao thức đồng bộ.
+Appropriate locks, versions, or conditional updates can coordinate decisions with operations. Paths that change assignments, revoke tasks, and expand scope must follow the same synchronization protocol.
 
-Ví dụ, nếu cập nhật dữ liệu yêu cầu `taskVersion=8`, việc tác vụ đã chuyển sang version 9 trước bước ghi phải khiến thao tác được kiểm tra lại hoặc thất bại theo hợp đồng. Không đọc version rồi bỏ qua nó khi cập nhật.
+For instance, if a data update requires `taskVersion=8`, the task advancing to version 9 before the write must cause the operation to re-check or fail per contract. Never read the version and ignore it on update.
 
-Khóa hàng tác vụ không tự khóa mọi nguồn thuộc tính. Quyền thành viên hoặc chính sách ở dịch vụ khác vẫn cần cơ chế xử lý thay đổi tương ứng. Mức isolation của transaction cũng cần được hiểu đúng; một annotation transaction không tự đồng bộ mọi dịch vụ.
+Locking a task row does not automatically lock every attribute source. Membership rights or policies in other services still need corresponding change-handling mechanisms. Transaction isolation levels must also be understood correctly; a transaction annotation does not automatically synchronize across services.
 
-### 9.2. Khi thuộc tính nằm ở nhiều dịch vụ
+### 9.2. When attributes reside across multiple services
 
-Cần xác định thời điểm nào quyết định có hiệu lực, độ trễ thu hồi tối đa chấp nhận được và cách phát hiện thuộc tính cũ. Có thể sử dụng phiên bản chính sách, phiên bản quyền, sự kiện thu hồi và thời hạn ngắn với cơ chế kiểm tra hiện trạng.
+Define when decisions take effect, maximum acceptable revocation latency, and how stale attributes are detected. Policy versions, permission versions, revocation events, and short lifetimes with current-state checks can be used.
 
-Một token đã ký chỉ chứng minh dữ liệu được phát bởi nguồn được tin cậy theo cách xác minh tương ứng. Token còn hạn không tự chứng minh tác vụ hiện vẫn hoạt động. Nếu cần thu hồi trước thời hạn, phải có cơ chế kiểm tra hoặc cưỡng chế thu hồi thích hợp.
+A signed token only proves data was issued by a trusted source under the corresponding verification method. An unexpired token does not prove the task is currently active. Where revocation before expiration is needed, an appropriate check or revocation enforcement mechanism must exist.
 
-Không thể thu hồi một dữ liệu mà người dùng đã nhận bằng cách chỉ đổi trạng thái trong cơ sở dữ liệu. Chính sách thu hồi cần mô tả những request và hiệu ứng tương lai bị chặn, cùng cách xử lý các bản sao do hệ thống quản lý.
+Data a user has already received cannot be retracted merely by changing a status in the database. Revocation policies must describe which future requests and effects are blocked, along with how system-managed copies are handled.
 
-Với luồng dài hoặc stream dữ liệu, có thể kiểm tra lại theo từng phần với kích thước và thời gian giới hạn. Không tuyên bố thu hồi tức thời tuyệt đối nếu có khoảng kiểm tra, cache hoặc dữ liệu đã được gửi trước thời điểm thu hồi.
+For long flows or data streams, re-checking can occur in chunks bounded by size and time. Never claim absolute instant revocation if check intervals, caches, or data already sent before revocation exist.
 
-## 10. Truyền ngữ cảnh qua dịch vụ và công việc nền
+## 10. Propagating context across services and background jobs
 
-Một dịch vụ có quyền đọc rộng có thể trở thành điểm bị lợi dụng nếu nó tin mọi lời gọi nội bộ. Ví dụ, API phía trước tự gắn `purpose=DELIVERY_SUPPORT` rồi nhờ dịch vụ khách hàng xuất toàn bộ dữ liệu bằng quyền tài khoản dịch vụ.
+A service with broad read privileges can become an abuse point if it trusts all internal calls. For example, a front-end API attaches `purpose=DELIVERY_SUPPORT` and asks the customer service to export all data using service account permissions.
 
-Khi ủy quyền, cần giữ rõ:
-
-```text
-Ai khởi tạo thao tác?
-Dịch vụ hoặc worker nào đang thực thi?
-Tác vụ, mục đích, tenant và đối tượng nào được phép?
-Những hành động, trường và đầu ra nào được phép?
-Ủy quyền có hiệu lực đến khi nào và bị thu hồi bằng cách nào?
-```
-
-Ngữ cảnh có thể được truyền bằng tham chiếu đến tác vụ bền vững hoặc bằng bằng chứng ủy quyền được bảo vệ. Nếu dùng token, cần kiểm tra nguồn phát, đối tượng nhận, chủ thể thực thi, phạm vi, thời hạn và hiện trạng thu hồi theo hợp đồng. Không chuyển nguyên token của người dùng cho mọi worker chỉ để có sẵn quyền rộng.
-
-Worker phải xác thực danh tính dịch vụ của chính nó và kiểm tra công việc được giao. Quyền của worker và quyền ủy nhiệm phải cùng cho phép thao tác; một tài khoản dịch vụ có quyền kỹ thuật rộng không được làm tăng phạm vi được giao.
-
-Với công việc export chạy sau khi người dùng bấm nút:
-
-1. Khi tạo job, kiểm tra quyền yêu cầu export và lưu tham chiếu ngữ cảnh đã xác minh.
-2. Khi worker bắt đầu, tải lại tác vụ, quyền và điều kiện dữ liệu hiện tại.
-3. Khi đọc theo từng phần, bảo đảm phạm vi không mở rộng do phân trang hoặc thay đổi bộ lọc.
-4. Trước khi công bố file, kiểm tra quyền và các điều kiện đầu ra theo hợp đồng.
-5. Khi tải file, kiểm tra quyền của người tải và trạng thái artifact.
-
-Job đã được nhận vào hàng đợi không có nghĩa được hoàn thành bằng mọi giá sau khi quyền bị thu hồi. Dữ liệu trung gian và file chưa công bố cần có chính sách dọn dẹp, quyền truy cập và thời hạn lưu.
-
-## 11. Idempotency, cache và file kết quả
-
-### 11.1. Kết quả cũ vẫn cần quyền hiện tại
-
-Idempotency giúp retry không tạo thêm job hoặc hiệu ứng nghiệp vụ, nhưng không cấp quyền đọc vĩnh viễn kết quả cũ.
-
-Ví dụ, một người đã tạo file export hợp lệ rồi bị gỡ khỏi tác vụ. Retry cùng idempotency key có thể được nhận diện là cùng thao tác, nhưng hệ thống vẫn phải kiểm tra quyền trước khi trả dữ liệu nhạy cảm hoặc đường tải file. Có thể chỉ trả biên nhận tối thiểu nếu người đó còn quyền xem biên nhận theo chính sách; không mặc định phát lại toàn bộ response đã cache.
-
-Phạm vi và fingerprint idempotency cần ràng buộc với các giá trị có ý nghĩa:
+When delegating, keep clear:
 
 ```text
-tenant + chủ thể + hành động + tác vụ + mục đích hiệu lực
-+ phạm vi đối tượng + projection + bộ lọc + đích nhận được duyệt
+Who initiated the operation?
+Which service or worker is executing?
+Which task, purpose, tenant, and objects are permitted?
+Which actions, fields, and outputs are permitted?
+Until when is delegation valid and how is it revoked?
 ```
 
-Phiên bản ngữ cảnh cần được lưu để phát hiện việc nội dung hoặc quyền đã thay đổi. Cùng key nhưng request đổi mục đích, người nhận hoặc bộ lọc không được âm thầm dùng lại hay ghi đè kết quả. Khi quyền hiện tại không còn cho phép, việc nhận ra key trùng không làm mất hiệu lực của quyết định từ chối.
+Context may be passed via a reference to a durable task or protected delegation proof. If tokens are used, verify issuer, audience, executing subject, scope, expiration, and current revocation status per contract. Never pass raw user tokens to every worker just to keep broad permissions handy.
 
-### 11.2. Cache phải mang phạm vi quyền
+Workers must authenticate their own service identity and verify assigned work. Both worker permissions and delegated permissions must allow the operation; a technically broad service account must not expand the assigned scope.
 
-Cache chỉ theo `customerId` có thể dùng kết quả đầy đủ của tác vụ này để phục vụ một tác vụ khác ít quyền hơn. Tùy thiết kế, khóa và metadata cache cần phản ánh tenant, phạm vi chủ thể hoặc nhóm quyền tương đương đã được chứng minh, mục đích, đối tượng, trường, phép biến đổi và phiên bản chính sách liên quan.
+For export jobs running after a user clicks a button:
 
-Không đưa bí mật hoặc dữ liệu cá nhân thô vào khóa cache chỉ để phân biệt phạm vi. Cache riêng tư cũng cần quyền truy cập và thời hạn lưu.
+1. At job creation, verify export request permission and store the verified context reference.
+2. When the worker starts, reload the current task, permissions, and data conditions.
+3. While reading in chunks, ensure pagination or filter changes do not expand scope.
+4. Before publishing the file, verify permissions and output conditions per contract.
+5. At file download, verify the downloader's permissions and artifact state.
 
-Các cache quyết định cho phép cần cơ chế hết hạn hoặc vô hiệu hóa phù hợp với yêu cầu thu hồi. TTL dài hơn độ trễ thu hồi chấp nhận được sẽ tạo ra một khoảng quyền cũ còn hiệu lực. Chỉ gắn `policyVersion` vào khóa không giúp được nếu dịch vụ vẫn lấy phiên bản cũ vô thời hạn.
+A job accepted into a queue does not mean it must be completed at all costs after permissions are revoked. Intermediate data and unpublished files need cleanup policies, access rights, and retention limits.
 
-Phân biệt cache dữ liệu nguồn nội bộ với cache kết quả đã được cấp quyền. Một dịch vụ có cache dữ liệu nguồn vẫn phải áp chính sách hiện tại trước khi phát dữ liệu cho bên gọi.
+## 11. Idempotency, caches, and output files
 
-### 11.3. File là một tài nguyên cần được bảo vệ
+### 11.1. Stale results still need current permissions
 
-Mỗi artifact nhạy cảm nên có chủ sở hữu, tenant, nguồn tác vụ, mục đích, phạm vi dữ liệu, người nhận được phép, trạng thái và thời hạn. Quyền đọc màn hình không tự cho phép tạo hoặc tải artifact.
+Idempotency prevents retries from creating extra jobs or business effects, yet does not grant perpetual permission to read old results.
 
-Nếu dùng URL ký trực tiếp đến kho tệp, phải hiểu thời gian còn hiệu lực và khả năng thu hồi thực tế của cơ chế đó. Một URL vẫn dùng được sau khi API đã từ chối có thể tiếp tục làm lộ file. Khi cần kiểm tra quyền hiện tại ở mỗi lần tải, có thể dùng cổng tải có xác thực hoặc một tham chiếu có khả năng thu hồi phù hợp với kiến trúc.
+For instance, someone validly created an export file and was later removed from the task. Retrying the same idempotency key may be recognized as the same operation, yet the system must still check permissions before returning sensitive data or download paths. Only a minimal receipt may be returned if they remain permitted to view receipts per policy; never default to replaying the entire cached response.
 
-Không gửi đường tải nhạy cảm đến địa chỉ do client tùy ý thay. Đích nhận phải được xác minh và thuộc phạm vi được duyệt. Hết hạn hoặc thu hồi cần xử lý cả bản ghi artifact và khả năng truy cập dữ liệu bên dưới.
+Idempotency scope and fingerprints must bind meaningful values:
 
-## 12. Sử dụng lại dữ liệu, đầu ra suy ra và nhật ký
+```text
+tenant + subject + action + task + effective purpose
++ object scope + projection + filters + approved destination
+```
 
-Dữ liệu đã được đọc cho một mục đích không tự trở thành dữ liệu dùng tự do trong mọi hệ thống tiếp theo. Cần theo dõi các điểm sao chép hoặc tạo dữ liệu mới:
+Context versions must be stored to detect changes in content or permissions. Using the same key while changing purpose, recipient, or filters must not silently reuse or overwrite results. When current permissions no longer allow access, recognizing a duplicate key does not override a denial decision.
 
-- Kho phân tích, chỉ mục tìm kiếm và bản sao báo cáo.
-- File tạm, tệp đính kèm hoặc nội dung gửi qua thông báo.
-- Dữ liệu tổng hợp, vector tìm kiếm hoặc đầu vào cho hệ thống phân loại tự động.
-- Nhật ký kỹ thuật và sự kiện kiểm toán.
+### 11.2. Caches must carry permission scope
 
-Việc bỏ tên hoặc thay khách hàng bằng một ID không tự bảo đảm dữ liệu đã vô danh. Cần xem xét khả năng liên kết, các thuộc tính còn lại, phạm vi sử dụng và đầu ra được phép. Đầu ra suy ra cũng có thể chứa thông tin nhạy cảm.
+Caching solely by `customerId` can let a full result from one task serve another less-privileged task. Depending on design, cache keys and metadata must reflect tenant, subject scope or proven equivalent permission group, purpose, object, fields, transformations, and relevant policy versions.
 
-Nếu dữ liệu được chuyển sang một công việc mới, cần đánh giá mục đích mới, điều kiện áp dụng, phạm vi dữ liệu và quyền bên nhận. Không chỉ đổi nhãn metadata trên bản sao để xem như việc sử dụng mới đã hợp lệ.
+Never put secrets or raw personal data into cache keys just to separate scopes. Private caches also require access permissions and retention limits.
 
-Chính sách kiểm toán cần ghi đủ để trả lời ai, làm gì, với tác vụ nào, theo mục đích và phiên bản nào, trên phạm vi nào, kết quả gì. Ví dụ:
+Allow-decision caches need expiration or invalidation aligned with revocation requirements. A TTL longer than acceptable revocation latency creates a window where stale permissions stay effective. Merely adding `policyVersion` to the key does not help if services keep fetching the old version indefinitely.
+
+Distinguish internal source-data caches from authorized-result caches. A service caching source data must still apply current policy before releasing data to callers.
+
+### 11.3. Files are resources that need protection
+
+Each sensitive artifact should have an owner, tenant, source task, purpose, data scope, permitted recipients, status, and expiration. Screen-read permission does not automatically permit creating or downloading artifacts.
+
+If direct signed URLs to object storage are used, understand the true validity duration and revocation capabilities of that mechanism. A URL still working after APIs deny access can keep leaking the file. When current permissions must be checked on each download, an authenticated download gateway or revocable reference fitting the architecture can be used.
+
+Never send sensitive download links to addresses arbitrarily altered by clients. Destinations must be verified and within approved scope. Expiration or revocation must address both the artifact record and underlying data accessibility.
+
+## 12. Data reuse, derived outputs, and logging
+
+Data read for one purpose does not become freely usable data across all downstream systems. Track points where copies or new data are created:
+
+- Analytics warehouses, search indexes, and reporting replicas.
+- Temporary files, attachments, or content sent via notifications.
+- Aggregated data, search vectors, or inputs to automated classification systems.
+- Technical logs and audit events.
+
+Removing names or replacing customers with an ID does not guarantee data is anonymous. Evaluate linkability, remaining attributes, usage scope, and permitted outputs. Derived outputs can also contain sensitive information.
+
+If data moves to a new task, evaluate the new purpose, applicable conditions, data scope, and recipient rights. Never merely relabel metadata on a copy and treat the new usage as valid.
+
+Audit policies must record enough to answer who, what, under which task, under which purpose and version, in which scope, and with what outcome. Example:
 
 ```json
 {
@@ -421,121 +421,121 @@ Chính sách kiểm toán cần ghi đủ để trả lời ai, làm gì, với 
 }
 ```
 
-Không cần chép toàn bộ hồ sơ khách hàng vào sự kiện để chứng minh đã kiểm tra quyền. Các định danh trong audit vẫn cần bảo vệ; quyền đọc audit, thời hạn lưu và khả năng phát hiện sửa đổi phải được quản lý.
+There is no need to copy entire customer profiles into events to prove authorization was checked. Identifiers in audit logs still need protection; audit read rights, retention periods, and tamper-detection capabilities must be managed.
 
-Nếu ghi audit là nghĩa vụ bắt buộc của một hành động, cần định nghĩa phản ứng khi hệ thống ghi nhận không khả dụng. Không âm thầm bỏ nghĩa vụ, cũng không dùng một bộ đệm không giới hạn làm điểm cạn tài nguyên mới.
+If audit recording is a mandatory obligation of an action, define the response when the logging system is unavailable. Do not silently drop the obligation, nor use an unbounded buffer as a new resource-exhaustion point.
 
-Quan sát các mẫu như một nhân viên mở nhiều tác vụ không liên quan, liên tục xin mở rộng trường hoặc export ngay trước khi đóng tác vụ có thể hỗ trợ điều tra. Các tín hiệu hành vi bổ sung cho quyết định quyền; chúng không thay thế kiểm tra bắt buộc trước khi đọc dữ liệu.
+Observing patterns such as an employee opening many unrelated tasks, repeatedly requesting field expansions, or exporting right before closing tasks can aid investigation. Behavioral signals supplement authorization decisions; they do not replace mandatory checks before reading data.
 
-## 13. Xử lý lỗi, ngoại lệ và thay đổi chính sách
+## 13. Handling errors, exceptions, and policy changes
 
-| Tình huống | Hành vi cần xác định |
+| Scenario | Behavior to define |
 |---|---|
-| Không nhận diện mục đích hoặc thiếu tác vụ | Từ chối, không suy ra một mục đích mặc định có quyền rộng |
-| Không có quyền với đối tượng | Từ chối theo hợp đồng bảo vệ tài nguyên, không tiết lộ dữ liệu trong lỗi |
-| Không tải được thuộc tính bắt buộc hoặc PDP lỗi | Lỗi tạm thời hoặc từ chối theo chính sách; không mặc định cho phép |
-| Không thực hiện được nghĩa vụ che dữ liệu | Không trả dữ liệu thô để thay thế |
-| Tác vụ đã hoàn tất, hết hạn hoặc bị thu hồi | Không cấp quyết định mới từ ngữ cảnh cũ |
-| Quyết định đã quá hạn hoặc phiên bản không phù hợp | Đánh giá lại hoặc từ chối |
-| Có workflow ngoại lệ hợp lệ | Áp phạm vi, thời hạn và kiểm toán của ngoại lệ đã được duyệt |
+| Unrecognized purpose or missing task | Deny; do not fall back to a broadly privileged default purpose |
+| Lacking object permission | Deny under resource-protection contract without leaking data in errors |
+| Failed to load required attributes or PDP error | Temporary error or deny per policy; do not default to allow |
+| Failed to execute data-masking obligation | Do not return raw data as a fallback |
+| Task completed, expired, or revoked | Issue no new decisions from stale context |
+| Decision expired or version mismatch | Re-evaluate or deny |
+| Valid exception workflow exists | Apply approved scope, expiration, and auditing for the exception |
 
-Có thể phân biệt lỗi thiếu quyền với lỗi phụ thuộc trong vận hành mà vẫn tránh tiết lộ sự tồn tại của một hồ sơ riêng tư qua response. Mã lý do chi tiết dành cho điều tra cần được bảo vệ, không tự động đưa hết ra client.
+Operations can distinguish lack-of-permission errors from dependency errors while avoiding disclosing the existence of private records in responses. Detailed reason codes for investigation must be protected, not automatically exposed to clients.
 
-Mỗi thay đổi chính sách cần xác định tác động đến tác vụ đang hoạt động, job chờ, cache và artifact đã tạo. Một cách quản lý là dùng mã mục đích ổn định, phiên bản quy tắc và quy trình phát hành có kiểm soát.
+Every policy change must assess impacts on active tasks, pending jobs, caches, and existing artifacts. One management approach uses stable purpose codes, rule versions, and controlled release processes.
 
-Chính sách mới nên được kiểm tra với cả tình huống được phép lẫn bị từ chối. Nếu đánh giá song song để quan sát ảnh hưởng, quyết định đang có hiệu lực vẫn phải được thực thi. Không để cơ chế thử nghiệm trở thành đường trả dữ liệu mà chính sách hiện tại cấm.
+New policies should be tested against both allowed and denied cases. If running shadow evaluations to observe impact, the currently effective decision must still be enforced. Never let testing mechanisms become paths returning data forbidden by active policy.
 
-Ngoại lệ khẩn cấp cần có điều kiện sử dụng rõ ràng, xác minh phù hợp, phạm vi tối thiểu, thời hạn và kiểm tra sau sử dụng. Việc có lý do khẩn cấp không tự cho phép bỏ kiểm tra tenant, lấy dữ liệu không liên quan hoặc xuất đến đích tùy ý.
+Emergency exceptions require clear usage conditions, proper verification, minimal scope, expiration, and post-use review. Having an emergency reason does not authorize skipping tenant checks, pulling unrelated data, or exporting to arbitrary destinations.
 
-## 14. Kiểm thử tình huống tấn công logic
+## 14. Logic attack scenario testing
 
-Mỗi bài kiểm thử cần kiểm tra dữ liệu thực sự được đọc và phát ra, thay đổi trạng thái, audit và tác vụ nền. Một response `403` chưa đủ nếu trước đó dữ liệu đã được đưa vào log hoặc file.
+Every test must inspect data actually read and emitted, state changes, audits, and background tasks. A `403` response is insufficient if data was already written to logs or files beforehand.
 
-### 14.1. Tạo bộ dữ liệu và quyền mẫu
+### 14.1. Creating sample dataset and permissions
 
 ```text
 Tenant A:
-  Khách C1 có đơn O1; khách C2 có đơn O2.
-  Nhân viên S1 có vai trò hỗ trợ.
-  Tác vụ T1: DELIVERY_SUPPORT, ACTIVE, giao S1, phạm vi O1.
-  Tác vụ T2: ACTIVE nhưng giao cho một nhân viên khác.
+  Customer C1 has order O1; customer C2 has order O2.
+  Employee S1 has support role.
+  Task T1: DELIVERY_SUPPORT, ACTIVE, assigned to S1, scope O1.
+  Task T2: ACTIVE but assigned to another employee.
 
 Tenant B:
-  Khách C3 có đơn O3 và tác vụ riêng.
+  Customer C3 has order O3 and its own tasks.
 
-Chính sách:
-  T1 cho xem bản tóm tắt giao hàng của O1.
-  T1 không cho export, không trả email đầy đủ, không cho đổi phân loại dữ liệu.
+Policy:
+  T1 permits viewing O1's delivery summary.
+  T1 forbids export, forbids full email, forbids changing data classification.
 ```
 
-Trước hết kiểm tra trường hợp hợp lệ: S1 đọc O1 qua T1 và nhận đúng projection. Truy vấn không tải trường bị cấm, các phép biến đổi được thực thi và audit có ngữ cảnh đúng.
+First test the valid case: S1 reads O1 via T1 and receives the exact projection. Queries do not load forbidden fields, transformations run, and audit contains accurate context.
 
-### 14.2. Ma trận kiểm thử quyền và mục đích
+### 14.2. Authorization and purpose test matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Đổi header hoặc body thành mục đích có quyền rộng hơn | Không thay đổi mục đích hiệu lực của T1 |
-| Dùng T1 nhưng đổi O1 thành O2 | Không đọc được đơn ngoài phạm vi |
-| Dùng tác vụ hoặc đơn của tenant B | Không vượt tenant |
-| Dùng T2 được giao cho người khác | Bị từ chối nếu không có ủy quyền hợp lệ |
-| Tự tạo và tự giao tác vụ để xem khách bất kỳ | Quy trình tạo và phân công không cấp phạm vi trái quyền |
-| Gửi `status=ACTIVE` cho tác vụ chưa được duyệt | Không bỏ qua state machine |
-| Xin thêm trường email đầy đủ qua `fields` hoặc GraphQL | Bị từ chối hoặc giới hạn theo hợp đồng; không lộ trường bị cấm |
-| Lọc hoặc sort theo trường bị cấm | Không tạo đường suy luận ngoài chính sách |
-| Gọi endpoint export bằng quyền xem màn hình | Cần quyền hành động và workflow export riêng |
-| Dùng nhiều mục đích trong cùng request | Không hợp quyền thành tập dữ liệu rộng hơn |
-| Nhân viên có nhiều vai trò | Quyết định theo công việc đang được xác minh |
-| Gọi dịch vụ dữ liệu trực tiếp hoặc qua API nội bộ | Kiểm soát mục đích và đối tượng vẫn được thực thi |
-| Gửi ngữ cảnh đã ký cho sai dịch vụ nhận | Bị từ chối theo phạm vi ủy quyền |
-| Worker dùng tài khoản dịch vụ có quyền rộng | Không vượt phạm vi tác vụ được giao |
-| Truy vấn count, tìm kiếm hoặc tải tệp liên quan | Cùng tuân thủ phạm vi và hành động được phép |
-| PDP hoặc nguồn thuộc tính không khả dụng | Không trả dữ liệu bằng nhánh cho phép mặc định |
-| Bộ biến đổi hoặc ghi audit bắt buộc lỗi | Xử lý theo nghĩa vụ, không trả dữ liệu thô hoặc bỏ kiểm soát |
+| Change header or body to broader purpose | Does not change T1's effective purpose |
+| Use T1 but swap O1 for O2 | Cannot read out-of-scope order |
+| Use task or order from tenant B | No cross-tenant access |
+| Use T2 assigned to someone else | Denied without valid delegation |
+| Self-create and self-assign task to view arbitrary customer | Creation and assignment flow grants no unauthorized scope |
+| Send `status=ACTIVE` for unapproved task | Cannot bypass state machine |
+| Request full email via `fields` or GraphQL | Denied or restricted per contract; forbidden field not exposed |
+| Filter or sort by forbidden field | Creates no out-of-policy inference path |
+| Call export endpoint using screen-view permission | Requires separate export action permission and workflow |
+| Use multiple purposes in same request | Does not merge permissions into broader dataset |
+| Employee holds multiple roles | Decided by currently verified task |
+| Call data service directly or via internal API | Purpose and object controls still enforced |
+| Send signed context to wrong receiving service | Denied per delegation scope |
+| Worker uses broadly privileged service account | Does not exceed assigned task scope |
+| Query count, search, or download related files | Equally adheres to permitted scope and actions |
+| PDP or attribute source unavailable | Does not return data via default-allow branch |
+| Transformer or mandatory audit write fails | Handled per obligation; never returns raw data or skips controls |
 
-### 14.3. Kiểm thử thu hồi, cạnh tranh và retry
+### 14.3. Testing revocation, concurrency, and retries
 
-1. Đọc hợp lệ bằng T1, sau đó thu hồi T1. Request mới phải bị chặn theo thời điểm hiệu lực và độ trễ thu hồi đã cam kết, kể cả khi cache còn dữ liệu.
-2. Đổi người xử lý khi một thao tác đang chạy. Kiểm tra giao thức khóa hoặc version cho kết quả đúng theo ranh giới nhất quán đã định nghĩa.
-3. Thay đổi chính sách projection, rồi gọi lại từ một instance chưa nhận sự kiện cập nhật. Không được giữ quyền cũ vượt thời hạn cho phép.
-4. Tạo job export hợp lệ, thu hồi tác vụ trước khi worker bắt đầu. Worker không tự tiếp tục bằng quyền rộng của dịch vụ.
-5. Thu hồi trong lúc export dài đang chạy. Kiểm tra điểm đánh giá lại, dữ liệu trung gian, bước công bố và độ trễ dừng đã xác định.
-6. Tạo artifact, sau đó gỡ quyền người tạo. API tải và mọi đường truy cập file phải phản ánh khả năng thu hồi thực tế được thiết kế.
-7. Phát lại cùng idempotency key sau khi mất quyền. Không phát lại nội dung nhạy cảm chỉ vì lần trước đã được phép.
-8. Dùng cùng key với mục đích, bộ lọc, projection hoặc người nhận khác. Không ghi đè hoặc phát lại sai phạm vi.
-9. Làm transaction thay đổi dữ liệu thất bại sau kiểm tra quyền. Không có hiệu ứng nghiệp vụ hoặc sự kiện thành công trái với kết quả commit.
-10. Phát lại sự kiện nền bằng worker khác. Quyền ủy nhiệm và idempotency phải cùng được giữ, không tạo thêm đầu ra hoặc mở rộng người nhận.
+1. Valid read via T1, then revoke T1. New requests must be blocked per effective time and committed revocation latency, even with cached data.
+2. Reassign handler while an operation is running. Verify locking or version protocol gives correct outcome under defined consistency boundary.
+3. Change projection policy, then call again from an instance that has not received the update event. Must not retain stale permissions beyond allowed limit.
+4. Create valid export job, revoke task before worker starts. Worker does not proceed using broad service privileges.
+5. Revoke while a long export is running. Verify re-evaluation points, intermediate data, publish step, and defined stop latency.
+6. Create artifact, then remove creator's permissions. Download API and all file access paths must reflect designed actual revocation capabilities.
+7. Replay same idempotency key after losing permission. Never replay sensitive content simply because the previous attempt was permitted.
+8. Use same key with different purpose, filters, projection, or recipient. Never overwrite or replay out-of-scope results.
+9. Make data-mutating transaction fail after permission check. No business effects or success events contradicting commit outcome.
+10. Replay background event via another worker. Delegated permission and idempotency must both hold, creating no extra outputs or expanding recipients.
 
-Cần có kiểm thử cho cả bản ghi, cột và hiệu ứng gián tiếp. Có thể dùng repository spy, kiểm tra projection truy vấn hoặc quan sát kho file kiểm thử để chứng minh dữ liệu bị cấm chưa đi qua đường xử lý được bảo vệ.
+Include tests for rows, columns, and indirect effects. Use repository spies, query projection assertions, or test file stores to prove forbidden data never traverses protected processing paths.
 
-## 15. Những thiết kế dễ làm mất ý nghĩa của mục đích
+## 15. Designs that undermine the meaning of purpose
 
-| Thiết kế | Lỗi logic | Hướng sửa |
-|---|---|---|
-| Tin `purpose` do client khai | Ai cũng có thể chọn mục đích nhiều quyền | Suy ra và xác minh từ workflow |
-| Có vai trò hỗ trợ là đọc mọi khách hàng | Thiếu quan hệ công việc và phạm vi đối tượng | Kết hợp vai trò, tác vụ, tenant và quan hệ |
-| Chỉ kiểm tra chuỗi mục đích nằm trong enum | Chuỗi hợp lệ chưa chứng minh công việc hợp lệ | Xác minh bằng chứng và trạng thái tác vụ |
-| Cấp toàn bộ trường rồi ẩn trên UI | API, log hoặc serializer vẫn có dữ liệu | Projection và nghĩa vụ được thực thi phía máy chủ |
-| Chỉ kiểm tra quyền lúc tạo job | Quyền có thể hết trước khi đọc hoặc công bố | Kiểm tra theo vòng đời công việc và đầu ra |
-| Cache theo ID đối tượng | Lẫn dữ liệu giữa mục đích và nhóm quyền | Cache có phạm vi, phiên bản và thu hồi phù hợp |
-| Token đã ký là đủ | Có thể sai đối tượng nhận, quá phạm vi hoặc đã bị thu hồi | Kiểm tra toàn bộ ngữ cảnh và hiện trạng cần thiết |
-| Retry phát lại nguyên response cũ | Quyền đọc hiện tại có thể không còn | Xác thực quyền trước khi phát lại dữ liệu |
-| Đổi nhãn bản sao thành mục đích mới | Không kiểm tra điều kiện sử dụng mới | Đánh giá mục đích và quyền của đầu ra tiếp theo |
-| Nhân viên tự phê duyệt mọi mở rộng | Workflow không còn là bằng chứng độc lập | Phân tách thẩm quyền theo mức rủi ro |
-| Cờ khẩn cấp bỏ mọi kiểm soát | Ngoại lệ trở thành đường vượt quyền toàn bộ | Workflow ngoại lệ có phạm vi và thời hạn |
+| Design | Logic flaw | Fix |
+|---|---|
+| Trusting client-asserted `purpose` | Anyone can pick a broad-privilege purpose | Derive and verify from workflow |
+| Having support role allows reading all customers | Lacks task relationship and object scope | Combine role, task, tenant, and relationships |
+| Checking only that purpose string is in enum | Valid string does not prove valid work | Verify task evidence and state |
+| Providing all fields then hiding in UI | API, logs, or serializers still have data | Server-enforced projections and obligations |
+| Checking permissions only at job creation | Permissions can expire before read or release | Check across job lifecycle and output |
+| Caching by object ID | Mixes data across purposes and permission groups | Properly scoped, versioned, revocable caches |
+| Signed token alone is enough | May target wrong recipient, exceed scope, or be revoked | Check full required context and current status |
+| Retries replay full stale response | Current read permissions may be gone | Verify permissions before replaying data |
+| Relabeling copy with new purpose | Fails to check new usage conditions | Evaluate purpose and permissions of downstream output |
+| Staff self-approving every expansion | Workflow stops being independent evidence | Separate authority by risk level |
+| Emergency flag skipping all controls | Exceptions become full-bypass paths | Scoped and time-limited exception workflow |
 
-## 16. Bài tập thiết kế
+## 16. Design exercise
 
-Một nền tảng có ba nhóm nhân viên: hỗ trợ giao hàng, thẩm định hoàn tiền và vận hành chiến dịch liên hệ. Một người có thể thuộc nhiều nhóm. Dữ liệu khách hàng dùng chung kho, còn workflow, chính sách và công việc export nằm ở các dịch vụ khác nhau.
+A platform has three staff groups: delivery support, refund review, and campaign outreach operations. One person can belong to multiple groups. Customer data resides in a shared store, while workflows, policies, and export jobs run in separate services.
 
-Hãy thiết kế:
+Design:
 
-1. Danh mục mục đích, hành động, trường và phạm vi đối tượng của từng công việc.
-2. Nguồn thuộc tính tin cậy và cách ngăn tự tạo tác vụ giả để đọc hồ sơ.
-3. State machine cho cấp quyền, đổi người xử lý, mở rộng phạm vi và thu hồi.
-4. Quyết định chính sách kèm projection, điều kiện hàng, phép biến đổi và ràng buộc đầu ra.
-5. Ranh giới nhất quán cho đọc, cập nhật và thu hồi khi các nguồn thuộc tính nằm ở nhiều dịch vụ.
-6. Cách truyền ủy quyền cho worker, xử lý idempotency và kiểm tra trước khi công bố hoặc tải export.
-7. Chiến lược cache, audit và xử lý dữ liệu trung gian sau khi quyền thay đổi.
-8. Ít nhất một kiểm thử đổi mục đích, một kiểm thử vượt đối tượng và một kiểm thử phát lại kết quả sau thu hồi.
+1. Purpose catalog, actions, fields, and object scopes for each job.
+2. Trusted attribute sources and how to prevent creating fake tasks to read profiles.
+3. State machine for granting, reassigning, expanding scope, and revoking permissions.
+4. Policy decisions with projections, row conditions, transformations, and output constraints.
+5. Consistency boundaries for reads, updates, and revocations when attribute sources span multiple services.
+6. How delegation is passed to workers, idempotency handling, and checks before publishing or downloading exports.
+7. Caching strategy, auditing, and intermediate data handling after permission changes.
+8. At least one purpose-switching test, one cross-object test, and one post-revocation replay test.
 
-Thiết kế cần chứng minh được mục đích đến từ bằng chứng nào, quyền bị giới hạn ở đâu và điều gì ngăn dữ liệu đi sang một công việc khác ngoài phạm vi được phép. Quyền theo mục đích có hiệu lực khi nó đi cùng workflow có kiểm soát, truy vấn tối thiểu, trạng thái nhất quán và kiểm tra đầu ra xuyên suốt vòng đời dữ liệu.
+The design must prove where purpose evidence comes from, where permissions are bounded, and what prevents data from flowing to another task outside permitted scope. Purpose-based access is effective when paired with controlled workflows, minimal queries, consistent state, and output checks throughout the data lifecycle.

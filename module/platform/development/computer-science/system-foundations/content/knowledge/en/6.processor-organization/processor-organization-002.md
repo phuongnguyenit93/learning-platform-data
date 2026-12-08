@@ -1,255 +1,255 @@
-# Pipeline và sự khác nhau giữa độ trễ với thông lượng
+# Pipelining and the Difference Between Latency and Throughput
 
-## Vì sao CPU cần pipeline?
+## Why Does a CPU Need Pipelining?
 
-CPU thực thi chương trình bằng cách lấy chỉ thị, giải mã, đọc toán hạng, thực hiện phép toán và ghi kết quả. Nếu một chỉ thị phải hoàn thành toàn bộ các bước rồi CPU mới bắt đầu chỉ thị tiếp theo, nhiều bộ phận của CPU sẽ phải chờ dù chúng có thể hoạt động độc lập ở những thời điểm khác nhau.
+A CPU executes a program by fetching instructions, decoding them, reading operands, performing operations, and writing back results. If one instruction had to complete all steps before the CPU could start the next instruction, many parts of the CPU would sit idle waiting even though they could work independently at different times.
 
-**Pipeline (đường ống xử lý)** là kỹ thuật chia quá trình thực thi thành nhiều giai đoạn. Mỗi giai đoạn đảm nhiệm một phần công việc; các giai đoạn khác nhau có thể xử lý những chỉ thị khác nhau cùng lúc. Khi một chỉ thị chuyển sang giai đoạn kế tiếp, giai đoạn trước có thể bắt đầu xử lý chỉ thị tiếp theo.
+**Pipelining** is a technique that divides instruction execution into multiple stages. Each stage handles one part of the work; different stages can process different instructions at the same time. When an instruction moves to the next stage, the previous stage can begin processing the following instruction.
 
-Pipeline khai thác sự chồng lấp theo thời gian (*temporal overlap*). Nó giúp CPU hoàn tất nhiều chỉ thị hơn trong một khoảng thời gian sau khi đường ống đã được lấp đầy. Tuy nhiên, mỗi chỉ thị vẫn phải đi qua các giai đoạn cần thiết. Vì thế, cần phân biệt hai thước đo:
+Pipelining exploits *temporal overlap*. It enables the CPU to complete more instructions over a given time interval once the pipeline is filled. However, each instruction must still pass through the required stages. Therefore, two metrics must be distinguished:
 
-- **Độ trễ (latency):** thời gian từ khi một công việc bắt đầu đến khi công việc đó hoàn tất.
-- **Thông lượng (throughput):** số lượng công việc hoàn tất trong một đơn vị thời gian.
+- **Latency:** the time from when a task starts until that task completes.
+- **Throughput:** the number of tasks completed per unit of time.
 
-Một pipeline có thể tăng thông lượng rõ rệt mà không làm giảm đáng kể độ trễ của một chỉ thị riêng lẻ. Đây là điểm cốt lõi để hiểu các thiết kế CPU hiện đại và cách đánh giá hiệu năng của chúng.
+A pipeline can increase throughput significantly without noticeably reducing the latency of an individual instruction. This is a core concept for understanding modern CPU designs and how their performance is evaluated.
 
-Trong module COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS, chủ đề này kết nối tổ chức bộ xử lý với CPU, bộ nhớ, trình biên dịch và hệ điều hành. Trình biên dịch có thể sắp xếp chỉ thị để khai thác mức song song phù hợp; hệ thống bộ nhớ ảnh hưởng thời gian chờ của từng giai đoạn; còn hệ điều hành chia sẻ CPU giữa các luồng thực thi.
+In the COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS module, this topic connects processor organization to the CPU, memory, compiler, and operating system. The compiler can schedule instructions to exploit appropriate parallelism; the memory system affects the wait time of each stage; and the operating system shares the CPU among execution threads.
 
-## Pipeline là gì?
+## What Is a Pipeline?
 
-Hãy hình dung một dây chuyền lắp ráp. Một sản phẩm cần trải qua các công đoạn cắt, lắp, kiểm tra và đóng gói. Nếu mỗi sản phẩm phải hoàn thành toàn bộ dây chuyền trước khi sản phẩm tiếp theo bắt đầu, phần lớn công đoạn sẽ có lúc nhàn rỗi. Nếu các công đoạn làm việc đồng thời trên những sản phẩm khác nhau, dây chuyền có thể hoàn tất sản phẩm đều đặn hơn.
+Imagine an assembly line. A product must go through cutting, assembly, inspection, and packaging steps. If each product had to finish the entire line before the next product started, most stations would spend time idle. If the stations work concurrently on different products, the line can finish products at a steadier rate.
 
-Pipeline của CPU hoạt động theo ý tưởng tương tự. Một chỉ thị được chia thành các giai đoạn xử lý; tại một thời điểm, mỗi giai đoạn có thể đang xử lý một chỉ thị khác nhau. Các giá trị trung gian và tín hiệu điều khiển được lưu trong **thanh ghi pipeline** giữa các giai đoạn để giai đoạn sau tiếp tục công việc ở chu kỳ kế tiếp.
+A CPU pipeline works on a similar principle. An instruction is divided into processing stages; at any point in time, each stage may be working on a different instruction. Intermediate values and control signals are stored in **pipeline registers** between stages so the next stage can continue the work in the following cycle.
 
-### Pipeline năm giai đoạn minh họa
+### Illustrative Five-Stage Pipeline
 
-Một mô hình giáo khoa phổ biến chia việc thực thi chỉ thị thành năm giai đoạn:
+A common textbook model splits instruction execution into five stages:
 
-| Ký hiệu | Giai đoạn | Công việc chính |
+| Symbol | Stage | Main Work |
 |---|---|---|
-| IF | Instruction Fetch | Lấy mã chỉ thị từ cache hoặc hệ thống bộ nhớ và cập nhật địa chỉ chỉ thị |
-| ID | Instruction Decode / Register Read | Giải mã chỉ thị, xác định toán hạng và đọc thanh ghi |
-| EX | Execute / Address Calculation | Thực hiện phép toán ALU, tính địa chỉ hiệu dụng hoặc đánh giá điều kiện rẽ nhánh |
-| MEM | Memory Access | Đọc hoặc ghi dữ liệu qua hệ thống bộ nhớ nếu chỉ thị cần |
-| WB | Write Back | Ghi kết quả về thanh ghi đích nếu chỉ thị tạo ra kết quả cần ghi |
+| IF | Instruction Fetch | Fetch the instruction code from cache or the memory system and update the instruction address |
+| ID | Instruction Decode / Register Read | Decode the instruction, identify operands, and read registers |
+| EX | Execute / Address Calculation | Perform ALU operations, compute effective addresses, or evaluate branch conditions |
+| MEM | Memory Access | Read or write data through the memory system if required by the instruction |
+| WB | Write Back | Write the result back to the destination register if the instruction produces a result to be written |
 
 ~~~mermaid
 flowchart LR
-    IF["IF<br/>Lấy chỉ thị"] --> R1[("Thanh ghi pipeline")]
-    R1 --> ID["ID<br/>Giải mã và đọc thanh ghi"]
-    ID --> R2[("Thanh ghi pipeline")]
-    R2 --> EX["EX<br/>ALU / Tính địa chỉ"]
-    EX --> R3[("Thanh ghi pipeline")]
-    R3 --> MEM["MEM<br/>Truy cập bộ nhớ"]
-    MEM --> R4[("Thanh ghi pipeline")]
-    R4 --> WB["WB<br/>Ghi kết quả"]
+    IF["IF<br/>Instruction fetch"] --> R1[("Pipeline register")]
+    R1 --> ID["ID<br/>Decode and register read"]
+    ID --> R2[("Pipeline register")]
+    R2 --> EX["EX<br/>ALU / Address calc"]
+    EX --> R3[("Pipeline register")]
+    R3 --> MEM["MEM<br/>Memory access"]
+    MEM --> R4[("Pipeline register")]
+    R4 --> WB["WB<br/>Write back"]
 ~~~
 
-Đây là mô hình minh họa, không phải cấu trúc bắt buộc của mọi CPU. Bộ xử lý thực tế có thể có ít hoặc nhiều giai đoạn hơn, tách một giai đoạn thành nhiều phần, gộp một số công việc hoặc dùng các đường thực thi riêng cho số nguyên, dấu phẩy động, vector và truy cập bộ nhớ.
+This is an illustrative model, not a mandatory structure for all CPUs. Real processors may have fewer or more stages, split one stage into multiple parts, merge some tasks, or use separate execution paths for integer, floating-point, vector, and memory operations.
 
-Không phải mọi chỉ thị đều sử dụng tất cả giai đoạn theo cùng cách. Ví dụ, một chỉ thị cộng hai thanh ghi có thể không cần đọc dữ liệu từ RAM ở giai đoạn MEM; một chỉ thị tải dữ liệu cần truy cập bộ nhớ; một chỉ thị rẽ nhánh có thể cần xác định địa chỉ đích và điều kiện nhảy. Tuy vậy, trong pipeline đơn giản, các chỉ thị vẫn đi qua các vị trí giai đoạn tương ứng, có thể với một số vị trí không thực hiện công việc hữu ích.
+Not every instruction uses all stages in the same way. For example, an instruction adding two registers may not need to read data from RAM in the MEM stage; a load instruction needs to access memory; a branch instruction may need to determine the target address and jump condition. Still, in a simple pipeline, instructions pass through the corresponding stage slots, possibly with some slots performing no useful work.
 
-### Các chỉ thị chồng lấp như thế nào?
+### How Do Instructions Overlap?
 
-Giả sử có bốn chỉ thị độc lập và pipeline gồm năm giai đoạn. Bảng dưới đây biểu diễn một pipeline lý tưởng, mỗi giai đoạn mất một chu kỳ và không có xung đột hay thời gian chờ.
+Suppose there are four independent instructions and a five-stage pipeline. The table below represents an ideal pipeline where each stage takes one cycle and there are no conflicts or stalls.
 
-| Chỉ thị / Chu kỳ | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+| Instruction / Cycle | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
 |---|---|---|---|---|---|---|---|---|
 | I1 | IF | ID | EX | MEM | WB |  |  |  |
 | I2 |  | IF | ID | EX | MEM | WB |  |  |
 | I3 |  |  | IF | ID | EX | MEM | WB |  |
 | I4 |  |  |  | IF | ID | EX | MEM | WB |
 
-Ở chu kỳ thứ nhất, chỉ thị I1 ở giai đoạn IF. Sang chu kỳ thứ hai, I1 chuyển sang ID trong khi I2 bắt đầu IF. Từ chu kỳ thứ năm, pipeline đã có đủ chỉ thị ở các giai đoạn; mỗi chu kỳ tiếp theo có thể hoàn tất một chỉ thị và tiếp nhận chỉ thị mới.
+In cycle 1, instruction I1 is in the IF stage. In cycle 2, I1 moves to ID while I2 begins IF. From cycle 5 onward, the pipeline has instructions in all stages; each subsequent cycle can complete one instruction and accept a new instruction.
 
-Cần chú ý rằng tại chu kỳ thứ năm, CPU không hoàn tất năm chỉ thị. Nó hoàn tất chỉ thị đầu tiên, còn bốn chỉ thị khác vẫn đang ở những giai đoạn khác nhau. Sau khi pipeline đầy, nhịp hoàn tất lý tưởng là một chỉ thị mỗi chu kỳ đối với pipeline đơn phát hành (*single-issue*).
+Note that at cycle 5, the CPU does not complete five instructions. It completes the first instruction, while four other instructions are still in different stages. Once the pipeline is full, the ideal completion rate is one instruction per cycle for a *single-issue* pipeline.
 
-## Độ trễ và thông lượng: hai thước đo khác nhau
+## Latency and Throughput: Two Different Metrics
 
-### Độ trễ (latency)
+### Latency
 
-Độ trễ của một chỉ thị là khoảng thời gian từ khi chỉ thị bắt đầu được xử lý cho đến khi kết quả của nó hoàn tất theo điểm đo đã chọn. Trong pipeline năm giai đoạn, nếu mỗi giai đoạn cần một chu kỳ và không có stall, một chỉ thị cần đi qua năm chu kỳ để tới WB.
+The latency of an instruction is the time interval from when the instruction starts being processed until its result is completed according to the chosen measurement point. In a five-stage pipeline, if each stage takes one cycle and there are no stalls, an instruction needs to pass through five cycles to reach WB.
 
-Nếu chu kỳ xung nhịp dài 1 ns, độ trễ pipeline của chỉ thị trong mô hình này xấp xỉ 5 ns. Độ trễ này không có nghĩa là CPU phải chờ 5 ns mới bắt đầu chỉ thị kế tiếp: chỉ thị sau có thể bắt đầu ở chu kỳ thứ hai.
+If the clock period is 1 ns, the pipeline latency of the instruction in this model is approximately 5 ns. This latency does not mean the CPU must wait 5 ns before starting the next instruction: the following instruction can start in cycle 2.
 
-Độ trễ có thể được đo theo nhiều phạm vi:
+Latency can be measured at several scopes:
 
-- **Độ trễ chỉ thị:** từ khi chỉ thị được đưa vào pipeline đến khi kết quả sẵn sàng.
-- **Độ trễ phép toán:** thời gian từ lúc toán hạng đầu vào sẵn sàng đến lúc kết quả của phép toán sẵn sàng. Phép toán khác nhau có thể có độ trễ khác nhau.
-- **Độ trễ phụ thuộc:** thời gian một chỉ thị tiêu thụ phải chờ kết quả của chỉ thị tạo ra dữ liệu.
-- **Độ trễ chương trình hoặc yêu cầu:** thời gian từ khi một tác vụ bắt đầu đến khi hoàn tất toàn bộ công việc ở cấp ứng dụng.
+- **Instruction latency:** from when an instruction enters the pipeline until its result is ready.
+- **Operation latency:** the time from when input operands are ready until the operation's result is ready. Different operations can have different latencies.
+- **Dependency latency:** the time a consuming instruction must wait for the result of a producing instruction.
+- **Program or request latency:** the time from when a task starts until all work at the application level completes.
 
-Khi so sánh hai CPU, cần xác định đang nói về độ trễ nào. Độ trễ một phép cộng số nguyên không thể thay thế cho độ trễ truy cập RAM hoặc thời gian hoàn tất một yêu cầu mạng.
+When comparing two CPUs, you must specify which latency is being discussed. The latency of an integer addition cannot substitute for RAM access latency or the completion time of a network request.
 
-### Thông lượng (throughput)
+### Throughput
 
-Thông lượng đo số công việc hoàn tất trong một đơn vị thời gian. Với pipeline đơn phát hành lý tưởng, sau giai đoạn lấp đầy, CPU có thể hoàn tất một chỉ thị mỗi chu kỳ.
+Throughput measures the amount of work completed per unit of time. With an ideal single-issue pipeline, after the fill phase, the CPU can complete one instruction per cycle.
 
-Nếu chu kỳ xung nhịp là 1 ns, thông lượng lý tưởng sau khi pipeline đầy là:
+If the clock period is 1 ns, the ideal throughput after the pipeline is full is:
 
 \[
 \text{Throughput} = \frac{1\ \text{instruction}}{1\ \text{ns}}
 = 10^9\ \text{instructions/second}
 \]
 
-Đây là thông lượng chỉ thị của mô hình giả định, không phải con số hiệu năng thực tế của một CPU cụ thể. CPU thực tế có thể bị giới hạn bởi phụ thuộc dữ liệu, cache miss, rẽ nhánh, tài nguyên thực thi và nhiều yếu tố khác.
+This is the instruction throughput of a hypothetical model, not an actual performance figure for a specific CPU. Real CPUs can be limited by data dependencies, cache misses, branches, execution resources, and many other factors.
 
-Thông lượng có thể được đo ở nhiều cấp:
+Throughput can be measured at multiple levels:
 
-- chỉ thị hoàn tất mỗi giây;
-- phép toán số học hoàn tất mỗi giây;
-- byte truyền hoặc xử lý mỗi giây;
-- yêu cầu ứng dụng hoàn tất mỗi giây.
+- instructions completed per second;
+- arithmetic operations completed per second;
+- bytes transferred or processed per second;
+- application requests completed per second.
 
-Hai hệ thống có thể có cùng thông lượng nhưng độ trễ khác nhau. Ngược lại, một hệ thống có độ trễ cho từng tác vụ thấp vẫn có thể có thông lượng thấp nếu chỉ xử lý được ít tác vụ đồng thời.
+Two systems can have the same throughput yet different latencies. Conversely, a system with low per-task latency can still have low throughput if it can only process a few tasks concurrently.
 
-### So sánh trực quan
+### Visual Comparison
 
 ~~~mermaid
 flowchart TD
-    subgraph LAT["Độ trễ của một chỉ thị"]
-        A["Bắt đầu I1"] --> B["IF"] --> C["ID"] --> D["EX"] --> E["MEM"] --> F["WB"] --> G["I1 hoàn tất"]
+    subgraph LAT["Latency of one instruction"]
+        A["Start I1"] --> B["IF"] --> C["ID"] --> D["EX"] --> E["MEM"] --> F["WB"] --> G["I1 completes"]
     end
-    subgraph THR["Thông lượng sau khi pipeline đầy"]
-        H["Chu kỳ n: I1 hoàn tất"]
-        I["Chu kỳ n+1: I2 hoàn tất"]
-        J["Chu kỳ n+2: I3 hoàn tất"]
+    subgraph THR["Throughput after pipeline is full"]
+        H["Cycle n: I1 completes"]
+        I["Cycle n+1: I2 completes"]
+        J["Cycle n+2: I3 completes"]
         H --> I --> J
     end
 ~~~
 
-Độ trễ nhìn vào hành trình của một chỉ thị. Thông lượng nhìn vào nhịp hoàn tất của nhiều chỉ thị trong một khoảng thời gian. Pipeline chủ yếu tăng khả năng chồng lấp để cải thiện thông lượng.
+Latency looks at the journey of a single instruction. Throughput looks at the completion rate of multiple instructions over an interval. Pipelining primarily increases overlap to improve throughput.
 
-## Tính toán hiệu năng của pipeline
+## Calculating Pipeline Performance
 
-Để định lượng, xét pipeline có \(k\) giai đoạn. Gọi \(t_i\) là thời gian xử lý của giai đoạn thứ \(i\), và \(t_r\) là phần thời gian phụ trội do thanh ghi pipeline, thiết lập, truyền tín hiệu và các ràng buộc định thời.
+To quantify this, consider a pipeline with \(k\) stages. Let \(t_i\) be the processing time of the \(i\)-th stage, and \(t_r\) be the overhead time due to pipeline registers, setup, signal propagation, and timing constraints.
 
-Chu kỳ xung nhịp pipeline phải đủ dài để giai đoạn chậm nhất hoàn tất:
+The pipeline clock period must be long enough for the slowest stage to finish:
 
 \[
 T_{\text{cycle}} \geq \max(t_1,t_2,\ldots,t_k) + t_r
 \]
 
-Trong mô hình lý tưởng, giả sử các giai đoạn cân bằng, mỗi giai đoạn cần một chu kỳ, không có stall và pipeline xử lý một chỉ thị mỗi chu kỳ sau khi đầy:
+In an ideal model assuming balanced stages, each stage taking one cycle, no stalls, and the pipeline processing one instruction per cycle once full:
 
-- Một chỉ thị cần khoảng \(k\) chu kỳ để đi hết pipeline.
-- \(N\) chỉ thị cần \(k + N - 1\) chu kỳ để hoàn tất toàn bộ.
-- Thông lượng ổn định tối đa là một chỉ thị mỗi chu kỳ.
+- One instruction needs approximately \(k\) cycles to traverse the pipeline.
+- \(N\) instructions need \(k + N - 1\) cycles to complete in total.
+- Maximum steady-state throughput is one instruction per cycle.
 
-Thời gian hoàn tất \(N\) chỉ thị:
+Time to complete \(N\) instructions:
 
 \[
 T_{\text{pipeline}} = (k + N - 1)T_{\text{cycle}}
 \]
 
-Nếu không pipeline và một chỉ thị phải đi qua toàn bộ \(k\) giai đoạn tuần tự, với cùng độ dài giai đoạn lý tưởng \(T_{\text{cycle}}\), thời gian cho \(N\) chỉ thị là:
+Without pipelining, if one instruction must go through all \(k\) stages sequentially with the same ideal stage duration \(T_{\text{cycle}}\), the time for \(N\) instructions is:
 
 \[
 T_{\text{non-pipeline}} = N \cdot k \cdot T_{\text{cycle}}
 \]
 
-Hệ số tăng tốc lý tưởng:
+Ideal speedup factor:
 
 \[
 S = \frac{T_{\text{non-pipeline}}}{T_{\text{pipeline}}}
 = \frac{Nk}{N+k-1}
 \]
 
-Khi \(N\) rất lớn, hệ số này tiến gần \(k\). Điều đó cho thấy pipeline \(k\) giai đoạn có thể tiến gần mức tăng thông lượng \(k\) lần so với xử lý tuần tự trong mô hình lý tưởng. Trong thực tế, phần phụ trội của thanh ghi pipeline, sự mất cân bằng giữa các giai đoạn và các lần stall làm mức tăng tốc thấp hơn.
+When \(N\) is very large, this factor approaches \(k\). This shows that a \(k\)-stage pipeline can approach a \(k\)-fold throughput increase over sequential processing in the ideal model. In practice, pipeline register overhead, stage imbalance, and stalls make the speedup lower.
 
-### Ví dụ số: pipeline năm giai đoạn
+### Numerical Example: Five-Stage Pipeline
 
-Giả sử một bộ xử lý có năm giai đoạn IF, ID, EX, MEM và WB. Mỗi giai đoạn cần một chu kỳ 1 ns. Bỏ qua mọi stall và chi phí phụ trội:
+Suppose a processor has five stages IF, ID, EX, MEM, and WB. Each stage takes one 1 ns cycle. Ignoring all stalls and overhead:
 
-- Độ trễ của một chỉ thị: \(5 \times 1 = 5\) ns.
-- Thông lượng ổn định: \(1 / 1 = 1\) tỷ chỉ thị mỗi giây.
-- Với 8 chỉ thị, pipeline cần \(5 + 8 - 1 = 12\) chu kỳ, tương đương 12 ns.
-- Nếu xử lý tuần tự, 8 chỉ thị cần \(8 \times 5 = 40\) chu kỳ, tương đương 40 ns.
+- Latency of one instruction: \(5 \times 1 = 5\) ns.
+- Steady-state throughput: \(1 / 1 = 1\) billion instructions per second.
+- For 8 instructions, the pipeline needs \(5 + 8 - 1 = 12\) cycles, equivalent to 12 ns.
+- If processed sequentially, 8 instructions need \(8 \times 5 = 40\) cycles, equivalent to 40 ns.
 
 \[
 S = \frac{40}{12} \approx 3.33
 \]
 
-Pipeline hoàn tất cả chuỗi tám chỉ thị nhanh hơn khoảng 3,33 lần trong ví dụ lý tưởng. Tuy nhiên, độ trễ của chỉ thị đầu tiên vẫn là năm chu kỳ. Pipeline tăng nhịp hoàn tất của cả chuỗi; nó không làm chỉ thị đầu tiên đi qua năm giai đoạn chỉ trong một chu kỳ.
+The pipeline completes the sequence of eight instructions about 3.33 times faster in the ideal example. However, the latency of the first instruction is still five cycles. The pipeline increases the completion rate of the entire sequence; it does not make the first instruction pass through five stages in a single cycle.
 
-### Pipeline không nhất thiết làm giảm độ trễ
+### Pipelining Does Not Necessarily Reduce Latency
 
-Nếu một công việc cần lần lượt năm bước, pipeline vẫn phải đưa công việc đó qua năm giai đoạn. Việc chia các bước thành những chu kỳ ngắn hơn có thể cho phép tăng tần số xung nhịp, nhưng một chỉ thị có thể cần nhiều chu kỳ hơn để hoàn tất. Chi phí thanh ghi pipeline và việc truyền dữ liệu giữa các giai đoạn cũng có thể làm độ trễ thực tế tăng.
+If a task requires five sequential steps, the pipeline must still send that task through five stages. Splitting steps into shorter cycles may allow a higher clock frequency, but an instruction may require more cycles to finish. Pipeline register overhead and inter-stage data transfer can also increase actual latency.
 
-Có thể xảy ra các tình huống sau:
+The following situations can occur:
 
-- **Thông lượng tăng, độ trễ gần như giữ nguyên:** trường hợp thường gặp khi chia một đường xử lý dài thành nhiều giai đoạn cân bằng.
-- **Thông lượng tăng, độ trễ tăng:** pipeline sâu hơn cho phép chu kỳ ngắn hơn nhưng một chỉ thị phải đi qua nhiều giai đoạn và thanh ghi hơn.
-- **Thông lượng giảm do stall:** pipeline không thể đưa chỉ thị mới vào mỗi chu kỳ hoặc không thể hoàn tất chỉ thị theo nhịp lý tưởng.
-- **Độ trễ giảm nhưng thông lượng không tăng tương ứng:** có thể xảy ra khi một phép toán được tối ưu riêng nhưng tài nguyên tổng thể hoặc khả năng tiếp nhận công việc không đổi.
+- **Throughput increases, latency stays nearly the same:** common when dividing a long processing path into balanced stages.
+- **Throughput increases, latency increases:** a deeper pipeline allows a shorter cycle, but an instruction must traverse more stages and registers.
+- **Throughput drops due to stalls:** the pipeline cannot admit a new instruction every cycle or cannot complete instructions at the ideal pace.
+- **Latency drops without a corresponding throughput increase:** can happen when a specific operation is individually optimized, while overall resources or work intake capacity remain unchanged.
 
-Không nên kết luận một CPU nhanh hơn chỉ vì tần số xung nhịp cao hơn hoặc pipeline có nhiều giai đoạn hơn. Cần xem xét cả độ trễ, thông lượng, tập chỉ thị, workload và hiệu quả sử dụng tài nguyên.
+One should not conclude a CPU is faster solely because it has a higher clock frequency or a deeper pipeline. Latency, throughput, instruction set, workload, and resource utilization efficiency must all be considered.
 
-## Pipeline hazard: điều gì làm đường ống phải chờ?
+## Pipeline Hazards: What Makes the Pipeline Wait?
 
-Trong pipeline lý tưởng, mỗi giai đoạn có thể nhận công việc mới mỗi chu kỳ. Nhưng các chỉ thị trong chương trình có phụ thuộc và dùng chung tài nguyên. Một tình huống ngăn pipeline tiến triển theo lịch lý tưởng được gọi là **hazard**.
+In an ideal pipeline, each stage can accept new work every cycle. However, instructions in a program have dependencies and share resources. A situation that prevents the pipeline from advancing on the ideal schedule is called a **hazard**.
 
-Có ba nhóm hazard thường được dạy: cấu trúc, dữ liệu và điều khiển.
+Three groups of hazards are commonly taught: structural, data, and control.
 
-### 1. Structural hazard — xung đột tài nguyên phần cứng
+### 1. Structural Hazard — Hardware Resource Conflict
 
-Structural hazard xảy ra khi hai giai đoạn cần cùng một tài nguyên phần cứng trong cùng thời điểm nhưng tài nguyên đó không thể phục vụ cả hai.
+A structural hazard occurs when two stages need the same hardware resource at the same time, and that resource cannot serve both.
 
-Ví dụ, nếu CPU dùng một bộ nhớ duy nhất cho cả lấy chỉ thị ở IF và đọc dữ liệu ở MEM, một chỉ thị tải dữ liệu có thể tranh chấp cổng truy cập với chỉ thị khác đang cần lấy mã. Một thiết kế dùng cache chỉ thị và cache dữ liệu tách biệt có thể giảm loại xung đột này ở tầng cache gần CPU.
+For example, if a CPU uses a single memory for both instruction fetch in IF and data read in MEM, a load instruction can contend for the access port with another instruction needing to fetch code. A design using separate instruction and data caches can reduce this kind of conflict at the cache level close to the CPU.
 
-Các biện pháp thường gặp:
+Common mitigations:
 
-- nhân đôi hoặc tách tài nguyên, ví dụ dùng đường truy cập chỉ thị và dữ liệu riêng;
-- thiết kế bộ nhớ hoặc cache có nhiều cổng truy cập;
-- sắp xếp lịch thực thi để tránh xung đột khi có thể;
-- chèn chu kỳ chờ (stall) nếu không thể giải quyết bằng phần cứng hoặc lịch.
+- duplicate or separate resources, such as using separate instruction and data access paths;
+- design memory or cache with multiple access ports;
+- schedule execution to avoid conflicts when possible;
+- insert wait cycles (stalls) if hardware or scheduling cannot resolve it.
 
-Nhân đôi tài nguyên có thể tăng diện tích chip, điện năng và độ phức tạp. Vì vậy, kiến trúc sư phải cân bằng lợi ích thông lượng với chi phí phần cứng.
+Duplicating resources can increase chip area, power, and complexity. Therefore, architects must balance throughput gains against hardware cost.
 
-### 2. Data hazard — phụ thuộc dữ liệu
+### 2. Data Hazard — Data Dependency
 
-Data hazard xuất hiện khi một chỉ thị cần dữ liệu do chỉ thị khác tạo ra nhưng dữ liệu chưa sẵn sàng ở thời điểm cần dùng.
+A data hazard appears when an instruction needs data produced by another instruction, and the data is not yet ready at the time it is needed.
 
-Ví dụ:
+Example:
 
 ~~~asm
 ADD R1, R2, R3    ; R1 = R2 + R3
-SUB R4, R1, R5    ; cần dùng giá trị R1 vừa được tạo
+SUB R4, R1, R5    ; needs the value of R1 just produced
 ~~~
 
-Chỉ thị SUB phụ thuộc kết quả của ADD. Nếu SUB đọc R1 trước khi ADD ghi kết quả về thanh ghi, nó có thể dùng giá trị cũ.
+The SUB instruction depends on the result of ADD. If SUB reads R1 before ADD writes the result back to the register, it might use the stale value.
 
-Một số dạng phụ thuộc:
+Several forms of dependencies:
 
-- **RAW (Read After Write):** chỉ thị sau đọc một giá trị trước khi chỉ thị trước ghi giá trị mới. Đây là phụ thuộc dữ liệu thật.
-- **WAR (Write After Read):** chỉ thị sau ghi vào một vị trí trước khi chỉ thị trước đọc giá trị cũ.
-- **WAW (Write After Write):** hai chỉ thị ghi cùng vị trí và thứ tự ghi có thể làm thay đổi kết quả cuối.
+- **RAW (Read After Write):** a later instruction reads a value before an earlier instruction writes the new value. This is a true data dependency.
+- **WAR (Write After Read):** a later instruction writes to a location before an earlier instruction reads the old value.
+- **WAW (Write After Write):** two instructions write to the same location, and write ordering could alter the final result.
 
-Trong pipeline đơn giản, phát hành theo thứ tự và ghi kết quả theo thứ tự, RAW thường là hazard chính được quan sát; WAR và WAW thường được tránh bởi cách tổ chức pipeline đó. Trong CPU phát hành/hoàn tất ngoài thứ tự, WAR và WAW có thể xuất hiện như phụ thuộc tên thanh ghi và được xử lý bằng đổi tên thanh ghi (register renaming).
+In a simple pipeline with in-order issue and in-order write-back, RAW is typically the primary hazard observed; WAR and WAW are generally avoided by that pipeline organization. In out-of-order issue/completion CPUs, WAR and WAW can appear as register-name dependencies and are handled via register renaming.
 
-**Forwarding / bypassing** chuyển trực tiếp kết quả từ một giai đoạn sau về giai đoạn cần toán hạng, thay vì chờ kết quả được ghi rồi đọc lại từ tập thanh ghi. Nhờ đó, nhiều phụ thuộc RAW có thể được xử lý mà không cần dừng pipeline.
+**Forwarding / bypassing** transfers a result directly from a later stage back to the stage needing the operand, rather than waiting for the result to be written and read back from the register file. As a result, many RAW dependencies can be resolved without stalling the pipeline.
 
 ~~~mermaid
 flowchart LR
-    A["ADD<br/>Tạo kết quả R1"] --> B["Đường forwarding"]
-    B --> C["SUB<br/>Dùng R1 ở đầu vào ALU"]
-    A -. "ghi thanh ghi khi đến WB" .-> D[("Tập thanh ghi")]
+    A["ADD<br/>Produces R1 result"] --> B["Forwarding path"]
+    B --> C["SUB<br/>Uses R1 at ALU input"]
+    A -. "write register at WB" .-> D[("Register file")]
 ~~~
 
-Forwarding không giải quyết được mọi phụ thuộc. Một ví dụ kinh điển là phụ thuộc ngay sau lệnh tải:
+Forwarding does not solve every dependency. A classic example is a dependency immediately following a load instruction:
 
 ~~~asm
-LOAD R1, [R2]     ; giá trị chỉ sẵn sàng sau khi đọc bộ nhớ
-ADD  R3, R1, R4   ; cần R1 ngay ở giai đoạn EX
+LOAD R1, [R2]     ; value only ready after memory read
+ADD  R3, R1, R4   ; needs R1 immediately at EX stage
 ~~~
 
-Nếu dữ liệu LOAD chỉ có sau giai đoạn MEM, toán hạng của ADD có thể chưa sẵn sàng đúng chu kỳ cần thiết. CPU phải chèn một hoặc nhiều bubble (khoảng trống trong pipeline), hoặc trì hoãn chỉ thị phụ thuộc. Số chu kỳ chờ cụ thể tùy pipeline, vị trí forwarding và độ trễ bộ nhớ.
+If LOAD data is only available after the MEM stage, ADD's operand might not be ready in the needed cycle. The CPU must insert one or more bubbles (empty slots in the pipeline), or delay the dependent instruction. The exact number of stall cycles depends on the pipeline, forwarding paths, and memory latency.
 
-### 3. Control hazard — phụ thuộc luồng điều khiển
+### 3. Control Hazard — Control Flow Dependency
 
-Control hazard xảy ra khi CPU chưa biết chắc chỉ thị tiếp theo cần lấy là chỉ thị tuần tự hay địa chỉ đích của một nhánh rẽ.
+A control hazard occurs when the CPU does not yet know for sure whether the next instruction to fetch is the sequential instruction or the target address of a branch.
 
-Ví dụ:
+Example:
 
 ~~~asm
 CMP R1, R2
@@ -258,154 +258,154 @@ ADD R3, R3, #1
 equal_label:
 ~~~
 
-Khi gặp nhánh có điều kiện, CPU cần biết kết quả so sánh để xác định có chuyển đến equal_label hay tiếp tục chỉ thị kế tiếp. Nếu CPU đã lấy các chỉ thị phía sau nhánh theo dự đoán sai, những chỉ thị đó không thuộc luồng thực thi đúng và cần bị loại bỏ khỏi pipeline.
+When encountering a conditional branch, the CPU needs the comparison result to determine whether to jump to equal_label or continue to the next sequential instruction. If the CPU has already fetched instructions after the branch based on a wrong prediction, those instructions do not belong to the correct execution stream and must be removed from the pipeline.
 
-Các kỹ thuật giảm ảnh hưởng của control hazard:
+Techniques to reduce the impact of control hazards:
 
-- **Giải quyết nhánh sớm:** tính điều kiện hoặc địa chỉ nhánh ở giai đoạn sớm hơn khi thiết kế cho phép.
-- **Dự đoán nhánh (branch prediction):** dự đoán nhánh sẽ được lấy hay không và dự đoán địa chỉ đích.
-- **Thực thi suy đoán (speculative execution):** tiếp tục xử lý các chỉ thị trên đường dự đoán trước khi biết chắc kết quả nhánh.
-- **Flush pipeline:** loại bỏ các chỉ thị đang ở pipeline nhưng không còn hợp lệ, chẳng hạn chỉ thị được lấy theo dự đoán nhánh sai hoặc chỉ thị sau một ngoại lệ.
-- **Lập lịch chỉ thị:** trình biên dịch hoặc phần cứng sắp xếp các chỉ thị độc lập vào khoảng thời gian hữu ích nếu ngữ nghĩa chương trình cho phép.
+- **Early branch resolution:** compute the branch condition or target address at an earlier stage when the design permits.
+- **Branch prediction:** predict whether the branch will be taken or not and predict the target address.
+- **Speculative execution:** continue processing instructions along the predicted path before knowing the branch outcome for certain.
+- **Pipeline flush:** discard instructions currently in the pipeline that are no longer valid, such as instructions fetched on a mispredicted branch or instructions following an exception.
+- **Instruction scheduling:** the compiler or hardware schedules independent instructions into useful slots if program semantics allow.
 
-Dự đoán đúng giúp pipeline tiếp tục hoạt động mà ít bị gián đoạn. Dự đoán sai gây phạt nhánh (branch misprediction penalty): CPU phải bỏ công việc sai và nạp lại luồng chỉ thị đúng. Pipeline càng sâu, số giai đoạn có thể phải làm lại càng lớn, tùy vị trí giải quyết nhánh.
+Correct prediction lets the pipeline keep running with minimal disruption. Misprediction incurs a branch misprediction penalty: the CPU must discard the wrong work and refill the correct instruction stream. The deeper the pipeline, the larger the number of stages that may need to be redone, depending on where branches are resolved.
 
-## Stall, bubble và flush
+## Stall, Bubble, and Flush
 
-Ba thuật ngữ này thường xuất hiện khi mô tả hazard:
+These three terms frequently appear when describing hazards:
 
-- **Stall:** tạm dừng một phần hoặc toàn bộ pipeline để chờ điều kiện cần thiết. Chỉ thị phía sau có thể bị giữ lại, không tiến lên giai đoạn tiếp theo.
-- **Bubble:** một vị trí trống được đưa vào pipeline, tương đương một chu kỳ không có chỉ thị hữu ích ở giai đoạn đó. Bubble thường là kết quả của stall.
-- **Flush:** loại bỏ các chỉ thị đang ở pipeline nhưng không còn hợp lệ, chẳng hạn chỉ thị được lấy theo dự đoán nhánh sai hoặc chỉ thị sau một ngoại lệ.
+- **Stall:** pausing part or all of the pipeline to wait for a required condition. Later instructions may be held back and prevented from advancing to the next stage.
+- **Bubble:** an empty slot introduced into the pipeline, equivalent to one cycle with no useful instruction in that stage. A bubble is typically the result of a stall.
+- **Flush:** removing instructions currently in the pipeline that are no longer valid, such as instructions fetched along a mispredicted branch or after an exception.
 
-Ví dụ minh họa một bubble trong pipeline:
+Example illustrating a bubble in the pipeline:
 
-| Chu kỳ | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+| Cycle | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
 |---|---|---|---|---|---|---|---|
 | LOAD | IF | ID | EX | MEM | WB |  |  |
-| ADD phụ thuộc |  | IF | ID | ID (stall) | EX | MEM | WB |
-| Chỉ thị tiếp theo |  |  | IF | chờ | IF | ID | EX |
+| Dependent ADD |  | IF | ID | ID (stall) | EX | MEM | WB |
+| Next instruction |  |  | IF | wait | IF | ID | EX |
 
-Bảng chỉ mô tả một cách bố trí minh họa. Pipeline thực tế có thể giữ PC, đóng băng một số thanh ghi pipeline và chèn bubble ở các vị trí khác nhau tùy thiết kế.
+The table depicts only an illustrative layout. Actual pipelines may hold the PC, freeze certain pipeline registers, and insert bubbles at different locations depending on the design.
 
-## Các chỉ số liên quan đến hiệu năng CPU
+## Metrics Related to CPU Performance
 
-Độ trễ và thông lượng không phải hai chỉ số duy nhất. Khi đánh giá CPU, cần kết hợp nhiều đại lượng:
+Latency and throughput are not the only two metrics. When evaluating a CPU, multiple quantities must be combined:
 
-| Chỉ số | Ý nghĩa | Cách hiểu |
+| Metric | Meaning | How to Interpret |
 |---|---|---|
-| Clock frequency (tần số xung nhịp) | Số chu kỳ mỗi giây | Tần số cao làm chu kỳ ngắn hơn, nhưng không tự bảo đảm hiệu năng cao hơn |
-| Clock period (chu kỳ xung nhịp) | Thời gian của một chu kỳ | Thường là nghịch đảo của tần số |
-| CPI (Cycles Per Instruction) | Số chu kỳ trung bình cho mỗi chỉ thị | Phụ thuộc workload, pipeline, cache và hazard |
-| IPC (Instructions Per Cycle) | Số chỉ thị hoàn tất trung bình mỗi chu kỳ | Thông lượng chỉ thị tính theo chu kỳ |
-| Latency | Thời gian để một công việc hoàn tất | Cần xác định rõ điểm bắt đầu và kết thúc |
-| Throughput | Số công việc hoàn tất mỗi giây | Phản ánh khả năng xử lý liên tục hoặc đồng thời |
+| Clock frequency | Number of cycles per second | High frequency shortens the cycle period, but does not by itself guarantee higher performance |
+| Clock period | Duration of one cycle | Usually the reciprocal of frequency |
+| CPI (Cycles Per Instruction) | Average number of cycles per instruction | Depends on workload, pipeline, cache, and hazards |
+| IPC (Instructions Per Cycle) | Average instructions completed per cycle | Instruction throughput measured per cycle |
+| Latency | Time for one task to complete | Start and end points must be clearly defined |
+| Throughput | Number of tasks completed per second | Reflects sustained or concurrent processing capability |
 
-Với một bộ xử lý và workload xác định, thời gian CPU thực thi thường được mô hình hóa:
+For a given processor and workload, CPU execution time is commonly modeled as:
 
 \[
 T_{\text{CPU}} = I \times CPI \times T_{\text{cycle}}
 \]
 
-Trong đó:
+Where:
 
-- \(I\) là số chỉ thị được thực thi;
-- \(CPI\) là số chu kỳ trung bình trên mỗi chỉ thị;
-- \(T_{\text{cycle}}\) là thời gian một chu kỳ.
+- \(I\) is the number of instructions executed;
+- \(CPI\) is the average cycles per instruction;
+- \(T_{\text{cycle}}\) is the duration of one cycle.
 
-Vì \(f = 1/T_{\text{cycle}}\), thông lượng chỉ thị trung bình có thể viết:
+Since \(f = 1/T_{\text{cycle}}\), average instruction throughput can be written as:
 
 \[
 \text{Instruction throughput} = \frac{f}{CPI}
 = IPC \times f
 \]
 
-Với pipeline đơn phát hành lý tưởng, CPI tiến gần 1 khi có đủ chỉ thị độc lập và không có stall. Với CPU đa phát hành (superscalar), IPC có thể lớn hơn 1 vì CPU có thể hoàn tất nhiều chỉ thị trong một chu kỳ. Nhưng IPC thực tế phụ thuộc vào mức song song của chương trình và các giới hạn của phần cứng.
+With an ideal single-issue pipeline, CPI approaches 1 when there are enough independent instructions and no stalls. With a multiple-issue (superscalar) CPU, IPC can be greater than 1 because the CPU can complete multiple instructions in one cycle. However, actual IPC depends on program parallelism and hardware limits.
 
-Một cách ước lượng CPI trong mô hình đơn giản:
+A way to estimate CPI in a simple model:
 
 \[
 CPI_{\text{actual}} = CPI_{\text{base}} + CPI_{\text{stall}}
 \]
 
-Ở đây, \(CPI_{\text{base}}\) là chi phí cơ sở nếu không có stall; \(CPI_{\text{stall}}\) là số chu kỳ chờ trung bình quy đổi trên mỗi chỉ thị. Mô hình này hữu ích để phân tích tác động của cache miss, phụ thuộc dữ liệu và nhánh dự đoán sai, nhưng không thể mô tả đầy đủ mọi CPU ngoài thứ tự hoặc đa phát hành.
+Here, \(CPI_{\text{base}}\) is the base cost without stalls; \(CPI_{\text{stall}}\) is the average wait cycles normalized per instruction. This model is useful for analyzing the impact of cache misses, data dependencies, and branch mispredictions, though it cannot fully describe every out-of-order or superscalar CPU.
 
-## Pipeline sâu, superscalar và thực thi ngoài thứ tự
+## Deep Pipelines, Superscalar, and Out-of-Order Execution
 
-Pipeline là cách chia công việc thành giai đoạn và chồng lấp các chỉ thị. Nó cần được phân biệt với một số kỹ thuật khác thường cùng xuất hiện trong CPU hiện đại.
+Pipelining is a way to split work into stages and overlap instructions. It must be distinguished from several other techniques that often appear alongside it in modern CPUs.
 
-### Pipeline sâu (deep pipeline)
+### Deep Pipeline
 
-Một pipeline sâu chia quá trình thực thi thành nhiều giai đoạn nhỏ hơn. Giai đoạn ngắn hơn có thể cho phép chu kỳ xung nhịp ngắn hơn và tăng tần số. Tuy nhiên:
+A deep pipeline divides execution into many smaller stages. Shorter stages can allow a shorter clock period and higher frequency. However:
 
-- mỗi chỉ thị phải đi qua nhiều giai đoạn hơn;
-- thanh ghi pipeline tăng diện tích và tiêu thụ điện năng;
-- chi phí đồng bộ và truyền tín hiệu giữa giai đoạn tăng;
-- nhánh dự đoán sai có thể làm mất nhiều công việc hơn;
-- phụ thuộc dữ liệu và cache miss vẫn có thể gây stall.
+- each instruction must pass through more stages;
+- pipeline registers increase die area and power consumption;
+- synchronization and inter-stage signal propagation overhead increases;
+- mispredicted branches can waste more work;
+- data dependencies and cache misses can still cause stalls.
 
-Vì vậy, tăng số giai đoạn không đồng nghĩa thông lượng thực tế tăng tuyến tính. Độ sâu phù hợp phụ thuộc công nghệ chế tạo, thiết kế mạch, workload và mục tiêu năng lượng.
+Therefore, increasing the number of stages does not mean actual throughput increases linearly. Appropriate depth depends on manufacturing technology, circuit design, workload, and power targets.
 
-### Superscalar — đa phát hành
+### Superscalar — Multiple Issue
 
-CPU superscalar có thể phát hành hoặc hoàn tất nhiều chỉ thị trong một chu kỳ bằng nhiều đơn vị thực thi. Ví dụ, trong một chu kỳ, CPU có thể thực hiện một phép cộng số nguyên và một phép tải dữ liệu nếu các chỉ thị độc lập và tài nguyên phù hợp sẵn sàng.
+A superscalar CPU can issue or complete multiple instructions in one cycle using multiple execution units. For example, in one cycle, a CPU might perform an integer addition and a data load if the instructions are independent and appropriate resources are ready.
 
-Pipeline đơn phát hành lý tưởng có thể đạt một chỉ thị mỗi chu kỳ sau khi đầy. CPU đa phát hành có thể đạt nhiều hơn một chỉ thị mỗi chu kỳ. Tuy nhiên, điều đó phụ thuộc số lượng chỉ thị độc lập, băng thông lấy/giải mã chỉ thị, số đơn vị thực thi và các phụ thuộc dữ liệu.
+An ideal single-issue pipeline can reach one instruction per cycle once full. A superscalar CPU can achieve more than one instruction per cycle. However, that depends on the number of independent instructions, instruction fetch/decode bandwidth, number of execution units, and data dependencies.
 
-### Thực thi ngoài thứ tự (out-of-order execution)
+### Out-of-Order Execution
 
-CPU ngoài thứ tự có thể thực thi một chỉ thị đã sẵn sàng trước một chỉ thị đứng trước đang chờ dữ liệu, miễn là kết quả kiến trúc cuối cùng vẫn tuân theo ngữ nghĩa chương trình. Cơ chế này giúp tận dụng các đơn vị thực thi trong khi chờ cache hoặc dữ liệu phụ thuộc.
+An out-of-order CPU can execute a ready instruction ahead of an earlier instruction waiting for data, provided the final architectural result still follows program semantics. This mechanism helps utilize execution units while waiting on caches or dependent data.
 
-Để duy trì kết quả đúng, CPU thường dùng các cấu trúc như hàng đợi chỉ thị, bảng đổi tên thanh ghi, bộ lập lịch và bộ đệm hoàn tất (reorder buffer). Nhiều thiết kế hoàn tất kiến trúc theo thứ tự (in-order retirement/commit) để xử lý ngoại lệ và duy trì trạng thái chương trình nhất quán.
+To preserve correct results, CPUs commonly use structures such as instruction queues, register alias/renaming tables, schedulers, and a reorder buffer. Many designs perform architectural retirement/commit in order to handle exceptions and maintain consistent program state.
 
-### SMT — đa luồng đồng thời
+### SMT — Simultaneous Multithreading
 
-SMT (Simultaneous Multithreading) cho phép một lõi CPU khai thác chỉ thị từ nhiều luồng phần mềm để sử dụng các tài nguyên đang nhàn rỗi. SMT có thể cải thiện thông lượng tổng thể khi một luồng không sử dụng hết tài nguyên của lõi. Tuy nhiên, các luồng có thể tranh chấp cache, cổng phát hành và đơn vị thực thi. SMT không làm độ trễ của từng chỉ thị tự động giảm.
+SMT (Simultaneous Multithreading) allows a CPU core to draw instructions from multiple software threads to utilize idle resources. SMT can improve overall throughput when one thread does not fully utilize the core's resources. However, threads can contend for caches, issue ports, and execution units. SMT does not automatically reduce the latency of individual instructions.
 
-## Pipeline và tính cục bộ của bộ nhớ
+## Pipelining and Memory Locality
 
-Một pipeline có thể bị đình trệ khi giai đoạn cần dữ liệu từ bộ nhớ nhưng dữ liệu chưa sẵn sàng. Vì tốc độ CPU và độ trễ RAM chênh lệch đáng kể, cache có vai trò quan trọng đối với khả năng duy trì nhịp pipeline.
+A pipeline can stall when a stage needs data from memory and the data is not ready. Because CPU speed and RAM latency differ substantially, caches play a critical role in sustaining pipeline flow.
 
-Khi dữ liệu có trong cache, thao tác tải có thể hoàn tất nhanh hơn và ít gây stall hơn. Khi cache miss, CPU phải chờ dữ liệu từ tầng bộ nhớ thấp hơn, trừ khi có thể thực thi các chỉ thị độc lập khác để che giấu độ trễ.
+When data is in the cache, load operations can finish faster and cause fewer stalls. On a cache miss, the CPU must wait for data from a lower memory level, unless it can execute other independent instructions to hide the latency.
 
-Hai dạng tính cục bộ thường được khai thác:
+Two forms of locality are commonly exploited:
 
-- **Tính cục bộ thời gian (temporal locality):** dữ liệu hoặc chỉ thị vừa được dùng có khả năng được dùng lại trong thời gian gần.
-- **Tính cục bộ không gian (spatial locality):** dữ liệu hoặc chỉ thị ở gần vị trí vừa truy cập có khả năng sớm được dùng.
+- **Temporal locality:** data or instructions recently used are likely to be used again soon.
+- **Spatial locality:** data or instructions near a recently accessed location are likely to be used soon.
 
-Ví dụ, duyệt mảng tuần tự thường khai thác tính cục bộ không gian tốt hơn truy cập các phần tử ở vị trí rải rác. Trình biên dịch có thể tối ưu thứ tự truy cập và CPU có thể prefetch dữ liệu để giảm thời gian chờ. Tuy vậy, những kỹ thuật này không loại bỏ hoàn toàn độ trễ bộ nhớ.
+For example, sequential array traversal usually exploits spatial locality better than accessing scattered elements. Compilers can optimize access order and CPUs can prefetch data to reduce wait times. Even so, these techniques do not completely eliminate memory latency.
 
-## Tối ưu chương trình theo latency và throughput
+## Optimizing Programs for Latency and Throughput
 
-Mục tiêu tối ưu phụ thuộc loại ứng dụng:
+Optimization goals depend on the type of application:
 
-- Với ứng dụng tương tác, thời gian phản hồi của một yêu cầu thường quan trọng. Độ trễ thấp giúp giao diện phản hồi nhanh.
-- Với xử lý hàng loạt, thông lượng tổng thể có thể quan trọng hơn thời gian hoàn tất của từng phần tử.
-- Với hệ thống thời gian thực, cần quan tâm cả độ trễ trung bình, độ trễ đuôi (tail latency) và giới hạn thời gian hoàn tất.
-- Với hệ thống phục vụ nhiều kết nối, thông lượng yêu cầu/giây và độ trễ ở mức tải cao đều quan trọng.
+- For interactive applications, the response time of a single request is often critical. Low latency makes the interface responsive.
+- For batch processing, overall throughput can be more important than the completion time of each individual item.
+- For real-time systems, average latency, tail latency, and completion deadlines all matter.
+- For systems serving many connections, request/second throughput and latency under high load are both important.
 
-Một số cách cải thiện hiệu quả pipeline ở cấp chương trình:
+Several ways to improve pipeline efficiency at the program level:
 
-1. **Giảm phụ thuộc dữ liệu không cần thiết:** sắp xếp phép tính để các chỉ thị độc lập có thể được thực thi chồng lấp.
-2. **Tận dụng thanh ghi:** giữ dữ liệu thường dùng trong thanh ghi để giảm truy cập bộ nhớ.
-3. **Tổ chức truy cập bộ nhớ tuần tự:** cải thiện cache hit và prefetch.
-4. **Giảm nhánh khó dự đoán:** dùng cấu trúc điều khiển phù hợp với dữ liệu và workload, nhưng chỉ khi không làm thay đổi kết quả chương trình.
-5. **Đo trên workload thực tế:** dùng profiler và bộ đo hiệu năng để tìm bottleneck thay vì suy luận chỉ từ số giai đoạn hoặc tần số CPU.
+1. **Reduce unnecessary data dependencies:** arrange computations so independent instructions can execute with overlap.
+2. **Make good use of registers:** keep frequently used data in registers to reduce memory accesses.
+3. **Organize sequential memory accesses:** improve cache hits and prefetching.
+4. **Reduce hard-to-predict branches:** use control structures suited to the data and workload, but only when program results are unchanged.
+5. **Measure on real workloads:** use profilers and performance counters to find bottlenecks rather than inferring solely from pipeline depth or CPU frequency.
 
-Tối ưu thông lượng có thể làm tăng mức sử dụng tài nguyên hoặc độ trễ của một tác vụ riêng lẻ. Ngược lại, ưu tiên độ trễ cho một yêu cầu có thể làm giảm khả năng gom nhóm hoặc xử lý đồng thời. Cần chọn mục tiêu đo lường theo yêu cầu của hệ thống.
+Optimizing for throughput can increase resource utilization or the latency of an individual task. Conversely, prioritizing latency for a single request can reduce batching or concurrency opportunities. Measurement targets should be chosen based on system requirements.
 
-## Những hiểu lầm thường gặp
+## Common Misconceptions
 
-- **“Pipeline làm một chỉ thị hoàn tất nhanh hơn theo số giai đoạn.”** Một chỉ thị vẫn phải đi qua các giai đoạn. Lợi ích chủ yếu là chồng lấp nhiều chỉ thị để tăng thông lượng.
-- **“Pipeline năm giai đoạn hoàn tất năm chỉ thị mỗi chu kỳ.”** Trong pipeline đơn phát hành, mục tiêu lý tưởng là một chỉ thị mỗi chu kỳ sau khi đường ống đầy.
-- **“Độ trễ và thông lượng là một đại lượng.”** Độ trễ đo thời gian hoàn tất một công việc; thông lượng đo số công việc hoàn tất trong một khoảng thời gian.
-- **“Tăng tần số luôn làm chương trình nhanh hơn.”** CPI, stall, cache miss, nhánh và giới hạn năng lượng cũng ảnh hưởng thời gian thực thi.
-- **“Forwarding loại bỏ mọi data hazard.”** Forwarding chỉ xử lý được những phụ thuộc mà kết quả đã sẵn sàng tại điểm có thể chuyển tiếp; phụ thuộc tải dữ liệu hoặc độ trễ dài vẫn có thể cần stall.
-- **“CPU ngoài thứ tự làm thay đổi kết quả chương trình.”** CPU phải bảo toàn ngữ nghĩa kiến trúc, dù thứ tự thực thi nội bộ có thể khác thứ tự chương trình.
-- **“Thông lượng cao luôn đồng nghĩa độ trễ thấp.”** Một hệ thống có thể xử lý nhiều yêu cầu mỗi giây nhưng từng yêu cầu vẫn phải chờ lâu, đặc biệt khi tải cao hoặc hàng đợi dài.
+- **"Pipelining makes a single instruction finish faster by the number of stages."** An instruction still has to pass through the stages. The main benefit is overlapping multiple instructions to increase throughput.
+- **"A five-stage pipeline completes five instructions per cycle."** In a single-issue pipeline, the ideal target is one instruction per cycle after the pipeline is full.
+- **"Latency and throughput are the same quantity."** Latency measures the time to complete one task; throughput measures the number of tasks completed over a period of time.
+- **"Increasing frequency always makes programs faster."** CPI, stalls, cache misses, branches, and power limits also affect execution time.
+- **"Forwarding eliminates all data hazards."** Forwarding only handles dependencies where the result is ready at a point that can be bypassed; load-use dependencies or long-latency operations may still require stalls.
+- **"Out-of-order CPUs change program results."** The CPU must preserve architectural semantics, even though internal execution order may differ from program order.
+- **"High throughput always means low latency."** A system can process many requests per second while each individual request still waits a long time, especially under high load or long queues.
 
-## Ghi nhớ
+## Takeaways
 
-Pipeline chia quá trình thực thi chỉ thị thành nhiều giai đoạn và cho phép các giai đoạn xử lý những chỉ thị khác nhau cùng lúc. Trong pipeline đơn phát hành lý tưởng có \(k\) giai đoạn, một chỉ thị cần khoảng \(k\) chu kỳ để đi hết đường ống, nhưng sau khi pipeline đầy, CPU có thể hoàn tất một chỉ thị mỗi chu kỳ.
+Pipelining splits instruction execution into multiple stages and allows different stages to process different instructions simultaneously. In an ideal single-issue pipeline with \(k\) stages, one instruction takes roughly \(k\) cycles to traverse the pipeline, yet once full, the CPU can complete one instruction per cycle.
 
-**Độ trễ** đo thời gian một công việc cần để hoàn tất; **thông lượng** đo số công việc hoàn tất trong một đơn vị thời gian. Pipeline chủ yếu cải thiện thông lượng nhờ chồng lấp công việc. Structural hazard, data hazard, control hazard, cache miss và các lần stall làm hiệu năng thực tế thấp hơn mô hình lý tưởng. Khi đánh giá CPU, cần kết hợp độ trễ, thông lượng, CPI, IPC, tần số xung nhịp và workload thực tế để hiểu hệ thống nhanh ở khía cạnh nào.
+**Latency** measures the time a task takes to complete; **throughput** measures the number of tasks completed per unit time. Pipelining primarily improves throughput by overlapping work. Structural hazards, data hazards, control hazards, cache misses, and stalls make real performance lower than the ideal model. When evaluating a CPU, combine latency, throughput, CPI, IPC, clock frequency, and actual workloads to understand in what aspect a system is fast.

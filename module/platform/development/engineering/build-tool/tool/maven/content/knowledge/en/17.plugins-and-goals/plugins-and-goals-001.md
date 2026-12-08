@@ -1,72 +1,72 @@
-# Maven Build Plugin, Reporting Plugin và phần việc chúng đảm nhiệm
+# Maven Build Plugins, Reporting Plugins, and Their Responsibilities
 
-## 1. Bức tranh tổng quát: Maven làm việc thông qua plugin
+## 1. The Big Picture: Maven Works Through Plugins
 
-Một dự án Java cần nhiều thao tác khác nhau: sao chép resource, biên dịch mã nguồn, chạy unit test, đóng gói JAR, kiểm tra chất lượng và tạo tài liệu cho người đọc. **Maven core** quản lý Project Object Model (POM), vòng đời build và cách chạy các tác vụ; phần lớn công việc cụ thể do **Maven plugins** cung cấp.
+A Java project requires many different operations: copying resources, compiling source code, running unit tests, packaging JARs, checking quality, and generating documentation for readers. **Maven core** manages the Project Object Model (POM), the build lifecycle, and how tasks are executed; most of the concrete work is provided by **Maven plugins**.
 
-Hai nhóm chức năng bạn thường gặp là:
+Two functional groups you will commonly encounter are:
 
-- **Build plugin**: thực thi công việc trong quá trình xây dựng, kiểm thử, đóng gói, cài đặt hoặc phát hành sản phẩm; được khai báo/cấu hình chủ yếu trong `<build><plugins>` hoặc được quản lý trong `<build><pluginManagement>`.
-- **Reporting plugin**: sinh báo cáo, tài liệu hoặc trang thông tin để tích hợp vào **Maven Site**; được khai báo/cấu hình chủ yếu trong `<reporting><plugins>`. Thông thường chúng chạy khi Maven thực hiện **site lifecycle**.
+- **Build plugins**: execute work during building, testing, packaging, installing, or releasing artifacts; declared/configured primarily under `<build><plugins>` or managed under `<build><pluginManagement>`.
+- **Reporting plugins**: generate reports, documentation, or informational pages to integrate into the **Maven Site**; declared/configured primarily under `<reporting><plugins>`. Typically, they run when Maven executes the **site lifecycle**.
 
-Điều dễ nhầm là **một artifact plugin có thể cung cấp cả goal dùng để build lẫn goal dùng để report**. Chẳng hạn Maven Javadoc Plugin có thể tạo Javadoc độc lập và cũng tham gia hệ thống báo cáo của site. Vì vậy phải nhìn **goal, chỗ cấu hình và cách gọi**, không dán nhãn cứng cho mọi plugin.
+What is easy to confuse is that **a single plugin artifact can provide both build goals and report goals**. For example, the Maven Javadoc Plugin can generate Javadoc standalone and also participate in the site reporting system. Therefore, you must look at **the goal, where it is configured, and how it is invoked**, rather than applying a rigid label to every plugin.
 
-### Tình huống mở đầu
+### Opening Scenario
 
-Bạn chạy:
+You run:
 
 ~~~bash
 mvn clean verify
 ~~~
 
-và thấy dự án có `target/classes`, `target/*.jar`, `target/surefire-reports/`. Nhưng file `target/site/index.html` hoặc báo cáo Javadoc trên site chưa xuất hiện. Bạn thêm Maven Javadoc Plugin vào `<reporting>` và chạy lại `mvn verify`, vẫn không thấy site.
+and see that the project has `target/classes`, `target/*.jar`, and `target/surefire-reports/`. However, `target/site/index.html` or the Javadoc report on the site has not appeared. You add the Maven Javadoc Plugin to `<reporting>` and run `mvn verify` again, yet the site still does not appear.
 
-Điều này **bình thường**: `verify` là phase của **default lifecycle**, còn `site` thuộc **site lifecycle**. Việc khai reporting plugin không tự gắn nó vào `verify`. Bạn thường cần:
+This is **normal**: `verify` is a phase of the **default lifecycle**, whereas `site` belongs to the **site lifecycle**. Declaring a reporting plugin does not automatically bind it to `verify`. You typically need:
 
 ~~~bash
 mvn clean verify
 mvn site
 ~~~
 
-hoặc gọi các phase theo thứ tự trong cùng lệnh:
+or to invoke the phases sequentially in the same command:
 
 ~~~bash
 mvn clean verify site
 ~~~
 
-Với điều kiện POM và plugins được cấu hình phù hợp, lệnh đầu tạo build/test outputs; lệnh thứ hai dùng những dữ liệu thích hợp để dựng trang báo cáo. Chạy `site` **không phải** cách thay thế test/build verification.
+Provided the POM and plugins are configured appropriately, the first command produces build/test outputs; the second uses the appropriate data to build the report pages. Running `site` **is not** a substitute for test/build verification.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích plugin, goal, Mojo, lifecycle, phase và execution khác nhau ra sao.
-2. Phân biệt `<build>`, `<reporting>`, `<pluginManagement>` và `<reportSets>`.
-3. Chỉ ra trách nhiệm của Compiler, Resources, Surefire, Failsafe, JAR, Site, Javadoc, Project Info Reports và Surefire Report plugins.
-4. Giải thích vì sao `mvn verify` và `mvn site` tạo **hai loại đầu ra** khác nhau.
-5. Viết POM Java 17 chạy được, có build plugin, reporting plugin, unit test và báo cáo HTML.
-6. Chọn đúng cách gọi một goal trực tiếp hoặc cấu hình goal trong lifecycle.
-7. Hiểu reporting plugin **trình bày kết quả** nhưng không nhất thiết là nơi **tạo/kiểm tra dữ liệu nguồn**.
-8. Chẩn đoán lỗi build/report, site trống, báo cáo test thiếu, nhầm `site-deploy` với `deploy` và vấn đề multi-module.
+1. Explain how plugin, goal, Mojo, lifecycle, phase, and execution differ.
+2. Distinguish between `<build>`, `<reporting>`, `<pluginManagement>`, and `<reportSets>`.
+3. Identify the responsibilities of the Compiler, Resources, Surefire, Failsafe, JAR, Site, Javadoc, Project Info Reports, and Surefire Report plugins.
+4. Explain why `mvn verify` and `mvn site` produce **two different kinds of outputs**.
+5. Write a working Java 17 POM with build plugins, reporting plugins, unit tests, and HTML reports.
+6. Choose the right way to invoke a goal directly or configure a goal in the lifecycle.
+7. Understand that a reporting plugin **presents results** but is not necessarily the place that **generates/verifies the source data**.
+8. Diagnose build/report errors, empty sites, missing test reports, confusing `site-deploy` with `deploy`, and multi-module issues.
 
-## 2. Plugin, goal và Mojo: ba khái niệm không nên trộn
+## 2. Plugin, Goal, and Mojo: Three Concepts Not to Mix Up
 
-Mỗi Maven plugin là một artifact có tọa độ như:
+Each Maven plugin is an artifact with coordinates such as:
 
 ~~~text
 org.apache.maven.plugins:maven-compiler-plugin:3.14.0
 ~~~
 
-Plugin có thể cung cấp nhiều **goals**, ví dụ:
+A plugin can provide multiple **goals**, for example:
 
 ~~~text
 compiler:compile
 compiler:testCompile
 ~~~
 
-Một goal là một tác vụ Maven gọi được. Phía triển khai Java của goal thường gọi là một **Mojo** (Maven plain Old Java Object): một class mô tả tham số, hành vi và, khi có, phase mặc định.
+A goal is an invocable Maven task. The Java implementation side of a goal is commonly called a **Mojo** (Maven plain Old Java Object): a class describing parameters, behavior, and, when applicable, a default phase.
 
-Có thể hình dung:
+You can visualize it as:
 
 ~~~text
 POM + Maven Core
@@ -74,54 +74,54 @@ POM + Maven Core
        v
 Plugin artifact
        |
-       +-- goal A  -> một tác vụ
-       +-- goal B  -> một tác vụ
-       +-- goal C  -> một tác vụ
+       +-- goal A  -> one task
+       +-- goal B  -> one task
+       +-- goal C  -> one task
        |
        v
-Goal được gọi trực tiếp hoặc bind vào lifecycle phase
+Goal invoked directly or bound to a lifecycle phase
        |
        v
 Output: bytecode / JAR / test results / report / site / ...
 ~~~
 
-Ví dụ:
+For example:
 
-- `mvn compiler:compile` gọi trực tiếp một goal của Compiler Plugin.
-- `mvn compile` yêu cầu Maven chạy **default lifecycle đến phase `compile`**. Với dự án `packaging=jar`, Maven có các binding mặc định, thường gồm `resources:resources` và `compiler:compile` ở những phase tương ứng.
-- `mvn site` yêu cầu Maven chạy **site lifecycle** đến phase `site`; Maven Site Plugin tạo site và gọi các report goals thích hợp.
-- `mvn javadoc:javadoc` gọi trực tiếp goal Javadoc; điều này **không đồng nghĩa** đã chạy toàn bộ site lifecycle.
+- `mvn compiler:compile` directly invokes one goal of the Compiler Plugin.
+- `mvn compile` asks Maven to run the **default lifecycle up to the `compile` phase**. For a `packaging=jar` project, Maven has default bindings, typically including `resources:resources` and `compiler:compile` at their respective phases.
+- `mvn site` asks Maven to run the **site lifecycle** up to the `site` phase; the Maven Site Plugin generates the site and invokes the appropriate report goals.
+- `mvn javadoc:javadoc` directly invokes the Javadoc goal; this **does not mean** the entire site lifecycle has been executed.
 
-**Mấu chốt:** phase không phải goal, plugin cũng không phải phase. Một phase có thể có nhiều goals, hoặc không có goal nào; một plugin có thể đóng góp nhiều goals cho các phase khác nhau.
+**Key point:** a phase is not a goal, and a plugin is not a phase. A phase can have multiple goals, or no goals at all; a plugin can contribute multiple goals to different phases.
 
-## 3. Build plugin là gì?
+## 3. What Is a Build Plugin?
 
-Theo hướng dẫn Apache Maven, **build plugins** được cấu hình trong `<build>` và thực thi các công việc của build. Các goal của chúng có thể:
+According to Apache Maven documentation, **build plugins** are configured in `<build>` and perform build work. Their goals can be:
 
-1. Được packaging mặc định bind vào lifecycle (ví dụ Compiler, Resources, Surefire, JAR với `jar` packaging).
-2. Được bạn bind bằng `<executions><execution><phase>...`.
-3. Được gọi trực tiếp trên CLI bằng `plugin-prefix:goal` hoặc tọa độ plugin đầy đủ.
+1. Bound to the lifecycle by default packaging (for example, Compiler, Resources, Surefire, JAR for `jar` packaging).
+2. Bound by you using `<executions><execution><phase>...`.
+3. Invoked directly on the CLI using `plugin-prefix:goal` or full plugin coordinates.
 
-### 3.1. Những build plugin thường gặp
+### 3.1. Common Build Plugins
 
-| Plugin | Goal/đầu việc tiêu biểu | Phase thường liên quan | Đầu ra hoặc tác động |
+| Plugin | Typical goals/tasks | Commonly associated phase | Output or effect |
 | --- | --- | --- | --- |
-| Maven Resources Plugin | `resources:resources`, `resources:testResources` | `process-resources`, `process-test-resources` | Copy/filter resources vào thư mục output |
-| Maven Compiler Plugin | `compiler:compile`, `compiler:testCompile` | `compile`, `test-compile` | `.class` ở `target/classes` và `target/test-classes` |
-| Maven Surefire Plugin | `surefire:test` | `test` | Chạy unit test; XML/TXT ở `target/surefire-reports` |
-| Maven JAR Plugin | `jar:jar` | `package` cho `jar` packaging | `target/<artifactId>-<version>.jar` theo cấu hình mặc định |
-| Maven Failsafe Plugin | `failsafe:integration-test`, `failsafe:verify` | `integration-test` và `verify` khi được cấu hình | Chạy/đánh giá integration tests; `target/failsafe-reports` |
-| Maven Clean Plugin | `clean:clean` | `clean` của clean lifecycle | Dọn `target`/output cũ theo cấu hình |
-| Maven Install Plugin | `install:install` | `install` | Đưa artifact vào local Maven repository |
-| Maven Deploy Plugin | `deploy:deploy` | `deploy` | Phát hành artifact của project lên remote artifact repository |
-| Maven Shade Plugin | `shade:shade` | Thường được bind vào `package` khi sử dụng | Tạo shaded/uber JAR theo cấu hình |
-| Maven Antrun Plugin | `antrun:run` | Phase do bạn gắn | Chạy nhiệm vụ Ant thích hợp |
+| Maven Resources Plugin | `resources:resources`, `resources:testResources` | `process-resources`, `process-test-resources` | Copies/filters resources into the output directory |
+| Maven Compiler Plugin | `compiler:compile`, `compiler:testCompile` | `compile`, `test-compile` | `.class` files in `target/classes` and `target/test-classes` |
+| Maven Surefire Plugin | `surefire:test` | `test` | Runs unit tests; XML/TXT in `target/surefire-reports` |
+| Maven JAR Plugin | `jar:jar` | `package` for `jar` packaging | `target/<artifactId>-<version>.jar` under default configuration |
+| Maven Failsafe Plugin | `failsafe:integration-test`, `failsafe:verify` | `integration-test` and `verify` when configured | Runs/evaluates integration tests; `target/failsafe-reports` |
+| Maven Clean Plugin | `clean:clean` | `clean` of the clean lifecycle | Cleans old `target`/outputs as configured |
+| Maven Install Plugin | `install:install` | `install` | Installs the artifact into the local Maven repository |
+| Maven Deploy Plugin | `deploy:deploy` | `deploy` | Publishes the project artifact to a remote artifact repository |
+| Maven Shade Plugin | `shade:shade` | Typically bound to `package` when used | Creates a shaded/uber JAR as configured |
+| Maven Antrun Plugin | `antrun:run` | Phase bound by you | Runs appropriate Ant tasks |
 
-**Không phải mọi plugin trong bảng đều tự chạy ở mọi project.** Default binding phụ thuộc `packaging` và Maven core version; goal như Shade hay Failsafe thường cần cấu hình execution. Chỉ thấy plugin trong `<build><plugins>` cũng chưa chứng minh một goal tùy ý đã chạy.
+**Not every plugin in the table runs automatically in every project.** Default bindings depend on `packaging` and the Maven core version; goals like Shade or Failsafe usually require execution configuration. Merely seeing a plugin in `<build><plugins>` does not prove an arbitrary goal has run.
 
-### 3.2. Vai trò của `<executions>`
+### 3.2. Role of `<executions>`
 
-Đoạn POM minh họa (chỉ là một phần của `<project>`):
+Illustrative POM snippet (only a portion of `<project>`):
 
 ~~~xml
 <build>
@@ -149,38 +149,38 @@ Theo hướng dẫn Apache Maven, **build plugins** được cấu hình trong `
 </build>
 ~~~
 
-Khi chạy `mvn validate`, Maven tới phase `validate` và thực hiện Antrun goal đã gắn. Nếu chỉ đặt plugin ở `<plugins>` mà không có goal mặc định được packaging bind, default phase hợp lệ hoặc execution, không thể mặc nhiên kết luận Antrun sẽ chạy.
+When running `mvn validate`, Maven reaches the `validate` phase and executes the bound Antrun goal. If you only place the plugin under `<plugins>` without a packaging-bound default goal, a valid default phase, or an execution, you cannot assume Antrun will run.
 
-`<executions>` là cơ chế cho **build plugin goals**. Để chọn **report goals** tạo trong site, bạn thường dùng `<reportSets>` ở phần reporting, chứ không đặt `<execution><phase>site</phase>` cho mọi report.
+`<executions>` is the mechanism for **build plugin goals**. To select **report goals** generated in the site, you normally use `<reportSets>` in the reporting section, rather than placing `<execution><phase>site</phase>` for every report.
 
-## 4. Reporting plugin là gì?
+## 4. What Is a Reporting Plugin?
 
-**Reporting plugins** tạo nội dung báo cáo cho **Maven Site**, ví dụ:
+**Reporting plugins** generate report content for the **Maven Site**, for example:
 
-- Thông tin dự án: tên, version, dependencies, developer team, SCM, license, cấu hình build.
-- Javadoc API của mã Java.
-- Báo cáo kết quả unit test từ XML do Surefire tạo.
-- Báo cáo style/analysis do Checkstyle, PMD, JXR hoặc công cụ kiểm tra tương ứng hỗ trợ.
+- Project information: name, version, dependencies, developer team, SCM, license, build configuration.
+- Javadoc API documentation of Java code.
+- Unit test result reports from XML generated by Surefire.
+- Style/analysis reports supported by Checkstyle, PMD, JXR, or corresponding inspection tools.
 
-Report output thường là **HTML, CSS, JavaScript hoặc tài nguyên web** trong `target/site` (mặc định), khác với file JAR được package và các XML test report gốc.
+Report outputs are typically **HTML, CSS, JavaScript, or web resources** in `target/site` (by default), distinct from the packaged JAR file and the raw XML test reports.
 
-### 4.1. Những reporting plugin thông dụng
+### 4.1. Common Reporting Plugins
 
-| Reporting plugin | Phần việc | Dữ liệu đầu vào | Kết quả thường thấy |
+| Reporting plugin | Responsibility | Input data | Typical output |
 | --- | --- | --- | --- |
-| Maven Project Info Reports Plugin | Trang Summary, Dependencies, Plugins, SCM, Licenses... | POM/effective model và metadata cần thiết | Các trang HTML thông tin dự án |
-| Maven Javadoc Plugin | Tạo tài liệu API cho classes/methods | Java source và Javadoc comments | `target/site/apidocs/index.html` |
-| Maven Surefire Report Plugin | Render thống kê và chi tiết test | `target/surefire-reports/TEST-*.xml` | `target/site/surefire-report.html` |
-| Maven JXR Plugin | Cross-reference Java source theo dòng | Java source | HTML xref; có thể dùng để liên kết từ báo cáo khác |
-| Maven Checkstyle Plugin | Report quy tắc coding style (nếu cấu hình report goal) | Java source/ruleset | HTML kiểm tra style |
-| Maven PMD Plugin | Report vấn đề mã nguồn và duplicate code | Java source, rule set | HTML analysis/CPD |
-| Maven Site Plugin | Điều phối tạo site và tích hợp reports | `src/site`, `<reporting>`, report goals | `target/site/index.html` và các file liên quan |
+| Maven Project Info Reports Plugin | Summary, Dependencies, Plugins, SCM, Licenses pages... | POM/effective model and required metadata | HTML project information pages |
+| Maven Javadoc Plugin | Generates API documentation for classes/methods | Java source and Javadoc comments | `target/site/apidocs/index.html` |
+| Maven Surefire Report Plugin | Renders test statistics and details | `target/surefire-reports/TEST-*.xml` | `target/site/surefire-report.html` |
+| Maven JXR Plugin | Line-by-line Java source cross-reference | Java source | HTML xref; can be linked from other reports |
+| Maven Checkstyle Plugin | Coding style rules report (if report goal configured) | Java source/ruleset | Style check HTML |
+| Maven PMD Plugin | Source code issues and duplicate code report | Java source, rule set | Analysis/CPD HTML |
+| Maven Site Plugin | Coordinates site generation and integrates reports | `src/site`, `<reporting>`, report goals | `target/site/index.html` and related files |
 
-**Phân biệt nhóm chức năng với tên plugin:** Maven Javadoc, Checkstyle hoặc PMD có thể hỗ trợ **cả build goals lẫn report goals**. Surefire Plugin chuyên chạy test, còn Surefire **Report** Plugin chuyên dựng trang HTML từ kết quả test. Maven Site Plugin điều phối việc dựng site, bản thân nó thường được định phiên bản dưới `<build><plugins>` hay `pluginManagement`.
+**Distinguish functional group from plugin name:** Maven Javadoc, Checkstyle, or PMD can support **both build goals and report goals**. Surefire Plugin specializes in running tests, while Surefire **Report** Plugin specializes in building HTML pages from test results. Maven Site Plugin coordinates building the site; it is itself usually versioned under `<build><plugins>` or `pluginManagement`.
 
-### 4.2. Report goal không nhất thiết tạo dữ liệu nguồn
+### 4.2. A Report Goal Does Not Necessarily Generate Source Data
 
-Một số báo cáo chỉ đọc dữ liệu đã tồn tại:
+Some reports only read existing data:
 
 ~~~text
 surefire:test
@@ -189,41 +189,41 @@ surefire:test
 target/surefire-reports/TEST-*.xml
     |
     v
-surefire-report:report-only (trong site/reporting)
+surefire-report:report-only (in site/reporting)
     |
     v
 target/site/surefire-report.html
 ~~~
 
-Nếu chưa có XML test report, goal `report-only` **không tự chạy test** để tạo dữ liệu. Báo cáo có thể thiếu, trống hoặc báo không có kết quả. Khi đó đúng cách là chạy `mvn test`/`mvn verify` trước, không sửa reporting plugin thành build plugin bừa bãi.
+If XML test reports do not yet exist, the `report-only` goal **does not automatically run tests** to generate data. The report may be missing, empty, or state that there are no results. In that case, the right approach is to run `mvn test`/`mvn verify` first, not to randomly turn a reporting plugin into a build plugin.
 
-Ngược lại, `surefire-report:report` (không có “only”) có những hành vi đi kèm chạy test; không nên mặc định hai goal giống nhau. Trong bài thực hành, ta chủ động dùng **`report-only`** để tách việc **chạy test** và **hiển thị kết quả test**.
+Conversely, `surefire-report:report` (without "only") has behavior associated with running tests; you should not assume the two goals are identical. In the hands-on lab, we intentionally use **`report-only`** to separate **running tests** from **displaying test results**.
 
-### 4.3. Build fail và report hiển thị lỗi là hai vấn đề khác nhau
+### 4.3. Build Failure and Report Error Display Are Two Different Issues
 
-Nếu một unit test thất bại ở phase `test`, build thường nhận `BUILD FAILURE` qua Surefire. Site report có thể **hiển thị** một kết quả test đỏ, nhưng chỉ tạo trang HTML không phải cơ chế bảo đảm pipeline fail.
+If a unit test fails during the `test` phase, the build normally receives `BUILD FAILURE` via Surefire. A site report can **display** a failing test result, but merely generating an HTML page is not the mechanism that guarantees the pipeline fails.
 
-Ngược lại, một report plugin có thể gặp lỗi khi render trang và làm lệnh `mvn site` thất bại dù `mvn verify` trước đó đã PASS. Cần phân biệt **lỗi của build artifact** với **lỗi xuất bản tài liệu**.
+Conversely, a report plugin can encounter an error while rendering pages and cause `mvn site` to fail even though `mvn verify` previously PASSED. You must distinguish **build artifact failure** from **documentation publishing failure**.
 
-## 5. Ba lifecycle: default, clean và site
+## 5. Three Lifecycles: default, clean, and site
 
-Maven có ba lifecycle built-in: `default`, `clean` và `site`. Mỗi lifecycle có các phase riêng.
+Maven has three built-in lifecycles: `default`, `clean`, and `site`. Each lifecycle has its own phases.
 
 ~~~text
 clean lifecycle
   pre-clean -> clean -> post-clean
                   |
                   v
-            dọn output cũ
+            clean old output
 
-default lifecycle (rút gọn)
+default lifecycle (abbreviated)
   validate -> compile -> test -> package -> verify -> install -> deploy
                 |          |        |
                 v          v        v
            target/classes  tests   target/*.jar
                                       |
                                       v
-                            artifact có thể phát hành
+                            releasable artifact
 
 site lifecycle
   pre-site -> site -> post-site -> site-deploy
@@ -237,71 +237,71 @@ site lifecycle
               surefire-report.html
 ~~~
 
-**Đây là sơ đồ rút gọn**, không bao gồm mọi phase giữa `compile` và `verify`; output chỉ có nếu goal/configuration tương ứng đã chạy.
+**This is an abbreviated diagram**, not including every phase between `compile` and `verify`; outputs only exist if the corresponding goal/configuration ran.
 
-### 5.1. Lệnh nào làm gì?
+### 5.1. What Does Each Command Do?
 
-| Lệnh | Ý nghĩa | Không nên suy ra |
+| Command | Meaning | Do not infer |
 | --- | --- | --- |
-| `mvn clean` | Chạy clean lifecycle đến `clean` | Không chạy `compile` hoặc `site` |
-| `mvn test` | Chạy default lifecycle đến `test` | Chưa chắc đóng gói JAR hoặc site |
-| `mvn package` | Chạy đến `package` | Không tự dựng trang HTML của site |
-| `mvn verify` | Chạy đến `verify`, gồm các phase default trước đó | Không tự gọi `site` chỉ vì có `<reporting>` |
-| `mvn site` | Chạy site lifecycle đến `site` | Không phải `mvn verify` và không tự bảo đảm đã test |
-| `mvn clean verify site` | Gọi các lifecycle/phase theo thứ tự trên CLI | Không tương đương với một plugin goal |
-| `mvn deploy` | Publish project artifact vào artifact repository | Không giống `site-deploy` |
-| `mvn site-deploy` | Publish generated site qua Site Plugin khi đã cấu hình | Không dùng để publish binary JAR |
+| `mvn clean` | Runs the clean lifecycle up to `clean` | Does not run `compile` or `site` |
+| `mvn test` | Runs the default lifecycle up to `test` | Does not necessarily package a JAR or site |
+| `mvn package` | Runs up to `package` | Does not automatically generate site HTML pages |
+| `mvn verify` | Runs up to `verify`, including earlier default phases | Does not automatically invoke `site` just because `<reporting>` exists |
+| `mvn site` | Runs the site lifecycle up to `site` | Is not `mvn verify` and does not guarantee tests ran |
+| `mvn clean verify site` | Invokes lifecycles/phases sequentially on the CLI | Not equivalent to a single plugin goal |
+| `mvn deploy` | Publishes the project artifact to an artifact repository | Not the same as `site-deploy` |
+| `mvn site-deploy` | Publishes the generated site via Site Plugin when configured | Not used to publish binary JARs |
 
-Một Maven CLI có thể chứa nhiều phase của các lifecycle khác nhau. `mvn clean verify site` là cách rõ ràng để trước hết tạo/test artifact, rồi dựng site từ dữ liệu thích hợp. Nếu site cần một nguồn báo cáo được sinh ở plugin riêng, vẫn phải cấu hình goal nguồn đúng phase.
+A Maven CLI invocation can include multiple phases from different lifecycles. `mvn clean verify site` is a clear way to first build/test the artifact, then build the site from the appropriate data. If the site needs a report source generated by a separate plugin, you still must configure the source goal in the right phase.
 
-**Lưu ý Maven 4:** một số phase/binding và sự tương thích của plugin có thay đổi. Bài thực hành bên dưới chốt **Maven 3.9.x, Java 17+** để có cùng hành vi, và khuyến nghị kiểm tra compatibility trước khi chuyển sang Maven 4.
+**Maven 4 note:** some phases/bindings and plugin compatibility have changed. The hands-on lab below pins **Maven 3.9.x, Java 17+** for consistent behavior, and checking compatibility before migrating to Maven 4 is recommended.
 
-### 5.2. `site-deploy` không phải `deploy`
+### 5.2. `site-deploy` Is Not `deploy`
 
-`mvn deploy` đưa artifact như `jar`, `pom` lên **Maven artifact repository** theo `distributionManagement/repository` và các yêu cầu phân phối artifact.
+`mvn deploy` pushes artifacts such as `jar` and `pom` to a **Maven artifact repository** according to `distributionManagement/repository` and artifact distribution requirements.
 
-`mvn site-deploy` dùng **site lifecycle**, đưa **các file trang web/tài liệu** đến site server hoặc vị trí được quản lý theo `distributionManagement/site` thông qua giao thức phù hợp.
+`mvn site-deploy` uses the **site lifecycle**, pushing **website/documentation files** to a site server or managed location according to `distributionManagement/site` over the appropriate protocol.
 
-Đây là hai điểm đích khác nhau, ngay cả khi dự án khai cả hai dưới `distributionManagement`. Không chạy `mvn site-deploy` với kỳ vọng nó sẽ cập nhật JAR trên Nexus hoặc Artifactory.
+These are two different destinations, even when a project declares both under `distributionManagement`. Do not run `mvn site-deploy` expecting it to update a JAR on Nexus or Artifactory.
 
-## 6. Cấu hình POM: build và reporting có cấu trúc riêng
+## 6. POM Configuration: build and reporting Have Separate Structures
 
-### 6.1. Cấu trúc tổng quát
+### 6.1. Overall Structure
 
 ~~~xml
 <project>
-    <!-- Các trường project thông thường -->
+    <!-- Standard project fields -->
 
     <build>
         <pluginManagement>
             <plugins>
-                <!-- Version và cấu hình plugin được quản lý -->
+                <!-- Managed plugin versions and configuration -->
             </plugins>
         </pluginManagement>
         <plugins>
-            <!-- Build plugins và executions -->
+            <!-- Build plugins and executions -->
         </plugins>
     </build>
 
     <reporting>
         <excludeDefaults>false</excludeDefaults>
         <plugins>
-            <!-- Report plugins và reportSets -->
+            <!-- Report plugins and reportSets -->
         </plugins>
     </reporting>
 </project>
 ~~~
 
-Đây là **sơ đồ XML**, không phải POM đầy đủ có thể build, vì đã lược bỏ namespace/modelVersion và các phần cần thiết.
+This is an **XML outline**, not a complete buildable POM, as namespace/modelVersion and required elements are omitted.
 
-**Vai trò của bốn vị trí:**
+**Roles of the four locations:**
 
-- `build/plugins`: các plugin được dùng bởi project cho build goals và site orchestration nếu có.
-- `build/pluginManagement`: version/configuration defaults cho **build plugins** khi được dùng; không tự chạy mọi goal.
-- `reporting/plugins`: plugin cung cấp report goals cho site, có thể đặt `configuration` và `reportSets`.
-- `reporting/excludeDefaults`: khi true, loại các báo cáo mặc định được Site Plugin bổ sung (như Project Info mặc định), hữu ích khi muốn site chỉ chứa report đã chọn.
+- `build/plugins`: plugins used by the project for build goals and site orchestration if applicable.
+- `build/pluginManagement`: version/configuration defaults for **build plugins** when used; does not automatically run every goal.
+- `reporting/plugins`: plugins providing report goals for the site, where `configuration` and `reportSets` can be placed.
+- `reporting/excludeDefaults`: when true, excludes default reports added by the Site Plugin (such as default Project Info reports), useful when you want the site to contain only selected reports.
 
-### 6.2. Build `<executions>` và reporting `<reportSets>` khác nhau
+### 6.2. Build `<executions>` and Reporting `<reportSets>` Are Different
 
 Build execution:
 
@@ -317,7 +317,7 @@ Build execution:
 </executions>
 ~~~
 
-Đoạn trên có ý nghĩa **chỉ khi** plugin đang dùng thật sự có goal tên `check` phù hợp, ví dụ một plugin kiểm tra chất lượng. Không copy fragment đó vào bất kỳ plugin nào không hỗ trợ `check`.
+The snippet above makes sense **only if** the plugin being used actually has an appropriate goal named `check`, such as a quality-checking plugin. Do not copy that fragment into any plugin that does not support `check`.
 
 Report set:
 
@@ -332,23 +332,23 @@ Report set:
 </reportSets>
 ~~~
 
-Đoạn trên chọn các report goals mà plugin tương ứng hỗ trợ, ví dụ Maven Project Info Reports Plugin. Nó **không tự bind goal `summary` hoặc `dependencies` vào phase `verify`**. Khi chạy `mvn site`, Site Plugin dùng cấu hình `reporting` để điều phối các report đã chọn.
+The snippet above selects report goals supported by the corresponding plugin, such as the Maven Project Info Reports Plugin. It **does not automatically bind the `summary` or `dependencies` goal to the `verify` phase**. When running `mvn site`, the Site Plugin uses the `reporting` configuration to coordinate the selected reports.
 
-### 6.3. Một plugin có thể đóng cả hai vai trò
+### 6.3. One Plugin Can Play Both Roles
 
-Apache Maven hướng dẫn rằng **plugin không nhất thiết được phân loại vĩnh viễn chỉ là build hoặc report**. Một plugin có thể có nhiều Mojos, trong đó một số là report goals phù hợp với Maven Site.
+Apache Maven guides state that **a plugin does not have to be permanently classified as only build or only report**. A plugin can have multiple Mojos, some of which are report goals suitable for the Maven Site.
 
-Ví dụ Maven Javadoc Plugin:
+For example, the Maven Javadoc Plugin:
 
-- Khai dưới `<reporting>` để Site Plugin tạo Javadoc và liên kết nó vào site navigation.
-- Gọi `javadoc:javadoc` trực tiếp để xuất Javadoc mà không yêu cầu tạo toàn bộ Maven Site.
-- Có thể cấu hình dưới `<build>` và bind một goal thích hợp vào phase riêng nếu quy trình thật cần.
+- Declared under `<reporting>` so the Site Plugin generates Javadoc and links it into site navigation.
+- Invoked via `javadoc:javadoc` directly to export Javadoc without requiring the entire Maven Site to be built.
+- Can be configured under `<build>` and have an appropriate goal bound to a specific phase if the workflow genuinely needs it.
 
-Do đó không nên nói “Javadoc luôn là reporting plugin, không thể gọi như build plugin” hoặc “một report không thể chạy qua CLI”. Cần đọc plugin documentation và chọn cách sử dụng đúng mục đích.
+Therefore, you should not say "Javadoc is always a reporting plugin and cannot be invoked like a build plugin" or "a report cannot be run via the CLI." Read the plugin documentation and choose the usage that fits your goal.
 
-## 7. Cấu hình trực tiếp và `pluginManagement`
+## 7. Direct Configuration and `pluginManagement`
 
-Giả sử parent POM thống nhất Java Compiler Plugin version `3.14.0` cho nhiều modules:
+Suppose a parent POM standardizes the Java Compiler Plugin version `3.14.0` across multiple modules:
 
 ~~~xml
 <build>
@@ -364,40 +364,40 @@ Giả sử parent POM thống nhất Java Compiler Plugin version `3.14.0` cho n
 </build>
 ~~~
 
-Đây là **fragment của parent POM**. `pluginManagement` quản lý version và cấu hình có thể áp cho plugin được dùng trong modules; nó **không tự sinh một goal execution tùy ý**.
+This is a **parent POM fragment**. `pluginManagement` manages versions and configurations that can apply to plugins used in modules; it **does not automatically generate an arbitrary goal execution**.
 
-Khi module khai plugin này trong `<build><plugins>` hoặc packaging `jar` có binding compile cần plugin, version/configuration được quản lý có thể áp dụng. Nhưng bạn không thể chỉ thêm `maven-shade-plugin` vào `pluginManagement` rồi cho rằng `shade:shade` sẽ tự chạy khi `mvn package`.
+When a module declares this plugin in `<build><plugins>` or `jar` packaging has a compile binding needing the plugin, the managed version/configuration can apply. However, you cannot simply add `maven-shade-plugin` to `pluginManagement` and expect `shade:shade` to run automatically on `mvn package`.
 
-Với reporting plugins, hãy **pin version ngay trong `<reporting><plugins>`**. Các phiên bản Maven Site Plugin hiện đại có khả năng kết hợp cấu hình từ `<reporting>` và phần build/pluginManagement trong ngữ cảnh phù hợp, nhưng đây không phải lý do để bỏ trống version của reporting plugin khi cần build tái lập.
+For reporting plugins, **pin the version directly inside `<reporting><plugins>`**. Modern versions of the Maven Site Plugin can combine configuration from `<reporting>` and the build/pluginManagement section in appropriate contexts, but that is no reason to leave a reporting plugin's version unspecified when reproducible builds are needed.
 
-### Một chi tiết cấu hình quan trọng
+### An Important Configuration Detail
 
-Theo hướng dẫn chính thức về Configuring Plug-ins:
+According to the official Guide to Configuring Plug-ins:
 
-- Trong **`mvn site`**, Maven Site Plugin từ phiên bản 3.4 trở lên có thể dùng cấu hình ở `<reporting>` và các thông số liên quan trong `<build>`.
-- Khi bạn gọi **trực tiếp một report goal**, ví dụ `mvn javadoc:javadoc`, cấu hình riêng dưới `<reporting>` **không đương nhiên được dùng như ở site**; thông số dưới phần build của plugin và tham số CLI mới là nguồn được goal trực tiếp xử lý theo cơ chế tương ứng.
+- During **`mvn site`**, Maven Site Plugin version 3.4 and later can use configuration in `<reporting>` as well as relevant parameters in `<build>`.
+- When you invoke **a report goal directly**, such as `mvn javadoc:javadoc`, configuration specifically under `<reporting>` **is not automatically used the way it is in site**; parameters under the plugin's build section and CLI parameters are the sources processed by direct goal invocation according to the corresponding mechanism.
 
-Vì thế hai lệnh có thể xuất ra báo cáo với nội dung/đường dẫn/filters khác nhau, dù cùng plugin artifact. **Đừng gộp `<reporting><configuration>` và `<build><configuration>` vào một khái niệm duy nhất.**
+Hence, two commands can output reports with different content/paths/filters, even with the same plugin artifact. **Do not merge `<reporting><configuration>` and `<build><configuration>` into a single concept.**
 
-## 8. Bài thực hành hoàn chỉnh: Java 17, unit test và Maven Site
+## 8. Complete Hands-On Lab: Java 17, Unit Tests, and Maven Site
 
-Ta tạo một dự án **chạy độc lập**, dùng Java 17 và Maven 3.9.x. Bài lab minh họa:
+We will create a **standalone** project using Java 17 and Maven 3.9.x. The lab demonstrates:
 
-1. Build plugin: Compiler biên dịch Java, Surefire chạy unit test, JAR đóng gói sản phẩm.
-2. Site Plugin: điều phối site lifecycle.
-3. Reporting plugins: Project Info Reports (Summary/Dependencies/Plugins), Javadoc và Surefire Report.
-4. Hai nguồn output khác nhau: sản phẩm build/test và trang báo cáo HTML.
+1. Build plugins: Compiler compiles Java, Surefire runs unit tests, JAR packages the artifact.
+2. Site Plugin: coordinates the site lifecycle.
+3. Reporting plugins: Project Info Reports (Summary/Dependencies/Plugins), Javadoc, and Surefire Report.
+4. Two distinct output streams: build/test artifacts and HTML report pages.
 
-### 8.1. Điều kiện và cấu trúc file
+### 8.1. Prerequisites and File Structure
 
-Yêu cầu:
+Requirements:
 
-- JDK 17+ có `javac` và `javadoc`.
-- Maven 3.9.x hoặc Maven Wrapper trỏ đúng phiên bản Maven 3 tương thích.
-- Có kết nối Maven Central hoặc mirror/repository hợp lệ để tải dependencies và plugins ở lần chạy đầu.
-- Không cần IDE, Docker, database, Spring Boot hoặc dịch vụ trả phí.
+- JDK 17+ with `javac` and `javadoc`.
+- Maven 3.9.x or Maven Wrapper pointing to a compatible Maven 3 version.
+- Access to Maven Central or a valid mirror/repository to download dependencies and plugins on the first run.
+- No IDE, Docker, database, Spring Boot, or paid services required.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 maven-plugin-roles-demo/
@@ -412,7 +412,7 @@ maven-plugin-roles-demo/
             └── CalculatorTest.java
 ~~~
 
-### 8.2. `pom.xml` đầy đủ
+### 8.2. Complete `pom.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -464,7 +464,7 @@ maven-plugin-roles-demo/
                 <version>3.4.2</version>
             </plugin>
 
-            <!-- Điều phối SITE lifecycle; không phải report goal -->
+            <!-- Coordinates SITE lifecycle; not a report goal -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-site-plugin</artifactId>
@@ -474,7 +474,7 @@ maven-plugin-roles-demo/
     </build>
 
     <reporting>
-        <!-- Chỉ dùng các báo cáo được chọn trong phần này -->
+        <!-- Use only the reports selected in this section -->
         <excludeDefaults>true</excludeDefaults>
 
         <plugins>
@@ -513,7 +513,7 @@ maven-plugin-roles-demo/
                 <reportSets>
                     <reportSet>
                         <reports>
-                            <!-- Chỉ đọc kết quả test đã có -->
+                            <!-- Read existing test results only -->
                             <report>report-only</report>
                         </reports>
                     </reportSet>
@@ -524,23 +524,23 @@ maven-plugin-roles-demo/
 </project>
 ~~~
 
-**Giải thích từng nhóm:**
+**Explanation of each group:**
 
-- `<packaging>jar</packaging>` khiến Maven có các default goal bindings cho dự án JAR.
-- Compiler Plugin dùng `<maven.compiler.release>17</maven.compiler.release>` để biên dịch tương thích Java 17.
-- Surefire Plugin chạy tests theo quy ước đặt tên, sử dụng JUnit 5 dependency có `scope=test`.
-- JAR Plugin đóng gói các class chính trong `target/maven-plugin-roles-demo-1.0.0.jar`.
-- Site Plugin `3.21.0` phù hợp với Maven 3.9.x, được pin version để không dựa vào default plugin resolution.
-- `excludeDefaults=true` làm rõ site chỉ tập trung các report goals đã chọn (tránh thêm mặc định ngoài danh sách).
-- Project Info Reports Plugin tạo trang `summary`, `dependencies`, `plugins`.
-- Javadoc Plugin tạo trang API Javadoc.
-- Surefire Report Plugin dùng `report-only`: đọc XML tests **đã được tạo** trước đó, không lấy việc render report làm công đoạn chạy lại test.
+- `<packaging>jar</packaging>` gives Maven the default goal bindings for a JAR project.
+- Compiler Plugin uses `<maven.compiler.release>17</maven.compiler.release>` to compile targeting Java 17 compatibility.
+- Surefire Plugin runs tests according to naming conventions, using the JUnit 5 dependency with `scope=test`.
+- JAR Plugin packages the main classes into `target/maven-plugin-roles-demo-1.0.0.jar`.
+- Site Plugin `3.21.0` fits Maven 3.9.x, pinned so it does not rely on default plugin resolution.
+- `excludeDefaults=true` makes it explicit that the site focuses only on the selected report goals (avoiding extra defaults outside the list).
+- Project Info Reports Plugin generates `summary`, `dependencies`, and `plugins` pages.
+- Javadoc Plugin generates Javadoc API pages.
+- Surefire Report Plugin uses `report-only`: reads **previously generated** test XML, rather than treating report rendering as a step that re-runs tests.
 
-**Quan trọng về version:** phiên bản plugin phải được kiểm tra tương thích với Maven/JDK của project; các version này được chọn rõ ràng để người học tái lập hành vi của lab trên Maven 3.9.x. Không dùng kết quả lab này làm cam kết rằng mọi Maven 4 hoặc mọi plugin mới hơn sẽ giữ nguyên cách chạy.
+**Important note on versions:** plugin versions must be checked for compatibility with your project's Maven/JDK; these versions are explicitly chosen so learners can reproduce the lab behavior on Maven 3.9.x. Do not take this lab's results as a guarantee that every Maven 4 or newer plugin release will behave identically.
 
-### 8.3. Code Java 17 có Javadoc thật
+### 8.3. Java 17 Code with Real Javadoc
 
-Tạo `src/main/java/dev/example/Calculator.java`:
+Create `src/main/java/dev/example/Calculator.java`:
 
 ~~~java
 package dev.example;
@@ -567,9 +567,9 @@ public final class Calculator {
 }
 ~~~
 
-File có Javadoc cho class và public method để Maven Javadoc Plugin sinh nội dung thực tế, thay vì một báo cáo trống.
+The file includes Javadoc for the class and public method so the Maven Javadoc Plugin generates real content instead of an empty report.
 
-Tạo `src/main/java/dev/example/Main.java`:
+Create `src/main/java/dev/example/Main.java`:
 
 ~~~java
 package dev.example;
@@ -592,7 +592,7 @@ public final class Main {
 }
 ~~~
 
-`Main.java` không cần JUnit lúc chạy. Tạo file test `src/test/java/dev/example/CalculatorTest.java`:
+`Main.java` does not need JUnit at runtime. Create the test file `src/test/java/dev/example/CalculatorTest.java`:
 
 ~~~java
 package dev.example;
@@ -609,11 +609,11 @@ class CalculatorTest {
 }
 ~~~
 
-JUnit 5 test này đúng cho `maven-surefire-plugin:3.5.2`, đặt tên `CalculatorTest` thuộc pattern tìm test thông dụng. Kết quả mong đợi: **một test, không có failure/error/skip**.
+This JUnit 5 test works with `maven-surefire-plugin:3.5.2`, and the name `CalculatorTest` matches common test discovery patterns. Expected result: **one test, zero failures/errors/skips**.
 
-### 8.4. Thực hành A — chạy build plugin
+### 8.4. Exercise A — Running Build Plugins
 
-Ở thư mục `maven-plugin-roles-demo`:
+In the `maven-plugin-roles-demo` directory:
 
 ~~~bash
 java -version
@@ -621,22 +621,22 @@ mvn -version
 mvn -B -ntp clean verify
 ~~~
 
-Theo POM, các công việc chính diễn ra:
+According to the POM, the main tasks take place:
 
 ~~~text
-clean:clean                      -> xóa output của lần build trước
-resources:resources             -> copy resources nếu có
-compiler:compile                -> compile Java 17
-resources:testResources         -> copy test resources nếu có
-compiler:testCompile            -> compile CalculatorTest
-surefire:test                   -> chạy JUnit 5 test
-jar:jar                         -> tạo JAR
-verify                          -> chạy những checks gắn tại đây, nếu có
+clean:clean                      -> removes previous build outputs
+resources:resources             -> copies resources if present
+compiler:compile                -> compiles Java 17
+resources:testResources         -> copies test resources if present
+compiler:testCompile            -> compiles CalculatorTest
+surefire:test                   -> runs JUnit 5 test
+jar:jar                         -> builds JAR
+verify                          -> runs checks bound here, if any
 ~~~
 
-Dòng trên là **mẫu trình tự mục đích**, không phải bản sao nguyên văn Maven log. Số lượng goal và plugin version hiển thị thực tế có thể có thêm các mục của Maven core.
+The lines above are an **intended sequence pattern**, not a verbatim copy of Maven logs. The actual number of goals and displayed plugin versions may include additional items from Maven core.
 
-Sau build thành công, kiểm tra:
+After a successful build, inspect:
 
 ~~~text
 target/
@@ -649,31 +649,31 @@ target/
     └── dev.example.CalculatorTest.txt
 ~~~
 
-**Không cần đúng thứ tự file như sơ đồ**, và `target` còn có các folder do plugin tạo. Cần quan sát `.class`, JAR và XML test report. JAR plugin mặc định **không** đưa JUnit dependency vào JAR thường, và JAR này chưa khai `Main-Class` trong manifest để chạy bằng `java -jar`.
+**The exact file order in the diagram is not required**, and `target` also contains directories created by plugins. Observe the `.class` files, JAR, and XML test report. By default, the JAR plugin **does not** bundle the JUnit dependency into a regular JAR, and this JAR does not declare `Main-Class` in its manifest to run with `java -jar`.
 
-Chạy application trực tiếp với classpath là classes:
+Run the application directly with `classes` on the classpath:
 
 ~~~bash
 java -cp target/classes dev.example.Main
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 Build plugin demo: 12
 ~~~
 
-Câu lệnh `java` ở trên chạy class Java độc lập, không yêu cầu người học cài plugin Exec hoặc sửa manifest. Điều này làm rõ sự khác biệt giữa **JAR đóng gói** và **chạy main class**, vốn là hai công đoạn riêng.
+The `java` command above runs the Java class standalone without requiring learners to install the Exec plugin or edit the manifest. This highlights the difference between **packaging a JAR** and **running the main class**, which are two separate steps.
 
-### 8.5. Thực hành B — chạy reporting plugins
+### 8.5. Exercise B — Running Reporting Plugins
 
-Sau khi `mvn clean verify` PASS, chạy:
+After `mvn clean verify` PASSES, run:
 
 ~~~bash
 mvn -B -ntp site
 ~~~
 
-Maven thực hiện site lifecycle và điều phối các report goals đã khai trong `<reporting>`. Sau khi thành công, kỳ vọng thấy các file tương đương:
+Maven executes the site lifecycle and coordinates the report goals declared in `<reporting>`. After completion, expect to see files equivalent to:
 
 ~~~text
 target/site/
@@ -686,130 +686,130 @@ target/site/
 └── surefire-report.html
 ~~~
 
-Tùy Site/Report Plugin, version, theme/skin và cấu hình, ngoài các file trên còn có CSS, JS, images và các trang con. Với site được tạo thành công, hãy bắt đầu bằng `target/site/index.html`, sau đó mở menu Project Reports để kiểm tra các trang đã chọn.
+Depending on the Site/Report Plugins, versions, theme/skin, and configuration, there will also be CSS, JS, images, and subpages. Once the site is generated successfully, start with `target/site/index.html`, then open the Project Reports menu to inspect the selected pages.
 
-**Cách mở output:**
+**How to open the output:**
 
-- Linux/macOS: mở `target/site/index.html` trong trình duyệt hoặc file manager; một số trình duyệt hạn chế tài nguyên/đường dẫn `file://` nên có thể cần local HTTP server cho kiểm tra đầy đủ.
-- Windows: mở `target\site\index.html` bằng trình duyệt/file manager.
+- Linux/macOS: open `target/site/index.html` in a browser or file manager; some browsers restrict `file://` resources/paths, so a local HTTP server may be needed for full inspection.
+- Windows: open `target\site\index.html` with a browser/file manager.
 
-Để xác nhận test report đã được dựng từ XML **của lượt verify vừa chạy**, nhìn cả `target/surefire-reports` lẫn `target/site/surefire-report.html`. Đừng dựa vào việc file HTML tồn tại để suy rằng test mới nhất đã chạy.
+To confirm the test report was built from the XML **of the verify run just executed**, check both `target/surefire-reports` and `target/site/surefire-report.html`. Do not rely on the existence of the HTML file alone to assume the latest tests ran.
 
-### 8.6. So sánh kết quả sau hai lệnh
+### 8.6. Comparing Results After Both Commands
 
-| Kiểm tra | Sau `mvn clean verify` | Sau `mvn site` tiếp theo |
+| Check | After `mvn clean verify` | After subsequent `mvn site` |
 | --- | --- | --- |
-| `target/classes` | Có nếu compile thành công | Không tự mất; site không thay `compile` |
-| `target/*.jar` | Có nếu package thành công | Site không tự sinh bản JAR mới thay thế |
-| `target/surefire-reports/TEST-*.xml` | Có nếu test chạy | `report-only` có thể đọc lại XML |
-| `target/site/index.html` | Không được tạo bởi `verify` trong POM mẫu | Có nếu site tạo thành công |
-| `target/site/apidocs` | Không được tạo bởi `verify` trong POM mẫu | Có nếu Javadoc report chạy |
-| `target/site/surefire-report.html` | Không được tạo bởi `verify` trong POM mẫu | Có nếu report render thành công |
+| `target/classes` | Present if compile succeeds | Not removed automatically; site does not replace `compile` |
+| `target/*.jar` | Present if package succeeds | Site does not automatically generate a replacement JAR |
+| `target/surefire-reports/TEST-*.xml` | Present if tests ran | `report-only` can read the XML again |
+| `target/site/index.html` | Not created by `verify` in the sample POM | Present if site generation succeeds |
+| `target/site/apidocs` | Not created by `verify` in the sample POM | Present if Javadoc report ran |
+| `target/site/surefire-report.html` | Not created by `verify` in the sample POM | Present if report rendering succeeds |
 
-Có thể gọi gộp:
+They can be invoked together:
 
 ~~~bash
 mvn -B -ntp clean verify site
 ~~~
 
-Trong POM demo, đây là cách gọn để kiểm tra cả sản phẩm build/test và trang tài liệu, vì `verify` được chạy trước `site`.
+In the demo POM, this is a concise way to check both build/test artifacts and documentation pages, because `verify` runs before `site`.
 
-### 8.7. Thực hành C — tách vai trò bằng cách đổi POM
+### 8.7. Exercise C — Separating Roles by Modifying the POM
 
-Để tự chứng minh sự khác biệt:
+To prove the difference yourself:
 
-**Thử 1:** giữ nguyên `<build>`, nhưng tạm bỏ entry `maven-javadoc-plugin` khỏi `<reporting>`, rồi chạy `mvn clean site`. Site vẫn có thể có Project Info/Surefire Reports, nhưng **không được mong đợi có Javadoc mới từ entry đó**. Hãy xóa output site cũ để tránh nhìn nhầm file cũ; `mvn clean site` phù hợp cho thử nghiệm này nhưng không thay `verify`.
+**Experiment 1:** keep `<build>` unchanged, temporarily remove the `maven-javadoc-plugin` entry from `<reporting>`, and run `mvn clean site`. The site may still have Project Info/Surefire Reports, but **do not expect new Javadoc from that entry**. Delete old site outputs to avoid mistaking old files; `mvn clean site` suits this test but does not replace `verify`.
 
-**Thử 2:** chỉ giữ `<reporting>` nhưng bỏ entry `maven-surefire-plugin` khỏi `<build>` của POM mẫu. Với `jar` packaging, Maven còn có thể dùng **default Surefire binding** do packaging/Maven core chọn phiên bản, nên test **chưa chắc ngừng chạy**. Điều này chứng minh “bỏ khai báo plugin” không nhất thiết tắt default lifecycle binding. Muốn loại một goal khỏi lifecycle cần hiểu packaging/binding/skip/execution thực tế và hậu quả đối với verification.
+**Experiment 2:** keep `<reporting>` but remove the `maven-surefire-plugin` entry from `<build>` of the sample POM. With `jar` packaging, Maven may still use the **default Surefire binding** whose version is chosen by packaging/Maven core, so tests **may not stop running**. This demonstrates that "removing a plugin declaration" does not necessarily disable a default lifecycle binding. To exclude a goal from the lifecycle, you must understand packaging/binding/skip/execution behavior and its impact on verification.
 
-**Thử 3:** đổi `<report>report-only</report>` thành một report goal khác mà Surefire Report Plugin hỗ trợ, ví dụ `report`, rồi đối chiếu hành vi. Với `report`, plugin có thể thực hiện thêm việc chạy test hoặc fork lifecycle, làm phân tách công đoạn kém rõ ràng. Hoàn nguyên `report-only` sau thử nghiệm.
+**Experiment 3:** change `<report>report-only</report>` to another report goal supported by the Surefire Report Plugin, such as `report`, and compare the behavior. With `report`, the plugin may additionally run tests or fork the lifecycle, making phase separation less clear. Revert to `report-only` after the experiment.
 
-**Quy tắc:** khi thử loại một report, chạy trên **build sạch** hoặc xóa riêng output site cũ, rồi kiểm tra file mới thực sự được sinh; việc thấy file từ lần trước không chứng minh plugin vừa chạy.
+**Rule:** when testing the removal of a report, run on a **clean build** or delete old site outputs separately, then check that new files are actually generated; seeing files from a previous run does not prove the plugin just ran.
 
-## 9. Khi nào dùng plugin thực thi build và khi nào dùng báo cáo?
+## 9. When to Use a Build Execution Plugin vs. a Reporting Plugin?
 
-### 9.1. Chọn build goal khi cần tạo/kiểm tra sản phẩm
+### 9.1. Choose a Build Goal When Creating or Verifying Artifacts
 
-Các tình huống:
+Scenarios:
 
-- Cần đảm bảo Java source compile được: `compiler:compile`.
-- Cần biết unit tests PASS/FAIL: `surefire:test`, thường qua `mvn test`/`mvn verify`.
-- Cần kiểm tra integration test có setup/teardown: `failsafe:integration-test` và `failsafe:verify` gắn đúng phases, thường gọi `mvn verify`.
-- Cần JAR/war dùng để chạy, phát hành: `jar:jar` hoặc plugin packaging phù hợp.
-- Cần áp quality gate trên CI: dùng goal `check` của plugin chất lượng **được bind vào phase phù hợp**, để lỗi làm build fail theo cấu hình.
-- Cần tạo báo cáo JaCoCo coverage làm artifact để kiểm tra ngưỡng: dùng các goals `prepare-agent`, `report`, `check` theo đúng lifecycle/configuration, thay vì chỉ hiển thị một trang site.
+- Need to ensure Java source compiles: `compiler:compile`.
+- Need to know if unit tests PASS/FAIL: `surefire:test`, usually via `mvn test`/`mvn verify`.
+- Need to run integration tests with setup/teardown: `failsafe:integration-test` and `failsafe:verify` bound to the right phases, usually invoked with `mvn verify`.
+- Need a runnable/releasable JAR/war: `jar:jar` or the appropriate packaging plugin.
+- Need to enforce a quality gate in CI: use the `check` goal of a quality plugin **bound to the appropriate phase**, so violations fail the build as configured.
+- Need to generate a JaCoCo coverage report as an artifact for threshold checks: use `prepare-agent`, `report`, and `check` goals under the proper lifecycle/configuration, rather than merely displaying a site page.
 
-Build goal và report goal có thể cùng xuất file HTML trong một số plugin, nhưng chất lượng của pipeline phụ thuộc **goal nào chạy và có điều kiện fail hay không**, không phụ thuộc file extension.
+Both build goals and report goals may output HTML files in some plugins, but pipeline quality depends on **which goal runs and whether there is a failure condition**, not on the file extension.
 
-### 9.2. Chọn reporting goal khi cần công bố, xem hoặc chia sẻ kết quả
+### 9.2. Choose a Reporting Goal When Publishing, Viewing, or Sharing Results
 
-Các tình huống:
+Scenarios:
 
-- Trang tài liệu cho người mới: Project Info Reports.
-- Javadoc API duyệt theo package/class/method.
-- Bảng kết quả test có liên kết đến test case, duration, failure.
-- Báo cáo style/static analysis cho người review.
-- Trang HTML có menu tích hợp nhiều báo cáo.
+- Onboarding documentation pages: Project Info Reports.
+- Javadoc API browsable by package/class/method.
+- Test result tables linking to test cases, durations, and failures.
+- Style/static analysis reports for reviewers.
+- HTML pages with an integrated menu across multiple reports.
 
-Reporting plugin **không tự đảm bảo** dữ liệu đầu vào mới, không thay Maven verification, không biến mọi warning thành `BUILD FAILURE`. Khi cần quality gate, thiết kế thêm goal kiểm tra tương ứng trong default lifecycle.
+Reporting plugins **do not automatically guarantee** fresh input data, do not replace Maven verification, and do not turn every warning into `BUILD FAILURE`. When a quality gate is needed, design the corresponding verification goal in the default lifecycle.
 
-### 9.3. Khi một plugin có cả goal build và report
+### 9.3. When One Plugin Has Both Build and Report Goals
 
-Ví dụ Maven Checkstyle Plugin hỗ trợ kiểm tra coding conventions trong build và tạo báo cáo cho site. Một cấu hình có thể:
+For example, the Maven Checkstyle Plugin supports checking coding conventions during the build and generating a report for the site. A configuration can:
 
-- Gắn Checkstyle `check` vào `verify` để CI FAIL nếu vi phạm quy tắc.
-- Khai Checkstyle report goal trong `<reporting>` để tạo trang HTML cho người đọc.
+- Bind Checkstyle `check` to `verify` so CI FAILS on rule violations.
+- Declare the Checkstyle report goal in `<reporting>` to produce HTML pages for readers.
 
-Hai công việc liên quan nhưng **khác mục đích**: một bên là **enforcement**, bên kia là **presentation**. Thường cần cấu hình ruleset, excludes, version và encoding thống nhất, nhưng vẫn phải kiểm tra behavior của mỗi goal.
+The two tasks are related but have **different purposes**: one is **enforcement**, the other is **presentation**. Usually ruleset, excludes, version, and encoding need to be kept consistent, while still checking each goal's behavior.
 
-## 10. Gọi trực tiếp reporting goal không giống `mvn site`
+## 10. Invoking a Reporting Goal Directly Is Not Like `mvn site`
 
-Giả sử bạn muốn tạo duy nhất Javadoc, không cần cả project website. Bạn có thể gọi goal trực tiếp của Javadoc Plugin:
+Suppose you want to generate only Javadoc without needing the entire project website. You can invoke the Javadoc Plugin's goal directly:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-javadoc-plugin:3.12.0:javadoc
 ~~~
 
-Kết quả là tài liệu Javadoc độc lập (thư mục output tùy goal và configuration). Nó **không chạy toàn bộ Site Plugin**, không tự tạo menu Project Reports của Maven Site.
+The result is standalone Javadoc documentation (output directory depends on the goal and configuration). It **does not run the full Site Plugin** and does not automatically create the Maven Site's Project Reports menu.
 
-Nếu muốn một report Project Info đơn lẻ:
+If you want a single Project Info report:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-project-info-reports-plugin:3.9.0:dependencies
 ~~~
 
-Goal này được tài liệu Project Info Reports đánh dấu là report goal, với output location riêng cho trường hợp gọi trực tiếp, có thể khác nơi Maven Site điều phối tạo báo cáo. Hãy nhìn log và tham số `outputDirectory` thay vì mặc nhiên xem `target/site/dependencies.html` là đường dẫn cố định trong cả hai kiểu gọi.
+This goal is marked as a report goal in Project Info Reports documentation, with its own output location when invoked directly, which can differ from where Maven Site places coordinated reports. Check the log and the `outputDirectory` parameter rather than assuming `target/site/dependencies.html` is a fixed path in both invocation styles.
 
-**Cảnh báo về cấu hình:** giá trị trong `<reporting><configuration>` **không được tự động dùng y nguyên** trong lời gọi trực tiếp. Để cấu hình goal được gọi trực tiếp, cần xem `<build><plugins>`, cấu hình execution/plugin và tham số CLI theo tài liệu plugin. Do đó:
+**Configuration warning:** values in `<reporting><configuration>` **are not automatically used verbatim** in direct invocations. To configure a directly invoked goal, check `<build><plugins>`, execution/plugin configuration, and CLI parameters per the plugin documentation. Therefore:
 
 ~~~bash
 mvn site
 mvn javadoc:javadoc
 ~~~
 
-có thể dùng cùng plugin artifact nhưng nhận **configuration khác nhau** và sinh đầu ra ở ngữ cảnh khác nhau.
+may use the same plugin artifact but receive **different configurations** and produce outputs in different contexts.
 
-### 10.1. Dùng `help:describe` xác định goal nào hỗ trợ
+### 10.1. Using `help:describe` to Identify Supported Goals
 
-Có thể tra tài liệu goal trực tiếp:
+You can look up goal documentation directly:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.2:describe -Dplugin=org.apache.maven.plugins:maven-javadoc-plugin -Dgoal=javadoc -Ddetail
 ~~~
 
-Mục tiêu của `help:describe` là xem thông tin về goal, tham số, default phase và yêu cầu plugin. Lệnh không thay thế việc chạy goal; nó hỗ trợ **xác định cách gọi đúng**.
+The goal of `help:describe` is to inspect information about a goal, its parameters, default phase, and plugin requirements. This command does not replace running the goal; it helps **determine how to invoke it properly**.
 
-### 10.2. Khi thấy build log có `site:site`
+### 10.2. When Build Logs Show `site:site`
 
-Đừng hiểu dòng `site:site` nghĩa mọi report goal đã chạy. Site Plugin có thể tạo site không có report cụ thể, report bị skip, `excludeDefaults` loại report mặc định, profile chưa active hoặc plugin báo không có dữ liệu.
+Do not interpret a `site:site` line as meaning every report goal ran. The Site Plugin may generate a site without a specific report, a report may be skipped, `excludeDefaults` may exclude default reports, a profile may be inactive, or a plugin may report no data.
 
-Hãy kiểm tra **log của từng report goal**, các file HTML mới được tạo và `<reporting>` trong effective POM.
+Inspect the **log of each report goal**, the newly generated HTML files, and `<reporting>` in the effective POM.
 
-## 11. `reportSets`, `excludeDefaults` và các mặc định
+## 11. `reportSets`, `excludeDefaults`, and Defaults
 
-### 11.1. `reportSets` chọn report goals cụ thể
+### 11.1. `reportSets` Selects Specific Report Goals
 
-Ví dụ:
+Example:
 
 ~~~xml
 <reporting>
@@ -831,81 +831,81 @@ Ví dụ:
 </reporting>
 ~~~
 
-Đây là **fragment dưới `<project>`**, không phải toàn bộ POM. Khi `mvn site` chạy và report plugin hoạt động phù hợp, nó tạo những report được chọn.
+This is a **fragment under `<project>`**, not a complete POM. When `mvn site` runs and the report plugin operates properly, it generates the selected reports.
 
-Một report goal hợp lệ là goal **do plugin đó công bố**, không phải bất kỳ chuỗi nào người dùng tự nghĩ. Nếu khai `<report>java-code-report</report>` cho plugin không có goal đó, site generation có thể thất bại vì không tìm được report.
+A valid report goal is a goal **published by that plugin**, not an arbitrary string invented by the user. If you declare `<report>java-code-report</report>` for a plugin without that goal, site generation can fail because the report cannot be found.
 
-### 11.2. `excludeDefaults` và Project Info
+### 11.2. `excludeDefaults` and Project Info
 
-Site Plugin thường có các báo cáo Project Info mặc định nếu không loại chúng và có môi trường cần thiết. `<excludeDefaults>true</excludeDefaults>` dùng khi bạn muốn tránh các report mặc định ngoài danh sách được quản lý.
+The Site Plugin normally includes default Project Info reports if they are not excluded and the environment supports them. `<excludeDefaults>true</excludeDefaults>` is used when you want to avoid default reports outside your managed list.
 
-**Không hiểu `excludeDefaults=true` là “tắt tất cả report plugins”**. Nó loại report mặc định; các report plugins/report sets **bạn cấu hình tường minh** vẫn có thể được chạy. Trong lab, chúng ta chọn ba report Project Info có mục đích rõ ràng, vì vậy không cần cả bộ default reports.
+**Do not misunderstand `excludeDefaults=true` as "disabling all report plugins."** It excludes default reports; report plugins/report sets **that you explicitly configure** can still run. In the lab, we intentionally pick three Project Info reports, so we do not need the full default set.
 
-### 11.3. Không có reportSets và cấu hình mặc định
+### 11.3. Without `reportSets` and Default Configuration
 
-Nếu plugin báo cáo không có `<reportSets>`, Site Plugin có thể sử dụng danh sách **report goals mặc định do plugin hỗ trợ**, tùy plugin/version. Với một plugin có nhiều reports (như Project Info), điều này có thể tạo nhiều trang hơn dự kiến.
+If a reporting plugin has no `<reportSets>`, the Site Plugin may use the list of **default report goals supported by the plugin**, depending on the plugin/version. For a plugin with many reports (like Project Info), this can create more pages than expected.
 
-Khi site lớn, chủ động dùng `reportSets` để giảm những report không cần thiết, thời gian tạo site, dependency resolution và khả năng phải cấu hình SCM/issue tracker chưa có dữ liệu.
+When a site grows large, proactively use `reportSets` to eliminate unnecessary reports, reduce site generation time, avoid extra dependency resolution, and avoid needing to configure SCM/issue trackers that have no data yet.
 
 ### 11.4. `reporting.outputDirectory`
 
-Output site mặc định thường là `${project.build.directory}/site`, tức `target/site` theo default project build directory. POM có thể đổi `reporting.outputDirectory` hoặc cấu hình Site Plugin để chuyển vị trí.
+The default site output is usually `${project.build.directory}/site`, i.e., `target/site` under the default project build directory. A POM can change `reporting.outputDirectory` or configure the Site Plugin to move the location.
 
-Nếu site sinh thành công nhưng bạn tìm không thấy file ở `target/site`, kiểm tra **effective POM**, plugin output setting và log. Đừng suy luôn rằng Maven không tạo báo cáo.
+If site generation succeeds but you cannot find files in `target/site`, check the **effective POM**, plugin output settings, and logs. Do not immediately assume Maven failed to generate reports.
 
-## 12. Multi-module và parent: report của module nào?
+## 12. Multi-Module and Parent: Which Module's Reports?
 
-Giả sử project:
+Suppose a project has:
 
 ~~~text
 workspace/
-├── pom.xml           (parent và aggregator, packaging=pom)
-├── api/pom.xml       (module library)
-└── service/pom.xml   (module service)
+├── pom.xml           (parent and aggregator, packaging=pom)
+├── api/pom.xml       (library module)
+└── service/pom.xml   (service module)
 ~~~
 
-Trong multi-module project:
+In a multi-module project:
 
-- Mỗi module có effective POM, dependencies và build outputs riêng.
-- Parent POM có thể quản lý plugins và reporting configuration để modules kế thừa theo quy tắc.
-- Site generation có thể tạo **site của từng module** hoặc một cấu trúc module-site tùy cách gọi và cấu hình reactor.
-- Một số report goals có tính **aggregate** và xử lý nhiều module; không phải mọi report đều tự kết hợp toàn bộ reactor.
-- **Site Plugin cảnh báo** liên kết giữa các module sites có thể không hoạt động đúng nếu bạn chỉ tạo local site một cách đơn giản mà không stage theo cấu trúc triển khai.
+- Each module has its own effective POM, dependencies, and build outputs.
+- The parent POM can manage plugins and reporting configuration for modules to inherit according to Maven rules.
+- Site generation can produce **per-module sites** or a module-site structure depending on how the reactor is invoked and configured.
+- Some report goals are **aggregate** goals and process multiple modules; not every report automatically combines the entire reactor.
+- **The Site Plugin warns** that links between module sites may not work properly if you simply generate local sites without staging them in a deployment structure.
 
-Vì vậy, không nên mong `mvn site` ở parent chỉ tạo **một trang duy nhất** chứa toàn bộ thống kê mọi module với cùng semantics. Để dựng site đa module có liên kết đúng, xem **Maven Site Plugin – Building a Multi-module Site**, các goal `site:stage` và/hoặc khả năng aggregate của reporting plugin phù hợp.
+Therefore, do not expect `mvn site` at the parent to produce only **a single page** containing statistics for all modules with uniform semantics. To build a multi-module site with proper links, refer to **Maven Site Plugin – Building a Multi-module Site**, the `site:stage` goal, and/or the aggregate capabilities of the relevant reporting plugins.
 
-### Phân biệt parent và aggregator
+### Distinguishing Parent and Aggregator
 
-`<parent>` tạo quan hệ **kế thừa cấu hình**. `<modules>` xác định **reactor modules**. Một POM thường đóng cả hai vai trò nhưng không bắt buộc.
+`<parent>` creates a **configuration inheritance** relationship. `<modules>` defines **reactor modules**. One POM often serves both roles, though it is not required to.
 
-Nếu bạn định nghĩa `<reporting>` ở parent, child chỉ có thể nhận cấu hình theo quy tắc inheritance khi thật sự khai `<parent>`. Chỉ liệt kê child trong `<modules>` không tự làm child kế thừa report plugin từ aggregator.
+If you define `<reporting>` in a parent, a child can only inherit that configuration according to inheritance rules if it actually declares `<parent>`. Merely listing the child in `<modules>` does not cause the child to inherit report plugins from the aggregator.
 
-### Chỗ đặt version nhất quán cho nhiều module
+### Consistent Version Placement for Multiple Modules
 
-Thông thường:
+Typically:
 
 ~~~text
 parent pom.xml:
-    build/pluginManagement  -> version/configuration build plugins
-    reporting/plugins       -> report plugins, reportSets, version
-    build/plugins           -> plugin executions muốn áp toàn bộ modules (nếu phù hợp)
+    build/pluginManagement  -> build plugin versions/configuration
+    reporting/plugins       -> report plugins, reportSets, versions
+    build/plugins           -> plugin executions intended across all modules (if appropriate)
 
 child pom.xml:
-    parent                  -> quan hệ kế thừa
-    build/plugins           -> dùng/override plugin khi module cần
-    reporting               -> bổ sung/override report theo nhu cầu
+    parent                  -> inheritance relationship
+    build/plugins           -> use/override plugins as needed by the module
+    reporting               -> add/override reports as needed
 ~~~
 
-Không ép tất cả modules chạy report nặng nếu không cần. Đặc biệt với Javadoc và JXR, module `packaging=pom` không có Java source thì report có thể trống; đây không nhất thiết là lỗi.
+Do not force all modules to run heavy reports unnecessarily. Especially with Javadoc and JXR, a `packaging=pom` module has no Java sources, so the report may be empty; this is not necessarily an error.
 
-## 13. CI/CD: kết hợp build, kiểm thử và sinh báo cáo
+## 13. CI/CD: Combining Build, Testing, and Report Generation
 
-Một pipeline có thể có hai mục đích riêng:
+A pipeline can have two separate objectives:
 
-1. **Quality gate**: đảm bảo compile/test/verify PASS, chặn merge khi test đỏ.
-2. **Documentation artifact**: tạo trang HTML để review hoặc publish.
+1. **Quality gate**: ensure compile/test/verify PASS, blocking merges on red tests.
+2. **Documentation artifact**: generate HTML pages for review or publishing.
 
-Trình tự thường hợp lý:
+A sensible sequence is usually:
 
 ~~~text
 Checkout + JDK + Maven Wrapper
@@ -917,7 +917,7 @@ Checkout + JDK + Maven Wrapper
               +--> surefire/failsafe XML
               +--> checks PASS/FAIL
               |
-              v  (nếu policy cho phép)
+              v  (if policy permits)
         ./mvnw site
               |
               +--> target/site/index.html
@@ -925,10 +925,10 @@ Checkout + JDK + Maven Wrapper
               |
               v
      Upload target/site as CI artifact
-          hoặc publish website đã duyệt
+          or publish approved website
 ~~~
 
-Ví dụ đoạn **steps của GitHub Actions**, không phải workflow hoàn chỉnh:
+Example **GitHub Actions steps** snippet, not a complete workflow:
 
 ~~~yaml
 steps:
@@ -952,148 +952,148 @@ steps:
       path: target/site/
 ~~~
 
-Đoạn này giả định repository **đã có Maven Wrapper** (`mvnw` và các file wrapper thích hợp). Nếu chưa có, dùng Maven có sẵn trên runner với version đã chuẩn hóa. Workflow hoàn chỉnh còn cần `on`, `jobs`, `runs-on` và quyền CI cần thiết.
+This snippet assumes the repository **already has Maven Wrapper** (`mvnw` and the appropriate wrapper files). If not, use the Maven installed on the runner with a standardized version. A complete workflow also needs `on`, `jobs`, `runs-on`, and required CI permissions.
 
-**Tình huống test thất bại:** theo mặc định nếu bước `verify` thất bại, các bước tiếp theo thông thường không được chạy. Nếu chính sách cần lưu báo cáo kể cả khi test thất bại, phải thiết kế bước artifact upload phù hợp (ví dụ `if: always()` cho phần upload), song song việc bảo toàn trạng thái CI fail. Không được khiến pipeline xanh chỉ để thu thập HTML.
+**Test failure scenario:** by default, if the `verify` step fails, subsequent steps do not run. If policy requires saving reports even when tests fail, you must design an appropriate artifact upload step (for example `if: always()` for the upload part) while preserving the CI failure status. Do not make the pipeline green just to collect HTML.
 
-**Lưu ý về report-only:** nếu `site` được chạy trong một job khác với job test, cần chuyển **test XML** và các inputs cần thiết sang job đó; `report-only` không thể suy lại số test từ không khí. Một site trống trên runner sạch có thể chỉ vì report nguồn không được chuyển.
+**Note on `report-only`:** if `site` runs in a different job from the test job, you must transfer the **test XML** and required inputs to that job; `report-only` cannot infer test counts out of thin air. An empty site on a clean runner may simply be because the source reports were not transferred.
 
-### Có nên chạy `mvn site-deploy` tự động?
+### Should `mvn site-deploy` Run Automatically?
 
-Chỉ khi có site server/site distribution management được định nghĩa, quyền publish và quy trình xác nhận nội dung. `site-deploy` không phải thao tác đơn thuần upload artifact CI; nó có thể cập nhật website công khai hoặc nội bộ. Không dùng lệnh publish site trong mọi pull request nếu quyền hoặc nội dung nhạy cảm chưa được kiểm soát.
+Only when a site server/site distribution management is defined, publishing credentials exist, and a content approval process is in place. `site-deploy` is not merely uploading a CI artifact; it can update a public or internal website. Do not run site publishing on every pull request unless permissions and sensitive content are controlled.
 
-## 14. Xử lý lỗi và các hiểu nhầm phổ biến
+## 14. Troubleshooting and Common Misconceptions
 
-### 14.1. “Đã thêm reporting plugin nhưng `mvn verify` không có HTML report”
+### 14.1. "Added a reporting plugin, but `mvn verify` has no HTML report"
 
-**Nguyên nhân:** goal được khai trong `<reporting>` cho site, không tự bind vào `verify`.
+**Cause:** goals declared in `<reporting>` are for the site and are not automatically bound to `verify`.
 
-**Hướng sửa:** chạy `mvn site` sau build. Nếu thật sự cần một check trong `verify`, cấu hình **build goal phù hợp** có khả năng kiểm tra và fail, không chỉ tạo report HTML.
+**Fix:** run `mvn site` after the build. If you genuinely need a check in `verify`, configure an **appropriate build goal** capable of checking and failing, rather than just generating an HTML report.
 
-### 14.2. “`mvn site` ra trang thông tin nhưng không có test report”
+### 14.2. "`mvn site` produces info pages, but no test report"
 
-**Nguyên nhân có thể:** chưa chạy Surefire, report XML không tồn tại, unit test không được discover, report plugin chưa khai đúng, `reportSets` sai hoặc site được tạo ở một build/job sạch.
+**Possible causes:** Surefire has not run, report XML does not exist, unit tests were not discovered, report plugin is misconfigured, `reportSets` is wrong, or the site was generated in a clean build/job.
 
-**Hướng sửa:** chạy `mvn clean verify`, kiểm tra `target/surefire-reports/TEST-*.xml`, sau đó `mvn site` và tìm `target/site/surefire-report.html`. Với `report-only`, đừng kỳ vọng nó chạy lại tests.
+**Fix:** run `mvn clean verify`, check `target/surefire-reports/TEST-*.xml`, then run `mvn site` and look for `target/site/surefire-report.html`. With `report-only`, do not expect it to re-run tests.
 
-### 14.3. “Chạy `mvn site` mà không có Javadoc”
+### 14.3. "Running `mvn site` produces no Javadoc"
 
-**Nguyên nhân có thể:** Javadoc plugin không khai dưới `reporting`, report set thiếu goal `javadoc`, không có Java source, Javadoc lỗi cú pháp hay toolchain/JDK thiếu.
+**Possible causes:** Javadoc plugin is not declared under `reporting`, `reportSets` is missing the `javadoc` goal, there are no Java sources, Javadoc has syntax errors, or the toolchain/JDK is missing.
 
-**Hướng sửa:** xem Site/Javadoc Plugin log, kiểm tra `javac`/`javadoc`, `target/site/apidocs` và cấu hình `<reporting>`. Tránh coi lỗi Javadoc source syntax là lỗi Maven Site Plugin.
+**Fix:** check Site/Javadoc Plugin logs, check `javac`/`javadoc`, `target/site/apidocs`, and `<reporting>` configuration. Avoid treating a Javadoc source syntax error as a Maven Site Plugin error.
 
-### 14.4. “`mvn javadoc:javadoc` cho output khác `mvn site`”
+### 14.4. "`mvn javadoc:javadoc` produces different output from `mvn site`"
 
-**Nguyên nhân:** gọi goal trực tiếp và gọi qua site có **ngữ cảnh configuration** khác nhau.
+**Cause:** direct goal invocation and site execution have **different configuration contexts**.
 
-**Hướng sửa:** đọc `<build><plugins>`, `<reporting><plugins>`, `reportSets` và tham số goal; xác minh output directories thay vì so hai lệnh như một.
+**Fix:** inspect `<build><plugins>`, `<reporting><plugins>`, `reportSets`, and goal parameters; verify output directories rather than treating the two commands as identical.
 
-### 14.5. “Đổi version/reportSet rồi site vẫn chứa HTML cũ”
+### 14.5. "Changed version/reportSet, yet site still contains old HTML"
 
-**Nguyên nhân:** file `target/site` từ lượt chạy trước còn tồn tại hoặc build cache đã giữ output.
+**Cause:** files in `target/site` from a previous run remain, or build cache retained outputs.
 
-**Hướng sửa:** dùng `mvn clean site` để quan sát site mới trong thử nghiệm phù hợp; nếu report cần test XML, hãy chạy `mvn clean verify site` vì `clean` sẽ xóa XML cũ. Không xóa `target` giữa `verify` và `site` nếu site cần báo cáo test.
+**Fix:** use `mvn clean site` to observe a fresh site in appropriate experiments; if reports need test XML, run `mvn clean verify site` because `clean` deletes old XML. Do not delete `target` between `verify` and `site` if the site needs test reports.
 
-### 14.6. “Thêm `<pluginManagement>` mà plugin goal không chạy”
+### 14.6. "Added `<pluginManagement>`, yet the plugin goal doesn't run"
 
-**Nguyên nhân:** `pluginManagement` **quản lý cấu hình**, không tự kích hoạt mọi goal.
+**Cause:** `pluginManagement` **manages configuration**; it does not automatically trigger every goal.
 
-**Hướng sửa:** thêm entry vào `build/plugins` và `executions` nếu muốn goal tự chạy, hoặc gọi goal trực tiếp. Một số goals có binding mặc định cho packaging; cần xem execution plan, không đoán.
+**Fix:** add an entry to `build/plugins` and `executions` if you want the goal to run automatically, or invoke the goal directly. Some goals have default packaging bindings; inspect the execution plan instead of guessing.
 
-### 14.7. “Thêm plugin vào `<build><plugins>` mà `mvn package` chưa tạo báo cáo”
+### 14.7. "Added plugin to `<build><plugins>`, yet `mvn package` did not generate a report"
 
-**Nguyên nhân:** plugin đó có thể **không có goal được bind** vào default lifecycle của project. Riêng report goal có thể chỉ được site tích hợp khi khai trong `reporting`.
+**Cause:** that plugin may **not have a goal bound** to the project's default lifecycle. Specifically, report goals may only be integrated into the site when declared in `reporting`.
 
-**Hướng sửa:** xác định mục đích: muốn **report cho site** thì dùng `reporting` và `mvn site`; muốn **build check** thì bind đúng goal/plugin vào phase phù hợp.
+**Fix:** clarify the intent: for a **site report**, use `reporting` and `mvn site`; for a **build check**, bind the right goal/plugin to the appropriate phase.
 
-### 14.8. “Javadoc chỉ cần chạy `mvn site` trước `mvn test`”
+### 14.8. "For Javadoc, running `mvn site` before `mvn test` is fine"
 
-**Nguyên nhân:** Javadoc có thể tạo từ Java source, nhưng Surefire HTML report cần test XML. Chạy `site` trước `test` có thể tạo site chưa đủ thông tin.
+**Cause:** Javadoc can be generated from Java sources, but the Surefire HTML report needs test XML. Running `site` before `test` can yield an incomplete site.
 
-**Hướng sửa:** dùng `mvn clean verify site` nếu site cần các reports từ kết quả build/test của **cùng lượt**.
+**Fix:** use `mvn clean verify site` if the site needs reports from the build/test results of **the same run**.
 
-### 14.9. “`mvn site-deploy` báo 401/403 hoặc không có URL”
+### 14.9. "`mvn site-deploy` returns 401/403 or has no URL"
 
-**Nguyên nhân:** thiếu `distributionManagement/site`, credentials không khớp server ID, server URL sai, không có quyền publish hoặc Wagon/protocol chưa cấu hình.
+**Cause:** missing `distributionManagement/site`, credentials do not match the server ID, wrong server URL, insufficient publish permissions, or Wagon/protocol not configured.
 
-**Hướng sửa:** phân biệt **site publish** với **artifact publish**; kiểm tra URL/ID và quyền tối thiểu. Không dán token trong POM hoặc CI log.
+**Fix:** distinguish **site publishing** from **artifact publishing**; verify the URL/ID and least-privilege permissions. Never paste tokens into the POM or CI logs.
 
-### 14.10. “`mvn site` có trang mặc định ngoài ý muốn”
+### 14.10. "`mvn site` includes unwanted default pages"
 
-**Nguyên nhân:** default Project Info reports hoặc nhiều report goals mặc định của một reporting plugin.
+**Cause:** default Project Info reports or multiple default report goals of a reporting plugin.
 
-**Hướng sửa:** dùng `<excludeDefaults>true</excludeDefaults>` khi thích hợp và `<reportSets>` để liệt kê những report cần thiết.
+**Fix:** use `<excludeDefaults>true</excludeDefaults>` when appropriate and `<reportSets>` to list the needed reports.
 
-### 14.11. “Một plugin có hai nơi cấu hình khiến report khác nhau”
+### 14.11. "A plugin configured in two places causes inconsistent reports"
 
-**Nguyên nhân:** plugin hỗ trợ build goals và report goals, trong khi `<build>` và `<reporting>` là các ngữ cảnh khác nhau; site có quy tắc merge riêng.
+**Cause:** the plugin supports both build goals and report goals, while `<build>` and `<reporting>` are separate contexts; site has its own merge rules.
 
-**Hướng sửa:** pin version, kiểm tra hiệu lực cấu hình bằng `help:effective-pom`, biết goal nào chạy từ site và goal nào chạy trực tiếp; đơn giản hóa cấu hình trùng lặp.
+**Fix:** pin versions, verify effective configuration with `help:effective-pom`, know which goal runs from site and which runs directly, and simplify duplicate configuration.
 
-### 14.12. “Maven báo site thành công nhưng web khó mở bằng `file://`”
+### 14.12. "Maven reports site success, but opening via `file://` has issues"
 
-**Nguyên nhân:** browser giới hạn local files hoặc đường dẫn resource, links giữa module sites chưa được staging hoặc dùng đường dẫn absolute không phù hợp.
+**Cause:** browser restrictions on local files or resource paths, un-staged links between module sites, or inappropriate absolute paths.
 
-**Hướng sửa:** kiểm tra `target/site/index.html` và các assets, sau đó xem qua một local HTTP server/preview được phê duyệt nếu cần; với multi-module dùng site staging phù hợp. Đừng xem lỗi preview browser là lỗi compile Java.
+**Fix:** check `target/site/index.html` and assets, then preview through an approved local HTTP server if needed; for multi-module projects, use appropriate site staging. Do not mistake a browser preview issue for a Java compilation error.
 
-## 15. Đọc execution plan và kiểm chứng đúng plugin đã chạy
+## 15. Reading the Execution Plan and Verifying Which Plugin Actually Ran
 
-Một POM có rất nhiều plugin entries nhưng điều bạn cần biết là **goal nào thực sự được Maven gọi**. Quy trình đáng tin:
+A POM may contain many plugin entries, but what you need to know is **which goals Maven actually invoked**. A reliable process:
 
-**Bước 1 — xác định phiên bản môi trường:**
+**Step 1 — identify environment versions:**
 
 ~~~bash
 mvn -version
 ~~~
 
-Ghi Maven core, JVM, OS. Đối với dự án có wrapper, dùng `./mvnw -version` (Windows: `.\mvnw.cmd -version`) thay vì đoán `mvn` toàn hệ thống.
+Record Maven core, JVM, and OS. For projects with a wrapper, use `./mvnw -version` (Windows: `.\mvnw.cmd -version`) instead of guessing the system-wide `mvn`.
 
-**Bước 2 — xem effective POM:**
+**Step 2 — inspect the effective POM:**
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom -Dverbose=true -Doutput=effective-pom.xml
 ~~~
 
-Tìm `build/plugins`, `build/pluginManagement`, `reporting/plugins` và `reportSets`, nhất là những giá trị từ parent và active profiles. `-Dverbose=true` của Help Plugin được thiết kế để giúp truy vị trí nguồn model.
+Look for `build/plugins`, `build/pluginManagement`, `reporting/plugins`, and `reportSets`, especially values from the parent and active profiles. Help Plugin's `-Dverbose=true` is designed to help trace model source locations.
 
-**Bước 3 — xem profile active:**
+**Step 3 — inspect active profiles:**
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.2:active-profiles
 ~~~
 
-Profile có thể thêm hoặc bỏ plugin trong các điều kiện khác nhau, nên build local và CI có thể cho kết quả report khác nhau.
+Profiles can add or omit plugins under different conditions, so local builds and CI can yield different report outputs.
 
-**Bước 4 — chạy mục tiêu cụ thể:**
+**Step 4 — run the target phases:**
 
 ~~~bash
 mvn -B -ntp clean verify
 mvn -B -ntp site
 ~~~
 
-Đọc log của từng goal. Tìm `maven-compiler-plugin`, `maven-surefire-plugin`, `maven-jar-plugin` trong default lifecycle và `maven-site-plugin` cùng các reporting plugins khi tạo site.
+Read each goal's log. Look for `maven-compiler-plugin`, `maven-surefire-plugin`, and `maven-jar-plugin` in the default lifecycle, and `maven-site-plugin` along with reporting plugins during site generation.
 
-**Bước 5 — đối chiếu file output:**
+**Step 5 — check output files:**
 
 ~~~text
-maven-plugin-roles-demo-1.0.0.jar   -> artifact build
-TEST-dev.example.CalculatorTest.xml -> dữ liệu kiểm thử
-index.html                          -> trang site
+maven-plugin-roles-demo-1.0.0.jar   -> build artifact
+TEST-dev.example.CalculatorTest.xml -> test data
+index.html                          -> site landing page
 apidocs/index.html                  -> Javadoc
-surefire-report.html                -> trang HTML kết quả test
+surefire-report.html                -> test result HTML page
 ~~~
 
-Tìm file trong đúng thư mục tương ứng và xem timestamp/content. Có file **không tự chứng minh** goal vừa chạy nếu output cũ chưa được dọn.
+Locate files in their respective directories and check timestamps/content. A file's presence **does not by itself prove** the goal just ran if old outputs were not cleaned.
 
-**Bước 6 — chỉ bật `-X` khi cần:**
+**Step 6 — enable `-X` only when needed:**
 
 ~~~bash
 mvn -X site
 ~~~
 
-Debug có thể giúp xác định plugin version, execution và configuration, nhưng log rất dài và có thể chứa thông tin môi trường/repository/credentials. Lưu và chia sẻ có kiểm soát, không công bố nguyên log khi có dữ liệu nhạy cảm.
+Debug output can help identify plugin versions, executions, and configurations, but logs are very long and may expose environment/repository/credentials information. Store and share carefully, and never publish raw logs containing sensitive data.
 
-### Tự kiểm tra bằng file hệ thống
+### Self-Check via the Filesystem
 
 Linux/macOS:
 
@@ -1104,7 +1104,7 @@ test -f target/site/apidocs/index.html && echo "JAVADOC_EXISTS"
 test -f target/site/surefire-report.html && echo "TEST_REPORT_EXISTS"
 ~~~
 
-Các dòng in ra chỉ khi từng file tồn tại. Nếu build và site đều thành công với POM demo và output mặc định, kỳ vọng:
+Each line prints only when the corresponding file exists. If both build and site succeed with the demo POM and default outputs, expect:
 
 ~~~text
 JAR_EXISTS
@@ -1122,82 +1122,82 @@ Test-Path .\target\site\apidocs\index.html
 Test-Path .\target\site\surefire-report.html
 ~~~
 
-Kết quả kỳ vọng của mỗi dòng là `True` nếu file tương ứng đã được tạo. Nếu Javadoc hoặc Test Report không có, xem log/reportSet/plugin version chứ không tự sửa tên file thành đường dẫn đoán trước.
+The expected output for each line is `True` if the corresponding file was generated. If Javadoc or the Test Report is missing, inspect logs/reportSets/plugin versions rather than changing filenames to guessed paths.
 
-## 16. Bài tập thực hành có đáp án
+## 16. Practice Exercises with Answers
 
-**Bài 1 — xác định vai trò.** `maven-compiler-plugin` nằm trong `build/plugins` và thực hiện `compiler:compile`. Nó là build plugin hay reporting plugin trong trường hợp này?
+**Exercise 1 — Identify the role.** `maven-compiler-plugin` is in `build/plugins` and runs `compiler:compile`. Is it a build plugin or a reporting plugin in this case?
 
-**Đáp án:** build plugin/goal; tạo bytecode của Java source phục vụ build, không phải trang site.
+**Answer:** build plugin/goal; it compiles Java source bytecode for the build, not a site page.
 
-**Bài 2 — phân biệt hai lệnh.** Tại sao `mvn verify` PASS nhưng `target/site/index.html` chưa có?
+**Exercise 2 — Distinguish two commands.** Why did `mvn verify` PASS yet `target/site/index.html` does not exist?
 
-**Đáp án:** `verify` thuộc default lifecycle, còn `site` thuộc site lifecycle. `<reporting>` không tự bind report vào `verify`.
+**Answer:** `verify` belongs to the default lifecycle, while `site` belongs to the site lifecycle. `<reporting>` does not automatically bind reports to `verify`.
 
-**Bài 3 — chọn cấu hình đúng.** Bạn cần tạo trang Summary và Dependencies của Project Info, không cần Team/SCM. Dùng phần nào của POM?
+**Exercise 3 — Choose the right configuration.** You need the Summary and Dependencies pages from Project Info, without Team/SCM. Which section of the POM do you use?
 
-**Đáp án:** `<reporting><plugins>` với `maven-project-info-reports-plugin` và `<reportSets>` chọn `summary`, `dependencies`. Khi cần loại các report mặc định không nằm trong danh sách, dùng `excludeDefaults` có chủ đích.
+**Answer:** `<reporting><plugins>` with `maven-project-info-reports-plugin` and `<reportSets>` selecting `summary` and `dependencies`. When you need to exclude default reports outside the list, deliberately set `excludeDefaults`.
 
-**Bài 4 — test vs test report.** Surefire Plugin làm gì? Surefire Report Plugin làm gì?
+**Exercise 4 — Test vs. test report.** What does Surefire Plugin do? What does Surefire Report Plugin do?
 
-**Đáp án:** `surefire:test` chạy unit tests và tạo dữ liệu XML/TXT; Surefire Report Plugin đọc kết quả để tạo báo cáo HTML. `report-only` không chạy lại tests.
+**Answer:** `surefire:test` runs unit tests and generates XML/TXT data; Surefire Report Plugin reads the results to generate HTML reports. `report-only` does not re-run tests.
 
-**Bài 5 — Javadoc có phải chỉ là reporting plugin?** Nếu bạn dùng `mvn javadoc:javadoc` mà không chạy `mvn site`, có thể sinh Javadoc không?
+**Exercise 5 — Is Javadoc strictly a reporting plugin?** If you use `mvn javadoc:javadoc` without running `mvn site`, can you generate Javadoc?
 
-**Đáp án:** có. Một plugin có thể cung cấp goal gọi trực tiếp và report goals cho site; ngữ cảnh configuration và output có thể khác.
+**Answer:** yes. One plugin can provide directly invocable goals and site report goals; configuration context and output may differ.
 
-**Bài 6 — site-deploy.** Muốn publish JAR của project lên artifact repo, `mvn deploy` hay `mvn site-deploy`?
+**Exercise 6 — `site-deploy`.** To publish a project's JAR to an artifact repo, do you run `mvn deploy` or `mvn site-deploy`?
 
-**Đáp án:** `mvn deploy` (project binary artifact). `mvn site-deploy` dành cho website tài liệu, cần `distributionManagement/site` phù hợp.
+**Answer:** `mvn deploy` (for project binary artifacts). `mvn site-deploy` is for the documentation website and requires appropriate `distributionManagement/site`.
 
-**Bài 7 — pluginManagement.** Parent chỉ khai `maven-shade-plugin` trong `pluginManagement`, module gọi `mvn package`. Có chắc tạo uber JAR không?
+**Exercise 7 — `pluginManagement`.** A parent only declares `maven-shade-plugin` in `pluginManagement`, and a module runs `mvn package`. Is an uber JAR guaranteed to be created?
 
-**Đáp án:** không. Phải có goal được sử dụng/bind phù hợp; quản lý version không tự tạo execution.
+**Answer:** no. A goal must be used/bound appropriately; managing versions does not create an execution.
 
-**Bài 8 — báo cáo sai/stale.** CI tạo Surefire HTML report nhưng test XML từ ngày trước. Có thể xem HTML là bằng chứng tests của commit hiện tại đã PASS không?
+**Exercise 8 — Stale/misleading reports.** CI generates a Surefire HTML report, but the test XML is from the previous day. Can the HTML be treated as proof that the current commit's tests PASSED?
 
-**Đáp án:** không. Cần gắn report vào test XML của cùng lần build và xác nhận `mvn verify` thành công; nếu build/test thất bại, phải bảo toàn trạng thái FAIL.
+**Answer:** no. The report must be tied to test XML from the same build run, and `mvn verify` must be confirmed successful; if build/tests fail, the FAIL status must be preserved.
 
-**Bài 9 — reportSet.** Nếu Site Plugin chạy, nhưng một reporting plugin được cấu hình `reportSet` chỉ chứa goal `dependencies`, nó có nhất thiết tạo `summary.html` không?
+**Exercise 9 — `reportSet`.** If the Site Plugin runs, and a reporting plugin has a `reportSet` containing only the `dependencies` goal, will it necessarily generate `summary.html`?
 
-**Đáp án:** không phải từ report set đó. Các báo cáo mặc định hoặc plugin khác có thể vẫn tạo trang tương tự nếu chúng được bật; đọc `excludeDefaults` và toàn bộ cấu hình trước khi kết luận.
+**Answer:** not from that report set. Default reports or other plugins might still generate similar pages if enabled; inspect `excludeDefaults` and the full configuration before concluding.
 
-**Bài 10 — thực hành.** Chạy POM demo theo thứ tự `mvn clean verify` rồi `mvn site`. Liệt kê hai file chứng minh build/test và hai file chứng minh reporting.
+**Exercise 10 — Hands-on.** Run the demo POM in the order `mvn clean verify` then `mvn site`. List two files proving build/test and two files proving reporting.
 
-**Đáp án gợi ý:** build/test: `target/maven-plugin-roles-demo-1.0.0.jar`, `target/surefire-reports/TEST-dev.example.CalculatorTest.xml`. Reporting: `target/site/index.html`, `target/site/apidocs/index.html` hoặc `target/site/surefire-report.html`.
+**Suggested answer:** build/test: `target/maven-plugin-roles-demo-1.0.0.jar`, `target/surefire-reports/TEST-dev.example.CalculatorTest.xml`. Reporting: `target/site/index.html`, `target/site/apidocs/index.html` or `target/site/surefire-report.html`.
 
-## 17. Checklist chọn và quản lý plugins trong dự án
+## 17. Checklist for Selecting and Managing Plugins in a Project
 
-- [ ] Biết rõ **phần việc** muốn thực hiện: tạo sản phẩm, kiểm tra chất lượng hay xuất báo cáo.
-- [ ] Phân biệt plugin, goal, execution và lifecycle phase.
-- [ ] Pin phiên bản Maven plugins quan trọng; dùng Wrapper/parent POM khi cần tái lập.
-- [ ] Đặt build goals và lifecycle executions dưới `<build><plugins>` khi phù hợp.
-- [ ] Dùng `<build><pluginManagement>` để quản lý version/config, không mặc định nó tự chạy goals.
-- [ ] Đặt reporting plugins dưới `<reporting><plugins>`, định version rõ ràng.
-- [ ] Dùng `<reportSets>` để chọn report goals, tránh sinh báo cáo thừa.
-- [ ] Hiểu `<excludeDefaults>` và default Project Info reports.
-- [ ] Phân biệt Maven Site Plugin điều phối site và các reporting plugins tạo report content.
-- [ ] Không nhầm `mvn verify` với `mvn site` hoặc `mvn deploy` với `mvn site-deploy`.
-- [ ] Nếu report dùng Surefire/Failsafe/coverage inputs, đảm bảo dữ liệu nguồn được tạo trong đúng build.
-- [ ] Tạo quality gates bằng build checking goals nếu muốn CI FAIL khi tiêu chí không đạt.
-- [ ] Đã kiểm tra Javadoc/test report/site ở thư mục output thực tế.
-- [ ] Nếu goal gọi trực tiếp cho kết quả khác site, đối chiếu `build` vs `reporting` configuration.
-- [ ] Ở multi-module, xem đúng effective POM, report aggregation và site staging.
-- [ ] Không đưa tokens/credentials hoặc thông tin nội bộ từ Maven debug/effective-settings lên site công khai.
-- [ ] Sau khi chỉnh plugin/reportSet, kiểm tra bằng build sạch và site mới, tránh file cũ.
-- [ ] Nếu nâng Maven core/plugin lớn, đọc compatibility/migration guide rồi chạy lại test và site.
+- [ ] Clearly know the **responsibility** you want to perform: building artifacts, checking quality, or publishing reports.
+- [ ] Distinguish plugin, goal, execution, and lifecycle phase.
+- [ ] Pin versions of important Maven plugins; use Wrapper/parent POM when reproducibility is needed.
+- [ ] Place build goals and lifecycle executions under `<build><plugins>` when appropriate.
+- [ ] Use `<build><pluginManagement>` to manage versions/configuration, without assuming it runs goals automatically.
+- [ ] Place reporting plugins under `<reporting><plugins>`, specifying versions explicitly.
+- [ ] Use `<reportSets>` to select report goals and avoid generating unnecessary reports.
+- [ ] Understand `<excludeDefaults>` and default Project Info reports.
+- [ ] Distinguish Maven Site Plugin coordinating the site from reporting plugins generating report content.
+- [ ] Do not confuse `mvn verify` with `mvn site`, or `mvn deploy` with `mvn site-deploy`.
+- [ ] If reports use Surefire/Failsafe/coverage inputs, ensure source data is generated in the right build.
+- [ ] Build quality gates using build checking goals if CI should FAIL when criteria are not met.
+- [ ] Verify Javadoc/test report/site in the actual output directory.
+- [ ] If a directly invoked goal produces different output from site, compare `build` vs. `reporting` configuration.
+- [ ] In multi-module projects, check the effective POM, report aggregation, and site staging.
+- [ ] Do not expose tokens/credentials or internal details from Maven debug/effective-settings on a public site.
+- [ ] After editing plugins/reportSets, verify with a clean build and fresh site, avoiding stale files.
+- [ ] When upgrading Maven core or major plugin versions, read compatibility/migration guides and re-run both tests and site.
 
-## 18. Nguồn tham khảo Apache Maven
+## 18. Official Apache Maven References
 
-1. [Guide to Configuring Plug-ins](https://maven.apache.org/guides/mini/guide-configuring-plugins.html) — phân biệt build/report plugins, `executions`, `reportSets`, cấu hình trực tiếp và site.
-2. [Available Maven Plugins](https://maven.apache.org/plugins/) — danh mục build plugins, reporting plugins và plugins hỗ trợ cả hai vai trò.
-3. [Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html) — default, clean, site lifecycles; phase và goal bindings.
-4. [Apache Maven POM Reference](https://maven.apache.org/pom.html) — `build/plugins`, `pluginManagement`, `reporting/plugins`, `excludeDefaults` và `reportSets`.
-5. [Apache Maven Site Plugin](https://maven.apache.org/plugins/maven-site-plugin/) — `site:site`, `site:deploy`, cấu hình reports và multi-module site.
-6. [Maven Site Plugin 3.21.0 Documentation](https://maven.apache.org/plugins-archives/maven-site-plugin-3.21.0/plugin-info.html) — bản plugin dùng trong lab và yêu cầu Maven/JDK.
-7. [Maven Project Info Reports Plugin](https://maven.apache.org/plugins/maven-project-info-reports-plugin/) — các report goals như `summary`, `dependencies` và `plugins`.
-8. [Maven Project Info Reports — Selective Reports](https://maven.apache.org/plugins/maven-project-info-reports-plugin/examples/selective-reports.html) — `reportSets` để chọn reports.
-9. [Maven Javadoc Plugin — Usage](https://maven.apache.org/plugins/maven-javadoc-plugin/usage.html) — Javadoc dưới `reporting` và khi gọi goal độc lập.
-10. [Maven Surefire Report Plugin](https://maven.apache.org/surefire/maven-surefire-report-plugin/) — tạo HTML report từ XML results và phân biệt `report`/`report-only`.
-11. [Maven Surefire Report Plugin — Usage](https://maven.apache.org/surefire/maven-surefire-report-plugin/usage.html) — cấu hình reporting trong site.
-12. [Guide to Developing Java Report Plugins](https://maven.apache.org/guides/plugin/guide-java-report-plugin-development.html) — một Maven plugin có thể triển khai goal thông thường và report goals.
+1. [Guide to Configuring Plug-ins](https://maven.apache.org/guides/mini/guide-configuring-plugins.html) — distinguishing build/report plugins, `executions`, `reportSets`, direct vs. site configuration.
+2. [Available Maven Plugins](https://maven.apache.org/plugins/) — catalog of build plugins, reporting plugins, and plugins supporting both roles.
+3. [Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html) — default, clean, and site lifecycles; phases and goal bindings.
+4. [Apache Maven POM Reference](https://maven.apache.org/pom.html) — `build/plugins`, `pluginManagement`, `reporting/plugins`, `excludeDefaults`, and `reportSets`.
+5. [Apache Maven Site Plugin](https://maven.apache.org/plugins/maven-site-plugin/) — `site:site`, `site:deploy`, report configuration, and multi-module sites.
+6. [Maven Site Plugin 3.21.0 Documentation](https://maven.apache.org/plugins-archives/maven-site-plugin-3.21.0/plugin-info.html) — plugin version used in the lab and Maven/JDK requirements.
+7. [Maven Project Info Reports Plugin](https://maven.apache.org/plugins/maven-project-info-reports-plugin/) — report goals such as `summary`, `dependencies`, and `plugins`.
+8. [Maven Project Info Reports — Selective Reports](https://maven.apache.org/plugins/maven-project-info-reports-plugin/examples/selective-reports.html) — `reportSets` to select reports.
+9. [Maven Javadoc Plugin — Usage](https://maven.apache.org/plugins/maven-javadoc-plugin/usage.html) — Javadoc under `reporting` and when invoked standalone.
+10. [Maven Surefire Report Plugin](https://maven.apache.org/surefire/maven-surefire-report-plugin/) — generating HTML reports from XML results and distinguishing `report`/`report-only`.
+11. [Maven Surefire Report Plugin — Usage](https://maven.apache.org/surefire/maven-surefire-report-plugin/usage.html) — reporting configuration in the site.
+12. [Guide to Developing Java Report Plugins](https://maven.apache.org/guides/plugin/guide-java-report-plugin-development.html) — how a Maven plugin can implement regular goals and report goals.

@@ -1,67 +1,67 @@
-# Xử lý nguồn dữ liệu không khả dụng và kết quả thiếu một phần
+# Handling Unavailable Data Sources and Partial Results
 
-> **Chủ đề:** Software Design Architecture System Architecture Microservices  
-> **Nhánh kiến thức:** Truy vấn liên dịch vụ  
-> **Trọng tâm:** Thiết kế truy vấn tổng hợp từ nhiều dịch vụ khi một hoặc vài nguồn dữ liệu lỗi, chậm hoặc chỉ trả một phần kết quả; bảo đảm thông tin hiển thị không gây hiểu nhầm, không vi phạm bất biến nghiệp vụ và có thể được theo dõi, phục hồi, đối soát.
+> **Topic:** Software Design Architecture → System Architecture → Microservices  
+> **Knowledge Area:** Cross-Service Queries  
+> **Focus:** Designing aggregated queries across multiple services when one or more data sources fail, slow down, or return partial results; ensuring displayed information is never misleading, never violates business invariants, and can be monitored, recovered, and reconciled.
 
-## 1. Bối cảnh: truy vấn một màn hình, phụ thuộc nhiều hệ thống
+## 1. Context: Querying One Screen Across Multiple Systems
 
-Một trang chi tiết sản phẩm có thể cần bốn nguồn:
+A product detail page may depend on four sources:
 
-- **Catalog:** tên, mô tả, hình ảnh và trạng thái xuất bản.
-- **Pricing:** giá, tiền tệ, ưu đãi hợp lệ.
-- **Inventory:** số lượng/tình trạng khả dụng.
-- **Recommendations:** sản phẩm liên quan.
+- **Catalog:** name, description, images, and publication status.
+- **Pricing:** price, currency, and valid promotions.
+- **Inventory:** available quantity/status.
+- **Recommendations:** related products.
 
-Một bảng điều hành có thể cần số liệu từ Orders, Payments, Fulfillment và Analytics. Một trang thông tin tài khoản có thể cần số dư, giao dịch gần nhất, hạn mức và thông báo.
+An operations dashboard may need figures from Orders, Payments, Fulfillment, and Analytics. An account overview page may need balance, recent transactions, limits, and notifications.
 
-Trong hệ thống phân tán, từng nguồn có vòng đời triển khai, database, quota và khả năng chịu lỗi riêng. Khi một nguồn lỗi, việc **cho toàn bộ truy vấn thất bại** đôi khi quá nghiêm khắc; nhưng **tự tạo một kết quả trông như đầy đủ** có thể nguy hiểm hơn nhiều.
+In a distributed system, each source has its own deployment lifecycle, database, quotas, and fault profile. When one source fails, **failing the entire query** is sometimes overly harsh; however, **fabricating a response that looks complete** can be far more dangerous.
 
-Ví dụ:
+Examples:
 
-- Recommendations lỗi: vẫn có thể hiển thị sản phẩm và ẩn khối gợi ý.
-- Pricing lỗi: có thể hiển thị mô tả nhưng không nên tự cho phép mua bằng giá cũ chưa được xác nhận.
-- Inventory lỗi: không được mặc định “còn hàng”.
-- Payments lỗi trên dashboard: không được báo tổng doanh thu bằng cách ngầm coi mọi khoản thanh toán chưa đọc được là bằng 0.
-- Account Balance lỗi: không được dùng số dư hôm trước như số dư hiện tại để cho phép chuyển tiền.
+- Recommendations fails: you can still display the product and hide the recommendation block.
+- Pricing fails: you can show the description, but must not allow purchase using an unverified old price.
+- Inventory fails: never default to "in stock."
+- Payments fails on a dashboard: never report total revenue by silently treating unreachable payments as 0.
+- Account Balance fails: never treat yesterday's balance as current to authorize a money transfer.
 
-Mấu chốt của chủ đề này là **kết quả thiếu một phần có ngữ nghĩa**: hệ thống phải chỉ ra phần nào đã biết, phần nào chưa biết, dữ liệu còn mới đến đâu và hành động nào còn được phép.
+The crux of this topic is **semantically accurate partial results**: the system must indicate what is known, what is unknown, how fresh the data is, and which actions remain permitted.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt nguồn không khả dụng, dữ liệu không tồn tại, phản hồi rỗng và dữ liệu cũ.
-2. Xác định dữ liệu bắt buộc, dữ liệu tùy chọn và dữ liệu có thể thay thế theo ngữ cảnh nghiệp vụ.
-3. Thiết kế response thể hiện trạng thái từng thành phần, độ tin cậy và nguồn gốc dữ liệu.
-4. Đặt deadline, timeout, retry budget, circuit breaker, bulkhead và fallback đúng chỗ.
-5. Chọn giữa fail-fast, graceful degradation, stale cache và asynchronous materialized read model.
-6. Xử lý fan-out, join, pagination, partial totals và consistency khi nhiều nguồn dữ liệu độc lập.
-7. Thiết kế giao diện không nhầm “không có” với “không tải được”.
-8. Kiểm thử sự cố, đặt SLO cho kết quả đầy đủ và kết quả có thể dùng được.
+1. Distinguish unavailable sources, nonexistent data, empty responses, and stale data.
+2. Classify required, optional, and substitutable data by business context.
+3. Design responses expressing per-component status, confidence, and data provenance.
+4. Configure deadlines, timeouts, retry budgets, circuit breakers, bulkheads, and fallbacks appropriately.
+5. Choose among fail-fast, graceful degradation, stale caches, and asynchronous materialized read models.
+6. Handle fan-out, joins, pagination, partial totals, and consistency across independent sources.
+7. Design UIs that never confuse "none" with "failed to load."
+8. Test failure modes and define SLOs for both complete results and usable results.
 
-## 2. Phân biệt các trạng thái dữ liệu trước khi quyết định fallback
+## 2. Distinguish Data States Before Choosing a Fallback
 
-Một sai lầm phổ biến là gom mọi trường hợp vào null, false, 0 hoặc danh sách rỗng. Những biểu diễn này mang ý nghĩa khác nhau.
+A common mistake is collapsing every case into `null`, `false`, `0`, or an empty list. Those representations carry distinct meanings.
 
-| Trạng thái | Diễn giải | Ví dụ | Cách xử lý |
+| State | Interpretation | Example | Handling |
 | --- | --- | --- | --- |
-| AVAILABLE | Đã truy vấn được dữ liệu đủ điều kiện | Giá hiện tại đã được Pricing xác nhận | Hiển thị/sử dụng theo contract |
-| EMPTY | Truy vấn thành công, không có bản ghi | Không có sản phẩm gợi ý | Hiển thị trạng thái trống hợp lệ |
-| NOT_FOUND | Thực thể được yêu cầu không tồn tại hoặc không được phép tiết lộ | Product ID không tồn tại | 404 hoặc chính sách tương ứng |
-| UNAVAILABLE | Không thể truy cập nguồn | Service timeout, 503, network partition | Không giả định dữ liệu, chọn fallback có điều kiện |
-| PARTIAL | Một số phần có kết quả, một số phần không | Có mô tả và ảnh, thiếu giá | Hiển thị rõ phần thiếu; khóa thao tác rủi ro |
-| STALE | Có dữ liệu cũ nhưng chưa xác nhận lại | Tồn kho snapshot cách đây 5 phút | Ghi độ cũ, chỉ dùng nếu nghiệp vụ cho phép |
-| INVALID | Dữ liệu trả về không qua được validation | Giá âm hoặc sai đơn vị tiền tệ | Coi là lỗi dữ liệu, không công bố như hợp lệ |
-| CONFLICTING | Nhiều nguồn trả dữ liệu mâu thuẫn | Đơn đã hủy nhưng fulfillment báo đang giao | Cần chính sách source-of-truth/đối soát |
-| UNKNOWN | Không có bằng chứng đủ để kết luận | Mất trạng thái thanh toán trong lúc timeout | Đặt trạng thái chưa xác định, không suy đoán |
+| `AVAILABLE` | Eligible data successfully queried | Current price confirmed by Pricing | Display/use per contract |
+| `EMPTY` | Query succeeded with zero records | No recommended products | Render valid empty state |
+| `NOT_FOUND` | Requested entity does not exist or may not be disclosed | Product ID does not exist | 404 or corresponding policy |
+| `UNAVAILABLE` | Source unreachable | Service timeout, 503, network partition | Make no data assumptions; apply conditional fallback |
+| `PARTIAL` | Some sections succeeded, others did not | Description and images present, price missing | Clearly mark missing parts; lock risky actions |
+| `STALE` | Older data present, unverified against live source | Inventory snapshot from 5 minutes ago | Record staleness; use only if business permits |
+| `INVALID` | Returned data fails validation | Negative price or wrong currency unit | Treat as data error; never publish as valid |
+| `CONFLICTING` | Multiple sources return contradictory facts | Order canceled yet fulfillment shows in transit | Apply source-of-truth/reconciliation policy |
+| `UNKNOWN` | Insufficient evidence to conclude | Payment status lost during timeout | Set unknown status; never guess |
 
-Một yêu cầu trả HTTP 200 với danh sách rỗng không giống request timeout. Một giá trị 0 từ hệ thống có thẩm quyền không giống null do hệ thống đọc dữ liệu bị lỗi. Sự khác biệt phải tồn tại từ tầng adapter tới response và UI.
+An HTTP 200 returning an empty list is not the same as a request timeout. A `0` from an authoritative system is not the same as `null` from a failing read path. This distinction must flow from adapters all the way to responses and UI.
 
-### 2.1. Ví dụ sai: biến lỗi thành giá trị hợp lệ
+### 2.1. Bad Example: Turning Errors into Valid Values
 
 ~~~java
-// Anti-pattern: lỗi Inventory bị che thành "còn 0 hàng".
+// Anti-pattern: Inventory errors are disguised as "0 items in stock."
 int stock;
 try {
     stock = inventory.getAvailableQuantity(productId);
@@ -70,9 +70,9 @@ try {
 }
 ~~~
 
-Đoạn mã này đánh đồng ba tình huống: thật sự hết hàng, không có sản phẩm và không thể truy vấn kho. Điều đó có thể tạo kết luận sai, làm hỏng báo cáo hoặc khiến đội vận hành không nhận biết sự cố.
+This code conflates three situations: genuinely out of stock, nonexistent product, and unreachable inventory service. It drives false conclusions, corrupts reports, and hides outages from operations.
 
-### 2.2. Cách biểu diễn có ngữ nghĩa
+### 2.2. Semantic Representation
 
 ~~~java
 sealed interface AvailabilityResult
@@ -89,50 +89,50 @@ record UnknownAvailability(
     implements AvailabilityResult {}
 ~~~
 
-Ví dụ dùng Java sealed types để trình bày trạng thái rõ hơn. Trong sản phẩm thật, data model cần phù hợp phiên bản Java, schema API và quy tắc miền. Một nguồn trả trạng thái UNKNOWN không được âm thầm chuyển thành AVAILABLE.
+This example uses Java sealed types to express states explicitly. In production, align the model with Java version, API schemas, and domain rules. A source returning `UNKNOWN` must never be silently converted into `AVAILABLE`.
 
-## 3. Đầu tiên phải hiểu “đầy đủ” nghĩa là gì đối với use case
+## 3. First Understand What "Complete" Means for the Use Case
 
-Kết quả đầy đủ không đồng nghĩa “tất cả service đều trả thành công”. Một số service cung cấp dữ liệu tùy chọn, nên ứng dụng vẫn có thể hoàn thành use case dù chúng lỗi.
+A complete result does not mean "every service returned success." Some services provide optional data, so the application can fulfill the use case even if they fail.
 
-Xét trang sản phẩm:
+Consider the product page:
 
-| Thành phần | Mức quan trọng | Khi lỗi | Có thể hoàn tất trang? |
+| Component | Criticality | On Failure | Can the Page Still Be Served? |
 | --- | --- | --- | --- |
-| Catalog product identity | Bắt buộc | Không biết sản phẩm nào | Thường không |
-| Catalog images | Quan trọng nhưng có thể thay thế | Dùng ảnh placeholder nếu chính sách cho phép | Có thể |
-| Pricing quote | Bắt buộc để cam kết giá mua | Ẩn/khóa CTA mua, báo không xác nhận được giá | Có thể xem, không thể đặt mua |
-| Inventory availability | Bắt buộc để quyết định đặt/giữ hàng theo một số mô hình | Hiển thị UNKNOWN, khóa hoặc chuyển sang “kiểm tra lại” | Có thể xem, thao tác tùy quy tắc |
-| Recommendations | Tùy chọn | Ẩn khối gợi ý | Có |
-| Ratings/reviews | Tùy chọn | Ẩn hoặc báo tạm không tải được | Có |
+| Catalog product identity | Required | Unknown which product this is | Usually no |
+| Catalog images | Important but substitutable | Show placeholder image if policy allows | Yes |
+| Pricing quote | Required to commit purchase price | Hide/disable buy CTA, report price unconfirmed | Viewable, not purchasable |
+| Inventory availability | Required to place/reserve order in some models | Show `UNKNOWN`, disable or defer to "recheck" | Viewable; action per policy |
+| Recommendations | Optional | Hide recommendation block | Yes |
+| Ratings/reviews | Optional | Hide or mark temporarily unavailable | Yes |
 
-Một dữ liệu có thể **không bắt buộc cho read view** nhưng **bắt buộc cho write command**. Giá hiển thị cũ có thể được dùng để minh họa nếu được gắn nhãn rõ; còn lúc tạo đơn, Pricing hoặc application service sở hữu checkout phải xác nhận điều kiện nghiệp vụ theo quy tắc chặt chẽ hơn.
+A field may be **optional for a read view** yet **mandatory for a write command**. Stale prices may serve illustrative display if clearly labeled; when placing an order, Pricing or the checkout application service must verify business rules strictly.
 
-### 3.1. Phân loại dữ liệu bằng chính sách nghiệp vụ
+### 3.1. Classifying Data by Business Policy
 
-Có thể dùng ba lớp:
+Three tiers can be used:
 
-1. **Critical / required:** không thể thực hiện hành vi cốt lõi khi thiếu; phải fail closed hoặc chuyển trạng thái đang chờ.
-2. **Degradable:** vẫn đáp ứng một phần giá trị với fallback cụ thể; phải bộc lộ sự suy giảm.
-3. **Optional:** thiếu cũng không ảnh hưởng cốt lõi; có thể ẩn phần hiển thị, nhưng vẫn đo và báo lỗi vận hành.
+1. **Critical / required:** core behavior cannot proceed without it; must fail closed or enter a pending state.
+2. **Degradable:** partial value can still be delivered with a defined fallback; degradation must be surfaced.
+3. **Optional:** absence does not impair the core; the UI block can be hidden, while still measuring and alerting operationally.
 
-Phân loại không cố định theo tên microservice. Một recommendation thông thường là optional nhưng có thể là critical trong một bài toán điều trị hoặc quyết định tín dụng nếu nó thực chất là một kiểm tra bắt buộc. Luôn hỏi domain owner.
+Classification is not fixed by microservice name. Recommendations are normally optional, yet could be critical in a clinical or credit decision if they actually perform a mandatory check. Always confirm with the domain owner.
 
-### 3.2. Dependency matrix theo hành trình
+### 3.2. Journey Dependency Matrix
 
-Một hệ thống có thể có:
+A system might specify:
 
-- Product Detail — Catalog critical, Pricing important, Inventory important, Recommendation optional.
-- Checkout Preview — Pricing và Cart critical, Inventory cần theo chính sách; Recommendation optional.
-- Submit Order — Ordering/application workflow critical; không chạy thay bằng kết quả cache tùy ý.
-- Sales Dashboard — Orders critical cho số đơn; Payments critical cho số tiền đã thu; Analytics có thể optional nếu được ghi nhãn.
-- Customer Support Screen — Order status critical, audit history quan trọng, chat suggestion optional.
+- Product Detail — Catalog critical, Pricing important, Inventory important, Recommendations optional.
+- Checkout Preview — Pricing and Cart critical, Inventory per policy; Recommendations optional.
+- Submit Order — Ordering/application workflow critical; never substitute arbitrary cached results.
+- Sales Dashboard — Orders critical for order counts; Payments critical for captured revenue; Analytics optional if labeled.
+- Customer Support Screen — Order status critical, audit history important, chat suggestions optional.
 
-Viết matrix này trước khi thêm retry/circuit breaker. Không thể chọn fallback có trách nhiệm nếu chưa biết một trường dữ liệu được dùng để đưa ra quyết định gì.
+Write this matrix before adding retries or circuit breakers. You cannot choose responsible fallbacks until you know which decisions each field drives.
 
-## 4. Truy vấn liên dịch vụ có nhiều hình thức
+## 4. Cross-Service Queries Take Many Shapes
 
-### 4.1. Synchronous fan-out / API composition
+### 4.1. Synchronous Fan-Out / API Composition
 
 ~~~text
                    +--> Catalog -----------+
@@ -144,17 +144,17 @@ User --> BFF ------+--> Pricing -----------+--> Compose view
                    +--> Recommendations ---+
 ~~~
 
-BFF/API aggregator gọi nhiều service, tổng hợp kết quả tại thời điểm request. Mô hình này đơn giản với số nguồn nhỏ nhưng bị chi phối bởi **tail latency**, khả năng lỗi từng nguồn và số lượng request downstream.
+A BFF/API aggregator calls multiple services and combines results at request time. Simple for a few sources, yet governed by **tail latency**, per-source failure rates, and downstream call counts.
 
-### 4.2. Sequential dependency chain
+### 4.2. Sequential Dependency Chain
 
 ~~~text
 User --> BFF --> Orders --> Payments --> Ledger
 ~~~
 
-Nếu downstream chỉ có thể được gọi sau khi biết kết quả upstream, các timeout cộng dồn và lỗi có thể lan rộng. Cần đánh giá liệu logic đang thuộc một application service chuyên trách hơn, hay có thể tái cấu trúc truy vấn thành các bước song song độc lập.
+When each downstream can be called only after the previous output arrives, timeouts stack and errors cascade. Evaluate whether the logic belongs in a dedicated application service or can be restructured into independent parallel steps.
 
-### 4.3. Asynchronous projection / materialized read model
+### 4.3. Asynchronous Projection / Materialized Read Model
 
 ~~~text
 Orders ---- OrderChanged -----+
@@ -166,38 +166,38 @@ Shipping -- ShipmentChanged --+
 User --> Query API --------------------------------> Read DB
 ~~~
 
-Nếu một màn hình thường xuyên tổng hợp nhiều nguồn và cần latency ổn định, có thể xây **read model riêng cho truy vấn** từ event/CDC/contract được định nghĩa. Khi đó query không cần gọi mọi service mỗi lần, đổi lại phải giải quyết eventual consistency, freshness, replay và lỗi projection.
+When a screen repeatedly aggregates multiple sources and requires predictable latency, build a **query-dedicated read model** from defined events/CDC/contracts. Queries then avoid calling every service per request, at the trade-off of eventual consistency, freshness, replays, and projection errors.
 
-### 4.4. Federated query / query gateway
+### 4.4. Federated Query / Query Gateway
 
-Một lớp truy vấn có thể phân rã câu hỏi thành các yêu cầu đến nhiều nguồn rồi join/aggregate. Linh hoạt nhưng dễ tạo N+1, truy vấn nặng, thiếu kiểm soát dung lượng và kết quả không có cùng snapshot. Truy vấn liên miền ở runtime không đồng nghĩa được phép truy cập trực tiếp database riêng của service khác.
+A query layer decomposes a question into requests across multiple sources and joins/aggregates them. Flexible, yet prone to N+1 queries, heavy scans, weak size controls, and non-atomic snapshots across sources. Runtime cross-domain querying never grants direct access to another service's private database.
 
-### 4.5. Batch hoặc background report
+### 4.5. Batch or Background Reports
 
-Nếu báo cáo cần dữ liệu lớn hoặc nguồn chậm, có thể tạo **report job bất đồng bộ**, trả mã theo dõi, ghi trạng thái từng nguồn, kết quả cuối và danh sách phần chưa hoàn thành. Đây thường là lựa chọn tốt hơn giữ một HTTP request mở nhiều phút.
+When reports scan large volumes or slow sources, create an **asynchronous report job**, returning a tracking ID, per-source status, final output, and incomplete sections. This is far better than holding an HTTP request open for minutes.
 
-## 5. Các chính sách phản hồi khi một nguồn lỗi
+## 5. Response Policies When a Source Fails
 
-### 5.1. Fail-fast
+### 5.1. Fail-Fast
 
-Nếu một nguồn bắt buộc thất bại, trả lỗi ngay và không tạo response nửa vời trông như hợp lệ.
+If a required source fails, return an error immediately rather than crafting a half-baked response that looks valid.
 
-Ví dụ: truy vấn để ra quyết định cho phép chuyển tiền cần xác minh số dư và quyền tài khoản. Nếu không thể xác nhận dữ liệu bắt buộc, hệ thống phải từ chối hoặc chuyển trạng thái chờ kiểm tra, thay vì dùng giá trị phỏng đoán.
+Example: a query deciding whether to allow a bank transfer must verify balance and account permissions. If required data cannot be confirmed, reject or enter a pending verification state instead of guessing.
 
-**Ưu điểm:** rõ ràng, bảo vệ tính đúng đắn và dễ diễn giải.  
-**Hạn chế:** toàn bộ use case có thể không khả dụng dù một số phần dữ liệu vẫn đọc được.
+**Pros:** unambiguous, protects correctness, easy to reason about.  
+**Cons:** the whole use case becomes unavailable even when other data remains readable.
 
-### 5.2. Partial success / graceful degradation
+### 5.2. Partial Success / Graceful Degradation
 
-Trả về những phần đã được xác nhận, đánh dấu các phần không có dữ liệu do lỗi, và điều chỉnh khả năng tương tác.
+Return confirmed sections, explicitly mark missing sections caused by errors, and adjust permitted interactions.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
   "product": {
     "id": "p-101",
-    "title": "Máy ảnh"
+    "title": "Camera"
   },
   "purchase": {
     "status": "UNAVAILABLE",
@@ -216,54 +216,54 @@ Ví dụ:
 }
 ~~~
 
-Danh sách items rỗng ở đây không có nghĩa “thật sự không có gợi ý”: chính trường status chỉ ra rằng phần dữ liệu này **không tải được**.
+Here, an empty `items` array does not mean "there truly are no recommendations": the `status` field explicitly indicates that section **failed to load**.
 
-### 5.3. Stale-but-usable
+### 5.3. Stale-But-Usable
 
-Dùng dữ liệu đã cache trước đó khi nguồn mới không sẵn sàng, nhưng chỉ khi:
+Serve previously cached data when the live source is unavailable, provided:
 
-- Loại dữ liệu cho phép stale.
-- Độ cũ nằm trong giới hạn đã thống nhất.
-- Người dùng biết đây không phải dữ liệu mới nhất nếu việc đó ảnh hưởng quyết định.
-- Hành động ghi sẽ được kiểm tra lại bằng nguồn có thẩm quyền.
-- Trạng thái nguồn và tuổi dữ liệu có thể được quan sát.
+- The data type permits staleness.
+- Age stays within agreed bounds.
+- Users are informed it is not live if that affects decisions.
+- Write actions re-verify against authoritative sources.
+- Source status and data age remain observable.
 
-Ví dụ banner, hình ảnh, mô tả công khai có thể chấp nhận dữ liệu cũ lâu hơn giá, tồn kho, quyền truy cập hoặc số dư.
+For example, banners, images, and public descriptions tolerate older caches far longer than prices, inventory, permissions, or balances.
 
-### 5.4. Default value có căn cứ
+### 5.4. Grounded Default Values
 
-Một giá trị mặc định chỉ an toàn khi **nó có ý nghĩa nghiệp vụ thực sự**. Ví dụ thiếu một khối “câu chuyện thương hiệu” tùy chọn thì có thể ẩn khối. Không nên tự gán giá bằng 0, trạng thái thanh toán là success hoặc số hàng tồn là 0 chỉ để tránh null.
+A default value is safe only when **it carries genuine business meaning**. Missing an optional "brand story" block can cleanly hide that block. Never default price to `0`, payment status to `success`, or stock to `0` merely to avoid nulls.
 
-### 5.5. Deferred result / pending
+### 5.5. Deferred Result / Pending
 
-Với nguồn cần xác nhận nhưng không thể phản hồi ngay, có thể trả operation ID, trạng thái PENDING và khả năng kiểm tra sau. Điều này cần có workflow owner, state machine, thời hạn và xử lý lỗi rõ. PENDING khác SUCCEEDED.
+For sources requiring confirmation that cannot answer immediately, return an operation ID, `PENDING` status, and a way to check back later. This requires a workflow owner, state machine, deadlines, and explicit error handling. `PENDING` is not `SUCCEEDED`.
 
-### 5.6. Refuse to serve / maintenance mode
+### 5.6. Refuse to Serve / Maintenance Mode
 
-Nếu dữ liệu thiếu liên quan đến quyết định quan trọng, tài chính, pháp lý hoặc quyền truy cập, không có fallback an toàn. Hệ thống có thể trả 503, thông điệp bảo trì hoặc “vui lòng thử lại” phù hợp; đây là một thiết kế có trách nhiệm, không phải thất bại về UX.
+When missing data governs critical, financial, legal, or authorization decisions, no safe fallback exists. Returning 503, a maintenance message, or "please try again" is responsible engineering—not a UX failure.
 
-## 6. Không nhầm HTTP success với business completeness
+## 6. Do Not Confuse HTTP Success with Business Completeness
 
-HTTP status diễn tả kết quả giao thức; độ đầy đủ nghiệp vụ cần được diễn đạt trong contract.
+HTTP status describes protocol outcome; business completeness must be expressed in the contract.
 
-Các phương án thường gặp:
+Common approaches:
 
-| Tình huống | Hướng xử lý HTTP | Payload |
+| Scenario | HTTP Handling | Payload |
 | --- | --- | --- |
-| Tất cả phần thiết yếu đầy đủ | 200 | Dữ liệu + trạng thái COMPLETE |
-| Thiếu phần optional, core dùng được | Thường 200 theo contract | Dữ liệu + PARTIAL, unavailable sections |
-| Nguồn critical không sẵn sàng | 503 hoặc mã thích hợp | Error code + retry guidance |
-| Đầu vào yêu cầu không hợp lệ | 400/422 tùy quy ước | Validation error |
-| Resource thực sự không tồn tại | 404 tùy chính sách | Not found có ngữ nghĩa rõ |
-| Kết quả sẽ có sau | 202 nếu đã chấp nhận operation/job | Operation ID + status URL |
-| Auth hoặc quyền không đủ | 401/403 tùy trường hợp | Không rò resource ngoài quyền |
-| Nguồn trả dữ liệu không qua được schema | 502/500 hoặc mã được chuẩn hóa | Tránh trình bày dữ liệu không hợp lệ |
+| All essential parts present | 200 | Data + `COMPLETE` status |
+| Optional part missing, core usable | Often 200 per contract | Data + `PARTIAL`, unavailable sections |
+| Critical source unavailable | 503 or suitable error code | Error code + retry guidance |
+| Invalid request input | 400/422 per convention | Validation error |
+| Resource genuinely nonexistent | 404 per policy | Clear semantic not-found |
+| Result available later | 202 if operation/job accepted | Operation ID + status URL |
+| Insufficient auth or permissions | 401/403 per case | Never leak unauthorized resources |
+| Source returned invalid schema | 502/500 or normalized code | Prevent presenting invalid data |
 
-**Không mặc định HTTP 206 Partial Content** cho thiếu phần dữ liệu nghiệp vụ. 206 có ngữ nghĩa gắn với range request. HTTP 207 Multi-Status xuất phát từ bối cảnh WebDAV, chỉ nên dùng nếu contract và client thực sự hỗ trợ mô hình đó. Với API tổng hợp thông thường, 200 + biểu diễn completeness có thể rõ hơn, miễn phần bắt buộc còn đúng.
+**Do not default to HTTP 206 Partial Content** for missing business data. 206 is defined for HTTP byte-range requests. HTTP 207 Multi-Status originates from WebDAV and should be used only if contracts and clients explicitly support it. For standard composite APIs, 200 plus explicit completeness fields is clearer, provided required data remains accurate.
 
-Cũng không nên đặt một status 200 cố định cho mọi lỗi rồi để frontend tự đoán từ trường error; điều này che lỗi và làm monitoring HTTP kém tin cậy.
+Nor should you return a fixed HTTP 200 for every failure and leave the frontend guessing from an `error` field; that hides errors and undermines HTTP monitoring.
 
-### 6.1. Ví dụ response có trạng thái từng thành phần
+### 6.1. Example Response with Per-Component Status
 
 ~~~json
 {
@@ -300,9 +300,9 @@ Cũng không nên đặt một status 200 cố định cho mọi lỗi rồi đ�
 }
 ~~~
 
-Thời gian trong ví dụ chỉ minh họa shape. Một timestamp asOf có thể thể hiện thời điểm dữ liệu nguồn được xác nhận, thời điểm projection ghi hoặc thời điểm tổng hợp; phải định nghĩa rõ trong API.
+Timestamps illustrate shape only. An `asOf` field might indicate source confirmation time, projection write time, or composition time; define its meaning clearly in the API.
 
-### 6.2. Một schema khó dùng
+### 6.2. An Unusable Schema
 
 ~~~json
 {
@@ -314,11 +314,11 @@ Thời gian trong ví dụ chỉ minh họa shape. Một timestamp asOf có th�
 }
 ~~~
 
-Không biết số tiền 0 là thật hay fallback, chuỗi rỗng có nghĩa gì, dịch vụ nào lỗi, liệu có thể làm tiếp hay không. Nếu consumer tự đoán, các ứng dụng có thể đưa ra quyết định khác nhau với cùng kết quả.
+Callers cannot tell whether `0` is real or a fallback, what an empty string means, which service failed, or whether proceeding is safe. Guessing leads different clients to incompatible conclusions from the same payload.
 
-## 7. Thiết kế mô hình kết quả cho từng nguồn
+## 7. Designing a Per-Source Result Model
 
-Một kiểu dữ liệu có cấu trúc giúp không che lỗi:
+Structured result types prevent error masking:
 
 ~~~text
 SourceResult<T> =
@@ -330,58 +330,58 @@ SourceResult<T> =
   | Invalid(reasonCode)
 ~~~
 
-Đây là mô hình logic; không nhất thiết serialize toàn bộ fields ra public API. Tầng application có thể phân loại, sau đó BFF tạo view model phù hợp từng trải nghiệm.
+This is a logical model; you need not serialize every field into the public API. The application layer classifies outcomes, then the BFF builds a view model tailored to each experience.
 
-### 7.1. SourceResult khác Result của toàn bộ request
+### 7.1. `SourceResult` Differs from Overall Request Result
 
-Ví dụ:
+Example:
 
-- Catalog: Available.
-- Pricing: Unavailable.
-- Inventory: Available.
-- Recommendations: Empty.
+- Catalog: `Available`.
+- Pricing: `Unavailable`.
+- Inventory: `Available`.
+- Recommendations: `Empty`.
 
-Response cuối có thể là Partial với **trang hiển thị được nhưng không cho checkout**. Không nên chọn tổng trạng thái dựa trên số lượng nguồn thành công 3/4; quan trọng là **mức thiết yếu và tác động của nguồn lỗi**.
+The final response may be `Partial`, **rendering the page while disabling checkout**. Never judge overall status by counting successes (3 of 4); what matters is **criticality and the impact of the failing source**.
 
-### 7.2. Một ma trận tổng hợp
+### 7.2. Aggregation Matrix
 
-| Catalog | Pricing | Inventory | Recommendation | Diễn giải |
+| Catalog | Pricing | Inventory | Recommendation | Interpretation |
 | --- | --- | --- | --- | --- |
-| Available | Available | Available | Available | Trang đầy đủ |
-| Available | Available | Available | Unavailable | Trang dùng được, ẩn gợi ý |
-| Available | Unavailable | Available | Available | Cho xem sản phẩm, không cam kết giá |
-| Available | Available | Unavailable | Available | Cho xem sản phẩm, trạng thái kho chưa biết |
-| Unavailable | Available | Available | Available | Không đủ dữ liệu gốc để tạo trang |
-| NotFound | Bất kỳ | Bất kỳ | Bất kỳ | Sản phẩm thực sự không tồn tại theo nguồn có thẩm quyền |
-| Stale | Available | Available | Available | Chỉ dùng dữ liệu Catalog stale nếu policy cho phép |
+| Available | Available | Available | Available | Complete page |
+| Available | Available | Available | Unavailable | Usable page, hide recommendations |
+| Available | Unavailable | Available | Available | View product, do not commit price |
+| Available | Available | Unavailable | Available | View product, stock status unknown |
+| Unavailable | Available | Available | Available | Insufficient base data to build page |
+| NotFound | Any | Any | Any | Product truly nonexistent per authoritative source |
+| Stale | Available | Available | Available | Use stale Catalog only if policy permits |
 
-Cần phân biệt **Catalog NotFound xác thực** với Catalog Unavailable. Không trả 404 vì Catalog timeout: một lần không tra được dữ liệu không chứng minh thực thể vắng mặt.
+Distinguish **verified Catalog `NotFound`** from Catalog `Unavailable`. Never return 404 on Catalog timeout: failing to query data does not prove an entity is absent.
 
-## 8. Ngân sách thời gian: tránh để nguồn chậm giữ cả màn hình
+## 8. Time Budgets: Prevent Slow Sources from Blocking the Whole Screen
 
-### 8.1. End-to-end deadline
+### 8.1. End-to-End Deadline
 
-Giả sử mục tiêu phản hồi của BFF là khoảng 800 ms. BFF cần dự trù thời gian cho gateway/network, xử lý tại BFF, downstream calls và serialization.
+Suppose the BFF's response target is ~800 ms. It must budget time for gateway/network, BFF processing, downstream calls, and serialization.
 
 ~~~text
 Client -> Gateway/BFF: 100 ms
 Auth + parsing:         70 ms
 Downstream fan-out:    450 ms
 Composition:            80 ms
-Dự phòng:              100 ms
-Tổng dự trù:           800 ms
+Safety margin:         100 ms
+Total budget:          800 ms
 ~~~
 
-Các giá trị chỉ là giả định để minh họa, không phải SLO chuẩn áp dụng cho mọi hệ thống.
+Numbers are purely illustrative, not universal SLOs.
 
-Nếu Recommendations chưa trả sau deadline của phần optional, BFF có thể bỏ qua nó và trả kết quả cốt lõi. Nếu Pricing là critical, BFF có thể trả lỗi hoặc trạng thái không mua được. Dù thế nào, **không chờ vô hạn**.
+If Recommendations misses the optional deadline, the BFF drops it and returns core results. If Pricing is critical, the BFF returns an error or unpurchasable state. Either way, **never wait indefinitely**.
 
-### 8.2. Propagate deadline, không cộng timeout tùy ý
+### 8.2. Propagate Deadlines Rather Than Summing Arbitrary Timeouts
 
-Nếu gateway chỉ còn 600 ms trước deadline mà BFF gọi ba dịch vụ tuần tự với timeout 1.000 ms mỗi lần, tổng thời gian có thể vượt xa kỳ vọng. Cần truyền hoặc suy ra remaining budget đến từng call.
+If the gateway has only 600 ms left before deadline and the BFF calls three services sequentially with 1,000 ms timeouts each, total latency far exceeds expectations. Propagate or compute remaining budget per call.
 
 ~~~text
-requestDeadline = thời điểm tuyệt đối hoặc budget còn lại
+requestDeadline = absolute timestamp or remaining budget
 
 BFF:
   timeRemaining = deadline - now
@@ -390,11 +390,11 @@ BFF:
   recommendationsTimeout = min(policyOptional, timeRemaining)
 ~~~
 
-Cần hiểu timeout ở connect, TLS handshake, read, per-attempt và tổng request; một timeout không phải lúc nào cũng bao trùm mọi giai đoạn.
+Understand connect, TLS handshake, read, per-attempt, and total-request timeouts; a single timeout setting rarely covers every phase.
 
-### 8.3. Parallel calls cho nguồn độc lập
+### 8.3. Parallel Calls for Independent Sources
 
-Nếu Catalog, Pricing và Inventory không phụ thuộc dữ liệu của nhau, chạy song song có thể giảm latency. Nhưng song song hóa nhiều call cũng có thể tăng tải đỉnh, connection usage và tail risk.
+When Catalog, Pricing, and Inventory have no data dependencies, parallel execution cuts latency—though parallelism also raises peak load, connection usage, and tail risk.
 
 ~~~text
                   +--> Catalog (180 ms) --------+
@@ -406,64 +406,64 @@ Query -> BFF -----+--> Pricing (270 ms) --------+--> Compose
                   +--> Recommendations (timeout)-+  optional
 ~~~
 
-Khi deadline tới, BFF cần tổng hợp kết quả đã hoàn tất và trạng thái failure/timeout của những phần chưa xong. Đừng nhầm cancellation của future tại BFF với việc downstream request chắc chắn đã dừng.
+When the deadline arrives, the BFF merges completed results with failure/timeout statuses for unfinished branches. Do not mistake canceling a future in the BFF for guaranteeing the downstream server stopped processing.
 
-## 9. Retry: chỉ thử lại khi có cơ hội thành công
+## 9. Retries: Retry Only When Success Is Plausible
 
-Retry có thể giúp vượt network hiccup nhưng cũng gây thêm tải.
+Retries can overcome brief network hiccups, yet also amplify load.
 
-### 9.1. Khi nào retry có ý nghĩa?
+### 9.1. When Retries Make Sense
 
-- Lỗi tạm thời mà upstream thường phục hồi nhanh.
-- Request đọc/idempotent, hoặc thao tác có side effect đã được bảo vệ chống trùng.
-- Vẫn còn đủ thời gian trong deadline.
-- Chưa vượt retry budget.
-- Không có tín hiệu downstream đang quá tải nặng cần load shedding.
+- Transient failures from which the upstream typically recovers quickly.
+- Read-only/idempotent requests, or side-effecting operations protected against duplicates.
+- Sufficient budget remains before the deadline.
+- Retry budget has not been exhausted.
+- No signals indicate severe downstream overload needing load shedding.
 
-### 9.2. Khi nào không nên retry?
+### 9.2. When Not to Retry
 
-- Input sai/không hợp lệ.
-- 403 và những từ chối quyền chắc chắn.
-- Resource xác thực không tồn tại.
-- Deadline đã hết.
-- Một phần upstream đang sập trên diện rộng, retry chỉ làm nghẽn thêm.
-- Lệnh không idempotent mà không có cơ chế chống trùng.
+- Invalid inputs.
+- 403 and definitive permission denials.
+- Authoritatively nonexistent resources.
+- Expired deadlines.
+- Widespread upstream outages where retries worsen congestion.
+- Non-idempotent commands lacking duplicate protection.
 
-### 9.3. Retry amplification
+### 9.3. Retry Amplification
 
-Một request client được retry hai lần; gateway retry hai lần; BFF retry ba lần cho mỗi trong bốn downstream calls. Số attempt có thể nhân lên rất lớn dù không ai cố tình tạo tải xấu. Mô hình cần **retry budget end-to-end** và chọn lớp thực hiện retry có chủ đích.
+A client SDK retries twice; the gateway retries twice; the BFF retries three times across four downstream calls. Attempt counts multiply dramatically even without malicious intent. Design an **end-to-end retry budget** and pick deliberately which layer retries.
 
-### 9.4. Backoff và jitter
+### 9.4. Backoff and Jitter
 
-Với một số thao tác không quá nhạy độ trễ, exponential backoff và jitter giúp tránh các client retry đồng loạt. Với request UI có ngân sách 500 ms, một retry delay dài có thể không hữu ích; trả partial/error có thể an toàn hơn.
+For less latency-sensitive operations, exponential backoff with jitter prevents synchronized retry storms. For a UI request with a 500 ms budget, long retry delays help little; returning partial/error states is often safer.
 
-**Nguyên tắc:** không dùng retry để biến một dịch vụ hỏng lâu dài thành hàng nghìn truy vấn vô ích.
+**Principle:** never let retries turn a sustained service outage into thousands of futile queries.
 
-## 10. Circuit breaker và bulkhead
+## 10. Circuit Breakers and Bulkheads
 
-### 10.1. Circuit breaker
+### 10.1. Circuit Breakers
 
-Circuit breaker có thể ngừng gọi tạm thời đến nguồn đang lỗi liên tiếp, giảm số request vô vọng và bảo vệ latency của BFF.
+A circuit breaker temporarily halts calls to a consistently failing source, cutting hopeless requests and protecting BFF latency.
 
-Trạng thái logic:
+Logical state machine:
 
 ~~~text
 CLOSED
-  | nhiều lỗi vượt ngưỡng
+  | failures exceed threshold
   v
-OPEN -- sau khoảng hồi phục --> HALF_OPEN
-  ^                              |
-  | thất bại                    | thử giới hạn call
-  +------------------------------+
-                                  |
-                                  +-- thành công --> CLOSED
+OPEN -- after recovery window --> HALF_OPEN
+  ^                                   |
+  | failure                           | limited trial calls
+  +-----------------------------------+
+                                      |
+                                      +-- success --> CLOSED
 ~~~
 
-Trong trạng thái OPEN, adapter có thể trả Unavailable nhanh. Nhưng không đồng nhất “circuit open” với “không có dữ liệu”. Circuit breaker cũng có thể gây chập chờn nếu ngưỡng quá nhạy hoặc mọi client cùng mở/đóng theo nhịp giống nhau.
+While `OPEN`, the adapter returns `Unavailable` fast. Never equate "circuit open" with "no data." Circuit breakers can also oscillate if thresholds are overly sensitive or all clients open/close in lockstep.
 
-### 10.2. Bulkhead
+### 10.2. Bulkheads
 
-Bulkhead tách giới hạn tài nguyên theo dependency. Nếu Reporting bị chậm, nó không nên chiếm hết thread/connection của các request Billing quan trọng. Có thể giới hạn concurrency, connection pool, queue capacity và execution isolation theo nhóm downstream.
+Bulkheads isolate resource pools per dependency. Slow Reporting calls must not exhaust threads/connections needed by critical Billing requests. Bound concurrency, connection pools, queue capacity, and execution isolation per downstream group.
 
 ~~~text
 BFF worker capacity
@@ -473,43 +473,43 @@ BFF worker capacity
    +-- Recommendation calls: max K concurrent
 ~~~
 
-Các N/M/K phải đo trên workload thật. Quá thấp gây lỗi giả khi tải tăng; quá cao làm downstream quá tải. Bulkhead không tự thay thế backpressure hoặc capacity planning.
+Tune N/M/K from production workload measurements. Too low triggers false rejections under load; too high overloads downstreams. Bulkheads do not replace backpressure or capacity planning.
 
-### 10.3. Fallback sau khi breaker mở
+### 10.3. Fallbacks When a Breaker Opens
 
-Chính sách fallback phải giống khi nguồn Unavailable bình thường: optional section ẩn; read-only data có cache hợp lệ có thể dùng stale; dữ liệu critical thì từ chối/đặt UNKNOWN. Không để breaker trả default value hợp lệ giả.
+Apply the same fallback policy as normal `Unavailable` responses: hide optional sections, serve valid cached read-only data as stale, or fail/mark `UNKNOWN` for critical data. Never let an open breaker emit fake valid defaults.
 
-## 11. Cache và dữ liệu cũ: dùng đúng mức rủi ro
+## 11. Caching and Stale Data: Match Risk Level
 
-Cache giúp giảm phụ thuộc thời gian thực vào nguồn. Nhưng cache dữ liệu cũ cũng có thể làm sai sự thật nghiệp vụ.
+Caches reduce real-time source dependency, yet stale caches can corrupt business truth.
 
-### 11.1. Các lựa chọn
+### 11.1. Options
 
-| Chiến lược | Ý tưởng | Lưu ý |
+| Strategy | Idea | Notes |
 | --- | --- | --- |
-| Cache-aside | Query cache, miss mới gọi nguồn rồi ghi cache | Stampede, TTL, invalidation |
-| Stale-while-revalidate | Trả dữ liệu cũ trong cửa sổ hợp lệ, làm mới sau | Cần giới hạn stale và thông báo phù hợp |
-| Stale-if-error | Chỉ dùng bản cũ nếu nguồn lỗi | Phải ghi độ cũ và hợp đồng |
-| Precomputed read model | Dựng kết quả từ event/CDC vào store truy vấn | Eventual consistency, lag, replay |
-| Last-known-good snapshot | Giữ snapshot đã xác thực | Phù hợp một số dữ liệu ít biến động; không phải mọi miền |
-| No cache | Luôn hỏi nguồn có thẩm quyền | Phù hợp dữ liệu cần mạnh, nhưng phải chịu lỗi rõ |
+| Cache-aside | Query cache; on miss call source and populate | Stampede, TTL, invalidation |
+| Stale-while-revalidate | Serve stale within valid window, refresh asynchronously | Needs staleness cap and clear notice |
+| Stale-if-error | Serve stale only when source fails | Must record staleness and contract |
+| Precomputed read model | Build from events/CDC into query store | Eventual consistency, lag, replay |
+| Last-known-good snapshot | Retain verified snapshot | Fits low-churn data; not all domains |
+| No cache | Always query authoritative source | Fits strict data, must handle failures explicitly |
 
-### 11.2. Data freshness budget
+### 11.2. Data Freshness Budgets
 
-Ví dụ **minh họa**:
+**Illustrative** examples:
 
-- Ảnh và nội dung marketing: có thể stale lâu nếu phiên bản nội dung đã công bố.
-- Rating/recommendation: có thể chấp nhận stale vài phút tùy UX.
-- Giá khuyến mãi: cần chính sách ngắn hơn và tái xác nhận trước thao tác ghi.
-- Tồn kho: biến động nhanh, stale chỉ mang tính tham khảo nếu có hiển thị.
-- Số dư khả dụng và quyền giao dịch: không dùng cache UI làm bằng chứng cho lệnh tiền tệ.
-- Quyền truy cập: cache phải phù hợp chính sách revoke; không tự duy trì quyền đã bị thu hồi.
+- Images and marketing copy: longer staleness fine if content versions are published.
+- Ratings/recommendations: minutes of staleness acceptable depending on UX.
+- Promotional prices: tighter bounds and re-verification before writes.
+- Inventory: volatile; display-only stale data marked informational.
+- Available balances and transaction permissions: never use UI caches as proof for monetary commands.
+- Access rights: caches must respect revocation policies; never sustain revoked access.
 
-Đừng chọn TTL chỉ theo khả năng kỹ thuật. TTL phải gắn với **mức độ sai số hoặc độ cũ được nghiệp vụ chấp nhận**.
+Never pick TTLs purely from technical convenience. Tie TTLs to **business-acceptable error or staleness bounds**.
 
-### 11.3. Timestamps và nguồn gốc
+### 11.3. Timestamps and Provenance
 
-Một response stale nên có các dữ kiện:
+A stale response should expose facts such as:
 
 ~~~json
 {
@@ -525,27 +525,27 @@ Một response stale nên có các dữ kiện:
 }
 ~~~
 
-Timestamp cần có ý nghĩa rõ: thời điểm event xảy ra, projection cập nhật hay hệ thống thực sự đọc. Nếu service upstream đưa timestamp từ đồng hồ không đồng bộ, không nên dùng để kết luận precision tuyệt đối.
+Clarify timestamp meaning: event time, projection update time, or read time. If upstream clocks are unsynchronized, avoid asserting absolute precision.
 
-### 11.4. Cache stampede
+### 11.4. Cache Stampede
 
-Khi cache hết hạn cho một key phổ biến và nguồn đang lỗi, hàng nghìn request có thể cùng gọi upstream. Có thể dùng request coalescing/single flight, jitter TTL, giới hạn refresh concurrency và fallback stale có kiểm soát. Không để cơ chế cache làm sự cố downstream nặng hơn.
+When a popular key expires while the source is degraded, thousands of requests can hammer upstream at once. Use request coalescing/single-flight, TTL jitter, bounded refresh concurrency, and controlled stale fallbacks. Never let caching amplify a downstream incident.
 
-### 11.5. Negative caching
+### 11.5. Negative Caching
 
-NotFound từ nguồn có thẩm quyền có thể được cache ngắn trong một số trường hợp. Nhưng lỗi timeout/503 không nên bị lưu như “resource không tồn tại”. Cần phân biệt cache entry valid-empty/valid-not-found với cache error.
+Authoritative `NotFound` results may be cached briefly in certain cases. However, timeouts/503s must never be cached as "resource does not exist." Separate valid-empty/valid-not-found cache entries from error states.
 
-## 12. Join dữ liệu liên dịch vụ khi một phía thiếu
+## 12. Joining Cross-Service Data When One Side Is Missing
 
-Truy vấn tổng hợp thường join dữ liệu qua ID, ví dụ Order + Payment + Shipment. Những lựa chọn join có ý nghĩa nghiệp vụ khác nhau.
+Aggregated queries commonly join by ID, e.g., Order + Payment + Shipment. Join semantics carry business consequences.
 
-### 12.1. Inner join là lựa chọn nguy hiểm nếu nguồn lỗi
+### 12.1. Inner Joins Are Dangerous When Sources Fail
 
-Giả sử có 100 đơn hàng; Payments tạm không phản hồi cho 30 đơn. Nếu aggregator chỉ giữ các đơn có đủ Payment, UI có thể hiển thị 70 đơn và báo “Tổng đơn: 70”. Người dùng có thể tin 30 đơn đã biến mất. Đây là **mất dữ liệu do thiết kế truy vấn**, không phải thật sự chỉ có 70 đơn.
+Suppose 100 orders exist and Payments temporarily fails for 30 of them. If the aggregator keeps only orders with Payment data, the UI shows 70 orders and reports "Total orders: 70." Users may think 30 orders vanished. That is **query-design data loss**, not truly 70 orders.
 
-### 12.2. Left join với trạng thái nguồn
+### 12.2. Left Join with Source Status
 
-Có thể lấy Orders làm tập gốc có thẩm quyền, rồi đính thêm Payment và Shipment khi truy vấn được:
+Start from authoritative Orders as the base set, attaching Payment and Shipment where reachable:
 
 ~~~text
 Order o-1: payment AVAILABLE, shipment AVAILABLE
@@ -553,36 +553,36 @@ Order o-2: payment UNAVAILABLE, shipment AVAILABLE
 Order o-3: payment AVAILABLE, shipment EMPTY
 ~~~
 
-Nhưng “Payment EMPTY” chỉ được dùng nếu Payments xác nhận thật sự không có bản ghi theo contract. Nếu nó timeout, phải là UNKNOWN/UNAVAILABLE.
+Use "Payment EMPTY" only when Payments confirms zero records per contract. On timeout, report `UNKNOWN`/`UNAVAILABLE`.
 
-### 12.3. Tập kết quả gốc có thể cũng thiếu
+### 12.3. The Base Set Itself May Be Incomplete
 
-Nếu chính Orders query trả không đủ dữ liệu do timeout/phân trang/chỉ trả được một shard, một left join không cứu được. Response phải cho biết **base set incomplete** và không nên công bố tổng số đơn như một thống kê đầy đủ.
+If the Orders query returns partial results due to timeout, pagination, or a missing shard, a left join cannot repair it. Mark the response **base set incomplete** and avoid presenting totals as full statistics.
 
-### 12.4. Khóa và tính đúng của join
+### 12.4. Keys and Join Correctness
 
-- Dùng ID nghiệp vụ có contract ổn định, không dựa vào tên hiển thị.
-- Phân biệt ID xuyên tenant để không join nhầm dữ liệu của hai khách hàng khác nhau.
-- Hiểu quan hệ one-to-many để tránh nhân dòng làm tổng tiền tăng.
-- Kiểm tra currency và đơn vị đo trước khi aggregate.
-- Dùng version/effective time nếu các nguồn phản ánh thời điểm khác nhau.
-- Không xóa mặc định bản ghi thiếu quan hệ mà chưa xác minh đó là kết quả hợp lệ.
+- Join on stable contracted business IDs, never display names.
+- Scope IDs by tenant to prevent cross-customer collisions.
+- Respect one-to-many cardinalities so row multiplication does not inflate sums.
+- Verify currency and units before aggregating.
+- Track versions/effective times when sources reflect differing instants.
+- Never silently drop unmatched rows without verifying absence is valid.
 
-## 13. Tổng hợp số liệu khi kết quả thiếu một phần
+## 13. Aggregating Numbers Under Partial Results
 
-Đây là vấn đề đặc biệt nghiêm trọng với dashboard và báo cáo.
+This is especially severe in dashboards and financial reports.
 
-### 13.1. Không âm thầm coi nguồn lỗi là số 0
+### 13.1. Never Silently Treat Failed Sources as Zero
 
-Giả sử một dashboard phải tính doanh thu từ ba vùng:
+Suppose a dashboard sums revenue across three regions:
 
-| Vùng | Kết quả | Giá trị |
+| Region | Outcome | Value |
 | --- | --- | ---: |
-| Region A | AVAILABLE | 400 triệu |
-| Region B | AVAILABLE | 300 triệu |
-| Region C | UNAVAILABLE | Chưa biết |
+| Region A | `AVAILABLE` | 400M |
+| Region B | `AVAILABLE` | 300M |
+| Region C | `UNAVAILABLE` | Unknown |
 
-Nếu hiển thị “Doanh thu toàn hệ thống: 700 triệu” mà không ghi chú, người dùng dễ hiểu đây là tổng đầy đủ. Cách biểu diễn đúng hơn:
+Displaying "System-wide revenue: 700M" unqualified misleads readers into assuming a complete total. A clearer representation:
 
 ~~~json
 {
@@ -597,52 +597,52 @@ Nếu hiển thị “Doanh thu toàn hệ thống: 700 triệu” mà không gh
 }
 ~~~
 
-Con số 700 triệu là **tổng tạm của các vùng đã biết**, không phải tổng toàn hệ thống. Nếu thiếu vùng quan trọng, có thể không hiển thị con số tổng nào và thay bằng trạng thái unavailable.
+700M is a **known-regions subtotal**, not a global total. If a critical region is missing, consider omitting any total and showing an unavailable state.
 
-### 13.2. Partial count và pagination
+### 13.2. Partial Counts and Pagination
 
-Nếu một truy vấn trả 50 bản ghi từ hai shard, shard thứ ba lỗi:
+If a query returns 50 rows from two shards while a third shard fails:
 
-- Trường totalCount từ hai shard không phải totalCount toàn hệ thống.
-- Next page cursor có thể thiếu phần dữ liệu và không còn tương thích khi shard phục hồi.
-- Sort toàn cục có thể không chính xác nếu thiếu shard chứa bản ghi mới nhất.
-- Client có thể bỏ lỡ bản ghi nếu chỉ tiếp tục theo cursor của kết quả không đầy đủ.
+- `totalCount` from two shards is not the system-wide `totalCount`.
+- Next-page cursors miss shard data and may break once the shard recovers.
+- Global sort order may be wrong if the missing shard holds newer records.
+- Clients may skip records if paging across incomplete results.
 
-Cần công bố completeness của trang và contract về cursor; có thể chọn trả lỗi thay vì partial pagination cho những màn hình đòi đầy đủ và thứ tự chính xác.
+Declare page completeness and cursor contracts; consider failing fast for screens demanding full accuracy and ordering.
 
-### 13.3. Ước lượng khác số liệu thực
+### 13.3. Estimates Are Not Actual Figures
 
-Trong hệ phân tích, có thể hiển thị estimate với confidence interval theo mô hình đã phê duyệt. Nhưng không được biến missing data thành ước lượng tùy tiện. Nếu có ước lượng, phải phân biệt estimate, observed total, phương pháp tính và phạm vi tin cậy.
+Analytics systems may show estimates with confidence intervals under approved models, but must never disguise missing data as arbitrary estimates. When estimating, distinguish estimates from observed totals, methodology, and confidence bounds.
 
-### 13.4. Ảnh hưởng tới quyết định tự động
+### 13.4. Impact on Automated Decisions
 
-Một dashboard người dùng đọc có thể cho phép hiển thị partial. Một hệ tự động ra quyết định tín dụng, tính thuế hoặc thanh toán có thể không được phép dùng partial. Chính sách cần ràng buộc theo consumer; không chỉ theo producer.
+A human-read dashboard may tolerate partial displays. Automated systems making credit, tax, or payout decisions may forbid partial data entirely. Bind policies to consumer needs, not producers alone.
 
-## 14. Tính nhất quán: các nguồn cùng đúng nhưng khác thời điểm
+## 14. Consistency: Sources Correct Individually, Skewed Across Time
 
-Ngay cả khi mọi service hoạt động, một truy vấn liên dịch vụ vẫn có thể lấy dữ liệu **không cùng một snapshot**.
+Even when every service is healthy, a cross-service query can fetch data **outside a single snapshot**.
 
-Ví dụ:
+Example:
 
-1. Orders trả đơn “PAID” ở 10:00:01.
-2. Payments trả trạng thái “REFUNDED” ở 10:00:03.
-3. Shipping trả “DELIVERED” ở 10:00:05.
+1. Orders returns `"PAID"` at 10:00:01.
+2. Payments returns `"REFUNDED"` at 10:00:03.
+3. Shipping returns `"DELIVERED"` at 10:00:05.
 
-Ba kết quả có thể đều đúng tại thời điểm riêng nhưng không tạo thành một snapshot giao dịch nhất quán. Nếu BFF tự suy ra “đơn chắc chắn đã thanh toán và chưa hoàn tiền”, kết luận sai.
+All three answers were valid at their respective instants without forming a consistent transactional snapshot. If the BFF infers "definitely paid and not refunded," the conclusion is wrong.
 
-### 14.1. Các mức yêu cầu về consistency
+### 14.1. Consistency Levels
 
-- **Best-effort view:** nhiều nguồn đọc gần thời điểm hiện tại; cho phép thông tin cập nhật lệch vài giây.
-- **Snapshot as-of:** query dữ liệu đã đồng bộ đến một watermark hoặc snapshot version.
-- **Read-your-writes:** người dùng vừa cập nhật thì phải thấy kết quả mới nhất theo contract.
-- **Strong consistency for critical decision:** quyết định quan trọng được thực hiện tại một domain owner có cơ chế kiểm tra giao dịch phù hợp.
-- **Eventual consistency projection:** read model cập nhật sau event, có lag và trạng thái freshness được quản lý.
+- **Best-effort view:** sources read near current time, tolerating seconds of skew.
+- **Snapshot as-of:** queries synchronized to a watermark or snapshot version.
+- **Read-your-writes:** users immediately see their own updates per contract.
+- **Strong consistency for critical decisions:** executed at an owning domain service with proper transactional checks.
+- **Eventual consistency projection:** event-updated read model with managed lag and freshness metadata.
 
-Không thể đạt strong cross-service snapshot chỉ bằng cách gọi nhiều HTTP API “cùng lúc”. Phải có cơ chế phiên bản, watermark, snapshot hoặc tập trung quyết định ở đúng bounded context.
+Calling multiple HTTP APIs "simultaneously" never yields a strong cross-service snapshot. True snapshots require versioning, watermarks, snapshot storage, or keeping decisions inside the right bounded context.
 
-### 14.2. Watermark và độ trễ projection
+### 14.2. Watermarks and Projection Lag
 
-Một read model có thể ghi:
+A read model may record:
 
 ~~~json
 {
@@ -653,48 +653,48 @@ Một read model có thể ghi:
 }
 ~~~
 
-Đây là dữ liệu minh họa. LastAppliedEventTime chịu ảnh hưởng event-time và đồng hồ nguồn; offset/sequence thường có ý nghĩa trong phạm vi partition/stream. Không dùng một sequence tùy ý để tuyên bố đã đồng bộ toàn bộ các dịch vụ.
+Illustrative only. `lastAppliedEventTime` depends on event time and source clocks; offsets/sequences generally scope to a partition/stream. Never use an arbitrary sequence number to claim all services are synchronized.
 
-### 14.3. Mâu thuẫn dữ liệu không tự biến mất sau retry
+### 14.3. Data Conflicts Do Not Vanish with Retries
 
-Nếu Orders và Payments trả hai trạng thái khác nhau, có thể có event trễ, race, hoặc bug nghiệp vụ. Retry thêm một vài lần đôi khi chỉ đổi trạng thái hiển thị và tăng tải. Cần biết hệ thống nào là source of truth và quy trình đối soát.
+If Orders and Payments report conflicting states, causes include event lag, races, or business bugs. Blindly retrying may flip display states while adding load. Identify the source of truth and maintain reconciliation processes.
 
-## 15. API Gateway, BFF, query aggregator và domain owner
+## 15. API Gateway, BFF, Query Aggregator, and Domain Owners
 
-### 15.1. BFF/aggregator có thể tổng hợp, không tự sở hữu sự thật
+### 15.1. BFF/Aggregator Combines Views Without Owning Truth
 
-BFF phục vụ màn hình, chọn dữ liệu cần hiển thị, điều phối read-only calls và map trạng thái unavailable. Nhưng nó không nên:
+A BFF tailors screens, orchestrates read-only calls, and maps `UNAVAILABLE` states. It must not:
 
-- Tính lại số dư ngân hàng bằng công thức riêng trái domain contract.
-- Xác nhận thanh toán từ trạng thái cache chưa được Payments phê duyệt.
-- Ghi trực tiếp database của các microservice để làm shortcut.
-- Đưa ra business invariant mà không có một domain service sở hữu.
-- Tự giải quyết mọi mâu thuẫn giữa các bounded context mà thiếu hợp đồng.
+- Recalculate bank balances using custom formulas violating domain contracts.
+- Confirm payments from cached states unapproved by Payments.
+- Write directly to microservices' databases as shortcuts.
+- Enforce business invariants without an owning domain service.
+- Arbitrate conflicts across bounded contexts without contracts.
 
-### 15.2. Gateway không phải nơi giải mọi partial failure
+### 15.2. Gateways Are Not the Place for Every Partial Failure Rule
 
-Gateway phù hợp TLS, routing, rate limit và các policy tầng biên. Một số gateway có plugin aggregate, nhưng logic “thiếu giá thì khóa nút mua, thiếu gợi ý thì vẫn cho xem” là tri thức của trải nghiệm/domain. Đặt mọi quy tắc đó trong cấu hình gateway lớn làm khó kiểm thử, quan sát và ownership.
+Gateways handle TLS, routing, rate limits, and edge policies. While some gateways offer response aggregation plugins, logic like "hide buy button if price is missing, still render if recommendations fail" is UX/domain knowledge. Burying those rules in giant gateway configs harms testing, observability, and ownership.
 
-### 15.3. Query service/read model riêng
+### 15.3. Dedicated Query Service / Read Model
 
-Khi nhiều consumer cần cùng một mô hình đọc ổn định như OrderOverview, có thể tạo query service có owner và dữ liệu projection riêng, nhận sự kiện từ nguồn. Nó không được trở thành một service “đọc trộm” database của toàn hệ thống. Phải có hợp đồng dữ liệu, schema evolution, event completeness và trách nhiệm xử lý lag.
+When multiple consumers share a stable read model like `OrderOverview`, create an owned query service with its own projection store fed by source events. It must never become a service snooping across everyone's databases. Define data contracts, schema evolution, event completeness, and lag ownership.
 
-### 15.4. Khi nào cần workflow thay vì truy vấn tổng hợp?
+### 15.4. When Workflows Are Needed Instead of Query Aggregation
 
-Nếu người dùng cần tạo ra trạng thái mới qua nhiều service (đặt hàng, hoàn tiền, cấp quyền), việc gọi nhiều nguồn rồi tổng hợp dữ liệu không đủ. Cần application/workflow owner chịu trách nhiệm retry, idempotency, compensation và trạng thái nghiệp vụ. **Query-time graceful degradation** không được dùng để che thất bại của command.
+If the user creates new cross-service state (placing orders, issuing refunds, granting access), aggregating reads is insufficient. Use an application/workflow owner handling retries, idempotency, compensation, and business state. **Query-time graceful degradation** must never mask command failures.
 
-## 16. GraphQL và lỗi một phần
+## 16. GraphQL and Partial Errors
 
-GraphQL thường có khả năng trả **data và errors** trong cùng response cho lỗi field resolution. Điều này thuận lợi nhưng cũng dễ làm client nhầm null với “không có giá trị” nếu schema không thiết kế phù hợp.
+GraphQL can return both **`data` and `errors`** in one response for field-resolution failures. While convenient, poor schema design causes clients to confuse `null` with "no value."
 
-Ví dụ:
+Example:
 
 ~~~json
 {
   "data": {
     "product": {
       "id": "p-101",
-      "title": "Máy ảnh",
+      "title": "Camera",
       "price": null,
       "reviews": []
     }
@@ -711,51 +711,51 @@ Ví dụ:
 }
 ~~~
 
-Ở đây price=null vì lỗi resolver, khác với giá không tồn tại một cách hợp lệ. Cần định nghĩa nullability và error codes sao cho client hành xử đúng. Với trường non-null, cơ chế error propagation của GraphQL có thể khiến null lan lên parent; phải cân nhắc thiết kế schema để không làm sập toàn bộ query khi field optional lỗi.
+Here `price=null` reflects a resolver failure, distinct from validly having no price. Define nullability and error codes so clients react properly. With non-null fields, GraphQL error propagation bubbles nulls upward; design schemas carefully so optional field failures do not crash the entire query.
 
-### 16.1. DataLoader và N+1
+### 16.1. DataLoader and N+1
 
-Một query GraphQL lấy 50 đơn hàng và với mỗi đơn gọi Payments riêng sẽ tạo 50 downstream requests. Khi Payments chậm, fan-out có thể làm cả query timeout. Dùng batching, caching theo request hoặc read model phù hợp. Nhưng DataLoader không giải quyết bài toán partial totals và consistency nếu dữ liệu nền đã thiếu.
+A GraphQL query fetching 50 orders and calling Payments individually per order triggers 50 downstream calls. When Payments slows down, fan-out times out the query. Apply batching, per-request caching, or read models. Still, DataLoader cannot solve partial totals or missing-data consistency.
 
-### 16.2. Không lấy “HTTP 200” làm thước đo thành công duy nhất
+### 16.2. Do Not Rely on "HTTP 200" Alone
 
-Một GraphQL operation có thể trả HTTP 200 nhưng có errors cho các field thiết yếu. Monitoring phải ghi completion và critical-field error rate, không chỉ HTTP status.
+A GraphQL operation can return HTTP 200 while carrying errors on critical fields. Monitor completion and critical-field error rates, not HTTP status alone.
 
-### 16.3. Đừng dùng toàn bộ nullable schema để né lỗi
+### 16.3. Avoid Making Every Field Nullable to Hide Errors
 
-Để mọi field nullable khiến client phải đoán null là không có, không được phép xem hay lỗi hạ tầng. Có thể thêm typed result/status rõ khi dữ liệu thiếu có ý nghĩa đối với sản phẩm.
+Making everything nullable forces clients to guess whether `null` means absent, unauthorized, or infrastructure failure. Expose typed result/status wrappers where missing data carries product meaning.
 
-## 17. Bảo mật khi truy vấn liên dịch vụ bị thiếu
+## 17. Security When Cross-Service Queries Partially Fail
 
-### 17.1. Permission denied không phải nguồn không khả dụng
+### 17.1. Permission Denied Is Not Source Unavailable
 
-Nếu user không đủ quyền đọc Payment, aggregator không nên tự thử một account khác hoặc chuyển sang cache chung. Trạng thái có thể là FORBIDDEN/REDACTED theo contract. Public API có thể chọn không tiết lộ resource có tồn tại hay không, nhưng nội bộ phải phân loại đúng để không retry mù.
+If a user lacks permission to read Payment, the aggregator must not retry with a privileged service account or fall back to a shared cache. Return `FORBIDDEN`/`REDACTED` per contract. Public APIs may conceal whether a resource exists, while internal telemetry classifies it properly to avoid blind retries.
 
-### 17.2. Không để cache fallback rò tenant
+### 17.2. Prevent Cache Fallbacks from Leaking Tenants
 
-Nếu một BFF lưu OrderOverview theo orderId mà không phân biệt tenant/owner, khi nguồn trực tiếp lỗi nó có thể trả dữ liệu đã cache của người khác. Cache key và kiểm tra quyền phải áp dụng cả khi không gọi upstream.
+If a BFF caches `OrderOverview` solely by `orderId` without tenant/owner checks, a source failure could serve another user's cached order. Apply cache keys and authorization checks even when upstreams are skipped.
 
-### 17.3. Dữ liệu stale có thể chứa quyền cũ
+### 17.3. Stale Data Can Carry Stale Permissions
 
-Một quyền truy cập đã bị thu hồi nhưng projection chưa cập nhật là rủi ro. Trường dữ liệu phục vụ authorization phải có contract đủ mạnh; không lấy cached role/ownership quá hạn chỉ vì nguồn IAM không khả dụng.
+Revoked access not yet reflected in a projection poses a risk. Authorization fields need strong contracts; never rely on expired cached roles/ownership solely because IAM is unreachable.
 
-### 17.4. Phân quyền trên từng thành phần
+### 17.4. Per-Component Authorization
 
-Một response tổng hợp có thể chứa Catalog công khai, giá theo nhóm khách hàng, tồn kho nội bộ và lịch sử thanh toán nhạy cảm. Cần kiểm soát quyền theo field/section, không chỉ bảo vệ endpoint tổng hợp ở mức rộng.
+A composite response may mix public Catalog data, tier-specific Pricing, internal Inventory, and sensitive Payment history. Enforce field/section-level permissions rather than guarding only the outer endpoint broadly.
 
-### 17.5. Tránh lộ chi tiết hạ tầng trong thông báo lỗi
+### 17.5. Avoid Leaking Infrastructure Details in Error Messages
 
-Trong response có thể trả reasonCode ổn định như PRICE_TEMPORARILY_UNAVAILABLE. Log nội bộ giữ upstream name, status, traceId, timeout, attempt. Không đưa internal hostname, token, stack trace hoặc query database cho client.
+Return stable `reasonCode`s like `PRICE_TEMPORARILY_UNAVAILABLE` in payloads. Keep internal hostnames, tokens, stack traces, and database queries strictly in internal logs alongside `traceId`, status, timeout, and attempts.
 
-## 18. Ví dụ xuyên suốt: trang chi tiết đơn hàng
+## 18. Running Example: Order Detail Page
 
-Bối cảnh: người dùng mở trang chi tiết đơn. Hệ thống có ba nguồn:
+Context: a user opens the order detail page backed by three sources:
 
-- Orders: danh tính đơn, trạng thái và các dòng hàng.
-- Payments: thông tin khoản thanh toán.
-- Shipping: vị trí/tiến độ giao hàng.
+- Orders: order identity, status, and line items.
+- Payments: payment information.
+- Shipping: delivery location/progress.
 
-### 18.1. Hợp đồng yêu cầu
+### 18.1. Request Contract
 
 ~~~http
 GET /v1/orders/o-742/overview
@@ -763,7 +763,7 @@ Authorization: Bearer <token>
 Accept: application/json
 ~~~
 
-Giả sử Orders thành công, Payments timeout, Shipping thành công. Một response:
+Suppose Orders succeeds, Payments times out, and Shipping succeeds. One response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -797,43 +797,43 @@ Content-Type: application/json
 }
 ~~~
 
-Đây là hợp đồng minh họa cho màn hình **đọc thông tin**. Nó không xác nhận rằng đơn đã thanh toán thành công. Nút “Hoàn tiền” hoặc “Giao hàng” nếu tồn tại phải kiểm tra điều kiện tại domain command owner.
+This illustrates a contract for an **informational read screen**. It does not confirm the order was paid. Any "Refund" or "Ship" buttons must validate preconditions at the domain command owners.
 
-### 18.2. UI khi thiếu Payments
-
-~~~text
-Đơn hàng #o-742
-Trạng thái đơn: Đã xác nhận
-Giao hàng: Đang vận chuyển
-
-Thanh toán:
-[Chưa thể tải trạng thái thanh toán]
-Vui lòng thử làm mới sau.
-
-[Xem lại thanh toán]    [Liên hệ hỗ trợ]
-~~~
-
-Nếu dữ liệu payment thật sự EMPTY, UI có thể hiển thị “Chưa có giao dịch thanh toán” **chỉ khi Payments xác nhận**. Nếu Payments timeout, UI không được tự ghi “Chưa thanh toán”.
-
-### 18.3. Nếu Orders thất bại
-
-Orders là nguồn gốc của việc xác định resource và quyền. BFF có thể trả lỗi 503 hoặc trang lỗi tương ứng, không ghép ngẫu nhiên payment/shipping và tuyên bố tìm thấy đơn. Một số môi trường có read model đủ quyền và dữ liệu được phê duyệt cho failover, nhưng đó phải là **thiết kế riêng**, không phải fallback tự phát.
-
-### 18.4. Nếu Shipping có bản ghi cũ
-
-BFF có thể hiển thị “Cập nhật lúc 15:30” với nhãn “Thông tin có thể chậm” nếu chính sách cho phép. Nhưng nếu đang quyết định “đơn đã được giao để giải ngân tiền”, hệ thống phải sử dụng nguồn và điều kiện có thẩm quyền, không dùng dữ liệu UI stale.
-
-## 19. Ví dụ thứ hai: dashboard tổng doanh thu nhiều vùng
-
-Giả sử Dashboard gọi ba nguồn RegionA, RegionB, RegionC để tính doanh thu.
+### 18.2. UI When Payments Is Missing
 
 ~~~text
-                    +-- RegionA: 400 triệu --+
-Dashboard Query ----+-- RegionB: 300 triệu --+--> Aggregator
-                    +-- RegionC: timeout ----+
+Order #o-742
+Order status: Confirmed
+Shipping: In transit
+
+Payment:
+[Unable to load payment status]
+Please try refreshing later.
+
+[Recheck payment]    [Contact support]
 ~~~
 
-Nếu yêu cầu là **thông tin tham khảo theo vùng**, có thể trả:
+If payment data is genuinely `EMPTY`, the UI may say "No payment transaction yet" **only when Payments confirms it**. When Payments times out, the UI must never print "Unpaid."
+
+### 18.3. If Orders Fails
+
+Orders owns resource identity and authorization. The BFF returns 503 or an error page—never stitch orphaned payment/shipping records and claim the order was found. Some systems provide an explicitly authorized failover read model, which must be an **intentional design**, not an ad-hoc fallback.
+
+### 18.4. If Shipping Has Stale Records
+
+The BFF may display "Updated at 15:30" with a "May be delayed" badge if policy permits. Yet for deciding "order delivered to release payout," use authoritative sources and checks—never stale UI data.
+
+## 19. Second Example: Multi-Region Revenue Dashboard
+
+Suppose a Dashboard queries RegionA, RegionB, and RegionC for revenue.
+
+~~~text
+                    +-- RegionA: 400M --+
+Dashboard Query ----+-- RegionB: 300M --+--> Aggregator
+                    +-- RegionC: timeout+
+~~~
+
+If meant for **regional informational reference**, you can return:
 
 ~~~json
 {
@@ -849,19 +849,19 @@ Nếu yêu cầu là **thông tin tham khảo theo vùng**, có thể trả:
 }
 ~~~
 
-Nếu báo cáo dùng để **khóa sổ tài chính**, có thể phải từ chối xuất báo cáo hoàn chỉnh và giữ job ở trạng thái FAILED/PENDING_RECONCILIATION cho tới khi đủ dữ liệu. Cùng một lỗi nguồn nhưng chính sách phản hồi phụ thuộc mục đích sử dụng.
+If used for **financial period closing**, refuse to finalize the report and leave the job in `FAILED`/`PENDING_RECONCILIATION` until all data arrives. The same source failure yields different policies depending on business purpose.
 
-### 19.1. Không cộng tiền khác currency
+### 19.1. Do Not Sum Differing Currencies
 
-Nếu RegionB trả USD còn A trả VND, không thể cộng số trực tiếp. Khi một nguồn tỷ giá không khả dụng, có thể phải trả tổng theo từng currency hoặc báo không đủ dữ liệu. Lỗi không chỉ nằm ở endpoint timeout; **schema/đơn vị** cũng là điều kiện hợp lệ.
+If RegionB returns USD and A returns VND, raw numbers cannot be summed. When FX rates are unavailable, return per-currency subtotals or declare insufficient data. Failures extend beyond HTTP timeouts—**schema/unit mismatches** are validity errors too.
 
-### 19.2. Không đánh đồng thiếu vùng với zero sales
+### 19.2. Do Not Equate Missing Regions with Zero Sales
 
-Trong dashboard, số 0 có nghĩa “đã đo được và không có doanh thu”. UNAVAILABLE có nghĩa “không biết”. Đây là sự khác biệt sống còn đối với cảnh báo kinh doanh.
+In dashboards, `0` means "measured zero revenue." `UNAVAILABLE` means "unknown." Confusing the two corrupts business alerts.
 
-## 20. Ví dụ Java: phân loại kết quả nguồn thay vì nuốt exception
+## 20. Java Example: Classifying Source Outcomes Instead of Swallowing Exceptions
 
-### 20.1. Định nghĩa SourceResult
+### 20.1. Defining `SourceResult`
 
 ~~~java
 public sealed interface SourceResult<T>
@@ -879,9 +879,9 @@ public sealed interface SourceResult<T>
 }
 ~~~
 
-Dạng trên minh họa ba trạng thái chính. Hệ thống thật có thể cần NotFound, Forbidden, Invalid và Stale; dùng generic/record theo phiên bản Java phù hợp.
+This illustrates three core states. Real systems may add `NotFound`, `Forbidden`, `Invalid`, and `Stale` using generics/records matching the Java version.
 
-### 20.2. Adapter phân loại lỗi
+### 20.2. Error-Classifying Adapter
 
 ~~~java
 public final class PricingAdapter {
@@ -891,7 +891,7 @@ public final class PricingAdapter {
         try {
             Price price = client.fetchPrice(productId);
             if (price == null) {
-                // Chỉ dùng Empty nếu contract thật sự định nghĩa như vậy.
+                // Use Empty only if the contract explicitly defines null that way.
                 return new SourceResult.Empty<>(Instant.now());
             }
             return new SourceResult.Available<>(
@@ -909,9 +909,9 @@ public final class PricingAdapter {
 }
 ~~~
 
-Không bắt Exception chung để mọi lỗi đều được coi là timeout; lỗi mapping/schema/authorization phải được phân loại riêng. Adapter cần thực hiện connection timeout, read timeout, authentication và tracing ở tầng infrastructure.
+Never catch generic `Exception` and label every fault a timeout; classify mapping, schema, and authorization failures separately. The adapter handles connect timeouts, read timeouts, authentication, and tracing at the infrastructure layer.
 
-### 20.3. Composer có quy tắc nhất quán
+### 20.3. Consistent Composer Rules
 
 ~~~java
 public final class ProductPageComposer {
@@ -946,9 +946,9 @@ public final class ProductPageComposer {
 }
 ~~~
 
-**Lưu ý:** các type và method hỗ trợ là pseudo-code, không phải source hoàn chỉnh có thể biên dịch độc lập. Ngay cả khi price và availability trả AVAILABLE, thao tác checkout vẫn cần kiểm tra lại invariant tại domain command owner. Không dùng kết quả đọc BFF như giấy phép mua hàng không cần xác thực.
+**Note:** helper types and methods are pseudocode, not standalone compilable code. Even when price and availability return `AVAILABLE`, checkout still re-verifies invariants at the domain command owner. Never treat a BFF read as an unverified purchase authorization.
 
-### 20.4. Dùng CompletableFuture cho các nguồn độc lập
+### 20.4. `CompletableFuture` for Independent Sources
 
 ~~~java
 var catalogFuture = fetchAsync(() -> catalog.readProduct(id));
@@ -971,54 +971,52 @@ var suggestions = resultOrUnavailable(recommendationsFuture);
 return composer.compose(product, price, stock, suggestions);
 ~~~
 
-Đây là pseudo-code mô tả ý tưởng. Một triển khai Java thật cần thread pool phù hợp, deadline propagation, cancellation semantics, xử lý exception, context propagation, giới hạn concurrency và policy khi có nguồn timeout. Không tự tạo thread vô hạn trên mỗi HTTP request.
+This pseudocode outlines the idea. Real Java implementations need bounded thread pools, deadline propagation, cancellation semantics, exception handling, context propagation, concurrency limits, and timeout policies. Never spawn unbounded threads per HTTP request.
 
-### 20.5. Request scope context
+### 20.5. Request-Scoped Context
 
-Mỗi thao tác tổng hợp cần correlation ID, tenant, user identity, deadline và request metadata có kiểm soát. Khi chạy async tasks, đừng để security context và trace context bị mất hoặc dùng nhầm giữa các request do thread reuse. Không truyền raw token vào log.
+Each composition operation needs correlation ID, tenant, user identity, deadline, and controlled request metadata. Across async tasks, ensure security and trace contexts are never dropped or leaked across reused threads. Never write raw tokens to logs.
 
-## 21. Thiết kế theo domain: fail open hay fail closed?
+## 21. Domain-Driven Design: Fail Open or Fail Closed?
 
-“Fail open” và “fail closed” không phải lựa chọn toàn cục. Chúng phụ thuộc việc hệ thống đang **đọc để hiển thị** hay **quyết định quyền/hành động**.
+"Fail open" and "fail closed" are not global switches. They depend on whether the system is **reading for display** or **authorizing actions/permissions**.
 
-### 21.1. Hiển thị gợi ý sản phẩm
+### 21.1. Displaying Product Recommendations
 
-Khi Recommendations lỗi, fail open cho trang chính: trả sản phẩm đầy đủ và ẩn gợi ý. Không có nguy cơ đáng kể đối với bất biến nghiệp vụ.
+When Recommendations fails, fail open for the main page: return complete product details and hide suggestions without endangering business invariants.
 
-### 21.2. Bán sản phẩm với tình trạng kho chưa biết
+### 21.2. Selling Products with Unknown Stock
 
-Khi Inventory lỗi, có thể cho phép người dùng xem thông tin, nhưng không nên cho phép checkout theo giả định “chắc còn hàng”. Có thể đưa vào giỏ với nhãn chưa kiểm tra, tùy business policy; khi đặt đơn, hệ thống phải xác nhận tại owner.
+When Inventory fails, users may view product info, yet should not check out assuming "must be in stock." Adding to cart marked unchecked may suit policy; upon submitting the order, the owner must verify stock.
 
-### 21.3. Kiểm soát gian lận
+### 21.3. Fraud Controls
 
-Nếu fraud scoring là điều kiện bắt buộc, mất nguồn có thể yêu cầu chặn/giữ giao dịch để xem xét thay vì “cho qua”. Nếu hệ thống có chính sách giới hạn rủi ro và fallback được phê duyệt, phải nêu rõ loại giao dịch, hạn mức, audit và người chịu trách nhiệm.
+If fraud scoring is mandatory, losing the source requires blocking or holding the transaction for review rather than passing it through. If an approved risk-capped fallback exists, specify transaction types, limits, auditing, and ownership.
 
-### 21.4. Bảo mật và quyền truy cập
+### 21.4. Security and Access Control
 
-Khi authorization source không sẵn sàng, không tự cấp quyền dựa trên việc người dùng đã đăng nhập. Có thể dùng quyền được cache theo chính sách có cam kết mạnh và thời hạn ngắn nếu hệ thống cho phép, nhưng không xem đó là default.
+When the authorization source is down, never grant permissions merely because the user is authenticated. Short-lived cached permissions may apply only under explicit, high-assurance policy—never as a careless default.
 
-### 21.5. Khác nhau giữa UX fallback và business fallback
+### 21.5. UX Fallback vs. Business Fallback
 
-Một UI có thể hiển thị “thông tin tạm thời chưa tải được” để không bỏ trống trang, nhưng business command phải dựa trên kết quả có thẩm quyền. Đây là nguyên tắc ngăn graceful degradation biến thành hành vi kinh doanh sai.
+A UI can say "temporarily unable to load info" instead of leaving a blank page, whereas business commands must rely on authoritative checks. This boundary prevents graceful degradation from causing invalid business behavior.
 
-## 22. Chuyển từ fan-out đồng bộ sang read model
+## 22. Moving from Synchronous Fan-Out to a Read Model
 
-Nếu một màn hình truy vấn 12 service và thường xuyên bị partial failure, có thể cần thay đổi kiến trúc thay vì tăng timeout mãi.
+If a screen queries 12 services and suffers frequent partial failures, rethink the architecture instead of perpetually raising timeouts.
 
-### 22.1. Trước khi tạo read model
+### 22.1. Questions Before Building a Read Model
 
-Hỏi:
+- How many sources are truly required for the use case?
+- Can read APIs be consolidated inside the owning bounded context?
+- Can calls run in parallel or batches?
+- Which sources have valid caches?
+- Do multiple screens genuinely share the same read shape?
+- Can parts be pre-materialized via events/CDC?
+- How much staleness is acceptable?
+- Can completeness be tracked via versions or watermarks?
 
-- Có bao nhiêu nguồn thực sự cần cho một use case?
-- Có thể gom các API đọc trong bounded context owner không?
-- Có thể gọi song song/batch không?
-- Nguồn nào có cache hợp lệ?
-- Nhiều màn hình có thật sự dùng cùng mô hình dữ liệu?
-- Một số dữ liệu có thể được tạo sẵn qua event/CDC không?
-- Mức stale cho phép là bao lâu?
-- Có thể định nghĩa tính đầy đủ qua version hoặc watermark không?
-
-### 22.2. Read model từ sự kiện
+### 22.2. Event-Driven Read Model
 
 ~~~text
 OrderCreated / OrderUpdated ----+
@@ -1030,19 +1028,19 @@ ShipmentCreated / Delivered ----+
 User --> Overview Query ------------------------------+
 ~~~
 
-Read model cho phép một query latency thấp và tránh fan-out runtime. Nhưng khi event pipeline trễ hoặc mất:
+Read models deliver low query latency without runtime fan-out. Yet when event pipelines lag or drop messages:
 
-- Projection có thể thiếu phần Payment hoặc Shipping.
-- Sự kiện có thể lặp hoặc đến sai thứ tự.
-- Replay phải chịu được schema cũ và side effect.
-- Retention có thể không đủ để xây từ đầu.
-- Phải có cơ chế rebuild, checkpoint và đối soát.
+- Projections may lack Payment or Shipping updates.
+- Events may duplicate or arrive out of order.
+- Replays must tolerate old schemas and avoid side effects.
+- Retention may not cover full history from scratch.
+- Rebuilds, checkpoints, and reconciliation are mandatory.
 
-Một read model không tự động luôn đầy đủ; chỉ chuyển nơi giải quyết partial failure từ request time sang projection pipeline.
+A read model is not automatically complete; it shifts partial-failure handling from request time to the projection pipeline.
 
-### 22.3. Watermark và completeness
+### 22.3. Watermarks and Completeness
 
-Có thể theo dõi watermark riêng cho từng nguồn:
+Track independent watermarks per source:
 
 ~~~json
 {
@@ -1056,20 +1054,20 @@ Có thể theo dõi watermark riêng cho từng nguồn:
 }
 ~~~
 
-Cần xác định watermark có nghĩa chính xác gì; không coi ba timestamp đơn giản là bằng chứng transactionally consistent snapshot. Với stream nhiều partition, cần chiến lược theo dõi tiến độ đủ cho từng partition/nguồn.
+Define exactly what watermarks signify; never treat three timestamps as proof of a transactionally consistent snapshot. Multi-partition streams require partition-level progress tracking.
 
-## 23. Thiết kế API xử lý kết quả thiếu và bất biến payload
+## 23. Designing APIs for Missing Results and Payload Invariants
 
-### 23.1. Mô hình câu trả lời có metadata
+### 23.1. Metadata-Enriched Response Model
 
-Một hướng triển khai:
+One implementation style:
 
 ~~~json
 {
   "data": {
     "customer": {
       "id": "c-1",
-      "displayName": "Nguyễn A"
+      "displayName": "Nguyen A"
     },
     "recentOrders": {
       "items": [],
@@ -1084,11 +1082,11 @@ Một hướng triển khai:
 }
 ~~~
 
-Giá trị items=[] khi status=UNAVAILABLE không được UI dùng để kết luận “khách không có đơn hàng”. Tốt hơn có thể chọn items=null ở trạng thái không xác định; quan trọng là contract rõ, client không phải suy đoán.
+When `items=[]` and `status=UNAVAILABLE`, the UI must never assume "customer has no orders." Returning `items=null` for unknown states can be even clearer; what matters is an unambiguous contract so clients do not guess.
 
-### 23.2. Partial sources với chỉ báo độc lập
+### 23.2. Independent Per-Section Indicators
 
-Có thể dùng:
+Example:
 
 ~~~json
 {
@@ -1106,46 +1104,46 @@ Có thể dùng:
 }
 ~~~
 
-Mô hình này ít nhầm hơn khi có nhiều phần độc lập. Đổi lại payload dài hơn và frontend cần map trạng thái rõ.
+This reduces confusion across independent sections at the cost of slightly longer payloads and explicit frontend state mapping.
 
-### 23.3. Schema evolution
+### 23.3. Schema Evolution
 
-Khi thêm một nguồn mới, phải quyết định nó optional hay required. Nếu một client cũ không hiểu trường mới, completeness của toàn response có thể thay đổi theo cách khó lường. Nên version hóa hợp đồng hoặc giữ semantics tương thích, test consumer và phân loại từng section.
+When adding a new source, decide whether it is optional or required. If older clients ignore new fields, overall completeness semantics may shift unexpectedly. Version contracts or preserve compatibility, test consumers, and classify each section.
 
-### 23.4. Error code và retry hint
+### 23.4. Error Codes and Retry Hints
 
-Error code cần ổn định hơn câu message tự do; client dựa vào code để hiển thị hoặc retry. Retryable=true là gợi ý dựa trên loại lỗi; vẫn cần giới hạn số lần, backoff và quyền người dùng chủ động thử lại. Không gửi internal exception class như public error code.
+Use stable error codes rather than free-form strings so clients can localize displays or decide retries. `retryable=true` hints at fault class while still requiring retry caps, backoff, and manual user retry. Never expose internal exception class names as public error codes.
 
-## 24. Observability: đo kết quả dùng được, không chỉ HTTP 200
+## 24. Observability: Measure Usable Outcomes, Not Just HTTP 200
 
-### 24.1. Metric của API tổng hợp
+### 24.1. Composite API Metrics
 
 - Request count, p50/p95/p99 latency, 4xx/5xx.
-- Tỷ lệ **COMPLETE/PARTIAL/UNAVAILABLE** theo endpoint/use case.
-- Tỷ lệ thiếu từng section: pricing, inventory, recommendations.
-- Tỷ lệ response dùng stale cache và phân phối tuổi dữ liệu.
-- Tỷ lệ bị disable business action do nguồn critical lỗi.
-- Fan-out call count, concurrency và connection pool saturation.
-- Tổng số attempt downstream, retry amplification ratio.
-- Số request kết thúc sau deadline hoặc hủy giữa chừng.
+- **`COMPLETE`/`PARTIAL`/`UNAVAILABLE` rates** per endpoint/use case.
+- Missing-section rates for pricing, inventory, and recommendations.
+- Stale-cache response rates and data-age distributions.
+- Business-action disabled rates due to critical source faults.
+- Fan-out call counts, concurrency, and connection pool saturation.
+- Total downstream attempts and retry amplification ratios.
+- Requests terminated by deadline or client cancellation.
 
-### 24.2. Metric theo nguồn
+### 24.2. Per-Source Metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Upstream p50/p95/p99 | Phân phối latency của nguồn |
-| Timeout rate | Bao nhiêu call vượt deadline |
-| 5xx rate / error code | Nguồn lỗi hạ tầng |
-| Circuit breaker state | Đang chặn request hay đang thử phục hồi |
-| Cache hit rate / stale rate | Tỷ lệ phải gọi nguồn và dữ liệu cũ |
-| Bulkhead rejection rate | Có vượt giới hạn concurrency không |
-| Data validation errors | Dữ liệu trả về sai schema/semantics |
-| Projection lag | Độ chậm read model so với sự kiện |
-| Reconciliation mismatches | Sự khác biệt với source of truth |
+| Upstream p50/p95/p99 | Source latency distribution |
+| Timeout rate | Calls exceeding deadlines |
+| 5xx rate / error codes | Source infrastructure failures |
+| Circuit breaker state | Whether calls are blocked or probing recovery |
+| Cache hit / stale rates | Upstream bypass and stale exposure |
+| Bulkhead rejection rate | Concurrency limit saturation |
+| Data validation errors | Schema/semantic contract violations |
+| Projection lag | Read-model delay behind events |
+| Reconciliation mismatches | Drift from authoritative sources |
 
-### 24.3. Log và tracing
+### 24.3. Logs and Traces
 
-Một trace có thể gồm:
+An illustrative trace:
 
 ~~~text
 GET /orders/o-742/overview (requestId=req-519)
@@ -1157,265 +1155,265 @@ GET /orders/o-742/overview (requestId=req-519)
  +--> compose PARTIAL  -> 200
 ~~~
 
-Log nên ghi logical source, error code, retry attempts, deadline còn lại và completeness. Không log chi tiết payment card, credential hoặc PII không cần thiết.
+Log logical source, error code, retry attempts, remaining deadline, and completeness. Never log card details, credentials, or unnecessary PII.
 
-### 24.4. Cảnh báo dựa trên trải nghiệm
+### 24.4. Experience-Based Alerting
 
-Một endpoint có 99,9% HTTP 200 nhưng 40% responses ở trạng thái PARTIAL do Pricing lỗi vẫn là một sự cố. Alert nên dựa trên tỷ lệ kết quả thiếu critical fields và số người dùng bị ảnh hưởng, không chỉ HTTP 5xx.
+An endpoint with 99.9% HTTP 200 where 40% of responses are `PARTIAL` due to Pricing failures is still an outage. Alert on missing critical fields and impacted users, not HTTP 5xx alone.
 
-### 24.5. SLO ví dụ
+### 24.5. Illustrative SLOs
 
-Các mục tiêu minh họa cần được kiểm chứng theo sản phẩm:
+Product-specific targets requiring validation:
 
-- 99% product detail requests có Catalog đầy đủ.
-- 99% checkout preview requests có thông tin giá được xác minh trong latency budget.
-- Không quá 2% product details thiếu Recommendations trong thời gian bình thường.
-- 95% order overview requests trả đầy đủ các phần quan trọng dưới 500 ms.
-- Stale data hiển thị chỉ trong khoảng freshness policy cho phép.
+- 99% of product detail requests include complete Catalog data.
+- 99% of checkout preview requests obtain verified pricing within the latency budget.
+- Under 2% of product details miss Recommendations under normal load.
+- 95% of order overview requests return all critical sections under 500 ms.
+- Stale data stays within freshness policy bounds.
 
-Một SLO “latency rất nhanh” không đủ khi tốc độ cao đạt được bằng cách bỏ qua nguồn dữ liệu quan trọng.
+A "super-fast latency" SLO is meaningless if speed is achieved by dropping critical sources.
 
-## 25. Testing theo ma trận lỗi
+## 25. Failure-Matrix Testing
 
-### 25.1. Đừng chỉ test happy path
+### 25.1. Do Not Test Only the Happy Path
 
-Cần có bộ test cho:
+Test:
 
-1. Tất cả nguồn trả Available.
-2. Optional source timeout.
-3. Critical source timeout.
-4. Nguồn trả Empty hợp lệ.
-5. Nguồn trả NotFound.
-6. Nguồn trả 403.
-7. Dữ liệu trả về sai schema.
-8. Stale cache nằm trong giới hạn.
-9. Stale cache vượt giới hạn.
-10. Hai nguồn trả dữ liệu mâu thuẫn.
-11. Hai upstream cùng lỗi.
-12. Toàn bộ deadline request sắp hết.
-13. Một nguồn phục hồi sau circuit open.
-14. Retry dẫn tới duplicate response/attempt.
-15. Partial pagination và missing shard.
-16. Client cũ nhận response có thêm section.
-17. Tenant A yêu cầu dữ liệu của tenant B.
-18. Read model trễ hoặc không cập nhật.
-19. Một nguồn trả kết quả rất chậm nhưng không lỗi.
-20. Cache stampede khi một key phổ biến hết hạn.
+1. All sources return `Available`.
+2. Optional source times out.
+3. Critical source times out.
+4. Source returns valid `Empty`.
+5. Source returns `NotFound`.
+6. Source returns 403.
+7. Source returns invalid schema.
+8. Stale cache within bounds.
+9. Stale cache past bounds.
+10. Two sources return conflicting data.
+11. Two upstreams fail simultaneously.
+12. Overall request deadline approaches zero.
+13. Source recovers after circuit breaker opens.
+14. Retries cause duplicate responses/attempts.
+15. Partial pagination and missing shards.
+16. Older client receives a response with an added section.
+17. Tenant A requests tenant B's data.
+18. Read model lags or stalls.
+19. Source responds very slowly without erroring.
+20. Cache stampede on popular key expiration.
 
-### 25.2. Contract tests
+### 25.2. Contract Tests
 
-Các dịch vụ nguồn phải có contract ổn định: NotFound, Empty, Forbidden, Retryable, timestamps, units và schema. Nếu adapter của BFF mong 404 là “không có giá” nhưng Pricing đổi semantics thành 204 hoặc body rỗng, rất dễ làm UI sai. Test contract giúp phát hiện thay đổi trước deploy.
+Source contracts must stabilize `NotFound`, `Empty`, `Forbidden`, `Retryable`, timestamps, units, and schemas. If the BFF expects 404 for "no price" while Pricing switches to 204 or empty body, UI behavior breaks easily. Contract tests catch drift pre-deploy.
 
-### 25.3. Fault injection
+### 25.3. Fault Injection
 
-Có thể dùng test doubles hoặc môi trường staging có kiểm soát để tiêm timeout, 503, delayed response và corrupted payload. Không nên thử phá một dependency quan trọng trên production khi chưa có phạm vi, runbook và phương án rollback.
+Use test doubles or controlled staging environments to inject timeouts, 503s, delays, and corrupted payloads. Never break a critical production dependency without tight blast-radius controls, runbooks, and rollback plans.
 
-### 25.4. Property-based/contract invariants
+### 25.4. Property-Based / Contract Invariants
 
-Một số bất biến kiểm thử tốt:
+Strong test invariants:
 
-- Nếu Pricing không AVAILABLE, canCheckout không được true chỉ vì Catalog vẫn khỏe.
-- Nếu source status UNAVAILABLE, không diễn giải empty list là “không có bản ghi”.
-- Nếu partialTotal=true, response không được mang nhãn overallTotalFinal.
-- Nếu cache age vượt maxAge, source không được trả AVAILABLE_FRESH.
-- Nếu unauthorized, không được fallback cache để lộ resource.
-- Một source có status INVALID không được tham gia tổng hợp tiền.
+- If Pricing is not `AVAILABLE`, `canCheckout` must never be true simply because Catalog succeeded.
+- If source status is `UNAVAILABLE`, never interpret an empty list as "no records exist."
+- If `partialTotal=true`, the response must never bear an `overallTotalFinal` label.
+- If cache age exceeds `maxAge`, never return `AVAILABLE_FRESH`.
+- If unauthorized, never fall back to cache and leak the resource.
+- An `INVALID` source must never contribute to monetary sums.
 
-Đây là những điều kiện có thể kiểm tra tự động, không phụ thuộc một tập dữ liệu cụ thể.
+These invariants can be verified automatically regardless of specific datasets.
 
-## 26. Kế hoạch xử lý sự cố nguồn không khả dụng
+## 26. Incident Response Plan for Unavailable Sources
 
-Một runbook thực tế nên có:
+A practical runbook covers:
 
-### Bước 1: Phân loại mức độ ảnh hưởng
+### Step 1: Triage Blast Radius
 
-- Nguồn nào đang lỗi?
-- Các use case phụ thuộc vào nó có critical hay optional?
-- Có bao nhiêu request/tenant/user bị ảnh hưởng?
-- API trả partial hay lỗi hoàn toàn?
-- Có dữ liệu stale đang được dùng quá ngưỡng không?
-- Có nguy cơ business action đã thực thi sai không?
+- Which source is failing?
+- Are dependent use cases critical or optional?
+- How many requests/tenants/users are impacted?
+- Are APIs degrading partially or failing completely?
+- Is stale data exceeding permitted thresholds?
+- Might business actions have executed erroneously?
 
-### Bước 2: Ổn định đường gọi
+### Step 2: Stabilize the Call Path
 
-- Giới hạn retry và request fan-out.
-- Bật/điều chỉnh circuit breaker theo policy đã kiểm thử.
-- Điều chỉnh concurrency hoặc load shedding nếu backend bão hòa.
-- Cô lập tính năng tùy chọn khi có thể.
-- Tránh cache stampede và flood upstream.
-- Nếu cần, tắt tạm các thao tác không thể xác nhận an toàn.
+- Tighten retry limits and request fan-out.
+- Enable/tune circuit breakers per tested policy.
+- Throttle concurrency or shed load if backends saturate.
+- Shed optional features where possible.
+- Prevent cache stampedes and upstream floods.
+- Temporarily disable unsafe unverified operations if needed.
 
-### Bước 3: Xác minh sự thật nghiệp vụ
+### Step 3: Verify Business Truth
 
-- Kiểm tra tình trạng nguồn có thẩm quyền.
-- Đối chiếu dữ liệu đã hiển thị/đã tạo và các command quan trọng.
-- Xác định có quyết định nào dựa trên partial/stale gây sai không.
-- Nếu có, kích hoạt quy trình khắc phục nghiệp vụ và audit theo owner.
+- Check authoritative source health.
+- Audit displayed/created records and critical commands.
+- Identify any decisions misled by partial/stale data.
+- Trigger business remediation and owner-led audits if needed.
 
-### Bước 4: Khôi phục có kiểm soát
+### Step 4: Controlled Recovery
 
-- Khi nguồn hồi phục, giảm circuit open và retry theo cơ chế thử giới hạn.
-- Theo dõi liệu backlog/caches/projections có được làm mới không.
-- Tránh cho toàn bộ request refresh cùng lúc.
-- Kiểm tra completeness và freshness trước khi tuyên bố hết sự cố.
+- As the source recovers, let breakers probe gradually via half-open limits.
+- Watch backlogs, caches, and projections refresh.
+- Prevent all clients from refreshing simultaneously.
+- Confirm completeness and freshness before declaring recovery.
 
-### Bước 5: Hậu kiểm
+### Step 5: Postmortem
 
-- Điều gì khiến lỗi lan rộng?
-- Response có che giấu UNKNOWN thành một giá trị hợp lệ không?
-- Alert có phát hiện tỷ lệ PARTIAL không?
-- Deadline/retry/circuit policy có gây quá tải?
-- Cần thay fan-out runtime bằng read model hoặc tối ưu domain API không?
+- What allowed the failure to propagate?
+- Did responses mask `UNKNOWN` as valid values?
+- Did alerts catch elevated `PARTIAL` rates?
+- Did deadlines/retries/breakers aggravate overload?
+- Should runtime fan-out move to a read model or optimized domain API?
 
-## 27. Những anti-pattern phổ biến
+## 27. Common Anti-Patterns
 
-| Anti-pattern | Hậu quả | Thiết kế phù hợp hơn |
+| Anti-Pattern | Consequence | Better Design |
 | --- | --- | --- |
-| Catch all rồi trả null/0/false | Dữ liệu lỗi thành kết luận hợp lệ | Typed result có trạng thái |
-| Bất kỳ nguồn nào lỗi thì mọi trang đều 500 | Mất toàn bộ trải nghiệm dù phần phụ trợ lỗi | Phân loại critical/optional |
-| Mọi nguồn lỗi đều trả 200 “thành công” | Monitoring và UI không nhận ra sự cố | Completeness/error code rõ |
-| Coi timeout là NotFound | Resource tồn tại bị ẩn hoặc xử lý sai | Phân biệt 404 xác thực với unavailable |
-| Hiển thị tổng của phần đã biết như tổng toàn bộ | Dashboard sai và quyết định sai | Partial total/scope và unknown |
-| Trả cache stale vô hạn | Dữ liệu cũ gây quyết định sai | Freshness budget và fallback policy |
-| Chỉ kiểm tra quyền ở truy vấn live, không ở cache | Lộ dữ liệu giữa tenant/user | Authorization trên mọi đường trả dữ liệu |
-| Retry mọi lỗi liên tục | Thêm tải, tăng latency, retry storm | Retry budget và phân loại lỗi |
-| Nối tiếp tất cả upstream calls | Tail latency lớn và lỗi lan | Parallel/batch khi độc lập |
-| Tạo hàng trăm call cho một page | N+1 và fan-out explosion | Read model/batch API/pagination |
-| Dùng một timeout rất dài | Giữ connection/thread, UX treo | Deadline end-to-end |
-| Dùng 206 cho mọi partial payload | Sai kỳ vọng giao thức | Contract có completeness rõ |
-| Chỉ đo HTTP error rate | Không thấy core data bị thiếu | Metrics về completeness và stale |
-| Join inner rồi bỏ bản ghi thiếu | Mất dòng dữ liệu khỏi báo cáo | Left join có status hoặc fail |
-| Để BFF quyết định business invariant | Logic trùng, thiếu source of truth | Domain/application owner |
-| Read model không có watermark | Không biết dữ liệu còn thiếu | Lag/freshness/completeness metadata |
-| Không có chủ sở hữu lỗi từng section | Incident không ai xử lý | Owner, SLO, runbook và escalation |
-| Test chỉ happy path | Lỗi partial gây hậu quả mới biết | Failure matrix, contract, fault injection |
+| Catch-all returning `null`/0/`false` | Errors become valid conclusions | Typed results with explicit status |
+| Any source failure returns 500 everywhere | Total outage from auxiliary failures | Classify critical vs. optional |
+| Every source failure returns 200 "success" | Monitoring and UI miss outages | Explicit completeness/error codes |
+| Treating timeouts as `NotFound` | Existing entities hidden or misprocessed | Distinguish verified 404 from `Unavailable` |
+| Showing known subtotal as global total | Corrupted dashboards and decisions | Explicit partial scope and unknown total |
+| Serving stale cache indefinitely | Stale facts drive bad decisions | Freshness budgets and fallback policies |
+| Checking auth only on live reads, not cache | Cross-tenant/user data leaks | Enforce auth on every return path |
+| Retrying every failure continuously | Extra load, higher latency, retry storms | Retry budgets and error classification |
+| Chaining all upstream calls sequentially | High tail latency and cascading faults | Parallelize/batch independent calls |
+| Hundreds of calls per page | N+1 and fan-out explosion | Read models, batch APIs, pagination |
+| Overly long single timeouts | Blocked connections/threads, hung UX | End-to-end deadlines |
+| Using 206 for all partial payloads | Violates HTTP range semantics | Contracts with explicit completeness |
+| Measuring only HTTP error rates | Misses missing core data | Track completeness and staleness metrics |
+| Inner joins dropping missing records | Silently loses report rows | Left joins with status or fail-fast |
+| Letting BFF enforce business invariants | Duplicated logic, no source of truth | Keep in domain/application owners |
+| Read models without watermarks | Invisible missing data | Lag, freshness, and completeness metadata |
+| No per-section failure ownership | Unowned incidents | Assign owners, SLOs, runbooks, escalation |
+| Testing only happy paths | Partial failures discovered in production | Failure matrices, contracts, fault injection |
 
-## 28. Bài tập thực hành A — trang sản phẩm đa nguồn
+## 28. Practice Exercise A — Multi-Source Product Page
 
-**Bối cảnh:** BFF gọi Catalog, Pricing, Inventory, Reviews và Recommendations. Catalog trả sau 60 ms, Pricing timeout ở 250 ms, Inventory trả “UNKNOWN” sau 120 ms, Reviews thành công, Recommendations 503.
+**Context:** BFF calls Catalog, Pricing, Inventory, Reviews, and Recommendations. Catalog replies in 60 ms, Pricing times out at 250 ms, Inventory returns `"UNKNOWN"` after 120 ms, Reviews succeeds, and Recommendations returns 503.
 
-Hãy thiết kế:
+Design:
 
-1. Một dependency matrix cho trang chi tiết và nút mua.
-2. Response JSON đầy đủ gồm data, status từng section và completeness.
-3. HTTP status cho trang thông tin và cho endpoint tính quote trước checkout.
-4. UI message khi Pricing timeout, không bịa giá hoặc tồn kho.
-5. Deadline 400 ms và timeout budget cho các dependency.
-6. Chính sách retry nếu Pricing có lỗi 503 tạm thời.
-7. Tính năng nào có thể cache stale và giới hạn freshness.
-8. Metric/alert phân biệt Pricing critical với Recommendations optional.
-9. Hai test cases ngăn việc hiển thị “hết hàng” khi Inventory lỗi.
-10. Phương án giảm fan-out nếu page đang gọi 20 service.
+1. A dependency matrix for the detail view and the buy button.
+2. Full JSON response with data, per-section statuses, and completeness.
+3. HTTP statuses for the informational page and for the pre-checkout quote endpoint.
+4. UI copy when Pricing times out without fabricating prices or stock.
+5. A 400 ms deadline with per-dependency timeout budgets.
+6. A retry policy if Pricing returns transient 503s.
+7. Which parts may use stale caches and their freshness bounds.
+8. Metrics/alerts distinguishing critical Pricing from optional Recommendations.
+9. Two test cases preventing "out of stock" display when Inventory fails.
+10. Ways to reduce fan-out if the page calls 20 services.
 
-**Gợi ý phân tích:** Catalog và Reviews có thể hiển thị; giá và tồn kho phải được đánh dấu chưa xác nhận, nút checkout bị khóa hoặc chuyển sang kiểm tra lại theo policy. Recommendations có thể ẩn. Request phục vụ trang có thể dùng partial 200; command thực hiện mua phải xác nhận điều kiện trong domain owner. Bất kỳ fallback nào cũng phải có contract rõ.
+**Analysis hints:** Catalog and Reviews can render; price and inventory must be marked unverified with checkout disabled or routed to re-verification per policy. Recommendations can be hidden. The page view may return partial 200; the purchase command must validate preconditions inside domain owners. Any fallback requires an explicit contract.
 
-## 29. Bài tập thực hành B — báo cáo số liệu tài chính liên vùng
+## 29. Practice Exercise B — Cross-Region Financial Report
 
-**Bối cảnh:** một dashboard nhận số liệu từ năm vùng. Bốn vùng trả kết quả, vùng cuối không phản hồi. Một nguồn trong bốn vùng trả số tiền USD, các vùng khác trả VND. Hệ thống đang có logic biến nguồn lỗi thành 0 và trả “Tổng doanh thu toàn hệ thống”.
+**Context:** A dashboard gathers figures from five regions. Four regions respond; the fifth times out. One of the four returns USD while the others return VND. Current logic turns failed sources into 0 and prints "Total System Revenue."
 
-Yêu cầu:
+Tasks:
 
-1. Chỉ ra những kết luận nào không được phép rút ra từ dữ liệu hiện có.
-2. Thiết kế schema cho observed subtotal, overall total, completeness, currency và unavailable regions.
-3. Giải thích cách xử lý khác nhau giữa dashboard tham khảo và báo cáo khóa sổ.
-4. Đề xuất nơi quản lý tỷ giá, thời điểm áp dụng và quy tắc làm tròn.
-5. Thiết kế cách đối soát dữ liệu sau khi vùng lỗi phục hồi.
-6. Nếu báo cáo tốn 10 phút, phân biệt API request trực tiếp và report job.
-7. Đề xuất SLO theo completeness và deadline, không chỉ HTTP 200.
-8. Viết hai cảnh báo: missing source và stale source.
-9. Xác định cách kiểm tra không để data từ hai tenant bị trộn.
-10. Thiết kế test với một vùng có amount=0 thật và một vùng unavailable.
+1. Identify conclusions that must never be drawn from the available data.
+2. Design schemas for observed subtotal, overall total, completeness, currency, and unavailable regions.
+3. Explain differing policies for an informational dashboard versus a period-closing financial report.
+4. Propose where to manage FX rates, effective timestamps, and rounding rules.
+5. Design data reconciliation once the failing region recovers.
+6. If the report takes 10 minutes, distinguish direct API requests from report jobs.
+7. Propose completeness and deadline SLOs instead of HTTP 200 alone.
+8. Write two alerts: missing source and stale source.
+9. Explain how to verify data from two tenants never mixes.
+10. Design tests contrasting a region with genuine `amount=0` against an `unavailable` region.
 
-**Gợi ý:** tổng tạm có thể được hiển thị cùng phạm vi rõ, còn overallTotal nên là null/unknown nếu thiếu vùng thiết yếu. Không cộng tiền khác đơn vị. Báo cáo có yêu cầu pháp lý hoặc quyết định tài chính cần hoàn tất/đối soát theo contract; không chốt bằng dữ liệu ước đoán.
+**Hints:** Subtotals can appear with clear scope, while `overallTotal` should be `null`/`unknown` if an essential region is missing. Never add mismatched currencies. Legal or financial-close reports require completion/reconciliation per contract—never close on estimates.
 
-## 30. ADR mẫu — Graceful degradation cho Order Overview
+## 30. Sample ADR — Graceful Degradation for Order Overview
 
 ~~~markdown
-# ADR: Partial Response cho Order Overview
+# ADR: Partial Responses for Order Overview
 
-## Bối cảnh
-Order Overview cần Orders, Payments, Shipping.
-Orders là nguồn nhận dạng và phân quyền đơn hàng.
-Payments có thể lỗi tạm thời, Shipping có thể trễ.
+## Context
+Order Overview requires Orders, Payments, and Shipping.
+Orders owns order identity and authorization.
+Payments may fail transiently; Shipping may lag.
 
-## Quyết định
-- Truy vấn Orders là bắt buộc; thất bại trả lỗi phù hợp.
-- Payments và Shipping được hiển thị trạng thái AVAILABLE,
-  EMPTY, UNAVAILABLE hoặc STALE theo contract.
-- Nếu Payments UNAVAILABLE, vẫn hiển thị đơn nhưng
-  không suy ra trạng thái đã/chưa thanh toán.
-- Nếu Shipping STALE, chỉ hiển thị khi tuổi dữ liệu nằm
-  trong giới hạn được phê duyệt và ghi thời điểm cập nhật.
-- Mọi write command nhạy cảm xác minh tại domain owner.
-- BFF áp dụng deadline chung, giới hạn retry và tracing.
-- Theo dõi completeness/critical section errors.
+## Decision
+- Querying Orders is mandatory; failures return an appropriate error.
+- Payments and Shipping surface AVAILABLE, EMPTY, UNAVAILABLE,
+  or STALE statuses per contract.
+- If Payments is UNAVAILABLE, still show the order without
+  inferring paid/unpaid status.
+- If Shipping is STALE, display only within approved age limits
+  with its update timestamp.
+- Sensitive write commands re-verify at domain owners.
+- BFF enforces overall deadlines, bounded retries, and tracing.
+- Track completeness and critical-section error rates.
 
-## Phương án cân nhắc
-A. Fail toàn trang khi bất kỳ nguồn lỗi.
-B. Luôn trả 200 và mọi trường lỗi thành null.
-C. Partial response có trạng thái từng section.
-D. Dùng read model cho tất cả nguồn.
+## Alternatives Considered
+A. Fail the whole page if any source fails.
+B. Always return 200 with failed fields as null.
+C. Partial response with per-section statuses.
+D. Use a read model for all sources.
 
-## Hệ quả
-- UI phải xử lý trạng thái nguồn rõ ràng.
-- API phức tạp hơn nhưng tránh thông tin sai.
-- Cần metrics và contract tests cho partial data.
-- Có thể cân nhắc read model nếu fan-out trở nên tốn kém.
+## Consequences
+- UI must handle explicit source statuses.
+- Slightly richer API contract, preventing false data.
+- Requires metrics and contract tests for partial data.
+- Re-evaluate read models if fan-out grows costly.
 
-## Kiểm chứng
-- Test Pricing/Payments timeout, 403, 404, Empty, Stale.
-- Test không coi null/timeout thành kết quả nghiệp vụ.
-- Test tenant isolation ở cả cache và upstream.
-- Đo p95/p99, partial response rate và freshness.
+## Verification
+- Test Pricing/Payments timeouts, 403, 404, Empty, Stale.
+- Test null/timeout never turns into business outcomes.
+- Test tenant isolation across caches and upstreams.
+- Measure p95/p99, partial response rates, and freshness.
 
-## Điều kiện xem lại
-- Tỷ lệ partial vượt SLO.
-- Nhiều consumer cần cùng dữ liệu tổng hợp.
-- Query latency và fan-out khó kiểm soát.
+## Revisit Triggers
+- Partial response rate breaches SLO.
+- Multiple consumers need the same aggregated view.
+- Query latency and fan-out become hard to control.
 ~~~
 
-## 31. Checklist thiết kế trước khi triển khai
+## 31. Pre-Implementation Design Checklist
 
-**Hợp đồng dữ liệu**
+**Data Contracts**
 
-- [ ] Phân biệt Empty, NotFound, Unavailable, Invalid, Stale và Conflict.
-- [ ] Xác định nguồn nào là source of truth cho từng trường.
-- [ ] Phân loại critical/optional/degradable theo use case.
-- [ ] Mô tả response completeness và section status rõ ràng.
-- [ ] Không dùng null, 0 hoặc danh sách rỗng để che lỗi.
-- [ ] Trường tổng hợp có scope, đơn vị và trạng thái đầy đủ.
-- [ ] Có policy xử lý dữ liệu mâu thuẫn và khác thời điểm.
+- [ ] Distinguish `Empty`, `NotFound`, `Unavailable`, `Invalid`, `Stale`, and `Conflict`.
+- [ ] Identify the source of truth for every field.
+- [ ] Classify critical/optional/degradable per use case.
+- [ ] Express response completeness and section statuses explicitly.
+- [ ] Never use `null`, `0`, or empty lists to mask errors.
+- [ ] Aggregated fields carry scope, units, and completeness status.
+- [ ] Policies cover conflicting and multi-timestamp data.
 
-**Độ tin cậy**
+**Reliability**
 
-- [ ] Có deadline end-to-end và timeout mỗi nguồn.
-- [ ] Gọi song song các nguồn độc lập có giới hạn concurrency.
-- [ ] Retry có điều kiện, giới hạn số lần và tránh bão retry.
-- [ ] Circuit breaker/bulkhead có owner và thông số được đo.
-- [ ] Fallback cache có max stale age và rule không làm sai nghiệp vụ.
-- [ ] Không biến lỗi permission thành lỗi hạ tầng rồi retry vô hạn.
-- [ ] Có hành vi rõ khi tất cả nguồn hoặc nguồn critical lỗi.
+- [ ] End-to-end deadlines and per-source timeouts exist.
+- [ ] Independent sources run in parallel with bounded concurrency.
+- [ ] Retries are conditional, capped, and guarded against storms.
+- [ ] Circuit breakers/bulkheads have owners and measured parameters.
+- [ ] Cache fallbacks enforce max stale age and invariant safety.
+- [ ] Permission denials are not treated as infra faults and retried blindly.
+- [ ] Clear behavior defined when all or critical sources fail.
 
-**Bảo mật và vận hành**
+**Security and Operations**
 
-- [ ] Tenant/user authorization áp dụng cả đường cache fallback.
-- [ ] Response không rò nội bộ, secret hay dữ liệu ngoài quyền.
-- [ ] Có metrics COMPLETE/PARTIAL/UNAVAILABLE và section errors.
-- [ ] Có trace/log cho source, deadline, retry, cache và requestId.
-- [ ] Alert theo business usefulness, không chỉ HTTP status.
-- [ ] Có runbook khi nguồn lỗi, khi projection lag và khi khôi phục.
-- [ ] Có test fault injection, contract, partial join/pagination.
-- [ ] Có người sở hữu tính đúng đắn và đối soát dữ liệu.
+- [ ] Tenant/user authorization applies to cache fallback paths too.
+- [ ] Responses leak no internals, secrets, or unauthorized data.
+- [ ] Metrics track `COMPLETE`/`PARTIAL`/`UNAVAILABLE` and section errors.
+- [ ] Traces/logs capture source, deadline, retries, cache, and `requestId`.
+- [ ] Alerts reflect business usefulness, not HTTP status alone.
+- [ ] Runbooks cover source outages, projection lag, and recovery.
+- [ ] Tests cover fault injection, contracts, and partial joins/pagination.
+- [ ] Clear ownership exists for correctness and data reconciliation.
 
-## 32. Tổng kết
+## 32. Summary
 
-Trong **truy vấn liên dịch vụ**, nguồn dữ liệu không khả dụng là trạng thái bình thường cần thiết kế trước, chứ không chỉ là exception để bắt cho hết. Mấu chốt không phải lúc nào cũng trả một trang “đẹp”, mà là trả **sự thật mà hệ thống thực sự biết**, chỉ rõ phần không biết và ngăn các hành động nguy hiểm dựa trên dữ liệu thiếu.
+In **cross-service queries**, unavailable data sources are normal operating states to design for upfront—not exceptions to swallow wholesale. The goal is not always rendering a "pretty" page, but returning **what the system actually knows**, flagging what is unknown, and preventing dangerous actions from missing data.
 
-Một thiết kế bền vững thực hiện đồng thời bốn việc:
+A resilient design accomplishes four things simultaneously:
 
-1. **Đúng ngữ nghĩa:** phân biệt kết quả rỗng, không tồn tại, lỗi truy vấn và dữ liệu cũ.
-2. **Đúng mức độ quan trọng:** phần optional có thể suy giảm, phần critical phải bảo vệ invariant.
-3. **Đúng kỹ thuật:** deadline, retry budget, circuit breaker, bulkhead, cache/read model và backpressure phù hợp.
-4. **Đúng khả năng quan sát:** biết nguồn nào thiếu, nguồn nào stale, tác động tới use case nào, ai chịu trách nhiệm và đã phục hồi hoàn toàn chưa.
+1. **Semantic accuracy:** separates empty results, nonexistence, query errors, and stale data.
+2. **Proportional criticality:** optional parts degrade gracefully; critical parts protect invariants.
+3. **Sound engineering:** applies deadlines, retry budgets, circuit breakers, bulkheads, caches/read models, and backpressure.
+4. **Actionable observability:** shows which sources are missing or stale, which use cases are affected, who owns recovery, and when full health returns.
 
-Khi thực hiện đúng, hệ thống có thể tiếp tục cung cấp giá trị trong các sự cố cục bộ mà không biến **kết quả thiếu một phần** thành **thông tin hoàn chỉnh giả tạo**.
+Done right, systems continue delivering value during localized failures without turning **partial results** into **fabricated completeness**.

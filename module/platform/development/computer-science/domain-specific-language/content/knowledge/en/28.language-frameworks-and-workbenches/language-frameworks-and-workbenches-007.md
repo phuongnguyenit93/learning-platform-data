@@ -1,35 +1,35 @@
-# Tích hợp generated artifact
+# Integrating Generated Artifacts
 
-Trong một hệ thống sử dụng ngôn ngữ miền chuyên biệt (Domain-Specific Language, DSL), compiler hoặc generator có thể tạo ra nhiều loại đầu ra: mã nguồn, cấu hình, schema, client API, tài liệu, metadata, resource hoặc gói triển khai. Những đầu ra này được gọi chung là **generated artifact**. Việc sinh được tệp mới chỉ là một phần của quy trình. Artifact còn cần được kết nối với framework và workbench để các thành phần khác có thể phát hiện, biên dịch, kiểm tra, hiển thị, đóng gói và sử dụng đúng cách.
+In a system using a Domain-Specific Language (DSL), a compiler or generator can produce many kinds of outputs: source code, configuration, schemas, client APIs, documentation, metadata, resources, or deployment packages. Collectively, these outputs are called **generated artifacts**. Producing a new file is only part of the workflow. The artifact must also connect to the framework and workbench so other components can discover, compile, validate, display, package, and consume it properly.
 
-**Tích hợp generated artifact** là quá trình đưa sản phẩm do generator tạo ra vào vòng đời của dự án hoặc công cụ phát triển. Quá trình này bao gồm xác định hợp đồng artifact, quản lý vị trí và metadata, đăng ký với framework, cấu hình build/runtime, liên kết dependency, giữ source mapping, quản lý phiên bản và xử lý cập nhật hoặc loại bỏ artifact cũ.
+**Integrating generated artifacts** is the process of incorporating generator outputs into the lifecycle of a project or development tool. This process covers defining artifact contracts, managing locations and metadata, registering with the framework, configuring builds and runtimes, linking dependencies, preserving source mappings, managing versions, and handling updates or removal of obsolete artifacts.
 
-Nếu chỉ ghi tệp vào một thư mục tùy ý, framework có thể không tìm thấy lớp được sinh, build system có thể bỏ qua nguồn mới, IDE có thể không index được symbol, hoặc runtime có thể tải nhầm phiên bản. Tích hợp cần được thiết kế như một phần của kiến trúc DSL, với ranh giới rõ giữa nội dung được sinh, thành phần tiêu thụ và trạng thái quản lý artifact.
+If files are simply written to an arbitrary directory, the framework may fail to locate generated classes, the build system may skip new sources, the IDE may fail to index symbols, or the runtime may load the wrong version. Integration must be designed as part of the DSL architecture, with clear boundaries between generated content, consumers, and artifact management state.
 
-## 1. Generated artifact là gì?
+## 1. What Is a Generated Artifact?
 
-Generated artifact là sản phẩm được tạo tự động từ DSL, mô hình miền, schema, template hoặc dữ liệu đầu vào khác. Nó có thể là đầu ra trung gian hoặc sản phẩm được dùng trực tiếp.
+A generated artifact is an output created automatically from a DSL, domain model, schema, template, or other input data. It can be an intermediate output or a product consumed directly.
 
-Một số loại thường gặp:
+Common types:
 
-| Loại artifact | Ví dụ | Thành phần tiêu thụ |
+| Artifact Type | Examples | Consumers |
 |---|---|---|
-| Generated source | Java, Kotlin, TypeScript, C# | Compiler và IDE |
-| Configuration | YAML, JSON, XML, properties | Framework hoặc runtime |
+| Generated source | Java, Kotlin, TypeScript, C# | Compiler and IDE |
+| Configuration | YAML, JSON, XML, properties | Framework or runtime |
 | Schema | JSON Schema, XSD, database schema | Validator, API gateway, database |
-| Client/server stub | REST client, RPC stub, adapter | Ứng dụng gọi dịch vụ |
-| Resource | route table, registry, lookup table | Runtime framework |
-| Documentation | API reference, model diagram | Developer và người vận hành |
-| Metadata | manifest, source map, symbol index | Build tool, IDE, debugger |
-| Package | JAR, bundle, plugin hoặc deployment archive | Package manager và runtime |
+| Client/server stub | REST client, RPC stub, adapter | Service-calling applications |
+| Resource | Route table, registry, lookup table | Runtime framework |
+| Documentation | API reference, model diagram | Developers and operators |
+| Metadata | Manifest, source map, symbol index | Build tools, IDE, debugger |
+| Package | JAR, bundle, plugin, or deployment archive | Package manager and runtime |
 
-Một DSL workflow có thể tạo ra Java class để đăng ký task, YAML để cấu hình runner và JSON metadata để IDE hiển thị đồ thị workflow. Ba đầu ra này có liên hệ với cùng một mô hình nguồn nhưng được các thành phần khác nhau sử dụng.
+A workflow DSL might generate a Java class to register tasks, YAML to configure the runner, and JSON metadata for the IDE to render the workflow graph. All three outputs derive from the same source model yet serve different consumers.
 
-Generated artifact cần được xem là một phần của sản phẩm build. Nó có danh tính, phiên bản, nguồn gốc, dependency và vòng đời. Không nên chỉ dựa vào tên tệp để xác định artifact thuộc generator nào hoặc có còn hợp lệ hay không.
+A generated artifact should be treated as a first-class build product. It has an identity, version, provenance, dependencies, and lifecycle. Do not rely solely on file names to identify which generator produced an artifact or whether it remains valid.
 
-## 2. Từ sinh mã đến tích hợp
+## 2. From Code Generation to Integration
 
-Một pipeline tổng quát có thể gồm các giai đoạn:
+A general pipeline may include these stages:
 
 ~~~mermaid
 flowchart TD
@@ -44,39 +44,39 @@ flowchart TD
     I --> J[Diagnostics and lifecycle feedback]
 ~~~
 
-Các giai đoạn có trách nhiệm khác nhau:
+Each stage has a distinct responsibility:
 
-1. **Generation:** tạo nội dung artifact từ mô hình đã kiểm chứng.
-2. **Artifact validation:** kiểm tra định dạng, cấu trúc, tham chiếu và tính đầy đủ của đầu ra.
-3. **Staging:** chuẩn bị artifact và metadata trước khi công bố.
-4. **Registration:** thông báo cho framework hoặc workbench về artifact và vai trò của nó.
-5. **Build integration:** đưa generated source/resource vào đúng source set hoặc task graph.
-6. **Packaging:** đóng gói artifact và dependency cần thiết.
-7. **Consumption:** compiler, IDE, framework hoặc runtime đọc và sử dụng artifact.
-8. **Lifecycle management:** cập nhật, invalidation, thay thế và xóa artifact cũ.
+1. **Generation:** produce artifact content from a validated model.
+2. **Artifact validation:** check format, structure, references, and completeness of outputs.
+3. **Staging:** prepare artifacts and metadata before publication.
+4. **Registration:** inform the framework or workbench about the artifact and its role.
+5. **Build integration:** place generated sources/resources into the right source sets or task graph.
+6. **Packaging:** bundle artifacts alongside required dependencies.
+7. **Consumption:** compiler, IDE, framework, or runtime reads and uses the artifact.
+8. **Lifecycle management:** update, invalidate, replace, and remove stale artifacts.
 
-Tách các giai đoạn giúp lỗi được định vị rõ. Nếu generator tạo JSON không hợp lệ, đó là lỗi generation hoặc validation. Nếu JSON hợp lệ nhưng runtime không tìm thấy, có thể là lỗi registration hoặc packaging. Nếu IDE vẫn hiển thị phiên bản cũ, cần xem xét indexing và invalidation.
+Separating stages isolates errors cleanly. If the generator emits invalid JSON, that is a generation or validation error. If the JSON is valid but the runtime cannot find it, that points to a registration or packaging issue. If the IDE still displays an older version, inspect indexing and invalidation.
 
-## 3. Hợp đồng artifact
+## 3. Artifact Contracts
 
-Framework và workbench cần biết cách nhận diện và sử dụng artifact. Hợp đồng artifact (artifact contract) mô tả các thông tin tối thiểu để một thành phần có thể tiêu thụ đầu ra mà không phải đoán.
+The framework and workbench must know how to recognize and consume artifacts. An artifact contract defines the minimum metadata allowing a consumer to use an output without guessing.
 
-Một hợp đồng thường gồm:
+A contract typically includes:
 
-- **Artifact ID:** định danh ổn định trong phạm vi dự án hoặc workspace.
-- **Type/kind:** source, resource, schema, metadata, package hoặc loại khác.
-- **Location:** đường dẫn hoặc URI nơi artifact được lưu.
-- **Format:** Java source, JSON, YAML, bytecode hoặc định dạng cụ thể.
-- **Version:** phiên bản schema hoặc format của artifact.
-- **Generator identity:** tên và phiên bản generator tạo artifact.
-- **Input provenance:** DSL file, model ID, revision hoặc content hash nguồn.
-- **Dependencies:** artifact hoặc runtime component cần thiết.
-- **Target:** ngôn ngữ, nền tảng, framework version hoặc profile đích.
-- **Integrity:** checksum/hash để phát hiện nội dung thay đổi.
-- **Mappings:** source map, source span hoặc symbol mapping nếu cần.
-- **Lifecycle metadata:** trạng thái, thời điểm tạo và chính sách thay thế.
+- **Artifact ID:** stable identifier scoped to the project or workspace.
+- **Type/kind:** source, resource, schema, metadata, package, or other kind.
+- **Location:** path or URI where the artifact is stored.
+- **Format:** Java source, JSON, YAML, bytecode, or specific format.
+- **Version:** schema or format version of the artifact.
+- **Generator identity:** name and version of the generator that produced the artifact.
+- **Input provenance:** DSL file, model ID, revision, or source content hash.
+- **Dependencies:** required artifacts or runtime components.
+- **Target:** target language, platform, framework version, or profile.
+- **Integrity:** checksum/hash to detect content changes.
+- **Mappings:** source map, source spans, or symbol mappings if needed.
+- **Lifecycle metadata:** status, creation time, and replacement policy.
 
-Ví dụ manifest khái niệm:
+Conceptual manifest example:
 
 ~~~json
 {
@@ -104,36 +104,36 @@ Ví dụ manifest khái niệm:
 }
 ~~~
 
-Đây là cấu trúc minh họa, không phải định dạng bắt buộc. Điều quan trọng là producer và consumer thống nhất ý nghĩa các trường. Nếu framework chỉ biết một đường dẫn mà không biết format hoặc version, nó có thể xử lý artifact sai cách.
+This is an illustrative structure, not a mandatory schema. What matters is that producer and consumer agree on field semantics. If the framework knows only a file path without its format or version, it can misprocess the artifact.
 
-## 4. Artifact ID và quy tắc đặt tên
+## 4. Artifact IDs and Naming Rules
 
-Artifact ID nên ổn định và có phạm vi. Một tên tệp có thể thay đổi do quy tắc đặt tên, nhưng ID logic nên giúp framework nhận ra cùng một artifact qua các lần sinh.
+An artifact ID should be stable and scoped. File names may shift due to naming rules, while logical IDs let the framework recognize the same artifact across generation runs.
 
-Có thể xây ID từ:
+IDs can be constructed from:
 
-- Workspace hoặc project ID.
-- Module hoặc namespace.
-- Loại artifact.
-- Định danh phần tử DSL.
-- Target platform hoặc profile.
+- Workspace or project ID.
+- Module or namespace.
+- Artifact kind.
+- DSL element identifier.
+- Target platform or profile.
 
-Ví dụ:
+Examples:
 
 ~~~text
 project:shop/module:orders/kind:java-source/symbol:OrderService
 project:shop/module:orders/kind:route-table/target:production
 ~~~
 
-Không nên dùng đường dẫn tuyệt đối trên máy developer làm ID. Đường dẫn đó có thể khác giữa Windows, Linux, CI và máy build khác. Dùng URI hoặc đường dẫn tương đối đã chuẩn hóa theo workspace.
+Do not use absolute paths on a developer's machine as IDs. Those paths differ across Windows, Linux, CI, and other build machines. Use URIs or workspace-normalized relative paths.
 
-Nếu tên artifact được tạo từ tên người dùng nhập trong DSL, cần chuẩn hóa identifier, xử lý ký tự không hợp lệ và phát hiện va chạm. Hai tên khác nhau có thể chuyển thành cùng tên tệp sau khi bỏ dấu hoặc chuyển chữ hoa/thường. Generator cần một quy tắc collision rõ ràng, không ghi đè ngầm.
+If artifact file names derive from user-entered names in the DSL, sanitize identifiers, handle invalid characters, and detect collisions. Two distinct names might collapse to the same file name after stripping accents or changing case. Generators need an explicit collision policy rather than overwriting silently.
 
-## 5. Vị trí lưu trữ và phân loại output
+## 5. Storage Locations and Output Classification
 
-Generated artifact nên được đặt ở vị trí phù hợp với vai trò của nó.
+Generated artifacts should be stored in locations matching their role.
 
-Một cấu trúc dự án ví dụ:
+Example project layout:
 
 ~~~text
 project/
@@ -156,30 +156,30 @@ project/
     application.jar
 ~~~
 
-Các nguyên tắc phổ biến:
+Common guidelines:
 
-- Mã sinh trong build thường đặt dưới build/generated hoặc thư mục tương đương.
-- Tài nguyên sinh nên được phân loại riêng với source code.
-- Metadata như manifest và source map có thể nằm cạnh artifact hoặc trong thư mục metadata.
-- Artifact tạm và staging không nên được runtime hoặc IDE coi là output chính thức.
-- Thư mục output cần được cấu hình, không hard-code trong generator.
+- Build-time generated code typically goes under `build/generated` or an equivalent directory.
+- Generated resources should be separated from source code.
+- Metadata such as manifests and source maps can live alongside artifacts or in a dedicated metadata directory.
+- Temporary and staging artifacts must not be treated as official output by runtimes or IDEs.
+- Output directories should be configurable rather than hard-coded in the generator.
 
-Không phải mọi dự án đều dùng cấu trúc trên. Một số repository commit generated source để review; một số chỉ sinh trong build. Cần quyết định rõ artifact có được quản lý trong version control hay tái tạo ở mỗi build.
+Not every project uses the layout above. Some repositories commit generated sources for code review; others generate strictly during builds. Decide explicitly whether artifacts belong under version control or are regenerated on every build.
 
-## 6. Đăng ký artifact với framework
+## 6. Registering Artifacts with the Framework
 
-Sau khi tạo, artifact cần được framework biết đến. Registration là bước khai báo artifact tồn tại, loại của nó và cách framework nên sử dụng nó.
+Once created, artifacts must be made known to the framework. Registration declares that an artifact exists, what kind it is, and how the framework should use it.
 
-Ví dụ, một framework DSL có thể cần đăng ký:
+For example, a DSL framework may need to register:
 
-- Generated service class vào dependency injection container.
-- Route table vào web router.
-- Workflow definition vào scheduler.
-- Schema vào validation registry.
-- Plugin descriptor vào extension registry.
-- Resource bundle vào resource loader.
+- Generated service classes in a dependency injection container.
+- Route tables in a web router.
+- Workflow definitions in a scheduler.
+- Schemas in a validation registry.
+- Plugin descriptors in an extension registry.
+- Resource bundles in a resource loader.
 
-Một API khái niệm:
+Conceptual API:
 
 ~~~java
 interface ArtifactRegistry {
@@ -189,31 +189,31 @@ interface ArtifactRegistry {
 }
 ~~~
 
-Framework có thể dùng registry trong bộ nhớ, manifest trên đĩa, service loader hoặc cơ chế plugin riêng. Dù cách nào, registration cần idempotent: đăng ký cùng artifact hai lần không được tạo hai component runtime nếu hợp đồng chỉ yêu cầu một.
+Frameworks may use an in-memory registry, on-disk manifests, service loaders, or a custom plugin mechanism. Regardless of mechanism, registration should be idempotent: registering the same artifact twice must not create duplicate runtime components when the contract requires one.
 
-### 6.1. Đăng ký theo loại
+### 6.1. Kind-Based Registration
 
-Consumer cần biết cách xử lý artifact dựa trên kind. Ví dụ:
+Consumers must handle artifacts based on `kind`. For instance:
 
-- generated-source được đưa vào compiler.
-- generated-resource được đưa vào resource processing.
-- schema được đưa vào validation registry.
-- plugin-descriptor được đưa vào plugin loader.
-- source-map được đưa vào debugger/diagnostic adapter.
+- `generated-source` feeds into the compiler.
+- `generated-resource` feeds into resource processing.
+- `schema` feeds into the validation registry.
+- `plugin-descriptor` feeds into the plugin loader.
+- `source-map` feeds into the debugger/diagnostic adapter.
 
-Tránh dùng một handler chung chỉ dựa trên phần mở rộng tệp. Một file JSON có thể là cấu hình runtime, manifest hoặc dữ liệu test; vai trò cần được khai báo rõ.
+Avoid relying on a single generic handler keyed solely by file extension. A JSON file could be runtime configuration, a manifest, or test data; its role must be declared explicitly.
 
-### 6.2. Thứ tự đăng ký
+### 6.2. Registration Order
 
-Một số artifact phụ thuộc artifact khác. Ví dụ, generated service cần runtime library; schema registry cần schema đã được nạp trước khi validate tài liệu. Registration cần tuân theo dependency order hoặc dùng hai pha: đăng ký descriptor trước, resolve dependency sau.
+Some artifacts depend on other artifacts. For example, a generated service needs a runtime library; a schema registry needs schemas loaded before validating documents. Registration must follow dependency order or use two phases: register all descriptors first, then resolve dependencies.
 
-Nếu phát hiện dependency thiếu, framework nên báo lỗi chỉ rõ artifact phụ thuộc vào gì và dependency nào không có.
+If a missing dependency is detected, the framework should emit an error naming both the dependent artifact and the missing dependency.
 
-## 7. Tích hợp generated source vào build system
+## 7. Integrating Generated Sources into the Build System
 
-Generated source chỉ được biên dịch nếu build system biết vị trí của nó. Với Java, thư mục source sinh cần được thêm vào source set hoặc task graph phù hợp.
+Generated sources are compiled only if the build system knows where they reside. For Java, generated source directories must be added to the appropriate source set or task graph.
 
-Ví dụ cấu hình Gradle khái niệm:
+Conceptual Gradle configuration:
 
 ~~~kotlin
 val generatedDslDir =
@@ -230,37 +230,37 @@ tasks.named("compileJava") {
 }
 ~~~
 
-Tên task và cách khai báo phụ thuộc vào plugin và cấu trúc dự án. Đoạn trên chỉ minh họa quan hệ: task sinh mã phải hoàn tất trước khi compile task cần các tệp đó.
+Exact task names and dependency syntax depend on plugins and project layout. The snippet illustrates the relationship: the code generation task must finish before the compilation task reads those files.
 
-Với Maven, generated source thường được thêm qua plugin hoặc build-helper mechanism. Với các hệ sinh thái khác, cần dùng extension point tương ứng của build tool.
+In Maven, generated sources are typically added via plugins or build-helper mechanisms. In other ecosystems, use the corresponding build tool extension points.
 
-### 7.1. Khai báo task dependency
+### 7.1. Declaring Task Dependencies
 
-Build system cần biết generator là prerequisite của bước tiêu thụ. Nếu compile chạy trước generate, compiler có thể báo thiếu class. Nếu generator chạy sau compile, output không được đưa vào artifact build hiện tại.
+The build system must understand that the generator is a prerequisite for downstream consumers. If compile runs before generate, compilation fails with missing classes. If generate runs after compile, outputs are missing from the current build artifact.
 
-Quan hệ task nên được khai báo bằng dependency graph, không dựa vào thứ tự tình cờ trong file build.
+Task relationships must be declared in the dependency graph rather than relying on accidental ordering in a build script.
 
-### 7.2. Input/output của task
+### 7.2. Task Inputs and Outputs
 
-Build task nên khai báo:
+Build tasks should declare:
 
-- DSL files hoặc model snapshot là input.
-- Generator configuration và schema version là input.
-- Generated directory là output.
-- Tool version hoặc runtime dependency ảnh hưởng kết quả.
-- Các environment values được phép ảnh hưởng generation.
+- DSL files or model snapshots as inputs.
+- Generator configuration and schema version as inputs.
+- Generated directories as outputs.
+- Tool versions or runtime dependencies affecting outputs.
+- Environment values permitted to affect generation.
 
-Khai báo chính xác giúp build cache và incremental build hoạt động đúng. Nếu một cấu hình ảnh hưởng nội dung nhưng không được khai báo là input, build system có thể tái sử dụng output cũ.
+Accurate declarations make build caching and incremental builds work correctly. If a setting affects output content yet is omitted from task inputs, the build system may reuse stale outputs.
 
-### 7.3. Không đưa generated source vào source set nhiều lần
+### 7.3. Avoid Adding Generated Sources Multiple Times
 
-Một số plugin tự đăng ký generated directory; nếu build script thêm lại cùng thư mục qua cơ chế khác, cùng class có thể được compile hai lần hoặc task graph có cấu hình dư thừa. Chỉ có một nơi chịu trách nhiệm đăng ký output cho mỗi source set.
+Some plugins automatically register generated directories; if a build script adds the same directory again via another mechanism, classes may compile twice or create redundant task wiring. Assign a single place to register each source set's output.
 
-## 8. Tích hợp generated resource
+## 8. Integrating Generated Resources
 
-Không phải artifact nào cũng là source code. JSON, YAML, schema, route table, template hoặc metadata có thể cần được đưa vào resource processing và đóng gói cùng ứng dụng.
+Not every artifact is source code. JSON, YAML, schemas, route tables, templates, or metadata may need resource processing and packaging with the application.
 
-Ví dụ cấu trúc:
+Example layout:
 
 ~~~text
 build/generated/resources/dsl/
@@ -270,22 +270,22 @@ build/generated/resources/dsl/
     order.schema.json
 ~~~
 
-Build system cần:
+The build system must:
 
-- Đưa thư mục resource vào đúng resource set.
-- Giữ đường dẫn tương đối mà runtime mong đợi.
-- Xử lý duplicate resource.
-- Quy định thứ tự ưu tiên nếu có resource cùng tên.
-- Đóng gói metadata cần thiết.
-- Tránh đưa file staging hoặc file tạm vào package.
+- Add the resource directory to the proper resource set.
+- Preserve relative paths expected by the runtime.
+- Handle duplicate resources.
+- Define precedence if identically named resources exist.
+- Package necessary metadata.
+- Exclude staging or temporary files from packages.
 
-Nếu runtime tải resource theo classpath, artifact phải nằm ở đúng vị trí bên trong JAR hoặc package. Một tệp tồn tại trên disk không có nghĩa nó đã được đóng gói.
+If the runtime loads resources from the classpath, artifacts must sit at the proper path inside the JAR or package. Existing on disk does not guarantee an artifact was packaged.
 
-## 9. Tích hợp với dependency và runtime library
+## 9. Integrating with Dependencies and Runtime Libraries
 
-Generated code thường gọi API của runtime library. Generator và runtime phải tương thích về API, version và semantics.
+Generated code typically invokes runtime library APIs. The generator and runtime must remain compatible in API, version, and semantics.
 
-Ví dụ Java sinh ra:
+Generated Java example:
 
 ~~~java
 public final class ReleaseWorkflow {
@@ -297,25 +297,25 @@ public final class ReleaseWorkflow {
 }
 ~~~
 
-Mã này phụ thuộc các kiểu Workflow, WorkflowRuntime và API builder. Artifact descriptor hoặc build plugin cần thể hiện dependency runtime cần thiết.
+This code depends on `Workflow`, `WorkflowRuntime`, and the builder API. Artifact descriptors or build plugins must express the required runtime dependency.
 
-Cần quản lý:
+Manage:
 
-- Phiên bản runtime tối thiểu/tối đa được hỗ trợ.
-- API đã deprecated hoặc bị loại bỏ.
-- Dependency bắc cầu.
+- Minimum/maximum supported runtime versions.
+- Deprecated or removed APIs.
+- Transitive dependencies.
 - Classpath/module path.
-- Plugin version và generator version.
+- Plugin versions and generator versions.
 - Runtime feature flags.
-- Khả năng tương thích giữa generated source và runtime binary.
+- Compatibility between generated sources and runtime binaries.
 
-Một generator mới có thể tạo code gọi method chỉ tồn tại ở runtime version mới. Nếu project dùng runtime cũ, lỗi chỉ xuất hiện ở compile hoặc runtime. Có thể kiểm tra compatibility sớm bằng metadata target và version constraints.
+A newer generator may emit calls to methods introduced only in a newer runtime. If a project uses an older runtime, errors surface late at compile or runtime. Detect incompatibilities early using target metadata and version constraints.
 
-## 10. Tích hợp với framework extension point
+## 10. Integrating with Framework Extension Points
 
-Framework thường cung cấp extension point như plugin, service provider, annotation scanning, dependency injection hoặc registry. Generated artifact cần tuân theo contract mà framework yêu cầu.
+Frameworks commonly offer extension points such as plugins, service providers, annotation scanning, dependency injection, or registries. Generated artifacts must conform to the contract required by the framework.
 
-Ví dụ, một generated plugin descriptor có thể khai báo:
+For example, a generated plugin descriptor might declare:
 
 ~~~json
 {
@@ -326,38 +326,38 @@ Ví dụ, một generated plugin descriptor có thể khai báo:
 }
 ~~~
 
-Framework loader có thể đọc descriptor, kiểm tra API version và khởi tạo entry point.
+The framework loader can read the descriptor, check the API version, and instantiate the entry point.
 
-Khi tích hợp, cần xác định:
+When integrating, specify:
 
-- Artifact được phát hiện tự động hay đăng ký tường minh.
-- Thời điểm framework scan.
-- Constructor hoặc factory contract.
-- Dependency injection scope.
-- Error handling khi khởi tạo thất bại.
-- Cách unload hoặc reload plugin.
-- Quyền và capability được cấp cho artifact.
+- Whether artifacts are auto-discovered or explicitly registered.
+- When the framework scans for artifacts.
+- Constructor or factory contracts.
+- Dependency injection scopes.
+- Error handling when initialization fails.
+- How plugins unload or reload.
+- Permissions and capabilities granted to the artifact.
 
-Generated code không nên phụ thuộc vào chi tiết nội bộ của framework nếu có public extension API. Dùng API công khai giúp artifact ổn định hơn khi framework nâng cấp.
+Generated code should not depend on internal framework details when public extension APIs exist. Using public APIs keeps artifacts stable across framework upgrades.
 
-## 11. Tích hợp trong workbench và IDE
+## 11. Integration in Workbenches and IDEs
 
-Workbench là môi trường làm việc hỗ trợ tạo, chỉnh sửa, kiểm tra và quản lý các thành phần của DSL. Nó có thể gồm editor, project explorer, model view, generator panel, validation view, artifact browser và build integration.
+A workbench is an environment supporting authoring, editing, inspecting, and managing DSL components. It can include editors, project explorers, model views, generator panels, validation views, artifact browsers, and build integration.
 
-Generated artifact cần được workbench nhận diện để người dùng:
+Generated artifacts must be recognized by the workbench so users can:
 
-- Xem danh sách artifact được tạo từ một DSL source.
-- Mở artifact hoặc source tương ứng.
-- Xem trạng thái generate/build.
-- Nhận diagnostics và source mapping.
-- Phân biệt tệp generated với tệp viết tay.
-- Xem dependency giữa artifact.
-- Regenerate khi source thay đổi.
-- Preview diff trước khi cập nhật.
-- Xóa hoặc archive artifact theo ownership.
-- Tìm artifact đã lỗi thời hoặc thiếu.
+- View the list of artifacts generated from a DSL source.
+- Open an artifact or its corresponding source.
+- Inspect generate/build status.
+- Receive diagnostics and source mappings.
+- Distinguish generated files from handwritten files.
+- View dependencies between artifacts.
+- Regenerate when sources change.
+- Preview diffs prior to updating.
+- Remove or archive artifacts according to ownership.
+- Detect stale or missing artifacts.
 
-Workbench có thể hiển thị quan hệ:
+The workbench can visualize relationships:
 
 ~~~mermaid
 flowchart TD
@@ -370,68 +370,68 @@ flowchart TD
     E --> H[HTTP runtime]
 ~~~
 
-Một artifact browser có thể hiển thị ID, loại, nguồn, version, target, checksum và trạng thái. Việc này giúp người dùng hiểu artifact đến từ đâu và thành phần nào đang sử dụng nó.
+An artifact browser can display IDs, kinds, sources, versions, targets, checksums, and statuses. This helps users trace where an artifact originated and which components consume it.
 
-## 12. Generated artifact và workspace model
+## 12. Generated Artifacts and the Workspace Model
 
-Workbench thường có workspace model chứa project, module, source folder, resource folder và dependency. Khi generator tạo artifact, workbench cần cập nhật workspace model hoặc thông báo thay đổi cho các service liên quan.
+Workbenches typically maintain a workspace model tracking projects, modules, source folders, resource folders, and dependencies. When the generator emits artifacts, the workbench must update the workspace model or notify interested services.
 
-Một luồng có thể là:
+A typical flow:
 
-1. Generator ghi artifact vào output directory.
-2. Artifact registry cập nhật descriptor.
-3. Workspace model đánh dấu resource mới hoặc thay đổi.
-4. Indexer quét generated source/resource.
-5. Language server cập nhật symbol và reference index.
-6. Build integration nhận output mới.
-7. UI refresh artifact explorer và diagnostics.
+1. The generator writes artifacts to the output directory.
+2. The artifact registry updates descriptors.
+3. The workspace model flags new or modified resources.
+4. Indexers scan generated sources/resources.
+5. The language server updates symbol and reference indices.
+6. Build integration picks up new outputs.
+7. The UI refreshes the artifact explorer and diagnostics.
 
-Không nên bắt buộc người dùng đóng/mở lại project sau mỗi lần generate nếu workbench có API refresh hoặc resource delta. Tuy nhiên, refresh cần được giới hạn vào vùng thay đổi để tránh re-index toàn workspace không cần thiết.
+Do not force users to close and reopen the project after every generation if the workbench provides refresh APIs or resource deltas. Scope refreshes to changed paths to avoid re-indexing the entire workspace unnecessarily.
 
-## 13. Generated source và Language Server
+## 13. Generated Sources and Language Servers
 
-Nếu generated source thuộc ngôn ngữ mà IDE hỗ trợ, language server hoặc IDE indexer cần biết thư mục đó là source root. Điều này cho phép completion, go-to-definition, references và diagnostics hoạt động trên code sinh.
+If generated sources are written in a language supported by the IDE, the language server or IDE indexer must treat that directory as a source root. This enables completion, go-to-definition, references, and diagnostics across generated code.
 
-Cần quyết định:
+Decide:
 
-- Generated source có được index như source thông thường không.
-- Có hiển thị diagnostics từ generated code không.
-- Có cho phép người dùng sửa trực tiếp không.
-- Có ánh xạ lỗi về DSL nguồn bằng source map không.
-- Có loại generated symbol khỏi một số kết quả tìm kiếm không.
-- Khi source DSL thay đổi, index được invalidated như thế nào.
+- Whether generated sources are indexed like regular sources.
+- Whether diagnostics from generated code are displayed.
+- Whether users are allowed to edit them directly.
+- Whether errors map back to the DSL source via source maps.
+- Whether generated symbols are excluded from certain search results.
+- How indices invalidate when the DSL source changes.
 
-Một số IDE đánh dấu thư mục generated để phân biệt về giao diện và tránh đề xuất chỉnh sửa trực tiếp. Dù vậy, vẫn cần index nếu generated code là dependency của source viết tay.
+Some IDEs badge generated directories visually and warn against manual edits. Even so, indexing remains essential whenever handwritten code depends on generated code.
 
-## 14. Source map và liên kết về DSL gốc
+## 14. Source Maps and Linking Back to the Original DSL
 
-Generated source thường có cấu trúc khác với DSL. Khi compiler hoặc runtime báo lỗi trong artifact, source map hoặc metadata tương tự giúp chuyển vị trí về source DSL.
+Generated sources often have a different structure from the DSL. When a compiler or runtime reports an error in an artifact, source maps or similar metadata translate positions back to the DSL source.
 
-Artifact package có thể chứa:
+An artifact package can include:
 
-- Source map.
-- Source URI hoặc project-relative path.
-- Source revision/hash.
-- Symbol ID.
-- Generated line/column.
-- Original line/column.
+- Source maps.
+- Source URIs or project-relative paths.
+- Source revisions/hashes.
+- Symbol IDs.
+- Generated line/column positions.
+- Original line/column positions.
 - Generator version.
 
-Workbench có thể dùng mapping để mở file DSL đúng vị trí khi người dùng click vào diagnostic của generated code. Nếu artifact được tạo từ nhiều file DSL, mapping cần giữ đúng source URI cho từng đoạn.
+The workbench can use mappings to jump to the exact DSL line when a user clicks a diagnostic on generated code. If an artifact combines multiple DSL files, mappings must retain the exact source URI per span.
 
-Source map phải khớp chính xác với artifact. Nếu generated source thay đổi nhưng map cũ vẫn được dùng, diagnostics sẽ trỏ sai. Vì vậy, source map và generated output nên được phát hành như một bộ có cùng build ID hoặc checksum liên kết.
+Source maps must stay synchronized with artifacts. If generated source changes while an old map remains, diagnostics point to wrong locations. Release source maps and generated outputs together under a shared build ID or linked checksum.
 
-## 15. Artifact dependency graph
+## 15. Artifact Dependency Graph
 
-Một artifact có thể phụ thuộc vào nhiều đầu vào và artifact khác. Ví dụ:
+An artifact can depend on multiple inputs and other artifacts. For example:
 
-- Java source phụ thuộc domain model và runtime API.
-- Route table phụ thuộc service declarations.
-- Client stub phụ thuộc API schema.
-- Documentation phụ thuộc schema và annotations.
-- Package phụ thuộc source, resource và dependency runtime.
+- Java source depends on the domain model and runtime API.
+- Route tables depend on service declarations.
+- Client stubs depend on API schemas.
+- Documentation depends on schemas and annotations.
+- Packages depend on sources, resources, and runtime dependencies.
 
-Có thể biểu diễn quan hệ thành DAG:
+Relationships can be modeled as a DAG:
 
 ~~~mermaid
 flowchart TD
@@ -446,26 +446,26 @@ flowchart TD
     G --> H
 ~~~
 
-Dependency graph giúp xác định artifact nào cần regenerate khi input thay đổi. Nếu chỉ route declaration thay đổi, có thể chỉ cần cập nhật route table và artifact downstream; không nhất thiết sinh lại documentation hoặc schema nếu chúng không phụ thuộc phần đó.
+Dependency graphs identify which artifacts need regeneration when inputs change. If only a route declaration changes, only the route table and downstream artifacts need regeneration; unrelated documentation or schemas need not regenerate.
 
-Dependency cần được khai báo đủ. Nếu generator đọc một template hoặc config mà không khai báo là input, cache có thể giữ output cũ sau khi template thay đổi.
+Declare dependencies completely. If a generator reads a template or configuration file without declaring it as an input, caches may serve stale output after the template changes.
 
-## 16. Incremental generation và invalidation
+## 16. Incremental Generation and Invalidation
 
-Workbench và build system thường cần cập nhật artifact khi source thay đổi. Incremental generation chỉ chạy lại generator hoặc phần generator bị ảnh hưởng.
+Workbenches and build systems frequently update artifacts as sources evolve. Incremental generation re-runs only affected generators or portions of generators.
 
-Một artifact có thể được xem là còn hợp lệ nếu tất cả yếu tố ảnh hưởng nội dung không đổi:
+An artifact remains valid only if every factor affecting its content is unchanged:
 
-- Source revision hoặc content hash.
+- Source revision or content hash.
 - Generator version.
 - Schema version.
 - Template version.
 - Target platform.
 - Generator options.
-- Runtime API contract nếu code output phụ thuộc nó.
-- Dependency artifact hashes.
+- Runtime API contract if output depends on it.
+- Hashes of dependency artifacts.
 
-Có thể lưu fingerprint:
+A fingerprint can be computed:
 
 ~~~text
 fingerprint =
@@ -473,21 +473,21 @@ fingerprint =
        + templateVersion + options + dependencyHashes)
 ~~~
 
-Nếu fingerprint hiện tại khớp manifest, artifact có thể được tái sử dụng. Nếu khác, cần regenerate hoặc invalidation.
+If the current fingerprint matches the manifest, the artifact can be reused. Otherwise, regenerate or invalidate it.
 
-Không nên chỉ dựa vào timestamp. Timestamp có thể có độ phân giải thấp, bị thay đổi khi checkout hoặc không phản ánh nội dung thực. Content hash thường đáng tin cậy hơn, dù chi phí tính hash cần được cân nhắc với kích thước đầu vào.
+Never rely solely on timestamps. Timestamps can suffer low resolution, change on VCS checkout, or fail to reflect actual content. Content hashes are generally more reliable, while balancing hashing cost against input size.
 
-### 16.1. Invalidation theo dependency
+### 16.1. Dependency-Driven Invalidation
 
-Khi một artifact upstream thay đổi, tất cả artifact downstream phụ thuộc vào nó cần được xem xét. Một dependency graph chính xác cho phép chỉ invalidated phần liên quan.
+When an upstream artifact changes, all downstream artifacts depending on it must be reconsidered. An accurate dependency graph ensures only impacted regions invalidate.
 
-### 16.2. Cache và reproducibility
+### 16.2. Caching and Reproducibility
 
-Cache artifact nên được khóa theo fingerprint đầy đủ. Nếu cache key thiếu generator option hoặc target version, hệ thống có thể trả artifact không tương thích. Cache entry cũng cần metadata nguồn gốc để có thể debug khi kết quả bất ngờ.
+Artifact caches should be keyed by the full fingerprint. If a cache key omits generator options or target versions, the system may return incompatible artifacts. Cache entries should also store provenance metadata to aid debugging unexpected cache hits.
 
-## 17. Quản lý vòng đời artifact
+## 17. Managing the Artifact Lifecycle
 
-Một artifact thường đi qua các trạng thái:
+An artifact typically transitions through states:
 
 ~~~mermaid
 stateDiagram-v2
@@ -504,97 +504,97 @@ stateDiagram-v2
     Removed --> [*]
 ~~~
 
-Ý nghĩa:
+Meanings:
 
-- **Planned:** artifact nằm trong generation plan.
-- **Generated:** nội dung đã được tạo.
-- **Validated:** nội dung và metadata vượt qua kiểm tra.
-- **Registered:** framework/workbench đã nhận descriptor.
-- **Consumed:** build, IDE hoặc runtime đã sử dụng.
-- **Stale:** đầu vào hoặc dependency thay đổi, artifact không còn đại diện trạng thái mới.
-- **Failed:** generation, validation hoặc registration thất bại.
-- **Removed:** artifact đã được gỡ khỏi registry và storage theo policy.
+- **Planned:** the artifact is included in the generation plan.
+- **Generated:** content has been created.
+- **Validated:** content and metadata passed checks.
+- **Registered:** the framework/workbench has accepted the descriptor.
+- **Consumed:** the build, IDE, or runtime has loaded/used it.
+- **Stale:** inputs or dependencies changed; the artifact no longer reflects current state.
+- **Failed:** generation, validation, or registration failed.
+- **Removed:** the artifact was removed from the registry and storage per policy.
 
-Không phải mọi artifact cần tất cả trạng thái. Nhưng việc mô hình hóa lifecycle giúp xử lý lỗi và cập nhật có kiểm soát.
+Not every artifact needs every state, yet modeling the lifecycle enables controlled error handling and updates.
 
-### 17.1. Stale artifact
+### 17.1. Stale Artifacts
 
-Nếu DSL source bị xóa hoặc đổi tên, artifact cũ có thể còn trong output directory. Registry cần biết artifact đó không còn được sinh trong generation mới. Chỉ xóa nếu ownership được xác nhận và không có consumer khác đang giữ tham chiếu.
+If a DSL source is deleted or renamed, old artifacts may linger in the output directory. The registry must recognize that the artifact is no longer produced by the current generation pass. Delete it only after confirming ownership and ensuring no other consumer still holds references.
 
-### 17.2. Unregistered artifact
+### 17.2. Unregistered Artifacts
 
-Một tệp tồn tại nhưng không có manifest hoặc registry entry có thể là tệp viết tay, output cũ hoặc artifact từ tool khác. Không nên tự nhận quyền sở hữu và xóa nó. Workbench có thể đánh dấu là orphan và cho người dùng quyết định.
+A file existing without a manifest or registry entry could be handwritten, stale output, or produced by another tool. Do not assume ownership and delete it automatically. The workbench can flag it as an orphan and let the user decide.
 
-### 17.3. Failed registration
+### 17.3. Failed Registration
 
-Nếu generation thành công nhưng registration thất bại, artifact chưa nên được xem là sẵn sàng cho runtime. Có thể giữ output trong staging để debug, hoặc rollback publication theo policy.
+If generation succeeds but registration fails, the artifact is not yet ready for runtime consumption. Keep outputs in staging for debugging, or roll back publication according to policy.
 
-## 18. Cập nhật artifact an toàn
+## 18. Safe Artifact Updates
 
-Một lần generate có thể tạo nhiều artifact. Nếu ghi từng tệp trực tiếp vào thư mục chính và tiến trình thất bại giữa chừng, framework có thể thấy tập output nửa mới nửa cũ.
+A single generation run may emit many artifacts. Writing files directly into the live directory one by one risks leaving a half-updated, inconsistent mix if failure strikes mid-run.
 
-Một quy trình an toàn:
+A safe workflow:
 
-1. Sinh toàn bộ artifact vào staging.
-2. Kiểm tra nội dung và descriptor.
-3. Kiểm tra dependency và target compatibility.
-4. Tạo manifest mới.
-5. Chuẩn bị publication plan.
-6. Commit output và manifest theo cơ chế có thể khôi phục.
-7. Cập nhật registry sau khi publication hoàn tất.
-8. Invalidate consumer cache.
-9. Dọn staging và artifact cũ theo ownership.
+1. Generate all artifacts into staging.
+2. Validate contents and descriptors.
+3. Verify dependencies and target compatibility.
+4. Create the new manifest.
+5. Prepare the publication plan.
+6. Commit outputs and manifest using a recoverable mechanism.
+7. Update the registry after publication completes.
+8. Invalidate consumer caches.
+9. Clean up staging and obsolete artifacts according to ownership.
 
-Với một tệp, atomic replace có thể đủ. Với nhiều tệp, cần journal, versioned output directory hoặc một cơ chế commit theo lô. Cập nhật registry trước khi tệp sẵn sàng có thể tạo tham chiếu tới artifact không tồn tại.
+For a single file, atomic replacement may suffice. For multiple files, use a journal, versioned output directories, or batch commits. Updating the registry before files are ready can create dangling references to missing artifacts.
 
-## 19. Tích hợp artifact vào package và deployment
+## 19. Integrating Artifacts into Packages and Deployments
 
-Generated artifact chỉ có tác dụng ở runtime nếu được đóng gói và triển khai đúng.
+Generated artifacts help at runtime only if packaged and deployed properly.
 
-Cần xác định:
+Verify:
 
-- Artifact nằm ở classpath, module path hay resource path.
-- Runtime loader tìm artifact theo ID hay đường dẫn.
-- Dependency runtime được đóng gói cùng hay cung cấp bên ngoài.
-- Có cần signature hoặc checksum xác minh không.
-- Có giữ source map trong package production không.
-- Có loại metadata phát triển khỏi package cuối không.
-- Cách nâng cấp hoặc rollback artifact.
-- Cách phân biệt artifact của các môi trường/profile.
+- Whether artifacts sit on the classpath, module path, or resource path.
+- Whether the runtime loader looks up artifacts by ID or path.
+- Whether runtime dependencies are bundled or provided externally.
+- Whether signature or checksum verification is required.
+- Whether source maps remain in production packages.
+- Whether development-only metadata is stripped from final packages.
+- How artifacts are upgraded or rolled back.
+- How environment/profile-specific artifacts are distinguished.
 
-Ví dụ, một route table JSON cần nằm trong package mà HTTP runtime có thể đọc. Nếu chỉ tồn tại trong thư mục build local, deployment container có thể không chứa nó. Build cần kiểm tra artifact thực sự nằm trong package cuối, không chỉ xác nhận generation task thành công.
+For instance, a JSON route table must end up inside the package read by the HTTP runtime. Existing in a local build directory does not ensure a deployment container includes it. Builds should assert that final packages actually contain expected artifacts rather than checking only that the generator task succeeded.
 
-## 20. Plugin và extension registry
+## 20. Plugins and Extension Registries
 
-Một workbench hoặc framework có thể cho phép plugin tiêu thụ artifact. Generated artifact có thể đăng ký một extension implementation hoặc capability mới.
+A workbench or framework may allow plugins to consume artifacts, and generated artifacts may register new extension implementations or capabilities.
 
-Một plugin descriptor nên khai báo:
+A plugin descriptor should declare:
 
-- Plugin ID và version.
+- Plugin ID and version.
 - Entry point.
 - API version.
 - Artifact dependencies.
-- Capabilities cần thiết.
+- Required capabilities.
 - Compatibility constraints.
 - Lifecycle hooks.
-- Metadata hiển thị trong workbench.
+- Workbench display metadata.
 
-Plugin loader cần xác thực descriptor và dependency trước khi nạp class hoặc chạy extension. Không nên thực thi plugin chỉ vì một file descriptor xuất hiện trong thư mục. Nguồn plugin cần được tin cậy hoặc chạy trong sandbox phù hợp.
+Plugin loaders must validate descriptors and dependencies before loading classes or executing extensions. Never execute a plugin simply because a descriptor file appeared in a directory. Plugin sources must be trusted or sandboxed appropriately.
 
-## 21. Tích hợp với test và validation pipeline
+## 21. Integrating with Testing and Validation Pipelines
 
-Generated artifact cần được kiểm tra ở nhiều cấp:
+Generated artifacts should be verified at multiple levels:
 
-- Generation output có đúng định dạng không.
-- Source có compile được không.
-- Resource có load được không.
-- Schema có validate được dữ liệu không.
-- Plugin có thỏa contract không.
-- Runtime có khởi tạo được không.
-- Source map có đưa lỗi về đúng DSL không.
-- Package cuối có chứa đủ artifact và dependency không.
+- Does generated output conform to expected formats?
+- Do generated sources compile?
+- Do generated resources load cleanly?
+- Do generated schemas validate sample data?
+- Do generated plugins satisfy extension contracts?
+- Can the runtime initialize with the artifacts?
+- Do source maps resolve errors back to the right DSL lines?
+- Does the final package contain all required artifacts and dependencies?
 
-Build pipeline có thể có các phase:
+A build pipeline can include phases:
 
 ~~~mermaid
 flowchart LR
@@ -606,22 +606,22 @@ flowchart LR
     F --> G[Publish or deploy]
 ~~~
 
-Một phase nên tiêu thụ output của phase trước qua task dependency rõ ràng. Nếu artifact validation thất bại, compile/package không nên tiếp tục với một phần output cũ trừ khi có policy fallback được công bố.
+Each phase should consume outputs from the previous phase via explicit task dependencies. If artifact validation fails, compilation and packaging should not proceed with partial stale outputs unless an explicit fallback policy exists.
 
-## 22. Diagnostics và truy vết nguồn gốc
+## 22. Diagnostics and Provenance Tracing
 
-Khi một artifact không được tích hợp thành công, thông báo lỗi cần cho biết:
+When an artifact fails to integrate, diagnostics should report:
 
-- Artifact ID và kind.
-- Generator và version.
-- DSL source hoặc model liên quan.
-- Đường dẫn artifact.
-- Giai đoạn thất bại.
-- Dependency hoặc contract bị vi phạm.
-- Source span nếu lỗi bắt nguồn từ DSL.
-- Hành động khắc phục.
+- Artifact ID and kind.
+- Generator and version.
+- Associated DSL source or model.
+- Artifact path.
+- Failing stage.
+- Violated dependency or contract.
+- Source span if the error originates in the DSL.
+- Remediation steps.
 
-Ví dụ:
+Example:
 
 ~~~text
 Artifact integration failed
@@ -633,68 +633,68 @@ Cause: runtime API 2.1 does not provide WorkflowBuilder.retryPolicy(...)
 Required runtime: >= 2.4
 ~~~
 
-Nếu lỗi thuộc build configuration, cần chỉ ra source set hoặc task dependency còn thiếu. Nếu lỗi ở runtime, cần giữ stack trace gốc và mapping về DSL khi có thể.
+If the error stems from build configuration, point out the missing source set or task dependency. If it occurs at runtime, preserve the original stack trace and DSL source mapping where possible.
 
-## 23. Versioning và compatibility
+## 23. Versioning and Compatibility
 
-Có ít nhất ba version cần phân biệt:
+At least three versions must be distinguished:
 
-1. **DSL/schema version:** cấu trúc và semantics của nguồn.
-2. **Generator version:** thuật toán và format đầu ra.
-3. **Runtime/framework API version:** API mà artifact cần để chạy.
+1. **DSL/schema version:** syntax and semantics of the source.
+2. **Generator version:** generation logic and output format.
+3. **Runtime/framework API version:** APIs required by artifacts at runtime.
 
-Ngoài ra có thể có artifact format version và manifest version. Không nên gộp tất cả vào một con số vì mỗi thành phần có thể thay đổi độc lập.
+Artifact format versions and manifest versions may also exist. Avoid collapsing all of these into a single version number, since each layer evolves independently.
 
-Compatibility matrix có thể giúp công bố phạm vi hỗ trợ:
+A compatibility matrix clarifies supported combinations:
 
-| Generator | Runtime API | Artifact schema | Trạng thái |
+| Generator | Runtime API | Artifact schema | Status |
 |---|---|---|---|
 | 2.3 | 2.3–2.x | 3 | Supported |
 | 2.4 | 2.4–2.x | 3 | Supported |
 | 3.0 | 3.x | 4 | Requires migration |
 
-Đây là ví dụ minh họa. Khi artifact không tương thích, nên fail sớm ở validation/registration thay vì để lỗi xuất hiện muộn trong runtime.
+This table is illustrative. When artifacts are incompatible, fail early during validation or registration rather than letting failures surface later in runtime execution.
 
-## 24. Bảo mật và trust boundary
+## 24. Security and Trust Boundaries
 
-Generated artifact có thể chứa code thực thi, plugin, script, configuration hoặc đường dẫn tài nguyên. Tích hợp nó vào framework có nghĩa là trao cho nó một số quyền.
+Generated artifacts can contain executable code, plugins, scripts, configuration, or resource paths. Integrating them into a framework effectively grants them privileges.
 
-Cần kiểm soát:
+Verify:
 
-- Artifact có đến từ generator đáng tin cậy không.
-- Input DSL có thể điều khiển đường dẫn hoặc tên class hay không.
-- Plugin được phép dùng capability nào.
-- Runtime có xác minh checksum/signature không.
-- Artifact có truy cập file, network hoặc secret không.
-- Manifest có thể bị giả mạo hoặc sửa không.
-- Source map có tiết lộ đường dẫn/nội dung nguồn không.
-- Artifact có vượt giới hạn kích thước hoặc tài nguyên không.
+- Did the artifact come from a trusted generator?
+- Can DSL input manipulate output file paths or generated class names?
+- Which capabilities may a generated plugin invoke?
+- Does the runtime verify checksums/signatures?
+- Can the artifact access files, networks, or secrets?
+- Could manifests be tampered with or forged?
+- Do source maps leak sensitive paths or source content?
+- Does the artifact exceed size or resource limits?
 
-Không nên coi generated code mặc nhiên an toàn chỉ vì nó được tạo tự động. Nếu DSL hoặc template có nội dung không tin cậy, output có thể chứa hành vi nguy hiểm. Cần validation, sandbox và permission enforcement ở đúng ranh giới.
+Never treat generated code as inherently safe simply because it was produced automatically. If DSLs or templates incorporate untrusted input, outputs may carry dangerous behavior. Enforce validation, sandboxing, and permissions at appropriate boundaries.
 
-## 25. Ví dụ tích hợp generated artifact trong Java workbench
+## 25. Example: Integrating Generated Artifacts in a Java Workbench
 
-Giả sử một DSL mô tả các workflow. Generator tạo:
+Suppose a DSL describes workflows. The generator emits:
 
-- ReleaseWorkflow.java: generated source.
-- workflow-index.json: runtime resource.
-- ReleaseWorkflow.smap: source mapping.
-- artifacts-manifest.json: metadata đăng ký.
+- `ReleaseWorkflow.java`: generated source.
+- `workflow-index.json`: runtime resource.
+- `ReleaseWorkflow.smap`: source mapping.
+- `artifacts-manifest.json`: registration metadata.
 
-Một workbench có thể thực hiện:
+A workbench can execute:
 
-1. Parse và validate release.dsl.
-2. Sinh bốn artifact vào staging.
-3. Kiểm tra Java source và JSON resource.
-4. Ghi manifest với artifact ID, version, hash và dependency.
-5. Đăng ký generated source vào Java source set.
-6. Đăng ký JSON resource với workflow runtime.
-7. Cung cấp source map cho debugger.
-8. Cập nhật artifact explorer.
-9. Khi DSL thay đổi, tính fingerprint và regenerate phần bị ảnh hưởng.
-10. Khi workflow bị xóa, gỡ registry entry và xóa artifact cũ nếu ownership vẫn hợp lệ.
+1. Parse and validate `release.dsl`.
+2. Generate the four artifacts into staging.
+3. Validate the Java source and JSON resource.
+4. Write the manifest with artifact IDs, versions, hashes, and dependencies.
+5. Register the generated source in the Java source set.
+6. Register the JSON resource with the workflow runtime.
+7. Supply the source map to the debugger.
+8. Refresh the artifact explorer.
+9. When the DSL changes, compute fingerprints and regenerate affected parts.
+10. When a workflow is deleted, unregister its entry and delete stale owned artifacts.
 
-Một descriptor Java giản lược:
+A simplified Java descriptor:
 
 ~~~java
 record ArtifactDescriptor(
@@ -717,7 +717,7 @@ enum ArtifactKind {
 }
 ~~~
 
-Một service tích hợp:
+An integration service:
 
 ~~~java
 interface WorkbenchArtifactService {
@@ -728,89 +728,89 @@ interface WorkbenchArtifactService {
 }
 ~~~
 
-Đây là ví dụ thiết kế. Implementation cần xác định transaction publication, kiểm tra ownership, đồng bộ thread và API cụ thể của framework/workbench.
+This is a design illustration. Implementations must define transactional publication, ownership checks, thread synchronization, and framework/workbench-specific APIs.
 
-## 26. Kiểm thử tích hợp generated artifact
+## 26. Testing Generated Artifact Integration
 
-Kiểm thử nên xác nhận artifact có thể được tiêu thụ thực sự, không chỉ được tạo ra.
+Tests should verify that artifacts can actually be consumed—not merely generated.
 
-### 26.1. Kiểm thử contract
+### 26.1. Contract Tests
 
-- Artifact ID ổn định.
-- Kind và format chính xác.
-- Manifest có generator/schema version.
-- Dependency được khai báo đầy đủ.
-- Hash khớp nội dung.
-- Đường dẫn nằm trong output root.
+- Artifact IDs are stable.
+- Kinds and formats are accurate.
+- Manifests contain generator/schema versions.
+- Dependencies are declared completely.
+- Hashes match file contents.
+- Paths stay inside the output root.
 
-### 26.2. Kiểm thử build integration
+### 26.2. Build Integration Tests
 
-- Generated source được compile.
-- Resource xuất hiện trong package.
-- Task dependency bảo đảm generation chạy trước consumer.
-- Build cache invalidates khi input hoặc generator version đổi.
-- Không compile hoặc package một artifact hai lần.
+- Generated sources compile.
+- Resources appear inside final packages.
+- Task dependencies ensure generation precedes consumers.
+- Build caches invalidate when inputs or generator versions change.
+- No artifact is compiled or packaged twice.
 
-### 26.3. Kiểm thử framework registration
+### 26.3. Framework Registration Tests
 
-- Registry phát hiện artifact.
-- Registration lặp không tạo component trùng.
-- Dependency thiếu tạo diagnostics rõ.
-- Artifact không tương thích bị từ chối sớm.
-- Unregister hoặc replacement giải phóng trạng thái cũ.
+- The registry discovers artifacts.
+- Repeated registration does not create duplicate components.
+- Missing dependencies yield clear diagnostics.
+- Incompatible artifacts are rejected early.
+- Unregistering or replacing releases obsolete state.
 
-### 26.4. Kiểm thử workbench
+### 26.4. Workbench Tests
 
-- Artifact browser hiển thị đúng nguồn và trạng thái.
-- Refresh sau generation.
-- IDE index generated source.
-- Diagnostics có thể điều hướng về DSL.
-- Orphan/stale artifact được nhận diện.
-- User-authored file không bị cleanup.
+- Artifact browsers display accurate sources and statuses.
+- Refreshes occur after generation.
+- The IDE indexes generated sources.
+- Diagnostics navigate back to the DSL.
+- Orphan/stale artifacts are identified.
+- User-authored files are never deleted during cleanup.
 
-### 26.5. Kiểm thử lifecycle và failure
+### 26.5. Lifecycle and Failure Tests
 
-- Generation thất bại trước publication.
-- Registration thất bại sau generation.
-- Commit bị gián đoạn giữa nhiều tệp.
-- Source thay đổi trong khi generation đang chạy.
-- Hai generation chạy đồng thời.
-- Rollback hoặc recovery không để registry trỏ đến output không tồn tại.
+- Generation fails before publication.
+- Registration fails after generation.
+- Commits interrupt partway across multiple files.
+- Sources change while generation is running.
+- Two generations run concurrently.
+- Rollback or recovery never leaves the registry pointing to missing outputs.
 
-## 27. Quy trình triển khai tích hợp artifact
+## 27. Workflow for Implementing Artifact Integration
 
-Có thể thực hiện theo các bước:
+Follow these steps:
 
-1. **Liệt kê artifact kinds:** xác định generator tạo source, resource, schema, metadata hay package.
-2. **Định nghĩa contract:** ID, format, version, location, provenance, dependency và checksum.
-3. **Chọn output layout:** tách generated source, resource, metadata và staging.
-4. **Xây manifest/registry:** lưu ownership và thông tin consumer cần.
-5. **Tích hợp build graph:** khai báo input/output và task dependency.
-6. **Đăng ký với framework:** kết nối extension point hoặc runtime registry.
-7. **Cập nhật workbench:** refresh workspace model, index và artifact browser.
-8. **Giữ source mapping:** liên kết generated position về DSL khi cần.
-9. **Thiết kế invalidation:** tính fingerprint và dependency graph.
-10. **Quản lý publication:** staging, validation, commit và recovery.
-11. **Đóng gói:** xác nhận artifact cùng dependency có trong package cuối.
-12. **Kiểm thử consumer:** compile, load, register và runtime integration.
-13. **Quản lý version:** kiểm tra generator, schema và runtime compatibility.
-14. **Bảo vệ trust boundary:** xác minh nguồn gốc, quyền và integrity.
+1. **List artifact kinds:** identify whether the generator produces sources, resources, schemas, metadata, or packages.
+2. **Define contracts:** IDs, formats, versions, locations, provenance, dependencies, and checksums.
+3. **Choose output layouts:** separate generated sources, resources, metadata, and staging.
+4. **Build manifests/registries:** track ownership and consumer-needed metadata.
+5. **Wire the build graph:** declare inputs/outputs and task dependencies.
+6. **Register with the framework:** connect extension points or runtime registries.
+7. **Update the workbench:** refresh workspace models, indices, and artifact browsers.
+8. **Preserve source mappings:** map generated positions back to DSL lines where needed.
+9. **Design invalidation:** compute fingerprints and dependency graphs.
+10. **Manage publication:** staging, validation, commit, and recovery.
+11. **Package:** verify artifacts and dependencies land inside final distributions.
+12. **Test consumers:** compile, load, register, and test runtime integration.
+13. **Manage versions:** validate generator, schema, and runtime compatibility.
+14. **Protect trust boundaries:** verify provenance, permissions, and integrity.
 
-## 28. Nguyên tắc thiết kế
+## 28. Design Principles
 
-- **Xem artifact là sản phẩm có contract:** mô tả ID, kind, format, version và nguồn gốc.
-- **Tách generation khỏi publication:** chỉ công bố artifact sau khi đã kiểm tra.
-- **Dùng đường dẫn ổn định và tương đối:** không phụ thuộc máy developer.
-- **Đăng ký đúng consumer:** source, resource, schema và plugin cần handler phù hợp.
-- **Khai báo build dependency rõ ràng:** consumer chỉ chạy sau khi producer hoàn tất.
-- **Theo dõi dependency và fingerprint:** invalidation phải phản ánh mọi input ảnh hưởng output.
-- **Giữ manifest và registry nhất quán:** không để descriptor trỏ đến tệp chưa commit.
-- **Quản lý stale/orphan theo ownership:** không xóa tệp không thuộc generator.
-- **Giữ source mapping và provenance:** hỗ trợ diagnostics, debugger và truy vết.
-- **Kiểm tra compatibility sớm:** generator, artifact schema và runtime API phải tương thích.
-- **Tích hợp vào package thực tế:** tệp có trên disk chưa có nghĩa runtime sẽ tải được.
-- **Cập nhật workbench có kiểm soát:** refresh index và UI theo vùng thay đổi.
-- **Bảo vệ artifact như code thực thi:** xác minh integrity, quyền và capability.
-- **Kiểm thử consumer end-to-end:** xác nhận framework, build, IDE và runtime thực sự sử dụng đúng artifact.
+- **Treat artifacts as contracted products:** specify ID, kind, format, version, and provenance.
+- **Separate generation from publication:** publish artifacts only after validation passes.
+- **Use stable, relative paths:** avoid machine-specific developer paths.
+- **Register with the right consumers:** sources, resources, schemas, and plugins need dedicated handlers.
+- **Declare explicit build dependencies:** consumers run only after producers finish.
+- **Track dependencies and fingerprints:** invalidation must reflect every input affecting output.
+- **Keep manifests and registries consistent:** never let descriptors point to uncommitted files.
+- **Manage stale/orphans by ownership:** never delete files not owned by the generator.
+- **Preserve source mappings and provenance:** support diagnostics, debuggers, and traceability.
+- **Check compatibility early:** generator, artifact schema, and runtime APIs must align.
+- **Integrate into actual packages:** a file on disk does not guarantee runtime loading.
+- **Update the workbench selectively:** refresh indices and UI scoped to changed areas.
+- **Protect artifacts like executable code:** verify integrity, permissions, and capabilities.
+- **Test consumers end-to-end:** verify the framework, build, IDE, and runtime actually consume the right artifacts.
 
-Tích hợp generated artifact hoàn tất khi đầu ra của DSL trở thành thành phần được quản lý và tiêu thụ đúng trong framework hoặc workbench. Một hợp đồng artifact rõ ràng, manifest và registry nhất quán, build dependency chính xác, source mapping, version compatibility và lifecycle có thể phục hồi giúp hệ thống biết artifact đến từ đâu, dùng ở đâu và khi nào cần cập nhật. Nhờ đó, việc sinh mã không còn là thao tác tạo tệp rời rạc mà trở thành một phần có kiểm soát của vòng đời phát triển và vận hành DSL.
+Integrating generated artifacts is complete when DSL outputs become managed, properly consumed components of the framework or workbench. Clear artifact contracts, consistent manifests and registries, accurate build dependencies, source mappings, version compatibility, and recoverable lifecycles let the system know where every artifact came from, where it is used, and when it must update. Code generation thus transforms from ad-hoc file emission into a controlled phase of the DSL development and operational lifecycle.

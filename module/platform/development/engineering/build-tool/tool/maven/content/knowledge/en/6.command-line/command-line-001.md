@@ -1,16 +1,16 @@
-# Cú pháp lệnh `mvn`: phase, plugin goal và các tùy chọn
+# `mvn` Command Syntax: Phases, Plugin Goals, and Options
 
-## 1. Đọc đúng một lệnh Maven trước khi chạy
+## 1. Reading a Maven Command Correctly Before Running It
 
-Một lệnh Maven thường trả lời đồng thời ba câu hỏi: **thực hiện việc gì** (phase hoặc plugin goal), **thực hiện trên dự án nào** (POM, project/module được chọn) và **thực hiện với điều kiện nào** (tùy chọn CLI, property, profile, chế độ offline, v.v.).
+A Maven command typically answers three questions at the same time: **what to run** (a phase or plugin goal), **which project to run it on** (the POM, selected project/module), and **under what conditions** (CLI options, properties, profiles, offline mode, etc.).
 
-Cú pháp tổng quát của Maven CLI, trình bày theo hướng dễ đọc:
+General Maven CLI syntax, presented for readability:
 
 ~~~text
-mvn [tùy-chọn] [phase | plugin-prefix:goal | plugin-coordinates:goal] ...
+mvn [options] [phase | plugin-prefix:goal | plugin-coordinates:goal] ...
 ~~~
 
-Dấu `[...]` trong sơ đồ là ký hiệu “có thể có”, **không phải ký tự phải gõ**. Một lời gọi có thể có nhiều phase/goal theo thứ tự, xen các tùy chọn thích hợp. Trong thực tế hãy để các tùy chọn trước mục tiêu để lệnh dễ đọc:
+The `[...]` brackets in the diagram denote "optional", **not characters to type literally**. A single invocation can specify multiple phases/goals in sequence, interspersed with appropriate options. In practice, place options before targets so the command is easy to read:
 
 ~~~bash
 mvn -B --no-transfer-progress clean verify
@@ -20,21 +20,21 @@ mvn -pl :app -am verify
 mvn dependency:tree
 ~~~
 
-Ở các lệnh trên:
+In the commands above:
 
-- `mvn` là chương trình CLI được cài trên máy. Nếu dự án có Maven Wrapper, chạy `./mvnw` trên Linux/macOS hoặc `.\mvnw.cmd` trên PowerShell, rồi truyền **cùng kiểu tham số Maven** theo sau.
-- `clean` và `verify` là **phase** của hai lifecycle khác nhau; chúng là mốc quy trình.
-- `dependency:tree` là **plugin goal**: yêu cầu goal `tree` của Maven Dependency Plugin.
-- `-DskipTests`, `-B`, `-f`, `-pl` và `-am` là **tùy chọn**, thay đổi cách Maven thực hiện công việc; chúng không phải phase/goal.
+- `mvn` is the CLI program installed on your machine. If the project includes Maven Wrapper, run `./mvnw` on Linux/macOS or `.\mvnw.cmd` in PowerShell, and pass the **same style of Maven arguments** after it.
+- `clean` and `verify` are **phases** of two different lifecycles; they are process milestones.
+- `dependency:tree` is a **plugin goal**: it invokes the `tree` goal of the Maven Dependency Plugin.
+- `-DskipTests`, `-B`, `-f`, `-pl`, and `-am` are **options** that change how Maven executes the work; they are not phases or goals.
 
-Bài thực hành này sử dụng cú pháp Maven **3.9.x** cùng JDK **17 trở lên**. Các phiên bản Maven sau có thể thêm/thay đổi tùy chọn, nên khi cần đối chiếu CLI thực tế của máy, dùng `mvn --help` và `mvn --version`.
+This lab uses Maven **3.9.x** syntax with JDK **17 or newer**. Later Maven versions may add or change options, so when you need to verify the exact CLI on your machine, run `mvn --help` and `mvn --version`.
 
-## 2. Vì sao phải phân biệt phase và plugin goal?
+## 2. Why Must You Distinguish Between a Phase and a Plugin Goal?
 
-Maven có **build lifecycle** là đường đi tiêu chuẩn cho quá trình build. Mỗi lifecycle chứa nhiều **phase**; Maven gắn **plugin goals** cụ thể với các phase để làm việc thực tế.
+Maven has a **build lifecycle** as the standard path for the build process. Each lifecycle contains multiple **phases**; Maven binds specific **plugin goals** to phases to perform the actual work.
 
 ~~~text
-Một yêu cầu build
+A build request
        |
        +--> lifecycle: clean
        |          |
@@ -44,71 +44,71 @@ Một yêu cầu build
                   |
                   +--> phase: compile ---> plugin goal: compiler:compile
                   +--> phase: test ------> plugin goal: surefire:test
-                  +--> phase: package ---> plugin goal: jar:jar (với packaging=jar)
+                  +--> phase: package ---> plugin goal: jar:jar (with packaging=jar)
 ~~~
 
-Sơ đồ này rút gọn các phase trung gian, ví dụ `process-resources`, `test-compile` và `process-test-resources`. Bản chất cần nhớ:
+This diagram omits intermediate phases such as `process-resources`, `test-compile`, and `process-test-resources`. The key facts to remember:
 
-1. **Lifecycle** định nghĩa thứ tự các phase. Ba lifecycle tích hợp của Maven là `default`, `clean` và `site`.
-2. **Phase** là mốc, ví dụ `compile`, `test`, `package`. Lệnh `mvn package` khiến Maven chạy lần lượt các phase thuộc `default` **đến hết** `package`.
-3. **Plugin** là đơn vị cung cấp các công việc build. **Goal** là một công việc cụ thể của plugin, ví dụ `maven-compiler-plugin` có goal `compile`.
-4. Một phase có thể có **0, 1 hoặc nhiều** goal được gắn (binding). Loại `packaging` và cấu hình POM quyết định nhiều binding.
-5. Một goal cũng có thể gọi **trực tiếp** qua CLI. Khi đó không được tự suy luận rằng toàn bộ lifecycle đã chạy đến một phase cụ thể; goal có thể có yêu cầu/fork lifecycle riêng theo mô tả của chính plugin.
+1. A **lifecycle** defines the order of phases. Maven's three built-in lifecycles are `default`, `clean`, and `site`.
+2. A **phase** is a milestone, such as `compile`, `test`, or `package`. Running `mvn package` instructs Maven to run the phases of `default` in sequence **up to and including** `package`.
+3. A **plugin** is a unit that provides build tasks. A **goal** is a specific task of a plugin; for example, `maven-compiler-plugin` has the `compile` goal.
+4. A phase can have **0, 1, or more** bound goals. The `packaging` type and POM configuration determine many of these bindings.
+5. A goal can also be invoked **directly** via the CLI. In that case, do not assume the entire lifecycle has run up to a particular phase; a goal may have its own lifecycle requirements or forks as declared by the plugin itself.
 
-Điểm phân biệt quan trọng: `mvn compile` gọi **phase**; `mvn compiler:compile` gọi **goal**. Kết quả của hai lệnh có thể trông giống nhau nếu dự án rất nhỏ, nhưng chúng **không tương đương** về quy trình. `mvn compile` đi qua những phase trước nó, bao gồm xử lý resource; gọi goal biên dịch trực tiếp chỉ yêu cầu goal ấy (trừ các yêu cầu lifecycle do goal khai báo).
+Key distinction: `mvn compile` invokes a **phase**; `mvn compiler:compile` invokes a **goal**. The outcomes of the two commands might look similar on a very small project, but they are **not equivalent** in execution flow. `mvn compile` runs through the preceding phases, including resource processing; invoking the compile goal directly only requests that goal (aside from lifecycle requirements declared by the goal).
 
-### 2.1. Các phase thường dùng
+### 2.1. Commonly Used Phases
 
-| Lệnh | Ý nghĩa | Bằng chứng dễ thấy |
+| Command | Meaning | Visible Evidence |
 | --- | --- | --- |
-| `mvn validate` | Kiểm tra cấu trúc/cấu hình dự án đến phase `validate` | Maven phân tích POM và thực thi các goal được gắn |
-| `mvn compile` | Biên dịch mã nguồn chính | `target/classes` chứa `.class` |
-| `mvn test` | Biên dịch/chạy unit test nếu đã cấu hình thích hợp | `target/test-classes`, `target/surefire-reports` |
-| `mvn package` | Đến phase đóng gói, thường có chạy test trước | `target/<artifactId>-<version>.jar` với `packaging=jar` |
-| `mvn verify` | Chạy đến `verify`, gồm các bước kiểm tra được gắn | Báo cáo build/kiểm tra được cấu hình |
-| `mvn install` | Sau `verify`, cài artifact vào local repository | Artifact được lưu trong `~/.m2/repository` |
-| `mvn deploy` | Xuất bản artifact lên remote repository đã được cấu hình | Phải có repository và quyền tương ứng |
-| `mvn clean` | Chạy đến phase `clean` của lifecycle `clean` | Đầu ra build mặc định trong `target/` được dọn |
+| `mvn validate` | Validates project structure/configuration up to the `validate` phase | Maven parses the POM and executes bound goals |
+| `mvn compile` | Compiles main source code | `target/classes` contains `.class` files |
+| `mvn test` | Compiles/runs unit tests if properly configured | `target/test-classes`, `target/surefire-reports` |
+| `mvn package` | Runs up to the packaging phase, usually running tests beforehand | `target/<artifactId>-<version>.jar` for `packaging=jar` |
+| `mvn verify` | Runs up to `verify`, including configured check steps | Configured build/check reports |
+| `mvn install` | After `verify`, installs the artifact into the local repository | Artifact is stored in `~/.m2/repository` |
+| `mvn deploy` | Publishes the artifact to the configured remote repository | Requires corresponding repository and permissions |
+| `mvn clean` | Runs up to the `clean` phase of the `clean` lifecycle | Default build outputs in `target/` are removed |
 
-`install` không đồng nghĩa với cài ứng dụng vào hệ điều hành; nó cài **Maven artifact vào kho cục bộ** để dự án khác tham chiếu. `deploy` mới liên quan đến kho artifact từ xa và có thể cần cấu hình, chứng thực; không tự chạy `deploy` khi chỉ muốn build học tập.
+`install` is not synonymous with installing an application into the operating system; it installs the **Maven artifact into the local repository** so other projects can reference it. `deploy` involves a remote artifact repository and may require configuration and authentication; do not run `deploy` casually when you only want a learning build.
 
-**Thứ tự phase không rút ngắn được bằng cách chọn tên gần cuối.** Khi gõ:
+**Phase ordering cannot be shortened by choosing a name near the end.** When you type:
 
 ~~~bash
 mvn verify
 ~~~
 
-Maven vẫn đi qua `validate`, `compile`, `test`, `package` và các phase liên quan trước `verify`. Không cần gõ `mvn compile test package verify`; một lần `mvn verify` là đủ để yêu cầu chạy đến điểm đó.
+Maven still runs through `validate`, `compile`, `test`, `package`, and the related phases before `verify`. You do not need to type `mvn compile test package verify`; a single `mvn verify` is enough to request execution up to that point.
 
-### 2.2. Tại sao `clean` thường đi cùng `package`?
+### 2.2. Why Is `clean` Often Paired with `package`?
 
-Lệnh:
+The command:
 
 ~~~bash
 mvn clean package
 ~~~
 
-bao gồm hai mục tiêu độc lập theo thứ tự: chạy `clean` của lifecycle clean, sau đó chạy đến `package` của default lifecycle. Vì `clean` loại kết quả cũ, bạn dễ kết luận file JAR tạo ra sau lệnh này thuộc lần build hiện tại.
+consists of two independent targets in order: run `clean` from the clean lifecycle, then run up to `package` from the default lifecycle. Because `clean` removes old results, you can confidently conclude that the JAR file produced afterward belongs to the current build.
 
-Trong dự án `jar` mặc định, `mvn package` **không nhất thiết dọn đầu ra của lần trước**. Nếu vừa sửa file mà chỉ chạy `mvn compile`, một JAR từ lần `package` cũ vẫn có thể tồn tại trong `target/`. Vì vậy khi kiểm chứng pipeline theo từng bước, thường dùng `mvn clean compile`, `mvn clean test` và `mvn clean package`.
+In a default `jar` project, `mvn package` **does not necessarily clean outputs from the previous run**. If you just edited a file and only ran `mvn compile`, a JAR from an earlier `package` run can still remain in `target/`. That is why when verifying a pipeline step by step, `mvn clean compile`, `mvn clean test`, and `mvn clean package` are commonly used.
 
-### 2.3. Nhiều phase/goal trên cùng một dòng
+### 2.3. Multiple Phases/Goals on One Line
 
-Maven thực thi các mục tiêu được nêu theo **thứ tự**. Ví dụ trong tài liệu Maven:
+Maven executes the listed targets **in order**. For example, from Maven's documentation:
 
 ~~~bash
 mvn clean dependency:copy-dependencies package
 ~~~
 
-Nghĩa là: dọn build, gọi goal `copy-dependencies` của Dependency Plugin, rồi thực thi default lifecycle đến `package`. Goal ở giữa có thể cần dependency và có hành vi riêng; ví dụ này dùng để **minh họa cách phân tích cú pháp**, không phải lệnh bắt buộc cho mọi dự án.
+This means: clean the build, invoke the `copy-dependencies` goal of the Dependency Plugin, and then execute the default lifecycle up to `package`. The middle goal may require dependencies and have its own behavior; this example is used to **illustrate command parsing**, not as a mandatory command for every project.
 
-Nếu một lệnh liệt kê nhiều phase cùng lifecycle, chẳng hạn `mvn test package`, đừng mặc định mỗi phase chỉ chạy một lần. Để build đến `package`, **chỉ dùng `mvn package`**; Maven sẽ tự chạy các phase trước đó.
+If a command lists multiple phases from the same lifecycle, such as `mvn test package`, do not assume each phase only runs once. To build up to `package`, **just use `mvn package`**; Maven automatically runs the preceding phases.
 
-## 3. Cách viết plugin goal: từ dạng ngắn đến đầy đủ
+## 3. Writing Plugin Goals: From Short Form to Full Coordinates
 
-### 3.1. Dạng thường gặp `prefix:goal`
+### 3.1. The Common `prefix:goal` Form
 
-Một plugin có thể cung cấp nhiều goal. Tên ngắn thường dùng:
+A plugin can provide multiple goals. Commonly used short names:
 
 ~~~bash
 mvn help:effective-pom
@@ -117,57 +117,57 @@ mvn dependency:tree
 mvn compiler:compile
 ~~~
 
-Mỗi lệnh yêu cầu Maven giải quyết **plugin prefix** (ví dụ `help` → Maven Help Plugin) rồi chạy goal tương ứng. Vì có việc phân giải plugin, plugin phiên bản nào được chọn còn phụ thuộc vào POM, plugin management, repository và cơ chế giải quyết phiên bản/prefix.
+Each command asks Maven to resolve the **plugin prefix** (e.g., `help` → Maven Help Plugin) and run the corresponding goal. Because plugin resolution is involved, which plugin version gets chosen also depends on the POM, plugin management, repositories, and version/prefix resolution rules.
 
-Ý nghĩa từng ví dụ:
+Meaning of each example:
 
-- `help:effective-pom`: xuất POM hiệu lực sau khi áp dụng kế thừa, profile và cấu hình liên quan; hữu ích khi không hiểu giá trị POM đến từ đâu.
-- `help:active-profiles`: cho biết profile đang hoạt động trong dự án đang chọn.
-- `dependency:tree`: trình bày cây dependency đã giải quyết.
-- `compiler:compile`: gọi goal biên dịch của Compiler Plugin trực tiếp; **không** đại diện cho toàn bộ bước kiểm thử/đóng gói.
+- `help:effective-pom`: prints the effective POM after inheritance, profiles, and related configuration are applied; useful when you do not know where a POM value comes from.
+- `help:active-profiles`: shows which profiles are active in the selected project.
+- `dependency:tree`: displays the resolved dependency tree.
+- `compiler:compile`: calls the Compiler Plugin's compile goal directly; it does **not** represent the entire testing/packaging workflow.
 
-`mvn test` và `mvn surefire:test` cũng không đồng nghĩa: gọi goal Surefire trực tiếp có thể không tạo mã test/compile đầy đủ từ trạng thái sạch. Hãy dùng `mvn test` nếu mục tiêu là chạy **quy trình kiểm thử tiêu chuẩn**.
+`mvn test` and `mvn surefire:test` are also not synonymous: calling the Surefire goal directly may not produce compiled test/main code from a clean state. Use `mvn test` when your goal is to run the **standard testing workflow**.
 
-### 3.2. Dạng tọa độ đầy đủ của plugin
+### 3.2. Full Plugin Coordinates Form
 
-Khi muốn chỉ rõ một plugin cụ thể, Maven hỗ trợ dạng:
+When you want to specify an exact plugin, Maven supports the form:
 
 ~~~text
 mvn groupId:artifactId:version:goal
 ~~~
 
-Ví dụ, dùng phiên bản Help Plugin cụ thể:
+For example, using a specific version of the Help Plugin:
 
 ~~~bash
 mvn org.apache.maven.plugins:maven-help-plugin:3.5.1:effective-pom
 ~~~
 
-Dạng này xác định rõ `groupId`, `artifactId`, `version` và `goal`, giúp giảm mơ hồ khi tra cứu hay kiểm tra plugin. Phiên bản ghi trong lệnh là phiên bản **plugin**, không phải phiên bản artifact ứng dụng. Thường trong dự án dài hạn nên quản lý phiên bản plugin qua `pom.xml` hoặc POM cha, và dùng dạng ngắn khi đã cấu hình rõ.
+This form explicitly specifies `groupId`, `artifactId`, `version`, and `goal`, reducing ambiguity when inspecting or testing plugins. The version written in the command is the **plugin version**, not the application artifact version. Usually, in long-term projects, you should manage plugin versions in `pom.xml` or a parent POM, and use the short form once explicitly configured.
 
-### 3.3. Xem tài liệu của một goal ngay từ CLI
+### 3.3. Viewing a Goal's Documentation Directly from the CLI
 
-Ví dụ:
+Example:
 
 ~~~bash
 mvn help:describe -Dplugin=org.apache.maven.plugins:maven-compiler-plugin -Dgoal=compile -Ddetail
 ~~~
 
-Lệnh này dùng goal `describe` của Help Plugin để tra thông tin một goal khác. Các tham số `-Dplugin`, `-Dgoal` và `-Ddetail` là **user properties truyền vào plugin Help**; chúng không biến từ khóa `compile` thành một phase được chạy.
+This command uses the `describe` goal of the Help Plugin to look up information about another goal. The `-Dplugin`, `-Dgoal`, and `-Ddetail` arguments are **user properties passed to the Help plugin**; they do not turn the keyword `compile` into an executed phase.
 
-Không phải plugin nào cũng có goal giống nhau; không suy đoán `plugin:goal` từ tên tiện miệng. Khi không chắc, tra tài liệu plugin hoặc `help:describe`.
+Not all plugins share the same goals; do not guess `plugin:goal` names casually. When unsure, check plugin documentation or `help:describe`.
 
-## 4. Tùy chọn `-D`: truyền một property vào Maven
+## 4. The `-D` Option: Passing a Property to Maven
 
-Cú pháp phổ biến:
+Common syntax:
 
 ~~~text
--Dten=gia-tri
--Dten
+-Dname=value
+-Dname
 ~~~
 
-Dạng thứ hai không ghi giá trị tường minh, thường được hiểu là giá trị `true` đối với các tham số boolean hỗ trợ. Trong Maven CLI, `-D` khai báo **user property**; cách property ảnh hưởng đến build phụ thuộc plugin và POM có đọc property ấy hay không.
+The second form omits an explicit value and is typically interpreted as `true` for supported boolean parameters. In the Maven CLI, `-D` declares a **user property**; how that property affects the build depends on whether plugins and the POM read it.
 
-Ví dụ thiết thực nhất với dự án có unit test:
+The most practical example for projects with unit tests:
 
 ~~~bash
 mvn -DskipTests package
@@ -175,119 +175,119 @@ mvn -DskipTests=true package
 mvn -Dmaven.test.skip=true package
 ~~~
 
-Các lệnh cần **phân biệt**:
+Commands to **distinguish**:
 
-| Tùy chọn | Ý nghĩa thông dụng |
+| Option | Common Meaning |
 | --- | --- |
-| `-DskipTests` | Surefire/Failsafe bỏ **thực thi** test; test source thường vẫn được biên dịch |
-| `-Dmaven.test.skip=true` | Compiler/Surefire/Failsafe hỗ trợ bỏ cả **biên dịch và thực thi** test |
-| Không truyền hai property trên | Test sẽ chạy bình thường nếu dự án có test và plugin được cấu hình/phát hiện đúng |
+| `-DskipTests` | Surefire/Failsafe skips test **execution**; test sources are usually still compiled |
+| `-Dmaven.test.skip=true` | Compiler/Surefire/Failsafe supports skipping both test **compilation and execution** |
+| Neither property passed | Tests run normally if the project has tests and the plugin is properly configured/detected |
 
-Không dùng `-DskipTests` để che lỗi khi xác minh chất lượng hoặc làm bài thực hành về test. `BUILD SUCCESS` sau lệnh bỏ test **không chứng minh** test đã pass.
+Do not use `-DskipTests` to hide failures when verifying quality or completing testing labs. `BUILD SUCCESS` after a command that skips tests **does not prove** that tests passed.
 
-Một property khác có thể chọn test cụ thể qua Surefire:
+Another property can select a specific test via Surefire:
 
 ~~~bash
 mvn -Dtest=GreetingTest test
 ~~~
 
-Ví dụ này chỉ chạy lớp `GreetingTest` thuộc quy ước và khả năng nhận diện của Surefire, nếu lớp đó tồn tại. Nếu tên test sai, lệnh có thể thất bại vì không tìm thấy test được yêu cầu.
+This example runs only the `GreetingTest` class according to Surefire's conventions and discovery rules, if that class exists. If the test name is wrong, the command may fail because the requested test is not found.
 
-**Phân biệt property Maven với system property của ứng dụng:** `mvn -Ddemo.name=Lan package` chỉ đặt property cho quá trình Maven. Sau đó chạy `java -cp ... App` là một **tiến trình JVM khác**; property không tự truyền sang JVM mới. Muốn cấp cho chương trình Java khi chạy trực tiếp, gõ `java -Ddemo.name=Lan -cp ... App`. Bài thực hành ở mục 9 sẽ chứng minh bằng mã chạy được.
+**Distinguish Maven properties from application JVM system properties:** `mvn -Ddemo.name=Lan package` only sets a property for the Maven process. Running `java -cp ... App` afterward starts a **separate JVM process**; the property is not automatically passed to the new JVM. To supply it to the Java program when running directly, run `java -Ddemo.name=Lan -cp ... App`. The lab in section 8 proves this with runnable code.
 
-**Chú ý môi trường shell:** nếu giá trị có khoảng trắng hoặc ký tự đặc biệt, cách đặt dấu nháy có thể khác giữa PowerShell, Bash và CMD. Kiểm tra cú pháp quoting của shell và tránh đưa mật khẩu/token lên command line, nơi chúng có thể lộ trong history, log hoặc danh sách tiến trình.
+**Shell environment note:** if a value contains spaces or special characters, quoting rules differ across PowerShell, Bash, and CMD. Check your shell's quoting syntax and avoid putting passwords/tokens on the command line, where they can be exposed in shell history, logs, or process lists.
 
-## 5. Các nhóm tùy chọn CLI thường dùng
+## 5. Commonly Used CLI Option Groups
 
-Các tùy chọn trong bảng sau áp dụng cho Maven 3.9.x. Bạn không phải nhớ toàn bộ; hãy hiểu mục tiêu và giới hạn.
+The options in the following tables apply to Maven 3.9.x. You do not need to memorize all of them; understand their purpose and limits.
 
-### 5.1. Kiểm tra lệnh và điều khiển log
+### 5.1. Command Inspection and Log Control
 
-| Tùy chọn | Ví dụ | Ý nghĩa |
+| Option | Example | Meaning |
 | --- | --- | --- |
-| `-h`, `--help` | `mvn --help` | Xem hướng dẫn các tùy chọn Maven CLI |
-| `-v`, `--version` | `mvn -v` | Xem phiên bản Maven, JVM và môi trường; không cần chạy build |
-| `-V`, `--show-version` | `mvn -V test` | In thông tin phiên bản **và tiếp tục** build |
-| `-q`, `--quiet` | `mvn -q test` | Giảm log, chủ yếu hiển thị lỗi |
-| `-X`, `--debug` | `mvn -X test` | Chi tiết debug để truy nguyên lỗi |
-| `-e`, `--errors` | `mvn -e test` | In chi tiết stack trace lỗi |
-| `-B`, `--batch-mode` | `mvn -B verify` | Chạy ở chế độ không tương tác, phù hợp CI |
-| `-ntp`, `--no-transfer-progress` | `mvn -ntp test` | Không in tiến độ tải lên/tải xuống |
-| `-l`, `--log-file` | `mvn -l build.log test` | Ghi output của build vào file log |
+| `-h`, `--help` | `mvn --help` | View help for Maven CLI options |
+| `-v`, `--version` | `mvn -v` | View Maven, JVM, and environment versions; does not run a build |
+| `-V`, `--show-version` | `mvn -V test` | Print version info **and continue** the build |
+| `-q`, `--quiet` | `mvn -q test` | Reduce log output, mostly showing errors |
+| `-X`, `--debug` | `mvn -X test` | Debug details for troubleshooting errors |
+| `-e`, `--errors` | `mvn -e test` | Print full error stack traces |
+| `-B`, `--batch-mode` | `mvn -B verify` | Run in non-interactive mode, suitable for CI |
+| `-ntp`, `--no-transfer-progress` | `mvn -ntp test` | Do not print upload/download progress |
+| `-l`, `--log-file` | `mvn -l build.log test` | Write build output to a log file |
 
-Thông tin `-X` hoặc log CI có thể chứa URL repository nội bộ, đường dẫn, properties hoặc nội dung nhạy cảm tùy dự án. **Rà soát log trước khi chia sẻ**, và giữ `build.log` ngoài mã nguồn được commit khi không cần lưu.
+`-X` output or CI logs can contain internal repository URLs, file paths, properties, or sensitive data depending on the project. **Review logs before sharing**, and keep `build.log` out of committed source code when not needed.
 
-Khi cần một lệnh dễ đọc trong pipeline CI:
+When you want a readable command in a CI pipeline:
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-`-B` và `-ntp` chỉ thay đổi cách chạy/ghi log theo mục đích trình bày; chúng không làm test tự động pass và không tạo thêm phase.
+`-B` and `-ntp` only change execution interaction and logging for presentation; they do not make tests pass automatically and do not add extra phases.
 
-### 5.2. Chọn cấu hình, repository và profile
+### 5.2. Selecting Configuration, Repositories, and Profiles
 
-| Tùy chọn | Ví dụ | Ý nghĩa |
+| Option | Example | Meaning |
 | --- | --- | --- |
-| `-f`, `--file` | `mvn -f examples/app/pom.xml test` | Chọn POM khác, hoặc thư mục chứa `pom.xml` |
-| `-P`, `--activate-profiles` | `mvn -Pdev verify` | Bật profile đã được khai báo phù hợp; nhiều profile có thể phân tách bằng dấu phẩy |
-| `-s`, `--settings` | `mvn -s /path/to/settings.xml test` | Dùng user settings ở đường dẫn chỉ định |
-| `-gs`, `--global-settings` | `mvn -gs /path/to/global-settings.xml validate` | Thay global settings file khi cần |
-| `-o`, `--offline` | `mvn -o test` | Không truy cập repository từ xa trong lần chạy đó |
-| `-U`, `--update-snapshots` | `mvn -U package` | Kiểm tra lại các SNAPSHOT cập nhật và một số tình huống release còn thiếu theo Maven |
-| `-nsu`, `--no-snapshot-updates` | `mvn -nsu test` | Hạn chế kiểm tra cập nhật SNAPSHOT |
+| `-f`, `--file` | `mvn -f examples/app/pom.xml test` | Select another POM, or a directory containing `pom.xml` |
+| `-P`, `--activate-profiles` | `mvn -Pdev verify` | Activate declared matching profiles; multiple profiles can be comma-separated |
+| `-s`, `--settings` | `mvn -s /path/to/settings.xml test` | Use user settings at the specified path |
+| `-gs`, `--global-settings` | `mvn -gs /path/to/global-settings.xml validate` | Override the global settings file when needed |
+| `-o`, `--offline` | `mvn -o test` | Do not access remote repositories during that run |
+| `-U`, `--update-snapshots` | `mvn -U package` | Recheck SNAPSHOT updates and certain missing release situations per Maven rules |
+| `-nsu`, `--no-snapshot-updates` | `mvn -nsu test` | Suppress SNAPSHOT update checks |
 
-`-f` hữu ích trong mono-repo có nhiều project Maven: nó chọn **POM điều khiển lệnh**, không chuyển nội dung file hay tự sửa dependency. Nếu chọn POM cha trong dự án nhiều module, Maven có thể kích hoạt cả reactor do POM cha khai báo.
+`-f` is useful in a monorepo with multiple Maven projects: it selects **the POM controlling the command**, without moving file contents or modifying dependencies automatically. If you select a parent POM in a multi-module project, Maven may activate the entire reactor declared by that parent POM.
 
-`-Pdev` **không tự tạo** profile tên `dev`. Profile phải đã được khai báo/khả dụng qua POM hoặc settings thích hợp. `-P` là cơ chế chọn cấu hình; việc bật profile có thể thay đổi dependency, plugin, properties hoặc những thành phần POM mà profile cho phép.
+`-Pdev` **does not create** a profile named `dev` on its own. The profile must already be declared/available via the POM or appropriate settings. `-P` is a configuration selection mechanism; activating a profile can change dependencies, plugins, properties, or any POM elements allowed in profiles.
 
-`-o` hữu ích cho build khi cache đã có đủ plugin/dependency, nhưng sẽ thất bại nếu artifact cần thiết chưa có ở local repository. `-U` **không tương đương** xóa cache và không nhất thiết buộc tải lại mọi release đã có. Sử dụng nó khi thực sự cần cập nhật các artifact theo chính sách repository.
+`-o` is useful for builds when the cache already holds all required plugins and dependencies, but will fail if a needed artifact is missing from the local repository. `-U` **is not equivalent to** clearing the cache and does not necessarily force re-downloading every existing release. Use it when you actually need to update artifacts according to repository policy.
 
-### 5.3. Chọn module của reactor
+### 5.3. Selecting Reactor Modules
 
-Dùng khi POM gốc có `<modules>` và Maven nhận diện một **multi-module reactor**.
+Used when the root POM defines `<modules>` and Maven recognizes a **multi-module reactor**.
 
-| Tùy chọn | Ví dụ | Điều khiển |
+| Option | Example | Control |
 | --- | --- | --- |
-| `-pl`, `--projects` | `mvn -pl :app test` | Chỉ chọn những project liệt kê trong reactor |
-| `-am`, `--also-make` | `mvn -pl :app -am verify` | Build thêm các project trong reactor mà project được chọn cần |
-| `-amd`, `--also-make-dependents` | `mvn -pl :core -amd test` | Build thêm các project trong reactor phụ thuộc vào project được chọn |
-| `-rf`, `--resume-from` | `mvn -rf :app package` | Tiếp tục reactor từ project chỉ định |
-| `-N`, `--non-recursive` | `mvn -N validate` | Chỉ xử lý project hiện tại, không đi vào project con |
-| `-T`, `--threads` | `mvn -T 1C verify` | Điều chỉnh số thread cho build nhiều project, ở đây khoảng một thread trên một lõi CPU |
-| `-fae`, `--fail-at-end` | `mvn -fae verify` | Cố chạy tiếp các project không bị ảnh hưởng và báo fail ở cuối |
-| `-ff`, `--fail-fast` | `mvn -ff verify` | Dừng reactor sớm khi một project thất bại |
-| `-fn`, `--fail-never` | `mvn -fn verify` | Không trả trạng thái thất bại dù build có project fail; **tránh dùng trong CI kiểm định** |
+| `-pl`, `--projects` | `mvn -pl :app test` | Select only the listed projects in the reactor |
+| `-am`, `--also-make` | `mvn -pl :app -am verify` | Also build projects in the reactor required by the selected project(s) |
+| `-amd`, `--also-make-dependents` | `mvn -pl :core -amd test` | Also build projects in the reactor that depend on the selected project(s) |
+| `-rf`, `--resume-from` | `mvn -rf :app package` | Resume the reactor from the specified project |
+| `-N`, `--non-recursive` | `mvn -N validate` | Process only the current project, do not recurse into child projects |
+| `-T`, `--threads` | `mvn -T 1C verify` | Set thread count for multi-project builds, here about one thread per CPU core |
+| `-fae`, `--fail-at-end` | `mvn -fae verify` | Continue building unaffected projects and report failure at the end |
+| `-ff`, `--fail-fast` | `mvn -ff verify` | Stop the reactor early when a project fails |
+| `-fn`, `--fail-never` | `mvn -fn verify` | Do not return a failure status even if projects fail; **avoid using in verification CI** |
 
-`:app` là cách chọn artifactId khi nó xác định được project trong reactor; dạng khác là đường dẫn tương đối như `app` hoặc `groupId:artifactId`. `-pl` chọn module, còn `-am`/`-amd` quyết định thêm module nào liên quan theo đồ thị phụ thuộc. **`-am` không tự thêm một dependency còn thiếu vào POM.**
+`:app` selects by `artifactId` when it uniquely identifies a project in the reactor; other forms include relative paths like `app` or `groupId:artifactId`. `-pl` selects modules, while `-am`/`-amd` determine which related modules to add along the dependency graph. **`-am` does not automatically add a missing dependency to a POM.**
 
-`-rf` hữu ích sau khi build lỗi rồi đã sửa nguyên nhân; nhưng khi bắt đầu từ checkout sạch, việc chỉ resume từ `app` có thể thiếu artifact `core` chưa có trong local repository. Hãy chủ động đảm bảo các tiền đề đã được build hoặc dùng lệnh reactor có `-am` phù hợp.
+`-rf` is useful after a build fails and you fix the cause; however, starting from a clean checkout, resuming solely from `app` can fail if the `core` artifact is not yet in the local repository. Ensure prerequisites are already built or use a reactor command with `-am` as appropriate.
 
-`-T` chỉ thực sự giúp được khi cấu trúc reactor có phần việc có thể chạy song song và các plugin sử dụng phù hợp. Nếu gặp lỗi khó tái hiện khi build song song, thử build tuần tự để so sánh; không bật song song chỉ vì số thread càng lớn càng tốt.
+`-T` only helps when the reactor structure has independent work that can run in parallel and the plugins used are thread-safe. If you hit hard-to-reproduce errors during a parallel build, try a sequential build to compare; do not enable parallelism merely thinking more threads is always better.
 
-## 6. Kết hợp các thành phần trong một lệnh
+## 6. Combining Parts in a Single Command
 
-Tách một lệnh điển hình:
+Breaking down a typical command:
 
 ~~~bash
 mvn -B -ntp -Pci -DskipTests=false -pl :app -am clean verify
 ~~~
 
-Đọc theo từng nhóm:
+Reading by group:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `mvn` | Gọi Maven CLI |
-| `-B -ntp` | Chế độ batch và log không có transfer progress |
-| `-Pci` | Kích hoạt profile tên `ci` **nếu dự án có định nghĩa** |
-| `-DskipTests=false` | Đặt property do plugin hỗ trợ đọc; không chủ động bỏ test |
-| `-pl :app` | Chọn project `app` của reactor |
-| `-am` | Thêm các project trong reactor mà `app` phụ thuộc |
-| `clean verify` | Làm sạch rồi thực thi default lifecycle đến `verify` |
+| `mvn` | Invoke Maven CLI |
+| `-B -ntp` | Batch mode and logs without transfer progress |
+| `-Pci` | Activate the profile named `ci` **if defined by the project** |
+| `-DskipTests=false` | Set a property read by supporting plugins; do not intentionally skip tests |
+| `-pl :app` | Select the `app` project of the reactor |
+| `-am` | Include projects in the reactor that `app` depends on |
+| `clean verify` | Clean first, then execute the default lifecycle up to `verify` |
 
-Đừng copy lệnh này vào dự án không có profile `ci` hoặc không có module `app`. Thay vì ghi nhớ cả chuỗi, hãy ghép dần: chọn **kết quả cần đạt** trước (`verify`), rồi thêm tùy chọn thực sự phục vụ mục đích.
+Do not copy this command into a project that has no `ci` profile or no `app` module. Instead of memorizing the entire string, compose it incrementally: choose the **desired target** first (`verify`), then add options that genuinely serve your purpose.
 
-Một số ví dụ cho các công việc hằng ngày:
+Examples for everyday tasks:
 
 ~~~bash
 mvn -v
@@ -300,41 +300,41 @@ mvn dependency:tree
 mvn help:effective-pom
 ~~~
 
-Các lệnh trên đều có ý nghĩa độc lập; không bắt buộc chạy theo thứ tự liệt kê. Đối với code cần đảm bảo chất lượng, thông thường chọn `verify` làm mốc build toàn diện hơn `compile`.
+Each command above stands on its own; you do not have to run them in the listed order. For code that requires quality verification, `verify` is generally chosen as a more comprehensive build milestone than `compile`.
 
-## 7. Hai khác biệt dễ gây hiểu nhầm khi đọc lệnh
+## 7. Two Common Misconceptions When Reading Commands
 
-### 7.1. `-D` không giống tham số của JVM chạy chương trình
+### 7.1. `-D` Is Not the Same as Application JVM Arguments
 
-Một command line có thể chạy **Maven** hoặc chạy **chương trình Java**:
+A command line can run **Maven** or run a **Java program**:
 
 ~~~bash
 mvn -Ddemo.name=Lan package
 java -Ddemo.name=Lan -cp target/cli-demo-1.0.0.jar vn.example.mavencli.App
 ~~~
 
-Dù có cùng cú pháp `-D`, đối tượng nhận property ở lệnh đầu là **Maven**, còn ở lệnh thứ hai là **JVM chạy `App`**. Chúng là hai tiến trình riêng.
+Even though both use the `-D` syntax, the target receiving the property in the first command is **Maven**, whereas in the second command it is the **JVM running `App`**. They are two separate processes.
 
-Nếu bạn đặt `-Ddemo.name=Lan` vào lệnh Maven, không nên kỳ vọng chương trình Java chạy sau đó tự động đọc được giá trị `Lan` từ một JVM mới. Một số plugin có thể cấu hình để truyền property sang test JVM, nhưng đó là **hành vi plugin/configuration**, không phải quy tắc chung cho mọi chương trình.
+If you pass `-Ddemo.name=Lan` to the Maven command, do not expect a Java program run afterward in a new JVM to automatically read `Lan`. Some plugins can be configured to forward properties to a test JVM, but that is **plugin/configuration behavior**, not a universal rule for every program.
 
-### 7.2. Gọi goal không đồng nghĩa đã chạy cả lifecycle
+### 7.2. Calling a Goal Does Not Mean the Whole Lifecycle Ran
 
-So sánh:
+Compare:
 
 ~~~bash
 mvn compile
 mvn compiler:compile
 ~~~
 
-Lệnh đầu chạy default lifecycle đến `compile`, gồm các phase và goal được gắn trước đó. Lệnh thứ hai gọi trực tiếp `compiler:compile`; đây là một công việc cụ thể của Compiler Plugin. Nếu dự án có code generation hoặc resource processing bắt buộc chạy ở phase trước, hai cách gọi có thể đem lại kết quả khác nhau.
+The first command runs the default lifecycle up to `compile`, including preceding phases and their bound goals. The second command directly invokes `compiler:compile`, a specific task of the Compiler Plugin. If the project has code generation or resource processing that must run in an earlier phase, the two invocations can produce different results.
 
-Tương tự, `mvn dependency:tree` là câu lệnh kiểm tra dependency graph, không phải yêu cầu Maven phải chạy unit test rồi đóng gói sản phẩm. Mục đích nào thì chọn đúng mục tiêu đó.
+Similarly, `mvn dependency:tree` is a command to inspect the dependency graph, not a request for Maven to run unit tests and package the artifact. Match your target to your intent.
 
-## 8. Thực hành A: dự án Java 17 có code, test và POM đầy đủ
+## 8. Lab A: A Java 17 Project with Code, Tests, and a Complete POM
 
-Dựng một dự án nhỏ tên `cli-demo`. Ví dụ độc lập này cho phép quan sát `mvn` với phase, goal, `-D`, profile và file artifact.
+Create a small project named `cli-demo`. This standalone example lets you observe `mvn` with phases, goals, `-D`, profiles, and artifact files.
 
-Cây thư mục:
+Directory tree:
 
 ~~~text
 cli-demo/
@@ -347,7 +347,7 @@ cli-demo/
         └── GreetingTest.java
 ~~~
 
-### 8.1. POM dự án: `cli-demo/pom.xml`
+### 8.1. Project POM: `cli-demo/pom.xml`
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -404,9 +404,9 @@ cli-demo/
 </project>
 ~~~
 
-`<packaging>jar</packaging>` gắn các goal mặc định với nhiều phase, chẳng hạn Compiler Plugin ở compile và JAR Plugin ở package. `<profiles>` định nghĩa profile tên `dev` dùng để thử CLI; nó không tự bật nếu không có điều kiện kích hoạt hay tùy chọn `-Pdev`. Phiên bản plugin/test được khai báo rõ để giảm khác biệt giữa các máy.
+`<packaging>jar</packaging>` binds default goals to several phases, such as the Compiler Plugin at compile and the JAR Plugin at package. `<profiles>` defines a profile named `dev` for testing CLI options; it is not active automatically without an activation condition or `-Pdev`. Plugin and test library versions are explicitly declared to reduce differences across machines.
 
-### 8.2. Mã ứng dụng
+### 8.2. Application Code
 
 File `src/main/java/vn/example/mavencli/Greeting.java`:
 
@@ -442,7 +442,7 @@ public final class App {
 }
 ~~~
 
-`App` đọc property từ **JVM mà ứng dụng đang chạy**; khi property vắng mặt, nó dùng tên `Maven`.
+`App` reads the property from the **JVM in which the application is running**; when the property is absent, it defaults to `Maven`.
 
 File `src/test/java/vn/example/mavencli/GreetingTest.java`:
 
@@ -468,11 +468,11 @@ class GreetingTest {
 }
 ~~~
 
-Đây là chương trình Java 17+ đầy đủ với hai unit test JUnit 5, không cần thư viện runtime nào ngoài JDK cho ứng dụng. Chú ý mã test không được đóng gói vào JAR chính theo cấu hình tiêu chuẩn.
+This is a complete Java 17+ program with two JUnit 5 unit tests, requiring no runtime library beyond the JDK for the application. Note that test code is not packaged into the main JAR under the standard configuration.
 
-### 8.3. Thử các phase
+### 8.3. Trying the Phases
 
-Từ thư mục `cli-demo`, chạy lần lượt và kiểm tra đầu ra:
+From the `cli-demo` directory, run sequentially and inspect the output:
 
 ~~~bash
 mvn -v
@@ -481,64 +481,64 @@ mvn clean test
 mvn clean package
 ~~~
 
-Sau từng lệnh có `clean`:
+After each command with `clean`:
 
-| Lệnh | File/đầu ra tiêu biểu |
+| Command | Typical File/Output |
 | --- | --- |
-| `mvn clean compile` | `target/classes/vn/example/mavencli/App.class` và `Greeting.class` |
-| `mvn clean test` | Ngoài class chính, có `target/test-classes/.../GreetingTest.class` và `target/surefire-reports/`; 2 test pass |
-| `mvn clean package` | Đầu ra trên cộng `target/cli-demo-1.0.0.jar` |
+| `mvn clean compile` | `target/classes/vn/example/mavencli/App.class` and `Greeting.class` |
+| `mvn clean test` | In addition to main classes, `target/test-classes/.../GreetingTest.class` and `target/surefire-reports/`; 2 tests pass |
+| `mvn clean package` | Outputs above plus `target/cli-demo-1.0.0.jar` |
 
-Lệnh chạy chương trình từ JAR:
+Command to run the program from the JAR:
 
 ~~~bash
 java -cp target/cli-demo-1.0.0.jar vn.example.mavencli.App
 ~~~
 
-Đầu ra **chính xác**:
+**Exact** output:
 
 ~~~text
 Hello, Maven!
 ~~~
 
-JAR ở đây chưa khai báo `Main-Class` trong manifest, nên không mặc nhiên chạy bằng `java -jar`. Khi dùng `java -cp`, bạn ghi rõ tên lớp có `main`.
+The JAR here does not declare a `Main-Class` in its manifest, so it cannot be launched directly with `java -jar`. When using `java -cp`, specify the class containing `main`.
 
-### 8.4. Thử một plugin goal
+### 8.4. Trying a Plugin Goal
 
-Chạy:
+Run:
 
 ~~~bash
 mvn help:effective-pom
 mvn dependency:tree
 ~~~
 
-Goal đầu hiển thị effective POM, giúp bạn kiểm tra cấu hình plugin, profile và dependency. Goal sau hiển thị cây dependency, trong đó bạn sẽ thấy JUnit là dependency có scope `test` cùng các dependency bắc cầu tương ứng.
+The first goal displays the effective POM, letting you inspect plugin, profile, and dependency configurations. The second displays the dependency tree, where you will see JUnit as a `test`-scope dependency along with its transitive dependencies.
 
-Các goal này hữu ích cho chẩn đoán và khám phá dự án. Chúng **không** tự thay thế lệnh `mvn clean verify` để chứng minh bài test và đóng gói hoạt động.
+These goals are useful for diagnostics and project exploration. They do **not** replace `mvn clean verify` for proving that tests and packaging work.
 
-### 8.5. Thử property `-D`
+### 8.5. Trying `-D` Properties
 
-Chọn một test bằng CLI:
+Select a single test from the CLI:
 
 ~~~bash
 mvn -Dtest=GreetingTest test
 ~~~
 
-Do class `GreetingTest` có hai phương thức gắn `@Test`, khi không có cấu hình lọc khác, báo cáo thường cho thấy hai test được chạy.
+Because `GreetingTest` has two `@Test` methods, with no other filters configured, the report typically shows two tests executed.
 
-Thử bỏ chạy test:
+Try skipping test execution:
 
 ~~~bash
 mvn -DskipTests package
 ~~~
 
-Đọc log để xác nhận Surefire bỏ thực thi test (đừng gọi đây là “test PASS”). Sau đó khôi phục cách build kiểm tra chuẩn:
+Read the log to confirm Surefire skipped running tests (do not call this "tests PASS"). Then restore the standard verification build:
 
 ~~~bash
 mvn clean verify
 ~~~
 
-Kiểm chứng khác biệt property giữa Maven và Java:
+Verify the difference between Maven and Java properties:
 
 ~~~bash
 mvn -Ddemo.name=Lan package
@@ -546,47 +546,47 @@ java -cp target/cli-demo-1.0.0.jar vn.example.mavencli.App
 java -Ddemo.name=Lan -cp target/cli-demo-1.0.0.jar vn.example.mavencli.App
 ~~~
 
-Vì POM và mã ví dụ không cấu hình goal nào để truyền `demo.name` từ Maven sang chương trình Java chạy riêng, hai lần gọi Java có kết quả tương ứng:
+Because neither the POM nor the sample code configures any goal to forward `demo.name` from Maven to a separately launched Java program, the two Java invocations produce respectively:
 
 ~~~text
 Hello, Maven!
 Hello, Lan!
 ~~~
 
-Đây là đầu ra của **hai lần chạy Java theo thứ tự**, không phải toàn bộ log Maven.
+This is the output of the **two sequential Java runs**, not the full Maven log.
 
-### 8.6. Thử profile `-P`
+### 8.6. Trying `-P` Profiles
 
-POM mẫu có profile `dev`, nên bạn có thể chạy:
+The sample POM includes a `dev` profile, so you can run:
 
 ~~~bash
 mvn -Pdev help:active-profiles
 mvn -Pdev help:effective-pom
 ~~~
 
-Quan sát profile `dev` được kích hoạt và property `demo.profile` được khai báo với giá trị `development` trong effective POM. Nếu chạy `mvn help:active-profiles` **không có `-Pdev`**, profile này không được bật bởi chính cấu hình mẫu (trừ khi môi trường có cơ chế kích hoạt khác).
+Observe that the `dev` profile is activated and the `demo.profile` property is declared with value `development` in the effective POM. If you run `mvn help:active-profiles` **without `-Pdev`**, this profile is not enabled by the sample configuration itself (unless the environment has another activation mechanism).
 
-Dùng `-P` để chọn cấu hình **đã tồn tại**; đừng tưởng rằng gõ `-Pproduction` sẽ tự tạo cấu hình production trong một dự án chưa khai báo profile ấy.
+Use `-P` to select an **existing** configuration; do not assume typing `-Pproduction` will automatically create a production configuration in a project that has not declared that profile.
 
-### 8.7. Thử chọn POM với `-f`
+### 8.7. Trying POM Selection with `-f`
 
-Từ **thư mục cha của `cli-demo`**:
+From the **parent directory of `cli-demo`**:
 
 ~~~bash
 mvn -f cli-demo/pom.xml clean verify
 ~~~
 
-Lệnh chọn đúng POM có đường dẫn `cli-demo/pom.xml`, kể cả khi bạn không `cd` vào thư mục con. Nếu chạy trong `cli-demo`, lệnh tương đương về POM đang được điều khiển là:
+The command selects the POM at `cli-demo/pom.xml`, even without `cd`-ing into the subdirectory. If run inside `cli-demo`, the equivalent command for the controlled POM is:
 
 ~~~bash
 mvn -f pom.xml clean verify
 ~~~
 
-Dùng đường dẫn hợp lệ theo vị trí terminal hiện tại. `-f` không tự tìm một POM tùy ý ngoài đường dẫn bạn chỉ định.
+Use a valid path relative to your current terminal location. `-f` does not search for an arbitrary POM outside the path you specify.
 
-## 9. Thực hành B: đọc các tùy chọn reactor trong dự án nhiều module
+## 9. Lab B: Reading Reactor Options in a Multi-Module Project
 
-Giả sử có dự án Maven multi-module, với POM gốc định nghĩa `core` và `app`; trong `app/pom.xml` có dependency thực sự đến artifact `core`:
+Suppose you have a multi-module Maven project whose root POM defines `core` and `app`, and `app/pom.xml` has an actual dependency on the `core` artifact:
 
 ~~~text
 shop/
@@ -595,9 +595,9 @@ shop/
 └── app/pom.xml         # artifactId: app, dependency -> core
 ~~~
 
-Đây là **sơ đồ quan hệ**, không phải trọn bộ source/POM để copy và build ngay. Chỉ việc đặt hai thư mục vào `<modules>` không tự tạo dependency từ `app` sang `core`.
+This is a **relationship diagram**, not a complete set of sources/POMs to copy and build immediately. Simply listing two directories in `<modules>` does not automatically create a dependency from `app` to `core`.
 
-Từ root `shop`:
+From the `shop` root:
 
 ~~~bash
 mvn clean verify
@@ -607,87 +607,87 @@ mvn -pl :core -amd test
 mvn -N validate
 ~~~
 
-Cách đọc:
+How to read them:
 
-- `mvn clean verify`: build toàn reactor theo POM gốc; Maven xác định thứ tự project từ các quan hệ dependency thực tế.
-- `-pl :core`: chỉ chọn `core` để kiểm thử; các module khác không được tự chọn.
-- `-pl :app -am`: chọn `app` và những project cần thiết trong reactor, ví dụ `core`. Đây là lựa chọn thường dùng từ checkout sạch.
-- `-pl :core -amd`: chọn `core` và những project phụ thuộc vào `core` trong reactor, ví dụ `app`, để quan sát tác động từ thay đổi thư viện.
-- `-N`: khi chạy ở POM gốc, không đệ quy vào các module; thích hợp cho thao tác chỉ cần thực hiện ở parent.
+- `mvn clean verify`: builds the entire reactor from the root POM; Maven determines project order from actual dependency relationships.
+- `-pl :core`: selects only `core` for testing; other modules are not automatically selected.
+- `-pl :app -am`: selects `app` and the projects it needs in the reactor, such as `core`. This is the usual choice from a clean checkout.
+- `-pl :core -amd`: selects `core` and the projects in the reactor that depend on `core`, such as `app`, to observe the impact of library changes.
+- `-N`: when run at the root POM, does not recurse into modules; suitable for operations that only need to run on the parent.
 
-Khi một reactor build thất bại ở `app`, lệnh:
+When a reactor build fails at `app`, the command:
 
 ~~~bash
 mvn -rf :app verify
 ~~~
 
-có thể resume từ `app`. Tuy nhiên nếu artifact `core` chưa có sẵn hoặc đã thay đổi mà chưa được build, việc resume như vậy có thể thất bại do thiếu dependency. Hãy đánh giá trạng thái module cần thiết, rồi cân nhắc `mvn -pl :app -am verify` hoặc build đầy đủ.
+can resume from `app`. However, if the `core` artifact is not yet available or was modified without being built, resuming this way may fail due to a missing dependency. Assess the state of required modules, and consider `mvn -pl :app -am verify` or a full build.
 
-Với hệ thống lớn, `-T 1C` có thể tăng tốc ở những phần độc lập, nhưng không thay đổi các ràng buộc dependency và có thể làm lộ plugin không an toàn khi chạy song song. Khi điều tra lỗi song song, thử bỏ `-T` trước.
+On large systems, `-T 1C` can speed up independent parts, but it does not alter dependency constraints and can expose plugins that are not thread-safe. When investigating parallel build failures, try removing `-T` first.
 
-## 10. Phân tích log và tìm nguyên nhân khi một lệnh Maven lỗi
+## 10. Analyzing Logs and Finding Root Causes When a Maven Command Fails
 
-Đừng chỉ nhìn `BUILD FAILURE`. Cách đọc có thể lặp lại:
+Do not just look at `BUILD FAILURE`. A repeatable reading workflow:
 
-1. **Xác định lệnh và mục tiêu:** Bạn gọi phase hay plugin goal? Có `-pl`, `-P`, `-D`, `-o` hoặc `-f` không?
-2. **Xác định project/module:** Với reactor, xem mục `Reactor Summary` và module cuối cùng có lỗi.
-3. **Xác định plugin goal/phase đầu tiên thất bại:** Có thể là `compiler:compile` do Java source, `surefire:test` do unit test, hoặc `dependency:tree` do không giải quyết được dependency.
-4. **Đọc thông báo gốc trước stack trace dài:** Ví dụ “invalid target release”, “Could not resolve artifact”, hay tên test và giá trị kỳ vọng khác thực tế.
-5. **Dùng `-e` hoặc `-X` khi log thường chưa đủ:** Ghi nhận đúng phần thông tin cần thiết, không chia sẻ toàn bộ log debug nếu có cấu hình riêng tư.
+1. **Identify the command and target:** Did you invoke a phase or a plugin goal? Were `-pl`, `-P`, `-D`, `-o`, or `-f` used?
+2. **Identify the project/module:** For a reactor, check the `Reactor Summary` and the last module with an error.
+3. **Identify the first failing plugin goal/phase:** For example, `compiler:compile` for Java source errors, `surefire:test` for unit tests, or `dependency:tree` for unresolved dependencies.
+4. **Read the root message before long stack traces:** For example, "invalid target release", "Could not resolve artifact", or the test name and expected vs. actual values.
+5. **Use `-e` or `-X` when normal logs are insufficient:** Capture only the relevant diagnostic information, and do not share full debug logs if they contain private configuration.
 
-Một số tình huống thường gặp:
+Common scenarios:
 
-| Triệu chứng | Đọc lại cú pháp và kiểm tra gì? |
+| Symptom | Re-read syntax and what to check? |
 | --- | --- |
-| `Unknown lifecycle phase` | Tên phase sai hoặc gõ tùy chọn/giá trị vào vị trí mục tiêu; xem `mvn --help` |
-| `No plugin found for prefix ...` | Plugin prefix sai, plugin chưa được khai báo/không giải quyết được, hoặc repository có vấn đề; thử tọa độ plugin đầy đủ |
-| `The requested profile ... could not be activated` | `-P...` trỏ tới profile không tồn tại/không khả dụng; xem `help:active-profiles` và POM/settings |
-| `Could not find the selected project in the reactor` | `-pl` đang chọn sai `artifactId`, `groupId:artifactId` hoặc đường dẫn; chạy từ đúng POM gốc |
-| `Could not resolve dependencies` ở `-pl :app` | Có thể thiếu upstream `core` chưa build/install; dùng `-am` đúng quan hệ dependency |
-| `release version 17 not supported` | Maven chạy bằng JDK không hỗ trợ release 17; xem `mvn -v` và `JAVA_HOME` |
-| Plugin/Dependency không tải được khi có `-o` | Cache chưa chứa đủ artifact; bỏ offline khi môi trường cho phép tải qua repository tin cậy |
-| Test sai nhưng build vẫn `SUCCESS` | Tìm `-DskipTests`, `-Dmaven.test.skip`, cấu hình Surefire và số test đã thực chạy |
-| `-q` làm log quá ít | Bỏ `-q` hoặc dùng `-e` để thấy lỗi có ngữ cảnh |
-| Build thất bại mà CI báo thành công | Kiểm tra có `-fn` hoặc script nuốt exit code hay không; không dùng `-fn` để kiểm định |
-| `mvn -f ...` dùng sai module | Xác định đường dẫn POM tương đối với thư mục terminal, rồi xem `effective-pom` |
-| `-T` khiến kết quả không ổn định | So sánh build tuần tự, kiểm tra plugin tương thích và tài nguyên dùng chung |
+| `Unknown lifecycle phase` | Misspelled phase name or an option/value placed in the target position; check `mvn --help` |
+| `No plugin found for prefix ...` | Wrong plugin prefix, plugin undeclared/unresolvable, or repository issue; try full plugin coordinates |
+| `The requested profile ... could not be activated` | `-P...` points to a non-existent/unavailable profile; check `help:active-profiles` and POM/settings |
+| `Could not find the selected project in the reactor` | `-pl` specifies the wrong `artifactId`, `groupId:artifactId`, or path; run from the proper root POM |
+| `Could not resolve dependencies` with `-pl :app` | Upstream `core` may not be built/installed yet; use `-am` matching the dependency relationship |
+| `release version 17 not supported` | Maven is running on a JDK that does not support release 17; check `mvn -v` and `JAVA_HOME` |
+| Plugin/dependency cannot download with `-o` | Cache does not contain all required artifacts; drop offline mode when environment allows trusted repository access |
+| Tests fail yet build still says `SUCCESS` | Look for `-DskipTests`, `-Dmaven.test.skip`, Surefire config, and the number of tests actually run |
+| `-q` makes the log too sparse | Remove `-q` or add `-e` to see errors with context |
+| Build fails yet CI reports success | Check whether `-fn` is used or a script swallows the exit code; never use `-fn` for verification |
+| `mvn -f ...` targets the wrong module | Check the POM path relative to the terminal directory, then inspect `effective-pom` |
+| `-T` causes unstable results | Compare with a sequential build, check plugin compatibility and shared resources |
 
-**Cẩn thận khi chạy lệnh tự động:** Không dùng `-fn` cho CI cần chặn lỗi. Trong shell script, kiểm tra mã thoát của tiến trình Maven; câu “Build failure” trong log và **exit code** là hai tín hiệu khác nhau nếu có tùy chọn can thiệp. Không tự kích hoạt `deploy` hay plugin có tác dụng phát hành/xóa dữ liệu khi mục tiêu chỉ là học lệnh build.
+**Be careful when running automated commands:** Never use `-fn` in CI jobs meant to block failures. In shell scripts, check the Maven process exit code; the "Build failure" text in logs and the **exit code** are two different signals if options interfere. Do not trigger `deploy` or plugins with release/destructive effects when your goal is only learning build commands.
 
-## 11. Bài tập vận dụng: dự đoán trước rồi quan sát
+## 11. Practice Exercises: Predict First, Then Observe
 
-**Bài tập 1 — Phân loại đối số.** Với `mvn -B -DskipTests=false clean package`, hãy chỉ ra đâu là executable, tùy chọn, property và phase. Sau đó giải thích vì sao `package` vẫn đi qua `compile` và `test` trong default lifecycle.
+**Exercise 1 — Classify arguments.** Given `mvn -B -DskipTests=false clean package`, identify the executable, options, property, and phases. Then explain why `package` still runs through `compile` and `test` in the default lifecycle.
 
-**Bài tập 2 — Phân biệt phase và goal.** Chạy trên `cli-demo`: `mvn clean compile` rồi xem `target/classes`; tiếp theo chạy `mvn help:effective-pom`. Viết hai câu mô tả vì sao lệnh đầu đi qua lifecycle còn lệnh sau là một goal chuyên biệt.
+**Exercise 2 — Distinguish phase and goal.** On `cli-demo`, run `mvn clean compile` and inspect `target/classes`; next, run `mvn help:effective-pom`. Write two sentences explaining why the first command traverses a lifecycle while the second is a specialized goal.
 
-**Bài tập 3 — Test và property.** Chạy `mvn -Dtest=GreetingTest test`, xác nhận hai test PASS; sau đó `mvn -DskipTests package`, quan sát log chỉ rõ test đã bị bỏ; cuối cùng `mvn clean verify` để khôi phục bằng chứng kiểm định đầy đủ.
+**Exercise 3 — Tests and properties.** Run `mvn -Dtest=GreetingTest test` and confirm two tests PASS; then run `mvn -DskipTests package` and observe the log confirming tests were skipped; finally run `mvn clean verify` to restore complete verification evidence.
 
-**Bài tập 4 — Profile có thật.** Dùng `-Pdev` trên dự án mẫu để xem profile được kích hoạt và property `demo.profile` trong effective POM. Bỏ `-Pdev` và so sánh. Đừng tự đặt tên profile khác nếu chưa khai báo.
+**Exercise 4 — Real profiles.** Use `-Pdev` on the sample project to observe the activated profile and the `demo.profile` property in the effective POM. Remove `-Pdev` and compare. Do not invent other profile names without declaring them.
 
-**Bài tập 5 — Shell và JVM.** Build JAR, chạy Java với và không có `-Ddemo.name=Lan`. Giải thích vì sao property ở lệnh Java mới ảnh hưởng trực tiếp đến `System.getProperty` trong một JVM độc lập.
+**Exercise 5 — Shell and JVM.** Build the JAR, then run Java with and without `-Ddemo.name=Lan`. Explain why the property on the Java command directly affects `System.getProperty` in a separate JVM.
 
-**Bài tập 6 — Lệnh trên reactor.** Với dự án minh họa `shop` có dependency `app → core`, diễn giải bằng lời sự khác biệt giữa `-pl :app`, `-pl :app -am`, `-pl :core -amd` và `-rf :app`. Chỉ rõ lệnh nào phù hợp khi checkout chưa có artifact của `core`.
+**Exercise 6 — Reactor commands.** Using the `shop` illustration with `app → core`, verbally explain the difference between `-pl :app`, `-pl :app -am`, `-pl :core -amd`, and `-rf :app`. Specify which command fits a fresh checkout that does not yet have the `core` artifact.
 
-**Bài tập 7 — Tự sửa một câu lệnh lỗi.** Với lệnh `mvn -Pdev -pl :missing -o package` bị lỗi, hãy lần lượt kiểm tra profile, module và cache offline. Chỉ thay một điều kiện một lần để nhận diện nguyên nhân, thay vì thêm nhiều tùy chọn đoán mò.
+**Exercise 7 — Debug a broken command.** Given a failing `mvn -Pdev -pl :missing -o package`, inspect the profile, module, and offline cache one by one. Change only one condition at a time to isolate the cause instead of adding guesses.
 
-## 12. Checklist nắm vững cú pháp Maven CLI
+## 12. Checklist for Mastering Maven CLI Syntax
 
-Bạn có thể xem là đã học xong khi tự làm được các việc sau:
+You can consider this lesson complete when you can independently:
 
-- Nhìn `mvn clean verify` và giải thích được **hai lifecycle**, **thứ tự thực thi** và các phase chạy tới `verify`.
-- Nhìn `mvn compiler:compile` và giải thích vì sao gọi goal trực tiếp **khác** yêu cầu phase `compile`.
-- Nhìn `mvn help:effective-pom` hoặc `mvn dependency:tree` và biết đó là **plugin goal**, không phải phase.
-- Truyền một property qua `-D`, kích hoạt một profile có thật qua `-P` và chọn POM qua `-f`.
-- Dùng `-pl` cùng `-am`/`-amd` có chủ đích trong reactor, và biết hạn chế của `-rf`.
-- Biết khi nào dùng `-B`, `-ntp`, `-e`, `-X`, `-o`, `-U` mà không che lỗi test hoặc nhầm log ít với build thành công.
-- Đọc đúng số test chạy, file JAR tạo ra, module thất bại và mã thoát của Maven.
+- Look at `mvn clean verify` and explain the **two lifecycles**, **execution order**, and phases up to `verify`.
+- Look at `mvn compiler:compile` and explain why calling a goal directly **differs** from requesting the `compile` phase.
+- Look at `mvn help:effective-pom` or `mvn dependency:tree` and recognize them as **plugin goals**, not phases.
+- Pass a property with `-D`, activate an existing profile with `-P`, and select a POM with `-f`.
+- Intentionally use `-pl` with `-am`/`-amd` in a reactor, and understand the limitations of `-rf`.
+- Know when to use `-B`, `-ntp`, `-e`, `-X`, `-o`, and `-U` without hiding test failures or mistaking quiet logs for a passing build.
+- Accurately read test counts, generated JAR files, failing modules, and Maven's exit code.
 
-Mục tiêu cuối cùng là **tự chọn được lệnh ngắn nhất phản ánh đúng công việc và giải thích được các cờ trong đó**. Các tùy chọn Maven chỉ có giá trị khi bạn hiểu chúng thay đổi đầu vào, cách thực thi hay phạm vi build nào.
+The ultimate goal is to **choose the shortest command that accurately expresses the task and explain every flag in it**. Maven options are only valuable when you understand which inputs, execution behavior, or build scope they modify.
 
-## 13. Tài liệu chính thức
+## 13. Official Documentation
 
-- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): lifecycle, phase, binding và ví dụ trộn phase/goal.
-- [Apache Maven — Maven CLI Options Reference](https://maven.apache.org/ref/3.9.9/maven-embedder/cli.html): danh sách các cờ CLI của Maven 3.9.
-- [Apache Maven — Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html): reactor, `-pl`, `-am`, `-amd`, `-rf` và thứ tự module.
-- [Apache Maven — Introduction to Build Profiles](https://maven.apache.org/guides/introduction/introduction-to-profiles.html): cách khai báo/kích hoạt profile.
-- [Apache Maven — Guide to Configuring Maven](https://maven.apache.org/configure): `.mvn/maven.config`, `.mvn/jvm.config` và cấu hình liên quan.
+- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): lifecycles, phases, bindings, and examples mixing phases and goals.
+- [Apache Maven — Maven CLI Options Reference](https://maven.apache.org/ref/3.9.9/maven-embedder/cli.html): list of Maven 3.9 CLI flags.
+- [Apache Maven — Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html): reactor, `-pl`, `-am`, `-amd`, `-rf`, and module ordering.
+- [Apache Maven — Introduction to Build Profiles](https://maven.apache.org/guides/introduction/introduction-to-profiles.html): declaring and activating profiles.
+- [Apache Maven — Guide to Configuring Maven](https://maven.apache.org/configure): `.mvn/maven.config`, `.mvn/jvm.config`, and related configuration.

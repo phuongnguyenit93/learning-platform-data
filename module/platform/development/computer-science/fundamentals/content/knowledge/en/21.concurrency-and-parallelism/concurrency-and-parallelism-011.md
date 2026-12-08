@@ -1,272 +1,272 @@
-# Chi phí phối hợp, phần tuần tự và giới hạn tăng tốc theo Amdahl
+# Coordination Overhead, Serial Fractions, and Amdahl's Speedup Limit
 
-Một chương trình xử lý một triệu bản ghi trên một lõi mất 100 giây. Nếu có 8 lõi, liệu nó sẽ hoàn thành trong 12,5 giây? Một ứng dụng chấm bài chạy với 16 worker có chắc nhanh gấp đôi khi tăng lên 32 worker? Khi nhiều luồng cùng cập nhật một bộ đếm, vì sao bổ sung luồng có thể khiến chương trình **chậm hơn**? Và tại sao một thuật toán có 95% công việc song song hóa được vẫn không thể tăng tốc vô hạn khi thêm CPU?
+A program processing one million records on one core takes 100 seconds. With 8 cores, will it finish in 12.5 seconds? Is a grading app running 16 workers guaranteed to double speed when bumped to 32 workers? When multiple threads increment one counter, why can adding threads make a program **slower**? And why can an algorithm that is 95% parallelizable still never speed up indefinitely as CPUs are added?
 
-Trả lời những câu hỏi này cần phân biệt ba nguồn giới hạn:
+Answering these questions requires separating three sources of limits:
 
-1. **Phần tuần tự bắt buộc:** các bước phải chạy theo thứ tự hoặc không thể phân chia.
-2. **Chi phí phối hợp:** tạo tác vụ, phân chia công việc, giao tiếp, đồng bộ, hợp nhất kết quả và điều phối.
-3. **Tranh chấp tài nguyên và mất cân bằng:** CPU, băng thông bộ nhớ, cache, ổ đĩa, mạng, khóa hoặc một worker chậm.
+1. **Mandatory serial fractions:** steps that must run sequentially or cannot be split.
+2. **Coordination overhead:** task creation, work partitioning, communication, synchronization, merging results, and orchestration.
+3. **Resource contention and imbalance:** CPU, memory bandwidth, cache, disk, network, locks, or a slow straggler worker.
 
-**Định luật Amdahl** (*Amdahl's law*) cho một giới hạn tăng tốc lý tưởng đối với bài toán **có khối lượng công việc cố định**, khi một phần của chương trình vẫn phải chạy tuần tự. Đây là công cụ để **suy luận về lựa chọn tối ưu**, không phải lời hứa rằng công thức luôn dự đoán chính xác thời gian thực thi.
+**Amdahl's law** gives an idealized upper bound on speedup for a problem of **fixed workload**, when a portion of the program remains serial. It is a tool for **reasoning about optimization choices**, not a promise that a formula accurately predicts real execution time.
 
-Bài thuộc chương **Đồng thời và song song** của module **COMPUTER_SCIENCE_FUNDAMENTALS**. Theo định hướng module, người học xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp, rồi liên hệ với hệ điều hành, mạng, cơ sở dữ liệu và bài toán thực tế. Các ví dụ sử dụng công thức toán học, bảng, sơ đồ, Python 3.10+ và những tình huống xử lý dữ liệu của nền tảng học tập.
+This lesson belongs to the **Concurrency and Parallelism** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**. Following the module's approach, learners build computer science foundations through computational thinking, data representation, logic, algorithms, data structures, and complexity, connecting them to operating systems, networking, databases, and practical engineering. Examples use mathematical formulas, tables, diagrams, Python 3.10+, and learning-platform data-processing scenarios.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **concurrency** (đồng thời ở mức tiến triển) với **parallelism** (thực thi song song thật sự).
-2. Định nghĩa **thời gian thực thi, speedup, efficiency, throughput, latency** và phạm vi phép đo.
-3. Xác định **phần tuần tự s**, **phần song song p = 1−s** trong mô hình Amdahl và nêu rõ giả định.
-4. Suy ra công thức Amdahl, tính tăng tốc ở N đơn vị xử lý và giới hạn khi N tiến tới vô hạn.
-5. Giải thích **lợi ích giảm dần** khi thêm worker/lõi và tại sao tăng tốc **không nhất thiết tuyến tính**.
-6. Dùng số đo thực tế để ước lượng **phần tuần tự hiệu dụng** một cách thận trọng.
-7. Phân tích **chi phí tạo tác vụ, lập lịch, khóa, barrier, giao tiếp, reduction, cache, bandwidth và I/O**.
-8. Kết nối Amdahl với **work–span model**, đường găng, load imbalance và kích thước tác vụ.
-9. Phân biệt **strong scaling**, **weak scaling**, cách nhìn của **Gustafson**, và mô hình giới hạn tài nguyên.
-10. Thiết kế benchmark có baseline, warm-up, input cố định, độ đo thống nhất và đánh giá trường hợp chạy chậm hơn.
-11. So sánh ứng dụng của thread, process, async I/O, GPU và hệ thống phân tán theo workload.
-12. Đề xuất thay đổi có căn cứ cho pipeline chấm bài, xử lý dữ liệu và các dịch vụ chịu tải.
+1. Distinguish **concurrency** (interleaved progress) from **parallelism** (simultaneous execution).
+2. Define **elapsed time, speedup, efficiency, throughput, latency**, and measurement boundaries.
+3. Identify the **serial fraction `s`** and **parallel fraction `p = 1 - s`** in Amdahl's model along with its assumptions.
+4. Derive Amdahl's formula, compute speedup at `N` processing units, and evaluate the limit as `N` approaches infinity.
+5. Explain **diminishing returns** when adding workers/cores and why speedup is **not necessarily linear**.
+6. Estimate an **effective serial fraction** cautiously from measured benchmarks.
+7. Analyze **task-creation, scheduling, lock, barrier, communication, reduction, cache, bandwidth, and I/O overhead**.
+8. Connect Amdahl to the **work–span model**, critical paths, load imbalance, and task granularity.
+9. Distinguish **strong scaling**, **weak scaling**, **Gustafson's view**, and resource-bottleneck models.
+10. Design benchmarks with baselines, warm-up, fixed inputs, consistent metrics, and evaluation of parallel slowdowns.
+11. Match threads, processes, async I/O, GPUs, and distributed systems to workload characteristics.
+12. Propose evidence-backed improvements for grading pipelines, data processing, and loaded services.
 
-## 2. Đồng thời không đồng nghĩa song song
+## 2. Concurrency Is Not Parallelism
 
-**Concurrency (đồng thời)** mô tả một hệ thống có nhiều công việc cùng đang tiến triển về mặt logic, có thể **xen kẽ** trên một lõi. **Parallelism (song song)** mô tả nhiều phép tính hoặc thao tác thực sự chạy **cùng lúc** trên nhiều đơn vị thực thi.
+**Concurrency** describes a system where multiple tasks make logical progress over an overlapping interval, potentially **interleaved** on a single core. **Parallelism** describes multiple computations genuinely running **at the exact same time** on multiple execution units.
 
 ```text
-Một CPU core, hai tác vụ xen kẽ:
-Thời gian --->
+One CPU core, two tasks interleaved:
+Time --->
 Core 0:  [AAA][BB][AA][BBB][AAA]
 
-Hai CPU core, công việc cùng thực thi:
-Thời gian --->
+Two CPU cores, tasks executing simultaneously:
+Time --->
 Core 0:  [AAAAAAAAAAAAAAA]
 Core 1:  [BBBBBBBBBBBBBBB]
 ```
 
-Đồng thời là một cách **tổ chức điều khiển và chờ đợi**; song song là một thuộc tính **thực thi trong thời gian thực**. Một event loop đơn luồng có thể xử lý hàng nghìn kết nối I/O nhờ xen kẽ khi chờ, dù chỉ có một callback Python CPU-bound chạy ở một thời điểm. Ngược lại, nhiều process tính toán có thể thực sự chạy trên nhiều lõi.
+Concurrency structures **control flow and waiting**; parallelism is a property of **physical simultaneous execution**. A single-threaded event loop handles thousands of I/O sockets by interleaving during waits, even while only one CPU-bound Python callback executes at an instant. Conversely, multiple worker processes can genuinely run across separate cores.
 
-### 2.1. Nhiều worker không đủ chứng minh parallelism
+### 2.1. Many Workers Do Not Prove Parallelism
 
-Một chương trình mở 32 worker có thể vẫn không tận dụng 32 lõi vì:
+A program configured with 32 workers may fail to utilize 32 cores because:
 
-- Máy chỉ có 4 lõi hoặc container bị giới hạn CPU quota.
-- Worker đang chờ I/O, khóa hoặc một hàng đợi chung.
-- Runtime có giới hạn thực thi bytecode CPU-bound trong các thread.
-- Công việc không đủ lớn để bù chi phí lập lịch.
-- Phần lớn thời gian dành cho một bước tuần tự.
+- The machine has only 4 cores or the container hits a CPU quota.
+- Workers block on I/O, locks, or a shared queue.
+- The runtime limits parallel execution of CPU-bound bytecode across threads.
+- Tasks are too tiny to amortize scheduling overhead.
+- Most runtime sits inside one serial stage.
 
-**Số worker cấu hình không phải số đơn vị xử lý thực sự có năng lực độc lập.**
+**Configured worker count is not the number of independent physical execution units.**
 
-### 2.2. Mục đích dùng concurrency có thể không phải tăng tốc CPU
+### 2.2. Using Concurrency May Target Goals Other Than CPU Speedup
 
-Một HTTP server dùng async I/O để **không chặn** khi chờ DB hoặc socket; mục tiêu là phục vụ nhiều yêu cầu với tài nguyên hữu hạn, cải thiện khả năng phản hồi hoặc throughput. Điều này khác với mục tiêu **tính toán một phép nhân ma trận nhanh hơn** trên nhiều lõi.
+An HTTP server uses async I/O to avoid blocking while waiting on DBs or sockets; its goal is serving many connections within bounded resources, improving responsiveness or throughput. That differs from **computing a matrix multiplication faster** across multiple cores.
 
-| Mục tiêu | Cách tiếp cận hay cân nhắc | Chỉ số quan trọng |
+| Goal | Typical Approach | Key Metrics |
 | --- | --- | --- |
-| Tăng tốc một tác vụ CPU | Phân chia tính toán thực sự | Time-to-solution, speedup |
-| Phục vụ nhiều kết nối I/O | Async I/O, bounded concurrency | Throughput, p95/p99 latency |
-| Giảm chậm vì dependency | Hủy/chồng lấp thời gian chờ khi có thể | End-to-end latency |
-| Nâng khả năng xử lý batch | Worker pool/process/GPU | Tổng thời gian batch, công suất |
-| Duy trì tính đúng khi nhiều thao tác | Transaction, lock, queue | Bất biến, lỗi, khả năng phục hồi |
+| Speed up a CPU task | Genuine compute partitioning | Time-to-solution, speedup |
+| Serve many I/O connections | Async I/O, bounded concurrency | Throughput, p95/p99 latency |
+| Cut dependency wait stalls | Cancel or overlap waits when safe | End-to-end latency |
+| Increase batch capacity | Worker pools / processes / GPUs | Total batch time, utilization |
+| Preserve safety across concurrent operations | Transactions, locks, queues | Invariants, error rates, recovery |
 
-## 3. Định nghĩa speedup và efficiency
+## 3. Defining Speedup and Efficiency
 
-Giả sử giữ **cùng một đầu vào và cùng khối lượng công việc hợp lệ**, đo:
+Holding **the exact same input and valid total work**, measure:
 
-- `T1`: thời gian hoàn thành với cấu hình chuẩn một đơn vị xử lý.
-- `TN`: thời gian hoàn thành với N đơn vị xử lý theo cấu hình so sánh.
+- `T1`: completion time using the single-unit baseline configuration.
+- `TN`: completion time using `N` processing units under comparison.
 
-**Speedup (hệ số tăng tốc)**:
+**Speedup**:
 
 \[
 S(N)=\frac{T_1}{T_N}.
 \]
 
-**Parallel efficiency (hiệu suất song song)**:
+**Parallel efficiency**:
 
 \[
 E(N)=\frac{S(N)}{N}=\frac{T_1}{N T_N}.
 \]
 
-Trong mô hình lý tưởng không có chi phí và chia đều hoàn toàn, `S(N)=N` và `E(N)=1` (100%).
+In an ideal zero-overhead, perfectly divisible model, `S(N) = N` and `E(N) = 1` (100%).
 
-### 3.1. Ví dụ cơ bản
+### 3.1. Basic Example
 
-Một phép tính mất 80 giây trên một đơn vị xử lý và 20 giây trên bốn đơn vị:
+A computation takes 80 seconds on one unit and 20 seconds on four units:
 
 \[
 S(4)=80/20=4,\qquad E(4)=4/4=1.
 \]
 
-Nếu chạy bốn đơn vị mất 25 giây:
+If four units take 25 seconds:
 
 \[
-S(4)=80/25=3{,}2,\qquad E(4)=3{,}2/4=0{,}8.
+S(4)=80/25=3.2,\qquad E(4)=3.2/4=0.8.
 \]
 
-Đây là **speedup 3,2×**, không phải 4×, và efficiency khoảng 80%.
+That gives a **3.2× speedup**, not 4×, at roughly 80% efficiency.
 
-### 3.2. Speedup nhỏ hơn một
+### 3.2. Speedup Below One
 
-Nếu `T1 = 10 s` và `T8 = 13 s`:
+If `T1 = 10 s` and `T8 = 13 s`:
 
 \[
-S(8)=10/13\approx0{,}769.
+S(8)=10/13\approx 0.769.
 \]
 
-Chương trình **chậm đi** khi dùng tám đơn vị theo phép đo này; đây gọi là *parallel slowdown*. Nguyên nhân có thể là overhead, tranh chấp, mất cân bằng hoặc phương án song song tạo nhiều việc hơn.
+The program **slowed down** with eight units—known as *parallel slowdown*. Causes include overhead, contention, imbalance, or the parallel version performing extra work.
 
-### 3.3. Không so sánh hai công việc khác nhau mà gọi là speedup
+### 3.3. Never Compare Differing Workloads and Call It Speedup
 
-Nếu chương trình một lõi xử lý 1.000 phần tử, còn phiên bản tám lõi xử lý 8.000 phần tử, tỷ lệ thời gian không còn là speedup theo định nghĩa **fixed-size workload** thông thường. Đó có thể là thí nghiệm **weak scaling** hoặc throughput scaling, cần báo cáo khác.
+If a 1-core run processes 1,000 items while an 8-core run processes 8,000 items, the ratio is not **fixed-size workload** speedup. That measures **weak scaling** or throughput scaling and must be reported separately.
 
-## 4. Thời gian, throughput và latency
+## 4. Wall Time, Throughput, and Latency
 
-Ba đại lượng thường bị trộn:
+Three metrics frequently conflated:
 
-| Đại lượng | Ý nghĩa | Ví dụ |
+| Quantity | Meaning | Example |
 | --- | --- | --- |
-| **Elapsed time / wall time** | Mất bao lâu từ bắt đầu tới hoàn tất công việc? | Chấm một batch trong 12 giây |
-| **Throughput** | Hoàn thành bao nhiêu đơn vị công việc mỗi giây? | 300 bài nộp/giây |
-| **Latency** | Một yêu cầu đơn lẻ chờ từ khi vào đến khi có kết quả bao lâu? | p95 latency 800 ms |
+| **Elapsed time / wall time** | Total time from job start to final completion | Grading a batch takes 12 seconds |
+| **Throughput** | Work units completed per second | 300 submissions/sec |
+| **Latency** | Wait time experienced by one single request from arrival to reply | p95 latency 800 ms |
 
-Thêm worker có thể tăng **throughput** nhưng làm **latency từng yêu cầu** tăng do queue, lock hoặc tài nguyên chia sẻ bị bão hòa.
+Adding workers can increase **throughput** while worsening **per-request latency** as queues, locks, or shared downstream resources saturate.
 
-### 4.1. Ví dụ throughput nhưng latency tệ hơn
+### 4.1. Example: Higher Throughput Yet Worse Latency
 
-| Cấu hình | Throughput | p95 latency | Diễn giải |
+| Configuration | Throughput | p95 Latency | Interpretation |
 | --- | --- | --- | --- |
-| 2 worker | 100 req/s | 80 ms | Tải thấp |
-| 8 worker | 250 req/s | 180 ms | Throughput tăng, tail latency cũng tăng |
-| 32 worker | 260 req/s | 1.200 ms | Gần bão hòa và tranh chấp |
+| 2 workers | 100 req/s | 80 ms | Light load |
+| 8 workers | 250 req/s | 180 ms | Both throughput and tail latency rise |
+| 32 workers | 260 req/s | 1,200 ms | Near saturation and heavy contention |
 
-**Dữ liệu trong bảng là giả định minh họa.** Kết luận “32 worker là tốt nhất” chỉ vì thông lượng lớn nhất có thể sai nếu hệ thống có SLO độ trễ.
+**Table values are hypothetical illustrations.** Concluding "32 workers is best" solely from peak throughput violates latency SLOs.
 
-### 4.2. Tốc độ xử lý và số công việc đang chờ
+### 4.2. Service Rate vs. Queued Work
 
-Khi producer tạo request nhanh hơn consumer phục vụ trong thời gian dài, queue sẽ tăng. Dù số worker nhiều, một điểm nghẽn DB/đĩa không tăng năng lực tương ứng có thể quyết định throughput cuối.
+When producers emit requests faster than consumers finish them over long spans, queues grow. Even with many workers, an unscaled DB or disk bottleneck can dictate final throughput.
 
-Để tính tốc độ tăng hợp lý, nên xác định **công việc nào đang được cải thiện** và **công việc nào vẫn giữ nguyên hoặc trở nên nặng hơn**.
+To estimate realistic gains, identify **which portion speeds up** and **which portion stays constant or grows heavier**.
 
-## 5. Phần tuần tự và phần song song
+## 5. Serial Fraction vs. Parallel Fraction
 
-Giả sử một công việc gồm:
+Suppose a job consists of:
 
 ```text
-Đọc cấu hình (tuần tự)      5 giây
-Xử lý các khối độc lập      90 giây
-Hợp nhất & ghi kết quả      5 giây
-----------------------------------
-Một đơn vị xử lý           100 giây
+Read configuration (serial)     5 seconds
+Process independent chunks     90 seconds
+Merge & write output (serial)   5 seconds
+-----------------------------------------
+Single processing unit        100 seconds
 ```
 
-Nếu chỉ khối 90 giây có thể chia đều cho nhiều đơn vị và phần còn lại **không đổi**, ta có:
+If only the 90-second block splits evenly across units while the rest stays **unchanged**, then:
 
 \[
-s=\frac{5+5}{100}=0{,}10,\qquad p=0{,}90.
+s=\frac{5+5}{100}=0.10,\qquad p=0.90.
 \]
 
-Với N đơn vị xử lý, thời gian lý tưởng:
+Across `N` units, ideal runtime is:
 
 \[
 T_N=T_1\left(s+\frac{p}{N}\right).
 \]
 
-Ví dụ N=10:
+For `N=10`:
 
 \[
-T_{10}=100\left(0{,}10+\frac{0{,}90}{10}\right)=19\ \text{giây}.
+T_{10}=100\left(0.10+\frac{0.90}{10}\right)=19\ \text{seconds}.
 \]
 
-Speedup là:
+Speedup is:
 
 \[
-S(10)=\frac{100}{19}\approx5{,}263,
+S(10)=\frac{100}{19}\approx 5.263,
 \]
 
-chứ không phải 10.
+not 10.
 
-### 5.1. Phần tuần tự không chỉ là đoạn code một luồng
+### 5.1. Serial Work Is More Than Single-Threaded Syntax
 
-Những nguồn tuần tự có thể bao gồm:
+Serial bottlenecks arise from:
 
-- Tạo dữ liệu đầu vào trước khi các worker bắt đầu.
-- Các bước có **phụ thuộc dữ liệu** bắt buộc.
-- Đọc/ghi qua một tài nguyên độc quyền nếu thiết kế không cho phép đồng thời.
-- Khóa toàn cục trên đường nóng của tác vụ.
-- Kết hợp kết quả qua một bước duy nhất.
-- Giai đoạn khởi tạo hoặc dọn dẹp không phân chia.
+- Preparing input data before workers start.
+- Steps with strict **data dependencies**.
+- Reading/writing an exclusive resource when design forbids concurrency.
+- A global lock on the hot path.
+- Aggregating outputs in a single sequential merge pass.
+- Unpartitioned startup initialization or final cleanup.
 
-Ngược lại, một hàm trông “tuần tự” vẫn có thể được tối ưu bằng cấu trúc dữ liệu, thuật toán hoặc batch, không nhất thiết phải giữ nguyên `s` về lâu dài.
+Conversely, a loop that looks "serial" might still shrink via better algorithms, data structures, or batching—so `s` is not necessarily immutable forever.
 
-### 5.2. Không đánh giá `s` bằng số dòng code
+### 5.2. Never Estimate `s` by Line Count
 
-Nếu 2% số dòng code chiếm 70% thời gian chạy, tối ưu các dòng đó mới có tác dụng lớn. `s` là **tỷ lệ thời gian thực thi** trên cấu hình chuẩn được định nghĩa, không phải tỷ lệ dòng lệnh, hàm hay số tập tin.
+If 2% of code lines account for 70% of runtime, optimizing those lines dominates gains. `s` measures **fraction of baseline runtime**, never fraction of source lines, functions, or files.
 
-## 6. Suy ra định luật Amdahl
+## 6. Deriving Amdahl's Law
 
-Gọi:
+Let:
 
-- `T1`: tổng thời gian công việc trên cấu hình chuẩn một đơn vị.
-- `s`: tỷ lệ thời gian phần **không tăng tốc được**, `0≤s≤1`.
-- `p=1−s`: tỷ lệ thời gian phần có thể song song hóa lý tưởng.
-- `N≥1`: số đơn vị xử lý hiệu dụng được xét.
+- `T1`: total runtime on the single-unit baseline.
+- `s`: fraction of time spent in the **unaccelerated serial part**, `0 ≤ s ≤ 1`.
+- `p = 1 - s`: fraction of time spent in the ideally parallelizable part.
+- `N ≥ 1`: effective processing units considered.
 
-Giả thiết:
+Assumptions:
 
-1. Khối lượng công việc và đầu vào **giữ cố định**.
-2. Phần tuần tự mất đúng `sT1` bất kể N.
-3. Phần song song được chia đều, giảm từ `pT1` xuống `pT1/N`.
-4. Bỏ qua overhead tạo task, giao tiếp, khóa, tranh chấp, mất cân bằng và thay đổi bộ nhớ/cache.
-5. Các đơn vị xử lý tương đương trong phần công việc song song được chia.
+1. Total problem size and inputs stay **fixed**.
+2. The serial part takes exact time `sT1` regardless of `N`.
+3. The parallel part divides evenly, shrinking from `pT1` to `pT1/N`.
+4. Task spawning, communication, locking, contention, imbalance, and cache/memory shifts add zero overhead.
+5. Processing units contribute equally across the parallel portion.
 
-Khi đó:
+Then:
 
 \[
 T_N=sT_1+\frac{(1-s)T_1}{N}.
 \]
 
-Chia `T1` cho hai vế:
+Dividing `T1` by `TN`:
 
 \[
 \boxed{S_A(N)=\frac{T_1}{T_N}
 =\frac{1}{s+\frac{1-s}{N}}}.
 \]
 
-Đây là **định luật Amdahl** cho mô hình hai phần với khối lượng cố định.
+This is **Amdahl's law** for the two-part fixed-workload model.
 
-### 6.1. Một dạng đại số tương đương
+### 6.1. Equivalent Algebraic Form
 
-Nhân cả tử và mẫu với N:
+Multiplying numerator and denominator by `N`:
 
 \[
 S_A(N)=\frac{N}{1+s(N-1)}.
 \]
 
-Dạng này làm rõ: nếu `s=0` thì `S_A(N)=N`; nếu `s>0` thì mẫu tăng theo N, hạn chế speedup.
+This highlights directly: if `s = 0`, `S_A(N) = N`; if `s > 0`, the denominator grows with `N`, capping speedup.
 
-### 6.2. Kiểm tra ranh giới
+### 6.2. Boundary Checks
 
-- Với `N=1`: `S_A(1)=1`.
-- Với `s=0`: `S_A(N)=N` trong mô hình lý tưởng.
-- Với `s=1`: `S_A(N)=1` cho mọi N.
-- Với `0<s<1` và N tăng: `S_A(N)` tăng nhưng lợi ích bổ sung giảm dần.
+- At `N = 1`: `S_A(1) = 1`.
+- At `s = 0`: `S_A(N) = N` in the ideal model.
+- At `s = 1`: `S_A(N) = 1` for all `N`.
+- For `0 < s < 1` as `N` grows: `S_A(N)` increases with diminishing marginal gains.
 
-Những kết quả này là **kết luận trong mô hình**, không phải bảo đảm rằng triển khai thực tế với N worker luôn nhanh hơn phiên bản một worker.
+These properties hold **within the idealized model**, not as guarantees that every real `N`-worker run beats 1 worker.
 
-## 7. Giới hạn khi số đơn vị xử lý tăng vô hạn
+## 7. Asymptotic Limit as Units Approach Infinity
 
-Nếu `s>0`:
+When `s > 0`:
 
 \[
 \lim_{N\to\infty}S_A(N)
 =\frac{1}{s}.
 \]
 
-Vì phần song song trong giới hạn lý tưởng gần bằng 0, phần tuần tự `sT1` vẫn còn và trở thành cận dưới của thời gian.
+As the parallel part ideally shrinks toward zero, the serial time `sT1` remains as an unbreakable lower bound.
 
-| Tỷ lệ tuần tự s | Tỷ lệ có thể song song p | Giới hạn tăng tốc lý tưởng |
+| Serial Fraction `s` | Parallelizable Fraction `p` | Ideal Max Speedup |
 | --- | --- | --- |
 | 50% | 50% | 2× |
 | 20% | 80% | 5× |
@@ -274,167 +274,167 @@ Vì phần song song trong giới hạn lý tưởng gần bằng 0, phần tu�
 | 5% | 95% | 20× |
 | 2% | 98% | 50× |
 | 1% | 99% | 100× |
-| 0% | 100% | Không có cận `1/s` hữu hạn trong mô hình |
+| 0% | 100% | No finite `1/s` cap in model |
 
-**Mẫu số 0 khi s=0** không có nghĩa có thể chạy trong 0 giây trên phần cứng thực tế. Nó chỉ nói công thức `1/s` không áp một cận hữu hạn khi *giả thiết hoàn toàn không có phần tuần tự và không có overhead*.
+Division by zero at `s=0` never implies 0-second execution on real hardware; it simply states the ideal formula imposes no finite ceiling when *assuming zero serial work and zero overhead*.
 
-### 7.1. Giới hạn không phải mức sẽ đạt được
+### 7.1. The Asymptote Is Not Attained at `N = 1/s`
 
-Nếu `s=0,05`, giới hạn là 20×. Không có nghĩa 20 lõi đạt 20×:
+If `s = 0.05`, the ceiling is 20×. That does **not** mean 20 cores reach 20×:
 
 \[
-S_A(20)=\frac{1}{0{,}05+\frac{0{,}95}{20}}
-\approx10{,}256.
+S_A(20)=\frac{1}{0.05+\frac{0.95}{20}}
+\approx 10.256.
 \]
 
-Để tiến gần 20× cần N lớn hơn nhiều, và trong thực tế overhead/điểm nghẽn tài nguyên có thể ngăn điều đó.
+Approaching 20× takes vastly larger `N`, while real overhead and resource bottlenecks intervene well before then.
 
-## 8. Bảng Amdahl: thêm lõi có lợi ích giảm dần
+## 8. Amdahl Table: Diminishing Returns from Additional Cores
 
-Với `s=0,10`, các giá trị lý tưởng:
+For `s = 0.10`, ideal values:
 
-| N | Thời gian tương đối `T_N/T_1` | Tăng tốc `S_A(N)` | Efficiency `E(N)` |
+| `N` | Relative Time `T_N/T_1` | Speedup `S_A(N)` | Efficiency `E(N)` |
 | ---: | ---: | ---: | ---: |
-| 1 | 1,00000 | 1,000× | 100,0% |
-| 2 | 0,55000 | 1,818× | 90,9% |
-| 4 | 0,32500 | 3,077× | 76,9% |
-| 8 | 0,21250 | 4,706× | 58,8% |
-| 16 | 0,15625 | 6,400× | 40,0% |
-| 32 | 0,128125 | 7,805× | 24,4% |
-| 64 | 0,1140625 | 8,767× | 13,7% |
-| ∞ | 0,10000 | Tiệm cận 10× | Không còn định nghĩa efficiency theo N hữu hạn |
+| 1 | 1.00000 | 1.000× | 100.0% |
+| 2 | 0.55000 | 1.818× | 90.9% |
+| 4 | 0.32500 | 3.077× | 76.9% |
+| 8 | 0.21250 | 4.706× | 58.8% |
+| 16 | 0.15625 | 6.400× | 40.0% |
+| 32 | 0.128125 | 7.805× | 24.4% |
+| 64 | 0.1140625 | 8.767× | 13.7% |
+| ∞ | 0.10000 | Approaches 10× | Not defined for finite `N` |
 
-Số liệu trong bảng là **tính toán mô hình**, không phải benchmark đã chạy. Thấy rằng:
+These figures are **model calculations**, not live benchmark runs. Observe:
 
-- Từ 1 lên 2 đơn vị, tăng tốc đạt ~1,818×.
-- Từ 8 lên 16 đơn vị, speedup chỉ tăng từ ~4,706× lên 6,4×.
-- Từ 32 lên 64 đơn vị, tốc độ tăng thêm tương đối nhỏ.
-- Efficiency giảm vì phần tuần tự ngày càng chiếm tỷ lệ lớn trong tổng thời gian của cấu hình song song.
+- Jumping from 1 to 2 units yields ~1.818× speedup.
+- Doubling from 8 to 16 units raises speedup only from ~4.706× to 6.4×.
+- Doubling from 32 to 64 adds little relative improvement.
+- Efficiency falls steadily as fixed serial time dominates parallel runtime.
 
-### 8.1. Nguyên tắc lợi ích biên
+### 8.1. Marginal Return Principle
 
-Lợi ích của lõi tiếp theo là:
+The marginal gain from adding one more core is:
 
 \[
 \Delta S(N)=S_A(N+1)-S_A(N).
 \]
 
-Với `s>0`, `ΔS(N)` có xu hướng giảm khi N tăng: đầu tư thêm lõi ngày càng ít cải thiện một công việc cố định.
+Whenever `s > 0`, `ΔS(N)` shrinks as `N` climbs: each extra core buys less speedup for a fixed task.
 
-Đây là lý do lựa chọn số worker cần dựa trên **mục tiêu latency/throughput và chi phí tài nguyên**, thay vì mục tiêu “càng nhiều càng tốt”.
+Thus worker sizing should optimize **latency/throughput targets against resource cost**, rather than aiming for "more is always better."
 
-## 9. Efficiency và chi phí tài nguyên
+## 9. Efficiency and Resource Cost
 
-Trong mô hình Amdahl:
+In Amdahl's model:
 
 \[
 E_A(N)=\frac{S_A(N)}{N}
 =\frac{1}{1+s(N-1)}.
 \]
 
-Giả sử `s=0,1`:
+For `s = 0.1`:
 
-- `N=2`: hiệu suất ≈90,9%.
-- `N=8`: hiệu suất ≈58,8%.
-- `N=32`: hiệu suất ≈24,4%.
+- `N = 2`: efficiency ≈ 90.9%.
+- `N = 8`: efficiency ≈ 58.8%.
+- `N = 32`: efficiency ≈ 24.4%.
 
-Efficiency là một chỉ báo xem **năng lực xử lý được bổ sung có được dùng hiệu quả cho công việc này không**. Nó không phản ánh mọi vấn đề chi phí như RAM worker, điện, licensing, network hoặc độ trễ tail latency.
+Efficiency gauges **how well extra capacity contributes to speeding up this job**, without capturing worker RAM, power, software licensing, networking, or tail latency.
 
-### 9.1. Efficiency thấp không nhất thiết là sai
+### 9.1. Low Efficiency Is Not Automatically Wrong
 
-Với một bài toán có deadline cứng, tổ chức có thể chấp nhận chi phí tăng để giảm thời gian từ 30 giây xuống 20 giây dù efficiency giảm. Ngược lại, dịch vụ batch không khẩn có thể chạy lâu hơn trên ít lõi để tiết kiệm tài nguyên.
+For strict deadlines, a team may gladly accept lower efficiency to trim runtime from 30 seconds to 20 seconds. Conversely, overnight batch jobs run on fewer cores to save compute costs.
 
-Quyết định cần xét:
+Decisions balance:
 
 \[
-\text{Giá trị của việc hoàn thành sớm}
-\quad \text{so với}\quad
-\text{chi phí CPU, RAM, mạng và độ phức tạp}.
+\text{Value of finishing sooner}
+\quad \text{vs.}\quad
+\text{CPU, RAM, network, and complexity costs}.
 \]
 
-Không có một ngưỡng efficiency tối ưu cho mọi ứng dụng.
+No single efficiency percentage is optimal across all applications.
 
-## 10. Ước lượng phần tuần tự từ số đo
+## 10. Estimating Serial Fraction from Measurements
 
-Đôi khi ta biết `N`, `T1`, `TN` nhưng chưa biết `s`. Nếu giả sử mô hình Amdahl lý tưởng đúng, có thể giải ngược:
+Sometimes `N`, `T1`, and `TN` are measured while `s` is unknown. Assuming the ideal Amdahl curve fits, solve inversely:
 
 \[
 S_A(N)=\frac{N}{1+s(N-1)}.
 \]
 
-Suy ra:
+Yielding:
 
 \[
 \boxed{s=\frac{\frac{N}{S_A(N)}-1}{N-1}}
-\quad\text{với }N>1.
+\quad\text{for }N>1.
 \]
 
-### 10.1. Ví dụ
+### 10.1. Example
 
-Một workload mất 100 giây với một đơn vị xử lý và 25 giây với bốn đơn vị:
+A workload runs 100 seconds on one unit and 25 seconds on four units:
 
 \[
 S(4)=100/25=4.
 \]
 
-Nếu áp công thức đảo:
+Inverting gives:
 
 \[
 s=\frac{4/4-1}{4-1}=0.
 \]
 
-Đây là tốc độ tuyến tính lý tưởng của mô hình. Nếu `T4=40` giây thì:
+That reflects ideal linear scaling. If instead `T4 = 40` seconds:
 
 \[
-S(4)=2{,}5,\qquad
-s=\frac{4/2{,}5-1}{3}=0{,}20.
+S(4)=2.5,\qquad
+s=\frac{4/2.5-1}{3}=0.20.
 \]
 
-### 10.2. Phần tuần tự suy ngược chỉ là “hiệu dụng”
+### 10.2. Inverted `s` Is Only an "Effective" Fraction
 
-Trong benchmark thật, slowdowns do khóa, cache, network hoặc task creation cũng làm `S(N)` thấp. Nếu gán mọi tổn thất cho `s`, ta đang đo một **serial fraction hiệu dụng theo mô hình**, **không** đo trực tiếp tỷ lệ mã bắt buộc chạy tuần tự.
+In real benchmarks, locks, cache misses, network delays, and task spawning also depress `S(N)`. Attributing all lost speedup to `s` estimates a **model-effective serial fraction**, **not** literally how much code is inherently sequential.
 
-Ví dụ có thể có:
-
-```text
-Code thực sự tuần tự:        4% thời gian T1
-Overhead với N worker:       12 giây
-Phần song song:              hiệu suất phân phối không đều
-Kết quả đo:
-  tốc độ thấp hơn mô hình s=0,04.
-```
-
-Nghịch đảo Amdahl sẽ gộp nhiều nguyên nhân thành một tỷ lệ giả định. Để tìm nguyên nhân gốc, cần **profiling và đo riêng overhead**.
-
-### 10.3. Khi phép ước lượng cho giá trị ngoài [0,1]
-
-Nếu benchmark quan sát `S(N)>N` (superlinear speedup), công thức đảo có thể cho `s<0`. Không nên kết luận “phần tuần tự âm”. Điều đó chỉ báo **giả thiết mô hình không còn phù hợp** hoặc phép so sánh có nhiễu/khác cache, input, thuật toán.
-
-Nếu `S(N)<1`, công thức có thể cho `s>1`, phản ánh **slowdown**, không có nghĩa hơn 100% thời gian là tuần tự.
-
-## 11. Vì sao mô hình Amdahl lý tưởng thường lạc quan?
-
-Amdahl đơn giản bỏ qua các chi phí phát sinh khi triển khai song song. Thực tế:
+For example:
 
 ```text
-Tổng thời gian chạy song song =
-    Công việc tuần tự bắt buộc
-  + Công việc có thể chia / năng lực xử lý hiệu dụng
-  + Chi phí chia/giao tác vụ
-  + Chi phí đồng bộ/giao tiếp/gộp
-  + Chờ tranh chấp & mất cân bằng
-  + Chi phí runtime/OS/hardware khác
+Truly sequential code:        4% of T1
+Overhead across N workers:   12 seconds
+Parallel portion:            uneven work distribution
+Measured result:
+  speedup falls well below s=0.04 ideal curve.
 ```
 
-Một mô hình mở rộng đơn giản, khi giữ cùng workload và quy chiếu về `T1`:
+Inverting Amdahl folds multiple bottlenecks into one composite number. Pinpointing root causes requires **profiling and measuring overhead directly**.
+
+### 10.3. Out-of-Range `[0, 1]` Estimates
+
+If a benchmark shows `S(N) > N` (superlinear speedup), the inverse yields `s < 0`. Never claim "negative serial code"—it simply flags that **model assumptions broke** or comparisons differed in cache fit, inputs, or algorithms.
+
+If `S(N) < 1`, the formula yields `s > 1`, indicating **slowdown**, not over 100% serial code.
+
+## 11. Why Ideal Amdahl Is Usually Optimistic
+
+Simple Amdahl ignores parallel execution overhead. In reality:
+
+```text
+Total parallel runtime =
+    Mandatory serial work
+  + Divisible work / effective throughput
+  + Task creation & dispatch cost
+  + Synchronization, communication & merge cost
+  + Contention stalls & load imbalance
+  + Other runtime / OS / hardware overhead
+```
+
+An extended fixed-workload model referenced to `T1`:
 
 \[
 T_N = sT_1+\frac{(1-s)T_1}{N}+O(N),
 \]
 
-trong đó `O(N)` là **chi phí bổ sung không âm** do cách triển khai trong mô hình giả định này.
+where `O(N)` is **non-negative extra coordination overhead** in this illustrative model.
 
-Khi đó:
+Then:
 
 \[
 S_{\mathrm{real}}(N)
@@ -442,113 +442,113 @@ S_{\mathrm{real}}(N)
 =\frac{1}{s+\frac{1-s}{N}+\frac{O(N)}{T_1}}.
 \]
 
-### 11.1. Phép tính mẫu
+### 11.1. Sample Calculation
 
-Giả sử `T1=100` giây, `s=0,1`, `N=8`:
-
-\[
-T_{8,\mathrm{ideal}}=10+90/8=21{,}25\ \mathrm{s}.
-\]
-
-Nếu chi phí phối hợp giả định là `O(8)=8` giây:
+Given `T1 = 100` s, `s = 0.1`, `N = 8`:
 
 \[
-T_8=21{,}25+8=29{,}25\ \mathrm{s},
+T_{8,\mathrm{ideal}}=10+90/8=21.25\ \mathrm{s}.
+\]
+
+If coordination adds `O(8) = 8` seconds:
+
+\[
+T_8=21.25+8=29.25\ \mathrm{s},
 \]
 
 \[
-S(8)=100/29{,}25\approx3{,}419.
+S(8)=100/29.25\approx 3.419.
 \]
 
-So với speedup lý tưởng `100/21,25≈4,706`, phối hợp làm tốc độ tăng nhỏ hơn đáng kể.
+Compared with the ideal `100/21.25 ≈ 4.706`, coordination noticeably trims realized speedup.
 
-### 11.2. Không coi `O(N)` là một hằng số phổ quát
+### 11.2. Do Not Treat `O(N)` as a Universal Formula
 
-Nhiều loại overhead phụ thuộc:
+Real overheads vary with:
 
-- N và số tác vụ.
-- Số byte phải truyền.
-- Số lần chạm barrier/lock.
-- Bố cục cache/NUMA.
-- Hệ điều hành và runtime.
-- Kích thước input và phân bố dữ liệu.
+- `N` and task count.
+- Bytes transferred.
+- Lock/barrier frequency.
+- Cache and NUMA layout.
+- OS and runtime specifics.
+- Input scale and distribution skew.
 
-Một số overhead có dạng gần `O(N)`, `O(\log N)` hoặc gần hằng số **trong một mô hình thuật toán cụ thể**, nhưng ký hiệu `O(N)` trong phương trình trên là **tên hàm chi phí**, không phải khẳng định chi phí có độ phức tạp tuyến tính Big-O theo N.
+Some algorithms scale roughly as `O(N)`, `O(\log N)`, or near constant **within a given design**, yet `O(N)` in the equation above is simply **function notation for overhead**, not a claim of Big-O linear growth in `N`.
 
-### 11.3. Vì sao có thể đo speedup vượt mô hình?
+### 11.3. Why Can Real Speedup Occasionally Exceed Ideal Models?
 
-Đôi khi phiên bản song song chạy **nhanh hơn dự báo** vì tổng dữ liệu vừa trong cache của nhiều lõi thay vì không vừa cache của một lõi, hoặc vì thay đổi thuật toán/bố trí dữ liệu. Khi đó không còn đúng giả định “chi phí thêm chỉ không âm, công việc và hiệu suất xử lý mỗi phép giống nhau”.
+Sometimes a parallel version runs **faster than predicted** because the combined dataset fits across `N` cores' caches rather than thrashing one core's cache, or because the algorithm/memory layout changed—violating the constant-work, constant-per-operation-speed assumption.
 
-**Superlinear speedup có thể quan sát được**, nhưng thường cần điều tra cache, NUMA, số liệu đo, khác thuật toán hoặc input. Nó không chứng minh Amdahl sai trong phạm vi giả định của định luật.
+**Superlinear speedups do occur**, yet warrant inspecting cache fit, NUMA, measurement noise, or differing algorithms/inputs rather than disproving Amdahl within its stated assumptions.
 
-## 12. Phân loại chi phí phối hợp
+## 12. Taxonomy of Coordination Overheads
 
-Những chi phí thường gặp:
+Common sources:
 
-| Chi phí | Phát sinh ở đâu? | Tác động |
+| Overhead | Where It Arises | Impact |
 | --- | --- | --- |
-| **Spawn/setup** | Tạo thread/process, nạp worker, mở kết nối | Tăng thời gian khởi đầu |
-| **Scheduling/context switch** | OS/runtime điều phối task | CPU overhead, cache bị thay |
-| **Partitioning** | Chia dữ liệu và công việc | Copy, phân phối, metadata |
-| **Communication** | Truyền dữ liệu giữa worker/process/máy | Latency, bandwidth, serialization |
-| **Synchronization** | Lock, atomic, barrier, condition | Chờ, giảm song song |
-| **Reduction/merge** | Hợp nhất kết quả partial | Thời gian cộng dồn/đường găng |
-| **Load imbalance** | Worker có lượng việc/độ khó khác | Worker nhanh phải chờ worker chậm |
-| **Contention** | Cạnh tranh CPU, cache, RAM, disk, DB | Throughput giới hạn, latency tăng |
-| **Coordination failures** | Retry, timeout, task bị hủy/lặp | Làm lại, mất công, lỗi đúng đắn |
+| **Spawn / setup** | Creating threads/processes, loading modules, opening sockets | Raises startup cost |
+| **Scheduling / context switch** | OS/runtime dispatching tasks | CPU overhead and evicted caches |
+| **Partitioning** | Splitting inputs and tasks | Copying, routing, metadata |
+| **Communication** | Moving data between workers/hosts | Latency, bandwidth, serialization |
+| **Synchronization** | Locks, atomics, barriers, conditions | Blocking waits, lost parallelism |
+| **Reduction / merge** | Combining partial outputs | Extra time / critical path |
+| **Load imbalance** | Uneven work or varying task costs | Fast workers sit idle awaiting slow ones |
+| **Contention** | Competing for CPU, cache, RAM, disk, DB | Capped throughput, higher latency |
+| **Coordination faults** | Retries, timeouts, cancelled/duplicated tasks | Rework, wasted cycles, correctness bugs |
 
-Các chi phí này có thể chồng lấn; ví dụ một lock làm worker chờ, trong khi việc chờ còn kéo theo context switch. Khi đo, cần tránh **cộng trùng thời gian** từ các công cụ profiling có cách hạch toán khác nhau.
+These costs overlap: lock contention causes context switches, while waiting inflates wall time. When profiling, avoid **double-counting** overlapping counters reported differently across tools.
 
-### 12.1. “Chờ” vẫn là chi phí end-to-end
+### 12.1. "Waiting" Still Counts Against Wall Time
 
-Một worker không dùng CPU khi chờ barrier có thể hiển thị CPU usage thấp, nhưng **thời gian hoàn thành toàn job vẫn tăng**. Speedup thường dùng **wall time**, nên thời gian bị block vẫn ảnh hưởng trực tiếp.
+A worker blocked at a barrier burns zero CPU cycles yet still extends **job completion time**. Because speedup measures **wall time**, blocked waits directly cap scaling.
 
-## 13. Tạo thread/process và vòng đời worker
+## 13. Thread/Process Spawning and Worker Lifecycles
 
-Tạo một thread hoặc process có chi phí cho:
+Creating threads or processes incurs:
 
-- Cấu trúc quản lý task, stack và metadata.
-- Khởi tạo runtime hoặc nạp module.
-- Thiết lập vùng nhớ/địa chỉ, handle và kênh IPC.
-- Scheduling và đồng bộ khi bắt đầu/dừng.
+- Task control structures, stacks, and metadata.
+- Runtime setup or module imports.
+- Virtual address space / handle / IPC channel allocation.
+- Startup and shutdown scheduling/synchronization.
 
-### 13.1. Chia quá vụn sẽ mất thời gian vào setup
+### 13.1. Over-Fine Partitioning Loses to Setup Overhead
 
-Giả sử một tác vụ mất 50 microsecond tính toán nhưng mất 200 microsecond để tạo và phối hợp. Nếu mỗi task tạo process riêng, overhead có thể **lớn hơn chính công việc**.
+Suppose a unit takes 50 microseconds to compute yet 200 microseconds to spawn and coordinate. Spawning a process per item makes overhead **exceed the work itself**.
 
-Ngược lại, một phép xử lý mất vài giây có thể dễ bù overhead hơn. **Task granularity** (độ hạt tác vụ) cần đủ lớn so với chi phí phân phối.
+Multi-second computations easily amortize dispatch overhead. **Task granularity** must comfortably exceed orchestration cost.
 
-### 13.2. Worker pool tái sử dụng
+### 13.2. Reusable Worker Pools
 
-Thay vì tạo/huỷ mỗi process cho từng bản ghi, có thể khởi tạo một số worker cố định và đưa nhiều tác vụ vào pool:
+Rather than spawning/killing processes per item, spawn a fixed worker pool once and dispatch tasks from a queue:
 
 ```text
-Tạo N worker một lần
+Spawn N workers once
       |
       v
-Queue hữu hạn các job
+Bounded job queue
       |
       +--> Worker 1: job 1, job 4, job 7...
       +--> Worker 2: job 2, job 5, job 8...
       +--> Worker N: ...
       |
       v
-Gộp các kết quả
+Merge results
 ```
 
-Pool giúp **khấu hao chi phí khởi động**, nhưng còn cần giới hạn queue, xử lý worker crash, retry và đảm bảo đóng tài nguyên.
+Pools **amortize startup**, yet still need bounded queues, crash recovery, retries, and resource cleanup.
 
-### 13.3. Pool không loại bỏ chi phí IPC
+### 13.3. Pools Do Not Erase IPC Costs
 
-Với process pool, việc truyền một cấu trúc Python lớn thường phải qua cơ chế serialize/copy hoặc shared memory được cấu hình rõ. Nếu task thực chất chỉ cộng hai số, serialize và IPC có thể tốn nhiều hơn phép tính.
+In process pools, sending huge Python objects still incurs pickling/copying or explicit shared memory setup. If a task just adds two integers, IPC dwarfs compute.
 
-Không nên mặc định “process độc lập = tăng tốc CPU” cho mọi đầu vào.
+Never assume "separate processes = guaranteed CPU speedup" for arbitrary tasks.
 
-## 14. Đồng bộ hóa: khóa, atomic và barrier
+## 14. Synchronization: Locks, Atomics, and Barriers
 
-Khi nhiều worker cùng truy cập dữ liệu mutable, cần bảo toàn **bất biến** của chương trình. Phối hợp để đúng có thể làm giảm tốc độ.
+Concurrent mutations to shared mutable data must protect **invariants**, often at a performance cost.
 
-### 14.1. Lock tạo một đoạn truy cập độc quyền
+### 14.1. Locks Enforce Mutual Exclusion
 
 ```python
 import threading
@@ -580,22 +580,22 @@ for worker in workers:
 assert counter.value() == 4_000
 ```
 
-Ví dụ đảm bảo cập nhật theo lock đối với biến chung, **không có mục tiêu chứng minh tăng tốc**. Nếu mọi worker đều phải giữ cùng một lock ở gần như mọi phép tính, lock có thể trở thành **điểm tuần tự nóng**.
+This guarantees thread-safe increments, **not parallel speedup**. If workers grab a shared lock on virtually every step, the lock turns into a **hot serial bottleneck**.
 
-### 14.2. Cấu trúc thuật toán tốt hơn một lock toàn cục
+### 14.2. Algorithmic Restructuring Beats a Global Lock
 
-Giả sử cần cộng một triệu số:
+Summing one million numbers:
 
-- Thiết kế A: mọi worker cập nhật `global_sum` dưới lock cho **mỗi phần tử**.
-- Thiết kế B: mỗi worker tính `local_sum` trên khối của mình, rồi gộp một lần.
+- Design A: every worker locks and updates `global_sum` **per element**.
+- Design B: each worker accumulates a private `local_sum`, merging once at the end.
 
-Trong thiết kế B, số lần cần phối hợp toàn cục có thể giảm từ gần **một triệu** xuống gần **N lần cộng partial sums**. Đây thường là ví dụ điển hình cho nguyên tắc:
+Design B drops global coordination from ~**one million** lock operations to **`N` partial-sum additions**—illustrating a core rule:
 
-**Giảm số điểm phối hợp trên đường nóng, chứ không chỉ thêm worker.**
+**Eliminate hot-path coordination points rather than simply adding more workers.**
 
-### 14.3. Barrier
+### 14.3. Barriers
 
-**Barrier** là điểm đồng bộ mà các worker cần đạt đến trước khi đi tiếp. Nếu ba worker mất lần lượt 1, 1 và 10 giây ở một giai đoạn, những worker nhanh có thể phải chờ worker 10 giây.
+A **barrier** pauses faster workers until all participants arrive. If three workers take 1, 1, and 10 seconds in one phase, fast workers wait 9 seconds:
 
 ```text
 Worker A: [work 1s][wait 9s] | barrier
@@ -603,161 +603,161 @@ Worker B: [work 1s][wait 9s] | barrier
 Worker C: [work 10s]        | barrier
 ```
 
-Barrier không tự sai: nó có thể cần cho tính đúng. Nhưng barrier quá thường xuyên làm **load imbalance** trở thành thời gian chờ của toàn hệ.
+Barriers may be essential for correctness, yet frequent barriers turn **load imbalance** into system-wide wait latency.
 
-### 14.4. Deadlock và livelock
+### 14.4. Deadlock and Livelock
 
-- **Deadlock:** các worker chờ nhau theo chu trình, không thể tiến triển.
-- **Livelock:** các worker vẫn hoạt động/phản ứng nhưng không hoàn thành công việc hữu ích theo tiêu chuẩn cần đạt.
-- **Starvation:** một worker ít hoặc không được cấp cơ hội tiến triển dù hệ thống khác vẫn chạy.
+- **Deadlock:** cyclic waits stop involved workers permanently.
+- **Livelock:** workers keep reacting without making useful progress.
+- **Starvation:** one worker repeatedly misses execution opportunities while others run.
 
-Các lỗi này có thể khiến tốc độ giảm cực mạnh hoặc không hoàn tất. **Amdahl chỉ phân tích tốc độ khi chương trình đúng và kết thúc**, không chứng minh một thiết kế đồng thời không bị deadlock.
+These failures collapse speedup toward zero or hang forever. **Amdahl assumes programs terminate correctly**, offering no guarantee against deadlock.
 
-## 15. Giao tiếp và phân phối dữ liệu
+## 15. Communication and Data Distribution
 
-Một công việc song song phải có cách đưa dữ liệu tới các worker và lấy kết quả về.
+Parallel jobs must ship inputs to workers and gather outputs back.
 
-### 15.1. Truyền dữ liệu không miễn phí
+### 15.1. Data Transfer Is Not Free
 
-Ví dụ:
+Example:
 
 ```text
-Master có dữ liệu 2 GiB
+Coordinator holds 2 GiB dataset
      |
-     +--> gửi 2 GiB tới Worker A
-     +--> gửi 2 GiB tới Worker B
-     +--> gửi 2 GiB tới Worker C
-     +--> gửi 2 GiB tới Worker D
+     +--> sends 2 GiB to Worker A
+     +--> sends 2 GiB to Worker B
+     +--> sends 2 GiB to Worker C
+     +--> sends 2 GiB to Worker D
 ```
 
-Nếu sao chép toàn bộ 2 GiB cho mỗi worker, tổng dữ liệu truyền có thể lớn, gây pressure bộ nhớ/network ngay cả khi tính toán từng worker nhanh. Cách bố trí dữ liệu khác có thể chỉ cần **gửi các phần disjoint**, hoặc dùng shared memory có kiểm soát.
+Broadcasting 2 GiB to every worker saturates memory and network links even when worker math is fast. Partitioning **disjoint slices** or using controlled shared memory avoids redundant transfers.
 
-### 15.2. Mô hình latency + bandwidth
+### 15.2. Latency + Bandwidth Model
 
-Một cách ước lượng thời gian gửi message kích thước m byte:
+Simple estimate for sending an `m`-byte message:
 
 \[
 T_{\mathrm{message}}\approx\alpha+\beta m,
 \]
 
-trong đó:
+where:
 
-- `α` là chi phí cố định của một lần gửi (latency/setup).
-- `β` là thời gian truyền/serialize trên mỗi byte theo mô hình.
+- `α` is fixed per-message latency/setup cost.
+- `β` is marginal serialization/transmission time per byte.
 
-Chia một bản tin thành nhiều message nhỏ có thể tăng tổng `α`; gộp quá lớn có thể tăng bộ nhớ tạm và độ trễ chờ batch. Mô hình trên bỏ qua contention, congestion và sự chồng lấp truyền/tính toán.
+Splitting transfers into tiny messages inflates total `α`; batching too aggressively raises temporary buffers and batch latency. This idealized equation omits congestion and compute/transfer overlap.
 
-### 15.3. Tính toán/truyền dữ liệu có thể chồng lấp?
+### 15.3. Can Compute and Communication Overlap?
 
-Có thể, **nếu** thuật toán, API và phần cứng hỗ trợ. Nếu phải đợi tất cả dữ liệu tới mới bắt đầu, thời gian truyền nằm trực tiếp trên đường găng; nếu xử lý theo chunk, một phần công việc có thể chồng lấp.
+Yes, **when** algorithms, APIs, and hardware support pipelined chunking. Blocking until 100% of data arrives places transfer strictly on the critical path; streaming chunks lets transfer and processing overlap partially.
 
-Không được trừ toàn bộ thời gian I/O khỏi tổng runtime chỉ vì dùng từ khóa `async`.
+Never subtract all I/O time magically from wall time just because `async` is used.
 
-## 16. Mất cân bằng tải và worker chậm nhất
+## 16. Load Imbalance and the Slowest Worker
 
-Nếu chia việc đều theo **số phần tử** nhưng mỗi phần tử có chi phí khác nhau, các worker không hoàn tất đồng thời.
+Splitting inputs evenly by **item count** when per-item cost varies leaves workers finishing at very different times.
 
-### 16.1. Ví dụ
+### 16.1. Example
 
-Giả sử có 4 worker và các thời gian xử lý khối là:
+Four workers processing uneven chunks:
 
 ```text
-Worker A:  2 giây
-Worker B:  2 giây
-Worker C:  2 giây
-Worker D: 14 giây
+Worker A:  2 seconds
+Worker B:  2 seconds
+Worker C:  2 seconds
+Worker D: 14 seconds
 ```
 
-Nếu cần đợi tất cả worker trước khi gộp, giai đoạn này mất **ít nhất 14 giây**, không phải trung bình 5 giây. Tổng 20 giây công việc nếu chia đều lý tưởng có thể cần 5 giây; phân phối mất cân bằng khiến **đường găng dài gần gấp ba**.
+If all four must finish before merging, the stage takes **at least 14 seconds**, not the 5-second average. Ideal even splitting of 20 work-seconds could finish in 5 seconds; imbalance nearly **triples the critical path**.
 
-### 16.2. Static vs dynamic scheduling
+### 16.2. Static vs. Dynamic Scheduling
 
-| Cách chia | Ưu điểm | Điểm yếu |
+| Strategy | Strengths | Weaknesses |
 | --- | --- | --- |
-| **Static partition** | Ít overhead, locality tốt khi chi phí đều | Khó thích ứng dữ liệu không đồng đều |
-| **Dynamic task queue** | Worker rảnh lấy task mới, giảm idle | Tốn queue/scheduling, có thể tranh chấp |
-| **Work stealing** | Worker lấy việc từ worker khác khi rảnh | Tốn metadata, đồng bộ và giảm locality trong vài tình huống |
-| **Ước lượng trọng số khối** | Cân bằng theo chi phí dự đoán | Ước lượng sai vẫn làm lệch |
+| **Static partition** | Minimal overhead, strong locality when costs match | Suffers badly under skewed costs |
+| **Dynamic task queue** | Idle workers pull next task, cutting idle waits | Queue contention and scheduling cost |
+| **Work stealing** | Idle workers steal queued work from busy peers | Metadata/sync overhead and lost locality in some cases |
+| **Cost-weighted partitioning** | Balances by predicted work cost | Inaccurate estimates still skew |
 
-Một cách cân bằng tốt **không nhất thiết tối ưu mọi workload**, vì overhead của dynamic scheduling có thể cao nếu từng task quá nhỏ.
+No balancing strategy wins every workload: dynamic queues add excessive overhead if chunks are tiny.
 
-### 16.3. “Straggler” trong hệ phân tán
+### 16.3. "Stragglers" in Distributed Clusters
 
-Trong cụm máy, một worker có thể chậm vì CPU khác nhau, GC, network, local disk hoặc máy bị quá tải. Đôi khi người ta dùng speculative execution để khởi chạy bản sao task chậm, nhưng điều này **làm tăng công việc tổng**, có thể gây hiệu ứng trùng và không phù hợp task có side effect không idempotent.
+On clusters, one node may drag due to noisy hardware, GC pauses, network jitter, slow disks, or host overload. Speculative execution launches backup replicas for lagging tasks, though that **increases total work**, risks duplicate side effects, and is unsafe for non-idempotent operations.
 
-## 17. Work–span model: tổng công việc và đường găng
+## 17. Work–Span Model: Total Work and Critical Path
 
-Amdahl là một mô hình rất hữu ích nhưng đơn giản. Với một **đồ thị phụ thuộc tác vụ (DAG)**, ta còn có thể xét:
+Amdahl's model is clean yet coarse. For a **task dependency DAG**, analyze:
 
-- **Work W:** tổng số đơn vị công việc nếu thực hiện hết mọi nút một lần.
-- **Span D** (*critical path length*): tổng công việc trên đường phụ thuộc dài nhất; đây là **cận dưới thời gian** ngay cả khi có vô số bộ xử lý.
-- **P:** số đơn vị xử lý có thể thực hiện công việc phù hợp.
+- **Work `W`:** total work units executed sequentially across all nodes once.
+- **Span `D`** (*critical path length*): longest dependency path in work units—an **unbreakable runtime lower bound** even with infinite processors.
+- **`P`:** available processors.
 
 ```mermaid
 flowchart LR
-    A["Đọc dữ liệu: 2"] --> B["Xử lý khối 1: 6"]
-    A --> C["Xử lý khối 2: 8"]
-    A --> D["Xử lý khối 3: 4"]
-    B --> E["Gộp: 3"]
+    A["Read input: 2"] --> B["Process chunk 1: 6"]
+    A --> C["Process chunk 2: 8"]
+    A --> D["Process chunk 3: 4"]
+    B --> E["Merge: 3"]
     C --> E
     D --> E
 ```
 
-Trong sơ đồ:
+In this DAG:
 
-- `W = 2+6+8+4+3=23` đơn vị thời gian công việc.
-- Đường găng đi qua **đọc 2 → khối 2 mất 8 → gộp 3**, nên `D=13`.
+- `W = 2 + 6 + 8 + 4 + 3 = 23` work units.
+- Critical path passes **Read 2 → Chunk 2 (8) → Merge 3**, so `D = 13`.
 
-Với P bộ xử lý, mọi lịch chạy hợp lệ thỏa:
+With `P` processors, every valid schedule obeys:
 
 \[
 \boxed{T_P\ge \max(W/P,\ D)}.
 \]
 
-Vì tổng W công việc phải được xử lý trên P đơn vị, và không lịch nào rút ngắn được **đường phụ thuộc bắt buộc D**.
+Total work `W` takes at least `W/P` time on `P` units, and **mandatory sequential dependencies take at least `D`**.
 
-### 17.1. Giới hạn tăng tốc từ work–span
+### 17.1. Speedup Bound from Work–Span
 
-Với mô hình đơn vị thực thi và công việc không đổi, `T1=W`:
+With unit execution and fixed work `T1 = W`:
 
 \[
 S(P)=W/T_P\le\min(P,\ W/D).
 \]
 
-Đại lượng `W/D` đôi khi gọi là **parallelism trung bình của DAG** hoặc **available parallelism**: mức tăng tốc tối đa do phụ thuộc tác vụ, ngay cả nếu P rất lớn.
+`W/D` is called **average parallelism** or **available parallelism** of the DAG: the ceiling imposed by task dependencies regardless of `P`.
 
-Trong ví dụ, `W/D=23/13≈1,769`. Dù có 16 lõi, sơ đồ phụ thuộc không thể đạt 16× nếu không thay thuật toán/phụ thuộc.
+Here `W/D = 23/13 ≈ 1.769`. Even on 16 cores, this dependency graph cannot exceed ~1.77× without restructuring the algorithm/dependencies.
 
-### 17.2. Cận trên lịch greedy trong mô hình lý tưởng
+### 17.2. Greedy Schedule Upper Bound
 
-Với các giả thiết chuẩn của DAG và scheduler greedy/work-conserving không có overhead bổ sung, một cận thường dùng:
+Under ideal DAG and zero-overhead work-conserving greedy scheduling assumptions, Brent's theorem / greedy bound gives:
 
 \[
 T_P\le W/P+D.
 \]
 
-Đây là cận toán học cho mô hình work–span, **không tự là thời gian bảo đảm trên một OS thực** có I/O, cache, network và tài nguyên không đồng nhất.
+This mathematical bound holds in the idealized work–span model, **not as a latency SLA on real operating systems** with I/O, caches, networks, and heterogeneous nodes.
 
-### 17.3. Amdahl và work–span liên hệ thế nào?
+### 17.3. How Amdahl and Work–Span Relate
 
-Trong mô hình Amdahl, phần tuần tự `sT1` nằm trên mọi đường hoàn tất, nên đó là một thành phần của **span**; nhưng span còn có thể bao gồm các phụ thuộc giữa các nhiệm vụ tưởng là “song song”.
+Amdahl's serial portion `sT1` traverses every execution path and forms part of **span `D`**; span also captures dependency chains inside seemingly "parallel" DAG stages.
 
-**Số lõi không thể vượt qua đường găng; muốn tăng tốc mạnh, cần rút ngắn đường găng hoặc thay đổi cấu trúc phụ thuộc.**
+**Adding cores never shortens the critical path; major speedups require shrinking dependencies or redesigning the DAG.**
 
-## 18. Phần tuần tự do cấu trúc thuật toán
+## 18. Algorithmic Serial Dependencies
 
-Nhiều chương trình có phụ thuộc dữ liệu khiến thứ tự là điều kiện cần cho tính đúng.
+Many algorithms inherently encode ordering dependencies for correctness.
 
-### 18.1. Tổng tiền tố (prefix sum)
+### 18.1. Prefix Sum
 
-Với dãy:
+Given:
 
 ```text
 Input:  [2, 5, 1, 3]
 Prefix: [2, 7, 8, 11]
 ```
 
-Thuật toán tuần tự có thể dùng:
+Straightforward sequential implementation:
 
 ```python
 def prefix_sums(values: list[int]) -> list[int]:
@@ -772,147 +772,147 @@ def prefix_sums(values: list[int]) -> list[int]:
 assert prefix_sums([2, 5, 1, 3]) == [2, 7, 8, 11]
 ```
 
-Nếu trực tiếp chia các phần mà **không xử lý phụ thuộc giữa các prefix**, kết quả sai. Nhưng tồn tại các thuật toán **parallel scan** dùng các bước tổng hợp/phân phối theo cây, có work/span khác. Điều này cho thấy “không song song được” đôi khi chỉ đúng với **một cách cài đặt**, không phải với **bài toán toán học**.
+Splitting slices naively without propagating carries produces wrong results. Yet **parallel prefix scan** algorithms restructure additions via tree up-sweep and down-sweep phases with completely different work/span tradeoffs—showing "unparallelizable" often describes **one naive implementation**, not **the mathematical problem**.
 
-### 18.2. Cấu trúc dữ liệu ảnh hưởng phần tuần tự
+### 18.2. Data Structures Shape Serial Bottlenecks
 
-Một hệ thống giữ toàn bộ trạng thái trong một dictionary dùng chung và khóa toàn cục có thể tạo phần tuần tự lớn. Chuyển thành nhiều shard độc lập, cập nhật theo key hoặc thiết kế data-parallel có thể giảm contention, nếu bài toán cho phép.
+Storing all state inside one global dictionary guarded by one global lock creates a huge serial choke point. Sharding into independent partitions, key-level locks, or data-parallel layouts reduces contention when invariants permit.
 
-Thay đổi như vậy phải bảo toàn **điều kiện đúng**, ví dụ hai cập nhật cùng một học viên không được làm mất dữ liệu hoặc phá quy tắc điểm số.
+Such refactoring must still preserve **correctness guarantees**, ensuring concurrent updates to the same student never corrupt grades.
 
-## 19. Độ hạt của task và điểm hòa vốn chi phí phối hợp
+## 19. Task Granularity and Break-Even Coordination Overhead
 
-**Task granularity** là độ lớn trung bình của phần việc giao cho một worker. Chia quá thô làm thiếu việc cho một số worker; chia quá nhỏ làm tăng chi phí quản lý.
+**Task granularity** is the average size of work dispatched to a worker. Too coarse leaves workers starved; too fine wastes cycles on dispatch overhead.
 
-Giả sử có M công việc độc lập, mỗi công việc cần c đơn vị thời gian để tính và h đơn vị thời gian để phân phối/thu hồi kết quả. Nếu dùng N worker, một mô hình đơn giản cho chi phí:
+Given `M` independent sub-tasks each taking `c` compute time and `h` dispatch/collect time on `N` workers, a simple parallel-dispatch cost model yields:
 
 \[
 T_N\approx T_{\mathrm{setup}}+\frac{Mc}{N}+\frac{Mh}{N}
 +T_{\mathrm{merge}},
 \]
 
-**chỉ khi** overhead h trên mỗi task được thực hiện song song cùng năng lực với phần tính toán. Nếu có một dispatcher **tuần tự** phải xử lý h cho mỗi task, mô hình thích hợp hơn có thể là:
+**only if** overhead `h` parallelizes across workers proportionally. If a **serial dispatcher** incurs `h` per task, the model becomes:
 
 \[
 T_N\gtrsim Mh+\frac{Mc}{N},
 \]
 
-và có thể còn thêm các bước tuần tự khác.
+plus additional serial setup/merge phases.
 
-### 19.1. Vì sao khác vị trí overhead lại khác scaling?
+### 19.1. Why Where Overhead Sits Changes Scaling
 
-- Nếu overhead **phân bố đều và overlap**, tăng N có thể giảm cả phần c và một phần h.
-- Nếu **master** phải serialize/dispatch mọi task theo một đường duy nhất, `Mh` trở thành cận dưới rất rõ.
-- Nếu mọi worker tranh cùng một lock để lấy job, thời gian chờ tăng theo contention.
+- If overhead **distributes evenly and overlaps**, raising `N` shrinks both `c` and portions of `h`.
+- If a **single coordinator** must serialize and enqueue every task, `Mh` sets a hard sequential floor.
+- If workers contend on one job-queue lock, wait delays climb under contention.
 
-Do đó không đủ nói “mỗi task tốn 1 ms overhead” để tính speedup; cần biết **overhead nằm trên đường găng nào** và có thể overlap không.
+Knowing "each task costs 1 ms overhead" is insufficient to predict scaling without knowing **where on the critical path** that overhead sits.
 
-### 19.2. Gộp nhiều phần tử vào một task
+### 19.2. Chunking Multiple Items per Task
 
-Giả sử xử lý mỗi phần tử tốn 10 microsecond, dispatch mỗi task tốn 100 microsecond:
+Suppose per-item compute is 10 µs and per-task dispatch is 100 µs:
 
-| Kích thước chunk | Tính toán/chunk | Dispatch/chunk | Tỷ lệ dispatch so với tính toán |
+| Chunk Size | Compute / Chunk | Dispatch / Chunk | Dispatch / Compute Ratio |
 | ---: | ---: | ---: | ---: |
 | 1 | 10 µs | 100 µs | 1000% |
 | 10 | 100 µs | 100 µs | 100% |
-| 100 | 1000 µs | 100 µs | 10% |
-| 1000 | 10000 µs | 100 µs | 1% |
+| 100 | 1,000 µs | 100 µs | 10% |
+| 1,000 | 10,000 µs | 100 µs | 1% |
 
-Số liệu là **giả định mô hình**. Chunk lớn giảm số lần dispatch, nhưng có thể làm **mất cân bằng tải và tăng peak memory**; không thể chọn kích thước chunk chỉ bằng một cột tỷ lệ.
+Numbers are **model illustrations**. Larger chunks cut dispatch ratio yet worsen **load imbalance and peak memory**—never tune chunk size from one column alone.
 
-### 19.3. Chọn kích thước theo workload
+### 19.3. Match Chunk Size to Variance
 
-Với phần tử có thời gian xử lý đồng đều, chunk lớn thường ít overhead. Với phần tử có độ khó biến thiên mạnh, chunk nhỏ hơn có thể giúp worker rảnh lấy việc và cân bằng. Điểm tối ưu là **đánh đổi giữa quản lý task, locality và thời gian worker chờ nhau**.
+Uniform-cost items favor larger chunks for low dispatch cost; wildly varying item costs favor smaller chunks so idle workers rebalance easily. Optimal granularity trades off **orchestration cost, locality, and tail-worker wait**.
 
-## 20. Tranh chấp trên shared state và tính đúng
+## 20. Contention on Shared Mutable State vs. Correctness
 
-Một phép tính có thể song song hóa nhưng phải cập nhật **bộ đếm, cache hoặc hàng đợi** dùng chung. Nếu mỗi thao tác cần khóa, thời gian thực sẽ gồm cả **lock acquisition, contention, waiting và cache coherence**.
+Parallelizable computations still often update **shared counters, caches, or queues**. Requiring locks adds **lock acquisition, contention stalls, and cache coherence traffic**.
 
-### 20.1. Một bộ đếm toàn cục làm nghẽn
+### 20.1. One Global Counter Bottleneck
 
 ```text
-Worker 1: tính -> lock -> counter += 1 -> unlock
-Worker 2: tính -> chờ lock -> counter += 1 -> unlock
-Worker 3: tính -> chờ lock -> counter += 1 -> unlock
+Worker 1: compute -> lock -> counter += 1 -> unlock
+Worker 2: compute -> wait lock -> counter += 1 -> unlock
+Worker 3: compute -> wait lock -> counter += 1 -> unlock
 ...
 ```
 
-Khi phần tính toán ngắn hơn thời gian phối hợp, tăng số worker có thể chỉ khiến **nhiều worker chờ nhau**. Một phương án thường tốt hơn:
+When computation is shorter than lock coordination, adding workers simply lengthens the lock queue. A far better pattern:
 
-1. Mỗi worker có **local counter**.
-2. Worker tính trên dữ liệu riêng.
-3. Sau cùng gộp `N` bộ đếm trong một reduction.
+1. Give each worker a **private local counter**.
+2. Compute independently without locking.
+3. Combine all `N` partial counters in one final reduction.
 
-### 20.2. Đồng bộ là chi phí để bảo toàn bất biến
+### 20.2. Synchronization Is the Price of Invariants
 
-Không nên “tối ưu” bằng cách bỏ khóa nếu điều đó làm chương trình race và sai. Mục tiêu là **thay đổi cách chia dữ liệu hoặc thay đổi thuật toán** để giảm cần đồng bộ, không đánh đổi tính đúng lấy benchmark đẹp.
+Never "optimize" by dropping locks if races corrupt state. **Redesign data ownership or algorithms** to reduce sharing rather than trading correctness for faster benchmarks.
 
-### 20.3. Lock contention khác deadlock
+### 20.3. Lock Contention Differs from Deadlock
 
-- **Contention:** nhiều worker muốn cùng khóa, nhưng vẫn tiến triển.
-- **Deadlock:** phụ thuộc chu trình khiến worker không thể tiếp tục.
-- **Starvation:** có worker không được phục vụ đủ lâu.
+- **Contention:** workers compete on a lock yet continue making forward progress.
+- **Deadlock:** cyclic dependencies halt progress indefinitely.
+- **Starvation:** a task goes unserved despite available work elsewhere.
 
-Contention làm throughput giảm; deadlock có thể làm thời gian hoàn thành **vô hạn hoặc không có kết quả**. Cách điều tra và sửa chúng khác nhau.
+Contention caps throughput; deadlock can hang forever. Diagnosis and fixes differ completely.
 
-## 21. Cache, băng thông bộ nhớ và false sharing
+## 21. Cache, Memory Bandwidth, and False Sharing
 
-Ngay cả khi phần tính toán không cần khóa, nhiều lõi vẫn chia sẻ **bộ điều khiển bộ nhớ, cache hierarchy, NUMA topology và băng thông RAM**.
+Even lock-free code shares **memory controllers, cache hierarchies, NUMA interconnects, and RAM bandwidth**.
 
-### 21.1. Memory-bound workload
+### 21.1. Memory-Bound Workloads
 
-Giả sử mỗi phép tính chỉ cộng 1 vào một số nhưng phải đọc/ghi lượng dữ liệu lớn. Khi tốc độ truyền từ RAM đã gần bão hòa, thêm lõi **không tăng băng thông tương ứng**.
+Adding 1 to array elements streams huge volumes of bytes with negligible ALU math. Once RAM bandwidth saturates, extra cores **cannot pull bytes faster**.
 
-Một mô hình đơn giản:
+Simple bandwidth lower bound:
 
 \[
 T_{\mathrm{memory}}\gtrsim
-\frac{\text{Byte bắt buộc truyền qua tầng nhớ đang xét}}
-{\text{Băng thông duy trì được}}.
+\frac{\text{Bytes required across the target memory tier}}
+{\text{Sustained memory bandwidth}}.
 \]
 
-Nếu tổng băng thông của vùng tài nguyên đó không tăng theo N, công việc memory-bound sẽ **không đạt scaling tuyến tính** dù từng lõi còn khả năng tính toán.
+When tier bandwidth fails to scale with `N`, memory-bound workloads hit a **bandwidth ceiling** despite idle ALU units.
 
-### 21.2. Cache locality
+### 21.2. Cache Locality
 
-Phân dữ liệu thành các khối liên tục cho mỗi worker có thể tăng **spatial locality** và giảm việc truy cập rải rác. Tuy nhiên nếu chia làm những khối quá lớn khiến một số worker rảnh, load imbalance lại tăng.
+Giving each worker contiguous memory chunks boosts **spatial locality** and cuts scattered misses—though overly large chunks risk load imbalance.
 
-### 21.3. False sharing
+### 21.3. False Sharing
 
-**False sharing** xảy ra khi các worker sửa **các biến logic khác nhau**, nhưng biến đó nằm trên **cùng cache line**; giao thức cache coherence có thể khiến cache line liên tục chuyển trạng thái giữa các lõi.
+**False sharing** happens when workers modify **logically distinct variables** located on the **same CPU cache line**, forcing hardware cache-coherence traffic to bounce ownership between cores.
 
 ```text
-Cache line (ví dụ 64 byte, tùy CPU)
-┌─────────────────────────────────┐
+Cache line (e.g., 64 bytes, CPU-dependent)
+┌──────────────────────────────────┐
 │ counter_A │ counter_B │ padding  │
-└─────────────────────────────────┘
-     ^             ^
-  Worker A      Worker B
+└──────────────────────────────────┘
+      ^             ^
+   Worker A      Worker B
 
-Không cùng biến, nhưng cùng cache line.
+Distinct variables, shared cache line.
 ```
 
-Đây không nhất thiết là data race: mỗi worker có thể chỉ sửa biến của mình một cách đúng. Nhưng **performance** vẫn giảm do cache-line ownership. Một cách khắc phục có thể là **padding/alignment hoặc bố trí dữ liệu khác** cho counters thường xuyên cập nhật.
+This is not a correctness data race if each thread owns its variable cleanly, yet **throughput craters** due to coherence invalidations. Fixes include **padding/alignment or per-thread local storage**.
 
 ### 21.4. NUMA
 
-Trong hệ nhiều socket/NUMA node, truy cập bộ nhớ gần lõi có thể nhanh hơn truy cập bộ nhớ thuộc node khác. Chuyển worker giữa các CPU hoặc đặt data sai node có thể tăng memory latency và giảm bandwidth.
+On multi-socket / NUMA servers, accessing local-node RAM outperforms remote-node RAM. Pinning workers away from their memory or letting OS migration bounce threads inflates memory latency and cuts bandwidth.
 
-Không thể tính số worker tối ưu mà bỏ qua **memory placement**, đặc biệt với workload lớn hoặc hệ nhiều CPU socket.
+Optimal worker tuning on large servers accounts for **memory placement** too.
 
-### 21.5. Superlinear speedup có thể do cache
+### 21.5. Superlinear Speedup via Caches
 
-Một dataset quá lớn đối với cache của một lõi nhưng vừa trong cache phân tán của nhiều lõi có thể khiến **bản song song giảm memory misses** đáng kể, đôi khi quan sát `S(N)>N`.
+A dataset overflowing one core's cache may fit cleanly inside `N` cores' aggregate caches, slashing main-memory misses so **`S(N) > N`**.
 
-Điều này không phải “phép màu”: tổng hệ thống cache đang **khác** hoặc thuật toán thực tế làm ít I/O hơn, trái với giả thiết tốc độ xử lý mỗi đơn vị và lượng công việc hiệu dụng không đổi.
+There is no magic: the aggregate cache architecture **changed** or wasted I/O disappeared, stepping outside Amdahl's constant-per-operation-speed assumption.
 
-## 22. Song song hóa I/O và điểm nghẽn dùng chung
+## 22. Parallelizing I/O and Shared Downstream Bottlenecks
 
-Một chương trình có thể mở nhiều yêu cầu mạng/đĩa đồng thời và tận dụng thời gian chờ. Nhưng nếu tất cả dùng **một đĩa đã bão hòa**, throughput không thể tăng vô hạn.
+Concurrent socket/disk operations overlap wait latency, yet hitting **one saturated disk or DB** hits a hard ceiling.
 
-### 22.1. Hai trường hợp khác nhau
+### 22.1. Two Contrasting Cases
 
-**Trường hợp A: nhiều nguồn độc lập chờ mạng**
+**Case A: Many Independent Remote Network Calls**
 
 ```text
 Request 1: [wait remote 1 s]
@@ -921,74 +921,74 @@ Request 3: [wait remote 1 s]
 Request 4: [wait remote 1 s]
 ```
 
-Nếu có thể phát đồng thời và các dịch vụ thực sự độc lập, tổng thời gian của một batch có thể giảm gần 4× so với gọi tuần tự. Đây là **chồng lấp thời gian chờ**, không có nghĩa CPU đã làm gấp bốn lần số phép tính mỗi giây.
+Issuing all four concurrently cuts batch time ~4× vs. sequential calls—by **overlapping waiting intervals**, not running 4× faster CPU math.
 
-**Trường hợp B: một DB chỉ xử lý 100 giao dịch/giây**
+**Case B: One Database Capped at 100 Transactions/Sec**
 
-Đẩy 1000 giao dịch/giây tới DB không tự làm DB chạy 1000 giao dịch/giây. Queue, timeout, retry và lock có thể khiến **latency tăng mạnh**.
+Throwing 1,000 tx/sec at that DB does not raise DB capacity to 1,000 tx/sec; queues, lock waits, timeouts, and retries **spike latency** sharply.
 
-### 22.2. Little's Law và concurrency
+### 22.2. Little's Law and In-Flight Concurrency
 
-Trong hệ ổn định với phạm vi đo nhất quán:
+Under steady state and consistent boundaries:
 
 \[
 L=\lambda W,
 \]
 
-trong đó `L` là số công việc trung bình đang ở trong hệ, `λ` là throughput trung bình, `W` là thời gian trung bình trong hệ.
+where `L` is mean in-flight items, `λ` is throughput, and `W` is mean residence time.
 
-Nếu giữ throughput cố định mà thời gian xử lý/chờ tăng, số request in-flight cần giữ có thể tăng; chúng còn tiêu thụ **RAM, FD và connection pool**.
+If wait time `W` climbs while keeping throughput `λ` fixed, in-flight requests `L` rise—consuming **RAM, file descriptors, and connection pools**.
 
-Quan hệ này **không hứa** mở thêm concurrency sẽ tăng `λ` nếu dependency đã đạt giới hạn.
+Little's Law **never promises** raising concurrency boosts `λ` past a saturated dependency.
 
-### 22.3. Mục tiêu cần chọn chính xác
+### 22.3. Match Metrics to Workload Goals
 
-- Với **một batch I/O**, quan tâm `wall time` và concurrency hữu ích.
-- Với **dịch vụ trực tuyến**, quan tâm throughput, p95/p99 latency, tỷ lệ lỗi và budget.
-- Với **data pipeline**, quan tâm áp lực queue, băng thông giữa các stage, backpressure và điểm chặn.
+- **I/O batch:** track wall time and effective concurrency.
+- **Online service:** track throughput, p95/p99 latency, error rates, and latency budgets.
+- **Data pipeline:** track queue pressure, inter-stage bandwidth, backpressure, and bottlenecks.
 
-Không gộp các metric trên thành một “speedup” duy nhất không có định nghĩa.
+Never collapse these into an undefined single "speedup" number.
 
-## 23. Pipeline parallelism và luật của stage chậm nhất
+## 23. Pipeline Parallelism and the Slowest Stage Rule
 
-Một pipeline có các stage `A → B → C`; mỗi stage xử lý item khác nhau cùng lúc:
+A pipeline `A → B → C` executes different stages on distinct items simultaneously:
 
 ```text
-Thời gian:    t0     t1     t2     t3     t4
+Time:        t0     t1     t2     t3     t4
 Stage A:     A(1)   A(2)   A(3)   A(4)
 Stage B:            B(1)   B(2)   B(3)
 Stage C:                   C(1)   C(2)
 ```
 
-Sau khi pipeline “đầy”, các stage có thể hoạt động đồng thời trên **những item khác nhau**, tăng throughput. Nhưng **latency của một item** vẫn bao gồm thời gian đi qua những stage của nó.
+Once filled, stages run concurrently on **different items**, lifting throughput—while **single-item latency** still spans all stages end-to-end.
 
-### 23.1. Throughput bị stage nghẽn chặn
+### 23.1. Throughput Capped by the Bottleneck Stage
 
-Giả sử theo mô hình đơn giản không có overhead, mỗi stage chỉ xử lý một item tại một thời điểm:
+In a zero-overhead model handling one item per stage at a time:
 
-- A: 100 item/giây.
-- B: 40 item/giây.
-- C: 80 item/giây.
+- Stage A: 100 items/s.
+- Stage B: 40 items/s.
+- Stage C: 80 items/s.
 
-Throughput bền vững của toàn pipeline **không thể vượt 40 item/giây** nếu không tăng năng lực B hoặc thay thiết kế.
+Sustainable pipeline throughput **cannot exceed 40 items/s** without scaling Stage B or redesigning.
 
-### 23.2. Vì sao chỉ nhân đôi A ít hiệu quả?
+### 23.2. Why Doubling Stage A Fails
 
-Nếu A được tăng từ 100 lên 200 item/giây mà B vẫn 40, năng lực end-to-end không được cải thiện trong mô hình này. Thay vào đó, queue trước B có thể tăng nhanh hơn nếu A không chịu backpressure.
+Speeding A from 100 to 200 items/s while B stays at 40 yields zero end-to-end gain—instead flooding queues ahead of B unless backpressure throttles A.
 
-Đây là phiên bản thực tế của tư duy Amdahl: **tối ưu phần không nằm trên điểm nghẽn có thể không tạo cải thiện toàn hệ thống**.
+This mirrors Amdahl practically: **optimizing non-bottleneck stages cannot lift system-wide capacity**.
 
-### 23.3. Pipeline không biến một item thành ba item
+### 23.3. Pipelines Scale Item Throughput, Not Single-Item Compute Splitting
 
-Pipeline song song hóa **giữa các item** khác với chia **một item** thành nhiều phép tính. Khi nói “gấp ba tốc độ”, phải làm rõ đó là **throughput của nhiều item** hay **latency của một item**.
+Pipelining runs **across multiple items**, distinct from dividing **one item** internally. When claiming "3× faster," specify **multi-item throughput** vs. **single-item latency**.
 
-## 24. Python: thread, process, GIL và async
+## 24. Python: Threads, Processes, GIL, and Async
 
-Khi chọn hiện thực trong Python, phải xét **runtime và workload**.
+Choosing a concurrency mechanism in Python depends on **runtime and workload**.
 
-### 24.1. Thread cho I/O-bound
+### 24.1. Threads for I/O-Bound Tasks
 
-Nhiều thread có thể chờ I/O xen kẽ, phù hợp khi dùng API blocking có thể giải phóng luồng thực thi hoặc kernel chờ.
+Multiple threads interleave I/O waits effectively for blocking APIs that release runtime locks or wait in the kernel.
 
 ```python
 from concurrent.futures import ThreadPoolExecutor
@@ -996,7 +996,7 @@ import time
 
 
 def wait_for_simulated_io(value: int) -> int:
-    time.sleep(0.05)  # Chỉ mô phỏng chờ; không gọi mạng thật.
+    time.sleep(0.05)  # Simulates wait only; no real network I/O.
     return value * value
 
 
@@ -1008,36 +1008,36 @@ def run_thread_example() -> list[int]:
 assert run_thread_example() == [i * i for i in range(8)]
 ```
 
-Đoạn mã thể hiện **cấu trúc thực thi các thao tác chờ độc lập**. Nó không chứng minh một hệ thống mạng thật sẽ chạy nhanh gấp bốn, và `sleep` chỉ là mô phỏng, không đại diện mọi chi phí I/O.
+This illustrates **structuring independent concurrent waits**—not proof that every live network workflow scales 4×, since `sleep` omits socket/pool contention.
 
-### 24.2. Thread CPU-bound và GIL
+### 24.2. CPU-Bound Threads and the GIL
 
-Ở các build CPython truyền thống có **Global Interpreter Lock (GIL)**, nhiều thread không thực thi song song phần lớn **Python bytecode CPU-bound** trên nhiều lõi như mong đợi. Những thư viện native có thể giải phóng GIL, và một số build/runtime khác có hành vi khác; do vậy kết luận cần gắn với **phiên bản/build Python và loại công việc**.
+In standard CPython builds with a **Global Interpreter Lock (GIL)**, multiple threads generally cannot execute pure-Python **CPU-bound bytecode** in parallel across cores. Native libraries can release the GIL, and **free-threaded** Python builds or alternative runtimes behave differently—always tie claims to **exact Python build/version and task type**.
 
-**GIL không tự bảo đảm tính nguyên tử cho mọi cập nhật nhiều bước**; ứng dụng vẫn phải dùng đồng bộ phù hợp.
+**The GIL never guarantees multi-step business logic is atomic**; explicit synchronization remains mandatory.
 
-### 24.3. Process cho CPU-bound
+### 24.3. Processes for CPU-Bound Work
 
-Nhiều process Python có thể thực hiện tính toán trên nhiều lõi độc lập, nhưng phải trả:
+Multiple Python processes compute across independent cores while paying:
 
-- Khởi động process, import modules.
-- Serialization/marshalling dữ liệu.
-- IPC hoặc shared memory.
-- Bộ nhớ riêng và copy-on-write theo nền tảng.
-- Thu thập kết quả và xử lý worker lỗi.
+- Process startup and module import costs.
+- Data serialization / marshalling.
+- IPC or explicit shared memory setup.
+- Separate heap memory and platform copy-on-write effects.
+- Result gathering and worker failure handling.
 
-Với task rất nhỏ, các chi phí này có thể khiến phiên bản dùng process **chậm hơn chạy một process**.
+For tiny tasks, IPC and startup make process pools **slower than single-process execution**.
 
 ### 24.4. Async I/O
 
-`asyncio` giúp nhiều coroutine **xen kẽ khi chờ I/O** trong một hoặc ít thread theo cách runtime sử dụng. Từ khóa `async` không tự làm phép tính CPU-bound chạy song song.
+`asyncio` multiplexes coroutines **across I/O waits** on one or a few threads. The `async` keyword never turns CPU-bound Python math parallel across cores.
 
 ```python
 import asyncio
 
 
 async def one_operation(value: int) -> int:
-    await asyncio.sleep(0.05)  # Giả lập I/O bất đồng bộ.
+    await asyncio.sleep(0.05)  # Simulates async I/O.
     return value + 1
 
 
@@ -1050,194 +1050,194 @@ async def main() -> list[int]:
 assert asyncio.run(main()) == [1, 2, 3, 4, 5]
 ```
 
-`asyncio.run` dành cho điểm vào khi **chưa có event loop đang chạy**. Trong notebook/server có event loop hiện hữu, tích hợp theo API của môi trường thay vì gọi lồng tùy ý.
+Use `asyncio.run` as an entry point when **no event loop is currently running**; inside notebooks or servers with active loops, schedule onto the existing loop API.
 
-### 24.5. Bảng lựa chọn khởi đầu
+### 24.5. Initial Selection Table
 
-| Workload | Cơ chế thường cân nhắc | Cần đo thêm |
+| Workload | Primary Options to Evaluate | Extra Measurements Needed |
 | --- | --- | --- |
-| CPU-bound Python thuần | Process pool, thuật toán/vectorization | IPC, data transfer, overhead |
-| Nhiều I/O blocking | Thread pool hữu hạn | FD, queue, latency, GIL behavior |
-| I/O có API bất đồng bộ | `asyncio`/event loop | Backpressure, số task chờ |
-| Native numeric kernels | Thư viện vectorized/multithread | Số thread nội bộ, bandwidth |
-| Batch trên nhiều máy | Distributed workers | Serialization, mạng, stragglers |
+| Pure-Python CPU-bound | Process pools, better algorithms, vectorization | IPC bytes, transfer cost, startup overhead |
+| Blocking I/O APIs | Bounded thread pools | FDs, queue wait, latency, GIL behavior |
+| Native async I/O APIs | `asyncio` / event loops | Backpressure, queued task count |
+| Native numerical kernels | Vectorized / multi-threaded native libs | Internal threads, RAM bandwidth |
+| Cross-machine batches | Distributed worker clusters | Serialization, network shuffles, stragglers |
 
-## 25. GPU và các bộ tăng tốc
+## 25. GPUs and Hardware Accelerators
 
-GPU có thể thực thi nhiều phép tính giống nhau trên những tập dữ liệu lớn, nhưng không phải một bộ tăng tốc phổ quát:
+GPUs execute thousands of uniform parallel operations cleanly, yet are not universal accelerators:
 
-- Có chi phí **chuyển dữ liệu host ↔ device**.
-- Có chi phí **khởi chạy kernel**, cấp phát/đồng bộ.
-- Workload có nhánh phụ thuộc khó vectorize có thể kém hiệu quả.
-- Bộ nhớ GPU có giới hạn dung lượng/bandwidth riêng.
-- Một số kernel bị giới hạn bởi memory bandwidth hoặc occupancy.
+- **Host ↔ device memory transfer** costs time.
+- **Kernel launch**, allocation, and sync add overhead.
+- Divergent branches and irregular access hurt SIMD/SIMT efficiency.
+- Device VRAM size and bandwidth impose hard caps.
+- Kernels often hit memory-bandwidth or occupancy limits.
 
-### 25.1. Suy nghĩ theo Amdahl
+### 25.1. Applying Amdahl Thinking
 
-Giả sử một workload có:
+Consider a workload profiled as:
 
 ```text
-10%: chuẩn bị dữ liệu và kiểm tra trên CPU
-80%: ma trận có thể tăng tốc bằng GPU
-10%: chuyển/gộp kết quả
+10%: CPU data prep and validation
+80%: Matrix kernel accelerated on GPU
+10%: Result download and aggregation
 ```
 
-Ngay cả nếu phần GPU lý tưởng nhanh vô hạn, phần 20% khác vẫn khiến speedup tối đa **5×** nếu các phần đó giữ nguyên và chưa tính overhead bổ sung.
+Even making the GPU portion infinitely fast still leaves the other 20%, capping ideal speedup at **5×** before counting transfer overhead.
 
-Nếu truyền dữ liệu sang GPU tốn thêm nhiều thời gian, speedup thực tế có thể thấp hơn hoặc thậm chí chậm đi so với CPU.
+If copying data to/from VRAM dominates runtime, GPU offloading can run slower end-to-end than staying on CPU.
 
-### 25.2. Data residency
+### 25.2. Data Residency
 
-Nếu một pipeline thực hiện nhiều phép tính liên tiếp trên cùng dữ liệu GPU, giữ dữ liệu **trên device** có thể giảm chi phí truyền giữa các bước. Nếu mỗi phép tính lại tải dữ liệu từ RAM sang GPU rồi tải về, tổng thời gian truyền có thể chi phối.
+Chaining multiple consecutive kernels **while keeping tensors on device** eliminates repeated host–device round trips. Copying back and forth every step wastes transfers.
 
-Đây là lý do cần tối ưu **đường đi dữ liệu end-to-end**, không chỉ tốc độ của một GPU kernel.
+Optimize **end-to-end data pipelines**, not isolated single-kernel speeds.
 
-## 26. Hệ thống phân tán và chi phí mạng
+## 26. Distributed Systems and Network Costs
 
-Chia một bài toán sang nhiều máy có thể có năng lực CPU/RAM lớn hơn, nhưng phải đối mặt với:
+Scaling across machines unlocks massive aggregate CPU/RAM at the cost of:
 
-- Độ trễ và băng thông giữa máy.
-- Serialize/deserialize.
-- Metadata, scheduling và phân chia dữ liệu.
-- Worker chậm và sự cố mạng.
-- Đồng bộ giữa các stage.
-- Phát lại job khi một worker lỗi.
+- Inter-host network latency and bandwidth.
+- Serialization / deserialization.
+- Metadata, scheduling, and partitioning.
+- Slow stragglers and network partitions.
+- Cross-stage barriers.
+- Replaying failed worker tasks.
 
-### 26.1. Map–reduce ở mức khái niệm
+### 26.1. Map–Reduce Conceptually
 
 ```text
-               Dữ liệu đầu vào
-               /      |       \
-              v       v        v
-            Map A   Map B    Map C
-              \       |       /
-               v      v      v
-              Shuffle / partition
-                       |
-                       v
-                 Reduce / output
+               Input dataset
+               /     |      \
+              v      v       v
+            Map A  Map B   Map C
+              \      |      /
+               v     v     v
+             Shuffle / partition
+                     |
+                     v
+               Reduce / output
 ```
 
-Các tác vụ map có thể song song, nhưng **shuffle và reduce** có thể bị giới hạn bởi network, disk, skew hoặc một key cực lớn.
+Map phases parallelize easily, while **shuffle and reduce** bottleneck on network links, disk I/O, skew, or hot keys.
 
-### 26.2. Data skew
+### 26.2. Data Skew
 
-Giả sử 90% bản ghi thuộc cùng một key và quy tắc reducer bắt buộc key đó xử lý ở một reducer. Dù tạo 100 reducer, một reducer vẫn phải xử lý hầu hết dữ liệu. Đây là **mất cân bằng tải do phân bố input**, không nhất thiết do phần cứng yếu.
+If 90% of records share one hot key assigned to one reducer, spawning 100 reducers still forces that single reducer to process 90% of data—**load imbalance from input distribution**, not weak hardware.
 
-Có thể cần **pre-aggregation, key salting (nếu phép toán cho phép), thay thuật toán hoặc phân vùng đặc biệt**. Nhưng với phép toán không kết hợp/không giao hoán, gộp/tách khác thứ tự có thể làm thay đổi kết quả.
+Mitigations like **pre-aggregation, key salting (when mathematically valid), algorithm shifts, or custom partitioning** require care: non-associative or non-commutative operations break under arbitrary regrouping.
 
-### 26.3. Hỏng worker và tính đúng
+### 26.3. Worker Faults and Correctness
 
-Một hệ thống phân tán có thể retry task bị lỗi; nếu task có side effect (ví dụ ghi điểm vào DB), phát lại có thể **tạo kết quả trùng**. Cần idempotency hoặc transaction phù hợp, không chỉ tối ưu speedup.
+Distributed retry after worker failure risks **duplicate side effects** (e.g., recording grades twice). Require idempotency or transactional writes alongside speedup tuning.
 
-### 26.4. Tốc độ mạng là tài nguyên chia sẻ
+### 26.4. Shared Network Links as Bottlenecks
 
-Nếu mỗi worker cần truyền 10 GiB về một coordinator duy nhất, coordinator/network có thể là **điểm nghẽn tuần tự**. Thay vì gửi mọi raw record, có thể gửi kết quả tổng hợp nhỏ hơn **nếu** nghiệp vụ cho phép.
+Streaming 10 GiB from each worker back to one coordinator chokes the coordinator's NIC into a **serial bottleneck**. Pre-aggregate compact summaries on workers whenever semantics permit.
 
-## 27. Strong scaling và weak scaling
+## 27. Strong Scaling vs. Weak Scaling
 
-**Strong scaling:** giữ **tổng kích thước bài toán cố định**, tăng số đơn vị xử lý và đo thời gian giảm như thế nào.
+**Strong scaling:** keep **total problem size fixed**, increase processing units `N`, and measure how runtime decreases.
 
-**Weak scaling:** tăng khối lượng bài toán tỷ lệ với số đơn vị xử lý, sao cho **khối lượng trên mỗi đơn vị** gần như giữ nguyên, rồi đo thời gian/throughput.
+**Weak scaling:** scale problem size proportionally with `N` so **work per unit stays roughly constant**, measuring stability of runtime / growth of throughput.
 
-### 27.1. Strong scaling minh họa
+### 27.1. Strong Scaling Illustration
 
 ```text
-Một triệu bản ghi cố định:
+Fixed 1,000,000 records:
 N = 1, 2, 4, 8, 16
-Mỗi cấu hình xử lý đúng một triệu bản ghi.
-Đo T1, T2, T4, T8, T16.
+Every configuration processes the exact same 1,000,000 records.
+Measure T1, T2, T4, T8, T16.
 ```
 
-Đây là phạm vi tự nhiên của Amdahl **fixed-size**. Khi N lớn, mỗi worker nhận ít việc, overhead và phần tuần tự chiếm tỷ trọng cao hơn.
+This is **fixed-size Amdahl** territory. As `N` rises, work per worker shrinks while serial fractions and coordination dominate.
 
-### 27.2. Weak scaling minh họa
+### 27.2. Weak Scaling Illustration
 
 ```text
-N = 1: 100 nghìn bản ghi
-N = 2: 200 nghìn bản ghi
-N = 4: 400 nghìn bản ghi
-N = 8: 800 nghìn bản ghi
+N = 1: 100,000 records
+N = 2: 200,000 records
+N = 4: 400,000 records
+N = 8: 800,000 records
 ```
 
-Nếu thời gian gần không đổi, hệ có **weak scaling tốt**: đã xử lý nhiều dữ liệu hơn trong thời gian tương đương.
+Steady elapsed time indicates **strong weak scaling**: handling proportionally bigger datasets in equal wall time.
 
-Không được gọi tỷ lệ `T(100.000,1)/T(800.000,8)` là speedup strong scaling vì số lượng việc khác nhau.
+Never call `T(100,000, 1) / T(800,000, 8)` strong-scaling speedup because total work changed.
 
-### 27.3. Gustafson's law: bài toán lớn hơn trên nhiều bộ xử lý
+### 27.3. Gustafson's Law: Larger Problems on More Processors
 
-Trong một mô hình chuẩn hóa **thời gian chạy của bài toán đã mở rộng trên N bộ xử lý**, giả sử `s'` là tỷ phần tuần tự quan sát được trong thời gian song song, có thể viết **scaled speedup theo Gustafson**:
+Normalizing **runtime of the scaled problem on `N` processors**, let `s'` be the serial fraction observed during that parallel run. **Gustafson's scaled speedup** is:
 
 \[
 \boxed{S_G(N)=s'+N(1-s')=N-s'(N-1)}.
 \]
 
-Điểm khác với Amdahl:
+Key contrast with Amdahl:
 
-- Amdahl thường xem **công việc giữ nguyên** và quan sát thời gian giảm.
-- Gustafson xem **bài toán được mở rộng** khi có thêm tài nguyên, nên phần song song có thể tăng cùng N.
+- Amdahl holds **problem work fixed** and watches runtime drop.
+- Gustafson **scales the problem** alongside extra hardware so parallel work grows with `N`.
 
-Hai luật **không mâu thuẫn**, vì chúng trả lời **hai câu hỏi khác nhau**.
+Neither law contradicts the other—they answer **different questions**.
 
-### 27.4. Ví dụ Gustafson
+### 27.4. Gustafson Example
 
-Với `N=16` và `s'=0,05`:
+At `N = 16` with `s' = 0.05`:
 
 \[
-S_G(16)=16-0{,}05(15)=15{,}25.
+S_G(16)=16-0.05(15)=15.25.
 \]
 
-Con số này là **scaled speedup trong mô hình Gustafson**, không phải tuyên bố bài toán nhỏ cố định chạy nhanh gấp 15,25 lần. Cần biết tỷ phần thời gian `s'` được đo ở **cấu hình và bài toán đã mở rộng**.
+This represents **scaled speedup under Gustafson's model**, not a promise that a fixed small job runs 15.25× faster. Note that `s'` must be measured on the **scaled configuration and workload**.
 
-### 27.5. Chọn mô hình theo câu hỏi
+### 27.5. Picking the Right Model for the Question
 
-| Câu hỏi | Mô hình ưu tiên |
+| Question | Preferred Model |
 | --- | --- |
-| Một job cố định giảm thời gian bao nhiêu khi thêm lõi? | Amdahl, strong scaling |
-| Khi thêm worker, có xử lý dữ liệu lớn hơn trong cùng thời gian không? | Weak scaling, Gustafson |
-| Các task có phụ thuộc phức tạp tạo đường găng nào? | Work–span |
-| Nhiều máy trao đổi m byte có tốn bao lâu? | Communication model và profiling |
-| Nhiều service tranh DB/đĩa tới điểm bão hòa? | Queueing, throughput, resource bottlenecks |
+| How much faster does one fixed job finish with more cores? | Amdahl, strong scaling |
+| Can more workers process larger datasets in the same time? | Weak scaling, Gustafson |
+| Which dependency paths bound DAG runtime? | Work–span |
+| How long does shipping `m` bytes across nodes take? | Communication models and profiling |
+| What happens as services saturate a DB or disk? | Queueing theory, throughput, bottleneck analysis |
 
-## 28. Amdahl mở rộng cho phần được tăng tốc k lần
+## 28. Generalized Amdahl for a `k`-Fold Component Speedup
 
-Không phải mọi cải tiến đều là “N lõi cho phần song song”. Ta có thể tối ưu **một thành phần chiếm tỷ lệ p** của thời gian ban đầu để nó chạy nhanh hơn k lần, còn phần `1−p` không đổi:
+Not every optimization adds `N` cores to a parallel block. Optimizing **one component costing fraction `p`** of original time by factor `k`, while `1 - p` stays unchanged, yields overall speedup:
 
 \[
 \boxed{S_{\mathrm{improve}}=\frac{1}{(1-p)+p/k}}.
 \]
 
-Đây là dạng Amdahl áp dụng cho **tối ưu một bộ phận**.
+This is Amdahl applied to **targeted component optimization**.
 
-### 28.1. Ví dụ chọn nơi tối ưu
+### 28.1. Picking Where to Optimize
 
-Giả sử một chương trình dành:
+Suppose a program spends:
 
 ```text
-Parse dữ liệu:     20%
-Tính toán:         70%
-Ghi kết quả:       10%
+Parsing inputs:     20%
+Core computation:   70%
+Writing outputs:    10%
 ```
 
-Nếu tăng tốc parse **10×**, nhưng các phần khác không đổi:
+Speeding parsing up **10×** alone:
 
 \[
-S=\frac{1}{0{,}8+0{,}2/10}
-=\frac{1}{0{,}82}\approx1{,}220.
+S=\frac{1}{0.8+0.2/10}
+=\frac{1}{0.82}\approx 1.220.
 \]
 
-Nếu tăng tốc tính toán **2×**:
+Speeding core computation up **2×** alone:
 
 \[
-S=\frac{1}{0{,}3+0{,}7/2}
-=\frac{1}{0{,}65}\approx1{,}538.
+S=\frac{1}{0.3+0.7/2}
+=\frac{1}{0.65}\approx 1.538.
 \]
 
-Tối ưu phần 70% dù chỉ nhanh gấp hai có thể tạo lợi ích toàn bộ **lớn hơn** tối ưu phần 20% nhanh gấp mười.
+Making the 70% phase merely **2×** faster outperforms optimizing the 20% phase **10×**.
 
-### 28.2. Một phiên bản có nhiều pha
+### 28.2. Multi-Phase Version
 
-Nếu `T1` gồm những pha `f_i`, `Σ f_i=1`, và pha i được tăng tốc `k_i` lần với chi phí mới `O`:
+If `T1` splits across phases `f_i` (`Σ f_i = 1`), sped up by `k_i` with new coordination cost `O`:
 
 \[
 T_{\mathrm{new}}
@@ -1246,62 +1246,62 @@ T_{\mathrm{new}}
 S=\frac{1}{\sum_i f_i/k_i+O/T_1}.
 \]
 
-Đây là mô hình cộng thời gian **chỉ khi các pha được biểu diễn thành những phần không chồng lấp theo mốc đo và cách cải tiến phù hợp giả định**. Nếu có overlap hoặc thay đổi cấu trúc việc, phải mô hình lại.
+This additive model holds **only when phases are non-overlapping under the measurement boundary and preserve assumptions**. Overlapping stages require pipeline/DAG modeling.
 
-### 28.3. “Tối ưu đoạn nóng” quan trọng hơn “tối ưu đoạn dễ”
+### 28.3. Optimize the Hot Path, Not the Easy Path
 
-Một hàm chạy nhanh gấp 100 nhưng chỉ chiếm 0,1% thời gian ban đầu tạo lợi ích tối đa rất nhỏ, ngay cả khi loại bỏ gần toàn bộ thời gian hàm đó. **Profiling trước khi tối ưu** giúp tránh dành công sức vào phần không quyết định hiệu năng end-to-end.
+Making a function 100× faster when it consumes 0.1% of runtime barely moves the needle—even eliminating it entirely saves 0.1%. **Profile before optimizing** to focus on what governs end-to-end runtime.
 
-## 29. Khi có overhead tăng theo N, số worker tối ưu có thể hữu hạn
+## 29. When Overhead Grows with `N`, Optimal Workers Can Be Finite
 
-Trong mô hình Amdahl lý tưởng, tăng N không làm tăng thời gian; tốc độ chỉ **tiệm cận một giới hạn**. Nhưng trong chương trình thật, thêm worker có thể tăng overhead.
+Ideal Amdahl approaches an asymptote monotonically as `N` grows. In real systems, extra workers add overhead that can eventually dominate.
 
-Giả sử một mô hình minh họa:
+Consider an illustrative function:
 
 \[
-T_N=10+\frac{90}{N}+0{,}4(N-1),
+T_N=10+\frac{90}{N}+0.4(N-1),
 \]
 
-với thời gian tính bằng giây, N là số worker nguyên dương, phần tuần tự 10 giây, phần chia được 90 giây và overhead tăng 0,4 giây cho mỗi worker bổ sung. Đây là **hàm giả định**, không phải quy luật OS.
+in seconds for positive integer workers `N`, with 10 s serial time, 90 s divisible work, and 0.4 s extra coordination overhead per added worker. This is a **hypothetical teaching formula**, not a universal OS law.
 
-### 29.1. Một bảng thời gian
+### 29.1. Sample Table
 
-| N worker | Phần tuần tự | Phần chia lý tưởng | Overhead | Tổng thời gian |
+| Workers `N` | Serial | Ideal Parallel | Overhead | Total Time |
 | ---: | ---: | ---: | ---: | ---: |
 | 1 | 10 s | 90 s | 0 s | 100 s |
-| 2 | 10 s | 45 s | 0,4 s | 55,4 s |
-| 4 | 10 s | 22,5 s | 1,2 s | 33,7 s |
-| 8 | 10 s | 11,25 s | 2,8 s | 24,05 s |
-| 15 | 10 s | 6 s | 5,6 s | 21,6 s |
-| 16 | 10 s | 5,625 s | 6 s | 21,625 s |
-| 32 | 10 s | 2,8125 s | 12,4 s | 25,2125 s |
-| 64 | 10 s | 1,40625 s | 25,2 s | 36,60625 s |
+| 2 | 10 s | 45 s | 0.4 s | 55.4 s |
+| 4 | 10 s | 22.5 s | 1.2 s | 33.7 s |
+| 8 | 10 s | 11.25 s | 2.8 s | 24.05 s |
+| 15 | 10 s | 6 s | 5.6 s | 21.6 s |
+| 16 | 10 s | 5.625 s | 6 s | 21.625 s |
+| 32 | 10 s | 2.8125 s | 12.4 s | 25.2125 s |
+| 64 | 10 s | 1.40625 s | 25.2 s | 36.60625 s |
 
-Ở đây 15 worker nhanh hơn 32 hoặc 64 worker: **lợi ích phân chia bị overhead tăng vượt qua**.
+Here 15 workers beat 32 and 64 workers because **rising overhead outweighs further division gains**.
 
-### 29.2. Tìm điểm tối ưu trong mô hình liên tục
+### 29.2. Continuous Optimum
 
-Tạm xem N là biến thực dương:
-
-\[
-\frac{dT_N}{dN}=-\frac{90}{N^2}+0{,}4.
-\]
-
-Đặt đạo hàm bằng 0:
+Treating `N` temporarily as a positive real variable:
 
 \[
-N^2=\frac{90}{0{,}4}=225,\qquad N=15.
+\frac{dT_N}{dN}=-\frac{90}{N^2}+0.4.
 \]
 
-Vì đạo hàm thứ hai `180/N³>0` tại N>0 nên đó là cực tiểu của mô hình liên tục. Với N nguyên, so sánh 14, 15, 16 cho thấy N=15 tối ưu trong mô hình này.
+Setting derivative to 0:
 
-### 29.3. Điểm tối ưu thực tế
+\[
+N^2=\frac{90}{0.4}=225,\qquad N=15.
+\]
 
-Không thể lấy con số 15 áp vào mọi chương trình. Trong hệ thống thật, overhead thường **không tuyến tính** và đường cong có thể có nhiều ngưỡng do NUMA/cache, CPU quota, số socket, I/O hoặc băng thông. Dùng mô hình để **hình thành giả thuyết**, rồi đo nhiều cấu hình.
+Since the second derivative `180/N³ > 0` for `N > 0`, this is a global minimum. Checking integer neighbors 14, 15, and 16 confirms `N = 15` minimizes runtime in this model.
 
-## 30. Python: tính bảng Amdahl một cách tái lập
+### 29.3. Real-World Optima
 
-Hàm sau tính trực tiếp các đại lượng lý tưởng, không cần tạo thread/process.
+Do not hardcode 15 anywhere else. Real overheads are **non-linear** with sharp knees at NUMA boundaries, CPU quotas, socket counts, I/O pools, and memory bandwidth ceilings. Use models to **form hypotheses**, then benchmark across candidate worker counts.
+
+## 30. Python: Reproducibly Computing Amdahl Tables
+
+These pure helpers compute idealized Amdahl values without spawning workers:
 
 ```python
 import math
@@ -1309,9 +1309,9 @@ import math
 
 def amdahl_speedup(serial_fraction: float, workers: int) -> float:
     if not 0.0 <= serial_fraction <= 1.0:
-        raise ValueError("serial_fraction phải trong [0, 1]")
+        raise ValueError("serial_fraction must lie in [0, 1]")
     if workers < 1:
-        raise ValueError("workers phải >= 1")
+        raise ValueError("workers must be >= 1")
     return 1.0 / (
         serial_fraction + (1.0 - serial_fraction) / workers
     )
@@ -1323,7 +1323,7 @@ def amdahl_efficiency(serial_fraction: float, workers: int) -> float:
 
 def amdahl_limit(serial_fraction: float) -> float:
     if not 0.0 <= serial_fraction <= 1.0:
-        raise ValueError("serial_fraction phải trong [0, 1]")
+        raise ValueError("serial_fraction must lie in [0, 1]")
     return math.inf if serial_fraction == 0 else 1.0 / serial_fraction
 
 
@@ -1334,7 +1334,7 @@ assert amdahl_limit(0.1) == 10.0
 assert math.isinf(amdahl_limit(0))
 ```
 
-### 30.1. In bảng thử nghiệm lý thuyết
+### 30.1. Printing a Theoretical Scaling Table
 
 ```python
 def show_table(serial_fraction: float) -> None:
@@ -1349,16 +1349,16 @@ def show_table(serial_fraction: float) -> None:
 show_table(0.10)
 ```
 
-Kết quả chỉ mô tả **đường cong Amdahl lý tưởng**. Thay `s` để thấy mức nhạy cảm với tỷ lệ tuần tự: từ `s=0,10` xuống `s=0,01` có thể mang lại **khác biệt rất lớn** ở N cao.
+Outputs reflect **the ideal Amdahl curve**. Notice how trimming `s` from `0.10` to `0.01` dramatically transforms large-`N` scaling.
 
-### 30.2. Ước lượng `s` từ speedup đo được
+### 30.2. Inverting Measured Speedup to Effective `s`
 
 ```python
 def effective_serial_fraction(speedup: float, workers: int) -> float:
     if workers <= 1:
-        raise ValueError("Cần ít nhất 2 đơn vị để ước lượng s")
+        raise ValueError("At least 2 units are required to estimate s")
     if speedup <= 0 or not math.isfinite(speedup):
-        raise ValueError("speedup phải hữu hạn và dương")
+        raise ValueError("speedup must be finite and positive")
     return (workers / speedup - 1.0) / (workers - 1.0)
 
 
@@ -1366,9 +1366,9 @@ assert math.isclose(effective_serial_fraction(2.5, 4), 0.2)
 assert math.isclose(effective_serial_fraction(4.0, 4), 0.0)
 ```
 
-**Cảnh báo:** đây là `s` **hiệu dụng theo phương trình Amdahl**, không tự là tỷ lệ code tuần tự. Nếu kết quả âm hoặc lớn hơn 1, chương trình và phép đo không phù hợp với giả định lý tưởng của phép đảo.
+**Warning:** this computes **model-effective `s`**, not actual serial source code share. Values outside `[0, 1]` show real behavior stepped outside Amdahl's ideal assumptions.
 
-### 30.3. Một hàm mô hình hóa chi phí bổ sung
+### 30.3. Modeling Explicit Extra Overhead
 
 ```python
 def modeled_time(
@@ -1378,9 +1378,9 @@ def modeled_time(
     extra_overhead_seconds: float = 0.0,
 ) -> float:
     if baseline_seconds <= 0 or not math.isfinite(baseline_seconds):
-        raise ValueError("baseline phải hữu hạn và dương")
+        raise ValueError("baseline must be finite and positive")
     if extra_overhead_seconds < 0:
-        raise ValueError("overhead phải không âm trong mô hình này")
+        raise ValueError("overhead must be non-negative in this model")
     speedup_ideal = amdahl_speedup(serial_fraction, workers)
     return baseline_seconds / speedup_ideal + extra_overhead_seconds
 
@@ -1388,15 +1388,15 @@ def modeled_time(
 assert math.isclose(modeled_time(100, 0.1, 8, 8), 29.25)
 ```
 
-Phải lấy overhead từ **giả định hoặc phép đo riêng**; nó không tự xuất hiện chỉ vì truyền số worker vào hàm.
+Extra overhead must come from **assumptions or empirical profiling**; it cannot be guessed purely from worker count.
 
-## 31. Thiết kế benchmark thực tế
+## 31. Designing Practical Benchmarks
 
-Một benchmark đáng tin cậy cần trả lời: **“Đã đo đúng cùng công việc chưa, và công việc có thực sự hoàn thành đúng không?”**
+Reliable benchmarks answer: **"Did we measure identical work, and did it produce completely valid outputs?"**
 
-### 31.1. Chọn một định nghĩa tốc độ tăng
+### 31.1. Fix One Speedup Definition
 
-Với strong scaling:
+For strong scaling:
 
 \[
 S_{\mathrm{measured}}(N)
@@ -1404,27 +1404,27 @@ S_{\mathrm{measured}}(N)
 {\operatorname{time}(\text{same workload},N)}.
 \]
 
-Tính đúng:
+Integrity rules:
 
-- Đầu vào và kết quả nghiệp vụ phải tương đương.
-- Không bỏ bớt dữ liệu ở phiên bản song song.
-- Phải chờ tất cả worker hoàn tất, không đo chỉ thời điểm submit job.
-- Phải tính cả phần chia việc, kết quả merge và cleanup cần cho hoàn tất.
+- Inputs and verified business results must match identically.
+- Never omit records or validation in parallel runs.
+- Await full worker completion—never stop the clock after merely submitting jobs.
+- Include work splitting, result merging, and required cleanup.
 
-### 31.2. Bước đo chuẩn
+### 31.2. Standard Measurement Protocol
 
-1. **Định nghĩa công việc:** dữ liệu, n, thuật toán, output/checksum, error handling.
-2. **Định nghĩa cấu hình:** N worker/lõi, runtime/build, affinity, CPU quota, RAM và storage.
-3. **Warm-up có mục đích:** cache/JIT/import rồi xác định warm-up có tính vào kết quả không.
-4. **Chọn công cụ thời gian:** `time.perf_counter()` cho elapsed time, profiler khi cần.
-5. **Lặp nhiều lần:** báo median và độ phân tán; giữ điều kiện đo tương đương.
-6. **Giám sát hệ thống:** CPU usage/throttling, memory, queue, lock wait, I/O.
-7. **Kiểm tra kết quả:** output đúng, không race, không thiếu công việc hoặc lỗi bị nuốt.
-8. **Tính speedup và efficiency:** cùng một baseline.
-9. **Thử nhiều N:** ví dụ 1,2,4,8,16,32 theo năng lực thực tế.
-10. **Giải thích** chỗ đường cong đổi hướng thay vì chỉ chọn cấu hình nhanh nhất.
+1. **Define the workload:** inputs, `n`, algorithm, output checksum, error handling.
+2. **Define environment:** worker/core counts, runtime build, CPU affinity, quotas, RAM, storage.
+3. **Controlled warm-up:** warm caches/JIT/imports explicitly and record whether warm-up is excluded.
+4. **Pick right timer:** `time.perf_counter()` for wall time, plus profilers when diagnosing.
+5. **Repeat trials:** report median and dispersion under consistent conditions.
+6. **Monitor system health:** CPU% / throttling, RAM, queues, lock waits, I/O.
+7. **Verify correctness:** assert exact output, zero races, zero dropped items or swallowed errors.
+8. **Compute speedup & efficiency:** against one shared baseline.
+9. **Sweep `N`:** e.g., 1, 2, 4, 8, 16, 32 within hardware limits.
+10. **Explain knees:** analyze why scaling bends rather than reporting only the fastest row.
 
-### 31.3. Hàm đo lặp một callable đồng bộ
+### 31.3. Helper Timing Synchronous Runs
 
 ```python
 from statistics import median
@@ -1434,7 +1434,7 @@ from collections.abc import Callable
 
 def measure_runs(action: Callable[[], object], repeats: int = 7) -> list[float]:
     if repeats <= 0:
-        raise ValueError("repeats phải dương")
+        raise ValueError("repeats must be positive")
     samples: list[float] = []
     for _ in range(repeats):
         start = perf_counter()
@@ -1445,7 +1445,7 @@ def measure_runs(action: Callable[[], object], repeats: int = 7) -> list[float]:
 
 def summarize(samples: list[float]) -> float:
     if not samples:
-        raise ValueError("Cần ít nhất một mẫu")
+        raise ValueError("Need at least one sample")
     return median(samples)
 
 
@@ -1455,556 +1455,556 @@ assert all(sample >= 0 for sample in measurements)
 print("Median elapsed seconds:", summarize(measurements))
 ```
 
-Ví dụ đo phương pháp chứ **không phải benchmark đa lõi**. Hàm `measure_runs` giả định callable không cần reset state. Với action có side effect, phải thiết kế **reset đầu vào** hoặc dùng process/job riêng cho mỗi lần để tránh các lượt chạy không tương đương.
+This demonstrates measurement methodology, **not a multi-core benchmark**. `measure_runs` assumes `action` needs no state reset between runs; side-effecting jobs need fresh state/processes per trial.
 
-### 31.4. Đừng benchmark chỉ việc tạo future
+### 31.4. Never Benchmark Future Submission Alone
 
-Sai về phạm vi:
+Invalid scope:
 
 ```python
-# Sai nếu muốn đo thời gian hoàn tất toàn bộ:
+# WRONG if measuring total execution time:
 # start = perf_counter()
 # futures = [executor.submit(work, x) for x in inputs]
 # elapsed = perf_counter() - start
-# "elapsed" chỉ đo việc submit, không đo xử lý xong.
+# "elapsed" only timed job submission, not completion.
 ```
 
-Đúng theo mục tiêu end-to-end là **đợi tất cả future/result hoàn tất** trước khi lấy mốc kết thúc, đồng thời xử lý ngoại lệ worker.
+Valid end-to-end timing **awaits all Futures/results**, collects outputs, and handles worker exceptions before stopping the timer.
 
-### 31.5. Cẩn thận nested parallelism
+### 31.5. Watch Out for Nested Parallelism
 
-Một process pool có 8 worker, mỗi worker gọi thư viện số học tự tạo 8 thread, có thể tạo **tới hàng chục thread tính toán** tranh cùng lõi. Kết quả có thể tệ hơn do oversubscription.
+An 8-process pool where each worker invokes a linear algebra library spawning 8 internal threads launches **up to 64 active compute threads** fighting over 8 cores, causing oversubscription slowdowns.
 
-Nên quan sát **số thread thực và cấu hình thư viện native** thay vì chỉ đọc `max_workers=8`.
+Inspect **actual thread counts and native library env settings**, not merely `max_workers=8`.
 
-### 31.6. Kiểm soát cache và input
+### 31.6. Control Cache and Input State
 
-Nếu lần thứ nhất phải đọc dữ liệu từ disk còn lần sau đã có trong page cache, speedup có thể phản ánh **cache warm-up** hơn là thuật toán song song. Cần cố định điều kiện hoặc tách riêng thí nghiệm cold/warm cache.
+If Run 1 reads cold disk while Run 2 hits warm OS page cache, apparent speedup measures **cache warming**, not parallelism. Isolate cold vs. warm runs intentionally.
 
-### 31.7. Không lấy một mẫu làm bằng chứng tối ưu
+### 31.7. Never Claim Victory from One Sample
 
-Khả năng nhiễu gồm scheduling, CPU frequency scaling, GC, I/O, mạng, antivirus, thermal throttling và process nền. Một benchmark có thể cần **confidence interval hoặc phân phối mẫu**, nhưng ít nhất nên báo median và vài phân vị/độ phân tán thay vì một con số đơn lẻ.
+Noise sources include OS scheduling, frequency scaling, GC pauses, background I/O, antivirus, and thermal throttling. Report medians alongside dispersion/percentiles (or confidence intervals), never cherry-picked best runs.
 
-## 32. Mẫu bảng báo cáo speedup
+## 32. Sample Speedup Report Table
 
-| N | Median time (s) | Speedup vs N=1 | Efficiency | CPU throttled? | Ghi chú |
-| ---: | ---: | ---: | ---: | ---: | --- |
-| 1 | 100,0 | 1,00× | 100,0% | Không | Baseline |
-| 2 | 55,0 | 1,82× | 90,9% | Không | Chia hai khối |
-| 4 | 32,0 | 3,13× | 78,1% | Không | Có IPC |
-| 8 | 22,0 | 4,55× | 56,8% | Không | Gần bão hòa memory |
-| 16 | 25,0 | 4,00× | 25,0% | Có | Oversubscription/throttling khả dĩ |
+| `N` | Median Time (s) | Speedup vs. `N=1` | Efficiency | CPU Throttled? | Notes |
+| ---: | ---: | ---: | ---: | --- | --- |
+| 1 | 100.0 | 1.00× | 100.0% | No | Baseline |
+| 2 | 55.0 | 1.82× | 90.9% | No | Two chunks |
+| 4 | 32.0 | 3.13× | 78.1% | No | IPC visible |
+| 8 | 22.0 | 4.55× | 56.8% | No | Near memory saturation |
+| 16 | 25.0 | 4.00× | 25.0% | Yes | Likely oversubscription / throttling |
 
-**Đây là dữ liệu giả định để minh họa cách báo cáo**, không phải kết quả chạy trên hệ thống cụ thể. Các cột speedup tính theo baseline 100 giây; `100/32=3,125` được hiển thị làm tròn thành 3,13×.
+**Hypothetical reporting example only**, not real system telemetry. Speedup divides against the 100-second baseline; `100/32 = 3.125` rounds to `3.13×`.
 
-### 32.1. Đọc kết quả
+### 32.1. Reading the Table
 
-- Từ 1 tới 8 worker, thời gian giảm mạnh dù efficiency dần thấp hơn.
-- Từ 8 tới 16 worker, thời gian **tăng**, có thể do throttling, memory bandwidth, lock, scheduler hoặc overhead.
-- Cột “CPU throttled?” chỉ là một dấu hiệu; cần kết hợp profiling để xác định nguyên nhân.
+- From 1 to 8 workers, runtime drops sharply even as efficiency declines.
+- From 8 to 16 workers, runtime **increases**—pointing to throttling, memory bandwidth, locks, scheduler overhead, or oversubscription.
+- "CPU Throttled?" is one clue among many; confirm root cause via profiling.
 
-### 32.2. Nếu input khác kích thước
+### 32.2. When Input Sizes Differ
 
-Không thể dùng bảng trên để so tốc độ nếu mỗi dòng N lại xử lý số bản ghi khác nhau, trừ khi định nghĩa lại thành **weak scaling** hoặc **throughput trên công việc chuẩn hóa**.
+Never present differing input counts per row in this strong-scaling table unless explicitly reframing as **weak scaling** or **normalized throughput**.
 
-## 33. Đánh giá overhead bằng đường cong thực nghiệm
+## 33. Evaluating Overhead via Empirical Residuals
 
-Giả sử đã ước lượng phần tuần tự **từ profiling độc lập** là `s=0,08`, `T1=200 s`. Với N worker, thời gian Amdahl dự đoán:
+Suppose independent profiling measured baseline serial fraction `s = 0.08` and `T1 = 200 s`. Ideal Amdahl prediction for `N` workers is:
 
 \[
-T_{A}(N)=200\left(0{,}08+\frac{0{,}92}{N}\right).
+T_{A}(N)=200\left(0.08+\frac{0.92}{N}\right).
 \]
 
-Định nghĩa **residual theo mô hình**:
+Define the **model residual**:
 
 \[
 R(N)=T_{\mathrm{measured}}(N)-T_A(N).
 \]
 
-### 33.1. Residual dùng để gợi ý điều tra
+### 33.1. Residuals Guide Investigation
 
-| N | Amdahl lý tưởng (s) | Thực đo giả định (s) | Residual (s) |
+| `N` | Ideal Amdahl (s) | Hypothetical Measured (s) | Residual (s) |
 | ---: | ---: | ---: | ---: |
 | 2 | 108 | 112 | +4 |
 | 4 | 62 | 70 | +8 |
 | 8 | 39 | 53 | +14 |
-| 16 | 27,5 | 54 | +26,5 |
+| 16 | 27.5 | 54 | +26.5 |
 
-Residual tăng theo N gợi ý overhead/contension tăng hoặc giả thiết `s`, chi phí chia phần hay tốc độ xử lý đơn vị không còn đúng.
+Growing residuals as `N` scales signal increasing overhead, contention, partitioning flaws, or broken per-unit throughput assumptions.
 
-### 33.2. Residual không phải đo trực tiếp “thời gian lock”
+### 33.2. Residuals Do Not Equal "Lock Wait Time" Directly
 
-Nó có thể gồm:
+Residuals lump together:
 
-- Synchronization, IPC, cache, NUMA.
+- Synchronization, IPC, caches, NUMA.
 - Load imbalance.
-- Đo timing không đúng cùng workload.
-- Thay đổi thuật toán, cấp phát, GC.
-- Tốc độ CPU thay đổi theo cấu hình.
+- Unmatched benchmark workloads.
+- Algorithmic/allocation/GC shifts.
+- CPU frequency/quota shifts across configs.
 
-Muốn phân biệt từng nguyên nhân, phải đo **lock wait, CPU time, IPC bytes, cache misses, bandwidth, worker imbalance, queue lag** bằng profiler/metrics phù hợp.
+Separate causes by measuring **lock waits, CPU cycles, IPC bytes, cache misses, memory bandwidth, worker skew, and queue lag** with dedicated tools.
 
-### 33.3. Khi residual âm
+### 33.3. Negative Residuals
 
-Nếu `T_measured<T_A`, đây có thể do cache tốt hơn, công việc hiệu dụng ít hơn, baseline chưa warm-up hoặc nhiễu. **Không gọi residual âm là overhead vật lý âm**; hãy kiểm tra giả thiết và cách đo.
+If `T_measured < T_A`, look for improved cache fit, reduced real work, unwarmed baseline, or measurement bias—never call negative residuals "negative physical overhead."
 
-## 34. Case study: chấm bài thực hành trên nền tảng học tập
+## 34. Case Study: Practical Grading on a Learning Platform
 
-Giả sử hệ thống cần chấm **20.000 lượt nộp** trong một đợt. Pipeline:
+A platform must grade **20,000 submissions** in a batch:
 
 ```text
-Đọc danh sách lượt nộp
+Load submission manifest
      |
      v
-Kiểm tra cấu hình & nạp test
+Verify config & load test suites
      |
      v
-Chấm từng lượt nộp độc lập (có thể song song)
+Grade each submission independently (parallelizable)
      |
      v
-Gộp kết quả, tính thống kê, lưu DB
+Aggregate scores, compute stats, write DB
      |
      v
-Phát thông báo
+Send notifications
 ```
 
-### 34.1. Đo baseline và tách tỷ lệ
+### 34.1. Baseline Profiling and Phase Breakdown
 
-Giả sử trên một process:
+Single-process breakdown:
 
-| Giai đoạn | Thời gian |
+| Phase | Duration |
 | --- | ---: |
-| Khởi tạo/đọc cấu hình | 10 s |
-| Chấm lượt nộp | 160 s |
-| Gộp/kết xuất kết quả | 20 s |
-| Commit DB và hoàn tất | 10 s |
-| **Tổng** | **200 s** |
+| Startup / config load | 10 s |
+| Submission grading | 160 s |
+| Result aggregation / export | 20 s |
+| DB commit & finalization | 10 s |
+| **Total** | **200 s** |
 
-Nếu chỉ pha chấm 160 giây thực sự có thể chia đều, thì:
+If only the 160-second grading block splits evenly:
 
 \[
-s=\frac{10+20+10}{200}=0{,}20.
+s=\frac{10+20+10}{200}=0.20.
 \]
 
-Speedup lý tưởng tối đa:
+Ideal ceiling:
 
 \[
 S_{\max}=1/s=5.
 \]
 
-Với 8 worker:
+At 8 workers:
 
 \[
 T_{8,\mathrm{ideal}}=40+160/8=60\ \mathrm{s},
-\quad S_A(8)=200/60\approx3{,}333.
+\quad S_A(8)=200/60\approx 3.333.
 \]
 
-### 34.2. Thêm chi phí thực tế
+### 34.2. Adding Realistic Coordination Costs
 
-Giả sử lúc có 8 worker:
+Suppose with 8 workers:
 
-- 15 giây để phân phát input, nạp tài nguyên riêng và gửi kết quả.
-- 8 giây chờ vì một số bài khó hơn.
-- 12 giây overhead khác do kiểm tra, coordination và I/O.
+- 15 s distributing inputs, spinning up worker environments, and shipping outputs.
+- 8 s barrier wait caused by a few harder submissions.
+- 12 s miscellaneous validation, coordination, and I/O overhead.
 
-Nếu các khoản này **không chồng lấp** với 60 giây ở mô hình:
+Assuming these do **not overlap** the 60-second model time:
 
 \[
 T_8=60+15+8+12=95\ \mathrm{s},
-\quad S(8)=200/95\approx2{,}105.
+\quad S(8)=200/95\approx 2.105.
 \]
 
-**Đây là số liệu giả định có điều kiện không overlap.** Nếu một số chi phí overlap với chấm bài thì phải đo/mô hình lại, không cộng cứng.
+**Hypothetical non-overlapping illustration.** Any overlap between coordination and compute must be measured rather than added rigidly.
 
-### 34.3. Chỉ tăng worker có thể làm DB nghẽn
+### 34.3. Scaling Workers Alone Can Choke the DB
 
-Nếu mọi worker cập nhật DB sau **mỗi test case**, DB có thể trở thành đường găng. Một thay đổi:
+If every worker hits the DB after **every single test case**, the DB turns into the serial critical path. Better design:
 
-1. Worker tính kết quả trên dữ liệu riêng.
-2. Worker tạo bản ghi kết quả **gọn** và gửi về.
-3. Bộ ghi có **bounded batch/transaction** phù hợp.
-4. Lưu theo **idempotency key** để worker retry không tạo trùng.
-5. Chỉ xác nhận kết quả sau điểm commit đã công bố.
+1. Workers evaluate test cases locally in private state.
+2. Emit **compact** result records back.
+3. Writers persist via **bounded batches/transactions**.
+4. Key commits with **idempotency keys** so retries never double-score.
+5. Confirm student completion only past published commit boundaries.
 
-Thiết kế này giảm số lần coordination với DB, nhưng batch quá lớn có thể làm tăng **memory peak hoặc thời gian giữ transaction**.
+This trims DB round-trips while keeping batch sizes bounded to avoid memory spikes or overly long locks.
 
-### 34.4. Đặt deadline và khả năng phục hồi
+### 34.4. Deadlines and Fault Recovery
 
-Một học viên có thể nộp chương trình **treo hoặc tốn CPU**. Worker chấm bài cần:
+A student submission can **infinite-loop or burn excessive RAM/CPU**. Grading workers must enforce:
 
-- Giới hạn CPU time/wall time/memory theo sandbox thích hợp.
-- Cách dừng tác vụ chấm quá hạn.
-- Lưu trạng thái job để có thể retry khi worker chết.
-- Tránh chạy code không tin cậy không có ranh giới bảo vệ.
-- Phân biệt **bài sai, timeout chấm và lỗi hạ tầng**.
+- Sandboxed CPU time, wall time, and RAM limits.
+- Reliable termination of timed-out jobs.
+- Durable job checkpoints for worker-crash retries.
+- Isolation preventing untrusted student code from touching host secrets.
+- Clear distinction between **wrong answer, grading timeout, and infra failure**.
 
-Đây là điểm Amdahl kết nối **hiệu năng** với **đúng đắn, bảo mật và quản lý tài nguyên**: một phép chấm “song song nhanh” không có giá trị nếu gây mất kết quả hoặc mở lỗ hổng thực thi mã.
+Here Amdahl connects **performance** to **correctness, security, and resource bounds**: fast parallel grading is worthless if it leaks data or loses grades.
 
-### 34.5. Cải thiện phần tuần tự
+### 34.5. Optimizing the Serial Fraction
 
-Nếu tối ưu pha gộp/commit từ 30 giây xuống 10 giây, còn khởi tạo 10 giây và chấm 160 giây không đổi, thời gian một đơn vị mới là:
+If aggregation/commit shrinks from 30 s down to 10 s while startup stays 10 s and grading stays 160 s:
 
 \[
 T'_1=10+160+10=180\ \mathrm{s}.
 \]
 
-Giới hạn Amdahl mới:
+New Amdahl ceiling:
 
 \[
 S'_{\max}=180/(10+10)=9.
 \]
 
-**Điểm đáng chú ý:** cải thiện một thành phần tuần tự có thể **nâng trần speedup** rất mạnh so với việc thêm lõi trong thiết kế ban đầu. Nhưng phải so **thời gian tuyệt đối** khi đánh giá lợi ích; tốc độ tối đa chuẩn hóa theo baseline mới không tự là kết quả đã đạt được.
+**Takeaway:** trimming serial stages **lifts the maximum speedup ceiling** dramatically compared with merely adding workers to the old layout—always verify gains via **absolute wall time**, not solely normalized speedup ratios.
 
-## 35. Case study: tìm điểm nghẽn trong dịch vụ web đồng thời
+## 35. Case Study: Locating Bottlenecks in a Concurrent Web Service
 
-Một API phục vụ bài học có:
+An API serving lesson content executes:
 
 ```text
-Request nhận -> xác thực -> đọc DB -> tạo response
+Receive request -> authenticate -> query DB -> format response
 ```
 
-Giả sử tại tải cao:
+Under high load:
 
-| Tầng | Triệu chứng | Tăng worker có tác dụng? |
+| Layer | Symptom | Will Adding Workers Help? |
 | --- | --- | --- |
-| CPU app | CPU busy trên phần parse/serialize | Có thể nếu CPU quota/lõi còn và workload chia được |
-| DB pool | Chờ lấy connection lâu | Thêm worker có thể làm tệ hơn |
-| DB query | Index thiếu và truy vấn chậm | Tối ưu query/index thường quan trọng hơn |
-| Socket | Hết FD hoặc ephemeral ports | Cần pool/lifecycle/limit phù hợp |
-| Memory | Buffer request tăng theo concurrency | Giảm concurrency/streaming |
-| Lock | Một mutex toàn cục chặn cache | Giảm chia sẻ/đổi thiết kế |
+| App CPU | CPUs pegged parsing/serializing | Possibly, if core/quota headroom exists and work divides |
+| DB pool | Long waits leasing connections | Adding workers often worsens contention |
+| DB query | Missing indexes, slow scans | Query/index optimization matters far more |
+| Sockets | Exhausted FDs or ephemeral ports | Fix pooling, lifecycles, and connection limits |
+| Memory | Per-request buffers balloon with concurrency | Lower concurrency, stream payloads |
+| Locks | Global mutex blocking cache | Reduce sharing / redesign data access |
 
-### 35.1. Không lấy “request/giây” làm speedup của một request
+### 35.1. Do Not Equate "Requests/Sec" with Single-Request Speedup
 
-Nếu tăng worker từ 4 lên 8 làm throughput tăng 1,5 lần nhưng p99 latency tăng 3 lần, hệ thống không thể gọi đơn giản là “nhanh hơn 1,5×” cho mọi mục tiêu. Nó xử lý **nhiều request hơn mỗi giây** nhưng **các request chậm nhất tệ hơn**.
+Raising workers from 4 to 8 might lift throughput 1.5× while tripling p99 latency. You cannot simply call the system "1.5× faster" across all goals: it serves **more req/s** while **slowest requests get much worse**.
 
-### 35.2. Thêm worker gây queueing nhiều hơn
+### 35.2. Excess Workers Inflate Queueing
 
-Khi DB đã đạt throughput tối đa, tăng lượng truy vấn đang chờ chỉ làm tăng **W** trong `L=λW`, từ đó số request in-flight và memory/FD cũng tăng. Sự cố có thể biểu hiện như OOM dù nguyên nhân gốc là **độ trễ DB**.
+Once the DB hits max throughput, letting more workers submit concurrent queries raises **`W`** in `L = λW`, expanding in-flight requests, RAM, and open sockets—producing apparent OOM crashes whose true root cause is **DB saturation**.
 
-### 35.3. Cách quyết định
+### 35.3. Decision Process
 
-1. Đo throughput và p95/p99 latency theo số worker.
-2. Xem CPU thực, quota, lock wait và pool wait.
-3. Đo độ dài queue và tỷ lệ request fail/retry.
-4. Tìm stage nghẽn; tối ưu stage đó hoặc áp dụng backpressure.
-5. Chỉ tăng worker khi còn **năng lực xử lý thật** và kết quả đo end-to-end tốt hơn.
+1. Measure throughput and p95/p99 latency across candidate worker counts.
+2. Check actual CPU usage, quotas, lock waits, and DB pool waits.
+3. Track queue depth and failure/retry rates.
+4. Fix the bottleneck stage or apply backpressure.
+5. Add workers only when **real downstream headroom exists** and end-to-end SLOs improve.
 
-## 36. Bài tập có lời giải
+## 36. Practice Exercises with Solutions
 
-### Bài 1 — Đồng thời và song song
+### Exercise 1 — Concurrency vs. Parallelism
 
-**Đề:** Một event loop đơn luồng phục vụ 1.000 socket bằng cách chuyển qua tác vụ khác trong lúc chờ I/O. Có bắt buộc 1.000 đoạn mã CPU thực thi cùng một thời điểm không?
+**Prompt:** A single-threaded event loop serves 1,000 sockets by switching tasks during I/O waits. Must 1,000 Python CPU execution blocks run at the exact same instant?
 
-**Lời giải:** Không. Hệ thống có **concurrency** vì nhiều tác vụ tiến triển xen kẽ khi chờ; chưa chắc có **parallelism** CPU. Một event loop đơn luồng có thể chỉ thực thi một callback Python tại một thời điểm.
+**Solution:** No. It achieves **concurrency** via interleaved waiting without guaranteeing multi-core CPU **parallelism**. One single-threaded event loop executes at most one Python callback at a time.
 
-### Bài 2 — Speedup và efficiency
+### Exercise 2 — Speedup and Efficiency
 
-**Đề:** Một công việc chạy 120 giây trên một đơn vị, 40 giây trên 6 đơn vị. Tính speedup và efficiency.
+**Prompt:** A task runs 120 seconds on one unit and 40 seconds on 6 units. Compute speedup and efficiency.
 
-**Lời giải:**
-
-\[
-S(6)=120/40=3,\qquad E(6)=3/6=0{,}5.
-\]
-
-Speedup là 3×; efficiency 50%.
-
-### Bài 3 — Slowdown
-
-**Đề:** Một công việc mất 8 giây trên một lõi và 12 giây khi chạy 8 worker. Speedup bằng bao nhiêu?
-
-**Lời giải:** `S(8)=8/12≈0,667`. Vì `S<1`, cấu hình tám worker **chậm hơn**, có thể do overhead hoặc tranh chấp; chưa đủ để xác định nguyên nhân cụ thể.
-
-### Bài 4 — Amdahl 20% tuần tự
-
-**Đề:** `s=0,20`, `N=8`. Tăng tốc lý tưởng?
-
-**Lời giải:**
+**Solution:**
 
 \[
-S_A(8)=\frac{1}{0{,}2+0{,}8/8}
-=\frac{1}{0{,}3}\approx3{,}333.
+S(6)=120/40=3,\qquad E(6)=3/6=0.5.
 \]
 
-Không phải 8× vì 20% thời gian chuẩn không được tăng tốc.
+Speedup is 3×; efficiency is 50%.
 
-### Bài 5 — Giới hạn tăng tốc
+### Exercise 3 — Slowdown
 
-**Đề:** Nếu `s=0,05`, số lõi tiến tới vô hạn thì speedup tối đa theo Amdahl?
+**Prompt:** A job runs 8 seconds on one core and 12 seconds across 8 workers. What is speedup?
 
-**Lời giải:** `1/0,05=20×`, vì phần tuần tự vẫn còn.
+**Solution:** `S(8) = 8/12 ≈ 0.667`. Since `S < 1`, eight workers ran **slower**, indicating overhead or contention (profiling is needed to isolate the specific cause).
 
-### Bài 6 — Tính thời gian ở bốn lõi
+### Exercise 4 — Amdahl with 20% Serial
 
-**Đề:** `T1=100 s`, `s=0,10`, `N=4`, bỏ qua overhead. `T4` bằng bao nhiêu?
+**Prompt:** `s = 0.20`, `N = 8`. Ideal speedup?
 
-**Lời giải:** `T4=100(0,1+0,9/4)=32,5 s`; speedup `100/32,5≈3,077×`.
-
-### Bài 7 — Tăng lõi không chạm trần ngay
-
-**Đề:** `s=0,05`, `N=20`. Tại sao speedup không đạt 20×?
-
-**Lời giải:** `S_A(20)=1/(0,05+0,95/20)≈10,256×`. Giá trị 20× là **giới hạn tiệm cận khi N tăng vô hạn**, không phải giá trị tại N=20.
-
-### Bài 8 — Efficiency theo mô hình
-
-**Đề:** Với `s=0,1` và `N=16`, efficiency lý tưởng?
-
-**Lời giải:** `S_A(16)=6,4` nên `E(16)=6,4/16=0,4=40%`.
-
-### Bài 9 — Suy ngược phần tuần tự
-
-**Đề:** Chạy một đơn vị mất 100 giây, bốn đơn vị mất 40 giây. Dùng phép đảo Amdahl ước lượng `s`.
-
-**Lời giải:** `S(4)=2,5`; `s=(4/2,5−1)/(4−1)=0,2`. Đó là **tỷ lệ tuần tự hiệu dụng trong mô hình**, có thể bao gồm overhead thực tế.
-
-### Bài 10 — Một phép đo khác
-
-**Đề:** `T1=100 s`, `T8=30 s`. Ước lượng `s_eff` theo Amdahl.
-
-**Lời giải:** `S(8)=10/3≈3,333`; `s_eff=(8/(10/3)−1)/7=(2,4−1)/7=0,2`.
-
-### Bài 11 — Speedup superlinear
-
-**Đề:** Một công việc chạy 100 giây trên một lõi, 20 giây trên bốn lõi. Phép đảo Amdahl cho `s` bằng bao nhiêu và nên kết luận gì?
-
-**Lời giải:** `S=5>4`; `s=(4/5−1)/3≈−0,0667`. Không có “phần tuần tự âm”: **mô hình lý tưởng không giải thích được phép đo**. Cần kiểm tra cache, input, thuật toán, warm-up, dữ liệu và nhiễu.
-
-### Bài 12 — Tối ưu một thành phần
-
-**Đề:** Phần cần tối ưu chiếm 70% thời gian; tăng tốc phần đó 2×, còn lại giữ nguyên. Speedup toàn chương trình?
-
-**Lời giải:** `S=1/(0,3+0,7/2)=1/0,65≈1,538×`.
-
-### Bài 13 — Nhiều pha cải thiện
-
-**Đề:** Một chương trình có pha A chiếm 20%, pha B chiếm 80%. A nhanh hơn 5×, B nhanh hơn 2×. Bỏ overhead. Speedup?
-
-**Lời giải:** `T_new/T1=0,2/5+0,8/2=0,04+0,4=0,44`; `S=1/0,44≈2,273×`.
-
-### Bài 14 — Chi phí phối hợp
-
-**Đề:** `T1=100 s`, `s=0,1`, `N=8` và overhead bổ sung không overlap là 8 giây. Tính thời gian và speedup.
-
-**Lời giải:** `T_A=10+90/8=21,25 s`. `T8=29,25 s`; `S≈3,419×`.
-
-### Bài 15 — Residual quan sát
-
-**Đề:** `T1=100 s`, `s=0,1`, `N=4`, thời gian thực đo 40 giây. Residual so với Amdahl?
-
-**Lời giải:** `T_A=32,5 s`; `R=40−32,5=+7,5 s`. Residual gợi ý thời gian chưa được mô hình hóa hoặc giả thiết sai, **không chứng minh toàn bộ 7,5 giây là chờ khóa**.
-
-### Bài 16 — Task quá nhỏ
-
-**Đề:** Mỗi task tính toán 10 µs nhưng cần 100 µs dispatch theo cùng mô hình. Dispatch bằng bao nhiêu lần thời gian tính toán?
-
-**Lời giải:** `100/10=10` lần (1000%). Với task nhỏ như vậy, cần cân nhắc **gộp chunk** hoặc thay cách dispatch.
-
-### Bài 17 — Barrier
-
-**Đề:** Bốn worker cùng làm một giai đoạn mất lần lượt 2, 2, 2 và 14 giây, sau đó barrier. Giai đoạn hoàn tất sau ít nhất bao lâu?
-
-**Lời giải:** Ít nhất **14 giây** nếu tất cả bắt đầu cùng lúc; ba worker đầu chờ khoảng 12 giây. **Trung bình thời gian không quyết định thời gian hoàn tất khi phải chờ tất cả.**
-
-### Bài 18 — Work–span
-
-**Đề:** DAG có `W=23`, `D=13` và `P=4`. Cận dưới thời gian và cận trên speedup?
-
-**Lời giải:**
+**Solution:**
 
 \[
-T_4\ge\max(23/4,13)=13,\qquad S_4\le23/13≈1{,}769.
+S_A(8)=\frac{1}{0.2+0.8/8}
+=\frac{1}{0.3}\approx 3.333.
 \]
 
-Phụ thuộc/đường găng chặn speedup trước khi số lõi trở thành yếu tố chính.
+Far below 8× because 20% remains unaccelerated.
 
-### Bài 19 — Available parallelism
+### Exercise 5 — Asymptotic Cap
 
-**Đề:** Một DAG có tổng work `W=120`, span `D=20`. Dù có 1.000 lõi, speedup tối đa theo work–span là gì?
+**Prompt:** With `s = 0.05` and infinite cores, what is Amdahl's max speedup?
 
-**Lời giải:** `W/D=120/20=6×` trong mô hình DAG với công việc và trọng số giữ nguyên. Nhiều lõi hơn không rút ngắn đường găng D.
+**Solution:** `1/0.05 = 20×`, constrained by the remaining serial 5%.
 
-### Bài 20 — Pipeline throughput
+### Exercise 6 — Four-Core Runtime
 
-**Đề:** Pipeline ba stage A, B, C lần lượt có công suất 60, 20 và 40 item/giây. Bỏ overhead, throughput bền vững tối đa?
+**Prompt:** `T1 = 100 s`, `s = 0.10`, `N = 4`, ignoring overhead. Find `T4`.
 
-**Lời giải:** `min(60,20,40)=20` item/giây. Tăng A từ 60 lên 120 không tăng giới hạn này nếu B vẫn 20.
+**Solution:** `T4 = 100(0.1 + 0.9/4) = 32.5 s`; speedup `100/32.5 ≈ 3.077×`.
 
-### Bài 21 — Strong hay weak scaling?
+### Exercise 7 — Not Reaching the Ceiling at `N = 1/s`
 
-**Đề:** Thử nghiệm 1 lõi xử lý 100 nghìn phần tử, 8 lõi xử lý cũng 100 nghìn phần tử. Đây là strong hay weak scaling?
+**Prompt:** `s = 0.05`, `N = 20`. Why isn't speedup 20×?
 
-**Lời giải:** **Strong scaling**, vì tổng công việc giữ nguyên khi tăng số lõi.
+**Solution:** `S_A(20) = 1/(0.05 + 0.95/20) ≈ 10.256×`. 20× is the **asymptote as `N → ∞`**, not the value at `N = 20`.
 
-### Bài 22 — Weak scaling
+### Exercise 8 — Model Efficiency
 
-**Đề:** Với 1, 2, 4, 8 worker, tổng dữ liệu lần lượt là 100k, 200k, 400k, 800k; thời gian gần bằng nhau. Có thể kết luận gì?
+**Prompt:** For `s = 0.1` and `N = 16`, compute ideal efficiency.
 
-**Lời giải:** Có **weak scaling tốt** trong miền thử nghiệm, vì xử lý nhiều công việc hơn theo tỷ lệ tài nguyên mà thời gian gần ổn định. Không lấy tỷ số thời gian với input khác để gọi speedup strong scaling.
+**Solution:** `S_A(16) = 6.4`, so `E(16) = 6.4/16 = 0.4 = 40%`.
 
-### Bài 23 — Gustafson
+### Exercise 9 — Inverting Serial Fraction
 
-**Đề:** `N=16`, `s'=0,05` trong mô hình Gustafson. Tính scaled speedup.
+**Prompt:** Running 1 unit takes 100 seconds; 4 units take 40 seconds. Use Amdahl's inverse to estimate `s`.
 
-**Lời giải:** `S_G(16)=16−0,05(15)=15,25`. Đây là scaled speedup của bài toán mở rộng, không phải lời hứa thời gian của bài toán cố định giảm 15,25 lần.
+**Solution:** `S(4) = 2.5`; `s = (4/2.5 - 1)/(4 - 1) = 0.2`. This is an **effective model serial fraction**, likely absorbing real runtime overhead.
 
-### Bài 24 — Python GIL
+### Exercise 10 — Another Measurement
 
-**Đề:** Trên CPython truyền thống có GIL, tăng từ 1 lên 8 thread cho vòng lặp Python thuần CPU-bound có chắc tăng tốc 8× không?
+**Prompt:** `T1 = 100 s`, `T8 = 30 s`. Estimate `s_eff` via Amdahl.
 
-**Lời giải:** **Không.** GIL và overhead có thể ngăn Python bytecode CPU-bound chạy song song trên nhiều lõi theo cách kỳ vọng. Có thể dùng process, thư viện native giải phóng GIL hoặc thuật toán khác; phải đo theo phiên bản/build/runtime.
+**Solution:** `S(8) = 10/3 ≈ 3.333`; `s_eff = (8/(10/3) - 1)/7 = (2.4 - 1)/7 = 0.2`.
 
-### Bài 25 — GPU
+### Exercise 11 — Superlinear Speedup
 
-**Đề:** 80% thời gian chương trình có thể đưa lên GPU và làm phần đó nhanh vô hạn, 20% còn lại giữ nguyên. Giới hạn speedup?
+**Prompt:** A job runs 100 s on 1 core and 20 s on 4 cores. What does Amdahl inversion yield for `s`, and how should you interpret it?
 
-**Lời giải:** `1/0,2=5×`. Trong thực tế còn overhead truyền dữ liệu/khởi chạy GPU.
+**Solution:** `S = 5 > 4`; `s = (4/5 - 1)/3 ≈ -0.0667`. Negative serial fractions do not exist: **the ideal model assumptions broke**. Inspect cache effects, inputs, algorithms, warm-up, or noise.
 
-### Bài 26 — False sharing
+### Exercise 12 — Component Optimization
 
-**Đề:** Hai worker sửa hai biến `counter_A`, `counter_B` riêng, không có race nhưng chương trình vẫn chậm khi dùng hai lõi. Một khả năng ở tầng cache?
+**Prompt:** One component takes 70% of runtime and improves 2× while the rest stays fixed. Overall speedup?
 
-**Lời giải:** **False sharing**: hai biến nằm trên cùng cache line, việc ghi gây cache coherence traffic giữa lõi. Xem bố trí dữ liệu, padding/alignment và đo cache misses/coherence nếu có công cụ.
+**Solution:** `S = 1/(0.3 + 0.7/2) = 1/0.65 ≈ 1.538×`.
 
-### Bài 27 — Nested parallelism
+### Exercise 13 — Multi-Phase Improvements
 
-**Đề:** Pool 8 process, mỗi process gọi thư viện ma trận tạo 8 thread tính toán. Điều gì có thể xảy ra trên máy 8 lõi?
+**Prompt:** Phase A takes 20% and speeds up 5×; Phase B takes 80% and speeds up 2×. Ignore overhead. Overall speedup?
 
-**Lời giải:** Có thể có khoảng **64 thread tính toán** tranh 8 lõi, gây oversubscription, context switch, cache/bandwidth contention. Cần điều chỉnh số process/thread nội bộ và benchmark.
+**Solution:** `T_new/T1 = 0.2/5 + 0.8/2 = 0.04 + 0.4 = 0.44`; `S = 1/0.44 ≈ 2.273×`.
 
-### Bài 28 — DB là điểm nghẽn
+### Exercise 14 — Coordination Cost
 
-**Đề:** App server tăng worker gấp bốn nhưng DB chỉ xử lý được 100 giao dịch/giây và đã bão hòa. Throughput end-to-end có chắc tăng bốn lần?
+**Prompt:** `T1 = 100 s`, `s = 0.1`, `N = 8`, plus 8 s non-overlapping overhead. Find total time and speedup.
 
-**Lời giải:** Không. DB vẫn là **bottleneck**; queue và latency có thể tăng. Tối ưu query, giảm số round-trip, giới hạn request hoặc mở rộng DB theo kiến trúc phù hợp.
+**Solution:** `T_A = 10 + 90/8 = 21.25 s`. `T8 = 29.25 s`; `S ≈ 3.419×`.
 
-### Bài 29 — Benchmark không đợi kết quả
+### Exercise 15 — Observed Residual
 
-**Đề:** Một người chỉ đo thời gian tạo danh sách `future = [pool.submit(...)]` rồi kết luận 1 triệu tác vụ xử lý trong 10 ms. Sai ở đâu?
+**Prompt:** `T1 = 100 s`, `s = 0.1`, `N = 4`, measured time 40 s. What is the Amdahl residual?
 
-**Lời giải:** Họ chỉ đo **submit/scheduling**, không đợi công việc hoàn tất. Phải chờ tất cả future, xác nhận kết quả, tính cả merge và đường lỗi.
+**Solution:** `T_A = 32.5 s`; `R = 40 - 32.5 = +7.5 s`. Positive residual signals unmodeled overhead or broken assumptions, **without proving all 7.5 s came from lock waits**.
 
-### Bài 30 — Số worker tối ưu trong mô hình có overhead
+### Exercise 16 — Tiny Tasks
 
-**Đề:** `T_N=10+90/N+0,4(N−1)` với N dương. Xấp xỉ N tối ưu liên tục?
+**Prompt:** Tasks compute for 10 µs while dispatching takes 100 µs in the same model. What multiple of compute is dispatch overhead?
 
-**Lời giải:** `dT/dN=−90/N²+0,4`. Cho bằng 0 suy ra `N=15`. Với worker nguyên, so các N lân cận; N=15 là tối ưu trong mô hình này, **không áp cho hệ thống khác**.
+**Solution:** `100/10 = 10×` (1000%). **Batch chunks** or reduce dispatch overhead.
 
-### Bài 31 — Tối ưu đường găng
+### Exercise 17 — Barriers
 
-**Đề:** Có hai đề xuất: tăng gấp đôi số worker khi đang chờ một bước gộp độc quyền 40 giây; hoặc giảm bước gộp xuống 10 giây. Nên kiểm tra đề xuất nào trước?
+**Prompt:** Four workers run a phase taking 2, 2, 2, and 14 seconds before meeting at a barrier. At least how long does the stage take?
 
-**Lời giải:** Cần đo T thực tế, nhưng bước gộp độc quyền 40 giây nằm trên đường găng và là **cận dưới rõ ràng**. Giảm nó có khả năng nâng giới hạn speedup mạnh, trong khi thêm worker không xóa 40 giây ấy. Vì vậy nên ưu tiên khảo sát tối ưu gộp/giảm coordination.
+**Solution:** At least **14 seconds** starting together; three workers wait ~12 seconds. **Mean worker time never sets barrier completion time.**
 
-### Bài 32 — Không thay tính đúng lấy speedup
+### Exercise 18 — Work–Span
 
-**Đề:** Bỏ mutex giúp throughput gấp đôi nhưng đôi khi bộ đếm lượt nộp thiếu 1–2%. Có gọi là tối ưu thành công không?
+**Prompt:** A DAG has `W = 23`, `D = 13`, and `P = 4`. Give time lower bound and speedup upper bound.
 
-**Lời giải:** **Không.** Kết quả sai làm benchmark không còn so sánh cùng chức năng. Cần thuật toán đúng như local aggregation, atomic/lock/transaction với phạm vi hợp lý.
+**Solution:**
 
-### Bài 33 — Memory bandwidth
+\[
+T_4\ge\max(23/4,13)=13,\qquad S_4\le 23/13\approx 1.769.
+\]
 
-**Đề:** Thêm lõi làm throughput tăng đến 8 lõi rồi gần như đi ngang; profiler cho thấy RAM bandwidth đã bão hòa. Giải thích?
+The dependency critical path caps speedup before core count becomes limiting.
 
-**Lời giải:** Công việc **memory-bound** và các lõi chia sẻ băng thông hữu hạn. Tăng lõi không làm băng thông RAM tăng tuyến tính. Tối ưu locality, giảm dữ liệu truyền, blocking hoặc cấu trúc dữ liệu có thể hữu ích hơn.
+### Exercise 19 — Available Parallelism
 
-### Bài 34 — Tính chi phí bản tin
+**Prompt:** A DAG has `W = 120`, `D = 20`. Even with 1,000 cores, what is max speedup in the work–span model?
 
-**Đề:** Mô hình `T_msg=α+βm` với `α=2 ms`, `β=1 µs/KiB` và `m=1000 KiB`. Thời gian một lần gửi được ước lượng?
+**Solution:** `W/D = 120/20 = 6×` holding work and graph fixed. Extra cores cannot shorten `D`.
 
-**Lời giải:** `βm=1000 µs=1 ms`; `T_msg≈2+1=3 ms`. Đây là mô hình đơn giản bỏ qua congestion và overlap.
+### Exercise 20 — Pipeline Throughput
 
-### Bài 35 — Throughput tăng, latency tăng
+**Prompt:** Three stages A, B, C sustain 60, 20, and 40 items/sec respectively. Ignoring overhead, what is max sustainable throughput?
 
-**Đề:** Tăng từ 8 lên 32 worker làm throughput 250→260 req/s nhưng p95 latency 100→900 ms. Có thể chỉ nói “phiên bản 32 worker tốt hơn”?
+**Solution:** `min(60, 20, 40) = 20` items/sec. Raising A from 60 to 120 adds nothing while B stays at 20.
 
-**Lời giải:** **Không.** Throughput chỉ tăng 4% trong khi p95 latency tăng chín lần; cần mục tiêu SLO/chi phí và kiểm tra queue, contention hoặc bottleneck. Thực hiện so sánh nhiều metric.
+### Exercise 21 — Strong or Weak Scaling?
 
-## 37. Những sai lầm phổ biến khi áp dụng Amdahl
+**Prompt:** 1 core processes 100k items; 8 cores also process 100k items. Strong or weak scaling?
 
-| Sai lầm | Vì sao sai/thiếu? | Cách xử lý |
+**Solution:** **Strong scaling**, because total work stayed constant as cores increased.
+
+### Exercise 22 — Weak Scaling
+
+**Prompt:** Across 1, 2, 4, 8 workers, input sizes are 100k, 200k, 400k, 800k and runtimes match closely. What can you conclude?
+
+**Solution:** **Good weak scaling** across tested sizes, maintaining steady runtime as workload scales with capacity. Do not report runtime ratios across differing inputs as strong-scaling speedup.
+
+### Exercise 23 — Gustafson
+
+**Prompt:** `N = 16`, `s' = 0.05` in Gustafson's model. Compute scaled speedup.
+
+**Solution:** `S_G(16) = 16 - 0.05(15) = 15.25`. This applies to scaled problems, not fixed-size workloads shrinking 15.25×.
+
+### Exercise 24 — Python GIL
+
+**Prompt:** Under standard CPython with a GIL, does increasing threads from 1 to 8 on a pure-Python CPU loop speed it up 8×?
+
+**Solution:** **No.** The GIL and scheduling overhead prevent pure-Python CPU bytecode from scaling across cores this way. Evaluate processes, GIL-releasing native libs, or algorithms, benchmarking on target Python builds.
+
+### Exercise 25 — GPU
+
+**Prompt:** 80% of runtime moves to GPU and hypothetically becomes instantaneous while 20% stays unchanged. Max speedup?
+
+**Solution:** `1/0.2 = 5×`, before counting host↔device transfer and kernel-launch overhead.
+
+### Exercise 26 — False Sharing
+
+**Prompt:** Two workers increment distinct variables `counter_A` and `counter_B` with zero data races yet slow down across two cores. Likely cache-layer cause?
+
+**Solution:** **False sharing**: both variables sit on one cache line, causing inter-core coherence invalidations. Fix with padding/alignment or thread-local variables and confirm with cache-coherence profiling.
+
+### Exercise 27 — Nested Parallelism
+
+**Prompt:** An 8-process pool has each worker call a matrix library spawning 8 threads on an 8-core machine. What happens?
+
+**Solution:** ~**64 compute threads** thrash 8 cores, suffering oversubscription, context switches, and cache/bandwidth contention. Cap internal threads / pool workers and benchmark.
+
+### Exercise 28 — DB Bottleneck
+
+**Prompt:** Web workers quadruple while the DB is already saturated at 100 tx/sec. Will end-to-end throughput quadruple?
+
+**Solution:** No. The DB stays the **bottleneck**, spiking queues and latency. Optimize queries, batch round-trips, shed load, or scale the DB tier.
+
+### Exercise 29 — Benchmarking Submission Instead of Completion
+
+**Prompt:** Someone times only creating `futures = [pool.submit(...)]` and claims 1 million tasks ran in 10 ms. What went wrong?
+
+**Solution:** They timed **submission/queueing only**, without awaiting execution, verifying results, merging outputs, or catching exceptions.
+
+### Exercise 30 — Optimal Workers Under Linear Overhead
+
+**Prompt:** `T_N = 10 + 90/N + 0.4(N - 1)` for positive `N`. Approximate continuous optimum `N`.
+
+**Solution:** `dT/dN = -90/N² + 0.4 = 0 ⇒ N = 15`. Check adjacent integers; `N = 15` minimizes this **specific model**, not arbitrary real systems.
+
+### Exercise 31 — Optimizing the Critical Path
+
+**Prompt:** Choose between investigating doubling workers while blocked behind an exclusive 40-second merge step vs. cutting that merge step to 10 seconds. Which first?
+
+**Solution:** Profile to confirm, yet the exclusive 40-second merge sits directly on the **critical path**. Cutting it raises speedup bounds sharply, whereas more workers never shrink that 40 seconds—prioritize reducing coordination/merge time.
+
+### Exercise 32 — Never Trade Correctness for Speedup
+
+**Prompt:** Removing a mutex doubles throughput while submission counts randomly undercount by 1–2%. Is this a valid optimization?
+
+**Solution:** **No.** Broken outputs invalidate comparisons. Use correct techniques such as per-worker local aggregation, properly scoped atomics/locks, or transactions.
+
+### Exercise 33 — Memory Bandwidth Wall
+
+**Prompt:** Throughput climbs cleanly up to 8 cores then plateaus while memory bandwidth hits 100%. Explain.
+
+**Solution:** The job is **memory-bandwidth-bound** across shared DRAM controllers; extra cores cannot fetch memory faster. Improve cache blocking, locality, and data layouts instead.
+
+### Exercise 34 — Message Transfer Time
+
+**Prompt:** Using `T_msg = α + βm` with `α = 2 ms`, `β = 1 µs/KiB`, and `m = 1000 KiB`, estimate transfer time.
+
+**Solution:** `βm = 1000 µs = 1 ms`; `T_msg ≈ 2 + 1 = 3 ms` in the simple model ignoring congestion and overlap.
+
+### Exercise 35 — Throughput Up, Tail Latency Wrecked
+
+**Prompt:** Moving from 8 to 32 workers lifts throughput 250→260 req/s while p95 latency climbs 100→900 ms. Is 32 workers "strictly better"?
+
+**Solution:** **No.** Throughput rose 4% at a 9× latency penalty. Evaluate against SLOs, inspect queues/contention/bottlenecks, and compare multiple metrics together.
+
+## 37. Common Mistakes Applying Amdahl's Law
+
+| Mistake | Why It Is Wrong / Incomplete | Remedy |
 | --- | --- | --- |
-| Có N worker thì nhanh N× | Có phần tuần tự và overhead | Tính `S_A(N)`, rồi benchmark |
-| Đồng thời luôn là song song CPU | Có thể chỉ xen kẽ I/O | Phân biệt concurrency/parallelism |
-| s là tỷ lệ dòng code tuần tự | Phụ thuộc thời gian thực tế | Profile trên workload chuẩn |
-| s=0,1, N=10 nên speedup=10 | Phần tuần tự không mất đi | Thay vào công thức |
-| Giới hạn `1/s` đạt ngay tại N=1/s | Đó là tiệm cận | Tính `S_A(N)` ở N hữu hạn |
-| Amdahl đo cả chi phí lock/network | Công thức gốc bỏ overhead | Dùng mô hình mở rộng và profiling |
-| Residual chính là lock wait | Nhiều yếu tố góp vào residual | Đo lock, IPC, cache, scheduler riêng |
-| Nhiều task thật nhỏ càng cân bằng | Dispatch/setup có thể chi phối | Điều chỉnh chunk granularity |
-| Tạo thread là miễn phí | Có stack, scheduling, metadata | Dùng pool và giới hạn concurrency |
-| Thread CPU-bound Python chắc chạy đa lõi | Phụ thuộc runtime/GIL | Đo và chọn process/native khi cần |
-| `async` làm tính toán CPU song song | Async thường nhường quyền khi chờ I/O | Dùng cơ chế CPU parallel phù hợp |
-| Copy toàn bộ dữ liệu cho mỗi worker không tốn gì | Serialize/IPC/RAM/network rất tốn | Phân vùng và locality |
-| Bỏ khóa để cải thiện speedup | Có thể phá bất biến | Giảm sharing chứ không bỏ tính đúng |
-| Barrier không tốn thời gian | Worker nhanh phải đợi worker chậm | Cân bằng và giảm barrier |
-| FIFO queue đảm bảo xử lý hoàn tất theo thứ tự | Nhiều worker có thời gian khác nhau | Chỉ cam kết theo cơ chế thật |
-| Thêm lõi luôn tăng memory bandwidth | RAM/cache/NUMA có giới hạn | Profile bottleneck và bố trí dữ liệu |
-| Một phép tính nhanh trên GPU thì app nhanh tương ứng | Transfer/host work có thể chi phối | Đo end-to-end và residency |
-| Phân tán qua nhiều máy không có overhead | Network, shuffle, straggler, retry | Giảm dữ liệu truyền và đo |
-| Weak scaling và strong scaling là một | Kích thước công việc khác nhau | Nêu rõ loại scaling |
-| Gustafson phủ nhận Amdahl | Hai luật có giả định/câu hỏi khác | Dùng đúng phạm vi |
-| Cấu hình N=32 nhanh nhất ở một input thì luôn tối ưu | Input/tải/affinity thay đổi | Benchmark miền workload đại diện |
-| Chỉ cần đo thời gian submit task | Chưa hoàn thành việc | Chờ kết quả và xác minh output |
-| Speedup tốt nghĩa là hệ thống đúng | Có thể bỏ qua dữ liệu hoặc race | Kiểm thử tính đúng, retry và lỗi |
-| Tối ưu chỉ metric CPU là đủ | Throughput/latency/độ bền có thể khác | Đo end-to-end/SLO |
+| `N` workers automatically give `N×` speedup | Ignores serial fraction and overhead | Compute `S_A(N)`, then benchmark |
+| Concurrency always means multi-core CPU parallelism | May merely interleave I/O waits | Separate concurrency vs. parallelism |
+| `s` equals percentage of serial code lines | Depends on runtime share, not line count | Profile representative workloads |
+| `s = 0.1`, `N = 10` ⇒ speedup 10× | Serial 10% still executes | Plug into Amdahl's formula |
+| Limit `1/s` is reached right at `N = 1/s` | It is an asymptote as `N → ∞` | Evaluate `S_A(N)` at finite `N` |
+| Amdahl accounts for lock/network costs | Basic formula omits overhead | Add overhead models and profiling |
+| Residual equals lock wait time directly | Absorbs IPC, skew, caches, noise, etc. | Measure locks, IPC, cache, queues explicitly |
+| Tinier tasks always balance load better | Dispatch/setup overhead can explode | Tune chunk granularity |
+| Spawning threads is free | Costs stack RAM, scheduling, metadata | Reuse pools and bound concurrency |
+| CPU-bound Python threads scale across cores | Depends on GIL/runtime build | Measure and use processes/native kernels |
+| `async` parallelizes CPU math | Async yields on I/O, not CPU cores | Offload CPU work appropriately |
+| Broadcasting full inputs per worker is free | Costs IPC, serialization, RAM, network | Partition data and maximize locality |
+| Dropping locks improves speedup safely | Races corrupt invariants | Reduce sharing without breaking correctness |
+| Barriers cost nothing | Fast workers stall on slow workers | Balance work and trim barriers |
+| FIFO queue guarantees FIFO completion | Different worker speeds reorder outputs | Enforce explicit ordering if required |
+| More cores increase RAM bandwidth proportionally | RAM/NUMA/cache paths are shared | Profile memory bottlenecks and optimize locality |
+| Fast GPU kernel makes the whole app equally fast | Host prep and transfers dominate | Measure end-to-end and device residency |
+| Distributed clusters carry no overhead | Network, shuffle, skew, retries add cost | Minimize data movement and measure |
+| Weak and strong scaling are identical | Problem size behavior differs | State scaling mode explicitly |
+| Gustafson disproves Amdahl | Different questions and fixed vs. scaled sizes | Apply each in its proper scope |
+| `N = 32` wins one benchmark ⇒ optimal everywhere | Workload, input, affinity vary | Test across representative ranges |
+| Timing `submit()` measures execution | Work hasn't finished yet | Await all futures and verify outputs |
+| Good speedup proves correctness | Can mask silent drops or races | Test invariants, retries, and edge cases |
+| Optimizing CPU% alone suffices | Throughput, p99, durability differ | Measure end-to-end against SLOs |
 
-## 38. Checklist thiết kế và đánh giá song song hóa
+## 38. Parallelization Design & Evaluation Checklist
 
-Trước khi kết luận nên bổ sung worker, hãy kiểm:
+Before deciding to add more workers, check:
 
-1. **Mục tiêu:** giảm latency của một job hay tăng throughput nhiều job?
-2. **Loại workload:** CPU-bound, I/O-bound, memory-bound hay hỗn hợp?
-3. **Strong/weak scaling:** tổng input có giữ nguyên trong thí nghiệm không?
-4. **Tính đúng:** phiên bản song song có trả đầy đủ kết quả không?
-5. **Baseline:** `T1` đo theo cùng runtime, thuật toán và input chưa?
-6. **Phần tuần tự:** có profiling và bản đồ phụ thuộc chưa?
-7. **Đường găng:** `D` hoặc bước độc quyền nào đặt cận dưới?
-8. **Chia việc:** partition có cân bằng theo chi phí thực không?
-9. **Task granularity:** thời gian tính toán có lớn so với dispatch không?
-10. **Spawn/setup:** có tái sử dụng thread/process pool không?
-11. **IPC:** truyền bao nhiêu byte, bao nhiêu message và lần serialize?
-12. **Synchronization:** có khóa nóng, barrier thường xuyên hay deadlock?
-13. **Locality:** cache, false sharing, NUMA, dữ liệu có bị copy quá nhiều?
-14. **Memory bandwidth:** có gần ngưỡng bão hòa chưa?
-15. **CPU capacity:** số lõi/affinity/quota thực sự khả dụng là bao nhiêu?
-16. **Nested parallelism:** thư viện native có tự tạo nhiều thread không?
-17. **I/O:** DB, disk và network có phải bottleneck dùng chung không?
-18. **Backpressure:** queue và số tác vụ chờ có giới hạn không?
-19. **Failure:** worker crash/retry có làm mất/trùng kết quả không?
-20. **Timing:** có đợi mọi worker, merge và cleanup trước khi dừng đồng hồ?
-21. **Nhiễu đo:** warm-up, cache, GC, CPU frequency, môi trường nền?
-22. **Số lần chạy:** median, phân vị và độ phân tán có đủ chưa?
-23. **Speedup/Efficiency:** tính từ cùng baseline và N hiệu dụng chưa?
-24. **Residual:** đã tách lỗi giả định khỏi overhead có thể đo chưa?
-25. **Tối ưu giai đoạn nào:** phần có tỷ lệ thời gian lớn hoặc đường găng?
-26. **Chi phí:** RAM, tài nguyên máy và độ phức tạp vận hành có tăng hợp lý?
-27. **SLO:** p95/p99 latency, error rate và deadline có tốt hơn?
-28. **Giải pháp đơn giản:** có thể tối ưu thuật toán hoặc cấu trúc dữ liệu trước?
-29. **Khả năng mở rộng:** thử N đủ rộng để thấy điểm nghẽn/slowdown?
-30. **Báo cáo:** có ghi rõ điều kiện, giới hạn và kết quả chưa được chứng minh?
+1. **Objective:** cutting single-job latency or boosting multi-job throughput?
+2. **Workload profile:** CPU-bound, I/O-bound, memory-bound, or mixed?
+3. **Scaling mode:** fixed workload (strong) or scaled workload (weak)?
+4. **Correctness:** do parallel outputs match sequential results completely?
+5. **Baseline:** was `T1` measured on identical runtime, algorithm, and inputs?
+6. **Serial share:** profiled and mapped true serial steps?
+7. **Critical path:** what DAG span `D` or exclusive step sets the lower bound?
+8. **Load balance:** do partitions match true execution cost?
+9. **Task granularity:** does compute comfortably outweigh dispatch cost?
+10. **Pooling:** are thread/process pools reused rather than spawned per item?
+11. **IPC overhead:** how many bytes, messages, and serializations occur?
+12. **Synchronization:** hot locks, frequent barriers, or deadlock cycles?
+13. **Locality:** cache misses, false sharing, NUMA node, unnecessary copies?
+14. **Memory bandwidth:** approaching shared DRAM saturation?
+15. **Effective cores:** how many physical cores/quotas are genuinely available?
+16. **Nested parallelism:** are native libs spawning hidden threads?
+17. **Shared I/O:** are DBs, disks, or networks saturated?
+18. **Backpressure:** are queues and pending tasks bounded?
+19. **Fault tolerance:** do worker crashes/retries avoid drops and duplicates?
+20. **Timing boundaries:** awaited workers, merges, and cleanup before stopping timers?
+21. **Noise control:** accounted for warm-up, cache state, GC, frequency scaling?
+22. **Statistics:** enough repeats reporting median and percentiles/dispersion?
+23. **Consistent formulas:** speedup and efficiency computed from shared baseline and effective `N`?
+24. **Residuals:** separated broken assumptions from measured overheads?
+25. **Target phase:** focusing optimization on high-share phases or critical paths?
+26. **Costs:** RAM, machines, and operational complexity justified?
+27. **SLOs:** did p95/p99 latency, error rate, and deadlines improve?
+28. **Simpler wins:** can algorithm or data-structure improvements beat scaling?
+29. **Wide sweep:** tested large enough `N` to observe knees and slowdowns?
+30. **Honest reporting:** documented assumptions, limits, and unproven claims?
 
-### Bảng ghi nhớ ngắn
+### Quick Reference Table
 
-| Khái niệm | Công thức/ý nghĩa |
+| Concept | Formula / Meaning |
 | --- | --- |
-| Speedup | `S(N)=T1/TN` |
-| Parallel efficiency | `E(N)=S(N)/N` |
-| Amdahl | `S_A(N)=1/[s+(1−s)/N]` |
-| Giới hạn Amdahl | `S_max=1/s` nếu `s>0` |
-| Amdahl có overhead | `T_N=sT1+(1−s)T1/N+O(N)` trong mô hình đã nêu |
-| Đảo Amdahl | `s=(N/S−1)/(N−1)` nếu `N>1` |
-| Work–span | `T_P≥max(W/P,D)` |
-| Giới hạn DAG | `S_P≤min(P,W/D)` |
-| Gustafson | `S_G(N)=N−s'(N−1)` theo bài toán mở rộng |
-| Tối ưu một pha | `S=1/[(1−p)+p/k]` |
-| Little's Law | `L=λW` trong hệ ổn định |
+| Speedup | `S(N) = T1 / TN` |
+| Parallel efficiency | `E(N) = S(N) / N` |
+| Amdahl's law | `S_A(N) = 1 / [s + (1 - s)/N]` |
+| Amdahl asymptote | `S_max = 1 / s` (for `s > 0`) |
+| Amdahl with overhead | `T_N = sT1 + (1 - s)T1/N + O(N)` in stated model |
+| Inverted Amdahl | `s = (N/S - 1)/(N - 1)` for `N > 1` |
+| Work–span bound | `T_P ≥ max(W/P, D)` |
+| DAG speedup bound | `S_P ≤ min(P, W/D)` |
+| Gustafson's law | `S_G(N) = N - s'(N - 1)` for scaled problems |
+| Single-phase speedup | `S = 1 / [(1 - p) + p/k]` |
+| Little's Law | `L = λW` in steady state |
 
-## 39. Kết luận
+## 39. Conclusion
 
-**Song song hóa không đồng nghĩa nhân thời gian chạy với 1/N.** Khi một chương trình có phần tuần tự, định luật Amdahl cho thấy tăng tốc lý tưởng của bài toán cố định bị giới hạn bởi:
+**Parallelizing does not automatically multiply runtime by `1/N`.** Whenever programs contain serial portions, Amdahl's law limits ideal fixed-workload speedup to:
 
 \[
 \boxed{S_A(N)=\frac{1}{s+\frac{1-s}{N}}},
@@ -2012,8 +2012,8 @@ Trước khi kết luận nên bổ sung worker, hãy kiểm:
 \lim_{N\to\infty}S_A(N)=\frac{1}{s}\quad(s>0).
 \]
 
-Tuy nhiên, **đường găng, chi phí tạo tác vụ, giao tiếp, khóa/barrier, mất cân bằng, cache, NUMA, băng thông bộ nhớ và I/O** có thể làm tốc độ thực thấp hơn mô hình, thậm chí chạy chậm đi khi tăng worker. Một số cải tiến về cache hoặc thuật toán có thể tạo quan sát vượt mô hình Amdahl đơn giản; khi đó phải xem lại **giả thiết và cách đo**, không suy ra “phần tuần tự âm”.
+Moreover, **critical paths, task creation, communication, locks/barriers, imbalance, caches, NUMA, memory bandwidth, and shared I/O** pull real speedups lower—and can even trigger slowdowns as workers grow. Cache or algorithmic changes can exceed naive predictions; when that happens, revisit **assumptions and measurement integrity** rather than claiming "negative serial code."
 
-Quy trình hiệu quả là **xác định mục tiêu và công việc cố định, đo baseline, tìm phần tuần tự/đường găng, chia dữ liệu hợp lý, giảm số điểm phối hợp, dùng worker vừa đủ, bảo toàn tính đúng và đo end-to-end**. Với workload lớn có thể mở rộng theo số máy, phân biệt strong scaling/Amdahl với weak scaling/Gustafson; với dịch vụ trực tuyến, phải đặt throughput cạnh **latency, error rate và giới hạn tài nguyên**.
+An effective methodology **defines clear goals and fixed workloads, measures baselines, identifies serial bottlenecks and critical paths, partitions data thoughtfully, minimizes coordination points, sizes workers empirically, protects correctness, and measures end-to-end**. For scalable batch sizes, distinguish Amdahl's strong scaling from Gustafson's weak scaling; for live services, weigh throughput alongside **latency, error rates, and resource bounds**.
 
-Trong nền tảng học tập, từ bài toán chấm hàng nghìn lượt nộp đến API truy cập cơ sở dữ liệu, tư duy Amdahl giúp trả lời câu hỏi quan trọng hơn “thêm bao nhiêu worker?”: **phần công việc nào đang thật sự quyết định thời gian hoàn thành, và thiết kế nào giảm được phần đó mà không đánh đổi tính đúng, độ tin cậy hoặc tài nguyên một cách vô ích?**
+Across a learning platform—from batch grading thousands of submissions to serving DB-backed APIs—Amdahl thinking answers a deeper question than "how many workers should I add?": **which portion of work actually dictates completion time, and what architecture shrinks it without needlessly sacrificing correctness, reliability, or resources?**

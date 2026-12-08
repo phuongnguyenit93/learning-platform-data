@@ -1,103 +1,103 @@
-# Kiểm tra điểm trong đa giác và xử lý điểm trên biên
+# Point-in-Polygon Test and Boundary Point Handling
 
-**Kiểm tra điểm trong đa giác (point-in-polygon, PIP)** là bài toán quyết định một điểm truy vấn Q nằm **bên trong**, **bên ngoài**, hay **trên biên** của một đa giác. Một lời giải chỉ trả true/false dễ bỏ sót tình huống quan trọng nhất: điểm nằm đúng trên một cạnh hoặc trùng một đỉnh. Đặc biệt, thuật toán đếm tia cắt cạnh có thể sai tại các đỉnh nếu đếm hai lần, còn phép tính hình học bằng số nguyên có thể tràn số trước khi người lập trình nhận ra.
+The **point-in-polygon (PIP)** test is the problem of deciding whether a query point Q lies **inside**, **outside**, or **on the boundary** of a polygon. A solution returning only true/false easily misses the trickiest case: a point lying directly on an edge or coinciding with a vertex. In particular, ray-casting algorithms can fail at vertices if edges are double-counted, and integer geometric calculations can overflow before the programmer notices.
 
-Bài thuộc nhóm **Hình học tính toán** của Computer Science Algorithms. Ta sẽ xây một lời giải chính xác cho **đa giác đơn** (simple polygon), dùng tọa độ nguyên và ba trạng thái `INSIDE`, `OUTSIDE`, `BOUNDARY`. Trọng tâm là phép **định hướng** bằng tích có hướng, kiểm tra **điểm trên đoạn thẳng**, hai quy tắc **ray casting / even–odd** và **winding number**, cách xử lý cạnh ngang và đỉnh bằng khoảng **nửa mở**, lỗ của miền đa giác, chính sách biên đóng/mở, chứng minh, độ phức tạp, Java 17+ chạy độc lập và phép kiểm thử bằng oracle hình học.
+This lesson belongs to the **Computational Geometry** section of Computer Science Algorithms. We build an exact solution for **simple polygons** using integer coordinates and three states: `INSIDE`, `OUTSIDE`, `BOUNDARY`. The focus is on **orientation** via cross product, **point-on-segment** checks, the **ray casting / even–odd** and **winding number** rules, handling horizontal edges and vertices via **half-open** intervals, polygons with holes, closed/open boundary policies, correctness proofs, complexity, standalone Java 17+, and verification against geometric oracles.
 
-## 1. Phát biểu bài toán và hợp đồng đầu ra
+## 1. Problem Statement and Output Contract
 
-Cho một đa giác được mô tả bằng dãy đỉnh theo thứ tự đi dọc đường biên:
+Given a polygon described by a sequence of vertices ordered around its boundary:
 
-`P=(V₀,V₁,…,V_(n−1))`, với n≥3.
+`P=(V₀,V₁,…,V_(n−1))`, with n≥3.
 
-Cạnh thứ i nối:
+The i-th edge connects:
 
 `Eᵢ=[Vᵢ,V_((i+1) mod n)]`.
 
-Cạnh từ đỉnh cuối quay về đỉnh đầu được **hiểu ngầm**, nên không bắt buộc lặp lại V₀ ở cuối danh sách. Chương trình minh họa chấp nhận cả dạng khép kín lặp V₀ đúng **một lần** ở cuối và loại bản sao cuối trước khi xử lý.
+The closing edge from the last vertex back to the first is **implicit**, so repeating V₀ at the end of the list is not required. The demo program accepts a closed form repeating V₀ **once** at the end and strips the trailing duplicate before processing.
 
-Cho điểm `Q=(x,y)`, yêu cầu trả:
+Given a point `Q=(x,y)`, return:
 
-| Trạng thái | Ý nghĩa | Ví dụ với hình chữ nhật `[0,8]×[0,6]` |
+| State | Meaning | Example for rectangle `[0,8]×[0,6]` |
 | --- | --- | --- |
-| `INSIDE` | Q nằm trong miền trong, **không nằm trên biên** | (3,2) |
-| `OUTSIDE` | Q ở miền ngoài, **không nằm trên biên** | (9,2) |
-| `BOUNDARY` | Q nằm trên ít nhất một cạnh kín hoặc trùng đỉnh | (8,3), (0,0) |
+| `INSIDE` | Q lies in the interior, **not on the boundary** | (3,2) |
+| `OUTSIDE` | Q lies in the exterior, **not on the boundary** | (9,2) |
+| `BOUNDARY` | Q lies on at least one closed edge or coincides with a vertex | (8,3), (0,0) |
 
-Phải làm rõ ràng khi bài toán cuối cùng muốn kết quả kiểu boolean:
+Clarify the policy when the final problem requires a boolean result:
 
-- **Bao gồm biên (closed polygon):** `containsInclusive(Q) = (location != OUTSIDE)`.
-- **Loại biên (open interior):** `containsStrict(Q) = (location == INSIDE)`.
+- **Include boundary (closed polygon):** `containsInclusive(Q) = (location != OUTSIDE)`.
+- **Exclude boundary (open interior):** `containsStrict(Q) = (location == INSIDE)`.
 
-Cả hai đều có thể đúng tùy đề. Trả **ba trạng thái trước**, sau đó chuyển thành boolean theo yêu cầu là cách giảm nhầm lẫn.
+Both can be right depending on the specification. Returning the **three-way state first** and then mapping to boolean reduces confusion.
 
-### Giả thiết về đa giác
+### Assumptions About the Polygon
 
-Phần giải thích và mã Java coi đường biên là một **đa giác đơn không tự cắt**, tức các cạnh chỉ gặp nhau ở các đỉnh liên tiếp và tạo một đường kín hợp lệ. Đa giác có thể **lồi**, **lõm**, có cạnh ngang/dọc, và được liệt kê theo **chiều kim đồng hồ (CW)** hay **ngược chiều kim đồng hồ (CCW)**.
+The explanation and Java code assume the boundary is a **non-self-intersecting simple polygon**, meaning edges meet only at consecutive vertices to form a valid closed loop. The polygon may be **convex**, **concave**, have horizontal/vertical edges, and be listed **clockwise (CW)** or **counterclockwise (CCW)**.
 
-Đa giác **tự cắt** như hình nơ, hoặc một đa giác có **nhiều vòng và lỗ**, cần thêm quy tắc miền bên trong. Even–odd và winding có thể cho kết quả khác nhau trên đường tự cắt. Mã minh họa kiểm tra số đỉnh, cạnh độ dài 0 và diện tích có hướng khác 0, nhưng **không làm phép kiểm tra mọi cặp cạnh giao nhau**: tính đơn của đa giác vẫn là **điều kiện đầu vào**.
+**Self-intersecting** polygons like bow-ties, or polygons with **multiple rings and holes**, require additional interior definitions. Even–odd and winding rules can disagree on self-intersecting loops. The demo checks vertex count, zero-length edges, and nonzero signed area, but **does not check all edge pairs for intersection**: polygon simplicity remains an **input precondition**.
 
-### Tọa độ và độ chính xác
+### Coordinates and Precision
 
-Phiên bản chính dùng **tọa độ nguyên 64 bit (`long`)**. Phép định hướng có thể vượt 64 bit ngay cả khi tất cả tọa độ đầu vào hợp lệ, nên Java dùng **`BigInteger`** để không tràn phép trừ hay tích có hướng. Bài cũng phân biệt cách xử lý dữ liệu số thực bằng epsilon ở phần sau.
+The primary implementation uses **64-bit integer (`long`) coordinates**. Orientation determinants can overflow 64 bits even when all input coordinates are valid, so Java uses **`BigInteger`** to prevent overflow in subtractions or cross products. Handling floating-point data with epsilon is discussed later.
 
-## 2. Bước bắt buộc trước khi đếm tia: kiểm tra trên đoạn
+## 2. Mandatory Step Before Ray Casting: On-Segment Check
 
-Cho đoạn AB với:
+Given segment AB with:
 
 `A=(aₓ,aᵧ)`, `B=(bₓ,bᵧ)`,
 
-và điểm `Q=(qₓ,qᵧ)`.
+and point `Q=(qₓ,qᵧ)`.
 
-Tích có hướng của vectơ AB và AQ là:
+The cross product of vectors AB and AQ is:
 
 `cross(A,B,Q)=(bₓ−aₓ)(qᵧ−aᵧ)−(bᵧ−aᵧ)(qₓ−aₓ)`.
 
-Ý nghĩa:
+Meaning:
 
-- `cross>0`: Q nằm bên **trái** hướng A→B.
-- `cross<0`: Q nằm bên **phải** hướng A→B.
-- `cross=0`: A, B, Q **thẳng hàng**.
+- `cross>0`: Q lies to the **left** of direction A→B.
+- `cross<0`: Q lies to the **right** of direction A→B.
+- `cross=0`: A, B, Q are **collinear**.
 
-**Thẳng hàng chưa đồng nghĩa Q nằm trên đoạn.** Với A=(0,0), B=(4,0), Q=(7,0), cross=0 nhưng Q nằm ngoài đoạn AB.
+**Collinear does not mean Q lies on the segment.** With A=(0,0), B=(4,0), Q=(7,0), cross=0, yet Q lies outside segment AB.
 
-Điều kiện **đủ và cần** cho Q nằm trên **đoạn kín** AB:
+The **necessary and sufficient** condition for Q to lie on **closed segment** AB:
 
 `cross(A,B,Q)=0`,
 
-và:
+and:
 
 `min(aₓ,bₓ)≤qₓ≤max(aₓ,bₓ)`,
 
 `min(aᵧ,bᵧ)≤qᵧ≤max(aᵧ,bᵧ)`.
 
-Đối với cạnh ngang/dọc, công thức này vẫn dùng được; với Q trùng A hoặc B, cũng trả true. Chương trình **kiểm tra onSegment trước khi đếm tia**, tránh phải tranh luận một tia đi qua đúng đỉnh sẽ tính bên trong hay ngoài.
+This works for horizontal and vertical edges as well, and returns true when Q coincides with A or B. The program **runs `onSegment` before ray casting**, avoiding ambiguity over whether a ray passing through a vertex counts as inside or outside.
 
-### Ví dụ về đoạn thẳng
+### Segment Examples
 
-Cho A=(0,0), B=(8,0):
+Given A=(0,0), B=(8,0):
 
-| Q | Cross | Trong hộp bao? | Kết luận |
+| Q | Cross | Inside bounding box? | Conclusion |
 | --- | ---: | --- | --- |
-| (3,0) | 0 | Có | Trên đoạn |
-| (0,0) | 0 | Có | Trùng đỉnh |
-| (8,0) | 0 | Có | Trùng đỉnh |
-| (9,0) | 0 | Không | Ngoài đoạn |
-| (3,1) | 8 | Có về x nhưng khác y | Không nằm trên đoạn |
+| (3,0) | 0 | Yes | On segment |
+| (0,0) | 0 | Yes | Coincides with vertex |
+| (8,0) | 0 | Yes | Coincides with vertex |
+| (9,0) | 0 | No | Outside segment |
+| (3,1) | 8 | Yes in x, differs in y | Not on segment |
 
-### Vì sao dùng BigInteger thay vì nhân long?
+### Why Use BigInteger Instead of long Multiplication?
 
-Nếu tọa độ là `long`, phép `b.x - a.x` có thể tràn ngay từ bước trừ: ví dụ `Long.MAX_VALUE - Long.MIN_VALUE` không nằm trong `long`. Kể cả khi hiệu không tràn, tích hai hiệu cũng có thể vượt 64 bit.
+If coordinates are `long`, `b.x - a.x` can overflow at subtraction: e.g., `Long.MAX_VALUE - Long.MIN_VALUE` does not fit in `long`. Even when differences fit, the product of two differences can exceed 64 bits.
 
-**Sai:**
+**Wrong:**
 
 ~~~java
-long dx = b.x() - a.x(); // Có thể tràn trước bước nhân.
+long dx = b.x() - a.x(); // Can overflow before multiplication.
 long cross = dx * (q.y() - a.y())
         - (b.y() - a.y()) * (q.x() - a.x());
 ~~~
 
-**Đúng cho toàn bộ miền tọa độ long:**
+**Correct across the entire `long` coordinate range:**
 
 ~~~java
 BigInteger dx = BigInteger.valueOf(b.x())
@@ -112,63 +112,63 @@ BigInteger qy = BigInteger.valueOf(q.y())
 BigInteger cross = dx.multiply(qy).subtract(dy.multiply(qx));
 ~~~
 
-Đây là **mảnh mã minh họa**, cần `import java.math.BigInteger` và các điểm được định nghĩa; chương trình đầy đủ ở mục 12 sử dụng phương pháp này. Không gọi `Math.abs(cross)` trên một `long` đã bị tràn rồi mong sửa được kết quả.
+This is an **illustrative snippet**, assuming `import java.math.BigInteger` and defined points; the full program in Section 12 uses this approach. Do not call `Math.abs(cross)` on an already-overflowed `long` expecting to fix the value.
 
-## 3. Phương pháp 1: tia ngang và quy tắc chẵn–lẻ
+## 3. Method 1: Horizontal Ray and the Even–Odd Rule
 
-**Ray casting (even–odd rule)**: từ Q, phát một tia ngang sang **phải vô hạn**. Đếm số lần tia **cắt đường biên** của đa giác.
+**Ray casting (even–odd rule)**: from Q, cast a horizontal ray infinitely to the **right**. Count how many times the ray **crosses the polygon boundary**.
 
-- Nếu số lần cắt **lẻ**: Q ở trong.
-- Nếu **chẵn**: Q ở ngoài.
-- Nếu Q nằm trực tiếp **trên biên**: trả `BOUNDARY`, không sử dụng tính chẵn/lẻ.
+- If the crossing count is **odd**: Q is inside.
+- If **even**: Q is outside.
+- If Q lies directly **on the boundary**: return `BOUNDARY`, without using parity.
 
-Lý do trực giác: bắt đầu rất xa ngoài đa giác, mỗi lần vượt qua biên của đa giác đơn sẽ chuyển giữa ngoài và trong. Khi quét từ Q sang phải, một số lần cắt lẻ nghĩa là đang ở phía trong; chẵn nghĩa là phía ngoài.
+Intuition: starting far outside the polygon, each boundary crossing of a simple polygon toggles between outside and inside. Scanning rightward from Q, an odd crossing count means Q started inside; an even count means Q started outside.
 
-### Một ví dụ hình chữ nhật
+### A Rectangle Example
 
 ~~~text
 (0,6) +----------------------+ (8,6)
       |                      |
-      |       Q(3,2) *------>+---------- tia sang phải
+      |       Q(3,2) *------>+---------- ray to the right
       |                      |
 (0,0) +----------------------+ (8,0)
 ~~~
 
-Q=(3,2) có đúng một giao điểm tia sang phải với cạnh x=8 ⇒ `INSIDE`. Q=(9,2) ở bên phải hình chữ nhật: tia không cắt cạnh nào ⇒ `OUTSIDE`.
+Q=(3,2) has exactly one rightward ray crossing with edge x=8 ⇒ `INSIDE`. Q=(9,2) is to the right of the rectangle: the ray crosses zero edges ⇒ `OUTSIDE`.
 
-**Rắc rối:** tia có thể đi qua **đỉnh**, một cạnh có thể nằm **ngang theo đúng tia**, và giao điểm có thể nằm bên **trái Q**. Thuật toán đúng phải loại bỏ những tình huống đếm trùng hoặc sai hướng đó.
+**Complications:** the ray can pass through a **vertex**, an edge can lie **horizontally along the ray**, and a line crossing can lie to the **left of Q**. A correct algorithm must avoid double-counting or counting crossings in the wrong direction.
 
-## 4. Quy tắc khoảng nửa mở tránh đếm hai lần tại đỉnh
+## 4. Half-Open Interval Rule to Avoid Vertex Double-Counting
 
-Xét cạnh AB. Ta chỉ coi cạnh là ứng viên cắt tia khi cao độ của Q nằm trong một khoảng **nửa mở** giữa hai đầu cạnh:
+Consider edge AB. We treat the edge as a candidate ray crossing only when Q's y-coordinate lies in a **half-open** interval between the edge's two endpoints:
 
-- **Cạnh đi lên:** `aᵧ≤qᵧ<bᵧ`.
-- **Cạnh đi xuống:** `bᵧ≤qᵧ<aᵧ`.
+- **Upward edge:** `aᵧ≤qᵧ<bᵧ`.
+- **Downward edge:** `bᵧ≤qᵧ<aᵧ`.
 
-Nói chung:
+In general:
 
 `min(aᵧ,bᵧ)≤qᵧ<max(aᵧ,bᵧ)`.
 
-Nhờ **đầu dưới được tính, đầu trên không tính**, một đỉnh chung không bị đếm hai lần chỉ vì hai cạnh kề nhau cùng chạm tia tại đúng cao độ của đỉnh. Đối với cạnh ngang, min=max nên không có y nào thỏa bất đẳng thức; cạnh ngang **không được dùng để thay đổi parity**, nhưng **vẫn phải kiểm tra BOUNDARY trước**.
+Because **the lower endpoint is included and the upper endpoint is excluded**, a shared vertex is never counted twice when two adjacent edges meet at the ray's height. For a horizontal edge, min=max, so no y satisfies the inequality; horizontal edges **never flip parity**, though they **are still checked for BOUNDARY first**.
 
-### Kiểm tra giao điểm ở bên phải mà không tính số thực
+### Checking If the Crossing Is to the Right Without Floating Point
 
-Nếu cạnh cắt đường ngang y=qᵧ, tọa độ giao điểm lý thuyết là:
+If the edge crosses the horizontal line y=qᵧ, the theoretical crossing x-coordinate is:
 
 `x_intersection = aₓ + (qᵧ−aᵧ)(bₓ−aₓ)/(bᵧ−aᵧ)`.
 
-Về mặt ý tưởng, ta muốn đếm khi `x_intersection>qₓ`.
+Conceptually, we want to count a crossing when `x_intersection>qₓ`.
 
-Thay vì chia số thực hoặc làm tròn giao điểm, dùng **dấu của cross**:
+Instead of floating-point division or rounding, use the **sign of cross**:
 
-- Nếu cạnh **đi lên**, giao điểm ở **bên phải Q** khi `cross(A,B,Q)>0`.
-- Nếu cạnh **đi xuống**, giao điểm ở **bên phải Q** khi `cross(A,B,Q)<0`.
+- If the edge is **upward**, the crossing is to the **right of Q** when `cross(A,B,Q)>0`.
+- If the edge is **downward**, the crossing is to the **right of Q** when `cross(A,B,Q)<0`.
 
-Có thể kiểm chứng bằng ví dụ cạnh dọc đi lên A=(8,0), B=(8,6), Q=(3,2): `cross=6·(3−8)` theo dạng vectơ, cụ thể `cross=(0)(2)−(6)(−5)=30>0`, và giao điểm x=8 ở bên phải 3. Nếu đảo hướng cạnh, cross đổi dấu và điều kiện tương ứng cũng đảo.
+You can verify this with upward vertical edge A=(8,0), B=(8,6), Q=(3,2): vector cross gives `(0)(2)−(6)(−5)=30>0`, and the crossing x=8 is indeed to the right of 3. Reversing the edge direction flips cross and flips the corresponding condition.
 
-**Nếu cross=0 và Q thuộc phạm vi y của cạnh**, Q nằm trên đường thẳng cạnh và, vì qᵧ nằm giữa hai đầu, Q nằm trên **đoạn**: hàm `onSegment` đã trả `BOUNDARY` trước đó. Vì vậy bước đổi parity chỉ cần các dấu nghiêm ngặt >0 hoặc <0.
+**If cross=0 and Q is within the edge's y-range**, Q lies on the edge's line and, because qᵧ lies between its endpoints, Q lies on the **segment**: `onSegment` already returned `BOUNDARY` earlier. Thus the parity-toggle step only needs strict inequalities >0 or <0.
 
-### Giả mã even–odd đúng biên
+### Boundary-Exact Even–Odd Pseudocode
 
 ~~~text
 LOCATE_EVEN_ODD(P, Q):
@@ -188,63 +188,63 @@ LOCATE_EVEN_ODD(P, Q):
     return INSIDE if parity == 1 else OUTSIDE
 ~~~
 
-Ở đây `XOR 1` đảo 0→1 hoặc 1→0. Không cần lưu tổng số giao điểm nếu chỉ cần tính chẵn/lẻ.
+Here `XOR 1` toggles 0→1 and 1→0. There is no need to store the total crossing count if only parity is required.
 
-**Điểm quan trọng:** không kiểm tra `Q.x≤x_intersection` bằng double, vì Q chính xác trên đường biên đã được xử lý trước. Ở phần parity, ta chỉ đếm **giao điểm thật sự ở bên phải** bằng dấu nguyên chính xác.
+**Key detail:** do not check `Q.x≤x_intersection` in double, since Q directly on the boundary was already handled. In the parity step, we only count **crossings strictly to the right** using exact integer signs.
 
-## 5. Vì sao cạnh ngang và đỉnh làm lời giải ngây thơ sai?
+## 5. Why Horizontal Edges and Vertices Break Naive Solutions
 
-### 5.1. Cạnh nằm ngang trên tia
+### 5.1. Horizontal Edge Lying on the Ray
 
-Cho hình chữ nhật có cạnh đáy y=0 và Q=(3,0). Nếu code đếm “đường ngang trùng cạnh” như nhiều giao điểm hoặc bỏ qua không kiểm tra biên, kết quả có thể thất thường.
+Consider a rectangle with bottom edge y=0 and Q=(3,0). If code counts a "horizontal edge overlapping the ray" as multiple crossings or skips boundary checking, results become erratic.
 
-Cách đúng:
+Correct approach:
 
-1. Kiểm tra Q có nằm trên cạnh đáy không: có ⇒ `BOUNDARY`.
-2. **Không cần** đưa Q vào bước đếm tia nữa.
-3. Với Q ở y=0 nhưng **ngoài** đoạn đáy, `onSegment` false; cạnh ngang không tham gia parity, hai cạnh đứng vẫn được đếm theo quy tắc nửa mở.
+1. Check if Q lies on the bottom edge: if yes ⇒ `BOUNDARY`.
+2. **Do not** feed Q into the ray-counting step afterward.
+3. For Q at y=0 **outside** the bottom segment, `onSegment` is false; the horizontal edge does not affect parity, and the two vertical edges are handled consistently by the half-open rule.
 
-### 5.2. Tia đi qua một đỉnh
+### 5.2. Ray Passing Through a Vertex
 
-Khi tia có cùng y với một đỉnh, hai cạnh kề nhau có thể cùng được xét nếu dùng điều kiện `minY≤qY≤maxY` ở cả hai phía. Khoảng **nửa mở** bảo đảm quy tắc thống nhất tại mọi đỉnh.
+When the ray shares the same y as a vertex, both adjacent edges would be considered if a closed `minY≤qY≤maxY` check were used on both sides. The **half-open** interval guarantees a consistent rule at every vertex.
 
-Đếm không đúng tại đỉnh là nguyên nhân khiến nhiều cài đặt PIP cho điểm rất gần một đỉnh kết quả không ổn định.
+Miscounting at vertices is why many PIP implementations become unstable for points right at or near a vertex height.
 
-### 5.3. Điểm trùng đỉnh
+### 5.3. Query Coinciding with a Vertex
 
-Q=Vᵢ là **BOUNDARY** kể cả khi hai cạnh kề tạo góc lõm hay lồi. Không để phép ray casting tự quyết định trường hợp này; dùng `onSegment` ngay đầu mỗi cạnh.
+Q=Vᵢ is **BOUNDARY** whether the two adjacent edges form a concave or convex angle. Do not let ray casting decide this case; use `onSegment` at the start of each edge.
 
-### 5.4. Đỉnh lõm (reflex vertex)
+### 5.4. Reflex (Concave) Vertices
 
-Với đa giác chữ L:
+Consider an L-shaped polygon:
 
 ~~~text
 (0,6) +----+ (2,6)
       |    |
-      |    |    phần bị khoét là OUTSIDE
+      |    |    cutout region is OUTSIDE
 (0,2) |    +------------> (6,2)
       |                   |
 (0,0) +-------------------+ (6,0)
 ~~~
 
-Tập các đỉnh có thể viết:
+Its vertices can be listed as:
 
 `[(0,0),(6,0),(6,2),(2,2),(2,6),(0,6)]`.
 
-Điểm (4,4) nằm **trong hộp bao của toàn đa giác** nhưng **ngoài** hình chữ L. Điểm (2,2) đúng đỉnh lõm là `BOUNDARY`. Điểm (2,4) nằm trên cạnh dọc bên trong góc lõm, cũng là `BOUNDARY`.
+Point (4,4) lies **inside the overall polygon's bounding box** yet **outside** the L-shape. Point (2,2) right on the reflex vertex is `BOUNDARY`. Point (2,4) on the vertical edge of the notch is also `BOUNDARY`.
 
-Đây là phản ví dụ cho phương pháp chỉ kiểm tra **bounding box** của đa giác hoặc coi đa giác nào cũng lồi.
+This is a counterexample to approaches that check only the polygon's **bounding box** or assume every polygon is convex.
 
-## 6. Phương pháp 2: winding number (số vòng quay)
+## 6. Method 2: Winding Number
 
-Phương pháp **winding number** đếm các lần đường biên cắt đường ngang có hướng:
+The **winding number** method counts signed crossings of the boundary across the rightward horizontal ray:
 
-- Gặp cạnh đi lên có Q ở **bên trái** cạnh (`cross>0`): `winding++`.
-- Gặp cạnh đi xuống có Q ở **bên phải** cạnh (`cross<0`): `winding--`.
-- Điểm trên biên: trả `BOUNDARY` ngay.
-- Kết thúc: `winding≠0` ⇒ trong; `winding=0` ⇒ ngoài.
+- On an upward edge with Q to the **left** (`cross>0`): `winding++`.
+- On a downward edge with Q to the **right** (`cross<0`): `winding--`.
+- Point on boundary: return `BOUNDARY` immediately.
+- At the end: `winding≠0` ⇒ inside; `winding=0` ⇒ outside.
 
-Giả mã:
+Pseudocode:
 
 ~~~text
 LOCATE_WINDING(P, Q):
@@ -262,160 +262,160 @@ LOCATE_WINDING(P, Q):
     return INSIDE if winding != 0 else OUTSIDE
 ~~~
 
-Đối với **đa giác đơn**, inside/outside từ winding và even–odd **trùng nhau**, dù chiều liệt kê đỉnh có đảo CW↔CCW. Đổi chiều làm dấu winding đảo nhưng điều kiện `winding≠0` không đổi.
+For a **simple polygon**, inside/outside from winding and even–odd **agree**, even if vertex order is reversed between CW and CCW. Reversing direction negates the winding number, but `winding≠0` remains unchanged.
 
-Với **đường tự cắt**, hai quy tắc có thể khác:
+For **self-intersecting loops**, the two rules can differ:
 
-- Even–odd: vào ra theo số giao cắt modulo 2.
-- Nonzero winding: xem tổng số vòng có hướng khác 0.
+- Even–odd: inside/outside determined by crossing count modulo 2.
+- Nonzero winding: checks whether the total signed winding count is nonzero.
 
-Vì vậy nếu ứng dụng xử lý hình vẽ phức tạp có tự cắt, cần xác định **fill rule**. Mã bài này chỉ bảo đảm kết quả đồng nhất hai cách trên **đa giác đơn hợp lệ**.
+So if an application processes complex self-intersecting shapes, it must specify a **fill rule**. The code here guarantees agreement between both methods only on **valid simple polygons**.
 
-### So sánh hai cách
+### Comparing the Two Methods
 
-| Thuộc tính | Even–odd | Winding number |
+| Property | Even–odd | Winding number |
 | --- | --- | --- |
-| Ý tưởng | Đếm giao cắt chẵn/lẻ | Cộng/trừ theo hướng cạnh |
-| Cần định hướng cross | Có, để kiểm tra giao bên phải chính xác | Có, để biết phía và dấu |
-| Cần xử lý BOUNDARY riêng | Có | Có |
-| Với đa giác đơn | Đúng, độc lập chiều đỉnh | Đúng, độc lập chiều đỉnh khi dùng !=0 |
-| Với đường tự cắt | Quy tắc chẵn–lẻ | Quy tắc nonzero winding |
-| Độ phức tạp | O(n) | O(n) |
+| Core idea | Count crossings mod 2 | Add/subtract by edge direction |
+| Needs cross orientation | Yes, to test rightward crossings accurately | Yes, to determine side and sign |
+| Needs separate BOUNDARY handling | Yes | Yes |
+| On simple polygons | Exact, independent of vertex orientation | Exact, independent of vertex orientation when checking !=0 |
+| On self-intersecting loops | Even–odd fill rule | Nonzero winding rule |
+| Complexity | O(n) | O(n) |
 
-## 7. Chứng minh tính đúng cho đa giác đơn
+## 7. Correctness Proof for Simple Polygons
 
-Giả sử P là một đường đa giác đơn khép kín, Q không nằm trên biên và các phép định hướng được tính đúng.
+Assume P is a closed simple polygon, Q is not on the boundary, and orientations are computed accurately.
 
-**Bước 1: Kiểm tra biên có tính đầy đủ.** Mọi điểm trên biên nằm trên ít nhất một cạnh kín `[Vᵢ,V_(i+1)]`. Điều kiện `onSegment` gồm thẳng hàng và nằm trong hai khoảng tọa độ nên phát hiện đúng và đủ mọi điểm như vậy. Nếu Q thỏa, trả `BOUNDARY` trước mọi phép đếm tia.
+**Step 1: Boundary check is complete.** Every point on the boundary lies on at least one closed edge `[Vᵢ,V_(i+1)]`. `onSegment` checks both collinearity and coordinate intervals, so it detects all and only such points. If Q satisfies it, `BOUNDARY` is returned before any ray counting.
 
-**Bước 2: Khoảng nửa mở cho số giao cắt nhất quán.** Với một tia ngang không trùng cạnh của đa giác, giao ở phần trong cạnh được xét đúng một lần. Ở cao độ bằng đỉnh, quy tắc `minY≤qY<maxY` thống nhất chọn đầu dưới và không chọn đầu trên, loại sự đếm đôi do hai cạnh kề. Các cạnh nằm ngang không làm thay đổi parity nếu Q không trên biên.
+**Step 2: Half-open intervals give consistent crossing counts.** For a horizontal ray not overlapping any edge, crossings through edge interiors are counted once. At a vertex height, `minY≤qY<maxY` consistently selects the lower end and excludes the upper end, preventing double-counting across adjacent edges. Horizontal edges never alter parity when Q is not on the boundary.
 
-**Bước 3: Dấu cross xác định đúng phía của giao điểm.** Với cạnh không ngang thỏa điều kiện y, biểu thức cross là tích có hướng, và việc xét dấu theo hướng lên/xuống tương đương `x_intersection>q.x`; phép chia không cần thiết.
+**Step 3: Cross sign accurately identifies crossings to the right.** For non-horizontal edges satisfying the y condition, cross is the determinant, and checking its sign by upward/downward direction is equivalent to `x_intersection>q.x`, without needing division.
 
-**Bước 4: Chẵn/lẻ quyết định inside/outside.** Từ một điểm rất xa bên phải, trạng thái là OUTSIDE. Với đường kín đơn, mỗi lần qua một cạnh chuyển trạng thái ngoài↔trong. Sau số lần giao cắt lẻ ta ở trong, sau số chẵn ta ở ngoài. Do đó ray casting trả đúng `INSIDE` và `OUTSIDE`.
+**Step 4: Parity decides inside/outside.** Far to the right, a point is OUTSIDE. Across a simple closed curve, each boundary crossing toggles outside↔inside. After an odd number of crossings we are inside; after an even number we are outside. Hence ray casting returns `INSIDE` and `OUTSIDE` accurately.
 
-**Bước 5: Winding cũng đúng.** Khi xét các cạnh có hướng, tổng dấu các lần vượt đường ngang biểu diễn số vòng của đường biên quanh Q. Với đa giác đơn, điểm ngoài có winding 0, còn điểm trong có winding +1 hoặc −1 theo chiều đi quanh. Vì thế dùng `winding≠0` cho cùng kết quả với parity.
+**Step 5: Winding is also correct.** For directed edges, the signed sum of horizontal ray crossings represents the winding number of the boundary around Q. For a simple polygon, exterior points have winding 0, while interior points have winding +1 or −1 depending on traversal direction. Thus `winding≠0` produces the exact same classification as parity.
 
-**Kết luận:** với đa giác đơn hợp lệ và tọa độ nguyên, thuật toán trả đúng một trong ba trạng thái, kể cả cạnh ngang, đỉnh lõm và đảo chiều liệt kê đỉnh. Việc dùng BigInteger bảo đảm dấu cross không bị biến dạng bởi tràn số.
+**Conclusion:** for a valid simple polygon with integer coordinates, the algorithm returns the exact state among the three, including horizontal edges, reflex vertices, and reversed vertex orderings. Using BigInteger ensures cross signs cannot be corrupted by overflow.
 
-## 8. Hộp bao: tối ưu đúng vai trò, không phải thuật toán đầy đủ
+## 8. Bounding Box: Proper Optimization Role, Not a Full Algorithm
 
-Trước khi duyệt n cạnh, có thể lấy:
+Before scanning n edges, one can compute:
 
 `minX,maxX,minY,maxY`.
 
-Nếu:
+If:
 
-`q.x<minX`, `q.x>maxX`, `q.y<minY` hoặc `q.y>maxY`,
+`q.x<minX`, `q.x>maxX`, `q.y<minY`, or `q.y>maxY`,
 
-thì Q chắc chắn nằm **ngoài** đa giác. Đây là phép loại trừ nhanh O(1) sau tiền xử lý O(n).
+then Q is definitely **outside** the polygon. This is an O(1) fast-rejection check after O(n) preprocessing.
 
-Nhưng **điểm bên trong bounding box chưa chắc bên trong đa giác**, đặc biệt với đa giác lõm. Ví dụ Q=(4,4) của chữ L nằm trong hộp [0,6]×[0,6] nhưng OUTSIDE.
+However, **a point inside the bounding box is not necessarily inside the polygon**, especially for concave polygons. For example, Q=(4,4) of the L-shape lies inside box [0,6]×[0,6] yet is OUTSIDE.
 
-Nếu dùng tiền xử lý bounding box, vẫn cần bước `onSegment`/ray casting cho các điểm không bị loại. Có thể tích hợp bounding box vào đối tượng Polygon để cải thiện nhiều truy vấn ở xa, nhưng không thay đổi kết luận hình học cơ bản.
+If bounding-box preprocessing is used, `onSegment`/ray casting is still required for points not rejected. A Polygon object can cache its bounding box to speed up many distant queries without changing the core geometric logic.
 
-## 9. Đa giác có lỗ: phân loại thêm các vòng
+## 9. Polygons with Holes: Multi-Ring Classification
 
-Một đa giác có **lỗ** thường được mô tả bằng:
+A polygon with **holes** is typically represented by:
 
-- Một vòng ngoài (outer ring).
-- Không hoặc nhiều vòng lỗ (hole rings) nằm hẳn trong vòng ngoài.
-- Các vòng không tự cắt, không tiếp xúc/cắt nhau; lỗ không lồng nhau theo mô hình đơn giản của bài.
+- One outer ring.
+- Zero or more hole rings lying strictly inside the outer ring.
+- Non-self-intersecting rings that do not touch or cross each other; holes are non-nested in this lesson's simple model.
 
-Một cách xác định vị trí:
+One way to locate Q:
 
-1. Phân loại Q với **vòng ngoài**.
-2. Nếu OUTSIDE vòng ngoài ⇒ OUTSIDE miền.
-3. Nếu BOUNDARY vòng ngoài ⇒ BOUNDARY miền.
-4. Nếu INSIDE vòng ngoài, kiểm tra từng lỗ:
-   - Nếu BOUNDARY của lỗ ⇒ BOUNDARY của miền.
-   - Nếu INSIDE lỗ ⇒ OUTSIDE của miền (vì điểm nằm trong phần bị khoét).
-5. Nếu không vào lỗ nào ⇒ INSIDE.
+1. Classify Q against the **outer ring**.
+2. If OUTSIDE the outer ring ⇒ OUTSIDE the region.
+3. If BOUNDARY of the outer ring ⇒ BOUNDARY of the region.
+4. If INSIDE the outer ring, check each hole:
+   - If BOUNDARY of a hole ⇒ BOUNDARY of the region.
+   - If INSIDE a hole ⇒ OUTSIDE the region (since the point lies inside the cutout).
+5. If not in any hole ⇒ INSIDE.
 
-Ví dụ:
+Example:
 
 ~~~text
-Outer: hình vuông [0,12] x [0,12]
-Hole:  hình vuông [4,8] x [4,8]
+Outer: square [0,12] x [0,12]
+Hole:  square [4,8] x [4,8]
 
 Q=(2,2)   -> INSIDE
-Q=(6,6)   -> OUTSIDE (nằm trong lỗ)
-Q=(4,6)   -> BOUNDARY (cạnh lỗ)
-Q=(12,6)  -> BOUNDARY (cạnh ngoài)
+Q=(6,6)   -> OUTSIDE (inside hole)
+Q=(4,6)   -> BOUNDARY (hole edge)
+Q=(12,6)  -> BOUNDARY (outer edge)
 Q=(13,6)  -> OUTSIDE
 ~~~
 
-Trong mẫu này không bắt buộc vòng lỗ liệt kê ngược hướng với vòng ngoài, vì ta **trừ miền lỗ bằng logic riêng**. Trong các định dạng GIS hay phép tô theo quy tắc nonzero, hướng ring có thể mang ý nghĩa khác; phải theo chuẩn dữ liệu đã chọn.
+In this model, hole rings are not required to have opposite orientation to the outer ring, because we **subtract hole regions explicitly**. In GIS formats or nonzero fill rules, ring orientation can carry semantic meaning; always follow the chosen data standard.
 
-Đoạn Java `locateWithHoles` triển khai mô hình trên, **không** xác minh các vòng lỗ có hợp lệ, lồng nhau hay giao nhau. Nếu dữ liệu không thỏa cấu hình các lỗ rời nhau trong outer, kết quả không phải lời giải tổng quát cho đa giác tự cắt/nhiều miền.
+The Java method `locateWithHoles` implements the model above and **does not** validate whether hole rings are valid, nested, or intersecting. If inputs violate the disjoint-holes-inside-outer structure, this is not a general multi-region/self-intersecting solver.
 
-## 10. Đa giác lồi và cách tối ưu truy vấn
+## 10. Convex Polygons and Query Optimization
 
-Đa giác **lồi** có tính chất đường nối hai điểm bất kỳ trong miền vẫn nằm trọn trong miền. Với đa giác lồi được liệt kê nhất quán CW/CCW, có thể kiểm tra các nửa mặt phẳng bằng dấu cross:
+A **convex** polygon has the property that the segment connecting any two points in the region lies entirely inside the region. For a convex polygon listed consistently CW or CCW, half-plane checks can use cross signs:
 
-- Với CCW, một điểm nằm trong hoặc trên biên nếu nó **không ở bên phải bất kỳ cạnh định hướng nào**.
-- Với CW, đảo dấu.
-- Phải tách riêng điểm trên **đoạn cạnh thực**, không chỉ trên đường thẳng kéo dài.
+- For CCW, a point lies inside or on the boundary if it is **not to the right of any directed edge**.
+- For CW, flip the sign.
+- Points on **actual edge segments** must still be separated from points on extended lines.
 
-Duyệt mọi cạnh vẫn O(n). Nếu đa giác lồi có đỉnh theo thứ tự và có nhiều truy vấn, có thể dùng **binary search góc quạt** từ một đỉnh cố định để đạt O(log n) sau tiền xử lý phù hợp. Cách đó đòi xử lý đúng ranh giới, đoạn đầu/cuối của quạt và thứ tự hướng.
+Scanning all edges is still O(n). If a convex polygon's vertices are ordered and there are many queries, **binary search over fan sectors** from one fixed vertex achieves O(log n) per query after preprocessing. That approach requires careful handling of boundary checks, the first/last fan edges, and winding direction.
 
-**Không áp dụng phép kiểm cùng một phía cho đa giác lõm**: ở chữ L, một điểm INSIDE có thể nằm “bên phải” một số đường kéo dài của cạnh, dù không nằm ngoài hình. Ray casting và winding xử lý được cả đa giác lõm.
+**Do not apply the same-side half-plane check to concave polygons**: in the L-shape, an INSIDE point can lie "to the right" of some extended edge lines while still inside the shape. Ray casting and winding handle concave polygons properly.
 
-## 11. Độ phức tạp, hệ tọa độ và độ ổn định số học
+## 11. Complexity, Coordinate Systems, and Numerical Stability
 
-### Phức tạp theo số cạnh
+### Edge-Count Complexity
 
-Với đa giác n cạnh:
+For an n-edge polygon:
 
-- Phân loại even–odd: **O(n)** phép kiểm cạnh, O(1) biến đếm.
-- Phân loại winding: **O(n)** phép kiểm cạnh, O(1) biến đếm.
-- Nếu lưu `List<Point>` của polygon: **O(n)** để lưu hình.
-- Với h lỗ có tổng e cạnh và một outer n cạnh: **O(n+e)** cho một truy vấn trong trường hợp xấu.
+- Even–odd classification: **O(n)** edge checks, O(1) counter.
+- Winding classification: **O(n)** edge checks, O(1) counter.
+- Storing `List<Point>` for the polygon: **O(n)** space.
+- With h holes totaling e edges and an n-edge outer ring: **O(n+e)** per query in the worst case.
 
-Trong Java, `BigInteger` tạo một số đối tượng tạm để tính định hướng chính xác. Vì input là `long` 64 bit, hiệu tọa độ và cross có số bit bị chặn bởi hằng số (không phải số bit tùy ý không giới hạn), nên trong mô hình độ rộng cố định, mỗi định hướng có chi phí bị chặn. Nếu mở rộng sang tọa độ BigInteger độ dài tùy ý, phải tính thêm **độ phức tạp số học theo số bit**, không thể luôn gọi phép nhân là O(1).
+In Java, `BigInteger` allocates temporary objects for exact orientation. Because inputs are 64-bit `long`, coordinate differences and cross values have bit lengths bounded by a constant (not arbitrary unbounded bits), so in a fixed-width model each orientation has bounded cost. When extending to arbitrary-length BigInteger coordinates, **bit complexity** must be factored in rather than treating multiplication as O(1).
 
-### Khi có nhiều điểm truy vấn
+### Many Query Points
 
-Nếu có q điểm, cách quét n cạnh cho mỗi điểm mất O(qn). Có thể:
+With q query points, scanning n edges per query takes O(qn). Options include:
 
-- Tiền xử lý bounding box để loại nhanh nhiều điểm ở xa.
-- Dùng cấu trúc không gian (grid, spatial index, R-tree, trapezoidal decomposition/point-location structures) tùy dữ liệu và số truy vấn.
-- Nếu đa giác luôn lồi, cân nhắc tìm theo quạt O(log n).
+- Bounding-box preprocessing to reject distant points quickly.
+- Spatial data structures (grid, spatial index, R-tree, trapezoidal decomposition / point-location structures) depending on data and query count.
+- If the polygon is always convex, O(log n) fan binary search.
 
-Các cấu trúc tăng tốc phải giữ nguyên chính sách BOUNDARY. Không thể bỏ kiểm tra cạnh vì “điểm có vẻ gần/xa” nếu đề đòi chính xác tuyệt đối.
+Acceleration structures must preserve the exact BOUNDARY policy. Never skip edge checks because a point "looks close/far" when exactness is required.
 
-### Tọa độ số thực và epsilon
+### Floating-Point Coordinates and Epsilon
 
-Nếu dữ liệu đến từ tọa độ GPS, CAD hoặc phép giao đường thẳng, tọa độ có thể là số thực. Một phép tính cross bằng `double` có thể chịu sai số làm tròn. Khi đó cần quy định:
+If coordinates come from GPS, CAD, or line intersections, they may be floating-point numbers. Computing cross in `double` can suffer rounding errors. You must clarify:
 
-- Đang kiểm tra **trùng đúng về mặt toán học** hay **gần biên trong một khoảng dung sai**?
-- Epsilon có đơn vị gì (tọa độ, khoảng cách đến đoạn, hay đại lượng cross có đơn vị bình phương)?
-- Dung sai có phụ thuộc độ lớn tọa độ và độ dài cạnh không?
-- Có cần phép định hướng **adaptive/exact predicate** thay vì `double`?
+- Are we checking **exact mathematical coincidence** or **near-boundary within a tolerance**?
+- What are the units of epsilon (coordinate units, distance to segment, or squared-unit cross product)?
+- Should tolerance depend on coordinate magnitude and edge length?
+- Are **adaptive/exact predicates** needed instead of `double`?
 
-**Sai lầm:** kiểm tra `Math.abs(cross)<=1e-9` cho mọi đoạn mà không chuẩn hóa theo độ dài cạnh. Cross có độ lớn tỉ lệ với chiều dài đoạn; cùng một khoảng cách hình học có thể tạo cross rất khác.
+**Mistake:** checking `Math.abs(cross)<=1e-9` for every edge without normalizing by edge length. Cross scales proportionally with edge length; the same geometric distance can produce vastly different cross magnitudes.
 
-Với điểm–đoạn số thực, cách thường dùng là khoảng cách Euclid từ Q tới đoạn AB, có hình chiếu chặn trong [0,1], rồi so với một **dung sai khoảng cách** do nghiệp vụ quy định. Với bài đếm tia, các phép định hướng gần suy biến cần quy tắc nhất quán, nếu không có thể xuất hiện nghịch lý ngay gần đỉnh.
+For floating-point point-to-segment checks, the standard approach computes Euclidean distance from Q to segment AB, clamping projection parameter t to [0,1], and compares against a domain-defined **distance tolerance**. For ray casting, near-degenerate orientations require consistent rules; otherwise inconsistencies appear right near vertices.
 
-Mã chính dùng **số nguyên chính xác**, vì vậy không áp epsilon và không đưa ra kết luận “gần biên” tùy tiện. Nếu tọa độ địa lý ở kinh/vĩ độ, phải cân nhắc **mặt cầu, đường kinh tuyến, phép chiếu, cực, đường đổi ngày**; áp đa giác phẳng trực tiếp có thể không đúng mô hình địa lý. Đây là bài toán phẳng Euclid.
+The main implementation uses **exact integers**, so no epsilon is applied and no arbitrary "near-boundary" decisions are made. For geographic latitude/longitude coordinates, consider **spherical geometry, meridians, projections, poles, and the antimeridian**; applying planar polygon checks directly may violate the geographic model. This lesson covers the Euclidean plane.
 
-## 12. Java 17+ chạy độc lập: ray casting, winding và lỗ
+## 12. Standalone Java 17+: Ray Casting, Winding, and Holes
 
-Lưu thành **`PointInPolygonBoundaryDemo.java`** và biên dịch trên JDK 17+.
+Save as **`PointInPolygonBoundaryDemo.java`** and compile on JDK 17+.
 
-Hợp đồng:
+Contract:
 
-- `Point(long x,long y)`: một điểm nguyên.
-- `Polygon`: danh sách n đỉnh của một **vòng đơn**. Có thể truyền điểm đầu lặp ở cuối; constructor bỏ bản sao cuối. Từ chối ít hơn 3 đỉnh, cạnh độ dài 0 và diện tích có hướng bằng 0. **Không kiểm tra toàn bộ self-intersection**.
+- `Point(long x,long y)`: integer point.
+- `Polygon`: list of n vertices of a **simple ring**. Repeating the first vertex at the end is optional; the constructor strips the trailing duplicate. Rejects fewer than 3 vertices, zero-length edges, and zero signed area. **Does not check all pairs for self-intersection**.
 - `Location`: `INSIDE` / `OUTSIDE` / `BOUNDARY`.
-- `onSegment`: kiểm tra điểm trên đoạn **chính xác** bằng BigInteger.
-- `locateEvenOdd` và `locateWinding`: hai cách phân loại có cùng hợp đồng.
-- `locateWithHoles`: outer + danh sách lỗ rời nhau nằm bên trong outer, theo quy tắc miền bị khoét.
-- `analyticRectangle`, `analyticRightTriangle`: các oracle độc lập từ bất đẳng thức hình học, không gọi hai thuật toán PIP.
-- `randomCheck`: kiểm tra 300 hình chữ nhật × 50 điểm = **15.000 truy vấn**, cộng 300 tam giác vuông × 30 điểm = **9.000 truy vấn**. Mỗi trường hợp so cả even–odd và winding với oracle hình học.
-- `main`: in các tình huống mẫu ở cạnh, đỉnh, đa giác lõm, chiều CW, lỗ, tọa độ cực trị long và kiểm tra input suy biến.
+- `onSegment`: **exact** point-on-segment test using BigInteger.
+- `locateEvenOdd` and `locateWinding`: two classifiers sharing the same contract.
+- `locateWithHoles`: outer ring + list of disjoint holes inside outer, using cutout semantics.
+- `analyticRectangle`, `analyticRightTriangle`: independent geometric-inequality oracles that do not call either PIP algorithm.
+- `randomCheck`: tests 300 rectangles × 50 points = **15,000 queries**, plus 300 right triangles × 30 points = **9,000 queries**. Every query compares both even–odd and winding against the geometric oracle.
+- `main`: prints sample cases on edges, vertices, concave polygon, CW order, holes, extreme `long` coordinates, and degenerate input rejections.
 
-### Mã nguồn hoàn chỉnh
+### Complete Source Code
 
 ~~~java
 import java.math.BigInteger;
@@ -813,14 +813,14 @@ public class PointInPolygonBoundaryDemo {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compile and Run
 
 ~~~bash
 javac -encoding UTF-8 PointInPolygonBoundaryDemo.java
 java PointInPolygonBoundaryDemo
 ~~~
 
-**Đầu ra dự kiến chính xác:**
+**Exact expected output:**
 
 ~~~text
 rectInside (3,2) evenOdd=INSIDE winding=INSIDE
@@ -861,188 +861,188 @@ rectangleCheck=PASS (15000 points)
 triangleCheck=PASS (9000 points)
 ~~~
 
-### Diễn giải kết quả
+### Interpreting the Output
 
-**rectInside / rectOutside:** tia sang phải lần lượt cắt một cạnh hoặc không cắt cạnh nào; cả hai thuật toán cùng kết luận.
+**rectInside / rectOutside:** the rightward ray crosses one edge or zero edges respectively; both algorithms agree.
 
-**rectRightEdge / rectVertex / rectTopEdge / rectBottomEdge:** điểm trên cạnh đứng, cạnh ngang hoặc trùng một đỉnh phải là **BOUNDARY**, không được phụ thuộc vào cách đếm tia.
+**rectRightEdge / rectVertex / rectTopEdge / rectBottomEdge:** points on vertical edges, horizontal edges, or coinciding with vertices must be **BOUNDARY**, independent of ray-counting behavior.
 
-**rectNearTopInside / rectNearTopOutside:** thay đổi y một đơn vị quanh cạnh trên làm kết quả chuyển từ INSIDE sang OUTSIDE; điểm đúng trên y=6 mới là BOUNDARY.
+**rectNearTopInside / rectNearTopOutside:** shifting y by one unit around the top edge flips the result from INSIDE to OUTSIDE; only points right on y=6 are BOUNDARY.
 
-**rectLeftOutside:** tuy Q có y trùng cạnh đáy kéo dài nhưng x ngoài đoạn [0,8], kết quả là OUTSIDE. Đây là test cho lỗi “cross=0 là trên cạnh” mà không kiểm tra bounding box của đoạn.
+**rectLeftOutside:** although Q shares the y-coordinate of the extended bottom edge, its x lies outside [0,8], yielding OUTSIDE. This tests against the mistake of treating `cross=0` as on-edge without checking the segment's bounding box.
 
-**concaveLeft / concaveBottom:** hai vùng của chữ L đều được nhận diện là INSIDE.
+**concaveLeft / concaveBottom:** both arms of the L-shape are recognized as INSIDE.
 
-**concaveNotch:** Q=(4,4) nằm trong bounding box của chữ L nhưng nằm ngoài hình thực, vì vậy OUTSIDE.
+**concaveNotch:** Q=(4,4) lies inside the L-shape's bounding box yet outside the actual polygon, hence OUTSIDE.
 
-**concaveReflexVertex / concaveVerticalEdge / concaveHorizontalEdge:** đỉnh lõm và hai cạnh tạo phần lõm đều được gắn nhãn BOUNDARY.
+**concaveReflexVertex / concaveVerticalEdge / concaveHorizontalEdge:** the reflex vertex and both edges forming the notch are labeled BOUNDARY.
 
-**triangleSlopeEdge:** Q=(1,2) nằm đúng trên cạnh dốc từ (0,0) tới (3,6), nên BOUNDARY; không thể chỉ kiểm tra cạnh ngang/dọc.
+**triangleSlopeEdge:** Q=(1,2) lies directly on the slanted edge from (0,0) to (3,6), giving BOUNDARY; checking only horizontal/vertical edges is insufficient.
 
-**clockwiseInside / clockwiseEdge:** đảo thứ tự đỉnh không làm thay đổi vị trí hình học hay kết quả phân loại.
+**clockwiseInside / clockwiseEdge:** reversing vertex order does not alter geometric position or classification.
 
-**regionCore / regionHole:** điểm trong vòng ngoài nhưng trong lỗ phải bị xem là OUTSIDE; điểm nằm trên ranh giới lỗ là BOUNDARY.
+**regionCore / regionHole:** a point inside the outer ring yet inside the hole must be OUTSIDE; a point on the hole boundary is BOUNDARY.
 
-**extremeCenter / extremeCorner:** đúng với các tọa độ sát `Long.MIN_VALUE` và `Long.MAX_VALUE`; `BigInteger` ngăn tràn hiệu tọa độ. Giá trị cross của ba đỉnh đầu có **128 bit**, lớn hơn hẳn khả năng của signed long.
+**extremeCenter / extremeCorner:** exact even for coordinates at `Long.MIN_VALUE` and `Long.MAX_VALUE`; `BigInteger` prevents coordinate-difference overflow. The cross value of the first three vertices uses **128 bits**, far beyond signed `long`.
 
-**boundaryPolicy:** trạng thái BOUNDARY được chuyển thành true theo chính sách **inclusive** và false theo **strict**.
+**boundaryPolicy:** BOUNDARY maps to true under the **inclusive** policy and false under the **strict** policy.
 
-**closedRing:** chương trình chấp nhận vòng có lặp điểm đầu ở cuối bằng cách bỏ phần tử cuối dư trước khi kiểm tra cạnh.
+**closedRing:** the program accepts a ring with a repeated starting vertex at the end by stripping the extra trailing element before checking edges.
 
-**collinearRing / duplicateEdge:** từ chối đa giác toàn thẳng hàng hoặc có cạnh độ dài 0; không giả vờ gọi những trường hợp suy biến đó là miền 2D hợp lệ.
+**collinearRing / duplicateEdge:** rejects completely collinear polygons or zero-length edges instead of pretending those degenerate inputs form valid 2D regions.
 
-**rectangleCheck / triangleCheck:** 24.000 truy vấn được so với hai bộ điều kiện hình học độc lập: hình chữ nhật dùng giới hạn x/y; tam giác vuông dùng bất đẳng thức tuyến tính của cạnh huyền. Cả even–odd và winding đều phải trùng với oracle trên mỗi điểm. Bộ test cố ý đảo CW/CCW và chứa điểm ở bên trong, bên ngoài, trên các cạnh.
+**rectangleCheck / triangleCheck:** 24,000 queries are checked against two independent geometric conditions: rectangle using x/y bounds, and right triangle using linear inequality of the hypotenuse. Both even–odd and winding must match the oracle on every point. The tests deliberately alternate CW/CCW and cover interior, exterior, and edge points.
 
-### Phạm vi xác minh
+### Scope of Verification
 
-Kiểm tra ngẫu nhiên giúp phát hiện lỗi ở phép xét điều kiện y nửa mở, dấu cross, xử lý đỉnh, chiều đỉnh và trường hợp biên. Tuy nhiên, bộ test không chứng minh chương trình hỗ trợ đa giác tự cắt, các vòng lỗ không hợp lệ, hay hình học trên mặt cầu. Những trường hợp đó nằm **ngoài hợp đồng** đã công bố.
+Randomized testing helps catch bugs in half-open y conditions, cross signs, vertex handling, vertex ordering, and boundary cases. However, this test suite does not prove support for self-intersecting polygons, invalid hole rings, or spherical geometry. Those cases lie **outside the stated contract**.
 
-## 13. Lỗi triển khai thường gặp
+## 13. Common Implementation Mistakes
 
-1. Chỉ trả boolean mà không ghi rõ điểm trên cạnh được tính trong hay ngoài.
-2. Kiểm tra bounding box rồi kết luận ngay INSIDE cho mọi điểm nằm trong hộp.
-3. Quên kiểm tra điểm trên đoạn trước khi đếm giao cắt.
-4. Kiểm tra `cross=0` rồi trả BOUNDARY dù Q nằm ngoài đoạn kéo dài.
-5. Quên cạnh đóng từ đỉnh cuối về đỉnh đầu.
-6. Dùng cả hai đầu mút y theo khoảng đóng, làm đếm hai lần tại đỉnh.
-7. Dùng cả hai đầu mút y theo khoảng mở, bỏ giao cắt cần thiết tại đỉnh.
-8. Tính x giao điểm bằng chia nguyên, làm tròn và đổi sai parity.
-9. Tính x giao điểm bằng double rồi coi là chính xác tuyệt đối với tọa độ long lớn.
-10. Đếm một giao điểm nằm bên **trái** Q như nằm bên phải.
-11. Dùng cùng dấu cross cho cạnh đi lên và đi xuống.
-12. Để cạnh ngang tham gia parity dù Q không trên biên.
-13. Bỏ qua cạnh ngang khi kiểm tra BOUNDARY.
-14. Quên kiểm tra điểm trùng đỉnh chính xác.
-15. Coi đỉnh lõm là trường hợp ngoài hình nếu Q nằm đúng tại đó.
-16. Cho rằng mọi điểm trong bounding box của đa giác lõm đều INSIDE.
-17. Áp dụng kiểm tra nửa mặt phẳng của đa giác lồi lên một đa giác lõm.
-18. Không kiểm tra CW/CCW và giả định winding luôn dương.
-19. Dùng `winding>0` thay cho `winding!=0` rồi sai với polygon CW.
-20. Coi even–odd và nonzero winding luôn tương đương trên mọi đường tự cắt.
-21. Coi đoạn có hai điểm trùng nhau là cạnh hợp lệ để tính biên mà không xác định chính sách.
-22. Chấp nhận n<3 làm đa giác có diện tích không rỗng.
-23. Chỉ kiểm tra diện tích có hướng khác 0 rồi khẳng định đã chứng minh đa giác đơn.
-24. Nhân cross bằng `int`, làm tràn ngay trên tọa độ trung bình.
-25. Nhân cross bằng `long` nhưng quên hiệu tọa độ long có thể tràn **trước** phép nhân.
-26. Trộn epsilon tùy tiện với điều kiện đúng tuyệt đối mà không đặt thước đo khoảng cách.
-27. Dùng `abs(cross)<=epsilon` cố định cho mọi đoạn dù đơn vị cross phụ thuộc chiều dài.
-28. Lẫn hệ tọa độ phẳng với kinh/vĩ độ trên mặt cầu.
-29. Chỉ kiểm tra cạnh ngoài khi miền có lỗ, dẫn tới nhận sai điểm trong lỗ.
-30. Tự động lấy hướng của vòng lỗ để suy ra thuộc miền mà không biết quy tắc fill của định dạng.
-31. Không phân biệt điểm **trên biên lỗ** với điểm **trong lỗ**.
-32. Dùng hình chữ nhật làm mọi test và không thử chữ L lõm.
-33. Chỉ test điểm ở xa cạnh, không test đúng cạnh ngang/đứng và đỉnh.
-34. Chỉ test chiều CCW, không đảo CW.
-35. Dựa vào một bộ random seed mà không có ví dụ biên xác định.
-36. Không kiểm tra tọa độ âm hoặc cực trị kiểu dữ liệu.
-37. Không chuẩn hóa hoặc không xử lý dữ liệu đầu vào trùng điểm đầu cuối theo quy ước.
-38. Dùng một chỉ số đỉnh sai khiến bỏ cạnh cuối hoặc đọc ngoài danh sách.
-39. Xét số tia cắt từ điểm trên biên mà bỏ qua phân loại trước, làm kết quả phụ thuộc quy ước giao.
-40. Gắn nhãn INSIDE/OUTSIDE cho dữ liệu tự cắt mà không xác định fill rule.
+1. Returning only a boolean without stating whether boundary points count as inside or outside.
+2. Checking the bounding box and immediately returning INSIDE for everything inside the box.
+3. Forgetting to test point-on-segment before counting ray crossings.
+4. Checking `cross=0` and returning BOUNDARY even when Q lies outside the segment on the extended line.
+5. Forgetting the closing edge from the last vertex back to the first.
+6. Using closed intervals on both y-endpoints, double-counting at vertices.
+7. Using open intervals on both y-endpoints, missing necessary crossings at vertices.
+8. Computing the crossing x via integer division, truncating and flipping parity incorrectly.
+9. Computing the crossing x in double and assuming exactness for large `long` coordinates.
+10. Counting a crossing to the **left** of Q as if it were to the right.
+11. Using the same cross sign for both upward and downward edges.
+12. Letting horizontal edges affect parity when Q is not on the boundary.
+13. Skipping horizontal edges when checking BOUNDARY.
+14. Forgetting exact vertex coincidence checks.
+15. Treating a reflex vertex as outside when Q lands directly on it.
+16. Assuming every point in a concave polygon's bounding box is INSIDE.
+17. Applying convex-polygon half-plane tests to a concave polygon.
+18. Not checking CW/CCW and assuming winding is always positive.
+19. Checking `winding>0` instead of `winding!=0`, failing on CW polygons.
+20. Assuming even–odd and nonzero winding always agree on self-intersecting loops.
+21. Accepting zero-length edges with duplicate endpoints as valid boundary edges without a clear policy.
+22. Accepting n<3 as a polygon with non-empty interior.
+23. Checking only nonzero signed area and claiming that proves polygon simplicity.
+24. Computing cross in `int`, overflowing even on moderate coordinates.
+25. Computing cross in `long` while forgetting `long` subtraction can overflow **before** multiplication.
+26. Mixing arbitrary epsilons into exact conditions without defining a distance metric.
+27. Using a fixed `abs(cross)<=epsilon` for all edges even though cross units scale with edge length.
+28. Confusing planar coordinates with spherical latitude/longitude.
+29. Checking only the outer ring when holes exist, wrongly classifying points inside holes.
+30. Guessing hole semantics from ring orientation without knowing the format's fill rule.
+31. Failing to distinguish points **on a hole boundary** from points **inside a hole**.
+32. Testing only rectangles and never testing concave L-shapes.
+33. Testing only points far from edges, skipping exact horizontal/vertical edges and vertices.
+34. Testing only CCW order without reversing to CW.
+35. Relying on a single random seed without deterministic boundary test cases.
+36. Failing to test negative coordinates or data-type extremes.
+37. Not normalizing or handling repeated first/last vertices according to the contract.
+38. Using an off-by-one vertex index that drops the last edge or reads out of bounds.
+39. Casting rays from boundary points without classifying BOUNDARY first, making results depend on crossing conventions.
+40. Labeling INSIDE/OUTSIDE on self-intersecting shapes without defining a fill rule.
 
-## 14. Bài tập có lời giải
+## 14. Exercises with Solutions
 
-**Bài 1.** Trên hình chữ nhật `[0,8]×[0,6]`, Q=(3,2) thuộc đâu? **Đáp án:** INSIDE.
+**Exercise 1.** On rectangle `[0,8]×[0,6]`, where is Q=(3,2)? **Answer:** INSIDE.
 
-**Bài 2.** Cùng hình, Q=(8,3)? **Đáp án:** BOUNDARY vì nằm trên cạnh phải.
+**Exercise 2.** Same shape, Q=(8,3)? **Answer:** BOUNDARY because it lies on the right edge.
 
-**Bài 3.** Q=(0,0) nằm đâu? **Đáp án:** BOUNDARY vì trùng một đỉnh.
+**Exercise 3.** Where is Q=(0,0)? **Answer:** BOUNDARY because it coincides with a vertex.
 
-**Bài 4.** Q=(9,2) thuộc đâu? **Đáp án:** OUTSIDE.
+**Exercise 4.** Where is Q=(9,2)? **Answer:** OUTSIDE.
 
-**Bài 5.** Q=(3,6) thuộc đâu? **Đáp án:** BOUNDARY trên cạnh ngang phía trên.
+**Exercise 5.** Where is Q=(3,6)? **Answer:** BOUNDARY on the upper horizontal edge.
 
-**Bài 6.** Q=(-1,0) có cross=0 với đường thẳng đáy, có trên đoạn đáy không? **Đáp án:** không, vì x ngoài đoạn [0,8]; OUTSIDE.
+**Exercise 6.** Q=(-1,0) gives cross=0 with the bottom line; is it on the bottom edge? **Answer:** No, because x is outside [0,8]; OUTSIDE.
 
-**Bài 7.** Công thức định hướng của A,B,Q? **Đáp án:** `(bₓ−aₓ)(qᵧ−aᵧ)−(bᵧ−aᵧ)(qₓ−aₓ)`.
+**Exercise 7.** Orientation formula for A, B, Q? **Answer:** `(bₓ−aₓ)(qᵧ−aᵧ)−(bᵧ−aᵧ)(qₓ−aₓ)`.
 
-**Bài 8.** Cross bằng 0 có đủ để kết luận onSegment? **Đáp án:** không, phải kiểm tra q trong bounding box của đoạn.
+**Exercise 8.** Is cross=0 enough to conclude onSegment? **Answer:** No, Q must also be checked inside the segment's bounding box.
 
-**Bài 9.** Vì sao cần xử lý BOUNDARY trước ray casting? **Đáp án:** tia đi qua chính điểm nằm trên biên không có định nghĩa chẵn/lẻ ổn định theo cách đếm giao; kiểm tra đoạn là chính xác.
+**Exercise 9.** Why handle BOUNDARY before ray casting? **Answer:** A ray passing through a boundary point lacks a stable even/odd crossing definition; on-segment checking is exact.
 
-**Bài 10.** Điều kiện y của cạnh đi lên? **Đáp án:** `aᵧ≤qᵧ<bᵧ`.
+**Exercise 10.** y-condition for an upward edge? **Answer:** `aᵧ≤qᵧ<bᵧ`.
 
-**Bài 11.** Điều kiện y của cạnh đi xuống? **Đáp án:** `bᵧ≤qᵧ<aᵧ`.
+**Exercise 11.** y-condition for a downward edge? **Answer:** `bᵧ≤qᵧ<aᵧ`.
 
-**Bài 12.** Vì sao điều kiện nửa mở có ý nghĩa? **Đáp án:** tránh đếm hai lần giao tại một đỉnh chung.
+**Exercise 12.** Why is the half-open condition useful? **Answer:** It prevents double-counting a crossing at a shared vertex.
 
-**Bài 13.** Với cạnh đi lên, Q ở trái cạnh, giao tia ở đâu? **Đáp án:** ở phía phải Q nếu cao độ nằm trong khoảng nửa mở; điều kiện cross>0.
+**Exercise 13.** For an upward edge, Q is to the left of the edge; where is the ray crossing? **Answer:** To the right of Q when y is in the half-open range; condition cross>0.
 
-**Bài 14.** Với cạnh đi xuống, giao tia ở bên phải Q khi cross có dấu nào? **Đáp án:** âm (cross<0).
+**Exercise 14.** For a downward edge, when is the ray crossing to the right of Q? **Answer:** When cross is negative (cross<0).
 
-**Bài 15.** Cạnh ngang có được dùng để đảo parity không? **Đáp án:** không; nhưng vẫn phải xét Q trên cạnh để trả BOUNDARY.
+**Exercise 15.** Should horizontal edges flip parity? **Answer:** No; yet Q on the edge must still be checked for BOUNDARY.
 
-**Bài 16.** Tia có 5 giao cắt hợp lệ bên phải Q, kết quả? **Đáp án:** INSIDE vì 5 lẻ.
+**Exercise 16.** A ray has 5 valid crossings to the right of Q; result? **Answer:** INSIDE because 5 is odd.
 
-**Bài 17.** Tia có 4 giao cắt hợp lệ bên phải Q, kết quả? **Đáp án:** OUTSIDE vì 4 chẵn.
+**Exercise 17.** A ray has 4 valid crossings to the right of Q; result? **Answer:** OUTSIDE because 4 is even.
 
-**Bài 18.** Với chữ L gồm các đỉnh đã nêu, Q=(4,4)? **Đáp án:** OUTSIDE vì nằm trong góc bị khoét, dù trong bounding box.
+**Exercise 18.** On the L-shape with the listed vertices, Q=(4,4)? **Answer:** OUTSIDE because it lies in the cutout notch, even though inside the bounding box.
 
-**Bài 19.** Với chữ L, Q=(2,2)? **Đáp án:** BOUNDARY vì trùng đỉnh lõm.
+**Exercise 19.** On the L-shape, Q=(2,2)? **Answer:** BOUNDARY because it coincides with the reflex vertex.
 
-**Bài 20.** Với chữ L, Q=(2,4)? **Đáp án:** BOUNDARY trên cạnh dọc tạo phần lõm.
+**Exercise 20.** On the L-shape, Q=(2,4)? **Answer:** BOUNDARY on the vertical edge forming the notch.
 
-**Bài 21.** Với tam giác [(0,0),(6,0),(3,6)], Q=(1,2)? **Đáp án:** BOUNDARY, nằm trên cạnh từ (0,0) đến (3,6).
+**Exercise 21.** On triangle [(0,0),(6,0),(3,6)], Q=(1,2)? **Answer:** BOUNDARY, lying on the edge from (0,0) to (3,6).
 
-**Bài 22.** Đảo thứ tự đỉnh hình chữ nhật có làm INSIDE thành OUTSIDE không? **Đáp án:** không với even–odd và winding!=0 trên đa giác đơn.
+**Exercise 22.** Does reversing the rectangle's vertex order turn INSIDE into OUTSIDE? **Answer:** No, for both even–odd and winding!=0 on simple polygons.
 
-**Bài 23.** Với winding=-1 và Q không trên biên, kết luận? **Đáp án:** INSIDE vì winding khác 0.
+**Exercise 23.** With winding=-1 and Q not on the boundary, conclusion? **Answer:** INSIDE because winding is nonzero.
 
-**Bài 24.** Winding=0 và Q không trên biên? **Đáp án:** OUTSIDE.
+**Exercise 24.** Winding=0 and Q not on the boundary? **Answer:** OUTSIDE.
 
-**Bài 25.** Vì sao hai quy tắc có thể khác trên đường tự cắt? **Đáp án:** even–odd dùng parity, winding dùng tổng số vòng có hướng; hình tự cắt cần fill rule xác định.
+**Exercise 25.** Why can the two rules differ on self-intersecting loops? **Answer:** Even–odd uses parity while winding uses total signed turns; self-intersecting shapes need an explicit fill rule.
 
-**Bài 26.** Outer=[0,12]×[0,12], hole=[4,8]×[4,8]; Q=(6,6)? **Đáp án:** OUTSIDE của miền vì nằm trong lỗ.
+**Exercise 26.** Outer=[0,12]×[0,12], hole=[4,8]×[4,8]; Q=(6,6)? **Answer:** OUTSIDE of the region because it is inside the hole.
 
-**Bài 27.** Cùng miền, Q=(4,6)? **Đáp án:** BOUNDARY vì trên biên lỗ.
+**Exercise 27.** Same region, Q=(4,6)? **Answer:** BOUNDARY because it lies on the hole boundary.
 
-**Bài 28.** Cùng miền, Q=(2,2)? **Đáp án:** INSIDE.
+**Exercise 28.** Same region, Q=(2,2)? **Answer:** INSIDE.
 
-**Bài 29.** Chính sách inclusive đối với Q trên biên trả boolean gì? **Đáp án:** true.
+**Exercise 29.** What boolean does the inclusive policy return for Q on the boundary? **Answer:** true.
 
-**Bài 30.** Chính sách strict đối với Q trên biên trả boolean gì? **Đáp án:** false.
+**Exercise 30.** What boolean does the strict policy return for Q on the boundary? **Answer:** false.
 
-**Bài 31.** Số cạnh n, một truy vấn PIP mất bao lâu? **Đáp án:** O(n) lần kiểm cạnh.
+**Exercise 31.** With n edges, how long does one PIP query take? **Answer:** O(n) edge checks.
 
-**Bài 32.** Có q truy vấn cùng đa giác, duyệt tuần tự mất bao nhiêu? **Đáp án:** O(qn) trước các tối ưu tiền xử lý.
+**Exercise 32.** With q queries on the same polygon, how long does sequential scanning take? **Answer:** O(qn) before preprocessing optimizations.
 
-**Bài 33.** Vì sao phép trừ hai `long` trong cross có thể tràn? **Đáp án:** hiệu `Long.MAX_VALUE−Long.MIN_VALUE` vượt phạm vi signed 64-bit.
+**Exercise 33.** Why can subtracting two `long` values in cross overflow? **Answer:** `Long.MAX_VALUE−Long.MIN_VALUE` exceeds the signed 64-bit range.
 
-**Bài 34.** Cách bảo đảm dấu cross chính xác với tọa độ long? **Đáp án:** chuyển từng tọa độ sang BigInteger **trước khi trừ**, sau đó nhân/trừ BigInteger.
+**Exercise 34.** How to guarantee exact cross signs for `long` coordinates? **Answer:** Convert each coordinate to BigInteger **before subtracting**, then multiply/subtract in BigInteger.
 
-**Bài 35.** Chỉ kiểm tra diện tích có hướng khác 0 đủ chứng minh polygon đơn? **Đáp án:** không; còn cần loại tự cắt, giao cạnh không hợp lệ và các suy biến khác.
+**Exercise 35.** Does checking nonzero signed area alone prove a polygon is simple? **Answer:** No; you must also rule out self-intersections, invalid edge crossings, and other degeneracies.
 
-**Bài 36.** Vì sao không nên dùng `Math.abs(cross)<=1e-9` để kiểm tra gần biên cho mọi cạnh? **Đáp án:** cross phụ thuộc chiều dài cạnh và hệ đơn vị; nên dùng chính sách khoảng cách/dung sai thích hợp hoặc predicate chính xác.
+**Exercise 36.** Why avoid `Math.abs(cross)<=1e-9` to test near-boundary across all edges? **Answer:** Cross depends on edge length and coordinate units; use an appropriate distance tolerance or exact predicate instead.
 
-**Bài 37.** Đa giác lồi có nhiều truy vấn có thể tăng tốc bằng cách nào? **Đáp án:** sắp đỉnh theo chu vi và binary search quạt từ một đỉnh cố định, xử lý biên đúng, O(log n) mỗi truy vấn.
+**Exercise 37.** How can many queries on a convex polygon be accelerated? **Answer:** Order vertices around the boundary and binary search fan sectors from a fixed vertex, handling boundaries properly, for O(log n) per query.
 
-**Bài 38.** Một vòng đa giác khép kín lặp V₀ ở cuối có cần tạo cạnh độ dài 0 không? **Đáp án:** không; chuẩn hóa bằng bỏ phần tử cuối dư trước khi tạo các cạnh chu kỳ.
+**Exercise 38.** Should a closed ring repeating V₀ at the end create a zero-length edge? **Answer:** No; normalize by removing the redundant trailing element before generating cyclic edges.
 
-## 15. Checklist triển khai
+## 15. Implementation Checklist
 
-1. **Input** đã là đa giác đơn, hay có thể tự cắt/có lỗ?
-2. **Đầu ra** cần ba trạng thái hay boolean? Nếu boolean, biên tính trong hay ngoài?
-3. Đã làm rõ **tọa độ nguyên, thực, phẳng hay địa lý**?
-4. Có đoạn/cạnh nào dài 0 hoặc số đỉnh ít hơn 3 không?
-5. Có xử lý đúng cạnh từ **đỉnh cuối về đỉnh đầu**?
-6. Có kiểm tra điểm đúng **trên đoạn** trước đếm tia?
-7. OnSegment đã kết hợp **cross=0 và bounding box đoạn**?
-8. Có tránh overflow ở hiệu tọa độ và tích cross không?
-9. Cạnh đi lên có dùng `a.y≤q.y<b.y`?
-10. Cạnh đi xuống có dùng `b.y≤q.y<a.y`?
-11. Cạnh ngang có bị loại khỏi **parity** nhưng vẫn được xét **BOUNDARY**?
-12. Có đếm **chỉ giao điểm ở bên phải Q**, không tính bên trái?
-13. Có dùng đúng dấu cross cho mỗi hướng cạnh?
-14. Đã thử cạnh ngang, cạnh dọc, cạnh dốc và điểm trùng đỉnh?
-15. Đã thử **đa giác lõm**, đặc biệt điểm trong bounding box nhưng OUTSIDE?
-16. Đã thử cả đỉnh CW và CCW, bảo đảm kết quả vị trí không đổi?
-17. Nếu dùng winding, có xét `winding!=0` thay vì `winding>0`?
-18. Nếu có lỗ, đã kiểm tra biên lỗ và tách lỗ khỏi outer?
-19. Nếu tự cắt có thể xảy ra, đã xác định even–odd/nonzero fill rule và validate hình?
-20. Nếu có epsilon, đã xác định **dung sai theo khoảng cách/đơn vị**, không chỉ abs(cross) ngẫu nhiên?
-21. Có test tọa độ âm, số lớn gần giới hạn và mọi kiểu biên?
-22. Có kiểm thử bằng oracle khác cách đếm tia, ví dụ hình chữ nhật/tam giác với bất đẳng thức trực tiếp?
-23. Với nhiều truy vấn, đã đánh giá O(qn), bounding box, spatial index hoặc thuật toán lồi O(log n)?
-24. Có phân biệt việc **kiểm tra hợp lệ của đa giác** với **phân loại một điểm**? Hai bài toán khác nhau.
+1. Is the **input** guaranteed to be a simple polygon, or can it self-intersect or contain holes?
+2. Should the **output** be three-state or boolean? If boolean, is the boundary inside or outside?
+3. Are **integer, floating-point, planar, or geographic coordinates** clarified?
+4. Are there any zero-length edges or fewer than 3 vertices?
+5. Is the closing edge from the **last vertex to the first vertex** handled?
+6. Is **on-segment** checked before ray casting?
+7. Does `onSegment` combine **cross=0 and the edge's bounding box**?
+8. Is overflow avoided in coordinate differences and cross products?
+9. Do upward edges use `a.y≤q.y<b.y`?
+10. Do downward edges use `b.y≤q.y<a.y`?
+11. Are horizontal edges excluded from **parity** while still checked for **BOUNDARY**?
+12. Are **only crossings to the right of Q** counted, not to the left?
+13. Is the matching cross sign used for each edge direction?
+14. Are horizontal, vertical, slanted edges, and vertex coincidences tested?
+15. Are **concave polygons** tested, especially points inside the bounding box yet OUTSIDE?
+16. Are both CW and CCW vertex orders tested to ensure classification stays identical?
+17. If using winding, is `winding!=0` checked instead of `winding>0`?
+18. If holes exist, are hole boundaries checked and hole interiors excluded from outer?
+19. If self-intersections can occur, are even–odd/nonzero fill rules and validation specified?
+20. If epsilon is used, is a **distance/unit tolerance** defined rather than an arbitrary abs(cross)?
+21. Are negative coordinates, values near type bounds, and all boundary types tested?
+22. Are results cross-checked with an oracle independent of ray casting, such as direct rectangle/triangle inequalities?
+23. For many queries, have O(qn), bounding box, spatial index, or O(log n) convex algorithms been evaluated?
+24. Is **polygon validity checking** distinguished from **point classification**? They are two different problems.
 
-**Ghi nhớ:** để kiểm tra điểm trong đa giác chính xác, thứ tự quan trọng nhất là **(1) thử BOUNDARY bằng cross và giới hạn đoạn; (2) đếm tia với điều kiện y nửa mở; (3) dùng dấu cross thay phép chia giao điểm; (4) diễn giải parity hoặc winding**. Cả hai phương pháp đúng O(n) với đa giác đơn lồi hoặc lõm. Đối với dữ liệu nguyên `long`, hãy tính định hướng bằng **BigInteger** khi muốn bảo đảm không tràn trên toàn miền; nếu miền có lỗ hay đường tự cắt, cần mô hình vùng và quy tắc tô phù hợp.
+**Key takeaway:** for accurate point-in-polygon classification, the critical order is **(1) check BOUNDARY via cross and segment bounds; (2) cast a ray with half-open y conditions; (3) use cross signs instead of dividing for the crossing point; (4) interpret parity or winding**. Both methods run in O(n) for convex or concave simple polygons. For `long` integer data, compute orientation in **BigInteger** to guarantee zero overflow across the full range; if regions have holes or self-intersections, apply an appropriate region model and fill rule.

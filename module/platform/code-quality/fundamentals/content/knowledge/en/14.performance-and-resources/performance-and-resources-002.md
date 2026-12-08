@@ -1,104 +1,104 @@
-# Lựa chọn thuật toán và cấu trúc dữ liệu phù hợp
+# Choosing Appropriate Algorithms and Data Structures
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong chương **Hiệu năng và tài nguyên** của module **CODE_QUALITY_FUNDAMENTALS**, chúng ta tìm hiểu cách chọn thuật toán và cấu trúc dữ liệu dựa trên **các thao tác thật sự cần thực hiện**, thay vì mặc định giải pháp có độ phức tạp lý thuyết thấp nhất luôn là giải pháp tốt nhất.
+In the **Performance and Resources** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, we learn how to choose algorithms and data structures based on **the operations that actually need to be performed**, rather than assuming the solution with the lowest theoretical complexity is always best.
 
-Module có mục tiêu **hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không**. Một lựa chọn kỹ thuật tốt phải đồng thời xét tính đúng đắn, thời gian chạy, bộ nhớ, tính dễ kiểm thử và chi phí thay đổi về sau.
+The module aims to **understand the properties that determine whether source code is reliable, understandable, and easy to change**. A sound engineering choice must simultaneously consider correctness, runtime, memory, testability, and the cost of future changes.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân tích thao tác chủ đạo của bài toán: tra cứu, chèn, xóa, duyệt có thứ tự, tìm phần tử lớn nhất hoặc lấy `k` phần tử tốt nhất.
-- Dùng ký hiệu `O(...)` để **so sánh tốc độ tăng chi phí**, đồng thời nhận biết giới hạn của phân tích Big-O.
-- So sánh `ArrayList`, `HashMap`, `HashSet`, `TreeMap`, `ArrayDeque` và `PriorityQueue` theo tính chất cần dùng.
-- Thiết kế hai cách tìm **top K sản phẩm bán chạy** bằng Java 17: sắp xếp toàn bộ và dùng hàng đợi ưu tiên giới hạn kích thước.
-- Xác nhận kết quả bằng kiểm thử ranh giới và so sánh hai hiện thực, rồi quyết định cách đo hiệu năng phù hợp.
+- Analyze the dominant operations of a problem: lookup, insertion, deletion, ordered traversal, finding the maximum element, or retrieving the top `k` elements.
+- Use `O(...)` notation to **compare cost growth rates**, while recognizing the limits of Big-O analysis.
+- Compare `ArrayList`, `HashMap`, `HashSet`, `TreeMap`, `ArrayDeque`, and `PriorityQueue` based on required behavior.
+- Design two approaches to find the **top K best-selling products** in Java 17: full sorting and a bounded-size priority queue.
+- Verify results using boundary tests and differential comparisons of two implementations, then decide on appropriate performance measurement methods.
 
-## 2. Bắt đầu từ hành vi, không bắt đầu từ tên cấu trúc dữ liệu
+## 2. Start from Behavior, Not Data Structure Names
 
-Giả sử có một triệu sản phẩm và một yêu cầu: **“Lấy 10 sản phẩm bán chạy nhất để hiển thị bảng xếp hạng.”** Có ít nhất hai cách đáp ứng:
+Suppose there are one million products and a requirement: **"Get the 10 best-selling products to display a leaderboard."** There are at least two ways to satisfy this:
 
-1. Sắp xếp toàn bộ một triệu sản phẩm theo số lượng bán rồi lấy 10 dòng đầu.
-2. Duyệt dữ liệu một lần, chỉ giữ lại 10 ứng viên tốt nhất trong một cấu trúc hỗ trợ loại ứng viên kém nhất.
+1. Sort all one million products by units sold and take the first 10 rows.
+2. Scan the data once, keeping only the 10 best candidates in a structure that supports evicting the worst candidate.
 
-Cả hai có thể trả **cùng kết quả** nếu được thiết kế đúng. Nhưng chi phí xử lý và bộ nhớ phụ trội có thể khác nhau đáng kể. Nếu sản phẩm sau đó cần **toàn bộ danh sách đã sắp xếp**, lựa chọn thứ nhất lại có thể hợp lý hơn.
+Both can return **the same result** if designed properly. However, processing cost and auxiliary memory can differ significantly. If the product later needs **the entire sorted list**, the first option might actually make more sense.
 
-Trước khi viết mã, hãy xác định:
+Before writing code, identify:
 
-| Câu hỏi | Ví dụ về thông tin cần có | Vì sao quan trọng |
+| Question | Examples of Needed Information | Why It Matters |
 | --- | --- | --- |
-| Cần thao tác gì? | Kiểm tra tồn tại, lấy theo khóa, lấy top K, duyệt theo thứ tự | Mỗi cấu trúc dữ liệu tối ưu cho tập thao tác khác nhau. |
-| Có bao nhiêu phần tử? | `n` nhỏ, vài nghìn hay hàng triệu? | Chi phí khởi tạo và cấu trúc bổ sung có thể không đáng với `n` nhỏ. |
-| Lặp lại bao nhiêu lần? | Một lần xếp hạng hay hàng nghìn lần tra cứu? | Có thể cần đánh đổi công xây chỉ mục lấy tốc độ truy vấn. |
-| Có ràng buộc thứ tự? | Tăng dần, giảm dần, ổn định khi bằng điểm? | `HashMap` không bảo đảm thứ tự duyệt theo xếp hạng. |
-| Có phần tử trùng không? | Mỗi SKU chỉ xuất hiện một lần hay nhiều giao dịch cùng SKU? | Chọn `Set` hoặc `Map` không được làm mất dữ liệu có ý nghĩa. |
-| Dữ liệu có đổi không? | Chỉ đọc, cập nhật liên tục, nhiều luồng? | Ảnh hưởng đến chi phí duy trì chỉ mục và cách đồng bộ. |
-| Tài nguyên giới hạn ở đâu? | CPU, RAM, cấp phát/GC, I/O, độ trễ đầu cuối | Thuật toán nhanh hơn có thể tốn bộ nhớ hơn. |
+| What operations are needed? | Membership check, lookup by key, top K, ordered traversal | Each data structure is optimized for a different set of operations. |
+| How many elements are there? | Small `n`, a few thousand, or millions? | Initialization and extra structure overhead may not pay off for small `n`. |
+| How many times is it repeated? | One-off ranking or thousands of lookups? | May require trading index-building work for query speed. |
+| Are there ordering constraints? | Ascending, descending, stable on ties? | `HashMap` does not guarantee traversal order by rank. |
+| Can there be duplicate elements? | One entry per SKU or multiple transactions with the same SKU? | Choosing `Set` or `Map` must not drop meaningful data. |
+| Does the data change? | Read-only, continuously updated, multi-threaded? | Affects index maintenance cost and synchronization approach. |
+| Where are resource limits? | CPU, RAM, allocation/GC, I/O, end-to-end latency | A faster algorithm may consume more memory. |
 
-**Tính đúng đắn là điều kiện đầu tiên:** kết quả có nhanh đến đâu cũng không chấp nhận được nếu làm mất bản ghi trùng, sai thứ tự ưu tiên hoặc thay đổi dữ liệu đầu vào ngoài ý muốn.
+**Correctness comes first:** no matter how fast a result is, it is unacceptable if it drops duplicate records, breaks tie-breaking order, or mutates input data unexpectedly.
 
-## 3. Đọc Big-O đúng phạm vi
+## 3. Reading Big-O Within Its Scope
 
-**Big-O** mô tả cận trên của mức tăng chi phí theo kích thước đầu vào trong một mô hình tính toán đã xác định. Đây là công cụ hữu ích để so sánh khả năng mở rộng, không phải số mili giây mà JVM chắc chắn sẽ mất.
+**Big-O** describes an upper bound on cost growth relative to input size within a defined computation model. It is a useful tool for comparing scalability, not a guarantee of how many milliseconds the JVM will take.
 
-Ví dụ với `n` phần tử:
+Examples for `n` elements:
 
-| Mức tăng chi phí thường gặp | Hình dung | Ví dụ điển hình |
+| Common Growth Rate | Intuition | Typical Example |
 | --- | --- | --- |
-| `O(1)` | Không tăng theo `n` trong mô hình đang xét | Đọc phần tử `ArrayList` theo chỉ số hợp lệ. |
-| `O(log n)` | Tăng chậm khi `n` nhân lên | Tìm/ghi trong cây tìm kiếm cân bằng như `TreeMap`. |
-| `O(n)` | Tăng gần theo số phần tử phải xét | Duyệt toàn bộ danh sách tìm điều kiện. |
-| `O(n log n)` | Tốn hơn một lần duyệt, nhưng thường tốt hơn so sánh mọi cặp | Sắp xếp dựa trên phép so sánh. |
-| `O(n²)` | Số bước có thể tăng theo bình phương `n` | So sánh từng phần tử với mọi phần tử khác theo hai vòng lặp. |
+| `O(1)` | Does not grow with `n` in the model considered | Reading an `ArrayList` element at a valid index. |
+| `O(log n)` | Grows slowly when `n` multiplies | Lookup/write in a balanced search tree like `TreeMap`. |
+| `O(n)` | Grows roughly linearly with elements inspected | Scanning an entire list for a condition. |
+| `O(n log n)` | More costly than one scan, but typically better than comparing every pair | Comparison-based sorting. |
+| `O(n²)` | Step count can grow with the square of `n` | Comparing each element against all others in nested loops. |
 
-Khi nói “tra cứu `HashMap` trung bình `O(1)`”, ta đang dùng giả định về mã băm và phân bố khóa, không hứa rằng **mọi** tra cứu đều mất một thời gian cố định trong mọi trường hợp. Với `TreeMap`, thao tác tra theo khóa thường có giới hạn `O(log n)`, đổi lại dữ liệu được quản lý theo thứ tự khóa.
+When we say "`HashMap` lookup is `O(1)` on average", we are assuming properties about hash codes and key distribution, not promising that **every** lookup takes constant time in all cases. With `TreeMap`, key lookup typically has an `O(log n)` bound, in exchange for keeping data ordered by key.
 
-Một phân tích có trách nhiệm cần chỉ rõ:
+A responsible analysis must specify:
 
-- **Kích thước nào là biến?** Trong xếp hạng top K, có cả `n` (số phần tử nguồn) và `k` (số phần tử cần lấy).
-- **Đang đo khâu nào?** Xây chỉ mục, một truy vấn, toàn bộ đợt xử lý, hoặc cả thời gian lấy dữ liệu từ database?
-- **Đang xét trường hợp nào?** Trung bình, xấu nhất, hoặc một dữ liệu đặc biệt đã có thứ tự?
-- **Chi phí bộ nhớ phụ trội ra sao?** Không chỉ tính thời gian CPU; nhiều đối tượng nhỏ có thể làm tăng áp lực GC.
+- **Which size is the variable?** In top-K ranking, there are both `n` (source element count) and `k` (number of elements to retrieve).
+- **Which stage is being measured?** Building an index, a single query, an entire batch run, or also fetching data from the database?
+- **Which case is being considered?** Average, worst case, or special pre-sorted input?
+- **What is the auxiliary memory cost?** Do not count only CPU time; many small objects can increase GC pressure.
 
-Vì thế, `O(n log n)` và `O(n log k)` giúp đặt giả thuyết về khả năng mở rộng; **benchmark và đo hệ thống thật** mới trả lời câu hỏi cách nào nhanh hơn trong môi trường cụ thể.
+Therefore, `O(n log n)` and `O(n log k)` help formulate hypotheses about scalability; **benchmarks and real system measurements** answer which approach is faster in a specific environment.
 
-## 4. Một số cấu trúc dữ liệu Java và nhu cầu phù hợp
+## 4. Common Java Data Structures and Matching Needs
 
-| Cấu trúc | Điểm mạnh | Điểm cần lưu ý | Dùng khi |
+| Structure | Strengths | Caveats | Use When |
 | --- | --- | --- | --- |
-| `ArrayList<E>` | Truy cập theo chỉ số `O(1)`, duyệt tuần tự thuận tiện, thêm cuối trung bình `O(1)` theo phân bổ | Chèn/xóa ở giữa có thể `O(n)` do dịch phần tử; tìm giá trị bằng duyệt `O(n)` | Dữ liệu có thứ tự theo vị trí, chủ yếu duyệt hoặc truy cập chỉ số |
-| `HashSet<E>` | Kiểm tra tồn tại/thêm/xóa trung bình `O(1)` | Không bảo đảm thứ tự duyệt; lưu trữ thêm cấu trúc băm; trùng phần tử bị loại | Cần một tập giá trị duy nhất và kiểm tra thành viên thường xuyên |
-| `HashMap<K,V>` | Tra và cập nhật theo khóa trung bình `O(1)` | Không bảo đảm thứ tự xếp hạng; cần bộ nhớ cho bảng băm; quy tắc khóa trùng phải rõ | Tra thông tin theo mã/ID, cần ánh xạ khóa sang giá trị |
-| `TreeMap<K,V>` | Duy trì thứ tự khóa và hỗ trợ truy vấn khoảng; thao tác theo khóa `O(log n)` | Thường nhiều chi phí cấu trúc hơn bảng băm; thứ tự do comparator quyết định | Cần duyệt theo thứ tự khóa hoặc truy vấn cận dưới/cận trên |
-| `ArrayDeque<E>` | Thêm/xóa ở hai đầu với chi phí trung bình `O(1)` | Không hỗ trợ truy cập ngẫu nhiên theo chỉ số như list; không nhận `null` | Hàng đợi FIFO hoặc ngăn xếp LIFO trong một luồng |
-| `PriorityQueue<E>` | Xem phần tử ưu tiên nhất `O(1)`, thêm/lấy ra `O(log n)` | Duyệt toàn bộ queue **không** cho kết quả đã sắp; không tra/xóa tùy ý nhanh | Lập lịch công việc theo ưu tiên, giữ top K ứng viên |
+| `ArrayList<E>` | `O(1)` index access, cache-friendly sequential traversal, amortized `O(1)` append | Middle insert/remove can be `O(n)` due to shifting; linear value search is `O(n)` | Position-ordered data, mostly iteration or index access |
+| `HashSet<E>` | Average `O(1)` contains/add/remove | No guaranteed iteration order; extra hash table storage; duplicates dropped | Need a unique set of values with frequent membership checks |
+| `HashMap<K,V>` | Average `O(1)` lookup and update by key | No guaranteed ranking order; hash table memory; duplicate-key rules must be clear | Lookup by ID/code, mapping keys to values |
+| `TreeMap<K,V>` | Maintains key order and supports range queries; `O(log n)` key operations | Typically higher structural overhead than hash tables; order determined by comparator | Need sorted key traversal or floor/ceiling range queries |
+| `ArrayDeque<E>` | Amortized `O(1)` add/remove at both ends | No random index access like a list; disallows `null` | Single-threaded FIFO queue or LIFO stack |
+| `PriorityQueue<E>` | `O(1)` peek at highest-priority item, `O(log n)` offer/poll | Iterating the queue does **not** yield sorted order; no fast arbitrary lookup/removal | Priority job scheduling, maintaining top K candidates |
 
-Các độ phức tạp là mô hình phổ biến cho thao tác được nêu; hiệu năng thực tế còn tùy kích thước, kiểu phần tử, phân bố khóa và cách sử dụng. `HashMap`/`HashSet` không tự an toàn để ghi đồng thời từ nhiều luồng; nếu có concurrency phải xét rõ tính nhất quán, đồng bộ hoặc cấu trúc phù hợp. Cũng không nên mặc định `ConcurrentHashMap` giải quyết mọi giao dịch gồm nhiều bước.
+These complexities reflect standard models for the stated operations; actual performance depends on size, element type, key distribution, and usage. `HashMap`/`HashSet` are not safe for concurrent writes across threads; if concurrency exists, explicitly consider consistency, synchronization, or suitable concurrent structures. Nor should you assume `ConcurrentHashMap` solves every multi-step transaction.
 
-### Đặt câu hỏi đúng với nhu cầu
+### Asking the Right Questions for Your Needs
 
-- **Chỉ cần biết mã đã xuất hiện chưa?** `HashSet` thường phù hợp hơn việc lặp `List.contains` nhiều lần. Tuy nhiên, nếu danh sách rất ngắn hoặc chỉ kiểm tra một lần, chi phí tạo set có thể không đáng.
-- **Cần thông tin theo SKU?** `HashMap<String, Product>` có thể hữu ích; nếu cần giữ tất cả giao dịch trùng SKU, một map `SKU → Product` duy nhất sẽ làm mất thông tin trừ khi có bước tổng hợp theo hợp đồng.
-- **Cần mọi khóa tăng dần?** `TreeMap` có thể tốt hơn tự sắp xếp khóa mỗi lần duyệt; nhưng nếu chỉ cần xuất một lần, sắp xếp danh sách một lần có thể đơn giản hơn.
-- **Cần phần tử ưu tiên cao nhất nhiều lần?** `PriorityQueue` giúp lấy đầu hàng đợi theo comparator; nhưng để lấy **toàn bộ kết quả theo thứ tự**, cần lần lượt `poll` hoặc sắp xếp các phần tử đã chọn.
+- **Only need to know whether a code has appeared?** `HashSet` is usually better than calling `List.contains` repeatedly. However, for a very short list or a one-time check, set creation overhead may not pay off.
+- **Need information by SKU?** `HashMap<String, Product>` can help; if you must retain all duplicate-SKU transactions, a single `SKU → Product` map loses data unless there is an explicit aggregation step per contract.
+- **Need all keys in ascending order?** `TreeMap` can beat re-sorting keys on every traversal; if you only export once, sorting a list once may be simpler.
+- **Repeatedly need the highest-priority item?** `PriorityQueue` gives the head element according to the comparator; to get **all results in order**, repeatedly `poll` or sort the selected items.
 
-Một nguyên tắc thực tế: **chọn theo các thao tác sẽ diễn ra nhiều nhất và các bảo đảm về dữ liệu**, không chọn theo tên cấu trúc dữ liệu có vẻ mạnh nhất.
+A practical rule: **choose based on the most frequent operations and data guarantees**, not by the data structure name that sounds most powerful.
 
-## 5. Ví dụ Java 17: lấy top K sản phẩm bán chạy
+## 5. Java 17 Example: Finding Top K Best-Selling Products
 
-Giả sử hệ thống đã tổng hợp số lượng bán theo sản phẩm trong một ngày. Đầu vào là danh sách các bản ghi có **một dòng duy nhất cho mỗi SKU**. Nếu nguồn chứa nhiều dòng giao dịch của cùng SKU, phải **tổng hợp trước**; cả hai thuật toán dưới đây đều xếp hạng *bản ghi*, không tự gộp số lượng theo mã hàng.
+Suppose the system has already aggregated daily sales per product. The input is a list of records with **a single row per SKU**. If the source contains multiple transaction lines for the same SKU, they must be **aggregated first**; both algorithms below rank *records*, and do not automatically sum quantities by SKU.
 
-Hợp đồng đầu ra:
+Output contract:
 
-1. `unitsSold` là số lượng nguyên không âm; `sku` là chuỗi không rỗng.
-2. Trả **tối đa `k` sản phẩm**, với `k >= 0`. Nếu `k = 0` thì trả danh sách rỗng; nếu `k` lớn hơn số sản phẩm thì trả tất cả.
-3. Xếp hạng theo `unitsSold` **giảm dần**. Khi bằng số lượng, xếp theo `sku` **tăng dần** để kết quả xác định.
-4. Không sửa danh sách đầu vào; danh sách kết quả không cho thay đổi qua API.
-5. Trong lúc gọi, không có luồng khác sửa danh sách nguồn; các `Sale` là giá trị bất biến.
+1. `unitsSold` is a non-negative integer; `sku` is a non-blank string.
+2. Return **at most `k` products**, with `k >= 0`. If `k = 0`, return an empty list; if `k` exceeds the product count, return all products.
+3. Rank by `unitsSold` **descending**. On ties in units sold, rank by `sku` **ascending** for deterministic results.
+4. Do not modify the input list; the returned list must be unmodifiable via the API.
+5. During the call, no other thread mutates the source list; `Sale` instances are immutable values.
 
-Điểm **phân xử khi bằng nhau (tie-breaker)** rất quan trọng: nếu chỉ so số lượng, hai lần chạy có thể chọn bộ sản phẩm khác nhau cho vị trí thứ `k`, nhất là khi đọc dữ liệu từ nguồn không có thứ tự bảo đảm.
+The **tie-breaker** is crucial: if you only compare units sold, two runs could pick different products for the `k`-th slot, especially when reading from an unordered source.
 
-### 5.1. Định nghĩa giá trị và thứ tự xếp hạng
+### 5.1. Defining the Value Type and Ranking Order
 
 ```java
 // SaleRankings.java
@@ -121,13 +121,13 @@ public final class SaleRankings {
         }
     }
 
-    // Sản phẩm tốt nhất đứng trước: bán nhiều, rồi SKU tăng dần.
+    // Best product first: more units sold, then SKU ascending.
     private static final Comparator<Sale> BEST_FIRST =
             Comparator.comparingLong(Sale::unitsSold)
                     .reversed()
                     .thenComparing(Sale::sku);
 
-    // Sản phẩm kém nhất đứng trước: bán ít, rồi SKU giảm dần.
+    // Worst product first: fewer units sold, then SKU descending.
     private static final Comparator<Sale> WORST_FIRST =
             BEST_FIRST.reversed();
 
@@ -138,27 +138,27 @@ public final class SaleRankings {
         }
     }
 
-    // Hai phương thức topKFullSort và topKHeap được trình bày bên dưới,
-    // đặt trong cùng lớp SaleRankings này.
+    // The two methods topKFullSort and topKHeap are shown below,
+    // placed inside this same SaleRankings class.
 }
 ```
 
-Comparator ở đây là một phần **ngữ nghĩa đầu ra**: `BEST_FIRST` và `WORST_FIRST` là hai chiều ngược nhau của cùng một thứ tự. Nhờ vậy, khi số lượng bằng nhau, cả hai thuật toán đều phải chọn **SKU nhỏ hơn** vào top K.
+The comparator here is part of the **output semantics**: `BEST_FIRST` and `WORST_FIRST` are exact reverses of the same total order. As a result, on tied sales, both algorithms must pick the **smaller SKU** for the top K.
 
-Ví dụ dữ liệu:
+Example data:
 
-| SKU | Đã bán |
+| SKU | Units Sold |
 | --- | ---: |
 | `B` | 8 |
 | `A` | 8 |
 | `C` | 12 |
 | `D` | 2 |
 
-Với `k = 2`, kết quả cần là **`C (12)`, `A (8)`**. `B` đứng sau `A` theo quy tắc cùng số lượng.
+With `k = 2`, the expected result is **`C (12)`, `A (8)`**. `B` comes after `A` under the tie-breaking rule.
 
-### 5.2. Cách A: sao chép, sắp xếp toàn bộ rồi lấy `k` phần tử
+### 5.2. Approach A: Copy, Sort Everything, Then Take `k` Elements
 
-Phương thức sau được đặt **bên trong** lớp `SaleRankings` ở trên:
+The following method goes **inside** the `SaleRankings` class above:
 
 ```java
 public static List<Sale> topKFullSort(List<Sale> sales, int k) {
@@ -177,25 +177,25 @@ public static List<Sale> topKFullSort(List<Sale> sales, int k) {
 }
 ```
 
-Đây là cách triển khai dễ hiểu:
+This implementation is straightforward:
 
-1. Tạo bản sao để **không thay đổi thứ tự của đầu vào**.
-2. Sắp xếp theo tiêu chí xếp hạng được công bố.
-3. Lấy số phần tử cần thiết và trả bản danh sách không thể sửa.
+1. Create a copy so we **do not alter the input order**.
+2. Sort according to the published ranking criteria.
+3. Take the required number of elements and return an unmodifiable list.
 
-Với `n` bản ghi, chi phí sắp xếp so sánh có cận thông dụng **`O(n log n)`**, với trường hợp dữ liệu đã có cấu trúc thuận lợi có thể nhanh hơn tùy thuật toán sắp xếp. Bộ nhớ phụ trội cần **`O(n)`** để giữ bản sao, chưa tính các vùng nhớ tạm mà cách sắp xếp cụ thể sử dụng.
+For `n` records, comparison sorting has the standard bound **`O(n log n)`**, though favorably structured inputs may run faster depending on the sort algorithm. Auxiliary memory requires **`O(n)`** for the copy, excluding temporary workspace used by the sort implementation.
 
-**Khi nào phù hợp?** Khi `n` nhỏ hoặc vừa, cần toàn bộ kết quả có thứ tự, chỉ xếp hạng ít lần, hoặc ưu tiên cách cài đặt dễ đọc và không có vấn đề hiệu năng đo được.
+**When is it suitable?** When `n` is small or moderate, the entire ordered result is needed, ranking happens infrequently, or readability is prioritized with no measurable performance issue.
 
-### 5.3. Cách B: chỉ giữ `k` ứng viên bằng min-heap
+### 5.3. Approach B: Keep Only `k` Candidates Using a Min-Heap
 
-`PriorityQueue` trong Java giữ phần tử **nhỏ nhất theo comparator** ở đầu. Nếu dùng `WORST_FIRST`, phần tử đầu là ứng viên **kém nhất trong nhóm đang giữ**. Khi duyệt phần tử mới:
+Java's `PriorityQueue` keeps the **smallest element according to the comparator** at the head. Using `WORST_FIRST`, the head is the **worst candidate currently kept**. As each new element is scanned:
 
-- Nếu chưa có đủ `k` ứng viên, thêm nó vào heap.
-- Nếu heap đã đủ `k` và phần tử mới tốt hơn phần tử kém nhất, bỏ phần tử kém nhất rồi thêm phần tử mới.
-- Sau khi duyệt xong, heap chứa top K nhưng **chưa có thứ tự duyệt đảm bảo**. Ta lấy các phần tử ra, sắp xếp lại theo `BEST_FIRST` rồi trả kết quả.
+- If fewer than `k` candidates have been kept, add it to the heap.
+- If the heap already has `k` items and the new element is better than the worst one, remove the worst and add the new element.
+- After scanning, the heap holds the top K items, but **without a guaranteed iteration order**. Extract them, sort them by `BEST_FIRST`, and return the result.
 
-Phương thức dưới đây cũng được đặt trong lớp `SaleRankings`:
+The method below also belongs inside `SaleRankings`:
 
 ```java
 public static List<Sale> topKHeap(List<Sale> sales, int k) {
@@ -213,8 +213,8 @@ public static List<Sale> topKHeap(List<Sale> sales, int k) {
         if (heap.size() < k) {
             heap.add(sale);
         } else if (WORST_FIRST.compare(sale, heap.peek()) > 0) {
-            heap.remove(); // Bỏ ứng viên kém nhất.
-            heap.add(sale); // Giữ ứng viên tốt hơn.
+            heap.remove(); // Drop the worst candidate.
+            heap.add(sale); // Keep the better candidate.
         }
     }
 
@@ -224,49 +224,49 @@ public static List<Sale> topKHeap(List<Sale> sales, int k) {
 }
 ```
 
-Với `n` phần tử nguồn và `k` ứng viên giữ lại (`1 <= k <= n`), chi phí điển hình là:
+For `n` source elements and `k` retained candidates (`1 <= k <= n`), typical cost is:
 
-- Duyệt `n` phần tử, mỗi lần thêm hoặc thay thế có thể tốn `O(log(k+1))`: tổng **`O(n log(k+1))`**.
-- Sắp xếp tối đa `k` kết quả: thêm **`O(k log(k+1))`**.
-- Bộ nhớ phụ trội: **`O(k)`** cho heap và danh sách kết quả, **không tính danh sách nguồn đã có sẵn**.
+- Scanning `n` elements, where each insert or replacement can cost `O(log(k+1))`: **`O(n log(k+1))`** total.
+- Sorting up to `k` results: an additional **`O(k log(k+1))`**.
+- Auxiliary memory: **`O(k)`** for the heap and result list, **excluding the already-allocated source list**.
 
-Khi `k` rất nhỏ so với `n`, cách B có thể giảm đáng kể số phép so sánh và bộ nhớ cấp phát so với sao chép/sắp xếp toàn bộ. Khi `k` gần `n`, lợi ích này giảm, còn chi phí duy trì heap có thể khiến nó chậm hơn. Với `k > n`, heap chỉ lưu tối đa `n` bản ghi và cuối cùng vẫn phải sắp xếp toàn bộ những bản ghi đó.
+When `k` is very small compared to `n`, Approach B can substantially reduce comparisons and memory allocations compared to copying and sorting everything. When `k` approaches `n`, this advantage shrinks, and heap maintenance overhead can make it slower. When `k > n`, the heap holds at most `n` records and still sorts all of them at the end.
 
-**Chi tiết dễ sai:** dấu `> 0` trong điều kiện so sánh dùng `WORST_FIRST`. Nếu đảo điều kiện, chương trình có thể giữ lại phần tử *kém hơn*. Một kiểm thử với nhiều phần tử bằng số lượng, nhưng SKU khác nhau, là cần thiết để bảo vệ thứ tự.
+**Easy-to-miss detail:** the `> 0` sign in the comparison uses `WORST_FIRST`. Flipping the sign would cause the program to retain the *worse* elements. Testing multiple items with equal sales but different SKUs is essential to protect the order.
 
-## 6. So sánh hai lựa chọn bằng cùng một hợp đồng
+## 6. Comparing Both Options Under the Same Contract
 
-| Tiêu chí | Sắp xếp toàn bộ (A) | Heap giữ top K (B) |
+| Criterion | Full Sort (A) | Top-K Heap (B) |
 | --- | --- | --- |
-| Kết quả | Toàn bộ thứ tự được tính trước, lấy `k` dòng đầu | Chỉ giữ `k` ứng viên, sắp xếp `k` dòng cuối |
-| Chi phí thời gian thường xét | `O(n log n)` | `O(n log(k+1) + k log(k+1))` với `k >= 1` |
-| Bộ nhớ phụ trội | `O(n)` | `O(min(k,n))` |
-| Trường hợp `k = 0` | Trả danh sách rỗng ngay | Trả danh sách rỗng ngay |
-| Độ rõ ràng | Ít nhánh, rất dễ rà soát | Cần giải thích comparator đảo chiều và điều kiện thay ứng viên |
-| Nếu cần kết quả xếp hạng đầy đủ | Phù hợp tự nhiên | Không có lợi thế về việc chỉ giữ một nhóm nhỏ |
-| Nếu nguồn quá lớn, chỉ lấy vài dòng | Tốn chi phí cho các phần tử không trả về | Có lợi thế tiềm năng rõ hơn |
-| Yêu cầu điều kiện biên | `k`, danh sách rỗng, bằng điểm | Các ca đó **và** quyết định giữ/loại phần tử kém nhất |
+| Result | Full order computed upfront, take first `k` | Keep only `k` candidates, sort final `k` |
+| Typical time complexity | `O(n log n)` | `O(n log(k+1) + k log(k+1))` for `k >= 1` |
+| Auxiliary memory | `O(n)` | `O(min(k,n))` |
+| Case `k = 0` | Returns empty list immediately | Returns empty list immediately |
+| Clarity | Fewer branches, very easy to review | Requires explaining reversed comparator and candidate replacement |
+| If full ranked list is needed | Naturally suitable | No advantage from keeping only a subset |
+| If source is huge, only a few rows needed | Wastes work on unreturned items | Clearer potential advantage |
+| Boundary conditions | `k`, empty list, tied scores | Those cases **plus** keep/drop worst-element logic |
 
-Phân tích chi phí chỉ phản ánh phần **thuật toán xếp hạng trong bộ nhớ**. Nếu 90% thời gian là truy vấn database hoặc tải qua mạng, tối ưu hóa heap có thể không cải thiện đáng kể độ trễ đầu cuối. Ngược lại, nếu database đã hỗ trợ `ORDER BY units_sold DESC, sku ASC LIMIT k` hiệu quả trên dữ liệu và chỉ mục phù hợp, giải quyết tại nguồn có thể tốt hơn cả hai cách Java; cần kiểm tra kế hoạch truy vấn và nhu cầu thực tế.
+Complexity analysis only reflects the **in-memory ranking algorithm**. If 90% of time is spent on database queries or network transfer, optimizing the heap may not noticeably improve end-to-end latency. Conversely, if the database efficiently supports `ORDER BY units_sold DESC, sku ASC LIMIT k` with proper data and indexes, solving it at the source may beat both Java approaches; inspect query plans and real requirements.
 
-### Đầu vào lớn nhưng đã nằm trong `List`
+### Large Inputs Already Materialized in a `List`
 
-Trong ví dụ, chữ ký nhận `List<Sale>`, tức danh sách **nguồn đã được lưu trong bộ nhớ**. Vì thế, nhận định “heap dùng `O(k)` bộ nhớ” chỉ đúng về **bộ nhớ phụ trội của thuật toán**, không phải toàn bộ mức dùng RAM của ứng dụng.
+In the example, the signature accepts `List<Sale>`, meaning the **source list is already in memory**. Thus, claiming "the heap uses `O(k)` memory" only holds for **auxiliary algorithm memory**, not total application RAM usage.
 
-Nếu yêu cầu phải đọc hàng triệu dòng nhưng không cần giữ tất cả, có thể thay đầu vào thành một nguồn duyệt từng bản ghi như `Iterator<Sale>` hoặc luồng dữ liệu có hợp đồng vòng đời rõ ràng. Khi đó heap có thể xử lý tuần tự với bộ nhớ tăng theo `k`, nhưng cần quản lý:
+If you need to read millions of rows without holding them all, you can switch the input to a record-by-record source such as `Iterator<Sale>` or a stream with a clear lifecycle contract. The heap can then process items sequentially with memory scaling with `k`, provided you manage:
 
-- Đọc từ database hoặc file theo lô và đóng tài nguyên đúng cách.
-- Ngừng và báo lỗi phù hợp khi nguồn dữ liệu bị gián đoạn.
-- Không sửa dữ liệu trong lúc duyệt nếu điều đó phá tính nhất quán của snapshot.
-- Giữ hoặc khôi phục thông tin nguồn để điều tra khi số liệu xếp hạng bất thường.
+- Reading from the database or file in batches and closing resources properly.
+- Stopping and reporting errors appropriately if the data source is interrupted.
+- Avoiding mutating data mid-scan if that breaks snapshot consistency.
+- Preserving or reconstructing source context to investigate anomalous rankings.
 
-**Tối ưu bộ nhớ không được đánh đổi âm thầm tính đúng đắn của dữ liệu hoặc vòng đời tài nguyên.**
+**Memory optimization must never silently trade away data correctness or resource lifecycles.**
 
-## 7. Kiểm thử trước khi benchmark
+## 7. Test Before Benchmarking
 
-Trước khi đánh giá phương án nào nhanh hơn, phải xác nhận cả hai **giải cùng một bài toán**. Nếu không, một cách sai có thể chạy nhanh hơn chỉ vì nó bỏ bớt công việc.
+Before evaluating which option is faster, verify that both **solve the exact same problem**. Otherwise, a buggy implementation may run faster simply because it skips work.
 
-Ví dụ JUnit 5; giả sử hai phương thức được đặt trong cùng lớp `SaleRankings`:
+JUnit 5 example; assume both methods live in the same `SaleRankings` class:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -291,7 +291,7 @@ class SaleRankingsTest {
 
         assertEquals(expected, SaleRankings.topKFullSort(sales, 2));
         assertEquals(expected, SaleRankings.topKHeap(sales, 2));
-        assertEquals("B", sales.get(0).sku()); // Nguồn không bị đảo thứ tự.
+        assertEquals("B", sales.get(0).sku()); // Source order is not mutated.
     }
 
     @Test
@@ -317,7 +317,7 @@ class SaleRankingsTest {
         Random random = new Random(20261116L);
         List<SaleRankings.Sale> sales = new ArrayList<>();
         for (int i = 0; i < 2_000; i++) {
-            // SKU khác nhau; doanh số thường trùng để thử tie-breaker.
+            // Distinct SKUs; sales frequently tie to exercise tie-breaker.
             sales.add(new SaleRankings.Sale(
                     "SKU-" + i, random.nextInt(100)));
         }
@@ -332,119 +332,119 @@ class SaleRankingsTest {
 }
 ```
 
-**Giải thích độ tin cậy của các test:**
+**Explanation of test reliability:**
 
-- Test đầu có **kỳ vọng độc lập** dựa trên chính sách sắp xếp, đặc biệt bảo vệ luật chọn SKU khi doanh số bằng nhau.
-- Test thứ hai kiểm tra `k = 0`, `k > n`, danh sách rỗng và `k < 0`.
-- Test cuối là **kiểm thử đối chiếu (differential testing)** giữa hai cách triển khai trên một mẫu lặp lại được nhờ seed cố định. Nó phát hiện nhiều sai lệch mà ít test ví dụ có thể bỏ sót, nhưng nếu **cả hai dùng chung comparator sai**, chúng vẫn có thể cùng cho kết quả sai. Vì thế test với kỳ vọng độc lập vẫn cần thiết.
+- The first test has **independent expectations** derived from the sorting policy, specifically guarding the SKU selection rule on tied sales.
+- The second test verifies `k = 0`, `k > n`, empty lists, and `k < 0`.
+- The last test is **differential testing** between the two implementations on a repeatable sample produced with a fixed seed. It catches many discrepancies that a few example tests might miss, though if **both share a buggy comparator**, they can still agree on the wrong answer. Therefore, tests with independent expectations remain essential.
 
-Nên bổ sung các tình huống như dữ liệu chỉ có một phần tử, tất cả doanh số bằng nhau, doanh số bằng 0, số lượng rất lớn và danh sách nguồn không cho sửa. Nếu dữ liệu có thể chứa SKU trùng, phải thêm kiểm thử cho **bước tổng hợp** theo hợp đồng, không âm thầm kỳ vọng hàm xếp hạng tự cộng các dòng.
+You should also add cases such as a single-element input, all sales tied, zero sales, very large quantities, and unmodifiable source lists. If inputs can contain duplicate SKUs, add tests for the **aggregation step** per contract rather than silently expecting the ranking method to sum rows itself.
 
-Không cần khẳng định chính xác một lần benchmark chạy bao nhiêu nano giây trong unit test. Những kết quả thời gian thường phụ thuộc JVM, dữ liệu, hệ điều hành và tải máy; test kiểu đó dễ không ổn định.
+Do not assert exact nanosecond timings in unit tests. Execution times depend on the JVM, data, OS, and machine load; such tests are prone to flakiness.
 
-## 8. Đo hiệu năng mà không tự đánh lừa mình
+## 8. Measuring Performance Without Fooling Yourself
 
-Sau khi xác nhận tính đúng đắn, có thể so sánh các phương án trên dữ liệu đại diện và định nghĩa rõ **điều kiện thắng**.
+Once correctness is verified, compare alternatives on representative data and clearly define the **winning criteria**.
 
-### 8.1. Chọn chỉ số theo nhu cầu
+### 8.1. Choose Metrics Based on Need
 
-| Mục tiêu | Chỉ số phù hợp |
+| Goal | Appropriate Metric |
 | --- | --- |
-| Trả bảng top 10 trong thời gian ngắn | Độ trễ mỗi lời gọi, các phân vị khi chạy dưới tải thích hợp |
-| Xử lý danh sách lớn liên tục | Thông lượng hoặc tổng thời gian hoàn tất một đợt |
-| Giảm áp lực bộ nhớ | Bộ nhớ đỉnh, số byte cấp phát, hoạt động GC |
-| Tối ưu chi phí hạ tầng | CPU, RAM, thời gian sử dụng máy và I/O trên toàn luồng |
+| Return a top-10 table quickly | Per-call latency, percentiles under appropriate load |
+| Continuously process large lists | Throughput or total batch completion time |
+| Reduce memory pressure | Peak memory, bytes allocated, GC activity |
+| Optimize infrastructure cost | CPU, RAM, machine time, and I/O across the entire flow |
 
-Không phải cùng một thuật toán sẽ tốt nhất với mọi chỉ số. Ví dụ, phương án heap có thể ít cấp phát hơn cho `k` nhỏ, nhưng nếu danh sách chỉ có vài chục dòng thì sắp xếp toàn bộ lại có thể nhanh hơn và đơn giản hơn.
+The same algorithm will not win across every metric. For example, the heap approach may allocate less for small `k`, yet for a list of a few dozen rows, full sorting can be faster and simpler.
 
-### 8.2. Thiết lập benchmark có ý nghĩa
+### 8.2. Designing Meaningful Benchmarks
 
-1. **Tạo đầu vào đại diện:** thử `n` nhỏ, vừa, lớn; `k = 1`, `k = 10`, `k` gần `n`; doanh số phân bố đều, nhiều phần tử bằng nhau và dữ liệu đã có thứ tự.
-2. **Xác định phạm vi đo:** tính cả việc sao chép danh sách, khởi tạo heap và sắp xếp kết quả; đừng chỉ đo bước chọn phần tử mà bỏ chi phí khởi tạo thực tế.
-3. **Dùng cùng điều kiện:** cùng phiên bản JDK, cấu hình JVM, phần cứng, dữ liệu và cách tạo đầu vào. Hạn chế công việc không liên quan bên trong phép đo.
-4. **Tính đến JVM:** warm-up, JIT, cấp phát, GC và tối ưu loại bỏ công việc không quan sát được có thể gây số đo sai nếu benchmark tự viết sơ sài.
-5. **Dùng công cụ phù hợp:** với microbenchmark Java, **JMH** hỗ trợ warm-up, fork, kiểm soát dữ liệu và cách tiêu thụ kết quả; profiler giúp tìm điểm nghẽn trước khi tối ưu.
-6. **Lặp và phân tích độ dao động:** không ra quyết định chỉ từ một lần đo hoặc chênh lệch rất nhỏ có thể do nhiễu.
-7. **Xác nhận đầu cuối:** nếu hệ thống dành phần lớn thời gian ở database hoặc mạng, tối ưu tại Java chỉ có ý nghĩa nếu cải thiện được chỉ số mà người dùng quan tâm.
+1. **Create representative inputs:** test small, medium, and large `n`; `k = 1`, `k = 10`, `k` near `n`; uniform sales, many ties, and already-sorted inputs.
+2. **Define the measurement scope:** include copying the list, initializing the heap, and sorting results; do not measure only selection while omitting real setup cost.
+3. **Keep conditions identical:** same JDK version, JVM flags, hardware, dataset, and input generation. Minimize unrelated work inside the measured region.
+4. **Account for JVM behavior:** warm-up, JIT, allocation, GC, and dead-code elimination can skew results in naive hand-written benchmarks.
+5. **Use appropriate tools:** for Java microbenchmarks, **JMH** handles warm-up, forking, data setup, and result consumption; profilers locate bottlenecks before optimizing.
+6. **Repeat and analyze variance:** do not decide based on a single run or tiny differences within noise.
+7. **Verify end-to-end:** if the system spends most of its time in the database or network, Java-level optimization only matters if it improves the metrics users care about.
 
-Không nên cố làm `topKHeap` “thắng” bằng cách dùng đầu vào rất lớn và `k = 1` nếu sản phẩm thực thường cần toàn bộ danh sách; cũng không nên dùng `n = 10` để phủ nhận lợi ích của heap ở bài toán hàng triệu bản ghi.
+Do not rig `topKHeap` to "win" using huge inputs and `k = 1` if the real product usually needs the whole list; nor use `n = 10` to dismiss heap benefits for million-record workloads.
 
-## 9. Những đánh đổi khác ngoài Big-O
+## 9. Trade-Offs Beyond Big-O
 
-### 9.1. Bộ nhớ, boxing và GC
+### 9.1. Memory, Boxing, and GC
 
-Một `HashMap<String, Long>` có thể thuận tiện để tra cứu, nhưng thêm đối tượng, tham chiếu, bảng băm và có thể có chi phí boxing kiểu `Long`. Một mảng `long[]` dùng dữ liệu liên tục, thường tiết kiệm bộ nhớ cho phép tính theo chỉ số, nhưng không mang sẵn ánh xạ khóa SKU hay khả năng mở rộng thuận tiện như map.
+A `HashMap<String, Long>` can be convenient for lookups, but it adds objects, references, hash tables, and potential `Long` boxing overhead. A `long[]` array stores contiguous primitives and typically saves memory for index-based math, yet lacks built-in SKU key mapping or the map's flexibility.
 
-Chọn kiểu và cấu trúc cần bám theo **cách truy cập thực tế**. Đừng đổi toàn bộ mã sang mảng nguyên thủy chỉ vì giả định “mảng luôn nhanh hơn” nếu điều đó khiến nghiệp vụ khó hiểu, thao tác khóa trở nên phức tạp hoặc không cải thiện điểm nghẽn đã đo.
+Choose types and structures according to **actual access patterns**. Do not rewrite everything into primitive arrays merely assuming "arrays are always faster" if doing so obscures business logic, complicates key lookups, or fails to address a measured bottleneck.
 
-### 9.2. Dữ liệu có thứ tự, tính ổn định và khả năng lặp lại
+### 9.2. Ordered Data, Stability, and Repeatability
 
-Kết quả ranking có thể được dùng cho phân trang, cache hoặc so sánh giữa hai lần chạy. Nếu nhiều sản phẩm có cùng doanh số mà hệ thống không xác định thứ tự phụ, bảng xếp hạng có thể đổi thứ tự bất ngờ, gây nhảy trang hoặc test khó ổn định.
+Ranking results may feed pagination, caches, or comparisons across runs. If multiple products share the same sales count and the system defines no secondary order, rankings can shift unpredictably, breaking pagination or causing flaky tests.
 
-Thêm tiêu chí `sku` tăng dần trong ví dụ không phải chỉ để đẹp mã: nó là **quyết định về hợp đồng đầu ra**. Nếu SKU có ý nghĩa so sánh khác (chẳng hạn cần sắp theo ID số thay vì chuỗi), comparator phải phản ánh đúng yêu cầu.
+Adding ascending `sku` as a tie-breaker in the example is not just cosmetic: it is an **output contract decision**. If SKUs carry different comparison semantics (e.g., numeric ID order instead of string order), the comparator must reflect that requirement.
 
-### 9.3. Khả năng sửa đổi và trách nhiệm duy trì
+### 9.3. Modifiability and Maintenance Ownership
 
-Một giải pháp có chi phí lý thuyết thấp nhưng gồm nhiều cấu trúc trung gian, comparator khó hiểu và trạng thái cập nhật phân tán có thể khó sửa hơn giải pháp đơn giản. Trước khi thêm chỉ mục hoặc cache, hãy tính cả:
+A solution with lower theoretical complexity that relies on multiple intermediate structures, obscure comparators, and scattered state updates can be harder to modify than a simpler approach. Before adding an index or cache, consider:
 
-- Ai xây dựng, làm mới và giải phóng cấu trúc dữ liệu?
-- Dữ liệu thay đổi có làm chỉ mục cũ sai không?
-- Có nguy cơ hai nguồn sự thật cho cùng thông tin không?
-- Có kiểm thử bảo vệ quy tắc trùng khóa, thứ tự và lỗi cạnh tranh không?
-- Lợi ích đo được có đủ bù chi phí duy trì không?
+- Who builds, refreshes, and releases the data structure?
+- Does mutating source data invalidate the old index?
+- Is there a risk of two sources of truth for the same information?
+- Are there tests protecting duplicate-key, ordering, and concurrency rules?
+- Does the measured benefit justify the maintenance cost?
 
-Một cấu trúc dữ liệu phù hợp phải được **đặt tại ranh giới trách nhiệm rõ ràng**, chứ không chỉ xuất hiện vì một đoạn mã có vẻ chạy nhanh hơn.
+An appropriate data structure should be **placed behind a clear responsibility boundary**, rather than introduced simply because a snippet looks faster.
 
-## 10. Những sai lầm thường gặp
+## 10. Common Mistakes
 
-**“`HashMap` luôn nhanh hơn `ArrayList`.”** Với một lần duyệt danh sách ngắn, chi phí tạo map có thể nhiều hơn lợi ích. Cần xét số lần tra cứu, kích thước và bộ nhớ.
+**"`HashMap` is always faster than `ArrayList`."** For a single scan of a short list, creating the map can cost more than it saves. Consider lookup count, size, and memory.
 
-**“`O(1)` nghĩa là một thao tác có thời gian cố định trong mọi trường hợp.”** Big-O phụ thuộc mô hình và giả định. Hashing, va chạm, cấp phát và tải máy có thể ảnh hưởng đáng kể.
+**"`O(1)` means an operation takes constant time in all cases."** Big-O relies on a model and assumptions. Hashing, collisions, allocations, and machine load can all have significant impact.
 
-**“`PriorityQueue` tự trả toàn bộ phần tử theo thứ tự ưu tiên khi dùng `for-each`.”** Sai. Heap bảo đảm phần tử đầu có ưu tiên cao theo comparator; thứ tự iterator không phải kết quả đã sắp.
+**"`PriorityQueue` returns all elements in priority order when using `for-each`."** False. A heap guarantees the head has highest priority per the comparator; iterator order is not sorted order.
 
-**“Dùng set để khử trùng sẽ không làm mất thông tin.”** Chỉ đúng nếu phần tử trùng không mang ý nghĩa. Với giao dịch trùng SKU, cần tổng hợp hay giữ mọi giao dịch theo hợp đồng.
+**"Using a set to deduplicate never loses information."** Only true if duplicates carry no meaning. For transactions sharing an SKU, you must aggregate or keep all records according to the contract.
 
-**“Độ phức tạp thời gian tốt hơn nghĩa là tổng thể tốt hơn.”** Có thể đổi CPU lấy RAM, tăng GC, mất thứ tự, khó kiểm thử hoặc tạo cơ chế làm mới dữ liệu phức tạp.
+**"Better time complexity means better overall."** You may be trading CPU for RAM, raising GC overhead, losing order, hurting testability, or introducing complex refresh logic.
 
-**“Benchmark xanh là đủ.”** Một phương án chạy nhanh nhưng sai tie-breaker hoặc làm thay đổi dữ liệu đầu vào không đáp ứng hợp đồng. Phải kiểm chứng hành vi trước khi so hiệu năng.
+**"Green benchmarks are enough."** A fast implementation with the wrong tie-breaker or one that mutates inputs violates the contract. Verify behavior before comparing performance.
 
-**“Nên tối ưu khi nhìn thấy vòng lặp.”** Vòng lặp không nhất thiết là điểm nghẽn. Dùng profiler và số liệu đầu cuối để xác định nơi thực sự đáng đầu tư.
+**"Optimize whenever you see a loop."** A loop is not necessarily a bottleneck. Use profilers and end-to-end metrics to locate where investment actually pays off.
 
-**“Một benchmark ở máy phát triển đại diện cho mọi môi trường.”** Kết quả phụ thuộc JDK, CPU, GC, dữ liệu và cấu hình; cần đo trong điều kiện đại diện cho quyết định cần đưa ra.
+**"A benchmark on a developer machine represents all environments."** Results depend on JDK, CPU, GC, data, and configuration; measure under conditions representative of the decision being made.
 
-## 11. Checklist khi chọn thuật toán và cấu trúc dữ liệu
+## 11. Checklist for Choosing Algorithms and Data Structures
 
-Trước khi đưa một phương án vào code review, hãy tự trả lời:
+Before submitting an approach for code review, ask yourself:
 
-1. **Hợp đồng kết quả là gì?** Có thứ tự, trùng lặp, giá trị biên hoặc điều kiện lỗi nào phải giữ?
-2. **Thao tác quan trọng nhất là gì?** Tra cứu theo khóa, duyệt tuần tự, chèn/xóa, lấy ưu tiên cao nhất, hay chỉ lấy top K?
-3. **Quy mô và phân bố dữ liệu có đại diện không?** Bao nhiêu phần tử, bao nhiêu lần truy vấn, bao nhiêu phần tử bằng khóa/điểm?
-4. **Chi phí thời gian và bộ nhớ được phân tích theo biến nào?** Có tính chi phí khởi tạo, sao chép, cập nhật và xử lý kết quả?
-5. **Cấu trúc có ràng buộc vòng đời không?** Chỉ mục, cache, heap hoặc stream được xây và giải phóng ở đâu?
-6. **Đầu vào thay đổi hay có nhiều luồng cùng dùng không?** Ai quản lý tính nhất quán và điều kiện cạnh tranh?
-7. **Có bằng chứng tính đúng đắn không?** Test tình huống biên, test đối chiếu và kiểm tra giả định nguồn dữ liệu?
-8. **Đã đo đúng điểm nghẽn chưa?** Có benchmark/profiler và tín hiệu đầu cuối đủ tin cậy không?
-9. **Giải pháp còn dễ hiểu và dễ thay đổi không?** Một người khác có thể giải thích comparator, điều kiện chọn và dữ liệu phải đồng bộ không?
+1. **What is the output contract?** Which ordering, duplicates, edge cases, or error conditions must hold?
+2. **What is the primary operation?** Key lookup, sequential scan, insert/delete, peak priority extraction, or top K only?
+3. **Are data scale and distribution representative?** How many elements, how many queries, and how many ties on keys/scores?
+4. **Which variables drive time and memory analysis?** Are setup, copying, updates, and result processing included?
+5. **Does the structure have lifecycle constraints?** Where are indexes, caches, heaps, or streams built and released?
+6. **Can inputs mutate or be accessed by multiple threads?** Who manages consistency and race conditions?
+7. **Is there evidence of correctness?** Boundary tests, differential tests, and verified data source assumptions?
+8. **Has the real bottleneck been measured?** Are there reliable benchmarks/profilers and end-to-end signals?
+9. **Is the solution still understandable and modifiable?** Can someone else explain the comparator, selection logic, and data synchronization rules?
 
-Nếu bài toán đơn giản và chưa có vấn đề hiệu năng, **giải pháp rõ ràng, đúng và dễ kiểm thử** thường là điểm khởi đầu tốt. Khi yêu cầu hoặc số liệu cho thấy cần tối ưu, hãy đổi cấu trúc dữ liệu có chủ đích và bảo vệ ngữ nghĩa đầu ra bằng kiểm thử.
+If the problem is simple and has no performance issue, a **clear, correct, and easily testable solution** is usually the best starting point. When requirements or metrics show optimization is needed, switch data structures deliberately and guard output semantics with tests.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-**Câu 1.** Một danh sách có 50 SKU và bạn chỉ cần kiểm tra sự tồn tại của một SKU đúng một lần. Có nên luôn xây `HashSet` trước khi tìm không? Vì sao?
+**Question 1.** A list has 50 SKUs and you only need to check whether one SKU exists a single time. Should you always build a `HashSet` before searching? Why or why not?
 
-**Câu 2.** Với một triệu sản phẩm và `k = 10`, top-K heap có chi phí lý thuyết nào so với sắp xếp toàn bộ? Vì sao con số này chưa đủ để kết luận cách B chắc chắn nhanh hơn?
+**Question 2.** With one million products and `k = 10`, what is the theoretical cost of the top-K heap compared to full sorting? Why is that number insufficient to conclude Approach B is guaranteed to be faster?
 
-**Câu 3.** Trong ví dụ `SaleRankings`, nếu hai SKU bán bằng nhau tại ranh giới top K, tiêu chí nào quyết định lựa chọn? Nếu bỏ tiêu chí ấy có thể gây hậu quả gì?
+**Question 3.** In the `SaleRankings` example, if two SKUs tie in sales right at the top-K cutoff, what criterion decides the winner? What could happen if that criterion is omitted?
 
-**Câu 4.** Vì sao không nên dùng `PriorityQueue` rồi trả `new ArrayList<>(heap)` trực tiếp cho một API hứa kết quả đã sắp xếp?
+**Question 4.** Why should you not use `PriorityQueue` and return `new ArrayList<>(heap)` directly for an API promising a sorted result?
 
-**Câu 5.** Nếu `List<Sale>` chứa hai bản ghi cùng SKU nhưng khác số lượng, tại sao việc đổi từ sort sang heap không giải quyết được yêu cầu xếp hạng **theo sản phẩm**?
+**Question 5.** If `List<Sale>` contains two records with the same SKU but different quantities, why does switching from sort to heap fail to solve ranking **by product**?
 
-**Câu 6.** Khi test đối chiếu hai thuật toán đều xanh, còn cần kiểm tra bằng chứng nào về tính đúng đắn?
+**Question 6.** When differential tests between two algorithms are green, what other evidence of correctness is still needed?
 
-**Gợi ý:** (1) Không nhất thiết; duyệt trực tiếp có thể đơn giản và ít chi phí hơn. (2) Sắp xếp toàn bộ khoảng `O(n log n)` và dùng bộ nhớ phụ trội `O(n)`; heap khoảng `O(n log(k+1) + k log(k+1))`, bộ nhớ `O(k)`, nhưng JVM, dữ liệu, chi phí I/O và hệ thống thật còn ảnh hưởng. (3) SKU tăng dần; nếu không có tiêu chí phụ, kết quả có thể thiếu tính xác định và làm thay đổi phân trang. (4) Iterator của heap không bảo đảm thứ tự sắp xếp hoàn chỉnh. (5) Cả hai đang xếp hạng **bản ghi**; cần tổng hợp doanh số theo SKU trước. (6) Cần kỳ vọng độc lập từ hợp đồng, kiểm thử biên và xác nhận quy tắc nguồn dữ liệu.
+**Hints:** (1) Not necessarily; scanning directly can be simpler with lower overhead. (2) Full sort is roughly `O(n log n)` with `O(n)` auxiliary memory; heap is roughly `O(n log(k+1) + k log(k+1))` with `O(k)` auxiliary memory, but JVM, data, I/O costs, and the real system still matter. (3) Ascending SKU; without a tie-breaker, results become non-deterministic and can shift pagination. (4) The heap iterator does not guarantee fully sorted order. (5) Both rank **records**; sales must be aggregated by SKU first. (6) Independent expectations from the contract, boundary tests, and verified source-data rules are still needed.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-**Thuật toán và cấu trúc dữ liệu phù hợp là lựa chọn phục vụ đúng thao tác, đúng quy mô và đúng hợp đồng dữ liệu.** Big-O giúp dự đoán xu hướng chi phí, nhưng chưa đủ để quyết định về thời gian thực, bộ nhớ hay độ tin cậy. Hãy bắt đầu bằng quy tắc nghiệp vụ và ràng buộc nguồn lực, chọn phương án dễ hiểu, kiểm chứng kết quả trên các trường hợp biên rồi mới tối ưu theo bằng chứng đo được. Một lựa chọn tốt giúp mã nguồn **chạy đủ hiệu quả, đáng tin cậy và vẫn dễ thay đổi khi nhu cầu phát triển**.
+**The right algorithm and data structure serve the right operations, the right scale, and the right data contract.** Big-O helps predict cost trends, but it is not enough to determine real wall-clock time, memory, or reliability. Start with business rules and resource constraints, choose an understandable approach, verify behavior on edge cases, and only optimize using measured evidence. A sound choice keeps source code **efficient enough, reliable, and still easy to change as requirements evolve**.

@@ -1,65 +1,65 @@
-# Đánh giá hai kỹ thuật độc lập, không coi là điều kiện bắt buộc của DDD
+# Evaluating the Two Techniques Independently, Not as Mandatory Requirements of DDD
 
-Domain-Driven Design (DDD) giúp đội phát triển mô hình hóa nghiệp vụ bằng ngôn ngữ chung, xác định ranh giới Bounded Context và bảo vệ quy tắc trong Entity, Value Object, Aggregate, Repository và Domain Service. DDD không quy định mọi hệ thống phải dùng một kiểu lưu trữ hoặc một kiến trúc triển khai duy nhất.
+Domain-Driven Design (DDD) helps development teams model business domains using a shared language, define Bounded Context boundaries, and protect rules inside Entities, Value Objects, Aggregates, Repositories, and Domain Services. DDD does not dictate that every system must use a single storage style or deployment architecture.
 
-**CQRS (Command Query Responsibility Segregation)** và **Event Sourcing** là hai kỹ thuật kiến trúc có thể kết hợp với DDD, nhưng chúng giải quyết hai vấn đề khác nhau. CQRS tách mô hình xử lý thay đổi trạng thái khỏi mô hình đọc dữ liệu. Event Sourcing lưu các sự kiện đã xảy ra làm nguồn dữ liệu có thẩm quyền để tái dựng trạng thái. Có thể dùng CQRS mà không dùng Event Sourcing; cũng có thể dùng Event Sourcing mà không áp dụng CQRS một cách nghiêm ngặt. Cả hai đều có chi phí và chỉ nên được chọn khi nhu cầu nghiệp vụ, truy vấn, kiểm toán hoặc khả năng mở rộng đủ rõ.
+**CQRS (Command Query Responsibility Segregation)** and **Event Sourcing** are two architectural techniques that can pair with DDD, yet they solve two different problems. CQRS separates the state-changing model from the data-reading model. Event Sourcing persists events that occurred as the authoritative data source to reconstruct state. You can use CQRS without Event Sourcing; you can also use Event Sourcing without applying strict CQRS. Both carry costs and should only be chosen when business, query, audit, or scaling needs are sufficiently clear.
 
-Bài viết đánh giá hai kỹ thuật một cách độc lập, chỉ ra cách chúng liên hệ với DDD, các mức triển khai, trade-off, ví dụ và tiêu chí lựa chọn. Một hệ thống DDD vẫn có thể dùng CRUD, relational database và repository thông thường nếu cách đó đáp ứng tốt nghiệp vụ.
+This article evaluates both techniques independently, showing how they relate to DDD, implementation levels, trade-offs, examples, and selection criteria. A DDD system can still use CRUD, relational databases, and ordinary repositories when that serves the business well.
 
-## 1. DDD không đồng nghĩa với CQRS hoặc Event Sourcing
+## 1. DDD Does Not Mean CQRS or Event Sourcing
 
-DDD là cách tiếp cận phân tích và thiết kế phần mềm tập trung vào domain. Nó cung cấp chiến lược để xác định Bounded Context và chiến thuật để mô hình hóa hành vi, trạng thái và invariant.
+DDD is an approach to software analysis and design focused on the domain. It provides strategic patterns for defining Bounded Contexts and tactical patterns for modeling behavior, state, and invariants.
 
-CQRS và Event Sourcing là những lựa chọn kiến trúc cho cách xử lý và lưu trữ dữ liệu:
+CQRS and Event Sourcing are architectural choices for how data is processed and stored:
 
-- DDD trả lời: hệ thống cần mô hình hóa nghiệp vụ nào, thuật ngữ có nghĩa gì, ranh giới và invariant nằm ở đâu?
-- CQRS trả lời: có nên tách đường xử lý command làm thay đổi trạng thái khỏi đường query phục vụ đọc không?
-- Event Sourcing trả lời: có nên lưu chuỗi sự kiện bất biến làm nguồn sự thật để tái dựng trạng thái thay vì chỉ lưu trạng thái hiện tại không?
+- DDD answers: which business domain must the system model, what do terms mean, and where do boundaries and invariants live?
+- CQRS answers: should the path handling state-changing commands be separated from the path serving read queries?
+- Event Sourcing answers: should a sequence of immutable events be stored as the source of truth to reconstruct state rather than storing only current state?
 
-Ba câu hỏi có liên quan nhưng không thay thế nhau. DDD không bắt buộc CQRS; CQRS không bắt buộc Event Sourcing; Event Sourcing không tự động tạo ra một domain model tốt.
+The three questions are related, yet none replaces the others. DDD does not require CQRS; CQRS does not require Event Sourcing; Event Sourcing does not automatically create a good domain model.
 
-### 1.1. Một hệ thống DDD đơn giản vẫn có thể dùng CRUD
+### 1.1. A Simple DDD System Can Still Use CRUD
 
-Giả sử một ứng dụng quản lý đặt lịch có:
+Suppose an appointment scheduling application has:
 
-- Aggregate `Appointment` bảo vệ quy tắc thời gian và trạng thái.
-- Repository tải và lưu aggregate.
-- Application service điều phối use case đặt, đổi hoặc hủy lịch.
-- Relational database lưu trạng thái hiện tại.
+- An `Appointment` Aggregate protecting timing and status rules.
+- A Repository loading and saving the aggregate.
+- An Application Service orchestrating booking, rescheduling, or canceling appointments.
+- A relational database storing current state.
 
-Một transaction có thể tải aggregate, gọi hành vi domain rồi cập nhật các hàng trong database. Màn hình có thể query cùng database bằng repository hoặc query service. Cách này hoàn toàn tương thích với DDD nếu mô hình và ranh giới được thiết kế đúng.
+A transaction can load the aggregate, invoke domain behavior, and update rows in the database. Screens can query the same database via repositories or query services. This approach is completely compatible with DDD if the model and boundaries are designed properly.
 
-Không cần đưa event store hoặc read database riêng vào một ứng dụng chỉ vì đang học DDD. Hãy bắt đầu từ độ phức tạp nghiệp vụ và yêu cầu thực tế.
+Do not introduce an event store or a separate read database into an application just because you are learning DDD. Start from domain complexity and real requirements.
 
-### 1.2. Không nhầm Domain Event với Event Sourcing
+### 1.2. Do Not Confuse Domain Events with Event Sourcing
 
-Domain Event biểu đạt một điều có ý nghĩa đã xảy ra trong domain, ví dụ `AppointmentBooked` hoặc `OrderCancelled`. Một ứng dụng có thể ghi nhận domain event trong bộ nhớ, lưu cùng transaction vào outbox rồi publish ra broker, trong khi trạng thái aggregate vẫn được lưu bằng cách cập nhật các hàng hiện tại.
+A Domain Event expresses something meaningful that happened in the domain, such as `AppointmentBooked` or `OrderCancelled`. An application can record domain events in memory, persist them in the same transaction to an outbox, and publish them to a broker while aggregate state is still stored by updating current rows.
 
-Đó là sử dụng Domain Event, nhưng chưa phải Event Sourcing. Event Sourcing yêu cầu chuỗi sự kiện được lưu bền vững làm nguồn dữ liệu có thẩm quyền để tái dựng trạng thái.
+That is using Domain Events, not Event Sourcing. Event Sourcing requires the sequence of events to be durably persisted as the authoritative data source to reconstruct state.
 
-## 2. CQRS là gì?
+## 2. What Is CQRS?
 
-CQRS là viết tắt của Command Query Responsibility Segregation. Ý tưởng cốt lõi là tách hai loại thao tác:
+CQRS stands for Command Query Responsibility Segregation. The core idea is separating two kinds of operations:
 
-- **Command:** yêu cầu thay đổi trạng thái hoặc yêu cầu hệ thống thực hiện một hành động nghiệp vụ.
-- **Query:** yêu cầu đọc dữ liệu mà không làm thay đổi trạng thái nghiệp vụ.
+- **Command:** requests a state change or asks the system to execute a business action.
+- **Query:** requests reading data without altering business state.
 
-Command có thể bị từ chối vì vi phạm quy tắc, thiếu quyền hoặc trạng thái hiện tại không phù hợp. Query trả dữ liệu theo nhu cầu của caller và thường được tối ưu cho cách hiển thị hoặc phân tích.
+A command can be rejected due to rule violations, lack of permission, or an unsuitable current state. A query returns data tailored to caller needs and is typically optimized for presentation or analysis.
 
-### 2.1. Command và Query có hợp đồng khác nhau
+### 2.1. Commands and Queries Have Different Contracts
 
-Ví dụ trong hệ thống bán hàng:
+Example in a sales system:
 
-| Thao tác | Loại | Ý nghĩa |
+| Operation | Type | Meaning |
 |---|---|---|
-| `PlaceOrder` | Command | Yêu cầu tạo đơn hàng mới |
-| `CancelOrder` | Command | Yêu cầu hủy đơn nếu trạng thái cho phép |
-| `ChangeDeliveryAddress` | Command | Yêu cầu thay đổi địa chỉ giao |
-| `GetOrderDetails` | Query | Đọc chi tiết đơn để hiển thị |
-| `SearchOrders` | Query | Tìm đơn theo filter và phân trang |
-| `GetSalesSummary` | Query | Đọc số liệu tổng hợp doanh thu |
+| `PlaceOrder` | Command | Request creating a new order |
+| `CancelOrder` | Command | Request canceling an order if status permits |
+| `ChangeDeliveryAddress` | Command | Request changing the delivery address |
+| `GetOrderDetails` | Query | Read order details for display |
+| `SearchOrders` | Query | Search orders with filters and pagination |
+| `GetSalesSummary` | Query | Read aggregated revenue metrics |
 
-Command thường có một kết quả như accepted, rejected, identifier hoặc decision result. Query trả DTO, projection hoặc read model. Query không nên thực hiện thay đổi nghiệp vụ như một side effect ẩn.
+A command typically produces an outcome such as accepted, rejected, an identifier, or a decision result. A query returns a DTO, projection, or read model. Queries should not perform business changes as hidden side effects.
 
 ```java
 public record PlaceOrderCommand(
@@ -84,32 +84,32 @@ public interface GetOrderDetailsQuery {
 }
 ```
 
-Command và query có thể dùng kiểu dữ liệu khác nhau vì mục tiêu khác nhau. `PlaceOrderCommand` thể hiện ý định nghiệp vụ; `OrderDetailsView` được thiết kế cho màn hình đọc.
+Commands and queries can use different data types because they serve different goals. `PlaceOrderCommand` expresses business intent; `OrderDetailsView` is designed for the read screen.
 
-### 2.2. Tách trách nhiệm không nhất thiết tách database
+### 2.2. Separating Responsibilities Does Not Necessarily Mean Splitting the Database
 
-CQRS có nhiều mức áp dụng:
+CQRS has multiple adoption levels:
 
-1. Tách command handler và query handler trong code nhưng cùng một database.
-2. Tách domain write model khỏi read projection trong cùng database.
-3. Dùng schema hoặc database riêng cho read model và write model.
-4. Tách process/service riêng cho command và query khi tải, công nghệ hoặc khả năng triển khai thực sự cần.
+1. Separate command handlers and query handlers in code while sharing one database.
+2. Separate the domain write model from read projections in the same database.
+3. Use separate schemas or databases for read models and write models.
+4. Separate processes/services for commands and queries when load, technology, or deployment needs genuinely require it.
 
-CQRS không bắt buộc có hai database, hai microservice hay message broker. Một codebase modular monolith với hai loại handler rõ ràng đã có thể áp dụng nguyên tắc CQRS.
+CQRS does not mandate two databases, two microservices, or a message broker. A modular monolith codebase with two clearly separated handler types already applies the CQRS principle.
 
-### 2.3. Write model và Read model
+### 2.3. Write Model and Read Model
 
-**Write model** chịu trách nhiệm thực thi quy tắc và thay đổi trạng thái. Nó thường được thiết kế quanh aggregate và invariant.
+**Write model** is responsible for enforcing rules and changing state. It is typically designed around aggregates and invariants.
 
-**Read model** được thiết kế để trả lời truy vấn. Nó có thể denormalize, kết hợp dữ liệu từ nhiều aggregate hoặc context, lưu sẵn giá trị tính toán và có cấu trúc khác write model.
+**Read model** is designed to answer queries. It can denormalize, combine data from multiple aggregates or contexts, pre-store computed values, and have a different structure from the write model.
 
-Ví dụ `Order` aggregate có thể được tối ưu để bảo vệ quy tắc đặt/hủy đơn. Màn hình quản trị lại cần một bảng hiển thị gồm mã đơn, tên khách, trạng thái thanh toán, trạng thái giao hàng và tổng tiền. Read model có thể tổng hợp dữ liệu từ nhiều nguồn để trả màn hình bằng một query.
+For example, the `Order` aggregate can be optimized to protect order placement/cancellation rules. Meanwhile, an admin screen needs a table displaying order code, customer name, payment status, shipping status, and total amount. A read model can aggregate data from multiple sources to serve that screen in one query.
 
-Không nên đưa tất cả field hiển thị vào aggregate chỉ để làm query dễ hơn. Ngược lại, không nên dùng read projection làm nơi quyết định invariant của command vì projection có thể cập nhật trễ.
+Do not push every display field into the aggregate just to make queries easier. Conversely, do not use read projections to enforce command invariants because projections may update with lag.
 
-## 3. CQRS ở mức đơn giản: một database, hai đường xử lý
+## 3. Simple CQRS: One Database, Two Processing Paths
 
-Một cách bắt đầu ít phức tạp là tách handler nhưng vẫn dùng cùng relational database.
+A low-complexity starting point is separating handlers while still sharing the same relational database.
 
 ```mermaid
 flowchart TD
@@ -122,9 +122,9 @@ flowchart TD
     READ --> DB
 ```
 
-Command handler tải aggregate qua repository, gọi hành vi domain và lưu thay đổi. Query handler có thể dùng SQL projection hoặc query adapter để lấy đúng dữ liệu cần thiết. Cùng một database không làm mất đi sự phân biệt về trách nhiệm.
+The command handler loads the aggregate via the repository, invokes domain behavior, and persists changes. The query handler can use SQL projections or query adapters to fetch only the required data. Sharing the same database does not diminish the separation of responsibilities.
 
-### 3.1. Command handler
+### 3.1. Command Handler
 
 ```java
 public final class CancelOrderHandler {
@@ -144,9 +144,9 @@ public final class CancelOrderHandler {
 }
 ```
 
-Handler điều phối hành động; aggregate `Order` vẫn là nơi bảo vệ invariant về trạng thái hủy. Không nên chuyển toàn bộ quy tắc vào handler chỉ vì CQRS tách command khỏi query.
+The handler orchestrates the action; the `Order` aggregate remains the place protecting cancellation status invariants. Do not move all rules into handlers just because CQRS separates commands from queries.
 
-### 3.2. Query handler
+### 3.2. Query Handler
 
 ```java
 public final class SearchOrdersHandler {
@@ -166,22 +166,22 @@ public final class SearchOrdersHandler {
 }
 ```
 
-Query handler có thể đọc projection trực tiếp, không cần tải aggregate nếu không thực hiện hành vi nghiệp vụ. Điều này giảm chi phí nạp object graph và cho phép query có cấu trúc phù hợp với giao diện.
+The query handler can read projections directly without loading aggregates if no business behavior is being executed. This reduces object-graph loading overhead and allows queries to have structures suited to the UI.
 
-### 3.3. Khi nào mức đơn giản đã đủ?
+### 3.3. When Is the Simple Level Sufficient?
 
-Mức này thường đủ khi:
+This level is usually enough when:
 
-- Command và query có cấu trúc khác nhau nhưng tải chưa cần tách database.
-- Có thể giữ một transaction cục bộ cho thay đổi nghiệp vụ.
-- Read query cần projection hoặc SQL riêng nhưng không cần cập nhật bất đồng bộ.
-- Đội muốn tách trách nhiệm và test mà không muốn vận hành thêm hạ tầng.
+- Commands and queries have different shapes, yet load does not yet require splitting databases.
+- Business changes can stay within a single local transaction.
+- Read queries need dedicated projections or SQL, yet do not need asynchronous updates.
+- The team wants clear responsibility separation and testability without operating extra infrastructure.
 
-Đây thường là bước thử nghiệm hợp lý trước khi đưa read model sang database riêng.
+This is typically a sensible proving ground before moving read models to a separate database.
 
-## 4. CQRS với read projection riêng
+## 4. CQRS with Dedicated Read Projections
 
-Khi read workload lớn hoặc có cấu trúc rất khác write model, có thể xây read projection riêng. Write side ghi thay đổi vào nguồn dữ liệu chính và phát event; projection handler cập nhật read store.
+When read workloads are heavy or shaped very differently from the write model, dedicated read projections can be built. The write side persists changes to the primary data source and emits events; projection handlers update the read store.
 
 ```mermaid
 flowchart LR
@@ -195,78 +195,78 @@ flowchart LR
     Q[Query] --> RDB
 ```
 
-Read store có thể là relational schema được denormalize, document database, search index hoặc cache. Việc chọn công nghệ phải dựa trên mẫu truy vấn và vận hành, không phải CQRS yêu cầu một database cụ thể.
+The read store can be a denormalized relational schema, document database, search index, or cache. Technology choices must be based on query patterns and operations, not because CQRS mandates a specific database.
 
-### 4.1. Projection là gì?
+### 4.1. What Is a Projection?
 
-Projection là logic chuyển đổi một hoặc nhiều sự kiện/thay đổi thành cấu trúc đọc phù hợp. Ví dụ khi nhận `OrderPlaced`, projection tạo dòng trong `OrderListView`; khi nhận `PaymentCaptured`, nó cập nhật `paymentStatus`; khi nhận `ShipmentDelivered`, nó cập nhật `deliveryStatus`.
+A projection is the logic converting one or more events/changes into a suitable read structure. For example, upon receiving `OrderPlaced`, the projection creates a row in `OrderListView`; upon receiving `PaymentCaptured`, it updates `paymentStatus`; upon receiving `ShipmentDelivered`, it updates `deliveryStatus`.
 
-Một read model có thể được xây bằng cách:
+A read model can be built by:
 
-- Cập nhật từng field theo event.
-- Rebuild từ một snapshot hoặc tập event lịch sử.
-- Chạy batch query từ write store.
-- Kết hợp nhiều nguồn dữ liệu theo một contract rõ ràng.
+- Updating individual fields from events.
+- Rebuilding from a snapshot or historical event set.
+- Running batch queries from the write store.
+- Combining multiple data sources under a clear contract.
 
-Projection phải xử lý message lặp, thứ tự event và khả năng rebuild. Không được giả định event luôn đến đúng một lần hoặc đúng thứ tự nếu hạ tầng không bảo đảm điều đó.
+Projections must handle duplicate messages, event ordering, and rebuildability. Never assume events always arrive once or in order if infrastructure does not guarantee it.
 
-### 4.2. Eventual consistency của read side
+### 4.2. Read-Side Eventual Consistency
 
-Khi read model được cập nhật bất đồng bộ, command có thể đã commit nhưng query ngay sau đó vẫn thấy dữ liệu cũ. Đây là eventual consistency.
+When a read model is updated asynchronously, a command may have committed while an immediate query still sees old data. This is eventual consistency.
 
-Ví dụ:
+Example:
 
-1. Người dùng đặt đơn.
-2. Write transaction commit và trả `OrderId`.
-3. Event `OrderPlaced` được publish.
-4. Projection handler chưa xử lý event.
-5. Người dùng mở danh sách đơn và chưa thấy đơn mới.
+1. The user places an order.
+2. The write transaction commits and returns `OrderId`.
+3. The `OrderPlaced` event is published.
+4. The projection handler has not processed the event yet.
+5. The user opens the order list and does not see the new order yet.
 
-Hệ thống cần quyết định cách xử lý trải nghiệm này:
+The system must decide how to handle this experience:
 
-- Trả trạng thái command và thông báo “đang cập nhật”.
-- Query write model cho màn hình cần đọc ngay sau khi ghi.
-- Dùng read-your-writes token hoặc version để chờ projection đạt mức cần thiết.
-- Cập nhật một phần read model đồng bộ nếu phạm vi nhỏ và yêu cầu rõ.
+- Return command status and indicate "updating".
+- Query the write model for screens that must read immediately after writing.
+- Use a read-your-writes token or version to wait until the projection reaches the needed point.
+- Update part of the read model synchronously if the scope is small and requirements are clear.
 
-Không nên hứa read-after-write tức thời nếu kiến trúc projection có độ trễ và không có cơ chế bảo đảm.
+Never promise instant read-after-write if the projection architecture introduces lag without guarantees.
 
-### 4.3. Đo và vận hành projection lag
+### 4.3. Measuring and Operating Projection Lag
 
-Read side cần metric như:
+The read side needs metrics such as:
 
-- Độ trễ từ event commit đến projection update.
-- Consumer lag và số message chờ.
-- Số lần retry và dead-letter.
-- Version/event position đã xử lý cuối cùng.
-- Số bản ghi projection sai lệch khi so sánh với nguồn.
+- Latency from event commit to projection update.
+- Consumer lag and queued message count.
+- Retry and dead-letter counts.
+- Last processed version/event position.
+- Number of divergent projection records when compared to source.
 
-Nếu projection lag tăng, người dùng có thể thấy dữ liệu cũ dù command đã thành công. Cần có khả năng rebuild hoặc replay projection và cách thông báo tình trạng cho caller.
+If projection lag grows, users may see stale data even though commands succeed. Provide the ability to rebuild or replay projections and a way to communicate status to callers.
 
-## 5. Event Sourcing là gì?
+## 5. What Is Event Sourcing?
 
-Event Sourcing lưu các sự kiện nghiệp vụ đã xảy ra làm nguồn dữ liệu có thẩm quyền. Trạng thái hiện tại của aggregate được tái dựng bằng cách áp dụng chuỗi event theo thứ tự.
+Event Sourcing stores business events that occurred as the authoritative data source. An aggregate's current state is reconstructed by applying the sequence of events in order.
 
-Trong mô hình CRUD truyền thống, ứng dụng thường ghi trạng thái mới vào hàng dữ liệu, ví dụ `status = 'CANCELLED'`. Lịch sử trước đó có thể bị ghi đè hoặc lưu ở bảng audit riêng.
+In traditional CRUD models, applications usually write new state into a data row, such as `status = 'CANCELLED'`. Earlier history may be overwritten or stored in a separate audit table.
 
-Trong Event Sourcing, ứng dụng append event mới như `OrderPlaced`, `OrderPaid`, `OrderCancelled`. Event cũ không bị cập nhật để thay đổi lịch sử. Trạng thái hiện tại được tính từ event stream.
+In Event Sourcing, the application appends new events such as `OrderPlaced`, `OrderPaid`, and `OrderCancelled`. Old events are not updated to alter history. Current state is computed from the event stream.
 
-### 5.1. Event là sự kiện đã xảy ra
+### 5.1. Events Are Occurrences That Happened
 
-Event nên được đặt tên ở thì quá khứ và biểu đạt một fact:
+Events should be named in the past tense and represent a fact:
 
-- `OrderPlaced` – đơn đã được đặt.
-- `PaymentAuthorized` – khoản thanh toán đã được ủy quyền.
-- `PaymentCaptured` – khoản thanh toán đã được thu.
-- `OrderCancelled` – đơn đã bị hủy.
+- `OrderPlaced` – the order was placed.
+- `PaymentAuthorized` – the payment was authorized.
+- `PaymentCaptured` – the payment was captured.
+- `OrderCancelled` – the order was cancelled.
 
-Event không phải command. `CancelOrder` là yêu cầu; `OrderCancelled` là kết quả đã xảy ra sau khi quy tắc được kiểm tra và thay đổi được chấp nhận.
+An event is not a command. `CancelOrder` is a request; `OrderCancelled` is an outcome that occurred after rules were checked and the change was accepted.
 
-### 5.2. Event stream theo aggregate
+### 5.2. Per-Aggregate Event Streams
 
-Một aggregate thường có một stream event được nhận diện bằng aggregate ID. Event store append các event mới vào stream, kèm sequence/version.
+An aggregate usually has an event stream identified by the aggregate ID. The event store appends new events to the stream along with a sequence/version.
 
-Ví dụ stream của đơn hàng:
+Order stream example:
 
 ```text
 Order-100
@@ -276,7 +276,7 @@ Order-100
   v4 ShipmentRequested
 ```
 
-Trạng thái hiện tại được tái dựng bằng cách áp dụng event theo thứ tự:
+Current state is reconstructed by applying events in order:
 
 ```java
 public static Order rehydrate(List<DomainEvent> history) {
@@ -286,26 +286,26 @@ public static Order rehydrate(List<DomainEvent> history) {
 }
 ```
 
-Đây là pseudo-code. Trong một triển khai thật, cần kiểm soát loại event, phiên bản schema, stream version, event metadata và quy tắc khởi tạo aggregate.
+This is pseudo-code. In a real implementation, you must manage event types, schema versions, stream versions, event metadata, and aggregate initialization rules.
 
-### 5.3. Event store không phải message broker
+### 5.3. An Event Store Is Not a Message Broker
 
-Event store lưu event stream làm nguồn sự thật của trạng thái aggregate. Message broker truyền thông điệp giữa các process và consumer.
+An event store stores event streams as the source of truth for aggregate state. A message broker transmits messages between processes and consumers.
 
-Hai thành phần có thể được kết nối nhưng không có cùng trách nhiệm:
+The two components can connect, yet they do not share the same responsibilities:
 
-| Thành phần | Trách nhiệm chính |
+| Component | Primary Responsibility |
 |---|---|
-| Event Store | Append và đọc event stream, bảo đảm thứ tự/version theo stream |
-| Message Broker | Phân phối message đến consumer, hỗ trợ retry/partition/retention theo cấu hình |
-| Outbox | Ghi event cần publish cùng transaction cục bộ |
-| Projection Store | Lưu read model được xây từ event hoặc dữ liệu nguồn |
+| Event Store | Append and read event streams, guarantee per-stream ordering/versioning |
+| Message Broker | Distribute messages to consumers, support retries/partitioning/retention as configured |
+| Outbox | Record events to publish within the local transaction |
+| Projection Store | Store read models built from events or source data |
 
-Không phải mọi broker đều là event store và không phải mọi event store đều cung cấp đầy đủ khả năng phân phối message.
+Not every broker is an event store, and not every event store provides full message distribution capabilities.
 
-## 6. Event Sourcing thay đổi cách ghi và đọc dữ liệu
+## 6. How Event Sourcing Changes Writing and Reading Data
 
-Với Event Sourcing, repository thường tải event stream, tái dựng aggregate, áp dụng command và append event mới nếu hợp lệ.
+With Event Sourcing, the repository typically loads the event stream, reconstructs the aggregate, applies the command, and appends new events if valid.
 
 ```mermaid
 flowchart TD
@@ -318,19 +318,19 @@ flowchart TD
     APPEND --> STORE
 ```
 
-Luồng điển hình:
+Typical flow:
 
-1. Tải event stream của aggregate theo ID.
-2. Tái dựng trạng thái aggregate bằng cách áp dụng event.
-3. Gửi command vào aggregate.
-4. Aggregate kiểm tra invariant và quyết định event mới.
-5. Append event với expected stream version.
-6. Nếu version không còn đúng, xử lý concurrency conflict.
-7. Publish event hoặc cập nhật projection qua pipeline riêng.
+1. Load the aggregate's event stream by ID.
+2. Reconstruct aggregate state by applying events.
+3. Pass the command to the aggregate.
+4. The aggregate checks invariants and decides new events.
+5. Append events with expected stream version.
+6. If the version is no longer accurate, handle the concurrency conflict.
+7. Publish events or update projections via a separate pipeline.
 
-### 6.1. Aggregate quyết định event, không để caller tự ghi fact
+### 6.1. Aggregates Decide Events; Do Not Let Callers Write Facts Directly
 
-Không nên để application service tự tạo event `OrderCancelled` chỉ vì nhận command `CancelOrder`. Aggregate cần kiểm tra trạng thái và quyết định có thể hủy hay không.
+Do not let an application service create `OrderCancelled` simply because it received `CancelOrder`. The aggregate must check state and decide whether cancellation is permitted.
 
 ```java
 public List<DomainEvent> decide(CancelOrder command) {
@@ -341,50 +341,50 @@ public List<DomainEvent> decide(CancelOrder command) {
 }
 ```
 
-Ví dụ rút gọn. Trong Event Sourcing, event biểu đạt fact sau khi command được chấp nhận. Nếu command bị từ chối, không append event nghiệp vụ giả như thể thao tác đã xảy ra. Có thể ghi audit/security log riêng cho lần thử bị từ chối.
+Simplified example. In Event Sourcing, events express facts after commands are accepted. If a command is rejected, do not append a fake business event as though the action succeeded. A separate audit/security log can be written for rejected attempts.
 
-### 6.2. Append-only và optimistic concurrency
+### 6.2. Append-Only and Optimistic Concurrency
 
-Hai command có thể cùng tải stream version 12 và cùng quyết định thay đổi. Khi append, event store cần kiểm tra expected version. Chỉ một command có thể append thành công ở version tiếp theo; command còn lại gặp conflict và phải tải lại trạng thái, đánh giá lại nghiệp vụ.
+Two commands may both read stream version 12 and both decide on changes. When appending, the event store must check expected version. Only one command can succeed in appending at the next version; the other encounters a conflict and must reload state and re-evaluate business logic.
 
 ```text
 append(streamId, expectedVersion = 12, events = [OrderCancelled])
 ```
 
-Nếu stream đã lên version 13, append với expected version 12 phải thất bại. Cơ chế này ngăn hai writer ghi đè hoặc tạo thứ tự event không hợp lệ trong cùng stream.
+If the stream has already reached version 13, appending with expected version 12 must fail. This mechanism prevents two writers from overwriting or creating an invalid event order within the same stream.
 
-Không nên tự động retry append event cũ trên trạng thái mới mà không chạy lại command. Quy tắc có thể đã thay đổi sau khi event khác được ghi.
+Do not automatically retry appending old events onto a new state without re-running the command. Rules may have changed after the other event was written.
 
-## 7. CQRS và Event Sourcing độc lập như thế nào?
+## 7. How Are CQRS and Event Sourcing Independent?
 
-Hai kỹ thuật thường xuất hiện cùng nhau vì event stream thuận tiện để xây read projection. Nhưng không nên coi chúng là một pattern duy nhất.
+The two techniques often appear together because event streams are convenient for building read projections. However, do not treat them as a single pattern.
 
-| Tổ hợp | Mô tả | Khi có thể phù hợp |
+| Combination | Description | When Suitable |
 |---|---|---|
-| CRUD, không CQRS, không Event Sourcing | Một mô hình ghi/đọc, lưu trạng thái hiện tại | Nghiệp vụ và truy vấn tương đối đơn giản |
-| CQRS, không Event Sourcing | Command và query tách trách nhiệm; write side vẫn cập nhật trạng thái hiện tại | Read model khác write model hoặc read workload khác biệt |
-| Event Sourcing, không CQRS nghiêm ngặt | Trạng thái được tái dựng từ event; query có thể đọc/replay stream hoặc dùng projection đơn giản | Cần lịch sử sự kiện làm nguồn sự thật nhưng chưa cần tách hẳn query architecture |
-| CQRS + Event Sourcing | Write side append event; read side xây projection riêng | Cần cả lịch sử có thể tái dựng và nhiều mô hình đọc chuyên biệt |
+| CRUD, no CQRS, no Event Sourcing | Single write/read model storing current state | Relatively simple domain and queries |
+| CQRS, no Event Sourcing | Commands and queries separate responsibilities; write side still updates current state | Read model differs from write model or read workload differs |
+| Event Sourcing, no strict CQRS | State reconstructed from events; queries read/replay streams or use simple projections | Need event history as source of truth without fully separating query architecture |
+| CQRS + Event Sourcing | Write side appends events; read side builds dedicated projections | Need both reconstructible history and multiple specialized read models |
 
-Trong thực tế, một hệ thống Event Sourcing thường có một số dạng read projection để query hiệu quả. Tuy nhiên, điều đó không có nghĩa phải triển khai toàn bộ CQRS như hai service/database tách biệt. Tương tự, CQRS có thể dùng cùng relational database và không cần event store.
+In practice, an Event Sourcing system typically uses some form of read projection for efficient querying. However, that does not mean deploying full CQRS as two separate services/databases. Similarly, CQRS can share the same relational database without needing an event store.
 
-### 7.1. CQRS không đòi hỏi event log làm nguồn sự thật
+### 7.1. CQRS Does Not Require an Event Log as the Source of Truth
 
-Write side có thể cập nhật bảng `orders` thông thường. Khi commit, outbox ghi event `OrderStatusChanged` để projection cập nhật read store. Đây là CQRS với trạng thái hiện tại làm nguồn sự thật, không phải Event Sourcing.
+The write side can update a standard `orders` table. On commit, an outbox writes `OrderStatusChanged` so projections update the read store. This is CQRS with current state as the source of truth, not Event Sourcing.
 
-### 7.2. Event Sourcing không buộc mọi query phải dùng read database riêng
+### 7.2. Event Sourcing Does Not Force Every Query Into a Separate Read Database
 
-Một ứng dụng có thể tải stream và tính một trạng thái nhỏ cho use case đọc hoặc có thể tạo một projection trong cùng database. Nếu query phức tạp và cần hiệu năng, read model riêng sẽ hữu ích hơn; nhưng đó là quyết định bổ sung.
+An application can load a stream and compute a small state for a read use case, or create a projection in the same database. If queries are complex and demand performance, a separate read model helps; yet that is an additional decision.
 
-### 7.3. Domain Event không buộc Event Sourcing
+### 7.3. Domain Events Do Not Mandate Event Sourcing
 
-Ứng dụng CRUD có thể phát `OrderPlaced` sau khi transaction cập nhật trạng thái commit. Event có thể được ghi qua outbox để tích hợp. Nếu trạng thái hiện tại vẫn là nguồn sự thật và event chỉ phục vụ thông báo/tích hợp, hệ thống chưa dùng Event Sourcing.
+A CRUD application can emit `OrderPlaced` after a state-updating transaction commits. Events can be recorded via an outbox for integration. If current state remains the source of truth and events only serve notifications/integration, the system is not using Event Sourcing.
 
-## 8. Event Sourcing và lịch sử nghiệp vụ
+## 8. Event Sourcing and Business History
 
-Một lý do thường gặp để cân nhắc Event Sourcing là cần biết không chỉ trạng thái hiện tại mà cả chuỗi sự kiện đã dẫn đến trạng thái đó.
+A common reason to consider Event Sourcing is needing to know not only current state, but the entire sequence of events that led to that state.
 
-Ví dụ một tài khoản tín dụng:
+Example of a credit account:
 
 ```text
 CreditAccountOpened(limit = 100000000 VND)
@@ -394,25 +394,25 @@ CreditReleased(order = SO-100, amount = 5000000 VND)
 CreditLimitChanged(old = 100000000, new = 80000000 VND)
 ```
 
-Từ chuỗi event, hệ thống có thể tái dựng exposure và giải thích thay đổi theo thời gian. Tuy nhiên, Event Sourcing không tự bảo đảm dữ liệu đầu vào đúng, event đầy đủ hoặc quyết định nghiệp vụ có thể giải thích nếu event schema và metadata thiết kế kém.
+From the event sequence, the system can reconstruct exposure and explain changes over time. However, Event Sourcing does not automatically guarantee accurate inputs, complete events, or explainable business decisions if event schemas and metadata are poorly designed.
 
-### 8.1. Event log khác audit log đơn giản
+### 8.1. Event Logs Differ from Simple Audit Logs
 
-Audit log thường ghi ai đã làm gì, khi nào và giá trị trước/sau để phục vụ kiểm tra. Event Sourcing dùng event làm nguồn sự thật để tái dựng trạng thái domain.
+An audit log typically records who did what, when, and before/after values for auditing. Event Sourcing uses events as the source of truth to reconstruct domain state.
 
-Một hệ thống có thể có audit log đầy đủ nhưng vẫn dùng CRUD. Ngược lại, Event Sourcing cần event được thiết kế đủ thông tin để replay aggregate và quản lý version, không chỉ là log text phục vụ điều tra.
+A system can have a thorough audit log while still using CRUD. Conversely, Event Sourcing requires events designed with enough information to replay aggregates and manage versions, not merely text logs for investigation.
 
-### 8.2. Event phải chứa dữ liệu cần để tái dựng
+### 8.2. Events Must Contain Data Needed for Reconstruction
 
-Event `CustomerTierChanged` chỉ chứa `customerId` có thể không đủ để tái dựng trạng thái nếu lúc replay hệ thống phải gọi một API ngoài để biết tier mới. Event nên chứa fact cần thiết, ví dụ tier cũ/mới hoặc tier mới và metadata cần thiết.
+A `CustomerTierChanged` event carrying only `customerId` may be insufficient to reconstruct state if replay must call an external API to learn the new tier. Events should hold the necessary facts, such as old/new tier or new tier plus required metadata.
 
-Không nên yêu cầu replay lịch sử phụ thuộc dữ liệu hiện tại từ một hệ thống khác, vì dữ liệu đó có thể đã thay đổi. Nếu cần reference ngoài, hãy xác định rõ dữ liệu nào là snapshot, dữ liệu nào chỉ là tham chiếu và cách xử lý khi nguồn ngoài không còn sẵn sàng.
+Never require historical replay to depend on current data from another system, as that data may have changed. If external references are needed, explicitly define which data is a snapshot, which is merely a reference, and how to handle cases when external sources become unavailable.
 
-## 9. Snapshot và hiệu năng replay
+## 9. Snapshots and Replay Performance
 
-Nếu aggregate có hàng triệu event, tải toàn bộ stream mỗi lần command có thể tốn thời gian. Snapshot lưu trạng thái đã tái dựng tại một version để giảm số event cần replay.
+If an aggregate has millions of events, loading the full stream on every command can be time-consuming. Snapshots store reconstructed state at a given version to reduce the number of events to replay.
 
-Ví dụ:
+Example:
 
 ```text
 Event stream:
@@ -427,28 +427,28 @@ Load:
   replay events v9501..v10000
 ```
 
-Snapshot là tối ưu hiệu năng, không phải nguồn sự thật thay thế event stream. Nếu snapshot hỏng hoặc schema thay đổi, có thể rebuild từ event theo chiến lược đã kiểm thử.
+Snapshots are a performance optimization, not a source of truth replacing the event stream. If a snapshot is corrupted or its schema changes, it can be rebuilt from events under a tested strategy.
 
-### 9.1. Khi nào tạo snapshot?
+### 9.1. When Should Snapshots Be Created?
 
-Không nên snapshot theo một con số tùy tiện. Hãy đo thời gian replay, kích thước stream, tần suất tải aggregate và yêu cầu latency. Có thể snapshot theo số event, thời gian hoặc khi aggregate được lưu sau một ngưỡng.
+Do not snapshot at an arbitrary number. Measure replay time, stream size, aggregate load frequency, and latency requirements. You can snapshot by event count, time, or when saving an aggregate past a threshold.
 
-### 9.2. Snapshot phải có version/schema
+### 9.2. Snapshots Must Have Version/Schema
 
-Snapshot cần biết event version đã áp dụng và schema của snapshot. Khi thay đổi cấu trúc aggregate, cần có cách migrate hoặc bỏ snapshot cũ và replay lại. Đừng để snapshot trở thành một nguồn dữ liệu khó nâng cấp hơn event stream.
+A snapshot needs to know which event version was applied and the snapshot's schema. When aggregate structure changes, provide a way to migrate or discard old snapshots and replay. Do not let snapshots become a data source harder to upgrade than the event stream itself.
 
-## 10. Versioning và evolution của event
+## 10. Event Versioning and Evolution
 
-Event được lưu lâu dài nên schema có thể tồn tại qua nhiều phiên bản phần mềm. Khi domain thay đổi, event cũ vẫn phải được đọc hoặc chuyển đổi theo chiến lược tương thích.
+Events are kept long-term, so schemas may survive across multiple software versions. When the domain changes, old events must still be readable or converted via a compatibility strategy.
 
-Các hướng thường dùng:
+Common approaches:
 
-- **Upcasting:** chuyển event cũ sang cấu trúc mới khi đọc.
-- **Versioned event types:** tạo event type/version mới và giữ handler cho event cũ.
-- **In-place tolerant deserialization:** bổ sung field optional với default rõ nếu semantics tương thích.
-- **Projection rebuild:** xây lại read model khi logic projection thay đổi.
+- **Upcasting:** convert old events to new structures on read.
+- **Versioned event types:** create new event types/versions and keep handlers for old events.
+- **In-place tolerant deserialization:** add optional fields with explicit defaults when semantics are compatible.
+- **Projection rebuilds:** rebuild read models when projection logic changes.
 
-Ví dụ event cũ:
+Old event example:
 
 ```json
 {
@@ -461,7 +461,7 @@ Ví dụ event cũ:
 }
 ```
 
-Event version mới có currency:
+New event version with currency:
 
 ```json
 {
@@ -475,38 +475,38 @@ Event version mới có currency:
 }
 ```
 
-Không nên tự suy ra currency cho event cũ nếu hệ thống từng hỗ trợ nhiều currency. Default chỉ an toàn khi domain xác nhận rõ semantics lịch sử.
+Do not infer currency for old events if the system previously supported multiple currencies. Defaults are safe only when the domain explicitly confirms historical semantics.
 
-### 10.1. Thay đổi nghĩa nguy hiểm hơn thay đổi cấu trúc
+### 10.1. Semantic Changes Are More Dangerous Than Structural Changes
 
-Một field `total` từng có nghĩa là tổng trước thuế nhưng sau này được hiểu là tổng sau thuế. Payload vẫn parse nhưng replay sẽ cho kết quả khác. Khi semantics thay đổi, hãy dùng event type/version mới hoặc upcaster có quy tắc rõ, không âm thầm đổi cách diễn giải lịch sử.
+A `total` field once meant pre-tax total and later came to mean post-tax total. The payload still parses, yet replay yields different results. When semantics change, use a new event type/version or an upcaster with explicit rules rather than silently changing how history is interpreted.
 
-### 10.2. Không dùng event nội bộ như integration contract mặc định
+### 10.2. Do Not Use Internal Events as Default Integration Contracts
 
-Event phục vụ tái dựng aggregate có thể chứa chi tiết nội bộ. Integration event phục vụ context khác cần contract ổn định và ngôn ngữ phù hợp. Có thể publish integration event được chuyển đổi từ domain event sau commit, thay vì cho consumer ngoài đọc trực tiếp event store.
+Events serving aggregate reconstruction may contain internal details. Integration events serving other contexts require stable contracts and appropriate language. Publish integration events transformed from domain events after commit instead of letting external consumers read the event store directly.
 
-## 11. Bảo mật, dữ liệu cá nhân và retention
+## 11. Security, Personal Data, and Retention
 
-Event thường bất biến và được giữ lâu, điều này tạo thách thức với dữ liệu cá nhân hoặc dữ liệu cần xóa/sửa theo quy định.
+Events are usually immutable and retained long-term, creating challenges for personal data or data that must be deleted/edited under regulations.
 
-Trước khi chọn Event Sourcing, cần xác định:
+Before choosing Event Sourcing, verify:
 
-- Event có chứa dữ liệu cá nhân hoặc bí mật không?
-- Có thể tránh ghi dữ liệu nhạy cảm vào event bằng reference/token không?
-- Nếu phải xóa dữ liệu, có thể xóa/ẩn payload theo chính sách mà vẫn giữ tính toàn vẹn event không?
-- Có cần crypto-shredding, mã hóa field hoặc tách dữ liệu định danh khỏi event không?
-- Retention và quyền truy cập event store được quản lý thế nào?
-- Ai được replay hoặc đọc lịch sử và mọi truy cập có audit không?
+- Do events contain personal data or secrets?
+- Can sensitive data be kept out of events using references/tokens?
+- If data must be erased, can payloads be deleted/masked per policy while preserving event integrity?
+- Are crypto-shredding, field encryption, or separating identifying data from events needed?
+- How are retention and event store access permissions managed?
+- Who is allowed to replay or read history, and is all access audited?
 
-Không nên ghi thông tin nhạy cảm vào event với giả định sau này có thể sửa như một hàng CRUD. Nếu dữ liệu phải thay đổi hoặc xóa, cần thiết kế ngay từ đầu cách lưu và liên kết dữ liệu đó. Yêu cầu pháp lý cụ thể cần được xác minh với bộ phận có thẩm quyền.
+Do not write sensitive data into events assuming it can be edited later like a CRUD row. If data must change or be deleted, design how that data is stored and linked from the outset. Specific legal requirements must be verified with the appropriate legal/compliance team.
 
-## 12. Tính nhất quán, concurrency và idempotency
+## 12. Consistency, Concurrency, and Idempotency
 
-Event Sourcing không loại bỏ concurrency. Hai command có thể cùng đọc một stream version và cùng cố append. Event store cần kiểm tra expected version hoặc một cơ chế compare-and-swap tương đương.
+Event Sourcing does not eliminate concurrency. Two commands can read the same stream version and both attempt to append. The event store must check expected version or an equivalent compare-and-swap mechanism.
 
-### 12.1. Optimistic concurrency theo stream
+### 12.1. Per-Stream Optimistic Concurrency
 
-Mỗi event trong stream có sequence/version. Khi append, caller nêu version mà nó đã đọc. Nếu version hiện tại đã khác, append bị từ chối.
+Each event in a stream has a sequence/version. On append, the caller specifies the version it read. If the current version has changed, the append is rejected.
 
 ```text
 read stream Order-100 at version 7
@@ -514,214 +514,214 @@ decide command -> OrderCancelled
 append expectedVersion=7
 ```
 
-Nếu một command khác đã append version 8, thao tác trên conflict. Caller cần tải stream mới và đánh giá lại command. Không được append event cũ như thể trạng thái chưa đổi.
+If another command already appended version 8, this operation conflicts. The caller must load the new stream and re-evaluate the command. Never append old events as if state had not changed.
 
-### 12.2. Idempotency cho command
+### 12.2. Command Idempotency
 
-Client có thể gửi command lặp do timeout. Dùng `commandId` hoặc idempotency key và lưu kết quả xử lý để cùng một ý định không tạo side effect lặp. Phạm vi key và thời gian lưu phải phù hợp với nghiệp vụ.
+Clients can resend commands due to timeouts. Use `commandId` or an idempotency key and store the processing outcome so the same intent does not create duplicate side effects. Key scope and retention duration must match business needs.
 
-### 12.3. Event consumer cũng cần idempotency
+### 12.3. Event Consumers Also Need Idempotency
 
-Một event có thể được publish nhiều lần. Consumer cần lưu event ID đã xử lý hoặc thiết kế phép cập nhật projection idempotent. Nếu projection tăng counter, áp dụng cùng event hai lần sẽ làm sai số liệu nếu không có deduplication.
+An event can be published multiple times. Consumers must store processed event IDs or design idempotent projection updates. If a projection increments a counter, applying the same event twice corrupts counts unless deduplication is present.
 
-### 12.4. Aggregate boundary vẫn quan trọng
+### 12.4. Aggregate Boundaries Still Matter
 
-Event stream thường gắn với một aggregate. Nếu một invariant cần cập nhật nhiều aggregate hoặc nhiều context cùng lúc, Event Sourcing không tự cung cấp transaction toàn cục. Cần xác định aggregate boundary, reservation, process manager/Saga và consistency model tương ứng.
+Event streams typically belong to one aggregate. If an invariant requires updating multiple aggregates or multiple contexts simultaneously, Event Sourcing does not automatically provide a global transaction. Define aggregate boundaries, reservations, process managers/Sagas, and corresponding consistency models.
 
-## 13. CQRS/Event Sourcing và DDD tactical patterns
+## 13. CQRS/Event Sourcing and DDD Tactical Patterns
 
-Hai kỹ thuật có thể hỗ trợ các tactical pattern nhưng không thay thế chúng.
+Both techniques can support tactical patterns, yet they do not replace them.
 
-| DDD pattern | Quan hệ với CQRS/Event Sourcing |
+| DDD pattern | Relationship with CQRS/Event Sourcing |
 |---|---|
-| Aggregate | Write model có thể dùng aggregate để bảo vệ invariant; Event Sourcing có thể lưu event stream theo aggregate |
-| Repository | Repository CRUD tải/lưu aggregate; event-sourced repository tải/replay/append event stream |
-| Domain Event | Có thể publish qua outbox trong CRUD; với Event Sourcing, event stream là nguồn dữ liệu có thẩm quyền |
-| Value Object | Dùng bình thường trong cả hai cách tiếp cận |
-| Domain Service | Chứa hành vi nghiệp vụ không thuộc tự nhiên về một entity; không phụ thuộc CQRS hay ES |
-| Bounded Context | Mỗi context có thể chọn mức CQRS/ES riêng; không cần toàn hệ thống dùng cùng một kỹ thuật |
+| Aggregate | Write model can use aggregates to protect invariants; Event Sourcing can persist per-aggregate event streams |
+| Repository | CRUD repository loads/saves aggregates; event-sourced repository loads/replays/appends event streams |
+| Domain Event | Can publish via outbox in CRUD; in Event Sourcing, the event stream is the authoritative data source |
+| Value Object | Used normally in both approaches |
+| Domain Service | Holds business behavior that does not naturally belong to one entity; independent of CQRS or ES |
+| Bounded Context | Each context can choose its own CQRS/ES level; the whole system does not need the same technique |
 
-Một context xử lý thanh toán có thể cần event history vì yêu cầu audit, trong khi context quản lý danh mục sản phẩm dùng CRUD đơn giản. DDD khuyến khích lựa chọn theo độ phức tạp và yêu cầu của từng context.
+A payment processing context may need event history for audit requirements, while a product catalog management context uses simple CRUD. DDD encourages choosing per context based on complexity and requirements.
 
-## 14. Lợi ích và chi phí của CQRS
+## 14. Benefits and Costs of CQRS
 
-### 14.1. Lợi ích có thể đạt được
+### 14.1. Achievable Benefits
 
-- Write model tập trung bảo vệ invariant và xử lý command.
-- Read model được thiết kế theo truy vấn, màn hình hoặc báo cáo.
-- Có thể scale read side độc lập khi read workload lớn.
-- Query không phải tải aggregate graph phức tạp.
-- Có thể dùng nhiều read store phù hợp với nhu cầu khác nhau.
-- Ranh giới command/query giúp API và test rõ trách nhiệm.
+- Write model focuses on protecting invariants and handling commands.
+- Read model is tailored to queries, screens, or reports.
+- Read side can scale independently when read workloads are heavy.
+- Queries avoid loading complex aggregate graphs.
+- Multiple read stores can be used to match different needs.
+- Command/query boundaries clarify APIs and tests.
 
-### 14.2. Chi phí và rủi ro
+### 14.2. Costs and Risks
 
-- Nhiều model và mapping hơn.
-- Projection phải được cập nhật, replay và giám sát.
-- Có thể xuất hiện dữ liệu cũ do eventual consistency.
-- Cần xử lý duplicate/out-of-order event.
-- Read store phải có chiến lược rebuild và migration.
-- Debug xuyên write/read path phức tạp hơn.
-- Tăng hạ tầng nếu tách database hoặc process.
+- More models and mappings.
+- Projections must be updated, replayed, and monitored.
+- Stale data can appear due to eventual consistency.
+- Must handle duplicate/out-of-order events.
+- Read stores require rebuild and migration strategies.
+- Debugging across write/read paths is more complex.
+- More infrastructure if separating databases or processes.
 
-### 14.3. Dấu hiệu CQRS có thể đáng cân nhắc
+### 14.3. Signs CQRS May Be Worth Considering
 
-- Read workload lớn hơn nhiều so với write hoặc có profile tài nguyên khác biệt.
-- Query cần denormalization hoặc kết hợp dữ liệu nhiều context.
-- Write model cần bảo vệ invariant phức tạp trong khi query model cần cấu trúc rất khác.
-- Nhiều màn hình/report cần các projection chuyên biệt.
-- Có nhu cầu scale hoặc triển khai read side độc lập.
+- Read workload is much larger than write workload or has a distinct resource profile.
+- Queries need denormalization or combining data across multiple contexts.
+- Write model needs to protect complex invariants while query models require a very different shape.
+- Many screens/reports require specialized projections.
+- Need to scale or deploy the read side independently.
 
-### 14.4. Dấu hiệu chưa cần CQRS
+### 14.4. Signs CQRS Is Not Yet Needed
 
-- CRUD đơn giản, ít quy tắc và query không phức tạp.
-- Một schema có thể phục vụ cả đọc và ghi với hiệu năng tốt.
-- Đội chưa có nhu cầu vận hành projection/event pipeline.
-- Eventual consistency sẽ làm trải nghiệm khó chấp nhận.
-- Việc tách model chỉ tạo mapping và boilerplate mà không giải quyết vấn đề cụ thể.
+- Simple CRUD with few rules and straightforward queries.
+- A single schema serves both reads and writes with good performance.
+- The team lacks need or capacity to operate projection/event pipelines.
+- Eventual consistency would make the user experience unacceptable.
+- Separating models only creates mappings and boilerplate without solving a concrete problem.
 
-## 15. Lợi ích và chi phí của Event Sourcing
+## 15. Benefits and Costs of Event Sourcing
 
-### 15.1. Lợi ích có thể đạt được
+### 15.1. Achievable Benefits
 
-- Lưu lịch sử sự kiện nghiệp vụ thay vì chỉ trạng thái cuối.
-- Có thể tái dựng trạng thái tại một thời điểm nếu event và semantics được giữ đầy đủ.
-- Có thể audit cách trạng thái thay đổi.
-- Có thể xây projection mới từ lịch sử event.
-- Hỗ trợ phân tích và điều tra chuỗi hành động.
-- Cho phép mô hình hóa nghiệp vụ theo sự kiện đã xảy ra.
+- Preserves history of business events rather than only final state.
+- Can reconstruct state at a point in time if events and semantics are kept intact.
+- Can audit how state evolved.
+- Can build new projections from event history.
+- Supports analyzing and investigating action sequences.
+- Enables modeling business workflows around events that occurred.
 
-### 15.2. Chi phí và rủi ro
+### 15.2. Costs and Risks
 
-- Thiết kế event schema và versioning lâu dài.
-- Replay có thể tốn tài nguyên; cần snapshot và kiểm soát stream growth.
-- Query trực tiếp trên event stream thường không phù hợp với báo cáo phức tạp.
-- Event bất biến gây khó khăn với dữ liệu cá nhân cần xóa/sửa.
-- Cần xử lý concurrency theo stream version.
-- Cần quản lý duplicate command/event và projection rebuild.
-- Debug, migration và vận hành đòi hỏi kỹ năng chuyên sâu hơn.
-- Event store và pipeline có thể tạo thêm điểm lỗi.
+- Long-term event schema design and versioning.
+- Replay can be resource-intensive; requires snapshots and stream growth control.
+- Querying directly on event streams is usually unsuitable for complex reporting.
+- Immutable events complicate personal data requiring erasure/editing.
+- Must handle concurrency via stream versions.
+- Must manage duplicate commands/events and projection rebuilds.
+- Debugging, migrations, and operations require deeper expertise.
+- Event stores and pipelines can introduce additional failure points.
 
-### 15.3. Dấu hiệu Event Sourcing có thể đáng cân nhắc
+### 15.3. Signs Event Sourcing May Be Worth Considering
 
-- Lịch sử thay đổi là một phần cốt lõi của nghiệp vụ, không chỉ là audit phụ.
-- Cần tái dựng trạng thái theo thời điểm hoặc giải thích quyết định lịch sử.
-- Các sự kiện có ý nghĩa rõ, ổn định và có thể được lưu như fact.
-- Có nhiều read model cần xây lại từ lịch sử.
-- Domain có quy trình thay đổi trạng thái phức tạp và event là cách biểu đạt tự nhiên.
-- Đội có khả năng quản lý schema evolution, replay, concurrency, privacy và vận hành event store.
+- Change history is a core part of the business, not just secondary auditing.
+- Need point-in-time state reconstruction or explaining historical decisions.
+- Events have clear, stable meanings and can be stored as facts.
+- Multiple read models must be rebuilt from history.
+- The domain has complex state transitions where events are a natural expression.
+- The team can manage schema evolution, replay, concurrency, privacy, and event store operations.
 
-### 15.4. Dấu hiệu chưa cần Event Sourcing
+### 15.4. Signs Event Sourcing Is Not Yet Needed
 
-- Chỉ cần trạng thái hiện tại và audit log cơ bản là đủ.
-- Lịch sử không có giá trị nghiệp vụ đáng kể.
-- Dữ liệu thay đổi thường xuyên nhưng event semantics chưa rõ.
-- Quy định xóa/sửa dữ liệu cá nhân khó đáp ứng với event bất biến.
-- Đội chưa có năng lực vận hành event store và projection.
-- Lợi ích replay không bù được chi phí versioning và migration.
+- Current state plus a basic audit log suffices.
+- History holds no significant business value.
+- Data changes frequently while event semantics remain unclear.
+- Personal data deletion/editing regulations are difficult to satisfy with immutable events.
+- The team lacks operational readiness for event stores and projections.
+- Replay benefits do not outweigh versioning and migration costs.
 
-## 16. Ví dụ chọn kỹ thuật theo bối cảnh
+## 16. Contextual Technique Selection Examples
 
-| Bối cảnh | CQRS? | Event Sourcing? | Lý do |
+| Context | CQRS? | Event Sourcing? | Reason |
 |---|---|---|---|
-| Ứng dụng quản lý danh mục nhỏ | Thường chưa cần | Thường chưa cần | CRUD và query đơn giản đáp ứng tốt |
-| Màn hình quản trị đọc nhiều, báo cáo phức tạp | Có thể tách query model | Không bắt buộc | Read model riêng giải quyết query mà không cần lưu event làm nguồn sự thật |
-| Ví điện tử cần lịch sử giao dịch chi tiết và tái dựng số dư | Có thể hữu ích | Có thể phù hợp | Event history có giá trị nghiệp vụ và audit cao; cần thiết kế chặt chẽ |
-| Hệ thống đặt lịch có invariant sức chứa nhưng ít query | Có thể chưa cần | Không nhất thiết | Aggregate, transaction và constraint có thể đủ |
-| Nền tảng phân tích cần nhiều projection từ luồng sự kiện | Thường hữu ích | Tùy nguồn dữ liệu | Có thể dùng event integration và CQRS mà write store vẫn là CRUD |
-| Quy trình hợp đồng cần biết mọi thay đổi và thời điểm hiệu lực | Có thể hữu ích | Có thể phù hợp | Lịch sử là một phần của nghiệp vụ, nhưng cần đánh giá retention/privacy |
+| Small catalog management app | Usually not needed | Usually not needed | Simple CRUD and queries suffice |
+| Read-heavy admin screens, complex reports | Can separate query model | Not mandatory | Dedicated read models solve queries without storing events as source of truth |
+| E-wallet needing detailed transaction history and balance reconstruction | Can be useful | May fit | Event history carries high business and audit value; requires tight design |
+| Booking system with capacity invariants yet few queries | May not be needed | Not necessarily | Aggregates, transactions, and constraints may suffice |
+| Analytics platform needing multiple projections from event streams | Usually useful | Depends on data source | Can use integration events and CQRS while write store stays CRUD |
+| Contract workflow needing every change and effective date | Can be useful | May fit | History is part of the domain, though retention/privacy must be assessed |
 
-Không chọn kỹ thuật chỉ dựa trên tên ngành. Hai hệ thống tài chính có thể có yêu cầu khác nhau; một ứng dụng thương mại điện tử có thể dùng CRUD ở nhiều context và Event Sourcing ở một context đặc thù.
+Do not pick techniques based solely on industry labels. Two financial systems can have different requirements; an e-commerce application can use CRUD in most contexts and Event Sourcing in one specialized context.
 
-## 17. Một lộ trình áp dụng có kiểm soát
+## 17. A Controlled Adoption Roadmap
 
-Không cần chuyển toàn bộ hệ thống sang CQRS hoặc Event Sourcing cùng lúc.
+You do not need to convert the entire system to CQRS or Event Sourcing at once.
 
-1. **Mô hình hóa domain trước.** Xác định aggregate, invariant, use case và Bounded Context.
-2. **Đo read/write workload.** Xác định query nào chậm, tải nào chiếm tài nguyên và mô hình nào đang gây khó khăn.
-3. **Tách command/query ở code nếu có lợi.** Giữ chung database ban đầu để giảm số thay đổi.
-4. **Tạo read projection có mục tiêu.** Chọn một màn hình/report có query phức tạp và đo hiệu quả.
-5. **Thiết kế cập nhật projection.** Dùng transaction/outbox và consumer idempotent nếu cập nhật bất đồng bộ.
-6. **Đánh giá nhu cầu lịch sử.** Xác định có thật sự cần event làm nguồn sự thật hay audit log là đủ.
-7. **Thử Event Sourcing ở một aggregate phù hợp.** Định nghĩa event, stream version, command concurrency, replay và schema evolution.
-8. **Kiểm thử phục hồi và migration.** Bao gồm duplicate, out-of-order, projection rebuild, snapshot và event version cũ.
-9. **Đánh giá vận hành và privacy.** Theo dõi lag, stream growth, retention, quyền truy cập và quy trình xóa dữ liệu.
-10. **Mở rộng khi có bằng chứng.** Chỉ tách database/process hoặc thêm pattern khi nhu cầu và số liệu chứng minh lợi ích.
+1. **Model the domain first.** Define aggregates, invariants, use cases, and Bounded Contexts.
+2. **Measure read/write workloads.** Identify slow queries, resource-heavy loads, and problematic models.
+3. **Separate commands/queries in code if beneficial.** Share the database initially to limit changes.
+4. **Create targeted read projections.** Pick one screen/report with complex queries and measure effectiveness.
+5. **Design projection updates.** Use transactions/outbox and idempotent consumers if updating asynchronously.
+6. **Evaluate history needs.** Determine whether events are truly needed as source of truth or an audit log suffices.
+7. **Pilot Event Sourcing on one suitable aggregate.** Define events, stream versions, command concurrency, replay, and schema evolution.
+8. **Test recovery and migration.** Include duplicates, out-of-order events, projection rebuilds, snapshots, and old event versions.
+9. **Evaluate operations and privacy.** Monitor lag, stream growth, retention, access permissions, and data-deletion processes.
+10. **Scale out with evidence.** Split databases/processes or add patterns only when needs and metrics prove the benefit.
 
-## 18. Kiểm thử cho CQRS và Event Sourcing
+## 18. Testing CQRS and Event Sourcing
 
-### 18.1. Test command/domain
+### 18.1. Command/Domain Tests
 
-- Command hợp lệ tạo đúng thay đổi hoặc event.
-- Command vi phạm invariant bị từ chối.
-- Command không được phép không tạo event nghiệp vụ.
-- Concurrency conflict được xử lý bằng cách tải lại và đánh giá lại.
-- Idempotency key ngăn cùng ý định tạo side effect lặp.
+- Valid commands produce expected changes or events.
+- Commands violating invariants are rejected.
+- Unauthorized commands do not produce business events.
+- Concurrency conflicts are handled by reloading and re-evaluating.
+- Idempotency keys prevent the same intent from causing duplicate side effects.
 
-### 18.2. Test projection/query
+### 18.2. Projection/Query Tests
 
-- Projection áp dụng đúng event.
-- Xử lý cùng event hai lần không làm tăng dữ liệu sai.
-- Event đến trễ hoặc sai thứ tự được xử lý theo chính sách.
-- Projection rebuild từ đầu cho kết quả tương đương.
-- Query filter, sort, pagination và read model mapping đúng.
-- Projection lag được đo và có thể phát hiện.
+- Projections apply events accurately.
+- Processing the same event twice does not corrupt/inflate data.
+- Late or out-of-order events are handled according to policy.
+- Rebuilding projections from scratch produces equivalent results.
+- Query filtering, sorting, pagination, and read-model mapping are accurate.
+- Projection lag is measured and detectable.
 
-### 18.3. Test Event Sourcing
+### 18.3. Event Sourcing Tests
 
-- Rehydrate stream tạo đúng trạng thái.
-- Event version cũ được upcast hoặc xử lý đúng.
-- Expected version ngăn append xung đột.
-- Snapshot và replay cho kết quả giống nhau.
-- Event thiếu/không hợp lệ được xử lý an toàn.
-- Thay đổi logic aggregate không làm replay lịch sử cũ sai ngoài dự kiến.
+- Rehydrating streams produces exact state.
+- Old event versions are upcast or handled accurately.
+- Expected version prevents conflicting appends.
+- Snapshots and replays produce identical results.
+- Missing/invalid events are handled safely.
+- Aggregate logic changes do not break old history replay unexpectedly.
 
-### 18.4. Test tích hợp và phục hồi
+### 18.4. Integration and Recovery Tests
 
-- Outbox ghi cùng transaction với thay đổi write side.
-- Consumer nhận lặp không lặp side effect.
-- Broker/database dừng giữa các bước không làm mất trạng thái có thể phục hồi.
-- Projection có thể rebuild sau khi xóa read store.
-- Read-your-writes behavior đúng với hợp đồng đã công bố.
-- Event chứa dữ liệu nhạy cảm tuân theo chính sách retention/access.
+- Outbox writes in the same transaction as write-side changes.
+- Consumers receiving duplicates do not repeat side effects.
+- Broker/database outages between steps do not lose recoverable state.
+- Projections can rebuild after deleting the read store.
+- Read-your-writes behavior matches the published contract.
+- Events containing sensitive data comply with retention/access policies.
 
-## 19. Checklist quyết định
+## 19. Decision Checklist
 
-Trước khi chọn CQRS hoặc Event Sourcing, hãy trả lời:
+Before choosing CQRS or Event Sourcing, answer:
 
-- Vấn đề cụ thể nào đang cần giải quyết: query, throughput, lịch sử hay audit?
-- Có bằng chứng đo lường cho thấy mô hình hiện tại không đáp ứng không?
-- CQRS ở mức tách handler trong cùng database đã đủ chưa?
-- Read model có thực sự cần schema/store riêng không?
-- Hệ thống chấp nhận được độ trễ read projection không?
-- Có cần read-your-writes hoặc snapshot consistency không?
-- Lịch sử event có phải dữ liệu nghiệp vụ có thẩm quyền hay chỉ cần audit log?
-- Event có đủ thông tin để replay mà không phụ thuộc trạng thái ngoài đã thay đổi không?
-- Có chiến lược event versioning, upcasting và snapshot không?
-- Concurrency theo aggregate stream được bảo vệ thế nào?
-- Command và consumer có idempotent không?
-- Projection có thể rebuild và đối soát không?
-- Dữ liệu cá nhân, retention và quyền truy cập được xử lý thế nào?
-- Đội có thể vận hành event store, broker, monitoring và recovery không?
-- Lợi ích đo được có lớn hơn chi phí phát triển và vận hành không?
+- What concrete problem is being solved: queries, throughput, history, or audit?
+- Is there measured evidence showing the current model falls short?
+- Is code-level handler separation in CQRS with one database already enough?
+- Does the read model truly need a separate schema/store?
+- Can the system tolerate read-projection lag?
+- Is read-your-writes or snapshot consistency required?
+- Is event history authoritative business data or is an audit log enough?
+- Do events carry enough information to replay without depending on mutable external state?
+- Are event versioning, upcasting, and snapshot strategies in place?
+- How is concurrency per aggregate stream protected?
+- Are commands and consumers idempotent?
+- Can projections be rebuilt and reconciled?
+- How are personal data, retention, and access permissions handled?
+- Can the team operate the event store, broker, monitoring, and recovery?
+- Do measurable benefits outweigh development and operational costs?
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. DDD, CQRS và Event Sourcing giải quyết những câu hỏi khác nhau như thế nào?
-2. Phân biệt Command với Query và vì sao hai loại thao tác có thể cần model khác nhau?
-3. CQRS có bắt buộc hai database hoặc hai microservice không?
-4. Read model khác write model ở mục tiêu và cấu trúc như thế nào?
-5. Eventual consistency có thể ảnh hưởng trải nghiệm read-after-write ra sao?
-6. Event Sourcing khác audit log và Domain Event trong ứng dụng CRUD như thế nào?
-7. Vì sao event store khác message broker?
-8. Aggregate quyết định event mới như thế nào khi xử lý command?
-9. Expected stream version bảo vệ concurrency ra sao?
-10. Vì sao CQRS có thể dùng mà không cần Event Sourcing, và Event Sourcing không bắt buộc CQRS tách biệt hoàn toàn?
-11. Snapshot có vai trò gì và vì sao không thay thế event stream?
-12. Những rủi ro nào cần cân nhắc với event versioning, privacy và retention?
-13. Khi nào một hệ thống DDD chỉ cần CRUD và repository thông thường?
-14. Hãy đề xuất một lộ trình áp dụng từng phần dựa trên vấn đề thực tế của một Bounded Context.
+1. How do DDD, CQRS, and Event Sourcing answer different questions?
+2. Distinguish Commands from Queries, and why might the two operations need different models?
+3. Does CQRS require two databases or two microservices?
+4. How does a read model differ from a write model in purpose and structure?
+5. How can eventual consistency impact the read-after-write experience?
+6. How does Event Sourcing differ from audit logs and Domain Events in a CRUD application?
+7. Why is an event store different from a message broker?
+8. How does an aggregate decide new events when handling a command?
+9. How does expected stream version protect concurrency?
+10. Why can CQRS be used without Event Sourcing, and why does Event Sourcing not mandate completely separated CQRS?
+11. What role do snapshots play, and why do they not replace the event stream?
+12. Which risks must be considered regarding event versioning, privacy, and retention?
+13. When does a DDD system only need CRUD and ordinary repositories?
+14. Propose an incremental adoption roadmap based on real issues in a Bounded Context.
 
-## Kết luận
+## Conclusion
 
-DDD tập trung vào mô hình và quy tắc nghiệp vụ; CQRS tách trách nhiệm thay đổi trạng thái khỏi truy vấn; Event Sourcing dùng chuỗi sự kiện làm nguồn sự thật để tái dựng trạng thái. CQRS có thể dùng chung database và không cần Event Sourcing. Event Sourcing có thể kết hợp với nhiều kiểu query, nhưng thường cần projection để đọc hiệu quả. Cả hai kỹ thuật đều đem lại lợi ích trong những bối cảnh cụ thể và cũng tạo thêm chi phí về model, versioning, consistency, replay, monitoring và vận hành. Hãy bắt đầu từ domain, invariant và nhu cầu đo được; chọn từng kỹ thuật cho đúng Bounded Context và chỉ mở rộng khi lợi ích rõ ràng hơn độ phức tạp mà nó mang lại.
+DDD focuses on the business model and rules; CQRS separates state-changing responsibilities from querying; Event Sourcing uses an event sequence as the source of truth to reconstruct state. CQRS can share a database and does not require Event Sourcing. Event Sourcing can combine with various query approaches, though it usually needs projections for efficient reads. Both techniques bring benefits in specific contexts while adding costs in models, versioning, consistency, replay, monitoring, and operations. Start from the domain, invariants, and measurable needs; choose each technique for the right Bounded Context and expand only when benefits clearly outweigh the complexity introduced.

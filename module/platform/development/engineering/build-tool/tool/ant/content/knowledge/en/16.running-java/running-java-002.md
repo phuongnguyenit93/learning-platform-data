@@ -1,27 +1,27 @@
-# Chạy JAR với jar, classpath và cấu hình manifest
+# Running a JAR with `jar`, Classpath, and Manifest Configuration
 
-## 1. JAR, classpath và manifest
+## 1. JAR, Classpath, and Manifest
 
-Một chương trình Java thường được biên dịch thành nhiều file `.class` và có thể cần thư viện hoặc tài nguyên cấu hình. JAR (Java ARchive) gom class, resource và metadata vào một tệp archive theo định dạng ZIP để phân phối thuận tiện.
+A Java program is typically compiled into multiple `.class` files and may require libraries or configuration resources. A JAR (Java ARchive) bundles classes, resources, and metadata into a single ZIP-format archive file for convenient distribution.
 
-Ba khái niệm cần phân biệt:
+Three concepts need to be distinguished:
 
-- **JAR** là gói chứa class, resource và metadata của ứng dụng hoặc thư viện.
-- **Classpath** là danh sách vị trí mà JVM tìm kiếm class và resource. Các vị trí có thể là thư mục class, JAR hoặc ZIP được hỗ trợ.
-- **Manifest** là tệp metadata nằm tại `META-INF/MANIFEST.MF` bên trong JAR. Manifest có thể khai báo class khởi chạy, classpath phụ thuộc và thông tin phiên bản.
+- **JAR** is a package containing the classes, resources, and metadata of an application or library.
+- **Classpath** is the list of locations where the JVM searches for classes and resources. These locations can be class directories, JARs, or supported ZIP files.
+- **Manifest** is the metadata file located at `META-INF/MANIFEST.MF` inside a JAR. The manifest can declare the entry-point class, dependency classpath, and version information.
 
-Lệnh `jar` của JDK dùng để tạo, xem và thao tác với archive. Nó không tự chạy ứng dụng. Java launcher `java` mới là chương trình khởi động JVM và chạy class hoặc JAR.
+The JDK's `jar` command is used to create, inspect, and manipulate archives. It does not run applications by itself. The Java launcher `java` is the program that starts the JVM and executes a class or JAR.
 
-Có hai cách phổ biến để khởi chạy:
+There are two common ways to launch:
 
-1. `java -jar app.jar`: chạy executable JAR. Manifest cần khai báo `Main-Class`; dependency ngoài có thể được khai báo trong `Class-Path`.
-2. `java -cp ... com.example.Main`: chỉ định classpath rõ ràng và tên class có phương thức `main` cần chạy.
+1. `java -jar app.jar`: runs an executable JAR. The manifest needs to declare `Main-Class`; external dependencies can be declared in `Class-Path`.
+2. `java -cp ... com.example.Main`: explicitly specifies the classpath and the name of the class containing the `main` method to run.
 
-Apache Ant có task `<jar>` để tạo archive và task `<java>` để khởi chạy chương trình Java. Các task này có thể được kết hợp để tạo và chạy ứng dụng trong build.
+Apache Ant provides the `<jar>` task to create archives and the `<java>` task to launch Java programs. These tasks can be combined to build and run an application during a build.
 
-## 2. Cấu trúc một ứng dụng Java có dependency
+## 2. Structure of a Java Application with Dependencies
 
-Giả sử ứng dụng có class chính, tài nguyên cấu hình và một thư viện ngoài:
+Suppose an application has a main class, configuration resources, and an external library:
 
 ```text
 project/
@@ -36,7 +36,7 @@ project/
             └── app.properties
 ```
 
-Sau khi biên dịch và đóng gói, cấu trúc triển khai có thể là:
+After compiling and packaging, the deployment structure may look like:
 
 ```text
 build/
@@ -45,15 +45,15 @@ build/
     └── gson-2.11.0.jar
 ```
 
-`app.jar` chứa class của ứng dụng và resource `app.properties`. Thư viện Gson được giữ ở một JAR riêng trong `build/lib`.
+`app.jar` contains the application's classes and the `app.properties` resource. The Gson library is kept in a separate JAR under `build/lib`.
 
-Cách tổ chức này không yêu cầu giải nén hoặc sao chép class của thư viện vào JAR chính. Manifest có thể chỉ ra vị trí JAR phụ thuộc để Java launcher tìm thấy chúng khi chạy executable JAR.
+This layout does not require unpacking or copying library classes into the main JAR. The manifest can point to the location of dependency JARs so the Java launcher finds them when running the executable JAR.
 
-Nếu muốn tạo một JAR độc lập chứa cả dependency, cần quy trình đóng gói dạng fat/uber JAR, có xử lý trùng lặp resource và metadata của thư viện. Task `<jar>` cơ bản chỉ đóng gói những tệp được đưa vào; nó không tự giải quyết dependency và hợp nhất thư viện.
+If you want to create a standalone JAR containing all dependencies, a fat/uber JAR packaging process is required, including handling duplicate resources and library metadata. The basic `<jar>` task only packages the files provided to it; it does not automatically resolve dependencies and merge libraries.
 
-## 3. Manifest và thuộc tính Main-Class
+## 3. Manifest and the `Main-Class` Attribute
 
-Một manifest thường có dạng:
+A manifest typically looks like:
 
 ```text
 Manifest-Version: 1.0
@@ -62,14 +62,14 @@ Implementation-Title: Sample Application
 Implementation-Version: 1.0.0
 ```
 
-`Main-Class` chỉ định class khởi chạy của executable JAR. Giá trị là tên class đầy đủ gồm package, dùng dấu chấm và không có phần mở rộng `.class`.
+`Main-Class` specifies the startup class of an executable JAR. The value is the fully qualified class name including the package, using dots and without the `.class` extension.
 
-Ví dụ:
+For example:
 
-- Đúng: `com.example.Main`
-- Sai: `com/example/Main.class`
+- Correct: `com.example.Main`
+- Incorrect: `com/example/Main.class`
 
-Class được chỉ định phải có phương thức entry point phù hợp:
+The specified class must have an appropriate entry-point method:
 
 ```java
 package com.example;
@@ -81,25 +81,25 @@ public class Main {
 }
 ```
 
-Khi chạy:
+When running:
 
 ```bash
 java -jar build/app.jar
 ```
 
-Java launcher đọc manifest, lấy tên class từ `Main-Class`, tạo JVM và gọi phương thức `main`. Nếu manifest không có `Main-Class`, thường sẽ gặp lỗi:
+The Java launcher reads the manifest, retrieves the class name from `Main-Class`, creates a JVM, and calls the `main` method. If the manifest lacks `Main-Class`, you will typically encounter the error:
 
 ```text
 no main manifest attribute, in build/app.jar
 ```
 
-Một JAR thư viện thông thường không bắt buộc phải có `Main-Class`. Thuộc tính này cần khi muốn chạy JAR trực tiếp bằng `java -jar`.
+An ordinary library JAR does not need `Main-Class`. This attribute is required when you want to run the JAR directly with `java -jar`.
 
-## 4. Manifest Class-Path để tìm dependency
+## 4. Manifest `Class-Path` for Locating Dependencies
 
-Nếu ứng dụng dùng thư viện bên ngoài, JVM phải tìm thấy class của thư viện đó tại runtime. Manifest hỗ trợ thuộc tính `Class-Path` để khai báo những vị trí bổ sung.
+If the application uses external libraries, the JVM must find those library classes at runtime. The manifest supports the `Class-Path` attribute to declare additional locations.
 
-Ví dụ:
+Example:
 
 ```text
 Manifest-Version: 1.0
@@ -107,7 +107,7 @@ Main-Class: com.example.Main
 Class-Path: lib/gson-2.11.0.jar
 ```
 
-Khi `app.jar` nằm trong thư mục `build`, mục `lib/gson-2.11.0.jar` được diễn giải tương đối với vị trí của JAR chứa manifest. Vì vậy, cấu trúc triển khai phải có:
+When `app.jar` resides in the `build` directory, the `lib/gson-2.11.0.jar` entry is interpreted relative to the location of the JAR containing the manifest. Therefore, the deployment structure must have:
 
 ```text
 build/
@@ -116,18 +116,18 @@ build/
     └── gson-2.11.0.jar
 ```
 
-`Class-Path` là danh sách URL phân tách bằng khoảng trắng. Các mục có thể là đường dẫn tương đối hoặc URL phù hợp. Với ứng dụng phân phối theo thư mục, đường dẫn tương đối thường dễ đóng gói và di chuyển hơn đường dẫn tuyệt đối gắn với một máy.
+`Class-Path` is a space-separated list of URLs. Entries can be relative paths or valid URLs. For applications distributed as a directory layout, relative paths are usually easier to package and relocate than machine-specific absolute paths.
 
-Một số lưu ý:
+A few notes:
 
-- Đường dẫn được tính từ vị trí JAR khai báo manifest, không phải thư mục hiện tại của terminal.
-- Tên thư mục và file phải khớp với cấu trúc triển khai thực tế.
-- Nếu có nhiều dependency, liệt kê từng mục cách nhau bằng khoảng trắng.
-- Đường dẫn có dấu cách phải được biểu diễn theo cú pháp URL phù hợp; nên tránh tên thư mục có khoảng trắng nếu không cần thiết.
-- `Class-Path` không phải cú pháp wildcard kiểu `lib/*`; hãy khai báo các JAR cần thiết theo định dạng manifest.
-- Manifest không tải thư viện từ Maven repository. Dependency phải được đặt ở vị trí mà đường dẫn trong manifest có thể truy cập.
+- Paths are resolved from the location of the JAR declaring the manifest, not the terminal's current working directory.
+- Directory and file names must match the actual deployment structure.
+- If there are multiple dependencies, list each entry separated by spaces.
+- Paths containing spaces must be represented using proper URL encoding; avoid directory names with spaces if unnecessary.
+- `Class-Path` does not support wildcard syntax like `lib/*`; declare the required JARs in manifest format.
+- The manifest does not download libraries from a Maven repository. Dependencies must be placed where the paths in the manifest can access them.
 
-Ví dụ có hai dependency:
+Example with two dependencies:
 
 ```text
 Manifest-Version: 1.0
@@ -135,13 +135,13 @@ Main-Class: com.example.Main
 Class-Path: lib/gson-2.11.0.jar lib/logging-api.jar
 ```
 
-Nếu một dependency bị thiếu hoặc đường dẫn không đúng, ứng dụng có thể khởi chạy nhưng sau đó gặp `ClassNotFoundException` hoặc `NoClassDefFoundError` khi code cần class đó.
+If a dependency is missing or the path is incorrect, the application may start but later throw `ClassNotFoundException` or `NoClassDefFoundError` when code needs that class.
 
-## 5. Tạo executable JAR bằng Ant
+## 5. Creating an Executable JAR with Ant
 
-Task `<jar>` đóng gói nội dung thư mục hoặc tập tệp thành JAR. Có thể khai báo manifest ngay bên trong task.
+The `<jar>` task packages the contents of a directory or a set of files into a JAR. The manifest can be declared directly inside the task.
 
-Ví dụ `build.xml`:
+Example `build.xml`:
 
 ```xml
 <project name="sample-app" default="jar" basedir=".">
@@ -190,85 +190,85 @@ Ví dụ `build.xml`:
 </project>
 ```
 
-Các bước chính:
+Main steps:
 
-1. `compile` tạo thư mục class và biên dịch mã nguồn. Classpath lúc biên dịch chứa JAR Gson để compiler tìm thấy các kiểu được ứng dụng sử dụng.
-2. Resource trong `src/main/resources` được copy vào thư mục class. Khi đóng gói, chúng nằm trong JAR cùng với class.
-3. `stage-dependencies` tạo thư mục `build/lib` và copy JAR phụ thuộc vào đó.
-4. `jar` đóng gói nội dung `build/classes` thành `build/app.jar` và ghi manifest.
+1. `compile` creates the classes directory and compiles the source code. The compile classpath contains the Gson JAR so the compiler can find the types used by the application.
+2. Resources in `src/main/resources` are copied into the classes directory. When packaged, they are included in the JAR alongside the classes.
+3. `stage-dependencies` creates `build/lib` and copies the dependency JAR into it.
+4. `jar` packages the contents of `build/classes` into `build/app.jar` and writes the manifest.
 
-Chạy build:
+Run the build:
 
 ```bash
 ant clean jar
 ```
 
-Sau khi hoàn tất, thư mục triển khai gồm `build/app.jar` và `build/lib/gson-2.11.0.jar`. Giá trị `Class-Path` trong manifest khớp với cấu trúc này.
+Once complete, the deployment directory contains `build/app.jar` and `build/lib/gson-2.11.0.jar`. The `Class-Path` value in the manifest matches this layout.
 
-Nếu ứng dụng không có dependency ngoài, có thể bỏ `Class-Path` và bước copy thư viện. Nếu có nhiều thư viện, thêm các mục tương ứng vào manifest và bảo đảm các JAR đều được đưa vào thư mục triển khai.
+If the application has no external dependencies, you can omit `Class-Path` and the library-copying step. If there are multiple libraries, add the corresponding entries to the manifest and ensure all JARs are placed in the deployment directory.
 
-## 6. Chạy executable JAR bằng java -jar
+## 6. Running an Executable JAR with `java -jar`
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ```bash
 java -jar build/app.jar
 ```
 
-Có thể truyền tham số cho JVM trước `-jar`, và truyền tham số ứng dụng sau tên JAR:
+You can pass JVM arguments before `-jar`, and pass application arguments after the JAR name:
 
 ```bash
 java -Xms256m -Xmx1g -Dapp.profile=production -jar build/app.jar --port 8080
 ```
 
-Trong lệnh trên:
+In the command above:
 
-- `-Xms256m` và `-Xmx1g` là tùy chọn JVM.
-- `-Dapp.profile=production` tạo Java system property.
-- `build/app.jar` là executable JAR.
-- `--port 8080` là tham số được chuyển vào `main(String[] args)` của ứng dụng.
+- `-Xms256m` and `-Xmx1g` are JVM options.
+- `-Dapp.profile=production` sets a Java system property.
+- `build/app.jar` is the executable JAR.
+- `--port 8080` is an argument passed to the application's `main(String[] args)`.
 
-Khi dùng `-jar`, Java launcher sử dụng `Main-Class` trong manifest để xác định entry point. Classpath runtime của executable JAR được xây dựng từ JAR chính và các mục trong manifest `Class-Path`.
+When using `-jar`, the Java launcher uses `Main-Class` in the manifest to determine the entry point. The runtime classpath of an executable JAR is built from the main JAR and the entries in the manifest's `Class-Path`.
 
-Một điểm rất dễ nhầm: nếu lệnh có dạng `java -cp ... -jar app.jar`, tùy chọn `-cp`/`-classpath` sẽ bị bỏ qua khi `-jar` được dùng. Không dựa vào `-cp` trên dòng lệnh để bổ sung dependency cho chế độ executable JAR; hãy cấu hình manifest `Class-Path` hoặc dùng cách khởi chạy class trực tiếp.
+A very common pitfall: if the command has the form `java -cp ... -jar app.jar`, the `-cp`/`-classpath` option is ignored when `-jar` is used. Do not rely on `-cp` on the command line to add dependencies for executable JAR mode; instead, configure manifest `Class-Path` or use direct class launching.
 
-## 7. Chạy class trực tiếp bằng -cp
+## 7. Running a Class Directly with `-cp`
 
-Không phải ứng dụng nào cũng cần executable JAR. Có thể chạy class chính trực tiếp nếu biết classpath và tên class:
+Not every application needs an executable JAR. You can run the main class directly if you know the classpath and the class name:
 
 ```bash
 java -cp "build/classes:lib/gson-2.11.0.jar" com.example.Main
 ```
 
-Trên Linux và macOS, dấu phân cách các mục classpath là dấu hai chấm `:`. Trên Windows, dùng dấu chấm phẩy `;`:
+On Linux and macOS, the separator between classpath entries is a colon `:`. On Windows, use a semicolon `;`:
 
 ```bat
 java -cp "build\classes;lib\gson-2.11.0.jar" com.example.Main
 ```
 
-Nếu thư mục `lib` chứa nhiều JAR ở ngay cấp đó, Java hỗ trợ wildcard:
+If the `lib` directory contains multiple JARs directly at that level, Java supports a wildcard:
 
 ```bash
 java -cp "build/classes:lib/*" com.example.Main
 ```
 
-Wildcard `lib/*` bao gồm các JAR trực tiếp trong thư mục `lib`, không quét đệ quy các thư mục con. Khi classpath chứa nhiều mục, thứ tự có thể ảnh hưởng nếu nhiều JAR có cùng tên class hoặc resource; tránh đưa các phiên bản trùng nhau vào cùng classpath.
+The `lib/*` wildcard includes JARs directly inside `lib` and does not recursively scan subdirectories. When a classpath contains multiple entries, order can matter if multiple JARs contain classes or resources with the same name; avoid putting duplicate versions on the same classpath.
 
-Trong chế độ này, tên class được truyền rõ ràng là `com.example.Main`. Thuộc tính `Main-Class` trong manifest không quyết định class được chạy. Cách này phù hợp khi muốn điều khiển classpath trực tiếp từ script, IDE hoặc môi trường triển khai.
+In this mode, the class name is passed explicitly as `com.example.Main`. The `Main-Class` attribute in a manifest does not determine which class is executed. This approach is suitable when you want to control the classpath directly from scripts, an IDE, or the deployment environment.
 
-So sánh nhanh:
+Quick comparison:
 
-| Tiêu chí | `java -jar app.jar` | `java -cp ... com.example.Main` |
+| Criterion | `java -jar app.jar` | `java -cp ... com.example.Main` |
 |---|---|---|
-| Entry point | `Main-Class` trong manifest | Tên class ở cuối lệnh |
-| Classpath | JAR chính và manifest `Class-Path` | Các mục chỉ định qua `-cp` |
-| Dễ phân phối | Thuận tiện với một layout JAR và thư mục lib | Cần script hoặc cấu hình classpath |
-| Tham số JVM | Đặt trước `-jar` | Đặt trước tên class |
-| Tham số ứng dụng | Đặt sau tên JAR | Đặt sau tên class |
+| Entry point | `Main-Class` in the manifest | Class name at the end of the command |
+| Classpath | Main JAR and manifest `Class-Path` | Entries specified via `-cp` |
+| Ease of distribution | Convenient with a JAR and lib directory layout | Requires a script or classpath configuration |
+| JVM arguments | Placed before `-jar` | Placed before the class name |
+| Application arguments | Placed after the JAR name | Placed after the class name |
 
-## 8. Dùng task java của Ant để chạy JAR
+## 8. Using Ant's `java` Task to Run a JAR
 
-Ant có task `<java>` để thực thi chương trình Java. Khi muốn chạy executable JAR, dùng thuộc tính `jar` và thường đặt `fork="true"` để khởi chạy JVM riêng:
+Ant has the `<java>` task to execute Java programs. When you want to run an executable JAR, use the `jar` attribute and typically set `fork="true"` to launch a separate JVM:
 
 ```xml
 <target name="run-jar">
@@ -283,27 +283,27 @@ Ant có task `<java>` để thực thi chương trình Java. Khi muốn chạy e
 </target>
 ```
 
-Trong ví dụ:
+In this example:
 
-- `jar` chỉ định executable JAR cần chạy.
-- `fork="true"` yêu cầu Ant tạo tiến trình JVM riêng.
-- `failonerror="true"` làm build thất bại nếu chương trình trả về mã thoát khác 0.
-- `<jvmarg>` truyền tham số cho JVM.
-- `<arg>` truyền tham số cho ứng dụng.
+- `jar` specifies the executable JAR to run.
+- `fork="true"` instructs Ant to create a separate JVM process.
+- `failonerror="true"` causes the build to fail if the program returns a non-zero exit code.
+- `<jvmarg>` passes arguments to the JVM.
+- `<arg>` passes arguments to the application.
 
-Khi chạy theo chế độ `jar`, entry point được lấy từ manifest. Dependency runtime nên được khai báo trong manifest `Class-Path` của JAR. Không xem thuộc tính `classpath` của task như cách bổ sung classpath cho chế độ `jar`; thuộc tính đó được dùng khi chạy theo `classname`.
+When running in `jar` mode, the entry point is read from the manifest. Runtime dependencies should be declared in the JAR's manifest `Class-Path`. Do not treat the task's `classpath` attribute as a way to supplement the classpath in `jar` mode; that attribute is used when running via `classname`.
 
-Chạy target:
+Run the target:
 
 ```bash
 ant run-jar
 ```
 
-Nếu cần truyền đối số có khoảng trắng, dùng một phần tử `<arg>` cho toàn bộ giá trị và chọn thuộc tính `value` hoặc `line` theo cấu trúc tham số. Với dữ liệu người dùng, nên tránh tự ghép một chuỗi lệnh shell dài vì việc quoting phụ thuộc hệ điều hành.
+If you need to pass an argument containing spaces, use a single `<arg>` element for the entire value and choose `value` or `line` depending on the parameter structure. For user-provided data, avoid concatenating a long shell command string yourself because quoting depends on the operating system.
 
-## 9. Dùng task java của Ant để chạy class với classpath
+## 9. Using Ant's `java` Task to Run a Class with a Classpath
 
-Nếu không muốn dùng manifest `Main-Class`, có thể gọi class trực tiếp bằng thuộc tính `classname`:
+If you do not want to use manifest `Main-Class`, you can invoke the class directly using the `classname` attribute:
 
 ```xml
 <path id="runtime.classpath">
@@ -323,32 +323,32 @@ Nếu không muốn dùng manifest `Main-Class`, có thể gọi class trực ti
 </target>
 ```
 
-Ở chế độ này:
+In this mode:
 
-- `classname` chỉ định class có phương thức `main`.
-- `classpathref` trỏ tới Path chứa thư mục class và các JAR phụ thuộc.
-- `<jvmarg>` dành cho JVM.
-- `<arg>` dành cho ứng dụng.
+- `classname` specifies the class with the `main` method.
+- `classpathref` points to a Path containing the classes directory and dependency JARs.
+- `<jvmarg>` is for the JVM.
+- `<arg>` is for the application.
 
-Khi classpath được dùng ở nhiều target, khai báo một Path có `id` giúp tránh lặp lại cấu hình. Nếu compile và runtime có dependency khác nhau, nên tách `compile.classpath` và `runtime.classpath` để thể hiện đúng phạm vi.
+When a classpath is used across multiple targets, declaring a Path with an `id` avoids repeating configuration. If compile and runtime have different dependencies, separate `compile.classpath` and `runtime.classpath` to accurately represent each scope.
 
-## 10. Kiểm tra nội dung JAR và manifest
+## 10. Inspecting JAR Contents and the Manifest
 
-Khi JAR không chạy được, cần xác nhận archive có chứa đúng class và manifest hay không.
+When a JAR fails to run, you need to verify whether the archive contains the right classes and manifest.
 
-Liệt kê nội dung:
+List the contents:
 
 ```bash
 jar tf build/app.jar
 ```
 
-Kiểm tra manifest bằng cách giải nén nội dung entry:
+Inspect the manifest by extracting the entry's contents:
 
 ```bash
 unzip -p build/app.jar META-INF/MANIFEST.MF
 ```
 
-Hoặc dùng công cụ ZIP tương ứng trên hệ điều hành. Manifest nên có tối thiểu:
+Or use the corresponding ZIP utility on your operating system. The manifest should contain at minimum:
 
 ```text
 Manifest-Version: 1.0
@@ -356,68 +356,67 @@ Main-Class: com.example.Main
 Class-Path: lib/gson-2.11.0.jar
 ```
 
-Kiểm tra:
+Check:
 
-- Class chính có nằm trong JAR ở đường dẫn tương ứng với package không, ví dụ `com/example/Main.class`.
-- Tên `Main-Class` có đúng tên đầy đủ của class không.
-- JAR phụ thuộc có nằm đúng vị trí tương đối với JAR chính không.
-- Tên JAR trong `Class-Path` có đúng chữ hoa/chữ thường và phần mở rộng không.
-- Resource ứng dụng có được copy vào output trước khi tạo JAR không.
+- Whether the main class is inside the JAR at the path matching its package, e.g., `com/example/Main.class`.
+- Whether `Main-Class` has the exact fully qualified class name.
+- Whether dependency JARs are located at the correct path relative to the main JAR.
+- Whether JAR names in `Class-Path` have the exact case and file extension.
+- Whether application resources were copied into the output before creating the JAR.
 
-Có thể chạy ứng dụng với chế độ verbose class loading để tìm nguồn mà JVM dùng khi nạp class:
+You can run the application with verbose class loading to find the source from which the JVM loads classes:
 
 ```bash
 java -verbose:class -jar build/app.jar
 ```
 
-Trên các JDK mới, tùy chọn `-Xlog:class+load=info` cũng có thể hữu ích. Log class loading khá dài; hãy tìm class gây lỗi để xác định JVM đã nạp nó từ JAR hoặc thư mục nào.
+On newer JDKs, `-Xlog:class+load=info` can also be helpful. Class-loading logs are quite long; search for the failing class to determine which JAR or directory the JVM loaded it from.
 
-## 11. Lỗi thường gặp khi chạy JAR
+## 11. Common Errors When Running JARs
 
-### no main manifest attribute
+### `no main manifest attribute`
 
-JAR không có thuộc tính `Main-Class` hoặc manifest không được đóng gói đúng. Thêm `Main-Class` vào phần manifest của task `<jar>` rồi tạo lại JAR.
+The JAR lacks a `Main-Class` attribute or the manifest was not packaged properly. Add `Main-Class` to the manifest section of the `<jar>` task and rebuild the JAR.
 
-### Could not find or load main class
+### `Could not find or load main class`
 
-Tên class chính sai, class chưa được biên dịch hoặc classpath không chứa thư mục/JAR có class đó. Kiểm tra cấu trúc package và nội dung JAR bằng `jar tf`.
+The main class name is wrong, the class has not been compiled, or the classpath does not contain the directory/JAR holding that class. Inspect the package structure and JAR contents with `jar tf`.
 
-### ClassNotFoundException hoặc NoClassDefFoundError
+### `ClassNotFoundException` or `NoClassDefFoundError`
 
-Ứng dụng tìm thấy class chính nhưng thiếu một class khác khi chạy. Kiểm tra dependency runtime, manifest `Class-Path`, vị trí JAR phụ thuộc và phiên bản thư viện. Dependency có thể cần ở runtime dù compiler đã tìm thấy nó lúc build.
+The application found the main class but is missing another class at runtime. Check runtime dependencies, manifest `Class-Path`, dependency JAR locations, and library versions. A dependency may be needed at runtime even though the compiler found it at build time.
 
-### java -jar chạy được trên máy lập trình nhưng thất bại khi triển khai
+### `java -jar` works on the developer machine but fails on deployment
 
-Máy lập trình có thể vô tình cung cấp dependency qua biến môi trường, classpath IDE hoặc thư mục hiện tại. Hãy kiểm tra cấu trúc triển khai chỉ gồm những tệp được đóng gói và xác nhận manifest trỏ đúng các JAR được phân phối.
+The developer machine may inadvertently supply dependencies via environment variables, the IDE classpath, or the current directory. Verify the deployment layout using only packaged files and confirm the manifest points to the distributed JARs.
 
-### Đã thêm -cp nhưng java -jar vẫn không tìm thấy dependency
+### Added `-cp` but `java -jar` still cannot find dependencies
 
-Khi dùng `-jar`, tùy chọn `-cp` bị bỏ qua. Cập nhật `Class-Path` trong manifest hoặc chuyển sang chạy class bằng `-cp` và chỉ định tên class tường minh.
+When `-jar` is used, `-cp` is ignored. Update `Class-Path` in the manifest or switch to running the class with `-cp` and an explicit class name.
 
-### NoClassDefFoundError: Could not initialize class
+### `NoClassDefFoundError: Could not initialize class`
 
-Đây có thể là lỗi khởi tạo class do exception xảy ra trong static initializer ở lần nạp trước. Đọc exception đầu tiên trong log để tìm nguyên nhân gốc; chỉ thêm JAR vào classpath không nhất thiết giải quyết được lỗi khởi tạo.
+This can be a class initialization failure caused by an exception thrown inside a static initializer during an earlier load attempt. Read the first exception in the log to find the root cause; simply adding a JAR to the classpath will not necessarily fix an initialization error.
 
-### Main class chạy nhưng không đọc được resource
+### Main class runs but cannot read resources
 
-Kiểm tra resource đã được copy vào thư mục classes trước khi đóng gói và tên resource được dùng theo đường dẫn classpath, ví dụ `app.properties`. Nếu resource nằm trong JAR, ứng dụng nên nạp qua classloader thay vì giả định nó là file ngoài filesystem.
+Verify that resources were copied into the classes directory before packaging and that resource names are referenced as classpath paths, e.g., `app.properties`. If a resource is inside the JAR, the application should load it through the classloader instead of assuming it is an external filesystem file.
 
-### Dependency trùng phiên bản
+### Duplicate dependency versions
 
-Nhiều JAR chứa cùng class có thể làm JVM nạp phiên bản không mong muốn tùy thứ tự classpath. Loại bỏ phiên bản trùng và quản lý dependency nhất quán giữa build, runtime và CI.
+Multiple JARs containing the same class can cause the JVM to load an unintended version depending on classpath order. Remove duplicate versions and manage dependencies consistently across build, runtime, and CI.
 
-## 12. Nguyên tắc đóng gói và triển khai
+## 12. Packaging and Deployment Principles
 
-- Đặt `Main-Class` khi JAR cần chạy trực tiếp bằng `java -jar`.
-- Dùng `Class-Path` để liệt kê dependency ngoài theo đường dẫn tương đối với JAR chính.
-- Giữ cấu trúc thư mục triển khai khớp với các mục trong manifest.
-- Đảm bảo dependency runtime được phân phối cùng ứng dụng hoặc có mặt tại vị trí đã cấu hình.
-- Dùng `-cp` khi muốn chọn classpath và entry point trực tiếp từ lệnh chạy.
-- Không kết hợp `-jar` với kỳ vọng rằng `-cp` sẽ bổ sung dependency.
-- Trong Ant, dùng `<java jar="...">` cho executable JAR và `<java classname="..." classpathref="...">` khi chạy class trực tiếp.
-- Phân biệt `<jvmarg>` với `<arg>` để không nhầm tùy chọn JVM và tham số ứng dụng.
-- Kiểm tra nội dung JAR, manifest và layout triển khai trước khi phát hành.
-- Kiểm soát phiên bản dependency và tránh class trùng lặp trong runtime classpath.
+- Set `Main-Class` when a JAR needs to be run directly with `java -jar`.
+- Use `Class-Path` to list external dependencies using paths relative to the main JAR.
+- Keep the deployment directory layout aligned with the manifest entries.
+- Ensure runtime dependencies are distributed with the application or present at the configured location.
+- Use `-cp` when you want to specify the classpath and entry point directly from the launch command.
+- Do not combine `-jar` while expecting `-cp` to add dependencies.
+- In Ant, use `<java jar="...">` for executable JARs and `<java classname="..." classpathref="...">` when running a class directly.
+- Distinguish `<jvmarg>` from `<arg>` so JVM options and application arguments are not confused.
+- Inspect JAR contents, the manifest, and the deployment layout before releasing.
+- Control dependency versions and avoid duplicate classes on the runtime classpath.
 
-Task `<jar>` tạo archive, manifest xác định cách executable JAR khởi chạy và tìm dependency, còn Java launcher thực thi chương trình. Khi dùng `java -jar`, hãy cấu hình `Main-Class` và `Class-Path` đúng với layout triển khai. Khi dùng `-cp`, hãy chỉ định class chính và toàn bộ vị trí runtime cần thiết. Ant hỗ trợ cả hai cách thông qua task `<java>`, giúp quy trình build và chạy ứng dụng có thể được tự động hóa nhất quán.
-
+The `<jar>` task creates the archive, the manifest determines how an executable JAR starts and locates dependencies, and the Java launcher executes the program. When using `java -jar`, configure `Main-Class` and `Class-Path` to match the deployment layout. When using `-cp`, specify the main class and all required runtime locations. Ant supports both approaches through the `<java>` task, enabling consistent automation of the build and execution workflow.

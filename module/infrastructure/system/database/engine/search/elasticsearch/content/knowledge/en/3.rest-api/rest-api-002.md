@@ -1,10 +1,10 @@
-# Quy ước đặt tên index, document ID và đường dẫn tài nguyên
+# Naming Conventions for Indices, Document IDs, and Resource Paths
 
-## 1. Vì sao cách đặt tên ảnh hưởng trực tiếp đến REST API?
+## 1. Why Does Naming Directly Affect the REST API?
 
-Trong Elasticsearch, một yêu cầu REST thường chứa **tên tài nguyên** ngay trong đường dẫn URL. Chỉ một ký tự sai ở tên index, nhầm giữa index vật lý và alias, hoặc thiếu một phần của document ID cũng có thể khiến ứng dụng ghi vào sai nơi, tìm không thấy dữ liệu hoặc vô tình tạo index mới.
+In Elasticsearch, a REST request usually embeds the **resource name** directly in the URL path. A single wrong character in an index name, confusing a concrete index with an alias, or missing part of a document ID can cause an application to write to the wrong place, fail to find data, or accidentally create a new index.
 
-Ví dụ, ứng dụng quản lý sản phẩm có thể gửi:
+For example, a product management application might send:
 
 ```http
 PUT /shop-products-v1/_doc/sku-1001
@@ -15,103 +15,103 @@ PUT /shop-products-v1/_doc/sku-1001
 }
 ```
 
-Trong đó:
+Where:
 
-- `shop-products-v1` là tên index đích.
-- `_doc` là đoạn đường dẫn cố định của API document.
-- `sku-1001` là document ID (`_id`).
-- JSON là nội dung document (`_source`) được Elasticsearch lưu và lập chỉ mục tùy mapping.
+- `shop-products-v1` is the target index name.
+- `_doc` is the fixed path segment of the document API.
+- `sku-1001` is the document ID (`_id`).
+- The JSON is the document content (`_source`) that Elasticsearch stores and indexes according to its mapping.
 
-Tên tài nguyên là một phần của **hợp đồng giữa client và Elasticsearch**. Khi hệ thống phát triển thêm index theo phiên bản, nhiều môi trường, nhiều tenant, alias, data stream hoặc ứng dụng Java/Spring, một quy ước rõ ràng giúp giữ API ổn định và giảm lỗi vận hành.
+Resource names are part of the **contract between the client and Elasticsearch**. As a system grows to include versioned indices, multiple environments, multiple tenants, aliases, data streams, or Java/Spring applications, clear conventions keep the API stable and reduce operational errors.
 
-Bài học thuộc phần **REST API** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`. Phạm vi tập trung vào cách định danh index và document khi lập chỉ mục, tìm kiếm toàn văn, dùng Query DSL, aggregation và vector search; các chủ đề mapping, shard, bảo mật và Java/Spring được đưa vào khi có liên hệ trực tiếp với cách đặt tên và xây dựng URL.
+This lesson belongs to the **REST API** section of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module. Its scope focuses on identifying indices and documents during indexing, full-text search, Query DSL, aggregations, and vector search; mapping, shards, security, and Java/Spring topics are included where they directly relate to naming and URL construction.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Áp dụng các ràng buộc tên index mà Elasticsearch kiểm tra và phân biệt chúng với quy ước nội bộ của dự án.
-2. Thiết kế tên index, alias, data stream và document ID dễ mở rộng, dễ vận hành.
-3. Đọc và tạo đúng đường dẫn REST cho index, document, search, alias và các API quản trị phổ biến.
-4. Chọn document ID do ứng dụng quản lý hoặc ID tự sinh theo ngữ nghĩa cập nhật và chống ghi trùng.
-5. Tránh nhầm lẫn giữa tên index logic, tên index vật lý, `_id`, trường nghiệp vụ và custom routing.
+1. Apply the index naming constraints enforced by Elasticsearch and distinguish them from project-internal conventions.
+2. Design scalable, maintainable names for indices, aliases, data streams, and document IDs.
+3. Read and construct correct REST paths for indices, documents, search, aliases, and common administrative APIs.
+4. Choose application-managed document IDs or auto-generated IDs based on update semantics and duplicate prevention.
+5. Avoid confusing logical index names, concrete index names, `_id`, business fields, and custom routing.
 
-## 2. Các tài nguyên có tên trong Elasticsearch
+## 2. Named Resources in Elasticsearch
 
-Trước khi đặt tên, cần xác định **thực thể nào đang được đặt tên**.
+Before naming something, identify **which entity is being named**.
 
-| Khái niệm | Ví dụ | Vai trò |
+| Concept | Example | Role |
 |---|---|---|
-| Concrete index (index vật lý) | `shop-products-v1` | Chứa document, mapping, settings và các shard thực tế. |
-| Index alias | `shop-products-read` | Tên logic trỏ đến một hay nhiều index; có thể chuyển đích mà client không đổi URL. |
-| Data stream | `logs-shop-api-prod` | Tên logic cho chuỗi dữ liệu theo thời gian, có các backing index do hệ thống quản lý. |
-| Backing index | Tên nội bộ được Elasticsearch sinh cho data stream | Chứa dữ liệu vật lý của data stream; ứng dụng thường giao tiếp qua tên data stream. |
-| Document ID (`_id`) | `sku-1001` | Định danh một document trong phạm vi index. |
-| Field nghiệp vụ | `sku`, `tenant_id` | Thuộc tính trong `_source`; có mapping và được dùng trong Query DSL. |
-| Index template | `shop-products-template` | Mô tả quy tắc áp dụng settings, mappings, aliases cho những index khớp mẫu. |
+| Concrete index | `shop-products-v1` | Holds actual documents, mappings, settings, and shards. |
+| Index alias | `shop-products-read` | Logical name pointing to one or more indices; target can be switched without changing client URLs. |
+| Data stream | `logs-shop-api-prod` | Logical name for a time-series data stream with system-managed backing indices. |
+| Backing index | Internal name generated by Elasticsearch for a data stream | Holds physical data of a data stream; applications typically interact via the data stream name. |
+| Document ID (`_id`) | `sku-1001` | Identifies a single document within an index. |
+| Business field | `sku`, `tenant_id` | Attribute inside `_source`; has a mapping and is used in Query DSL. |
+| Index template | `shop-products-template` | Defines rules to apply settings, mappings, and aliases to indices matching a pattern. |
 
-Một document thường được xác định bằng cặp **(concrete index, `_id`)**. Đừng hiểu `_id` là khóa duy nhất toàn cluster: hai index khác nhau có thể chứa document cùng ID. Nếu dùng custom routing, việc định tuyến còn ảnh hưởng nơi cần tìm document.
+A document is generally identified by the pair **(concrete index, `_id`)**. Do not assume `_id` is globally unique across the entire cluster: two different indices can contain documents with the same ID. If custom routing is used, routing also affects where a document must be located.
 
-### Sơ đồ đường đi của tên logic
+### Logical Name Resolution Flow
 
 ```text
-Ứng dụng Java / Spring / REST client
+Java / Spring / REST client application
                 |
                 | GET /shop-products-read/_search
                 v
        Alias: shop-products-read
                 |
                 v
-     Index vật lý: shop-products-v1
+     Concrete index: shop-products-v1
                 |
                 +-- Shard 0: (_id=sku-1001, _source={...})
                 +-- Shard 1: (_id=sku-1002, _source={...})
 
-Ghi: PUT /shop-products-write/_doc/sku-1001
+Write: PUT /shop-products-write/_doc/sku-1001
                 |
        Alias: shop-products-write
                 |
                 v
-     Index vật lý đang nhận ghi
+     Concrete index currently receiving writes
 ```
 
-Alias **không tự tạo bản sao dữ liệu**. Nó điều hướng các thao tác đến tài nguyên đích. Khi alias trỏ nhiều index, thao tác search có thể tìm trên toàn bộ các index đó; thao tác ghi cần xác định được **một write index**.
+An alias **does not copy data**. It routes operations to target resources. When an alias points to multiple indices, search operations can query all of them; write operations require a single identifiable **write index**.
 
-## 3. Quy tắc hợp lệ của tên index
+## 3. Valid Index Naming Rules
 
-Elasticsearch tự kiểm tra các ràng buộc khi tạo index. Với các phiên bản Elasticsearch hiện đại, tên index phải tuân theo những quy tắc sau:
+Elasticsearch validates constraints automatically when creating an index. In modern Elasticsearch versions, index names must satisfy the following rules:
 
-| Ràng buộc kỹ thuật | Ví dụ |
+| Technical constraint | Example |
 |---|---|
-| Chỉ dùng chữ thường; tên chứa chữ hoa bị từ chối. | `Shop-Products` sai; `shop-products` đúng. |
-| Không chứa các ký tự `\`, `/`, `*`, `?`, `"`, `<`, `>`, `|`, khoảng trắng, dấu phẩy (`,`), dấu thăng (`#`) hoặc dấu hai chấm (`:`). | `shop/products`, `shop products`, `shop:products` sai. |
-| Không bắt đầu bằng `-`, `_` hoặc `+`. | `_products`, `-products` sai. |
-| Không được là đúng `.` hoặc `..`. | `.` sai. |
-| Không vượt quá **255 byte UTF-8**; giới hạn tính theo byte, không phải số ký tự. | Tên rất dài có dấu Unicode có thể chạm giới hạn sớm. |
-| Tên bắt đầu bằng dấu chấm có mục đích đặc biệt, bị hạn chế/không khuyến nghị cho index ứng dụng thông thường. | Tránh tự tạo `.shop-products`. |
+| Lowercase only; names with uppercase letters are rejected. | `Shop-Products` is invalid; `shop-products` is valid. |
+| Must not contain `\`, `/`, `*`, `?`, `"`, `<`, `>`, `|`, space, comma (`,`), hash (`#`), or colon (`:`). | `shop/products`, `shop products`, `shop:products` are invalid. |
+| Must not start with `-`, `_`, or `+`. | `_products`, `-products` are invalid. |
+| Must not be `.` or `..`. | `.` is invalid. |
+| Must not exceed **255 UTF-8 bytes**; limit is measured in bytes, not characters. | Very long names with Unicode accents can hit the limit sooner. |
+| Names starting with a dot have special purposes and are restricted/discouraged for normal application indices. | Avoid creating `.shop-products` yourself. |
 
-**Quy ước dự án nên chặt hơn mức Elasticsearch cho phép:** dùng chữ thường ASCII `a-z`, số `0-9` và dấu gạch ngang `-`; đặt chữ cái ở đầu, giới hạn độ dài hợp lý, giữ tên mô tả rõ đối tượng. Cách làm này giúp URL, log, mã cấu hình, công cụ CI/CD và quy tắc quyền truy cập đơn giản hơn.
+**Project conventions should be stricter than what Elasticsearch allows:** use lowercase ASCII `a-z`, digits `0-9`, and hyphens `-`; start with a letter, keep lengths reasonable, and make names clearly descriptive. This keeps URLs, logs, configuration files, CI/CD tools, and access control rules simpler.
 
-Ví dụ:
+Examples:
 
-| Tên | Đánh giá | Giải thích |
+| Name | Evaluation | Explanation |
 |---|---|---|
-| `shop-products-v1` | Nên dùng | Ngắn, có domain và phiên bản mapping. |
-| `shop-orders-000001` | Nên dùng khi quản lý theo generation | Có hậu tố số phù hợp với quy ước rollover. |
-| `logs-shop-api-prod` | Nên dùng cho nhóm sự kiện | Cho biết loại dữ liệu, nguồn và môi trường. |
-| `products_v1` | Hợp lệ về ký tự, tùy quy ước | Dấu gạch dưới ở giữa thường dùng được, nhưng nhóm nên chọn một kiểu thống nhất. |
-| `PRODUCTS` | Không hợp lệ | Chứa chữ hoa. |
-| `products 2026` | Không hợp lệ | Chứa khoảng trắng. |
-| `_products` | Không hợp lệ | Bắt đầu bằng dấu gạch dưới. |
-| `products*` | Không hợp lệ để tạo index | `*` chỉ có ý nghĩa làm wildcard ở một số API đọc/chọn mục tiêu. |
+| `shop-products-v1` | Recommended | Short, includes domain and mapping version. |
+| `shop-orders-000001` | Recommended for generation-based management | Numeric suffix fits rollover conventions. |
+| `logs-shop-api-prod` | Recommended for event groups | Indicates data type, source, and environment. |
+| `products_v1` | Character-valid, depends on convention | Middle underscores generally work, but teams should pick one consistent style. |
+| `PRODUCTS` | Invalid | Contains uppercase letters. |
+| `products 2026` | Invalid | Contains a space. |
+| `_products` | Invalid | Starts with an underscore. |
+| `products*` | Invalid for creating an index | `*` only acts as a wildcard in certain read/target-selection APIs. |
 
-**Phân biệt quan trọng:** một wildcard như `shop-products-*` có thể là biểu thức tìm **nhiều index đã tồn tại** trong `_search`, nhưng không phải tên index vật lý được tạo bởi `PUT /<index>`.
+**Important distinction:** a wildcard such as `shop-products-*` can be an expression matching **multiple existing indices** in `_search`, but it is not a concrete index name created via `PUT /<index>`.
 
-## 4. Xây dựng quy ước tên cho dự án thực tế
+## 4. Establishing Naming Conventions for Real Projects
 
-Không có một mẫu tên duy nhất bắt buộc cho mọi ứng dụng. Nhóm phát triển cần xác định các phần của tên và ghi thành quy ước chung.
+There is no single mandatory naming template for all applications. The development team must define the name segments and document them as a shared convention.
 
-Một mẫu dễ hiểu cho index nghiệp vụ là:
+An easy-to-understand pattern for business indices is:
 
 ```text
 <domain>-<entity>-v<schema-version>
@@ -121,7 +121,7 @@ shop-orders-v2
 crm-customers-v1
 ```
 
-Nếu quản lý nhiều generation cho cùng một schema:
+If managing multiple generations for the same schema:
 
 ```text
 <domain>-<entity>-v<schema-version>-<generation>
@@ -130,35 +130,35 @@ shop-products-v1-000001
 shop-products-v1-000002
 ```
 
-Trong mẫu trên, `v1` là **phiên bản cấu trúc dữ liệu do đội dự án quy định**, còn `000001` là số thứ tự index vật lý. Elasticsearch không tự hiểu ý nghĩa `v1`; hậu tố generation tăng theo rollover khi cấu hình phù hợp.
+In this pattern, `v1` is the **data schema version defined by the project team**, while `000001` is the physical index sequence number. Elasticsearch does not inherently interpret `v1`; the generation suffix increments on rollover when configured appropriately.
 
-### Có nên đưa môi trường, tenant và ngày tháng vào tên?
+### Should Environment, Tenant, and Date Be Included in the Name?
 
-- **Môi trường:** chỉ thêm `dev`, `staging`, `prod` khi nhiều môi trường thực sự dùng chung cluster hoặc khi quy tắc quản trị cần phân tách bằng tên. Nếu các môi trường có cluster riêng, tên ổn định giữa chúng thường dễ triển khai hơn.
-- **Tenant:** có thể dùng `tenant-a-products` khi có yêu cầu cô lập theo index. Với nhiều tenant nhỏ, tạo index cho từng tenant dễ gây quá nhiều shard, metadata và chi phí vận hành; cân nhắc chia sẻ index với `tenant_id` và cơ chế phân quyền thích hợp.
-- **Thời gian:** tên như `logs-app-2026.11.29` có thể hữu ích ở hệ cũ chia index theo ngày. Với log và metric hiện đại, thường nên xem xét **data stream** và lifecycle thay vì tự lập tên index mỗi ngày.
-- **Phiên bản schema:** chỉ thay đổi khi cần quản lý các thế hệ mapping hoặc quy trình reindex; tránh tăng version chỉ vì một thay đổi nhỏ không ảnh hưởng cấu trúc.
+- **Environment:** only add `dev`, `staging`, `prod` when multiple environments genuinely share a cluster or governance rules require separation by name. If environments have separate clusters, keeping names identical across them is usually easier to deploy.
+- **Tenant:** `tenant-a-products` can be used when index-level isolation is required. With many small tenants, creating an index per tenant easily causes too many shards, metadata bloat, and operational overhead; consider sharing an index with `tenant_id` and appropriate authorization mechanisms.
+- **Time:** names like `logs-app-2026.11.29` can make sense in legacy systems splitting indices daily. For modern logs and metrics, consider **data streams** and lifecycle management instead of manually naming indices each day.
+- **Schema version:** only bump when managing mapping generations or reindex workflows; avoid bumping versions for minor non-structural changes.
 
-Không đưa mật khẩu, token, email, thông tin cá nhân hoặc dữ liệu nhạy cảm vào tên index/alias. Tên tài nguyên dễ xuất hiện trong log truy cập, URL, chỉ số giám sát và thông báo lỗi.
+Never put passwords, tokens, emails, personal information, or sensitive data in index or alias names. Resource names frequently appear in access logs, URLs, monitoring metrics, and error messages.
 
-### Tên alias nên diễn đạt ý định sử dụng
+### Alias Names Should Express Intended Use
 
-`shop-products-read` và `shop-products-write` là hai tên logic rõ nhiệm vụ:
+`shop-products-read` and `shop-products-write` are two logical names with clear roles:
 
-- `shop-products-read` phục vụ search; có thể trỏ nhiều index trong giai đoạn chuyển đổi.
-- `shop-products-write` trỏ đến index nhận ghi; client không cần biết tên concrete index hiện tại.
+- `shop-products-read` serves search; it can point to multiple indices during transitions.
+- `shop-products-write` points to the index receiving writes; clients do not need to know the current concrete index name.
 
-Với ứng dụng CRUD đơn giản, có thể dùng một alias `shop-products` khi alias chỉ trỏ một index. Khi mở rộng sang nhiều index, cần quy định lại đường ghi và chỉ định `is_write_index`.
+For simple CRUD applications, a single `shop-products` alias may suffice when it points to one index. When scaling to multiple indices, define separate read/write paths and set `is_write_index`.
 
-**Lưu ý:** một index alias trỏ nhiều index mà không có write index phù hợp sẽ không nhận yêu cầu ghi. Nếu alias chỉ trỏ **một** index, Elasticsearch có thể tự coi index ấy là write index; vẫn nên khai báo rõ `is_write_index` cho hệ thống dự kiến mở rộng.
+**Note:** an index alias pointing to multiple indices without a proper write index will reject write requests. If an alias points to only **one** index, Elasticsearch may treat it as the write index automatically; still, explicitly declare `is_write_index` for systems expected to scale.
 
-## 5. Document ID: khóa nào dùng để định danh document?
+## 5. Document ID: Which Key Identifies a Document?
 
-Elasticsearch có trường metadata `_id` cho mỗi document. `_id` được dùng bởi các API lấy, cập nhật, xóa theo ID và truy vấn `ids`. Nó có thể do client chỉ định hoặc do Elasticsearch tự sinh.
+Elasticsearch maintains the `_id` metadata field for each document. `_id` is used by get, update, and delete-by-ID APIs as well as `ids` queries. It can be specified by the client or auto-generated by Elasticsearch.
 
-### 5.1. ID do ứng dụng tự chọn
+### 5.1. Application-Chosen IDs
 
-Ví dụ sản phẩm có SKU bất biến `sku-1001`:
+For example, a product with an immutable SKU `sku-1001`:
 
 ```http
 PUT /shop-products-v1/_doc/sku-1001
@@ -169,20 +169,20 @@ PUT /shop-products-v1/_doc/sku-1001
 }
 ```
 
-Trong trường hợp này, index và ID xác định document đích. Gửi lại `PUT` với cùng index và ID thường **ghi đè/chỉ mục lại** nội dung document theo ngữ nghĩa Index API; vì thế phù hợp khi muốn ánh xạ một thực thể nghiệp vụ với một document tìm kiếm.
+In this case, the index and ID identify the target document. Sending `PUT` again with the same index and ID normally **overwrites/reindexes** the document content per Index API semantics; thus it fits mapping one business entity to one search document.
 
-Nên chọn ID do ứng dụng kiểm soát khi:
+Choose application-controlled IDs when:
 
-1. Document tương ứng một thực thể trong PostgreSQL/MySQL hoặc dịch vụ nguồn.
-2. Pipeline đồng bộ có thể gửi lại cùng event do retry và cần dễ xử lý trùng lặp.
-3. Ứng dụng thường xuyên GET/UPDATE/DELETE một thực thể theo ID đã biết.
-4. Cần đối soát dữ liệu giữa hệ nguồn và Elasticsearch.
+1. A document corresponds to an entity in PostgreSQL/MySQL or a source service.
+2. Sync pipelines might replay the same event on retries and need simple deduplication.
+3. The application frequently performs GET/UPDATE/DELETE on an entity by a known ID.
+4. Data reconciliation is required between the source system and Elasticsearch.
 
-Tuy nhiên, dùng `PUT` cùng ID **không tự động** bảo vệ khỏi event cũ đến muộn hoặc lost update. Khi có nhiều writer, kết hợp versioning hoặc optimistic concurrency control; khi dữ liệu xuất phát từ database, xem xét thứ tự sự kiện và version từ nguồn.
+However, using `PUT` with the same ID does **not automatically** protect against out-of-order late events or lost updates. With multiple writers, combine versioning or optimistic concurrency control; when data originates from a database, consider event ordering and source versions.
 
-### 5.2. ID do Elasticsearch sinh tự động
+### 5.2. Auto-Generated IDs by Elasticsearch
 
-Nếu không có khóa ổn định hoặc chỉ cần chèn bản ghi mới, Elasticsearch có thể sinh ID khi gửi:
+If there is no stable key or you only need to insert new records, Elasticsearch can generate an ID when sending:
 
 ```http
 POST /shop-events-v1/_doc
@@ -193,11 +193,11 @@ POST /shop-events-v1/_doc
 }
 ```
 
-Phản hồi có trường `_id` do Elasticsearch tạo. Cần lưu ID này ở nơi thích hợp nếu sau đó muốn thao tác lại theo ID. Nếu client retry lệnh `POST` do mất phản hồi mà không có cơ chế chống trùng, hệ thống có thể tạo thêm document mới. Vì vậy ID tự sinh phù hợp với nhiều luồng append-only, nhưng không mặc nhiên bảo đảm idempotency.
+The response includes the `_id` created by Elasticsearch. Store this ID appropriately if you later need to act on it by ID. If a client retries a `POST` after losing a response without deduplication, the system may create an extra document. Hence, auto-generated IDs suit many append-only streams, but do not inherently guarantee idempotency.
 
-### 5.3. Tạo mới mà không cho ghi đè
+### 5.3. Creating New Documents Without Overwriting
 
-Khi ID đã có và yêu cầu nghiệp vụ là “tạo lần đầu, trùng thì báo lỗi”, dùng Create API:
+When an ID is already known and the business requirement is “create on first insert, fail if duplicate,” use the Create API:
 
 ```http
 PUT /shop-products-v1/_create/sku-1001
@@ -208,39 +208,39 @@ PUT /shop-products-v1/_create/sku-1001
 }
 ```
 
-Hoặc dùng Index API với `op_type=create`. Nếu document cùng ID đã tồn tại trong index đích, Elasticsearch trả `409 conflict` thay vì ghi đè.
+Or use the Index API with `op_type=create`. If a document with the same ID already exists in the target index, Elasticsearch returns `409 conflict` instead of overwriting.
 
-### 5.4. Độ dài, ký tự và an toàn URL
+### 5.4. Length, Characters, and URL Safety
 
-Giới hạn kỹ thuật của `_id` là **512 byte**. Đây là byte, không phải số ký tự; một chuỗi Unicode dài có thể vượt giới hạn sớm. Dù nhiều ký tự có thể dùng làm ID, **quy ước nên chọn ID ngắn, ổn định và an toàn khi đi vào URL**.
+The technical limit of `_id` is **512 bytes**. This is measured in bytes, not character count; a long Unicode string can exceed the limit sooner. Even though many characters are technically allowed as IDs, **convention dictates choosing short, stable, URL-safe IDs**.
 
-Khuyến nghị:
+Recommendations:
 
-- Ưu tiên UUID/ULID hoặc khóa nghiệp vụ dạng ASCII không chứa ký tự phân tách URL, ví dụ `order-01J4K8TP9R`.
-- Tránh dùng URL nguyên vẹn, chuỗi chứa `/`, `?`, `#`, khoảng trắng hoặc dữ liệu nhạy cảm làm ID trực tiếp.
-- Nếu ID bắt buộc chứa ký tự đặc biệt, cần **percent-encode đúng từng path segment**, không ghép URL bằng nối chuỗi thô. Proxy, gateway và web framework có thể xử lý dấu gạch chéo đã mã hóa khác nhau; ID an toàn URL thường ít lỗi hơn.
-- Nếu cần sort hoặc aggregation theo mã nghiệp vụ, lưu thêm field `keyword` riêng. `_id` không được hỗ trợ như một trường thông thường để sort/aggregation/script.
+- Prefer UUIDs/ULIDs or ASCII business keys without URL delimiters, e.g., `order-01J4K8TP9R`.
+- Avoid using full URLs or strings containing `/`, `?`, `#`, spaces, or sensitive data directly as IDs.
+- If an ID must contain special characters, **percent-encode each path segment properly** rather than building URLs via raw string concatenation. Proxies, gateways, and web frameworks may handle encoded slashes differently; URL-safe IDs cause fewer bugs.
+- If you need to sort or aggregate by a business code, store a separate `keyword` field. `_id` is not supported as an ordinary field for sorting/aggregations/scripting.
 
-Ví dụ:
+Examples:
 
-| Khóa nguồn | Đề xuất `_id` | Nhận xét |
+| Source key | Suggested `_id` | Remarks |
 |---|---|---|
-| SKU `SKU-1001` | `sku-1001` | Chuẩn hóa nhất quán chữ hoa/chữ thường ở phía ứng dụng. |
-| UUID `5d3f1e...` | Giữ nguyên UUID canonical | Dễ liên kết với nguồn dữ liệu. |
-| Event chỉ thêm mới | Auto-generated ID hoặc event UUID | Chọn theo nhu cầu chống trùng khi retry. |
-| Đơn hàng tenant A mã 1001, tenant B mã 1001 | `tenant-a:1001` và `tenant-b:1001` hoặc ID toàn cục | Tránh va chạm ID nếu cùng index; không nhúng bí mật trong ID. |
+| SKU `SKU-1001` | `sku-1001` | Consistently normalize casing on the application side. |
+| UUID `5d3f1e...` | Keep canonical UUID | Easy to correlate with the data source. |
+| Append-only event | Auto-generated ID or event UUID | Choose based on retry deduplication needs. |
+| Tenant A order 1001, Tenant B order 1001 | `tenant-a:1001` and `tenant-b:1001`, or global ID | Avoids ID collisions if sharing an index; do not embed secrets in IDs. |
 
-**Phạm vi duy nhất:** `_id=sku-1001` trong `shop-products-v1` và `_id=sku-1001` trong `shop-products-v2` là hai document của hai index khác nhau. Khi search qua alias trỏ nhiều index, dựa vào cả `_index` và `_id` để hiểu chính xác hit.
+**Uniqueness scope:** `_id=sku-1001` in `shop-products-v1` and `_id=sku-1001` in `shop-products-v2` are two documents in two separate indices. When searching across an alias pointing to multiple indices, check both `_index` and `_id` to accurately identify a hit.
 
-## 6. Phân biệt `_id`, `id`, `_index` và `_source`
+## 6. Distinguishing `_id`, `id`, `_index`, and `_source`
 
-Các trường bắt đầu bằng dấu gạch dưới trong phản hồi REST có thể là **metadata** của Elasticsearch, khác với dữ liệu JSON do ứng dụng gửi.
+Fields starting with an underscore in a REST response may be Elasticsearch **metadata**, distinct from the JSON data sent by the application.
 
 ```http
 GET /shop-products-v1/_doc/sku-1001
 ```
 
-Ví dụ phản hồi minh họa (giá trị `_version`, `_seq_no` và `_primary_term` phụ thuộc trạng thái thực tế):
+Illustrative response example (exact `_version`, `_seq_no`, and `_primary_term` values depend on actual state):
 
 ```json
 {
@@ -258,69 +258,69 @@ Ví dụ phản hồi minh họa (giá trị `_version`, `_seq_no` và `_primary
 }
 ```
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `_index` | Index vật lý chứa hit/document; khi đọc qua alias, tên này có thể khác alias đã dùng. |
-| `_id` | Metadata ID của document do Elasticsearch quản lý. |
-| `_source` | Nội dung JSON gốc của document (nếu lưu `_source`), ví dụ `sku`, `name`, `price`. |
-| `id` | Chỉ là field nghiệp vụ nếu ứng dụng tự đưa vào `_source`; không tự đồng bộ với `_id`. |
-| `_seq_no` và `_primary_term` | Metadata hỗ trợ kiểm soát ghi đồng thời có điều kiện. |
+| `_index` | Concrete index containing the hit/document; when reading via an alias, this name may differ from the alias used. |
+| `_id` | Document ID metadata managed by Elasticsearch. |
+| `_source` | Original JSON content of the document (if `_source` is stored), e.g., `sku`, `name`, `price`. |
+| `id` | Merely a business field if the application puts it in `_source`; not automatically synced with `_id`. |
+| `_seq_no` and `_primary_term` | Metadata supporting conditional concurrency control on writes. |
 
-Ví dụ nguồn có `"id": "123"` không có nghĩa API tự lấy `123` làm `_id`. Ngược lại, gửi `PUT /.../_doc/123` không tự thêm `"id": "123"` vào `_source`. Nếu nghiệp vụ cần cả hai, ứng dụng phải chủ động thiết kế.
+Having `"id": "123"` in the source does not mean the API automatically uses `123` as `_id`. Conversely, sending `PUT /.../_doc/123` does not automatically insert `"id": "123"` into `_source`. If the business logic needs both, the application must explicitly manage it.
 
-## 7. Cách đọc đường dẫn REST API
+## 7. How to Read REST API Paths
 
-Elasticsearch dùng HTTP method, path, query string, header và JSON body. Các mẫu thường gặp:
+Elasticsearch uses HTTP method, path, query string, headers, and JSON body. Common patterns:
 
 ```text
 https://<host>:<port>/<target>/_doc/<id>?<query-parameters>
        |                     |       |   |
     Endpoint               Target  API  ID
 
-Target thường là index, alias hoặc data stream (tùy API).
+Target is usually an index, alias, or data stream (depending on the API).
 ```
 
-Trong các ví dụ Dev Tools bên dưới, ký hiệu `<index>`, `<id>`, `<target>` là **placeholder để giải thích**; khi chạy phải thay bằng tên thật và bỏ dấu ngoặc nhọn. Dev Tools cho phép viết trực tiếp dòng `GET /...` hoặc `PUT /...`; khi gọi HTTP thực tế từ Java/curl cần URL của cluster và xác thực phù hợp.
+In the Dev Tools examples below, `<index>`, `<id>`, and `<target>` are **explanatory placeholders**; replace them with real names and remove angle brackets when running. Dev Tools lets you write `GET /...` or `PUT /...` directly; real HTTP calls from Java/curl require the cluster URL and proper authentication.
 
-### 7.1. API cấp index
+### 7.1. Index-Level APIs
 
-| Method và đường dẫn | Chức năng |
+| Method and path | Function |
 |---|---|
-| `PUT /<index>` | Tạo concrete index, có thể kèm settings/mappings/aliases. |
-| `HEAD /<index>` | Kiểm tra index/target tồn tại theo ngữ nghĩa API. |
-| `GET /<index>` | Xem cấu hình/tổng quan index. |
-| `GET /<index>/_mapping` | Xem mapping. |
-| `GET /<index>/_settings` | Xem settings. |
-| `DELETE /<index>` | Xóa index; thao tác phá hủy dữ liệu, phải xác nhận đúng đích. |
-| `GET /_cat/indices?v` | Liệt kê index theo dạng dễ đọc; hữu ích khi vận hành. |
+| `PUT /<index>` | Create a concrete index, optionally with settings/mappings/aliases. |
+| `HEAD /<index>` | Check whether an index/target exists per API semantics. |
+| `GET /<index>` | View index configuration/overview. |
+| `GET /<index>/_mapping` | View mappings. |
+| `GET /<index>/_settings` | View settings. |
+| `DELETE /<index>` | Delete an index; a destructive operation—confirm the exact target. |
+| `GET /_cat/indices?v` | List indices in human-readable form; useful for operations. |
 
-### 7.2. API document
+### 7.2. Document APIs
 
-| Method và đường dẫn | Chức năng |
+| Method and path | Function |
 |---|---|
-| `PUT /<index>/_doc/<id>` | Index document với ID cụ thể; có thể tạo hoặc thay thế. |
-| `POST /<index>/_doc` | Index document và để Elasticsearch sinh ID. |
-| `PUT /<index>/_create/<id>` | Chỉ tạo nếu ID chưa tồn tại; trùng thì conflict. |
-| `GET /<index>/_doc/<id>` | Lấy document theo ID. |
-| `HEAD /<index>/_doc/<id>` | Kiểm tra sự tồn tại của document theo ID. |
-| `POST /<index>/_update/<id>` | Cập nhật một phần document hoặc chạy script update. |
-| `DELETE /<index>/_doc/<id>` | Xóa document theo ID. |
+| `PUT /<index>/_doc/<id>` | Index a document with a specific ID; creates or replaces. |
+| `POST /<index>/_doc` | Index a document and let Elasticsearch generate the ID. |
+| `PUT /<index>/_create/<id>` | Create only if the ID does not exist; returns conflict on duplicate. |
+| `GET /<index>/_doc/<id>` | Retrieve a document by ID. |
+| `HEAD /<index>/_doc/<id>` | Check existence of a document by ID. |
+| `POST /<index>/_update/<id>` | Partially update a document or run a script update. |
+| `DELETE /<index>/_doc/<id>` | Delete a document by ID. |
 
-**Không nhầm `_doc` với document type.** Các API hiện đại đã bỏ mapping type tùy chọn như `product`, `order`; `_doc` là đoạn endpoint cố định. Mẫu cũ `/my-index/my-type/123` không phải cấu trúc nên dùng cho Elasticsearch 8/9.
+**Do not confuse `_doc` with a document type.** Modern APIs have removed custom mapping types like `product` or `order`; `_doc` is a fixed endpoint segment. Legacy patterns like `/my-index/my-type/123` should not be used in Elasticsearch 8/9.
 
-### 7.3. API truy vấn, aggregation và tìm kiếm
+### 7.3. Query, Aggregation, and Search APIs
 
-| Method và đường dẫn | Chức năng |
+| Method and path | Function |
 |---|---|
-| `GET /<target>/_search` hoặc `POST /<target>/_search` | Tìm kiếm bằng Query DSL; có thể kèm aggregation/sort. |
-| `GET /<target>/_count` | Đếm số document khớp truy vấn. |
-| `POST /<target>/_bulk` | Nhiều thao tác document trong một yêu cầu; body là NDJSON. |
-| `POST /_msearch` | Nhiều yêu cầu search trong một body NDJSON. |
-| `GET /_alias/<alias>` | Xem alias và các index mà alias trỏ tới. |
-| `POST /_aliases` | Thêm, gỡ hoặc chuyển alias theo danh sách action. |
-| `GET /_data_stream/<name>` | Xem data stream và metadata liên quan. |
+| `GET /<target>/_search` or `POST /<target>/_search` | Search using Query DSL; can include aggregations/sorting. |
+| `GET /<target>/_count` | Count documents matching a query. |
+| `POST /<target>/_bulk` | Multiple document operations in one request; body is NDJSON. |
+| `POST /_msearch` | Multiple search requests in one NDJSON body. |
+| `GET /_alias/<alias>` | View an alias and the indices it points to. |
+| `POST /_aliases` | Add, remove, or switch aliases via a list of actions. |
+| `GET /_data_stream/<name>` | View a data stream and related metadata. |
 
-Phạm vi của tham số `<target>` phụ thuộc API. Nhiều API search hỗ trợ danh sách cách nhau bằng dấu phẩy hoặc wildcard, ví dụ:
+The scope of the `<target>` parameter depends on the API. Many search APIs support comma-separated lists or wildcards, for example:
 
 ```http
 GET /shop-products-*,shop-orders-*/_search
@@ -331,11 +331,11 @@ GET /shop-products-*,shop-orders-*/_search
 }
 ```
 
-Ngược lại, **Get document API** cần một đích xác định; không thể dùng wildcard để truy xuất chính xác một `_id`. Một alias trỏ nhiều index có thể dùng cho search, nhưng không nên dùng như đích GET document theo ID khi alias không giải được về một index cụ thể.
+Conversely, the **Get document API** requires a single unambiguous target; wildcards cannot be used to fetch an exact `_id`. An alias pointing to multiple indices can be used for search, but should not be used as the target of a GET document-by-ID request when the alias does not resolve to a single specific index.
 
-### 7.4. Method, query string và body có ý nghĩa khác nhau
+### 7.4. Method, Query String, and Body Have Distinct Meanings
 
-Ví dụ:
+Example:
 
 ```http
 PUT /shop-products-v1/_doc/sku-1001?refresh=wait_for&routing=tenant-a
@@ -348,20 +348,20 @@ Content-Type: application/json
 }
 ```
 
-- `PUT`: phương thức yêu cầu.
-- `shop-products-v1`: tên tài nguyên đích.
-- `_doc/sku-1001`: API document và ID trong path.
-- `refresh=wait_for`, `routing=tenant-a`: **query parameters** điều khiển hành vi.
-- `Content-Type: application/json`: kiểu nội dung khi gọi bằng HTTP client.
-- JSON body: dữ liệu được index; không chứa các tham số `refresh` hay `routing` trừ khi ứng dụng thực sự muốn lưu chúng làm field nghiệp vụ.
+- `PUT`: request method.
+- `shop-products-v1`: target resource name.
+- `_doc/sku-1001`: document API and ID in the path.
+- `refresh=wait_for`, `routing=tenant-a`: **query parameters** controlling behavior.
+- `Content-Type: application/json`: content type when calling via an HTTP client.
+- JSON body: data being indexed; does not contain `refresh` or `routing` parameters unless the application specifically wants to store them as business fields.
 
-Trong Dev Tools, thường không cần viết dòng `Content-Type` riêng; công cụ tự gửi request đúng cách. Khi dùng curl hoặc HTTP client, hãy thiết lập header. Đối với Bulk API, body là NDJSON với newline phân tách hành động và dữ liệu; không gửi một JSON array thông thường.
+In Dev Tools, you usually do not need to write a separate `Content-Type` line; the tool sends the request properly. When using `curl` or an HTTP client, set the header explicitly. For the Bulk API, the body is NDJSON with newlines separating actions and data; do not send a regular JSON array.
 
-## 8. Thực hành: tạo index, alias và document bằng REST
+## 8. Hands-On: Creating an Index, Aliases, and Documents via REST
 
-Ví dụ sau mô phỏng hệ thống sản phẩm. Có thể chạy từng lệnh trong Kibana Dev Tools trên cluster thử nghiệm. Chỉ sử dụng các tên mới nếu muốn giữ dữ liệu hiện có.
+The following example simulates a product system. Each command can be run in Kibana Dev Tools on a test cluster. Use new names if you want to preserve existing data.
 
-**Bước 1 — Tạo index vật lý với mapping và hai alias:**
+**Step 1 — Create a concrete index with mappings and two aliases:**
 
 ```http
 PUT /shop-products-v1
@@ -391,7 +391,7 @@ PUT /shop-products-v1
 }
 ```
 
-**Bước 2 — Ghi qua alias dành cho ghi với ID ổn định:**
+**Step 2 — Write via the write alias with a stable ID:**
 
 ```http
 PUT /shop-products-write/_doc/sku-1001?refresh=wait_for
@@ -403,9 +403,9 @@ PUT /shop-products-write/_doc/sku-1001?refresh=wait_for
 }
 ```
 
-`refresh=wait_for` được dùng để bài thực hành có thể tìm thấy document khi request ghi trả về, thay vì phụ thuộc vào thời điểm refresh định kỳ.
+`refresh=wait_for` is used so the lab can find the document right when the write request returns, rather than depending on periodic refresh timing.
 
-**Bước 3 — Lấy theo ID qua alias đọc và chạy Query DSL:**
+**Step 3 — Retrieve by ID via the read alias and run Query DSL:**
 
 ```http
 GET /shop-products-read/_doc/sku-1001
@@ -420,9 +420,9 @@ GET /shop-products-read/_search
 }
 ```
 
-Kết quả `_search` có các hit, mỗi hit chỉ rõ `_index` (ở ví dụ này là `shop-products-v1`) và `_id` (`sku-1001`). Kết quả relevance scoring của `match` phụ thuộc analyzer và mapping, không chỉ vào tên tài nguyên.
+The `_search` result contains hits, with each hit showing `_index` (`shop-products-v1` in this example) and `_id` (`sku-1001`). Relevance scoring results for `match` depend on the analyzer and mapping, not just resource names.
 
-**Bước 4 — Cập nhật một phần qua đúng đường dẫn:**
+**Step 4 — Partially update via the proper path:**
 
 ```http
 POST /shop-products-write/_update/sku-1001?refresh=wait_for
@@ -433,7 +433,7 @@ POST /shop-products-write/_update/sku-1001?refresh=wait_for
 }
 ```
 
-**Bước 5 — Kiểm tra alias, mapping và index vật lý:**
+**Step 5 — Inspect aliases, mapping, and concrete index:**
 
 ```http
 GET /_alias/shop-products-read
@@ -445,21 +445,21 @@ GET /shop-products-v1/_mapping
 GET /_cat/indices/shop-products-v1?v
 ```
 
-Trong ứng dụng thật, tài khoản ghi cần quyền trên tài nguyên tương ứng. Alias không thay thế cơ chế phân quyền Elasticsearch. Khi dùng alias lọc, cần nhớ filter của alias áp dụng cho các truy vấn Query DSL, **không tự động áp dụng như quy tắc bảo vệ cho GET theo ID**; bảo vệ dữ liệu tenant phải được thiết kế bằng cơ chế quyền và routing phù hợp.
+In a real application, the write account needs permissions on the corresponding resources. Aliases do not replace Elasticsearch authorization mechanisms. When using filtered aliases, remember that an alias filter applies to Query DSL queries, and **does not automatically act as a security guard for GET by ID**; tenant data isolation must be designed using proper permissions and routing.
 
-## 9. Khi đổi mapping hoặc triển khai index phiên bản mới
+## 9. When Changing Mappings or Deploying a New Index Version
 
-Một lý do quan trọng để tách tên index vật lý và tên alias là ứng dụng có thể tiếp tục gọi `shop-products-read`/`shop-products-write` khi chuyển từ `shop-products-v1` sang `shop-products-v2`.
+A key reason to separate concrete index names from alias names is that applications can keep calling `shop-products-read`/`shop-products-write` while migrating from `shop-products-v1` to `shop-products-v2`.
 
-Quy trình vận hành ở mức khái niệm:
+Conceptual operational workflow:
 
-1. Tạo `shop-products-v2` với mapping mới.
-2. Nạp hoặc reindex dữ liệu từ nguồn chính/phiên bản cũ; nếu ứng dụng vẫn ghi, phải xử lý những thay đổi phát sinh trong thời gian copy.
-3. Đối soát document count, dữ liệu mẫu và truy vấn cần thiết.
-4. Khi v2 đã sẵn sàng, chuyển alias bằng một yêu cầu `POST /_aliases`.
-5. Theo dõi ứng dụng trước khi quyết định xóa index cũ.
+1. Create `shop-products-v2` with the new mapping.
+2. Load or reindex data from the primary source/old version; if the application continues writing, handle changes occurring during the copy window.
+3. Reconcile document counts, sample data, and required queries.
+4. Once v2 is ready, switch the aliases in a single `POST /_aliases` request.
+5. Monitor the application before deciding to delete the old index.
 
-Ví dụ thao tác chuyển alias **sau khi** v2 đã tạo, nạp đủ và sẵn sàng:
+Example alias-switching operation **after** v2 is created, fully populated, and ready:
 
 ```http
 POST /_aliases
@@ -494,19 +494,19 @@ POST /_aliases
 }
 ```
 
-Các cập nhật alias trong một API được áp dụng như một thao tác cập nhật metadata thống nhất; cần kiểm tra phản hồi lỗi của từng action và trạng thái cuối cùng. **Đổi alias không tự đồng bộ dữ liệu** từ v1 sang v2. Nếu còn thay đổi nghiệp vụ trong lúc reindex, phải có phương án chặn/catch-up/dual-write đúng nghiệp vụ để tránh mất cập nhật.
+Alias updates in one API call are applied as a unified metadata update; check action-level error responses and final state. **Switching an alias does not automatically synchronize data** from v1 to v2. If business changes still happen during reindexing, you must implement a proper freeze/catch-up/dual-write strategy to avoid lost updates.
 
-### Khi nào dùng generation và rollover?
+### When to Use Generations and Rollover?
 
-Với index cần rollover theo kích thước, tuổi hoặc số document, đặt index vật lý dạng `shop-orders-000001`, `shop-orders-000002` có thể thuận tiện. Alias write sẽ trỏ generation hiện tại. Nếu alias read và alias write là hai tên khác nhau, cần bảo đảm alias read được cập nhật để tìm cả dữ liệu ở generation mới, hoặc dùng chính sách data stream thích hợp.
+For indices requiring rollover based on size, age, or document count, naming concrete indices like `shop-orders-000001`, `shop-orders-000002` can be convenient. The write alias points to the current generation. If the read alias and write alias have different names, ensure the read alias is also updated to search data in new generations, or use an appropriate data stream policy.
 
-Đừng tự giả định rằng rollover trên write alias sẽ tự động cập nhật mọi alias đọc khác.
+Do not assume that rolling over a write alias automatically updates all other read aliases.
 
-## 10. Data stream: tên logic cho chuỗi sự kiện
+## 10. Data Streams: Logical Names for Event Sequences
 
-Với log, metric và các sự kiện chỉ thêm mới theo thời gian, Elasticsearch cung cấp **data stream**. Client chủ yếu thao tác bằng tên data stream, chẳng hạn `logs-shop-api-prod`, còn các backing index được Elasticsearch quản lý.
+For logs, metrics, and time-ordered append-only events, Elasticsearch provides **data streams**. Clients primarily interact using the data stream name, such as `logs-shop-api-prod`, while backing indices are managed by Elasticsearch.
 
-Ví dụ:
+Example:
 
 ```http
 GET /_data_stream/logs-shop-api-prod
@@ -523,13 +523,13 @@ GET /logs-shop-api-prod/_search
 }
 ```
 
-Hai lệnh trên giả định data stream đã được tạo bằng index template phù hợp. Data stream yêu cầu document có `@timestamp` theo mapping phù hợp; việc tạo data stream cần template khai báo `data_stream`. Đừng cố thao tác trực tiếp vào backing index bằng tên suy đoán từ generation: định dạng tên backing index là chi tiết triển khai.
+These two commands assume the data stream has already been created via an appropriate index template. Data streams require documents to have `@timestamp` with an appropriate mapping; creating a data stream requires a template declaring `data_stream`. Do not try to operate directly on backing indices by guessing generation names: the backing index naming format is an implementation detail.
 
-Khác với index CRUD thông thường, data stream được thiết kế chủ yếu cho dữ liệu **append-only**. Việc cập nhật/xóa document cụ thể thường phải xác định backing index hoặc dùng những API update/delete by query phù hợp. Nếu hệ thống thường xuyên ghi đè cùng `_id`, index alias có write index thường dễ phù hợp hơn.
+Unlike regular CRUD indices, data streams are designed primarily for **append-only** data. Updating or deleting specific documents usually requires targeting the backing index or using appropriate update/delete-by-query APIs. If the system frequently overwrites documents with the same `_id`, an index alias with a write index is typically a better fit.
 
-## 11. Routing và định danh trong hệ thống nhiều tenant
+## 11. Routing and Identification in Multi-Tenant Systems
 
-Theo mặc định, Elasticsearch sử dụng giá trị định danh để quyết định shard đích theo thuật toán routing nội bộ. Ứng dụng cũng có thể truyền custom `routing` cho một số kiểu index và API.
+By default, Elasticsearch uses the identifier value to determine the target shard via its internal routing algorithm. Applications can also pass a custom `routing` parameter for certain index types and APIs.
 
 ```http
 PUT /shop-products-v1/_doc/tenant-a-sku-1001?routing=tenant-a
@@ -542,22 +542,22 @@ PUT /shop-products-v1/_doc/tenant-a-sku-1001?routing=tenant-a
 GET /shop-products-v1/_doc/tenant-a-sku-1001?routing=tenant-a
 ```
 
-Khi đã ghi với custom routing, các thao tác GET/UPDATE/DELETE theo ID về sau phải dùng đúng routing để tìm đến shard chứa document. Dùng routing khác có thể dẫn tới document not found hoặc tình trạng trùng `_id` ở các shard khác nhau. Vì vậy không nên ngầm coi `_id` cộng tên index là đủ cho mọi thiết kế có custom routing.
+Once written with custom routing, subsequent GET/UPDATE/DELETE operations by ID must supply the exact same routing value to locate the shard holding the document. Using a different routing value can result in document-not-found or duplicate `_id`s on different shards. Therefore, do not implicitly assume `_id` plus index name is sufficient in every design using custom routing.
 
-Trong ứng dụng nhiều tenant, cách đặt tên index, khóa tenant, routing và phân quyền phải được xem xét cùng nhau. **Chỉ đưa `tenant_id` vào ID hoặc routing không tạo cơ chế bảo mật**; client không tin cậy vẫn có thể gửi ID/routing khác nếu quyền không được kiểm soát.
+In multi-tenant applications, index naming, tenant keys, routing, and authorization must be designed together. **Merely placing `tenant_id` in the ID or routing does not establish a security boundary**; untrusted clients can still send different IDs/routing values if permissions are not enforced.
 
-## 12. Sử dụng tên tài nguyên an toàn trong Java/Spring
+## 12. Using Resource Names Safely in Java/Spring
 
-Khi dùng Java API Client, nên truyền tên index và ID dưới dạng tham số typed API, để thư viện xử lý cấu trúc request và mã hóa đúng thay vì tự nối chuỗi URL.
+When using the Java API Client, pass index names and IDs as typed API parameters so the library handles request structure and proper encoding instead of manually concatenating URL strings.
 
-Ví dụ minh họa với Elasticsearch Java API Client:
+Illustrative example with the Elasticsearch Java API Client:
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.elasticsearch._types.Refresh;
 
-// client: ElasticsearchClient đã được cấu hình.
-// product: Java object có các field phù hợp mapping của index.
+// client: Configured ElasticsearchClient.
+// product: Java object with fields matching the index mapping.
 String indexAlias = "shop-products-write";
 String documentId = "sku-1001";
 
@@ -580,9 +580,9 @@ if (getResult.found()) {
 }
 ```
 
-`Product` là class/record nghiệp vụ do ứng dụng định nghĩa. Mã minh họa giả định client, serializer và model đã được cấu hình. Trong Spring Data Elasticsearch, cùng các ý tưởng được thể hiện qua `@Document(indexName = "...")`, repository hoặc `ElasticsearchOperations`; cần kiểm tra cách phiên bản Spring Data hiện tại xử lý alias, index creation, refresh policy và routing.
+`Product` is an application-defined business class/record. The snippet assumes client, serializer, and model are already configured. In Spring Data Elasticsearch, the same concepts appear through `@Document(indexName = "...")`, repositories, or `ElasticsearchOperations`; check how your current Spring Data version handles aliases, index creation, refresh policies, and routing.
 
-Khuyến nghị lưu tên alias vào cấu hình ứng dụng:
+It is recommended to store alias names in application configuration:
 
 ```yaml
 search:
@@ -592,50 +592,50 @@ search:
       write-index: shop-products-write
 ```
 
-Các tên trên là ví dụ cấu hình của **ứng dụng**, không phải thiết lập mặc định có sẵn trong Elasticsearch hoặc Spring Boot. Với pipeline sự kiện/đồng bộ, chọn document ID theo khóa nguồn và duy trì cách chuẩn hóa giống nhau ở cả producer, consumer và job reindex.
+These keys are **application configuration examples**, not built-in defaults in Elasticsearch or Spring Boot. For event/sync pipelines, derive document IDs from source keys and maintain identical normalization across producers, consumers, and reindex jobs.
 
-## 13. Những lỗi thường gặp và cách chẩn đoán
+## 13. Common Errors and How to Diagnose Them
 
-| Triệu chứng | Khả năng thường gặp | Hướng kiểm tra |
+| Symptom | Likely cause | How to inspect |
 |---|---|---|
-| `invalid_index_name_exception` | Tên index chứa chữ hoa, ký tự cấm hoặc bắt đầu bằng ký tự không hợp lệ | Kiểm tra ràng buộc ở mục 3, byte UTF-8 và giá trị cấu hình thực tế. |
-| `index_not_found_exception` | Sai index, alias chưa tạo hoặc ứng dụng trỏ nhầm môi trường | Xem `GET /_alias/<alias>`, `GET /_cat/indices?v`, kiểm tra template và namespace. |
-| GET document trả `found:false` | Sai ID/index, sai routing hoặc document không tồn tại | Đối chiếu `_index` và `_id` từ phản hồi ghi; dùng routing giống lần ghi. |
-| API ghi qua alias báo không xác định được write index | Alias trỏ nhiều index nhưng không có `is_write_index` đúng | Kiểm tra `GET /_alias/<alias>` và danh sách đích. |
-| Create API trả `409` | Đã có document trùng ID trong đích | Quyết định tạo ID mới, bỏ qua trùng hoặc chuyển sang update/index tùy nghiệp vụ. |
-| Search thấy bản ghi trùng sau khi đổi index | Alias read cùng lúc trỏ các index có bản sao cùng document | Xem `_index`, `_id`, hoàn tất chuyển đổi và xử lý dữ liệu trùng. |
-| Ghi thành công nhưng chưa search thấy | Chưa refresh hoặc pipeline đồng bộ chưa xử lý xong | Phân biệt ghi, refresh và đồng bộ; đừng vội sửa tên ID. |
-| `403 security_exception` | Tài khoản thiếu quyền trên index/alias/target | Kiểm tra role và quyền theo tên tài nguyên cụ thể. |
+| `invalid_index_name_exception` | Index name contains uppercase letters, forbidden characters, or starts with an invalid character | Check the constraints in section 3, UTF-8 byte length, and actual config values. |
+| `index_not_found_exception` | Wrong index, alias not yet created, or application pointing to wrong environment | Check `GET /_alias/<alias>`, `GET /_cat/indices?v`, templates, and namespace. |
+| GET document returns `found:false` | Wrong ID/index, wrong routing, or document does not exist | Compare `_index` and `_id` from write response; pass the same routing used during write. |
+| Write API via alias fails to resolve write index | Alias points to multiple indices without a proper `is_write_index` | Check `GET /_alias/<alias>` and target list. |
+| Create API returns `409` | Document with the same ID already exists in target | Decide whether to generate a new ID, skip duplicate, or switch to update/index per business rules. |
+| Search returns duplicate records after index switch | Read alias simultaneously points to indices containing copies of the same document | Inspect `_index` and `_id`, finish migration, and handle duplicate data. |
+| Write succeeded but not yet visible in search | Not yet refreshed or sync pipeline still processing | Distinguish write, refresh, and sync; do not rush to change ID naming. |
+| `403 security_exception` | Account lacks permissions on index/alias/target | Check roles and privileges against exact resource names. |
 
-### Checklist trước khi đưa API vào production
+### Pre-Production API Checklist
 
-1. Tên index chỉ dùng tập ký tự nhóm đã chuẩn hóa, tránh wildcard và ký tự URL đặc biệt.
-2. Có quy ước rõ cho concrete index, alias đọc, alias ghi và data stream.
-3. Quy tắc chọn document ID ổn định, xử lý trùng khi retry và version của dữ liệu nguồn đã được xác định.
-4. URL có method, path, query parameter và Content-Type đúng yêu cầu; ID được mã hóa an toàn.
-5. Ứng dụng không tự động ghi vào index sai do typo hoặc cơ chế auto-create chưa được kiểm soát.
-6. Quyền theo index/alias được kiểm tra; không coi alias hoặc prefix tenant là lớp bảo mật.
-7. Nếu dùng custom routing, mọi thao tác theo ID đều có cách tái tạo đúng routing.
-8. Khi đổi mapping hoặc rollover, đã xác định quy trình chuyển alias, đồng bộ và kiểm tra kết quả.
+1. Index names use only the team's standardized character set, avoiding wildcards and special URL characters.
+2. Clear conventions exist for concrete indices, read aliases, write aliases, and data streams.
+3. Document ID selection rules are stable, with retry deduplication and source versioning defined.
+4. URLs have the right method, path, query parameters, and Content-Type; IDs are safely encoded.
+5. Applications cannot accidentally write to the wrong index due to typos or uncontrolled auto-creation.
+6. Permissions per index/alias are verified; neither aliases nor tenant prefixes are treated as security layers.
+7. If custom routing is used, every ID-based operation can deterministically reconstruct the exact routing value.
+8. For mapping changes or rollovers, alias-switching, synchronization, and verification procedures are defined.
 
-## 14. Câu hỏi tự luyện
+## 14. Practice Questions
 
-1. Tên nào hợp lệ với Elasticsearch hiện đại: `Products`, `products_v2`, `-products`, `products-2026`? Tên nào dù hợp lệ vẫn chưa chắc là quy ước tốt?
-2. Tại sao `_id=123` không bảo đảm document chỉ tồn tại một lần trên toàn cluster?
-3. Khác biệt giữa `PUT /products/_doc/123`, `PUT /products/_create/123` và `POST /products/_doc` là gì?
-4. Nếu alias `shop-products-read` trỏ cả v1 và v2, vì sao một tìm kiếm có thể trả hai hit cùng `_id`?
-5. Vì sao không nên dùng `*` trong tên concrete index nhưng có thể dùng trong một số đường dẫn search?
-6. Tại sao dùng document ID chứa `/` và `?` dễ gây lỗi khi tự nối URL?
-7. Khi ứng dụng ghi bằng `routing=tenant-a`, thao tác nào cần truyền lại routing tương ứng?
-8. Vì sao tách alias đọc và alias ghi giúp quá trình chuyển index an toàn hơn, và bước đồng bộ dữ liệu nào vẫn phải xử lý ngoài alias?
+1. Which names are valid in modern Elasticsearch: `Products`, `products_v2`, `-products`, `products-2026`? Which one, even though valid, may not be a good convention?
+2. Why does `_id=123` not guarantee that a document exists only once across the entire cluster?
+3. What is the difference between `PUT /products/_doc/123`, `PUT /products/_create/123`, and `POST /products/_doc`?
+4. If the alias `shop-products-read` points to both v1 and v2, why might a search return two hits with the same `_id`?
+5. Why should `*` not be used in a concrete index name, yet can be used in certain search paths?
+6. Why do document IDs containing `/` and `?` easily cause errors when manually concatenating URLs?
+7. When an application writes with `routing=tenant-a`, which operations need to pass the corresponding routing parameter?
+8. Why does separating read and write aliases make index migrations safer, and what data synchronization step must still be handled outside aliases?
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official References
 
-- [Create an index — Elasticsearch API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-create): ràng buộc tên index và API tạo index.
-- [Elasticsearch API conventions](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/api-conventions): định dạng URL, wildcard, multi-target, Content-Type và truy cập hệ thống.
-- [`_id` field](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/mapping-id-field): ID, giới hạn 512 byte và hạn chế truy vấn/sắp xếp.
-- [Index API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-index): cách tạo hoặc lập chỉ mục document bằng ID cụ thể hoặc tự sinh.
-- [Aliases](https://www.elastic.co/docs/manage-data/data-store/aliases): alias đọc/ghi, `is_write_index` và cập nhật alias.
-- [Data streams](https://www.elastic.co/docs/manage-data/data-store/data-streams): tên data stream, backing index và ngữ nghĩa append-only.
+- [Create an index — Elasticsearch API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-create): index naming constraints and index creation API.
+- [Elasticsearch API conventions](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/api-conventions): URL formatting, wildcards, multi-target syntax, Content-Type, and system access.
+- [`_id` field](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/mapping-id-field): IDs, 512-byte limit, and query/sorting limitations.
+- [Index API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-index): how to create or index documents with explicit or auto-generated IDs.
+- [Aliases](https://www.elastic.co/docs/manage-data/data-store/aliases): read/write aliases, `is_write_index`, and updating aliases.
+- [Data streams](https://www.elastic.co/docs/manage-data/data-store/data-streams): data stream names, backing indices, and append-only semantics.
 
-**Ghi nhớ:** tên index xác định nơi lưu trữ và quản trị; alias/data stream cung cấp tên logic ổn định; `_id` xác định document trong phạm vi index; còn URL REST xác định **thao tác** lên tài nguyên đó. Thiết kế nhất quán cả bốn lớp giúp ứng dụng tìm kiếm Elasticsearch bền vững hơn khi mở rộng schema, shard, nguồn dữ liệu và tích hợp Java/Spring.
+**Key takeaway:** the index name determines storage and administration; aliases/data streams provide stable logical names; `_id` identifies a document within an index; and the REST URL specifies the **operation** on that resource. Designing all four layers consistently makes Elasticsearch search applications more resilient as schemas, shards, data sources, and Java/Spring integrations scale.

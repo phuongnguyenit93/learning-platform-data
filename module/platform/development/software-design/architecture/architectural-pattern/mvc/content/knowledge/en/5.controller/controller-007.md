@@ -1,36 +1,36 @@
-# Phân biệt xác thực đầu vào và quyết định nghiệp vụ
+# Distinguishing Input Validation from Business Decisions
 
-Trong MVC, Controller tiếp nhận dữ liệu từ request và cần xác định dữ liệu đó có đúng hợp đồng đầu vào hay không. Sau khi dữ liệu được chấp nhận về mặt cấu trúc và định dạng, ứng dụng còn phải quyết định hành động mà người dùng yêu cầu có được phép thực hiện trong trạng thái hiện tại hay không. Hai việc này liên quan nhưng khác nhau: **xác thực đầu vào (input validation)** kiểm tra dữ liệu gửi lên có đúng hình dạng và ràng buộc của request; **quyết định nghiệp vụ (business decision)** xác định hành động có hợp lệ theo quy tắc và ngữ cảnh của miền nghiệp vụ.
+In MVC, the Controller receives data from a request and must determine whether that data matches the input contract. Once the data is accepted structurally and syntactically, the application must still decide whether the user's requested action is permitted in the current state. These two tasks are related yet distinct: **input validation** checks whether submitted data matches the shape and constraints of the request; **business decisions** determine whether the action is valid according to the rules and context of the business domain.
 
-Ví dụ, một request đặt phòng có thể chứa mã phòng hợp lệ, thời điểm bắt đầu và kết thúc đúng định dạng, thời lượng dương. Những điều kiện đó cho biết request có thể được hiểu và xử lý. Tuy nhiên, phòng có thể đã được đặt bởi người khác, người dùng có thể đã hết hạn mức đặt phòng hoặc phòng có thể đang ngừng hoạt động. Đây là các quyết định nghiệp vụ cần được đánh giá dựa trên trạng thái hiện tại của ứng dụng.
+For example, a room-booking request might contain a valid room ID, properly formatted start and end times, and a positive duration. Those conditions indicate the request can be understood and processed. However, the room might already be booked by someone else, the user might have reached their booking quota, or the room might be closed for maintenance. These are business decisions that must be evaluated against the application's current state.
 
-Phân biệt đúng hai lớp giúp Controller giữ vai trò tiếp nhận và điều phối, còn Model hoặc dịch vụ nghiệp vụ bảo vệ các quy tắc quyết định trạng thái ứng dụng.
+Separating these two layers properly lets the Controller retain its role of intake and orchestration, while the Model or business services guard the rules governing application state.
 
-## Hai câu hỏi khác nhau
+## Two Different Questions
 
-Khi nhận một request, hãy tách hai câu hỏi:
+When receiving a request, separate two questions:
 
-1. **Dữ liệu gửi lên có hợp lệ theo hợp đồng của endpoint không?** Trường bắt buộc có được gửi không? Chuỗi có đúng định dạng không? Số có nằm trong phạm vi cho phép không? Các trường có thể chuyển đổi thành kiểu dữ liệu đích không?
-2. **Với dữ liệu đó và trạng thái hiện tại, ứng dụng có nên thực hiện hành động không?** Người dùng có quyền thao tác trên tài nguyên này không? Trạng thái hiện tại có cho phép chuyển đổi không? Hạn mức còn đủ không? Tài nguyên có đang sẵn sàng không?
+1. **Is the submitted data valid according to the endpoint's contract?** Are required fields provided? Do strings match the expected format? Are numbers within allowed ranges? Can fields be converted into the target data types?
+2. **Given that data and the current state, should the application perform the action?** Does the user have permission to act on this resource? Does the current state allow the transition? Is enough quota left? Is the resource available?
 
-Câu hỏi thứ nhất thuộc ranh giới tiếp nhận request và hợp đồng dữ liệu. Câu hỏi thứ hai thuộc nghiệp vụ và ngữ cảnh thực tế của ứng dụng.
+The first question belongs to the request intake boundary and data contract. The second belongs to business logic and the actual context of the application.
 
-Lưu ý thuật ngữ: trong bài này, “xác thực đầu vào” được dùng theo nghĩa *validation* của dữ liệu. Nó khác với **xác thực danh tính (authentication)**, tức xác định người gửi request là ai. Sau khi biết danh tính, ứng dụng vẫn cần kiểm tra quyền và quy tắc nghiệp vụ tương ứng.
+Terminology note: in Vietnamese, *"xác thực đầu vào"* can mean *input validation* of data, as used in this lesson. It is distinct from **authentication**, which determines who sent the request. Once identity is known, the application still needs to verify permissions and corresponding business rules.
 
-## Xác thực đầu vào kiểm tra điều gì?
+## What Does Input Validation Check?
 
-Xác thực đầu vào kiểm tra dữ liệu request có đáp ứng hợp đồng đã công bố hay không. Các kiểm tra thường gặp gồm:
+Input validation checks whether request data satisfies the published contract. Common checks include:
 
-- **Sự hiện diện:** trường bắt buộc có được gửi hay không.
-- **Kiểu và định dạng:** giá trị có chuyển được thành `long`, `LocalDate`, enum hoặc DTO hay không.
-- **Độ dài và kích thước:** chuỗi, danh sách, body hoặc tệp có vượt giới hạn hay không.
-- **Khoảng giá trị:** số lượng có dương, trang có nằm trong phạm vi chấp nhận, phần trăm có nằm trong khoảng quy định.
-- **Ràng buộc trường:** email có đúng định dạng cơ bản, mã có đúng mẫu, ngày có tồn tại trong lịch.
-- **Quan hệ giữa các trường của request:** ngày kết thúc phải sau ngày bắt đầu, hoặc ít nhất một trong hai trường tìm kiếm phải được cung cấp.
+- **Presence:** whether required fields were supplied.
+- **Type and format:** whether values can convert to `long`, `LocalDate`, enum, or DTO.
+- **Length and size:** whether strings, lists, bodies, or files exceed limits.
+- **Value ranges:** whether quantity is positive, page is within accepted bounds, or percentage falls in the specified interval.
+- **Field constraints:** whether an email matches basic formatting, a code matches a pattern, or a calendar date actually exists.
+- **Cross-field relationships within the request:** end date must be after start date, or at least one of two search fields must be provided.
 
-Những điều kiện này thường có thể kiểm tra chỉ từ request và quy tắc hợp đồng, chưa cần truy vấn trạng thái nghiệp vụ hiện tại.
+These conditions can usually be checked solely from the request and contract rules, without querying current business state.
 
-Ví dụ với request tạo đặt phòng:
+Example with a booking creation request:
 
 ```java
 public record CreateBookingRequest(
@@ -41,81 +41,81 @@ public record CreateBookingRequest(
 }
 ```
 
-Các annotation cho biết `roomId`, `startsAt`, `endsAt` không được thiếu và `purpose` phải có nội dung với độ dài giới hạn. Có thể bổ sung một class-level constraint để kiểm tra `endsAt` sau `startsAt`, vì đây là quan hệ giữa các trường trong cùng request. Khi một giá trị không thể parse thành `LocalDateTime`, framework có thể báo lỗi chuyển đổi trước khi validation chạy.
+The annotations state that `roomId`, `startsAt`, and `endsAt` cannot be missing and `purpose` must contain non-blank text within a length limit. A class-level constraint can be added to check that `endsAt` is after `startsAt`, since that is a relationship between fields in the same request. When a value cannot parse into `LocalDateTime`, the framework can report a conversion error before validation runs.
 
-Không phải mọi quy tắc có thể biểu diễn bằng annotation đều là validation đầu vào. Ví dụ, “người dùng chỉ được đặt tối đa ba phòng đang hoạt động” cần biết người dùng là ai và hiện đang có bao nhiêu đặt phòng. Đây là quyết định nghiệp vụ dù kết quả cuối cùng có thể là từ chối request.
+Not every rule expressible via an annotation is input validation. For example, "a user may have at most three active bookings" requires knowing who the user is and how many bookings they currently have. This is a business decision even though the final outcome may still reject the request.
 
-Ranh giới không được xác định chỉ bởi vị trí viết mã hay tên annotation. Một custom validator có thể truy vấn cơ sở dữ liệu để kiểm tra email đã tồn tại; về bản chất, điều kiện duy nhất đó phụ thuộc trạng thái đang lưu. Có thể kiểm tra sớm để hiển thị thông báo thân thiện, nhưng dịch vụ và cơ sở dữ liệu vẫn phải bảo vệ tính duy nhất khi ghi vì hai request đồng thời có thể cùng vượt qua lần kiểm tra trước khi lưu. Hãy phân loại theo nguồn thông tin và ý nghĩa của quy tắc, không chỉ theo công cụ được dùng để cài đặt.
+The boundary is not defined solely by where code is written or an annotation's name. A custom validator might query the database to check if an email already exists; fundamentally, that uniqueness condition depends on stored state. You can check early to show a friendly message, yet the service and database must still enforce uniqueness on write because two concurrent requests could both pass the pre-save check. Classify rules by their information source and meaning, not solely by the tool used to implement them.
 
-## Quyết định nghiệp vụ phụ thuộc điều gì?
+## What Do Business Decisions Depend On?
 
-Quyết định nghiệp vụ đánh giá hành động trong bối cảnh của ứng dụng. Nó có thể phụ thuộc vào:
+A business decision evaluates an action within the application's context. It can depend on:
 
-- trạng thái hiện tại của entity hoặc quy trình;
-- các đối tượng liên quan và dữ liệu đã lưu;
-- danh tính, vai trò và quyền trên tài nguyên của người thực hiện;
-- hạn mức, chính sách hoặc quy tắc của tổ chức;
-- thời gian hiện tại, thời hạn và lịch hoạt động;
-- kết quả của các bước nghiệp vụ trước đó;
-- điều kiện đồng thời, chẳng hạn tài nguyên vừa được một request khác sử dụng.
+- the current state of an entity or workflow;
+- related objects and persisted data;
+- the actor's identity, roles, and resource-level permissions;
+- quotas, policies, or organizational rules;
+- the current time, deadlines, and operating hours;
+- outcomes of preceding business steps;
+- concurrency conditions, such as a resource just claimed by another request.
 
-Các quy tắc này thường thuộc Model, domain service hoặc application service tùy phạm vi. Entity phù hợp để bảo vệ bất biến gắn với chính trạng thái của nó. Dịch vụ nghiệp vụ phối hợp nhiều entity, repository, quyền và quy trình. Controller nhận kết quả rồi chuyển thành response phù hợp.
+These rules typically belong to the Model, domain service, or application service depending on scope. Entities fit protecting invariants tied to their own state. Business services coordinate multiple entities, repositories, permissions, and workflows. The Controller receives the outcome and translates it into an appropriate response.
 
-Ví dụ với đặt phòng:
+Example with room booking:
 
-| Điều kiện | Loại kiểm tra | Lý do |
+| Condition | Check category | Reason |
 |---|---|---|
-| `roomId` bị thiếu | Xác thực đầu vào | Request không đủ trường bắt buộc |
-| `startsAt` không parse được | Chuyển đổi đầu vào | Không thể hiểu giá trị thời gian |
-| `endsAt` không sau `startsAt` | Xác thực đầu vào | Hai trường vi phạm hợp đồng thời gian của request |
-| Phòng không tồn tại | Kết quả nghiệp vụ/truy xuất | Cần tra cứu tài nguyên theo mã |
-| Phòng đang bảo trì | Quyết định nghiệp vụ | Phụ thuộc trạng thái hiện tại của phòng |
-| Khoảng thời gian đã có người đặt | Quyết định nghiệp vụ | Phụ thuộc các đặt phòng đã lưu và đồng thời |
-| Người dùng đã hết hạn mức | Quyết định nghiệp vụ | Phụ thuộc chính sách và dữ liệu của người dùng |
-| Người dùng không có quyền đặt phòng này | Quyết định phân quyền | Phụ thuộc danh tính và quyền trên tài nguyên |
+| `roomId` is missing | Input validation | Request lacks a required field |
+| `startsAt` fails to parse | Input conversion | Timestamp value cannot be understood |
+| `endsAt` is not after `startsAt` | Input validation | Two fields violate request time contract |
+| Room does not exist | Business/lookup result | Requires looking up the resource by ID |
+| Room is under maintenance | Business decision | Depends on the room's current state |
+| Time slot is already booked | Business decision | Depends on persisted bookings and concurrency |
+| User exceeded booking quota | Business decision | Depends on policy and user's data |
+| User lacks permission to book this room | Authorization decision | Depends on identity and resource permissions |
 
-## Ranh giới trách nhiệm trong MVC
+## Responsibility Boundaries in MVC
 
-Controller có thể thực hiện hoặc kích hoạt kiểm tra đầu vào bằng framework, sau đó chuyển dữ liệu hợp lệ thành command có kiểu. Controller gọi dịch vụ nghiệp vụ để yêu cầu thực hiện hành động. Dịch vụ kiểm tra điều kiện theo ngữ cảnh, yêu cầu Model thực hiện hành vi và phối hợp lưu kết quả. Cuối cùng Controller ánh xạ kết quả thành View hoặc HTTP response.
+The Controller can execute or trigger input checks via the framework, then translate valid data into a typed command. The Controller invokes the business service to request executing the action. The service checks contextual conditions, tells the Model to execute behavior, and coordinates saving the outcome. Finally, the Controller maps the result into a View or HTTP response.
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant Controller
     participant Validator as Input Validator
     participant Service as BookingService
     participant Model as Model / Policy
     participant Repository
     User->>Controller: POST /bookings
-    Controller->>Validator: Kiểm tra request
-    alt Request không hợp lệ
-        Validator-->>Controller: Lỗi trường hoặc định dạng
-        Controller-->>User: 400 / Trả lại biểu mẫu
-    else Request hợp lệ
-        Validator-->>Controller: Dữ liệu có kiểu
+    Controller->>Validator: Validate request
+    alt Request invalid
+        Validator-->>Controller: Field or format errors
+        Controller-->>User: 400 / Re-render form
+    else Request valid
+        Validator-->>Controller: Typed data
         Controller->>Service: createBooking(command, actor)
-        Service->>Repository: Đọc phòng và đặt chỗ liên quan
-        Repository-->>Service: Trạng thái hiện tại
-        Service->>Model: Đánh giá và thực hiện quy tắc
-        alt Điều kiện nghiệp vụ được đáp ứng
-            Model-->>Service: Kết quả thành công
-            Service->>Repository: Lưu thay đổi
-            Repository-->>Service: Đã lưu
-            Service-->>Controller: Thành công
+        Service->>Repository: Read room and related bookings
+        Repository-->>Service: Current state
+        Service->>Model: Evaluate and execute rules
+        alt Business conditions met
+            Model-->>Service: Success result
+            Service->>Repository: Save changes
+            Repository-->>Service: Saved
+            Service-->>Controller: Success
             Controller-->>User: 201 / Redirect
-        else Không được phép thực hiện
-            Model-->>Service: Kết quả từ chối
-            Service-->>Controller: Lỗi nghiệp vụ
-            Controller-->>User: 403 hoặc 409 phù hợp
+        else Action not permitted
+            Model-->>Service: Rejection result
+            Service-->>Controller: Business error
+            Controller-->>User: Appropriate 403 or 409
         end
     end
 ```
 
-Sơ đồ thể hiện ranh giới logic; trong một framework cụ thể, validation có thể chạy tự động trước khi phương thức Controller được gọi, còn quyền truy cập có thể được kiểm tra bởi security filter hoặc annotation. Vị trí triển khai có thể khác nhau, nhưng trách nhiệm vẫn cần rõ ràng.
+The diagram shows logical boundaries; in a specific framework, validation might run automatically before the Controller method is invoked, and access control might be checked by a security filter or annotation. Implementation placement can vary, yet responsibilities must remain clear.
 
-## Ví dụ Spring MVC: kiểm tra request trước khi gọi nghiệp vụ
+## Spring MVC Example: Validating Requests Before Calling Business Logic
 
-Request DTO chỉ mô tả dữ liệu client được phép gửi:
+The request DTO describes only the data the client is permitted to send:
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -131,7 +131,7 @@ public record CreateBookingRequest(
 }
 ```
 
-Controller tiếp nhận request và chuyển nó thành command:
+The Controller receives the request and converts it into a command:
 
 ```java
 @RestController
@@ -161,13 +161,13 @@ public class BookingController {
 }
 ```
 
-Nếu JSON sai định dạng hoặc vi phạm annotation validation, Spring có thể từ chối request trước khi phần nghiệp vụ được gọi. Danh tính được lấy từ `Principal` của ngữ cảnh đã xác thực, không lấy từ một trường `userId` do client tự khai báo.
+If the JSON is malformed or violates validation annotations, Spring can reject the request before business logic is invoked. Identity is taken from `Principal` in the authenticated context, not from a client-declared `userId` field.
 
-Controller không tự kết luận phòng còn trống chỉ vì request hợp lệ. Nó chuyển command đến dịch vụ để đánh giá theo dữ liệu hiện tại.
+The Controller does not conclude the room is available merely because the request is valid. It passes the command to the service to evaluate against current data.
 
-## Ví dụ quyết định nghiệp vụ trong dịch vụ và Model
+## Example of Business Decisions in the Service and Model
 
-Dịch vụ nghiệp vụ có thể phối hợp việc tìm người dùng, phòng và các đặt chỗ hiện có:
+The business service can coordinate looking up the user, room, and existing bookings:
 
 ```java
 @Transactional
@@ -195,96 +195,96 @@ public BookingResponse create(
 }
 ```
 
-`bookingPolicy` đánh giá chính sách có liên quan đến người dùng và phòng. `room.ensureAvailableFor` có thể bảo vệ những quy tắc gắn với trạng thái của phòng, chẳng hạn phòng đang hoạt động và khoảng thời gian nằm trong giờ mở cửa. Repository cung cấp dữ liệu đã lưu để dịch vụ đánh giá xung đột.
+`bookingPolicy` evaluates policies involving the user and room. `room.ensureAvailableFor` can guard rules tied to the room's state, such as the room being active and the interval falling within opening hours. The repository supplies persisted data for the service to evaluate conflicts.
 
-Ví dụ trên là mã minh họa cấu trúc trách nhiệm. Trong hệ thống có nhiều request đặt cùng một phòng, chỉ truy vấn `existsOverlapping` rồi mới lưu là chưa đủ để bảo đảm không trùng lịch. Hai request có thể cùng đọc kết quả “chưa có đặt chỗ” trước khi một request kịp lưu. Cần cơ chế bảo vệ đồng thời phù hợp như transaction với khóa, ràng buộc loại trừ/unique phù hợp ở cơ sở dữ liệu, hoặc một chiến lược đặt chỗ nguyên tử. Quyết định nghiệp vụ phải được bảo vệ tại thời điểm cập nhật trạng thái, không chỉ ở một lần kiểm tra trước đó.
+The example above illustrates responsibility structure. In a system receiving concurrent requests to book the same room, merely querying `existsOverlapping` before saving is not enough to prevent double booking. Two requests can both read "no overlapping booking" before either commits. Proper concurrency protection is required, such as locked transactions, database exclusion/unique constraints, or an atomic booking strategy. Business decisions must be protected at state-update time, not solely in an earlier check.
 
-## Không nhầm validation với xác thực danh tính và phân quyền
+## Do Not Confuse Validation with Authentication and Authorization
 
-Ba khái niệm cần được phân biệt:
+Three concepts must be kept distinct:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| Input validation | Dữ liệu request có đúng hợp đồng không? | `roomId` có được gửi và có định dạng số hợp lệ không? |
-| Authentication | Ai đang gửi request? | Session hoặc token xác định người dùng hiện tại |
-| Authorization / business policy | Người đó có được thực hiện hành động này trong ngữ cảnh hiện tại không? | Người dùng có quyền đặt phòng của bộ phận khác không? |
+| Input validation | Does request data match the contract? | Is `roomId` provided and in valid numeric format? |
+| Authentication | Who is sending the request? | Session or token identifies the current user |
+| Authorization / business policy | Is that person allowed to perform this action in the current context? | Does the user have permission to book a room in another department? |
 
-Một request có thể hợp lệ về dữ liệu nhưng đến từ người chưa đăng nhập. Một người đã đăng nhập vẫn có thể không có quyền trên tài nguyên. Một người có quyền chung vẫn có thể không thực hiện được hành động vì trạng thái nghiệp vụ không cho phép. Mỗi lớp cần được kiểm tra rõ ràng.
+A request can have valid data yet come from an unauthenticated user. An authenticated user may still lack permission on the resource. A user with general permission may still be unable to perform the action because business state disallows it. Each layer must be checked explicitly.
 
-Không tin các trường do client gửi như `ownerId`, `role`, `isAdmin`, `approved` hoặc `currentStatus` để quyết định quyền hay trạng thái. Hãy lấy danh tính từ ngữ cảnh đã xác thực, tải trạng thái đáng tin cậy từ hệ thống và áp dụng chính sách ở phía máy chủ.
+Never trust client-supplied fields like `ownerId`, `role`, `isAdmin`, `approved`, or `currentStatus` to decide permissions or state. Obtain identity from the authenticated context, load trusted state from the system, and apply policies on the server side.
 
-## Phân loại và ánh xạ lỗi
+## Classifying and Mapping Errors
 
-Khi từ chối một request, ứng dụng cần phản hồi theo nguyên nhân. Một số quy ước thường dùng:
+When rejecting a request, the application needs to respond according to the cause. Common conventions:
 
-| Nguyên nhân | Ví dụ | Response thường phù hợp |
+| Cause | Example | Usually appropriate response |
 |---|---|---|
-| Request sai cấu trúc hoặc validation thất bại | Thiếu `roomId`, ngày không parse được | `400 Bad Request` |
-| Chưa xác thực | Không có session/token hợp lệ | `401 Unauthorized` |
-| Không có quyền | Người dùng không được phép đặt phòng này | `403 Forbidden` |
-| Không tìm thấy tài nguyên | Mã phòng không tồn tại | `404 Not Found` |
-| Xung đột trạng thái | Phòng vừa được đặt trong cùng khoảng thời gian | `409 Conflict` |
-| Lỗi hệ thống không dự kiến | Hạ tầng lưu trữ gặp sự cố | `500 Internal Server Error` |
+| Malformed request or validation failure | Missing `roomId`, unparseable date | `400 Bad Request` |
+| Unauthenticated | No valid session/token | `401 Unauthorized` |
+| Unauthorized | User not permitted to book this room | `403 Forbidden` |
+| Resource not found | Room ID does not exist | `404 Not Found` |
+| State conflict | Room just booked for the same slot | `409 Conflict` |
+| Unexpected system error | Storage infrastructure failure | `500 Internal Server Error` |
 
-Mã trạng thái chính xác cần tuân theo hợp đồng API của ứng dụng. Không nên dùng một mã lỗi chung cho mọi trường hợp, vì client cần biết nên sửa dữ liệu, đăng nhập, xin quyền hay chọn thời gian khác.
+Exact status codes must follow the application's API contract. Do not use one generic error code for everything, because clients need to know whether to fix input data, log in, request permission, or pick another time.
 
-Với biểu mẫu HTML, Controller có thể trả lại View cùng lỗi theo trường khi validation thất bại. Nếu dữ liệu hợp lệ nhưng quy tắc nghiệp vụ từ chối, View có thể hiển thị thông báo ở mức biểu mẫu hoặc trang. Với API, nên dùng cấu trúc lỗi ổn định, có mã lỗi máy đọc được và thông điệp an toàn. Không trả stack trace, câu SQL hoặc dữ liệu nhạy cảm cho client.
+For HTML forms, the Controller can re-render the View with per-field errors when validation fails. If data is valid yet a business rule rejects it, the View can display a form-level or page-level notice. For APIs, use a stable error structure with machine-readable error codes and safe messages. Never return stack traces, SQL queries, or sensitive data to clients.
 
-## Tránh kiểm tra trùng lặp và lỗi bỏ qua quy tắc
+## Avoiding Duplicate Checks and Bypassed Rules
 
-Một số vấn đề xuất hiện khi validation và nghiệp vụ bị trộn lẫn:
+Several problems occur when validation and business logic are mixed:
 
-- **Chỉ kiểm tra trên giao diện:** client khác có thể bỏ qua HTML validation và gửi request trực tiếp. Mọi dữ liệu quan trọng phải được kiểm tra ở phía máy chủ.
-- **Đưa quy tắc nghiệp vụ vào Controller:** một endpoint có thể được bảo vệ, nhưng endpoint khác hoặc tác vụ nền có thể quên áp dụng cùng quy tắc. Hãy đặt quyết định miền trong Model hoặc dịch vụ dùng chung.
-- **Đưa trạng thái hiện tại vào request để tự kiểm tra:** client có thể gửi trạng thái cũ hoặc giả mạo. Hãy đọc trạng thái đáng tin cậy từ hệ thống.
-- **Dùng validation để thay thế phân quyền:** `@NotNull userId` chỉ chứng minh trường có giá trị, không chứng minh người gửi được phép thao tác với người dùng đó.
-- **Kiểm tra rồi bỏ qua kết quả:** nếu nghiệp vụ thay đổi giữa lúc kiểm tra và lúc ghi, kết quả kiểm tra cũ không còn đủ tin cậy. Cần transaction và kiểm soát đồng thời phù hợp.
-- **Lặp cùng một quy tắc ở nhiều nơi:** các bản sao có thể lệch nhau theo thời gian. Hãy có một nguồn quyết định chính và dùng validation ở ranh giới để phản hồi sớm khi có thể.
+- **Validating only in the UI:** other clients can bypass HTML validation and send requests directly. All important data must be validated on the server side.
+- **Putting business rules in the Controller:** one endpoint may be guarded, while another endpoint or background job forgets to apply the same rule. Place domain decisions in the Model or a shared service.
+- **Putting current state into the request for self-checking:** clients can send stale or spoofed state. Read trusted state from the system.
+- **Using validation in place of authorization:** `@NotNull userId` only proves the field has a value; it does not prove the sender is allowed to act on behalf of that user.
+- **Checking and then ignoring race conditions:** if business state changes between check and write, the stale check result is unreliable. Proper transactions and concurrency control are needed.
+- **Duplicating the same rule across multiple places:** copies can drift over time. Keep one authoritative source of decision and use boundary validation for early feedback where helpful.
 
-Có thể kiểm tra một số quy tắc ở nhiều lớp vì mục đích khác nhau. Ví dụ, form có thể kiểm tra ngày kết thúc sau ngày bắt đầu để người dùng nhận lỗi sớm; Model vẫn cần bảo vệ bất biến tương ứng khi một command được gọi từ API khác. Điều cần tránh là để các lớp có những định nghĩa mâu thuẫn về cùng một quy tắc.
+You can check certain rules across multiple layers for different purposes. For instance, a form can check that end date is after start date for early user feedback; the Model must still guard the matching invariant when a command arrives from another API. What must be avoided is letting layers hold conflicting definitions of the same rule.
 
-## Kiểm thử riêng hai loại trách nhiệm
+## Testing Both Responsibilities Separately
 
-Tách kiểm thử giúp xác định lỗi nằm ở hợp đồng request hay quy tắc miền.
+Separating tests clarifies whether a failure lies in the request contract or domain rules.
 
-**Kiểm thử input validation** nên bao gồm:
+**Input validation tests** should cover:
 
-- trường bắt buộc bị thiếu hoặc `null`;
-- sai định dạng, sai kiểu hoặc giá trị vượt giới hạn;
-- chuỗi rỗng, chỉ có khoảng trắng hoặc quá dài;
-- quan hệ giữa các trường trong cùng request;
-- request không hợp lệ không gọi dịch vụ nghiệp vụ.
+- required fields missing or `null`;
+- wrong format, wrong type, or out-of-range values;
+- empty, whitespace-only, or overly long strings;
+- relationships between fields in the same request;
+- invalid requests not calling the business service.
 
-**Kiểm thử quyết định nghiệp vụ** nên bao gồm:
+**Business decision tests** should cover:
 
-- hành động hợp lệ khi trạng thái cho phép;
-- hành động bị từ chối khi trạng thái không cho phép;
-- người dùng không có quyền trên tài nguyên;
-- hạn mức đã đạt hoặc chính sách không thỏa;
-- tài nguyên đã được sử dụng hoặc thay đổi bởi request khác;
-- kết quả không làm thay đổi trạng thái khi nghiệp vụ thất bại.
+- action succeeds when state permits;
+- action is rejected when state disallows;
+- user lacks permission on the resource;
+- quota reached or policy unsatisfied;
+- resource already claimed or modified by another request;
+- outcome leaves state unchanged when business logic fails.
 
-Ví dụ ma trận cho chức năng đặt phòng:
+Example test matrix for room booking:
 
-| Tình huống | Lớp kiểm thử chính | Kết quả mong đợi |
+| Scenario | Primary test layer | Expected outcome |
 |---|---|---|
-| `roomId` bị thiếu | Controller/validation | Trả 400, không gọi service |
-| `endsAt` trước `startsAt` | Validation request | Trả lỗi trường hoặc lỗi request |
-| Phòng không tồn tại | Dịch vụ nghiệp vụ | Kết quả not found |
-| Người dùng hết hạn mức | Policy/service | Từ chối theo chính sách |
-| Phòng đang bảo trì | Model/policy | Không tạo đặt chỗ |
-| Hai request đặt cùng khung giờ | Kiểm thử tích hợp đồng thời | Chỉ một giao dịch thành công |
+| `roomId` missing | Controller/validation | Returns 400, service not called |
+| `endsAt` before `startsAt` | Request validation | Returns field error or request error |
+| Room does not exist | Business service | Not-found result |
+| User quota exhausted | Policy/service | Rejected per policy |
+| Room under maintenance | Model/policy | Booking not created |
+| Two requests book same slot | Concurrency integration test | Only one transaction succeeds |
 
-Kiểm thử Controller có thể dùng MockMvc để gửi request và xác minh response. Kiểm thử Model hoặc policy có thể gọi trực tiếp phương thức với trạng thái đầu vào xác định. Kiểm thử tích hợp cần xác minh transaction, ràng buộc lưu trữ và hành vi khi có truy cập đồng thời.
+Controller tests can use `MockMvc` to send requests and verify responses. Model or policy tests can invoke methods directly with known input state. Integration tests should verify transactions, persistence constraints, and behavior under concurrent access.
 
-## Cách quyết định một quy tắc thuộc lớp nào
+## How to Decide Which Layer Owns a Rule
 
-Khi chưa rõ một điều kiện là validation hay quyết định nghiệp vụ, hãy xem xét các câu hỏi sau:
+When it is unclear whether a condition is validation or a business decision, ask:
 
-1. Có thể đánh giá điều kiện chỉ từ dữ liệu request và hợp đồng endpoint không? Nếu có, nó thường phù hợp với validation đầu vào.
-2. Điều kiện có cần đọc trạng thái hiện tại, dữ liệu liên quan hoặc danh tính người dùng không? Nếu có, nó thường là quyết định nghiệp vụ hoặc phân quyền.
-3. Điều kiện có phải luôn đúng bất kể request đến từ web, API hay tác vụ nền không? Nếu có, hãy bảo vệ nó trong Model hoặc dịch vụ nghiệp vụ dùng chung.
-4. Điều kiện có liên quan đến nhiều entity hoặc quy trình không? Nếu có, dịch vụ nghiệp vụ thường là nơi phối hợp phù hợp.
-5. Nếu hai request chạy đồng thời, điều kiện có thể thay đổi sau khi kiểm tra không? Nếu có, cần bảo vệ quyết định trong transaction hoặc cơ chế cập nhật nguyên tử.
+1. Can the condition be evaluated solely from request data and the endpoint contract? If yes, it usually fits input validation.
+2. Does the condition need to read current state, related data, or user identity? If yes, it is usually a business decision or authorization check.
+3. Must the condition always hold regardless of whether the request arrives via web, API, or background job? If yes, enforce it in the Model or shared business service.
+4. Does the condition involve multiple entities or workflows? If yes, the business service is usually the right place to coordinate.
+5. If two requests run concurrently, could the condition change after being checked? If yes, guard the decision inside a transaction or atomic update mechanism.
 
-Controller làm tốt nhiệm vụ khi từ chối sớm request sai hợp đồng, chuyển dữ liệu hợp lệ thành command rõ nghĩa và giao việc đánh giá trạng thái cho tầng nghiệp vụ. Model và dịch vụ nghiệp vụ bảo vệ các quyết định quan trọng dù hành động đến từ bất kỳ kênh nào. Cách phân chia đó giúp ứng dụng phản hồi lỗi chính xác, giữ trạng thái nhất quán và dễ kiểm thử.
+The Controller does its job well when it rejects malformed contracts early, turns valid data into clear commands, and delegates state evaluation to the business layer. The Model and business services guard critical decisions regardless of which channel initiates the action. That separation yields accurate error feedback, consistent state, and straightforward testing.

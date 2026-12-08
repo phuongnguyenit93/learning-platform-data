@@ -1,20 +1,20 @@
-# Lựa chọn WebFlux hoặc mô hình Web chặn theo đặc điểm tải
+# Choosing WebFlux or a Blocking Web Model by Workload Characteristics
 
-## Chọn mô hình xử lý theo loại công việc của ứng dụng
+## Choosing an Execution Model Based on Application Work Type
 
-Khi xây dựng API Java, câu hỏi nên dùng Spring WebFlux hay mô hình Web chặn như Spring MVC trên Servlet thường được đặt ra như một lựa chọn về framework. Thực chất, đây là quyết định về cách ứng dụng sử dụng thread, chờ I/O, quản lý tải đồng thời và tổ chức các tầng truy cập dữ liệu.
+When building a Java API, the question of whether to use Spring WebFlux or a blocking web model such as Spring MVC on Servlets is often framed as a framework choice. In reality, it is a decision about how the application uses threads, waits on I/O, manages concurrency, and structures its data-access layers.
 
-Mô hình Web chặn thường gắn với cách xử lý mỗi request trên một thread worker: thread gọi database hoặc dịch vụ khác, chờ kết quả rồi tiếp tục tạo response. Cách này dễ hiểu, phù hợp với thư viện JDBC/JPA và nhiều hệ thống nghiệp vụ vốn được thiết kế theo kiểu đồng bộ. Khi request chờ I/O lâu, thread worker vẫn bị giữ trong thời gian chờ.
+The blocking web model typically assigns one worker thread per request: the thread calls the database or another service, waits for the result, and then continues building the response. This approach is straightforward and aligns with JDBC/JPA libraries and many business systems designed synchronously. When a request waits on I/O for a long time, the worker thread remains held during the wait.
 
-Spring WebFlux được thiết kế cho xử lý bất đồng bộ và non-blocking. Với server dựa trên event loop, một số ít thread có thể điều phối nhiều kết nối đang chờ I/O. Các tầng trong pipeline trả về `Mono` hoặc `Flux`, cho phép nối các thao tác mà không phải giữ một thread riêng cho toàn bộ thời gian chờ. Mô hình này phù hợp khi ứng dụng có nhiều I/O bất đồng bộ, cần streaming hoặc cần xử lý nhiều kết nối đồng thời với lượng thread hữu hạn.
+Spring WebFlux is designed for asynchronous, non-blocking processing. On an event-loop-based server, a small number of threads can coordinate many connections waiting on I/O. Layers in the pipeline return `Mono` or `Flux`, allowing operations to be composed without dedicating a thread for the entire wait period. This model fits when an application performs extensive asynchronous I/O, requires streaming, or handles high connection concurrency with bounded threads.
 
-Không có mô hình nào luôn nhanh hơn. Một ứng dụng chủ yếu dùng JDBC/JPA đồng bộ có thể vận hành đơn giản và hiệu quả với Spring MVC. Một gateway gọi nhiều dịch vụ non-blocking hoặc một API phát sự kiện liên tục có thể tận dụng WebFlux tốt hơn. Lựa chọn nên dựa trên toàn bộ đường đi của request, bao gồm server, client HTTP, driver cơ sở dữ liệu, thư viện nghiệp vụ và cách vận hành.
+Neither model is universally faster. An application primarily using synchronous JDBC/JPA can run simply and efficiently on Spring MVC. A gateway calling many non-blocking services or an API pushing continuous events can leverage WebFlux more effectively. The choice should be based on the full request path, including server, HTTP clients, database drivers, business libraries, and operational practices.
 
-## Hai mô hình xử lý request
+## Two Request-Processing Models
 
-### Thread-per-request trong mô hình Web chặn
+### Thread-per-Request in the Blocking Web Model
 
-Trong mô hình Servlet truyền thống, container nhận request rồi phân công cho một thread worker. Thread đó chạy controller, gọi service, truy cập database hoặc dịch vụ bên ngoài, rồi ghi response. Khi lời gọi JDBC hoặc HTTP đồng bộ chờ kết quả, thread vẫn ở trạng thái chờ và không thể xử lý một request khác trong khoảng thời gian đó.
+In the traditional Servlet model, the container accepts a request and assigns it to a worker thread. That thread runs the controller, calls services, accesses the database or external services, and writes the response. When a synchronous JDBC or HTTP call awaits a result, the thread stays waiting and cannot process another request during that time.
 
 ```mermaid
 sequenceDiagram
@@ -23,21 +23,21 @@ sequenceDiagram
     participant W as Worker thread
     participant DB as Database
     C->>S: HTTP request
-    S->>W: Giao request cho worker
-    W->>DB: Truy vấn đồng bộ
-    Note over W,DB: Worker thread chờ I/O
-    DB-->>W: Kết quả
-    W-->>S: Tạo response
+    S->>W: Assign request to worker
+    W->>DB: Synchronous query
+    Note over W,DB: Worker thread waits on I/O
+    DB-->>W: Result
+    W-->>S: Build response
     S-->>C: HTTP response
 ```
 
-Khi số request đồng thời tăng, container cần đủ worker để phục vụ request. Nếu tất cả worker đang chờ database hoặc dịch vụ bên ngoài, request mới phải đợi trong hàng đợi hoặc bị từ chối theo cấu hình. Tăng thread pool có thể tăng số request được tiếp nhận, nhưng cũng làm tăng bộ nhớ stack, chi phí lập lịch, context switching và áp lực lên database connection pool.
+As concurrent requests increase, the container needs enough workers to serve them. If all workers are waiting on the database or external services, new requests must queue or be rejected per configuration. Enlarging the thread pool can admit more requests, yet also increases stack memory, scheduling overhead, context switching, and pressure on the database connection pool.
 
-Ưu điểm của mô hình này là luồng điều khiển tuần tự, dễ gỡ lỗi và tương thích với hệ sinh thái blocking phong phú. Với JDBC, JPA/Hibernate và các thư viện chỉ có API đồng bộ, việc giữ mô hình đồng bộ thường tránh được chi phí chuyển đổi không cần thiết.
+The strength of this model is sequential control flow, straightforward debugging, and compatibility with a rich blocking ecosystem. With JDBC, JPA/Hibernate, and libraries offering only synchronous APIs, keeping a synchronous model often avoids unnecessary translation overhead.
 
-### Event loop trong WebFlux non-blocking
+### Event Loop in Non-Blocking WebFlux
 
-WebFlux có thể chạy trên runtime non-blocking như Reactor Netty. Event loop nhận sự kiện I/O, gọi các callback khi socket sẵn sàng và điều phối pipeline. Một thread event loop không nên bị giữ trong thời gian chờ database hoặc dịch vụ bên ngoài; thay vào đó, thao tác non-blocking đăng ký công việc rồi trả quyền điều khiển để event loop xử lý kết nối khác.
+WebFlux can run on a non-blocking runtime such as Reactor Netty. The event loop receives I/O events, invokes callbacks when sockets are ready, and drives pipelines. An event-loop thread must not be held while waiting on databases or external services; instead, non-blocking operations register work and yield control so the event loop can handle other connections.
 
 ```mermaid
 sequenceDiagram
@@ -46,53 +46,53 @@ sequenceDiagram
     participant E as Event loop
     participant DB as Reactive database
     C1->>E: HTTP request A
-    E->>DB: Đăng ký truy vấn A
-    Note over E: Không chờ đồng bộ, tiếp tục xử lý
+    E->>DB: Register query A
+    Note over E: Do not block; keep processing
     C2->>E: HTTP request B
-    E->>DB: Đăng ký truy vấn B
-    DB-->>E: Kết quả B sẵn sàng
+    E->>DB: Register query B
+    DB-->>E: Result B ready
     E-->>C2: HTTP response B
-    DB-->>E: Kết quả A sẵn sàng
+    DB-->>E: Result A ready
     E-->>C1: HTTP response A
 ```
 
-Trong thời gian truy vấn A chờ database, event loop vẫn có thể nhận request B hoặc xử lý tín hiệu khác. Khi kết quả có sẵn, callback được đưa về pipeline để tiếp tục. Nhiều request có thể cùng tiến triển mà không cần một thread bị giữ riêng cho mỗi request đang chờ I/O.
+While query A waits on the database, the event loop can accept request B or handle other signals. Once results are available, callbacks return to the pipeline to continue. Multiple requests can progress concurrently without pinning a dedicated thread to each I/O-waiting request.
 
-WebFlux không đồng nghĩa mọi thao tác đều chạy trên một thread, cũng không đồng nghĩa toàn bộ ứng dụng tự động song song. Các scheduler, client và toán tử có thể chuyển công việc sang worker khác. Điều cốt yếu là các thao tác I/O trên đường xử lý không chặn thread điều phối trong lúc chờ.
+WebFlux does not mean every operation runs on a single thread, nor does it mean the entire application runs in parallel automatically. Schedulers, clients, and operators may move work to other workers. The essential point is that I/O operations on the request path do not block coordinating threads while waiting.
 
-## WebFlux không loại bỏ thread; nó thay đổi cách dùng thread
+## WebFlux Does Not Eliminate Threads; It Changes How Threads Are Used
 
-Ứng dụng WebFlux vẫn sử dụng thread để chạy mã Java. Event loop xử lý các đoạn công việc ngắn; scheduler có thể chạy tác vụ CPU hoặc blocking được cô lập; client và driver có thể có pool riêng. Lợi ích non-blocking đến từ việc không giữ thread chỉ để chờ I/O.
+A WebFlux application still uses threads to execute Java code. Event loops run short segments of work; schedulers can run CPU tasks or isolated blocking work; clients and drivers may maintain their own pools. The non-blocking advantage comes from not holding a thread solely to wait on I/O.
 
-Một request WebFlux có thể đi qua nhiều callback và worker trong suốt vòng đời. Vì vậy, không nên dựa vào giả định thread cố định, dùng `ThreadLocal` làm nơi lưu metadata request hoặc thực hiện thao tác blocking trong callback event loop. Dùng Reactor `Context` cho metadata theo subscription và chọn scheduler đúng loại công việc.
+A WebFlux request can traverse multiple callbacks and workers throughout its lifecycle. Therefore, do not rely on thread-affinity assumptions, use `ThreadLocal` to store request metadata, or perform blocking operations inside event-loop callbacks. Use Reactor `Context` for subscription-scoped metadata and pick the right scheduler for each work type.
 
-Nếu gọi `block()` trên một pipeline từ event loop, hoặc gọi JDBC/JPA trực tiếp trong `map`, `flatMap` hay controller WebFlux, thread điều phối có thể bị chặn. Chỉ cần một số ít thao tác blocking kéo dài cũng có thể làm giảm khả năng phục vụ của event loop và ảnh hưởng nhiều request cùng lúc.
+Calling `block()` on a pipeline from an event loop, or invoking JDBC/JPA directly inside `map`, `flatMap`, or a WebFlux controller, can block the coordinating thread. Even a few prolonged blocking calls can degrade event-loop responsiveness and impact many requests at once.
 
-## So sánh theo đặc điểm tải
+## Comparing by Workload Characteristics
 
-| Đặc điểm | Spring MVC / mô hình Web chặn | Spring WebFlux / mô hình non-blocking |
+| Characteristic | Spring MVC / Blocking Web Model | Spring WebFlux / Non-Blocking Model |
 |---|---|---|
-| Kiểu xử lý phổ biến | Một request chạy trên worker thread; lời gọi đồng bộ giữ thread khi chờ | Pipeline bất đồng bộ; thread không bị giữ chỉ để chờ I/O non-blocking |
-| I/O database | JDBC/JPA phù hợp tự nhiên | Nên dùng driver reactive như R2DBC nếu muốn đường đi non-blocking |
-| Gọi dịch vụ HTTP | Client blocking dễ tích hợp | WebClient hoặc client non-blocking phù hợp |
-| Nhiều request đang chờ I/O | Cần đủ worker hoặc async request handling; thread pool có giới hạn | Có thể quản lý nhiều kết nối đang chờ với số event-loop thread nhỏ hơn |
-| Tính toán CPU nặng | Dùng worker/executor riêng nếu cần | Cũng cần giới hạn scheduler CPU; event loop không được chạy phép tính dài |
-| Streaming | Có hỗ trợ streaming và async tùy API/container | `Flux`, SSE, streaming response và WebSocket là trường hợp sử dụng tự nhiên |
-| Độ phức tạp | Luồng điều khiển đồng bộ quen thuộc | Cần hiểu subscription, cancellation, backpressure, scheduler và context |
-| Thư viện blocking hiện có | Tích hợp trực tiếp | Phải cô lập blocking hoặc thay bằng client/driver non-blocking |
-| Kiểm thử và gỡ lỗi | Thường theo call stack đồng bộ | Cần theo dõi tín hiệu bất đồng bộ, context và ranh giới scheduler |
+| Common processing style | Request runs on a worker thread; synchronous calls hold the thread while waiting | Asynchronous pipeline; threads are not held merely waiting on non-blocking I/O |
+| Database I/O | JDBC/JPA fits naturally | Prefer reactive drivers such as R2DBC for a non-blocking path |
+| HTTP service calls | Blocking clients integrate easily | WebClient or non-blocking clients fit naturally |
+| Many requests waiting on I/O | Requires sufficient workers or async request handling; thread pool is bounded | Can manage many waiting connections with fewer event-loop threads |
+| Heavy CPU computation | Use dedicated workers/executors if needed | Also requires bounded CPU schedulers; event loop must not run long computations |
+| Streaming | Streaming and async supported depending on API/container | `Flux`, SSE, streaming responses, and WebSocket are natural use cases |
+| Complexity | Familiar synchronous control flow | Requires understanding subscription, cancellation, backpressure, schedulers, and context |
+| Existing blocking libraries | Integrate directly | Must isolate blocking or replace with non-blocking clients/drivers |
+| Testing and debugging | Usually follows synchronous call stacks | Requires tracing async signals, context, and scheduler boundaries |
 
-## Khi mô hình Web chặn là lựa chọn hợp lý
+## When the Blocking Web Model Is the Reasonable Choice
 
-Spring MVC thường là lựa chọn phù hợp khi phần lớn request có các đặc điểm sau:
+Spring MVC is usually a suitable choice when most requests exhibit these traits:
 
-- Nghiệp vụ chủ yếu gọi JDBC/JPA hoặc SDK đồng bộ.
-- Tải đồng thời ở mức mà worker thread và connection pool có thể phục vụ ổn định.
-- Request là thao tác ngắn, trả về một response hữu hạn, ít nhu cầu streaming.
-- Đội ngũ và hệ thống hiện tại đã có cách vận hành, quan sát và kiểm thử đồng bộ hiệu quả.
-- Chi phí chuyển toàn bộ tầng dữ liệu và service sang reactive không mang lại lợi ích đo được.
+- Business logic mainly calls JDBC/JPA or synchronous SDKs.
+- Concurrent load stays within levels that worker threads and connection pools can serve reliably.
+- Requests are short operations returning finite responses with little streaming demand.
+- The team and existing systems already have effective synchronous operations, observability, and testing practices.
+- The cost of migrating the entire data and service stack to reactive brings no measurable gain.
 
-Ví dụ controller MVC gọi service đồng bộ:
+Example MVC controller calling a synchronous service:
 
 ```java
 @RestController
@@ -110,22 +110,22 @@ class OrderController {
 }
 ```
 
-Controller trả về đối tượng kết quả. Service có thể gọi repository JDBC/JPA theo cách đồng bộ, giữ call stack tuyến tính. Nếu thời gian truy vấn và tải được kiểm soát, mô hình này dễ vận hành và không cần thêm độ phức tạp reactive.
+The controller returns the result object. The service can call JDBC/JPA repositories synchronously, keeping a linear call stack. When query times and load are well controlled, this model is straightforward to operate and avoids adding reactive complexity.
 
-Spring MVC cũng hỗ trợ asynchronous request processing thông qua các kiểu như `Callable`, `DeferredResult` hoặc `CompletionStage`. Điều đó có thể giải phóng servlet request thread trong khi chờ kết quả bất đồng bộ. Tuy nhiên, nó không tự biến lời gọi JDBC/JPA blocking thành non-blocking; nếu công việc được chuyển sang một executor khác rồi chặn ở đó, tài nguyên thread vẫn bị sử dụng. Cần đánh giá đúng API và executor thực tế thay vì chỉ nhìn kiểu trả về của controller.
+Spring MVC also supports asynchronous request processing via types such as `Callable`, `DeferredResult`, or `CompletionStage`. That can free the servlet request thread while awaiting an asynchronous result. However, it does not turn blocking JDBC/JPA calls into non-blocking I/O; if work is handed off to another executor and blocks there, thread resources are still consumed. Evaluate the actual APIs and executors rather than looking solely at the controller's return type.
 
-## Khi WebFlux có lợi thế rõ ràng
+## When WebFlux Has a Clear Advantage
 
-WebFlux thường đáng cân nhắc khi:
+WebFlux is worth considering when:
 
-- Một request tổng hợp dữ liệu từ nhiều dịch vụ non-blocking và có nhiều I/O đang chờ đồng thời.
-- Ứng dụng làm gateway, proxy hoặc API composition với lượng kết nối đồng thời lớn.
-- Dữ liệu được phát liên tục qua SSE, WebSocket hoặc streaming HTTP.
-- Pipeline cần truyền dữ liệu theo luồng, tránh thu toàn bộ kết quả vào một danh sách lớn.
-- Các tầng quan trọng đều có client và driver non-blocking, cho phép giữ đường đi non-blocking từ server đến dependency.
-- Hệ thống cần quản lý demand và cancellation xuyên qua các publisher để dừng công việc không còn cần thiết.
+- A request aggregates data from multiple non-blocking services with significant concurrent I/O waiting.
+- The application serves as a gateway, proxy, or API composition layer with high concurrent connections.
+- Data is emitted continuously over SSE, WebSocket, or streaming HTTP.
+- Pipelines must stream data to avoid collecting full results into large in-memory lists.
+- Critical layers all offer non-blocking clients and drivers, keeping the path non-blocking from server to dependencies.
+- The system needs to manage demand and cancellation across publishers to stop unneeded work.
 
-Ví dụ controller WebFlux kết hợp hai nguồn reactive:
+Example WebFlux controller combining two reactive sources:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -159,13 +159,13 @@ class ReactiveOrderService {
 }
 ```
 
-Ví dụ giả định repository sử dụng driver reactive và `WebClient` thực hiện HTTP non-blocking. Controller trả `Mono<OrderView>` để server đăng ký và ghi response khi kết quả sẵn sàng. Không cần gọi `block()` để lấy `OrderView` trong controller; làm vậy sẽ phá vỡ lợi ích của pipeline và có thể chặn event loop.
+The example assumes the repository uses a reactive driver and `WebClient` performs non-blocking HTTP. The controller returns `Mono<OrderView>` so the server subscribes and writes the response once the result is ready. There is no need to call `block()` to obtain `OrderView` inside the controller; doing so breaks pipeline benefits and can block the event loop.
 
-Với response nhiều phần tử, controller có thể trả `Flux<T>` để streaming. Cần quyết định định dạng và semantics HTTP phù hợp, chẳng hạn JSON array, NDJSON hoặc Server-Sent Events. Nếu dùng `collectList()` trước khi trả response, ứng dụng lại thu toàn bộ phần tử vào bộ nhớ và mất lợi ích phát từng phần.
+For multi-element responses, controllers can return `Flux<T>` for streaming. Choose an appropriate HTTP format and semantics, such as JSON array, NDJSON, or Server-Sent Events. Calling `collectList()` before returning the response gathers all elements back into memory and loses incremental delivery benefits.
 
-## Trường hợp hỗn hợp: WebFlux nhưng còn dependency blocking
+## Mixed Case: WebFlux with Remaining Blocking Dependencies
 
-Không phải hệ thống nào cũng có thể thay JDBC/JPA hoặc SDK blocking ngay lập tức. Có thể tích hợp tạm thời bằng cách cô lập thao tác blocking trên `Schedulers.boundedElastic()`:
+Not every system can replace JDBC/JPA or blocking SDKs immediately. Temporary integration is possible by isolating blocking operations onto `Schedulers.boundedElastic()`:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -178,38 +178,38 @@ Mono<LegacyOrder> findLegacyOrder(String id) {
 }
 ```
 
-`fromCallable` trì hoãn lời gọi JPA đến khi có subscription. `subscribeOn(boundedElastic())` đưa thao tác blocking sang pool được thiết kế để cô lập công việc chặn, tránh chạy trực tiếp trên event loop. Tuy nhiên, lời gọi JPA vẫn giữ một worker trong suốt thời gian truy vấn. Pool có giới hạn; khi quá nhiều thao tác blocking cùng chờ, chúng có thể xếp hàng và làm tăng độ trễ.
+`fromCallable` defers the JPA call until subscription. `subscribeOn(boundedElastic())` shifts the blocking operation to a pool designed to isolate blocking work, keeping it off the event loop. Still, the JPA call holds a worker for the duration of the query. The pool is bounded; when too many blocking operations wait concurrently, they queue and increase latency.
 
-Đây là cầu nối hữu ích trong quá trình chuyển đổi hoặc khi một thư viện blocking không thể thay thế. Nó không tạo ra đường đi non-blocking hoàn toàn. Nếu hầu hết request đều gọi JDBC/JPA blocking, lợi ích của WebFlux có thể bị giảm đáng kể trong khi ứng dụng phải quản lý thêm scheduler và ranh giới reactive.
+This is a useful bridge during migration or when an irreplaceable blocking library remains. It does not create a fully non-blocking path. If nearly every request executes blocking JDBC/JPA calls, WebFlux's advantages shrink considerably while the application still pays the cost of managing schedulers and reactive boundaries.
 
-Không gọi phương thức blocking trực tiếp trong pipeline:
+Do not call blocking methods directly in the pipeline:
 
 ```java
-// Không nên: lời gọi JDBC/JPA chạy ngay trên thread phát tín hiệu.
+// Avoid: the JDBC/JPA call runs directly on the signal-emitting thread.
 Mono<Order> unsafe = orderRepository.findById(id);
 
-// Nên: trì hoãn và cô lập thao tác blocking.
+// Prefer: defer and isolate the blocking operation.
 Mono<Order> isolated = Mono.fromCallable(() -> blockingRepository.findById(id))
     .subscribeOn(Schedulers.boundedElastic());
 ```
 
-Trong mã thật, `orderRepository` ở ví dụ đầu cần là repository blocking để thấy rõ vấn đề. Một repository reactive trả `Mono<Order>` không cần được bọc bằng `fromCallable` hay chuyển sang `boundedElastic` chỉ vì nó truy cập database.
+In real code, `orderRepository` in the first snippet would be a blocking repository to illustrate the issue. A reactive repository returning `Mono<Order>` does not need to be wrapped in `fromCallable` or shifted to `boundedElastic` simply because it accesses a database.
 
-## Java virtual threads ảnh hưởng thế nào đến quyết định?
+## How Do Java Virtual Threads Affect This Decision?
 
-Với Java 21 trở lên, virtual threads có thể làm mô hình thread-per-request dễ mở rộng hơn cho workload blocking, vì chi phí mỗi thread chờ I/O thấp hơn platform thread truyền thống trong nhiều tình huống. Spring MVC và các thư viện blocking có thể hưởng lợi nếu runtime và cấu hình ứng dụng hỗ trợ virtual threads.
+With Java 21 and later, virtual threads can make the thread-per-request model scale more easily for blocking workloads because the per-thread cost of waiting on I/O is lower than with traditional platform threads in many scenarios. Spring MVC and blocking libraries can benefit when the runtime and application configuration support virtual threads.
 
-Virtual threads không làm JDBC/JPA trở thành reactive non-blocking, không tự tạo backpressure trong toàn bộ dependency chain và không loại bỏ giới hạn của database connection pool. Nếu 5.000 request cùng chờ nhưng database chỉ phục vụ được 100 connection, giới hạn database vẫn là nút thắt. Virtual threads giúp quản lý nhiều tác vụ chờ hiệu quả hơn, nhưng không tăng năng lực xử lý của hệ thống đích.
+Virtual threads do not turn JDBC/JPA into reactive non-blocking I/O, do not create backpressure across the dependency chain, and do not remove database connection pool limits. If 5,000 requests wait concurrently while the database can only serve 100 connections, the database limit remains the bottleneck. Virtual threads help manage many waiting tasks more efficiently, yet do not increase target system capacity.
 
-Vì vậy, sự xuất hiện của virtual threads làm cho mô hình Web chặn trở thành lựa chọn cạnh tranh hơn trong nhiều ứng dụng I/O-bound dùng thư viện đồng bộ. Quyết định vẫn cần dựa vào khả năng của driver, nhu cầu streaming, tải đồng thời, độ trễ và chi phí vận hành. Không nên chuyển sang WebFlux chỉ vì muốn có nhiều request đồng thời nếu virtual-thread MVC đã đáp ứng SLA và đơn giản hóa hệ thống.
+Consequently, virtual threads make the blocking web model a stronger contender for many I/O-bound applications using synchronous libraries. The decision still hinges on driver capabilities, streaming requirements, concurrent load, latency, and operational overhead. Do not migrate to WebFlux solely for high request concurrency if virtual-thread MVC already meets SLAs and keeps the system simpler.
 
-## Backpressure và streaming trong WebFlux
+## Backpressure and Streaming in WebFlux
 
-Reactor dùng Reactive Streams để truyền demand giữa publisher và subscriber. Với `Flux`, downstream có thể yêu cầu dữ liệu theo nhu cầu; các toán tử trung gian phối hợp demand và có thể dùng prefetch hoặc buffer. Điều này hữu ích khi xử lý luồng dữ liệu lớn hoặc dài hạn.
+Reactor uses Reactive Streams to pass demand between publisher and subscriber. With `Flux`, downstream can request data on demand; intermediate operators coordinate demand and may use prefetching or buffers. This helps when processing large or long-lived data streams.
 
-Tuy nhiên, không nên hiểu rằng backpressure của Reactor tự động điều tiết toàn bộ mạng HTTP, reverse proxy, broker và database. Một số nguồn là push-based và không thể tạm dừng; server hoặc client có thể có buffer riêng; HTTP protocol và proxy có thể đệm dữ liệu. Nếu adapter nhận dữ liệu nhanh hơn downstream, cần chọn overflow strategy và giới hạn queue. Nếu response dùng `Flux`, vẫn phải quan sát buffer, kích thước phần tử và tốc độ ghi ra socket.
+However, do not assume Reactor backpressure automatically regulates the entire HTTP network, reverse proxies, brokers, and databases. Some sources are push-based and cannot pause; servers or clients may maintain separate buffers; HTTP protocols and proxies may buffer data. If an adapter receives data faster than downstream consumes it, pick an overflow strategy and bound queues. When responses use `Flux`, still monitor buffers, element sizes, and socket write rates.
 
-Ví dụ streaming sự kiện bằng SSE:
+Example of event streaming with SSE:
 
 ```java
 import java.time.Duration;
@@ -223,86 +223,86 @@ Flux<ServerEvent> events() {
 }
 ```
 
-Ví dụ này giả định `eventService.streamEvents()` trả một `Flux` có thể phát sự kiện và có chính sách timeout phù hợp. Với luồng SSE dài hạn, timeout giữa các tín hiệu cần được cân nhắc: nếu không có sự kiện trong 30 giây nhưng nguồn vẫn hợp lệ, pipeline sẽ phát lỗi. Một lựa chọn khác là phát heartbeat hoặc dùng timeout theo yêu cầu nghiệp vụ.
+This example assumes `eventService.streamEvents()` returns a `Flux` emitting events with an appropriate timeout policy. For long-lived SSE streams, inter-signal timeouts must be weighed carefully: if no event arrives for 30 seconds even though the source is healthy, the pipeline errors. An alternative is emitting heartbeats or tailoring timeouts to business requirements.
 
-Streaming phù hợp khi client cần nhận kết quả từng phần hoặc sự kiện liên tục. Nếu endpoint chỉ trả một danh sách nhỏ và hữu hạn, response JSON thông thường trong MVC có thể đơn giản hơn. WebFlux không làm một response nhỏ tự nhiên nhanh hơn chỉ vì nó dùng `Flux`.
+Streaming fits when clients need partial results or continuous events. If an endpoint simply returns a small, finite list, a standard JSON response in MVC may be simpler. WebFlux does not automatically make a small response faster just because it uses `Flux`.
 
-## CPU-bound workload không tự hưởng lợi từ WebFlux
+## CPU-Bound Workloads Do Not Automatically Benefit from WebFlux
 
-WebFlux giải quyết hiệu quả chờ I/O; nó không làm phép tính CPU nặng chạy nhanh hơn. Nếu controller thực hiện nén ảnh, mã hóa lớn, render tài liệu hoặc tính toán phức tạp ngay trên event loop, event loop bị giữ và nhiều request khác có thể bị ảnh hưởng.
+WebFlux efficiently addresses I/O waiting; it does not make heavy CPU computations run faster. If a controller performs image compression, large encryption, document rendering, or complex math directly on the event loop, the event loop is blocked and many other requests suffer.
 
-Với tác vụ CPU-bound, hãy dùng scheduler CPU có giới hạn hoặc một worker pool riêng và kiểm soát concurrency. Nếu tác vụ có thể chạy nền lâu, cân nhắc đưa nó vào hàng đợi công việc và trả mã theo dõi thay vì giữ HTTP request mở. Cả MVC lẫn WebFlux đều cần chiến lược riêng cho CPU-bound work; chọn WebFlux không thay thế việc phân chia tải CPU.
+For CPU-bound tasks, use a bounded CPU scheduler or a dedicated worker pool and control concurrency. If tasks can run in the background for a long time, consider enqueuing them into a job queue and returning a tracking ID instead of keeping HTTP requests open. Both MVC and WebFlux need explicit strategies for CPU-bound work; choosing WebFlux does not replace CPU workload partitioning.
 
-## Những chi phí và rủi ro khi chọn WebFlux
+## Costs and Risks of Choosing WebFlux
 
-WebFlux có thể tăng hiệu quả sử dụng thread trong workload I/O-bound, nhưng yêu cầu kỷ luật thiết kế cao hơn:
+WebFlux can improve thread efficiency in I/O-bound workloads, but demands stricter engineering discipline:
 
-- Mọi thao tác blocking trên event loop có thể ảnh hưởng nhiều request cùng lúc.
-- Driver reactive có thể có hành vi, giới hạn connection và mô hình transaction khác JDBC/JPA.
-- Pipeline bất đồng bộ làm call stack khó theo dõi hơn; cần tracing, correlation ID và metric tốt.
-- Cancellation phải được truyền đến client và resource thực tế; không phải API blocking nào cũng dừng được ngay.
-- `flatMap` concurrency, prefetch và buffer cần được giới hạn để tránh tạo quá nhiều request hoặc dữ liệu chờ.
-- Trạng thái theo request nên dùng Reactor Context hoặc context propagation tương thích, không dựa vào `ThreadLocal` cố định.
-- Đội ngũ cần nắm `Mono`, `Flux`, demand, error recovery, scheduler và kiểm thử bằng Reactor Test.
+- Any blocking call on the event loop can affect many requests simultaneously.
+- Reactive drivers can have different behaviors, connection limits, and transaction models compared to JDBC/JPA.
+- Asynchronous pipelines make call stacks harder to follow; solid tracing, correlation IDs, and metrics are essential.
+- Cancellation must reach actual clients and resources; not every blocking API stops immediately.
+- `flatMap` concurrency, prefetch, and buffers must be bounded to avoid spawning excessive requests or queued data.
+- Request-scoped state should use Reactor Context or compatible context propagation rather than fixed `ThreadLocal`.
+- Teams must understand `Mono`, `Flux`, demand, error recovery, schedulers, and testing with Reactor Test.
 
-Ngoài ra, WebFlux có thể chạy trên runtime khác nhau. Spring WebFlux hỗ trợ runtime non-blocking như Reactor Netty và cũng có thể chạy trên Servlet container tương thích. Vì vậy, không nên đồng nhất “WebFlux” với “Netty” trong mọi triển khai; cần kiểm tra runtime thực tế và cách server được cấu hình. Tương tự, Spring MVC không chỉ có một cách xử lý đồng bộ duy nhất vì nó có các cơ chế async request.
+Additionally, WebFlux can run on different runtimes. Spring WebFlux supports non-blocking runtimes like Reactor Netty and can also run on compatible Servlet containers. Therefore, do not equate "WebFlux" with "Netty" in every deployment; check the actual runtime and server configuration. Likewise, Spring MVC is not limited to purely synchronous processing because it provides async request mechanisms.
 
-## Bảng quyết định theo workload
+## Decision Table by Workload
 
-| Đặc điểm hệ thống | Hướng lựa chọn ban đầu | Lý do và điều kiện |
+| System Characteristic | Initial Choice | Rationale and Conditions |
 |---|---|---|
-| CRUD nghiệp vụ, JDBC/JPA, request ngắn | Spring MVC | Phù hợp với driver đồng bộ và call stack dễ hiểu |
-| Gateway gọi nhiều dịch vụ WebClient non-blocking | WebFlux | Có thể giữ request ở trạng thái chờ mà không giữ worker thread riêng |
-| API SSE/WebSocket hoặc streaming liên tục | WebFlux thường thuận tiện | `Flux` và mô hình bất đồng bộ phù hợp với luồng dài hạn |
-| Ứng dụng dùng nhiều SDK blocking | Spring MVC thường đơn giản hơn | Tránh phải cô lập blocking ở hầu hết các tầng |
-| WebFlux nhưng chỉ một dependency blocking nhỏ | Có thể dùng WebFlux với boundedElastic tạm thời | Cần giới hạn pool và đo hàng đợi; không xem đây là non-blocking hoàn toàn |
-| Tải I/O-bound lớn, driver và client đều non-blocking | WebFlux đáng thử nghiệm | Có cơ hội giảm số thread bị giữ trong thời gian chờ |
-| Tác vụ chủ yếu CPU-bound | Không quyết định chỉ dựa vào MVC/WebFlux | Cần worker pool CPU, giới hạn concurrency và tách tác vụ nặng |
-| Java 21+ và workload blocking phù hợp virtual threads | Đánh giá MVC với virtual threads | Có thể giữ mô hình imperative và giảm chi phí thread chờ |
+| Business CRUD, JDBC/JPA, short requests | Spring MVC | Matches synchronous drivers and readable call stacks |
+| Gateway calling multiple non-blocking WebClient services | WebFlux | Holds waiting requests without pinning dedicated worker threads |
+| SSE/WebSocket APIs or continuous streaming | WebFlux is often convenient | `Flux` and async model align with long-lived streams |
+| Application relying heavily on blocking SDKs | Spring MVC is usually simpler | Avoids isolating blocking work across nearly every layer |
+| WebFlux with only a small blocking dependency | Can use WebFlux with boundedElastic temporarily | Must bound the pool and measure queues; do not treat as fully non-blocking |
+| Heavy I/O-bound load with non-blocking drivers and clients | WebFlux worth testing | Opportunity to reduce threads held waiting |
+| Primarily CPU-bound tasks | Do not decide on MVC/WebFlux alone | Needs CPU worker pool, bounded concurrency, and offloading heavy work |
+| Java 21+ with blocking workload suited to virtual threads | Evaluate MVC with virtual threads | Retains imperative model while lowering waiting-thread cost |
 
-## Đánh giá bằng benchmark thay vì suy đoán
+## Evaluate Through Benchmarks Instead of Guessing
 
-Trước khi chuyển một hệ thống đang chạy từ MVC sang WebFlux, hãy lập mô hình tải gần với production. Cùng một endpoint có thể cho kết quả khác nhau tùy thời gian database, tỷ lệ cache hit, kích thước payload, số request đồng thời và giới hạn của dịch vụ phụ.
+Before migrating a live system from MVC to WebFlux, model a workload close to production. The same endpoint can perform differently depending on database latency, cache hit ratio, payload sizes, concurrent requests, and downstream service limits.
 
-Một quy trình so sánh có thể thực hiện như sau:
+A comparison process can follow these steps:
 
-1. **Chọn workload đại diện:** bao gồm request nhanh, request chờ I/O lâu, burst traffic, streaming nếu có và trường hợp lỗi/timeout.
-2. **Giữ điều kiện tương đương:** cùng dữ liệu, database, connection pool, cấu hình client, giới hạn CPU/RAM và phiên bản dependency khi so sánh.
-3. **Đo throughput và latency:** theo dõi request mỗi giây cùng p50, p95, p99, không chỉ nhìn thời gian trung bình.
-4. **Quan sát tài nguyên:** số thread, CPU, heap, garbage collection, queue, số connection đang dùng và số request in-flight.
-5. **Kiểm tra điểm nghẽn:** xác định server thread, database, HTTP client, connection pool hay dịch vụ phụ đang giới hạn thông lượng.
-6. **Kiểm tra hành vi quá tải:** tăng tải đến khi hệ thống bão hòa, quan sát queue tăng, timeout, lỗi từ dependency và khả năng phục hồi sau burst.
-7. **Đánh giá chi phí vận hành:** độ phức tạp code, tracing, kiểm thử, kỹ năng đội ngũ và công sức thay driver/client.
+1. **Choose a representative workload:** include fast requests, slow I/O-waiting requests, burst traffic, streaming if applicable, and error/timeout scenarios.
+2. **Keep conditions equivalent:** same data, database, connection pools, client settings, CPU/RAM limits, and dependency versions when comparing.
+3. **Measure throughput and latency:** track requests per second alongside p50, p95, and p99, not merely averages.
+4. **Observe resources:** thread counts, CPU, heap, garbage collection, queues, active connections, and in-flight requests.
+5. **Identify bottlenecks:** determine whether server threads, database, HTTP client, connection pool, or downstream services cap throughput.
+6. **Test overload behavior:** ramp load to saturation, observe queue growth, timeouts, dependency errors, and post-burst recovery.
+7. **Assess operational cost:** code complexity, tracing, testing, team skill, and effort to swap drivers/clients.
 
-Benchmark cần chạy đủ lâu để hệ thống đạt trạng thái ổn định và lặp lại nhiều lần. Không so sánh một lần chạy MVC đã warm-up với một lần chạy WebFlux chưa warm-up. Cũng không tăng connection pool hoặc thread pool ở một phía mà giữ phía còn lại ở cấu hình mặc định nếu mục tiêu là so sánh kiến trúc công bằng.
+Benchmarks must run long enough to reach steady state and be repeated multiple times. Do not compare a warmed-up MVC run against a cold WebFlux run. Nor should you enlarge connection pools or thread pools on one side while leaving the other at defaults if the goal is a fair architectural comparison.
 
-Các chỉ số nên được đặt cạnh nhau:
+Metrics to examine side by side:
 
-| Nhóm chỉ số | Điều cần quan sát | Ý nghĩa |
+| Metric Group | What to Observe | Significance |
 |---|---|---|
-| Throughput | Request/second ở từng mức tải | Khả năng phục vụ tổng thể |
-| Latency | p50, p95, p99 và timeout rate | Trải nghiệm request thường và request chậm |
-| Thread | Số worker, event loop, thread bị block | Mức sử dụng tài nguyên thực thi |
-| CPU | Utilization, run queue, thời gian xử lý | Phân biệt nút thắt CPU với I/O |
-| Memory | Heap, allocation, GC, buffer | Phát hiện queue hoặc collection tăng |
-| Dependency | Connection pool, query time, HTTP in-flight | Xác định nút thắt nằm ngoài web server |
-| Resilience | Retry, cancellation, lỗi và thời gian phục hồi | Hành vi khi dependency chậm hoặc lỗi |
+| Throughput | Requests/second at each load level | Overall serving capacity |
+| Latency | p50, p95, p99, and timeout rate | Typical and tail request experience |
+| Threads | Worker count, event loops, blocked threads | Execution resource utilization |
+| CPU | Utilization, run queue, processing time | Separates CPU bottlenecks from I/O |
+| Memory | Heap, allocation, GC, buffers | Detects growing queues or collections |
+| Dependencies | Connection pool, query time, HTTP in-flight | Pinpoints bottlenecks outside the web server |
+| Resilience | Retries, cancellation, errors, recovery time | Behavior when dependencies slow down or fail |
 
-## Những ngộ nhận thường gặp
+## Common Misconceptions
 
-- **WebFlux luôn nhanh hơn MVC:** lợi ích phụ thuộc workload và mức độ non-blocking của toàn bộ dependency chain.
-- **Trả về `Mono` là đủ để ứng dụng non-blocking:** nếu bên trong gọi JDBC/JPA hoặc `block()`, thread vẫn bị chặn.
-- **MVC không thể xử lý bất đồng bộ:** Spring MVC có async request processing; cần phân biệt async response với I/O non-blocking xuyên suốt.
-- **WebFlux bắt buộc dùng Netty:** WebFlux có thể chạy trên runtime non-blocking hoặc Servlet container tương thích; hãy kiểm tra runtime thực tế.
-- **Backpressure bảo vệ toàn bộ hệ thống tự động:** buffer ở adapter, server, proxy và broker vẫn có thể tích tụ; cần giới hạn và quan sát từng ranh giới.
-- **Nhiều request đồng thời đồng nghĩa CPU chạy song song:** concurrency I/O không tạo thêm năng lực CPU cho phép tính nặng.
-- **Virtual threads làm mất ý nghĩa của mọi quyết định reactive:** virtual threads giúp mô hình blocking mở rộng tốt hơn trong một số workload, nhưng không cung cấp semantics streaming, demand hoặc backpressure của Reactive Streams.
-- **Có thể dùng boundedElastic cho mọi blocking call mà không cần giới hạn:** pool có giới hạn và hàng đợi; tải blocking lớn vẫn gây nghẽn.
+- **WebFlux is always faster than MVC:** benefits depend on workload and how non-blocking the entire dependency chain is.
+- **Returning `Mono` is enough to make an app non-blocking:** if JDBC/JPA or `block()` is called inside, threads are still blocked.
+- **MVC cannot handle asynchronous processing:** Spring MVC supports async request processing; distinguish async responses from end-to-end non-blocking I/O.
+- **WebFlux mandates Netty:** WebFlux can run on non-blocking runtimes or compatible Servlet containers; verify the actual runtime.
+- **Backpressure protects the entire system automatically:** buffers in adapters, servers, proxies, and brokers can still accumulate; bound and monitor every boundary.
+- **Many concurrent requests mean parallel CPU execution:** I/O concurrency does not add CPU capacity for heavy computation.
+- **Virtual threads make all reactive decisions obsolete:** virtual threads help blocking models scale better on some workloads, but do not provide Reactive Streams streaming, demand, or backpressure semantics.
+- **boundedElastic can be used for every blocking call without bounds:** the pool has limits and queues; heavy blocking load still causes contention.
 
-## Quy trình ra quyết định
+## Decision Process
 
-Hãy bắt đầu bằng cách phân loại thời gian của một request: bao nhiêu phần trăm dành cho xử lý CPU, bao nhiêu phần trăm chờ database, HTTP hoặc message broker. Sau đó kiểm tra các thư viện ở từng tầng có API non-blocking thực sự hay không. Nếu phần lớn đường đi là JDBC/JPA và SDK đồng bộ, Spring MVC thường là lựa chọn tự nhiên. Nếu request chủ yếu phối hợp nhiều I/O non-blocking, cần streaming hoặc phục vụ nhiều kết nối đang chờ, WebFlux có thể mang lại lợi ích rõ hơn.
+Start by breaking down where a request spends its time: what percentage goes to CPU processing versus waiting on databases, HTTP, or message brokers. Next, audit whether libraries at each layer provide truly non-blocking APIs. If most of the path relies on JDBC/JPA and synchronous SDKs, Spring MVC is usually the natural choice. If requests primarily coordinate multiple non-blocking I/O operations, require streaming, or serve many idle/waiting connections, WebFlux can deliver clearer benefits.
 
-Tiếp theo, kiểm tra giới hạn của dependency và vận hành: connection pool, rate limit, timeout, buffer, thread pool và cách truyền cancellation. Nếu còn dependency blocking, xác định chính xác vị trí cô lập nó và đo ảnh hưởng của boundedElastic; đừng để blocking chạy trên event loop. Nếu dùng Java 21 trở lên, so sánh thêm mô hình MVC với virtual threads khi workload chủ yếu blocking.
+Next, examine dependency and operational limits: connection pools, rate limits, timeouts, buffers, thread pools, and cancellation propagation. If blocking dependencies remain, identify precisely where they are isolated and measure boundedElastic's impact; never let blocking run on the event loop. On Java 21 or later, also compare MVC with virtual threads when the workload is predominantly blocking.
 
-Cuối cùng, benchmark hai phương án trên cùng workload và điều kiện hạ tầng. Chọn mô hình đáp ứng SLA, tải dự kiến và khả năng vận hành với độ phức tạp hợp lý. WebFlux phát huy tác dụng khi toàn bộ pipeline tận dụng bất đồng bộ và non-blocking; mô hình Web chặn vẫn là lựa chọn vững chắc khi hệ sinh thái ứng dụng vốn đồng bộ và tải được kiểm soát. Quyết định dựa trên đặc điểm tải thực tế sẽ giúp ứng dụng Java sử dụng thread, I/O và bộ nhớ đúng với nhu cầu của nó.
+Finally, benchmark both options under identical workloads and infrastructure conditions. Pick the model that satisfies SLAs, expected traffic, and operational maintainability with reasonable complexity. WebFlux shines when the entire pipeline leverages asynchronous, non-blocking execution; the blocking web model remains a solid choice when the application ecosystem is naturally synchronous and load is well bounded. Grounding the decision in real workload characteristics ensures your Java application uses threads, I/O, and memory in line with its actual needs.

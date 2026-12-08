@@ -1,85 +1,85 @@
-# Kích hoạt chương trình khuyến mãi (Promotion activation)
+# Promotion activation
 
-## 1. Kích hoạt khuyến mãi là một quyết định nghiệp vụ
+## 1. Promotion activation is a business decision
 
-Trong chương Promotions, **promotion activation** là thao tác đưa một cấu hình khuyến mãi đã được chấp thuận vào trạng thái có thể được bộ máy tính giá sử dụng. Một lần kích hoạt có thể làm hàng nghìn đơn hàng nhận giảm giá, nên thao tác này cần bảo vệ cả quyền thực hiện, nội dung được duyệt và tính nhất quán khi có nhiều yêu cầu đồng thời.
+In the Promotions chapter, **promotion activation** is the operation that transitions an approved promotion configuration into a state usable by the pricing engine. A single activation can apply discounts to thousands of orders, so this operation must protect execution permissions, the approved content, and consistency under concurrent requests.
 
-Bài học thuộc phạm vi bảo mật logic nghiệp vụ: ngăn bỏ qua phê duyệt, sửa mức giảm sau khi duyệt, kích hoạt chương trình ngoài phạm vi được giao và tạo tác dụng phụ nhiều lần khi gửi lại yêu cầu. Trọng tâm là business invariants, state machine, quyền theo đối tượng, transaction và idempotency.
+This lesson falls within the scope of business logic security: preventing approval bypass, discount modification after approval, activation outside the assigned scope, and duplicate side effects on request retries. The focus is on business invariants, state machines, object-level authorization, transactions, and idempotency.
 
-Sau bài học, người học cần có thể:
+After this lesson, learners should be able to:
 
-- Viết các bất biến xác định khi nào một khuyến mãi được phép kích hoạt.
-- Ràng buộc quyết định phê duyệt với đúng phiên bản cấu hình.
-- Thiết kế một lệnh kích hoạt có kiểm tra quyền trên từng chương trình.
-- Xử lý kích hoạt đồng thời, chạy lịch và retry mà không tạo thêm tác dụng nghiệp vụ.
-- Xác định các tình huống kiểm thử nhằm phá vỡ quy trình kích hoạt.
+- Write invariants that define when a promotion is allowed to be activated.
+- Bind an approval decision to the exact configuration version.
+- Design an activation command with per-promotion authorization checks.
+- Handle concurrent activations, scheduled runs, and retries without creating additional business side effects.
+- Identify test scenarios designed to break the activation workflow.
 
-### 1.1. Phân biệt ba thao tác thường bị gọi chung là “activate”
+### 1.1. Distinguishing three operations commonly called “activate”
 
-| Thao tác | Chủ thể thường thực hiện | Kết quả nghiệp vụ |
+| Operation | Typical actor | Business outcome |
 | --- | --- | --- |
-| Kích hoạt chương trình | Nhân viên vận hành hoặc scheduler được cấp quyền | Một phiên bản khuyến mãi được đưa vào vận hành |
-| Nhận ưu đãi, lưu mã hoặc đăng ký tham gia | Khách hàng | Tạo quyền hưởng ưu đãi cho một khách hàng nếu chính sách yêu cầu |
-| Áp dụng ưu đãi vào đơn hàng, còn gọi là redemption | Dịch vụ tính giá hoặc đặt hàng | Tính tiền giảm, giữ chỗ hoặc tiêu thụ hạn mức |
+| Program activation | Authorized operations staff or scheduler | A promotion version is put into operation |
+| Claiming an offer, saving a code, or enrolling | Customer | Grants an entitlement to an offer for a customer if required by policy |
+| Applying an offer to an order, also called redemption | Pricing or ordering service | Calculates the discount, reserves, or consumes quota |
 
-Bài này tập trung vào hàng đầu tiên. Việc khách hàng nhận mã thành công không cho phép họ thay đổi trạng thái chương trình. Việc chương trình đã kích hoạt cũng không đồng nghĩa mọi đơn hàng đều đủ điều kiện nhận giảm giá.
+This lesson focuses on the first row. A customer successfully claiming a code does not allow them to change the program state. An activated program also does not mean every order is eligible for a discount.
 
-### 1.2. Tình huống xuyên suốt
+### 1.2. Running scenario
 
-Doanh nghiệp A chuẩn bị chương trình `WELCOME15`, phiên bản cấu hình 7:
+Enterprise A prepares the `WELCOME15` program, configuration version 7:
 
-| Thuộc tính | Giá trị được duyệt |
+| Attribute | Approved value |
 | --- | --- |
-| Tenant | Doanh nghiệp A |
-| Phạm vi | Kênh web, nhóm sản phẩm được chỉ định |
-| Điều kiện khách hàng | Khách hàng mới theo định nghĩa của hệ thống |
-| Mức giảm | 15%, tối đa 100.000 VND mỗi đơn |
-| Giá trị đơn tối thiểu | 500.000 VND trước giảm giá, theo cơ sở tính đã quy định |
-| Ngân sách chiến dịch | 50.000.000 VND |
-| Thời gian | Từ 00:00 ngày 01/12/2026 đến trước 00:00 ngày 08/12/2026, múi giờ Asia/Ho_Chi_Minh |
-| Người tạo và người duyệt | Hai người khác nhau theo chính sách của ví dụ |
+| Tenant | Enterprise A |
+| Scope | Web channel, designated product group |
+| Customer condition | New customer as defined by the system |
+| Discount | 15%, capped at 100,000 VND per order |
+| Minimum order value | 500,000 VND before discount, based on the specified calculation basis |
+| Campaign budget | 50,000,000 VND |
+| Schedule | From 00:00 on 2026-12-01 until before 00:00 on 2026-12-08, timezone Asia/Ho_Chi_Minh |
+| Creator and approver | Two different people per the example policy |
 
-Các con số và chính sách này là giả định để minh họa. Sản phẩm thực tế phải chốt định nghĩa khách hàng mới, cơ sở tính tiền, cách làm tròn và chính sách cộng dồn trước khi cho phép kích hoạt.
+These numbers and policies are hypothetical for illustration. A production product must lock down the definition of new customer, monetary calculation basis, rounding mode, and stacking policy before allowing activation.
 
-Nếu một người thay mức giảm thành 90% sau khi duyệt, rồi gọi đúng API kích hoạt bằng tài khoản nhân viên hợp lệ, yêu cầu vẫn có thể gây thất thoát. Đăng nhập thành công và JSON hợp lệ chưa chứng minh quyết định kích hoạt là hợp lệ.
+If someone changes the discount to 90% after approval, then calls the proper activation API using a valid staff account, the request can still cause financial loss. Successful login and valid JSON do not prove that the activation decision is valid.
 
-## 2. Mô hình đe dọa của luồng kích hoạt
+## 2. Threat model of the activation flow
 
-Xét cả khách hàng bên ngoài, nhân viên có quyền giới hạn và các tác vụ nội bộ bị cấu hình sai. Không mặc định request từ màn hình quản trị, hàng đợi hay scheduler đã vượt qua kiểm soát nghiệp vụ.
+Consider external customers, staff with limited permissions, and misconfigured internal jobs. Never assume a request from an admin UI, queue, or scheduler has already passed business controls.
 
-| Cách lạm dụng | Điều kiện tạo lỗ hổng | Tác động |
+| Abuse method | Vulnerability condition | Impact |
 | --- | --- | --- |
-| Gọi thẳng API khi chương trình còn DRAFT | Backend chỉ ẩn nút kích hoạt trên giao diện | Bỏ qua phê duyệt |
-| Thay ID chương trình hoặc tenant | Chỉ kiểm tra vai trò chung như MARKETING | Kích hoạt khuyến mãi của đơn vị khác |
-| Sửa mức giảm sau khi duyệt | Phê duyệt gắn với ID chương trình, không gắn phiên bản | Cấu hình đang chạy khác nội dung đã được duyệt |
-| Gửi kèm `approved=true`, `force=true` hoặc `status=ACTIVE` | Bind toàn bộ request vào entity | Client tự quyết định trạng thái nghiệp vụ |
-| Gửi hàng loạt request hoặc dùng nhiều idempotency key | Không có ràng buộc duy nhất cho lần kích hoạt | Tạo nhiều reservation, sự kiện hoặc thông báo |
-| Chạy lại job cũ sau khi sửa lịch | Job mang cấu hình cũ nhưng không kiểm tra lại | Kích hoạt phiên bản hoặc thời điểm đã bị thay thế |
-| Kích hoạt đồng thời nhiều chiến dịch | Kiểm tra hạn mức chung bằng truy vấn không đồng bộ hóa | Vượt giới hạn ngân sách hoặc số chiến dịch được chạy |
-| Phát lại sự kiện kích hoạt sau khi tạm dừng | Consumer chỉ nhìn loại sự kiện | Cache hoặc dịch vụ phụ đưa ưu đãi trở lại |
+| Calling the API directly while the program is still in DRAFT | Backend only hides the activate button in the UI | Approval bypass |
+| Swapping the program ID or tenant | Only checking a generic role such as MARKETING | Activating another unit's promotion |
+| Modifying the discount after approval | Approval is bound to the program ID, not the version | Running configuration differs from the approved content |
+| Sending `approved=true`, `force=true`, or `status=ACTIVE` | Binding the entire request into the entity | Client dictates the business state |
+| Sending concurrent bursts of requests or using multiple idempotency keys | No unique constraint for the initial activation | Creating duplicate reservations, events, or notifications |
+| Re-running an old job after a schedule edit | Job carries old configuration without re-validating | Activating a superseded version or time window |
+| Concurrently activating multiple campaigns | Checking shared limits with unsynchronized queries | Exceeding budget or active campaign limits |
+| Replaying an activation event after suspension | Consumer only inspects the event type | Cache or downstream service brings the offer back |
 
-Rate limiting giúp giảm lượng yêu cầu nhưng không sửa được lỗi cho phép một yêu cầu hợp lệ về cú pháp phá vỡ quy tắc nghiệp vụ.
+Rate limiting reduces request volume but does not fix a flaw that allows a syntactically valid request to violate business rules.
 
-## 3. Viết business invariants trước khi viết endpoint
+## 3. Write business invariants before writing the endpoint
 
-**Business invariant** là điều kiện hệ thống phải bảo toàn qua mọi đường ghi dữ liệu liên quan. Với một lệnh kích hoạt ban đầu, có thể đặt các bất biến sau:
+A **business invariant** is a condition the system must preserve across all relevant data write paths. For an initial activation command, the following invariants can be established:
 
-| Mã | Bất biến | Điểm cần thực thi |
+| ID | Invariant | Enforcement point |
 | --- | --- | --- |
-| I1 | Chủ thể có quyền kích hoạt đúng chương trình, tenant và phạm vi vận hành | Chính sách phân quyền cùng truy vấn đối tượng |
-| I2 | Chỉ trạng thái nguồn được quy định mới đi tới ACTIVE | Domain service và cập nhật có điều kiện |
-| I3 | Phiên bản được kích hoạt chính là phiên bản đã duyệt, chưa bị thu hồi phê duyệt | Bản ghi phiên bản và quyết định duyệt |
-| I4 | Người tạo không tự duyệt nếu chính sách yêu cầu tách nhiệm vụ | Luồng duyệt và kiểm tra trước kích hoạt |
-| I5 | Cấu hình thỏa giới hạn kinh doanh: mức giảm, trần giảm, phạm vi, thời gian và tiền tệ | Bộ kiểm tra cấu hình trên server |
-| I6 | Thời điểm quyết định nằm trong cửa sổ hiệu lực khi kích hoạt ngay | Đồng hồ tin cậy và điều kiện thời gian |
-| I7 | Một phiên bản chỉ có một bản ghi kích hoạt ban đầu | Unique constraint theo khóa nghiệp vụ |
-| I8 | Retry cùng một ý định không tạo thêm tác dụng nghiệp vụ | Idempotency cùng transaction |
-| I9 | Thay đổi trạng thái, bản ghi kích hoạt, audit và outbox cùng commit hoặc cùng rollback | Transaction trong cơ sở dữ liệu |
-| I10 | Các giới hạn dùng chung giữa nhiều chương trình không bị vượt do chạy đồng thời | Khóa hoặc cơ chế nhất quán trên tài nguyên dùng chung |
+| I1 | The actor is authorized to activate the specific promotion, tenant, and operational scope | Authorization policy combined with object query |
+| I2 | Only allowed source states can transition to ACTIVE | Domain service and conditional update |
+| I3 | The activated version is the exact approved version whose approval has not been revoked | Version record and approval decision |
+| I4 | The creator cannot self-approve if policy requires separation of duties | Approval workflow and pre-activation check |
+| I5 | Configuration satisfies business bounds: discount rate, discount cap, scope, time window, and currency | Server-side configuration validator |
+| I6 | Decision time falls within the effective window when activating immediately | Trusted clock and time condition |
+| I7 | A version has at most one initial activation record | Unique constraint on business key |
+| I8 | Retrying the same intent does not create additional business side effects | Idempotency combined with transaction |
+| I9 | State change, activation record, audit, and outbox commit or roll back together | Database transaction |
+| I10 | Limits shared across multiple promotions are not exceeded under concurrency | Locks or consistency mechanism on shared resources |
 
-Không phải mọi hệ thống đều cần hai người duyệt hoặc giữ trước toàn bộ ngân sách. Đây là các chính sách cần lựa chọn rõ ràng. Khi đã chọn, mọi đường kích hoạt phải thực thi thống nhất.
+Not every system requires two approvers or reserving the entire budget upfront. These are policy choices that must be explicitly decided. Once chosen, every activation path must enforce them uniformly.
 
-Một biểu thức rút gọn cho điều kiện cho phép kích hoạt:
+A concise expression for the activation condition:
 
 ```text
 canActivate(actor, promotion, version, decisionTime) =
@@ -92,59 +92,59 @@ canActivate(actor, promotion, version, decisionTime) =
     AND sharedLimitsAllowActivation(version)
 ```
 
-`canActivate` phải được đánh giá trên dữ liệu có cơ chế bảo vệ khỏi thay đổi đồng thời. Đọc dữ liệu, kiểm tra đúng, rồi cập nhật trên một trạng thái đã thay đổi vẫn có thể vi phạm bất biến.
+`canActivate` must be evaluated on data protected against concurrent modification. Reading data, validating it, and then updating on a state that has since changed can still violate invariants.
 
-## 4. Mô hình hóa vòng đời bằng state machine
+## 4. Modeling the lifecycle with a state machine
 
-Một state machine cho luồng minh họa:
+A state machine for the illustrative flow:
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> PENDING_APPROVAL: Gui duyet
-    PENDING_APPROVAL --> APPROVED: Duyet dung phien ban
-    PENDING_APPROVAL --> DRAFT: Tu choi hoac sua cau hinh
-    APPROVED --> DRAFT: Tao phien ban cau hinh moi
-    APPROVED --> SCHEDULED: Lap lich da duyet
-    APPROVED --> ACTIVE: Kich hoat trong cua so hieu luc
-    SCHEDULED --> DRAFT: Thay doi cau hinh hoac lich
-    SCHEDULED --> ACTIVE: Scheduler kiem tra lai va kich hoat
-    ACTIVE --> SUSPENDED: Tam dung
-    ACTIVE --> EXPIRED: Het han
-    SUSPENDED --> EXPIRED: Het han
-    DRAFT --> CANCELLED: Huy
-    APPROVED --> CANCELLED: Huy
-    SCHEDULED --> CANCELLED: Huy
+    DRAFT --> PENDING_APPROVAL: Submit for approval
+    PENDING_APPROVAL --> APPROVED: Approve exact version
+    PENDING_APPROVAL --> DRAFT: Reject or edit config
+    APPROVED --> DRAFT: Create new config version
+    APPROVED --> SCHEDULED: Schedule approved version
+    APPROVED --> ACTIVE: Activate within effective window
+    SCHEDULED --> DRAFT: Change config or schedule
+    SCHEDULED --> ACTIVE: Scheduler re-validates and activates
+    ACTIVE --> SUSPENDED: Suspend
+    ACTIVE --> EXPIRED: Expire
+    SUSPENDED --> EXPIRED: Expire
+    DRAFT --> CANCELLED: Cancel
+    APPROVED --> CANCELLED: Cancel
+    SCHEDULED --> CANCELLED: Cancel
 ```
 
-| Trạng thái | Ý nghĩa trong mô hình | Lệnh kích hoạt ban đầu |
+| State | Meaning in the model | Initial activation command |
 | --- | --- | --- |
-| DRAFT | Cấu hình đang được soạn | Từ chối |
-| PENDING_APPROVAL | Đang chờ quyết định duyệt | Từ chối |
-| APPROVED | Phiên bản hiện tại đã được duyệt | Chấp nhận nếu đủ các điều kiện còn lại |
-| SCHEDULED | Đã lên lịch cho đúng phiên bản | Chấp nhận khi đến thời gian và job còn hợp lệ |
-| ACTIVE | Đã có một lần kích hoạt ban đầu | Không tạo thêm lần kích hoạt |
-| SUSPENDED | Đã bị tạm dừng | Không dùng lệnh kích hoạt ban đầu để mở lại |
-| EXPIRED hoặc CANCELLED | Đã hết hiệu lực hoặc bị hủy | Từ chối |
+| DRAFT | Configuration is being authored | Reject |
+| PENDING_APPROVAL | Awaiting approval decision | Reject |
+| APPROVED | Current version has been approved | Accept if remaining conditions are met |
+| SCHEDULED | Scheduled for the exact version | Accept when time arrives and job is still valid |
+| ACTIVE | Already has an initial activation | Do not create another activation |
+| SUSPENDED | Temporarily suspended | Do not use initial activation command to reopen |
+| EXPIRED or CANCELLED | No longer effective or cancelled | Reject |
 
-Nếu sản phẩm cho phép tiếp tục chương trình từ SUSPENDED, cần một lệnh `resume` riêng với chính sách rõ ràng. Lệnh này giữ lịch sử và bộ đếm đã tiêu thụ, kiểm tra lại thời hạn, phê duyệt và ngân sách; không coi đó là một lần kích hoạt mới để đặt lại hạn mức.
+If the product allows resuming a promotion from SUSPENDED, a separate `resume` command with explicit policy is required. This command preserves history and consumed counters, and re-validates the schedule, approval, and budget; it must not be treated as a new activation that resets quotas.
 
-Việc sửa nội dung kinh doanh khi còn APPROVED hoặc SCHEDULED tạo phiên bản mới và đưa quy trình về DRAFT. Một tác vụ chạy lịch cho phiên bản cũ phải mất hiệu lực. Trong mô hình này, không được sửa trực tiếp cấu hình đang ACTIVE; muốn thay đổi cần một quy trình thay thế phiên bản có kiểm soát riêng.
+Editing business content while in APPROVED or SCHEDULED creates a new version and returns the workflow to DRAFT. Any scheduled job for the old version must become invalid. In this model, an ACTIVE configuration must not be edited in place; changes require a separate controlled version-replacement workflow.
 
-Kiểm soát trình tự trên server và gắn việc cho phép thực thi với dữ liệu thực tế là nguyên tắc được nêu trong [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html). State machine trên là thiết kế minh họa cho bài toán khuyến mãi, không phải một vòng đời bắt buộc của OWASP.
+Enforcing server-side sequencing and binding execution authorization to actual data are principles described in [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html). The state machine above is an illustrative design for the promotion domain, not a mandatory OWASP lifecycle.
 
-## 5. Phê duyệt phải gắn với một cấu hình xác định
+## 5. Approval must bind to a specific configuration
 
-### 5.1. Tách phiên bản nội dung và phiên bản trạng thái
+### 5.1. Separating content version and state revision
 
-Nên phân biệt hai khái niệm:
+Two concepts should be separated:
 
-- `configVersion`: phiên bản nội dung kinh doanh, ví dụ mức giảm, nhóm sản phẩm, ngân sách, thời gian và chính sách cộng dồn.
-- `stateRevision`: số thứ tự thay đổi của đối tượng điều phối, tăng khi duyệt, lên lịch, kích hoạt, hủy hoặc chuyển con trỏ sang cấu hình mới.
+- `configVersion`: version of business content, such as discount rate, product group, budget, schedule, and stacking policy.
+- `stateRevision`: sequential change number of the orchestration root, incremented on approval, scheduling, activation, cancellation, or switching the pointer to a new configuration.
 
-Một thay đổi trạng thái có thể không đổi `configVersion`. Ngược lại, một thay đổi từ mức giảm 15% sang 20% phải tạo `configVersion` mới, dù tên chương trình giữ nguyên.
+A state change may leave `configVersion` unchanged. Conversely, changing the discount from 15% to 20% must create a new `configVersion`, even if the program name stays the same.
 
-Phê duyệt có thể được lưu dưới dạng:
+An approval can be stored as:
 
 ```text
 ApprovalDecision
@@ -159,53 +159,53 @@ ApprovalDecision
   approvalPolicyVersion
 ```
 
-`configurationDigest` là dấu kiểm tra bổ sung cho nội dung có biểu diễn chuẩn hóa do server tạo. Nó không thay thế bản ghi phê duyệt, phân quyền hoặc tính bất biến của phiên bản. Không nhận digest do client gửi rồi coi đó là bằng chứng đã duyệt.
+`configurationDigest` is an additional checksum over a server-generated canonical representation of the content. It does not replace the approval record, authorization, or version immutability. Never accept a client-supplied digest as proof of approval.
 
-### 5.2. Những gì cần nằm trong nội dung được duyệt
+### 5.2. What needs to be inside the approved content
 
-Ít nhất cần xác định mức giảm, trần tiền giảm, cơ sở tính, cách làm tròn, tiền tệ, thời gian, tenant, kênh, điều kiện khách hàng, phạm vi sản phẩm, ngân sách và cách cộng dồn.
+At a minimum, specify the discount rate, discount cap, calculation basis, rounding rule, currency, schedule, tenant, channel, customer condition, product scope, budget, and stacking rules.
 
-Đặc biệt chú ý các tham chiếu gián tiếp. Nếu phiên bản chỉ trỏ tới “nhóm sản phẩm X” nhưng thành viên của X được thay đổi tự do, tác dụng thực tế có thể khác thời điểm duyệt. Phải lựa chọn một trong các cách:
+Pay special attention to indirect references. If a version only points to “product group X” while members of X can be freely modified, the effective behavior may differ from the time of approval. One of these approaches must be chosen:
 
-- Chụp danh sách hoặc ghim phiên bản của nhóm sản phẩm khi duyệt.
-- Cho phép nhóm động nhưng duyệt rõ quy tắc động, giới hạn tác động và kiểm soát quyền sửa nhóm.
+- Snapshot the member list or pin the version of the product group upon approval.
+- Allow dynamic groups, but explicitly approve the dynamic rule, impact limits, and permission controls over editing the group.
 
-Tương tự, nếu giá gốc lấy theo catalog hiện hành thì cần duyệt quy tắc tính trên giá hiện hành, không mô tả sai rằng mọi số tiền trong tương lai đã được đóng băng.
+Similarly, if the base price comes from the current catalog, approve the calculation rule over current prices rather than falsely claiming that all future monetary amounts are frozen.
 
-### 5.3. Chặn cuộc đua giữa sửa, thu hồi duyệt và kích hoạt
+### 5.3. Preventing races between edit, approval revocation, and activation
 
-Ví dụ có lỗi:
+Vulnerable example:
 
 ```text
-T1: Đọc version 7 đã được duyệt.
-T2: Sửa mức giảm thành 90% trên cùng bản ghi.
-T1: Đặt trạng thái ACTIVE theo kết quả kiểm tra cũ.
+T1: Reads version 7 as approved.
+T2: Modifies discount to 90% on the same record.
+T1: Sets state to ACTIVE based on the stale check result.
 ```
 
-Cách bảo vệ trong mô hình bài học:
+Protection in the lesson's model:
 
-1. Cấu hình của một phiên bản đã lưu là bất biến; sửa nội dung tạo phiên bản mới.
-2. Mọi lệnh sửa con trỏ cấu hình, duyệt, thu hồi duyệt, lên lịch và kích hoạt đều khóa cùng bản ghi gốc của chương trình trước khi quyết định.
-3. Sau khi lấy khóa, lệnh kích hoạt đọc lại phiên bản hiện tại và phê duyệt, rồi đối chiếu với phiên bản được yêu cầu.
-4. Nếu lệnh sửa thắng trước, kích hoạt bị từ chối vì phiên bản hoặc trạng thái đã đổi. Nếu kích hoạt thắng trước, lệnh sửa không được ghi đè cấu hình ACTIVE theo đường sửa bản nháp.
+1. Stored configuration of a version is immutable; editing content creates a new version.
+2. Every command that changes the config pointer, approves, revokes approval, schedules, or activates locks the same promotion root record before deciding.
+3. After acquiring the lock, the activation command reloads the current version and approval, then compares them against the requested version.
+4. If the edit command wins first, activation is rejected because the version or state changed. If activation wins first, the edit command must not overwrite the ACTIVE configuration via the draft-edit path.
 
-Nếu chỉ endpoint kích hoạt khóa bản ghi còn endpoint thu hồi duyệt đi đường khác, giao thức bảo vệ vẫn chưa hoàn chỉnh.
+If only the activation endpoint locks the record while the approval-revocation endpoint takes another path, the protection protocol remains incomplete.
 
-## 6. Quyền theo đối tượng và hợp đồng API
+## 6. Object-level authorization and API contract
 
-### 6.1. Kiểm tra cả hành động lẫn phạm vi
+### 6.1. Checking both action and scope
 
-Một nhân viên có vai trò marketing chưa chắc được phép kích hoạt mọi chiến dịch. Quyết định quyền cần xét:
+A staff member with a marketing role is not necessarily authorized to activate every campaign. Authorization decisions must check:
 
-- Danh tính đã xác thực và quyền hành động `PROMOTION_ACTIVATE`.
-- Tenant mà danh tính được phép thao tác trong phiên hiện tại.
-- Chương trình có thuộc tenant đó không.
-- Chi nhánh, thương hiệu, kênh hoặc vùng thị trường mà người đó được quản lý.
-- Giới hạn thẩm quyền theo mức giảm, ngân sách hoặc mức rủi ro nếu chính sách có quy định.
+- Authenticated identity and the `PROMOTION_ACTIVATE` action permission.
+- The tenant the identity is permitted to operate on in the current session.
+- Whether the promotion belongs to that tenant.
+- The branch, brand, channel, or market region the actor is authorized to manage.
+- Authority limits on discount rate, budget, or risk tier if defined by policy.
 
-Tenant context phải được server xác nhận từ quan hệ thành viên và chính sách truy cập. Một header `X-Tenant-Id` chỉ là lựa chọn tenant của client, không tự chứng minh quyền truy cập tenant đó.
+Tenant context must be verified by the server from membership relationships and access policies. An `X-Tenant-Id` header is only a client tenant selection, not proof of permission to access that tenant.
 
-Truy vấn đối tượng luôn bao gồm phạm vi tenant:
+Object queries must always include tenant scope:
 
 ```sql
 SELECT *
@@ -215,11 +215,11 @@ WHERE tenant_id = :authorized_tenant_id
 FOR UPDATE;
 ```
 
-ID khó đoán không thay thế việc phân quyền. Tùy chính sách chống lộ thông tin, đối tượng ngoài phạm vi có thể được trả về dưới dạng không tồn tại; hệ thống vẫn cần ghi nhận lý do từ chối trong log nội bộ phù hợp.
+Unpredictable IDs do not replace authorization. Depending on anti-enumeration policy, out-of-scope objects may be returned as non-existent; the system should still record the denial reason in appropriate internal logs.
 
-### 6.2. Dùng lệnh chuyên biệt, không nhận entity tùy ý
+### 6.2. Using dedicated commands, not accepting arbitrary entities
 
-Hợp đồng kích hoạt ngay có thể là:
+An immediate activation contract can be:
 
 ```http
 POST /admin/promotions/pr_42/activate
@@ -233,24 +233,24 @@ Content-Type: application/json
 }
 ```
 
-Hai trường `expected...` biểu thị phiên bản mà người gọi đang thao tác, không phải nguồn sự thật. Server đối chiếu chúng với dữ liệu hiện tại. Việc lên lịch nên có lệnh riêng để kiểm tra thời điểm và lưu lịch cho đúng phiên bản.
+The two `expected...` fields represent the version the caller believes they are operating on, not the source of truth. The server compares them against current data. Scheduling should have a separate command to validate the target time and persist the schedule for the exact version.
 
-DTO kích hoạt không có `discountPercent`, `approvedBy`, `tenantId`, `budgetRemaining`, `status` hoặc `force`. Server tự xác định các giá trị nghiệp vụ từ dữ liệu được quản lý. Nên từ chối trường ngoài hợp đồng thay vì âm thầm bind chúng vào entity.
+The activation DTO has no `discountPercent`, `approvedBy`, `tenantId`, `budgetRemaining`, `status`, or `force`. The server derives business values from managed data. Out-of-contract fields should be rejected rather than silently bound into the entity.
 
-Với giao diện quản trị dùng cookie phiên, cần bảo vệ CSRF cho lệnh thay đổi trạng thái. Kiểm soát này bổ sung cho quyền theo đối tượng và các bất biến nghiệp vụ.
+For admin interfaces using session cookies, CSRF protection is required on state-changing commands. This control complements object-level authorization and business invariants.
 
-### 6.3. Scheduler là một chủ thể có giới hạn
+### 6.3. The scheduler is a bounded principal
 
-Job chỉ cần mang khóa định danh, phiên bản cấu hình, mã lịch và dữ liệu truy vết cần thiết. Khi thực thi, scheduler dùng service identity có quyền và phạm vi xác định, tải lại đối tượng, kiểm tra lịch chưa bị hủy và chạy cùng domain service kích hoạt.
+A job only needs to carry identifying keys, the config version, schedule ID, and necessary tracing data. At execution time, the scheduler uses a service identity with defined permissions and scope, reloads the object, verifies the schedule has not been cancelled, and invokes the same activation domain service.
 
-Không nhận trường `approved=true` từ payload job làm bằng chứng duyệt. Một job cũ, job bị giao hai lần hoặc tài khoản hệ thống có phạm vi quá rộng đều có thể gây cùng loại lỗi như request từ người dùng.
+Do not accept `approved=true` from the job payload as proof of approval. A stale job, duplicate job delivery, or overly broad system account can cause the exact same class of vulnerabilities as a user request.
 
-## 7. Transaction phải bảo vệ toàn bộ quyết định
+## 7. Transactions must protect the entire decision
 
-### 7.1. Mẫu sai: kiểm tra trước, cập nhật sau
+### 7.1. Anti-pattern: check-then-act
 
 ```java
-// Ví dụ có lỗ hổng, không dùng làm mẫu triển khai.
+// Vulnerable example; do not use as an implementation pattern.
 Promotion p = repository.findById(id);
 if (p.isApproved()) {
     repository.markActive(id);
@@ -258,36 +258,36 @@ if (p.isApproved()) {
 }
 ```
 
-Luồng này bỏ sót tenant, quyền theo đối tượng, phiên bản được duyệt và hiệu lực thời gian. Giữa `findById` và `markActive`, dữ liệu có thể đã thay đổi. Nếu cập nhật thành công nhưng publish lỗi, trạng thái và hệ thống nhận sự kiện cũng lệch nhau.
+This flow omits tenant, object-level authorization, approved version, and time validity. Between `findById` and `markActive`, data may have changed. If the update succeeds but publishing fails, the state and event subscribers also diverge.
 
-### 7.2. Một ranh giới transaction phù hợp
+### 7.2. An appropriate transaction boundary
 
-Với dữ liệu kích hoạt cùng nằm trong một cơ sở dữ liệu, có thể dùng trình tự:
+When activation data resides in a single database, the following sequence can be used:
 
 ```text
-Xác thực request và xác định tenant được phép
-  → Bắt đầu transaction
-  → Chiếm khóa của yêu cầu idempotency
-  → Khóa promotion_root theo tenant + promotionId
-  → Kiểm tra quyền hiện tại trên đối tượng
-  → Nếu có kết quả retry hợp lệ, trả lại kết quả đã lưu
-  → Kiểm tra phiên bản, state machine và phê duyệt
-  → Khóa/kiểm tra tài nguyên dùng chung nếu có
-  → Lấy thời gian quyết định từ nguồn tin cậy
-  → Kiểm tra cửa sổ hiệu lực và cấu hình
-  → Ghi activation + đổi trạng thái có điều kiện
-  → Ghi audit + outbox + kết quả idempotency
+Authenticate request and determine authorized tenant
+  → Begin transaction
+  → Claim idempotency request key
+  → Lock promotion_root by tenant + promotionId
+  → Check current object-level authorization
+  → If a valid completed retry result exists, return the stored result
+  → Check version, state machine, and approval
+  → Lock/check shared resources if any
+  → Obtain decision time from trusted source
+  → Validate effective window and configuration
+  → Insert activation + conditionally update state
+  → Write audit + outbox + idempotency result
   → Commit
-  → Trả kết quả cho caller
+  → Return result to caller
 ```
 
-`SELECT ... FOR UPDATE` của PostgreSQL khóa những hàng được chọn để ngăn các thao tác cập nhật hoặc khóa xung đột cho tới khi transaction kết thúc. Nó không tự khóa mọi bản ghi liên quan hay một hàng chưa tồn tại. Vì vậy phải chỉ rõ hàng gốc và tài nguyên chung cần bảo vệ. Xem [PostgreSQL 18 — Explicit Locking](https://www.postgresql.org/docs/18/explicit-locking.html).
+PostgreSQL's `SELECT ... FOR UPDATE` locks selected rows to prevent conflicting updates or locks until the transaction ends. It does not automatically lock related records or rows that do not yet exist. Therefore, the root row and shared resources requiring protection must be explicitly locked. See [PostgreSQL 18 — Explicit Locking](https://www.postgresql.org/docs/18/explicit-locking.html).
 
-Các đường ghi phải tuân thủ cùng thứ tự khóa để giảm nguy cơ deadlock. Nếu có nhiều khóa cùng loại, sắp xếp khóa theo một thứ tự ổn định. Retry lỗi deadlock phải chạy lại toàn bộ transaction với số lần giới hạn, không lặp riêng câu lệnh cuối.
+Write paths must follow the same lock ordering to reduce deadlock risk. When acquiring multiple locks of the same kind, sort keys in a deterministic order. Retrying a deadlock error must rerun the entire transaction with a bounded retry count, not merely repeat the final statement.
 
-Không gọi dịch vụ gửi email, broker hay API bên ngoài trong lúc giữ khóa rồi kỳ vọng rollback cơ sở dữ liệu sẽ hoàn tác được các tác dụng đó.
+Do not call email services, message brokers, or external APIs while holding locks and expect a database rollback to undo those external effects.
 
-### 7.3. Cập nhật có điều kiện vẫn cần kiểm tra kết quả
+### 7.3. Conditional updates still require checking the row count
 
 ```sql
 UPDATE promotion_root
@@ -301,62 +301,62 @@ WHERE tenant_id = :tenant_id
   AND state IN ('APPROVED', 'SCHEDULED');
 ```
 
-Phải có đúng một hàng được cập nhật. Nếu bằng 0, dừng và rollback các thay đổi của lần thực thi mới; không tiếp tục tạo sự kiện như thể đã kích hoạt thành công.
+Exactly one row must be updated. If zero, stop and roll back changes from the new execution; do not proceed to emit events as if activation succeeded.
 
-Câu SQL này là lớp kiểm tra trạng thái và phiên bản. Nó không tự chứng minh phê duyệt còn hiệu lực hoặc người gọi có quyền. Những điều kiện đó phải được kiểm tra và bảo vệ trong cùng giao thức transaction.
+This SQL statement is a state and version guard layer. It does not by itself prove that approval is valid or that the caller is authorized. Those conditions must be checked and protected within the same transaction protocol.
 
-### 7.4. Quyền bị thu hồi trong lúc đang xử lý
+### 7.4. Permissions revoked mid-flight
 
-“Kiểm tra quyền hiện tại” cần có nghĩa vận hành rõ ràng. Nếu quyền được kiểm tra từ token sống dài hoặc cache cũ, người đã bị thu hồi quyền có thể còn thao tác được trong một khoảng thời gian.
+“Checking current permissions” needs an unambiguous operational meaning. If permissions are checked from long-lived tokens or stale caches, a user whose permissions were revoked may still operate for a window of time.
 
-Nếu yêu cầu thu hồi có hiệu lực nghiêm ngặt tại điểm quyết định, dữ liệu membership hoặc policy cần tham gia cùng cơ chế nhất quán: chẳng hạn khóa bản ghi quyền trong cơ sở dữ liệu và yêu cầu đường thu hồi quyền dùng khóa tương thích. Nếu hệ thống quyền là dịch vụ ngoài, cần định nghĩa thời hạn dữ liệu quyền, điểm quyết định và cơ chế phiên bản/hủy hiệu lực phù hợp; transaction cục bộ không tự giải quyết cuộc đua xuyên dịch vụ.
+If revocation must take strict effect at the decision point, membership or policy data must participate in the same consistency mechanism: for example, locking the permission record in the database and requiring the revocation path to use a compatible lock. If the authorization system is an external service, define data freshness bounds, decision points, and appropriate versioning/invalidation mechanisms; a local transaction cannot by itself resolve cross-service races.
 
-## 8. Idempotency và duy nhất theo nghiệp vụ là hai lớp bảo vệ
+## 8. Idempotency and business uniqueness are two defense layers
 
-### 8.1. Phân biệt retry với một ý định mới
+### 8.1. Distinguishing a retry from a new intent
 
-Một caller có thể không nhận được response dù transaction đã commit. Retry cùng idempotency key giúp server nhận diện đó là cùng một ý định.
+A caller may fail to receive a response even though the transaction committed. Retrying with the same idempotency key helps the server recognize it as the same intent.
 
-Khóa tra cứu nên bao gồm:
+The lookup key should include:
 
 ```text
 (tenantId, actorId, operation, idempotencyKey)
 ```
 
-`operation` ở đây là loại lệnh, ví dụ `PROMOTION_INITIAL_ACTIVATE`. Fingerprint do server tạo phải bao gồm method, đường dẫn chuẩn hóa hoặc ID đối tượng, tenant và các tham số ngữ nghĩa như hai trường phiên bản. Không đưa đồng hồ hiện tại vào fingerprint, vì retry sau vài giây vẫn là cùng request.
+`operation` here is the command type, such as `PROMOTION_INITIAL_ACTIVATE`. The server-generated fingerprint must include the method, canonical path or object ID, tenant, and semantic parameters such as the two version fields. Do not include the current wall-clock time in the fingerprint, since a retry seconds later is still the same request.
 
-| Tình huống | Cách xử lý |
+| Scenario | Handling |
 | --- | --- |
-| Cùng khóa, cùng fingerprint, đã thành công | Sau khi kiểm tra quyền đọc kết quả hiện tại, trả lại kết quả đã lưu |
-| Cùng khóa, khác fingerprint | Từ chối xung đột, không đổi dữ liệu nghiệp vụ |
-| Cùng khóa, request đầu chưa hoàn tất | Chờ có giới hạn hoặc trả trạng thái retry theo hợp đồng; không chạy song song tác dụng |
-| Khác khóa, cùng chương trình và phiên bản đã kích hoạt | Unique constraint nghiệp vụ ngăn tạo activation mới |
-| Khóa đã hết thời gian lưu | Vẫn phải kiểm tra trạng thái và khóa nghiệp vụ trước khi tạo tác dụng |
+| Same key, same fingerprint, already succeeded | After checking current read access, return the stored result |
+| Same key, different fingerprint | Reject as conflict; do not modify business data |
+| Same key, first request not yet finished | Wait with a bound or return retry status per contract; do not run side effects concurrently |
+| Different key, same promotion and already activated version | Business unique constraint prevents creating a new activation |
+| Key expired beyond retention window | Still must check state and business lock before creating side effects |
 
-Tài liệu [Stripe — Idempotent requests](https://docs.stripe.com/api/idempotent_requests) minh họa cách dùng khóa để gửi lại request và đối chiếu tham số. Phạm vi khóa, cách lưu lỗi và thời gian lưu trong bài này là hợp đồng của dịch vụ khuyến mãi, không mặc định giống Stripe.
+[Stripe — Idempotent requests](https://docs.stripe.com/api/idempotent_requests) illustrates using keys to replay requests and compare parameters. Key scope, error persistence, and retention duration in this lesson are contracts of the promotion service, not assumed to match Stripe.
 
-### 8.2. Một cách lưu kết quả nguyên tử
+### 8.2. An atomic result-persistence pattern
 
-Có thể dùng bảng `command_result` với unique key theo phạm vi trên. Trong cùng transaction nghiệp vụ:
+A `command_result` table with a unique key on the scope above can be used. Within the same business transaction:
 
-1. Thử insert một hàng cho key bằng `INSERT ... ON CONFLICT DO NOTHING` và ghi nhớ mình có insert được hay không.
-2. Với request trùng, đọc hàng đã tồn tại và khóa hàng đó; đối chiếu fingerprint.
-3. Với request mới, thực hiện kích hoạt và điền response thành công trước commit.
-4. Nếu thực thi lỗi, rollback cả hàng key mới và dữ liệu nghiệp vụ.
+1. Attempt to insert a row for the key via `INSERT ... ON CONFLICT DO NOTHING` and track whether the insert succeeded.
+2. For duplicate requests, read and lock the existing row; verify the fingerprint.
+3. For new requests, execute activation and populate the success response before committing.
+4. If execution fails, roll back both the new key row and business data.
 
-Trong mô hình chỉ commit kết quả thành công này, hàng key mới chưa hoàn chỉnh không được commit riêng. Request trùng phải có timeout chờ khóa, và sau khi request trước rollback thì thực hiện lại bước chiếm key. Không được đọc một kết quả chưa hoàn chỉnh rồi trả thành công.
+In this commit-only-success-result model, an incomplete new key row is never committed separately. Duplicate requests must have a lock-wait timeout, and if the prior request rolls back, re-attempt claiming the key. Never read an incomplete result and return success.
 
-Không nên bắt lỗi unique violation rồi tiếp tục chạy SQL trên một PostgreSQL transaction đã bị lỗi. Dùng `ON CONFLICT`, savepoint phù hợp hoặc mở lại transaction theo thiết kế đã chọn.
+Do not catch a unique violation and continue executing SQL within a failed PostgreSQL transaction. Use `ON CONFLICT`, an appropriate savepoint, or open a fresh transaction depending on the chosen design.
 
-Việc phát lại kết quả diễn ra trước kiểm tra `expectedRevision` cho một lệnh mới: lần kích hoạt đầu đã tăng revision, nhưng retry đúng ý định vẫn cần nhận lại kết quả thành công. Tuy nhiên, xác thực và quyền hiện tại trên đối tượng phải được kiểm tra trước khi phát lại dữ liệu cho caller.
+Result replay happens before checking `expectedRevision` for a new command: the first activation already incremented the revision, yet a valid retry of the same intent must still receive the success result. However, authentication and current authorization on the object must be checked before replaying data to the caller.
 
-### 8.3. Khóa nghiệp vụ tồn tại độc lập với idempotency key
+### 8.3. Business locks exist independently of idempotency keys
 
-Ví dụ các ràng buộc cho bảng kích hoạt ban đầu:
+Example constraints for the initial activation table:
 
 ```sql
--- Giả định promotion_version có khóa duy nhất
--- (tenant_id, promotion_id, config_version) và nội dung bất biến.
+-- Assumes promotion_version has a unique key
+-- (tenant_id, promotion_id, config_version) and immutable content.
 CREATE TABLE promotion_activation (
     activation_id UUID PRIMARY KEY,
     tenant_id UUID NOT NULL,
@@ -374,15 +374,15 @@ CREATE TABLE promotion_activation (
 );
 ```
 
-Khóa ngoại chứa tenant giúp ngăn liên kết activation của tenant này với phiên bản của tenant khác. Unique constraint giữ bất biến một lần kích hoạt ban đầu kể cả khi caller dùng key khác hoặc bản ghi idempotency đã được dọn.
+Including tenant in the foreign key prevents linking one tenant's activation to another tenant's version. The unique constraint preserves the single-initial-activation invariant even when callers use different keys or idempotency records have been purged.
 
-Đây chỉ là phần schema minh họa cho activation. Các bảng cấu hình, phê duyệt, command result, audit và outbox cần định nghĩa riêng trước khi chạy ví dụ trên.
+This is only the illustrative schema portion for activation. Tables for configuration, approvals, command results, audit, and outbox must be defined separately before running the example above.
 
-Các giới hạn nội tại như `starts_at < ends_at`, số tiền không âm hoặc mức phần trăm trong miền cho phép có thể có thêm `CHECK` và `NOT NULL`. Quy tắc tổng ngân sách của nhiều hàng hoặc quyền của actor không nên được mô tả như một `CHECK` đơn giản. Xem phạm vi của các ràng buộc trong [PostgreSQL 18 — Constraints](https://www.postgresql.org/docs/18/ddl-constraints.html).
+Intrinsic constraints such as `starts_at < ends_at`, non-negative amounts, or percentage bounds can use `CHECK` and `NOT NULL`. Multi-row total budget rules or actor permissions should not be modeled as a simple `CHECK`. See constraint scopes in [PostgreSQL 18 — Constraints](https://www.postgresql.org/docs/18/ddl-constraints.html).
 
-## 9. Mã giả Java cho application service
+## 9. Java pseudocode for the application service
 
-Ví dụ sau là **mã giả định hướng thiết kế**, không phải lớp Java có thể biên dịch độc lập. Các helper về transaction, khóa, quyền và idempotency phải được triển khai theo hợp đồng đã giải thích. `tx.required` chỉ trả kết quả cho caller sau khi commit thành công.
+The following example is **design-oriented pseudocode**, not a standalone compilable Java class. Helpers for transactions, locking, authorization, and idempotency must be implemented according to the explained contracts. `tx.required` returns the result to the caller only after a successful commit.
 
 ```java
 ActivationResult activate(Principal actor,
@@ -407,7 +407,7 @@ ActivationResult activate(Principal actor,
 
         authorization.requireActivateNow(actor, tenant, root);
 
-        // Helper chỉ phát lại nếu fingerprint khớp; không tạo tác dụng mới.
+        // Helper replays only if fingerprint matches; creates no new side effects.
         if (slot.hasCompletedResult()) {
             return slot.savedActivationResult();
         }
@@ -422,7 +422,7 @@ ActivationResult activate(Principal actor,
         approval.requireValidFor(version);
         approvalPolicy.requireSeparationOfDuties(version, approval);
 
-        // Mọi lệnh tranh chấp cùng giới hạn phải theo cùng giao thức khóa.
+        // All commands contending for the same limits must follow the same locking protocol.
         SharedLimits limits = sharedLimits.lockFor(version);
         configurationPolicy.validate(version);
 
@@ -435,7 +435,7 @@ ActivationResult activate(Principal actor,
         limits.recordActivationIfRequired(activation, version);
 
         long newRevision = promotions.markActiveConditionally(
-            root, command, activation, decisionTime); // yêu cầu đúng 1 hàng
+            root, command, activation, decisionTime); // requires exactly 1 row
 
         audit.appendActivation(actor, root, version, approval,
                                activation, newRevision, decisionTime);
@@ -449,169 +449,169 @@ ActivationResult activate(Principal actor,
 }
 ```
 
-Các điểm cần giữ khi hiện thực:
+Key points to uphold during implementation:
 
-- `claimOrLoadForUpdate` đối chiếu fingerprint cả khi đã có kết quả và khi đang tranh chấp key.
-- `requireActivateNow` kiểm tra quyền của actor trên đối tượng đã tải theo tenant, không chỉ một annotation vai trò ở controller.
-- Phê duyệt chỉ được sửa hoặc thu hồi qua đường ghi khóa cùng `promotion_root`; phiên bản cấu hình đã lưu không bị sửa tại chỗ.
-- `insertInitial`, cập nhật giới hạn, đổi trạng thái, audit, outbox và kết quả request dùng cùng connection/transaction.
-- Nếu phát sinh lỗi sau khi insert activation, toàn bộ transaction phải rollback. Lỗi commit cũng không được trả response thành công.
-- Không gửi sự kiện hoặc email trực tiếp trong các helper của transaction.
+- `claimOrLoadForUpdate` verifies the fingerprint both when a result already exists and when contending on the key.
+- `requireActivateNow` checks the actor's permission on the tenant-loaded object, not merely a role annotation on the controller.
+- Approvals may only be modified or revoked via write paths that lock the same `promotion_root`; saved configuration versions are never mutated in place.
+- `insertInitial`, limit updates, state transition, audit, outbox, and request result share the same connection/transaction.
+- If an error occurs after inserting the activation, the entire transaction must roll back. A commit failure must also never return a success response.
+- Never send events or emails directly inside transaction helpers.
 
-Nếu dùng Spring, cần bảo đảm cơ chế transaction thực sự có hiệu lực ở điểm gọi và các ngoại lệ liên quan gây rollback theo cấu hình. Việc đặt tên phương thức hoặc thêm annotation không thay thế kiểm chứng ranh giới transaction của ứng dụng.
+If using Spring, ensure the transaction mechanism is actually active at the call site and relevant exceptions trigger rollback as configured. Method naming or adding annotations does not substitute for verifying application transaction boundaries.
 
-## 10. Thời gian, lịch chạy và giới hạn dùng chung
+## 10. Time, schedules, and shared limits
 
-### 10.1. Chốt cửa sổ thời gian theo khoảng nửa mở
+### 10.1. Defining the time window as a half-open interval
 
-Dùng quy ước:
+Use the convention:
 
 ```text
 startsAt <= decisionTime < endsAt
 ```
 
-Thời điểm bằng `startsAt` được phép, bằng `endsAt` thì không. Lưu các thời điểm dưới dạng instant; múi giờ kinh doanh được dùng khi nhập, diễn giải và hiển thị lịch. Không lấy giờ từ máy người dùng làm căn cứ cấp quyền kích hoạt.
+The instant equal to `startsAt` is allowed; `endsAt` is not. Store timestamps as instants; business timezones are used when entering, interpreting, and displaying schedules. Never use the user's device clock to grant activation permission.
 
-Lấy `decisionTime` sau khi đã lấy các khóa có thể phải chờ, sát bước cập nhật quyết định. Trong PostgreSQL, `CURRENT_TIMESTAMP`/`now()` biểu thị thời điểm bắt đầu transaction, còn `clock_timestamp()` phản ánh thời gian thực tại lúc gọi. Transaction chờ khóa lâu có thể cần loại thứ hai cho quyết định hiệu lực. Xem [PostgreSQL 18 — Current Date/Time](https://www.postgresql.org/docs/18/functions-datetime.html#FUNCTIONS-DATETIME-CURRENT).
+Obtain `decisionTime` after acquiring locks that may wait, right before updating the decision. In PostgreSQL, `CURRENT_TIMESTAMP`/`now()` reflects the transaction start time, whereas `clock_timestamp()` reflects real wall-clock time at invocation. Transactions that wait long on locks may need the latter for validity decisions. See [PostgreSQL 18 — Current Date/Time](https://www.postgresql.org/docs/18/functions-datetime.html#FUNCTIONS-DATETIME-CURRENT).
 
-Phải quy định điểm quyết định: ví dụ kiểm tra hiệu lực ngay trước cập nhật trạng thái. Không tuyên bố rằng kiểm tra thời gian ở đầu transaction bảo đảm commit xảy ra trước `endsAt`. Luồng áp dụng giảm giá vẫn phải kiểm tra lại cửa sổ hiệu lực khi quyết định giá.
+Specify the decision point: for example, checking validity immediately prior to state update. Do not claim that checking time at the start of a transaction guarantees commit happens before `endsAt`. The discount application flow must still re-validate the effective window at pricing time.
 
-### 10.2. Scheduler chậm hoặc phát lại
+### 10.2. Delayed or replayed schedulers
 
-Nếu job tới muộn và `decisionTime >= endsAt`, hệ thống không kích hoạt, dù lịch ban đầu hợp lệ. Nếu job tới sớm, chờ hoặc lên lịch lại theo hợp đồng. Nếu chương trình đã bị hủy, thay phiên bản hoặc thu hồi duyệt, job cũ phải bị từ chối.
+If a job arrives late and `decisionTime >= endsAt`, the system does not activate, even if the original schedule was valid. If a job arrives early, wait or reschedule per contract. If the program was cancelled, replaced by a new version, or had approval revoked, the stale job must be rejected.
 
-Job có thể dùng key ổn định theo `scheduleId` để retry. Ràng buộc duy nhất của activation vẫn cần tồn tại vì lịch có thể bị giao qua nhiều job hoặc nhiều key khác nhau.
+Jobs may use a stable key derived from `scheduleId` for retries. The activation unique constraint is still necessary because a schedule might be dispatched across multiple jobs or different keys.
 
-### 10.3. Khóa một chương trình không bảo vệ giới hạn liên chương trình
+### 10.3. Locking one promotion does not protect cross-promotion limits
 
-Giả sử một kênh chỉ được chạy một chương trình độc quyền tại một thời điểm. Hai transaction khóa hai chương trình khác nhau, cùng đếm thấy chưa có chương trình ACTIVE, rồi cùng kích hoạt. Khóa trên từng chương trình không ngăn được tình huống này.
+Suppose a channel may run only one exclusive promotion at a time. Two transactions lock two different promotions, both count zero ACTIVE promotions, and both activate. Per-promotion locking cannot prevent this race.
 
-Có thể khóa một hàng điều phối dùng chung theo `(tenant, channel, exclusiveGroup)`, rồi kiểm tra và cập nhật quyền sử dụng trong cùng transaction. Mọi đường cấp hoặc giải phóng quyền đó phải tuân thủ cùng giao thức. Nếu cần đặt trước các khoảng thời gian, phải kiểm soát sự giao nhau của khoảng, không chỉ đếm trạng thái hiện tại.
+A shared coordination row keyed by `(tenant, channel, exclusiveGroup)` can be locked, checked, and updated within the same transaction. Every path that grants or releases that right must follow the same protocol. If future time intervals must be reserved, check interval overlaps rather than merely counting current active states.
 
-Tương tự với ngân sách: cần xác định kích hoạt có giữ trước ngân sách hay chỉ bật một trần tiêu thụ. Nếu giữ trước, ghi reservation nguyên tử và không tạo reservation thứ hai khi retry. Nếu không giữ trước, không mô tả bước kích hoạt là đã bảo đảm mọi lượt giảm giá tương lai đều còn tiền; luồng redemption phải kiểm soát tiêu thụ ngân sách riêng.
+The same applies to budgets: determine whether activation pre-reserves budget or merely enables a consumption cap. If pre-reserving, record the reservation atomically and do not create a second reservation on retry. If not pre-reserving, do not describe activation as guaranteeing funds remain for all future discounts; the redemption flow must control budget consumption separately.
 
-## 11. Ghi sự kiện và bảo vệ hệ thống sau kích hoạt
+## 11. Event publishing and post-activation protection
 
-### 11.1. Outbox tránh khoảng trống giữa commit và publish
+### 11.1. Outbox avoids gaps between commit and publish
 
-Trong thiết kế của bài, một transaction ghi đồng thời:
+In this lesson's design, a single transaction atomically writes:
 
 ```text
 promotion_root → ACTIVE
-promotion_activation → activation mới
-audit → quyết định kích hoạt
+promotion_activation → new activation
+audit → activation decision
 outbox → PromotionActivated
-command_result → response thành công
+command_result → success response
 ```
 
-Worker outbox phát sự kiện sau commit. Nếu phát thành công nhưng chưa đánh dấu đã gửi rồi bị dừng, sự kiện có thể được phát lại. Vì vậy consumer cần deduplicate theo `eventId`, và việc ghi dấu đã xử lý phải gắn nguyên tử với thay đổi cục bộ mà consumer tạo ra.
+An outbox worker publishes events after commit. If publishing succeeds but the worker stops before marking the entry sent, the event may be redelivered. Consumers therefore must deduplicate by `eventId`, and recording processed status must be atomic with the local state changes the consumer makes.
 
-Nếu consumer gọi một dịch vụ ngoài, cần idempotency hoặc cơ chế đối soát tương ứng ở phía tác dụng ngoài. Một bảng “đã xử lý” cục bộ không tự bảo đảm email hoặc API ngoài chỉ được gọi đúng một lần.
+If a consumer calls an external service, idempotency or corresponding reconciliation on the external side effect is required. A local “processed” table does not by itself guarantee an email or external API is invoked only once.
 
-Payload hữu ích gồm `eventId`, `tenantId`, `promotionId`, `configVersion`, `activationId`, `stateRevision` và thời điểm quyết định. Không đưa dữ liệu cá nhân không cần thiết hoặc coi event là một quyết định phân quyền cho mọi lệnh tiếp theo.
+Useful payload fields include `eventId`, `tenantId`, `promotionId`, `configVersion`, `activationId`, `stateRevision`, and decision timestamp. Omit unnecessary personal data and do not treat an event as an authorization decision for subsequent commands.
 
-### 11.2. Chặn sự kiện cũ làm sống lại chương trình
+### 11.2. Preventing stale events from reviving a program
 
-Ví dụ thứ tự thực tế là:
+Suppose the actual sequence is:
 
 ```text
 revision 13: ACTIVE
 revision 14: SUSPENDED
 ```
 
-Nếu consumer nhận revision 14 trước rồi nhận lại revision 13, nó không được ghi đè cache thành ACTIVE. Consumer cần kiểm tra revision và xử lý bản tin trùng, bản tin cũ hoặc khoảng trống theo giao thức đã chọn. Khi thiếu trạng thái cần thiết, tải lại trạng thái có thẩm quyền thay vì đoán từ một event.
+If a consumer receives revision 14 first and later receives revision 13, it must not overwrite the cache back to ACTIVE. Consumers must inspect revisions and handle duplicates, stale messages, or gaps according to the chosen protocol. When required state is missing, reload authoritative state rather than guessing from a single event.
 
-Ngay cả khi job chuyển EXPIRED bị chậm, bộ máy tính giá phải từ chối khi thời gian đã hết. Trạng thái lưu sẵn và cache chỉ là một phần dữ liệu ra quyết định.
+Even if a job transitioning to EXPIRED is delayed, the pricing engine must reject requests once time has expired. Persisted state and caches are only part of the decision data.
 
-### 11.3. Activation không thay thế kiểm tra tại redemption
+### 11.3. Activation does not replace checks at redemption
 
-Khi tính giảm giá cho một đơn hàng, hệ thống vẫn cần kiểm tra chương trình đang có hiệu lực, phiên bản áp dụng, khách hàng, sản phẩm, giá trị đơn, trần giảm, ngân sách và quy tắc cộng dồn. Số tiền giảm do server tính; không tin `finalPrice` hoặc `discountAmount` do client cung cấp.
+When calculating discounts for an order, the system must still verify that the program is currently effective, the applicable version, customer, products, order value, discount cap, budget, and stacking rules. Discount amounts are calculated server-side; never trust client-supplied `finalPrice` or `discountAmount`.
 
-Khi tạm dừng khẩn cấp, phải xác định tác động tới các đơn đang giữ chỗ hoặc đã chốt giá. Hệ thống cần chính sách cho dữ liệu cache cũ và nguồn kiểm tra có thẩm quyền tại điểm cam kết ưu đãi. Chỉ ghi SUSPENDED ở màn hình quản trị không bảo đảm mọi nơi đã dừng áp dụng ngay.
+During an emergency suspension, define the impact on in-flight reservations or already-locked prices. The system needs a policy for stale cache data and an authoritative check source at the offer commitment point. Merely writing SUSPENDED in the admin UI does not guarantee every downstream component stops applying immediately.
 
-## 12. Hợp đồng lỗi và phản hồi retry
+## 12. Error contracts and retry responses
 
-Một quy ước có thể sử dụng:
+A convention that can be used:
 
-| Trường hợp | HTTP minh họa | Mã nghiệp vụ |
+| Case | Illustrative HTTP | Business code |
 | --- | --- | --- |
-| Chưa xác thực | 401 | `AUTHENTICATION_REQUIRED` |
-| Không có quyền trên đối tượng | 403 hoặc 404 theo chính sách che giấu tồn tại | `PROMOTION_ACCESS_DENIED` hoặc `NOT_FOUND` |
-| Sai trạng thái hoặc phiên bản | 409 | `INVALID_ACTIVATION_STATE`, `STALE_PROMOTION_VERSION` |
-| Cùng key nhưng khác request | 409 | `IDEMPOTENCY_KEY_REUSED` |
-| Ngoài cửa sổ kích hoạt hoặc cấu hình vi phạm chính sách | 422 | `ACTIVATION_WINDOW_INVALID`, `PROMOTION_POLICY_REJECTED` |
-| Đã được kích hoạt bởi một ý định khác | 409 | `PROMOTION_ALREADY_ACTIVATED` |
-| Transaction rollback do tranh chấp tạm thời | 503 theo hợp đồng retry của dịch vụ | `ACTIVATION_RETRY_REQUIRED` |
+| Unauthenticated | 401 | `AUTHENTICATION_REQUIRED` |
+| Unauthorized on object | 403 or 404 per existence-hiding policy | `PROMOTION_ACCESS_DENIED` or `NOT_FOUND` |
+| Invalid state or version | 409 | `INVALID_ACTIVATION_STATE`, `STALE_PROMOTION_VERSION` |
+| Same key, different request | 409 | `IDEMPOTENCY_KEY_REUSED` |
+| Outside activation window or policy violation | 422 | `ACTIVATION_WINDOW_INVALID`, `PROMOTION_POLICY_REJECTED` |
+| Already activated by another intent | 409 | `PROMOTION_ALREADY_ACTIVATED` |
+| Transaction rolled back due to transient contention | 503 per service retry contract | `ACTIVATION_RETRY_REQUIRED` |
 
-Các mã HTTP trên là lựa chọn thiết kế, cần nhất quán trong API. Không trả stack trace, dữ liệu tenant khác hoặc nội dung phê duyệt cho người không có quyền.
+These HTTP codes are design choices and must be consistent across the API. Never return stack traces, other tenants' data, or approval details to unauthorized callers.
 
-Retry đúng key có thể nhận response thành công ban đầu dù trạng thái hiện tại đã là SUSPENDED. Response đó phải thể hiện kết quả của lệnh đã hoàn tất, chẳng hạn `activationId`, `configVersion`, `activatedAt` và `revisionAtActivation`; muốn biết trạng thái hiện tại, caller dùng API đọc trạng thái. Không diễn giải response replay là một lần mở lại chương trình.
+Retrying with the exact key may receive the original success response even if the current state is now SUSPENDED. That response must reflect the completed command outcome, such as `activationId`, `configVersion`, `activatedAt`, and `revisionAtActivation`; to inspect current state, callers use a read-state API. Never interpret a replayed response as reopening the promotion.
 
-## 13. Kiểm thử các tình huống tấn công logic
+## 13. Testing logic attack scenarios
 
-Các tình huống sau là kế hoạch kiểm thử cho phần hiện thực. Chúng không phải tuyên bố rằng mã giả trong bài đã được chạy hoặc đã vượt qua kiểm thử.
+The following scenarios are a test plan for implementation. They are not a claim that the pseudocode in this lesson has been executed or passed tests.
 
-| Tình huống | Chuẩn bị hoặc thao tác | Kết quả cần quan sát |
+| Scenario | Setup or action | Expected observation |
 | --- | --- | --- |
-| Bỏ qua bước duyệt | Gọi activate ở DRAFT và PENDING_APPROVAL | Bị từ chối; không có activation, reservation hay sự kiện kích hoạt |
-| Giả tham số nội bộ | Thêm `approved=true`, `status=ACTIVE`, `force=true` | Không vượt được hợp đồng và kiểm tra server |
-| Truy cập khác tenant | Dùng actor tenant A với promotion của B | Không kích hoạt và không lộ dữ liệu của B |
-| Sai phạm vi cùng tenant | Actor chỉ được quản lý kênh web, yêu cầu cho kênh khác | Bị từ chối theo quyền đối tượng |
-| Duyệt sai phiên bản | Version 7 đã duyệt, version 8 là bản nháp | Version 8 không được hưởng phê duyệt của version 7 |
-| Vi phạm tách nhiệm vụ | Người tạo tự duyệt khi chính sách cấm | Không tạo được trạng thái đủ điều kiện kích hoạt |
-| Thu hồi phê duyệt | Thu hồi trước khi activate lấy được quyền quyết định | Không kích hoạt theo quyết định đã mất hiệu lực |
-| Sửa cấu hình đồng thời | Chặn hai transaction tại điểm khóa, cho sửa và activate tranh chấp | Kết quả theo một thứ tự hợp lệ; không chạy cấu hình chưa duyệt |
-| Retry sau mất response | Commit lần đầu rồi mô phỏng mất kết nối; gửi lại cùng key | Cùng activationId, không tăng số bản ghi nghiệp vụ |
-| Cùng key, khác payload | Đổi `expectedConfigVersion` hoặc đối tượng đích | Xung đột key, không tạo tác dụng mới |
-| Hai request cùng key | Dùng barrier cho hai transaction cùng tới bước chiếm key | Một lần thực thi; request sau nhận kết quả hoặc phản hồi chờ theo hợp đồng |
-| Hai key khác nhau | Hai request cùng chương trình và version | Chỉ một activation ban đầu và một tác dụng cấp hạn mức |
-| Sát biên thời gian | Kiểm tra ngay trước start, đúng start, ngay trước end và đúng end | Đúng quy ước `start <= t < end` |
-| Chờ khóa vượt thời hạn | Request tới trước end nhưng lấy được khóa sau end | Không dùng đồng hồ cũ để cho phép kích hoạt |
-| Job cũ hoặc bị giao lặp | Hủy lịch/thay version rồi giao lại job | Không kích hoạt sai phiên bản, không lặp tác dụng |
-| Tranh chấp giới hạn chung | Hai chương trình cùng xin suất độc quyền hoặc reservation cuối | Không vượt hạn mức đã định nghĩa |
-| Lỗi giữa transaction | Gây lỗi sau ghi activation hoặc trước ghi outbox | Không còn trạng thái thành công từng phần |
-| Consumer nhận trùng hoặc đảo thứ tự | Phát lại ACTIVE sau SUSPENDED có revision cao hơn | Không nhân đôi tác dụng, không làm sống lại chương trình |
-| Quyền bị thu hồi | Thu hồi membership/quyền theo điểm quyết định đã định nghĩa | Đúng hợp đồng hiệu lực thu hồi, kể cả request replay |
-| Dọn idempotency record | Xóa key hết hạn theo chính sách rồi gửi ý định tương tự | Ràng buộc nghiệp vụ vẫn ngăn activation thứ hai |
+| Bypass approval | Call activate in DRAFT and PENDING_APPROVAL | Rejected; no activation, reservation, or activation event |
+| Forge internal parameters | Add `approved=true`, `status=ACTIVE`, `force=true` | Fails contract validation and server checks |
+| Cross-tenant access | Use tenant A actor with tenant B promotion | Not activated and no tenant B data leaked |
+| Out-of-scope within same tenant | Actor only manages web channel, requests another channel | Rejected by object-level authorization |
+| Wrong version approval | Version 7 approved, version 8 is draft | Version 8 does not inherit version 7 approval |
+| Separation-of-duties violation | Creator self-approves when policy forbids it | Cannot reach an activatable state |
+| Approval revocation | Revoke before activate obtains decision authority | Does not activate on invalidated decision |
+| Concurrent configuration edit | Block two transactions at lock point, contend edit and activate | Outcome follows valid ordering; unapproved config never runs |
+| Retry after lost response | Commit first call then simulate disconnect; resend same key | Same activationId, no extra business records |
+| Same key, different payload | Change `expectedConfigVersion` or target object | Key conflict, no new side effects |
+| Two requests with same key | Use barrier for two transactions reaching key claim together | Single execution; second receives result or wait response per contract |
+| Two different keys | Two requests for same promotion and version | Only one initial activation and one quota grant effect |
+| Time boundary edges | Test just before start, at start, just before end, and at end | Matches `start <= t < end` convention |
+| Lock wait exceeds window | Request arrives before end but acquires lock after end | Does not use stale clock to allow activation |
+| Stale or redelivered job | Cancel schedule/change version then re-deliver job | Does not activate wrong version or duplicate effects |
+| Shared limit contention | Two promotions contend for last exclusive slot or reservation | Does not exceed defined limit |
+| Mid-transaction failure | Inject failure after activation insert or before outbox write | No partial success state remains |
+| Duplicate or out-of-order consumer | Replay ACTIVE after SUSPENDED with higher revision | No duplicate effects, does not revive program |
+| Revoked permission | Revoke membership/permission per defined decision point | Matches revocation effectiveness contract, including request replay |
+| Idempotency record cleanup | Purge expired key per policy then send similar intent | Business constraint still prevents second activation |
 
-Với bài kiểm thử đồng thời, dùng hai connection hoặc transaction độc lập và barrier/latch để điều khiển thứ tự. Không dựa vào `sleep` ngẫu nhiên rồi kết luận không có race condition.
+For concurrency tests, use two independent connections or transactions and barriers/latches to control ordering. Do not rely on random `sleep` calls and conclude there is no race condition.
 
-Không chỉ kiểm tra status code. Sau mỗi tình huống cần kiểm tra trạng thái gốc, phiên bản đang chạy, số activation, reservation, audit thành công, outbox và kết quả idempotency. Log từ chối có thể tồn tại dù transaction nghiệp vụ rollback; cần phân biệt log đó với audit xác nhận kích hoạt thành công.
+Do not check status codes alone. After each scenario, verify root state, running version, activation count, reservations, success audit, outbox, and idempotency results. Denial logs may exist even when the business transaction rolls back; distinguish them from audits confirming successful activation.
 
-Một thuộc tính hữu ích để kiểm tra theo nhiều chuỗi thao tác:
+A useful property to assert across multiple operation sequences:
 
 ```text
-Với mọi tenant, promotion và configVersion:
-    số bản ghi initial activation <= 1
+For every tenant, promotion, and configVersion:
+    initial activation record count <= 1
 
-Với mọi initial activation đã commit:
-    có quyết định duyệt hợp lệ cho đúng version tại điểm quyết định
-    có audit thành công tương ứng
-    có outbox event tương ứng
-    không vượt giới hạn chung theo chính sách đã chọn
+For every committed initial activation:
+    a valid approval decision exists for the exact version at decision time
+    a corresponding success audit exists
+    a corresponding outbox event exists
+    shared limits are not exceeded under chosen policy
 ```
 
-Khi dùng đồng hồ giả cho kiểm thử, phải bảo đảm nguồn thời gian trong application và cơ sở dữ liệu cùng chịu sự điều khiển theo thiết kế kiểm thử, hoặc thiết kế test tích hợp dựa trên một nguồn thời gian có thể quan sát được.
+When using a mock clock in tests, ensure application and database time sources are jointly controlled per test design, or design integration tests against a single observable time source.
 
-## 14. Audit và khả năng xử lý sự cố
+## 14. Audit and incident response
 
-Một audit kích hoạt thành công nên đủ dữ liệu để trả lời ai đã đưa cấu hình nào vào vận hành và dựa trên quyết định duyệt nào:
+A successful activation audit should contain enough data to answer who put which configuration into operation and under which approval decision:
 
-- Actor hoặc service identity, tenant và chương trình.
-- Phiên bản cấu hình, tham chiếu quyết định duyệt và phiên bản chính sách liên quan.
-- Trạng thái trước/sau, revision, activationId và thời điểm quyết định.
-- Correlation ID của request/job; tham chiếu idempotency đã được xử lý theo chính sách log.
+- Actor or service identity, tenant, and promotion.
+- Configuration version, approval decision reference, and relevant policy version.
+- Before/after state, revision, activationId, and decision timestamp.
+- Request/job correlation ID; idempotency reference handled per logging policy.
 
-Audit cần được hạn chế quyền sửa/xóa và có chính sách lưu phù hợp. Không ghi access token, session cookie hay toàn bộ payload nhạy cảm vào log.
+Audit records must restrict modification/deletion and have appropriate retention policies. Never log access tokens, session cookies, or full sensitive payloads.
 
-Các tín hiệu đáng theo dõi gồm nhiều lần activate từ DRAFT, sai tenant, dùng lại key với payload khác, xung đột phiên bản tăng đột biến, job kích hoạt ngoài lịch, thay đổi cấu hình ngay trước lúc chạy và độ trễ outbox/cache quá ngưỡng vận hành.
+Signals worth monitoring include repeated activations from DRAFT, wrong tenant attempts, key reuse with different payloads, spikes in version conflicts, out-of-schedule job activations, config changes immediately prior to launch, and outbox/cache lag exceeding operational thresholds.
 
-Khi có sự cố, tạm dừng chương trình là một chuyển trạng thái cần quyền, audit và phát tán trạng thái tương tự các lệnh khác. Tiến trình điều tra phải phân biệt lần kích hoạt đã commit, request chỉ bị retry và sự kiện chỉ bị phát lại để tránh xử lý nhầm thành nhiều chiến dịch độc lập.
+During an incident, suspending a program is a state transition requiring authorization, audit, and state propagation just like other commands. Investigation workflows must distinguish committed activations, retried requests, and replayed events to avoid misinterpreting them as multiple independent campaigns.
 
-## 15. Các điểm cần ghi nhớ khi thiết kế
+## 15. Design takeaways
 
-Kích hoạt an toàn là quyết định cho phép **đúng chủ thể** đưa **đúng phiên bản đã duyệt** vào vận hành **đúng thời điểm**, trong một quá trình bảo toàn các giới hạn đã công bố.
+Safe activation is the decision allowing **the right principal** to put **the right approved version** into operation **at the right time**, within a process that preserves declared limits.
 
-Một thiết kế hoàn chỉnh cần nối các lớp bảo vệ với nhau: state machine xác định chuyển trạng thái hợp lệ; quyền theo đối tượng giới hạn người thao tác; phiên bản bất biến giữ nguyên nội dung phê duyệt; transaction và ràng buộc dữ liệu xử lý tranh chấp; idempotency xử lý retry; outbox và revision giữ các hệ thống phụ đi theo lịch sử đã commit.
+A complete design connects defense layers together: a state machine defines valid transitions; object-level authorization restricts actors; immutable versions preserve approved content; transactions and database constraints handle contention; idempotency handles retries; and outbox plus revisions keep downstream systems aligned with committed history.
 
-Cuối cùng, activation chỉ mở khả năng sử dụng khuyến mãi. Quyết định cấp tiền giảm cho từng đơn hàng vẫn cần kiểm tra điều kiện, thời gian và hạn mức tại luồng áp dụng ưu đãi.
+Finally, activation only enables a promotion for use. Granting discounts on individual orders still requires checking eligibility, time windows, and quotas in the offer application flow.

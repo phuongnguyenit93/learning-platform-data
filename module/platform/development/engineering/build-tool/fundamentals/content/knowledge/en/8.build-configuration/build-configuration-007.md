@@ -1,19 +1,19 @@
-# Đường dẫn tương đối, đường dẫn tuyệt đối và khả năng di chuyển dự án
+# Relative Paths, Absolute Paths, and Project Portability
 
-Build tool thường phải đọc mã nguồn, tài nguyên, tệp cấu hình, thư viện và ghi kết quả biên dịch hoặc báo cáo ra đĩa. Mỗi thao tác đều cần xác định vị trí tệp. Nếu đường dẫn được khai báo không đúng, build có thể chạy trên máy của người viết nhưng thất bại khi đồng đội checkout dự án ở thư mục khác hoặc khi CI chạy trên một hệ điều hành khác.
+Build tools frequently need to read source code, resources, configuration files, and libraries, and write compilation outputs or reports to disk. Every operation requires locating files. If paths are declared improperly, a build might succeed on the author's machine yet fail when a teammate checks out the project in another directory or when CI runs on a different operating system.
 
-Hai loại đường dẫn cơ bản là:
+The two fundamental path types are:
 
-- **Đường dẫn tuyệt đối (absolute path):** chỉ rõ vị trí từ gốc của hệ thống tệp, ví dụ `/opt/tools/checkstyle.xml` trên Linux hoặc `D:/tools/checkstyle.xml` trên Windows.
-- **Đường dẫn tương đối (relative path):** mô tả vị trí so với một thư mục gốc đã biết, ví dụ `config/checkstyle.xml` hoặc `../shared/config.yml`.
+- **Absolute path:** specifies a location starting from the root of the filesystem, such as `/opt/tools/checkstyle.xml` on Linux or `D:/tools/checkstyle.xml` on Windows.
+- **Relative path:** describes a location relative to a known base directory, such as `config/checkstyle.xml` or `../shared/config.yml`.
 
-Đường dẫn tương đối giúp cấu hình gắn với cấu trúc dự án thay vì vị trí checkout trên một máy cụ thể. Để dùng đúng, cần hiểu thư mục gốc mà build tool lấy làm mốc. Đường dẫn trong lệnh Terminal thường được tính từ thư mục làm việc hiện tại của Terminal; đường dẫn trong build script được giải quyết theo quy tắc của build tool và project tương ứng.
+Relative paths tie configuration to the project's structure rather than the checkout location on a specific machine. To use them correctly, you must know which base directory the build tool uses as its anchor. Paths in terminal commands are usually resolved from the terminal's current working directory; paths in build scripts are resolved according to the rules of the build tool and the corresponding project.
 
-## 1. Đường dẫn tuyệt đối và đường dẫn tương đối
+## 1. Absolute Paths and Relative Paths
 
-### Đường dẫn tuyệt đối
+### Absolute Paths
 
-Đường dẫn tuyệt đối mô tả vị trí bắt đầu từ gốc của hệ thống tệp. Ví dụ:
+An absolute path describes a location starting from the filesystem root. Examples:
 
 ```text
 Linux:
@@ -24,25 +24,25 @@ C:/Users/Lan/work/java-app/config/app.yml
 D:/tools/checkstyle/checkstyle.xml
 ```
 
-Trên Windows, đường dẫn cũng có thể dùng dấu gạch chéo ngược:
+On Windows, paths can also use backslashes:
 
 ```text
 C:\Users\Lan\work\java-app\config\app.yml
 ```
 
-Đường dẫn tuyệt đối hữu ích khi cần tham chiếu đến một vị trí đã được xác định bởi môi trường, chẳng hạn thư mục cài đặt một công cụ dùng chung hoặc một thư mục dữ liệu do hệ thống quản trị cấp phát. Tuy nhiên, đường dẫn tuyệt đối thường phụ thuộc vào:
+Absolute paths are useful when referencing a location already defined by the environment, such as a shared tool installation directory or a data directory provisioned by an administrator. However, absolute paths typically depend on:
 
-- Tên người dùng trên máy.
-- Ổ đĩa hoặc điểm mount.
-- Cấu trúc thư mục đã cài đặt.
-- Hệ điều hành và môi trường chạy.
-- Vị trí checkout của repository.
+- The username on the machine.
+- The drive letter or mount point.
+- The installed directory layout.
+- The operating system and runtime environment.
+- The repository checkout location.
 
-Ví dụ, đường dẫn `C:/Users/Lan/work/java-app/config/app.yml` có thể tồn tại trên máy của Lan nhưng không tồn tại trên máy của Minh, dù hai người đang dùng cùng một commit. Đây là nguyên nhân phổ biến khiến build thiếu tính di động.
+For example, `C:/Users/Lan/work/java-app/config/app.yml` may exist on Lan's machine but not on Minh's machine, even though both are on the exact same commit. This is a common cause of non-portable builds.
 
-### Đường dẫn tương đối
+### Relative Paths
 
-Đường dẫn tương đối chỉ có ý nghĩa khi biết thư mục gốc dùng làm mốc. Ví dụ, với cấu trúc:
+A relative path is meaningful only when the base directory used as an anchor is known. For example, given the structure:
 
 ```text
 java-app/
@@ -55,58 +55,58 @@ java-app/
             └── com/example/App.java
 ```
 
-Đường dẫn `config/app.yml` trỏ đến tệp cấu hình nếu được giải quyết từ thư mục gốc `java-app`. Nếu thư mục dự án được chuyển từ `C:/work/java-app` sang `/workspace/java-app`, đường dẫn tương đối vẫn mô tả cùng vị trí bên trong dự án.
+The path `config/app.yml` points to the config file when resolved from the `java-app` root directory. If the project directory moves from `C:/work/java-app` to `/workspace/java-app`, the relative path still points to the same location inside the project.
 
-Một số ký hiệu thường gặp:
+Common symbols:
 
-| Ký hiệu | Ý nghĩa |
+| Symbol | Meaning |
 |---|---|
-| `.` | Thư mục hiện tại hoặc thư mục gốc đang dùng làm mốc. |
-| `..` | Thư mục cha của thư mục hiện tại. |
-| `config/app.yml` | Đi vào thư mục `config`, sau đó tìm `app.yml`. |
-| `../shared/common.yml` | Đi lên một cấp rồi vào `shared`. |
-| `./gradlew` | Gọi wrapper trong thư mục hiện tại của shell. |
+| `.` | Current directory or the base directory used as anchor. |
+| `..` | Parent directory of the current directory. |
+| `config/app.yml` | Enter the `config` directory, then locate `app.yml`. |
+| `../shared/common.yml` | Move up one level, then enter `shared`. |
+| `./gradlew` | Invoke the wrapper in the shell's current directory. |
 
-Không có một thư mục gốc chung cho mọi đường dẫn tương đối. Mốc phụ thuộc nơi đường dẫn được sử dụng. Cùng chuỗi `config/app.yml` có thể trỏ đến hai tệp khác nhau nếu được giải quyết từ hai thư mục khác nhau.
+There is no single universal base directory for all relative paths. The anchor depends on where the path is used. The exact same string `config/app.yml` can refer to two different files if resolved from two different directories.
 
-### Đường dẫn tương đối trong Terminal và trong build script
+### Relative Paths in the Terminal vs. in Build Scripts
 
-Đây là điểm cần phân biệt rõ:
+This distinction must be clear:
 
-- Khi bạn gõ `cat config/app.yml`, `Get-Content config/app.yml` hoặc `./gradlew`, shell giải quyết đường dẫn tương đối từ thư mục làm việc hiện tại của Terminal.
-- Trong Gradle, `Project.file("config/app.yml")` giải quyết đường dẫn tương đối từ thư mục của project (`projectDir`) tương ứng.
-- Trong Maven, nhiều đường dẫn cấu hình được giải quyết tương đối với thư mục dự án, được biểu diễn bởi `${project.basedir}`.
+- When you type `cat config/app.yml`, `Get-Content config/app.yml`, or `./gradlew`, the shell resolves relative paths from the terminal's current working directory.
+- In Gradle, `Project.file("config/app.yml")` resolves relative paths from the corresponding project's directory (`projectDir`).
+- In Maven, many configured paths are resolved relative to the project directory, represented by `${project.basedir}`.
 
-Ví dụ, bạn có thể đang đứng ở thư mục cha `workspace/` và gọi:
+For instance, you might be standing in a parent directory `workspace/` and invoke:
 
 ```shell
 ./java-app/gradlew -p java-app build
 ```
 
-Đường dẫn `./java-app/gradlew` được shell giải quyết từ `workspace/`. Tham số `-p java-app` yêu cầu Gradle dùng `java-app` làm project directory cho build. Các đường dẫn được khai báo bằng API của `Project` sau đó tuân theo thư mục project của Gradle, không đơn giản lấy thư mục Terminal làm mốc cho mọi trường hợp.
+The path `./java-app/gradlew` is resolved by the shell from `workspace/`. The `-p java-app` flag instructs Gradle to use `java-app` as the project directory for the build. Paths declared via `Project` APIs subsequently follow Gradle's project directory rather than simply taking the terminal directory as the anchor for everything.
 
-Khi một tác vụ chạy một chương trình bên ngoài, hãy đặt `workingDir` rõ ràng nếu lệnh con sử dụng đường dẫn tương đối. Điều này giúp tránh phụ thuộc vào thư mục làm việc mặc định của tiến trình.
+When a task executes an external program, set `workingDir` explicitly if the child command uses relative paths. This avoids relying on the process's default working directory.
 
-## 2. Các thư mục gốc quan trọng trong Gradle
+## 2. Important Base Directories in Gradle
 
-Gradle cung cấp những thuộc tính và API giúp build script xây dựng đường dẫn dựa trên cấu trúc project.
+Gradle provides properties and APIs to help build scripts construct paths based on project structure.
 
-| API/thuộc tính | Ý nghĩa |
+| API / Property | Meaning |
 |---|---|
-| `projectDir` | Thư mục của project hiện tại trong cấu trúc build. |
-| `rootProject.projectDir` | Thư mục của root project. |
-| `rootDir` | Thư mục gốc của build, thường trùng thư mục project của root project. |
-| `layout.projectDirectory` | Đối tượng `Directory` đại diện thư mục project hiện tại. |
-| `layout.buildDirectory` | `DirectoryProperty` đại diện thư mục đầu ra của project, mặc định là `build/` bên trong project. |
+| `projectDir` | Directory of the current project in the build structure. |
+| `rootProject.projectDir` | Directory of the root project. |
+| `rootDir` | Root directory of the build, usually matching the root project's `projectDir`. |
+| `layout.projectDirectory` | `Directory` object representing the current project directory. |
+| `layout.buildDirectory` | `DirectoryProperty` representing the project's output directory, defaulting to `build/` inside the project. |
 
-Trong build nhiều project, mỗi subproject có `projectDir` riêng nhưng cùng chia sẻ `rootDir` của build. Vì thế, cùng một đường dẫn tương đối có thể có ý nghĩa khác nhau tùy bạn gọi từ root project hay subproject.
+In multi-project builds, each subproject has its own `projectDir` while sharing the build's `rootDir`. Thus, the same relative path can mean different things depending on whether you resolve it from the root project or a subproject.
 
-### Dùng `file()` trong build script
+### Using `file()` in Build Scripts
 
-Trong Gradle `Project`, hàm `file()` chuyển một đường dẫn thành `File`. Đường dẫn tương đối được giải quyết từ thư mục của project hiện tại.
+On Gradle `Project`, the `file()` method converts a path into a `File`. Relative paths are resolved from the current project's directory.
 
 ```groovy
-// Trong build.gradle của project app
+// In build.gradle of project app
 def localConfig = file('config/app.yml')
 def localSource = file('src/main/java')
 
@@ -114,27 +114,27 @@ println "Config: ${localConfig}"
 println "Source: ${localSource}"
 ```
 
-Nếu build script trên thuộc project `app`, hai đường dẫn tương đối được tính từ thư mục `app`, không phải từ thư mục Terminal nơi người dùng chạy lệnh.
+If that build script belongs to project `app`, both relative paths are resolved from the `app` directory, not from the terminal directory where the user ran the command.
 
-Bạn cũng có thể dùng `layout.projectDirectory.file(...)` hoặc `.dir(...)` để thể hiện rõ rằng đường dẫn thuộc project hiện tại:
+You can also use `layout.projectDirectory.file(...)` or `.dir(...)` to state explicitly that the path belongs to the current project:
 
 ```groovy
 def configFile = layout.projectDirectory.file('config/app.yml')
 def sourceDirectory = layout.projectDirectory.dir('src/main/java')
 ```
 
-Các API này trả về kiểu `RegularFile` hoặc `Directory`, giúp build script diễn đạt rõ loại tài nguyên đang tham chiếu.
+These APIs return `RegularFile` or `Directory` types, helping the build script clearly express the kind of resource being referenced.
 
-### Tham chiếu đến tệp ở root project
+### Referencing Files in the Root Project
 
-Một subproject đôi khi cần dùng cấu hình chung được lưu tại root project. Khi đó, hãy giải quyết đường dẫn từ root project:
+A subproject sometimes needs shared configuration stored in the root project. When that happens, resolve the path from the root project:
 
 ```groovy
-// Trong build.gradle của một subproject
+// In a subproject's build.gradle
 def sharedConfig = rootProject.file('config/checkstyle/checkstyle.xml')
 ```
 
-Hoặc dùng Project Layout:
+Or using Project Layout:
 
 ```groovy
 def sharedConfig = rootProject.layout.projectDirectory.file(
@@ -142,22 +142,22 @@ def sharedConfig = rootProject.layout.projectDirectory.file(
 )
 ```
 
-Đường dẫn này luôn gắn với root project trong build, bất kể subproject hiện tại nằm ở đâu. Đây là cách phù hợp cho cấu hình dùng chung được quản lý trong cùng repository.
+This path always anchors to the root project in the build, regardless of where the current subproject lives. This is the right pattern for shared configuration managed in the same repository.
 
-### Đặt đầu ra dưới `build/`
+### Placing Outputs Under `build/`
 
-Không nên ghi tệp sinh tự động cạnh mã nguồn. Dùng `layout.buildDirectory` để đầu ra đi theo thư mục build của project:
+Do not write auto-generated files next to source code. Use `layout.buildDirectory` so outputs follow the project's build directory:
 
 ```groovy
 def generatedFile = layout.buildDirectory.file('generated/version.txt')
 def reportDirectory = layout.buildDirectory.dir('reports/custom')
 ```
 
-Với subproject, `layout.buildDirectory` gắn với thư mục build của subproject đó theo cấu hình hiện tại. Nếu project tùy chỉnh build directory, API này sẽ phản ánh giá trị đã cấu hình.
+For subprojects, `layout.buildDirectory` is anchored to that subproject's configured build directory. If a project customizes its build directory, this API reflects the configured value.
 
-## 3. Dùng Project Layout để khai báo đầu vào và đầu ra
+## 3. Using Project Layout to Declare Inputs and Outputs
 
-Project Layout API giúp build script mô tả vị trí tệp một cách có cấu trúc. Ví dụ sau đọc một tệp cấu hình thuộc project và ghi bản sao vào thư mục build:
+The Project Layout API lets build scripts describe file locations in a structured way. The following example reads a project config file and writes a copy to the build directory:
 
 ```groovy
 def configFile = layout.projectDirectory.file('config/tool.yml')
@@ -165,7 +165,7 @@ def copiedFile = layout.buildDirectory.file('generated/tool.yml')
 
 tasks.register('copyToolConfig') {
     group = 'build'
-    description = 'Sao chép cấu hình công cụ vào thư mục đầu ra.'
+    description = 'Copies tool configuration to the output directory.'
 
     inputs.file(configFile)
     outputs.file(copiedFile)
@@ -175,7 +175,7 @@ tasks.register('copyToolConfig') {
         def target = copiedFile.get().asFile
 
         if (!source.isFile()) {
-            throw new GradleException("Không tìm thấy tệp cấu hình: ${source}")
+            throw new GradleException("Configuration file not found: ${source}")
         }
 
         target.parentFile.mkdirs()
@@ -184,21 +184,21 @@ tasks.register('copyToolConfig') {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `layout.projectDirectory.file(...)` tham chiếu tệp đầu vào bên trong project.
-- `layout.buildDirectory.file(...)` tạo provider cho tệp đầu ra bên trong build directory.
-- `inputs.file(...)` và `outputs.file(...)` giúp Gradle theo dõi dữ liệu task sử dụng và tạo ra.
-- `target.parentFile.mkdirs()` tạo thư mục cha nếu chưa tồn tại.
-- `target.bytes = source.bytes` sao chép nội dung tệp mà không phải tự nối chuỗi đường dẫn.
+- `layout.projectDirectory.file(...)` references the input file inside the project.
+- `layout.buildDirectory.file(...)` creates a provider for the output file inside the build directory.
+- `inputs.file(...)` and `outputs.file(...)` let Gradle track the data the task reads and produces.
+- `target.parentFile.mkdirs()` creates parent directories if they do not yet exist.
+- `target.bytes = source.bytes` copies file contents without manually concatenating path strings.
 
-Đường dẫn được tạo từ các API của Gradle nên không cần ghép `projectDir + "/" + ...` hoặc tự chọn dấu phân cách theo hệ điều hành.
+Because paths are constructed through Gradle APIs, there is no need to concatenate `projectDir + "/" + ...` or manually pick OS-specific separators.
 
-Với build logic mới, nên ưu tiên các API `Directory`, `RegularFile`, `DirectoryProperty`, `RegularFileProperty` và `Provider` khi phù hợp. Chúng thể hiện ý định và hỗ trợ Gradle quản lý cấu hình, đầu vào và đầu ra tốt hơn so với những chuỗi đường dẫn rời rạc.
+For new build logic, prefer `Directory`, `RegularFile`, `DirectoryProperty`, `RegularFileProperty`, and `Provider` APIs where appropriate. They express intent and help Gradle manage configuration, inputs, and outputs better than loose path strings.
 
-## 4. Đường dẫn trong build nhiều project
+## 4. Paths in Multi-Project Builds
 
-Giả sử dự án có cấu trúc:
+Suppose a project has the following structure:
 
 ```text
 workspace/
@@ -214,35 +214,35 @@ workspace/
     └── src/
 ```
 
-Trong `app/build.gradle`, các cách tham chiếu sau có mốc khác nhau:
+In `app/build.gradle`, the following references have different anchors:
 
 ```groovy
-// Tệp thuộc project app
+// File belonging to project app
 def appConfig = file('config/app.yml')
 
-// Tệp dùng chung nằm tại root project
+// Shared file located at the root project
 def sharedQualityConfig = rootProject.file('config/quality.yml')
 ```
 
-`appConfig` trỏ đến `workspace/app/config/app.yml`. `sharedQualityConfig` trỏ đến `workspace/config/quality.yml`.
+`appConfig` points to `workspace/app/config/app.yml`. `sharedQualityConfig` points to `workspace/config/quality.yml`.
 
-Một lỗi thường gặp là dùng `file('../config/quality.yml')` trong nhiều subproject với giả định tất cả module đều nằm ngay dưới root. Điều này trở nên mong manh khi một module được chuyển vào thư mục con sâu hơn hoặc cấu trúc project thay đổi. Nếu tệp thật sự thuộc root project, dùng `rootProject.file(...)` diễn đạt ý định rõ hơn.
+A common mistake is using `file('../config/quality.yml')` across multiple subprojects under the assumption that every module sits directly beneath the root. This becomes fragile if a module moves into a deeper subdirectory or the project structure changes. If a file truly belongs to the root project, `rootProject.file(...)` expresses intent much more clearly.
 
-### `rootDir` và `projectDir`
+### `rootDir` and `projectDir`
 
-Trong một build nhiều project:
+In a multi-project build:
 
-- `rootDir` xác định thư mục gốc của build.
-- `projectDir` xác định thư mục của project hiện tại.
-- `rootProject.projectDir` xác định thư mục của root project.
+- `rootDir` identifies the root directory of the build.
+- `projectDir` identifies the directory of the current project.
+- `rootProject.projectDir` identifies the directory of the root project.
 
-Không nên nhầm `rootDir` với thư mục hiện tại của Terminal. Người dùng có thể chạy Gradle từ thư mục khác và chỉ định build bằng `-p` hoặc `-c`; thư mục project vẫn được Gradle xác định theo cấu trúc build.
+Do not confuse `rootDir` with the terminal's current directory. Users can run Gradle from another directory and point to the build via `-p` or `-c`; project directories are still determined by Gradle according to the build structure.
 
-## 5. Đường dẫn trong Maven
+## 5. Paths in Maven
 
-Maven cung cấp thuộc tính `${project.basedir}` để tham chiếu thư mục gốc của project hiện tại. Thuộc tính này thường được dùng khi cấu hình plugin, resource hoặc thư mục nguồn tùy chỉnh.
+Maven provides the `${project.basedir}` property to reference the root directory of the current project. This property is frequently used when configuring plugins, resources, or custom source directories.
 
-Ví dụ, nếu dự án có tệp cấu hình trong `config/`:
+For example, if a project has configuration files in `config/`:
 
 ```xml
 <build>
@@ -254,11 +254,11 @@ Ví dụ, nếu dự án có tệp cấu hình trong `config/`:
 </build>
 ```
 
-Ở đây, `${project.basedir}` là thư mục chứa `pom.xml` của project tương ứng. Khi repository được checkout ở vị trí khác, Maven vẫn tìm thư mục `config` bên trong project.
+Here, `${project.basedir}` is the directory containing the corresponding project's `pom.xml`. When the repository is checked out elsewhere, Maven still locates the `config` directory inside the project.
 
-### Tùy chỉnh thư mục đầu ra
+### Customizing the Output Directory
 
-Thư mục build mặc định của Maven là `${project.basedir}/target`. Có thể cấu hình vị trí khác bằng phần tử `directory`:
+Maven's default build directory is `${project.basedir}/target`. You can configure a different location via the `directory` element:
 
 ```xml
 <build>
@@ -266,11 +266,11 @@ Thư mục build mặc định của Maven là `${project.basedir}/target`. Có 
 </build>
 ```
 
-Các plugin Maven chuẩn thường sử dụng `${project.build.directory}` làm thư mục đầu ra. Khi thay đổi `build.directory`, các plugin tuân theo thuộc tính này sẽ ghi kết quả vào thư mục mới. Plugin tùy chỉnh có thể có cấu hình riêng, do đó cần kiểm tra từng plugin nếu output không di chuyển như dự kiến.
+Standard Maven plugins typically use `${project.build.directory}` as their output directory. Changing `build.directory` causes plugins honoring this property to write results into the new directory. Custom plugins may have their own settings, so check each plugin if outputs do not move as expected.
 
-### Đường dẫn resource và plugin
+### Resource and Plugin Paths
 
-Ví dụ khai báo resource ở vị trí tương đối với project:
+Example declaring resources relative to the project:
 
 ```xml
 <build>
@@ -283,39 +283,39 @@ Ví dụ khai báo resource ở vị trí tương đối với project:
 </build>
 ```
 
-Với plugin, hãy ưu tiên các thuộc tính Maven có sẵn như `${project.basedir}`, `${project.build.directory}`, `${project.build.outputDirectory}` hoặc `${project.build.testOutputDirectory}` thay vì ghi cứng đường dẫn của một máy.
+For plugins, prefer built-in Maven properties like `${project.basedir}`, `${project.build.directory}`, `${project.build.outputDirectory}`, or `${project.build.testOutputDirectory}` instead of hard-coding paths from a single machine.
 
-Trong Maven multi-module, mỗi module có `project.basedir` riêng. Nếu cần tệp chung nằm ở root aggregator, cần tham chiếu rõ ràng đến vị trí root theo cấu trúc dự án hoặc truyền cấu hình phù hợp. Không nên giả định `${project.basedir}` của module con tự động trỏ về root aggregator.
+In multi-module Maven builds, each module has its own `${project.basedir}`. If a shared file resides at the root aggregator, reference the root location explicitly according to the project structure or pass appropriate configuration. Do not assume a child module's `${project.basedir}` automatically points to the root aggregator.
 
-## 6. Tại sao đường dẫn tuyệt đối làm giảm khả năng di chuyển?
+## 6. Why Do Absolute Paths Reduce Portability?
 
-Một dự án được xem là dễ di chuyển khi có thể checkout hoặc sao chép sang một thư mục khác mà không cần sửa các đường dẫn nội bộ. Ví dụ, hai lập trình viên có thể đặt repository ở:
+A project is portable when it can be checked out or copied to another directory without editing internal paths. For example, two developers might check out the repository at:
 
 ```text
-Máy A: C:/dev/java-learning/my-module/
-Máy B: D:/projects/java-learning/my-module/
-CI:    /home/runner/work/java-learning/my-module/
+Machine A: C:/dev/java-learning/my-module/
+Machine B: D:/projects/java-learning/my-module/
+CI:        /home/runner/work/java-learning/my-module/
 ```
 
-Nếu build script dùng đường dẫn tương đối đến `config/tool.yml`, cả ba môi trường đều có thể tìm tệp theo cấu trúc repository. Nếu build script ghi cứng `C:/dev/java-learning/my-module/config/tool.yml`, hai môi trường còn lại sẽ thất bại.
+If the build script uses a relative path to `config/tool.yml`, all three environments can locate the file from the repository structure. If the build script hard-codes `C:/dev/java-learning/my-module/config/tool.yml`, the other two environments fail.
 
-Đường dẫn tuyệt đối còn có thể gây ra các vấn đề sau:
+Absolute paths can also cause the following issues:
 
-- **Khó tái sử dụng:** người khác phải sửa build script trước khi chạy.
-- **CI thất bại:** runner dùng thư mục checkout, ổ đĩa và tài khoản khác.
-- **Build khó tái lập:** kết quả phụ thuộc trạng thái riêng của máy thay vì đầu vào được quản lý.
-- **Rò rỉ thông tin môi trường:** đường dẫn có thể tiết lộ tên tài khoản, tên máy hoặc cấu trúc nội bộ.
-- **Khó làm việc nhóm:** các thay đổi đường dẫn cá nhân dễ tạo xung đột trong file cấu hình chung.
+- **Poor reusability:** others must edit the build script before running.
+- **CI failures:** runners use different checkout directories, drives, and accounts.
+- **Non-reproducible builds:** results depend on machine-specific state rather than managed inputs.
+- **Environment information leaks:** paths can reveal account names, hostnames, or internal directory structures.
+- **Team friction:** personal path edits easily cause merge conflicts in shared config files.
 
-Đường dẫn tuyệt đối vẫn có chỗ dùng hợp lý khi nó được cung cấp bởi môi trường tại thời điểm chạy, chẳng hạn biến môi trường trỏ đến một SDK cài ngoài repository. Điểm quan trọng là build script không nên tự giả định mọi máy đều có cùng một đường dẫn tuyệt đối.
+Absolute paths still have legitimate uses when supplied by the environment at runtime, such as an environment variable pointing to an SDK installed outside the repository. The key is that the build script must not assume every machine shares the same absolute path.
 
-## 7. Dùng biến môi trường và thuộc tính để nhận cấu hình bên ngoài
+## 7. Using Environment Variables and Properties to Receive External Configuration
 
-Đôi khi dự án cần đọc một công cụ hoặc thư mục dữ liệu nằm ngoài repository. Thay vì ghi cứng vị trí, hãy nhận đường dẫn từ biến môi trường hoặc thuộc tính build.
+Sometimes a project needs to read an external tool or data directory outside the repository. Instead of hard-coding the location, receive the path from an environment variable or build property.
 
-### Gradle: đọc biến môi trường
+### Gradle: Reading Environment Variables
 
-Ví dụ, dự án cần một thư mục cài đặt công cụ ngoài:
+For example, a project needs an external tool installation directory:
 
 ```groovy
 def toolHome = providers.environmentVariable('MY_TOOL_HOME')
@@ -324,12 +324,12 @@ tasks.register('showExternalTool') {
     doLast {
         def configuredPath = toolHome.orNull
         if (!configuredPath) {
-            throw new GradleException('Hãy thiết lập biến môi trường MY_TOOL_HOME.')
+            throw new GradleException('Please set the MY_TOOL_HOME environment variable.')
         }
 
         def toolDirectory = project.file(configuredPath)
         if (!toolDirectory.isDirectory()) {
-            throw new GradleException("Thư mục công cụ không tồn tại: ${toolDirectory}")
+            throw new GradleException("Tool directory does not exist: ${toolDirectory}")
         }
 
         println "Tool directory: ${toolDirectory}"
@@ -337,19 +337,19 @@ tasks.register('showExternalTool') {
 }
 ```
 
-Biến `MY_TOOL_HOME` được cung cấp bởi môi trường. Mỗi máy có thể cài công cụ ở vị trí khác nhau nhưng vẫn dùng cùng build script. `file(configuredPath)` chuyển đường dẫn thành `File`; nếu giá trị là đường dẫn tuyệt đối thì nó giữ vị trí tuyệt đối, còn đường dẫn tương đối được giải quyết theo project hiện tại.
+The `MY_TOOL_HOME` variable is supplied by the environment. Each machine can install the tool in a different location while still using the exact same build script. `file(configuredPath)` converts the path to a `File`; if the value is absolute it preserves the absolute location, whereas a relative path is resolved against the current project.
 
-Có thể truyền thuộc tính Gradle thay cho biến môi trường:
+You can pass a Gradle property instead of an environment variable:
 
 ```shell
 ./gradlew showExternalTool -PtoolHome=/opt/my-tool
 ```
 
-Trong build script, đọc bằng `providers.gradleProperty('toolHome')`. Với đường dẫn phụ thuộc môi trường máy, hãy ghi rõ trong hướng dẫn dự án cách thiết lập giá trị đó và kiểm tra giá trị trước khi task sử dụng.
+In the build script, read it with `providers.gradleProperty('toolHome')`. For machine-dependent paths, document how to configure the value in the project guide and validate it before a task uses it.
 
-### Maven: đọc thuộc tính môi trường
+### Maven: Reading Environment Properties
 
-Maven có thể truy cập biến môi trường thông qua cú pháp `${env.VARIABLE_NAME}` trong các cấu hình hỗ trợ interpolation:
+Maven can access environment variables via `${env.VARIABLE_NAME}` syntax in configurations supporting interpolation:
 
 ```xml
 <properties>
@@ -357,37 +357,37 @@ Maven có thể truy cập biến môi trường thông qua cú pháp `${env.VAR
 </properties>
 ```
 
-Plugin cần dùng giá trị đó có thể tham chiếu `${external.tool.home}`. Hãy kiểm tra biến đã được đặt và plugin có nhận đúng thuộc tính hay không; không nên giả định một giá trị chưa được cung cấp sẽ tự động có đường dẫn hợp lệ.
+Plugins needing that value can reference `${external.tool.home}`. Verify that the variable is set and that the plugin picks up the property correctly; do not assume an unprovided value automatically yields a valid path.
 
-### Khi nào dùng biến môi trường, khi nào dùng đường dẫn tương đối?
+### When to Use Environment Variables vs. Relative Paths?
 
-| Nhu cầu | Cách phù hợp |
+| Need | Appropriate Approach |
 |---|---|
-| Tệp cấu hình được commit cùng repository | Đường dẫn tương đối từ project hoặc root project. |
-| Tệp sinh tự động của build | API thư mục đầu ra như `layout.buildDirectory` hoặc `${project.build.directory}`. |
-| SDK/công cụ cài bên ngoài repository | Biến môi trường hoặc thuộc tính được tài liệu hóa. |
-| Cache riêng của người dùng | Thư mục home/cache do công cụ hoặc hệ điều hành quản lý. |
-| Tệp tạm chỉ dùng trong một task | Thư mục tạm hoặc thư mục build của project. |
+| Config files committed with the repository | Relative paths from project or root project. |
+| Auto-generated build files | Output directory APIs like `layout.buildDirectory` or `${project.build.directory}`. |
+| SDK/tools installed outside the repository | Documented environment variables or properties. |
+| User-specific caches | Home/cache directories managed by the tool or OS. |
+| Temporary files used only in a single task | Temporary directories or the project's build directory. |
 
-Không đưa đường dẫn cá nhân vào cấu hình chung. Nếu cần cấu hình riêng của máy, dùng cơ chế local được ignore hoặc biến môi trường, đồng thời cung cấp mẫu cấu hình và hướng dẫn cho thành viên mới.
+Do not put personal paths into shared configuration. If machine-specific settings are needed, use git-ignored local overrides or environment variables, and provide a template and instructions for new team members.
 
-## 8. Xây dựng đường dẫn an toàn và độc lập hệ điều hành
+## 8. Building Paths Safely and OS-Independently
 
-### Không tự ghép dấu phân cách
+### Do Not Concatenate Separators Manually
 
-Không nên nối chuỗi theo kiểu:
+Avoid string concatenation like:
 
 ```groovy
 def path = projectDir.toString() + '\\config\\tool.yml'
 ```
 
-Cách này gắn mã với một kiểu dấu phân cách và dễ tạo đường dẫn sai khi thành phần đã có dấu `/` hoặc `\\` ở cuối. Hãy dùng API của hệ thống tệp:
+This ties code to one separator style and easily breaks when a component already ends with `/` or `\\`. Use filesystem APIs:
 
 ```groovy
 def configFile = layout.projectDirectory.file('config/tool.yml').asFile
 ```
 
-Trong Java:
+In Java:
 
 ```java
 import java.nio.file.Path;
@@ -396,39 +396,39 @@ Path projectDirectory = Path.of("workspace", "my-app");
 Path configFile = projectDirectory.resolve("config").resolve("tool.yml");
 ```
 
-`Path.resolve(...)` ghép các thành phần theo quy tắc của hệ điều hành. Bạn không cần tự quyết định dấu phân cách thư mục.
+`Path.resolve(...)` joins path segments according to OS rules. You do not need to decide directory separators yourself.
 
-Java cũng cung cấp `Path.of(...)`, `Paths.get(...)`, `File` và các API tương tự để làm việc với đường dẫn. Khi viết code Java chạy trên nhiều hệ điều hành, ưu tiên các API này thay vì tự nối chuỗi.
+Java also provides `Path.of(...)`, `Paths.get(...)`, `File`, and similar APIs for working with paths. When writing cross-platform Java code, prefer these APIs over string concatenation.
 
-### Dùng dấu `/` trong cấu hình khi phù hợp
+### Use `/` in Configuration When Appropriate
 
-Java trên Windows chấp nhận dấu `/` trong nhiều API đường dẫn, và Gradle cũng thường xử lý tốt dạng `config/tool.yml`. Việc dùng `/` trong chuỗi đường dẫn cấu hình giúp ví dụ dễ đọc trên nhiều hệ điều hành:
+Java on Windows accepts `/` in many path APIs, and Gradle generally handles forms like `config/tool.yml` cleanly. Using `/` in configuration path strings makes examples readable across operating systems:
 
 ```groovy
 def file = layout.projectDirectory.file('config/tool.yml')
 ```
 
-Tuy nhiên, với đường dẫn được tạo trong code, vẫn nên dùng `File` hoặc `Path` thay vì dựa vào việc mọi công cụ bên ngoài đều chấp nhận cùng một cú pháp.
+However, for paths constructed programmatically in code, still use `File` or `Path` rather than relying on every external tool accepting the same syntax.
 
-### Phân biệt dấu phân cách thư mục và dấu phân cách danh sách
+### Distinguish Directory Separators from Path-List Separators
 
-Đường dẫn thư mục dùng dấu phân cách thành phần, ví dụ `/` hoặc `\\`. Classpath trên Java dùng dấu phân cách danh sách khác nhau theo hệ điều hành:
+Directory paths use segment separators such as `/` or `\\`. Java classpaths use list separators that vary by operating system:
 
-- Windows: dấu chấm phẩy `;`.
-- Linux/macOS: dấu hai chấm `:`.
+- Windows: semicolon `;`.
+- Linux/macOS: colon `:`.
 
-Hai loại dấu phân cách này có mục đích khác nhau. Nếu tự tạo classpath, dùng `File.pathSeparator` trong Java hoặc cơ chế classpath của build tool thay vì ghi cứng `:` hoặc `;`.
+These two separator types serve different purposes. When constructing classpaths manually, use `File.pathSeparator` in Java or the build tool's classpath APIs instead of hard-coding `:` or `;`.
 
-### Đường dẫn có khoảng trắng và ký tự Unicode
+### Paths with Spaces and Unicode Characters
 
-Một thư mục checkout có thể có khoảng trắng hoặc ký tự Unicode, ví dụ:
+A checkout directory can contain spaces or Unicode characters, for example:
 
 ```text
 C:/Users/Lan Nguyen/Projects/java-app/
 /home/lan/du-an-hoc-java/
 ```
 
-API `File` và `Path` xử lý các ký tự này như một phần của đường dẫn. Khi truyền đường dẫn qua shell, hãy đặt trong dấu ngoặc kép để shell không tách thành nhiều đối số:
+`File` and `Path` APIs treat these characters as part of the path. When passing paths through a shell, enclose them in quotes so the shell does not split them into multiple arguments:
 
 PowerShell:
 
@@ -442,17 +442,17 @@ Linux/macOS:
 ls "/home/lan/du-an-hoc-java/config/app.yml"
 ```
 
-Trong build script, truyền `File` hoặc `Provider<RegularFile>` cho API phù hợp thay vì tự thêm dấu ngoặc kép vào giá trị đường dẫn. Dấu ngoặc kép là cú pháp của shell, không phải ký tự cần lưu trong đường dẫn.
+In build scripts, pass `File` or `Provider<RegularFile>` to the appropriate API rather than adding quote characters to the path value itself. Quotes are shell syntax, not characters belonging inside a path.
 
-### Chú ý chữ hoa/chữ thường
+### Pay Attention to Case Sensitivity
 
-Một số hệ thống tệp phân biệt chữ hoa và chữ thường, trong khi một số hệ thống khác thì không. Ví dụ `Config/app.yml` và `config/app.yml` có thể được xem là hai đường dẫn khác nhau trên Linux. Hãy dùng chính xác cách viết hoa/thường của tên thư mục và tệp trong repository để build hoạt động nhất quán trên các môi trường.
+Some filesystems are case-sensitive while others are not. For example, `Config/app.yml` and `config/app.yml` are treated as two distinct paths on Linux. Always match the exact casing of directory and file names in the repository so builds work consistently across environments.
 
-## 9. Chuẩn hóa và kiểm tra đường dẫn
+## 9. Normalizing and Validating Paths
 
-Khi nhận một đường dẫn từ người dùng, biến môi trường hoặc cấu hình, có thể cần chuẩn hóa và kiểm tra nó trước khi sử dụng.
+When receiving a path from a user, environment variable, or configuration, you may need to normalize and validate it before use.
 
-### Chuẩn hóa đường dẫn bằng Java NIO
+### Normalizing Paths with Java NIO
 
 ```java
 import java.nio.file.Path;
@@ -463,25 +463,25 @@ Path normalized = path.normalize();
 System.out.println(normalized);
 ```
 
-`normalize()` loại bỏ những thành phần dư thừa theo cú pháp, chẳng hạn `.` và một số cặp `thư-mục/..`. Đây là chuẩn hóa theo cấu trúc đường dẫn, không cần tệp phải tồn tại.
+`normalize()` removes syntactically redundant elements such as `.` and certain `dir/..` pairs. This is structural path normalization and does not require the file to exist.
 
-Nếu cần đường dẫn tuyệt đối đã chuẩn hóa:
+If a normalized absolute path is needed:
 
 ```java
 Path absolute = path.toAbsolutePath().normalize();
 ```
 
-`toAbsolutePath()` dùng thư mục làm việc hiện tại của tiến trình để biến đường dẫn tương đối thành tuyệt đối. Kết quả vì thế có thể khác giữa các lần chạy nếu working directory khác nhau.
+`toAbsolutePath()` uses the process's current working directory to turn a relative path into an absolute one. The result can therefore differ between runs if the working directory differs.
 
-Nếu cần xác định đường dẫn thực trên hệ thống tệp và tệp phải tồn tại:
+If you need the real filesystem path and the file must exist:
 
 ```java
 Path realPath = path.toRealPath();
 ```
 
-`toRealPath()` có thể giải quyết symbolic link và kiểm tra đường dẫn trên hệ thống tệp; nó thường yêu cầu đường dẫn tồn tại. Ba thao tác `normalize()`, `toAbsolutePath()` và `toRealPath()` có ý nghĩa khác nhau, không nên dùng thay thế cho nhau.
+`toRealPath()` resolves symbolic links and verifies the path on the filesystem; it generally requires the path to exist. The three operations `normalize()`, `toAbsolutePath()`, and `toRealPath()` have distinct semantics and should not be used interchangeably.
 
-### Kiểm tra tệp trong Gradle
+### Checking Files in Gradle
 
 ```groovy
 def configFile = layout.projectDirectory.file('config/app.yml')
@@ -489,20 +489,20 @@ def configFile = layout.projectDirectory.file('config/app.yml')
 tasks.register('checkLocalConfig') {
     doLast {
         if (!configFile.asFile.isFile()) {
-            throw new GradleException("Thiếu cấu hình: ${configFile.asFile}")
+            throw new GradleException("Missing configuration: ${configFile.asFile}")
         }
-        println "Đã tìm thấy: ${configFile.asFile}"
+        println "Found: ${configFile.asFile}"
     }
 }
 ```
 
-Thông báo lỗi nên chỉ rõ tệp cần tìm để người chạy biết phải đặt cấu hình ở đâu. Với cấu hình bắt buộc, fail sớm giúp tránh một lỗi khó hiểu xuất hiện sâu hơn trong build.
+Error messages should clearly indicate which file was expected so the caller knows where to place configuration. For required configuration, failing early avoids obscure errors deeper in the build.
 
-### Cẩn trọng với `..` và đường dẫn do bên ngoài cung cấp
+### Be Careful with `..` and Externally Supplied Paths
 
-Đường dẫn như `../../outside/secret.txt` có thể đi ra ngoài thư mục dự án. Nếu task nhận tên tệp hoặc đường dẫn từ đầu vào bên ngoài, đừng mặc định nó luôn nằm trong project. Có thể chuẩn hóa đường dẫn và kiểm tra nó vẫn nằm dưới thư mục gốc được phép trước khi đọc hoặc ghi.
+A path like `../../outside/secret.txt` can escape the project directory. If a task accepts a filename or path from external input, do not assume it always stays inside the project. Normalize the path and verify that it remains under the allowed root directory before reading or writing.
 
-Ví dụ Java:
+Java example:
 
 ```java
 import java.nio.file.Path;
@@ -511,57 +511,57 @@ Path allowedRoot = Path.of("workspace", "generated").toAbsolutePath().normalize(
 Path requested = allowedRoot.resolve(userSuppliedName).normalize();
 
 if (!requested.startsWith(allowedRoot)) {
-    throw new IllegalArgumentException("Đường dẫn nằm ngoài thư mục được phép.");
+    throw new IllegalArgumentException("Path is outside the allowed directory.");
 }
 ```
 
-Đây là kiểm tra theo đường dẫn đã chuẩn hóa về mặt cú pháp. Nếu môi trường có symbolic link hoặc thư mục do người khác kiểm soát, cần cân nhắc kiểm tra đường dẫn thực và quyền truy cập phù hợp để tránh đi vòng qua symbolic link.
+This is a syntactic check on normalized paths. If the environment has symbolic links or directories controlled by others, consider verifying the real path and appropriate permissions to prevent symlink traversal.
 
-## 10. Khả năng di chuyển dự án và build tái lập
+## 10. Project Portability and Reproducible Builds
 
-Một dự án có khả năng di chuyển khi cấu hình build mô tả các đầu vào theo cấu trúc và hợp đồng của dự án, thay vì phụ thuộc vào vị trí riêng trên máy phát triển.
+A project is portable when its build configuration describes inputs relative to the project's structure and contracts rather than relying on private locations on a development machine.
 
-Các nguyên tắc nên áp dụng:
+Principles to apply:
 
-1. Đặt tệp cấu hình dùng chung trong repository nếu chúng thuộc dự án và cần được quản lý phiên bản.
-2. Dùng đường dẫn tương đối từ `projectDir`, `rootProject` hoặc `${project.basedir}` cho các tệp thuộc repository.
-3. Ghi output vào `layout.buildDirectory` của Gradle hoặc `${project.build.directory}` của Maven.
-4. Đưa vị trí công cụ cài ngoài vào biến môi trường hoặc thuộc tính được tài liệu hóa.
-5. Tránh sử dụng thư mục home của một lập trình viên làm vị trí bắt buộc cho build chung.
-6. Không dựa vào thư mục hiện tại của Terminal trong tác vụ build; đặt working directory rõ ràng khi chạy chương trình bên ngoài.
-7. Không tự ghép dấu phân cách đường dẫn; dùng API `File`, `Path` hoặc Project Layout.
-8. Kiểm tra chữ hoa/chữ thường và các đường dẫn có khoảng trắng trên môi trường CI.
-9. Không ghi tệp sinh tự động vào thư mục nguồn hoặc thư mục dùng chung ngoài project nếu không có lý do rõ ràng.
-10. Ghi hướng dẫn thiết lập biến môi trường và cấu hình cục bộ vào tài liệu onboarding của dự án.
+1. Store shared configuration files in the repository if they belong to the project and require version control.
+2. Use relative paths from `projectDir`, `rootProject`, or `${project.basedir}` for repository files.
+3. Write outputs to Gradle's `layout.buildDirectory` or Maven's `${project.build.directory}`.
+4. Place external tool locations in documented environment variables or properties.
+5. Avoid using a developer's home directory as a required location for shared builds.
+6. Do not rely on the terminal's current directory inside build tasks; set the working directory explicitly when running external programs.
+7. Do not manually concatenate path separators; use `File`, `Path`, or Project Layout APIs.
+8. Test case sensitivity and paths containing spaces in CI.
+9. Do not write auto-generated files into source directories or shared directories outside the project without a clear reason.
+10. Document required environment variables and local configuration setup in the project's onboarding guide.
 
-### Kiểm tra khả năng di chuyển
+### Testing Portability
 
-Một cách kiểm tra thực tế là checkout cùng commit vào một thư mục khác, có thể có khoảng trắng trong tên, rồi chạy lại build. Ví dụ:
+A practical check is checking out the exact same commit into a different directory—ideally one containing spaces—and running the build again. Example:
 
 ```text
-Vị trí ban đầu: C:/dev/java-app/
-Vị trí thử:     D:/temporary/build test/java-app/
+Original location: C:/dev/java-app/
+Test location:     D:/temporary/build test/java-app/
 ```
 
-Trên CI, build thường chạy trong một thư mục checkout do runner quyết định. Nếu build chỉ thành công tại một đường dẫn cố định, hãy tìm các chuỗi tuyệt đối trong build script, file cấu hình và script hỗ trợ.
+In CI, builds typically run inside a runner-determined checkout directory. If a build only succeeds at one fixed path, search build scripts, config files, and helper scripts for absolute path strings.
 
-Bạn có thể tìm những dấu hiệu cần xem lại bằng tìm kiếm văn bản trong repository, nhưng không phải mọi đường dẫn tuyệt đối đều sai: có thể có URL, ví dụ tài liệu hoặc đường dẫn chỉ dùng trong test. Hãy xác định ngữ cảnh trước khi thay đổi.
+You can scan for suspicious patterns using text search in the repository, keeping in mind that not every absolute path is wrong: URLs, documentation examples, or test-only paths may appear. Check context before changing anything.
 
-## 11. Một số lỗi thường gặp liên quan đến đường dẫn
+## 11. Common Path-Related Errors
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Build báo không tìm thấy tệp cấu hình | Đường dẫn tương đối được tính từ một project khác hoặc tệp chưa có trong checkout. | Xác định mốc của đường dẫn; dùng `projectDir`, `rootProject` hoặc `${project.basedir}` đúng mục đích. |
-| Chạy được trên máy cá nhân nhưng CI thất bại | Build script ghi cứng đường dẫn tuyệt đối hoặc dựa vào biến môi trường chưa cấu hình trên CI. | Dùng đường dẫn nội bộ tương đối hoặc cấu hình biến môi trường rõ ràng trong CI. |
-| Task ghi đầu ra vào thư mục không mong muốn | Đường dẫn tương đối được giải quyết từ project khác hoặc working directory của tiến trình con khác dự kiến. | Dùng Project Layout cho output và đặt `workingDir` rõ ràng cho tiến trình con. |
-| Lỗi chỉ xuất hiện trên Linux | Sai chữ hoa/thường trong tên tệp hoặc dùng dấu phân cách không phù hợp trong script. | Kiểm tra tên chính xác và dùng API đường dẫn thay vì nối chuỗi. |
-| Đường dẫn chứa khoảng trắng làm lệnh thất bại | Shell tách đường dẫn thành nhiều đối số. | Đặt đối số đường dẫn trong dấu ngoặc kép khi gọi qua shell. |
-| Đường dẫn có `..` truy cập nhầm vị trí | Mốc đường dẫn chưa được xác định hoặc cấu trúc thư mục thay đổi. | Chuẩn hóa và kiểm tra đường dẫn; ưu tiên tham chiếu root/project rõ ràng. |
-| Dùng `~` nhưng không tìm thấy thư mục home | `~` thường được shell mở rộng, không phải cú pháp tự động của `File` hoặc Gradle. | Dùng `user.home` hoặc API cấu hình phù hợp. |
+| Build reports config file not found | Relative path resolved from a different project, or file missing from checkout. | Verify the path anchor; use `projectDir`, `rootProject`, or `${project.basedir}` appropriately. |
+| Works on personal machine, fails in CI | Build script hard-codes an absolute path or relies on an env var missing in CI. | Use internal relative paths or configure the env var explicitly in CI. |
+| Task writes outputs to an unexpected directory | Relative path resolved from another project or child process working directory differed from expected. | Use Project Layout for outputs and set `workingDir` explicitly for child processes. |
+| Error appears only on Linux | Wrong casing in file names or incompatible separators in scripts. | Check exact casing and use path APIs instead of string concatenation. |
+| Paths with spaces cause command failure | Shell splits the path into multiple arguments. | Wrap path arguments in quotes when invoking through a shell. |
+| Paths containing `..` access the wrong location | Anchor was not established or directory layout changed. | Normalize and validate paths; prefer explicit root/project references. |
+| `~` used but home directory not found | `~` is normally expanded by the shell, not automatic syntax in `File` or Gradle. | Use `user.home` or the appropriate configuration API. |
 
-### Kiểm tra thư mục hiện tại trong shell
+### Checking the Current Directory in the Shell
 
-Khi một lệnh Terminal không tìm thấy tệp, hãy kiểm tra working directory:
+When a terminal command cannot find a file, inspect the working directory:
 
 PowerShell:
 
@@ -579,21 +579,21 @@ realpath config/app.yml
 test -f config/app.yml && echo "Found"
 ```
 
-Những lệnh này giúp kiểm tra đường dẫn mà shell đang sử dụng. Chúng không thay đổi quy tắc giải quyết đường dẫn bên trong Gradle hoặc Maven.
+These commands verify which paths the shell is resolving. They do not alter path resolution rules inside Gradle or Maven.
 
-## 12. Bài thực hành
+## 12. Hands-On Exercise
 
-Thực hành với một dự án Java có Gradle hoặc Maven:
+Practice with a Java project using Gradle or Maven:
 
-1. Tạo một tệp `config/tool.yml` trong repository.
-2. Trong Gradle, tham chiếu tệp bằng `layout.projectDirectory.file('config/tool.yml')`; nếu dùng Maven, dùng `${project.basedir}/config/tool.yml` trong cấu hình plugin phù hợp.
-3. Tạo một task sinh tệp vào `build/generated/` bằng `layout.buildDirectory`.
-4. Chuyển repository sang một thư mục checkout khác và chạy lại tác vụ. Xác nhận cấu hình nội bộ vẫn được tìm thấy.
-5. Nếu dự án có nhiều module, tham chiếu một tệp trong module bằng `file(...)`, sau đó tham chiếu cấu hình chung bằng `rootProject.file(...)`. Ghi lại hai đường dẫn được giải quyết.
-6. Tạo một đường dẫn tuyệt đối đến một vị trí chỉ có trên máy của bạn, quan sát vì sao nó không phù hợp cho cấu hình chung, rồi thay bằng biến môi trường hoặc đường dẫn tương đối.
-7. Đặt repository trong một đường dẫn có khoảng trắng và chạy build. Nếu có script shell, kiểm tra cách truyền đối số đường dẫn.
-8. Viết một ví dụ Java dùng `Path.resolve()` và `normalize()` để xây dựng đường dẫn từ thư mục gốc dự án.
-9. Thử một đường dẫn có `..` và kiểm tra nó có nằm trong thư mục gốc được phép hay không.
-10. Ghi lại những cấu hình môi trường cần thiết để một thành viên mới hoặc CI có thể chạy build mà không sửa build script.
+1. Create a `config/tool.yml` file in the repository.
+2. In Gradle, reference the file via `layout.projectDirectory.file('config/tool.yml')`; in Maven, use `${project.basedir}/config/tool.yml` in an appropriate plugin configuration.
+3. Create a task that generates a file under `build/generated/` using `layout.buildDirectory`.
+4. Move the repository to a different checkout directory and re-run the task. Verify that internal configuration is still found.
+5. If the project is multi-module, reference a module file with `file(...)`, then reference shared configuration with `rootProject.file(...)`. Record both resolved paths.
+6. Create an absolute path to a location existing only on your machine, observe why it breaks shared configuration, then replace it with an environment variable or relative path.
+7. Place the repository inside a path containing spaces and run the build. If shell scripts exist, verify how path arguments are passed.
+8. Write a Java example using `Path.resolve()` and `normalize()` to construct paths from a project root directory.
+9. Test a path containing `..` and verify whether it stays within the allowed root directory.
+10. Document the required environment configuration so a new teammate or CI can run the build without editing build scripts.
 
-Sau bài thực hành, bạn cần giải thích được mốc giải quyết đường dẫn tương đối trong shell, Gradle và Maven; phân biệt `projectDir`, `rootDir`, `layout.buildDirectory` và `${project.basedir}`; biết khi nào nên dùng biến môi trường; và xây dựng được cấu hình không phụ thuộc vào đường dẫn tuyệt đối của một máy cụ thể. Đây là nền tảng để dự án Java có thể được checkout, build và triển khai ổn định trên nhiều máy cũng như nhiều hệ điều hành.
+After completing this exercise, you should be able to explain relative path anchors in the shell, Gradle, and Maven; distinguish `projectDir`, `rootDir`, `layout.buildDirectory`, and `${project.basedir}`; know when to use environment variables; and build configuration independent of any specific machine's absolute paths. This is the foundation for ensuring Java projects check out, build, and deploy reliably across machines and operating systems.

@@ -1,27 +1,27 @@
-# Giao dịch phân tán, two-phase commit và tình huống bị chặn
+# Distributed Transactions, Two-Phase Commit, and the Blocking Problem
 
-## 1. Vì sao giao dịch phân tán khó hơn giao dịch trong một cơ sở dữ liệu?
+## 1. Why Are Distributed Transactions Harder Than Single-Database Transactions?
 
-Một giao dịch trong một cơ sở dữ liệu thường được quản lý bởi một transaction manager. Cơ sở dữ liệu có thể dùng log ghi trước (write-ahead log), khóa, version hoặc cơ chế tương đương để bảo đảm các thuộc tính ACID trong phạm vi của nó.
+A transaction inside a single database is typically managed by one transaction manager. The database can use a write-ahead log (WAL), locks, versioning, or equivalent mechanisms to guarantee ACID properties within its boundary.
 
-Một nghiệp vụ thực tế có thể chạm tới nhiều hệ thống độc lập. Ví dụ, tạo đơn hàng cần giữ tồn kho ở Inventory Service, ghi đơn ở Order Database và thu tiền ở Payment Service. Mỗi hệ thống có dữ liệu, tiến trình, log và thời điểm lỗi riêng. Nếu một bước thành công nhưng bước tiếp theo thất bại, trạng thái tổng thể có thể bị lệch.
+A real-world business operation may span multiple independent systems. For instance, placing an order requires reserving stock in Inventory Service, recording the order in Order Database, and charging payment in Payment Service. Each system has its own storage, processes, logs, and failure points. If one step succeeds while the next fails, overall state can become inconsistent.
 
-**Giao dịch phân tán (distributed transaction)** là giao dịch phối hợp thay đổi trên nhiều resource manager hoặc dịch vụ sao cho kết quả cuối cùng tuân theo một quy tắc nhất quán chung. Một mục tiêu thường gặp là tính nguyên tử: các participant cùng commit hoặc cùng abort.
+A **distributed transaction** is a transaction coordinating changes across multiple resource managers or services so the final outcome obeys a shared consistency rule. A common goal is atomicity: participants either all commit or all abort.
 
-**Two-phase commit (2PC)** là giao thức commit nguyên tử gồm hai pha: *prepare* và *commit/abort*. Coordinator hỏi tất cả participant xem họ có thể commit hay không. Chỉ khi mọi participant trả lời YES, coordinator mới quyết định COMMIT. Nếu có NO hoặc không thể hoàn tất việc thu thập phiếu theo chính sách, coordinator quyết định ABORT.
+**Two-phase commit (2PC)** is an atomic commit protocol consisting of two phases: *prepare* and *commit/abort*. A coordinator asks every participant whether it can commit. Only if every participant votes YES does the coordinator decide COMMIT. If any votes NO or vote collection fails to complete per policy, the coordinator decides ABORT.
 
-2PC bảo vệ tính nguyên tử trong mô hình lỗi và giả định của giao thức, nhưng có một giới hạn quan trọng: participant đã PREPARED có thể bị chặn khi không liên lạc được với coordinator để biết quyết định cuối cùng. Đây là **blocking problem**.
+2PC preserves atomicity under the protocol's fault model and assumptions, yet has a major limitation: a participant in the PREPARED state can become blocked if it cannot reach the coordinator to learn the final decision. This is the **blocking problem**.
 
-Trong môn **Computer Science System Foundations**, chủ đề này kết nối giao dịch ACID, log bền vững, mạng, đồng bộ phân tán, phục hồi sau crash, nhất quán dữ liệu và thiết kế dịch vụ.
+In **Computer Science System Foundations**, this topic bridges ACID transactions, durable logging, networking, distributed synchronization, crash recovery, data consistency, and service design.
 
-## 2. Phân biệt giao dịch cục bộ và giao dịch phân tán
+## 2. Distinguishing Local Transactions from Distributed Transactions
 
-Một transaction cục bộ thường chỉ cần một resource manager điều phối các thao tác trong một phạm vi dữ liệu. Khi commit, transaction manager ghi nhận kết quả theo cơ chế của hệ thống lưu trữ.
+A local transaction generally requires only one resource manager coordinating operations within one storage domain. On commit, the transaction manager persists the outcome using that storage system's mechanisms.
 
-Một transaction phân tán có nhiều participant:
+A distributed transaction has multiple participants:
 
 ~~~text
-Một nghiệp vụ: tạo đơn hàng
+One business action: place an order
     |
     +--> Order Database
     |
@@ -32,18 +32,18 @@ Một nghiệp vụ: tạo đơn hàng
     +--> Loyalty / Credit Service
 ~~~
 
-Nếu Order Database commit nhưng Inventory không giữ được hàng, hệ thống có thể tạo đơn không thể giao. Nếu Payment đã thu tiền nhưng Order Service timeout trước khi ghi trạng thái, khách hàng có thể thấy lỗi dù tiền đã bị trừ.
+If Order Database commits while Inventory cannot reserve stock, the system may create an unfulfillable order. If Payment captures funds while Order Service times out before saving state, the customer may see an error even though money was charged.
 
-Không phải mọi chuỗi lời gọi giữa nhiều microservice đều là distributed transaction. Nếu các bước độc lập và chấp nhận trạng thái cuối cùng hội tụ, có thể dùng event-driven workflow hoặc Saga. 2PC phù hợp khi các resource manager hỗ trợ giao thức commit chung và nghiệp vụ thực sự cần quyết định nguyên tử.
+Not every chain of calls across microservices is a distributed transaction. When steps are independent and eventual convergence is acceptable, event-driven workflows or Sagas can be used. 2PC fits when resource managers support a shared commit protocol and the business genuinely requires an atomic decision.
 
-## 3. Các vai trò trong two-phase commit
+## 3. Roles in Two-Phase Commit
 
-2PC có hai vai trò chính:
+2PC has two primary roles:
 
-- **Coordinator (điều phối):** tạo transaction toàn cục, gửi yêu cầu prepare, thu thập phiếu, ghi quyết định COMMIT/ABORT bền vững và thông báo kết quả.
-- **Participant / Resource manager (bên tham gia):** quản lý tài nguyên hoặc dữ liệu cục bộ, chuẩn bị transaction, trả lời YES/NO và thực hiện quyết định toàn cục.
+- **Coordinator:** creates the global transaction, sends prepare requests, collects votes, durably logs the COMMIT/ABORT decision, and notifies participants of the outcome.
+- **Participant / Resource Manager:** manages local resources or data, prepares the transaction, votes YES/NO, and executes the global decision.
 
-Một ứng dụng có thể gọi transaction manager; transaction manager làm coordinator và điều phối các resource manager như database hoặc hệ thống hỗ trợ XA.
+An application may invoke a transaction manager; the transaction manager acts as coordinator and orchestrates resource managers such as databases or XA-capable systems.
 
 ~~~mermaid
 flowchart TD
@@ -58,32 +58,32 @@ flowchart TD
     C <-->|"Prepare / Vote / Decision"| P3
 ~~~
 
-Coordinator không nhất thiết là một máy chủ vật lý riêng. Nó có thể là thư viện hoặc tiến trình trong ứng dụng. Điều quan trọng là giao thức có một vai trò chịu trách nhiệm đưa ra quyết định toàn cục và lưu quyết định đó đủ bền vững để phục hồi.
+The coordinator does not have to be a separate physical server. It can be a library or process inside the application. What matters is having a designated role responsible for making the global decision and storing it durably enough for recovery.
 
-## 4. Pha 1: Prepare và bỏ phiếu
+## 4. Phase 1: Prepare and Voting
 
-Coordinator gửi thông điệp PREPARE tới tất cả participant. Mỗi participant kiểm tra xem transaction cục bộ có thể commit hay không.
+The coordinator sends a PREPARE message to all participants. Each participant checks whether the local transaction can commit.
 
-Một participant chỉ nên trả lời **YES / PREPARED** sau khi:
+A participant must reply **YES / PREPARED** only after:
 
-1. Kiểm tra các điều kiện và ràng buộc cần thiết.
-2. Hoàn thành các công việc cục bộ có thể làm trước commit.
-3. Ghi trạng thái prepared vào log bền vững.
-4. Giữ các khóa hoặc tài nguyên cần thiết để bảo đảm có thể commit sau này.
-5. Đảm bảo có thể phục hồi trạng thái prepared sau khi process hoặc máy bị crash.
+1. Validating required constraints and conditions.
+2. Completing local work that can be done before commit.
+3. Writing the prepared state to a durable log.
+4. Retaining necessary locks or resources so it can commit later.
+5. Ensuring the prepared state can be recovered if the process or machine crashes.
 
-Nếu không thể bảo đảm commit, participant trả lời **NO** và có thể abort transaction cục bộ, giải phóng tài nguyên theo giao thức.
+If it cannot guarantee commitability, the participant replies **NO** and may abort the local transaction, releasing resources per protocol.
 
-Phiếu YES là một cam kết giao thức, không chỉ là lời nói “hiện tại tôi thấy ổn”. Participant đã bước vào trạng thái không thể tự ý commit hoặc abort tùy ý; nó phải chờ quyết định toàn cục hoặc quy tắc phục hồi được giao thức cho phép.
+A YES vote is a protocol commitment, not merely saying "things look okay right now." The participant enters a state where it cannot unilaterally commit or abort; it must wait for the global decision or protocol-sanctioned recovery rules.
 
-## 5. Pha 2: Quyết định COMMIT hoặc ABORT
+## 5. Phase 2: COMMIT or ABORT Decision
 
-Sau khi thu thập phiếu:
+After collecting votes:
 
-- Nếu tất cả participant trả lời YES, coordinator ghi quyết định COMMIT vào log bền vững rồi gửi COMMIT tới các participant.
-- Nếu có participant trả lời NO, hoặc coordinator không thể hoàn tất việc thu thập phiếu theo deadline/chính sách, coordinator có thể quyết định ABORT, ghi quyết định đó bền vững rồi gửi ABORT.
+- If all participants vote YES, the coordinator durably logs COMMIT and then sends COMMIT to participants.
+- If any participant votes NO, or the coordinator cannot finish collecting votes within its deadline/policy, the coordinator can decide ABORT, durably log ABORT, and send ABORT.
 
-Coordinator phải ghi quyết định toàn cục bền vững **trước khi** gửi thông điệp quyết định cho participant. Nhờ vậy, nếu coordinator crash sau khi gửi cho một số participant, tiến trình phục hồi có thể đọc log và gửi lại cùng một quyết định.
+The coordinator must durably log the global decision **before** sending decision messages to participants. That way, if the coordinator crashes after notifying only some participants, recovery can read the log and resend the same decision.
 
 ~~~mermaid
 sequenceDiagram
@@ -95,10 +95,10 @@ sequenceDiagram
     C->>P1: PREPARE
     C->>P2: PREPARE
     C->>P3: PREPARE
-    P1-->>C: YES (đã ghi PREPARED)
-    P2-->>C: YES (đã ghi PREPARED)
-    P3-->>C: YES (đã ghi PREPARED)
-    Note over C: Ghi COMMIT bền vững
+    P1-->>C: YES (logged PREPARED)
+    P2-->>C: YES (logged PREPARED)
+    P3-->>C: YES (logged PREPARED)
+    Note over C: Durably log COMMIT
     C->>P1: COMMIT
     C->>P2: COMMIT
     C->>P3: COMMIT
@@ -107,7 +107,7 @@ sequenceDiagram
     P3-->>C: ACK
 ~~~
 
-Nếu bất kỳ participant nào trả NO, nhánh quyết định là ABORT:
+If any participant votes NO, the decision branch is ABORT:
 
 ~~~mermaid
 sequenceDiagram
@@ -119,120 +119,120 @@ sequenceDiagram
     C->>P2: PREPARE
     P1-->>C: YES
     P2-->>C: NO
-    Note over C: Ghi ABORT bền vững
+    Note over C: Durably log ABORT
     C->>P1: ABORT
     C->>P2: ABORT
     P1-->>C: ACK
     P2-->>C: ACK
 ~~~
 
-Một timeout trong pha thu thập phiếu có thể khiến coordinator chọn ABORT. Nhưng timeout không có nghĩa participant đã nhận ABORT; participant đang PREPARED có thể vẫn phải chờ thông điệp hoặc quá trình phục hồi.
+A timeout during vote collection can lead the coordinator to choose ABORT. However, a timeout does not mean participants have already received ABORT; a PREPARED participant may still have to wait for the message or recovery.
 
-## 6. Vì sao cần log bền vững?
+## 6. Why Is Durable Logging Necessary?
 
-Thông điệp mạng có thể bị mất, lặp hoặc đến trễ. Process và máy có thể crash rồi khởi động lại. Vì vậy, các bên cần lưu đủ trạng thái giao dịch để tiếp tục đúng giao thức sau phục hồi.
+Network messages can be lost, duplicated, or delayed. Processes and machines can crash and restart. Therefore, all parties must persist enough transaction state to resume the protocol properly upon recovery.
 
-Coordinator thường cần lưu các thông tin như:
+The coordinator typically persists information such as:
 
 - Global transaction ID.
-- Danh sách participant.
-- Thời điểm bắt đầu và việc đã gửi PREPARE.
-- Các phiếu YES/NO đã nhận.
-- Quyết định COMMIT hoặc ABORT.
-- Các participant đã được thông báo và xác nhận.
+- List of participants.
+- Start time and whether PREPARE was sent.
+- Received YES/NO votes.
+- COMMIT or ABORT decision.
+- Which participants have been notified and acknowledged.
 
-Participant thường cần lưu:
+Participants typically persist:
 
-- Global transaction ID và transaction cục bộ.
-- Trạng thái PREPARED.
-- Tài nguyên/khóa đang giữ hoặc thông tin để phục hồi chúng.
-- Quyết định COMMIT/ABORT đã nhận.
-- Trạng thái hoàn tất và việc đã gửi ACK.
+- Global transaction ID and local transaction ID.
+- PREPARED state.
+- Held resources/locks or information to reconstruct them.
+- Received COMMIT/ABORT decision.
+- Completion status and whether ACK was sent.
 
-Định dạng record cụ thể phụ thuộc implementation. Điều quan trọng là log phải đủ bền vững và có thứ tự để phục hồi không suy ra một quyết định khác với quyết định đã công bố.
+Exact record formats depend on the implementation. What matters is that logs are durable and ordered so recovery never derives a decision conflicting with what was already announced.
 
-## 7. Thứ tự ghi log quyết định
+## 7. Order of Decision Logging
 
-Một quy tắc cốt lõi:
+A core rule:
 
-**Coordinator phải force/flush quyết định toàn cục vào durable log trước khi gửi quyết định đó ra mạng.**
+**The coordinator must force/flush the global decision to a durable log before sending that decision over the network.**
 
-Ví dụ commit:
+Commit example:
 
 ~~~text
 Coordinator:
-  1. Nhận YES từ mọi participant.
-  2. Ghi COMMIT(global_txn_id) vào durable log.
-  3. Flush log theo durability contract.
-  4. Gửi COMMIT tới participant.
-  5. Thu ACK và ghi nhận hoàn tất.
+  1. Receive YES from all participants.
+  2. Write COMMIT(global_txn_id) to durable log.
+  3. Flush log per durability contract.
+  4. Send COMMIT to participants.
+  5. Collect ACKs and record completion.
 ~~~
 
-Nếu coordinator gửi COMMIT trước khi ghi log rồi crash, participant có thể đã commit trong khi coordinator phục hồi lại không biết quyết định nào đã được gửi. Điều đó có thể khiến coordinator đưa ra quyết định mâu thuẫn.
+If the coordinator sends COMMIT before logging it and then crashes, participants may have committed while the recovering coordinator has no record of which decision was sent. That could cause the coordinator to issue a conflicting decision.
 
-Participant cũng phải ghi PREPARED bền vững trước khi trả YES. Nếu participant trả YES rồi mất trạng thái prepared khi crash, sau phục hồi nó có thể không còn đủ thông tin hoặc khóa để thực hiện COMMIT an toàn.
+Participants must also durably log PREPARED before replying YES. If a participant votes YES and loses its prepared state in a crash, upon recovery it may lack the state or locks needed to execute COMMIT safely.
 
-## 8. State machine của coordinator
+## 8. Coordinator State Machine
 
-Có thể mô tả coordinator bằng các trạng thái khái quát:
+The coordinator can be described with high-level states:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| INIT | Transaction toàn cục được tạo |
-| WAIT | Đã gửi PREPARE và đang chờ phiếu |
-| COMMIT_DECIDED | Đã ghi COMMIT bền vững |
-| ABORT_DECIDED | Đã ghi ABORT bền vững |
-| COMPLETED | Đã thông báo kết quả và hoàn tất theo chính sách |
+| INIT | Global transaction created |
+| WAIT | PREPARE sent, awaiting votes |
+| COMMIT_DECIDED | COMMIT durably logged |
+| ABORT_DECIDED | ABORT durably logged |
+| COMPLETED | Outcomes notified and finalized per policy |
 
-Luồng chính:
+Main flow:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> INIT
-    INIT --> WAIT: Gửi PREPARE
-    WAIT --> ABORT_DECIDED: Có NO hoặc timeout theo chính sách
-    WAIT --> COMMIT_DECIDED: Tất cả vote YES
-    COMMIT_DECIDED --> COMPLETED: Gửi COMMIT, thu ACK
-    ABORT_DECIDED --> COMPLETED: Gửi ABORT, thu ACK
+    INIT --> WAIT: Send PREPARE
+    WAIT --> ABORT_DECIDED: Any NO or timeout per policy
+    WAIT --> COMMIT_DECIDED: All vote YES
+    COMMIT_DECIDED --> COMPLETED: Send COMMIT, collect ACK
+    ABORT_DECIDED --> COMPLETED: Send ABORT, collect ACK
     COMPLETED --> [*]
 ~~~
 
-Sau khi đã ghi COMMIT_DECIDED, coordinator không được đổi sang ABORT chỉ vì participant phản hồi chậm. Tương tự, sau khi đã ghi ABORT_DECIDED, coordinator không được đổi sang COMMIT. Quyết định toàn cục là bất biến.
+Once COMMIT_DECIDED is logged, the coordinator must never switch to ABORT simply because a participant responds slowly. Likewise, once ABORT_DECIDED is logged, it must never switch to COMMIT. The global decision is immutable.
 
-## 9. State machine của participant
+## 9. Participant State Machine
 
-Participant có thể dùng các trạng thái khái quát:
+Participants can use high-level states:
 
-- **ACTIVE:** đang thực hiện transaction cục bộ.
-- **PREPARED / READY:** đã ghi trạng thái prepared bền vững và đã vote YES.
-- **COMMITTED:** đã nhận quyết định COMMIT và hoàn tất commit cục bộ.
-- **ABORTED:** đã nhận hoặc thực hiện quyết định ABORT theo giao thức.
-- **READ_ONLY:** không có cập nhật cần commit và đã được phép rời giao thức theo tối ưu tương ứng.
+- **ACTIVE:** executing the local transaction.
+- **PREPARED / READY:** durably logged prepared state and voted YES.
+- **COMMITTED:** received COMMIT decision and completed local commit.
+- **ABORTED:** received or executed ABORT decision per protocol.
+- **READ_ONLY:** had no changes to commit and was permitted to exit the protocol under the corresponding optimization.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> ACTIVE
-    ACTIVE --> PREPARED: Ghi PREPARED, vote YES
+    ACTIVE --> PREPARED: Log PREPARED, vote YES
     ACTIVE --> ABORTED: Vote NO / abort
-    PREPARED --> COMMITTED: Nhận COMMIT
-    PREPARED --> ABORTED: Nhận ABORT
+    PREPARED --> COMMITTED: Receive COMMIT
+    PREPARED --> ABORTED: Receive ABORT
     COMMITTED --> [*]
     ABORTED --> [*]
 ~~~
 
-Điểm đặc biệt là PREPARED là trạng thái chờ quyết định. Participant không thể tự suy ra COMMIT chỉ vì tất cả thao tác cục bộ đã sẵn sàng; nó cũng không thể tự suy ra ABORT chỉ vì coordinator tạm thời không phản hồi.
+Notably, PREPARED is a decision-waiting state. A participant cannot deduce COMMIT simply because local work is ready; nor can it deduce ABORT simply because the coordinator is temporarily unresponsive.
 
-## 10. Blocking problem: tình huống bị chặn là gì?
+## 10. The Blocking Problem: What Does Being Blocked Mean?
 
-**Blocking problem** xảy ra khi participant đã vote YES và ghi PREPARED nhưng không nhận được quyết định COMMIT/ABORT vì coordinator hoặc đường mạng gặp sự cố.
+The **blocking problem** occurs when a participant has voted YES and logged PREPARED, yet cannot receive the COMMIT/ABORT decision because the coordinator or network failed.
 
-Trong lúc chờ:
+While waiting:
 
-- Participant phải giữ đủ thông tin để có thể commit hoặc abort sau này.
-- Khóa hoặc tài nguyên liên quan có thể vẫn bị giữ.
-- Transaction khác có thể bị chặn khi cần cùng dữ liệu.
-- Connection pool, worker hoặc giới hạn transaction đang mở có thể bị tiêu hao.
-- Nếu trạng thái in-doubt kéo dài, throughput và availability của hệ thống giảm.
+- The participant must retain enough state to commit or abort later.
+- Associated locks or resources may remain held.
+- Other transactions needing the same data may be blocked.
+- Connection pools, workers, or open transaction limits may be consumed.
+- Prolonged in-doubt states degrade system throughput and availability.
 
 ~~~mermaid
 sequenceDiagram
@@ -244,260 +244,260 @@ sequenceDiagram
     C->>P2: PREPARE
     P1-->>C: YES (PREPARED)
     P2-->>C: YES (PREPARED)
-    Note over C: Coordinator crash trước khi gửi quyết định
-    Note over P1,P2: Đang PREPARED, chưa biết kết quả
-    Note over P1,P2: Giữ trạng thái/khóa và chờ phục hồi
+    Note over C: Coordinator crashes before sending decision
+    Note over P1,P2: Currently PREPARED, outcome unknown
+    Note over P1,P2: Retain state/locks and wait for recovery
 ~~~
 
-Đây không nhất thiết là lỗi triển khai. Nó là giới hạn liveness của 2PC cổ điển trong một số kiểu lỗi: giao thức ưu tiên không để các participant tự đưa ra những quyết định trái ngược nhau.
+This is not necessarily an implementation bug. It is a liveness limitation of classic 2PC under certain failure modes: the protocol prioritizes preventing participants from independently making contradictory decisions.
 
-## 11. Vì sao participant PREPARED không thể tự timeout rồi abort?
+## 11. Why Cannot a PREPARED Participant Simply Time Out and Abort?
 
-Giả sử participant P đã vote YES. Có hai khả năng mà P chưa biết:
+Suppose participant P voted YES. There are two possibilities unknown to P:
 
-1. Coordinator chưa ghi quyết định COMMIT và sau đó sẽ quyết định ABORT.
-2. Coordinator đã ghi COMMIT bền vững nhưng thông điệp COMMIT bị mất hoặc coordinator crash trước khi gửi tới P.
+1. The coordinator has not logged COMMIT and will subsequently decide ABORT.
+2. The coordinator already durably logged COMMIT, yet the COMMIT message was lost or the coordinator crashed before sending it to P.
 
-Nếu P tự abort chỉ vì không nhận được thông điệp trong 30 giây, nó có thể abort trong khi coordinator và các participant khác đã quyết định COMMIT. Kết quả là giao dịch toàn cục bị chia đôi.
+If P aborts on its own merely because no message arrived within 30 seconds, it might abort while the coordinator and other participants committed. The result would split the global transaction.
 
-Ngược lại, nếu P tự commit vì “đã chuẩn bị xong”, nó có thể commit trong khi coordinator đã quyết định ABORT do một participant khác vote NO.
+Conversely, if P commits on its own because it "finished preparing," it might commit while the coordinator decided ABORT because another participant voted NO.
 
-Vì vậy:
+Therefore:
 
-- Timeout có thể giúp phát hiện nghi ngờ sự cố.
-- Timeout có thể kích hoạt truy vấn coordinator hoặc recovery.
-- Timeout không tự nó là quyết định commit/abort.
-- Participant PREPARED cần quyết định có thẩm quyền hoặc quy tắc recovery an toàn.
+- Timeouts can help detect suspected failures.
+- Timeouts can trigger coordinator queries or recovery.
+- Timeouts are not commit/abort decisions in themselves.
+- A PREPARED participant needs an authoritative decision or safe recovery rule.
 
-Đây là khác biệt giữa **failure detection** và **transaction decision**. Một timeout chỉ cho biết chưa nhận được phản hồi đúng hạn; nó không chứng minh peer đã chết hoặc quyết định toàn cục là gì.
+This distinguishes **failure detection** from **transaction decision**. A timeout only indicates no response arrived on time; it proves neither that the peer is dead nor what the global decision is.
 
-## 12. Các cửa sổ lỗi của coordinator
+## 12. Coordinator Failure Windows
 
-| Thời điểm coordinator crash | Trạng thái có thể có | Cách phục hồi khái quát |
+| When coordinator crashes | Possible state | High-level recovery |
 |---|---|---|
-| Trước khi gửi PREPARE | Chưa participant nào được yêu cầu prepare | Transaction có thể được abort khi phục hồi |
-| Sau khi gửi PREPARE, trước khi nhận đủ vote | Một số participant có thể đang ACTIVE hoặc PREPARED | Đọc log, quyết định theo protocol và thông báo lại |
-| Sau khi nhận đủ YES, trước khi ghi COMMIT | Chưa có quyết định COMMIT bền vững | Recovery có thể quyết định ABORT theo log/protocol |
-| Sau khi ghi COMMIT, trước khi gửi COMMIT | Quyết định COMMIT đã bền vững | Gửi lại COMMIT sau phục hồi |
-| Sau khi gửi COMMIT cho một số participant | Một số đã commit, số khác còn PREPARED | Gửi lại cùng quyết định COMMIT |
-| Sau khi tất cả đã commit nhưng ACK bị mất | Participant có thể đã hoàn tất | Retry thông điệp/ACK theo transaction ID |
+| Before sending PREPARE | No participant was asked to prepare | Transaction can be aborted on recovery |
+| After sending PREPARE, before receiving all votes | Some participants may be ACTIVE or PREPARED | Read log, decide per protocol, and re-notify |
+| After receiving all YES, before logging COMMIT | No durable COMMIT decision exists | Recovery can decide ABORT per log/protocol |
+| After logging COMMIT, before sending COMMIT | COMMIT decision is durable | Resend COMMIT after recovery |
+| After sending COMMIT to some participants | Some committed, others still PREPARED | Resend the same COMMIT decision |
+| After all committed, but ACK lost | Participants may already be done | Retry messages/ACKs by transaction ID |
 
-Điểm phân biệt quan trọng là quyết định đã được ghi bền vững hay chưa. Trong implementation đúng, coordinator không gửi COMMIT trước khi ghi COMMIT. Do đó, nếu log phục hồi không có COMMIT record thì không participant nào có thể hợp lệ nhận một COMMIT đã được công bố bởi coordinator đó.
+The critical dividing line is whether the decision was durably logged. In a correct implementation, the coordinator never sends COMMIT before logging COMMIT. Therefore, if the recovery log contains no COMMIT record, no participant could validly have received COMMIT from that coordinator.
 
-## 13. Participant crash ở các thời điểm khác nhau
+## 13. Participant Crashes at Different Points
 
-Participant cũng có thể crash:
+Participants can also crash:
 
-- **Trước khi nhận PREPARE:** coordinator sẽ chờ vote hoặc timeout và có thể abort.
-- **Trong khi thực hiện prepare, trước khi ghi PREPARED:** sau phục hồi, participant cần xác định transaction cục bộ chưa sẵn sàng và phối hợp abort.
-- **Sau khi ghi PREPARED, trước khi gửi YES:** participant phục hồi trạng thái prepared từ log và cần hỏi/nhận quyết định.
-- **Sau khi gửi YES, trước khi nhận quyết định:** participant ở trạng thái in-doubt.
-- **Sau khi nhận COMMIT, trước khi ghi commit bền vững:** phục hồi phải dựa vào log cục bộ và quyết định toàn cục để hoàn tất.
-- **Sau khi commit bền vững, trước khi gửi ACK:** coordinator có thể gửi lại COMMIT; participant phải xử lý lặp một cách idempotent.
+- **Before receiving PREPARE:** the coordinator waits for a vote or times out and can abort.
+- **While executing prepare, before logging PREPARED:** on recovery, the participant sees the local transaction was unfinished and coordinates abort.
+- **After logging PREPARED, before sending YES:** the participant recovers prepared state from the log and queries/awaits the decision.
+- **After sending YES, before receiving decision:** the participant is in an in-doubt state.
+- **After receiving COMMIT, before durably logging commit:** recovery must rely on local logs and the global decision to finish.
+- **After durable commit, before sending ACK:** the coordinator may resend COMMIT; the participant must handle duplicates idempotently.
 
-Transaction ID giúp participant nhận diện thông điệp lặp. Ghi log và xử lý quyết định lặp là một phần thiết yếu của recovery.
+Transaction IDs let participants recognize duplicate messages. Logging and idempotent decision handling are essential parts of recovery.
 
-## 14. Coordinator phục hồi như thế nào?
+## 14. How Does the Coordinator Recover?
 
-Khi coordinator khởi động lại, nó đọc durable log để tái tạo trạng thái:
+When the coordinator restarts, it reads its durable log to reconstruct state:
 
-1. Tìm các transaction đã hoàn tất.
-2. Tìm transaction đã có COMMIT hoặc ABORT decision.
-3. Gửi lại quyết định cho participant chưa ACK hoặc chưa xác nhận hoàn tất.
-4. Tìm transaction còn ở WAIT hoặc chưa có quyết định.
-5. Theo quy tắc recovery, quyết định tiếp tục chờ hoặc abort các transaction chưa commit.
-6. Ghi quyết định phục hồi bền vững trước khi thông báo.
+1. Identify completed transactions.
+2. Identify transactions with an existing COMMIT or ABORT decision.
+3. Resend decisions to participants that have not ACKed or confirmed completion.
+4. Identify transactions still in WAIT or without a decision.
+5. Per recovery rules, choose whether to keep waiting or abort uncommitted transactions.
+6. Durably log recovery decisions before notifying participants.
 
-Một coordinator có thể giữ danh sách participant và transaction ID trong log để không bỏ sót bên đã vote YES. Nếu participant được thêm vào sau khi coordinator đã quyết định, implementation phải có quy tắc rõ ràng; không được tự thêm participant vào một transaction đã commit.
+A coordinator can persist the participant list and transaction ID in its log so no YES-voting participant is missed. If a participant were added after the coordinator already decided, implementations need strict rules; a participant must never be added arbitrarily to an already committed transaction.
 
-## 15. Participant phục hồi khi đang PREPARED
+## 15. Participant Recovery While PREPARED
 
-Participant khởi động lại có thể tìm thấy transaction ở trạng thái PREPARED trong log. Nó biết rằng transaction chưa được hoàn tất cục bộ nhưng đã vote YES.
+A restarting participant may find a transaction in PREPARED state in its log. It knows the local transaction has not finalized yet it already voted YES.
 
-Một quy trình recovery thường là:
+A typical recovery procedure:
 
-1. Phục hồi transaction ID và trạng thái prepared.
-2. Phục hồi khóa hoặc thông tin tài nguyên cần thiết theo cơ chế storage engine.
-3. Liên hệ coordinator hoặc recovery service để hỏi quyết định.
-4. Nếu nhận COMMIT, commit cục bộ và ghi log.
-5. Nếu nhận ABORT, rollback cục bộ và ghi log.
-6. Gửi ACK hoặc xác nhận trạng thái.
-7. Giải phóng khóa và tài nguyên khi quyết định được thực thi.
+1. Recover the transaction ID and prepared state.
+2. Reacquire necessary locks or resource holds per the storage engine.
+3. Contact the coordinator or recovery service to ask for the decision.
+4. If COMMIT is received, commit locally and log it.
+5. If ABORT is received, roll back locally and log it.
+6. Send ACK or status confirmation.
+7. Release locks and resources once the decision is applied.
 
-Nếu coordinator không truy cập được và không có nguồn quyết định thay thế được giao thức bảo đảm, participant tiếp tục ở trạng thái in-doubt. Việc tự giải phóng khóa bằng cách abort tùy tiện có thể phá vỡ atomicity.
+If the coordinator is unreachable and no protocol-guaranteed alternate decision source exists, the participant stays in doubt. Releasing locks via arbitrary local abort would break atomicity.
 
-Trong một số termination protocol, participant có thể hỏi các participant khác để tìm bên đã biết quyết định cuối cùng. Nếu một bên đã ghi COMMIT hoặc ABORT bền vững, quyết định đó có thể được truyền tiếp theo quy tắc giao thức. Một participant chưa nhận PREPARE hoặc đã biết rằng transaction không thể commit cũng có thể cung cấp bằng chứng để kết thúc chờ trong một số trạng thái. Nhưng nếu tất cả participant được hỏi đều ở PREPARED và không bên nào biết quyết định, việc hỏi nhau không tạo ra thông tin mới: transaction vẫn bị chặn cho tới khi coordinator hoặc nguồn recovery có thẩm quyền hoạt động.
+In certain termination protocols, a participant can ask peer participants to locate someone that already knows the final outcome. If a peer has durably logged COMMIT or ABORT, that decision can be forwarded per protocol rules. A participant that never received PREPARE or knows the transaction could not commit may also provide evidence to terminate waiting in some states. However, if all queried participants are PREPARED and none know the decision, asking peers yields no new information: the transaction remains blocked until the coordinator or an authoritative recovery source becomes available.
 
-## 16. Timeout ở coordinator và timeout ở participant
+## 16. Coordinator Timeouts vs. Participant Timeouts
 
-Hai timeout này có vai trò khác nhau.
+These two timeouts serve different purposes.
 
-| Timeout | Có thể dùng để | Không tự chứng minh |
+| Timeout | Can be used to | Does not prove |
 |---|---|---|
-| Coordinator chờ vote | Dừng chờ vô hạn; chọn ABORT nếu chưa có COMMIT decision | Participant chắc chắn đã crash |
-| Participant chờ decision | Phát hiện coordinator chậm/không liên lạc được; kích hoạt recovery query | Giao dịch đã ABORT |
-| Coordinator chờ ACK | Retry thông điệp quyết định hoặc cảnh báo participant chưa xác nhận | Participant chưa commit |
-| Ứng dụng chờ kết quả nghiệp vụ | Trả trạng thái pending/unknown hoặc cho phép truy vấn lại | Giao dịch toàn cục đã thất bại |
+| Coordinator waiting for votes | Avoid waiting forever; choose ABORT if no COMMIT decision exists | That a participant definitely crashed |
+| Participant waiting for decision | Detect slow/unreachable coordinator; trigger recovery query | That the transaction ABORTed |
+| Coordinator waiting for ACK | Retry decision messages or alert on unconfirmed participants | That a participant failed to commit |
+| Application waiting for business outcome | Return pending/unknown status or permit status polling | That the global transaction failed |
 
-Timeout nên được cấu hình theo latency, tải, network path và SLA. Dùng một timeout quá ngắn có thể tạo abort không cần thiết; quá dài có thể làm trạng thái in-doubt tồn tại lâu và giữ khóa.
+Timeouts should be tuned based on latency, load, network paths, and SLAs. Too short causes unnecessary aborts; too long leaves in-doubt transactions holding locks.
 
-Nên dùng monotonic clock cho deadline đo thời gian cục bộ. Đồng hồ monotonic giúp tính thời lượng ổn định, nhưng không thay thế quyết định giao dịch được lưu bền vững.
+Use a monotonic clock for local deadline measurements. Monotonic clocks measure durations reliably, though they do not replace durably persisted transaction decisions.
 
-## 17. Tại sao 2PC làm giảm availability?
+## 17. Why Does 2PC Reduce Availability?
 
-Khi coordinator hoặc mạng giữa coordinator và participant bị partition, participant PREPARED không thể biết quyết định. Để giữ atomicity, nó có thể phải tiếp tục chờ.
+When the coordinator or the network between coordinator and participants partitions, PREPARED participants cannot learn the decision. To preserve atomicity, they may have to keep waiting.
 
-Hệ quả:
+Consequences:
 
-- Các row hoặc resource bị khóa lâu hơn.
-- Transaction khác phải chờ hoặc deadlock detector can thiệp.
-- Pool kết nối và worker bị chiếm.
-- Hàng đợi transaction tăng.
-- Hệ thống vẫn có thể phục vụ request không liên quan nhưng các request cần tài nguyên đang khóa bị ảnh hưởng.
+- Rows or resources stay locked longer.
+- Other transactions must wait or trigger deadlock detectors.
+- Connection pools and workers remain occupied.
+- Transaction queues grow.
+- The system may still serve unrelated requests, yet requests touching locked resources are impacted.
 
-2PC không nhất thiết làm toàn bộ hệ thống ngừng hoạt động. Mức ảnh hưởng phụ thuộc phạm vi dữ liệu, cách cô lập transaction và khả năng tách workload. Nhưng transaction bị chặn có thể tạo hiệu ứng dây chuyền nếu giữ tài nguyên dùng chung.
+2PC does not necessarily bring down the entire system. Blast radius depends on data scope, transaction isolation, and workload partitioning. Still, blocked transactions can cascade if they hold shared resources.
 
-## 18. Mối quan hệ giữa 2PC, atomicity và isolation
+## 18. Relationship Between 2PC, Atomicity, and Isolation
 
-2PC giải quyết việc các participant thống nhất **một quyết định commit/abort toàn cục**. Nó không tự cung cấp mọi thuộc tính ACID.
+2PC solves getting participants to agree on **one global commit/abort decision**. It does not provide all ACID properties by itself.
 
-- **Atomicity:** 2PC phối hợp các participant cùng commit hoặc cùng abort trong mô hình protocol.
-- **Consistency:** ứng dụng và từng resource manager phải duy trì các invariant nghiệp vụ.
-- **Isolation:** do các resource manager và transaction isolation level cung cấp; 2PC không tự làm dữ liệu cô lập.
-- **Durability:** cần log và storage của từng participant bảo đảm commit đã được ghi bền vững.
+- **Atomicity:** 2PC coordinates participants to all commit or all abort within the protocol model.
+- **Consistency:** the application and each resource manager must uphold business invariants.
+- **Isolation:** provided by each resource manager and transaction isolation level; 2PC does not isolate data automatically.
+- **Durability:** requires each participant's logs and storage to ensure commits are durably persisted.
 
-Một giao dịch có thể atomic nhưng vẫn vi phạm invariant nghiệp vụ nếu logic ứng dụng sai. Một giao dịch có thể dùng 2PC nhưng vẫn đọc dữ liệu không đúng mức isolation mà nghiệp vụ cần.
+A transaction can be atomic yet violate business invariants if application logic is flawed. A transaction can use 2PC and still read data at an isolation level weaker than the business requires.
 
-## 19. Chi phí độ trễ của two-phase commit
+## 19. Latency Cost of Two-Phase Commit
 
-Một transaction 2PC thường cần ít nhất hai vòng trao đổi logic:
+A 2PC transaction typically needs at least two logical communication rounds:
 
-1. Coordinator gửi PREPARE và nhận vote.
-2. Coordinator gửi COMMIT/ABORT và nhận xác nhận hoặc hoàn tất theo chính sách.
+1. Coordinator sends PREPARE and receives votes.
+2. Coordinator sends COMMIT/ABORT and receives acknowledgments or completions per policy.
 
-Độ trễ tăng theo round-trip time giữa coordinator và participant, thời gian flush log, thời gian chờ khóa và số participant. Nếu participant ở nhiều vùng địa lý, pha prepare có thể phải chờ participant xa nhất.
+Latency increases with round-trip time between coordinator and participants, log flush times, lock wait times, and participant count. If participants span geographic regions, the prepare phase may wait for the farthest participant.
 
-Các yếu tố làm chi phí tăng:
+Factors increasing cost:
 
-- Nhiều participant.
-- Mạng WAN có latency cao hoặc jitter.
-- Durable log flush chậm.
-- Transaction giữ khóa lâu.
-- Retry khi message mất.
-- Coordinator xử lý nhiều transaction đồng thời.
-- Participant có workload cạnh tranh tài nguyên.
+- Many participants.
+- High-latency or high-jitter WAN links.
+- Slow durable log flushes.
+- Long lock-holding transactions.
+- Retries when messages drop.
+- Coordinator handling high transaction concurrency.
+- Resource contention on participants.
 
-Giảm số participant, rút ngắn transaction, đặt các resource manager gần nhau và tránh gọi dịch vụ bên ngoài không hỗ trợ prepare có thể giảm chi phí.
+Reducing participant count, keeping transactions short, co-locating resource managers, and avoiding external services that do not support prepare all reduce cost.
 
-## 20. 2PC và network partition
+## 20. 2PC and Network Partitions
 
-Trong network partition, một số participant có thể liên lạc với coordinator nhưng một số khác không thể. Coordinator không thể hoàn tất thu thập phiếu hoặc thông báo quyết định cho tất cả.
+During a network partition, some participants may reach the coordinator while others cannot. The coordinator cannot complete vote collection or notify everyone of the decision.
 
-Nếu đã có participant PREPARED, chúng phải chờ quyết định. Nếu chưa có COMMIT decision, coordinator có thể quyết định ABORT theo protocol và gửi tới những bên còn liên lạc được; bên bị partition chỉ biết kết quả khi mạng phục hồi hoặc có cơ chế recovery khác.
+If participants are already PREPARED, they must wait for the decision. If no COMMIT decision exists yet, the coordinator can decide ABORT per protocol and send it to reachable participants; partitioned nodes learn the outcome once connectivity recovers or via another recovery mechanism.
 
-Không nên diễn đạt rằng 2PC “chọn consistency thay availability” như một định luật đơn giản cho mọi hệ thống. Điều chính xác hơn: trong trạng thái participant đã prepared và không thể biết quyết định, protocol bảo toàn atomicity bằng cách chặn participant thay vì để nó tự quyết định độc lập. Tác động availability phụ thuộc giao dịch và phạm vi tài nguyên bị khóa.
+Do not phrase 2PC as simply "choosing consistency over availability" as a blanket law for all systems. More accurately: when a participant is prepared and cannot learn the decision, the protocol preserves atomicity by blocking the participant rather than letting it decide independently. Availability impact depends on the transaction and scope of locked resources.
 
-## 21. 3PC: thêm một pha để giảm blocking
+## 21. 3PC: Adding a Phase to Reduce Blocking
 
-**Three-phase commit (3PC)** mở rộng 2PC bằng một pha trung gian thường gọi là PRE-COMMIT. Mục tiêu là tạo trạng thái trung gian giúp participant phân biệt trường hợp coordinator chưa thể commit với trường hợp quyết định commit đã gần như được xác lập.
+**Three-phase commit (3PC)** extends 2PC with an intermediate phase often called PRE-COMMIT. The aim is introducing an intermediate state helping participants distinguish cases where the coordinator could not yet commit from cases where a commit decision is essentially established.
 
-Luồng khái quát:
+High-level flow:
 
-1. **CanCommit:** coordinator hỏi participant có thể commit không; participant trả lời YES/NO.
-2. **PreCommit:** nếu mọi participant trả YES, coordinator thông báo trạng thái pre-commit để participant chuẩn bị bước cuối theo protocol.
-3. **DoCommit:** coordinator ra lệnh commit cuối cùng.
+1. **CanCommit:** coordinator asks whether participants can commit; participants vote YES/NO.
+2. **PreCommit:** if all vote YES, coordinator sends pre-commit so participants prepare for the final step per protocol.
+3. **DoCommit:** coordinator issues the final commit command.
 
-3PC có thể giảm blocking trong một số mô hình với giả định về giới hạn thời gian truyền thông điệp và giới hạn lỗi. Nhưng trong hệ thống bất đồng bộ thực tế, network partition hoặc trễ không giới hạn có thể làm các giả định đó không còn đúng. 3PC không phải giải pháp tổng quát để loại bỏ mọi vấn đề phục hồi phân tán.
+3PC can reduce blocking in certain models assuming bounded message delays and bounded failures. However, in real asynchronous systems, network partitions or unbounded delays can invalidate those assumptions. 3PC is not a universal fix that eliminates all distributed recovery issues.
 
-## 22. 2PC khác consensus như thế nào?
+## 22. How Does 2PC Differ from Consensus?
 
-**Consensus** là bài toán nhiều node đồng thuận một giá trị hoặc thứ tự log, dù một số node có thể crash. Các thuật toán như Raft hoặc Paxos thường dùng để sao chép trạng thái của một nhóm node.
+**Consensus** is the problem of multiple nodes agreeing on a value or log order even if some nodes crash. Algorithms like Raft or Paxos are typically used to replicate state across a group of nodes.
 
-**2PC** là giao thức commit nguyên tử phối hợp nhiều resource manager. Coordinator thu phiếu prepare và đưa ra quyết định toàn cục.
+**2PC** is an atomic commit protocol coordinating multiple resource managers. A coordinator collects prepare votes and makes a global decision.
 
-| Khía cạnh | Two-phase commit | Consensus (ví dụ Raft/Paxos) |
+| Aspect | Two-phase commit | Consensus (e.g., Raft/Paxos) |
 |---|---|---|
-| Mục tiêu | Tất cả participant commit hoặc abort cùng một transaction | Các replica đồng ý một giá trị/thứ tự log |
-| Vai trò | Coordinator và resource manager | Proposer/leader, acceptor/replica theo thuật toán |
-| Trạng thái quan trọng | PREPARED và global decision | Quorum/commit index hoặc trạng thái accept |
-| Khi mất coordinator/leader | Participant PREPARED có thể bị chặn | Nhóm có thể bầu leader mới nếu còn quorum |
-| Phạm vi | Atomic commit giữa nhiều resource | Đồng thuận và sao chép trạng thái trong một nhóm |
+| Goal | All participants commit or abort the same transaction | Replicas agree on a single value/log order |
+| Roles | Coordinator and resource managers | Proposer/leader, acceptor/replicas per algorithm |
+| Key state | PREPARED and global decision | Quorum/commit index or accepted state |
+| Loss of coordinator/leader | PREPARED participants may block | Group can elect a new leader if quorum remains |
+| Scope | Atomic commit across multiple resources | Agreement and state replication within one group |
 
-Consensus không tự động commit một transaction trên nhiều database độc lập. Một hệ thống có thể dùng consensus để sao chép log của coordinator hoặc triển khai commit protocol chịu lỗi tốt hơn, nhưng vẫn phải xử lý trạng thái prepared và việc thực thi quyết định ở các resource manager.
+Consensus does not automatically commit a transaction across multiple independent databases. A system can use consensus to replicate the coordinator's log or build a more fault-tolerant commit protocol, yet must still manage prepared states and decision execution on resource managers.
 
-Không nên coi “dùng Raft” là thay thế trực tiếp cho 2PC nếu transaction còn cập nhật nhiều hệ thống lưu trữ độc lập.
+Do not treat "using Raft" as a direct drop-in replacement for 2PC when a transaction updates multiple independent storage systems.
 
-## 23. Replicate coordinator có giải quyết blocking không?
+## 23. Does Replicating the Coordinator Solve Blocking?
 
-Nếu coordinator chỉ chạy trên một máy, crash của máy đó có thể khiến participant PREPARED chờ cho đến khi coordinator phục hồi. Một thiết kế có thể sao chép trạng thái coordinator bằng consensus hoặc lưu log trên storage có độ bền và khả năng failover.
+If a coordinator runs on a single machine, crashing that machine can leave PREPARED participants waiting until the coordinator restarts. A design can replicate coordinator state using consensus or store logs on durable failover-capable storage.
 
-Khi leader coordinator bị lỗi:
+When the coordinator leader fails:
 
-1. Nhóm coordinator bầu leader mới nếu còn quorum.
-2. Leader mới đọc trạng thái transaction đã được consensus commit.
-3. Nó khôi phục participant list và decision state.
-4. Nó gửi lại quyết định đã được ghi bền vững.
+1. The coordinator group elects a new leader if a quorum survives.
+2. The new leader reads transaction state committed via consensus.
+3. It recovers the participant list and decision state.
+4. It resends durably recorded decisions.
 
-Điều này giảm phụ thuộc vào một process coordinator đơn lẻ. Tuy nhiên:
+This reduces reliance on a single coordinator process. However:
 
-- Nếu không còn quorum, nhóm consensus cũng không thể tiến triển.
-- Participant vẫn cần xử lý recovery và thông điệp lặp.
-- Resource manager vẫn phải giữ prepared state và tuân theo decision.
-- Replication không xóa chi phí network round trip hoặc khóa transaction.
+- If quorum is lost, the consensus group cannot make progress either.
+- Participants must still handle recovery and duplicate messages.
+- Resource managers must still maintain prepared states and obey decisions.
+- Replication does not remove network round trips or transaction locking costs.
 
-Một biến thể như Paxos Commit dùng các instance consensus để quyết định outcome của distributed transaction, nhưng đổi lại có thêm chi phí và độ phức tạp. Cần chọn protocol theo failure model và yêu cầu availability.
+Variants such as Paxos Commit use consensus instances to decide distributed transaction outcomes, trading higher complexity and message cost for availability. Pick a protocol matching your fault model and availability requirements.
 
-## 24. XA và transaction manager
+## 24. XA and Transaction Managers
 
-**XA** là một chuẩn giao diện để transaction manager phối hợp nhiều resource manager hỗ trợ distributed transaction, thường theo mô hình 2PC.
+**XA** is an interface standard allowing a transaction manager to coordinate multiple resource managers supporting distributed transactions, typically using 2PC.
 
-Các thành phần thường gặp:
+Common components:
 
-- **Application:** thực hiện nghiệp vụ trong transaction.
-- **Transaction Manager (TM):** điều phối global transaction.
-- **Resource Manager (RM):** database hoặc resource có khả năng prepare/commit/rollback.
-- **XA interface:** giao diện để TM yêu cầu RM tham gia và thực hiện các pha.
+- **Application:** executes business logic inside the transaction.
+- **Transaction Manager (TM):** orchestrates global transactions.
+- **Resource Manager (RM):** database or resource capable of prepare/commit/rollback.
+- **XA interface:** interface for TM to instruct RMs to enlist and execute phases.
 
-Trong hệ Java, JTA thường cung cấp API transaction ở tầng ứng dụng; XA resource adapter kết nối tới resource manager tương thích.
+In Java ecosystems, JTA typically provides the application-level transaction API; XA resource adapters connect to compatible resource managers.
 
-Không phải mọi database, message broker hoặc HTTP service đều hỗ trợ XA. Một REST API thanh toán thông thường không thể tự nhiên nhận lệnh PREPARE rồi giữ giao dịch ở trạng thái prepared. Nếu một participant không hỗ trợ protocol, không thể giả vờ rằng toàn bộ workflow đang được bảo vệ bởi 2PC.
+Not every database, message broker, or HTTP service supports XA. An ordinary payment REST API cannot naturally accept a PREPARE command and hold a transaction in prepared state. If a participant does not support the protocol, you cannot pretend the whole workflow is protected by 2PC.
 
-## 25. Read-only optimization và presumed abort
+## 25. Read-Only Optimization and Presumed Abort
 
-Một số implementation tối ưu giao thức để giảm log và message.
+Some implementations optimize the protocol to cut logging and messages.
 
-### Read-only participant
+### Read-Only Participant
 
-Nếu participant tham gia nhưng không có thay đổi cần commit và có thể chứng minh điều đó, nó có thể vote READ_ONLY. Nó không cần giữ trạng thái prepared như participant có cập nhật và có thể rời giao thức theo quy tắc implementation. Coordinator không cần gửi pha quyết định tới participant read-only đó.
+If a participant joined the transaction yet has no changes to commit and can prove it, it can vote READ_ONLY. It does not need to keep prepared state like an updating participant and can exit the protocol per implementation rules. The coordinator does not need to send the decision phase to that read-only participant.
 
-### Presumed abort
+### Presumed Abort
 
-Một số protocol dùng giả định mặc định ABORT khi coordinator phục hồi không tìm thấy record COMMIT phù hợp. Cách tối ưu này có thể giảm log record hoặc message trong đường abort. Chi tiết phụ thuộc biến thể protocol và implementation.
+Some protocols default to assuming ABORT when a recovering coordinator finds no matching COMMIT record. This optimization can eliminate log records or messages along the abort path. Exact details depend on the protocol variant and implementation.
 
-Không được tự suy ra presumed abort từ một file log thiếu dữ liệu nếu không hiểu durability và recovery contract của transaction manager.
+Never infer presumed abort from a log file missing records without understanding the transaction manager's durability and recovery contract.
 
-## 26. Heuristic commit/rollback và nguy cơ phá vỡ atomicity
+## 26. Heuristic Commit/Rollback and the Risk of Breaking Atomicity
 
-Một resource manager có thể cung cấp công cụ quản trị để giải quyết transaction in-doubt bằng heuristic commit hoặc heuristic rollback. Đây là quyết định cưỡng bức ở phía resource manager khi không thể chờ coordinator.
+A resource manager may expose administrative tools to resolve an in-doubt transaction via heuristic commit or heuristic rollback. These are forced decisions on the resource manager side when waiting for the coordinator is impossible.
 
-Rủi ro:
+Risks:
 
-- Một participant heuristic commit trong khi global decision là ABORT.
-- Một participant heuristic rollback trong khi global decision là COMMIT.
-- Các participant đi đến kết quả khác nhau.
-- Transaction manager báo heuristic mixed hoặc heuristic hazard tùy tình huống và implementation.
+- A participant heuristically commits when the global decision is ABORT.
+- A participant heuristically rolls back when the global decision is COMMIT.
+- Participants end up with conflicting outcomes.
+- The transaction manager reports heuristic mixed or heuristic hazard depending on the scenario and implementation.
 
-Heuristic resolution là biện pháp vận hành khẩn cấp, không phải bước bình thường của 2PC. Trước khi dùng, cần xác minh coordinator log, participant logs, trạng thái các resource khác và chấp nhận rủi ro nhất quán. Sau đó phải đối soát và sửa dữ liệu nghiệp vụ nếu cần.
+Heuristic resolution is an emergency operational intervention, not a normal 2PC step. Before using it, inspect coordinator logs, participant logs, and the state of other resources, and accept consistency risks. Reconcile and repair business data afterward if needed.
 
-## 27. Ví dụ: tạo đơn hàng với tồn kho và thanh toán
+## 27. Example: Placing an Order with Inventory and Payment
 
-Giả sử một đơn hàng cần ba cập nhật:
+Suppose an order requires three updates:
 
-- Order DB: tạo đơn.
-- Inventory DB: giữ số lượng hàng.
-- Payment RM: authorize khoản thanh toán.
+- Order DB: create the order.
+- Inventory DB: reserve item stock.
+- Payment RM: authorize payment.
 
-Nếu cả ba resource manager hỗ trợ prepare/commit trong cùng một global transaction, 2PC có thể phối hợp kết quả.
+If all three resource managers support prepare/commit within one global transaction, 2PC can coordinate the outcome.
 
 ~~~mermaid
 sequenceDiagram
@@ -514,7 +514,7 @@ sequenceDiagram
     O-->>T: YES
     I-->>T: YES
     P-->>T: YES
-    Note over T: Ghi COMMIT bền vững
+    Note over T: Durably log COMMIT
     T->>O: COMMIT
     T->>I: COMMIT
     T->>P: COMMIT
@@ -524,58 +524,58 @@ sequenceDiagram
     T-->>A: Transaction committed
 ~~~
 
-Nếu Inventory trả NO vì hết hàng, coordinator ghi ABORT và gửi ABORT cho các participant. Nếu Payment đã PREPARED nhưng coordinator crash trước khi gửi quyết định, Payment có thể giữ trạng thái in-doubt và cần chờ recovery.
+If Inventory votes NO due to out-of-stock, the coordinator logs ABORT and sends ABORT to participants. If Payment is PREPARED when the coordinator crashes before sending the decision, Payment may stay in doubt awaiting recovery.
 
-Trong thực tế, cổng thanh toán bên ngoài thường không hỗ trợ XA prepare. Khi đó, ví dụ này chỉ là mô hình khái niệm; không thể đưa một HTTP payment API vào 2PC nếu nhà cung cấp không hỗ trợ giao thức tương ứng.
+In practice, external payment gateways rarely support XA prepare. In that case, this diagram is conceptual only; you cannot enroll an HTTP payment API in 2PC if the provider does not support the protocol.
 
-## 28. Khi nào nên chọn Saga thay vì 2PC?
+## 28. When Should You Choose a Saga Instead of 2PC?
 
-**Saga** chia một workflow dài thành nhiều transaction cục bộ. Nếu bước sau thất bại, hệ thống chạy các **compensating action** để đưa nghiệp vụ về trạng thái chấp nhận được.
+A **Saga** splits a long workflow into multiple local transactions. If a later step fails, the system executes **compensating actions** to bring the business state back to an acceptable state.
 
-Ví dụ:
+Example:
 
 1. Reserve inventory.
 2. Authorize payment.
 3. Create shipment.
-4. Nếu shipment thất bại, void authorization và release inventory.
+4. If shipment fails, void authorization and release inventory.
 
-Saga không tạo một transaction ACID nguyên tử xuyên suốt mọi hệ thống. Compensating action là thao tác nghiệp vụ mới, có thể thất bại hoặc chỉ bù trừ một phần. Trong thời gian workflow chạy, trạng thái trung gian có thể được nhìn thấy.
+A Saga does not create a single atomic ACID transaction across all systems. Compensating actions are new business operations that can themselves fail or only partially compensate. While the workflow runs, intermediate states can be visible.
 
-| Tiêu chí | 2PC | Saga |
+| Criterion | 2PC | Saga |
 |---|---|---|
-| Mô hình | Prepare rồi quyết định commit/abort toàn cục | Nhiều local transaction và compensation |
-| Tài nguyên | Participant giữ prepared state/khóa | Mỗi bước commit cục bộ |
-| Thời gian | Thường phù hợp transaction ngắn | Phù hợp workflow dài |
-| Khi participant lỗi | Có thể in-doubt/block | Retry, compensation hoặc manual recovery |
-| Nhất quán | Atomic commit theo protocol | Eventual/business consistency |
-| Yêu cầu | Resource manager hỗ trợ prepare | Có thể triển khai qua API/event và action bù trừ |
+| Model | Prepare then global commit/abort decision | Multiple local transactions and compensations |
+| Resources | Participants hold prepared state/locks | Each step commits locally |
+| Duration | Generally suits short transactions | Fits long-running workflows |
+| When participant fails | Can go in-doubt/block | Retry, compensation, or manual recovery |
+| Consistency | Protocol-level atomic commit | Eventual/business consistency |
+| Requirements | Resource managers supporting prepare | Implementable via APIs/events and compensating actions |
 
-Nếu workflow kéo dài qua nhiều dịch vụ, cần tương tác người dùng hoặc gọi nhà cung cấp bên ngoài, Saga thường thực tế hơn 2PC.
+If a workflow spans multiple services, involves user interaction, or calls external providers, a Saga is usually more practical than 2PC.
 
 ## 29. TCC: Try, Confirm, Cancel
 
-**TCC** là mẫu giao dịch ở tầng nghiệp vụ:
+**TCC** is a business-layer transaction pattern:
 
-- **Try:** kiểm tra và giữ trước tài nguyên.
-- **Confirm:** xác nhận sử dụng tài nguyên khi toàn workflow thành công.
-- **Cancel:** giải phóng reservation khi workflow thất bại.
+- **Try:** check and reserve resources up front.
+- **Confirm:** confirm resource usage once the overall workflow succeeds.
+- **Cancel:** release reservations if the workflow fails.
 
-Ví dụ Inventory có thể giữ 2 sản phẩm trong một khoảng thời gian. Nếu thanh toán thành công, Confirm chuyển reservation thành xuất kho; nếu thất bại, Cancel giải phóng hàng.
+For example, Inventory can reserve 2 items for a limited time. If payment succeeds, Confirm converts the reservation into stock deduction; if it fails, Cancel releases the items.
 
-TCC yêu cầu API nghiệp vụ được thiết kế để hỗ trợ reservation và các thao tác Confirm/Cancel idempotent. Nó không phải 2PC ở tầng database; các bước là lời gọi nghiệp vụ có trạng thái và timeout riêng. Reservation cần expiry/reaper và reconciliation nếu coordinator chết giữa workflow.
+TCC requires business APIs designed to support reservations and idempotent Confirm/Cancel operations. It is not database-level 2PC; steps are stateful business calls with their own timeouts. Reservations need expiry/reaper jobs and reconciliation if the coordinator dies mid-workflow.
 
-## 30. Transactional outbox và giới hạn của nó
+## 30. Transactional Outbox and Its Limits
 
-Một lỗi phổ biến trong microservice là cập nhật database và publish event bằng hai thao tác riêng:
+A common microservice bug is updating a database and publishing an event as two separate actions:
 
 ~~~text
-1. COMMIT order vào database
-2. Publish OrderCreated lên message broker
+1. COMMIT order to database
+2. Publish OrderCreated to message broker
 ~~~
 
-Nếu process crash giữa hai bước, database có đơn nhưng broker không có event.
+If the process crashes between the two steps, the database has the order while the broker never gets the event.
 
-**Transactional outbox** ghi dữ liệu nghiệp vụ và một bản ghi outbox trong cùng local database transaction. Một relay đọc outbox rồi publish event; consumer xử lý idempotent.
+**Transactional outbox** writes business data and an outbox record inside the same local database transaction. A relay reads the outbox and publishes events; consumers process them idempotently.
 
 ~~~mermaid
 flowchart LR
@@ -584,142 +584,141 @@ flowchart LR
     R["Outbox Relay"]
     Q[["Message Broker"]]
     C["Consumer"]
-    A -->|"Một local transaction"| D
+    A -->|"One local transaction"| D
     D --> R
     R --> Q
     Q --> C
 ~~~
 
-Outbox không biến nhiều database thành một transaction 2PC. Nó bảo đảm atomicity giữa business row và outbox row trong cùng database; việc publish và consume vẫn cần retry, duplicate handling và idempotency.
+An outbox does not turn multiple databases into a 2PC transaction. It guarantees atomicity between the business row and outbox row inside the same database; publishing and consuming still require retries, duplicate handling, and idempotency.
 
-## 31. Xử lý message lặp và fencing
+## 31. Handling Duplicate Messages and Fencing
 
-Coordinator có thể gửi PREPARE, COMMIT hoặc ABORT nhiều lần vì ACK bị mất. Participant cần xử lý thông điệp lặp dựa trên global transaction ID và trạng thái đã lưu.
+The coordinator may send PREPARE, COMMIT, or ABORT multiple times if ACKs are lost. Participants must handle duplicate messages based on the global transaction ID and persisted state.
 
-Nguyên tắc:
+Principles:
 
-- Cùng transaction ID và cùng quyết định: xử lý idempotent, trả lại ACK nếu đã hoàn tất.
-- Nhận quyết định mâu thuẫn với decision đã ghi: phát hiện protocol violation, không âm thầm ghi đè.
-- Message thuộc transaction cũ: không áp dụng vào transaction mới.
-- Coordinator leader thay đổi: dùng epoch/generation hoặc cơ chế fencing phù hợp để ngăn coordinator cũ gửi lệnh lỗi thời.
+- Same transaction ID and same decision: handle idempotently, resend ACK if already finished.
+- Receiving a decision conflicting with a logged decision: flag a protocol violation, never silently overwrite.
+- Message belonging to an old transaction: do not apply to a new transaction.
+- Coordinator leader changes: use epoch/generation or proper fencing to block stale commands from an old coordinator.
 
-Fencing token là giá trị tăng đơn điệu hoặc định danh thế hệ mà resource manager có thể kiểm tra. Nó hữu ích khi hệ thống có failover và nguy cơ một coordinator cũ tiếp tục hoạt động sau khi quyền điều phối đã chuyển.
+A fencing token is a monotonically increasing value or generation ID that resource managers can validate. It helps during failovers when an old coordinator might keep issuing outdated commands after coordination authority transferred.
 
-## 32. Thiết kế transaction ngắn và giới hạn phạm vi khóa
+## 32. Designing Short Transactions and Limiting Lock Scope
 
-2PC có thể giữ khóa từ lúc PREPARED tới khi quyết định được thực thi. Transaction càng dài, xác suất gặp lỗi và chi phí blocking càng lớn.
+2PC can hold locks from PREPARED until the decision executes. The longer the transaction, the higher the probability of failure and cost of blocking.
 
-Thiết kế nên:
+Designs should:
 
-- Chỉ đưa các thao tác thực sự cần atomic commit vào global transaction.
-- Không chờ người dùng hoặc dịch vụ bên ngoài không hỗ trợ prepare trong khi giữ transaction.
-- Giảm số participant.
-- Tránh giữ transaction mở qua xử lý CPU dài.
-- Chọn isolation level và khóa phù hợp.
-- Đặt timeout cho giai đoạn nghiệp vụ, nhưng không biến timeout thành quyết định cục bộ trái protocol.
-- Theo dõi tuổi transaction PREPARED và số khóa đang giữ.
+- Include only operations truly needing atomic commit inside a global transaction.
+- Never wait on user input or non-prepare external services while holding a transaction open.
+- Minimize participant count.
+- Avoid holding transactions open across heavy CPU work.
+- Choose suitable isolation levels and locking.
+- Set business-phase timeouts without turning timeouts into protocol-breaking local decisions.
+- Monitor PREPARED transaction age and held lock counts.
 
-Nếu một nghiệp vụ có thể chia thành bước bền vững và compensation, hãy cân nhắc Saga thay vì mở transaction phân tán dài.
+If a business flow can be broken into durable steps with compensation, consider a Saga instead of holding long distributed transactions open.
 
-## 33. Quan sát và vận hành 2PC
+## 33. Observing and Operating 2PC
 
-Các metric và log hữu ích:
+Useful metrics and logs:
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 |---|---|
-| Số transaction PREPARED | Quy mô transaction đang chờ quyết định |
-| Tuổi lớn nhất của PREPARED | Transaction in-doubt kéo dài |
-| Prepare latency | Thời gian thu thập vote |
-| Commit/abort latency | Thời gian hoàn tất pha quyết định |
-| Vote NO và prepare timeout rate | Participant từ chối hoặc phản hồi chậm |
-| Coordinator recovery count | Số lần phục hồi coordinator |
-| Participant recovery count | Số lần participant phục hồi |
-| Lock wait / lock duration | Ảnh hưởng của prepared transaction tới workload |
-| Heuristic outcome count | Các quyết định cưỡng bức cần điều tra |
-| Retry và duplicate decision count | Chất lượng truyền thông điệp và recovery |
+| Count of PREPARED transactions | Number of transactions currently awaiting a decision |
+| Max age of PREPARED | Long-lived in-doubt transactions |
+| Prepare latency | Time spent collecting votes |
+| Commit/abort latency | Time spent completing decision phase |
+| Vote NO and prepare timeout rate | Participants rejecting or responding slowly |
+| Coordinator recovery count | Frequency of coordinator recoveries |
+| Participant recovery count | Frequency of participant recoveries |
+| Lock wait / lock duration | Workload impact of prepared transactions |
+| Heuristic outcome count | Forced resolutions requiring investigation |
+| Retry and duplicate decision count | Messaging reliability and recovery behavior |
 
-Log nên có global transaction ID, participant ID, coordinator epoch, phase, state transition và timestamp. Không ghi dữ liệu nhạy cảm hoặc credential vào log.
+Logs should include global transaction ID, participant ID, coordinator epoch, phase, state transition, and timestamp. Never log sensitive data or credentials.
 
-Cảnh báo nên tập trung vào transaction PREPARED vượt ngưỡng tuổi, coordinator không thể phục hồi, participant không nhận decision và số lượng lock wait tăng bất thường.
+Alerts should focus on PREPARED transactions exceeding age thresholds, unrecoverable coordinators, participants missing decisions, and unusual lock-wait spikes.
 
-## 34. Kiểm thử lỗi cho distributed transaction
+## 34. Fault Testing Distributed Transactions
 
-Không chỉ kiểm thử đường thành công. Hãy chủ động tạo lỗi tại các điểm chuyển trạng thái:
+Do not test only the happy path. Actively inject faults at state transition boundaries:
 
-1. Participant crash trước khi nhận PREPARE.
-2. Participant crash sau khi ghi PREPARED nhưng trước khi gửi YES.
-3. Coordinator crash sau khi nhận một phần vote.
-4. Coordinator crash sau khi nhận tất cả YES nhưng trước khi ghi decision.
-5. Coordinator crash sau khi ghi COMMIT nhưng trước khi gửi message.
-6. Mạng mất COMMIT tới một participant.
-7. ACK bị mất khiến coordinator gửi COMMIT lặp.
-8. Participant crash sau commit bền vững nhưng trước ACK.
-9. Network partition kéo dài khi participant PREPARED.
-10. Coordinator failover trong khi process cũ còn hoạt động.
+1. Participant crashes before receiving PREPARE.
+2. Participant crashes after logging PREPARED but before sending YES.
+3. Coordinator crashes after receiving partial votes.
+4. Coordinator crashes after receiving all YES votes but before logging decision.
+5. Coordinator crashes after logging COMMIT but before sending messages.
+6. Network drops COMMIT to one participant.
+7. Lost ACK causes coordinator to resend COMMIT.
+8. Participant crashes after durable commit but before ACK.
+9. Extended network partition while participants are PREPARED.
+10. Coordinator failover while the old process is still alive.
 
-Sau mỗi thử nghiệm, kiểm tra:
+After each test, verify:
 
-- Tất cả participant cuối cùng có cùng global decision không?
-- Có transaction PREPARED bị treo không?
-- Khóa và tài nguyên có được giải phóng sau recovery không?
-- Message lặp có gây commit hai lần không?
-- Log có đủ dữ liệu để khôi phục không?
-- Có heuristic outcome hoặc dữ liệu cần reconciliation không?
+- Do all participants eventually reach the same global decision?
+- Are any PREPARED transactions left stuck?
+- Are locks and resources released after recovery?
+- Do duplicate messages cause double commits?
+- Do logs contain sufficient state to recover?
+- Are there heuristic outcomes or data needing reconciliation?
 
-Fault injection phải chạy trong môi trường kiểm thử có thể khôi phục; không tạo partition hoặc kill process tùy tiện trên hệ thống production.
+Fault injection must run in recoverable test environments; never arbitrarily partition networks or kill processes in production.
 
-## 35. Các sai lầm thường gặp
+## 35. Common Mistakes
 
-- **Nghĩ rằng YES nghĩa là đã commit:** YES chỉ xác nhận participant đã PREPARED và sẵn sàng tuân theo decision.
-- **Để participant tự abort sau timeout:** có thể mâu thuẫn với COMMIT đã được coordinator ghi.
-- **Gửi COMMIT trước khi ghi log:** coordinator crash có thể làm mất quyết định đã công bố.
-- **Trả YES trước khi ghi PREPARED bền vững:** participant có thể không phục hồi được lời hứa commit.
-- **Coi ACK TCP là ACK transaction:** cần acknowledgement ở tầng giao dịch.
-- **Cho rằng 2PC tự cung cấp isolation:** isolation do resource manager và transaction settings quyết định.
-- **Cho rằng consensus tự thay thế 2PC:** consensus và atomic commit giải quyết các bài toán khác nhau.
-- **Cho rằng 3PC loại bỏ mọi blocking:** nó dựa trên giả định đồng bộ và failure model cụ thể.
-- **Dùng 2PC với HTTP API không hỗ trợ prepare:** participant không thể tham gia đúng protocol.
-- **Giữ transaction lâu:** làm tăng lock contention và xác suất in-doubt.
-- **Bỏ qua duplicate message:** retry là bình thường; xử lý phải idempotent.
-- **Dùng heuristic resolution như thao tác thường ngày:** có thể phá vỡ atomicity.
-- **Nhầm Saga với rollback nguyên tử:** compensation là hành động nghiệp vụ mới, không xóa lịch sử đã xảy ra.
+- **Thinking YES means committed:** YES only confirms the participant is PREPARED and committed to obey the decision.
+- **Letting participants self-abort after a timeout:** can conflict with a COMMIT already logged by the coordinator.
+- **Sending COMMIT before logging it:** a coordinator crash can erase an already announced decision.
+- **Replying YES before durably logging PREPARED:** the participant may be unable to recover its commit promise.
+- **Treating TCP ACK as transaction ACK:** transaction-layer acknowledgment is required.
+- **Assuming 2PC provides isolation by itself:** isolation is governed by resource managers and transaction settings.
+- **Assuming consensus replaces 2PC:** consensus and atomic commit solve different problems.
+- **Assuming 3PC eliminates all blocking:** it relies on specific synchrony assumptions and failure models.
+- **Using 2PC with HTTP APIs lacking prepare support:** participants cannot properly follow the protocol.
+- **Holding transactions open too long:** increases lock contention and in-doubt probability.
+- **Ignoring duplicate messages:** retries are normal; handling must be idempotent.
+- **Using heuristic resolution routinely:** can break atomicity.
+- **Confusing Sagas with atomic rollback:** compensation is a new business action, not erasing prior history.
 
-## 36. Quy trình lựa chọn và triển khai
+## 36. Selection and Implementation Process
 
-Khi thiết kế một nghiệp vụ nhiều hệ thống, hãy trả lời:
+When designing a multi-system workflow, answer:
 
-1. Có thật sự cần atomic commit giữa các resource manager không?
-2. Mỗi participant có hỗ trợ prepare/commit/rollback và durable recovery không?
-3. Ai là coordinator và coordinator log được lưu ở đâu?
-4. Participant giữ khóa/tài nguyên nào sau khi vote YES?
-5. Quyết định COMMIT/ABORT được ghi bền vững trước khi gửi như thế nào?
-6. Participant phục hồi PREPARED bằng cách nào?
-7. Điều gì xảy ra khi coordinator crash hoặc network partition?
-8. Timeout ở từng pha được xử lý thế nào mà không tự suy ra decision?
-9. Message lặp và coordinator failover được bảo vệ bằng transaction ID/epoch ra sao?
-10. Có giới hạn transaction duration và admission control không?
-11. Cần metric/cảnh báo nào cho transaction in-doubt?
-12. Nếu 2PC quá đắt hoặc participant không hỗ trợ, có thể dùng Saga, TCC hoặc outbox không?
-13. Quy trình đối soát và xử lý heuristic/manual recovery là gì?
-14. Những failure window nào đã được fault-injection test?
+1. Is atomic commit across resource managers genuinely required?
+2. Does each participant support prepare/commit/rollback and durable recovery?
+3. Who is the coordinator, and where is the coordinator log stored?
+4. Which locks/resources does a participant retain after voting YES?
+5. How are COMMIT/ABORT decisions durably logged before sending?
+6. How do participants recover PREPARED state?
+7. What happens on coordinator crash or network partition?
+8. How are phase timeouts handled without unilaterally guessing decisions?
+9. How are duplicate messages and coordinator failover fenced via transaction ID/epoch?
+10. Are transaction duration limits and admission control in place?
+11. Which metrics/alerts track in-doubt transactions?
+12. If 2PC is too costly or unsupported by participants, can Saga, TCC, or outbox work instead?
+13. What is the reconciliation and manual/heuristic recovery procedure?
+14. Which failure windows have been tested with fault injection?
 
-## 37. Ghi nhớ
+## 37. Key Takeaways
 
-- Giao dịch phân tán phối hợp nhiều resource manager để thống nhất kết quả nghiệp vụ.
-- 2PC có hai pha: PREPARE/vote và COMMIT/ABORT.
-- Participant chỉ vote YES sau khi ghi PREPARED bền vững và có thể phục hồi.
-- Coordinator phải ghi quyết định toàn cục bền vững trước khi gửi COMMIT/ABORT.
-- Sau khi decision đã được ghi, coordinator không được đổi quyết định.
-- Participant PREPARED chưa commit; nó đang chờ decision toàn cục.
-- Blocking xảy ra khi participant PREPARED không thể liên lạc với coordinator hoặc nguồn recovery.
-- Timeout phát hiện chậm/trục trặc, không tự chứng minh transaction đã abort.
-- Durable log cho phép coordinator và participant phục hồi sau crash.
-- 2PC phối hợp atomicity; isolation, consistency và durability còn phụ thuộc resource manager và ứng dụng.
-- 2PC có thể giữ khóa và làm giảm availability khi lỗi kéo dài.
-- 3PC giảm blocking trong một số giả định nhưng không giải quyết mọi network partition.
-- Consensus sao chép quyết định trong một nhóm; nó không tự commit nhiều resource manager độc lập.
-- XA cung cấp giao diện phối hợp 2PC cho resource manager tương thích.
-- Saga và TCC phù hợp workflow dài nhưng dùng compensation/reservation thay cho atomic commit toàn cục.
-- Transactional outbox kết hợp business data và event record trong một local transaction, nhưng consumer vẫn cần idempotency.
-- Recovery, retry, transaction ID, fencing và observability là phần bắt buộc của một hệ thống 2PC vận hành được.
-
+- Distributed transactions coordinate multiple resource managers to agree on a business outcome.
+- 2PC has two phases: PREPARE/vote and COMMIT/ABORT.
+- Participants vote YES only after durably logging a recoverable PREPARED state.
+- The coordinator must durably log the global decision before sending COMMIT/ABORT.
+- Once a decision is logged, the coordinator must not reverse it.
+- A PREPARED participant has not committed; it is waiting for the global decision.
+- Blocking occurs when a PREPARED participant cannot reach the coordinator or a recovery source.
+- Timeouts detect slowness or faults; they do not prove the transaction aborted.
+- Durable logs enable coordinators and participants to recover after crashes.
+- 2PC coordinates atomicity; isolation, consistency, and durability still depend on resource managers and the application.
+- 2PC can hold locks and reduce availability during prolonged failures.
+- 3PC reduces blocking under certain assumptions, yet does not solve arbitrary network partitions.
+- Consensus replicates decisions within a group; it does not automatically commit multiple independent resource managers.
+- XA provides a 2PC coordination interface for compatible resource managers.
+- Sagas and TCC suit long workflows, using compensation or reservations instead of global atomic commits.
+- Transactional outbox combines business data and event records in one local transaction, though consumers still require idempotency.
+- Recovery, retries, transaction IDs, fencing, and observability are mandatory parts of an operable 2PC system.

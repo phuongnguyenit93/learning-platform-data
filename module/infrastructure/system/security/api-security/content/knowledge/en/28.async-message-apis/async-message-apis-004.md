@@ -1,14 +1,14 @@
-# Tenant context trong message
+# Tenant Context in Messages
 
-Trong hệ thống đa tenant, một message bất đồng bộ có thể kích hoạt thay đổi dữ liệu sau khi request HTTP ban đầu đã kết thúc. Ví dụ, API nhận yêu cầu tạo đơn của tenant A, ghi event vào broker và worker xử lý event vài giây sau. Nếu worker không giữ đúng tenant context, hoặc tin một `tenantId` do producer/client tự khai báo, nó có thể đọc hay ghi dữ liệu của tenant B.
+In a multi-tenant system, an asynchronous message can trigger data changes after the initial HTTP request has already finished. For example, an API receives an order creation request for tenant A, writes an event to the broker, and a worker processes the event seconds later. If the worker fails to preserve the correct tenant context, or trusts a `tenantId` self-declared by a producer or client, it could read or modify tenant B's data.
 
-Tenant context là thông tin xác định message và hành động xử lý thuộc phạm vi tenant nào. Nó phải được lấy từ nguồn đã xác thực, gắn với event một cách có thể kiểm chứng, truyền xuyên suốt qua broker/worker và được dùng trong authorization cũng như truy vấn dữ liệu. Chỉ thêm trường `tenantId` vào JSON chưa tạo ra ranh giới bảo mật.
+Tenant context is the information defining which tenant scope a message and its processing belong to. It must be obtained from an authenticated source, attached to the event in a verifiable manner, propagated across the broker and workers, and enforced in both authorization and data queries. Simply adding a `tenantId` field to JSON does not create a security boundary.
 
-## 1. Vì sao tenant context quan trọng trong async API?
+## 1. Why Is Tenant Context Critical in Async APIs?
 
-Trong request đồng bộ, ứng dụng thường lấy tenant từ principal đã xác thực hoặc từ session được bảo vệ. Khi chuyển công việc sang queue, execution context của HTTP request không còn tồn tại. Worker có thể chạy trên instance khác, thread khác, service khác hoặc vào thời điểm user đã đăng xuất.
+In synchronous requests, applications typically obtain the tenant from the authenticated principal or a protected session. When work is handed off to a queue, the HTTP request's execution context no longer exists. A worker may execute on a different instance, thread, or service, or at a time when the user has already logged out.
 
-Một luồng phổ biến:
+A common flow:
 
 ```mermaid
 sequenceDiagram
@@ -18,33 +18,33 @@ sequenceDiagram
     participant B as Broker
     participant W as Worker
     U->>A: POST /orders (tenant A)
-    A->>A: Authenticate và authorize tenant A
-    A->>D: Lưu order + event có tenant A
+    A->>A: Authenticate and authorize tenant A
+    A->>D: Save order + event with tenant A
     D-->>B: Publish event
     B-->>W: Deliver message
-    W->>W: Xác minh producer và tenant context
-    W->>D: Đọc/ghi trong tenant A
+    W->>W: Verify producer and tenant context
+    W->>D: Read/write within tenant A
 ```
 
-Nếu message thiếu tenant context, worker có thể dùng tenant mặc định, tenant lấy từ dữ liệu không tin cậy hoặc context còn sót trong thread trước. Nếu tenant context bị thay đổi trên đường truyền, event hợp lệ của tenant A có thể được xử lý dưới tenant B.
+If a message lacks tenant context, a worker might fall back to a default tenant, read a tenant from untrusted data, or reuse stale context left on the previous thread. If the tenant context is altered in transit, a valid event for tenant A could be processed under tenant B.
 
-Rủi ro thường gặp:
+Common risks:
 
-- Consumer truy vấn theo `resourceId` mà không giới hạn tenant.
-- Producer đưa `tenantId` từ request body vào message mà không đối chiếu với principal.
-- Worker dùng một service account có quyền toàn hệ thống nhưng không kiểm tra tenant.
-- Message retry hoặc chuyển sang DLQ làm mất metadata tenant.
-- Thread pool tái sử dụng thread và giữ lại tenant context của message trước.
-- Cache, idempotency record hoặc object storage không đưa tenant vào khóa.
-- Một batch chứa message của nhiều tenant nhưng được xử lý dưới một context duy nhất.
+- Consumers query by `resourceId` without scoping by tenant.
+- Producers copy `tenantId` from the request body into the message without cross-checking the principal.
+- Workers use a system-wide service account without verifying tenant bounds.
+- Message retries or moves to a DLQ strip tenant metadata.
+- Thread pools reuse threads and retain the previous message's tenant context.
+- Caches, idempotency records, or object storage keys omit the tenant.
+- A batch contains messages from multiple tenants but is processed under a single context.
 
-Tenant isolation phải tồn tại trong toàn bộ vòng đời message, từ lúc tạo, publish, route, consume, retry, dead-letter đến redrive.
+Tenant isolation must hold across the entire message lifecycle—creation, publishing, routing, consumption, retries, dead-lettering, and redrive.
 
-## 2. Phân biệt tenant context với dữ liệu nghiệp vụ
+## 2. Separating Tenant Context from Business Data
 
-Tenant context là metadata bảo mật định danh phạm vi xử lý. Dữ liệu nghiệp vụ là nội dung mà event mô tả. Hai phần có thể cùng xuất hiện trong một envelope nhưng cần có nguồn gốc và quy tắc kiểm tra riêng.
+Tenant context is security metadata identifying the processing scope. Business data is the content described by the event. Both may appear in the same envelope, but they require distinct provenance and validation rules.
 
-Ví dụ event:
+Event example:
 
 ```json
 {
@@ -66,32 +66,32 @@ Ví dụ event:
 }
 ```
 
-Envelope trên minh họa cách phân tách metadata và payload. `tenantId` trong message vẫn là một claim cần được ràng buộc với danh tính producer và resource thực tế. Consumer không được coi nó là đáng tin chỉ vì schema cho phép trường đó.
+This envelope illustrates the separation of metadata and payload. The `tenantId` inside the message remains a claim that must be bound to the producer's identity and the actual resource. Consumers must not consider it trustworthy merely because the schema permits the field.
 
-Nên xác định rõ:
+Clearly establish:
 
-- Tenant nào sở hữu event và resource liên quan.
-- Producer nào được phép phát loại event đó cho tenant này.
-- Consumer/service nào được phép nhận và xử lý event.
-- Tenant context có được ký hoặc bảo vệ tính toàn vẹn qua broker hay không.
-- Có phải event thuộc phạm vi tenant hay là sự kiện nền tảng toàn hệ thống.
-- Quy tắc xử lý khi metadata tenant thiếu, sai hoặc mâu thuẫn.
+- Which tenant owns the event and related resources.
+- Which producer is authorized to emit that event type for this tenant.
+- Which consumer/service is authorized to receive and process the event.
+- Whether the tenant context is signed or integrity-protected across the broker.
+- Whether the event is tenant-scoped or a platform-wide event.
+- How missing, invalid, or conflicting tenant metadata is handled.
 
-## 3. Lấy tenant từ nguồn đáng tin cậy
+## 3. Obtaining the Tenant from Trusted Sources
 
-Tenant context phải được xác định từ danh tính đã xác thực và dữ liệu có thẩm quyền. Không dùng trực tiếp tenant do client gửi trong body, query string hoặc header tùy ý.
+The tenant context must be determined from an authenticated identity and authoritative data. Never directly use a tenant sent by the client in the body, query string, or arbitrary headers.
 
-Các nguồn có thể dùng:
+Usable sources:
 
-| Nguồn | Cách sử dụng an toàn |
+| Source | Safe Usage |
 |---|---|
-| Principal/access token đã xác minh | Lấy tenant claim sau khi kiểm tra issuer, audience, signature, expiry và scope |
-| API key/client registry | Ánh xạ client credential tới tenant và quyền publish được cấp |
-| Workload identity/mTLS | Xác định service producer và tenant scope của workload |
-| Resource trong database | Tải resource trong phạm vi đã được kiểm tra rồi lấy tenant từ bản ghi có thẩm quyền |
-| Job definition được quản trị | Lấy tenant từ cấu hình job đã xác thực và có audit |
+| Verified principal/access token | Extract tenant claim after verifying issuer, audience, signature, expiry, and scope |
+| API key/client registry | Map client credentials to assigned tenant and granted publish permissions |
+| Workload identity/mTLS | Identify the producer service and its workload tenant scope |
+| Database resource | Load the resource within an already-verified scope and read tenant from the authoritative record |
+| Managed job definition | Obtain tenant from authenticated and audited job configuration |
 
-Ví dụ, request có thể chứa `orderId`, nhưng server phải tải order bằng truy vấn giới hạn tenant của principal. Tenant trong message được lấy từ order đã tải hoặc principal đã xác minh, không lấy từ một trường `tenantId` do client tự chọn.
+For instance, a request may contain `orderId`, so the server must load the order using a query scoped to the principal's tenant. The tenant in the message comes from the loaded order or verified principal, never from a client-supplied `tenantId` field.
 
 ```java
 public void createOrder(CreateOrderRequest request, AuthenticatedActor actor) {
@@ -103,115 +103,115 @@ public void createOrder(CreateOrderRequest request, AuthenticatedActor actor) {
 }
 ```
 
-Ví dụ trên giả định actor đã được xác thực và tenant membership đã được xác minh. Nếu user có thể thuộc nhiều tenant, API phải xác minh tenant được chọn nằm trong danh sách tenant mà user được phép hoạt động và token/session được ràng buộc đúng ngữ cảnh.
+The example above assumes the actor is authenticated and tenant membership has been verified. If a user can belong to multiple tenants, the API must verify the selected tenant is in the list of tenants the user is authorized to act in and that the token/session is properly bound to that context.
 
-### 3.1. Không tin tenant header do client tự khai báo
+### 3.1. Do Not Trust Client-Declared Tenant Headers
 
-Header như `X-Tenant-Id` thường hữu ích để chọn tenant trong một API, nhưng giá trị của nó chỉ là đầu vào. Server phải đối chiếu với principal hoặc client credential trước khi sử dụng.
+Headers such as `X-Tenant-Id` are often useful to select a tenant in an API, but their value is untrusted input. The server must validate it against the principal or client credentials before using it.
 
-Không viết logic kiểu:
+Do not write logic like:
 
 ```java
-// Không an toàn: client có thể tự chọn tenant khác.
+// Unsafe: client can select another tenant arbitrarily.
 TenantId tenantId = TenantId.of(request.getHeader("X-Tenant-Id"));
 ```
 
-Hãy kiểm tra membership/scope:
+Instead, verify membership/scope:
 
 ```java
 TenantId requestedTenant = tenantResolver.parse(request.getHeader("X-Tenant-Id"));
 TenantId tenantId = authorization.requireTenantAccess(actor, requestedTenant);
 ```
 
-Nếu API không cần client chọn tenant, tốt hơn là lấy tenant trực tiếp từ principal. Nếu gateway thêm tenant header nội bộ, gateway phải xóa giá trị cùng tên do client gửi trước khi tạo header đã xác minh; backend chỉ tin context qua kênh nội bộ được xác thực.
+If an API does not require the client to select a tenant, it is safer to derive the tenant directly from the principal. If an API gateway injects an internal tenant header, the gateway must strip any client-supplied header of the same name before setting the verified header; backends should trust context only over authenticated internal channels.
 
-### 3.2. Không suy tenant từ dữ liệu không tin cậy
+### 3.2. Do Not Infer Tenants from Untrusted Data
 
-Không lấy tenant từ tên file, message topic do client chọn, URL callback, JSON path hoặc một `customerId` chưa được xác minh. Nếu tenant cần được suy ra từ resource ID, phải tải resource bằng một truy vấn an toàn, kiểm tra quan hệ và lấy tenant từ bản ghi có thẩm quyền.
+Never extract a tenant from a filename, client-chosen message topic, callback URL, JSON path, or an unverified `customerId`. If the tenant must be derived from a resource ID, load the resource using a safe query, check relationships, and take the tenant from the authoritative record.
 
-Nếu resource không tồn tại hoặc không thuộc phạm vi caller, từ chối request. Không fallback sang tenant mặc định để “cho job chạy tiếp”.
+If the resource does not exist or falls outside the caller's scope, reject the request. Never fall back to a default tenant just to "keep the job running."
 
-## 4. Gắn tenant context vào event envelope
+## 4. Attaching Tenant Context to the Event Envelope
 
-Định nghĩa envelope chung giúp producer và consumer xử lý metadata thống nhất. Có thể gồm:
+Defining a common envelope helps producers and consumers handle metadata consistently. It may include:
 
-| Trường | Mục đích | Quy tắc |
+| Field | Purpose | Rules |
 |---|---|---|
-| `eventId` | Nhận diện một event | Duy nhất theo phạm vi đã định nghĩa; dùng cho deduplication |
-| `eventType` | Xác định loại nghiệp vụ | Allowlist theo producer và consumer |
-| `schemaVersion` | Chọn schema | Chỉ nhận version được hỗ trợ |
-| `tenantId` | Phạm vi tenant | Lấy từ principal/resource đã xác minh |
-| `tenantScope` | Phân biệt event tenant và event nền tảng | Enum rõ ràng, không dùng null hoặc `*` mơ hồ |
-| `producerId` | Danh tính producer | Được ràng buộc với credential/workload identity |
-| `audience` | Consumer/service đích | Consumer kiểm tra event dành cho mình |
-| `occurredAt` | Thời điểm phát sinh nghiệp vụ | Không dùng một mình làm bằng chứng chống replay |
-| `correlationId` | Liên kết các bước xử lý | Chỉ phục vụ tracing, không phải quyền truy cập |
-| `data` | Payload nghiệp vụ | Validate theo schema và business rule |
+| `eventId` | Identifies an event | Unique within defined scope; used for deduplication |
+| `eventType` | Identifies business type | Allowlisted per producer and consumer |
+| `schemaVersion` | Selects schema | Accept only supported versions |
+| `tenantId` | Tenant scope | Taken from verified principal/resource |
+| `tenantScope` | Distinguishes tenant events from platform events | Explicit enum; no null or ambiguous `*` |
+| `producerId` | Producer identity | Bound to credentials/workload identity |
+| `audience` | Target consumer/service | Consumer verifies the event is intended for it |
+| `occurredAt` | Business occurrence timestamp | Not sufficient alone as replay protection |
+| `correlationId` | Links processing steps | For tracing only, never grants access |
+| `data` | Business payload | Validated against schema and business rules |
 
-Tên field và cấu trúc cần được thống nhất trong schema của hệ thống. Có thể dùng broker header hoặc message attributes cho một số metadata, nhưng phải có quy tắc bảo vệ tính toàn vẹn và xử lý khi metadata giữa header với body mâu thuẫn.
+Field names and structures must be standardized in the system's schemas. Broker headers or message attributes may carry some metadata, provided there are rules protecting integrity and handling mismatches between headers and the body.
 
-### 4.1. Một nguồn tenant canonical
+### 4.1. Single Canonical Tenant Source
 
-Nếu tenant xuất hiện ở cả broker header, envelope và payload, consumer phải biết trường nào là nguồn canonical. Tốt nhất chỉ có một giá trị tenant có thẩm quyền trong envelope bảo mật; các bản sao phục vụ indexing hoặc routing phải được đối chiếu với nó.
+If the tenant appears in broker headers, the envelope, and the payload, consumers must know which field is canonical. Ideally, there is one authoritative tenant value in the security envelope; duplicates for indexing or routing must be verified against it.
 
-Nếu `tenantId` trong header khác `tenantId` trong body, từ chối hoặc quarantine message. Không tùy tiện chọn giá trị đầu tiên hoặc cuối cùng vì các thành phần khác nhau có thể đã route message theo hai tenant khác nhau.
+If `tenantId` in a header differs from `tenantId` in the body, reject or quarantine the message. Never arbitrarily pick the first or last value, as different components may have routed the message under two different tenants.
 
-### 4.2. Bảo vệ tính toàn vẹn của tenant context
+### 4.2. Protecting Tenant Context Integrity
 
-Broker header hoặc message attribute không tự động đáng tin. Producer có quyền publish có thể đặt metadata giả nếu broker ACL không giới hạn đúng. Consumer cần có cơ sở xác minh nguồn và tính toàn vẹn, ví dụ:
+Broker headers or message attributes are not automatically trustworthy. A producer with publish permission could forge metadata if broker ACLs are not tightly scoped. Consumers need a reliable basis to verify origin and integrity, such as:
 
-- Broker authentication và ACL ràng buộc producer với topic/queue được phép.
-- mTLS hoặc workload identity giữa producer và broker.
-- Event envelope được ký hoặc bảo vệ bằng cơ chế integrity phù hợp khi cần provenance end-to-end.
-- Gateway/ingress đã xác minh producer và tạo context nội bộ theo hợp đồng.
+- Broker authentication and ACLs binding producers to permitted topics/queues.
+- mTLS or workload identity between producer and broker.
+- Signed or integrity-protected event envelopes when end-to-end provenance is required.
+- Ingress/gateway verification of the producer and construction of internal context per contract.
 
-Không lấy `producerId` hoặc `tenantId` trong JSON làm bằng chứng danh tính độc lập. Chúng phải khớp với credential, signature hoặc metadata do broker tin cậy cung cấp.
+Do not treat `producerId` or `tenantId` inside JSON as standalone proof of identity. They must match credentials, signatures, or broker-trusted metadata.
 
-## 5. Xác thực producer và quyền publish theo tenant
+## 5. Authenticating Producers and Tenant-Scoped Publish Rights
 
-Producer không được publish tùy ý event cho mọi tenant chỉ vì nó có thể kết nối broker. Cần kiểm tra cả quyền gửi message và phạm vi tenant.
+A producer must not publish arbitrary events for every tenant merely because it can connect to the broker. Both publish rights and tenant scope must be checked.
 
-Một quyết định publish có thể xét:
+A publish authorization decision may evaluate:
 
-- Workload/client identity đã xác thực.
-- Producer được phép publish topic hoặc event type nào.
-- Producer được phép hoạt động trên tenant nào.
-- Resource thuộc tenant nào.
-- Event có đúng audience và schema version không.
-- Producer có được phép phát sự kiện nền tảng hay chỉ sự kiện tenant-scoped.
+- Authenticated workload/client identity.
+- Which topics or event types the producer may publish.
+- Which tenants the producer may operate on.
+- Which tenant owns the resource.
+- Whether the event has the right audience and schema version.
+- Whether the producer is allowed to emit platform events vs. only tenant-scoped events.
 
-Broker ACL nên giới hạn publish/consume theo topic, exchange, queue hoặc subscription. Tuy nhiên, topic-level ACL không nhất thiết biểu diễn được tenant scope nếu nhiều tenant dùng chung topic; khi đó producer và consumer cần policy bổ sung ở application layer.
+Broker ACLs should restrict publish/consume by topic, exchange, queue, or subscription. However, topic-level ACLs cannot always express tenant scope if multiple tenants share a topic; in that case, producers and consumers need complementary application-layer policies.
 
-Không dùng một service account có quyền publish mọi event cho mọi tenant nếu mỗi producer chỉ cần một tập nhỏ. Tách workload identity theo service hoặc chức năng giúp thu hồi và audit dễ hơn.
+Do not use one service account with permission to publish every event for every tenant when each producer only needs a narrow subset. Separating workload identities by service or function simplifies revocation and auditing.
 
-## 6. Consumer phải xác minh tenant trước khi xử lý
+## 6. Consumers Must Verify Tenant Context Before Processing
 
-Consumer không nên tin rằng event đã được producer kiểm tra là đủ. Nó cần xác minh message thuộc phạm vi xử lý của chính consumer và tenant context hợp lệ.
+Consumers must not assume that producer-side checks are sufficient. They must verify the message falls within the consumer's own processing scope and carries a valid tenant context.
 
-Một pipeline tiêu thụ:
+A consumption pipeline:
 
 ```mermaid
 flowchart TD
-    A[Nhận message] --> B[Giới hạn size và parse envelope]
-    B --> C[Xác minh broker/producer identity]
-    C --> D[Kiểm tra signature và provenance nếu có]
-    D --> E[Validate schema và event type]
-    E --> F[Đối chiếu tenant header/envelope/resource]
-    F --> G{Tenant context hợp lệ?}
-    G -->|Không| H[Reject hoặc quarantine]
-    G -->|Có| I[Kiểm tra audience và consumer permission]
-    I --> J[Load resource theo tenant scope]
-    J --> K[Business authorization và state validation]
+    A[Receive message] --> B[Enforce size limit and parse envelope]
+    B --> C[Verify broker/producer identity]
+    C --> D[Verify signature and provenance if present]
+    D --> E[Validate schema and event type]
+    E --> F[Cross-check tenant header/envelope/resource]
+    F --> G{Tenant context valid?}
+    G -->|No| H[Reject or quarantine]
+    G -->|Yes| I[Check audience and consumer permission]
+    I --> J[Load resource within tenant scope]
+    J --> K[Business authorization and state validation]
     K --> L[Idempotency / deduplication]
-    L --> M[Thực hiện side effect]
-    M --> N[Commit kết quả và audit]
+    L --> M[Execute side effect]
+    M --> N[Commit result and audit]
 ```
 
-Thứ tự chi tiết có thể thay đổi theo giao thức, nhưng tenant phải được xác minh trước khi consumer dùng nó để chọn database, schema, storage bucket hoặc gọi service khác. Không để một message chưa xác minh chọn tài nguyên hạ tầng tùy ý.
+Exact ordering may vary by protocol, but the tenant must be verified before the consumer uses it to select a database, schema, storage bucket, or downstream service call. Never allow an unverified message to select arbitrary infrastructure resources.
 
-### 6.1. Kiểm tra tenant với resource thực tế
+### 6.1. Validating Tenant Against the Actual Resource
 
-Giả sử event có `tenantId=tenant-A` và `orderId=ORD-42`. Consumer cần tải order trong tenant A:
+Suppose an event specifies `tenantId=tenant-A` and `orderId=ORD-42`. The consumer must load the order within tenant A:
 
 ```sql
 SELECT id, tenant_id, status, total_amount
@@ -220,50 +220,50 @@ WHERE id = :order_id
   AND tenant_id = :tenant_id;
 ```
 
-Nếu không tìm thấy resource trong tenant đó, không thử truy vấn lại chỉ theo `id` rồi xử lý. Nếu resource tồn tại nhưng thuộc tenant khác, ghi nhận sự kiện mismatch và từ chối.
+If the resource is not found within that tenant, do not fall back to querying by `id` alone and processing it. If the resource exists under a different tenant, log a mismatch event and reject.
 
-Khi tạo resource mới, tenant của bản ghi phải lấy từ tenant context đã xác minh. Không bind `tenantId` từ payload nghiệp vụ vào entity một cách tự động.
+When creating a new resource, take the record's tenant from the verified tenant context. Never automatically bind `tenantId` from the business payload onto an entity.
 
-### 6.2. Consumer identity cũng cần được giới hạn
+### 6.2. Consumer Identities Must Also Be Scoped
 
-Consumer service có thể được phép xử lý event `order.created` cho tenant A nhưng không được đọc dữ liệu thanh toán hoặc thay đổi role người dùng. Phân quyền cần xét cả service principal, event type, tenant và hành động downstream.
+A consumer service may be allowed to handle `order.created` events for tenant A without being permitted to read payment details or modify user roles. Authorization must consider service principal, event type, tenant, and downstream actions.
 
-Không dùng quyền admin toàn hệ thống làm mặc định cho worker. Nếu một worker thực sự cần xử lý nhiều tenant, cấp quyền platform-scoped có mục đích, audit đầy đủ và giới hạn loại thao tác.
+Do not give workers system-wide admin permissions by default. If a worker genuinely needs cross-tenant access, grant purposefully scoped platform permissions with full auditing and restricted operation types.
 
-## 7. Không dựa vào quyền của producer để thay quyền của consumer
+## 7. Do Not Substitute Producer Permissions for Consumer Permissions
 
-Producer đã được phép tạo event không có nghĩa mọi consumer được phép thực hiện mọi hành động từ event đó. Có ít nhất hai quyết định riêng:
+A producer being allowed to emit an event does not mean every consumer is authorized to perform every resulting action. There are at least two separate decisions:
 
-1. Producer có quyền phát event này cho tenant/resource này không?
-2. Consumer có quyền xử lý event và tạo side effect tương ứng không?
+1. Is the producer authorized to emit this event for this tenant/resource?
+2. Is the consumer authorized to process this event and trigger the corresponding side effect?
 
-Ví dụ, `orders-api` có thể phát `order.created`, nhưng `billing-worker` chỉ được tạo payment intent theo trạng thái đơn hàng. Nó không được tự động hoàn tiền hoặc sửa thông tin chủ sở hữu chỉ vì message đến từ producer tin cậy.
+For example, `orders-api` may emit `order.created`, while `billing-worker` is only permitted to create a payment intent matching the order's state. It should not automatically issue refunds or alter ownership details simply because the message came from a trusted producer.
 
-### 7.1. Event là fact hay command?
+### 7.1. Fact Event vs. Command
 
-Phân biệt event mô tả điều đã xảy ra với command yêu cầu thực hiện hành động:
+Distinguish events describing what already happened from commands requesting an action:
 
-| Loại message | Ý nghĩa | Kiểm soát |
+| Message Type | Meaning | Control |
 |---|---|---|
-| Domain event | Fact đã xảy ra, ví dụ `order.created` | Xác minh nguồn, tenant, schema; consumer quyết định xử lý theo subscription và trạng thái hiện tại |
-| Command | Yêu cầu thực hiện hành động, ví dụ `payment.refund.requested` | Xác minh caller/producer, permission cụ thể, tenant, resource và business rule trước side effect |
-| Integration event | Thông tin chia sẻ giữa bounded context hoặc hệ thống | Xác định audience, trường được công bố và quyền của consumer |
+| Domain event | A fact that occurred, e.g., `order.created` | Verify origin, tenant, schema; consumer decides handling per subscription and current state |
+| Command | Request to perform an action, e.g., `payment.refund.requested` | Verify caller/producer, specific permission, tenant, resource, and business rules prior to side effect |
+| Integration event | Information shared across bounded contexts or systems | Define audience, published fields, and consumer permissions |
 
-Không đặt tên event như một fact nếu thực chất nó là lệnh có thể kích hoạt side effect. Với command, phải xác định ai có quyền ra lệnh và ai chịu trách nhiệm thực thi.
+Do not name a message like a fact event if it is effectively a command triggering privileged side effects. For commands, define who is authorized to issue the command and who is responsible for executing it.
 
-### 7.2. User context trong message
+### 7.2. User Context in Messages
 
-Đôi khi worker cần biết user nào đã khởi tạo hành động để audit hoặc áp dụng quy tắc “on behalf of”. Có thể đưa `actorId`, `initiatedBy` hoặc decision reference vào envelope, nhưng đây là thông tin attribution, không tự động là credential.
+Sometimes a worker needs to know which user initiated an action for auditing or "on-behalf-of" rules. `actorId`, `initiatedBy`, or a decision reference may be included in the envelope, but this is attribution metadata, not automatically a credential.
 
-Không forward access token của user vào queue như một cách đơn giản để giữ quyền. Token có thể hết hạn, bị lộ trong broker/DLQ và có audience không phù hợp với consumer. Nếu consumer cần đánh giá quyền thay mặt user, dùng cơ chế delegation/token exchange có audience, scope và thời hạn giới hạn, hoặc re-evaluate policy từ danh tính và trạng thái hiện tại.
+Do not forward user access tokens into queues as a shortcut to preserve permissions. Tokens can expire, leak in brokers/DLQs, and have audiences mismatched with the consumer. If a consumer must evaluate permissions on behalf of a user, use delegation/token exchange with scoped audience, permissions, and lifetime, or re-evaluate policy from identity and current state.
 
-## 8. Tenant context trong database và storage
+## 8. Tenant Context in Databases and Storage
 
-Xác minh tenant ở message layer chưa đủ nếu câu truy vấn hoặc cache không giới hạn tenant.
+Validating the tenant at the message layer is insufficient if database queries or caches lack tenant scoping.
 
-### 8.1. Tenant-aware query
+### 8.1. Tenant-Aware Queries
 
-Mọi truy vấn đọc/ghi tenant-scoped cần mang tenant context:
+Every tenant-scoped read/write query must carry the tenant context:
 
 ```sql
 UPDATE orders
@@ -274,15 +274,15 @@ WHERE id = :order_id
   AND status = :expected_status;
 ```
 
-Kiểm tra số dòng được cập nhật. Nếu bằng 0, resource có thể không tồn tại trong tenant, đã đổi trạng thái hoặc không còn thỏa điều kiện. Không tiếp tục phát event thành công nếu update không được áp dụng.
+Check the updated row count. If it is 0, the resource may not exist in that tenant, may have changed state, or may no longer satisfy conditions. Do not proceed to emit success events if the update did not apply.
 
-Có thể dùng row-level security hoặc database role riêng để tạo thêm lớp bảo vệ. Nếu dùng session variable cho tenant trong connection pool, phải set tenant trước mỗi transaction và reset/clear khi trả connection; nếu không, connection tái sử dụng có thể giữ tenant của message trước.
+Row-level security (RLS) or dedicated database roles can provide defense-in-depth. If using a session variable for tenant context in a connection pool, set the tenant before every transaction and reset/clear it when returning the connection; otherwise, a reused connection may retain the previous message's tenant.
 
-### 8.2. Cache, lock và idempotency key
+### 8.2. Caches, Locks, and Idempotency Keys
 
-Tenant phải là một phần của khóa cache, distributed lock, deduplication và idempotency khi trạng thái có phạm vi tenant.
+The tenant must be part of cache keys, distributed locks, deduplication keys, and idempotency keys whenever state is tenant-scoped.
 
-Ví dụ:
+Examples:
 
 ```text
 cache:tenant-42:order:ORD-42
@@ -291,19 +291,19 @@ dedup:tenant-42:orders-api:event:evt-123
 idempotency:tenant-42:billing-worker:refund:K-456
 ```
 
-Nếu chỉ dùng `order:ORD-42`, hai tenant có thể đụng khóa nếu ID không globally unique hoặc cache namespace bị dùng chung. Nếu cùng một event ID được tạo bởi các producer khác nhau, deduplication key cần bao gồm producer và tenant theo hợp đồng.
+Using only `order:ORD-42` can cause key collisions across tenants if IDs are not globally unique or cache namespaces are shared. If the same event ID can be generated by different producers, deduplication keys should include producer and tenant per the contract.
 
-### 8.3. Object storage và search index
+### 8.3. Object Storage and Search Indexes
 
-Đường dẫn file, bucket, index hoặc partition có thể mang tenant context. Không dùng tenant ID trong message để ghép trực tiếp thành đường dẫn tùy ý. Hãy ánh xạ tenant đã xác minh sang namespace/bucket/index được cấu hình, kiểm tra quyền và tránh path traversal.
+File paths, buckets, indexes, or partitions may carry tenant context. Never concatenate a message's tenant ID directly into an arbitrary file path. Map the verified tenant to a configured namespace/bucket/index, check permissions, and prevent path traversal.
 
-Search query phải thêm tenant filter ở server. Không cho consumer gửi nguyên filter do message cung cấp rồi bỏ qua tenant scope. Với export hoặc file output, quyền đọc file cần được kiểm tra lại theo tenant khi client tải xuống.
+Search queries must inject the tenant filter server-side. Do not let consumers pass raw message-supplied filters while skipping tenant scope. For exports or generated files, re-check tenant read permissions when a client downloads the file.
 
-## 9. Truyền tenant context qua chuỗi event
+## 9. Propagating Tenant Context Across Event Chains
 
-Một consumer có thể phát event tiếp theo. Tenant context cần được bảo toàn từ event gốc hoặc từ resource đã xác minh, không lấy lại từ trường payload chưa tin cậy.
+A consumer may emit subsequent events. Tenant context must be preserved from the original event or from a verified resource, never re-read from untrusted payload fields.
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart LR
@@ -312,22 +312,22 @@ flowchart LR
     C -->|payment.succeeded| D[notification-worker<br/>tenant A]
 ```
 
-Mỗi service phải:
+Each service must:
 
-- Xác minh message đầu vào và tenant context.
-- Thực hiện authorization cho hành động của chính service.
-- Lấy tenant từ context đã xác minh hoặc resource có thẩm quyền.
-- Gắn tenant context tương ứng vào event mới.
-- Giữ `originalProducer`, `eventId` hoặc correlation/provenance metadata khi cần audit.
-- Ghi rõ service hiện tại là producer của event mới, không giả mạo producer gốc.
+- Verify the incoming message and tenant context.
+- Perform authorization for its own action.
+- Obtain the tenant from the verified context or authoritative resource.
+- Attach the corresponding tenant context to the new event.
+- Preserve `originalProducer`, `eventId`, or correlation/provenance metadata when needed for auditing.
+- Record the current service as the producer of the new event rather than spoofing the original producer.
 
-Nếu consumer phát event cho tenant khác hoặc chuyển quyền sở hữu resource giữa tenant, đó là thao tác đặc biệt cần workflow và authorization rõ ràng. Không được chỉ đổi `tenantId` trong envelope rồi coi như đã chuyển tenant hợp lệ.
+If a consumer emits an event for a different tenant or transfers resource ownership across tenants, that is a privileged operation requiring an explicit workflow and authorization. Never simply swap `tenantId` in the envelope and treat it as a valid tenant transfer.
 
-## 10. Event toàn hệ thống và thao tác nhiều tenant
+## 10. System-Wide Events and Multi-Tenant Operations
 
-Không dùng `tenantId=null`, chuỗi `*` hoặc tenant giả như `global` để biểu diễn nhiều ý nghĩa khác nhau. Những giá trị này dễ tạo nhánh logic bỏ qua tenant filter.
+Do not overload `tenantId=null`, `*`, or synthetic tenants like `global` to mean multiple different things. Such values easily create code branches that accidentally bypass tenant filters.
 
-Nếu cần event cấp nền tảng, định nghĩa scope rõ ràng, ví dụ:
+If platform-level events are needed, define an explicit scope, for example:
 
 ```json
 {
@@ -339,38 +339,38 @@ Nếu cần event cấp nền tảng, định nghĩa scope rõ ràng, ví dụ:
 }
 ```
 
-Consumer chỉ chấp nhận `PLATFORM` event nếu workload identity được cấp quyền platform-scoped cho event type đó. Với event tenant-scoped, `tenantId` phải có và hợp lệ. Thiếu tenant không được tự động biến thành platform event.
+Consumers should accept `PLATFORM` events only when the workload identity is granted platform-scoped permission for that event type. For tenant-scoped events, `tenantId` must be present and valid. A missing tenant must never silently downgrade into a platform event.
 
-Với thao tác fan-out cho nhiều tenant, cân nhắc tạo một message riêng cho từng tenant hoặc một job có danh sách tenant được ký/ủy quyền và giới hạn rõ. Không gửi một wildcard event rồi để mọi consumer tự suy đoán phạm vi. Với batch có nhiều tenant, phân nhóm và đánh giá quyền cho từng tenant; không xử lý cả batch dưới context của phần tử đầu tiên.
+For fan-out across multiple tenants, consider emitting one dedicated message per tenant or a job containing a signed/authorized list of tenants with explicit bounds. Never send a wildcard event and expect every consumer to guess its scope. For multi-tenant batches, group items and evaluate permissions per tenant; never process the whole batch under the first item's context.
 
-## 11. Retry, dead-letter queue và redrive
+## 11. Retries, Dead-Letter Queues, and Redrive
 
-Tenant context phải được giữ nguyên trong retry và DLQ. Nếu broker chuyển message sang dead-letter queue mà bỏ header hoặc consumer metadata, người vận hành có thể redrive message dưới tenant sai.
+Tenant context must be preserved across retries and DLQs. If a broker moves a message to a dead-letter queue while stripping headers or consumer metadata, operators might redrive the message under the wrong tenant.
 
-Các nguyên tắc:
+Principles:
 
-- Giữ nguyên envelope tenant và event identity khi retry.
-- Không cho operator sửa tenant metadata thủ công trong DLQ mà không có workflow phê duyệt và audit.
-- DLQ cần ACL riêng; message có thể chứa dữ liệu nhạy cảm của tenant.
-- Redrive phải xác minh lại producer/provenance, schema, tenant scope và business state.
-- Deduplication phải ngăn redrive tạo side effect lần hai ngoài chủ đích.
-- Quarantine message tenant mismatch hoặc signature failure để điều tra, không tự động chuyển sang tenant mặc định.
-- Retention và quyền truy cập DLQ phải phù hợp với yêu cầu dữ liệu của từng tenant.
+- Preserve the envelope's tenant and event identity across retries.
+- Do not allow operators to manually edit tenant metadata in a DLQ without an approval workflow and auditing.
+- DLQs need dedicated ACLs; messages may contain sensitive tenant data.
+- Redrives must re-verify producer/provenance, schema, tenant scope, and business state.
+- Deduplication must prevent redrives from triggering unintended second side effects.
+- Quarantine tenant mismatch or signature failure messages for investigation rather than defaulting to a fallback tenant.
+- DLQ retention and access permissions must align with per-tenant data requirements.
 
-Nếu worker đã commit side effect nhưng chết trước khi ack message, broker có thể giao lại. Consumer cần idempotency key hoặc unique event record có tenant scope để tránh xử lý trùng.
+If a worker commits a side effect and crashes before acking, the broker may redeliver. Consumers need tenant-scoped idempotency keys or unique event records to prevent duplicate processing.
 
-## 12. Context propagation trong thread và async runtime
+## 12. Context Propagation in Threads and Async Runtimes
 
-Một số framework dùng `ThreadLocal`, request context hoặc MDC để truyền tenant qua các lớp. Các cơ chế này tiện cho logging nhưng không tự động an toàn khi chuyển sang thread pool, reactive pipeline hoặc message consumer.
+Some frameworks use `ThreadLocal`, request context, or MDC to pass tenant context across layers. While convenient for logging, these are not automatically safe across thread pools, reactive pipelines, or message consumers.
 
-Lỗi thường gặp:
+A common failure pattern:
 
-1. Worker xử lý message của tenant A và set `ThreadLocal`.
-2. Code kết thúc nhưng không clear context.
-3. Thread được tái sử dụng cho message tenant B.
-4. Một service đọc tenant A còn sót và truy vấn nhầm dữ liệu.
+1. A worker processes a message for tenant A and sets `ThreadLocal`.
+2. Code finishes without clearing the context.
+3. The thread is reused for a message belonging to tenant B.
+4. A service reads the leftover tenant A context and queries the wrong data.
 
-Hãy truyền tenant context một cách tường minh trong message handler/service method hoặc dùng context propagation đã được framework hỗ trợ. Nếu dùng ThreadLocal, phải set trước xử lý và clear trong `finally`:
+Pass tenant context explicitly through message handler and service method parameters, or use framework-supported context propagation. If using `ThreadLocal`, always set it before processing and clear it in a `finally` block:
 
 ```java
 public void handle(OrderCreatedEvent event) {
@@ -383,80 +383,80 @@ public void handle(OrderCreatedEvent event) {
 }
 ```
 
-`verifiedTenantId` ở ví dụ phải được tạo sau khi xác minh producer, envelope và resource. Không lấy trực tiếp giá trị thô từ payload rồi set context. Với reactive framework, không dựa vào ThreadLocal vì một request có thể chạy qua nhiều thread; dùng context mechanism tương ứng và test propagation.
+In this example, `verifiedTenantId` must be constructed only after verifying the producer, envelope, and resource. Never take a raw value directly from the payload to set context. In reactive frameworks, do not rely on `ThreadLocal` since a single execution may hop across threads; use the framework's native context mechanism and test propagation.
 
-MDC chỉ nên chứa tenant reference đã được xác minh và cần tuân thủ chính sách log. Không dùng giá trị MDC làm nguồn authorization; logging context không phải security context.
+MDC should hold only verified tenant references and follow logging policies. Never use MDC values as an authorization source; logging context is not security context.
 
-## 13. Schema, signature và provenance của tenant context
+## 13. Schema, Signatures, and Provenance of Tenant Context
 
-Schema message cần định nghĩa tenant field, scope, producer và audience. Consumer phải từ chối field thiếu, sai kiểu hoặc giá trị mâu thuẫn. Với hệ thống có yêu cầu integrity end-to-end, chữ ký event nên bao phủ tenant context cùng event ID, type, version và payload digest.
+Message schemas must define tenant fields, scope, producer, and audience. Consumers must reject missing fields, mistyped values, or contradictory fields. When end-to-end integrity is required, event signatures should cover tenant context alongside event ID, type, version, and payload digest.
 
-Không ký payload rồi để broker/proxy thay tenant header mà chữ ký không bao phủ. Không cho `kid`, `producer` hoặc `tenantId` điều khiển việc tải khóa hay chọn endpoint xác minh tùy ý.
+Do not sign the payload while allowing brokers or proxies to alter an unsigned tenant header. Never let `kid`, `producer`, or `tenantId` control arbitrary key loading or verification endpoint selection.
 
-Nếu broker identity được xem là đủ cho trust boundary, phải cấu hình ACL sao cho chỉ producer được ủy quyền có thể publish lên topic đó, đồng thời bảo vệ quyền quản trị broker. Khi message đi qua nhiều broker hoặc lưu trữ rồi chuyển tiếp, đánh giá lại liệu broker metadata có còn chứng minh producer gốc hay cần signed envelope.
+If broker identity is deemed sufficient for the trust boundary, configure ACLs so only authorized producers can publish to that topic while protecting broker admin privileges. When messages traverse multiple brokers or are stored and forwarded, re-evaluate whether broker metadata still proves the original producer or whether a signed envelope is required.
 
-## 14. Kiểm thử tenant isolation cho async message
+## 14. Testing Tenant Isolation for Async Messages
 
-Test phải chứng minh message tenant A không thể làm worker đọc/ghi dữ liệu tenant B, kể cả khi payload, header, retry hoặc context propagation bị thao túng.
+Tests must prove that a message for tenant A cannot cause a worker to read or write tenant B's data, even when payloads, headers, retries, or context propagation are manipulated.
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Outcome to Verify |
 |---|---|
-| Producer hợp lệ phát event cho tenant được cấp | Message mang tenant context đúng và được xử lý trong phạm vi đó |
-| Client gửi `tenantId` khác principal | API từ chối hoặc dùng tenant đã xác minh; không phát event sang tenant khác |
-| Header và envelope tenant không khớp | Reject/quarantine; không chọn một giá trị tùy tiện |
-| Producer identity không có quyền publish event type | Broker/application authorization từ chối |
-| Producer hợp lệ nhưng tenant ngoài scope | Bị từ chối trước publish hoặc consume |
-| Event tenant A tham chiếu resource tenant B | Không đọc/ghi resource B; ghi nhận mismatch |
-| Tenant context bị thiếu | Reject/quarantine; không fallback default |
-| Message có scope PLATFORM | Chỉ workload platform-scoped và event type được cấp mới xử lý |
-| Worker xử lý liên tiếp tenant A rồi B trên cùng thread | Context được thay và clear chính xác; không rò tenant |
-| Retry hoặc DLQ redrive | Tenant, event identity và authorization được giữ/kiểm tra lại |
-| Duplicate event cùng tenant | Side effect chỉ xảy ra một lần |
-| Duplicate event ID nhưng tenant/producer khác | Phát hiện xung đột; không gộp nhầm record |
-| Cache/idempotency key thiếu tenant | Test phát hiện va chạm hoặc cross-tenant result |
-| Database query chỉ lọc resource ID | Test bảo đảm tenant predicate/RLS ngăn truy cập chéo |
-| Batch chứa nhiều tenant | Từng phần tử được phân vùng và authorize đúng; không dùng context chung |
-| Consumer gọi downstream service | Tenant context được truyền qua kênh tin cậy và downstream kiểm tra lại |
-| Operator redrive message | Có audit, quyền riêng và xác minh lại tenant trước xử lý |
+| Valid producer emits event for granted tenant | Message carries correct tenant context and is processed within that scope |
+| Client sends `tenantId` differing from principal | API rejects or enforces verified tenant; never emits to another tenant |
+| Header and envelope tenant mismatch | Rejected/quarantined; never picks one arbitrarily |
+| Producer identity lacks permission for event type | Broker/application authorization rejects |
+| Valid producer, out-of-scope tenant | Rejected before publish or consume |
+| Tenant A event references tenant B resource | Does not read/write resource B; mismatch recorded |
+| Missing tenant context | Rejected/quarantined; no default fallback |
+| `PLATFORM`-scoped message | Processed only by platform-scoped workloads authorized for that event type |
+| Worker handles tenant A then tenant B sequentially on same thread | Context swapped and cleared cleanly; no tenant leakage |
+| Retry or DLQ redrive | Tenant, event identity, and authorization preserved/re-verified |
+| Duplicate event for same tenant | Side effect occurs once |
+| Duplicate event ID across different tenants/producers | Conflict detected; records not merged |
+| Cache/idempotency key missing tenant | Tests catch collision or cross-tenant leakage |
+| Database query filtering only by resource ID | Tests confirm tenant predicate/RLS blocks cross-tenant access |
+| Multi-tenant batch | Each item partitioned and authorized individually; no shared context |
+| Consumer calls downstream service | Tenant context propagated over trusted channel and re-verified downstream |
+| Operator redrives message | Audited, separately authorized, and tenant re-verified before processing |
 
-Nên chạy integration test với broker thật hoặc môi trường tương đương, nhiều consumer instance, thread pool tái sử dụng, database/cache dùng chung và DLQ. Unit test cho hàm `setTenant()` không đủ để chứng minh toàn bộ luồng không rò tenant.
+Run integration tests against a real broker or equivalent environment, with multiple consumer instances, reused thread pools, shared databases/caches, and DLQs. Unit tests for `setTenant()` are not enough to prove the full pipeline does not leak tenants.
 
-## 15. Audit và giám sát
+## 15. Auditing and Monitoring
 
-Log/trace cần nối được producer, broker và consumer mà không ghi secret hoặc toàn bộ payload nhạy cảm. Metadata hữu ích gồm:
+Logs and traces must link producer, broker, and consumer without recording secrets or full sensitive payloads. Useful metadata includes:
 
-- Tenant ID đã chuẩn hóa hoặc tenant reference được phép log.
-- Producer/workload identity đã xác minh.
-- Consumer identity và event type.
-- Event ID, schema version, audience và correlation ID.
-- Kết quả tenant validation và authorization.
-- Topic/queue, retry count, DLQ reference và thời điểm xử lý.
-- Resource reference và kết quả side effect.
+- Normalized tenant ID or log-safe tenant reference.
+- Verified producer/workload identity.
+- Consumer identity and event type.
+- Event ID, schema version, audience, and correlation ID.
+- Tenant validation and authorization results.
+- Topic/queue, retry count, DLQ reference, and processing timestamp.
+- Resource reference and side-effect outcome.
 
-Không log access token, API key, HMAC secret hoặc nội dung nhạy cảm của message. Metric không nên dùng tenant ID không giới hạn làm label nếu gây cardinality quá cao; có thể dùng aggregate, sampling hoặc dashboard theo tenant ở hệ thống phân tích được kiểm soát.
+Do not log access tokens, API keys, HMAC secrets, or sensitive message content. Metrics should avoid unbounded tenant ID labels if they cause excessive cardinality; use aggregates, sampling, or tenant-scoped dashboards in controlled analytics systems.
 
-Theo dõi tenant mismatch, message thiếu tenant, producer gửi sai event type, số lần reject/quarantine, DLQ tăng, duplicate rate và worker truy cập resource ngoài tenant. Đây là các tín hiệu có thể cho thấy lỗi tích hợp hoặc hành vi tấn công.
+Watch for tenant mismatches, messages missing tenant context, producers emitting wrong event types, reject/quarantine spikes, DLQ growth, duplicate rates, and workers attempting out-of-tenant resource access. These signals may indicate integration bugs or active attacks.
 
-## 16. Checklist thiết kế tenant context
+## 16. Tenant Context Design Checklist
 
-- [ ] Tenant được lấy từ principal, workload identity hoặc resource có thẩm quyền.
-- [ ] Tenant do client gửi được xác minh với membership/scope; không tin trực tiếp body/header.
-- [ ] Event envelope có tenant scope rõ và một nguồn tenant canonical.
-- [ ] Producer identity được ràng buộc với quyền publish topic/event type/tenant.
-- [ ] Broker ACL và service identity giới hạn producer/consumer phù hợp.
-- [ ] Consumer xác minh tenant, producer, audience, schema và provenance trước xử lý.
-- [ ] Resource được tải và cập nhật với tenant predicate hoặc RLS.
-- [ ] Consumer kiểm tra permission và business state riêng; không chỉ dựa vào quyền producer.
-- [ ] User attribution không bị nhầm với credential hoặc authorization delegation.
-- [ ] Cache, lock, deduplication, idempotency và storage namespace bao gồm tenant.
-- [ ] Tenant context được truyền qua thread/reactive runtime và được clear đúng cách.
-- [ ] Event platform-scoped và multi-tenant fan-out có policy riêng; không dùng wildcard mơ hồ.
-- [ ] Retry, DLQ và redrive giữ nguyên tenant context và được kiểm tra lại.
-- [ ] Có integration test chống cross-tenant access, duplicate, context leakage và batch mixing.
-- [ ] Audit/monitoring ghi được provenance và tenant decision mà không lộ secret.
+- [ ] Tenant is derived from verified principal, workload identity, or authoritative resource.
+- [ ] Client-supplied tenant is verified against membership/scope; raw body/headers are not trusted.
+- [ ] Event envelope has an explicit tenant scope and a single canonical tenant source.
+- [ ] Producer identity is bound to topic/event-type/tenant publish permissions.
+- [ ] Broker ACLs and service identities appropriately restrict producers and consumers.
+- [ ] Consumers verify tenant, producer, audience, schema, and provenance before processing.
+- [ ] Resources are loaded and updated using tenant predicates or RLS.
+- [ ] Consumers check their own permissions and business state; never rely solely on producer rights.
+- [ ] User attribution is not confused with credentials or authorization delegation.
+- [ ] Caches, locks, deduplication, idempotency, and storage namespaces include the tenant.
+- [ ] Tenant context is propagated safely across threads/reactive runtimes and cleared properly.
+- [ ] Platform-scoped events and multi-tenant fan-outs have explicit policies; no ambiguous wildcards.
+- [ ] Retries, DLQs, and redrives preserve and re-verify tenant context.
+- [ ] Integration tests cover cross-tenant access, duplicates, context leakage, and batch mixing.
+- [ ] Auditing and monitoring capture provenance and tenant decisions without exposing secrets.
 
-## 17. Nguyên tắc thiết kế
+## 17. Design Principles
 
-Tenant context trong message là một phần của ranh giới bảo mật đa tenant. Hãy lấy tenant từ danh tính đã xác thực hoặc resource có thẩm quyền, gắn vào event envelope theo một schema rõ ràng và bảo vệ tính toàn vẹn qua broker. Producer phải có quyền publish event cho tenant tương ứng; consumer phải xác minh nguồn, audience, tenant và quyền thực hiện hành động của chính mình trước khi xử lý.
+Tenant context in messages is part of the multi-tenant security boundary. Obtain the tenant from an authenticated identity or authoritative resource, attach it to the event envelope under a clear schema, and protect its integrity across the broker. Producers must be authorized to publish events for the corresponding tenant; consumers must verify origin, audience, tenant, and their own action permissions before processing.
 
-Truyền tenant xuyên suốt tới database, cache, lock, idempotency, storage, retry và DLQ. Không fallback sang tenant mặc định khi context thiếu, không tin header/body tự khai báo và không dùng quyền admin toàn hệ thống cho worker thông thường. **Một message chỉ được xử lý khi tenant context đã được xác minh, khớp với resource và nằm trong phạm vi quyền của cả producer lẫn consumer.**
+Propagate the tenant consistently to databases, caches, locks, idempotency stores, storage, retries, and DLQs. Never fall back to a default tenant when context is missing, never trust self-declared headers/bodies, and never grant system-wide admin privileges to ordinary workers. **A message must be processed only when its tenant context is verified, matches the target resource, and falls within both the producer's and the consumer's authorized scope.**

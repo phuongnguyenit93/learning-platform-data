@@ -1,70 +1,70 @@
-# Vẽ sơ đồ UML và hiện thực ví dụ Light và Dark bằng Java
+# Drawing a UML Diagram and Implementing the Light and Dark Example in Java
 
-Trong phần **Bài tập thực hành** của chủ đề **Abstract Factory** (mẫu thiết kế khởi tạo), chúng ta sẽ thiết kế một ứng dụng mô phỏng giao diện có hai chủ đề **Light** (sáng) và **Dark** (tối). Mỗi chủ đề cung cấp bộ thành phần có kiểu hiển thị nhất quán. Bài này hướng dẫn xác định họ sản phẩm, vẽ **UML class diagram**, hiện thực bằng Java, chạy thử và đánh giá thiết kế.
+In the **Practice Exercises** chapter of the **Abstract Factory** topic (creational design pattern), we will design a simulated UI application with two themes: **Light** and **Dark**. Each theme provides a set of components with a consistent display style. This lesson guides you through identifying product families, drawing a **UML class diagram**, implementing it in Java, running it, and evaluating the design.
 
-Ví dụ chỉ in mô tả giao diện ra console để tập trung vào cấu trúc Abstract Factory, nên có thể chạy bằng JDK mà không cần JavaFX, Swing hay thư viện ngoài.
+The example only prints UI descriptions to the console so we can focus on the Abstract Factory structure, meaning it can run on a JDK without JavaFX, Swing, or external libraries.
 
-## 1. Mục tiêu và đề bài
+## 1. Objectives and Problem Statement
 
-Sau bài thực hành, người học có thể:
+After this practice lesson, learners can:
 
-1. Phân biệt **loại sản phẩm**, **biến thể sản phẩm** và **họ sản phẩm** trong ví dụ Light/Dark.
-2. Vẽ sơ đồ lớp UML đúng quan hệ giữa Abstract Factory, Concrete Factory, Abstract Product, Concrete Product và Client.
-3. Hiện thực các interface, lớp cụ thể và mã client trong Java.
-4. Thay đổi toàn bộ chủ đề giao diện bằng cách chọn một factory, không sửa mã của client.
-5. Kiểm tra tính nhất quán của sản phẩm và nhận biết giới hạn của thiết kế.
+1. Distinguish **product type**, **product variant**, and **product family** in the Light/Dark example.
+2. Draw a UML class diagram with accurate relationships among Abstract Factory, Concrete Factory, Abstract Product, Concrete Product, and Client.
+3. Implement the interfaces, concrete classes, and client code in Java.
+4. Switch the entire UI theme by selecting a single factory without modifying client code.
+5. Verify product consistency and recognize the design's limitations.
 
-### Yêu cầu chức năng
+### Functional Requirements
 
-Ứng dụng có một màn hình tên **SettingsPanel**, sử dụng hai loại thành phần:
+The application has a screen named **SettingsPanel**, which uses two component types:
 
-- **Button**: nút bấm, cung cấp thao tác render().
-- **Checkbox**: ô chọn, cung cấp thao tác render().
+- **Button**: a clickable button providing a `render()` operation.
+- **Checkbox**: a selection box providing a `render()` operation.
 
-Màn hình hỗ trợ hai **họ sản phẩm**:
+The screen supports two **product families**:
 
-| Họ sản phẩm | Biến thể Button | Biến thể Checkbox | Phong cách |
+| Product Family | Button Variant | Checkbox Variant | Style |
 | --- | --- | --- | --- |
-| Light | LightButton | LightCheckbox | Nền sáng, nội dung tối |
-| Dark | DarkButton | DarkCheckbox | Nền tối, nội dung sáng |
+| Light | LightButton | LightCheckbox | Light background, dark content |
+| Dark | DarkButton | DarkCheckbox | Dark background, light content |
 
-Ràng buộc: khi màn hình được tạo với chủ đề Light, cả Button và Checkbox phải thuộc họ Light; với chủ đề Dark, cả hai phải thuộc họ Dark. Mã SettingsPanel **không được trực tiếp khởi tạo** LightButton, DarkButton, LightCheckbox hay DarkCheckbox.
+Constraint: when the screen is created with the Light theme, both Button and Checkbox must belong to the Light family; with the Dark theme, both must belong to the Dark family. `SettingsPanel` code **must not directly instantiate** `LightButton`, `DarkButton`, `LightCheckbox`, or `DarkCheckbox`.
 
-### Yêu cầu thiết kế
+### Design Requirements
 
-- Có hai interface sản phẩm **Button** và **Checkbox**.
-- Có một interface nhà máy **ThemeFactory** với hai phương thức createButton() và createCheckbox().
-- Có hai concrete factory **LightThemeFactory** và **DarkThemeFactory**.
-- Có bốn concrete product: LightButton, DarkButton, LightCheckbox, DarkCheckbox.
-- Có client **SettingsPanel** nhận ThemeFactory từ bên ngoài qua constructor.
-- Điểm vào chương trình (**Main**) chọn chủ đề theo tham số khởi chạy; mặc định Light.
+- Two product interfaces: **Button** and **Checkbox**.
+- One factory interface: **ThemeFactory** with two methods, `createButton()` and `createCheckbox()`.
+- Two concrete factories: **LightThemeFactory** and **DarkThemeFactory**.
+- Four concrete products: `LightButton`, `DarkButton`, `LightCheckbox`, `DarkCheckbox`.
+- Client **SettingsPanel** receives `ThemeFactory` externally via its constructor.
+- Program entry point (**Main**) chooses the theme from startup arguments; defaults to Light.
 
-## 2. Phân tích trước khi vẽ UML
+## 2. Analysis Before Drawing UML
 
-Hãy xác định rõ mỗi thành phần đóng vai trò gì:
+Clearly identify what role each component plays:
 
-| Vai trò trong Abstract Factory | Thành phần trong bài | Ý nghĩa |
+| Role in Abstract Factory | Component in This Exercise | Meaning |
 | --- | --- | --- |
-| Abstract Product | Button, Checkbox | Hợp đồng chung cho từng loại điều khiển |
-| Concrete Product | LightButton, DarkButton, LightCheckbox, DarkCheckbox | Cách biểu diễn cụ thể của từng điều khiển |
-| Abstract Factory | ThemeFactory | Hợp đồng tạo một bộ điều khiển |
-| Concrete Factory | LightThemeFactory, DarkThemeFactory | Tạo một bộ cùng chủ đề |
-| Client | SettingsPanel | Chỉ sử dụng interface và đối tượng factory được truyền vào |
-| Composition root | Main | Chọn concrete factory và lắp ghép đối tượng |
+| Abstract Product | Button, Checkbox | Shared contract for each control type |
+| Concrete Product | LightButton, DarkButton, LightCheckbox, DarkCheckbox | Concrete representation of each control |
+| Abstract Factory | ThemeFactory | Contract for creating a set of controls |
+| Concrete Factory | LightThemeFactory, DarkThemeFactory | Creates a set in the same theme |
+| Client | SettingsPanel | Uses only interfaces and the passed-in factory object |
+| Composition root | Main | Selects the concrete factory and wires objects together |
 
-Để phân biệt **loại** và **họ**, hãy đọc ma trận sản phẩm:
+To distinguish **type** and **family**, read the product matrix:
 
-- **Theo cột:** Button và Checkbox là hai loại có trách nhiệm khác nhau.
-- **Theo hàng:** Light và Dark là hai họ, mỗi họ có một biến thể cho từng loại.
-- **Theo ô:** LightButton hoặc DarkCheckbox là một concrete product cụ thể.
+- **By column:** Button and Checkbox are two types with different responsibilities.
+- **By row:** Light and Dark are two families, each with one variant per type.
+- **By cell:** `LightButton` or `DarkCheckbox` is a specific concrete product.
 
-Hai biến thể LightButton và DarkButton cùng thực hiện interface Button nhưng **không thuộc cùng một họ**. Ngược lại, LightButton và LightCheckbox thuộc **cùng họ Light** dù thực hiện hai interface khác nhau.
+The two variants `LightButton` and `DarkButton` both implement the `Button` interface, yet **do not belong to the same family**. Conversely, `LightButton` and `LightCheckbox` belong to the **same Light family** even though they implement different interfaces.
 
-## 3. Vẽ sơ đồ lớp UML
+## 3. Drawing the UML Class Diagram
 
-### 3.1. Sơ đồ tham khảo
+### 3.1. Reference Diagram
 
-Sử dụng cú pháp Mermaid classDiagram sau để biểu diễn UML:
+Use the following Mermaid `classDiagram` syntax to represent the UML:
 
 ~~~mermaid
 classDiagram
@@ -129,51 +129,51 @@ classDiagram
     SettingsPanel --> Checkbox : holds
 ~~~
 
-### 3.2. Cách đọc sơ đồ
+### 3.2. How to Read the Diagram
 
-- Mũi tên **nét đứt, tam giác rỗng** từ LightButton đến Button (ký hiệu <|..) là quan hệ **realization**: lớp triển khai interface. Các biến thể và factory khác tương tự.
-- Mũi tên **phụ thuộc** từ concrete factory đến concrete product (ký hiệu ..>) cho biết factory **tạo** loại đối tượng đó.
-- SettingsPanel có quan hệ **association** với Button và Checkbox vì nó giữ tham chiếu đến hai đối tượng, đồng thời phụ thuộc vào ThemeFactory thông qua tham số constructor.
-- ThemeFactory phụ thuộc vào Button và Checkbox ở **kiểu trả về** của hai phương thức tạo. Nó không cần biết tên lớp LightButton hay DarkCheckbox.
+- The **dashed arrow with a hollow triangle** from `LightButton` to `Button` (notation `<|..`) is a **realization** relationship: the class implements the interface. The other variants and factories follow the same notation.
+- The **dependency** arrow from a concrete factory to a concrete product (notation `..>`) indicates that the factory **creates** that type of object.
+- `SettingsPanel` has an **association** with `Button` and `Checkbox` because it holds references to both objects, while depending on `ThemeFactory` via its constructor parameter.
+- `ThemeFactory` depends on `Button` and `Checkbox` in the **return types** of its two creation methods. It does not need to know the class names `LightButton` or `DarkCheckbox`.
 
-Điểm cần nhận ra: **một concrete factory triển khai đầy đủ cả hai phương thức tạo sản phẩm**; mỗi phương thức trả về một biến thể thuộc cùng họ. Đó là cơ chế giữ chủ đề nhất quán trong lúc khởi tạo màn hình.
+Key takeaway: **a concrete factory fully implements both product creation methods**; each method returns a variant belonging to the same family. That is the mechanism keeping the theme consistent during screen initialization.
 
-### 3.3. Sơ đồ luồng tạo đối tượng
+### 3.3. Object Creation Flow Diagram
 
-Sơ đồ tuần tự cho thấy quyết định Light/Dark được đưa ra **trước khi** client yêu cầu sản phẩm:
+The sequence diagram shows that the Light/Dark decision is made **before** the client requests products:
 
 ~~~mermaid
 sequenceDiagram
-    actor User as Người chạy chương trình
+    actor User as Program Runner
     participant Main
     participant Factory as ThemeFactory
     participant Panel as SettingsPanel
     participant Button
     participant Checkbox
-    User->>Main: Chọn light hoặc dark
-    Main->>Main: Khởi tạo concrete factory
+    User->>Main: Choose light or dark
+    Main->>Main: Instantiate concrete factory
     Main->>Panel: new SettingsPanel(factory)
     Panel->>Factory: createButton()
-    Factory-->>Panel: Button cùng chủ đề
+    Factory-->>Panel: Same-theme Button
     Panel->>Factory: createCheckbox()
-    Factory-->>Panel: Checkbox cùng chủ đề
+    Factory-->>Panel: Same-theme Checkbox
     Main->>Panel: show()
     Panel->>Button: render()
-    Button-->>Panel: Chuỗi mô tả Button
+    Button-->>Panel: Button description string
     Panel->>Checkbox: render()
-    Checkbox-->>Panel: Chuỗi mô tả Checkbox
-    Panel-->>Main: Kết quả
+    Checkbox-->>Panel: Checkbox description string
+    Panel-->>Main: Result
 ~~~
 
-Trong Java, biến Factory của sơ đồ có kiểu khai báo ThemeFactory nhưng thực tế trỏ đến **LightThemeFactory** hoặc **DarkThemeFactory**. Chính **đa hình** quyết định phương thức tạo cụ thể được gọi.
+In Java, the `Factory` variable in the diagram has declared type `ThemeFactory`, but at runtime points to **LightThemeFactory** or **DarkThemeFactory**. It is **polymorphism** that determines which concrete creation method is invoked.
 
-## 4. Hiện thực Java hoàn chỉnh
+## 4. Complete Java Implementation
 
-Tạo tệp **Main.java** và đặt toàn bộ đoạn mã dưới đây vào tệp. Ví dụ dùng các lớp lồng nhau để người mới học có thể chạy ngay trong một tệp; với dự án lớn, nên tách từng interface/lớp thành tệp tương ứng.
+Create a file named **Main.java** and place all of the code below into it. The example uses nested classes so beginners can run it immediately in a single file; for larger projects, each interface/class should be separated into its own file.
 
 ~~~java
 public class Main {
-    // Abstract Products: hai loại điều khiển giao diện.
+    // Abstract Products: two UI control types.
     interface Button {
         String render();
     }
@@ -182,43 +182,43 @@ public class Main {
         String render();
     }
 
-    // Abstract Factory: cách tạo một bộ sản phẩm cùng chủ đề.
+    // Abstract Factory: how to create a set of same-theme products.
     interface ThemeFactory {
         Button createButton();
         Checkbox createCheckbox();
     }
 
-    // Concrete Products của họ Light.
+    // Concrete Products of the Light family.
     static final class LightButton implements Button {
         @Override
         public String render() {
-            return "[Light] Button: nền trắng, chữ đen";
+            return "[Light] Button: white background, black text";
         }
     }
 
     static final class LightCheckbox implements Checkbox {
         @Override
         public String render() {
-            return "[Light] Checkbox: viền xám, dấu chọn đen";
+            return "[Light] Checkbox: gray border, black checkmark";
         }
     }
 
-    // Concrete Products của họ Dark.
+    // Concrete Products of the Dark family.
     static final class DarkButton implements Button {
         @Override
         public String render() {
-            return "[Dark] Button: nền đen, chữ trắng";
+            return "[Dark] Button: black background, white text";
         }
     }
 
     static final class DarkCheckbox implements Checkbox {
         @Override
         public String render() {
-            return "[Dark] Checkbox: viền sáng, dấu chọn trắng";
+            return "[Dark] Checkbox: light border, white checkmark";
         }
     }
 
-    // Concrete Factory của họ Light.
+    // Concrete Factory of the Light family.
     static final class LightThemeFactory implements ThemeFactory {
         @Override
         public Button createButton() {
@@ -231,7 +231,7 @@ public class Main {
         }
     }
 
-    // Concrete Factory của họ Dark.
+    // Concrete Factory of the Dark family.
     static final class DarkThemeFactory implements ThemeFactory {
         @Override
         public Button createButton() {
@@ -244,7 +244,7 @@ public class Main {
         }
     }
 
-    // Client: chỉ biết các abstract products và abstract factory.
+    // Client: knows only abstract products and the abstract factory.
     static final class SettingsPanel {
         private final Button button;
         private final Checkbox checkbox;
@@ -260,7 +260,7 @@ public class Main {
         }
     }
 
-    // Composition root: chỉ ở đây cần biết concrete factories.
+    // Composition root: only here do concrete factories need to be known.
     private static ThemeFactory chooseFactory(String theme) {
         if ("light".equalsIgnoreCase(theme)) {
             return new LightThemeFactory();
@@ -269,8 +269,8 @@ public class Main {
             return new DarkThemeFactory();
         }
         throw new IllegalArgumentException(
-                "Chủ đề không hợp lệ: " + theme
-                + ". Chỉ hỗ trợ light hoặc dark.");
+                "Invalid theme: " + theme
+                + ". Only light or dark is supported.");
     }
 
     public static void main(String[] args) {
@@ -282,138 +282,138 @@ public class Main {
 }
 ~~~
 
-### 4.1. Phân tích các bước hiện thực
+### 4.1. Step-by-Step Implementation Breakdown
 
-**Bước 1 — Khai báo abstract products.** Button và Checkbox chỉ quy định hành vi render(), chưa có thông tin Light/Dark. Client dùng được chúng mà không biết chi tiết từng biến thể.
+**Step 1 — Declare abstract products.** `Button` and `Checkbox` only define the `render()` behavior, with no Light/Dark details. The client can use them without knowing specifics of any variant.
 
-**Bước 2 — Viết concrete products.** Mỗi lớp mô phỏng cách hiển thị của một loại điều khiển trong một chủ đề. Ví dụ LightButton và DarkButton cùng triển khai Button nhưng trả về chuỗi mô tả khác nhau.
+**Step 2 — Write concrete products.** Each class simulates how one control type renders in one theme. For instance, `LightButton` and `DarkButton` both implement `Button` but return different description strings.
 
-**Bước 3 — Khai báo abstract factory.** ThemeFactory có cả createButton() và createCheckbox(). Mỗi phương thức trả về **interface**, không trả về trực tiếp kiểu LightButton hay DarkCheckbox.
+**Step 3 — Declare the abstract factory.** `ThemeFactory` has both `createButton()` and `createCheckbox()`. Each method returns an **interface**, not directly `LightButton` or `DarkCheckbox`.
 
-**Bước 4 — Viết concrete factories.** LightThemeFactory luôn trả về LightButton và LightCheckbox; DarkThemeFactory luôn trả về DarkButton và DarkCheckbox. Đây là chỗ chứa quyết định biến thể.
+**Step 4 — Write concrete factories.** `LightThemeFactory` always returns `LightButton` and `LightCheckbox`; `DarkThemeFactory` always returns `DarkButton` and `DarkCheckbox`. This is where the variant decision lives.
 
-**Bước 5 — Viết client.** SettingsPanel nhận factory qua constructor, gọi cả hai phương thức tạo và chỉ lưu tham chiếu kiểu Button, Checkbox. Mã client vì thế không chứa lệnh kiểm tra chủ đề hoặc tên của các concrete product.
+**Step 5 — Write the client.** `SettingsPanel` receives the factory through its constructor, calls both creation methods, and stores references only of types `Button` and `Checkbox`. Therefore, client code contains no theme conditionals or concrete product names.
 
-**Bước 6 — Chọn họ tại composition root.** Main đọc tham số dòng lệnh, chọn concrete factory phù hợp rồi cung cấp cho SettingsPanel. Việc thêm cách chọn theo cấu hình, môi trường hoặc dependency injection có thể được triển khai ở đây mà không phải sửa thuật toán hiển thị của SettingsPanel.
+**Step 6 — Choose the family at the composition root.** `Main` reads the command-line argument, chooses the appropriate concrete factory, and supplies it to `SettingsPanel`. Adding selection by config file, environment, or dependency injection can be implemented here without modifying `SettingsPanel`'s display logic.
 
-## 5. Biên dịch, chạy và đối chiếu kết quả
+## 5. Compiling, Running, and Comparing Output
 
-Với JDK đã cài và lệnh javac/java có trong PATH, mở terminal tại thư mục chứa Main.java rồi thực hiện:
+With a JDK installed and `javac`/`java` available on `PATH`, open a terminal in the folder containing `Main.java` and run:
 
 ~~~text
 javac -encoding UTF-8 Main.java
 java Main light
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
-[Light] Button: nền trắng, chữ đen
-[Light] Checkbox: viền xám, dấu chọn đen
+[Light] Button: white background, black text
+[Light] Checkbox: gray border, black checkmark
 ~~~
 
-Đổi sang Dark mà **không sửa SettingsPanel**:
+Switch to Dark **without modifying SettingsPanel**:
 
 ~~~text
 java Main dark
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
-[Dark] Button: nền đen, chữ trắng
-[Dark] Checkbox: viền sáng, dấu chọn trắng
+[Dark] Button: black background, white text
+[Dark] Checkbox: light border, white checkmark
 ~~~
 
-Không truyền tham số thì chương trình mặc định Light:
+With no arguments passed, the program defaults to Light:
 
 ~~~text
 java Main
 ~~~
 
-Nếu truyền một chủ đề không được hỗ trợ, ví dụ java Main blue, chương trình ném IllegalArgumentException với thông báo chủ đề không hợp lệ. Hành vi này giúp tránh âm thầm sử dụng sai bộ sản phẩm.
+If an unsupported theme is passed, such as `java Main blue`, the program throws `IllegalArgumentException` with an invalid-theme message. This behavior avoids silently using the wrong product set.
 
-**Lưu ý:** trong bài tập, render() chỉ trả về chuỗi mô tả, không tạo nút bấm hay ô chọn đồ họa thực sự. Khi tích hợp thư viện UI, cùng ý tưởng vẫn áp dụng: concrete product chuyển sang thực hiện lời gọi UI tương ứng.
+**Note:** in this exercise, `render()` only returns a descriptive string rather than creating actual graphical buttons or checkboxes. When integrating a UI library, the same idea applies: concrete products switch to invoking the corresponding UI calls.
 
-## 6. Kiểm chứng thiết kế với các trường hợp cụ thể
+## 6. Verifying the Design with Specific Cases
 
-Thay vì chỉ kiểm tra xem chương trình có in ra màn hình hay không, hãy kiểm tra tính đúng đắn của mô hình Abstract Factory.
+Rather than merely checking whether the program prints to the screen, verify the correctness of the Abstract Factory model.
 
-| Trường hợp | Cách thực hiện | Kết quả mong đợi |
+| Case | How to Execute | Expected Result |
 | --- | --- | --- |
-| Chạy chủ đề Light | java Main light | Cả hai dòng đều bắt đầu bằng [Light] |
-| Chạy chủ đề Dark | java Main dark | Cả hai dòng đều bắt đầu bằng [Dark] |
-| Không truyền tham số | java Main | Dùng họ Light mặc định |
-| Thử chữ hoa/chữ thường | java Main DARK | Vẫn dùng họ Dark |
-| Truyền chủ đề lạ | java Main blue | Thông báo lỗi đầu vào, không tạo màn hình |
-| Rà soát SettingsPanel | Đọc constructor và show() | Không có new LightButton, new DarkCheckbox hay điều kiện light/dark |
+| Run Light theme | `java Main light` | Both lines start with `[Light]` |
+| Run Dark theme | `java Main dark` | Both lines start with `[Dark]` |
+| No arguments passed | `java Main` | Uses default Light family |
+| Test uppercase/lowercase | `java Main DARK` | Still uses Dark family |
+| Pass unknown theme | `java Main blue` | Input error message, no screen created |
+| Inspect `SettingsPanel` | Read constructor and `show()` | No `new LightButton`, `new DarkCheckbox`, or `light`/`dark` conditionals |
 
-Có thể bổ sung một phép kiểm tra nhỏ trong phương thức main, ngay sau khi chọn factory và trước khi tạo SettingsPanel, để kiểm tra một factory có cung cấp đúng họ:
+You can add a small check inside `main`, right after selecting the factory and before creating `SettingsPanel`, to verify that a factory supplies the right family:
 
 ~~~java
-// Đoạn bổ sung tùy chọn trong main, không phải một chương trình độc lập.
+// Optional snippet inside main, not a standalone program.
 String expected = "dark".equalsIgnoreCase(theme) ? "[Dark]" : "[Light]";
 String buttonText = factory.createButton().render();
 String checkboxText = factory.createCheckbox().render();
 
 if (!buttonText.startsWith(expected)
         || !checkboxText.startsWith(expected)) {
-    throw new AssertionError("Factory đã trộn hai họ sản phẩm");
+    throw new AssertionError("Factory mixed two product families");
 }
 ~~~
 
-Phép kiểm tra trên đủ minh họa quy tắc của ví dụ console; trong dự án thật, **chuỗi hiển thị không phải bằng chứng tin cậy về kiểu hay khả năng tương thích**. Nên kiểm thử factory theo những thuộc tính và ràng buộc thực sự của sản phẩm, ví dụ theme token, giao thức hoặc hành vi được công bố trong hợp đồng.
+The check above suffices to illustrate the rule in the console example; in real projects, **display strings are not reliable proof of type or compatibility**. You should test factories against the actual properties and constraints of products, such as theme tokens, protocols, or behaviors published in the contract.
 
-### Điều gì xảy ra khi không dùng cùng một factory?
+### What Happens When Not Using the Same Factory?
 
-Nếu client tự ghép như sau, chương trình vẫn có thể biên dịch nhưng giao diện bị trộn chủ đề:
+If the client wires things manually as follows, the program still compiles, yet the UI mixes themes:
 
 ~~~java
-// Đoạn mã phản ví dụ: KHÔNG đưa vào SettingsPanel.
+// Counter-example snippet: DO NOT put inside SettingsPanel.
 Button button = new LightButton();
 Checkbox checkbox = new DarkCheckbox();
 ~~~
 
-Việc interface Button và Checkbox hợp lệ **không tự bảo đảm** chúng thuộc cùng một họ. Abstract Factory tạo ra một **điểm khởi tạo thống nhất** giúp giữ quy ước này, nhưng mỗi concrete factory vẫn phải được triển khai đúng.
+Having valid `Button` and `Checkbox` interfaces **does not automatically guarantee** they belong to the same family. Abstract Factory creates a **unified instantiation point** to uphold this convention, though each concrete factory must still be implemented properly.
 
-## 7. Bài tập tự luyện
+## 7. Self-Practice Exercises
 
-Sau khi chạy ví dụ gốc, hãy tự giải các bài sau. Mỗi bài yêu cầu cập nhật UML trước khi sửa Java; như vậy sơ đồ luôn phản ánh thiết kế.
+After running the baseline example, solve the exercises below on your own. Each exercise requires updating the UML diagram before modifying Java code so the diagram always reflects the design.
 
-### Bài A — Thêm loại sản phẩm mới: TextField
+### Exercise A — Add a New Product Type: TextField
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Thêm interface TextField với phương thức render() trả về String.
-2. Viết LightTextField và DarkTextField.
-3. Bổ sung createTextField() vào ThemeFactory và hiện thực ở **cả hai** concrete factory.
-4. Mở rộng SettingsPanel để hiển thị Button, Checkbox và TextField.
+1. Add a `TextField` interface with a `render()` method returning `String`.
+2. Write `LightTextField` and `DarkTextField`.
+3. Add `createTextField()` to `ThemeFactory` and implement it in **both** concrete factories.
+4. Extend `SettingsPanel` to display `Button`, `Checkbox`, and `TextField`.
 
-**Tiêu chí đạt:** mỗi lần chạy Light hoặc Dark có ba dòng kết quả thuộc cùng chủ đề; UML bổ sung quan hệ interface/realization và phụ thuộc tạo sản phẩm tương ứng. Không cần thêm điều kiện rẽ nhánh chủ đề vào SettingsPanel.
+**Passing criteria:** every Light or Dark run produces three lines belonging to the same theme; UML adds the corresponding interface/realization relationships and product creation dependencies. No theme-branching conditionals are added to `SettingsPanel`.
 
-**Điểm cần nhận ra:** thêm một **loại sản phẩm** buộc sửa interface factory và **mọi concrete factory**. Đây là đánh đổi thường gặp của Abstract Factory.
+**Key takeaway:** adding a **product type** forces changes to the factory interface and **every concrete factory**. This is a classic trade-off of Abstract Factory.
 
-### Bài B — Thêm họ sản phẩm mới: HighContrast
+### Exercise B — Add a New Product Family: HighContrast
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Viết HighContrastButton và HighContrastCheckbox, có mô tả tương phản cao.
-2. Viết HighContrastThemeFactory triển khai ThemeFactory.
-3. Cập nhật chooseFactory() để hỗ trợ tham số high-contrast.
-4. Cập nhật sơ đồ UML với factory và sản phẩm mới.
+1. Write `HighContrastButton` and `HighContrastCheckbox` with high-contrast descriptions.
+2. Write `HighContrastThemeFactory` implementing `ThemeFactory`.
+3. Update `chooseFactory()` to support the `high-contrast` argument.
+4. Update the UML diagram with the new factory and products.
 
-**Tiêu chí đạt:** chạy java Main high-contrast tạo cả Button lẫn Checkbox thuộc họ HighContrast, không cần sửa SettingsPanel hoặc các interface sản phẩm hiện hữu.
+**Passing criteria:** running `java Main high-contrast` creates both Button and Checkbox from the HighContrast family, without modifying `SettingsPanel` or existing product interfaces.
 
-**Điểm cần nhận ra:** thêm **họ mới** thường thuận tiện hơn thêm **loại mới**, miễn là các loại sản phẩm hiện có đủ đáp ứng yêu cầu.
+**Key takeaway:** adding a **new family** is usually more convenient than adding a **new type**, provided the existing product types meet requirements.
 
-### Bài C — Cô lập phụ thuộc và thử nghiệm client
+### Exercise C — Isolate Dependencies and Test the Client
 
-**Yêu cầu:** tạo một FakeThemeFactory trả về Button và Checkbox giả, chỉ ghi lại việc render() được gọi. Dùng factory đó để kiểm tra SettingsPanel **không phụ thuộc** vào LightButton hoặc DarkButton.
+**Requirements:** create a `FakeThemeFactory` returning fake `Button` and `Checkbox` instances that simply record `render()` being called. Use that factory to verify that `SettingsPanel` **does not depend** on `LightButton` or `DarkButton`.
 
-Gợi ý: vì Button và Checkbox chỉ có một phương thức trừu tượng, có thể dùng lambda như sau:
+Hint: since `Button` and `Checkbox` have only one abstract method, lambdas can be used as follows:
 
 ~~~java
-// Ví dụ dùng bên trong một lớp implement ThemeFactory.
+// Example used inside a class implementing ThemeFactory.
 public Button createButton() {
     return () -> "[Fake] Button";
 }
@@ -423,51 +423,51 @@ public Checkbox createCheckbox() {
 }
 ~~~
 
-**Tiêu chí đạt:** SettingsPanel hiển thị kết quả của hai fake products và không cần biết các lớp Light/Dark. Trong dự án thật, dùng assertion của bộ kiểm thử để kiểm tra hành vi thay vì chỉ quan sát console.
+**Passing criteria:** `SettingsPanel` displays the output of both fake products without knowing the Light/Dark classes. In real projects, use test-suite assertions to verify behavior instead of merely inspecting console output.
 
-### Bài D — Phân tích một thay đổi thiết kế
+### Exercise D — Analyze a Design Change
 
-Giả sử ứng dụng cần chuyển từ Light sang Dark **ngay khi người dùng nhấn nút**, không tạo lại toàn bộ chương trình. Hãy trả lời:
+Suppose the application needs to switch from Light to Dark **immediately when the user clicks a button**, without restarting the entire program. Answer:
 
-- Chỉ đổi biến factory trong Main có đủ làm thay đổi Button/Checkbox đã được tạo trước đó không?
-- Nên tạo lại SettingsPanel, hay cho SettingsPanel hỗ trợ thay thế bộ sản phẩm và xử lý trạng thái?
-- Nếu có dữ liệu nhập liệu hoặc sự kiện đang chờ, hệ thống cần giữ lại trạng thái nào khi thay chủ đề?
+- Is changing only the `factory` variable in `Main` enough to update previously created `Button`/`Checkbox` instances?
+- Should `SettingsPanel` be recreated, or should `SettingsPanel` support replacing the product set and managing state?
+- If there is user input or pending events, what state must the system preserve when switching themes?
 
-**Gợi ý:** factory quyết định *đối tượng được tạo*, không tự cập nhật những đối tượng đã tồn tại. Nếu cần thay đổi chủ đề khi chạy, hãy thiết kế vòng đời và việc chuyển trạng thái riêng.
+**Hint:** a factory determines *which objects are created*, and does not automatically update already-existing objects. If runtime theme switching is required, design lifecycle and state transfer explicitly.
 
-## 8. Các lỗi phổ biến khi thực hiện bài
+## 8. Common Mistakes During the Exercise
 
-### 8.1. Concrete Factory chỉ tạo một loại sản phẩm
+### 8.1. Concrete Factory Creates Only One Product Type
 
-Nếu LightThemeFactory chỉ có createButton() còn Checkbox được tạo rải rác trong client, factory không chịu trách nhiệm đầy đủ với họ sản phẩm. Sửa bằng cách đưa thao tác tạo Checkbox vào ThemeFactory và hiện thực đồng bộ ở các concrete factory.
+If `LightThemeFactory` only has `createButton()` while `Checkbox` is instantiated scattered across the client, the factory does not take full responsibility for the product family. Fix this by moving `Checkbox` creation into `ThemeFactory` and implementing it consistently in all concrete factories.
 
-### 8.2. Phương thức factory trả về kiểu cụ thể
+### 8.2. Factory Method Returns a Concrete Type
 
-Ví dụ khai báo ThemeFactory.createButton() trả về LightButton làm hợp đồng bị gắn cứng với họ Light. Hợp đồng chung cần trả về **Button**; concrete factory vẫn được phép tạo LightButton bên trong.
+For example, declaring `ThemeFactory.createButton()` to return `LightButton` hard-binds the contract to the Light family. The shared contract should return **Button**; the concrete factory is still free to instantiate `LightButton` internally.
 
-### 8.3. Client tự kiểm tra chủ đề
+### 8.3. Client Checks the Theme Itself
 
-Nếu SettingsPanel có điều kiện kiểm tra Light/Dark để gọi new tương ứng, mã client bị phụ thuộc vào các biến thể. Hãy đưa việc chọn factory ra Main hoặc nơi lắp ghép đối tượng, còn SettingsPanel chỉ nhận ThemeFactory.
+If `SettingsPanel` contains conditional checks for Light/Dark to call the corresponding `new`, client code becomes coupled to the variants. Move factory selection to `Main` or the composition root, leaving `SettingsPanel` to accept only `ThemeFactory`.
 
-### 8.4. Đồng nhất “thay đổi factory” với “đổi chủ đề trực tiếp”
+### 8.4. Equating “Changing the Factory” with “Live Theme Switching”
 
-SettingsPanel trong ví dụ lưu Button và Checkbox ngay khi khởi tạo. Thay biến trỏ đến factory sau thời điểm đó không làm hai sản phẩm đã tạo tự đổi chủ đề. Muốn đổi trực tiếp, cần xác định cách tạo lại hoặc cập nhật chúng.
+`SettingsPanel` in the example stores `Button` and `Checkbox` right at initialization time. Reassigning the factory variable afterward does not automatically change the theme of already-created products. To switch live, you must define how to recreate or update them.
 
-### 8.5. Dùng Abstract Factory khi không có họ sản phẩm
+### 8.5. Using Abstract Factory When There Is No Product Family
 
-Với bài toán chỉ có một Button và không cần bộ sản phẩm liên quan, cấu trúc gồm nhiều factory và interface có thể quá mức cần thiết. Abstract Factory phát huy giá trị khi các **loại sản phẩm khác nhau cần được tạo đồng bộ** theo Light, Dark hoặc các họ khác.
+For a problem with only a single `Button` and no related product set, a structure with multiple factories and interfaces can be overkill. Abstract Factory shines when **different product types must be created together consistently** for Light, Dark, or other families.
 
-## 9. Checklist tự đánh giá
+## 9. Self-Assessment Checklist
 
-Trước khi kết thúc, hãy tự kiểm tra:
+Before finishing, check yourself against:
 
-- [ ] UML thể hiện đầy đủ hai abstract products và một abstract factory.
-- [ ] LightThemeFactory và DarkThemeFactory đều triển khai ThemeFactory.
-- [ ] Mỗi concrete product triển khai đúng interface sản phẩm tương ứng.
-- [ ] Từng concrete factory trả về **cả Button và Checkbox thuộc cùng họ**.
-- [ ] SettingsPanel chỉ tham chiếu Button, Checkbox và ThemeFactory.
-- [ ] Chạy được cả hai chủ đề bằng cùng một mã client.
-- [ ] Đã giải thích được vì sao thêm họ mới và thêm loại mới có chi phí thay đổi khác nhau.
-- [ ] Phân biệt được cơ chế tạo sản phẩm với việc chuyển giao diện khi ứng dụng đang chạy.
+- [ ] UML fully shows two abstract products and one abstract factory.
+- [ ] `LightThemeFactory` and `DarkThemeFactory` both implement `ThemeFactory`.
+- [ ] Each concrete product implements its corresponding product interface.
+- [ ] Each concrete factory returns **both a Button and a Checkbox from the same family**.
+- [ ] `SettingsPanel` references only `Button`, `Checkbox`, and `ThemeFactory`.
+- [ ] Both themes run using the exact same client code.
+- [ ] You can explain why adding a new family and adding a new type have different change costs.
+- [ ] You distinguish product creation from runtime UI theme switching.
 
-**Kết quả mong đợi của bài thực hành:** bạn có thể đọc sơ đồ UML để xác định chính xác từng vai trò trong Abstract Factory, triển khai Java theo sơ đồ và chứng minh rằng thay **LightThemeFactory** bằng **DarkThemeFactory** sẽ tạo một bộ sản phẩm cùng chủ đề mà không làm SettingsPanel phụ thuộc vào các lớp giao diện cụ thể.
+**Expected outcome of this practice exercise:** you can read a UML diagram to accurately identify every role in Abstract Factory, implement Java code matching the diagram, and demonstrate that replacing **LightThemeFactory** with **DarkThemeFactory** produces a same-theme product set without coupling `SettingsPanel` to concrete UI classes.

@@ -1,40 +1,40 @@
-# Hết hạn giữ hàng (Inventory hold expiration)
+# Inventory hold expiration
 
-Giữ hàng cho phép hệ thống tạm dành một lượng tồn kho cho một giao dịch trong khi khách hoàn tất checkout. Hết hạn giữ hàng là quá trình kết thúc quyền tạm giữ đó và trả lại phần tồn kho chưa tiêu dùng theo chính sách.
+Reserving inventory lets a system temporarily set aside a stock quantity for a transaction while a customer completes checkout. Inventory hold expiration is the process of ending that temporary hold right and returning unconsumed inventory according to policy.
 
-Trong bảo mật logic nghiệp vụ, đây là một chuyển trạng thái có tác động tài nguyên, không chỉ là thao tác xóa một key sau vài phút. Nếu xử lý sai, người dùng có thể giữ hàng vô hạn, xác nhận một quyền đã hết hạn hoặc làm hệ thống trả cùng một lượng hàng về khả dụng nhiều lần.
+In business logic security, this is a state transition with resource effects, not merely deleting a key after a few minutes. If mishandled, users can hold inventory indefinitely, confirm an expired claim, or cause the system to return the same stock quantity to availability multiple times.
 
-## 1. Mục tiêu và giả định của bài
+## 1. Objectives and assumptions of this lesson
 
-Giả sử một cửa hàng có các quy tắc:
+Suppose a store has these rules:
 
-- Chỉ bán lượng hàng thực sự đủ điều kiện bán; không cho bán vượt tồn trong mô hình này.
-- Một checkout có thể giữ hàng trong năm phút.
-- Số lượng và kho phân bổ được máy chủ xác định, kiểm tra.
-- Chỉ hold còn hiệu lực mới được chuyển thành phân bổ cho đơn.
-- Hủy hoặc hết hạn trước khi xác nhận trả lại phần đang giữ đúng một lần.
-- Hold đã xác nhận không được xử lý bằng đường hết hạn.
-- Gia hạn, nếu được phép, có thời gian giữ tối đa riêng.
+- Sell only stock genuinely eligible for sale; no overselling in this model.
+- A checkout may hold inventory for five minutes.
+- Allocated quantities and warehouses are determined and verified by the server.
+- Only an active, valid hold may be converted into an order allocation.
+- Cancelling or expiring before confirmation returns the held portion exactly once.
+- Confirmed holds must not be processed by the expiration path.
+- Extensions, if permitted, have their own maximum hold duration.
 
-Đây là chính sách minh họa. Sản phẩm có đặt trước, backorder hoặc phân bổ từ hàng sắp về cần mô hình riêng; không được ngầm bỏ bất biến tồn kho của ví dụ để xử lý những trường hợp đó.
+This is an illustrative policy. Products with pre-orders, backorders, or allocations from incoming stock need separate models; do not silently bypass this example's inventory invariants to handle those cases.
 
-Ba mục tiêu cần đi cùng nhau:
+Three goals must go together:
 
-1. **Toàn vẹn:** Không có hai giao dịch cùng chiếm một đơn vị tồn kho ngoài chính sách.
-2. **Khả dụng:** Hàng bị giữ do checkout bỏ dở được giải phóng trong thời gian phù hợp.
-3. **Khôi phục:** Tiến trình dừng, thông báo lặp hoặc tác vụ chạy trễ không làm sai số lượng.
+1. **Integrity:** No two transactions simultaneously claim the same unit of inventory outside policy.
+2. **Availability:** Stock held by abandoned checkouts is released within an appropriate timeframe.
+3. **Recovery:** Process crashes, duplicate messages, or delayed tasks do not corrupt quantities.
 
-TTL ngắn không tự bảo đảm toàn vẹn. Worker chạy nhanh cũng không thay thế việc kiểm tra trạng thái tại bước xác nhận.
+Short TTLs do not guarantee integrity by themselves. Fast workers also do not replace checking state at the confirmation step.
 
-## 2. Định nghĩa các số lượng trước khi cộng trừ
+## 2. Defining quantities before adding or subtracting
 
-Trong mô hình của bài, với mỗi khóa `(tenant, warehouse, SKU)`:
+In this lesson's model, for each `(tenant, warehouse, SKU)` key:
 
-- `on_hand`: lượng hàng vật lý đủ điều kiện bán, chưa xuất khỏi kho; có thể gồm cả hàng đã phân bổ cho đơn.
-- `reserved`: lượng đang được hold tạm thời.
-- `allocated`: lượng đã xác nhận dành cho đơn nhưng chưa xuất kho.
+- `on_hand`: physical quantity eligible for sale, not yet shipped from the warehouse; may include stock already allocated to orders.
+- `reserved`: quantity currently held temporarily.
+- `allocated`: quantity confirmed for orders but not yet shipped.
 
-Khi đó:
+Then:
 
 ```text
 available = on_hand - reserved - allocated
@@ -45,113 +45,113 @@ allocated >= 0
 reserved + allocated <= on_hand
 ```
 
-Tên trường ở hệ thống khác có thể khác. Điều quan trọng là hiểu chúng đại diện cho tài nguyên nào và không trừ hai lần cùng một nghĩa vụ.
+Field names in other systems may differ. What matters is understanding which resource they represent and not subtracting the same obligation twice.
 
-| Thao tác | on_hand | reserved | allocated |
+| Operation | `on_hand` | `reserved` | `allocated` |
 | --- | --- | --- | --- |
-| Tạo hold q đơn vị | Không đổi | +q | Không đổi |
-| Xác nhận hold | Không đổi | -q | +q |
-| Hủy hoặc hết hạn hold | Không đổi | -q | Không đổi |
-| Xuất kho phần đã phân bổ | -q | Không đổi | -q |
-| Nhận hàng trả đủ điều kiện nhập lại | +q | Không đổi | Theo quy trình liên quan |
+| Create hold of q units | Unchanged | `+q` | Unchanged |
+| Confirm hold | Unchanged | `-q` | `+q` |
+| Cancel or expire hold | Unchanged | `-q` | Unchanged |
+| Ship allocated portion | `-q` | Unchanged | `-q` |
+| Receive return eligible for restock | `+q` | Unchanged | Per relevant workflow |
 
-Hết hạn không làm tăng `on_hand`: hàng vốn chưa rời kho. Nó chỉ giảm phần đang giữ để tăng khả dụng.
+Expiration does not increase `on_hand`: the goods never left the warehouse. It only reduces the held portion to increase availability.
 
-Tương tự, xác nhận không làm hàng khả dụng tăng lên. Lượng đó chuyển từ giữ tạm sang phân bổ chính thức.
+Similarly, confirming does not increase available goods. That quantity moves from a temporary hold to an official allocation.
 
-### Những phép cộng trừ nguy hiểm
+### Dangerous arithmetic mistakes
 
-- Hết hạn rồi vừa giảm reserved vừa tăng on_hand.
-- Worker chạy lại và giảm reserved thêm một lần.
-- Dùng đường hết hạn để giải phóng một hold đã chuyển sang allocated.
-- Hoàn tiền rồi tự cộng hàng vào on_hand dù chưa nhận lại hàng.
-- Đặt available về một giá trị từ cache trong lúc giao dịch vẫn đang chạy.
+- Expiring a hold and both decrementing `reserved` and incrementing `on_hand`.
+- Worker re-running and decrementing `reserved` a second time.
+- Using the expiration path to release a hold that already transitioned to `allocated`.
+- Refunding and automatically adding goods to `on_hand` even though the goods have not been received back.
+- Setting `available` to a cached value while transactions are still running.
 
-Các sai lệch này có thể tạo ra tồn kho “ảo”, dù giao diện không hiển thị số âm.
+These discrepancies can create "phantom" inventory, even when the UI does not display negative numbers.
 
-Nếu thực tế kiểm kê phát hiện hư hỏng hoặc thiếu hàng khiến nghĩa vụ đã cam kết vượt lượng còn bán được, cần quy trình xử lý thiếu hàng và điều chỉnh có căn cứ. Không đơn giản ép bộ đếm về 0 rồi coi các cam kết cũ đã biến mất.
+If physical cycle counts reveal damage or shortages causing committed obligations to exceed sellable stock, a shortage-handling workflow and substantiated adjustments are needed. Do not simply force counters to 0 and pretend old commitments vanished.
 
-## 3. Hold là một quyền có thời hạn và phạm vi
+## 3. A hold is a time-bounded, scoped right
 
-Một hold cần liên kết được với:
+A hold must link to:
 
-| Dữ liệu | Ý nghĩa |
+| Data | Meaning |
 | --- | --- |
-| hold_id | Định danh lần giữ cụ thể |
-| tenant_id | Phạm vi dữ liệu và quyền |
-| subject_id | Chủ thể được phép thao tác |
-| order_id và order_version | Đơn và nội dung được dùng khi giữ |
-| state | Trạng thái hiện tại |
-| created_at, expires_at | Mốc tạo và kết thúc quyền giữ |
-| max_expires_at nếu có | Giới hạn tuyệt đối cho gia hạn |
-| version hoặc generation | Phân biệt lần thay đổi và tác vụ cũ |
-| allocations | SKU, kho và lượng đã giữ |
-| idempotency reference | Nối với thao tác đã tạo hoặc xác nhận |
-| policy_version | Truy nguyên quy tắc TTL và điều kiện liên quan |
+| `hold_id` | Identifier of the specific hold |
+| `tenant_id` | Data and permission scope |
+| `subject_id` | Principal permitted to operate |
+| `order_id` and `order_version` | Order and content used when holding |
+| `state` | Current state |
+| `created_at`, `expires_at` | Creation and expiration timestamps of the hold right |
+| `max_expires_at` if any | Absolute ceiling for extensions |
+| `version` or `generation` | Distinguishes mutations and stale tasks |
+| `allocations` | SKU, warehouse, and held quantity |
+| `idempotency reference` | Links to the command that created or confirmed |
+| `policy_version` | Traces TTL rules and related conditions |
 
-Trong mô hình đơn giản của bài, lượng allocation của một hold không bị sửa tùy ý. Khi nội dung đơn thay đổi, hệ thống phải đánh giá lại và dùng một quy trình thay thế hoặc điều chỉnh có transaction phù hợp.
+In this lesson's simple model, a hold's allocation quantities are not arbitrarily edited. When order content changes, the system must re-evaluate and use an appropriate transactional replacement or adjustment workflow.
 
-Nếu một hold gồm nhiều SKU, cần chốt hết hạn toàn bộ cùng lúc hay từng phần. Bài này dùng một deadline và một trạng thái cho toàn hold; các allocation của nó được chuyển cùng nhau. Nếu cần thời hạn độc lập, nên mô hình hóa các hold con rõ ràng.
+If a hold covers multiple SKUs, decide whether the entire hold expires together or partially. This lesson uses one deadline and one state for the entire hold; its allocations transition together. If independent deadlines are needed, model explicit sub-holds.
 
-### Quyền theo đối tượng vẫn bắt buộc
+### Object-level permissions remain mandatory
 
-Biết hold ID không cấp quyền xác nhận, hủy hoặc gia hạn. API phải kiểm tra người gọi có quyền trên cả hold và đơn liên quan.
+Knowing a hold ID does not grant permission to confirm, cancel, or extend. APIs must check that the caller has permission on both the hold and the related order.
 
-Client không được tự chọn kho không được phép, đổi subject ID, tăng lượng đã giữ hoặc gửi một expires_at mới để biến yêu cầu thành hợp lệ.
+Clients must not choose an unauthorized warehouse, change `subject_id`, increase held quantities, or submit a new `expires_at` to make a request valid.
 
-Worker hết hạn là chủ thể hệ thống có quyền được giới hạn cho tác vụ đó. Không tạo một API công khai cho phép người gửi tùy ý chỉ định hold của người khác rồi giải phóng tài nguyên của họ.
+The expiration worker is a system principal with permissions scoped to that task. Do not expose a public API letting a sender arbitrarily specify someone else's hold and release their resources.
 
-## 4. State machine và ý nghĩa của deadline
+## 4. State machine and meaning of deadlines
 
-Một vòng đời tối thiểu:
+A minimal lifecycle:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> HELD: giu hang thanh cong
-    HELD --> COMMITTED: xac nhan trong dieu kien cho phep
-    HELD --> CANCELLED: huy truoc xac nhan
-    HELD --> EXPIRED: het thoi han
-    HELD --> HELD: gia han duoc phep
+    [*] --> HELD: Hold succeeded
+    HELD --> COMMITTED: Confirmed under allowed conditions
+    HELD --> CANCELLED: Cancelled before confirmation
+    HELD --> EXPIRED: Time limit reached
+    HELD --> HELD: Permitted extension
 ```
 
-Trong mô hình này, các trạng thái cuối không trở lại HELD. Một lần thử giữ mới dùng định danh hoặc thế hệ mới và vẫn chịu kiểm tra tồn kho.
+In this model, terminal states do not return to `HELD`. A new hold attempt uses a new identifier or generation and still undergoes inventory checks.
 
-Có thể định nghĩa quyền xác nhận bằng khoảng nửa mở:
+Confirmation eligibility can be defined by a half-open interval:
 
 ```text
 checked_at < expires_at
 ```
 
-Tại đúng `expires_at`, quyền giữ không còn được xác nhận. Thời điểm `checked_at` phải được lấy từ nguồn có thẩm quyền theo cơ chế đồng thời của hệ thống.
+At exact `expires_at`, the hold right is no longer confirmable. `checked_at` must come from an authoritative source under the system's concurrency mechanism.
 
-### Phân biệt hết quyền và đã giải phóng bộ đếm
+### Distinguishing expiration of rights from counter release
 
-Hai điều sau không đồng nghĩa:
+These two things are not synonymous:
 
-- **Hết hạn logic:** Đồng hồ có thẩm quyền đã đến deadline, nên không được xác nhận hold nữa.
-- **Đã xử lý hết hạn:** Transaction đã chuyển HELD thành EXPIRED và giảm reserved.
+- **Logical expiration:** The authoritative clock reached the deadline, so the hold may no longer be confirmed.
+- **Processed expiration:** A transaction transitioned `HELD` to `EXPIRED` and decremented `reserved`.
 
-Nếu worker chậm, một hold có thể đã hết quyền nhưng vẫn chiếm reserved trong dữ liệu. Điều này làm giảm khả dụng tạm thời, nhưng vẫn an toàn nếu bước xác nhận luôn kiểm tra deadline.
+If a worker lags, a hold may have lost eligibility while still occupying `reserved` in data. This temporarily lowers availability, yet remains safe as long as the confirmation step always checks the deadline.
 
-Không được tiếp tục xác nhận chỉ vì state còn HELD và worker chưa chạy.
+Never continue confirming simply because `state` is still `HELD` and the worker has not run yet.
 
-Ngược lại, không được tính available bằng cách loại các hold quá hạn ra khỏi nghĩa vụ, rồi sau đó lại giảm cùng bộ đếm khi worker xử lý. Cách tính quyết định và cách cập nhật sổ phải thống nhất.
+Conversely, never calculate `available` by excluding overdue holds from obligations and then decrement the same counter again when the worker runs. Decision calculations and ledger updates must agree.
 
-### Đồng hồ và thời điểm chờ khóa
+### Clocks and lock-wait timestamps
 
-Dùng thời gian do client gửi sẽ cho phép sửa giờ để kéo dài quyền giữ. Dùng các đồng hồ ứng dụng lệch nhau cũng có thể tạo kết quả không nhất quán.
+Using client-sent time lets callers turn clocks back to prolong holds. Using unsynchronized application clocks can also yield inconsistent results.
 
-Nếu dùng cơ sở dữ liệu làm nguồn quyết định, lấy thời điểm sau khi đã giành được quyền xử lý hold. Với PostgreSQL, `CURRENT_TIMESTAMP` biểu diễn thời điểm bắt đầu transaction; nó có thể quá cũ khi transaction chờ khóa lâu. Một lần đọc `clock_timestamp()` sau khi khóa là cách lấy thời gian hiện tại trong ví dụ của bài.
+When using the database as the decision source, sample time after winning the right to process the hold. In PostgreSQL, `CURRENT_TIMESTAMP` represents transaction start time; it can be stale after long lock waits. Reading `clock_timestamp()` after locking is how this lesson's examples obtain current time.
 
-Lưu mốc thời gian với quy ước rõ ràng, thường dùng thời điểm tuyệt đối và hiển thị theo múi giờ phù hợp. UTC giúp biểu diễn nhất quán, nhưng không tự bảo đảm mọi đồng hồ luôn đúng hoặc không bị điều chỉnh.
+Store timestamps under an explicit convention, typically using absolute instants and displaying in appropriate time zones. UTC provides consistent representation, though it does not by itself guarantee every clock is accurate or untampered.
 
-Hệ thống cần theo dõi sai lệch đồng hồ và có một nguồn thời gian phù hợp với kiến trúc. Không dùng thứ tự nhận log ở các máy khác nhau để phân xử quyền giữ.
+Systems must monitor clock skew and use an architecture-appropriate time source. Do not rely on log arrival order across different machines to arbitrate hold rights.
 
-## 5. Tạo hold đúng để việc hết hạn có thể khôi phục
+## 5. Creating holds properly so expiration can recover
 
-Hết hạn chỉ an toàn nếu hệ thống biết chính xác tài nguyên nào đã được giữ.
+Expiration is safe only if the system knows precisely which resources were reserved.
 
-Một bảng tồn kho minh họa bằng PostgreSQL:
+An illustrative inventory table in PostgreSQL:
 
 ```sql
 CREATE TABLE inventory_position (
@@ -170,7 +170,7 @@ CREATE TABLE inventory_position (
 );
 ```
 
-Để giữ hàng:
+To reserve stock:
 
 ```sql
 UPDATE inventory_position
@@ -183,41 +183,41 @@ WHERE tenant_id = :tenant_id
 RETURNING on_hand, reserved, allocated;
 ```
 
-Các giá trị được bind; quantity phải là số nguyên dương trong giới hạn nghiệp vụ. Kho và SKU phải được tra cứu, kiểm tra từ nội dung đơn và chính sách máy chủ.
+Values are bound; `quantity` must be a positive integer within business bounds. Warehouse and SKU must be looked up and verified from order content and server policy.
 
-Trong cùng transaction:
+Within the same transaction:
 
-1. Kiểm tra quyền và trạng thái đơn.
-2. Giành quyền xử lý thao tác idempotent và quyền giữ cho đơn.
-3. Cập nhật tồn kho các dòng cần giữ.
-4. Tạo hold, allocations và deadline.
-5. Ghi kết quả cùng outbox nếu cần.
-6. Commit trước khi trả thành công.
+1. Check permissions and order state.
+2. Claim idempotent operation execution and the order's hold claim.
+3. Update inventory for lines to reserve.
+4. Create hold, allocations, and deadline.
+5. Write result and outbox if needed.
+6. Commit before returning success.
 
-Nếu một SKU không đủ hàng, rollback toàn bộ trong chính sách giữ trọn giỏ. Không để các SKU khác bị giữ mà client chỉ nhận lỗi chung và không biết hold nào tồn tại.
+If one SKU lacks stock, roll back the whole transaction under an all-or-nothing cart hold policy. Do not leave other SKUs held while the client receives a generic error and has no idea which holds exist.
 
-Gộp các dòng cùng khóa kho và SKU theo đúng chính sách; dùng thứ tự khóa ổn định khi cập nhật nhiều vị trí tồn kho. Mọi luồng ghi liên quan cần tuân thủ quy ước khóa tương thích.
+Aggregate lines sharing the same warehouse and SKU key per policy; use a consistent lock order when updating multiple inventory positions. All related write paths must follow compatible locking conventions.
 
-### Idempotency không phải gia hạn
+### Idempotency is not extension
 
-Cùng một request tạo hold được gửi lại phải trả lần giữ đã có, không giữ thêm và không tự đặt lại expires_at.
+Resending the same hold-creation request must return the existing hold, without holding additional stock and without resetting `expires_at`.
 
-Một idempotency key khác cũng không được tạo thêm hold đang hoạt động trái quy tắc cho cùng một đơn. Cần một bản ghi quyền giữ nghiệp vụ hoặc ràng buộc phù hợp theo phạm vi đơn, tách biệt với định danh request.
+A different idempotency key must also not create an extra rule-violating active hold for the same order. A business hold claim record or order-scoped constraint is needed, separate from the request identifier.
 
-Sau khi hold cũ hết hạn, một thao tác mới có thể thử giữ lại theo chính sách, nhưng phải kiểm tra lại tồn kho. Không được biến retry của thao tác cũ thành quyền giữ mới.
+After an old hold expires, a new operation may retry holding per policy, but must recheck inventory. A retry of an old operation must not be turned into a fresh hold right.
 
-## 6. Thực hiện hết hạn bằng transaction lặp lại an toàn
+## 6. Executing expiration via safely repeatable transactions
 
-Tác vụ hết hạn có hai phần:
+The expiration task has two parts:
 
-1. Tìm những hold có khả năng đã đến hạn.
-2. Giành quyền chuyển trạng thái và giải phóng đúng allocation trong transaction.
+1. Find holds likely past their deadline.
+2. Claim the state transition and release exact allocations inside a transaction.
 
-Phần tìm kiếm không phải bằng chứng cuối cùng. Một hold có thể vừa được xác nhận, hủy hoặc gia hạn trước khi worker xử lý.
+The discovery query is not final proof. A hold may have just been confirmed, cancelled, or extended before the worker processes it.
 
-### Tìm ứng viên từ dữ liệu bền vững
+### Finding candidates from durable data
 
-Có thể dùng chỉ mục:
+An index can be used:
 
 ```sql
 CREATE INDEX inventory_hold_expiry_idx
@@ -225,15 +225,15 @@ ON inventory_hold (expires_at, hold_id)
 WHERE state = 'HELD';
 ```
 
-Ví dụ worker xử lý một hold trong mỗi transaction:
+Example worker processing one hold per transaction:
 
 ```sql
 BEGIN;
 
--- Đọc scan_cutoff từ đồng hồ cơ sở dữ liệu.
+-- Read scan_cutoff from the database clock.
 SELECT clock_timestamp() AS scan_cutoff;
 
--- Bind giá trị vừa đọc cho bước tìm ứng viên.
+-- Bind the read value for candidate discovery.
 SELECT tenant_id, hold_id, expires_at, version
 FROM inventory_hold
 WHERE state = 'HELD'
@@ -242,28 +242,28 @@ ORDER BY expires_at, hold_id
 LIMIT 1
 FOR UPDATE SKIP LOCKED;
 
--- Nếu có bản ghi, tiếp tục kiểm tra và xử lý trong transaction này.
+-- If a row is returned, continue checking and processing in this transaction.
 ```
 
-`SKIP LOCKED` cho phép nhiều worker tránh chờ cùng một bản ghi đang bị xử lý. Nó không tự bảo đảm toàn bộ hiệu ứng đúng một lần. Trạng thái, bộ đếm và sổ tác động vẫn phải được cập nhật cùng nhau.
+`SKIP LOCKED` lets multiple workers avoid waiting on the same record currently being processed. It does not by itself guarantee exactly-once overall effects. State, counters, and movement ledger still must be updated together.
 
-Không tìm được dòng cũng chưa chứng minh mọi hold quá hạn đã được xử lý; một số có thể đang bị khóa. Cần theo dõi backlog và độ trễ riêng.
+Finding no rows also does not prove every overdue hold has been processed; some may currently be locked. Monitor backlog and lag separately.
 
-Trong hệ thống chia theo tenant hoặc phân vùng, bộ lọc và chỉ mục phải phù hợp với phạm vi worker được giao. Worker không được nhận quyền truy cập mọi tenant chỉ vì một tham số đầu vào tự khai báo.
+In tenant-partitioned or sharded systems, filters and indexes must match the worker's assigned scope. A worker must not gain access to all tenants merely from a self-declared input parameter.
 
-### Quy trình dưới khóa
+### Procedure under lock
 
-Sau khi giành được quyền xử lý và khóa các vị trí tồn kho cần thiết theo quy ước chung:
+After winning the right to process and locking required inventory positions under the shared convention:
 
-1. Đọc lại trạng thái, version, deadline và allocations hiện tại.
-2. Lấy `checked_at` từ nguồn thời gian có thẩm quyền.
-3. Chỉ tiếp tục nếu state còn HELD và `expires_at <= checked_at`.
-4. Chuyển hold sang EXPIRED bằng điều kiện trạng thái và version.
-5. Với từng allocation, giảm reserved đúng lượng đã lưu.
-6. Ghi sổ tác động và outbox nếu cần.
-7. Commit; sau đó mới xác nhận tác vụ hoàn tất với hàng đợi.
+1. Re-read current state, version, deadline, and allocations.
+2. Obtain `checked_at` from the authoritative time source.
+3. Proceed only if `state` is still `HELD` and `expires_at <= checked_at`.
+4. Transition hold to `EXPIRED` conditioned on state and version.
+5. For each allocation, decrement `reserved` by the exact stored quantity.
+6. Write movement ledger and outbox if needed.
+7. Commit; only then acknowledge task completion to the queue.
 
-Một UPDATE chuyển trạng thái minh họa:
+An illustrative state-transition `UPDATE`:
 
 ```sql
 UPDATE inventory_hold
@@ -278,9 +278,9 @@ WHERE tenant_id = :tenant_id
 RETURNING hold_id;
 ```
 
-Chỉ khi thao tác này giành được chuyển trạng thái mới thực hiện hiệu ứng giải phóng trong cùng transaction.
+Only when this operation wins the transition should the release effects execute in the same transaction.
 
-Với một allocation:
+For one allocation:
 
 ```sql
 UPDATE inventory_position
@@ -293,70 +293,70 @@ WHERE tenant_id = :tenant_id
 RETURNING reserved;
 ```
 
-Lượng quantity lấy từ allocation trong cơ sở dữ liệu, không từ nội dung thông điệp yêu cầu hết hạn. Tenant và kho cũng phải khớp dữ liệu hold.
+`quantity` comes from the allocation in the database, not from the expiration request message payload. Tenant and warehouse must also match hold data.
 
-Nếu thiếu dòng tồn kho hoặc reserved không đủ, phải rollback cả việc chuyển trạng thái và xử lý sai lệch. Không bỏ qua dòng lỗi rồi commit hold đã EXPIRED trong khi một phần hàng vẫn bị giữ.
+If the inventory row is missing or `reserved` is insufficient, roll back the state transition and resolve the discrepancy. Do not skip the failing line and commit the hold as `EXPIRED` while part of the stock remains held.
 
-### Lưu dấu hiệu ứng giải phóng
+### Recording release effect provenance
 
-Có thể có một bản ghi chuyển động tồn kho cho mỗi allocation, tham chiếu hold và loại hiệu ứng `HOLD_RELEASE`, với ràng buộc duy nhất phù hợp.
+There can be one inventory movement record per allocation, referencing the hold and effect type `HOLD_RELEASE`, with an appropriate uniqueness constraint.
 
-Lý do giải phóng có thể là hết hạn hoặc hủy, nhưng không nên để hai lý do khác nhau trở thành hai quyền giảm reserved cho cùng allocation. Cơ chế trạng thái vẫn là lớp bảo vệ chính; sổ hiệu ứng giúp kiểm tra và ngăn lặp bổ sung.
+The release reason may be expiration or cancellation, yet two different reasons must never become two rights to decrement `reserved` for the same allocation. The state mechanism remains the primary guard; the effect ledger aids verification and adds duplicate protection.
 
-Giữ allocations phục vụ đối soát, thay vì xóa chúng ngay khi hết hạn. Việc một hold kết thúc không làm mất lịch sử hàng từng được giữ ở đâu.
+Retain allocations for reconciliation rather than deleting them upon expiration. A hold ending must not erase the history of where stock was held.
 
-### Khi worker dừng giữa chừng
+### When a worker stops midway
 
-- Dừng trước commit: các thay đổi trong transaction rollback.
-- Dừng sau commit nhưng trước khi xác nhận thông điệp: tác vụ có thể đến lại, nhưng state cuối ngăn hiệu ứng lặp.
-- Dừng sau commit trước khi phát sự kiện: outbox cho phép phát sau.
-- Nhận thông điệp trùng: tra trạng thái hiện tại, không giảm bộ đếm lại.
+- Stops before commit: changes in the transaction roll back.
+- Stops after commit but before acknowledging the message: task may be redelivered, yet terminal state prevents duplicate effects.
+- Stops after commit before publishing events: outbox enables later delivery.
+- Receives duplicate message: checks current state, does not decrement counters again.
 
-Không cần giả định hàng đợi luôn giao đúng một lần. Cần thiết kế để việc giao lại không làm sai tồn kho.
+Do not assume queues always deliver exactly once. Design so redelivery cannot corrupt inventory.
 
-## 7. Tranh chấp giữa xác nhận và hết hạn
+## 7. Contention between confirmation and expiration
 
-Một phép kiểm tra trên giao diện không quyết định bên nào thắng. Hai luồng phải cùng bảo vệ trạng thái hold và các tài nguyên liên quan.
+A UI check does not decide who wins. Both flows must jointly protect hold state and related resources.
 
-Mã giả cho bước xác nhận:
+Pseudocode for confirmation:
 
 ```text
-bắt đầu transaction
-    giành quyền thao tác idempotent
-    kiểm tra quyền truy cập kết quả và tài nguyên
-    khóa dữ liệu cần thiết theo thứ tự thống nhất
-    đọc hold, đơn và allocations hiện tại
+begin transaction
+    claim idempotent operation right
+    check permissions to access result and resources
+    lock required data in unified order
+    read current hold, order, and allocations
 
-    nếu đây là thao tác đã hoàn tất:
-        trả kết quả gốc mà không chạy lại hiệu ứng
+    if this operation is already completed:
+        return original result without re-running effects
 
-    nếu state không phải HELD:
-        kết thúc với trạng thái phù hợp
+    if state is not HELD:
+        finish with appropriate status
 
-    checked_at = đọc đồng hồ có thẩm quyền sau các khóa cần thiết
+    checked_at = read authoritative clock after required locks
 
-    nếu checked_at >= expires_at:
-        chuyển HELD -> EXPIRED
-        giải phóng reserved của các allocation
-        lưu kết quả nghiệp vụ HOLD_EXPIRED
+    if checked_at >= expires_at:
+        transition HELD -> EXPIRED
+        release reserved for allocations
+        save business result HOLD_EXPIRED
         commit
-        trả kết quả không còn quyền xác nhận
+        return result that confirmation right no longer exists
 
-    kiểm tra phiên bản đơn và điều kiện còn bắt buộc
-    chuyển reserved -> allocated
-    chuyển HELD -> COMMITTED
-    ghi quyền phân bổ cho đơn, kết quả idempotent và outbox
+    verify order version and remaining mandatory conditions
+    move reserved -> allocated
+    transition HELD -> COMMITTED
+    record order allocation right, idempotent result, and outbox
 commit
-trả thành công
+return success
 ```
 
-Đây là mô tả ranh giới xử lý, không phải hàm triển khai hoàn chỉnh. Các bước khóa, ràng buộc duy nhất và kiểm tra lỗi phải được thực hiện thật ở tầng lưu trữ.
+This describes processing boundaries, not a complete implementation function. Locking, unique constraints, and error handling must actually be implemented at the storage layer.
 
-Nếu nhánh phát hiện hết hạn vừa giải phóng hàng rồi ném một exception khiến framework rollback, việc dọn sẽ không được lưu. Có thể chọn chỉ từ chối và để worker dọn sau, hoặc commit việc hết hạn rồi trả lỗi nghiệp vụ; cần rõ ràng về lựa chọn đó.
+If the branch detecting expiration releases stock and then throws an exception causing the framework to roll back, the cleanup will not be persisted. You can choose either to only reject and let the worker clean up later, or commit the expiration and return a business error; be explicit about that choice.
 
-### Chuyển số lượng khi xác nhận
+### Shifting quantities upon confirmation
 
-Với từng allocation, trong cùng transaction:
+For each allocation, in the same transaction:
 
 ```sql
 UPDATE inventory_position
@@ -370,242 +370,242 @@ WHERE tenant_id = :tenant_id
 RETURNING reserved, allocated;
 ```
 
-Số lượng phải khớp hold được khóa. Nếu một dòng không cập nhật được, không được ghi COMMITTED một phần.
+Quantities must match the locked hold. If one line fails to update, do not record a partial `COMMITTED`.
 
-Hai kết quả hợp lệ:
+Two valid outcomes:
 
-- **Hết hạn thắng:** Worker chuyển HELD thành EXPIRED và giải phóng. Xác nhận đến sau không được dùng hold cũ.
-- **Xác nhận thắng đúng hạn:** Luồng xác nhận kiểm tra điều kiện thời gian dưới cơ chế bảo vệ, rồi commit chuyển sang allocated. Worker đến sau không được giải phóng nó.
+- **Expiration wins:** Worker transitions `HELD` to `EXPIRED` and releases. Late confirmation cannot use the old hold.
+- **On-time confirmation wins:** Confirmation flow checks time conditions under protection, then commits transition to `allocated`. Late worker must not release it.
 
-Trong chính sách của bài, thời hạn được xét tại điểm kiểm tra được bảo vệ sau các khóa cần thiết. Một phản hồi HTTP đến khách sau deadline không tự chứng minh quyết định sai. Nếu sản phẩm yêu cầu một mốc khác, phải thiết kế rõ và kiểm thử theo mốc đó.
+Under this lesson's policy, the deadline is evaluated at the protected checkpoint after required locks. An HTTP response reaching the customer past the deadline does not prove the decision was wrong. If a product requires a different milestone, design explicitly and test against that milestone.
 
-Không dùng timestamp của request đến đầu tiên làm quyền ưu tiên nếu thực tế request đó chưa giành được quyền xử lý và đến lúc kiểm tra đã hết hạn.
+Do not use the timestamp of when a request first arrived as priority if that request had not yet won execution rights and had already expired by check time.
 
-## 8. Gia hạn và tác vụ hết hạn cũ
+## 8. Extensions and stale expiration tasks
 
-Gia hạn thường cần cho checkout hợp lệ, nhưng cũng là cách giữ hàng vô hạn nếu không có giới hạn.
+Extensions are often needed for valid checkouts, yet also allow indefinite hoarding if unbounded.
 
-Ví dụ có thể cho gia hạn trong khi HELD và chưa hết hạn, với tổng thời gian không vượt mười phút tính từ lúc tạo. Các con số chỉ là giả định; cần chọn dựa trên luồng checkout thực tế.
+For example, extensions may be allowed while `HELD` and unexpired, with total duration not exceeding ten minutes from creation. Numbers are illustrative; choose based on actual checkout flows.
 
-Một cách tính:
+One calculation:
 
 ```text
 candidate =
     min(database_now + extension_from_policy, max_expires_at)
 
-chỉ gia hạn nếu:
+extend only if:
     state = HELD
     database_now < expires_at
     candidate > expires_at
-    các điều kiện và giới hạn khác đều đạt
+    other conditions and limits are met
 ```
 
-Thời lượng do chính sách máy chủ quyết định, không nhận tùy ý từ client.
+Duration is decided by server policy, not arbitrarily accepted from the client.
 
-Gia hạn cần:
+Extensions need to:
 
-- Kiểm tra quyền trên hold và đơn.
-- Giành quyền cập nhật cùng bản ghi với luồng hết hạn.
-- Kiểm tra deadline bằng thời điểm đủ mới.
-- Tăng version và lưu deadline mới.
-- Giữ nguyên allocations nếu không có quy trình điều chỉnh riêng.
-- Xử lý request lặp mà không cộng thêm thời gian nhiều lần.
+- Check permissions on the hold and order.
+- Win update rights on the same record against the expiration flow.
+- Check the deadline using a sufficiently fresh timestamp.
+- Increment `version` and save the new deadline.
+- Keep allocations unchanged unless a separate adjustment workflow applies.
+- Handle duplicate requests without repeatedly adding time.
 
-Một request gia hạn thất bại vì hold đã hết hạn không được tự đổi EXPIRED thành HELD. Có thể bắt đầu lần giữ mới, nhưng phải kiểm tra lại hàng.
+An extension request failing because the hold already expired must not flip `EXPIRED` back to `HELD`. A new hold may be started, but stock must be rechecked.
 
-### Thông điệp cũ không phải lệnh vô điều kiện
+### Old messages are not unconditional commands
 
-Giả sử tác vụ được đặt lúc hold có version 3 và hạn 10:05. Sau đó gia hạn hợp lệ lên version 4, hạn 10:07. Thông điệp cũ được giao lúc 10:05 không có quyền giải phóng hàng ngay.
+Suppose a task was scheduled when the hold was version 3 with deadline 10:05. Later, a valid extension updated it to version 4 with deadline 10:07. The old message delivered at 10:05 has no right to release stock immediately.
 
-Handler cần đọc lại bản ghi hiện tại. Với tác vụ định danh theo version, có thể bỏ qua tác vụ đã lỗi thời và bảo đảm deadline mới có lịch xử lý. Một lượt quét từ cơ sở dữ liệu vẫn cần làm đường khôi phục khi thông báo bị thiếu.
+The handler must re-read the current record. With version-identified tasks, stale tasks can be ignored while ensuring the new deadline has a scheduled task. A database scan is still needed as a recovery path when messages are lost.
 
-Ngay cả khi payload chứa expires_at hoặc quantity, chúng chỉ là dữ liệu hỗ trợ tìm kiếm hoặc kiểm tra kỳ vọng. Không dùng chúng thay trạng thái và allocation hiện tại.
+Even if payloads carry `expires_at` or `quantity`, they are only hints to assist lookup or expectation checks. Never use them in place of current state and allocations.
 
-### Giảm lạm dụng giữ chỗ
+### Mitigating hold abuse
 
-Có thể giới hạn số hold đang hoạt động theo chủ thể, số lần gia hạn, tổng thời gian giữ và tốc độ tạo thao tác mới. Đừng coi retry trả lại kết quả cũ là một yêu cầu gia hạn.
+You can limit active holds per principal, extension counts, total hold time, and rate of creating new operations. Do not treat retries returning old results as extension requests.
 
-Chỉ giữ hàng ở bước có nhu cầu thực, thay vì mỗi lần xem trang. Kiểm tra điều kiện đơn trước khi chiếm tài nguyên khan hiếm.
+Reserve stock only at steps with genuine demand, rather than on every page view. Check order eligibility before claiming scarce resources.
 
-IP chung không chứng minh nhiều tài khoản thuộc cùng một người. Các kiểm soát chống chiếm chỗ cần cân bằng người dùng hợp lệ và bằng chứng hành vi, thay vì chặn cả mạng chỉ từ một tín hiệu.
+Shared IPs do not prove multiple accounts belong to the same person. Anti-hoarding controls must balance legitimate users and behavioral evidence rather than blocking whole networks from one signal.
 
-## 9. Thanh toán đến muộn và đơn đã phân bổ
+## 9. Late payments and already-allocated orders
 
-Một chuỗi thường gặp:
+A common sequence:
 
 ```text
-giữ hàng
-khách bắt đầu thanh toán
-hold hết hạn và hàng được khách khác giữ
-thông báo thanh toán thành công của khách đầu tiên đến
+reserve stock
+customer starts payment
+hold expires and stock is held by another customer
+first customer's payment success notice arrives
 ```
 
-Không được hồi sinh hold cũ chỉ vì thanh toán đã thành công. Hàng có thể đã được phân bổ hoặc xuất cho đơn khác.
+Do not resurrect the old hold just because payment succeeded. The stock may already be allocated or shipped to another order.
 
-Cách xử lý phải được chọn trong thiết kế checkout, chẳng hạn:
+Handling must be chosen in checkout design, for example:
 
-1. Giữ quyền đến một mốc thanh toán phù hợp bằng chính sách đã được kiểm soát.
-2. Thử giữ lại hàng bằng một thao tác mới có kiểm tra đầy đủ.
-3. Chuyển giao dịch sang trạng thái cần xử lý và thực hiện bù hoặc hoàn khi phù hợp với trạng thái thanh toán.
+1. Hold the right until an appropriate payment milestone under a controlled policy.
+2. Attempt to re-reserve stock via a new operation with full checks.
+3. Move the transaction to a resolution-needed state and compensate or refund appropriately per payment status.
 
-Nếu thử giữ lại, cần bảo đảm đơn chưa có một phân bổ thành công khác. Một callback được gửi nhiều lần không được tạo nhiều hold mới rồi xác nhận tất cả.
+If attempting to re-reserve, ensure the order does not already have another successful allocation. A callback delivered multiple times must not create multiple new holds and confirm all of them.
 
-Thông báo thanh toán phải được xác minh nguồn, gắn đúng giao dịch và xử lý idempotent. Cờ `paid=true` từ trình duyệt không cấp quyền vượt deadline.
+Payment notifications must be source-verified, bound to the right transaction, and processed idempotently. A `paid=true` flag from the browser grants no right to bypass deadlines.
 
-### Không giữ transaction mở trong lúc chờ thanh toán
+### Do not hold transactions open while waiting for payment
 
-Gọi dịch vụ ngoài khi đang giữ khóa tồn kho lâu có thể làm các checkout khác bị chặn và khiến kiểm tra thời gian khó kiểm soát.
+Calling external services while holding inventory locks long can block other checkouts and complicate time checks.
 
-Cần dùng trạng thái bền vững và một quy trình phối hợp có khả năng khôi phục. Transaction của cơ sở dữ liệu không tự rollback được khoản tiền đã xử lý ở hệ thống khác.
+Use durable state and a recoverable coordination workflow. Database transactions cannot automatically roll back funds already processed in an external system.
 
-### Sau COMMITTED là quy trình khác
+### Post-`COMMITTED` is a different workflow
 
-Khi hold đã chuyển thành phân bổ cho đơn, timeout thanh toán hoặc hủy đơn phải đi qua quy trình hủy phân bổ thích hợp.
+Once a hold transitions to an order allocation, payment timeouts or order cancellations must go through the appropriate de-allocation workflow.
 
-- Nếu hàng chưa xuất, có thể giải phóng allocated theo điều kiện hủy hợp lệ; on_hand vẫn không tăng.
-- Nếu hàng đã xuất, không được cộng lại hàng bán được chỉ vì đã hoàn tiền. Cần xử lý trả hàng và điều kiện nhập lại.
-- Nếu đã có một thao tác hủy hoặc trả, thông báo lặp không tạo thêm hiệu ứng.
+- If unshipped, `allocated` may be released under valid cancellation conditions; `on_hand` still does not increase.
+- If shipped, do not add back sellable stock merely because a refund occurred. Returns handling and restock conditions are required.
+- If a cancellation or return already executed, duplicate notices create no additional effects.
 
-Không tái sử dụng worker hết hạn HELD để xử lý mọi timeout của vòng đời đơn hàng. Mỗi giai đoạn có trạng thái, quyền và bất biến riêng.
+Do not reuse the `HELD` expiration worker for every timeout in the order lifecycle. Each stage has its own states, permissions, and invariants.
 
-## 10. Timer, hàng đợi, cache và nhiều instance
+## 10. Timers, queues, caches, and multiple instances
 
-### Timer trong bộ nhớ không phải dữ liệu có thẩm quyền
+### In-memory timers are not authoritative data
 
-Một timer có thể biến mất khi tiến trình dừng, chạy chậm khi máy bận hoặc chạy lại sau khôi phục. Vì vậy deadline phải được lưu bền vững.
+A timer can vanish when a process stops, fire late under load, or re-run after recovery. Therefore, deadlines must be stored durably.
 
-Có thể kết hợp:
+You can combine:
 
-- Thông điệp trì hoãn để xử lý gần deadline.
-- Quét định kỳ các hold HELD đã đến hạn.
-- Kiểm tra và xử lý hết hạn tại luồng xác nhận khi cần.
+- Delayed messages to process near the deadline.
+- Periodic scans for overdue `HELD` holds.
+- Expiration checks and handling in the confirmation flow when needed.
 
-Ba đường này phải dùng cùng cơ chế chuyển trạng thái và hiệu ứng lặp an toàn. Không có đường nào được trực tiếp giảm tồn đang giữ chỉ vì “đã nhận tín hiệu hết giờ”.
+All three paths must use the same state transition mechanism and replay-safe effects. No path may directly decrement held stock simply because a "timeout signal was received".
 
-### TTL của cache không phải chuyển trạng thái kho
+### Cache TTL is not an inventory state transition
 
-Một key Redis tự hết TTL chỉ cho biết key không còn ở đó. Nó không tự bảo đảm reserved đã giảm đúng một lần hoặc hold đã được ghi EXPIRED.
+A Redis key expiring its TTL only indicates the key is no longer there. It does not ensure `reserved` decremented exactly once or the hold was recorded as `EXPIRED`.
 
-Nếu dữ liệu hold chỉ tồn tại trong một key bị xóa, hệ thống có thể mất cả allocations cần để giải phóng và đối soát. Nếu dùng một kho dữ liệu khác làm nguồn quyết định, phải thiết kế đầy đủ tính nguyên tử, độ bền, khôi phục và cơ chế giữ lịch sử tương ứng.
+If hold data existed only in a deleted key, the system can lose the allocations needed to release and reconcile. If another data store serves as the decision source, atomicity, durability, recovery, and history retention must be designed accordingly.
 
-Cache số còn hàng có thể phục vụ hiển thị. Quyết định giữ hoặc xác nhận vẫn phải đi qua nguồn bảo vệ tồn kho.
+Available-stock caches can serve display. Reserve or confirm decisions must still go through the inventory-protecting source.
 
-### Nhiều instance phải dùng cùng cơ chế phối hợp
+### Multiple instances must share the coordination mechanism
 
-Khóa trong một tiến trình không ngăn instance khác xử lý cùng hold. Các luồng cần dựa vào trạng thái và cơ chế đồng thời có hiệu lực trên phạm vi mọi writer.
+Locks in one process do not stop another instance from handling the same hold. Flows must rely on state and concurrency mechanisms effective across all writers.
 
-Một giao thức phân tán cũng phải xét trường hợp worker cũ tiếp tục chạy sau khi quyền xử lý của nó đã mất. Nếu dùng lease cho worker, cần cơ chế như fencing hoặc kiểm tra phiên bản tại nguồn ghi để từ chối writer đã lỗi thời.
+A distributed protocol must also account for an old worker continuing after losing its processing right. If using worker leases, mechanisms such as fencing or version checks at the write target are needed to reject stale writers.
 
-Lease của worker và lease giữ hàng là hai quyền khác nhau. Worker hết lease không có nghĩa hàng được giải phóng; hold hết hạn cũng không cho phép một worker cũ bỏ qua kiểm tra ghi dữ liệu.
+A worker lease and an inventory hold lease are two distinct rights. A worker lease expiring does not release goods; a hold expiring also does not let an old worker bypass write checks.
 
-### Khi nguồn tồn kho không khả dụng
+### When the inventory source is unavailable
 
-Với chính sách không bán vượt tồn, không được tự cho phép xác nhận dựa trên một cache cũ. Có thể yêu cầu thử lại hoặc chuyển trạng thái chờ theo chính sách.
+Under a no-oversell policy, do not allow confirmations based on a stale cache. You can request retries or enter a pending state per policy.
 
-Đọc một bản sao trễ có thể phù hợp cho tra cứu gần đúng, nhưng không đủ để bảo vệ việc cấp cùng đơn vị hàng cho nhiều đơn.
+Reading a lagging replica may suit approximate lookups, but cannot protect against granting the same unit of stock to multiple orders.
 
-## 11. Kiểm thử hết hạn và các tình huống tấn công logic
+## 11. Testing expiration and logic-abuse scenarios
 
-Kiểm thử cần kiểm tra trạng thái, số lượng và lịch sử hiệu ứng, không chỉ thông báo “hết thời gian”.
+Tests must inspect state, quantities, and effect history, not merely a "timed out" message.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Xác nhận trước deadline dưới cơ chế bảo vệ | Chuyển reserved sang allocated đúng một lần |
-| Xác nhận đúng tại expires_at | Không còn quyền xác nhận |
-| Worker chưa chạy nhưng deadline đã qua | API vẫn từ chối dùng hold hết hạn |
-| Worker chạy hai lần cho cùng hold | Chỉ một lần giải phóng |
-| Hai worker đồng thời xử lý cùng hold | Không có hai hiệu ứng giảm reserved |
-| Xác nhận và hết hạn cạnh tranh | Chỉ một trạng thái cuối có hiệu ứng, theo điểm kiểm tra đã chốt |
-| Hủy và hết hạn cạnh tranh | Chỉ một lần trả phần đang giữ |
-| Gia hạn thắng trước deadline | Deadline mới được dùng, tác vụ cũ không giải phóng sớm |
-| Gia hạn đến sau khi đã hết hạn | Không hồi sinh quyền cũ |
-| Retry tạo hold với cùng khóa | Không giữ thêm và không kéo dài hạn |
-| Khóa mới cho cùng đơn đang có hold | Không tạo quyền giữ song song trái chính sách |
-| Client sửa thời gian hoặc expires_at | Không thay đổi quyết định của máy chủ |
-| Người khác gọi gia hạn hoặc hủy bằng hold ID | Bị từ chối theo quyền đối tượng |
-| Hold nhiều SKU, một bước cập nhật thất bại | Không commit trạng thái hoặc giải phóng một phần |
-| Transaction chờ khóa đến sau deadline | Không dùng thời điểm đầu transaction đã cũ để cho phép |
-| Tiến trình dừng trước commit hết hạn | Dữ liệu rollback, tác vụ sau có thể xử lý lại |
-| Tiến trình dừng sau commit trước khi ack | Chạy lại không đổi bộ đếm lần nữa |
-| Hàng đã được khách khác giữ, thanh toán cũ đến muộn | Không xác nhận bằng hold cũ |
-| Hold đã COMMITTED nhưng nhận thông điệp hết hạn | Không giảm reserved hoặc allocated do thông điệp đó |
-| Hold mới thay hold cũ, thông điệp cũ được phát lại | Không chạm nhầm lần giữ mới |
-| Quantity âm, quá lớn hoặc gây tràn | Bị từ chối, không tăng khả dụng giả |
-| Allocation hoặc bộ đếm không khớp | Không bỏ qua lỗi rồi đánh dấu xử lý thành công |
+| Confirm before deadline under protection | Moves `reserved` to `allocated` exactly once |
+| Confirm at exact `expires_at` | No longer eligible for confirmation |
+| Worker has not run yet, deadline passed | API still refuses to use expired hold |
+| Worker runs twice for same hold | Releases only once |
+| Two workers concurrently process same hold | No double decrement of `reserved` |
+| Confirmation and expiration race | Only one final state has effects, per chosen checkpoint |
+| Cancellation and expiration race | Held portion returned only once |
+| Extension wins before deadline | New deadline applies; old task does not release early |
+| Extension arrives after expiration | Does not resurrect old claim |
+| Retry hold creation with same key | Does not hold more or extend deadline |
+| New key for order with active hold | Does not create parallel rule-violating hold |
+| Client alters clock or `expires_at` | Does not change server decision |
+| Another user calls extend or cancel using hold ID | Rejected per object-level permissions |
+| Multi-SKU hold, one update step fails | Does not commit partial state or partial release |
+| Transaction waits on lock past deadline | Does not use stale transaction-start time to allow |
+| Process crashes before expiration commit | Data rolls back; later task can reprocess |
+| Process crashes after commit before ack | Rerun does not mutate counters again |
+| Stock held by another customer, old payment arrives late | Does not confirm using old hold |
+| Hold already `COMMITTED` receives expiration message | Does not decrement `reserved` or `allocated` from that message |
+| New hold replaces old hold, old message replayed | Does not touch the new hold by mistake |
+| Negative, oversized, or overflowing quantity | Rejected; does not create phantom availability |
+| Allocation or counter mismatch | Does not ignore error and mark processing successful |
 
-Để tái hiện cạnh tranh, dùng điểm đồng bộ hoặc điều khiển khóa giữa các phiên xử lý. Kiểm tra cả hai thứ tự thắng quan trọng; gửi tuần tự nhiều request không chứng minh được điều đó.
+To reproduce contention, use synchronization points or lock control across processing sessions. Test both winning orders; sending sequential requests does not prove that.
 
-Nên có phép thử với một đơn vị tồn và nhiều checkout độc lập, không hủy hay hết hạn trong cửa sổ kiểm tra. Không được có nhiều hơn một đơn vị được giữ hoặc phân bổ thành công.
+Include a test with one unit of stock and multiple independent checkouts that neither cancel nor expire within the test window. No more than one unit may be held or allocated successfully.
 
-Sau mỗi phép thử, xác minh:
+After each test, verify:
 
 ```text
 reserved >= 0
 allocated >= 0
 reserved + allocated <= on_hand
 
-hold cuối trạng thái chỉ có hiệu ứng tương ứng
-hold đã hết hạn không được chuyển thành COMMITTED
-mỗi allocation chỉ được giải phóng một lần
-request lặp không tạo thêm quyền giữ hoặc phân bổ
+terminal hold state has only its corresponding effect
+expired hold never transitions to COMMITTED
+each allocation is released at most once
+duplicate requests create no extra holds or allocations
 ```
 
-Các phép thử liên quan thời gian cần có cách kiểm soát mốc đánh giá, đặc biệt tại biên deadline. Đồng thời vẫn cần kiểm thử tích hợp với transaction và khóa thật cho các trường hợp cạnh tranh.
+Time-related tests need controlled evaluation instants, especially at the deadline boundary. Integration tests with real transactions and locks remain essential for concurrency cases.
 
-## 12. Đối soát và vận hành
+## 12. Reconciliation and operations
 
-### So bộ đếm với sổ nghiệp vụ
+### Comparing counters against the business ledger
 
-Với mô hình của bài:
+In this lesson's model:
 
 ```text
 reserved_expected =
-    tổng quantity của allocation thuộc hold đang HELD
+    sum of allocation quantities belonging to holds in HELD state
 ```
 
-Hold đã quá deadline nhưng chưa được chuyển trạng thái vẫn nằm trong phép tính này. Có thể đo riêng lượng quá hạn cần dọn; không loại chúng khỏi sổ reserved rồi vẫn chờ worker trừ tiếp.
+Holds past their deadline not yet transitioned still belong in this calculation. You can separately measure overdue quantities awaiting cleanup; do not exclude them from the `reserved` ledger while still expecting the worker to subtract them later.
 
-`allocated` cần đối chiếu với phân bổ còn hiệu lực sau các chuyển động xuất kho, hủy và điều chỉnh. Không chỉ cộng mọi hold từng COMMITTED, vì một phần hàng có thể đã xuất hoặc được hủy hợp lệ.
+`allocated` must reconcile with active allocations after shipments, cancellations, and adjustments. Do not merely sum all holds ever `COMMITTED`, because portions may have validly shipped or been cancelled.
 
-`on_hand` cần khớp với sổ nhận, xuất, trả và điều chỉnh hàng đủ điều kiện bán.
+`on_hand` must match the ledger of sellable receipts, shipments, returns, and adjustments.
 
-Đọc các dữ liệu trong ảnh chụp nhất quán hoặc theo một mốc xử lý đã chốt. So số lượng ở hai thời điểm khác nhau giữa lúc giao dịch vẫn chạy có thể tạo chênh lệch giả.
+Read data in a consistent snapshot or at a fixed processing boundary. Comparing quantities at two different instants while transactions run can produce false discrepancies.
 
-### Các chỉ số hữu ích
+### Useful metrics
 
-| Nhóm | Ví dụ |
+| Group | Examples |
 | --- | --- |
-| Khả dụng | Số hold bị từ chối do hết hàng, lượng hàng đang giữ |
-| Hết hạn | Số HELD quá hạn, lượng hàng liên quan, độ trễ xử lý |
-| Trạng thái | Xác nhận sau hạn bị chặn, chuyển trạng thái xung đột |
-| Cạnh tranh | Thời gian chờ khóa, deadlock, lỗi serialization và retry |
-| Khôi phục | Tác vụ lỗi, backlog outbox, độ trễ quét hết hạn |
-| Toàn vẹn | Chênh lệch bộ đếm với allocation và sổ chuyển động |
-| Trải nghiệm | Tỷ lệ checkout hoàn tất, thanh toán đến sau hạn |
+| Availability | Holds rejected due to out-of-stock, total held quantity |
+| Expiration | Overdue `HELD` count, affected stock quantity, processing lag |
+| State | Blocked post-deadline confirmations, conflicting state transitions |
+| Contention | Lock wait times, deadlocks, serialization errors and retries |
+| Recovery | Failed tasks, outbox backlog, expiration scan lag |
+| Integrity | Counter drift against allocations and movement ledger |
+| Experience | Checkout completion rate, late payment arrivals |
 
-Một sự tăng của hold hết hạn có thể do checkout chậm, lỗi thanh toán hoặc lạm dụng giữ chỗ. Cần xem bối cảnh, không tự kết luận mọi người dùng liên quan có ác ý.
+A rise in expired holds may reflect slow checkout, payment errors, or hoarding abuse. Inspect context rather than assuming every affected user is malicious.
 
-Không dùng hold ID, order ID hoặc subject ID làm nhãn metric có độ đa dạng lớn. Lưu thông tin chi tiết trong nguồn tra cứu được phân quyền.
+Do not use hold IDs, order IDs, or subject IDs as high-cardinality metric labels. Store details in access-controlled lookup sources.
 
-### Xử lý backlog không bằng cách sửa số lượng tùy tiện
+### Handling backlogs without arbitrary quantity edits
 
-Khi worker chậm:
+When workers lag:
 
-1. Kiểm tra tiến trình, hàng đợi, truy vấn ứng viên và khóa đang giữ lâu.
-2. Xác minh API xác nhận vẫn kiểm tra deadline đúng.
-3. Khôi phục hoặc tăng năng lực xử lý trong giới hạn của cơ sở dữ liệu.
-4. Retry tác vụ theo cùng cơ chế chuyển trạng thái.
-5. Đối soát số lượng sau khôi phục.
+1. Inspect processes, queues, candidate queries, and long-held locks.
+2. Verify confirmation APIs still enforce deadlines accurately.
+3. Restore or scale processing capacity within database limits.
+4. Retry tasks via the same state-transition mechanism.
+5. Reconcile quantities after recovery.
 
-Không đặt reserved về 0 để “mở bán lại”. Một phần hàng vẫn có thể được giữ hợp lệ hoặc đang được xác nhận.
+Do not set `reserved` to 0 to "reopen sales". Some stock may still be validly held or in the middle of confirmation.
 
-Không tự gia hạn mọi hold để làm giảm số lỗi thanh toán mà chưa đánh giá tác động tới tài nguyên. Thay TTL là thay chính sách, cần có quyền, lịch sử và cách xử lý các hold hiện hữu.
+Do not blindly extend all holds to reduce payment errors without assessing resource impact. Changing TTL is a policy change requiring authorization, history, and handling for existing holds.
 
-Nếu cần sửa dữ liệu do sai lệch thật, thao tác phải dựa trên sổ có thẩm quyền, kiểm soát ghi đồng thời và ghi nhận điều chỉnh. Một ảnh chụp cũ không đủ để sửa bộ đếm trong lúc hệ thống vẫn giao dịch.
+If data must be repaired due to real discrepancies, operations must rely on authoritative ledgers, concurrency controls, and recorded adjustments. A stale snapshot is insufficient to edit counters while the system is still transacting.
 
-## 13. Tình huống xuyên suốt với một sản phẩm cuối cùng
+## 13. End-to-end scenario with one last item
 
-Kho còn một sản phẩm:
+One product remains in the warehouse:
 
 ```text
 on_hand = 1
@@ -613,16 +613,16 @@ reserved = 0
 allocated = 0
 ```
 
-1. Khách A giữ một sản phẩm tới 10:05. Reserved thành 1, available thành 0.
-2. Đến 10:05, quyền xác nhận của A kết thúc. Worker chưa chạy nên reserved vẫn là 1.
-3. Khách B thử giữ hàng và tạm thời bị từ chối. Hệ thống chưa có quyền cấp lại cùng sản phẩm khi sổ giữ chưa được giải quyết.
-4. Worker khóa hold A, chuyển HELD thành EXPIRED và giảm reserved về 0 trong một transaction.
-5. B giữ thành công; reserved trở lại 1.
-6. Thông báo thanh toán của A đến muộn. Nó không thể xác nhận hold đã EXPIRED hoặc chiếm hàng của B.
-7. B xác nhận đúng hạn: reserved về 0, allocated thành 1; on_hand vẫn bằng 1.
-8. Khi xuất hàng cho B, on_hand và allocated cùng về 0.
-9. Tác vụ hết hạn cũ của A đến lại không thay đổi số lượng nào.
+1. Customer A holds one item until 10:05. `reserved` becomes 1, `available` becomes 0.
+2. At 10:05, A's confirmation right ends. The worker has not run yet, so `reserved` remains 1.
+3. Customer B tries to hold stock and is temporarily rejected. The system has no right to re-allocate the same item before the hold ledger is resolved.
+4. The worker locks A's hold, transitions `HELD` to `EXPIRED`, and decrements `reserved` to 0 in one transaction.
+5. B holds successfully; `reserved` returns to 1.
+6. A's payment notice arrives late. It cannot confirm the `EXPIRED` hold or claim B's stock.
+7. B confirms on time: `reserved` drops to 0, `allocated` becomes 1; `on_hand` remains 1.
+8. When shipping to B, both `on_hand` and `allocated` drop to 0.
+9. A's stale expiration task arriving again mutates no quantities.
 
-Trong khoảng worker chậm, hệ thống có thể bỏ lỡ cơ hội bán tạm thời. Đây là vấn đề khả dụng có thể cải thiện bằng vận hành và thiết kế lịch xử lý; giải pháp không phải cấp lại hàng mà chưa bảo vệ việc giải phóng.
+During worker lag, the system may temporarily miss a sale opportunity. This is an availability issue improvable through operations and scheduling design; the solution is never to re-allocate stock before securing the release.
 
-Hết hạn giữ hàng an toàn cần một deadline có thẩm quyền, một chuyển trạng thái được bảo vệ và một hiệu ứng trả tài nguyên đúng một lần. Khi ba phần này gắn với quyền đối tượng, transaction và idempotency, việc đổi thứ tự request hoặc chạy lại tác vụ không thể tự tạo thêm tồn kho.
+Safe inventory hold expiration requires an authoritative deadline, a protected state transition, and a once-only resource-return effect. When these three parts tie into object permissions, transactions, and idempotency, request reordering or task retries cannot conjure extra inventory.

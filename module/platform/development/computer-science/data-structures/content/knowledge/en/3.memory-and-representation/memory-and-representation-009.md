@@ -1,47 +1,47 @@
-# Sao chép nông, sao chép sâu và phần tử có trạng thái khả biến
+# Shallow Copy, Deep Copy, and Elements with Mutable State
 
-## 1. Vì sao sao chép cấu trúc dữ liệu chưa chắc đã tách biệt dữ liệu?
+## 1. Why Might Copying a Data Structure Not Isolate Its Data?
 
-Trong chương **Bộ nhớ và biểu diễn**, một câu hỏi quan trọng là: sau khi “sao chép” mảng, danh sách, bảng băm, cây hoặc đồ thị, việc sửa phần tử ở bản sao có làm thay đổi bản gốc hay không?
+In the **Memory and Representation** chapter, an important question is: after “copying” an array, list, hash table, tree, or graph, does mutating an element in the copy modify the original?
 
-Câu trả lời phụ thuộc vào **cách các đối tượng được lưu và tham chiếu**:
+The answer depends on **how objects are stored and referenced**:
 
-- Một container có thể chứa **giá trị trực tiếp** hoặc **tham chiếu đến đối tượng** ở nơi khác.
-- Hai container khác nhau có thể cùng trỏ đến **một đối tượng khả biến** (*mutable object*).
-- Sao chép nông (*shallow copy*) thường tạo container mới nhưng giữ các tham chiếu tới phần tử cũ.
-- Sao chép sâu (*deep copy*) cố gắng sao chép đệ quy các đối tượng được tham chiếu theo quy tắc của ngôn ngữ và từng kiểu dữ liệu; nó không có nghĩa mọi tài nguyên hay mọi đối tượng đều được nhân đôi.
+- A container can hold **direct values** or **references to objects** elsewhere.
+- Two different containers can point to **a single mutable object**.
+- Shallow copy (*shallow copy*) typically creates a new container while keeping references to the old elements.
+- Deep copy (*deep copy*) attempts to recursively copy referenced objects according to the rules of the language and each data type; it does not mean every resource or every object is duplicated.
 
-Nếu nhầm lẫn các khái niệm này, một thay đổi nhỏ có thể làm hỏng dữ liệu của phần chương trình khác. Trong module **COMPUTER_SCIENCE_DATA_STRUCTURES**, điều đó ảnh hưởng trực tiếp đến **bất biến**, độ đúng của thao tác và chi phí thời gian/bộ nhớ khi lựa chọn mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị.
+If these concepts are confused, a small change can corrupt data used by another part of the program. In the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, this directly affects **invariants**, operation correctness, and time/space costs when choosing among arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs.
 
-**Mục tiêu bài học:** giải thích được khác biệt giữa gán tham chiếu, sao chép nông và sao chép sâu; dự đoán được phần nào thay đổi khi phần tử có trạng thái khả biến; chọn chiến lược sao chép phù hợp với yêu cầu nhất quán dữ liệu và chi phí.
+**Lesson objective:** explain the difference among reference assignment, shallow copy, and deep copy; predict which parts change when elements have mutable state; choose a copying strategy fitting data consistency requirements and costs.
 
-## 2. Nền tảng: đối tượng, tham chiếu, danh tính và khả biến
+## 2. Foundations: Objects, References, Identity, and Mutability
 
-### 2.1. Gán biến chưa phải sao chép đối tượng
+### 2.1. Variable Assignment Is Not Object Copying
 
-Xét ví dụ Python, nơi `list` là container khả biến:
+Consider a Python example, where `list` is a mutable container:
 
 ```python
 original = [{"name": "An", "skills": ["array"]}]
 alias = original
 
-print(alias is original)             # True: cùng một list
+print(alias is original)             # True: the same list
 alias.append({"name": "Bình", "skills": []})
 print(len(original))                 # 2
 ```
 
-`alias = original` chỉ gán thêm **một tên cho cùng đối tượng**. Python không tự tạo list mới chỉ vì có biến mới.
+`alias = original` only binds **another name to the same object**. Python does not automatically create a new list merely because a new variable exists.
 
-Để phân tích chính xác, phân biệt:
+To analyze accurately, distinguish:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Danh tính (*identity*) | Hai tham chiếu có trỏ tới cùng đối tượng không? | `a is b` |
-| Giá trị tương đương | Nội dung có được coi là bằng nhau không? | `a == b` |
-| Khả biến (*mutability*) | Trạng thái bên trong đối tượng có thể thay đổi sau khi tạo không? | `list.append`, `dict.update` |
-| Tham chiếu chia sẻ (*aliasing*) | Nhiều đường truy cập cùng dẫn đến một đối tượng | `rows[0] is backup[0]` |
+| Identity | Do two references point to the exact same object? | `a is b` |
+| Value equality | Are the contents considered equal? | `a == b` |
+| Mutability | Can the internal state of an object change after creation? | `list.append`, `dict.update` |
+| Aliasing | Multiple access paths leading to the same object | `rows[0] is backup[0]` |
 
-Hai list có thể **bằng nhau theo giá trị** nhưng **khác danh tính**:
+Two lists can be **equal in value** yet **different in identity**:
 
 ```python
 a = [1, 2]
@@ -50,26 +50,26 @@ print(a == b)   # True
 print(a is b)   # False
 ```
 
-### 2.2. Khả biến nằm ở từng đối tượng, không chỉ ở container ngoài cùng
+### 2.2. Mutability Lives in Each Object, Not Only in the Outermost Container
 
-- Thường **khả biến** trong Python: `list`, `dict`, `set` và các instance lớp có trường có thể sửa.
-- Thường **bất biến**: `int`, `float`, `str`, `bytes`, `tuple` (bản thân tuple không cho thay các vị trí).
-- **Bất biến của container không đồng nghĩa mọi đối tượng bên trong bất biến**. Một tuple vẫn có thể giữ tham chiếu tới list khả biến.
+- Typically **mutable** in Python: `list`, `dict`, `set`, and class instances with modifiable fields.
+- Typically **immutable**: `int`, `float`, `str`, `bytes`, `tuple` (the tuple itself forbids replacing its slots).
+- **Container immutability does not imply every inner object is immutable.** A tuple can still hold a reference to a mutable list.
 
 ```python
 record = ("A", ["new"])
-# record[1] = ["done"]       # TypeError: không gán được vị trí tuple
-record[1].append("done")     # Hợp lệ: đang thay đổi list bên trong
+# record[1] = ["done"]       # TypeError: cannot assign to tuple slot
+record[1].append("done")     # Valid: mutating the inner list
 print(record)                # ('A', ['new', 'done'])
 ```
 
-Vì vậy, khi đặt câu hỏi “bản sao có độc lập không?”, phải làm rõ **độc lập đến độ sâu nào** và **đối tượng nào còn khả biến**.
+Therefore, when asking “is the copy independent?”, clarify **independent to what depth** and **which objects remain mutable**.
 
-## 3. Sao chép nông: tạo lớp vỏ mới, giữ liên kết bên trong
+## 3. Shallow Copy: Creating a New Shell, Keeping Inner Links
 
-Trong Python, các cách sao chép nông thông dụng gồm `items.copy()`, `list(items)`, `items[:]` đối với list; `mapping.copy()` đối với dict; và `copy.copy(obj)` đối với nhiều kiểu dữ liệu.
+In Python, common shallow copy mechanisms include `items.copy()`, `list(items)`, and `items[:]` for lists; `mapping.copy()` for dicts; and `copy.copy(obj)` for many data types.
 
-Xét list chứa dict, dict lại chứa một list:
+Consider a list containing dicts, where each dict contains a list:
 
 ```python
 original = [
@@ -78,50 +78,50 @@ original = [
 ]
 shallow = original.copy()
 
-print(shallow is original)          # False: hai list khác nhau
-print(shallow[0] is original[0])    # True: cùng dict phần tử
+print(shallow is original)          # False: two different lists
+print(shallow[0] is original[0])    # True: same element dict
 print(shallow[0]["tags"] is original[0]["tags"])  # True
 
 shallow.append({"id": 3, "tags": []})
-print(len(original))               # 2: thay đổi cấu trúc list mới
+print(len(original))               # 2: outer list structure modified in new copy
 
 shallow[0]["tags"].append("hash")
-print(original[0]["tags"])         # ['core', 'hash']: list lồng nhau được chia sẻ
+print(original[0]["tags"])         # ['core', 'hash']: nested list is shared
 ```
 
-Sơ đồ tham chiếu:
+Reference diagram:
 
 ```text
  original ───► List A ───┬──► Dict X ──► tags: List T
-                        └──► Dict Y
+                         └──► Dict Y
 
  shallow  ───► List B ───┬──► Dict X ──► tags: List T
-                        └──► Dict Y
+                         └──► Dict Y
 
- List A và List B khác nhau.
- Dict X, Dict Y và các phần tử con vẫn dùng chung.
+ List A and List B are different.
+ Dict X, Dict Y, and child elements remain shared.
 ```
 
-Phân biệt hai hành động thường bị nhầm:
+Distinguish two easily confused actions:
 
 ```python
 source = [[10], [20]]
 copied = source.copy()
 
-copied[0] = [999]                  # Thay tham chiếu ở list 'copied'
-print(source[0])                  # [10]: list gốc không bị thay phần tử
+copied[0] = [999]                  # Replaces reference in 'copied' list
+print(source[0])                  # [10]: original list element is not replaced
 
-copied[1].append(30)              # Sửa list con được chia sẻ
+copied[1].append(30)              # Mutates the shared child list
 print(source[1])                  # [20, 30]
 ```
 
-Khi **gán lại vị trí** (`copied[0] = ...`), ta sửa cấu trúc list bên ngoài của bản sao. Khi **gọi phương thức làm thay đổi phần tử chung** (`copied[1].append(...)`), cả hai đường tham chiếu đều nhìn thấy trạng thái mới.
+When **reassigning a slot** (`copied[0] = ...`), we modify the outer list structure of the copy. When **calling a mutating method on a shared element** (`copied[1].append(...)`), both reference paths see the new state.
 
-### Sao chép nông của dict, stack và queue
+### Shallow Copy of Dicts, Stacks, and Queues
 
-Với `dict.copy()`, dict ngoài cùng được tạo mới nhưng **khóa và giá trị vẫn được tham chiếu**. Ví dụ `settings.copy()` không đủ để tách các list, dict lồng nhau.
+With `dict.copy()`, the outermost dict is newly created, yet **keys and values remain referenced**. For instance, `settings.copy()` is insufficient to isolate nested lists and dicts.
 
-Stack hoặc queue thường được cài bằng list, `deque` hay danh sách liên kết. Sao chép **container** chỉ tách lịch sử thêm/lấy phần tử khỏi hai container; không bảo đảm các **tác vụ** hay **nút dữ liệu** khả biến bên trong độc lập.
+Stacks or queues are often implemented with lists, `deque`, or linked lists. Copying the **container** only separates the push/pop history of the two containers; it does not guarantee that mutable **tasks** or **data nodes** inside are independent.
 
 ```python
 from collections import deque
@@ -131,13 +131,13 @@ queue_a = deque([task])
 queue_b = queue_a.copy()
 
 queue_b.popleft()["status"] = "done"
-print(queue_a[0]["status"])        # done: cùng dict 'task'
-print(len(queue_b), len(queue_a))  # 0 1: hai deque khác nhau
+print(queue_a[0]["status"])        # done: same 'task' dict
+print(len(queue_b), len(queue_a))  # 0 1: two distinct deques
 ```
 
-## 4. Sao chép sâu: nhân bản đồ thị đối tượng được tham chiếu
+## 4. Deep Copy: Cloning the Referenced Object Graph
 
-Trong Python, `copy.deepcopy(obj)` duyệt và sao chép các đối tượng con khi quy tắc sao chép của chúng cho phép. Với dữ liệu lồng nhau thường gặp như list và dict, kết quả giúp các đối tượng khả biến được sao chép **tách khỏi bản gốc**.
+In Python, `copy.deepcopy(obj)` traverses and copies child objects where their copy rules permit. For common nested data like lists and dicts, the result keeps copied mutable objects **isolated from the original**.
 
 ```python
 import copy
@@ -157,57 +157,57 @@ print(deep[0]["tags"])              # ['core', 'hash']
 print(original[0]["tags"])          # ['core']
 ```
 
-Tuy nhiên, **deep copy không nhất thiết tạo đối tượng mới cho mọi thứ**. Với đối tượng bất biến như số và chuỗi, giữ lại đối tượng gốc có thể là hoàn toàn hợp lý. Với đối tượng tự định nghĩa, hành vi phụ thuộc vào `__copy__`, `__deepcopy__` và cách các trường được quản lý.
+However, **deep copy does not necessarily create new objects for everything**. For immutable objects like numbers and strings, retaining the original object can be completely valid. For custom-defined objects, behavior depends on `__copy__`, `__deepcopy__`, and how fields are managed.
 
-### 4.1. Nhiều tham chiếu chung có còn chung ở bản sao?
+### 4.1. Do Multiple Shared References Stay Shared in the Copy?
 
-Một phần tử có thể xuất hiện ở nhiều nhánh của đồ thị đối tượng. `deepcopy` của Python dùng một bảng ghi nhớ (*memo*) để xử lý những đối tượng đã sao chép: các nhánh cùng trỏ tới đối tượng cũ thường cùng trỏ tới **một bản sao tương ứng**, thay vì tạo các bản sao không liên quan.
+An element can appear across multiple branches of an object graph. Python's `deepcopy` uses a memo table (*memo*) to track already-copied objects: branches pointing to the same original object typically point to **one corresponding copy**, instead of creating unrelated duplicates.
 
 ```python
 import copy
 
 shared = {"visits": 0}
-source = [shared, shared]            # Hai vị trí chung một dict
+source = [shared, shared]            # Two slots share one dict
 cloned = copy.deepcopy(source)
 
-print(cloned[0] is cloned[1])       # True: chia sẻ trong bản sao được bảo toàn
-print(cloned[0] is shared)          # False: tách khỏi đối tượng gốc
+print(cloned[0] is cloned[1])       # True: sharing inside copy is preserved
+print(cloned[0] is shared)          # False: isolated from original object
 
 cloned[0]["visits"] += 1
 print(cloned[1]["visits"])         # 1
 print(shared["visits"])            # 0
 ```
 
-**Ý nghĩa:** mục tiêu là giữ quan hệ tham chiếu bên trong cấu trúc đã nhân bản, đồng thời tách các đối tượng khả biến thông thường khỏi nguồn; không phải “mỗi lần gặp tham chiếu là tạo một đối tượng mới”.
+**Meaning:** the goal is preserving internal reference relationships within the cloned structure while isolating ordinary mutable objects from the source—not “creating a brand-new object every time a reference is encountered.”
 
-### 4.2. Đồ thị đối tượng có chu trình
+### 4.2. Object Graphs with Cycles
 
-Không phải mọi cấu trúc lồng nhau đều là cây. Danh sách liên kết vòng, đồ thị có cạnh quay lại hoặc quan hệ cha–con có thể tạo **chu trình tham chiếu**.
+Not all nested structures are trees. Circular linked lists, graphs with back-edges, or parent–child relationships can form **reference cycles**.
 
 ```python
 import copy
 
 cyclic = []
-cyclic.append(cyclic)                # Phần tử 0 trỏ lại chính list
+cyclic.append(cyclic)                # Element 0 points back to the list itself
 cloned = copy.deepcopy(cyclic)
 
 print(cloned is cyclic)              # False
-print(cloned[0] is cloned)           # True: chu trình trong bản sao được giữ
+print(cloned[0] is cloned)           # True: cycle in the copy is preserved
 ```
 
-Thuật toán sao chép sâu tự viết bằng đệ quy **không có bảng ghi nhớ** có nguy cơ lặp vô hạn khi gặp chu trình, và có thể nhân bản sai các đối tượng dùng chung. Bản cài thông thường của `copy.deepcopy` đã xử lý các trường hợp này cho những container được hỗ trợ; đồ thị phức tạp hoặc lớp tùy biến vẫn cần kiểm thử theo kiểu đối tượng thực tế.
+A custom recursive deep copy **without a memo table** risks infinite loops on cycles and may erroneously duplicate shared objects. Standard `copy.deepcopy` implementations handle these cases for supported containers; complex graphs or custom classes still require testing against actual object types.
 
-### 4.3. Những thứ không thể mặc nhiên sao chép sâu
+### 4.3. Things That Cannot Be Deep-Copied Automatically
 
-Không thể suy ra rằng nhân bản một đối tượng ứng dụng sẽ nhân bản đúng mọi tài nguyên bên ngoài nó quản lý. File đang mở, socket, lock, kết nối cơ sở dữ liệu, luồng thực thi hoặc bộ nhớ do thư viện native quản lý có thể **không sao chép được**, cần quy tắc riêng hoặc phải tiếp tục dùng chung. Trong Python, một số loại đối tượng sẽ phát sinh ngoại lệ khi gọi `deepcopy`.
+One cannot assume cloning an application object properly clones every external resource it manages. Open files, sockets, locks, database connections, execution threads, or memory managed by native libraries may be **uncopyable**, require special rules, or need to remain shared. In Python, certain object types raise an exception on `deepcopy`.
 
-Nếu đối tượng có bất biến nghiệp vụ hoặc tài nguyên riêng, hãy thiết kế hàm tạo bản sao có chủ đích, ví dụ sao chép trường dữ liệu nhưng tạo kết nối mới hoặc không mang kết nối sang bản sao. Đừng coi `deepcopy` là cơ chế sao lưu hệ thống hay một giao dịch đảm bảo nhất quán.
+If an object has domain invariants or dedicated resources, design a purposeful copy function—for example, copying data fields while opening a new connection or omitting the connection from the copy. Do not treat `deepcopy` as a system backup mechanism or a consistency-guaranteeing transaction.
 
-## 5. Phần tử có trạng thái khả biến trong cấu trúc dữ liệu
+## 5. Elements with Mutable State in Data Structures
 
-Một **phần tử khả biến** là phần tử mà trạng thái có thể thay đổi sau khi được đưa vào cấu trúc. Ví dụ: đối tượng người dùng có `score`, công việc có `status`, nút đồ thị có danh sách cạnh, hoặc khóa có các thuộc tính nội bộ.
+A **mutable element** is an element whose state can change after being inserted into a structure. Examples: a user object with `score`, a job with `status`, a graph node with an adjacency list, or a key with internal attributes.
 
-Hãy xem điều gì xảy ra khi cùng một tác vụ được lưu trong mảng và queue:
+Observe what happens when the same task is stored in an array and a queue:
 
 ```python
 from collections import deque
@@ -218,7 +218,7 @@ class Task:
     title: str
     status: str = "pending"
 
-task = Task("Xây bảng băm")
+task = Task("Build hash table")
 array = [task]
 queue = deque([task])
 
@@ -227,25 +227,25 @@ print(queue[0].status)              # done
 print(array[0] is queue[0])         # True
 ```
 
-Việc một container có danh sách riêng **không quyết định** sự độc lập của phần tử. Nếu muốn snapshot độc lập tại thời điểm tạo, có thể sao chép từng tác vụ theo quy tắc mong muốn hoặc dùng `copy.deepcopy` khi kiểu dữ liệu phù hợp. Nếu mục tiêu là để mọi màn hình nhìn thấy trạng thái hiện tại của cùng tác vụ, **chia sẻ tham chiếu lại là hành vi đúng**.
+Whether a container has its own separate list **does not determine** element independence. To capture an independent snapshot at creation time, copy each task per desired rules or use `copy.deepcopy` when data types allow. If the goal is letting every screen see the current state of the same task, **sharing references is actually the right behavior**.
 
-### 5.1. Không phải mọi thay đổi đều vô hại: bất biến cấu trúc
+### 5.1. Not All Mutations Are Harmless: Structural Invariants
 
-Mỗi cấu trúc dữ liệu duy trì các **bất biến** mà thao tác bên ngoài không được phá vỡ.
+Every data structure maintains **invariants** that external operations must not break.
 
-| Cấu trúc | Phần tử khả biến có thể gây vấn đề gì? | Nguyên tắc bảo vệ |
+| Structure | What Problem Can Mutable Elements Cause? | Protection Principle |
 | --- | --- | --- |
-| Mảng, danh sách liên kết | Hai nơi cùng tham chiếu một bản ghi nên sửa một nơi ảnh hưởng nơi khác | Nêu rõ quy tắc sở hữu và chia sẻ |
-| Stack, queue | Một công việc có thể thay đổi trạng thái sau khi enqueue/push | Phân biệt lưu tham chiếu tới tác vụ sống với lưu snapshot |
-| Bảng băm | Thay đổi thuộc tính chi phối giá trị hash/equality của khóa có thể làm hỏng tra cứu | Dùng khóa có hash ổn định suốt thời gian nằm trong bảng |
-| Cây tìm kiếm | Sửa khóa dùng để so sánh có thể phá vỡ thứ tự cây | Xóa và chèn lại theo khóa mới, hoặc cố định khóa |
-| Heap | Sửa độ ưu tiên ngay trong phần tử có thể phá bất biến heap | Cập nhật bằng thao tác phù hợp và tái lập bất biến |
-| Đồ thị | Các danh sách kề dùng chung ngoài ý muốn làm xuất hiện cạnh ở nhiều đỉnh | Tạo danh sách kề độc lập và kiểm soát cập nhật cạnh |
+| Array, linked list | Two places reference one record so editing one affects the other | State ownership and sharing rules explicitly |
+| Stack, queue | A job can change state after enqueue/push | Distinguish storing a reference to a live task vs. storing a snapshot |
+| Hash table | Mutating attributes governing key hash/equality can break lookups | Use keys with stable hashes throughout their stay in the table |
+| Search tree | Mutating comparison keys can break tree order | Delete and re-insert under the new key, or keep keys immutable |
+| Heap | Mutating priority directly inside an element can break the heap invariant | Update via a proper operation and restore the invariant |
+| Graph | Unintentionally shared adjacency lists make edges appear on multiple vertices | Create independent adjacency lists and control edge updates |
 
-**Bảng băm.** Nhiều cách cài đặt dùng `hash(key)` để chọn vị trí lưu và dùng equality để so sánh. Một khóa không phù hợp khi giá trị hash thay đổi sau lúc chèn. Trong Python, `list` và `dict` không thể làm khóa `dict` thông thường vì không hashable; một lớp tự định nghĩa có hash dựa trên trường khả biến vẫn có thể tạo lỗi logic.
+**Hash tables.** Many implementations use `hash(key)` to select a bucket and equality to compare. A key becomes invalid if its hash value changes after insertion. In Python, `list` and `dict` cannot serve as standard `dict` keys because they are unhashable; a custom class hashing on mutable fields can still introduce logic bugs.
 
 ```python
-# Mẫu an toàn: dùng khóa bất biến, sửa dữ liệu ở VALUE.
+# Safe pattern: use immutable keys, mutate data in the VALUE.
 students = {
     ("CS", 101): {"name": "An", "score": 7},
 }
@@ -253,44 +253,44 @@ students[("CS", 101)]["score"] = 9
 print(students[("CS", 101)]["score"])     # 9
 ```
 
-**Heap.** Giả sử một heap nhỏ nhất chứa phần tử là list `[priority, label]`. Sửa `priority` trực tiếp không tự chạy các bước nâng/hạ phần tử:
+**Heaps.** Suppose a min-heap holds elements as lists `[priority, label]`. Mutating `priority` directly does not run sift-up/sift-down steps:
 
 ```python
 import heapq
 
 jobs = [[1, "A"], [5, "B"]]
 heapq.heapify(jobs)
-jobs[1][0] = 0                       # Đổi độ ưu tiên của phần tử đang ở dưới
+jobs[1][0] = 0                       # Changes priority of an element lower down
 
-print(jobs[0])                      # [1, 'A']: gốc không còn nhỏ nhất
-heapq.heapify(jobs)                 # Xây lại heap khi cần
+print(jobs[0])                      # [1, 'A']: root is no longer the minimum
+heapq.heapify(jobs)                 # Rebuilds heap when needed
 print(heapq.heappop(jobs))          # [0, 'B']
 ```
 
-Trong ứng dụng cần đổi ưu tiên thường xuyên, có thể thiết kế bảng ánh xạ khóa–vị trí cùng thao tác cập nhật đúng, hoặc dùng chiến lược **thêm bản ghi ưu tiên mới, bỏ qua bản ghi cũ khi lấy** (*lazy deletion*). Không được sửa phần tử rồi giả định heap đã tự cân bằng.
+In applications needing frequent priority updates, design a key-to-position index map alongside proper update operations, or use a **push new priority entry, skip stale entry on pop** strategy (*lazy deletion*). Never mutate an element and assume the heap rebalanced itself.
 
-**Cây tìm kiếm.** Nếu nút được đặt ở nhánh trái vì khóa nhỏ hơn cha, sau đó thuộc tính khóa tăng lên thành lớn hơn cha, cây không tự chuyển nút sang nhánh phải. Sao chép nông cây cũng có thể giữ nút dùng chung nếu phương thức clone chỉ tạo phần gốc mà giữ tham chiếu đến con: thao tác sửa khóa một nơi sẽ tác động đến cả hai.
+**Search trees.** If a node was placed in the left branch because its key was smaller than its parent, and later its key attribute increases past the parent, the tree does not automatically move the node to the right branch. Shallow-copying a tree can also leave nodes shared if clone only allocates the root while retaining references to children: mutating a key in one place affects both.
 
-## 6. Một lỗi phổ biến khi biểu diễn đồ thị và ma trận
+## 6. A Common Bug When Representing Graphs and Matrices
 
-Trong Python, phép nhân list **lặp lại tham chiếu**, không nhân bản đệ quy các phần tử:
+In Python, list multiplication **repeats references**, rather than recursively cloning elements:
 
 ```python
-# Sai nếu cần một danh sách hàng xóm riêng cho mỗi đỉnh.
+# Wrong if each vertex needs its own neighbor list.
 adj = [[]] * 3
 adj[0].append(2)
 print(adj)                          # [[2], [2], [2]]
 print(adj[0] is adj[1])             # True
 
-# Đúng: tạo ba list độc lập.
+# Correct: create three independent lists.
 adj = [[] for _ in range(3)]
 adj[0].append(2)
 print(adj)                          # [[2], [], []]
 ```
 
-Tương tự, tạo ma trận bằng `[[0] * cols] * rows` khiến các hàng dùng chung một list. Sửa `matrix[0][0]` có thể thay cả cột ở mọi hàng. Hãy viết `[[0 for _ in range(cols)] for _ in range(rows)]` hoặc dạng comprehension tương đương.
+Similarly, building a matrix with `[[0] * cols] * rows` causes all rows to share one list. Modifying `matrix[0][0]` alters the whole column across every row. Write `[[0 for _ in range(cols)] for _ in range(rows)]` or an equivalent comprehension.
 
-Sao chép nông một danh sách kề cũng có rủi ro tương tự:
+Shallow-copying an adjacency list carries a similar risk:
 
 ```python
 import copy
@@ -300,56 +300,56 @@ shallow_graph = graph.copy()
 deep_graph = copy.deepcopy(graph)
 
 shallow_graph["A"].append("C")
-print(graph["A"])                  # ['B', 'C']: list kề chung
+print(graph["A"])                  # ['B', 'C']: shared adjacency list
 
 deep_graph["B"].append("D")
-print(graph["B"])                  # ['A']: bản sao sâu tách list kề
+print(graph["B"])                  # ['A']: deep copy separates adjacency lists
 ```
 
-Với đồ thị thực sự được biểu diễn bằng các **đối tượng đỉnh có liên kết**, thao tác sao chép sâu cần bảo toàn cả chu trình và quan hệ một đỉnh được nhiều cạnh tham chiếu. Bảng `memo` có vai trò quan trọng để không tạo nhiều bản sao khác nhau cho cùng một đỉnh nguồn.
+For graphs truly represented by **linked vertex objects**, deep copying must preserve both cycles and cases where one vertex is referenced by multiple edges. A `memo` table is vital to avoid creating multiple distinct copies for the same source vertex.
 
-## 7. So sánh chi phí thời gian và bộ nhớ
+## 7. Comparing Time and Memory Costs
 
-Xét một container tuần tự có `n` vị trí tham chiếu và một đồ thị đối tượng gồm `V` đối tượng, `E` liên kết có thể đi qua.
+Consider a sequential container with `n` reference slots and an object graph with `V` objects and `E` traversable links.
 
-| Chiến lược | Tính độc lập đạt được | Chi phí ước lượng | Rủi ro/giới hạn |
+| Strategy | Achieved Independence | Estimated Cost | Risks / Limitations |
 | --- | --- | --- | --- |
-| Gán tham chiếu (`b = a`) | Không tạo đối tượng mới | `O(1)` thời gian và bộ nhớ thêm cho tên/tham chiếu | Sửa container hay con chung đều ảnh hưởng hai tên |
-| Sao chép nông container tuyến tính | Container ngoài độc lập; phần tử thường dùng chung | Thường `O(n)` thời gian và bộ nhớ cho `n` tham chiếu | Thay đổi phần tử khả biến vẫn lan truyền |
-| Sao chép sâu cấu trúc lồng nhau | Có thể tách các đối tượng khả biến được sao chép | Thường tỷ lệ với số đối tượng và liên kết đã duyệt, ví dụ `O(V + E)` trong mô hình đồ thị thông thường | Tốn thời gian/RAM, có giới hạn về tài nguyên và custom class |
-| Sao chép có chọn lọc | Chỉ các nhánh được chọn là độc lập | Phụ thuộc số phần tử/nhánh thực sự sao chép | Cần quy tắc rõ nhánh nào chia sẻ, nhánh nào tách |
-| Dùng dữ liệu bất biến | Chia sẻ an toàn nếu không còn trạng thái khả biến có thể đổi qua các tham chiếu | Có thể giảm nhu cầu clone; tạo phiên bản mới vẫn có chi phí | Phải thiết kế đường cập nhật dữ liệu phù hợp |
+| Reference assignment (`b = a`) | Creates no new objects | `O(1)` time and extra memory for name/reference | Mutating container or shared children affects both names |
+| Shallow copy of linear container | Outer container independent; elements typically shared | Usually `O(n)` time and memory for `n` references | Mutable element changes still propagate |
+| Deep copy of nested structure | Can isolate copied mutable objects | Usually proportional to traversed objects and links, e.g., `O(V + E)` in typical graph models | Costs time/RAM; limited on resources and custom classes |
+| Selective copy | Only chosen branches are independent | Depends on elements/branches actually copied | Requires clear rules on which branches share vs. split |
+| Using immutable data | Safe sharing if no mutable state remains reachable via references | Can reduce cloning needs; creating new versions still has cost | Must design appropriate data-update paths |
 
-**Các giả định cần nhớ:**
+**Assumptions to remember:**
 
-- `O(n)` cho shallow copy đúng với container tuyến tính phải chép `n` vị trí. Một đối tượng chỉ có vài trường có thể được sao chép nông với công việc hằng số; với các kiểu khác, chi phí phụ thuộc quy tắc cài đặt.
-- Deep copy không có một Big-O chung áp dụng cho mọi đối tượng. Ký hiệu `O(V + E)` là ước lượng trong mô hình duyệt đồ thị đối tượng với lượng công việc hữu hạn trên từng nút/cạnh, không bao gồm chi phí nặng của logic tùy biến hoặc sao chép payload lớn.
-- Dù dùng `deepcopy`, bộ nhớ thực tế không nhất thiết **gấp đôi chính xác**: đối tượng bất biến có thể được tái dùng; object graph có thể chứa các vùng chia sẻ; allocator có overhead; và bản gốc cùng bản sao có thể cùng tồn tại tại thời điểm đỉnh RAM.
-- Sao chép không tự giúp chương trình **thread-safe**. Nếu luồng khác sửa nguồn trong khi đang sao chép, snapshot thu được có thể không phản ánh một thời điểm nhất quán nếu thiếu cơ chế đồng bộ.
+- `O(n)` for shallow copy applies to linear containers copying `n` slots. An object with only a few fields can be shallow-copied in constant work; for other types, cost depends on implementation rules.
+- Deep copy has no single universal Big-O for all objects. `O(V + E)` is an estimate in an object-graph traversal model with constant work per node/edge, excluding heavy custom logic or large payload copies.
+- Even with `deepcopy`, actual memory does not necessarily **exactly double**: immutable objects can be reused; the object graph may hold shared regions; allocators have overhead; and original plus copy coexist at peak RAM.
+- Copying does not automatically make a program **thread-safe**. If another thread mutates the source mid-copy, the resulting snapshot may not reflect a consistent point in time without synchronization.
 
-### Khi sao chép sâu làm hệ thống chậm hơn
+### When Deep Copying Slows Down the System
 
-Giả sử một dịch vụ có cây 100.000 nút, mỗi lần cập nhật một nút lại `deepcopy` toàn bộ cây. Dù mỗi cập nhật chỉ chạm một nút, công việc sao chép có thể tỷ lệ với toàn bộ cây và làm tăng bộ nhớ đỉnh. Nếu yêu cầu là lưu nhiều phiên bản của cây, các kỹ thuật **copy-on-write**, **path copying** hoặc **persistent data structure** có thể chỉ tạo mới phần thay đổi và chia sẻ những nhánh bất biến. Đổi lại, cách cài đặt, quản lý vòng đời và bảo đảm không sửa nhánh chia sẻ phức tạp hơn.
+Suppose a service holds a 100,000-node tree and `deepcopy`s the whole tree on every single-node update. Even though each update touches one node, copy work scales with the whole tree and spikes peak memory. When multiple versions of a tree must be retained, techniques like **copy-on-write**, **path copying**, or **persistent data structures** can allocate only changed parts while sharing immutable branches. In exchange, implementation, lifetime management, and ensuring shared branches are never mutated become more complex.
 
-Với ứng dụng nhỏ, `deepcopy` nhiều khi đủ dễ hiểu và đáng tin nếu các kiểu được hỗ trợ; tối ưu hóa phân chia bản sao chỉ nên được cân nhắc khi có yêu cầu cụ thể về RAM, độ trễ hoặc số lượng phiên bản.
+For small applications, `deepcopy` is often simple and reliable enough when types are supported; copy-sharing optimizations should only be considered given concrete RAM, latency, or version-count requirements.
 
-## 8. Thiết kế để kiểm soát trạng thái chia sẻ
+## 8. Designing to Control Shared State
 
-### 8.1. Nêu rõ chính sách sở hữu dữ liệu
+### 8.1. State Data Ownership Policies Explicitly
 
-Khi thiết kế API hoặc lớp container, cần trả lời:
+When designing an API or container class, answer:
 
-1. Khi **đưa phần tử vào**, container giữ nguyên tham chiếu hay tạo bản sao?
-2. Khi **lấy phần tử ra**, người gọi có được phép sửa trực tiếp đối tượng đang lưu không?
-3. Khi **sao chép container**, mong muốn một view chung dữ liệu, một snapshot độc lập hay một cấu trúc có chia sẻ bất biến?
-4. Nếu phần tử là **khóa hoặc độ ưu tiên**, ai chịu trách nhiệm duy trì hash, thứ tự và bất biến heap/cây?
-5. Có tài nguyên **không sao chép được** hoặc trạng thái liên quan đến bên ngoài như file, kết nối, lock không?
+1. When **inserting elements**, does the container keep the original reference or make a copy?
+2. When **retrieving elements**, may the caller directly mutate the stored object?
+3. When **copying the container**, is the intent a shared-data view, an independent snapshot, or a structure with immutable sharing?
+4. If an element acts as a **key or priority**, who is responsible for maintaining hashes, order, and heap/tree invariants?
+5. Are there **uncopyable resources** or external-bound state like files, connections, or locks?
 
-Không có chính sách chung phù hợp mọi bài toán. Một bộ nhớ đệm muốn tất cả người đọc nhận cùng đối tượng đang sống; một bước chạy mô phỏng muốn mỗi kịch bản có trạng thái riêng. Chính sách sao chép phải bắt nguồn từ yêu cầu đúng đắn trước khi tối ưu chi phí.
+No single policy fits every problem. A cache wants all readers to receive the same live object; a simulation runner wants each scenario to have isolated state. Copying policies must stem from correctness requirements before optimizing cost.
 
-### 8.2. Sao chép đúng phần cần thay đổi
+### 8.2. Copy Only What Needs to Change
 
-Nếu muốn đổi một thuộc tính của một phần tử trong danh sách mà giữ các phần tử khác chung tham chiếu, có thể tạo list ngoài mới rồi thay đúng phần tử:
+To change one attribute of one element in a list while keeping other elements sharing references, create a new outer list and replace just that element:
 
 ```python
 from dataclasses import dataclass, replace
@@ -360,20 +360,20 @@ class Task:
     status: str
 
 tasks = [Task("A", "pending"), Task("B", "pending")]
-updated = tasks.copy()             # Sao chép nông list ngoài
+updated = tasks.copy()             # Shallow copy of outer list
 updated[0] = replace(updated[0], status="done")
 
 print(tasks[0].status)             # pending
 print(updated[0].status)           # done
-print(tasks[1] is updated[1])      # True: phần tử B được chia sẻ
+print(tasks[1] is updated[1])      # True: element B is shared
 ```
 
-Cách này chỉ an toàn nếu quy tắc nghiệp vụ **cho phép chia sẻ phần tử B** và các trường còn lại của phần tử A không giữ tham chiếu khả biến cần tách. `dataclasses.replace` tạo instance mới theo các trường được cung cấp và những trường hiện có; nó **không phải deep copy** các trường lồng nhau.
+This is safe only if domain rules **permit sharing element B** and remaining fields of element A hold no mutable references needing isolation. `dataclasses.replace` creates a new instance from the provided fields and existing fields; it is **not a deep copy** of nested fields.
 
-### 8.3. Tránh tham số mặc định khả biến và cache vô tình chia sẻ
+### 8.3. Avoid Mutable Default Parameters and Accidentally Shared Caches
 
 ```python
-# Không nên: cùng list mặc định được giữ qua nhiều lần gọi.
+# Avoid: the same default list persists across calls.
 def add_bad(item, bucket=[]):
     bucket.append(item)
     return bucket
@@ -381,7 +381,7 @@ def add_bad(item, bucket=[]):
 print(add_bad("A"))                # ['A']
 print(add_bad("B"))                # ['A', 'B']
 
-# Nên: tạo list mới cho mỗi lần gọi nếu không được truyền vào.
+# Prefer: create a new list on each call if none is passed.
 def add_good(item, bucket=None):
     if bucket is None:
         bucket = []
@@ -392,29 +392,29 @@ print(add_good("A"))               # ['A']
 print(add_good("B"))               # ['B']
 ```
 
-Nguyên nhân của lỗi này tương tự aliasing trong cấu trúc lồng nhau: nhiều lần gọi vô tình chia sẻ một đối tượng có thể thay đổi.
+The root cause of this bug resembles aliasing in nested structures: multiple calls inadvertently share a single mutable object.
 
-## 9. Quy trình chọn cách sao chép
+## 9. Process for Choosing a Copying Approach
 
-| Yêu cầu | Hướng xử lý thường phù hợp | Cần kiểm tra |
+| Requirement | Typically Suitable Approach | What to Verify |
 | --- | --- | --- |
-| Chỉ thêm/xóa vị trí trong container riêng, phần tử có thể chia sẻ | Sao chép nông | Không có thao tác sửa trường phần tử được chia sẻ ngoài ý muốn |
-| Muốn chỉnh dữ liệu lồng nhau mà nguồn giữ nguyên | Sao chép sâu hoặc sao chép có chọn lọc | Chu trình, đối tượng chung, tài nguyên, lớp tùy biến |
-| Chia sẻ trạng thái tác vụ thực giữa queue, cache và giao diện | Giữ tham chiếu có chủ đích | Ai được phép thay đổi, đồng bộ khi truy cập đồng thời |
-| Cần nhiều phiên bản dữ liệu lớn với thay đổi nhỏ | Cấu trúc bất biến, path copying hoặc copy-on-write | Quy tắc không sửa các nhánh đang được chia sẻ |
-| Phần tử đóng vai trò khóa, độ ưu tiên hoặc giá trị sắp xếp | Giữ trường đó bất biến hoặc dùng API cập nhật cấu trúc | Hash ổn định, bất biến heap/cây đúng sau cập nhật |
+| Only add/remove slots in a separate container; elements may be shared | Shallow copy | No unintended mutations to shared element fields |
+| Modify nested data while leaving source untouched | Deep copy or selective copy | Cycles, shared objects, resources, custom classes |
+| Share live task status across queue, cache, and UI | Intentional reference sharing | Who may mutate; synchronization under concurrent access |
+| Need many versions of large data with small edits | Immutable structures, path copying, or copy-on-write | Rules against mutating shared branches |
+| Elements act as keys, priorities, or sort values | Keep those fields immutable or use structure update APIs | Stable hashes, valid heap/tree invariants after updates |
 
-Một quyết định tốt thường theo thứ tự:
+A sound decision typically follows this order:
 
-1. **Xác định mức độc lập cần có.** Chỉ container bên ngoài khác nhau hay cả đối tượng lồng nhau phải khác?
-2. **Tìm những nơi có thể thay đổi trạng thái.** Sơ đồ tham chiếu giúp phát hiện các đường truy cập cùng đến một đối tượng.
-3. **Kiểm tra bất biến cấu trúc.** Với hash, tree, heap, không được thay khóa/độ ưu tiên theo cách khiến cấu trúc mất nhất quán.
-4. **Ước lượng chi phí.** Đếm số vị trí, số đối tượng và liên kết cần sao chép; xét bộ nhớ đỉnh, độ trễ và vòng đời.
-5. **Thử nghiệm trường hợp biên.** Có phần tử trùng tham chiếu, container rỗng, đồ thị có chu trình, phần tử chứa resource và thao tác cập nhật liên tiếp.
+1. **Determine required independence.** Must only the outer container differ, or must nested objects differ too?
+2. **Locate where state can mutate.** Reference diagrams expose access paths leading to the same object.
+3. **Check structural invariants.** For hashes, trees, and heaps, never mutate keys/priorities in ways that leave the structure inconsistent.
+4. **Estimate costs.** Count slots, objects, and links to copy; check peak memory, latency, and lifetimes.
+5. **Test edge cases.** Duplicate references to the same element, empty containers, cyclic graphs, resource-holding elements, and back-to-back updates.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-**Bài 1 — Dự đoán kết quả:**
+**Exercise 1 — Predict the Output:**
 
 ```python
 import copy
@@ -430,16 +430,16 @@ print(a[0]["scores"])
 print(b is a, c is a, d[0] is a[0])
 ```
 
-Hãy giải thích từng dòng theo quan hệ tham chiếu. **Gợi ý kiểm tra:** hai phép `append` tác động lên các list con khác nhau; `b` chỉ là tên khác của `a`.
+Explain each line in terms of reference relationships. **Self-check hint:** the two `append` calls affect different sub-lists; `b` is merely another name for `a`.
 
-**Bài 2 — Đồ thị:** Cho `adj = [[]] * 4`. Sau lệnh `adj[2].append(3)`, đồ thị biểu diễn bao nhiêu danh sách kề khác nhau trong bộ nhớ? Viết lại cách tạo `adj` để mỗi đỉnh có danh sách riêng.
+**Exercise 2 — Graphs:** Given `adj = [[]] * 4`. After `adj[2].append(3)`, how many distinct adjacency lists exist in memory? Rewrite `adj` creation so each vertex has its own list.
 
-**Bài 3 — Hash và heap:** Giải thích tại sao (a) thay một thuộc tính dùng để tính hash của khóa đang nằm trong bảng băm, và (b) thay trường ưu tiên của phần tử đang nằm trong heap đều có thể làm hỏng bất biến của cấu trúc. Đề xuất một cách cập nhật đúng cho mỗi trường hợp.
+**Exercise 3 — Hashing and Heaps:** Explain why (a) mutating an attribute used to compute the hash of a key currently in a hash table, and (b) mutating the priority field of an element currently in a heap can both break structural invariants. Propose a valid update method for each case.
 
-**Bài 4 — Đồ thị có chu trình:** Tạo một list tự tham chiếu, dùng `copy.deepcopy` rồi kiểm tra rằng bản sao không phải list gốc nhưng phần tử tự tham chiếu vẫn trỏ về chính bản sao. Vì sao thuật toán clone đệ quy không có `memo` khó xử lý tình huống này?
+**Exercise 4 — Cyclic Graphs:** Create a self-referencing list, apply `copy.deepcopy`, and verify that the copy is not the original list while its self-referencing element points to the copy itself. Why do recursive clone routines without `memo` struggle here?
 
-**Bài 5 — Chọn giải pháp:** Một hệ thống có 50.000 bản ghi, mỗi bản ghi gồm ID bất biến và danh sách lịch sử khả biến. Cần tạo báo cáo rồi thêm ghi chú tạm vào lịch sử trong báo cáo mà dữ liệu nguồn không đổi. Sao chép nông toàn bộ list bản ghi có đủ không? Có phương án nào giảm số đối tượng phải sao chép so với `deepcopy` toàn bộ nếu chỉ 100 bản ghi cần chỉnh?
+**Exercise 5 — Choosing a Solution:** A system has 50,000 records, each consisting of an immutable ID and a mutable history list. It needs to generate a report and append temporary notes to histories in the report without altering source data. Is shallow-copying the entire record list sufficient? Is there an approach that copies fewer objects than `deepcopy`ing everything if only 100 records need edits?
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-**Gán tham chiếu** tạo thêm một đường truy cập đến cùng đối tượng; **sao chép nông** tạo lớp container mới nhưng thường giữ các phần tử chung; **sao chép sâu** tạo bản sao đệ quy của phần dữ liệu được hỗ trợ và thường bảo toàn quan hệ dùng chung/chu trình trong đồ thị đối tượng. Khi phần tử **khả biến**, hãy kiểm tra ai đang cùng tham chiếu tới nó, đặc biệt nếu các thuộc tính của nó quyết định thứ tự hoặc vị trí trong bảng băm, cây hay heap. Lựa chọn sao chép phải đáp ứng yêu cầu đúng đắn, rồi mới cân đối thời gian, bộ nhớ và độ phức tạp triển khai.
+**Reference assignment** creates another access path to the same object; **shallow copy** creates a new container layer while generally retaining shared elements; **deep copy** creates recursive copies of supported data and typically preserves sharing/cycles within the object graph. When elements are **mutable**, check who else references them—especially if their attributes govern ordering or placement in hash tables, trees, or heaps. Copying choices must satisfy correctness requirements first, then balance time, memory, and implementation complexity.

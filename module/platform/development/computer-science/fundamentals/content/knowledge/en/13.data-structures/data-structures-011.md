@@ -1,207 +1,207 @@
-# Chọn cấu trúc theo thao tác chủ đạo, dữ liệu và giới hạn tài nguyên
+# Choosing Structures by Dominant Operations, Data, and Resource Limits
 
-Một ứng dụng quản lý bài nộp có hàng triệu bản ghi. Nó cần kiểm tra mã bài nộp đã tồn tại chưa, nhận bài mới theo thứ tự đến, tìm một số bài có mức ưu tiên cao nhất và thỉnh thoảng xuất danh sách theo thời gian. Có nên lưu tất cả trong một mảng? Một bảng băm? Một hàng đợi? Hay một cây có thứ tự?
+A submission management app holds millions of records. It needs to check whether a submission ID already exists, receive new submissions in arrival order, find the highest-priority items, and occasionally export a chronological list. Should everything live in an array? A hash table? A queue? Or an ordered tree?
 
-Không có cấu trúc dữ liệu nào tốt nhất cho **mọi thao tác, mọi kiểu dữ liệu và mọi môi trường**. Mảng truy cập vị trí rất nhanh nhưng chèn ở đầu thường tốn công dời phần tử. Bảng băm tra cứu theo khóa hiệu quả trong trường hợp thông thường nhưng không tự sắp xếp theo khóa. Heap lấy phần tử ưu tiên nhất nhanh nhưng không phù hợp để tìm một khóa bất kỳ. Cấu trúc có thứ tự hỗ trợ truy vấn phạm vi nhưng cần thêm chi phí duy trì thứ tự.
+No data structure is best for **every operation, every data type, and every environment**. Arrays access positions rapidly, yet inserting at the front shifts elements. Hash tables look up keys efficiently in typical cases, yet do not keep keys sorted. Heaps extract the top-priority item rapidly, yet are poorly suited to finding an arbitrary key. Ordered structures support range queries, yet incur extra maintenance cost to keep order.
 
-Vì vậy, chọn cấu trúc dữ liệu là một bài toán **thiết kế theo khối lượng công việc** (*workload-driven design*): xác định thao tác nào xảy ra nhiều, dữ liệu lớn và thay đổi ra sao, giới hạn CPU/RAM/I/O là gì, rồi đánh đổi dựa trên bằng chứng.
+Hence selecting data structures is a **workload-driven design** problem: determine which operations dominate, how large and mutable the data is, what CPU/RAM/I/O limits exist, and then make evidence-based trade-offs.
 
-Bài học thuộc chương **Cấu trúc dữ liệu** của nền tảng khoa học máy tính, kết nối tư duy tính toán, thuật toán, độ phức tạp và biểu diễn thông tin với hệ điều hành, mạng, cơ sở dữ liệu và các bài toán thực tế.
+This lesson belongs to the **Data Structures** chapter of computer science fundamentals, connecting computational thinking, algorithms, complexity, and information representation with operating systems, networks, databases, and real-world problems.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Liệt kê những thao tác cần tối ưu: truy cập theo vị trí, tra khóa, duyệt, chèn/xóa, lấy phần tử ưu tiên, truy vấn phạm vi, nối dữ liệu và kiểm tra tồn tại.
-2. Phân biệt **kiểu dữ liệu trừu tượng (ADT)** với **cách hiện thực cấu trúc dữ liệu**.
-3. So sánh mảng động, danh sách liên kết, stack, queue/deque, bảng băm, cây cân bằng, heap, trie và biểu diễn đồ thị theo thời gian và bộ nhớ.
-4. Diễn giải đúng **xấu nhất, trung bình/kỳ vọng, khấu hao**, cùng các giả định đằng sau O(1) và O(log n).
-5. Chọn cấu trúc cho một workload cụ thể mà không lẫn **thứ tự chèn**, **thứ tự khóa**, **thứ tự ưu tiên** và **thứ tự thời gian**.
-6. Đánh giá nhu cầu đồng thời, tính duy nhất, thay đổi dữ liệu, chi phí xây chỉ mục và ràng buộc giới hạn tài nguyên.
-7. Thực hành với Python để kết hợp `dict`, `set`, `deque` và `heapq`, đồng thời kiểm tra tính đúng và các trường hợp biên.
+1. Enumerate the operations to optimize: positional access, key lookup, traversal, insert/delete, priority extraction, range queries, joining data, and membership checks.
+2. Distinguish **abstract data types (ADT)** from **concrete data structure implementations**.
+3. Compare dynamic arrays, linked lists, stacks, queues/deques, hash tables, balanced trees, heaps, tries, and graph representations in time and memory.
+4. Properly interpret **worst-case, average/expected, and amortized** bounds along with the assumptions behind O(1) and O(log n).
+5. Choose structures for a given workload without confusing **insertion order**, **key order**, **priority order**, and **chronological order**.
+6. Evaluate concurrency needs, uniqueness, mutability, index-maintenance costs, and resource constraints.
+7. Practice combining `dict`, `set`, `deque`, and `heapq` in Python while verifying correctness and edge cases.
 
-## 1. Đầu tiên phải hỏi: hệ thống làm thao tác gì nhiều nhất?
+## 1. First Ask: Which Operations Does the System Perform Most?
 
-Giả sử cần quản lý n bản ghi bài nộp. Một yêu cầu “lưu trữ bài nộp hiệu quả” là **chưa đủ thông tin**. Hãy mô tả khối lượng công việc:
+Suppose we must manage n submission records. Saying "store submissions efficiently" lacks **sufficient information**. Describe the workload:
 
-| Thao tác | Ví dụ | Câu hỏi khi thiết kế |
+| Operation | Example | Design question |
 | --- | --- | --- |
-| Tra cứu theo khóa | Tìm bài theo `submission_id` | Khóa có duy nhất không? Có bao nhiêu lần tra cứu? |
-| Kiểm tra tồn tại | Phát hiện mã đã nộp | Có cần trả đối tượng hay chỉ Có/Không? |
-| Thêm phần tử | Nhận bài mới liên tục | Thêm cuối hay thêm vào vị trí bất kỳ? |
-| Xóa/cập nhật | Hủy hoặc sửa trạng thái bài | Có biết sẵn khóa, chỉ số hay tham chiếu tới nút không? |
-| Duyệt tuần tự | Xuất toàn bộ bài trong lô | Có cần giữ thứ tự nào? |
-| Truy vấn phạm vi | Bài nộp trong một khoảng thời gian | Có cần thứ tự theo thời gian không? |
-| Ưu tiên | Lấy bài có điểm ưu tiên cao nhất | Có cập nhật ưu tiên thường xuyên không? |
-| Lấy phần tử cũ nhất | Xử lý theo thứ tự nhận | Cần FIFO hay ưu tiên? |
-| Nhóm/phân loại | Đếm bài theo trạng thái | Có thể tích lũy số đếm thay vì lưu danh sách? |
+| Key lookup | Find submission by `submission_id` | Is the key unique? How many lookups occur? |
+| Membership check | Detect duplicate submission ID | Return the object or just Yes/No? |
+| Insertion | Continuously ingest new submissions | Append at end or insert anywhere? |
+| Delete / update | Cancel or edit submission status | Is the key, index, or node reference already known? |
+| Sequential traversal | Export all submissions in a batch | Must any order be preserved? |
+| Range query | Submissions within a time window | Is chronological ordering needed? |
+| Priority | Fetch the highest-priority item | Do priorities change frequently? |
+| Oldest item | Process in arrival order | FIFO or priority needed? |
+| Grouping / aggregation | Count items by status | Can counts be accumulated instead of storing lists? |
 
-**Thao tác chủ đạo** là thao tác xuất hiện thường xuyên, tốn chi phí hoặc đặc biệt quan trọng với trải nghiệm người dùng. “Chủ đạo” không nhất thiết là thao tác có số lần lớn nhất: một thao tác hiếm nhưng phải hoàn thành trong 10 ms có thể chi phối thiết kế.
+The **dominant operation** is the one that occurs frequently, is costly, or critically impacts user experience. "Dominant" does not always mean highest count: a rare operation with a strict 10 ms deadline can drive the design.
 
-### 1.1. Viết workload dưới dạng có thể phân tích
+### 1.1. Writing a Workload in Analyzable Form
 
-Ví dụ giả định cho một dịch vụ:
+Hypothetical example for a service:
 
-- 70% yêu cầu: tra cứu theo mã bài nộp.
-- 20%: thêm bài mới.
-- 8%: cập nhật trạng thái theo mã.
-- 2%: liệt kê theo thời gian tạo.
-- Quy mô: tối đa vài triệu bản ghi; dữ liệu có thể tăng trong ngày.
-- Yêu cầu: kiểm tra trùng mã trước khi xử lý, không đánh mất thứ tự phục vụ khi cần FIFO.
-- Ràng buộc: bộ nhớ có giới hạn; tiến trình cần khởi động lại an toàn.
+- 70% of requests: lookup by submission ID.
+- 20%: add a new submission.
+- 8%: update status by ID.
+- 2%: list by creation time.
+- Scale: up to a few million records; data can grow throughout the day.
+- Requirements: check duplicate IDs before processing; preserve service order where FIFO is needed.
+- Constraints: bounded memory; process must restart safely.
 
-Những tỷ lệ và quy mô này chỉ là **giả định minh họa**, không phải số đo của hệ thống thật. Chúng giúp chuyển từ câu hỏi “cấu trúc nào nhanh?” sang “**nhanh cho thao tác nào, trên dữ liệu nào, với chi phí bộ nhớ bao nhiêu?**”.
+These percentages and numbers are **illustrative assumptions**, not real system measurements. They shift the question from "which structure is fast?" to "**fast for which operations, on which data, and at what memory cost?**"
 
-### 1.2. Phân biệt đặc tả chức năng với tối ưu hóa
+### 1.2. Separate Functional Specification from Optimization
 
-Trước khi đo tốc độ, phải biết kết quả **đúng** là gì:
+Before measuring speed, define what **correct** output means:
 
-- “Lấy bài đầu tiên” nghĩa là **bài đến sớm nhất**, hay **bài có ưu tiên cao nhất**?
-- Nếu hai bản ghi cùng mã, **bản đầu được giữ**, **bản cuối ghi đè**, hay **báo lỗi**?
-- Nếu hai bài có cùng ưu tiên, thứ tự phá hòa là gì?
-- Khi bản ghi bị hủy, nó có còn trong hàng chờ xử lý không?
-- Một bản ghi có thể được hai worker lấy đồng thời không?
+- Does "take the first submission" mean **earliest arrival** or **highest priority**?
+- If two records share an ID, is the **first kept**, the **last overwriting**, or an **error raised**?
+- If two items share the same priority, what is the tie-breaker?
+- When a record is cancelled, does it stay in the work queue?
+- Can two workers pick up the same record concurrently?
 
-**Cấu trúc dữ liệu chỉ giúp hiện thực các quy tắc đã chọn**; nó không tự quyết định quy tắc nghiệp vụ.
+**A data structure merely implements chosen rules**; it never decides domain rules on its own.
 
-## 2. ADT và cấu trúc hiện thực là hai mức khác nhau
+## 2. ADT and Implementation Are Two Separate Layers
 
-**Kiểu dữ liệu trừu tượng** (*abstract data type — ADT*) xác định **những phép toán và ý nghĩa của chúng**, không áp đặt cách lưu bộ nhớ.
+An **abstract data type (ADT)** defines **operations and their semantics**, without dictating memory layout.
 
-Ví dụ:
+Examples:
 
-- **Stack**: `push`, `pop`, `peek`; phần tử vào sau ra trước (**LIFO**).
-- **Queue**: `enqueue`, `dequeue`; phần tử vào trước ra trước (**FIFO**).
-- **Map**: `put(key,value)`, `get(key)`, `delete(key)`.
-- **Set**: thêm, xóa, kiểm tra một phần tử có thuộc tập hay không.
-- **Priority queue**: thêm phần tử có ưu tiên và lấy phần tử ưu tiên nhất.
+- **Stack:** `push`, `pop`, `peek`; last-in, first-out (**LIFO**).
+- **Queue:** `enqueue`, `dequeue`; first-in, first-out (**FIFO**).
+- **Map:** `put(key,value)`, `get(key)`, `delete(key)`.
+- **Set:** add, remove, check membership.
+- **Priority queue:** insert with priority and extract top-priority item.
 
-Một **queue** có thể hiện thực bằng danh sách liên kết, mảng vòng hoặc `deque`. Một **map** có thể hiện thực bằng bảng băm hoặc cây cân bằng. Chúng có **giao diện logic tương tự** nhưng đặc tính tài nguyên khác.
+A **queue** can be implemented via a linked list, circular array, or `deque`. A **map** can be implemented via a hash table or balanced tree. They share **similar logical interfaces** yet have different resource profiles.
 
-| Cần bảo đảm gì? | ADT phù hợp | Những hiện thực có thể cân nhắc |
+| Required guarantee | Suitable ADT | Candidate implementations |
 | --- | --- | --- |
-| Vào sau, lấy ra trước | Stack | Mảng động, danh sách liên kết |
-| Vào trước, lấy ra trước | Queue | Deque, mảng vòng, linked list |
-| Tra theo khóa | Map | Hash table, cây tìm kiếm cân bằng |
-| Không trùng phần tử | Set | Hash set, ordered tree set |
-| Luôn lấy ưu tiên cao nhất | Priority queue | Binary heap, cấu trúc heap khác |
+| Last in, first out | Stack | Dynamic array, linked list |
+| First in, first out | Queue | Deque, circular array, linked list |
+| Lookup by key | Map | Hash table, balanced search tree |
+| No duplicate items | Set | Hash set, ordered tree set |
+| Always extract highest priority | Priority queue | Binary heap, other heap structures |
 
-**Quy tắc chọn:** bắt đầu từ **ngữ nghĩa của ADT**, sau đó chọn **cách hiện thực** đáp ứng tần suất thao tác và giới hạn tài nguyên.
+**Selection rule:** start from **ADT semantics**, then choose an **implementation** matching operation frequencies and resource limits.
 
-## 3. Chọn thước đo và mô hình chi phí trước khi so sánh
+## 3. Pick Metrics and a Cost Model Before Comparing
 
-Ký hiệu:
+Notation:
 
-- \(n\): số phần tử đang lưu.
-- \(k\): số phần tử cần trả trong một kết quả.
-- \(V\), \(E\): số đỉnh và cạnh của đồ thị.
-- \(L\): độ dài khóa chuỗi hoặc tiền tố.
+- \(n\): number of stored items.
+- \(k\): number of items returned in a query result.
+- \(V\), \(E\): vertices and edges of a graph.
+- \(L\): length of a string key or prefix.
 
-Các độ phức tạp trong bài thường tính theo **mô hình RAM trừu tượng**, giả định thao tác trên khóa có kích thước giới hạn và phép đọc/ghi một ô nhớ có chi phí hằng số.
+Complexities in this lesson assume the **abstract RAM model**, bounded-size keys, and constant cost per memory cell read/write.
 
-### 3.1. Đừng nhầm ba loại bảo đảm
+### 3.1. Do Not Confuse Three Types of Guarantees
 
-**Trường hợp xấu nhất**: chặn cho mọi đầu vào hợp lệ thuộc phạm vi được xét.
+**Worst-case:** upper bound over all valid inputs within scope.
 
-**Trung bình hoặc kỳ vọng**: kết luận phụ thuộc phân phối dữ liệu, hàm băm hoặc giả định ngẫu nhiên; cần nói rõ.
+**Average or expected:** depends on data distribution, hash functions, or randomization assumptions; state assumptions explicitly.
 
-**Khấu hao**: phân bổ chi phí của những thao tác hiếm nhưng đắt trên một **chuỗi thao tác**. Chẳng hạn mảng động có thể phải sao chép n phần tử khi tăng dung lượng; tuy vậy `append` thường có **O(1) khấu hao** nếu chiến lược tăng sức chứa theo cấp số nhân.
+**Amortized:** distributes rare expensive operations across a **sequence of operations**. For example, a dynamic array may copy n elements when growing; yet `append` is typically **O(1) amortized** under exponential capacity growth.
 
-| Phát biểu | Cách hiểu đúng |
+| Statement | Proper understanding |
 | --- | --- |
-| Tra bảng băm O(1) trung bình/kỳ vọng | Nhanh theo mô hình băm và giả định phù hợp; không phải chặn xấu nhất cho mọi khóa |
-| Thêm cuối mảng động O(1) khấu hao | Có thể có một lần thêm đòi O(n) khi phải mở rộng vùng nhớ |
-| Tra cây cân bằng O(log n) xấu nhất | Yêu cầu cây duy trì bất biến cân bằng và chi phí so sánh khóa được tính hợp lý |
-| Tìm phần tử bất kỳ trong heap O(n) | Heap chỉ bảo đảm quan hệ cha–con theo độ ưu tiên, không sắp xếp toàn bộ phần tử |
+| Hash table lookup is O(1) average/expected | Fast under hashing models and suitable assumptions; not worst-case for all keys |
+| Dynamic array end-append is O(1) amortized | Occasional appends cost O(n) when reallocating memory |
+| Balanced tree lookup is O(log n) worst case | Requires maintaining balance invariants and reasonable key-comparison costs |
+| Finding an arbitrary item in a heap is O(n) | Heaps enforce only parent–child priority order, not global sorting |
 
-### 3.2. Thời gian không phải tài nguyên duy nhất
+### 3.2. Time Is Not the Only Resource
 
-Ngoài số phép toán, hãy xét:
+Beyond operation counts, consider:
 
-- **RAM**: dữ liệu, chỉ mục, con trỏ, đối tượng trung gian và bộ nhớ đệm.
-- **Bộ nhớ phụ**: cấu trúc bổ sung ngoài dữ liệu đầu vào/đầu ra.
-- **Độ trễ p95/p99**: có thao tác hiếm nào khiến hệ thống đứng lâu không?
-- **I/O đĩa**: số lần đọc/ghi trang lưu trữ.
-- **Mạng**: số yêu cầu, byte truyền, lượt khứ hồi.
-- **Chi phí cập nhật chỉ mục** khi dữ liệu thay đổi.
-- **Khả năng đồng thời** và tính nhất quán khi nhiều luồng/tiến trình thao tác.
+- **RAM:** data, indices, pointers, intermediate objects, and caches.
+- **Auxiliary space:** structures beyond input and output.
+- **p95/p99 latency:** do rare operations stall the system?
+- **Disk I/O:** storage page reads/writes.
+- **Network:** request counts, bytes transferred, round trips.
+- **Index maintenance cost** when data mutates.
+- **Concurrency** and consistency across threads/processes.
 
-Một thuật toán có cùng Big-O nhưng truy cập bộ nhớ liên tục có thể nhanh hơn trên CPU thật so với thuật toán phải nhảy qua nhiều vùng nhớ. **Đo thực nghiệm có kiểm soát** bổ sung cho phân tích; nó không thay thế chứng minh độ phức tạp.
+An algorithm with the same Big-O but contiguous memory access can outperform one hopping across scattered regions on real CPUs. **Controlled empirical measurement** complements analysis; it does not replace complexity proofs.
 
-## 4. Mảng và mảng động: mạnh ở truy cập vị trí, duyệt tuần tự
+## 4. Arrays and Dynamic Arrays: Strong at Positional Access and Sequential Scans
 
-**Mảng** lưu phần tử theo vị trí, thường cho phép lấy phần tử thứ i bằng chỉ số trong **O(1)** khi có địa chỉ truy cập phù hợp.
+An **array** stores elements by position, usually reading the i-th element by index in **O(1)** when address access applies.
 
-**Mảng động** bổ sung khả năng thay đổi số phần tử; khi đầy, nó cấp phát vùng lớn hơn rồi sao chép dữ liệu.
+A **dynamic array** adds length mutability; when full, it allocates a larger region and copies existing data.
 
 ~~~python
 scores = [70, 85, 90, 60]
 
-first = scores[0]      # Truy cập theo chỉ số.
-scores.append(95)      # Thêm cuối.
-scores.insert(1, 75)   # Chèn vào giữa: cần dời phần tử.
-removed = scores.pop() # Lấy phần tử cuối.
+first = scores[0]      # Indexed access.
+scores.append(95)      # Append at end.
+scores.insert(1, 75)   # Middle insert: shifts elements.
+removed = scores.pop() # Remove last element.
 ~~~
 
-Trong Python, `list` là **mảng động chứa tham chiếu** tới đối tượng, không phải linked list và không phải mảng số nguyên nguyên thủy liên tục theo kiểu C.
+In Python, `list` is a **dynamic array of references** to objects, neither a linked list nor a C-style contiguous primitive integer array.
 
-| Thao tác trên mảng động | Chi phí điển hình | Vì sao |
+| Dynamic array operation | Typical cost | Why |
 | --- | --- | --- |
-| Đọc/ghi vị trí i hợp lệ | O(1) | Truy cập trực tiếp theo chỉ số |
-| Duyệt tất cả n phần tử | O(n) | Phải xét n phần tử |
-| Thêm cuối | O(1) khấu hao | Đôi khi cần mở rộng O(n) |
-| Xóa cuối | O(1) khấu hao | Có thể có chi phí điều chỉnh dung lượng |
-| Chèn/xóa đầu hoặc giữa | O(n) xấu nhất | Dịch chuyển các tham chiếu còn lại |
-| Tìm theo giá trị chưa có chỉ mục | O(n) | Quét và so sánh |
-| Tìm nhị phân trên mảng đã sắp xếp | O(log n) phép so sánh | Mỗi bước giảm đôi miền tìm |
+| Read/write valid index i | O(1) | Direct indexed access |
+| Traverse all n elements | O(n) | Must visit n elements |
+| Append at end | O(1) amortized | Occasional O(n) resize |
+| Delete at end | O(1) amortized | Possible capacity-adjustment cost |
+| Insert/delete at front or middle | O(n) worst case | Shifts remaining references |
+| Search by value without index | O(n) | Scan and compare |
+| Binary search on sorted array | O(log n) comparisons | Halves search space each step |
 
-### 4.1. Vì sao mảng thích hợp cho duyệt?
+### 4.1. Why Do Arrays Suit Traversals?
 
-Các tham chiếu trong Python list được lưu liên tiếp, giúp phần **quét tham chiếu** có tính cục bộ bộ nhớ tốt hơn so với nhiều cấu trúc dựa trên nút rải rác. Tuy nhiên **đối tượng mà tham chiếu trỏ tới** vẫn có thể nằm ở nơi khác.
+References inside a Python list sit contiguously, giving **reference scanning** better memory locality than scattered node structures. Still, **the referenced objects themselves** may sit elsewhere in memory.
 
-Không nên nói “mọi phần tử Python list đều nằm liền nhau như các số nguyên của mảng C”. Với dữ liệu số lớn, còn có thể cân nhắc cấu trúc mảng kiểu số nguyên chuyên biệt.
+Do not say "all Python list items lie next to each other like C array integers." For huge numeric datasets, consider specialized typed numeric arrays.
 
-### 4.2. Vì sao truy cập theo chỉ số không giúp chèn nhanh?
+### 4.2. Why Does Indexed Access Not Make Insertion Fast?
 
-Để chèn vào vị trí 0 của danh sách n phần tử, những phần tử cũ thường phải dời sang phải. Chi phí O(n) vẫn tồn tại dù thao tác đọc `scores[0]` chỉ O(1).
+Inserting at index 0 of an n-element list shifts all existing elements right. The O(n) cost remains even though reading `scores[0]` is O(1).
 
-Một cấu trúc dữ liệu có thể **rất tốt cho một thao tác và kém cho thao tác khác**. Đó là lý do cần xem **toàn bộ tập thao tác**, không chỉ một chỉ số tốc độ.
+A structure can be **great for one operation and poor for another**. Evaluate the **entire operation set**, not a single speed metric.
 
-## 5. Danh sách liên kết: dễ nối nút, nhưng không tra vị trí nhanh
+## 5. Linked Lists: Easy Node Linking, Slow Positional Lookup
 
-**Danh sách liên kết** (*linked list*) gồm các nút chứa giá trị và liên kết tới nút tiếp theo, đôi khi có thêm liên kết tới nút trước.
+A **linked list** consists of nodes holding values and links to the next node, and sometimes to the previous node.
 
 ~~~mermaid
 flowchart LR
-    A["Nút A"] --> B["Nút B"]
-    B --> C["Nút C"]
+    A["Node A"] --> B["Node B"]
+    B --> C["Node C"]
     C --> D["None"]
 ~~~
 
-Đặc điểm cơ bản:
+Core traits:
 
-- Khi **đã có tham chiếu tới nút/vị trí thích hợp**, chèn hoặc xóa bằng điều chỉnh liên kết có thể O(1), với giả định cấu trúc và thông tin con trỏ cần thiết đã có.
-- Tìm một phần tử theo giá trị hoặc đi đến **vị trí i** thường O(n) vì phải lần theo các nút.
-- Mỗi nút thường cần thêm bộ nhớ cho liên kết và overhead cấp phát.
-- Truy cập có thể kém tính cục bộ cache hơn mảng.
+- When **already holding a reference to the target node/position**, inserting or deleting by updating links can be O(1), assuming required pointers are available.
+- Finding a value or walking to **index i** usually costs O(n) by following links.
+- Each node incurs extra memory for links and allocation overhead.
+- Traversal can have worse cache locality than arrays.
 
-### 5.1. Cẩn trọng với câu “linked list chèn O(1)”
+### 5.1. Caution with "Linked List Insertion Is O(1)"
 
-Nếu người dùng chỉ đưa **vị trí i** hoặc **một khóa cần tìm**, chương trình có thể phải đi qua O(n) nút **trước khi** chèn. Vì thế tổng thao tác “tìm chỗ rồi chèn” có thể O(n).
+If callers supply only **position i** or a **search key**, the program may walk O(n) nodes **before** inserting. Total "locate then insert" cost is then O(n).
 
-Trong danh sách liên kết đơn, xóa một nút thường cần biết **nút trước nó** (trừ những kỹ thuật đặc biệt có điều kiện). Danh sách liên kết đôi tốn thêm con trỏ nhưng hỗ trợ xóa nút đã biết và đi hai chiều thuận tiện hơn.
+In a singly linked list, deleting a node generally requires its **predecessor** (barring special conditional tricks). Doubly linked lists cost an extra pointer yet support deleting a known node and bidirectional traversal cleanly.
 
-**Không tự chọn linked list chỉ vì thêm/xóa nhiều**. Cần biết phần tử bị sửa được định vị bằng gì, mức sử dụng bộ nhớ và chi phí truy cập thực tế.
+**Do not pick a linked list solely because updates are frequent.** Know how target items are located, memory overhead, and actual access costs.
 
-## 6. Stack, queue và deque: thứ tự thao tác là một phần của yêu cầu
+## 6. Stack, Queue, and Deque: Operation Order Is Part of the Requirement
 
-**Stack (LIFO)**: phần tử thêm sau được lấy trước. Dùng cho hoàn tác, kiểm tra ngoặc, duyệt sâu DFS và mô phỏng lời gọi hàm.
+**Stack (LIFO):** last element added is removed first. Used for undo, bracket matching, DFS, and call-stack modeling.
 
-**Queue (FIFO)**: phần tử thêm trước được lấy trước. Dùng cho hàng chờ xử lý công việc, duyệt rộng BFS và xử lý sự kiện theo thứ tự nhận.
+**Queue (FIFO):** first element added is removed first. Used for job queues, BFS, and arrival-ordered event handling.
 
-**Deque** (*double-ended queue*): thêm/lấy hiệu quả ở **hai đầu**; tùy cách dùng có thể đóng vai trò stack hoặc queue.
+**Deque** (*double-ended queue*): efficient add/remove at **both ends**; depending on usage, serves as stack or queue.
 
-### 6.1. Stack bằng Python list
+### 6.1. Stack Using Python List
 
 ~~~python
 stack = []
@@ -211,9 +211,9 @@ assert stack.pop() == "B"
 assert stack.pop() == "A"
 ~~~
 
-Với list Python, `append` và `pop()` ở **cuối** có chi phí O(1) khấu hao trong mô hình thông thường.
+On Python lists, `append` and `pop()` at the **end** cost O(1) amortized in standard models.
 
-### 6.2. Queue bằng deque
+### 6.2. Queue Using Deque
 
 ~~~python
 from collections import deque
@@ -225,28 +225,28 @@ assert waiting.popleft() == "task-A"
 assert waiting.popleft() == "task-B"
 ~~~
 
-Với `collections.deque`, thêm/lấy ở hai đầu có chi phí O(1) theo mô hình thao tác thường dùng. Ngược lại, lấy phần tử đầu bằng `list.pop(0)` trên Python list thường O(n) vì phải dời các tham chiếu.
+With `collections.deque`, adding/removing at either end costs O(1) in standard operation models. By contrast, removing from the front via `list.pop(0)` on a Python list usually costs O(n) due to shifting references.
 
-### 6.3. Queue trong hệ thống nhiều worker
+### 6.3. Queues in Multi-Worker Systems
 
-Deque trong bộ nhớ **không tự trở thành hàng đợi công việc bền vững và an toàn phân tán**. Nếu nhiều tiến trình xử lý đồng thời, còn phải giải quyết:
+An in-memory deque **does not automatically become a durable, distributed-safe work queue**. When multiple processes handle work concurrently, resolve:
 
-- Worker nào được quyền nhận một công việc?
-- Công việc thất bại có được phát lại không?
-- Công việc đã lấy nhưng chưa hoàn tất phải xử lý thế nào?
-- Cần FIFO toàn cục hay FIFO trong từng nhóm?
-- Trạng thái hàng đợi có phải được lưu sau khi tiến trình chết không?
+- Which worker may claim a job?
+- Are failed jobs redelivered?
+- How are claimed-but-unfinished jobs recovered?
+- Is global FIFO or per-group FIFO required?
+- Must queue state survive process crashes?
 
-Các yêu cầu này có thể dẫn tới **hàng đợi đồng bộ trong một tiến trình** hoặc **message broker**, thay vì chỉ chọn một container trong RAM.
+These requirements may lead to **synchronized in-process queues** or **message brokers**, rather than a bare in-RAM container.
 
-## 7. Map và set dựa trên bảng băm: tra cứu theo khóa
+## 7. Hash-Based Maps and Sets: Lookup by Key
 
-**Bảng băm** (*hash table*) dùng một hàm băm để tổ chức các phần tử theo khóa, hỗ trợ thao tác tra cứu, thêm hoặc xóa hiệu quả trong những điều kiện thông thường.
+A **hash table** uses a hash function to organize elements by key, supporting fast lookup, insertion, and deletion under normal conditions.
 
-Trong Python:
+In Python:
 
-- `dict`: ánh xạ `key → value`.
-- `set`: tập các phần tử không trùng, hỗ trợ kiểm tra tồn tại.
+- `dict`: maps `key → value`.
+- `set`: collection of unique items supporting membership checks.
 
 ~~~python
 by_id = {
@@ -262,35 +262,35 @@ assert "S01" in seen_ids
 assert "S99" not in seen_ids
 ~~~
 
-### 7.1. Vì sao bảng băm phù hợp khi tra cứu nhiều lần?
+### 7.1. Why Do Hash Tables Excel at Repeated Lookups?
 
-Nếu có n bản ghi và cần m lần tra cứu theo mã:
+Given n records and m ID lookups:
 
-- Quét list cho mỗi lần tìm: O(mn) trường hợp xấu nhất nếu không có chỉ mục.
-- Xây một dict từ n bản ghi: O(n) kỳ vọng trong mô hình băm phù hợp; mỗi lần tra cứu O(1) kỳ vọng, tổng O(n + m) kỳ vọng.
+- Scanning a list per search: O(mn) worst case without an index.
+- Building a dict from n records: O(n) expected under suitable hashing; each lookup O(1) expected, totaling O(n + m) expected.
 
-Đổi lại, dict giữ **cấu trúc băm và tham chiếu**, nên tốn thêm RAM. Nếu chỉ có một lần tra cứu trên vài phần tử, xây chỉ mục có thể **đắt hơn** duyệt thẳng.
+In return, dicts keep **hash tables and references**, consuming extra RAM. For a single lookup across a handful of items, building an index can cost **more** than a direct scan.
 
-### 7.2. Giới hạn của lời hứa O(1)
+### 7.2. Limits of the O(1) Promise
 
-O(1) **trung bình/kỳ vọng** không phải O(1) **xấu nhất không điều kiện**:
+**Average/expected** O(1) is not **unconditional worst-case** O(1):
 
-- Nhiều khóa có thể va chạm băm.
-- Việc resize bảng có chi phí lớn ở một thời điểm.
-- Băm và so sánh khóa dạng chuỗi dài còn phụ thuộc độ dài chuỗi.
-- Khóa phải có đặc tính phù hợp với cơ chế băm; trong Python, `list` không dùng được làm khóa dict vì là đối tượng có thể thay đổi và không hashable.
+- Keys can collide in hash buckets.
+- Table resizing incurs significant occasional cost.
+- Hashing and comparing long string keys depends on string length.
+- Keys must fit hashing requirements; in Python, `list` cannot serve as a dict key because it is mutable and unhashable.
 
-Ví dụ nếu một khóa dài L ký tự, không nên bỏ qua chi phí xử lý khóa khi L tăng mạnh.
+For keys of length L characters, do not ignore key-processing cost when L grows large.
 
-### 7.3. Thứ tự chèn không phải thứ tự khóa
+### 7.3. Insertion Order Is Not Key Sort Order
 
-`dict` Python hiện đại giữ **thứ tự chèn** theo ngữ nghĩa của ngôn ngữ, nhưng **không sắp xếp tự động theo khóa**. `set` không cung cấp hợp đồng thứ tự lặp như một danh sách đã sắp.
+Modern Python `dict` keeps **insertion order** by language semantics, yet **does not sort keys automatically**. `set` offers no sorted iteration order contract.
 
-Nếu yêu cầu “trả 100 mã nhỏ nhất theo thứ tự từ điển” hoặc “liệt kê mọi mã trong khoảng A–B”, bảng băm đơn thuần không thay thế được **cấu trúc dữ liệu có thứ tự** hoặc bước sắp xếp.
+If requirements ask for "the 100 lexicographically smallest IDs" or "all IDs in range A–B," a plain hash table cannot replace an **ordered data structure** or sorting step.
 
-### 7.4. Có thể ghép dict với queue
+### 7.4. Pairing a Dict with a Queue
 
-Một bản ghi có thể vừa cần tìm theo mã, vừa cần xử lý FIFO:
+A record may need both ID lookup and FIFO processing:
 
 ~~~python
 from collections import deque
@@ -310,20 +310,20 @@ assert next_id == "S01"
 assert next_record["priority"] == 2
 ~~~
 
-**Một yêu cầu phức hợp có thể cần nhiều cấu trúc phục vụ những thao tác khác nhau.** Điều quan trọng là duy trì tính nhất quán giữa chúng.
+**A compound requirement may need multiple structures serving distinct operations.** Keeping them consistent is critical.
 
-## 8. Dữ liệu cần có thứ tự: mảng đã sắp xếp hay cây cân bằng?
+## 8. Ordered Data: Sorted Array or Balanced Tree?
 
-Giả sử ngoài tra cứu chính xác, ta cần:
+Suppose beyond exact lookup we need:
 
-- Tìm khóa gần nhất trước/sau một khóa cho trước.
-- Trả toàn bộ đơn hàng trong khoảng thời gian.
-- Duyệt theo thứ tự tăng dần.
-- Chèn và xóa thường xuyên mà vẫn giữ thứ tự.
+- Nearest key before/after a given key.
+- All orders within a time interval.
+- Ascending iteration.
+- Frequent insertions/deletions while keeping order.
 
-### 8.1. Mảng đã sắp xếp
+### 8.1. Sorted Arrays
 
-Với mảng đã sắp, **tìm nhị phân** sử dụng O(log n) phép so sánh để xác định vị trí khóa. Nhưng **chèn vào giữa** vẫn O(n) vì phải dời phần tử.
+On a sorted array, **binary search** uses O(log n) comparisons to locate a key's position. Yet **middle insertion** still costs O(n) from shifting elements.
 
 ~~~python
 from bisect import bisect_left, insort
@@ -336,46 +336,46 @@ insort(keys, 30)
 assert keys == [10, 20, 30, 40, 50]
 ~~~
 
-`bisect_left` tìm vị trí theo số phép so sánh O(log n), còn `insort` trên list có tổng chi phí O(n) do bước chèn/dời phần tử.
+`bisect_left` finds the slot in O(log n) comparisons, while `insort` on a list costs O(n) overall due to shifting.
 
-**Phù hợp khi:** nhiều lần đọc theo vị trí hoặc tìm kiếm, ít lần cập nhật, và dữ liệu đủ nhỏ để giữ trong RAM.
+**Fits when:** reads/searches dominate, updates are rare, and data fits comfortably in RAM.
 
-### 8.2. Cây tìm kiếm nhị phân cân bằng
+### 8.2. Balanced Binary Search Trees
 
-Trong cây tìm kiếm nhị phân (**BST**), khóa ở cây con trái nhỏ hơn và khóa ở cây con phải lớn hơn theo một quy tắc so sánh. Nhưng BST **không cân bằng** có thể suy biến thành một chuỗi dài n nút, làm tra cứu O(n).
+In a binary search tree (**BST**), left subtree keys are smaller and right subtree keys are larger under a comparison rule. Yet an **unbalanced** BST can degenerate into an n-node chain, making lookup O(n).
 
-Những cây như **AVL** hoặc **red–black tree** duy trì điều kiện cân bằng để chiều cao O(log n), nhờ đó tìm/chèn/xóa có thể đạt O(log n) trường hợp xấu nhất theo mô hình so sánh khóa hằng số.
+Trees like **AVL** or **red–black trees** maintain balance invariants keeping height O(log n), achieving O(log n) worst-case lookup/insert/delete under constant-cost comparisons.
 
-### 8.3. Cây có thứ tự không phải lúc nào cũng nhanh hơn dict
+### 8.3. Ordered Trees Are Not Always Faster Than Dicts
 
-| Yêu cầu | Bảng băm | Cây cân bằng |
+| Requirement | Hash table | Balanced tree |
 | --- | --- | --- |
-| Tìm đúng một khóa | O(1) kỳ vọng | O(log n) xấu nhất |
-| Thêm/xóa theo khóa | O(1) kỳ vọng | O(log n) xấu nhất |
-| Duyệt tăng dần theo khóa | Thường phải sắp xếp thêm | Duyệt theo thứ tự O(n) |
-| Truy vấn trong khoảng khóa | Không hỗ trợ trực tiếp hiệu quả | O(log n + k) cho k kết quả, với cấu trúc phù hợp |
-| Bộ nhớ | Bảng băm và dung lượng trống dự trữ | Nút, liên kết và thông tin cân bằng |
+| Exact key lookup | O(1) expected | O(log n) worst case |
+| Add/delete by key | O(1) expected | O(log n) worst case |
+| Ascending key scan | Usually requires sorting | In-order traversal O(n) |
+| Key range queries | No direct efficient support | O(log n + k) for k results, with suitable structure |
+| Memory | Hash slots and spare capacity | Nodes, links, and balance metadata |
 
-Không có chênh lệch bộ nhớ phổ quát cho mọi triển khai; cần xét kích thước phần tử, overhead của đối tượng, sự phân mảnh và cách cấp phát.
+No universal memory gap applies to all implementations; account for element size, object overhead, fragmentation, and allocation.
 
-**Lưu ý Python:** thư viện chuẩn không có một ordered-map cây cân bằng tổng quát với giao diện giống dict; nếu bài toán cần loại cấu trúc này, phải chọn thư viện/hiện thực phù hợp và kiểm tra bảo đảm của nó.
+**Python note:** the standard library includes no general built-in balanced-tree sorted map with a dict-like API; if needed, choose a suitable third-party library/implementation and verify its guarantees.
 
-## 9. Heap và priority queue: lấy phần tử ưu tiên nhất
+## 9. Heaps and Priority Queues: Extracting the Top-Priority Item
 
-Nếu yêu cầu thường xuyên là “lấy việc có **ưu tiên cao nhất**”, quét toàn bộ mảng để tìm cực đại mỗi lần sẽ tốn O(n).
+If the common need is "fetch the **highest-priority** job," scanning the whole array for the maximum every time costs O(n).
 
-**Binary heap** lưu một thứ tự **bộ phận**: trong min-heap, khóa của nút cha không lớn hơn khóa của các nút con. Phần tử nhỏ nhất nằm ở gốc.
+A **binary heap** keeps a **partial** order: in a min-heap, each parent's key is ≤ its children's keys, placing the minimum at the root.
 
-| Thao tác với binary heap | Chi phí |
+| Binary heap operation | Cost |
 | --- | --- |
-| Xem phần tử nhỏ nhất | O(1) |
-| Thêm phần tử | O(log n) xấu nhất |
-| Lấy và xóa phần tử nhỏ nhất | O(log n) xấu nhất |
-| Xây heap từ n phần tử | O(n) bằng thuật toán heapify |
-| Tìm một phần tử theo khóa bất kỳ | O(n) nếu không có chỉ mục phụ |
-| Trả toàn bộ phần tử đã sắp xếp | Thường O(n log n) nếu lần lượt pop |
+| Peek minimum | O(1) |
+| Insert item | O(log n) worst case |
+| Extract and remove minimum | O(log n) worst case |
+| Build heap from n items | O(n) via heapify |
+| Search by arbitrary key | O(n) without auxiliary index |
+| Emit all items sorted | Typically O(n log n) via repeated pops |
 
-Trong Python, `heapq` là **min-heap**:
+In Python, `heapq` is a **min-heap**:
 
 ~~~python
 from heapq import heappop, heappush
@@ -388,56 +388,56 @@ heappush(work, (1, "task-first"))
 assert heappop(work) == (1, "task-first")
 ~~~
 
-Trong ví dụ này **số nhỏ hơn được xử lý trước**. Nếu quy tắc nghiệp vụ là “số ưu tiên càng lớn càng quan trọng”, có thể đổi dấu khóa hoặc thiết kế khóa so sánh tương ứng.
+Here **smaller numbers are served first**. If business logic defines "larger number means higher priority," negate numeric keys or design an appropriate comparison key.
 
-### 9.1. Heap không phải một danh sách đã sắp
+### 9.1. A Heap Is Not a Sorted List
 
-Chỉ có **phần tử ở gốc** được bảo đảm là nhỏ nhất đối với min-heap. Các phần tử còn lại không nằm theo thứ tự toàn phần. Không dùng `heap[1:]` như thể đó là danh sách đã sắp xếp.
+Only the **root element** is guaranteed minimum in a min-heap. Remaining elements are not globally sorted. Never slice `heap[1:]` expecting sorted order.
 
-### 9.2. Thay đổi hoặc hủy ưu tiên
+### 9.2. Updating or Cancelling Priority
 
-Heap đơn giản không hỗ trợ sửa/xóa một phần tử ở giữa theo mã tùy ý với O(log n) nếu không có thông tin bổ sung về vị trí. Có thể:
+A simple heap cannot edit/delete an arbitrary middle item by ID in O(log n) without extra position tracking. Options:
 
-- Duy trì **bảng ánh xạ khóa → vị trí heap** và cập nhật đồng bộ.
-- Dùng **lazy deletion**: đánh dấu mục cũ không hợp lệ rồi bỏ qua khi lấy ra.
-- Tạo lại heap theo lô nếu tỷ lệ thay đổi/hủy lớn.
+- Maintain a **`key → heap index` map** updated on every swap.
+- Use **lazy deletion**: mark old entries invalid and skip them when popped.
+- Rebuild the heap in batches if update/cancel rates are high.
 
-Lazy deletion đơn giản nhưng các mục không còn hiệu lực có thể tồn tại trong heap, làm **tăng RAM và chi phí pop**. Phải tính thêm khả năng dọn dẹp.
+Lazy deletion is simple, yet invalid entries linger in the heap, **inflating RAM and pop work**. Include cleanup thresholds.
 
-## 10. Khi chỉ cần top-k, không cần sắp xếp toàn bộ
+## 10. When Only Top-k Is Needed, Avoid Full Sorting
 
-Giả sử có n bài nộp và chỉ cần **k bài có điểm cao nhất**, với \(k\ll n\). Một cách là sắp xếp toàn bộ n phần tử: O(n log n) theo mô hình so sánh.
+Suppose there are n submissions and we need only the **k highest scores**, with \(k\ll n\). Sorting all n items costs O(n log n) under comparison sorting.
 
-Cách khác: giữ một **min-heap chứa tối đa k phần tử tốt nhất**.
+Alternative: keep a **min-heap holding at most the k best items**.
 
 ~~~text
 TOP_K(stream, k):
-    heap ← min-heap rỗng
+    heap ← empty min-heap
 
-    VỚI MỖI phần_tử trong stream:
-        NẾU heap có ít hơn k phần tử:
-            THÊM phần_tử vào heap
-        NGƯỢC LẠI NẾU phần_tử tốt hơn phần tử nhỏ nhất trong heap:
-            THAY gốc heap bằng phần_tử và khôi phục heap
+    FOR EACH item in stream:
+        IF heap has fewer than k items:
+            PUSH item into heap
+        ELSE IF item is better than min item in heap:
+            REPLACE heap root with item and restore heap
 
-    SẮP_XẾP k phần tử trong heap nếu cần trả theo thứ tự
+    SORT the k items in heap if ordered output is required
 ~~~
 
-Với \(k>0\), nếu thao tác so sánh hằng số:
+For \(k>0\) and constant-cost comparisons:
 
-- Đọc n phần tử: O(n).
-- Mỗi phần tử có thể phát sinh một thao tác heap O(log k).
-- Sắp xếp k kết quả cuối: O(k log k).
-- Thời gian: **O(n log k + k log k)** với k đủ lớn; khi k = 1 có thể dùng một biến cực đại để đạt O(n).
-- Bộ nhớ phụ để giữ ứng viên: **O(k)**.
+- Reading n items: O(n).
+- Each item triggers at most one O(log k) heap operation.
+- Sorting the final k results: O(k log k).
+- Time: **O(n log k + k log k)** for general k; when k = 1, a single max variable suffices in O(n).
+- Auxiliary candidate memory: **O(k)**.
 
-**Lưu ý:** nếu muốn **tất cả phần tử đồng hạng** ở ngưỡng thứ k, số lượng kết quả có thể **lớn hơn k**; cần quy tắc riêng. Nếu chỉ giữ đúng k, hãy nêu cách phá hòa.
+**Note:** if **all items tied** at the k-th cutoff must be returned, result count can **exceed k**, requiring a separate rule. If keeping strictly k items, specify tie-breaking.
 
-Một heap top-k hữu ích với **dòng dữ liệu lớn**, vì không cần giữ cả n phần tử. Tuy nhiên nếu ứng dụng đồng thời cần tìm mỗi bài theo mã, vẫn có thể cần dict hoặc chỉ mục khác.
+A top-k heap excels on **large streams** since all n items need not stay in RAM. Yet if the app also looks up individual submissions by ID, a dict or separate index is still needed.
 
-## 11. Trie: tìm kiếm theo tiền tố khác tra cứu nguyên khóa
+## 11. Trie: Prefix Search Differs from Exact Key Lookup
 
-**Trie** (cây tiền tố) tổ chức chuỗi theo các ký tự hoặc đơn vị mã của khóa:
+A **trie** (prefix tree) organizes strings by characters or code units along key paths:
 
 ~~~text
       root
@@ -451,81 +451,81 @@ Một heap top-k hữu ích với **dòng dữ liệu lớn**, vì không cần 
      g
 ~~~
 
-Hình minh họa chứa các tiền tố dẫn đến `"ban"`, `"bang"` và `"bat"` nếu đánh dấu điểm kết thúc khóa đúng cách.
+This diagram encodes prefixes leading to `"ban"`, `"bang"`, and `"bat"` when end-of-key markers are set properly.
 
-### 11.1. Khi nào trie có ích?
+### 11.1. When Is a Trie Helpful?
 
-- Gợi ý mã môn học bắt đầu bằng `"CS"`.
-- Tìm mọi tên đường có tiền tố người dùng đã gõ.
-- Kiểm tra một chuỗi có là tiền tố của khóa nào đó không.
+- Autocompleting course codes starting with `"CS"`.
+- Finding all street names sharing a typed prefix.
+- Checking whether a string is a prefix of any stored key.
 
-Với khóa có độ dài L, tìm theo các nhánh của trie thường có chi phí **O(L)** theo số đơn vị được duyệt, trước khi tính chi phí **xuất k kết quả**. Không nên nói “truy vấn prefix luôn O(L)” nếu yêu cầu phải liệt kê hàng triệu kết quả.
+For a key of length L, walking trie branches takes **O(L)** unit steps before adding the cost of **emitting k matches**. Never say "prefix queries are always O(L)" if returning millions of matches.
 
-**Giới hạn thực tế:** trie có thể dùng nhiều nút và liên kết, tốn RAM. Với chuỗi Unicode, phải quyết định đơn vị duyệt là **byte UTF-8, điểm mã Unicode hay cụm ký tự người dùng nhìn thấy**, đồng thời quy định normalization, viết hoa/thường và cách so sánh. Nếu chỉ vài khóa ngắn, một list đã sắp + tìm nhị phân có thể đơn giản hơn.
+**Practical limits:** tries allocate many nodes and links, consuming substantial RAM. For Unicode strings, decide whether branching units are **UTF-8 bytes, Unicode code points, or grapheme clusters**, plus normalization, casing, and collation rules. With just a few short keys, a sorted list + binary search can be far simpler.
 
-## 12. Bitset và Bloom filter: tối ưu bộ nhớ cho câu hỏi Có/Không
+## 12. Bitsets and Bloom Filters: Space-Efficient Yes/No Membership
 
-Một tập có miền khóa nguyên nhỏ và biết trước, chẳng hạn ID từ 0 đến \(U-1\), có thể lưu bằng **bitset**: mỗi ID tương ứng một bit đánh dấu tồn tại.
+A set over a small, known integer domain—such as IDs from 0 to \(U-1\)—can be stored as a **bitset**: one bit per ID marking presence.
 
-Chi phí:
+Costs:
 
-- Khoảng U bit (chưa tính phần overhead lưu trữ).
-- Kiểm tra/đặt/xóa một bit trong O(1) trên mô hình truy cập bit thích hợp.
-- Rất tiết kiệm khi miền khóa không quá lớn và ánh xạ sang chỉ số rõ ràng.
+- Roughly U bits (excluding container overhead).
+- Checking/setting/clearing a bit in O(1) under bit-addressable operations.
+- Very compact when the key universe is dense and modest.
 
-Nhưng nếu ID phân tán trong miền cực lớn, bitset trực tiếp có thể lãng phí; cần cân nhắc bitmap nén hoặc cấu trúc khác.
+If IDs are scattered across a huge universe, a raw bitset wastes space; consider compressed bitmaps or other structures.
 
-### 12.1. Bloom filter
+### 12.1. Bloom Filters
 
-**Bloom filter** là cấu trúc xác suất dùng một mảng bit và nhiều hàm băm để trả lời câu hỏi “phần tử có thể đã xuất hiện không?”.
+A **Bloom filter** is a probabilistic structure using a bit array and multiple hash functions to answer "might this item have been seen?"
 
-Với Bloom filter chuẩn chỉ **thêm**, không xóa và không có lỗi triển khai:
+For a standard **insert-only** Bloom filter with no deletions or implementation bugs:
 
-- Nếu trả **“chắc chắn chưa có”**, phần tử thực sự chưa được thêm.
-- Nếu trả **“có thể có”**, cần kiểm tra cấu trúc chính xác khác vì có **dương tính giả** (*false positive*).
-- Không có **âm tính giả** trong các giả định chuẩn này.
+- If it answers **"definitely not present,"** the item was truly never added.
+- If it answers **"possibly present,"** check an authoritative structure because **false positives** can occur.
+- There are **no false negatives** under these standard assumptions.
 
-**Không được dùng Bloom filter làm nguồn xác nhận duy nhất** nếu một dương tính giả có thể khiến người dùng bị từ chối quyền hợp lệ, làm mất sự kiện hoặc bỏ qua bài nộp thật.
+**Never use a Bloom filter as the sole source of truth** if a false positive could wrongly deny valid user permissions, drop events, or reject real submissions.
 
-Bloom filter có thể đứng **trước** một cơ sở dữ liệu hoặc set lớn nhằm giảm những lần tra cứu chắc chắn không cần thiết. Nếu phải hỗ trợ xóa, cần biến thể thiết kế riêng (ví dụ counting Bloom filter) cùng các điều kiện an toàn tương ứng.
+Bloom filters work well sitting **in front of** a database or large set to filter out queries guaranteed absent. If deletions are required, use a specialized variant (e.g., counting Bloom filter) with corresponding safety constraints.
 
-## 13. Disjoint set / Union–Find: kết nối động không phải tìm đường
+## 13. Disjoint Set / Union–Find: Dynamic Connectivity, Not Pathfinding
 
-Trong đồ thị vô hướng, nếu yêu cầu là “hai đỉnh có đang nằm trong cùng một nhóm liên thông không?” và các cạnh **chỉ được thêm**, có thể sử dụng **disjoint-set union (DSU)**.
+In an undirected graph, when asking "are these two vertices currently in the same connected component?" under **edge additions only**, use **disjoint-set union (DSU)**.
 
-ADT này hỗ trợ:
+This ADT supports:
 
-- `find(x)`: tìm đại diện của tập chứa x.
-- `union(x,y)`: hợp nhất hai tập.
-- Kiểm tra cùng nhóm: `find(x) == find(y)`.
+- `find(x)`: find the representative of x's set.
+- `union(x,y)`: merge two sets.
+- Check same group: `find(x) == find(y)`.
 
-Với **path compression** và **union by rank/size**, chi phí khấu hao mỗi thao tác là \(O(\alpha(n))\), trong đó \(\alpha\) là hàm Ackermann ngược, tăng cực chậm.
+With **path compression** and **union by rank/size**, amortized cost per operation is \(O(\alpha(n))\), where \(\alpha\) is the inverse Ackermann function, growing extraordinarily slowly.
 
-### 13.1. Khi nào không nên dùng DSU?
+### 13.1. When Not to Use DSU?
 
-DSU **không trả đường đi thực tế** giữa hai đỉnh, không tự xác định đường ngắn nhất và không hỗ trợ hiệu quả việc **xóa cạnh tùy ý** trong phiên bản cơ bản.
+DSU **cannot return an actual path** between two vertices, does not find shortest paths, and does not efficiently support **arbitrary edge deletions** in its basic form.
 
-Nếu cần đường đi, hãy xem BFS/DFS/Dijkstra tùy trọng số. Nếu cạnh liên tục thêm và xóa, cần nghiên cứu cấu trúc **kết nối động** phù hợp hoặc chấp nhận tính lại sau một số cập nhật.
+If paths are needed, use BFS/DFS/Dijkstra per weights. If edges are continually added and deleted, investigate dynamic connectivity structures or periodic recomputation.
 
-## 14. Đồ thị: chọn biểu diễn theo độ thưa và thao tác hàng xóm
+## 14. Graphs: Choosing Representations by Sparsity and Neighbor Operations
 
-Với đồ thị có \(V\) đỉnh và \(E\) cạnh:
+For a graph with \(V\) vertices and \(E\) edges:
 
-- **Danh sách kề** lưu hàng xóm của mỗi đỉnh.
-- **Ma trận kề** dùng bảng \(V\times V\) để cho biết có cạnh trực tiếp hay không.
-- **Danh sách cạnh** lưu từng cặp đỉnh (và trọng số nếu có).
+- **Adjacency list** stores each vertex's neighbors.
+- **Adjacency matrix** uses a \(V\times V\) table indicating direct edges.
+- **Edge list** stores each vertex pair (and weight if weighted).
 
-| Yêu cầu | Danh sách kề | Ma trận kề | Danh sách cạnh |
+| Requirement | Adjacency list | Adjacency matrix | Edge list |
 | --- | --- | --- | --- |
-| Bộ nhớ dữ liệu | O(V + E) | O(V²) | O(V + E) nếu lưu cả tập đỉnh |
-| Liệt kê hàng xóm u | O(deg(u)) | O(V) | O(E) nếu quét toàn bộ |
-| Kiểm tra cạnh u → v | O(deg(u)) với list hàng xóm | O(1) | O(E) nếu quét |
-| Duyệt BFS/DFS | O(V + E) | O(V²) theo cách quét hàng | Có thể cần xây cấu trúc kề |
-| Hợp với | Đồ thị thưa, duyệt hàng xóm | Đồ thị dày hoặc cần hỏi trực tiếp một cặp thường xuyên | Nhập/xuất cạnh, một số thuật toán xử lý cạnh |
+| Data memory | O(V + E) | O(V²) | O(V + E) if vertex set also stored |
+| List neighbors of u | O(deg(u)) | O(V) | O(E) full scan |
+| Check edge u → v | O(deg(u)) with neighbor list | O(1) | O(E) scan |
+| BFS / DFS traversal | O(V + E) | O(V²) scanning rows | May need to build adjacency first |
+| Fits | Sparse graphs, neighbor iteration | Dense graphs or frequent direct pair queries | Edge I/O, certain edge-oriented algorithms |
 
-Trong đồ thị vô hướng, một cạnh \(\{u,v\}\) được lưu **hai mục kề** nếu dùng danh sách kề theo chiều đi, nhưng vẫn là **một cạnh logic**. Khi phân tích O(V + E), hệ số 2 không đổi bậc.
+In an undirected graph, edge \(\{u,v\}\) occupies **two adjacency entries** in directed adjacency lists, yet stays **one logical edge**. In O(V + E), the factor of 2 disappears asymptotically.
 
-### 14.1. Ví dụ biểu diễn hai chiều
+### 14.1. Bidirectional Representation Example
 
 ~~~python
 graph = {
@@ -536,15 +536,15 @@ graph = {
 }
 ~~~
 
-Nếu mục tiêu là “từ A có đến D không?”, BFS có thể kiểm tra bằng queue và set đã thăm. Nếu mục tiêu là “từ A đến D ít chặng nhất?”, BFS cũng phù hợp trên đồ thị không trọng số.
+To check "is D reachable from A?", BFS uses a queue and visited set. For "fewest hops from A to D?", BFS works on unweighted graphs.
 
-Nếu mỗi cạnh có **chi phí khác nhau** và cần đường có tổng chi phí nhỏ nhất, thuật toán phải xét trọng số; Dijkstra phù hợp khi trọng số không âm. **Cấu trúc lưu đồ thị và thuật toán tìm đường là hai quyết định riêng nhưng liên quan.**
+When edges have **varying costs** and minimum total cost is required, algorithms must account for weights; Dijkstra fits non-negative weights. **Graph storage and pathfinding algorithms are distinct yet coupled decisions.**
 
-## 15. Cơ sở dữ liệu: chỉ mục cũng là cấu trúc dữ liệu
+## 15. Databases: Indices Are Data Structures Too
 
-Khi dữ liệu vượt RAM của một tiến trình hoặc phải tồn tại sau khởi động lại, lựa chọn cấu trúc dữ liệu có thể chuyển sang **hệ quản trị cơ sở dữ liệu**.
+When data exceeds a single process's RAM or must survive restarts, structure choices move to a **database management system**.
 
-Ví dụ:
+Example:
 
 ~~~sql
 CREATE TABLE submissions (
@@ -554,92 +554,92 @@ CREATE TABLE submissions (
     priority INTEGER NOT NULL
 );
 
--- Tra cứu theo khóa định danh.
+-- Lookup by identifier key.
 SELECT submission_id, priority
 FROM submissions
 WHERE submission_id = 'S01';
 
--- Liệt kê theo thời gian, có quy tắc phá hòa.
+-- List chronologically, with tie-breaker.
 SELECT submission_id, created_at
 FROM submissions
 ORDER BY created_at, submission_id;
 ~~~
 
-### 15.1. Index giải quyết thao tác cụ thể
+### 15.1. Indices Serve Specific Operations
 
-Một chỉ mục **B-tree/B+tree** phù hợp nhiều phép tra cứu và truy vấn phạm vi theo khóa; một chỉ mục băm, nếu hệ quản trị hỗ trợ, có đặc tính khác. Ở mức I/O, cây B+tree giảm số tầng phải đọc nhờ lưu nhiều khóa trong một trang.
+A **B-tree/B+tree** index suits many key lookups and range queries; a hash index, if supported by the DBMS, has different traits. At the I/O layer, B+trees minimize tree levels read by packing many keys per page.
 
-**Không có công thức “truy vấn SQL luôn O(1)”**. Chi phí phụ thuộc kiểu chỉ mục, phân bố dữ liệu, số trang đĩa, cache, kế hoạch truy vấn, mức đồng thời và lượng dữ liệu trả về.
+**There is no rule saying "SQL queries are always O(1)."** Cost depends on index type, data distribution, disk pages, buffer caches, query plans, concurrency, and result set size.
 
-### 15.2. Thêm index không miễn phí
+### 15.2. Extra Indices Are Not Free
 
-Mỗi chỉ mục bổ sung có thể:
+Each additional index can:
 
-- Tăng dung lượng lưu trữ.
-- Tăng chi phí INSERT/UPDATE/DELETE.
-- Cần bảo trì, rebuild hoặc tối ưu thống kê.
-- Gây thêm truy cập đĩa khi cập nhật.
+- Increase storage usage.
+- Slow down `INSERT`/`UPDATE`/`DELETE`.
+- Require maintenance, rebuilds, or statistics updates.
+- Cause extra disk writes on updates.
 
-Nếu 99% yêu cầu là ghi liên tục, tạo rất nhiều chỉ mục phục vụ một số truy vấn hiếm có thể làm hại toàn hệ thống.
+If 99% of traffic is continuous writes, creating numerous indices for rare queries can degrade the entire system.
 
-### 15.3. Kết quả có thứ tự phải có ORDER BY
+### 15.3. Ordered Results Require `ORDER BY`
 
-Một bảng dữ liệu không tự bảo đảm thứ tự trả hàng chỉ vì bản ghi đã được chèn theo một trình tự. Nếu cần “bài đầu tiên theo thời gian tạo”, hãy sử dụng **khóa thứ tự được định nghĩa** (và khóa phụ phá hòa), không dựa vào thứ tự vật lý hoặc thứ tự khóa băm.
+A database table never guarantees row return order merely from insertion sequence. To get "the earliest submission by creation time," specify an **explicit ordering key** (and tie-breaker), never relying on physical storage or hash order.
 
-Độ phức tạp của cấu trúc trong RAM là nền tảng, nhưng khi làm việc qua DB phải bổ sung **I/O, giao dịch, khóa, mạng và tính nhất quán**.
+In-RAM complexity remains foundational, yet database work adds **I/O, transactions, locks, networking, and consistency**.
 
-## 16. Dữ liệu thay đổi liên tục: một cấu trúc có thể không đủ
+## 16. Continuously Changing Data: One Structure May Not Be Enough
 
-Một ứng dụng học tập có thể đồng thời cần:
+A learning platform may simultaneously need:
 
-1. Tra cứu bài theo ID: `dict` hoặc chỉ mục khóa chính.
-2. Phát hiện ID đã gặp: `set` hoặc kiểm tra khóa duy nhất.
-3. Xử lý theo thứ tự nhận: `deque` hoặc hàng đợi bền vững.
-4. Lấy bài ưu tiên cao nhất: `heap` hoặc chỉ mục phù hợp.
-5. Liệt kê theo thời gian: một chỉ mục có thứ tự hoặc bước sắp xếp.
+1. Lookup submission by ID: `dict` or primary key index.
+2. Detect seen IDs: `set` or unique constraint.
+3. Process by arrival order: `deque` or durable queue.
+4. Extract highest-priority item: `heap` or suitable index.
+5. List chronologically: an ordered index or sorting step.
 
 ~~~mermaid
 flowchart TD
-    A["Bài nộp mới"] --> B["Kiểm tra định danh và dữ liệu"]
-    B --> C["Tập ID đã thấy / chỉ mục duy nhất"]
-    B --> D["Map ID → bản ghi"]
-    B --> E["Queue theo thời gian nhận"]
-    B --> F["Heap ưu tiên"]
-    C --> G["Chống ghi trùng"]
-    D --> H["Tra cứu / cập nhật"]
-    E --> I["Lấy việc FIFO"]
-    F --> J["Lấy việc ưu tiên"]
+    A["New submission"] --> B["Validate identifier and payload"]
+    B --> C["Seen IDs set / unique index"]
+    B --> D["ID -> record map"]
+    B --> E["Arrival-order queue"]
+    B --> F["Priority heap"]
+    C --> G["Prevent duplicates"]
+    D --> H["Lookup / update"]
+    E --> I["FIFO intake"]
+    F --> J["Priority intake"]
 ~~~
 
-### 16.1. Nhiều chỉ mục tạo bài toán đồng bộ
+### 16.1. Multiple Indices Create Synchronization Challenges
 
-Nếu một bản ghi bị hủy, ta phải quyết định điều gì xảy ra với:
+If a record is cancelled, decide what happens across:
 
-- Dict chứa bản ghi.
-- Queue đang lưu ID của bản ghi.
-- Heap chứa mức ưu tiên cũ.
-- Chỉ mục trong DB.
+- The dict holding the record.
+- The queue holding the record ID.
+- The heap holding its old priority.
+- Database indices.
 
-Nếu chỉ xóa khỏi dict nhưng ID vẫn trong queue, khi pop có thể nhận **phần tử cũ không còn hợp lệ**. Cần quy tắc như kiểm tra trạng thái khi lấy ra, lazy deletion hoặc cập nhật đồng bộ.
+Deleting only from the dict while leaving the ID in the queue causes `pop` to retrieve a **stale invalid item**. Handle this via status checks on dequeue, lazy deletion, or synchronized updates.
 
-**Tính nhất quán là một bất biến của hệ thống**: các cấu trúc phụ trợ phải phản ánh cùng một tập bản ghi theo quy tắc đã chọn, hoặc có chiến lược rõ khi chúng tạm thời lệch nhau.
+**Consistency is a system-wide invariant**: auxiliary structures must reflect the same record set per rules, or explicitly handle temporary divergence.
 
-### 16.2. Đánh đổi đọc–ghi
+### 16.2. Read–Write Trade-Offs
 
-Để một lần đọc thật nhanh, ta có thể duy trì nhiều cấu trúc phụ. Nhưng **mỗi bản ghi mới** phải cập nhật tất cả, làm tăng độ trễ ghi và RAM. Nếu dữ liệu cập nhật liên tục, có thể cần:
+To make reads very fast, we can maintain several auxiliary structures. Yet **every new record** must update all of them, raising write latency and RAM usage. When updates are heavy, consider:
 
-- Chỉ một **nguồn dữ liệu có thẩm quyền** (*source of truth*).
-- Chỉ mục phụ đồng bộ hoặc bất đồng bộ với hợp đồng rõ ràng.
-- Cách phát hiện dữ liệu cache cũ.
-- Chính sách phục hồi sau lỗi giữa chừng.
+- A single **source of truth**.
+- Synchronous or asynchronous secondary indices with explicit contracts.
+- Stale-cache detection strategies.
+- Recovery policies after mid-update failures.
 
-Đây không chỉ là chuyện lựa chọn thuật toán; nó liên quan **giao dịch, kiến trúc hệ thống và tính đúng dữ liệu**.
+This goes beyond algorithm choice into **transactions, system architecture, and data correctness**.
 
-## 17. Giới hạn RAM: xử lý theo luồng thay vì giữ tất cả
+## 17. RAM Limits: Streaming Instead of Keeping Everything
 
-Không phải bài toán nào cũng cần lưu n phần tử trong RAM.
+Not every task needs all n elements resident in RAM.
 
-Nếu yêu cầu chỉ là **đếm các giao dịch hợp lệ**, có thể giữ một biến đếm khi duyệt dữ liệu đến:
+If the goal is merely **counting valid transactions**, keep a counter while streaming through input:
 
 ~~~python
 def count_valid(records) -> int:
@@ -650,53 +650,53 @@ def count_valid(records) -> int:
     return count
 ~~~
 
-Với nguồn có n bản ghi hữu hạn và thao tác kiểm tra hằng số:
+For a finite stream of n records with constant-cost checks:
 
-- Thời gian O(n).
-- Bộ nhớ phụ O(1).
-- Không cần tạo một list n phần tử nếu nguồn là iterator/stream.
+- Time O(n).
+- Auxiliary space O(1).
+- No need to materialize an n-element list if the source is an iterator/stream.
 
-Nếu cần **toàn bộ bản ghi hợp lệ**, việc lưu k kết quả trong RAM dùng O(k) bộ nhớ đầu ra. Nếu nguồn hỗ trợ phát từng kết quả ra tệp/hàng đợi, có thể giảm lượng RAM giữ đồng thời, đổi lại chi phí I/O và xử lý ở phía nhận.
+If **all valid records** must be retained, keeping k matches in RAM uses O(k) output space. Streaming each match directly to a file/queue cuts peak RAM, trading off I/O and downstream handling.
 
-### 17.1. Đếm số ID phân biệt chính xác
+### 17.1. Exact Distinct ID Counting
 
-Nếu phải biết **chính xác** bao nhiêu ID khác nhau trong một luồng bất kỳ, cách đơn giản là giữ `set` các ID đã thấy, dùng O(u) bộ nhớ với u khóa phân biệt.
+To know **precisely** how many distinct IDs appear in a stream, the straightforward way keeps a `set` of seen IDs using O(u) memory for u distinct keys.
 
-Khi u quá lớn so với RAM:
+When u exceeds RAM:
 
-- Có thể dùng **cơ sở dữ liệu/ổ đĩa** để hỗ trợ khử trùng lặp.
-- Có thể phân vùng dữ liệu rồi xử lý theo lô nếu được phép.
-- Nếu chỉ cần **ước lượng**, có thể cân nhắc cấu trúc xấp xỉ như HyperLogLog, với sai số và giả định được công bố.
+- Use a **database/disk-backed** deduplication store.
+- Partition inputs and process in batches if permitted.
+- If an **estimate** suffices, consider probabilistic sketches like HyperLogLog with documented error bounds and assumptions.
 
-Không được âm thầm thay đếm chính xác bằng đếm xấp xỉ nếu nghiệp vụ yêu cầu **không sai một bản ghi nào**.
+Never silently swap exact counting for approximate counting when domain rules require **zero errors**.
 
-### 17.2. Luồng vô hạn không có “kết quả cuối”
+### 17.2. Infinite Streams Have No "Final Result"
 
-Nếu dữ liệu đến không ngừng, thuật toán `for record in records` có thể không kết thúc. Khi đó cần định nghĩa:
+If data arrives endlessly, `for record in records` never terminates. Define:
 
-- Cửa sổ thời gian hoặc cửa sổ số lượng.
-- Quy tắc dữ liệu đến trễ.
-- Mốc chốt báo cáo và độ trễ chấp nhận được.
-- Tính duy nhất của sự kiện và chính sách retry.
+- Time windows or count windows.
+- Late-arrival data rules.
+- Reporting watermarks and acceptable latency.
+- Event uniqueness and retry semantics.
 
-Đó là một bài toán mô hình hóa khác với duyệt một danh sách hữu hạn đã có sẵn.
+That is a different modeling problem from traversing an existing finite list.
 
-## 18. Ví dụ Python: phối hợp set, deque và heap top-k
+## 18. Python Example: Combining `set`, `deque`, and Top-k Heap
 
-Giả sử nhận một danh sách **phiếu công việc**. Mỗi phiếu có:
+Suppose we receive a list of **work tickets**, each with:
 
-- `ticket_id`: mã định danh duy nhất theo nghiệp vụ.
-- `priority`: số nguyên từ 0 đến 100; **số càng lớn càng ưu tiên**.
-- Thứ tự trong danh sách là thứ tự nhận.
+- `ticket_id`: business unique identifier.
+- `priority`: integer 0 to 100; **larger number means higher priority**.
+- List position represents arrival order.
 
-Yêu cầu:
+Requirements:
 
-1. **Giữ phiếu xuất hiện đầu tiên** nếu có mã trùng; phiếu trùng đến sau được bỏ qua.
-2. Lấy các mã duy nhất theo **thứ tự nhận** để phục vụ FIFO.
-3. Chọn **tối đa k phiếu ưu tiên cao nhất**; nếu hai phiếu có cùng ưu tiên, giữ phiếu đến sớm hơn.
-4. Không cần sắp xếp lại toàn bộ dữ liệu để tính top-k.
+1. **Keep the first occurrence** on duplicate IDs; skip later duplicates.
+2. Collect unique IDs in **arrival order** for FIFO serving.
+3. Select **at most k highest-priority tickets**; on equal priority, keep earlier arrivals.
+4. Avoid sorting the entire dataset to compute top-k.
 
-### 18.1. Hiện thực hoàn chỉnh
+### 18.1. Complete Implementation
 
 ~~~python
 from collections import deque
@@ -722,7 +722,7 @@ def analyze_tickets(
     tickets: list[Ticket], k: int
 ) -> WorkloadSummary:
     if type(k) is not int or k < 0:
-        raise ValueError("k phải là số nguyên không âm")
+        raise ValueError("k must be a non-negative integer")
 
     by_id = {}
     fifo_ids = deque()
@@ -731,31 +731,31 @@ def analyze_tickets(
 
     for position, ticket in enumerate(tickets):
         if not isinstance(ticket, Ticket):
-            raise ValueError("Mỗi phần tử phải là Ticket")
+            raise ValueError("Each item must be a Ticket")
         if (
             type(ticket.ticket_id) is not str
             or not ticket.ticket_id.strip()
         ):
-            raise ValueError("ticket_id phải là chuỗi không rỗng")
+            raise ValueError("ticket_id must be a non-empty string")
         if (
             type(ticket.priority) is not int
             or not (0 <= ticket.priority <= 100)
         ):
-            raise ValueError("priority phải là số nguyên từ 0 đến 100")
+            raise ValueError("priority must be an integer from 0 to 100")
 
         if ticket.ticket_id in by_id:
             duplicates += 1
             continue
 
-        # Chỉ giữ bản ghi đầu tiên của mỗi mã.
+        # Keep only the first record for each ID.
         by_id[ticket.ticket_id] = ticket
         fifo_ids.append(ticket.ticket_id)
 
         if k == 0:
             continue
 
-        # Tuple lớn hơn = ứng viên tốt hơn.
-        # -position ưu tiên phiếu đến sớm khi điểm bằng nhau.
+        # Larger tuple = better candidate.
+        # -position favors earlier tickets when priorities tie.
         rank = (ticket.priority, -position, ticket.ticket_id)
 
         if len(top_heap) < k:
@@ -763,7 +763,7 @@ def analyze_tickets(
         elif rank > top_heap[0]:
             heapreplace(top_heap, rank)
 
-    # Trả top-k theo ưu tiên giảm dần; hòa thì đến sớm đứng trước.
+    # Return top-k by descending priority; ties broken by earlier arrival.
     top_ids = [
         ticket_id
         for _, _, ticket_id in sorted(top_heap, reverse=True)
@@ -781,7 +781,7 @@ sample = [
     Ticket("T01", 30),
     Ticket("T02", 80),
     Ticket("T03", 80),
-    Ticket("T02", 99),  # Trùng mã: bỏ qua lần xuất hiện này.
+    Ticket("T02", 99),  # Duplicate ID: skip this occurrence.
     Ticket("T04", 95),
     Ticket("T05", 10),
 ]
@@ -795,72 +795,72 @@ print(result.top_ids)
 print(result.duplicates_skipped)
 # 1
 print(result.by_id["T02"].priority)
-# 80, không phải 99: giữ bản ghi đầu tiên.
+# 80, not 99: first record was kept.
 ~~~
 
-Đây là ví dụ **để người học thực hành**, không phải kết quả chạy mã đã được kiểm chứng trong môi trường dự án.
+This example is **for learner practice**, not verified test output from a project environment.
 
-### 18.2. Vì sao dùng ba cấu trúc?
+### 18.2. Why Use Three Structures?
 
-| Cấu trúc | Vai trò | Bảo đảm cần |
+| Structure | Role | Guarantee needed |
 | --- | --- | --- |
-| `by_id` (dict) | Tra cứu, kiểm tra trùng theo mã | Tra cứu kỳ vọng O(1) |
-| `fifo_ids` (deque) | Giữ thứ tự nhận của mã duy nhất | Thêm cuối, lấy đầu O(1) |
-| `top_heap` (min-heap) | Giữ k ứng viên tốt nhất | Thêm/thay phần tử yếu nhất O(log k) |
+| `by_id` (dict) | Lookup and duplicate detection by ID | Expected O(1) lookup |
+| `fifo_ids` (deque) | Keep arrival order of unique IDs | O(1) append back and pop front |
+| `top_heap` (min-heap) | Retain k best candidates | O(log k) insert/replace weakest |
 
-Không có cấu trúc nào ở đây thay thế hoàn toàn hai cấu trúc còn lại. Chúng được phối hợp vì **đầu ra cần nhiều cách tổ chức dữ liệu khác nhau**.
+No single structure here replaces the other two. They work together because **outputs require multiple distinct access patterns**.
 
-### 18.3. Chứng minh tính đúng bằng bất biến
+### 18.3. Proving Correctness via Invariant
 
-Sau khi xử lý i phần tử đầu tiên:
+After processing the first i items:
 
-1. `by_id` có **đúng một bản ghi đầu tiên** của mỗi mã đã xuất hiện trong tiền tố đó.
-2. `fifo_ids` chứa **các mã phân biệt** theo thứ tự xuất hiện đầu tiên.
-3. `duplicates` bằng số phần tử trong tiền tố bị bỏ qua vì mã đã từng xuất hiện.
-4. `top_heap` chứa **tối đa k phiếu tốt nhất trong các phiếu duy nhất đã thấy**, theo cặp ưu tiên `(priority, -position)`.
+1. `by_id` holds **exactly the first record** for each ID seen in that prefix.
+2. `fifo_ids` holds **distinct IDs** in first-appearance order.
+3. `duplicates` equals the number of prefix items skipped due to prior occurrence.
+4. `top_heap` holds **up to k best unique tickets seen so far**, ranked by `(priority, -position)`.
 
-**Khởi tạo:** trước khi xử lý phần tử nào, các cấu trúc rỗng và số trùng bằng 0, nên mọi bất biến đúng.
+**Initialization:** before processing any items, all structures are empty and duplicates equal 0, so all invariants hold.
 
-**Duy trì:** với phiếu trùng, tăng số trùng và không thay đổi tập phiếu duy nhất; các bất biến giữ nguyên. Với phiếu mới, thêm vào map và deque; xét ứng viên top-k. Nếu heap chưa đủ k, thêm. Nếu đã đủ k mà ứng viên mới **tốt hơn phần tử yếu nhất**, thay gốc; ngược lại giữ nguyên. Do vậy top-k luôn chứa các phần tử tốt nhất của tiền tố.
+**Maintenance:** duplicate tickets increment `duplicates` without altering unique sets; invariants hold. New tickets enter map and deque; then top-k checks apply. If the heap holds fewer than k items, push. If full and the new ticket **beats the weakest item**, replace root; otherwise leave unchanged. Thus `top_heap` always holds the best candidates of the prefix.
 
-**Kết thúc:** sau n phần tử, các bất biến áp dụng cho toàn bộ đầu vào. Sắp xếp tối đa k ứng viên cuối chỉ để **trình bày kết quả theo thứ tự**, không làm thay đổi tập phần tử được chọn.
+**Termination:** after n items, invariants hold for the full input. Sorting at most k final candidates only **orders the presentation** without altering the selected set.
 
-### 18.4. Độ phức tạp
+### 18.4. Complexity
 
-Gọi n là số phiếu đầu vào và u là số mã phân biệt, \(u\le n\). Với giả định băm chuỗi có chi phí kỳ vọng hằng số khi độ dài mã bị chặn:
+Let n be input ticket count and u be distinct ID count, \(u\le n\). Assuming bounded ID string lengths with constant-cost expected hashing:
 
-- Xử lý từng phiếu và kiểm tra trùng: O(n) kỳ vọng.
-- Mỗi phiếu duy nhất có thể thực hiện thao tác heap O(log k) với \(k>1\).
-- Sắp xếp các phần tử còn trong heap: O(k log k) trong trường hợp heap đủ k; chính xác hơn dùng \(h=\min(k,u)\), chi phí cuối O(h log h).
-- Bộ nhớ `by_id` và `fifo_ids`: O(u).
-- Bộ nhớ `top_heap`: O(h).
+- Processing each ticket and checking duplicates: O(n) expected.
+- Each unique ticket may perform a heap op in O(log k) for \(k>1\).
+- Sorting remaining heap items: O(k log k) when full; more accurately with \(h=\min(k,u)\), final sort costs O(h log h).
+- Memory for `by_id` and `fifo_ids`: O(u).
+- Memory for `top_heap`: O(h).
 
-Tổng thời gian có thể ghi an toàn là **O(n + u log(max(2,k)) + h log(max(2,h))) kỳ vọng** theo mô hình trên; bộ nhớ phụ cho các cấu trúc là **O(u + h)**, không tính danh sách đầu vào.
+Total time can be stated safely as **O(n + u log(max(2,k)) + h log(max(2,h))) expected** in this model; auxiliary memory for the structures is **O(u + h)**, excluding the input list.
 
-Nếu chỉ cần **top-k** mà không cần `by_id` hay FIFO, có thể xử lý luồng với heap O(k), nhưng yêu cầu **khử trùng lặp chính xác** có thể vẫn cần lưu các khóa đã thấy hoặc dựa vào nguồn dữ liệu đã bảo đảm duy nhất.
+If only **top-k** were needed without `by_id` or FIFO, streaming with an O(k) heap works—though **exact deduplication** would still require storing seen keys or relying on a deduplicated upstream source.
 
-## 19. Kiểm thử đúng đặc tả và trường hợp biên
+## 19. Testing Specifications and Edge Cases
 
-Một cách chọn cấu trúc có thể nhanh nhưng vẫn sai do **thứ tự**, **khóa trùng**, **cập nhật không đồng bộ** hoặc **dữ liệu rỗng**.
+A chosen structure can be fast yet still wrong due to **ordering**, **duplicate keys**, **unsynchronized updates**, or **empty inputs**.
 
-### 19.1. Những ca thử nên có
+### 19.1. Test Cases to Include
 
-| Ca thử | Kết quả cần kiểm tra |
+| Test case | Expected result to check |
 | --- | --- |
-| Danh sách rỗng | Map rỗng, deque rỗng, top-k rỗng, trùng = 0 |
-| k = 0 | Không chọn top-k nhưng vẫn tạo map và FIFO |
-| k lớn hơn số mã duy nhất | Trả mọi mã duy nhất trong top-k |
-| Hai phiếu có ưu tiên bằng nhau | Phiếu đến sớm hơn đứng trước |
-| Mã trùng có ưu tiên cao hơn | Bản ghi đầu tiên được giữ theo đặc tả |
-| Phiếu ưu tiên 0 và 100 | Được chấp nhận |
-| Phiếu ưu tiên âm hoặc trên 100 | Báo lỗi |
-| Mã rỗng hoặc trắng | Báo lỗi |
-| k âm hoặc sai kiểu | Báo lỗi trước khi duyệt |
-| Tập dữ liệu rất lớn | Đánh giá RAM của dict/deque và heap |
+| Empty list | Empty map, empty deque, empty top-k, duplicates = 0 |
+| k = 0 | Empty top-k, yet map and FIFO still populated |
+| k larger than unique ID count | All unique IDs returned in top-k |
+| Two tickets with equal priority | Earlier ticket comes first |
+| Duplicate ID with higher priority | First record preserved per spec |
+| Priorities 0 and 100 | Accepted |
+| Negative priority or > 100 | Error raised |
+| Empty or whitespace ID | Error raised |
+| Negative or wrong-type k | Error raised before scanning |
+| Very large dataset | Evaluate RAM of dict/deque and heap |
 
-### 19.2. Assertions minh họa
+### 19.2. Illustrative Assertions
 
-Các phép kiểm tra này dùng tiếp các định nghĩa ở phần 18:
+These checks continue from Section 18 definitions:
 
 ~~~python
 assert list(result.fifo_ids) == [
@@ -896,236 +896,236 @@ try:
 except ValueError:
     pass
 else:
-    raise AssertionError("Phải từ chối ưu tiên âm")
+    raise AssertionError("Must reject negative priority")
 ~~~
 
-Các đoạn kiểm thử nêu **hành vi mong đợi**, không phải một báo cáo rằng chúng đã chạy. Với hệ thống thật, cần thêm kiểm thử đồng thời, tải lớn, khôi phục sau lỗi và cập nhật trạng thái.
+These test snippets express **expected behavior**, not a report that they were executed. Real systems also need concurrency, heavy-load, crash-recovery, and state-update tests.
 
-### 19.3. Kiểm thử tính chất
+### 19.3. Property Testing
 
-Ngoài ví dụ cố định, có thể kiểm tra các tính chất trên dữ liệu sinh ngẫu nhiên:
+Beyond fixed examples, test properties on randomly generated data:
 
 - `len(by_id) == len(fifo_ids)`.
-- Không mã nào xuất hiện hai lần trong `fifo_ids`.
-- Số bản ghi được giữ cộng số bản ghi trùng bị bỏ qua bằng n.
+- No ID appears twice in `fifo_ids`.
+- Kept records plus skipped duplicates equals n.
 - `len(top_ids) == min(k, len(by_id))`.
-- Mọi `top_id` đều thuộc `by_id`.
-- `top_ids` được sắp theo ưu tiên giảm dần, hòa thì theo lần xuất hiện đầu tiên.
-- Không bản ghi bị bỏ qua do trùng được phép **ghi đè** ưu tiên của mã đã có.
+- Every `top_id` exists in `by_id`.
+- `top_ids` is ordered by descending priority, breaking ties by first appearance.
+- No skipped duplicate ever **overwrites** the existing ID's priority.
 
-Các tính chất đó trực tiếp xuất phát từ **bất biến của thuật toán**, nên hữu ích hơn việc chỉ kiểm tra một đầu ra duy nhất.
+These properties derive directly from **algorithm invariants**, making them far stronger than checking one single fixed output.
 
-## 20. Bảng lựa chọn nhanh theo thao tác chủ đạo
+## 20. Quick Selection Table by Dominant Operation
 
-Bảng sau là **điểm khởi đầu**, không phải quy tắc thay thế phân tích workload. Kết luận phụ thuộc vào cách hiện thực và những giả định đã nêu.
+This table is a **starting point**, not a substitute for workload analysis. Conclusions depend on concrete implementations and stated assumptions.
 
-| Thao tác quan trọng nhất | Cấu trúc thường cân nhắc | Lý do | Cẩn trọng |
+| Most important operation | Structure to consider | Why | Caution |
 | --- | --- | --- | --- |
-| Đọc nhiều theo chỉ số | Mảng/mảng động | Truy cập O(1), duyệt tốt | Chèn/xóa đầu hoặc giữa O(n) |
-| Thêm cuối và quét tuần tự | Mảng động | Append O(1) khấu hao, duyệt O(n) | Resize và dung lượng dự trữ |
-| Chèn/xóa khi đã có nút | Linked list | Điều chỉnh liên kết có thể O(1) | Tìm nút vẫn O(n), tốn con trỏ |
-| Vào sau ra trước | Stack | LIFO đơn giản | Không giải quyết tra khóa |
-| Vào trước ra trước | Queue/deque | FIFO, thao tác hai đầu nhanh | Đồng thời/bền vững cần cơ chế riêng |
-| Tra cứu/cập nhật theo ID | Hash map | O(1) kỳ vọng | Tốn RAM, không có thứ tự khóa |
-| Kiểm tra ID thuộc tập | Hash set | Kiểm tra tồn tại O(1) kỳ vọng | Khóa hashable; va chạm |
-| Truy vấn phạm vi khóa | Cây cân bằng, chỉ mục B-tree | Duy trì thứ tự, O(log n + k) theo mô hình | Cập nhật, con trỏ và I/O |
-| Dữ liệu đọc nhiều, cập nhật ít | Mảng đã sắp + binary search | Tra O(log n), duyệt liên tục | Chèn O(n); cần giữ thứ tự |
-| Lấy phần tử ưu tiên nhất | Heap | Peek O(1), push/pop O(log n) | Xóa/sửa theo ID khó nếu không có index |
-| Lấy k giá trị cao nhất | Min-heap k phần tử | O(n log k) và O(k) ứng viên | Phá hòa và dữ liệu trùng |
-| Tìm tiền tố chuỗi | Trie / chỉ mục theo tiền tố | Tra theo độ dài tiền tố | Chi phí nút, Unicode, số kết quả |
-| Tập khóa nguyên miền nhỏ | Bitset | Gọn, phép bit nhanh | Không hợp miền khóa cực lớn thưa |
-| Loại nhanh các khóa chắc chắn không có | Bloom filter + nguồn chính xác | Tiết kiệm truy vấn không cần thiết | Dương tính giả, không thay thế kiểm tra chính xác |
-| Hợp nhất nhóm liên thông khi thêm cạnh | DSU / Union–Find | Union/find rất nhanh khấu hao | Không trả đường, không xóa cạnh tùy ý |
-| Duyệt hàng xóm đồ thị thưa | Danh sách kề | Bộ nhớ O(V + E), BFS/DFS tốt | Phải lưu đúng hướng cạnh |
-| Kiểm tra cạnh trên đồ thị dày | Ma trận kề | Tra cặp đỉnh O(1) | Bộ nhớ O(V²) |
+| Frequent indexed reads | Array / dynamic array | O(1) access, good scans | Front/middle insert/delete O(n) |
+| End appends and sequential scans | Dynamic array | O(1) amortized append, O(n) scan | Resizing and spare capacity |
+| Insert/delete at known node | Linked list | Link updates can be O(1) | Finding node still O(n); pointer cost |
+| Last in, first out | Stack | Simple LIFO | No key lookup |
+| First in, first out | Queue / deque | FIFO, fast two-end ops | Concurrency/durability need extra mechanisms |
+| Lookup/update by ID | Hash map | O(1) expected | RAM cost, no key order |
+| Membership check in set | Hash set | O(1) expected membership | Hashable keys; collisions |
+| Key range queries | Balanced tree, B-tree index | Preserves order, O(log n + k) in model | Updates, pointers, and I/O |
+| Read-heavy, rarely updated data | Sorted array + binary search | O(log n) lookup, contiguous scans | O(n) insert; must keep sorted |
+| Extract highest-priority item | Heap | O(1) peek, O(log n) push/pop | Hard to edit/delete by ID without index |
+| Top-k largest values | Size-k min-heap | O(n log k) time, O(k) candidates | Tie-breaking and duplicate handling |
+| String prefix search | Trie / prefix index | Lookup by prefix length | Node memory, Unicode, output count |
+| Small integer domain key set | Bitset | Compact, fast bit ops | Unfit for huge sparse domains |
+| Quickly filter absent keys | Bloom filter + authoritative store | Saves unnecessary lookups | False positives; never replace exact check |
+| Merge connected components under edge adds | DSU / Union–Find | Near-constant amortized union/find | No paths; no arbitrary edge deletion |
+| Traverse sparse graph neighbors | Adjacency list | O(V + E) memory, great BFS/DFS | Must keep edge directions right |
+| Check edges on dense graph | Adjacency matrix | O(1) vertex-pair lookup | O(V²) memory |
 
-### 20.1. Có thể dùng hai hoặc ba cấu trúc cho cùng dữ liệu không?
+### 20.1. Can Two or Three Structures Serve the Same Data?
 
-Có. Nhưng phải tính:
+Yes. Yet account for:
 
 \[
-\text{Tổng chi phí} =
-\text{khởi tạo}+
-\text{cập nhật các chỉ mục}+
-\text{truy vấn}+
-\text{lưu trữ}+
-\text{đồng bộ/khôi phục}.
+\text{Total cost} =
+\text{initialization}+
+\text{updating all indices}+
+\text{queries}+
+\text{storage}+
+\text{sync/recovery}.
 \]
 
-Biểu thức này là **mô hình khái niệm**, không phải một đơn vị duy nhất có thể cộng trực tiếp nếu chưa quy đổi thành thời gian, bộ nhớ hoặc chi phí vận hành. Khi có nhiều thước đo, nên lập **bảng đánh đổi** riêng thay vì cộng mili giây với megabyte.
+This expression is a **conceptual model**, not a single unit you can sum directly without converting into time, memory, or operational cost. With multiple metrics, build a separate **trade-off table** rather than adding milliseconds to megabytes.
 
-## 21. Quy trình ra quyết định có thể lặp lại
+## 21. A Repeatable Decision Process
 
 ~~~mermaid
 flowchart TD
-    A["Đặc tả dữ liệu và kết quả đúng"] --> B["Liệt kê thao tác, tần suất, độ trễ"]
-    B --> C["Đặt giới hạn RAM, CPU, I/O, đồng thời"]
-    C --> D["Chọn 2–3 cấu trúc/kiến trúc ứng viên"]
-    D --> E["Phân tích best/worst/average/amortized"]
-    E --> F["Hiện thực tối thiểu và kiểm thử đúng"]
-    F --> G["Đo với dữ liệu đại diện và dữ liệu bất lợi"]
-    G --> H{"Đáp ứng ràng buộc?"}
-    H -- "Có" --> I["Chọn, giám sát và ghi rõ giả định"]
-    H -- "Không" --> J["Thay cấu trúc, chỉ mục hoặc kiến trúc"]
+    A["Specify data and correctness criteria"] --> B["List operations, frequencies, latencies"]
+    B --> C["Set RAM, CPU, I/O, concurrency limits"]
+    C --> D["Pick 2-3 candidate structures/architectures"]
+    D --> E["Analyze best/worst/average/amortized"]
+    E --> F["Build minimal implementation and test correctness"]
+    F --> G["Measure on representative and adversarial data"]
+    G --> H{"Meets constraints?"}
+    H -- "Yes" --> I["Select, monitor, and document assumptions"]
+    H -- "No" --> J["Change structure, index, or architecture"]
     J --> D
 ~~~
 
-### Bước 1 — Xác định dữ liệu và thao tác
+### Step 1 — Define Data and Operations
 
-Ghi rõ kiểu khóa, độ dài, tính duy nhất, số lượng bản ghi, tỷ lệ đọc/ghi, cách xóa/cập nhật, thứ tự cần giữ và tính bền vững của dữ liệu.
+Specify key types, lengths, uniqueness, record counts, read/write ratios, delete/update patterns, required ordering, and durability.
 
-### Bước 2 — Chọn thước đo ưu tiên
+### Step 2 — Choose Priority Metrics
 
-Ví dụ:
+Examples:
 
-- Tra cứu ID dưới một giới hạn độ trễ nhất định.
-- Không vượt giới hạn RAM của tiến trình.
-- Đảm bảo công việc không mất khi worker khởi động lại.
-- Báo cáo theo thời gian đáp ứng đúng nghiệp vụ.
+- ID lookup below a target latency threshold.
+- Staying within process RAM limits.
+- Ensuring jobs survive worker restarts.
+- Reporting in business-correct chronological order.
 
-Không tối ưu một thước đo mà bỏ qua thước đo **bắt buộc** khác.
+Never optimize one metric while breaking another **mandatory** metric.
 
-### Bước 3 — Chứng minh phù hợp theo thao tác
+### Step 3 — Verify Fit by Operation
 
-Với mỗi ứng viên, lập bảng tra cứu, chèn, xóa, duyệt, bộ nhớ và worst-case; ghi rõ các giả định: cấu trúc cân bằng, băm có phân phối phù hợp, thứ tự đã sắp hay dữ liệu không đổi.
+For each candidate, tabulate lookup, insert, delete, scan, memory, and worst-case costs; explicitly note assumptions: balanced structure, well-distributed hash, sorted data, or immutable inputs.
 
-### Bước 4 — Hiện thực và kiểm thử
+### Step 4 — Implement and Verify Correctness
 
-Kiểm tra trước:
+Verify first:
 
-- Tính đúng với dữ liệu rỗng, trùng, sai kiểu và cập nhật.
-- Thứ tự FIFO/ưu tiên/phá hòa.
-- Tính nhất quán khi nhiều cấu trúc cùng chứa một khóa.
+- Correctness on empty, duplicate, invalid-type, and update inputs.
+- FIFO / priority / tie-breaking order.
+- Consistency when multiple structures track the same key.
 
-Sau đó mới so hiệu năng. Một phương án nhanh nhưng làm mất bản ghi hoặc xử lý sai thứ tự không phải lựa chọn tốt.
+Only then compare speed. A fast approach that drops records or breaks order is not a good choice.
 
-### Bước 5 — Đo trên miền đầu vào thực tế
+### Step 5 — Measure on Realistic Input Ranges
 
-Đo ở nhiều quy mô, bao gồm mức cao nhất dự kiến. Dữ liệu thử nên có khóa ngẫu nhiên, khóa trùng, chuỗi dài, tỷ lệ đọc/ghi khác nhau và kịch bản dữ liệu không nằm hết trong cache.
+Measure across multiple scales, up to expected peak load. Test inputs should include random keys, duplicate keys, long strings, varied read/write mixes, and datasets larger than CPU cache.
 
-Benchmark một lần không chứng minh được độ phức tạp. Dùng phân tích để dự báo bậc tăng trưởng, dùng benchmark để đo **hằng số, phân bố độ trễ và hành vi hệ thống**.
+A single benchmark does not prove complexity. Use analysis to predict growth order, and benchmarks to measure **constants, latency distributions, and system behavior**.
 
-## 22. Sai lầm thường gặp khi chọn cấu trúc dữ liệu
+## 22. Common Mistakes When Choosing Data Structures
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| “Cứ dùng dict vì O(1)” | Không có thứ tự khóa và có thể tốn RAM | Kiểm tra truy vấn phạm vi, tính thứ tự và dữ liệu |
-| “Cứ dùng linked list vì chèn O(1)” | Bỏ qua O(n) tìm vị trí | Phân biệt có sẵn tham chiếu nút hay không |
-| “List Python là linked list” | Dự đoán sai truy cập/chèn | Nhớ list là mảng động tham chiếu |
-| “Heap luôn được sắp xếp” | Đọc sai phần tử ngoài gốc | Chỉ tin tính chất ưu tiên của heap |
-| “Có queue thì mọi worker lấy FIFO tuyệt đối” | Sai trong hệ đồng thời/phân tán | Định nghĩa thứ tự, ack, retry và tính bền vững |
-| “O(1) nghĩa là lần nào cũng như nhau” | Bỏ qua resize/va chạm/GC | Ghi rõ khấu hao, trung bình hay xấu nhất |
-| “Map giữ thứ tự chèn nên hỗ trợ khoảng khóa” | Trả dữ liệu sai thứ tự nghiệp vụ | Dùng ordered index hoặc sắp xếp |
-| “Dùng Bloom filter để quyết định chắc chắn có” | Dương tính giả làm mất dữ liệu | Kiểm tra lại ở nguồn chính xác |
-| “Thêm chỉ mục nào cũng tốt” | Ghi chậm và tốn lưu trữ | Đánh đổi đọc–ghi theo workload |
-| “Top-k phải sort tất cả” | Tốn thời gian và RAM khi k nhỏ | Cân nhắc heap k phần tử |
-| “Khử trùng lặp chính xác không cần lưu trạng thái” | Có thể chấp nhận trùng hoặc loại nhầm | Dùng set/index/DB hoặc nêu rõ xấp xỉ |
-| “Cấu trúc dữ liệu tự giải quyết đồng thời” | Race condition, mất hoặc xử lý trùng | Thiết kế khóa/giao dịch/queue phù hợp |
-| “Cùng Big-O thì cùng tốc độ” | Bỏ qua cache, overhead và I/O | Đo trên môi trường thực tế |
-| “Cấu trúc nhanh nhất là cấu trúc tốt nhất” | Vượt RAM, lỗi khôi phục hoặc sai thứ tự | Xét mọi ràng buộc bắt buộc |
+| "Just use `dict` for O(1)" | Lacks key sort order and uses extra RAM | Check range queries, ordering, and data |
+| "Just use a linked list for O(1) insert" | Ignores O(n) position lookup | Check whether node reference is already held |
+| "Python `list` is a linked list" | Mispredicts access/insert costs | Remember `list` is a reference dynamic array |
+| "A heap is always sorted" | Reads wrong items past the root | Rely only on heap priority invariant |
+| "A queue makes all workers strictly FIFO" | Breaks in concurrent/distributed systems | Specify ordering, acks, retries, and durability |
+| "O(1) means every call takes the same time" | Ignores resize/collisions/GC | Specify amortized, average, or worst case |
+| "Maps preserve insertion order so they support key ranges" | Returns wrong business order | Use ordered indices or sorting |
+| "Use a Bloom filter to prove presence" | False positives lose or corrupt data | Verify against an authoritative store |
+| "Adding any index is always good" | Slows writes and bloats storage | Balance read–write trade-offs per workload |
+| "Top-k requires sorting everything" | Wastes time and RAM when k is small | Consider a k-element heap |
+| "Exact deduplication needs no state" | Risks duplicates or false drops | Use sets/indices/DB or explicitly allow approximation |
+| "Data structures handle concurrency on their own" | Race conditions, lost or duplicate work | Design locks/transactions/queues properly |
+| "Same Big-O means same speed" | Ignores caches, overhead, and I/O | Measure in realistic environments |
+| "Fastest structure is best structure" | Blows RAM, fails recovery, or breaks order | Respect all mandatory constraints |
 
-## 23. Bài tập tự luyện
+## 23. Self-Practice Exercises
 
-### Bài 1 — Chọn theo thao tác
+### Exercise 1 — Choosing by Operation
 
-Một ứng dụng cần đọc phần tử thứ i trong danh sách điểm hàng triệu lần, nhưng chỉ thêm điểm mới ở cuối. Bạn chọn **mảng động** hay **linked list** làm cấu trúc chính? Giải thích chi phí của truy cập vị trí và append.
+An application reads the i-th score in a score list millions of times, appending new scores only at the end. Do you choose a **dynamic array** or **linked list** as the main structure? Explain positional access and append costs.
 
-### Bài 2 — FIFO và LIFO
+### Exercise 2 — FIFO and LIFO
 
-Cho các công việc A, B, C đến theo thứ tự ấy. Hãy nêu thứ tự lấy ra nếu dùng stack và queue. Trường hợp nào phù hợp xử lý bài nộp theo thứ tự đến?
+Jobs A, B, C arrive in that order. State removal orders under a stack and a queue. Which fits processing submissions in arrival order?
 
-### Bài 3 — Tra cứu nhiều lần
+### Exercise 3 — Repeated Lookups
 
-Có n = 100.000 mã và m = 50.000 lần hỏi “mã này có tồn tại không?”. So sánh quét list cho từng lần với xây một set rồi tra cứu. Kết luận phải ghi rõ chi phí xây set và giả định thời gian tra cứu băm.
+There are n = 100,000 IDs and m = 50,000 queries asking "does this ID exist?" Compare scanning a list per query against building a set first and querying it. State set build cost and hash lookup assumptions.
 
-### Bài 4 — Có thứ tự hay không?
+### Exercise 4 — Ordered or Unordered?
 
-Bạn cần trả mọi đơn hàng có thời gian tạo nằm giữa hai mốc. Vì sao hash map theo ID không đủ để làm phép truy vấn phạm vi ấy hiệu quả trực tiếp? Hãy đề xuất một chỉ mục có thứ tự phù hợp.
+You must return all orders created between two timestamps. Why is a hash map keyed by ID insufficient directly for this range query? Propose a suitable ordered index.
 
-### Bài 5 — Binary search và chi phí chèn
+### Exercise 5 — Binary Search and Insertion Cost
 
-Một danh sách số luôn được sắp xếp. Tìm một số có thể dùng O(log n) phép so sánh. Nếu mỗi phút phải chèn hàng nghìn số mới vào giữa danh sách Python, chi phí nào có thể trở thành nút thắt? Nêu lựa chọn cấu trúc khác.
+A numeric list is kept sorted. Finding a number takes O(log n) comparisons. If thousands of new numbers are inserted into the middle of a Python list every minute, what becomes the bottleneck? Suggest an alternative structure.
 
-### Bài 6 — Top-k
+### Exercise 6 — Top-k
 
-Trong n = 1.000.000 điểm, chỉ cần 10 điểm cao nhất. So sánh sort toàn bộ với min-heap kích thước 10 về bậc thời gian và bộ nhớ ứng viên. Nếu có nhiều điểm bằng nhau, quy tắc phá hòa ảnh hưởng thế nào?
+Among n = 1,000,000 scores, only the top 10 are needed. Compare sorting everything against a size-10 min-heap in time order and candidate memory. If ties occur, how do tie-breaking rules affect the result?
 
-### Bài 7 — Heap và cập nhật trạng thái
+### Exercise 7 — Heaps and State Updates
 
-Một phiếu có ưu tiên 20 được đưa vào heap rồi bị đổi thành 80. Vì sao chỉ sửa bản ghi trong dict chưa chắc cập nhật đúng thứ tự heap? Hãy mô tả hai cách xử lý và rủi ro của lazy deletion.
+A ticket with priority 20 enters a heap and later changes to 80. Why does editing the record in a dict alone fail to fix heap order? Describe two ways to handle this and the risk of lazy deletion.
 
-### Bài 8 — Đồ thị
+### Exercise 8 — Graphs
 
-Mạng có V = 10.000 đỉnh và E = 20.000 cạnh. Hãy so sánh bậc bộ nhớ của adjacency list với adjacency matrix. Khi cần duyệt tất cả đỉnh đến được, biểu diễn nào thường phù hợp hơn?
+A network has V = 10,000 vertices and E = 20,000 edges. Compare memory order of an adjacency list vs. an adjacency matrix. When traversing all reachable vertices, which representation usually fits better?
 
-### Bài 9 — Trie và Unicode
+### Exercise 9 — Tries and Unicode
 
-Một hệ thống gợi ý tên tiếng Việt theo tiền tố. Nếu dùng trie, cần xác định đơn vị ký tự và cách chuẩn hóa như thế nào để những chuỗi có dấu nhìn giống nhau không bị xử lý bất nhất?
+A Vietnamese name autocomplete system uses a trie. Which character units and normalization rules should be specified so visually identical accented strings are not handled inconsistently?
 
-### Bài 10 — Bloom filter
+### Exercise 10 — Bloom Filters
 
-Một Bloom filter báo “có thể có” cho một mã đơn hàng. Có thể kết luận đơn chắc chắn tồn tại không? Nếu báo “chắc chắn không có” thì có thể kết luận gì dưới các giả định Bloom filter chuẩn?
+A Bloom filter reports "possibly present" for an order ID. Can you conclude the order definitely exists? If it reports "definitely not present," what can you conclude under standard Bloom filter assumptions?
 
-### Bài 11 — Đếm ID phân biệt
+### Exercise 11 — Counting Distinct IDs
 
-Một luồng chứa 100 triệu sự kiện nhưng chỉ 5 triệu ID phân biệt. Vì sao đếm chính xác bằng set cần bộ nhớ tỷ lệ với số ID phân biệt? Nếu RAM không đủ, có những lựa chọn nào và khi nào được phép dùng xấp xỉ?
+A stream carries 100 million events with only 5 million distinct IDs. Why does exact counting with a set require memory proportional to distinct IDs? If RAM is insufficient, what options exist and when is approximation acceptable?
 
-### Bài 12 — Phân tích ví dụ Python
+### Exercise 12 — Tracing the Python Example
 
-Với `sample` và `analyze_tickets(sample, k=2)` ở phần 18, hãy lần theo:
+Given `sample` and `analyze_tickets(sample, k=2)` in Section 18, trace:
 
-1. Mã nào bị bỏ qua do trùng?
-2. Thứ tự FIFO là gì?
-3. Hai phiếu top-k là những phiếu nào?
-4. Tại sao T02 giữ ưu tiên 80, không đổi thành 99?
-5. Nếu k = 0, kết quả nào vẫn phải được tính?
+1. Which ID is skipped as a duplicate?
+2. What is the FIFO order?
+3. Which two tickets are in top-k?
+4. Why does T02 keep priority 80 rather than changing to 99?
+5. If k = 0, what results must still be computed?
 
-*Đáp án đối chiếu:* phiếu `T02` lần thứ hai bị bỏ; FIFO là T01, T02, T03, T04, T05; top-2 lần lượt T04, T02; bản ghi đầu tiên được giữ; với k = 0 vẫn có map, deque và số lượng trùng.
+*Check answers:* the second `T02` ticket is skipped; FIFO is `T01, T02, T03, T04, T05`; top-2 are `T04, T02`; first record is retained; when k = 0, map, deque, and duplicate count are still computed.
 
-### Bài 13 — Chọn nhiều cấu trúc
+### Exercise 13 — Combining Multiple Structures
 
-Thiết kế hệ thống quản lý tài liệu cần: tìm theo ID, xử lý FIFO, trả các tài liệu tạo trong một khoảng thời gian và lấy 20 tài liệu ưu tiên cao nhất. Hãy chọn các cấu trúc hoặc chỉ mục riêng và nêu **bất biến nhất quán** khi xóa một tài liệu.
+Design a document management system needing: lookup by ID, FIFO processing, listing documents created within a time range, and fetching the 20 highest-priority documents. Choose dedicated structures or indices and state the **consistency invariant** when deleting a document.
 
-### Bài 14 — Bài toán nguồn dữ liệu
+### Exercise 14 — Data Source Durability
 
-Vì sao một danh sách Python với deque và dict trong bộ nhớ không tự bảo đảm dữ liệu còn sau khi server khởi động lại? Nếu bắt buộc không mất bài nộp và có nhiều worker, cần thêm những thành phần/đảm bảo nào?
+Why do an in-memory Python deque and dict fail to guarantee data survives server restarts? If zero submissions may be lost across multiple workers, what components/guarantees must be added?
 
-### Bài 15 — Đánh giá cấu trúc theo chi phí
+### Exercise 15 — Evaluating Structures by Cost
 
-Hãy lập bảng cho hai phương án:
+Tabulate two options:
 
-- A: lưu tất cả bằng list, quét để tìm ID, thêm cuối nhanh.
-- B: lưu list để giữ thứ tự và dict để tra ID.
+- A: store everything in a list, scan for IDs, fast end-append.
+- B: keep a list for order and a dict for ID lookup.
 
-Nếu mỗi lần thêm phải cập nhật cả hai, hãy so tổng chi phí khi số truy vấn tăng, và nêu cách xử lý khi cập nhật một cấu trúc thành công nhưng cập nhật cấu trúc kia thất bại.
+If every insert must update both, compare total cost as lookup count rises, and explain how to handle partial failure if one structure updates while the other fails.
 
-## 24. Checklist khi chọn cấu trúc dữ liệu
+## 24. Checklist When Choosing Data Structures
 
-1. **Đầu vào là gì?** Kiểu khóa, giá trị, số phần tử n, độ dài khóa, số đỉnh/cạnh?
-2. **Thao tác chủ đạo là gì?** Tra theo vị trí, tra khóa, tìm phạm vi, thêm/xóa, ưu tiên hay FIFO?
-3. **Cần thứ tự nào?** Thứ tự chèn, thời gian, khóa tăng dần, mức ưu tiên hay thứ tự toàn cục?
-4. **Kết quả cần chính xác hay được phép xấp xỉ?** Một Bloom filter có phù hợp không?
-5. **Bảo đảm về độ phức tạp là gì?** Worst-case, average/expected hay amortized?
-6. **Có chi phí khởi tạo chỉ mục không?** Có đủ truy vấn để bù chi phí đó không?
-7. **Cập nhật hoặc xóa xảy ra thường xuyên không?** Có làm chỉ mục nhanh đọc nhưng đắt ghi không?
-8. **Giới hạn RAM là bao nhiêu?** Đã tính input, output, cache, con trỏ, heap và stack chưa?
-9. **Dữ liệu có tồn tại lâu dài không?** Có cần cơ sở dữ liệu, snapshot, WAL hoặc hàng đợi bền vững?
-10. **Có nhiều luồng/worker không?** Cần khóa, giao dịch, ack, idempotency hay ràng buộc duy nhất?
-11. **Nếu dùng nhiều cấu trúc phụ, bất biến nhất quán là gì?** Có chiến lược xử lý mục stale không?
-12. **Dữ liệu có thay đổi theo thời gian không?** Chỉ mục có được cập nhật/khôi phục đúng không?
-13. **Đã kiểm thử trường hợp rỗng, trùng, hòa ưu tiên và đầu vào bất lợi chưa?**
-14. **Benchmark có cùng hợp đồng chức năng, nhiều kích thước và môi trường đích không?**
-15. **Đã chọn phương án theo ràng buộc bắt buộc thay vì chỉ theo một dòng Big-O chưa?**
+1. **What is the input?** Key types, values, item count n, key length, vertex/edge counts?
+2. **What is the dominant operation?** Positional lookup, key lookup, range query, insert/delete, priority, or FIFO?
+3. **What order is needed?** Insertion order, timestamp, ascending key, priority, or global order?
+4. **Must results be exact or can they be approximate?** Would a Bloom filter fit?
+5. **What complexity guarantee applies?** Worst-case, average/expected, or amortized?
+6. **Is there an index build cost?** Are there enough queries to pay it off?
+7. **Are updates or deletions frequent?** Will a read-optimized index become write-expensive?
+8. **What is the RAM budget?** Accounted for input, output, caches, pointers, heap, and stack?
+9. **Must data persist long-term?** Need a database, snapshots, WAL, or durable queue?
+10. **Are there multiple threads/workers?** Need locks, transactions, acks, idempotency, or unique constraints?
+11. **If using multiple auxiliary structures, what is the consistency invariant?** Is there a stale-entry strategy?
+12. **Does data change over time?** Are indices updated/rebuilt properly?
+13. **Tested empty, duplicate, tied-priority, and adversarial inputs?**
+14. **Do benchmarks share the same functional contract across sizes and target environments?**
+15. **Was the choice driven by mandatory constraints rather than a single Big-O row?**
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Chọn cấu trúc dữ liệu bắt đầu từ thao tác và đặc tả**, không bắt đầu từ tên cấu trúc “nghe có vẻ nhanh”.
-- **Mảng động** mạnh về truy cập chỉ số và thêm cuối; **linked list** có lợi khi sửa liên kết tại nút đã biết nhưng không giỏi truy cập ngẫu nhiên.
-- **Stack/queue/deque** hiện thực thứ tự LIFO/FIFO; **hash map/set** hỗ trợ tra khóa và kiểm tra tồn tại hiệu quả trong điều kiện trung bình/kỳ vọng.
-- **Cấu trúc có thứ tự** như cây cân bằng/B-tree phù hợp truy vấn phạm vi; **heap** phù hợp ưu tiên/top-k nhưng không hỗ trợ tìm khóa tùy ý như map.
-- **Trie**, **bitset**, **Bloom filter**, **DSU** và các biểu diễn **đồ thị** phục vụ những thao tác chuyên biệt; cần hiểu rõ phạm vi để tránh dùng sai.
-- **O(1) kỳ vọng**, **O(1) khấu hao** và **O(1) xấu nhất** là những phát biểu khác nhau. Không nên biến benchmark tốt trên dữ liệu nhỏ thành bảo đảm tổng quát.
-- **Nhiều cấu trúc có thể phối hợp** để phục vụ nhiều thao tác, nhưng phải tính thêm RAM, chi phí cập nhật và bất biến nhất quán.
-- Khi dữ liệu sống trong **hệ điều hành, mạng, cơ sở dữ liệu và hệ thống nhiều worker**, độ bền, đồng thời, I/O và tính đúng nghiệp vụ quan trọng không kém độ phức tạp.
+- **Data structure selection starts from operations and specifications**, not from a structure name that "sounds fast."
+- **Dynamic arrays** excel at indexed access and end appends; **linked lists** help when editing links at a known node, yet perform poorly on random access.
+- **Stacks/queues/deques** enforce LIFO/FIFO ordering; **hash maps/sets** provide fast average/expected key lookup and membership checks.
+- **Ordered structures** like balanced trees/B-trees fit range queries; **heaps** fit priority/top-k tasks, yet do not support arbitrary key lookups like maps.
+- **Tries**, **bitsets**, **Bloom filters**, **DSU**, and **graph representations** serve specialized operations; know their boundaries to avoid misuse.
+- **O(1) expected**, **O(1) amortized**, and **O(1) worst-case** are distinct statements. Never extrapolate a small-data benchmark into a universal guarantee.
+- **Multiple structures can work together** to serve multiple operations, at the price of extra RAM, update cost, and consistency invariants.
+- When data lives across **operating systems, networks, databases, and multi-worker systems**, durability, concurrency, I/O, and business correctness matter just as much as asymptotic complexity.
 
-**Câu hỏi tự kiểm tra:** Một dịch vụ đang dùng list để giữ 10 triệu bản ghi nhưng cần tra theo ID hàng nghìn lần mỗi giây, lấy bài ưu tiên cao nhất, đồng thời không được vượt giới hạn RAM. Bạn sẽ xác định những thao tác và phép đo nào trước, chọn những cấu trúc ứng viên nào, và làm thế nào để chứng minh rằng cách tối ưu mới không làm mất, nhân đôi hoặc xử lý sai thứ tự các bản ghi?
+**Self-check question:** A service currently uses a list to store 10 million records, yet needs thousands of ID lookups per second, extraction of the highest-priority item, and strict adherence to a RAM cap. Which operations and measurements would you specify first, which candidate structures would you choose, and how would you prove your optimization never drops, duplicates, or misorders records?

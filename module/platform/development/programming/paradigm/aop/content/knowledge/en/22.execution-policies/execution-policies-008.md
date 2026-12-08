@@ -1,161 +1,161 @@
-# Không dùng Aspect để che giấu thiếu sót trong hợp đồng nghiệp vụ
+# Do Not Use Aspects to Hide Missing Pieces in the Business Contract
 
-## 1. Vấn đề cốt lõi
+## 1. The core problem
 
-Trong lập trình hướng khía cạnh (Aspect-Oriented Programming — **AOP**), một **Aspect** đóng gói hành vi xuất hiện ở nhiều vị trí thực thi: đo thời gian, ghi nhận sự kiện, quản lý ngữ cảnh truy vết, giới hạn tài nguyên hoặc áp dụng chính sách kỹ thuật đã được định nghĩa. **Advice** được chạy tại các **join point** do **pointcut** lựa chọn; tùy cơ chế AOP, advice có thể thực thi trước, sau hoặc bao quanh lời gọi/phần thực thi được chọn.
+In Aspect-Oriented Programming (**AOP**), an **Aspect** encapsulates behavior appearing across multiple execution sites: timing, event recording, tracing context management, resource limiting, or applying defined technical policies. **Advice** executes at **join points** matched by a **pointcut**; depending on the AOP mechanism, advice may run before, after, or around the selected invocation/execution.
 
-Khả năng chèn hành vi mà không sửa thân phương thức rất hữu ích, nhưng cũng nguy hiểm: chỉ một Aspect có thể thay đổi tham số, bỏ qua một lần gọi, nuốt exception, sửa giá trị trả về, tự retry hoặc làm phát sinh side effect. Nếu các thay đổi này ngầm “vá” một API không rõ nghĩa hay một mô hình nghiệp vụ thiếu điều kiện, người đọc mã nghiệp vụ sẽ không thấy hợp đồng thực sự đang được thực thi.
+Injecting behavior without editing method bodies is powerful, yet dangerous: a single Aspect can mutate arguments, skip an invocation, swallow exceptions, alter return values, silently retry, or trigger side effects. If those changes quietly “patch over” an ambiguous API or an incomplete business model, readers of the business code cannot see the real contract being enforced.
 
-**Nguyên tắc:** hợp đồng nghiệp vụ phải tồn tại và được hiểu một cách tường minh ở nơi định nghĩa/người sử dụng API, dù việc kiểm tra một số điều kiện có được tái sử dụng qua cơ chế AOP hay không. Aspect không nên biến một thao tác sai theo hợp đồng thành một thao tác có vẻ thành công, hoặc bổ sung một nghĩa nghiệp vụ mới mà caller không hề biết.
+**Principle:** the business contract must exist and be explicitly understood where the API is defined and consumed, regardless of whether checking some conditions is reused via AOP. An Aspect must never disguise a contract-violating operation as seemingly successful, nor invent new business semantics unknown to callers.
 
-Ví dụ, nếu chuyển tiền yêu cầu `amount > 0` và đủ số dư, một advice âm thầm biến `amount = -100` thành `100` không phải “xử lý kỹ thuật”; đó là đổi ý nghĩa lệnh chuyển tiền. Nếu một Aspect bắt lỗi `InsufficientFunds` rồi trả “thành công” mặc định, dữ liệu báo cáo và hành vi của khách hàng sẽ không còn khớp với số dư thực tế.
+For example, if a money transfer requires `amount > 0` and sufficient balance, an advice silently turning `amount = -100` into `100` is not “technical handling”; it alters the transfer command's meaning. If an Aspect catches `InsufficientFunds` and returns a default “success”, customer behavior and reports diverge from actual balances.
 
-Bài này trình bày cách nhận diện ranh giới ấy trong **AOP nói chung**, cách thiết kế hợp đồng, cách phân loại chính sách thực thi, ví dụ Java 17+ chạy được và chiến lược kiểm thử đối với advice.
+This lesson explains how to recognize that boundary in **general AOP**, design clear contracts, classify execution policies, examine a runnable Java 17+ example, and test advice rigorously.
 
-## 2. Hợp đồng nghiệp vụ là gì?
+## 2. What is a business contract?
 
-Hợp đồng mô tả điều bên gọi **được phép yêu cầu**, điều bên cung cấp **cam kết thực hiện**, và điều gì xảy ra khi yêu cầu không hợp lệ hoặc không thể hoàn thành. Nó bao gồm cả các quy tắc không được ghi bằng ngôn ngữ lập trình cụ thể.
+A contract specifies what the caller **is permitted to request**, what the provider **promises to perform**, and what happens when a request is invalid or cannot complete. It includes rules not necessarily expressible in a specific programming language's type system.
 
-### 2.1. Các lớp của hợp đồng
+### 2.1. Layers of a contract
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ trong chuyển tiền |
+| Component | Question to answer | Example in money transfer |
 | --- | --- | --- |
-| **Tiền điều kiện (preconditions)** | Lệnh đầu vào nào hợp lệ? | Số tiền dương, tài khoản nguồn/đích hợp lệ, không trùng nhau |
-| **Bất biến (invariants)** | Trạng thái nào luôn phải được duy trì? | Không tạo số dư âm nếu sản phẩm cấm thấu chi; bảo toàn giá trị khi chuyển nội bộ |
-| **Hậu điều kiện (postconditions)** | Sau thành công, điều gì phải đúng? | Ghi nợ nguồn và ghi có đích đúng số tiền |
-| **Semantics của lỗi** | Thao tác thất bại được báo thế nào? | Lệnh không hợp lệ ném lỗi; thiếu tiền không chuyển phần còn lại |
-| **Tính nguyên tử và side effect** | Khi lỗi ở giữa, phần việc nào được giữ? | Không ghi nợ nguồn nếu ghi có đích chưa thể thực hiện theo hợp đồng nguyên tử |
-| **Idempotency** | Gửi lại cùng một lệnh có được tính lại không? | Cùng request key, cùng nội dung được trả lại kết quả cũ theo quy tắc đã công bố |
-| **Quyền hạn** | Ai được thực hiện thao tác nào? | Chỉ chủ tài khoản hoặc chủ thể được ủy quyền |
-| **Thời gian và đồng thời** | Timeout, thứ tự và cạnh tranh được xử lý ra sao? | Timeout không tự khẳng định giao dịch đã bị rollback |
-| **Khả năng quan sát** | Caller nhìn thấy trạng thái nào? | Success, rejected, pending, unknown, duplicate |
+| **Preconditions** | Which input commands are valid? | Positive amount, valid source/destination accounts, non-identical accounts |
+| **Invariants** | Which state properties must always hold? | Never create negative balances if overdraft is forbidden; conserve value across internal transfers |
+| **Postconditions** | After success, what must be true? | Source debited and destination credited by exact amount |
+| **Error semantics** | How are failures reported? | Invalid command throws; insufficient funds transfers nothing partially |
+| **Atomicity and side effects** | On mid-way failure, what remains? | Do not debit source if destination cannot be credited under atomic contract |
+| **Idempotency** | Does resending the same command repeat effects? | Same request key and payload return prior result per published rules |
+| **Authorization** | Who may perform which action? | Only account owner or authorized principal |
+| **Timing and concurrency** | How are timeouts, ordering, and races handled? | Timeout does not prove the transfer rolled back |
+| **Observability** | Which statuses does the caller see? | Success, rejected, pending, unknown, duplicate |
 
-Một phương thức có thể có hợp đồng bằng kiểu dữ liệu, tài liệu API, tên hành động, exception hoặc kết quả có cấu trúc. Hợp đồng không nhất thiết phải là một file tài liệu riêng, nhưng phải **có thể tìm thấy, kiểm chứng và hiểu** bởi người gọi lẫn người bảo trì.
+A method's contract can be conveyed via types, API docs, action names, exceptions, or structured result types. A contract need not be a separate document file, yet it must be **discoverable, verifiable, and intelligible** to both callers and maintainers.
 
-### 2.2. “Chạy đúng” không có nghĩa “đúng hợp đồng”
+### 2.2. “Running without error” does not mean “contractually correct”
 
-Giả sử lệnh `reserve(item, quantity)` được gọi với `quantity = 0`. Một Aspect tự đổi thành `1` có thể làm thao tác “chạy được” và không ném lỗi, nhưng người gọi vừa bị đặt trước một hành vi khác với yêu cầu. Tương tự, nếu API hứa ném exception khi thiếu quyền, advice trả giá trị rỗng khiến lỗi quyền truy cập bị diễn giải thành “không có dữ liệu”.
+Suppose `reserve(item, quantity)` is called with `quantity = 0`. An Aspect silently changing it to `1` lets the call “succeed” without throwing, yet commits the caller to an action different from what was asked. Likewise, if an API promises an exception on missing permissions, an advice returning an empty value makes an authorization error look like “no data found”.
 
-Khi Aspect làm thay đổi dữ liệu quan trọng, sự thành công bề ngoài có thể che giấu:
+When an Aspect alters critical data, surface-level success can mask:
 
-- Thiết kế kiểu dữ liệu thiếu miền giá trị hợp lệ.
-- Thiếu xác thực ở đầu vào thực tế (kể cả lời gọi nội bộ không qua advice).
-- Sai bất biến ở tầng domain/service.
-- Quy tắc idempotency không được khai báo.
-- Lỗi side effect, transaction boundary, consistency hoặc timeout chưa có hợp đồng.
-- Exception bị dịch sai từ “không được phép” sang “không tìm thấy” hoặc từ “chưa biết kết quả” sang “thất bại chắc chắn”.
+- Data types lacking valid value domains.
+- Missing input validation on actual execution paths (including internal calls bypassing advice).
+- Broken invariants in the domain/service layer.
+- Undeclared idempotency rules.
+- Unspecified side effects, transaction boundaries, consistency, or timeout contracts.
+- Exceptions mistranslated from “forbidden” to “not found” or from “unknown outcome” to “definitive failure”.
 
-Aspect không phải nơi thay thế việc định nghĩa các điểm trên.
+An Aspect is not a substitute for defining those rules.
 
-## 3. Phân công trách nhiệm: domain, API và Aspect
+## 3. Dividing responsibilities: domain, API, and Aspect
 
-Một cách kiểm tra thực tế là hỏi: **Nếu tắt cơ chế weaving hoặc gọi nghiệp vụ bằng một đường không đi qua Aspect, quy tắc đó có còn đúng không?** Với bất biến cốt lõi của domain, câu trả lời cần là **có**. Một Aspect có thể áp dụng thêm lớp kiểm tra ở ranh giới nhưng hệ thống không được mất tính đúng đắn của domain chỉ vì advice không chạy.
+A practical litmus test is asking: **If weaving is disabled or business logic is invoked via a path bypassing the Aspect, does that rule still hold?** For core domain invariants, the answer must be **yes**. An Aspect may add a boundary enforcement layer, yet the system must never lose domain correctness merely because advice did not run.
 
-### 3.1. Quy tắc nên nằm ở domain/API
+### 3.1. Rules belonging in the domain/API
 
-Các ví dụ điển hình:
+Typical examples:
 
-- Tài khoản phải có đủ tiền trước khi ghi nợ.
-- Không được đặt hàng với số lượng bằng 0 nếu hợp đồng yêu cầu số lượng dương.
-- Trạng thái đơn hàng không được chuyển trực tiếp từ `CANCELLED` sang `SHIPPED`.
-- Phép tính giá/thuế/chiết khấu phải đúng theo quy tắc nghiệp vụ.
-- Yêu cầu tạo thanh toán cần khóa idempotency theo hợp đồng, không chỉ “đoán retry rồi tránh ghi trùng”.
-- Đường chuyển đổi giữa thành công, từ chối và kết quả chưa rõ phải được mô tả cụ thể.
+- An account must have sufficient funds before debiting.
+- Orders cannot be placed with quantity 0 if the contract requires positive quantity.
+- Order status must not jump directly from `CANCELLED` to `SHIPPED`.
+- Price/tax/discount math must follow business rules.
+- Payment creation requires a contractual idempotency key, not merely “guessing retries to avoid duplicates”.
+- Transitions across success, rejection, and unknown outcome must be explicitly modeled.
 
-Những quy tắc này tác động đến **ý nghĩa** của hành động và dữ liệu; nên xuất hiện qua domain model, application service, API contract và bài kiểm thử tương ứng.
+These rules define the **meaning** of actions and data; they belong in domain models, application services, API contracts, and corresponding unit tests.
 
-### 3.2. Mối quan tâm cắt ngang phù hợp với Aspect
+### 3.2. Cross-cutting concerns suited to Aspects
 
-Các ví dụ thường phù hợp hơn:
+More suitable examples:
 
-- Đo elapsed time, tăng counter, gắn trace/correlation context, ghi audit/diagnostic event theo chính sách đã công bố.
-- Chuẩn hóa một cấu trúc telemetry không làm lộ tham số nhạy cảm.
-- Kiểm soát kỹ thuật như rate limiting hoặc concurrency cap **khi contract đã nói rõ** lệnh có thể bị từ chối/quá tải.
-- Quản lý tracing context, deadline hoặc cơ chế dọn dẹp tài nguyên thuộc lớp điều phối.
-- Chuyển exception kỹ thuật thành một loại lỗi **đã nằm trong API contract** ở đúng ranh giới, giữ nguyên nguyên nhân và trạng thái nghiệp vụ.
-- Thực thi chính sách kiểm tra truy cập **được đặc tả rõ** và được bao phủ bởi các đường gọi tin cậy.
+- Measuring elapsed time, incrementing counters, propagating trace/correlation context, emitting audit/diagnostic events per published policy.
+- Standardizing telemetry formats without leaking sensitive arguments.
+- Technical controls such as rate limiting or concurrency caps **when the contract explicitly states** requests may be rejected/throttled.
+- Managing tracing context, deadlines, or coordinator-level resource cleanup.
+- Translating technical exceptions into error types **already part of the API contract** at the proper boundary, preserving causes and business state.
+- Enforcing **explicitly specified** access-control policies covering all trusted entry paths.
 
-Danh sách này không biến các chính sách thành “thuần kỹ thuật” trong mọi hệ thống. **Quyền truy cập, quota, deadline và transaction** đôi khi là một phần hợp đồng nghiệp vụ. Khi đó, hành vi nhìn thấy bởi caller phải được tài liệu hóa và kiểm thử như hợp đồng công khai, dù chi tiết thực thi có thể được tái sử dụng qua Aspect.
+This list does not turn those policies into “purely technical” details in every system. **Authorization, quotas, deadlines, and transactions** are often part of the business contract. When so, caller-visible behavior must be documented and tested as a public contract, even though enforcement code is reused via an Aspect.
 
-### 3.3. Bảng quyết định nhanh
+### 3.3. Quick decision table
 
-| Nếu một advice đang… | Nguy cơ | Thiết kế tốt hơn |
+| If an advice is… | Risk | Better design |
 | --- | --- | --- |
-| Biến số tiền âm thành số dương | Đổi ngữ nghĩa lệnh | Kiểu `Money`/validation trong domain; trả lỗi rõ |
-| Nuốt lỗi và trả đối tượng “OK” giả | Che lỗi và tạo thông tin sai | Giữ exception/kết quả lỗi theo hợp đồng |
-| Retry thao tác có side effect | Có thể thực thi hai lần | Quy tắc retry và idempotency được đặc tả, chỉ retry thao tác an toàn |
-| Đổi lỗi “chưa biết kết quả” thành “chắc chắn thất bại” | Caller gửi lại gây tác dụng kép | Trạng thái `UNKNOWN/PENDING` và cơ chế reconciliation |
-| Tự mở/đóng transaction quanh một phần thao tác | Hiểu sai atomicity | Định nghĩa transaction boundary từ use case và nguồn dữ liệu |
-| Tự thêm default value thiếu trong API | Che tiền điều kiện thiếu | API định nghĩa default rõ hoặc yêu cầu caller cung cấp |
-| Tự gắn nhãn log và metric | Thường ít ảnh hưởng nghiệp vụ | Giữ telemetry độc lập và quan sát được lỗi của chính nó |
-| Từ chối theo quota đã công bố | Là chính sách có thể nhìn thấy | Trả lỗi quá tải đã định nghĩa; nêu đơn vị tính/quota/retry-after |
-| Kiểm tra quyền theo rule đã công bố | Có thể hợp lệ nhưng nhạy cảm | Giữ bảo vệ ở mọi đường truy cập, kiểm thử bypass và fail-closed đúng chính sách |
+| Turning negative amounts positive | Alters command meaning | `Money` value type / domain validation; return clear error |
+| Swallowing errors and returning fake “OK” | Hides failures and creates false state | Preserve exceptions/error results per contract |
+| Retrying side-effecting operations | Can execute twice | Explicit retry and idempotency rules; retry only safe ops |
+| Turning “unknown outcome” into “definite failure” | Caller resends and duplicates effects | `UNKNOWN/PENDING` status and reconciliation |
+| Opening/closing transactions over partial steps | Misrepresents atomicity | Define transaction boundaries from use case and data sources |
+| Injecting missing default values in API | Hides missing preconditions | API defines explicit defaults or requires caller input |
+| Attaching log tags and metrics | Usually low business impact | Keep telemetry isolated with observable self-failures |
+| Rejecting based on published quotas | Visible policy behavior | Return defined overload errors; state units/quotas/retry-after |
+| Enforcing published authorization rules | Valid yet security-sensitive | Enforce on all access paths, test bypasses and fail-closed policy |
 
-Điểm quyết định không phải tên gọi “business” hay “technical”, mà là **hợp đồng có thay đổi hay không, ai sở hữu quy tắc, người gọi có thể dự đoán và kiểm thử nó hay không**.
+The deciding factor is not the label “business” vs. “technical”, but **whether the contract changes, who owns the rule, and whether callers can predict and test it**.
 
-## 4. Advice có thể làm sai hợp đồng bằng cách nào?
+## 4. How can advice break a contract?
 
-### 4.1. Thay đổi tham số mà caller không biết
+### 4.1. Mutating arguments behind the caller's back
 
-Around advice thường có khả năng thay lời gọi bằng một bộ tham số khác. Điều này hữu ích cho các hành động kỹ thuật rõ nghĩa, nhưng nguy hiểm nếu thao tác biến dữ liệu nghiệp vụ. Ví dụ sau là **đoạn minh họa anti-pattern, không phải chương trình độc lập**:
+Around advice can often replace call arguments. That helps for well-defined technical handling, yet becomes dangerous when mutating business data. The snippet below illustrates an **anti-pattern, not a standalone program**:
 
 ~~~java
-// SAI: advice tu "chua" lenh chuyen tien sai nghia.
+// WRONG: advice quietly "fixes" a semantically invalid transfer.
 long amount = (long) args[2];
 args[2] = Math.abs(amount);
 return proceed(args);
 ~~~
 
-Lệnh chuyển tiền `-100` đáng ra bị từ chối đã biến thành lệnh chuyển `100`. Ngoài ra, `Math.abs(Long.MIN_VALUE)` vẫn cho ra số âm do overflow, nên ngay cả “chuẩn hóa” này cũng không toàn vẹn. Giải pháp là để domain từ chối giá trị không hợp lệ và giải thích lỗi trong hợp đồng.
+A transfer of `-100` that should have been rejected quietly turns into `100`. Moreover, `Math.abs(Long.MIN_VALUE)` still yields a negative number due to overflow, so even this “normalization” is broken. The fix is letting the domain reject invalid values and documenting errors in the contract.
 
-Một việc như trim một identifier theo chuẩn chung cũng chỉ được phép nếu hợp đồng nói rõ identifier được normalize thế nào. Không phải phép biến đổi “nhỏ” nào cũng vô hại: khoảng trắng, chữ hoa/thường và Unicode normalization có thể ảnh hưởng định danh, chữ ký hoặc khóa truy cập.
+Even trimming an identifier canonically is permissible only when the contract specifies how identifiers are normalized. No “minor” mutation is automatically harmless: whitespace, casing, and Unicode normalization can alter IDs, signatures, or lookup keys.
 
-### 4.2. Nuốt, dịch sai hoặc làm mất nguyên nhân lỗi
+### 4.2. Swallowing, mistranslating, or dropping error causes
 
-Around advice có thể bắt exception; điều này không cấp quyền trả success giả. Xét lệnh `pay()` ném lỗi do không đủ tiền. Nếu advice bắt tất cả lỗi rồi trả `PaymentResult.success()`, caller sẽ xác nhận đơn hàng đã thanh toán dù chưa có tiền chuyển.
+Around advice can catch exceptions; that does not grant license to return fake success. Consider `pay()` throwing due to insufficient funds. If advice catches all errors and returns `PaymentResult.success()`, the caller marks the order paid without any money transferred.
 
-Dịch exception kỹ thuật có thể hợp lý ở **ranh giới đã quy định**: ví dụ một lỗi I/O đặc thù được đóng gói thành lỗi `STORAGE_UNAVAILABLE` theo API. Khi dịch, cần giữ `cause`, phân biệt lỗi tạm thời với lỗi do caller và không nuốt tín hiệu `InterruptedException`. `catch (Throwable)` rồi bỏ qua có thể vô tình che lỗi JVM nghiêm trọng.
+Translating technical exceptions can make sense at a **defined boundary**: e.g., mapping a storage-specific I/O error to the API's `STORAGE_UNAVAILABLE` error. When translating, keep `cause`, distinguish transient vs. caller errors, and never swallow `InterruptedException`. Doing `catch (Throwable)` and ignoring it can accidentally mask critical JVM errors.
 
-Nếu một lần gọi bị timeout, có thể chưa biết side effect có được thực hiện ở hệ thống khác hay không. Không tùy tiện gán kết quả “không xảy ra”; hợp đồng có thể cần trạng thái “chưa rõ” và truy vấn/reconcile.
+If a call times out, it may be unknown whether side effects occurred remotely. Never arbitrarily label the outcome “did not happen”; the contract may need an “unknown” state and query/reconciliation.
 
-### 4.3. Retry làm thay đổi số lần thực hiện
+### 4.3. Retries changing execution count
 
-Một advice retry có thể biến một lần gọi API thành nhiều lần chạy domain. Với lệnh đọc bất biến và an toàn, retry có thể hợp lệ trong ngân sách đã công bố. Với lệnh ghi:
+A retry advice can turn one API call into multiple domain executions. For immutable, safe reads, retries within a published budget can be valid. For writes:
 
 ~~~text
-Caller gọi charge(100) một lần
-   -> Advice gọi charge(100) lần 1: hệ thống từ xa đã ghi tiền,
-      nhưng phản hồi bị mất
-   -> Advice tự retry lần 2: hệ thống từ xa ghi tiền thêm lần nữa
-   -> Caller nhận “thành công” nhưng bị tính tiền hai lần
+Caller calls charge(100) once
+   -> Advice calls charge(100) attempt 1: remote system debits money,
+      but response is lost
+   -> Advice automatically retries attempt 2: remote system debits again
+   -> Caller receives “success” yet was charged twice
 ~~~
 
-Retry phải dựa vào **semantics của operation**, loại lỗi, deadline và idempotency token ổn định, chứ không chỉ việc một exception xuất hiện. Việc retry có thể nằm trong Aspect nhưng **chính sách retry, tính idempotent và tình huống kết quả chưa rõ phải có trong hợp đồng API**.
+Retries must rely on **operation semantics**, error classification, deadlines, and stable idempotency tokens—not merely seeing an exception. Retrying can live inside an Aspect, while **the retry policy, idempotency, and unknown-outcome handling must live in the API contract**.
 
-### 4.4. Cache che giấu trạng thái mới
+### 4.4. Caching hiding fresh state
 
-Một Aspect cache không khai báo có thể trả dữ liệu stale cho nghiệp vụ đòi consistency mạnh, nhất là khi cập nhật quyền, tồn kho hoặc trạng thái giao dịch. Nếu domain cho phép eventual consistency hoặc stale-while-revalidate, hãy đưa tính chất đó vào hợp đồng: cache key, TTL, invalidation, chủ sở hữu và các lệnh buộc bypass.
+An undocumented caching Aspect can serve stale data to workflows needing strong consistency, especially for permissions, inventory, or transaction states. If the domain permits eventual consistency or stale-while-revalidate, put those terms in the contract: cache keys, TTL, invalidation, ownership, and bypass mechanisms.
 
-Không giả định tất cả phương thức có cùng tên “get” đều có tính pure hoặc có thể cache. Các method getter đôi khi có side effect, context-dependent authorization hoặc dữ liệu theo thời gian.
+Never assume every method named `get*` is pure or cacheable. Getters can have side effects, context-dependent authorization, or time-sensitive data.
 
-### 4.5. Transaction và các ranh giới không cùng nhau
+### 4.5. Transactions and misaligned boundaries
 
-Advice bắt đầu và kết thúc một transaction kỹ thuật không tự giải quyết nguyên tử nghiệp vụ khi có nhiều nguồn dữ liệu, hàng đợi thông điệp hoặc dịch vụ từ xa. Nếu use case đòi “ghi đơn hàng và xuất sự kiện” có tính nhất quán, cần thiết kế outbox, compensation hoặc mô hình nhất quán tương ứng. Aspect bọc lời gọi không làm cho các side effect phân tán trở thành một transaction nguyên tử.
+Advice starting and ending a technical transaction does not solve business atomicity across multiple data sources, message queues, or remote services. If a use case requires “persist order and emit event” consistently, design an outbox, compensation, or matching consistency model. Wrapping a call in an Aspect does not turn distributed side effects into one atomic transaction.
 
-Trong lời gọi bất đồng bộ, transaction/resource context của luồng gọi có thể kết thúc trước khi worker hoàn tất. Cần định nghĩa rõ đơn vị công việc, luồng sở hữu tài nguyên và thời điểm kết thúc; không dùng around advice đồng bộ như lời hứa tự động “tất cả đều nằm trong một transaction”.
+In asynchronous calls, the calling thread's transaction/resource context may end before workers finish. Define the unit of work, resource-owning thread, and completion point explicitly; never treat synchronous around advice as an automatic promise that “everything runs in one transaction”.
 
-## 5. Ví dụ Java 17+: bảo toàn hợp đồng khi thêm Aspect quan sát
+## 5. Java 17+ example: preserving the contract when adding an observation Aspect
 
-Ví dụ mô phỏng chuyển tiền đơn giản bằng số nguyên `long` biểu diễn **đơn vị nhỏ nhất của tiền**. Hợp đồng của `TransferService.transfer()`:
+This example models a simple money transfer using integer `long` values representing **the smallest currency unit**. The contract of `TransferService.transfer()`:
 
-1. `amountCents` phải dương.
-2. Hai tài khoản phải tồn tại, khác nhau và nguồn phải đủ số dư.
-3. Nếu dữ liệu đầu vào sai, thao tác ném `IllegalArgumentException` và không sửa số dư.
-4. Nếu không đủ tiền, thao tác ném `IllegalStateException` và không sửa số dư.
-5. Thành công ghi nợ/ghi có đúng số tiền và trả một `Receipt`.
-6. Aspect chỉ đo số lời gọi và số lỗi; không sửa input, không retry, không đổi kết quả hoặc exception.
+1. `amountCents` must be positive.
+2. Both accounts must exist, be distinct, and source must have sufficient balance.
+3. On invalid inputs, the operation throws `IllegalArgumentException` without modifying balances.
+4. On insufficient balance, the operation throws `IllegalStateException` without modifying balances.
+5. On success, debit/credit exact amounts and return a `Receipt`.
+6. The Aspect only counts calls and failures; it never mutates inputs, retries, or alters results or exceptions.
 
-Ví dụ chạy tuần tự để tập trung vào hợp đồng; một ledger dùng chung nhiều luồng cần bổ sung đồng bộ/transaction thích hợp. Tạo file `BusinessContractAspectDemo.java`:
+The example runs sequentially to focus on contracts; a multi-threaded ledger would need synchronization/transactions. Create file `BusinessContractAspectDemo.java`:
 
 ~~~java
 import java.lang.reflect.InvocationHandler;
@@ -194,8 +194,8 @@ public class BusinessContractAspectDemo {
                 throw new IllegalStateException("insufficient funds");
             }
 
-            // Tính và kiểm tra cả hai kết quả TRƯỚC khi thay đổi state:
-            // nếu Math.addExact ném vì overflow, số dư vẫn nguyên.
+            // Compute and validate both outcomes BEFORE mutating state:
+            // if Math.addExact throws on overflow, balances stay unchanged.
             long newFrom = available - amountCents;
             long newTo = Math.addExact(balances.get(to), amountCents);
             balances.put(from, newFrom);
@@ -267,14 +267,14 @@ public class BusinessContractAspectDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or newer:
 
 ~~~bash
 javac BusinessContractAspectDemo.java
 java BusinessContractAspectDemo
 ~~~
 
-Kết quả mong đợi (**stdout chính xác khi chạy tuần tự**):
+Expected output (**exact stdout when run sequentially**):
 
 ~~~text
 rejected: invalid transfer
@@ -284,154 +284,154 @@ after accepted: A=750, B=350
 observed: calls=2, failures=1
 ~~~
 
-Ý nghĩa của ví dụ:
+Meaning of the example:
 
-- Từ chối lệnh âm là **quy tắc của `Ledger`**, không dựa vào proxy. Gọi trực tiếp `ledger.transfer(...)` vẫn có cùng hợp đồng.
-- Aspect quan sát không biến `-50` thành `50`, không giấu `IllegalArgumentException`, không ghi “thành công” giả.
-- Với JDK dynamic proxy, `InvocationTargetException` do reflection tạo ra được bóc để caller nhận **nguyên nhân gốc**. Việc bóc wrapper này bảo toàn semantics exception, khác với việc thay nguyên nhân nghiệp vụ.
-- `invocations=2` và `failures=1` chỉ là telemetry; không ảnh hưởng số dư.
-- Mã chỉ mô tả ledger in-memory cho mục đích học tập. Phép cộng được kiểm tra **trước cả hai lần cập nhật**, nên nếu phép cộng bị overflow, ví dụ tuần tự chưa sửa bất cứ số dư nào. Trong sản phẩm thực, vẫn cần định nghĩa lỗi số học trong hợp đồng, xử lý concurrency, durability, transaction và idempotency phù hợp.
-- Proxy chặn **các lời gọi đi qua interface proxy**. Nó không tự động chặn mọi self-call trong đối tượng mục tiêu hay mọi đường gọi khác.
+- Rejecting negative amounts is a **rule of `Ledger`**, not dependent on the proxy. Direct `ledger.transfer(...)` calls obey the same contract.
+- The observation Aspect does not turn `-50` into `50`, hide `IllegalArgumentException`, or record a false “success”.
+- With JDK dynamic proxies, reflection's `InvocationTargetException` is unwrapped so callers receive the **original cause**. Unwrapping preserves exception semantics rather than altering business causes.
+- `invocations=2` and `failures=1` are purely telemetry; they do not affect balances.
+- The code models an in-memory ledger solely for study. Addition is checked **before either update**, so overflow throws before mutating any balance in this sequential demo. In production, arithmetic errors still belong in the contract alongside proper concurrency, durability, transactions, and idempotency.
+- The proxy intercepts **calls going through the interface proxy**. It does not automatically intercept self-calls inside the target object or other call paths.
 
-Một nguyên tắc hữu ích khi review code là so sánh hai lối gọi: `ledger.transfer(...)` trực tiếp và `observed.transfer(...)` qua Aspect. **Dữ liệu trả về, thay đổi trạng thái và exception theo hợp đồng phải tương đương**, ngoại trừ những tác dụng kỹ thuật được định nghĩa rõ như telemetry hoặc từ chối theo quota công khai.
+A useful code-review rule of thumb is comparing direct `ledger.transfer(...)` against `observed.transfer(...)` through the Aspect. **Returned data, state mutations, and contractual exceptions must be equivalent**, apart from explicitly defined technical effects such as telemetry or published quota rejections.
 
-## 6. Tách business validation và cross-cutting validation
+## 6. Separating business validation from cross-cutting validation
 
-Không phải cứ có “validation” là bắt buộc viết tay trong từng method, và cũng không phải mọi validation có thể đưa vào một Aspect chung. Cần phân biệt:
+Not all “validation” must be hand-written in every method, nor can every validation move into a shared Aspect. Distinguish:
 
-### 6.1. Validation mang nghĩa nghiệp vụ
+### 6.1. Business-meaningful validation
 
-Ví dụ:
+Examples:
 
 - `amountCents > 0`.
-- Trạng thái `PAID` chỉ được chuyển thành `REFUNDED` theo chính sách hoàn tiền.
-- Sản phẩm thuộc một phân khúc khách hàng cụ thể mới đủ điều kiện đặt mua.
-- Yêu cầu hoàn tiền không vượt phần tiền thực sự đã thanh toán.
+- Status `PAID` may transition to `REFUNDED` only under refund policy.
+- Only products belonging to an eligible customer segment may be ordered.
+- Refund amount must not exceed what was actually paid.
 
-Các quy tắc này thường phụ thuộc entity, trạng thái và use case. Chúng phải được thể hiện ở domain model hoặc application service, được kiểm thử độc lập và vẫn đúng trên các đường chạy không có weaving.
+These rules typically depend on entities, state, and use cases. Express them in the domain model or application service, test them independently, and ensure they hold on non-woven paths.
 
-### 6.2. Kiểm tra tại ranh giới có thể dùng lại
+### 6.2. Reusable boundary checks
 
-Một kiểm tra về kích thước payload, định dạng headers hoặc bộ quy tắc ủy quyền chung có thể được áp dụng bởi interceptor/Aspect để tránh lặp mã. Tuy vậy:
+Checks on payload size, header formatting, or general authorization rules can be applied by an interceptor/Aspect to avoid duplication. Even then:
 
-- Phải có **đặc tả công khai** ở API hoặc policy mà caller có thể hiểu.
-- Điểm chặn phải bao phủ **mọi đường truy cập yêu cầu bảo vệ**; bypass không được trở thành lỗ hổng.
-- Một rule an toàn quan trọng không nên chỉ phụ thuộc vào một proxy dễ bị gọi vượt.
-- Kết quả từ chối có mã lỗi rõ, không bị biến thành dữ liệu “rỗng” hay success giả.
-- Các bất biến domain vẫn được kiểm tra tại nơi sở hữu dữ liệu khi cần thiết.
+- There must be a **public specification** in the API or policy intelligible to callers.
+- Interception points must cover **every protected access path**; bypasses must not become vulnerabilities.
+- Critical security rules should not depend solely on an easily bypassed proxy.
+- Rejections carry explicit error codes, never disguised as “empty” data or false success.
+- Domain invariants remain enforced where data is owned whenever necessary.
 
-Nếu Aspect thực thi authorization, nó đang triển khai một hợp đồng có thể quan sát được; việc logic chạy qua advice không khiến yêu cầu phân quyền trở thành chi tiết ẩn. Trong những hệ thống có nhiều đường vào, cần phân lớp ranh giới kiểm tra và bảo vệ domain ở nơi thích hợp.
+If an Aspect enforces authorization, it implements an observable contract; executing via advice does not make authorization a hidden implementation detail. In systems with multiple entry points, layer boundary checks and protect the domain appropriately.
 
-## 7. Cách viết hợp đồng trước khi gắn Aspect
+## 7. How to write the contract before attaching an Aspect
 
-Một quy trình ra quyết định hữu ích:
+A helpful decision workflow:
 
-1. **Nêu use case và trạng thái:** lệnh làm gì, entity nào chịu tác động, invariant nào phải luôn đúng.
-2. **Định nghĩa API rõ ràng:** kiểu tham số/giá trị trả về, tiền điều kiện, các loại lỗi, sự kiện phụ, chính sách retry, timeout và idempotency.
-3. **Viết bài kiểm thử hợp đồng không cần Aspect:** đặc biệt với dữ liệu xấu, race condition và lỗi giữa chừng.
-4. **Liệt kê mối quan tâm cắt ngang:** telemetry, tracing, quota chung, context propagation hoặc mapping lỗi kỹ thuật phù hợp.
-5. **Thiết kế advice chỉ trong quyền hạn đã mô tả:** nêu rõ có được đổi args, chặn lời gọi, trả fallback hay retry không; mặc định không thực hiện những việc đó.
-6. **Kiểm tra chênh lệch hành vi trước/sau khi weave:** input, output, exception, side effect, số lần thực thi và latency.
-7. **Đảm bảo đường gọi ngoài advice không phá bất biến:** bao gồm internal calls, đường chạy test, tác vụ async hoặc lời gọi trực tiếp.
-8. **Đưa chính sách vào tài liệu vận hành và observability:** người bảo trì biết vì sao một lời gọi bị từ chối/quá hạn và xác định được policy nào gây ra.
+1. **State the use case and state:** what the command does, which entities change, and which invariants must always hold.
+2. **Define the API clearly:** parameter/return types, preconditions, error types, side effects, retry policies, timeouts, and idempotency.
+3. **Write contract tests without Aspects:** especially for bad inputs, race conditions, and mid-operation failures.
+4. **List cross-cutting concerns:** telemetry, tracing, shared quotas, context propagation, or technical error mapping.
+5. **Design advice strictly within documented authority:** specify whether it may mutate args, block calls, return fallbacks, or retry; disallow those by default.
+6. **Verify behavior parity before/after weaving:** inputs, outputs, exceptions, side effects, execution counts, and latency.
+7. **Ensure non-advised paths do not break invariants:** including internal calls, test paths, async tasks, or direct calls.
+8. **Document policies for operations and observability:** maintainers should see why a call was rejected/timed out and which policy caused it.
 
-Một hợp đồng tốt có thể dùng cấu trúc sau:
+A good contract can follow this structure:
 
 ~~~text
 Operation: transfer(from, to, amount)
-Preconditions: from/to ton tai va khac nhau; amount > 0
-Success: tru from, cong to, tra Receipt
+Preconditions: from/to exist and differ; amount > 0
+Success: debit from, credit to, return Receipt
 Failure: invalid transfer / insufficient funds / unknown outcome
-Side effects: so du thay doi dung mot lan khi thanh cong
-Retry: chi duoc phep khi co idempotency key theo hop dong
-Timeout: khong tu suy ra rollback neu ket qua chua ro
-Cross-cutting: tracing, counters; quota neu duoc API cong bo
+Side effects: balances change exactly once upon success
+Retry: allowed only with contractual idempotency key
+Timeout: do not infer rollback when outcome is unknown
+Cross-cutting: tracing, counters; quota if declared by API
 ~~~
 
-Đây là tài liệu gợi ý, không phải lời hứa rằng đoạn ledger demo đã hỗ trợ retry, idempotency key hay hệ thống phân tán. Các trường chỉ nên được gán giá trị đúng với API thực tế; khi chưa được thiết kế phải ghi rõ là chưa hỗ trợ.
+This template is illustrative, not a claim that the ledger demo supports retries, idempotency keys, or distributed systems. Fields must reflect what the real API implements; mark unsupported features explicitly as unsupported.
 
-## 8. Exception translation, fallback và API compatibility
+## 8. Exception translation, fallbacks, and API compatibility
 
-### 8.1. Khi nào được dịch lỗi?
+### 8.1. When is exception translation valid?
 
-Việc chuyển một lỗi hạ tầng cụ thể sang lỗi API ổn định có thể giúp caller không phụ thuộc thư viện thấp tầng. Ví dụ, hợp đồng có mã `STORAGE_UNAVAILABLE` cho lỗi kết nối storage. Advice ở đúng ranh giới có thể ánh xạ lỗi tương ứng, giữ cause để phân tích, ghi metric và không mất thông tin thành công/thất bại.
+Mapping a low-level infrastructure error to a stable API error shields callers from low-level library coupling. For example, an API contract declares `STORAGE_UNAVAILABLE` for storage connection failures. Advice at the proper boundary can map matching errors, preserve `cause` for diagnostics, record metrics, and preserve success/failure visibility.
 
-Không nên chuyển mọi `RuntimeException` thành “không tìm thấy dữ liệu”, vì những exception đó có thể là bug, lỗi validation hay lỗi authorization. Cách dịch phải có bảng ánh xạ cụ thể, và các trường hợp không nhận diện phải có hướng xử lý rõ.
+Never translate every `RuntimeException` to “not found”, since those exceptions may be bugs, validation errors, or authorization errors. Translation requires an explicit mapping table and clear handling for unrecognized errors.
 
-### 8.2. Fallback là một kết quả nghiệp vụ
+### 8.2. Fallbacks are business outcomes
 
-Một Aspect trả dữ liệu cache khi downstream lỗi đang áp dụng semantics **stale data được chấp nhận**. Điều đó phải được caller biết: dữ liệu cũ đến mức nào, có dấu hiệu stale không, những operation nào được phép fallback. Nếu API hứa dữ liệu tức thời, fallback lén có thể gây quyết định sai.
+An Aspect returning cached data when downstream fails enforces **acceptable stale data** semantics. Callers must know: how stale data can be, whether stale markers appear, and which operations allow fallback. If an API promises realtime data, silent fallbacks cause bad decisions.
 
-Nếu fallback thay thế một lệnh ghi, đặc biệt cần thận trọng: “giả lập success” cho một thao tác chưa được xác nhận thường không thể chấp nhận. Một trạng thái `QUEUED` hoặc `PENDING` có thể phù hợp hơn **nếu đã nằm trong hợp đồng** và có cơ chế hoàn tất về sau.
+When replacing a write command, exercise extreme caution: “simulating success” for an unconfirmed write is usually unacceptable. A `QUEUED` or `PENDING` status can fit **if already in the contract** with a mechanism to complete later.
 
-### 8.3. Hợp đồng cũ và tương thích ngược
+### 8.3. Existing contracts and backward compatibility
 
-Thêm một Aspect tưởng chỉ để “chuẩn hóa” có thể là breaking change:
+Adding an Aspect meant only to “standardize” can be a breaking change:
 
-- Một exception trước đây được ném nay bị nuốt.
-- Caller trước đây nhận `null` nay bị ném exception, hoặc ngược lại.
-- Một lệnh thành công trước đây nay bị giới hạn tốc độ.
-- Tác vụ bị retry và có side effect gấp đôi.
-- Khi tracing advice bổ sung context vào thread-local, luồng async nhận trạng thái khác nếu cleanup không đúng.
+- Previously thrown exceptions get swallowed.
+- Callers previously receiving `null` now receive exceptions, or vice versa.
+- Previously succeeding calls now hit rate limits.
+- Operations get retried and double side effects.
+- Tracing advice adding thread-local context leaves async threads dirty if cleanup fails.
 
-Đánh giá thay đổi theo **observable behavior** và API versioning. Không coi việc mã của method gốc không đổi là bằng chứng “không có thay đổi hợp đồng”.
+Evaluate changes by **observable behavior** and API versioning. Never treat unchanged target method bodies as proof of “no contract change”.
 
-## 9. Đặc biệt nguy hiểm tại ranh giới bất đồng bộ
+## 9. Special hazards at asynchronous boundaries
 
-Một method có thể trả `Future<Result>` ngay khi công việc chưa kết thúc. Around advice đồng bộ có thể quan sát được “trả handle thành công” nhưng không phải “business operation thành công”.
+A method can return `Future<Result>` immediately while work is still running. Synchronous around advice observes “returned handle cleanly”, not “business operation succeeded”.
 
-Ví dụ, advice:
+For example, advice:
 
 ~~~java
-// Minh hoa logic sai, khong la chuong trinh doc lap:
+// Illustrating broken logic, not a standalone program:
 Object handle = proceed();
-audit("business-success"); // SAI neu handle chi la Future chua hoan tat
+audit("business-success"); // WRONG if handle is an unfinished Future
 return handle;
 ~~~
 
-Nếu worker sau đó thất bại, audit “business-success” sai thực tế. Muốn báo trạng thái nghiệp vụ, gắn observer vào **completion phù hợp**, giữ nguyên semantics hủy/lỗi và tránh để lỗi telemetry làm hỏng handle.
+If the worker later fails, the `"business-success"` audit contradicts reality. To report business status, attach an observer to the **appropriate completion signal**, preserve cancellation/error semantics, and prevent telemetry errors from corrupting the handle.
 
-Những bẫy khác:
+Other traps:
 
-- **Timeout không đồng nghĩa rollback:** caller ngừng chờ không chứng minh thao tác nền hoặc lệnh từ xa đã dừng.
-- **Cancel không đồng nghĩa resource đã đóng:** worker có thể còn đang xử lý dọn dẹp.
-- **Callback có thể chạy trên luồng khác:** context/authorization/transaction không tự chuyển theo `ThreadLocal`.
-- **Retry async có thể nhân side effect:** cùng operation ID/idempotency key phải được giữ theo contract, và chỉ retry khi trạng thái cho phép.
-- **Tác vụ fan-out:** một nhánh lỗi không tự quyết định toàn bộ operation thất bại hoặc rollback; cần chính sách tổ hợp được đặc tả.
+- **Timeout does not mean rollback:** caller stopping its wait does not prove background work or remote commands stopped.
+- **Cancel does not mean resources closed:** the worker may still be running cleanup.
+- **Callbacks may run on other threads:** context/authorization/transactions do not automatically travel via `ThreadLocal`.
+- **Async retries can multiply side effects:** the same operation ID/idempotency key must be preserved per contract, retrying only when state permits.
+- **Fan-out tasks:** one branch failing does not automatically specify whether the whole operation fails or rolls back; explicit combination rules are needed.
 
-Đừng để một Aspect biến “đã nhận yêu cầu” thành “đã hoàn tất nghiệp vụ”. Nếu API mang kiểu `CompletionStage<Receipt>`, hợp đồng phải nói rõ stage thành công khi nào, exception nào được phát, trách nhiệm của cancellation và thời điểm side effect trở nên visible.
+Never let an Aspect turn “request accepted” into “business completed”. If an API returns `CompletionStage<Receipt>`, the contract must state when the stage succeeds, which exceptions are emitted, cancellation responsibilities, and when side effects become visible.
 
-## 10. Chính sách thực thi có thể là một phần hợp đồng
+## 10. Execution policies can be part of the contract
 
-Một số cơ chế AOP được gọi là “execution policy”, nhưng ảnh hưởng trực tiếp đến caller. Cần làm rõ trước khi thực thi.
+Some AOP mechanisms are called “execution policies” yet directly impact callers. Clarify them before enforcement.
 
-| Chính sách | Điều caller có thể quan sát | Cần công bố |
+| Policy | What callers can observe | What must be published |
 | --- | --- | --- |
-| Timeout/deadline | Lỗi timeout, kết quả chưa biết, dừng chờ | Mốc tính thời gian, nghĩa của timeout đối với side effect |
-| Retry | Thời gian tăng, lệnh có thể chạy nhiều lần | Số lần tối đa, điều kiện retry, idempotency |
-| Quota/rate limit | Request bị từ chối | Đơn vị quota, phạm vi, lỗi khi hết quota, khả năng thử lại |
-| Cache | Giá trị có thể cũ | TTL/consistency, invalidation, cách yêu cầu dữ liệu mới |
-| Authorization | Request bị chặn | Quyền hạn, mã lỗi, phạm vi bảo vệ |
-| Circuit breaker | Downstream không được gọi | Điều kiện từ chối tạm thời, lỗi trả về |
-| Bulkhead | Lệnh bị từ chối khi hết slot | Hành vi khi quá tải, thời gian chờ/queue |
-| Logging/tracing | Thêm tác dụng phụ về quan sát | Trường dữ liệu, chi phí, quyền truy cập, retention |
-| Transaction boundary | Thành công/lỗi gắn với đơn vị commit | Atomicity thực sự, phạm vi nguồn dữ liệu và consistency |
+| Timeout/deadline | Timeout errors, unknown outcomes, early wait stop | Timing reference, meaning of timeout for side effects |
+| Retry | Longer latency, commands running multiple times | Max attempts, retry conditions, idempotency |
+| Quota/rate limit | Rejected requests | Quota unit, scope, exhaustion error, retryability |
+| Cache | Potentially stale values | TTL/consistency, invalidation, how to request fresh data |
+| Authorization | Blocked requests | Required permissions, error codes, protected scope |
+| Circuit breaker | Downstream not called | Temporary rejection rules, returned errors |
+| Bulkhead | Commands rejected when slots full | Overload behavior, wait/queue durations |
+| Logging/tracing | Extra observational side effects | Logged fields, cost, access controls, retention |
+| Transaction boundary | Success/failure tied to commit unit | Actual atomicity, data-source scope, consistency |
 
-Ví dụ, **quota 100 lời gọi/giây** có thể là hạn mức tính phí của sản phẩm hoặc một mức bảo vệ nội bộ. Nếu caller được hứa “mọi yêu cầu hợp lệ đều được xử lý”, quota ẩn thay đổi lời hứa đó. Nếu API công bố có thể trả `TOO_MANY_REQUESTS`, cùng cơ chế có thể trở thành triển khai hợp lệ của chính sách đã định.
+For example, a **quota of 100 calls/second** may be a product billing tier or internal protection. If callers were promised “every valid request is processed”, a hidden quota breaks that promise. If the API declares `TOO_MANY_REQUESTS`, the exact same mechanism becomes a valid implementation of a stated policy.
 
-Đặt tên policy rõ ràng, version và kiểm thử tương thích. Tránh các pointcut quá rộng như “mọi method bắt đầu bằng `save`” nếu các method đó có semantics khác nhau.
+Name policies clearly, version them, and test compatibility. Avoid sweeping pointcuts like “all methods starting with `save`” when those methods carry different semantics.
 
-## 11. Những chi tiết nâng cao khi triển khai AOP
+## 11. Advanced AOP implementation details
 
-### 11.1. Chính xác của pointcut và phạm vi weaving
+### 11.1. Pointcut precision and weaving scope
 
-Tùy cơ chế AOP, join point có thể bao gồm method execution, method call, constructor hoặc truy cập field. Với proxy, chỉ những lời gọi đi qua proxy mới chịu interception; **self-invocation** thường không qua proxy đó. Với bytecode weaving, tập điểm chặn có thể rộng hơn và cần kiểm soát lớp/thư viện được weave.
+Depending on the AOP mechanism, join points can include method execution, method call, constructors, or field access. With proxies, only calls passing through the proxy are intercepted; **self-invocation** usually skips that proxy. With bytecode weaving, intercepted points can be broader, requiring control over which classes/libraries are woven.
 
-Nếu một invariant chỉ được enforce ở Aspect, một đường gọi bypass sẽ tạo trạng thái sai. Đây là lý do các **bất biến cốt lõi cần được bảo vệ tại domain**, còn Aspect dùng để tái sử dụng hành vi tại những boundary đã xác định.
+If an invariant is enforced solely in an Aspect, a bypassed call path creates invalid state. That is why **core invariants must be guarded in the domain**, while Aspects reuse behavior at well-defined boundaries.
 
-### 11.2. Thứ tự advice và composition
+### 11.2. Advice ordering and composition
 
-Giả sử các lớp advice áp dụng như sau:
+Suppose advice layers stack as:
 
 ~~~text
 TraceAspect
@@ -440,7 +440,7 @@ TraceAspect
             -> TransferService
 ~~~
 
-Một lời gọi caller có thể tạo **một trace logic** nhưng nhiều lần validation và nhiều lần thực thi domain. Nếu đổi thứ tự:
+One caller invocation may generate **one logical trace** yet multiple validations and domain runs. Reordering to:
 
 ~~~text
 RetryAspect
@@ -448,90 +448,90 @@ RetryAspect
        -> TransferService
 ~~~
 
-Mỗi lần retry có thể tạo một trace hoặc span riêng tùy cách truyền context. Thứ tự khác nhau có thể làm thay đổi số lần chạy, transaction scope, accounting metric và loại lỗi nhìn thấy. Một hệ thống phải có quy tắc composition được thử nghiệm, không dựa vào trật tự ngẫu nhiên khi load class.
+may cause each retry to create a separate trace or span depending on context propagation. Different orderings alter execution counts, transaction scopes, accounting metrics, and observed error types. A system must have tested composition rules rather than relying on incidental class-loading order.
 
-Nếu authorization advice chạy ngoài cache, nó kiểm tra cả cache hit. Nếu authorization chạy chỉ trong đường gọi dữ liệu gốc, cache hit có thể bypass. Đây không chỉ là lựa chọn thứ tự kỹ thuật: nó liên quan đến hợp đồng bảo vệ dữ liệu.
+If authorization advice runs outside cache, it checks cache hits too. If authorization runs only on the origin-load path, cache hits can bypass it. That is not just technical ordering: it governs the data-protection contract.
 
-### 11.3. Advice là mã có lỗi và chi phí
+### 11.3. Advice is code with bugs and costs
 
-Aspect có thể ném exception, deadlock, làm rò thread-local, quá tải I/O log hoặc giữ lock lâu. Hãy:
+Aspects can throw exceptions, deadlock, leak thread-locals, saturate log I/O, or hold locks too long. Ensure:
 
-- Giữ phần telemetry trong phạm vi lỗi độc lập, không nuốt exception nghiệp vụ.
-- Tránh gọi `proceed()` hai lần nếu đó không phải chính sách replay được phép.
-- Với around advice, bảo đảm trả đúng kết quả hoặc truyền đúng lỗi khi không chủ đích thay đổi contract.
-- Đặt cleanup tài nguyên của advice trong `finally`, đồng thời xác định tài nguyên thực sự thuộc ai.
-- Đo overhead và áp dụng sampling/rate limiting phù hợp cho log, không làm mất metric cần thiết.
-- Kiểm soát recursion: log advice gọi vào cùng join point có thể dẫn tới advice tự chặn chính mình.
+- Keep telemetry inside an isolated error scope; never swallow business exceptions.
+- Avoid calling `proceed()` twice unless replay is explicitly authorized by policy.
+- In around advice, return exact results or propagate exact errors when not intentionally altering the contract.
+- Place advice resource cleanup in `finally`, while tracking who actually owns each resource.
+- Measure overhead and apply log sampling/rate limiting without dropping required metrics.
+- Guard against recursion: logging advice matching its own join points can cause an aspect to intercept itself.
 
-### 11.4. Không nhầm chính sách doanh nghiệp với bảo vệ hạ tầng
+### 11.4. Do not confuse enterprise policies with infrastructure protection
 
-Một business rule có thể đi xuyên nhiều module, nhưng việc nó “cross-cutting” không làm nó trở thành chi tiết vô hình. Ví dụ chính sách tenant isolation hoặc chống gian lận có thể được thực thi ở nhiều điểm. Việc đóng gói kiểm tra bằng Aspect có thể tái sử dụng được, **nhưng** nguồn chính sách, mục tiêu bảo vệ, trường hợp từ chối và kiểm thử bypass phải được công bố trong mô hình an ninh/nghiệp vụ.
+A business rule may cut across multiple modules, yet being “cross-cutting” does not make it an invisible detail. For example, tenant isolation or anti-fraud checks may run in many places. Encapsulating checks in an Aspect makes them reusable, **yet** policy sources, protection goals, rejection cases, and bypass tests must be published in the security/business model.
 
-Tương tự, một hạn mức nghiệp vụ có thể được tính từ trạng thái khách hàng/thỏa thuận, khác với limiter kỹ thuật bảo vệ CPU. Hai cơ chế cần tên metric, lỗi và quyền điều chỉnh khác nhau để tránh vận hành một công tắc kỹ thuật làm thay đổi giá trị hợp đồng khách hàng.
+Similarly, a business quota computed from customer contracts differs from a technical limiter protecting CPU. Both need distinct metric names, errors, and tuning permissions so flipping a technical operations switch does not change commercial customer terms.
 
-## 12. Kiểm thử hợp đồng khi có và không có Aspect
+## 12. Testing contracts with and without Aspects
 
-Một chiến lược kiểm thử mạnh gồm bốn lớp.
+A strong testing strategy has four layers.
 
-**Lớp 1 — Domain/API trực tiếp.** Gọi implementation không qua Aspect với input hợp lệ, bất hợp lệ và các trạng thái biên. Xác nhận tiền/hậu điều kiện, bất biến và exception. Đây là nền tảng để không giấu thiếu sót hợp đồng trong advice.
+**Layer 1 — Direct Domain/API.** Invoke implementations without Aspects using valid, invalid, and boundary inputs. Verify preconditions, invariants, postconditions, and exceptions. This ensures contracts do not hide inside advice.
 
-**Lớp 2 — Advice độc lập.** Dùng target giả ghi số lần gọi/arguments và cho trước kết quả/exception. Kiểm tra advice gọi đúng một lần, không mutate input, không nuốt lỗi, không trả giá trị khác hợp đồng; test cả lỗi phát sinh bên trong telemetry.
+**Layer 2 — Isolated Advice.** Use a fake target recording call counts and arguments while returning canned results/exceptions. Verify advice calls once, never mutates inputs, never swallows errors, and never alters contractual values; test errors raised inside telemetry too.
 
-**Lớp 3 — Tương đương hành vi.** Chạy cùng bộ case qua implementation trực tiếp và qua proxy/weaving. So sánh result, loại exception, state change và side effect. Với các policy được công bố như quota, kiểm thử trường hợp bị từ chối riêng thay vì đòi tương đương tuyệt đối.
+**Layer 3 — Behavioral Equivalence.** Run the same test suite directly against implementations and through proxies/weaving. Compare results, exception types, state transitions, and side effects. For published policies like quotas, test rejection paths specifically rather than demanding literal equivalence.
 
-**Lớp 4 — Composition và integration.** Kiểm thử retry + transaction + tracing + authorization + cache (nếu áp dụng), caller vượt boundary, đường async và công việc có side effect. Dùng giả lập lỗi sau khi downstream đã commit để phát hiện double charge, lost update và lỗi “unknown outcome”.
+**Layer 4 — Composition and Integration.** Test retry + transaction + tracing + authorization + cache (as applicable), boundary-bypass calls, async flows, and side-effecting operations. Inject faults after downstream commits to uncover double charges, lost updates, and “unknown outcome” bugs.
 
-### 12.1. Ma trận các tình huống cần có
+### 12.1. Required scenario matrix
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Lệnh hợp lệ, Aspect quan sát hoạt động | Kết quả/state giống lời gọi trực tiếp; telemetry tăng |
-| Lệnh sai tiền điều kiện | Từ chối đúng loại lỗi; không thay đổi state |
-| Thiếu quyền | Bị từ chối ở mọi đường truy cập được bảo vệ, không lộ dữ liệu |
-| Advice telemetry bị lỗi | Không biến success/failure nghiệp vụ thành trạng thái khác ngoài hợp đồng |
-| Retry sau timeout không rõ kết quả | Không tự thực thi lại side effect nếu thiếu bảo đảm idempotency |
-| Cache hit với quyền đã bị thu hồi | Không vô tình bypass authorization |
-| Exception từ target | Giữ type/cause hoặc ánh xạ theo hợp đồng đã mô tả |
-| Self-call/đường gọi không qua proxy | Bất biến domain vẫn đúng |
-| Callback async thất bại sau khi trả Future | Không ghi nhận success nghiệp vụ tại mốc trả Future |
-| Chèn thêm Aspect mới | Kiểm thử regression cho thứ tự và số lần proceed |
+| Valid command, observation Aspect active | Result/state identical to direct call; telemetry increments |
+| Invalid precondition | Rejected with exact error type; state unchanged |
+| Unauthorized caller | Rejected on every protected path, zero data leaked |
+| Telemetry advice fails | Never turns business success/failure into an uncontracted state |
+| Retry after ambiguous timeout | Never re-executes side effects without idempotency guarantees |
+| Cache hit after permission revocation | Never accidentally bypasses authorization |
+| Exception from target | Preserves type/cause or maps per documented contract |
+| Self-call / non-proxied path | Domain invariants still hold |
+| Async callback fails after returning Future | Never records business success when returning the Future |
+| Adding a new Aspect | Regression tests verify ordering and `proceed` counts |
 
-### 12.2. Kiểm thử mutation của hợp đồng
+### 12.2. Contract mutation testing
 
-Một kỹ thuật hữu ích là cố tình viết một advice sai trong môi trường kiểm thử: sửa một input âm thành dương, thay exception bằng success, tự retry lệnh ghi hoặc bỏ validation. Bộ kiểm thử hợp đồng **phải thất bại** khi semantics bị đổi. Nếu test vẫn xanh, coverage có thể chỉ đo nhánh code mà chưa đo kết quả nghiệp vụ thực.
+A helpful technique is intentionally writing a broken advice in tests: flipping a negative input positive, replacing an exception with success, auto-retrying a write, or skipping validation. The contract test suite **must fail** when semantics change. If tests stay green, coverage may only be measuring branches rather than real business outcomes.
 
-Không nhất thiết cần một thư viện mutation testing: có thể tạo fake advice để minh họa từng hành vi sai, sau đó so sánh trạng thái và lỗi. Điều quan trọng là kiểm thử đúng bất biến độc lập với cách triển khai.
+No dedicated mutation framework is needed: create fake broken advices per failure mode and compare states and errors. What matters is testing invariants independently of implementation details.
 
-## 13. Dấu hiệu cảnh báo khi review thiết kế
+## 13. Red flags during design reviews
 
-Kiểm tra kỹ nếu thấy những phát biểu hoặc cách viết sau:
+Scrutinize closely whenever you hear statements or patterns like:
 
-- “Chúng ta không cần validate trong domain, Aspect sẽ lo hết.” → Nguy cơ bypass/thiếu trách nhiệm sở hữu invariant.
-- “Có lỗi thì Aspect trả object mặc định để màn hình không bị đỏ.” → Có thể tạo success giả hoặc che lỗi phân quyền.
-- “Retry mọi exception ba lần cho chắc.” → Có thể nhân side effect và tăng tải khi downstream suy yếu.
-- “Method gốc không đổi nên hợp đồng không đổi.” → Around advice có thể thay đổi observable behavior.
-- “Timeout nghĩa là giao dịch bị hủy.” → Có thể chỉ là caller dừng chờ, side effect vẫn xảy ra.
-- “Tất cả `save*` đều có transaction giống nhau.” → Các thao tác khác nhau có ranh giới consistency khác nhau.
-- “Không cần test trực tiếp object vì production luôn dùng Aspect.” → Không bảo vệ invariant ở đường gọi bị bypass hoặc cấu hình weaving bị lỗi.
-- “Aspect đã check quyền nên mọi đường truy cập đều an toàn.” → Phải chứng minh pointcut/boundary và kiểm thử unauthorized path.
-- “Bị rate limit là lỗi kỹ thuật nên caller không cần biết.” → Nếu caller có thể bị từ chối, cần hợp đồng về lỗi và retry.
-- “Advice ghi log toàn bộ để audit là đủ.” → Logging/telemetry không tự bảo đảm tính đầy đủ, độ bền, quyền truy cập hay compliance của audit.
+- “We don't need domain validation, the Aspect handles it.” → Risk of bypasses and missing invariant ownership.
+- “On error, the Aspect returns a default object so the UI doesn't break.” → Creates false success or hides permission failures.
+- “Retry every exception three times just in case.” → Multiplies side effects and amplifies load on failing downstreams.
+- “The target method didn't change so the contract didn't change.” → Around advice can change observable behavior.
+- “Timeout means the transaction was cancelled.” → Often only the caller stopped waiting while side effects still occurred.
+- “All `save*` methods have identical transactions.” → Different operations carry different consistency boundaries.
+- “No need to test objects directly since production uses Aspects.” → Leaves invariants unprotected on bypassed paths or broken weaving configs.
+- “The Aspect checks permissions so every path is safe.” → Must prove pointcut/boundary coverage and test unauthorized paths.
+- “Rate limiting is technical so callers don't need to know.” → If callers can be rejected, error and retry contracts are required.
+- “Advice logs everything so auditing is covered.” → Logging/telemetry does not guarantee audit completeness, durability, access control, or compliance.
 
-Bất cứ khi nào một Aspect thay đổi điều caller **có thể quan sát**, hãy coi đó là thay đổi yêu cầu, không chỉ là refactor hạ tầng.
+Whenever an Aspect alters anything callers **can observe**, treat it as a requirements change, not mere infrastructure refactoring.
 
-## 14. Checklist ra quyết định trước khi phát hành
+## 14. Pre-release decision checklist
 
-Trước khi chấp nhận một Aspect mới, hãy trả lời rõ:
+Before approving a new Aspect, answer clearly:
 
-1. **Hợp đồng ở đâu?** Preconditions, invariants, postconditions, lỗi và side effect được định nghĩa trong API/domain nào?
-2. **Advice thêm hành vi gì?** Chỉ telemetry hay còn mutate args, alter return, throw, suppress, retry, cache hoặc từ chối?
-3. **Có đường bypass không?** Direct call, self-call, worker, endpoint khác, background job hoặc weaving configuration thay đổi sẽ thế nào?
-4. **Ai sở hữu quyết định nghiệp vụ?** Domain/service hay policy được công bố? Ai có quyền sửa quy tắc và kiểm thử nó?
-5. **Các lỗi được giữ đúng chưa?** Có phân biệt input invalid, thiếu quyền, lỗi tạm thời và kết quả không rõ?
-6. **Side effect có an toàn khi advice chạy lặp không?** Có idempotency key, deadline và giới hạn retry đúng hợp đồng?
-7. **Thứ tự các Aspect có kiểm thử không?** Đặc biệt authorization, retry, cache, transaction, metrics.
-8. **Có kiểm thử trước/sau weaving không?** So sánh observable behavior với phép đo state/exception đáng tin.
-9. **Tác vụ bất đồng bộ được theo dõi đúng mốc chưa?** Kết thúc handle khác hoàn tất nghiệp vụ; cleanup thuộc đúng lifecycle.
-10. **Người vận hành có phân biệt được lỗi domain và lỗi policy không?** Telemetry nêu được nguồn từ chối hoặc thông số policy mà không rò dữ liệu nhạy cảm.
+1. **Where is the contract?** In which API/domain are preconditions, invariants, postconditions, errors, and side effects defined?
+2. **What does the advice add?** Telemetry only, or does it mutate args, alter returns, throw, suppress, retry, cache, or reject?
+3. **Are there bypass paths?** What happens on direct calls, self-calls, workers, other endpoints, background jobs, or weaving config changes?
+4. **Who owns business decisions?** Domain/service or published policy? Who is authorized to change and test the rules?
+5. **Are errors preserved accurately?** Are invalid input, missing authorization, transient errors, and unknown outcomes distinguished?
+6. **Are side effects safe if advice repeats?** Are idempotency keys, deadlines, and retry caps aligned with the contract?
+7. **Is Aspect ordering tested?** Especially authorization, retry, cache, transaction, and metrics.
+8. **Are pre/post-weaving tests present?** Comparing observable behavior with reliable state/exception assertions.
+9. **Are async tasks tracked at the right point?** Returning a handle differs from business completion; cleanup matches lifecycle.
+10. **Can operators distinguish domain vs. policy failures?** Telemetry identifies rejection source or policy parameters without leaking sensitive data.
 
-AOP mạnh khi giúp thực thi nhất quán một **hợp đồng đã được xác định**, giảm lặp logic cắt ngang và tăng khả năng quan sát. Nó trở thành rủi ro khi khiến người đọc method tưởng đang có một hợp đồng, còn runtime âm thầm áp dụng một hợp đồng khác. Vì vậy, hãy giữ **quy tắc đúng/sai của nghiệp vụ tường minh và có kiểm thử độc lập**, rồi dùng Aspect để triển khai phần chính sách cắt ngang phù hợp trong những ranh giới đã được khai báo.
+AOP is powerful when consistently enforcing a **clearly defined contract**, reducing cross-cutting duplication, and improving observability. It becomes hazardous when leading code readers to believe one contract applies while runtime silently enforces another. Therefore, keep **business validity rules explicit and independently testable**, and use Aspects to implement appropriate cross-cutting policies within declared boundaries.

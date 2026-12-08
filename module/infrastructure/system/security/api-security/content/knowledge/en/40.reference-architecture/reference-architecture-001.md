@@ -1,17 +1,17 @@
-# Client, gateway, identity provider và API service
+# Client, gateway, identity provider, and API service
 
-Một kiến trúc API an toàn cần xác định rõ client, API gateway, identity provider (IdP) và API service chịu trách nhiệm gì, tin cậy dữ liệu nào và kiểm tra quyền ở đâu. Bốn thành phần này phối hợp với nhau nhưng không thay thế vai trò của nhau:
+A secure API architecture needs to clearly define what the client, API gateway, identity provider (IdP), and API service are responsible for, which data they trust, and where permissions are checked. These four components work together, but they do not replace one another's roles:
 
-- **Client** khởi tạo request và giữ credential trong phạm vi có thể bảo vệ của ứng dụng; mọi input từ client đều phải được xem là không đáng tin.
-- **Identity provider / Authorization Server** xác thực người dùng hoặc client, quản lý phiên và phát hành token theo OAuth 2.0 / OpenID Connect (OIDC).
-- **API gateway** là điểm vào tập trung để định tuyến và thực thi các kiểm soát biên như TLS, giới hạn lưu lượng, request size và policy truy cập tổng quát.
-- **API service** xác minh danh tính của caller, kiểm tra quyền trên chức năng và object, validate dữ liệu, thực thi business rule và bảo vệ dữ liệu.
+- **Client** initiates requests and holds credentials within the scope the application can protect; all input from the client must be treated as untrusted.
+- **Identity provider / Authorization Server** authenticates the user or client, manages sessions, and issues tokens according to OAuth 2.0 / OpenID Connect (OIDC).
+- **API gateway** is the centralized entry point for routing and enforcing edge controls such as TLS, rate limits, request size limits, and coarse-grained access policies.
+- **API service** verifies the caller's identity, checks function-level and object-level permissions, validates data, enforces business rules, and protects data.
 
-Một request đi qua gateway không có nghĩa nó tự động hợp lệ. API service vẫn phải xác minh access token hoặc workload identity, kiểm tra audience/scope phù hợp và quyết định caller có được thao tác trên resource cụ thể hay không. Đây là ranh giới quan trọng để ngăn BOLA/IDOR, function-level authorization lỗi và các đường truy cập trực tiếp bỏ qua gateway.
+A request passing through the gateway does not mean it is automatically valid. The API service must still verify the access token or workload identity, check the appropriate audience/scope, and decide whether the caller is allowed to operate on the specific resource. This is a critical boundary to prevent BOLA/IDOR, broken function-level authorization, and direct access paths that bypass the gateway.
 
-## 1. Bức tranh kiến trúc tổng thể
+## 1. Overall architecture overview
 
-Sơ đồ tham chiếu cho một API platform có client bên ngoài, gateway, IdP và các service phía sau:
+Reference diagram for an API platform with external clients, a gateway, an IdP, and backend services:
 
 ```mermaid
 flowchart LR
@@ -36,255 +36,255 @@ flowchart LR
     IDP --> AUDIT
 ```
 
-Sơ đồ này thể hiện các thành phần logic. Trong triển khai thực tế, gateway có thể xác minh token trước để từ chối request sớm; API service vẫn cần xác minh credential theo trust model của nó. Với JWT, service có thể xác minh chữ ký bằng public key đã cache từ JWKS; với opaque token, service có thể dùng introspection hoặc một cơ chế xác minh được tổ chức phê duyệt.
+This diagram illustrates the logical components. In a real deployment, the gateway may verify tokens upfront to reject requests early; the API service still needs to verify credentials according to its trust model. For JWTs, the service can verify the signature using public keys cached from JWKS; for opaque tokens, the service can use introspection or an organization-approved verification mechanism.
 
 ### 1.1. Trust boundaries
 
-Không nên xem toàn bộ đường đi là một vùng tin cậy duy nhất. Có ít nhất các ranh giới:
+The entire path should not be treated as a single trust zone. There are at least these boundaries:
 
-1. Client và Internet.
-2. Client và IdP.
-3. Client và gateway.
-4. Gateway và API service.
-5. Service và service khác.
-6. Service và database/cache/object storage.
-7. Service và broker/worker.
-8. Workload và KMS/secret manager.
+1. Client and Internet.
+2. Client and IdP.
+3. Client and gateway.
+4. Gateway and API service.
+5. Service and another service.
+6. Service and database/cache/object storage.
+7. Service and broker/worker.
+8. Workload and KMS/secret manager.
 
-Mỗi ranh giới cần xác định danh tính hai phía, cơ chế bảo vệ kênh, dữ liệu được phép đi qua và hành vi khi xác minh thất bại.
+Each boundary must define mutual identity, channel protection mechanisms, data allowed to cross, and behavior when verification fails.
 
-### 1.2. Hai loại identity thường cùng tồn tại
+### 1.2. Two types of identity that often coexist
 
-Trong một request có thể có:
+Within a single request, there may be:
 
-- **End-user identity:** người dùng đang thực hiện hành động, ví dụ user A.
-- **Workload/client identity:** ứng dụng hoặc service đang gửi request, ví dụ mobile app, partner integration hoặc orders API.
+- **End-user identity:** the user performing the action, for example user A.
+- **Workload/client identity:** the application or service sending the request, for example a mobile app, partner integration, or orders API.
 
-Hai identity trả lời hai câu hỏi khác nhau. Client application được phép gọi API không có nghĩa user hiện tại được đọc mọi order. Tương tự, user có quyền đọc order không có nghĩa một workload bất kỳ được phép giả làm user đó.
+The two identities answer two different questions. The fact that a client application is allowed to call the API does not mean the current user is allowed to read every order. Similarly, the fact that a user has permission to read an order does not mean any arbitrary workload is allowed to impersonate that user.
 
-## 2. Trách nhiệm và giới hạn của từng thành phần
+## 2. Responsibilities and limits of each component
 
-| Thành phần | Trách nhiệm chính | Không nên được coi là |
+| Component | Primary responsibilities | Should not be treated as |
 |---|---|---|
-| Client | Lưu token an toàn, gửi request đúng contract, xử lý session và lỗi | Nguồn đáng tin để khai báo user ID, tenant, role hoặc quyền |
-| IdP / Authorization Server | Xác thực principal, quản lý client, phát hành/thu hồi token, cung cấp signing keys | Nơi quyết định mọi object-level business rule của từng API |
-| API Gateway | TLS, routing, request limits, coarse-grained access, rate limit, WAF và telemetry | Lớp duy nhất chống BOLA hoặc bảo vệ backend khi có đường bypass |
-| API Service | Validate token/caller, authorization chức năng/object, validation, business rule và data protection | Thành phần được phép tin mọi header do gateway/client chuyển tiếp |
-| Database / Storage | Enforce credential/role, tenant isolation, constraints và encryption theo thiết kế | Nơi có thể dựa vào gateway để bỏ qua authorization của service |
+| Client | Store tokens securely, send requests per contract, handle sessions and errors | A trusted source to assert user ID, tenant, role, or permissions |
+| IdP / Authorization Server | Authenticate principals, manage clients, issue/revoke tokens, provide signing keys | The place that decides every object-level business rule for each API |
+| API Gateway | TLS, routing, request limits, coarse-grained access, rate limiting, WAF, and telemetry | The sole layer preventing BOLA or protecting the backend when bypass paths exist |
+| API Service | Validate token/caller, function/object authorization, validation, business rules, and data protection | A component allowed to trust any header forwarded by the gateway/client |
+| Database / Storage | Enforce credentials/roles, tenant isolation, constraints, and encryption by design | A layer that can rely on the gateway to skip service authorization |
 
-Các kiểm soát có thể được triển khai ở nhiều tầng. Ví dụ gateway và service đều xác minh JWT, nhưng service vẫn phải có policy riêng trên object. Defense in depth chỉ hiệu quả khi mỗi tầng có trách nhiệm cụ thể, không phải khi mọi tầng cùng tin rằng tầng khác đã kiểm tra.
+Controls can be implemented across multiple layers. For example, both the gateway and the service verify the JWT, yet the service must still enforce its own policy on the object. Defense in depth is only effective when each layer has concrete responsibilities, not when every layer assumes another layer has already checked.
 
-## 3. Client: điểm bắt đầu của request
+## 3. Client: the starting point of a request
 
-Client có thể là browser SPA, server-rendered web application, mobile app, desktop app, partner system hoặc một service gọi API. Khả năng giữ bí mật và cách xác thực của từng loại khác nhau.
+A client can be a browser SPA, server-rendered web application, mobile app, desktop app, partner system, or a service calling an API. Each type differs in its ability to keep secrets and how it authenticates.
 
 ### 3.1. Browser SPA
 
-SPA chạy trong browser của người dùng là public client. Không thể bảo vệ một client secret được nhúng trong JavaScript bundle; người dùng hoặc attacker có thể đọc nó.
+An SPA running in the user's browser is a public client. A client secret embedded in a JavaScript bundle cannot be protected; a user or attacker can read it.
 
-Với OAuth 2.0 / OIDC, SPA thường dùng Authorization Code Flow với PKCE:
+With OAuth 2.0 / OIDC, SPAs typically use the Authorization Code Flow with PKCE:
 
-1. Client tạo `code_verifier` ngẫu nhiên có entropy phù hợp, tính `code_challenge` bằng S256 và tạo giá trị `state` ngẫu nhiên.
-2. Với OIDC, client tạo thêm `nonce` và lưu các giá trị giao dịch để kiểm tra callback.
-3. Client chuyển user tới authorization endpoint của IdP.
-4. IdP xác thực user và thực hiện consent/authorization nếu cần.
-5. IdP redirect về callback URI đã đăng ký với authorization code và `state`.
-6. Client xác minh `state`, đổi code cùng `code_verifier` để lấy token; client xác minh `nonce` trong ID token theo OIDC.
-7. Client gửi access token tới API qua HTTPS.
+1. The client generates a random `code_verifier` with suitable entropy, computes `code_challenge` using S256, and generates a random `state` value.
+2. For OIDC, the client also generates a `nonce` and stores the transaction values to verify on callback.
+3. The client redirects the user to the IdP's authorization endpoint.
+4. The IdP authenticates the user and performs consent/authorization if needed.
+5. The IdP redirects back to the registered callback URI with the authorization code and `state`.
+6. The client verifies `state` and exchanges the code along with `code_verifier` for tokens; the client verifies `nonce` in the ID token per OIDC.
+7. The client sends the access token to the API over HTTPS.
 
-PKCE ràng buộc authorization code với client đã khởi tạo flow, giúp giảm nguy cơ code interception. Nó không biến SPA thành confidential client và không bảo vệ token nếu JavaScript/XSS đã bị compromise.
+PKCE binds the authorization code to the client that initiated the flow, helping reduce the risk of code interception. It does not turn an SPA into a confidential client and does not protect tokens if JavaScript/XSS has been compromised.
 
-### 3.2. Web application có backend
+### 3.2. Web application with a backend
 
-Với mô hình Backend for Frontend (BFF), browser giữ session cookie của BFF; backend giữ token và gọi API thay browser. Cookie nên có thuộc tính `Secure`, `HttpOnly`, `SameSite` phù hợp và CSRF protection theo cách ứng dụng xác thực request.
+In the Backend for Frontend (BFF) model, the browser holds a BFF session cookie; the backend holds the tokens and calls the API on behalf of the browser. Cookies should have appropriate `Secure`, `HttpOnly`, and `SameSite` attributes along with CSRF protection matching how the application authenticates requests.
 
-Ưu điểm của BFF:
+Advantages of a BFF:
 
-- Access/refresh token không cần nằm trong JavaScript runtime của browser.
-- Backend có thể quản lý refresh, rotation và logout.
-- Browser chỉ giao tiếp với origin của ứng dụng.
+- Access/refresh tokens do not need to reside in the browser's JavaScript runtime.
+- The backend can manage refresh, rotation, and logout.
+- The browser only communicates with the application's origin.
 
-BFF vẫn cần authorization ở API service. Cookie session của BFF không tự chứng minh user có quyền trên mọi object. Cần bảo vệ CSRF, session fixation, XSS và phân quyền ở backend.
+A BFF still requires authorization at the API service. A BFF session cookie does not by itself prove the user has permission on every object. CSRF protection, session fixation protection, XSS defense, and backend authorization are still required.
 
 ### 3.3. Native mobile app
 
-Mobile app cũng là public client; không nhúng client secret cố định vào app binary. Dùng system browser và Authorization Code + PKCE theo hướng dẫn OAuth native apps. Redirect URI cần được đăng ký và bảo vệ khỏi app khác chiếm callback.
+A mobile app is also a public client; do not embed a fixed client secret in the app binary. Use the system browser and Authorization Code + PKCE following OAuth for native apps guidance. Redirect URIs must be registered and protected against another app hijacking the callback.
 
-Token nên được lưu trong secure storage của hệ điều hành khi cần persistence. Tránh log token, đưa token vào clipboard, analytics event hoặc URL. Không xem device ID hoặc app version do client gửi là bằng chứng authentication.
+Tokens should be stored in the operating system's secure storage when persistence is needed. Avoid logging tokens or placing tokens in the clipboard, analytics events, or URLs. Do not treat a client-sent device ID or app version as proof of authentication.
 
-### 3.4. Partner hoặc machine client
+### 3.4. Partner or machine client
 
-Partner integration hoặc backend workload có thể là confidential client nếu có khả năng giữ credential an toàn. Dùng cơ chế phù hợp như `client_credentials`, `private_key_jwt`, mTLS hoặc workload identity federation theo trust model. `client_credentials` đại diện cho chính workload/client; không tự tạo ra user identity hay quyền delegated thay người dùng.
+A partner integration or backend workload can be a confidential client if it is capable of holding credentials securely. Use an appropriate mechanism such as `client_credentials`, `private_key_jwt`, mTLS, or workload identity federation according to the trust model. `client_credentials` represents the workload/client itself; it does not inherently create a user identity or delegated permissions on behalf of a user.
 
-Không cấp quyền rộng chỉ vì client là partner. Credential phải gắn với partner/service cụ thể, audience rõ, scope tối thiểu, expiry/rotation và audit.
+Do not grant broad permissions just because the client is a partner. Credentials must be tied to a specific partner/service, with a clear audience, least-privilege scopes, expiry/rotation, and audit logging.
 
-### 3.5. Client input luôn không đáng tin
+### 3.5. Client input is always untrusted
 
-Các giá trị sau có thể bị sửa bởi người dùng hoặc malware:
+The following values can be modified by a user or malware:
 
 - `userId`, `tenantId`, `accountId`, `ownerId`.
 - Role, permission, `isAdmin`, `isInternal`.
-- Giá, discount, trạng thái payment hoặc approval.
-- `X-Forwarded-*`, `X-User-*`, `X-Tenant-*` nếu không được gateway quản lý theo trust contract.
-- Resource ID, pagination, filter, sort và callback URL.
+- Price, discount, payment status, or approval status.
+- `X-Forwarded-*`, `X-User-*`, `X-Tenant-*` if not managed by the gateway under a trust contract.
+- Resource ID, pagination, filter, sort, and callback URL.
 
-Server phải lấy identity từ authentication context đã xác minh và kiểm tra object relationship trên server. Client có thể gửi resource ID để chỉ ra đối tượng muốn thao tác; ID đó không chứng minh quyền truy cập.
+The server must obtain identity from the verified authentication context and check object relationships on the server. The client may send a resource ID to indicate the target object to operate on; that ID does not prove access rights.
 
-## 4. Identity Provider và Authorization Server
+## 4. Identity Provider and Authorization Server
 
-IdP xác thực user hoặc client và cung cấp token/identity assertion cho các thành phần khác. Trong OAuth 2.0, authorization server phát hành access token; OIDC bổ sung ID token và user authentication claims.
+The IdP authenticates the user or client and provides tokens/identity assertions to other components. In OAuth 2.0, the authorization server issues access tokens; OIDC adds the ID token and user authentication claims.
 
-### 4.1. Authentication và authorization
+### 4.1. Authentication and authorization
 
-Phân biệt:
+Distinguish between:
 
-- **Authentication:** principal là ai hoặc client nào đang kết nối?
-- **Authorization:** principal đó được phép thực hiện hành động nào trên resource nào?
+- **Authentication:** who is the principal, or which client is connecting?
+- **Authorization:** which actions is that principal allowed to perform on which resources?
 
-IdP thường xác minh password, passkey, MFA, federated identity hoặc client credential. Nó có thể đưa scope/role vào token, nhưng API service vẫn phải áp dụng policy theo resource và business context.
+The IdP typically verifies passwords, passkeys, MFA, federated identity, or client credentials. It may include scopes/roles in the token, but the API service must still apply policies based on the resource and business context.
 
-Ví dụ user có `orders.read` scope có thể được phép gọi nhóm API đọc order. Service vẫn cần kiểm tra order có thuộc tenant/owner/share scope của user đó không.
+For example, a user with the `orders.read` scope may be allowed to call the order-reading API group. The service still needs to check whether the order belongs to that user's tenant/owner/share scope.
 
-### 4.2. OAuth 2.0 và OpenID Connect
+### 4.2. OAuth 2.0 and OpenID Connect
 
-OAuth 2.0 là framework ủy quyền truy cập resource; OIDC là lớp identity trên OAuth 2.0. ID token dành cho client để biết kết quả authentication và claims của user. Access token dành cho resource server/API.
+OAuth 2.0 is a resource access authorization framework; OIDC is an identity layer on top of OAuth 2.0. The ID token is intended for the client to learn the authentication result and user claims. The access token is intended for the resource server/API.
 
-Không gửi ID token tới API thay access token. API service phải kiểm tra access token theo audience và profile dành cho chính API đó.
+Do not send an ID token to an API instead of an access token. The API service must validate the access token against the audience and profile intended for that specific API.
 
-### 4.3. Token claims cần thiết
+### 4.3. Essential token claims
 
-Một access token có thể chứa các claim như:
+An access token may contain claims such as:
 
-| Claim | Ý nghĩa | Kiểm tra tại resource server |
+| Claim | Meaning | Check at resource server |
 |---|---|---|
-| `iss` | Issuer | Phải là issuer được tin cậy |
-| `sub` | Subject/principal | Ánh xạ tới user/client theo contract |
-| `aud` | Audience | Phải bao gồm API đang xử lý |
-| `exp` | Expiration | Không chấp nhận token đã hết hạn |
-| `nbf` | Not before | Không chấp nhận token chưa có hiệu lực |
-| `iat` | Issued at | Dùng cho policy thời gian/điều tra |
-| `scope` hoặc `scp` | Delegated permissions | Map theo convention đã thống nhất |
-| `client_id` / `azp` | Client application | Xác định ứng dụng gọi theo token profile |
-| `tenant` / custom claim | Context tenant | Chỉ tin nếu issuer và claim mapping đã được xác minh |
+| `iss` | Issuer | Must be a trusted issuer |
+| `sub` | Subject/principal | Map to user/client per contract |
+| `aud` | Audience | Must include the API handling the request |
+| `exp` | Expiration | Reject expired tokens |
+| `nbf` | Not before | Reject tokens not yet valid |
+| `iat` | Issued at | Used for time policies/investigation |
+| `scope` or `scp` | Delegated permissions | Map according to an agreed convention |
+| `client_id` / `azp` | Client application | Identify calling application per token profile |
+| `tenant` / custom claim | Tenant context | Trust only if issuer and claim mapping are verified |
 
-Không phải token nào cũng có cùng claim hoặc cùng tên. Hãy định nghĩa token profile giữa IdP và resource server, tránh tự đoán claim.
+Not every token has the same claims or the same claim names. Define a token profile between the IdP and the resource server, and avoid guessing claims.
 
-### 4.4. Lifetime, refresh và thu hồi token
+### 4.4. Token lifetime, refresh, and revocation
 
-Access token nên có lifetime phù hợp với mức rủi ro và khả năng refresh của client. Token sống lâu làm tăng khoảng thời gian attacker có thể dùng token bị đánh cắp. Refresh token cần được bảo vệ chặt hơn access token; áp dụng rotation/reuse detection và thu hồi theo khả năng của IdP.
+Access tokens should have a lifetime suited to the risk level and the client's ability to refresh. Long-lived tokens increase the window during which an attacker can use a stolen token. Refresh tokens need tighter protection than access tokens; apply rotation/reuse detection and revocation according to the IdP's capabilities.
 
-Với JWT được xác minh offline, việc logout hoặc revoke ở IdP thường không làm mọi resource server lập tức biết token đã bị thu hồi. Các lựa chọn gồm access token ngắn hạn, introspection, denylist/revocation signal có kiểm soát hoặc cơ chế session/version claim. Chọn theo yêu cầu latency, availability và thời gian thu hồi chấp nhận được; không tuyên bố JWT có thể revoke tức thời nếu service chỉ kiểm tra chữ ký và expiry.
+With offline-verified JWTs, logging out or revoking at the IdP usually does not immediately inform every resource server that the token has been revoked. Options include short-lived access tokens, introspection, controlled denylist/revocation signals, or session/version claim mechanisms. Choose based on latency, availability, and acceptable revocation window requirements; do not claim JWTs can be revoked instantaneously if the service only checks signature and expiry.
 
-Với opaque token/introspection, trạng thái active có thể được kiểm tra tập trung nhưng cache kết quả vẫn tạo một cửa sổ thu hồi. TTL cache phải nằm trong policy.
+With opaque tokens/introspection, active status can be checked centrally, but caching results still creates a revocation window. Cache TTL must be governed by policy.
 
-### 4.5. Token phải có audience phù hợp
+### 4.5. Tokens must have the right audience
 
-Token phát hành cho API A không nên tự động được chấp nhận bởi API B. Resource server phải kiểm tra `aud` và issuer. Nếu cần gọi API B, client/service nên lấy token dành cho API B theo authorization server policy hoặc token exchange.
+A token issued for API A should not automatically be accepted by API B. The resource server must check `aud` and issuer. If API B needs to be called, the client/service should obtain a token intended for API B via authorization server policy or token exchange.
 
-Chỉ kiểm tra chữ ký hợp lệ là chưa đủ. Token có thể được ký đúng nhưng phát hành cho một resource khác, một issuer không được chấp nhận hoặc một client không có quyền gọi API này.
+Checking only that the signature is valid is not enough. A token can be properly signed yet issued for a different resource, an unaccepted issuer, or a client not permitted to call this API.
 
-### 4.6. Signing key và JWKS
+### 4.6. Signing keys and JWKS
 
-Với JWT ký bất đối xứng, IdP giữ private signing key và công bố public keys qua JWKS. API service dùng public key để xác minh chữ ký.
+For asymmetrically signed JWTs, the IdP holds the private signing key and publishes public keys via JWKS. The API service uses the public key to verify the signature.
 
-Thực hành:
+Practices:
 
-- Pin issuer và cấu hình JWKS URI từ nguồn tin cậy; không lấy key URL tùy ý từ token.
-- Chỉ cho phép thuật toán nằm trong allowlist của token profile.
-- Xử lý `kid` không biết theo policy; có thể refresh JWKS có giới hạn khi key vừa rotate.
-- Cache public key với TTL hợp lý, hỗ trợ overlap khi rotation.
-- Không dùng chung key cho signing token và mục đích không liên quan.
-- Theo dõi key rotation và thời gian phân phối tới gateway/service.
+- Pin the issuer and configure the JWKS URI from a trusted source; do not fetch arbitrary key URLs from the token.
+- Allow only algorithms in the token profile's allowlist.
+- Handle unknown `kid` values per policy; allow bounded JWKS refresh when keys have just rotated.
+- Cache public keys with a reasonable TTL, supporting overlap during rotation.
+- Do not reuse keys between token signing and unrelated purposes.
+- Monitor key rotation and propagation time to gateways/services.
 
-Không tự tải JWKS từ URL trong header `jku` hoặc claim do attacker kiểm soát nếu profile không cho phép và không có allowlist nghiêm ngặt.
+Do not automatically fetch JWKS from a URL in a `jku` header or an attacker-controlled claim unless the profile allows it and enforces a strict allowlist.
 
-### 4.7. Opaque token và introspection
+### 4.7. Opaque tokens and introspection
 
-Opaque access token không chứa claims tự xác minh như JWT. Resource server có thể gọi introspection endpoint của authorization server để biết token còn active và lấy metadata cần thiết.
+Opaque access tokens do not contain self-verifiable claims like JWTs. The resource server can call the authorization server's introspection endpoint to learn whether the token is still active and retrieve required metadata.
 
-Ưu điểm là trạng thái token có thể được kiểm tra tập trung; nhược điểm là thêm network dependency và latency. Cache introspection result cần cân bằng giữa hiệu năng và tốc độ thu hồi. Khi IdP/introspection unavailable, service phải có failure policy rõ, không tự coi token là hợp lệ.
+The advantage is that token status can be checked centrally; the drawback is added network dependency and latency. Caching introspection results requires balancing performance against revocation speed. When the IdP/introspection endpoint is unavailable, the service must have a clear failure policy and must not treat tokens as valid by default.
 
-## 5. API Gateway: điểm vào và kiểm soát biên
+## 5. API Gateway: entry point and edge controls
 
-Gateway thường đứng trước nhiều API service để định tuyến và áp dụng các policy chung. Nó giúp giảm tải các kiểm soát lặp lại và tạo điểm quan sát traffic.
+The gateway typically sits in front of multiple API services to route traffic and apply shared policies. It offloads repetitive controls and provides a point of traffic observability.
 
-### 5.1. Trách nhiệm phù hợp của gateway
+### 5.1. Appropriate gateway responsibilities
 
-- TLS termination hoặc TLS pass-through theo kiến trúc.
-- Routing theo host/path/version.
-- Request size, header size, timeout và connection limits.
-- Rate limiting/quota theo client, principal, IP hoặc route.
-- WAF/bot protection và một số kiểm tra protocol.
-- CORS policy nếu gateway là nơi quản lý browser edge.
-- Kiểm tra token sơ bộ hoặc request-level authorization.
-- Chuẩn hóa correlation ID và telemetry.
-- Chặn route không công khai, chỉ cho phép network/workload phù hợp.
+- TLS termination or TLS pass-through according to architecture.
+- Routing by host/path/version.
+- Request size, header size, timeout, and connection limits.
+- Rate limiting/quotas by client, principal, IP, or route.
+- WAF/bot protection and certain protocol checks.
+- CORS policy if the gateway manages the browser edge.
+- Preliminary token verification or coarse-grained request-level authorization.
+- Standardized correlation IDs and telemetry.
+- Blocking non-public routes and allowing only appropriate networks/workloads.
 
-### 5.2. Gateway không thay thế authorization trong service
+### 5.2. The gateway does not replace service authorization
 
-Gateway thường không có đủ ngữ cảnh nghiệp vụ để quyết định:
+The gateway typically lacks sufficient business context to decide:
 
-- User A có được đọc order ID cụ thể không?
-- User có được xem account thuộc tenant khác không?
-- Payment này có thể refund theo trạng thái hiện tại không?
-- Caller có quyền sửa field `riskStatus` không?
-- Một command đã được thực thi trước đó chưa?
+- Is user A allowed to read a specific order ID?
+- Is the user allowed to view an account belonging to another tenant?
+- Can this payment be refunded in its current state?
+- Does the caller have permission to modify the `riskStatus` field?
+- Has a command already been executed previously?
 
-Các quyết định này thuộc API/domain service. Nếu chỉ dựa vào gateway, các đường bypass như internal route, misconfiguration, alternate ingress hoặc message listener có thể bỏ qua policy.
+These decisions belong to the API/domain service. Relying solely on the gateway allows bypass paths such as internal routes, misconfigurations, alternate ingresses, or message listeners to circumvent policy.
 
-### 5.3. Direct backend access và network boundary
+### 5.3. Direct backend access and network boundaries
 
-Backend service không nên công khai trực tiếp ra Internet nếu thiết kế yêu cầu gateway là ingress. Nhưng network private không tự chứng minh request hợp lệ. Một workload nội bộ bị compromise vẫn có thể gọi service khác.
+Backend services should not be exposed directly to the Internet if the design requires the gateway as the ingress. However, a private network does not by itself prove a request is valid. A compromised internal workload can still call other services.
 
-Kiểm soát nên gồm:
+Controls should include:
 
-- Private ingress/service network và firewall/security group.
-- Chỉ gateway/workload được phép kết nối tới endpoint phù hợp.
-- mTLS hoặc workload identity giữa gateway và backend khi cần xác minh caller.
-- API service tự xác minh end-user token hoặc delegated identity theo contract.
-- Test cả đường gateway và đường backend nội bộ được cho phép.
-- Chặn đường truy cập ngoài dự kiến ở load balancer, service mesh và cluster ingress.
+- Private ingress/service networks and firewalls/security groups.
+- Allowing only authorized gateways/workloads to connect to appropriate endpoints.
+- mTLS or workload identity between the gateway and backend when caller verification is needed.
+- Independent verification of end-user tokens or delegated identities by the API service per contract.
+- Testing both the gateway path and permitted internal backend paths.
+- Blocking unintended access paths at load balancers, service meshes, and cluster ingresses.
 
 ### 5.4. Gateway identity headers
 
-Một số gateway có thể thêm header như `X-Authenticated-User`, `X-Principal`, `X-Tenant` hoặc `X-Scopes`. Header chỉ đáng tin nếu:
+Some gateways can add headers such as `X-Authenticated-User`, `X-Principal`, `X-Tenant`, or `X-Scopes`. Such headers are trustworthy only if:
 
-1. Gateway xóa header cùng tên do client gửi trước khi tạo giá trị mới.
-2. Backend chỉ nhận request từ gateway/workload đã xác thực.
-3. Kênh gateway-backend được bảo vệ và identity của gateway được xác minh.
-4. Header format, issuer, expiry và semantics được quy định rõ.
-5. Backend không chấp nhận cùng header từ ingress khác hoặc client trực tiếp.
+1. The gateway strips any headers of the same name sent by the client before creating new values.
+2. The backend accepts requests only from authenticated gateways/workloads.
+3. The gateway-to-backend channel is protected and the gateway's identity is verified.
+4. Header format, issuer, expiry, and semantics are clearly specified.
+5. The backend does not accept the same headers from other ingresses or direct clients.
 
-Ngay cả khi các điều kiện này được đáp ứng, cần quyết định header là identity assertion hay chỉ metadata. Với quyền quan trọng, signed assertion hoặc token có audience/service identity thường dễ xác minh hơn header thuần.
+Even when these conditions are met, decide whether the header is an identity assertion or merely metadata. For critical permissions, a signed assertion or a token with an audience/service identity is usually easier to verify than plain headers.
 
-Không lấy `X-User-ID` hoặc `X-Role` trực tiếp từ client làm authentication context.
+Do not take `X-User-ID` or `X-Role` directly from the client as the authentication context.
 
-### 5.5. Forwarding headers và proxy trust
+### 5.5. Forwarding headers and proxy trust
 
-`Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host` và `X-Forwarded-Proto` có thể bị giả mạo nếu proxy chain không được cấu hình đúng. Chỉ tin header do proxy nằm trong trusted proxy list ghi đè. Không dùng IP từ header bất kỳ làm căn cứ duy nhất cho authorization hoặc fraud decision.
+`Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, and `X-Forwarded-Proto` can be spoofed if the proxy chain is misconfigured. Only trust headers overwritten by proxies on a trusted proxy list. Do not use an IP from an arbitrary header as the sole basis for authorization or fraud decisions.
 
-Gateway cần chuẩn hóa header, xóa giá trị không được phép, giới hạn kích thước và tránh chuyển tiếp credential/secret không cần thiết.
+The gateway must normalize headers, strip disallowed values, enforce size limits, and avoid forwarding unnecessary credentials/secrets.
 
-## 6. API Service là Resource Server và Policy Enforcement Point
+## 6. API Service as Resource Server and Policy Enforcement Point
 
-API service nhận request và là nơi cuối cùng chịu trách nhiệm không cho phép thao tác trái quyền trên dữ liệu/nghiệp vụ mà nó sở hữu.
+The API service receives requests and is ultimately responsible for preventing unauthorized operations on the data and business logic it owns.
 
-### 6.1. Xác minh credential tại service
+### 6.1. Credential verification at the service
 
-Với JWT access token, resource server thường kiểm tra:
+For JWT access tokens, the resource server typically checks:
 
-- Chữ ký theo public key/algorithm profile tin cậy.
-- `iss` đúng issuer được cấu hình.
-- `aud` có API/service này.
-- `exp`, `nbf` và thời gian hợp lệ.
-- Scope/authority theo mapping của API.
-- Token type/profile và client identity khi cần.
+- Signature against trusted public keys/algorithm profile.
+- `iss` matching a configured issuer.
+- `aud` including this API/service.
+- `exp`, `nbf`, and valid time window.
+- Scope/authority according to the API's mapping.
+- Token type/profile and client identity when required.
 
-Với opaque token, dùng introspection theo policy và kiểm tra active, audience/scope/client context theo contract. Không chấp nhận token chỉ vì gateway đã nói request authenticated nếu backend không có trust contract an toàn cho assertion đó.
+For opaque tokens, use introspection per policy and verify active status and audience/scope/client context per contract. Do not accept a token merely because the gateway claimed the request was authenticated if the backend lacks a secure trust contract for that assertion.
 
-### 6.2. Ví dụ Spring Security Resource Server
+### 6.2. Spring Security Resource Server example
 
-Một cấu hình minh họa cho JWT:
+An illustrative configuration for JWT:
 
 ```java
 @Bean
@@ -302,7 +302,7 @@ SecurityFilterChain apiSecurity(HttpSecurity http) throws Exception {
 }
 ```
 
-Issuer/JWK configuration nên được cấu hình rõ bằng properties hoặc `JwtDecoder` bean. Ví dụ kiểm tra issuer và audience:
+Issuer/JWK configuration should be explicitly set via properties or a `JwtDecoder` bean. Example validating issuer and audience:
 
 ```java
 @Bean
@@ -330,38 +330,38 @@ JwtDecoder jwtDecoder() {
 }
 ```
 
-Đây là ví dụ minh họa cho Spring Security Resource Server. JWK Set URI và issuer phải đến từ cấu hình tin cậy của IdP; validator ở trên kiểm tra issuer và thời gian mặc định cùng audience tùy chỉnh. Cần điều chỉnh URI, audience, claim mapping và error handling theo token profile thực tế. Không copy URL minh họa vào production.
+This is an illustrative example for Spring Security Resource Server. The JWK Set URI and issuer must come from trusted IdP configuration; the validator above checks the default issuer and time validators along with a custom audience validator. Adjust URI, audience, claim mapping, and error handling according to your actual token profile. Do not copy illustrative URLs into production.
 
-### 6.3. Map scope thành authority
+### 6.3. Mapping scopes to authorities
 
-Spring Resource Server có thể map scope claim thành authority có prefix `SCOPE_` theo mặc định. Ví dụ scope `orders.read` có thể thành `SCOPE_orders.read`. Nếu method policy dùng `hasAuthority('order:read')`, cần converter/mapping rõ ràng giữa claim và authority.
+Spring Resource Server maps the scope claim to authorities with a `SCOPE_` prefix by default. For example, scope `orders.read` may become `SCOPE_orders.read`. If method policies use `hasAuthority('order:read')`, define an explicit converter/mapping between claims and authorities.
 
-Không giả định tên scope tự động giống tên permission nội bộ. Hãy có bảng mapping và test token thật.
+Do not assume scope names automatically match internal permission names. Maintain a mapping table and test with real tokens.
 
-## 7. Authorization tại API service
+## 7. Authorization at the API service
 
-Sau authentication, service phải quyết định caller được phép làm gì.
+After authentication, the service must decide what the caller is permitted to do.
 
 ### 7.1. Function-level authorization
 
-Mỗi action có permission phù hợp:
+Each action has an appropriate permission:
 
-| Action | Permission minh họa |
+| Action | Illustrative permission |
 |---|---|
-| Đọc order | `order:read` |
-| Sửa order | `order:update` |
-| Hủy order | `order:cancel` |
+| Read order | `order:read` |
+| Update order | `order:update` |
+| Cancel order | `order:cancel` |
 | Refund payment | `payment:refund` |
-| Export dữ liệu | `customer:export` |
-| Quản trị user | `user:admin` |
+| Export data | `customer:export` |
+| Administer users | `user:admin` |
 
-Tránh chỉ có một role chung `USER` hoặc `ADMIN` nếu các thao tác có rủi ro khác nhau.
+Avoid having only a coarse `USER` or `ADMIN` role when operations carry different levels of risk.
 
 ### 7.2. Object-level authorization
 
-Permission `order:read` chỉ nói caller được đọc một loại resource. Nó không tự cho phép đọc mọi order.
+The `order:read` permission only states that the caller may read a type of resource. It does not grant permission to read every order.
 
-Ví dụ:
+Example:
 
 ```java
 @PreAuthorize("hasAuthority('order:read')")
@@ -377,13 +377,13 @@ public OrderView getOrder(UUID orderId) {
 }
 ```
 
-Query ràng buộc tenant giúp tránh tải object ngoài phạm vi. Nếu có chia sẻ object, delegation hoặc support access, policy cần kiểm tra relationship tương ứng. Không dùng `tenantId` do client gửi làm tenant context có thẩm quyền.
+Tenant-scoped queries help avoid loading out-of-scope objects. If object sharing, delegation, or support access exists, the policy must check the corresponding relationship. Do not use a client-sent `tenantId` as the authoritative tenant context.
 
 ### 7.3. Business authorization
 
-Có quyền gọi `order:cancel` không có nghĩa order nào cũng có thể hủy. Service/domain phải kiểm tra trạng thái, thời hạn, payment status, ownership và các invariant trước side effect.
+Having permission to call `order:cancel` does not mean every order can be canceled. The service/domain must check state, deadlines, payment status, ownership, and invariants before side effects.
 
-Ví dụ:
+Example:
 
 ```java
 @PreAuthorize("hasAuthority('order:cancel')")
@@ -393,74 +393,74 @@ public void cancelOrder(UUID orderId) {
     Order order = orders.findByIdAndTenantId(orderId, principal.tenantId())
         .orElseThrow(OrderNotFoundException::new);
 
-    order.cancelBy(principal.userId()); // domain kiểm tra trạng thái
+    order.cancelBy(principal.userId()); // domain checks state
     orders.save(order);
 }
 ```
 
-Method annotation kiểm tra function permission; query kiểm tra tenant; domain method kiểm tra state transition. Ba kiểm soát này bổ sung nhau.
+The method annotation checks function permission; the query enforces tenant scope; the domain method checks state transitions. These three controls complement one another.
 
-### 7.4. Property-level authorization và output filtering
+### 7.4. Property-level authorization and output filtering
 
-Một caller được đọc customer không nhất thiết được xem tax ID, internal risk score hoặc payment credential reference. API service nên tạo DTO theo quyền và purpose, chỉ trả field cần thiết. Không serialize toàn bộ entity rồi dựa vào client để ẩn field.
+A caller permitted to read a customer is not necessarily allowed to see the tax ID, internal risk score, or payment credential reference. The API service should construct DTOs tailored to permissions and purpose, returning only necessary fields. Do not serialize entire entities and rely on the client to hide fields.
 
-## 8. Token và identity propagation giữa gateway và service
+## 8. Token and identity propagation between gateway and service
 
-Đây là một trong những quyết định kiến trúc quan trọng nhất. Khi gateway nhận access token từ client, có một số cách truyền identity xuống backend.
+This is one of the most important architectural decisions. When the gateway receives an access token from a client, there are several ways to propagate identity downstream to the backend.
 
-| Cách | Mô tả | Phù hợp khi | Lưu ý |
+| Approach | Description | Best suited when | Caveats |
 |---|---|---|---|
-| Forward original access token | Gateway chuyển token gốc tới API | Token có audience bao gồm API backend và policy cho phép | Backend phải tự validate; không forward ID token |
-| Token exchange / on-behalf-of | Gateway/BFF đổi token lấy token audience cho service đích | Nhiều service có audience riêng hoặc cần delegated scope | Authorization server phải hỗ trợ và kiểm soát delegation |
-| Signed internal assertion | Gateway phát assertion có chữ ký, audience và expiry ngắn | Backend trust gateway như identity broker | Backend phải verify signature/issuer/audience/expiry |
-| mTLS/workload identity | Service xác minh gateway/workload ở transport | Cần xác thực caller service | Không tự mang end-user authorization |
-| Plain identity headers | Gateway gửi user/tenant/role header | Chỉ khi có trust contract rất chặt | Dễ spoof nếu không strip/secure; tránh cho quyết định nhạy cảm |
+| Forward original access token | Gateway forwards the original token to the API | Token audience includes the backend API and policy allows it | Backend must validate it independently; never forward ID tokens |
+| Token exchange / on-behalf-of | Gateway/BFF exchanges token for one scoped to target service | Multiple services have distinct audiences or need delegated scopes | Authorization server must support and govern delegation |
+| Signed internal assertion | Gateway issues a signed assertion with audience and short expiry | Backend trusts gateway as an identity broker | Backend must verify signature/issuer/audience/expiry |
+| mTLS/workload identity | Service verifies gateway/workload at transport | Caller service authentication is needed | Does not carry end-user authorization by itself |
+| Plain identity headers | Gateway sends user/tenant/role headers | Only when a very strict trust contract exists | Easily spoofed if not stripped/secured; avoid for sensitive decisions |
 
 ### 8.1. Forward original access token
 
-Nếu API service là audience của token, gateway có thể chuyển token gốc. Service xác minh chữ ký, issuer, audience, expiry và scope như resource server bình thường.
+If the API service is an intended audience of the token, the gateway may forward the original token. The service verifies signature, issuer, audience, expiry, and scopes as a standard resource server.
 
-Không forward token nếu:
+Do not forward the token if:
 
-- Token được phát hành chỉ cho gateway/BFF.
-- Audience không bao gồm service đích.
-- Service không có policy chấp nhận issuer/client đó.
-- Token chứa quyền rộng hơn mức service cần.
+- The token was issued only for the gateway/BFF.
+- The audience does not include the target service.
+- The service does not have a policy accepting that issuer/client.
+- The token contains broader permissions than the service needs.
 
-Không gửi access token qua URL, query string hoặc log. Chỉ truyền qua header `Authorization: Bearer` trên TLS.
+Never send access tokens in URLs, query strings, or logs. Pass them only in the `Authorization: Bearer` header over TLS.
 
-### 8.2. Token exchange và delegated identity
+### 8.2. Token exchange and delegated identity
 
-Với nhiều service, token exchange có thể phát hành token ngắn hạn cho audience cụ thể, đồng thời giữ thông tin actor/subject và client/service đang thực hiện hành động. Service B nhận token dành riêng cho B, không cần chấp nhận mọi token của client.
+With multiple services, token exchange can issue short-lived tokens for a specific audience while retaining actor/subject information and the calling client/service. Service B receives a token meant specifically for B and does not need to accept arbitrary client tokens.
 
-Phải phân biệt:
+Distinguish between:
 
-- **Subject:** user hoặc principal thay mặt thực hiện.
-- **Actor/client:** workload thực tế gọi service.
-- **Audience:** resource server được phép nhận token.
-- **Scope/delegated permission:** action được ủy quyền cho luồng này.
+- **Subject:** the user or principal on whose behalf the action is performed.
+- **Actor/client:** the actual workload calling the service.
+- **Audience:** the resource server permitted to accept the token.
+- **Scope/delegated permission:** the actions authorized for this flow.
 
-Service cần xác minh token exchange theo profile của authorization server và không tin một claim actor tùy ý nếu không được ký và định nghĩa.
+The service must verify token exchange according to the authorization server's profile and must not trust arbitrary actor claims unless signed and defined.
 
-### 8.3. mTLS không thay thế end-user authorization
+### 8.3. mTLS does not replace end-user authorization
 
-mTLS chứng minh workload/service ở hai đầu kết nối theo certificate/trust policy. Nó không tự chứng minh user cuối cùng có quyền xem account hoặc thực hiện refund.
+mTLS proves the workload/service at both ends of a connection via certificates/trust policies. It does not by itself prove the end user has permission to view an account or issue a refund.
 
-Một request nội bộ hợp lệ có thể gồm:
+A valid internal request may consist of:
 
-1. Xác minh workload identity của caller bằng mTLS.
-2. Xác minh delegated user token/assertion nếu nghiệp vụ cần user context.
-3. Kiểm tra scope/action và object-level policy.
+1. Verifying the caller's workload identity via mTLS.
+2. Verifying a delegated user token/assertion if the business operation requires user context.
+3. Checking scope/action and object-level policy.
 
-Nếu chỉ có service identity, API phải áp dụng quyền của service principal và chỉ thực hiện nghiệp vụ mà service đó được cấp.
+If only a service identity is present, the API must apply the service principal's permissions and perform only operations granted to that service.
 
-### 8.4. Không tin forwarded header từ client
+### 8.4. Do not trust forwarded headers from clients
 
-Gateway phải xóa mọi header identity có thể do client gửi và chỉ thêm assertion mới sau khi đã xác minh token. Backend chỉ chấp nhận assertion từ gateway/workload được xác thực. Nếu có thể, dùng token/assertion có chữ ký và audience thay cho header thuần.
+The gateway must strip all identity headers that a client could send and add fresh assertions only after verifying the token. The backend should accept assertions only from authenticated gateways/workloads. Whenever possible, use signed tokens/assertions with audiences instead of plain headers.
 
-## 9. Service-to-service API
+## 9. Service-to-service APIs
 
-Trong microservice architecture, API service thường gọi service khác. Đây là một trust boundary mới, không phải phần mở rộng mặc định của request ban đầu.
+In a microservice architecture, one API service often calls another. This is a new trust boundary, not an automatic extension of the original request.
 
 ```mermaid
 flowchart LR
@@ -472,37 +472,37 @@ flowchart LR
     I --> DB2[(Inventory DB)]
 ```
 
-Các nguyên tắc:
+Principles:
 
-- Mỗi workload có identity riêng.
-- Dùng mTLS/workload identity hoặc credential ngắn hạn.
-- Token nội bộ có audience đúng service nhận.
-- Scope giới hạn theo action cần thiết.
-- Không dùng một service account toàn quyền cho toàn bộ cluster.
-- Không tin network location là authentication.
-- Service đích vẫn kiểm tra quyền trên resource và business state của nó.
+- Each workload has its own identity.
+- Use mTLS/workload identity or short-lived credentials.
+- Internal tokens have the audience of the receiving service.
+- Scopes are restricted to required actions.
+- Do not use a cluster-wide superuser service account.
+- Do not treat network location as authentication.
+- The target service still enforces authorization on its own resources and business state.
 
-### 9.1. Tránh confused deputy
+### 9.1. Avoiding confused deputy
 
-Một service có quyền rộng có thể bị lợi dụng để thực hiện hành động thay user không đủ quyền. Ví dụ `orders-api` có credential gọi payment provider; nếu nó nhận request tùy ý rồi gọi provider mà không kiểm tra user/action/amount, nó trở thành confused deputy.
+A service with broad privileges can be abused to act on behalf of an unprivileged user. For example, `orders-api` holds credentials to call a payment provider; if it accepts arbitrary requests and calls the provider without checking user/action/amount, it becomes a confused deputy.
 
-Service cần:
+The service must:
 
-- Xác minh caller và delegated context.
-- Chỉ expose operation hẹp, không expose generic proxy tới vendor.
-- Kiểm tra ownership/tenant và business constraints.
-- Giới hạn amount, currency, account và idempotency key theo domain.
-- Ghi audit actor và service thực thi.
+- Verify the caller and delegated context.
+- Expose only narrow operations, never a generic proxy to a vendor.
+- Enforce ownership/tenant checks and business constraints.
+- Constrain amount, currency, account, and idempotency key per domain rules.
+- Audit both the actor and the executing service.
 
-### 9.2. Không chia sẻ database credential giữa service
+### 9.2. Do not share database credentials between services
 
-Mỗi service nên sở hữu dữ liệu và credential riêng. Nếu service A cần dữ liệu của service B, gọi API của B qua service identity/delegated token thay vì cấp password database của B cho A.
+Each service should own its data and have its own credentials. If service A needs data from service B, call B's API using a service identity/delegated token instead of giving B's database password to A.
 
-Database role phải giới hạn schema/table/action; secret store policy phải giới hạn workload nào lấy được credential đó.
+Database roles must be scoped to required schemas/tables/actions; secret store policies must restrict which workloads can retrieve those credentials.
 
-## 10. Async message và background worker
+## 10. Async messages and background workers
 
-Luồng bất đồng bộ tạo thêm một ranh giới vì message có thể được xử lý sau khi request ban đầu kết thúc.
+Asynchronous flows introduce an additional boundary because messages may be processed after the original request has finished.
 
 ```mermaid
 flowchart LR
@@ -514,137 +514,137 @@ flowchart LR
     W --> AUD[Audit]
 ```
 
-Không gửi access token người dùng dài hạn vào queue nếu không cần. Message có thể tồn tại lâu, bị replay, copy vào DLQ hoặc đọc bởi consumer khác.
+Do not place long-lived user access tokens into queues unless necessary. Messages can persist for a long time, be replayed, copied to a DLQ, or read by other consumers.
 
-Một event/job nên mang metadata tối thiểu đã được xác thực:
+An event/job should carry minimal verified metadata:
 
-- Message ID và correlation/causation ID.
+- Message ID and correlation/causation ID.
 - Event type/schema version.
 - Issuer/producer identity.
-- Actor/user ID và tenant context nếu cần cho audit.
-- Action/resource reference và issued time/expiry.
-- Chữ ký hoặc integrity protection nếu threat model yêu cầu.
+- Actor/user ID and tenant context if needed for audit.
+- Action/resource reference and issued time/expiry.
+- Signature or integrity protection if required by the threat model.
 
-Worker cần xác minh message source, schema, tenant và quyền thực thi. Với job chạy trễ, quyết định có thể cần dựa trên policy hiện tại hoặc snapshot authorization có expiry rõ; không mặc định user vẫn có quyền như lúc enqueue.
+The worker must verify message source, schema, tenant, and execution permissions. For delayed jobs, decisions may need to rely on current policy or an authorization snapshot with a clear expiry; do not assume the user still holds the permissions they had at enqueue time.
 
-Idempotency và replay protection phải được xử lý riêng. Message hợp lệ về chữ ký vẫn có thể được giao nhiều lần.
+Idempotency and replay protection must be handled separately. A message with a valid signature can still be delivered multiple times.
 
-## 11. Data plane và security controls
+## 11. Data plane and security controls
 
-Kiến trúc tham chiếu cần bao phủ cả dữ liệu sau khi request đã qua authorization.
+A reference architecture must also cover data after a request passes authorization.
 
 ### 11.1. Data ownership
 
-Service nên sở hữu dữ liệu và định nghĩa policy truy cập cho domain của mình. Tránh nhiều service cùng truy cập trực tiếp database của nhau vì sẽ phá vỡ ranh giới authorization và audit.
+A service should own its data and define access policies for its domain. Avoid multiple services directly accessing each other's databases, as this breaks authorization boundaries and audit trails.
 
 ### 11.2. Database isolation
 
-- Database credential riêng theo service/environment.
-- Role chỉ có quyền trên schema/table cần thiết.
-- Query luôn ràng buộc tenant/owner/relationship.
-- Dùng constraint/transaction để bảo vệ invariant.
-- Không để runtime account có quyền DDL/admin nếu không cần.
-- Mã hóa at rest và quản lý key theo data classification.
+- Separate database credentials per service/environment.
+- Roles limited to required schemas/tables/actions.
+- Queries always scoped by tenant/owner/relationship.
+- Constraints/transactions used to protect invariants.
+- Runtime accounts never given DDL/admin privileges unless necessary.
+- Encryption at rest and key management aligned with data classification.
 
 ### 11.3. Cache
 
-Cache key cần bao gồm các chiều phân biệt quyền khi response phụ thuộc user/tenant/role. Cache shared theo URL nhưng bỏ tenant/principal context có thể trả dữ liệu của user khác.
+Cache keys must include authorization-differentiating dimensions when responses depend on user/tenant/role. A cache shared by URL without tenant/principal context can return another user's data.
 
-Không cache authorization decision lâu hơn policy/credential lifetime nếu quyền có thể bị thu hồi. Xem xét cache invalidation khi membership, ownership hoặc permission thay đổi.
+Do not cache authorization decisions longer than policy/credential lifetimes if permissions can be revoked. Consider cache invalidation when membership, ownership, or permissions change.
 
 ### 11.4. File/object storage
 
-Không public bucket chỉ vì API đã xác thực user. Dùng private storage, scoped access hoặc short-lived signed URL với object key, method và expiry cụ thể. Trước khi phát URL, API service phải kiểm tra quyền trên object.
+Do not make buckets public merely because the API authenticates users. Use private storage, scoped access, or short-lived signed URLs bound to a specific object key, method, and expiry. Before issuing a URL, the API service must check permissions on the object.
 
-### 11.5. Outbound integration và SSRF
+### 11.5. Outbound integrations and SSRF
 
-Nếu API service gọi URL do client cung cấp, phải có SSRF controls: allowlist destination khi có thể, kiểm tra DNS/IP sau resolve, chặn loopback/link-local/private metadata ranges theo threat model, kiểm tra redirect, giới hạn scheme/port và egress network. Không để gateway authorization thay thế kiểm soát outbound request.
+If an API service calls client-supplied URLs, implement SSRF controls: allowlist destinations where possible, validate DNS/IPs after resolution, block loopback/link-local/private/metadata ranges per the threat model, validate redirects, restrict schemes/ports, and enforce network egress controls. Do not let gateway authorization substitute for outbound request controls.
 
-## 12. Network và workload trust
+## 12. Network and workload trust
 
-Network segmentation giảm khả năng một thành phần bị xâm nhập gọi mọi service khác, nhưng không thay authentication/authorization.
+Network segmentation reduces the ability of a compromised component to call arbitrary services, but it does not replace authentication/authorization.
 
-Các lớp tham khảo:
+Reference layers:
 
-- Public edge: chỉ gateway/WAF/load balancer cần public.
-- Application network: API service chỉ nhận traffic từ ingress/workload phù hợp.
-- Data network: database/cache chỉ nhận traffic từ service owner.
-- Management plane: KMS, secret manager, control plane và admin endpoint được giới hạn riêng.
-- Egress control: service chỉ kết nối destination cần thiết.
+- Public edge: only gateways/WAFs/load balancers need public exposure.
+- Application network: API services accept traffic only from appropriate ingresses/workloads.
+- Data network: databases/caches accept traffic only from owning services.
+- Management plane: KMS, secret manager, control plane, and admin endpoints are isolated separately.
+- Egress control: services connect only to required destinations.
 
-Trong Kubernetes/service mesh, NetworkPolicy, mTLS và workload identity cần được cấu hình đồng bộ. Namespace hoặc private IP một mình không phải bằng chứng caller hợp lệ.
+In Kubernetes/service meshes, NetworkPolicy, mTLS, and workload identity must be configured consistently. A namespace or private IP alone is not proof of a valid caller.
 
-## 13. Các luồng request điển hình
+## 13. Typical request flows
 
-### 13.1. User đọc dữ liệu qua browser
+### 13.1. User reads data via browser
 
-1. Browser chuyển user tới IdP qua OIDC Authorization Code + PKCE hoặc dùng BFF session.
-2. IdP xác thực user và phát access token cho API.
-3. Client gửi request HTTPS tới gateway.
-4. Gateway áp dụng edge policy, rate limit và định tuyến.
-5. API service xác minh token: issuer, audience, signature, time và scope.
-6. Service lấy subject/tenant từ authentication context đã xác minh.
-7. Service truy vấn object trong tenant/relationship được phép.
-8. Service trả DTO chỉ chứa field caller được phép xem.
-9. Gateway/service ghi telemetry và audit phù hợp.
+1. The browser redirects the user to the IdP via OIDC Authorization Code + PKCE or uses a BFF session.
+2. The IdP authenticates the user and issues an access token for the API.
+3. The client sends an HTTPS request to the gateway.
+4. The gateway applies edge policies, rate limits, and routing.
+5. The API service verifies the token: issuer, audience, signature, time, and scopes.
+6. The service obtains subject/tenant from the verified authentication context.
+7. The service queries objects within the permitted tenant/relationship.
+8. The service returns a DTO containing only fields the caller is permitted to see.
+9. The gateway/service records appropriate telemetry and audit events.
 
-### 13.2. Partner machine gọi API
+### 13.2. Partner machine calls API
 
-1. Partner client xác thực với authorization server bằng cơ chế confidential-client được phê duyệt.
-2. Authorization server phát token audience cho API với scope tối thiểu.
-3. Partner gọi gateway qua TLS.
-4. Gateway xác minh client/rate/quota theo policy.
-5. API service xác minh token và map client identity tới partner account.
-6. Service kiểm tra partner có quyền với tenant/resource/action cụ thể.
-7. Service validate idempotency, payload và business constraints.
+1. The partner client authenticates with the authorization server using an approved confidential-client mechanism.
+2. The authorization server issues a token with the API's audience and least-privilege scopes.
+3. The partner calls the gateway over TLS.
+4. The gateway checks client/rate/quota policies.
+5. The API service verifies the token and maps client identity to the partner account.
+6. The service checks whether the partner is permitted on the specific tenant/resource/action.
+7. The service validates idempotency, payload, and business constraints.
 
-Machine token không có user identity vẫn phải có principal/service identity rõ. Không gán mặc định một user admin cho partner client.
+A machine token without a user identity must still have a clear principal/service identity. Never assign a default admin user to a partner client.
 
-### 13.3. API service gọi API service khác
+### 13.3. API service calls another API service
 
-1. Service A xác thực workload identity của chính nó.
-2. A lấy token hoặc assertion dành cho audience của B.
-3. Nếu hành động cần đại diện user, A dùng token exchange/delegation theo policy.
-4. A gọi B qua mTLS/TLS.
-5. B xác minh workload identity và delegated context.
-6. B áp dụng authorization trên resource thuộc quyền sở hữu của B.
-7. B ghi audit cả actor và calling service.
+1. Service A authenticates its own workload identity.
+2. A obtains a token or assertion targeting B's audience.
+3. If the action requires acting on behalf of a user, A uses token exchange/delegation per policy.
+4. A calls B over mTLS/TLS.
+5. B verifies workload identity and delegated context.
+6. B enforces authorization on resources owned by B.
+7. B audits both the actor and the calling service.
 
-### 13.4. Gateway không truy cập được IdP
+### 13.4. Gateway cannot reach IdP
 
-Hành vi phụ thuộc token type và key/cache:
+Behavior depends on token type and key/cache configuration:
 
-- Với JWT đã ký, gateway/service có thể tiếp tục xác minh offline nếu public key tin cậy đã cache và token chưa hết hạn.
-- Token mới hoặc key ID mới có thể không xác minh được nếu JWKS không cập nhật.
-- Với opaque token cần introspection, outage IdP ảnh hưởng trực tiếp đến xác minh trừ khi cache policy cho phép.
-- Không bỏ qua audience, expiry hoặc signature vì IdP tạm thời unavailable.
-- Không biến lỗi xác minh thành anonymous allow.
+- For signed JWTs, the gateway/service can continue offline verification if trusted public keys are cached and the token has not expired.
+- New tokens or new key IDs may fail verification if JWKS cannot be updated.
+- For opaque tokens requiring introspection, an IdP outage directly impacts verification unless cache policy allows bounded caching.
+- Never skip audience, expiry, or signature checks because the IdP is temporarily unavailable.
+- Never turn a verification error into an anonymous allow.
 
-Service cần timeout, circuit breaker, cache TTL và alert phù hợp. Bounded cache chỉ áp dụng theo policy được phê duyệt; token đã hết hạn hoặc key bị xác định compromise phải bị từ chối.
+Services need appropriate timeouts, circuit breakers, cache TTLs, and alerts. Bounded caching applies only under approved policy; expired tokens or keys confirmed compromised must always be rejected.
 
-## 14. Các failure mode và cách xử lý
+## 14. Failure modes and how to handle them
 
-| Sự cố | Rủi ro | Hành vi mong đợi |
+| Incident | Risk | Expected behavior |
 |---|---|---|
-| Token thiếu/sai signature | Caller giả mạo | Reject; không fallback sang header |
-| Issuer không được tin | Token từ hệ thống khác | Reject |
-| Audience sai | Token dành cho API khác | Reject |
-| Token hết hạn/chưa có hiệu lực | Credential không còn hợp lệ | Reject, yêu cầu client lấy token mới |
-| Scope không đủ | Function access không được cấp | Deny trước side effect |
-| Object ngoài tenant | BOLA/cross-tenant leak | Deny hoặc 404 theo disclosure policy |
-| Gateway bị bypass | Edge policy bị bỏ qua | Backend vẫn xác minh identity và authorization |
-| Spoofed identity header | Impersonation | Strip ở gateway; backend chỉ tin assertion đã xác minh |
-| IdP/JWKS outage | Không cập nhật được key/token state | Dùng cache trong giới hạn; nếu không xác minh được thì fail closed |
-| Service identity bị lộ | Lateral movement | Revoke/rotate, giới hạn scope, điều tra service-to-service calls |
-| Cache key thiếu tenant | Data leakage | Partition cache theo authorization context |
-| Worker xử lý message replay | Side effect lặp | Deduplicate/idempotency và kiểm tra event trust |
-| Database unavailable | Request lỗi hoặc retry storm | Timeout, backoff, circuit breaker; không bypass policy |
+| Missing/invalid token signature | Spoofed caller | Reject; never fall back to headers |
+| Untrusted issuer | Token from another system | Reject |
+| Wrong audience | Token meant for another API | Reject |
+| Expired/not-yet-valid token | Credential no longer/not yet valid | Reject, require client to obtain a fresh token |
+| Insufficient scope | Function access not granted | Deny before side effects |
+| Out-of-tenant object | BOLA/cross-tenant leak | Deny or 404 per disclosure policy |
+| Gateway bypassed | Edge policies skipped | Backend still verifies identity and authorization |
+| Spoofed identity header | Impersonation | Strip at gateway; backend trusts only verified assertions |
+| IdP/JWKS outage | Cannot update keys/token state | Use bounded cache; fail closed if unable to verify |
+| Compromised service identity | Lateral movement | Revoke/rotate, restrict scopes, investigate service-to-service calls |
+| Cache key missing tenant | Data leakage | Partition cache by authorization context |
+| Worker processes replayed message | Duplicate side effects | Deduplicate/idempotency and verify event trust |
+| Database unavailable | Failed requests or retry storm | Timeout, backoff, circuit breaker; never bypass policy |
 
-Không nên dùng một phản hồi lỗi duy nhất cho mọi trường hợp nếu làm mất khả năng vận hành. Client nhận thông báo an toàn, còn log nội bộ giữ reason code và correlation ID.
+Do not return a single generic error response for every case if doing so harms operability. The client receives a safe message while internal logs retain the reason code and correlation ID.
 
 ## 15. Deployment patterns
 
-Không có một topology duy nhất phù hợp mọi hệ thống. Chọn theo loại client, số service, yêu cầu isolation và khả năng vận hành.
+There is no single topology that fits every system. Choose based on client types, service count, isolation needs, and operational capability.
 
 ### 15.1. Single API behind gateway
 
@@ -656,9 +656,9 @@ flowchart LR
     API --> DB[(Database)]
 ```
 
-Phù hợp hệ thống nhỏ hoặc modular monolith. Dù chỉ có một API service, vẫn nên tách authentication, function authorization, object authorization và data access policy.
+Suitable for small systems or modular monoliths. Even with a single API service, still separate authentication, function authorization, object authorization, and data access policies.
 
-### 15.2. Gateway với nhiều resource server
+### 15.2. Gateway with multiple resource servers
 
 ```mermaid
 flowchart TB
@@ -673,9 +673,9 @@ flowchart TB
     O <-->|service identity / delegated token| P
 ```
 
-Phù hợp microservices. Mỗi service có audience, workload identity, policy và data ownership riêng. Gateway là edge entry point; service vẫn bảo vệ endpoint và resource của mình.
+Suitable for microservices. Each service has its own audience, workload identity, policy, and data ownership. The gateway is the edge entry point; each service still protects its endpoints and resources.
 
-### 15.3. BFF cho web/mobile clients
+### 15.3. BFF for web/mobile clients
 
 ```mermaid
 flowchart LR
@@ -685,143 +685,143 @@ flowchart LR
     F <--> IDP[IdP / OIDC]
 ```
 
-BFF giữ token phía server và giảm token exposure ở browser. Cần session security, CSRF protection và authorization đầy đủ ở API.
+The BFF keeps tokens server-side and reduces token exposure in the browser. Requires session security, CSRF protection, and full authorization at the API.
 
-### 15.4. Internal API không qua public gateway
+### 15.4. Internal APIs not behind a public gateway
 
-Một số service chỉ được gọi nội bộ qua service mesh/private ingress. Chúng vẫn cần:
+Some services are called only internally via a service mesh or private ingress. They still require:
 
 - Workload authentication.
-- Audience hoặc service identity validation.
-- Authorization theo caller/action/resource.
-- Network policy và audit.
-- Test đường gọi trực tiếp và service-to-service.
+- Audience or service identity validation.
+- Authorization by caller/action/resource.
+- Network policies and auditing.
+- Testing direct and service-to-service call paths.
 
-“Internal” không đồng nghĩa “trusted”.
+"Internal" does not mean "trusted".
 
-## 16. Observability và audit xuyên suốt kiến trúc
+## 16. End-to-end observability and auditing across the architecture
 
-Để điều tra request, các thành phần cần chia sẻ correlation/trace context nhưng không chia sẻ credential một cách tùy tiện.
+To investigate requests, components need to share correlation/trace context without carelessly sharing credentials.
 
-Ghi nhận có kiểm soát:
+Log in a controlled manner:
 
 - Correlation ID/trace ID.
-- Client application ID hoặc partner ID.
-- Subject/user ID đã pseudonymize nếu cần.
-- Gateway route và API service/action.
-- Issuer/audience hoặc token key ID khi phù hợp; không ghi raw token.
-- Workload identity của service caller.
-- Authorization decision, policy/reason code.
-- Tenant/resource reference đã giảm thiểu dữ liệu.
-- Kết quả và latency của IdP/JWKS/introspection/KMS dependency.
+- Client application ID or partner ID.
+- Subject/user ID, pseudonymized if necessary.
+- Gateway route and API service/action.
+- Issuer/audience or token key ID where appropriate; never log raw tokens.
+- Workload identity of the calling service.
+- Authorization decision and policy/reason code.
+- Data-minimized tenant/resource reference.
+- Outcome and latency of IdP/JWKS/introspection/KMS dependencies.
 
-Không log:
+Do not log:
 
-- Access token, refresh token, ID token.
-- Password, client secret, private key hoặc cookie.
-- Payload nhạy cảm đầy đủ.
-- Header chứa credential.
+- Access tokens, refresh tokens, ID tokens.
+- Passwords, client secrets, private keys, or cookies.
+- Full sensitive payloads.
+- Headers containing credentials.
 
-Trace context có thể do client cung cấp; cần giới hạn kích thước và xử lý như metadata không đáng tin. Không dùng trace ID làm identity hoặc quyền.
+Trace context may be supplied by the client; enforce size limits and treat it as untrusted metadata. Never use a trace ID as an identity or permission.
 
-## 17. Kiểm thử kiến trúc và trust boundaries
+## 17. Testing architecture and trust boundaries
 
-Kiểm thử từng component là cần thiết nhưng chưa đủ. Cần test end-to-end qua các ranh giới.
+Testing each component individually is necessary but insufficient. End-to-end tests across boundaries are required.
 
-### 17.1. Client và IdP
+### 17.1. Client and IdP
 
-- Public client không dùng client secret nhúng trong app.
-- PKCE verifier/challenge được ràng buộc đúng flow.
-- Redirect URI được kiểm tra chính xác.
-- ID token không được gửi thay access token.
-- Refresh token được bảo vệ, rotation/reuse detection theo policy.
-- Token không xuất hiện trong log, URL hoặc analytics.
+- Public clients do not embed client secrets in the app.
+- PKCE verifier/challenge is properly bound to the flow.
+- Redirect URIs are validated strictly.
+- ID tokens are never sent in place of access tokens.
+- Refresh tokens are protected with rotation/reuse detection per policy.
+- Tokens never appear in logs, URLs, or analytics.
 
 ### 17.2. Gateway
 
-- Client không thể tự gửi `X-User-ID`/`X-Tenant-ID` để giả mạo identity.
-- Gateway xóa header identity đầu vào trước khi tạo assertion.
-- Rate limit áp dụng theo client/principal/route phù hợp.
-- Request size, timeout và route allowlist hoạt động.
-- Backend không public ngoài topology đã định.
-- Direct backend path bị chặn hoặc backend vẫn xác minh độc lập.
+- Clients cannot send `X-User-ID`/`X-Tenant-ID` to spoof identity.
+- Gateway strips inbound identity headers before generating assertions.
+- Rate limits apply appropriately by client/principal/route.
+- Request size, timeout, and route allowlists are enforced.
+- Backends are not publicly exposed outside the intended topology.
+- Direct backend paths are blocked or backends still verify independently.
 
 ### 17.3. API service
 
-- Token sai issuer/audience/signature/expiry bị từ chối.
-- Token hợp lệ nhưng thiếu scope bị từ chối.
-- User A không đọc/sửa object của tenant B.
-- User có read permission không thể gọi admin/approve/refund action.
-- Field nhạy cảm không xuất hiện trong response ngoài quyền.
-- Service-to-service caller không đúng audience/workload identity bị từ chối.
-- Business state không hợp lệ không tạo side effect.
+- Tokens with wrong issuer/audience/signature/expiry are rejected.
+- Valid tokens lacking required scopes are rejected.
+- User A cannot read or modify objects belonging to tenant B.
+- Users with read permission cannot invoke admin/approve/refund actions.
+- Sensitive fields do not appear in responses without permission.
+- Service-to-service callers with invalid audience/workload identity are rejected.
+- Invalid business states produce no side effects.
 
-### 17.4. Token propagation và service-to-service
+### 17.4. Token propagation and service-to-service
 
-- Original token chỉ được forward tới audience đã đăng ký.
-- Token exchange tạo audience/scope đúng service đích.
-- ID token không được dùng làm service access token.
-- mTLS service identity không được hiểu nhầm là end-user authorization.
-- Spoofed forwarded header bị strip/reject.
-- Service B xác minh cả calling workload và delegated user context khi cần.
+- Original tokens are forwarded only to registered audiences.
+- Token exchange produces the exact audience/scope for the target service.
+- ID tokens are not used as service access tokens.
+- mTLS service identity is not mistaken for end-user authorization.
+- Spoofed forwarded headers are stripped/rejected.
+- Service B verifies both the calling workload and delegated user context when needed.
 
-### 17.5. Async và recovery
+### 17.5. Async and recovery
 
-- Message không có producer identity/integrity hợp lệ bị quarantine.
-- Replay không tạo side effect trùng.
-- Worker kiểm tra tenant/action/resource.
-- Job chạy sau khi quyền bị thu hồi tuân theo policy hiện tại.
-- DLQ/replay tool không bỏ qua authorization.
-- IdP/JWKS outage không dẫn tới fail-open.
+- Messages lacking valid producer identity/integrity are quarantined.
+- Replays do not produce duplicate side effects.
+- Workers verify tenant/action/resource.
+- Jobs executing after permissions are revoked follow current policy.
+- DLQ/replay tools do not bypass authorization.
+- IdP/JWKS outages do not result in fail-open behavior.
 
-### 17.6. Ma trận kiến trúc tối thiểu
+### 17.6. Minimum architecture test matrix
 
-| Scenario | Gateway | API service | Kết quả |
+| Scenario | Gateway | API service | Result |
 |---|---|---|---|
-| Token hợp lệ, audience đúng, scope đủ, object thuộc tenant | Allow | Allow | Thành công |
-| Token hết hạn | Reject hoặc forward để service reject | Reject | 401 |
-| Token audience sai | Reject nếu có kiểm tra; nếu không service reject | Reject | Không xử lý |
-| Header user giả mạo | Strip/overwrite | Không tin header | Không impersonate |
-| Request bypass gateway | Không tham gia | Xác minh độc lập hoặc network chặn | Không bypass policy |
-| Scope thiếu | Coarse deny nếu có; nếu không forward | Function policy deny | 403 |
-| Object khác tenant | Có thể không biết | Object policy deny | 403/404 theo policy |
-| Service identity không hợp lệ | Chặn ở network/mesh nếu có | Workload auth deny | Không xử lý |
-| User hợp lệ nhưng business state sai | Allow request-level | Domain rule deny | Không có side effect |
+| Valid token, right audience, sufficient scope, object in tenant | Allow | Allow | Success |
+| Expired token | Reject or forward for service to reject | Reject | 401 |
+| Wrong token audience | Reject if checked; otherwise service rejects | Reject | Not processed |
+| Spoofed user header | Strip/overwrite | Untrusted | No impersonation |
+| Request bypasses gateway | Not involved | Independent verification or network block | Policy not bypassed |
+| Missing scope | Coarse deny if checked; otherwise forward | Function policy deny | 403 |
+| Cross-tenant object | May not know | Object policy deny | 403/404 per policy |
+| Invalid service identity | Blocked at network/mesh if configured | Workload auth deny | Not processed |
+| Valid user but invalid business state | Request-level allow | Domain rule deny | No side effects |
 
-## 18. Checklist thiết kế kiến trúc
+## 18. Architecture design checklist
 
-- [ ] Vẽ trust boundary giữa client, IdP, gateway, API service, data store và broker.
-- [ ] Xác định public/confidential client và flow OAuth/OIDC phù hợp.
-- [ ] Không nhúng client secret vào SPA/mobile.
-- [ ] Phân biệt ID token và access token.
-- [ ] Access token có issuer, audience, expiry và scope profile rõ.
-- [ ] API service xác minh signature/issuer/audience/time và token type.
-- [ ] Gateway thực hiện edge controls nhưng không phải authorization layer duy nhất.
-- [ ] Backend không tin forwarded identity header nếu chưa có trust contract và xác minh caller.
-- [ ] Strip header identity do client gửi trước khi gateway tạo assertion.
-- [ ] Network chỉ cho phép ingress/workload cần thiết tới backend.
-- [ ] Mỗi service có workload identity và audience riêng.
-- [ ] Service-to-service dùng mTLS/workload identity và delegated token khi cần.
-- [ ] API service kiểm tra function, object, tenant, field và business state.
-- [ ] Query/data access được scope theo tenant/owner/relationship.
-- [ ] Cache key phân biệt principal/tenant khi response phụ thuộc quyền.
-- [ ] Database và storage có credential/permission riêng theo service.
-- [ ] Async worker xác minh producer, message context, replay và idempotency.
-- [ ] IdP/JWKS/introspection outage có failure policy rõ và không fail-open.
-- [ ] Log/audit có correlation và decision nhưng không chứa token/secret.
-- [ ] Có test gateway bypass, spoofed headers, wrong audience, BOLA và service identity.
+- [ ] Map trust boundaries across client, IdP, gateway, API service, data store, and broker.
+- [ ] Identify public vs. confidential clients and select the appropriate OAuth/OIDC flow.
+- [ ] Never embed client secrets in SPAs/mobile apps.
+- [ ] Distinguish between ID tokens and access tokens.
+- [ ] Define clear issuer, audience, expiry, and scope profiles for access tokens.
+- [ ] API service verifies signature/issuer/audience/time and token type.
+- [ ] Gateway enforces edge controls without being the sole authorization layer.
+- [ ] Backend does not trust forwarded identity headers without a trust contract and caller verification.
+- [ ] Strip client-sent identity headers before the gateway creates assertions.
+- [ ] Network permits only required ingresses/workloads to reach the backend.
+- [ ] Each service has its own workload identity and audience.
+- [ ] Service-to-service calls use mTLS/workload identity and delegated tokens when needed.
+- [ ] API service checks function, object, tenant, field, and business state.
+- [ ] Queries/data access are scoped by tenant/owner/relationship.
+- [ ] Cache keys differentiate principal/tenant when responses depend on permissions.
+- [ ] Databases and storage have separate per-service credentials and permissions.
+- [ ] Async workers verify producer, message context, replay, and idempotency.
+- [ ] IdP/JWKS/introspection outages have explicit failure policies and do not fail open.
+- [ ] Logs/audits include correlation and decisions without tokens/secrets.
+- [ ] Test suites cover gateway bypass, spoofed headers, wrong audience, BOLA, and service identity.
 
-## 19. Nguyên tắc cần ghi nhớ
+## 19. Key takeaways
 
-Client khởi tạo request nhưng không phải nguồn xác nhận quyền. IdP xác thực principal và phát hành token theo audience/scope; gateway quản lý điểm vào và các kiểm soát biên; API service xác minh caller và quyết định quyền trên chức năng, object, tenant, field và business state. Mỗi thành phần có trách nhiệm riêng và cần kiểm thử tại trust boundary.
+The client initiates requests but is never the authoritative source of permissions. The IdP authenticates principals and issues tokens scoped by audience and scope; the gateway manages ingress and edge controls; the API service verifies callers and enforces permissions over functions, objects, tenants, fields, and business state. Each component has distinct responsibilities and must be tested at trust boundaries.
 
-Gateway giúp tập trung routing, rate limit, TLS và coarse-grained policy. Nó không thể thay API service hiểu ownership, tenant relationship hoặc trạng thái nghiệp vụ. Backend cần tự xác minh token hoặc một identity assertion được bảo vệ bằng trust contract rõ ràng. Header do client gửi không phải bằng chứng user identity.
+The gateway centralizes routing, rate limiting, TLS, and coarse-grained policies. It cannot replace the API service's understanding of ownership, tenant relationships, or business state. The backend must independently verify tokens or an identity assertion protected by an explicit trust contract. Client-sent headers are never proof of user identity.
 
-Trong service-to-service flow, workload identity và end-user identity phải được phân biệt. mTLS xác minh service caller; delegated token hoặc assertion mang user context khi nghiệp vụ cần. Token phải có audience đúng service đích. Async worker cần xác minh message source và quyền tại thời điểm xử lý theo policy.
+In service-to-service flows, workload identity and end-user identity must be kept distinct. mTLS verifies the calling service; delegated tokens or assertions carry user context when business logic requires it. Tokens must carry the exact target service audience. Async workers must verify message source and enforce permissions at execution time per policy.
 
-Một phép kiểm tra thực tế là gửi request hợp lệ qua gateway, sau đó thử gọi backend trực tiếp và thử thêm `X-User-ID`/`X-Tenant-ID` giả. Backend phải từ chối đường truy cập không được phép hoặc tự xác minh caller; header giả không được thay đổi principal. Tiếp theo, dùng token hợp lệ nhưng audience sai hoặc scope thiếu và xác nhận service không thực hiện side effect. Nếu các kiểm tra này thất bại, trust boundary giữa gateway và API service chưa được thiết kế đúng.
+A practical verification test is to send a valid request through the gateway, then try calling the backend directly while injecting fake `X-User-ID`/`X-Tenant-ID` headers. The backend must reject unauthorized access paths or independently verify the caller; fake headers must never alter the principal. Next, send a valid token with the wrong audience or missing scope and confirm the service produces no side effects. If any of these checks fail, the trust boundary between the gateway and API service is not yet properly designed.
 
-## Tài liệu tham khảo
+## References
 
 - RFC 6749 — The OAuth 2.0 Authorization Framework.
 - RFC 7636 — Proof Key for Code Exchange by OAuth Public Clients (PKCE).

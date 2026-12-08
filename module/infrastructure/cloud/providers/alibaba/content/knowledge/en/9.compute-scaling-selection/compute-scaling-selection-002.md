@@ -1,66 +1,66 @@
-# Scaling configuration, launch template và image version trong Alibaba Cloud Auto Scaling
+# Scaling configuration, launch template, and image version in Alibaba Cloud Auto Scaling
 
-Giả sử hệ thống **orders-api** chạy trên ba máy ảo ECS tại Singapore. Khi lượng yêu cầu tăng, Alibaba Cloud Auto Scaling cần tạo thêm các máy có **cùng phiên bản ứng dụng, hệ điều hành, quyền RAM, cấu hình đĩa và mạng**. Nếu nhóm vận hành tạo máy thủ công, mỗi máy có thể dùng một image khác nhau hoặc thiếu cấu hình bảo mật. Nhưng nếu chỉ thay image trong template, các máy đã chạy từ trước **không tự chuyển sang phiên bản mới**. Đây là lý do phải hiểu đúng ba khái niệm: **scaling configuration**, **launch template** và **image version**.
+Suppose the **orders-api** system runs on three ECS virtual machines in Singapore. When request volume increases, Alibaba Cloud Auto Scaling needs to create additional machines with the **same application version, operating system, RAM permissions, disk configuration, and network settings**. If the operations team creates machines manually, each machine may use a different image or miss security configurations. However, if you only change the image in the template, already-running machines **do not automatically switch to the new version**. This is why it is essential to properly understand three concepts: **scaling configuration**, **launch template**, and **image version**.
 
-Bài học nằm trong chương **Co giãn và lựa chọn compute** của mô-đun **CLOUD_PROVIDERS_ALIBABA**. Nội dung áp dụng cho việc xây dựng và vận hành ứng dụng trên Alibaba Cloud, từ mạng VPC, ECS, RAM, OSS, cơ sở dữ liệu đến container, serverless, giám sát và quản lý chi phí. Trọng tâm là thiết kế nguồn cấu hình tạo máy ổn định, lựa chọn khả năng mở rộng, cập nhật image an toàn và giữ khả năng khôi phục khi triển khai lỗi.
+This lesson belongs to the **Compute Scaling and Selection** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. The content applies to building and operating applications on Alibaba Cloud, from VPC networking, ECS, RAM, OSS, and databases to containers, serverless, monitoring, and cost management. The focus is on designing a stable machine-creation configuration source, selecting scaling capabilities, updating images safely, and maintaining recovery capability when a deployment fails.
 
-**Phạm vi:** tài liệu tập trung vào **ECS-type scaling group** của Alibaba Cloud Auto Scaling và hai nguồn cấu hình được tài liệu cập nhật năm 2026 hỗ trợ. Một số tính năng cũng áp dụng cho nhóm **ECI**, nhưng launch template chỉ dùng trực tiếp làm nguồn cho **ECS-type scaling group**. Các tên, ID, region, số lượng node và chi phí ở ví dụ là giả định học tập; cần tra thông tin thật trước khi triển khai.
+**Scope:** This document focuses on **ECS-type scaling groups** in Alibaba Cloud Auto Scaling and the two configuration sources supported by documentation updated in 2026. Some features also apply to **ECI** groups, but launch templates are only used directly as a source for **ECS-type scaling groups**. Names, IDs, regions, node counts, and costs in examples are illustrative for learning; verify real values before deployment.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **scaling group**, **instance configuration source**, **scaling configuration**, **ECS launch template**, **image ID** và **launch template version**.
-2. Chọn loại nguồn cấu hình phù hợp với ECS/ECI, yêu cầu validate tham số, cách quản lý version và phương thức thanh toán.
-3. Giải thích vì sao **image version** cần gắn với một ImageId cụ thể và vì sao đổi tên image hoặc đổi default template version không tự nâng cấp máy đang chạy.
-4. Thiết kế quy trình **image build → test → version pinning → scale-out → instance refresh/rolling update → rollback**.
-5. Kiểm tra cấu hình VPC, vSwitch nhiều zone, security group, RAM role, user data, system disk và những giới hạn có thể khiến scale-out thất bại.
-6. Phối hợp Auto Scaling với health check, ALB, lifecycle hook, kiểm toán thay đổi và tối ưu chi phí.
+1. Distinguish **scaling group**, **instance configuration source**, **scaling configuration**, **ECS launch template**, **image ID**, and **launch template version**.
+2. Choose the right configuration source type for ECS/ECI, parameter validation requirements, version management, and billing methods.
+3. Explain why an **image version** must be pinned to a specific ImageId and why renaming an image or changing the default template version does not automatically upgrade running machines.
+4. Design the workflow **image build -> test -> version pinning -> scale-out -> instance refresh/rolling update -> rollback**.
+5. Verify VPC, multi-zone vSwitches, security groups, RAM roles, user data, system disks, and limits that can cause scale-out to fail.
+6. Coordinate Auto Scaling with health checks, ALB, lifecycle hooks, change auditing, and cost optimization.
 
-## 2. Các khái niệm cần đặt đúng chỗ
+## 2. Putting concepts in their proper place
 
-| Thành phần | Chức năng chính | Ai sử dụng? |
+| Component | Primary function | Who uses it? |
 | --- | --- | --- |
-| **ECS image** | Bộ dữ liệu dùng tạo đĩa hệ thống/khởi tạo máy ảo, gồm OS và có thể gồm ứng dụng | ECS khi tạo VM |
-| **ImageId** | Định danh của một image cụ thể | Scaling configuration, launch template, API tạo ECS |
-| **Launch template** | Tập thông số tái sử dụng để tạo ECS | ECS RunInstances, Auto Scaling, một số công cụ provisioning |
-| **Launch template version** | Bản chụp thông số bất biến của một launch template | Luồng triển khai dùng một version xác định |
-| **Scaling configuration** | Nguồn cấu hình tạo ECS/ECI thuộc một scaling group | Auto Scaling khi cần tạo instance |
-| **Scaling group** | Phạm vi quản lý số lượng instance, VPC/vSwitch, health, scale-in và các chính sách liên quan | Auto Scaling controller |
-| **Scaling rule / scheduled task** | Quyết định khi nào tăng/giảm số máy | Auto Scaling controller |
-| **ALB / SLB health check** | Chọn backend nào sẵn sàng nhận traffic | Load balancer và Auto Scaling tùy cấu hình |
-| **Instance refresh** | Thay instance cũ bằng instance mới theo cấu hình/image mục tiêu | Auto Scaling trên ECS-type group |
-| **Rolling update** | Cập nhật image hoặc chạy script/OOS theo từng batch trên instance đang có | Auto Scaling + OOS |
+| **ECS image** | Data set used to create system disks/initialize VMs, including OS and optionally the application | ECS when creating VMs |
+| **ImageId** | Identifier of a specific image | Scaling configuration, launch template, ECS creation API |
+| **Launch template** | Reusable parameter set for creating ECS instances | ECS RunInstances, Auto Scaling, some provisioning tools |
+| **Launch template version** | Immutable parameter snapshot of a launch template | Deployment flows using a specific version |
+| **Scaling configuration** | Configuration source for creating ECS/ECI instances belonging to a scaling group | Auto Scaling when creating instances |
+| **Scaling group** | Scope managing instance count, VPC/vSwitch, health, scale-in, and related policies | Auto Scaling controller |
+| **Scaling rule / scheduled task** | Decides when to increase/decrease the machine count | Auto Scaling controller |
+| **ALB / SLB health check** | Selects which backends are ready to receive traffic | Load balancer and Auto Scaling depending on configuration |
+| **Instance refresh** | Replaces old instances with new instances according to target configuration/image | Auto Scaling on ECS-type groups |
+| **Rolling update** | Updates images or runs scripts/OOS in batches on existing instances | Auto Scaling + OOS |
 
-### Sơ đồ tổng quát
+### Overall diagram
 
 ~~~mermaid
 flowchart TD
     RULES["Scaling rule / schedule / health replacement"] --> GROUP["ECS scaling group: min / max / expected"]
-    GROUP --> SOURCE{"Một nguồn cấu hình tạo instance đang active"}
-    SOURCE -->|Cách A| CFG["Scaling configuration"]
-    SOURCE -->|Cách B| LT["ECS launch template + effective version"]
-    CFG --> IMAGE["ImageId cụ thể"]
+    GROUP --> SOURCE{"One active instance configuration source"}
+    SOURCE -->|Option A| CFG["Scaling configuration"]
+    SOURCE -->|Option B| LT["ECS launch template + effective version"]
+    CFG --> IMAGE["Specific ImageId"]
     LT --> IMAGE
-    IMAGE --> VM["ECS instance mới"]
+    IMAGE --> VM["New ECS instance"]
     GROUP --> VM
     VM --> CHECK["Boot / readiness / ALB health"]
-    CHECK --> SERVICE["In Service: nhận traffic"]
-    REFRESH["Instance refresh"] -->|Thay từng nhóm máy cũ| VM
+    CHECK --> SERVICE["In Service: receiving traffic"]
+    REFRESH["Instance refresh"] -->|Replaces old instance batches| VM
 ~~~
 
-**Điểm phân biệt quan trọng:** *scaling rule* quyết định **thay đổi bao nhiêu máy**, còn *instance configuration source* quyết định **máy mới có cấu hình gì**. Cùng một scaling rule có thể tạo các node khác nhau nếu nguồn cấu hình được đổi qua các lần triển khai.
+**Key distinction:** a *scaling rule* decides **how many machines to change**, while an *instance configuration source* decides **what configuration new machines have**. The same scaling rule can create different nodes if the configuration source changes across deployments.
 
-## 3. Scaling group và nguồn cấu hình tạo instance
+## 3. Scaling group and instance configuration source
 
-**Scaling group** quy định giới hạn số lượng instance, mạng và nhiều quy tắc quản lý. Ví dụ trong lab:
+A **scaling group** defines instance count limits, networking, and multiple management rules. Lab example:
 
 ~~~yaml
-# PSEUDO-CONFIG: minh họa ý định, không phải YAML cho OpenAPI/Terraform.
+# PSEUDO-CONFIG: illustrates intent, not YAML for OpenAPI/Terraform.
 group_name: orders-api-prod-sg
 region: ap-southeast-1
 group_type: ECS
-vpc_id: "<vpc-id-thuc-te>"
+vpc_id: "<actual-vpc-id>"
 vswitch_ids:
   - "<vswitch-zone-a>"
   - "<vswitch-zone-b>"
@@ -71,81 +71,81 @@ configuration_source: "scaling-config-orders-v1"
 health_check: "ECS and configured load-balancer checks"
 ~~~
 
-**Expected Number of Instances** là tính năng mục tiêu số lượng được bật/cấu hình theo hướng dẫn của dịch vụ. Không phải mọi group đều bật tính năng này; khi bật, expected phải nằm trong khoảng **minimum ≤ expected ≤ maximum**. Group với expected=3 sẽ cố duy trì số lượng instance theo chức năng được hỗ trợ, song vẫn có thể thiếu máy tạm thời nếu không đủ inventory, quota, quyền hoặc lỗi image.
+**Expected Number of Instances** is a target count feature enabled/configured according to service documentation. Not every group enables this feature; when enabled, expected must satisfy **minimum <= expected <= maximum**. A group with expected=3 tries to maintain that instance count per supported functionality, though it may still temporarily lack machines due to insufficient inventory, quotas, permissions, or image errors.
 
-### 3.1 Ba cách chuẩn bị nguồn cấu hình
+### 3.1 Three ways to prepare a configuration source
 
-Theo tài liệu Auto Scaling 2026, có ba cách thông dụng:
+According to 2026 Auto Scaling documentation, there are three common approaches:
 
-1. **Create from Scratch:** tạo group trước, sau đó tạo và kích hoạt một scaling configuration.
-2. **Select Existing Instance:** dịch vụ trích xuất một số tham số của ECS hiện có và tự tạo scaling configuration; **không tự tạo image mới**. Nếu image gốc được trích xuất rồi bị xóa, scale-out sau này có thể lỗi.
-3. **Launch Template:** chọn launch template đã có trong ECS console; group dùng cấu hình và effective version của template khi tạo máy mới.
+1. **Create from Scratch:** create the group first, then create and activate a scaling configuration.
+2. **Select Existing Instance:** the service extracts certain parameters from an existing ECS instance and automatically creates a scaling configuration; **it does not automatically create a new image**. If the original source image is later deleted, subsequent scale-outs may fail.
+3. **Launch Template:** select an existing launch template in the ECS console; the group uses the template's configuration and effective version when creating new machines.
 
-Một group chỉ có **một instance configuration source đang hiệu lực** tại một thời điểm. Chọn kích hoạt nguồn mới có thể làm nguồn cũ không còn được dùng để tạo máy mới. **Chỉ một launch template** có thể được gắn cho một scaling group dưới cơ chế này.
+A group has only **one active instance configuration source** at a time. Activating a new source can cause the old source to no longer be used for creating new machines. **Only one launch template** can be attached to a scaling group under this mechanism.
 
-### 3.2 Cấu hình group có thể ghi đè thông số trong template
+### 3.2 Group configuration can override template parameters
 
-Không nên coi launch template là nguồn quyết định tuyệt đối mọi field:
+Do not treat a launch template as the absolute source determining every field:
 
-- **VPC/vSwitch** và khả năng chọn zone để scale-out chịu ràng buộc bởi **scaling group**; cấu hình group có thể ghi đè các thông số mạng của template theo quy tắc được hỗ trợ.
-- Một số thông số trong launch template là **tùy chọn**; nếu thiếu tham số thiết yếu như ImageId, instance type hoặc security group trong tổ hợp cuối cùng, yêu cầu tạo ECS có thể thất bại.
-- Scaling configuration có **kiểm tra tham số bắt buộc khi tạo**, giúp phát hiện nhiều lỗi từ sớm.
-- Khi cần nhiều instance type để tránh hết hàng ở zone, scaling configuration và **Extend Launch Template** có cơ chế cấu hình khác nhau.
+- **VPC/vSwitch** and zone selection capabilities for scale-out are constrained by the **scaling group**; group configuration can override network parameters in the template according to supported rules.
+- Some parameters in a launch template are **optional**; if essential parameters such as ImageId, instance type, or security group are missing from the final combined configuration, ECS creation requests may fail.
+- Scaling configurations perform **required parameter validation at creation time**, helping catch many errors early.
+- When multiple instance types are needed to avoid zone stockouts, scaling configurations and **Extend Launch Template** have different configuration mechanisms.
 
-Nên lưu bản ghi **effective configuration** của group: group ID, source type, scaling configuration ID hoặc LaunchTemplateId + effective version, ImageId, VPC, vSwitch, RAM role, security group, type candidates và billing method.
+Record the group's **effective configuration**: group ID, source type, scaling configuration ID or LaunchTemplateId + effective version, ImageId, VPC, vSwitch, RAM role, security group, type candidates, and billing method.
 
-## 4. Scaling configuration: tạo cấu hình cho Auto Scaling
+## 4. Scaling configuration: creating configurations for Auto Scaling
 
-**Scaling configuration** là bản mô tả cấu hình mà Auto Scaling sử dụng để tạo **ECS hoặc ECI** trong một group. Với ECS-type group, cấu hình thường gồm:
+A **scaling configuration** is a configuration specification used by Auto Scaling to create **ECS or ECI** instances in a group. For an ECS-type group, the configuration typically includes:
 
-| Nhóm trường | Ví dụ | Tại sao quan trọng? |
+| Field group | Example | Why it matters |
 | --- | --- | --- |
-| Image | `ImageId=<image-id>` | Xác định OS và ứng dụng mới được tạo |
-| Compute | Instance type hoặc danh sách instance type | Tài nguyên CPU/RAM, khả năng mở rộng khi một type hết hàng |
-| Storage | System disk category/size, data disk | Hiệu năng khởi động, dữ liệu tạm và phí |
-| Security | Security group, key pair, RAM role | Lưu lượng mạng và quyền gọi API |
-| Network | Public bandwidth/charge type, ENI khi hỗ trợ | Quyết định khả năng kết nối và phí traffic |
-| Bootstrap | User data / initialization | Cấu hình dịch vụ, agent, đăng ký với hệ thống |
-| Billing | Pay-as-you-go hoặc Spot | Chi phí và khả năng instance bị thu hồi |
-| Governance | Tags, resource group, KMS encryption | Truy vết, phân quyền, cost allocation |
+| Image | `ImageId=<image-id>` | Determines the OS and application on newly created instances |
+| Compute | Instance type or list of instance types | CPU/RAM resources, ability to scale when one type runs out of stock |
+| Storage | System disk category/size, data disk | Boot performance, temporary data, and cost |
+| Security | Security group, key pair, RAM role | Network traffic and API call permissions |
+| Network | Public bandwidth/charge type, ENI when supported | Determines connectivity and traffic fees |
+| Bootstrap | User data / initialization | Configures services, agents, and system registration |
+| Billing | Pay-as-you-go or Spot | Cost and risk of instance reclamation |
+| Governance | Tags, resource group, KMS encryption | Traceability, access control, cost allocation |
 
-### 4.1 Vòng đời của scaling configuration
+### 4.1 Lifecycle of a scaling configuration
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Created: Create scaling configuration
-    Created --> Pending: Chưa kích hoạt
+    Created --> Pending: Not activated yet
     Pending --> Active: Apply / Enable
-    Active --> Pending: Kích hoạt cấu hình khác
-    Pending --> Deleted: Xóa khi đủ điều kiện
-    Active --> Active: Modify / Edit Image (khi được hỗ trợ)
+    Active --> Pending: Another configuration activated
+    Pending --> Deleted: Delete when eligible
+    Active --> Active: Modify / Edit Image (when supported)
 ~~~
 
-Sơ đồ mô tả ý niệm sử dụng; một số giao diện cho biết trạng thái **Active** hoặc **Pending**, và các thao tác chỉnh sửa/xóa phụ thuộc giới hạn hiện hành. Auto Scaling cho phép group có **nhiều cấu hình đã tạo nhưng chỉ một cấu hình Active**. Tài liệu quản lý công bố giới hạn **70 scaling configurations/group** tại thời điểm viết.
+The diagram illustrates conceptual usage; some interfaces show **Active** or **Pending** states, and edit/delete operations depend on current limits. Auto Scaling allows a group to have **multiple created configurations, but only one Active configuration**. Published management documentation states a limit of **70 scaling configurations/group** at the time of writing.
 
-### 4.2 Scaling configuration có thể sửa nhưng không có version bất biến
+### 4.2 Scaling configurations can be edited, but do not have immutable versions
 
-Điểm dễ nhầm: **scaling configuration không phải một launch template được version hóa theo kiểu immutable**. Auto Scaling có thể cho **Modify**, **Edit Image** hoặc **Modify Instance Type** trên cấu hình, kể cả image trong Active/Pending. Những thay đổi này **không khôi phục được chỉ bằng chọn một version cũ của chính cấu hình đó**. Muốn rollback an toàn, giữ **một cấu hình riêng mang tên phiên bản**, ví dụ `orders-api-sc-2026-11-29-v1`, và tạo cấu hình mới `...-v2`.
+Common pitfall: **a scaling configuration is not an immutably versioned launch template**. Auto Scaling may allow **Modify**, **Edit Image**, or **Modify Instance Type** on a configuration, including the image in Active/Pending configurations. These changes **cannot be restored simply by selecting an older version of that same configuration**. For safe rollback, keep **a separate configuration named with a version**, such as `orders-api-sc-2026-11-29-v1`, and create a new configuration `...-v2`.
 
-Theo tài liệu cập nhật tháng 9/2026, có hai cách cập nhật image của scaling configuration:
+According to documentation updated in September 2026, there are two ways to update the image of a scaling configuration:
 
-- **Manual image update:** tạo custom image mới, sau đó đổi image trên cấu hình.
-- **Automatic image update task:** Auto Scaling/OOS tạo custom image từ ECS mẫu, rồi thay ImageId trong scaling configuration theo lịch hoặc một lần.
+- **Manual image update:** create a new custom image, then change the image on the configuration.
+- **Automatic image update task:** Auto Scaling/OOS creates a custom image from a template ECS instance, then replaces the ImageId in the scaling configuration on a schedule or once.
 
-Cập nhật image trên cấu hình đang active có thể khiến **lần scale-out tiếp theo dùng image mới**, nhưng **những VM đã tạo trước đó vẫn chạy image ứng dụng cũ** cho đến khi có quy trình cập nhật chúng.
+Updating the image on an active configuration causes **the next scale-out to use the new image**, but **VMs created earlier still run the old application image** until there is a process to update them.
 
-### 4.3 Khi nào nên chọn scaling configuration?
+### 4.3 When should you choose scaling configuration?
 
-Chọn khi nhóm dùng **ECS hoặc ECI**, muốn **validate đủ tham số ngay lúc tạo** và đang dùng **Pay-as-you-go/Spot**. Dùng cho hệ thống đơn giản hoặc những group chưa có launch template dùng chung. Có thể cấu hình **nhiều instance type (tối đa 20 theo tài liệu)** để giảm rủi ro scale-out thất bại khi một loại ECS khan hàng.
+Choose it when the group uses **ECS or ECI**, when you want **full required-parameter validation at creation time**, and when using **Pay-as-you-go/Spot**. Use it for simpler systems or groups that do not yet share a launch template. You can configure **multiple instance types (up to 20 according to docs)** to reduce the risk of scale-out failures when one ECS type is out of stock.
 
-**Không nhầm nhiều instance type với nhiều image:** một scaling configuration có thể đưa ra nhiều instance type ứng viên, nhưng mỗi lần khởi tạo vẫn phải dùng image tương thích với kiến trúc CPU và các ràng buộc khác của type đã chọn.
+**Do not confuse multiple instance types with multiple images:** a scaling configuration can specify multiple candidate instance types, but each launch must still use an image compatible with the CPU architecture and other constraints of the selected type.
 
-## 5. ECS launch template và các phiên bản bất biến
+## 5. ECS launch templates and immutable versions
 
-**ECS launch template** lưu tham số khởi tạo ECS có thể sử dụng lại cho lệnh `RunInstances`, provisioning và ECS-type scaling groups. Mỗi template có một **LaunchTemplateId**; các phiên bản của nó được đánh số tự động từ **1**, tăng dần.
+An **ECS launch template** stores reusable ECS launch parameters for `RunInstances`, provisioning, and ECS-type scaling groups. Each template has a **LaunchTemplateId**; its versions are numbered automatically starting from **1**, incrementing sequentially.
 
 ~~~text
-LaunchTemplateId: lt-orders-api        (tên này chỉ minh họa)
+LaunchTemplateId: lt-orders-api        (this name is illustrative only)
   Version 1 -> ImageId img-orders-20261101
                InstanceType family-A
                RAM role orders-runtime
@@ -158,66 +158,66 @@ LaunchTemplateId: lt-orders-api        (tên này chỉ minh họa)
                InstanceType family-B
                RAM role orders-runtime
 
-DefaultVersion = 2    # Một version được đánh dấu mặc định
-LatestVersion  = 3    # Version mới nhất được tạo
-EffectiveVersion của scaling group = 2 (ví dụ đã pin)
+DefaultVersion = 2    # A version marked as default
+LatestVersion  = 3    # The most recently created version
+Scaling group EffectiveVersion = 2 (pinned example)
 ~~~
 
-Tên `lt-orders-api`, `img-orders-...`, family-A/B là ký hiệu minh họa, **không phải ID Alibaba Cloud**. Khi thực hành, lấy đúng `LaunchTemplateId`, `VersionNumber` và `ImageId` được ECS API/console trả về.
+Names such as `lt-orders-api`, `img-orders-...`, and family-A/B are illustrative placeholders, **not Alibaba Cloud IDs**. In practice, retrieve the actual `LaunchTemplateId`, `VersionNumber`, and `ImageId` returned by the ECS API/console.
 
-### 5.1 Quy tắc version
+### 5.1 Version rules
 
-1. **Mỗi version không thể sửa tại chỗ.** Muốn thay cấu hình, tạo **version mới** từ version hiện có hoặc từ cấu hình khởi tạo khác.
-2. **Version number tăng tự động**, không gán thủ công; version đầu tiên là **1**.
-3. Theo tài liệu ECS cập nhật tháng 9/2026, một launch template hỗ trợ **tối đa 30 versions**, tài khoản hỗ trợ **tối đa 30 launch templates/region** theo giới hạn được công bố.
-4. Có thể chọn một version làm **default**; **default không nhất thiết là latest**.
-5. Khi gọi `RunInstances` qua template và **không chỉ định LaunchTemplateVersion**, dịch vụ dùng **default version**. Trong Auto Scaling, cần xem **effective version được cấu hình thực tế**; không tự suy ra nó luôn chạy latest.
-6. **Không thể xóa default version** trước khi đổi default sang version khác. Xóa template cũng xóa các phiên bản template, nhưng **không tự xóa những ECS đã được tạo từ template**.
-7. **Tất cả tham số trong template có thể là tùy chọn**; một template tạo hợp lệ chưa chắc đủ ImageId, type hay SG để scale-out thành công.
+1. **Each version cannot be edited in place.** To change configuration, create a **new version** from an existing version or another launch configuration.
+2. **Version numbers increment automatically**, not assigned manually; the first version is **1**.
+3. According to ECS documentation updated in September 2026, a launch template supports **up to 30 versions**, and an account supports **up to 30 launch templates/region** per published limits.
+4. You can select one version as **default**; **default is not necessarily latest**.
+5. When calling `RunInstances` with a template and **not specifying LaunchTemplateVersion**, the service uses the **default version**. In Auto Scaling, check the **actual configured effective version**; do not assume it always runs latest.
+6. **You cannot delete the default version** before changing default to another version. Deleting a template also deletes its template versions, but **does not automatically delete ECS instances already created from the template**.
+7. **All parameters in a template can be optional**; a template that is valid to create does not guarantee it has sufficient ImageId, type, or SG to scale out successfully.
 
-### 5.2 Khi nào nên chọn launch template?
+### 5.2 When should you choose a launch template?
 
-Chọn khi doanh nghiệp:
+Choose it when an organization:
 
-- Đã có **ECS launch templates** dùng chung cho provisioning/IaC.
-- Muốn truy vết từng thay đổi qua **version bất biến**, dễ so sánh và quay về version đã biết tốt.
-- Cần trường hợp **subscription billing** được hỗ trợ trong nguồn launch template.
-- Muốn quản lý các cấu hình khởi tạo phức tạp đã đóng gói một cách có hệ thống.
+- Already has shared **ECS launch templates** for provisioning/IaC.
+- Wants to trace every change through **immutable versions**, making comparison and reverting to a known-good version easy.
+- Needs **subscription billing** cases supported in the launch template source.
+- Wants to systematically manage complex, packaged launch configurations.
 
-Nếu cần **nhiều instance types** khi dùng template, sử dụng tính năng **Extend Launch Template** theo giới hạn của Auto Scaling, không giả định một trường InstanceType duy nhất trong template tạo được nhiều loại VM.
+If **multiple instance types** are needed when using a template, use the **Extend Launch Template** feature per Auto Scaling limits; do not assume a single InstanceType field in a template creates multiple VM types.
 
-## 6. So sánh nhanh hai nguồn cấu hình
+## 6. Quick comparison of the two configuration sources
 
-| Tiêu chí | Scaling configuration | ECS launch template |
+| Criterion | Scaling configuration | ECS launch template |
 | --- | --- | --- |
-| Dùng cho group loại nào? | **ECS và ECI** | **ECS** |
-| Khả năng dùng độc lập ngoài Auto Scaling | Chủ yếu là nguồn của group | **Có**, cho ECS provisioning/RunInstances |
-| Kiểm tra đủ tham số khi tạo nguồn | **Có**, các trường thiết yếu được validate | **Không bắt buộc**, nhiều trường tùy chọn |
-| Có version bất biến? | Không; cần tự đặt tên/copy config | **Có**, version 1, 2, 3… |
-| Sửa cấu hình đang dùng? | Có thao tác Modify/Edit Image, thay đổi khó rollback tự động | Tạo **version mới**, rồi chọn effective version |
-| Nhiều instance type | Tối đa 20 ứng viên theo docs | Cần **Extend Launch Template** |
+| Which group types can use it? | **ECS and ECI** | **ECS** |
+| Standalone use outside Auto Scaling | Primarily a group source | **Yes**, for ECS provisioning/RunInstances |
+| Complete parameter validation at source creation | **Yes**, essential fields are validated | **Not mandatory**, many fields optional |
+| Immutable versions? | No; must manually name/copy configs | **Yes**, versions 1, 2, 3... |
+| Modify an in-use configuration? | Has Modify/Edit Image operations; changes hard to roll back automatically | Create a **new version**, then select effective version |
+| Multiple instance types | Up to 20 candidates per docs | Requires **Extend Launch Template** |
 | Billing methods | Pay-as-you-go, Spot | Subscription, Pay-as-you-go, Spot |
-| VPC/vSwitch | Lấy theo scaling group | Group có thể override các giá trị template |
-| Rủi ro chính | Edit trực tiếp làm mất baseline rollback | Tham số thiếu hoặc dùng sai effective/default version |
-| Cách quản trị phù hợp | Tạo cấu hình mới cho mỗi bản phát hành | Pin version cụ thể theo môi trường |
+| VPC/vSwitch | Taken from scaling group | Group can override template values |
+| Main risk | Direct edits erase rollback baseline | Missing parameters or wrong effective/default version |
+| Suitable governance approach | Create a new configuration for each release | Pin a specific version per environment |
 
-**Lựa chọn thực tế:** một ứng dụng lab nhỏ có thể dùng scaling configuration để được kiểm tra field ngay từ đầu. Với pipeline phát hành chuẩn hóa và cần theo dõi thay đổi chi tiết, **launch template version + image ID đã xác thực** thường giúp việc audit/rollback dễ hơn.
+**Practical choice:** a small lab application can use scaling configuration to get field validation from the start. For standardized release pipelines requiring detailed change tracking, **launch template version + verified image ID** usually makes auditing and rollback easier.
 
-## 7. Image version: hiểu đúng image ID và ứng dụng bên trong
+## 7. Image version: understanding image IDs and internal applications
 
-Một **ECS image** chứa hệ điều hành và, với custom image, có thể chứa runtime, agent và bản build ứng dụng. Mỗi image được Alibaba Cloud nhận diện bằng **ImageId**. ImageName/description/tags chỉ giúp tra cứu; **không dùng tên image hoặc chuỗi “latest” như định danh triển khai có thể tái lập**.
+An **ECS image** contains the operating system and, for a custom image, may contain the runtime, agents, and application build. Each image is identified by Alibaba Cloud via **ImageId**. ImageName/description/tags are only for lookup; **never use an image name or the string "latest" as a reproducible deployment identifier**.
 
-Ví dụ sổ phát hành nội bộ:
+Example internal release ledger:
 
-| Release | Application build | ImageId thực tế | Launch template version | Trạng thái |
+| Release | Application build | Actual ImageId | Launch template version | Status |
 | --- | --- | --- | --- | --- |
-| `orders-api-1.7.0` | Git commit `a1b2c3d` | `<image-id-A>` | `v1` | Đã kiểm thử |
+| `orders-api-1.7.0` | Git commit `a1b2c3d` | `<image-id-A>` | `v1` | Tested |
 | `orders-api-1.7.1` | Git commit `e4f5a6b` | `<image-id-B>` | `v2` | Candidate |
-| `orders-api-1.8.0` | Git commit `c7d8e9f` | `<image-id-C>` | `v3` | Chưa triển khai |
+| `orders-api-1.8.0` | Git commit `c7d8e9f` | `<image-id-C>` | `v3` | Not deployed |
 
-Lưu ý: **application version**, **custom image ID** và **launch template version** là ba khái niệm độc lập. Đổi commit hoặc build ứng dụng không đổi image đã tạo. Tạo image mới không làm template tự tham chiếu tới nó. Tạo template version mới không tự cập nhật các VM đang chạy.
+Note: **application version**, **custom image ID**, and **launch template version** are three independent concepts. Changing a commit or building an app does not change an already-created image. Creating a new image does not make a template reference it automatically. Creating a new template version does not automatically update running VMs.
 
-### 7.1 Ba lớp phiên bản và cách liên kết
+### 7.1 Three version layers and how they link
 
 ~~~mermaid
 flowchart LR
@@ -226,15 +226,15 @@ flowchart LR
   IMG --> TPL["LaunchTemplate version 2"]
   TPL --> SG["Scaling Group: effective version 2"]
   SG --> NEW["New ECS instance"]
-  OLD["Existing ECS from version 1"] -.->|"Không tự đổi image"| OLD
-  REFRESH["Instance refresh"] -->|"Thay VM"| OLD
+  OLD["Existing ECS from version 1"] -.->|"Does not auto-change image"| OLD
+  REFRESH["Instance refresh"] -->|"Replaces VMs"| OLD
   REFRESH --> NEW
 ~~~
 
-Muốn **reproducible deployment**, lưu đầy đủ:
+For **reproducible deployment**, record the full metadata:
 
 ~~~yaml
-# Release manifest minh họa; không phải tệp cấu hình Alibaba Cloud bắt buộc.
+# Illustrative release manifest; not a mandatory Alibaba Cloud config file.
 service: orders-api
 environment: production
 region: ap-southeast-1
@@ -249,46 +249,46 @@ launch_template_version: 2
 validated_at_utc: "2026-11-29T00:00:00Z"
 ~~~
 
-Mục đích manifest là kiểm toán “vì sao máy A và máy B khác nhau?”. Không lưu RAM AccessKey, mật khẩu, TLS private key hoặc token vào image/manifest.
+The purpose of the manifest is to audit "why do machine A and machine B differ?". Do not store RAM AccessKeys, passwords, TLS private keys, or tokens in images or manifests.
 
-### 7.2 Golden image và bootstrap
+### 7.2 Golden image vs. bootstrap
 
-Có hai chiến lược:
+There are two strategies:
 
-| Chiến lược | Lợi ích | Hạn chế |
+| Strategy | Benefits | Drawbacks |
 | --- | --- | --- |
-| **Bake image chứa app/runtime** | Boot nhanh, tạo VM nhất quán, giảm phụ thuộc repository bên ngoài | Cần pipeline build image và kiểm soát phiên bản |
-| **Image OS tối giản + user data/cloud-init tải app** | Thay app linh hoạt, image dùng lại được | Boot lâu hơn, phụ thuộc network/package registry, dễ bị drift nếu tải “latest” |
+| **Bake image containing app/runtime** | Fast boot, consistent VM creation, reduced external repository dependency | Requires image build pipeline and version control |
+| **Minimal OS image + user data/cloud-init pulling app** | Flexible app changes, reusable image | Slower boot, dependent on network/package registry, prone to drift if pulling "latest" |
 
-Trong production có Auto Scaling, ưu tiên **image được kiểm thử** hoặc **bootstrap được pin bằng artifact version + checksum**. Tránh bootstrap từ URL “latest” vì hai máy tạo cách nhau một giờ có thể nhận hai bản build khác nhau dù chung LaunchTemplateVersion.
+In production with Auto Scaling, prefer a **tested image** or **bootstrap pinned by artifact version + checksum**. Avoid bootstrapping from a "latest" URL because two machines created an hour apart could receive two different builds despite sharing the same LaunchTemplateVersion.
 
-### 7.3 Cập nhật image không tương đương backup
+### 7.3 Image updates are not equivalent to backups
 
-- Tạo custom image giúp dựng lại VM theo cấu hình đã đóng gói.
-- **System/data disks**, snapshot và dữ liệu trên RDS/OSS có vòng đời riêng; phải xác định phần nào nằm trong image và phần nào được externalize.
-- Không bake session, đơn hàng, dữ liệu cá nhân, private key hoặc secrets vào image phân phối nhiều VM.
-- Dữ liệu nghiệp vụ nên nằm trên dịch vụ lưu trữ/DB phù hợp (ví dụ RDS, OSS, Redis/NAS tùy yêu cầu); ECS nodes của scaling group nên có thể **thay thế**.
-- Kiểm tra **image permissions** khi dùng shared image, region replication hoặc cross-account; image không được phép dùng sẽ làm scale-out thất bại.
+- Creating a custom image helps rebuild VMs from packaged configurations.
+- **System/data disks**, snapshots, and data in RDS/OSS have their own lifecycles; you must define what lives in the image and what is externalized.
+- Do not bake sessions, orders, personal data, private keys, or secrets into images distributed across multiple VMs.
+- Business data should reside in appropriate storage/DB services (e.g., RDS, OSS, Redis/NAS as required); scaling group ECS nodes should be **replaceable**.
+- Check **image permissions** when using shared images, region replication, or cross-account setups; an unauthorized image will cause scale-out to fail.
 
-## 8. Ba thời điểm thay đổi cấu hình và tác động
+## 8. Three configuration change points and their impacts
 
-| Thay đổi | Instance **mới tạo sau thay đổi** | Instance **đã chạy** |
+| Change | **Newly created** instances after the change | **Already running** instances |
 | --- | --- | --- |
-| Kích hoạt scaling configuration mới | Dùng config mới trong scale-out | Vẫn theo image/cấu hình khi được tạo |
-| Edit Image trên scaling configuration active | Scale-out tiếp theo dùng ImageId mới | Không tự thay OS/app |
-| Tạo launch template version 2 | Chưa đổi cho group nếu vẫn dùng effective version 1 | Không đổi |
-| Chuyển effective version của group sang v2 | Scale-out tiếp theo lấy v2 | Không tự đổi |
-| Đổi default version của ECS launch template | Những lệnh dùng **default** có thể nhận version khác | Không đổi |
-| Chạy **instance refresh** | Tạo VM mới từ cấu hình đích để thay VM cũ | Bị thay dần theo policy |
-| Chạy **rolling update** | Cần đối chiếu source nếu muốn scale-out dùng image mới | Cập nhật tại chỗ theo từng batch |
+| Activate a new scaling configuration | Uses the new config in scale-out | Still keep the image/config from creation |
+| Edit Image on active scaling configuration | Next scale-out uses new ImageId | OS/app does not change automatically |
+| Create launch template version 2 | No change for group if still using effective version 1 | Unchanged |
+| Switch group's effective version to v2 | Next scale-out uses v2 | Unchanged |
+| Change default version of ECS launch template | Commands using **default** may get a different version | Unchanged |
+| Run **instance refresh** | Creates new VMs from target config to replace old VMs | Gradually replaced per policy |
+| Run **rolling update** | Need to align source if scale-out should also use the new image | Updated in place in batches |
 
-**Bài học quan trọng:** “Đã đổi template sang image mới” chỉ chứng minh **nguồn tạo máy mới** đã thay đổi. Để kết luận production hoàn tất nâng cấp, phải kiểm tra **tất cả instance còn In Service**, phiên bản ứng dụng thực tế và trạng thái của ALB.
+**Key takeaway:** "Updated the template to the new image" only proves that the **source for creating new machines** has changed. To conclude that a production upgrade is complete, verify **all remaining In Service instances**, the actual running application version, and ALB health status.
 
-## 9. Quy trình triển khai thực hành với orders-api
+## 9. Practical deployment workflow with orders-api
 
-### Bước 1 — Tạo nền tảng mạng và Auto Scaling group
+### Step 1 — Create network foundation and Auto Scaling group
 
-Chuẩn bị VPC, security group và **ít nhất hai vSwitch thuộc hai zone** trong cùng region `ap-southeast-1`, nếu yêu cầu độ sẵn sàng cao và region có hỗ trợ. Tạo ECS-type scaling group và gắn ALB/SLB hoặc cơ chế health check theo sản phẩm đang sử dụng:
+Prepare a VPC, security group, and **at least two vSwitches across two zones** in the same region `ap-southeast-1`, if high availability is required and the region supports it. Create an ECS-type scaling group and attach ALB/SLB or health check mechanisms per the product in use:
 
 ~~~text
 Region: ap-southeast-1
@@ -296,237 +296,237 @@ Group:  orders-api-prod
 VPC:    <vpc-id>
 vSwitch A: <vsw-id-zone-a>
 vSwitch B: <vsw-id-zone-b>
-Min: 2 | Max: 8 | Expected: 3 (nếu bật)
+Min: 2 | Max: 8 | Expected: 3 (if enabled)
 Load balancer: orders-api-alb
-Scaling policy: chọn dựa trên zone/stock/chi phí
+Scaling policy: choose based on zone/stock/cost
 ~~~
 
-Hai vSwitch giúp giảm rủi ro không cấp được instance do thiếu inventory tại một zone, nhưng cần chọn **scaling policy** phù hợp (Priority hoặc chính sách khác được hỗ trợ) và verify máy thực tế được phân bố như mong đợi. Mọi ECS phải được phép kết nối tới ALB, RDS và OSS qua security group/route đã cấu hình.
+Two vSwitches reduce the risk of failing to provision instances due to stockout in one zone, but you must select an appropriate **scaling policy** (Priority or another supported policy) and verify that actual machines are distributed as expected. Every ECS instance must be allowed to connect to ALB, RDS, and OSS via configured security groups/routes.
 
-### Bước 2 — Tạo custom image có thể lặp lại
+### Step 2 — Create a reproducible custom image
 
-1. Từ một base image được hỗ trợ, cài agent, runtime và ứng dụng theo một pipeline được kiểm soát.
-2. Kiểm tra boot, mount disk, readiness `/actuator/health/readiness` hoặc `/readyz`, egress và quyền instance RAM role.
-3. Chạy kiểm tra bảo mật, cấu hình systemd/auto-start, đảm bảo không còn key/token, build cache hoặc dữ liệu máy mẫu trong image.
-4. Tạo **custom image**, lấy ImageId thực và lưu trong release manifest với Git commit, OS patch level và artifact build.
-5. Tạo một ECS từ **chính image mới** trong lab để đo thời gian boot, kiểm tra app/ALB và khả năng tải log; không xem “image tạo thành công” là kiểm thử đủ.
+1. From a supported base image, install agents, runtime, and application via a controlled pipeline.
+2. Verify boot, disk mounts, readiness `/actuator/health/readiness` or `/readyz`, egress, and instance RAM role permissions.
+3. Run security checks, configure systemd/auto-start, and ensure no keys/tokens, build caches, or sample machine data remain in the image.
+4. Create a **custom image**, capture the real ImageId, and record it in the release manifest with Git commit, OS patch level, and build artifact.
+5. Launch an ECS instance from **that exact new image** in lab to measure boot time, verify app/ALB, and test log shipping; do not treat "image created successfully" as sufficient testing.
 
-**Nhánh lựa chọn A — Scaling configuration:**
+**Branch A — Scaling configuration:**
 
-Tại **Auto Scaling console → Scaling Groups → nhóm đích → Scaling Configurations → Create Scaling Configuration**. Chọn Pay-as-you-go, image đã kiểm thử, instance type candidates, security group, RAM role, disk và user data. Kích hoạt cấu hình. Nếu sử dụng IaC/API, tham khảo `CreateScalingConfiguration` rồi `EnableScalingConfiguration` theo tham số của dịch vụ.
+In **Auto Scaling console -> Scaling Groups -> target group -> Scaling Configurations -> Create Scaling Configuration**. Select Pay-as-you-go, the tested image, instance type candidates, security group, RAM role, disks, and user data. Activate the configuration. If using IaC/API, refer to `CreateScalingConfiguration` then `EnableScalingConfiguration` per service parameters.
 
-**Nhánh lựa chọn B — Launch template:**
+**Branch B — Launch template:**
 
-Tại **ECS console → Launch Templates → Create Template**, tạo version 1 có các thông số khởi tạo. Với bản mới, chọn **New Version** dựa trên v1 và thay ImageId/những field cần thiết; sau đó tại **Auto Scaling → Scaling Groups → Scaling Configurations → Launch Template**, chọn **effective version** muốn dùng. Chú ý rằng giá trị VPC/vSwitch của group có thể chi phối giá trị trong template.
+In **ECS console -> Launch Templates -> Create Template**, create version 1 with launch parameters. For a new release, choose **New Version** based on v1 and update ImageId/required fields; then in **Auto Scaling -> Scaling Groups -> Scaling Configurations -> Launch Template**, select the **effective version** to use. Note that the group's VPC/vSwitch values may override template values.
 
-### Bước 3 — Tạo điều kiện mở rộng phù hợp
+### Step 3 — Configure appropriate scaling conditions
 
-Chọn **scaling rule** theo tải thực tế, ví dụ CPU hoặc ALB request rate khi tính năng được hỗ trợ; đặt **min/max/expected**, cooldown và chính sách chọn zone/instance type. Kiểm tra khả năng tăng tải:
+Choose a **scaling rule** based on actual load, such as CPU or ALB request rate where supported; set **min/max/expected**, cooldown, and zone/instance type selection policies. Verify scale-out behavior:
 
 ~~~text
-Đã có 3 ECS -> traffic tăng -> policy yêu cầu 5 ECS
-  -> Auto Scaling chọn source hiện active
-  -> ECS khởi tạo từ đúng ImageId
-  -> bootstrap và health check
-  -> những node healthy nhận request qua ALB
+3 ECS running -> traffic increases -> policy requests 5 ECS
+  -> Auto Scaling selects currently active source
+  -> ECS instances launch from the exact ImageId
+  -> bootstrap and health check
+  -> healthy nodes receive requests via ALB
 ~~~
 
-Chọn **cooldown** và ngưỡng scale-in hợp lý để tránh dao động liên tục khi CPU/RPS vượt qua ngưỡng trong thời gian ngắn. Health check và grace period cần đủ dài để VM boot/app warm-up.
+Choose reasonable **cooldown** and scale-in thresholds to prevent continuous oscillation when CPU/RPS briefly crosses thresholds. Health check and grace periods must be long enough for VM boot/app warm-up.
 
-### Bước 4 — Kiểm tra first scale-out
+### Step 4 — Verify first scale-out
 
-Tạo đợt tải có kiểm soát trong lab và quan sát:
+Generate a controlled load test in lab and observe:
 
-| Điểm kiểm tra | Kết quả cần thấy |
+| Check point | Expected result |
 | --- | --- |
-| Group đã enabled | Có một source Active/effective version được xác nhận |
-| Scaling activity | Tạo ECS thành công, không lỗi quota, stock hoặc image |
-| ECS mới | Đúng ImageId, instance type, vSwitch/zone, security group |
-| Bootstrap | Runtime khởi chạy, không có secret trong user data/log |
-| RAM role | SDK có quyền tối thiểu, chỉ truy cập tài nguyên được phép |
-| ALB | Backend chuyển Healthy rồi mới nhận traffic |
-| App build | Endpoint `/version` trả đúng commit/release, không tiết lộ secrets |
-| Billing | CPU/disk/EIP/NAT/traffic mới được gắn đúng tags và cost center |
+| Group enabled | Confirmed one Active source/effective version |
+| Scaling activity | ECS created successfully, no quota, stock, or image errors |
+| New ECS | Correct ImageId, instance type, vSwitch/zone, security group |
+| Bootstrap | Runtime started, no secrets in user data/logs |
+| RAM role | SDK has least-privilege permissions, accesses only permitted resources |
+| ALB | Backend becomes Healthy before receiving traffic |
+| App build | `/version` endpoint returns exact commit/release, discloses no secrets |
+| Billing | New CPU/disk/EIP/NAT/traffic tagged properly with cost center |
 
-Nếu ECS ở trạng thái **Running** nhưng ALB báo Unhealthy, không vội sửa image bằng cách tắt health check. Kiểm tra cloud-init, log ứng dụng, outbound tới DB, security group, port và readiness.
+If an ECS instance is **Running** but ALB reports Unhealthy, do not rush to fix the image by disabling health checks. Inspect cloud-init, application logs, outbound connectivity to DB, security groups, ports, and readiness.
 
-## 10. Cập nhật image cho cả nhóm máy đang chạy
+## 10. Updating images for the entire running fleet
 
-### 10.1 Cách 1 — Instance refresh (thay VM cũ bằng VM mới)
+### 10.1 Option 1 — Instance refresh (replacing old VMs with new VMs)
 
-**Instance refresh** của Auto Scaling trên ECS-type group tạo **instance mới theo cấu hình hoặc image đích**, rồi thay các instance cũ theo từng nhóm. Đây là cách phù hợp với triết lý **immutable infrastructure**: không sửa thủ công OS/app trên từng server.
+Auto Scaling **Instance refresh** on ECS-type groups creates **new instances from the target configuration or image**, then replaces old instances in batches. This aligns with the **immutable infrastructure** philosophy: do not manually patch OS/app on individual servers.
 
-Quy trình:
+Workflow:
 
-1. Build và test `Image-B`; tạo **scaling configuration mới** hoặc **launch template version mới** và xác nhận effective source.
-2. Vào **Auto Scaling → Scaling Group → Instance Refresh**, tạo tác vụ với cấu hình hoặc image đích.
-3. Chọn capacity policy: ưu tiên **Create Before Release** để tạo instance mới và kiểm tra đủ khỏe trước khi giải phóng instance cũ.
-4. Theo dõi batch mới ở trạng thái sẵn sàng, health ALB, p95 latency, HTTP 5xx, RDS connection và số lượng instance In Service.
-5. Nếu có lỗi, **Pause/Roll Back** theo chức năng được hỗ trợ; khôi phục baseline trước đó và kiểm tra ứng dụng/dữ liệu.
+1. Build and test `Image-B`; create a **new scaling configuration** or **new launch template version** and confirm the effective source.
+2. Go to **Auto Scaling -> Scaling Group -> Instance Refresh**, and create a task with the target configuration or image.
+3. Choose a capacity policy: prefer **Create Before Release** so new instances are created and verified healthy before releasing old instances.
+4. Monitor new batch readiness, ALB health, p95 latency, HTTP 5xx, RDS connections, and In Service instance count.
+5. If errors occur, **Pause/Roll Back** per supported features; restore the previous baseline and verify application/data integrity.
 
-Các điểm giới hạn phải kiểm tra:
+Limitations to check:
 
-- Chỉ hỗ trợ **ECS-type scaling group** theo tài liệu tính năng.
-- **Không hỗ trợ** group dùng instance reclaim mode **Economical Mode/Force Economical Mode**, hoặc đang dùng **vCPU-based capacity accounting** như tài liệu quy định.
-- Chỉ có **một instance refresh hoạt động** mỗi group ở một thời điểm.
-- **Min/Max uptime percentage** trong policy quyết định số node tối thiểu còn phục vụ và mức vượt công suất được phép; tạo trước rồi xóa sau có thể làm phí compute tạm tăng.
-- Theo tài liệu, **scaling activities tiếp tục hoạt động** trong instance refresh, khác với rolling update.
-- **Cancel** khác **Roll Back**: cancel tác vụ không đảm bảo loại bỏ các node mới đã được thay hoặc tạo trước đó.
+- Only supported for **ECS-type scaling groups** per feature docs.
+- **Not supported** on groups using **Economical Mode/Force Economical Mode** instance reclaim mode, or using **vCPU-based capacity accounting** as specified in docs.
+- Only **one active instance refresh** per group at a time.
+- **Min/Max uptime percentage** in the policy determines the minimum serving nodes and allowed over-capacity; creating before releasing may temporarily increase compute cost.
+- Per documentation, **scaling activities continue operating** during instance refresh, unlike rolling update.
+- **Cancel** differs from **Roll Back**: canceling a task does not guarantee removal of new nodes already replaced or created earlier.
 
-Ví dụ: group có 4 node, nâng lên `Image-B` theo hai batch, mỗi batch tạo 2 node mới trước khi thu hồi 2 node cũ, miễn là policy, quota và capacity cho phép. Cần bảo đảm ALB, RDS và các dịch vụ phụ thuộc chịu được **lượng kết nối và tài nguyên tạm thời tăng**.
+Example: a 4-node group upgrades to `Image-B` in two batches, each creating 2 new nodes before reclaiming 2 old nodes, provided policies, quotas, and capacity permit. Ensure ALB, RDS, and dependent services can handle the **temporary increase in connections and resources**.
 
-### 10.2 Cách 2 — Rolling update (cập nhật theo batch trên máy đang có)
+### 10.2 Option 2 — Rolling update (batch updates on existing machines)
 
-**Rolling update** có thể thay image, chạy script hoặc cài OOS package cho các instance **In Service** theo từng batch. Theo tài liệu hiện hành:
+**Rolling update** can replace images, run scripts, or install OOS packages on **In Service** instances in batches. According to current documentation:
 
-- Instance được đưa vào **Standby** theo batch; khi gắn SLB, weight của instance Standby được đưa về **0**.
-- Scaling processes tạm **bị suspend** trong rolling update rồi khôi phục khi tác vụ kết thúc.
-- **Image update** có thể cần restart instance, nên cần cân nhắc rủi ro với session/dữ liệu trên máy.
-- Nếu group dùng **scaling configuration**, image trong cấu hình active có thể được cập nhật theo tác vụ; cấu hình inactive không tự được cập nhật.
-- Nếu group dùng **launch template**, rolling update **không tự sửa image trong launch template**: phải tạo version mới/chọn effective version riêng nếu muốn các đợt scale-out sau cũng dùng image mới.
+- Instances are placed into **Standby** in batches; when attached to SLB, the weight of Standby instances is set to **0**.
+- Scaling processes are temporarily **suspended** during a rolling update and resumed when the task completes.
+- **Image update** may require instance restarts, so consider risks to in-memory sessions/local data.
+- If the group uses a **scaling configuration**, the image in the active configuration may be updated by the task; inactive configurations are not updated automatically.
+- If the group uses a **launch template**, rolling update **does not automatically update the image in the launch template**: you must create a new version/select an effective version separately if future scale-outs should also use the new image.
 
-Do đó **rolling update không tương đương instance refresh**. Chọn cách dựa trên yêu cầu thay VM, thời gian downtime, loại task, tính tương thích ứng dụng, quyền OOS và khả năng rollback.
+Therefore, **rolling update is not equivalent to instance refresh**. Choose based on VM replacement needs, downtime window, task type, application compatibility, OOS permissions, and rollback requirements.
 
-### 10.3 Cách 3 — Edit Image/Automatic image update task
+### 10.3 Option 3 — Edit Image/Automatic image update task
 
-Với nguồn scaling configuration, thao tác **Edit Image** hoặc **automatic image update task** thay ImageId cho **những ECS sẽ tạo sau này**. Bản cập nhật tự động có thể tạo custom image từ ECS mẫu và phát sinh **chi phí snapshot**. Sau khi thay nguồn, nếu cần đồng nhất toàn bộ group, vẫn phải có cơ chế cập nhật hoặc thay các instance cũ như ở mục 10.1/10.2.
+With a scaling configuration source, **Edit Image** or an **automatic image update task** changes the ImageId for **future ECS instances**. Automatic updates can create custom images from a template ECS instance and incur **snapshot costs**. After changing the source, if the entire group must be uniform, you still need a mechanism to update or replace old instances as in 10.1/10.2.
 
-## 11. Giữ khả năng rollback và tránh drift
+## 11. Preserving rollback capability and avoiding drift
 
-### 11.1 Quy trình phát hành đề xuất
+### 11.1 Recommended release workflow
 
 ~~~mermaid
 flowchart TD
-    GIT["Commit được duyệt"] --> BUILD["Build artifact + custom image"]
+    GIT["Approved commit"] --> BUILD["Build artifact + custom image"]
     BUILD --> TEST["Smoke/load/security test"]
     TEST --> MANIFEST["Release manifest: ImageId + config/template version"]
     MANIFEST --> CANARY["Lab / canary scaling group"]
-    CANARY --> DECIDE{"Healthy + metrics đạt?"}
-    DECIDE -->|Có| PROD["Pin version mới cho production"]
+    CANARY --> DECIDE{"Healthy + metrics pass?"}
+    DECIDE -->|Yes| PROD["Pin new version for production"]
     PROD --> REF["Instance refresh / rolling update"]
-    REF --> OBS["Quan sát mọi node + ALB + app"]
-    OBS --> DONE["Hoàn tất; lưu baseline rollback"]
-    DECIDE -->|Không| PREV["Giữ phiên bản trước"]
-    OBS -->|Lỗi| PREV
+    REF --> OBS["Observe all nodes + ALB + app"]
+    OBS --> DONE["Complete; save rollback baseline"]
+    DECIDE -->|No| PREV["Keep previous version"]
+    OBS -->|Error| PREV
 ~~~
 
-### 11.2 Checklist trước khi bấm triển khai
+### 11.2 Pre-deployment checklist
 
-1. **Chụp lại nguồn đang active:** scaling configuration ID hoặc LaunchTemplateId + effective version + ImageId.
-2. **Sao lưu baseline:** giữ custom image và phiên bản template/cấu hình cũ còn dùng được; kiểm tra chính sách image lifecycle để không xóa sớm.
-3. **Tách state:** không để dữ liệu đơn hàng, session, file upload quan trọng chỉ ở system/local disk của ECS.
-4. **Xác minh song song:** ALB đủ backend, hai zone có inventory, quota và ngân sách cho capacity vượt tạm thời.
-5. **Làm canary:** cho một phần tải hoặc một nhóm thử nghiệm chạy image mới; theo dõi readiness, CPU/RAM, error, latency, logs và bảo mật.
-6. **Giới hạn quyền thao tác:** người CI chỉ có quyền tạo/đọc image, tạo version/refresh của đúng group; dùng RAM role/STS khi thích hợp.
-7. **Lập tiêu chí dừng:** ví dụ lỗi HTTP 5xx vượt ngưỡng, p95 latency tăng, auth/DB thất bại hoặc bất kỳ node mới không đạt health trong giới hạn.
-8. **Chuẩn bị rollback:** biết image/config/template version cũ, cách quay effective source và cách refresh lại máy mới đã bị triển khai.
+1. **Capture current active source:** scaling configuration ID or LaunchTemplateId + effective version + ImageId.
+2. **Preserve baseline:** keep the old usable custom image and template/configuration version; check image lifecycle policies so they are not deleted prematurely.
+3. **Externalize state:** do not keep order data, sessions, or critical uploads solely on ECS system/local disks.
+4. **Verify parallel capacity:** sufficient ALB backends, stock in both zones, quotas, and budget for temporary over-capacity.
+5. **Run canary:** route a portion of traffic or use a test group with the new image; monitor readiness, CPU/RAM, errors, latency, logs, and security.
+6. **Restrict operator permissions:** CI principals should only have permissions to create/read images and create versions/refresh on the target group; use RAM roles/STS where appropriate.
+7. **Define stop criteria:** e.g., HTTP 5xx exceeding threshold, p95 latency spike, auth/DB failures, or any new node failing health within the deadline.
+8. **Prepare rollback:** know the old image/config/template version, how to revert the effective source, and how to refresh newly deployed machines back.
 
-### 11.3 Ba kiểu drift thường gặp
+### 11.3 Three common types of drift
 
-| Drift | Biểu hiện | Cách xử lý |
+| Drift | Symptom | Remediation |
 | --- | --- | --- |
-| **Image drift** | Các node đang chạy phiên bản ứng dụng khác nhau | Đối chiếu ImageId và app build của từng instance; refresh có kiểm soát |
-| **Template drift** | Default version, latest version và effective version của group khác nhau | Pin version, xuất release manifest và kiểm tra sau thay đổi |
-| **Runtime drift** | Admin SSH sửa package thủ công trên một máy | Dùng golden image/automation; thay node bằng bản chuẩn |
+| **Image drift** | Nodes are running different application versions | Reconcile each instance's ImageId and app build; perform controlled refresh |
+| **Template drift** | Group's default version, latest version, and effective version differ | Pin versions, emit a release manifest, and verify after changes |
+| **Runtime drift** | Admin SSHs in and manually modifies packages on one machine | Use golden images/automation; replace the node with a standard build |
 
-**Không dùng tags hoặc instance name làm bằng chứng duy nhất về phiên bản**: tag có thể chỉnh sửa, còn ImageId/template version và kết quả truy vấn ứng dụng cung cấp bằng chứng tốt hơn khi kết hợp lại.
+**Do not rely on tags or instance names as sole proof of version**: tags can be edited, whereas ImageId/template version combined with application query output provides stronger evidence.
 
-## 12. Cấu hình bảo mật của máy được Auto Scaling tạo
+## 12. Security configuration of Auto Scaling-created instances
 
-Tự động tạo nhiều VM có thể nhân rộng **một lỗi bảo mật** rất nhanh. Nguồn cấu hình cần kiểm tra:
+Automatically creating many VMs can multiply **a single security flaw** very rapidly. Check configuration sources for:
 
-- **Security group:** chỉ mở cổng cần thiết tới ALB/health source, tránh cấp SSH từ `0.0.0.0/0` vào toàn bộ node.
-- **RAM instance role:** ứng dụng đọc OSS hoặc ghi logs bằng quyền ngắn hạn; không bake AccessKey dài hạn vào image/user data.
-- **Metadata access:** ưu tiên phương án bảo mật metadata dùng token nếu OS/SDK/agent hỗ trợ; ngăn truy cập IMDS qua SSRF trái phép.
-- **Disk encryption/KMS:** áp dụng nếu cần bảo vệ dữ liệu trên disk/snapshot; đảm bảo role tạo ECS có quyền KMS phù hợp.
-- **Image provenance:** kiểm tra publisher/owner và bản vá; hạn chế quyền chia sẻ image với account khác.
-- **User data:** dữ liệu khởi tạo có thể được nhìn thấy ở nhiều bề mặt quản trị; không đặt mật khẩu, token, certificate private key ở đó.
-- **IAM/RAM audit:** theo dõi ai sửa source, default/effective version, scaling policy và image bằng ActionTrail.
-- **Network egress:** node mới có thể cần truy cập repository/OSS/DB; định tuyến NAT/private endpoint và SG phải đúng để bootstrap không kẹt.
+- **Security group:** open only required ports to ALB/health sources; avoid allowing SSH from `0.0.0.0/0` to all nodes.
+- **RAM instance role:** applications read OSS or write logs using short-lived credentials; never bake long-lived AccessKeys into images/user data.
+- **Metadata access:** prefer token-based metadata security if OS/SDK/agent supports it; prevent unauthorized IMDS access via SSRF.
+- **Disk encryption/KMS:** apply when disk/snapshot data protection is needed; ensure the ECS creation role has appropriate KMS permissions.
+- **Image provenance:** verify publisher/owner and patches; restrict image sharing permissions with other accounts.
+- **User data:** initialization data may be visible on multiple management surfaces; never place passwords, tokens, or certificate private keys there.
+- **IAM/RAM audit:** track who modifies sources, default/effective versions, scaling policies, and images via ActionTrail.
+- **Network egress:** new nodes may need access to repositories/OSS/DB; NAT/private endpoints and SGs must be accurate so bootstrap does not stall.
 
-## 13. Availability, hiệu năng và chi phí khi chọn nguồn cấu hình
+## 13. Availability, performance, and cost when choosing a configuration source
 
-### 13.1 Vì sao scale-out vẫn có thể thất bại dù image đúng?
+### 13.1 Why can scale-out still fail even with a valid image?
 
-| Nhóm nguyên nhân | Biểu hiện | Kiểm tra |
+| Root cause category | Symptom | What to check |
 | --- | --- | --- |
-| Hết ECS inventory | Không tạo được type/zone cần thiết | Mở rộng ứng viên instance type hoặc zone theo group policy |
-| Thiếu quota | Scaling activity từ chối tạo thêm VM | ECS quota, EIP, ENI, disk, API rate quota |
-| Image không còn/không có quyền | Instance creation trả lỗi image | ImageId tồn tại, đúng region/account/permission |
-| Image không tương thích | Boot không lên, CPU architecture khác | Image OS, x86/Arm, driver, disk type |
-| Thiếu tham số template | Template tạo được nhưng scale-out lỗi | ImageId/type/SG và các field bắt buộc trong tổ hợp cuối |
-| Sai mạng | Node Running nhưng không vào ALB/RDS | VPC/vSwitch, SG, route, DNS, NAT, outbound |
-| RAM/KMS sai | Tạo disk hoặc đọc OSS/bootstrap lỗi | Quyền role ECS/Auto Scaling và KMS |
-| Bootstrap chậm | Machine Running nhưng ALB Unhealthy | cloud-init, package registry, app logs, health grace |
-| Capacity policy quá chặt | Refresh không đủ chỗ tạo trước khi xóa | Min/Max uptime, quota, stock, ALB capacity |
-| Spot reclaimed | Node biến mất khi giảm/cắt công suất | Spot strategy, on-demand fallback và reserve headroom |
+| ECS inventory exhausted | Cannot create required type/zone | Expand instance type candidates or zones per group policy |
+| Insufficient quota | Scaling activity rejects adding VMs | ECS quota, EIP, ENI, disk, API rate quota |
+| Image missing/unauthorized | Instance creation returns image error | ImageId exists, right region/account/permissions |
+| Incompatible image | Fails to boot, different CPU architecture | Image OS, x86/Arm, drivers, disk type |
+| Missing template parameter | Template creates fine, but scale-out fails | ImageId/type/SG and required fields in final combined config |
+| Misconfigured network | Node Running but cannot reach ALB/RDS | VPC/vSwitch, SG, routes, DNS, NAT, outbound |
+| RAM/KMS misconfigured | Disk creation or OSS/bootstrap read fails | ECS/Auto Scaling role and KMS permissions |
+| Slow bootstrap | Machine Running but ALB Unhealthy | cloud-init, package registry, app logs, health grace |
+| Overly tight capacity policy | Refresh lacks headroom to create before releasing | Min/Max uptime, quotas, stock, ALB capacity |
+| Spot reclaimed | Nodes disappear during capacity cuts/reclaims | Spot strategy, on-demand fallback, and reserve headroom |
 
-### 13.2 Dự toán chi phí minh họa
+### 13.2 Illustrative cost estimate
 
-Với group `orders-api` có **min=2, expected=3, max=8**, giả định giá compute **0,10 USD/giờ/VM** và mỗi tháng 30 ngày:
+For group `orders-api` with **min=2, expected=3, max=8**, assuming compute price **0.10 USD/hour/VM** and 30 days per month:
 
 ~~~text
-Chi phí compute (3 ECS chạy 720 giờ):
-  3 × 720 × 0,10 = 216 USD/tháng
+Compute cost (3 ECS running 720 hours):
+  3 × 720 × 0.10 = 216 USD/month
 
-Nếu tăng thường trực lên 5 ECS:
-  5 × 720 × 0,10 = 360 USD/tháng
+If permanently scaled to 5 ECS:
+  5 × 720 × 0.10 = 360 USD/month
 
-Nếu instance refresh "create before release" tạm tạo thêm 2 ECS,
-chạy chồng lên trong 2 giờ:
-  2 × 2 × 0,10 = 0,40 USD chi phí compute bổ sung (giả định)
+If "create before release" instance refresh temporarily adds 2 ECS
+overlapping for 2 hours:
+  2 × 2 × 0.10 = 0.40 USD additional compute cost (illustrative)
 ~~~
 
-Các số trên **không phải giá thực của Alibaba Cloud**. Tổng chi phí còn gồm system/data disks, snapshot/custom image, public egress/EIP, ALB, NAT, CloudMonitor/SLS, OOS, KMS hoặc các dịch vụ khác; Spot có biến động giá và khả năng bị reclaim. Khi dừng/yêu cầu xóa node, phí của disk/snapshot hoặc dịch vụ tách rời vẫn có thể tiếp tục tùy cấu hình.
+These figures **are not real Alibaba Cloud prices**. Total cost also includes system/data disks, snapshots/custom images, public egress/EIP, ALB, NAT, CloudMonitor/SLS, OOS, KMS, or other services; Spot pricing fluctuates and carries reclamation risk. When stopping/deleting nodes, costs for disks/snapshots or detached resources may continue depending on configuration.
 
-Đối với workload đột biến, chọn **scaling rules theo metric hoặc scheduled tasks** nhưng giữ số node tối thiểu theo SLO. Việc chỉ chọn image/config rẻ nhất trong lúc thiếu inventory có thể làm hệ thống không mở rộng kịp và gây chi phí downtime lớn hơn.
+For bursty workloads, choose **metric-based scaling rules or scheduled tasks** while keeping minimum nodes per SLO. Choosing only the cheapest image/config during inventory shortages can prevent timely scaling and cause higher downtime costs.
 
-## 14. Bài thực hành tổng hợp
+## 14. Comprehensive lab exercise
 
-**Bối cảnh:** nhóm triển khai `orders-api` trên Alibaba Cloud Singapore. Có scaling group ECS với hai vSwitch ở hai zone, **min=2, expected=3, max=8**, ALB public và RDS trong VPC. Bản phát hành hiện tại dùng image **A**; nhóm đã chuẩn bị image **B** và muốn cập nhật toàn bộ node không gián đoạn quá mức.
+**Context:** the team deploys `orders-api` on Alibaba Cloud Singapore. There is an ECS scaling group with two vSwitches in two zones, **min=2, expected=3, max=8**, a public ALB, and an RDS instance inside the VPC. The current release uses image **A**; the team has prepared image **B** and wants to update all nodes without excessive disruption.
 
-**Phần A — Thiết kế nguồn cấu hình**
+**Part A — Configuration source design**
 
-1. Vẽ sơ đồ **scaling rule → scaling group → instance configuration source → ImageId → ECS instance → ALB**.
-2. Cho biết khi nào chọn scaling configuration và khi nào chọn launch template; nêu ít nhất **ba khác biệt quan trọng**.
-3. Viết manifest của một release gồm **commit**, **ImageId**, **ScalingGroupId**, **source type**, **LaunchTemplateId/version** nếu có và **region**.
-4. Tạo sơ đồ v1/v2/v3 của launch template: v1 → Image A; v2 → Image B; v3 dùng Image B nhưng đổi instance type. Chỉ ra **default**, **latest** và **effective** version là ba khái niệm khác nhau.
+1. Draw the diagram **scaling rule -> scaling group -> instance configuration source -> ImageId -> ECS instance -> ALB**.
+2. State when to choose scaling configuration versus launch template; list at least **three key differences**.
+3. Write a release manifest containing **commit**, **ImageId**, **ScalingGroupId**, **source type**, **LaunchTemplateId/version** if applicable, and **region**.
+4. Sketch v1/v2/v3 of a launch template: v1 -> Image A; v2 -> Image B; v3 uses Image B with a changed instance type. Show that **default**, **latest**, and **effective** versions are three distinct concepts.
 
-**Phần B — Thay đổi image an toàn**
+**Part B — Safe image change**
 
-5. Giải thích vì sao **Edit Image** trên scaling configuration active hoặc đổi **effective template version** chỉ làm các node scale-out mới dùng B.
-6. Đề xuất kế hoạch **instance refresh** để thay ba node cũ; nêu capacity policy và kiểm tra ALB health trước khi release máy cũ.
-7. So sánh với **rolling update**: máy có bị thay mới không, scaling activities có tạm suspend không và image trong launch template có tự đổi không?
-8. Viết điều kiện rollback khi `/readyz` fail, HTTP 5xx tăng hoặc RDS connection pool cạn; nêu cách xác nhận trở về image A thành công.
+5. Explain why **Edit Image** on an active scaling configuration or changing the **effective template version** only causes newly scaled-out nodes to use B.
+6. Propose an **instance refresh** plan to replace the three old nodes; specify the capacity policy and ALB health verification before releasing old machines.
+7. Compare with **rolling update**: are machines replaced, are scaling activities temporarily suspended, and is the image in a launch template automatically updated?
+8. Write rollback triggers when `/readyz` fails, HTTP 5xx rises, or RDS connection pool saturates; describe how to confirm successful reversion to image A.
 
-**Phần C — Giới hạn và chi phí**
+**Part C — Limits and cost**
 
-9. Giả sử image B chỉ hỗ trợ Arm nhưng scaling configuration còn chọn instance type x86, giải thích failure mode và cách sửa.
-10. Giả sử zone A hết inventory, đề xuất chiến lược instance type/vSwitch để group vẫn scale-out ở zone B mà không bỏ kiểm soát RAM/SG.
-11. Tính chi phí compute giả định cho expected 3 và expected 5 theo **0,10 USD/giờ**, một tháng 720 giờ. Thêm chi phí chồng 2 VM trong 2 giờ khi refresh.
-12. Đề xuất dashboard theo dõi **source version, image distribution, scaling activity failures, In Service count, ALB health, app error, p95 latency và billable items**.
+9. Suppose image B only supports Arm while the scaling configuration still selects x86 instance types; explain the failure mode and remediation.
+10. Suppose zone A runs out of inventory; propose an instance type/vSwitch strategy so the group still scales out in zone B without dropping RAM/SG controls.
+11. Calculate illustrative compute cost for expected 3 and expected 5 at **0.10 USD/hour** for a 720-hour month. Add the 2-VM, 2-hour overlap cost during refresh.
+12. Propose a dashboard tracking **source version, image distribution, scaling activity failures, In Service count, ALB health, app errors, p95 latency, and billable items**.
 
-### Đáp án gợi ý
+### Suggested answers
 
-- **Scaling configuration** có validate bắt buộc khi tạo và có thể sửa, không có version immutable như template; **launch template** tạo version mới cho thay đổi và cần pin effective version.
-- **Đổi nguồn cấu hình** không thay những VM cũ. Instance refresh **tạo VM mới rồi giải phóng VM cũ** theo capacity policy; rolling update **cập nhật VM có sẵn theo batch**.
-- Với template source, **rolling update không tự cập nhật image trong launch template**; cần quản lý template version độc lập.
-- **Image A/B phải tương thích kiến trúc CPU** và phải còn có quyền sử dụng trong đúng region.
-- Chi phí compute giả định là **216 USD/tháng** cho 3 ECS, **360 USD/tháng** cho 5 ECS; thêm **0,40 USD** trong cửa sổ chồng tài nguyên 2 giờ, chưa tính dịch vụ khác.
-- Cách chứng minh rollout xong: **mọi instance In Service** chạy ImageId/build đã phê duyệt và ALB/readiness/metrics cho kết quả đạt SLO.
+- **Scaling configuration** has mandatory validation at creation and can be edited without immutable versions like templates; **launch template** creates new versions for changes and requires pinning an effective version.
+- **Changing the configuration source** does not replace old VMs. Instance refresh **creates new VMs then releases old VMs** per capacity policy; rolling update **updates existing VMs in batches**.
+- With a template source, **rolling update does not automatically update the image in the launch template**; template versions must be managed independently.
+- **Images A/B must match the CPU architecture** and remain authorized for use in the target region.
+- Illustrative compute cost is **216 USD/month** for 3 ECS, **360 USD/month** for 5 ECS; plus **0.40 USD** for the 2-hour overlap window, excluding other services.
+- How to prove rollout completion: **every In Service instance** runs the approved ImageId/build and ALB/readiness/metrics meet SLO.
 
-## 15. Tài liệu Alibaba Cloud chính thức
+## 15. Official Alibaba Cloud documentation
 
-Các tài liệu sau được dùng để đối chiếu tính năng đến tháng 11/2026; khi triển khai production cần kiểm tra lại giới hạn và giá theo region:
+The following documentation was referenced for features as of November 2026; before production deployment, verify limits and pricing by region:
 
-- [Auto Scaling — Instance configuration source overview](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/overview-9) — so sánh scaling configuration và launch template, tham số, billing.
-- [Auto Scaling — Manage scaling configurations](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/manage-scaling-configurations) — Active/Pending, Modify/Enable/Export/Import và giới hạn.
-- [Auto Scaling — Create scaling configurations for ECS](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/create-scaling-configurations-of-the-ecs-type/) — các thông số khởi tạo ECS.
-- [Auto Scaling — Use launch templates in scaling groups](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/manage-launch-templates) — effective version, một template mỗi group, Extend Launch Template.
-- [ECS — Launch template overview](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-30) — version bất biến, default version, sử dụng RunInstances.
-- [ECS — Create a launch template](https://www.alibabacloud.com/help/en/ecs/user-guide/create-a-launch-template) và [Manage launch template versions](https://www.alibabacloud.com/help/en/ecs/user-guide/create-a-launch-template-version) — tạo, chọn default và xóa version.
-- [Auto Scaling — Update images in scaling configurations](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/update-images-in-scaling-configurations) — manual/automatic image update và phí snapshot.
+- [Auto Scaling — Instance configuration source overview](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/overview-9) — comparison of scaling configuration and launch template, parameters, billing.
+- [Auto Scaling — Manage scaling configurations](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/manage-scaling-configurations) — Active/Pending, Modify/Enable/Export/Import, and limits.
+- [Auto Scaling — Create scaling configurations for ECS](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/create-scaling-configurations-of-the-ecs-type/) — ECS launch parameters.
+- [Auto Scaling — Use launch templates in scaling groups](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/manage-launch-templates) — effective version, one template per group, Extend Launch Template.
+- [ECS — Launch template overview](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-30) — immutable versions, default version, RunInstances usage.
+- [ECS — Create a launch template](https://www.alibabacloud.com/help/en/ecs/user-guide/create-a-launch-template) and [Manage launch template versions](https://www.alibabacloud.com/help/en/ecs/user-guide/create-a-launch-template-version) — create, set default, and delete versions.
+- [Auto Scaling — Update images in scaling configurations](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/update-images-in-scaling-configurations) — manual/automatic image update and snapshot costs.
 - [Auto Scaling — Instance refresh](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/instance-refresh) — replacement, capacity policy, rollback.
-- [Auto Scaling — Rolling update](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/rolling-update) — OOS batch update, standby, hiệu lực lên source.
-- [Auto Scaling — Manage lifecycle hooks](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/manage-lifecycle-hooks) — bootstrap trước khi In Service.
-- [Auto Scaling — Scaling group policies](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/scaling-policy) và [Expected number of instances](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/expected-number-of-instances) — phân phối instance và target capacity.
+- [Auto Scaling — Rolling update](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/rolling-update) — OOS batch update, standby, effect on source.
+- [Auto Scaling — Manage lifecycle hooks](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/manage-lifecycle-hooks) — bootstrap before In Service.
+- [Auto Scaling — Scaling group policies](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/scaling-policy) and [Expected number of instances](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/expected-number-of-instances) — instance distribution and target capacity.

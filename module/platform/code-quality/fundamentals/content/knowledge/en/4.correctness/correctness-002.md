@@ -1,57 +1,57 @@
-# Tiền điều kiện, hậu điều kiện và bất biến
+# Preconditions, Postconditions, and Invariants
 
-Một phương thức Java có thể biên dịch thành công, vượt qua vài ca kiểm thử và vẫn sai: nó chấp nhận dữ liệu đầu vào không hợp lệ, trả kết quả trái quy tắc hoặc làm hỏng trạng thái dùng chung. Muốn đánh giá **tính đúng đắn (correctness)**, ta cần diễn đạt chính xác điều gì phải đúng **trước**, **sau** và **trong suốt** quá trình xử lý.
+A Java method can compile cleanly, pass a few test cases, and still be wrong: it accepts invalid input data, returns results that violate rules, or corrupts shared state. To evaluate **correctness**, we need to express precisely what must hold **before**, **after**, and **throughout** processing.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, ba khái niệm **tiền điều kiện (precondition)**, **hậu điều kiện (postcondition)** và **bất biến (invariant)** giúp chuyển yêu cầu từ câu mô tả chung thành những ràng buộc có thể lý giải, kiểm thử và duy trì. Chúng cũng hỗ trợ mục tiêu rộng hơn của chất lượng mã nguồn: phần mềm đáng tin cậy, dễ hiểu và dễ thay đổi khi nghiệp vụ phát triển.
+In the **CODE_QUALITY_FUNDAMENTALS** module, the three concepts of **precondition**, **postcondition**, and **invariant** help turn requirements from general prose descriptions into constraints that can be reasoned about, tested, and maintained. They also support the broader goal of code quality: software that is reliable, understandable, and easy to change as business logic evolves.
 
-## 1. Hợp đồng hành vi của một đoạn mã
+## 1. The Behavioral Contract of a Piece of Code
 
-Hãy xem phương thức `reserve(3)` của đối tượng quản lý tồn kho. Để kết quả đúng, ta có thể yêu cầu:
+Consider the `reserve(3)` method on an inventory management object. For the result to be correct, we might require:
 
-- **Trước khi gọi:** số lượng đặt giữ lớn hơn 0 và không vượt quá số hàng còn sẵn.
-- **Sau khi gọi thành công:** số hàng sẵn giảm đúng 3, số hàng đã giữ tăng đúng 3.
-- **Luôn đúng ở trạng thái hợp lệ:** tổng số hàng sẵn và hàng đã giữ bằng tổng tồn kho được quản lý; các số lượng không âm.
+- **Before calling:** the reserved quantity is greater than 0 and does not exceed available stock.
+- **After a successful call:** available stock decreases by exactly 3, and reserved stock increases by exactly 3.
+- **Always true in valid states:** the sum of available stock and reserved stock equals the managed total inventory; quantities are non-negative.
 
-Đó là một **hợp đồng hành vi** (*contract*): những điều kiện mà mã và bên gọi có thể dựa vào để phối hợp đúng. Thay vì chỉ nhận xét “phương thức này chạy ổn”, ta hỏi được những câu kiểm chứng cụ thể.
+That is a **behavioral contract** (*contract*): conditions that both the code and the caller can rely on to coordinate properly. Instead of merely saying “this method runs fine,” we can ask concrete verification questions.
 
-| Khái niệm | Ý nghĩa | Ví dụ với tồn kho | Khi nào kiểm tra? |
+| Concept | Meaning | Inventory Example | When to Check? |
 | --- | --- | --- | --- |
-| **Tiền điều kiện** `P` | Điều phải đúng để thao tác được phép thực hiện | `quantity > 0` và `quantity <= available` | Tại ranh giới đầu vào, trước khi sửa trạng thái |
-| **Hậu điều kiện** `Q` | Điều phải đúng khi thao tác hoàn tất thành công | `available = old(available) - quantity` | Sau khi thao tác thành công |
-| **Bất biến** `I` | Tính chất phải được duy trì tại các trạng thái được quy định | `available >= 0`, `reserved >= 0`, `available + reserved = total` | Sau khởi tạo và tại ranh giới các thao tác công khai; hoặc ở mỗi bước lặp tùy loại bất biến |
+| **Precondition** `P` | What must hold for the operation to be permitted | `quantity > 0` and `quantity <= available` | At input boundaries, before mutating state |
+| **Postcondition** `Q` | What must hold when the operation completes successfully | `available = old(available) - quantity` | After the operation succeeds |
+| **Invariant** `I` | Property that must be preserved at specified states | `available >= 0`, `reserved >= 0`, `available + reserved = total` | After initialization and at public operation boundaries; or at each loop iteration depending on invariant type |
 
-Ký hiệu `old(x)` trong bảng là giá trị của `x` **ngay trước thao tác**, không phải một hàm có sẵn trong Java. Nhờ giá trị cũ, hậu điều kiện diễn đạt được chính xác sự thay đổi thay vì chỉ kiểm tra kết quả cuối cùng có vẻ hợp lệ.
+The notation `old(x)` in the table denotes the value of `x` **immediately before the operation**, not a built-in Java function. Using the old value lets a postcondition state the exact change rather than merely checking that the final result looks plausible.
 
-### 1.1. Cách đọc công thức Hoare
+### 1.1. How to Read a Hoare Triple
 
-Trong lý luận chương trình, một cách diễn đạt hợp đồng là **bộ ba Hoare**:
+In program reasoning, one way to express a contract is a **Hoare triple**:
 
 ```text
 { P }  C  { Q }
 ```
 
-Ở đây `P` là tiền điều kiện; `C` là câu lệnh hoặc đoạn chương trình; `Q` là hậu điều kiện. Cách đọc: **nếu `P` đúng trước khi thực hiện `C`, thì khi `C` kết thúc bình thường, `Q` phải đúng**. Đây là cách diễn đạt về *tính đúng đắn từng phần* (*partial correctness*). Muốn khẳng định *tính đúng đắn toàn phần* (*total correctness*), cần chứng minh thêm chương trình sẽ kết thúc.
+Here `P` is the precondition, `C` is a statement or code block, and `Q` is the postcondition. It reads: **if `P` holds before executing `C`, then when `C` terminates normally, `Q` must hold**. This expresses *partial correctness*. To assert *total correctness*, one must additionally prove that the program terminates.
 
-Ví dụ nhỏ:
+Small example:
 
 ```text
-P: amount > 0 và balance >= amount
+P: amount > 0 and balance >= amount
 C: balance = balance - amount
-Q: balance = old(balance) - amount và balance >= 0
+Q: balance = old(balance) - amount and balance >= 0
 ```
 
-Công thức giúp nêu rõ nghĩa của thao tác, nhưng **không tự chứng minh** mã đúng. Cần xét phép toán có tràn số hay không, trạng thái có bị tác nhân khác thay đổi đồng thời hay không và liệu triển khai có thực sự giữ các điều kiện đã nêu.
+The notation clarifies the meaning of an operation, but **does not automatically prove** the code is correct. You must still examine whether arithmetic can overflow, whether state can be modified concurrently by other actors, and whether the implementation actually preserves the stated conditions.
 
-## 2. Tiền điều kiện: khi nào lời gọi hợp lệ?
+## 2. Preconditions: When Is a Call Valid?
 
-Tiền điều kiện xác định **miền đầu vào và trạng thái cho phép** của thao tác. Tùy hợp đồng API, nó có thể gồm:
+A precondition defines the **permitted input domain and state** of an operation. Depending on the API contract, it may cover:
 
-1. **Kiểu và sự hiện diện của dữ liệu:** tham chiếu không được `null`, chuỗi không được rỗng, đối tượng phải có cấu trúc hợp lệ.
-2. **Miền giá trị:** số lượng phải dương; chỉ số nằm trong giới hạn; ngày bắt đầu không sau ngày kết thúc.
-3. **Trạng thái hiện tại:** một đơn hàng chỉ được thanh toán khi ở trạng thái cho phép; không thể hủy lượng hàng vượt quá số đang đặt giữ.
-4. **Điều kiện môi trường:** thao tác ghi cần quyền thích hợp hoặc giao dịch còn hoạt động.
+1. **Data type and presence:** references must not be `null`, strings must not be blank, objects must have valid structure.
+2. **Value ranges:** quantities must be positive; indices within bounds; start date not after end date.
+3. **Current state:** an order can only be paid when in an allowed state; cannot release more stock than is currently reserved.
+4. **Environmental conditions:** write operations require appropriate permissions or an active transaction.
 
-Với cùng một phép tính, những ràng buộc này có thể dẫn đến hành vi khác nhau. Ví dụ:
+For the same calculation, these constraints can lead to different behaviors. For example:
 
 ```java
 static int percentOf(int part, int whole) {
@@ -65,25 +65,25 @@ static int percentOf(int part, int whole) {
 }
 ```
 
-**Hợp đồng minh họa:** `whole > 0` và `0 <= part <= whole`; nếu gọi hợp lệ, kết quả là phần trăm nguyên làm tròn xuống trong khoảng 0–100. Ép phép nhân sang `long` trước khi nhân giúp tránh tràn số nguyên `int` cho phép nhân này. Nếu quy tắc nghiệp vụ đòi làm tròn khác hoặc số thập phân, hậu điều kiện cũng phải thay đổi tương ứng.
+**Illustrative contract:** `whole > 0` and `0 <= part <= whole`; when called validly, the result is an integer percentage rounded down in the range 0–100. Casting the multiplication to `long` beforehand prevents `int` overflow in this multiplication. If business rules require a different rounding mode or decimal places, the postcondition must change accordingly.
 
-### 2.1. Làm gì khi tiền điều kiện không thỏa?
+### 2.1. What to Do When a Precondition Is Violated?
 
-Một hợp đồng tốt cần chỉ rõ hành vi khi đầu vào không hợp lệ, nhất là tại API công khai hoặc ranh giới tin cậy:
+A good contract clearly states the behavior for invalid input, especially at public APIs or trust boundaries:
 
-- **Từ chối và báo lỗi:** ví dụ ném `IllegalArgumentException` khi số lượng không dương.
-- **Trả kết quả miền nghiệp vụ:** ví dụ kết quả “không đủ hàng” nếu đây là tình huống dự kiến mà bên gọi cần xử lý.
-- **Bảo đảm không thay đổi trạng thái khi thất bại:** đặc biệt cần thiết với các thao tác cập nhật dữ liệu.
+- **Reject and throw an error:** e.g., throw `IllegalArgumentException` when quantity is not positive.
+- **Return a domain outcome:** e.g., an “insufficient stock” result if this is an expected scenario the caller must handle.
+- **Guarantee no state mutation on failure:** especially essential for state-updating operations.
 
-Không nên âm thầm sửa dữ liệu không hợp lệ (chẳng hạn đổi số âm thành 0) trừ khi hợp đồng đã quy định rõ cách chuẩn hóa đó. Việc kiểm tra tiền điều kiện càng gần điểm bắt đầu sửa trạng thái càng giúp xác định ranh giới trách nhiệm.
+Do not silently fix invalid data (such as clamping a negative number to 0) unless the contract explicitly specifies that normalization. Checking preconditions as close as possible to the start of state mutation helps clarify responsibility boundaries.
 
-**Phân biệt quan trọng:** kiểm tra điều kiện đầu vào bằng `if` và ném ngoại lệ là một cách *thực thi hợp đồng lúc chạy*. Tiền điều kiện là quy tắc logic; nó vẫn tồn tại ngay cả khi không có câu lệnh kiểm tra tương ứng trong mã.
+**Important distinction:** checking inputs with `if` and throwing an exception is a way of *enforcing the contract at runtime*. A precondition is a logical rule; it exists even if there is no corresponding check statement in code.
 
-## 3. Hậu điều kiện: điều gì được bảo đảm khi thành công?
+## 3. Postconditions: What Is Guaranteed Upon Success?
 
-Hậu điều kiện mô tả kết quả mà bên gọi có thể dựa vào **sau khi thao tác thành công**. Nó có thể nói đến giá trị trả về, thay đổi trạng thái và những thứ phải giữ nguyên.
+A postcondition describes the outcome the caller can rely on **after the operation succeeds**. It can specify return values, state changes, and what must remain unchanged.
 
-Ví dụ, với thao tác chuyển `quantity` hàng từ “sẵn có” sang “đặt giữ”, giả sử các tiền điều kiện đã đúng:
+For example, for moving `quantity` items from “available” to “reserved,” assuming preconditions hold:
 
 ```text
 available_after = available_before - quantity
@@ -91,61 +91,61 @@ reserved_after  = reserved_before  + quantity
 total_after     = total_before
 ```
 
-Ba dòng trên mạnh hơn câu “số lượng sau thao tác hợp lệ”: chúng quy định *mức thay đổi chính xác* và *tài sản nào không bị thay đổi*. Ràng buộc “không đổi” thường được gọi là **điều kiện khung** (*frame condition*), vì nó xác định giới hạn tác động của thao tác.
+These three lines are stronger than saying “quantities after the operation are valid”: they specify the *exact delta* and *which property does not change*. Constraints stating what stays unchanged are often called a **frame condition**, because they bound the operation's scope of effect.
 
-Khi viết hậu điều kiện, cần xét ít nhất:
+When writing postconditions, consider at least:
 
-| Câu hỏi | Ví dụ cần làm rõ |
+| Question | Example to Clarify |
 | --- | --- |
-| Kết quả nào là đúng? | Phí giao hàng trả về theo bảng giá nào, với quy tắc làm tròn nào? |
-| Thành phần nào được phép thay đổi? | Chỉ `available` và `reserved`; `total` không thay đổi |
-| Trường hợp biên có được định nghĩa không? | Đặt giữ **đúng bằng** số lượng đang có phải thành công hay thất bại? |
-| Khi thất bại có tác dụng phụ không? | Không được trừ tồn kho trước rồi mới ném ngoại lệ |
-| Có tác động ra bên ngoài không? | Ghi cơ sở dữ liệu hoặc phát sự kiện có nằm trong cùng giao dịch hay không? |
+| What is the correct result? | Which rate table and rounding rule apply to the returned shipping fee? |
+| Which components may change? | Only `available` and `reserved`; `total` remains unchanged |
+| Are boundary cases defined? | Should reserving **exactly** all available stock succeed or fail? |
+| Are there side effects on failure? | Must not subtract stock before throwing an exception |
+| Are there external effects? | Are database writes or event emissions within the same transaction? |
 
-Hậu điều kiện thành công **không tự áp dụng** cho lời gọi ném ngoại lệ. Nếu hệ thống còn yêu cầu trạng thái không đổi khi lỗi, hãy ghi đó là một cam kết riêng cho đường thất bại và kiểm thử rõ ràng.
+A success postcondition **does not automatically apply** to calls that throw exceptions. If the system also requires state to remain unchanged on error, document that as a separate failure-path guarantee and test it explicitly.
 
-## 4. Bất biến: những điều không được phá vỡ
+## 4. Invariants: Conditions That Must Not Be Broken
 
-**Bất biến đối tượng/lớp** (*class invariant*) mô tả những tính chất phải đúng ở trạng thái quan sát được của một đối tượng hợp lệ. Ví dụ, với kho hàng:
+A **class/object invariant** describes properties that must hold in the observable state of a valid object. For example, for inventory:
 
 ```text
 I1: available >= 0
 I2: reserved >= 0
 I3: available + reserved = total
-I4: total >= 0 và total không đổi sau khi khởi tạo
+I4: total >= 0 and total is immutable after initialization
 ```
 
-Chỉ cần một phương thức quên tăng `reserved` trong khi giảm `available`, bất biến `I3` sẽ bị phá vỡ. Hệ thống có thể chưa báo lỗi ngay nhưng những phép tính sau đó đã dựa trên dữ liệu không nhất quán.
+If just one method forgets to increment `reserved` while decrementing `available`, invariant `I3` is broken. The system may not fail immediately, yet subsequent calculations will rely on inconsistent data.
 
-Để gìn giữ bất biến, đối tượng nên **kiểm soát đường thay đổi trạng thái**: ẩn trường dữ liệu, khởi tạo hợp lệ, cập nhật qua phương thức có kiểm tra và hạn chế cung cấp tham chiếu có thể sửa trực tiếp cấu trúc nội bộ.
+To preserve invariants, an object should **control all paths of state mutation**: hide fields, initialize validly, update through validated methods, and avoid exposing references that allow direct mutation of internal structures.
 
-Không phải mọi bất biến đều phải đúng **sau từng dòng lệnh**. Trong một thao tác nội bộ, có thể tồn tại trạng thái trung gian tạm thời, miễn là trạng thái đó không bị quan sát trái phép và bất biến được phục hồi khi thao tác kết thúc bình thường. Với dữ liệu dùng chung giữa nhiều luồng, yêu cầu này còn liên quan đến đồng bộ hóa, tính nguyên tử và ranh giới giao dịch.
+Not every invariant must hold **after every single line of code**. Inside an internal operation, temporary intermediate states may exist as long as they cannot be observed illicitly and the invariant is restored when the operation completes normally. For data shared across multiple threads, this requirement also involves synchronization, atomicity, and transaction boundaries.
 
-**Bất biến vòng lặp** (*loop invariant*) là khái niệm có liên quan nhưng khác: nó phải đúng **trước mỗi lần kiểm tra điều kiện lặp**. Nó giúp suy luận vì sao các bước lặp tích lũy kết quả đúng; không nhất thiết là thuộc tính của cả đối tượng.
+A **loop invariant** is a related but distinct concept: it must hold **before each evaluation of the loop condition**. It helps reason about why loop iterations accumulate the correct result; it is not necessarily an invariant of the enclosing object.
 
-## 5. Ví dụ Java xuyên suốt: giữ và trả tồn kho
+## 5. End-to-End Java Example: Reserving and Releasing Stock
 
-Xét lớp quản lý lượng hàng của **một mã sản phẩm trong bộ nhớ**, với ba thuộc tính:
+Consider a class managing the inventory of **a single product SKU in memory**, with three fields:
 
-- `total`: lượng hàng thuộc phạm vi đối tượng quản lý, cố định từ khi khởi tạo.
-- `available`: lượng hàng còn có thể đặt giữ.
-- `reserved`: lượng hàng đã đặt giữ nhưng chưa được hoàn trả.
+- `total`: stock quantity managed within this object's scope, fixed at initialization.
+- `available`: quantity still available to reserve.
+- `reserved`: quantity reserved and not yet released.
 
-Đây là mô hình dạy học có giới hạn: nó chưa biểu diễn nhập thêm hàng, bán hàng đã giữ, nhiều kho vật lý hoặc lưu trữ cơ sở dữ liệu. Các quy tắc dưới đây chỉ áp dụng trong phạm vi mô hình đó.
+This is a bounded teaching model: it does not represent restocking, selling reserved stock, multiple physical warehouses, or database persistence. The rules below apply only within this model's scope.
 
-### 5.1. Định nghĩa hợp đồng trước khi viết mã
+### 5.1. Defining the Contract Before Writing Code
 
-| Thao tác | Tiền điều kiện khi thành công | Hậu điều kiện thành công | Khi điều kiện không thỏa |
+| Operation | Precondition for Success | Success Postcondition | When Conditions Are Violated |
 | --- | --- | --- | --- |
-| `new Stock(total)` | `total >= 0` | `available = total`; `reserved = 0` | Từ chối số âm |
-| `reserve(q)` | `q > 0` và `q <= available` | `available' = available - q`; `reserved' = reserved + q` | Báo lỗi, trạng thái không đổi |
-| `release(q)` | `q > 0` và `q <= reserved` | `available' = available + q`; `reserved' = reserved - q` | Báo lỗi, trạng thái không đổi |
-| Các phương thức đọc | Đối tượng đã được khởi tạo hợp lệ | Trả về ảnh chụp giá trị hiện tại, không sửa trạng thái | Không có nhánh lỗi dự kiến trong mô hình |
+| `new Stock(total)` | `total >= 0` | `available = total`; `reserved = 0` | Reject negative number |
+| `reserve(q)` | `q > 0` and `q <= available` | `available' = available - q`; `reserved' = reserved + q` | Throw error, state unchanged |
+| `release(q)` | `q > 0` and `q <= reserved` | `available' = available + q`; `reserved' = reserved - q` | Throw error, state unchanged |
+| Read methods | Object validly initialized | Return snapshot of current value, no mutation | No failure branch expected in model |
 
-Dấu phẩy trên `available'`, `reserved'` chỉ giá trị sau thao tác. Với mọi thao tác thành công, bất biến `I1–I4` ở phần trước phải tiếp tục đúng.
+The primes `available'`, `reserved'` denote values after the operation. For every successful operation, invariants `I1–I4` from the previous section must continue to hold.
 
-### 5.2. Triển khai có kiểm tra điều kiện
+### 5.2. Implementation with Condition Checks
 
 ```java
 public final class Stock {
@@ -200,19 +200,19 @@ public final class Stock {
 }
 ```
 
-Những quyết định trong mã xuất phát trực tiếp từ hợp đồng:
+Decisions in the code follow directly from the contract:
 
-1. **Khởi tạo:** `total >= 0` và `available = total`, `reserved = 0`, nên tổng được bảo toàn từ đầu.
-2. **Kiểm tra trước khi sửa:** mọi trường hợp lỗi đều ném ngoại lệ trước khi cập nhật trường dữ liệu; vì vậy đường thất bại không làm thay đổi tồn kho.
-3. **Đặt giữ:** nhờ `quantity <= available`, phép trừ không tạo số âm. Đồng thời `reserved + quantity <= total`, nên phép cộng không vượt giới hạn `int` khi đối tượng bắt đầu ở trạng thái hợp lệ.
-4. **Hoàn trả:** nhờ `quantity <= reserved`, phép trừ không tạo số âm. Tương tự, `available + quantity <= total`.
-5. **Đồng bộ:** `synchronized` giúp các thao tác trên **cùng một đối tượng `Stock`** thực thi lần lượt và các phương thức đọc có kết quả nhất quán với cập nhật đó.
+1. **Initialization:** `total >= 0` with `available = total` and `reserved = 0`, so the sum is preserved from the start.
+2. **Validate before mutating:** every error case throws an exception before updating any field; thus, the failure path does not alter stock.
+3. **Reserving:** because `quantity <= available`, subtraction never produces a negative number. Also `reserved + quantity <= total`, so addition cannot overflow `int` when starting from a valid state.
+4. **Releasing:** because `quantity <= reserved`, subtraction never produces a negative number. Likewise, `available + quantity <= total`.
+5. **Synchronization:** `synchronized` ensures operations on **the same `Stock` instance** execute sequentially and readers observe values consistent with those updates.
 
-Lớp này **không bảo đảm tính nguyên tử giữa nhiều tiến trình, nhiều đối tượng hay nhiều bản ghi cơ sở dữ liệu**. Nếu tồn kho là dữ liệu thật trong hệ thống nhiều máy chủ, cần thiết kế ranh giới giao dịch, khóa hoặc cập nhật có điều kiện tại kho dữ liệu. Việc giữ bất biến ở tầng Java chưa đủ để bảo đảm tính đúng đắn ở toàn hệ thống.
+This class **does not guarantee atomicity across multiple processes, multiple objects, or database records**. If stock represents real data in a multi-server system, you must design transaction boundaries, locking, or conditional updates at the data store. Preserving an invariant in the Java layer alone is insufficient to guarantee system-wide correctness.
 
-### 5.3. Chứng minh ngắn tính bảo toàn bất biến
+### 5.3. Short Proof of Invariant Preservation
 
-Giả sử trước lời gọi `reserve(q)`, ta có:
+Assume before calling `reserve(q)`, we have:
 
 ```text
 available >= 0, reserved >= 0
@@ -220,7 +220,7 @@ available + reserved = total
 0 < q <= available
 ```
 
-Sau cập nhật:
+After updating:
 
 ```text
 available' = available - q >= 0
@@ -232,11 +232,11 @@ available' + reserved'
   = total
 ```
 
-Vậy các bất biến vẫn đúng. Lập luận cho `release(q)` tương tự khi `0 < q <= reserved`. Điểm mấu chốt là **cả tiền điều kiện lẫn thao tác cập nhật đều cần thiết**: bỏ kiểm tra `q <= available` hoặc quên cập nhật `reserved` có thể phá vỡ chứng minh này.
+Thus the invariants still hold. The reasoning for `release(q)` is analogous when `0 < q <= reserved`. The key point is that **both the precondition and the update operations are necessary**: omitting the `q <= available` check or forgetting to update `reserved` breaks this proof.
 
-### 5.4. Kiểm thử hợp đồng với JUnit 5
+### 5.4. Testing the Contract with JUnit 5
 
-Các kiểm thử dưới đây sử dụng JUnit Jupiter (`org.junit.jupiter.api`) và giả định `Stock` ở cùng package với `StockTest`:
+The tests below use JUnit Jupiter (`org.junit.jupiter.api`) and assume `Stock` is in the same package as `StockTest`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -302,11 +302,11 @@ class StockTest {
 }
 ```
 
-Bộ kiểm thử chú trọng **ngưỡng đúng bằng lượng còn sẵn**, đường đi bình thường, điều kiện đầu vào sai và cam kết **không đổi trạng thái khi từ chối**. Những kiểm thử này hỗ trợ kiểm chứng; chúng chưa chứng minh tất cả chuỗi thao tác hoặc mọi tình huống đồng thời. Với mã sản xuất, có thể bổ sung kiểm thử thuộc tính (*property-based testing*) sinh nhiều chuỗi `reserve/release` hợp lệ và kiểm tra `available + reserved == total` sau mỗi bước.
+The test suite focuses on **the exact boundary equal to available stock**, normal paths, invalid input conditions, and the guarantee of **no state change upon rejection**. These tests support verification; they do not prove all operation sequences or all concurrency scenarios. For production code, property-based testing can be added to generate many valid `reserve/release` sequences and verify `available + reserved == total` after every step.
 
-## 6. Bất biến vòng lặp: suy luận từ từng bước đến kết quả cuối
+## 6. Loop Invariants: Reasoning Step by Step to the Final Result
 
-Bất biến không chỉ áp dụng cho đối tượng có trạng thái. Xét phương thức tính tổng các số nguyên không âm:
+Invariants do not apply only to stateful objects. Consider a method summing non-negative integers:
 
 ```java
 import java.util.Objects;
@@ -327,74 +327,74 @@ public class QuantityMath {
 }
 ```
 
-**Hợp đồng thành công:** `values != null`, mọi phần tử đều không âm; kết quả trả về bằng tổng các phần tử. Nếu phần tử âm, phương thức ném ngoại lệ; nếu `values == null`, nó ném `NullPointerException`. Dùng `long` để tổng của các phần tử `int` không bị tràn ở phạm vi độ dài mảng Java có thể biểu diễn.
+**Success contract:** `values != null`, all elements are non-negative; the returned result equals the sum of the elements. If an element is negative, the method throws an exception; if `values == null`, it throws `NullPointerException`. Using `long` ensures the sum of `int` elements does not overflow across any array length representable in Java.
 
-Ta chọn bất biến tại đầu mỗi vòng lặp:
+We choose a loop invariant at the start of each iteration:
 
 ```text
 0 <= i <= values.length
 sum = values[0] + values[1] + ... + values[i - 1]
 ```
 
-Ba phần của lập luận:
+Three parts of the argument:
 
-1. **Khởi tạo:** khi `i = 0`, chưa có phần tử nào được cộng; `sum = 0` là tổng của đoạn rỗng.
-2. **Duy trì:** nếu bất biến đúng ở đầu lượt `i`, việc cộng `values[i]` rồi tăng `i` làm `sum` bằng tổng của `i + 1` phần tử đầu tiên. Với đầu vào hợp lệ, không có ngoại lệ làm gián đoạn đường thành công.
-3. **Kết thúc:** khi `i == values.length`, bất biến suy ra `sum` bằng tổng toàn bộ mảng, đúng hậu điều kiện.
+1. **Initialization:** when `i = 0`, no elements have been added yet; `sum = 0` is the sum of the empty prefix.
+2. **Maintenance:** if the invariant holds at the start of iteration `i`, adding `values[i]` and incrementing `i` makes `sum` equal to the sum of the first `i + 1` elements. For valid inputs, no exception interrupts the success path.
+3. **Termination:** when `i == values.length`, the invariant implies `sum` equals the sum of the entire array, satisfying the postcondition.
 
-Ngoài ra, đại lượng `values.length - i` là số nguyên không âm và giảm sau mỗi lượt, giúp giải thích vì sao vòng lặp sẽ kết thúc khi đầu vào là một mảng hữu hạn. Đó là bước suy luận bổ sung từ tính đúng đắn từng phần sang tính đúng đắn toàn phần.
+In addition, the quantity `values.length - i` is a non-negative integer that decreases after each iteration, which explains why the loop terminates for a finite array input. That is the additional step moving from partial correctness to total correctness.
 
-## 7. Chuyển hợp đồng thành kiểm thử và review
+## 7. Turning Contracts into Tests and Code Reviews
 
-Để tránh kiểm thử chỉ đi qua “đường vui”, có thể dùng ma trận sau khi nhận một yêu cầu:
+To avoid testing only the “happy path,” you can use the following matrix when receiving a requirement:
 
-| Loại điều kiện | Câu hỏi kiểm thử | Ví dụ |
+| Condition Type | Testing Question | Example |
 | --- | --- | --- |
-| Tiền điều kiện hợp lệ | Có chấp nhận các giá trị biên hợp lệ? | `reserve(available)` phải thành công |
-| Tiền điều kiện không hợp lệ | Có từ chối rõ ràng mà không sửa trạng thái? | `reserve(available + 1)` bị từ chối |
-| Hậu điều kiện | Kết quả và mức thay đổi có đúng chính xác? | Đặt giữ 3 làm `available` giảm 3, `reserved` tăng 3 |
-| Điều kiện khung | Có thuộc tính nào ngoài phạm vi bị đổi? | `total` giữ nguyên |
-| Bất biến | Các quan hệ giữa trường còn đúng qua chuỗi thao tác? | `available + reserved == total` sau nhiều lần giữ/trả |
-| Tình huống lỗi | Lỗi xảy ra ở bước nào; có cập nhật dở dang? | Thao tác không đủ hàng không làm mất hàng |
-| Đồng thời | Nhiều tác nhân có quan sát hoặc cập nhật trạng thái trái quy tắc? | Hai lời gọi giữ hàng cùng lúc không được vượt tổng tồn kho |
+| Valid precondition | Are valid boundary values accepted? | `reserve(available)` must succeed |
+| Invalid precondition | Is it rejected cleanly without mutating state? | `reserve(available + 1)` is rejected |
+| Postcondition | Are the result and exact delta correct? | Reserving 3 decreases `available` by 3 and increases `reserved` by 3 |
+| Frame condition | Were any out-of-scope properties modified? | `total` stays unchanged |
+| Invariant | Do relationships between fields hold across sequences of operations? | `available + reserved == total` after multiple reserve/release calls |
+| Failure cases | At which step can failure occur; is there a partial update? | Insufficient-stock operation does not lose items |
+| Concurrency | Can multiple actors observe or update state against the rules? | Two concurrent reservations must not exceed total stock |
 
-Trong review, hãy yêu cầu người sửa nêu ngắn gọn: **hợp đồng trước khi thay đổi**, **hợp đồng cần duy trì** và **bằng chứng kiểm tra**. Khi bổ sung nghiệp vụ mới, trước tiên cập nhật hợp đồng, rồi điều chỉnh mã và kiểm thử theo cùng định nghĩa.
+In code reviews, ask the author to briefly state: **the contract before the change**, **the contract to preserve**, and **verification evidence**. When adding new business rules, update the contract first, then adjust code and tests to match the same definition.
 
-### Các công cụ và giới hạn
+### Tools and Their Limits
 
-- **`if` + ngoại lệ** hữu ích tại biên API để thực thi tiền điều kiện và mô tả lỗi rõ ràng.
-- **JUnit** kiểm tra các trường hợp được chọn; kiểm thử tham số và kiểm thử thuộc tính giúp tăng phạm vi tình huống.
-- **`assert` của Java** phù hợp để kiểm tra giả định nội bộ trong quá trình phát triển, nhưng thường bị tắt khi không bật cờ `-ea`. Không dùng `assert` làm cơ chế duy nhất để bảo vệ đầu vào hoặc quy tắc nghiệp vụ trong môi trường chạy thật.
-- **Phân tích tĩnh, type system, thiết kế kiểu dữ liệu** có thể giúp loại trừ một phần trạng thái không hợp lệ; chúng không tự thay thế ràng buộc nghiệp vụ hoặc việc kiểm tra hành vi thực tế.
-- **Kiểm thử đồng thời và giao dịch** cần thiết khi bất biến phụ thuộc vào nhiều tác nhân. Hợp đồng cục bộ của một đối tượng không tự bao trùm toàn bộ hệ thống.
+- **`if` + exceptions** are useful at API boundaries to enforce preconditions and describe errors clearly.
+- **JUnit** checks selected cases; parameterized tests and property-based tests broaden scenario coverage.
+- **Java `assert`** is suitable for checking internal assumptions during development, but is typically disabled unless `-ea` is passed. Do not use `assert` as the sole mechanism protecting inputs or business rules in production.
+- **Static analysis, type systems, and data type design** can rule out some invalid states; they do not by themselves replace business constraints or verifying actual runtime behavior.
+- **Concurrency and transaction tests** are necessary when invariants depend on multiple actors. An object's local contract does not automatically cover the entire system.
 
-## 8. Lỗi tư duy thường gặp
+## 8. Common Conceptual Pitfalls
 
-| Ngộ nhận | Hệ quả | Điều chỉnh |
+| Misconception | Consequence | Correction |
 | --- | --- | --- |
-| “Không ném ngoại lệ tức là kết quả đúng.” | Đầu ra có thể sai nhưng vẫn nằm trong kiểu hợp lệ | Định nghĩa hậu điều kiện bằng giá trị và quan hệ chính xác |
-| “Kiểm tra đầu vào xong là đủ.” | Phần cập nhật có thể phá vỡ bất biến | Kiểm tra cả hậu điều kiện và trạng thái sau thao tác |
-| “Bất biến phải đúng ở mọi dòng lệnh.” | Nhầm lẫn trạng thái nội bộ tạm thời với trạng thái quan sát được | Xác định rõ ranh giới mà bất biến phải đúng, bảo đảm tính nguyên tử thích hợp |
-| “Kiểm thử bao phủ 100% chứng minh hợp đồng.” | Có thể bỏ sót giá trị biên, chuỗi thao tác hoặc tương tác đồng thời | Xây dựng kiểm thử từ từng mệnh đề của hợp đồng |
-| “`assert` sẽ luôn bảo vệ đầu vào.” | Trong nhiều cấu hình chạy, assertion không được thực thi | Dùng kiểm tra rõ ràng cho điều kiện cần bảo vệ khi chạy thật |
-| “Dùng `int` luôn an toàn vì đúng kiểu.” | Phép toán trung gian có thể tràn số | Xét miền giá trị, thứ tự phép toán, kiểu rộng hơn hoặc phép toán có kiểm tra |
+| “No exception thrown means the result is right.” | Output can be wrong while still having a valid type | Define postconditions with exact values and relationships |
+| “Validating inputs is enough.” | Update logic can still break invariants | Verify both postconditions and post-operation state |
+| “Invariants must hold on every single line of code.” | Confuses temporary internal states with observable state | Define clear boundaries where invariants must hold; ensure proper atomicity |
+| “100% test coverage proves the contract.” | Can still miss boundary values, operation sequences, or concurrent interactions | Derive tests from every clause of the contract |
+| “`assert` will always guard inputs.” | Assertions are not executed in many runtime configurations | Use explicit checks for conditions that must be enforced in production |
+| “Using `int` is always safe because the type matches.” | Intermediate calculations can overflow | Check value ranges, operation order, wider types, or checked arithmetic |
 
-## 9. Bài tập áp dụng
+## 9. Practice Exercise
 
-Một hệ thống có đối tượng `Wallet` quản lý số dư bằng đơn vị nhỏ nhất của tiền tệ. Nó hỗ trợ `deposit(amount)` và `withdraw(amount)`. Yêu cầu: số dư không âm; không cho rút quá số dư; không được tạo số dư vượt miền giá trị của kiểu dữ liệu.
+A system has a `Wallet` object managing a balance in the smallest currency unit. It supports `deposit(amount)` and `withdraw(amount)`. Requirements: balance is non-negative; cannot withdraw more than the balance; must not produce a balance exceeding the data type's range.
 
-Hãy tự hoàn thành các bước:
+Complete these steps yourself:
 
-1. Viết **tiền điều kiện** cho hai thao tác (lưu ý cả số dương, số dư hiện tại và nguy cơ tràn số khi nạp).
-2. Viết **hậu điều kiện** thành công bằng ký hiệu `old(balance)`; nêu rõ trạng thái khi lời gọi bị từ chối.
-3. Xác định **bất biến** phải đúng sau khi tạo ví và sau mỗi thao tác công khai.
-4. Đề xuất các ca kiểm thử tại biên: `amount = 0`, `amount = balance`, `amount > balance`, số dư gần giới hạn kiểu và chuỗi nạp/rút liên tiếp.
-5. Giải thích điều gì còn thiếu nếu ví được cập nhật đồng thời từ nhiều dịch vụ.
+1. Write the **preconditions** for both operations (mind positive amounts, current balance, and overflow risk on deposit).
+2. Write the success **postconditions** using `old(balance)`; specify the state when a call is rejected.
+3. Identify the **invariants** that must hold after creating a wallet and after every public operation.
+4. Propose boundary test cases: `amount = 0`, `amount = balance`, `amount > balance`, balance near type limits, and consecutive deposit/withdraw sequences.
+5. Explain what is still missing if the wallet is updated concurrently from multiple services.
 
-**Gợi ý đối chiếu:** Với `withdraw(amount)`, nếu trả về thành công thì `amount > 0`, `amount <= old(balance)`, `balance = old(balance) - amount` và `balance >= 0`. Với `deposit(amount)`, cần bảo đảm phép cộng không vượt giá trị lớn nhất trước khi ghi, chẳng hạn kiểm tra `amount <= Long.MAX_VALUE - balance` khi cả hai đều không âm và dùng `long`. Ở hệ thống phân tán, cần cơ chế giao dịch hoặc cập nhật có điều kiện tại nguồn dữ liệu lưu trữ để bảo vệ bất biến qua nhiều tác nhân.
+**Reference hint:** For `withdraw(amount)`, if it returns successfully then `amount > 0`, `amount <= old(balance)`, `balance = old(balance) - amount`, and `balance >= 0`. For `deposit(amount)`, you must ensure addition does not exceed the maximum value before writing—for example checking `amount <= Long.MAX_VALUE - balance` when both are non-negative and using `long`. In a distributed system, a transaction mechanism or conditional update at the data store is needed to protect the invariant across multiple actors.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-**Tiền điều kiện** trả lời “khi nào có thể gọi?”, **hậu điều kiện** trả lời “thành công thì chính xác điều gì đúng?”, còn **bất biến** trả lời “điều gì phải luôn được bảo toàn tại các ranh giới đã xác định?”.
+**Preconditions** answer “when may it be called?”, **postconditions** answer “when it succeeds, what exactly is true?”, and **invariants** answer “what must always be preserved at the defined boundaries?”.
 
-Ba khái niệm tạo thành một cách làm việc thực dụng: diễn đạt quy tắc trước, chọn thiết kế ngăn trạng thái sai, kiểm tra biên và đường thất bại, rồi dùng kiểm thử và lập luận để xác nhận mã thực hiện đúng hợp đồng. Khi các ràng buộc được viết rõ, người bảo trì dễ thay đổi cách triển khai hơn vì biết điều gì được phép đổi và điều gì phải được giữ nguyên.
+Together, the three concepts form a practical workflow: state the rules first, choose a design that prevents invalid states, test boundaries and failure paths, and use tests and reasoning to confirm the code fulfills its contract. When constraints are stated explicitly, maintainers can change implementations more safely because they know what may change and what must be preserved.

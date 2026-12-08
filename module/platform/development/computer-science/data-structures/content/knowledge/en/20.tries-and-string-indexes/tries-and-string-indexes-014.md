@@ -1,49 +1,49 @@
-# Quy ước chuẩn hóa Unicode và so sánh khóa chuỗi khi lập chỉ mục
+# Unicode Normalization and String Key Comparison Conventions for Indexing
 
-Khi dùng chuỗi làm khóa trong trie, hash map, bảng chỉ mục hoặc cơ sở dữ liệu, ta cần định nghĩa rõ khi nào hai chuỗi được xem là **giống nhau** và chuỗi nào đứng trước chuỗi nào. Hai chuỗi có thể hiển thị giống nhau nhưng chứa dãy code point khác nhau; ngược lại, hai chuỗi có thể khác cách viết nhưng ứng dụng muốn xem chúng tương đương khi tìm kiếm.
+When using strings as keys in tries, hash maps, index tables, or databases, we must clearly define when two strings are considered **equal** and which string comes before another. Two strings can look identical yet contain different code point sequences; conversely, two strings can be written differently yet the application wants to treat them as equivalent during search.
 
-**Unicode normalization** chuẩn hóa những cách biểu diễn Unicode tương đương theo các quy tắc xác định. Tuy nhiên, normalization không tự quyết định mọi chính sách so sánh: phân biệt hoa thường, dấu, thứ tự từ điển theo ngôn ngữ, khoảng trắng và ký tự nhìn giống nhau là các quyết định riêng của ứng dụng.
+**Unicode normalization** standardizes equivalent Unicode representations according to deterministic rules. However, normalization alone does not decide every comparison policy: case sensitivity, diacritic sensitivity, language-specific dictionary order, whitespace, and visually similar characters are separate application decisions.
 
-Một chỉ mục chuỗi đáng tin cậy cần áp dụng cùng quy ước ở lúc ghi và lúc truy vấn. Nếu khóa lúc chèn được chuẩn hóa NFC nhưng truy vấn dùng nguyên chuỗi đầu vào, hai dạng Unicode tương đương có thể không tìm thấy nhau. Với hash map, quy tắc equality còn phải nhất quán với hash; với chỉ mục có thứ tự, quy tắc sort cũng phải được xác định và duy trì ổn định.
+A reliable string index must apply the exact same convention at write time and at query time. If keys are NFC-normalized on insertion while queries use raw input strings, two equivalent Unicode forms may fail to match. In a hash map, equality rules must also agree with hashing; in an ordered index, sorting rules must likewise be defined and kept stable.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt byte, code point và grapheme cluster.
-2. Giải thích NFC, NFD, NFKC và NFKD.
-3. Phân biệt normalization, case folding, accent folding và collation.
-4. Chọn quy tắc equality và ordering phù hợp cho khóa chuỗi.
-5. Giữ nhất quán giữa chuẩn hóa, so sánh và hash trong chỉ mục.
-6. Xử lý prefix search, vị trí hiển thị và Unicode trong trie.
-7. Nhận biết rủi ro khi chuẩn hóa định danh và dữ liệu nhạy cảm.
+1. Distinguish bytes, code points, and grapheme clusters.
+2. Explain NFC, NFD, NFKC, and NFKD.
+3. Distinguish normalization, case folding, accent folding, and collation.
+4. Choose appropriate equality and ordering rules for string keys.
+5. Maintain consistency among normalization, comparison, and hashing in an index.
+6. Handle prefix search, display offsets, and Unicode in tries.
+7. Recognize risks when normalizing identifiers and sensitive data.
 
-## 1. Một chuỗi Unicode có thể có nhiều cách biểu diễn
+## 1. A Unicode String Can Have Multiple Representations
 
-Máy tính không lưu trực tiếp hình dạng chữ mà lưu các đơn vị mã. Trong Unicode, một ký tự mà người đọc nhìn thấy có thể được biểu diễn bởi một code point hoặc một chuỗi nhiều code point.
+Computers do not store character glyphs directly; they store code units. In Unicode, a character a reader sees can be represented by a single code point or a sequence of multiple code points.
 
-Ví dụ chữ é có thể có hai cách biểu diễn:
+For example, the letter `é` can have two representations:
 
-- Dạng dựng sẵn: U+00E9, LATIN SMALL LETTER E WITH ACUTE.
-- Dạng phân rã: U+0065 (e) theo sau bởi U+0301 (COMBINING ACUTE ACCENT).
+- Precomposed form: U+00E9, LATIN SMALL LETTER E WITH ACUTE.
+- Decomposed form: U+0065 (e) followed by U+0301 (COMBINING ACUTE ACCENT).
 
-Hai chuỗi có thể trông giống nhau nhưng dãy code point khác nhau:
+Two strings can look identical yet have different code point sequences:
 
 ~~~text
-Dạng A: U+00E9
+Form A: U+00E9
         é
 
-Dạng B: U+0065 U+0301
+Form B: U+0065 U+0301
         e + ◌́
 ~~~
 
-So sánh chuỗi theo code point sẽ coi hai dãy trên khác nhau nếu chưa chuẩn hóa. Điều này có thể gây bất ngờ khi dùng chuỗi làm khóa:
+Comparing strings by code point will treat these two sequences as different if unnormalized. This can cause surprises when using strings as keys:
 
-- Chèn dạng A vào hash map.
-- Truy vấn bằng dạng B.
-- Nếu equality là so sánh code point chính xác, truy vấn không tìm thấy khóa đã chèn.
+- Insert Form A into a hash map.
+- Query using Form B.
+- If equality is exact code point comparison, the query fails to find the inserted key.
 
-Normalization giúp đưa các dạng tương đương về một dạng chuẩn theo quy tắc Unicode.
+Normalization brings equivalent forms into a single canonical form per Unicode rules.
 
-### Ví dụ trong Python
+### Example in Python
 
 ~~~python
 composed = "\u00e9"
@@ -56,84 +56,84 @@ print(len(composed), len(decomposed))
 # 1 2
 ~~~
 
-Kết quả minh họa equality theo code point và độ dài chuỗi trong Python. Hai chuỗi hiển thị gần như giống nhau nhưng số code point khác nhau.
+The output illustrates code-point equality and string length in Python. The two strings display nearly identically yet differ in code point count.
 
-## 2. Byte, code point và grapheme cluster
+## 2. Bytes, Code Points, and Grapheme Clusters
 
-Trước khi chuẩn hóa, cần xác định ứng dụng đang xử lý đơn vị nào.
+Before normalizing, determine which unit the application operates on.
 
-| Đơn vị | Ý nghĩa | Ví dụ |
+| Unit | Meaning | Example |
 | --- | --- | --- |
-| Byte | Đơn vị lưu trữ trong encoding như UTF-8 | Một code point có thể chiếm 1–4 byte |
-| Code point | Một giá trị mã Unicode | U+00E9 hoặc U+0065 |
-| Grapheme cluster | Một đơn vị văn bản mà người dùng thường cảm nhận là một ký tự | e + dấu sắc có thể là một grapheme gồm hai code point |
+| Byte | Storage unit in an encoding such as UTF-8 | One code point can occupy 1–4 bytes |
+| Code point | A Unicode scalar value | U+00E9 or U+0065 |
+| Grapheme cluster | A text unit a user typically perceives as one character | `e` + acute accent can be one grapheme of two code points |
 
-Trong Python 3, phép lặp qua string và hàm len() làm việc theo code point, không theo byte UTF-8 và cũng không nhất thiết theo grapheme cluster.
+In Python 3, iterating over a string and `len()` operate on code points, not UTF-8 bytes and not necessarily grapheme clusters.
 
 ~~~python
 text = "e\u0301"
 print(len(text))
-# 2 code point
+# 2 code points
 print(len(text.encode("utf-8")))
-# 3 byte
+# 3 bytes
 ~~~
 
-Một emoji có thể gồm nhiều code point kết hợp bằng variation selector, skin-tone modifier hoặc zero-width joiner. Vì vậy, độ dài theo code point không nhất thiết bằng số ký tự nhìn thấy.
+An emoji can consist of multiple code points joined via variation selectors, skin-tone modifiers, or zero-width joiners. Hence code point length does not necessarily equal visible character count.
 
-### Vì sao điều này quan trọng với chỉ mục?
+### Why Does This Matter for Indexes?
 
-- Trie theo code point tạo một cạnh cho mỗi code point.
-- Trie theo byte tạo cạnh cho mỗi byte của encoding; prefix phải được xử lý nhất quán theo byte.
-- Nếu giao diện cần di chuyển con trỏ hoặc tô sáng theo ký tự người dùng nhìn thấy, cần ánh xạ code point về grapheme cluster.
+- A code-point trie creates one edge per code point.
+- A byte trie creates an edge per encoding byte; prefixes must be handled consistently by byte.
+- If the UI needs cursor movement or highlighting by user-perceived character, map code points to grapheme clusters.
 
-Unicode normalization không biến mọi grapheme cluster thành một code point. Nó chỉ áp dụng các quy tắc phân rã, sắp thứ tự và kết hợp được Unicode quy định.
+Unicode normalization does not turn every grapheme cluster into a single code point. It only applies decomposition, canonical ordering, and composition rules defined by Unicode.
 
-## 3. Bốn dạng Unicode normalization
+## 3. Four Unicode Normalization Forms
 
-Unicode định nghĩa bốn dạng chuẩn hóa chính:
+Unicode defines four primary normalization forms:
 
-| Dạng | Phân rã | Kết hợp lại | Mục tiêu |
+| Form | Decomposition | Recomposition | Purpose |
 | --- | --- | --- | --- |
-| NFD | Canonical decomposition | Không | Dạng phân rã chuẩn tắc |
-| NFC | Canonical decomposition | Có | Dạng kết hợp chuẩn tắc |
-| NFKD | Compatibility decomposition | Không | Dạng phân rã tương thích |
-| NFKC | Compatibility decomposition | Có | Dạng kết hợp tương thích |
+| NFD | Canonical decomposition | No | Canonical decomposed form |
+| NFC | Canonical decomposition | Yes | Canonical composed form |
+| NFKD | Compatibility decomposition | No | Compatibility decomposed form |
+| NFKC | Compatibility decomposition | Yes | Compatibility composed form |
 
-### Canonical decomposition
+### Canonical Decomposition
 
-Canonical decomposition phân rã một ký tự thành chuỗi code point tương đương về mặt chuẩn tắc. Ví dụ chữ é dựng sẵn có thể phân rã thành e và dấu sắc kết hợp.
+Canonical decomposition decomposes a character into a canonically equivalent code point sequence. For example, precomposed `é` decomposes into `e` and a combining acute accent.
 
-NFD giữ dạng phân rã. NFC phân rã trước, sắp thứ tự các dấu kết hợp theo quy tắc Unicode, rồi kết hợp lại những chuỗi có thể kết hợp.
+NFD keeps the decomposed form. NFC decomposes first, orders combining marks per Unicode rules, and then recomposes sequences that can be composed.
 
-### Compatibility decomposition
+### Compatibility Decomposition
 
-Compatibility decomposition xử lý thêm những ký tự có quan hệ tương thích về hình thức hoặc cách dùng, dù chúng không phải canonical equivalent. Ví dụ:
+Compatibility decomposition also handles characters with compatibility relationships in appearance or usage, even when they are not canonically equivalent. For example:
 
-- Chữ số fullwidth có thể được ánh xạ về chữ số ASCII tương ứng.
-- Một số ligature có thể được phân rã thành nhiều chữ cái.
-- Một số ký tự dạng superscript có thể được ánh xạ về dạng chữ số thông thường.
+- Fullwidth digits can map to their corresponding ASCII digits.
+- Certain ligatures can decompose into multiple letters.
+- Certain superscript characters can map to ordinary digit forms.
 
-NFKD giữ dạng phân rã tương thích; NFKC kết hợp lại khi có thể.
+NFKD keeps the compatibility-decomposed form; NFKC recomposes where possible.
 
-### Nên dùng dạng nào?
+### Which Form Should Be Used?
 
-- **NFC:** lựa chọn phổ biến cho văn bản lưu trữ và so sánh canonical-equivalent.
-- **NFD:** hữu ích khi cần làm việc với dạng phân rã, chẳng hạn xử lý dấu kết hợp theo một pipeline đã định nghĩa.
-- **NFKC/NFKD:** phù hợp với một số loại định danh hoặc tìm kiếm cần gộp các khác biệt tương thích, nhưng có thể làm mất phân biệt có ý nghĩa.
+- **NFC:** popular choice for stored text and canonically equivalent comparison.
+- **NFD:** useful when working with decomposed forms, such as processing combining diacritics in a defined pipeline.
+- **NFKC/NFKD:** fits certain identifiers or searches needing to fold compatibility differences, though it can erase meaningful distinctions.
 
-Không nên mặc định NFKC cho mọi nội dung. Ví dụ, trong văn bản học thuật, ký hiệu superscript có thể mang ý nghĩa; tự động đổi chúng thành chữ số thường có thể làm thay đổi nội dung.
+Do not default to NFKC for all content. For example, in academic text, superscript symbols can carry distinct meaning; automatically turning them into ordinary digits can alter content.
 
-## 4. Chuẩn hóa có tính chất gì?
+## 4. What Properties Does Normalization Have?
 
-Một số tính chất hữu ích:
+Several useful properties:
 
-1. **Idempotent:** chuẩn hóa một chuỗi đã ở dạng chuẩn theo cùng dạng sẽ không làm thay đổi kết quả.
-2. **Canonical equivalence:** các chuỗi tương đương chuẩn tắc sẽ có cùng dạng NFC và cùng dạng NFD.
-3. **Compatibility equivalence:** NFKC/NFKD có thể gộp thêm các dạng tương thích.
-4. **Không phải transliteration:** normalization không chuyển chữ Việt thành không dấu, không chuyển Cyrillic thành Latin và không dịch chữ.
-5. **Không phải collation:** normalization không quyết định thứ tự từ điển theo ngôn ngữ.
+1. **Idempotent:** normalizing an already normalized string with the same form leaves the result unchanged.
+2. **Canonical equivalence:** canonically equivalent strings have identical NFC forms and identical NFD forms.
+3. **Compatibility equivalence:** NFKC/NFKD can collapse additional compatibility forms.
+4. **Not transliteration:** normalization does not turn Vietnamese into accent-free text, does not convert Cyrillic to Latin, and does not translate scripts.
+5. **Not collation:** normalization does not determine language-specific dictionary order.
 
-Ví dụ kiểm tra idempotence:
+Example checking idempotence:
 
 ~~~python
 import unicodedata
@@ -145,11 +145,11 @@ twice = unicodedata.normalize("NFC", once)
 assert once == twice
 ~~~
 
-Một pipeline chuẩn hóa nên được áp dụng nhất quán. Không nên chuẩn hóa khóa khi ghi nhưng bỏ qua khi tìm kiếm, hoặc dùng NFC ở một dịch vụ và NFKC ở dịch vụ khác mà không có chủ đích.
+A normalization pipeline must be applied consistently. Do not normalize keys on write while skipping it on search, or use NFC in one service and NFKC in another unintentionally.
 
-## 5. NFC và NFD: canonical equivalence
+## 5. NFC and NFD: Canonical Equivalence
 
-NFC và NFD đưa các chuỗi canonical-equivalent về dạng chuẩn tắc tương ứng, nhưng không gộp những khác biệt chỉ tương thích:
+NFC and NFD bring canonically equivalent strings to their respective canonical forms without merging purely compatibility differences:
 
 ~~~python
 import unicodedata
@@ -164,19 +164,19 @@ assert unicodedata.normalize("NFD", precomposed) == \
        unicodedata.normalize("NFD", decomposed)
 ~~~
 
-Nếu một chỉ mục cần xem hai dạng này là cùng khóa, có thể chọn NFC hoặc NFD làm dạng lưu chuẩn. NFC thường thuận tiện cho văn bản hiển thị và lưu trữ; NFD hữu ích trong một số quy trình phân tích dấu.
+If an index needs to treat both forms as the same key, pick either NFC or NFD as the canonical storage form. NFC is usually convenient for display text and storage; NFD is useful in certain accent-analysis workflows.
 
-### NFC không có nghĩa mọi chữ có dấu đều thành một code point
+### NFC Does Not Mean Every Accented Letter Becomes One Code Point
 
-Không phải mọi tổ hợp ký tự đều có dạng dựng sẵn. Có những chuỗi vẫn gồm ký tự cơ sở và dấu kết hợp sau khi chuẩn hóa NFC. Vì vậy, không được giả định mỗi ký tự hiển thị tương ứng đúng một code point sau NFC.
+Not every character combination has a precomposed form. Some sequences still consist of a base character plus combining marks after NFC normalization. Never assume every visible character corresponds to exactly one code point after NFC.
 
-### Chuẩn hóa không tự xóa dấu
+### Normalization Does Not Automatically Strip Accents
 
-NFD phân rã dấu kết hợp ra thành code point riêng, nhưng **không xóa dấu**. Nếu ứng dụng muốn tìm không phân biệt dấu, cần một bước accent folding riêng và phải đánh giá tác động ngôn ngữ.
+NFD decomposes combining diacritics into separate code points, yet **does not delete diacritics**. If an application wants accent-insensitive search, a separate accent-folding step is required and its linguistic impact must be evaluated.
 
-## 6. NFKC và NFKD: tương đương tương thích
+## 6. NFKC and NFKD: Compatibility Equivalence
 
-NFKC/NFKD có thể gộp các ký tự mà NFC/NFD giữ tách biệt:
+NFKC/NFKD can collapse characters that NFC/NFD keep separate:
 
 ~~~python
 import unicodedata
@@ -191,32 +191,32 @@ assert unicodedata.normalize("NFKC", fullwidth) == \
        unicodedata.normalize("NFKC", ascii_a)
 ~~~
 
-Một số ký tự ligature, số mũ hoặc dạng trình bày cũng có thể được ánh xạ về chuỗi tương thích.
+Certain ligatures, superscripts, or presentation forms can also map to compatible sequences.
 
-### Khi nào NFKC hữu ích?
+### When Is NFKC Useful?
 
-- Chuẩn hóa một số identifier mà hệ thống muốn gộp fullwidth và dạng ASCII.
-- Tìm kiếm văn bản mà các dạng compatibility được coi tương đương theo yêu cầu sản phẩm.
-- Làm sạch một tập dữ liệu đầu vào có quy ước rõ về các ký tự tương thích.
+- Normalizing certain identifiers where the system wants to fold fullwidth and ASCII forms.
+- Text search where compatibility variants are treated as equivalent per product requirements.
+- Cleaning an input dataset with explicit conventions for compatibility characters.
 
-### Khi nào cần tránh?
+### When Should It Be Avoided?
 
-- Nội dung pháp lý, học thuật hoặc kỹ thuật nơi kiểu chữ/ký hiệu có ý nghĩa.
-- Mật khẩu hoặc dữ liệu xác thực nếu giao thức không quy định normalization.
-- Định danh mà các ký tự tương thích phải được giữ phân biệt.
+- Legal, academic, or technical content where typography/symbols carry meaning.
+- Passwords or authentication credentials unless the protocol specifies normalization.
+- Identifiers where compatibility characters must stay distinct.
 
-NFKC là một lựa chọn chính sách, không phải bước “làm sạch đúng” cho mọi chuỗi.
+NFKC is a policy choice, not a universal "correct cleanup" for every string.
 
-## 7. Case folding: so sánh không phân biệt hoa thường
+## 7. Case Folding: Case-Insensitive Comparison
 
-Normalization không tự chuyển chữ hoa thành chữ thường. Nếu chỉ mục cần so sánh không phân biệt hoa thường, phải chọn một quy tắc case mapping riêng.
+Normalization does not automatically convert uppercase to lowercase. If an index requires case-insensitive comparison, choose a dedicated case mapping rule.
 
-Trong Python:
+In Python:
 
-- lower() chuyển sang dạng chữ thường theo phép ánh xạ lowercase.
-- casefold() dành cho so sánh không phân biệt hoa thường và có thể mở rộng một ký tự thành nhiều ký tự.
+- `lower()` converts to lowercase according to lowercase mapping.
+- `casefold()` is designed for case-insensitive comparison and can expand one character into multiple characters.
 
-Ví dụ:
+Example:
 
 ~~~python
 print("Straße".lower())
@@ -226,11 +226,11 @@ print("Straße".casefold())
 # strasse
 ~~~
 
-Vì vậy, casefold có thể gộp những chuỗi mà lower() chưa gộp.
+Thus `casefold` can fold strings that `lower()` leaves distinct.
 
-### Canonical caseless matching
+### Canonical Caseless Matching
 
-Nếu cần so sánh không phân biệt hoa thường nhưng vẫn tôn trọng canonical equivalence, có thể dùng pipeline canonical caseless matching theo dạng NFD + casefold + NFD:
+To compare case-insensitively while respecting canonical equivalence, use a canonical caseless matching pipeline of NFD + casefold + NFD:
 
 ~~~python
 import unicodedata
@@ -241,25 +241,25 @@ def canonical_caseless_key(text):
     return unicodedata.normalize("NFD", folded)
 ~~~
 
-Đây là khóa so sánh, không nhất thiết là dạng chuỗi nên hiển thị cho người dùng. Hãy giữ chuỗi gốc hoặc chuỗi hiển thị riêng.
+This is a comparison key, not necessarily the string to display to users. Keep the original or display string separate.
 
-### Quy tắc mặc định và quy tắc theo ngôn ngữ
+### Default Rules vs. Language-Specific Rules
 
-Casefold mặc định không phải là quy tắc lowercase riêng cho mọi locale. Chẳng hạn chữ I trong tiếng Thổ Nhĩ Kỳ có các quy ước hoa/thường riêng. Nếu sản phẩm cần hành vi theo ngôn ngữ, phải chọn locale và thư viện xử lý tương ứng thay vì giả định casefold mặc định đáp ứng mọi yêu cầu.
+Default `casefold` is not a locale-specific lowercase rule for every language. For example, the letter `I` in Turkish has dedicated casing conventions. If a product requires language-specific behavior, select the appropriate locale and processing library rather than assuming default `casefold` satisfies all requirements.
 
-### NFKC_Casefold cho identifier
+### NFKC_Casefold for Identifiers
 
-Unicode còn định nghĩa phép biến đổi NFKC_Casefold dành cho một số trường hợp so khớp identifier không phân biệt hoa thường. Nó kết hợp xử lý compatibility, case folding và quy tắc đối với default-ignorable code points. Không nên mặc định rằng gọi NFKC rồi casefold trong mọi thư viện sẽ tái tạo chính xác toàn bộ phép biến đổi chuẩn này. Nếu cần NFKC_Casefold đúng đặc tả, hãy dùng thư viện triển khai Unicode identifier processing phù hợp và cố định phiên bản dữ liệu.
+Unicode also defines the `NFKC_Casefold` transformation for certain case-insensitive identifier matching scenarios. It combines compatibility processing, case folding, and rules for default-ignorable code points. Do not assume calling NFKC followed by `casefold` in every library reproduces this full standard transformation exactly. If standard-compliant `NFKC_Casefold` is required, use a proper Unicode identifier-processing library and pin its data version.
 
-## 8. Accent folding, khoảng trắng và dấu câu là chính sách riêng
+## 8. Accent Folding, Whitespace, and Punctuation Are Separate Policies
 
-Một số tìm kiếm muốn bỏ dấu để người dùng gõ không dấu vẫn tìm thấy văn bản có dấu. Có thể tạo khóa phụ bằng cách:
+Some search features strip diacritics so users typing without accents still find accented text. A secondary key can be built by:
 
-1. Chuẩn hóa NFD.
-2. Loại bỏ các code point thuộc nhóm combining mark theo chính sách đã chọn.
-3. Chuẩn hóa lại nếu cần.
+1. Normalizing to NFD.
+2. Stripping code points in combining-mark categories per chosen policy.
+3. Re-normalizing if needed.
 
-Ví dụ minh họa đơn giản trong Python:
+Simple illustrative Python example:
 
 ~~~python
 import unicodedata
@@ -273,53 +273,53 @@ def remove_combining_marks(text):
     return unicodedata.normalize("NFC", without_marks)
 ~~~
 
-Đây chỉ là ví dụ accent folding tổng quát, không phải quy tắc chuyển tiếng Việt không dấu hoàn hảo cho mọi ngôn ngữ. Một số dấu có vai trò phân biệt từ hoặc ý nghĩa; bỏ chúng có thể tạo va chạm khóa.
+This is only a generic accent-folding example, not a complete Vietnamese accent-stripping rule for every language. Some diacritics distinguish words or meanings; stripping them can introduce key collisions.
 
-Riêng chữ đ trong tiếng Việt không được tạo từ d cộng combining mark theo cách mà hàm trên xử lý, nên nó vẫn khác d sau bước này. Nếu sản phẩm muốn chuyển đ thành d, đó là quy tắc transliteration bổ sung và phải được định nghĩa riêng.
+Specifically, the Vietnamese letter `đ` is not formed from `d` plus a combining mark as handled by the function above, so it remains distinct from `d` after this step. If the product wants `đ` mapped to `d`, that is an extra transliteration rule that must be defined explicitly.
 
-Các chính sách sau cũng cần được định nghĩa riêng:
+The following policies must also be defined separately:
 
-- Có trim khoảng trắng đầu/cuối hay không?
-- Có gộp nhiều khoảng trắng liên tiếp hay không?
-- Có bỏ dấu câu hay không?
-- Có coi dấu gạch nối và dấu gạch dưới tương đương không?
-- Có chuyển chữ số fullwidth sang ASCII không?
+- Whether to trim leading/trailing whitespace?
+- Whether to collapse consecutive whitespace?
+- Whether to strip punctuation?
+- Whether hyphens and underscores are considered equivalent?
+- Whether to convert fullwidth digits to ASCII?
 
-Unicode normalization không tự động trim, gộp khoảng trắng, bỏ dấu câu hoặc transliterate. Không nên âm thầm thêm những bước này vào hàm chuẩn hóa chung.
+Unicode normalization does not automatically trim, collapse whitespace, strip punctuation, or transliterate. Never silently embed these steps into a generic normalization function.
 
-## 9. Equality, ordering và hashing là ba quyết định khác nhau
+## 9. Equality, Ordering, and Hashing Are Three Separate Decisions
 
-Khi lập chỉ mục, cần phân biệt:
+When indexing, distinguish:
 
-### Equality — hai khóa có giống nhau không?
+### Equality — Are Two Keys Equal?
 
-Ví dụ chính sách:
+Policy examples:
 
-- Exact code point equality: so sánh đúng dãy code point.
-- Canonical equality: chuẩn hóa NFC hoặc NFD rồi so sánh.
-- Canonical caseless equality: canonical normalization kết hợp case folding.
-- Compatibility equality: dùng NFKC/NFKD nếu muốn gộp các dạng tương thích.
+- Exact code point equality: compare exact code point sequences.
+- Canonical equality: normalize to NFC or NFD then compare.
+- Canonical caseless equality: canonical normalization combined with case folding.
+- Compatibility equality: use NFKC/NFKD if folding compatibility forms.
 
-### Ordering — khóa nào đứng trước?
+### Ordering — Which Key Comes First?
 
-Các lựa chọn phổ biến:
+Common options:
 
-- Thứ tự code point Unicode.
-- Thứ tự byte theo một encoding xác định.
-- Locale-aware collation theo quy tắc ngôn ngữ.
-- Thứ tự tùy chỉnh của ứng dụng, ví dụ chữ số trước chữ cái.
+- Unicode code point order.
+- Byte order under a specific encoding.
+- Locale-aware collation per linguistic rules.
+- Application-custom order, e.g., digits before letters.
 
-### Hashing — khóa được phân bố vào bucket ra sao?
+### Hashing — How Are Keys Distributed into Buckets?
 
-Hash map cần invariant:
+A hash map requires the invariant:
 
 \[
 a = b \implies hash(a)=hash(b).
 \]
 
-Nếu equality dùng NFC nhưng hash tính trên chuỗi gốc, hai khóa được xem là bằng nhau có thể rơi vào bucket khác nhau. Cách an toàn là tạo canonical key trước rồi dùng chính key đó cho cả equality và hashing.
+If equality uses NFC while hashing runs on the raw string, two keys deemed equal may land in different buckets. The safe approach is to compute the canonical key first and use that exact key for both equality and hashing.
 
-### Một pipeline chỉ mục nhất quán
+### A Consistent Indexing Pipeline
 
 ~~~text
 Input text
@@ -337,44 +337,44 @@ Hash + equality     Sort/collation key
 Hash index          Ordered index
 ~~~
 
-Không nên dùng một khóa equality cho mục tiêu sorting nếu thứ tự cần phụ thuộc locale. Có thể cần hai khóa riêng: canonical equality key và collation sort key.
+Do not reuse an equality key for sorting if ordering needs to be locale-dependent. Two separate keys may be needed: a canonical equality key and a collation sort key.
 
-## 10. Code point order và locale-aware collation
+## 10. Code Point Order vs. Locale-Aware Collation
 
-So sánh từ điển theo code point thường là so sánh từ trái sang phải theo giá trị Unicode của code point đầu tiên khác nhau. Đây là quy tắc xác định và dễ tái lập, nhưng không nhất thiết giống thứ tự mà người dùng mong đợi trong một ngôn ngữ.
+Lexicographical comparison by code point compares from left to right by the Unicode scalar value of the first differing code point. This rule is deterministic and reproducible, yet not necessarily the order users expect in a given language.
 
-Ví dụ, thứ tự tiếng Việt có quy tắc chữ cái, dấu và thanh riêng; so sánh trực tiếp theo code point không tự áp dụng quy tắc từ điển tiếng Việt.
+For example, Vietnamese ordering has specific rules for letters, diacritics, and tones; direct code point comparison does not automatically apply Vietnamese dictionary rules.
 
-### Locale-aware collation
+### Locale-Aware Collation
 
-Collation là quy tắc sắp xếp chuỗi theo ngôn ngữ hoặc yêu cầu sản phẩm. Một collation có thể xét:
+Collation is the rule set for sorting strings according to a language or product requirement. A collation can consider:
 
-- Chữ cái cơ sở.
-- Dấu phụ.
-- Hoa/thường.
-- Dấu câu và khoảng trắng.
-- Các mức ưu tiên khi hai chuỗi gần tương đương.
+- Base letters.
+- Diacritics.
+- Case.
+- Punctuation and whitespace.
+- Priority levels when two strings are near-equivalent.
 
-Thư viện ICU và dữ liệu CLDR thường được dùng để cung cấp collation theo locale. Khi dùng collation key, nên lưu hoặc tạo key theo cấu hình locale cụ thể và phiên bản dữ liệu đã chọn.
+The ICU library and CLDR data are commonly used to provide locale-based collation. When storing or generating collation keys, bind them to the specific locale configuration and chosen data version.
 
-### Python và sắp xếp
+### Python and Sorting
 
 ~~~python
 words = ["đào", "an", "áo", "bao"]
 
-# Sắp xếp theo thứ tự code point của Python str.
+# Sorted by Python str code point order.
 print(sorted(words))
 ~~~
 
-Kết quả trên là code point order, không phải cam kết thứ tự từ điển tiếng Việt. Nếu ứng dụng cần locale collation, dùng thư viện hỗ trợ collation phù hợp, ví dụ ICU thông qua binding của runtime.
+The output above is code point order, not a Vietnamese dictionary order guarantee. If an application requires locale collation, use an appropriate collation library, such as ICU via runtime bindings.
 
-Không nên coi dict giữ thứ tự chèn là ordered index theo alphabet. Thứ tự chèn và thứ tự collation là hai khái niệm khác nhau.
+Do not treat `dict` insertion-order preservation as an alphabetical ordered index. Insertion order and collation order are two distinct concepts.
 
-## 11. Prefix search sau chuẩn hóa
+## 11. Prefix Search After Normalization
 
-Với trie, tìm tiền tố là đi theo từng đơn vị trong chuỗi query. Nếu khóa được chuẩn hóa lúc chèn, query cũng phải đi qua cùng pipeline trước khi tìm.
+In a trie, prefix search walks unit by unit along the query string. If keys are normalized on insert, queries must go through the exact same pipeline before searching.
 
-Ví dụ:
+Example:
 
 ~~~python
 import unicodedata
@@ -388,38 +388,38 @@ query = index_key("\u00e9")
 assert stored.startswith(query)
 ~~~
 
-Ở đây cả từ và tiền tố được chuẩn hóa NFC trước khi kiểm tra.
+Here both the word and the prefix are NFC-normalized before checking.
 
-### Prefix có thể phụ thuộc dạng chuẩn hóa
+### Prefixes Can Depend on Normalization Form
 
-Một prefix theo code point có thể khác nhau giữa NFC và NFD. Ví dụ:
+A code-point prefix can differ between NFC and NFD. For example:
 
-- NFC của é là một code point dựng sẵn.
-- NFD của é bắt đầu bằng e rồi tới combining acute accent.
+- NFC of `é` is a single precomposed code point.
+- NFD of `é` starts with `e` followed by a combining acute accent.
 
-Vì vậy, prefix e có thể là prefix theo code point của dạng NFD nhưng không phải prefix code point của dạng NFC. Ứng dụng cần quyết định prefix được hiểu theo:
+Thus prefix `e` can be a code-point prefix of the NFD form yet not a code-point prefix of the NFC form. Applications must decide whether prefixes operate on:
 
-- Code point sau normalization.
-- Grapheme cluster.
-- Quy tắc tìm kiếm bỏ dấu hoặc không phân biệt dấu.
-- Ranh giới từ/ngôn ngữ.
+- Code points after normalization.
+- Grapheme clusters.
+- Accent-stripped or accent-insensitive search rules.
+- Word/linguistic boundaries.
 
-Không có một quy tắc prefix duy nhất đúng cho mọi sản phẩm.
+No single prefix rule fits every product.
 
-### Chuẩn hóa query riêng có đủ không?
+### Is Normalizing Queries Alone Enough?
 
-Hãy chuẩn hóa toàn bộ chuỗi lưu trữ và toàn bộ query bằng cùng một pipeline. Với các thao tác nối chuỗi hoặc cắt chuỗi tại ranh giới, normalization của hai mảnh riêng lẻ không nhất thiết ghép lại thành dạng chuẩn của chuỗi nối. Nếu tạo chuỗi mới bằng phép nối, hãy chuẩn hóa lại kết quả theo chính sách của chỉ mục.
+Normalize both all stored strings and all queries using the same pipeline. For string concatenation or slicing at boundaries, normalizing two pieces separately does not necessarily concatenate into the normalized form of the combined string. If constructing a new string via concatenation, re-normalize the result per the index's policy.
 
-## 12. Chỉ mục nên giữ khóa chuẩn và văn bản gốc
+## 12. Indexes Should Keep Canonical Keys and Original Text Separate
 
-Một thiết kế hữu ích là tách:
+A useful design separates:
 
-- **Canonical key:** dùng equality, hashing và tra cứu.
-- **Original/display text:** chuỗi cần hiển thị lại đúng như người dùng nhập hoặc theo dạng chuẩn hiển thị đã chọn.
-- **Sort key:** khóa collation nếu cần sắp xếp theo locale.
-- **Metadata:** locale, normalization form, case policy và phiên bản dữ liệu Unicode/collation.
+- **Canonical key:** used for equality, hashing, and lookup.
+- **Original/display text:** string displayed back exactly as entered or in a chosen display form.
+- **Sort key:** collation key if locale-based sorting is needed.
+- **Metadata:** locale, normalization form, case policy, and Unicode/collation data version.
 
-Ví dụ một hash index có thể ánh xạ canonical key tới nhiều bản ghi:
+For example, a hash index can map a canonical key to multiple records:
 
 ~~~python
 import unicodedata
@@ -449,20 +449,20 @@ index.add("Cafe\u0301", 102)
 assert len(index.find("Caf\u00e9")) == 2
 ~~~
 
-Trong ví dụ, hai cách viết canonical-equivalent cùng rơi vào một canonical key; chỉ mục vẫn giữ lại cả hai display text và giá trị tương ứng.
+In the example, two canonically equivalent spellings land under the same canonical key; the index still retains both display texts and their respective values.
 
-Nếu sản phẩm yêu cầu khóa duy nhất, thay vì lưu danh sách, cần quyết định khi hai chuỗi chuẩn hóa thành cùng key thì từ chối bản ghi sau, cập nhật bản ghi trước hay áp dụng quy tắc hợp nhất.
+If the product requires unique keys instead of storing a list, decide what happens when two strings normalize to the same key: reject the later record, update the existing record, or apply a merge rule.
 
-### Thay đổi chính sách chuẩn hóa
+### Changing Normalization Policy
 
-Nếu nâng phiên bản Unicode, đổi normalization form, đổi case policy hoặc collation locale, khóa đã lưu có thể thay đổi. Với chỉ mục lâu dài:
+When upgrading Unicode versions, changing normalization forms, changing case policies, or changing collation locales, stored keys may change. For long-lived indexes:
 
-1. Ghi rõ phiên bản và cấu hình pipeline.
-2. Giữ dữ liệu gốc để có thể tái tạo khóa.
-3. Rebuild hoặc migrate chỉ mục khi đổi chính sách; Unicode normalization có các cam kết ổn định cho ký tự đã được gán, nhưng thay đổi phiên bản collation hoặc dữ liệu cho ký tự mới vẫn có thể làm sort key và kết quả sắp xếp thay đổi.
-4. Không trộn khóa được tạo từ hai pipeline khác nhau trong cùng một namespace mà không gắn version.
+1. Record the pipeline version and configuration explicitly.
+2. Retain original data so keys can be regenerated.
+3. Rebuild or migrate the index when changing policies; Unicode normalization carries stability guarantees for assigned characters, yet collation version updates or newly assigned characters can still alter sort keys and sorting output.
+4. Never mix keys produced by two different pipelines in the same namespace without versioning.
 
-Python cho biết phiên bản cơ sở dữ liệu Unicode mà module unicodedata đang dùng:
+Python exposes the Unicode database version used by `unicodedata`:
 
 ~~~python
 import unicodedata
@@ -470,117 +470,117 @@ import unicodedata
 print(unicodedata.unidata_version)
 ~~~
 
-Nếu nhiều dịch vụ cùng tạo canonical key, hãy bảo đảm chúng dùng các phiên bản và quy tắc tương thích, hoặc lưu phiên bản pipeline cùng dữ liệu để có thể migrate có kiểm soát.
+If multiple services generate canonical keys, ensure they use compatible versions and rules, or store the pipeline version alongside data for controlled migrations.
 
-## 13. Unicode và an toàn của định danh
+## 13. Unicode and Identifier Safety
 
-Hai ký tự nhìn giống nhau không nhất thiết là canonical-equivalent hoặc compatibility-equivalent. Ví dụ chữ a Latin và chữ а Cyrillic có hình dạng gần giống nhưng code point khác nhau. NFC/NFD/NFKC không tự biến mọi homoglyph thành một ký tự chung.
+Two visually similar characters are not necessarily canonically equivalent or compatibility-equivalent. For example, Latin `a` and Cyrillic `а` look nearly identical yet have different code points. NFC/NFD/NFKC do not automatically collapse homoglyphs into one shared character.
 
-Với username, hostname, tên tài khoản hoặc khóa dùng trong bảo mật, cần cân nhắc:
+For usernames, hostnames, account names, or security-sensitive keys, consider:
 
-- Hạn chế hoặc kiểm soát script được phép trong một định danh.
-- Phát hiện chuỗi trộn nhiều script bất thường nếu phù hợp.
-- Xử lý ký tự điều khiển hướng văn bản (bidirectional controls).
-- Xem xét ký tự vô hình, zero-width và variation selector theo chính sách sản phẩm.
-- Dùng quy tắc IDNA phù hợp cho tên miền thay vì tự viết phép chuyển Unicode sang ASCII.
+- Restricting or controlling allowed scripts in an identifier.
+- Detecting suspicious mixed-script strings where appropriate.
+- Handling bidirectional control characters.
+- Accounting for invisible characters, zero-width characters, and variation selectors per product policy.
+- Using proper IDNA rules for domain names rather than writing custom Unicode-to-ASCII conversions.
 
-NFKC có thể giảm một số khác biệt tương thích, nhưng không phải bộ phát hiện ký tự giả mạo. Không nên xóa hoặc thay ký tự chỉ vì chúng nhìn lạ mà không có chính sách rõ ràng.
+NFKC can reduce some compatibility differences, yet it is not a spoofing detector. Do not strip or replace characters merely because they look unusual without an explicit policy.
 
-### Mật khẩu và dữ liệu xác thực
+### Passwords and Authentication Data
 
-Không tự ý normalize, casefold hoặc trim mật khẩu nếu giao thức xác thực không quy định. Mọi bước biến đổi phải được thống nhất giữa lúc đăng ký, lưu trữ và xác thực; nếu thay đổi sau này có thể làm người dùng không đăng nhập được. Đây là chính sách của hệ thống xác thực, không phải quy tắc chung cho mọi khóa chuỗi.
+Do not arbitrarily normalize, casefold, or trim passwords unless specified by the authentication protocol. Any transformation must agree across registration, storage, and verification; changing it later can lock users out. This is an authentication-system policy, not a blanket rule for all string keys.
 
-## 14. Lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 | --- | --- | --- |
-| So sánh chuỗi gốc và giả định hình thức giống là cùng khóa | Không tìm thấy dạng composed/decomposed | Chuẩn hóa nhất quán trước equality |
-| Chỉ normalize lúc insert | Query ở dạng khác không tìm thấy khóa | Dùng cùng pipeline lúc ghi và đọc |
-| Dùng NFKC cho mọi văn bản | Gộp các khác biệt tương thích có ý nghĩa | Chọn normalization theo ngữ nghĩa dữ liệu |
-| Nhầm NFD với bỏ dấu | Tìm kiếm sai hoặc mất phân biệt | NFD chỉ phân rã; accent folding là bước riêng |
-| Dùng lower() thay casefold() mà không kiểm tra | Một số cặp không được gộp như mong muốn | Xác định yêu cầu caseless matching và kiểm thử |
-| Dùng casefold mặc định cho mọi locale | Xử lý sai quy tắc chữ hoa/thường theo ngôn ngữ | Chọn locale-aware case mapping khi cần |
-| Hash chuỗi gốc nhưng equality dùng canonical key | Vi phạm invariant equality/hash | Hash trên cùng canonical key |
-| Dùng code point order như thứ tự từ điển ngôn ngữ | Kết quả sắp xếp không như người dùng mong đợi | Dùng collation đúng locale |
-| Dùng độ dài code point như số ký tự nhìn thấy | Cắt hoặc tô sáng sai grapheme | Dùng grapheme segmentation và offset mapping |
-| Chuẩn hóa từng mảnh rồi nối mà không chuẩn hóa lại | Chuỗi nối có thể không ở dạng chuẩn | Normalize chuỗi kết quả sau phép nối |
-| Dùng NFKC để chống mọi homoglyph | Vẫn còn ký tự giả mạo nhìn giống nhau | Áp dụng chính sách identifier/security riêng |
-| Đổi phiên bản Unicode mà không rebuild index | Khóa cũ và mới không nhất quán | Version hóa pipeline và migrate chỉ mục |
+| Comparing raw strings and assuming visual similarity means identical keys | Fails to match composed/decomposed forms | Normalize consistently before equality |
+| Normalizing only on insert | Queries in another form miss stored keys | Use the exact same pipeline for writes and reads |
+| Applying NFKC to all text | Folds meaningful compatibility distinctions | Choose normalization based on data semantics |
+| Confusing NFD with stripping accents | Wrong search matches or lost distinctions | NFD only decomposes; accent folding is a separate step |
+| Using `lower()` instead of `casefold()` without checking | Some pairs fail to fold as expected | Define caseless matching requirements and test |
+| Using default `casefold` for every locale | Mishandles language-specific casing rules | Pick locale-aware case mapping when needed |
+| Hashing raw string while equality uses canonical key | Violates equality/hash invariant | Hash on the exact same canonical key |
+| Treating code point order as natural-language dictionary order | Sort results do not match user expectations | Use proper locale collation |
+| Using code point length as visible character count | Splits or mis-highlights graphemes | Use grapheme segmentation and offset mapping |
+| Normalizing pieces then concatenating without re-normalizing | Combined string may no longer be normalized | Normalize the resulting string after concatenation |
+| Relying on NFKC to block all homoglyphs | Visually identical spoof characters remain | Apply dedicated identifier/security policies |
+| Changing Unicode versions without rebuilding index | Old and new keys become inconsistent | Version the pipeline and migrate indexes |
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-### Bài 1 — Canonical equivalent
+### Exercise 1 — Canonical Equivalence
 
-Hai chuỗi é dựng sẵn và e cộng combining acute có bằng nhau khi so sánh code point nguyên bản không?
+Are precomposed `é` and `e` plus combining acute equal under raw code point comparison?
 
-**Đáp án:** Không. Dãy code point khác nhau. Sau khi chuẩn hóa cùng dạng NFC hoặc NFD, chúng có cùng kết quả.
+**Answer:** No. Their code point sequences differ. After normalizing both to NFC or NFD, they compare equal.
 
-### Bài 2 — Phân biệt NFC và NFD
+### Exercise 2 — Distinguishing NFC and NFD
 
-NFC và NFD khác nhau ở bước nào?
+At which step do NFC and NFD differ?
 
-**Đáp án:** Cả hai dùng canonical decomposition và sắp thứ tự dấu; NFD giữ dạng phân rã, còn NFC kết hợp lại những chuỗi có thể kết hợp.
+**Answer:** Both perform canonical decomposition and canonical mark ordering; NFD keeps the decomposed form, while NFC recomposes sequences that can be composed.
 
-### Bài 3 — Compatibility normalization
+### Exercise 3 — Compatibility Normalization
 
-Vì sao NFKC có thể biến chữ fullwidth A thành A ASCII trong khi NFC không làm vậy?
+Why can NFKC turn fullwidth `A` into ASCII `A` while NFC does not?
 
-**Đáp án:** Fullwidth A có quan hệ compatibility với A ASCII, không phải canonical equivalence. NFKC xử lý compatibility decomposition; NFC chỉ xử lý canonical equivalence.
+**Answer:** Fullwidth `A` has a compatibility relationship with ASCII `A`, not canonical equivalence. NFKC performs compatibility decomposition; NFC performs only canonical equivalence.
 
-### Bài 4 — NFD có xóa dấu không?
+### Exercise 4 — Does NFD Remove Accents?
 
-Sau khi chuẩn hóa NFD, dấu sắc trong chữ é có biến mất không?
+After NFD normalization, does the acute accent on `é` disappear?
 
-**Đáp án:** Không. Nó trở thành combining acute accent riêng. Muốn bỏ dấu cần bước accent folding riêng.
+**Answer:** No. It becomes a separate combining acute accent code point. Stripping accents requires a separate accent-folding step.
 
-### Bài 5 — Case folding
+### Exercise 5 — Case Folding
 
-Vì sao casefold có thể phù hợp hơn lower cho caseless matching?
+Why can `casefold` be more suitable than `lower` for caseless matching?
 
-**Đáp án:** Casefold được thiết kế cho so sánh không phân biệt hoa thường và có thể mở rộng một ký tự thành nhiều ký tự, ví dụ ß thành ss.
+**Answer:** `casefold` is designed for case-insensitive comparison and can expand one character into multiple characters, such as `ß` into `ss`.
 
-### Bài 6 — Hash invariant
+### Exercise 6 — Hash Invariant
 
-Nếu equality coi hai chuỗi NFC-equivalent là bằng nhau, hash function phải thỏa điều kiện gì?
+If equality treats two NFC-equivalent strings as equal, what condition must the hash function satisfy?
 
-**Đáp án:** Hai chuỗi được coi bằng nhau phải có cùng hash. Hãy normalize trước rồi dùng canonical key cho cả equality và hashing.
+**Answer:** Two strings treated as equal must have the same hash. Normalize first and use the canonical key for both equality and hashing.
 
-### Bài 7 — Prefix
+### Exercise 7 — Prefix
 
-Một trie lưu từ đã chuẩn hóa NFC. Query prefix có nên được chuẩn hóa bằng NFD trước khi tìm không?
+A trie stores words normalized to NFC. Should prefix queries be normalized to NFD before searching?
 
-**Đáp án:** Không nếu index dùng NFC. Query phải đi qua cùng pipeline NFC để so sánh trên cùng biểu diễn.
+**Answer:** No if the index uses NFC. Queries must go through the same NFC pipeline to compare over the same representation.
 
-### Bài 8 — Code point và grapheme
+### Exercise 8 — Code Points and Graphemes
 
-Vì sao len() trong Python có thể trả 2 cho một chữ hiển thị gồm chữ e và dấu sắc?
+Why can `len()` in Python return 2 for a single visible character consisting of `e` and an acute accent?
 
-**Đáp án:** Python đếm code point; chuỗi đó có một code point e và một combining mark. Người dùng thường nhìn chúng như một grapheme cluster.
+**Answer:** Python counts code points; that string has one `e` code point and one combining mark. Users normally perceive them as one grapheme cluster.
 
-### Bài 9 — Ordering
+### Exercise 9 — Ordering
 
-Python sorted() trên chuỗi có tự áp dụng thứ tự từ điển tiếng Việt không?
+Does Python's `sorted()` on strings automatically apply Vietnamese dictionary order?
 
-**Đáp án:** Không. Nó dùng thứ tự so sánh chuỗi theo code point. Muốn locale-aware collation cần thư viện và quy tắc locale thích hợp.
+**Answer:** No. It compares strings by code point order. Locale-aware collation requires an appropriate library and locale rules.
 
-### Bài 10 — Accent folding
+### Exercise 10 — Accent Folding
 
-Có nên bỏ toàn bộ combining marks trong mọi hệ thống tìm kiếm không?
+Should all combining marks be stripped in every search system?
 
-**Đáp án:** Không. Việc bỏ dấu có thể gộp những từ khác nghĩa hoặc khác chính tả. Chỉ làm khi yêu cầu sản phẩm cho phép và phải kiểm thử theo ngôn ngữ.
+**Answer:** No. Stripping accents can collapse words with different meanings or spellings. Do so only when product requirements allow it and test per language.
 
-### Bài 11 — Lưu khóa và hiển thị
+### Exercise 11 — Storing Keys and Display Text
 
-Vì sao chỉ mục nên giữ cả canonical key và display text?
+Why should an index retain both canonical keys and display text?
 
-**Đáp án:** Canonical key giúp equality/hash nhất quán; display text giữ cách viết cần hiển thị. Chuẩn hóa có thể đổi số lượng hoặc thứ tự code point nên không phải lúc nào cũng dùng được làm văn bản hiển thị gốc.
+**Answer:** Canonical keys keep equality/hashing consistent; display text preserves the intended spelling. Normalization can change code point counts or order, so it is not always usable as the original display text.
 
-### Bài 12 — Thay đổi phiên bản
+### Exercise 12 — Version Changes
 
-Khi đổi normalization/collation policy, vì sao có thể cần rebuild chỉ mục?
+When changing normalization/collation policies, why might an index need rebuilding?
 
-**Đáp án:** Khóa chuẩn hoặc sort key có thể thay đổi theo policy/phiên bản. Cần tạo lại khóa từ dữ liệu gốc để tránh trộn các quy tắc cũ và mới.
+**Answer:** Canonical keys or sort keys can change across policies/versions. Keys must be regenerated from original data to avoid mixing old and new rules.
 
 ---
 
-**Ghi nhớ:** Trước khi lập chỉ mục chuỗi, hãy xác định equality, ordering và hashing riêng biệt. NFC/NFD xử lý canonical equivalence; NFKC/NFKD còn gộp compatibility distinctions; casefold, accent folding và locale collation là các chính sách bổ sung. Dùng cùng pipeline khi ghi và truy vấn, hash trên chính canonical key, giữ display text riêng và version hóa quy tắc. Với trie, prefix phải được chuẩn hóa theo cùng quy ước; với giao diện Unicode, phân biệt code point với grapheme cluster và giữ ánh xạ vị trí nếu cần tô sáng văn bản gốc.
+**Key Takeaways:** Before indexing strings, define equality, ordering, and hashing separately. NFC/NFD handle canonical equivalence; NFKC/NFKD also fold compatibility distinctions; casefold, accent folding, and locale collation are additional policies. Apply the same pipeline at write and query time, hash on the canonical key itself, keep display text separate, and version your rules. For tries, prefixes must be normalized under the same convention; for Unicode UIs, distinguish code points from grapheme clusters and maintain position mappings when highlighting original text.

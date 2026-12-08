@@ -1,8 +1,8 @@
-# Phân biệt ServerChannel với Channel của kết nối được chấp nhận
+# Distinguishing ServerChannel from Accepted Connection Channel
 
-## 1. Một cổng TCP, nhiều kết nối: có bao nhiêu Channel?
+## 1. One TCP Port, Multiple Connections: How Many Channels Are There?
 
-Giả sử ứng dụng Netty mở TCP server tại **127.0.0.1:9000**. Ba client kết nối thành công từ ba cổng nguồn khác nhau. Server có **một Channel lắng nghe** cùng **ba Channel kết nối đã được chấp nhận**:
+Suppose a Netty application opens a TCP server at **127.0.0.1:9000**. Three clients connect successfully from three different source ports. The server has **one listening Channel** along with **three accepted connection Channels**:
 
 ~~~text
 Client A :50101 --------------------+
@@ -11,122 +11,122 @@ Client B :50102 --------------------+----> TCP server :9000
                                     |          |
 Client C :50103 --------------------+          |
                                                v
-                                [ServerChannel: socket lắng nghe]
+                                [ServerChannel: listening socket]
                                      /       |       \
                                     v        v        v
                               [Child A] [Child B] [Child C]
                                 socket    socket    socket
-                              dữ liệu A dữ liệu B dữ liệu C
+                                data A    data B    data C
 ~~~
 
-**ServerChannel** đại diện cho **đầu mối tiếp nhận kết nối**. Sau khi một TCP connection được **accept**, Netty tạo một **Channel riêng của kết nối được chấp nhận** (thường gọi là *accepted Channel* hoặc *child Channel*) để đọc/ghi dữ liệu với client đó.
+**ServerChannel** represents the **connection-acceptance endpoint**. After a TCP connection is **accepted**, Netty creates a **dedicated Channel for the accepted connection** (often called an *accepted Channel* or *child Channel*) to read/write data with that client.
 
-Đây là hai vai trò khác nhau, dù chúng đều triển khai interface **io.netty.channel.Channel**:
+These are two distinct roles, even though both implement the **io.netty.channel.Channel** interface:
 
-- ServerChannel nhận **sự kiện chấp nhận kết nối mới** (*accept*), gắn với **địa chỉ/cổng lắng nghe**.
-- Child Channel nhận **các byte TCP của một kết nối cụ thể**, có địa chỉ local và remote, pipeline và vòng đời riêng.
+- ServerChannel receives **new connection acceptance events** (*accept*), bound to the **listening address/port**.
+- A child Channel receives the **TCP bytes of a specific connection**, with its own local and remote addresses, pipeline, and lifecycle.
 
-Vì vậy, “server chỉ có một port 9000” **không có nghĩa server chỉ có một Channel**. Mỗi TCP client được accept sẽ có socket/Channel riêng mặc dù nhiều child Channel cùng sử dụng **local port 9000**.
+Therefore, "the server only has one port 9000" **does not mean the server only has one Channel**. Each accepted TCP client has its own socket/Channel even though multiple child Channels share **local port 9000**.
 
-Bài học thuộc chương **Channel và vòng đời** trong module **RUNTIME_NETWORK_ENGINE_NETTY**. Mục tiêu của module là xây dựng client/server bất đồng bộ, nắm **EventLoop, Channel, ChannelPipeline, codec, TCP/UDP**, và vận hành đúng **ByteBuf, reference counting, backpressure, TLS, EmbeddedChannel** mà không chặn EventLoop.
+This lesson belongs to the **Channel and Lifecycle** chapter in the **RUNTIME_NETWORK_ENGINE_NETTY** module. The goal of the module is to build asynchronous clients/servers, master **EventLoop, Channel, ChannelPipeline, codecs, TCP/UDP**, and properly handle **ByteBuf, reference counting, backpressure, TLS, and EmbeddedChannel** without blocking the EventLoop.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Chỉ ra chính xác **ServerChannel, accepted child Channel và Channel phía client** trong một phiên TCP.
-2. Giải thích quy trình **bind → accept → đăng ký child vào worker EventLoop → nhận dữ liệu → close**.
-3. Phân biệt **handler / childHandler**, **option / childOption** và **parent pipeline / child pipeline** của **ServerBootstrap**.
-4. Diễn giải các sự kiện **channelRegistered, channelActive, channelRead, channelInactive, channelUnregistered** cho từng loại Channel.
-5. Viết TCP server Netty có log vòng đời, kiểm thử được logic child pipeline và xác minh accept bằng một integration test.
-6. Xử lý đóng kết nối, timeout, TLS, backpressure và quyền sở hữu ByteBuf đúng theo Channel tương ứng.
+1. Accurately identify **ServerChannel, accepted child Channel, and client-side Channel** in a TCP session.
+2. Explain the flow **bind -> accept -> register child onto worker EventLoop -> receive data -> close**.
+3. Distinguish **handler / childHandler**, **option / childOption**, and **parent pipeline / child pipeline** of **ServerBootstrap**.
+4. Interpret **channelRegistered, channelActive, channelRead, channelInactive, channelUnregistered** events for each Channel type.
+5. Write a Netty TCP server with lifecycle logging, unit-test child pipeline logic, and verify accept with an integration test.
+6. Handle connection closing, timeouts, TLS, backpressure, and ByteBuf ownership according to the corresponding Channel.
 
-## 2. Phân loại Channel trong Netty
+## 2. Channel Classification in Netty
 
-### 2.1. ServerChannel là gì?
+### 2.1. What Is a ServerChannel?
 
-Trong Netty, **io.netty.channel.ServerChannel** là interface đánh dấu một Channel có vai trò **lắng nghe/chấp nhận kết nối**. Ví dụ thường gặp:
+In Netty, **io.netty.channel.ServerChannel** is a marker interface for a Channel whose role is **listening for/accepting connections**. Common examples:
 
-- **NioServerSocketChannel**: TCP listening Channel dùng Java NIO.
-- **EpollServerSocketChannel**: TCP listening Channel dùng native epoll trên Linux khi runtime hỗ trợ.
-- **KQueueServerSocketChannel**: TCP listening Channel dùng native kqueue trên nền tảng hỗ trợ.
-- **LocalServerChannel**: listening Channel cho local transport nội bộ JVM.
+- **NioServerSocketChannel**: TCP listening Channel using Java NIO.
+- **EpollServerSocketChannel**: TCP listening Channel using native epoll on Linux when supported by the runtime.
+- **KQueueServerSocketChannel**: TCP listening Channel using native kqueue on supported platforms.
+- **LocalServerChannel**: listening Channel for in-JVM local transport.
 
-Không phải mọi Channel nằm ở phía server đều là **ServerChannel**. Khi đã accept một socket TCP, Netty sử dụng **SocketChannel** tương ứng với kết nối đó; nó **không trở thành ServerChannel** chỉ vì nó nằm trong tiến trình server.
+Not every Channel on the server side is a **ServerChannel**. Once a TCP socket is accepted, Netty uses the **SocketChannel** corresponding to that connection; it **does not become a ServerChannel** merely because it lives inside the server process.
 
-### 2.2. Accepted child Channel là gì?
+### 2.2. What Is an Accepted Child Channel?
 
-Sau khi accept, mỗi TCP connection có Channel riêng, chẳng hạn:
+After accept, each TCP connection has its own Channel, for example:
 
-- **NioSocketChannel** khi dùng **NioServerSocketChannel**.
-- **EpollSocketChannel** khi dùng **EpollServerSocketChannel**.
-- **KQueueSocketChannel** khi dùng **KQueueServerSocketChannel**.
+- **NioSocketChannel** when using **NioServerSocketChannel**.
+- **EpollSocketChannel** when using **EpollServerSocketChannel**.
+- **KQueueSocketChannel** when using **KQueueServerSocketChannel**.
 
-Accepted Channel có các thuộc tính quan trọng:
+An accepted Channel has important properties:
 
-- **localAddress()**: địa chỉ/cổng của đầu server trên kết nối, thường là **127.0.0.1:9000** trong ví dụ.
-- **remoteAddress()**: địa chỉ/cổng phía client, ví dụ **127.0.0.1:50101**.
-- **pipeline()**: chuỗi handler dành cho **riêng Channel đó**, nơi đọc/ghi payload, decode, validate và thực hiện giao thức.
-- **eventLoop()**: EventLoop mà Channel đã được đăng ký để xử lý sự kiện I/O.
-- **closeFuture()**: future được hoàn tất khi **chính Channel đó** đóng.
-- **parent()**: đối với Channel được accept bởi Netty ServerChannel, thông thường trỏ tới **ServerChannel cha**.
+- **localAddress()**: the server-side address/port on the connection, typically **127.0.0.1:9000** in the example.
+- **remoteAddress()**: the client-side address/port, for example **127.0.0.1:50101**.
+- **pipeline()**: the handler chain dedicated to **that specific Channel**, where payloads are read/written, decoded, validated, and protocol logic is executed.
+- **eventLoop()**: the EventLoop to which the Channel has been registered to handle I/O events.
+- **closeFuture()**: the future completed when **that specific Channel** closes.
+- **parent()**: for a Channel accepted by a Netty ServerChannel, normally points to the **parent ServerChannel**.
 
-Một SocketChannel do **client** chủ động tạo với **Bootstrap.connect(...)** cũng là một Channel kết nối TCP, nhưng không có ServerChannel cha trong tiến trình client; **parent()** thường bằng **null**.
+A SocketChannel proactively created by a **client** via **Bootstrap.connect(...)** is also a TCP connection Channel, but has no parent ServerChannel inside the client process; **parent()** is usually **null**.
 
-### 2.3. So sánh trực tiếp
+### 2.3. Direct Comparison
 
-| Thuộc tính | Parent ServerChannel | Accepted child Channel | Client Channel |
+| Property | Parent ServerChannel | Accepted Child Channel | Client Channel |
 | --- | --- | --- | --- |
-| Ví dụ NIO | **NioServerSocketChannel** | **NioSocketChannel** | **NioSocketChannel** |
-| Tạo bằng | **ServerBootstrap.bind(...)** | Netty tạo khi **accept** | **Bootstrap.connect(...)** |
-| Nhiệm vụ | Lắng nghe cổng, tiếp nhận socket mới | Đọc/ghi dữ liệu một TCP connection | Đọc/ghi dữ liệu đầu client |
-| Có triển khai ServerChannel? | **Có** | **Không** | **Không** |
-| Địa chỉ local | Địa chỉ/cổng được bind | Địa chỉ/cổng server của kết nối | Địa chỉ/cổng cục bộ của client |
-| Địa chỉ remote | Thường **null** với listening Channel | Địa chỉ/cổng client | Địa chỉ/cổng server |
-| parent() | Thường **null** | ServerChannel đã accept nó | Thường **null** |
-| Pipeline | Sự kiện lifecycle/accept | Framing, codec, TLS, business handler | Client codec, TLS, xử lý response |
-| EventLoop điển hình | **Boss** | **Worker** | EventLoopGroup phía client |
-| Đóng Channel | Ngừng lắng nghe/chấp nhận mới | Đóng một TCP connection | Đóng kết nối ở client |
+| NIO example | **NioServerSocketChannel** | **NioSocketChannel** | **NioSocketChannel** |
+| Created via | **ServerBootstrap.bind(...)** | Created by Netty on **accept** | **Bootstrap.connect(...)** |
+| Responsibility | Listen on port, accept new sockets | Read/write data for one TCP connection | Read/write data on client side |
+| Implements ServerChannel? | **Yes** | **No** | **No** |
+| Local address | Bound address/port | Server-side address/port of the connection | Client's local address/port |
+| Remote address | Typically **null** for listening Channel | Client address/port | Server address/port |
+| parent() | Typically **null** | The ServerChannel that accepted it | Typically **null** |
+| Pipeline | Lifecycle/accept events | Framing, codec, TLS, business handler | Client codec, TLS, response handling |
+| Typical EventLoop | **Boss** | **Worker** | Client-side EventLoopGroup |
+| Closing the Channel | Stops listening/accepting new connections | Closes one TCP connection | Closes the connection on the client |
 
-**Tính chất của transport có thể thay đổi chi tiết địa chỉ, trạng thái active và cách tạo Channel**. Bảng này nói về trường hợp TCP Netty NIO phổ biến, không phải khẳng định mọi Channel của mọi transport đều có các trạng thái giống socket TCP.
+**Transport characteristics can alter details of addresses, active state, and how Channels are created**. This table describes the common Netty NIO TCP case, not a claim that every Channel of every transport has identical states to a TCP socket.
 
-## 3. Từ bind đến accept và bàn giao cho worker
+## 3. From Bind to Accept and Handoff to Worker
 
-Các thành phần trong Netty TCP server thường được ghép như sau:
+Components in a Netty TCP server are typically wired as follows:
 
 ~~~mermaid
 flowchart TD
     B["ServerBootstrap.bind(9000)"] --> P["Parent NioServerSocketChannel"]
-    P --> Boss["Boss EventLoop: theo dõi accept readiness"]
+    P --> Boss["Boss EventLoop: monitors accept readiness"]
     Client["TCP client connect()"] --> Boss
-    Boss --> A["Accept: tạo child NioSocketChannel"]
+    Boss --> A["Accept: creates child NioSocketChannel"]
     A --> I["childHandler / ChannelInitializer"]
-    I --> W["Đăng ký child vào worker EventLoop"]
+    I --> W["Registers child into worker EventLoop"]
     W --> CP["Child ChannelPipeline"]
     CP --> Dec["Frame decoder / String decoder"]
     Dec --> H["Business handler"]
     H --> Enc["Outbound encoder / writeAndFlush"]
 ~~~
 
-Trong cách cấu hình **ServerBootstrap.group(bossGroup, workerGroup)**, quá trình diễn ra về mặt khái niệm:
+With **ServerBootstrap.group(bossGroup, workerGroup)** configuration, the process conceptually unfolds as follows:
 
-1. **Tạo parent Channel:** ServerBootstrap tạo **NioServerSocketChannel** với cấu hình cho listening socket.
-2. **Đăng ký và bind:** parent được đăng ký vào một EventLoop của **bossGroup**, rồi bind địa chỉ/cổng. **ChannelFuture** của **bind(...)** báo kết quả thao tác bind.
-3. **Nhận sự kiện accept:** boss EventLoop quan sát listening Channel. Khi có kết nối đến, transport accept socket và Netty tạo child **NioSocketChannel**.
-4. **Chuẩn bị child:** các thiết lập **childOption**, **childAttr** và **childHandler** được áp dụng theo cơ chế ServerBootstrap.
-5. **Đăng ký child:** child được đưa vào một EventLoop của **workerGroup**; từ đó I/O trên child được worker EventLoop xử lý.
-6. **Xử lý dữ liệu:** child pipeline nhận sự kiện inbound và outbound. Mỗi kết nối có trạng thái, thời gian sống và các thao tác I/O riêng.
-7. **Đóng:** child có thể đóng độc lập với parent; parent có thể đóng để ngừng nhận kết nối mới.
+1. **Create parent Channel:** ServerBootstrap creates a **NioServerSocketChannel** with the listening socket configuration.
+2. **Register and bind:** the parent is registered onto an EventLoop of **bossGroup**, then binds the address/port. The **ChannelFuture** of **bind(...)** reports the result of the bind operation.
+3. **Receive accept event:** the boss EventLoop watches the listening Channel. When a connection arrives, the transport accepts the socket and Netty creates a child **NioSocketChannel**.
+4. **Prepare child:** **childOption**, **childAttr**, and **childHandler** settings are applied by the ServerBootstrap mechanism.
+5. **Register child:** the child is placed onto an EventLoop of **workerGroup**; from then on, I/O on the child is handled by the worker EventLoop.
+6. **Process data:** the child pipeline receives inbound and outbound events. Each connection has its own state, lifetime, and I/O operations.
+7. **Close:** a child can close independently of the parent; the parent can close to stop accepting new connections.
 
-**Một worker EventLoop có thể quản lý nhiều child Channel.** Không cần tạo một thread mới cho mỗi client. Đồng thời, việc nhiều child chia sẻ EventLoop khiến một callback chặn lâu có thể làm chậm các kết nối khác trên cùng loop.
+**One worker EventLoop can manage many child Channels.** There is no need to spawn a new thread per client. At the same time, sharing an EventLoop across many children means a long-blocking callback can slow down other connections on the same loop.
 
-### ServerChannel nhận gì trong sự kiện channelRead?
+### What Does ServerChannel Receive in the channelRead Event?
 
-Điểm thường bị bỏ sót: trong triển khai ServerBootstrap TCP thông dụng, **parent pipeline có thể nhận một đối tượng child Channel mới được accept qua sự kiện channelRead**. Handler nội bộ của ServerBootstrap sẽ lấy child đó, cấu hình và đăng ký với worker group.
+An often-overlooked point: in the standard TCP ServerBootstrap implementation, **the parent pipeline can receive a newly accepted child Channel object through the channelRead event**. ServerBootstrap's internal handler takes that child, configures it, and registers it with the worker group.
 
-Nó **không phải ByteBuf payload** gửi từ client. Byte TCP sẽ xuất hiện trong **child pipeline** sau khi child được đăng ký và bắt đầu đọc. Nếu tự thêm parent inbound handler để quan sát accept, hãy **chuyển tiếp sự kiện** bằng **ctx.fireChannelRead(msg)** hoặc cách tương đương. Nuốt sự kiện mà không chuyển tiếp có thể ngăn Netty xử lý accepted Channel.
+It is **not a ByteBuf payload** sent by the client. TCP bytes will appear in the **child pipeline** after the child is registered and begins reading. If you add your own parent inbound handler to observe accept events, be sure to **forward the event** using **ctx.fireChannelRead(msg)** or equivalent. Swallowing the event without forwarding can prevent Netty from processing the accepted Channel.
 
-## 4. Hai pipeline, hai loại sự kiện
+## 4. Two Pipelines, Two Kinds of Events
 
 ~~~text
   PARENT (listening TCP Channel)
@@ -134,11 +134,11 @@ Nó **không phải ByteBuf payload** gửi từ client. Byte TCP sẽ xuất hi
   | NioServerSocketChannel.pipeline()                       |
   | Parent logging -> Internal acceptor                     |
   |       |               |                                 |
-  |       |               +--> chuyển child sang worker     |
+  |       |               +--> hands off child to worker    |
   |       +--> registered, active, accepted child event     |
   +---------------------------------------------------------+
                                   |
-                     accept thành công
+                         accept succeeds
                                   |
                 +-----------------+------------------+
                 |                                    |
@@ -150,145 +150,145 @@ Nó **không phải ByteBuf payload** gửi từ client. Byte TCP sẽ xuất hi
   +-----------------------------+        +-----------------------------+
 ~~~
 
-### Parent pipeline
+### Parent Pipeline
 
-**Parent pipeline** gắn với listening Channel. Nó hữu ích khi cần quan sát lifecycle của socket lắng nghe, lỗi accept hoặc bổ sung những handler chuyên dụng ở tầng parent. Với ứng dụng Netty TCP thông thường, bạn hiếm khi viết **business handler xử lý payload** ở đây.
+The **parent pipeline** is attached to the listening Channel. It is useful when you need to observe the listening socket's lifecycle, accept errors, or add specialized parent-level handlers. In ordinary Netty TCP applications, you rarely write **payload-processing business handlers** here.
 
-### Child pipeline
+### Child Pipeline
 
-**Child pipeline** gắn với một TCP connection cụ thể. Đây là nơi phổ biến để đặt:
+The **child pipeline** is attached to a specific TCP connection. This is the common place to put:
 
-- **SslHandler** nếu kết nối sử dụng TLS.
-- **LengthFieldBasedFrameDecoder** hoặc **LineBasedFrameDecoder** để đóng khung TCP.
-- **StringDecoder**, protobuf decoder hoặc codec giao thức riêng.
-- Authentication/authorization handler và business handler.
-- **IdleStateHandler**, write timeout và bộ điều tiết đọc/ghi khi cần.
+- **SslHandler** if the connection uses TLS.
+- **LengthFieldBasedFrameDecoder** or **LineBasedFrameDecoder** for TCP framing.
+- **StringDecoder**, protobuf decoders, or custom protocol codecs.
+- Authentication/authorization handlers and business handlers.
+- **IdleStateHandler**, write timeouts, and read/write throttlers when needed.
 
-Một **ChannelInitializer<SocketChannel>** được dùng trong **childHandler(...)** để khởi tạo pipeline mỗi lần accept một child. Handler có trạng thái riêng nên được tạo **mới cho từng child** nếu không được thiết kế chia sẻ an toàn.
+A **ChannelInitializer<SocketChannel>** is used in **childHandler(...)** to initialize the pipeline each time a child is accepted. Stateful handlers should be instantiated **fresh per child** if not designed to be safely shared.
 
-### Netty gọi handler theo hướng nào?
+### Which Direction Does Netty Invoke Handlers?
 
-Với inbound, dữ liệu từ socket được chuyển theo hướng qua decoder đến business handler. Với outbound, thao tác **ctx.writeAndFlush(...)** đi từ vị trí context hiện tại ngược về phía đầu pipeline để gặp outbound encoder. **channel.writeAndFlush(...)** bắt đầu từ đuôi pipeline.
+For inbound events, data from the socket is passed forward through decoders to the business handler. For outbound operations, **ctx.writeAndFlush(...)** travels from the current context backward toward the head of the pipeline to reach outbound encoders. **channel.writeAndFlush(...)** starts from the tail of the pipeline.
 
-Do đó, trong danh sách:
+Therefore, in the list:
 
 ~~~text
 LineBasedFrameDecoder -> StringDecoder -> StringEncoder -> ReplyHandler
 ~~~
 
-**ReplyHandler** nhận String sau decode; một lệnh **ctx.writeAndFlush(String)** đi qua **StringEncoder** trước khi xuống transport. Đặt StringEncoder ở vị trí không nằm trên đường outbound có thể khiến outbound String không được chuyển thành ByteBuf.
+**ReplyHandler** receives the decoded String; a **ctx.writeAndFlush(String)** call passes through **StringEncoder** before reaching the transport. Placing StringEncoder in a position not on the outbound path can prevent outbound Strings from being converted into ByteBufs.
 
 ## 5. ServerBootstrap: handler, childHandler, option, childOption
 
-Hai cặp API có tên giống nhau nhưng mục đích hoàn toàn khác nhau:
+Two pairs of APIs with similar names serve completely different purposes:
 
-| API | Áp dụng cho | Ví dụ và ý nghĩa |
+| API | Applies to | Example and meaning |
 | --- | --- | --- |
-| **.handler(parentHandler)** | Parent ServerChannel | Log lifecycle listening socket, quan sát accept |
-| **.childHandler(initializer)** | Accepted child Channel | Khởi tạo TLS, framing, codec, business handler cho từng connection |
-| **.option(ChannelOption.SO_BACKLOG, n)** | Listening socket | Gợi ý kích thước hàng đợi kết nối chờ ở tầng OS |
-| **.childOption(ChannelOption.TCP_NODELAY, true)** | Accepted TCP sockets | Điều chỉnh Nagle cho dữ liệu gửi trên từng TCP connection |
-| **.childOption(ChannelOption.SO_KEEPALIVE, true)** | Accepted TCP sockets | Bật TCP keepalive của hệ điều hành cho từng kết nối |
-| **.childOption(ChannelOption.AUTO_READ, false)** | Accepted child Channel | Ứng dụng phải chủ động lên lịch đọc lại; cần chính sách cụ thể |
-| **.childAttr(key, value)** | Accepted child Channel | Gắn thuộc tính khởi tạo cho child nếu cần |
+| **.handler(parentHandler)** | Parent ServerChannel | Log listening socket lifecycle, observe accept |
+| **.childHandler(initializer)** | Accepted child Channel | Initialize TLS, framing, codecs, business handlers per connection |
+| **.option(ChannelOption.SO_BACKLOG, n)** | Listening socket | Hint for pending connection queue size at the OS level |
+| **.childOption(ChannelOption.TCP_NODELAY, true)** | Accepted TCP sockets | Tune Nagle's algorithm for outbound data on each TCP connection |
+| **.childOption(ChannelOption.SO_KEEPALIVE, true)** | Accepted TCP sockets | Enable OS-level TCP keepalive per connection |
+| **.childOption(ChannelOption.AUTO_READ, false)** | Accepted child Channel | Application must explicitly schedule subsequent reads; requires a clear policy |
+| **.childAttr(key, value)** | Accepted child Channel | Attach initial attributes to children if needed |
 
-**SO_BACKLOG** không phải số kết nối tối đa Netty có thể duy trì đồng thời: nó liên quan hàng đợi trong quá trình tiếp nhận và còn phụ thuộc OS. **TCP_NODELAY** không áp dụng cho listening Channel. Việc chỉnh socket option phải dựa trên giao thức, tải và kiểm thử; không có một bộ giá trị tối ưu chung.
+**SO_BACKLOG** is not the maximum number of concurrent connections Netty can maintain: it relates to the accept queue during connection establishment and also depends on the OS. **TCP_NODELAY** does not apply to the listening Channel. Tuning socket options must be based on protocol, load, and testing; there is no single universal set of optimal values.
 
-Trong **ServerBootstrap**, một lệnh cấu hình **childHandler** không làm parent được tự động gắn codec của child; tương tự, parent handler không tự nhận dữ liệu application của tất cả child. Việc nhầm hai đường này thường dẫn đến lỗi “server bind được nhưng không có handler xử lý request”.
+In **ServerBootstrap**, configuring **childHandler** does not automatically attach child codecs to the parent; likewise, a parent handler does not automatically receive application data from all children. Confusing these two paths often leads to the symptom "server binds successfully, but no handler processes requests."
 
-## 6. Vòng đời parent và child Channel
+## 6. Parent and Child Channel Lifecycles
 
-### 6.1. Các trạng thái quan sát được
+### 6.1. Observable States
 
-Các phương thức của **Channel**:
+Methods of **Channel**:
 
-| Phương thức | Ý nghĩa | Ví dụ TCP server |
+| Method | Meaning | TCP server example |
 | --- | --- | --- |
-| **isOpen()** | Tài nguyên Channel chưa được đóng | Socket lắng nghe hoặc kết nối vẫn đang mở |
-| **isRegistered()** | Channel đã được đăng ký với một EventLoop | Parent ở boss; child ở worker |
-| **isActive()** | Channel ở trạng thái hoạt động theo định nghĩa transport | Parent TCP thường active sau bind; child TCP active khi kết nối sẵn sàng |
-| **localAddress()** | Endpoint local hiện tại nếu có | Parent/child thường đều có cổng server |
-| **remoteAddress()** | Endpoint remote nếu có | Parent listening thường null; child là client |
-| **closeFuture()** | Future hoàn tất khi **Channel này** đóng | Dùng để theo dõi vòng đời của đúng parent/child |
+| **isOpen()** | Channel resource has not been closed | Listening socket or connection is still open |
+| **isRegistered()** | Channel has been registered with an EventLoop | Parent on boss; child on worker |
+| **isActive()** | Channel is in the active state as defined by the transport | TCP parent typically active after bind; TCP child active when connection is ready |
+| **localAddress()** | Current local endpoint if present | Both parent and child usually have the server port |
+| **remoteAddress()** | Remote endpoint if present | Listening parent is usually null; child is the client |
+| **closeFuture()** | Future completed when **this Channel** closes | Used to track the lifecycle of the right parent/child |
 
-**isOpen**, **isRegistered**, **isActive** đo **ba điều kiện khác nhau**. Ví dụ một Channel có thể đã được tạo nhưng chưa đăng ký; một Channel bị đóng sẽ trở thành không active. Đừng coi một lần gọi **isActive()** là bằng chứng chắc chắn mọi message sẽ được gửi thành công: kết nối có thể đóng ngay sau khi kiểm tra.
+**isOpen**, **isRegistered**, and **isActive** measure **three different conditions**. For example, a Channel can be created but not yet registered; a closed Channel becomes inactive. Do not treat a single **isActive()** check as a guarantee that every message will be sent successfully: the connection can close immediately after the check.
 
-### 6.2. Các sự kiện pipeline
+### 6.2. Pipeline Events
 
-Một trình tự **thường gặp** khi khởi động parent TCP:
+A **typical** sequence when starting a TCP parent:
 
 ~~~text
-Tạo parent
+Create parent
    |
-channelRegistered  (đã đăng ký vào boss EventLoop)
+channelRegistered  (registered onto boss EventLoop)
    |
-bind thành công
+bind succeeds
    |
-channelActive      (parent đang lắng nghe)
+channelActive      (parent is listening)
    |
-channelRead(child) (mỗi child được accept, do parent acceptor xử lý)
+channelRead(child) (each accepted child, handled by parent acceptor)
    |
 ...
    |
-channelInactive    (parent ngừng active)
+channelInactive    (parent stops being active)
    |
 channelUnregistered
    |
-closeFuture hoàn tất
+closeFuture completes
 ~~~
 
-Với một child TCP đã được accept:
+For an accepted TCP child:
 
 ~~~text
-Socket đã được accept
+Socket accepted
    |
-Child ChannelInitializer cấu hình pipeline
+Child ChannelInitializer configures pipeline
    |
-channelRegistered  (child gắn với worker EventLoop)
+channelRegistered  (child attached to worker EventLoop)
    |
-channelActive      (kết nối active)
+channelActive      (connection active)
    |
-channelRead        (ByteBuf hoặc message sau decode)
+channelRead        (ByteBuf or decoded message)
    |
-channelReadComplete (kết thúc một chu kỳ đọc theo Netty)
+channelReadComplete (end of a Netty read cycle)
    |
-... nhiều lần đọc/ghi độc lập ...
+... multiple independent reads/writes ...
    |
 channelInactive
    |
 channelUnregistered
    |
-closeFuture hoàn tất
+closeFuture completes
 ~~~
 
-Các sơ đồ là **luồng điển hình**, không phải khẳng định mọi Channel luôn phát đầy đủ tất cả callback. Nếu connect/bind thất bại, Channel bị đóng trước khi active, bị hủy đăng ký hoặc dùng transport khác, tập sự kiện có thể khác. Đặc biệt, **channelReadComplete không có nghĩa TCP request đã hoàn chỉnh hay peer đã gửi xong thông điệp**; decoder mới chịu trách nhiệm xác định ranh giới ứng dụng.
+These diagrams show **typical flows**, not a guarantee that every Channel always fires all callbacks. If connect/bind fails, the Channel closes before becoming active, gets deregistered, or uses a different transport, the set of events can differ. In particular, **channelReadComplete does not mean a TCP request is complete or the peer has finished sending a message**; the decoder is responsible for determining application boundaries.
 
-### 6.3. Parent và child có vòng đời độc lập
+### 6.3. Parent and Child Have Independent Lifecycles
 
-Đóng **child** A không làm parent ngừng lắng nghe; child B, C vẫn có thể phục vụ bình thường. Ngược lại, **đóng parent ServerChannel** ngăn accept kết nối mới, nhưng các child TCP đang kết nối **không nhất thiết đóng ngay chỉ vì parent đóng**.
+Closing **child** A does not stop the parent from listening; children B and C continue serving normally. Conversely, **closing the parent ServerChannel** prevents accepting new connections, yet already-connected TCP children **do not necessarily close immediately just because the parent closed**.
 
-Do đó, khi muốn dừng service có kiểm soát, phải xét **hai nhóm tài nguyên**:
+Therefore, for a controlled service shutdown, **two resource groups** must be considered:
 
-1. **Parent**: dừng nhận kết nối mới.
-2. **Children**: hoàn tất hoặc từ chối công việc mới, đợi công việc đang chạy trong deadline, rồi đóng các Channel còn lại theo chính sách.
-3. **EventLoopGroups và business executor**: shutdown sau khi đã xử lý vòng đời các Channel thích hợp.
+1. **Parent**: stop accepting new connections.
+2. **Children**: finish or reject new work, wait for in-flight work within a deadline, then close remaining Channels according to policy.
+3. **EventLoopGroups and business executors**: shut down after appropriately handling Channel lifecycles.
 
-Nếu muốn đóng đồng loạt child, Netty cung cấp **ChannelGroup** để theo dõi và thao tác với tập Channel. Group không tự đảm bảo hoàn tất nghiệp vụ hay ACK của đối tác; ứng dụng vẫn cần giao thức và deadline khi drain.
+If you want to close children in bulk, Netty provides **ChannelGroup** to track and operate on a set of Channels. The group does not automatically guarantee business completion or peer ACKs; the application still needs protocol-level handling and a drain deadline.
 
-### 6.4. Half-close của TCP và lỗi bất thường
+### 6.4. TCP Half-Close and Abnormal Errors
 
-TCP có thể **đóng một chiều truyền** (*half-close*), ví dụ peer gửi FIN ở chiều ghi của nó trong khi chiều còn lại vẫn còn tùy điều kiện socket. Netty có khả năng xử lý các trạng thái half-closure theo transport/config và phát **ChannelInputShutdownEvent** nếu cấu hình cho phép. Trong trường hợp thông thường không bật half-closure, EOF có thể dẫn tới đóng Channel.
+TCP can **close one transmission direction** (*half-close*), for instance when a peer sends FIN on its write side while the other direction remains open depending on socket configuration. Netty can handle half-closure states per transport/config and emit **ChannelInputShutdownEvent** if configured to allow it. In the usual case where half-closure is not enabled, EOF can lead to closing the Channel.
 
-Đừng giả định **channelInactive** luôn có nghĩa server đã xử lý xong mọi business request hoặc dữ liệu outbound đã được peer nhận. Nếu cần xác nhận, hãy thiết kế **application-level ACK**; nếu cần biết nguyên nhân lỗi, theo dõi **exceptionCaught**, các future ghi và metric kết nối.
+Do not assume **channelInactive** always means the server has finished processing all business requests or that outbound data has been received by the peer. If confirmation is needed, design an **application-level ACK**; if error causes are needed, monitor **exceptionCaught**, write futures, and connection metrics.
 
-## 7. Ví dụ đầy đủ: quan sát parent và child trên TCP server
+## 7. Complete Example: Observing Parent and Child on a TCP Server
 
-Ví dụ dùng API **Netty 4.1.x**, Java tương thích và dependency Netty phù hợp với project (trong bài thực hành nhỏ có thể dùng **io.netty:netty-all** cùng một phiên bản). Server bind **127.0.0.1:9000**, dùng một boss EventLoop và worker group mặc định.
+The example uses the **Netty 4.1.x** API, a compatible Java version, and appropriate Netty dependencies for the project (in a small lab, **io.netty:netty-all** of the same version can be used). The server binds **127.0.0.1:9000**, using one boss EventLoop and the default worker group.
 
-- **ParentEvents** quan sát parent active/inactive và accepted child được chuyển qua parent pipeline.
-- **ChannelInitializer** khởi tạo mỗi accepted SocketChannel.
-- **ChildReplyHandler** theo dõi lifecycle của child và gửi phản hồi ứng dụng.
-- **ChannelGroup** ghi nhận các child để có thể đóng chúng khi dừng.
+- **ParentEvents** observes parent active/inactive and accepted children passing through the parent pipeline.
+- **ChannelInitializer** initializes each accepted SocketChannel.
+- **ChildReplyHandler** tracks child lifecycle events and sends application responses.
+- **ChannelGroup** records children so they can be closed on shutdown.
 
 **ChannelRolesServer.java**
 
@@ -328,14 +328,14 @@ public final class ChannelRolesServer {
 
         @Override
         public void channelRead(ChannelHandlerContext ctx, Object msg) {
-            // Parent thường nhận object child Channel, không phải TCP ByteBuf.
+            // Parent typically receives a child Channel object, not a TCP ByteBuf.
             if (msg instanceof Channel) {
                 Channel child = (Channel) msg;
                 System.out.println("PARENT accepted: child=" +
                     child.id().asShortText() + ", peer=" +
                     child.remoteAddress());
             }
-            // BẮT BUỘC chuyển tiếp để ServerBootstrapAcceptor xử lý child.
+            // MUST forward so ServerBootstrapAcceptor handles the child.
             ctx.fireChannelRead(msg);
         }
 
@@ -369,8 +369,8 @@ public final class ChannelRolesServer {
 
         @Override
         protected void channelRead0(ChannelHandlerContext ctx, String msg) {
-            // Chỉ xử lý message của child TCP connection này.
-            // Không gọi JDBC, sleep hoặc sync() trên EventLoop.
+            // Only processes messages of this child TCP connection.
+            // Do not call JDBC, sleep, or sync() on the EventLoop.
             ctx.writeAndFlush("ACK:" + msg + "\n")
                .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
         }
@@ -414,7 +414,7 @@ public final class ChannelRolesServer {
                 .childHandler(new ChannelInitializer<SocketChannel>() {
                     @Override
                     protected void initChannel(SocketChannel child) {
-                        children.add(child); // Tự gỡ khi Channel đóng.
+                        children.add(child); // Automatically removed when Channel closes.
                         child.pipeline()
                             .addLast("frame",
                                 new LineBasedFrameDecoder(MAX_LINE_BYTES))
@@ -428,15 +428,15 @@ public final class ChannelRolesServer {
 
             Channel parent = bootstrap.bind(
                 new InetSocketAddress("127.0.0.1", 9000))
-                .sync() // Main thread, không phải EventLoop callback.
+                .sync() // Main thread, not an EventLoop callback.
                 .channel();
 
             System.out.println("PARENT id=" + parent.id().asShortText() +
                 ", address=" + parent.localAddress());
             parent.closeFuture().sync();
         } finally {
-            // Demo: đóng các child còn lại khi service dừng.
-            // Production cần drain công việc, timeout và shutdown policy.
+            // Demo: close remaining children when service stops.
+            // Production needs work draining, timeouts, and a shutdown policy.
             children.close().awaitUninterruptibly();
             boss.shutdownGracefully().sync();
             workers.shutdownGracefully().sync();
@@ -445,9 +445,9 @@ public final class ChannelRolesServer {
 }
 ~~~
 
-### Cách chạy thử bằng Java TCP client
+### How to Test Using a Java TCP Client
 
-Client minh họa dưới đây dùng **java.net.Socket**, nên không phụ thuộc vào việc client có biết Netty hay không. Chạy server ở mục 7, rồi chạy **ChannelRolesClient** trong một tiến trình khác:
+The demonstration client below uses **java.net.Socket**, so it does not depend on whether the client knows about Netty. Run the server from Section 7, then run **ChannelRolesClient** in another process:
 
 ~~~java
 import java.io.BufferedReader;
@@ -480,7 +480,7 @@ public final class ChannelRolesClient {
 }
 ~~~
 
-Quan sát log server khi chạy một client:
+Observe the server logs when running one client:
 
 ~~~text
 PARENT active: /127.0.0.1:9000
@@ -492,24 +492,24 @@ CHILD inactive: ...
 CHILD unregistered: ...
 ~~~
 
-**Thứ tự log từ nhiều thread không phải cam kết thứ tự tuyệt đối của các dòng System.out.** Parent events chạy trên boss EventLoop, child events chạy trên worker EventLoop và main thread cũng ghi log; các log có thể xen kẽ. Điều cần xác minh là **parent vẫn đang lắng nghe**, trong khi **mỗi client có child id, remoteAddress, pipeline và close riêng**.
+**Log ordering across multiple threads does not guarantee a strict order of System.out lines.** Parent events run on the boss EventLoop, child events run on a worker EventLoop, and the main thread also logs; logs may interleave. What to verify is that **the parent remains listening**, while **each client has its own child id, remoteAddress, pipeline, and close**.
 
-### Phân tích code
+### Code Analysis
 
-1. **ParentEvents** nhận các sự kiện liên quan listening Channel, có thể nhìn thấy accepted Channel object trong **channelRead**; nó luôn chuyển tiếp để handler accept nội bộ hoạt động.
-2. **ChildReplyHandler** được tạo mới cho mỗi child. Lệnh **ctx.writeAndFlush** dùng outbound path của **chính child Channel**, không gửi trên parent.
-3. **LineBasedFrameDecoder** xử lý TCP stream: một lần read chưa chắc tương ứng một dòng; decoder chỉ tạo message khi gặp newline và chưa vượt giới hạn.
-4. **StringDecoder/Encoder** biến đổi byte và String trong pipeline child; parent không cần codec này.
-5. **ChannelGroup** quản lý tập child, tự loại Channel sau khi đóng. Nó không thay thế cơ chế chờ hoàn tất nghiệp vụ khi graceful shutdown.
-6. **parent.closeFuture().sync()** chờ **listening Channel** đóng, không chờ “tất cả child đóng”. Ở ví dụ, tài nguyên child được đóng trong finally. Doanh nghiệp cần quy trình drain có giới hạn trước khi cưỡng chế đóng.
+1. **ParentEvents** receives events related to the listening Channel and can see the accepted Channel object in **channelRead**; it always forwards the event so the internal acceptor handler works.
+2. **ChildReplyHandler** is created fresh for each child. The **ctx.writeAndFlush** call uses the outbound path of **the child Channel itself**, not the parent.
+3. **LineBasedFrameDecoder** handles the TCP stream: a single read does not necessarily correspond to one line; the decoder only emits a message upon seeing a newline without exceeding the limit.
+4. **StringDecoder/Encoder** transform bytes and Strings in the child pipeline; the parent does not need these codecs.
+5. **ChannelGroup** manages the set of children, automatically removing a Channel once closed. It does not replace waiting for business completion during graceful shutdown.
+6. **parent.closeFuture().sync()** waits for the **listening Channel** to close, not for "all children to close." In the example, child resources are closed in `finally`. Production systems need a bounded drain procedure before forced closing.
 
-## 8. Kiểm thử: EmbeddedChannel cho child, socket thật cho accept
+## 8. Testing: EmbeddedChannel for Child, Real Sockets for Accept
 
-### 8.1. EmbeddedChannel kiểm tra đúng logic child pipeline
+### 8.1. EmbeddedChannel Properly Tests Child Pipeline Logic
 
-**EmbeddedChannel** chạy handler trong bộ nhớ để thử nghiệm decoder, encoder và logic nghiệp vụ. Nó **không thực hiện TCP accept**, không tạo **NioServerSocketChannel** thật và không chứng minh quan hệ parent/child ngoài socket thực.
+**EmbeddedChannel** runs handlers in memory to test decoders, encoders, and business logic. It **does not perform TCP accept**, does not create a real **NioServerSocketChannel**, and does not prove parent/child relationships over a real socket.
 
-Ví dụ JUnit 5 dưới đây kiểm tra **ChildReplyHandler** (đặt test cùng package với lớp server để truy cập nested handler):
+The JUnit 5 example below tests **ChildReplyHandler** (place the test in the same package as the server class to access the nested handler):
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -537,7 +537,7 @@ class ChannelRolesChildTest {
         try {
             child.writeInbound(Unpooled.copiedBuffer(
                 "PI", StandardCharsets.UTF_8));
-            assertNull(child.readOutbound()); // Chưa đủ frame.
+            assertNull(child.readOutbound()); // Incomplete frame.
 
             child.writeInbound(Unpooled.copiedBuffer(
                 "NG\nHELLO\n", StandardCharsets.UTF_8));
@@ -560,11 +560,11 @@ class ChannelRolesChildTest {
 }
 ~~~
 
-Test xác minh **logic child pipeline** và **release outbound ByteBuf do test sở hữu**. Nó không thể xác nhận rằng parent được đăng ký lên boss, child được accept hoặc địa chỉ remote được đặt đúng.
+The test verifies **child pipeline logic** and **releasing outbound ByteBufs owned by the test**. It cannot confirm that the parent is registered onto boss, that a child is accepted, or that remote addresses are set properly.
 
-### 8.2. Integration test có TCP socket thật
+### 8.2. Integration Test with Real TCP Sockets
 
-Để chứng minh sự phân tách parent/child, test cần mở một listening socket thật, cho một client kết nối và kiểm tra **ServerChannel** và **accepted SocketChannel**. Test sau dùng cổng động **0** để hệ điều hành chọn cổng còn trống, không phụ thuộc port 9000 đã có process chiếm:
+To demonstrate parent/child separation, the test must open a real listening socket, let a client connect, and inspect **ServerChannel** and **accepted SocketChannel**. The following test uses dynamic port **0** so the OS picks a free port, independent of whether port 9000 is occupied by another process:
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -609,7 +609,7 @@ class ChannelRolesIntegrationTest {
                         if (msg instanceof SocketChannel) {
                             parentAcceptEvents.incrementAndGet();
                         }
-                        // Không chặn xử lý accept của Netty.
+                        // Do not block Netty's accept processing.
                         ctx.fireChannelRead(msg);
                     }
                 })
@@ -653,7 +653,7 @@ class ChannelRolesIntegrationTest {
                 assertTrue(parentAcceptEvents.get() >= 1);
             }
 
-            // Client đóng kết nối không làm parent ngừng lắng nghe.
+            // Client closing connection does not stop parent from listening.
             assertTrue(parent.isActive());
         } finally {
             if (parent != null) {
@@ -666,38 +666,38 @@ class ChannelRolesIntegrationTest {
 }
 ~~~
 
-Test này dùng **NioServerSocketChannel** và một client TCP thật để xác minh quan hệ parent/child, địa chỉ và đường accept. Kiểm thử chạy trong môi trường CI có thể cần điều chỉnh timeout theo máy, tránh đồng thời chiếm port cố định, và xử lý ngoại lệ clean-up để không rò rỉ EventLoop threads.
+This test uses **NioServerSocketChannel** and a real TCP client to verify the parent/child relationship, addresses, and accept path. Tests running in CI environments may need machine-appropriate timeouts, avoiding fixed port collisions, and exception-safe clean-up so EventLoop threads do not leak.
 
-## 9. Đóng Channel đúng phạm vi và graceful shutdown
+## 9. Closing Channels in the Right Scope and Graceful Shutdown
 
-Hãy phân biệt bốn hành động:
+Distinguish four actions:
 
-| Hành động | Tác động chính | Không nên suy ra |
+| Action | Primary effect | Should not infer |
 | --- | --- | --- |
-| **child.close()** | Đóng một kết nối TCP đã accept | Parent tự đóng hoặc các child khác bị đóng |
-| **parent.close()** | Đóng listening socket, không accept thêm | Tất cả child lập tức được đóng theo cùng một giao dịch |
-| **child.closeFuture()** | Theo dõi sự kiện child đóng | Nội dung outbound đã được peer xử lý |
-| **workerGroup.shutdownGracefully()** | Bắt đầu dừng EventLoop và các Channel/tác vụ liên quan | Mọi request đều hoàn tất thành công mà không cần chính sách drain |
+| **child.close()** | Closes one accepted TCP connection | That the parent auto-closes or other children close |
+| **parent.close()** | Closes listening socket, stops accepting more | That all children are immediately closed in the same transaction |
+| **child.closeFuture()** | Tracks the child close event | That outbound content was processed by the peer |
+| **workerGroup.shutdownGracefully()** | Begins stopping EventLoops and related Channels/tasks | That all requests complete successfully without a drain policy |
 
-Một shutdown có kiểm soát thường theo trình tự:
+A controlled shutdown typically follows this sequence:
 
-1. Ngừng nhận kết nối mới, ví dụ đóng **parent** và đánh dấu trạng thái service đang draining.
-2. Ngừng tiếp nhận request nghiệp vụ mới trên các **child** đang hoạt động hoặc thông báo shutdown theo protocol.
-3. Cho các request đang chạy hoàn tất trong deadline; theo dõi ChannelFuture, ACK ứng dụng nếu cần, không để request/queue treo vô hạn.
-4. Đóng các child còn lại, giải phóng buffer và tài nguyên nghiệp vụ.
-5. Dừng **boss/worker EventLoopGroup**, business executor, metric/tracing sau khi đã xử lý thời hạn dừng.
+1. Stop accepting new connections, e.g., close the **parent** and mark the service state as draining.
+2. Stop accepting new business requests on active **children** or send shutdown notifications per protocol.
+3. Allow in-flight requests to complete within a deadline; track ChannelFutures, application ACKs if needed, and never let requests/queues hang indefinitely.
+4. Close remaining children and release buffers and business resources.
+5. Stop **boss/worker EventLoopGroups**, business executors, and metrics/tracing after the shutdown deadline has been handled.
 
-**Đóng parent trước không lập tức giết child** là đặc điểm hữu ích để drain service, nhưng nếu không quản lý child, hệ thống có thể giữ những kết nối cũ lâu hơn dự kiến. Với **ChannelGroup**, có thể lấy một tập child để gửi thông báo hoặc đóng hàng loạt, nhưng group cũng không cung cấp deadline nghiệp vụ tự động.
+**Closing the parent first does not immediately kill children**, which is a useful property for service draining, though without managing children, the system can hold old connections longer than intended. With **ChannelGroup**, you can target a set of children to broadcast notices or close in bulk, but the group does not automatically provide a business deadline either.
 
-### close(), disconnect() và deregister() không đồng nhất
+### close(), disconnect(), and deregister() Are Not Identical
 
-**close()** giải phóng/đóng Channel. **disconnect()** có ngữ nghĩa tùy transport: với TCP nó thường dẫn đến đóng kết nối, còn với datagram có thể là bỏ thiết lập peer mặc định. **deregister()** gỡ Channel khỏi EventLoop theo API Netty và **không tương đương** với việc peer nhận EOF hay business request hoàn thành. Không dùng các thao tác thay thế nhau chỉ dựa trên tên gọi.
+**close()** releases/closes the Channel. **disconnect()** has transport-dependent semantics: for TCP it typically leads to closing the connection, whereas for datagrams it may clear the default peer association. **deregister()** detaches the Channel from its EventLoop per the Netty API and **is not equivalent** to the peer receiving EOF or a business request completing. Do not use these operations interchangeably based merely on their names.
 
-## 10. Các ảnh hưởng tới TLS, framing, ByteBuf và backpressure
+## 10. Implications for TLS, Framing, ByteBuf, and Backpressure
 
-### 10.1. TLS thuộc về kết nối nào?
+### 10.1. Which Connection Does TLS Belong To?
 
-Với TLS trực tiếp tại Netty TCP server, **SslHandler** thường nằm **trong child pipeline** để bắt tay và mã hóa/giải mã dữ liệu cho **từng kết nối**. Listening ServerChannel chưa có một phiên TLS riêng cho mỗi client trước khi accept.
+For TLS directly on a Netty TCP server, **SslHandler** normally resides **in the child pipeline** to perform the handshake and encrypt/decrypt data for **each connection**. The listening ServerChannel does not have a per-client TLS session prior to accept.
 
 ~~~text
 Listening ServerChannel
@@ -707,57 +707,57 @@ Listening ServerChannel
     +-- accepted Child B -> SslHandler B -> Codec B -> Handler B
 ~~~
 
-**SslContext** có thể được chuẩn bị và tái sử dụng theo API tương ứng; **SslHandler/SSLEngine** chứa trạng thái phiên TLS riêng nên thường được tạo cho từng child. TCP connect/accept thành công **không chứng minh TLS handshake thành công**; theo dõi trạng thái TLS riêng, ví dụ **SslHandler.handshakeFuture()**.
+**SslContext** can be prepared and reused per the corresponding API; **SslHandler/SSLEngine** holds per-TLS-session state and is therefore normally created for each child. Successful TCP connect/accept **does not prove a successful TLS handshake**; track TLS status separately, e.g., via **SslHandler.handshakeFuture()**.
 
-### 10.2. Ranh giới frame thuộc về child
+### 10.2. Frame Boundaries Belong to the Child
 
-Một accepted TCP Channel chỉ mang **luồng byte của kết nối đó**. **LineBasedFrameDecoder** hoặc **LengthFieldBasedFrameDecoder** phải gắn đúng child pipeline để ghép và tách message của riêng client. Không trộn byte của child A với child B, và không đặt decoder TCP application ở parent listening pipeline.
+An accepted TCP Channel carries only **the byte stream of that connection**. **LineBasedFrameDecoder** or **LengthFieldBasedFrameDecoder** must be attached to the right child pipeline to assemble and split that specific client's messages. Never mix bytes of child A with child B, and never put an application TCP decoder in the parent listening pipeline.
 
-Với một client gửi hai dòng liên tiếp, Netty có thể nhận một ByteBuf chứa cả hai hoặc nhiều ByteBuf chứa từng phần. Decoder phát hai message trên **child A**, hoàn toàn độc lập với hoạt động của child B.
+When one client sends two consecutive lines, Netty may receive one ByteBuf containing both or multiple ByteBufs containing fragments. The decoder emits two messages on **child A**, completely independent of child B's activity.
 
-### 10.3. ByteBuf và reference counting
+### 10.3. ByteBuf and Reference Counting
 
-Trong pipeline child, một số handler như **SimpleChannelInboundHandler<ByteBuf>** mặc định tự release inbound ByteBuf sau khi callback kết thúc. Nếu chuyển chính ByteBuf đó sang outbound hoặc giữ qua một task bất đồng bộ, phải **retain()** hoặc copy hợp lệ trước khi callback kết thúc.
+In a child pipeline, some handlers like **SimpleChannelInboundHandler<ByteBuf>** automatically release the inbound ByteBuf by default after the callback finishes. If you pass that same ByteBuf to outbound or keep it across an asynchronous task, you must **retain()** or properly copy it before the callback finishes.
 
-Ví dụ echo ByteBuf (khác với ví dụ String ở mục 7):
+ByteBuf echo example (different from the String example in Section 7):
 
 ~~~java
 @Override
 protected void channelRead0(ChannelHandlerContext ctx,
                             io.netty.buffer.ByteBuf msg) {
-    // Tăng tham chiếu vì inbound handler sẽ tự release.
+    // Increment reference count because the inbound handler auto-releases.
     ctx.writeAndFlush(msg.retain())
        .addListener(io.netty.channel.ChannelFutureListener.CLOSE_ON_FAILURE);
 }
 ~~~
 
-Không release buffer thêm lần nữa sau **writeAndFlush(...)** nếu đã chuyển ownership cho outbound pipeline. Netty xử lý reference count của buffer trong quá trình ghi/thất bại; test **readOutbound()** phải release ByteBuf mà test nhận quyền sở hữu. Các nguyên tắc này áp dụng cho **child Channel có dữ liệu**, không phải cho đối tượng child Channel được parent acceptor chuyển qua parent pipeline.
+Do not release the buffer again after **writeAndFlush(...)** once ownership has been handed over to the outbound pipeline. Netty manages the buffer's reference count during writing/failure; a test calling **readOutbound()** must release the ByteBuf whose ownership the test receives. These principles apply to **child Channels carrying data**, not to child Channel objects forwarded by the parent acceptor through the parent pipeline.
 
-### 10.4. Backpressure và client chậm thuộc về child
+### 10.4. Backpressure and Slow Clients Belong to the Child
 
-Mỗi child TCP có khả năng trở thành **client đọc chậm** độc lập. Khi ứng dụng gửi nhanh hơn khả năng transport ghi, dữ liệu pending của child có thể tăng. Theo dõi:
+Each TCP child can become a **slow-reading client** independently. When the application sends faster than the transport can write, pending data for that child can grow. Monitor:
 
-- **Channel.isWritable()** và **channelWritabilityChanged(...)** trên **child Channel**.
-- **WriteBufferWaterMark** và số byte/message đang chờ ở tầng ứng dụng.
-- **ChannelFuture** của từng lần ghi, timeout và chính sách đóng/retry tương ứng.
-- **AUTO_READ=false** trên child nếu cần giảm đọc thêm, cùng điều kiện bật lại rõ ràng.
+- **Channel.isWritable()** and **channelWritabilityChanged(...)** on the **child Channel**.
+- **WriteBufferWaterMark** and pending bytes/messages at the application layer.
+- **ChannelFuture** of individual writes, timeouts, and corresponding close/retry policies.
+- **AUTO_READ=false** on the child if inbound reads need to be throttled, paired with a clear condition to re-enable.
 
-Tắt **AUTO_READ** trên parent listening Channel có thể ảnh hưởng việc nhận kết nối mới; tắt **AUTO_READ** trên child ảnh hưởng việc đọc inbound từ kết nối đó. Hai quyết định nhằm **hai cấp quá tải khác nhau**.
+Disabling **AUTO_READ** on the parent listening Channel can affect accepting new connections; disabling **AUTO_READ** on a child affects reading inbound data from that connection. The two decisions target **two different overload levels**.
 
-### 10.5. Đừng chặn worker EventLoop
+### 10.5. Do Not Block the Worker EventLoop
 
-Callback trong **ChildReplyHandler** thường chạy trên **worker EventLoop** phục vụ child đó. Gọi JDBC đồng bộ, HTTP blocking, đọc file lớn, **Thread.sleep(...)** hoặc **writeFuture.sync()** trong callback có thể trì hoãn các child khác trên cùng EventLoop.
+Callbacks in **ChildReplyHandler** typically run on the **worker EventLoop** serving that child. Calling synchronous JDBC, blocking HTTP, large file reads, **Thread.sleep(...)**, or **writeFuture.sync()** inside a callback can delay other children on the same EventLoop.
 
-Nếu cần làm việc blocking, dùng **business executor có thread và queue giới hạn**, chuyển kết quả về Channel bằng API bất đồng bộ và kiểm tra Channel còn active trước khi ghi. Nếu chuyển **ByteBuf** qua executor, quản lý ownership và thứ tự message thật rõ ràng. Việc thêm boss EventLoop không xử lý được tình trạng worker EventLoop bị chặn.
+If blocking work is required, use a **business executor with bounded threads and queue**, return results to the Channel via asynchronous APIs, and verify the Channel is still active before writing. If passing a **ByteBuf** through an executor, manage ownership and message ordering carefully. Adding boss EventLoops will not fix a blocked worker EventLoop.
 
-## 11. UDP và các transport khác: không phải lúc nào cũng có child Channel
+## 11. UDP and Other Transports: Not Always Child Channels
 
-**Mô hình parent ServerChannel → accepted child Channel là mô hình TCP connection-oriented**, không phải cấu trúc của mọi server Netty.
+**The parent ServerChannel -> accepted child Channel model is a connection-oriented TCP model**, not the structure of every Netty server.
 
-Với **UDP**, một server thường dùng:
+For **UDP**, a server typically uses:
 
 ~~~java
-// Mảnh cấu hình UDP để đối chiếu:
+// UDP configuration snippet for comparison:
 new io.netty.bootstrap.Bootstrap()
     .group(eventLoopGroup)
     .channel(io.netty.channel.socket.nio.NioDatagramChannel.class)
@@ -765,44 +765,44 @@ new io.netty.bootstrap.Bootstrap()
     .bind(9000);
 ~~~
 
-UDP **không có TCP accept** cho mỗi datagram. Một **NioDatagramChannel** có thể nhận **DatagramPacket** từ nhiều sender khác nhau. Payload UDP giữ **ranh giới datagram** của những gói được nhận đủ, nhưng vẫn có thể mất/trùng/đảo thứ tự. Dữ liệu mỗi peer được nhận trên cùng một Channel nên cách lưu trạng thái peer phải dựa vào địa chỉ/định danh giao thức phù hợp, không thể dựa vào một child Channel cho mỗi datagram.
+UDP **has no TCP accept** per datagram. A single **NioDatagramChannel** can receive **DatagramPacket** instances from many different senders. UDP payloads preserve **datagram boundaries** for intact packets, but can still be lost, duplicated, or reordered. Data from every peer arrives on the same Channel, so peer state storage must rely on addresses/protocol identifiers rather than a child Channel per datagram.
 
-Đối với **local transport**, **LocalServerChannel** cũng có vai trò lắng nghe và có các **LocalChannel** con. Các API event vẫn có thể tương tự nhưng không đi qua TCP/IP kernel socket như NIO TCP. Với **client TCP**, **Bootstrap.connect(...)** trực tiếp tạo một Channel kết nối, không có bước chấp nhận kết nối ở phía client.
+For **local transport**, **LocalServerChannel** also acts as a listener and has child **LocalChannel** instances. Event APIs may look similar, though they do not traverse TCP/IP kernel sockets like NIO TCP. For a **TCP client**, **Bootstrap.connect(...)** directly creates a connected Channel with no client-side connection-acceptance step.
 
-## 12. Chẩn đoán các lỗi hay gặp
+## 12. Diagnosing Common Failures
 
-| Hiện tượng | Nguyên nhân khả dĩ | Cách kiểm tra và sửa |
+| Symptom | Likely cause | How to check and fix |
 | --- | --- | --- |
-| Server bind thành công nhưng không nhận được payload | Chỉ đặt business handler trong **handler(...)** của parent | Đưa codec/business handler sang **childHandler(...)** |
-| Kết nối tới nhưng child không active | Parent handler nuốt sự kiện accepted Channel | Bảo đảm **ctx.fireChannelRead(msg)** chuyển tiếp tới acceptor |
-| Handler nhận **NioSocketChannel** thay vì ByteBuf | Đang quan sát **parent channelRead** | Phân biệt accept event với child inbound data |
-| Đóng một client làm mọi client mất kết nối | Dùng nhầm parent.close() hoặc đóng cả group | Đóng đúng child; kiểm tra Channel id/parent() |
-| Đóng listening socket nhưng client cũ vẫn hoạt động | Parent và child có vòng đời độc lập | Theo dõi và drain/close child bằng chính sách rõ ràng |
-| Đặt **SO_BACKLOG** trên child không có tác dụng mong đợi | Nhầm **option** và **childOption** | SO_BACKLOG ở parent listening socket |
-| Đặt codec lên parent pipeline | Nhầm nhiệm vụ ServerChannel | Codec xử lý stream TCP ở từng child |
-| ByteBuf phát lỗi **IllegalReferenceCountException** | Release sai hoặc giữ quá thời gian sở hữu | Kiểm tra auto-release, retain/copy trước offload |
-| TLS kết nối lỗi dù accept thành công | Chưa tạo/đặt **SslHandler** đúng child pipeline hoặc handshake lỗi | Kiểm tra TLS config và handshakeFuture từng child |
-| Nhiều client có p99 tăng cùng lúc | Worker EventLoop bị blocking hoặc quá tải | Profiling callback, offload có giới hạn, backpressure |
-| Test EmbeddedChannel PASS nhưng production không accept | EmbeddedChannel không tạo listening socket thật | Thêm integration test với NioServerSocketChannel |
+| Server binds successfully but receives no payload | Business handler placed only in parent **handler(...)** | Move codecs/business handlers to **childHandler(...)** |
+| Connections arrive but child does not become active | Parent handler swallows the accepted Channel event | Ensure **ctx.fireChannelRead(msg)** forwards to the acceptor |
+| Handler receives **NioSocketChannel** instead of ByteBuf | Observing **parent channelRead** | Distinguish accept events from child inbound data |
+| Closing one client disconnects all clients | Mistakenly calling parent.close() or closing the whole group | Close the specific child; check Channel id/parent() |
+| Listening socket closes yet old clients remain active | Parent and child have independent lifecycles | Track and drain/close children with an explicit policy |
+| Setting **SO_BACKLOG** on child has no expected effect | Confused **option** and **childOption** | SO_BACKLOG belongs on the parent listening socket |
+| Codecs placed on parent pipeline | Misunderstood ServerChannel's role | Codecs handle TCP streams per child |
+| ByteBuf throws **IllegalReferenceCountException** | Improper release or holding past ownership lifetime | Check auto-release, retain/copy before offloading |
+| TLS fails despite successful accept | **SslHandler** missing/misplaced in child pipeline or handshake failed | Inspect TLS config and per-child handshakeFuture |
+| Multiple clients see p99 spikes simultaneously | Worker EventLoop blocked or overloaded | Profile callbacks, bounded offload, backpressure |
+| EmbeddedChannel test passes but production fails to accept | EmbeddedChannel does not create a real listening socket | Add integration tests with NioServerSocketChannel |
 
-### Cách quan sát hiệu quả
+### Effective Observability
 
-Khi debug, hãy log **channel.id()**, loại class Channel, **parent().id()** nếu có, **localAddress**, **remoteAddress**, **eventLoop** và thời điểm lifecycle. Không nên ghi nguyên payload nhạy cảm vào log. Một cặp log **parent id** và **child id** giúp phân biệt nhanh sự kiện của listening socket với dữ liệu của kết nối cụ thể.
+When debugging, log **channel.id()**, Channel class type, **parent().id()** if present, **localAddress**, **remoteAddress**, **eventLoop**, and lifecycle timestamps. Avoid logging raw sensitive payloads. Pairing **parent id** and **child id** logs quickly distinguishes listening-socket events from data on a specific connection.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-### Bài tập A — Nhận diện Channel
+### Exercise A — Identify Channels
 
-Server lắng nghe tại **10.0.0.10:9000**; client A kết nối từ **10.0.0.21:50100**, client B từ **10.0.0.22:50101**.
+A server listens at **10.0.0.10:9000**; client A connects from **10.0.0.21:50100**, client B from **10.0.0.22:50101**.
 
-1. Server có ít nhất bao nhiêu TCP Channel khi cả hai client đang kết nối?
-2. Channel nào triển khai **ServerChannel** và Channel nào là **SocketChannel**?
-3. Trên từng child, **localAddress()** và **remoteAddress()** trả về địa chỉ nào?
-4. Nếu A đóng, điều gì xảy ra với parent và B?
+1. At least how many TCP Channels does the server have while both clients are connected?
+2. Which Channel implements **ServerChannel** and which Channels are **SocketChannel**?
+3. On each child, what addresses do **localAddress()** and **remoteAddress()** return?
+4. If A closes, what happens to the parent and to B?
 
-### Bài tập B — Sửa cấu hình sai
+### Exercise B — Fix Misconfigured Bootstrap
 
-Cho cấu hình:
+Given the configuration:
 
 ~~~java
 new ServerBootstrap()
@@ -812,41 +812,41 @@ new ServerBootstrap()
     .option(io.netty.channel.ChannelOption.TCP_NODELAY, true);
 ~~~
 
-Giả sử **BusinessByteBufHandler** cần đọc dữ liệu từ TCP client. Chỉ ra hai điểm đặt sai, sửa thành **childHandler** và **childOption** phù hợp, bổ sung decoder nếu protocol có framing. Giải thích vì sao parent handler có thể nhận Channel object chứ không phải ByteBuf payload.
+Suppose **BusinessByteBufHandler** needs to read data from TCP clients. Point out two misplaced settings, fix them using appropriate **childHandler** and **childOption**, and add a decoder if the protocol uses framing. Explain why a parent handler may receive a Channel object rather than a ByteBuf payload.
 
-### Bài tập C — Theo dõi lifecycle
+### Exercise C — Trace Lifecycle
 
-Mở server ở mục 7, cho ba client kết nối lần lượt. Ghi lại **parent id**, **child id**, remote port và tên EventLoop/thread cho từng Channel. Đóng một client, xác nhận parent còn active và hai client còn lại vẫn trao đổi dữ liệu. Sau đó đóng parent, quan sát child đang hoạt động trước khi dừng workerGroup.
+Start the server in Section 7 and connect three clients sequentially. Record **parent id**, **child id**, remote port, and EventLoop/thread name for each Channel. Close one client, verify the parent stays active and the remaining two clients still exchange data. Then close the parent and observe the active children before stopping workerGroup.
 
-### Bài tập D — Graceful shutdown
+### Exercise D — Graceful Shutdown
 
-Xây dựng chính sách dừng server trong 10 giây: từ chối accept mới, không nhận thêm request nghiệp vụ trên child, đợi các thao tác đang xử lý hoàn thành trong deadline, đóng child còn lại rồi shutdown các EventLoopGroup. Phân biệt **ChannelFuture write success** với **ACK nghiệp vụ** trong quá trình drain.
+Design a 10-second server shutdown policy: reject new accepts, stop accepting new business requests on children, wait for in-flight operations to finish within the deadline, close remaining children, and shut down EventLoopGroups. Distinguish **ChannelFuture write success** from **business ACK** during the drain phase.
 
-### Bài tập E — TLS và ByteBuf
+### Exercise E — TLS and ByteBuf
 
-Mô tả vị trí **SslHandler** trong parent hay child pipeline. Viết một inbound handler dùng **SimpleChannelInboundHandler<ByteBuf>** để echo dữ liệu và giải thích vì sao phải retain. Tạo một test **EmbeddedChannel** xác nhận không còn ByteBuf chưa release.
+Describe whether **SslHandler** belongs in the parent or child pipeline. Write an inbound handler using **SimpleChannelInboundHandler<ByteBuf>** to echo data and explain why `retain` is required. Create an **EmbeddedChannel** test verifying no unreleased ByteBuf remains.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **ServerChannel** khác accepted child Channel ở trách nhiệm nào?
-2. Vì sao 50.000 kết nối TCP không cần 50.000 listening Channel hoặc 50.000 EventLoop thread?
-3. Netty dùng **handler** và **childHandler** khác nhau ra sao?
-4. Sự kiện **channelRead** của parent ServerChannel thường mang kiểu đối tượng gì khi accept?
-5. **SO_BACKLOG** và **TCP_NODELAY** nên áp dụng ở cấp nào?
-6. **parent.closeFuture()** có theo dõi tất cả child close không?
-7. Đóng một accepted child có làm parent ngừng accept không?
-8. Vì sao **LineBasedFrameDecoder** nằm trong child pipeline?
-9. Vì sao **EmbeddedChannel** không thay thế integration test TCP accept?
-10. UDP server có luôn tạo một child Channel cho mỗi sender hay mỗi datagram không?
-11. **channelActive** của parent và child mang ý nghĩa khác nhau như thế nào?
-12. Nếu ứng dụng gặp client đọc chậm, cần kiểm tra trạng thái writable trên parent hay child?
+1. How does **ServerChannel** differ from an accepted child Channel in responsibility?
+2. Why do 50,000 TCP connections not require 50,000 listening Channels or 50,000 EventLoop threads?
+3. How does Netty use **handler** and **childHandler** differently?
+4. What object type does a parent ServerChannel's **channelRead** event typically carry on accept?
+5. At which level should **SO_BACKLOG** and **TCP_NODELAY** be applied?
+6. Does **parent.closeFuture()** track all child closes?
+7. Does closing an accepted child stop the parent from accepting?
+8. Why does **LineBasedFrameDecoder** belong in the child pipeline?
+9. Why does **EmbeddedChannel** not replace a TCP accept integration test?
+10. Does a UDP server always create one child Channel per sender or per datagram?
+11. How do parent and child **channelActive** events differ in meaning?
+12. If an application encounters a slow-reading client, should you check writable state on the parent or the child?
 
-**Tiêu chí hoàn thành:** Bạn có thể chỉ ra **parent ServerChannel phục vụ accept** và **child Channel phục vụ từng TCP connection**, đặt đúng pipeline/option, xác minh quan hệ parent-child với socket thật, giải thích vòng đời độc lập, và đưa các cơ chế TLS, framing, reference counting, timeout và backpressure vào đúng **child Channel** của chúng.
+**Completion Criteria:** You can distinguish **parent ServerChannel serving accept** from **child Channels serving individual TCP connections**, configure the right pipelines/options, verify the parent-child relationship with real sockets, explain independent lifecycles, and place TLS, framing, reference counting, timeouts, and backpressure on the proper **child Channel**.
 
-## 14. Tài liệu tra cứu
+## 14. Reference Documentation
 
-- **Netty 4.1 — Channel:** https://netty.io/4.1/api/io/netty/channel/Channel.html — vòng đời, parent(), localAddress(), remoteAddress(), closeFuture().
-- **Netty 4.1 — ServerChannel:** https://netty.io/4.1/api/io/netty/channel/ServerChannel.html — interface đánh dấu listening Channel.
+- **Netty 4.1 — Channel:** https://netty.io/4.1/api/io/netty/channel/Channel.html — lifecycle, parent(), localAddress(), remoteAddress(), closeFuture().
+- **Netty 4.1 — ServerChannel:** https://netty.io/4.1/api/io/netty/channel/ServerChannel.html — marker interface for listening Channels.
 - **Netty 4.1 — ServerBootstrap:** https://netty.io/4.1/api/io/netty/bootstrap/ServerBootstrap.html — group, childHandler, childOption, childAttr.
 - **Netty 4.1 — NioServerSocketChannel:** https://netty.io/4.1/api/io/netty/channel/socket/nio/NioServerSocketChannel.html.
 - **Netty 4.1 — NioSocketChannel:** https://netty.io/4.1/api/io/netty/channel/socket/nio/NioSocketChannel.html.

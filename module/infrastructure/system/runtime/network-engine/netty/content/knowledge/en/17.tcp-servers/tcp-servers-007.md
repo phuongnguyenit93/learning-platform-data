@@ -1,23 +1,23 @@
-# Giới hạn số kết nối theo máy chủ và danh tính
+# Limiting Connections by Server and Identity
 
-Một TCP server không thể duy trì số connection vô hạn. Mỗi Channel sử dụng socket và tài nguyên hệ điều hành, pipeline handler, EventLoop scheduling, decoder cumulation, ByteBuf, TLS state, session metadata và có thể cả request/response đang chờ. Nếu chỉ đặt một giới hạn tổng, một client có thể chiếm phần lớn tài nguyên. Nếu chỉ giới hạn theo IP, nhiều người dùng chung NAT có thể chặn lẫn nhau; một đối tượng tấn công cũng có thể phân tán kết nối qua nhiều địa chỉ.
+A TCP server cannot sustain an unlimited number of connections. Every Channel consumes a socket and OS resources, pipeline handlers, EventLoop scheduling, decoder cumulation, ByteBufs, TLS state, session metadata, and possibly pending requests/responses. With only a global limit, one client can consume most of the resources. With only an IP limit, many users behind a shared NAT can block each other, while an attacker can also distribute connections across many addresses.
 
-Admission control vì vậy thường cần nhiều lớp: **giới hạn toàn máy chủ**, **giới hạn theo địa chỉ peer trước xác thực**, và **giới hạn theo danh tính đã xác thực**. Mỗi connection được cấp một quota lease và phải trả lease đúng một lần khi Channel đóng. Các giới hạn này cần phối hợp với handshake timeout, giới hạn request in-flight, backpressure, giới hạn bộ nhớ và quota cấp cụm nếu server chạy nhiều instance.
+Admission control therefore usually needs multiple layers: **a server-wide limit**, **a pre-authentication peer-address limit**, and **an authenticated-identity limit**. Each connection is granted a quota lease and must return that lease exactly once when the Channel closes. These limits must coordinate with handshake timeouts, in-flight request limits, backpressure, memory caps, and cluster-level quotas if the server runs multiple instances.
 
-Bài thuộc chương **TCP server** của module `RUNTIME_NETWORK_ENGINE_NETTY`. Module học cách xây dựng client/server bất đồng bộ với Netty, hiểu EventLoop, Channel, pipeline handler, codec và TCP/UDP; đồng thời quản lý ByteBuf, reference counting, backpressure, TLS, EmbeddedChannel và tránh chặn EventLoop. Bài này tập trung vào giới hạn connection theo máy chủ và danh tính, cách triển khai an toàn trong Netty 4.x và kiểm thử vòng đời quota.
+This lesson belongs to the **TCP server** chapter of module `RUNTIME_NETWORK_ENGINE_NETTY`. The module teaches how to build asynchronous clients/servers with Netty, understanding EventLoop, Channel, pipeline handlers, codecs, and TCP/UDP; while managing ByteBuf, reference counting, backpressure, TLS, EmbeddedChannel, and avoiding blocking the EventLoop. This lesson focuses on limiting connections by server and identity, safe implementation in Netty 4.x, and testing quota lifecycles.
 
-## 1. Vì sao phải giới hạn connection?
+## 1. Why Must Connections Be Limited?
 
-Một connection không chỉ là một socket. Trong server Netty, mỗi Channel có thể kéo theo:
+A connection is not just a socket. In a Netty server, each Channel can pull in:
 
-- Socket và tài nguyên hệ điều hành.
-- Đối tượng Channel, pipeline, handler và metadata.
-- EventLoop registration và các task đang chờ.
-- Decoder cumulation, inbound/outbound ByteBuf và TLS buffers.
-- Session, principal, request map và timeout.
-- Queue công việc backend, response đang chờ ghi và callback bất đồng bộ.
+- Socket and OS resources.
+- Channel objects, pipelines, handlers, and metadata.
+- EventLoop registration and pending tasks.
+- Decoder cumulation, inbound/outbound ByteBufs, and TLS buffers.
+- Session, principal, request map, and timeouts.
+- Backend work queues, pending outbound responses, and asynchronous callbacks.
 
-Nếu server nhận connection vô hạn, tài nguyên có thể cạn trước khi CPU đạt mức cao. Server có thể gặp lỗi mở file/socket, direct memory tăng, heap pressure, EventLoop lag hoặc backend queue bị nghẽn.
+If the server accepts unlimited connections, resources can exhaust before CPU reaches high utilization. The server can hit open file/socket errors, direct memory growth, heap pressure, EventLoop lag, or congested backend queues.
 
 ~~~text
 Client connections
@@ -29,12 +29,12 @@ Client connections
        |
        v
 +--------------------------+
-| Global server quota      |  tổng số Channel
+| Global server quota      |  total Channels
 +--------------------------+
        |
        v
 +--------------------------+
-| Pre-auth IP quota        |  nguồn mạng đã xác minh
+| Pre-auth IP quota        |  verified network source
 +--------------------------+
        |
        v
@@ -58,52 +58,52 @@ Client connections
 +--------------------------+
 ~~~
 
-**Giới hạn connection không thay thế giới hạn request.** Một client chỉ mở một connection vẫn có thể gửi hàng nghìn request đồng thời, giữ nhiều response hoặc tạo payload lớn. Ngược lại, một client có thể cần nhiều connection hợp lệ cho nhiều thiết bị hoặc luồng công việc. Hãy xác định rõ tài nguyên nào đang được giới hạn.
+**Connection limits do not replace request limits.** A client opening only one connection can still send thousands of concurrent requests, hold many responses, or produce huge payloads. Conversely, a legitimate client may need multiple valid connections across multiple devices or workflows. Clearly identify which resource is being bounded.
 
-## 2. Ba lớp quota thường cần có
+## 2. Three Quota Layers Commonly Needed
 
-### 2.1. Giới hạn toàn máy chủ
+### 2.1. Server-Wide Limit
 
-Giới hạn tổng số Channel mà một server process chấp nhận duy trì. Ví dụ server chỉ cho phép tối đa 20.000 connection đồng thời. Khi đạt ngưỡng, connection mới bị từ chối hoặc đóng sớm theo chính sách.
+Limits the total number of Channels a server process accepts to maintain. For instance, the server allows at most 20,000 concurrent connections. When reached, new connections are rejected or closed early per policy.
 
-Global limit bảo vệ tổng tài nguyên của process, nhưng không ngăn một IP hoặc một danh tính chiếm phần lớn quota.
+The global limit protects total process resources, but does not prevent one IP or one identity from consuming most of the quota.
 
-### 2.2. Giới hạn theo địa chỉ IP trước xác thực
+### 2.2. Pre-Authentication IP Limit
 
-Giới hạn số connection đang mở từ cùng một địa chỉ nguồn. Đây là lớp hữu ích trước khi server biết client là ai.
+Limits the number of open connections from the same source address. This layer is useful before the server knows who the client is.
 
-IP limit có các hạn chế:
+IP limits have caveats:
 
-- Nhiều người dùng có thể chia sẻ một địa chỉ NAT, proxy doanh nghiệp hoặc mạng di động.
-- Một người dùng có thể thay đổi địa chỉ IP hoặc dùng nhiều mạng.
-- IPv6 privacy addresses có thể thay đổi theo thời gian.
-- Nếu server nằm sau load balancer, địa chỉ socket nhìn thấy có thể chỉ là IP của proxy.
+- Many users may share a single NAT address, corporate proxy, or mobile carrier network.
+- A user may change IP addresses or switch across networks.
+- IPv6 privacy addresses can rotate over time.
+- Behind a load balancer, the socket address seen may be only the proxy's IP.
 
-Vì vậy IP quota là **tín hiệu admission và chống lạm dụng**, không phải danh tính người dùng.
+Thus, IP quota is **an admission and anti-abuse signal**, not a user identity.
 
-### 2.3. Giới hạn theo danh tính sau xác thực
+### 2.3. Post-Authentication Identity Limit
 
-Sau khi TLS/application authentication thành công, server có thể giới hạn số connection theo principal, tenant hoặc tài khoản. Ví dụ một tài khoản chỉ được duy trì tối đa 5 session đồng thời.
+After TLS/application authentication succeeds, the server can limit connections per principal, tenant, or account. For instance, one account may maintain at most 5 concurrent sessions.
 
-Identity quota phải dùng định danh chuẩn do authentication service cấp, không lấy username/header do client tự khai báo làm khóa quota. Với hệ thống multi-tenant, khóa nên bao gồm issuer, tenant và subject để tránh hai principal cùng tên bị gộp nhầm.
+Identity quotas must use a canonical identifier issued by the authentication service, never a client-declared username/header as the quota key. In multi-tenant systems, the key should include issuer, tenant, and subject to prevent principals with the same name from colliding.
 
-| Lớp | Thời điểm áp dụng | Khóa | Mục tiêu |
+| Layer | When applied | Key | Goal |
 |---|---|---|---|
-| Global server | Khi Channel được accept/active | Server process hoặc instance | Bảo vệ tổng tài nguyên |
-| Per-IP | Trước authentication | Địa chỉ peer đã chuẩn hóa | Hạn chế một nguồn tạo nhiều connection |
-| Per-identity | Sau authentication | Principal canonical | Công bằng theo người dùng/tenant |
-| Per-tenant | Sau khi xác định tenant | Tenant ID | Bảo vệ ngân sách từng khách hàng |
-| Per-device | Sau xác thực thiết bị | Device ID đã xác minh | Hạn chế một thiết bị chiếm session |
-| In-flight requests | Sau khi parse request | Channel/principal/tenant | Bảo vệ backend và queue |
+| Global server | When Channel is accepted/active | Server process or instance | Protect total resources |
+| Per-IP | Before authentication | Normalized peer address | Curb one source from opening many connections |
+| Per-identity | After authentication | Canonical principal | Fairness per user/tenant |
+| Per-tenant | After determining tenant | Tenant ID | Protect each customer's budget |
+| Per-device | After device authentication | Verified device ID | Stop one device from monopolizing sessions |
+| In-flight requests | After parsing request | Channel/principal/tenant | Protect backend and queues |
 
-Không nhất thiết phải bật mọi lớp. Chọn theo threat model, loại client và ngân sách tài nguyên.
+You do not necessarily need every layer enabled. Choose based on threat model, client types, and resource budgets.
 
-## 3. Phân biệt accept backlog và số connection đang hoạt động
+## 3. Distinguish Accept Backlog from Active Connection Count
 
-Trong Netty, server TCP dùng `ServerBootstrap` để bind listener và nhận child Channel. Có hai khái niệm dễ bị nhầm:
+In Netty, a TCP server uses `ServerBootstrap` to bind a listener and accept child Channels. Two concepts are easily confused:
 
-- `SO_BACKLOG` điều chỉnh kích thước hàng đợi kết nối chờ được accept theo hành vi hệ điều hành.
-- Global connection quota trong ứng dụng giới hạn số child Channel mà process cho phép duy trì sau khi chúng được accept và pipeline bắt đầu hoạt động.
+- `SO_BACKLOG` tunes the queue size of connections awaiting accept according to OS behavior.
+- The application's global connection quota limits how many child Channels the process allows to stay open after acceptance and pipeline activation.
 
 ~~~text
 Client SYN
@@ -111,28 +111,28 @@ Client SYN
    v
 TCP stack / listen backlog
    |
-   | kết nối hoàn tất, chờ accept
+   | handshake completes, awaiting accept
    v
 Netty accept loop
    |
    v
-Child SocketChannel được tạo
+Child SocketChannel created
    |
    v
 channelActive -> application admission quota
    |
-   +---- quota OK ----> tiếp tục pipeline
+   +---- quota OK ----> proceed with pipeline
    |
    +---- quota full --> close child Channel
 ~~~
 
-`SO_BACKLOG` **không phải** giới hạn số connection đồng thời. Tăng backlog không làm server có khả năng phục vụ nhiều session hơn; nó chỉ thay đổi cách hệ điều hành xếp hàng connection chờ accept. Giới hạn file descriptor, kernel TCP settings và container limits vẫn cần được tính riêng.
+`SO_BACKLOG` is **not** a limit on concurrent connections. Increasing backlog does not enable the server to serve more sessions; it only changes how the OS queues connections awaiting accept. File descriptor limits, kernel TCP settings, and container limits still must be accounted for separately.
 
-Admission handler ở `channelActive` có thể đóng một Channel ngay khi quota đầy, nhưng socket đã được accept trong một khoảng thời gian ngắn. Nếu cần từ chối sớm hơn ở tầng mạng, có thể dùng load balancer, firewall, proxy hoặc giới hạn accept/connection tại hạ tầng; ứng dụng vẫn cần quota nội bộ vì các lớp ngoài không thay thế được kiểm soát theo identity.
+An admission handler in `channelActive` can close a Channel immediately when quota is full, though the socket was briefly accepted. To reject earlier at the network layer, use a load balancer, firewall, proxy, or infrastructure-level accept/connection limits; the application still needs internal quotas because outer layers cannot substitute for per-identity controls.
 
-## 4. IP quota phải tính đúng địa chỉ peer
+## 4. IP Quotas Must Compute the Right Peer Address
 
-Với child `SocketChannel`, địa chỉ nguồn TCP có thể đọc từ `channel.remoteAddress()`:
+For a child `SocketChannel`, the TCP source address can be read from `channel.remoteAddress()`:
 
 ~~~java
 import java.net.InetAddress;
@@ -143,40 +143,40 @@ static InetAddress peerAddress(SocketAddress remote) {
     if (!(remote instanceof InetSocketAddress address)) {
         return null;
     }
-    return address.getAddress(); // Có thể null nếu chưa resolve.
+    return address.getAddress(); // May be null if unresolved.
 }
 ~~~
 
-Địa chỉ này là địa chỉ peer mà socket nhìn thấy. Nếu server nằm sau proxy/load balancer, peer có thể là proxy. Không được lấy header như `X-Forwarded-For` từ bất kỳ client nào rồi dùng nó làm khóa quota; client có thể giả mạo header đó.
+This address is the peer address seen by the socket. Behind a proxy/load balancer, the peer may be the proxy. Never trust a header like `X-Forwarded-For` from arbitrary clients to use as a quota key; clients can spoof that header.
 
-Nếu cần địa chỉ client gốc:
+If the original client address is needed:
 
-1. Chỉ tin metadata địa chỉ từ proxy nằm trong danh sách trusted proxies.
-2. Proxy phải xóa header do client gửi và tự ghi giá trị đã xác minh.
-3. Xác định rõ thứ tự và quy tắc parse chuỗi proxy chain.
-4. Giới hạn số hop và từ chối format sai.
-5. Không dùng IP được proxy báo như danh tính xác thực.
+1. Trust address metadata only from proxies in a trusted proxy list.
+2. The proxy must strip client-supplied headers and write its own verified value.
+3. Explicitly specify the order and parsing rules for proxy chains.
+4. Bound hop counts and reject malformed formats.
+5. Never use a proxy-reported IP as an authenticated identity.
 
-Nếu sử dụng PROXY protocol, chỉ bật decoder trên listener được bảo vệ để client Internet không thể giả mạo metadata đó trực tiếp.
+If using the PROXY protocol, enable its decoder only on protected listeners so Internet clients cannot forge that metadata directly.
 
-### NAT và fairness
+### NAT and Fairness
 
-Một mạng văn phòng có thể có hàng trăm thiết bị cùng đi ra qua một IP public. Nếu giới hạn chỉ 10 connection/IP, một tổ chức có thể bị từ chối dù mỗi người dùng đều hợp lệ. Với hệ thống consumer, IP quota có thể đặt tương đối rộng, kết hợp giới hạn theo identity sau auth.
+An office network can put hundreds of devices behind one public IP. A limit of 10 connections/IP could block an entire organization even when every user is legitimate. For consumer systems, IP quotas can be set relatively generously alongside post-auth identity limits.
 
-IPv6 cũng cần chính sách rõ: giới hạn theo địa chỉ đầy đủ, theo prefix hoặc theo một nhóm mạng. Gộp toàn bộ một prefix quá rộng có thể ảnh hưởng người dùng không liên quan; dùng địa chỉ đầy đủ có thể bị né bằng privacy address. Đây là quyết định vận hành, không có một prefix phù hợp cho mọi mạng.
+IPv6 also needs clear policy: limit by full address, by prefix, or by network block. Aggregating too broad a prefix affects unrelated users; using exact addresses can be bypassed with privacy addresses. This is an operational decision; no single prefix fits every network.
 
-## 5. Identity quota chỉ áp dụng sau xác thực thành công
+## 5. Identity Quotas Apply Only After Successful Authentication
 
-Trước authentication, server chưa biết principal thật. Một client có thể gửi tên tài khoản của người khác, tenant ID tùy ý hoặc device ID giả. Vì vậy:
+Before authentication, the server does not know the real principal. A client could send someone else's account name, an arbitrary tenant ID, or a fake device ID. Therefore:
 
-- Dùng IP/global quota và handshake timeout trước xác thực.
-- Chỉ cấp identity lease sau khi authentication service xác minh thành công.
-- Khóa quota bằng canonical principal, không dùng display name hoặc trường client tự gửi.
-- Với multi-tenant, bao gồm issuer và tenant trong khóa.
-- Nếu một Channel đổi principal sau khi xác thực, phải có quy trình chuyển quota rõ ràng.
-- Khi Channel đóng, identity lease phải được trả cùng global/IP leases.
+- Enforce IP/global quotas and handshake timeouts prior to authentication.
+- Grant an identity lease only after the authentication service verifies the principal.
+- Key quotas by canonical principal, never display names or client-asserted fields.
+- In multi-tenant setups, include issuer and tenant in the key.
+- If a Channel switches principals after authentication, enforce an explicit quota transfer flow.
+- When the Channel closes, release the identity lease alongside global/IP leases.
 
-Ví dụ khóa danh tính có thể là một record:
+An example identity key can be a record:
 
 ~~~java
 record PrincipalKey(
@@ -195,24 +195,24 @@ record PrincipalKey(
 }
 ~~~
 
-Đừng ghép chuỗi bằng dấu phân cách tùy ý nếu thành phần có thể chứa chính dấu phân cách đó. Một record hoặc cấu trúc key có equality rõ ràng giúp tránh collision do cách serialize không nhất quán.
+Avoid concatenating strings with arbitrary delimiters if components could contain that delimiter. A record or structured key with well-defined equality avoids collisions from inconsistent serialization.
 
-### Giới hạn trước và sau authentication
+### Limits Before and After Authentication
 
-| Giai đoạn | Quota nên dùng | Rủi ro cần chặn |
+| Phase | Quotas to use | Risks to block |
 |---|---|---|
-| TCP accept/Channel active | Global + per-IP | Connection flood |
-| TLS handshake | Global + per-IP + handshake concurrency | Chiếm socket và CPU TLS |
-| Application HELLO/AUTH | Global + per-IP + handshake timeout/retry | Giữ connection chưa xác thực |
-| Authenticated session | Global + per-IP + identity + tenant/device nếu cần | Một principal chiếm nhiều session |
-| Request processing | In-flight count/bytes + backend queue | Một session gửi quá nhiều request |
-| Outbound | Pending bytes + writable state | Client đọc chậm giữ memory |
+| TCP accept/Channel active | Global + per-IP | Connection floods |
+| TLS handshake | Global + per-IP + handshake concurrency | Exhausting sockets and TLS CPU |
+| Application HELLO/AUTH | Global + per-IP + handshake timeout/retry | Holding unauthenticated connections open |
+| Authenticated session | Global + per-IP + identity + tenant/device if needed | One principal hoarding sessions |
+| Request processing | In-flight count/bytes + backend queue | One session flooding requests |
+| Outbound | Pending bytes + writable state | Slow-reading clients pinning memory |
 
-Không đợi đến lúc authentication hoàn tất mới giới hạn connection. Một lượng lớn connection chưa xác thực vẫn có thể tiêu thụ socket, TLS state, ByteBuf và EventLoop tasks.
+Do not wait until authentication completes to bound connections. A flood of unauthenticated connections can still consume sockets, TLS state, ByteBufs, and EventLoop tasks.
 
-## 6. Cấp và trả quota như một lease
+## 6. Acquiring and Releasing Quotas as a Lease
 
-Mỗi lần tăng counter cần có một quyền sở hữu rõ ràng. Khi Channel được admission, cấp global lease và IP lease. Sau khi xác thực, cấp identity lease. Khi Channel đóng, trả identity lease nếu có, rồi trả IP và global lease.
+Every counter increment needs clear ownership. When a Channel is admitted, acquire the global lease and IP lease. After authentication, acquire the identity lease. When the Channel closes, release the identity lease if held, then release the IP and global leases.
 
 ~~~text
 Channel accepted
@@ -235,18 +235,18 @@ ACTIVE SESSION
      v
 channelInactive / cleanup
      |
-     +--> releaseIdentity() (nếu có)
+     +--> releaseIdentity() (if held)
      +--> releaseIp()
      +--> releaseGlobal()
 ~~~
 
-Đường từ chối cũng phải hoàn tác các lease đã cấp. Ví dụ global đã tăng nhưng IP quota thất bại thì global phải giảm ngay. Nếu không, mỗi lần từ chối lại làm counter bị rò.
+Rejection paths must also roll back already-acquired leases. For instance, if global succeeded but IP quota failed, global must decrement immediately. Otherwise, every rejection leaks a counter slot.
 
-**Không dùng số lần gọi `channelActive` làm số lần release.** Lifecycle có thể có nhiều nhánh: từ chối ngay, Channel đóng bất thường, handshake timeout, exception, server shutdown hoặc handler bị gỡ. Hãy giữ trạng thái lease theo Channel và làm cleanup idempotent.
+**Do not equate the number of `channelActive` calls with the number of releases.** Lifecycles have multiple branches: immediate rejection, abnormal Channel closure, handshake timeout, exceptions, server shutdown, or handler removal. Track lease state per Channel and make cleanup idempotent.
 
-## 7. Triển khai ConnectionQuota an toàn khi nhiều EventLoop cùng cấp phát
+## 7. Implementing ConnectionQuota Safely Across Concurrent EventLoops
 
-Nhiều EventLoop có thể xử lý Channel đồng thời. Dùng `AtomicInteger` cho tổng server và `ConcurrentHashMap.compute()` để cập nhật count theo từng key. Không dùng chuỗi thao tác `get -> if -> put` riêng rẽ vì hai thread có thể cùng nhìn thấy quota còn chỗ và cùng vượt giới hạn.
+Multiple EventLoops can process Channels concurrently. Use `AtomicInteger` for server totals and `ConcurrentHashMap.compute()` to update per-key counts. Never use separate `get -> if -> put` steps because two threads can both observe available quota and exceed the limit together.
 
 ~~~java
 import java.net.InetAddress;
@@ -360,13 +360,13 @@ public final class ConnectionQuota {
 }
 ~~~
 
-`ConcurrentHashMap.compute()` thực hiện cập nhật nguyên tử cho từng key. Hai IP khác nhau có thể được xử lý song song; cùng một IP được tuần tự hóa trong thao tác compute tương ứng. Global counter dùng CAS để không vượt giới hạn khi nhiều EventLoop cùng nhận Channel.
+`ConcurrentHashMap.compute()` performs atomic updates per key. Different IPs can proceed in parallel; updates for the same IP are serialized within their `compute` call. The global counter uses CAS so it cannot overshoot when multiple EventLoops accept Channels simultaneously.
 
-Code này là quota **trong một JVM**. Nó không tạo ra giới hạn chính xác toàn cluster nếu server có nhiều process hoặc nhiều pod. Cũng cần cân nhắc chi phí compute khi một IP rất nóng; quota là admission path nên nên đo dưới tải thực.
+This code provides **in-JVM** quotas. It does not enforce a strict cluster-wide limit when the server runs across multiple processes or pods. Also consider `compute` contention cost if a single IP is very hot; quota sits on the admission path and should be benchmarked under realistic load.
 
-## 8. Gắn lease với vòng đời Channel
+## 8. Tying Leases to the Channel Lifecycle
 
-Handler admission được cài riêng cho mỗi child Channel và giữ thông tin lease đã cấp. Ví dụ sau áp dụng global + per-IP khi Channel active, rồi cung cấp phương thức để authentication handler cấp identity quota.
+The admission handler is installed per child Channel and holds its granted lease flags. The example below enforces global + per-IP on Channel active, then exposes a method for the authentication handler to acquire the identity quota.
 
 ~~~java
 import io.netty.channel.ChannelHandlerContext;
@@ -392,7 +392,7 @@ public final class ConnectionAdmissionHandler
         this(quota, null);
     }
 
-    // Package-private seam để test EmbeddedChannel không cần socket thật.
+    // Package-private seam for EmbeddedChannel tests without real sockets.
     ConnectionAdmissionHandler(
             ConnectionQuota quota, InetAddress testPeerOverride) {
         this.quota = quota;
@@ -430,7 +430,7 @@ public final class ConnectionAdmissionHandler
         return address.getAddress();
     }
 
-    /** Gọi sau khi authentication đã xác minh principal. */
+    /** Call after authentication has verified the principal. */
     public boolean onAuthenticated(
             ChannelHandlerContext ctx, PrincipalKey principal) {
 
@@ -448,7 +448,7 @@ public final class ConnectionAdmissionHandler
             if (identityKey.equals(principal)) {
                 return true;
             }
-            // Đổi principal cần một thủ tục transfer quota riêng.
+            // Changing principals requires a dedicated quota transfer procedure.
             ctx.close();
             return false;
         }
@@ -471,8 +471,8 @@ public final class ConnectionAdmissionHandler
 
     @Override
     public void handlerRemoved(ChannelHandlerContext ctx) throws Exception {
-        // Không cho việc gỡ admission handler làm Channel đang sống
-        // thoát khỏi quota accounting.
+        // Prevent removing the admission handler from letting a live Channel
+        // escape quota accounting.
         if (ctx.channel().isActive()) {
             ctx.close().addListener(future -> releaseAll());
         } else {
@@ -500,13 +500,13 @@ public final class ConnectionAdmissionHandler
 }
 ~~~
 
-Handler không có `@Sharable` vì nó giữ state lease riêng cho một Channel. Mọi thay đổi state/lease của handler được thực hiện trên EventLoop của Channel. Khi `channelInactive` và `handlerRemoved` cùng dẫn đến cleanup, các boolean lease đảm bảo mỗi quota được trả tối đa một lần.
+The handler lacks `@Sharable` because it maintains lease state for a single Channel. All state/lease updates occur on the Channel's EventLoop. When both `channelInactive` and `handlerRemoved` trigger cleanup, the lease booleans ensure each quota is released at most once.
 
-Trong ứng dụng thật, hãy giữ admission handler trong pipeline suốt đời Channel. Việc gỡ handler khi Channel còn active sẽ đóng Channel theo ví dụ để tránh bỏ qua quota. Nếu cần thay đổi principal trong cùng session, hãy định nghĩa thao tác transfer: acquire quota mới trước, rồi release quota cũ sau khi chuyển thành công.
+In real applications, keep the admission handler in the pipeline for the Channel's entire lifetime. Removing the handler while the Channel is still active closes the Channel in this example to prevent bypassing quotas. If principal switching within a session is needed, define a transfer operation: acquire the new quota first, then release the old quota once switching succeeds.
 
-## 9. Gọi identity quota sau khi authentication hoàn tất
+## 9. Acquiring Identity Quota After Authentication Completes
 
-Authentication có thể chạy bất đồng bộ, ví dụ cần gọi identity provider hoặc kiểm tra chữ ký. Không được block EventLoop bằng JDBC, HTTP client đồng bộ hoặc `Future.get()`.
+Authentication may run asynchronously, such as calling an identity provider or verifying signatures. Never block the EventLoop with JDBC, synchronous HTTP clients, or `Future.get()`.
 
 ~~~text
 Channel EventLoop
@@ -532,10 +532,10 @@ ConnectionAdmissionHandler.onAuthenticated(...)
       +---- quota full ------> close / generic limit response
 ~~~
 
-Ví dụ tích hợp trong callback:
+Example integration in the callback:
 
 ~~~java
-// Callback có thể hoàn tất trên worker thread.
+// Callback may complete on a worker thread.
 void onAuthenticationResult(
         ChannelHandlerContext ctx,
         PrincipalKey principalKey,
@@ -543,7 +543,7 @@ void onAuthenticationResult(
 
     ctx.executor().execute(() -> {
         if (!ctx.channel().isActive()) {
-            return; // Connection đã đóng trong lúc auth chạy.
+            return; // Connection closed while auth was running.
         }
         if (!authenticated) {
             ctx.close();
@@ -558,19 +558,19 @@ void onAuthenticationResult(
             return;
         }
 
-        // Chỉ chuyển session sang ACTIVE sau khi identity lease được cấp.
+        // Transition session to ACTIVE only after identity lease is granted.
         activateSession(ctx, principalKey);
     });
 }
 ~~~
 
-Callback truyền trực tiếp `PrincipalKey` đã được authentication service xác minh vào quota manager, tránh phải serialize thành chuỗi có nguy cơ collision. `activateSession` chỉ cập nhật session sau khi identity quota được cấp. Nếu callback chạy sau khi Channel đã đóng, không cấp quota và không tạo session.
+The callback passes the `PrincipalKey` verified by the authentication service directly into the quota manager, avoiding collision-prone string serialization. `activateSession` updates session state only after the identity quota is granted. If the callback runs after the Channel has closed, it acquires no quota and creates no session.
 
-Nếu EventLoop đang shutdown và không nhận task callback, ứng dụng cần cleanup tài nguyên authentication result ở phía executor. Không chuyển ByteBuf inbound sang worker chỉ để xác thực nếu có thể chuyển DTO/token đã copy; nếu bắt buộc giữ ByteBuf thì phải retain/copy và release đúng mọi nhánh.
+If the EventLoop is shutting down and rejects the callback task, the application must clean up authentication result resources on the executor side. Do not pass an inbound ByteBuf to workers solely for auth when a copied DTO/token suffices; if holding a ByteBuf is unavoidable, retain/copy and release along every branch.
 
-## 10. Tích hợp vào ServerBootstrap
+## 10. Integrating into ServerBootstrap
 
-Admission handler phải được đặt sớm trong pipeline của child Channel để giới hạn global/IP trước TLS handshake và application parsing:
+The admission handler must be placed early in the child Channel pipeline to enforce global/IP limits before TLS handshake and application parsing:
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -607,127 +607,127 @@ public final class QuotaTcpServer {
                                 "admission",
                                 new ConnectionAdmissionHandler(quota));
 
-                        // TLS, frame decoder, codec, authentication
-                        // và business handlers được cài sau admission.
+                        // TLS, frame decoder, codec, authentication,
+                        // and business handlers are installed after admission.
                         installProtocolHandlers(ch.pipeline());
                     }
                 })
                 .bind(port)
-                .sync() // Chỉ gọi từ startup thread.
+                .sync() // Call only from startup thread.
                 .channel();
     }
 
     private static void installProtocolHandlers(
             io.netty.channel.ChannelPipeline pipeline) {
-        // Ứng dụng cài SslHandler, frame decoder,
-        // authentication handler và business handler tại đây.
+        // Application installs SslHandler, frame decoder,
+        // authentication handler, and business handlers here.
     }
 }
 ~~~
 
-`SO_BACKLOG` điều chỉnh accept queue; `ConnectionQuota` mới là giới hạn Channel của ứng dụng. `SO_KEEPALIVE` hỗ trợ phát hiện một số kết nối peer chết theo chính sách hệ điều hành, nhưng không thay idle timeout của protocol. Watermark là tín hiệu backpressure outbound, không phải tổng quota connection.
+`SO_BACKLOG` tunes the accept queue; `ConnectionQuota` is the application's actual Channel limit. `SO_KEEPALIVE` helps detect some dead peers per OS policy, but does not replace protocol idle timeouts. Watermarks signal outbound backpressure, not total connection quotas.
 
-Trong production, boss/worker group và server Channel cần lifecycle coordinator để shutdown có deadline. Khi shutdown, dừng nhận connection mới, đóng hoặc drain child channels theo policy, để `channelInactive` trả lease, rồi mới dừng EventLoop groups.
+In production, boss/worker groups and the server Channel need a lifecycle coordinator for deadline-bounded shutdown. During shutdown, stop accepting new connections, close or drain child channels per policy so `channelInactive` returns leases, and then stop EventLoop groups.
 
-## 11. Giới hạn handshake và connection chưa xác thực
+## 11. Limiting Handshakes and Unauthenticated Connections
 
-Global/IP quota bảo vệ số Channel, nhưng một client có thể giữ connection chưa xác thực trong thời gian dài. Cần thêm:
+Global/IP quotas cap Channel counts, yet a client could keep an unauthenticated connection open for a long time. Also add:
 
 - TLS handshake timeout.
 - Application HELLO/AUTH deadline.
-- Giới hạn số lần auth thất bại theo IP và principal đã xác minh.
-- Giới hạn số handshake đang xử lý đồng thời.
-- Bounded executor cho công việc xác thực.
-- Rate limit cho các message bootstrap.
-- Generic error hoặc close policy không tiết lộ số session hiện tại của tài khoản.
+- Failed authentication attempt limits per IP and per verified principal.
+- Cap on concurrent in-progress handshakes.
+- Bounded executor for authentication work.
+- Rate limits on bootstrap messages.
+- Generic error or close policy that does not disclose an account's current session count.
 
-Có thể dùng SSL handshake timeout của Netty SSL handler tùy phiên bản API và `IdleStateHandler` cho application inactivity. Không nên dùng một timeout duy nhất cho mọi giai đoạn nếu TLS handshake và authentication có ngân sách thời gian khác nhau.
+Use the Netty SSL handler's SSL handshake timeout (depending on API version) and `IdleStateHandler` for application inactivity. Do not use a single timeout for all phases if TLS handshakes and authentication have different time budgets.
 
-Kẻ tấn công có thể dùng nhiều IP để né per-IP; có thể mở nhiều connection chưa auth để né per-identity; hoặc dùng nhiều tài khoản để né identity quota. Do đó các lớp cần phối hợp với global limit, rate limit, challenge/abuse controls và hạ tầng mạng.
+Attackers can use multiple IPs to evade per-IP limits, open many unauthenticated connections to evade per-identity limits, or use multiple accounts to evade identity quotas. Therefore, these layers must work together with global limits, rate limits, challenge/abuse controls, and network infrastructure.
 
-## 12. Quota connection khác quota request, memory và bandwidth
+## 12. Connection Quotas Differ from Request, Memory, and Bandwidth Quotas
 
-Một connection được chấp nhận không có nghĩa nó được phép tạo tài nguyên không giới hạn. Thiết kế server nên tách:
+An accepted connection does not get unlimited resource usage. Server design should separate:
 
-| Resource | Giới hạn ví dụ | Đơn vị |
+| Resource | Example limit | Unit |
 |---|---|---|
-| Active connections | Max toàn server, IP, identity | Channel |
-| Concurrent handshakes | Max TLS/auth đang diễn ra | Handshake |
-| In-flight requests | Max request chưa hoàn tất | Request |
-| In-flight bytes | Tổng payload đang xử lý | Byte |
-| Outbound pending | Watermark và queue cap | Byte/message |
-| Rate | Request hoặc byte mỗi giây | req/s, bytes/s |
-| Idle duration | Thời gian không có hoạt động hợp lệ | Giây |
+| Active connections | Server-wide, IP, identity max | Channel |
+| Concurrent handshakes | Max active TLS/auth handshakes | Handshake |
+| In-flight requests | Max uncompleted requests | Request |
+| In-flight bytes | Total payload under processing | Byte |
+| Outbound pending | Watermarks and queue cap | Byte/message |
+| Rate | Requests or bytes per second | req/s, bytes/s |
+| Idle duration | Time without valid activity | Seconds |
 | Per-tenant work | CPU/backend concurrency | Task/weight |
-| File descriptors | Giới hạn process/container/OS | Descriptor |
+| File descriptors | Process/container/OS limit | Descriptor |
 
-Nếu mỗi connection được phép giữ tối đa 2 MiB inbound/outbound state, thì 10.000 connection có thể tạo ngân sách hàng chục GiB trước khi tính overhead. Đây chỉ là phép nhân ước lượng; thực tế cần đo ByteBuf capacity, TLS buffers, queue và memory ứng dụng.
+If each connection is allowed up to 2 MiB of inbound/outbound state, 10,000 connections could create a budget of tens of GiB before overhead. That is only a rough multiplication; in practice measure ByteBuf capacity, TLS buffers, queues, and application memory.
 
-### Backpressure khi Channel không writable
+### Backpressure When Channel Is Not Writable
 
-Khi `Channel.isWritable()` trả false, producer cần dừng/giảm tốc, hoãn tạo response hoặc từ chối công việc mới theo policy. Không tiếp tục enqueue ByteBuf vào một queue ứng dụng vô hạn. Với request xử lý backend bất đồng bộ, hãy giới hạn cả số task và tổng byte mà task đang giữ.
+When `Channel.isWritable()` returns false, producers must stop/slow down, defer response creation, or reject new work per policy. Do not keep enqueueing ByteBufs into an unbounded application queue. For asynchronous backend requests, limit both task count and total bytes retained by tasks.
 
-Global connection quota bảo vệ số Channel, nhưng backpressure bảo vệ **lượng dữ liệu và công việc trên từng Channel**. Cả hai đều cần thiết.
+Global connection quotas protect Channel counts, whereas backpressure protects **data volume and work per Channel**. Both are required.
 
-## 13. Quota process không phải quota toàn cluster
+## 13. Process Quotas Are Not Cluster-Wide Quotas
 
-Nếu chạy 4 pod, mỗi pod có global limit 10.000, tổng cluster có thể chấp nhận tới khoảng 40.000 Channel, chưa kể connection phân bố không đều. Tương tự, identity limit 5 trên mỗi pod có thể cho phép một tài khoản mở nhiều hơn 5 session nếu nó kết nối tới nhiều pod.
+If running 4 pods, each with a global limit of 10,000, the cluster can accept up to roughly 40,000 Channels, aside from uneven connection distribution. Similarly, a per-pod identity limit of 5 allows an account to open more than 5 sessions across multiple pods.
 
-Các cách giải quyết:
+Solutions:
 
-1. **Gateway/load balancer quota:** giới hạn tổng connection hoặc theo key ở tầng edge.
-2. **Sticky routing:** route cùng principal tới một node/partition để local quota có ý nghĩa hơn; vẫn cần xử lý failover.
-3. **Distributed lease service:** dùng storage có atomic operation để cấp/release quota theo identity trên toàn cụm.
-4. **Partition ownership:** phân vùng principal để chỉ một nhóm node chịu trách nhiệm quota.
-5. **Approximate quota:** chấp nhận sai số có kiểm soát nếu mục tiêu là fairness/abuse prevention chứ không phải billing hoặc security invariant.
+1. **Gateway/load balancer quotas:** bound total or keyed connections at the edge layer.
+2. **Sticky routing:** route the same principal to one node/partition so local quotas are more meaningful; still handle failover.
+3. **Distributed lease service:** use storage with atomic operations to issue/release identity quotas cluster-wide.
+4. **Partition ownership:** shard principals so only a designated node group owns quota enforcement.
+5. **Approximate quotas:** accept bounded error if the goal is fairness/abuse prevention rather than strict billing or security invariants.
 
-Distributed lease phải xử lý node crash và network partition. Có thể dùng lease TTL/heartbeat, nhưng TTL quá ngắn sẽ giải phóng nhầm session đang sống khi heartbeat trễ; TTL quá dài làm quota bị giữ sau crash. Cần fencing token hoặc generation nếu việc tái sử dụng lease có thể tạo race với owner cũ.
+Distributed leases must handle node crashes and network partitions. Lease TTL/heartbeats can be used, but too short a TTL prematurely frees live sessions on delayed heartbeats, while too long a TTL leaves quotas stuck after crashes. Fencing tokens or generation numbers are needed if lease reuse can race with an old owner.
 
-Không gọi distributed database đồng bộ từ EventLoop mỗi lần `channelActive`. Dùng admission service bất đồng bộ/bounded, cache có thời hạn phù hợp hoặc gateway enforcement; nếu quota là invariant bảo mật/billing, thiết kế consistency rõ ràng.
+Never call a distributed database synchronously from the EventLoop on every `channelActive`. Use asynchronous/bounded admission services, short-lived caches where appropriate, or edge enforcement; if quotas are strict security/billing invariants, design consistency explicitly.
 
-## 14. Xử lý khi quota đã đầy
+## 14. Behavior When Quotas Are Full
 
-Khi quota đầy, chính sách cần nhất quán và tránh tiết lộ thông tin không cần thiết:
+When a quota is full, policies must be consistent and avoid leaking unnecessary details:
 
-| Tình huống | Phản ứng gợi ý |
+| Situation | Suggested response |
 |---|---|
-| Global server full | Đóng nhanh hoặc từ chối ở edge; ghi metric tổng |
-| Per-IP full | Đóng nhanh, rate limit và log có sampling |
-| Identity full sau auth | Trả lỗi chung `SESSION_LIMIT` nếu protocol cho phép, rồi đóng hoặc giữ phiên hiện tại theo policy |
-| Handshake concurrency full | Từ chối trước khi gọi backend auth |
-| Request in-flight full | Trả overload/retry-after hoặc tạm dừng đọc |
-| Outbound non-writable | Dừng producer, giới hạn queue và timeout |
-| Distributed quota service unavailable | Fail-open/fail-closed theo threat model, không ngầm bỏ quota |
+| Global server full | Fast-close or reject at edge; record global metric |
+| Per-IP full | Fast-close, rate-limit, and sample logs |
+| Identity full after auth | Return generic `SESSION_LIMIT` if protocol permits, then close or keep existing sessions per policy |
+| Handshake concurrency full | Reject before invoking backend auth |
+| In-flight requests full | Return overload/retry-after or pause reads |
+| Outbound non-writable | Pause producer, cap queues, and enforce timeouts |
+| Distributed quota service unavailable | Fail-open/fail-closed per threat model; never silently drop quotas |
 
-Không trả về số session đang tồn tại hoặc địa chỉ IP của các phiên khác cho client không có quyền xem thông tin đó. Error code nên đủ để client biết có thể retry hay cần người dùng đóng một phiên, nhưng không tiết lộ danh sách session.
+Do not return existing session counts or other sessions' IP addresses to clients lacking authorization to view them. Error codes should tell the client whether to retry or ask the user to close another session, without exposing session lists.
 
-Với identity quota, cần định nghĩa chính sách khi đạt ngưỡng: từ chối connection mới, thay thế phiên cũ nhất, hoặc ưu tiên phiên có hoạt động. Nếu chọn kick-oldest, cần xác định thế nào là cũ, xử lý race giữa hai login đồng thời và bảo đảm không đóng nhầm phiên mới hơn. Không tự động kick phiên đang thực hiện giao dịch quan trọng nếu protocol chưa hỗ trợ handoff.
+For identity quotas, define the policy at threshold: reject the new connection, evict the oldest session, or prioritize active sessions. If choosing kick-oldest, define what "oldest" means, handle races between two simultaneous logins, and avoid closing a newer session by mistake. Never automatically kick a session executing a critical transaction unless the protocol supports handoff.
 
-## 15. Metrics và vận hành
+## 15. Metrics and Operations
 
-Theo dõi quota theo từng lớp:
+Monitor quotas at each layer:
 
-| Metric | Loại | Ý nghĩa |
+| Metric | Type | Meaning |
 |---|---|---|
-| `tcp_active_connections` | Gauge | Tổng Channel đang được quota quản lý |
-| `tcp_connection_rejected_total{reason}` | Counter | Số lần từ chối theo global/IP/identity |
-| `tcp_authenticated_sessions` | Gauge | Số session đã có identity lease |
-| `tcp_identity_limit_rejected_total` | Counter | Từ chối do identity quota |
-| `tcp_handshakes_in_flight` | Gauge | Số TLS/application handshake đang chạy |
-| `tcp_auth_duration_seconds` | Histogram | Thời gian xác thực |
-| `tcp_channel_non_writable` | Gauge/count | Số Channel không writable |
-| `tcp_pending_outbound_bytes` | Gauge | Dữ liệu đang chờ ghi |
-| `tcp_eventloop_lag_seconds` | Histogram/gauge | Độ trễ task EventLoop |
+| `tcp_active_connections` | Gauge | Total Channels managed by quotas |
+| `tcp_connection_rejected_total{reason}` | Counter | Rejections by global/IP/identity |
+| `tcp_authenticated_sessions` | Gauge | Sessions holding an identity lease |
+| `tcp_identity_limit_rejected_total` | Counter | Rejections due to identity quota |
+| `tcp_handshakes_in_flight` | Gauge | Active TLS/application handshakes |
+| `tcp_auth_duration_seconds` | Histogram | Authentication latency |
+| `tcp_channel_non_writable` | Gauge/count | Non-writable Channels |
+| `tcp_pending_outbound_bytes` | Gauge | Data awaiting write |
+| `tcp_eventloop_lag_seconds` | Histogram/gauge | EventLoop task scheduling lag |
 
-Không dùng IP, user ID, tenant ID hoặc session ID tùy ý làm metric label nếu cardinality có thể tăng không giới hạn. Với điều tra từng principal, dùng log/tracing có sampling và kiểm soát quyền truy cập; metric tổng hợp theo nhóm là phù hợp hơn.
+Do not use arbitrary IPs, user IDs, tenant IDs, or session IDs as metric labels if cardinality can grow without bound. For investigating specific principals, use sampled and access-controlled logs/traces; grouped aggregate metrics are safer.
 
-Cần cảnh báo khi active connection tiến gần global cap, tỷ lệ reject tăng, handshake in-flight kéo dài, identity quota reject bất thường hoặc non-writable channels tăng. Một quota quá thấp có thể tạo từ chối hợp lệ; một quota quá cao làm mất tác dụng bảo vệ. Đặt ngưỡng dựa trên tải thực, resource budget và SLA.
+Alert when active connections approach the global cap, rejection rates spike, in-flight handshakes stall, identity quota rejections jump unexpectedly, or non-writable channels climb. Too low a quota rejects valid users; too high a quota fails to protect resources. Tune thresholds based on real load, resource budgets, and SLAs.
 
-## 16. Kiểm thử ConnectionQuota và vòng đời bằng JUnit 5/EmbeddedChannel
+## 16. Testing ConnectionQuota and Lifecycle with JUnit 5/EmbeddedChannel
 
-Kiểm thử phải chứng minh quota không vượt giới hạn khi connection đến đồng thời; từ chối ở lớp IP hoàn tác global lease; từ chối identity vẫn trả global/IP lease khi Channel đóng; `channelInactive` trả mỗi lease đúng một lần; và một principal không thể vượt giới hạn qua nhiều Channel trong cùng process.
+Tests must prove quotas are never exceeded under concurrent arrivals; IP-layer rejection rolls back the global lease; identity rejection still returns global/IP leases when the Channel closes; `channelInactive` releases each lease exactly once; and one principal cannot exceed limits across multiple Channels in the same process.
 
-### 16.1. Kiểm tra quota manager
+### 16.1. Testing the Quota Manager
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -803,9 +803,9 @@ class ConnectionQuotaTest {
 }
 ~~~
 
-Test concurrency dùng `CountDownLatch` để nhiều thread cùng thử acquire. Không chỉ kiểm tra kết quả cuối; cần bảo đảm số accepted không vượt `maxServer`.
+The concurrency test uses `CountDownLatch` so multiple threads contend to acquire simultaneously. Do not check only the final result; verify accepted counts never exceed `maxServer`.
 
-### 16.2. Kiểm tra IP admission bằng EmbeddedChannel
+### 16.2. Testing IP Admission with EmbeddedChannel
 
 ~~~java
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -877,63 +877,63 @@ class ConnectionAdmissionHandlerTest {
 }
 ~~~
 
-`EmbeddedChannel` không mở socket thật; constructor override trong handler chỉ giúp test cung cấp một peer IP cố định. Production luôn lấy peer từ remote address đã được xác minh theo topology proxy. Test identity gọi phương thức admission trên EventLoop của EmbeddedChannel để mô phỏng authentication hoàn tất.
+`EmbeddedChannel` does not open real sockets; the constructor override in the handler simply lets tests supply a fixed peer IP. Production always takes peers from remote addresses verified per proxy topology. The identity test invokes the admission method on EmbeddedChannel's EventLoop to simulate completed authentication.
 
-Bổ sung test cho client disconnect, TLS/application handshake timeout, authentication thất bại, callback auth đến sau khi Channel đóng, cleanup nhiều lần, handler removal, nhiều IP cùng principal, nhiều principal cùng IP và quota cluster-wide nếu hệ thống yêu cầu.
+Add tests for client disconnects, TLS/application handshake timeouts, failed authentication, auth callbacks arriving after Channel close, duplicate cleanup, handler removal, multiple IPs per principal, multiple principals per IP, and cluster-wide quotas if required by your system.
 
-## 17. Các lỗi thường gặp
+## 17. Common Pitfalls
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ dùng `SO_BACKLOG` làm giới hạn connection | Backlog không giới hạn active child Channel | Global quota trong ứng dụng và giới hạn OS |
-| Dùng `ChannelGroup.size()` làm admission atomic | Nhiều EventLoop có thể cùng thấy còn chỗ | Counter/lease atomic |
-| Dùng `get` rồi `put` cho per-IP count | Race và vượt quota | `ConcurrentHashMap.compute()` hoặc atomic counter |
-| Chỉ giới hạn IP | NAT user bị ảnh hưởng; attacker phân tán IP | Kết hợp global và identity quota |
-| Dùng username client gửi làm identity key | Có thể giả mạo hoặc collision tenant | Principal canonical sau authentication |
-| Tin X-Forwarded-For từ mọi peer | Client giả mạo địa chỉ | Chỉ tin trusted proxy và header đã sanitize |
-| Không hoàn tác global khi IP quota fail | Counter global bị rò | Release các lease đã cấp trên nhánh từ chối |
-| Release trong nhiều callback mà không guard | Double-release và counter âm | Lease boolean/idempotent cleanup |
-| Cấp identity quota trước auth | Người chưa xác thực chiếm quota tài khoản | Chỉ cấp sau xác minh |
-| Gọi auth blocking trên EventLoop | Tất cả Channel cùng loop bị chậm | Bounded executor, callback về EventLoop |
-| Chỉ giới hạn connection, không giới hạn request | Một Channel tạo backlog không giới hạn | In-flight request/bytes và rate limit |
-| Local quota nhưng kỳ vọng cluster quota | Một identity vượt limit qua nhiều pod | Gateway/distributed lease/partition ownership |
-| Không timeout pre-auth connection | Socket bị giữ vô thời hạn | TLS và application handshake deadline |
-| Tăng quota mà không đo resource budget | FD, heap/direct memory hoặc backend cạn | Load test và ngân sách mỗi connection |
+| Using only `SO_BACKLOG` as connection limit | Backlog does not limit active child Channels | Application global quota and OS limits |
+| Using `ChannelGroup.size()` as atomic admission | Multiple EventLoops can concurrently see capacity | Atomic counters/leases |
+| Using `get` then `put` for per-IP counts | Races and exceeding quota | `ConcurrentHashMap.compute()` or atomic counters |
+| Limiting only by IP | NAT users penalized; attackers rotate IPs | Combine global and identity quotas |
+| Using client-supplied username as identity key | Spoofing or cross-tenant collisions | Canonical principal post-authentication |
+| Trusting `X-Forwarded-For` from any peer | Clients forge source addresses | Trust only trusted proxies and sanitized headers |
+| Not rolling back global when IP quota fails | Global counter leaks | Release acquired leases on rejection branch |
+| Releasing in multiple callbacks without guards | Double-release and negative counters | Boolean lease flags / idempotent cleanup |
+| Granting identity quota before auth | Unauthenticated clients exhaust account quotas | Grant only after verification |
+| Calling blocking auth on EventLoop | All Channels on same loop stall | Bounded executor, callback to EventLoop |
+| Limiting connections without limiting requests | One Channel creates unbounded backlog | In-flight request/byte and rate limits |
+| Local quota expected to enforce cluster limit | One identity exceeds limit across pods | Gateway/distributed leases/partition ownership |
+| No timeout on pre-auth connections | Sockets held indefinitely | TLS and application handshake deadlines |
+| Raising quotas without measuring resource budgets | Exhausting FDs, heap/direct memory, or backend | Load tests and per-connection budgets |
 
-## 18. Checklist vận hành trước khi mở server
+## 18. Pre-Launch Operational Checklist
 
-- Global connection cap có dựa trên load test và memory/FD budget không?
-- Per-IP policy có xét NAT, IPv6 và proxy topology không?
-- Chỉ trusted proxy mới được cung cấp client address metadata?
-- Identity key có canonical issuer/tenant/subject không?
-- Identity quota chỉ cấp sau authentication thành công?
-- Các nhánh từ chối có rollback lease đã cấp?
-- `channelInactive`/shutdown/handler removal cleanup idempotent?
-- TLS và application handshake có deadline riêng?
-- Auth executor và số handshake in-flight có bounded?
-- Có quota request, in-flight bytes và outbound queue riêng?
-- Có backpressure khi Channel không writable?
-- Cluster-wide quota có cần thiết hay local quota đủ?
-- Có metrics cho active/rejected connections, handshake, identity và pending writes?
-- Có test concurrent acquire, disconnect, timeout, auth failure và shutdown?
-- Error response có tránh tiết lộ thông tin session của principal khác?
+- Is the global connection cap grounded in load tests and memory/FD budgets?
+- Does per-IP policy account for NAT, IPv6, and proxy topology?
+- Do only trusted proxies supply client address metadata?
+- Does the identity key have canonical issuer/tenant/subject?
+- Is the identity quota granted only after authentication succeeds?
+- Do rejection paths roll back already-acquired leases?
+- Is cleanup across `channelInactive`/shutdown/handler removal idempotent?
+- Do TLS and application handshakes have separate deadlines?
+- Are the auth executor and concurrent handshakes bounded?
+- Are there separate quotas for requests, in-flight bytes, and outbound queues?
+- Is backpressure applied when a Channel becomes non-writable?
+- Is a cluster-wide quota needed, or are local quotas sufficient?
+- Are metrics tracked for active/rejected connections, handshakes, identity, and pending writes?
+- Do tests cover concurrent acquisition, disconnects, timeouts, auth failures, and shutdown?
+- Do error responses avoid disclosing session information of other principals?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **`SO_BACKLOG` có giới hạn số Channel đang active không?** Không. Nó liên quan tới hàng đợi connection chờ accept theo hệ điều hành.
-2. **Global quota bảo vệ điều gì?** Tổng tài nguyên connection mà một server process cho phép duy trì.
-3. **Vì sao cần per-IP quota trước authentication?** Vì server chưa biết danh tính thật nhưng vẫn phải bảo vệ socket và handshake resources.
-4. **IP quota có thể ảnh hưởng người dùng hợp lệ nào?** Người dùng chia sẻ NAT/proxy hoặc mạng có nhiều thiết bị cùng public IP.
-5. **Khi nào được cấp identity quota?** Sau khi authentication xác minh principal canonical.
-6. **Vì sao không dùng username do client gửi làm quota key?** Nó có thể giả mạo, thiếu namespace hoặc trùng giữa tenant.
-7. **Làm sao tránh vượt quota khi nhiều EventLoop cùng nhận Channel?** Dùng CAS/atomic operation hoặc `ConcurrentHashMap.compute()` cho từng key.
-8. **Vì sao cần lease state theo Channel?** Để trả đúng các quota đã cấp khi close, timeout, reject hoặc shutdown.
-9. **`channelInactive` có thể là đường cleanup chính không?** Có, nhưng cần cleanup idempotent và xử lý handler removal/lifecycle đặc biệt.
-10. **Một local counter có giới hạn toàn cluster không?** Không; mỗi process chỉ biết Channel nó quản lý.
-11. **Identity quota có thay thế request quota không?** Không; một connection vẫn có thể tạo nhiều request in-flight.
-12. **Watermark có tự dừng producer không?** Không. Ứng dụng phải phản ứng với trạng thái writable và giới hạn queue.
-13. **Có nên gọi database đồng bộ để kiểm tra quota trong `channelActive`?** Không trên EventLoop; dùng admission service bất đồng bộ/bounded hoặc edge enforcement.
-14. **Khi quota identity đầy, có nên trả số session đang tồn tại?** Không nếu client không có quyền xem thông tin đó; dùng lỗi chung theo protocol.
-15. **Tại sao phải test nhánh authentication callback đến muộn?** Channel có thể đã đóng; callback muộn không được tạo lease/session mới.
+1. **Does `SO_BACKLOG` limit active Channels?** No. It relates to the OS queue of connections awaiting accept.
+2. **What does the global quota protect?** Total connection resources a server process permits itself to sustain.
+3. **Why is a pre-authentication per-IP quota needed?** Because the server does not yet know real identities while still needing to protect sockets and handshake resources.
+4. **Which legitimate users can IP quotas affect?** Users sharing NAT/proxies or networks with many devices behind one public IP.
+5. **When should identity quota be acquired?** After authentication verifies the canonical principal.
+6. **Why not use a client-supplied username as the quota key?** It can be spoofed, lack namespaces, or collide across tenants.
+7. **How do you prevent overshooting quotas when multiple EventLoops accept Channels concurrently?** Use CAS/atomic operations or per-key `ConcurrentHashMap.compute()`.
+8. **Why track lease state per Channel?** To return exact acquired quotas on close, timeout, rejection, or shutdown.
+9. **Can `channelInactive` be the primary cleanup path?** Yes, provided cleanup is idempotent and handles handler removal/special lifecycles.
+10. **Does a local counter limit the whole cluster?** No; each process only knows the Channels it manages.
+11. **Does an identity quota replace request quotas?** No; one connection can still generate many in-flight requests.
+12. **Do watermarks automatically stop producers?** No. The application must react to writable status and bound queues.
+13. **Should you call a database synchronously to check quotas in `channelActive`?** Not on the EventLoop; use an async/bounded admission service or edge enforcement.
+14. **When an identity quota is full, should you return the count of existing sessions?** Not if the client lacks permission to view it; return a generic protocol error.
+15. **Why test late authentication callbacks?** The Channel may have closed; late callbacks must not allocate new leases/sessions.
 
-**Ghi nhớ:** Giới hạn connection an toàn cần phối hợp **global server quota**, **per-IP quota trước xác thực** và **per-identity quota sau xác thực**. Mỗi lần acquire là một lease phải được release đúng một lần; cập nhật counter phải nguyên tử vì nhiều EventLoop có thể chạy đồng thời. `SO_BACKLOG` không thay thế active connection cap, IP không phải danh tính, local counter không phải cluster quota và connection quota không thay thế request/memory/backpressure limits. Gắn admission với Channel lifecycle, xác thực trên executor có giới hạn, theo dõi metrics và kiểm thử cả đường từ chối, disconnect, timeout lẫn shutdown để server duy trì fairness và ngân sách tài nguyên dưới tải thực tế.
+**Remember:** Safe connection limiting coordinates **global server quotas**, **pre-auth per-IP quotas**, and **post-auth per-identity quotas**. Every acquisition is a lease that must be released exactly once; counter updates must be atomic because multiple EventLoops run concurrently. `SO_BACKLOG` does not replace active connection caps, IPs are not identities, local counters are not cluster quotas, and connection quotas do not replace request/memory/backpressure limits. Tie admission to the Channel lifecycle, authenticate on bounded executors, monitor metrics, and test rejections, disconnects, timeouts, and shutdowns so the server maintains fairness and resource budgets under real load.

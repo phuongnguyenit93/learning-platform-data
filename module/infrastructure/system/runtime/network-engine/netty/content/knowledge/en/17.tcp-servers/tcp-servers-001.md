@@ -1,32 +1,32 @@
-# Xây dựng TCP server tối thiểu từ bind đến shutdown
+# Building a Minimal TCP Server from Bind to Shutdown
 
-> **Chương:** TCP server  
-> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — xây dựng client/server mạng bất đồng bộ với Netty, hiểu EventLoop, Channel, pipeline handler, codec và các transport TCP/UDP; quản lý ByteBuf, reference counting, backpressure, TLS, kiểm thử EmbeddedChannel và tránh chặn EventLoop.
+> **Chapter:** TCP server  
+> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — build asynchronous network clients/servers with Netty, understand EventLoop, Channel, pipeline handlers, codecs, and TCP/UDP transports; manage ByteBuf, reference counting, backpressure, TLS, EmbeddedChannel testing, and avoid blocking the EventLoop.
 
-Một TCP server Netty tối thiểu cần thực hiện trọn một vòng đời: **tạo EventLoopGroup → cấu hình ServerBootstrap → bind địa chỉ → nhận kết nối → cài pipeline cho từng client → xử lý dữ liệu bất đồng bộ → đóng server và các client → shutdown EventLoopGroup**.
+A minimal Netty TCP server needs to execute a complete lifecycle: **create EventLoopGroups → configure ServerBootstrap → bind an address → accept connections → install a pipeline for each client → process data asynchronously → close the server and clients → shut down the EventLoopGroups**.
 
-Phần khó không nằm ở một lệnh `bind()`. Điều quan trọng là hiểu hai nhóm EventLoop khác nhau, biết option nào áp dụng cho listening socket và option nào áp dụng cho socket của từng client, giữ main thread chờ đúng Future, và đóng tài nguyên theo đúng thứ tự. Nếu bỏ sót bước shutdown hoặc gọi thao tác blocking trong EventLoop, một server nhỏ có thể treo, rò rỉ thread hoặc không còn nhận request mới.
+The hard part does not lie in a single `bind()` call. What matters is understanding the two different EventLoop groups, knowing which options apply to the listening socket and which apply to each client's socket, keeping the main thread waiting on the right Future, and closing resources in the proper order. If you skip the shutdown step or invoke blocking operations on an EventLoop, a small server can hang, leak threads, or stop accepting new requests.
 
-Bài này xây dựng một TCP echo server bằng Netty 4.2 NIO, đi từ khởi tạo tới shutdown, sau đó giải thích từng bước, lỗi bind, lifecycle của child Channel, kiểm thử và các quyết định cần có trước khi đưa server vào vận hành.
+This lesson builds a TCP echo server using Netty 4.2 NIO, walking from initialization to shutdown, and then explains each step, bind errors, child Channel lifecycle, testing, and the decisions needed before putting a server into operation.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt `ServerBootstrap`, listening `Channel` và child `Channel` được tạo cho mỗi TCP connection.
-2. Giải thích vai trò của boss group và worker group.
-3. Cấu hình `NioServerSocketChannel`, parent options, child options và `ChannelInitializer`.
-4. Hiểu `bind()` là thao tác bất đồng bộ và sử dụng `ChannelFuture` đúng cách.
-5. Xây dựng pipeline có framing, decoder, encoder và business handler.
-6. Theo dõi `closeFuture()` và phân biệt đóng listener với đóng các kết nối client.
-7. Thiết kế shutdown idempotent, đóng child channels và gọi `shutdownGracefully()`.
-8. Tránh gọi `sync()`, `await()` hoặc I/O blocking trong EventLoop.
-9. Kiểm thử logic handler bằng `EmbeddedChannel` và kiểm tra bind/accept bằng integration test.
-10. Nhận diện các giới hạn của echo server và những phần phải bổ sung cho production.
+1. Distinguish `ServerBootstrap`, the listening `Channel`, and the child `Channel` created for each TCP connection.
+2. Explain the roles of the boss group and worker group.
+3. Configure `NioServerSocketChannel`, parent options, child options, and `ChannelInitializer`.
+4. Understand that `bind()` is an asynchronous operation and use `ChannelFuture` properly.
+5. Build a pipeline with framing, decoder, encoder, and business handler.
+6. Track `closeFuture()` and distinguish closing the listener from closing client connections.
+7. Design idempotent shutdown, close child channels, and call `shutdownGracefully()`.
+8. Avoid calling `sync()`, `await()`, or blocking I/O on the EventLoop.
+9. Test handler logic with `EmbeddedChannel` and verify bind/accept with an integration test.
+10. Identify the limitations of an echo server and the parts that must be added for production.
 
-## 2. Kiến trúc TCP server trong Netty
+## 2. TCP Server Architecture in Netty
 
-`ServerBootstrap` tạo và cấu hình một listening Channel. Listening Channel bind vào địa chỉ/port và chờ các kết nối TCP mới. Khi accept một kết nối, Netty tạo một **child Channel** để trao đổi dữ liệu với client đó.
+`ServerBootstrap` creates and configures a listening Channel. The listening Channel binds to an address/port and waits for new TCP connections. When accepting a connection, Netty creates a **child Channel** to exchange data with that client.
 
 ~~~mermaid
 flowchart TB
@@ -43,27 +43,27 @@ flowchart TB
     E --> H3["Decoder → Handler → Encoder"]
 ~~~
 
-Hai loại Channel cần phân biệt:
+Two types of Channel to distinguish:
 
-| Thành phần | Chức năng | Ví dụ |
+| Component | Function | Example |
 | --- | --- | --- |
-| Parent/listening Channel | Bind địa chỉ server và accept connection. | `NioServerSocketChannel` |
-| Child/client Channel | Đọc và ghi dữ liệu của một connection đã accept. | `NioSocketChannel` |
-| Boss EventLoop | Theo dõi accept event của listening Channel. | Một hoặc một số event loop theo cấu hình. |
-| Worker EventLoop | Xử lý read/write event cho child Channel. | Một nhóm EventLoop dùng chung nhiều child Channel. |
+| Parent/listening Channel | Binds the server address and accepts connections. | `NioServerSocketChannel` |
+| Child/client Channel | Reads and writes data for an accepted connection. | `NioSocketChannel` |
+| Boss EventLoop | Monitors accept events of the listening Channel. | One or more event loops as configured. |
+| Worker EventLoop | Handles read/write events for child Channels. | A group of EventLoops shared across many child Channels. |
 
-**Không tạo một worker thread cho mỗi client.** Một EventLoop có thể phục vụ nhiều Channel; Netty phân phối Channel lên các EventLoop trong group. Mỗi Channel thường gắn với một EventLoop trong vòng đời của nó để xử lý I/O và callback theo thứ tự phù hợp.
+**Do not create one worker thread per client.** One EventLoop can serve many Channels; Netty distributes Channels across the EventLoops in the group. Each Channel is typically bound to one EventLoop for its lifetime to process I/O and callbacks in proper order.
 
-## 3. Boss group và worker group
+## 3. Boss Group and Worker Group
 
-Trong mô hình server TCP:
+In the TCP server model:
 
-- **Boss group** nhận các sự kiện accept từ listening socket.
-- **Worker group** xử lý I/O trên các socket con sau khi kết nối được accept.
+- **Boss group** receives accept events from the listening socket.
+- **Worker group** handles I/O on child sockets after a connection is accepted.
 
-Boss group thường có ít thread hơn worker group vì nhiệm vụ accept thường nhẹ. Worker group phục vụ nhiều connection và chịu tải đọc/ghi, codec, callback handler. Số thread mặc định phụ thuộc cấu hình và phiên bản; đừng giả định mỗi group luôn có một thread hoặc luôn bằng số CPU.
+The boss group usually has fewer threads than the worker group because accepting is typically lightweight. The worker group serves many connections and bears the load of reads/writes, codecs, and handler callbacks. The default thread count depends on configuration and version; do not assume each group always has one thread or always equals the CPU count.
 
-Với Netty 4.2 NIO, ví dụ sử dụng `MultiThreadIoEventLoopGroup` và `NioIoHandler.newFactory()`:
+With Netty 4.2 NIO, the example uses `MultiThreadIoEventLoopGroup` and `NioIoHandler.newFactory()`:
 
 ~~~java
 EventLoopGroup bossGroup = new MultiThreadIoEventLoopGroup(
@@ -73,27 +73,27 @@ EventLoopGroup workerGroup = new MultiThreadIoEventLoopGroup(
     NioIoHandler.newFactory());
 ~~~
 
-Đây là các nhóm EventLoop **dùng lâu dài trong vòng đời server**. Không tạo chúng trong mỗi `channelRead`, mỗi request hoặc mỗi kết nối client. Nếu tạo group mới liên tục, số thread, selector và tài nguyên native có thể tăng không kiểm soát.
+These are **long-lived EventLoop groups for the lifetime of the server**. Do not create them inside every `channelRead`, every request, or every client connection. Creating new groups repeatedly can cause threads, selectors, and native resources to grow uncontrollably.
 
-### Nếu dùng Netty 4.1
+### If Using Netty 4.1
 
-Netty 4.1 thường dùng API transport cụ thể như `NioEventLoopGroup`. Ví dụ trong bài lấy API NIO của Netty 4.2 làm chuẩn; khi project chạy 4.1, hãy dùng constructor và API tương ứng với dependency đã khóa phiên bản, không trộn class của hai thế hệ API trong cùng project.
+Netty 4.1 typically uses transport-specific APIs such as `NioEventLoopGroup`. Examples in this lesson use Netty 4.2 NIO APIs as the baseline; when a project runs 4.1, use the constructors and APIs matching your locked dependency version, and do not mix classes from two API generations in the same project.
 
-## 4. ServerBootstrap: nơi khai báo server
+## 4. ServerBootstrap: Where the Server Is Declared
 
-`ServerBootstrap` là builder cấu hình server. Các thành phần quan trọng:
+`ServerBootstrap` is the server configuration builder. Important components:
 
-| API | Vai trò |
+| API | Role |
 | --- | --- |
-| `group(bossGroup, workerGroup)` | Gắn hai group accept và I/O child. |
-| `channel(NioServerSocketChannel.class)` | Chọn loại listening Channel. |
-| `option(...)` | Cấu hình option cho parent/listening Channel. |
-| `childOption(...)` | Cấu hình option cho mỗi child Channel sau accept. |
-| `handler(...)` | Cài handler trên parent Channel nếu cần. |
-| `childHandler(...)` | Cài pipeline cho từng child Channel. |
-| `bind(address)` | Bắt đầu bind và trả `ChannelFuture`. |
+| `group(bossGroup, workerGroup)` | Attaches the accept and child I/O groups. |
+| `channel(NioServerSocketChannel.class)` | Selects the listening Channel type. |
+| `option(...)` | Configures options for the parent/listening Channel. |
+| `childOption(...)` | Configures options for each child Channel after accept. |
+| `handler(...)` | Installs handlers on the parent Channel if needed. |
+| `childHandler(...)` | Installs the pipeline for each child Channel. |
+| `bind(address)` | Starts binding and returns a `ChannelFuture`. |
 
-Ví dụ:
+Example:
 
 ~~~java
 ServerBootstrap bootstrap = new ServerBootstrap()
@@ -110,33 +110,33 @@ ServerBootstrap bootstrap = new ServerBootstrap()
     });
 ~~~
 
-`SO_BACKLOG` là option của listening socket, điều khiển gợi ý/giới hạn hàng đợi accept theo semantics của OS. `TCP_NODELAY` và `SO_KEEPALIVE` thường cấu hình cho socket kết nối với client, do đó dùng `childOption`. Giá trị backlog thực tế còn chịu giới hạn hệ điều hành; đặt 128 không có nghĩa server chắc chắn giữ được đúng 128 connection chờ accept trong mọi môi trường.
+`SO_BACKLOG` is an option of the listening socket, controlling the accept queue hint/limit according to OS semantics. `TCP_NODELAY` and `SO_KEEPALIVE` are typically configured for client-connected sockets, hence using `childOption`. The actual backlog value is also subject to OS limits; setting 128 does not mean the server is guaranteed to hold exactly 128 pending connections awaiting accept in every environment.
 
-## 5. Parent options và child options
+## 5. Parent Options and Child Options
 
-Nhầm `option` với `childOption` là lỗi cấu hình thường gặp:
+Confusing `option` with `childOption` is a common configuration mistake:
 
-| Option | Thường đặt ở | Ý nghĩa |
+| Option | Usually placed on | Meaning |
 | --- | --- | --- |
-| `SO_BACKLOG` | `.option(...)` | Kích thước backlog accept do OS quản lý. |
-| `SO_REUSEADDR` | Parent socket (tùy OS/deployment) | Ảnh hưởng khả năng bind lại địa chỉ trong một số trạng thái socket. |
-| `SO_RCVBUF` | Parent hoặc child tùy socket cần cấu hình | Kích thước receive buffer socket. |
-| `SO_SNDBUF` | Parent hoặc child tùy socket cần cấu hình | Kích thước send buffer socket. |
-| `TCP_NODELAY` | `.childOption(...)` | Tắt Nagle trên từng TCP connection. |
-| `SO_KEEPALIVE` | `.childOption(...)` | Bật TCP keepalive theo cấu hình OS. |
-| `AUTO_READ` | Thường child | Điều khiển tự động yêu cầu đọc tiếp; có thể dùng cho backpressure nếu quản lý cẩn thận. |
-| `ALLOCATOR` | Parent/child theo nhu cầu | Chọn `ByteBufAllocator` cho Channel tương ứng. |
-| `WRITE_BUFFER_WATER_MARK` | Thường child | Ngưỡng báo Channel writable/unwritable theo pending outbound bytes. |
+| `SO_BACKLOG` | `.option(...)` | OS-managed accept backlog size. |
+| `SO_REUSEADDR` | Parent socket (depends on OS/deployment) | Affects the ability to rebind an address in certain socket states. |
+| `SO_RCVBUF` | Parent or child depending on which socket needs configuration | Socket receive buffer size. |
+| `SO_SNDBUF` | Parent or child depending on which socket needs configuration | Socket send buffer size. |
+| `TCP_NODELAY` | `.childOption(...)` | Disables Nagle on each TCP connection. |
+| `SO_KEEPALIVE` | `.childOption(...)` | Enables OS-level TCP keepalive. |
+| `AUTO_READ` | Usually child | Controls automatic read requests; can be used for backpressure if carefully managed. |
+| `ALLOCATOR` | Parent/child as needed | Selects `ByteBufAllocator` for the corresponding Channel. |
+| `WRITE_BUFFER_WATER_MARK` | Usually child | Thresholds reporting whether a Channel is writable/unwritable based on pending outbound bytes. |
 
-Các option có thể phụ thuộc transport và hệ điều hành. Không phải mọi option có hiệu lực trên mọi loại Channel; hãy kiểm tra Javadoc của `ChannelOption` và transport đang dùng.
+Options may depend on the transport and operating system. Not every option takes effect on every Channel type; check the Javadoc of `ChannelOption` and the transport in use.
 
-`TCP_NODELAY=true` tắt Nagle để gửi các đoạn dữ liệu nhỏ mà không đợi gom thêm dữ liệu theo cơ chế đó; điều này có thể giảm latency nhưng tăng số packet. `SO_KEEPALIVE=true` bật TCP keepalive do OS thực hiện; chu kỳ probe và ngưỡng phát hiện thường do hệ điều hành cấu hình, vì vậy nó **không thay thế heartbeat/timeout nghiệp vụ** của protocol.
+`TCP_NODELAY=true` disables Nagle's algorithm to send small chunks of data without waiting to coalesce them under that mechanism; this can reduce latency but increase packet count. `SO_KEEPALIVE=true` enables OS-implemented TCP keepalive; probe intervals and detection thresholds are usually OS-configured, so it **does not replace application-level protocol heartbeats/timeouts**.
 
-## 6. ChannelInitializer và pipeline của từng client
+## 6. ChannelInitializer and Per-Client Pipeline
 
-`childHandler(new ChannelInitializer<SocketChannel>() { ... })` được gọi khi một child Channel được tạo. Đây là nơi cài các handler **riêng cho từng kết nối**.
+`childHandler(new ChannelInitializer<SocketChannel>() { ... })` is invoked when a child Channel is created. This is where handlers **specific to each connection** are installed.
 
-Một pipeline text protocol thường có dạng:
+A text protocol pipeline typically looks like:
 
 ~~~text
 Inbound:
@@ -146,15 +146,15 @@ Outbound:
 EchoHandler → StringEncoder → socket
 ~~~
 
-TCP là byte stream. Một lần `channelRead` có thể chứa nửa dòng hoặc nhiều dòng; vì vậy ví dụ dùng `LineBasedFrameDecoder` để tách frame trước khi chuyển bytes thành String. `StringEncoder` chỉ mã hóa String thành bytes; nó không tự thêm newline, do đó handler phải ghi rõ `\n` khi phản hồi.
+TCP is a byte stream. A single `channelRead` may contain half a line or multiple lines; therefore, the example uses `LineBasedFrameDecoder` to split frames before converting bytes to String. `StringEncoder` only encodes String to bytes; it does not automatically append a newline, so the handler must explicitly write `\n` when responding.
 
-`ChannelInitializer` là một loại handler đặc biệt tự hoàn tất khởi tạo và được loại khỏi pipeline sau khi cấu hình. Không tạo một instance `LineBasedFrameDecoder` dùng chung cho mọi Channel: decoder tích lũy bytes và có state theo connection. Mỗi child Channel cần decoder riêng.
+`ChannelInitializer` is a special handler that completes initialization and is removed from the pipeline after setup. Do not create a single shared `LineBasedFrameDecoder` instance for all Channels: the decoder accumulates bytes and holds per-connection state. Each child Channel needs its own decoder.
 
-`LineBasedFrameDecoder` nhận LF và CRLF; với cấu hình mặc định, delimiter bị bỏ khỏi frame. Echo handler ở bài này thêm LF vào response, nên response được chuẩn hóa về LF kể cả khi client gửi CRLF. Nếu protocol yêu cầu CRLF nghiêm ngặt, cấu hình delimiter/validation tương ứng thay vì dùng line decoder lenient.
+`LineBasedFrameDecoder` accepts LF and CRLF; with default configuration, the delimiter is stripped from the frame. The echo handler in this lesson appends LF to the response, so responses are normalized to LF even if the client sends CRLF. If the protocol strictly requires CRLF, configure the delimiter/validation accordingly rather than using a lenient line decoder.
 
-## 7. TCP echo handler
+## 7. TCP Echo Handler
 
-Handler tối giản nhận một dòng, rồi gửi lại cùng nội dung với LF:
+A minimal handler receives a line, then sends back the same content with LF:
 
 ~~~java
 import io.netty.channel.ChannelHandlerContext;
@@ -186,21 +186,21 @@ final class EchoHandler extends SimpleChannelInboundHandler<String> {
 }
 ~~~
 
-Handler này không giữ `ByteBuf`: `StringDecoder` đã chuyển frame thành String, nên `channelRead0` chỉ làm việc với object Java. `SimpleChannelInboundHandler` quản lý message inbound được nhận theo cơ chế auto-release của base class; nếu handler nhận `ByteBuf` và muốn giữ qua callback thì phải copy/retain theo ownership contract.
+This handler does not retain a `ByteBuf`: `StringDecoder` has already converted the frame into a String, so `channelRead0` only works with Java objects. `SimpleChannelInboundHandler` manages received inbound messages via the base class auto-release mechanism; if a handler receives a `ByteBuf` and wants to keep it beyond the callback, it must copy/retain according to the ownership contract.
 
-`System.out.println` ở ví dụ phù hợp cho demo. Với server tải cao, dùng logger bất đồng bộ hoặc metric phù hợp, tránh ghi log đồng bộ quá nhiều trong EventLoop.
+`System.out.println` in the example is suitable for demos. For high-load servers, use an asynchronous logger or appropriate metrics, avoiding excessive synchronous logging inside the EventLoop.
 
-## 8. Chương trình hoàn chỉnh: bind, serve, close và shutdown
+## 8. Complete Program: Bind, Serve, Close, and Shutdown
 
-Ví dụ dưới đây dùng **Java 17 và Netty 4.2 NIO**. Nó:
+The example below uses **Java 17 and Netty 4.2 NIO**. It:
 
-- Tạo boss và worker group.
-- Cấu hình `ServerBootstrap`.
-- Bind địa chỉ wildcard `0.0.0.0:8080`.
-- Theo dõi listener và child Channels.
-- Chờ listener đóng trên main thread.
-- Đóng listener, đóng child Channels rồi shutdown worker/boss group.
-- Dùng `AtomicBoolean` để shutdown có thể gọi lặp mà không thực hiện cleanup hai lần.
+- Creates boss and worker groups.
+- Configures `ServerBootstrap`.
+- Binds the wildcard address `0.0.0.0:8080`.
+- Tracks the listener and child Channels.
+- Waits for the listener to close on the main thread.
+- Closes the listener, closes child Channels, and shuts down the worker/boss groups.
+- Uses `AtomicBoolean` so shutdown can be called repeatedly without executing cleanup twice.
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -230,7 +230,7 @@ public final class MinimalTcpServer implements AutoCloseable {
     private final EventLoopGroup workerGroup =
         new MultiThreadIoEventLoopGroup(NioIoHandler.newFactory());
 
-    // Theo dõi các socket client đã accept; listener được giữ riêng.
+    // Tracks accepted client sockets; the listener is kept separate.
     private final ChannelGroup childChannels =
         new DefaultChannelGroup(GlobalEventExecutor.INSTANCE);
     private final AtomicBoolean stopping = new AtomicBoolean();
@@ -239,10 +239,10 @@ public final class MinimalTcpServer implements AutoCloseable {
     public synchronized void start(InetSocketAddress address)
             throws InterruptedException {
         if (stopping.get()) {
-            throw new IllegalStateException("Server đã shutdown");
+            throw new IllegalStateException("Server already shut down");
         }
         if (serverChannel != null) {
-            throw new IllegalStateException("Server đã bind");
+            throw new IllegalStateException("Server already bound");
         }
 
         ServerBootstrap bootstrap = new ServerBootstrap()
@@ -266,7 +266,7 @@ public final class MinimalTcpServer implements AutoCloseable {
                 }
             });
 
-        // bind() trả ChannelFuture; sync() chờ trên thread gọi start().
+        // bind() returns ChannelFuture; sync() waits on the thread calling start().
         ChannelFuture bindFuture = bootstrap.bind(address).sync();
         serverChannel = bindFuture.channel();
     }
@@ -274,7 +274,7 @@ public final class MinimalTcpServer implements AutoCloseable {
     public void awaitClose() throws InterruptedException {
         Channel listener = serverChannel;
         if (listener == null) {
-            throw new IllegalStateException("Server chưa bind");
+            throw new IllegalStateException("Server not bound");
         }
         listener.closeFuture().sync();
     }
@@ -285,16 +285,16 @@ public final class MinimalTcpServer implements AutoCloseable {
             return;
         }
 
-        // 1. Ngừng nhận kết nối mới.
+        // 1. Stop accepting new connections.
         Channel listener = serverChannel;
         if (listener != null) {
             listener.close().syncUninterruptibly();
         }
 
-        // 2. Đóng các connection đã accept.
+        // 2. Close accepted connections.
         childChannels.close().awaitUninterruptibly();
 
-        // 3. Dừng các EventLoop sau khi Channel đã đóng.
+        // 3. Stop EventLoops after Channels have closed.
         workerGroup.shutdownGracefully().syncUninterruptibly();
         bossGroup.shutdownGracefully().syncUninterruptibly();
     }
@@ -315,59 +315,59 @@ public final class MinimalTcpServer implements AutoCloseable {
             try {
                 Runtime.getRuntime().removeShutdownHook(shutdownHook);
             } catch (IllegalStateException shuttingDown) {
-                // JVM đã bắt đầu shutdown và hook đang được chạy.
+                // JVM has already started shutting down and the hook is running.
             }
         }
     }
 }
 ~~~
 
-`EchoHandler` là lớp ở phần trước và nằm cùng package với server. Code có thể đặt trong một project Maven/Gradle với các artifact Netty 4.2 tương thích; không trộn các API NIO của Netty 4.1 và 4.2.
+`EchoHandler` is the class from the previous section and resides in the same package as the server. The code can be placed in a Maven/Gradle project with compatible Netty 4.2 artifacts; do not mix Netty 4.1 and 4.2 NIO APIs.
 
-### Vì sao dùng ChannelGroup?
+### Why Use ChannelGroup?
 
-Đóng listening Channel chỉ dừng accept kết nối mới. Các child Channel đã accept là các socket độc lập; chúng có thể vẫn đang đọc/ghi. `ChannelGroup` lưu các child Channel để shutdown có thể đóng chúng trước khi dừng worker group.
+Closing the listening Channel only stops accepting new connections. Already-accepted child Channels are independent sockets; they may still be reading/writing. `ChannelGroup` holds child Channels so shutdown can close them before stopping the worker group.
 
-Nếu ứng dụng muốn **drain** request thay vì đóng ngay, cần thay bước `childChannels.close()` bằng chính sách riêng: ngừng nhận request mới, chờ pending request hoàn tất tới deadline, rồi đóng các child còn lại. Ví dụ hiện tại chọn shutdown đơn giản: đóng các kết nối hiện có.
+If the application wants to **drain** requests rather than closing immediately, replace `childChannels.close()` with a dedicated policy: stop accepting new requests, wait for pending requests to complete up to a deadline, then close the remaining children. The current example chooses simple shutdown: closing existing connections.
 
-## 9. Giải thích từng bước khởi động
+## 9. Step-by-Step Startup Explanation
 
-### Bước 1 — tạo EventLoopGroup
+### Step 1 — Create EventLoopGroups
 
-`bossGroup` nhận accept event; `workerGroup` xử lý child I/O. Hai group có vòng đời dài bằng server, không phải vòng đời request.
+`bossGroup` receives accept events; `workerGroup` handles child I/O. Both groups have a lifetime as long as the server, not the lifetime of a request.
 
-### Bước 2 — cấu hình bootstrap
+### Step 2 — Configure Bootstrap
 
-`group`, `channel`, `option`, `childOption`, `childHandler` xác định cách server tạo listener và child Channels. Có thể cấu hình thêm allocator, receive buffer, write watermarks và child `AUTO_READ` khi có yêu cầu cụ thể.
+`group`, `channel`, `option`, `childOption`, and `childHandler` determine how the server creates the listener and child Channels. You can additionally configure the allocator, receive buffers, write watermarks, and child `AUTO_READ` when specific requirements arise.
 
-### Bước 3 — bind
+### Step 3 — Bind
 
-`bootstrap.bind(address)` bắt đầu mở/bind server socket và trả `ChannelFuture`. Thao tác này bất đồng bộ; gọi `.sync()` sẽ chờ Future hoàn tất. Nếu bind thành công, lấy listening Channel qua `bindFuture.channel()`.
+`bootstrap.bind(address)` starts opening/binding the server socket and returns a `ChannelFuture`. This operation is asynchronous; calling `.sync()` waits for the Future to complete. If binding succeeds, retrieve the listening Channel via `bindFuture.channel()`.
 
-### Bước 4 — chờ close
+### Step 4 — Await Close
 
-`serverChannel.closeFuture()` hoàn tất khi listening Channel đóng. Main thread chờ Future này để process tiếp tục chạy trong khi EventLoop xử lý I/O. Chỉ chờ trên main/lifecycle thread, không chờ trong `channelRead`, `channelActive` hoặc callback EventLoop.
+`serverChannel.closeFuture()` completes when the listening Channel closes. The main thread waits on this Future so the process keeps running while the EventLoops handle I/O. Only wait on main/lifecycle threads; never wait inside `channelRead`, `channelActive`, or EventLoop callbacks.
 
-### Bước 5 — shutdown
+### Step 5 — Shutdown
 
-Khi close được yêu cầu:
+When close is requested:
 
-1. Đóng listening Channel để ngừng accept.
-2. Đóng các child Channels đang được theo dõi.
-3. Gọi `shutdownGracefully()` cho worker group.
-4. Gọi `shutdownGracefully()` cho boss group.
-5. Chờ shutdown Future trên thread lifecycle nếu cần bảo đảm process đã hoàn tất cleanup.
+1. Close the listening Channel to stop accepting.
+2. Close the tracked child Channels.
+3. Call `shutdownGracefully()` on the worker group.
+4. Call `shutdownGracefully()` on the boss group.
+5. Wait on the shutdown Futures on the lifecycle thread if you need to guarantee the process has finished cleanup.
 
-## 10. Bind là bất đồng bộ: hiểu ChannelFuture
+## 10. Bind Is Asynchronous: Understanding ChannelFuture
 
-`bind()` không trả về một `Channel` đã sẵn sàng ngay lập tức; nó trả `ChannelFuture`. Có ba cách thường gặp:
+`bind()` does not immediately return a ready `Channel`; it returns a `ChannelFuture`. There are three common approaches:
 
 ~~~java
-// Cách A: chờ bind hoàn tất trên main/lifecycle thread.
+// Approach A: wait for bind to complete on the main/lifecycle thread.
 ChannelFuture bind = bootstrap.bind(address).sync();
 Channel serverChannel = bind.channel();
 
-// Cách B: callback khi bind hoàn tất.
+// Approach B: callback when bind completes.
 bootstrap.bind(address).addListener(future -> {
     if (future.isSuccess()) {
         Channel channel = ((ChannelFuture) future).channel();
@@ -377,39 +377,39 @@ bootstrap.bind(address).addListener(future -> {
     }
 });
 
-// Cách C: giữ future để quản lý lifecycle ở một service khác.
+// Approach C: keep the future to manage lifecycle in another service.
 ChannelFuture bindFuture = bootstrap.bind(address);
 ~~~
 
-Chọn một cách phù hợp với lifecycle của ứng dụng. Cách A dễ hiểu cho chương trình server nhỏ. Cách B hữu ích trong service startup bất đồng bộ. Cách C chỉ có ý nghĩa khi một thành phần khác thật sự quản lý trạng thái bind và cleanup.
+Choose an approach that fits your application's lifecycle. Approach A is easy to follow for small server programs. Approach B is useful during asynchronous service startup. Approach C only makes sense when another component genuinely manages bind state and cleanup.
 
-**Không gọi `.sync()` trong EventLoop.** Nếu listener được gọi trên EventLoop mà lại chờ một thao tác cần chính EventLoop đó hoàn tất, hệ thống có thể deadlock hoặc ném `BlockingOperationException`.
+**Do not call `.sync()` inside an EventLoop.** If a listener runs on an EventLoop and waits for an operation that requires that same EventLoop to complete, the system can deadlock or throw `BlockingOperationException`.
 
-### Bind thất bại
+### Bind Failures
 
-Bind có thể thất bại vì:
+Bind can fail because:
 
-- Port đã được process khác sử dụng.
-- Không đủ quyền bind port đặc quyền trên hệ điều hành.
-- Địa chỉ IP không tồn tại trên host.
-- Socket hoặc tài nguyên hệ thống không cấp phát được.
-- Cấu hình transport/Channel không tương thích.
+- The port is already used by another process.
+- Insufficient permissions to bind a privileged port on the OS.
+- The IP address does not exist on the host.
+- Socket or system resources cannot be allocated.
+- Incompatible transport/Channel configuration.
 
-Khi bind thất bại, `sync()` báo lỗi và `finally` vẫn phải shutdown các group đã tạo. Trong startup framework, hãy chỉ đánh dấu service **READY** sau khi bind Future success; không công bố health check thành công trước đó.
+When bind fails, `sync()` throws an error and `finally` must still shut down the created groups. In a startup framework, only mark the service **READY** after the bind Future succeeds; do not report a successful health check beforehand.
 
-## 11. Bind địa chỉ và port
+## 11. Binding Address and Port
 
-| Địa chỉ | Ý nghĩa |
+| Address | Meaning |
 | --- | --- |
-| `127.0.0.1:8080` | Chỉ nhận kết nối IPv4 loopback trên host. |
-| `0.0.0.0:8080` | Lắng nghe trên các interface IPv4 phù hợp. |
-| `localhost:8080` | Phụ thuộc name resolution và cấu hình loopback của host. |
-| `new InetSocketAddress(0)` | Yêu cầu OS chọn port trống; đọc port thực từ `serverChannel.localAddress()`. |
-| Một địa chỉ interface cụ thể | Chỉ bind interface/địa chỉ đó nếu host đang sở hữu. |
+| `127.0.0.1:8080` | Accepts IPv4 loopback connections on the host only. |
+| `0.0.0.0:8080` | Listens on suitable IPv4 interfaces. |
+| `localhost:8080` | Depends on host name resolution and loopback configuration. |
+| `new InetSocketAddress(0)` | Asks the OS to pick an ephemeral free port; read the actual port from `serverChannel.localAddress()`. |
+| A specific interface address | Binds only that interface/address if owned by the host. |
 
-Trong môi trường container/cloud, bind `0.0.0.0` thường cần để service có thể được truy cập qua network namespace hoặc port mapping. Trên laptop khi chỉ test local, bind `127.0.0.1` giảm phạm vi truy cập. Firewall, security group và port mapping vẫn là lớp cấu hình riêng.
+In container/cloud environments, binding `0.0.0.0` is often necessary so the service can be reached via network namespaces or port mapping. On a laptop for local testing only, binding `127.0.0.1` reduces exposure. Firewalls, security groups, and port mappings remain separate configuration layers.
 
-Nếu bind port `0`, không in cứng port cấu hình mà lấy địa chỉ thực:
+If binding port `0`, do not hardcode-print the configured port; retrieve the actual address:
 
 ~~~java
 InetSocketAddress actual =
@@ -417,71 +417,71 @@ InetSocketAddress actual =
 System.out.println("Listening port = " + actual.getPort());
 ~~~
 
-## 12. Listening Channel và child Channel có lifecycle riêng
+## 12. Listening Channel and Child Channels Have Separate Lifecycles
 
-Đóng listener không đồng nghĩa đã đóng tất cả client connection:
+Closing the listener does not mean all client connections are closed:
 
 ~~~text
 ServerChannel.close()
        |
-       +--> ngừng accept connection mới
+       +--> stops accepting new connections
        |
-       +--> child Channel A có thể vẫn mở
-       +--> child Channel B có thể vẫn mở
-       +--> child Channel C có thể vẫn mở
+       +--> child Channel A may remain open
+       +--> child Channel B may remain open
+       +--> child Channel C may remain open
 
 Child ChannelGroup.close()
        |
-       +--> đóng các connection đã accept
+       +--> closes accepted connections
        |
-       +--> worker EventLoopGroup có thể shutdown sau đó
+       +--> worker EventLoopGroup can shut down afterward
 ~~~
 
-Nếu không theo dõi child Channels, ứng dụng khó biết còn bao nhiêu kết nối và khó thực hiện shutdown/drain có kiểm soát. `ChannelGroup` cũng có thể dùng để broadcast, thống kê hoặc đóng tất cả connection theo một chính sách chung.
+Without tracking child Channels, an application can hardly tell how many connections remain and cannot perform controlled shutdown/draining. `ChannelGroup` can also be used to broadcast, collect stats, or close all connections under a common policy.
 
-Không đưa listening Channel vào group child nếu code xử lý lifecycle cần phân biệt hai loại. Listener đóng trước; child group đóng sau.
+Do not put the listening Channel into the child group if lifecycle code needs to distinguish the two types. The listener closes first; the child group closes afterward.
 
-## 13. Graceful shutdown và shutdown hook
+## 13. Graceful Shutdown and Shutdown Hook
 
-`shutdownGracefully()` yêu cầu EventLoopGroup dừng nhận công việc mới, xử lý các task theo policy shutdown và kết thúc thread. Nó trả một Future; gọi `syncUninterruptibly()` trên thread lifecycle sẽ chờ quá trình shutdown hoàn tất.
+`shutdownGracefully()` asks the EventLoopGroup to stop accepting new work, handle tasks according to shutdown policy, and terminate threads. It returns a Future; calling `syncUninterruptibly()` on the lifecycle thread waits for shutdown to complete.
 
-**Thứ tự quan trọng:**
+**Order matters:**
 
-| Thứ tự | Hành động | Mục tiêu |
+| Order | Action | Goal |
 | ---: | --- | --- |
-| 1 | Đánh dấu server đang stopping | Ngăn start/close lặp hoặc nhận request mới theo policy. |
-| 2 | Đóng listening Channel | Ngừng accept kết nối mới. |
-| 3 | Drain hoặc đóng child Channels | Hoàn tất/đóng các connection hiện có. |
-| 4 | Shutdown worker group | Dừng EventLoop xử lý child I/O. |
-| 5 | Shutdown boss group | Dừng EventLoop accept. |
-| 6 | Chờ các shutdown Future | Bảo đảm thread đã kết thúc trước khi process/service báo dừng. |
+| 1 | Mark server as stopping | Prevent repeated start/close or accepting new requests per policy. |
+| 2 | Close listening Channel | Stop accepting new connections. |
+| 3 | Drain or close child Channels | Finish/close existing connections. |
+| 4 | Shut down worker group | Stop EventLoops handling child I/O. |
+| 5 | Shut down boss group | Stop accept EventLoops. |
+| 6 | Wait for shutdown Futures | Ensure threads have terminated before the process/service reports stopped. |
 
-Ví dụ dùng shutdown hook:
+Example using a shutdown hook:
 
 ~~~java
 Thread hook = new Thread(server::close, "tcp-server-shutdown");
 Runtime.getRuntime().addShutdownHook(hook);
 ~~~
 
-Shutdown hook chạy trên thread riêng của JVM. Không thực hiện thao tác blocking trong EventLoop; shutdown hook/main thread là nơi thích hợp để chờ close/shutdown Future. Cleanup cần idempotent vì `close()` có thể được gọi từ shutdown hook và từ `finally`.
+A shutdown hook runs on its own JVM thread. Do not perform blocking operations inside an EventLoop; the shutdown hook/main thread is the proper place to await close/shutdown Futures. Cleanup needs to be idempotent because `close()` can be called from both the shutdown hook and `finally`.
 
-**Lưu ý vận hành:** shutdown hook không thay thế cơ chế orchestrator. Trong Kubernetes hoặc service manager, cần cấu hình thời gian grace period đủ cho drain/close; nếu process bị kill cưỡng bức trước deadline, cleanup bất đồng bộ có thể không hoàn tất.
+**Operational note:** a shutdown hook does not replace orchestrator mechanisms. In Kubernetes or a service manager, you must configure a grace period long enough for draining/closing; if the process is forcibly killed before the deadline, asynchronous cleanup may not finish.
 
-## 14. Không chặn EventLoop
+## 14. Do Not Block the EventLoop
 
-EventLoop phục vụ nhiều Channel. Một handler block 2 giây có thể làm tất cả Channel được gán cho EventLoop đó bị chậm đọc/ghi và callback.
+An EventLoop serves multiple Channels. A handler that blocks for 2 seconds can delay reads/writes and callbacks for every Channel assigned to that EventLoop.
 
-Không làm:
+Do not do this:
 
 ~~~java
 @Override
 public void channelRead(ChannelHandlerContext ctx, Object msg) {
     ChannelFuture future = ctx.writeAndFlush(msg);
-    future.sync(); // SAI: chờ blocking trong EventLoop.
+    future.sync(); // WRONG: blocking wait inside the EventLoop.
 }
 ~~~
 
-Thay bằng listener:
+Replace with a listener:
 
 ~~~java
 @Override
@@ -494,26 +494,26 @@ public void channelRead(ChannelHandlerContext ctx, Object msg) {
 }
 ~~~
 
-Nếu xử lý cần JDBC, filesystem blocking, gọi HTTP client blocking hoặc tính toán nặng, offload sang executor có giới hạn. Khi worker hoàn tất, gửi kết quả về EventLoop bằng `ctx.executor().execute(...)` và kiểm tra Channel còn active trước khi ghi.
+If processing requires JDBC, blocking filesystem access, blocking HTTP client calls, or heavy computation, offload to a bounded executor. When the worker finishes, dispatch the result back to the EventLoop using `ctx.executor().execute(...)` and check that the Channel is still active before writing.
 
-**Không dùng cached thread pool không giới hạn** cho mọi request. Một peer có thể gửi nhiều request và làm số worker/memory tăng vô hạn; dùng bounded queue, admission control và backpressure.
+**Do not use an unbounded cached thread pool** for every request. A peer could send many requests and cause worker count/memory to grow without bound; use bounded queues, admission control, and backpressure.
 
-## 15. Backpressure và các option thường dùng
+## 15. Backpressure and Common Options
 
-TCP có flow control ở transport, nhưng application vẫn có thể tạo queue không giới hạn. Khi client đọc chậm, outbound pending bytes tăng và Channel có thể chuyển sang trạng thái unwritable.
+TCP has transport-level flow control, yet applications can still create unbounded queues. When a client reads slowly, outbound pending bytes grow and the Channel can become unwritable.
 
-Một số option hữu ích:
+Useful options/APIs:
 
-| Option / API | Ý nghĩa |
+| Option / API | Meaning |
 | --- | --- |
-| `WRITE_BUFFER_WATER_MARK` | Ngưỡng low/high watermark cho pending outbound bytes. |
-| `channel.isWritable()` | Cho biết Channel có đang writable theo watermark. |
-| `channelWritabilityChanged()` | Callback khi trạng thái writable thay đổi. |
-| `AUTO_READ` | Tắt/bật yêu cầu đọc tự động; cần quản lý bật lại đúng lúc. |
-| `SO_RCVBUF` | Receive buffer socket theo OS. |
-| `SO_SNDBUF` | Send buffer socket theo OS. |
+| `WRITE_BUFFER_WATER_MARK` | Low/high watermark thresholds for pending outbound bytes. |
+| `channel.isWritable()` | Indicates whether the Channel is writable according to the watermarks. |
+| `channelWritabilityChanged()` | Callback when writable state changes. |
+| `AUTO_READ` | Toggles automatic read requests; requires careful management to re-enable at the right time. |
+| `SO_RCVBUF` | OS-level socket receive buffer. |
+| `SO_SNDBUF` | OS-level socket send buffer. |
 
-Ví dụ phản ứng khi Channel unwritable:
+Example reacting when a Channel becomes unwritable:
 
 ~~~java
 @Override
@@ -527,11 +527,11 @@ public void channelWritabilityChanged(ChannelHandlerContext ctx) {
 }
 ~~~
 
-`pauseProducerFor` và `resumeProducerFor` là logic ứng dụng. Chúng phải hoạt động theo từng Channel, thread-safe và có giới hạn queue. Không dùng `isWritable()` làm bằng chứng rằng write tiếp theo chắc chắn thành công; trạng thái có thể thay đổi ngay sau khi kiểm tra.
+`pauseProducerFor` and `resumeProducerFor` are application logic. They must operate per Channel, be thread-safe, and have bounded queues. Do not use `isWritable()` as proof that the next write will definitely succeed; state can change immediately after checking.
 
-## 16. Kiểm thử handler bằng EmbeddedChannel
+## 16. Testing Handlers with EmbeddedChannel
 
-`EmbeddedChannel` kiểm thử pipeline và handler mà không cần mở TCP socket. Ví dụ kiểm tra echo handler:
+`EmbeddedChannel` tests pipelines and handlers without opening a TCP socket. Example testing the echo handler:
 
 ~~~java
 import io.netty.buffer.Unpooled;
@@ -557,17 +557,17 @@ public final class EchoHandlerTest {
 
             Object outbound = channel.readOutbound();
             if (!(outbound instanceof io.netty.buffer.ByteBuf)) {
-                throw new AssertionError("Outbound phải là ByteBuf");
+                throw new AssertionError("Outbound must be ByteBuf");
             }
             io.netty.buffer.ByteBuf bytes =
                 (io.netty.buffer.ByteBuf) outbound;
             try {
                 String actual = bytes.toString(StandardCharsets.UTF_8);
                 if (!"PING\n".equals(actual)) {
-                    throw new AssertionError("Echo sai: " + actual);
+                    throw new AssertionError("Wrong echo: " + actual);
                 }
             } finally {
-                bytes.release(); // Test đã lấy ownership từ outbound queue.
+                bytes.release(); // Test took ownership from the outbound queue.
             }
         } finally {
             channel.finishAndReleaseAll();
@@ -577,103 +577,103 @@ public final class EchoHandlerTest {
 }
 ~~~
 
-Test này xác nhận pipeline tách line, decode String, handler tạo echo và encoder phát ByteBuf. Nó không xác nhận bind, accept, firewall hoặc socket options trên OS.
+This test verifies that the pipeline splits lines, decodes String, the handler produces the echo, and the encoder emits a ByteBuf. It does not verify bind, accept, firewalls, or OS socket options.
 
-### Integration test cho bind và kết nối thật
+### Integration Test for Real Bind and Connections
 
-Một smoke test end-to-end nên:
+An end-to-end smoke test should:
 
-1. Khởi động server trên port `0`.
-2. Lấy port thực từ `serverChannel.localAddress()`.
-3. Tạo Netty client `Bootstrap` với `NioSocketChannel`.
-4. Connect, gửi một dòng có LF và đọc response.
-5. Đóng client, xác nhận child Channel inactive.
-6. Đóng listener và server, xác nhận `closeFuture()`/shutdown Future hoàn tất.
+1. Start the server on port `0`.
+2. Retrieve the actual port from `serverChannel.localAddress()`.
+3. Create a Netty client `Bootstrap` with `NioSocketChannel`.
+4. Connect, send a line with LF, and read the response.
+5. Close the client and verify the child Channel becomes inactive.
+6. Close the listener and server, and verify `closeFuture()`/shutdown Futures complete.
 
-Integration test nên có timeout rõ ràng để tránh treo build nếu bind hoặc connect không thành công.
+Integration tests should have explicit timeouts to avoid hanging builds if bind or connect fails.
 
-## 17. Các lỗi thường gặp
+## 17. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `Address already in use` | Port đã có process khác bind. | Dùng port khác hoặc xác định process đang chiếm port. |
-| Server báo started nhưng client không connect được | Bind sai interface, firewall, container port mapping hoặc server chưa READY. | Kiểm tra `localAddress`, interface, firewall và startup Future. |
-| Client gửi một dòng nhưng handler nhận nhiều mảnh | TCP stream không giữ message boundary. | Cài frame decoder trước business handler. |
-| Nhiều dòng trong một lần đọc nhưng chỉ xử lý một | Handler giả định một `channelRead` = một message. | Dùng decoder hỗ trợ phát nhiều frame từ một input. |
-| `SO_BACKLOG` không có tác dụng như mong đợi | OS có giới hạn riêng; backlog chỉ là tham số socket. | Kiểm tra kernel và load test accept burst. |
-| `TCP_NODELAY` đặt bằng `.option()` nhưng client socket không nhận | Đặt nhầm parent option. | Dùng `.childOption(ChannelOption.TCP_NODELAY, true)`. |
-| Process không thoát sau khi server đóng | EventLoopGroup hoặc worker thread còn sống. | Đóng Channel và shutdown tất cả group/executor do service sở hữu. |
-| Chỉ đóng listener nhưng client connection còn mở | Listening Channel và child Channel có lifecycle riêng. | Theo dõi child bằng `ChannelGroup`, drain hoặc close chúng. |
-| Server treo khi xử lý request | Gọi `sync()/await()` hoặc blocking I/O trên EventLoop. | Dùng listener và offload blocking work. |
-| Memory tăng theo số client | Giữ state/ByteBuf, queue không giới hạn hoặc không release. | Kiểm tra ownership, frame size, pending queue và leak detector. |
-| Shutdown hook và `finally` cleanup hai lần | Cleanup không idempotent. | Dùng atomic state hoặc lifecycle manager chỉ đóng một lần. |
-| Bind lỗi nhưng thread group vẫn chạy | Không shutdown group trong nhánh startup failure. | Tạo group trong lifecycle có `finally` và đóng khi bind thất bại. |
-| Log kết nối làm giảm throughput | Log đồng bộ trong callback I/O. | Dùng logger/metrics không block và giảm log ở hot path. |
-| Server accept được nhưng response chậm | Worker EventLoop bị block hoặc outbound backpressure. | Profile EventLoop, queue và write watermarks. |
+| `Address already in use` | Port is already bound by another process. | Use another port or identify the process holding the port. |
+| Server reports started but clients cannot connect | Bound wrong interface, firewall, container port mapping, or server not READY yet. | Check `localAddress`, interface, firewall, and startup Future. |
+| Client sends one line but handler receives multiple fragments | TCP stream does not preserve message boundaries. | Install a frame decoder before the business handler. |
+| Multiple lines in one read but only one processed | Handler assumes one `channelRead` = one message. | Use a decoder that supports emitting multiple frames from one input. |
+| `SO_BACKLOG` does not behave as expected | OS has its own limits; backlog is only a socket parameter. | Check kernel settings and load-test accept bursts. |
+| `TCP_NODELAY` set via `.option()` but client sockets do not receive it | Placed on parent option by mistake. | Use `.childOption(ChannelOption.TCP_NODELAY, true)`. |
+| Process does not exit after server closes | EventLoopGroup or worker threads still alive. | Close Channels and shut down all service-owned groups/executors. |
+| Only listener closed while client connections remain open | Listening Channel and child Channels have separate lifecycles. | Track children with `ChannelGroup`, drain or close them. |
+| Server hangs while handling requests | Calling `sync()/await()` or blocking I/O on the EventLoop. | Use listeners and offload blocking work. |
+| Memory grows with client count | Retaining state/ByteBuf, unbounded queues, or missing releases. | Check ownership, frame size, pending queues, and leak detector. |
+| Shutdown hook and `finally` run cleanup twice | Cleanup is not idempotent. | Use atomic state or a lifecycle manager that closes once. |
+| Bind fails yet thread groups keep running | Groups not shut down on startup failure branch. | Manage groups in a lifecycle with `finally` and close on bind failure. |
+| Connection logging hurts throughput | Synchronous logging inside I/O callbacks. | Use non-blocking logger/metrics and reduce hot-path logging. |
+| Server accepts connections but responses are slow | Worker EventLoop blocked or outbound backpressure. | Profile EventLoop, queues, and write watermarks. |
 
-## 18. Checklist trước khi chạy server
+## 18. Pre-Run Server Checklist
 
-- Đã khóa phiên bản Netty và dùng API transport phù hợp.
-- Boss và worker group được tạo một lần cho vòng đời server.
-- `ServerBootstrap` dùng `NioServerSocketChannel`.
-- Parent options và child options đặt đúng vị trí.
-- `ChannelInitializer` tạo pipeline riêng cho từng child Channel.
-- TCP framing được xác định; giới hạn frame phù hợp protocol.
-- Charset được chỉ định tường minh.
-- Business handler không block EventLoop.
-- `ChannelFuture` bind được kiểm tra thành công trước khi báo READY.
-- Listening Channel và child Channels được quản lý riêng.
-- Shutdown đóng listener, drain/close child Channels và dừng cả hai group.
-- Shutdown hook hoặc lifecycle manager gọi cleanup idempotent.
-- Queue, frame size, write watermarks và timeout có giới hạn.
-- Có unit test pipeline và integration test bind/connect.
-- Có metric active connections, bind failure, exception, pending writes và shutdown duration.
+- Locked Netty version and using matching transport APIs.
+- Boss and worker groups created once for the server lifetime.
+- `ServerBootstrap` uses `NioServerSocketChannel`.
+- Parent options and child options placed in the right locations.
+- `ChannelInitializer` builds a separate pipeline for each child Channel.
+- TCP framing is defined; frame limits fit the protocol.
+- Charset is specified explicitly.
+- Business handler does not block the EventLoop.
+- Bind `ChannelFuture` is checked for success before reporting READY.
+- Listening Channel and child Channels are managed separately.
+- Shutdown closes listener, drains/closes child Channels, and stops both groups.
+- Shutdown hook or lifecycle manager invokes idempotent cleanup.
+- Queues, frame sizes, write watermarks, and timeouts are bounded.
+- Unit tests cover pipeline and integration tests cover bind/connect.
+- Metrics exist for active connections, bind failures, exceptions, pending writes, and shutdown duration.
 
-## 19. Bài tập thực hành
+## 19. Practical Exercises
 
-1. **Khởi chạy echo server:** chạy `MinimalTcpServer`, kết nối bằng `nc 127.0.0.1 8080`, gửi `PING` và xác nhận nhận lại `PING`.
-2. **Nhiều client:** mở 20 kết nối song song, gửi dòng độc lập và quan sát mỗi child Channel có pipeline riêng.
-3. **Port ephemeral:** đổi bind port thành `0`, in port thực từ `localAddress()` và dùng client kết nối tới port đó.
-4. **Parent/child option:** thay đổi `SO_BACKLOG`, `TCP_NODELAY`, `SO_KEEPALIVE`; giải thích option nào áp dụng lên listening socket và option nào áp dụng cho child.
-5. **Bind failure:** khởi chạy hai server cùng port. Xác nhận server thứ hai không báo READY và vẫn shutdown group.
-6. **Child lifecycle:** giữ một client đang kết nối, đóng listener và quan sát child còn mở; sau đó dùng `ChannelGroup` để đóng tất cả.
-7. **Frame fragmentation:** gửi `HELLO\n` thành nhiều lần write; xác nhận business handler chỉ nhận một String hoàn chỉnh.
-8. **Backpressure:** tạo client đọc chậm, quan sát `isWritable()` và viết producer có giới hạn queue.
-9. **Không block EventLoop:** cố ý thêm `Thread.sleep` trong handler để quan sát latency; sau đó offload sang worker pool có giới hạn.
-10. **Shutdown:** gửi SIGINT hoặc gọi `close()` từ lifecycle manager; đo thời gian listener, child Channel và EventLoopGroup dừng.
-11. **TLS:** thêm `SslHandler` trước frame decoder, kiểm thử handshake và echo qua kết nối TLS.
-12. **Integration test:** bind port `0`, tạo client Netty, gửi request/response, rồi đóng cả client và server.
+1. **Start the echo server:** run `MinimalTcpServer`, connect with `nc 127.0.0.1 8080`, send `PING`, and verify `PING` is received back.
+2. **Multiple clients:** open 20 concurrent connections, send independent lines, and observe that each child Channel has its own pipeline.
+3. **Ephemeral port:** change bind port to `0`, print the actual port from `localAddress()`, and connect a client to that port.
+4. **Parent/child options:** tweak `SO_BACKLOG`, `TCP_NODELAY`, and `SO_KEEPALIVE`; explain which option applies to the listening socket and which applies to children.
+5. **Bind failure:** start two servers on the same port. Verify the second server does not report READY and still shuts down its groups.
+6. **Child lifecycle:** keep one client connected, close the listener, and observe the child remains open; then use `ChannelGroup` to close all children.
+7. **Frame fragmentation:** send `HELLO\n` across multiple writes; verify the business handler receives only one complete String.
+8. **Backpressure:** create a slow-reading client, observe `isWritable()`, and write a producer with a bounded queue.
+9. **Do not block EventLoop:** intentionally add `Thread.sleep` in the handler to observe latency; then offload to a bounded worker pool.
+10. **Shutdown:** send SIGINT or call `close()` from a lifecycle manager; measure how long the listener, child Channels, and EventLoopGroups take to stop.
+11. **TLS:** add `SslHandler` before the frame decoder, test handshake and echo over a TLS connection.
+12. **Integration test:** bind port `0`, create a Netty client, send request/response, then close both client and server.
 
-## 20. Câu hỏi tự đánh giá
+## 20. Self-Assessment Questions
 
-1. **`ServerBootstrap` tạo loại Channel nào để bind?** Listening Channel, ví dụ `NioServerSocketChannel`.
-2. **Child Channel là gì?** Socket Channel đại diện một TCP connection đã accept, ví dụ `NioSocketChannel`.
-3. **Boss group làm gì?** Theo dõi accept event của listening Channel.
-4. **Worker group làm gì?** Xử lý I/O cho các child Channels.
-5. **`option()` khác `childOption()` thế nào?** `option()` cấu hình parent/listener; `childOption()` cấu hình socket của từng client.
-6. **`bind()` có trả Channel ngay không?** Nó trả `ChannelFuture`; lấy Channel sau khi bind Future hoàn tất.
-7. **`closeFuture()` khác bind Future thế nào?** Bind Future báo kết quả bind; close Future hoàn tất khi Channel đóng.
-8. **Đóng listener có đóng mọi child Channel không?** Không; cần quản lý child riêng hoặc chính sách lifecycle phù hợp.
-9. **Có nên gọi `sync()` trong `channelRead()`?** Không; có thể block/deadlock EventLoop.
-10. **Vì sao cần frame decoder?** TCP không giữ ranh giới message.
-11. **`StringEncoder` có tự thêm newline không?** Không; ứng dụng phải ghi delimiter hoặc thêm encoder riêng.
-12. **`shutdownGracefully()` thay thế `ByteBuf.release()` không?** Không; buffer do ứng dụng giữ vẫn phải release theo ownership.
-13. **Vì sao shutdown cần idempotent?** Nhiều đường lifecycle có thể cùng yêu cầu đóng server.
-14. **Khi nào báo service READY?** Sau khi bind Future success và listener đã sẵn sàng nhận kết nối.
-15. **`EmbeddedChannel` có kiểm thử được bind socket thật không?** Không; cần integration test với NIO client/server.
+1. **What kind of Channel does `ServerBootstrap` create to bind?** A listening Channel, such as `NioServerSocketChannel`.
+2. **What is a child Channel?** A socket Channel representing an accepted TCP connection, such as `NioSocketChannel`.
+3. **What does the boss group do?** Monitors accept events of the listening Channel.
+4. **What does the worker group do?** Handles I/O for child Channels.
+5. **How does `option()` differ from `childOption()`?** `option()` configures the parent/listener; `childOption()` configures each client's socket.
+6. **Does `bind()` return the Channel immediately?** It returns a `ChannelFuture`; retrieve the Channel after the bind Future completes.
+7. **How does `closeFuture()` differ from the bind Future?** The bind Future reports the bind result; the close Future completes when the Channel closes.
+8. **Does closing the listener close all child Channels?** No; children must be managed separately or via an appropriate lifecycle policy.
+9. **Should `sync()` be called inside `channelRead()`?** No; it can block/deadlock the EventLoop.
+10. **Why is a frame decoder needed?** TCP does not preserve message boundaries.
+11. **Does `StringEncoder` automatically add a newline?** No; the application must write the delimiter or add a dedicated encoder.
+12. **Does `shutdownGracefully()` replace `ByteBuf.release()`?** No; buffers held by the application must still be released according to ownership.
+13. **Why does shutdown need to be idempotent?** Multiple lifecycle paths may simultaneously request stopping the server.
+14. **When should the service be reported READY?** After the bind Future succeeds and the listener is ready to accept connections.
+15. **Can `EmbeddedChannel` test real socket binding?** No; an integration test with a NIO client/server is required.
 
-**Tiêu chí hoàn thành:** Bạn có thể chạy một TCP server Netty từ bind tới shutdown, giải thích parent/child Channel và boss/worker group, xử lý một protocol có framing, quản lý child connections và shutdown an toàn mà không block EventLoop.
+**Completion criteria:** You can run a Netty TCP server from bind to shutdown, explain parent/child Channels and boss/worker groups, handle a framed protocol, manage child connections, and shut down safely without blocking the EventLoop.
 
-## 21. Tài liệu tham khảo chính thức
+## 21. Official References
 
-- [Netty 4.2 — `ServerBootstrap`](https://netty.io/4.2/api/io/netty/bootstrap/ServerBootstrap.html): cấu hình parent/child Channel, bind và bootstrap server.
-- [Netty 4.2 — `Bootstrap`](https://netty.io/4.2/api/io/netty/bootstrap/Bootstrap.html): cấu hình Netty client để integration test.
-- [Netty 4.2 — `MultiThreadIoEventLoopGroup`](https://netty.io/4.2/api/io/netty/channel/MultiThreadIoEventLoopGroup.html): EventLoopGroup cho I/O handler factory.
+- [Netty 4.2 — `ServerBootstrap`](https://netty.io/4.2/api/io/netty/bootstrap/ServerBootstrap.html): configuring parent/child Channels, binding, and bootstrapping a server.
+- [Netty 4.2 — `Bootstrap`](https://netty.io/4.2/api/io/netty/bootstrap/Bootstrap.html): configuring a Netty client for integration tests.
+- [Netty 4.2 — `MultiThreadIoEventLoopGroup`](https://netty.io/4.2/api/io/netty/channel/MultiThreadIoEventLoopGroup.html): EventLoopGroup for an I/O handler factory.
 - [Netty 4.2 — `NioIoHandler`](https://netty.io/4.2/api/io/netty/channel/nio/NioIoHandler.html): NIO I/O handler factory.
-- [Netty 4.2 — `ChannelFuture`](https://netty.io/4.2/api/io/netty/channel/ChannelFuture.html) và [`Channel`](https://netty.io/4.2/api/io/netty/channel/Channel.html): bind, close và lifecycle.
-- [Netty 4.2 — `ChannelGroup`](https://netty.io/4.2/api/io/netty/channel/group/ChannelGroup.html): quản lý nhiều child Channels.
-- [Netty 4.2 — `ChannelOption`](https://netty.io/4.2/api/io/netty/channel/ChannelOption.html): socket options, allocator và write watermarks.
-- [Netty 4.2 — `LineBasedFrameDecoder`](https://netty.io/4.2/api/io/netty/handler/codec/LineBasedFrameDecoder.html), [`StringDecoder`](https://netty.io/4.2/api/io/netty/handler/codec/string/StringDecoder.html) và [`StringEncoder`](https://netty.io/4.2/api/io/netty/handler/codec/string/StringEncoder.html): framing và text codec.
-- [Netty 4.2 — `EmbeddedChannel`](https://netty.io/4.2/api/io/netty/channel/embedded/EmbeddedChannel.html): kiểm thử handler/pipeline trong bộ nhớ.
+- [Netty 4.2 — `ChannelFuture`](https://netty.io/4.2/api/io/netty/channel/ChannelFuture.html) and [`Channel`](https://netty.io/4.2/api/io/netty/channel/Channel.html): bind, close, and lifecycle.
+- [Netty 4.2 — `ChannelGroup`](https://netty.io/4.2/api/io/netty/channel/group/ChannelGroup.html): managing multiple child Channels.
+- [Netty 4.2 — `ChannelOption`](https://netty.io/4.2/api/io/netty/channel/ChannelOption.html): socket options, allocator, and write watermarks.
+- [Netty 4.2 — `LineBasedFrameDecoder`](https://netty.io/4.2/api/io/netty/handler/codec/LineBasedFrameDecoder.html), [`StringDecoder`](https://netty.io/4.2/api/io/netty/handler/codec/string/StringDecoder.html), and [`StringEncoder`](https://netty.io/4.2/api/io/netty/handler/codec/string/StringEncoder.html): framing and text codecs.
+- [Netty 4.2 — `EmbeddedChannel`](https://netty.io/4.2/api/io/netty/channel/embedded/EmbeddedChannel.html): testing handlers/pipelines in memory.
 
-> **Ghi nhớ:** Server lifecycle có bốn mốc không được nhầm: **bind thành công → accept và phục vụ child Channels → đóng listener/child Channels → shutdown EventLoopGroup**. Dùng `ChannelFuture` để theo dõi thao tác, `closeFuture()` để chờ Channel đóng, và chỉ chờ blocking trên thread lifecycle, không chờ trong EventLoop.
+> **Remember:** The server lifecycle has four milestones that must not be confused: **successful bind → accept and serve child Channels → close listener/child Channels → shut down EventLoopGroups**. Use `ChannelFuture` to track operations, `closeFuture()` to await Channel closure, and only wait blockingly on lifecycle threads, never inside an EventLoop.

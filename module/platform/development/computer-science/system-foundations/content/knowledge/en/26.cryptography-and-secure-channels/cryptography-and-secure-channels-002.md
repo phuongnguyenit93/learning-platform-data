@@ -1,97 +1,97 @@
-# Phân biệt mã hóa, mã hóa biểu diễn, băm và nén
+# Distinguishing Encryption, Encoding, Hashing, and Compression
 
-## 1. Vì sao cần phân biệt các phép biến đổi dữ liệu?
+## 1. Why Distinguish Data Transformations?
 
-Khi gửi dữ liệu qua mạng hoặc lưu dữ liệu trên thiết bị, ta thường gặp những thao tác có vẻ giống nhau. Chúng đều tạo ra dạng biểu diễn khác của dữ liệu ban đầu, nhưng mục đích và tính chất rất khác nhau.
+When sending data over a network or storing data on a device, we frequently encounter operations that appear similar. They all produce a different representation of the original data, yet their purposes and properties are very different.
 
-Trong bài này, **mã hóa** là encryption; **mã hóa biểu diễn** là encoding; **băm** là hashing; **nén** là compression.
+In this lesson, **encryption** refers to cryptographic encryption; **encoding** refers to data representation encoding; **hashing** refers to cryptographic/digest hashing; and **compression** refers to data compression.
 
-Phân biệt rõ bốn khái niệm giúp chọn đúng công cụ cho từng yêu cầu:
+Clearly distinguishing these four concepts helps you choose the right tool for each requirement:
 
-- Muốn giữ bí mật nội dung: dùng mã hóa mật mã.
-- Muốn biểu diễn byte theo một định dạng tương thích: dùng encoding.
-- Muốn tạo dấu vân tay có độ dài cố định để kiểm tra hoặc tra cứu: dùng hàm băm phù hợp.
-- Muốn giảm dung lượng lưu trữ hoặc truyền tải: dùng nén.
+- To keep content confidential: use cryptographic encryption.
+- To represent bytes in a compatible format: use encoding.
+- To create a fixed-length fingerprint for verification or lookup: use an appropriate hash function.
+- To reduce storage or transmission size: use compression.
 
-Không thể thay thế lẫn nhau các phép biến đổi này. Base64 không bảo vệ bí mật; SHA-256 không thể giải mã để lấy lại thông điệp; gzip không xác thực người gửi; và mã hóa mật mã thường không làm dữ liệu nhỏ đi.
+These transformations are not interchangeable. Base64 does not protect confidentiality; SHA-256 cannot be decrypted to recover a message; gzip does not authenticate a sender; and cryptographic encryption generally does not make data smaller.
 
-Trong chương Mật mã và kênh an toàn, chủ đề này là nền tảng để hiểu TLS, chứng thư số, xác thực thông điệp, lưu trữ mật khẩu và trao đổi dữ liệu an toàn giữa các máy tính.
+In the Cryptography and Secure Channels chapter, this topic forms the foundation for understanding TLS, digital certificates, message authentication, password storage, and secure data exchange between computers.
 
-## 2. Nhìn nhanh bốn phép biến đổi
+## 2. Quick Overview of the Four Transformations
 
-| Phép biến đổi | Mục đích chính | Có khôi phục dữ liệu gốc không? | Có cần bí mật không? | Ví dụ |
+| Transformation | Primary Purpose | Can Original Data Be Recovered? | Requires a Secret? | Examples |
 |---|---|---|---|---|
-| Mã hóa mật mã (encryption) | Bảo mật nội dung | Có, nếu có khóa phù hợp | Có khóa bí mật hoặc khóa riêng | AES-GCM, ChaCha20-Poly1305 |
-| Mã hóa biểu diễn (encoding) | Chuyển đổi cách biểu diễn dữ liệu | Có, bằng quy tắc công khai | Không | UTF-8, Base64, hexadecimal |
-| Băm (hashing) | Tạo giá trị đại diện có độ dài cố định | Không thể đảo ngược thực tế với hàm băm mật mã | Không cần khóa đối với hash thông thường | SHA-256, SHA-3 |
-| Nén (compression) | Giảm dung lượng dữ liệu | Có với nén không mất dữ liệu; không đầy đủ với nén mất dữ liệu | Không | gzip, zstd, JPEG |
+| Encryption | Protect content confidentiality | Yes, with the proper key | Yes, secret key or private key | AES-GCM, ChaCha20-Poly1305 |
+| Encoding | Convert data representation | Yes, using public rules | No | UTF-8, Base64, hexadecimal |
+| Hashing | Produce a fixed-length representative value | Practically irreversible for cryptographic hashes | No key required for plain hashing | SHA-256, SHA-3 |
+| Compression | Reduce data size | Yes for lossless compression; not fully for lossy compression | No | gzip, zstd, JPEG |
 
-Một cách đặt câu hỏi hữu ích là: **Ta cần dữ liệu bí mật, dễ truyền, dễ so sánh hay nhỏ hơn?** Câu trả lời xác định phép biến đổi cần dùng.
+A useful question to ask is: **Do we need the data to be secret, easy to transmit, easy to compare, or smaller?** The answer determines which transformation to use.
 
-## 3. Mã hóa mật mã (encryption)
+## 3. Cryptographic Encryption
 
-**Mã hóa mật mã** biến bản rõ (plaintext) thành bản mã (ciphertext) bằng thuật toán và khóa. Người không có khóa phù hợp không thể khôi phục nội dung trong điều kiện thuật toán và cách triển khai an toàn.
+**Cryptographic encryption** transforms plaintext into ciphertext using an algorithm and a key. Someone without the proper key cannot recover the content provided the algorithm and implementation are secure.
 
 ~~~text
-Bản rõ + khóa mã hóa
+Plaintext + encryption key
         |
         v
-     Thuật toán
+    Algorithm
         |
         v
-Bản mã
+Ciphertext
 
-Bản mã + khóa giải mã
+Ciphertext + decryption key
         |
         v
-     Thuật toán
+    Algorithm
         |
         v
-Bản rõ
+Plaintext
 ~~~
 
-Mã hóa nhằm bảo đảm **tính bí mật** (confidentiality). Một người có thể nhìn thấy bản mã nhưng không đọc được nội dung nếu không có khóa. Tuy nhiên, chỉ mã hóa chưa chắc bảo đảm dữ liệu không bị sửa đổi hoặc xác thực đúng nguồn gửi; cần chọn cơ chế có xác thực khi yêu cầu an toàn đầy đủ.
+Encryption is intended to ensure **confidentiality**. Someone can observe the ciphertext yet cannot read its content without the key. However, encryption alone does not necessarily guarantee that data has not been tampered with or authenticate the true sender; an authenticated mechanism should be chosen when full security is required.
 
-### 3.1. Mã hóa đối xứng
+### 3.1. Symmetric Encryption
 
-Trong **mã hóa đối xứng** (symmetric encryption), hai phía dùng cùng một khóa bí mật để mã hóa và giải mã, hoặc dùng các khóa liên hệ chặt chẽ được suy ra từ cùng bí mật.
+In **symmetric encryption**, both sides use the same secret key to encrypt and decrypt, or closely related keys derived from the same secret.
 
-Các thuật toán thường gặp:
+Common algorithms:
 
-- **AES**: thuật toán mã hóa khối được dùng rộng rãi; AES có kích thước khối 128 bit và hỗ trợ khóa 128, 192 hoặc 256 bit.
-- **ChaCha20**: thuật toán mã hóa dòng thường được sử dụng cùng Poly1305 để tạo cơ chế mã hóa có xác thực.
+- **AES**: a widely used block cipher; AES has a 128-bit block size and supports 128-, 192-, or 256-bit keys.
+- **ChaCha20**: a stream cipher often paired with Poly1305 to form an authenticated encryption mechanism.
 
-Mã hóa đối xứng thường hiệu quả với lượng dữ liệu lớn. Khó khăn quan trọng là phân phối và quản lý khóa: hai bên phải có được khóa bí mật một cách an toàn trước khi trao đổi dữ liệu.
+Symmetric encryption is generally efficient for large volumes of data. A major challenge is key distribution and management: both parties must securely obtain the secret key before exchanging data.
 
-Không nên tự thiết kế thuật toán mã hóa hoặc chế độ hoạt động. Hãy dùng thư viện đã được kiểm chứng và chế độ mã hóa có xác thực (AEAD) khi có thể.
+Do not design your own encryption algorithm or mode of operation. Use vetted libraries and authenticated encryption (AEAD) modes whenever possible.
 
-### 3.2. Mã hóa bất đối xứng
+### 3.2. Asymmetric Encryption
 
-Trong **mật mã khóa công khai** (public-key cryptography), mỗi bên có một cặp khóa:
+In **public-key cryptography**, each party has a key pair:
 
-- **Khóa công khai** (public key) có thể chia sẻ.
-- **Khóa riêng** (private key) phải được giữ bí mật.
+- **Public key**: can be shared.
+- **Private key**: must be kept secret.
 
-Với cơ chế mã hóa khóa công khai, người gửi dùng khóa công khai của người nhận để bảo vệ dữ liệu; người nhận dùng khóa riêng tương ứng để giải mã. Cơ chế này giúp giải quyết một phần bài toán trao đổi bí mật mà không cần chia sẻ trước cùng một khóa đối xứng.
+With public-key encryption, the sender uses the recipient's public key to protect data; the recipient uses the corresponding private key to decrypt it. This partially solves the problem of exchanging secrets without pre-sharing a single symmetric key.
 
-Các phép toán khóa công khai thường tốn tài nguyên hơn mã hóa đối xứng và có giới hạn về kích thước dữ liệu. Vì vậy, hệ thống thực tế thường dùng **mã hóa lai** (hybrid encryption): cơ chế khóa công khai giúp thiết lập hoặc bảo vệ khóa phiên, còn mã hóa đối xứng bảo vệ phần lớn dữ liệu.
+Public-key operations are generally more resource-intensive than symmetric encryption and have data-size constraints. Therefore, real-world systems typically use **hybrid encryption**: a public-key mechanism establishes or protects a session key, while symmetric encryption protects the bulk of the data.
 
-Chữ ký số cũng dùng cặp khóa công khai/riêng, nhưng mục đích là xác thực nguồn gốc và phát hiện thay đổi, không phải mã hóa thông điệp. Không được đồng nhất “mã hóa bằng khóa công khai” với “ký bằng khóa riêng”.
+Digital signatures also use a public/private key pair, yet their purpose is origin authentication and tamper detection, not message encryption. Never equate “encrypting with a private key” with “signing with a private key”.
 
-### 3.3. Mã hóa có xác thực (AEAD)
+### 3.3. Authenticated Encryption (AEAD)
 
-Một kênh an toàn thường cần cả bí mật và khả năng phát hiện sửa đổi. **AEAD** (Authenticated Encryption with Associated Data) kết hợp mã hóa và xác thực để bảo vệ:
+A secure channel usually needs both confidentiality and tamper detection. **AEAD** (Authenticated Encryption with Associated Data) combines encryption and authentication to protect:
 
-- **Dữ liệu bí mật** (plaintext): được mã hóa thành ciphertext.
-- **Tính toàn vẹn và xác thực**: bên nhận kiểm tra thẻ xác thực (authentication tag) để phát hiện bản mã hoặc dữ liệu liên quan đã bị sửa.
-- **Dữ liệu liên kết bổ sung** (associated data, AAD): không được mã hóa nhưng được xác thực, ví dụ phiên bản giao thức hoặc một số trường header.
+- **Confidential data** (plaintext): encrypted into ciphertext.
+- **Integrity and authenticity**: the receiver checks the authentication tag to detect whether the ciphertext or associated data was modified.
+- **Additional associated data** (AAD): not encrypted, yet authenticated—for example, protocol version or certain header fields.
 
-Các lựa chọn AEAD phổ biến gồm AES-GCM và ChaCha20-Poly1305. Khi giải mã, ứng dụng chỉ nên sử dụng bản rõ sau khi xác thực thành công; nếu tag sai, thao tác giải mã phải thất bại.
+Common AEAD choices include AES-GCM and ChaCha20-Poly1305. Upon decryption, the application should only use plaintext after authentication succeeds; if the tag is invalid, decryption must fail.
 
-Một nonce (number used once) thường được truyền cùng ciphertext và không cần giữ bí mật, nhưng phải tuân thủ quy tắc của thuật toán. Đặc biệt, với AES-GCM, không được tái sử dụng nonce với cùng khóa. Việc lặp nonce có thể làm hỏng nghiêm trọng bảo đảm an toàn.
+A nonce (number used once) is typically transmitted alongside the ciphertext and does not need to be kept secret, yet it must follow the algorithm's rules. Specifically, with AES-GCM, a nonce must never be reused with the same key. Repeating a nonce can severely break security guarantees.
 
 ~~~text
-Khóa + nonce + bản rõ + AAD
+Key + nonce + plaintext + AAD
               |
               v
              AEAD
@@ -99,235 +99,235 @@ Khóa + nonce + bản rõ + AAD
               v
        Ciphertext + tag
 
-Khóa + nonce + ciphertext + tag + AAD
+Key + nonce + ciphertext + tag + AAD
               |
               v
          AEAD decrypt
               |
        +------+------+
        |             |
-    Tag hợp lệ    Tag không hợp lệ
+   Valid tag     Invalid tag
        |             |
-    Bản rõ       Từ chối dữ liệu
+   Plaintext     Reject data
 ~~~
 
-### 3.4. Mã hóa không đồng nghĩa với xác thực danh tính
+### 3.4. Encryption Does Not Equal Identity Authentication
 
-Nếu một ứng dụng chỉ mã hóa dữ liệu bằng khóa mà nhiều người cùng biết, người nhận có thể đọc dữ liệu nhưng chưa chắc biết ai đã gửi. AEAD xác thực dữ liệu theo khóa, còn xác thực danh tính người hoặc máy cần thêm cơ chế quản lý khóa và danh tính, chẳng hạn chứng thư số và chữ ký trong TLS.
+If an application only encrypts data with a key known to multiple parties, the recipient can read the data but may not know for sure who sent it. AEAD authenticates data under the key, whereas authenticating the identity of a person or machine requires additional key and identity management mechanisms, such as digital certificates and signatures in TLS.
 
-Mã hóa cũng không tự bảo vệ metadata như địa chỉ IP, thời điểm, kích thước gói tin hoặc một số trường giao thức bên ngoài. Kẻ quan sát có thể vẫn suy luận thông tin từ lưu lượng dù không đọc được nội dung.
+Encryption also does not automatically protect metadata such as IP addresses, timing, packet sizes, or certain outer protocol fields. An observer may still infer information from traffic without reading the content.
 
-## 4. Mã hóa biểu diễn (encoding)
+## 4. Encoding
 
-**Encoding** chuyển dữ liệu từ dạng biểu diễn này sang dạng khác theo một quy tắc công khai. Nó phục vụ khả năng tương thích, lưu trữ hoặc truyền tải, không nhằm che giấu nội dung.
+**Encoding** converts data from one representation to another according to a public rule. It serves compatibility, storage, or transmission, not content hiding.
 
-Một phép encoding thông thường có thể đảo ngược nếu người nhận biết đúng quy tắc và có đủ dữ liệu. Không cần khóa bí mật để giải mã biểu diễn.
+Ordinary encoding is reversible if the receiver knows the right rules and has sufficient data. No secret key is required to decode a representation.
 
-### 4.1. Mã hóa ký tự: Unicode và UTF-8
+### 4.1. Character Encoding: Unicode and UTF-8
 
-Máy tính lưu trữ byte, trong khi con người làm việc với ký tự. Một bộ mã hóa ký tự quy định cách chuyển các ký tự thành byte và ngược lại.
+Computers store bytes, whereas humans work with characters. A character encoding specifies how to map characters to bytes and vice versa.
 
-**Unicode** định nghĩa các mã điểm (code point) cho ký tự. **UTF-8** là một cách mã hóa các mã điểm Unicode thành chuỗi byte có độ dài từ 1 đến 4 byte cho mỗi mã điểm. UTF-8 tương thích với ASCII ở vùng ký tự ASCII.
+**Unicode** defines code points for characters. **UTF-8** is a way of encoding Unicode code points into byte sequences of 1 to 4 bytes per code point. UTF-8 is compatible with ASCII in the ASCII character range.
 
-Ví dụ, ký tự `A` có mã ASCII/Unicode U+0041 và được biểu diễn bằng byte `0x41` trong UTF-8. Một ký tự tiếng Việt có dấu có thể cần nhiều byte. Nếu hai hệ thống dùng sai encoding khi đọc cùng một chuỗi byte, văn bản có thể bị lỗi hiển thị (mojibake).
+For example, the character `A` has ASCII/Unicode code point U+0041 and is represented by byte `0x41` in UTF-8. An accented Vietnamese character may require multiple bytes. If two systems use mismatched encodings when reading the same byte sequence, text may suffer display corruption (mojibake).
 
-### 4.2. Base64 và hexadecimal
+### 4.2. Base64 and Hexadecimal
 
-**Base64** chuyển dữ liệu nhị phân thành một chuỗi ký tự thuộc bảng chữ cái Base64. Nó thường dùng khi cần đặt byte vào định dạng văn bản, chẳng hạn nội dung email, JSON hoặc một số trường giao thức.
+**Base64** converts binary data into a character string belonging to the Base64 alphabet. It is commonly used when bytes must be placed inside text formats, such as email bodies, JSON, or certain protocol fields.
 
-Base64 không phải mã hóa mật mã. Bất kỳ ai có chuỗi Base64 đều có thể giải mã bằng thuật toán công khai mà không cần khóa. Dữ liệu Base64 thường dài hơn dữ liệu gốc khoảng một phần ba, chưa tính các ký tự xuống dòng hoặc quy tắc padding.
+Base64 is not cryptographic encryption. Anyone with the Base64 string can decode it using a public algorithm without a key. Base64 data is typically about one-third longer than the original data, excluding line breaks or padding rules.
 
-**Hexadecimal** (hex, hệ thập lục phân) biểu diễn mỗi byte bằng hai chữ số hex. Ví dụ, byte `0x4A` được viết thành chuỗi `4A`. Cách biểu diễn này dễ đọc khi kiểm tra dữ liệu nhị phân, nhưng thường làm độ dài tăng gấp đôi.
+**Hexadecimal** (hex) represents each byte with two hex digits. For instance, byte `0x4A` is written as string `4A`. This representation is easy to read when inspecting binary data, yet it usually doubles the length.
 
 ~~~text
-Byte gốc:       48 65 6C 6C 6F
+Raw bytes:      48 65 6C 6C 6F
 ASCII:          Hello
 Hex:            48656C6C6F
 Base64:         SGVsbG8=
 ~~~
 
-Các chuỗi trong ví dụ đều biểu diễn cùng dãy byte của từ `Hello`. Chúng không cung cấp mức độ bí mật khác nhau.
+All strings in the example represent the same byte sequence for the word `Hello`. They provide no differing levels of confidentiality.
 
-### 4.3. URL encoding và serialization
+### 4.3. URL Encoding and Serialization
 
-URL percent-encoding biểu diễn một số byte bằng ký hiệu phần trăm theo sau là hai chữ số hex. Ví dụ, dấu cách có thể được biểu diễn bằng mã byte hex 20 trong một URI. Mục đích là giúp dữ liệu phù hợp với cú pháp URI, không phải che giấu thông tin.
+URL percent-encoding represents certain bytes with a percent sign followed by two hex digits. For example, a space may be represented using hex byte code 20 in a URI. Its purpose is to make data conform to URI syntax, not to hide information.
 
-**Serialization** (tuần tự hóa) chuyển cấu trúc dữ liệu trong chương trình thành một dạng có thể lưu hoặc truyền, ví dụ JSON, Protocol Buffers hoặc CBOR. Serialization và encoding có liên quan nhưng không hoàn toàn đồng nghĩa: serialization xác định cách tổ chức một đối tượng thành dữ liệu, còn encoding quy định cách biểu diễn dữ liệu đó thành byte hoặc ký tự.
+**Serialization** converts in-program data structures into a form suitable for storage or transmission, such as JSON, Protocol Buffers, or CBOR. Serialization and encoding are related but not entirely synonymous: serialization defines how an object is structured into data, whereas encoding defines how that data is represented as bytes or characters.
 
-Khi nhận dữ liệu, ứng dụng cần kiểm tra cú pháp, kích thước, kiểu và giới hạn trước khi giải tuần tự hóa. Việc dữ liệu được Base64 hoặc UTF-8 hợp lệ không có nghĩa nội dung đã an toàn để xử lý.
+When receiving data, applications must validate syntax, size, types, and limits before deserializing. Valid Base64 or UTF-8 does not mean the content is safe to process.
 
-## 5. Băm (hashing)
+## 5. Hashing
 
-**Hàm băm mật mã** (cryptographic hash function) nhận đầu vào có độ dài bất kỳ và tạo ra một giá trị băm (digest) có độ dài cố định. Ví dụ, SHA-256 tạo digest 256 bit, thường được viết thành 64 chữ số hex.
+A **cryptographic hash function** takes an input of arbitrary length and produces a fixed-length hash value (digest). For example, SHA-256 produces a 256-bit digest, often written as 64 hex digits.
 
 ~~~text
-Thông điệp có độ dài bất kỳ
+Message of arbitrary length
            |
            v
-    Hàm băm mật mã
+  Cryptographic hash function
            |
            v
-   Digest độ dài cố định
+    Fixed-length digest
 ~~~
 
-Hàm băm mật mã được thiết kế để việc tìm ngược đầu vào từ digest là không khả thi về mặt tính toán, và để khó tìm hai đầu vào khác nhau có cùng digest theo các tiêu chí an toàn của hàm.
+Cryptographic hash functions are designed so that inverting a digest back to its input is computationally infeasible, and finding two different inputs with the same digest is hard under the function's security criteria.
 
-### 5.1. Các tính chất quan trọng
+### 5.1. Important Properties
 
-Một hàm băm mật mã tốt thường cần ba tính chất:
+A good cryptographic hash function typically requires three properties:
 
-1. **Kháng tiền ảnh (preimage resistance)**: khi biết digest, rất khó tìm một thông điệp bất kỳ tạo ra digest đó.
-2. **Kháng tiền ảnh thứ hai (second-preimage resistance)**: khi đã có một thông điệp, rất khó tìm thông điệp khác có cùng digest.
-3. **Kháng va chạm (collision resistance)**: rất khó tìm bất kỳ hai thông điệp khác nhau có cùng digest.
+1. **Preimage resistance**: given a digest, it is very hard to find any message that produces that digest.
+2. **Second-preimage resistance**: given one message, it is very hard to find a different message with the same digest.
+3. **Collision resistance**: it is very hard to find any two different messages with the same digest.
 
-Digest có độ dài cố định nên về mặt toán học luôn tồn tại va chạm nếu đầu vào có vô hạn khả năng. Mục tiêu là làm cho việc tìm va chạm trở nên không khả thi với tài nguyên thực tế.
+Because digests have a fixed length, collisions mathematically always exist when inputs have infinite possibilities. The goal is to make finding collisions infeasible with practical resources.
 
-Các hàm băm mật mã phổ biến gồm SHA-256 và SHA-3. MD5 và SHA-1 không còn phù hợp cho các mục đích cần kháng va chạm. Không nên dùng chúng để thiết kế giao thức mới cần bảo đảm an toàn.
+Common cryptographic hash functions include SHA-256 and SHA-3. MD5 and SHA-1 are no longer suitable for purposes requiring collision resistance. They should not be used when designing new protocols that require security guarantees.
 
-### 5.2. Hash không phải mã hóa
+### 5.2. A Hash Is Not Encryption
 
-Mã hóa có thể đảo ngược khi có khóa giải mã. Hash thông thường không có thao tác giải mã để khôi phục dữ liệu gốc. Nếu đầu vào có không gian nhỏ, kẻ tấn công vẫn có thể thử lần lượt các khả năng rồi so sánh digest. Vì vậy, hash không bảo vệ được một giá trị đơn giản như mã PIN hoặc mật khẩu ngắn nếu dùng trực tiếp.
+Encryption is reversible with a decryption key. Plain hashing has no decryption operation to recover the original data. If the input comes from a small space, an attacker can still try possibilities sequentially and compare digests. Thus, hashing does not protect a simple value such as a PIN or short password when used directly.
 
-Hash cũng không tự xác thực nguồn gửi. Nếu Alice gửi thông điệp cùng SHA-256 của thông điệp, kẻ tấn công có thể sửa cả hai rồi gửi tiếp. Người nhận cần một bí mật chung hoặc khóa công khai đáng tin cậy để xác thực nguồn và tính toàn vẹn.
+Hashing also does not authenticate the sender on its own. If Alice sends a message alongside its SHA-256 hash, an attacker can alter both and forward them. The recipient needs a shared secret or a trusted public key to authenticate origin and integrity.
 
-### 5.3. Hash dùng để làm gì?
+### 5.3. What Is Hashing Used For?
 
-Hash có thể được dùng cho:
+Hashing can be used to:
 
-- Kiểm tra dữ liệu có thay đổi so với một digest đáng tin cậy hay không.
-- Tạo định danh nội dung trong hệ thống lưu trữ hoặc phân phối tệp.
-- Xây dựng cấu trúc dữ liệu như hash table, Merkle tree hoặc content-addressed storage.
-- Làm thành phần trong HMAC, chữ ký số và các giao thức mật mã.
+- Check whether data has changed relative to a trusted digest.
+- Generate content identifiers in storage or file distribution systems.
+- Build data structures such as hash tables, Merkle trees, or content-addressed storage.
+- Serve as a building block in HMAC, digital signatures, and cryptographic protocols.
 
-Khi tải một tệp, nếu nhà cung cấp công bố SHA-256, người nhận có thể tính digest của tệp rồi so sánh. Việc so sánh chỉ có ý nghĩa xác thực nguồn gốc nếu digest tham chiếu được lấy từ một kênh đáng tin cậy. Nếu kẻ tấn công có thể thay cả tệp lẫn digest, phép kiểm tra không ngăn được việc giả mạo.
+When downloading a file, if the vendor publishes a SHA-256 hash, the recipient can compute the file's digest and compare them. This comparison only meaningfully authenticates origin if the reference digest was obtained over a trusted channel. If an attacker can alter both the file and the digest, the check does not prevent tampering.
 
-### 5.4. HMAC và chữ ký số
+### 5.4. HMAC and Digital Signatures
 
-**HMAC** (Hash-based Message Authentication Code) kết hợp hàm băm với một khóa bí mật để tạo mã xác thực thông điệp. Người nhận có cùng khóa có thể tính lại HMAC và kiểm tra xem thông điệp có bị sửa đổi hay không, đồng thời xác nhận người gửi thuộc nhóm nắm giữ khóa.
+**HMAC** (Hash-based Message Authentication Code) combines a hash function with a secret key to create a message authentication code. A recipient holding the same key can recompute the HMAC and check whether the message was altered, while confirming the sender belongs to the group holding the key.
 
-**Chữ ký số** dùng khóa riêng để ký và khóa công khai tương ứng để kiểm tra. Chữ ký giúp xác thực nguồn gốc theo danh tính gắn với khóa và phát hiện thay đổi nội dung. Chữ ký số thường được xây dựng trên hàm băm, nhưng chữ ký và digest là hai khái niệm khác nhau.
+**Digital signatures** use a private key to sign and the corresponding public key to verify. Signatures authenticate origin according to the identity bound to the key and detect content changes. Digital signatures are typically built using hash functions, yet signatures and digests are two distinct concepts.
 
-| Cơ chế | Có khóa? | Bảo vệ tính toàn vẹn? | Có thể xác thực bên tạo? |
+| Mechanism | Uses a Key? | Protects Integrity? | Can Authenticate Creator? |
 |---|---|---|---|
-| Hash thông thường | Không | Chỉ hỗ trợ phát hiện thay đổi nếu digest tham chiếu đáng tin cậy | Không |
-| HMAC | Khóa bí mật chung | Có | Xác thực bên nắm khóa chung |
-| Chữ ký số | Khóa riêng để ký, khóa công khai để xác minh | Có | Có thể xác thực chủ thể gắn với khóa công khai |
-| AEAD | Khóa bí mật | Có | Xác thực dữ liệu theo khóa; danh tính cụ thể cần quản lý khóa phù hợp |
+| Plain hash | No | Only aids tamper detection if the reference digest is trusted | No |
+| HMAC | Shared secret key | Yes | Authenticates a holder of the shared key |
+| Digital signature | Private key to sign, public key to verify | Yes | Can authenticate the entity bound to the public key |
+| AEAD | Secret key | Yes | Authenticates data under the key; specific identity requires proper key management |
 
-### 5.5. Băm mật khẩu
+### 5.5. Password Hashing
 
-Mật khẩu không nên được lưu dưới dạng bản rõ hoặc chỉ băm một lần bằng SHA-256. Kẻ tấn công có thể dùng từ điển và GPU để thử rất nhiều mật khẩu nhanh chóng.
+Passwords should never be stored in plaintext or hashed once with SHA-256. Attackers can use dictionaries and GPUs to test massive numbers of passwords rapidly.
 
-Hệ thống xác thực nên dùng **password hashing function** hoặc KDF chuyên dụng có chi phí tính toán/bộ nhớ được điều chỉnh, chẳng hạn Argon2id, scrypt, bcrypt hoặc PBKDF2 theo cấu hình phù hợp.
+Authentication systems should use a dedicated **password hashing function** or KDF with tunable computational/memory cost, such as Argon2id, scrypt, bcrypt, or PBKDF2 with appropriate configuration.
 
-Mỗi mật khẩu cần một **salt** ngẫu nhiên, riêng biệt. Salt được lưu cùng kết quả băm và không cần giữ bí mật; nó khiến cùng một mật khẩu ở hai tài khoản tạo kết quả khác nhau, đồng thời ngăn việc dùng lại trực tiếp bảng rainbow có sẵn. Một số hệ thống còn dùng pepper như bí mật bổ sung được lưu tách khỏi cơ sở dữ liệu.
+Each password needs a unique, random **salt**. The salt is stored alongside the hash output and does not need to be kept secret; it ensures the same password across two accounts yields different outputs and prevents direct reuse of precomputed rainbow tables. Some systems also use a pepper as an additional secret stored separately from the database.
 
-Khi người dùng đăng nhập, hệ thống lấy salt và tham số đã lưu, chạy lại password hashing function với mật khẩu vừa nhập rồi so sánh kết quả theo cách an toàn. Việc chọn thuật toán và tham số cần cân nhắc khả năng chống đoán mật khẩu cùng tải xác thực của máy chủ.
+When a user logs in, the system retrieves the stored salt and parameters, runs the password hashing function again on the entered password, and compares the result securely. Selecting algorithms and parameters requires balancing resistance against password guessing with server authentication load.
 
-## 6. Nén (compression)
+## 6. Compression
 
-**Nén dữ liệu** làm giảm số byte cần để biểu diễn hoặc truyền một nội dung. Thuật toán nén khai thác tính lặp lại, cấu trúc hoặc quy luật thống kê trong dữ liệu.
+**Data compression** reduces the number of bytes needed to represent or transmit content. Compression algorithms exploit repetition, structure, or statistical patterns in data.
 
-Nén phù hợp với các câu hỏi:
+Compression answers questions such as:
 
-- Có thể giảm dung lượng tệp hoặc lưu lượng mạng không?
-- Dữ liệu có nhiều mẫu lặp hoặc cấu trúc dễ nén không?
-- Chi phí CPU để nén và giải nén có đáng so với dung lượng tiết kiệm không?
+- Can file storage or network traffic size be reduced?
+- Does the data contain repeated patterns or compressible structure?
+- Is the CPU cost of compressing and decompressing worth the space saved?
 
-### 6.1. Nén không mất dữ liệu
+### 6.1. Lossless Compression
 
-**Lossless compression** cho phép khôi phục chính xác từng byte của dữ liệu ban đầu sau khi giải nén. Nó phù hợp với văn bản, mã nguồn, nhật ký, dữ liệu cấu hình và nhiều loại dữ liệu cần bảo toàn chính xác.
+**Lossless compression** allows exact byte-for-byte recovery of the original data after decompression. It suits text, source code, logs, configuration data, and many data types requiring exact preservation.
 
-Ví dụ:
+Examples:
 
 - gzip/DEFLATE.
 - zstd.
 - Brotli.
-- ZIP với các phương pháp nén không mất dữ liệu.
+- ZIP using lossless compression methods.
 
-Không phải dữ liệu nào cũng nén được hiệu quả. Tệp đã nén, dữ liệu ngẫu nhiên hoặc ciphertext thường không còn nhiều mẫu lặp để thuật toán khai thác. Với dữ liệu rất nhỏ, header và metadata của định dạng nén thậm chí có thể làm kết quả lớn hơn đầu vào.
+Not all data compresses efficiently. Already-compressed files, random data, or ciphertext rarely contain enough repetitive patterns for the algorithm to exploit. For very small inputs, the compressed format's header and metadata can even make the output larger than the input.
 
-### 6.2. Nén mất dữ liệu
+### 6.2. Lossy Compression
 
-**Lossy compression** loại bỏ một phần thông tin để đạt mức giảm dung lượng lớn hơn. Dữ liệu sau giải nén gần giống dữ liệu gốc theo một tiêu chí cảm nhận hoặc chất lượng, nhưng không thể khôi phục chính xác từng byte.
+**Lossy compression** discards a portion of information to achieve greater size reduction. Decompressed data closely resembles the original according to a perceptual or quality criterion, yet cannot be recovered byte-for-byte.
 
-Ví dụ:
+Examples:
 
-- JPEG thường dùng cho ảnh.
-- MP3 hoặc AAC thường dùng cho âm thanh.
-- Một số codec video như H.264 hoặc AV1 có chế độ nén mất dữ liệu.
+- JPEG commonly used for images.
+- MP3 or AAC commonly used for audio.
+- Certain video codecs such as H.264 or AV1 with lossy compression modes.
 
-Nén mất dữ liệu phù hợp khi mức sai khác được chấp nhận, chẳng hạn ảnh hiển thị hoặc âm thanh phát trực tuyến. Nó không phù hợp cho dữ liệu cần chính xác tuyệt đối như mã nguồn, khóa mật mã, tệp thực thi hoặc dữ liệu giao dịch.
+Lossy compression suits scenarios where minor discrepancies are acceptable, such as displayed images or streaming audio. It is unsuitable for data requiring exact precision such as source code, cryptographic keys, executables, or transaction data.
 
-### 6.3. Tỷ lệ nén và chi phí
+### 6.3. Compression Ratio and Cost
 
-Tỷ lệ nén có thể được biểu diễn bằng:
+A size ratio can be expressed as:
 
 ~~~text
-Tỷ lệ kích thước = Kích thước sau nén / Kích thước trước nén
+Size ratio = Compressed size / Uncompressed size
 ~~~
 
-Ví dụ, tệp 10 MB sau nén còn 2 MB có tỷ lệ kích thước 0,2, tức giảm 80% dung lượng. Cần phân biệt tỷ lệ kích thước với cách gọi “compression ratio” của từng công cụ, vì một số công cụ dùng quy ước lấy kích thước trước chia cho kích thước sau.
+For example, a 10 MB file compressed down to 2 MB has a size ratio of 0.2, meaning an 80% size reduction. Distinguish size ratio from how individual tools define “compression ratio”, as some tools use the convention of original size divided by compressed size.
 
-Nén mạnh hơn thường cần nhiều CPU hoặc bộ nhớ hơn. Hệ thống truyền tải thời gian thực phải cân bằng dung lượng, độ trễ, thông lượng và chi phí tính toán.
+Stronger compression generally consumes more CPU or memory. Real-time transmission systems must balance size, latency, throughput, and computational cost.
 
-## 7. So sánh khả năng đảo ngược và mục tiêu
+## 7. Comparing Reversibility and Goals
 
-Một cách phân biệt rõ là xét điều gì xảy ra sau khi nhận dữ liệu đã biến đổi:
+A clear way to distinguish them is to examine what happens after receiving transformed data:
 
-| Phép biến đổi | Người nhận cần gì để khôi phục hoặc sử dụng? | Điều gì được bảo đảm? |
+| Transformation | What Does the Recipient Need to Recover or Use It? | What Is Guaranteed? |
 |---|---|---|
-| Encryption | Khóa giải mã phù hợp và thuật toán | Bí mật; AEAD còn xác thực dữ liệu theo khóa |
-| Encoding | Quy tắc giải mã biểu diễn | Khôi phục byte hoặc ký tự theo quy tắc |
-| Hashing | Không có thao tác khôi phục; chỉ có thể tính lại để so sánh | Tính chất một chiều và kháng va chạm theo thiết kế |
-| Lossless compression | Thuật toán/định dạng giải nén | Khôi phục chính xác dữ liệu |
-| Lossy compression | Bộ giải mã tương thích | Khôi phục gần đúng theo đặc tính codec |
+| Encryption | Matching decryption key and algorithm | Confidentiality; AEAD also authenticates data under the key |
+| Encoding | Representation decoding rules | Recovers bytes or characters according to rules |
+| Hashing | No recovery operation; can only recompute to compare | One-way and collision-resistant properties by design |
+| Lossless compression | Decompression algorithm/format | Exact data recovery |
+| Lossy compression | Compatible decoder | Approximate recovery according to codec characteristics |
 
-Các phép biến đổi cũng có thể kết hợp. Ví dụ, một ứng dụng có thể tuần tự hóa đối tượng thành byte, nén byte, mã hóa có xác thực rồi Base64 nếu cần đưa ciphertext vào một trường chỉ chấp nhận văn bản.
+Transformations can also be combined. For example, an application may serialize an object into bytes, compress the bytes, apply authenticated encryption, and then Base64-encode if the ciphertext must fit into a text-only field.
 
-## 8. Kết hợp các phép biến đổi trong một hệ thống
+## 8. Combining Transformations in a System
 
-Giả sử một ứng dụng cần gửi một tài liệu JSON qua một kênh hoặc hệ thống trung gian chỉ hỗ trợ trường văn bản. Một chuỗi xử lý có thể là:
+Suppose an application needs to send a JSON document across a channel or intermediary that only supports text fields. A processing pipeline could be:
 
-1. **Serialization**: chuyển đối tượng thành byte theo UTF-8/JSON.
-2. **Compression**: nén byte bằng gzip hoặc zstd nếu có lợi.
-3. **Encryption**: mã hóa bằng AEAD với khóa phiên, nonce duy nhất và AAD phù hợp.
-4. **Encoding**: Base64 hóa ciphertext, nonce và tag để đặt vào trường văn bản.
-5. **Truyền tải**: gửi dữ liệu cùng metadata cần thiết.
-6. **Xử lý ở bên nhận**: Base64 decode, xác thực và giải mã AEAD, giải nén, rồi giải tuần tự hóa.
+1. **Serialization**: convert the object to bytes using UTF-8/JSON.
+2. **Compression**: compress bytes with gzip or zstd if beneficial.
+3. **Encryption**: encrypt using AEAD with a session key, unique nonce, and appropriate AAD.
+4. **Encoding**: Base64-encode the ciphertext, nonce, and tag to place them in a text field.
+5. **Transmission**: send the data along with required metadata.
+6. **Recipient processing**: Base64-decode, verify and decrypt AEAD, decompress, and deserialize.
 
 ~~~mermaid
 flowchart LR
-    A["Đối tượng ứng dụng"] --> B["Serialization / UTF-8"]
+    A["Application object"] --> B["Serialization / UTF-8"]
     B --> C["Compression"]
     C --> D["AEAD Encryption"]
     D --> E["Base64 Encoding"]
-    E --> F["Truyền tải"]
+    E --> F["Transmission"]
     F --> G["Base64 Decoding"]
     G --> H["AEAD Verify / Decrypt"]
     H --> I["Decompression"]
     I --> J["Deserialize"]
-    J --> K["Đối tượng ban đầu"]
+    J --> K["Original object"]
 ~~~
 
-Thứ tự có ý nghĩa:
+Order matters:
 
-- Thường nén trước khi mã hóa, vì ciphertext có vẻ gần ngẫu nhiên và khó nén hiệu quả.
-- Mã hóa có xác thực trước khi truyền qua môi trường không tin cậy.
-- Encoding chỉ dùng khi định dạng truyền tải cần biểu diễn byte bằng ký tự.
-- Giải nén và giải tuần tự hóa chỉ thực hiện sau khi đã xác thực dữ liệu, đồng thời phải giới hạn kích thước và tài nguyên để tránh dữ liệu nén gây tiêu thụ bộ nhớ quá mức.
+- Usually compress before encrypting, because ciphertext appears nearly random and cannot be compressed effectively.
+- Apply authenticated encryption before transmitting over untrusted environments.
+- Use encoding only when the transport format requires representing bytes as characters.
+- Only decompress and deserialize after verifying data authenticity, while also bounding size and resources to prevent compressed payloads from causing excessive memory consumption.
 
-Không phải mọi hệ thống đều cần cả bốn phép biến đổi. Nếu giao thức đã hỗ trợ byte nhị phân, có thể không cần Base64. Nếu dữ liệu rất nhỏ hoặc không nén được, có thể bỏ qua bước nén.
+Not every system needs all four transformations. If a protocol natively supports binary bytes, Base64 may be unnecessary. If data is very small or incompressible, the compression step can be skipped.
 
-### 8.1. Vì sao không nén ciphertext?
+### 8.1. Why Not Compress Ciphertext?
 
-Thuật toán mã hóa an toàn được thiết kế để ciphertext không để lộ các mẫu thống kê hữu ích của plaintext. Do đó, dữ liệu đã mã hóa thường không nén được đáng kể. Nén ciphertext thường chỉ tốn CPU và có thể làm dữ liệu lớn hơn do overhead.
+Secure encryption algorithms are designed so ciphertext reveals no useful statistical patterns of the plaintext. Consequently, encrypted data rarely compresses significantly. Compressing ciphertext usually wastes CPU and can enlarge data due to overhead.
 
-Trong một số giao thức, nén trước mã hóa có thể tạo rủi ro side-channel nếu dữ liệu bí mật và dữ liệu do kẻ tấn công kiểm soát cùng được nén trong một ngữ cảnh, rồi kích thước bản mã bị quan sát. Các tấn công kiểu CRIME/BREACH khai thác chênh lệch kích thước để suy luận bí mật trong những điều kiện cụ thể. Vì vậy, cần tránh nén chung bí mật với đầu vào không tin cậy trong các ngữ cảnh dễ bị quan sát kích thước.
+In certain protocols, compressing before encryption can introduce side-channel risks if secret data and attacker-controlled data are compressed together in the same context and ciphertext size is observable. Attacks like CRIME/BREACH exploit size differences to infer secrets under specific conditions. Therefore, avoid compressing secrets together with untrusted input in contexts where sizes are easily observed.
 
-## 9. Ví dụ thực hành với Python
+## 9. Practical Python Example
 
-Ví dụ dưới đây minh họa encoding, hashing và nén không mất dữ liệu bằng thư viện chuẩn. Ba phép biến đổi có thể được đảo ngược hoặc sử dụng theo cách khác nhau:
+The following example demonstrates encoding, hashing, and lossless compression using the standard library. The three transformations are reversed or used in different ways:
 
 ~~~python
 import base64
@@ -336,30 +336,30 @@ import zlib
 
 message = "Xin chào".encode("utf-8")
 
-# Encoding: chuyển byte sang Base64 và khôi phục lại byte.
+# Encoding: convert bytes to Base64 and recover bytes.
 encoded = base64.b64encode(message)
 decoded = base64.b64decode(encoded)
 assert decoded == message
 
-# Hashing: tạo digest cố định; không có thao tác giải mã digest.
+# Hashing: produce a fixed digest; there is no digest decryption operation.
 digest = hashlib.sha256(message).hexdigest()
 
-# Compression: nén lossless và khôi phục chính xác byte gốc.
+# Compression: lossless compression and exact recovery of original bytes.
 compressed = zlib.compress(message)
 restored = zlib.decompress(compressed)
 assert restored == message
 
 print("Base64:", encoded.decode("ascii"))
 print("SHA-256:", digest)
-print("Kích thước gốc:", len(message))
-print("Kích thước nén:", len(compressed))
+print("Original size:", len(message))
+print("Compressed size:", len(compressed))
 ~~~
 
-Kết quả kích thước nén phụ thuộc nội dung và overhead của định dạng. Với một thông điệp ngắn như ví dụ, dữ liệu sau nén có thể lớn hơn dữ liệu ban đầu.
+The compressed size depends on content and format overhead. For a short message like the example, compressed data may be larger than the original data.
 
-### 9.1. Ví dụ mã hóa có xác thực
+### 9.1. Authenticated Encryption Example
 
-Ví dụ khái niệm sau dùng thư viện `cryptography` và AES-GCM. Trong ứng dụng thực tế, khóa cần được quản lý an toàn; nonce phải duy nhất với cùng khóa; AAD phải được hai phía thống nhất.
+The following conceptual example uses the `cryptography` library and AES-GCM. In a real application, keys must be managed securely; nonces must be unique per key; and AAD must be agreed upon by both sides.
 
 ~~~python
 import os
@@ -372,73 +372,73 @@ plaintext = b"system foundations"
 aad = b"message-version:1"
 nonce = os.urandom(12)
 
-# encrypt() trả về ciphertext kèm authentication tag.
+# encrypt() returns ciphertext along with the authentication tag.
 ciphertext_and_tag = aead.encrypt(nonce, plaintext, aad)
 
-# Bên nhận cần đúng key, nonce và AAD để xác thực rồi giải mã.
+# The recipient needs the exact key, nonce, and AAD to verify and decrypt.
 recovered = aead.decrypt(nonce, ciphertext_and_tag, aad)
 assert recovered == plaintext
 ~~~
 
-Nonce trong ví dụ được tạo ngẫu nhiên 96 bit theo cách dùng phổ biến với AES-GCM. Trong hệ thống có lưu lượng lớn hoặc vòng đời khóa dài, cần thiết kế cách cấp nonce để bảo đảm không trùng dưới cùng một khóa. Nếu xác thực thất bại, thư viện phải báo lỗi và ứng dụng không được sử dụng dữ liệu chưa xác thực.
+The nonce in this example is generated randomly as 96 bits following common AES-GCM practice. In high-traffic systems or long key lifetimes, nonce allocation must be designed to guarantee uniqueness under the same key. If verification fails, the library must raise an error and the application must never use unauthenticated data.
 
-## 10. Ứng dụng trong kênh an toàn TLS
+## 10. Application in TLS Secure Channels
 
-TLS là giao thức bảo vệ dữ liệu trao đổi giữa các đầu cuối. Trong một phiên TLS hiện đại, các phép biến đổi có vai trò riêng:
+TLS is a protocol protecting data exchanged between endpoints. In a modern TLS session, each transformation plays a distinct role:
 
-- Chứng thư số và chữ ký giúp máy khách kiểm tra danh tính máy chủ theo chuỗi tin cậy và tên miền.
-- Quá trình bắt tay thiết lập bí mật phiên và các khóa cần thiết.
-- AEAD như AES-GCM hoặc ChaCha20-Poly1305 bảo vệ dữ liệu bản ghi (record) về tính bí mật và toàn vẹn.
-- Encoding được dùng cho những cấu trúc biểu diễn cần dạng byte hoặc văn bản; nó không phải lớp bảo mật.
-- Hash được dùng bên trong các phép toán bắt tay, dẫn xuất khóa, chữ ký hoặc xác minh transcript theo quy tắc TLS.
+- Digital certificates and signatures enable the client to verify server identity against trust chains and domain names.
+- The handshake establishes session secrets and required keys.
+- AEAD such as AES-GCM or ChaCha20-Poly1305 protects record data for confidentiality and integrity.
+- Encoding is used for structured representations requiring byte or text formats; it is not a security layer.
+- Hashing is used internally for handshake operations, key derivation, signatures, or transcript verification per TLS rules.
 
-TLS không dùng Base64 để làm nội dung bí mật và cũng không dựa vào hash thông thường để thay thế mã hóa. Chứng thư số không phải là bản mã của toàn bộ phiên; nó giúp xác thực khóa công khai và danh tính theo cơ chế PKI. Dữ liệu ứng dụng sau khi thiết lập phiên được bảo vệ bằng các khóa phiên đối xứng.
+TLS does not use Base64 to make content confidential, nor does it rely on plain hashes as a substitute for encryption. Digital certificates are not encrypted forms of the entire session; they authenticate public keys and identities within PKI. Application data after session setup is protected using symmetric session keys.
 
-TLS 1.3 loại bỏ tính năng nén ở tầng TLS record. Điều này cũng giúp tránh một số rủi ro phát sinh khi nén dữ liệu bí mật trước khi mã hóa trong cùng ngữ cảnh quan sát được.
+TLS 1.3 removed compression at the TLS record layer. This also avoids risks arising from compressing confidential data prior to encryption in an observable context.
 
-## 11. Các lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-| Cách làm sai | Vì sao sai | Cách làm phù hợp |
+| Incorrect Practice | Why It Is Wrong | Appropriate Approach |
 |---|---|---|
-| Dùng Base64 để “mã hóa mật khẩu” | Base64 công khai và đảo ngược được | Dùng password hashing function chuyên dụng để lưu mật khẩu |
-| Dùng SHA-256 trực tiếp để lưu mật khẩu | Hash quá nhanh, dễ bị thử đoán hàng loạt | Dùng Argon2id, scrypt, bcrypt hoặc PBKDF2 với salt và tham số phù hợp |
-| Dùng hash thường để xác thực người gửi | Kẻ tấn công có thể thay cả dữ liệu và digest | Dùng HMAC, chữ ký số hoặc AEAD phù hợp |
-| Dùng mã hóa không xác thực cho thông điệp cần toàn vẹn | Bản mã có thể bị sửa mà ứng dụng không phát hiện đúng cách | Ưu tiên AEAD và kiểm tra tag trước khi dùng bản rõ |
-| Tái sử dụng nonce với cùng khóa AES-GCM | Có thể phá vỡ bảo đảm an toàn của chế độ mã hóa | Quản lý nonce theo quy tắc của thuật toán |
-| Nén sau khi mã hóa | Ciphertext khó nén và có thể tăng overhead | Nén trước mã hóa nếu thực sự cần, đồng thời đánh giá rủi ro side-channel |
-| Nghĩ rằng dữ liệu đã mã hóa không cần kiểm tra kích thước | Bản rõ sau giải mã hoặc giải nén vẫn có thể rất lớn | Giới hạn kích thước, thời gian và tài nguyên xử lý |
-| Dùng nén mất dữ liệu cho nội dung cần chính xác | Không thể khôi phục byte ban đầu | Dùng nén lossless |
+| Using Base64 to “encrypt passwords” | Base64 is public and reversible | Use a dedicated password hashing function to store passwords |
+| Using SHA-256 directly to store passwords | Hashing is too fast and easily brute-forced | Use Argon2id, scrypt, bcrypt, or PBKDF2 with salt and proper parameters |
+| Using a plain hash to authenticate senders | Attackers can alter both data and digest | Use HMAC, digital signatures, or appropriate AEAD |
+| Using unauthenticated encryption for messages needing integrity | Ciphertext can be altered without proper detection | Prefer AEAD and verify the tag before using plaintext |
+| Reusing a nonce with the same AES-GCM key | Can break the encryption mode's security guarantees | Manage nonces strictly per algorithm rules |
+| Compressing after encryption | Ciphertext compresses poorly and can add overhead | Compress before encryption if truly needed while assessing side-channel risks |
+| Assuming encrypted data needs no size limits | Plaintext after decryption or decompression can still be huge | Bound sizes, processing time, and resources |
+| Using lossy compression for content needing exact fidelity | Cannot recover original bytes | Use lossless compression |
 
-## 12. Chọn phép biến đổi theo yêu cầu
+## 12. Choosing a Transformation by Requirement
 
-Khi thiết kế một luồng dữ liệu, hãy bắt đầu từ yêu cầu cần đạt:
+When designing a data pipeline, start from the requirement to achieve:
 
-| Yêu cầu | Lựa chọn phù hợp | Lưu ý |
+| Requirement | Appropriate Choice | Notes |
 |---|---|---|
-| Giữ bí mật dữ liệu khi truyền/lưu | Mã hóa mật mã | Quản lý khóa; ưu tiên AEAD |
-| Biểu diễn byte trong trường chỉ nhận văn bản | Base64 hoặc hex | Đây không phải biện pháp bảo mật |
-| Chuyển văn bản Unicode thành byte | UTF-8 | Hai phía phải thống nhất encoding |
-| Kiểm tra nội dung có khớp digest tin cậy | SHA-256 hoặc hàm hash hiện đại tương đương | Digest phải đến từ nguồn đáng tin cậy |
-| Xác thực thông điệp bằng bí mật chung | HMAC | Hai phía phải quản lý khóa chung |
-| Xác minh người ký và tính toàn vẹn | Chữ ký số | Cần xác minh chứng thư/khóa công khai |
-| Lưu mật khẩu | Argon2id hoặc password hashing function phù hợp | Salt riêng cho mỗi mật khẩu |
-| Giảm dung lượng dữ liệu có thể khôi phục chính xác | gzip, zstd, Brotli hoặc lossless tương đương | Đo tỷ lệ nén trên dữ liệu thực |
-| Giảm dung lượng ảnh/âm thanh chấp nhận sai khác | JPEG, AV1, AAC hoặc codec phù hợp | Chọn mức chất lượng theo yêu cầu |
+| Keep data confidential in transit/at rest | Cryptographic encryption | Manage keys; prefer AEAD |
+| Represent bytes in text-only fields | Base64 or hex | This is not a security control |
+| Convert Unicode text to bytes | UTF-8 | Both sides must agree on encoding |
+| Check whether content matches a trusted digest | SHA-256 or equivalent modern hash | Digest must come from a trusted source |
+| Authenticate messages using a shared secret | HMAC | Both sides must manage the shared key |
+| Verify signer and integrity | Digital signature | Requires verifying certificate/public key |
+| Store passwords | Argon2id or suitable password hashing function | Unique salt per password |
+| Reduce size of data requiring exact recovery | gzip, zstd, Brotli, or equivalent lossless codec | Measure compression ratio on real data |
+| Reduce size of images/audio tolerating loss | JPEG, AV1, AAC, or suitable codec | Choose quality level per requirements |
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-1. Base64 và AES-GCM khác nhau thế nào về mục đích và yêu cầu khóa?
-2. Vì sao không thể giải mã một digest SHA-256 để lấy lại thông điệp gốc?
-3. Hash thông thường có đủ để chứng minh người gửi là ai không? Vì sao?
-4. HMAC và chữ ký số khác nhau thế nào về cách dùng khóa?
-5. Vì sao lưu mật khẩu bằng SHA-256 trực tiếp là lựa chọn không phù hợp?
-6. Nén lossless khác nén lossy ở khả năng khôi phục dữ liệu ra sao?
-7. Vì sao trong một pipeline thông thường nên nén trước rồi mới mã hóa?
-8. AEAD bảo vệ AAD như thế nào và AAD có được giữ bí mật không?
-9. Vì sao tái sử dụng nonce với cùng khóa AES-GCM là nguy hiểm?
+1. How do Base64 and AES-GCM differ in purpose and key requirements?
+2. Why can you not decrypt a SHA-256 digest to recover the original message?
+3. Is a plain hash enough to prove who the sender is? Why or why not?
+4. How do HMAC and digital signatures differ in key usage?
+5. Why is storing passwords directly with SHA-256 an inappropriate choice?
+6. How does lossless compression differ from lossy compression in data recovery?
+7. Why should a typical pipeline compress before encrypting?
+8. How does AEAD protect AAD, and is AAD kept confidential?
+9. Why is reusing a nonce with the same AES-GCM key dangerous?
 
-**Gợi ý trả lời:** Base64 là encoding công khai còn AES-GCM là mã hóa có khóa và xác thực; hash được thiết kế một chiều; digest không khóa không xác thực nguồn gửi; HMAC dùng khóa bí mật chung còn chữ ký số dùng khóa riêng/công khai; SHA-256 quá nhanh cho lưu mật khẩu nên cần KDF chậm có salt; lossless khôi phục chính xác còn lossy bỏ thông tin; ciphertext khó nén nên nén trước mã hóa hiệu quả hơn; AAD không được mã hóa nhưng được xác thực; lặp nonce với cùng khóa AES-GCM có thể làm suy yếu nghiêm trọng tính bí mật và xác thực.
+**Answer hints:** Base64 is a public encoding whereas AES-GCM is keyed authenticated encryption; hashes are designed to be one-way; unkeyed digests do not authenticate origin; HMAC uses a shared secret key whereas digital signatures use private/public keys; SHA-256 is too fast for password storage so a slow salted KDF is needed; lossless recovers exact bytes whereas lossy discards information; ciphertext compresses poorly so compressing before encrypting is more effective; AAD is not encrypted yet is authenticated; repeating a nonce with the same AES-GCM key can severely compromise both confidentiality and authentication.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Mã hóa mật mã, encoding, hashing và compression đều biến đổi dữ liệu nhưng giải quyết các vấn đề khác nhau. Encryption bảo vệ bí mật bằng khóa; encoding thay đổi cách biểu diễn theo quy tắc công khai; hashing tạo digest một chiều; compression giảm dung lượng, có thể không mất hoặc mất dữ liệu. Hệ thống an toàn thường kết hợp chúng theo đúng thứ tự và mục tiêu: tuần tự hóa, nén khi cần, mã hóa có xác thực, rồi encoding nếu định dạng truyền tải yêu cầu. Phân biệt đúng từng cơ chế giúp tránh những lỗi như xem Base64 là bảo mật, dùng hash thường để xác thực hoặc lưu mật khẩu, và tái sử dụng nonce trong mã hóa có xác thực.
+Cryptographic encryption, encoding, hashing, and compression all transform data yet solve different problems. Encryption protects confidentiality with keys; encoding changes representation via public rules; hashing creates one-way digests; and compression reduces size, either losslessly or lossily. Secure systems combine them in the right order and for the right goals: serialization, compression when needed, authenticated encryption, and encoding if the transport format demands it. Clearly distinguishing each mechanism prevents mistakes like treating Base64 as security, using plain hashes for authentication or password storage, and reusing nonces in authenticated encryption.

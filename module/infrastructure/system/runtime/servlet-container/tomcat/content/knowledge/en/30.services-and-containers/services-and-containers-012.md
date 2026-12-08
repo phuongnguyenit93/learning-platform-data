@@ -1,58 +1,58 @@
-# Tự khởi động lại có kiểm soát và tránh che giấu lỗi lặp
+# Controlled Restarts and Avoiding Masking Recurring Failures
 
-## 1. Tình huống: Tomcat “tự hồi phục” nhưng người dùng vẫn lỗi
+## 1. Scenario: Tomcat "Self-Heals" Yet Users Still See Errors
 
-Một dịch vụ Java chạy trên Apache Tomcat đôi khi kết thúc bất ngờ. Người vận hành đặt `Restart=always` trong systemd hoặc bật restart policy của container để tự đưa tiến trình hoạt động trở lại. Vài phút sau, dashboard thấy process “đang chạy” và monitoring chỉ phát hiện lỗi thoáng qua. Tuy nhiên, dịch vụ có thể đã **crash và khởi động lại hàng chục lần**, khiến các yêu cầu đang xử lý bị ngắt, mất session nội bộ, database connections được tạo lại liên tục và sự cố gốc chưa bao giờ được sửa.
+A Java service running on Apache Tomcat terminates unexpectedly from time to time. Operators set `Restart=always` in systemd or enable container restart policies to bring the process back automatically. Minutes later, dashboards show the process "running" and alerts register only a brief blip. In reality, the service may have **crashed and restarted dozens of times**, severing active requests, wiping local sessions, churning database connections, and leaving the root failure untouched.
 
-Một ví dụ khác: ứng dụng khởi động thất bại vì thiếu secret TLS hoặc cấu hình database sai. Mỗi lần process chết, container runtime lại tự khởi động; log đầu tiên ghi nguyên nhân bị thay bằng log mới, startup thăm dò database liên tục và sự cố trở thành **crash loop**. Restart ở đây không phục hồi được nguyên nhân — nó chỉ lặp hành động thất bại.
+Another example: the app fails startup because a TLS secret is missing or database configuration is wrong. Each time the process dies, the container runtime restarts it; initial error logs get overwritten by new startup logs, startup probes hammer the database repeatedly, and the outage becomes a **crash loop**. Restarting cannot cure the root cause here—it merely repeats a broken action.
 
-**Tự khởi động lại có kiểm soát (controlled restart)** nghĩa là khôi phục nhanh sau lỗi **có khả năng tạm thời**, nhưng có giới hạn tần suất, có kiểm tra trạng thái sẵn sàng, có lịch sử lỗi, có điều kiện dừng/cảnh báo và có quy trình xử lý nguyên nhân gốc. **Restart không phải health check, không phải rollback và không phải thay thế incident investigation.**
+**Controlled restarts** mean recovering quickly from **likely transient** faults while enforcing rate caps, readiness verification, preserved failure history, stop/alert conditions, and root-cause workflows. **Restarting is not a health check, not a rollback, and not a substitute for incident investigation.**
 
-Bài này thuộc chương **Dịch vụ và container** của module `RUNTIME_SERVLET_CONTAINER_TOMCAT`: học kiến trúc, vận hành Apache Tomcat như Servlet container cho web Java — từ Connector, vòng đời Servlet, classloader, WAR và session/JNDI tới TLS, logging, giám sát, hiệu năng và production troubleshooting. Trọng tâm là quản trị vòng đời Tomcat khi chạy qua **systemd, Docker/Compose, Kubernetes và các process supervisors**, kể cả Tomcat độc lập lẫn Spring Boot nhúng Tomcat.
+This lesson belongs to the **Services and Containers** chapter of module `RUNTIME_SERVLET_CONTAINER_TOMCAT`: covering Apache Tomcat architecture and operations as a Java Servlet container—from Connectors, Servlet lifecycle, classloaders, WARs, and sessions/JNDI to TLS, logging, monitoring, performance, and production troubleshooting. The focus is managing Tomcat lifecycles under **systemd, Docker/Compose, Kubernetes, and process supervisors**, across both standalone Tomcat and Spring Boot embedded Tomcat.
 
-## 2. Mục tiêu học tập
+## 2. Learning Objectives
 
-Sau bài học, người đọc có thể:
+After this lesson, readers can:
 
-1. Phân biệt **process exit**, **health failure**, **readiness failure**, **deployment rollback**, **node failure** và **pod/container replacement**.
-2. Chọn chính sách restart theo loại sự cố: thoáng qua, có khả năng phục hồi, không thể sửa bằng restart hoặc do cấu hình sai.
-3. Áp dụng giới hạn số lần thử, khoảng nghỉ/backoff và retry budget để ngăn crash loop vô hạn.
-4. Cấu hình systemd `Restart`, `RestartSec`, `StartLimitIntervalSec` và `StartLimitBurst` một cách có lý giải.
-5. Phân biệt Docker restart policies, Compose, process PID 1 và vòng đời container.
-6. Phân biệt Kubernetes `restartPolicy`, CrashLoopBackOff, startup/liveness/readiness probes và rollout của Deployment.
-7. Thiết kế shutdown/graceful termination phù hợp Tomcat Connector, HTTP requests, JVM, Servlet/Context và background jobs.
-8. Giữ bằng chứng: exit reason/code, `OOMKilled`, logs của lần chạy trước, JVM GC/JFR/heap diagnostics, Pod events.
-9. Chẩn đoán restart loops do `OutOfMemoryError`, port binding, bad configuration, probe sai, dependency outage và thiếu tài nguyên.
-10. Thiết kế cảnh báo và runbook nêu rõ **khi nào tiếp tục tự restart, khi nào ngừng thử, khi nào rollback và khi nào gọi người trực**.
+1. Distinguish **process exits**, **health failures**, **readiness failures**, **deployment rollbacks**, **node failures**, and **pod/container replacements**.
+2. Choose restart policies matching failure classes: transient, recoverable, unfixable by restarts, or misconfigured.
+3. Apply retry caps, backoff intervals, and retry budgets to stop infinite crash loops.
+4. Justify configurations of systemd `Restart`, `RestartSec`, `StartLimitIntervalSec`, and `StartLimitBurst`.
+5. Distinguish Docker restart policies, Compose, PID 1 processes, and container lifecycles.
+6. Distinguish Kubernetes `restartPolicy`, `CrashLoopBackOff`, startup/liveness/readiness probes, and Deployment rollouts.
+7. Design shutdown/graceful termination suited to Tomcat Connectors, HTTP requests, JVMs, Servlets/Contexts, and background jobs.
+8. Preserve evidence: exit reasons/codes, `OOMKilled`, previous-instance logs, JVM GC/JFR/heap diagnostics, and Pod events.
+9. Diagnose restart loops caused by `OutOfMemoryError`, port bindings, bad configs, flawed probes, dependency outages, and resource exhaustion.
+10. Write alerts and runbooks specifying **when to continue auto-restarting, when to halt retries, when to roll back, and when to page on-call**.
 
-## 3. Thuật ngữ: không gom mọi lỗi vào từ “chết”
+## 3. Terminology: Do Not Lump Every Error Into "Dead"
 
-| Hiện tượng | Ý nghĩa | Restart có sửa được không? |
+| Phenomenon | Meaning | Can restarting fix it? |
 |---|---|---|
-| **Process exit code khác 0** | JVM hoặc launcher báo lỗi rồi kết thúc | Có thể, nếu lỗi tạm thời; không nếu config sai cố định |
-| **Uncaught fatal signal / OS kill** | JVM chết do signal hoặc kernel/container kill | Tùy nguồn: OOM có thể lặp lại |
-| **Java OutOfMemoryError** | JVM báo không cấp phát được một loại tài nguyên | Thường chỉ giảm tác hại tạm; cần tìm leak/sizing |
-| **Hung/unresponsive process** | Process còn sống nhưng không đáp ứng đủ | Restart đôi khi cần, nhưng phải có liveness signal đáng tin |
-| **Readiness=false** | Instance tạm thời không nên nhận traffic | **Không cần restart** theo mặc định |
-| **Liveness=false** | Instance được xem là không thể tự tiến triển bình thường | Orchestrator có thể restart sau ngưỡng |
-| **Startup chưa hoàn tất** | JVM/JIT/classloading/app bootstrap đang chạy | Cho startup budget; tránh liveness giết quá sớm |
-| **Crash loop** | Process khởi động, chết và bị thử lại liên tục | Cần backoff, điều tra, có thể rollback |
-| **Container restart** | Chạy lại container process trong Pod/container lifecycle | Không nhất thiết tạo Pod mới |
-| **Deployment rollout** | Thay replica/phiên bản theo controller | Không tương đương một container restart |
+| **Non-zero process exit code** | JVM or launcher signaled error and exited | Maybe if transient; no if permanent config error |
+| **Uncaught fatal signal / OS kill** | JVM died from signal or kernel/container kill | Depends on source: OOM will likely repeat |
+| **Java `OutOfMemoryError`** | JVM failed to allocate in a specific region | Temporary relief only; fix leak/sizing |
+| **Hung/unresponsive process** | Process alive yet failing to make progress | Restart sometimes helps, if backed by reliable liveness |
+| **`Readiness=false`** | Instance should temporarily refuse traffic | **No restart needed** by default |
+| **`Liveness=false`** | Instance deemed unable to progress normally | Orchestrator may restart after threshold |
+| **Startup incomplete** | JVM/JIT/classloading/app bootstrap running | Give startup budget; stop premature liveness kills |
+| **Crash loop** | Process boots, dies, and retries endlessly | Needs backoff, investigation, potentially rollback |
+| **Container restart** | Rerunning container process inside Pod/container lifecycle | Does not necessarily create a new Pod |
+| **Deployment rollout** | Replacing replicas/versions via controller | Not equivalent to a container restart |
 
-**Nhiều trường hợp service vẫn trả HTTP 200 dù đang hỏng chức năng quan trọng.** Ví dụ `/health` chỉ kiểm tra JVM còn chạy, trong khi DB queries đang thất bại. Ngược lại, database tạm mất 10 giây không có nghĩa Tomcat JVM cần bị restart. Health model phải phân biệt **sống**, **sẵn sàng** và **đáp ứng SLO nghiệp vụ**.
+**Services often still return HTTP 200 while critical features are broken.** For instance, `/health` only checks that the JVM responds while DB queries fail. Conversely, a 10-second DB blip does not mean the Tomcat JVM needs restarting. Health models must separate **alive**, **ready**, and **meeting business SLOs**.
 
-### 3.1. Standalone và embedded Tomcat: khác entrypoint
+### 3.1. Standalone and Embedded Tomcat: Different Entrypoints
 
-- **Standalone Tomcat:** thường chạy từ `catalina.sh run`, service wrapper hoặc image Tomcat; WAR deploy vào Context. Một JVM có thể chứa nhiều web applications.
-- **Embedded Tomcat:** Spring Boot hoặc Java main tạo Tomcat bên trong tiến trình, ví dụ `java -jar orders.jar`. Restart thường là thay cả application process.
-- Cả hai đều cần Java PID được supervisor theo dõi đúng và có khả năng nhận shutdown signal. Khác nhau ở startup scripts, config, workdir và cơ chế đóng Contexts.
+- **Standalone Tomcat:** typically runs via `catalina.sh run`, service wrappers, or Tomcat images; WARs deploy as Contexts. One JVM can host multiple web applications.
+- **Embedded Tomcat:** Spring Boot or Java `main` creates Tomcat inside the process, e.g. `java -jar orders.jar`. Restarts replace the whole application process.
+- Both need supervisors tracking the real Java PID and forwarding shutdown signals. They differ in startup scripts, configs, workdirs, and Context teardown.
 
-Không sửa `server.xml` của bản Tomcat độc lập rồi mong JVM nhúng trong executable JAR tự đổi cấu hình restart. Restart policy nằm ở **systemd/container/orchestrator**, JVM shutdown behavior nằm trong **process/framework**, còn deployment rollback nằm ở **release platform**.
+Never edit `server.xml` of a standalone Tomcat install expecting an executable JAR's embedded JVM to change restart behavior. Restart policies live in **systemd/containers/orchestrators**, JVM shutdown logic lives in **process/frameworks**, and rollbacks belong to **release platforms**.
 
-## 4. Tại sao tự restart có giới hạn lại tốt hơn restart vô hạn?
+## 4. Why Bounded Restarts Beat Infinite Restarts
 
-Hình dung một service có lỗi không thể sửa bằng restart:
+Consider a service with a bug unfixable by restarts:
 
 ~~~mermaid
 flowchart LR
@@ -62,36 +62,36 @@ flowchart LR
     R --> D
 ~~~
 
-Nếu không kiểm soát, chuỗi này có thể:
+Unchecked, this loop:
 
-- Tiêu CPU/IO liên tục do JVM bootstrap, classloading, GC và dependency probing.
-- Gây hàng loạt kết nối đến DB/Redis/secret manager, tạo tải phụ lên hệ thống đang lỗi.
-- Tăng tần suất mất in-flight requests, làm proxy trả 502/503/504.
-- Khi một JVM chứa nhiều WARs, restart để xử lý lỗi của **một** ứng dụng có thể ảnh hưởng những ứng dụng còn lại.
-- Che mất nguyên nhân gốc vì log xoay nhanh, chỉ số uptime reset và dashboard nhìn từng instance mới.
-- Làm incident kéo dài do mọi người nhầm “running” với “healthy”.
+- Burns CPU/IO endlessly on JVM bootstrap, classloading, GC, and dependency probing.
+- Bombards DB/Redis/secret managers with connection storms, piling load onto failing dependencies.
+- Drops active in-flight requests more frequently, causing proxy 502/503/504 errors.
+- On multi-WAR JVMs, restarts healthy co-hosted apps to fix **one** broken app.
+- Buries root causes as logs rotate rapidly, uptime resets, and dashboards track fresh PIDs.
+- Prolongs incidents when responders mistake "running" for "healthy".
 
-Chính sách tốt phải có **phạm vi lỗi, số lần thử, khoảng nghỉ, bằng chứng, điều kiện dừng và escalation**.
+Good policies define **failure scope, attempt caps, cooldown delays, evidence capture, stop conditions, and escalation**.
 
-### 4.1. Phân biệt ba nhóm lỗi
+### 4.1. Distinguishing Three Failure Classes
 
-| Nhóm | Ví dụ | Hành động mặc định hợp lý |
+| Class | Examples | Sensible default action |
 |---|---|---|
-| **Lỗi tạm thời có thể hồi phục** | Một process crash ngẫu nhiên; mất resource trong thời gian ngắn rồi tự phục hồi | Retry/restart có backoff và giám sát |
-| **Lỗi cấu hình/hạ tầng không thể sửa bằng restart** | Keystore missing, port conflict kéo dài, image sai Java version, secret key không tồn tại | Dừng thử sau budget; sửa config hoặc rollback |
-| **Lỗi có thể đang diễn tiến xấu** | Memory leak/OOM, disk full, thread leak, GC thrashing | Phục hồi có điều kiện để giảm downtime, nhưng cảnh báo và điều tra ngay |
+| **Transient recoverable faults** | Occasional random crash; brief resource blip recovering quickly | Retry/restart with backoff and monitoring |
+| **Config/infra faults unfixable by restarts** | Missing keystore, persistent port conflict, wrong Java version in image, missing secret key | Halt retries after budget; fix config or roll back |
+| **Degrading/progressive faults** | Memory leaks/OOM, disk full, thread leaks, GC thrashing | Conditional recovery to cut downtime, paired with immediate alerts/investigation |
 
-Không thể phân loại chính xác mọi lỗi chỉ từ **exit code**. Phải kết hợp stderr/stdout, JVM error/GC logs, OS/container events, thời điểm deployment và metrics.
+Never classify failures strictly by **exit code**. Combine stderr/stdout, JVM error/GC logs, OS/container events, deploy timestamps, and metrics.
 
-### 4.2. Ba câu hỏi trước khi bật auto-restart
+### 4.2. Three Questions Before Enabling Auto-Restart
 
-1. **Lỗi nào** thực sự khiến supervisor restart — exit, watchdog, failed health probe hay operator rolling restart?
-2. **Sau bao nhiêu lần thất bại**, hệ thống ngừng thử hoặc chuyển sang khoảng nghỉ dài và cảnh báo?
-3. **Ai còn giữ bằng chứng** để giải thích vì sao process chết lần đầu — kể cả khi instance đã bị thay?
+1. **Which condition** actually triggers a restart—process exit, watchdog, failed health probe, or operator rolling restart?
+2. **After how many failures** does the system stop retrying or move to long backoffs and page?
+3. **Who retains evidence** explaining why the process died the *first* time—even after the instance is replaced?
 
-Một hệ thống không có câu trả lời cho câu (3) có thể hoạt động được trong lab nhưng chưa sẵn sàng vận hành sự cố production.
+A system lacking an answer to (3) may pass lab demos yet fail production incident triage.
 
-## 5. Một mô hình điều khiển chuẩn: restart, observe, escalate
+## 5. Standard Control Loop: Restart, Observe, Escalate
 
 ~~~mermaid
 flowchart TD
@@ -110,11 +110,11 @@ flowchart TD
     FIX --> PAGE
 ~~~
 
-Sơ đồ là **chính sách vận hành khái niệm**, không phải state machine được systemd/Docker/Kubernetes triển khai y hệt. Một số orchestrators tiếp tục retry mãi với backoff thay vì tự động dừng; khi đó người vận hành cần **alerts, rollout controls, rollback hoặc can thiệp**.
+This diagram shows a **conceptual operational policy**, not an identical state machine implemented verbatim by systemd/Docker/Kubernetes. Some orchestrators keep retrying with backoff rather than halting permanently; operators then rely on **alerts, rollout gates, rollbacks, or manual intervention**.
 
-### 5.1. Restart budget
+### 5.1. Restart Budget
 
-Ví dụ chính sách của một standalone service:
+Example policy for a standalone service:
 
 ~~~text
 Restart on unexpected failure
@@ -124,30 +124,30 @@ On repeated failure: mark service failed and alert
 Investigate first crash; do not auto-clear the counter blindly
 ~~~
 
-Đây là **policy ví dụ**, không phải khuyến nghị cứng cho mọi dịch vụ. Với systemd, các cơ chế StartLimit và RestartSec giúp thực hiện giới hạn; Kubernetes thường dùng backoff tự động và cần alert/canary rollback logic bổ sung.
+This is an **illustrative policy**, not a universal rule. systemd enforces limits via `StartLimit*` and `RestartSec`; Kubernetes uses automatic backoff requiring added alerting and canary rollback logic.
 
-### 5.2. Backoff cố định, tăng dần và jitter
+### 5.2. Fixed Backoff, Exponential Backoff, and Jitter
 
-- **Fixed delay:** dễ hiểu, ví dụ chờ 10 giây sau mỗi failure, nhưng nhiều replicas có thể cùng thử lại một lúc.
-- **Exponential backoff:** tăng dần thời gian chờ (ví dụ 5 → 10 → 20 → 40 giây) đến một trần.
-- **Jitter:** biến đổi nhẹ thời gian retry để nhiều nodes không đồng loạt kết nối downstream khi nó vừa phục hồi.
-- **Retry budget:** giới hạn số lần hoặc chi phí thử trong một cửa sổ thời gian.
+- **Fixed delay:** simple (e.g., wait 10s per failure), yet synchronized replicas retry simultaneously.
+- **Exponential backoff:** widens delays (e.g., 5 → 10 → 20 → 40s) up to a ceiling.
+- **Jitter:** randomizes retry timing slightly so fleets do not hammer recovering downstreams in lockstep.
+- **Retry budget:** caps attempt counts or retry cost within a time window.
 
-Không phải mọi restart manager hỗ trợ đầy đủ exponential backoff/jitter ở cùng phiên bản. **systemd phổ biến dùng `RestartSec` cố định** cùng `StartLimit*`; Kubernetes kubelet dùng một cơ chế backoff với giá trị/version/feature-gates tùy phiên bản. Tránh ghi một giả định về thời gian backoff của Kubernetes như thể đó là service-level SLA bất biến.
+Not every manager supports full exponential backoff/jitter identically across versions. **systemd commonly uses fixed `RestartSec`** with `StartLimit*`; Kubernetes kubelet applies version/feature-gate-dependent backoff. Never document specific Kubernetes backoff timings as immutable SLAs.
 
-### 5.3. Khi nào “stable”?
+### 5.3. When Is a Service "Stable"?
 
-Một process tồn tại 1 giây và mở được port chưa đủ chứng minh đã hồi phục. Theo dõi:
+Surviving 1 second and opening a socket does not prove recovery. Verify:
 
-- Startup hoàn tất, critical configuration/credentials hợp lệ.
-- Readiness đạt, các routes chính phản hồi trong giới hạn.
-- Error rate và p95/p99 phục hồi ở tải đại diện.
-- Thời gian sống tối thiểu không xuất hiện cùng failure signature.
-- Memory/CPU/DB connection pool không tiếp tục tăng bất thường.
+- Startup completed with valid critical configs/credentials.
+- Readiness passes and key routes respond within bounds.
+- Error rates and p95/p99 normalize under representative traffic.
+- Minimum uptime passes without repeating the failure signature.
+- Memory/CPU/DB connection pools stop climbing abnormally.
 
-Sự kiện “restart succeeded” và “service recovered” phải được ghi nhận riêng.
+Track "restart succeeded" separately from "service recovered".
 
-## 6. Một lỗi có thể kích hoạt nhiều vòng lặp
+## 6. One Failure Can Trigger Multiple Loops
 
 ~~~mermaid
 flowchart LR
@@ -160,24 +160,24 @@ flowchart LR
     K --> LOST[In-flight requests and local sessions lost]
 ~~~
 
-**Nút thắt trong sơ đồ là liveness check sai ý nghĩa**: database outage làm app chưa sẵn sàng cho một số chức năng, nhưng restart JVM không sửa database. Khi nhiều replicas cùng restart, startup storms và connection churn có thể làm sự cố nghiêm trọng hơn.
+**The flaw here is a semantically broken liveness check**: a DB outage renders features unready, yet restarting the JVM cannot fix the DB. Fleet-wide restarts trigger startup storms and connection churn that worsen the outage.
 
-Hướng đúng thường là: liveness đo **process có còn khả năng phục vụ sau khi dependency hồi phục hay không**, readiness phản ánh **có nên nhận traffic ngay lúc này hay không**. Với các hệ thống có degraded mode, readiness còn phụ thuộc vào mục tiêu của endpoint và service-level policy; không bắt buộc mọi dependency ping đều nằm trong readiness.
+Proper design separates **can the process serve once dependencies recover?** (liveness) from **should it take traffic right now?** (readiness). Systems supporting degraded modes tailor readiness to endpoint contracts and SLAs rather than checking every dependency unconditionally.
 
-## 7. systemd: quản lý Tomcat như một service foreground
+## 7. systemd: Managing Tomcat as a Foreground Service
 
-Trên máy Linux không dùng container orchestrator, **systemd** có thể giữ JVM process chạy, thực hiện restart trên failure, giới hạn số lần start và lưu nhật ký vào journal. Thiết kế cần phân biệt:
+On Linux hosts without container orchestrators, **systemd** keeps the JVM running, restarts on failures, rate-limits starts, and captures logs in journald. Verify:
 
-- **Startup:** systemd thực thi command nào, process nào được theo dõi là MainPID?
-- **Shutdown:** SIGTERM được chuyển tới Java process thực hay bị shell wrapper chặn?
-- **Restart:** kết thúc nào được xem là failure và nghỉ bao lâu?
-- **Rate limit:** sau bao nhiêu lần start lỗi thì systemd ngừng retry?
-- **Readiness:** systemd biết process đang sống không đồng nghĩa HTTP app đã sẵn sàng.
+- **Startup:** which command systemd runs and which process becomes `MainPID`?
+- **Shutdown:** does SIGTERM reach the real Java process or stop at a shell wrapper?
+- **Restart:** which exits count as failures and how long is the cooldown?
+- **Rate limits:** after how many failed starts does systemd stop retrying?
+- **Readiness:** systemd seeing the process alive never proves HTTP readiness.
 
-### 7.1. Ví dụ unit cho Spring Boot embedded Tomcat
+### 7.1. Sample Unit for Spring Boot Embedded Tomcat
 
 ~~~ini
-# /etc/systemd/system/orders.service — ví dụ lab, không tự triển khai
+# /etc/systemd/system/orders.service — lab example, do not deploy blindly
 [Unit]
 Description=Orders API (embedded Apache Tomcat)
 Wants=network-online.target
@@ -203,27 +203,27 @@ NoNewPrivileges=true
 WantedBy=multi-user.target
 ~~~
 
-Đây là **unit tham khảo**, không có nghĩa mọi máy đều có `/usr/bin/java`, user `orders`, artifact, secrets và cgroup/memory limits phù hợp. Không dán thẳng vào production mà không đánh giá tài nguyên, quyền, startup dependencies và app shutdown. Với `Type=simple`, systemd xem process được khởi chạy là service process; không chờ ứng dụng trả HTTP 200 trước khi coi start hoàn tất.
+This is a **reference unit**; verify `/usr/bin/java`, user `orders`, artifacts, secrets, and cgroup/memory limits on your machine. Never paste straight into production without reviewing resources, permissions, startup dependencies, and app shutdown. Under `Type=simple`, systemd considers start complete once the process launches—without waiting for HTTP 200.
 
-### 7.2. Tại sao dùng Restart=on-failure?
+### 7.2. Why Use `Restart=on-failure`?
 
-`Restart=on-failure` thường restart khi process kết thúc không thành công (exit code không được coi là success, signal bất thường, timeout/watchdog failures trong các trường hợp systemd hỗ trợ), nhưng **không tự restart khi operator chủ động stop service** theo cách thông thường.
+`Restart=on-failure` restarts when the process terminates unsuccessfully (non-zero exit codes, uncaught abnormal signals, timeout/watchdog failures per systemd rules), yet **does not auto-restart when an operator runs `systemctl stop`** cleanly.
 
-So sánh:
+Comparison:
 
-| Giá trị | Ý nghĩa thực tế phổ biến | Điểm cần lưu ý |
+| Setting | Common behavior | Notes |
 |---|---|---|
-| `no` | Không tự restart | Failure để lại service failed/stopped |
-| `on-failure` | Retry khi termination/failure được coi là không thành công | Thường phù hợp services dài hạn |
-| `always` | Retry cả clean exit trong các trường hợp không bị chặn bởi stop semantics | Dễ lặp process cố ý kết thúc bình thường |
-| `on-abnormal` | Theo các nguyên nhân abnormal như signal/timeout | Không nhất thiết retry exit-code khác 0 |
-| `on-watchdog` | Theo watchdog failure nếu thực sự cấu hình | Cần integration `sd_notify` hoặc tương đương |
+| `no` | Never auto-restart | Failure leaves unit failed/stopped |
+| `on-failure` | Retry on unsuccessful exits per systemd rules | Usually fits long-running services |
+| `always` | Retry even on clean exits unless blocked by stop semantics | Can loop processes intending to exit cleanly |
+| `on-abnormal` | Retry on abnormal terminations (signals/timeouts) | May skip normal non-zero exit codes |
+| `on-watchdog` | Trigger on watchdog failures if configured | Requires `sd_notify` integration |
 
-Chi tiết ma trận exit causes/success conditions thay đổi theo systemd version. Một số clean termination signals được systemd xem là success cho services không thuộc `Type=oneshot`; tránh khẳng định mọi SIGTERM tương đương exit code 143 trong mọi kiểu chạy.
+Exact exit cause/success matrices vary by systemd version. Some clean termination signals count as success for non-`oneshot` units; avoid claiming SIGTERM always equals exit 143 everywhere.
 
-### 7.3. Giới hạn số lần start
+### 7.3. Rate-Limiting Starts
 
-Ở ví dụ trên:
+In the example above:
 
 ~~~ini
 StartLimitIntervalSec=300
@@ -232,68 +232,68 @@ Restart=on-failure
 RestartSec=10s
 ~~~
 
-Ý tưởng là sau quá nhiều lần start trong cửa sổ 300 giây, systemd ngừng tự thử và báo tình trạng **start-limit-hit** hoặc trạng thái failed phù hợp. **StartLimit cũng có thể áp vào starts thủ công**, không chỉ attempts do `Restart` tạo. Thời điểm và việc đếm còn phụ thuộc phiên bản và trạng thái unit; xem `systemd.unit`/`systemd.service` tương ứng.
+If start attempts exceed 5 within 300 seconds, systemd halts retries and enters **`start-limit-hit`** / failed state. **`StartLimit` can apply to manual starts too**, not only `Restart`-triggered attempts. Counting rules vary by version and unit state; inspect `systemd.unit`/`systemd.service` docs.
 
-Đừng đổi `StartLimitIntervalSec=0` chỉ để “cứ lỗi thì chạy lại”: điều đó có thể vô hiệu giới hạn và làm startup storm. Sau khi đã sửa lỗi, `systemctl reset-failed` có thể xóa trạng thái failed/counter tương ứng; nhưng nếu dùng trước khi điều tra, bạn sẽ xóa một dấu hiệu quan trọng của restart loop.
+Never set `StartLimitIntervalSec=0` just to "keep retrying forever": that disables rate limiting and invites startup storms. After fixing the error, `systemctl reset-failed` clears failure counters—running it *before* diagnosing hides critical loop evidence.
 
-### 7.4. systemd không có readiness của Tomcat theo mặc định
+### 7.4. systemd Has No Built-In Tomcat Readiness
 
-Với `Type=simple`, systemd biết JVM đã chạy, **không biết** application đã deploy WAR, migrate schema, tạo TLS connector, warming cache hoặc đáp ứng readiness hay chưa.
+Under `Type=simple`, systemd knows the JVM started—**not** whether WARs deployed, schemas migrated, TLS Connectors bound, caches warmed, or readiness passed.
 
-Nếu cần `Type=notify`/watchdog readiness thì **ứng dụng hoặc wrapper phải thực sự gửi `READY=1`/watchdog notifications** qua giao thức systemd. Chỉ thay `Type=simple` thành `Type=notify` mà không có cơ chế thông báo sẽ dẫn tới startup timeout hoặc health failure giả.
+To use `Type=notify`/watchdog readiness, **the app or wrapper must actively emit `READY=1`/watchdog pings** via the systemd notify protocol. Switching `Type=simple` to `Type=notify` without sending notifications causes startup timeouts or false health failures.
 
-Khi triển khai sau load balancer, để reverse proxy/service discovery quyết định nhận traffic dựa trên readiness kiểm soát được; đừng dùng `systemctl is-active` làm tín hiệu duy nhất rằng API có thể phục vụ.
+Behind load balancers, let proxies/service discovery gate traffic via real readiness checks rather than treating `systemctl is-active` as API readiness.
 
-## 8. systemd: áp dụng và quan sát mà không làm mất bằng chứng
+## 8. Applying and Inspecting systemd Without Losing Evidence
 
-Trong môi trường Linux staging được phép:
+In an authorized Linux staging environment:
 
 ~~~bash
-# Sau khi sửa unit file theo quy trình approved:
+# After approved unit changes:
 sudo systemctl daemon-reload
 sudo systemctl enable --now orders.service
 
-# Xem trạng thái service và nguyên nhân thất bại
+# Inspect service state and failure reasons
 systemctl status orders.service
 systemctl show orders.service -p MainPID -p NRestarts -p ExecMainStatus
 
-# Tìm lịch sử ngay trước và trong khoảng sự cố
+# Inspect history right before and during the incident
 journalctl -u orders.service --since "2026-11-28 20:00:00" --no-pager
 ~~~
 
-Lệnh `NRestarts` hoặc thuộc tính khác có thể không hiện hữu ở các systemd versions; nếu unavailable, dùng journal, systemd unit state và monitoring counters. Không coi số restart hiện tại là lịch sử bền vững xuyên mọi boot/recreate.
+`NRestarts` or similar properties may be absent on older systemd versions; fall back to journald, unit status, and monitoring counters. Never rely on current restart counts as permanent history across reboots or recreations.
 
-### 8.1. Khi báo “start request repeated too quickly”
+### 8.1. Handling "Start Request Repeated Too Quickly"
 
-1. **Đừng lập tức reset-failed rồi chạy lại hàng chục lần.**
-2. Đọc journal ở thời điểm failure đầu tiên, không chỉ dòng thông báo start-limit.
-3. Kiểm tra Java path, working directory, file permission, keystore, database config, port collision.
-4. Kiểm tra `ExecStart` có chạy foreground và JVM process có được systemd theo dõi không.
-5. Sửa lỗi hoặc rollback version, rồi mới `reset-failed`/start theo quy trình.
-6. Đặt alert về start-limit-hit và repeated restarts.
+1. **Never immediately loop `reset-failed` and restart dozens of times.**
+2. Read journald at the **first failure**, not just the final start-limit line.
+3. Verify Java paths, working directory, file permissions, keystores, DB configs, and port conflicts.
+4. Confirm `ExecStart` runs foreground and systemd tracks the real JVM PID.
+5. Fix the bug or roll back the release before running `reset-failed`/starting.
+6. Alert on `start-limit-hit` and repeated restarts.
 
-Một unit bị rate-limited là **tín hiệu hệ thống cố tình ngừng retry** để tránh lặp; không coi đó là “bug của systemd”.
+Hitting the start limit is **an intentional circuit breaker** preventing infinite loops—not a "systemd bug".
 
-### 8.2. PID tracking và shell wrapper
+### 8.2. PID Tracking and Shell Wrappers
 
-Không nên dùng:
+Avoid:
 
 ~~~ini
 ExecStart=/bin/sh -c 'java -jar /opt/orders/orders.jar &'
 ~~~
 
-Shell có thể thoát còn Java chạy background, làm MainPID/trạng thái và signal handling không như ý. Nếu buộc dùng shell wrapper:
+The shell exits while Java backgrounds, breaking `MainPID`, unit state, and signal delivery. If a wrapper script is unavoidable:
 
 ~~~bash
 #!/bin/sh
 exec /usr/bin/java -jar /opt/orders/orders.jar
 ~~~
 
-`exec` giúp shell được thay thế bởi JVM để supervisor theo dõi process thật. Nên ưu tiên `ExecStart=/usr/bin/java ...` trực tiếp khi có thể. Không dùng `nohup`, `&` hoặc `disown` trong unit `Type=simple` để “daemonize” một service vốn đã có supervisor.
+`exec` replaces the shell with the JVM so the supervisor tracks the real process. Prefer direct `ExecStart=/usr/bin/java ...` whenever feasible. Never use `nohup`, `&`, or `disown` inside `Type=simple` units to "daemonize" an already-supervised service.
 
-### 8.3. Tomcat standalone: dùng foreground
+### 8.3. Standalone Tomcat: Run Foreground
 
-Một ví dụ khái niệm:
+Conceptual unit:
 
 ~~~ini
 [Service]
@@ -307,15 +307,15 @@ RestartSec=15s
 TimeoutStopSec=60s
 ~~~
 
-Khi chạy `catalina.sh run`, Tomcat thường chạy foreground theo bootstrap tương ứng; vẫn phải **xác minh MainPID thực, java process, signals và shutdown hooks** theo script/version/image đang dùng. Đừng dùng `catalina.sh start` với `Type=simple` rồi để JVM daemonize ngoài kiểm soát. Nếu dùng `Type=forking`/PIDFile, phải thiết kế đúng và test signal/stop/cgroup behavior.
+With `catalina.sh run`, Tomcat normally runs foreground via its bootstrap script; still verify **actual `MainPID`, Java process, signals, and shutdown hooks** on your script/version/image. Never pair `catalina.sh start` with `Type=simple` letting the JVM fork away. If `Type=forking`/`PIDFile` is required, test signal delivery, stopping, and cgroups rigorously.
 
-### 8.4. Không có auto-restart policy nào chữa được ứng dụng “treo”
+### 8.4. Auto-Restart Policies Cannot Cure Hung Apps
 
-Nếu Tomcat JVM còn sống nhưng Servlet workers deadlock hoặc Connector không nhận request, `Restart=on-failure` **không được kích hoạt** trừ khi process exit hoặc supervisor có watchdog/failure signal phù hợp. Không tự bật `WatchdogSec` nếu ứng dụng chưa có heartbeat độc lập; hãy đo HTTP liveness hợp lý và xác định ứng dụng thực sự không thể tự hồi phục trước khi restart.
+If the Tomcat JVM stays alive while Servlet workers deadlock or Connectors stall, `Restart=on-failure` **never triggers** unless the process exits or a watchdog/failure signal fires. Never enable `WatchdogSec` unless the app sends heartbeats; verify real HTTP liveness and confirm unrecoverability before restarting.
 
-## 9. systemd graceful shutdown và giới hạn thời gian
+## 9. systemd Graceful Shutdown and Time Budgets
 
-Đối với ứng dụng Spring Boot embedded Tomcat, một số Spring Boot versions hỗ trợ:
+For Spring Boot embedded Tomcat, supported releases offer:
 
 ~~~yaml
 server:
@@ -325,60 +325,60 @@ spring:
     timeout-per-shutdown-phase: 30s
 ~~~
 
-Khi được cấu hình/áp dụng đúng, graceful shutdown cố gắng không nhận thêm requests và cho in-flight requests hoàn tất trong budget. Nhưng **không có bảo đảm mọi connection, WebSocket, background job hoặc DB transaction hoàn tất thành công**. Cần phối hợp với upstream load balancer/draining và service termination deadline.
+Properly configured, graceful shutdown refuses new requests and lets in-flight requests finish within budget. Still, **it cannot guarantee every connection, WebSocket, background job, or DB transaction finishes cleanly**. Coordinate with upstream LB draining and service termination deadlines.
 
-Với unit:
+In the unit:
 
 ~~~ini
 TimeoutStopSec=50s
 KillSignal=SIGTERM
 ~~~
 
-systemd gửi signal khi stop và có thể cưỡng bức kết thúc nếu hết timeout theo cấu hình. Chọn `TimeoutStopSec` lớn hơn tổng budget thực sự cần (kèm margin), nhưng không để vô hạn khiến deployment kẹt không thể rollback.
+systemd sends the signal on stop and force-kills if `TimeoutStopSec` expires. Size `TimeoutStopSec` above total required cleanup + margin, without making it infinitely long so deployments cannot hang rollbacks.
 
-### 9.1. Lifecycle hooks Java/Tomcat
+### 9.1. Java/Tomcat Lifecycle Hooks
 
-- JVM nhận shutdown signal và thực thi shutdown hooks theo hành vi runtime.
-- Spring Boot gọi stop lifecycle và đóng application context.
-- Embedded Tomcat ngừng/đóng Connector/Context theo integration framework.
-- Servlet listeners, Spring bean destruction, DataSource pool và owned executors cần cleanup.
+- JVM receives the shutdown signal and triggers shutdown hooks per runtime semantics.
+- Spring Boot runs stop lifecycles and closes the application context.
+- Embedded Tomcat stops/closes Connectors/Contexts via framework integration.
+- Servlet listeners, Spring bean destruction, DataSource pools, and owned executors run teardown.
 
-Thứ tự chi tiết không nên suy chỉ từ sơ đồ; kiểm thử trên version thực với request dài có giới hạn, shutdown signal, active sessions và TLS clients.
+Never infer exact teardown order from diagrams alone; test your real version with bounded slow requests, stop signals, active sessions, and TLS clients.
 
-### 9.2. Không dùng kill -9 làm cách dừng chuẩn
+### 9.2. Never Use `kill -9` as Routine Stop
 
-`SIGKILL` chấm dứt process không chạy Java shutdown hooks; request/transaction có thể dở dang, log buffers chưa flush và session local bị mất. Chỉ dùng trong tình huống cưỡng bức khẩn cấp theo runbook và sau khoảng grace hợp lý. **Không nhầm SIGTERM kế hoạch với crash cần auto-restart.**
+`SIGKILL` kills without running Java shutdown hooks; in-flight transactions break, log buffers drop, and local sessions vanish. Reserve it strictly for emergency escalation per runbooks after grace windows expire. **Never confuse planned SIGTERM stops with crashes needing auto-restart.**
 
-## 10. systemd service dependency không phải health dependency
+## 10. systemd Service Dependencies Are Not Health Dependencies
 
-`After=network-online.target` đặt một thứ tự startup, **không bảo đảm** database, DNS hay một API phía ngoài đang khỏe. `Requires=postgresql.service` cũng chỉ tạo quan hệ unit trên cùng manager; nó không làm một managed DB cloud “ready”.
+`After=network-online.target` sets startup order—**it does not prove** databases, DNS, or external APIs are healthy. `Requires=postgresql.service` binds units on the same host manager; it cannot wait for a managed cloud DB.
 
-Thay vì để Java process exit liên tục khi DB tạm không kết nối:
+Instead of letting Java exit repeatedly when the DB blips:
 
-- Ứng dụng có thể cấu hình connection retry có timeout/backoff **trong phạm vi khởi tạo được phép**.
-- Startup có deadline thực tế; không chờ vô hạn khiến supervisor không biết trạng thái.
-- Nếu nghiệp vụ có degraded mode, app có thể lắng nghe nhưng trả readiness false cho routes cần DB.
-- Nếu DB là hard prerequisite và startup thất bại, supervisor restart có rate limit, logs/alerts rõ và không retry bão.
+- Configure bounded startup connection retries/backoff **within allowed initialization windows**.
+- Set finite startup deadlines so supervisors don't stay blind forever.
+- If degraded mode is supported, start listening while reporting readiness false on DB-dependent routes.
+- If the DB is a strict prerequisite and startup fails, ensure supervisor restarts have rate limits, clear logs/alerts, and no retry storms.
 
-**Không tạo vòng lặp kép**: service restart sau 10 giây nhưng JDBC library retry không giới hạn trong 15 phút, proxy gửi request trong lúc app chưa sẵn sàng và external script lại kill JVM sau 30 giây. Phải thiết kế budget của mỗi layer.
+**Avoid double loops:** service restarting every 10s while a JDBC driver retries endlessly for 15m, a proxy routes to an unready app, and an external watchdog kills the JVM every 30s. Align budgets across every layer.
 
-## 11. Docker Engine: restart policy chỉ là một phần của vận hành
+## 11. Docker Engine: Restart Policies Are Only One Piece of Operations
 
-Docker có chính sách restart cho container process. Các lựa chọn thường gặp:
+Docker offers container restart policies:
 
-| Chính sách | Khi nào được restart? | Giới hạn |
+| Policy | When restarted? | Limitations |
 |---|---|---|
-| `no` | Không tự restart | Lỗi để container stopped |
-| `on-failure` | Container kết thúc với exit code không thành công | Có thể đặt số retry tối đa |
-| `always` | Thường restart khi container dừng, với hành vi riêng khi operator stop/daemon khởi động | Không bảo đảm readiness hoặc hết lỗi |
-| `unless-stopped` | Tương tự always nhưng tôn trọng trạng thái đã được stop qua một số lifecycle | Không giới hạn nguyên nhân gốc |
+| `no` | Never auto-restart | Failures leave container stopped |
+| `on-failure` | Container exits with non-zero status | Can set max retries |
+| `always` | Restarts on container stop, with special rules for manual stops/daemon starts | Does not verify readiness or fix underlying errors |
+| `unless-stopped` | Like `always`, respecting explicit manual stops across lifecycles | Does not cap root-cause retries |
 
-Hành vi chính xác của manual stop/daemon restart, cơ chế reset retry counters và điều kiện policy bắt đầu hoạt động phụ thuộc **Docker Engine/runtime version**. Không viết một runbook giả định restart count sẽ tồn tại mãi sau mọi lần container recreation.
+Exact behavior around manual stops, daemon restarts, retry-counter resets, and activation conditions depends on **Docker Engine/runtime version**. Never write runbooks assuming retry counts persist across container recreations.
 
-### 11.1. Ví dụ restart có giới hạn
+### 11.1. Bounded Restart Example
 
 ~~~bash
-# Chỉ dùng trên Docker lab; ports bind loopback, giới hạn tài nguyên
+# Docker lab use only; loopback port bind, resource limits
 docker run --name orders-lab \
   --restart=on-failure:3 \
   --memory=2g \
@@ -387,9 +387,9 @@ docker run --name orders-lab \
   example/orders:1.4.2
 ~~~
 
-Đây là **lệnh minh họa** cho một image lab đã có sẵn. Nó giới hạn số lần retry trong policy Docker Engine theo semantics của runtime; không cung cấp một alert/on-call tự động. Nếu app lỗi vì `application.yml` sai, cả ba lần chạy có thể lỗi giống hệt.
+**Illustrative command** for an existing lab image. It caps retries per Docker Engine policy without generating alerts/pages automatically. If `application.yml` is broken, all three runs fail identically.
 
-### 11.2. Dockerfile: dùng exec-form ENTRYPOINT
+### 11.2. Dockerfile: Use Exec-Form `ENTRYPOINT`
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre
@@ -400,9 +400,9 @@ USER 10001:10001
 ENTRYPOINT ["java", "-jar", "/app/orders.jar"]
 ~~~
 
-Mẫu đơn giản giả định application JAR, user và các đường dẫn read/write hoạt động trên image tương ứng. Khi JVM là process chính, Docker gửi signal tới process đó khi stop. **Không khởi động Java qua shell background hoặc `nohup`** vì có thể khiến SIGTERM không đến JVM hoặc Docker theo dõi sai process.
+Simple template assuming the JAR, user, and read/write paths work cleanly. With the JVM as main process, Docker sends stop signals straight to it. **Never launch Java in the shell background or with `nohup`**, as that blocks SIGTERM or tracks the wrong PID.
 
-Nếu cần script wrapper:
+If a wrapper script is needed:
 
 ~~~sh
 #!/bin/sh
@@ -410,47 +410,47 @@ set -eu
 exec java -jar /app/orders.jar
 ~~~
 
-`exec` thay shell bằng Java process. Nếu container chứa nhiều processes, cần thiết kế init/reaping/signal forwarding (ví dụ init process được kiểm chứng), không coi PID 1 của một shell script tùy ý là tương đương JVM.
+`exec` swaps the shell for the Java process. For multi-process containers, package a verified init/reaper/signal-forwarder instead of expecting a plain shell PID 1 to behave like the JVM.
 
-### 11.3. Docker run exit code không phải toàn bộ diagnosis
+### 11.3. Docker Exit Codes Are Incomplete Diagnostics
 
-Một restart policy dựa trên exit code không biết:
+Exit-code-driven restart policies cannot tell:
 
-- JVM có bị deadlock nhưng vẫn còn sống không?
-- HTTP readiness có đạt không?
-- Tomcat có trả 500 cho mọi request không?
-- Redis/JDBC pool đang chậm đến mức nào?
-- Proxy có đang route traffic vào container chưa sẵn sàng không?
+- Whether a live JVM is deadlocked.
+- Whether HTTP readiness passes.
+- Whether Tomcat returns 500 on every request.
+- How slowly Redis/JDBC pools respond.
+- Whether a proxy routes traffic into an unready container.
 
-Để xử lý các tình huống ấy cần health signals, ứng dụng phát metrics và/hoặc một orchestrator/monitoring có thể thực hiện action phù hợp. Đừng giả định restart policy tự phát hiện API lỗi.
+Handle these with health signals, app metrics, and orchestrators/monitoring capable of reacting appropriately. Never expect restart policies to detect broken APIs.
 
-## 12. Docker HEALTHCHECK không tự restart unhealthy container
+## 12. Docker `HEALTHCHECK` Does Not Auto-Restart Unhealthy Containers
 
-Trong Dockerfile có thể định nghĩa:
+A Dockerfile can specify:
 
 ~~~dockerfile
 HEALTHCHECK --interval=15s --timeout=3s --start-period=60s \
   --retries=3 CMD /app/check-health
 ~~~
 
-Ví dụ yêu cầu image có executable `/app/check-health`, do ứng dụng/image tự cung cấp; **Docker JRE image tối giản có thể không có curl hoặc wget**. Không copy `curl -f ...` vào HEALTHCHECK mà không xác minh executable tồn tại. Nếu health command trả status không thành công đủ lần, Docker thường đánh dấu **unhealthy**.
+Requires `/app/check-health` to exist inside the image; **minimal JRE images often omit `curl` and `wget`**. Never copy `curl -f ...` into `HEALTHCHECK` without verifying the binary exists. Failing past `--retries` marks the container **unhealthy**.
 
-**Quan trọng:** Docker Engine thông thường **không tự restart container chỉ vì `HEALTHCHECK` chuyển sang unhealthy**. Chính sách `--restart=on-failure` phản ứng với **process exit**, không phải một label health status. Một orchestrator hoặc automation được thiết kế riêng có thể đưa ra hành động khác, nhưng không coi đó là hành vi mặc định của Docker Engine.
+**Important:** standard Docker Engine **does not automatically restart containers just because `HEALTHCHECK` turns unhealthy**. `--restart=on-failure` reacts to **process exit**, not health labels. Orchestrators or custom automation may intervene, but never assume Docker Engine does this out of the box.
 
-### 12.1. Health endpoint nên kiểm tra gì?
+### 12.1. What Should Health Endpoints Check?
 
-| Health signal | Phạm vi gợi ý | Hậu quả nếu failure |
+| Health signal | Recommended scope | Consequence on failure |
 |---|---|---|
-| Startup completion | App đã bootstrap, server routes/probes sẵn sàng | Chưa đưa vào nhận traffic |
-| Liveness | JVM/app vẫn có khả năng thực thi và tự hồi phục | Có thể cần restart **sau ngưỡng** |
-| Readiness | Instance có thể phục vụ traffic được route tới nó | Tạm ngừng route traffic |
-| Business SLA | Độ trễ/lỗi ở các routes quan trọng | Alert, điều tra, scale/rollback |
+| Startup completion | App bootstrapped, routes/probes live | Exclude from traffic initially |
+| Liveness | JVM/app remains runnable and recoverable | Restart **after threshold** |
+| Readiness | Instance fit to receive routed traffic | Stop routing traffic temporarily |
+| Business SLA | Latency/errors on critical routes | Alert, investigate, scale/roll back |
 
-Một HEALTHCHECK duy nhất không tự tạo đủ bốn ý nghĩa. Nếu Docker deployment không có readiness routing, health status chỉ hữu ích khi một thành phần khác thực sự sử dụng nó.
+One `HEALTHCHECK` cannot capture all four meanings. Without readiness-aware routing, health status helps only if external automation reads it.
 
-### 12.2. Kiểm tra Docker restart history
+### 12.2. Inspecting Docker Restart History
 
-Trong lab, có thể thu:
+In labs, gather:
 
 ~~~bash
 docker ps --all --no-trunc
@@ -459,11 +459,11 @@ docker logs --timestamps orders-lab
 docker events --since "2026-11-28T20:00:00+07:00"
 ~~~
 
-Kiểm tra `.State.ExitCode`, `.State.OOMKilled`, `.RestartCount` và `.State.Health` khi có, nhưng **không đặt niềm tin tuyệt đối** vào chỉ một giá trị: container recreation tạo object mới, event retention có giới hạn và log driver có thể rotate. Dùng centralized logs/metrics nếu cần lịch sử xuyên nhiều lần triển khai.
+Check `.State.ExitCode`, `.State.OOMKilled`, `.RestartCount`, and `.State.Health` when present—without **trusting any single field blindly**: recreating containers resets objects, event history expires, and log drivers rotate. Use centralized logs/metrics for history across deployments.
 
-## 13. Docker Compose và giới hạn của restart
+## 13. Docker Compose and Restart Limits
 
-Một Compose service minh họa:
+Illustrative Compose service:
 
 ~~~yaml
 services:
@@ -479,30 +479,30 @@ services:
       SERVER_PORT: "8080"
 ~~~
 
-Cấu hình này áp cho Compose implementation/version tương thích, không có nghĩa Swarm `deploy.restart_policy` hoặc Kubernetes `restartPolicy` sẽ có cùng semantics. Hệ thống có thể có restart policy của service manager bên ngoài Compose; tránh **hai supervisors độc lập cùng cố phục hồi** bằng cách delete/recreate container.
+Applies to compatible Compose implementations/versions; Swarm `deploy.restart_policy` and Kubernetes `restartPolicy` follow different semantics. External service managers may also wrap Compose; avoid **two independent supervisors fighting** over deleting/recreating containers.
 
-### 13.1. depends_on không phải tự chữa database outage
+### 13.1. `depends_on` Does Not Cure Database Outages
 
-Compose `depends_on` có thể giúp điều phối thứ tự khởi tạo; một số Compose versions hỗ trợ chờ `service_healthy` của dependency. Nhưng:
+Compose `depends_on` orders startup, and newer Compose versions can wait on `service_healthy`. Still:
 
-- Database có thể trở nên không khỏe **sau** khi ứng dụng bắt đầu.
-- Startup order không bảo đảm transaction/migration hoặc schema đã sẵn sàng.
-- `depends_on` không thay connection retry/backoff và runtime health monitoring.
-- Restart policy của app không tự sửa database lỗi.
+- Databases can fail **after** the app boots.
+- Startup order does not guarantee migrations or schemas finished.
+- `depends_on` never replaces connection retries/backoff or runtime health checks.
+- App restart policies cannot repair a broken DB.
 
-Tránh đặt một script chờ DB mãi không timeout, làm container không thoát cũng không ready, trong khi operator thấy nó chỉ đang “starting”.
+Avoid infinite DB-wait startup loops that keep the container neither exiting nor ready while operators only see "starting".
 
-### 13.2. Khi nào restart policy dừng?
+### 13.2. When Do Restart Policies Stop?
 
-`on-failure:3` có một budget retry ở Docker/Compose context phù hợp; `unless-stopped` thường không có budget tương đương. Với production cần SLO và canary/rollback, **container restart policy không thay thế** orchestrator, dashboard, alert và người trực.
+`on-failure:3` caps retries in compatible Docker/Compose contexts; `unless-stopped` generally retries without cap. In production needing SLOs and canary/rollbacks, **container restart policies never replace** orchestrators, dashboards, alerts, and on-call engineers.
 
-### 13.3. Healthcheck và permission
+### 13.3. Healthchecks and Permissions
 
-Health command thường chạy trong container namespace và cần thiết kế độc lập, nhẹ, không làm I/O/database expensive trên mỗi lần probe. Đừng expose management endpoint ra Internet chỉ vì Docker cần truy cập: local command hoặc internal-only port/path là lựa chọn phù hợp khi được triển khai an toàn.
+Health commands run inside the container namespace and must be lightweight, self-contained, and free of expensive DB/I/O per poll. Never expose management ports to the Internet just for Docker probes; prefer local commands or internal-only paths/ports.
 
-## 14. Cùng một failure ở nhiều lớp restart manager
+## 14. Multiple Restart Managers Fighting Over One Failure
 
-Một cấu trúc có thể gồm:
+Consider a layered stack:
 
 ~~~text
 host systemd
@@ -511,71 +511,71 @@ host systemd
           -> JVM and embedded Tomcat
 ~~~
 
-Nếu systemd có một service unit custom gọi `docker run` và cũng tự restart unit, trong khi Docker container có `--restart=always`, hai tầng có thể **tranh nhau tạo/xóa/restart** container. Kết quả là log khó đọc, không biết tầng nào thực sự đã chủ động phục hồi và dễ tạo vòng lặp.
+If a custom host systemd unit invokes `docker run` and restarts on failure while the container also carries `--restart=always`, both tiers **fight to create, delete, and restart** the container, garbling logs and hiding who triggered recovery.
 
-Hướng tiếp cận:
+Better approach:
 
-1. Xác định **một chủ sở hữu orchestration** cho lifecycle của application container.
-2. Để Docker restart policy quản lý container khi dùng Docker Engine trực tiếp; dùng systemd chủ yếu quản lý Docker daemon/services thích hợp, tránh wrapper tùy tiện trùng lặp.
-3. Với Kubernetes, để kubelet/controllers quản lý Pod/container lifecycle; không thêm external script ở host để `docker restart` hoặc `kubectl delete pod` theo cron.
-4. Đặt alerts dựa trên restart reasons, stability và end-user metrics ở lớp quan sát chung.
+1. Assign **one orchestration owner** for application container lifecycles.
+2. Let Docker restart policies manage standalone Docker containers; let systemd manage the Docker daemon itself without redundant container wrappers.
+3. In Kubernetes, let kubelet/controllers manage Pods/containers—never add host cron jobs running `docker restart` or `kubectl delete pod`.
+4. Alert on restart reasons, stability, and end-user impact at a unified observability layer.
 
-**Một cơ chế backup hiếm khi được thiết kế có thể hữu ích**, nhưng chỉ khi làm rõ ownership, idempotency và tránh conflicts. Không thêm watchdog “cứ không thấy HTTP 200 là kill” lên trên một liveness probe đã làm điều tương tự.
+**Rarely, layered backups make sense**, provided ownership, idempotency, and conflict prevention are crystal clear. Never stack a naive "HTTP != 200 → kill" watchdog atop an active liveness probe doing the same job.
 
-## 15. Tại sao auto-restart không thay thế rollback
+## 15. Why Auto-Restart Never Replaces Rollback
 
-Nếu image `orders:1.4.3` luôn crash vì keystore path sai, restart container 100 lần chỉ khởi động **cùng một image và cấu hình sai**. Rollback nghĩa là triển khai lại **version/config đã hoạt động**, có xem xét compatibility database schema, secrets, session serialization và traffic routing.
+If image `orders:1.4.3` crashes on a missing keystore path, restarting 100 times launches **the identical broken image and config**. Rollback deploys a **known-working version/config**, checking database schema, secrets, session serialization, and traffic routing compatibility.
 
-| Hành động | Thực sự thay đổi điều gì? |
+| Action | What actually changes? |
 |---|---|
-| Restart process | Process state (heap, threads, caches) được tạo mới; image/config có thể giữ nguyên |
-| Recreate container từ cùng image | Container object/filesystem layer/ports được tạo lại; image/config về cơ bản có thể giữ nguyên |
-| Replace Pod theo Deployment | Pod identity/IP có thể đổi, template/image có thể vẫn giống |
-| Roll back deployment | Thay artifact/config về revision trước nếu được lưu và được hỗ trợ |
-| Fix root cause | Loại bỏ lỗi code/config/dependency/infra gây thất bại |
+| Restart process | Process state (heap, threads, caches) resets; image/config unchanged |
+| Recreate container from same image | Container object/writable layer/ports reset; image/config essentially unchanged |
+| Replace Pod via Deployment | Pod identity/IP changes; template/image may stay identical |
+| Roll back deployment | Reverts artifact/config to prior saved revision if supported |
+| Fix root cause | Eliminates the code/config/dependency/infra defect |
 
-Nếu lỗi nằm trong database migration không tương thích, rollback app có thể không tự khôi phục schema. Nếu session store đã serialize dữ liệu mới, bản app cũ có thể không đọc được. Vì vậy **restart, rollback và recovery** là các quyết định tách biệt.
+If a release introduced an incompatible DB migration, rolling back the app will not undo schema changes. If a session store wrote new serialized classes, older app code may fail reading them. Thus **restart, rollback, and recovery** are distinct operational decisions.
 
-## 16. Kubernetes: Deployment, Pod và container restarts
+## 16. Kubernetes: Deployments, Pods, and Container Restarts
 
-Trong Kubernetes, **kubelet** quan sát và quản lý containers trên node theo `restartPolicy` của Pod; **Deployment/ReplicaSet** giữ số Pod replicas theo desired state và thực hiện rollouts. Không nhầm việc **restart container bên trong một Pod** với việc controller **tạo Pod mới**.
+In Kubernetes, **kubelet** monitors and restarts containers on a node per the Pod's `restartPolicy`, while **Deployment/ReplicaSet** maintains desired replica counts and orchestrates rollouts. Never confuse **restarting a container inside a Pod** with a controller **creating a new Pod**.
 
-### 16.1. RestartPolicy theo workload type
+### 16.1. `RestartPolicy` by Workload Type
 
-| Workload | Policy thường được dùng | Ý nghĩa |
+| Workload | Common policy | Meaning |
 |---|---|---|
-| Deployment/ReplicaSet (long-running Tomcat) | `Always` | Pod template cho controllers tương ứng dùng Always; kubelet có thể restart container |
-| DaemonSet/StatefulSet | `Always` | Workloads dài hạn với controller semantics riêng |
-| Job/CronJob | `OnFailure` hoặc `Never` tùy job | Job retry/backoffLimit/completions là cơ chế khác |
-| Pod riêng lẻ | `Always`, `OnFailure` hoặc `Never` theo mục đích | Không có controller đảm bảo replica mới nếu Pod mất |
+| Deployment/ReplicaSet (long-running Tomcat) | `Always` | Pod templates for these controllers require `Always`; kubelet restarts containers |
+| DaemonSet/StatefulSet | `Always` | Long-running workloads with controller-specific semantics |
+| Job/CronJob | `OnFailure` or `Never` | Job retries/`backoffLimit`/completions follow separate semantics |
+| Standalone Pod | `Always`, `OnFailure`, or `Never` | No controller replaces a lost Pod |
 
-**Không đặt `restartPolicy: OnFailure` trong một Deployment rồi kỳ vọng Kubernetes nhận.** Deployment Pod templates yêu cầu Always theo quy tắc workload. Cũng đừng dùng `backoffLimit` của Job như thể đó là số lần restart tối đa trong Deployment.
+**Never set `restartPolicy: OnFailure` in a Deployment** expecting Kubernetes to accept it: Deployment Pod templates mandate `Always`. Nor should you mistake a Job's `backoffLimit` for a Deployment restart cap.
 
-### 16.2. CrashLoopBackOff là gì?
+### 16.2. What Is `CrashLoopBackOff`?
 
-`CrashLoopBackOff` thường là **lý do ở trạng thái waiting** của một container sau khi nó nhiều lần start rồi thất bại; kubelet chờ theo backoff trước khi thử tiếp. Đây **không phải Pod phase** có tên CrashLoopBackOff và cũng không nhất thiết có nghĩa đã đạt một retry limit rồi ngừng hẳn.
+`CrashLoopBackOff` is a container **waiting state reason** after repeated startup failures; kubelet pauses with backoff before retrying. It is **not a Pod phase**, nor does it mean Kubernetes hit a hard retry limit and stopped permanently.
 
-Tốc độ và trần backoff chịu ảnh hưởng phiên bản kubelet, cấu hình/feature gates và chính sách cluster. Tránh hardcode “luôn chờ đúng 10, 20, 40, ... 300 giây”; các bản Kubernetes mới có tùy chọn thay đổi cơ chế backoff. Điều quan trọng là **restart count, last terminated reason, event timestamps và nguyên nhân đầu tiên**.
+Backoff timing and caps depend on kubelet version, feature gates, and cluster config. Avoid hardcoding "always waits 10, 20, 40, ... 300s"; newer Kubernetes versions adjust backoff mechanics. Focus on **restart count, last terminated reason, event timestamps, and the first failure**.
 
-### 16.3. Readiness và Deployment controllers
+### 16.3. Readiness and Deployment Controllers
 
-Một Pod chưa Ready thường không được dùng làm endpoint phục vụ traffic thông thường qua Service có readiness gating, nhưng controller không tự suy “chưa ready thì phải restart Java”. Một Deployment có rollout hỏng có thể hết `progressDeadlineSeconds` và báo điều kiện `Progressing=False` với lý do thích hợp — **Deployment controller không tự rollback mọi lỗi**. Quy trình CI/CD/operator cần xử lý trạng thái rollout thất bại.
+An unready Pod is normally excluded from Service routing, yet controllers do not interpret "unready" as "restart Java". A broken Deployment rollout hitting `progressDeadlineSeconds` sets `Progressing=False` with a corresponding reason—**the Deployment controller does not automatically roll back every failure**. CI/CD or operators must handle failed rollouts.
 
-## 17. Kubernetes probes: startup, liveness và readiness
+## 17. Kubernetes Probes: Startup, Liveness, and Readiness
 
-Đây là ba tín hiệu có **ý nghĩa khác nhau**, không phải ba endpoint trùng nội dung:
+Three signals with **distinct semantics**, not duplicate endpoints:
 
-| Probe | Hỏi điều gì? | Hậu quả khi thất bại đủ ngưỡng |
+| Probe | Asks | Consequence after threshold failures |
 |---|---|---|
-| **startupProbe** | Ứng dụng đã khởi động đủ để bắt đầu health supervision chưa? | Kubelet có thể restart container |
-| **livenessProbe** | Container/app có còn có khả năng vận hành/tự tiến triển không? | Kubelet có thể restart container |
-| **readinessProbe** | Có nên đưa instance vào routing traffic lúc này không? | Pod chuyển không Ready; **không tự restart container** |
+| **`startupProbe`** | Has the app booted enough to begin supervision? | Kubelet may restart container |
+| **`livenessProbe`** | Can the container/app still run/progress? | Kubelet may restart container |
+| **`readinessProbe`** | Should this instance receive traffic right now? | Pod marked unready; **does not restart container** |
 
-Nếu có `startupProbe`, Kubernetes trì hoãn liveness/readiness probes cho tới khi startup probe thành công theo cơ chế tương ứng. Điều này tránh tình trạng Tomcat phải compile JSP, scan classpath, load WAR hoặc thực hiện startup tasks trong 90 giây nhưng bị liveness kill sau 15 giây.
+With `startupProbe`, Kubernetes holds off liveness and readiness probes until startup passes. This keeps Tomcat safe during 90-second JSP compilation, classpath scanning, WAR loading, or startup tasks without getting killed by a 15-second liveness probe.
 
-### 17.1. Ví dụ Spring Boot Actuator health probes
+### 17.1. Spring Boot Actuator Health Probes Example
 
-Một ứng dụng Spring Boot Servlet dùng Actuator có thể cấu hình:
+A Spring Boot Servlet app with Actuator can configure:
 
 ~~~yaml
 management:
@@ -585,11 +585,11 @@ management:
         enabled: true
 ~~~
 
-Trong nhiều Spring Boot versions, probe endpoints thường ở `/actuator/health/liveness` và `/actuator/health/readiness` khi được bật. Nếu có `server.servlet.context-path`, `management.server.port` hoặc custom Actuator base-path, **URL phải được kiểm tra trên đúng listener thực**.
+In compatible Boot versions, probe endpoints appear at `/actuator/health/liveness` and `/actuator/health/readiness`. With `server.servlet.context-path`, `management.server.port`, or custom base paths, **verify the URL on the actual active listener**.
 
-Nếu management port khác application port, management server có thể vẫn trả OK khi main Connector/app routes đã gặp sự cố; cân nhắc hỗ trợ **additional probe paths trên main port** (khi version có tính năng phù hợp), và test bảo mật/exposure.
+If the management port differs from the app port, management health may report OK while the main Connector/routes are broken; consider **additional probe paths on the main port** (when supported) and audit security/exposure.
 
-### 17.2. Ví dụ Deployment tối thiểu
+### 17.2. Minimal Deployment Example
 
 ~~~yaml
 apiVersion: apps/v1
@@ -649,37 +649,37 @@ spec:
               memory: 2Gi
 ~~~
 
-**Lưu ý quan trọng về manifest:**
+**Important manifest notes:**
 
-- Chỉ là ví dụ staging với app Context ở `/`, Actuator dependency và probes **đã xác minh hoạt động**; không copy nếu app có `/orders` prefix.
-- `containerPort: 8080` là metadata/mapping của container, **không tự đổi `server.port`** trong JVM.
-- Startup budget gần đúng từ `failureThreshold × periodSeconds`, nhưng timing thực còn phụ thuộc start, timeout và kubelet scheduling; đừng coi là deadline tuyệt đối từng mili giây.
-- Liveness không nên gọi database trên mỗi probe và restart JVM vì DB outage ngắn.
-- `limits.memory=2Gi` không phải JVM `-Xmx=2Gi`: cần non-heap/native/threads headroom.
-- `replicas:2` và `maxUnavailable:0` không đảm bảo availability nếu cả hai replicas cùng phụ thuộc một DB lỗi hoặc cùng dùng config/image sai.
-- Đây chưa bao gồm Service, Ingress, SecurityContext, network policy, TLS/secrets, autoscaling hay session store; không phải production manifest hoàn chỉnh.
+- Staging example only assuming `/` Context, Actuator dependency, and **verified working probes**; adjust if using an `/orders` prefix.
+- `containerPort: 8080` is container metadata, **not an automatic override for `server.port`** in the JVM.
+- Approximate startup budget derives from `failureThreshold × periodSeconds`, yet real timing depends on startup, timeouts, and kubelet scheduling; never treat it as millisecond-exact.
+- Liveness should not query a database on every probe and restart JVMs over brief DB glitches.
+- `limits.memory=2Gi` is not JVM `-Xmx=2Gi`: preserve non-heap/native/thread headroom.
+- `replicas: 2` and `maxUnavailable: 0` cannot guarantee availability if both replicas share a failing DB or broken config/image.
+- Omits Service, Ingress, SecurityContext, network policies, TLS/secrets, autoscaling, and session stores; incomplete for production.
 
-### 17.3. Khi nào readiness cần kiểm tra database?
+### 17.3. When Should Readiness Check the Database?
 
-Nếu **mọi route** đều không thể hoạt động khi DB mất, readiness có thể phản ánh điều đó. Nhưng nếu readiness fail trên **toàn bộ replicas** khiến Service không còn endpoints, outage vẫn xảy ra — chỉ được thể hiện rõ ở routing layer. Nếu app có chức năng read-only/degraded mode có ích, readiness nên tương ứng với contract của traffic mà load balancer sẽ gửi.
+If **every route** fails without the DB, readiness can reflect that. Yet if every replica failing readiness strips the Service of all endpoints, an outage still occurs—surfaced at the routing layer. If read-only/degraded routes remain useful, align readiness with the traffic contract the LB sends.
 
-Không tự thêm mọi Redis/DB/broker/network dependency vào liveness; một dependency outage không biến JVM thành deadlock. Tránh liveness probe thực hiện query nặng vì chính probes có thể làm tải tăng khi service xấu.
+Never dump Redis/DB/broker/network dependencies into liveness; downstream outages do not turn JVMs into deadlocks. Keep probes free of heavy queries that add load during slowdowns.
 
-### 17.4. HTTP success của probe không phải business SLO
+### 17.4. Probe HTTP Success Is Not Business SLO
 
-`HTTP 200 /actuator/health/liveness` nói liveness endpoint hoạt động, **không đo p99 của `/orders/checkout`**. Luôn có monitoring request rate, error rate, tail latency, CPU/GC, thread saturation và JDBC pool. Một process có liveness true nhưng mọi checkout trả 500 vẫn là incident.
+`HTTP 200 /actuator/health/liveness` confirms the liveness endpoint responded—**not p99 latency on `/orders/checkout`**. Monitor request rates, error rates, tail latency, CPU/GC, thread saturation, and JDBC pools. A live process returning 500 on every checkout is still an outage.
 
-## 18. Thiết kế probe để tránh restart loop giả
+## 18. Designing Probes to Prevent False Restart Loops
 
-Một lỗi phổ biến: Tomcat cần khoảng 90 giây warm-up nhưng liveness probe bắt đầu ngay và fail 3 lần trong 20 giây. JVM bị kill trước khi kịp ready, khiến restart mãi mãi.
+A classic pitfall: Tomcat takes ~90s to warm up while liveness starts immediately and fails 3 times in 20s, killing the JVM endlessly before it ever becomes ready.
 
-### 18.1. Dùng startupProbe thay vì chỉ tăng initialDelay
+### 18.1. Use `startupProbe` Instead of Just Raising `initialDelay`
 
-`startupProbe` cho một budget startup có thể quan sát; khi thành công, liveness mới bắt đầu bảo vệ runtime. Không đặt liveness khắt khe quá sớm rồi cố giải quyết bằng cách tăng `initialDelaySeconds` vô hạn — như thế một process deadlock sớm có thể không được phát hiện trong thời gian dài.
+`startupProbe` grants an observable startup budget; once it passes, liveness takes over runtime supervision. Avoid dropping `startupProbe` and setting massive `initialDelaySeconds`, as early post-boot deadlocks go undetected for minutes.
 
-### 18.2. Chọn timeout/failureThreshold theo dữ liệu
+### 18.2. Pick `timeout`/`failureThreshold` From Real Data
 
-Ví dụ probe liveness:
+Example liveness probe:
 
 ~~~yaml
 livenessProbe:
@@ -691,76 +691,76 @@ livenessProbe:
   failureThreshold: 3
 ~~~
 
-Với 2 giây timeout và 3 failures, probe cần thất bại nhiều lần trước khi restart, nhưng **không thể dùng phép cộng máy móc** để bảo đảm restart đúng 30 giây. Kubelet scheduling, timeout, thresholds và grace period đều ảnh hưởng. Đo thực tế trong staging khi load cao, JVM GC pause hoặc CPU throttling.
+With 2s timeout and 3 failures, multiple checks must fail before restarting, yet **mechanical addition cannot guarantee restart at exactly 30s**. Kubelet scheduling, timeouts, thresholds, and grace periods all play a role. Measure under heavy staging load, GC pauses, and CPU throttling.
 
-### 18.3. Probe không được gây thêm nghẽn
+### 18.3. Probes Must Never Cause Contention
 
-Đừng dùng endpoint cần:
+Avoid endpoints that:
 
-- Query SQL lớn hay giữ lock DB.
-- Gọi nhiều dịch vụ bên ngoài theo chuỗi.
-- Tạo `HttpSession` mới mỗi lần.
-- Cấp phát object lớn hoặc làm full cache warm-up.
-- Ghi access log quá chi tiết với tokens hoặc secrets.
+- Run heavy SQL queries or hold DB locks.
+- Chain calls to multiple external services.
+- Allocate a fresh `HttpSession` per poll.
+- Allocate huge objects or trigger full cache warm-ups.
+- Write verbose access logs containing tokens or secrets.
 
-Nếu probe tự tạo session hoặc connection pool wait, nó có thể **gây hại trong chính tình huống tải cao** mà nó định phát hiện.
+If a probe allocates sessions or waits on connection pools, it **worsens the exact overload** it was meant to catch.
 
-### 18.4. Phân biệt liveness và readiness trong code
+### 18.4. Separate Liveness and Readiness in Code
 
-Ví dụ một `readiness` indicator có thể đánh dấu app chưa sẵn sàng khi đang chuẩn bị shutdown/rollout, nhưng `liveness` vẫn true trong giai đoạn drain. Nếu ứng dụng biết mình không thể tự hồi phục mà không restart (ví dụ deadlock đã xác nhận), liveness có thể chuyển false hoặc process tự thoát **theo một quy trình có bằng chứng**. Đừng dùng “DB Ping failed” làm liveness policy nếu không chứng minh restart phục hồi được.
+A readiness indicator can mark the app unready while draining for shutdown/rollout while liveness stays true. If the app detects a confirmed unrecoverable internal deadlock, liveness can flip false or the process can exit **under an evidenced procedure**. Never use "DB ping failed" for liveness unless you proved restarting fixes it.
 
-## 19. Kubernetes CrashLoopBackOff: tìm lỗi gốc trước lần restart mới
+## 19. Kubernetes `CrashLoopBackOff`: Find the Root Error Before the Next Restart
 
-Giả sử operator thấy:
+Suppose an operator sees:
 
 ~~~text
 NAME                    READY   STATUS             RESTARTS
 orders-7d8c4b5f9-x1   0/1     CrashLoopBackOff   12
 ~~~
 
-Đây chỉ là ví dụ display của `kubectl get pods`, không cung cấp root cause. Cần xem **container đã bị kết thúc như thế nào** và **log của lần chạy trước**, không chỉ dòng STATUS.
+This `kubectl get pods` output gives no root cause. Inspect **how the container terminated** and **logs from the previous run**, not just `STATUS`.
 
-### 19.1. Chuỗi lệnh điều tra
+### 19.1. Investigation Command Sequence
 
-Trong namespace/staging có quyền, thay placeholders bằng tên thật:
+In an authorized namespace/staging, substituting real names:
 
 ~~~bash
 kubectl get pods -n <namespace> -o wide
 kubectl describe pod -n <namespace> <pod-name>
 
-# Log container hiện tại (nếu đang chạy)
+# Current container logs (if running)
 kubectl logs -n <namespace> <pod-name> -c orders --timestamps
 
-# Log instance trước của cùng container trong Pod (nếu còn)
+# Prior instance logs of the same container in the Pod (if retained)
 kubectl logs -n <namespace> <pod-name> -c orders --previous --timestamps
 
-# Sự kiện trong namespace
+# Namespace events
 kubectl get events -n <namespace> --sort-by=.metadata.creationTimestamp
 ~~~
 
-Đừng copy nguyên văn kết quả `kubectl describe` hoặc logs có secret/token, database URL, session cookies vào kênh công khai. Thu logs vào hệ thống lưu trữ có retention/access policy phù hợp.
+Never paste verbatim `kubectl describe` or logs containing secrets/tokens, DB URLs, or session cookies into public channels. Ship logs to central storage with retention and access controls.
 
-### 19.2. Những trường phải tìm
+### 19.2. Fields to Check
 
-Trong `containerStatuses`:
+Under `containerStatuses`:
 
-- `restartCount`: số lần restart của container theo trạng thái Pod hiện tại.
-- `state.waiting.reason`: lý do chờ, ví dụ CrashLoopBackOff.
-- `lastState.terminated.reason`: lý do kết thúc của lần trước khi có.
-- `lastState.terminated.exitCode`: code lúc container kết thúc.
-- `lastState.terminated.startedAt/finishedAt`: timeline restart.
+- `restartCount`: container restarts recorded on the current Pod.
+- `state.waiting.reason`: waiting cause, e.g., `CrashLoopBackOff`.
+- `lastState.terminated.reason`: termination reason of the previous run if available.
+- `lastState.terminated.exitCode`: container exit code on last termination.
+- `lastState.terminated.startedAt`/`finishedAt`: restart timeline.
 
-Events có thể cung cấp `BackOff`, `Killing`, probe failures, `FailedMount`, image pull errors hoặc scheduling problems. **ImagePullBackOff/ErrImagePull khác CrashLoopBackOff**: image chưa chạy được vì pull/auth/network không phải Java application khởi động rồi chết.
+Events reveal `BackOff`, `Killing`, probe failures, `FailedMount`, image pull issues, or scheduling failures. **`ImagePullBackOff`/`ErrImagePull` differs from `CrashLoopBackOff`**: failing to pull an image due to auth/network is not a Java app starting and crashing.
 
-### 19.3. “--previous” cũng có giới hạn
+### 19.3. Limits of `--previous`
 
-`kubectl logs --previous` thường lấy log của instance trước của **cùng container trong cùng Pod**, nếu log còn được kubelet/runtime giữ. Nếu Pod đã bị Deployment thay bằng Pod có tên/UID mới, logs của Pod cũ có thể không còn truy cập được theo tên hiện tại. Log rotation, node eviction/reboot, retention và runtime cũng giới hạn khả năng khôi phục.
+`kubectl logs --previous` fetches the prior instance of the **same container inside the same Pod**, while retained by kubelet/runtime. Once a Deployment replaces the Pod with a new name/UID, old Pod logs may be inaccessible that way. Log rotation, node evictions/reboots, and retention also limit recovery.
 
-Vì thế production cần centralized logs **ngoài container lifecycle**, thu stdout/stderr với timestamp, instance/Pod UID, image digest, release version và correlation ID (không chứa session ID).
+Production needs centralized logs **independent of container lifecycles**, capturing stdout/stderr with timestamps, instance/Pod UID, image digest, release version, and correlation IDs (never session IDs).
 
-### 19.4. Lưu trạng thái thay vì chỉ đếm restarts
+### 19.4. Record State Instead of Merely Counting Restarts
 
-Ví dụ ghi một incident record:
+Example incident record:
 
 ~~~text
 Incident window: 2026-11-28 20:00–20:15 +07
@@ -775,11 +775,11 @@ Evidence: container memory usage crossed limit before kill
 Hypothesis: native/heap memory pressure; investigate allocation and limits
 ~~~
 
-Đây là **format ví dụ**, không khẳng định có incident thật. Với production, kiểm chứng từng trường từ nguồn liên quan thay vì suy image version/UID từ một screenshot.
+This is an **example format**, not a real incident report. In production, verify every field from live sources rather than guessing image versions/UIDs from screenshots.
 
-## 20. Kubernetes termination: graceful không chỉ là SIGTERM
+## 20. Kubernetes Termination: Graceful Means More Than SIGTERM
 
-Trong Pod bị delete/rollout:
+On Pod delete/rollout:
 
 ~~~mermaid
 sequenceDiagram
@@ -798,20 +798,20 @@ sequenceDiagram
     Note over P,J: If deadline expires, force termination may occur
 ~~~
 
-Đây là trình tự minh họa: implementation của endpoint conditions, preStop, runtime signal delivery và sidecars thay đổi theo Kubernetes version/configuration. **Không mặc định Service/Ingress ngừng route ngay lập tức** khi Pod bắt đầu terminating.
+Illustrative sequence: endpoint conditions, `preStop`, signal delivery, and sidecars vary by Kubernetes version/setup. **Never assume Service/Ingress stops routing instantaneously** when termination begins.
 
-### 20.1. terminationGracePeriodSeconds là budget chung
+### 20.1. `terminationGracePeriodSeconds` Is a Shared Budget
 
 ~~~yaml
 spec:
   terminationGracePeriodSeconds: 60
 ~~~
 
-Thời gian grace thường bắt đầu khi termination process bắt đầu, bao gồm cả **preStop hook** nếu có, không phải “60 giây chờ thêm sau preStop”. Nếu preStop mất 45 giây và graceful JVM cần 30 giây, budget có thể không đủ. Kubelet có thể force-kill sau deadline theo policy.
+The grace clock starts when termination starts, **covering `preStop`** if configured—not "60 extra seconds after `preStop`". If `preStop` takes 45s and graceful JVM shutdown needs 30s, the budget runs short and kubelet force-kills on expiry.
 
-### 20.2. preStop không phải một sleep thần kỳ
+### 20.2. `preStop` Is Not a Magical Sleep
 
-Một số hệ thống dùng:
+Some deployments configure:
 
 ~~~yaml
 lifecycle:
@@ -820,11 +820,11 @@ lifecycle:
       command: ["/bin/sh", "-c", "sleep 5"]
 ~~~
 
-Đây chỉ là **ví dụ minh họa cơ chế**, có nhiều giới hạn: image có thể không có `/bin/sh`/`sleep`, preStop ăn vào grace budget, sleep cố định không xác minh ingress đã drain, và nếu mọi replicas cùng dùng sleep giống nhau có thể kéo dài rollout. Ưu tiên **readiness/draining có kiểm chứng** và chỉ dùng delay khi đã có bằng chứng propagation cần thêm khoảng đệm.
+This **illustrative mechanism** has caveats: the image might lack `/bin/sh`/`sleep`, the hook consumes grace budget, fixed sleeps do not prove ingress drained, and identical sleeps across replicas lengthen rollouts. Prefer **verified readiness/draining** and add delays only with evidence that propagation requires padding.
 
-### 20.3. JVM SIGTERM và Tomcat shutdown
+### 20.3. JVM SIGTERM and Tomcat Shutdown
 
-Với embedded Spring Boot có graceful shutdown hỗ trợ:
+With Spring Boot graceful shutdown:
 
 ~~~yaml
 server:
@@ -834,41 +834,41 @@ spring:
     timeout-per-shutdown-phase: 30s
 ~~~
 
-Kết hợp grace của Pod đủ dài, timeouts của proxy/DB và số connections/request in-flight. Với Tomcat standalone qua `catalina.sh run`, kiểm chứng JVM nhận signal và webapp Context listeners/executors được dừng; không giả định mọi script wrapper chuyển signal đúng.
+Align Pod grace, proxy/DB timeouts, and active request durations. For standalone Tomcat via `catalina.sh run`, confirm the JVM receives the signal and stops Context listeners/executors cleanly rather than trusting arbitrary wrapper scripts.
 
-Nếu Spring Boot chưa ready lúc SIGTERM, app có thể vẫn đang mở DB migration hoặc startup tasks. Cần test startup interruption, graceful stop khi request đang chạy và các background jobs không gây duplicate writes.
+If Spring Boot receives SIGTERM while still starting up, it may be running DB migrations or init tasks. Test interrupted startups, graceful stops under active traffic, and background jobs to confirm zero duplicate writes.
 
-### 20.4. Readiness=false khi drain
+### 20.4. `Readiness=false` During Draining
 
-Trước khi JVM đóng Connector, application/orchestrator có thể thể hiện trạng thái không Ready để Service dừng chọn instance. Tuy nhiên, network/LB endpoint updates không đến ngay và existing connections vẫn có thể còn. Sử dụng **timeouts + draining + graceful termination** đồng bộ; không chỉ đổi readiness rồi kill process ngay.
+Before the JVM closes Connectors, apps/orchestrators mark the instance unready so Services exclude it. Because LB updates lag and existing connections persist, pair **timeouts + draining + graceful termination** rather than flipping readiness and killing immediately.
 
-### 20.5. Termination không giống unexpected crash
+### 20.5. Termination Differs from Unexpected Crashes
 
-Trong rollout bình thường, việc Pod bị terminate và container exit không nhất thiết là sự cố. Hệ thống alert phải phân biệt:
+During normal rollouts, Pod termination and container exits are expected. Alerting must distinguish:
 
-- User-triggered rollout, node drain, scale down.
-- Liveness-triggered restart, OOMKilled.
-- Pod eviction hoặc node failure.
-- Unexpected JVM exit do config/application lỗi.
+- Planned rollouts, node drains, scale-downs.
+- Liveness-triggered restarts, `OOMKilled`.
+- Pod evictions or node failures.
+- Unexpected JVM exits from config/app bugs.
 
-Nếu mọi rollout đều tạo “critical crash” alerts, người trực sẽ mất lòng tin vào hệ thống cảnh báo.
+Firing critical crash pages on every normal rollout causes alert fatigue.
 
-## 21. Deployment rollout, readiness và rollback
+## 21. Deployment Rollout, Readiness, and Rollback
 
-Với Deployment, `RollingUpdate`, `maxSurge`, `maxUnavailable` và readiness ảnh hưởng cách replicas được thay trong release. Ví dụ hai replicas, `maxSurge: 1`, `maxUnavailable: 0` cho phép thêm một Pod mới và cố giữ replicas khả dụng theo controller semantics, nhưng không bảo đảm zero downtime khi node/DB/shared dependency đang lỗi.
+In Deployments, `RollingUpdate`, `maxSurge`, `maxUnavailable`, and readiness govern replica replacement. For instance, two replicas with `maxSurge: 1`, `maxUnavailable: 0` spins up a new Pod while maintaining availability per controller rules—though it cannot prevent downtime if a shared DB/dependency fails.
 
-### 21.1. Release mới lỗi thì restart policy làm gì?
+### 21.1. What Does Restart Policy Do When a New Release Crashes?
 
-Giả sử version `1.4.3` có config sai và luôn exit code 1:
+Suppose version `1.4.3` has a broken config exiting with code 1:
 
 ~~~text
 Existing Pods: orders:1.4.2 -> Ready
 New Pod:       orders:1.4.3 -> CrashLoopBackOff
 ~~~
 
-Kubelet retry **cùng image 1.4.3**. Deployment có thể chờ readiness, rồi báo rollout không progress. **Nó không tự chọn version 1.4.2 để rollback chỉ vì container crash**. CI/CD/operator phải phát hiện failure và quyết định rollback hoặc sửa config.
+Kubelet keeps retrying **the broken image `1.4.3`**. The Deployment waits on readiness and eventually marks the rollout stalled. **It does not auto-revert to `1.4.2` just because the container crashed.** CI/CD or operators must detect failure and roll back or fix the config.
 
-### 21.2. Theo dõi rollout an toàn
+### 21.2. Monitoring Rollouts Safely
 
 ~~~bash
 kubectl rollout status deployment/orders -n <namespace>
@@ -876,57 +876,57 @@ kubectl rollout history deployment/orders -n <namespace>
 kubectl describe deployment orders -n <namespace>
 ~~~
 
-Trong một incident thật, có thể sử dụng `kubectl rollout undo` theo playbook được phê duyệt, **sau khi xác nhận revision, data/schema compatibility và blast radius**. Không tự rollback một migration không tương thích mà chưa kiểm tra database/session store.
+During real incidents, run `kubectl rollout undo` per approved playbooks **only after checking revisions, data/schema compatibility, and blast radius**. Never blindly roll back incompatible DB/session migrations.
 
-### 21.3. progressDeadlineSeconds không tự sửa sự cố
+### 21.3. `progressDeadlineSeconds` Does Not Auto-Fix Incidents
 
-`progressDeadlineSeconds` giúp báo rollout chưa tiến triển trong budget theo Deployment controller, không phải “sau 600 giây hệ thống tự rollback một cách an toàn”. Thiết kế CI/CD cần quan sát command/status, phát alert, đóng băng rollout và thực hiện decision có người hoặc policy được kiểm chứng.
+`progressDeadlineSeconds` flags stalled rollouts per Deployment controller rules—it does not mean "after 600s Kubernetes safely rolls itself back". CI/CD pipelines must watch status, alert, halt rollout, and execute approved human/policy decisions.
 
-### 21.4. PodDisruptionBudget và node availability
+### 21.4. `PodDisruptionBudget` and Node Availability
 
-`PodDisruptionBudget` có thể giúp giới hạn **voluntary disruptions** như một số node drain operations. Nó không bảo vệ khỏi mọi node crash, OOM, liveness kill hoặc ứng dụng tự exit, và không thay proper readiness/graceful shutdown.
+`PodDisruptionBudget` protects against **voluntary disruptions** like node drains. It does not block node crashes, OOMs, liveness kills, or app crashes, nor replace readiness/graceful shutdown.
 
-Nếu toàn bộ replicas đều fail readiness do DB outage, PDB không “chữa” DB. Nếu `maxUnavailable: 0` nhưng cluster không đủ resources để schedule Pod mới, rollout có thể bị kẹt; phải giám sát scheduler events/resources.
+If every replica fails readiness on a DB outage, PDB cannot "heal" the DB. If `maxUnavailable: 0` cannot schedule a surge Pod due to full cluster resources, rollouts stall; monitor scheduler events and capacity.
 
-## 22. Kubernetes restarts không phải hệ thống đo lường toàn diện
+## 22. Kubernetes Restarts Are Not Comprehensive Telemetry
 
-Một metric kiểu:
+A metric like:
 
 ~~~text
 kube_pod_container_status_restarts_total{namespace="prod",container="orders"}
 ~~~
 
-có thể hữu ích nếu cluster có kube-state-metrics/Prometheus phù hợp. Nhưng tên, labels và xuất hiện của metric tùy exporter phiên bản; **không assume time-series counter tồn tại mãi** khi Pod bị xóa/tạo mới.
+is helpful when kube-state-metrics/Prometheus is deployed. Exact names, labels, and presence depend on exporter versions; **never assume Pod-scoped counters persist indefinitely** across Pod deletion/recreation.
 
-Giám sát tối thiểu:
+Minimum telemetry:
 
-| Tín hiệu | Ý nghĩa | Nguồn có thể dùng |
+| Signal | Meaning | Possible source |
 |---|---|---|
-| Restarts theo container và window | Detect burst/crash loop | kube-state-metrics hoặc platform |
-| Last termination reason/code | Phân biệt OOMKilled, Error, Completed, signal | Pod status/events |
-| Ready replicas vs desired | Khả năng phục vụ hiện tại | Deployment/Service/Pod conditions |
-| Probe failures | Liveness/readiness/startup có sai hoặc app thật lỗi? | Kubelet events/probe metrics |
-| Rollout progress | Release đang tiến triển hay stalled | Deployment conditions/CI |
-| Request errors/p95/p99 | Tác động người dùng | Ingress + application metrics |
-| JVM heap/GC/native memory | OOM và memory pressure | Micrometer/JMX/OS/cgroup |
-| Crash fingerprint | Cùng exception/config line lặp? | Centralized logs/traces |
-| Stability after restart | Có phục hồi bền không? | Uptime, error window, readiness duration |
+| Restarts per container & window | Detect bursts/crash loops | kube-state-metrics or platform metrics |
+| Last termination reason/code | Separate `OOMKilled`, Error, Completed, signals | Pod status/events |
+| Ready vs. desired replicas | Current serving capacity | Deployment/Service/Pod conditions |
+| Probe failures | Bad probe config vs. real app fault? | Kubelet events/probe metrics |
+| Rollout progress | Progressing vs. stalled release | Deployment conditions/CI |
+| Request errors/p95/p99 | User impact | Ingress + app metrics |
+| JVM heap/GC/native memory | OOM and memory pressure | Micrometer/JMX/OS/cgroup |
+| Crash fingerprint | Same exception/config line repeating? | Centralized logs/traces |
+| Post-restart stability | Did recovery hold? | Uptime, error window, readiness duration |
 
-### 22.1. Không dùng tổng restart count thay availability SLO
+### 22.1. Never Substitute Total Restart Count for Availability SLOs
 
-Một service có 0 restarts nhưng error rate 100% **không khỏe**. Một service có 1 planned rolling restart và user error rate 0% **có thể đang bình thường**. Alert nên kết hợp crash frequency/reason và **end-user impact**.
+A service with 0 restarts and 100% errors is **down**. A service with 1 planned rolling restart and 0% user errors is **healthy**. Combine crash frequency/reasons with **end-user impact**.
 
-### 22.2. Đừng chỉ nhìn hiện tại
+### 22.2. Do Not Look Only at Current State
 
-Nếu Pod bị controller recreate, `restartCount` của Pod mới có thể là 0. Một dashboard chỉ hiển thị current Pod counters sẽ bỏ lỡ sự cố của Pod cũ. Dùng time-window history, deployment revision, image digest và centralized event/log storage.
+When a controller replaces a Pod, the new Pod starts at `restartCount=0`. Dashboards showing only current Pod counters miss prior Pod crashes. Use time-window histories, deployment revisions, image digests, and centralized event/log stores.
 
-### 22.3. Phát hiện vòng lặp dù service đang Ready thoáng qua
+### 22.3. Catching Loops Even When Services Briefly Hit Ready
 
-Một process có thể đạt Ready trong 10 giây rồi crash 30 giây một lần. Dashboard chụp snapshot đôi lúc vẫn thấy green. Alert nên xem số lần restart trong khoảng, mean time between failures, uptime distribution và tỉ lệ requests bị lỗi trong khoảng chuyển trạng thái.
+A process may pass Ready in 10 seconds and crash every 30 seconds. Snapshot dashboards occasionally catch it green. Alert on restart rates, mean time between failures, uptime distributions, and error spikes across state transitions.
 
-## 23. Tomcat standalone: một WAR lỗi không luôn làm JVM exit
+## 23. Standalone Tomcat: One Broken WAR Does Not Always Kill the JVM
 
-Tomcat độc lập có thể phục vụ **nhiều WARs trong một JVM**. Nếu ứng dụng `orders.war` khởi tạo ServletContextListener lỗi và Context không start, Tomcat Server/Connector vẫn có thể đang chạy và các Contexts khác vẫn phục vụ bình thường.
+Standalone Tomcat can serve **multiple WARs in one JVM**. If `orders.war` fails `ServletContextListener` init and its Context fails to start, the Tomcat Server/Connector can stay up serving sibling Contexts normally.
 
 ~~~text
 One Tomcat JVM
@@ -936,138 +936,138 @@ One Tomcat JVM
   Context /reports     -> running
 ~~~
 
-Một supervisor dựa vào **process exit** sẽ không làm gì nếu JVM vẫn chạy; một liveness probe kiểm tra `/` hoặc TCP port có thể trả success, trong khi `/orders` hoàn toàn không hoạt động.
+A supervisor watching **process exits** takes no action while the JVM stays alive; a liveness probe checking `/` or TCP ports reports healthy even though `/orders` is completely broken.
 
-### 23.1. Khả năng quan sát ở cấp web application
+### 23.1. Web Application-Level Observability
 
-- Theo dõi startup logs/`LifecycleException` và trạng thái Context.
-- Kiểm tra HTTP route/readiness của **đúng app**.
-- Nếu có JMX/Manager phù hợp, dùng metrics/Context states theo chính sách bảo mật.
-- Phân biệt 404 do Context chưa deploy với 404 do route không tồn tại.
-- Kiểm tra lỗi JDBC/JNDI/ClassLoader/Servlet API ở đúng WAR.
+- Watch startup logs/`LifecycleException` and Context states.
+- Probe HTTP routes/readiness of the **exact app**.
+- Use JMX/Manager Context states securely if enabled.
+- Distinguish 404 from an undeployed Context vs. 404 from a missing route.
+- Inspect JDBC/JNDI/ClassLoader/Servlet API errors for the exact WAR.
 
-**Đừng vội restart cả JVM chỉ để chữa một Context không deploy được.** Nếu nguyên nhân là WAR/config sai, restart lại sẽ không làm Context thành công, còn gây mất traffic cho các WARs khác. Sửa artifact/Context resource hoặc rollback deployment trước.
+**Never restart the entire JVM blindly to cure one failed Context.** If the WAR/config is broken, restarting fails identically while disrupting healthy WARs. Fix the artifact/Context resource or roll back that deployment first.
 
-### 23.2. WAR redeploy lặp khác process crash loop
+### 23.2. Repeated WAR Redeploy Loops Differ from Process Crash Loops
 
-Một automation có thể liên tục undeploy/deploy một WAR khi health route lỗi, dù Tomcat process chưa từng exit. Vòng lặp này có thể làm:
+Automation continuously undeploying/redeploying a WAR on failed health routes creates a **redeploy loop** even when the Tomcat JVM never exits:
 
-- Classloader, metaspace và ThreadLocal/resource leaks tích lũy.
-- Background tasks bị khởi động lại/chồng lặp.
-- JSP/annotation scanning tăng CPU và startup time.
-- Connections/sessions bị gián đoạn.
+- Accumulating classloader, Metaspace, and `ThreadLocal`/resource leaks.
+- Restarting/overlapping background tasks.
+- Burning CPU/startup time on JSP/annotation scanning.
+- Interrupting connections and sessions.
 
-Đây cũng là **restart/redeploy loop cần kiểm soát**, dù `NRestarts` của systemd hoặc Kubernetes container restart count bằng 0. Cần log một deployment attempt ID và giới hạn số lần tự động redeploy.
+**Control redeploy loops too**, even with systemd `NRestarts=0` or Kubernetes `restartCount=0`. Log a deployment attempt ID and cap automatic redeploy attempts.
 
-### 23.3. Embedded Tomcat: application startup failure
+### 23.3. Embedded Tomcat: Application Startup Failures
 
-Trong Spring Boot embedded Tomcat, một lỗi Spring ApplicationContext, bind port, Bean initialization, JNDI resource hoặc TLS keystore có thể khiến **cả JVM thoát** trước khi ready. Điều đó khác với một WAR riêng thất bại trong multi-WAR standalone; phải chọn policy theo **blast radius**.
+In Spring Boot embedded Tomcat, an ApplicationContext error, port bind failure, Bean init failure, JNDI error, or bad TLS keystore normally **exits the whole JVM** before readiness. That differs from one failing WAR in multi-WAR standalone Tomcat; tailor policies to **blast radius**.
 
-## 24. Những lỗi gốc khiến Tomcat chết hoặc không ready
+## 24. Root Errors That Kill Tomcat or Keep It Unready
 
-| Dấu hiệu log/event | Nguyên nhân khả dĩ | Restart có ích không? |
+| Log/event signature | Possible cause | Does restarting help? |
 |---|---|---|
-| `BindException: Address already in use` | Cổng đã bị process khác bind | Không cho tới khi sửa conflict |
-| `FileNotFoundException` ở keystore | Thiếu volume/secret/path hoặc permission | Không nếu manifest sai cố định |
-| `UnrecoverableKeyException` / SSL setup failure | Password/key/certificate config sai | Không; cần secret/cert fix |
-| `ClassNotFoundException` / `NoClassDefFoundError` | Build, classloader, incompatible dependencies | Thường không; rebuild/rollback |
-| `NoSuchMethodError` | Xung đột phiên bản JAR/Servlet API | Không; đồng bộ dependencies |
-| `CannotGetJdbcConnectionException` lúc startup | DB chưa sẵn sàng, secret sai, exhausted connections | Có thể transient, cần phân loại |
-| `OutOfMemoryError: Java heap space` | Leak, oversized live set, heap quá thấp | Restart chỉ tạm; phải sửa leak/sizing |
-| `OutOfMemoryError: Metaspace` | Classloader leak/metadata pressure | Có thể che leak sau redeploy |
-| `unable to create native thread` | Native memory/thread limits | Restart không sửa concurrency explosion |
-| Container `OOMKilled` | Vượt cgroup/OS memory limit | Thường tái phát nếu tải/config không đổi |
-| `Killed`/exit 137 | Có thể do SIGKILL hoặc OOM | Cần xác minh reason/event |
-| Exit 143 | Thường tương ứng kết thúc bởi SIGTERM theo convention | Có thể là stop/rollout bình thường |
-| Probe failure `connection refused` | App chưa bind, port/path sai, process đã exit | Phân biệt startup vs runtime |
-| Probe failure `HTTP 503` | App tự báo unavailable/readiness=false | Readiness khác liveness |
-| No deployment progress | Replica mới không Ready, scheduling/capacity | Rollback/sửa config, không chỉ restart |
+| `BindException: Address already in use` | Port already bound by another process | Not until conflict is resolved |
+| `FileNotFoundException` on keystore | Missing volume/secret/path or permissions | No if manifest is permanently wrong |
+| `UnrecoverableKeyException` / SSL setup failure | Bad password/key/certificate config | No; fix secret/cert |
+| `ClassNotFoundException` / `NoClassDefFoundError` | Build, classloader, incompatible dependencies | Usually no; rebuild/roll back |
+| `NoSuchMethodError` | JAR/Servlet API version conflict | No; align dependencies |
+| `CannotGetJdbcConnectionException` on startup | DB unready, bad secret, exhausted connections | Possibly transient; classify first |
+| `OutOfMemoryError: Java heap space` | Leak, oversized live set, heap too small | Temporary only; fix leak/sizing |
+| `OutOfMemoryError: Metaspace` | Classloader leak/metadata pressure | May mask leak across redeploys |
+| `unable to create native thread` | Native memory/thread limits | Restarting doesn't fix concurrency explosion |
+| Container `OOMKilled` | Exceeded cgroup/OS memory limit | Repeats unless load or config changes |
+| `Killed`/exit 137 | SIGKILL or OOM | Must verify reason/events |
+| Exit 143 | Usually SIGTERM per convention | May be normal stop/rollout |
+| Probe `connection refused` | App hasn't bound, wrong port/path, exited | Separate startup vs. runtime |
+| Probe `HTTP 503` | App intentionally reports unavailable/`readiness=false` | Readiness ≠ liveness |
+| No deployment progress | New replicas unready, scheduling/capacity | Roll back/fix config, don't just restart |
 
-### 24.1. Exit code 137, 143 có ý nghĩa gì?
+### 24.1. What Do Exit Codes 137 and 143 Mean?
 
-Trên nhiều shell/container runtimes, người ta gặp quy ước `128 + signal number`: 137 thường liên quan `SIGKILL (9)`, 143 thường liên quan `SIGTERM (15)`. Nhưng **một exit code không chứng minh nguyên nhân cuối cùng**. Đối với 137, phải xác minh container/Pod `OOMKilled`, kernel OOM events hoặc operator kill. Với 143, xem deployment/stop events, termination grace và application logs.
+On many shells/container runtimes, `128 + signal number` yields 137 (`SIGKILL (9)`) and 143 (`SIGTERM (15)`). Yet **exit code alone never proves the final cause**. For 137, verify container/Pod `OOMKilled`, kernel OOM events, or operator kills. For 143, check deployment/stop events, termination grace, and app logs.
 
-### 24.2. Error liên quan file/secret phải được sửa ở nguồn
+### 24.2. File/Secret Errors Must Be Fixed at the Source
 
-Lỗi thiếu `/run/secrets/server.p12` không biến mất vì container được restart; cần kiểm tra Secret/volume binding, certificate validity, filesystem permissions, config properties và image version. Khi sửa source config, rollout lại theo readiness/canary; đừng tăng restart frequency.
+A missing `/run/secrets/server.p12` will not vanish after restarting; check Secret/volume bindings, certificate validity, filesystem permissions, config properties, and image versions. After fixing source configs, roll out with readiness/canary checks rather than bumping restart frequency.
 
-### 24.3. Lỗi DB connection phải phân biệt timing
+### 24.3. Classify Timing on DB Connection Failures
 
-Nếu DB chỉ mất 5 giây trong lúc application bootstrap, startup retry có bounded backoff có thể hợp lý. Nếu credentials bị rotate sai khiến mọi kết nối trả authentication error, vô hạn restart sẽ chỉ gửi lại mật khẩu sai. Đọc SQLState/driver error và DB server metrics; bảo vệ secrets trong logs.
+If the DB drops for 5 seconds during app boot, bounded startup retries with backoff make sense. If a mis-rotated password fails authentication on every attempt, endless restarts just spam invalid logins. Inspect SQLState/driver errors and DB server metrics while keeping secrets out of logs.
 
-## 25. Java OutOfMemoryError và OOMKilled: hai đường chẩn đoán
+## 25. Java `OutOfMemoryError` and `OOMKilled`: Two Diagnostic Paths
 
-### 25.1. Java heap OOM
+### 25.1. Java Heap OOM
 
-JVM có thể ném:
+The JVM may throw:
 
 ~~~text
 java.lang.OutOfMemoryError: Java heap space
 ~~~
 
-Một số Java OOME không làm process exit ngay; ứng dụng có thể tiếp tục trong trạng thái suy giảm hoặc thất bại liên tiếp. Với service không thể phục hồi sau OOM, có thể cân nhắc option JVM (khi JDK hỗ trợ):
+Some Java OOMEs do not exit the process immediately, leaving the service degraded or failing repeatedly. Where unrecoverable post-OOM, consider JVM flags (when supported by JDK):
 
 ~~~text
 -XX:+ExitOnOutOfMemoryError
 ~~~
 
-Tùy JDK/GC, option này có thể yêu cầu JVM kết thúc khi Java OOME xảy ra, giúp supervisor thấy failure và khởi tạo lại process mới. Nhưng **không sửa memory leak**, và restart vô hạn sẽ xóa bằng chứng sau mỗi lần crash nếu không có logging/diagnostics an toàn.
+Per JDK/GC semantics, this exits the JVM on OOME so supervisors restart a clean process. Still, **it never fixes memory leaks**, and tight crash loops erase crash evidence unless safe logs/diagnostics persist.
 
-### 25.2. Heap dumps: chỉ khi có quy trình bảo mật
+### 25.2. Heap Dumps: Only With Secure Workflows
 
 ~~~text
 -XX:+HeapDumpOnOutOfMemoryError
 -XX:HeapDumpPath=/secure/diagnostics
 ~~~
 
-Điều kiện:
+Prerequisites:
 
-- Có đủ disk capacity, file permissions, retention/access control, encryption khi phù hợp.
-- Biết heap dump chứa session data, secrets, request payloads, credentials.
-- Không để heap dump/GC log nằm trong webroot hoặc volume public.
-- Không tạo hàng loạt dump không giới hạn trong crash loop gây disk-full mới.
+- Adequate disk capacity, permissions, retention/access controls, and encryption where needed.
+- Recognize dumps contain session data, secrets, request payloads, and credentials.
+- Never place heap dumps or GC logs in webroots or public volumes.
+- Never fill disks with unbounded dumps inside crash loops.
 
-Nếu OS/cgroup kill JVM đột ngột do memory limit, **JVM có thể không kịp tạo heap dump**; phải giữ container/OOM events và metrics trước khi kill.
+On sudden OS/cgroup memory kills, **the JVM may not have time to write a heap dump**; retain container/OOM events and pre-kill metrics.
 
-### 25.3. Container OOMKilled khác Java OOME
+### 25.3. Container `OOMKilled` Differs from Java OOME
 
-Tomcat process dùng heap **và** metaspace, direct buffers, code cache, thread stacks, JNI/native memory. Với container memory limit 2 GiB nhưng `-Xmx=1.9g`, native headroom có thể không đủ. Kubelet/Docker có thể báo OOMKilled trước khi Java heap đạt giới hạn.
+Tomcat uses heap **plus** Metaspace, direct buffers, code cache, thread stacks, and JNI/native memory. With a 2 GiB limit and `-Xmx=1.9g`, native headroom runs out early, causing kubelet/Docker `OOMKilled` before Java heap fills.
 
-Kiểm tra:
+Inspect:
 
-- Process RSS/container memory usage trước kill.
-- Java heap used/committed/max và GC pauses.
-- Thread count/stack memory, direct buffers, metaspace.
-- JVM flags, cgroup quota/limit và container restart events.
-- Native Memory Tracking (nếu đã bật) hoặc OS profiling được phép.
+- Process RSS/container memory usage before kill.
+- Java heap used/committed/max and GC pauses.
+- Thread counts/stack memory, direct buffers, and Metaspace.
+- JVM flags, cgroup quotas/limits, and container restart events.
+- Native Memory Tracking (if enabled) or authorized OS profiling.
 
-Không tăng `-Xmx` khi lý do là container OOMKilled vì **native memory**; việc đó có thể làm chết nhanh hơn. Kế hoạch sizing phải giữ margin cho toàn process.
+Never raise `-Xmx` when `OOMKilled` stems from **native memory**; that kills the container faster. Size total memory with margin across the entire process.
 
-### 25.4. CPU throttling có thể tạo “health failure” giả
+### 25.4. CPU Throttling Can Trigger False "Health Failures"
 
-Một Tomcat bị CPU cgroup throttling nặng hoặc GC pauses dài có thể không trả liveness HTTP trong `timeoutSeconds=1`, rồi kubelet restart; warm-up mới lại tăng CPU và vòng lặp tiếp tục. Cần đo CPU quota, throttling, GC, Tomcat busy threads và probe timeout trước khi kết luận JVM deadlock.
+Heavy CPU cgroup throttling or long GC pauses can cause liveness HTTP checks to miss `timeoutSeconds=1`, triggering kubelet restarts; fresh JVM warm-up burns even more CPU, sustaining a loop. Inspect CPU quotas, throttling, GC, Tomcat busy threads, and probe timeouts before assuming JVM deadlock.
 
-Tuning phải dựa trên CPU/memory budget và SLO, không đơn thuần tăng `failureThreshold` vô hạn để che quá tải.
+Tune CPU/memory budgets and SLOs rather than pushing `failureThreshold` to infinity to hide overload.
 
-## 26. Shutdown đúng để tránh phải restart tiếp
+## 26. Clean Shutdown Prevents Secondary Restarts
 
-Restart an toàn bắt đầu từ **cách dừng lần chạy trước**. Nếu JVM bị cưỡng bức dừng khi còn giao dịch dở dang, lần chạy mới có thể phải phục hồi dữ liệu hoặc gặp lock/corruption do cơ chế nghiệp vụ.
+Safe restarts start with **how the previous run stopped**. Force-killing a JVM mid-transaction leaves subsequent runs dealing with data recovery, stale locks, or business inconsistencies.
 
-### 26.1. Những tài nguyên cần dừng có thứ tự
+### 26.1. Resources to Stop in Order
 
-| Thành phần | Việc cần làm | Rủi ro nếu bỏ qua |
+| Component | Required action | Risk if skipped |
 |---|---|---|
-| HTTP Connector | Dừng nhận requests mới/drain nếu hỗ trợ | Client 502/503/connection reset |
-| In-flight requests | Cho hoàn tất trong budget | Side effects không xác định |
-| ServletContextListener | Cleanup owned resources | Thread/ClassLoader leak khi redeploy |
-| ScheduledExecutorService | Shutdown, await, interrupt có kiểm soát | Task chạy trùng sau restart |
-| JDBC DataSource pool | Đóng connections khi owner lifecycle stop | DB connection churn/leak |
-| HTTP client pools | Release connections và resources | Native/socket leaks |
-| Message consumers | Stop nhận message mới, xử lý ack/nack phù hợp | Duplicate/lost processing |
-| Session store | Flush/cancel theo consistency contract | Logout/giỏ hàng mất state |
-| Logging/tracing | Flush bounded, hạn chế làm treo stop | Mất bằng chứng sự cố |
+| HTTP Connector | Stop accepting new requests / drain if supported | Client 502/503/connection resets |
+| In-flight requests | Finish within budget | Uncertain business side effects |
+| `ServletContextListener` | Clean up owned resources | Thread/ClassLoader leaks on redeploy |
+| `ScheduledExecutorService` | Shutdown, await, controlled interrupt | Duplicate task execution after restart |
+| JDBC DataSource pool | Close connections on owner lifecycle stop | DB connection churn/leaks |
+| HTTP client pools | Release connections and resources | Native/socket leaks |
+| Message consumers | Pause intake, ack/nack cleanly | Duplicate/dropped processing |
+| Session store | Flush/cancel per consistency contract | Lost logins/shopping carts |
+| Logging/tracing | Bounded flush without hanging stop | Lost incident evidence |
 
-### 26.2. Ví dụ listener cleanup
+### 26.2. Listener Cleanup Example
 
 ~~~java
 package com.example.orders.lifecycle;
@@ -1108,41 +1108,41 @@ public final class BackgroundWorkLifecycle
 }
 ~~~
 
-Ví dụ áp cho Jakarta Servlet version phù hợp và chỉ là mẫu lifecycle. **Không shutdown các shared Tomcat executors hoặc JNDI DataSource do container sở hữu**. Trong Spring Boot, nếu resource được quản lý là một Bean, có thể dùng `@PreDestroy`, `DisposableBean` hoặc lifecycle API của framework, tránh double-close.
+Targets matching Jakarta Servlet versions as a lifecycle example. **Never shut down shared Tomcat executors or container-owned JNDI DataSources.** In Spring Boot, use `@PreDestroy`, `DisposableBean`, or framework lifecycle APIs for managed Beans to prevent double-closes.
 
-### 26.3. Không bảo đảm exactly-once bằng restart policy
+### 26.3. Restart Policies Do Not Guarantee Exactly-Once Execution
 
-Nếu một request đã ghi đơn hàng vào DB nhưng response bị mất khi JVM restart, client có thể retry và tạo đơn hàng thứ hai. Cần **idempotency keys, transaction boundaries, deduplication** hoặc quy trình reconciliation. Restart không cung cấp exactly-once delivery cho HTTP, queue messages hoặc scheduled jobs.
+If a request writes an order to the DB and loses its response when the JVM restarts, client retries can place a second order. Enforce **idempotency keys, transaction boundaries, deduplication**, or reconciliation. Restarts never provide exactly-once delivery for HTTP, queues, or scheduled jobs.
 
-### 26.4. Các background jobs trong nhiều replicas
+### 26.4. Background Jobs Across Multiple Replicas
 
-Khi Deployment chạy ba replicas, mỗi Tomcat có thể khởi chạy một scheduler riêng. Nếu task đáng lẽ chỉ có một worker chạy, cần leader election, external scheduler hoặc distributed lock có lease/fencing đúng; không nghĩ rằng restart policy đảm bảo “chỉ một cron task”.
+In a 3-replica Deployment, each Tomcat boots its own scheduler. If a task must run on only one worker, use leader election, an external scheduler, or a leased/fenced distributed lock—never assume restart policies keep only one cron running.
 
-## 27. Giữ bằng chứng của lần crash đầu tiên
+## 27. Preserve Evidence of the First Crash
 
-**Lỗi đầu tiên thường có giá trị chẩn đoán lớn hơn lỗi thứ 30.** Khi process restart liên tục, nhiều sự kiện thứ cấp xuất hiện: pool timeout do upstream bị dồn tải, socket reset, duplicate startup migration, disk đầy vì logs/dumps. Cần lưu bằng chứng đủ sớm để không nhầm hậu quả thành nguyên nhân.
+**The first failure normally holds far more diagnostic value than the 30th.** Across crash loops, secondary symptoms flood logs: upstream pool timeouts, socket resets, duplicate startup migrations, and disks filling with logs/dumps. Capture early evidence so you never mistake consequences for root causes.
 
-### 27.1. Các trường sự kiện tối thiểu
+### 27.1. Minimum Event Fields
 
-| Dữ liệu | Mục đích | Lưu ý |
+| Field | Purpose | Notes |
 |---|---|---|
-| Service/deployment name | Xác định workload | Không dùng username thay service |
-| Host/node, Pod UID, container ID | Gắn restart vào instance thực | Identity thay khi recreate |
-| Image digest / JAR build version | Biết code/config nào đang chạy | Tag có thể mutable |
-| Process start/end timestamps | Tính uptime, diễn tiến | Đồng bộ timezone/clock |
-| Exit status, signal, reason | Phân biệt failure types | Không suy duy nhất từ 137/143 |
-| Restart source | systemd/Docker/kubelet/operator | Tìm ai đã quyết định restart |
-| First error/exception signature | Tìm nguyên nhân lặp | Không ghi credentials/messages nhạy cảm |
-| Resource metrics trước exit | CPU, RSS, heap, OOM, disk | Cần exporter ngoài process |
-| Probe failures | Timeout/status và path probe | Tách liveness/readiness |
-| Release/deploy event | Phân biệt regression/rollout | Không phải mọi tương quan là nhân quả |
-| User impact | Error rate, p99, số requests fail | Quan trọng hơn chỉ “up” hay “down” |
+| Service/deployment name | Identify workload | Never use usernames as service names |
+| Host/node, Pod UID, container ID | Pin restart to real instance | Identities change on recreation |
+| Image digest / JAR build version | Identify running code/config | Tags may be mutable |
+| Process start/end timestamps | Measure uptime, timeline | Sync timezone/clocks |
+| Exit status, signal, reason | Classify failure modes | Never infer solely from 137/143 |
+| Restart source | systemd/Docker/kubelet/operator | Identify who initiated restart |
+| First error/exception signature | Spot recurring causes | Exclude sensitive credentials/messages |
+| Pre-exit resource metrics | CPU, RSS, heap, OOM, disk | Requires out-of-process exporters |
+| Probe failures | Timeouts/statuses and probe paths | Separate liveness/readiness |
+| Release/deploy events | Catch regressions/rollouts | Correlation is not always causation |
+| User impact | Error rate, p99, failed requests | Matters more than "up" vs. "down" |
 
-### 27.2. Logs bên ngoài vòng đời process
+### 27.2. Logs Outside Process Lifecycles
 
-Ưu tiên truyền stdout/stderr tới journald hoặc container log collector được quản lý. Trong Kubernetes, giữ logs/events tập trung với labels/metadata đủ để tìm **Pod cũ sau rollout**. Nếu log retention chỉ có một container instance, `kubectl logs --previous` sẽ không đảm bảo chẩn đoán sau nhiều vòng restart/recreation.
+Ship `stdout`/`stderr` to journald or managed container log collectors. In Kubernetes, retain centralized logs/events with rich labels to query **vanished Pods post-rollout**. Keeping only one local container's logs leaves `kubectl logs --previous` helpless after multi-restart loops or Pod recreation.
 
-Các logs phải có timestamp và mức độ:
+Logs should include timestamps and severity:
 
 ~~~text
 2026-11-28T13:01:00Z INFO  service=orders version=1.4.3 starting
@@ -1150,24 +1150,24 @@ Các logs phải có timestamp và mức độ:
 2026-11-28T13:01:03Z WARN  service=orders terminating, startup unsuccessful
 ~~~
 
-Đây là format minh họa. Không ghi keystore password, secret value, raw DB URL có credential hay session cookies. Nếu log format hiện tại chưa structured, vẫn cần đảm bảo **giữ lần exception đầu tiên** và phần cause chain.
+Illustrative format only. Exclude keystore passwords, secret values, credential-bearing DB URLs, and session cookies. Even without structured JSON, ensure the **first exception** and cause chain remain preserved.
 
-### 27.3. JVM fatal error và GC logs
+### 27.3. JVM Fatal Error and GC Logs
 
-Trên HotSpot/JDK tương thích, có thể cân nhắc:
+On compatible HotSpot/JDK releases, consider:
 
 ~~~text
 -XX:ErrorFile=/secure/diagnostics/hs_err_pid%p.log
 -Xlog:gc*,safepoint:file=/var/log/tomcat/gc.log:time,uptime,level,tags:filecount=5,filesize=20M
 ~~~
 
-`-Xlog` là cú pháp JDK 9+; JDK 8 dùng cơ chế GC logging khác. `hs_err_pid` thường phục vụ JVM native fatal errors, **không phải mọi Java exception**; `ErrorFile` cũng không bảo đảm được ghi trước OS SIGKILL. Dùng writable volume/retention có hạn, quyền file chặt và tránh làm disk đầy trong crash loop.
+`-Xlog` applies to JDK 9+; JDK 8 uses different GC logging flags. `hs_err_pid` covers native JVM fatal crashes, **not ordinary Java exceptions**, and is not guaranteed before OS SIGKILL. Use bounded writable volumes, tight permissions, and rotation so crash loops never exhaust disks.
 
-### 27.4. JFR/heap dump và tính nhạy cảm
+### 27.4. JFR/Heap Dumps and Sensitivity
 
-Java Flight Recorder có thể giúp phân tích CPU/allocation/GC/thread behavior trước crash nếu recording đã được bật và còn dữ liệu; heap dump có thể giúp tìm retained objects trong Java OOME. **Không mặc định chạy full heap dump cho mỗi restart**: quá nhiều dump có thể làm cạn disk, tăng downtime và chứa PII/secrets.
+Java Flight Recorder reveals CPU/allocation/GC/thread behavior prior to crashes when active and persisted; heap dumps expose retained objects on Java OOME. **Never run full heap dumps automatically on every restart**: dumps fill disks, prolong outages, and leak PII/secrets.
 
-Nếu cần JFR:
+When collecting JFR:
 
 ~~~bash
 jcmd <PID> JFR.check
@@ -1175,35 +1175,35 @@ jcmd <PID> JFR.start name=incident settings=default duration=120s \
   filename=/secure/diagnostics/orders-incident.jfr
 ~~~
 
-Chỉ dùng khi process còn chạy, có quyền attach và thu trong cửa sổ được phép. `settings=default`/`profile`, event availability và overhead phụ thuộc JDK; container bị OOMKilled có thể không kịp flush recording. Không xuất artifacts này ra hệ thống không được cấp quyền.
+Run only while alive, authorized, and within approved windows. `settings=default`/`profile`, event support, and overhead vary by JDK; `OOMKilled` containers may fail to flush recordings. Keep artifacts out of unauthorized systems.
 
-### 27.5. Không xóa dấu vết khi phục hồi
+### 27.5. Never Wipe Clues During Recovery
 
-Các thao tác như `docker rm`, `kubectl delete pod`, `systemctl reset-failed`, xóa persistent volumes hoặc xoay log thủ công có thể làm mất metadata hiện tại. Khi SLO nguy cấp phải phục hồi trước, nhưng **trước thay đổi** nếu an toàn nên lưu tối thiểu image digest, Pod UID, last terminated state, events, logs và metrics snapshot trong hệ thống được bảo vệ.
+Running `docker rm`, `kubectl delete pod`, `systemctl reset-failed`, wiping PVs, or rotating logs manually can destroy current metadata. Restore critical SLOs first during outages, yet **when safe before mutating**, snapshot at least image digest, Pod UID, last terminated state, events, logs, and metrics in secured storage.
 
-## 28. Restart counters, cảnh báo và điều kiện dừng
+## 28. Restart Counters, Alerts, and Stop Conditions
 
-Một hệ thống cần biết **không chỉ lần crash**, mà cả số lần, tốc độ lặp, cùng fingerprint và **dịch vụ có phục hồi bền vững không**.
+Track **not just single crashes**, but restart counts, loop rates, crash fingerprints, and **whether recovery holds sustainably**.
 
-### 28.1. Ví dụ policy quan sát
+### 28.1. Example Observation Policy
 
-| Tín hiệu | Cách phản ứng gợi ý |
+| Signal | Suggested response |
 |---|---|
-| 1 restart bất thường nhưng phục hồi ổn | Ghi event, theo dõi các lần sau |
-| 3 restarts trong 10 phút | Alert warning, điều tra lỗi đầu tiên |
-| 5 restarts trong 5 phút + 0 Ready replicas | Critical page, freeze rollout/rollback decision |
-| Start-limit-hit ở systemd | Service failed, cần can thiệp sau diagnosis |
-| CrashLoopBackOff kéo dài | Kubelet đang backoff; alert và điều tra |
-| OOMKilled lặp nhiều lần | Ưu tiên memory incident, tài nguyên/heap/live-set |
-| Probe-kill lặp, CPU throttling cao | Kiểm tra health budget và CPU capacity |
-| Readiness fail do DB outage, JVM sống | Điều tra dependency; không kill mọi JVM |
-| Restart tăng nhưng p99/5xx vẫn xấu | Không đánh dấu recovered |
+| 1 unexpected restart with stable recovery | Log event, watch for recurrence |
+| 3 restarts in 10 minutes | Warning alert, inspect first failure |
+| 5 restarts in 5 minutes + 0 Ready replicas | Critical page, freeze rollout / consider rollback |
+| systemd `start-limit-hit` | Service failed; requires diagnosis and manual intervention |
+| Prolonged `CrashLoopBackOff` | Kubelet backing off; alert and investigate |
+| Repeated `OOMKilled` | Prioritize memory incident, resources/heap/live-set |
+| Repeated probe kills + high CPU throttling | Check health budget and CPU capacity |
+| Readiness fails on DB outage, JVM alive | Investigate dependency; never kill healthy JVMs |
+| Restarts rise yet p99/5xx stay degraded | Do not mark recovered |
 
-Các con số là **ví dụ thiết kế rule**, cần điều chỉnh theo RTO/RPO/SLO, replica count, workload startup time, business criticality và mức độ chấp nhận failover. Không đợi đúng 5 restarts nếu một lần OOMKilled đã làm mất dữ liệu quan trọng.
+Numbers are **rule design examples**; tailor them to RTO/RPO/SLO, replica counts, startup durations, criticality, and failover tolerance. Never wait for 5 restarts if a single `OOMKilled` already dropped critical data.
 
-### 28.2. Một alert Prometheus minh họa
+### 28.2. Illustrative Prometheus Alert
 
-Nếu kube-state-metrics cung cấp metric phù hợp:
+Assuming kube-state-metrics exports:
 
 ~~~promql
 increase(kube_pod_container_status_restarts_total{
@@ -1211,11 +1211,11 @@ increase(kube_pod_container_status_restarts_total{
 }[10m]) >= 3
 ~~~
 
-Expression minh họa cho **từng series Pod/container**, không phải alert rule hoàn chỉnh. Khi Pod được recreate, time series mới có thể reset/mất history; production alert cần aggregate, labels ổn định, replica routing và bổ sung Ready replicas/Deployment conditions. Không dùng query này một mình để tuyên bố toàn bộ service down.
+This illustrates a **per-Pod/container series expression**, not a finished alert rule. Recreated Pods reset series counters; production alerts require aggregation, stable labels, routing, and Ready-replica/Deployment conditions. Never treat this query alone as proof the whole service is down.
 
-### 28.3. Lập fingerprint tránh lặp thông báo vô hạn
+### 28.3. Fingerprinting to Avoid Infinite Alert Spam
 
-Ví dụ lỗi:
+Example errors:
 
 ~~~text
 IllegalStateException: TLS keystore missing
@@ -1223,19 +1223,19 @@ IllegalStateException: TLS keystore missing
 IllegalStateException: TLS keystore missing
 ~~~
 
-Một monitoring pipeline có thể nhóm theo sanitized error type + stable cause code + release version, đếm lần xuất hiện và giữ **first seen / last seen / count**. Không fingerprint bằng full exception message chứa DB secrets, user inputs hay dynamic timestamps.
+Monitoring pipelines can group by sanitized exception type + stable cause code + release version, maintaining **first seen / last seen / count**. Never fingerprint raw exception messages containing DB secrets, user inputs, or dynamic timestamps.
 
-Không “deduplicate = bỏ mọi alert sau lần đầu”: trạng thái kéo dài cần escalation khi vượt budget hoặc availability SLO. Dedup giúp người trực nhận **một incident cập nhật tiến triển**, không bị spam hàng nghìn notification.
+Never "deduplicate = silence everything after alert one": persistent outages still require escalation once budgets or SLOs breach. Deduplication gives responders **one evolving incident view** instead of thousands of noisy pages.
 
-### 28.4. Alert phải phân biệt planned và unplanned
+### 28.4. Distinguish Planned vs. Unplanned Alerts
 
-Planned rollout/scale-down có timeline và release marker. OOMKilled, liveness-triggered kills và process exits không dự kiến có severity cao hơn. Alerting có thể giảm nhiễu khi có maintenance window thật nhưng không tắt alert user-impact khi deploy gây 5xx/latency.
+Planned rollouts and scale-downs carry timelines and release markers. Unplanned `OOMKilled`, liveness kills, and crashes carry higher severity. Suppress noisy restart notifications during real maintenance windows without muting user-impact alerts if deploys trigger 5xx/latency spikes.
 
-### 28.5. Khi không có cơ chế “stop retries” trên Kubernetes Deployment
+### 28.5. No "Stop Retries" Switch in Kubernetes Deployments
 
-Không cố gắn semantics của systemd `StartLimitBurst` vào kubelet. Kubernetes thường tiếp tục cố khởi động container theo backoff trong desired-state workload. Để ngăn incident kéo dài, cần **rollout gate, alert, rollback/manual intervention, giảm traffic hoặc tạm thay version/config** theo quyền. Có thể giữ Pod crashloop để chẩn đoán trong staging, nhưng không coi backoff là phương án phục hồi cuối cùng.
+Do not expect systemd `StartLimitBurst` semantics inside kubelet. Kubernetes keeps retrying containers with backoff under desired-state controllers. Halt prolonged loops via **rollout gates, alerts, rollbacks/manual fixes, traffic shifting, or authorized version/config changes**. Keep a crashlooping Pod around briefly in staging for diagnostics, never treating backoff as an end-state recovery strategy.
 
-## 29. Chọn hành động theo nguyên nhân thay vì theo số lần restart
+## 29. Act by Root Cause Rather Than Restart Count
 
 ~~~mermaid
 flowchart TD
@@ -1258,52 +1258,52 @@ flowchart TD
     SLO -->|No| ESC[Escalate, rollback/further diagnosis]
 ~~~
 
-Sơ đồ thể hiện **quy trình ra quyết định**, không phải một automation tự chạy lệnh trong cluster. Với lỗi unknown, phải cân bằng thời gian lấy evidence với việc giảm impact người dùng; không trì hoãn phục hồi chỉ vì chưa có heap dump.
+This flowchart models a **decision process**, not an automated cluster bot. For unknown faults, balance evidence capture against user impact—never delay restoring service merely waiting on a heap dump.
 
-### 29.1. Một số quyết định tưởng hợp lý nhưng sai
+### 29.1. Tempting Decisions That Backfire
 
-| Quan sát | Quyết định vội | Hướng tốt hơn |
+| Observation | Hasty mistake | Better move |
 |---|---|---|
-| CrashLoopBackOff sau deploy | Tăng `failureThreshold` liveness | Đọc previous log, kiểm tra image/config |
-| DB mất 30 giây | Kill mọi Java process | Readiness/degraded mode và chờ dependency theo policy |
-| OOMKilled | Tăng JVM `-Xmx` lên sát limit | Đo RSS/native/heap, giảm leak và đặt margin |
-| 502 sau rollout | Restart thêm replicas | Kiểm tra readiness, wrong Context path, ingress route |
-| Một WAR lỗi trong multi-WAR | Restart cả standalone Tomcat | Kiểm tra riêng Context/rollback WAR |
-| Container không nhận SIGTERM | Tăng terminationGracePeriodSeconds vô hạn | Sửa PID 1/exec/signal handling |
-| Một app treo nhưng PID vẫn sống | Bật Restart=always | Cần liveness detector/watchdog đáng tin |
-| 1 lần restart rồi recovered | Bỏ qua hoàn toàn | Lưu history và monitor recurrence |
+| `CrashLoopBackOff` post-deploy | Raise liveness `failureThreshold` | Read previous logs; check image/config |
+| DB out for 30s | Kill all Java processes | Use readiness/degraded mode; wait per policy |
+| `OOMKilled` | Raise `-Xmx` close to limit | Measure RSS/native/heap; fix leaks and leave margin |
+| 502 post-rollout | Restart more replicas | Check readiness, wrong Context path, ingress routes |
+| One WAR broken in multi-WAR setup | Restart whole standalone Tomcat | Inspect Context/roll back that WAR |
+| Container misses SIGTERM | Raise `terminationGracePeriodSeconds` infinitely | Fix PID 1/`exec`/signal forwarding |
+| Hung app with live PID | Set `Restart=always` | Add reliable liveness detector/watchdog |
+| 1 restart then recovered | Ignore completely | Log history and watch for recurrence |
 
-## 30. Tài nguyên hạ tầng và vòng lặp gián tiếp
+## 30. Infrastructure Resources and Indirect Loops
 
-### 30.1. Crash loop có thể tạo connection storm
+### 30.1. Crash Loops Trigger Connection Storms
 
-Mỗi lần Tomcat start lại, JNDI DataSource/HikariCP, Redis client, HTTP pools và caches có thể tạo connections hoặc load metadata. Nhiều replicas cùng restart sau dependency outage tạo đợt burst traffic tới service vừa phục hồi, khiến nó quá tải lần nữa.
+Every Tomcat start recreates JNDI DataSource/HikariCP pools, Redis clients, HTTP pools, and caches. Many replicas restarting together after an outage unleash a connection burst that knocks the recovering service back down.
 
-Giảm nguy cơ bằng:
+Mitigations:
 
-- Đặt pool max phù hợp **tổng số replicas**, kể cả rollout surge.
-- Bounded retries/connection timeouts trong app, không mở vô hạn.
-- Warm-up có kiểm soát/slow-start traffic nếu proxy hỗ trợ.
-- Jitter/backoff ở nơi orchestrator/library hỗ trợ.
-- Rate limit load test và tránh tất cả replicas retry cùng thời điểm.
+- Size max pool sizes against **total replica count**, including rollout surges.
+- Enforce bounded retries/connection timeouts in apps.
+- Enable controlled warm-up/slow-start traffic if proxies support it.
+- Use jitter/backoff where supported by orchestrators/libraries.
+- Rate-limit load tests and stagger replica retry timings.
 
-### 30.2. Autoscaling không sửa mọi crash loop
+### 30.2. Autoscaling Cannot Cure Every Crash Loop
 
-Horizontal Pod Autoscaler có thể scale theo CPU/metrics, nhưng nếu mọi Pods dùng cùng keystore sai hoặc cùng image không tương thích, thêm replicas chỉ nhân số crash loops. Nếu OOM do request-specific memory leak và workload tăng, scale có thể giảm áp lực mỗi Pod tạm thời nhưng không sửa lỗi.
+HPA scales Pods on CPU/metrics, yet if every Pod uses the same broken keystore or incompatible image, adding replicas multiplies crash loops. For request-triggered OOM leaks, scaling briefly spreads load without fixing the leak.
 
-### 30.3. Disk pressure do diagnostics
+### 30.3. Disk Pressure from Diagnostics
 
-GC logs/JFR/heap dumps và access logs cần retention/rotation. Nếu mỗi OOM tạo heap dump 1–2 GiB trong một volume 5 GiB, ba lần crash có thể làm disk đầy, khiến lần startup tiếp theo thất bại vì `No space left on device`. Vì vậy **diagnostics cũng phải có budget** và không để dump path nằm trên filesystem quan trọng cho DB/app.
+GC logs, JFR files, heap dumps, and access logs need retention/rotation. If each OOM dumps 1–2 GiB onto a 5 GiB volume, three crashes fill the disk and break subsequent startups with `No space left on device`. **Budget diagnostic storage** and keep dump paths off critical DB/app filesystems.
 
-### 30.4. Session state và restart frequency
+### 30.4. Session State and Restart Frequency
 
-Local Tomcat `HttpSession` không tự chia sẻ giữa replicas; process restart có thể mất sessions nếu không được persist đúng cách. Sticky routing có thể làm user bị logout khi node restart. Nếu nghiệp vụ cần giữ session qua node replacement, dùng external session store (ví dụ Spring Session/Redis) hoặc stateless design được thiết kế đúng, đồng thời đánh giá session serialization/TTL/security.
+Local Tomcat `HttpSession` does not replicate automatically across replicas; restarts drop unpersisted sessions. Sticky routing logs users out when their pinned node restarts. When sessions must survive node replacements, use external session stores (e.g., Spring Session/Redis) or stateless designs while evaluating serialization, TTLs, and security.
 
-## 31. Sáu ca tình huống vận hành để luyện phân tích
+## 31. Six Operational Case Studies to Practice Analysis
 
-### 31.1. Case A — Thiếu TLS keystore sau release
+### 31.1. Case A — Missing TLS Keystore After Release
 
-Giả định:
+Hypothetical:
 
 ~~~text
 Deployment: orders:1.4.3
@@ -1313,13 +1313,13 @@ Kubernetes: CrashLoopBackOff; 7 restarts
 Previous version: orders:1.4.2 Ready
 ~~~
 
-**Phân tích:** nguyên nhân có thể nằm ở Secret mount/path, permission hoặc property reference mới. Kubelet retry lại cùng image/config nên sẽ tiếp tục thất bại.
+**Analysis:** likely broken Secret mount/path, permissions, or updated property reference. Kubelet keeps retrying the identical broken image/config.
 
-**Quy trình hợp lý:** giữ log lần đầu và deployment diff, xác minh Secret path/ownership, freeze rollout, sửa manifest hoặc rollback version an toàn. Không tăng probe failureThreshold hay Java heap để che lỗi. Sau sửa, test TLS handshake và readiness đúng port.
+**Proper workflow:** preserve first log and deploy diff, check Secret path/ownership, freeze rollout, fix manifest or roll back safely. Never raise probe `failureThreshold` or Java heap to hide it. Post-fix, test TLS handshakes and readiness on the right port.
 
-### 31.2. Case B — DB outage ngắn làm liveness restart liên tục
+### 31.2. Case B — Brief DB Outage Sparks Continuous Liveness Restarts
 
-Giả định:
+Hypothetical:
 
 ~~~text
 Database unavailable for 40 seconds
@@ -1329,13 +1329,13 @@ Liveness probe uses /health/db
 Kubelet restarts containers before database recovers
 ~~~
 
-**Phân tích:** liveness probe gắn cứng vào DB khiến outage upstream thành JVM failure. Trong thời gian restart, caches/pools/warm-up lặp và có thể tạo connection storm.
+**Analysis:** coupling liveness tightly to the DB turns an upstream blip into JVM restarts, repeating warm-ups and connection storms.
 
-**Quy trình hợp lý:** định nghĩa liveness đủ nhẹ và độc lập khỏi DB outage khi app còn khả năng tự hồi phục; readiness phản ánh service traffic policy, app retry DB có giới hạn. Sau sửa, mô phỏng mock dependency failure ở staging: readiness false, liveness vẫn true, container restartCount không tăng.
+**Proper workflow:** keep liveness lightweight and decoupled from DB outages when the app can self-recover; let readiness enforce traffic policy with bounded DB retries. Post-fix, test mocked dependency failures in staging: readiness flips false, liveness stays true, `restartCount` stays zero.
 
-### 31.3. Case C — JVM OOMKilled sau vài phút load
+### 31.3. Case C — JVM `OOMKilled` Minutes Under Load
 
-Giả định:
+Hypothetical:
 
 ~~~text
 Container limit: 1024 MiB
@@ -1345,13 +1345,13 @@ Pod reason:      OOMKilled
 Java heap log:   no Java heap space OOME
 ~~~
 
-**Phân tích:** non-heap/native overhead có thể đẩy process vượt cgroup limit dù Java heap chưa OOME. Restart giúp chạy lại một thời gian rồi lỗi tái phát.
+**Analysis:** non-heap/native overhead pushes the process past the cgroup limit before heap OOMEs. Restarts temporarily reset memory until load repeats the crash.
 
-**Quy trình hợp lý:** kiểm tra RSS, JVM native/metaspace/direct buffers, live threads và heap sizing, giảm memory pressure hoặc điều chỉnh resources có margin. Giữ GC logs và OOM event. Không tiếp tục tăng `-Xmx` lên gần 1024 MiB.
+**Proper workflow:** inspect RSS, native/Metaspace/direct buffers, live threads, and heap sizing; cut memory pressure or adjust limits with headroom. Keep GC logs and OOM events. Never push `-Xmx` closer to 1024 MiB.
 
-### 31.4. Case D — StartupProbe thiếu budget
+### 31.4. Case D — Insufficient `startupProbe` Budget
 
-Giả định:
+Hypothetical:
 
 ~~~text
 Tomcat + WAR startup: 100 seconds
@@ -1360,13 +1360,13 @@ Application becomes Ready after 100 seconds if not killed
 Kubelet restarts container after startupProbe fails
 ~~~
 
-**Phân tích:** probe budget thấp hơn startup latency thực tế. Process có thể hoàn toàn đúng nhưng không bao giờ được cho đủ thời gian hoàn tất. Khi mỗi lần restart bị kill trong 30 giây, deployment trông như crash loop.
+**Analysis:** probe budget is shorter than actual startup latency. The healthy process gets killed every 30s, looking like a crash loop.
 
-**Quy trình hợp lý:** đo startup duration/percentile, GC/JIT, classloading, DB migrations; điều chỉnh startupProbe budget và tối ưu startup có bằng chứng. Không bỏ liveness vĩnh viễn hoặc delay 30 phút mà không có lý do.
+**Proper workflow:** measure startup duration percentiles, GC/JIT, classloading, and DB migrations; size `startupProbe` budgets and optimize slow boot steps with evidence. Never delete liveness forever or set arbitrary 30-minute delays.
 
-### 31.5. Case E — systemd stop/start thất thường do wrapper
+### 31.5. Case E — Erratic systemd Stop/Start from Wrapper
 
-Giả định:
+Hypothetical:
 
 ~~~text
 Unit Type=simple
@@ -1376,13 +1376,13 @@ JVM still owns port 8080
 Next restart fails: Address already in use
 ~~~
 
-**Phân tích:** supervisor đang theo dõi shell/launcher sai, JVM có thể trở thành orphan process và cản lần start tiếp theo.
+**Analysis:** supervisor tracks the exiting shell wrapper, leaving the JVM orphaned and blocking subsequent port binds.
 
-**Quy trình hợp lý:** chạy Java foreground trực tiếp hoặc qua `exec` wrapper, kiểm tra MainPID và SIGTERM, sửa unit trong staging và xác nhận `systemctl stop` đóng listener/cleanup. Không giải quyết bằng cách đổi mỗi lần sang port khác hoặc thêm `kill -9` vào unit.
+**Proper workflow:** run Java foreground directly or via an `exec` wrapper, verify `MainPID` and SIGTERM, test in staging, and confirm `systemctl stop` closes listeners cleanly. Never work around it by rotating ports or putting `kill -9` in the unit.
 
-### 31.6. Case F — Multi-WAR Tomcat có một Context lỗi
+### 31.6. Case F — Multi-WAR Tomcat Has One Failing Context
 
-Giả định:
+Hypothetical:
 
 ~~~text
 Tomcat standalone JVM: healthy
@@ -1393,36 +1393,36 @@ Systemd NRestarts: 0
 Orders HTTP routes: 404 / unavailable
 ~~~
 
-**Phân tích:** JVM không exit; auto-restart policy không được kích hoạt. Lỗi là Context deployment, không phải process lifecycle.
+**Analysis:** the JVM never exited, so auto-restart never fired. The bug is Context deployment, not process lifecycle.
 
-**Quy trình hợp lý:** xem logs của `orders.war`, JNDI/ClassLoader/WebListener/Servlet API mismatch và context lifecycle. Rollback WAR hoặc sửa Context config. Tránh restart toàn JVM làm gián đoạn Catalog/Reports nếu không cần.
+**Proper workflow:** check `orders.war` logs, JNDI, ClassLoader, WebListener, and Servlet API mismatches. Roll back that WAR or fix Context config without blindly restarting the entire JVM and disrupting Catalog/Reports.
 
-## 32. Bài thực hành staging có giới hạn
+## 32. Bounded Staging Practice Exercises
 
-Tất cả bài thực hành sau phải chạy trên **lab/staging cô lập, có quyền và stop conditions**, không dùng traffic sản xuất hay secrets thật. Mục tiêu là học **quan sát** và **ra quyết định**, không cố làm cạn CPU/RAM của cluster dùng chung.
+Run every exercise in **isolated, authorized labs/staging with clear stop conditions**—never production traffic or real secrets. Focus on **observation** and **decision-making**, never exhausting shared cluster CPU/RAM.
 
-### Bài 1 — systemd restart limit
+### Exercise 1 — systemd Restart Limit
 
-Tạo một unit lab riêng với service nhỏ dự định exit code 1 theo cấu hình thử nghiệm, đặt `Restart=on-failure`, `RestartSec` và `StartLimit*` có budget thấp. Theo dõi journal và trạng thái sau khi vượt ngưỡng.
+Create a dedicated lab unit running a tiny test service configured to exit 1, with low budgets for `Restart=on-failure`, `RestartSec`, and `StartLimit*`. Watch journald and unit status past the limit.
 
-Trả lời:
+Answer:
 
-1. Bao nhiêu attempts được cho phép theo version systemd đang dùng?
-2. Dòng log **đầu tiên** cho biết lỗi gì?
-3. Sau khi hit limit, service tự chạy lại mãi hay nằm trạng thái failed?
-4. `systemctl reset-failed` làm thay đổi điều gì, và vì sao không được xem là fix?
+1. How many attempts does your systemd version allow?
+2. What does the **first** log line show?
+3. After hitting the limit, does it keep retrying or remain failed?
+4. What does `systemctl reset-failed` change, and why isn't it a fix?
 
-Không dùng service Tomcat production cho phép thử này.
+Never use a production Tomcat service for this test.
 
-### Bài 2 — Docker HEALTHCHECK so với process exit
+### Exercise 2 — Docker `HEALTHCHECK` vs. Process Exit
 
-Trên image lab, tạo một HTTP health endpoint có thể tạm trả 503 trong khi JVM process vẫn sống. Quan sát Docker `.State.Health.Status` và `.RestartCount` khi chỉ bật HEALTHCHECK + `--restart=on-failure:3`.
+On a lab image, add an HTTP health endpoint temporarily returning 503 while the JVM stays alive. Watch Docker `.State.Health.Status` and `.RestartCount` using `HEALTHCHECK` + `--restart=on-failure:3`.
 
-**Kết luận mong đợi:** Docker Engine có thể đánh dấu unhealthy mà **không** restart chỉ vì health status, nếu process chưa exit. Sau đó thử một lỗi khiến main process exit code 1 và so events.
+**Expected conclusion:** Docker Engine marks the container unhealthy **without** restarting while the process stays running. Then trigger an exit-1 crash and compare events.
 
-### Bài 3 — Kubernetes readiness vs liveness
+### Exercise 3 — Kubernetes Readiness vs. Liveness
 
-Với Spring Boot Actuator lab, mô phỏng readiness false mà liveness true, không cần tắt DB thật. Theo dõi:
+With a Spring Boot Actuator lab app, flip readiness false while keeping liveness true without touching a real DB. Observe:
 
 ~~~bash
 kubectl get pods -n <namespace> -w
@@ -1430,29 +1430,29 @@ kubectl describe pod -n <namespace> <pod-name>
 kubectl get endpointslices -n <namespace>
 ~~~
 
-Lệnh trên là gợi ý quan sát; danh sách EndpointSlices cần lọc theo Service/labels trong cluster thực và có thể cần RBAC quyền đọc. Kiểm tra readiness mất nhưng restartCount không tăng. Đừng làm readiness fail ở toàn bộ replicas production để thử.
+Filter EndpointSlices by Service/labels in real clusters as RBAC permits. Confirm readiness drops while `restartCount` stays flat. Never fail readiness across all production replicas to test.
 
-### Bài 4 — StartupProbe và warm-up
+### Exercise 4 — `startupProbe` and Warm-Up
 
-Trong lab, tạo application startup delay bounded hoặc bootstrap data nhỏ; đặt startup budget thấp hơn thời gian thực, quan sát failure. Sau đó đặt startup budget tương xứng và test ứng dụng đạt Ready. Không dùng sleep unbounded, không tạo startup job ghi DB không idempotent.
+In a lab, add a bounded startup delay or small bootstrap step; set the startup budget below actual duration to observe timeout restarts. Then set an adequate budget and confirm Ready status. Never use unbounded sleeps or non-idempotent DB startup jobs.
 
-### Bài 5 — Graceful shutdown
+### Exercise 5 — Graceful Shutdown
 
-Tạo endpoint trả response sau một delay nhỏ, có deadline; gửi request, sau đó thử rolling termination với `terminationGracePeriodSeconds` và Spring Boot graceful shutdown phù hợp. Quan sát status của request, readiness transition, proxy connect resets, shutdown duration và còn background jobs hay không.
+Add an endpoint responding after a bounded delay; send a request, then trigger rolling termination with matching `terminationGracePeriodSeconds` and Spring Boot graceful shutdown. Observe request status, readiness transitions, proxy resets, shutdown duration, and remaining background jobs.
 
-Không dùng endpoint gây transaction write không thể rollback. Đặt giới hạn concurrency, tránh test phá SLO của hệ thống chung.
+Never use non-idempotent DB writes in test endpoints. Cap concurrency to avoid impacting shared environments.
 
-### Bài 6 — Logs của instance trước
+### Exercise 6 — Logs from Previous Instances
 
-Trong một Pod lab, tạo một lỗi startup có thể tái hiện như thiếu **file giả, không phải secret thật**. Sau khi container restart, thử `kubectl logs --previous`, `describe` và centralized logs. Sau đó recreate Pod (theo quy trình lab), quan sát vì sao logs bằng Pod name cũ không còn tiện tra cứu.
+In a lab Pod, trigger a reproducible startup failure such as a missing **dummy file (never a real secret)**. After container restart, compare `kubectl logs --previous`, `describe`, and central logs. Then recreate the Pod (per lab workflow) and observe why old Pod names lose direct log access.
 
-### Bài 7 — Canary rollback
+### Exercise 7 — Canary Rollback
 
-Tạo deployment staging có hai revisions: bản A Ready và bản B chứa invalid config chỉ trên canary. Quan sát rollout status/progress condition, số Ready replicas và Pod restart reasons. Xác minh **Kubernetes không tự rollback chỉ vì Pod CrashLoopBackOff**, rồi thực hiện rollback bằng quy trình CI/CD được phép.
+Deploy a staging Deployment with two revisions: healthy A and broken-config B on canary only. Inspect rollout status/progress conditions, Ready replicas, and Pod restart reasons. Confirm **Kubernetes does not auto-rollback on `CrashLoopBackOff`**, then roll back via authorized CI/CD procedures.
 
-### Bài 8 — Phân biệt OOM symptom
+### Exercise 8 — Distinguishing OOM Symptoms
 
-Không chạy stress/OOM test trên cluster dùng chung. Dùng **log/metrics giả lập** hoặc workload giới hạn trên một máy lab:
+Never run destructive OOM stress tests on shared clusters. Using **simulated logs/metrics** or a tightly bounded lab machine, compare:
 
 ~~~text
 Scenario 1: Java heap OOME, JVM error message present
@@ -1460,62 +1460,62 @@ Scenario 2: Container OOMKilled, no Java heap OOME
 Scenario 3: Native thread creation failure
 ~~~
 
-Với từng case, đề xuất nguồn bằng chứng, cơ chế restart và điều không nên chỉnh ngay.
+For each, list evidence sources, restart mechanics, and what **not** to change immediately.
 
-### Bài 9 — Session continuity
+### Exercise 9 — Session Continuity
 
-Trong staging, tạo session giả trên Tomcat instance A, thay/restart instance rồi thử truy cập qua B. Phân biệt local session + stickiness và shared session repository. Kiểm tra request in-flight trên graceful shutdown và session loss acceptance.
+In staging, create a dummy session on Tomcat A, replace/restart A, then route through B. Contrast local sticky sessions against shared session stores. Check in-flight requests across graceful shutdown and acceptable session-loss boundaries.
 
-### Bài 10 — Failure fingerprint và alert
+### Exercise 10 — Failure Fingerprints and Alerts
 
-Tạo bộ events giả với nhiều lần `TLS_KEYSTORE_MISSING`, một lần `OOMKilled` và một planned rolling restart. Nhóm theo cause code, version và time window; chọn ngưỡng warning/critical. Đảm bảo không page vì planned restart vô hại nhưng vẫn page nếu planned deployment gây error rate cao.
+Simulate events containing repeated `TLS_KEYSTORE_MISSING`, one `OOMKilled`, and one planned rolling restart. Group by cause code, version, and time window; pick warning/critical thresholds ensuring harmless planned restarts don't page while error-spiking deploys do.
 
-### Bài 11 — Systemd vs Docker vs Kubernetes
+### Exercise 11 — Systemd vs. Docker vs. Kubernetes
 
-Với cùng exit code 1:
+Given the same exit code 1:
 
-| Môi trường | Cơ chế thử lại | Làm sao thấy budget/exceeded? |
+| Environment | Retry mechanism | How to see budget / limit exceeded? |
 |---|---|---|
 | systemd | `Restart=on-failure`, `RestartSec`, `StartLimit*` | `systemctl status` + journal |
 | Docker Engine | `--restart=on-failure:N` | `docker inspect` + logs/events |
 | Kubernetes Deployment | Pod `Always` + kubelet backoff | Pod status/describe/events/logs, rollout conditions |
 
-Giải thích vì sao không có một file cấu hình restart dùng nguyên vẹn cho cả ba, và cách dùng **một service SLO + alert policy** thống nhất ở tầng observability.
+Explain why no single restart config transfers verbatim across all three, and how to unify observability under **one service SLO + alert policy**.
 
-## 33. Runbook production: Tomcat restart liên tục
+## 33. Production Runbook: Continuously Restarting Tomcat
 
-Runbook này dùng để **giảm tác động người dùng trong khi bảo toàn nguyên nhân**. Các hành động có tính thay đổi như rollback, scale, delete Pod, đổi Secret hoặc chỉnh systemd unit phải theo quyền và quy trình ứng cứu của tổ chức.
+This runbook **reduces user impact while preserving root-cause evidence**. Mutating actions—rollbacks, scaling, deleting Pods, editing Secrets, or changing systemd units—require organizational authorization and incident procedures.
 
-### 33.1. Bước 1 — xác định phạm vi sự cố
+### 33.1. Step 1 — Scope the Incident
 
-Ghi:
+Record:
 
 - Service/app name, URL/route, production environment.
-- Kiểu triển khai: external Tomcat/systemd, Docker/Compose hay Kubernetes.
-- Số replicas Ready/desired, port/Context path, ingress và dependencies.
-- Thời gian bắt đầu, lần deployment/config/secret rotation gần nhất.
-- RPS, error rate, p95/p99, timeout và customer impact.
-- Một instance bị ảnh hưởng hay mọi nodes cùng lúc.
+- Deployment style: external Tomcat/systemd, Docker/Compose, or Kubernetes.
+- Ready/desired replicas, port/Context path, ingress, and dependencies.
+- Start timestamp, recent deployments, config edits, or secret rotations.
+- RPS, error rate, p95/p99, timeouts, and customer impact.
+- Whether one instance or all nodes are affected.
 
-**Không bắt đầu bằng “restart hết cluster”.** Nếu một WAR lỗi trên Tomcat shared JVM, phạm vi lỗi có thể hẹp hơn toàn container; nếu DB mất cho mọi apps, restart cluster có thể tạo thêm quá tải.
+**Never start with "restart the whole cluster".** A single broken WAR on shared Tomcat may have narrower blast radius; if a DB is down for all apps, restarting the cluster worsens load.
 
-### 33.2. Bước 2 — phân biệt process crash, probe failure và readiness
+### 33.2. Step 2 — Separate Process Crash, Probe Failure, and Readiness
 
-| Quan sát | Bước phân loại |
+| Observation | Triage step |
 |---|---|
-| JVM process exit | Đọc first error, exit code, fatal signal, OOM logs |
-| Container restarted | Xác định kubelet/Engine reason và last terminated state |
-| Pod CrashLoopBackOff | Thu previous logs, events, image digest, config |
-| Pod Running nhưng NotReady | Readiness policy, dependency readiness, ingress endpoints |
-| Liveness fail | Probe timeout/path, JVM CPU/throttling, deadlock/GC |
-| Tomcat port open nhưng WAR route fail | Webapp Context/deploy/JNDI/classloader logs |
-| Rollout stalled | New revision health, scheduling, resource constraints |
+| JVM process exited | Inspect first error, exit code, fatal signal, OOM logs |
+| Container restarted | Inspect kubelet/Engine reason and last terminated state |
+| Pod `CrashLoopBackOff` | Collect previous logs, events, image digest, configs |
+| Pod `Running` yet `NotReady` | Check readiness policy, dependency health, ingress endpoints |
+| Liveness failed | Check probe timeout/path, JVM CPU/throttling, deadlock/GC |
+| Tomcat port open yet WAR fails | Check webapp Context/deploy/JNDI/classloader logs |
+| Rollout stalled | Check new revision health, scheduling, resource quotas |
 
-Để phân biệt liveness do GC/CPU với app deadlock, có thể cần JFR/thread dumps trong một cửa sổ được phép, nhưng không ép Full GC hoặc heap dump hàng loạt khi service đang cạn memory.
+To tell GC/CPU-induced liveness failures from app deadlocks, capture JFR/thread dumps within an approved window—never trigger full GCs or heap dumps en masse while memory is tight.
 
-### 33.3. Bước 3 — giữ bằng chứng gốc
+### 33.3. Step 3 — Preserve Root Evidence
 
-Thu tối thiểu:
+Collect at minimum:
 
 ~~~text
 First failure timestamp, error fingerprint, release version
@@ -1527,35 +1527,35 @@ Proxy error rate and request latency
 Any simultaneous dependency outage/deploy/secret change
 ~~~
 
-Lưu trong incident storage bảo mật. Nếu service mất người dùng nghiêm trọng, không trì hoãn rollback an toàn chỉ để thu mọi diagnostic artifact; **giữ bằng chứng thiết yếu trước nếu có thể**, còn full heap dump có thể thực hiện sau trên bản staging được cô lập.
+Store in protected incident storage. During severe customer outages, never delay safe rollbacks just to gather every diagnostic file; **capture essential metadata first if feasible**, saving heavy heap dumps for isolated staging reproductions.
 
-### 33.4. Bước 4 — giảm tác hại ngay
+### 33.4. Step 4 — Mitigate Harm Immediately
 
-Tùy root-cause hypothesis và khả năng còn healthy replicas:
+Depending on the evidenced hypothesis and surviving healthy replicas:
 
-- **Một node lỗi:** drain/loại khỏi routing, giữ nodes tốt, điều tra instance.
-- **New release lỗi:** freeze rollout và rollback có xét schema/state compatibility.
-- **DB/downstream outage:** không làm mọi JVM restart; giảm load/retry storm và dùng readiness/degraded mode phù hợp.
-- **OOM tăng dần:** giảm traffic nặng, giới hạn concurrency, scale có điều kiện và giữ memory evidence.
-- **Cấu hình TLS/Secret sai:** sửa đúng nguồn/permissions, không tăng restart frequency.
-- **Probe timeout sai:** điều chỉnh sau khi đo startup/GC/throttling, không tắt health checks vô thời hạn.
+- **Single failing node:** drain/remove from routing, keep healthy nodes up, investigate the isolated node.
+- **Bad new release:** freeze rollout and roll back respecting schema/state compatibility.
+- **DB/downstream outage:** never restart every JVM; shed load/retries and rely on readiness/degraded modes.
+- **Climbing OOM:** throttle heavy endpoints, cap concurrency, scale carefully, and preserve memory metrics.
+- **Bad TLS/Secret config:** fix source/permissions directly without raising restart frequency.
+- **Bad probe timeouts:** tune from measured startup/GC/throttling data without disabling checks indefinitely.
 
-Nếu hệ thống đã hết restart budget và systemd giữ service failed, **đó là giới hạn an toàn**. Sau khi xác nhận sửa lỗi, mới khởi động lại có kiểm soát.
+If a systemd unit exhausted its restart budget and entered failed state, **that safety cap worked**. Start it cleanly only after fixing the root cause.
 
-### 33.5. Bước 5 — phục hồi có canary
+### 33.5. Step 5 — Canary Recovery
 
-1. Deploy fix/version rollback trên một instance có routing kiểm soát.
-2. Xác minh startup xong, process ổn định, liveness và readiness đạt.
-3. Kiểm tra HTTP routes chính, TLS, session behavior và database access.
-4. Theo dõi 5xx, p99, CPU/GC, memory và restart count qua một cửa sổ phù hợp.
-5. Chỉ mở rộng rollout khi canary ổn và không tạo dependency overload.
-6. Nếu lặp lại cùng fingerprint, dừng rollout và escalations.
+1. Deploy the fix or rollback onto one controlled-routing instance.
+2. Confirm startup completes, the process stabilizes, and liveness/readiness pass.
+3. Smoke-test primary HTTP routes, TLS, sessions, and database access.
+4. Watch 5xx, p99, CPU/GC, memory, and restart counts across an observation window.
+5. Expand rollout gradually while ensuring no dependency overload.
+6. If the same fingerprint recurs, halt rollout and escalate.
 
-Đừng tuyên bố solved chỉ vì `kubectl get pods` thấy `Running` trong một lần chụp. Cần chứng minh **service recovered** dưới traffic thật hoặc bài kiểm tra representative.
+Never declare resolved merely because `kubectl get pods` momentarily printed `Running`. Confirm **service recovery** under real traffic or representative checks.
 
-### 33.6. Bước 6 — ghi postmortem
+### 33.6. Step 6 — Write the Postmortem
 
-Ví dụ:
+Example:
 
 ~~~text
 Incident: orders startup loop
@@ -1569,137 +1569,137 @@ Detection improvements: deployment progress alert, previous logs retention
 Regression test: start canary with invalid secret path and assert rollout fails
 ~~~
 
-Tách **trigger**, **root cause**, **amplifiers**, **impact**, **mitigation** và **preventive actions**. Không viết “Kubernetes bị lỗi vì restart mãi” khi log chỉ ra startup config sai; restart policy đang làm đúng nhiệm vụ nhưng thiếu guardrail/release gate.
+Separate **trigger**, **root cause**, **amplifiers**, **impact**, **mitigation**, and **preventive actions**. Never write "Kubernetes broke by restarting forever" when logs show bad startup config; the restart policy worked as intended while CI/release gates lacked validation.
 
-## 34. Những ngộ nhận nguy hiểm
+## 34. Dangerous Misconceptions
 
-**“Restart=always nghĩa là high availability.”** Không. Nếu 100% starts fail, service vẫn down; cần readiness, replicas, rollback và root-cause fix.
+**"Restart=always means high availability."** No. If 100% of startups fail, the service stays down; HA needs readiness, replicas, rollbacks, and root fixes.
 
-**“Một container đang Running tức là Tomcat sẵn sàng.”** Không. JVM có thể còn startup, Context lỗi hoặc business route trả 500.
+**"A Running container means Tomcat is ready."** No. The JVM may still be booting, a Context may have failed, or routes may return 500.
 
-**“Liveness=false vì database down nên phải restart JVM.”** Thường sai nếu JVM còn có thể tự hồi phục khi database trở lại; readiness và liveness có vai trò khác nhau.
+**"Liveness=false when the DB drops so we should restart the JVM."** Usually wrong if the JVM recovers cleanly once the DB returns; readiness and liveness serve different roles.
 
-**“Readiness=false làm Kubernetes restart container.”** Sai. Readiness điều khiển việc nhận traffic, không trực tiếp restart.
+**"Readiness=false makes Kubernetes restart the container."** Wrong. Readiness controls traffic routing, not container restarts.
 
-**“CrashLoopBackOff nghĩa là Kubernetes đã bỏ cuộc hoàn toàn.”** Không. Kubelet thường đang chờ backoff trước lần thử tiếp theo.
+**"CrashLoopBackOff means Kubernetes gave up permanently."** No. Kubelet is waiting through backoff before retrying.
 
-**“CrashLoopBackOff là Pod phase.”** Sai. Đó thường là một reason ở trạng thái waiting của container và hiển thị trong cột STATUS.
+**"CrashLoopBackOff is a Pod phase."** Wrong. It is a container waiting-state reason shown under `STATUS`.
 
-**“Kubernetes Deployment tự rollback khi rollout hết deadline.”** Không mặc định; Deployment báo điều kiện không progress, cần CI/CD/operator quyết định.
+**"Kubernetes Deployments automatically roll back when the deadline expires."** Not by default; Deployments flag non-progressing conditions requiring CI/CD or operator action.
 
-**“Một Pod mới có restartCount=0 chứng minh không có crash trước đó.”** Sai. Pod recreation có thể làm identity/counter mới, cần lịch sử ngoài Pod.
+**"A new Pod with restartCount=0 proves zero prior crashes."** Wrong. Pod recreation resets identities and counters; keep off-Pod history.
 
-**“Docker HEALTHCHECK unhealthy tự kích hoạt --restart=on-failure.”** Không trong Docker Engine bình thường; restart policy phản ứng process termination.
+**"Docker HEALTHCHECK unhealthy triggers --restart=on-failure."** Not in standard Docker Engine; restart policies react to process termination.
 
-**“Compose depends_on service_healthy bảo đảm DB luôn khỏe.”** Không. Nó chỉ hỗ trợ startup dependencies theo version/behavior, không phải runtime SLA.
+**"Compose depends_on service_healthy guarantees the DB stays healthy."** No. It only coordinates startup order per version/behavior, not runtime SLAs.
 
-**“systemctl reset-failed sửa lỗi app.”** Không. Nó xóa một số trạng thái/counters, không thay code/config.
+**"systemctl reset-failed fixes app errors."** No. It resets systemd failure states/counters without touching code or configs.
 
-**“StartLimitIntervalSec=0 sẽ làm service bền hơn.”** Có thể vô hiệu rate limiting và tạo startup storm.
+**"StartLimitIntervalSec=0 makes services more resilient."** It disables rate limiting and invites startup storms.
 
-**“Có SIGTERM thì mọi HTTP request chắc chắn hoàn tất.”** Không. Cần graceful shutdown, drain traffic và grace budget phù hợp.
+**"SIGTERM guarantees every HTTP request completes."** No. It requires graceful shutdown, traffic draining, and sufficient grace budgets.
 
-**“preStop sleep 30 giây nghĩa là JVM có thêm 30 giây.”** Không. preStop có thể tiêu hết budget terminationGracePeriodSeconds.
+**"preStop sleep 30 seconds gives the JVM 30 extra seconds."** No. `preStop` consumes the shared `terminationGracePeriodSeconds` budget.
 
-**“SIGKILL giống SIGTERM chỉ nhanh hơn.”** Không. SIGKILL không cho Java shutdown hooks chạy.
+**"SIGKILL is just a faster SIGTERM."** No. SIGKILL prevents Java shutdown hooks from running.
 
-**“Exit 137 chắc chắn là Java heap OOME.”** Sai. Nó thường liên quan SIGKILL, có thể do container OOMKilled hoặc hành động khác; cần kiểm chứng.
+**"Exit 137 definitely means Java heap OOME."** Wrong. It normally reflects `SIGKILL`, either container `OOMKilled` or another kill; verify evidence.
 
-**“Chỉ cần nâng Xmx để khỏi OOMKilled.”** Không. Container memory còn gồm metaspace/direct buffers/thread stacks và native.
+**"Just raise -Xmx to stop OOMKilled."** No. Container memory also holds Metaspace, direct buffers, thread stacks, and native allocations.
 
-**“Cứ JVM chết thì heap dump sẽ được tạo.”** Không bảo đảm với OS OOMKill/SIGKILL, disk full hoặc lỗi native không qua cơ chế đó.
+**"Whenever a JVM dies, a heap dump is generated."** Not guaranteed on OS OOMKill/SIGKILL, full disks, or non-Java fatal crashes.
 
-**“Cần restart khi Tomcat phục vụ một WAR lỗi.”** Không luôn. Multi-WAR Tomcat có thể còn khỏe ở các Context khác; restart toàn JVM tăng blast radius.
+**"Restart Tomcat whenever one WAR fails."** Not always. Multi-WAR Tomcat may serve sibling Contexts fine; restarting the whole JVM widens blast radius.
 
-**“Chạy catalina.sh start trong systemd Type=simple là đủ.”** Không nên nếu script daemonize và systemd theo dõi sai PID; ưu tiên foreground + signal behavior được test.
+**"Running catalina.sh start under systemd Type=simple is fine."** Avoid it when the script daemonizes and systemd tracks the wrong PID; prefer foreground execution with tested signal handling.
 
-**“Container có java -jar chạy background vẫn nhận SIGTERM đúng.”** Không chắc; dùng exec-form ENTRYPOINT hoặc wrapper `exec`.
+**"A container running java -jar in the background still gets SIGTERM cleanly."** Unreliable; use exec-form `ENTRYPOINT` or an `exec` wrapper.
 
-**“Restart sẽ rollback database transaction và HTTP side effects đúng một lần.”** Không. Cần transaction/idempotency/reconciliation.
+**"Restarting rolls back DB transactions and HTTP side effects exactly once."** No. Enforce transactions, idempotency, and reconciliation.
 
-**“Giảm alert bằng cách bỏ qua tất cả restarts.”** Sai. Cần nhóm fingerprint và theo dõi recurrence/escalation, không tắt bằng chứng.
+**"Silence alert fatigue by ignoring all restarts."** Wrong. Fingerprint errors and monitor recurrence/escalation instead of hiding failures.
 
-**“Tăng số replicas chữa được image sai.”** Sai. Nó nhân crash loops nếu mọi replicas dùng cùng bad artifact/config.
+**"Scaling replicas fixes a broken image."** Wrong. It multiplies crash loops when every replica runs the same broken artifact/config.
 
-**“Một health endpoint kiểm mọi dependency là tốt nhất.”** Không. Liveness dependency-heavy có thể làm outage lan rộng; readiness và business health cần contract khác.
+**"A single health endpoint checking every dependency is best."** No. Dependency-heavy liveness spreads outages; readiness and business checks follow distinct contracts.
 
-**“Restart policy của Docker, systemd và Kubernetes là tương đương.”** Không. Ngưỡng, backoff, state, health và rollout semantics khác nhau.
+**"Restart policies in Docker, systemd, and Kubernetes are equivalent."** No. Thresholds, backoff, state, health, and rollout semantics all differ.
 
-## 35. Checklist thiết kế và triển khai
+## 35. Design and Implementation Checklist
 
-### 35.1. Lifecycle ownership
+### 35.1. Lifecycle Ownership
 
-- [ ] Có một lớp chịu trách nhiệm chính về application process/container restart.
-- [ ] Biết process/Pod/container sẽ restart khi exit, liveness failure hay theo scheduler nào.
-- [ ] Không có script/watchdog bổ sung cùng kill/restart không kiểm soát.
-- [ ] Không dùng `catalina.sh start` kiểu detached trong một supervisor cần foreground JVM.
-- [ ] Docker/container entrypoint chạy JVM foreground với signal forwarding đúng.
-- [ ] Kế hoạch PID 1, SIGTERM/SIGKILL và grace timeout được thử ở staging.
-- [ ] Planned stop/rolling deploy được phân biệt unexpected process crash.
+- [ ] One clear layer owns application process/container restarts.
+- [ ] Know when processes/Pods/containers restart (on exit, liveness fail, or scheduler action).
+- [ ] No conflicting external scripts/watchdogs killing or restarting processes blindly.
+- [ ] No detached `catalina.sh start` inside supervisors expecting foreground JVMs.
+- [ ] Docker/container entrypoints run the JVM foreground with proper signal forwarding.
+- [ ] Tested PID 1, SIGTERM/SIGKILL, and grace timeouts in staging.
+- [ ] Planned stops/rolling deploys separated from unexpected crashes.
 
-### 35.2. Restart budgets và probes
+### 35.2. Restart Budgets and Probes
 
-- [ ] Dùng retry/backoff/rate limit phù hợp runtime và service SLO.
-- [ ] systemd `StartLimit*` được cấu hình và không bị vô hiệu tùy tiện.
-- [ ] Docker `on-failure:N`/`always` được chọn có lý do; Docker HEALTHCHECK không bị nhầm là auto-restart.
-- [ ] Deployment dùng Pod `restartPolicy=Always` theo controller semantics, không dùng Job `backoffLimit`.
-- [ ] Kubernetes startupProbe đủ ngân sách cho cold start/WAR scanning/migrations.
-- [ ] Liveness kiểm tra khả năng JVM tự tiếp tục, không restart toàn cluster vì DB tạm lỗi.
-- [ ] Readiness phản ánh có thể nhận traffic, không làm truy vấn nặng.
-- [ ] Probe path/port/Context path/management port được kiểm tra trực tiếp.
-- [ ] Có guardrails khi tất cả replicas cùng không Ready.
-- [ ] Alerts phát hiện repeated restarts dù Pods chỉ Ready thoáng qua.
+- [ ] Retry/backoff/rate limits fit runtime mechanics and service SLOs.
+- [ ] systemd `StartLimit*` configured and never disabled arbitrarily.
+- [ ] Docker `on-failure:N`/`always` justified; Docker `HEALTHCHECK` not mistaken for auto-restart.
+- [ ] Deployments use Pod `restartPolicy=Always` per controller rules, not Job `backoffLimit`.
+- [ ] Kubernetes `startupProbe` covers cold starts, WAR scanning, and startup tasks.
+- [ ] Liveness verifies JVM self-progression without restarting the cluster over transient DB glitches.
+- [ ] Readiness reflects traffic-serving eligibility without heavy queries.
+- [ ] Probe paths, ports, Context paths, and management ports tested directly.
+- [ ] Guardrails exist if all replicas turn unready simultaneously.
+- [ ] Alerts detect repeated restarts even when Pods briefly turn Ready.
 
-### 35.3. Tomcat và JVM
+### 35.3. Tomcat and JVM
 
-- [ ] Biết một JVM có một hay nhiều WARs/Contexts và phạm vi ảnh hưởng của restart.
-- [ ] Có cảnh báo Context failed dù Tomcat process vẫn chạy.
-- [ ] Đo CPU/GC, JVM heap/RSS/native memory và container limits.
-- [ ] Có cách phân biệt Java OOME và container OOMKilled bằng logs/events.
-- [ ] Không đặt `-Xmx` sát memory limit mà bỏ qua native headroom.
-- [ ] Owned executors, DataSource, background jobs, ThreadLocals được cleanup đúng lifecycle.
-- [ ] HTTP in-flight requests và client retries có timeout/idempotency rules rõ.
-- [ ] Session local/persistent/shared store và failover expectations được tài liệu hóa.
-- [ ] Không lưu secrets/session IDs trong metrics labels/logs.
+- [ ] Know whether each JVM runs one or multiple WARs/Contexts and corresponding restart blast radius.
+- [ ] Alerts detect failed Contexts even while the Tomcat process stays up.
+- [ ] Measured CPU/GC, JVM heap/RSS/native memory, and container limits.
+- [ ] Processes distinguish Java OOME from container `OOMKilled` via logs/events.
+- [ ] Never size `-Xmx` flush against the memory limit without native headroom.
+- [ ] Owned executors, DataSources, background jobs, and `ThreadLocal`s clean up on lifecycle stop.
+- [ ] Active HTTP requests and client retries follow clear timeout/idempotency rules.
+- [ ] Local/persistent/shared session strategies and failover limits documented.
+- [ ] Zero secrets or session IDs stored in metric labels or logs.
 
-### 35.4. Logs, alert và release
+### 35.4. Logs, Alerts, and Releases
 
-- [ ] Thu logs và JVM/OS events ngoài vòng đời container/Pod.
-- [ ] Có thể tìm **first error** và `--previous` logs khi còn, không chỉ log mới nhất.
-- [ ] Có Pod UID/container ID, release version và image digest trong incident context.
-- [ ] GC logs/JFR/heap dumps có storage budget, security, encryption/retention phù hợp.
-- [ ] Alert phân biệt planned rollout với crash/OOM/probe kill, nhưng vẫn theo dõi user impact.
-- [ ] Lỗi lặp được nhóm fingerprint với first seen/last seen/count và escalation.
-- [ ] Có threshold Ready replicas, p95/p99/5xx, uptime/restarts, rollout progress.
-- [ ] Canary/rollback được diễn tập khi image/config không start được.
-- [ ] Có phân định ai được reset-failed/delete Pod/rollout undo/scale deployment.
-- [ ] Không có auto-restart vô hạn làm mất khả năng truy xuất nguyên nhân gốc.
+- [ ] Logs and JVM/OS events shipped outside container/Pod lifecycles.
+- [ ] Able to locate the **first error** and `--previous` logs (while retained), not just latest logs.
+- [ ] Pod UID/container ID, release version, and image digest captured in incident context.
+- [ ] GC logs/JFR/heap dumps enforce storage budgets, security, encryption, and retention.
+- [ ] Alerts separate planned rollouts from crashes/OOM/probe kills while keeping user-impact alerts active.
+- [ ] Repeated faults fingerprinted with first seen/last seen/count and escalation rules.
+- [ ] Thresholds track Ready replicas, p95/p99/5xx, uptime/restarts, and rollout progress.
+- [ ] Canary/rollback rehearsed for images/configs that fail startup.
+- [ ] Clear authorization on who may run `reset-failed`, delete Pods, `rollout undo`, or scale.
+- [ ] No infinite auto-restarts hiding root-cause investigation.
 
-## 36. Tóm tắt: phục hồi không đồng nghĩa với hết lỗi
+## 36. Summary: Recovery Does Not Mean the Fault Is Gone
 
-**Tự khởi động lại có kiểm soát** là một lớp phòng vệ vận hành: nếu Java/Tomcat process bất ngờ thoát, supervisor có thể thử lại sau một khoảng nghỉ; nhưng phải có **restart budget/backoff, readiness gating, bằng chứng của lần lỗi đầu, cảnh báo khi lặp và đường rollback**. Nếu lỗi không thể sửa bằng restart — bad config, thiếu secret, image không tương thích, DB outage hoặc memory leak — retry không giới hạn chỉ lặp lại thất bại.
+**Controlled restarts** act as an operational safety net: when a Java/Tomcat process dies unexpectedly, the supervisor retries after a cooldown, backed by **restart budgets/backoff, readiness gating, preserved first-failure evidence, recurrence alerts, and rollback paths**. For faults unfixable by restarts—bad configs, missing secrets, incompatible images, DB outages, or memory leaks—unbounded retries only repeat failure.
 
-Với **systemd**, quản lý foreground JVM và `Restart=on-failure` kèm `StartLimit*`; với **Docker**, phân biệt restart policy dựa trên exit và HEALTHCHECK đánh dấu unhealthy; với **Kubernetes**, phân biệt kubelet container restart/CrashLoopBackOff, startup/liveness/readiness, Deployment rollout và Pod replacement. Các cơ chế này **không hoán đổi được**.
+With **systemd**, supervise a foreground JVM using `Restart=on-failure` and `StartLimit*`; with **Docker**, separate exit-driven restart policies from `HEALTHCHECK` labels; with **Kubernetes**, separate kubelet container restarts/`CrashLoopBackOff`, startup/liveness/readiness probes, Deployment rollouts, and Pod replacement. None of these mechanisms are **1:1 interchangeable**.
 
-Với Tomcat, cần đặc biệt chú ý **graceful HTTP drain, ServletContext/resource cleanup, session state và multi-WAR blast radius**. Một Context lỗi trong standalone Tomcat không nhất thiết khiến JVM exit, còn OOMKilled có thể diễn ra ngoài khả năng ghi heap dump của JVM. Chỉ đánh dấu sự cố hồi phục khi **SLO của người dùng, readiness, error rate và tài nguyên ổn định**, không chỉ khi thấy process “Running”.
+For Tomcat specifically, pay close attention to **graceful HTTP draining, `ServletContext`/resource cleanup, session state, and multi-WAR blast radius**. A failed Context in standalone Tomcat may leave the JVM running, while `OOMKilled` can strike before the JVM ever writes a heap dump. Declare an incident resolved only when **user SLOs, readiness, error rates, and resource headroom stabilize**—not merely when the process looks "Running".
 
-## Tài liệu tham khảo
+## References
 
 - [systemd.service manual](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html): `Restart`, `RestartSec`, service failure/watchdog/stop behavior.
-- [systemd.unit manual](https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html): `StartLimitIntervalSec`, `StartLimitBurst` và unit lifecycle.
-- [systemd.exec manual](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html): process execution, environment và security context.
-- [Docker — Start containers automatically](https://docs.docker.com/engine/containers/start-containers-automatically/): `no`, `on-failure`, `always` và `unless-stopped`.
-- [Dockerfile HEALTHCHECK reference](https://docs.docker.com/reference/dockerfile/#healthcheck): health command, status và timing options.
-- [Docker Compose — Services reference](https://docs.docker.com/reference/compose-file/services/): restart policy, healthcheck, lifecycle và stop grace.
-- [Kubernetes — Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/): container restarts, Pod phases, CrashLoopBackOff và termination.
-- [Kubernetes — Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/): probe behavior và cấu hình.
-- [Kubernetes — Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/): RollingUpdate, rollout progress và revision history.
-- [Kubernetes — Pod Disruptions](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/): voluntary/involuntary disruptions và PodDisruptionBudget.
-- [Kubernetes — Logging Architecture](https://kubernetes.io/docs/concepts/cluster-administration/logging/): node/container log retention và logging architecture.
-- [Apache Tomcat — RUNNING.txt và Config Reference](https://tomcat.apache.org/tomcat-11.0-doc/config/): startup/shutdown, Connector, Context và lifecycle configuration.
-- [Spring Boot — Graceful Shutdown](https://docs.spring.io/spring-boot/reference/web/graceful-shutdown.html): shutdown của embedded servlet containers.
-- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): Kubernetes probes, health/readiness và exposure.
-- [Oracle Java — jcmd](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html): JVM diagnostics và Java Flight Recorder.
-- [Google SRE Book — Monitoring Distributed Systems](https://sre.google/sre-book/monitoring-distributed-systems/): latency, traffic, errors, saturation và incident detection.
+- [systemd.unit manual](https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html): `StartLimitIntervalSec`, `StartLimitBurst`, and unit lifecycle.
+- [systemd.exec manual](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html): process execution, environment, and security context.
+- [Docker — Start containers automatically](https://docs.docker.com/engine/containers/start-containers-automatically/): `no`, `on-failure`, `always`, and `unless-stopped`.
+- [Dockerfile HEALTHCHECK reference](https://docs.docker.com/reference/dockerfile/#healthcheck): health commands, status, and timing options.
+- [Docker Compose — Services reference](https://docs.docker.com/reference/compose-file/services/): restart policies, healthchecks, lifecycle, and stop grace.
+- [Kubernetes — Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/): container restarts, Pod phases, `CrashLoopBackOff`, and termination.
+- [Kubernetes — Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/): probe behavior and configuration.
+- [Kubernetes — Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/): `RollingUpdate`, rollout progress, and revision history.
+- [Kubernetes — Pod Disruptions](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/): voluntary/involuntary disruptions and `PodDisruptionBudget`.
+- [Kubernetes — Logging Architecture](https://kubernetes.io/docs/concepts/cluster-administration/logging/): node/container log retention and logging architecture.
+- [Apache Tomcat — RUNNING.txt and Config Reference](https://tomcat.apache.org/tomcat-11.0-doc/config/): startup/shutdown, Connectors, Contexts, and lifecycle config.
+- [Spring Boot — Graceful Shutdown](https://docs.spring.io/spring-boot/reference/web/graceful-shutdown.html): shutdown of embedded servlet containers.
+- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): Kubernetes probes, health/readiness, and exposure.
+- [Oracle Java — jcmd](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html): JVM diagnostics and Java Flight Recorder.
+- [Google SRE Book — Monitoring Distributed Systems](https://sre.google/sre-book/monitoring-distributed-systems/): latency, traffic, errors, saturation, and incident detection.
 
-**Lưu ý môi trường:** ví dụ systemd, Docker Engine/Compose, Kubernetes, Spring Boot, Tomcat và JDK trong bài dùng cú pháp phổ biến để đào tạo; tên keys, default, cgroup behavior, backoff timings và probe/termination semantics có thể khác theo **phiên bản**. Kiểm tra tài liệu, quyền, network policy, resource quotas và cách vận hành **trên runtime thực tế** trước khi áp dụng. Bài này chỉ là nội dung Knowledge ở bước viết; vòng Content QA/refactor chuyên môn độc lập thuộc giai đoạn sau.
+**Environment note:** systemd, Docker Engine/Compose, Kubernetes, Spring Boot, Tomcat, and JDK examples use common instructional syntax; exact keys, defaults, cgroup behavior, backoff timings, and probe/termination semantics vary by **version**. Verify documentation, permissions, network policies, resource quotas, and live behavior **on your actual runtime** before applying.

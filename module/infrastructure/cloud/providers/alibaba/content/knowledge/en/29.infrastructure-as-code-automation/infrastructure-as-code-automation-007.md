@@ -1,57 +1,57 @@
-# Tách state theo môi trường và giới hạn phạm vi thay đổi
+# Separating State by Environment and Limiting Blast Radius
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng và vận hành hạ tầng Alibaba Cloud từ tài khoản, RAM, VPC, ECS, OSS, database đến container, serverless và quan sát vận hành. Bài thuộc chương **IaC và tự động hóa**, giải quyết câu hỏi: **làm thế nào để một thay đổi hạ tầng ở dev không vô tình tác động tới staging, production hoặc các thành phần không liên quan?**
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners build and operate Alibaba Cloud infrastructure spanning accounts, RAM, VPC, ECS, OSS, and databases through containers, serverless, and observability. This lesson belongs to the **IaC and Automation** chapter and addresses a core question: **how do you prevent an infrastructure change in dev from accidentally affecting staging, production, or unrelated components?**
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Giải thích Terraform state là gì, vì sao một state quá lớn làm tăng phạm vi tác động (*blast radius*) của thay đổi.
-2. Thiết kế ranh giới state theo **môi trường** và **vòng đời thành phần** như network, compute, data.
-3. Cấu hình remote backend trên **Alibaba Cloud OSS** và khóa state bằng **Tablestore**, đồng thời bảo vệ state khỏi đọc/sửa trái phép.
-4. Tổ chức module tái sử dụng và root module riêng để thực thi dev, staging, prod; không nhầm Terraform workspace với ranh giới bảo mật.
-5. Xây dựng quy trình `init → validate → plan → review → apply` có định danh rõ môi trường, tài khoản cloud, state key và vùng địa lý.
-6. Di chuyển tài nguyên giữa các state, xử lý drift hoặc state lock theo quy trình an toàn, không tạo tài nguyên trùng hay xóa nhầm.
-7. Kiểm chứng bằng bài lab rằng thay đổi của một môi trường không xuất hiện trong kế hoạch áp dụng của môi trường khác.
+1. Explain what Terraform state is and why an overly large state increases the *blast radius* of a change.
+2. Design state boundaries by **environment** and **component lifecycle** such as network, compute, and data.
+3. Configure a remote backend on **Alibaba Cloud OSS** with **Tablestore** state locking while protecting state against unauthorized reads/writes.
+4. Structure reusable modules and separate root modules for dev, staging, and prod without mistaking Terraform workspaces for security boundaries.
+5. Implement an `init → validate → plan → review → apply` workflow that explicitly verifies environment, cloud account, state key, and region.
+6. Move resources across states and handle drift or state locks safely without creating duplicate resources or accidental deletions.
+7. Verify via a lab exercise that changes in one environment never appear in another environment's execution plan.
 
-## 2. Bài toán: một state quản lý mọi thứ
+## 2. The Problem: One State Managing Everything
 
-Giả sử nền tảng học tập chạy trên Alibaba Cloud có ba môi trường:
+Suppose a learning platform runs three environments on Alibaba Cloud:
 
-- **dev:** ECS kích thước nhỏ, mạng phục vụ phát triển và kiểm thử nhanh.
-- **staging:** gần giống production, dùng chạy migration và kiểm thử tích hợp.
-- **prod:** có ECS/ACK, ApsaraDB RDS, OSS và tài nguyên mạng quan trọng.
+- **dev:** small ECS instances and networking for rapid development and testing.
+- **staging:** mirrors production closely for running migrations and integration tests.
+- **prod:** runs ECS/ACK, ApsaraDB RDS, OSS, and critical networking.
 
-Nhóm mới triển khai IaC đôi khi dùng cùng một root Terraform, cùng backend và cùng danh tính có quyền rộng để quản lý cả ba môi trường. Một lần sửa module hoặc biến đầu vào có thể khiến Terraform tạo kế hoạch thay đổi vượt ngoài phạm vi dự kiến. Khi có người chạy nhầm `terraform apply` từ thư mục không đúng, rủi ro càng tăng.
+Teams newly adopting IaC sometimes use a single Terraform root, single backend, and a single broad-permission identity to manage all three environments. One edit to a module or input variable can produce a plan affecting components far outside the intended scope. If someone runs `terraform apply` from the wrong directory, the risk escalates further.
 
-**Terraform state** là dữ liệu Terraform dùng để ánh xạ các resource address trong cấu hình tới tài nguyên thực trên cloud, cùng thông tin thuộc tính và quan hệ phụ thuộc. State **không phải** danh sách yêu cầu khai báo; các tệp `.tf` thể hiện cấu hình mong muốn, còn state thể hiện những gì Terraform đã ghi nhận đang quản lý.
+**Terraform state** stores the mapping between resource addresses in code and live cloud resources, along with attributes and dependency metadata. State is **not** a list of declarative requests; `.tf` files express desired configuration, whereas state records what Terraform currently tracks as managed.
 
-Ví dụ đơn giản:
+Simple illustration:
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| Resource address | `module.network.alicloud_vpc.main` | Định danh logic bên trong một state |
-| Resource ID trên Alibaba Cloud | `vpc-example-id` | Định danh tài nguyên thật do provider đọc/ghi |
-| Backend | OSS bucket + object key | Nơi lưu state |
-| State lock | Khóa trong Tablestore | Ngăn hai tiến trình ghi cùng state đồng thời |
-| Root module | `environments/prod/network` | Đơn vị thực thi `plan/apply` |
-| Provider credentials | RAM role hoặc STS session của CI | Quyền thực sự để thay đổi API Alibaba Cloud |
+| Resource address | `module.network.alicloud_vpc.main` | Logical identifier inside a state |
+| Alibaba Cloud resource ID | `vpc-example-id` | Real resource ID read/written by the provider |
+| Backend | OSS bucket + object key | Where state is stored |
+| State lock | Lock record in Tablestore | Prevents two processes from writing the same state concurrently |
+| Root module | `environments/prod/network` | Execution unit for `plan`/`apply` |
+| Provider credentials | CI RAM role or STS session | Effective permissions to mutate Alibaba Cloud APIs |
 
-Một state chung cho cả VPC, RDS, ECS của dev và prod tạo ra các vấn đề:
+Sharing one state across VPC, RDS, and ECS for dev and prod causes several issues:
 
-- Quyền của người áp dụng cấu hình thường đủ sửa nhiều thành phần không liên quan.
-- File state có thể chứa thông tin nhạy cảm của toàn bộ phạm vi được quản lý.
-- Một bản `plan` dài, nhiều nguồn thay đổi, khó xác minh có lệnh xóa thay tài nguyên quan trọng hay không.
-- Tác vụ `apply` giữ lock trên cả state, làm chậm công việc độc lập của nhiều nhóm.
-- Khi cần rollback/di chuyển/import, thao tác trên state có phạm vi lớn và khó kiểm soát.
+- Apply permissions often allow modifying unrelated components.
+- The state file can expose sensitive details across the entire managed footprint.
+- Long plans mixing multiple change sources make it hard to spot destructive deletions or replacements.
+- Each `apply` locks the entire state, blocking independent teams.
+- Rollbacks, migrations, and imports become broad and risky to operate.
 
-**Ranh giới state quyết định Terraform đang quản lý những tài nguyên nào trong một lần chạy.** Nó giúp thu nhỏ phạm vi thay đổi, nhưng **không tự giới hạn quyền IAM/RAM của người chạy**. Cần đồng thời tách state, quyền, pipeline, tài khoản cloud và quy trình phê duyệt.
+**State boundaries define which resources Terraform manages during a given run.** They shrink the blast radius of a run, yet **they do not restrict the caller's IAM/RAM permissions**. You must separate state, permissions, pipelines, cloud accounts, and approval gates together.
 
-## 3. Nguyên tắc thiết kế ranh giới state
+## 3. Principles for Designing State Boundaries
 
-### 3.1. Tách trước hết theo môi trường
+### 3.1. Separate First by Environment
 
-Ví dụ phân vùng:
+Example partitioning:
 
 ~~~text
 Alibaba Cloud organization
@@ -69,56 +69,56 @@ Alibaba Cloud organization
     └── prod/data/terraform.tfstate
 ~~~
 
-Cây trên mô tả **logic phân tách**, không bắt buộc các state phải lưu chung một bucket. Với các môi trường cần cô lập cao, nên bố trí **tài khoản Alibaba Cloud khác nhau**, role thực thi khác nhau và thường là bucket/namespace lưu state cũng khác nhau. Dù chỉ có một tài khoản để làm lab, mỗi môi trường vẫn phải có **object key state riêng** và role/policy được giới hạn.
+This tree shows **logical separation**; states do not all need to reside in one bucket. For environments needing strong isolation, use **separate Alibaba Cloud accounts**, distinct execution roles, and usually separate state buckets/namespaces. Even in a single lab account, each environment must still use **its own state object key** and scoped role/policy.
 
-Không được dùng chung một `key` cho dev và prod. Hai root độc lập trỏ vào cùng một object state có thể cùng "sở hữu" một tập tài nguyên, tạo kế hoạch sai lệch hoặc ghi đè kết quả lẫn nhau.
+Never share a single `key` between dev and prod. Two independent roots pointing at one state object will fight over “ownership” of the same resources, producing skewed plans or overwriting each other's state.
 
-### 3.2. Tách thêm theo vòng đời và nhóm sở hữu
+### 3.2. Separate Further by Lifecycle and Ownership
 
-Trong một môi trường, không nên gom mọi thứ vào một state nếu chúng có vòng đời và người chịu trách nhiệm khác nhau:
+Within an environment, avoid lumping everything into one state when lifecycles and owners differ:
 
-| State | Tài nguyên điển hình | Nhóm sở hữu | Nhịp thay đổi |
+| State | Typical resources | Owning team | Change cadence |
 | --- | --- | --- | --- |
-| `network` | VPC, vSwitch, route, NAT, security group nền tảng | Platform/network | Ít thay đổi |
-| `data` | RDS, OSS bucket dữ liệu, cơ chế backup | Database/platform | Thay đổi được kiểm soát |
-| `compute` | ECS, SLB/ALB, tài nguyên chạy ứng dụng | Application/platform | Thường xuyên hơn |
-| `container` | ACK cluster và một số tài nguyên cấp cụm | Platform/SRE | Trung bình |
-| `observability` | SLS, CloudMonitor alarm, dashboard hạ tầng | SRE | Theo vận hành |
-| `shared` | Tài nguyên dùng chung thật sự | Platform/security | Riêng biệt, giới hạn quyền |
+| `network` | VPC, vSwitch, routes, NAT, foundational security groups | Platform/network | Infrequent |
+| `data` | RDS, data OSS buckets, backup mechanisms | Database/platform | Tightly controlled |
+| `compute` | ECS, SLB/ALB, application runtime resources | Application/platform | More frequent |
+| `container` | ACK clusters and cluster-level resources | Platform/SRE | Moderate |
+| `observability` | SLS, CloudMonitor alarms, infra dashboards | SRE | Operations-driven |
+| `shared` | Truly shared infrastructure | Platform/security | Isolated, restricted access |
 
-Tách theo vòng đời giúp không phải mở rộng kế hoạch `apply` của ứng dụng chỉ để sửa một security group cốt lõi hoặc database. Tuy nhiên tách quá nhỏ thành hàng trăm state gây ra nhiều phụ thuộc, nhiều đầu việc vận hành và thứ tự triển khai phức tạp. Lựa chọn ranh giới dựa vào **quyền sở hữu, vòng đời, mức rủi ro, khả năng triển khai độc lập và luồng phụ thuộc**.
+Splitting by lifecycle prevents application deployments from touching core security groups or databases. Conversely, splitting into hundreds of tiny states creates heavy cross-state dependencies, operational overhead, and brittle ordering. Choose boundaries based on **ownership, lifecycle, risk level, independent deployability, and dependency flow**.
 
-**Nguyên tắc sở hữu:** một tài nguyên thật chỉ do **một state** quản lý trực tiếp tại một thời điểm. Hai root cùng khai báo cùng một resource ID là tình trạng phải sửa trước khi apply tiếp.
+**Ownership rule:** each physical resource should be directly managed by **at most one state** at any time. Two roots declaring the same physical resource ID is an error to resolve before applying further.
 
-### 3.3. Blast radius là tập hợp nhiều lớp bảo vệ
+### 3.3. Blast Radius Is a Stack of Safeguards
 
 ~~~mermaid
 flowchart TB
-    A["Pull request thay đổi hạ tầng"] --> B["Chọn environment + stack"]
-    B --> C["Root module + state key riêng"]
-    C --> D["RAM role giới hạn môi trường"]
-    D --> E["terraform plan của đúng stack"]
-    E --> F{"Chính sách và người duyệt chấp nhận?"}
-    F -->|Có| G["apply đúng saved plan<br/>trong runner có lock"]
-    F -->|Không| H["Sửa lại / từ chối"]
-    G --> I["Kiểm tra tài nguyên và drift"]
+    A["Pull request changing infrastructure"] --> B["Select environment + stack"]
+    B --> C["Separate root module + state key"]
+    C --> D["Environment-scoped RAM role"]
+    D --> E["terraform plan for that stack only"]
+    E --> F{"Policy and approvers accept?"}
+    F -->|Yes| G["Apply exact saved plan<br/>in locked runner"]
+    F -->|No| H["Revise / reject"]
+    G --> I["Verify resources and drift"]
 ~~~
 
-Ngay cả khi code đã tách state, credential có quyền xóa mọi RDS trong tài khoản prod vẫn là rủi ro. Phạm vi thay đổi thực tế chịu ảnh hưởng đồng thời bởi:
+Even with separated states, credentials authorized to drop every RDS instance in prod remain dangerous. Effective blast radius depends simultaneously on:
 
-1. **Phạm vi state:** tài nguyên có trong graph Terraform của root.
-2. **Phạm vi API:** quyền Alibaba Cloud RAM của role thực thi.
-3. **Phạm vi triển khai:** pipeline chỉ cho phép root, môi trường, branch/commit và sự phê duyệt phù hợp.
-4. **Phạm vi mạng và tổ chức:** tài khoản, VPC, region, resource group và các guardrail khác.
-5. **Phạm vi review:** có đọc kỹ các action `create/update/delete/replace` trước `apply` hay không.
+1. **State scope:** resources present in the root's Terraform graph.
+2. **API scope:** Alibaba Cloud RAM permissions of the execution role.
+3. **Deployment scope:** pipeline rules restricting root, environment, branch/commit, and required approvals.
+4. **Network and organizational boundaries:** accounts, VPCs, regions, resource groups, and guardrails.
+5. **Review rigor:** inspecting every `create`/`update`/`delete`/`replace` action prior to `apply`.
 
-## 4. Remote state trên Alibaba Cloud: OSS + Tablestore
+## 4. Remote State on Alibaba Cloud: OSS + Tablestore
 
-### 4.1. Vì sao không dùng state local cho team?
+### 4.1. Why Avoid Local State for Teams?
 
-Mặc định, Terraform có thể lưu dữ liệu vào `terraform.tfstate` trên máy chạy. Nếu mỗi người có bản state local riêng, người này không biết người khác đã tạo tài nguyên gì. File bị mất, ghi đè hoặc vô tình commit lên git cũng gây nguy hiểm.
+By default, Terraform stores `terraform.tfstate` locally on the caller's machine. When engineers keep separate local state files, nobody sees what others provisioned, and files risk loss, overwrites, or accidental Git commits.
 
-**OSS backend** lưu state vào một object theo `bucket + prefix + key`. **Tablestore** hỗ trợ khóa state để tránh hai tiến trình cùng sửa cùng một state. Đây là mô hình được Alibaba Cloud hướng dẫn cho Terraform dùng chung. <https://www.alibabacloud.com/help/en/terraform/five-minute-introduction-to-alibaba-cloud-terraform-oss-backend>
+The **OSS backend** stores state in an object identified by `bucket + prefix + key`. **Tablestore** provides state locking so two processes cannot mutate the same state simultaneously. This is Alibaba Cloud's recommended shared Terraform pattern: <https://www.alibabacloud.com/help/en/terraform/five-minute-introduction-to-alibaba-cloud-terraform-oss-backend>.
 
 ~~~mermaid
 sequenceDiagram
@@ -127,36 +127,36 @@ sequenceDiagram
     participant OSS as OSS State
     participant API as Alibaba Cloud APIs
     participant CI2 as CI job B
-    CI1->>TS: Yêu cầu lock state dev/network
-    TS-->>CI1: Cấp lock
-    CI1->>OSS: Đọc state
-    CI2->>TS: Yêu cầu lock cùng state
-    TS-->>CI2: Từ chối / chờ
-    CI1->>API: Plan/Apply trên tài nguyên đã chọn
-    CI1->>OSS: Ghi state mới
-    CI1->>TS: Mở khóa
-    CI2->>TS: Thử lại theo timeout đã cấu hình
+    CI1->>TS: Request lock for dev/network state
+    TS-->>CI1: Lock granted
+    CI1->>OSS: Read state
+    CI2->>TS: Request lock for same state
+    TS-->>CI2: Denied / wait
+    CI1->>API: Plan/Apply on target resources
+    CI1->>OSS: Write updated state
+    CI1->>TS: Release lock
+    CI2->>TS: Retry within configured timeout
 ~~~
 
-Nếu job A thao tác `dev/network` và job B thao tác `prod/data` trên **hai key state khác nhau**, chúng có thể tiến hành độc lập theo chính sách khóa và hạn mức backend. Việc dùng cùng một Tablestore lock table không có nghĩa toàn bộ state bị khóa chung một lần; lock được xác định theo state cụ thể.
+If Job A operates on `dev/network` and Job B operates on `prod/data` using **different state keys**, they proceed independently subject to backend policies and quotas. Sharing one Tablestore lock table does not lock all states globally; locks are keyed per individual state.
 
-**Lock không bảo vệ khỏi người dùng có quyền Alibaba Cloud sửa tài nguyên trực tiếp qua Console/API.** Nó chỉ điều phối các thao tác Terraform trên state qua backend hỗ trợ.
+**Locking does not prevent users with Alibaba Cloud permissions from modifying resources directly via Console/API.** It only coordinates Terraform operations through the supported backend.
 
-### 4.2. Chuẩn bị backend trước khi chạy Terraform
+### 4.2. Preparing the Backend Before Running Terraform
 
-Trong lab, chuẩn bị:
+In a lab, prepare:
 
-- Một OSS bucket riêng để lưu state, ACL `private`, Block Public Access nếu khả dụng, bật mã hóa và versioning/giữ bản sao theo chính sách.
-- Một Tablestore instance và bảng dùng để khóa state. Với backend OSS hiện hành, bảng có primary key `LockID` kiểu `String`.
-- RAM role dành cho pipeline với quyền tối thiểu trên object state cần quản lý và thao tác khóa Tablestore.
-- Cấu hình endpoint OSS/Tablestore và region chính xác; nếu truy cập qua mạng riêng, kiểm tra route/DNS.
-- Quy tắc không xóa bucket, object state hoặc lock table bằng chính root Terraform đang phụ thuộc vào chúng.
+- A dedicated OSS bucket for state with `private` ACL, Block Public Access where available, encryption, and versioning/backups per policy.
+- A Tablestore instance and lock table. For the current OSS backend, the table requires a primary key `LockID` of type `String`.
+- A pipeline RAM role with least-privilege permissions on the managed state object and Tablestore lock operations.
+- Accurate OSS/Tablestore endpoints and region; for private network access, verify routes and DNS.
+- A rule never to delete the state bucket, state object, or lock table from the same Terraform root that depends on them.
 
-**Bootstrap** kho state cần là tác vụ có vòng đời riêng: tạo thủ công theo quy trình kiểm soát hoặc bằng một root bootstrap có state độc lập. Không nên tạo bucket/backend bằng cùng state đang cần bucket đó để khởi tạo.
+**Bootstrapping** state storage requires its own lifecycle: create it manually via controlled ops or via an isolated bootstrap root with its own state. Never create the backend bucket inside the same state that needs that bucket to initialize.
 
-### 4.3. Backend block và cấu hình theo môi trường
+### 4.3. Backend Block and Per-Environment Config
 
-Tại mỗi **root module** có tệp `backend.tf`:
+In each **root module**, create `backend.tf`:
 
 ~~~hcl
 terraform {
@@ -164,12 +164,12 @@ terraform {
 }
 ~~~
 
-Backend **không nhận trực tiếp biến `var.environment`** như provider hay resource. Thay vì cố viết `key = var.env`, dùng **partial backend configuration** và cung cấp tệp cấu hình của đúng root lúc `terraform init`.
+Backend blocks **cannot directly interpolate `var.environment`** like providers or resources. Instead of `key = var.env`, use **partial backend configuration** and supply the environment's backend file during `terraform init`.
 
-Ví dụ tại `environments/dev/network/backend.tfbackend`:
+Example `environments/dev/network/backend.tfbackend`:
 
 ~~~hcl
-# Cấu hình backend cho dev/network, KHÔNG chứa AccessKey hay mật khẩu
+# Backend config for dev/network; MUST NOT contain AccessKeys or passwords
 bucket              = "example-company-terraform-state"
 region              = "ap-southeast-1"
 prefix              = "learning-platform"
@@ -180,13 +180,13 @@ tablestore_endpoint = "https://<ots-instance>.ap-southeast-1.ots.aliyuncs.com"
 tablestore_table    = "terraform-state-locks"
 ~~~
 
-Object state theo cách ghép của OSS backend ở ví dụ là:
+The state object path assembled by the OSS backend in this example is:
 
 ~~~text
 oss://example-company-terraform-state/learning-platform/dev/network/terraform.tfstate
 ~~~
 
-Ví dụ tương ứng cho `environments/prod/network/backend.tfbackend` phải dùng một key khác, và có thể dùng **bucket/account/role prod riêng**:
+The corresponding `environments/prod/network/backend.tfbackend` must specify a different key, and can use a **dedicated prod bucket, account, and role**:
 
 ~~~hcl
 bucket              = "example-company-prod-tfstate"
@@ -199,28 +199,28 @@ tablestore_endpoint = "https://<prod-ots-instance>.ap-southeast-1.ots.aliyuncs.c
 tablestore_table    = "terraform-state-locks"
 ~~~
 
-Các hostname/bucket ở đây chỉ là placeholder: phải thay bằng giá trị thực trong tài khoản được phép. Không sử dụng trực tiếp địa chỉ có dấu `<...>`.
+Hostnames and bucket names here are placeholders: substitute real authorized resources. Never use `<...>` strings verbatim.
 
-Khả năng `encrypt = true` của OSS backend dùng mã hóa phía máy chủ theo lựa chọn backend, không tự thay thế yêu cầu phân quyền. Nếu tổ chức có yêu cầu SSE-KMS, áp chính sách bucket và KMS phù hợp sau khi xác nhận cách backend tương tác. **State có thể chứa dữ liệu nhạy cảm dưới dạng plaintext JSON về mặt nội dung**; mã hóa object không làm nó an toàn khi người dùng đã được cấp quyền đọc state.
+The OSS backend's `encrypt = true` applies server-side encryption per backend options and does not replace access control. If organizational policy mandates SSE-KMS, configure bucket/KMS policies appropriately after verifying backend interaction. **State contents remain plaintext JSON structurally**; encryption at rest does not protect secrets from users who hold state read permissions.
 
-### 4.4. Phân quyền và bảo vệ state
+### 4.4. State Permissions and Protection
 
-| Lớp bảo vệ | Thiết kế |
+| Protection layer | Design |
 | --- | --- |
-| Bucket/namespace | Dev và prod dùng key khác nhau; môi trường nhạy cảm nên dùng bucket/account riêng |
-| RAM | Role CI dev không đọc/ghi state prod; role prod tách quyền đọc, sửa, xóa |
-| Tablestore | Chỉ runner được phép thao tác lock table tương ứng |
-| Mã hóa | OSS SSE phù hợp, HTTPS/TLS, kiểm soát quyền KMS nếu sử dụng |
-| Phục hồi | Bật versioning, quản lý retention, sao lưu và diễn tập khôi phục bản state |
-| Chống rò rỉ | Không commit `*.tfstate`, `*.tfstate.backup`, `*.tfplan` hoặc log chứa secret |
-| Audit | Theo dõi truy cập OSS, hành động API qua ActionTrail và lịch sử pipeline |
-| Độ ổn định | Chặn thay đổi trực tiếp bucket/backend khi đang có `plan/apply` |
+| Bucket/namespace | Dev and prod use distinct keys; sensitive environments use separate buckets/accounts |
+| RAM | Dev CI roles cannot read/write prod state; prod separates read, edit, and delete |
+| Tablestore | Only authorized runners may access the corresponding lock table |
+| Encryption | Appropriate OSS SSE, HTTPS/TLS, KMS key access controls where used |
+| Recovery | Versioning, retention rules, backups, and tested state restore drills |
+| Leak prevention | Never commit `*.tfstate`, `*.tfstate.backup`, `*.tfplan`, or unredacted logs |
+| Auditing | Monitor OSS access, ActionTrail API events, and pipeline history |
+| Stability | Block direct bucket/backend edits during active `plan`/`apply` runs |
 
-**Không đưa AccessKey cố định vào `backend.tfbackend`, `backend.tf` hoặc câu lệnh CLI.** Terraform có thể lưu thông tin backend trong `.terraform/` và saved plan. Sử dụng RAM role hoặc danh tính tạm thời (STS/OIDC được tổ chức cấu hình) cho runner, với secret được cấp qua cơ chế bí mật phù hợp.
+**Never place static AccessKeys in `backend.tfbackend`, `backend.tf`, or CLI flags.** Terraform can cache backend details in `.terraform/` and saved plans. Use RAM roles or temporary identities (STS/OIDC configured by your organization) for runners, injecting any secrets securely.
 
-## 5. Cấu trúc repository cho nhiều môi trường
+## 5. Repository Structure for Multiple Environments
 
-Một mẫu dễ kiểm soát là root module tách biệt, còn định nghĩa tài nguyên được tái sử dụng bằng module chung:
+A clean, controllable pattern keeps root modules separate while sharing resource definitions via reusable modules:
 
 ~~~text
 infra/
@@ -259,9 +259,9 @@ infra/
 └── .gitignore
 ~~~
 
-Ở ví dụ này, từng thư mục dưới `environments/<env>/<stack>` là **một root module độc lập**, có trạng thái riêng. Module dùng chung trong `modules/` **không sở hữu state riêng** nếu nó chỉ được gọi từ các root.
+Here, each directory under `environments/<env>/<stack>` is an **independent root module** with its own state. Shared modules under `modules/` **do not hold their own state** when invoked solely by roots.
 
-### 5.1. Module network tái sử dụng
+### 5.1. Reusable `network` Module
 
 `modules/network/main.tf`:
 
@@ -289,7 +289,7 @@ output "vpc_id" {
 }
 ~~~
 
-Root của dev ở `environments/dev/network/main.tf`:
+Dev root at `environments/dev/network/main.tf`:
 
 ~~~hcl
 terraform {
@@ -329,7 +329,7 @@ output "vpc_id" {
 }
 ~~~
 
-Tệp `environments/dev/network/dev.tfvars`:
+`environments/dev/network/dev.tfvars`:
 
 ~~~hcl
 region      = "ap-southeast-1"
@@ -337,145 +337,145 @@ environment = "dev"
 vpc_cidr    = "10.20.0.0/16"
 ~~~
 
-Root staging/prod có thể gọi cùng module, nhưng dùng `staging.tfvars` hoặc `prod.tfvars` và backend của chúng. Để tránh lệch provider, áp dụng quy định pin/kiểm tra phiên bản Terraform và provider, commit `.terraform.lock.hcl` của root vào source control sau khi chọn phiên bản được hỗ trợ.
+Staging/prod roots invoke the same module with `staging.tfvars` or `prod.tfvars` and their respective backends. To prevent provider drift, pin/validate Terraform and provider versions and commit each root's `.terraform.lock.hcl` to source control after selecting supported versions.
 
-**Lưu ý:** `terraform.lock.hcl` là lock dependency provider, **không phải lock của Terraform state**. Hai loại khóa giải quyết hai vấn đề khác nhau.
+**Note:** `.terraform.lock.hcl` locks provider dependencies, **not Terraform state**. The two locks solve completely different problems.
 
-### 5.2. Vì sao thư mục riêng thường rõ ràng hơn một root chung với nhiều tfvars?
+### 5.2. Why Separate Directories Are Clearer Than One Root with Multiple `.tfvars` Files
 
-Nếu dùng một root chung và lần lượt `plan -var-file=dev.tfvars` rồi `plan -var-file=prod.tfvars` nhưng **không đổi backend state**, Terraform vẫn dùng một state cũ. Việc đổi file biến không tự đổi key backend. Khi người vận hành quên `terraform init` sang state tương ứng, một `plan` có thể đề xuất thay đổi lớn hoặc xóa tài nguyên sai môi trường.
+If you use a single root and run `plan -var-file=dev.tfvars` followed by `plan -var-file=prod.tfvars` **without switching backend state**, Terraform reuses the old state. Swapping `-var-file` does not switch the backend key. If an operator forgets to re-run `terraform init` to switch states, `plan` can propose massive edits or deletions against the wrong environment.
 
-Root module riêng tạo ranh giới ở filesystem, backend config và pipeline, giúp hệ thống CI xác định rõ nơi nào được quyền chạy. Có thể dùng một root chung với bootstrap lựa chọn backend chặt chẽ, nhưng đòi hỏi quy trình nghiêm ngặt và tự động hóa mạnh hơn; với hệ thống có production quan trọng, **root riêng + module tái sử dụng** là mẫu dễ kiểm soát.
+Separate root modules create explicit boundaries in the filesystem, backend config, and CI permissions, making it clear where pipelines are permitted to execute. A single root with automated backend-selection wrappers is possible, yet demands stricter tooling and discipline; for critical production systems, **separate roots + reusable modules** is easier to govern safely.
 
-## 6. Quy trình init, plan và apply có xác nhận phạm vi
+## 6. Scope-Verified `init`, `plan`, and `apply` Workflow
 
-### 6.1. Thao tác ở dev/network
+### 6.1. Operating on `dev/network`
 
-Chạy từ thư mục `infra` trong repository:
+Run from the `infra` repository root:
 
 ~~~bash
-# Chỉ khởi tạo backend của root dev/network
+# Initialize only the dev/network root backend
 terraform -chdir=environments/dev/network init \
   -backend-config=backend.tfbackend
 
-# Kiểm tra cấu hình
+# Validate configuration
 terraform -chdir=environments/dev/network validate
 
-# Tạo plan có giá trị biến rõ ràng
+# Generate a plan with explicit variable file
 terraform -chdir=environments/dev/network plan \
   -var-file=dev.tfvars \
   -out=review.tfplan
 
-# Review đầu ra của chính plan đã lưu
+# Review the exact saved plan output
 terraform -chdir=environments/dev/network show review.tfplan
 
-# Sau khi xác nhận người và hệ thống đúng scope
+# After human and automated scope confirmation
 terraform -chdir=environments/dev/network apply review.tfplan
 ~~~
 
-Các câu lệnh dùng dấu `\` để xuống dòng cho shell Bash. Trong PowerShell, đặt lệnh trên một dòng hoặc dùng cách xuống dòng của PowerShell. Terraform CLI dùng tham số `-chdir` để chọn root; tuyệt đối không dựa vào thư mục hiện tại một cách mơ hồ.
+These commands use `\` for Bash line continuation. In PowerShell, put each command on one line or use PowerShell's line continuation. Use `-chdir` explicitly rather than relying ambiguously on your current working directory.
 
-**Quan trọng:** `review.tfplan` có thể chứa bí mật hoặc giá trị nhạy cảm. Chỉ lưu trong CI artifact bảo vệ, đặt thời hạn ngắn, không commit và không công bố tự do. Saved plan cũng có thể trở nên **stale** nếu state đổi giữa lúc plan và apply; khi đó phải tạo plan mới và duyệt lại.
+**Important:** `review.tfplan` may contain secrets or sensitive values. Store it only in protected CI artifacts with short TTLs; never commit or publish it. Saved plans also become **stale** if state changes between `plan` and `apply`, requiring a fresh plan and review.
 
-### 6.2. Preflight trước mọi lần apply
+### 6.2. Preflight Before Every `apply`
 
-Đầu pipeline, in ra thông tin **không nhạy cảm** để người duyệt nhận biết:
+At the start of a pipeline, print **non-sensitive** context for reviewers to verify:
 
 ~~~text
 Environment: prod
 Stack:       network
 Repository:  infrastructure
-Commit:      3a4f... (mã commit minh họa)
+Commit:      3a4f... (illustrative commit SHA)
 Account:     prod-account-alias
 Region:      ap-southeast-1
 State:       oss://<prod-bucket>/learning-platform/prod/network/terraform.tfstate
 Role:        ci-terraform-prod-network
-Plan:        0 add, 1 change, 0 destroy (ví dụ)
+Plan:        0 add, 1 change, 0 destroy (example)
 ~~~
 
-Không in AccessKey, STS token, plaintext password, toàn bộ nội dung state hoặc plan nhạy cảm. ID thực của tài khoản có thể được pipeline kiểm tra bằng API nhận diện danh tính dưới role đã assume; từ chối chạy khi khác tài khoản/region mong đợi.
+Never print AccessKeys, STS tokens, plaintext passwords, full state dumps, or sensitive plan contents. Pipelines can verify the actual account ID via an identity API call under the assumed role and fail fast if it mismatches expected targets.
 
-### 6.3. Các bước bắt buộc trong CI/CD
+### 6.3. Mandatory CI/CD Stages
 
-| Giai đoạn | Kiểm soát | Điều kiện chấp nhận |
+| Stage | Control | Acceptance condition |
 | --- | --- | --- |
-| Pull request | Format, validate, lint, scan IaC/security | Cấu hình hợp lệ, không lộ secret |
-| Plan | Chạy từ root đúng env/stack, bằng RAM role đúng phạm vi | Backend key/account/region trùng khai báo pipeline |
-| Review | Hiển thị resource addresses và các thao tác update/replace/delete | Chủ sở hữu xác nhận phạm vi |
-| Policy gate | Phân tích plan JSON bằng policy engine nếu có | Thay đổi nhạy cảm được phê duyệt |
-| Apply | Một runner được ủy quyền, sử dụng chính saved plan | State lock hợp lệ; không dùng bản kế hoạch khác |
-| Verification | Đối chiếu tài nguyên thực, health và giám sát | Không phát sinh drift/lỗi ngoài kế hoạch |
-| Audit | Lưu commit, người duyệt, pipeline run, plan summary | Truy xuất được ai thay gì, khi nào |
+| Pull request | Format, validate, lint, IaC/security scan | Valid config, zero leaked secrets |
+| Plan | Run from exact env/stack root with scoped RAM role | Backend key, account, and region match pipeline config |
+| Review | Display resource addresses and update/replace/delete actions | Owner confirms scope |
+| Policy gate | Evaluate plan JSON via policy engine if present | Sensitive changes approved |
+| Apply | Single authorized runner executing the exact saved plan | Valid state lock; no substitutions |
+| Verification | Verify live resources, health, and monitoring | Zero unexpected drift or errors |
+| Audit | Log commit, approver, pipeline run, plan summary | Full traceability of who changed what and when |
 
-Cho production, chỉ cho phép pipeline đã được phê duyệt gọi `apply`; hạn chế chạy tay bằng workstation. Tổ chức có thể áp điều kiện duyệt theo môi trường, bảo vệ branch và yêu cầu chủ sở hữu hệ thống data/network xác nhận với thay đổi nhạy cảm.
+For production, allow `apply` only from approved pipelines and restrict ad-hoc workstation runs. Enforce environment-level approvals, branch protection, and data/network owner sign-offs for sensitive changes.
 
-### 6.4. Giới hạn nguy cơ bằng cấu hình lẫn quyền
+### 6.4. Limiting Risk Through Both Config and Permissions
 
-Một kế hoạch chỉ có thay đổi trong `prod/network` vẫn có thể ảnh hưởng tới dịch vụ khác **do phụ thuộc kiến trúc** (đổi route, CIDR, ACL). State nhỏ giúp giới hạn đối tượng Terraform sở hữu; nó không phủ nhận blast radius trên hệ thống thật. Review phải xét cả tác động gián tiếp của các resource networking/data.
+A plan touching only `prod/network` can still impact downstream services **through architectural dependencies** (changing routes, CIDRs, or ACLs). Small states limit which resources Terraform manages directly, without eliminating real-world blast radius. Reviews must still examine indirect impacts of network and data changes.
 
-## 7. Vì sao không dùng workspace làm ranh giới bảo mật duy nhất?
+## 7. Why Workspaces Alone Are Not a Security Boundary
 
-`terraform workspace` cho phép nhiều bản state gắn với cùng một cấu hình/backend; nó hữu ích cho một số môi trường thử nghiệm hoặc cấu hình tương đồng. Tuy nhiên:
+`terraform workspace` lets multiple states share one configuration/backend, which is handy for temporary test environments or identical setups. However:
 
-- Workspace không tự tạo một **tài khoản Alibaba Cloud** mới.
-- Workspace không tạo role RAM riêng hoặc ràng buộc quyền truy cập.
-- Một người có quyền backend rộng có thể thấy/sửa state của nhiều workspace.
-- Dùng cùng root dễ dẫn tới nhầm workspace hiện tại nếu không có bước xác nhận.
-- Các môi trường có kiến trúc khác nhau (prod nhiều subnet, HA database, quy trình phê duyệt chặt) thường cần cấu hình root và quyền rõ hơn.
+- Workspaces do not create separate **Alibaba Cloud accounts**.
+- Workspaces do not isolate RAM roles or access policies.
+- Any user with broad backend access can inspect or modify other workspaces' states.
+- Sharing a single root risks hitting the wrong workspace without extra checks.
+- Environments with differing architectures (multi-subnet prod, HA databases, stricter reviews) benefit from clearer root and permission separation.
 
-| Lựa chọn | Phù hợp | Rủi ro / giới hạn |
+| Option | Best suited for | Risks / limitations |
 | --- | --- | --- |
-| Một state chung, đổi `tfvars` | Demo nhỏ, không có yêu cầu cô lập | Không tách phạm vi thay đổi, rất dễ nhầm |
-| Một root, nhiều workspaces | Thử nghiệm với cấu hình giống nhau, tự động hóa nghiêm ngặt | Workspace không thay thế phân quyền tài khoản |
-| Root riêng + state key riêng | Nhiều môi trường, nhóm triển khai độc lập | Cần quản lý module và quy trình chung |
-| Root riêng + account/bucket/role riêng | Production cần cô lập cao | Chi phí và vận hành identity nhiều hơn |
-| Alibaba Cloud IaC Service với state được quản lý theo task/stack | Muốn thực thi Terraform qua dịch vụ quản lý và kiểm soát template | Phải hiểu ranh giới task, stack, account và nơi lưu state; khi khai báo backend riêng thì trách nhiệm bảo vệ backend theo cấu hình đó |
+| Single state, swapping `.tfvars` | Tiny demos with no isolation needs | Zero change-scope separation; very error-prone |
+| Single root, multiple workspaces | Experiments with identical topology and strict automation | Workspaces do not replace account-level authorization |
+| Separate roots + separate state keys | Multi-environment setups and independent teams | Requires shared module versioning and workflow standards |
+| Separate roots + separate accounts/buckets/roles | High-isolation production systems | Higher identity and operational overhead |
+| Alibaba Cloud IaC Service with task/stack-managed state | Managed Terraform execution and template governance | Must understand task/stack/account boundaries and state storage; custom backends shift protection responsibility back to you |
 
-**Khuyến nghị thực hành:** dev/staging/prod có ít nhất **state key và pipeline riêng**. Production trọng yếu nên có thêm **tài khoản cloud, danh tính runner và quyền state riêng**.
+**Practical recommendation:** dev, staging, and prod should have at minimum **separate state keys and pipelines**. Critical production workloads should also have **separate cloud accounts, runner identities, and state permissions**.
 
-## 8. Giới hạn phạm vi thay đổi: các kỹ thuật cần và không nên lạm dụng
+## 8. Limiting Blast Radius: Techniques to Use and Avoid Overusing
 
-### 8.1. Tách root/module theo quyền sở hữu
+### 8.1. Splitting Roots/Modules by Ownership
 
-Nếu đội ứng dụng thường đổi ECS image hoặc instance type, đừng để họ phải apply state chứa RDS production. Chia root `compute` và `data`; cấp cho role compute quyền API liên quan tới compute, không tự cấp quyền xóa RDS.
+If the application team updates ECS images or instance types frequently, do not force them to apply a state holding production RDS. Separate `compute` and `data` roots; grant the compute role compute APIs without RDS delete rights.
 
-### 8.2. Dùng `plan` như hợp đồng review
+### 8.2. Using `plan` as a Review Contract
 
-Đọc kỹ plan:
+Read plans carefully:
 
-- `+ create`: có tạo tài nguyên mới không, chi phí và quota thế nào?
-- `~ update`: có thay thuộc tính gây mất kết nối không?
-- `-/+ replace`: Terraform sẽ tạo lại resource; phải xem dữ liệu, downtime và phụ thuộc.
-- `- destroy`: có xóa RDS, OSS bucket, security group hoặc vSwitch đang dùng không?
-- Có thay đổi **output** được các stack khác tiêu thụ hay không?
+- `+ create`: are new resources expected, within budget and quota?
+- `~ update`: does an in-place change disrupt connectivity?
+- `-/+ replace`: Terraform will recreate the resource; check data loss, downtime, and dependents.
+- `- destroy`: does it delete an active RDS, OSS bucket, security group, or vSwitch?
+- Does it alter **`output` values** consumed by downstream stacks?
 
-Không duyệt chỉ theo dòng tổng kết nếu plan có thay đổi replacement. Với database, OSS bucket hoặc VPC có dữ liệu/quyền rộng, cần chủ sở hữu phê duyệt cụ thể.
+Never approve solely from the summary line when replacements appear. For stateful databases, OSS buckets, or critical VPCs, require explicit owner sign-off.
 
-### 8.3. Các flag `-target` và `-replace`
+### 8.3. The `-target` and `-replace` Flags
 
-`terraform plan -target=...` thu hẹp graph cho một lần thực thi, nhưng chỉ nên dùng **ngoại lệ để phục hồi hoặc xử lý trường hợp đặc biệt**, không làm quy trình triển khai thường ngày. Target có thể làm kế hoạch không phản ánh toàn bộ cấu hình mong muốn, gây thay đổi dở dang hoặc drift ở phần còn lại.
+`terraform plan -target=...` narrows the graph for a single run, yet should be reserved as **an exception for recovery or special cases**, never routine deployments. Targeting leaves the rest of the configuration unevaluated, risking partial updates or drift.
 
-`-replace` buộc thay một resource cụ thể; có thể gây destroy/create và gián đoạn. Không dùng như cách "thử nhanh" trên production.
+`-replace` forces rebuilding a specific resource, risking destroy/create downtime. Never treat it as a casual “quick fix” in production.
 
-Sau thao tác ngoại lệ, chạy một **full plan** trên root liên quan và xử lý các chênh lệch còn lại. Khi muốn giảm phạm vi thường xuyên, hãy **chia state/root hợp lý** thay vì liên tục dùng `-target`.
+After any exceptional targeted run, execute a **full plan** on that root to reconcile remaining differences. If you routinely want smaller scope, **split states/roots cleanly** instead of relying on `-target`.
 
-### 8.4. Không tắt state locking để "chạy cho nhanh"
+### 8.4. Never Disable State Locking “Just to Run Faster”
 
-Khi backend hỗ trợ khóa, Terraform dùng state lock cho thao tác có thể ghi. Nếu không lấy được lock do pipeline khác đang chạy, cần điều tra và chờ/điều phối. Không mặc định thêm `-lock=false` cho `plan/apply`.
+When supported by the backend, Terraform acquires a lock for state-mutating operations. If another pipeline holds the lock, investigate and wait/coordinate rather than adding `-lock=false` to `plan` or `apply`.
 
-Chỉ dùng `terraform force-unlock <LOCK_ID>` sau khi chắc chắn job giữ khóa đã kết thúc, xác nhận đúng state và quy trình vận hành cho phép. Force unlock khi một writer còn chạy có thể tạo hai writer đồng thời và làm hỏng state.
+Run `terraform force-unlock <LOCK_ID>` only after verifying the prior job is truly dead, confirming the exact state, and following operational approval. Force-unlocking while a writer remains active creates split concurrent writes and state corruption.
 
-## 9. Phụ thuộc giữa các state: network, compute và data
+## 9. Cross-State Dependencies: Network, Compute, and Data
 
-Giả sử `prod/network` tạo VPC và vSwitch. `prod/compute` cần VPC ID để tạo ECS. Vì hai root có state riêng, không thể dùng tham chiếu `module.network.vpc_id` trực tiếp từ root compute.
+Suppose `prod/network` provisions the VPC and vSwitch, while `prod/compute` needs the VPC ID to launch ECS. Because they have separate states, `prod/compute` cannot reference `module.network.vpc_id` directly.
 
-Có ba hướng chính:
+Three main integration patterns exist:
 
-1. **Provider data source:** truy vấn VPC/vSwitch theo ID hoặc tag ổn định qua Alibaba Cloud API, với quyền đọc tối thiểu.
-2. **Truyền đầu vào có kiểm soát:** pipeline lấy output của network và cung cấp ID qua kho cấu hình/parameter catalog nội bộ, không hardcode trong code ứng dụng.
-3. **`terraform_remote_state`:** đọc outputs của state network qua backend OSS.
+1. **Provider data sources:** query the VPC/vSwitch via Alibaba Cloud APIs by stable ID or tags using least-privilege read access.
+2. **Controlled input injection:** pipelines capture network outputs and pass IDs via an authorized internal configuration/parameter store without hardcoding them in app code.
+3. **`terraform_remote_state`:** reads outputs from the network state stored in the OSS backend.
 
-Ví dụ ở root compute:
+Example in the compute root:
 
 ~~~hcl
 data "terraform_remote_state" "network" {
@@ -494,91 +494,91 @@ locals {
 }
 ~~~
 
-**Lưu ý bảo mật:** người dùng `terraform_remote_state` cần quyền truy cập state nguồn qua backend, không chỉ được xem output mà không xem nội dung state. Vì state nguồn có thể chứa dữ liệu nhạy cảm, ưu tiên provider data source hoặc công bố output đã chọn qua cơ chế cấu hình được phân quyền nếu yêu cầu cô lập cao.
+**Security warning:** reading via `terraform_remote_state` grants access to the source state snapshot through the backend—you cannot expose just one output without granting read access to the entire state file. Because source states can contain sensitive attributes, prefer provider data sources or explicitly publishing non-sensitive outputs into a permission-scoped catalog when high isolation is required.
 
-**Phụ thuộc triển khai:** state `network` phải tạo và công bố VPC trước khi `compute` dùng. Khi muốn thay VPC, phải đánh giá downstream consumers trước khi apply, dù Terraform ở root network không trực tiếp quản lý compute.
+**Deployment ordering:** the `network` state must provision and publish the VPC before `compute` consumes it. Whenever modifying the VPC, evaluate downstream consumers before applying even though the `network` root does not manage `compute`.
 
-Không được khai báo cùng VPC trong cả network state và compute state để "cho tiện"; tài nguyên chỉ có một state sở hữu.
+Never declare the same VPC in both the network and compute states “for convenience”; each resource has exactly one owning state.
 
-## 10. Di chuyển backend hoặc tách state đang dùng
+## 10. Migrating Backends or Splitting Existing States
 
-Tách state từ một repository cũ là thao tác có rủi ro. Cần phân biệt hai tình huống:
+Splitting an older monolithic state carries risk. Distinguish two cases:
 
-### 10.1. Chỉ đổi vị trí lưu state, không đổi chủ sở hữu resource
+### 10.1. Moving Where State Is Stored Without Changing Resource Ownership
 
-Ví dụ chuyển state local sang OSS, hoặc đổi bucket/key theo một kế hoạch được duyệt:
+For example, moving local state to OSS or changing bucket/key under an approved plan:
 
-1. Dừng toàn bộ pipeline/áp dụng cùng root.
-2. Sao lưu state hiện tại qua kênh an toàn, kiểm tra có thể phục hồi; không đưa file backup lên git.
-3. Cấu hình backend OSS và bảng khóa.
-4. Chạy `terraform init -migrate-state` khi đang sử dụng backend cũ và muốn **di chuyển nội dung state** sang backend mới. Kiểm tra các câu hỏi/xác nhận trước khi chấp thuận.
-5. Chạy `terraform state list` để xác nhận các resource address vẫn đúng.
-6. Chạy `terraform plan`; kỳ vọng **không** xuất hiện create/destroy không chủ đích.
-7. Chỉ sau khi nghiệm thu mới ngừng sử dụng backend cũ, cập nhật CI và quyền truy cập.
+1. Pause all pipelines and applies for that root.
+2. Take a secure backup of current state and verify readability; never commit backups to Git.
+3. Provision the OSS backend and lock table.
+4. Run `terraform init -migrate-state` when transitioning from a previous backend to **move state contents** to the new backend. Verify all prompts before confirming.
+5. Run `terraform state list` to verify all resource addresses remain intact.
+6. Run `terraform plan`; expect **zero** unintended creates or destroys.
+7. Only after acceptance, retire the old backend and update CI configs and permissions.
 
-Nếu chỉ muốn Terraform **kết nối lại cấu hình backend đã có** mà không di chuyển state, có thể dùng `terraform init -reconfigure` theo tình huống tương ứng. **Không dùng `-reconfigure` thay cho `-migrate-state`** khi cần mang state cũ sang nơi mới.
+To **reconnect to an existing backend config** without migrating state, `terraform init -reconfigure` applies where appropriate. **Never substitute `-reconfigure` for `-migrate-state`** when transferring prior state.
 
-### 10.2. Tách resource ownership từ một state lớn thành nhiều state
+### 10.2. Splitting Resource Ownership from One Large State into Multiple States
 
-Ví dụ trước đây state `prod/all` sở hữu VPC, RDS và ECS; nay muốn chuyển RDS sang `prod/data`. Đây là **di chuyển quyền sở hữu quản lý**, không đơn thuần sao chép object state:
+Suppose `prod/all` previously owned VPC, RDS, and ECS, and now you want `prod/data` to own RDS. This is an **ownership transfer**, not merely copying a state file:
 
-1. Chốt ranh giới resource address và lập bảng mapping từ root cũ sang root mới.
-2. Freeze thay đổi, sao lưu state cả nguồn và đích, xác minh không có writer khác.
-3. Đảm bảo cấu hình root mới mô tả **đúng tài nguyên đang tồn tại**; xác định các ID thật, attribute và dependency.
-4. Dùng quy trình di chuyển state được Terraform version hỗ trợ, hoặc quy trình **remove khỏi quản lý ở nguồn rồi import vào đích** có kiểm soát. Một số phiên bản Terraform hỗ trợ cấu hình `removed` với `destroy = false` và block `import`; phải đối chiếu phiên bản khi thực hiện.
-5. Kiểm tra source plan **không đề xuất xóa** tài nguyên vừa chuyển; target plan **không đề xuất tạo trùng hoặc thay thế** tài nguyên.
-6. Hoàn tất thay đổi nguồn/đích theo trình tự đã duyệt, đối chiếu resource IDs và ownership, rồi mở lại pipeline.
-7. Cập nhật các consumer dùng data source hoặc remote_state output mới.
+1. Define target resource boundaries and map old root addresses to new root addresses.
+2. Freeze changes, back up both source and target states, and verify no active writers exist.
+3. Ensure the target root HCL matches **the exact live resource**, verifying physical IDs, attributes, and dependencies.
+4. Use state-migration mechanisms supported by your Terraform version, or a controlled **remove from source management then import into target** workflow (some Terraform versions support declarative `removed` with `destroy = false` alongside `import` blocks—check version compatibility).
+5. Confirm the source plan **does not propose deleting** the transferred resource and the target plan **does not propose recreating or replacing** it.
+6. Finalize both states in approved order, verify IDs and ownership, and re-enable pipelines.
+7. Update downstream consumers to point to the new data sources or remote_state outputs.
 
-**Không** copy file state sang hai backend rồi để cả hai cùng quản lý tài nguyên. Cũng không tự ý chạy `terraform state rm` rồi `terraform apply` nếu chưa xác định quá trình import sang state mới; các thao tác này có thể khiến Terraform coi resource đang tồn tại là đối tượng mới phải tạo hoặc đối tượng cũ phải xóa.
+**Never** copy one state file into two backends and run both against the same live resources. Nor should you run `terraform state rm` followed by `terraform apply` without importing into the target state; doing so causes Terraform to treat existing infrastructure as brand new or orphaned.
 
-### 10.3. Sửa địa chỉ resource trong cùng state
+### 10.3. Renaming Resource Addresses Within the Same State
 
-Khi chỉ đổi tên module hoặc resource address trong cùng một state, có thể dùng `moved` block hoặc `terraform state mv` theo phiên bản và quy trình phù hợp. Đây là một trường hợp khác với chuyển resource qua **hai state độc lập**. Sau khi sửa, luôn review plan để chắc chắn Terraform nhận đây là thao tác di chuyển địa chỉ, không phải xóa/tạo lại tài nguyên.
+When renaming a module or resource address inside a single state, use `moved` blocks or `terraform state mv` per your Terraform version and workflow. That differs from transferring resources between **two independent states**. Afterward, always review `plan` to confirm Terraform recognizes an address move rather than a destroy/recreate.
 
-## 11. Drift, locking và phục hồi state
+## 11. Drift, Locking, and State Recovery
 
-**Drift** xảy ra khi cấu hình thực trên Alibaba Cloud bị sửa ngoài Terraform hoặc trạng thái thực đã thay đổi so với state. Ví dụ, nhân viên sửa security group trực tiếp từ console rồi quên cập nhật HCL.
+**Drift** occurs when live Alibaba Cloud configs are altered outside Terraform or diverge from state—for example, someone edits a security group in the console and forgets to update HCL.
 
-Cần có quy trình:
+Required practices:
 
-- Chạy `terraform plan` định kỳ ở chế độ đọc/đánh giá theo quyền thích hợp; báo cáo thay đổi dự kiến, tránh tự động apply mọi drift.
-- Dùng `terraform plan -refresh-only` khi cần phân tích việc đồng bộ **state từ thực tế**, nhưng hiểu rằng thao tác `apply -refresh-only` có thể cập nhật state. Không nhầm thao tác này với việc sửa hạ tầng để khớp lại HCL.
-- Đưa các thay đổi hợp lệ phát sinh ngoài Terraform vào source code, qua PR và phê duyệt.
-- Cảnh báo khi state lock tồn tại bất thường, quyền OSS/Tablestore thay đổi, object state bị xóa hoặc versioning bất thường.
-- Sao lưu/khôi phục có kiểm soát: nếu gặp lỗi persist state, dừng mọi apply và đối chiếu tài nguyên thực trước khi phục hồi phiên bản state.
+- Run scheduled read-only/advisory `terraform plan` checks with appropriate permissions; report diffs rather than blindly auto-applying every drift finding.
+- Use `terraform plan -refresh-only` to inspect **state drift against live cloud reality**, understanding that `apply -refresh-only` updates state without reverting cloud resources to HCL.
+- Reconcile legitimate out-of-band fixes back into source code via PR and review.
+- Alert on abnormally long-lived state locks, OSS/Tablestore permission edits, deleted state objects, or unexpected object versioning activity.
+- Perform controlled backups/restores: if state persistence fails, halt applies and verify real resources before restoring a prior state version.
 
-### Phân biệt các tình huống
+### Distinguishing Incident Scenarios
 
-| Tình huống | Phản ứng đúng |
+| Scenario | Correct response |
 | --- | --- |
-| `Error acquiring the state lock` | Tìm job đang giữ lock; không áp dụng song song; chỉ force unlock khi chắc chắn stale |
-| `AccessDenied` đọc OSS state | Kiểm tra role, bucket policy, object key, region; không mở bucket public |
-| `AccessDenied` vào Tablestore | Kiểm tra quyền table và endpoint; không tắt locking để né lỗi |
-| Plan đòi tạo lại resource đang tồn tại | Kiểm tra đúng state key/account, import/mapping và drift trước khi apply |
-| Plan dev hiển thị resource prod | Dừng chạy, kiểm tra backend, workspace, provider role, biến và target account |
-| State hỏng hoặc mất object | Dừng writer, dùng versioning/backup và quy trình phục hồi; xác minh resource IDs thật |
-| Resource bị sửa ngoài console | Đánh giá drift, quyết định hợp thức hóa trong code hay đưa thực tế về desired state |
-| Một state chứa secret vô tình bị chia sẻ | Thu hồi quyền, xử lý lộ bí mật, xoay vòng credential liên quan nếu cần |
+| `Error acquiring the state lock` | Find the active job holding the lock; serialize runs; force-unlock only when confirmed stale |
+| `AccessDenied` reading OSS state | Check role, bucket policy, object key, and region; never make the bucket public |
+| `AccessDenied` on Tablestore | Check table permissions and endpoint; never disable locking to bypass errors |
+| Plan wants to recreate existing resources | Verify state key/account, import/mapping, and drift before applying |
+| Dev plan shows prod resources | Halt immediately; check backend, workspace, provider role, vars, and target account |
+| Corrupted or missing state object | Halt writers, use versioning/backups and recovery procedure; verify real resource IDs |
+| Resource edited in console | Assess drift; decide whether to codify in HCL or revert to desired state |
+| State containing secrets shared accidentally | Revoke access, handle secret exposure, and rotate affected credentials if needed |
 
-## 12. Bài thực hành: dev và prod có kế hoạch độc lập
+## 12. Lab: Independent Plans for Dev and Prod
 
-### 12.1. Bối cảnh lab
+### 12.1. Lab Context
 
-Một nhóm học có quyền tạo hai VPC thử nghiệm trong một hoặc hai tài khoản Alibaba Cloud. Để giảm chi phí, bài lab dùng **VPC** làm tài nguyên demo thay vì RDS/ACK thật. Chọn một region có hỗ trợ dịch vụ và còn quota.
+A learning team has permission to provision two test VPCs in one or two Alibaba Cloud accounts. To minimize cost, the lab uses **VPCs** as demo resources instead of live RDS/ACK. Choose a region with service availability and quota.
 
-Đặt tên logic:
+Logical naming:
 
 - `dev/network`: VPC `learning-dev-vpc`, CIDR `10.20.0.0/16`.
 - `prod/network`: VPC `learning-prod-vpc`, CIDR `10.30.0.0/16`.
 
-Dù tên có chữ prod, **đây vẫn là môi trường lab**; không kết nối với production thật. Cần tạo backend và lock table trước. Kiểm tra CLI/Alibaba Cloud account/region chính xác, không sử dụng RAM credential có quyền toàn tài khoản nếu không cần.
+Even though one is named `prod`, **both remain lab environments**—never connect to real production. Prepare the backend and lock table first, verify CLI/Alibaba Cloud account and region, and avoid account-wide RAM credentials when narrower permissions suffice.
 
-### 12.2. Các bước thực hiện
+### 12.2. Execution Steps
 
-**Bước 1: Chuẩn bị hai root.** Dùng cấu trúc ở phần 5. Tạo `backend.tfbackend` cho dev và prod với object key riêng.
+**Step 1: Prepare two roots.** Follow the Section 5 layout. Create separate `backend.tfbackend` files for dev and prod with distinct object keys.
 
-**Bước 2: Khởi tạo dev.**
+**Step 2: Initialize dev.**
 
 ~~~bash
 terraform -chdir=environments/dev/network init \
@@ -589,93 +589,93 @@ terraform -chdir=environments/dev/network plan \
   -out=review.tfplan
 ~~~
 
-Kiểm tra plan chỉ chứa resource của `dev/network`, region/account mong đợi và không có hạng mục liên quan prod. Áp dụng sau khi có quyền và phê duyệt lab.
+Verify the plan contains only `dev/network` resources in the expected region/account and nothing from prod. Apply only with lab authorization.
 
-**Bước 3: Khởi tạo prod lab.** Chạy các lệnh tương tự từ `environments/prod/network` với `prod.tfvars` và backend config của prod. Không sao chép thư mục `.terraform` từ dev sang prod.
+**Step 3: Initialize lab prod.** Run the same commands from `environments/prod/network` using `prod.tfvars` and prod's backend config. Never copy the `.terraform` directory from dev to prod.
 
-**Bước 4: Thực hiện thay đổi ở dev.** Sửa một tag hoặc tên hiển thị của VPC dev, chạy `plan`. Không sửa module theo cách thay đổi cùng lúc cả hai root mà không kiểm tra ảnh hưởng.
+**Step 4: Modify dev.** Edit a tag or display name on the dev VPC and run `plan`. Never alter the shared module in ways that affect both roots without checking both plans.
 
-**Bước 5: So sánh hai kế hoạch.**
+**Step 5: Compare both plans.**
 
-| Lệnh | Kỳ vọng |
+| Command | Expected result |
 | --- | --- |
-| `plan` trên `dev/network` | Chỉ VPC dev có thay đổi theo cấu hình mới |
-| `plan` trên `prod/network` | Không có thay đổi nếu cấu hình prod chưa đổi và không có drift |
-| `state list` ở dev | Chỉ resource do dev/network sở hữu |
-| `state list` ở prod | Chỉ resource do prod/network sở hữu |
-| Kiểm tra object OSS | Hai state nằm ở hai key/bucket xác định |
-| Kiểm tra lock | Hai job cùng state không được ghi đồng thời; khác state độc lập |
+| `plan` on `dev/network` | Only the dev VPC reflects the new change |
+| `plan` on `prod/network` | Zero changes if prod config is untouched and drift-free |
+| `state list` in dev | Only resources owned by `dev/network` |
+| `state list` in prod | Only resources owned by `prod/network` |
+| Inspect OSS objects | Two state objects at two distinct keys/buckets |
+| Check locking | Two jobs on the same state serialize; different states run independently |
 
-**Bước 6: Tập tình huống lỗi an toàn.** Tạo một phiên `plan/apply` thử nghiệm đã được kiểm soát trong sandbox để quan sát lock; không cố gây race trên production và không dùng `-lock=false`. Quan sát phản hồi của job thứ hai khi lock của cùng state đang được giữ.
+**Step 6: Safe contention exercise.** Run a controlled `plan`/`apply` test in the sandbox to observe locking behavior; never simulate race conditions in real production and never use `-lock=false`. Observe how the second job responds while the same state's lock is held.
 
-**Bước 7: Dọn lab.** Chỉ sau khi xác minh đúng root, tài khoản và resource IDs mới chạy kế hoạch `destroy` với phê duyệt lab. Không xóa backend bucket/Tablestore khi còn state khác đang sử dụng. Dọn tài nguyên và quyền tạm theo quy trình.
+**Step 7: Lab cleanup.** Only after confirming the right root, account, and resource IDs, run `plan -destroy` and clean up with lab approval. Never delete the backend bucket or Tablestore table while other states still depend on them. Clean up temporary resources and privileges per procedure.
 
-### 12.3. Tiêu chí đạt
+### 12.3. Pass Criteria
 
-- Hai môi trường có **backend key khác nhau** và người vận hành chứng minh được đường dẫn state.
-- Cấu hình dùng cùng module tái sử dụng nhưng input, root và quyền truy cập được phân biệt.
-- Thay đổi dev không xuất hiện trong plan prod; prod không tự sửa đổi vì lần apply dev.
-- Một tài nguyên thật chỉ xuất hiện trong một state quản lý.
-- Có lock phù hợp với mỗi state; không chạy apply đồng thời lên cùng state.
-- Có bản plan được review và bằng chứng workflow; không commit plan/state/secret lên git.
+- Both environments use **distinct backend keys**, and operators can prove exact state paths.
+- Configurations reuse the same module while separating inputs, roots, and access rights.
+- Dev changes never appear in the prod plan; prod never changes during a dev apply.
+- Each live resource appears in at most one owning state.
+- State locking protects each state; concurrent applies on one state are prevented.
+- Reviewed plans and workflow evidence are captured without committing plans, state, or secrets to Git.
 
-## 13. Các lỗi thiết kế phổ biến
+## 13. Common Design Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng một backend `key` cho tất cả môi trường | Ghi đè/sở hữu chồng lấn, plan sai | Key/bucket/role riêng theo env và stack |
-| Chỉ đổi `-var-file` và tưởng đã đổi state | Terraform dùng state cũ | Root/`init` backend đúng, xác minh state key |
-| Chỉ dùng workspace để tách production | Ranh giới quyền yếu, dễ nhầm workspace | Tách root, role, account/bucket theo yêu cầu |
-| Đưa password vào backend config | Rò rỉ qua git, `.terraform` hoặc saved plan | RAM role/STS và kho bí mật |
-| Không bật lock TableStore | Hai pipeline có thể ghi state cùng lúc | Khai báo và cấp quyền Tablestore lock table |
-| Dùng `-target` làm thói quen | Plan thiếu thay đổi phụ thuộc | Tách state hợp lý, full plan định kỳ |
-| Dùng `-lock=false` khi backend lỗi | Mất bảo vệ ghi đồng thời | Khắc phục lock/backend, chờ job |
-| Copy state sang root mới rồi chạy cả hai | Hai owner trên một resource | Di chuyển ownership có kiểm soát |
-| Cho CI dev quyền xóa RDS prod | Tách state nhưng không giới hạn API | RAM role và account separation |
-| Chỉ review tổng số thay đổi | Bỏ sót replacement/destroy nhạy cảm | Review resource address, tác động gián tiếp, plan JSON |
-| Xóa bucket state cùng với stack đang quản lý | Mất nguồn sự thật và khả năng quản trị | Bootstrap backend độc lập |
-| Truyền output qua remote_state vô tội vạ | Lộ quyền đọc toàn bộ state nguồn | Dùng data source/parameter catalog được phân quyền |
+| One backend `key` for all environments | Overwrites/overlapping ownership, wrong plans | Separate keys, buckets, and roles per env and stack |
+| Swapping only `-var-file` thinking state changed | Terraform reuses prior state | Use separate roots / re-init backend and verify state key |
+| Relying solely on workspaces to isolate prod | Weak permission boundaries, easy workspace mistakes | Separate roots, roles, accounts/buckets per requirements |
+| Putting passwords in backend config | Leaks via Git, `.terraform`, or saved plans | Use RAM roles/STS and secret managers |
+| Omitting Tablestore locking | Concurrent pipelines corrupt state | Configure and authorize Tablestore lock table |
+| Using `-target` routinely | Plans omit dependent updates | Split state properly; run regular full plans |
+| Passing `-lock=false` on backend errors | Disables concurrent-write protection | Fix lock/backend issues and wait for jobs |
+| Copying state to a new root and running both | Two owners fighting over one resource | Perform controlled ownership migration |
+| Giving dev CI rights to drop prod RDS | Split state without API isolation | Separate RAM roles and cloud accounts |
+| Reviewing only total add/change/destroy counts | Misses critical replacements or deletions | Review resource addresses, downstream impact, and plan JSON |
+| Deleting state bucket inside a managed stack | Loses source of truth and control | Bootstrap backend independently |
+| Exposing outputs via `terraform_remote_state` indiscriminately | Grants full read access to sensitive source state | Use permission-scoped data sources or parameter catalogs |
 
-## 14. Checklist áp dụng cho đội vận hành
+## 14. Operational Adoption Checklist
 
-- [ ] Đã có danh sách môi trường và root stack; mỗi resource có đúng một chủ sở hữu state.
-- [ ] Dev, staging, prod không dùng chung cùng backend object key.
-- [ ] Production dùng account/role và state storage được bảo vệ theo phân loại rủi ro.
-- [ ] OSS bucket private, HTTPS, mã hóa, versioning/backup và chính sách retention phù hợp.
-- [ ] Tablestore lock table tồn tại, đúng schema `LockID: String` và CI có quyền sử dụng.
-- [ ] Backend config không chứa AccessKey/password; không commit `.terraform`, state, plan hoặc thông tin nhạy cảm.
-- [ ] Root modules tách biệt; modules dùng chung có version/dependency được quản lý.
-- [ ] Pipeline xác minh environment, account, region, root, state key và role trước `plan/apply`.
-- [ ] Plan hiển thị create/update/replace/delete, có reviewer và chính sách approval tương ứng.
-- [ ] Production apply bằng saved plan, một runner có quyền; state locking không bị vô hiệu hóa.
-- [ ] Đã định nghĩa thứ tự phụ thuộc network → compute/data và cách truyền output an toàn.
-- [ ] Có quy trình migrate state, force unlock, drift, backup và recovery đã diễn tập.
-- [ ] Người vận hành biết dừng triển khai khi plan xuất hiện tài nguyên ngoài phạm vi cho phép.
+- [ ] Environments and root stacks are inventoried; every resource has exactly one owning state.
+- [ ] Dev, staging, and prod never share the same backend object key.
+- [ ] Production uses accounts, roles, and state storage hardened per risk classification.
+- [ ] OSS bucket is private with HTTPS, encryption, versioning/backups, and proper retention.
+- [ ] Tablestore lock table exists with `LockID: String` schema and CI permissions.
+- [ ] Backend configs hold no AccessKeys/passwords; `.terraform`, state, plans, and secrets are excluded from Git.
+- [ ] Root modules are isolated; shared modules have versioned dependencies.
+- [ ] Pipelines verify environment, account, region, root, state key, and role before `plan`/`apply`.
+- [ ] Plans highlight create/update/replace/delete clearly with assigned reviewers and approvals.
+- [ ] Production applies run from saved plans on a single authorized runner with locking enabled.
+- [ ] Cross-stack dependency ordering (`network → compute/data`) and safe output sharing are defined.
+- [ ] State migration, `force-unlock`, drift, backup, and recovery drills are documented and practiced.
+- [ ] Operators halt deployments immediately whenever plans touch out-of-scope resources.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Vì sao chạy `terraform plan -var-file=prod.tfvars` trong cùng root đang trỏ vào state dev có thể gây lỗi nghiêm trọng?
-2. Remote backend OSS và Tablestore làm gì, và state locking **không** ngăn được dạng thay đổi nào?
-3. Một nhóm đã tách `prod/network` và `prod/data` thành hai state. Như vậy đã đủ bảo đảm RAM role network không thể xóa RDS hay chưa?
-4. Khi `prod/compute` cần VPC ID từ `prod/network`, tại sao `terraform_remote_state` có thể gây rủi ro phân quyền?
-5. Tại sao `terraform workspace` không đồng nghĩa với một ranh giới bảo mật giữa dev và production?
-6. Đổi backend của state cũ khác gì với chuyển tài nguyên từ state lớn sang state mới?
-7. Khi thấy plan đề xuất tạo lại một ECS đã tồn tại, những thông tin nào cần kiểm tra trước khi apply?
-8. Vì sao nên tránh `-target` trong quy trình triển khai thường xuyên?
+1. Why can running `terraform plan -var-file=prod.tfvars` in a root pointing at dev state cause severe incidents?
+2. What do OSS remote backend and Tablestore each provide, and what kinds of changes does state locking **not** prevent?
+3. A team splits `prod/network` and `prod/data` into two states. Is that alone enough to prevent the network RAM role from deleting RDS?
+4. When `prod/compute` needs the VPC ID from `prod/network`, why can `terraform_remote_state` create an authorization risk?
+5. Why is `terraform workspace` not equivalent to a security boundary between dev and production?
+6. How does migrating an old state's backend differ from splitting resources out of one large state into a new state?
+7. When a plan proposes recreating an existing ECS instance, what should you inspect before `apply`?
+8. Why should `-target` be avoided in routine deployment workflows?
 
-**Gợi ý trả lời:** (1) Biến không làm đổi state key; Terraform có thể đối chiếu sai tài nguyên. (2) OSS lưu state, Tablestore khóa ghi; không ngăn sửa trực tiếp từ Console/API. (3) Chưa; phải hạn chế quyền RAM, pipeline, tài khoản. (4) Người đọc outputs thường cần quyền đọc toàn bộ state nguồn. (5) Không tách danh tính và quyền. (6) Một bên đổi nơi lưu của cùng tập resource; bên kia thay quyền sở hữu giữa các root/state. (7) Kiểm tra root, backend, account/region, state list, ID thực và drift/import. (8) Có thể bỏ sót các phụ thuộc/đổi trạng thái khác; nên thiết kế ranh giới state rõ.
+**Answer hints:** (1) Variable files do not change the state key; Terraform matches live resources against the wrong state. (2) OSS stores state and Tablestore serializes writes; neither blocks direct Console/API edits. (3) No—you must also restrict RAM, pipeline, and account permissions. (4) Consumers typically need read permission on the entire source state file. (5) Workspaces do not isolate identities or cloud permissions. (6) One relocates storage for the same resource set; the other transfers ownership across roots/states. (7) Verify root, backend, account/region, state list, real IDs, and drift/imports. (8) It skips parts of the dependency graph; design clean state boundaries instead.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-Tài liệu chính thức để tra cứu và kiểm tra theo phiên bản Terraform, Alibaba Cloud và tổ chức đang dùng:
+Official documentation to verify against your exact Terraform version, Alibaba Cloud environment, and organizational standards:
 
-1. [Alibaba Cloud Terraform — Quick start for Alibaba Cloud OSS Backend for Terraform](https://www.alibabacloud.com/help/en/terraform/five-minute-introduction-to-alibaba-cloud-terraform-oss-backend) — cấu hình OSS, Tablestore và remote state.
-2. [Alibaba Cloud Terraform — Terraform state](https://www.alibabacloud.com/help/en/terraform/introduction-to-terraform-state) — khái niệm state, versioning, locking và các rủi ro.
-3. [Alibaba Cloud Terraform — Storage and security of Terraform state files](https://www.alibabacloud.com/help/en/terraform/storage-and-security-of-terraform-state-file) — IAM/RAM, mã hóa, phân vùng, state nhạy cảm và IaC Service.
-4. [Alibaba Cloud Terraform — IaC Service overview](https://www.alibabacloud.com/help/en/terraform/iac-service-overview) — môi trường, template version, stack và managed state.
-5. [HashiCorp Terraform — OSS backend](https://developer.hashicorp.com/terraform/language/backend/oss) — tham số `bucket/prefix/key`, `tablestore_table` và bảng có khóa `LockID`.
-6. [HashiCorp Terraform — Backend configuration](https://developer.hashicorp.com/terraform/language/backend) — partial backend configuration và `-backend-config`.
-7. [HashiCorp Terraform — State locking](https://developer.hashicorp.com/terraform/language/state/locking) — khóa state và lưu ý khi `force-unlock`.
-8. [HashiCorp Terraform — Workspaces](https://developer.hashicorp.com/terraform/language/state/workspaces) — tính chất của workspace và giới hạn khi tách môi trường.
-9. [HashiCorp Terraform — Resource targeting](https://developer.hashicorp.com/terraform/tutorials/state/resource-targeting) — giới hạn và cách sử dụng `-target`.
-10. [HashiCorp Terraform — Import existing resources](https://developer.hashicorp.com/terraform/language/import) — cơ chế import tài nguyên đã tồn tại khi thay đổi ownership.
+1. [Alibaba Cloud Terraform — Quick start for Alibaba Cloud OSS Backend for Terraform](https://www.alibabacloud.com/help/en/terraform/five-minute-introduction-to-alibaba-cloud-terraform-oss-backend) — configuring OSS, Tablestore, and remote state.
+2. [Alibaba Cloud Terraform — Terraform state](https://www.alibabacloud.com/help/en/terraform/introduction-to-terraform-state) — state concepts, versioning, locking, and risks.
+3. [Alibaba Cloud Terraform — Storage and security of Terraform state files](https://www.alibabacloud.com/help/en/terraform/storage-and-security-of-terraform-state-file) — IAM/RAM, encryption, partitioning, sensitive state, and IaC Service.
+4. [Alibaba Cloud Terraform — IaC Service overview](https://www.alibabacloud.com/help/en/terraform/iac-service-overview) — environments, template versions, stacks, and managed state.
+5. [HashiCorp Terraform — OSS backend](https://developer.hashicorp.com/terraform/language/backend/oss) — `bucket/prefix/key`, `tablestore_table`, and `LockID` schema.
+6. [HashiCorp Terraform — Backend configuration](https://developer.hashicorp.com/terraform/language/backend) — partial backend configuration and `-backend-config`.
+7. [HashiCorp Terraform — State locking](https://developer.hashicorp.com/terraform/language/state/locking) — locking mechanics and `force-unlock` precautions.
+8. [HashiCorp Terraform — Workspaces](https://developer.hashicorp.com/terraform/language/state/workspaces) — workspace behavior and limits for environment isolation.
+9. [HashiCorp Terraform — Resource targeting](https://developer.hashicorp.com/terraform/tutorials/state/resource-targeting) — limitations and appropriate usage of `-target`.
+10. [HashiCorp Terraform — Import existing resources](https://developer.hashicorp.com/terraform/language/import) — adopting existing resources during ownership transfers.

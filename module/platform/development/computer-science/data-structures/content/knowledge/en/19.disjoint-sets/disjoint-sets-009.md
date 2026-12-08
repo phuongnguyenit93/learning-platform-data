@@ -1,24 +1,24 @@
-# Duy trì kích thước và thông tin tổng hợp của mỗi nhóm
+# Maintaining Size and Aggregate Information for Each Group
 
-Disjoint Set Union (DSU), còn gọi là Union-Find, duy trì một phân hoạch các phần tử thành những nhóm rời nhau. Hai thao tác nền tảng là tìm đại diện của nhóm chứa một phần tử và hợp nhất hai nhóm. Trong nhiều bài toán, chỉ biết hai phần tử có cùng nhóm hay không là chưa đủ: ta còn cần biết **nhóm có bao nhiêu phần tử, tổng giá trị, giá trị nhỏ nhất/lớn nhất hoặc một thống kê khác**.
+Disjoint Set Union (DSU), also called Union-Find, maintains a partition of elements into disjoint groups. The two foundational operations are finding the representative of the group containing an element and merging two groups. In many problems, merely knowing whether two elements belong to the same group is not enough: we also need to know **how many elements are in a group, their sum of values, minimum/maximum value, or another statistic**.
 
-DSU có thể duy trì các thông tin đó với chi phí rất thấp nếu ta chọn đúng metadata và cập nhật nó tại đúng thời điểm. Quy tắc quan trọng nhất là: **metadata của một nhóm được lưu tại root đại diện của nhóm**. Khi hai nhóm khác nhau được hợp nhất, ta kết hợp metadata của hai root; khi hai phần tử vốn đã cùng nhóm, không có gì để kết hợp. Nén đường đi trong find chỉ thay đổi hình dạng cây cha, không thay đổi thành viên của nhóm nên không cần tính lại aggregate.
+DSU can maintain such information at very low cost if we pick the right metadata and update it at the right time. The single most important rule is: **metadata for a group is stored at the group's representative root**. When two distinct groups are merged, we combine the metadata of both roots; when two elements are already in the same group, there is nothing to combine. Path compression during find only changes parent-tree shape without altering group membership, so aggregates never need to be recomputed.
 
-Bài thuộc chương **Tập hợp rời nhau** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; trọng tâm là **bất biến, thao tác và độ phức tạp thời gian/bộ nhớ**. Bài này tập trung vào cách duy trì kích thước và aggregate của mỗi component trong DSU, cách kết hợp metadata khi union, xử lý trường hợp hai phần tử đã cùng nhóm, và kiểm tra tính nhất quán sau chuỗi thao tác.
+This lesson belongs to the **Disjoint Sets** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds data structure foundations through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; the emphasis is on **invariants, operations, and time/space complexity**. This lesson focuses on maintaining size and aggregates per component in DSU, combining metadata on union, handling the same-group case, and verifying consistency after operation sequences.
 
-## 1. DSU biểu diễn các nhóm rời nhau như thế nào?
+## 1. How Does DSU Represent Disjoint Groups?
 
-Giả sử có n phần tử được đánh số từ 0 đến n-1. Ban đầu mỗi phần tử là một nhóm riêng. DSU biểu diễn mỗi nhóm bằng một cây có gốc:
+Suppose there are n elements numbered 0 to n-1. Initially each element is its own group. DSU represents each group by a rooted tree:
 
-- Mỗi phần tử có một con trỏ cha parent.
-- Root là phần tử có parent[root] = root.
-- Mọi phần tử trong cùng nhóm đi theo các con trỏ cha cuối cùng tới cùng một root.
-- Hai phần tử thuộc cùng nhóm khi và chỉ khi find của chúng trả về cùng root.
+- Each element has a parent pointer `parent`.
+- A root is an element with `parent[root] = root`.
+- Every element in the same group follows parent pointers and eventually reaches the same root.
+- Two elements belong to the same group if and only if their finds return the same root.
 
-Ví dụ:
+Example:
 
 ~~~text
-Nhóm A:                 Nhóm B:
+Group A:                 Group B:
 
       0                       4
      / \                     /
@@ -26,70 +26,70 @@ Nhóm A:                 Nhóm B:
        /
       3
 
-Các phần tử A có cùng root 0.
-Các phần tử B có cùng root 4.
+Elements of A share root 0.
+Elements of B share root 4.
 ~~~
 
-Cây DSU không phải cây tìm kiếm. Không có thứ tự khóa giữa các phần tử và hình dạng cây chỉ phục vụ tìm đại diện nhanh.
+A DSU tree is not a search tree. There is no key ordering among elements, and tree shape serves solely to find representatives quickly.
 
-### 1.1. Hai thao tác nền tảng
+### 1.1. Two Foundational Operations
 
-- **find(x):** trả về root đại diện của nhóm chứa x.
-- **union(a, b):** nếu a và b thuộc hai nhóm khác nhau, hợp nhất hai nhóm; nếu đã cùng nhóm thì không thay đổi phân hoạch.
+- **find(x):** returns the representative root of the group containing x.
+- **union(a, b):** if a and b belong to different groups, merges the two groups; if already in the same group, leaves the partition unchanged.
 
-Với union by size và path compression, một chuỗi m thao tác trên n phần tử có chi phí amortized gần tuyến tính, thường được viết O(m α(n)), trong đó α là hàm Ackermann nghịch đảo tăng cực chậm.
+With union by size and path compression, a sequence of m operations on n elements has nearly linear amortized cost, usually written O(m α(n)), where α is the extraordinarily slowly growing inverse Ackermann function.
 
-## 2. Kích thước component là metadata cơ bản nhất
+## 2. Component Size Is the Most Basic Metadata
 
-Để biết nhóm chứa x có bao nhiêu phần tử, ta lưu mảng size. Ý nghĩa của size[root] là **số phần tử trong component mà root đại diện**.
+To know how many elements belong to the group containing x, we store a `size` array. The meaning of `size[root]` is **the number of elements in the component represented by root**.
 
-Ban đầu:
+Initially:
 
 ~~~text
 parent = [0, 1, 2, 3, 4]
 size   = [1, 1, 1, 1, 1]
 ~~~
 
-Mỗi phần tử là root của nhóm một phần tử, nên size của từng root bằng 1.
+Each element is the root of a single-element group, so each root's size equals 1.
 
-Sau union(0, 1):
+After union(0, 1):
 
 ~~~text
 parent = [0, 0, 2, 3, 4]
 size   = [2, 1, 1, 1, 1]
 ~~~
 
-Root 0 đại diện cho nhóm {0, 1}, vì vậy size[0] = 2. Giá trị size[1] không còn là metadata có hiệu lực của một root; nút 1 không còn là đại diện.
+Root 0 represents group {0, 1}, so size[0] = 2. The value size[1] is no longer valid metadata for a root; node 1 is no longer a representative.
 
-Sau union(2, 3), rồi union(0, 2):
+After union(2, 3), then union(0, 2):
 
 ~~~text
 parent = [0, 0, 0, 2, 4]
 size   = [4, 1, 1, 1, 1]
 ~~~
 
-Nhóm root 0 có bốn phần tử {0, 1, 2, 3}. Giá trị size ở các vị trí 1, 2, 3 có thể còn sót lại từ trước, nhưng **chỉ đọc size[find(x)]**.
+The group rooted at 0 has four elements {0, 1, 2, 3}. Size values at positions 1, 2, and 3 may hold leftover values from earlier, so **only read size[find(x)]**.
 
-### 2.1. Bất biến size
+### 2.1. Size Invariant
 
-Với mọi root r:
+For every root r:
 
 \[
 size[r] = |\{x \mid find(x)=r\}|.
 \]
 
-Nói cách khác, size tại root phải bằng số phần tử thật sự thuộc component đó.
+In other words, size at a root must equal the number of elements actually belonging to that component.
 
-Với nút không phải root, giá trị size[node] không được dùng để trả lời truy vấn component size. Nó có thể là giá trị cũ; implementation có thể xóa hoặc giữ lại để debug, nhưng các thuật toán phải chỉ truy cập metadata qua root.
+For a non-root node, `size[node]` must not be used to answer component size queries. It may be an outdated value; an implementation may delete it or leave it for debugging, but algorithms must access metadata only through the root.
 
-## 3. Union by size duy trì kích thước như thế nào?
+## 3. How Does Union by Size Maintain Sizes?
 
-Khi hợp nhất hai nhóm, trước hết phải tìm root của cả hai phần tử. Gọi hai root là ra và rb.
+When merging two groups, first find the roots of both elements. Call the two roots ra and rb.
 
-- Nếu ra == rb, hai phần tử đã cùng nhóm: không đổi parent, size hay aggregate.
-- Nếu khác nhau, chọn root của nhóm lớn hơn làm root mới.
-- Gắn root của nhóm nhỏ hơn làm con của root lớn hơn.
-- Cộng kích thước hai nhóm tại root mới.
+- If ra == rb, the two elements are already in the same group: do not change parent, size, or aggregates.
+- If they differ, choose the root of the larger group as the new root.
+- Attach the root of the smaller group as a child of the larger root.
+- Add the two group sizes at the new root.
 
 Pseudocode:
 
@@ -98,11 +98,11 @@ union(a, b):
     ra = find(a)
     rb = find(b)
 
-    nếu ra == rb:
+    if ra == rb:
         return false
 
-    nếu size[ra] < size[rb]:
-        đổi ra và rb
+    if size[ra] < size[rb]:
+        swap ra and rb
 
     parent[rb] = ra
     size[ra] = size[ra] + size[rb]
@@ -110,26 +110,26 @@ union(a, b):
     return true
 ~~~
 
-Nếu hai nhóm bằng kích thước, có thể chọn một trong hai root làm root mới theo quy tắc nhất quán. Kết quả phân hoạch giống nhau dù root cụ thể có thể khác.
+If the two groups have equal size, either root can be chosen as the new root under a consistent rule. The resulting partition is identical regardless of which specific root is picked.
 
-### 3.1. Vì sao gắn cây nhỏ dưới cây lớn?
+### 3.1. Why Attach the Smaller Tree Under the Larger Tree?
 
-Union by size giới hạn chiều cao cây DSU trước khi path compression. Mỗi lần một phần tử tăng độ sâu, nó phải thuộc cây nhỏ hơn được gắn vào cây lớn hơn hoặc cây có kích thước ít nhất bằng nó. Do đó kích thước component chứa phần tử đó ít nhất tăng gấp đôi.
+Union by size limits DSU tree height before path compression. Each time an element's depth increases, it must belong to a smaller tree attached to a larger tree or one of at least equal size. Therefore the size of the component containing that element at least doubles.
 
-Một phần tử không thể tăng độ sâu quá O(log n) lần vì component không thể vượt quá n phần tử. Vì vậy chiều cao trước nén đường đi là O(log n).
+An element cannot increase in depth more than O(log n) times because a component cannot exceed n elements. Thus pre-compression height is O(log n).
 
-Path compression tiếp tục làm các đường find sau ngắn hơn. Kết hợp hai kỹ thuật cho amortized O(α(n)) mỗi thao tác.
+Path compression makes subsequent find paths even shorter. Combining both techniques yields O(α(n)) amortized cost per operation.
 
-## 4. Duy trì nhiều aggregate cùng lúc
+## 4. Maintaining Multiple Aggregates Simultaneously
 
-Ngoài size, mỗi component có thể mang nhiều thông tin tổng hợp. Ví dụ mỗi phần tử i có một trọng số value[i]. Ta có thể duy trì:
+Besides size, each component can carry multiple aggregate statistics. For example, each element i has a weight `value[i]`. We can maintain:
 
-- sum[root]: tổng trọng số của mọi phần tử trong nhóm.
-- min_value[root]: trọng số nhỏ nhất.
-- max_value[root]: trọng số lớn nhất.
-- size[root]: số phần tử.
+- sum[root]: sum of weights of all elements in the group.
+- min_value[root]: minimum weight.
+- max_value[root]: maximum weight.
+- size[root]: number of elements.
 
-Ban đầu mỗi component chỉ có một phần tử:
+Initially each component has one element:
 
 ~~~text
 value = [7, 2, 9, 4]
@@ -140,14 +140,14 @@ min_value = [7, 2, 9, 4]
 max_value = [7, 2, 9, 4]
 ~~~
 
-Nếu hợp nhất nhóm {0,1} với nhóm {2,3}, metadata root mới được tính bằng cách kết hợp metadata hai root:
+If group {0,1} merges with group {2,3}, the new root's metadata is computed by combining the metadata of the two roots:
 
 - size = 2 + 2 = 4.
 - sum = 9 + 13 = 22.
 - min = min(2, 4) = 2.
 - max = max(7, 9) = 9.
 
-Kết quả:
+Result:
 
 ~~~text
 Component: {0, 1, 2, 3}
@@ -158,13 +158,13 @@ min_value = 2
 max_value = 9
 ~~~
 
-Các phép kết hợp này đều O(1), nên duy trì thêm một số lượng cố định aggregate không làm thay đổi bậc độ phức tạp của union.
+These combination operations are all O(1), so maintaining a fixed number of aggregates does not change the asymptotic complexity order of union.
 
-## 5. Quy tắc kết hợp metadata tại root
+## 5. Rules for Combining Metadata at the Root
 
-Mỗi loại aggregate có một hàm kết hợp riêng.
+Each type of aggregate has its own combination function.
 
-| Metadata | Giá trị ban đầu của phần tử x | Kết hợp hai nhóm A, B |
+| Metadata | Initial value for element x | Combining two groups A, B |
 | --- | --- | --- |
 | size | 1 | sizeA + sizeB |
 | sum | value[x] | sumA + sumB |
@@ -172,62 +172,62 @@ Mỗi loại aggregate có một hàm kết hợp riêng.
 | maximum | value[x] | max(maxA, maxB) |
 | xor | value[x] | xorA XOR xorB |
 | gcd | value[x] | gcd(gcdA, gcdB) |
-| count theo loại | 1 nếu x thuộc loại cần đếm, ngược lại 0 | countA + countB |
+| count by type | 1 if x belongs to target type, else 0 | countA + countB |
 
-Các hàm cộng, min, max, xor và gcd có tính kết hợp; nhiều aggregate còn có tính giao hoán. Vì DSU có thể chọn root mới dựa trên size, aggregate thông thường nên không phụ thuộc vào việc root nào thắng.
+Addition, min, max, xor, and gcd are associative; many aggregates are also commutative. Because DSU can choose the winning root based on size, aggregates should normally not depend on which root wins.
 
-### 5.1. Dùng tổng và số lượng để tính trung bình
+### 5.1. Using Sum and Count to Compute Averages
 
-Không nên chỉ lưu average rồi lấy trung bình của hai average khi merge. Ví dụ nhóm A có 2 phần tử, trung bình 10; nhóm B có 8 phần tử, trung bình 20. Trung bình của toàn nhóm không phải (10+20)/2 = 15.
+Do not store only `average` and take the average of two averages on merge. For instance, group A has 2 elements with average 10; group B has 8 elements with average 20. The average of the whole group is not (10+20)/2 = 15.
 
-Hãy lưu cặp (sum, count):
+Store the pair (sum, count):
 
 \[
 average = \frac{sum}{count}.
 \]
 
-Khi merge:
+On merge:
 
 \[
 sum_{new}=sum_A+sum_B,\qquad
 count_{new}=count_A+count_B.
 \]
 
-Sau đó tính average khi truy vấn. Đây là ví dụ của việc chọn metadata đủ thông tin để kết hợp đúng.
+Then compute the average on query. This illustrates choosing metadata rich enough to combine accurately.
 
-### 5.2. Thống kê phương sai
+### 5.2. Variance Statistics
 
-Nếu cần tính phương sai, có thể lưu count, sum và sum of squares:
+To compute variance, you can store count, sum, and sum of squares:
 
 \[
 variance = \frac{sumSq}{count} -
 \left(\frac{sum}{count}\right)^2.
 \]
 
-Khi merge, cộng từng thành phần tương ứng. Trong hệ thống số thực, cần cân nhắc sai số làm tròn và có thể dùng thuật toán thống kê ổn định hơn nếu yêu cầu độ chính xác cao.
+On merge, add each corresponding component. In floating-point systems, consider rounding error and use more numerically stable statistical algorithms if high precision is required.
 
-### 5.3. Metadata không phải lúc nào cũng cộng được
+### 5.3. Metadata Is Not Always Additive
 
-Ví dụ số lượng phần tử phân biệt trong một component không thể luôn tính bằng distinctA + distinctB, vì hai nhóm có thể chứa cùng một nhãn. Nếu muốn đếm nhãn duy nhất, cần lưu cấu trúc tập hợp và hợp nhất chúng, thường dùng small-to-large; chi phí khi đó không còn O(1) cho mỗi union.
+For example, the number of distinct elements in a component cannot always be computed as distinctA + distinctB, because the two groups might contain the same label. To count unique labels, you must store a set structure and merge sets, typically using small-to-large merging; the cost is then no longer O(1) per union.
 
-Nguyên tắc: chỉ dùng công thức kết hợp O(1) khi metadata thực sự đủ để suy ra kết quả của hợp hai nhóm.
+Principle: only use an O(1) combine formula when the metadata genuinely suffices to derive the result of the union of two groups.
 
-## 6. Cập nhật aggregate khi union thành công
+## 6. Updating Aggregates on Successful Union
 
-Sau khi tìm hai root và chọn root thắng, phải kết hợp metadata **trước khi bỏ thông tin cần thiết của root thua**. Với các aggregate giao hoán, thứ tự cộng/kết hợp không ảnh hưởng kết quả.
+After finding both roots and selecting the winning root, metadata must be combined **before discarding any needed information from the losing root**. For commutative aggregates, the order of addition/combination does not affect the result.
 
-Pseudocode tổng quát:
+General pseudocode:
 
 ~~~text
 union(a, b):
     ra = find(a)
     rb = find(b)
 
-    nếu ra == rb:
+    if ra == rb:
         return false
 
-    nếu size[ra] < size[rb]:
-        đổi ra và rb
+    if size[ra] < size[rb]:
+        swap ra and rb
 
     parent[rb] = ra
 
@@ -238,30 +238,30 @@ union(a, b):
     return true
 ~~~
 
-Có thể gán parent sau khi kết hợp metadata, miễn là cả hai root và metadata cũ vẫn được đọc đúng. Điều quan trọng là thao tác phải được thực hiện nhất quán và không dùng metadata của một nút đã trở thành non-root như thể nó còn là đại diện.
+You can set parent after combining metadata, as long as both roots and old metadata are read properly. What matters is performing the update consistently and never treating the metadata of a node that became a non-root as if it were still a representative.
 
-### 6.1. Trường hợp hai phần tử đã cùng nhóm
+### 6.1. Case Where Two Elements Are Already in the Same Group
 
-Ví dụ gọi union(1, 3), trong khi find(1) == find(3):
+For example, calling union(1, 3) when find(1) == find(3):
 
-- Không cộng size lần nữa.
-- Không cộng sum lần nữa.
-- Không cập nhật min/max.
-- Không giảm component_count.
-- Trả về false hoặc trạng thái “không có thay đổi”.
+- Do not add size again.
+- Do not add sum again.
+- Do not update min/max.
+- Do not decrement component_count.
+- Return false or a "no change" status.
 
-Đây là trường hợp rất quan trọng trong đồ thị: một cạnh có thể nối hai đỉnh vốn đã liên thông qua đường khác. Nếu cứ cộng aggregate dù root bằng nhau, size và sum sẽ tăng sai dù tập thành viên không đổi.
+This case is crucial in graphs: an edge may connect two vertices already connected via another path. If you blindly add aggregates even when the roots match, size and sum will inflate falsely despite an unchanged member set.
 
-### 6.2. Root thua giữ metadata cũ
+### 6.2. The Losing Root Retains Old Metadata
 
-Sau khi gắn rb dưới ra, metadata tại rb không còn được dùng cho truy vấn component. Có thể để giá trị cũ hoặc xóa/reset để tránh hiểu nhầm. Không nên dựa vào metadata của rb sau union; mọi truy vấn phải gọi find để lấy root hiện tại.
+After attaching rb under ra, metadata at rb is no longer used for component queries. You may leave old values or delete/reset them to prevent confusion. Never rely on rb's metadata after union; all queries must call find to obtain the current root.
 
-## 7. Path compression không cần kết hợp aggregate
+## 7. Path Compression Does Not Re-Combine Aggregates
 
-Path compression trong find thay đổi đường đi tới root:
+Path compression in find changes paths toward the root:
 
 ~~~text
-Trước find(3):
+Before find(3):
 
        0
        |
@@ -271,27 +271,27 @@ Trước find(3):
        |
        3
 
-Sau find(3):
+After find(3):
 
        0
      / | \
     1  2  3
 ~~~
 
-Các phần tử trong component vẫn y nguyên. Không có phần tử nào được thêm hoặc xóa; chỉ có parent pointer được rút ngắn.
+The elements in the component remain identical. No elements are added or removed; only parent pointers are shortened.
 
-Do đó:
+Therefore:
 
-- size[root] không đổi.
-- sum[root] không đổi.
-- min/max[root] không đổi.
-- component_count không đổi.
+- size[root] does not change.
+- sum[root] does not change.
+- min/max[root] does not change.
+- component_count does not change.
 
-Không cập nhật aggregate trong mỗi bước path compression. Việc đó vừa không cần thiết, vừa có nguy cơ cộng trùng metadata nếu coi các cây con trung gian là các nhóm riêng.
+Do not update aggregates during path compression steps. Doing so is both unnecessary and risks double-counting metadata if intermediate subtrees are mistakenly treated as separate groups.
 
-## 8. Cài đặt DSU duy trì size, sum, min và max bằng Python
+## 8. Python DSU Maintaining size, sum, min, and max
 
-Ví dụ dưới đây dùng union by size và path halving. Các metadata chỉ có ý nghĩa tại root; API truy vấn luôn gọi find trước.
+The example below uses union by size and path halving. Metadata is meaningful only at roots; query APIs always call find first.
 
 ~~~python
 class DSU:
@@ -306,9 +306,9 @@ class DSU:
 
     def find(self, x):
         if not 0 <= x < self.n:
-            raise IndexError("phần tử nằm ngoài DSU")
+            raise IndexError("element out of DSU range")
 
-        # Path halving: rút ngắn đường đi khi tìm root.
+        # Path halving: shorten path while finding root.
         while self.parent[x] != x:
             self.parent[x] = self.parent[self.parent[x]]
             x = self.parent[x]
@@ -322,14 +322,14 @@ class DSU:
         if ra == rb:
             return False
 
-        # Root của component lớn hơn sẽ được giữ lại.
+        # The larger component's root is kept.
         if self.size[ra] < self.size[rb]:
             ra, rb = rb, ra
 
-        # Gắn root nhỏ vào root lớn.
+        # Attach smaller root to larger root.
         self.parent[rb] = ra
 
-        # Kết hợp metadata tại root mới.
+        # Combine metadata at the new root.
         self.size[ra] += self.size[rb]
         self.total[ra] += self.total[rb]
         self.minimum[ra] = min(self.minimum[ra], self.minimum[rb])
@@ -354,7 +354,7 @@ class DSU:
         return self.find(a) == self.find(b)
 ~~~
 
-### 8.1. Ví dụ sử dụng
+### 8.1. Usage Example
 
 ~~~python
 values = [7, 2, 9, 4, 6]
@@ -379,7 +379,7 @@ assert dsu.component_min(1) == 2
 assert dsu.component_max(0) == 9
 assert dsu.component_count == 2
 
-# Hai phần tử đã cùng nhóm: không cộng metadata lần nữa.
+# Two elements already in the same group: do not add metadata again.
 before_size = dsu.component_size(0)
 before_sum = dsu.component_sum(0)
 before_components = dsu.component_count
@@ -390,11 +390,11 @@ assert dsu.component_sum(0) == before_sum
 assert dsu.component_count == before_components
 ~~~
 
-Các truy vấn component nhận bất kỳ phần tử nào trong nhóm. Chúng gọi find để lấy root, rồi đọc metadata ở root đó.
+Component query methods accept any element in the group. They call find to retrieve the root, then read metadata at that root.
 
-## 9. Duy trì aggregate bằng hàm combine tổng quát
+## 9. Maintaining Aggregates with a Generic combine Function
 
-Nếu có nhiều loại metadata, có thể đóng gói chúng thành một object hoặc tuple và định nghĩa hàm combine. Ví dụ một component lưu (count, sum, min, max):
+If there are multiple types of metadata, you can bundle them into an object or tuple and define a combine function. For example, a component storing (count, sum, min, max):
 
 ~~~python
 def combine_aggregate(left, right):
@@ -409,64 +409,64 @@ def combine_aggregate(left, right):
     )
 ~~~
 
-Mỗi root có một aggregate. Khi union thành công:
+Each root holds an aggregate. On a successful union:
 
 ~~~python
 aggregate[ra] = combine_aggregate(aggregate[ra], aggregate[rb])
 ~~~
 
-Nếu mỗi lần combine là O(1), chi phí union vẫn O(α(n)) amortized, do find chi phối. Nếu aggregate chứa một map hoặc set lớn và combine cần duyệt nhiều phần tử, phải cộng chi phí combine vào phân tích.
+If each combine is O(1), union remains O(α(n)) amortized, dominated by find. If the aggregate contains a large map or set and combine must iterate over many elements, the combine cost must be added to the analysis.
 
-### 9.1. Kết hợp phải đúng với semantics của nhóm
+### 9.1. Combination Must Match Group Semantics
 
-Aggregate không chỉ là phép tính thuận tiện; nó phải phản ánh chính xác hợp các thành viên. Ví dụ:
+An aggregate is not merely a convenient computation; it must accurately reflect the union of members. For example:
 
-- Tổng: cộng hai tổng.
-- Min/max: lấy min/max hai giá trị tổng hợp.
-- Số lượng theo loại: cộng vector bộ đếm nếu các nhóm rời nhau.
-- Tập nhãn duy nhất: phải hợp hai tập, không cộng số lượng distinct.
-- Trung bình: kết hợp sum và count, không lấy trung bình hai average.
-- Median: chỉ lưu median của từng nhóm là không đủ để tính median hợp nhất.
+- Sum: add both sums.
+- Min/max: take min/max of both aggregate values.
+- Count by type: add counter vectors if groups are disjoint.
+- Set of unique labels: must union both sets, not add distinct counts.
+- Average: combine sum and count, do not average two averages.
+- Median: storing only each group's median is insufficient to compute the merged median.
 
-Trước khi thêm metadata, hãy trả lời: từ aggregate của A và B, có tính được aggregate của A ∪ B mà không cần truy cập từng phần tử không?
+Before adding metadata, answer: from the aggregates of A and B, can the aggregate of A ∪ B be computed without accessing individual elements?
 
-## 10. Truy vấn thông tin của component
+## 10. Querying Component Information
 
-Sau khi metadata được duy trì, các truy vấn rất ngắn:
+Once metadata is maintained, queries are concise:
 
-| Truy vấn | Cách tính | Chi phí amortized |
+| Query | How to compute | Amortized cost |
 | --- | --- | --- |
-| Hai phần tử cùng nhóm? | find(a) == find(b) | O(α(n)) |
-| Kích thước nhóm | size[find(x)] | O(α(n)) |
-| Tổng nhóm | total[find(x)] | O(α(n)) |
-| Min/max nhóm | minimum/maximum[find(x)] | O(α(n)) |
-| Số component | component_count | O(1) |
+| Two elements in same group? | find(a) == find(b) | O(α(n)) |
+| Group size | size[find(x)] | O(α(n)) |
+| Group sum | total[find(x)] | O(α(n)) |
+| Group min/max | minimum/maximum[find(x)] | O(α(n)) |
+| Component count | component_count | O(1) |
 
-Các truy vấn aggregate không duyệt mọi thành viên của nhóm. Chúng chỉ tìm root rồi đọc metadata đã được duy trì từ trước.
+Aggregate queries do not scan all members of a group. They simply find the root and read pre-maintained metadata.
 
-### 10.1. Component count
+### 10.1. Component Count
 
-Nếu DSU bắt đầu với n phần tử riêng, component_count = n. Mỗi union thành công giảm số component đi đúng một. Union thất bại vì hai phần tử đã cùng nhóm không thay đổi số component.
+If DSU starts with n singleton elements, component_count = n. Each successful union reduces the component count by exactly one. A union that fails because both elements are already in the same group does not change the component count.
 
-Vì vậy:
+Thus:
 
 \[
-components = n - (\text{số union thành công}).
+components = n - (\text{number of successful unions}).
 \]
 
-Không nên giảm component_count vô điều kiện ở mọi lời gọi union.
+Do not decrement component_count unconditionally on every union call.
 
-## 11. Khi giá trị của một phần tử thay đổi
+## 11. When an Element's Value Changes
 
-Một trường hợp khác với union là cập nhật thuộc tính của một phần tử trong nhóm.
+A different scenario from union is updating an attribute of an element inside a group.
 
-Giả sử value[x] thay đổi từ old sang new. Với aggregate tổng, có thể cập nhật bằng delta:
+Suppose value[x] changes from old to new. For a sum aggregate, it can be updated via a delta:
 
 \[
 sum[root] \mathrel{+}= new-old,\quad root=find(x).
 \]
 
-Ví dụ:
+Example:
 
 ~~~python
 def add_to_component_total(dsu, x, delta):
@@ -474,54 +474,54 @@ def add_to_component_total(dsu, x, delta):
     dsu.total[root] += delta
 ~~~
 
-Hàm này cập nhật tổng component nếu ý nghĩa là thay đổi giá trị đóng góp của phần tử x thêm delta.
+This function updates the component sum when the intent is to shift element x's contribution by delta.
 
-Tuy nhiên, min/max không dễ cập nhật khi một phần tử đang giữ cực trị bị tăng/giảm hoặc bị xóa. Nếu min hiện tại tăng lên, chỉ biết min cũ và giá trị mới của x không đủ để tìm min kế tiếp. Ta cần thêm cấu trúc như multiset/frequency map, heap có lazy deletion, hoặc tính lại từ thành viên khi cần.
+However, min/max is not easy to update when the element currently holding the extremum increases/decreases or is removed. If the current minimum increases, knowing only the old minimum and x's new value is not enough to find the next minimum. You would need extra structures like a multiset/frequency map, a heap with lazy deletion, or recomputation from members when needed.
 
-### 11.1. DSU không hỗ trợ tách nhóm thông thường
+### 11.1. Standard DSU Does Not Support Splitting Groups
 
-DSU chuẩn tối ưu cho thao tác **hợp nhất nhóm**. Nó không hỗ trợ xóa một phần tử khỏi component hay tách một component thành hai nhóm trong thời gian gần hằng số.
+Standard DSU is optimized for **merging groups**. It does not support removing an element from a component or splitting a component into two groups in nearly constant time.
 
-Nếu ứng dụng cần xóa cạnh trong đồ thị và cập nhật thành phần liên thông, DSU thông thường không đủ. Có thể cần offline dynamic connectivity với rollback DSU, segment tree over time, hoặc cấu trúc dynamic connectivity chuyên biệt.
+If an application needs to delete edges in a graph and update connected components, regular DSU is not enough. You may need offline dynamic connectivity with rollback DSU, a segment tree over time, or specialized dynamic connectivity structures.
 
-## 12. Aggregate nào kết hợp được trong O(1)?
+## 12. Which Aggregates Combine in O(1)?
 
-Một số aggregate rất phù hợp với DSU:
+Several aggregates fit DSU very well:
 
-| Aggregate | Metadata cần lưu | Combine khi merge |
+| Aggregate | Metadata to store | Combine on merge |
 | --- | --- | --- |
-| Kích thước | size | Cộng |
-| Tổng trọng số | sum | Cộng |
+| Size | size | Addition |
+| Total weight | sum | Addition |
 | Min/max | min, max | min/max |
 | XOR | xor | XOR |
 | GCD | gcd | gcd |
-| Đếm theo nhóm loại cố định | mảng/vector counts | Cộng từng ô |
-| Trung bình | sum, count | Cộng cả hai |
-| Trung bình và phương sai | count, sum, sumSq | Cộng các thành phần |
-| Tập phần tử phân biệt | set/map | Hợp tập, có chi phí theo kích thước |
+| Counts for fixed categories | counts array/vector | Element-wise addition |
+| Mean / average | sum, count | Add both |
+| Mean and variance | count, sum, sumSq | Add components |
+| Set of distinct elements | set/map | Set union, cost depends on size |
 
-Nếu vector đếm có số chiều cố định k, combine tốn O(k), nên union có chi phí O(α(n)+k). Nếu k là hằng số nhỏ, thường có thể xem là O(α(n)); nếu k tăng theo n, cần ghi rõ.
+If a counter vector has fixed dimension k, combine takes O(k), so union costs O(α(n)+k). If k is a small constant, it can usually be treated as O(α(n)); if k grows with n, state it explicitly.
 
-### 12.1. Metadata có thứ tự hoặc không giao hoán
+### 12.1. Ordered or Non-Commutative Metadata
 
-Union by size có thể đổi root thắng tùy kích thước. Với aggregate giao hoán như sum/min/max, điều đó không gây vấn đề. Với phép combine không giao hoán hoặc phụ thuộc thứ tự thành viên, DSU không cung cấp thứ tự tự nhiên cho phép gộp.
+Union by size can switch which root wins depending on size. For commutative aggregates like sum/min/max, that poses no issue. For non-commutative combination operations or those depending on member order, DSU provides no natural merge order.
 
-Ta cần định nghĩa semantics độc lập với root, lưu đủ thông tin để kết hợp theo một thứ tự chuẩn, hoặc dùng cấu trúc khác. Không nên dựa vào root được chọn để đại diện cho “phần tử đầu tiên” hay “nhóm bên trái”.
+You must define root-independent semantics, store enough information to combine in a canonical order, or choose another data structure. Never rely on the chosen root representing the "first element" or "left group".
 
-## 13. Kiểm tra bất biến DSU và metadata
+## 13. Verifying DSU and Metadata Invariants
 
-Một validator cho DSU cần xác minh:
+A validator for DSU should verify:
 
-1. Mỗi parent[i] nằm trong miền chỉ số hợp lệ.
-2. Đi theo parent cuối cùng phải tới một root.
-3. Không có chu trình trong chuỗi parent.
-4. Mỗi root tự trỏ tới chính nó.
-5. size[root] bằng số phần tử tìm được có root đó.
-6. Aggregate tại root bằng kết quả tính từ các thành viên.
-7. Số root bằng component_count.
-8. Nếu dùng union by size, chỉ cần bảo đảm size metadata đúng; không bắt buộc size ở non-root phải có giá trị hiện hành.
+1. Every parent[i] lies within valid index bounds.
+2. Following parent eventually reaches a root.
+3. There are no cycles in parent chains.
+4. Every root points to itself.
+5. size[root] equals the number of elements found to have that root.
+6. Aggregates at each root match the result computed from members.
+7. Number of roots equals component_count.
+8. If using union by size, only verify that root size metadata is accurate; non-roots are not required to hold up-to-date values.
 
-### 13.1. Validator cho DSU có tổng và kích thước
+### 13.1. Validator for DSU with Sum and Size
 
 ~~~python
 def validate_dsu(dsu, values):
@@ -538,7 +538,7 @@ def validate_dsu(dsu, values):
         if not isinstance(p, int) or not 0 <= p < n:
             return False
 
-    # Tìm root bằng cách dò có giới hạn để phát hiện chu trình.
+    # Find roots using a bounded walk to detect cycles.
     roots = []
     for start in range(n):
         node = start
@@ -552,7 +552,7 @@ def validate_dsu(dsu, values):
 
         roots.append(node)
 
-    # Tính lại kích thước và tổng từ các thành viên thật.
+    # Recompute size and sum from actual members.
     actual_size = [0] * n
     actual_sum = [0] * n
 
@@ -572,17 +572,17 @@ def validate_dsu(dsu, values):
     return root_count == dsu.component_count
 ~~~
 
-Validator minh họa này kiểm tra parent range, phát hiện chu trình, rồi tính lại size và sum. Nó giả định values là giá trị đóng góp hiện tại của từng phần tử và total[root] phải bằng tổng đó. Nếu DSU lưu min/max hoặc metadata khác, bổ sung phép tính lại tương ứng.
+This illustrative validator checks parent bounds, detects cycles, then recomputes size and sum. It assumes `values` holds each element's current contribution and `total[root]` must equal that sum. If DSU stores min/max or other metadata, add corresponding recomputations.
 
-### 13.2. Độ phức tạp validator
+### 13.2. Validator Complexity
 
-Để dễ kiểm tra, validator duyệt parent chain cho từng phần tử. Bản đơn giản này có worst-case O(n²) nếu cấu trúc đã hỏng và các đường đi dài; nó phù hợp minh họa/test nhỏ.
+For clarity, the validator walks the parent chain for each element. This simple version has O(n²) worst-case if the structure is already corrupted with long paths; it is suited for illustrations and small tests.
 
-Có thể tối ưu xuống O(n) bằng trạng thái ba màu hoặc memoization root sau khi phát hiện chu trình. Dù dùng cách nào, validator phải tránh gọi find thông thường trước khi xác minh parent chain không có chu trình, vì find có thể lặp vô hạn trên cấu trúc hỏng.
+It can be optimized to O(n) using three-color state or root memoization after cycle detection. Either way, a validator must avoid calling normal `find` before verifying parent chains are acyclic, since `find` could loop forever on a corrupted structure.
 
-## 14. Kiểm thử chuỗi union với mô hình tham chiếu
+## 14. Testing Union Sequences Against a Reference Model
 
-Một mô hình tham chiếu đơn giản có thể lưu tập thành viên cho mỗi nhóm. Khi union, tìm hai nhóm chứa a và b; nếu khác nhau, hợp chúng lại. Cách này chậm hơn DSU nhưng dễ kiểm tra và phù hợp test nhỏ.
+A simple reference model can store a member set for each group. On union, find the two sets containing a and b; if different, merge them. This approach is slower than DSU, yet easy to verify and suitable for small tests.
 
 ~~~python
 def reference_union(groups, a, b):
@@ -610,136 +610,136 @@ def check_dsu_against_reference(dsu, groups, values):
     assert dsu.component_count == len(groups)
 ~~~
 
-Trong test thực tế, nên giữ mapping từ phần tử tới group tham chiếu để tránh tìm tuyến tính mọi tập. Mục tiêu là độc lập về logic với DSU, không phải tối ưu tốc độ.
+In practical tests, keep a mapping from each element to its reference group to avoid linear scans over all sets. The goal is logical independence from DSU, not raw speed.
 
-### 14.1. Các trường hợp cần kiểm tra
+### 14.1. Cases to Test
 
-- Union hai phần tử riêng lẻ.
-- Union hai nhóm có kích thước khác nhau.
-- Union hai nhóm bằng kích thước.
-- Union hai phần tử đã cùng nhóm.
-- Union một phần tử với chính nó.
-- Nhiều lần union lặp lại cùng cặp.
-- Find nhiều lần để kích hoạt path compression.
-- Nhóm chứa giá trị âm, 0, dương và giá trị trùng.
-- Một nhóm lớn dần qua nhiều lần merge.
-- n = 0 và n = 1.
-- Aggregate có giá trị cực trị hoặc kiểu dữ liệu đặc biệt.
+- Union two singleton elements.
+- Union two groups of different sizes.
+- Union two groups of equal size.
+- Union two elements already in the same group.
+- Union an element with itself.
+- Multiple repeated unions of the same pair.
+- Repeated finds to trigger path compression.
+- Groups with negative, zero, positive, and duplicate values.
+- One group growing gradually over many merges.
+- n = 0 and n = 1.
+- Aggregates with extreme values or special data types.
 
-Sau mỗi thao tác, kiểm tra component count, size, sum/min/max và quan hệ same. Path compression nên được gọi xen kẽ để xác minh metadata không đổi.
+After each operation, verify component count, size, sum/min/max, and `same` relations. Path compression should be interleaved to confirm metadata stays unchanged.
 
-## 15. Ứng dụng thực tế
+## 15. Practical Applications
 
-### 15.1. Thành phần liên thông trong đồ thị
+### 15.1. Connected Components in Graphs
 
-Mỗi đỉnh là một phần tử DSU. Khi đọc một cạnh (u,v), gọi union(u,v). Sau khi xử lý các cạnh:
+Each vertex is a DSU element. When reading an edge (u,v), call union(u,v). After processing edges:
 
-- component_size(u) cho biết kích thước thành phần chứa u.
-- component_count cho biết số thành phần liên thông.
-- sum[root] có thể lưu tổng trọng số đỉnh trong thành phần.
-- min/max có thể lưu ID nhỏ nhất/lớn nhất trong thành phần.
+- component_size(u) gives the size of the component containing u.
+- component_count gives the number of connected components.
+- sum[root] can store the total vertex weight in the component.
+- min/max can store the smallest/largest ID in the component.
 
-Ví dụ, mạng xã hội có thể duy trì số tài khoản trong mỗi nhóm liên thông và tổng điểm hoạt động của nhóm khi thêm quan hệ kết nối.
+For instance, a social network can maintain the number of accounts in each connected group and the group's total activity score as connection relations are added.
 
-### 15.2. Kruskal và tổng trọng số cạnh
+### 15.2. Kruskal and Edge Weight Totals
 
-Trong thuật toán Kruskal, DSU giúp kiểm tra cạnh có nối hai component khác nhau hay tạo chu trình. Metadata component size có thể phục vụ thống kê hoặc heuristic, nhưng tổng trọng số cạnh của cây khung không tự động bằng tổng trọng số đỉnh trong component; cần định nghĩa aggregate theo đúng dữ liệu đang lưu.
+In Kruskal's algorithm, DSU checks whether an edge connects two different components or forms a cycle. Component size metadata can assist statistics or heuristics, while the total edge weight of a spanning tree does not automatically equal the sum of vertex weights in the component; define aggregates according to the exact data being tracked.
 
-### 15.3. Gom cụm dữ liệu
+### 15.3. Data Clustering
 
-Nếu mỗi bản ghi là một phần tử và quy tắc tương đồng tạo ra thao tác union, DSU có thể duy trì số bản ghi và tổng điểm trong cụm. Khi hai cụm được nối, metadata được kết hợp ngay tại root.
+If each record is an element and similarity rules trigger union operations, DSU can maintain record counts and total scores per cluster. When two clusters connect, metadata combines immediately at the root.
 
-DSU không tự quyết định hai bản ghi có nên thuộc cùng cụm hay không; logic nghiệp vụ xác định các union.
+DSU does not decide on its own whether two records belong in the same cluster; business logic determines the unions.
 
-## 16. Những lỗi thường gặp
+## 16. Common Mistakes
 
-1. **Đọc size[x] thay vì size[find(x)].** x có thể không còn là root.
-2. **Cộng size trước khi kiểm tra hai root có khác nhau không.** Union lặp sẽ làm size phình sai.
-3. **Cập nhật aggregate tại root thua.** Root thua không còn đại diện cho component sau merge.
-4. **Quên swap root sau union by size.** Có thể gắn cây lớn dưới cây nhỏ và phá mục tiêu giới hạn chiều cao.
-5. **Cộng average thay vì sum/count.** Trung bình của hai nhóm phải tính có trọng số theo số phần tử.
-6. **Cho rằng path compression cần cộng lại aggregate.** Thành viên nhóm không thay đổi khi nén đường đi.
-7. **Dùng aggregate không đủ thông tin.** Hai median không đủ để tính median của hợp hai nhóm.
-8. **Cộng distinct count dù hai nhóm có nhãn trùng.** Hợp tập cần xử lý giao nhau.
-9. **Giảm component_count ở mọi union.** Chỉ union thành công mới giảm số component.
-10. **Dùng DSU chuẩn cho xóa cạnh/tách component.** DSU merge-only không hỗ trợ split nhóm.
-11. **Đọc metadata non-root như giá trị hiện hành.** Chỉ root mới có metadata có nghĩa.
-12. **Cho rằng size là số node trong cây parent.** size là số phần tử trong component, không phải số con trực tiếp hay chiều cao cây.
-13. **Bỏ qua cập nhật thuộc tính thành viên.** Nếu value thay đổi, aggregate như sum cần được điều chỉnh riêng.
-14. **Gọi find trên parent array hỏng có chu trình.** Validator cần phát hiện cycle trước để tránh lặp vô hạn.
-15. **Giả định mọi phép combine đều O(1).** Aggregate map/set hoặc vector lớn có thể cần thời gian theo kích thước dữ liệu.
+1. **Reading size[x] instead of size[find(x)].** x may no longer be a root.
+2. **Adding size before checking whether the two roots differ.** Repeated unions will inflate size falsely.
+3. **Updating aggregates at the losing root.** The losing root no longer represents the component after merging.
+4. **Forgetting to swap roots in union by size.** Can attach the larger tree under the smaller tree and break the height bound.
+5. **Averaging averages instead of summing sum/count.** Group averages must be weighted by element count.
+6. **Assuming path compression requires re-adding aggregates.** Group membership does not change during path compression.
+7. **Using an insufficient aggregate.** Two medians are not enough to compute the median of the union of two groups.
+8. **Adding distinct counts even when two groups share labels.** Set union must account for overlap.
+9. **Decrementing component_count on every union.** Only successful unions decrease the component count.
+10. **Using standard DSU for edge deletion/component splitting.** Merge-only DSU does not support splitting groups.
+11. **Reading non-root metadata as current values.** Only roots hold meaningful metadata.
+12. **Thinking size is the number of nodes in a parent subtree.** size is the number of elements in the component, not direct children or tree height.
+13. **Ignoring member attribute updates.** If a value changes, aggregates like sum must be adjusted explicitly.
+14. **Calling find on a corrupted parent array with a cycle.** Validators must detect cycles first to avoid infinite loops.
+15. **Assuming every combine operation is O(1).** Map/set aggregates or large vectors can take time proportional to data size.
 
-## 17. Độ phức tạp thời gian và bộ nhớ
+## 17. Time and Space Complexity
 
-Với n phần tử, union by size kết hợp path compression:
+With n elements, union by size combined with path compression:
 
-| Thao tác | Chi phí |
+| Operation | Cost |
 | --- | --- |
-| Khởi tạo n singleton | O(n) |
+| Initialize n singletons | O(n) |
 | find | O(α(n)) amortized |
-| union | O(α(n)) amortized nếu combine O(1) |
-| component_size / sum / min / max | O(α(n)) amortized do find |
+| union | O(α(n)) amortized if combine is O(1) |
+| component_size / sum / min / max | O(α(n)) amortized due to find |
 | component_count | O(1) |
-| Bộ nhớ DSU cơ bản | O(n) |
-| Mỗi aggregate cố định O(1) mỗi root | Vẫn O(n) tổng bộ nhớ |
+| Basic DSU space | O(n) |
+| Each fixed O(1) aggregate per root | Still O(n) total space |
 
-Nếu combine metadata tốn C thời gian, union có chi phí O(α(n)+C) amortized. Nếu metadata là set có thể chứa tổng cộng n phần tử và merge bằng small-to-large, cần phân tích riêng chi phí đó.
+If combining metadata takes C time, union costs O(α(n)+C) amortized. If metadata is a set containing up to n total elements merged via small-to-large, analyze that cost separately.
 
-Path compression và union by size cho bảo đảm amortized gần hằng số; không nên viết O(1) worst-case cho một find riêng lẻ. Một đường parent đơn lẻ có thể dài O(log n) khi chỉ dùng union by size trước khi compression.
+Path compression and union by size provide a nearly constant amortized guarantee; do not write O(1) worst-case for an individual find. A single parent path can be O(log n) long under union by size before compression.
 
-## 18. Bài tập tự luyện và gợi ý
+## 18. Practice Exercises and Hints
 
-**Bài 1.** Ban đầu có 6 phần tử singleton. Sau 4 lần union thành công, có bao nhiêu component?
+**Exercise 1.** Initially there are 6 singleton elements. After 4 successful unions, how many components are there?
 
-*Gợi ý:* Mỗi union thành công giảm component_count đúng 1; kết quả là 6-4 = 2.
+*Hint:* Each successful union decrements component_count by exactly 1; the result is 6-4 = 2.
 
-**Bài 2.** Hai component có size lần lượt 3 và 5. Nếu root của nhóm 3 thắng do code chọn sai, metadata size phải bằng bao nhiêu và điều gì không tối ưu?
+**Exercise 2.** Two components have sizes 3 and 5. If the size-3 root wins due to buggy code, what must the new size metadata be and what becomes suboptimal?
 
-*Gợi ý:* Size mới vẫn phải là 8, nhưng gắn cây lớn dưới cây nhỏ làm mất bảo đảm union by size và có thể tăng chiều cao.
+*Hint:* The new size must still be 8, but attaching the larger tree under the smaller tree forfeits the union-by-size guarantee and can increase height.
 
-**Bài 3.** Vì sao union(a,b) phải gọi find trước khi cập nhật size?
+**Exercise 3.** Why must union(a,b) call find before updating size?
 
-*Gợi ý:* size chỉ có nghĩa tại root. a và b có thể là non-root; cần xác định đại diện thực của hai component.
+*Hint:* size is meaningful only at roots. a and b may be non-roots; the true representatives of both components must be located.
 
-**Bài 4.** Hai nhóm có (sum,count) là (20,2) và (180,9). Trung bình nhóm mới là bao nhiêu?
+**Exercise 4.** Two groups have (sum,count) equal to (20,2) and (180,9). What is the average of the merged group?
 
-*Gợi ý:* Tổng 200, count 11, average = 200/11; không lấy trung bình đơn giản của 10 và 20 vì hai nhóm có kích thước khác nhau.
+*Hint:* Sum 200, count 11, average = 200/11; do not take the simple average of 10 and 20 because the two groups have different sizes.
 
-**Bài 5.** Nếu find nén đường đi, có cần cập nhật sum[root] không? Vì sao?
+**Exercise 5.** If find compresses a path, does sum[root] need to be updated? Why?
 
-*Gợi ý:* Không. Path compression chỉ đổi parent pointer, không đổi tập thành viên.
+*Hint:* No. Path compression only modifies parent pointers, not set membership.
 
-**Bài 6.** Hai phần tử đã cùng root nhưng union vẫn cộng sum. Có thể xảy ra lỗi gì?
+**Exercise 6.** Two elements already share a root, yet union still adds sum. What bug can occur?
 
-*Gợi ý:* Tổng component bị cộng lặp dù không có phần tử mới; size và component_count cũng có thể sai nếu cập nhật vô điều kiện.
+*Hint:* The component sum gets double-counted despite no new elements; size and component_count can also become wrong if updated unconditionally.
 
-**Bài 7.** Có thể kết hợp min/max của hai component bằng O(1) không? Cần lưu gì?
+**Exercise 7.** Can min/max of two components be combined in O(1)? What must be stored?
 
-*Gợi ý:* Có, lưu min và max tại root; merge bằng min(minA,minB) và max(maxA,maxB).
+*Hint:* Yes, store min and max at the root; merge using min(minA,minB) and max(maxA,maxB).
 
-**Bài 8.** Vì sao chỉ lưu distinct_count của từng component không đủ để tính distinct_count khi merge?
+**Exercise 8.** Why is storing only distinct_count for each component insufficient to compute distinct_count on merge?
 
-*Gợi ý:* Hai nhóm có thể có nhãn trùng nhau; cần biết giao hoặc lưu cấu trúc tập hợp để hợp chính xác.
+*Hint:* Two groups may contain overlapping labels; you need to know the intersection or store a set structure to union accurately.
 
-**Bài 9.** Một ứng dụng cần xóa cạnh và có thể làm một component tách đôi. DSU thông thường có phù hợp không?
+**Exercise 9.** An application needs to delete edges and may split a component in two. Is standard DSU appropriate?
 
-*Gợi ý:* Không. DSU chuẩn chỉ hỗ trợ merge; cần thuật toán dynamic connectivity hoặc offline rollback phù hợp.
+*Hint:* No. Standard DSU only supports merging; an appropriate dynamic connectivity or offline rollback algorithm is required.
 
-**Bài 10.** Nếu một DSU lưu subtree_size tại mọi node, node non-root có cần metadata mới nhất không?
+**Exercise 10.** If a DSU stores subtree_size at every node, must non-root nodes hold the latest metadata?
 
-*Gợi ý:* Không nếu API chỉ truy vấn component qua root. Metadata có ý nghĩa tại root; non-root có thể giữ giá trị cũ.
+*Hint:* No if the API only queries components through the root. Metadata is meaningful at roots; non-roots may retain old values.
 
-## 19. Ghi nhớ trọng tâm
+## 19. Key Takeaways
 
-- DSU biểu diễn mỗi nhóm bằng một cây parent; **root là đại diện component**.
-- Với mọi root r, **size[r]** phải bằng số phần tử có find(x)=r; chỉ đọc metadata sau khi tìm root.
-- Union by size gắn root của nhóm nhỏ dưới root của nhóm lớn, rồi cộng size tại root thắng.
-- Aggregate như sum, min, max, xor, gcd hoặc bộ đếm có thể duy trì nếu có hàm combine đúng và chi phí phù hợp.
-- Khi hai phần tử đã cùng root, union không thay đổi size, aggregate hay component_count.
-- Path compression chỉ thay đổi đường parent, không thay đổi thành viên; không cần kết hợp lại aggregate.
-- Average nên được suy ra từ sum/count; median hoặc distinct count thường cần metadata phong phú hơn.
-- DSU chuẩn hỗ trợ merge, không hỗ trợ tách component khi xóa cạnh.
-- Mọi truy vấn component nên gọi find trước; metadata non-root có thể đã cũ.
-- Với combine O(1), find/union và truy vấn aggregate có amortized O(α(n)); bộ nhớ cho số lượng metadata cố định là O(n).
+- DSU represents each group by a parent tree; **the root is the component representative**.
+- For every root r, **size[r]** must equal the number of elements with find(x)=r; read metadata only after finding the root.
+- Union by size attaches the smaller group's root under the larger group's root, then adds sizes at the winning root.
+- Aggregates like sum, min, max, xor, gcd, or counters can be maintained if a valid combine function exists with suitable cost.
+- When two elements already share a root, union changes neither size, aggregates, nor component_count.
+- Path compression only changes parent paths, not membership; never re-combine aggregates.
+- Average should be derived from sum/count; median or distinct count generally requires richer metadata.
+- Standard DSU supports merging, not splitting components when edges are deleted.
+- Every component query should call find first; non-root metadata may be stale.
+- With O(1) combine, find/union and aggregate queries take O(α(n)) amortized time; space for a fixed number of metadata fields is O(n).
 
-Khi thiết kế DSU có thông tin nhóm, hãy xem mỗi root như một bản tóm tắt của toàn component. Mỗi lần hai root khác nhau nhập lại, kết hợp hai bản tóm tắt đúng một lần; nếu root đã giống nhau hoặc chỉ có path compression, metadata không đổi. Cách tổ chức này giữ cho các truy vấn kích thước và aggregate nhanh mà vẫn bảo toàn bất biến của tập hợp rời nhau.
+When designing DSU with group information, think of each root as a summary of the entire component. Whenever two distinct roots merge, combine the two summaries once; if roots are already identical or only path compression runs, metadata does not change. This design keeps size and aggregate queries fast while preserving disjoint-set invariants.

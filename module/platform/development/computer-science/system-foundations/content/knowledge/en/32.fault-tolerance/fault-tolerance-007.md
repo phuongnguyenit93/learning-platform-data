@@ -1,590 +1,590 @@
-# Chuyển đổi dự phòng, khôi phục nút và xử lý split-brain
+# Failover, Node Recovery, and Split-Brain Handling
 
-Trong một hệ thống phân tán, một máy chủ có thể ngừng hoạt động, mất kết nối mạng hoặc bị cô lập khỏi phần còn lại của cụm. Để dịch vụ tiếp tục phục vụ, hệ thống có thể chuyển vai trò chính sang một nút dự phòng. Quá trình đó gọi là **failover**. Khi nút cũ hoạt động trở lại, nó cần được kiểm tra và đồng bộ trước khi tham gia cụm; đây là **node recovery** hoặc node rejoin.
+In a distributed system, a server may stop operating, lose network connectivity, or become isolated from the rest of the cluster. To keep the service available, the system can transfer the primary role to a standby node. That process is called **failover**. When the old node comes back online, it must be verified and synchronized before rejoining the cluster; this is **node recovery** or node rejoin.
 
-Một rủi ro nghiêm trọng xuất hiện khi hai nút cùng tin rằng mình là nút chính và cùng chấp nhận ghi dữ liệu. Trạng thái này gọi là **split-brain**. Nếu hai phía tạo ra các lịch sử ghi khác nhau, việc ghép dữ liệu trở lại có thể rất khó hoặc không thể tự động. Vì vậy, failover an toàn cần phối hợp phát hiện lỗi, bầu chọn, quorum, fencing, kiểm soát quyền ghi và quy trình đưa nút cũ trở lại.
+A severe risk arises when two nodes both believe they are the primary node and both accept data writes. This state is called **split-brain**. If the two sides create diverging write histories, merging the data back together can be very difficult or impossible to automate. Therefore, safe failover requires coordinating failure detection, election, quorum, fencing, write-authority control, and a controlled procedure for bringing the old node back.
 
-Trong module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**, bài học này kết nối chịu lỗi với hệ phân tán, replication, đồng bộ, lưu trữ bền vững và độ tin cậy. Ta sẽ phân biệt lỗi máy với lỗi mạng, hiểu active-passive và active-active, đánh giá RPO/RTO, dùng quorum và fencing để ngăn hai primary, xử lý split-brain, phục hồi nút cũ và diễn tập failover có kiểm soát.
+In the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module, this lesson connects fault tolerance with distributed systems, replication, synchronization, durable storage, and reliability. We will distinguish machine failures from network failures, understand active-passive and active-active, evaluate RPO/RTO, use quorum and fencing to prevent two primaries, handle split-brain, recover old nodes, and run controlled failover drills.
 
-## 1. Failover, node recovery và split-brain
+## 1. Failover, node recovery, and split-brain
 
-Ba khái niệm này mô tả ba giai đoạn khác nhau:
+These three concepts describe three distinct phases:
 
-- **Failover:** chuyển lưu lượng hoặc vai trò phục vụ từ nút gặp sự cố sang nút còn khả năng hoạt động.
-- **Node recovery/rejoin:** sửa chữa, khởi động và đồng bộ nút đã lỗi để nó có thể tham gia lại cụm với vai trò an toàn.
-- **Split-brain:** hai hoặc nhiều phân vùng của một hệ thống cùng hoạt động như primary độc lập, chấp nhận các thao tác ghi mà không có cơ chế thống nhất lịch sử.
+- **Failover:** shifting traffic or serving authority from a failing node to an operational node.
+- **Node recovery / rejoin:** repairing, restarting, and synchronizing a failed node so it can safely rejoin the cluster.
+- **Split-brain:** two or more partitions of a system simultaneously act as independent primaries, accepting writes without a mechanism to unify history.
 
-Ví dụ cụm database có primary A và standby B. A mất điện; bộ điều phối xác định B đủ điều kiện và promote B. Sau đó A khởi động lại. A không được tự động tiếp tục nhận ghi chỉ vì tiến trình database chạy được. Nó phải được giữ khỏi đường ghi, kiểm tra lịch sử dữ liệu và đồng bộ với primary hiện tại.
+For example, a database cluster has primary A and standby B. A loses power; the coordinator determines B is eligible and promotes B. Later A reboots. A must not automatically resume accepting writes simply because its database process started up. It must be kept off the write path, have its data history verified, and synchronize with the current primary.
 
-Nếu A thực ra chỉ mất kết nối đến bộ điều phối nhưng vẫn nhận request từ một số client, A và B có thể cùng ghi. Khi đó, cụm đã rơi vào split-brain.
+If A had actually only lost connectivity to the coordinator while still receiving requests from some clients, both A and B could accept writes. In that case, the cluster has entered split-brain.
 
-## 2. Vì sao failover cần nhiều hơn một health check?
+## 2. Why does failover require more than a single health check?
 
-Một health check thất bại không chứng minh máy chủ đã chết. Nút có thể:
+A failed health check does not prove a server is dead. A node may:
 
-- Bị mất điện hoặc kernel panic.
-- Tiến trình database bị crash trong khi máy vẫn chạy.
-- Bị nghẽn CPU, I/O hoặc garbage collection nên phản hồi chậm.
-- Mất đường mạng đến một nhóm client nhưng vẫn liên lạc được với nhóm khác.
-- Bị firewall, route hoặc switch cô lập khỏi control plane.
-- Vẫn chạy nhưng không thể ghi vào storage.
-- Bị treo một phần: heartbeat còn nhưng xử lý request không tiến triển.
+- Have lost power or hit a kernel panic.
+- Have a crashed database process while the machine is still running.
+- Be suffering CPU, I/O, or garbage collection stalls and responding slowly.
+- Have lost network connectivity to one group of clients while remaining reachable to another.
+- Be isolated from the control plane by a firewall, route, or switch.
+- Still be running yet unable to write to storage.
+- Be partially hung: heartbeats continue while request processing makes no progress.
 
-Đây là khác biệt giữa **liveness** (hệ thống có tiến triển hay không) và **reachability** (có thể liên lạc được hay không). Trong hệ phân tán, một nút im lặng có thể đã hỏng hoặc chỉ đang bị chia cắt mạng. Một failure detector thường đưa ra mức nghi ngờ dựa trên timeout và heartbeat; nó không có bằng chứng tuyệt đối rằng tiến trình đã chết.
+This is the difference between **liveness** (whether the system makes progress) and **reachability** (whether it can be contacted). In distributed systems, a silent node may have crashed or may merely be partitioned by the network. A failure detector usually produces a suspicion level based on timeouts and heartbeats; it has no absolute proof that the process is dead.
 
-Vì vậy, quyết định failover cần kết hợp nhiều tín hiệu và một giao thức phân quyền. Nếu chỉ promote standby sau vài heartbeat bị mất, primary cũ có thể vẫn đang ghi.
+Therefore, failover decisions must combine multiple signals and an authorization protocol. Simply promoting a standby after a few missed heartbeats risks leaving the old primary still writing.
 
-## 3. Failure detection: heartbeat, timeout và suspicion
+## 3. Failure detection: heartbeats, timeouts, and suspicion
 
-Các nút thường gửi heartbeat định kỳ đến thành viên khác hoặc một dịch vụ điều phối. Nếu heartbeat không đến trong một khoảng thời gian, nút được đánh dấu suspected/unreachable.
+Nodes typically send periodic heartbeats to peer members or a coordination service. If a heartbeat fails to arrive within a window, the node is marked suspected/unreachable.
 
-| Tham số | Ý nghĩa | Đánh đổi |
+| Parameter | Meaning | Trade-off |
 |---|---|---|
-| Heartbeat interval | Khoảng cách giữa hai lần gửi heartbeat | Quá ngắn làm tăng traffic và tải; quá dài làm phát hiện chậm |
-| Timeout | Thời gian chờ trước khi nghi ngờ nút lỗi | Quá ngắn dễ false positive; quá dài làm tăng RTO |
-| Retry/threshold | Số lần thất bại trước khi đổi trạng thái | Giảm phản ứng với nhiễu ngắn nhưng kéo dài phát hiện |
-| Health probe | Kiểm tra tiến trình hoặc khả năng phục vụ | Probe nông có thể bỏ sót lỗi; probe sâu có thể tạo tải |
+| Heartbeat interval | Time between consecutive heartbeats | Too short increases traffic and load; too long slows detection |
+| Timeout | Wait duration before suspecting a node failure | Too short increases false positives; too long raises RTO |
+| Retry / threshold | Number of failures before changing state | Dampens brief noise, but delays detection |
+| Health probe | Checks process or serving capability | Shallow probes can miss faults; deep probes add load |
 
-Nên tách các mức kiểm tra:
+Checks should be separated by level:
 
-- **Process/liveness check:** tiến trình còn sống và có thể phản hồi.
-- **Readiness check:** nút đã sẵn sàng nhận request theo vai trò hiện tại chưa.
-- **Replication health:** nút có dữ liệu đủ mới và log replication còn tiến triển không.
-- **Quorum/control-plane health:** nút có quyền tham gia quyết định vai trò không.
-- **Storage health:** nút có thể đọc/ghi bền vững vào thiết bị hoặc volume không.
+- **Process / liveness check:** is the process alive and responsive?
+- **Readiness check:** is the node ready to accept requests for its current role?
+- **Replication health:** does the node have sufficiently fresh data and is log replication progressing?
+- **Quorum / control-plane health:** is the node authorized to participate in role decisions?
+- **Storage health:** can the node read/write durably to its device or volume?
 
-Một nút trả lời ping hoặc HTTP health endpoint không có nghĩa nó an toàn để promote. Readiness cho primary cần kiểm tra cả trạng thái replication, quyền ghi và vai trò trong cụm.
+A node answering ping or an HTTP health endpoint does not mean it is safe to promote. Readiness for a primary must verify replication state, write authority, and cluster role.
 
-## 4. Mô hình triển khai: active-passive và active-active
+## 4. Deployment models: active-passive and active-active
 
 ### Active-passive
 
-Một nút nhận ghi chính; một hoặc nhiều nút dự phòng theo kịp dữ liệu và chờ được promote.
+One node handles primary writes; one or more standby nodes stay up to date on data and wait to be promoted.
 
-Ưu điểm:
+Advantages:
 
-- Quyền ghi thường tập trung ở một primary.
-- Quy trình chuyển vai trò tương đối rõ.
-- Dễ áp dụng replication một chiều và fencing.
+- Write authority is typically centralized on a single primary.
+- Role-transition workflow is relatively clear.
+- Easier to apply unidirectional replication and fencing.
 
-Hạn chế:
+Limitations:
 
-- Năng lực standby có thể chưa được tận dụng cho ghi.
-- Failover có thể cần thời gian promote, kiểm tra và chuyển route.
-- Replication lag có thể làm mất một phần dữ liệu đã xác nhận nếu dùng async replication.
+- Standby capacity may go underutilized for writes.
+- Failover may take time for promotion, verification, and rerouting.
+- Replication lag can lose some acknowledged writes if asynchronous replication is used.
 
 ### Active-active
 
-Nhiều nút cùng phục vụ request và có thể nhận ghi. Cách triển khai có thể dùng partitioning, multi-leader replication, consensus hoặc cơ chế phân giải xung đột.
+Multiple nodes serve requests simultaneously and can accept writes. Implementations may use partitioning, multi-leader replication, consensus, or conflict-resolution mechanisms.
 
-Ưu điểm:
+Advantages:
 
-- Có thể phân phối tải trên nhiều nút.
-- Một số thao tác vẫn phục vụ được khi một nút lỗi.
+- Can distribute load across multiple nodes.
+- Some operations continue serving when a node fails.
 
-Hạn chế:
+Limitations:
 
-- Phải định nghĩa quyền sở hữu dữ liệu, thứ tự ghi và xử lý xung đột.
-- Network partition có thể tạo hai lịch sử ghi không tương thích.
-- Không thể chỉ thêm load balancer để biến nhiều primary độc lập thành một hệ thống nhất quán.
+- Data ownership, write ordering, and conflict resolution must be clearly defined.
+- Network partitions can create two incompatible write histories.
+- You cannot simply put a load balancer in front of multiple independent primaries to get a consistent system.
 
-Active-active an toàn cần một mô hình nhất quán rõ ràng. Nếu dữ liệu được partition theo khóa và mỗi partition chỉ có một leader, hệ thống vẫn có thể có nhiều leader tổng thể mà không cho hai leader cùng ghi một partition.
+Safe active-active requires an explicit consistency model. If data is partitioned by key and each partition has only one leader, the system can still have multiple leaders overall without allowing two leaders to write to the same partition.
 
-## 5. Failover có kế hoạch và failover ngoài dự kiến
+## 5. Planned switchover vs. unplanned failover
 
-**Planned switchover** là chuyển vai trò khi hệ thống còn khỏe và có thể phối hợp:
+A **planned switchover** transitions roles while the system is healthy and can coordinate:
 
-1. Chọn standby đủ mới.
-2. Giảm hoặc dừng ghi mới vào primary cũ.
-3. Chờ các transaction đang chạy kết thúc hoặc xử lý theo chính sách.
-4. Đồng bộ log đến một mốc nhất quán.
-5. Chuyển quyền primary và cập nhật routing.
-6. Xác minh primary mới nhận ghi đúng.
-7. Đưa primary cũ thành standby.
+1. Select a sufficiently up-to-date standby.
+2. Throttle or halt new writes on the old primary.
+3. Wait for in-flight transactions to finish or handle per policy.
+4. Synchronize logs to a consistent milestone.
+5. Transfer primary authority and update routing.
+6. Verify the new primary accepts writes properly.
+7. Demote the old primary to standby.
 
-**Unplanned failover** xảy ra khi primary mất khả năng phục vụ bất ngờ. Hệ thống phải xác định trạng thái, bảo đảm nút cũ không còn quyền ghi, chọn bản sao đủ điều kiện và chuyển dịch vụ. Vì không thể luôn chờ đồng bộ hoàn tất, unplanned failover có thể có RPO lớn hơn 0.
+An **unplanned failover** occurs when the primary unexpectedly loses serving capability. The system must determine state, ensure the old node loses write authority, select an eligible replica, and shift traffic. Because waiting for full synchronization is not always possible, unplanned failover can incur an RPO greater than 0.
 
-Switchover thường dễ kiểm soát hơn vì có thể đồng bộ trước khi chuyển vai trò. Failover bất ngờ cần nhiều kiểm tra bảo vệ hơn vì nguyên nhân và trạng thái của primary cũ có thể chưa rõ.
+Switchover is usually easier to control because synchronization happens before role transfer. Sudden failover requires stricter safety guards because the cause and state of the old primary may be unknown.
 
-## 6. RPO, RTO và replication lag
+## 6. RPO, RTO, and replication lag
 
-Hai chỉ số thường dùng để mô tả mục tiêu phục hồi:
+Two metrics commonly describe recovery objectives:
 
-- **RPO (Recovery Point Objective):** lượng dữ liệu tối đa có thể chấp nhận mất, thường biểu diễn bằng thời gian.
-- **RTO (Recovery Time Objective):** thời gian tối đa mong muốn để dịch vụ trở lại trạng thái phục vụ.
+- **RPO (Recovery Point Objective):** the maximum acceptable data loss, usually expressed in time.
+- **RTO (Recovery Time Objective):** the maximum desired duration for the service to return to operational state.
 
-RTO của failover có thể gồm:
+Failover RTO can be decomposed as:
 
 \[
 RTO \approx T_{detect}+T_{decision}+T_{fence}+T_{promote}+T_{route}+T_{verify}
 \]
 
-Đây là cách phân rã để lập kế hoạch; các bước có thể chồng lấp trong một số triển khai.
+This is a planning decomposition; steps may overlap in some implementations.
 
-RPO phụ thuộc cách replication xác nhận dữ liệu:
+RPO depends on how replication confirms data:
 
-| Kiểu replication | Đặc điểm | Rủi ro khi failover |
+| Replication type | Characteristics | Risk during failover |
 |---|---|---|
-| Asynchronous | Primary xác nhận trước khi standby nhận đủ log | Standby có thể thiếu các ghi gần nhất |
-| Synchronous | Commit chờ một hoặc nhiều standby xác nhận theo cấu hình | Có thể tăng latency hoặc giảm khả năng ghi khi standby không sẵn sàng |
-| Quorum/consensus replication | Commit cần được ghi bền vững trên số thành viên đủ theo giao thức | Có thể bảo đảm không mất committed entry nếu promote từ quorum hợp lệ |
+| Asynchronous | Primary confirms before standby receives full logs | Standby may lack the most recent writes |
+| Synchronous | Commit waits for one or more standbys to confirm per config | Can increase latency or block writes when standbys are unavailable |
+| Quorum / consensus replication | Commit requires durable persistence across enough members per protocol | Can guarantee no loss of committed entries if promoted from a valid quorum |
 
-Không nên mặc định synchronous replication luôn có RPO=0. Cần biết standby xác nhận khi đã nhận log hay đã flush bền vững; có bao nhiêu replica cần ACK; primary xử lý thế nào khi mất kết nối; và quy trình chọn leader có bảo đảm chọn được lịch sử đã commit không.
+Never assume synchronous replication always yields RPO=0. You must know whether standbys acknowledge upon log receipt or durable flush, how many replicas must ACK, how the primary behaves on disconnect, and whether leader election guarantees selecting a replica holding committed history.
 
-Với async replication, độ trễ có thể đo bằng thời gian, byte hoặc LSN/offset. Chỉ số lag trung bình không đủ để quyết định promote: cần biết replica có chứa mọi transaction đã được xác nhận theo durability contract hay không.
+With async replication, lag can be measured in time, bytes, or LSN/offset. Average lag alone is insufficient for promotion decisions: you must verify whether the replica contains all acknowledged transactions per the durability contract.
 
-## 7. Quorum: cần đủ phiếu để quyết định
+## 7. Quorum: requiring enough votes to decide
 
-**Quorum** là số phiếu tối thiểu cần có để một quyết định được chấp nhận, thường là đa số trong tập voter. Với \(N\) voter, majority quorum là:
+A **quorum** is the minimum number of votes needed for a decision to be accepted, typically a majority of voters. With \(N\) voters, a majority quorum is:
 
 \[
 Q=\left\lfloor\frac{N}{2}\right\rfloor+1
 \]
 
-Ví dụ:
+Examples:
 
-| Số voter | Majority quorum | Số voter có thể mất mà vẫn còn quorum |
+| Voter count | Majority quorum | Voters that can be lost while retaining quorum |
 |---:|---:|---:|
 | 1 | 1 | 0 |
 | 2 | 2 | 0 |
 | 3 | 2 | 1 |
 | 5 | 3 | 2 |
 
-Với ba voter A, B, C, nếu A mất kết nối với B nhưng vẫn liên lạc được với C, chỉ một phía có thể sở hữu đa số. Phía còn lại không đủ quorum để đưa ra quyết định mới.
+With three voters A, B, and C, if A loses connectivity to B while B can still reach C, only one side can hold a majority. The other side lacks quorum to make new decisions.
 
-Quorum giúp tránh hai nhóm cùng được công nhận là majority trong một cấu hình voter cố định, vì hai majority phải giao nhau ít nhất một voter. Các giao thức consensus như Raft hoặc Paxos dùng nguyên tắc này để bảo vệ thứ tự quyết định.
+Quorum prevents two groups from both being recognized as a majority under a fixed voter configuration, because any two majorities must intersect in at least one voter. Consensus protocols such as Raft or Paxos rely on this principle to protect decision ordering.
 
-### Hai nút và witness
+### Two nodes and a witness
 
-Một cụm chỉ có hai voter thường khó chịu được mất kết nối: mỗi phía chỉ có một phiếu, không bên nào có majority. Một **witness** hoặc third voter độc lập có thể tạo cấu hình ba phiếu, nhưng witness phải nằm trong failure domain phù hợp và thực sự tham gia giao thức quyết định.
+A two-voter cluster struggles to tolerate disconnects: each side has only one vote, so neither holds a majority. An independent **witness** or third voter creates a three-vote configuration, provided the witness resides in an appropriate failure domain and genuinely participates in the decision protocol.
 
-Witness chỉ lưu phiếu/metadata theo thiết kế; không nhất thiết chứa bản sao dữ liệu. Nó giúp quyết định quorum, không thay thế data replica.
+A witness stores votes/metadata per design; it does not necessarily hold a copy of the data. It assists quorum decisions and does not replace a data replica.
 
-## 8. Quorum không tự động fencing được primary cũ
+## 8. Quorum does not automatically fence the old primary
 
-Quorum trả lời nhóm nào có quyền đưa ra quyết định trong control plane. Nhưng một primary cũ bị cô lập vẫn có thể tiếp tục chạy, nhận kết nối từ client khác hoặc ghi vào volume nếu không có cơ chế chặn.
+Quorum determines which group holds decision-making authority in the control plane. Yet an isolated old primary may continue running, accepting connections from other clients, or writing to volumes unless blocked.
 
-Do đó, hệ thống cần bảo đảm **chỉ một epoch/leader có quyền ghi được các thành phần dữ liệu chấp nhận**. Một giao thức consensus có thể ngăn leader cũ commit log mới nếu mọi write cần quorum; nhưng storage dùng chung, dịch vụ ngoài hoặc hệ thống không kiểm tra term vẫn có thể bị primary cũ tác động.
+Thus, the system must guarantee that **only one epoch/leader is accepted by data components for writes**. A consensus protocol can prevent an old leader from committing new logs if every write requires quorum; however, shared storage, external services, or systems that do not check terms can still be mutated by the old primary.
 
-Quorum và fencing giải quyết hai phần bổ sung:
+Quorum and fencing solve two complementary problems:
 
-- Quorum xác định ai được quyền điều phối hoặc commit.
-- Fencing ngăn chủ thể cũ tiếp tục gây tác động ghi sau khi quyền đã chuyển.
+- Quorum determines who holds coordination or commit authority.
+- Fencing prevents the old holder from continuing to perform writes after authority has moved.
 
-Đây là một nguyên tắc cốt lõi để ngăn split-brain.
+This is a core principle for preventing split-brain.
 
-## 9. Fencing: vô hiệu hóa nút cũ trước khi promote
+## 9. Fencing: disabling the old node before promoting
 
-**Fencing** là cơ chế chặn một nút bị nghi ngờ hoặc đã mất quyền khỏi tiếp tục truy cập tài nguyên có thể gây xung đột. Có nhiều cách:
+**Fencing** is a mechanism that blocks a suspected or deposed node from continuing to access resources where it could cause conflicts. Common methods:
 
-- **STONITH (Shoot The Other Node In The Head):** bộ điều khiển cluster tắt hoặc reset nút cũ qua BMC/IPMI hoặc API quản lý hạ tầng.
-- **Storage fencing:** thu hồi quyền truy cập volume, dùng reservation hoặc cơ chế khóa ở tầng storage.
-- **Network fencing:** chặn đường truy cập của nút cũ đến client, storage hoặc các dịch vụ ghi.
-- **Process fencing:** dừng tiến trình hoặc container theo một cơ chế quản trị đáng tin cậy.
-- **Application-level fencing:** mọi thao tác ghi phải mang token/epoch hiện hành; thành phần nhận ghi từ chối token cũ.
+- **STONITH (Shoot The Other Node In The Head):** the cluster controller powers off or resets the old node via BMC/IPMI or infrastructure management APIs.
+- **Storage fencing:** revoking volume access permissions, using reservations, or locking at the storage layer.
+- **Network fencing:** blocking the old node's access paths to clients, storage, or write services.
+- **Process fencing:** terminating the process or container via a reliable management mechanism.
+- **Application-level fencing:** every write must carry the current token/epoch; the write target rejects stale tokens.
 
-Network fencing đơn lẻ có thể không đủ nếu tồn tại đường mạng khác. Dừng tiến trình cũng không đủ nếu tiến trình tự khởi động lại. Cơ chế fencing cần bao phủ đúng tài nguyên mà primary có thể ghi.
+Network fencing alone may be insufficient if alternate network paths exist. Killing a process is also insufficient if the process restarts itself. Fencing must cover the exact resources the primary can write to.
 
-### Fencing token
+### Fencing tokens
 
-Một fencing token là số thế hệ tăng đơn điệu, ví dụ 41, 42, 43. Khi leader mới được bầu, nó nhận token mới. Storage hoặc dịch vụ ghi lưu token cao nhất đã chấp nhận và từ chối mọi request mang token thấp hơn.
+A fencing token is a monotonically increasing generation number, such as 41, 42, 43. When a new leader is elected, it receives a new token. Storage or the write service stores the highest accepted token and rejects any request carrying a lower token.
 
 ~~~text
-Leader A giữ token 41
-Leader B được bầu với token 42
-Storage chấp nhận token 42
-Request đến muộn từ A với token 41 -> bị từ chối
+Leader A holds token 41
+Leader B is elected with token 42
+Storage accepts token 42
+Late request from A with token 41 -> rejected
 ~~~
 
-Token chỉ có tác dụng nếu thành phần nhận ghi kiểm tra nó một cách nguyên tử và không cho token cũ ghi sau khi token mới đã được chấp nhận. Chỉ tạo số epoch ở control plane mà storage không kiểm tra thì chưa phải fencing hoàn chỉnh.
+Tokens only work if the write target checks them atomically and refuses stale tokens once a newer token has been accepted. Generating an epoch number in the control plane without the storage layer enforcing it is incomplete fencing.
 
-## 10. Epoch, term và lease
+## 10. Epochs, terms, and leases
 
-Các giao thức leader election thường dùng **term**, **epoch** hoặc **generation number** để phân biệt các thời kỳ lãnh đạo. Mỗi lần bầu leader mới, term tăng. Node hoặc log record từ term cũ không được xem là quyền ghi hiện hành.
+Leader election protocols typically use **terms**, **epochs**, or **generation numbers** to distinguish leadership eras. Each time a new leader is elected, the term increments. Nodes or log records from older terms are not recognized as holding current write authority.
 
-**Lease** là quyền lãnh đạo có thời hạn. Một leader được phép phục vụ trong khoảng lease; khi lease hết hạn mà không gia hạn, nó phải dừng nhận ghi theo hợp đồng giao thức.
+A **lease** is time-bounded leadership authority. A leader may serve during its lease window; if the lease expires without renewal, it must stop accepting writes per the protocol contract.
 
-Lease có thể đơn giản hóa việc xác định leader, nhưng cần xử lý đồng hồ và độ trễ:
+Leases can simplify leader identification, but clocks and delays must be handled:
 
-- Đồng hồ các máy có thể lệch.
-- Pause dài do scheduler hoặc stop-the-world có thể khiến node thức dậy sau khi lease đã hết.
-- Network delay có thể làm thông điệp gia hạn đến muộn.
-- Node cũ không được tiếp tục ghi chỉ vì đồng hồ cục bộ của nó cho rằng lease còn hiệu lực.
+- Machine clocks can drift.
+- Long pauses from scheduling or stop-the-world GC can cause a node to wake up after its lease already expired.
+- Network delays can cause renewal messages to arrive late.
+- An old node must not keep writing merely because its local clock thinks its lease is still valid.
 
-Lease an toàn cần giới hạn thời gian, giả định clock được nêu rõ, có safety margin và thường kết hợp fencing token/epoch tại nơi nhận ghi. Không nên tự xây dựng distributed lock chỉ bằng timestamp hoặc thời gian hết hạn do client tự tính.
+Safe leases require bounded intervals, explicitly stated clock assumptions, safety margins, and typically pairing with fencing tokens/epochs at the write target. Never build a distributed lock solely from client-computed timestamps or expiration times.
 
-## 11. Split-brain hình thành như thế nào?
+## 11. How does split-brain form?
 
-Một tình huống điển hình:
+A typical scenario:
 
-1. Primary A và standby B đang đồng bộ.
-2. Mạng giữa A và B bị partition.
-3. B không nhận heartbeat từ A và nghĩ A đã chết.
-4. Bộ điều phối promote B.
-5. A vẫn chạy và còn kết nối với một nhóm client.
-6. A và B cùng nhận ghi trên hai nhánh dữ liệu.
+1. Primary A and standby B are synchronized.
+2. The network between A and B partitions.
+3. B stops receiving heartbeats from A and assumes A died.
+4. The coordinator promotes B.
+5. A is still running and still connected to a subset of clients.
+6. Both A and B accept writes onto two diverging data branches.
 
 ~~~mermaid
 flowchart TD
-    A["Trước sự cố: A là primary, B là standby"] --> P["Network partition"]
-    P --> L["Nhóm 1 vẫn thấy A"]
-    P --> R["Nhóm 2 thấy B, mất liên lạc với A"]
-    L --> WA["A tiếp tục nhận ghi"]
-    R --> PB["B được promote và nhận ghi"]
-    WA --> S["Hai lịch sử ghi độc lập"]
+    A["Before incident: A is primary, B is standby"] --> P["Network partition"]
+    P --> L["Group 1 still sees A"]
+    P --> R["Group 2 sees B, loses contact with A"]
+    L --> WA["A keeps accepting writes"]
+    R --> PB["B is promoted and accepts writes"]
+    WA --> S["Two independent write histories"]
     PB --> S
     S --> X["SPLIT-BRAIN"]
 ~~~
 
-Nguyên nhân không nhất thiết là hai máy cùng hỏng. Chỉ cần hai phía có quan điểm khác nhau về quyền lãnh đạo và vẫn có đường ghi là đủ.
+The cause does not have to be two machines failing simultaneously. Two sides holding different views of leadership while both retain a write path is enough.
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-- Timeout quá ngắn hoặc failure detector quá nhạy.
-- Không có quorum hoặc witness phù hợp.
-- Primary cũ không bị fence.
-- Load balancer hoặc client giữ route đến primary cũ.
-- Shared storage không có reservation/fencing.
-- Hai vùng dữ liệu active-active thiếu cơ chế conflict resolution.
-- Operator promote thủ công trong lúc primary cũ vẫn còn hoạt động.
+- Overly short timeouts or hypersensitive failure detectors.
+- Missing quorum or missing proper witness.
+- Old primary left unfenced.
+- Load balancers or clients keeping routes to the old primary.
+- Shared storage lacking reservations/fencing.
+- Active-active regions lacking conflict resolution.
+- Operator manually promoting while the old primary is still active.
 
-## 12. Hậu quả của split-brain
+## 12. Consequences of split-brain
 
-Khi hai primary cùng ghi, dữ liệu có thể phân nhánh:
+When two primaries write concurrently, data can diverge:
 
-- Một bản ghi được cập nhật thành hai giá trị khác nhau.
-- Hai phía cùng cấp một ID hoặc sequence number.
-- Một giao dịch được commit ở nhánh A nhưng không tồn tại ở nhánh B.
-- Các ràng buộc duy nhất hoặc số dư bị vi phạm khi hợp nhất.
-- Một sự kiện bên ngoài như gửi tiền, gửi email hoặc xuất hàng đã xảy ra hai lần.
-- Một nhánh có thể ghi đè trạng thái mới hơn của nhánh kia khi đồng bộ lại.
+- One record is updated to two different values.
+- Both sides issue the same ID or sequence number.
+- A transaction commits on branch A but does not exist on branch B.
+- Uniqueness constraints or balances are violated upon merging.
+- External side effects such as payouts, emails, or shipments happen twice.
+- One branch overwrites newer state from the other branch during resynchronization.
 
-Không phải mọi split-brain đều gây mất dữ liệu ngay lập tức. Tuy nhiên, khi hai lịch sử đã được client quan sát hoặc tạo side effect bên ngoài, việc chọn một nhánh có thể làm mất thao tác hợp lệ của nhánh còn lại.
+Not every split-brain immediately destroys data. However, once two histories have been observed by clients or caused external side effects, picking one branch can discard valid operations from the other.
 
-Vì vậy, split-brain là vấn đề nhất quán và quyền ghi, không chỉ là vấn đề có hai process cùng chạy.
+Therefore, split-brain is a consistency and write-authority problem, not merely two processes running at once.
 
-## 13. CAP và hành vi khi network partition
+## 13. CAP and behavior during network partitions
 
-Trong hệ phân tán, network partition có thể khiến các nhóm nút không trao đổi được thông tin. Một hệ thống cần chọn cách hành xử:
+In distributed systems, a network partition can prevent groups of nodes from exchanging information. A system must choose how to behave:
 
-- Chỉ cho phía có quorum tiếp tục ghi, phía thiểu số từ chối hoặc chờ. Cách này ưu tiên một lịch sử nhất quán theo giao thức.
-- Cho cả hai phía tiếp tục ghi để tăng khả năng phục vụ, nhưng phải chấp nhận mô hình eventual consistency và giải quyết xung đột theo quy tắc ứng dụng.
+- Allow only the side with quorum to continue writing, while the minority side rejects or waits. This prioritizes a single consistent history per protocol.
+- Allow both sides to continue writing to increase availability, accepting eventual consistency and resolving conflicts using application rules.
 
-CAP không có nghĩa hệ thống luôn phải chọn đúng hai trong ba thuộc tính theo cách đơn giản. Điểm quan trọng là trong thời gian partition, không thể đồng thời bảo đảm mọi request đều được phục vụ và mọi replica trả về một lịch sử tuyến tính nhất quán cho cùng dữ liệu.
+CAP does not mean a system simply picks any two of three properties in a naive sense. The key insight is that during a partition, a system cannot simultaneously guarantee that every request is served and every replica returns a single linearizable history for the same data.
 
-Với database primary/standby cần strong consistency, phía không có quorum thường phải dừng ghi. Đây là hành vi có chủ đích để ngăn split-brain.
+For primary/standby databases requiring strong consistency, a side lacking quorum normally must halt writes. This is intentional behavior to prevent split-brain.
 
-## 14. Active-active và xử lý xung đột
+## 14. Active-active and conflict handling
 
-Trong một số hệ thống, nhiều vùng hoặc node được phép nhận ghi độc lập. Khi đó, không phải mọi trường hợp có nhiều leader đều là lỗi; vấn đề là hệ thống có định nghĩa rõ cách hợp nhất không.
+In some systems, multiple regions or nodes are allowed to accept writes independently. There, having multiple leaders is not necessarily a bug; the question is whether the system clearly defines how to merge updates.
 
-Các chiến lược có thể gồm:
+Strategies include:
 
-- **Single-writer per key/partition:** mỗi khóa hoặc partition chỉ có một chủ sở hữu ghi tại một thời điểm.
-- **Consensus per shard:** các replica của từng shard dùng quorum để thống nhất thứ tự.
-- **Conflict-free data type/CRDT:** dùng cấu trúc dữ liệu có phép merge được định nghĩa để hội tụ.
-- **Application-level conflict resolution:** dùng version, timestamp có quy tắc hoặc nghiệp vụ để quyết định kết quả.
-- **Reject on conflict:** từ chối cập nhật không thể hợp nhất và yêu cầu xử lý thủ công.
+- **Single-writer per key/partition:** each key or partition has only one write owner at a time.
+- **Consensus per shard:** each shard's replicas use quorum to agree on order.
+- **Conflict-free data types / CRDTs:** data structures with well-defined merge operations that converge.
+- **Application-level conflict resolution:** using versions, disciplined timestamps, or business rules to decide outcomes.
+- **Reject on conflict:** rejecting unmergeable updates and requiring manual resolution.
 
-Last-write-wins chỉ an toàn khi semantics nghiệp vụ chấp nhận mất một trong các cập nhật và timestamp được xử lý đúng. Đồng hồ vật lý không đồng bộ có thể làm chọn nhầm phiên bản. Với số dư, tồn kho hoặc giao dịch tài chính, merge đơn giản theo timestamp thường không bảo toàn invariant.
+Last-write-wins is safe only when business semantics tolerate losing one of the concurrent updates and timestamps are handled properly. Unsynchronized physical clocks can pick the wrong version. For balances, inventory, or financial transactions, naive timestamp merging usually fails to preserve invariants.
 
-## 15. Quy trình failover an toàn
+## 15. Safe failover workflow
 
-Một quy trình failover có thể tổ chức theo các bước:
+A failover workflow can be organized into these steps:
 
-1. **Detect:** phát hiện primary không đáp ứng probe và thu thập tín hiệu từ nhiều nguồn.
-2. **Assess:** xác định đây là process crash, node failure, storage failure hay network partition; kiểm tra quorum và replication state.
-3. **Fence:** bảo đảm primary cũ không thể tiếp tục ghi vào tài nguyên liên quan.
-4. **Elect:** chọn leader/primary mới theo giao thức quorum, term hoặc chính sách cluster.
-5. **Promote:** đưa replica đủ điều kiện lên vai trò nhận ghi, phục hồi log và kiểm tra consistency.
-6. **Route:** cập nhật service discovery, load balancer, proxy hoặc endpoint.
-7. **Verify:** xác nhận chỉ có một writer hợp lệ, request ghi/đọc hoạt động và replication mới bắt đầu.
-8. **Communicate:** ghi nhận sự cố, trạng thái RPO/RTO và thông tin cần cho đội vận hành.
+1. **Detect:** spot that the primary fails probes and gather signals from multiple sources.
+2. **Assess:** determine whether this is a process crash, node failure, storage failure, or network partition; check quorum and replication state.
+3. **Fence:** ensure the old primary cannot continue writing to relevant resources.
+4. **Elect:** select the new leader/primary according to quorum, term, or cluster policy.
+5. **Promote:** elevate an eligible replica to write authority, recover logs, and verify consistency.
+6. **Route:** update service discovery, load balancers, proxies, or endpoints.
+7. **Verify:** confirm only one valid writer exists, read/write requests succeed, and new replication starts.
+8. **Communicate:** document the incident, RPO/RTO status, and details needed by operations.
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện primary không khỏe"] --> B["Đánh giá failure domain, quorum và replication lag"]
-    B --> C{"Có quyền quyết định hợp lệ?"}
-    C -->|Không| D["Giữ ghi ở trạng thái an toàn, tiếp tục điều tra"]
-    C -->|Có| E["Fence primary cũ"]
-    E --> F["Bầu chọn và promote replica"]
-    F --> G["Cập nhật routing"]
-    G --> H["Kiểm tra một writer, dữ liệu và replication"]
-    H --> I["Dịch vụ hoạt động trên primary mới"]
+    A["Detect unhealthy primary"] --> B["Assess failure domain, quorum, and replication lag"]
+    B --> C{"Valid decision authority?"}
+    C -->|No| D["Keep writes in safe state, continue investigating"]
+    C -->|Yes| E["Fence old primary"]
+    E --> F["Elect and promote replica"]
+    F --> G["Update routing"]
+    G --> H["Verify single writer, data, and replication"]
+    H --> I["Service running on new primary"]
 ~~~
 
-Thứ tự chi tiết phụ thuộc giao thức. Một số consensus system bảo đảm leader mới chỉ commit sau quorum và dùng term để loại leader cũ; hệ thống shared-storage có thể cần fencing thiết bị trước khi mount volume ở node mới. Không được bỏ qua điều kiện an toàn chỉ để rút ngắn RTO.
+Exact step ordering depends on the protocol. Some consensus systems ensure new leaders only commit via quorum and use terms to reject old leaders; shared-storage systems may require fencing the device before mounting the volume on the new node. Never skip safety preconditions merely to shorten RTO.
 
-## 16. Chọn replica nào để promote?
+## 16. Which replica should be promoted?
 
-Replica gần nhất về mặt thời gian không nhất thiết là replica có lịch sử hợp lệ nhất. Cần xem:
+The replica closest in wall-clock time is not necessarily the replica with the most valid history. Check:
 
-- Replica có thuộc quorum hoặc có chứa mọi log entry đã commit không?
-- LSN/offset đã nhận và đã flush đến đâu?
-- Có gap trong WAL/binlog/replication stream không?
-- Replica có đang recovery hoặc replay log chưa xong không?
-- Có transaction đang được xác nhận nhưng chưa truyền đến replica không?
-- Replica có checksum/page corruption hoặc storage error không?
-- Có epoch/term mới hơn từ một lần failover trước không?
+- Does the replica belong to the quorum or contain all committed log entries?
+- How far has its LSN/offset been received and flushed?
+- Are there gaps in the WAL/binlog/replication stream?
+- Is the replica still running recovery or replaying logs?
+- Were any transactions acknowledged that have not yet reached this replica?
+- Does the replica have checksum/page corruption or storage errors?
+- Is there a newer epoch/term from an earlier failover?
 
-Trong hệ consensus, giao thức xác định candidate hợp lệ dựa trên term và độ đầy đủ của log. Với async database replication, operator có thể phải cân bằng tính mới của dữ liệu với tính toàn vẹn và quyết định RPO chấp nhận được.
+In consensus systems, the protocol determines eligible candidates using terms and log completeness. With async database replication, operators may have to balance data freshness against integrity and decide acceptable RPO.
 
-Không nên chọn replica chỉ vì nó có replication lag nhỏ nhất tại một thời điểm nếu nó không đáp ứng điều kiện lịch sử/term của hệ thống.
+Do not pick a replica solely because its replication lag happens to be smallest at a moment if it fails the system's history/term requirements.
 
-## 17. Node recovery: đưa nút cũ trở lại cụm
+## 17. Node recovery: bringing the old node back to the cluster
 
-Khi node cũ khởi động lại, quy trình an toàn thường gồm:
+When the old node restarts, a safe procedure typically includes:
 
-1. Giữ node ở trạng thái fenced hoặc không nhận ghi.
-2. Thu thập log, crash dump và nguyên nhân sự cố nếu cần điều tra.
-3. Kiểm tra storage, filesystem, checksum và trạng thái database.
-4. Xác định epoch/term và primary hiện hành.
-5. So sánh log position của node cũ với lịch sử authoritative.
-6. Chọn cách đồng bộ: replay phần log còn thiếu, incremental resync hoặc full rebuild.
-7. Đưa node vào vai trò follower/standby.
-8. Theo dõi replication đến khi bắt kịp và vượt qua điều kiện readiness.
-9. Chỉ cho phép node tham gia bầu chọn hoặc nhận vai trò theo chính sách cluster.
+1. Keep the node fenced or blocked from accepting writes.
+2. Collect logs, crash dumps, and failure causes if investigation is needed.
+3. Inspect storage, filesystem, checksums, and database state.
+4. Identify the current epoch/term and active primary.
+5. Compare the old node's log position against the authoritative history.
+6. Choose synchronization method: replay missing logs, incremental resync, or full rebuild.
+7. Place the node into follower/standby role.
+8. Monitor replication until it catches up and passes readiness checks.
+9. Allow the node to participate in voting or role eligibility only per cluster policy.
 
-Node khởi động thành công chỉ chứng minh process chạy được. Nó chưa chứng minh dữ liệu đúng, replication đã bắt kịp hoặc node được phép nhận ghi.
+A node booting up successfully proves only that its process can run. It does not prove its data is valid, replication has caught up, or the node is allowed to accept writes.
 
-## 18. Rejoin bằng log replay hay rebuild?
+## 18. Rejoin via log replay or rebuild?
 
 ### Incremental catch-up
 
-Nếu node cũ có một lịch sử là tiền tố hợp lệ của lịch sử primary hiện tại và còn đủ log để bắt kịp, nó có thể nhận và replay phần log còn thiếu.
+If the old node's history is a valid prefix of the current primary's history and enough logs remain to catch up, it can pull and replay the missing logs.
 
-Điều kiện:
+Conditions:
 
-- Có checkpoint/base state tương thích.
-- Log cần thiết còn được giữ lại.
-- Không có divergence không thể giải quyết bằng replay.
-- Node tuân thủ term/epoch và không phát sinh ghi trong lúc catch-up.
+- Compatible checkpoint/base state exists.
+- Required logs are still retained.
+- No divergence exists that replay cannot resolve.
+- Node respects term/epoch and generates no writes while catching up.
 
 ### Full resynchronization
 
-Nếu node bị divergent, thiếu log, data page hỏng hoặc không thể chứng minh trạng thái là tiền tố hợp lệ, cách an toàn có thể là tạo bản sao mới từ snapshot/base backup của primary hiện hành rồi replay log tiếp theo.
+If the node diverged, lacks logs, has corrupted data pages, or cannot prove its state is a valid prefix, the safe path is taking a fresh copy from a snapshot/base backup of the current primary and replaying subsequent logs.
 
-Full rebuild tốn băng thông và thời gian, nhưng thường dễ kiểm chứng hơn việc ghép hai lịch sử không tương thích.
+Full rebuild consumes bandwidth and time, yet is usually much easier to verify than attempting to splice two incompatible histories.
 
-Không nên tự động replay log của nhánh cũ lên nhánh mới nếu hai phía đã nhận ghi độc lập. Log replay chỉ giải quyết lịch sử có quan hệ hợp lệ; nó không tự giải quyết xung đột nghiệp vụ giữa hai nhánh.
+Never automatically replay an old branch's logs onto the new branch if both sides accepted independent writes. Log replay only resolves histories with a valid ancestor relationship; it does not automatically resolve business conflicts between two diverging branches.
 
-## 19. Failback: chuyển dịch vụ trở lại nút ban đầu
+## 19. Failback: returning the service to the original node
 
-**Failback** là chuyển vai trò primary về node hoặc site ban đầu sau khi nó đã được phục hồi. Failback nên là một planned switchover:
+**Failback** means transferring the primary role back to the original node or site after it has recovered. Failback should be executed as a planned switchover:
 
-1. Xác nhận node cũ đã rejoin như standby và bắt kịp.
-2. Đánh giá tải, storage, network và failure domain.
-3. Thông báo hoặc chuẩn bị client cho thời điểm chuyển.
-4. Giảm/dừng ghi mới trong khoảng chuyển vai trò theo giao thức.
-5. Đồng bộ đến mốc nhất quán.
-6. Fence primary hiện tại nếu quy trình yêu cầu.
-7. Promote node đích và cập nhật routing.
-8. Xác minh chỉ có một writer.
-9. Thiết lập lại replication theo hướng mới.
+1. Confirm the old node rejoined as standby and caught up.
+2. Assess load, storage, network, and failure domains.
+3. Notify or prepare clients for the switchover window.
+4. Throttle/stop new writes during the role-transfer window per protocol.
+5. Synchronize to a consistent checkpoint.
+6. Fence the current primary if the procedure requires it.
+7. Promote the target node and update routing.
+8. Verify there is only one writer.
+9. Re-establish replication in the new direction.
 
-Không nên failback chỉ vì node ban đầu đã online. Nếu primary mới đang ổn định, việc chuyển qua lại nhiều lần có thể tạo thêm rủi ro và downtime mà không đem lại lợi ích vận hành.
+Do not fail back merely because the original node came back online. If the new primary is stable, bouncing back and forth creates extra risk and downtime with no operational benefit.
 
-## 20. Nếu split-brain đã xảy ra thì làm gì?
+## 20. What to do if split-brain has already occurred?
 
-Khi phát hiện hai primary đã cùng nhận ghi, ưu tiên đầu tiên là ngăn lịch sử tiếp tục phân nhánh:
+When you discover two primaries have both accepted writes, the top priority is stopping histories from diverging further:
 
-1. **Dừng hoặc giới hạn ghi:** ngăn cả hai phía tạo thêm thay đổi; nếu cần, chuyển ứng dụng sang read-only.
-2. **Cô lập và fence:** xác định các node/volume/endpoint đang có quyền ghi và chặn nhánh không được chọn.
-3. **Bảo toàn bằng chứng:** giữ log, snapshot, WAL/binlog, audit record và thời gian sự kiện của từng nhánh.
-4. **Xác định authoritative history:** dùng quorum, term/epoch, commit index, transaction log và quy tắc nghiệp vụ để chọn lịch sử chuẩn.
-5. **Phân loại thay đổi phân kỳ:** thay đổi chỉ có ở nhánh A, chỉ có ở nhánh B, xung đột cùng đối tượng và side effect bên ngoài.
-6. **Quyết định merge hoặc loại bỏ:** áp dụng quy tắc nghiệp vụ, không gộp tự động nếu có thể vi phạm invariant.
-7. **Tái tạo replica:** rebuild hoặc resync nhánh thua từ lịch sử chuẩn.
-8. **Xác minh:** kiểm tra invariant, checksum, số lượng bản ghi, sequence và side effect trước khi mở ghi.
-9. **Phân tích nguyên nhân:** sửa failure detector, quorum, fencing hoặc routing đã cho phép split-brain.
+1. **Stop or restrict writes:** prevent both sides from making further changes; switch the application to read-only if necessary.
+2. **Isolate and fence:** identify nodes/volumes/endpoints holding write access and block the unselected branch.
+3. **Preserve evidence:** retain logs, snapshots, WAL/binlogs, audit records, and event timestamps from each branch.
+4. **Determine authoritative history:** use quorum, term/epoch, commit index, transaction logs, and business rules to choose the canonical history.
+5. **Classify diverging changes:** changes only in branch A, only in branch B, conflicts on the same object, and external side effects.
+6. **Decide merge or discard:** apply business rules; never auto-merge if invariants could be violated.
+7. **Rebuild replicas:** rebuild or resync the losing branch from the authoritative history.
+8. **Verify:** check invariants, checksums, row counts, sequences, and side effects before reopening writes.
+9. **Root-cause analysis:** fix the failure detector, quorum, fencing, or routing flaw that allowed split-brain.
 
-Không xóa log hoặc khởi động đồng bộ hai chiều một cách vội vàng. Việc đó có thể phá bằng chứng cần thiết để khôi phục và khiến xung đột khó điều tra hơn.
+Do not wipe logs or initiate bidirectional synchronization hastily. Doing so can destroy evidence needed for recovery and make conflicts harder to untangle.
 
-## 21. Xung đột dữ liệu không chỉ là chọn bản ghi mới hơn
+## 21. Data conflicts are not just picking the newer record
 
-Giả sử hai phía cùng cập nhật số lượng tồn kho:
+Suppose two sides both update an inventory count:
 
-- Nhánh A trừ 2 sản phẩm sau khi xác nhận đơn hàng.
-- Nhánh B trừ 3 sản phẩm sau khi xác nhận đơn khác.
-- Cả hai phía đều bắt đầu từ tồn kho 5.
+- Branch A subtracts 2 items after confirming an order.
+- Branch B subtracts 3 items after confirming another order.
+- Both sides started from inventory 5.
 
-Chọn giá trị cuối theo timestamp có thể giữ một nhánh và làm mất đơn hàng ở nhánh kia. Cộng hai thay đổi thành tồn kho 0 có thể đúng trong ví dụ này, nhưng không phải mọi thao tác đều có phép cộng hợp lệ. Với chuyển tiền, cấp phát ID, đặt chỗ hoặc thanh toán, việc hợp nhất cần kiểm tra nghiệp vụ và side effect.
+Picking the latest value by timestamp keeps one branch and loses the order on the other. Adding the two deltas to yield inventory 0 works in this specific case, yet not every operation has a valid additive merge. For money transfers, ID allocation, bookings, or payments, merging requires checking business rules and side effects.
 
-Nên lưu audit/event log có định danh idempotent để xác định thao tác nào đã thực hiện. Nếu một side effect bên ngoài không thể hoàn tác, hệ thống có thể cần compensation workflow thay vì rollback dữ liệu đơn giản.
+Maintain an audit/event log with idempotent identifiers to determine which operations ran. If an external side effect cannot be undone, the system may need a compensation workflow rather than a simple data rollback.
 
-## 22. Client retry và ambiguous outcome
+## 22. Client retries and ambiguous outcomes
 
-Trong failover, kết nối có thể bị ngắt sau khi server đã commit nhưng trước khi client nhận response. Client không biết thao tác thành công hay chưa.
+During failover, a connection can drop after the server commits but before the client receives the response. The client does not know whether the operation succeeded.
 
-Nếu client retry một request không idempotent, thao tác có thể xảy ra hai lần. Ví dụ: trừ tiền hai lần, tạo hai đơn hàng hoặc gửi cùng một lệnh xuất kho hai lần.
+If the client retries a non-idempotent request, the operation can occur twice: charging twice, creating two orders, or issuing the same shipment twice.
 
-Các biện pháp:
+Measures:
 
-- Dùng idempotency key duy nhất cho một ý định nghiệp vụ.
-- Ghi nhận request ID cùng kết quả trong cùng transaction.
-- Khi retry, truy vấn trạng thái theo key trước khi thực hiện lại.
-- Phân biệt lỗi trước commit, lỗi sau commit và timeout không rõ kết quả.
-- Dùng transactional outbox hoặc cơ chế tương tự cho side effect phát ra sau commit.
+- Use a unique idempotency key per business intent.
+- Persist the request ID alongside its outcome in the same transaction.
+- On retry, query status by key before re-executing.
+- Distinguish pre-commit failures, post-commit failures, and ambiguous timeouts.
+- Use a transactional outbox or equivalent for post-commit side effects.
 
-Failover an toàn cần phối hợp cả server và client. Việc chuyển endpoint không tự giải quyết request đang bay hoặc kết quả commit không rõ.
+Safe failover requires cooperation between server and client. Switching endpoints alone does not resolve in-flight requests or ambiguous commit outcomes.
 
-## 23. Routing, DNS và connection pool
+## 23. Routing, DNS, and connection pools
 
-Sau khi primary thay đổi, client phải tìm được endpoint mới. Các cơ chế thường gặp:
+After the primary changes, clients must locate the new endpoint. Common mechanisms:
 
-- Virtual IP hoặc floating IP chuyển sang node mới.
-- Load balancer cập nhật backend khỏe.
-- Proxy/database router xác định leader hiện tại.
-- Service discovery cập nhật endpoint.
-- DNS đổi record, nhưng client và resolver có thể cache theo TTL.
+- Moving a Virtual IP or floating IP to the new node.
+- Load balancer updating healthy backends.
+- Proxy / database router identifying the current leader.
+- Service discovery updating endpoints.
+- Updating DNS records, though clients and resolvers may cache them per TTL.
 
-Một số client giữ connection pool lâu dài và tiếp tục dùng kết nối cũ. Cần có cách đóng hoặc làm mất hiệu lực kết nối đến primary cũ, đồng thời client phải reconnect và xác định lại vai trò.
+Some clients keep long-lived connection pools and continue using stale connections. There must be a way to close or invalidate connections to the old primary, while clients reconnect and re-verify role.
 
-Readiness check cho endpoint ghi cần xác minh vai trò primary và epoch hiện hành. Nếu load balancer chỉ kiểm tra TCP port mở, nó có thể tiếp tục gửi write đến node cũ.
+Readiness checks for write endpoints should verify primary role and current epoch. If a load balancer only checks whether a TCP port is open, it may keep sending writes to the old node.
 
-## 24. Witness, control plane và failure domain
+## 24. Witnesses, control plane, and failure domains
 
-Quorum chỉ đáng tin khi voter và witness không cùng phụ thuộc vào một failure domain dễ mất đồng thời.
+Quorum is reliable only when voters and witnesses do not share a single failure domain prone to simultaneous loss.
 
-Ví dụ, nếu ba voter đều đặt trong cùng một rack và switch, một sự cố rack có thể làm mất cả ba. Nếu witness nằm cùng máy với primary, primary hỏng có thể làm mất cả hai phiếu.
+For example, if all three voters sit in the same rack and switch, a rack failure takes out all three. If a witness runs on the same host as the primary, losing the primary loses two votes at once.
 
-Khi thiết kế:
+When designing:
 
-- Phân bố voter qua các rack/zone độc lập khi có thể.
-- Đánh giá latency và khả năng liên lạc giữa các zone.
-- Bảo vệ control plane khỏi việc bị partition cùng một đường với data plane.
-- Đảm bảo witness không trở thành điểm lỗi đơn.
-- Kiểm thử tình huống mất một zone và mất đường mạng liên vùng.
+- Spread voters across independent racks/zones whenever possible.
+- Evaluate latency and reachability across zones.
+- Protect the control plane from sharing the exact same partition path as the data plane.
+- Ensure the witness does not become a single point of failure.
+- Test single-zone loss and cross-region link loss scenarios.
 
-Không nên đặt quorum ở các vị trí chỉ khác hostname nhưng cùng nguồn điện, switch hoặc storage.
+Never place quorum members in locations that differ only by hostname while sharing power, switches, or storage.
 
-## 25. Theo dõi và cảnh báo
+## 25. Monitoring and alerting
 
-| Nhóm | Chỉ số |
+| Group | Metrics |
 |---|---|
-| Failure detection | Heartbeat delay, timeout, false suspicion, node flapping |
-| Quorum | Voter reachable, quorum availability, election count, term/epoch |
-| Replication | LSN/offset lag, bytes pending, replay delay, apply errors |
-| Fencing | Thời gian fence, kết quả fence, token/epoch bị từ chối |
-| Failover | Thời gian detect/promote/route, số lần failover, lỗi promotion |
-| Client | Connection reset, retry, timeout, ambiguous commit và duplicate request |
-| Data integrity | Checksum error, divergence, conflict count, invariant violations |
-| Capacity | WAL/archive growth, storage latency, disk free space |
+| Failure detection | Heartbeat delay, timeouts, false suspicions, node flapping |
+| Quorum | Reachable voters, quorum availability, election count, term/epoch |
+| Replication | LSN/offset lag, pending bytes, replay delay, apply errors |
+| Fencing | Fence duration, fence outcome, rejected tokens/epochs |
+| Failover | Detect/promote/route times, failover count, promotion errors |
+| Client | Connection resets, retries, timeouts, ambiguous commits, and duplicate requests |
+| Data integrity | Checksum errors, divergence, conflict counts, invariant violations |
+| Capacity | WAL/archive growth, storage latency, free disk space |
 
-Alert nên phân biệt node down, node suspected, mất quorum, replication lag cao, fencing thất bại và có hơn một endpoint tự nhận primary. Các cảnh báo này có mức độ và hành động khác nhau.
+Alerts should distinguish node down, node suspected, lost quorum, high replication lag, fencing failure, and more than one endpoint claiming primary. These alerts carry different severities and responses.
 
-Một cluster có hai node cùng báo primary là tín hiệu nghiêm trọng; cần chặn ghi và điều tra trước khi tiếp tục tự động hóa.
+A cluster with two nodes both reporting primary is a critical signal; halt writes and investigate before letting automation continue.
 
-## 26. Runbook failover mẫu
+## 26. Sample failover runbook
 
-Runbook phải được điều chỉnh theo database/cluster cụ thể, nhưng có thể dùng khung sau:
+Runbooks must be tailored to the specific database/cluster, but can follow this framework:
 
-### Trước khi promote
+### Before promotion
 
-- Xác định primary hiện tại và endpoint client đang dùng.
-- Xác minh quorum, witness và term/epoch.
-- Kiểm tra replication position và trạng thái commit.
-- Xác định primary cũ còn truy cập storage hoặc client không.
-- Thực hiện fencing theo cơ chế đã kiểm thử.
-- Ghi nhận RPO dự kiến và người có quyền quyết định nếu dữ liệu có thể mất.
+- Identify the current primary and the endpoint clients are using.
+- Verify quorum, witness, and term/epoch.
+- Check replication position and commit status.
+- Determine whether the old primary still accesses storage or clients.
+- Execute fencing using the tested mechanism.
+- Record expected RPO and who is authorized to approve if data loss is possible.
 
-### Trong khi promote
+### During promotion
 
-- Promote đúng một replica đủ điều kiện.
-- Xác minh database hoàn tất recovery/replay.
-- Xác minh node mới có quyền ghi theo epoch hiện tại.
-- Cập nhật routing và làm mới connection pool.
-- Chạy kiểm tra đọc/ghi nhỏ, có kiểm soát và idempotent.
+- Promote exactly one eligible replica.
+- Verify the database completed recovery/replay.
+- Verify the new node holds write authority for the current epoch.
+- Update routing and drain/refresh connection pools.
+- Run small, controlled, idempotent read/write checks.
 
-### Sau khi promote
+### After promotion
 
-- Xác minh không còn primary cũ nhận ghi.
-- Thiết lập replication từ primary mới.
-- Theo dõi lag, error rate, latency và dung lượng log.
-- Ghi lại timeline, RPO thực tế, RTO thực tế và quyết định vận hành.
-- Lập kế hoạch node recovery và failback riêng.
+- Confirm no old primary is still accepting writes.
+- Establish replication from the new primary.
+- Monitor lag, error rate, latency, and log disk usage.
+- Record timeline, actual RPO, actual RTO, and operational decisions.
+- Plan node recovery and failback separately.
 
-Nếu quorum hoặc fencing không thể xác minh, dừng promotion tự động và chuyển sang quy trình sự cố có kiểm soát. Một dịch vụ tạm ngừng ghi có thể phục hồi; hai lịch sử ghi phân kỳ có thể gây mất dữ liệu khó đảo ngược.
+If quorum or fencing cannot be verified, halt automatic promotion and escalate to a controlled incident procedure. A service temporarily pausing writes can recover; two diverging write histories can cause hard-to-reverse data loss.
 
-## 27. Thực hành: mô phỏng network partition
+## 27. Practice: simulating a network partition
 
-Xét cụm ba voter A, B, C:
+Consider a cluster with three voters A, B, and C:
 
-- A là leader, B và C là follower.
-- A và B bị mất kết nối với nhau.
-- B vẫn liên lạc với C.
-- A vẫn có kết nối đến một số client cũ.
+- A is leader; B and C are followers.
+- A and B lose connectivity to each other.
+- B can still reach C.
+- A still has connections from some existing clients.
 
-Hãy phân tích:
+Analyze:
 
-1. Nhóm nào có majority quorum?
-2. B và C có thể bầu leader mới theo giao thức majority không?
-3. Điều gì ngăn A tiếp tục ghi vào storage?
-4. Nếu A vẫn có kết nối đến client nhưng không còn quorum, write phải được xử lý thế nào?
-5. Khi mạng phục hồi, A cần làm gì trước khi tham gia lại?
+1. Which group holds majority quorum?
+2. Can B and C elect a new leader under a majority protocol?
+3. What prevents A from continuing to write to storage?
+4. If A still has client connections but lacks quorum, how must writes be handled?
+5. When the network recovers, what must A do before rejoining?
 
-Gợi ý:
+Hints:
 
-- Nhóm B+C có hai trong ba phiếu, nên có thể đạt majority nếu giao thức và log cho phép.
-- A chỉ có một phiếu và không được commit quyết định mới theo quorum.
-- Fencing token/term hoặc cơ chế storage fencing phải ngăn A ghi bằng quyền cũ.
-- A cần hạ vai trò, nhận term mới và catch up từ lịch sử authoritative trước khi readiness.
+- Group B+C has two of three votes, so it can form a majority if protocol and logs permit.
+- A holds only one vote and must not commit new decisions under quorum.
+- Fencing tokens/terms or storage fencing must stop A from writing under stale authority.
+- A must step down, adopt the new term, and catch up from authoritative history before becoming ready.
 
-## 28. Thực hành: kiểm thử node recovery
+## 28. Practice: testing node recovery
 
-Một bài diễn tập an toàn có thể thực hiện trong môi trường lab:
+A safe drill can be run in a lab environment:
 
-1. Dựng cụm primary/standby với dữ liệu thử nghiệm và replication.
-2. Ghi nhận LSN/offset, transaction ID và trạng thái quorum ban đầu.
-3. Dừng đột ngột primary hoặc cắt một đường mạng đã chọn.
-4. Quan sát failure detector, election và fencing.
-5. Xác nhận standby được promote theo điều kiện đã thiết kế.
-6. Gửi request có idempotency key và kiểm tra kết quả sau failover.
-7. Khởi động lại node cũ trong trạng thái không nhận ghi.
-8. Quan sát node cũ rejoin, replay log hoặc full resync.
-9. Xác minh chỉ có một primary và dữ liệu hội tụ.
-10. Thử planned failback và ghi lại RPO/RTO đo được.
+1. Build a primary/standby cluster with test data and replication.
+2. Record initial LSN/offset, transaction ID, and quorum state.
+3. Abruptly stop the primary or sever a selected network path.
+4. Observe failure detector, election, and fencing.
+5. Verify the standby promotes per design conditions.
+6. Send requests with idempotency keys and check post-failover results.
+7. Restart the old node in a non-writing state.
+8. Observe the old node rejoin, replay logs, or full resync.
+9. Verify only one primary exists and data converges.
+10. Practice planned failback and record measured RPO/RTO.
 
-Không thử tạo split-brain trên hệ thống production đang giữ dữ liệu thật. Fault injection cần giới hạn phạm vi, có kế hoạch dừng, snapshot/backup và tiêu chí rollback rõ ràng.
+Never attempt to induce split-brain on production systems holding real user data. Fault injection requires bounded scope, an abort plan, snapshots/backups, and explicit rollback criteria.
 
-## 29. Các hiểu nhầm thường gặp
+## 29. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| Không nhận heartbeat nghĩa là node đã chết | Có thể chỉ là network partition hoặc node bị chậm |
-| Promote standby là đủ để failover an toàn | Cần kiểm tra quorum, replication state, fencing và routing |
-| Quorum tự động tắt primary cũ | Quorum quyết định quyền trong control plane; cần giao thức/token/fencing để chặn tác động ghi cũ |
-| Synchronous replication luôn bảo đảm RPO=0 | Còn phụ thuộc điều kiện ACK, flush bền vững và cách chọn replica khi failover |
-| Node cũ khởi động được là có thể nhận ghi | Nó phải rejoin đúng epoch và đồng bộ với lịch sử authoritative |
-| Checkpoint hoặc restart sẽ tự giải quyết split-brain | Hai lịch sử phân kỳ cần chọn nguồn chuẩn và xử lý xung đột |
-| Last-write-wins luôn hợp nhất được dữ liệu | Có thể làm mất giao dịch hoặc vi phạm invariant nghiệp vụ |
-| Failback nên diễn ra ngay khi primary cũ online | Cần catch up và planned switchover |
-| Load balancer kiểm tra port là đủ | Endpoint ghi phải xác minh role/readiness và loại bỏ kết nối đến primary cũ |
-| Retry request sau failover luôn an toàn | Kết quả commit có thể không rõ; cần idempotency và truy vấn trạng thái |
+| Missing a heartbeat means the node is dead | It may just be a network partition or a slow node |
+| Promoting a standby is enough for safe failover | Quorum, replication state, fencing, and routing must all be checked |
+| Quorum automatically shuts down the old primary | Quorum decides authority in the control plane; protocols/tokens/fencing are needed to block stale writes |
+| Synchronous replication always guarantees RPO=0 | Also depends on ACK conditions, durable flush, and replica selection during failover |
+| An old node booting up can immediately take writes | It must rejoin the right epoch and synchronize with authoritative history |
+| Checkpoints or restarts will auto-resolve split-brain | Diverged histories require choosing an authoritative source and resolving conflicts |
+| Last-write-wins can always merge data | It can drop transactions or violate business invariants |
+| Failback should happen as soon as the old primary is online | Catch-up and a planned switchover are needed |
+| Load balancer checking TCP port is enough | Write endpoints must verify role/readiness and drop connections to the old primary |
+| Retrying requests after failover is always safe | Commit outcomes may be ambiguous; idempotency and status queries are needed |
 
-## 30. Checklist thiết kế hệ thống chịu lỗi
+## 30. Fault-tolerant system design checklist
 
-- [ ] Failure detector có phân biệt process health, readiness, replication và quorum không?
-- [ ] Timeout có được kiểm thử với latency, pause và network jitter thực tế không?
-- [ ] Có quorum/witness phù hợp với số voter và failure domain không?
-- [ ] Giao thức có term/epoch hoặc fencing token đơn điệu không?
-- [ ] Storage và dịch vụ nhận ghi có thực sự kiểm tra quyền/epoch hiện hành không?
-- [ ] Có cách fence primary cũ khi network partition không?
-- [ ] Điều kiện chọn replica promote có dựa trên committed history và replication state không?
-- [ ] RPO/RTO có được định nghĩa và đo trong diễn tập không?
-- [ ] Node cũ có mặc định rejoin ở vai trò follower không?
-- [ ] Có quy trình incremental catch-up và full rebuild khi divergence không?
-- [ ] Failback có được thực hiện như planned switchover không?
-- [ ] Client có retry idempotent và xử lý ambiguous commit outcome không?
-- [ ] Routing/readiness có loại bỏ primary cũ và connection pool stale không?
-- [ ] Có runbook xử lý split-brain, bảo toàn log và reconciliation không?
-- [ ] Có backup, audit log và kế hoạch kiểm tra data integrity sau sự cố không?
-- [ ] Fault injection đã kiểm tra mất node, partition một chiều, mất witness và fencing failure chưa?
+- [ ] Does the failure detector distinguish process health, readiness, replication, and quorum?
+- [ ] Are timeouts tested against real latency, pauses, and network jitter?
+- [ ] Is quorum/witness sized appropriately for voter count and failure domains?
+- [ ] Does the protocol have monotonic terms/epochs or fencing tokens?
+- [ ] Do storage and write services actually enforce the current authority/epoch?
+- [ ] Is there a way to fence the old primary during a network partition?
+- [ ] Are promotion eligibility rules based on committed history and replication state?
+- [ ] Are RPO/RTO defined and measured in drills?
+- [ ] Do old nodes rejoin by default in follower role?
+- [ ] Are incremental catch-up and full-rebuild procedures defined for divergence?
+- [ ] Is failback executed as a planned switchover?
+- [ ] Do clients use idempotent retries and handle ambiguous commit outcomes?
+- [ ] Do routing/readiness checks drop the old primary and stale connection pools?
+- [ ] Is there a split-brain runbook covering log preservation and reconciliation?
+- [ ] Are backups, audit logs, and post-incident data integrity checks in place?
+- [ ] Has fault injection tested node loss, asymmetric partitions, witness loss, and fencing failure?
 
-## 31. Kết nối với hệ phân tán và độ tin cậy
+## 31. Connecting to distributed systems and reliability
 
-Failover là một quyết định về quyền phục vụ và quyền ghi trong điều kiện thông tin không hoàn hảo. Heartbeat giúp phát hiện nghi ngờ; quorum và consensus thống nhất quyết định; term/epoch phân biệt các thế hệ leader; fencing ngăn node cũ tiếp tục tác động; replication giữ bản sao dữ liệu; recovery đưa node lỗi trở lại lịch sử hiện hành.
+Failover is a decision about serving authority and write authority made under imperfect information. Heartbeats surface suspicion; quorum and consensus unify decisions; terms/epochs separate leader generations; fencing stops old nodes from continuing to mutate state; replication preserves copies of data; recovery brings failed nodes back to current history.
 
-Split-brain xảy ra khi các phía cùng hành động như primary mà không có một cơ chế duy nhất quyết định thứ tự ghi. Khi đã có hai lịch sử, recovery cần bảo toàn bằng chứng, chọn lịch sử authoritative và giải quyết các thay đổi phân kỳ theo nghiệp vụ. Việc khởi động lại process hoặc nối mạng trở lại không tự hợp nhất được các lịch sử đó.
+Split-brain occurs when multiple sides act as primary without a single mechanism deciding write order. Once two histories exist, recovery must preserve evidence, choose an authoritative history, and reconcile diverging changes per business rules. Simply restarting processes or reconnecting networks cannot automatically merge those histories.
 
-Một hệ thống chịu lỗi tốt phải xác định rõ **ai có quyền ghi, quyền đó được chứng minh bằng gì, node cũ bị vô hiệu hóa ra sao, replica nào đủ điều kiện promote và dữ liệu được xác minh thế nào khi rejoin**. Khi các quy tắc này được triển khai và diễn tập, failover có thể phục hồi dịch vụ mà không tạo ra hai nguồn sự thật.
+A well-engineered fault-tolerant system specifies **who holds write authority, how that authority is proven, how old nodes are disabled, which replicas qualify for promotion, and how data is verified upon rejoin**. When these rules are implemented and rehearsed, failover restores service without creating two sources of truth.

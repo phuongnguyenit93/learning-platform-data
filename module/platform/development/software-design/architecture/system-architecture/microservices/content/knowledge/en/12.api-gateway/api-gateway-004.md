@@ -1,49 +1,49 @@
-# Tổng hợp dữ liệu và giới hạn xử lý nghiệp vụ tại gateway
+# Data Aggregation and Business Logic Limits at the Gateway
 
-## 1. Vấn đề: một màn hình cần dữ liệu từ nhiều microservice
+## 1. Problem: One Screen Needs Data from Multiple Microservices
 
-Trong hệ thống Microservices, mỗi dịch vụ sở hữu một phần miền nghiệp vụ. Order Service quản lý đơn hàng, Payment Service quản lý giao dịch thanh toán, Inventory Service quản lý tồn kho, Shipping Service quản lý giao vận. Tuy nhiên một màn hình chi tiết đơn hàng lại thường cần dữ liệu từ nhiều dịch vụ cùng lúc.
+In a Microservices system, each service owns a slice of the business domain. The Order Service manages orders, Payment Service manages payment transactions, Inventory Service manages stock, and Shipping Service manages deliveries. Yet an order detail screen typically needs data from several services at once.
 
-Nếu ứng dụng mobile gọi trực tiếp từng service, nó phải biết địa chỉ nội bộ, cách xác thực, version của nhiều hợp đồng, thứ tự gọi, timeout và cách xử lý khi một nguồn dữ liệu không sẵn sàng. Số lượt đi về qua mạng tăng, logic tích hợp bị nhân bản giữa mobile, web và đối tác. Điều này làm client phụ thuộc quá chặt vào cấu trúc backend.
+If a mobile app calls each service directly, it must know internal addresses, authentication schemes, multiple contract versions, call ordering, timeouts, and how to handle unavailable sources. Network round trips multiply, and integration logic is duplicated across mobile, web, and partners, coupling clients too tightly to backend structure.
 
-**API Gateway** đóng vai trò điểm vào chung. Nó có thể định tuyến, áp dụng chính sách ở biên và trong một số trường hợp **tổng hợp dữ liệu (API aggregation/response composition)** để client gọi một endpoint thay vì nhiều endpoint.
+An **API Gateway** serves as a common entry point. It can route, enforce edge policies, and in some cases **aggregate data (API aggregation / response composition)** so clients call a single endpoint instead of many.
 
-Nhưng gateway có một ranh giới rất quan trọng:
+However, the gateway has a crucial boundary:
 
-> Gateway có thể tổng hợp dữ liệu phục vụ client và thực thi chính sách giao tiếp; **quyết định nghiệp vụ, bất biến và quyền sở hữu dữ liệu phải nằm ở dịch vụ nghiệp vụ có trách nhiệm**.
+> A gateway may aggregate data for clients and enforce communication policies; **business decisions, invariants, and data ownership must remain in the responsible business services**.
 
-Một gateway nhận Payment=CAPTURED và Inventory=RESERVED không được tự sửa Order thành CONFIRMED chỉ vì các trường trông có vẻ đầy đủ. Order Service hoặc Checkout Application Service phải quyết định khi nào đơn được xác nhận, vì nó hiểu chính sách và trạng thái nghiệp vụ.
+A gateway receiving `Payment=CAPTURED` and `Inventory=RESERVED` must not flip an Order to `CONFIRMED` on its own just because the fields look complete. The Order Service or Checkout Application Service must decide when an order is confirmed, because it understands business rules and state.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài này, người đọc có thể:
+After this lesson, the reader can:
 
-1. Phân biệt **API Gateway**, **BFF**, **API Composition Service** và **business orchestrator**.
-2. Thiết kế một endpoint tổng hợp có hợp đồng rõ về dữ liệu bắt buộc, tùy chọn, lỗi một phần và độ mới.
-3. Giảm fan-out, N+1 calls và latency bằng song song hóa, batching, cache hoặc read model.
-4. Xác định logic nào có thể xử lý ở gateway và logic nào phải trả về bounded context owner.
-5. Thiết kế timeout, retry, circuit breaker, authorization và quan sát vận hành cho endpoint tổng hợp.
-6. Nhận diện trường hợp nên chuyển composition sang BFF/service chuyên trách hoặc CQRS projection.
+1. Distinguish **API Gateway**, **BFF**, **API Composition Service**, and **business orchestrator**.
+2. Design an aggregated endpoint with a clear contract for required data, optional data, partial failures, and freshness.
+3. Reduce fan-out, N+1 calls, and latency via parallelization, batching, caching, or read models.
+4. Identify which logic can live at the gateway and which must return to the bounded context owner.
+5. Design timeouts, retries, circuit breakers, authorization, and operational observability for aggregated endpoints.
+6. Recognize when to move composition to a dedicated BFF/service or a CQRS projection.
 
-## 2. Các lớp trách nhiệm liên quan
+## 2. Related Responsibility Layers
 
-| Thành phần | Trách nhiệm chủ đạo | Không nên tự làm |
+| Component | Primary Responsibility | What It Should Not Do |
 | --- | --- | --- |
-| API Gateway | Routing, TLS, authentication ở biên, rate limit, quota, tracing, policy kỹ thuật | Quyết định thu tiền, trừ tồn, điều kiện hủy đơn |
-| Backend for Frontend (BFF) | API và representation riêng cho mobile/web/partner | Trở thành source of truth của Payment/Order |
-| API Composition Service | Đọc nhiều nguồn, ghép DTO, xử lý fallback trình bày và độ mới | Thực thi command nghiệp vụ có bất biến mạnh |
-| Application Service | Chạy use case, bảo vệ workflow và gọi domain services | Chỉ đóng vai trò proxy vô nghĩa nếu domain không cần |
-| Domain Service / Aggregate | Quy tắc nghiệp vụ, trạng thái, bất biến và quyền quyết định | Phụ thuộc trực tiếp vào schema hiển thị của một client |
-| Workflow/Saga Orchestrator | Điều phối các bước ghi xuyên miền, trạng thái quy trình và compensation | Đặt state machine giao dịch bên trong gateway mỏng |
-| Read Model / Projection | Biểu diễn dẫn xuất tối ưu cho đọc, được cập nhật từ nguồn gốc | Tự nhận là nguồn sự thật của những miền khác |
+| API Gateway | Routing, TLS, boundary authentication, rate limits, quotas, tracing, technical policies | Decide payment capture, stock deduction, cancellation eligibility |
+| Backend for Frontend (BFF) | Client-tailored APIs and representations for mobile/web/partner | Become the source of truth for Payment/Order |
+| API Composition Service | Read multiple sources, assemble DTOs, handle presentation fallbacks and freshness | Execute write commands with strict invariants |
+| Application Service | Execute use cases, guard workflows, invoke domain services | Act as a meaningless proxy if the domain needs no layer |
+| Domain Service / Aggregate | Business rules, states, invariants, and decision authority | Depend directly on one client's display schema |
+| Workflow/Saga Orchestrator | Coordinate cross-domain write steps, process state, and compensation | Embed transactional state machines inside a thin gateway |
+| Read Model / Projection | Read-optimized derived representation updated from authoritative sources | Claim to be the source of truth for other domains |
 
-Những tên gọi này mô tả **vai trò kiến trúc**, không bắt buộc số deployable. Một BFF và composition service có thể nằm trong cùng một ứng dụng. Một modular monolith vẫn có thể phân tách các lớp trách nhiệm như vậy.
+These names describe **architectural roles**, not mandatory deployable counts. A BFF and a composition service can reside in the same application. A modular monolith can still separate these responsibility layers.
 
-### 2.1. API Gateway chuẩn
+### 2.1. Standard API Gateway
 
-Gateway thông thường giải quyết cross-cutting concerns: route theo path/header, kiểm tra token ở biên, CORS, quota, rate limiting, chuẩn hóa trace headers, ghi metrics và trong vài trường hợp biến đổi payload đơn giản.
+A typical gateway handles cross-cutting concerns: routing by path/header, boundary token validation, CORS, quotas, rate limiting, normalizing trace headers, recording metrics, and occasional simple payload tweaks.
 
-Cấu hình routing có thể có dạng:
+Routing config might look like:
 
 ~~~text
 GET /api/orders/{id}        -> Order Service
@@ -51,11 +51,11 @@ GET /api/catalog/products   -> Catalog Service
 GET /api/order-details/{id} -> Order Details BFF
 ~~~
 
-Một gateway mỏng dễ phát hành và vận hành. Nếu mọi nhóm đưa hàng trăm đoạn rule tùy biến vào cùng một gateway, thành phần biên có thể trở thành **distributed monolith bottleneck** dù mỗi domain service ở sau vẫn triển khai riêng.
+A thin gateway is easy to deploy and operate. If teams push hundreds of custom rules into a single gateway, the edge component can become a **distributed monolith bottleneck** even though every downstream domain service deploys independently.
 
-### 2.2. BFF: tối ưu theo client
+### 2.2. BFF: Tailored by Client
 
-Web quản trị có thể cần thông tin hoàn tiền, audit và thao tác quản lý; mobile chỉ cần trạng thái đơn và vận đơn; partner cần một representation chuẩn hóa theo hợp đồng B2B. BFF cho phép mỗi nhóm client có API phù hợp mà không bắt domain service biết mọi nhu cầu trình bày.
+An admin web portal may need refund details, audits, and management actions; mobile only needs order and shipment status; partners need a standardized B2B contract representation. A BFF gives each client group a fitting API without forcing domain services to know every presentation requirement.
 
 ~~~text
                  Client requests
@@ -74,84 +74,84 @@ Web quản trị có thể cần thông tin hoàn tiền, audit và thao tác qu
                    Order  Payment ...
 ~~~
 
-BFF không có nghĩa mỗi màn hình phải có một service. Quyết định theo khối lượng composition, nhịp thay đổi và đội sở hữu.
+BFF does not mean one service per screen. Decide based on composition volume, change cadence, and team ownership.
 
-### 2.3. Aggregator: tổng hợp một read use case
+### 2.3. Aggregator: Composing a Read Use Case
 
-**API Composition Pattern** truy vấn các nguồn cần thiết và tạo một composite response. Nó đặc biệt phù hợp với **truy vấn**, ví dụ xem chi tiết đơn hàng, trang hồ sơ khách hoặc dashboard nhiều năng lực.
+The **API Composition Pattern** queries required sources and produces a composite response. It fits **queries** especially well—such as viewing order details, a customer profile page, or a cross-capability dashboard.
 
-**Business orchestration** khác: nó ra lệnh giữ hàng, thanh toán, xác nhận, hoàn tiền, hủy đơn, và xử lý kết quả từng bước. Quy trình đó cần trạng thái bền vững, retry, idempotency, compensation và owner nghiệp vụ. Không đặt nó trong gateway chỉ vì có nhiều HTTP calls.
+**Business orchestration** differs: it commands stock reservations, payments, confirmations, refunds, cancellations, and handles step-by-step outcomes. That process needs durable state, retries, idempotency, compensation, and a business owner. Do not place it in a gateway merely because it makes multiple HTTP calls.
 
-## 3. Đặt ranh giới giữa tổng hợp dữ liệu và xử lý nghiệp vụ
+## 3. Setting the Boundary Between Data Aggregation and Business Processing
 
-### 3.1. Những gì thường phù hợp ở gateway/BFF
+### 3.1. What Usually Fits at the Gateway/BFF
 
-- Định tuyến tới published APIs và xác định version contract.
-- Truyền identity/trace context hợp lệ.
-- Gọi nhiều API đọc rồi ghép representation.
-- Chọn một số field cho client, đổi tên field presentation.
-- Chuyển định dạng ngày giờ theo locale **nếu dữ liệu có timezone rõ**.
-- Batch lookup, giới hạn page size, giảm số round trip.
-- Gán metadata về component thiếu, độ mới, thời điểm tạo response.
-- Thực hiện cache phù hợp quyền truy cập và yêu cầu độ mới.
-- Timeout, retry an toàn cho thao tác đọc, circuit breaker và bulkhead.
-- Chuẩn hóa lỗi giao tiếp, bảo vệ quota/rate limit.
-- Chuyển đổi hợp đồng cũ sang hợp đồng mới nếu không làm sai nghĩa nghiệp vụ.
+- Routing to published APIs and resolving contract versions.
+- Propagating valid identity/trace contexts.
+- Calling multiple read APIs and assembling a representation.
+- Selecting fields for clients and renaming presentation fields.
+- Formatting dates/times by locale **if the data carries an explicit timezone**.
+- Batch lookups, capping page sizes, reducing round trips.
+- Attaching metadata for missing components, freshness, and response generation time.
+- Caching consistent with access permissions and freshness requirements.
+- Timeouts, safe retries for reads, circuit breakers, and bulkheads.
+- Normalizing communication errors and protecting quotas/rate limits.
+- Adapting legacy contracts to new ones without distorting business meaning.
 
-### 3.2. Những gì phải thuộc domain owner
+### 3.2. What Must Belong to the Domain Owner
 
-- Tính giá chốt, chính sách chiết khấu, phí và thuế.
-- Quyết định đơn hàng có thể hủy, xác nhận hoặc hoàn tất.
-- Tạo reservation và bảo đảm không giữ tồn vượt khả năng.
-- Xác minh giao dịch thực sự thu tiền hay chỉ mới được ủy quyền.
-- Kiểm tra giới hạn hoàn tiền và phòng chống lặp.
-- Chuyển trạng thái với audit và event nghiệp vụ.
-- Phê duyệt hay từ chối command theo quyền nghiệp vụ cụ thể.
-- Điều phối một workflow phân tán có compensation.
-- Ghi nguồn sự thật vào database của bounded context.
+- Calculating final prices, discount policies, fees, and taxes.
+- Deciding whether an order can be cancelled, confirmed, or completed.
+- Creating reservations and guaranteeing stock is never over-allocated.
+- Verifying whether a payment truly captured funds or is merely authorized.
+- Checking refund limits and duplicate prevention.
+- Transitioning states with audits and business events.
+- Approving or rejecting commands under specific business permissions.
+- Coordinating a distributed workflow with compensation.
+- Writing authoritative truth to the bounded context's database.
 
-Một tiêu chí đơn giản: **nếu thay giao diện mobile bằng một batch job thì quy tắc này có vẫn phải được áp dụng không?** Nếu có, nó thường không phải presentation logic của BFF.
+A simple litmus test: **if the mobile UI were replaced by a batch job, would this rule still need to be enforced?** If yes, it is generally not BFF presentation logic.
 
-### 3.3. Ví dụ ranh giới đúng và sai
+### 3.3. Examples of Right and Wrong Boundaries
 
-Phản mẫu:
+Anti-pattern:
 
 ~~~text
 Gateway GET /orders/{id}
 Gateway GET /payments?orderId={id}
-Gateway tự quyết:
+Gateway decides on its own:
   if payment.status == CAPTURED:
       PATCH /orders/{id} {"status":"CONFIRMED"}
 ~~~
 
-Vấn đề: Payment=CAPTURED có thể chưa đủ để Order confirmed nếu còn điều kiện giữ hàng, kiểm tra gian lận, chính sách thanh toán hoặc hạn chót. Gateway đang định nghĩa lại state machine của Order.
+Problem: `Payment=CAPTURED` may be insufficient to confirm an order if stock reservation, fraud checks, payment policies, or deadlines still apply. The gateway is redefining Order's state machine.
 
-Thiết kế tốt hơn:
+Better design:
 
 ~~~text
-Gateway gửi request đến Order Application
-Order Application thực hiện use case
-Order/Checkout owner đánh giá các bất biến
-Order công bố trạng thái cuối qua published contract
-Gateway chỉ trả representation của trạng thái đã công bố
+Gateway forwards request to Order Application
+Order Application executes use case
+Order/Checkout owner evaluates invariants
+Order publishes final status via published contract
+Gateway only returns a representation of the published status
 ~~~
 
-Tương tự, để hiển thị nút hủy đơn, gateway nên tiêu thụ capability như **canCancel** do Order owner công bố, không tự so sánh vài enum từ nhiều service rồi ra quyết định.
+Similarly, to decide whether to show a cancel button, the gateway should consume a capability such as **`canCancel`** published by the Order owner, rather than comparing several enums across services to make the call itself.
 
-### 3.4. Chính sách có vẻ “nghiệp vụ” ở biên
+### 3.4. Policies at the Boundary That Look "Business-Like"
 
-Một gateway có thể áp rate limit khác nhau cho các gói dịch vụ nếu quota được hệ thống quản lý subscription công bố. Ở đây gateway **thực thi policy được giao**; nó không trở thành nơi tự định nghĩa giá gói, thời hạn hợp đồng hay điều kiện thanh toán. Cần ghi rõ policy owner và nguồn cấu hình có thẩm quyền.
+A gateway may apply different rate limits by service tier if quotas are published by a subscription system. Here the gateway **enforces an assigned policy**; it does not become the place defining plan prices, contract durations, or payment terms. Document the policy owner and authoritative configuration source.
 
-## 4. Thiết kế composite resource theo nhu cầu của client
+## 4. Designing Composite Resources Around Client Needs
 
-Giả sử mobile cần:
+Suppose mobile needs:
 
-- ID, dòng hàng, tổng tiền và trạng thái Order.
+- Order ID, line items, total, and Order status.
 - Payment summary.
 - Shipment tracking.
-- Tên và ảnh sản phẩm hiện tại.
+- Current product name and image.
 
-Một endpoint có thể là:
+An endpoint might be:
 
 ~~~http
 GET /api/order-details/ORD-1001 HTTP/1.1
@@ -159,7 +159,7 @@ Authorization: Bearer <token>
 Accept: application/json
 ~~~
 
-Response minh họa:
+Illustrative response:
 
 ~~~json
 {
@@ -172,7 +172,7 @@ Response minh họa:
   "items": [
     {
       "sku": "SKU-01",
-      "name": "Sổ tay",
+      "name": "Notebook",
       "quantity": 2
     }
   ],
@@ -188,132 +188,132 @@ Response minh họa:
 }
 ~~~
 
-Đây là **read view tổng hợp**. Không có một transaction ACID chung tự nhiên cho JSON được ghép từ Order, Payment, Shipping và Catalog. Gateway phải xác định trường nào lấy từ nguồn nào.
+This is an **aggregated read view**. There is no natural single ACID transaction spanning JSON merged from Order, Payment, Shipping, and Catalog. The gateway must track which field comes from which authoritative source.
 
-### 4.1. Bảng ownership
+### 4.1. Ownership Table
 
-| Trường composite | Nguồn có thẩm quyền | Ghi chú |
+| Composite Field | Authoritative Source | Note |
 | --- | --- | --- |
-| orderId, orderStatus | Order | Không tự tạo status từ Payment |
-| order item, quantity lúc đặt | Order | Snapshot đơn có thể khác Catalog hiện tại |
-| total lúc đặt | Order/Pricing theo hợp đồng đã chốt | Không tự cộng giá hiện tại của Catalog |
-| payment.status | Payment | Đừng map AUTHORIZED thành CAPTURED |
-| shipment.trackingCode | Shipping | Có thể chưa xuất hiện nếu chưa giao |
-| product.name hiện tại | Catalog | Có thể khác tên snapshot lúc đặt |
-| canCancel | Order application/domain | Quyết định nghiệp vụ do owner cung cấp |
+| `orderId`, `orderStatus` | Order | Never derive status from Payment |
+| Order items, quantities at purchase | Order | Order snapshot may differ from current Catalog |
+| Total at purchase | Order/Pricing per finalized contract | Never sum current Catalog prices |
+| `payment.status` | Payment | Do not map `AUTHORIZED` to `CAPTURED` |
+| `shipment.trackingCode` | Shipping | May not exist yet before dispatch |
+| Current `product.name` | Catalog | May differ from purchase-time snapshot name |
+| `canCancel` | Order application/domain | Business decision provided by owner |
 
-Một API tổng hợp không nhất thiết trả raw DTO của downstream. Nó nên công bố **contract của màn hình** và giữ khả năng thay đổi schema nội bộ độc lập.
+An aggregated API need not return raw downstream DTOs. It should publish the **screen's contract** while allowing internal schemas to evolve independently.
 
-### 4.2. Nên tách field hiển thị và sự thật nghiệp vụ
+### 4.2. Separate Display Fields from Business Truth
 
-Một tên sản phẩm ở Catalog có thể được đổi sau khi khách mua. Nếu màn hình là “hóa đơn chốt lúc mua”, nó cần tên sản phẩm đã ghi trên Order hoặc Billing, không phải tên Catalog hiện tại. Nếu là “mua lại”, tên hiện tại có thể hữu ích.
+A Catalog product name might be edited after a customer buys it. If the screen shows a "purchase-time invoice," it needs the product name recorded on the Order or Billing record, not the current Catalog name. For a "buy again" flow, the current name is useful.
 
-Cùng một field **name** nhưng mục đích nghiệp vụ khác nhau. Gateway/BFF chỉ được map sau khi hiểu **ý nghĩa và thời điểm** của dữ liệu.
+The same **`name`** field serves different business purposes. The gateway/BFF should map fields only after understanding the **meaning and point in time** of the data.
 
-## 5. Quy trình fan-out và tối ưu độ trễ
+## 5. Fan-Out Workflows and Latency Optimization
 
-**Fan-out** là việc một request ngoài tạo ra nhiều request nội bộ. Nó giảm gánh nặng ở client nhưng chuyển chi phí sang gateway và downstream.
+**Fan-out** occurs when one external request generates multiple internal requests. It lightens client load at the cost of extra work at the gateway and downstreams.
 
-### 5.1. Gọi tuần tự so với song song
+### 5.1. Sequential vs. Parallel Calls
 
-Ví dụ 3 lời gọi có độ trễ riêng 80 ms, 100 ms và 120 ms:
+Example with three calls taking 80 ms, 100 ms, and 120 ms individually:
 
 ~~~text
-Tuần tự:
+Sequential:
   Order (80) -> Payment (100) -> Shipping (120)
-  Tổng downstream xấp xỉ 300 ms
+  Total downstream roughly 300 ms
 
-Song song nếu độc lập:
+Parallel if independent:
   +-- Order (80) ---+
   +-- Payment (100)-+--> compose
   +-- Shipping (120)+
-  Tổng downstream lý tưởng xấp xỉ 120 ms
+  Ideal downstream total roughly 120 ms
 ~~~
 
-Đây chỉ là phép tính minh họa, chưa có network overhead, queuing, JSON parsing và tải thực. Một số lời gọi **cần tuần tự**: chẳng hạn xác minh người dùng có quyền xem Order và lấy paymentId trước khi truy vấn Payment.
+This is illustrative only, omitting network overhead, queuing, JSON parsing, and real load. Some calls **must stay sequential**: e.g., verifying user permission on Order and obtaining `paymentId` before querying Payment.
 
-### 5.2. Càng nhiều dependency bắt buộc, càng dễ lỗi toàn bộ
+### 5.2. More Required Dependencies Mean Higher Total Failure Risk
 
-Nếu response cần tất cả downstream thành công, thất bại ở bất kỳ nguồn nào có thể làm cả response thất bại. Với ba dependency độc lập và mỗi dependency đạt tỷ lệ thành công 99,9% trong một khoảng quan sát, xác suất lý tưởng tất cả thành công khoảng:
+If a response requires every downstream to succeed, failure in any single source fails the whole response. With three independent dependencies each achieving 99.9% success over an observation period, ideal combined success probability is roughly:
 
 ~~~text
-0,999 × 0,999 × 0,999 ≈ 99,7%
+0.999 × 0.999 × 0.999 ≈ 99.7%
 ~~~
 
-Giả định độc lập chỉ để minh họa; lỗi thực có thể tương quan qua mạng, hạ tầng hoặc database chung. Không nên coi phép tính này là SLO chuẩn cho hệ thống. Ý chính: **giảm dependency bắt buộc và thiết kế partial failure hợp lệ** sẽ cải thiện khả năng phục vụ view.
+Independence is assumed for illustration; real failures often correlate across shared networks, infrastructure, or databases. Never treat this math as a system SLO target. The core lesson: **reducing required dependencies and designing valid partial failures** improves view availability.
 
-### 5.3. N+1 calls
+### 5.3. N+1 Calls
 
-Một Order có 50 item. Nếu composer gọi Catalog 50 lần để lấy thông tin sản phẩm, tải tăng tuyến tính theo số item. Hướng cải thiện:
+An Order contains 50 items. If the composer calls Catalog 50 times to fetch product details, load scales linearly with item count. Improvements:
 
-- Gọi batch API **GET /products?ids=...** hoặc một published batch lookup.
-- Lấy snapshot đã lưu trong Order nếu đúng mục tiêu hiển thị.
-- Cache product summary khi không nhạy cảm và độ mới cho phép.
-- Xây projection nếu use case đọc thường xuyên với nhiều item.
+- Call a batch API **`GET /products?ids=...`** or a published batch lookup.
+- Read the snapshot stored inside Order if appropriate for display.
+- Cache non-sensitive product summaries when freshness permits.
+- Build a projection if the read use case frequently serves many items.
 
-Batch cũng cần **max size, validation, quyền và xử lý item thiếu**, không gửi danh sách không giới hạn.
+Batch APIs still need **max sizes, validation, permissions, and missing-item handling**—never accept unbounded ID lists.
 
-### 5.4. Hạn mức fan-out và concurrency
+### 5.4. Fan-Out Quotas and Concurrency
 
-Một external request tạo 6 downstream requests; 1.000 request/s có thể tạo tới 6.000 calls/s ở phía trong khi cache không có hiệu lực. Cần đo **calls per external request**, giới hạn concurrency theo route/tenant, connection pool, queue, timeout và bảo vệ downstream.
+One external request generates 6 downstream requests; 1,000 external req/s can produce up to 6,000 internal calls/s when caches miss. Measure **calls per external request**, bound concurrency by route/tenant, manage connection pools, queues, and timeouts, and protect downstreams.
 
-Reactive/async code giúp không giữ thread chờ theo một số mô hình nhưng **không loại bỏ chi phí CPU, network, memory, socket hoặc kết nối tới DB**.
+Reactive/async code avoids blocking threads in certain models, yet **does not eliminate CPU, network, memory, socket, or DB connection costs**.
 
-## 6. Deadline, timeout, retry và cách ly lỗi
+## 6. Deadlines, Timeouts, Retries, and Fault Isolation
 
-### 6.1. Đặt ngân sách thời gian tổng
+### 6.1. Setting an Overall Time Budget
 
-Giả sử endpoint có deadline từ client là 800 ms. Composer có thể dự trù:
+Suppose an endpoint has a client deadline of 800 ms. The composer might allocate:
 
 ~~~text
-Xác thực/routing:       50 ms
-Truy vấn + ghép dữ liệu: 650 ms
-Serialization/return:  100 ms
+Auth/routing:              50 ms
+Querying + composition:   650 ms
+Serialization/response:   100 ms
 ~~~
 
-Các con số chỉ là ví dụ. Mỗi lời gọi downstream phải tuân thủ **thời gian còn lại**. Nếu đã mất 600 ms ở một dependency, không nên bắt đầu hai lần retry mỗi lần 500 ms rồi vẫn kỳ vọng đáp ứng deadline.
+Numbers are illustrative only. Every downstream call must respect **remaining time**. If 600 ms were already spent on one dependency, do not kick off two 500 ms retries expecting to meet the deadline.
 
-### 6.2. Retry có điều kiện
+### 6.2. Conditional Retries
 
-**GET** thường an toàn để thử lại về ngữ nghĩa HTTP, nhưng vẫn phải giới hạn số lần, thời gian, backoff và jitter. Với **POST/command có side effect**, cần idempotency key và cách tra cứu trạng thái nếu timeout để không tạo đơn/thu tiền nhiều lần.
+**GET** is generally safe to retry under HTTP semantics, though attempts, duration, backoff, and jitter must still be bounded. For **POSTs/commands with side effects**, idempotency keys and status lookup on timeout are needed to avoid duplicate orders or charges.
 
-Không retry mù khi:
+Do not blindly retry when:
 
-- Caller không có quyền (403).
-- Tài nguyên thực sự không tồn tại (404 theo hợp đồng).
-- Dữ liệu nghiệp vụ bị từ chối (409/422 theo định nghĩa).
-- Client đã cancel và không còn lý do giữ công việc đọc.
-- Deadline tổng đã hết.
+- Caller lacks permission (403).
+- Resource genuinely does not exist (404 per contract).
+- Business data was rejected (409/422 per definition).
+- Client cancelled and no reason remains to finish the read.
+- The overall deadline has expired.
 
-### 6.3. Tránh retry amplification
+### 6.3. Avoiding Retry Amplification
 
-Nếu gateway retry hai lần, BFF retry thêm ba lần và downstream client retry hai lần, một request có thể gây ra lượng calls lớn hơn nhiều so với dự tính. Hãy xác định tầng nào chịu trách nhiệm retry và cung cấp retry budget. Theo dõi retry count, timeout, 429, 503 và số request đang chờ.
+If the gateway retries twice, the BFF retries three times, and the downstream client retries twice, one request can trigger far more calls than intended. Designate which layer owns retries and enforce a retry budget. Track retry counts, timeouts, 429s, 503s, and pending request counts.
 
-### 6.4. Circuit breaker và bulkhead
+### 6.4. Circuit Breakers and Bulkheads
 
-**Circuit breaker** giảm lời gọi vào dependency lỗi liên tục; **bulkhead** giữ một dependency chậm không chiếm toàn bộ tài nguyên. **Backpressure** kiểm soát lưu lượng khi downstream xử lý chậm.
+**Circuit breakers** curb calls to persistently failing dependencies; **bulkheads** prevent one slow dependency from consuming all resources. **Backpressure** throttles intake when downstreams lag.
 
-Đây là các biện pháp vận hành, **không phải lý do để trả một trạng thái nghiệp vụ giả**. Nếu Payment lỗi, fallback “PAID” là sai; fallback “UNAVAILABLE” hoặc lỗi có cấu trúc có thể phù hợp hơn.
+These are operational safeguards, **not excuses to return fake business states**. If Payment fails, falling back to `"PAID"` is wrong; falling back to `"UNAVAILABLE"` or a structured error may be appropriate.
 
-## 7. Lỗi một phần: hợp đồng phải nói rõ
+## 7. Partial Failures: Contracts Must Be Explicit
 
-Một response tổng hợp có thể thiếu một phần do downstream không sẵn sàng. Điều này chỉ hợp lệ khi người dùng và client hiểu đúng mức độ hoàn chỉnh.
+A composite response may lack part of its data when a downstream is unavailable. This is valid only when users and clients accurately understand its completeness.
 
-### 7.1. Required và optional component
+### 7.1. Required vs. Optional Components
 
-| Nguồn dữ liệu | Trường hợp sử dụng | Khi lỗi |
+| Data Source | Use Case | On Failure |
 | --- | --- | --- |
-| Order | Chi tiết Order | Thường bắt buộc; nếu không có, response lỗi |
-| Payment | Xác nhận đã thu tiền | Bắt buộc khi ra quyết định tài chính |
-| Shipping | Trang tổng quan đơn | Có thể tùy chọn; hiển thị chưa tải được |
-| Catalog image | Màn hình đơn hàng | Có thể dùng placeholder |
-| Recommendation | Sản phẩm gợi ý | Có thể bỏ qua mà không chặn Order |
+| Order | Order details | Usually required; if missing, fail the response |
+| Payment | Confirming funds captured | Required when making financial decisions |
+| Shipping | Order overview page | May be optional; show temporarily unavailable |
+| Catalog image | Order screen | Can use placeholder |
+| Recommendation | Product suggestions | Can be omitted without blocking Order |
 
-Mức bắt buộc phụ thuộc use case. Trong màn hình đối soát, Shipping proof có thể là bắt buộc; trong một trang tổng quan đơn, nó có thể tùy chọn.
+Criticality depends on the use case. On a reconciliation screen, Shipping proof may be required; on an order summary page, it can be optional.
 
-### 7.2. Response partial có cấu trúc
+### 7.2. Structured Partial Responses
 
-Khi Shipping timeout nhưng Order và Payment sẵn sàng:
+When Shipping times out while Order and Payment succeed:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -337,61 +337,61 @@ Cache-Control: private, no-store
 }
 ~~~
 
-**200** ở đây chỉ nói endpoint đã trả thành công một **representation partial theo contract**. Không được dùng nếu client luôn kỳ vọng dữ liệu đầy đủ; khi ấy cần phản hồi lỗi tương ứng.
+**200** here merely indicates the endpoint successfully returned a **partial representation per contract**. Do not return 200 if clients strictly expect full data; return an appropriate error instead.
 
-### 7.3. Null không phải lúc nào cũng có nghĩa “không có”
+### 7.3. Null Does Not Always Mean "Absent"
 
-Cần phân biệt:
+Distinguish:
 
-- **NOT_CREATED:** chưa tồn tại shipment vì đơn chưa giao.
-- **NOT_FOUND:** không có resource được xác nhận theo hợp đồng.
-- **UNAVAILABLE:** truy vấn lỗi, chưa biết hiện trạng.
-- **FORBIDDEN:** caller không có quyền xem.
-- **STALE:** hiện có bản đọc nhưng quá cũ theo yêu cầu.
+- **`NOT_CREATED`:** no shipment exists yet because the order hasn't shipped.
+- **`NOT_FOUND`:** resource confirmed absent per contract.
+- **`UNAVAILABLE`:** query failed; current state unknown.
+- **`FORBIDDEN`:** caller lacks permission to view.
+- **`STALE`:** a cached copy exists but is too old for requirements.
 
-Nếu cùng trả **shipment: null**, client có thể hiển thị “chưa giao” khi thực ra service đang lỗi. Thiết kế contract nên có trường lý do/metadata hoặc cấu trúc trạng thái rõ.
+If all of these return `shipment: null`, clients might show "Not yet shipped" when the service is actually down. Contracts should provide reason/metadata fields or explicit status structures.
 
-### 7.4. Status code cho lỗi bắt buộc
+### 7.4. Status Codes for Required Failures
 
-- **404 Not Found:** Order thật sự không có theo nguồn có thẩm quyền và chính sách tiết lộ thông tin.
-- **403 Forbidden:** không đủ quyền; trong một số tình huống bảo mật, 404 có thể được dùng để không tiết lộ sự tồn tại.
-- **502 Bad Gateway:** upstream trả phản hồi không hợp lệ.
-- **503 Service Unavailable:** chức năng tạm không khả dụng.
-- **504 Gateway Timeout:** gateway không nhận phản hồi upstream kịp.
+- **404 Not Found:** Order genuinely absent per authoritative source and disclosure policy.
+- **403 Forbidden:** insufficient permissions; in some security scenarios, 404 may hide existence.
+- **502 Bad Gateway:** upstream returned an invalid response.
+- **503 Service Unavailable:** capability temporarily unavailable.
+- **504 Gateway Timeout:** gateway did not receive an upstream response in time.
 
-Không trả **404** chỉ vì Order Service timeout. “Không tìm thấy” khác “không xác minh được”.
+Never return **404** merely because the Order Service timed out. "Not found" differs from "could not be verified."
 
-### 7.5. Không lạm dụng mã 207
+### 7.5. Do Not Abuse Status 207
 
-**207 Multi-Status** là một mã liên quan WebDAV; nó không phải quy tắc chung buộc REST aggregation dùng cho phản hồi partial. Thường tốt hơn là công bố contract riêng với completeness/parts, cùng mã HTTP phản ánh kết quả request tổng hợp như đã định nghĩa.
+**207 Multi-Status** belongs to WebDAV; it is not a universal rule requiring REST aggregators to use it for partial responses. Usually it is better to publish an explicit contract with `completeness`/parts and an HTTP status matching the defined composite outcome.
 
-## 8. Nhất quán, độ mới và lệch pha giữa các miền
+## 8. Consistency, Freshness, and Cross-Domain Skew
 
-Composite response đọc từ nhiều service không mặc nhiên tạo một snapshot nguyên tử cùng thời điểm.
+A composite response reading multiple services does not inherently yield an atomic point-in-time snapshot.
 
 ~~~text
 10:00:00 Order: PENDING_PAYMENT
 10:00:01 Payment: CAPTURED
-10:00:02 Order nhận event và chuyển CONFIRMED
+10:00:02 Order receives event and transitions to CONFIRMED
 
-Gateway tại 10:00:01.5 có thể đọc:
+Gateway reading at 10:00:01.5 may observe:
   Order.status = PENDING_PAYMENT
   Payment.status = CAPTURED
 ~~~
 
-Không nhất thiết có lỗi: hai service có thể dùng eventual consistency. Gateway **không được tự ghi Order=CONFIRMED** để che độ trễ cập nhật.
+This is not necessarily a bug: two services may rely on eventual consistency. The gateway **must not rewrite `Order=CONFIRMED`** to hide update lag.
 
-### 8.1. Mức độ mới theo use case
+### 8.1. Freshness by Use Case
 
-- **Catalog hiển thị:** có thể chấp nhận chậm một khoảng đã công bố.
-- **Theo dõi shipment:** phụ thuộc chu kỳ cập nhật của đối tác; cần timestamp.
-- **Trang chi tiết đơn:** có thể chấp nhận trạng thái trung gian rõ.
-- **Quyết định xuất hàng:** cần các điều kiện do domain owner bảo vệ, không dựa vào JSON ghép có thể cũ.
-- **Đối soát tài chính:** cần nguồn dữ liệu xác thực, tính đúng đắn và mốc đối soát.
+- **Catalog display:** can tolerate published lag windows.
+- **Shipment tracking:** depends on carrier update cycles; needs timestamps.
+- **Order detail page:** can present explicit intermediate states.
+- **Fulfillment release decisions:** require conditions guarded by the domain owner, not potentially stale merged JSON.
+- **Financial reconciliation:** requires authoritative sources, strict correctness, and reconciliation cutoffs.
 
-### 8.2. Metadata “asOf”
+### 8.2. "asOf" Metadata
 
-Có thể dùng:
+You can include:
 
 ~~~json
 {
@@ -407,36 +407,36 @@ Có thể dùng:
 }
 ~~~
 
-Nhưng **asOf** phải có nghĩa rõ: thời điểm phát event, ghi DB, cập nhật projection hay trả response. Không tự gắn timestamp hiện tại lên bản ghi cũ rồi coi đó là dữ liệu mới.
+However, **`asOf`** must have an explicit meaning: event emission time, DB write time, projection update time, or response time. Never stamp the current clock onto an old record and pass it off as fresh data.
 
-### 8.3. Tính toán trên dữ liệu nhiều nguồn
+### 8.3. Calculations Across Multi-Source Data
 
-Nếu cần tổng hợp số tiền để trình bày, nên xác định **source of truth cho phép tính**. Không tự cộng thanh toán và giảm giá thành “số tiền phải thu” ở gateway nếu domain đã có một giá trị chốt riêng. Các phép diễn giải domain cần thuộc owner, kể cả khi mapper có khả năng tính toán.
+If monetary amounts must be combined for display, identify the **authoritative source of truth for the calculation**. Do not sum payments and discounts at the gateway to produce an "amount due" when the domain already maintains a finalized figure. Domain interpretations belong to owners, even if a mapper is capable of arithmetic.
 
-## 9. Cache và materialized view
+## 9. Caching and Materialized Views
 
-### 9.1. Cache phù hợp với quyền và độ mới
+### 9.1. Caching Aligned with Permissions and Freshness
 
-Một gateway có thể cache dữ liệu catalog công khai với TTL. Nhưng Order/Payment là dữ liệu nhạy cảm, phụ thuộc identity/tenant và có thể thay đổi liên tục.
+A gateway can cache public catalog data with TTLs. Order/Payment data, however, is sensitive, identity/tenant-dependent, and changes continuously.
 
-Các chính sách thường gặp:
+Common directives:
 
-- **Cache-Control: public:** chỉ khi representation an toàn để shared cache.
-- **private:** chỉ phù hợp cache theo client.
-- **no-store:** yêu cầu không lưu dữ liệu nhạy cảm.
-- **no-cache:** có thể lưu nhưng cần xác minh lại trước khi dùng.
-- **ETag / If-None-Match:** kiểm tra representation đã đổi chưa.
-- **Vary:** phân biệt response dựa trên header liên quan.
+- **`Cache-Control: public`:** only when the representation is safe for shared caches.
+- **`private`:** suitable only for per-client caching.
+- **`no-store`:** forbids storing sensitive data.
+- **`no-cache`:** may store, but must revalidate before reuse.
+- **`ETag` / `If-None-Match`:** checks whether a representation changed.
+- **`Vary`:** separates cached responses by relevant request headers.
 
-Không đặt cache key chỉ là **orderId** nếu các user có quyền thấy những field khác nhau. Cache phải xét tenant, identity, scope, locale, API version và các yếu tố ảnh hưởng representation, hoặc tránh cache nếu không bảo đảm an toàn.
+Never key a cache solely on **`orderId`** if different users are permitted to see different fields. Keys must reflect tenant, identity, scope, locale, API version, and anything shaping the representation—or skip caching when safety cannot be guaranteed.
 
-### 9.2. Invalidating composite cache
+### 9.2. Invalidating Composite Caches
 
-Order, Payment và Shipping có thể thay đổi độc lập. Chiến lược invalidate có thể gồm TTL, event invalidation, refresh khi đọc hoặc phân tách các phần có độ mới khác nhau. Event invalidation cũng có thể đến trễ; cần biết mức stale tối đa chấp nhận.
+Order, Payment, and Shipping change independently. Invalidation strategies include TTLs, event-driven invalidation, refresh-on-read, or separating sections with differing freshness needs. Event-driven invalidations can also arrive late; define maximum tolerable staleness.
 
-### 9.3. Materialized read model / CQRS
+### 9.3. Materialized Read Model / CQRS
 
-Nếu hàng triệu request cùng cần Order Details, runtime fan-out vào bốn service mỗi lần có thể không phù hợp. Có thể xây projection từ event:
+If millions of requests hit Order Details, runtime fan-out across four services per call may not scale well. You can build an event-driven projection:
 
 ~~~text
 OrderUpdated ------+
@@ -447,77 +447,77 @@ ShipmentUpdated ---+                              v
                                         GET /order-details/{id}
 ~~~
 
-Projection là **mô hình đọc dẫn xuất**, không phải nguồn sự thật của Order/Payment/Shipping. Nó cần idempotency, xử lý event trùng/sai thứ tự, replay, schema migration, metrics lag, security và reconciliation.
+A projection is a **derived read model**, not the source of truth for Order/Payment/Shipping. It needs idempotency, handling for duplicate/out-of-order events, replay, schema migrations, lag metrics, security, and reconciliation.
 
-| Tiêu chí | Runtime aggregation | Materialized view |
+| Criterion | Runtime Aggregation | Materialized View |
 | --- | --- | --- |
-| Độ mới | Gần nguồn lúc gọi nhưng vẫn lệch pha | Phụ thuộc độ trễ projection |
-| Phụ thuộc runtime | Phụ thuộc nhiều downstream | Thấp hơn trong mỗi request |
-| Chi phí mỗi request | Nhiều network calls | Ít calls, đọc từ model |
-| Complexity ban đầu | Thường đơn giản hơn | Cần event pipeline/storage |
-| Tải lớn | Có thể tốn chi phí fan-out | Thường phù hợp đọc nhiều |
-| Khôi phục dữ liệu | Dựa vào downstream | Cần replay/snapshot/đối soát |
+| Freshness | Close to source at call time, still skewed across services | Dependent on projection lag |
+| Runtime coupling | Depends on many downstreams | Lower per-request coupling |
+| Per-request cost | Multiple network calls | Fewer calls, reads from local model |
+| Initial complexity | Usually simpler | Requires event pipeline/storage |
+| High load | Can incur heavy fan-out costs | Typically better suited to read-heavy load |
+| Data recovery | Relies on downstreams | Requires replay/snapshots/reconciliation |
 
-Không chọn CQRS chỉ vì hệ thống được gọi là microservices; cần dựa trên lưu lượng, latency, độ mới và khả năng vận hành.
+Do not adopt CQRS merely because a system is called microservices; base it on traffic volume, latency, freshness, and operational readiness.
 
-## 10. Bảo mật xuyên các service
+## 10. Cross-Service Security
 
-### 10.1. Authentication tại biên không đủ
+### 10.1. Edge Authentication Is Not Enough
 
-Gateway có thể xác thực token và kiểm tra scope tổng quát, nhưng **Order Service phải xác minh caller được xem đúng đơn**, Payment Service kiểm soát quyền xem giao dịch và Shipping Service kiểm soát dữ liệu nhạy cảm của vận chuyển.
+The gateway can validate tokens and broad scopes, yet **Order Service must verify the caller can view that specific order**, Payment Service guards transaction views, and Shipping Service protects sensitive delivery details.
 
-Một trường hợp nguy hiểm: gateway có credential toàn quyền đọc mọi đơn rồi trả thông tin theo orderId mà không xác minh resource ownership. Đây là nguy cơ **IDOR/BOLA và confused deputy**.
+A dangerous flaw: the gateway holds a god-mode credential to read all orders and returns data by `orderId` without verifying resource ownership. That creates **IDOR/BOLA and confused deputy** vulnerabilities.
 
-### 10.2. Identity và quyền delegated
+### 10.2. Identity and Delegated Permissions
 
-Khi gateway gọi downstream, có thể truyền principal/delegation context hoặc dùng service credential có phạm vi rõ. Các service phải xác minh nguồn tin cậy của context, không tin header người dùng tự đặt.
+When calling downstreams, the gateway can pass principal/delegation context or use tightly scoped service credentials. Services must verify the trusted source of that context and never trust user-injected headers.
 
-Không giả định “nằm trong private network” nghĩa là được đọc mọi dữ liệu. Dùng service identity, mTLS hoặc token theo kiến trúc được lựa chọn.
+Never assume "inside a private network" grants unrestricted read rights. Use service identity, mTLS, or tokens per your chosen architecture.
 
-### 10.3. Data minimization
+### 10.3. Data Minimization
 
-Một composite response không nên vô tình chứa:
+A composite response must never accidentally include:
 
-- Token thanh toán hoặc thông tin thẻ.
-- Thông tin liên hệ nhạy cảm không cần cho use case.
-- Trường audit nội bộ hoặc dữ liệu risk scoring.
-- Thông tin khách khác tenant.
-- Stack trace, connection string, credential ở phần lỗi.
+- Payment tokens or card details.
+- Sensitive contact info unnecessary for the use case.
+- Internal audit fields or risk-scoring data.
+- Other tenants' customer details.
+- Stack traces, connection strings, or credentials in error payloads.
 
-Ẩn các field không cần thiết và chỉ ghi log các định danh/metadata vận hành đã được cho phép. Không log toàn bộ payload nhạy cảm để tiện debug.
+Mask unneeded fields and log only approved operational identifiers/metadata. Never dump full sensitive payloads into logs for debugging convenience.
 
-### 10.4. Rate limit và request amplification
+### 10.4. Rate Limits and Request Amplification
 
-Một request bên ngoài có thể sinh nhiều calls bên trong. Cần hạn mức không chỉ theo số request client, mà còn theo chi phí route, số phần tử được fetch, query depth, concurrency và mức bảo vệ của downstream. Các service đích vẫn cần tự giới hạn tài nguyên.
+One external request can trigger many internal calls. Bound not only client request counts, but also route cost, fetched item counts, query depth, concurrency, and downstream protection. Target services must still enforce their own resource caps.
 
-## 11. Data mapping có trách nhiệm
+## 11. Responsible Data Mapping
 
-Aggregator được đổi representation, nhưng không nên thay đổi sự thật nghiệp vụ.
+Aggregators may transform representations, but should never alter business facts.
 
-**Mapping thường phù hợp:**
+**Generally safe mappings:**
 
-- Đổi **tracking_number** thành **trackingCode**.
-- Chuyển timestamp có timezone hợp lệ sang định dạng client cần.
-- Gộp product summaries vào Order items theo SKU/ID.
-- Trả link/public URL phù hợp thay vì internal storage path.
-- Bổ sung completeness, source timestamp hoặc dữ liệu fallback được công bố.
-- Chọn một tập field và đổi cấu trúc JSON cho client.
+- Renaming `tracking_number` to `trackingCode`.
+- Formatting timestamps with valid timezones into client-requested formats.
+- Joining product summaries onto Order items by SKU/ID.
+- Returning public URLs instead of internal storage paths.
+- Adding `completeness`, source timestamps, or published fallback indicators.
+- Selecting a subset of fields and restructuring JSON for clients.
 
-**Mapping nguy hiểm:**
+**Dangerous mappings:**
 
-- Payment.AUTHORIZED → paid=true khi chỉ CAPTURED mới là thu tiền.
-- Inventory.RESERVED → shipped=true.
-- Shipment.DELIVERED → Order.CLOSED khi còn điều kiện kiểm nhận.
-- Payment timeout → UNPAID.
-- Giá Catalog hiện tại → giá Order tại thời điểm đặt.
+- `Payment.AUTHORIZED` → `paid=true` when only `CAPTURED` represents collected funds.
+- `Inventory.RESERVED` → `shipped=true`.
+- `Shipment.DELIVERED` → `Order.CLOSED` when acceptance checks remain.
+- Payment timeout → `UNPAID`.
+- Current Catalog price → purchase-time Order price.
 
-Nếu cần một kết luận như **canRefund**, **canCancel**, **paymentSettled**, service owner nên công bố query/capability rõ ràng. Gateway không nên tái triển khai domain policy của nhiều nhóm.
+When conclusions like **`canRefund`**, **`canCancel`**, or **`paymentSettled`** are needed, service owners should expose explicit queries/capabilities. The gateway should not re-implement multi-team domain policies.
 
-## 12. Ví dụ triển khai Java/Spring theo lớp
+## 12. Layered Java/Spring Implementation Example
 
-Có thể dùng Spring MVC với async HTTP client, Spring WebFlux hoặc framework khác. Mã dưới đây mô tả nguyên tắc; chi tiết import, timeout và security phụ thuộc phiên bản thư viện.
+You can use Spring MVC with async HTTP clients, Spring WebFlux, or other frameworks. Code below illustrates principles; imports, timeouts, and security depend on library versions.
 
-### 12.1. DTO tổng hợp riêng
+### 12.1. Dedicated Composite DTOs
 
 ~~~java
 record Money(String amount, String currency) {}
@@ -535,9 +535,9 @@ record OrderDetailsResponse(
 ) {}
 ~~~
 
-DTO phục vụ **client contract**, không bắt các downstream dùng chung Java class này.
+DTOs serve the **client contract**; do not force downstreams to share these Java classes.
 
-### 12.2. Pseudocode composition
+### 12.2. Composition Pseudocode
 
 ~~~java
 public final class OrderDetailsComposer {
@@ -572,18 +572,18 @@ public final class OrderDetailsComposer {
 }
 ~~~
 
-Ý tưởng:
+Key ideas:
 
-1. Order là nguồn bắt buộc và cần xác minh quyền.
-2. Payment là nguồn bắt buộc theo use case minh họa.
-3. Shipping có thể thiếu khi lỗi **tạm thời được phép fallback**, không phải khi 403 hoặc schema hỏng.
-4. Sau khi Order xác nhận, Payment và Shipping có thể được gọi song song.
-5. Mapping tạo representation, không sửa nguồn sự thật.
-6. Mọi call cần timeout, deadline, metrics, trace và giới hạn concurrency.
+1. Order is required and enforces authorization.
+2. Payment is required in this illustrative use case.
+3. Shipping may be absent on **permitted temporary errors**, not on 403 or broken schemas.
+4. Once Order succeeds, Payment and Shipping run in parallel.
+5. Mapping creates a representation without mutating sources of truth.
+6. Every call enforces timeouts, deadlines, metrics, tracing, and concurrency bounds.
 
-Đây là pseudocode, không phải implementation đã có đầy đủ imports, cancellation, Reactor context hoặc error mappings. Với reactive operators, cần chú ý cách xử lý Mono rỗng để response không biến mất bất ngờ.
+This is pseudocode, omitting full imports, cancellation, Reactor context, and error mappings. With reactive operators, handle empty `Mono`s carefully so responses do not vanish unexpectedly.
 
-### 12.3. Phân chia mã nguồn
+### 12.3. Source Code Organization
 
 ~~~text
 api/
@@ -600,25 +600,25 @@ observability/
   CompositionMetrics.java
 ~~~
 
-Đừng đưa repository truy cập trực tiếp bảng Payment/Shipping vào BFF. Không viết **OrderPricingService** ở gateway nếu nó tự quyết định giá trị phải thu.
+Never add repositories directly querying Payment/Shipping tables inside a BFF. Never write an **`OrderPricingService`** in the gateway that decides collectible amounts.
 
-### 12.4. Kiểm soát side effect
+### 12.4. Controlling Side Effects
 
-Một route GET tổng hợp phải có ngữ nghĩa đọc. Không thực hiện command như:
+An aggregated GET route must preserve read semantics. Never trigger commands such as:
 
 ~~~java
-// Phản mẫu:
+// Anti-pattern:
 if (payment.status().equals("CAPTURED")
     && order.status().equals("PENDING_PAYMENT")) {
     orderClient.markConfirmed(order.id());
 }
 ~~~
 
-Để sửa trạng thái Order, hãy phát lệnh qua application owner với các điều kiện, idempotency và transaction phù hợp. Gateway chỉ trình bày trạng thái đã công bố.
+To update Order state, issue commands through the application owner with proper preconditions, idempotency, and transactions. The gateway only presents published state.
 
-## 13. GraphQL Gateway: thuận tiện nhưng không miễn phí
+## 13. GraphQL Gateway: Convenient, Not Free
 
-Một GraphQL API có thể cho phép client chọn field của nhiều nguồn trong một request:
+A GraphQL API lets clients query fields across sources in one request:
 
 ~~~graphql
 query OrderDetails($id: ID!) {
@@ -632,71 +632,71 @@ query OrderDetails($id: ID!) {
 }
 ~~~
 
-Resolver có thể gọi domain APIs hoặc read model. Tuy nhiên:
+Resolvers can call domain APIs or read models. However:
 
-- GraphQL không tự khử N+1; cần batching/DataLoader nếu phù hợp.
-- Một query sâu có thể gây hàng nghìn calls; cần depth/complexity limit.
-- Authorization phải áp đến field/resource phù hợp.
-- Một số field có thể lỗi; GraphQL response partial cần chính sách error và nullability rõ.
-- Caching/ETag phức tạp hơn khi field selection thay đổi.
-- Resolver không được tự định nghĩa nghiệp vụ mới.
+- GraphQL does not automatically eliminate N+1 queries; batching/DataLoader is needed where appropriate.
+- Deep queries can trigger thousands of calls; depth/complexity limits are required.
+- Authorization must be enforced at appropriate field/resource levels.
+- Partial field errors need explicit GraphQL error and nullability policies.
+- Caching/ETags grow harder when field selections vary per query.
+- Resolvers must not invent new business logic.
 
-Với nhu cầu ít endpoint và contract ổn định, REST BFF thường đơn giản hơn. Chọn GraphQL khi tính linh hoạt truy vấn mang lại giá trị đủ lớn để chịu governance và vận hành bổ sung.
+For a small set of endpoints and stable contracts, REST BFFs are often simpler. Choose GraphQL when query flexibility provides enough value to justify added governance and operational overhead.
 
-## 14. Khi nào tách composition ra khỏi gateway chung?
+## 14. When to Extract Composition Out of the Shared Gateway?
 
-### 14.1. Giữ gateway mỏng khi có thể
+### 14.1. Keep the Gateway Thin When Possible
 
-Nếu gateway chỉ route và xử lý cross-cutting concerns, cấu hình dễ phát hành. Một số phép mapping rất đơn giản có thể ở gateway khi được kiểm thử và không làm domain coupling tăng cao.
+When the gateway only routes and handles cross-cutting concerns, configs are easy to release. Very simple mappings can stay in the gateway if tested and if they do not inflate domain coupling.
 
-### 14.2. Chuyển sang BFF hoặc composition service khi
+### 14.2. Move to a BFF or Composition Service When
 
-- Có nhiều client cần representation khác nhau.
-- Fan-out có logic fallback và cache phức tạp.
-- Mỗi thay đổi màn hình buộc thay đổi gateway lõi.
-- Đội frontend cần phát triển API presentation theo nhịp riêng.
-- Composer cần tracing/metrics riêng và ownership rõ.
-- Code gateway bắt đầu hiểu trạng thái domain, làm gateway khó release.
+- Multiple clients need distinct representations.
+- Fan-out involves complex fallback and caching rules.
+- Every UI screen change forces edits to the core gateway.
+- Frontend teams need independent presentation-API release velocity.
+- The composer needs dedicated tracing/metrics and clear ownership.
+- Gateway code starts encoding domain states, slowing down gateway releases.
 
-### 14.3. Chuyển sang read model khi
+### 14.3. Move to a Read Model When
 
-- Một phép tổng hợp được dùng thường xuyên với lưu lượng đọc rất cao.
-- Dependency runtime khiến p99 và availability không đạt mục tiêu.
-- Dữ liệu có thể chậm một mức được định nghĩa.
-- Tổ chức sẵn sàng vận hành event consumers, replay, schema migrations và reconciliation.
+- An aggregation is hit frequently under very high read traffic.
+- Runtime dependencies hurt p99 latency and availability targets.
+- Data can tolerate defined staleness.
+- The organization is ready to operate event consumers, replays, schema migrations, and reconciliation.
 
-### 14.4. Chuyển về application/workflow owner khi
+### 14.4. Return Logic to Application/Workflow Owners When
 
-- Logic quyết định trạng thái, tiền hoặc quyền thực hiện command.
-- Có giao dịch cần compensation hoặc trạng thái quy trình dài.
-- Cần audit, idempotency, recovery sau crash.
-- Có bất biến phải được bảo đảm dù client gọi qua kênh nào.
+- Logic decides states, money, or command permissions.
+- Transactions need compensation or long-running workflow state.
+- Auditing, idempotency, and crash recovery are required.
+- Invariants must hold regardless of which channel clients use.
 
-Không nhất thiết mỗi lựa chọn tạo service mới. Có thể làm module rõ trong một deployable trước rồi tách khi cần triển khai/scale riêng.
+Not every decision requires a separate service immediately. Start with clean modules inside one deployable and extract when deployment/scaling independence warrants it.
 
-## 15. Quan sát, SLO và quản trị vận hành
+## 15. Observability, SLOs, and Operational Governance
 
-### 15.1. Metric thiết yếu
+### 15.1. Essential Metrics
 
-| Metric | Tác dụng |
+| Metric | Purpose |
 | --- | --- |
-| Requests/s theo route/client | Đo tải ngoài |
-| Downstream calls per request | Đo fan-out amplification |
-| p50/p95/p99 latency composite | Trải nghiệm client |
-| Downstream latency/failure rate | Xác định dependency gây chậm/lỗi |
-| Full response rate | Tỷ lệ đáp ứng đầy đủ |
-| Partial response rate | Tỷ lệ fallback trình bày |
-| Timeout/retry count | Phát hiện lỗi dây chuyền |
-| Circuit breaker open / in-flight | Áp lực hệ thống |
-| Cache hit rate và stale age | Hiệu quả/độ mới của cache |
-| Authorization denial | Khả năng bảo vệ dữ liệu |
-| Projection lag/reconciliation backlog | Rủi ro độ mới khi dùng CQRS |
+| Requests/s by route/client | Measure external load |
+| Downstream calls per request | Measure fan-out amplification |
+| Composite p50/p95/p99 latency | Track client experience |
+| Downstream latency/failure rate | Identify slow/failing dependencies |
+| Full response rate | Rate of complete responses |
+| Partial response rate | Rate of presentation fallbacks |
+| Timeout/retry counts | Detect cascading failures |
+| Circuit breaker open / in-flight | System pressure |
+| Cache hit rate and stale age | Cache efficiency and freshness |
+| Authorization denials | Data protection effectiveness |
+| Projection lag / reconciliation backlog | Freshness risk when using CQRS |
 
-Nếu HTTP 200 tăng nhưng 80% response chỉ có thông tin thiếu Shipping, gateway có thể trông “xanh” về transport nhưng trải nghiệm đang kém. Vì vậy phải đo cả **completeness** và business outcome tại domain owner.
+If HTTP 200 rises while 80% of responses lack Shipping details, the gateway looks "green" at the transport layer while user experience degrades. Measure both **completeness** and business outcomes at domain owners.
 
-### 15.2. Distributed tracing
+### 15.2. Distributed Tracing
 
-Một trace minh họa:
+An illustrative trace:
 
 ~~~text
 GET /order-details/ORD-1001          400 ms
@@ -706,163 +706,163 @@ GET /order-details/ORD-1001          400 ms
   +-- Compose + Serialize              20 ms
 ~~~
 
-Thời gian giữa các span có thể chồng lấn vì chạy song song; không cộng tất cả duration thành end-to-end latency. Trace cần truyền correlation context, nhưng không chứa secret hoặc payload thanh toán nhạy cảm.
+Span durations overlap during parallel execution; do not sum them to get end-to-end latency. Traces must propagate correlation context without storing secrets or sensitive payment payloads.
 
-### 15.3. Ownership và contract governance
+### 15.3. Ownership and Contract Governance
 
-Cần xác định:
+Define:
 
-- Đội sở hữu composite contract và tài liệu OpenAPI.
-- Đội sở hữu từng published downstream contract.
-- Ai chốt mapping khi hai context có thuật ngữ khác nhau.
-- Ai vận hành gateway, BFF, read model và on-call.
-- Chính sách versioning/deprecation của composite API.
-- Quy trình đánh giá breaking changes, timeout budget, cache và security.
+- Which team owns the composite contract and OpenAPI spec.
+- Which teams own each published downstream contract.
+- Who finalizes mappings when two contexts use different terminology.
+- Who operates the gateway, BFF, read model, and on-call duties.
+- Versioning/deprecation policies for composite APIs.
+- Review processes for breaking changes, timeout budgets, caching, and security.
 
-Gateway không nên trở thành điểm phải chờ mọi đội phê duyệt cho một thay đổi presentation nhỏ, nhưng các domain rule phải do owner tương ứng xác nhận.
+The gateway should not block minor presentation changes across every team, yet domain rules must always be signed off by their respective owners.
 
-## 16. Kiểm thử cho composition API
+## 16. Testing Composite APIs
 
-### 16.1. Contract tests
+### 16.1. Contract Tests
 
-- Response đủ các trường, type, currency, timestamps theo hợp đồng.
-- Mapping không đổi nghĩa trạng thái domain.
-- Unknown enum có hành vi an toàn, không tự được coi là thành công.
-- Consumer cũ không hỏng khi downstream schema thêm field.
-- API version và deprecation được quản lý khi composite thay đổi.
+- Responses include required fields, types, currencies, and timestamps per contract.
+- Mappings do not alter domain state semantics.
+- Unknown enums behave safely rather than defaulting to success.
+- Older consumers do not break when downstream schemas add fields.
+- API versions and deprecations are managed as composites evolve.
 
-### 16.2. Integration tests
+### 16.2. Integration Tests
 
-- Order tồn tại, đủ quyền, downstream đều thành công.
-- Order không tồn tại trả 404 đúng.
-- Order không được phép đọc không làm lộ dữ liệu.
-- Shipping timeout trả partial nếu contract cho phép.
-- Payment timeout không trả paid=true.
-- Catalog thiếu sản phẩm có fallback hợp lệ.
-- Cùng orderId ở hai tenant không bị trộn cache.
-- Gateway không truy cập trực tiếp database của downstream.
-- Request bị cancel không gây resource leak.
-- Retry/timeout không gây bão request.
+- Order exists, caller is authorized, all downstreams succeed.
+- Missing Order returns 404 accurately.
+- Unauthorized Order leaks no data.
+- Shipping timeout returns partial response if contract allows.
+- Payment timeout never returns `paid=true`.
+- Missing product in Catalog falls back validly.
+- Same `orderId` across two tenants never mixes caches.
+- Gateway never directly accesses downstream databases.
+- Cancelled requests do not leak resources.
+- Retries/timeouts do not trigger request storms.
 
-### 16.3. Performance và failure tests
+### 16.3. Performance and Failure Tests
 
-- Load test với Order có 1, 20, 100 item.
-- Kiểm tra batch Catalog để tránh N+1.
-- Kiểm tra fan-out khi nhiều client request đồng thời.
-- Mô phỏng Payment chậm, Shipping down, connection pool đầy.
-- Kiểm tra fallback đúng loại lỗi (không che 403).
-- Đo latency và partial rate khi cache miss.
-- Mô phỏng query GraphQL có độ sâu và số node lớn.
-- Kiểm tra trạng thái read model chậm và dữ liệu lệch pha.
+- Load tests with Orders having 1, 20, and 100 items.
+- Verify batched Catalog calls avoid N+1.
+- Check fan-out under high concurrent client requests.
+- Simulate slow Payment, downed Shipping, exhausted connection pools.
+- Verify fallbacks handle error classes accurately (never masking 403).
+- Measure latency and partial rates on cache misses.
+- Simulate deep, wide GraphQL queries.
+- Test lagging read models and skewed cross-service data.
 
-Một test tốt phải xác minh **kết quả hiển thị đúng nghĩa nghiệp vụ**, không chỉ status 200 và JSON parse được.
+Good tests verify **accurate business display meaning**, not merely HTTP 200 and valid JSON parsing.
 
-## 17. Các phản mẫu cần tránh
+## 17. Anti-Patterns to Avoid
 
-### 17.1. Gateway thành monolith nghiệp vụ
+### 17.1. Gateway as a Business Monolith
 
-Gateway chứa PricingPolicy, RefundEligibility, InventoryAllocator và state machine Order. Mọi tính năng phải sửa gateway chung, phá quyền tự chủ của domain. **Khắc phục:** đưa quyết định về context owner, gateway chỉ gọi contract.
+The gateway contains `PricingPolicy`, `RefundEligibility`, `InventoryAllocator`, and Order's state machine. Every feature requires editing the shared gateway, breaking domain autonomy. **Fix:** return decisions to context owners; have the gateway invoke contracts.
 
-### 17.2. Database join xuyên service
+### 17.2. Cross-Service Database Joins
 
-Gateway JOIN bảng Order với Payment và Shipping. Schema coupling và quyền truy cập làm lộ nội bộ. **Khắc phục:** public APIs hoặc read projection có owner, không truy cập trực tiếp database của các context khác.
+The gateway JOINs Order, Payment, and Shipping tables. Schema coupling and broad DB credentials expose internals. **Fix:** use public APIs or owned read projections; never directly access other contexts' databases.
 
-### 17.3. Trả 200 với null cho mọi lỗi
+### 17.3. Returning 200 with Null for Every Error
 
-Client không biết tài nguyên chưa tồn tại hay downstream đang lỗi. **Khắc phục:** status và completeness/metadata rõ, phân biệt unavailable/forbidden/not created.
+Clients cannot tell whether a resource does not exist or a downstream failed. **Fix:** use clear status codes and `completeness`/metadata distinguishing unavailable, forbidden, and not created.
 
-### 17.4. Fan-out N+1
+### 17.4. N+1 Fan-Out
 
-Mỗi item lại gọi Catalog một lần. **Khắc phục:** batch lookup, projection, cache và phân trang.
+Each item triggers a separate Catalog call. **Fix:** batch lookups, projections, caching, and pagination.
 
-### 17.5. Retry không giới hạn
+### 17.5. Unbounded Retries
 
-Một outage làm gateway, BFF, domain cùng retry. **Khắc phục:** deadline, jitter/backoff, retry budget, giới hạn in-flight.
+An outage causes gateway, BFF, and domains to retry simultaneously. **Fix:** deadlines, jitter/backoff, retry budgets, and in-flight limits.
 
-### 17.6. Cache nhầm dữ liệu private
+### 17.6. Caching Private Data by Mistake
 
-Một response Order được cache theo orderId và phục vụ cho user khác. **Khắc phục:** identity/tenant-aware cache hoặc no-store, kiểm thử cross-tenant.
+An Order response cached by `orderId` gets served to another user. **Fix:** identity/tenant-aware caching or `no-store`, with cross-tenant tests.
 
-### 17.7. Che eventual consistency
+### 17.7. Hiding Eventual Consistency
 
-Order trả PENDING, Payment trả CAPTURED; gateway tự biến thành CONFIRMED. **Khắc phục:** trình bày trạng thái có thật, timestamp và xử lý pending theo contract.
+Order returns `PENDING`, Payment returns `CAPTURED`; the gateway turns it into `CONFIRMED`. **Fix:** display real states, timestamps, and handle pending per contract.
 
-### 17.8. Không phân biệt quyền ở gateway và service
+### 17.8. Conflating Gateway and Service Permissions
 
-Gateway xác thực token rồi downstream tin mọi request. **Khắc phục:** resource-level authorization và service identity ở owner.
+The gateway validates the token and downstreams trust every call. **Fix:** enforce resource-level authorization and service identity at owners.
 
-### 17.9. Mỗi màn hình một service ngay từ đầu
+### 17.9. One Service per Screen From Day One
 
-Tạo hàng chục BFF không có nhu cầu triển khai riêng làm tăng chi phí vận hành. **Khắc phục:** khởi đầu bằng module rõ, tách deployment khi nhịp thay đổi/scale và ownership chứng minh cần.
+Creating dozens of BFFs without independent deployment needs drives up operational overhead. **Fix:** start with clean modules; split deployments when change cadence, scale, and ownership justify it.
 
-### 17.10. Dùng read model để thực thi command
+### 17.10. Using Read Models to Enforce Commands
 
-Projection có thể stale; nếu lấy projection để quyết định giữ tồn hoặc hoàn tiền, bất biến có thể bị phá. **Khắc phục:** command được xác minh tại domain owner.
+Projections can be stale; using a projection to decide stock reservation or refunds can break invariants. **Fix:** verify commands at the domain owner.
 
-## 18. Bài thực hành: Order Details dành cho mobile
+## 18. Hands-On Exercise: Mobile Order Details
 
-Giả sử hệ thống có bốn dịch vụ:
+Suppose a system has four services:
 
-- Order: Order ID, line items, trạng thái, tổng tiền chốt.
-- Payment: Payment status, payment attempt.
+- Order: Order ID, line items, status, finalized total.
+- Payment: Payment status, payment attempts.
 - Shipping: Shipment status, tracking code.
-- Catalog: tên, ảnh và mô tả sản phẩm hiện tại.
+- Catalog: current product name, image, and description.
 
-Mobile cần một endpoint GET /api/order-details/{id}; khách có thể xem thông tin đơn và nút hủy nếu policy cho phép.
+Mobile needs `GET /api/order-details/{id}`; customers can view order info and a cancel button if policy permits.
 
-**Phần A — Xác định dữ liệu.** Vẽ mapping field → service owner, phân biệt dữ liệu chốt lúc mua và Catalog hiện tại.
+**Part A — Identify Data.** Map fields → service owners, distinguishing purchase-time snapshots from current Catalog data.
 
-**Phần B — Ranh giới nghiệp vụ.** Giải thích vì sao **canCancelOrder** phải do Order owner công bố. Nêu ba trường hợp gateway tự tính rule có thể gây sai.
+**Part B — Business Boundaries.** Explain why **`canCancelOrder`** must be published by the Order owner. Give three cases where calculating the rule in the gateway would fail.
 
-**Phần C — Fan-out.** Thiết kế thứ tự gọi, phần nào song song, API batch Catalog và deadline tổng 800 ms. Giới hạn một Order tối đa 100 item.
+**Part C — Fan-Out.** Design call ordering, parallel branches, Catalog batch API, and an 800 ms total deadline. Cap an Order at 100 items.
 
-**Phần D — Lỗi một phần.** Định nghĩa response khi Shipping timeout, Payment timeout, Order 404, Order 403, Catalog thiếu một SKU. Phân biệt no data và data unavailable.
+**Part D — Partial Failures.** Define responses when Shipping times out, Payment times out, Order returns 404, Order returns 403, and Catalog misses one SKU. Distinguish no data from unavailable data.
 
-**Phần E — Bảo mật.** Xác định cách xác minh caller thuộc tenant nào, quyền trên Order, credential nội bộ, cache key và log có thể giữ.
+**Part E — Security.** Define how to verify caller tenant, Order permissions, internal credentials, cache keys, and safe logs.
 
-**Phần F — Tải lớn.** Nếu endpoint đạt 10.000 request/s, so sánh composition trực tiếp với OrderDetails projection, nêu trade-off về độ mới và chi phí replay.
+**Part F — High Load.** At 10,000 requests/s, compare runtime composition with an `OrderDetails` projection, noting trade-offs in freshness and replay costs.
 
-**Phần G — Kiểm thử.** Viết danh sách test cho N+1, retry storm, stale data, partial response, unknown Payment status và cross-tenant cache.
+**Part G — Testing.** List tests for N+1, retry storms, stale data, partial responses, unknown Payment status, and cross-tenant caches.
 
-Bài tập hoàn thành khi client nhận được view hữu ích, mỗi service vẫn sở hữu dữ liệu và quyết định của mình, còn gateway có thể thất bại hoặc thiếu dữ liệu một cách minh bạch thay vì tự bịa ra trạng thái nghiệp vụ.
+The exercise succeeds when clients receive a useful view, every service retains ownership of its data and decisions, and the gateway fails or degrades transparently instead of fabricating business states.
 
-## 19. Checklist triển khai
+## 19. Implementation Checklist
 
-- [ ] Đã xác định owner và nguồn sự thật cho từng field.
-- [ ] Đã phân biệt presentation mapping với quyết định domain.
-- [ ] Gateway/BFF không ghi trực tiếp database của service khác.
-- [ ] Đã chọn required/optional component theo use case.
-- [ ] Composite contract mô tả null/missing/unavailable/stale.
-- [ ] Có timeout/deadline tổng, retry budget và concurrency limit.
-- [ ] Có batch lookup tránh N+1.
-- [ ] Có phân quyền resource/tenant tại service owner.
-- [ ] Cache không làm rò dữ liệu và có chính sách độ mới.
-- [ ] Khi domain state thay đổi, gateway không tự ép trạng thái.
-- [ ] Có contract/integration/performance tests cho partial failure.
-- [ ] Có tracing và metrics fan-out/completeness/latency.
-- [ ] Đã xem xét BFF hoặc projection nếu logic đọc phức tạp.
-- [ ] Đã có owner, versioning và runbook cho endpoint composite.
+- [ ] Owners and sources of truth are identified for every field.
+- [ ] Presentation mapping is separated from domain decisions.
+- [ ] Gateway/BFF never writes directly to another service's database.
+- [ ] Required vs. optional components are classified per use case.
+- [ ] Composite contract distinguishes null/missing/unavailable/stale.
+- [ ] Total timeouts/deadlines, retry budgets, and concurrency limits are enforced.
+- [ ] Batch lookups prevent N+1 calls.
+- [ ] Resource/tenant authorization lives in service owners.
+- [ ] Caching prevents data leaks and enforces freshness policies.
+- [ ] When domain state changes, the gateway never forces states.
+- [ ] Contract/integration/performance tests cover partial failures.
+- [ ] Tracing and metrics cover fan-out, completeness, and latency.
+- [ ] BFF or projections are evaluated if read composition grows complex.
+- [ ] Owners, versioning, and runbooks exist for composite endpoints.
 
-## 20. Ghi nhớ
+## 20. Takeaways
 
-**API Gateway giúp giảm độ phức tạp truy cập từ phía client, nhưng không được tập trung hóa quyền quyết định nghiệp vụ của các microservice.** Tổng hợp dữ liệu thành một read view là một trách nhiệm riêng với các yêu cầu về contract, phân quyền, độ mới, timeout và khả năng quan sát.
+**An API Gateway reduces client access complexity, yet must never centralize microservices' business decision authority.** Aggregating data into a read view is a distinct responsibility with requirements around contracts, authorization, freshness, timeouts, and observability.
 
-Tư duy lựa chọn:
+Decision flow:
 
 ~~~text
-Client cần một view nhiều nguồn
+Client needs a multi-source view
                |
                v
-Xác định field và domain owner
+Identify fields and domain owners
                |
                v
-Đánh giá fan-out, consistency, security
+Assess fan-out, consistency, security
                |
        +-------+-------+
        |               |
        v               v
 Runtime composition  Read projection
-(BFF/composer)       (CQRS khi phù hợp)
+(BFF/composer)       (CQRS when justified)
        |               |
        +-------+-------+
                |
@@ -870,15 +870,15 @@ Runtime composition  Read projection
 Contract + partial failure + monitoring
                |
                v
-Business decision vẫn ở domain owner
+Business decisions remain with domain owners
 ~~~
 
-**Năm nguyên tắc trọng tâm:**
+**Five core principles:**
 
-1. **Gateway là lớp biên, không phải siêu service nghiệp vụ.**
-2. **Composition là hợp đồng đọc riêng**, cần trả dữ liệu đúng nghĩa và thể hiện lỗi một phần trung thực.
-3. **Fan-out không miễn phí**; batching, parallelism, deadline, cache và projection cần được cân nhắc.
-4. **Source of truth và invariant nằm ở domain owner**, ngay cả khi gateway đọc dữ liệu của nhiều context.
-5. **Nâng cấp vị trí composition theo nhu cầu**, bắt đầu đơn giản, tách BFF/composer/read model khi lưu lượng, sự phức tạp và ownership có lý do thực tế.
+1. **The gateway is a boundary layer, not a business super-service.**
+2. **Composition is a dedicated read contract**, returning accurate data and reporting partial failures honestly.
+3. **Fan-out is not free**; weigh batching, parallelism, deadlines, caching, and projections.
+4. **Sources of truth and invariants live with domain owners**, even when the gateway reads across contexts.
+5. **Evolve composition placement by real need**—start simple, and extract a BFF, composer, or read model when traffic, complexity, and ownership justify it.
 
-Thiết kế đúng giúp client có API nhất quán mà từng microservice vẫn giữ được **tính tự chủ, bảo mật, khả năng phát hành độc lập và trách nhiệm nghiệp vụ rõ ràng**.
+Sound design gives clients a consistent API while preserving each microservice's **autonomy, security, independent deployability, and clear business responsibility**.

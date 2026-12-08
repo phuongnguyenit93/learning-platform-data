@@ -1,84 +1,84 @@
-# Vai trò của EAR trong hệ thống Java EE hoặc Jakarta EE hiện hữu
+# The Role of EAR in Existing Java EE or Jakarta EE Systems
 
-EAR (Enterprise Archive) là định dạng gói triển khai dùng để gom nhiều thành phần của một ứng dụng doanh nghiệp Java vào một đơn vị. Trong hệ thống Java EE hoặc Jakarta EE hiện hữu, EAR thường đóng vai trò là gói cấp ứng dụng: nó chứa các module như web application, EJB, connector và các thư viện dùng chung, kèm metadata mô tả cách các module thuộc cùng một ứng dụng.
+EAR (Enterprise Archive) is a deployment packaging format used to bundle multiple components of a Java enterprise application into a single unit. In existing Java EE or Jakarta EE systems, an EAR typically acts as the application-level package: it contains modules such as web applications, EJBs, connectors, and shared libraries, along with metadata describing how those modules belong to the same application.
 
-Khi làm việc với một hệ thống đang chạy trên application server, cần hiểu EAR trong mối quan hệ với toàn bộ kiến trúc triển khai. EAR không phải một loại mã nguồn Java riêng và cũng không thay thế WAR hoặc JAR. Nó là lớp đóng gói ở cấp ứng dụng, giúp application server nhận biết và triển khai một tập hợp module như một ứng dụng doanh nghiệp thống nhất.
+When working with a system running on an application server, it is important to understand EAR in relation to the overall deployment architecture. An EAR is neither a distinct Java source code type nor a replacement for WAR or JAR. It is an application-level packaging layer that enables the application server to recognize and deploy a collection of modules as a unified enterprise application.
 
-Với Apache Ant, task <ear> có thể tạo gói EAR từ các module đã được build. Ant chịu trách nhiệm tập hợp và đóng gói tệp; việc nạp module, quản lý component, cấp tài nguyên và thực thi ứng dụng thuộc về application server tương thích với nền tảng Java EE hoặc Jakarta EE mà dự án sử dụng.
+With Apache Ant, the `<ear>` task can produce an EAR package from pre-built modules. Ant is responsible for assembling and packaging files; module loading, component management, resource provisioning, and application execution belong to the application server compatible with the Java EE or Jakarta EE platform used by the project.
 
-## 1. EAR nằm ở đâu trong kiến trúc Java EE/Jakarta EE?
+## 1. Where Does EAR Fit in Java EE/Jakarta EE Architecture?
 
-Một hệ thống Java doanh nghiệp có thể gồm nhiều lớp:
+An enterprise Java system may consist of multiple layers:
 
-- Web layer: giao diện HTTP, servlet, JSP hoặc các framework web chạy trong web container.
-- Business layer: xử lý nghiệp vụ, có thể dùng EJB hoặc các thành phần Java khác.
-- Integration layer: kết nối hệ thống bên ngoài, ví dụ resource adapter theo JCA hoặc thư viện tích hợp.
-- Persistence layer: truy cập cơ sở dữ liệu, transaction và các dịch vụ liên quan.
-- Shared libraries: các thư viện được nhiều module trong cùng ứng dụng sử dụng.
+- Web layer: HTTP interfaces, servlets, JSPs, or web frameworks running in a web container.
+- Business layer: business logic, potentially using EJBs or other Java components.
+- Integration layer: connectivity to external systems, such as JCA resource adapters or integration libraries.
+- Persistence layer: database access, transactions, and related services.
+- Shared libraries: libraries used by multiple modules within the same application.
 
-Các thành phần này có thể được đóng gói thành các artifact riêng:
+These components can be packaged into distinct artifacts:
 
-| Artifact | Vai trò |
+| Artifact | Role |
 |---|---|
-| JAR | Thư viện Java, EJB module hoặc application client module tùy nội dung và metadata |
-| WAR | Web application, chứa tài nguyên web, lớp và thư viện dành cho web module |
-| RAR | Resource adapter đóng gói theo Java Connector Architecture |
-| EAR | Gói cấp ứng dụng, tập hợp nhiều module và thư viện dùng chung |
+| JAR | Java library, EJB module, or application client module depending on contents and metadata |
+| WAR | Web application containing web resources, classes, and libraries for the web module |
+| RAR | Resource adapter packaged per Java Connector Architecture |
+| EAR | Application-level archive combining multiple modules and shared libraries |
 
-Ví dụ, một hệ thống bán hàng có thể có:
+For example, a sales system might consist of:
 
 ~~~text
 Sales platform
    |
    +-- portal.war
-   |     +-- trang web và REST/Servlet endpoints
+   |     +-- web pages and REST/Servlet endpoints
    |
    +-- sales-services.jar
-   |     +-- EJB hoặc các thành phần nghiệp vụ
+   |     +-- EJBs or business components
    |
    +-- messaging-adapter.rar
-   |     +-- resource adapter kết nối hệ thống nhắn tin
+   |     +-- resource adapter connecting to a messaging system
    |
    +-- lib/
          +-- shared-domain.jar
          +-- common-logging.jar
 ~~~
 
-Các module trên có thể được đóng gói trong một tệp sales-platform.ear. Application server triển khai EAR và quản lý các module theo cấu hình, chuẩn nền tảng và chính sách của máy chủ.
+These modules can be packaged into a single `sales-platform.ear` file. The application server deploys the EAR and manages the modules according to its configuration, platform standards, and server policies.
 
-Không phải mọi ứng dụng Java đều cần EAR. Một web application độc lập có thể chỉ cần WAR. EAR hữu ích khi ứng dụng có nhiều module cần được quản lý như một đơn vị, cần metadata cấp ứng dụng hoặc đang tuân theo kiến trúc triển khai enterprise hiện có.
+Not every Java application needs an EAR. A standalone web application may only need a WAR. An EAR is useful when an application comprises multiple modules that must be managed as a single unit, requires application-level metadata, or follows an existing enterprise deployment architecture.
 
-## 2. EAR giải quyết vấn đề gì trong hệ thống hiện hữu?
+## 2. What Problems Does EAR Solve in Existing Systems?
 
-### 2.1. Gom nhiều module thành một đơn vị triển khai
+### 2.1. Combining Multiple Modules into One Deployment Unit
 
-Trong hệ thống lớn, các thành phần thường được phát triển hoặc build riêng. Portal có thể do nhóm web quản lý, EJB module do nhóm nghiệp vụ phát triển, còn connector do nhóm tích hợp phụ trách.
+In large systems, components are often developed or built separately. A portal might be maintained by the web team, EJB modules by the business logic team, and connectors by the integration team.
 
-Nếu mỗi module được triển khai hoàn toàn độc lập, người vận hành phải quản lý nhiều artifact và nhiều thao tác triển khai. EAR cho phép tập hợp các module liên quan thành một gói cấp ứng dụng.
+If every module is deployed completely independently, operators must manage multiple artifacts and deployment actions. An EAR allows grouping related modules into one application-level package.
 
-Điều này giúp:
+This helps to:
 
-- Phát hành một phiên bản ứng dụng chứa các module tương thích với nhau.
-- Quản lý metadata ở cấp ứng dụng.
-- Triển khai hoặc gỡ bỏ ứng dụng theo đơn vị mà application server hỗ trợ.
-- Giảm nguy cơ một số module được cập nhật còn module khác vẫn dùng phiên bản cũ.
-- Lưu dấu phiên bản artifact cấp ứng dụng trong quy trình release.
+- Release one application version containing mutually compatible modules.
+- Manage metadata at the application level.
+- Deploy or undeploy the application as a unit supported by the application server.
+- Reduce the risk of some modules being updated while others remain on an old version.
+- Record an application-level artifact version in the release workflow.
 
-Việc triển khai EAR như một đơn vị không có nghĩa mọi application server đều cập nhật tất cả module theo cùng một cách nội bộ. Cơ chế deploy, rollback, rolling update và trạng thái module vẫn phụ thuộc sản phẩm server.
+Deploying an EAR as a single unit does not mean every application server updates all modules identically internally. Deployment, rollback, rolling updates, and module lifecycles still depend on the server product.
 
-### 2.2. Chia ranh giới trách nhiệm giữa các module
+### 2.2. Separating Responsibility Boundaries Across Modules
 
-Mỗi module vẫn có cấu trúc và metadata riêng. WAR có thể chứa web.xml, EJB JAR có thể chứa descriptor riêng, RAR có metadata connector, còn EAR có application.xml ở cấp ứng dụng.
+Each module retains its own structure and metadata. A WAR can hold `web.xml`, an EJB JAR its own descriptors, a RAR connector metadata, and the EAR `application.xml` at the application level.
 
-Sự phân chia này giúp nhóm quản lý thành phần theo trách nhiệm mà vẫn có một artifact tổng hợp. Khi thay đổi một module, có thể build lại module đó rồi tạo lại EAR chứa phiên bản module mới cùng các thành phần còn lại.
+This separation lets teams manage components by responsibility while still producing one unified artifact. When one module changes, you can rebuild that module and repackage the EAR with the new module version alongside the unchanged components.
 
-Cần lưu ý rằng các module trong EAR vẫn có quan hệ phụ thuộc. Nếu portal.war gọi API trong sales-services.jar, phiên bản của hai module phải tương thích. Việc chỉ gom các tệp vào một EAR không tự giải quyết xung đột API hoặc dependency.
+Note that modules inside an EAR still have dependencies on one another. If `portal.war` invokes APIs in `sales-services.jar`, the versions of both modules must remain compatible. Simply bundling files into an EAR does not automatically resolve API or dependency conflicts.
 
-### 2.3. Chia sẻ thư viện ở cấp ứng dụng
+### 2.3. Sharing Libraries at the Application Level
 
-EAR có thể chứa các thư viện dùng chung trong thư mục library directory, thường là lib. Các module trong ứng dụng có thể nhìn thấy thư viện cấp ứng dụng theo quy tắc classloading của nền tảng và application server.
+An EAR can contain shared libraries inside a library directory, typically `lib`. Modules within the application can see application-level libraries according to the classloading rules of the platform and application server.
 
-Ví dụ:
+Example:
 
 ~~~text
 sales-platform.ear
@@ -91,13 +91,13 @@ sales-platform.ear
     └── common-logging.jar
 ~~~
 
-Cách tổ chức này có thể giảm việc đóng gói lặp cùng một thư viện trong nhiều module. Tuy nhiên, khả năng nhìn thấy và thứ tự ưu tiên classloader còn phụ thuộc nền tảng, phiên bản server và cấu hình riêng. Không nên coi EAR lib là một classpath toàn cục không có giới hạn.
+This layout can reduce duplicate packaging of the same library across multiple modules. However, classloader visibility and precedence still depend on the platform, server version, and custom configurations. Do not treat EAR `lib` as an unrestricted global classpath.
 
-## 3. Cấu trúc bên trong một EAR
+## 3. Internal Structure of an EAR
 
-EAR là một archive dựa trên định dạng ZIP. Bên trong có thể chứa các module triển khai, thư viện cấp ứng dụng và thư mục metadata META-INF.
+An EAR is an archive based on the ZIP format. Inside, it can hold deployable modules, application-level libraries, and a `META-INF` metadata directory.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 sales-platform.ear
@@ -112,48 +112,48 @@ sales-platform.ear
     └── common-logging.jar
 ~~~
 
-Các thành phần:
+Components:
 
-- META-INF/application.xml: deployment descriptor cấp ứng dụng nếu dự án sử dụng descriptor này.
-- META-INF/MANIFEST.MF: manifest của EAR, có thể chứa metadata bổ sung.
-- portal.war: web module.
-- sales-services.jar: EJB module hoặc module Java EE/Jakarta EE dạng JAR phù hợp.
-- messaging-adapter.rar: resource adapter module.
-- lib/: thư mục thư viện dùng chung ở cấp ứng dụng nếu được cấu hình và hỗ trợ.
+- `META-INF/application.xml`: application-level deployment descriptor, if used by the project.
+- `META-INF/MANIFEST.MF`: EAR manifest, which may contain additional metadata.
+- `portal.war`: web module.
+- `sales-services.jar`: EJB module or compatible Java EE/Jakarta EE JAR module.
+- `messaging-adapter.rar`: resource adapter module.
+- `lib/`: application-level shared library directory, if configured and supported.
 
-Không phải mọi EAR đều cần tất cả loại module. Một EAR đơn giản có thể chỉ chứa WAR và một vài thư viện dùng chung. Một số phiên bản nền tảng cho phép application server phát hiện module mà không cần application.xml tường minh trong một số trường hợp; tuy vậy, hệ thống hiện hữu thường có descriptor vì cần khai báo context root, thứ tự khởi tạo hoặc metadata cấp ứng dụng.
+Not every EAR requires all module types. A simple EAR might contain just a WAR and a few shared libraries. Some platform versions allow the application server to discover modules without an explicit `application.xml` in certain cases; nevertheless, existing systems often retain a descriptor to specify context roots, initialization order, or application-level metadata.
 
-### 3.1. Thư mục META-INF
+### 3.1. The `META-INF` Directory
 
-META-INF nằm ở gốc EAR và chứa metadata cấp ứng dụng. application.xml là deployment descriptor chính theo chuẩn khi được sử dụng.
+`META-INF` resides at the root of the EAR and contains application-level metadata. `application.xml` is the standard primary deployment descriptor when used.
 
-Không đặt application.xml bên trong WAR hoặc EJB JAR nếu mục đích là mô tả toàn bộ EAR. Mỗi module có thể có descriptor riêng ở vị trí tương ứng, còn descriptor EAR mô tả quan hệ và metadata cấp ứng dụng.
+Do not place `application.xml` inside a WAR or EJB JAR if the purpose is to describe the whole EAR. Each module may have its own descriptor in its respective location, while the EAR descriptor describes application-level relationships and metadata.
 
-### 3.2. Các module nằm ở gốc EAR
+### 3.2. Modules at the Root of the EAR
 
-Các module WAR, EJB JAR và RAR thường được đặt ở gốc EAR. Tên tệp trong application.xml phải khớp với đường dẫn module thực tế trong archive.
+WAR, EJB JAR, and RAR modules are usually placed at the root of the EAR. Filenames in `application.xml` must match the actual module paths inside the archive.
 
-Ví dụ, nếu descriptor khai báo portal.war nhưng Ant đóng gói web-portal.war, application server có thể không tìm thấy module được khai báo. Hãy đồng bộ tên module giữa build file và descriptor.
+For example, if the descriptor declares `portal.war` while Ant packages `web-portal.war`, the application server may fail to locate the declared module. Keep module names synchronized between the build file and the descriptor.
 
-### 3.3. Thư mục lib
+### 3.3. The `lib` Directory
 
-Theo quy ước Java EE/Jakarta EE, thư viện dùng chung của ứng dụng thường được đặt trong thư mục lib ở gốc EAR. Descriptor application.xml có thể khai báo library-directory nếu dự án muốn dùng tên thư mục khác. Nếu không cấu hình khác, lib là thư mục mặc định trong mô hình này.
+By Java EE/Jakarta EE convention, shared application libraries are normally placed in the `lib` directory at the EAR root. `application.xml` can declare `library-directory` if the project wants a different folder name. Unless configured otherwise, `lib` is the default directory in this model.
 
-Các JAR trong lib là thư viện hỗ trợ module, không phải module triển khai độc lập cần khai báo như WAR hoặc EJB module. Không đưa các JAR công cụ build, JUnit hoặc API của application server vào đây trừ khi ứng dụng thực sự cần chúng và việc đóng gói phù hợp với nền tảng.
+JARs in `lib` are supporting libraries for modules, not standalone deployable modules declared like WARs or EJB modules. Do not place build-tool JARs, JUnit, or application server APIs here unless the application genuinely needs them and packaging aligns with the platform.
 
-## 4. Vai trò của application.xml
+## 4. Role of `application.xml`
 
-### 4.1. Deployment descriptor cấp ứng dụng
+### 4.1. Application-Level Deployment Descriptor
 
-application.xml mô tả các module trong EAR và một số metadata cấp ứng dụng. Trong hệ thống hiện hữu, descriptor có thể xác định:
+`application.xml` describes the modules inside an EAR and certain application-level metadata. In existing systems, the descriptor can define:
 
-- Tên hiển thị của ứng dụng.
-- Danh sách module và tên archive tương ứng.
-- Context root của web module.
-- Thư mục thư viện cấp ứng dụng.
-- Một số metadata khác được chuẩn nền tảng hỗ trợ, tùy phiên bản.
+- Application display name.
+- List of modules and corresponding archive names.
+- Web module context root.
+- Application-level library directory.
+- Other metadata supported by the platform specification, depending on version.
 
-Ví dụ descriptor Java EE 8 với một web module và một EJB module:
+Example Java EE 8 descriptor with one web module and one EJB module:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -179,46 +179,46 @@ Ví dụ descriptor Java EE 8 với một web module và một EJB module:
 </application>
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- display-name là tên hiển thị của ứng dụng.
-- web-uri chỉ tên WAR nằm trong EAR.
-- context-root đặt đường dẫn gốc mà web module được truy cập.
-- ejb chỉ tên EJB JAR trong EAR.
-- library-directory chỉ thư mục chứa thư viện cấp ứng dụng.
+- `display-name` is the display name of the application.
+- `web-uri` specifies the WAR filename inside the EAR.
+- `context-root` sets the base URL path where the web module is accessed.
+- `ejb` specifies the EJB JAR filename inside the EAR.
+- `library-directory` specifies the directory holding application-level libraries.
 
-Descriptor phải phù hợp với phiên bản Java EE mà application server hỗ trợ. Không dùng schema Java EE 8 chỉ vì nó là ví dụ nếu hệ thống đang chạy nền tảng khác.
+The descriptor must match the Java EE version supported by the application server. Do not use the Java EE 8 schema just because it appears in an example if the system runs on a different platform version.
 
-### 4.2. Khi nào application.xml cần thiết?
+### 4.2. When Is `application.xml` Necessary?
 
-Mức độ bắt buộc của application.xml phụ thuộc phiên bản nền tảng, kiểu ứng dụng và metadata mà hệ thống cần khai báo. Một số nền tảng có thể phát hiện module theo cấu trúc archive hoặc descriptor của module. Tuy nhiên, trong hệ thống enterprise hiện hữu, descriptor tường minh thường hữu ích khi:
+Whether `application.xml` is mandatory depends on the platform version, application type, and metadata the system needs to declare. Some platforms can auto-detect modules from archive structure or module descriptors. However, in existing enterprise systems, an explicit descriptor is commonly useful when:
 
-- Cần đặt context root cụ thể cho WAR.
-- Cần khai báo rõ danh sách module.
-- Cần cấu hình thư mục library khác mặc định.
-- Cần giữ metadata cấp ứng dụng nhất quán giữa các môi trường.
-- Quy trình triển khai hoặc công cụ quản trị dựa vào descriptor.
+- A specific context root must be set for a WAR.
+- The module list must be declared explicitly.
+- A non-default library directory must be configured.
+- Application-level metadata must remain consistent across environments.
+- Deployment workflows or administration tools depend on the descriptor.
 
-Nếu xóa application.xml khỏi một EAR cũ, đừng giả định server sẽ tự tạo lại mọi metadata giống hệt. Hãy kiểm tra cách ứng dụng đang được triển khai, cấu hình context root, tên module và các descriptor vendor-specific trước khi thay đổi.
+If removing `application.xml` from a legacy EAR, do not assume the server will recreate identical metadata automatically. Verify how the application is currently deployed, context root configuration, module names, and vendor-specific descriptors before making changes.
 
-## 5. Java EE và Jakarta EE: chọn đúng thế hệ nền tảng
+## 5. Java EE and Jakarta EE: Choosing the Right Platform Generation
 
-### 5.1. Tên gọi và namespace
+### 5.1. Naming and Namespaces
 
-Java EE được chuyển giao cho Eclipse Foundation và phát triển dưới tên Jakarta EE. Từ Jakarta EE 9, nhiều API enterprise chuyển namespace từ javax.* sang jakarta.*. Việc chuyển đổi namespace này ảnh hưởng đến mã nguồn, dependency, descriptor và môi trường triển khai.
+Java EE was transferred to the Eclipse Foundation and evolved under the name Jakarta EE. Starting with Jakarta EE 9, many enterprise APIs switched namespaces from `javax.*` to `jakarta.*`. This namespace shift impacts source code, dependencies, descriptors, and deployment environments.
 
-Ví dụ:
+Examples:
 
-| Thế hệ | Ví dụ namespace API |
+| Generation | Example API Namespaces |
 |---|---|
-| Java EE 7/8 | javax.servlet, javax.ejb, javax.persistence |
-| Jakarta EE 9 trở lên | jakarta.servlet, jakarta.ejb, jakarta.persistence |
+| Java EE 7/8 | `javax.servlet`, `javax.ejb`, `javax.persistence` |
+| Jakarta EE 9 and later | `jakarta.servlet`, `jakarta.ejb`, `jakarta.persistence` |
 
-Không phải mọi package bắt đầu bằng javax đều chuyển thành jakarta. Một số API thuộc Java SE hoặc các chuẩn khác vẫn giữ namespace riêng. Khi di chuyển hệ thống, cần dựa vào danh sách API của nền tảng và dependency thực tế, không thay chuỗi javax thành jakarta một cách máy móc.
+Not every package starting with `javax` changed to `jakarta`. Several APIs belonging to Java SE or other specifications retained their own namespaces. When migrating systems, rely on the platform's API list and actual dependencies rather than mechanically replacing `javax` with `jakarta`.
 
-### 5.2. Descriptor cũng phải tương thích
+### 5.2. Descriptors Must Also Be Compatible
 
-application.xml của Java EE và Jakarta EE sử dụng namespace/schema theo phiên bản tương ứng. Ví dụ Jakarta EE 10:
+Java EE and Jakarta EE `application.xml` files use version-appropriate namespaces and schemas. Example for Jakarta EE 10:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -244,30 +244,30 @@ application.xml của Java EE và Jakarta EE sử dụng namespace/schema theo p
 </application>
 ~~~
 
-Đây là descriptor dành cho môi trường hỗ trợ Jakarta EE 10. Không thể chỉ đổi namespace trong application.xml rồi coi toàn bộ ứng dụng Java EE cũ đã được chuyển đổi. Các module bên trong EAR, thư viện bên thứ ba, server runtime và cấu hình triển khai cũng phải tương thích.
+This is a descriptor for environments supporting Jakarta EE 10. Simply changing the namespace in `application.xml` does not migrate an entire legacy Java EE application. Internal modules in the EAR, third-party libraries, server runtime, and deployment configurations must also be compatible.
 
-### 5.3. Không trộn module thuộc hai thế hệ API
+### 5.3. Do Not Mix Modules from Two API Generations
 
-Một EAR thường cần được xây dựng cho một nền tảng và application server cụ thể. Nếu một WAR sử dụng javax.servlet còn một module khác sử dụng jakarta.servlet, chúng có thể không tương thích trong cùng môi trường server.
+An EAR generally needs to be built for one specific platform and application server. If one WAR uses `javax.servlet` while another module uses `jakarta.servlet`, they may be incompatible in the same server environment.
 
-Trước khi đóng gói, xác định:
+Before packaging, identify:
 
-- Phiên bản Java EE hoặc Jakarta EE mục tiêu.
-- Phiên bản JDK được application server hỗ trợ.
-- Phiên bản API mà từng module compile against.
-- Phiên bản thư viện bên thứ ba.
-- Namespace trong descriptor.
-- Các descriptor riêng của application server.
+- Target Java EE or Jakarta EE version.
+- JDK version supported by the application server.
+- API version each module compiles against.
+- Third-party library versions.
+- Descriptor namespaces.
+- Application-server-specific descriptors.
 
-Với hệ thống cũ, hãy duy trì một bộ toolchain và dependency đã biết là tương thích trước khi lên kế hoạch chuyển đổi Jakarta EE.
+For legacy systems, maintain a known-compatible toolchain and dependency set before planning a Jakarta EE migration.
 
-## 6. Classloading và thư viện dùng chung trong EAR
+## 6. Classloading and Shared Libraries in an EAR
 
-### 6.1. Phạm vi của thư viện cấp ứng dụng
+### 6.1. Scope of Application-Level Libraries
 
-Thư viện đặt trong EAR lib thường được cung cấp cho các module thuộc cùng ứng dụng theo mô hình classloading của nền tảng. Điều này hữu ích khi nhiều module cần dùng chung domain model, utility hoặc thư viện logging.
+Libraries placed in EAR `lib` are typically exposed to modules within the same application according to the platform's classloading model. This is helpful when multiple modules share domain models, utilities, or logging libraries.
 
-Ví dụ:
+Example:
 
 ~~~text
 application.ear
@@ -279,66 +279,66 @@ application.ear
     └── common-utils.jar
 ~~~
 
-portal.war, billing.jar và reporting.jar có thể cần cùng kiểu dữ liệu từ shared-model.jar. Đặt thư viện ở cấp EAR có thể giúp tránh đóng gói nhiều bản trùng trong từng module.
+`portal.war`, `billing.jar`, and `reporting.jar` may all require the same data types from `shared-model.jar`. Placing the library at the EAR level avoids duplicating it across each module.
 
-Tuy nhiên, application server có thể áp dụng classloader riêng cho EAR, từng module hoặc cấu hình isolation đặc thù. Hãy đọc tài liệu của server đang sử dụng trước khi dựa vào một giả định cụ thể về thứ tự nạp lớp hoặc khả năng chia sẻ.
+However, application servers may apply distinct classloaders for the EAR, per module, or custom isolation settings. Consult the documentation of the server in use before relying on specific assumptions about class loading order or visibility.
 
-### 6.2. Tránh đóng gói trùng thư viện
+### 6.2. Avoiding Duplicate Library Packaging
 
-Nếu cùng một JAR xuất hiện trong EAR lib và trong WEB-INF/lib của WAR, ứng dụng có thể gặp xung đột hoặc nạp các lớp không như dự kiến. Hậu quả có thể gồm:
+If the same JAR appears in both EAR `lib` and a WAR's `WEB-INF/lib`, the application may suffer conflicts or load unexpected classes. Consequences may include:
 
-- ClassCastException dù hai đối tượng có cùng tên lớp.
-- NoSuchMethodError khi module nạp phiên bản API khác với phiên bản lúc biên dịch.
-- LinkageError do lớp hoặc method không tương thích.
-- Hành vi khác nhau giữa các application server.
+- `ClassCastException` even when two objects share the same class name.
+- `NoSuchMethodError` when a module loads a different API version than it compiled against.
+- `LinkageError` due to incompatible classes or methods.
+- Differing behavior across application servers.
 
-Nên lập danh sách thư viện dùng chung và thư viện riêng của từng module. Một dependency chỉ nên được đặt ở một vị trí có chủ đích, trừ khi server hoặc module yêu cầu cách đóng gói đặc biệt.
+Maintain a clear inventory of shared vs. module-specific libraries. A dependency should reside in only one intentional location unless the server or module demands special packaging.
 
-### 6.3. Không đóng gói API do application server cung cấp một cách tùy tiện
+### 6.3. Do Not Arbitrarily Package Application-Server-Provided APIs
 
-Các API chuẩn như Servlet, EJB, JPA hoặc Jakarta REST thường được application server cung cấp. Nếu đóng gói bản API khác vào EAR lib hoặc WEB-INF/lib, có thể gây xung đột classloader hoặc vi phạm mô hình triển khai.
+Standard APIs such as Servlet, EJB, JPA, or Jakarta REST are normally provided by the application server. Packaging another copy of those APIs into EAR `lib` or `WEB-INF/lib` can cause classloader conflicts or violate the deployment model.
 
-Trong build Ant, hãy tách thư viện dùng lúc biên dịch khỏi thư viện cần đóng gói:
+In an Ant build, separate compile-time libraries from packaged libraries:
 
-- API do server cung cấp có thể cần trên compile classpath.
-- Khi package EAR, không đưa các API container-provided vào lib nếu runtime đã cung cấp chúng.
-- Dependency triển khai thực sự của ứng dụng cần được đóng gói đúng nơi theo kiến trúc và chính sách server.
+- Server-provided APIs may be needed on the compile classpath.
+- When packaging the EAR, exclude container-provided APIs from `lib` if the runtime supplies them.
+- Actual deployment dependencies of the application must be packaged in the right location according to architecture and server policy.
 
-Không nên lấy toàn bộ JAR từ compile classpath rồi copy vào EAR. Compile classpath có thể chứa Ant, test framework, API container và công cụ chỉ cần lúc build.
+Do not take every JAR from the compile classpath and copy it into the EAR. The compile classpath may contain Ant, test frameworks, container APIs, and build-only tools.
 
-## 7. Vai trò của EAR trong các loại module
+## 7. Role of EAR Across Module Types
 
-### 7.1. Web module: WAR
+### 7.1. Web Module: WAR
 
-WAR chứa thành phần web như servlet, filter, listener, tài nguyên tĩnh, JSP và thư viện web. Trong EAR, WAR là một module con.
+A WAR holds web components such as servlets, filters, listeners, static resources, JSPs, and web libraries. Inside an EAR, a WAR is a child module.
 
-application.xml có thể khai báo context root cho WAR. Nếu không có descriptor hoặc context root không được chỉ định, application server có thể dùng quy tắc mặc định theo tên module hoặc cấu hình riêng.
+`application.xml` can declare a context root for the WAR. If there is no descriptor or no context root specified, the application server may use defaults derived from the module name or custom settings.
 
-Không đặt WAR bên trong một thư mục tùy ý rồi quên cập nhật web-uri. Tên module trong descriptor phải trỏ tới đúng đường dẫn bên trong EAR.
+Do not place a WAR inside an arbitrary subdirectory and forget to update `web-uri`. Module names in the descriptor must point to the exact path inside the EAR.
 
-### 7.2. EJB module: JAR
+### 7.2. EJB Module: JAR
 
-EJB module thường được đóng gói thành JAR. Nó chứa lớp enterprise bean và metadata cần thiết. Module này có thể cung cấp nghiệp vụ cho web module hoặc module khác trong cùng ứng dụng.
+An EJB module is usually packaged as a JAR. It contains enterprise bean classes and required metadata. This module can supply business services to web modules or other modules in the same application.
 
-Không phải mọi JAR trong EAR đều là EJB module. Một JAR utility nằm trong lib thường chỉ là thư viện dùng chung. Descriptor application.xml cần khai báo đúng module type cho EJB JAR nếu descriptor liệt kê module.
+Not every JAR inside an EAR is an EJB module. A utility JAR inside `lib` is normally just a shared library. `application.xml` must declare the proper module type for EJB JARs when modules are listed in the descriptor.
 
-### 7.3. Connector module: RAR
+### 7.3. Connector Module: RAR
 
-RAR là resource adapter archive dùng cho tích hợp hệ thống theo Java Connector Architecture. Ví dụ có thể kết nối với hệ thống ERP, messaging provider hoặc hệ thống doanh nghiệp khác.
+A RAR is a resource adapter archive for system integration under the Java Connector Architecture. For example, it might connect to an ERP system, messaging provider, or other enterprise system.
 
-Việc đưa RAR vào EAR không tự cấu hình connection factory, credential, resource binding hoặc endpoint của application server. Những thông tin này thường cần cấu hình tại server hoặc thông qua descriptor phù hợp.
+Placing a RAR inside an EAR does not automatically configure connection factories, credentials, resource bindings, or application server endpoints. Those settings typically require server-side configuration or appropriate descriptors.
 
-### 7.4. Application client module
+### 7.4. Application Client Module
 
-Một số ứng dụng enterprise có application client module được đóng gói thành JAR. Hỗ trợ và cách vận hành application client phụ thuộc phiên bản nền tảng và sản phẩm server. Nếu hệ thống cũ sử dụng loại module này, hãy giữ cấu hình và công cụ client tương thích khi build EAR.
+Some enterprise applications include an application client module packaged as a JAR. Support and runtime behavior for application clients depend on platform version and server product. If a legacy system uses this module type, maintain compatible client configurations and tooling when building the EAR.
 
-## 8. Đóng gói EAR bằng Apache Ant
+## 8. Packaging an EAR with Apache Ant
 
-### 8.1. Task ear của Ant
+### 8.1. Ant's `ear` Task
 
-Ant cung cấp task <ear> để tạo Enterprise Archive. Task nhận đường dẫn đầu ra, application descriptor và các tập hợp tệp cần đưa vào archive.
+Ant provides the `<ear>` task to build an Enterprise Archive. The task takes an output path, an application descriptor, and file sets to include in the archive.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <ear destfile="dist/sales-platform.ear"
@@ -354,18 +354,18 @@ Ví dụ:
 </ear>
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- destfile là EAR được tạo.
-- appxml chỉ tới application.xml sẽ được đặt trong META-INF của EAR.
-- fileset chọn các module đã build.
-- lib đưa các JAR thư viện vào library directory của EAR.
+- `destfile` is the EAR to generate.
+- `appxml` points to `application.xml`, which will be placed in `META-INF` of the EAR.
+- `fileset` selects the pre-built modules.
+- `lib` puts library JARs into the EAR's library directory.
 
-Thư mục build/modules chỉ nên chứa các module triển khai. Thư mục lib/ear chỉ nên chứa thư viện cấp ứng dụng đã được chọn. Không dùng một fileset quá rộng trỏ vào toàn bộ workspace vì có thể đưa cả file tạm, JAR test hoặc output cũ vào EAR.
+`build/modules` should contain only deployable modules. `lib/ear` should contain only selected application-level libraries. Do not use an overly broad fileset pointing at the entire workspace, which could pack temporary files, test JARs, or stale outputs into the EAR.
 
-### 8.2. Tách target build module và target đóng gói
+### 8.2. Separating Module Build Targets and the Packaging Target
 
-EAR nên được tạo sau khi tất cả module thành phần đã build thành công. Có thể tổ chức target theo dependency:
+An EAR should be built only after all component modules have built successfully. Targets can be structured by dependency:
 
 ~~~xml
 <project name="sales-platform" default="ear" basedir=".">
@@ -380,15 +380,15 @@ EAR nên được tạo sau khi tất cả module thành phần đã build thàn
     </target>
 
     <target name="build-web" depends="prepare">
-        <!-- Gọi build của web module và đặt portal.war vào modules.dir -->
+        <!-- Invoke web module build and place portal.war into modules.dir -->
     </target>
 
     <target name="build-ejb" depends="prepare">
-        <!-- Gọi build của EJB module và đặt sales-services.jar vào modules.dir -->
+        <!-- Invoke EJB module build and place sales-services.jar into modules.dir -->
     </target>
 
     <target name="build-adapter" depends="prepare">
-        <!-- Gọi build của connector và đặt messaging-adapter.rar vào modules.dir -->
+        <!-- Invoke connector build and place messaging-adapter.rar into modules.dir -->
     </target>
 
     <target name="ear"
@@ -408,77 +408,77 @@ EAR nên được tạo sau khi tất cả module thành phần đã build thàn
 </project>
 ~~~
 
-Các phần comment đại diện cho target hoặc task build module thực tế. Nếu module được build bởi build file khác, có thể gọi Ant sub-build bằng task ant hoặc dùng cơ chế điều phối hiện có của repository.
+The comments represent actual module build targets or tasks. If modules are built by separate build files, you can invoke Ant sub-builds with the `ant` task or use the repository's existing orchestration mechanism.
 
-Target ear chỉ đóng gói sau khi ba target thành phần hoàn tất. Ant không tự biết module nào phải được build; dependency giữa target phải được khai báo rõ.
+The `ear` target packages only after all three component targets finish. Ant does not automatically know which modules must be built; dependencies between targets must be declared explicitly.
 
-### 8.3. Tạo EAR không đồng nghĩa với deploy
+### 8.3. Creating an EAR Does Not Equal Deploying It
 
-Task <ear> tạo file archive. Nó không cài đặt ứng dụng vào application server, không khởi tạo EJB, không tạo datasource và không kiểm tra mọi resource binding.
+The `<ear>` task produces an archive file. It does not install the application onto an application server, initialize EJBs, create datasources, or validate all resource bindings.
 
-Sau khi build, EAR thường được chuyển cho quy trình deploy riêng. Tùy server, việc triển khai có thể qua giao diện quản trị, CLI, deployment API hoặc thư mục auto-deploy. Không nên gắn thông tin đăng nhập quản trị server vào build file dùng chung nếu quy trình phát hành có thể tách bước đóng gói và triển khai.
+After building, the EAR is typically handed off to a separate deployment step. Depending on the server, deployment may happen via admin console, CLI, deployment API, or an auto-deploy directory. Avoid embedding server admin credentials in shared build files when the release process can separate packaging from deployment.
 
-## 9. Giữ EAR tương thích với application server hiện hữu
+## 9. Keeping the EAR Compatible with Existing Application Servers
 
-### 9.1. Xác định server và phiên bản nền tảng
+### 9.1. Identifying the Server and Platform Version
 
-Trước khi thay đổi cấu trúc EAR, cần biết ứng dụng đang chạy trên application server nào và server hỗ trợ phiên bản Java EE/Jakarta EE nào.
+Before altering an EAR structure, determine which application server runs the application and which Java EE/Jakarta EE version it supports.
 
-Các yếu tố phải khớp:
+Factors that must align:
 
-- Phiên bản Java EE hoặc Jakarta EE mà EAR khai báo.
-- Phiên bản JDK mà application server hỗ trợ.
-- Phiên bản module descriptor và deployment descriptor.
-- API được dùng trong WAR, EJB JAR và RAR.
-- Các thư viện do server cung cấp.
-- Vendor-specific descriptor và classloading policy.
+- Java EE or Jakarta EE version declared by the EAR.
+- JDK version supported by the application server.
+- Module descriptor and deployment descriptor versions.
+- APIs used in WAR, EJB JAR, and RAR modules.
+- Server-provided libraries.
+- Vendor-specific descriptors and classloading policies.
 
-Một EAR có thể được tạo thành công về mặt ZIP nhưng vẫn bị server từ chối triển khai vì descriptor không hợp lệ, module không tương thích hoặc dependency thiếu.
+An EAR may be validly constructed as a ZIP yet still be rejected by the server during deployment due to invalid descriptors, incompatible modules, or missing dependencies.
 
-### 9.2. Giữ vendor descriptor nếu hệ thống cần
+### 9.2. Retaining Vendor Descriptors When Needed
 
-Một số application server sử dụng descriptor riêng để cấu hình classloading, resource reference, security role, context root hoặc deployment behavior. Các tệp này có thể nằm trong META-INF của EAR hoặc trong thư mục metadata của module tùy sản phẩm.
+Some application servers use proprietary descriptors to configure classloading, resource references, security roles, context roots, or deployment behavior. These files may reside in the EAR's `META-INF` or inside module metadata directories depending on the product.
 
-Nếu hệ thống hiện hữu đang dùng vendor descriptor, không xóa chúng chỉ vì application.xml đã có. Hãy xác định tệp nào thuộc chuẩn portable và tệp nào chỉ dành cho server cụ thể. Khi thay server hoặc nâng phiên bản, cần chuyển đổi các descriptor riêng theo tài liệu của nhà cung cấp.
+If an existing system relies on vendor descriptors, do not delete them simply because `application.xml` exists. Identify which files are portable standards and which are server-specific. When switching servers or upgrading versions, convert proprietary descriptors according to the vendor's documentation.
 
-Ví dụ tên tệp vendor-specific khác nhau theo sản phẩm; không nên sao chép một descriptor từ server này sang server khác và kỳ vọng nó được hiểu giống nhau.
+For instance, vendor-specific filenames vary by product; do not copy a descriptor from one server to another expecting identical interpretation.
 
-### 9.3. Kiểm tra context root và tên module
+### 9.3. Checking Context Roots and Module Names
 
-Context root có thể được khai báo trong application.xml hoặc descriptor riêng của server. Nếu cả hai nơi cùng cấu hình, quy tắc ưu tiên phụ thuộc application server.
+Context roots can be declared in `application.xml` or in server-specific descriptors. If configured in both places, precedence depends on the application server.
 
-Khi đổi tên WAR, cần cập nhật mọi tham chiếu liên quan. Khi đổi context root, kiểm tra cấu hình reverse proxy, URL bên ngoài, health check, security constraint và các ứng dụng khác gọi endpoint đó.
+When renaming a WAR, update all related references. When changing a context root, check reverse proxy rules, external URLs, health checks, security constraints, and other applications calling those endpoints.
 
-## 10. EAR và chiến lược nâng cấp Jakarta EE
+## 10. EAR and Jakarta EE Upgrade Strategies
 
-Một hệ thống Java EE cũ có thể cần tiếp tục vận hành trong khi từng module được nâng cấp. EAR là ranh giới đóng gói hữu ích, nhưng không tự tạo ra tính tương thích giữa hai thế hệ API.
+A legacy Java EE system may need to remain operational while modules are upgraded. An EAR serves as a useful packaging boundary, though it does not create compatibility between two API generations on its own.
 
-Một kế hoạch chuyển đổi nên xem xét:
+A migration plan should consider:
 
-1. Xác định nền tảng Java EE hiện tại và application server.
-2. Liệt kê các module trong EAR và dependency của từng module.
-3. Xác định API javax.* nào cần chuyển sang jakarta.*.
-4. Kiểm tra thư viện bên thứ ba có bản hỗ trợ Jakarta EE tương ứng.
-5. Kiểm tra descriptor XML và schema version.
-6. Chọn application server hỗ trợ Jakarta EE mục tiêu.
-7. Build từng module bằng JDK và API tương thích.
-8. Tạo EAR với descriptor và thư viện đúng thế hệ.
-9. Deploy vào môi trường thử nghiệm và chạy integration test.
-10. Kiểm tra transaction, security, JNDI, datasource, messaging và classloading trước khi phát hành.
+1. Identifying the current Java EE platform and application server.
+2. Inventorying all modules in the EAR and each module's dependencies.
+3. Identifying which `javax.*` APIs must transition to `jakarta.*`.
+4. Checking whether third-party libraries have Jakarta EE-compatible releases.
+5. Reviewing XML descriptors and schema versions.
+6. Selecting an application server supporting the target Jakarta EE version.
+7. Building each module with compatible JDK and APIs.
+8. Producing the EAR with matching-generation descriptors and libraries.
+9. Deploying to a staging environment and running integration tests.
+10. Verifying transactions, security, JNDI, datasources, messaging, and classloading before release.
 
-Không nên đổi namespace trong một module rồi đóng gói cùng các module cũ mà chưa xác minh khả năng tương thích. Một EAR chứa module Java EE và Jakarta EE có thể gặp vấn đề về API và classloading tùy server; hãy coi việc chuyển đổi là một dự án tương thích có kiểm thử, không phải thay đổi tên package đơn giản.
+Do not change namespaces in one module and package it alongside legacy modules without verifying compatibility. An EAR mixing Java EE and Jakarta EE modules can hit API and classloading failures depending on the server; treat migration as a tested compatibility project, not a simple package rename.
 
-## 11. Kiểm tra nội dung EAR trước khi deploy
+## 11. Inspecting EAR Contents Before Deployment
 
-Sau khi Ant tạo EAR, có thể kiểm tra archive bằng công cụ jar hoặc unzip.
+Once Ant creates the EAR, inspect the archive with `jar` or `unzip`.
 
-Ví dụ:
+Example:
 
 ~~~text
 jar tf dist/sales-platform.ear
 ~~~
 
-Kết quả mong đợi có thể tương tự:
+Expected output might look like:
 
 ~~~text
 META-INF/
@@ -490,84 +490,83 @@ lib/shared-domain.jar
 lib/common-logging.jar
 ~~~
 
-Kiểm tra các điểm:
+Check these items:
 
-- application.xml có ở META-INF của EAR hay không nếu dự án yêu cầu descriptor.
-- Tên module trong descriptor có đúng với tệp thực tế không.
-- Tất cả module bắt buộc có mặt.
-- Thư viện dùng chung nằm trong đúng library directory.
-- Không có JUnit, Ant tool hoặc tệp build tạm bị đưa vào archive.
-- Không có hai phiên bản xung đột của cùng thư viện.
-- Vendor descriptor cần thiết vẫn được giữ.
-- Không có secret hoặc cấu hình môi trường riêng bị đóng gói nhầm.
+- Is `application.xml` present in `META-INF` of the EAR if the project requires a descriptor?
+- Do module names in the descriptor match the actual files?
+- Are all required modules present?
+- Are shared libraries located in the proper library directory?
+- Are JUnit, Ant tools, or temporary build files absent from the archive?
+- Are there no conflicting duplicate versions of the same library?
+- Are required vendor descriptors preserved?
+- Were no secrets or environment-specific configs accidentally packaged?
 
-Việc liệt kê archive chỉ xác nhận cấu trúc tệp. Để xác nhận EAR thực sự deploy được, phải triển khai lên application server tương thích và kiểm tra log khởi động cùng chức năng ứng dụng.
+Listing the archive confirms only file layout. To confirm the EAR actually deploys, deploy it onto a compatible application server and check startup logs and application functionality.
 
-## 12. Các lỗi thường gặp khi làm việc với EAR
+## 12. Common Errors When Working with EARs
 
-| Biểu hiện | Nguyên nhân có thể xảy ra | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Server không tìm thấy module | Tên trong application.xml không khớp tên archive | Đồng bộ web-uri/ejb/connector với tên file trong EAR |
-| WAR deploy nhưng URL sai | Context root khác cấu hình mong muốn | Kiểm tra application.xml và descriptor riêng của server |
-| EAR được tạo nhưng deploy thất bại | Descriptor sai schema hoặc module không tương thích | Kiểm tra phiên bản Java EE/Jakarta EE và server |
-| Module không tìm thấy thư viện dùng chung | JAR đặt sai thư mục hoặc classloading policy không như giả định | Kiểm tra library-directory và quy tắc classloader của server |
-| ClassCastException hoặc NoSuchMethodError | Nhiều phiên bản cùng một thư viện hoặc classloader isolation | Loại bản trùng, thống nhất dependency và kiểm tra classloader |
-| API javax/jakarta không tương thích | Module được build cho các thế hệ nền tảng khác nhau | Chọn một target platform và dependency tương thích |
-| Ant tạo EAR thiếu module | Target build module chưa được nối vào dependency của target ear | Khai báo depends và kiểm tra thư mục staging |
-| EAR chứa JAR test hoặc công cụ build | Fileset đóng gói quá rộng | Giới hạn include và tách thư mục module khỏi thư viện công cụ |
-| Server từ chối RAR | Thiếu cấu hình resource adapter hoặc server không hỗ trợ phiên bản connector | Kiểm tra JCA version, RAR metadata và cấu hình server |
-| EAR deploy được nhưng chức năng tích hợp lỗi | Datasource, JNDI, security hoặc messaging chưa được cấu hình | Kiểm tra tài nguyên và binding tại application server |
+| Server cannot find module | Name in `application.xml` mismatches archive name | Align `web-uri`/`ejb`/connector with filenames in EAR |
+| WAR deploys at wrong URL | Context root differs from intended configuration | Check `application.xml` and server-specific descriptors |
+| EAR builds but fails deployment | Wrong descriptor schema or incompatible module | Check Java EE/Jakarta EE version and server |
+| Module cannot find shared library | JAR placed in wrong folder or wrong classloading assumption | Check `library-directory` and server classloader rules |
+| `ClassCastException` or `NoSuchMethodError` | Multiple versions of same library or classloader isolation | Remove duplicates, align dependencies, and inspect classloaders |
+| Incompatible `javax`/`jakarta` APIs | Modules built for different platform generations | Target a single platform generation and compatible dependencies |
+| Ant builds EAR missing a module | Module build target not wired into `ear` target dependencies | Declare `depends` and inspect staging directory |
+| EAR contains test JARs or build tools | Fileset packaging scope too broad | Restrict `include` patterns and separate modules from tool libs |
+| Server rejects RAR | Missing resource adapter config or unsupported connector version | Check JCA version, RAR metadata, and server configuration |
+| EAR deploys but integration fails | Datasource, JNDI, security, or messaging unconfigured | Check resources and bindings on the application server |
 
-Khi xử lý lỗi, hãy phân biệt lỗi tạo archive với lỗi triển khai. Nếu file EAR không chứa module, sửa Ant build. Nếu archive đúng nhưng server không khởi tạo module, kiểm tra descriptor, API và cấu hình application server.
+When troubleshooting, distinguish archive-building errors from deployment errors. If the EAR lacks a module, fix the Ant build. If the archive is right yet the server fails to initialize modules, inspect descriptors, APIs, and application server configuration.
 
-## 13. Khi nào nên giữ EAR và khi nào có thể đơn giản hóa?
+## 13. When to Keep EAR vs. When You Can Simplify
 
-Giữ EAR khi:
+Keep EAR when:
 
-- Ứng dụng hiện hữu đang được triển khai và vận hành theo mô hình enterprise archive.
-- Có nhiều module WAR, EJB, RAR hoặc application client cần cùng vòng đời phát hành.
-- Cần metadata cấp ứng dụng hoặc thư viện dùng chung.
-- Quy trình vận hành, quản trị và rollback dựa vào artifact EAR.
-- Application server yêu cầu hoặc dự án đã chuẩn hóa cấu trúc EAR.
+- The existing application is deployed and operated using the enterprise archive model.
+- Multiple WAR, EJB, RAR, or application client modules share a release lifecycle.
+- Application-level metadata or shared libraries are needed.
+- Operations, governance, and rollback procedures depend on an EAR artifact.
+- The application server requires it or the project standardizes on EAR structure.
 
-Có thể cân nhắc chỉ phát hành WAR hoặc JAR độc lập khi:
+Consider releasing standalone WAR or JAR artifacts when:
 
-- Ứng dụng thực chất chỉ có một web module.
-- Không dùng metadata cấp ứng dụng hoặc các module enterprise khác.
-- Application server hỗ trợ triển khai artifact độc lập.
-- Quy trình release và vận hành đã được điều chỉnh tương ứng.
-- Việc thay đổi không phá vỡ các dependency, URL, security hoặc deployment script hiện có.
+- The application effectively consists of a single web module.
+- No application-level metadata or other enterprise modules are used.
+- The application server supports standalone artifact deployment.
+- Release and operations workflows have been adapted accordingly.
+- Changing does not break existing dependencies, URLs, security, or deployment scripts.
 
-Không nên bỏ EAR chỉ vì một WAR có thể chạy độc lập. Trước khi thay đổi, hãy kiểm kê module, descriptor, classloading, shared library và các bước vận hành đang phụ thuộc vào gói hiện tại.
+Do not drop an EAR simply because a WAR can run standalone. Before changing, inventory modules, descriptors, classloading, shared libraries, and operational steps relying on the current bundle.
 
-## 14. Checklist khi build và duy trì EAR bằng Ant
+## 14. Checklist for Building and Maintaining an EAR with Ant
 
-- [ ] Đã xác định application server và phiên bản Java EE/Jakarta EE mục tiêu.
-- [ ] Đã xác định các module WAR, EJB JAR, RAR hoặc application client cần đóng gói.
-- [ ] Đã build thành công từng module trước target EAR.
-- [ ] Đã xác định application.xml có cần thiết và phải dùng schema version nào.
-- [ ] Đã đồng bộ tên module trong descriptor với tên archive thực tế.
-- [ ] Đã xác định thư mục lib và các thư viện dùng chung.
-- [ ] Đã loại dependency chỉ dành cho Ant, test hoặc compiler khỏi EAR.
-- [ ] Đã kiểm tra không có nhiều phiên bản xung đột của cùng thư viện.
-- [ ] Đã giữ các vendor descriptor mà hệ thống hiện hữu cần.
-- [ ] Đã kiểm tra cấu trúc EAR bằng jar tf hoặc công cụ archive tương đương.
-- [ ] Đã deploy thử trên application server tương thích.
-- [ ] Đã kiểm tra datasource, JNDI, transaction, security, messaging và context root.
-- [ ] Đã chạy integration test trên môi trường gần với production.
+- [ ] Identified the target application server and Java EE/Jakarta EE version.
+- [ ] Identified all WAR, EJB JAR, RAR, or application client modules to package.
+- [ ] Built each module successfully before the EAR target.
+- [ ] Determined whether `application.xml` is needed and which schema version to use.
+- [ ] Synchronized module names in the descriptor with actual archive names.
+- [ ] Verified the `lib` directory and shared libraries.
+- [ ] Excluded Ant-only, test, and compiler dependencies from the EAR.
+- [ ] Checked that no conflicting versions of the same library exist.
+- [ ] Preserved vendor descriptors required by the existing system.
+- [ ] Inspected the EAR structure using `jar tf` or an equivalent archive tool.
+- [ ] Tested deployment on a compatible application server.
+- [ ] Verified datasources, JNDI, transactions, security, messaging, and context roots.
+- [ ] Ran integration tests in a production-like environment.
 
-## 15. Nguyên tắc duy trì
+## 15. Maintenance Principles
 
-- Coi EAR là đơn vị đóng gói cấp ứng dụng, còn WAR/JAR/RAR là các module hoặc thành phần bên trong.
-- Dùng EAR khi kiến trúc và quy trình vận hành hiện hữu cần nhiều module được quản lý cùng nhau.
-- Giữ application.xml và tên module đồng bộ với archive thực tế.
-- Chọn descriptor và API đúng thế hệ Java EE hoặc Jakarta EE.
-- Quản lý thư viện cấp EAR có chủ đích và tránh đóng gói trùng.
-- Không đưa API do application server cung cấp vào EAR một cách tùy tiện.
-- Giữ vendor descriptor nếu deployment hiện tại phụ thuộc vào chúng.
-- Dùng Ant để tập hợp và đóng gói; dùng application server hoặc công cụ quản trị để triển khai.
-- Kiểm tra archive trước, sau đó deploy thử để xác nhận tính tương thích thực tế.
-- Không chuyển đổi Java EE sang Jakarta EE chỉ bằng cách sửa namespace descriptor; cần nâng cấp module, dependency và runtime cùng nhau.
+- Treat the EAR as the application-level packaging unit, with WAR/JAR/RAR as internal modules or components.
+- Use EAR when existing architecture and operational workflows need multiple modules managed together.
+- Keep `application.xml` and module names synchronized with actual archives.
+- Choose descriptors and APIs matching the exact Java EE or Jakarta EE generation.
+- Manage EAR-level libraries deliberately and avoid duplicate packaging.
+- Do not arbitrarily put application-server-provided APIs into the EAR.
+- Retain vendor descriptors if current deployments rely on them.
+- Use Ant for assembling and packaging; use the application server or management tools for deployment.
+- Inspect the archive first, then test deployment to confirm real-world compatibility.
+- Do not attempt to migrate Java EE to Jakarta EE merely by editing descriptor namespaces; upgrade modules, dependencies, and runtime together.
 
-EAR giúp một hệ thống Java EE/Jakarta EE nhiều module được phát hành và quản lý như một ứng dụng doanh nghiệp thống nhất. Khi hiểu rõ vai trò của descriptor, module, thư viện dùng chung và application server, build Ant có thể tạo ra archive phù hợp với kiến trúc hiện hữu mà vẫn giữ được ranh giới rõ ràng giữa đóng gói và triển khai.
-
+An EAR enables a multi-module Java EE/Jakarta EE system to be released and managed as a unified enterprise application. When the roles of descriptors, modules, shared libraries, and the application server are clearly understood, an Ant build can produce an archive suited to existing architecture while preserving clean boundaries between packaging and deployment.

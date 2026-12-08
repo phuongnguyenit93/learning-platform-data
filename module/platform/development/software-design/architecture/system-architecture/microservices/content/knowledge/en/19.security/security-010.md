@@ -1,32 +1,32 @@
-# Quản lý lỗ hổng, phụ thuộc và nguồn gốc gói triển khai
+# Vulnerability, Dependency, and Deployment Artifact Provenance Management
 
-Trong một hệ thống microservices, mã nguồn do nhóm phát triển viết chỉ là một phần của phần mềm được đưa vào vận hành. Một bản triển khai còn bao gồm thư viện trực tiếp, thư viện bắc cầu, runtime, thư viện hệ điều hành trong container, công cụ build, plugin, cấu hình và nhiều bước xử lý trong CI/CD. Lỗ hổng hoặc sự thay đổi ngoài dự kiến ở bất kỳ mắt xích nào có thể tác động đến nhiều dịch vụ dù mã nghiệp vụ của từng dịch vụ không đổi.
+In a microservices system, the source code written by the engineering team is only one part of the software put into operation. A deployment also includes direct libraries, transitive libraries, runtimes, OS packages inside containers, build tools, plugins, configurations, and numerous CI/CD processing steps. A vulnerability or unexpected change in any link can affect multiple services even when each service's business code has not changed.
 
-**Quản lý lỗ hổng, phụ thuộc và nguồn gốc gói triển khai** là một năng lực vận hành bảo mật liên tục: biết chính xác mình đã xây dựng và triển khai thành phần nào, phát hiện rủi ro liên quan, quyết định cách xử lý dựa trên tác động thực tế, và có thể chứng minh gói đang chạy xuất phát từ nguồn cũng như quy trình build được tin cậy.
+**Vulnerability, dependency, and deployment artifact provenance management** is a continuous security operations capability: knowing precisely what components were built and deployed, detecting related risks, deciding on remediation based on real impact, and proving that running packages originated from trusted sources and build pipelines.
 
-Ba câu hỏi xuyên suốt bài học:
+Three guiding questions run through this lesson:
 
-1. **Có gì bên trong?** Liệt kê được dependency, phiên bản, nguồn và thành phần của artifact đã triển khai.
-2. **Có rủi ro gì và xử lý ra sao?** Đối chiếu lỗ hổng với môi trường, đường gọi và mức độ khai thác; khắc phục có kiểm chứng.
-3. **Có thể tin artifact này không?** Ràng buộc mã nguồn, build, artifact và deployment bằng định danh, chữ ký, bằng chứng nguồn gốc và chính sách kiểm tra.
+1. **What is inside?** Inventory dependencies, versions, sources, and components of deployed artifacts.
+2. **What are the risks and how are they handled?** Correlate vulnerabilities with environment, call paths, and exploitability; remediate with verification.
+3. **Can this artifact be trusted?** Bind source code, build, artifact, and deployment through identities, signatures, provenance evidence, and verification policies.
 
-Đây là vấn đề của cả vòng đời phần mềm, không thể giải quyết chỉ bằng một lần chạy công cụ quét trước khi phát hành.
+This is a software lifecycle concern that cannot be solved by running a single scanner once before release.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt dependency trực tiếp, dependency bắc cầu, thành phần build và thành phần có mặt trong runtime.
-- Giải thích sự khác biệt giữa danh mục thành phần (**SBOM**), kết quả quét lỗ hổng, chữ ký artifact và **provenance/attestation**.
-- Thiết kế quy trình phát hiện, phân loại, ưu tiên, sửa và xác minh lỗ hổng cho nhiều microservices.
-- Xây dựng chính sách chặn triển khai dựa trên mức rủi ro và bằng chứng, đồng thời quản lý ngoại lệ có thời hạn.
-- Liên kết commit, cấu hình build, dependency, bản phát hành, image digest và phiên bản đang chạy.
-- Mô tả cách ngăn dependency confusion, package tampering và việc thay artifact sau khi đã kiểm tra.
-- Đưa ra cách ứng phó khi phát hiện một dependency có lỗ hổng hoặc một artifact có nguồn gốc không được xác minh.
+- Distinguish direct dependencies, transitive dependencies, build components, and components present at runtime.
+- Explain the differences among a component inventory (**SBOM**), vulnerability scan results, artifact signatures, and **provenance/attestation**.
+- Design a workflow to detect, triage, prioritize, remediate, and verify vulnerabilities across multiple microservices.
+- Build deployment-gating policies based on risk and evidence while managing time-bound exceptions.
+- Link commits, build configurations, dependencies, releases, image digests, and running versions.
+- Describe how to prevent dependency confusion, package tampering, and post-scan artifact substitution.
+- Respond effectively when a vulnerable dependency or unverified-provenance artifact is discovered.
 
-## 2. Bề mặt tấn công của chuỗi cung ứng phần mềm
+## 2. Attack Surface of the Software Supply Chain
 
-Xem luồng phát hành giả định cho một dịch vụ Java:
+Consider a hypothetical release pipeline for a Java service:
 
 ~~~text
 Source repository (commit)
@@ -53,39 +53,39 @@ Source repository (commit)
    Deployment cluster --> Pod / workload running image digest
 ~~~
 
-Nếu một thư viện nhận phiên bản mới, một build plugin bị thay thế, một base image đổi nội dung hoặc artifact được sửa sau bước scan, mã chạy thực tế có thể khác kỳ vọng. Vì vậy kiểm tra mã nguồn đơn thuần không đủ để chứng minh tính toàn vẹn của deployment.
+If a library receives a new version, a build plugin is swapped, a base image changes contents, or an artifact is modified after scanning, the actual running code may diverge from expectations. Therefore, inspecting source code alone cannot prove deployment integrity.
 
-Ví dụ cùng một thư viện dễ bị tổn thương có thể xuất hiện qua nhiều đường:
+For example, the same vulnerable library can appear through several paths:
 
-- Order Service khai báo trực tiếp thư viện A.
-- Inventory Service không khai báo A, nhưng framework B kéo A vào runtime.
-- Payment Service dùng một bản A khác trong image cũ.
-- Một công cụ sinh mã trong CI dùng A, nhưng A không xuất hiện trong application runtime.
+- Order Service declares library A directly.
+- Inventory Service does not declare A, yet framework B pulls A into runtime.
+- Payment Service runs a different version of A in an older image.
+- A CI code-generation tool uses A, yet A never enters the application runtime.
 
-Rủi ro, khả năng khai thác và hướng khắc phục của bốn tình huống có thể khác nhau. Quy trình phải biết **đúng thành phần, đúng phiên bản, đúng nơi xuất hiện và đúng artifact đang chạy**.
+Risk, exploitability, and remediation differ across these four situations. Processes must track **exact component, exact version, exact presence location, and exact running artifact**.
 
-## 3. Phân biệt thành phần, lỗ hổng và bằng chứng
+## 3. Distinguishing Components, Vulnerabilities, and Evidence
 
-| Khái niệm | Trả lời câu hỏi nào? | Giới hạn cần hiểu |
+| Concept | Question Answered | Limitations to Understand |
 |---|---|---|
-| Dependency inventory | Hệ thống đang phụ thuộc những gì? | Một danh sách khai báo chưa chắc phản ánh phiên bản đã resolve hoặc runtime thực tế. |
-| Dependency graph | Thành phần nào kéo thành phần nào vào ứng dụng? | Nhìn đúng configuration/scope; compile và runtime có thể khác. |
-| SBOM (Software Bill of Materials) | Artifact hoặc ứng dụng bao gồm những thành phần nào? | SBOM là danh mục, không tự chứng minh thành phần an toàn hay artifact đáng tin. |
-| SCA (Software Composition Analysis) | Dependency đã biết lỗ hổng hay vấn đề license nào? | Kết quả phụ thuộc dữ liệu tra cứu và khả năng nhận diện package. |
-| CVE / advisory | Lỗ hổng nào đã được công bố và ảnh hưởng phiên bản nào? | Thông báo có thể thiếu chi tiết, bị cập nhật hoặc không áp dụng cho mọi kiểu sử dụng. |
-| CVSS | Mức độ nghiêm trọng về kỹ thuật của lỗ hổng ra sao? | Không thể dùng riêng CVSS để suy ra mức ưu tiên xử lý của một dịch vụ. |
-| EPSS / danh sách bị khai thác | Có thêm tín hiệu gì về khả năng bị khai thác trong thực tế? | Tín hiệu ưu tiên, không thay thế việc đánh giá mức phơi bày và tác động riêng. |
-| Artifact signature | Ai hoặc khóa/định danh nào đã ký lên các bytes của artifact? | Chữ ký không bảo đảm code không có bug hay người ký luôn đáng tin. |
-| Provenance / attestation | Artifact nào được tạo từ nguồn, công cụ và quy trình build nào? | Cần xác minh nhà phát hành bằng chứng và nội dung predicate; không mặc định tin lời tự khai. |
-| Deployment inventory | Cluster đang chạy chính xác digest nào ở đâu? | Tag có thể đổi; cần ghi nhận digest hoặc định danh nội dung bất biến. |
+| Dependency inventory | What does the system depend on? | Declared lists may not reflect resolved versions or actual runtime contents. |
+| Dependency graph | Which component pulls which component into the app? | Inspect the right configuration/scope; compile and runtime can differ. |
+| SBOM (Software Bill of Materials) | Which components are inside an artifact or app? | An SBOM is an inventory; it does not prove components are safe or artifacts are trustworthy. |
+| SCA (Software Composition Analysis) | Which dependencies have known vulnerabilities or license issues? | Results depend on vulnerability feeds and package-matching accuracy. |
+| CVE / advisory | Which vulnerability was published and which versions are affected? | Advisories may lack detail, get updated, or not apply to every usage pattern. |
+| CVSS | What is the technical severity of the vulnerability? | CVSS alone cannot dictate remediation priority for a specific service. |
+| EPSS / known exploited lists | What extra signals indicate real-world exploitation likelihood? | Prioritization signals; do not replace assessing service exposure and impact. |
+| Artifact signature | Who or which key/identity signed the artifact's bytes? | A signature does not guarantee bug-free code or that the signer is trustworthy. |
+| Provenance / attestation | From which source, tools, and build process was this artifact produced? | Must verify evidence issuer and predicate contents; never trust unverified claims. |
+| Deployment inventory | Which exact digest is running where across clusters? | Tags are mutable; record digests or immutable content identifiers. |
 
-Các mục này bổ trợ nhau. Một image có chữ ký hợp lệ vẫn có thể chứa dependency dễ bị khai thác. Một SBOM đầy đủ vẫn có thể đi kèm quy trình build bị chiếm quyền. Một kết quả scan sạch hôm nay có thể trở nên lỗi thời khi thông tin về lỗ hổng mới xuất hiện ngày mai.
+These artifacts complement each other. A validly signed image can still embed an exploitable dependency. A complete SBOM can still come from a compromised build pipeline. A clean scan today can become outdated tomorrow when new vulnerability advisories emerge.
 
-## 4. Quản lý phụ thuộc đúng theo những gì sẽ chạy
+## 4. Managing Dependencies According to What Actually Runs
 
-### 4.1 Phụ thuộc trực tiếp và bắc cầu
+### 4.1 Direct and Transitive Dependencies
 
-Trong Java/Gradle, dependency trực tiếp được khai báo bởi module; dependency bắc cầu do những dependency khác kéo vào. Ví dụ:
+In Java/Gradle, direct dependencies are declared by the module; transitive dependencies are pulled in by other dependencies. Example:
 
 ~~~text
 checkout-service
@@ -96,68 +96,68 @@ checkout-service
   +-- database-driver:version-Q
 ~~~
 
-Giả sử advisory ảnh hưởng json-library:version-Z, nhóm Checkout phải biết nó vào qua web-framework nào và phiên bản nào thực sự được chọn khi giải quyết xung đột.
+Suppose an advisory affects `json-library:version-Z`. The Checkout team must know which `web-framework` brought it in and which version actually won during conflict resolution.
 
-Để khảo sát ở dự án Gradle tương ứng, có thể dùng:
+To inspect this in a Gradle project, run:
 
 ~~~powershell
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency json-library --configuration runtimeClasspath
 ~~~
 
-Ở Windows, dùng gradlew.bat nếu môi trường shell không chạy wrapper theo cú pháp Unix. Với dự án nhiều module, chỉ rõ project path khi cần. Các lệnh trên là ví dụ tra cứu dependency của một dự án Gradle thông thường, không giả định đường dẫn module cụ thể.
+On Windows, use `gradlew.bat` if your shell does not invoke Unix wrapper syntax. In multi-module builds, specify the project path as needed. These commands illustrate inspecting a typical Gradle project without assuming specific module paths.
 
-Một dependency xuất hiện trong dependency tree không đồng nghĩa lỗ hổng của nó có thể được kích hoạt. Cần tìm hiểu cách thư viện được sử dụng, bản build thực tế và khả năng kẻ tấn công tiếp cận đường code liên quan. Tuy nhiên, **không phát hiện được đường gọi** cũng chưa đủ để khẳng định hoàn toàn không thể bị khai thác.
+A dependency appearing in the dependency tree does not prove its vulnerability can be triggered. Investigate how the library is used, the actual build, and whether attackers can reach the affected code path. However, **not finding a call path** is insufficient by itself to prove zero exploitability forever.
 
-### 4.2 Phân loại phạm vi dependency
+### 4.2 Classifying Dependency Scopes
 
-Không gom mọi thành phần vào một danh sách không có ngữ cảnh:
+Never lump every component into one context-free list:
 
-- **Runtime dependencies:** được nạp hoặc đóng gói khi ứng dụng vận hành.
-- **Build dependencies:** Gradle, plugin, trình sinh mã, compiler và các tool được CI thực thi.
-- **Test dependencies:** có thể không nằm trong artifact phát hành, nhưng vẫn chạy trong CI và có quyền truy cập dữ liệu/secret của job.
-- **Container / OS dependencies:** các gói nền tảng, runtime JDK, thư viện hệ điều hành, công cụ dòng lệnh trong image.
-- **Deployment dependencies:** sidecar, agent giám sát, admission controller hoặc thành phần triển khai có quyền tác động workload.
+- **Runtime dependencies:** loaded or packaged when the application runs.
+- **Build dependencies:** Gradle, plugins, code generators, compilers, and tools executed by CI.
+- **Test dependencies:** may sit outside release artifacts, yet still execute inside CI with access to job data and secrets.
+- **Container / OS dependencies:** base packages, JDK runtime, OS libraries, and CLI tools in the image.
+- **Deployment dependencies:** sidecars, monitoring agents, admission controllers, or deployment tools capable of affecting workloads.
 
-Công cụ phân tích cần gắn mỗi phát hiện với lớp tương ứng; không nên coi một lỗ hổng chỉ tồn tại trong test utility là rủi ro runtime giống một thư viện nhận request từ Internet. Ngược lại, lỗi trong build plugin có thể rất nghiêm trọng nếu plugin chạy với quyền phát hành artifact.
+Analysis tooling must tag each finding with its layer; never treat a flaw existing solely in a test utility identically to a library parsing public Internet traffic. Conversely, a flaw in a build plugin can be critical if the plugin runs with artifact-publishing privileges.
 
-### 4.3 Khóa phiên bản và tránh thay đổi ngoài dự kiến
+### 4.3 Locking Versions and Preventing Unexpected Changes
 
-Một phát hành đáng tin cần có thể giải thích dependency nào được chọn. Các biện pháp điển hình:
+A trustworthy release must explain which dependencies were chosen. Typical controls:
 
-1. Khai báo phiên bản có chủ đích; hạn chế wildcard, phiên bản động và việc dùng snapshot không kiểm soát trong release.
-2. Dùng cơ chế dependency locking phù hợp với build tool và lưu lockfile trong repository khi dự án chọn chiến lược này.
-3. Dùng dependency verification hoặc checksum/signature để phát hiện package bytes khác với giá trị đã tin cậy.
-4. Kiểm soát repository resolution: nguồn nội bộ/ngoài, thứ tự ưu tiên, namespace được phép và quyền publish.
-5. Thường xuyên cập nhật theo nhóm thay đổi nhỏ, có kiểm thử, thay vì để nhiều năm rồi nâng cấp đồng loạt.
-6. Ghi lại Java/toolchain, build configuration và phiên bản plugin để hỗ trợ truy nguyên.
+1. Declare versions intentionally; restrict wildcards, dynamic versions, and uncontrolled snapshots in releases.
+2. Use build-tool dependency locking and commit lockfiles to the repository when the project adopts that strategy.
+3. Use dependency verification or checksums/signatures to detect package bytes differing from trusted values.
+4. Control repository resolution: internal/external sources, priority order, allowed namespaces, and publish permissions.
+5. Update regularly in small, tested batches rather than upgrading years of drift all at once.
+6. Record Java/toolchain versions, build configs, and plugin versions for traceability.
 
-**Dependency locking** trả lời “phiên bản nào được giải quyết”; **dependency verification** hỗ trợ trả lời “bytes nhận về có khớp với thông tin đã phê duyệt không”. Hai cơ chế giải quyết những vấn đề khác nhau. Lockfile cũng không thay thế việc xem xét lỗ hổng đã biết.
+**Dependency locking** answers "which version was resolved"; **dependency verification** helps answer "do downloaded bytes match approved metadata". Both solve distinct problems. Lockfiles also do not replace checking known vulnerabilities.
 
-## 5. SBOM: biết artifact thực sự chứa những gì
+## 5. SBOM: Knowing What an Artifact Actually Contains
 
-SBOM là một danh mục máy đọc được về các thành phần phần mềm và quan hệ giữa chúng. Các chuẩn phổ biến bao gồm **CycloneDX** và **SPDX**. Một SBOM hữu ích cho microservice phải gắn với một bản build hoặc artifact cụ thể, không phải danh sách package chung cho cả repository.
+An SBOM is a machine-readable inventory of software components and their relationships. Common formats include **CycloneDX** and **SPDX**. A useful microservice SBOM must attach to a specific build or artifact, rather than serving as a generic repository-wide list.
 
-Các trường nên lưu khi công cụ hỗ trợ:
+Recommended fields when supported by tooling:
 
-| Trường | Vì sao cần |
+| Field | Why Needed |
 |---|---|
-| Tên package, ecosystem, version | Xác định chính xác thành phần để tra cứu advisory. |
-| Package URL (purl) / định danh tương đương | Giảm nhầm lẫn giữa package cùng tên ở ecosystem khác nhau. |
-| Hash hoặc định danh nội dung | Hỗ trợ đối chiếu thành phần với bytes đã được tạo/nhận. |
-| Supplier / nguồn package khi có | Hỗ trợ điều tra chuỗi cung ứng và đánh giá nguồn tin cậy. |
-| Quan hệ dependency | Biết package bị ảnh hưởng đi vào ứng dụng thông qua đường nào. |
-| Artifact/image digest | Gắn danh mục với đúng bản phát hành bất biến. |
-| Công cụ sinh SBOM, phiên bản, thời điểm | Biết nguồn gốc của chính danh mục và đánh giá độ mới của nó. |
+| Package name, ecosystem, version | Unambiguously identify components for advisory matching. |
+| Package URL (`purl`) / equivalent identifier | Prevent confusion among identically named packages across ecosystems. |
+| Hash or content digest | Correlate components against produced/received bytes. |
+| Supplier / package source when available | Aid supply-chain forensics and source trust assessment. |
+| Dependency relationships | Trace through which path an affected package entered the app. |
+| Artifact/image digest | Bind the inventory to an exact immutable release. |
+| SBOM generator tool, version, timestamp | Track inventory provenance and assess freshness. |
 
-**Hai thời điểm tạo SBOM cần phân biệt:**
+**Distinguish two SBOM generation points:**
 
-- **Source/build SBOM:** tạo từ manifest và dependency graph đã resolve trong quá trình build. Có lợi để hiểu quan hệ ở ecosystem ngôn ngữ, nhưng có thể bỏ sót gói OS hoặc thành phần được đưa vào image về sau.
-- **Artifact/image SBOM:** phân tích package thực sự có mặt trong JAR hoặc container image đã build. Có lợi để kiểm kê đầu ra, nhưng một số thư viện được đóng gói lại hoặc tối giản có thể thiếu metadata nhận diện.
+- **Source/build SBOM:** generated from manifests and the resolved dependency graph during build. Helpful for language-ecosystem relationships, yet may miss OS packages or files added later to the container image.
+- **Artifact/image SBOM:** analyzes packages actually present inside the built JAR or container image. Helpful for output verification, though shaded or stripped libraries may lack identifying metadata.
 
-Có thể kết hợp hai góc nhìn để phát hiện chênh lệch. Không nên tuyên bố SBOM “đầy đủ 100%” chỉ vì công cụ tạo file thành công.
+Combining both views reveals discrepancies. Never claim an SBOM is "100% complete" simply because the generator exited cleanly.
 
-Ví dụ mô tả bản ghi theo dạng dễ đọc (không phải schema CycloneDX/SPDX chính thức):
+Human-readable illustrative record (not an official CycloneDX/SPDX schema):
 
 ~~~yaml
 artifact:
@@ -177,13 +177,13 @@ sbom:
       version: release-R
 ~~~
 
-Khi lưu SBOM, bảo đảm người đọc có thể truy tìm từ deployment đến image digest và từ image digest đến SBOM tương ứng. Nếu image thay đổi sau khi sinh SBOM, phải tạo lại hoặc chứng minh SBOM gắn đúng artifact mới.
+When storing SBOMs, ensure operators can trace from deployment to image digest and from image digest to its matching SBOM. If an image changes after SBOM generation, regenerate the SBOM or prove it corresponds to the new artifact.
 
-## 6. Phát hiện lỗ hổng không dừng ở một công cụ scan
+## 6. Vulnerability Detection Does Not Stop at One Scanner
 
-Một chương trình quản lý lỗ hổng thường lấy dữ liệu từ nhiều nguồn: advisory của nhà phát triển package, dữ liệu CVE, cơ sở dữ liệu hệ sinh thái như OSV, dữ liệu của nền tảng hosting package, thông báo của nhà cung cấp runtime và danh sách các lỗ hổng đã được khai thác trong thực tế. Mỗi nguồn có độ phủ và tốc độ cập nhật khác nhau.
+A vulnerability management program typically draws from multiple feeds: package maintainer advisories, CVE records, ecosystem databases like OSV, package-hosting platform advisories, runtime vendor notices, and catalogs of actively exploited vulnerabilities. Each feed differs in coverage and update latency.
 
-Quy trình gợi ý:
+Suggested workflow:
 
 ~~~text
 Resolved dependency + SBOM + deployed artifact
@@ -207,99 +207,99 @@ Resolved dependency + SBOM + deployed artifact
      Rebuild -> Rescan -> Redeploy -> Monitor
 ~~~
 
-Kết quả scan nên có tối thiểu: định danh finding; component và version; advisory/CVE; phiên bản chịu ảnh hưởng và bản khắc phục; nơi hiện diện (source, build, JAR, image); dịch vụ/artifact liên quan; thời điểm phát hiện; đường dẫn bằng chứng; người xử lý; trạng thái và hạn hoàn thành.
+Scan findings should capture at minimum: finding ID; component and version; advisory/CVE; affected and fixed versions; presence layer (source, build, JAR, image); related service/artifact; discovery timestamp; evidence path; owner; status and due date.
 
-**Vấn đề dữ liệu phổ biến:**
+**Common data pitfalls:**
 
-- Công cụ nhận nhầm package có cùng tên nhưng khác ecosystem.
-- Package vendor đã backport bản vá nhưng chuỗi phiên bản không phản ánh đúng patch level.
-- Một CVE có nhiều advisory hoặc thông báo được sửa sau thời điểm scan.
-- Dependency graph của nguồn khác artifact đã triển khai.
-- Một lớp package bị thiếu vì SBOM chỉ khảo sát Java libraries mà bỏ qua OS packages.
-- Một CVE được đánh dấu “fixed” chỉ vì version string mới hơn, nhưng image chạy vẫn là digest cũ.
+- Tooling misidentifies identically named packages across different ecosystems.
+- OS/distro vendors backported a patch, yet version strings do not reflect the patch level.
+- One CVE has multiple advisories or gets revised after scan time.
+- Source dependency graph diverges from the deployed artifact.
+- A package layer is missed because the SBOM scanned Java libraries while ignoring OS packages.
+- A CVE is marked "fixed" because a newer version string exists, while production still runs an old digest.
 
-Khi có nghi ngờ, dùng advisory gốc, metadata package và bằng chứng về artifact thực tế để xác định phạm vi. Không xóa finding chỉ vì một nguồn dữ liệu khác chưa liệt kê nó.
+When uncertain, consult upstream advisories, package metadata, and actual artifact evidence to confirm scope. Never delete a finding merely because a second feed has not listed it yet.
 
-## 7. Ưu tiên theo rủi ro có thể khai thác
+## 7. Prioritizing by Exploitable Risk
 
-Một chỉ số “Critical” không tự động quyết định thứ tự xử lý khi một công ty vận hành hàng trăm dịch vụ. Ngược lại, finding “Medium” trong một thành phần Internet-facing có exploitation đang diễn ra có thể cần hành động tức thời.
+A "Critical" label alone cannot dictate work order when operating hundreds of services. Conversely, a "Medium" finding on an Internet-facing component under active exploitation may demand immediate action.
 
-Đánh giá từng finding theo ít nhất năm yếu tố:
+Assess each finding across at least five factors:
 
-1. **Mức độ nghiêm trọng kỹ thuật:** tác động lên tính bảo mật, toàn vẹn và tính sẵn sàng; CVSS là một tín hiệu.
-2. **Bằng chứng khai thác thực tế:** có exploit công khai đáng tin cậy, đang bị khai thác, hoặc xuất hiện trong danh sách khai thác được cơ quan đáng tin công bố hay không.
-3. **Độ phơi bày:** endpoint Internet-facing, API nội bộ, job batch, công cụ CI hay thư viện không được kích hoạt; có quyền truy cập cần thiết không.
-4. **Tác động nghiệp vụ:** dữ liệu nhạy cảm, thanh toán, danh tính, khả năng lan truyền qua nhiều service, môi trường và khách hàng.
-5. **Khả năng khắc phục và biện pháp bù trừ:** đã có bản vá hay chưa, thay đổi có gây rủi ro vận hành không, có thể chặn tính năng/traffic hoặc cách ly đường tấn công ngay không.
+1. **Technical severity:** impact on confidentiality, integrity, and availability; CVSS is one signal.
+2. **Real-world exploitation evidence:** whether reliable public exploits exist, active exploitation is observed, or it appears on trusted exploited-vulnerability catalogs.
+3. **Exposure:** Internet-facing endpoint, internal API, batch job, CI tool, or inactive library; whether required access is reachable.
+4. **Business impact:** sensitive data, payments, identity, blast radius across services, environments, and customers.
+5. **Remediability and compensating controls:** whether a patch exists, whether upgrading introduces operational risk, or whether traffic/features/attack paths can be blocked immediately.
 
-Một bảng ưu tiên minh họa:
+Illustrative prioritization table:
 
-| Finding | Độ nghiêm trọng công bố | Bối cảnh thực tế | Quyết định ví dụ |
+| Finding | Published Severity | Real-World Context | Example Decision |
 |---|---|---|---|
-| Lỗ hổng có bằng chứng khai thác trên thư viện xử lý request public | Cao | Đường gọi nhận input không đáng tin, hệ thống Internet-facing | Xử lý khẩn cấp; cân nhắc chặn đường tấn công trong lúc cập nhật. |
-| CVE trong plugin build chạy với quyền publish | Trung bình | Plugin nhận dữ liệu ngoài và job có quyền phát hành | Ưu tiên cao do rủi ro chiếm chuỗi cung ứng. |
-| CVE trong optional dependency không có trong artifact chạy | Cao | Chỉ được khai báo ở test scope | Xác minh phạm vi CI/test; không gán bừa là lỗ hổng runtime. |
-| Package OS có advisory, nhưng vendor đã backport | Cao | Image dùng build hệ điều hành đã vá | Lưu bằng chứng vendor/distro; yêu cầu scanner hỗ trợ nhận diện bản vá. |
-| Lỗ hổng không có fix upstream | Cao | Chức năng đang sử dụng và phơi bày | Áp dụng giảm thiểu, theo dõi liên tục và đặt hạn đánh giá lại. |
+| Exploited flaw in a library parsing public requests | High | Call path accepts untrusted input, Internet-facing system | Urgent fix; consider blocking attack path while patching. |
+| CVE in a build plugin running with publish rights | Medium | Plugin processes external inputs and job holds release permissions | High priority due to supply-chain takeover risk. |
+| CVE in an optional dependency absent from runtime artifacts | High | Declared solely in test scope | Verify CI/test scope; do not misclassify as runtime risk. |
+| OS package with advisory, vendor-backported fix | High | Image uses patched OS build | Record vendor/distro evidence; ensure scanner recognizes backports. |
+| Vulnerability with no upstream fix | High | Feature actively used and exposed | Apply mitigations, monitor continuously, and set re-evaluation deadline. |
 
-Đặt deadline dựa trên chính sách nội bộ và mức rủi ro. Ví dụ có thể quy định phát hiện đang bị khai thác trên tài sản Internet-facing phải được triage trong ngày, còn các finding đã được chứng minh không nằm trong runtime được xử lý theo chu kỳ thông thường. Đây là **ví dụ cách đặt chính sách**, không phải thời hạn phổ quát hoặc cam kết tuân thủ bất kỳ tiêu chuẩn nào.
+Set SLAs based on internal policy and risk. For instance, policy may require actively exploited Internet-facing findings to be triaged same-day, while findings proved absent from runtime follow regular cycles. These are **policy examples**, not universal timelines or compliance guarantees.
 
-### 7.1 Reachability có ý nghĩa gì?
+### 7.1 What Does Reachability Mean?
 
-Reachability hỏi liệu mã dễ bị tổn thương có thể được gọi trong điều kiện cần để khai thác. Công cụ tĩnh có thể cung cấp tín hiệu về method call và entry point; nhưng reflection, dynamic loading, serialization, config và luồng dữ liệu bất đồng bộ khiến kết luận không luôn chắc chắn.
+Reachability asks whether vulnerable code can actually be invoked under conditions required for exploitation. Static tools signal method calls and entry points, yet reflection, dynamic loading, serialization, configuration, and async flows prevent conclusions from always being certain.
 
-Chỉ giảm ưu tiên khi có bằng chứng phù hợp. Không dùng “không tìm thấy call path” làm bằng chứng duy nhất cho việc miễn trừ mãi mãi.
+Lower priority only with sound evidence. Never use "no call path found" as sole justification for permanent exemption.
 
-### 7.2 Quản lý ngoại lệ có thời hạn
+### 7.2 Managing Time-Bound Exceptions
 
-Một ngoại lệ hợp lệ nên chứa:
+A valid exception should capture:
 
 ~~~yaml
 finding: ADVISORY-EXAMPLE
 component: package:version
 affected_artifacts:
   - checkout@sha256:<digest>
-reason: "Chưa có bản vá tương thích; endpoint đã được chặn tại gateway."
+reason: "No compatible patch available yet; endpoint blocked at gateway."
 compensating_controls:
-  - "Giới hạn truy cập endpoint /legacy-import từ mạng nội bộ."
+  - "Restrict /legacy-import endpoint access to internal network."
 owner: "Checkout team"
 approved_by: "Security owner"
 review_after: "YYYY-MM-DD"
 expiration: "YYYY-MM-DD"
 evidence:
-  - "Link đến advisory và kết quả xác minh điều kiện khai thác."
+  - "Link to advisory and exploitation-condition verification results."
 ~~~
 
-Các trường là ví dụ cấu trúc quản trị, không phải định dạng bắt buộc. Ngoại lệ không xóa lỗ hổng khỏi thực tế; nó ghi nhận quyết định chấp nhận rủi ro trong một thời hạn có kiểm soát. Khi có bản vá, điều kiện phơi bày thay đổi hoặc ngoại lệ hết hạn, finding phải được đánh giá lại.
+Fields here illustrate governance structure, not a mandatory schema. Exceptions do not remove vulnerabilities from reality; they document time-bounded, controlled risk acceptance. When a patch arrives, exposure shifts, or the exception expires, re-evaluate the finding.
 
-## 8. Khắc phục phụ thuộc mà không phá vỡ dịch vụ
+## 8. Remediating Dependencies Without Breaking Services
 
-Hướng xử lý ưu tiên là loại bỏ nguyên nhân hoặc đưa về phiên bản đã vá, sau đó kiểm thử và phát hành artifact mới. Các lựa chọn:
+Preferred remediation removes the root cause or moves to a patched version, followed by testing and releasing a fresh artifact. Options:
 
-- **Nâng cấp trực tiếp:** nâng version library bị ảnh hưởng, chạy test hợp đồng API và kiểm thử tích hợp.
-- **Nâng cấp dependency mẹ:** khi lỗ hổng nằm ở transitive dependency, update framework/SDK kéo package đó vào hoặc quản lý version override có chủ đích.
-- **Thay thế thư viện:** khi upstream không duy trì, không có fix hoặc quyền truy cập không còn phù hợp.
-- **Loại bỏ thành phần không sử dụng:** giảm bề mặt tấn công thay vì cố vá package không cần thiết.
-- **Cập nhật base image:** xây lại container khi gói OS hoặc runtime JDK có bản vá; đảm bảo image mới thật sự được deploy.
-- **Giảm thiểu tạm thời:** vô hiệu tính năng, giới hạn quyền, chặn input/đường mạng, thêm rule kiểm soát; kèm deadline và bằng chứng hiệu lực.
+- **Direct upgrade:** bump affected library version, run API contract and integration tests.
+- **Upgrade parent dependency:** for transitive flaws, update the framework/SDK pulling it in or apply intentional version overrides.
+- **Replace library:** when upstream is unmaintained, lacks fixes, or licensing/security posture is unacceptable.
+- **Remove unused components:** shrink attack surface instead of patching unneeded packages.
+- **Update base image:** rebuild containers when OS packages or the JDK runtime receive patches; confirm the new image actually deploys.
+- **Temporary mitigation:** disable features, tighten permissions, filter inputs/network paths, or add control rules—with deadlines and verification evidence.
 
-Đừng cố khắc phục bằng cách sửa file SBOM hoặc ẩn finding khỏi scanner. Kết quả scan chỉ là tín hiệu; artifact phải thực sự thay đổi hoặc điều kiện khai thác phải được giảm thiểu có kiểm chứng.
+Never "fix" findings by editing SBOMs or suppressing scanner results. Scan reports are signals; the artifact itself must change or exploitation conditions must be verifiably mitigated.
 
-Khi cập nhật một dependency quan trọng, cần xem xét:
+When updating critical dependencies, verify:
 
-1. Chức năng ứng dụng và test hồi quy.
-2. API/ABI compatibility giữa phiên bản cũ và mới.
-3. Thay đổi hành vi serialization, timeout, retry, database driver hoặc security defaults.
-4. Tác động hiệu năng, memory và thread pool.
-5. Vấn đề license hoặc các dependency mới được kéo vào.
-6. Tính tương thích của các service giao tiếp qua API/event contract.
-7. Khả năng rollback an toàn nếu deployment mới xảy ra lỗi.
+1. Application functionality and regression tests.
+2. API/ABI compatibility between old and new versions.
+3. Changes in serialization, timeouts, retries, database drivers, or security defaults.
+4. Performance, memory, and thread-pool impact.
+5. License changes or newly pulled transitive dependencies.
+6. Compatibility with peer services across API/event contracts.
+7. Safe rollback capability if the new deployment fails.
 
-**Rollback không phải luôn luôn giải quyết sự cố bảo mật.** Quay lại image cũ có thể đưa lỗ hổng đã vá trở lại. Kế hoạch phản ứng phải phân biệt rollback do lỗi vận hành và rollback làm tăng lại rủi ro bảo mật.
+**Rollbacks do not always solve security incidents.** Reverting to an older image can reintroduce a patched flaw. Incident plans must distinguish operational rollbacks from rollbacks that re-open security exposure.
 
-## 9. Nguồn gốc gói triển khai: từ commit đến image digest
+## 9. Deployment Provenance: From Commit to Image Digest
 
-Một pipeline đáng tin phải nối được chuỗi:
+A trustworthy pipeline connects the chain:
 
 ~~~text
 Commit SHA + reviewed source
@@ -331,29 +331,29 @@ Deployment policy verification
 Running workload references same digest
 ~~~
 
-Để điều tra một image đang chạy, cần lần ngược được: image digest → bản phát hành → build run → source commit/tag đã kiểm tra → dependency/build inputs → SBOM và kết quả scan → người hoặc hệ thống có quyền phê duyệt/phát hành.
+To investigate a running image, trace backward: image digest → release → build run → reviewed source commit/tag → dependency/build inputs → SBOM and scan results → human or automated approver/publisher.
 
-### 9.1 Tag và digest không tương đương
+### 9.1 Tags and Digests Are Not Equivalent
 
-Tag như checkout:release-42 là tên tham chiếu có thể bị gán lại trong một số registry. Digest có dạng sha256:<hash> định danh nội dung image theo cách bất biến đối với cùng bytes và metadata được băm. Vì vậy deployment và việc đối chiếu bằng chứng nên ưu tiên **image digest**, không dựa riêng vào tag hoặc thời điểm push.
+Tags such as `checkout:release-42` are mutable names that can be reassigned in some registries. A digest formatted `sha256:<hash>` immutably identifies image content over hashed bytes and metadata. Deployments and evidence correlation should therefore rely on **image digests**, never solely tags or push timestamps.
 
-Ví dụ:
+Example:
 
 ~~~text
-Khó kiểm chứng:
+Hard to verify:
   registry.example/checkout:latest
 
-Rõ hơn:
+Clearer:
   registry.example/checkout@sha256:<digest>
 ~~~
 
-Dòng dùng <digest> trong ví dụ là placeholder, không phải digest thật; phải thay bằng giá trị tạo ra từ registry/build. Nếu dịch vụ được rebuild từ cùng source vì base image mới, digest có thể đổi. Điều này là bình thường; cần ghi lại cả commit và digest để truy vết.
+`<digest>` in the example is a placeholder, not a real digest; replace with the value emitted by the registry/build. Rebuilding the same source because a base image updated can change the digest. That is normal; record both commit and digest for traceability.
 
-### 9.2 Build provenance và attestation
+### 9.2 Build Provenance and Attestation
 
-**Provenance** mô tả quá trình tạo artifact: builder là ai hoặc hệ thống nào; source commit nào; loại workflow; inputs và parameters liên quan; artifact subject/digest nào. **Attestation** là bản phát biểu có cấu trúc về một subject, có thể mang provenance, kết quả test, policy hay thông tin khác.
+**Provenance** describes how an artifact was produced: who or which system built it, which source commit, workflow type, inputs and parameters, and output artifact subject/digest. An **attestation** is a structured signed statement about a subject—carrying provenance, test results, policy checks, or other claims.
 
-Có thể biểu diễn ý tưởng:
+Conceptual representation:
 
 ~~~yaml
 subject:
@@ -367,81 +367,81 @@ predicate:
   build_completed_at: <timestamp>
 ~~~
 
-Đây là **minh họa khái niệm**, không phải schema attestation chuẩn. Khi triển khai thực tế, chọn định dạng có thể kiểm tra bằng công cụ và chính sách xác minh, chẳng hạn provenance theo hệ sinh thái SLSA/in-toto.
+This is a **conceptual illustration**, not a standard attestation schema. In production, adopt verifiable formats and policies, such as provenance in the SLSA/in-toto ecosystem.
 
-Provenance tốt giúp trả lời “gói này được sinh ra như thế nào”; nó **không** tự chứng minh mọi dependency đều an toàn hoặc builder không thể bị xâm nhập. Mức độ tin cậy phụ thuộc vào cách tạo chứng cứ, cô lập build, quyền của runner và việc bên triển khai tự xác minh.
+Good provenance answers "how was this package produced"; it **does not** automatically prove all dependencies are safe or that the builder was uncompromised. Trust depends on evidence integrity, build isolation, runner permissions, and independent verification at deployment time.
 
-### 9.3 Chữ ký, identity và trust policy
+### 9.3 Signatures, Identity, and Trust Policy
 
-Ký artifact/image giúp bên nhận phát hiện bytes bị thay đổi và xác minh chữ ký gắn với identity/key được tin cậy. Hệ sinh thái ký hiện đại có thể dùng cách quản lý khóa truyền thống hoặc keyless signing dựa trên identity của CI và cơ chế chứng thực ngắn hạn.
+Signing artifacts/images lets receivers detect modified bytes and verify signatures bound to trusted identities/keys. Modern signing ecosystems support traditional key management or keyless signing tied to CI workload identities and short-lived certificates.
 
-Bên triển khai phải xác định rõ:
+Deployers must explicitly specify:
 
-- Chấp nhận artifact từ registry/namespace nào.
-- Chấp nhận identity của tổ chức, repository, workflow hoặc builder nào.
-- Chữ ký phải ràng buộc chính xác image digest nào.
-- Có cần provenance hay attestation đi kèm không; cần predicate hoặc source revision nào.
-- Khi kiểm tra chữ ký hoặc policy thất bại thì dừng triển khai ra sao.
-- Cách thu hồi, thay đổi identity và kiểm soát quyền ký/publish.
+- Which registries/namespaces are accepted.
+- Which organizational, repository, workflow, or builder identities are accepted.
+- Which exact image digest the signature must bind to.
+- Whether provenance or attestations are required, and which predicates or source revisions must match.
+- How deployment halts when signature or policy checks fail.
+- How identities are revoked/rotated and signing/publish permissions are governed.
 
-**Chữ ký hợp lệ nhưng identity sai vẫn phải bị từ chối.** Ví dụ một cá nhân có thể ký image bằng khóa riêng của họ, nhưng điều đó không chứng minh image được tạo bởi CI phát hành chính thức của Checkout.
+**A valid signature from the wrong identity must still be rejected.** For instance, an individual may sign an image with their own private key, yet that does not prove Checkout's official release CI produced it.
 
-### 9.4 SLSA ở vị trí nào?
+### 9.4 Where Does SLSA Fit?
 
-SLSA là một khung hướng dẫn tăng mức đảm bảo cho chuỗi cung ứng phần mềm, đặc biệt ở quy trình build và bằng chứng nguồn gốc. Có thể dùng khung này để đặt mục tiêu nâng cấp như: provenance được tạo tự động, builder được kiểm soát, quy trình có tính cô lập và bằng chứng được xác minh trước deploy. Không nên chỉ ghi “đạt SLSA” trong tài liệu mà bỏ qua phạm vi, yêu cầu cụ thể và bằng chứng triển khai.
+SLSA is a framework raising software supply-chain assurance, especially around build processes and provenance evidence. Use it to set incremental engineering goals: automated provenance generation, controlled builders, isolated builds, and pre-deployment evidence verification. Never simply claim "SLSA compliant" in documentation without specifying scope, concrete controls, and deployment verification.
 
-## 10. Bảo vệ điểm yếu của CI/CD và package registry
+## 10. Hardening Weak Links in CI/CD and Package Registries
 
-Quy trình build thường có quyền lớn hơn ứng dụng đang chạy: đọc source, tạo release, ký image, publish package hoặc deploy cluster. Một công cụ độc hại trong build chain có thể lấy cắp credential hoặc thay artifact trước khi phát hành.
+Build pipelines often wield broader privileges than running apps: reading source, minting releases, signing images, publishing packages, or deploying clusters. A malicious tool inside the build chain can steal credentials or alter artifacts before release.
 
-Các kiểm soát đáng cân nhắc:
+Controls to consider:
 
-| Điểm rủi ro | Biện pháp điển hình |
+| Risk Point | Typical Mitigations |
 |---|---|
-| Dependency confusion | Tách namespace nội bộ, xác định repository được phép, kiểm soát resolution và quyền publish. |
-| Typosquatting | Kiểm tra tên package và maintainer; dùng review/allowlist cho dependency mới hoặc có rủi ro cao. |
-| Tài khoản maintainer/package bị chiếm | Theo dõi thay đổi bất thường, xác minh digest/chữ ký khi có, review bản nâng cấp. |
-| Build runner bị xâm nhập | Runner cô lập, ephemeral khi phù hợp, cập nhật image builder, tối thiểu hóa secret và quyền mạng. |
-| Workflow lạ có quyền phát hành | Bảo vệ branch/tag, review workflow, hạn chế trigger, kiểm tra source và identity của run. |
-| Credential tồn tại lâu | Ưu tiên token ngắn hạn, cấp đúng audience/scope, không để token trong log/artifact. |
-| Artifact bị thay sau scan | Scan và ký theo đúng digest cuối cùng; policy khi deploy xác minh cùng digest. |
-| Mutable tags | Tạo deployment theo digest, giới hạn quyền ghi/xóa registry và lưu manifest phát hành. |
-| SBOM hoặc attestation bị thay | Gắn bằng chứng với digest và chữ ký/identity đáng tin; kiểm tra tại điểm sử dụng. |
+| Dependency confusion | Reserve internal namespaces, pin allowed repositories, govern resolution and publish rights. |
+| Typosquatting | Inspect package names and maintainers; require review/allowlists for new or high-risk dependencies. |
+| Compromised maintainer/package account | Monitor unexpected updates, verify digests/signatures where available, review upgrades. |
+| Compromised build runner | Isolated/ephemeral runners where appropriate, patched builder images, minimal secrets and network rights. |
+| Rogue workflow with release rights | Protect branches/tags, review workflow edits, restrict triggers, verify run source and identity. |
+| Long-lived credentials | Prefer short-lived tokens with exact audience/scope; keep tokens out of logs/artifacts. |
+| Post-scan artifact tampering | Scan and sign the exact final digest; deploy policy verifies the same digest. |
+| Mutable tags | Deploy by digest, restrict registry write/delete rights, retain release manifests. |
+| Tampered SBOM or attestation | Bind evidence to digests with trusted signatures/identities; verify at point of use. |
 
-Nhiều pipeline có bước scan nhưng thiếu **thực thi chính sách**: kết quả được lưu vào dashboard mà vẫn cho deploy khi vi phạm quy tắc quan trọng. Phải định nghĩa rõ khi nào pipeline chỉ cảnh báo, khi nào fail build và khi nào deployment bị từ chối; giữ ngoại lệ có thời hạn và người phê duyệt.
+Many pipelines run scanners yet lack **policy enforcement**: findings sit in a dashboard while builds violating critical rules still deploy. Explicitly define when pipelines warn, fail builds, or block deploys, tracking time-bounded exceptions with named approvers.
 
-## 11. Thiết kế luồng phát hành có kiểm soát
+## 11. Designing a Controlled Release Flow
 
-Một pipeline tham chiếu cho microservice Java đóng gói container:
+Reference pipeline for a containerized Java microservice:
 
 ~~~text
 Pull request:
   1. Review source + dependency changes
   2. Dependency update check + SCA
   3. Unit tests, integration tests, contract tests
-  4. Policy check cho dependency mới / lỗ hổng nghiêm trọng
+  4. Policy check for new dependencies / severe vulnerabilities
 
-Merge vào nhánh phát hành:
-  5. Build trên runner đã được kiểm soát
-  6. Resolve dependencies và lưu thông tin đầu vào
-  7. Build JAR và container image cuối cùng
-  8. Sinh SBOM gắn với image digest
-  9. Quét application packages + OS packages của image
- 10. Đánh giá risk policy + ngoại lệ còn hiệu lực
- 11. Sinh provenance/attestation cho đúng artifact digest
- 12. Ký artifact hoặc chứng thực bằng identity của trusted CI
- 13. Publish image và metadata ra registry
+Merge to release branch:
+  5. Build on controlled runner
+  6. Resolve dependencies and capture build inputs
+  7. Build final JAR and container image
+  8. Generate SBOM bound to image digest
+  9. Scan application packages + OS packages in image
+ 10. Evaluate risk policy + active exceptions
+ 11. Generate provenance/attestation for exact artifact digest
+ 12. Sign artifact or attest using trusted CI identity
+ 13. Publish image and metadata to registry
 
-Trước và trong deploy:
- 14. Xác minh digest, chữ ký, identity, provenance, policy
- 15. Deploy đúng digest đã được kiểm tra
- 16. Ghi nhận digest đang chạy, rollout ID và thời điểm
- 17. Tiếp tục giám sát advisory mới + runtime exposure
+Before and during deploy:
+ 14. Independently verify digest, signature, identity, provenance, policy
+ 15. Deploy the exact verified digest
+ 16. Record running digest, rollout ID, and timestamp
+ 17. Continuously monitor new advisories + runtime exposure
 ~~~
 
-Các bước có thể khác nhau theo công cụ; điều cốt lõi là **không có khoảng hở để bytes của artifact đổi sau khi kiểm tra** mà bản thay đổi vẫn được triển khai dựa trên kết quả cũ.
+Exact steps vary by tooling; the essential principle is **leaving no gap where artifact bytes can change after verification** while still deploying based on stale scan results.
 
-Ví dụ biểu diễn quy tắc policy mức cao:
+High-level policy expression example:
 
 ~~~yaml
 deployment_policy:
@@ -456,25 +456,25 @@ deployment_policy:
   on_verification_failure: deny
 ~~~
 
-Đây là **pseudocode diễn đạt chính sách**, không phải cấu hình chạy trực tiếp trong GitHub Actions, Kubernetes hoặc admission controller. Khi triển khai cần chuyển từng điều kiện thành luật do công cụ hỗ trợ và xác định rõ khái niệm “recent enough”, “high risk” theo chính sách của tổ chức.
+This is **policy pseudocode**, not directly runnable syntax for GitHub Actions, Kubernetes, or admission controllers. Translate each requirement into tool-supported rules and define "recent enough" and "high risk" per organizational policy.
 
-### 11.1 Ai tạo bằng chứng và ai xác minh?
+### 11.1 Who Produces Evidence and Who Verifies?
 
-Không nên đặt toàn bộ niềm tin vào chính job đang có khả năng bị xâm nhập: nếu job vừa tự ghi “scan passed” vừa tự cấp quyền triển khai, kẻ tấn công kiểm soát job có thể giả mạo kết quả.
+Never vest full trust in the exact job that could be compromised: if one job both stamps `"scan passed"` and approves its own deployment, an attacker controlling that job can forge results.
 
-Một thiết kế tốt tách vai trò khi điều kiện cho phép:
+Sound designs separate duties where feasible:
 
-- Build pipeline tạo artifact và sinh chứng cứ.
-- Dịch vụ quản lý khóa/identity cấp quyền ký theo các điều kiện hạn chế.
-- Registry lưu artifact và metadata theo digest.
-- Deployment controller/admission policy xác minh độc lập identity, digest và attestation trước khi chấp nhận.
-- Nền tảng quan sát lưu record digest cuối cùng thực sự chạy để đối chiếu với release.
+- Build pipelines produce artifacts and generate evidence.
+- Key/identity services grant signing rights only under constrained conditions.
+- Registries store artifacts and metadata indexed by digest.
+- Deployment controllers / admission policies independently verify identity, digest, and attestations before admitting workloads.
+- Observability platforms record the actual running digest for comparison against releases.
 
-Tách nhiệm vụ giúp giảm khả năng một thành phần bị chiếm quyền có thể thay đổi mọi bằng chứng mà không bị phát hiện.
+Separation of duties limits the ability of one compromised component to rewrite all evidence undetected.
 
-## 12. Microservices: kiểm kê nhiều artifact và trách nhiệm sở hữu
+## 12. Microservices: Multi-Artifact Inventory and Ownership
 
-Một hệ thống nhiều service thường chạy nhiều phiên bản khác nhau ở các cluster/region. Một finding liên quan đến package X cần ánh xạ:
+Multi-service systems routinely run different versions across clusters and regions. A finding on package X must map cleanly:
 
 ~~~text
 CVE / advisory
@@ -495,156 +495,156 @@ Cluster / namespace / workload
 Owner + exposed business function
 ~~~
 
-Không chỉ mở ticket “hãy cập nhật package X” mà không cho biết nơi đang chạy. Với cùng image, staging có thể đã cập nhật trong khi production còn dùng bản cũ. Một release đã build nhưng chưa deploy cũng không giải quyết exposure của pod đang chạy.
+Do not merely file a ticket saying "update package X" without stating where it runs. Staging may already be patched while production still runs an old image. A newly built release sitting undeployed also does not fix exposure in running pods.
 
-Gợi ý một inventory tối thiểu:
+Suggested minimal inventory fields:
 
-| Trường | Ví dụ giá trị |
+| Field | Example Value |
 |---|---|
 | Service | checkout |
-| Owner | đội phụ trách checkout |
+| Owner | Checkout engineering team |
 | Environment | production |
 | Region / cluster / namespace | cluster-a / namespace-checkout |
 | Source revision | commit SHA |
-| Image reference | registry.example/checkout@sha256:<digest> |
+| Image reference | `registry.example/checkout@sha256:<digest>` |
 | Build run | CI run ID |
-| SBOM / provenance | URI hoặc artifact reference gắn digest |
-| Scan timestamp | thời điểm đánh giá |
+| SBOM / provenance | Digest-bound URI or artifact reference |
+| Scan timestamp | evaluation time |
 | Finding status | open / mitigating / fixed / exception |
-| Next action | build lại, deploy bản sửa, đánh giá reachability |
+| Next action | rebuild, deploy fix, evaluate reachability |
 
-**Quyền sở hữu:** nhóm service chịu trách nhiệm đánh giá ảnh hưởng và sửa dependency; nền tảng phụ trách base image, CI, registry, policy và kiểm soát chung; nhóm bảo mật hỗ trợ chuẩn ưu tiên, threat intelligence và theo dõi ngoại lệ. Trách nhiệm có thể phân công khác nhau giữa tổ chức, nhưng phải có người nhận việc rõ ràng.
+**Ownership:** service teams assess impact and patch app dependencies; platform teams own base images, CI, registries, policies, and shared controls; security teams guide prioritization, threat intelligence, and exception tracking. Exact splits vary by organization, yet every item must have an explicit owner.
 
-## 13. Duy trì an toàn sau khi đã phát hành
+## 13. Maintaining Security After Release
 
-Một image được quét và ký lúc phát hành có thể tồn tại trong registry và production nhiều tháng. Trong khoảng thời gian đó có thể xuất hiện advisory mới, thay đổi điểm CVSS, bằng chứng khai thác hoặc phát hiện về package giả mạo.
+An image scanned and signed at release can remain in registries and production for months. Meanwhile, new advisories emerge, CVSS scores shift, exploits appear, or malicious packages come to light.
 
-Cần một vòng lặp vận hành:
+Maintain a continuous loop:
 
-1. Thu thập liên tục danh sách artifact/digest thực sự đang chạy.
-2. Lưu SBOM theo digest đủ lâu để đối chiếu advisory mới.
-3. Tái đánh giá lỗ hổng khi feed cập nhật, kể cả khi source code không đổi.
-4. Đánh dấu môi trường và người sở hữu của các release bị ảnh hưởng.
-5. Tạo remediation task, theo dõi deadline và ngoại lệ.
-6. Build phiên bản mới từ nguồn/baseline được kiểm soát; quét và ký artifact mới.
-7. Theo dõi rollout đến khi mọi workload mục tiêu chạy digest đã sửa.
-8. Xác nhận finding không còn trong phạm vi triển khai hoặc có bằng chứng giảm thiểu phù hợp.
+1. Continuously collect the inventory of actually running artifacts/digests.
+2. Retain digest-indexed SBOMs long enough to match incoming advisories.
+3. Re-evaluate vulnerabilities whenever feeds update, even when source code has not changed.
+4. Flag affected environments and owners for impacted releases.
+5. Create remediation tasks, tracking deadlines and exceptions.
+6. Build new versions from controlled sources/baselines; scan and sign new artifacts.
+7. Monitor rollouts until all target workloads run patched digests.
+8. Close findings only once deployment inventory confirms absence or approved mitigations.
 
-**Rescan khác rebuild:** chỉ chạy scanner lần nữa không sửa image cũ. Nếu base image có bản vá nhưng application image chưa được build lại, pod có thể vẫn mang lớp OS cũ. Ngược lại, rebuild source không đổi có thể tạo digest mới nếu base image hoặc dependency thay đổi; phải cập nhật SBOM/provenance theo artifact mới.
+**Rescanning differs from rebuilding:** re-running a scanner does not fix an old image. If a base image gets patched without rebuilding the application image, pods keep running the vulnerable OS layer. Conversely, rebuilding unchanged source can yield a new digest if base images or dependencies change; update SBOMs/provenance for the new artifact.
 
-**Không đánh giá từ tag lúc scan rồi triển khai tag lúc khác**: thời điểm kiểm tra và thời điểm sử dụng có thể trỏ tới các bytes khác nhau (time-of-check/time-of-use). Luôn ràng buộc kết quả với digest.
+**Never evaluate a tag at scan time and deploy the tag later:** check time and use time can resolve to different bytes (TOCTOU). Always pin results to immutable digests.
 
-## 14. Kịch bản thực hành 1 — CVE nằm trong dependency bắc cầu
+## 14. Practical Scenario 1 — CVE in a Transitive Dependency
 
-Giả sử Checkout dùng web-framework phiên bản F, framework kéo json-library phiên bản J. Một advisory mới cho biết J bị ảnh hưởng khi ứng dụng parse payload không đáng tin ở một cấu hình cụ thể.
+Suppose Checkout uses `web-framework` version F, which pulls in `json-library` version J. A new advisory states J is vulnerable when parsing untrusted payloads under a specific configuration.
 
-**Phân tích:**
+**Analysis:**
 
-- Tìm J trong dependency graph của runtimeClasspath và trong SBOM của image Checkout đang chạy.
-- Xác minh version/build variant tương ứng advisory; đọc điều kiện khai thác.
-- Kiểm tra API nào nhận payload bên ngoài và cấu hình deserialize có kích hoạt đường nguy hiểm không.
-- Đối chiếu image digest ở production, số replica, phạm vi traffic và loại dữ liệu có thể tác động.
-- Xác định phiên bản web-framework hoặc phiên bản J đã sửa, sự tương thích và các breaking changes.
-- Nếu patch chưa thể deploy ngay, đặt biện pháp giảm thiểu có kiểm chứng như chặn đường input hoặc tính năng rủi ro, cùng thời hạn khắc phục.
+- Locate J in the `runtimeClasspath` dependency graph and inside the running Checkout image SBOM.
+- Verify affected version/build variant per advisory; read exploitation prerequisites.
+- Check which APIs accept external payloads and whether deserialization settings trigger the dangerous path.
+- Inspect production image digests, replica counts, traffic exposure, and affected data sensitivity.
+- Identify patched `web-framework` or J versions, compatibility, and breaking changes.
+- If patching cannot deploy immediately, implement verifiable mitigations such as blocking the input route or risky feature, with a remediation deadline.
 
-**Sửa và xác nhận:** nâng dependency theo đường ổn định, chạy test deserialize/input validation, integration test và contract test; build image mới; sinh SBOM, scan, ký; deploy đúng digest và xác minh mọi pod đã thay thế. Đóng finding khi evidence cho thấy phiên bản đang chạy không còn bị ảnh hưởng hoặc cơ chế giảm thiểu được chấp nhận theo chính sách.
+**Fix and verify:** upgrade dependencies cleanly, run deserialization/input-validation, integration, and contract tests; build new image; generate SBOM, scan, and sign; deploy exact digest and confirm all pods rolled over. Close the finding once evidence confirms running versions are unaffected or approved mitigations hold.
 
-**Điểm cần nhớ:** không được chỉ nâng trực tiếp một package trong build file rồi đánh dấu fixed nếu Gradle thực tế vẫn resolve phiên bản dễ bị ảnh hưởng hoặc production vẫn đang dùng image cũ.
+**Key takeaway:** never bump a version in a build file and mark fixed while Gradle still resolves the vulnerable version or production still runs the old image.
 
-## 15. Kịch bản thực hành 2 — Artifact không có provenance hợp lệ
+## 15. Practical Scenario 2 — Artifact Lacking Valid Provenance
 
-Giả sử registry chứa image checkout:release-42. Pipeline triển khai phát hiện digest tương ứng không có provenance từ workflow phát hành được phê duyệt, dù image đó vẫn có SBOM và kết quả scan “no critical vulnerabilities”.
+Suppose a registry holds image `checkout:release-42`. The deployment pipeline discovers its digest lacks provenance from an approved release workflow, even though it carries an SBOM and a scan report showing "no critical vulnerabilities".
 
-**Phân tích:**
+**Analysis:**
 
-1. Tạm dừng rollout image chưa được xác minh.
-2. Ghi nhận digest và nơi đang chạy (nếu có), nhưng không dựa vào tag như danh tính cuối cùng.
-3. Kiểm tra audit trail của registry: ai push, thời điểm nào và có thay tag không.
-4. Kiểm tra CI run chính thức cho commit mong đợi và digest output của run.
-5. So sánh chữ ký, identity phát hành, provenance subject và source revision; tìm ra chỗ đứt chuỗi.
-6. Nếu nghi ngờ artifact bị thay đổi hoặc CI bị chiếm quyền, xử lý như sự cố chuỗi cung ứng theo quy trình ứng cứu.
+1. Pause rollout of the unverified image.
+2. Record the digest and wherever it runs (if anywhere), never treating the tag as final identity.
+3. Inspect registry audit trails: who pushed, when, and whether tags were reassigned.
+4. Inspect official CI runs for the expected commit and their output digests.
+5. Compare signatures, publisher identities, provenance subjects, and source revisions to pinpoint where the chain broke.
+6. If tampering or CI compromise is suspected, trigger supply-chain incident response.
 
-**Cách xử lý:** build lại từ commit được phê duyệt trên workflow tin cậy, tạo SBOM và provenance mới, ký digest mới, kiểm tra chính sách rồi mới deploy. Một image có thể “không có CVE đã biết” mà vẫn bị từ chối vì **không chứng minh được nguồn gốc**.
+**Remediation:** rebuild from an approved commit on a trusted workflow, generate fresh SBOM and provenance, sign the new digest, pass policy checks, and then deploy. An image with "zero known CVEs" can still be rejected because **its origin cannot be proved**.
 
-## 16. Ứng phó khi có dấu hiệu đã bị khai thác hoặc bị cấy mã
+## 16. Responding to Signs of Active Exploitation or Code Injection
 
-Một finding mới công bố khác với một dấu hiệu hệ thống đã bị khai thác. Khi có chỉ báo xâm nhập, cần phối hợp ứng cứu sự cố thay vì chỉ mở ticket nâng version.
+A newly published advisory differs from indicators of active compromise. When intrusion indicators appear, coordinate incident response rather than merely filing a version-bump ticket.
 
-Các bước nguyên tắc:
+Core steps:
 
-- **Xác định phạm vi:** package, artifact digest, build run, service, cluster và credential có thể bị ảnh hưởng.
-- **Ngăn lan truyền:** giới hạn quyền, cô lập workload hoặc dừng triển khai khi phù hợp; bảo toàn bằng chứng trước các thao tác có thể xóa log cần điều tra.
-- **Điều tra nguồn:** package registry, hoạt động CI, quyền publish, thay đổi workflow và thời điểm xuất hiện artifact.
-- **Xử lý credential:** thu hồi hoặc xoay vòng token/secret có khả năng đã lộ; không giả định rebuild image sẽ tự xử lý một token bị đánh cắp.
-- **Khôi phục từ nguồn sạch:** source revision đã kiểm tra, build environment đáng tin, dependencies và base image được xác minh; sinh artifact/provenance mới.
-- **Theo dõi và rút kinh nghiệm:** tìm dấu hiệu lặp lại, bổ sung detection, siết quyền CI và cập nhật policy.
+- **Determine scope:** potentially impacted packages, artifact digests, build runs, services, clusters, and credentials.
+- **Contain spread:** restrict permissions, isolate workloads, or halt deployments as appropriate; preserve forensic evidence before actions that might wipe logs.
+- **Investigate origin:** package registries, CI activity, publish rights, workflow edits, and artifact creation timestamps.
+- **Handle credentials:** revoke or rotate potentially exposed tokens/secrets; never assume rebuilding an image invalidates a stolen token.
+- **Recover from clean sources:** verified source revisions, trusted build environments, verified dependencies and base images; mint fresh artifacts/provenance.
+- **Monitor and learn:** hunt for recurrence, add detections, tighten CI rights, and update policies.
 
-Đừng xóa image nghi ngờ khỏi registry ngay nếu tổ chức cần giữ bằng chứng điều tra; cô lập quyền sử dụng và tuân theo quy trình lưu giữ bằng chứng. Đồng thời không tiếp tục rollout chỉ để có thêm tín hiệu trong lúc nguy cơ lây lan còn cao.
+Do not immediately delete suspicious images from the registry if forensics require preserving evidence; restrict pull permissions and follow evidence-retention rules. Likewise, do not keep rolling out just to gather more signals while spread risk remains high.
 
-## 17. Các lỗi triển khai phổ biến
+## 17. Common Implementation Mistakes
 
-1. **Chỉ scan source manifest.** Bỏ sót transitive dependency đã resolve, gói OS hoặc image đang thực sự chạy. Cần nhiều lớp inventory và đối chiếu artifact.
-2. **Chặn mọi CVE theo điểm số duy nhất.** Dễ tạo nhiễu và trì hoãn rủi ro khai thác thật. Dùng chính sách rủi ro có ngữ cảnh và bằng chứng.
-3. **Bỏ qua build dependencies.** Một plugin độc hại có thể thao túng artifact dù không tồn tại trong runtime.
-4. **Không khóa hoặc xác minh đầu vào build.** Hai build từ cùng commit có thể nhận dependency khác nhau ngoài dự kiến.
-5. **Tin tag là bất biến.** Tag có thể được gán lại; phải ghi và xác minh digest.
-6. **Chỉ ký image mà không kiểm tra signer.** Chữ ký có giá trị khi identity/khóa được đối chiếu chính sách đáng tin.
-7. **Sinh SBOM cho JAR nhưng gắn nhãn toàn bộ image.** Gây hiểu nhầm rằng OS package cũng đã được kiểm kê.
-8. **Đánh dấu fixed sau khi merge PR.** Release hoặc pod cũ vẫn có thể đang chạy; cần xác minh deployment inventory.
-9. **Không quản lý ngoại lệ.** Một finding bị “ignore” vô thời hạn khiến rủi ro bị bỏ quên.
-10. **Để cùng job tự tuyên bố pass và tự deploy không xác minh.** Tăng nguy cơ giả mạo kết quả khi CI bị chiếm quyền.
-11. **Không tái quét artifact cũ.** Lỗ hổng có thể được công bố sau ngày phát hành.
-12. **Rebuild từ nguồn không còn đáng tin.** Việc có digest mới và chữ ký mới không tự loại bỏ mã độc nếu source hoặc builder vẫn bị kiểm soát.
+1. **Scanning only source manifests.** Misses resolved transitive dependencies, OS packages, and actually deployed images. Combine inventory layers and reconcile against artifacts.
+2. **Blocking solely on raw CVE scores.** Creates noise while delaying fixes for truly exploitable risks. Use context-aware, evidence-based risk policies.
+3. **Ignoring build dependencies.** A malicious plugin can corrupt artifacts even without entering runtime.
+4. **Failing to lock or verify build inputs.** Two builds from the same commit can pull different dependencies unexpectedly.
+5. **Treating tags as immutable.** Tags can move; record and verify digests.
+6. **Signing images without verifying the signer.** Signatures matter only when identity/keys match trusted policies.
+7. **Generating a JAR SBOM and labeling it for the whole image.** Creates the false impression that OS packages were inventoried.
+8. **Marking fixed once a PR merges.** Old releases or pods may still be running; verify deployment inventory.
+9. **Not managing exceptions.** Findings "ignored" indefinitely leave forgotten risk.
+10. **Letting the same job declare pass and self-deploy unverified.** Increases tampering impact if CI is compromised.
+11. **Never rescanning old artifacts.** New vulnerabilities appear long after release day.
+12. **Rebuilding from an untrusted source.** New digests and signatures do not remove backdoors if source or builders remain compromised.
 
-## 18. Bài tập áp dụng
+## 18. Applied Exercises
 
-### Bài tập A — Lập bản đồ dependency cho một microservice
+### Exercise A — Dependency Mapping for a Microservice
 
-Cho một ứng dụng Java có framework HTTP, database driver và thư viện JSON. Hãy lập sơ đồ dependency trực tiếp/bắc cầu ở runtime, chỉ ra plugin build quan trọng, rồi đề xuất nơi sinh SBOM để bao phủ cả JAR và container. Mỗi thành phần cần gắn version, scope, nguồn và artifact digest liên quan. Nêu rõ phần nào inventory chưa thể khẳng định do thiếu thông tin.
+Consider a Java app with an HTTP framework, a database driver, and a JSON library. Map direct/transitive runtime dependencies, highlight key build plugins, and propose where to generate SBOMs covering both JAR and container. Tag each component with version, scope, source, and linked artifact digest. State clearly which parts the inventory cannot yet prove due to missing info.
 
-### Bài tập B — Xếp ưu tiên remediation
+### Exercise B — Remediation Prioritization
 
-Một tổ chức có ba finding giả định:
+An organization receives three hypothetical findings:
 
-- F1: CVE nghiêm trọng trên thư viện input parser của public API, có dấu hiệu khai thác rộng rãi.
-- F2: CVE nghiêm trọng trên thư viện chỉ dùng trong test, không được đóng gói runtime nhưng chạy trong CI.
-- F3: CVE mức trung bình ở build plugin có quyền truy cập credential publish.
+- F1: Critical CVE in a public API's input-parser library, with active exploitation signals.
+- F2: Critical CVE in a test-only library excluded from runtime packaging, running inside CI.
+- F3: Medium CVE in a build plugin holding access to publish credentials.
 
-Hãy đặt thứ tự triage dựa trên exposure, khả năng khai thác, quyền, tác động và mức khẩn cấp; giải thích tại sao không thể chỉ sắp theo nhãn severity. Với mỗi finding, nêu bằng chứng cần có trước khi tuyên bố đã xử lý.
+Rank triage priority using exposure, exploitability, privileges, impact, and urgency; explain why sorting solely by severity label fails. For each finding, specify verification evidence required before closing.
 
-### Bài tập C — Thiết kế policy trước deploy
+### Exercise C — Designing Pre-Deploy Policy
 
-Một release checkout có image digest, SBOM và scan report nhưng thiếu provenance. Xây bộ quy tắc xác minh source commit, build identity, signature, artifact digest, SBOM subject và ngoại lệ. Chỉ rõ kết quả “allow”, “deny” và ai được quyền cấp ngoại lệ trong tình huống được phê duyệt. Nêu lý do không thể cho qua chỉ vì scanner hiện không tìm thấy CVE mức Critical.
+A checkout release has an image digest, SBOM, and scan report, yet lacks provenance. Draft rules verifying source commit, build identity, signature, artifact digest, SBOM subject, and exceptions. Specify `"allow"` vs. `"deny"` outcomes and who may approve exceptions. Explain why passing just because the scanner found no Critical CVEs is unsafe.
 
-### Bài tập D — Từ advisory mới đến các pod đang chạy
+### Exercise D — From New Advisory to Running Pods
 
-Một advisory phát hiện ảnh hưởng package J nằm trong nhiều dịch vụ. Hãy mô tả đường truy vết từ package/version → SBOM/image digest → release → cluster/namespace/pod → đội sở hữu. Sau khi update và triển khai, đề xuất cách chứng minh tất cả workload mục tiêu đã chuyển sang digest mới.
+An advisory affects package J across several services. Trace the lookup path from package/version → SBOM/image digest → release → cluster/namespace/pod → owning team. After patching and deploying, propose how to verify every target workload switched to the new digest.
 
-## 19. Checklist thực tế cho một bản phát hành
+## 19. Practical Release Checklist
 
-Trước khi tuyên bố một microservice đủ điều kiện phát hành, người phụ trách có thể đối chiếu:
+Before declaring a microservice ready to release, owners can check:
 
-- [ ] Source revision đã được kiểm tra và ghi nhận theo commit SHA cụ thể.
-- [ ] Dependency trực tiếp/bắc cầu và build tools có cơ chế kiểm soát phiên bản/nguồn phù hợp.
-- [ ] Artifact/image cuối cùng có digest rõ ràng; deployment sẽ sử dụng chính digest đó.
-- [ ] SBOM được sinh từ đầu vào/bản build phù hợp và gắn với artifact digest.
-- [ ] SCA/image scan đã xử lý các finding theo policy; ngoại lệ được phê duyệt và còn hạn.
-- [ ] Test nghiệp vụ, tích hợp, contract và kiểm thử hồi quy cần thiết đã chạy.
-- [ ] Provenance/attestation phản ánh đúng source, builder và subject digest.
-- [ ] Artifact được ký hoặc chứng thực bằng identity được tổ chức tin cậy.
-- [ ] Bên triển khai xác minh chữ ký, provenance, digest và chính sách độc lập.
-- [ ] Registry, CI và deployment sử dụng quyền tối thiểu cần thiết; secret không đi vào log.
-- [ ] Inventory có khả năng xác định image digest cuối cùng đang chạy theo môi trường.
-- [ ] Có cơ chế tiếp nhận advisory mới và kế hoạch remediation sau khi phát hành.
+- [ ] Source revision reviewed and recorded by exact commit SHA.
+- [ ] Direct/transitive dependencies and build tools have version/source controls.
+- [ ] Final artifact/image has an explicit digest; deployment pins that exact digest.
+- [ ] SBOM generated from the right inputs/build and bound to the artifact digest.
+- [ ] SCA/image scan findings addressed per policy; exceptions approved and unexpired.
+- [ ] Required business, integration, contract, and regression tests passed.
+- [ ] Provenance/attestation accurately reflects source, builder, and subject digest.
+- [ ] Artifact signed or attested by an organization-trusted identity.
+- [ ] Deployer independently verifies signature, provenance, digest, and policy.
+- [ ] Registry, CI, and deployment run with least privilege; secrets stay out of logs.
+- [ ] Inventory tracks exact running image digests per environment.
+- [ ] Post-release advisory intake and remediation process exists.
 
-Checklist là công cụ vận hành, không thay thế risk assessment hoặc quy định riêng của dự án. Điều kiện phát hành cần điều chỉnh theo mức nhạy cảm của dịch vụ và bối cảnh tuân thủ.
+A checklist is an operational aid, not a substitute for risk assessment or project-specific rules. Tune release gates to service sensitivity and compliance context.
 
-## 20. Tổng kết
+## 20. Summary
 
-Bảo mật chuỗi cung ứng của microservices được hình thành bằng **ba đường liên kết có thể kiểm chứng**:
+Microservices supply-chain security rests on **three verifiable links**:
 
-- **Thành phần:** kiểm kê đúng dependency, phiên bản, quan hệ và các lớp phần mềm thực sự nằm trong artifact.
-- **Rủi ro:** phát hiện advisory, đánh giá khả năng khai thác theo môi trường, khắc phục có bằng chứng và giám sát tiếp khi đã deploy.
-- **Nguồn gốc:** ràng buộc code, build, SBOM, scan, chữ ký, provenance và deployment vào cùng artifact digest cùng identity được tin cậy.
+- **Composition:** accurately inventory dependencies, versions, relationships, and software layers inside artifacts.
+- **Risk:** ingest advisories, evaluate exploitability in real environments, remediate with evidence, and monitor post-deploy.
+- **Provenance:** bind code, builds, SBOMs, scans, signatures, provenance, and deployments to the same immutable artifact digest and trusted identities.
 
-Một bản phát hành không được xem là an toàn chỉ vì “scan xanh”, chỉ vì “có chữ ký” hoặc chỉ vì “được build từ nhánh chính”. Sự tin cậy có ý nghĩa khi nhóm vận hành có thể trả lời chính xác **gói nào đang chạy, được tạo từ đâu, chứa những gì, có rủi ro nào đang được xử lý và bằng chứng nào chứng minh các kết luận đó**.
+A release is not safe merely because "scans are green", "it has a signature", or "it built off main". Meaningful trust exists when operations can accurately answer **which exact package is running, where it came from, what it contains, which risks are managed, and which evidence proves those conclusions**.

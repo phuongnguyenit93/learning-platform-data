@@ -1,75 +1,75 @@
-# Chẩn đoán HTTP 404 do context path, servlet mapping hoặc tài nguyên không tồn tại trên Apache Tomcat
+# Diagnosing HTTP 404 Caused by Context Path, Servlet Mapping, or Missing Resources on Apache Tomcat
 
-## 1. Mục tiêu và tình huống thực tế
+## 1. Objective and Real-World Scenario
 
-Ứng dụng Java triển khai lên **Apache Tomcat** có thể khởi động thành công nhưng người dùng vẫn gặp **HTTP 404 Not Found** khi gọi API, mở trang JSP hoặc tải file CSS, JavaScript, hình ảnh. Nguyên nhân phổ biến là URL gọi vào không khớp **context path**, không có **servlet mapping** tương ứng, hoặc trỏ tới một **tài nguyên không tồn tại trong bản triển khai**. Hệ thống dùng reverse proxy, virtual host hoặc Spring MVC còn có thêm tầng định tuyến cần kiểm tra.
+A Java application deployed to **Apache Tomcat** can start up successfully while users still hit **HTTP 404 Not Found** when calling an API, opening a JSP page, or loading CSS, JavaScript, or image files. Common causes are that the requested URL does not match the **context path**, lacks a matching **servlet mapping**, or points to a **resource missing from the deployed artifact**. Systems using a reverse proxy, virtual hosts, or Spring MVC introduce additional routing layers that must be checked.
 
-Bài thuộc chương **Chẩn đoán sự cố** của module `RUNTIME_SERVLET_CONTAINER_TOMCAT`. Kiến thức được đặt trong bối cảnh vận hành Tomcat làm servlet container cho ứng dụng Java, từ deploy WAR, servlet và connector đến chẩn đoán hệ thống production.
+This lesson belongs to the **Troubleshooting** chapter of the `RUNTIME_SERVLET_CONTAINER_TOMCAT` module. The material is framed in the context of operating Tomcat as a servlet container for Java applications, from WAR deployment, servlets, and connectors to production troubleshooting.
 
-Sau khi học, người đọc có thể:
+After studying this lesson, readers will be able to:
 
-- Phân rã URL thành Host, context path và path bên trong web application.
-- Hiểu thứ tự chọn servlet theo exact, path-prefix, extension và default mapping.
-- Phân biệt 404 do chưa deploy, sai context, sai mapping, thiếu static resource hay logic nghiệp vụ.
-- Dùng `curl`, Catalina log, Tomcat access log và log ứng dụng để tìm tầng trả 404.
-- Xử lý sự khác biệt giữa URL public và URL backend khi dùng reverse proxy.
-- Đưa ra sửa đổi có thể kiểm chứng bằng cả test hợp lệ lẫn test URL thực sự không tồn tại.
+- Break down a URL into Host, context path, and path within the web application.
+- Understand servlet selection precedence: exact, path-prefix, extension, and default mappings.
+- Distinguish 404s caused by failed/missing deployment, wrong context, wrong mapping, missing static resources, or business logic.
+- Use `curl`, Catalina logs, Tomcat access logs, and application logs to identify which layer returned 404.
+- Handle differences between public URLs and backend URLs when behind a reverse proxy.
+- Deliver verifiable fixes validated by both valid-URL tests and genuinely missing-URL tests.
 
-**Phiên bản ví dụ:** Tomcat 10.1 và `jakarta.servlet`. Tomcat 9 dùng namespace `javax.servlet`; không mặc định đem WAR cũ dùng `javax.*` chạy trên Tomcat 10.1 mà không chuyển đổi/đảm bảo tương thích.
+**Example version:** Tomcat 10.1 and `jakarta.servlet`. Tomcat 9 uses the `javax.servlet` namespace; do not assume an older WAR using `javax.*` will run on Tomcat 10.1 without migration or compatibility measures.
 
-## 2. Cách Tomcat phân giải một URL
+## 2. How Tomcat Resolves a URL
 
-Giả sử ứng dụng được deploy thành `inventory.war` với context path `/inventory`, Servlet xử lý endpoint `/api/products/42`. Một URL hoàn chỉnh có dạng:
+Suppose an application is deployed as `inventory.war` with context path `/inventory`, and a Servlet handles `/api/products/42`. A complete URL looks like:
 
 ```text
 https://shop.example.test/inventory/api/products/42?detail=true
 │       │                 │          │
-│       │                 │          └── Path bên trong context: /api/products/42
+│       │                 │          └── Path within context: /api/products/42
 │       │                 └───────────── Context path: /inventory
-│       └─────────────────────────────── Host (có thể kèm port)
+│       └─────────────────────────────── Host (may include port)
 └─────────────────────────────────────── Scheme
 
-Query string: detail=true (không thuộc servlet mapping).
+Query string: detail=true (not part of servlet mapping).
 ```
 
-Tomcat trước tiên nhận request trên connector, chọn Host phù hợp rồi xác định web application/context. Trong context, container chọn servlet hoặc DefaultServlet; sau đó framework hoặc servlet có thể định tuyến thêm và tạo phản hồi. Không phải mọi 404 đều xuất phát từ cùng một tầng.
+Tomcat first receives the request on a connector, selects the matching Host, and then identifies the web application/context. Inside the context, the container selects a servlet or `DefaultServlet`; afterward, a framework or servlet may perform further routing and generate the response. Not every 404 originates from the same layer.
 
 ```mermaid
 flowchart TD
-    A["Client thấy HTTP 404"] --> B{"Request có tới Tomcat?"}
-    B -- "Không / chưa rõ" --> P["Kiểm tra proxy, LB, CDN, upstream"]
-    B -- "Có" --> C{"Đúng Host và context?"}
-    C -- "Không" --> D["Kiểm tra context deploy và virtual host"]
-    C -- "Có" --> E{"Có servlet/resource mapping?"}
-    E -- "Không" --> F["Kiểm tra @WebServlet, web.xml và DefaultServlet"]
-    E -- "Có" --> G{"Ai tạo 404?"}
-    G -- "Framework / nghiệp vụ" --> H["Kiểm tra controller, route, dữ liệu"]
-    G -- "Static / JSP" --> I["Kiểm tra WAR, đường dẫn và quyền truy cập"]
-    P --> J["Sửa đúng tầng, chạy test hồi quy"]
+    A["Client sees HTTP 404"] --> B{"Did the request reach Tomcat?"}
+    B -- "No / unclear" --> P["Check proxy, LB, CDN, upstream"]
+    B -- "Yes" --> C{"Right Host and context?"}
+    C -- "No" --> D["Check context deployment and virtual host"]
+    C -- "Yes" --> E{"Servlet or resource mapping exists?"}
+    E -- "No" --> F["Check @WebServlet, web.xml, and DefaultServlet"]
+    E -- "Yes" --> G{"Who generated the 404?"}
+    G -- "Framework / business logic" --> H["Check controller, route, data"]
+    G -- "Static / JSP" --> I["Check WAR, path, and access permissions"]
+    P --> J["Fix the right layer, run regression tests"]
     D --> J
     F --> J
     H --> J
     I --> J
 ```
 
-Ví dụ `/inventory/api/health` và `/api/health` thường **không** là cùng một endpoint: URL thứ hai được tìm trong root context, nếu root context tồn tại. Tên context có phân biệt chữ hoa/chữ thường, do đó `/Inventory` khác `/inventory`. Dấu `/` cuối URL, redirect và ký tự URL-encoded cũng cần được ghi lại trong quá trình điều tra.
+For instance, `/inventory/api/health` and `/api/health` are usually **not** the same endpoint: the second URL is looked up in the root context, if one exists. Context names are case-sensitive, so `/Inventory` differs from `/inventory`. Trailing slashes, redirects, and URL-encoded characters should also be recorded during investigation.
 
-## 3. Nguyên nhân 1: context path sai hoặc webapp chưa deploy
+## 3. Cause 1: Wrong Context Path or Webapp Not Deployed
 
-### 3.1. WAR và context path
+### 3.1. WAR Filename and Context Path
 
-Khi Tomcat tự triển khai WAR theo quy ước phổ biến tại Host có `appBase=webapps`, basename thường quyết định context path:
+When Tomcat auto-deploys a WAR from a Host's `appBase=webapps` under standard conventions, the basename usually determines the context path:
 
-| WAR | Context path | URL truy cập minh họa |
+| WAR | Context path | Example access URL |
 |---|---|---|
 | `inventory.war` | `/inventory` | `http://localhost:8080/inventory/` |
-| `ROOT.war` | Root context, `getContextPath()` trả chuỗi rỗng | `http://localhost:8080/` |
+| `ROOT.war` | Root context, `getContextPath()` returns empty string | `http://localhost:8080/` |
 | `customer-portal.war` | `/customer-portal` | `http://localhost:8080/customer-portal/` |
-| `inventory##v2.war` | `/inventory` với version song song `v2` | `http://localhost:8080/inventory/` |
+| `inventory##v2.war` | `/inventory` with parallel version `v2` | `http://localhost:8080/inventory/` |
 
-Tomcat còn hỗ trợ context descriptor và các cách deploy khác; vì vậy **tên WAR chỉ là gợi ý**, không thay thế việc xác nhận context đang chạy. Với Spring Boot nhúng Tomcat, config ứng dụng quyết định context path chứ không dựa vào tên WAR được thả vào `webapps`.
+Tomcat also supports context descriptors and other deployment methods; therefore **the WAR filename is only a hint**, not a substitute for verifying the running context. With Spring Boot embedding Tomcat, application configuration determines the context path rather than a WAR filename dropped into `webapps`.
 
-Một phép thử nhanh:
+A quick check:
 
 ```bash
 curl -i http://127.0.0.1:8080/inventory/api/health
@@ -77,21 +77,21 @@ curl -i http://127.0.0.1:8080/api/health
 curl -i http://127.0.0.1:8080/Inventory/api/health
 ```
 
-Nếu chỉ URL đầu tiên 200, nhiều khả năng API được publish trong context `/inventory`. Nếu cả ba 404, **chưa thể kết luận** do sai context: mapping, ứng dụng chưa khởi động hoặc controller đều có thể là nguyên nhân.
+If only the first URL returns 200, the API is likely published under context `/inventory`. If all three return 404, **you cannot yet conclude** it is a wrong context: mapping, failed startup, or controller logic could all be responsible.
 
-### 3.2. File WAR tồn tại chưa có nghĩa deploy thành công
+### 3.2. Presence of a WAR File Does Not Mean Deployment Succeeded
 
-WAR có thể nằm ở `webapps` mà webapp vẫn không chạy vì lỗi `web.xml`, thiếu class/dependency, lỗi `ServletContextListener`, ứng dụng khởi động thất bại hoặc conflict servlet mapping. Khi đó client có thể thấy 404 hoặc lỗi khác tùy trạng thái và cấu hình.
+A WAR can sit in `webapps` while the webapp is not running due to `web.xml` errors, missing classes/dependencies, `ServletContextListener` failures, startup errors, or conflicting servlet mappings. Clients may then see 404 or other errors depending on state and configuration.
 
-Thực hiện theo thứ tự:
+Check in order:
 
-1. Xác nhận WAR/context được deployment manager nhận và đang ở trạng thái running; Tomcat Manager chỉ dùng nếu hệ thống đã bật và người vận hành có quyền phù hợp.
-2. Đọc thông báo deploy ở `catalina.*.log`, `localhost.*.log` hoặc console/systemd/container log đúng môi trường. Tìm **exception gốc**, không chỉ dòng cuối stack trace.
-3. Kiểm tra tên context, cấu hình trong `conf/Catalina/<host>/<context>.xml` nếu dùng context descriptor, cùng cấu hình Host liên quan.
-4. So sánh bản artifact đang triển khai với bản release kỳ vọng; code local có thể đã khác WAR production.
-5. Sau khi xử lý lỗi startup, thử lại một endpoint **đã biết tồn tại** và kiểm tra access log.
+1. Confirm the WAR/context is recognized by the deployment manager and is in `running` state; use Tomcat Manager only if it is already enabled and the operator has appropriate permissions.
+2. Read deployment messages in `catalina.*.log`, `localhost.*.log`, or console/systemd/container logs for your environment. Look for the **root exception**, not just the last line of a stack trace.
+3. Check the context name, `conf/Catalina/<host>/<context>.xml` if using a context descriptor, and the relevant Host configuration.
+4. Compare the deployed artifact against the expected release; local code may differ from the production WAR.
+5. After fixing startup errors, retest an endpoint **known to exist** and inspect the access log.
 
-Với virtual host, `Host` header còn ảnh hưởng nơi Tomcat tìm context. Cùng IP:port có thể phục vụ nhiều Host:
+With virtual hosts, the `Host` header also controls where Tomcat looks for contexts. The same IP:port can serve multiple Hosts:
 
 ```bash
 curl -i --http1.1 \
@@ -99,25 +99,25 @@ curl -i --http1.1 \
   http://127.0.0.1:8080/inventory/api/health
 ```
 
-Lệnh trên phù hợp cho HTTP. Với HTTPS và TLS/SNI, nên giữ đúng hostname trong URL và dùng `curl --resolve` để chỉ định IP; đổi mỗi Host header chưa chắc tái hiện đầy đủ đường đi.
+This works for plain HTTP. For HTTPS with TLS/SNI, keep the hostname in the URL and use `curl --resolve` to target the IP; changing only the `Host` header may not faithfully reproduce the full path.
 
-## 4. Nguyên nhân 2: servlet mapping không trùng đường dẫn
+## 4. Cause 2: Servlet Mapping Does Not Match the Request Path
 
-Sau khi chọn webapp, Tomcat tìm servlet phù hợp theo các quy tắc mapping tiêu chuẩn:
+Once the webapp is selected, Tomcat looks up a matching servlet using standard mapping rules:
 
-| Kiểu | Mapping | Ví dụ match | Ghi chú |
+| Type | Mapping | Example match | Notes |
 |---|---|---|---|
-| Exact | `/api/health` | `/api/health` | Chính xác từng segment |
-| Path-prefix | `/api/*` | `/api/products` | Chọn tiền tố dài nhất phù hợp |
-| Extension | `*.jsp` | `/pages/home.jsp` | Theo đuôi tệp |
-| Default | `/` | Path chưa được mapping ưu tiên hơn chọn | Thường phục vụ static resource |
-| Context-root | Chuỗi rỗng `""` | URL gốc context | Mapping riêng cho root |
+| Exact | `/api/health` | `/api/health` | Exact segment match |
+| Path-prefix | `/api/*` | `/api/products` | Longest matching prefix wins |
+| Extension | `*.jsp` | `/pages/home.jsp` | Matches file extension |
+| Default | `/` | Path not matched by higher-priority mappings | Usually serves static resources |
+| Context-root | Empty string `""` | Context root URL | Dedicated mapping for root |
 
-Thứ tự ưu tiên: **exact → longest path-prefix → extension → default**. Mapping `/*` và `/` không tương đương: `/*` là path-prefix bao trùm và có thể nhận cả URL static/JSP mà ứng dụng muốn Servlet mặc định xử lý. `/` là default mapping.
+Precedence order: **exact → longest path-prefix → extension → default**. Mapping `/*` and `/` are not equivalent: `/*` is a catch-all path-prefix mapping and can intercept static/JSP URLs meant for the default servlet, whereas `/` is the default mapping.
 
-### 4.1. Ví dụ Servlet dùng đúng context
+### 4.1. Servlet Example Using the Right Context
 
-Giả sử WAR `inventory.war` chứa:
+Suppose `inventory.war` contains:
 
 ```java
 package example;
@@ -139,17 +139,17 @@ public class HealthServlet extends HttpServlet {
 }
 ```
 
-URL hợp lệ nếu context là `/inventory`:
+Valid URL when the context is `/inventory`:
 
 ```bash
 curl -i http://127.0.0.1:8080/inventory/api/health
 ```
 
-Nếu client gọi `/inventory/health` thì sẽ không match annotation `/api/health`. Nếu gọi `/api/health`, context prefix lại bị thiếu. Sửa URL của client, thiết lập context phù hợp hoặc bổ sung mapping **có chủ đích**; đừng dùng mapping toàn cục chỉ để che một endpoint sai.
+If the client requests `/inventory/health`, it will not match `/api/health`. If it requests `/api/health`, the context prefix is missing. Fix the client URL, configure the intended context, or add an **intentional** mapping; do not add global catch-all mappings just to mask a wrong endpoint.
 
-### 4.2. Phân biệt requestURI, contextPath, servletPath và pathInfo
+### 4.2. Distinguishing requestURI, contextPath, servletPath, and pathInfo
 
-Khi một servlet có mapping `/api/*` nhận `/inventory/api/products/42`, các giá trị điển hình là:
+When a servlet mapped to `/api/*` receives `/inventory/api/products/42`, typical values are:
 
 ```text
 request.getRequestURI()   = /inventory/api/products/42
@@ -158,7 +158,7 @@ request.getServletPath()  = /api
 request.getPathInfo()     = /products/42
 ```
 
-Có thể dùng Servlet chẩn đoán ngắn gọn **trong môi trường lab**:
+You can use a concise diagnostic Servlet **in a lab environment**:
 
 ```java
 @WebServlet("/debug-path/*")
@@ -177,24 +177,24 @@ public class DebugPathServlet extends HttpServlet {
 }
 ```
 
-Ví dụ cần các import Jakarta Servlet/Java tương tự Servlet ở trên. Nên xóa hoặc hạn chế quyền truy cập endpoint debug sau khi kiểm thử. `requestURI` là URL path mà container **nhìn thấy**, có thể khác URL ngoài nếu proxy rewrite.
+The snippet requires the same Jakarta Servlet/Java imports as the example above. Remove or restrict access to any debug endpoint after testing. `requestURI` is the URL path seen by the container, which can differ from the external URL if a proxy rewrites it.
 
-### 4.3. Mapping khai báo nhưng không có hiệu lực
+### 4.3. Mapping Declared but Not Taking Effect
 
-- Class Servlet không được đóng gói vào `WEB-INF/classes` hoặc JAR phù hợp trong `WEB-INF/lib`.
-- Annotation `@WebServlet` bị bỏ qua do cấu hình deployment descriptor, ví dụ `web.xml` có `metadata-complete="true"`.
-- `web.xml` khai báo sai `<servlet-name>`, `<url-pattern>` hoặc bị trùng/xung đột mapping gây deploy failure.
-- Ứng dụng build theo `javax.servlet` nhưng chạy trên container Jakarta Servlet không tương thích.
-- Servlet dispatcher được chọn nhưng **controller route** trong framework không khớp.
-- Filter, forward, error handler hoặc nghiệp vụ chủ động trả 404 dù servlet đã match.
+- Servlet class is not packaged in `WEB-INF/classes` or a JAR in `WEB-INF/lib`.
+- `@WebServlet` annotation is ignored due to deployment descriptor settings, such as `metadata-complete="true"` in `web.xml`.
+- `web.xml` has a wrong `<servlet-name>`, `<url-pattern>`, or duplicate/conflicting mappings causing deployment failure.
+- Application was built against `javax.servlet` but deployed on an incompatible Jakarta Servlet container.
+- Dispatcher servlet matched, but the framework's **controller route** does not match.
+- A filter, forward, error handler, or business logic intentionally returns 404 even though the servlet matched.
 
-Chẩn đoán phải dựa trên **mapping runtime của artifact đang deploy**. Thay đổi annotation trong source nhưng chưa redeploy sẽ không thay đổi hành vi trên server.
+Diagnosis must rely on the **runtime mappings of the deployed artifact**. Editing an annotation in source code without redeploying does not change server behavior.
 
-## 5. Nguyên nhân 3: tài nguyên tĩnh hoặc JSP không tồn tại ở URL public
+## 5. Cause 3: Static Resource or JSP Missing at the Public URL
 
-Tomcat thường phục vụ static resource qua **DefaultServlet**. Đường dẫn public được xác định theo cấu trúc **webapp sau build và deploy**, không nhất thiết tương ứng đường dẫn trong IDE.
+Tomcat normally serves static resources via **DefaultServlet**. Public paths are determined by the **built and deployed webapp structure**, not necessarily the IDE source layout.
 
-Giả sử WAR có cấu trúc:
+Suppose the WAR has this layout:
 
 ```text
 inventory.war
@@ -211,57 +211,57 @@ inventory.war
 └── META-INF/
 ```
 
-Khi context path là `/inventory`:
+With context path `/inventory`:
 
-| Request URL | Kỳ vọng | Giải thích |
+| Request URL | Expected | Explanation |
 |---|---|---|
-| `/inventory/index.html` | Có thể 200 | File ở root của WAR |
-| `/inventory/assets/app.css` | Có thể 200 | File public tồn tại đúng chỗ |
-| `/inventory/assets/App.css` | Thường 404 | Sai chữ hoa/thường |
-| `/inventory/static/app.css` | 404 nếu không được map riêng | Không có path đó trong WAR |
-| `/inventory/WEB-INF/views/invoice.jsp` | Không được truy cập trực tiếp | `WEB-INF` chứa tài nguyên được bảo vệ |
-| `/inventory/WEB-INF/web.xml` | Không được truy cập trực tiếp | Không được lộ cấu hình |
+| `/inventory/index.html` | Likely 200 | File at the WAR root |
+| `/inventory/assets/app.css` | Likely 200 | Public file in expected location |
+| `/inventory/assets/App.css` | Usually 404 | Case mismatch |
+| `/inventory/static/app.css` | 404 unless mapped separately | No such path in the WAR |
+| `/inventory/WEB-INF/views/invoice.jsp` | Not directly accessible | `WEB-INF` holds protected resources |
+| `/inventory/WEB-INF/web.xml` | Not directly accessible | Configuration must not be exposed |
 
-Resource trong `WEB-INF` và `META-INF` được container bảo vệ khỏi truy cập trực tiếp theo quy định. JSP trong `WEB-INF/views` vẫn có thể render bằng `RequestDispatcher.forward(...)` hoặc view resolver của framework.
+Resources under `WEB-INF` and `META-INF` are protected from direct client access by specification. JSPs inside `WEB-INF/views` can still be rendered via `RequestDispatcher.forward(...)` or a framework view resolver.
 
-### 5.1. Chẩn đoán lỗi đường dẫn CSS/JS
+### 5.1. Diagnosing CSS/JS Path Errors
 
-Khi mở `https://example.com/inventory/orders/42`, HTML có đoạn:
+When opening `https://example.com/inventory/orders/42`, the HTML contains:
 
 ```html
-<!-- Đường dẫn tương đối có thể bị resolve từ URL trang hiện tại -->
+<!-- Relative path may resolve against the current page URL -->
 <link rel="stylesheet" href="assets/app.css">
 
-<!-- Đường dẫn tuyệt đối theo URL public đang dùng -->
+<!-- Absolute path matching the public URL in use -->
 <link rel="stylesheet" href="/inventory/assets/app.css">
 ```
 
-Hãy mở tab **Network** của trình duyệt, xem **Request URL thực tế** của file CSS/JS rồi so với đường dẫn bên trong WAR. Nếu trình duyệt yêu cầu `/inventory/orders/assets/app.css` nhưng file ở `/inventory/assets/app.css`, nguyên nhân nằm ở cách HTML sinh URL.
+Open the browser's **Network** tab, inspect the **actual Request URL** for the CSS/JS file, and compare it against paths inside the WAR. If the browser requests `/inventory/orders/assets/app.css` while the file is at `/inventory/assets/app.css`, the issue lies in how the HTML constructs URLs.
 
-Với JSP, có thể xây dựng URL theo context:
+In JSP, URLs can be built with the context path:
 
 ```jsp
 <link rel="stylesheet"
       href="${pageContext.request.contextPath}/assets/app.css">
 ```
 
-Ở root context, `request.getContextPath()` trả chuỗi rỗng. Nếu proxy publish ứng dụng dưới prefix khác context path backend, cần thêm cấu hình URL public/forwarded prefix phù hợp; cách nối context trong JSP không tự giải quyết mọi kiểu proxy rewrite.
+In the root context, `request.getContextPath()` returns an empty string. If a proxy publishes the app under a prefix different from the backend context path, additional public/forwarded prefix configuration is needed; string-concatenating the context in JSP alone does not cover all proxy rewrite patterns.
 
-Các điểm cần kiểm tra khác:
+Other points to verify:
 
-1. File thực sự có mặt trong WAR đang chạy, đúng path và đúng chữ hoa/thường.
-2. `src/main/webapp/assets/app.css` thường trở thành `/assets/app.css` trong WAR truyền thống, nhưng cấu hình build có thể thay đổi.
-3. Mapping `/*` hoặc filter có thể can thiệp trước khi DefaultServlet phục vụ file.
-4. Browser cache/CDN có thể giữ URL cũ sau release hoặc request asset với hash mới chưa deploy.
-5. Với URL `/inventory/`, kiểm tra `welcome-file-list`, `index.html` hoặc trang root tương ứng. Context có API chạy được nhưng không có trang welcome vẫn có thể 404 tại root.
+1. The file actually exists in the running WAR at the exact path and case.
+2. `src/main/webapp/assets/app.css` typically becomes `/assets/app.css` in a traditional WAR, though build configuration can alter this.
+3. A `/*` mapping or filter may intercept requests before DefaultServlet can serve the file.
+4. Browser caches or CDNs may hold old URLs after a release or request newly hashed assets not yet deployed.
+5. For `/inventory/`, check `welcome-file-list`, `index.html`, or a root handler. A context with working APIs but no welcome page can still 404 at its root.
 
-**Chú ý với redirect:** `/inventory` và `/inventory/` có thể được xử lý khác ở container và proxy. Khi điều tra hãy xem status trung gian và header `Location`; `curl -L` tự theo redirect dễ giấu lần chuyển hướng gây sai URL.
+**Note on redirects:** `/inventory` and `/inventory/` may be handled differently by the container and proxy. Inspect intermediate statuses and `Location` headers during diagnosis; `curl -L` follows redirects automatically and can hide the hop that produces the wrong URL.
 
-## 6. Phân biệt 404 của Servlet với 404 của framework/nghiệp vụ
+## 6. Distinguishing Servlet 404 from Framework/Business 404
 
-Nếu dùng Spring MVC, request có thể đã vào `DispatcherServlet` nhưng không có handler tương ứng. Ngược lại, một controller match thành công vẫn có thể cố ý trả `404` vì không tìm thấy dữ liệu.
+With Spring MVC, a request may reach `DispatcherServlet` yet find no matching handler. Conversely, a matched controller may intentionally return `404` when a record is not found.
 
-Ví dụ:
+Example:
 
 ```java
 @RestController
@@ -276,93 +276,93 @@ public class ProductController {
 }
 ```
 
-Với context `/inventory`:
+With context `/inventory`:
 
-- `GET /inventory/api/products/42`: match route, ví dụ trả 200.
-- `GET /inventory/api/product/42`: có thể 404 vì **route không tồn tại**.
-- `GET /inventory/api/products/99`: match route nhưng ví dụ **chủ động trả 404** vì product không tồn tại.
+- `GET /inventory/api/products/42`: matches route, e.g. returns 200.
+- `GET /inventory/api/product/42`: likely 404 because the **route does not exist**.
+- `GET /inventory/api/products/99`: matches route, e.g. **intentionally returns 404** because product 99 does not exist.
 
-Không sửa servlet mapping khi vấn đề thực ra do thiếu entity trong cơ sở dữ liệu.
+Do not alter servlet mappings when the issue is actually a missing entity in the database.
 
-Spring Boot dùng embedded Tomcat có thể khai báo:
+Spring Boot with embedded Tomcat may declare:
 
 ```properties
 server.port=8080
 server.servlet.context-path=/inventory
 ```
 
-Thuộc tính `spring.mvc.servlet.path`, nếu được cấu hình, có thể tạo thêm prefix cho DispatcherServlet. Chẳng hạn context `/inventory`, servlet path `/api` và controller mapping `/products` thì URL thường là `/inventory/api/products`. Cần đọc đúng các giá trị thực tế, không cộng prefix theo phỏng đoán.
+If `spring.mvc.servlet.path` is configured, it adds an extra prefix for `DispatcherServlet`. For instance, with context `/inventory`, servlet path `/api`, and controller mapping `/products`, the URL is typically `/inventory/api/products`. Always read the active values rather than guessing prefixes.
 
-Trong Spring Boot với Spring MVC mặc định, file `src/main/resources/static/app.css` thường public tại `/inventory/app.css`, **không** phải `/inventory/static/app.css`. Cách phục vụ file này phụ thuộc cấu hình resource handler của framework và kiểu đóng gói.
+In Spring Boot with default Spring MVC settings, `src/main/resources/static/app.css` is usually exposed at `/inventory/app.css`, **not** `/inventory/static/app.css`. Static file serving depends on framework resource handler configuration and packaging style.
 
-## 7. Reverse proxy làm thay đổi path khiến backend trả 404
+## 7. Reverse Proxy Path Rewriting Causing Backend 404
 
-Đây là nguyên nhân thường gặp khi **gọi trực tiếp Tomcat thành công nhưng domain public trả 404**.
+This is a frequent reason **direct requests to Tomcat succeed while requests through the public domain return 404**.
 
-Ví dụ Nginx, khi Tomcat deploy app tại context `/inventory`:
+Nginx example when Tomcat deploys the app at context `/inventory`:
 
 ```nginx
-# Giữ nguyên prefix /inventory/ khi forward.
+# Preserves the /inventory/ prefix when forwarding.
 location /inventory/ {
     proxy_pass http://127.0.0.1:8080;
 }
 ```
 
-Ở dạng này, URL ngoài `/inventory/api/health` thường được forward tới backend vẫn là `/inventory/api/health`.
+In this form, an external URL `/inventory/api/health` is normally forwarded to the backend as `/inventory/api/health`.
 
-Nếu viết:
+If written instead as:
 
 ```nginx
-# Dấu "/" ở URI của proxy_pass thay thế prefix location.
+# Trailing "/" in proxy_pass URI replaces the location prefix.
 location /inventory/ {
     proxy_pass http://127.0.0.1:8080/;
 }
 ```
 
-Trong trường hợp Nginx điển hình, request ngoài `/inventory/api/health` sẽ được forward thành `/api/health`; Tomcat tìm route ở root context và có thể trả 404. Kết quả cuối còn phụ thuộc `rewrite`, các `location` khác và topology thực tế.
+In typical Nginx behavior, an external request `/inventory/api/health` is forwarded as `/api/health`; Tomcat looks in the root context and may return 404. Final behavior also depends on `rewrite` rules, other `location` blocks, and actual topology.
 
-Việc bỏ prefix cũng **có thể là thiết kế đúng** nếu webapp backend được deploy ở root context. Do đó phải đối chiếu **URL public → URI tới upstream → context thực**.
+Stripping the prefix can also **be intentional** if the backend webapp is deployed at the root context. Therefore you must trace **public URL → upstream URI → actual context**.
 
-| Tầng | Kiểm tra gì? | Bằng chứng |
+| Layer | What to check? | Evidence |
 |---|---|---|
-| Trình duyệt/client | URL public, method, redirect | DevTools Network, `curl -v` |
-| CDN/load balancer | Route, upstream đã chọn | Access/error log, upstream status |
-| Nginx/Ingress | `location`, `rewrite`, `proxy_pass` | Config và URI upstream quan sát được |
-| Tomcat | Host, requestURI, context path | Access log, diagnostics ở server |
-| Framework | Controller mapping và trạng thái nghiệp vụ | Handler mapping, application log |
+| Browser/client | Public URL, method, redirects | DevTools Network, `curl -v` |
+| CDN/load balancer | Route, selected upstream | Access/error logs, upstream status |
+| Nginx/Ingress | `location`, `rewrite`, `proxy_pass` | Config and observed upstream URI |
+| Tomcat | Host, `requestURI`, context path | Access log, server diagnostics |
+| Framework | Controller mapping and business state | Handler mappings, application logs |
 
-Các header `X-Forwarded-Proto`, `X-Forwarded-Host` và `X-Forwarded-Prefix` có thể được framework tin cậy sử dụng để xây dựng URL public, **nhưng không tự thay đổi** cách Tomcat chọn context deploy. Nếu dùng `RemoteIpValve` hoặc forwarded-header handling, xác định rõ proxy được tin cậy; đừng tin header do client Internet tự khai báo.
+Headers like `X-Forwarded-Proto`, `X-Forwarded-Host`, and `X-Forwarded-Prefix` can be used by trusted frameworks to build public URLs, **but they do not change** how Tomcat selects a deployed context. If using `RemoteIpValve` or forwarded-header handling, explicitly define trusted proxies; never trust headers supplied directly by arbitrary Internet clients.
 
-## 8. Thu thập chứng cứ bằng curl và log Tomcat
+## 8. Collecting Evidence with curl and Tomcat Logs
 
-### 8.1. Ba request xác định tầng lỗi
+### 8.1. Three Requests to Isolate the Failing Layer
 
 ```bash
-# A: trực tiếp tới Tomcat, có context.
+# A: direct to Tomcat, with context.
 curl --http1.1 -v --include \
   http://127.0.0.1:8080/inventory/api/health
 
-# B: trực tiếp tới Tomcat, thiếu context.
+# B: direct to Tomcat, without context.
 curl --http1.1 -v --include \
   http://127.0.0.1:8080/api/health
 
-# C: qua domain public.
+# C: via public domain.
 curl --http1.1 -v --include \
   https://inventory.example.test/inventory/api/health
 ```
 
-| Kết quả A | B | C | Hướng điều tra đầu tiên |
+| Result A | B | C | First investigation direction |
 |---|---|---|---|
-| 200 | 404 | 200 | Context/đường đi thường đã phù hợp |
-| 200 | 404 | 404 | Proxy, virtual host, URL public |
-| 404 | 404 | 404 | Deploy, context, mapping hoặc route nghiệp vụ |
-| 200 | 200 | 404 | Vẫn cần xem proxy; root context có thể có route riêng |
+| 200 | 404 | 200 | Context/path likely aligned |
+| 200 | 404 | 404 | Proxy, virtual host, public URL |
+| 404 | 404 | 404 | Deployment, context, mapping, or business route |
+| 200 | 200 | 404 | Still check proxy; root context may have its own route |
 
-Đây là gợi ý khoanh vùng, **không thay cho kiểm chứng bằng log**. Dùng GET để thử endpoint GET; `curl -I` gửi HEAD nên không nhất thiết có hành vi giống GET. Ghi response và thời điểm thay vì chỉ nhìn một dòng báo lỗi.
+These are narrowing clues, **not a replacement for log verification**. Use GET to test GET endpoints; `curl -I` sends HEAD and may behave differently. Record full responses and timestamps rather than glancing at a single error line.
 
-### 8.2. AccessLogValve và Catalina log
+### 8.2. AccessLogValve and Catalina Logs
 
-Ví dụ cấu hình AccessLogValve ở phạm vi Host phù hợp:
+Example `AccessLogValve` configuration in the appropriate Host scope:
 
 ```xml
 <Valve className="org.apache.catalina.valves.AccessLogValve"
@@ -372,119 +372,119 @@ Ví dụ cấu hình AccessLogValve ở phạm vi Host phù hợp:
        pattern="%h %t &quot;%r&quot; %s %b %D" />
 ```
 
-`%r` biểu diễn request line, `%s` là status, `%b` là response size và `%D` là thời lượng xử lý tính bằng mili giây trong Tomcat hiện đại. Nếu hệ thống đã bật access log, hãy dùng cấu hình hiện có hoặc cập nhật có kiểm soát, tránh ghi trùng.
+`%r` logs the request line, `%s` is status, `%b` is response size, and `%D` is processing duration in milliseconds in modern Tomcat. If access logging is already enabled, use or carefully update the existing configuration to avoid duplicate logs.
 
-Tìm lỗi deploy và lifecycle trong `catalina.*.log`, `localhost.*.log` hoặc console/service/container log theo phương thức vận hành. Exception trong khởi tạo Servlet/Listener có thể làm context không chạy, sau đó người dùng chỉ thấy URL 404.
+Check deployment and lifecycle errors in `catalina.*.log`, `localhost.*.log`, or console/service/container logs depending on how Tomcat is run. An exception during Servlet/Listener initialization can leave the context down, after which clients only see 404s.
 
-Nếu proxy trả 404 **trước khi forward**, Tomcat sẽ không có request tương ứng trong access log. Tuy vậy, log vắng mặt cũng có thể vì Valve chưa bật hoặc log nằm ở Host khác. Cần xác minh đường đi bằng proxy log và request ID/timestamp.
+If a proxy returns 404 **before forwarding**, Tomcat will have no matching entry in its access log. Still, an absent log entry can also occur because the Valve is disabled or logging goes to another Host. Confirm the path using proxy logs, request IDs, and timestamps.
 
-### 8.3. Dấu hiệu để phân biệt tầng tạo 404
+### 8.3. Clues for Distinguishing Which Layer Produced the 404
 
-- **Proxy/CDN:** không có bằng chứng request tới Tomcat; upstream route hoặc path rewrite có vấn đề.
-- **Tomcat/context:** Host hoặc context được chọn không chứa ứng dụng kỳ vọng.
-- **Servlet/DefaultServlet:** không có mapping ưu tiên phù hợp hoặc resource public không tồn tại.
-- **Framework:** DispatcherServlet/JAX-RS nhận request nhưng không tìm thấy handler.
-- **Nghiệp vụ:** handler match thành công, cố ý gọi `sendError(404)` hoặc trả `ResponseEntity.notFound()`.
+- **Proxy/CDN:** no evidence of the request reaching Tomcat; upstream routing or path rewrite is at fault.
+- **Tomcat/context:** the selected Host or context does not contain the expected application.
+- **Servlet/DefaultServlet:** no matching priority mapping or the public resource does not exist.
+- **Framework:** DispatcherServlet/JAX-RS received the request but found no matching handler.
+- **Business logic:** a handler matched and intentionally called `sendError(404)` or returned `ResponseEntity.notFound()`.
 
-Giao diện trang lỗi, header `Server` hoặc body 404 chỉ là **dấu hiệu**, vì mọi tầng đều có thể tùy chỉnh chúng. Bằng chứng tốt hơn là đối chiếu request ID, timestamp và URI giữa các tầng.
+Error page styling, the `Server` header, or the 404 body are only **clues**, since any layer can customize them. Stronger proof comes from correlating request IDs, timestamps, and URIs across layers.
 
-## 9. Quy trình xử lý sự cố từng bước
+## 9. Step-by-Step Troubleshooting Workflow
 
-Giả sử sau release `inventory.war`, URL `https://inventory.example.test/inventory/api/health` trả 404.
+Suppose after releasing `inventory.war`, `https://inventory.example.test/inventory/api/health` returns 404.
 
-**Bước 1 — Ghi nhận request thực.** Lưu scheme, Host, port, path, method, query, status, redirect, response body, thời điểm và release version. Đặc biệt xem URL do frontend thực sự tạo, không chỉ URL ghi trong tài liệu.
+**Step 1 — Capture the actual request.** Record scheme, Host, port, path, method, query, status, redirects, response body, timestamp, and release version. Especially inspect the URL actually generated by the frontend, not just what documentation claims.
 
-**Bước 2 — Tách proxy khỏi backend.** Gọi URL public và gọi trực tiếp Tomcat với Host/path thích hợp. Nếu backend 200 nhưng public 404, khoanh vùng ở LB, ingress, proxy hoặc Host routing. Nếu cả hai 404, kiểm tra context và mapping.
+**Step 2 — Separate proxy from backend.** Call the public URL and call Tomcat directly with the proper Host and path. If backend is 200 and public is 404, narrow down to LB, ingress, proxy, or Host routing. If both are 404, inspect context and mappings.
 
-**Bước 3 — Xác nhận deployment.** Kiểm tra tên WAR, context descriptor, trạng thái webapp và log startup. Nếu ứng dụng không khởi động, sửa lỗi deploy trước khi tiếp tục điều tra servlet route.
+**Step 3 — Confirm deployment.** Verify WAR name, context descriptor, webapp status, and startup logs. If the application failed to start, fix deployment before investigating servlet routes.
 
-**Bước 4 — Xác minh mapping thực.** Trích `contextPath`, `servletPath`, `pathInfo` và route framework trong môi trường kiểm thử. Kiểm tra `web.xml`, `@WebServlet` hoặc handler configuration trong WAR đang chạy.
+**Step 4 — Verify runtime mappings.** Inspect `contextPath`, `servletPath`, `pathInfo`, and framework routes in a test environment. Check `web.xml`, `@WebServlet`, or handler configuration inside the running WAR.
 
-**Bước 5 — Nếu chỉ static/JSP lỗi.** So URL Network với file trong WAR; xác nhận file public, welcome-file, path tương đối và tài nguyên được bảo vệ trong `WEB-INF`.
+**Step 5 — If only static/JSP fails.** Compare Browser Network URLs with files inside the WAR; verify public files, welcome files, relative paths, and protected resources under `WEB-INF`.
 
-**Bước 6 — Sửa tại tầng tạo lỗi.** Có thể phải đổi URL frontend, context deployment, servlet mapping, resource packaging hoặc `proxy_pass`. Tránh catch-all trả 200 cho mọi URL vì sẽ che lỗi của API.
+**Step 6 — Fix at the layer causing the error.** This may mean updating frontend URLs, context deployment, servlet mappings, resource packaging, or `proxy_pass`. Avoid catch-all handlers returning 200 for all URLs, as that masks API errors.
 
-**Bước 7 — Hồi quy.** Thử API hợp lệ, API không tồn tại, static có/không có, JSP được render qua route, URL public, URL direct và Host phụ nếu có. Kiểm tra log/metric 404 sau sửa, không chỉ một request 200.
+**Step 7 — Regression test.** Test valid APIs, nonexistent APIs, existing/missing static files, JSP rendered via routes, public URLs, direct URLs, and secondary Hosts if any. Monitor 404 logs/metrics after the fix rather than stopping at a single 200.
 
-Ví dụ kết quả kỳ vọng:
+Example expected outcomes:
 
 ```text
 GET /inventory/api/health       → 200 OK
 GET /inventory/assets/app.css   → 200 OK
-GET /inventory/assets/no.css    → 404 đúng do thiếu file
-GET /inventory/api/unknown      → 404 đúng do thiếu route
-GET /api/health                 → 404 nếu root context không có route
-GET /inventory/WEB-INF/web.xml  → không được trả nội dung file
+GET /inventory/assets/no.css    → 404 expected due to missing file
+GET /inventory/api/unknown      → 404 expected due to missing route
+GET /api/health                 → 404 if root context has no route
+GET /inventory/WEB-INF/web.xml  → must not return file contents
 ```
 
-**404 ở một URL không tồn tại là hành vi đúng**. Mục tiêu không phải giảm mọi 404 về 0, mà là khôi phục URL hợp lệ và giữ việc bảo vệ những resource không public.
+**404 on a nonexistent URL is correct behavior.** The goal is not to drive every 404 to zero, but to restore valid URLs while keeping non-public resources protected.
 
-## 10. Các lỗi sửa chữa thường gặp
+## 10. Common Remediation Mistakes
 
-**Đổi tên WAR nhưng quên sửa đường dẫn bên ngoài.** Ví dụ `order.war` nằm ở `/order` trong khi frontend gọi `/orders`. Cần thống nhất context publish hoặc tạo routing rõ ràng.
+**Renaming the WAR without updating external paths.** For example, `order.war` runs at `/order` while the frontend calls `/orders`. Standardize the published context or configure explicit routing.
 
-**Dùng mapping `/*` quá rộng.** Servlet chặn luôn URL JSP/static mà DefaultServlet hoặc JSP servlet phải xử lý. Xác minh pattern và thiết kế filter/dispatcher phù hợp.
+**Using an overly broad `/*` mapping.** A servlet intercepts JSP/static URLs that `DefaultServlet` or the JSP servlet should handle. Verify URL patterns and design filters/dispatchers appropriately.
 
-**Chỉ sửa ở source, không kiểm tra WAR đang chạy.** Pipeline deploy có thể vẫn dùng bản cũ. Xác minh hash/version artifact và thời điểm deploy trước khi kết luận bản sửa không tác dụng.
+**Fixing only source code without checking the running WAR.** The deploy pipeline may still be serving an older artifact. Verify artifact hash/version and deployment timestamp before concluding a fix had no effect.
 
-**Chỉ dùng `curl -I`.** HEAD có thể khác GET vì servlet, controller hoặc proxy xử lý khác. Luôn tái hiện đúng HTTP method.
+**Testing only with `curl -I`.** HEAD can behave differently from GET across servlets, controllers, or proxies. Always reproduce using the exact HTTP method.
 
-**Chỉ thử localhost.** Direct URL trả 200 nhưng domain production trả 404 do Nginx rewrite hoặc virtual host sai. Cần test cả đường đi client thật.
+**Testing only localhost.** Direct URLs returning 200 while production domains return 404 point to Nginx rewrites or virtual host mismatches. Test the real client path too.
 
-**Đọc sai đường dẫn static của framework.** Với WAR truyền thống, file public thường ở webapp root; với Spring Boot, classpath `static` thường được map trực tiếp ra URL path không chứa chữ `static`.
+**Misreading framework static paths.** In traditional WARs, public files sit at webapp root; in Spring Boot, classpath `static` files are normally mapped directly under the root URL path without `/static`.
 
-**Cho rằng 404 luôn là lỗi routing.** Controller có thể cố ý che tài nguyên không có quyền hoặc trả 404 do record không tồn tại. Đọc log nghiệp vụ trước khi thêm route.
+**Assuming every 404 is a routing bug.** A controller may intentionally hide unauthorized resources or return 404 for missing records. Read business logs before adding routes.
 
-**Bật SPA fallback quá rộng.** Chuyển mọi request về `index.html` có thể làm URL API sai trả HTTP 200 cùng HTML. Chỉ áp dụng fallback cho tập route giao diện đúng mục đích.
+**Enabling an overly broad SPA fallback.** Redirecting every unmatched request to `index.html` can cause mistyped API URLs to return HTTP 200 with HTML. Restrict fallbacks to intended UI routes.
 
-**Sửa nóng trong thư mục deploy mà không cập nhật nguồn.** Tomcat hoặc CI/CD có thể ghi đè. Đưa sửa đổi vào cấu hình, source hay artifact chính thống và deploy theo quy trình có thể rollback.
+**Hot-patching unpacked deployment folders without updating source.** Tomcat or CI/CD may overwrite manual edits. Put fixes into canonical configuration, source, or artifacts and deploy through a rollback-capable process.
 
-## 11. Bảng chẩn đoán nhanh
+## 11. Quick Diagnostic Table
 
-| Triệu chứng | Khả năng cao | Cách xác minh | Hướng khắc phục |
+| Symptom | Likely cause | How to verify | Remediation direction |
 |---|---|---|---|
-| Mọi `/inventory/*` đều 404 | Context sai, Host sai, deploy lỗi | Manager/log startup, thử đúng Host | Sửa deploy/context/virtual host |
-| API 404, static 200 | Servlet mapping hoặc controller route sai | `@WebServlet`, `web.xml`, handler mapping | Sửa path/mapping |
-| API 200, CSS/JS 404 | File thiếu hoặc URL static sai | Browser Network + WAR | Sửa resource build/URL |
-| Chỉ qua proxy 404 | Rewrite prefix, upstream, Host | So direct và public | Sửa proxy/ingress |
-| Route match nhưng ID 404 | Logic nghiệp vụ | Controller log và dữ liệu | Xác minh ID, semantics 404 |
-| `/inventory/` 404, API 200 | Chưa có welcome page | `welcome-file-list`, root handler | Tạo route/page đúng mục đích |
-| Sau deploy mọi URL lỗi | Context startup fail/artifact sai | Catalina log, trạng thái deploy | Sửa startup/rollback |
-| URL `/WEB-INF/*` không truy cập được | Resource được bảo vệ | Kiểm tra layout WAR | Render qua forward/handler |
+| All `/inventory/*` return 404 | Wrong context, wrong Host, failed deploy | Manager/startup logs, test with right Host | Fix deployment/context/virtual host |
+| API 404, static 200 | Wrong servlet mapping or controller route | `@WebServlet`, `web.xml`, handler mappings | Fix path/mapping |
+| API 200, CSS/JS 404 | Missing file or wrong static URL | Browser Network + WAR contents | Fix resource build/URL |
+| 404 only via proxy | Prefix rewrite, upstream, Host | Compare direct vs. public | Fix proxy/ingress |
+| Route matches but ID 404 | Business logic | Controller logs and data | Verify ID and 404 semantics |
+| `/inventory/` 404, API 200 | Missing welcome page | `welcome-file-list`, root handler | Add intended root route/page |
+| All URLs fail after deploy | Context startup failed / bad artifact | Catalina logs, deploy status | Fix startup/rollback |
+| `/WEB-INF/*` URL inaccessible | Protected resource | Check WAR layout | Render via forward/handler |
 
-## 12. Thực hành điều tra 404
+## 12. Hands-On 404 Investigation
 
-**Bối cảnh:** Tomcat 10.1 cổng 8080, WAR `inventory.war` có Servlet `/api/health`, static CSS `/assets/app.css`, phía trước là Nginx expose `/inventory/`.
+**Setup:** Tomcat 10.1 on port 8080, WAR `inventory.war` with Servlet `/api/health`, static CSS `/assets/app.css`, fronted by Nginx exposing `/inventory/`.
 
-1. Gọi `GET /inventory/api/health` và `GET /api/health` trực tiếp tới Tomcat; ghi status và body, giải thích khác biệt dựa trên context path.
-2. Thử `/inventory/assets/app.css` và `/inventory/assets/missing.css`; kiểm tra vị trí file bên trong WAR để giải thích kết quả.
-3. Trong môi trường lab, thay đổi `proxy_pass` giữa hai cấu hình ở phần 7, đối chiếu đường dẫn backend nhận và status public; khôi phục cấu hình đúng.
-4. Giả lập đổi mapping `/api/health` sang `/api/status`, redeploy có kiểm soát và chứng minh vì sao URL cũ 404.
-5. Xác nhận lại cả direct và public path, ghi log/trace chứng minh sửa lỗi. Chỉ đánh dấu PASS sau khi có kết quả thực tế.
+1. Call `GET /inventory/api/health` and `GET /api/health` directly against Tomcat; record status and body, explaining the difference based on context path.
+2. Test `/inventory/assets/app.css` and `/inventory/assets/missing.css`; inspect file placement inside the WAR to explain the results.
+3. In a lab environment, switch `proxy_pass` between the two configurations in Section 7, compare the backend-received paths and public statuses; restore the correct configuration.
+4. Simulate changing the mapping from `/api/health` to `/api/status`, perform a controlled redeploy, and demonstrate why the old URL returns 404.
+5. Re-verify both direct and public paths, recording logs/traces proving the fix. Mark PASS only after observing actual results.
 
-Mẫu biên bản:
+Report template:
 
-| Trường | Thông tin cần ghi |
+| Field | Information to record |
 |---|---|
-| Artifact | Tên WAR, version hoặc build ID |
-| Context | Context path thực tế và Host |
-| Endpoint | Method, URL public, URI backend |
-| Servlet | Mapping và path được chọn |
-| Nguồn 404 | Proxy / container / framework / nghiệp vụ / static |
-| Nguyên nhân | Bằng chứng từ config, log hoặc WAR |
-| Sửa đổi | File/config/code thay đổi và release |
-| Xác minh | Test hợp lệ + test thiếu resource + log sau sửa |
+| Artifact | WAR name, version, or build ID |
+| Context | Actual context path and Host |
+| Endpoint | Method, public URL, backend URI |
+| Servlet | Selected mapping and path |
+| Source of 404 | Proxy / container / framework / business logic / static |
+| Root cause | Evidence from config, logs, or WAR |
+| Fix | Modified files/config/code and release |
+| Verification | Valid test + missing-resource test + post-fix logs |
 
-## 13. Tiêu chí hoàn thành
+## 13. Completion Criteria
 
-Một ca chẩn đoán 404 được xem là giải quyết khi:
+A 404 troubleshooting case is considered resolved when:
 
-- Đã xác nhận đúng **Connector, Host, context path và bản ứng dụng đang chạy**.
-- Đã chỉ ra path bên trong context cùng servlet hoặc resource handler nhận request.
-- Đã chứng minh **tầng tạo 404** bằng request và log/trace có thể đối chiếu.
-- Đã sửa chính xác nguyên nhân về URL, context, mapping, WAR, resource hoặc proxy.
-- Đã kiểm tra cả đường đi trực tiếp vào Tomcat và đường đi người dùng sử dụng, nếu có reverse proxy.
-- Đã giữ đúng hành vi 404 cho URL không tồn tại và không làm lộ tài nguyên được bảo vệ.
-- Đã ghi lại cấu hình, phiên bản, testcase và bằng chứng để người khác tái hiện.
+- The **Connector, Host, context path, and running application build** have been verified.
+- The path within the context and the handling servlet or resource handler have been identified.
+- The **layer generating the 404** is proven with correlatable requests and logs/traces.
+- The exact root cause in URL, context, mapping, WAR, resource, or proxy has been fixed.
+- Both the direct Tomcat path and the user-facing path (if behind a reverse proxy) have been tested.
+- Proper 404 behavior is preserved for nonexistent URLs and protected resources remain unexposed.
+- Configuration, versions, test cases, and evidence are documented so others can reproduce them.
 
-Cách làm hiệu quả là đi theo chuỗi **URL thực tế → Connector/Host → context → servlet/resource → framework/nghiệp vụ**, kiểm tra từng bước bằng cấu hình và log. Khi biết Tomcat nhận URI nào và thành phần nào tạo response, lỗi 404 sẽ được khoanh vùng có hệ thống thay vì sửa bằng phỏng đoán.
+An effective approach follows the chain **actual URL → Connector/Host → context → servlet/resource → framework/business logic**, checking each step against configuration and logs. Once you know which URI Tomcat receives and which component creates the response, 404s can be isolated systematically instead of guessed.

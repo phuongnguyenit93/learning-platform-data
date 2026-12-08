@@ -1,29 +1,29 @@
-# Giảm chia sẻ, thứ tự lấy khóa và vòng đời khóa an toàn
+# Reducing Sharing, Lock Acquisition Order, and Safe Lock Lifetimes
 
-Trong module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**, người học tìm hiểu cách CPU, bộ nhớ, tiến trình, luồng và hệ điều hành phối hợp để thực thi chương trình. Khi nhiều luồng cùng truy cập dữ liệu, hệ thống phải bảo đảm rằng các thao tác đồng thời không làm hỏng trạng thái chung. Khóa (lock) là một cơ chế đồng bộ phổ biến, nhưng chỉ dùng khóa thôi chưa đủ: thiết kế tốt cần giảm lượng trạng thái được chia sẻ, thống nhất thứ tự lấy nhiều khóa và quản lý vòng đời của khóa cùng dữ liệu mà khóa bảo vệ.
+In the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module, learners explore how CPUs, memory, processes, threads, and operating systems cooperate to execute programs. When multiple threads access data concurrently, the system must ensure concurrent operations do not corrupt shared state. Locks are a common synchronization mechanism, yet locks alone are not enough: good design requires minimizing shared state, establishing consistent acquisition orders across multiple locks, and managing the lifetimes of locks and the data they protect.
 
-Bài học tập trung vào ba câu hỏi thực tế: có thể tránh chia sẻ dữ liệu nào, nếu cần nhiều khóa thì lấy theo thứ tự nào, và làm sao bảo đảm khóa luôn tồn tại, được giải phóng đúng cách trong suốt vòng đời của đối tượng và luồng.
+This lesson focuses on three practical questions: which data sharing can be avoided, in what order should multiple locks be acquired when needed, and how to ensure locks remain alive and are properly released throughout the lifetimes of objects and threads.
 
-## 1. Vì sao chia sẻ trạng thái làm tăng độ phức tạp?
+## 1. Why Does Sharing State Increase Complexity?
 
-Một biến cục bộ thuộc về một lần gọi hàm hoặc một luồng thực thi. Nếu chỉ một luồng có quyền truy cập biến đó, chương trình thường không cần đồng bộ. Ngược lại, khi nhiều luồng có thể đọc và ghi cùng một vùng dữ liệu, kết quả phụ thuộc vào thứ tự xen kẽ của các thao tác.
+A local variable belongs to a single function call or execution thread. If only one thread has access to that variable, the program generally needs no synchronization. Conversely, when multiple threads can read and write the same data region, results depend on how operations interleave.
 
-Ví dụ, hai luồng cùng tăng một bộ đếm:
+For example, two threads concurrently increment a counter:
 
 ~~~text
 counter = 10
 
-Thread A: đọc counter       -> 10
-Thread B: đọc counter       -> 10
-Thread A: tính 10 + 1       -> 11
-Thread B: tính 10 + 1       -> 11
-Thread A: ghi counter       -> 11
-Thread B: ghi counter       -> 11
+Thread A: read counter        -> 10
+Thread B: read counter        -> 10
+Thread A: compute 10 + 1      -> 11
+Thread B: compute 10 + 1      -> 11
+Thread A: write counter       -> 11
+Thread B: write counter       -> 11
 ~~~
 
-Kết quả cuối cùng là 11 dù có hai lần tăng. Thao tác tăng không nhất thiết là một hành động nguyên tử; nó có thể gồm đọc, tính toán và ghi. Khi các bước của hai luồng xen kẽ, một cập nhật bị mất. Đây là **race condition**. Nếu kết quả phụ thuộc vào lịch chạy không được kiểm soát, lỗi có thể xuất hiện không ổn định và khó tái hiện.
+The final result is 11 despite two increments. Incrementing is not necessarily an atomic action; it can comprise reading, computing, and writing. When steps of two threads interleave, an update is lost. This is a **race condition**. When outcomes depend on uncontrolled execution schedules, bugs can appear intermittently and prove hard to reproduce.
 
-Một khóa loại trừ tương hỗ (mutex) có thể bảo vệ đoạn mã cập nhật:
+A mutual exclusion lock (mutex) can protect the updating code segment:
 
 ~~~text
 acquire(counter_lock)
@@ -33,17 +33,17 @@ finally:
     release(counter_lock)
 ~~~
 
-Tại một thời điểm chỉ một luồng được giữ khóa, vì vậy hai thao tác cập nhật không thể xen kẽ trong đoạn được bảo vệ. Tuy nhiên, mỗi khóa cũng tạo ra chi phí: luồng có thể phải chờ, việc lấy và nhả khóa cần thao tác đồng bộ, và nhiều luồng cùng tranh chấp có thể làm giảm khả năng mở rộng.
+At any time only one thread holds the lock, so two update operations cannot interleave inside the protected segment. However, every lock also incurs cost: threads may wait, acquiring and releasing requires synchronization operations, and many threads contending together can limit scalability.
 
-Một nguyên tắc thiết kế hữu ích là **giảm trạng thái có thể thay đổi và được chia sẻ**. Nếu một dữ liệu không cần chia sẻ, đừng đưa nó vào vùng trạng thái chung. Nếu dữ liệu có thể bất biến sau khi tạo, nhiều luồng có thể đọc mà không cần khóa ghi. Nếu một luồng có thể sở hữu dữ liệu trong suốt một giai đoạn, hãy giới hạn quyền truy cập theo quyền sở hữu đó.
+A useful design principle is to **minimize mutable shared state**. If data does not need to be shared, do not put it into shared state. If data can be immutable after creation, multiple threads can read without write locks. If a thread can own data during a phase, restrict access according to that ownership.
 
-## 2. Giảm chia sẻ trước khi thêm khóa
+## 2. Reduce Sharing Before Adding Locks
 
-Giảm chia sẻ làm giảm số điểm mà các luồng có thể xung đột. Đây thường là cách đơn giản nhất để giảm cả lỗi đồng thời lẫn chi phí đồng bộ.
+Reducing sharing reduces the number of points where threads can conflict. This is often the simplest way to cut both concurrency bugs and synchronization overhead.
 
-### 2.1. Giữ dữ liệu ở phạm vi cục bộ của luồng
+### 2.1. Keep Data Thread-Local
 
-Nếu mỗi luồng xử lý dữ liệu riêng, hãy để dữ liệu đó ở biến cục bộ hoặc trong một vùng trạng thái chỉ luồng đó sở hữu. Chẳng hạn, khi xử lý một lô yêu cầu, mỗi luồng có thể dùng bộ đệm tạm riêng rồi chỉ gửi kết quả cuối cùng tới nơi tổng hợp.
+If each thread processes its own data, keep that data in local variables or in a state region owned exclusively by that thread. For instance, when processing a batch of requests, each thread can use its own temporary buffer and only send the final result to an aggregator.
 
 ~~~text
 worker():
@@ -55,21 +55,21 @@ worker():
     publish_completed_result(local_result)
 ~~~
 
-Trong phần xử lý, các luồng không ghi vào cùng một bộ đệm. Việc tổng hợp được thực hiện tại một điểm có đồng bộ rõ ràng hoặc bằng cách chuyển kết quả qua hàng đợi an toàn luồng.
+During processing, threads do not write into the same buffer. Aggregation happens at an explicitly synchronized point or by passing results through a thread-safe queue.
 
-Cách này phù hợp với xử lý theo lô, tính toán song song và các tác vụ có thể chia dữ liệu đầu vào thành những phần độc lập. Cần xác định rõ ai sở hữu dữ liệu sau khi chuyển giao để tránh hai luồng cùng tiếp tục sửa một đối tượng.
+This suits batch processing, parallel computation, and tasks whose input data splits into independent pieces. Clearly define who owns the data after handoff so two threads do not continue modifying the same object.
 
-### 2.2. Ưu tiên dữ liệu bất biến
+### 2.2. Prefer Immutable Data
 
-Dữ liệu bất biến (immutable data) không thay đổi sau khi khởi tạo. Nhiều luồng có thể đọc cùng một đối tượng bất biến mà không phải phối hợp để bảo vệ các lần ghi, vì không có lần ghi nào sau khi đối tượng được công bố.
+Immutable data does not change after initialization. Multiple threads can read the same immutable object without coordinating writes, because no writes occur after the object is published.
 
-Ví dụ, một cấu hình máy chủ được nạp lúc khởi động có thể được tạo thành một cấu trúc bất biến. Các luồng yêu cầu chỉ đọc cấu hình đó. Khi cần cập nhật, hệ thống tạo một phiên bản mới rồi công bố tham chiếu tới phiên bản mới theo cơ chế an toàn; các luồng đang dùng phiên bản cũ tiếp tục hoàn tất với dữ liệu nhất quán.
+For example, a server configuration loaded at startup can be constructed as an immutable structure. Request threads only read that configuration. When an update is needed, the system builds a new version and publishes a reference to the new version safely; threads using the old version finish cleanly with consistent data.
 
-Cần lưu ý rằng một đối tượng chỉ bất biến thực sự khi các đối tượng con mà nó tham chiếu cũng không bị sửa theo cách làm thay đổi quan sát của người đọc. Một lớp có trường tham chiếu bất biến nhưng trỏ tới danh sách dùng chung có thể sửa vẫn chưa phải dữ liệu bất biến hoàn toàn.
+Note that an object is truly immutable only if sub-objects it references are also never modified in ways visible to readers. A class with an immutable reference field pointing to a shared mutable list is not completely immutable.
 
-### 2.3. Chuyển thông điệp thay vì cùng sửa một đối tượng
+### 2.3. Pass Messages Instead of Mutating the Same Object
 
-Với mô hình truyền thông điệp (message passing), một luồng gửi dữ liệu tới hàng đợi; luồng nhận lấy thông điệp và cập nhật trạng thái do nó sở hữu. Thay vì nhiều luồng cùng ghi vào một cấu trúc, mỗi trạng thái có một nơi chịu trách nhiệm cập nhật.
+With message passing, one thread sends data to a queue; a receiving thread pulls messages and updates state it owns. Instead of multiple threads writing to one structure, each state has one responsible updater.
 
 ~~~text
 Producer threads
@@ -86,30 +86,30 @@ State-owning worker
 Owned mutable state
 ~~~
 
-Hàng đợi vẫn cần đồng bộ nội bộ, nhưng quyền sửa trạng thái nghiệp vụ được tập trung. Mô hình này thường dễ suy luận hơn khi mỗi thực thể hoặc phân vùng có một luồng sở hữu. Nó cũng là nền tảng của nhiều thiết kế actor và hệ thống xử lý sự kiện.
+The queue still needs internal synchronization, yet business-state mutation is centralized. This model is often easier to reason about when each entity or partition has one owning thread. It is also the basis of many actor designs and event-processing systems.
 
-Truyền thông điệp không tự động loại bỏ mọi race condition. Cần quy định liệu thông điệp có được gửi lại, xử lý lặp, xử lý sai thứ tự hay bị bỏ khi hàng đợi đầy hay không. Nếu hai consumer cùng xử lý một thông điệp, trạng thái đích vẫn có thể cần cơ chế đồng bộ hoặc bảo đảm phân phối độc quyền.
+Message passing does not automatically eliminate all race conditions. Define whether messages can be resent, processed twice, processed out of order, or dropped when the queue is full. If two consumers process the same message, the target state may still need synchronization or exclusive-delivery guarantees.
 
-### 2.4. Chia vùng dữ liệu và quyền ghi
+### 2.4. Partition Data and Write Ownership
 
-Nếu trạng thái lớn không thể gom về một chủ sở hữu, có thể chia thành các phân vùng (shards). Mỗi phân vùng có khóa riêng hoặc một luồng sở hữu riêng. Ví dụ, bộ đếm theo người dùng có thể được chia theo mã người dùng; hai thao tác trên hai người dùng khác nhau không phải chờ cùng một khóa toàn cục.
+If large state cannot be consolidated under one owner, partition it into shards. Each shard has its own lock or owning thread. For example, per-user counters can be sharded by user ID; two operations on different users do not wait on the same global lock.
 
-Chia nhỏ khóa (fine-grained locking) tăng khả năng chạy đồng thời khi các luồng thường thao tác trên các phần độc lập. Đổi lại, nó làm tăng số khóa cần quản lý và số trường hợp phải lấy nhiều khóa cùng lúc. Một khóa lớn (coarse-grained locking) dễ hiểu và dễ bảo vệ bất biến hơn, nhưng có thể khiến các thao tác không liên quan phải chờ nhau.
+Fine-grained locking boosts concurrency when threads typically operate on independent pieces. In return, it increases the number of locks to manage and cases requiring multiple locks at once. Coarse-grained locking is simpler to understand and easier for protecting invariants, yet can force unrelated operations to wait on each other.
 
-| Thiết kế | Ưu điểm | Chi phí hoặc rủi ro |
+| Design | Advantage | Cost or risk |
 | --- | --- | --- |
-| Một khóa bảo vệ toàn bộ trạng thái | Đơn giản, ít thứ tự khóa cần quản lý | Tranh chấp cao, giảm khả năng chạy đồng thời |
-| Một khóa cho từng phân vùng | Các phân vùng độc lập có thể tiến hành song song | Cần quy tắc khi thao tác liên quan nhiều phân vùng |
-| Một luồng sở hữu mỗi phân vùng | Quyền ghi rõ ràng, ít khóa ở tầng nghiệp vụ | Cần hàng đợi, định tuyến và xử lý thông điệp |
-| Dữ liệu bất biến | Nhiều luồng đọc an toàn, dễ chia sẻ | Cập nhật cần tạo và công bố phiên bản mới |
+| One lock protecting entire state | Simple, few lock orders to manage | High contention, reduced concurrency |
+| One lock per shard | Independent shards proceed in parallel | Requires rules for multi-shard operations |
+| One owning thread per shard | Clear write ownership, fewer business locks | Requires queues, routing, and message handling |
+| Immutable data | Safe multi-thread reads, easy sharing | Updates must build and publish a new version |
 
-Chọn mức chia nhỏ dựa trên cách truy cập thực tế. Nếu các luồng thường xuyên cần cập nhật nhiều phần cùng lúc, việc chia nhỏ có thể làm chi phí phối hợp tăng mạnh.
+Choose granularity based on actual access patterns. If threads frequently update multiple parts simultaneously, fine-grained partitioning can sharply increase coordination overhead.
 
-### 2.5. Giữ đoạn tới hạn ngắn và rõ
+### 2.5. Keep Critical Sections Short and Clear
 
-Đoạn tới hạn (critical section) là phần mã truy cập trạng thái được khóa bảo vệ. Đoạn này nên chỉ chứa những thao tác cần tính nguyên tử đối với trạng thái đó.
+A critical section is the code region accessing lock-protected state. It should contain only operations requiring atomicity on that state.
 
-Ví dụ, thay vì giữ khóa trong lúc ghi nhật ký ra đĩa:
+For example, instead of holding a lock while writing logs to disk:
 
 ~~~text
 acquire(lock)
@@ -120,7 +120,7 @@ finally:
     release(lock)
 ~~~
 
-có thể chụp dữ liệu cần ghi khi đang giữ khóa, sau đó nhả khóa trước khi thực hiện I/O:
+snapshot the data to log while holding the lock, then release the lock before performing I/O:
 
 ~~~text
 acquire(lock)
@@ -133,33 +133,33 @@ finally:
 write_log_to_disk(log_snapshot)
 ~~~
 
-Cách thứ hai chỉ an toàn nếu `log_snapshot` không còn tham chiếu tới dữ liệu có thể bị thay đổi hoặc giải phóng sau khi nhả khóa. Nếu chỉ sao chép con trỏ tới một đối tượng dùng chung, luồng khác vẫn có thể thay đổi đối tượng đó trong lúc ghi log.
+The second approach is safe only if `log_snapshot` retains no references to data that could be modified or freed after releasing the lock. Copying only a pointer to a shared object still lets another thread mutate that object during log writing.
 
-Tránh giữ khóa khi thực hiện thao tác chậm hoặc khó dự đoán như gọi mạng, đọc ghi tệp, chờ người dùng, ngủ, chờ một tác vụ khác hoặc gọi callback do mã bên ngoài cung cấp. Những thao tác này kéo dài thời gian giữ khóa và có thể gọi ngược vào mã đang cố lấy cùng khóa.
+Avoid holding locks during slow or unpredictable operations such as network calls, file I/O, waiting for user input, sleeping, awaiting another task, or calling callbacks supplied by external code. These prolong lock hold times and may call back into code attempting to acquire the same lock.
 
-## 3. Khóa bảo vệ bất biến nào?
+## 3. Which Invariant Does a Lock Protect?
 
-Một khóa cần có phạm vi bảo vệ được mô tả rõ. Câu hỏi quan trọng không chỉ là “biến nào có khóa?” mà là “những điều kiện nào phải luôn đúng khi các luồng quan sát trạng thái?”
+A lock needs a clearly documented protection scope. The key question is not merely "which variable has a lock?" but "which conditions must always hold true when threads observe the state?"
 
-Ví dụ, một hàng đợi có thể có hai trường `items` và `count`. Bất biến của nó là `count` phải bằng số phần tử trong `items`. Nếu một luồng cập nhật `items` rồi nhả khóa trước khi cập nhật `count`, luồng khác có thể quan sát trạng thái không nhất quán. Vì vậy, cả hai trường phải được cập nhật trong cùng một vùng khóa.
+For example, a queue may have fields `items` and `count`. Its invariant is that `count` equals the number of elements in `items`. If a thread updates `items` and unlocks before updating `count`, another thread can observe an inconsistent state. Thus, both fields must be updated in the same locked region.
 
-Một quy tắc thực hành là:
+Practical rules:
 
-- Ghi rõ bất biến mà khóa bảo vệ.
-- Mọi đường đọc hoặc ghi trạng thái liên quan phải tuân theo cùng giao thức đồng bộ.
-- Không để một hàm khác sửa trực tiếp trường nội bộ mà bỏ qua khóa.
-- Không trả về con trỏ hoặc tham chiếu cho phép sửa trạng thái sau khi khóa đã được nhả, trừ khi có một cơ chế quyền sở hữu hoặc đồng bộ khác bảo đảm an toàn.
-- Ghi rõ khóa nào phải được giữ khi gọi một hàm nội bộ.
+- Document the invariants protected by the lock.
+- Every read or write path to related state must obey the same synchronization protocol.
+- Do not let another function mutate internal fields directly while bypassing the lock.
+- Do not return pointers or references allowing state modification after the lock is released, unless another ownership or synchronization mechanism guarantees safety.
+- Document which locks must be held when calling an internal function.
 
-Nếu một số thao tác dùng khóa nhưng thao tác khác đọc cùng dữ liệu mà không khóa, khóa không còn bảo vệ được bất biến. Trong một số trường hợp có thể dùng biến nguyên tử cho một trường đơn giản, nhưng một biến nguyên tử riêng lẻ không tự bảo vệ quan hệ giữa nhiều trường.
+If some operations lock while others read the same data unlocked, the lock no longer protects the invariant. In some cases an atomic variable works for a single simple field, yet a single atomic variable does not protect relationships spanning multiple fields.
 
-Trong các ngôn ngữ có mô hình bộ nhớ xác định, thao tác nhả khóa và lần lấy khóa thành công tiếp theo trên cùng mutex tạo quan hệ đồng bộ để các cập nhật trước đó được luồng sau quan sát. Đây là một phần lý do mutex vừa loại trừ truy cập đồng thời vừa giúp thiết lập khả năng nhìn thấy dữ liệu. Tính chất này chỉ có tác dụng khi các luồng thực sự dùng cùng khóa theo giao thức đã định.
+In languages with defined memory models, releasing a lock and the next successful acquisition on the same mutex create a synchronization relation so prior updates are observed by the subsequent thread. This is part of why mutexes both exclude concurrent access and establish data visibility. This property only holds when threads actually use the same lock per the defined protocol.
 
-## 4. Deadlock khi lấy nhiều khóa
+## 4. Deadlock When Acquiring Multiple Locks
 
-Deadlock (bế tắc) xảy ra khi một nhóm luồng chờ nhau theo cách không luồng nào có thể tiếp tục. Một nguyên nhân phổ biến là các luồng lấy cùng tập khóa theo thứ tự khác nhau.
+Deadlock occurs when a group of threads wait on one another such that none can proceed. A common cause is threads acquiring the same set of locks in different orders.
 
-Giả sử có hai khóa `L1` và `L2`:
+Suppose there are two locks `L1` and `L2`:
 
 ~~~text
 Thread A                 Thread B
@@ -171,43 +171,43 @@ acquire(L1)              acquire(L2)
 acquire(L2) -> waits
 ~~~
 
-Thread A giữ `L1` và chờ `L2`. Thread B giữ `L2` và chờ `L1`. Mỗi luồng giữ một tài nguyên mà luồng kia cần, nên cả hai cùng bị chặn.
+Thread A holds `L1` and waits for `L2`. Thread B holds `L2` and waits for `L1`. Each thread holds a resource the other needs, so both block.
 
-### 4.1. Bốn điều kiện dẫn tới deadlock
+### 4.1. Four Conditions Leading to Deadlock
 
-Bốn điều kiện Coffman thường được dùng để giải thích deadlock:
+The four Coffman conditions are commonly used to explain deadlock:
 
-1. **Loại trừ tương hỗ:** ít nhất một tài nguyên chỉ một luồng có thể sử dụng tại một thời điểm.
-2. **Giữ và chờ:** luồng đang giữ tài nguyên tiếp tục chờ tài nguyên khác.
-3. **Không thể thu hồi:** hệ thống không tùy ý lấy tài nguyên đang được luồng giữ để cấp cho luồng khác.
-4. **Chờ vòng tròn:** tồn tại chuỗi luồng mà mỗi luồng chờ tài nguyên do luồng kế tiếp giữ, và chuỗi quay lại điểm bắt đầu.
+1. **Mutual exclusion:** at least one resource can only be used by one thread at a time.
+2. **Hold and wait:** a thread holding a resource continues waiting for another resource.
+3. **No preemption:** the system does not arbitrarily take a held resource from a thread to give to another.
+4. **Circular wait:** a chain of threads exists where each waits for a resource held by the next, looping back to the start.
 
-Với mutex thông thường, điều kiện loại trừ tương hỗ là có chủ đích. Cách thiết kế phổ biến là phá điều kiện chờ vòng tròn bằng cách áp đặt thứ tự lấy khóa nhất quán. Các hệ thống khác có thể dùng timeout, thử lấy khóa rồi nhả các khóa đã giữ khi thất bại, hoặc thiết kế lại quyền sở hữu để tránh giữ nhiều tài nguyên cùng lúc.
+With ordinary mutexes, mutual exclusion is intentional. A common design breaks circular wait by enforcing a consistent lock acquisition order. Other systems use timeouts, try-locking and releasing held locks on failure, or redesigning ownership to avoid holding multiple resources simultaneously.
 
-### 4.2. Đặt một thứ tự toàn cục cho khóa
+### 4.2. Establish a Global Lock Order
 
-Gán mỗi khóa một thứ hạng (rank) hoặc một vị trí trong thứ tự toàn cục. Mọi luồng phải lấy khóa theo thứ tự tăng dần và không được lấy khóa thứ hạng thấp hơn trong khi đang giữ khóa thứ hạng cao hơn.
+Assign each lock a rank or position in a global ordering. Every thread must acquire locks in ascending order and must never acquire a lower-ranked lock while holding a higher-ranked lock.
 
-Ví dụ:
+Example:
 
 ~~~text
 L1 rank = 10
 L2 rank = 20
 L3 rank = 30
 
-Hợp lệ: acquire(L1) -> acquire(L2) -> acquire(L3)
-Không hợp lệ: acquire(L3) -> acquire(L1)
+Valid: acquire(L1) -> acquire(L2) -> acquire(L3)
+Invalid: acquire(L3) -> acquire(L1)
 ~~~
 
-Nếu mọi luồng tuân thủ cùng một thứ tự, một chu trình chờ vòng tròn không thể hình thành: mỗi cạnh trong chu trình phải đi từ khóa có thứ hạng thấp sang khóa có thứ hạng cao, nhưng một chu trình không thể tăng thứ hạng liên tục rồi quay lại thứ hạng ban đầu.
+If all threads follow the same order, a circular wait cycle cannot form: every edge in the cycle would have to go from a lower rank to a higher rank, and a cycle cannot increase in rank endlessly and return to the initial rank.
 
-Quy tắc này cần áp dụng xuyên suốt hệ thống, kể cả những khóa được lấy gián tiếp bên trong hàm được gọi. Một hàm tưởng như chỉ cập nhật cache có thể lấy thêm khóa cache; nếu người gọi đang giữ khóa có thứ hạng cao hơn, thứ tự tổng thể có thể bị đảo. Vì vậy, nên ghi rõ hợp đồng khóa của các hàm nội bộ và tránh gọi mã không kiểm soát khi đang giữ khóa.
+This rule must apply system-wide, including locks acquired indirectly inside called functions. A function seemingly just updating a cache may acquire an extra cache lock; if the caller holds a higher-ranked lock, overall order can invert. Therefore, document locking contracts of internal functions and avoid calling uncontrolled code while holding locks.
 
-### 4.3. Sắp xếp đối tượng khi cần khóa nhiều bản ghi
+### 4.3. Sorting Objects When Locking Multiple Records
 
-Một ví dụ thường gặp là chuyển tiền giữa hai tài khoản. Mỗi tài khoản có một khóa bảo vệ số dư. Nếu luồng chuyển từ A sang B lấy khóa A rồi khóa B, trong khi luồng khác chuyển từ B sang A lấy khóa B rồi khóa A, hai luồng có thể deadlock.
+A common example is transferring money between two accounts. Each account has a lock protecting its balance. If a thread transferring from A to B locks A then B, while another transferring from B to A locks B then A, the two threads can deadlock.
 
-Có thể chọn thứ tự dựa trên một định danh ổn định của tài khoản:
+An order can be chosen based on a stable identifier of the accounts:
 
 ~~~text
 transfer(source, destination, amount):
@@ -229,110 +229,110 @@ transfer(source, destination, amount):
         release(first.lock)
 ~~~
 
-Dù hướng chuyển tiền là A sang B hay B sang A, hai luồng đều lấy khóa theo cùng thứ tự định danh. Phần kiểm tra và cập nhật số dư diễn ra khi cả hai khóa được giữ, nên không luồng nào chen vào giữa để làm thay đổi trạng thái liên quan.
+Whether the transfer goes A to B or B to A, both threads lock in the same identifier order. Balance verification and updates occur while both locks are held, so no thread interleaves mid-operation to alter related state.
 
-Định danh dùng để sắp xếp phải ổn định và không trùng trong phạm vi cần áp dụng thứ tự. Nếu dùng địa chỉ đối tượng, cần một phép so sánh có thứ tự toàn phần được ngôn ngữ hoặc runtime bảo đảm; không nên tự giả định rằng phép so sánh con trỏ bất kỳ luôn tạo ra thứ tự hợp lệ. Với hệ thống thực tế, mã định danh bất biến thường dễ kiểm soát hơn.
+The identifier used for sorting must be stable and unique within the ordering scope. If using object addresses, a total-order comparison guaranteed by the language or runtime is required; never assume arbitrary pointer comparison produces a valid total order. In real systems, immutable IDs are easier to manage.
 
-### 4.4. Cơ chế khóa nhiều mutex có sẵn
+### 4.4. Built-in Multi-Mutex Locking Mechanisms
 
-Một số thư viện cung cấp hàm lấy nhiều khóa theo cách tránh deadlock. Chẳng hạn, từ C++17, `std::scoped_lock` có thể khóa nhiều mutex trong một thao tác:
+Some libraries provide functions to acquire multiple locks in a deadlock-avoiding manner. For instance, since C++17, `std::scoped_lock` can lock multiple mutexes in one operation:
 
 ~~~cpp
 {
     std::scoped_lock guard(accountA.mutex, accountB.mutex);
     transfer_balance(accountA, accountB, amount);
-} // các mutex được nhả khi guard rời phạm vi
+} // mutexes are released when guard leaves scope
 ~~~
 
-Cơ chế thư viện giúp tránh việc mỗi nơi tự triển khai thứ tự lấy khóa, nhưng không xóa bỏ yêu cầu thiết kế. Cần kiểm tra các khóa khác mà `transfer_balance` có thể lấy, không gọi callback không kiểm soát trong vùng khóa, và bảo đảm các đối tượng cùng mutex còn sống trong toàn bộ phạm vi guard.
+Library primitives avoid reimplementing lock-ordering logic everywhere, yet do not eliminate design obligations. Still check any other locks `transfer_balance` might acquire, avoid uncontrolled callbacks inside the locked region, and ensure both objects and mutexes stay alive for the entire guard scope.
 
-## 5. Vòng đời khóa phải gắn với vòng đời dữ liệu
+## 5. Lock Lifetimes Must Align with Data Lifetimes
 
-Khóa chỉ có ý nghĩa khi nó còn tồn tại và mọi luồng truy cập cùng dữ liệu đều dùng đúng khóa đó. Lỗi vòng đời thường xuất hiện khi đối tượng bị hủy trong lúc luồng khác vẫn đang giữ hoặc chờ khóa, khi khóa được khởi tạo quá muộn, hoặc khi mã giải phóng khóa không chạy do có nhánh lỗi.
+A lock is meaningful only while it exists and every thread accessing the same data uses that exact lock. Lifetime bugs commonly arise when an object is destroyed while another thread still holds or waits on its lock, when a lock is initialized too late, or when unlock code is skipped on an error branch.
 
-### 5.1. Khởi tạo trước khi công bố đối tượng
+### 5.1. Initialize Before Publishing Objects
 
-Mutex phải được khởi tạo hoàn chỉnh trước khi đối tượng được chia sẻ với luồng khác. Không công bố con trỏ hoặc tham chiếu tới một đối tượng đang xây dựng dở rồi để luồng khác gọi phương thức trên đối tượng đó.
+A mutex must be completely initialized before the object is shared with other threads. Do not publish a pointer or reference to a partially constructed object and let another thread invoke methods on it.
 
-Tương tự, nếu một khóa bảo vệ nhiều trường, các trường và trạng thái ban đầu cần được thiết lập trước khi đối tượng trở nên có thể truy cập đồng thời. Việc khởi tạo một mutex không tự động làm cho mọi thao tác khởi tạo khác trở nên an toàn nếu đối tượng đã bị công bố quá sớm.
+Similarly, if a lock protects multiple fields, initial fields and state must be set up before the object becomes concurrently accessible. Initializing a mutex does not automatically make all other initialization operations safe if the object was published prematurely.
 
-### 5.2. Tự động giải phóng bằng cấu trúc phạm vi
+### 5.2. Automatic Release via Scope Constructs
 
-Lỗi thường gặp là lấy khóa rồi có nhánh trả về hoặc ngoại lệ khiến lệnh nhả khóa không được chạy:
+A frequent bug is acquiring a lock and hitting a return branch or exception that skips the unlock statement:
 
 ~~~text
 acquire(lock)
 
 if invalid_input:
-    return          // quên release(lock)
+    return          // forgot release(lock)
 
 update_state()
 release(lock)
 ~~~
 
-Khi khóa không được nhả, luồng khác có thể chờ vô hạn. Một cách an toàn hơn là gắn việc giải phóng với phạm vi thực thi (scope-bound cleanup). Trong C++, RAII dùng đối tượng guard; trong Python có thể dùng `with`; trong Java thường dùng `try/finally` hoặc `Lock` cùng khối `finally`.
+When a lock is left unreleased, other threads may wait forever. A safer approach binds release to execution scope (scope-bound cleanup). In C++, RAII uses guard objects; in Python, `with` can be used; in Java, `synchronized` or `Lock` with `try`/`finally` blocks is common.
 
-Ví dụ C++:
+C++ example:
 
 ~~~cpp
 void update_state() {
     std::lock_guard<std::mutex> guard(state_mutex);
-    // cập nhật các trường được state_mutex bảo vệ
-} // guard tự nhả khóa tại đây, kể cả khi thoát do ngoại lệ
+    // update fields protected by state_mutex
+} // guard automatically releases lock here, even when exiting via exception
 ~~~
 
-Guard giúp bảo đảm khóa được nhả khi hàm trả về bình thường hoặc luồng thoát khỏi phạm vi do ngoại lệ. Cần giữ guard trong đúng phạm vi mong muốn; tạo guard ở phạm vi quá rộng sẽ khiến khóa bị giữ lâu hơn cần thiết.
+Guards ensure the lock is released on normal function returns or when unwinding due to exceptions. Keep guards scoped tightly to what is needed; creating a guard in an overly broad scope holds the lock longer than necessary.
 
-### 5.3. Khóa không được sao chép tùy tiện
+### 5.3. Locks Must Not Be Arbitrarily Copied
 
-Mutex thường là tài nguyên đồng bộ không thể sao chép theo nghĩa thông thường. Nếu sao chép đối tượng chứa mutex bằng cách tạo một mutex mới, hai bản sao sẽ có hai khóa khác nhau nhưng có thể cùng trỏ tới dữ liệu chung. Khi đó, mỗi bản sao tưởng rằng mình đang bảo vệ dữ liệu, nhưng các luồng thực tế không loại trừ lẫn nhau.
+Mutexes are typically synchronization resources that cannot be copied in the usual sense. If copying an object containing a mutex creates a fresh mutex, the two copies have separate locks yet might point to shared data. Each copy then believes it protects the data, while threads no longer mutually exclude each other.
 
-Với đối tượng có mutex, hãy xác định rõ chính sách sao chép và di chuyển. Có thể cấm sao chép, hoặc định nghĩa thao tác sao chép tạo ra dữ liệu độc lập với mutex mới. Nếu đối tượng được chia sẻ qua con trỏ sở hữu, hãy chia sẻ cùng một đối tượng và cùng mutex bảo vệ trạng thái đó thay vì tạo các bản sao có khóa không liên kết.
+For objects containing a mutex, explicitly define copy and move policies. Either disallow copying, or define copying to produce independent data with a new mutex. If an object is shared via an owning pointer, share that same object and mutex protecting the state rather than creating copies with disconnected locks.
 
-### 5.4. Không hủy khóa khi còn người dùng
+### 5.4. Do Not Destroy Locks While Still in Use
 
-Không được hủy mutex, đối tượng được mutex bảo vệ hoặc bộ nhớ chứa chúng trong lúc có luồng đang giữ khóa, đang chờ khóa hay có thể bắt đầu một thao tác truy cập. Hủy một đối tượng như vậy có thể dẫn tới hành vi không xác định, truy cập bộ nhớ đã giải phóng hoặc lỗi rất khó tái hiện.
+Never destroy a mutex, the object it protects, or the memory holding them while any thread holds the lock, waits on the lock, or could initiate an access. Destroying such an object can lead to undefined behavior, use-after-free, or hard-to-reproduce bugs.
 
-Một trình tự dừng an toàn thường gồm:
+A safe shutdown sequence typically includes:
 
-1. Đánh dấu đối tượng hoặc dịch vụ đang đóng để từ chối công việc mới.
-2. Thông báo cho các luồng đang chờ rằng chúng cần kết thúc hoặc hoàn tất công việc.
-3. Đánh thức các luồng đang chờ điều kiện nếu có sử dụng condition variable.
-4. Chờ các luồng kết thúc bằng cơ chế join hoặc cơ chế quản lý vòng đời tương ứng.
-5. Chỉ sau khi không còn thao tác nào có thể truy cập đối tượng, mới giải phóng dữ liệu và mutex.
+1. Mark the object or service as closing to reject new work.
+2. Signal waiting threads that they should exit or finish pending work.
+3. Wake threads waiting on conditions if condition variables are used.
+4. Wait for threads to terminate via `join` or the corresponding lifecycle mechanism.
+5. Only after no operation can possibly access the object, free data and mutexes.
 
-Ví dụ, một dịch vụ có worker thread đọc hàng đợi không nên hủy hàng đợi và mutex ngay sau khi gửi tín hiệu dừng. Dịch vụ cần bảo đảm worker đã thức dậy, thoát khỏi vòng lặp và kết thúc trước khi tài nguyên được giải phóng.
+For example, a service with worker threads reading a queue must not destroy the queue and mutex immediately after setting a stop signal. It must confirm workers have woken up, exited their loops, and terminated before freeing resources.
 
-### 5.5. Không để tham chiếu vượt khỏi thời gian khóa
+### 5.5. Do Not Let References Escape the Lock Scope
 
-Giả sử một phương thức lấy khóa rồi trả về tham chiếu tới một phần tử trong danh sách nội bộ. Sau khi phương thức nhả khóa, luồng gọi sử dụng tham chiếu đó trong khi luồng khác có thể xóa hoặc thay đổi danh sách. Khóa đã bảo vệ thao tác tìm phần tử, nhưng không bảo vệ thời gian sử dụng tham chiếu.
+Suppose a method acquires a lock and returns a reference to an element in an internal list. After the method unlocks, the calling thread uses that reference while another thread might delete or modify the list. The lock protected finding the element, not the duration of using the reference.
 
-Các lựa chọn an toàn hơn gồm:
+Safer alternatives include:
 
-- Trả về một bản sao độc lập của dữ liệu cần đọc.
-- Cung cấp một phương thức thực hiện toàn bộ thao tác trên dữ liệu bên trong vùng khóa.
-- Dùng một đối tượng sở hữu có vòng đời được quản lý rõ ràng, kết hợp cơ chế đồng bộ phù hợp.
-- Dùng snapshot bất biến để người gọi tiếp tục đọc sau khi khóa được nhả.
+- Returning an independent copy of the data to read.
+- Providing a method that executes the entire operation on the data inside the locked region.
+- Using an owning object with a clearly managed lifetime paired with proper synchronization.
+- Using an immutable snapshot so callers can continue reading after unlocking.
 
-Đừng để một con trỏ hoặc tham chiếu thoát khỏi vùng khóa nếu người dùng nó không có cách bảo đảm đối tượng còn sống và không bị sửa không an toàn.
+Never let a pointer or reference escape a locked region unless its user has a guarantee that the object remains alive and unmutated safely.
 
-## 6. Các tình huống dễ phá vỡ hợp đồng khóa
+## 6. Scenarios That Easily Break Lock Contracts
 
-### 6.1. Gọi callback khi đang giữ khóa
+### 6.1. Calling Callbacks While Holding a Lock
 
-Callback có thể gọi ngược vào đối tượng hiện tại, lấy một khóa khác hoặc chờ một luồng đang cần khóa hiện tại. Điều này tạo ra deadlock hoặc kéo dài thời gian giữ khóa theo cách khó đoán.
+A callback may call back into the current object, acquire another lock, or wait on a thread needing the current lock. This creates deadlocks or unpredictably extends lock hold times.
 
-Nếu có thể, hãy sao chép dữ liệu cần thiết trong vùng khóa, nhả khóa rồi mới gọi callback. Nếu callback bắt buộc phải chạy trong vùng khóa, hợp đồng cần quy định rõ callback được phép làm gì và thứ tự khóa nào phải tuân thủ.
+If possible, copy needed data inside the locked region, release the lock, and then invoke the callback. If the callback must run while holding the lock, the contract must explicitly specify what the callback is permitted to do and which lock order must be obeyed.
 
-### 6.2. Lấy lại cùng một mutex
+### 6.2. Re-acquiring the Same Mutex
 
-Mutex thông thường không cho phép một luồng lấy lại chính mutex mà nó đang giữ. Nếu hàm A giữ khóa rồi gọi hàm B, và B lại cố lấy cùng khóa, luồng có thể tự chờ chính nó. Đây là deadlock do tái nhập (reentrancy).
+Ordinary mutexes do not allow a thread to acquire the same mutex it already holds. If function A holds the lock and calls function B, and B tries to acquire the same lock, the thread can wait on itself. This is a reentrancy deadlock.
 
-Có loại recursive mutex cho phép cùng một luồng lấy khóa nhiều lần, nhưng dùng nó có thể che giấu thiết kế gọi lồng nhau khó hiểu. Chỉ nên chọn khi ngữ nghĩa tái nhập là yêu cầu thực sự và số lần khóa/mở được quản lý chính xác. Thông thường, nên tách hàm thành phần đã khóa và hàm tự lấy khóa, hoặc thiết kế lại để tránh lấy cùng khóa lặp lại.
+Recursive mutexes allow the same thread to acquire a lock multiple times, yet using them can obscure tangled nested call designs. Choose them only when reentrant semantics are genuinely required and lock/unlock counts are carefully managed. Usually, split functions into a locked internal helper and a locking public wrapper, or redesign to avoid re-locking the same lock.
 
-### 6.3. Giữ khóa trong khi chờ điều kiện
+### 6.3. Holding a Lock While Waiting on a Condition
 
-Nếu một luồng giữ khóa rồi chờ một sự kiện mà chỉ luồng khác mới có thể tạo ra sau khi lấy cùng khóa, hai luồng sẽ chặn nhau. Với condition variable, luồng chờ thường phải nhả mutex trong lúc chờ và lấy lại mutex trước khi tiếp tục. Điều kiện cần kiểm tra trong vòng lặp vì luồng có thể thức dậy giả hoặc trạng thái đã thay đổi trước khi nó giành lại khóa.
+If a thread holds a lock and waits for an event that only another thread can produce after acquiring that same lock, the two threads block each other. With a condition variable, the waiting thread must release the mutex while waiting and reacquire it before continuing. Check the condition in a loop because threads can wake spuriously or state can change before the thread reacquires the lock.
 
 ~~~text
 acquire(lock)
@@ -345,84 +345,84 @@ finally:
     release(lock)
 ~~~
 
-Hàm `wait` trong mô hình này thực hiện việc nhả mutex khi bắt đầu chờ và lấy lại mutex trước khi trả quyền điều khiển cho luồng. Điều kiện phải được kiểm tra lại dưới cùng mutex để tránh bỏ lỡ thay đổi giữa lúc kiểm tra và lúc ngủ.
+The `wait` function in this model releases the mutex upon entering the wait and reacquires it before returning control to the thread. Recheck the condition under the same mutex to avoid missing changes between checking and sleeping.
 
-### 6.4. Dùng timeout hoặc try-lock có chủ đích
+### 6.4. Intentional Use of Timeouts or `try_lock`
 
-`try_lock` cho phép thử lấy khóa mà không chờ vô hạn; timeout giới hạn thời gian chờ. Chúng hữu ích khi ứng dụng có thể chọn phương án khác nếu khóa bận. Tuy nhiên, chỉ thay `lock` bằng `try_lock` không tự giải quyết deadlock nếu chương trình giữ một khóa rồi liên tục thử khóa khác mà không nhả khóa đã giữ.
+`try_lock` tests lock acquisition without blocking indefinitely; timeouts bound wait durations. They are useful when the application has a fallback path if the lock is busy. However, merely replacing `lock` with `try_lock` does not fix deadlock if the program holds one lock while repeatedly polling another without releasing what it holds.
 
-Một chiến lược tránh chờ vòng tròn có thể là thử lấy các khóa theo một kế hoạch, nếu thất bại thì nhả toàn bộ khóa đã lấy và thử lại sau. Cần có chính sách backoff hoặc ngẫu nhiên hóa phù hợp để tránh nhiều luồng lặp lại cùng nhịp và gây livelock, trong đó các luồng liên tục nhường nhau nhưng không hoàn thành công việc.
+One strategy to avoid circular waiting is attempting to acquire locks per a plan, releasing all held locks on failure, and retrying later. Pair this with suitable backoff or randomization to prevent threads from repeating in lockstep and causing livelock, where threads continually yield without completing work.
 
-## 7. Hiệu năng và tính đúng đắn cần được cân bằng
+## 7. Performance and Correctness Must Be Balanced
 
-Một thiết kế khóa có thể đúng nhưng vẫn hoạt động chậm. Khi nhiều luồng tranh chấp cùng mutex, chúng phải chờ nhau và phần lớn thời gian có thể bị tiêu tốn cho đồng bộ. Một số dấu hiệu cần quan sát gồm thời gian chờ khóa, thời gian giữ khóa, số lần tranh chấp, thông lượng và độ trễ ở các mức tải khác nhau.
+A lock design can be correct yet still slow. When many threads contend for the same mutex, they wait on each other and most time can go to synchronization. Signs to monitor include lock wait time, lock hold time, contention counts, throughput, and latency across load levels.
 
-Không nên chỉ tăng số luồng khi hệ thống chậm. Nếu tất cả luồng cùng tranh chấp một khóa toàn cục, thêm luồng có thể làm tình hình tệ hơn. Có thể xem xét:
+Do not simply add more threads when a system is slow. If all threads contend on a single global lock, adding threads can worsen performance. Consider:
 
-- Giảm số lần truy cập trạng thái chung bằng cách gom nhiều cập nhật cục bộ rồi hợp nhất.
-- Chia trạng thái theo khóa hoặc theo chủ sở hữu khi các thao tác thực sự độc lập.
-- Rút ngắn đoạn tới hạn và chuyển I/O hoặc xử lý nặng ra ngoài.
-- Dùng cấu trúc dữ liệu phù hợp với mô hình truy cập, chẳng hạn hàng đợi chuyên dụng hoặc cấu trúc đọc nhiều ghi ít.
-- Đo thời gian chờ và giữ khóa để xác định khóa nào thực sự gây nghẽn.
+- Reducing shared-state accesses by batching local updates before merging.
+- Splitting state by lock or ownership when operations are truly independent.
+- Shortening critical sections and moving I/O or heavy processing outside.
+- Using data structures suited to the access pattern, such as specialized queues or read-heavy/write-light structures.
+- Measuring wait and hold times to identify which lock is genuinely bottlenecking.
 
-Cũng cần phân biệt tranh chấp khóa với **false sharing**. False sharing xảy ra khi các luồng cập nhật những biến khác nhau nhưng các biến nằm trên cùng cache line, khiến cache coherence tạo ra lưu lượng trao đổi không cần thiết. Hai biến không cần dùng chung mutex vẫn có thể gây giảm hiệu năng do false sharing. Đây là vấn đề bố trí dữ liệu và cache, không phải cùng một loại lỗi với race condition.
+Also distinguish lock contention from **false sharing**. False sharing happens when threads update different variables that reside on the same cache line, causing cache coherence to generate unnecessary transfers. Two variables needing no shared mutex can still degrade performance via false sharing. This is a data-layout and cache issue, distinct from a race condition.
 
-Với dữ liệu đơn giản, atomic operation có thể thay thế mutex trong một số trường hợp. Nhưng khi một bất biến liên quan nhiều trường hoặc nhiều bước, atomic trên từng trường riêng lẻ có thể không bảo vệ được toàn bộ trạng thái. Chỉ chọn giải pháp không khóa khi đã xác định rõ thuật toán, quan hệ bộ nhớ và các trạng thái trung gian mà luồng khác có thể quan sát.
+For simple data, atomic operations can sometimes replace mutexes. However, when an invariant spans multiple fields or steps, per-field atomics may fail to protect the overall state. Choose a lock-free approach only after clearly specifying the algorithm, memory relations, and observable intermediate states.
 
-## 8. Quy trình thiết kế và rà soát khóa
+## 8. Process for Designing and Reviewing Locks
 
-Khi thiết kế một thành phần có trạng thái dùng chung, có thể áp dụng quy trình sau:
+When designing a component with shared state, follow this process:
 
-1. **Liệt kê trạng thái có thể thay đổi:** xác định trường nào được đọc hoặc ghi từ nhiều luồng.
-2. **Giảm chia sẻ:** chuyển dữ liệu về phạm vi cục bộ, bất biến, quyền sở hữu riêng hoặc hàng đợi thông điệp nếu phù hợp.
-3. **Xác định bất biến:** ghi rõ những trường và điều kiện phải được bảo vệ như một đơn vị.
-4. **Chọn cơ chế đồng bộ:** mutex, read-write lock, atomic hoặc truyền thông điệp dựa trên mô hình truy cập.
-5. **Đặt thứ tự khóa:** gán rank hoặc định danh ổn định; kiểm tra mọi đường gọi lồng nhau và mọi tài nguyên được khóa.
-6. **Ràng buộc vòng đời:** khởi tạo trước khi công bố, dùng guard để nhả khóa, và chỉ hủy sau khi mọi luồng đã dừng truy cập.
-7. **Rà soát vùng khóa:** tìm I/O, callback, chờ đợi, thao tác chậm và tham chiếu thoát khỏi vùng khóa.
-8. **Kiểm thử đồng thời:** thử nhiều luồng, nhiều thứ tự thao tác, tải cao, đường lỗi, shutdown và khởi động lại.
-9. **Quan sát khi chạy:** theo dõi thời gian chờ khóa, thời gian giữ khóa, deadlock, starvation và độ trễ.
+1. **List mutable state:** identify fields read or written by multiple threads.
+2. **Reduce sharing:** move data to local scope, immutability, single ownership, or message queues where appropriate.
+3. **Define invariants:** record which fields and conditions must be protected as a unit.
+4. **Select synchronization primitives:** mutex, read-write lock, atomic, or message passing based on access patterns.
+5. **Establish lock ordering:** assign ranks or stable IDs; check all nested call paths and locked resources.
+6. **Bind lifetimes:** initialize before publication, use guards to unlock, and destroy only after all threads stop accessing.
+7. **Audit locked regions:** check for I/O, callbacks, waits, slow operations, and references escaping the lock.
+8. **Test concurrently:** test multiple threads, operation orderings, high loads, error paths, shutdown, and restarts.
+9. **Observe at runtime:** monitor lock wait times, hold times, deadlocks, starvation, and latency.
 
-Một số câu hỏi hữu ích khi review mã nguồn:
+Useful code-review questions:
 
-- Có luồng nào truy cập trường này mà không dùng cùng mutex không?
-- Có đường gọi nào lấy khóa theo thứ tự khác không?
-- Hàm đang giữ khóa có gọi callback hoặc chờ I/O không?
-- Nếu có ngoại lệ hoặc trả về sớm, guard có nhả khóa không?
-- Đối tượng có thể bị hủy khi worker vẫn đang dùng hoặc chờ khóa không?
-- Có tham chiếu tới dữ liệu nội bộ được dùng sau khi nhả khóa không?
-- Có thể chuyển quyền sở hữu hoặc dùng dữ liệu bất biến để bỏ bớt khóa không?
+- Can any thread access this field without using the same mutex?
+- Can any call path acquire locks in a different order?
+- Does a lock-holding function call callbacks or wait on I/O?
+- On exceptions or early returns, do guards release locks?
+- Can the object be destroyed while workers still use or wait on the lock?
+- Are references to internal data used after releasing the lock?
+- Can ownership transfer or immutable data eliminate locks?
 
-## 9. Ví dụ tổng hợp: cập nhật hai tài khoản
+## 9. Integrated Example: Updating Two Accounts
 
-Xét dịch vụ xử lý chuyển tiền giữa các tài khoản. Mỗi tài khoản có số dư và mutex riêng. Một giao dịch phải kiểm tra số dư nguồn, trừ tiền nguồn và cộng tiền đích như một thao tác nhất quán.
+Consider a service processing transfers between accounts. Each account has a balance and its own mutex. A transaction must check the source balance, debit the source, and credit the destination as a consistent operation.
 
-Nếu chỉ khóa tài khoản nguồn, một luồng khác có thể đọc hoặc cập nhật tài khoản đích giữa lúc giao dịch đang thực hiện. Nếu các luồng lấy khóa theo hướng chuyển tiền, giao dịch A sang B và B sang A có thể deadlock. Nếu tài khoản bị hủy khi giao dịch vẫn đang chạy, mutex và số dư có thể bị truy cập sau khi vòng đời của chúng kết thúc.
+Locking only the source account allows another thread to read or update the destination account mid-transaction. Locking in transfer direction allows A-to-B and B-to-A transfers to deadlock. Destroying an account while a transaction runs allows mutexes and balances to be accessed after their lifetimes end.
 
-Thiết kế an toàn cần phối hợp các nguyên tắc:
+A safe design combines these principles:
 
-- Mỗi tài khoản sở hữu mutex bảo vệ số dư của chính nó.
-- Giao dịch trên hai tài khoản lấy cả hai mutex theo thứ tự định danh ổn định.
-- Hai số dư được kiểm tra và cập nhật trong cùng vùng khóa.
-- Guard tự động nhả cả hai khóa khi hàm kết thúc hoặc có lỗi.
-- Đối tượng tài khoản được giữ sống trong toàn bộ thời gian giao dịch.
-- Việc đóng dịch vụ dừng nhận giao dịch mới, chờ các giao dịch đang chạy kết thúc rồi mới hủy tài khoản.
+- Each account owns a mutex protecting its own balance.
+- Two-account transactions acquire both mutexes in stable identifier order.
+- Both balances are checked and updated inside the same locked region.
+- Guards automatically release both locks when the function exits or errors.
+- Account objects are kept alive for the entire duration of the transaction.
+- Service shutdown stops accepting new transactions, waits for in-flight transactions to finish, and only then destroys accounts.
 
-Khi các điều kiện trên được bảo đảm, hai giao dịch độc lập có thể chạy đồng thời nếu chúng dùng các cặp tài khoản khác nhau; các giao dịch có tài khoản chung sẽ được tuần tự hóa tại những khóa liên quan. Đây là sự đánh đổi có chủ đích giữa tính nhất quán và mức độ song song.
+When these conditions hold, two independent transactions can run concurrently if they involve disjoint account pairs; transactions sharing an account serialize on the relevant locks. This is an intentional trade-off between consistency and parallelism.
 
-## 10. Những điểm cần ghi nhớ
+## 10. Key Points to Remember
 
-Giảm chia sẻ trạng thái làm giảm số điểm tranh chấp và giúp hệ thống dễ suy luận hơn. Khi phải chia sẻ dữ liệu có thể thay đổi, khóa cần bảo vệ một bất biến rõ ràng và mọi luồng phải tuân thủ cùng giao thức truy cập. Nếu cần nhiều khóa, một thứ tự toàn cục nhất quán sẽ loại bỏ nguyên nhân chờ vòng tròn thường dẫn đến deadlock.
+Reducing shared state shrinks contention points and makes systems easier to reason about. When mutable data must be shared, locks must protect clear invariants and all threads must follow the same access protocol. When multiple locks are needed, a consistent global order eliminates the circular wait that causes deadlock.
 
-Vòng đời khóa gắn chặt với vòng đời dữ liệu và các luồng sử dụng dữ liệu đó. Hãy khởi tạo trước khi công bố, tự động nhả khóa theo phạm vi, không để tham chiếu vượt khỏi thời gian bảo vệ và chỉ giải phóng đối tượng sau khi mọi luồng đã ngừng truy cập. Kết hợp các nguyên tắc này giúp hệ thống đa luồng giữ được tính đúng đắn, khả năng mở rộng và khả năng dừng an toàn.
+Lock lifetimes are tightly coupled to the lifetimes of data and the threads using it. Initialize before publishing, release automatically by scope, never let references outlive lock protection, and free objects only after all threads stop accessing them. Combining these principles keeps multithreaded systems correct, scalable, and safely stoppable.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao dữ liệu bất biến có thể được nhiều luồng đọc mà không cần mutex bảo vệ các lần đọc?
-2. Chia nhỏ một khóa lớn thành nhiều khóa nhỏ cải thiện khả năng chạy đồng thời như thế nào, và tạo thêm rủi ro gì?
-3. Hãy mô tả tình huống hai luồng lấy hai mutex theo thứ tự ngược nhau dẫn đến deadlock.
-4. Vì sao thứ tự lấy khóa toàn cục có thể phá điều kiện chờ vòng tròn?
-5. Một hàm trả về tham chiếu tới dữ liệu nội bộ sau khi nhả mutex có thể gây lỗi gì?
-6. Vì sao phải chờ tất cả worker kết thúc trước khi hủy đối tượng chứa mutex?
-7. RAII hoặc `try/finally` giúp xử lý những đường thoát nào của đoạn mã đang giữ khóa?
-8. Phân biệt tranh chấp khóa với false sharing?
+1. Why can immutable data be read by multiple threads without mutexes protecting reads?
+2. How does splitting one coarse lock into multiple fine locks improve concurrency, and what new risks does it introduce?
+3. Describe a scenario where two threads acquiring two mutexes in reverse order causes deadlock.
+4. Why can global lock ordering break the circular wait condition?
+5. What bug can occur when a function returns a reference to internal data after releasing a mutex?
+6. Why must all workers finish before destroying an object containing a mutex?
+7. Which exit paths of lock-holding code do RAII or `try`/`finally` help handle?
+8. Distinguish lock contention from false sharing.

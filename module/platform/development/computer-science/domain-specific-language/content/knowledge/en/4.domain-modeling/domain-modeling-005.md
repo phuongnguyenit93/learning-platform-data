@@ -1,243 +1,243 @@
-# Chuyển đổi trạng thái trong mô hình miền
+# State Transitions in a Domain Model
 
-Trong một hệ thống phần mềm, một đối tượng miền thường trải qua nhiều giai đoạn trong vòng đời của nó. Đơn hàng được tạo, xác nhận, thanh toán, giao hàng rồi hoàn tất. Yêu cầu hỗ trợ được mở, tiếp nhận, xử lý và đóng. Tài khoản có thể ở trạng thái chờ xác minh, đang hoạt động, bị khóa hoặc đã đóng.
+In a software system, a domain object typically goes through multiple stages during its lifecycle. An order is created, confirmed, paid, shipped, and completed. A support ticket is opened, assigned, worked on, and closed. An account can be pending verification, active, locked, or closed.
 
-Mỗi giai đoạn thể hiện một trạng thái của đối tượng tại một thời điểm. Khi một sự kiện hoặc yêu cầu hợp lệ xảy ra, đối tượng có thể chuyển từ trạng thái hiện tại sang trạng thái khác. Quy tắc xác định trạng thái nào được phép chuyển sang trạng thái nào, trong điều kiện nào và kèm theo hành động gì được gọi là **chuyển đổi trạng thái** (*state transition*).
+Each stage represents a state of the object at a point in time. When a valid event or request occurs, the object can move from its current state to another state. The rules defining which state may transition to which state, under what conditions, and accompanied by what actions are called **state transitions**.
 
-Trong mô hình miền, chuyển đổi trạng thái giúp mô tả vòng đời và bảo vệ các quy tắc nghiệp vụ. Khi biểu diễn các quy tắc đó bằng một ngôn ngữ đặc tả miền (DSL), nhóm phát triển có thể đọc, kiểm tra và quản lý quy trình theo khái niệm của nghiệp vụ thay vì rải các điều kiện trạng thái ở nhiều nơi trong mã nguồn.
+In a domain model, state transitions describe the lifecycle and protect business rules. When expressing those rules using a domain-specific language (DSL), the development team can read, check, and manage workflows in business terms instead of scattering state checks throughout the codebase.
 
-## 1. Trạng thái và chuyển đổi trạng thái là gì?
+## 1. What Are States and State Transitions?
 
-### 1.1. Trạng thái
+### 1.1. State
 
-Trạng thái (*state*) mô tả tình trạng hiện tại của một đối tượng hoặc một phần của hệ thống, xét theo những đặc điểm có ý nghĩa đối với miền bài toán.
+A **state** describes the current condition of an object or part of a system, based on characteristics that are meaningful to the problem domain.
 
-Ví dụ, một đơn hàng có thể có các trạng thái:
+For example, an order may have the following states:
 
-- **Draft:** đơn hàng đang được soạn.
-- **PendingPayment:** đơn hàng đã gửi và đang chờ thanh toán.
-- **Paid:** thanh toán đã được xác nhận.
-- **Shipped:** hàng đã được bàn giao cho đơn vị vận chuyển.
-- **Delivered:** hàng đã được giao thành công.
-- **Cancelled:** đơn hàng đã bị hủy.
+- **Draft:** the order is being drafted.
+- **PendingPayment:** the order has been submitted and is awaiting payment.
+- **Paid:** payment has been confirmed.
+- **Shipped:** goods have been handed over to the carrier.
+- **Delivered:** goods have been delivered successfully.
+- **Cancelled:** the order has been cancelled.
 
-Trạng thái không nhất thiết chỉ là một chuỗi ký tự hay một cột trong cơ sở dữ liệu. Nó là một khái niệm miền có ý nghĩa và ảnh hưởng đến những hành vi được phép của đối tượng.
+A state is not merely a string or a database column. It is a meaningful domain concept that governs which behaviors are permitted on the object.
 
-Chẳng hạn, một đơn hàng ở trạng thái Draft có thể cho phép thêm hoặc xóa sản phẩm. Một đơn hàng ở trạng thái Shipped thường không còn cho phép thay đổi danh sách sản phẩm như khi đang soạn. Nếu hệ thống chỉ lưu một giá trị status mà không xác định các quy tắc liên quan, trạng thái đó chưa tạo thành một mô hình vòng đời đầy đủ.
+For instance, an order in `Draft` may allow adding or removing products. An order in `Shipped` generally no longer allows modifying the product list the way it did while drafting. If the system only stores a `status` value without defining associated rules, that status does not yet form a complete lifecycle model.
 
-### 1.2. Chuyển đổi trạng thái
+### 1.2. State Transition
 
-Chuyển đổi trạng thái (*transition*) là sự thay đổi có quy tắc từ trạng thái nguồn sang trạng thái đích khi một tác nhân hoặc sự kiện phù hợp xảy ra.
+A **transition** is a rule-governed change from a source state to a target state when an appropriate trigger or event occurs.
 
-Một chuyển đổi thường có các thành phần:
+A transition typically has the following components:
 
-| Thành phần | Ý nghĩa | Ví dụ với đơn hàng |
+| Component | Meaning | Order Example |
 |---|---|---|
-| Trạng thái nguồn | Trạng thái hiện tại cần có | PendingPayment |
-| Tác nhân kích hoạt | Lệnh hoặc sự kiện khởi đầu việc xử lý | Xác nhận đã nhận tiền |
-| Điều kiện bảo vệ (*guard*) | Điều kiện phải đúng để chuyển đổi được phép | Số tiền nhận đủ giá trị đơn hàng |
-| Hành động (*action*) | Việc cần thực hiện khi chuyển đổi thành công | Ghi nhận thời điểm thanh toán |
-| Trạng thái đích | Trạng thái sau khi chuyển đổi | Paid |
-| Sự kiện miền phát ra | Sự kiện mô tả điều đã xảy ra | OrderPaid |
+| Source state | Required current state | PendingPayment |
+| Trigger | Command or event initiating processing | Confirm payment received |
+| Guard condition (*guard*) | Condition that must hold for the transition to be allowed | Received amount covers full order value |
+| Action | Work to perform when the transition succeeds | Record payment timestamp |
+| Target state | State after the transition | Paid |
+| Emitted domain event | Event describing what happened | OrderPaid |
 
-Ví dụ, đơn hàng chỉ chuyển từ PendingPayment sang Paid khi hệ thống xác nhận đã nhận đủ tiền. Nếu số tiền thiếu hoặc thông tin thanh toán không hợp lệ, chuyển đổi không được thực hiện.
+For example, an order transitions from `PendingPayment` to `Paid` only when the system confirms full payment has been received. If the amount is short or payment details are invalid, the transition is not executed.
 
-Có thể mô tả ngắn gọn một chuyển đổi như sau:
+A transition can be summarized concisely as:
 
 ~~~text
-PendingPayment --[PaymentConfirmed và đủ tiền]--> Paid
+PendingPayment --[PaymentConfirmed and sufficient amount]--> Paid
 ~~~
 
-Mũi tên thể hiện hướng chuyển đổi. Phần trong ngoặc vuông thể hiện điều kiện hoặc tác nhân để chuyển đổi xảy ra.
+The arrow indicates transition direction. The part in square brackets indicates the condition or trigger required for the transition to occur.
 
-### 1.3. Mô hình máy trạng thái
+### 1.3. State Machine Model
 
-Một tập hợp trạng thái và các chuyển đổi giữa chúng có thể được biểu diễn bằng máy trạng thái hữu hạn (*finite-state machine*, FSM).
+A set of states and transitions between them can be represented by a finite-state machine (FSM).
 
-Ở dạng cơ bản, máy trạng thái có:
+In its basic form, a state machine consists of:
 
-- Tập trạng thái có thể có.
-- Trạng thái khởi đầu.
-- Tập sự kiện hoặc đầu vào có thể kích hoạt chuyển đổi.
-- Quy tắc chuyển từ trạng thái này sang trạng thái khác.
-- Có thể có một hoặc nhiều trạng thái kết thúc.
+- A set of possible states.
+- An initial state.
+- A set of events or inputs that can trigger transitions.
+- Rules for transitioning from one state to another.
+- Zero, one, or more terminal states.
 
-Có thể ký hiệu một máy trạng thái đơn giản là:
+A simple state machine can be notated as:
 
 \[
 M = (S, E, T, s_0, F)
 \]
 
-Trong đó:
+Where:
 
-- \(S\) là tập trạng thái.
-- \(E\) là tập sự kiện hoặc đầu vào.
-- \(T\) là tập quy tắc chuyển đổi.
-- \(s_0\) là trạng thái khởi đầu.
-- \(F\) là tập trạng thái kết thúc, nếu miền bài toán có khái niệm kết thúc.
+- \(S\) is the set of states.
+- \(E\) is the set of events or inputs.
+- \(T\) is the set of transition rules.
+- \(s_0\) is the initial state.
+- \(F\) is the set of final states, if the domain has a concept of termination.
 
-Một quy tắc trong \(T\) có thể được mô tả bằng bộ ba trạng thái nguồn, sự kiện và trạng thái đích. Khi có điều kiện bảo vệ hoặc hành động, quy tắc sẽ có thêm thông tin tương ứng.
+A rule in \(T\) can be described as a triple of source state, event, and target state. When guards or actions are present, the rule carries the corresponding information.
 
-Mô hình này giúp trả lời một câu hỏi quan trọng: từ trạng thái hiện tại, hệ thống cho phép đi đến những trạng thái nào khi nhận một đầu vào cụ thể?
+This model helps answer a crucial question: from the current state, which states does the system allow reaching upon receiving a specific input?
 
-## 2. Vì sao chuyển đổi trạng thái quan trọng trong mô hình miền?
+## 2. Why Are State Transitions Important in a Domain Model?
 
-### 2.1. Mô tả vòng đời của đối tượng
+### 2.1. Describing an Object's Lifecycle
 
-Nhiều đối tượng miền không tồn tại ở một trạng thái cố định. Chúng được tạo ra, thay đổi, hoàn tất hoặc bị hủy theo một vòng đời.
+Many domain objects do not remain in a fixed state. They are created, changed, completed, or cancelled over a lifecycle.
 
-Nếu vòng đời chỉ được thể hiện gián tiếp qua nhiều cờ Boolean hoặc điều kiện rải rác, người đọc khó hiểu một đối tượng đang ở giai đoạn nào và bước tiếp theo có thể là gì. Mô hình trạng thái làm rõ các giai đoạn đó.
+If the lifecycle is expressed only indirectly through multiple Boolean flags and scattered conditions, readers struggle to tell what stage an object is in and what the next valid step might be. A state model makes those stages explicit.
 
-Ví dụ, một yêu cầu hỗ trợ có thể đi qua:
+For example, a support ticket may pass through:
 
 ~~~text
 Open -> Assigned -> InProgress -> Resolved -> Closed
 ~~~
 
-Từ mô hình này, nhóm có thể xác định khi nào yêu cầu được phân công, ai được phép xử lý, điều kiện nào cho phép đánh dấu đã giải quyết và khi nào yêu cầu được đóng.
+From this model, the team can determine when a ticket is assigned, who is allowed to work on it, what condition permits marking it resolved, and when it gets closed.
 
-### 2.2. Bảo vệ quy tắc nghiệp vụ
+### 2.2. Protecting Business Rules
 
-Quy tắc nghiệp vụ thường phụ thuộc vào trạng thái hiện tại. Không phải thao tác nào cũng hợp lệ ở mọi thời điểm.
+Business rules often depend on current state. Not every operation is valid at all times.
 
-Ví dụ:
+Examples:
 
-- Không thể giao một đơn hàng chưa được thanh toán.
-- Không thể hoàn tiền cho một giao dịch chưa thu tiền.
-- Không thể đóng một yêu cầu hỗ trợ chưa được giải quyết nếu quy trình yêu cầu xác nhận kết quả.
-- Không thể kích hoạt tài khoản khi thông tin bắt buộc chưa được xác minh.
+- An unpaid order cannot be shipped.
+- A transaction that has not collected funds cannot be refunded.
+- An unresolved support ticket cannot be closed if the workflow requires result confirmation.
+- An account cannot be activated when required information has not been verified.
 
-Nếu mọi nơi trong ứng dụng đều tự kiểm tra các điều kiện này, cách triển khai dễ bị lặp lại và không nhất quán. Khi quy tắc thay đổi, một số đường xử lý có thể bị bỏ sót.
+If every part of the application checks these conditions independently, implementations easily duplicate and diverge. When a rule changes, some processing paths can be missed.
 
-Đặt quy tắc chuyển đổi tại nơi chịu trách nhiệm về vòng đời của đối tượng giúp các thao tác phải tuân theo cùng một mô hình.
+Placing transition rules at the component responsible for the object's lifecycle ensures all operations obey the same model.
 
-### 2.3. Làm rõ hành vi hợp lệ và không hợp lệ
+### 2.3. Clarifying Valid and Invalid Behaviors
 
-Một mô hình chuyển đổi xác định cả những gì được phép và những gì bị cấm. Đây là thông tin hữu ích cho lập trình viên, người kiểm thử, người vận hành và chuyên gia nghiệp vụ.
+A transition model defines both what is permitted and what is forbidden. This is useful information for developers, testers, operators, and domain experts.
 
-Ví dụ, nếu đơn hàng đã ở trạng thái Delivered, lệnh Ship lần nữa phải bị từ chối. Nếu đơn hàng đã ở trạng thái Cancelled, lệnh Pay có thể không còn hợp lệ. Các trường hợp bị từ chối cũng là một phần của hợp đồng miền.
+For example, if an order is already in `Delivered`, another `Ship` command must be rejected. If an order is in `Cancelled`, a `Pay` command may no longer be valid. Rejection cases are also part of the domain contract.
 
-### 2.4. Hỗ trợ kiểm thử và theo dõi
+### 2.4. Supporting Testing and Auditing
 
-Khi các chuyển đổi được mô tả rõ ràng, nhóm có thể xây dựng kiểm thử cho từng đường đi, từng điều kiện và từng trường hợp bị từ chối. Hệ thống cũng có thể ghi lại chuyển đổi để giải thích vì sao đối tượng đang ở trạng thái hiện tại.
+When transitions are explicitly described, the team can build tests for every path, every condition, and every rejected case. The system can also log transitions to explain why an object is in its current state.
 
-Lịch sử chuyển đổi hữu ích trong các miền cần kiểm toán, chẳng hạn tài chính, đơn hàng, quản lý hồ sơ hoặc phê duyệt. Bản ghi nên chứa thông tin cần thiết như trạng thái trước, trạng thái sau, thời điểm, tác nhân và lý do, theo yêu cầu của miền.
+Transition history is valuable in domains requiring auditability, such as finance, orders, records management, or approvals. Logs should capture required details such as previous state, next state, timestamp, actor, and reason, per domain requirements.
 
-## 3. Phân biệt trạng thái, lệnh và sự kiện
+## 3. Distinguishing States, Commands, and Events
 
-Ba khái niệm này có liên quan nhưng không đồng nghĩa.
+These three concepts are related but not synonymous.
 
-### 3.1. Trạng thái là tình trạng hiện tại
+### 3.1. State Is the Current Condition
 
-Trạng thái trả lời câu hỏi: **Đối tượng hiện đang ở giai đoạn nào?**
+State answers the question: **What stage is the object currently in?**
 
-Ví dụ: một đơn hàng đang ở trạng thái PendingPayment.
+Example: an order is currently in the `PendingPayment` state.
 
-### 3.2. Lệnh là yêu cầu thực hiện một hành động
+### 3.2. A Command Is a Request to Perform an Action
 
-Lệnh (*command*) thể hiện mong muốn của người dùng hoặc một thành phần hệ thống. Lệnh có thể thành công hoặc bị từ chối tùy vào trạng thái và quy tắc nghiệp vụ.
+A **command** expresses the intent of a user or system component to request an action. A command may succeed or be rejected depending on current state and business rules.
 
-Ví dụ:
+Examples:
 
-- SubmitOrder: yêu cầu gửi đơn hàng.
-- CancelOrder: yêu cầu hủy đơn hàng.
-- ConfirmPayment: yêu cầu xác nhận thanh toán.
+- `SubmitOrder`: request to submit an order.
+- `CancelOrder`: request to cancel an order.
+- `ConfirmPayment`: request to confirm payment.
 
-Lệnh không khẳng định hành động đã xảy ra. Việc nhận được CancelOrder không có nghĩa đơn hàng chắc chắn đã bị hủy.
+A command does not assert that the action has already occurred. Receiving `CancelOrder` does not mean the order has definitely been cancelled.
 
-### 3.3. Sự kiện là điều đã xảy ra
+### 3.3. An Event Is Something That Has Happened
 
-Sự kiện miền (*domain event*) mô tả một sự việc đã xảy ra và có ý nghĩa với miền.
+A **domain event** describes a fact that has occurred and is meaningful to the domain.
 
-Ví dụ:
+Examples:
 
-- OrderSubmitted: đơn hàng đã được gửi.
-- OrderCancelled: đơn hàng đã bị hủy.
-- PaymentReceived: hệ thống đã nhận được thanh toán.
+- `OrderSubmitted`: the order has been submitted.
+- `OrderCancelled`: the order has been cancelled.
+- `PaymentReceived`: the system has received payment.
 
-Sự kiện thường được phát ra sau khi quy tắc nghiệp vụ được kiểm tra và thay đổi trạng thái được chấp nhận. Các thành phần khác có thể đăng ký nhận sự kiện để thực hiện công việc tiếp theo.
+Events are typically emitted after business rules are checked and the state change is accepted. Other components can subscribe to events to perform follow-up work.
 
-Luồng xử lý có thể được hình dung như sau:
+The processing flow can be visualized as follows:
 
 ~~~text
 Command
    |
    v
-Kiểm tra trạng thái và điều kiện
+Check state and conditions
    |
    v
-Thực hiện chuyển đổi
+Execute transition
    |
-   +----> Cập nhật trạng thái
+   +----> Update state
    |
-   +----> Phát sinh Domain Event
+   +----> Emit Domain Event
 ~~~
 
-Ví dụ, người dùng gửi lệnh CancelOrder. Đối tượng đơn hàng kiểm tra xem trạng thái hiện tại có cho phép hủy không. Nếu hợp lệ, đối tượng chuyển sang Cancelled và phát sinh OrderCancelled. Nếu không hợp lệ, lệnh bị từ chối và sự kiện OrderCancelled không được phát ra.
+For example, a user sends a `CancelOrder` command. The order object checks whether its current state permits cancellation. If valid, it transitions to `Cancelled` and emits `OrderCancelled`. If invalid, the command is rejected and `OrderCancelled` is not emitted.
 
-Sự kiện bên ngoài như PaymentProviderConfirmed có thể được tiếp nhận và xử lý để tạo ra một chuyển đổi trong miền. Cần xác định rõ sự kiện nào là đầu vào, sự kiện nào là kết quả do chính miền phát ra, tránh đặt tên khiến người đọc nhầm lẫn.
+External events such as `PaymentProviderConfirmed` can be received and processed to drive a transition in the domain. Clearly distinguish which events are inputs and which events are outputs emitted by the domain itself, avoiding naming that misleads readers.
 
-## 4. Các loại điều kiện và hành động trong chuyển đổi
+## 4. Types of Conditions and Actions in Transitions
 
-### 4.1. Điều kiện bảo vệ (guard)
+### 4.1. Guard Conditions (Guards)
 
-Guard là biểu thức phải đúng để một chuyển đổi được phép xảy ra. Guard thường kiểm tra dữ liệu của đối tượng, quyền của tác nhân hoặc kết quả của một quy tắc nghiệp vụ.
+A guard is an expression that must evaluate to true for a transition to be allowed. Guards typically inspect the object's data, the actor's permissions, or the outcome of a business rule.
 
-Ví dụ, chuyển đơn hàng từ Draft sang PendingPayment có thể yêu cầu:
+For example, transitioning an order from `Draft` to `PendingPayment` may require:
 
-- Đơn hàng có ít nhất một sản phẩm.
-- Địa chỉ giao hàng hợp lệ.
-- Giá trị đơn hàng lớn hơn không.
-- Người gửi có quyền gửi đơn hàng.
+- The order has at least one product.
+- The shipping address is valid.
+- The order value is greater than zero.
+- The submitter has permission to submit the order.
 
-Một guard cần có ngữ nghĩa rõ ràng. Nếu điều kiện sai, hệ thống nên trả về lỗi miền có thể hiểu được, chẳng hạn “đơn hàng chưa có sản phẩm”, thay vì chỉ trả về một lỗi kỹ thuật chung chung.
+A guard should have clear semantics. If the condition fails, the system should return an understandable domain error—such as "order has no items"—rather than returning only a generic technical error.
 
-### 4.2. Hành động khi chuyển đổi
+### 4.2. Actions on Transition
 
-Action là công việc được thực hiện khi chuyển đổi thành công. Có thể chia thành:
+An action is work executed when a transition succeeds. Actions can be grouped into:
 
-- Thay đổi dữ liệu nội bộ của đối tượng.
-- Ghi nhận thời điểm hoặc tác nhân thực hiện.
-- Tạo sự kiện miền.
-- Lập yêu cầu cho một thành phần bên ngoài thực hiện công việc tiếp theo.
+- Modifying the object's internal data.
+- Recording the timestamp or actor performing the action.
+- Creating a domain event.
+- Issuing a request for an external component to perform follow-up work.
 
-Không phải mọi hành động đều nên được thực hiện trực tiếp trong đối tượng miền. Việc gọi dịch vụ thanh toán, gửi email hoặc gọi API vận chuyển thường thuộc trách nhiệm của lớp ứng dụng hoặc một thành phần tích hợp. Đối tượng miền nên bảo vệ quy tắc và biểu diễn thay đổi thuộc về chính nó.
+Not every action should execute directly inside the domain object. Calling payment services, sending emails, or calling shipping APIs usually belongs to the application layer or an integration component. The domain object should protect rules and express changes belonging to itself.
 
-Ví dụ, khi đơn hàng được xác nhận thanh toán, đối tượng có thể chuyển trạng thái sang Paid và phát ra OrderPaid. Một bộ xử lý sự kiện có thể nhận OrderPaid rồi yêu cầu hệ thống kho chuẩn bị hàng.
+For example, when an order's payment is confirmed, the object can transition to `Paid` and emit `OrderPaid`. An event handler can receive `OrderPaid` and ask the warehouse system to prepare the shipment.
 
-### 4.3. Hành động khi vào hoặc rời trạng thái
+### 4.3. Entry and Exit Actions
 
-Một số mô hình máy trạng thái hỗ trợ hành động khi đối tượng đi vào (*entry action*) hoặc rời khỏi (*exit action*) một trạng thái.
+Some state machine models support actions when an object enters (*entry action*) or exits (*exit action*) a state.
 
-Ví dụ:
+Examples:
 
-- Khi vào trạng thái InProgress, ghi nhận thời điểm bắt đầu xử lý.
-- Khi rời trạng thái InProgress, ghi nhận thời lượng xử lý.
-- Khi vào trạng thái Closed, khóa việc chỉnh sửa nội dung yêu cầu.
+- Upon entering `InProgress`, record the processing start timestamp.
+- Upon exiting `InProgress`, record the processing duration.
+- Upon entering `Closed`, lock editing of the ticket content.
 
-Các hành động này cần được dùng có chủ đích. Nếu chúng gây tác động bên ngoài hoặc có thể thất bại độc lập với việc lưu trạng thái, cần thiết kế cách xử lý lỗi và thử lại phù hợp.
+These actions should be used deliberately. If they produce external side effects or can fail independently of state persistence, design appropriate error handling and retry mechanisms.
 
-### 4.4. Chuyển đổi tự động và chuyển đổi có tác nhân
+### 4.4. Automatic and Triggered Transitions
 
-Một số chuyển đổi xảy ra do người dùng hoặc hệ thống gửi lệnh, chẳng hạn khách hàng yêu cầu hủy đơn. Một số chuyển đổi có thể xảy ra do thời gian hoặc điều kiện tự động, chẳng hạn yêu cầu hết hạn sau một khoảng thời gian.
+Some transitions occur because a user or system sends a command, such as a customer requesting order cancellation. Other transitions can occur due to time or automatic conditions, such as a request expiring after a timeout period.
 
-Với chuyển đổi theo thời gian, cần xác định:
+For time-based transitions, determine:
 
-- Mốc thời gian được tính từ đâu.
-- Múi giờ và cách xử lý thời gian mùa hè nếu liên quan.
-- Hệ thống nào chịu trách nhiệm kích hoạt.
-- Điều gì xảy ra nếu bộ lập lịch chạy trễ hoặc chạy lặp.
-- Cách bảo đảm cùng một chuyển đổi không được áp dụng sai nhiều lần.
+- Where the time baseline is measured from.
+- Time zones and daylight saving time handling if relevant.
+- Which system is responsible for triggering.
+- What happens if the scheduler runs late or runs repeatedly.
+- How to ensure the same transition is not erroneously applied multiple times.
 
-Một bộ lập lịch thường gửi lệnh hoặc sự kiện đến mô hình miền. Quy tắc chuyển đổi vẫn cần được xác thực ở nơi có thẩm quyền thay đổi trạng thái.
+A scheduler typically dispatches a command or event to the domain model. Transition rules must still be validated by the authority owning state changes.
 
-## 5. Ví dụ mô hình vòng đời đơn hàng
+## 5. Example Order Lifecycle Model
 
-Xét một hệ thống bán hàng có vòng đời đơn hàng đơn giản. Đơn hàng được tạo ở trạng thái Draft. Khi khách hàng gửi đơn, hệ thống kiểm tra thông tin và chuyển sang PendingPayment. Sau khi nhận đủ tiền, đơn hàng chuyển sang Paid. Khi hàng được bàn giao cho đơn vị vận chuyển, đơn hàng chuyển sang Shipped. Khi xác nhận giao thành công, đơn hàng chuyển sang Delivered.
+Consider a sales system with a simple order lifecycle. An order is created in `Draft`. When the customer submits the order, the system validates information and moves to `PendingPayment`. After receiving full payment, the order moves to `Paid`. When goods are handed over to the carrier, the order moves to `Shipped`. Once delivery is confirmed successful, the order moves to `Delivered`.
 
-Đơn hàng cũng có thể bị hủy ở một số giai đoạn trước khi giao hàng. Quy tắc cụ thể phụ thuộc vào chính sách nghiệp vụ, ví dụ có thể cho phép hủy khi đang chờ thanh toán hoặc đã thanh toán nhưng kho chưa bàn giao hàng.
+An order may also be cancelled at certain stages prior to delivery. Exact rules depend on business policy—for example, permitting cancellation while awaiting payment or after payment if the warehouse has not yet dispatched the shipment.
 
-### 5.1. Sơ đồ chuyển đổi
+### 5.1. Transition Diagram
 
 ~~~mermaid
 stateDiagram-v2
@@ -253,33 +253,33 @@ stateDiagram-v2
     Cancelled --> [*]
 ~~~
 
-Sơ đồ minh họa một vòng đời có nhiều nhánh. Trong hệ thống thực tế, chuyển đổi Paid sang Cancelled có thể yêu cầu quy trình hoàn tiền hoặc xác nhận từ kho. Sơ đồ chỉ thể hiện trạng thái; điều kiện và hành động chi tiết cần được mô tả thêm.
+The diagram illustrates a lifecycle with multiple branches. In a real system, transitioning from `Paid` to `Cancelled` may require a refund workflow or confirmation from the warehouse. The diagram shows only states; detailed conditions and actions must be described separately.
 
-### 5.2. Bảng chuyển đổi
+### 5.2. Transition Table
 
-| Trạng thái hiện tại | Tác nhân hoặc sự kiện | Điều kiện | Trạng thái tiếp theo |
+| Current State | Trigger or Event | Condition | Next State |
 |---|---|---|---|
-| Draft | SubmitOrder | Có sản phẩm và địa chỉ giao hàng hợp lệ | PendingPayment |
-| Draft | CancelOrder | Đơn hàng thuộc quyền của người yêu cầu | Cancelled |
-| PendingPayment | PaymentConfirmed | Số tiền nhận đủ và giao dịch hợp lệ | Paid |
-| PendingPayment | CancelOrder | Chưa có thanh toán được xác nhận | Cancelled |
-| Paid | ShipmentDispatched | Kho đã xác nhận bàn giao hàng | Shipped |
-| Paid | CancelApproved | Chính sách cho phép hủy và đã xử lý nghĩa vụ hoàn tiền | Cancelled |
-| Shipped | DeliveryConfirmed | Đơn vị vận chuyển xác nhận giao thành công | Delivered |
+| Draft | SubmitOrder | Has items and a valid shipping address | PendingPayment |
+| Draft | CancelOrder | Order belongs to requester | Cancelled |
+| PendingPayment | PaymentConfirmed | Full amount received and transaction valid | Paid |
+| PendingPayment | CancelOrder | No confirmed payment exists | Cancelled |
+| Paid | ShipmentDispatched | Warehouse confirmed dispatch | Shipped |
+| Paid | CancelApproved | Policy permits cancellation and refund obligations handled | Cancelled |
+| Shipped | DeliveryConfirmed | Carrier confirmed successful delivery | Delivered |
 
-Bảng này giúp phát hiện các câu hỏi nghiệp vụ cần được trả lời trước khi triển khai:
+This table helps surface business questions that must be answered before implementation:
 
-- Đơn hàng có thể được gửi lại sau khi đã hủy không?
-- Nếu thanh toán đến sau khi đơn hàng bị hủy thì xử lý thế nào?
-- Có cho phép hủy khi hàng đã được bàn giao cho đơn vị vận chuyển không?
-- Đơn hàng đã giao có thể chuyển lại sang trạng thái khác không?
-- Ai có quyền xác nhận từng chuyển đổi?
+- Can an order be resubmitted after cancellation?
+- If payment arrives after the order was cancelled, how is it handled?
+- Is cancellation allowed once goods have been handed over to the carrier?
+- Can a delivered order transition to another state?
+- Who has authority to confirm each transition?
 
-Không nên tự suy đoán câu trả lời cho những trường hợp ảnh hưởng đến chính sách nghiệp vụ. Chúng cần được thống nhất với người chịu trách nhiệm về miền.
+Do not guess answers to cases that affect business policy. They must be agreed upon with the domain owner.
 
-### 5.3. Biểu diễn bằng một DSL minh họa
+### 5.3. Expressing with an Illustrative DSL
 
-Một DSL có thể mô tả máy trạng thái bằng cú pháp chuyên biệt. Ví dụ sau chỉ minh họa ý tưởng; đây không phải cú pháp chuẩn của một thư viện cụ thể:
+A DSL can describe a state machine using specialized syntax. The following example only illustrates the idea; it is not the standard syntax of a specific library:
 
 ~~~text
 stateMachine OrderLifecycle {
@@ -321,20 +321,20 @@ stateMachine OrderLifecycle {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Khai báo state liệt kê các trạng thái hợp lệ.
-- initial xác định trạng thái khởi đầu.
-- final đánh dấu trạng thái kết thúc của vòng đời.
-- from và to xác định trạng thái nguồn và trạng thái đích.
-- guard chứa điều kiện cho phép chuyển đổi.
-- emit mô tả sự kiện miền được phát ra khi chuyển đổi thành công.
+- `state` declarations list valid states.
+- `initial` specifies the starting state.
+- `final` marks terminal states of the lifecycle.
+- `from` and `to` specify the source and target states.
+- `guard` holds the condition permitting the transition.
+- `emit` describes the domain event emitted when the transition succeeds.
 
-Một DSL thực tế cần định nghĩa rõ cú pháp, kiểu dữ liệu, cách tham chiếu thuộc tính miền và cách thực thi. Không nên coi ví dụ minh họa này là định dạng có thể chạy trực tiếp.
+A real DSL must clearly define syntax, data types, how domain attributes are referenced, and how execution works. Do not treat this illustrative example as directly executable syntax.
 
-### 5.4. Biểu diễn trong mã Java
+### 5.4. Representation in Java Code
 
-Với một vòng đời nhỏ, có thể biểu diễn trạng thái bằng enum và đặt hành vi chuyển đổi trong đối tượng miền:
+For a small lifecycle, states can be represented using an `enum` and transition behaviors placed inside the domain object:
 
 ~~~java
 public enum OrderStatus {
@@ -347,7 +347,7 @@ public enum OrderStatus {
 }
 ~~~
 
-Đối tượng đơn hàng cung cấp các phương thức nghiệp vụ thay vì cho phép mọi thành phần tùy ý gán trạng thái:
+The order object provides business methods instead of letting every component assign status arbitrarily:
 
 ~~~java
 public class Order {
@@ -389,354 +389,354 @@ public class Order {
 }
 ~~~
 
-Đây là ví dụ rút gọn để minh họa cách đóng gói quy tắc. Một ứng dụng thực tế cần định nghĩa các trường, kiểu tiền tệ, lỗi miền, cơ chế lưu sự kiện và giao dịch phù hợp.
+This is an abbreviated example illustrating rule encapsulation. A real application needs to define fields, currency types, domain errors, event storage mechanisms, and appropriate transactions.
 
-Ưu điểm của cách làm này là trạng thái được thay đổi thông qua hành vi có ý nghĩa nghiệp vụ. Thành phần bên ngoài không cần biết chi tiết nội bộ để yêu cầu đơn hàng được gửi hoặc xác nhận thanh toán.
+The advantage of this approach is that state changes through behaviors with business meaning. External components do not need to know internal details to request submitting an order or confirming payment.
 
-## 6. Tổ chức chuyển đổi trong mô hình miền
+## 6. Organizing Transitions in the Domain Model
 
-### 6.1. Đặt quyền thay đổi trạng thái đúng nơi
+### 6.1. Placing State Change Authority in the Right Place
 
-Trong thiết kế hướng miền (*Domain-Driven Design*, DDD), một Aggregate là ranh giới nhất quán cho một nhóm đối tượng miền. Aggregate Root chịu trách nhiệm bảo vệ các bất biến của aggregate.
+In Domain-Driven Design (DDD), an Aggregate is a consistency boundary for a group of domain objects. The Aggregate Root is responsible for protecting the aggregate's invariants.
 
-Nếu trạng thái thuộc vòng đời của một aggregate, các chuyển đổi quan trọng thường nên được thực hiện thông qua hành vi của Aggregate Root. Điều này giúp mọi thay đổi đều đi qua cùng một điểm kiểm tra quy tắc.
+If state belongs to an aggregate's lifecycle, important transitions should generally be executed via Aggregate Root behaviors. This ensures all changes pass through the same rule-checking point.
 
-Ví dụ, Order có thể là Aggregate Root và sở hữu trạng thái đơn hàng. Một controller không nên tự đặt Order.status thành Paid sau khi nhận một yêu cầu HTTP. Thay vào đó, lớp ứng dụng gọi phương thức nghiệp vụ như confirmPayment, còn Order tự kiểm tra điều kiện chuyển đổi.
+For example, `Order` can be the Aggregate Root and own order status. A controller should not directly set `Order.status` to `Paid` upon receiving an HTTP request. Instead, the application layer calls a business method such as `confirmPayment`, and `Order` checks the transition conditions itself.
 
-Không phải mọi trạng thái trong hệ thống đều cần thuộc một aggregate lớn. Nếu hai đối tượng có vòng đời độc lập và không cần cập nhật nguyên tử cùng nhau, ép chúng vào cùng một aggregate có thể làm tăng phụ thuộc và giảm khả năng mở rộng.
+Not every state in a system needs to belong to one large aggregate. If two objects have independent lifecycles and do not require atomic updates together, forcing them into the same aggregate can increase coupling and reduce scalability.
 
-### 6.2. Bảo vệ bất biến
+### 6.2. Protecting Invariants
 
-Bất biến (*invariant*) là điều kiện phải luôn đúng đối với mô hình miền ở những ranh giới nhất quán.
+An **invariant** is a condition that must always hold for the domain model at consistency boundaries.
 
-Ví dụ:
+Examples:
 
-- Đơn hàng đã giao phải có thông tin giao hàng thành công.
-- Đơn hàng đã thanh toán phải có tham chiếu đến giao dịch thanh toán hợp lệ.
-- Đơn hàng đã hủy không được tiếp tục chuyển sang Shipped.
-- Số lượng sản phẩm trong đơn hàng không được âm.
+- A delivered order must have successful delivery details.
+- A paid order must hold a reference to a valid payment transaction.
+- A cancelled order must never transition to `Shipped`.
+- Product quantity in an order must not be negative.
 
-Guard kiểm tra điều kiện của một chuyển đổi cụ thể. Invariant áp dụng rộng hơn, bảo đảm trạng thái và dữ liệu của đối tượng luôn nhất quán sau các hành vi được phép.
+A guard checks conditions for a specific transition. Invariants apply more broadly, ensuring the object's state and data stay consistent after permitted behaviors.
 
-Một chuyển đổi có thể thỏa guard nhưng vẫn vi phạm invariant nếu phần cập nhật dữ liệu được thiết kế không đầy đủ. Vì vậy, cần xác định cả hai loại quy tắc.
+A transition might satisfy its guard yet still violate an invariant if data updates are incompletely designed. Therefore, both types of rules must be identified.
 
-### 6.3. Tránh thay đổi trạng thái tùy ý
+### 6.3. Avoiding Arbitrary State Assignment
 
-Một thiết kế dễ gây lỗi là để trạng thái có thể được gán từ bất kỳ lớp nào:
+An error-prone design allows status to be assigned from any class:
 
 ~~~java
 order.setStatus(OrderStatus.DELIVERED);
 ~~~
 
-Lệnh gán này không cho biết đơn hàng đã được giao bằng cách nào, có đủ điều kiện hay không và sự kiện miền nào cần được phát ra. Nó cũng cho phép bỏ qua những bước trung gian bắt buộc.
+This assignment does not state how the order was delivered, whether conditions were met, or which domain event should be emitted. It also permits skipping mandatory intermediate steps.
 
-Nên cung cấp hành vi có ý nghĩa:
+Expose meaningful behaviors instead:
 
 ~~~java
 order.confirmDelivery(deliveryConfirmation);
 ~~~
 
-Phương thức có thể kiểm tra trạng thái hiện tại, xác minh thông tin giao hàng, cập nhật dữ liệu liên quan và ghi nhận sự kiện miền. Nếu có trường hợp quản trị cần sửa dữ liệu đặc biệt, nên mô hình hóa quyền và lý do của thao tác đó một cách rõ ràng.
+The method can check the current state, verify delivery details, update related data, and record a domain event. If administrative overrides are ever required for exceptional data fixes, model the permission and reason for that operation explicitly.
 
-### 6.4. Tách quy tắc miền khỏi điều phối kỹ thuật
+### 6.4. Separating Domain Rules from Technical Orchestration
 
-Lớp ứng dụng thường chịu trách nhiệm điều phối một use case:
+The application layer is usually responsible for orchestrating a use case:
 
-1. Nhận lệnh từ giao diện hoặc API.
-2. Tải aggregate cần xử lý.
-3. Gọi hành vi miền.
-4. Lưu thay đổi trong giao dịch.
-5. Phát hoặc chuyển tiếp sự kiện sau khi giao dịch thành công.
+1. Receive a command from the UI or API.
+2. Load the aggregate to process.
+3. Invoke the domain behavior.
+4. Persist changes inside a transaction.
+5. Publish or forward events after the transaction succeeds.
 
-Đối tượng miền chịu trách nhiệm xác định hành vi đó có hợp lệ và trạng thái mới phải như thế nào. Hạ tầng chịu trách nhiệm lưu trữ, truyền thông điệp và tích hợp dịch vụ.
+The domain object is responsible for deciding whether that behavior is valid and what the new state must be. Infrastructure is responsible for persistence, messaging, and service integration.
 
-Sự phân chia này giúp mô hình miền tập trung vào quy tắc nghiệp vụ mà không phải phụ thuộc trực tiếp vào HTTP, cơ sở dữ liệu hoặc nhà cung cấp dịch vụ bên ngoài.
+This separation keeps the domain model focused on business rules without depending directly on HTTP, databases, or external service providers.
 
-## 7. Xử lý các trường hợp phức tạp
+## 7. Handling Complex Cases
 
-### 7.1. Chuyển đổi không hợp lệ
+### 7.1. Invalid Transitions
 
-Khi một lệnh không phù hợp với trạng thái hiện tại, hệ thống cần từ chối hoặc xử lý theo một quy tắc nghiệp vụ đã định nghĩa.
+When a command does not match the current state, the system must reject it or handle it according to a defined business rule.
 
-Ví dụ, lệnh ShipOrder gửi đến một đơn hàng đang ở Draft phải bị từ chối. Không nên âm thầm chuyển đơn hàng qua Paid rồi Shipped chỉ để làm cho lệnh thành công.
+For example, a `ShipOrder` command sent to an order in `Draft` must be rejected. Do not silently advance the order through `Paid` and then `Shipped` just to make the command succeed.
 
-Lỗi nên phản ánh nguyên nhân miền, chẳng hạn:
+Errors should reflect domain causes, such as:
 
-- OrderCannotBeShippedBeforePayment.
-- OrderAlreadyCancelled.
-- PaymentAmountMismatch.
+- `OrderCannotBeShippedBeforePayment`.
+- `OrderAlreadyCancelled`.
+- `PaymentAmountMismatch`.
 
-Thông báo lỗi rõ ràng giúp giao diện hiển thị hướng xử lý phù hợp và giúp người vận hành tìm nguyên nhân.
+Clear error messages help the UI show appropriate guidance and help operators diagnose root causes.
 
-### 7.2. Lệnh lặp và tính idempotent
+### 7.2. Duplicate Commands and Idempotency
 
-Trong hệ thống phân tán, một thông điệp có thể được gửi lại do timeout, mất phản hồi hoặc cơ chế retry. Vì vậy, cùng một lệnh có thể đến nhiều lần.
+In distributed systems, a message can be redelivered due to timeouts, lost responses, or retry mechanisms. Thus, the same command may arrive multiple times.
 
-Tính idempotent có nghĩa là thực hiện một thao tác lặp lại không làm phát sinh thêm tác động ngoài ý muốn sau lần xử lý thành công đầu tiên.
+**Idempotency** means executing an operation repeatedly produces no unintended extra effects beyond the first successful execution.
 
-Ví dụ, nếu hệ thống nhận hai thông báo xác nhận cùng một giao dịch thanh toán, nó không nên ghi nhận thanh toán hai lần hoặc phát sinh hai lần hành động giao hàng.
+For example, if the system receives two confirmation notifications for the same payment transaction, it must not record the payment twice or trigger shipping twice.
 
-Có thể sử dụng mã định danh giao dịch, khóa idempotency hoặc kiểm tra sự kiện đã xử lý. Cần phân biệt hai trường hợp:
+You can use transaction identifiers, idempotency keys, or checks for already-processed events. Distinguish two cases:
 
-- Cùng một lệnh được gửi lại vì chưa nhận được phản hồi.
-- Hai lệnh riêng biệt có nội dung giống nhau nhưng đại diện cho hai ý định khác nhau.
+- The same command is resent because no response was received.
+- Two separate commands have identical content yet represent two distinct intents.
 
-Quy tắc miền và cơ chế lưu trữ cần phối hợp để xác định cách xử lý chính xác.
+Domain rules and storage mechanisms must coordinate to handle this accurately.
 
-### 7.3. Đồng thời và xung đột cập nhật
+### 7.3. Concurrency and Update Contention
 
-Hai yêu cầu có thể cùng đọc một trạng thái rồi cùng cố gắng chuyển đổi đối tượng. Ví dụ, hai nhân viên đồng thời xác nhận một đơn hàng đã được giao.
+Two requests may read the same state concurrently and both attempt to transition the object. For example, two staff members simultaneously confirm that an order has been delivered.
 
-Nếu cả hai thao tác đều dựa trên cùng một trạng thái cũ mà không có kiểm soát đồng thời, hệ thống có thể ghi đè kết quả hoặc phát sinh sự kiện trùng lặp.
+If both operations rely on the same stale state without concurrency control, the system can overwrite results or emit duplicate events.
 
-Các kỹ thuật thường dùng gồm:
+Common techniques include:
 
-- Khóa lạc quan bằng version hoặc trường cập nhật.
-- Giao dịch cơ sở dữ liệu với mức cô lập phù hợp.
-- Ràng buộc duy nhất cho mã giao dịch hoặc sự kiện.
-- Kiểm tra lại trạng thái trong cùng giao dịch cập nhật.
+- Optimistic locking using a version or updated timestamp field.
+- Database transactions with an appropriate isolation level.
+- Unique constraints for transaction or event IDs.
+- Re-checking state inside the same update transaction.
 
-Ví dụ, khi lưu aggregate, hệ thống chỉ cập nhật nếu version hiện tại vẫn bằng version đã đọc. Nếu version đã thay đổi, thao tác cần được tải lại và xử lý theo trạng thái mới.
+For example, when saving an aggregate, the system updates only if the current version still equals the read version. If the version has changed, the operation must reload and process against the new state.
 
-### 7.4. Giao dịch và sự kiện miền
+### 7.4. Transactions and Domain Events
 
-Một chuyển đổi thường cần lưu trạng thái mới và ghi nhận sự kiện miền một cách nhất quán. Nếu trạng thái đã được lưu nhưng sự kiện bị mất, các thành phần phụ thuộc có thể không biết rằng chuyển đổi đã xảy ra. Nếu sự kiện được phát ra nhưng giao dịch lưu trạng thái thất bại, thành phần nhận có thể xử lý một sự việc chưa thực sự được xác nhận.
+A transition often needs to persist new state and record domain events consistently. If the state is saved but the event is lost, dependent components may remain unaware the transition happened. If the event is emitted while the state-saving transaction fails, receivers may act on something that was never actually committed.
 
-Mẫu Transactional Outbox thường được dùng để giải quyết vấn đề này. Ứng dụng ghi thay đổi aggregate và bản ghi sự kiện vào cùng một giao dịch cơ sở dữ liệu. Một tiến trình khác đọc outbox và gửi sự kiện đến hệ thống nhắn tin. Việc gửi có thể lặp, vì vậy bên nhận vẫn cần xử lý idempotent.
+The **Transactional Outbox** pattern is commonly used to solve this. The application writes the aggregate change and an outbox event record in the same database transaction. A separate process reads the outbox and dispatches events to the messaging system. Delivery may still occur more than once, so receivers still need idempotent handling.
 
-Không phải mọi ứng dụng đều cần Outbox. Với hệ thống nhỏ hoặc không có nhu cầu tích hợp bất đồng bộ, một cơ chế giao dịch đơn giản có thể đủ. Quyết định nên dựa trên yêu cầu nhất quán và khả năng chịu lỗi.
+Not every application needs an Outbox. For small systems or those without asynchronous integration needs, a simple transactional mechanism may suffice. The decision should rest on consistency and fault-tolerance requirements.
 
-### 7.5. Từ chối, thử lại và bù trừ
+### 7.5. Rejection, Retries, and Compensation
 
-Không phải mọi chuyển đổi đều thành công ngay lần đầu. Một dịch vụ bên ngoài có thể tạm thời không khả dụng, thanh toán có thể đang chờ xác nhận hoặc kho có thể chưa sẵn sàng.
+Not every transition succeeds on the first try. An external service may be temporarily unavailable, payment may be pending confirmation, or warehouse stock may not be ready.
 
-Cần phân biệt:
+Distinguish among:
 
-- **Từ chối nghiệp vụ:** điều kiện không hợp lệ, chẳng hạn đơn hàng không đủ thông tin.
-- **Lỗi kỹ thuật tạm thời:** có thể thử lại, chẳng hạn timeout khi gọi dịch vụ.
-- **Kết quả chưa xác định:** yêu cầu đã gửi nhưng chưa biết hệ thống bên ngoài đã xử lý hay chưa.
-- **Bù trừ:** một hành động nghiệp vụ khác được thực hiện để xử lý hậu quả của bước trước, chẳng hạn hoàn tiền sau khi không thể hoàn tất giao hàng.
+- **Business rejection:** invalid conditions, such as an order missing required information.
+- **Transient technical error:** retryable failures, such as a timeout calling a service.
+- **Indeterminate outcome:** a request was sent, but it is unknown whether the external system processed it.
+- **Compensation:** another business action performed to address the consequences of an earlier step, such as issuing a refund when delivery cannot be completed.
 
-Bù trừ không phải lúc nào cũng là đảo ngược chính xác thao tác cũ. Ví dụ, một khoản hoàn tiền là một giao dịch mới có ý nghĩa riêng, không phải xóa lịch sử thanh toán đã xảy ra.
+Compensation is not always an exact reversal of the old operation. For example, a refund is a new transaction with its own meaning, not deleting the payment history that occurred.
 
-### 7.6. Trạng thái kết thúc và trạng thái có thể mở lại
+### 7.6. Terminal States and Reopenable States
 
-Một số trạng thái kết thúc vòng đời, chẳng hạn Delivered hoặc Cancelled. Tuy nhiên, có miền cho phép mở lại đối tượng đã đóng.
+Some states end the lifecycle, such as `Delivered` or `Cancelled`. However, some domains permit reopening closed objects.
 
-Nếu việc mở lại được phép, nên mô hình hóa nó thành một chuyển đổi có tên, điều kiện và quyền rõ ràng. Ví dụ, ReopenTicket có thể chỉ được phép trong một khoảng thời gian và bởi người dùng có quyền.
+If reopening is allowed, model it as an explicit transition with a clear name, conditions, and permissions. For example, `ReopenTicket` may be allowed only within a certain time window and by authorized users.
 
-Không nên coi trạng thái kết thúc là bất biến tuyệt đối nếu nghiệp vụ có quy trình mở lại. Ngược lại, nếu nghiệp vụ cấm quay lại, mô hình phải thể hiện rõ điều đó.
+Do not treat terminal states as absolute invariants if the business has a reopening workflow. Conversely, if the business forbids going back, the model must express that clearly.
 
-## 8. Trạng thái đơn giản, trạng thái kết hợp và state explosion
+## 8. Simple State, Composite State, and State Explosion
 
-### 8.1. Một trường trạng thái đơn giản
+### 8.1. A Single State Field
 
-Một enum có thể đủ khi đối tượng có một vòng đời tuyến tính hoặc chỉ có một số nhánh nhỏ. Ví dụ, trạng thái đơn hàng cơ bản có thể được lưu bằng một trường status.
+An enum may suffice when an object has a linear lifecycle or only a small number of branches. For example, basic order status can be stored in a single `status` field.
 
-Tuy nhiên, khi có nhiều khía cạnh hoạt động độc lập, việc gộp tất cả vào một enum có thể tạo ra quá nhiều trạng thái.
+However, when multiple independent aspects exist, merging all of them into one enum can create too many states.
 
-### 8.2. Vấn đề state explosion
+### 8.2. The State Explosion Problem
 
-Giả sử một yêu cầu hỗ trợ có ba khía cạnh độc lập:
+Suppose a support ticket has three independent aspects:
 
-- Tiến độ xử lý: Open, InProgress, Resolved.
-- Thanh toán: Unpaid, Paid, Refunded.
-- Mức ưu tiên: Normal, High, Critical.
+- Processing progress: `Open`, `InProgress`, `Resolved`.
+- Billing: `Unpaid`, `Paid`, `Refunded`.
+- Priority level: `Normal`, `High`, `Critical`.
 
-Nếu gộp thành một trạng thái duy nhất, số tổ hợp lý thuyết có thể lên đến:
+If combined into a single state, the theoretical number of combinations reaches:
 
 \[
 3 \times 3 \times 3 = 27
 \]
 
-Khi thêm khía cạnh khác, số trạng thái tăng nhanh. Đây là hiện tượng state explosion.
+As more aspects are added, the state count grows rapidly. This is the **state explosion** phenomenon.
 
-Một cách mô hình hóa tốt hơn là tách các vòng đời độc lập thành những máy trạng thái riêng, nếu nghiệp vụ cho phép chúng thay đổi độc lập. Ví dụ, trạng thái thanh toán không nhất thiết phải trở thành một phần của mọi tên trạng thái xử lý yêu cầu.
+A better modeling approach is separating independent lifecycles into separate state machines if the business allows them to change independently. For example, payment status does not need to be baked into every ticket-processing state name.
 
-Việc tách không có nghĩa là bỏ qua quan hệ giữa các khía cạnh. Nếu một chuyển đổi ở tiến độ xử lý phụ thuộc vào thanh toán, guard phải kiểm tra điều kiện đó một cách rõ ràng.
+Separating does not mean ignoring relationships between aspects. If a progress transition depends on payment, the guard must check that condition explicitly.
 
-### 8.3. Trạng thái phân cấp
+### 8.3. Hierarchical States
 
-Máy trạng thái phân cấp cho phép nhóm nhiều trạng thái con dưới một trạng thái cha. Ví dụ, trạng thái InProgress có thể chứa các trạng thái con như Assigned, Investigating và WaitingForCustomer.
+Hierarchical state machines allow grouping multiple substates under a parent state. For example, `InProgress` can contain substates such as `Assigned`, `Investigating`, and `WaitingForCustomer`.
 
-Cách tổ chức này giúp giảm lặp lại khi nhiều trạng thái con cùng chia sẻ một quy tắc. Chẳng hạn, tất cả trạng thái con của InProgress đều có thể cho phép thêm ghi chú xử lý.
+This organization reduces duplication when multiple substates share a rule. For example, all substates of `InProgress` might allow adding processing notes.
 
-Một DSL hỗ trợ trạng thái phân cấp cần định nghĩa rõ cách kế thừa chuyển đổi, guard và hành động giữa trạng thái cha và trạng thái con.
+A DSL supporting hierarchical states must clearly define inheritance rules for transitions, guards, and actions between parent and child states.
 
-### 8.4. Các trạng thái song song
+### 8.4. Parallel States
 
-Một số hệ thống có nhiều khía cạnh hoạt động đồng thời. Ví dụ, một quy trình đặt chỗ có thể đồng thời chờ xác nhận thanh toán và xác nhận chỗ từ nhà cung cấp.
+Some systems have multiple aspects active concurrently. For example, a booking workflow might wait concurrently for payment confirmation and seat confirmation from a supplier.
 
-Nếu hai tiến trình thực sự độc lập, mô hình có thể biểu diễn chúng bằng các vùng trạng thái song song. Khi một bước tổng thể chỉ được hoàn tất sau khi cả hai nhánh xong, quy tắc kết hợp cần được mô tả rõ.
+If two flows are genuinely independent, the model can represent them as parallel state regions. When an overall step completes only after both branches finish, combination rules must be clearly described.
 
-Không nên dùng trạng thái song song chỉ để làm sơ đồ ngắn hơn. Cần xác định cách xử lý khi một nhánh thành công còn nhánh kia thất bại, hết hạn hoặc bị hủy.
+Do not use parallel states just to shorten a diagram. Define how to handle cases where one branch succeeds while the other fails, expires, or is cancelled.
 
-## 9. Chuyển đổi trạng thái trong DSL: lợi ích và giới hạn
+## 9. State Transitions in a DSL: Benefits and Limitations
 
-### 9.1. Lợi ích
+### 9.1. Benefits
 
-Khi DSL biểu diễn chuyển đổi trạng thái một cách có cấu trúc, nhóm phát triển có thể:
+When a DSL expresses state transitions structurally, the development team can:
 
-- Đọc vòng đời đối tượng bằng thuật ngữ nghiệp vụ.
-- Tập trung định nghĩa các trạng thái và chuyển đổi ở một nơi.
-- Kiểm tra trạng thái nguồn, trạng thái đích và guard.
-- Phát hiện trạng thái không thể đi tới hoặc chuyển đổi không có đích.
-- Sinh sơ đồ và tài liệu từ cùng một định nghĩa.
-- Tạo bộ kiểm thử cho các đường chuyển đổi.
-- So sánh thay đổi vòng đời giữa các phiên bản.
+- Read object lifecycles in business terminology.
+- Centralize state and transition definitions in one place.
+- Validate source states, target states, and guards.
+- Detect unreachable states or transitions without valid targets.
+- Generate diagrams and documentation from the same definition.
+- Generate test suites for transition paths.
+- Compare lifecycle changes across versions.
 
-Ví dụ, công cụ có thể cảnh báo một trạng thái không thể đạt tới từ trạng thái khởi đầu, hoặc một trạng thái không kết thúc có đường đi nào đến trạng thái kết thúc. Những kiểm tra này giúp phát hiện một số lỗi mô hình trước khi chạy.
+For example, tooling can warn about a state unreachable from the initial state, or a non-final state with no path to a terminal state. Such checks catch certain modeling errors before runtime.
 
-### 9.2. Giới hạn
+### 9.2. Limitations
 
-DSL không tự quyết định được quy tắc nghiệp vụ đúng. Người thiết kế vẫn phải hiểu miền, thống nhất điều kiện và xử lý trường hợp ngoại lệ.
+A DSL cannot automatically determine the right business rules. Designers still must understand the domain, align on conditions, and handle edge cases.
 
-Một DSL quá đơn giản có thể không biểu diễn được guard phức tạp, trạng thái phân cấp hoặc các hành động có điều kiện. Một DSL quá mạnh có thể trở thành ngôn ngữ lập trình tổng quát với chi phí phân tích, bảo mật và bảo trì lớn.
+An overly simple DSL may fail to express complex guards, hierarchical states, or conditional actions. An overly powerful DSL can turn into a general-purpose programming language with high parsing, security, and maintenance costs.
 
-DSL cũng không thay thế các cơ chế bảo đảm nhất quán ở thời điểm chạy. Một mô hình tĩnh có thể cho biết chuyển đổi hợp lệ về mặt cấu trúc, nhưng hệ thống vẫn cần xác thực dữ liệu thực tế, quyền truy cập, giao dịch và xung đột đồng thời.
+A DSL also does not replace runtime consistency mechanisms. A static model can show a transition is structurally valid, yet the system still needs to validate live data, access permissions, transactions, and concurrency conflicts.
 
-### 9.3. Khi nào nên dùng DSL cho state machine?
+### 9.3. When to Use a DSL for a State Machine?
 
-DSL hoặc thư viện state machine chuyên biệt đáng cân nhắc khi:
+A dedicated DSL or state machine library is worth considering when:
 
-- Vòng đời có nhiều trạng thái và nhánh chuyển đổi.
-- Quy tắc thường xuyên thay đổi theo chính sách nghiệp vụ.
-- Nhiều thành phần cần dùng chung một mô hình chuyển đổi.
-- Cần sinh sơ đồ, tài liệu hoặc kiểm thử tự động.
-- Người dùng có chuyên môn miền cần đọc hoặc xem xét định nghĩa.
+- The lifecycle has many states and transition branches.
+- Rules change frequently according to business policies.
+- Multiple components share the same transition model.
+- Diagrams, documentation, or automated tests need to be generated.
+- Domain experts need to read or review definitions.
 
-Với một đối tượng chỉ có hai hoặc ba trạng thái và vài hành vi, enum cùng các phương thức miền có thể dễ hiểu và ít chi phí hơn. Mục tiêu là chọn mức mô hình hóa tương xứng với độ phức tạp thực tế.
+For an object with only two or three states and a handful of behaviors, an enum and domain methods can be easier to understand with lower overhead. The goal is choosing a modeling level proportional to actual complexity.
 
-## 10. Quy trình xây dựng mô hình chuyển đổi trạng thái
+## 10. Process for Building a State Transition Model
 
-Có thể thực hiện theo các bước sau:
+You can follow these steps:
 
-1. **Chọn đối tượng hoặc aggregate:** xác định đối tượng nào sở hữu vòng đời và có quyền thay đổi trạng thái.
-2. **Xác định các trạng thái có ý nghĩa:** dùng thuật ngữ miền, tránh tạo trạng thái chỉ để phản ánh chi tiết kỹ thuật.
-3. **Xác định trạng thái khởi đầu và kết thúc:** làm rõ đối tượng bắt đầu ở đâu và khi nào vòng đời được xem là hoàn tất.
-4. **Liệt kê lệnh và sự kiện kích hoạt:** phân biệt yêu cầu thực hiện với sự kiện đã xảy ra.
-5. **Xác định chuyển đổi hợp lệ:** với từng trạng thái nguồn, xác định trạng thái đích có thể đạt tới.
-6. **Viết guard:** nêu điều kiện dữ liệu, quyền và chính sách cần thỏa mãn.
-7. **Xác định hành động và sự kiện miền:** làm rõ dữ liệu nào thay đổi và sự kiện nào được phát ra.
-8. **Xác định trường hợp bị từ chối:** quy định lỗi miền cho chuyển đổi không hợp lệ.
-9. **Xem xét đồng thời và thử lại:** kiểm tra thông điệp trùng, xung đột cập nhật và lỗi tích hợp.
-10. **Kiểm thử và tài liệu hóa:** kiểm thử đường đi hợp lệ, đường đi không hợp lệ và các trường hợp biên.
+1. **Choose the object or aggregate:** identify which object owns the lifecycle and holds authority to change state.
+2. **Identify meaningful states:** use domain terms and avoid creating states merely to reflect technical details.
+3. **Define initial and terminal states:** clarify where the object starts and when its lifecycle is considered complete.
+4. **List triggering commands and events:** distinguish requests to act from events that have already occurred.
+5. **Define valid transitions:** for each source state, identify reachable target states.
+6. **Write guards:** state data, permission, and policy conditions that must be satisfied.
+7. **Define actions and domain events:** clarify which data changes and which events are emitted.
+8. **Specify rejected cases:** define domain errors for invalid transitions.
+9. **Review concurrency and retries:** check duplicate messages, update contention, and integration failures.
+10. **Test and document:** test valid paths, invalid paths, and boundary cases.
 
-Một bảng chuyển đổi thường là công cụ tốt để trao đổi với chuyên gia miền trước khi chọn cú pháp DSL hoặc viết mã.
+A transition table is often a good tool for discussing with domain experts before picking DSL syntax or writing code.
 
-## 11. Kiểm thử chuyển đổi trạng thái
+## 11. Testing State Transitions
 
-### 11.1. Kiểm thử chuyển đổi hợp lệ
+### 11.1. Testing Valid Transitions
 
-Với mỗi chuyển đổi, cần kiểm tra rằng:
+For each transition, verify that:
 
-- Trạng thái ban đầu đúng.
-- Guard được thỏa mãn.
-- Trạng thái sau chuyển đổi đúng.
-- Dữ liệu liên quan được cập nhật đúng.
-- Sự kiện miền cần thiết được ghi nhận.
+- Initial state is correct.
+- Guard conditions are satisfied.
+- Resulting state after transition is correct.
+- Related data is updated accurately.
+- Required domain events are recorded.
 
-Ví dụ: khi đơn hàng ở PendingPayment và nhận xác nhận thanh toán đủ tiền, kết quả phải là Paid và có sự kiện OrderPaid.
+Example: when an order is in `PendingPayment` and receives confirmation of full payment, the result must be `Paid` with an `OrderPaid` event recorded.
 
-### 11.2. Kiểm thử chuyển đổi bị từ chối
+### 11.2. Testing Rejected Transitions
 
-Kiểm thử trường hợp không hợp lệ giúp bảo đảm quy tắc không bị bỏ qua:
+Testing invalid cases ensures rules cannot be bypassed:
 
-- Gửi đơn hàng không có sản phẩm.
-- Thanh toán khi đơn hàng đã bị hủy.
-- Giao hàng trước khi thanh toán.
-- Hủy đơn hàng sau khi đã giao.
-- Xác nhận cùng một giao dịch nhiều lần.
+- Submitting an order with no items.
+- Paying when the order is already cancelled.
+- Shipping before payment.
+- Cancelling an order after delivery.
+- Confirming the same transaction multiple times.
 
-Ngoài việc kiểm tra lỗi trả về, cần xác nhận trạng thái và dữ liệu không bị thay đổi ngoài ý muốn.
+Besides checking the returned error, verify that state and data were not unintentionally modified.
 
-### 11.3. Kiểm thử guard và trường hợp biên
+### 11.3. Testing Guards and Boundary Cases
 
-Với guard dựa trên số tiền, thời gian hoặc quyền, cần kiểm tra giá trị ở hai phía ranh giới:
+For guards based on amounts, time, or permissions, test values on both sides of boundaries:
 
-- Số tiền thấp hơn, bằng và cao hơn số tiền cần thanh toán.
-- Thời điểm trước, đúng tại và sau thời hạn.
-- Người có quyền và người không có quyền.
-- Dữ liệu đầy đủ, thiếu hoặc không hợp lệ.
+- Amounts less than, equal to, and greater than the amount due.
+- Timestamps before, exactly at, and after the deadline.
+- Authorized users and unauthorized users.
+- Complete, missing, or invalid data.
 
-### 11.4. Kiểm thử đường đi và khả năng đạt tới
+### 11.4. Testing Paths and Reachability
 
-Một đối tượng có thể đi qua nhiều chuyển đổi liên tiếp. Cần kiểm thử những đường đi quan trọng từ trạng thái khởi đầu đến trạng thái kết thúc.
+An object may go through multiple consecutive transitions. Test important end-to-end paths from the initial state to terminal states.
 
-Với máy trạng thái lớn, có thể dùng công cụ để kiểm tra:
+With large state machines, tooling can check for:
 
-- Trạng thái không thể đạt tới.
-- Chuyển đổi không thể được kích hoạt.
-- Trạng thái không có đường thoát ngoài ý muốn.
-- Đường đi có thể bỏ qua một bước nghiệp vụ bắt buộc.
+- Unreachable states.
+- Transitions that can never fire.
+- Unintended dead-end states with no outgoing paths.
+- Paths that can bypass a mandatory business step.
 
-Kiểm tra cấu trúc không thay thế kiểm thử nghiệp vụ, nhưng có thể phát hiện lỗi trong mô hình.
+Structural checking does not replace business testing, but it can uncover flaws in the model.
 
-### 11.5. Kiểm thử đồng thời và phục hồi
+### 11.5. Testing Concurrency and Recovery
 
-Nếu hệ thống nhận thông điệp bất đồng bộ hoặc nhiều yêu cầu đồng thời, cần kiểm thử:
+If the system receives asynchronous messages or concurrent requests, test:
 
-- Hai lệnh cùng cố gắng thực hiện một chuyển đổi.
-- Một thông điệp được gửi lại sau timeout.
-- Ứng dụng dừng sau khi lưu trạng thái nhưng trước khi gửi sự kiện.
-- Dịch vụ bên ngoài trả kết quả trễ hoặc lặp.
-- Phiên bản mô hình mới xử lý dữ liệu cũ.
+- Two commands attempting the same transition concurrently.
+- A message redelivered after a timeout.
+- Application crash after persisting state but before publishing the event.
+- External service returning delayed or duplicate responses.
+- New model version processing older persisted data.
 
-Các kiểm thử này xác nhận tính nhất quán của toàn bộ luồng xử lý, không chỉ riêng hàm chuyển đổi.
+These tests verify end-to-end flow consistency, not just isolated transition functions.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-### 12.1. Dùng quá nhiều cờ Boolean thay cho trạng thái
+### 12.1. Using Too Many Boolean Flags Instead of State
 
-Một đối tượng có các cờ như isPaid, isShipped, isCancelled và isDelivered có thể tạo ra nhiều tổ hợp mâu thuẫn. Ví dụ, đơn hàng vừa isCancelled vừa isShipped.
+An object with flags like `isPaid`, `isShipped`, `isCancelled`, and `isDelivered` can produce contradictory combinations. For example, an order being both `isCancelled` and `isShipped`.
 
-Nếu các giá trị loại trừ lẫn nhau, một trạng thái rõ ràng thường dễ bảo vệ hơn. Nếu chúng thực sự là các khía cạnh độc lập, nên mô hình hóa từng khía cạnh và xác định quan hệ giữa chúng.
+If values are mutually exclusive, an explicit state is usually easier to protect. If they are genuinely independent aspects, model each aspect separately and define relationships between them.
 
-### 12.2. Cho phép mọi chuyển đổi đến mọi trạng thái
+### 12.2. Allowing Every Transition to Every State
 
-Một phương thức setStatus tổng quát cho phép bỏ qua vòng đời. Người gọi có thể chuyển trực tiếp từ Draft sang Delivered dù chưa thanh toán hoặc giao hàng.
+A generic `setStatus` method allows bypassing the lifecycle. Callers can jump directly from `Draft` to `Delivered` without payment or shipping.
 
-Nên định nghĩa hành vi nghiệp vụ cụ thể và chỉ cho phép các chuyển đổi đã được mô hình hóa.
+Define specific business behaviors and permit only modeled transitions.
 
-### 12.3. Trộn trạng thái nghiệp vụ với trạng thái kỹ thuật
+### 12.3. Mixing Business States with Technical States
 
-Các giá trị như PROCESSING, RETRYING hoặc TIMEOUT có thể mô tả trạng thái của một tác vụ kỹ thuật. Chúng không nhất thiết là trạng thái miền của đơn hàng hay tài khoản.
+Values such as `PROCESSING`, `RETRYING`, or `TIMEOUT` may describe the state of a technical job. They are not necessarily domain states of an order or account.
 
-Nếu trộn hai loại trạng thái, mô hình miền sẽ phụ thuộc vào chi tiết triển khai. Nên xác định đối tượng nào sở hữu từng vòng đời và vì sao trạng thái đó có ý nghĩa nghiệp vụ.
+Mixing the two couples the domain model to implementation details. Identify which object owns each lifecycle and why a state carries business meaning.
 
-### 12.4. Đưa mọi tác động bên ngoài vào chuyển đổi đồng bộ
+### 12.4. Putting All External Side Effects Inside Synchronous Transitions
 
-Nếu phương thức chuyển trạng thái vừa cập nhật đối tượng, vừa gọi thanh toán, gửi email và gọi dịch vụ vận chuyển, một lỗi mạng có thể khiến kết quả trở nên không rõ ràng.
+If a transition method simultaneously updates the object, calls payment, sends email, and calls shipping services, a network failure can leave the outcome ambiguous.
 
-Nên giữ hành vi miền tập trung vào quy tắc và thay đổi nội bộ. Các tác động bên ngoài thường được điều phối qua sự kiện, hàng đợi hoặc lớp ứng dụng với cơ chế retry và quan sát phù hợp.
+Keep domain behaviors focused on rules and internal changes. External side effects are typically coordinated via events, queues, or the application layer with proper retry and observability mechanisms.
 
-### 12.5. Không xác định cách xử lý sự kiện đến muộn
+### 12.5. Failing to Define Late-Arriving Event Handling
 
-Trong hệ thống phân tán, sự kiện có thể đến không theo thứ tự dự kiến. Ví dụ, xác nhận thanh toán đến sau khi lệnh hủy đã được chấp nhận.
+In distributed systems, events can arrive out of expected order. For example, a payment confirmation arrives after a cancellation command was already accepted.
 
-Mô hình cần quy định cách xử lý tình huống này: từ chối, chuyển sang quy trình hoàn tiền, đưa vào hàng chờ xử lý thủ công hoặc áp dụng một chính sách khác. Không nên dựa vào giả định rằng thông điệp luôn đến đúng thứ tự.
+The model must specify how to handle this scenario: reject, trigger a refund workflow, place in a manual review queue, or apply another policy. Do not rely on assuming messages always arrive in order.
 
-### 12.6. Dùng tên trạng thái mơ hồ
+### 12.6. Using Vague State Names
 
-Các tên như Done, Active hoặc Processed có thể mang nhiều nghĩa. Một trạng thái nên diễn đạt rõ tình trạng mà nghiệp vụ quan tâm.
+Names such as `Done`, `Active`, or `Processed` can carry multiple meanings. A state should express clearly the condition the business cares about.
 
-Ví dụ, thay vì dùng Done cho mọi trường hợp, có thể phân biệt Resolved và Closed nếu hai giai đoạn có quy tắc khác nhau.
+For example, instead of using `Done` for everything, distinguish `Resolved` and `Closed` if those two stages carry different rules.
 
-## 13. Câu hỏi tự đánh giá
+## 13. Self-Assessment Questions
 
-1. Trạng thái và chuyển đổi trạng thái khác nhau như thế nào?
-2. Một chuyển đổi thường gồm những thành phần nào? Guard có vai trò gì?
-3. Phân biệt command và domain event bằng ví dụ hủy đơn hàng.
-4. Vì sao không nên để controller tùy ý gán trạng thái của aggregate?
-5. Invariant khác guard của một chuyển đổi như thế nào?
-6. Khi nào enum là đủ và khi nào nên cân nhắc state machine hoặc DSL?
-7. State explosion là gì? Có thể giảm vấn đề này bằng cách nào?
-8. Vì sao hệ thống cần xử lý lệnh lặp và sự kiện đến muộn?
-9. Transactional Outbox giải quyết vấn đề nhất quán nào?
-10. Những đường chuyển đổi nào cần được kiểm thử trong vòng đời đơn hàng?
+1. How do state and state transition differ?
+2. What components does a transition typically contain? What role does a guard play?
+3. Distinguish between a command and a domain event using the order cancellation example.
+4. Why should a controller not arbitrarily assign an aggregate's state?
+5. How does an invariant differ from a transition guard?
+6. When is an enum sufficient, and when should a state machine or DSL be considered?
+7. What is state explosion? How can it be mitigated?
+8. Why must a system handle duplicate commands and late-arriving events?
+9. What consistency problem does Transactional Outbox solve?
+10. Which transition paths should be tested in an order lifecycle?
 
-## Kết luận
+## Conclusion
 
-Chuyển đổi trạng thái mô tả cách một đối tượng miền thay đổi qua vòng đời của nó. Một mô hình rõ ràng xác định trạng thái, tác nhân kích hoạt, điều kiện bảo vệ, hành động và trạng thái đích. Nhờ đó, hệ thống có thể bảo vệ quy tắc nghiệp vụ, từ chối hành vi không hợp lệ và giải thích vì sao một đối tượng đang ở trạng thái hiện tại.
+State transitions describe how a domain object changes across its lifecycle. A clear model specifies states, triggers, guard conditions, actions, and target states. As a result, the system can protect business rules, reject invalid behavior, and explain why an object is in its current state.
 
-Khi vòng đời có nhiều nhánh hoặc cần được chia sẻ giữa nhiều thành phần, DSL hoặc công cụ state machine có thể giúp biểu diễn và kiểm tra quy tắc tập trung. Với vòng đời nhỏ, các phương thức miền và enum thường đã đủ. Dù chọn cách nào, quyền thay đổi trạng thái cần được đặt đúng nơi, bất biến phải được bảo vệ, và các vấn đề giao dịch, đồng thời, thử lại cùng sự kiện phân tán phải được xử lý theo yêu cầu thực tế của miền.
+When a lifecycle has many branches or must be shared across components, a DSL or state machine tool can help centralize rule definition and validation. For small lifecycles, domain methods and enums are often sufficient. Whichever approach is chosen, authority to change state must be placed properly, invariants must be protected, and transactions, concurrency, retries, and distributed events must be handled according to real domain requirements.

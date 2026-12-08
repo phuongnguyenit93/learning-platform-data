@@ -1,18 +1,18 @@
 # External response freshness
 
-## 1. Phản hồi đúng nguồn vẫn có thể không còn dùng được
+## 1. A response from the right source may still be unusable
 
-Một hệ thống thường hỏi dịch vụ bên ngoài để quyết định giá, hạn mức, tồn kho, trạng thái thanh toán hoặc điều kiện giao dịch. Phản hồi có thể đúng định dạng, đến từ đúng đối tác và có chữ ký hợp lệ, nhưng mô tả một trạng thái đã hết hiệu lực.
+A system often queries external services to determine pricing, limits, inventory, payment status, or transaction conditions. A response may be well-formed, come from the right partner, and carry a valid signature, yet describe a state that is no longer valid.
 
-**External response freshness** là việc xác định phản hồi còn đủ mới, đúng ngữ cảnh và còn hiệu lực tại thời điểm ứng dụng dùng nó để ra quyết định. “Vừa nhận được” không đồng nghĩa “dữ liệu vừa được quan sát”. Một phản hồi vừa đến có thể đã nằm trong cache, queue hoặc tiến trình retry từ trước.
+**External response freshness** is determining whether a response is still sufficiently recent, matches the right context, and remains valid at the moment the application uses it to make a decision. "Just received" does not mean "just observed." A newly arrived response may have been sitting in a cache, queue, or retry process beforehand.
 
-Trong bảo mật logic nghiệp vụ, kẻ lạm dụng có thể giữ lại giá ưu đãi cũ, dùng kết quả kiểm tra của đơn khác, gửi chậm một phản hồi chấp thuận hoặc làm kết quả cũ ghi đè một lần từ chối mới. Vì vậy, freshness cần gắn với bất biến, state machine, quyền theo đối tượng, transaction và idempotency.
+In business logic security, an abuser might hold onto an old promotional price, reuse a check result from another order, delay an approval response, or let an old result overwrite a new rejection. Therefore, freshness must be tied to invariants, state machines, object-level permissions, transactions, and idempotency.
 
-Mục tiêu của bài là thiết kế điều kiện chấp nhận phản hồi, xử lý hết hạn và cạnh tranh, đồng thời kiểm thử những đường lạm dụng khiến ứng dụng dùng dữ liệu cũ để thực hiện hành động mới.
+The goal of this lesson is to design response acceptance conditions, expiration and concurrency handling, and test abuse paths that cause an application to use old data to execute new actions.
 
-### Tình huống xuyên suốt
+### Running scenario
 
-Một nền tảng thương mại hỏi dịch vụ kiểm tra rủi ro trước khi cho phép xử lý đơn “order-81” của tenant “t-acme”. Kết quả chỉ có ý nghĩa với:
+A commerce platform queries a risk-check service before allowing processing of order "order-81" belonging to tenant "t-acme". The result is meaningful only for:
 
 ~~~text
 tenant = t-acme
@@ -24,134 +24,134 @@ beneficiary = merchant-9
 operation = AUTHORIZE_ORDER
 ~~~
 
-Số tiền dùng đơn vị nhỏ nhất theo hợp đồng tiền tệ; không diễn giải một số nguyên mà thiếu currency và quy tắc đơn vị.
+Amounts use minor units per the currency contract; never interpret an integer without currency and unit rules.
 
-Lần kiểm tra đầu chấp thuận. Sau đó đơn đổi người nhận hoặc số tiền, và lần kiểm tra mới từ chối. Nếu phản hồi đầu đến chậm rồi làm đơn chuyển sang APPROVED, ứng dụng đã vi phạm logic dù cả hai phản hồi đều do đối tác thật gửi.
+The first check approves. Later the order changes recipient or amount, and the new check rejects. If the first response arrives late and transitions the order to APPROVED, the application has violated logic even though both responses were sent by the real partner.
 
-Các thời hạn, tên trạng thái và schema dưới đây là thiết kế minh họa, không phải thông số chung của mọi dịch vụ bên ngoài.
+The expirations, status names, and schemas below are illustrative designs, not universal parameters for all external services.
 
-## 2. Tách bốn câu hỏi trước khi tin một phản hồi
+## 2. Separate four questions before trusting a response
 
-| Câu hỏi | Điều cần chứng minh | Không thể suy từ |
+| Question | What must be proven | Cannot be inferred from |
 | --- | --- | --- |
-| Đúng nguồn và toàn vẹn? | Đúng endpoint/issuer, cơ chế xác thực và nội dung được bảo vệ | Mã HTTP 200 hoặc JSON hợp lệ |
-| Đúng ngữ cảnh? | Đúng tenant, đối tượng, thao tác, input và lần kiểm tra | Chỉ có một request ID bất kỳ |
-| Còn đủ mới? | Tuổi dữ liệu và thời hạn phù hợp policy hiện tại | Thời điểm ứng dụng vừa nhận response |
-| Còn đủ để thực hiện hành động? | Trạng thái, quyền và cam kết nghiệp vụ vẫn cho phép chuyển bước | Chữ ký đúng hoặc TTL chưa hết |
+| Right source and integrity? | Right endpoint/issuer, authentication mechanism, and protected content | HTTP 200 status or valid JSON |
+| Right context? | Right tenant, object, operation, input, and check attempt | Just an arbitrary request ID |
+| Still sufficiently fresh? | Data age and validity fit active policy | When the application just received the response |
+| Still sufficient to execute the action? | State, permissions, and business commitments still allow transitioning | Valid signature or unexpired TTL |
 
-Một phản hồi mới nhưng thuộc tenant khác phải bị từ chối. Một phản hồi đúng đơn nhưng tính trên số tiền cũ cũng không dùng được. Một phản hồi còn hạn vẫn không làm tài khoản bị khóa trở lại có quyền giao dịch.
+A fresh response belonging to another tenant must be rejected. A response for the right order calculated on an old amount is also unusable. An unexpired response still does not restore transaction rights to a locked account.
 
-Freshness là một điều kiện trong quyết định tổng thể:
+Freshness is one condition within the overall decision:
 
 ~~~text
-Được dùng phản hồi để chuyển trạng thái
-  = nguồn/toàn vẹn hợp lệ
-  AND ràng buộc ngữ cảnh hợp lệ
-  AND đủ mới theo policy
-  AND đúng lần kiểm tra đang có hiệu lực
-  AND trạng thái và quyền hiện tại cho phép
-  AND chưa tạo cùng hiệu ứng nghiệp vụ trước đó
+Response may be used to transition state
+  = valid source/integrity
+  AND valid context binding
+  AND sufficiently fresh per policy
+  AND matches active check attempt
+  AND current state and permissions allow
+  AND same business effect has not already been created
 ~~~
 
-Chữ ký không bảo đảm đối tác đã đọc dữ liệu mới nhất. Nếu nguồn phát hành sai, bị xâm nhập hoặc chỉ ký lại dữ liệu cache mà không công bố tuổi quan sát, ứng dụng không thể tự tạo ra bằng chứng về độ mới còn thiếu.
+A signature does not guarantee the partner read the latest data. If the source misbehaves, is compromised, or merely re-signs cached data without declaring observation age, the application cannot manufacture missing freshness evidence on its own.
 
-## 3. Hiểu đúng các mốc thời gian
+## 3. Understand timestamps accurately
 
-| Mốc | Ý nghĩa | Nguồn |
+| Timestamp | Meaning | Source |
 | --- | --- | --- |
-| requested_at | Hệ thống gửi yêu cầu lúc nào | Máy chủ của ứng dụng |
-| observed_at | Dữ liệu nghiệp vụ được nguồn quan sát lúc nào | Đối tác có hợp đồng ngữ nghĩa rõ |
-| issued_at | Phản hồi hoặc quyết định được phát hành lúc nào | Đối tác |
-| signature_created_at | Chữ ký được tạo lúc nào | Metadata chữ ký đã xác minh |
-| expires_at | Nguồn cho phép dùng phản hồi đến lúc nào | Đối tác |
-| received_at | Ứng dụng nhận phản hồi lúc nào | Máy chủ của ứng dụng |
-| decided_at | Ứng dụng áp dụng điều kiện để ra quyết định lúc nào | Máy chủ tại điểm quyết định |
-| business_valid_until | Quote, reservation hoặc quyền cụ thể hết hạn lúc nào | Nguồn có thẩm quyền đối với cam kết đó |
+| requested_at | When the system sent the request | Application server |
+| observed_at | When the business data was observed by the source | Partner with clear semantic contract |
+| issued_at | When the response or decision was issued | Partner |
+| signature_created_at | When the signature was created | Verified signature metadata |
+| expires_at | Until when the source allows using the response | Partner |
+| received_at | When the application received the response | Application server |
+| decided_at | When the application evaluates conditions to decide | Server at decision point |
+| business_valid_until | When a quote, reservation, or specific right expires | Authoritative source for that commitment |
 
-Các mốc này không thay thế lẫn nhau:
+These timestamps do not substitute for one another:
 
-- issued_at mới có thể bao quanh observed_at cũ.
-- received_at mới không đặt lại tuổi dữ liệu.
-- Chữ ký mới không gia hạn quote đã hết hạn.
-- expires_at rất xa không được nới max-age mà ứng dụng tự quy định.
-- requested_at chứng minh lúc hỏi, không chứng minh nguồn đã đọc trạng thái sau thời điểm đó.
+- A new issued_at can wrap an old observed_at.
+- A new received_at does not reset data age.
+- A new signature does not extend an expired quote.
+- A far-future expires_at must not loosen the application's own max-age.
+- requested_at proves when the query was asked, not that the source read state after that point.
 
-Nếu dùng JWT, RFC 7519 phân biệt exp, nbf và iat; iat là thời điểm phát hành token. Tuổi token không tự trở thành tuổi của dữ liệu nghiệp vụ được token mô tả. Profile tích hợp phải quy định claim bắt buộc và cách kiểm tra. [RFC 7519, mục 4.1](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1).
+If JWTs are used, RFC 7519 distinguishes exp, nbf, and iat; iat is when the token was issued. Token age does not automatically become the age of the business data the token describes. Integration profiles must specify required claims and verification rules. [RFC 7519, section 4.1](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1).
 
-Nếu đối tác không cung cấp observed_at đáng tin, cần làm rõ họ cam kết “đọc dữ liệu tại thời điểm xử lý request”, “dữ liệu có thể trễ tối đa bao lâu” hay chỉ trả một bản chụp không có giới hạn độ trễ. Không tự điền observed_at bằng received_at để làm phản hồi trông mới hơn.
+If a partner does not provide a trustworthy observed_at, clarify whether they guarantee "data read at request processing time," "data may lag by at most X," or only return a snapshot with no lag bound. Do not populate observed_at with received_at to make responses look fresher.
 
-### Đồng hồ thực và đồng hồ đơn điệu
+### Wall clocks and monotonic clocks
 
-Dùng thời gian UTC cùng định dạng, độ chính xác và giới hạn giá trị đã thống nhất. Từ chối timestamp sai đơn vị, sai định dạng, thiếu timezone hoặc gây tràn số.
+Use UTC time with agreed format, precision, and value bounds. Reject timestamps with wrong units, invalid format, missing timezone, or integer overflow.
 
-Wall clock phù hợp để so sánh với timestamp bên ngoài và lưu bằng chứng. Đồng hồ đơn điệu phù hợp đo timeout, thời gian xử lý và ngân sách còn lại trong một tiến trình. Không lưu System.nanoTime để so với máy khác hoặc dùng sau restart.
+Wall clocks are suitable for comparing against external timestamps and storing evidence. Monotonic clocks are suitable for measuring timeouts, processing durations, and remaining budgets within one process. Do not store System.nanoTime to compare across machines or use across restarts.
 
-Phải theo dõi sai lệch đồng hồ. Khi vượt giới hạn tin cậy, quyết định nhạy cảm nên chuyển sang trạng thái chờ hoặc luồng ngoại lệ đã kiểm soát. Không tự tăng clock-skew tolerance vô hạn để làm kiểm tra đi qua. Một deadline lưu bằng wall clock cũng cần chính sách khi đồng hồ bị lùi; timer đơn điệu và nguồn thời gian được giám sát giúp phát hiện, không thay thế hoàn toàn ngữ nghĩa thời gian liên máy.
+Clock skew must be monitored. When exceeding trust bounds, sensitive decisions should move to a waiting state or controlled exception flow. Do not increase clock-skew tolerance indefinitely just to make checks pass. A deadline stored as wall-clock time also needs a policy for backward clock steps; monotonic timers and monitored time sources help detect issues, not completely replace cross-machine time semantics.
 
-## 4. Định nghĩa cửa sổ sử dụng bằng policy cục bộ
+## 4. Define the usage window via local policy
 
-Một policy freshness cần chỉ rõ:
+A freshness policy must specify:
 
-| Thuộc tính | Câu hỏi cần trả lời |
+| Attribute | Question to answer |
 | --- | --- |
-| Decision type | Dùng để hiển thị, phê duyệt hay thực hiện hành động nào? |
-| Authority | Nguồn nào có quyền xác nhận dữ liệu này? |
-| max_data_age | Dữ liệu quan sát được phép cũ tối đa bao lâu? |
-| max_response_validity | Nguồn được cấp thời hạn response dài nhất bao lâu? |
-| clock_uncertainty | Sai lệch đồng hồ tối đa được tin cậy là bao nhiêu? |
-| request_deadline | Lần kiểm tra local hết thời gian chờ khi nào? |
-| Required binding | Cần khớp tenant, object revision, số tiền và những field nào? |
-| Reuse scope | Chỉ dùng một command hay được dùng lại có điều kiện? |
-| Unknown behavior | Hết hạn, mất nguồn hoặc sai đồng hồ thì chuyển bước nào? |
+| Decision type | Used for display, approval, or executing which action? |
+| Authority | Which source has authority to confirm this data? |
+| max_data_age | How old is observed data allowed to be at most? |
+| max_response_validity | What is the longest response validity the source may grant? |
+| clock_uncertainty | What maximum clock skew is trusted? |
+| request_deadline | When does the local check attempt time out? |
+| Required binding | Must match tenant, object revision, amount, and which fields? |
+| Reuse scope | Single command only or conditionally reusable? |
+| Unknown behavior | On expiration, source loss, or clock error, which step follows? |
 
-Các giá trị do phía máy chủ chọn theo rủi ro và hợp đồng nguồn, không lấy từ request của người dùng. Policy cho hiển thị giá tham khảo có thể khác policy cho chốt thanh toán. Không áp dụng cùng một TTL tùy tiện cho mọi hành động.
+Values are chosen server-side based on risk and source contract, not taken from user requests. Policy for displaying reference prices may differ from policy for locking payment. Do not apply the same arbitrary TTL to every action.
 
-### Một cách tính bảo thủ
+### A conservative calculation
 
-Giả sử timestamp của nguồn đã được xác thực, observed_at và issued_at dùng cùng đồng hồ theo hợp đồng; độ lệch giữa nguồn và ứng dụng không vượt quá delta. Thiết kế minh họa lấy:
+Assume source timestamps are authenticated and observed_at and issued_at use the same clock per contract; clock skew between source and application does not exceed delta. The illustrative design uses:
 
 ~~~text
 data_deadline     = observed_at + max_data_age - delta
 response_deadline = expires_at - delta
-signature_deadline = signature_expires_at - delta   (nếu profile có)
-business_deadline = business_valid_until - delta    (nếu có)
+signature_deadline = signature_expires_at - delta   (if profile includes it)
+business_deadline = business_valid_until - delta    (if present)
 local_deadline   = request_deadline
 
-effective_deadline = min(các deadline áp dụng)
+effective_deadline = min(applicable deadlines)
 
-Chấp nhận về thời gian chỉ khi:
+Accept on timing only when:
   now < effective_deadline
 ~~~
 
-Dấu trừ delta dành cho chính sách bảo thủ: nếu đồng hồ nguồn chạy nhanh, phản hồi có thể hết hạn thực sớm hơn timestamp biểu diễn. Đây là lựa chọn của bài cho quyết định nhạy cảm, không phải công thức bắt buộc của JWT hay HTTP.
+Subtracting delta reflects a conservative policy: if the source clock runs fast, the response may actually expire earlier than the represented timestamp. This is a choice in this lesson for sensitive decisions, not a mandatory JWT or HTTP formula.
 
-Timestamp quá xa trong tương lai phải bị chặn riêng. Không dùng việc trừ tuổi ra số âm để kết luận “chưa cũ”. Kiểm tra cả thứ tự thời gian, giới hạn thời hạn và các mốc bắt buộc theo profile.
+Timestamps too far in the future must be blocked separately. Do not subtract age into a negative number and conclude "not yet stale." Check chronological ordering, validity bounds, and profile-required timestamps.
 
-Một triển khai chọn cộng tolerance vào expiry phải hiểu rằng nó đang chấp nhận một cửa sổ sau hạn danh nghĩa. Không vừa cộng grace period nhiều nơi vừa tuyên bố dữ liệu chắc chắn không quá tuổi.
+An implementation that chooses to add tolerance to expiry must recognize it is accepting a window past the nominal deadline. Do not add grace periods in multiple places while claiming data is guaranteed not to be stale.
 
-### Ví dụ tính deadline
+### Deadline calculation example
 
 ~~~text
 observed_at        = 03:15:00.000Z
 issued_at          = 03:15:00.200Z
 expires_at         = 03:15:10.000Z
-max_data_age       = 5 giây
-delta              = 0,200 giây
+max_data_age       = 5 seconds
+delta              = 0.200 seconds
 request_deadline   = 03:15:06.000Z
-Không có deadline bổ sung sớm hơn.
+No earlier additional deadlines.
 
 data_deadline      = 03:15:04.800Z
 response_deadline  = 03:15:09.800Z
 effective_deadline = 03:15:04.800Z
 ~~~
 
-Quyết định lúc 03:15:03.000Z có thể qua điều kiện thời gian. Đúng 03:15:04.800Z thì không qua vì quy tắc dùng dấu nhỏ hơn nghiêm ngặt. Nếu response nằm trong queue đến 03:15:05.000Z, không được dùng dù nó còn expires_at đến giây thứ 10.
+A decision at 03:15:03.000Z can pass the timing condition. Exactly at 03:15:04.800Z it fails because the rule uses strict less-than. If the response sits in a queue until 03:15:05.000Z, it must not be used even though its expires_at runs until second 10.
 
-Policy phải nêu mốc áp dụng là lúc nhận, lúc ra quyết định, lúc xác nhận với nguồn hay thời điểm khác. Kiểm tra lúc nhận không đủ cho một hành động được thực thi nhiều giây sau.
+Policy must state whether the check point is at receipt, at decision time, at source confirmation, or another point. Checking at receipt is insufficient for an action executed many seconds later.
 
-## 5. Ràng buộc phản hồi với đúng giao dịch
+## 5. Bind responses to the exact transaction
 
-Một envelope minh họa, sau khi được xác thực và bảo vệ toàn vẹn:
+An illustrative envelope, after authentication and integrity protection:
 
 ~~~json
 {
@@ -176,87 +176,87 @@ Một envelope minh họa, sau khi được xác thực và bảo vệ toàn v�
 }
 ~~~
 
-Đây không phải JWT hoàn chỉnh hay ví dụ header chữ ký. Các field chỉ có giá trị tin cậy khi cơ chế xác thực của profile bảo vệ chúng cùng kết quả quyết định.
+This is not a complete JWT or signature header example. Fields carry trustworthy value only when the profile's authentication mechanism protects them alongside the decision result.
 
-Pending request do ứng dụng tạo phải lưu nonce ngẫu nhiên, tenant, object, revision, loại thao tác, digest input, attempt epoch và deadline. Khi response đến, so khớp với bản pending đó; không chỉ so hai giá trị do client cùng gửi lên.
+Application-created pending requests must store a random nonce, tenant, object, revision, operation type, input digest, attempt epoch, and deadline. When the response arrives, match it against that pending record; do not merely match two values both submitted by the client.
 
-Digest input nên bao gồm mọi thuộc tính thay đổi ý nghĩa quyết định: số tiền, currency, người nhận, giỏ hàng, điều kiện ưu đãi hoặc phạm vi quyền liên quan. Chuẩn hóa dữ liệu theo quy tắc ổn định trước khi băm; không dùng phép băm để thay cho kiểm tra quyền hoặc che giấu input dễ đoán.
+The input digest should cover all attributes affecting decision meaning: amount, currency, recipient, cart, promotional terms, or relevant permission scopes. Canonicalize data deterministically before hashing; do not use hashing as a substitute for permission checks or to hide guessable inputs.
 
-Issuer và audience phải được kiểm tra bằng cấu hình tin cậy. Không lấy URL hoặc khóa xác minh tùy ý từ response rồi gọi mạng theo chỉ dẫn đó. Không nhận một chữ ký hợp lệ của đối tác khác chỉ vì dùng cùng thuật toán.
+Issuer and audience must be verified against trusted configuration. Do not take arbitrary URLs or verification keys from a response and make network calls following those instructions. Do not accept a valid signature from another partner simply because the same algorithm is used.
 
-Nếu dùng HTTP Message Signatures, profile phải yêu cầu đủ thành phần được ký và bảo vệ cả nội dung qua cơ chế digest phù hợp; chỉ ký timestamp không bảo vệ kết quả trong body. RFC 9421 cũng mô tả nonce và nguy cơ replay: chữ ký đúng vẫn có thể bị dùng lại nếu thiếu ràng buộc. [RFC 9421, mục 7.2](https://www.rfc-editor.org/rfc/rfc9421.html#section-7.2).
+If using HTTP Message Signatures, the profile must require all necessary components to be signed and protect the body via an appropriate digest mechanism; signing only the timestamp does not protect the result in the body. RFC 9421 also describes nonces and replay risks: a valid signature can still be reused if binding is missing. [RFC 9421, section 7.2](https://www.rfc-editor.org/rfc/rfc9421.html#section-7.2).
 
-Nonce giúp liên kết một lần trao đổi, nhưng không buộc đối tác quan sát dữ liệu mới. Đối tác vẫn có thể trả cache cũ trong một envelope ký mới; cần hợp đồng observed_at hoặc độ trễ nguồn để đánh giá trường hợp đó.
+Nonces link a single exchange, but do not force the partner to observe fresh data. The partner can still return old cached data inside a freshly signed envelope; an observed_at or source-lag contract is needed to evaluate that case.
 
-## 6. Replay, retry và phản hồi đến sai thứ tự
+## 6. Replay, retries, and out-of-order responses
 
-Freshness, anti-replay và idempotency giải quyết các vấn đề khác nhau:
+Freshness, anti-replay, and idempotency solve different problems:
 
-| Cơ chế | Mục đích | Chưa giải quyết |
+| Mechanism | Purpose | What it does not solve |
 | --- | --- | --- |
-| TTL/max-age | Giới hạn cửa sổ dùng dữ liệu | Dùng cùng response nhiều lần trong cửa sổ |
-| Nonce/request binding | Gắn response với request cụ thể | Tác dụng phụ lặp nếu hai worker cùng xử lý |
-| Idempotency | Không tạo thêm hiệu ứng cho cùng command | Nội dung response đã cũ hoặc sai đối tượng |
-| Attempt epoch | Vô hiệu hóa lần kiểm tra đã bị thay thế | Trạng thái mới nhất tại nguồn nếu nguồn không cung cấp bảo đảm |
-| Source version | Phát hiện hồi quy theo thứ tự của nguồn | Tuổi tuyệt đối và các thay đổi nguồn chưa biết |
+| TTL/max-age | Bound data usage window | Reusing the same response multiple times within the window |
+| Nonce/request binding | Tie response to a specific request | Duplicate side effects if two workers process concurrently |
+| Idempotency | Create no extra effects for the same command | Stale response content or wrong object |
+| Attempt epoch | Invalidate superseded check attempts | Latest state at the source if the source offers no guarantee |
+| Source version | Detect regressions per source ordering | Absolute age and unknown source changes |
 
-### Một pending check chỉ được hoàn tất một lần
+### A pending check completes only once
 
-Không đánh dấu nonce đã dùng trước rồi cập nhật đơn ở transaction khác. Nếu phần sau thất bại, lần retry hợp lệ có thể bị chặn trong khi đơn chưa được xử lý.
+Do not mark a nonce used first and update the order in a separate transaction. If the latter fails, legitimate retries may be blocked while the order remains unprocessed.
 
-Trong cùng transaction local, ràng buộc response với pending check, kiểm tra trạng thái, cập nhật đơn, hoàn tất pending check và ghi audit/outbox. Unique constraint hoặc conditional update bảo đảm chỉ một worker tiêu thụ kết quả.
+Within the same local transaction, bind the response to the pending check, verify state, update the order, complete the pending check, and write audit/outbox records. Unique constraints or conditional updates ensure only one worker consumes the result.
 
-Cùng response đến lại sau khi đã commit có thể được nhận diện là duplicate và trả kết quả cũ; không tạo thêm quyết định hoặc tác dụng phụ. Nếu cùng response_id nhưng payload khác, coi là bất nhất hoặc vi phạm toàn vẹn, không ghi đè bản đầu.
+The same response arriving again after commit can be identified as a duplicate and return the prior outcome; do not create another decision or side effect. If the same response_id arrives with a different payload, treat it as an inconsistency or integrity violation; do not overwrite the original.
 
-### Lần kiểm tra cũ không được thắng lần mới
+### Old check attempts must not beat new ones
 
 ~~~text
-A: attempt_epoch=2, input revision=12, phản hồi đến chậm
-B: attempt_epoch=3, input revision=13, phản hồi đến trước
+A: attempt_epoch=2, input revision=12, response arrives late
+B: attempt_epoch=3, input revision=13, response arrives first
 
-Đã bắt đầu B và công bố B là lần kiểm tra hiện hành
-=> response của A không được hoàn tất B hoặc sửa revision 13.
+B has started and is declared the active check attempt
+=> A's response must not complete B or modify revision 13.
 ~~~
 
-Khi khởi tạo một lần kiểm tra thay thế, tăng epoch và lưu trạng thái nguyên tử. Nếu chỉ retry vận chuyển của cùng một lần trao đổi, có thể giữ request/nonce theo hợp đồng. Nếu tạo một lần quan sát nghiệp vụ mới, tạo attempt mới và vô hiệu hóa attempt cũ rõ ràng.
+When starting a replacement check attempt, increment the epoch and persist state atomically. If only transport-retrying the exact same exchange, request/nonce may be kept per contract. If creating a new business observation, create a new attempt and explicitly invalidate the old attempt.
 
-Source version chỉ so sánh trong cùng miền thứ tự, chẳng hạn cùng issuer, subject và stream epoch do nguồn định nghĩa. Không so số phiên bản của hai nhà cung cấp hoặc hai tài khoản khác nhau. Timestamp phát hành không thay thế sequence/version.
+Source versions are compared only within the same ordering domain, such as same issuer, subject, and stream epoch defined by the source. Do not compare version numbers across two different providers or two different accounts. Issue timestamps do not replace sequence/version.
 
-Version thấp hơn mốc đã chấp nhận là ứng viên hồi quy; cùng version nhưng nội dung khác là bất nhất. Version cao hơn vẫn có thể đã cũ hoặc thuộc sai input. Không giả định local biết version mới nhất của nguồn chỉ vì nó biết một version đã từng nhận.
+A version lower than the already-accepted watermark is a regression candidate; the same version with different content is an inconsistency. A higher version can still be stale or belong to wrong input. Do not assume local state knows the source's latest version merely because it knows a previously received version.
 
-## 7. Áp dụng phản hồi qua state machine và transaction
+## 7. Apply responses through a state machine and transactions
 
-Một state machine local minh họa:
+An illustrative local state machine:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> CHECK_PENDING: Chốt input và tạo pending check
-    CHECK_PENDING --> READY_FOR_CONFIRMATION: ALLOW hợp lệ, còn đủ mới
-    CHECK_PENDING --> REJECTED: DENY hợp lệ
-    CHECK_PENDING --> RECHECK_REQUIRED: Hết hạn hoặc input thay đổi
-    CHECK_PENDING --> CHECK_UNKNOWN: Timeout hoặc thiếu bằng chứng
-    CHECK_UNKNOWN --> CHECK_PENDING: Kiểm tra lại có kiểm soát
-    RECHECK_REQUIRED --> CHECK_PENDING: Tạo attempt mới
-    READY_FOR_CONFIRMATION --> RECHECK_REQUIRED: Căn cứ hết hạn hoặc input đổi
-    READY_FOR_CONFIRMATION --> CONFIRMING: Đủ điều kiện thực hiện
-    CONFIRMING --> COMPLETED: Xác nhận kết quả ngoài hệ thống
-    CONFIRMING --> RECONCILING: Kết quả bên ngoài chưa rõ
-    RECONCILING --> COMPLETED: Đối soát thành công
-    RECONCILING --> REJECTED: Xác nhận không thực hiện được
+    DRAFT --> CHECK_PENDING: Lock input and create pending check
+    CHECK_PENDING --> READY_FOR_CONFIRMATION: Valid ALLOW, still sufficiently fresh
+    CHECK_PENDING --> REJECTED: Valid DENY
+    CHECK_PENDING --> RECHECK_REQUIRED: Expired or input changed
+    CHECK_PENDING --> CHECK_UNKNOWN: Timeout or missing evidence
+    CHECK_UNKNOWN --> CHECK_PENDING: Controlled recheck
+    RECHECK_REQUIRED --> CHECK_PENDING: Create new attempt
+    READY_FOR_CONFIRMATION --> RECHECK_REQUIRED: Basis expired or input changed
+    READY_FOR_CONFIRMATION --> CONFIRMING: Eligible to execute
+    CONFIRMING --> COMPLETED: External result confirmed
+    CONFIRMING --> RECONCILING: External result unknown
+    RECONCILING --> COMPLETED: Reconciliation succeeded
+    RECONCILING --> REJECTED: Confirmed impossible to execute
 ~~~
 
-READY_FOR_CONFIRMATION không phải cam kết tồn kho hay đã thanh toán. Nó chỉ nói lần kiểm tra rủi ro đã đủ điều kiện ở điểm quyết định local. Tại bước CONFIRMING phải xét lại những điều kiện mà policy yêu cầu còn hiệu lực.
+READY_FOR_CONFIRMATION is not an inventory or payment commitment. It only states the risk check qualified at the local decision point. At CONFIRMING, conditions that policy requires to remain valid must be re-evaluated.
 
-Khi đơn thay đổi field ảnh hưởng quyết định, tăng revision và vô hiệu hóa pending check hoặc căn cứ hiện có trong cùng transaction. Không chỉ kiểm tra freshness ở controller rồi để service tiếp tục dùng một object có thể đã đổi.
+When an order changes decision-affecting fields, increment revision and invalidate existing pending checks or bases in the same transaction. Do not check freshness only in the controller and let the service continue using an object that may have changed.
 
-### Mã giả Java: nhận kết quả kiểm tra
+### Java pseudocode: accepting a check result
 
-Đoạn dưới minh họa ranh giới xử lý, không phải chương trình hoàn chỉnh để biên dịch:
+The snippet below illustrates processing boundaries, not a complete compilable program:
 
 ~~~java
 ApplyResult acceptExternalResponse(byte[] raw) {
-    // Giới hạn kích thước, parse nghiêm ngặt, kiểm tra schema và chữ ký.
+    // Size limits, strict parsing, schema and signature verification.
     VerifiedEnvelope response = verifier.verify(raw);
 
     return unitOfWork.inTransaction(() -> {
@@ -285,7 +285,7 @@ ApplyResult acceptExternalResponse(byte[] raw) {
             check.operation(), order.riskClass());
         sourceVersions.lockAndRequireNotOlder(response);
 
-        // Đọc thời gian sau khi đã chờ các khóa liên quan.
+        // Read time after waiting for relevant locks.
         Instant decisionTime = trustedClock.instant();
         FreshnessDecision freshness = freshnessValidator.requireUsable(
             response, check, policy, decisionTime);
@@ -313,221 +313,221 @@ ApplyResult acceptExternalResponse(byte[] raw) {
 }
 ~~~
 
-VerifiedEnvelope là dữ liệu bất biến đã được xác thực; nó không phải JSON do client tự gắn nhãn “verified”. requireBindingTo kiểm tra toàn bộ ngữ cảnh bắt buộc. Việc tra pending check bằng request ID chỉ xác định ứng viên, không thay thế xác minh chữ ký, issuer và binding.
+VerifiedEnvelope is immutable authenticated data; it is not JSON self-labeled "verified" by a client. requireBindingTo checks the entire required context. Looking up the pending check by request ID only identifies the candidate; it does not replace signature, issuer, and binding verification.
 
-freshnessValidator phải kiểm tra nguồn thời gian khỏe, timestamp bắt buộc, thứ tự thời gian, future skew, max validity và effective deadline theo policy. sourceVersions chỉ có ý nghĩa nếu đối tác cung cấp miền phiên bản so sánh được; không tự tạo thứ tự từ một ID ngẫu nhiên.
+freshnessValidator must check a healthy clock source, required timestamps, chronological ordering, future skew, max validity, and effective deadline per policy. sourceVersions is meaningful only if the partner provides a comparable version domain; do not synthesize ordering from a random ID.
 
-Các đường sửa đơn, đổi epoch và áp dụng response phải dùng chiến lược khóa/version nhất quán. Nếu cấp quyền liên quan nằm ở dịch vụ ngoài, cần giao thức phiên bản hoặc thu hồi được thiết kế riêng; kiểm tra từ xa không tự tạo transaction chung với database local.
+Order-editing, epoch-changing, and response-applying paths must use consistent lock/version strategies. If relevant authorization resides in an external service, a dedicated versioning or revocation protocol is needed; remote checks do not automatically share a transaction with the local database.
 
-### Kiểm tra ở đúng thời điểm
+### Check at the right point in time
 
-Một request có thể nhận response trước hạn nhưng chờ khóa đến sau hạn. Vì vậy, lấy thời gian ngay trước điểm quyết định, sau các bước có thể chờ lâu. Với cơ sở dữ liệu có hàm thời gian cố định ở đầu transaction, phải biết rõ ngữ nghĩa trước khi dùng để kiểm tra hết hạn.
+A request may receive a response before the deadline yet wait on locks until after the deadline. Therefore, sample time right before the decision point, after steps that can wait long. For databases whose time functions remain fixed at transaction start, understand those semantics before using them for expiration checks.
 
-Ngay cả kiểm tra trong transaction cũng không tự bảo đảm timestamp commit luôn trước deadline: tiến trình có thể bị treo sau câu lệnh kiểm tra. Thiết kế phải định nghĩa bảo đảm tại điểm quyết định local và giới hạn thời gian xử lý; nếu cần nguồn bên ngoài xác nhận tính hợp lệ ở thời điểm thực hiện, dùng giao thức xác nhận tại nguồn.
+Even checking inside a transaction does not guarantee the commit timestamp precedes the deadline: the process can pause after the check statement. Design must define the guarantee at the local decision point and bound processing duration; if the external source must confirm validity at execution time, use an authorization/confirmation protocol at the source.
 
-Kết quả đã áp dụng rồi bị gửi trùng không cần được coi là một quyết định mới. Có thể trả “đã xử lý” dù thời hạn response đã qua, miễn chỉ đọc kết quả cũ với quyền hiện tại, không tái kích hoạt đơn hoặc phát thêm tác dụng phụ.
+An already-applied result delivered as a duplicate does not need to be treated as a new decision. "Already processed" may be returned even after the response deadline has passed, provided it only reads the prior result with current permissions and does not reactivate the order or emit additional side effects.
 
-### Đường lỗi cũng phải có trạng thái rõ
+### Error paths must also have explicit states
 
-Response hết hạn không được chuyển đơn sang ALLOW mặc định. Có thể ghi RECHECK_REQUIRED bằng một command riêng đã khóa lại trạng thái, hoặc lên lịch kiểm tra lại có quota. Response sai chữ ký hoặc sai binding không được phép tự đổi đơn theo nội dung mà nó khai báo.
+An expired response must not default the order to ALLOW. It can record RECHECK_REQUIRED via a separate locked command, or schedule a quota-bounded recheck. A response with an invalid signature or binding must not mutate the order per the content it claims.
 
-Nếu audit/outbox bắt buộc nằm cùng transaction, lỗi ghi chúng làm rollback việc áp dụng quyết định. Sự kiện từ chối hoặc rollback cần kênh security event riêng, vì audit trong transaction bị rollback sẽ không còn.
+If mandatory audit/outbox records share the transaction, failures writing them roll back applying the decision. Rejection or rollback events need a separate security event channel, because audit rows inside a rolled-back transaction will not persist.
 
-## 8. Cache không được biến dữ liệu cũ thành dữ liệu mới
+## 8. Caches must not turn old data into new data
 
-Cache HTTP và cache ứng dụng giải quyết việc tái sử dụng dữ liệu, nhưng không quyết định thay policy nghiệp vụ.
+HTTP caches and application caches address data reuse, not business policy decisions.
 
-RFC 9111 định nghĩa độ mới HTTP qua tuổi response và freshness lifetime. no-cache yêu cầu xác nhận lại trước khi tái sử dụng theo ngữ nghĩa tương ứng; no-store yêu cầu không lưu vào cache. Chúng không phải cùng một chỉ thị. [RFC 9111, mục 4.2 và 5.2](https://www.rfc-editor.org/rfc/rfc9111.html#section-4.2).
+RFC 9111 defines HTTP freshness via response age and freshness lifetime. no-cache requires revalidation before reuse per its semantics; no-store forbids storing in cache. They are not the same directive. [RFC 9111, sections 4.2 and 5.2](https://www.rfc-editor.org/rfc/rfc9111.html#section-4.2).
 
-Một response HTTP còn fresh không tự chứng minh dữ liệu rủi ro bên trong đủ mới cho giao dịch. Ngược lại, dữ liệu được lưu để audit không có nghĩa được phép tiếp tục dùng làm căn cứ.
+A fresh HTTP response does not prove the risk data inside is sufficiently recent for a transaction. Conversely, data retained for audit does not mean it may continue serving as a basis for decisions.
 
-### Các lỗi cache thường gặp
+### Common caching mistakes
 
-| Lỗi | Vì sao nguy hiểm | Cách thiết kế |
+| Mistake | Why it is dangerous | How to design |
 | --- | --- | --- |
-| TTL bắt đầu lại mỗi lần đọc | Response cũ sống mãi khi có lưu lượng | Giữ deadline tuyệt đối của bằng chứng |
-| Ghi received_at mới khi copy cache | Che mất tuổi dữ liệu nguồn | Giữ observed_at, issued_at và provenance gốc |
-| Chỉ dùng customer ID làm cache key | Dùng nhầm tenant hoặc thao tác | Key chứa toàn bộ miền ngữ cảnh cần thiết |
-| Cache ALLOW cho mọi số tiền | Kết quả của input nhỏ dùng cho input lớn | Ràng buộc input digest và decision policy |
-| stale-while-revalidate cho quyết định nhạy cảm | Cho phép thao tác bằng căn cứ đã hết hạn | Chỉ dùng stale cho các mục đích được policy cho phép |
-| Refresh lỗi nhưng vẫn đặt TTL mới | Biến lỗi nguồn thành thời hạn hợp lệ mới | Không gia hạn dữ liệu khi chưa có bằng chứng mới |
-| 304 làm ứng dụng tự đổi observed_at | Xác nhận representation không nhất thiết là quan sát nghiệp vụ mới | Giữ ngữ nghĩa theo hợp đồng nguồn |
+| Resetting TTL on every read | Old responses live forever under traffic | Preserve the evidence's absolute deadline |
+| Writing a new received_at on cache copy | Hides the age of source data | Preserve original observed_at, issued_at, and provenance |
+| Using only customer ID as cache key | Mixes tenants or operations | Key includes all required context dimensions |
+| Caching ALLOW for any amount | Small-input result used for large input | Bind input digest and decision policy |
+| stale-while-revalidate for sensitive decisions | Allows operations on expired bases | Use stale only for policy-permitted purposes |
+| Refresh fails yet sets new TTL | Turns source error into new validity window | Do not extend data without new evidence |
+| 304 causes app to update observed_at | Representation validation is not necessarily a new business observation | Preserve semantics per source contract |
 
-Không lưu verdict chỉ theo boolean và timestamp cache local. Cache entry cần giữ issuer, subject/input binding, tuổi quan sát, hạn nguồn, phiên bản policy và provenance cần thiết.
+Do not cache verdicts as just a boolean and a local cache timestamp. Cache entries must retain issuer, subject/input binding, observation age, source expiry, policy version, and required provenance.
 
-Cache key phải bao gồm tenant, subject, thao tác, input revision/digest và miền quyền hoặc policy thích hợp. Tránh đưa secret thô vào key. Trước khi dùng vẫn kiểm tra quyền hiện tại; cache hit không duy trì quyền đã bị thu hồi.
+Cache keys must include tenant, subject, operation, input revision/digest, and appropriate permission or policy domain. Avoid putting raw secrets in keys. Check current permissions before use; a cache hit does not sustain revoked permissions.
 
-Không cố đưa response có nonce một lần của request A vào request B bằng cách sửa request ID. Nếu được phép tái sử dụng một kết quả nguồn, profile phải định nghĩa một dạng bằng chứng có phạm vi tái sử dụng riêng, rồi ứng dụng áp policy cho từng lần dùng.
+Do not attempt to reuse a response carrying a single-use nonce from request A for request B by patching the request ID. If reusing a source result is permitted, the profile must define a reusable evidence form with its own scope, and the application enforces policy on each use.
 
-### Phản hồi 304 và sự kiện invalidation
+### 304 responses and invalidation events
 
-Xác nhận HTTP rằng representation chưa thay đổi không tự nói rằng phép kiểm tra nghiệp vụ vừa chạy lại trên dữ liệu authoritative. Ví dụ nguồn có thể xác nhận cùng một tài liệu snapshot cũ. Chỉ cập nhật mốc quan sát nếu hợp đồng nguồn cung cấp bằng chứng tương ứng.
+HTTP confirmation that a representation has not changed does not automatically mean the business check just re-ran on authoritative data. For instance, the source may revalidate the same old snapshot document. Update the observation timestamp only if the source contract provides corresponding evidence.
 
-Thông báo invalidation giúp giảm trễ, nhưng có thể đến chậm hoặc bị mất. Kết hợp version và deadline; không biến việc chưa nhận invalidation thành bằng chứng quyền vẫn còn mãi.
+Invalidation notifications reduce latency, but can arrive late or be lost. Combine versions and deadlines; do not treat not having received an invalidation as proof permissions remain valid forever.
 
-## 9. Đủ mới không đồng nghĩa giữ nguyên được trạng thái bên ngoài
+## 9. Fresh enough does not guarantee external state stays unchanged
 
-Giả sử nguồn báo còn một sản phẩm lúc 10:00:00, TTL là hai giây. Hai đơn hỏi cùng lúc đều có thể thấy còn hàng và cùng chốt trong cửa sổ đó. Không phản hồi nào quá tuổi, nhưng hệ thống vẫn có thể bán vượt tồn.
+Suppose a source reports one item left in stock at 10:00:00 with a two-second TTL. Two orders querying simultaneously can both see available stock and both commit within that window. Neither response is stale, yet the system can oversell inventory.
 
-Tương tự, hạn mức khả dụng vừa đọc không phải quyền trừ tiền; trạng thái thanh toán quan sát được cũng không thay thế đúng thao tác xác nhận hoặc đối soát cần thiết.
+Similarly, a just-read available limit is not authority to debit; an observed payment status does not replace the required confirmation or reconciliation operation.
 
-| Nhu cầu | Cơ chế cần thêm ngoài freshness |
+| Need | Mechanism required beyond freshness |
 | --- | --- |
-| Bảo đảm giữ hàng | Reservation có ID, số lượng, chủ sở hữu và hạn giữ |
-| Khóa giá cho giao dịch | Quote ràng buộc input, currency, thời hạn và điều kiện xác nhận |
-| Thực hiện trừ/chuyển tiền | Command có idempotency tại nguồn, kiểm tra trạng thái và giới hạn |
-| Áp dụng với đúng phiên bản nguồn | Compare-and-set hoặc precondition do nguồn thực thi |
-| Chờ nhiều hệ thống hoàn tất | State machine, saga/compensation và reconciliation |
+| Guarantee stock hold | Reservation with ID, quantity, owner, and hold expiry |
+| Lock price for transaction | Quote bound to input, currency, expiration, and confirmation rules |
+| Execute debit/transfer | Source-idempotent command checking state and limits |
+| Apply against right source version | Compare-and-set or precondition enforced by source |
+| Coordinate multiple systems completing | State machine, saga/compensation, and reconciliation |
 
-Ứng dụng nên phân biệt ba loại chứng cứ:
+Applications should distinguish three kinds of evidence:
 
-- **Observation:** nguồn đã thấy một trạng thái; trạng thái có thể đổi ngay sau đó.
-- **Decision:** nguồn chấp thuận một yêu cầu trong phạm vi và thời hạn cụ thể.
-- **Commitment:** nguồn đã giữ tài nguyên hoặc cam kết chấp nhận một thao tác đáp ứng điều kiện xác định.
+- **Observation:** the source saw a state; that state may change immediately afterward.
+- **Decision:** the source approved a request within a specific scope and window.
+- **Commitment:** the source reserved resources or committed to accept an operation meeting defined conditions.
 
-Một decision về rủi ro không mặc nhiên là commitment về tồn kho. Hợp đồng phải xác định điều kiện nào được bảo đảm đến hạn, điều kiện nào chỉ là thông tin quan sát.
+A risk decision is not implicitly an inventory commitment. Contracts must clarify which conditions are guaranteed until expiration and which are merely observations.
 
-### Không giữ transaction database qua lời gọi mạng
+### Do not hold database transactions across network calls
 
-Không giữ khóa database trong khi chờ đối tác rồi giả định cả hai hệ thống commit nguyên tử. Lời gọi mạng có thể timeout dù thao tác bên ngoài đã thành công; transaction local rollback không đảo ngược hệ thống bên ngoài.
+Do not hold database locks while waiting on a partner assuming both systems commit atomically. A network call can time out even though the external operation succeeded; rolling back the local transaction does not undo the external system.
 
-Một luồng điển hình:
+A typical flow:
 
-1. Transaction local chốt input, tạo operation ID và chuyển sang CONFIRMING.
-2. Worker thực hiện command bên ngoài với idempotency key ổn định.
-3. Nguồn kiểm tra quote/reservation/precondition tại điểm thực hiện.
-4. Transaction local ghi kết quả xác nhận đúng operation và trạng thái.
-5. Nếu kết quả chưa rõ, chuyển RECONCILING và truy vấn/đối soát bằng operation ID.
+1. Local transaction locks input, creates an operation ID, and transitions to CONFIRMING.
+2. Worker executes the external command with a stable idempotency key.
+3. Source verifies quote/reservation/precondition at execution time.
+4. Local transaction records the confirmation result for the exact operation and state.
+5. If the outcome is unknown, transition to RECONCILING and query/reconcile by operation ID.
 
-Outbox giúp chuyển tiếp command bền vững, nhưng job nằm lâu trong outbox vẫn có thể hết deadline. Worker phải kiểm tra điều kiện tại lúc xử lý, không chỉ lúc enqueue.
+Outboxes deliver commands durably, but jobs sitting long in an outbox can still miss deadlines. Workers must check conditions at processing time, not just at enqueue time.
 
-Không tự tạo idempotency key mới để retry một thao tác có thể đã thành công. Giữ danh tính operation để xác định kết quả; việc phát sinh một quyết định mới cần là bước nghiệp vụ mới được kiểm soát.
+Do not generate a new idempotency key to retry an operation that may already have succeeded. Preserve operation identity to determine the outcome; generating a new decision must be a controlled new business step.
 
-## 10. Khi hết hạn, timeout hoặc mất dịch vụ nguồn
+## 10. On expiration, timeout, or source outage
 
-Không gộp tất cả kết quả thành true/false. Nên phân biệt:
+Do not collapse all outcomes into true/false. Distinguish:
 
-| Kết quả | Ý nghĩa | Hành vi điển hình |
+| Outcome | Meaning | Typical behavior |
 | --- | --- | --- |
-| ALLOW_FRESH | Căn cứ hợp lệ tại điểm quyết định | Chuyển bước nếu các điều kiện khác cũng đúng |
-| DENY_FRESH | Nguồn từ chối cho ngữ cảnh hiện tại | Từ chối hoặc chuyển quy trình đã quy định |
-| STALE | Bằng chứng đã quá thời hạn ứng dụng cho phép | Kiểm tra lại, không dùng để cấp quyền mới |
-| CONTEXT_MISMATCH | Sai tenant, input, thao tác hoặc epoch | Chặn, điều tra nếu có dấu hiệu lạm dụng |
-| UNVERIFIABLE | Không xác minh được nguồn/toàn vẹn/schema | Không dùng làm căn cứ |
-| UNKNOWN | Chưa biết kết quả do timeout/mất nguồn | Giữ trạng thái chờ hoặc đối soát |
+| ALLOW_FRESH | Basis valid at decision point | Advance step if other conditions also hold |
+| DENY_FRESH | Source denied for current context | Reject or transition to specified workflow |
+| STALE | Evidence exceeded application's allowed window | Recheck; do not use to grant new permission |
+| CONTEXT_MISMATCH | Wrong tenant, input, operation, or epoch | Block; investigate if abuse indicators exist |
+| UNVERIFIABLE | Cannot verify source/integrity/schema | Do not use as basis |
+| UNKNOWN | Outcome unknown due to timeout/source loss | Hold in waiting state or reconcile |
 
-Các tên trên là mô hình ứng dụng. Không suy quyết định ALLOW chỉ từ HTTP 200, và không suy thao tác bên ngoài chưa chạy chỉ từ HTTP 500 hoặc timeout.
+The names above are an application model. Do not infer ALLOW solely from HTTP 200, and do not infer an external operation did not run solely from HTTP 500 or timeout.
 
-“Fail closed” cho bước nhạy cảm có nghĩa không thực hiện hành động thiếu căn cứ bắt buộc. Nó không nhất thiết là hủy đơn, từ chối khách hàng vĩnh viễn hoặc trả lỗi khó hiểu. Trạng thái chờ, retry có hạn và luồng xem xét thủ công thường giúp giữ cả an toàn lẫn khả năng vận hành.
+"Fail closed" for sensitive steps means not performing an action when required basis is missing. It does not necessarily mean cancelling the order, permanently rejecting the customer, or returning a cryptic error. Waiting states, bounded retries, and manual review flows often preserve both safety and availability.
 
-Nếu có ngoại lệ vận hành, cần vai trò riêng, lý do, phạm vi, thời hạn và phê duyệt phù hợp; ngoại lệ là một quyết định mới có audit, không phải sửa timestamp cũ để làm response hợp lệ.
+If operational exceptions exist, they need dedicated roles, reasons, scope, expiration, and appropriate approvals; an exception is a new audited decision, not editing an old timestamp to make a response pass.
 
-Kết quả DENY cũng cần freshness. Một lần từ chối cũ không nên khóa giao dịch mới vô thời hạn, trừ khi policy nguồn quy định đó là một lệnh chặn còn hiệu lực với vòng đời riêng.
+DENY results also need freshness. An old denial should not lock new transactions indefinitely unless source policy specifies it as an active block with its own lifecycle.
 
-Retry dùng backoff, jitter, giới hạn số lần và deadline nghiệp vụ. Khi không đủ thời gian còn lại cho lần thử có ích, chuyển trạng thái phù hợp thay vì kéo dài request_deadline vô hạn. Chống lạm dụng bằng quota theo tenant, đối tượng và operation; người gọi không được ép vô hạn lần kiểm tra để tìm một kết quả thuận lợi.
+Retries use backoff, jitter, attempt limits, and a business deadline. When insufficient remaining time exists for a useful attempt, transition to an appropriate state instead of extending request_deadline indefinitely. Prevent abuse with quotas per tenant, object, and operation; callers must not force infinite checks hunting for a favorable outcome.
 
-## 11. Audit và quan sát độ mới
+## 11. Auditing and observing freshness
 
-Để điều tra vì sao ứng dụng chấp nhận một phản hồi, cần giữ được dữ liệu ra quyết định và policy thực sự áp dụng.
+To investigate why the application accepted a response, retain the decision data and the policy actually applied.
 
-| Nhóm | Dữ liệu nên ghi |
+| Group | Data to record |
 | --- | --- |
-| Đối tượng | Tenant, subject ID, local revision, operation ID |
-| Lần kiểm tra | Request ID, attempt epoch, response ID, issuer |
-| Ràng buộc | Input digest, kiểu thao tác, audience đã kiểm tra |
-| Thời gian | Observed/issued/received/decided time, các deadline áp dụng |
+| Object | Tenant, subject ID, local revision, operation ID |
+| Check | Request ID, attempt epoch, response ID, issuer |
+| Binding | Input digest, operation type, verified audience |
+| Timing | Observed/issued/received/decided times, applicable deadlines |
 | Policy | Policy ID/version, max age, clock uncertainty |
-| Phiên bản nguồn | Version và miền thứ tự, nếu có |
-| Kết quả | Accepted/duplicate/stale/mismatch/unknown và reason code |
-| Liên kết | Audit ID, trace ID, outbox ID, operation bên ngoài |
+| Source version | Version and ordering domain, if present |
+| Result | Accepted/duplicate/stale/mismatch/unknown and reason code |
+| Links | Audit ID, trace ID, outbox ID, external operation |
 
-Không ghi token, khóa, toàn bộ hồ sơ cá nhân hoặc raw response nhạy cảm vào log chỉ để chứng minh freshness. Có thể lưu digest và metadata tối thiểu, cùng bản bằng chứng được bảo vệ riêng nếu nhu cầu điều tra yêu cầu. Cấu hình redaction phải áp dụng cho log lỗi, retry, dead-letter queue và export.
+Do not log tokens, keys, full personal profiles, or sensitive raw responses solely to prove freshness. Store minimal digests and metadata, plus separately protected evidence copies if investigative needs require them. Redaction configurations must cover error logs, retries, dead-letter queues, and exports.
 
-Không tin timestamp hoặc actor do client khai báo. decided_at do máy chủ ra quyết định ghi; observed_at được lưu kèm nguồn xác nhận, không trình bày như sự thật do ứng dụng tự quan sát.
+Do not trust client-declared timestamps or actors. decided_at is recorded by the deciding server; observed_at is stored with its confirming source rather than presented as a fact directly observed by the application.
 
-Nên theo dõi:
+Monitor:
 
-- Tuổi dữ liệu tại lúc quyết định và thời gian từ nhận đến áp dụng.
-- Tỷ lệ hết hạn trong queue hoặc trong lúc chờ khóa.
-- Phản hồi cũ đến sau attempt mới, duplicate và context mismatch.
-- Clock skew bất thường, timestamp tương lai và lỗi parse.
-- Cache trả dữ liệu không còn đủ điều kiện cho loại quyết định.
-- Số operation ở CHECK_UNKNOWN hoặc RECONCILING và thời gian bị treo.
+- Data age at decision time and latency from receipt to application.
+- Expiration rate in queues or while waiting on locks.
+- Stale responses arriving after newer attempts, duplicates, and context mismatches.
+- Abnormal clock skew, future timestamps, and parse errors.
+- Caches returning data no longer eligible for the decision type.
+- Number of operations in CHECK_UNKNOWN or RECONCILING and how long they are stuck.
 
-Metric không thay audit cấp đối tượng. Khi policy thay đổi, cần biết một quyết định đã áp dụng policy nào, không tính lại lịch sử bằng cấu hình hiện tại rồi cho rằng đó là điều hệ thống đã làm.
+Metrics do not replace object-level audits. When policy changes, you need to know which policy a decision actually applied, rather than recomputing history with current config and claiming that is what the system did.
 
-## 12. Kiểm thử tình huống tấn công logic
+## 12. Testing logic attack scenarios
 
-Không dùng thời gian thực và sleep dài để kiểm tra TTL. Tiêm clock có thể điều khiển, fake provider, queue thử nghiệm và barrier/latch cho race. Mỗi ca cần kiểm tra phản hồi API, trạng thái đơn, số hiệu ứng nghiệp vụ và bằng chứng audit.
+Do not use real wall time and long sleeps to test TTLs. Inject controllable clocks, fake providers, test queues, and barriers/latches for races. Each case must verify API response, order state, business effect count, and audit evidence.
 
-| Tình huống | Cách thử | Điều cần khẳng định |
+| Scenario | How to test | Assertion needed |
 | --- | --- | --- |
-| Replay đã hết hạn | Gửi lại ALLOW có chữ ký đúng sau deadline | Không cấp quyền mới, reason STALE |
-| Replay trong hạn | Hai worker áp dụng cùng response đồng thời | Một lần chuyển trạng thái, không nhân đôi outbox |
-| Sai tenant | Dùng response hợp lệ của tenant A cho B | Không đọc/sửa đơn B qua nội dung response |
-| Sai số tiền/currency | Đổi input sau khi gửi check | Revision/digest mismatch; cần check mới |
-| Sai người nhận | Giữ số tiền nhưng đổi beneficiary | Quyết định cũ mất hiệu lực |
-| Đảo thứ tự | ALLOW attempt cũ đến sau DENY attempt mới | ALLOW cũ không ghi đè kết quả hiện hành |
-| Chữ ký mới, dữ liệu cũ | issued_at mới nhưng observed_at quá tuổi | Không dùng tuổi chữ ký làm tuổi dữ liệu |
-| Timestamp tương lai | observed_at hoặc signature time vượt giới hạn | Không coi tuổi âm là hợp lệ |
-| Hạn nguồn quá dài | expires_at xa nhưng max_data_age ngắn | Policy local vẫn giới hạn |
-| Biên hết hạn | Thử ngay trước, đúng và sau effective deadline | Hành vi nhất quán với dấu so sánh đã công bố |
-| Chờ khóa | Nhận trước hạn, giữ khóa đến sau hạn | Kiểm tra lại sau khi lấy khóa |
-| Chờ queue | Để job/outbox cũ được xử lý muộn | Không áp dụng quyết định chỉ vì lúc enqueue còn mới |
-| Cache sliding TTL | Đọc/copy nhiều lần qua thời hạn gốc | Không gia hạn tuổi bằng lần đọc |
-| Refresh thất bại | Nguồn lỗi sau khi entry hết hạn | Không đổi received_at/TTL để cấp quyền |
-| Cache lẫn ngữ cảnh | Cùng customer ID ở hai tenant hoặc hai input | Không chia sẻ verdict sai phạm vi |
-| Rollback khi tiêu thụ | Gây lỗi sau bước xử lý pending check | Đơn, consumption, audit/outbox cùng rollback |
-| Response ID bất nhất | Cùng ID nhưng body khác | Chặn và ghi sự kiện bất nhất |
-| Version nguồn hồi quy | Gửi version thấp hơn mốc đã nhận trong cùng miền | Không ghi đè bằng trạng thái cũ |
-| Clock bị lùi | Điều khiển clock vượt ngưỡng tin cậy | Không kéo dài quyền dùng bằng chứng âm thầm |
-| Commit ngoài chưa rõ | Nguồn thực hiện rồi làm mất response | RECONCILING, không retry bằng operation mới |
-| Quyền bị thu hồi | Khóa tài khoản/grant khi check đang chạy | ALLOW bên ngoài không bỏ qua quyền hiện tại |
-| Nguồn không có observed_at | Chỉ trả kết quả và HTTP Date | Không tự khẳng định độ mới dữ liệu không được bảo đảm |
+| Expired replay | Resend validly signed ALLOW after deadline | No new permission granted, reason STALE |
+| In-window replay | Two workers apply same response concurrently | Single state transition, no duplicate outbox |
+| Wrong tenant | Use valid response from tenant A for B | Cannot read/modify B's order via response content |
+| Wrong amount/currency | Change input after sending check | Revision/digest mismatch; new check required |
+| Wrong recipient | Keep amount but change beneficiary | Old decision invalidated |
+| Out-of-order | Old attempt ALLOW arrives after new attempt DENY | Old ALLOW does not overwrite active result |
+| Fresh signature, stale data | Fresh issued_at but observed_at past age limit | Signature age not used as data age |
+| Future timestamp | observed_at or signature time exceeds bound | Negative age not treated as valid |
+| Overly long source expiry | Far expires_at but short max_data_age | Local policy still enforces bound |
+| Expiry boundary | Test right before, at, and after effective deadline | Behavior matches declared comparison operator |
+| Lock wait | Received before deadline, held on lock past deadline | Rechecked after acquiring lock |
+| Queue wait | Delay job/outbox item so it runs late | Decision not applied merely because it was fresh at enqueue |
+| Sliding TTL cache | Read/copy repeatedly past original expiry | Age not extended by reads |
+| Failed refresh | Source fails after entry expires | received_at/TTL not altered to grant permission |
+| Cross-context cache | Same customer ID in two tenants or two inputs | Verdict not shared out of scope |
+| Rollback on consumption | Inject error after consuming pending check | Order, consumption, audit/outbox all roll back |
+| Inconsistent response ID | Same ID but different body | Blocked and inconsistency event recorded |
+| Regressing source version | Send version lower than watermark in same domain | Not overwritten with older state |
+| Clock stepped back | Move clock beyond trust threshold | Evidence usage window not silently extended |
+| Unknown external commit | Source executes then drops response | RECONCILING, not retried with a new operation |
+| Revoked permission | Lock account/grant while check is in flight | External ALLOW does not bypass current permission |
+| Source lacks observed_at | Returns only result and HTTP Date | Unguaranteed data freshness not asserted |
 
-Với kiểm thử duplicate sau commit, cố tình làm mất response trả về rồi gửi lại. Kết quả phải chỉ đọc lại hiệu ứng cũ, không kéo dài deadline cho một lần áp dụng mới.
+For post-commit duplicate tests, intentionally drop the returned response and resend. The result must only read back the prior effect without extending deadlines for a new application.
 
-Với kiểm thử cạnh tranh, xác nhận số hàng consumption, số lần chuyển trạng thái và số outbox event, không chỉ kiểm tra mã HTTP. Với thao tác bên ngoài, fake provider cần mô phỏng “đã thực hiện nhưng client timeout” để kiểm tra idempotency và reconciliation.
+For concurrency tests, verify consumption row counts, transition counts, and outbox event counts, not just HTTP status codes. For external operations, fake providers must simulate "executed but client timed out" to test idempotency and reconciliation.
 
-## 13. Phân tích một lỗi thực tế giả định
+## 13. Analyzing a hypothetical real-world bug
 
-Một đội phát triển lưu kết quả kiểm tra rủi ro như sau:
+A development team stores risk check results like this:
 
 ~~~text
 cache[customer_id] = {
     approved: true,
-    checked_at: thời điểm đọc cache gần nhất
+    checked_at: most recent cache read time
 }
 ~~~
 
-Khi checkout, họ chấp nhận nếu checked_at cách hiện tại dưới năm phút. Đoạn xử lý có ba vấn đề độc lập:
+At checkout, they accept if checked_at is within five minutes of now. This code has three independent flaws:
 
-1. checked_at được cập nhật mỗi lần đọc nên kết quả cũ có thể sống mãi.
-2. Cache key không có tenant, amount, beneficiary hoặc input revision.
-3. Boolean approved không giữ request/attempt identity, nguồn và căn cứ thời gian.
+1. checked_at updates on every read so an old result can live forever.
+2. Cache key lacks tenant, amount, beneficiary, or input revision.
+3. Boolean approved drops request/attempt identity, source, and timing basis.
 
-Đặt TTL ngắn hơn không sửa được hai lỗi ràng buộc còn lại. Thêm chữ ký vào boolean cũng không khiến nó áp dụng được cho mọi đơn.
+Setting a shorter TTL does not fix the other two binding flaws. Adding a signature to the boolean also does not make it valid across every order.
 
-Một hướng sửa có thể gồm:
+A possible fix includes:
 
-- Tạo pending check gắn đúng input và epoch.
-- Giữ observed_at, thời hạn nguồn và metadata đã xác thực.
-- Tính effective deadline theo policy máy chủ.
-- Kiểm tra binding, quyền, state và freshness tại điểm quyết định.
-- Áp dụng kết quả một lần trong transaction cùng audit/outbox.
-- Dùng giao thức xác nhận/giữ chỗ khi bước thực hiện cần cam kết của nguồn.
+- Create a pending check bound to the exact input and epoch.
+- Retain observed_at, source expiry, and verified metadata.
+- Compute effective deadline per server policy.
+- Verify binding, permissions, state, and freshness at the decision point.
+- Apply the result once in a transaction with audit/outbox.
+- Use confirmation/reservation protocols when execution requires source commitment.
 
-Nếu đối tác không cung cấp bằng chứng tuổi dữ liệu, cần thay hợp đồng tích hợp hoặc chọn quy trình chỉ dựa trên những bảo đảm họ thật sự cung cấp. Không che khoảng trống đó bằng một field timestamp local.
+If the partner does not provide evidence of data age, change the integration contract or choose a workflow relying only on guarantees they truly provide. Do not mask that gap with a local timestamp field.
 
-## 14. Tiêu chí hoàn thành thiết kế
+## 14. Design completion criteria
 
-- Mỗi loại quyết định có policy freshness riêng, nguồn có thẩm quyền và hành vi khi chưa rõ kết quả.
-- Phân biệt thời điểm quan sát, phát hành, ký, nhận và áp dụng; không đặt lại tuổi khi đọc cache hoặc retry.
-- Phản hồi được ràng buộc với tenant, đối tượng, input, operation và attempt hiện hành.
-- Response trùng không tạo thêm hiệu ứng; response cũ không thắng attempt mới.
-- Kiểm tra sau thời gian chờ khóa/queue và nêu rõ điểm mà bảo đảm freshness được áp dụng.
-- Thu hồi quyền hoặc thay input làm mất hiệu lực căn cứ cũ theo state machine.
-- Không dùng TTL để thay cho reservation, precondition hay xác nhận của nguồn.
-- Timeout ngoài hệ thống có đường idempotency và reconciliation.
-- Audit đủ để dựng lại policy, deadline và quyết định mà không làm lộ bí mật.
-- Kiểm thử bao phủ replay, biên thời gian, sai ngữ cảnh, cạnh tranh, cache và rollback.
+- Each decision type has its own freshness policy, authoritative source, and unknown-outcome behavior.
+- Observation, issuance, signing, receipt, and application timestamps are distinguished; age is never reset on cache reads or retries.
+- Responses are bound to tenant, object, input, operation, and active attempt.
+- Duplicate responses create no extra effects; old responses do not beat new attempts.
+- Checks run after lock/queue waits and explicitly state where freshness guarantees apply.
+- Revoking permissions or modifying input invalidates old bases per the state machine.
+- TTLs are not used to replace source reservations, preconditions, or confirmations.
+- External timeouts have idempotency and reconciliation paths.
+- Audits are sufficient to reconstruct policy, deadlines, and decisions without leaking secrets.
+- Tests cover replays, timing boundaries, wrong contexts, concurrency, caches, and rollbacks.

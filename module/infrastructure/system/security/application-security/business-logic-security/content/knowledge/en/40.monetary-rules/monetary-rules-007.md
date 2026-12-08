@@ -1,89 +1,89 @@
-# Financial correction policy — Chính sách điều chỉnh giao dịch tài chính
+# Financial correction policy
 
-## 1. Vì sao điều chỉnh tài chính là vấn đề bảo mật logic nghiệp vụ?
+## 1. Why is financial correction a business logic security issue?
 
-Một giao dịch đã ghi nhận sai thường không thể được xử lý an toàn bằng cách sửa số tiền trong cơ sở dữ liệu rồi tiếp tục vận hành. Giao dịch có thể đã tạo bút toán, thay đổi số dư, phát sinh phí, cấp quyền nhận hàng hoặc gửi lệnh chuyển tiền ra ngoài. Sửa một trường dữ liệu không đảo ngược được toàn bộ những hiệu ứng đó.
+A wrongly recorded transaction usually cannot be handled safely by editing an amount in the database and continuing operations. The transaction may have generated ledger entries, changed balances, incurred fees, granted fulfillment rights, or dispatched external payouts. Editing one field does not undo all of those effects.
 
-Trong chương **Monetary Rules**, chính sách điều chỉnh tài chính là tập quy tắc xác định:
+In the **Monetary Rules** chapter, a financial correction policy is the set of rules defining:
 
-- Trường hợp nào được điều chỉnh, dựa trên giao dịch và bằng chứng nào.
-- Ai được đề nghị, phê duyệt và thực thi trên từng đối tượng cụ thể.
-- Số tiền, loại tiền, tài khoản và hạn mức nào được phép sử dụng.
-- Cách ghi nhận hiệu ứng mới mà vẫn truy nguyên được lịch sử.
-- Cách ngăn xử lý trùng, vượt hạn mức, bỏ qua phê duyệt hoặc thực thi lại khi kết quả chưa rõ.
+- Which cases qualify for correction, based on which transactions and evidence.
+- Who may propose, approve, and execute on each specific object.
+- Which amounts, currencies, accounts, and limits may be used.
+- How new effects are recorded while keeping full historical traceability.
+- How to prevent duplicate execution, limit overruns, approval bypass, or re-execution while outcomes remain unknown.
 
-Mục tiêu bảo mật là khiến một đường xử lý ngoại lệ không trở thành công cụ tạo tiền, hoàn tiền cho người không có quyền hoặc che giấu giao dịch sai. Bài học tập trung vào thiết kế ứng dụng; các loại tài khoản và bút toán cụ thể phải được định nghĩa trong mô hình nghiệp vụ của sản phẩm.
+The security goal is preventing an exception-handling path from becoming a tool to mint money, refund unauthorized parties, or hide erroneous transactions. This lesson focuses on application design; concrete account types and entries must be defined in the product's business model.
 
-## 2. Tình huống mở đầu: một giao dịch được hoàn hai lần
+## 2. Opening scenario: a transaction refunded twice
 
-Một khách hàng đã thanh toán 1.000.000 VND. Bộ phận hỗ trợ tạo yêu cầu hoàn 700.000 VND; đồng thời một tác vụ xử lý sự cố tạo yêu cầu hoàn 600.000 VND cho cùng giao dịch.
+A customer paid 1,000,000 VND. Support creates a 700,000 VND refund request; concurrently, an incident-handling job creates a 600,000 VND refund request for the same transaction.
 
-Nếu hai luồng cùng đọc rằng số tiền còn có thể hoàn là 1.000.000 VND rồi xử lý độc lập, tổng tiền hoàn có thể đạt 1.300.000 VND. Mỗi lệnh có thể hợp lệ riêng lẻ, người gọi có thể đã đăng nhập, và mỗi bút toán vẫn có thể cân bằng. Lỗi nằm ở bất biến tổng hợp trên giao dịch gốc.
+If both flows read that the remaining refundable amount is 1,000,000 VND and process independently, total refunded money can reach 1,300,000 VND. Each command may appear valid in isolation, the callers may be authenticated, and each journal may still balance. The bug lies in the aggregate invariant on the original transaction.
 
-Một biến thể khác: nhân viên được duyệt hoàn 100.000 VND vào nguồn thanh toán gốc, sau đó đổi payload thành 1.000.000 VND hoặc thay tài khoản nhận trước khi thực thi. Nếu hệ thống chỉ kiểm tra cờ `approved = true`, bước phê duyệt đã bị tách khỏi nội dung thực sự được thực hiện.
+Another variant: an employee gets a 100,000 VND refund to the original payment source approved, then edits the payload to 1,000,000 VND or swaps the destination account before execution. If the system only checks `approved = true`, approval has been decoupled from what actually executes.
 
-Hai tình huống này cho thấy chính sách phải được bảo vệ tại thời điểm thực thi, bằng transaction, quyền theo đối tượng, dữ liệu đã được phê duyệt và cơ chế chống trùng. Một biểu mẫu nội bộ có nút “Điều chỉnh” chưa tạo thành một chính sách an toàn.
+These two scenarios show the policy must be enforced at execution time via transactions, object-level authorization, approved content bindings, and deduplication. An internal form with an "Adjust" button does not constitute a safe policy.
 
-## 3. Phân biệt các thao tác trước khi đặt tên API
+## 3. Distinguishing operations before naming APIs
 
-| Thao tác | Ý nghĩa | Điểm cần phân biệt |
+| Operation | Meaning | Key distinction |
 | --- | --- | --- |
-| Hủy trước khi ghi nhận | Dừng một ý định chưa tạo hiệu ứng tài chính cuối | Nếu đã có giữ tiền hoặc lệnh bên ngoài, phải hủy/giải phóng theo vòng đời tương ứng |
-| Đảo bút toán, `reversal` | Tạo bút toán mới có hiệu ứng đối ứng với bút toán đã ghi | Không xóa giao dịch gốc; không tự chứng minh tiền ngoài hệ thống đã được trả |
-| Điều chỉnh chênh lệch, `adjustment` | Ghi thêm hiệu ứng để đưa kết quả về giá trị đúng | Phải có loại điều chỉnh, căn cứ, hướng tiền và tài khoản đối ứng rõ ràng |
-| Hoàn tiền, `refund` | Trả lại toàn bộ hoặc một phần khoản thanh toán theo nghiệp vụ | Có thể cần lệnh hoàn tại nhà cung cấp và theo dõi kết quả bất đồng bộ |
-| Bồi hoàn thiện chí | Khoản chi bổ sung theo chính sách chăm sóc khách hàng | Có ngân sách và phê duyệt riêng; không giả làm hoàn tiền gốc để vượt giới hạn |
-| Sửa thông tin mô tả | Bổ sung ghi chú hoặc sửa dữ liệu không làm đổi hiệu ứng tiền | Vẫn cần dấu vết thay đổi và không được sửa nội dung tài chính đã ghi nhận |
+| Cancel before posting | Stop an intent that has not produced a final financial effect | If holds or external commands exist, cancel/release per their lifecycle |
+| Reversal, `reversal` | Create new entries offsetting already-posted entries | Never deletes original transaction; does not prove external money was returned |
+| Difference adjustment, `adjustment` | Record an additional effect bringing net outcome to the right value | Needs explicit adjustment kind, basis, direction, and offsetting accounts |
+| Refund, `refund` | Return all or part of a payment per business rules | May require a provider refund command and async outcome tracking |
+| Goodwill compensation | Supplementary payout under customer care policy | Has its own budget and approvals; never disguise as an original refund to bypass limits |
+| Edit descriptive info | Add notes or edit data without changing monetary effects | Still requires change audit trail and must not alter posted financial contents |
 
-Tên `reversal` tại một nhà cung cấp có thể mang ý nghĩa riêng của kênh thanh toán. Trong bài học, “đảo bút toán” mô tả hiệu ứng sổ cái nội bộ; adapter tích hợp phải ánh xạ đúng hợp đồng của nhà cung cấp.
+The name `reversal` at a payment provider may carry a channel-specific meaning. In this lesson, "reversal" describes an internal ledger effect; integration adapters must map each provider's contract accurately.
 
-### Ví dụ: sai số tiền trên sổ nội bộ
+### Example: wrong amount on internal books
 
-Giả sử một giao dịch chuyển giá trị nội bộ đã ghi từ A sang B là 100.000, trong khi giá trị đúng là 80.000. Có hai cách biểu diễn nếu chính sách cho phép:
+Suppose an internal value transfer from A to B was posted as 100,000 while the correct amount is 80,000. Two ways to represent this if policy permits:
 
 ```text
-Cách 1: điều chỉnh phần chênh
-  Gốc:                 A -100.000, B +100.000
-  Điều chỉnh:          A  +20.000, B  -20.000
-  Hiệu ứng ròng:       A  -80.000, B  +80.000
+Option 1: adjust the difference
+  Original:            A -100,000, B +100,000
+  Adjustment:          A  +20,000, B  -20,000
+  Net effect:          A  -80,000, B  +80,000
 
-Cách 2: đảo toàn bộ rồi ghi lại
-  Gốc:                 A -100.000, B +100.000
-  Đảo gốc:             A +100.000, B -100.000
-  Giao dịch thay thế:   A  -80.000, B  +80.000
-  Hiệu ứng ròng:       A  -80.000, B  +80.000
+Option 2: full reversal then repost
+  Original:            A -100,000, B +100,000
+  Reversal:            A +100,000, B -100,000
+  Replacement tx:      A  -80,000, B  +80,000
+  Net effect:          A  -80,000, B  +80,000
 ```
 
-Các dấu cộng/trừ ở đây chỉ minh họa biến động giá trị, không phải định nghĩa Nợ/Có cho mọi loại tài khoản kế toán. Mỗi dòng điều chỉnh phải liên kết với căn cứ nghiệp vụ và giao dịch liên quan.
+Plus/minus signs here illustrate value changes only, not Debit/Credit definitions for every accounting account type. Every adjustment line must link to a business basis and related transaction.
 
-Nếu B đã rút tiền ra ngân hàng, không thể giả định B còn đủ số dư để thực hiện dòng điều chỉnh ngược. Khi đó chính sách phải xác định cách thu hồi, khoản phải thu hoặc tài khoản xử lý chênh lệch được phép. Không âm thầm cho ví trả trước âm hoặc lấy tiền từ một khách hàng khác.
+If B already withdrew funds to a bank, you cannot assume B still has enough balance for a reverse line. Policy must then specify collection, receivables, or an authorized variance-handling account. Never silently let a prepaid wallet go negative or take money from another customer.
 
-## 4. Các bất biến của chính sách điều chỉnh
+## 4. Invariants of a correction policy
 
-### 4.1. Bất biến lịch sử và sổ cái
+### 4.1. Historical and ledger invariants
 
-1. Bút toán đã ghi nhận không bị sửa số tiền, đổi tài khoản hoặc xóa để che hiệu ứng cũ.
-2. Mỗi điều chỉnh có định danh mới, giao dịch gốc và quan hệ truy nguyên rõ ràng.
-3. Tổng Nợ bằng tổng Có theo từng loại tiền trong một journal hoàn chỉnh theo mô hình sổ cái đã chọn.
-4. Biến động số dư và bút toán phải khớp nhau; không có API quản trị chỉ cộng trực tiếp vào `balance`.
-5. Một điều chỉnh sai được sửa bằng nghiệp vụ tiếp theo có liên kết, không xóa mắt xích sai khỏi lịch sử.
+1. Posted entries are never edited in amount, swapped in account, or deleted to hide prior effects.
+2. Each correction carries a new identifier, original transaction link, and clear traceability relation.
+3. Total Debit equals total Credit per currency within a complete journal under the chosen ledger model.
+4. Balance movements and entries must match; no admin API may merely add directly to `balance`.
+5. A wrong correction is fixed by a subsequent linked operation, never by erasing the wrong link from history.
 
-Đây là lựa chọn thiết kế của bài học. Một ví dụ triển khai thực tế là TigerBeetle: các transfer đã tạo là bất biến, và việc sửa sai dùng transfer bổ sung để đảo hoặc điều chỉnh hiệu ứng trước đó. Xem [TigerBeetle: Correcting Transfers](https://docs.tigerbeetle.com/coding/recipes/correcting-transfers/).
+This is the lesson's design choice. A real-world implementation example is TigerBeetle: created transfers are immutable, and error correction uses additional transfers to reverse or adjust prior effects. See [TigerBeetle: Correcting Transfers](https://docs.tigerbeetle.com/coding/recipes/correcting-transfers/).
 
-Tính bất biến áp dụng cho **sự kiện tài chính đã ghi nhận**. Bản nháp yêu cầu, trạng thái xử lý và các bảng tổng hợp có thể thay đổi theo vòng đời được kiểm soát. Không nên nhầm điều này với yêu cầu mọi cột trong hệ thống đều không được cập nhật.
+Immutability applies to **recorded financial events**. Request drafts, processing states, and aggregate tables can evolve under a controlled lifecycle. Do not confuse this with demanding every column in the system be un-updatable.
 
-### 4.2. Bất biến số tiền và phạm vi
+### 4.2. Amount and scope invariants
 
-Với nghiệp vụ hoàn khoản gốc đã thu, đặt:
+For refunding an original collected payment, let:
 
 ```text
-eligible_minor = số tiền gốc đủ điều kiện hoàn theo chính sách
-applied_minor  = tổng đã hoàn có hiệu lực trong cùng phạm vi
-reserved_minor = tổng đã dành cho yêu cầu hoàn chưa có kết quả cuối
+eligible_minor = original amount eligible for refund per policy
+applied_minor  = total effective refunds in the same scope
+reserved_minor = total reserved for refund requests without final outcome
 remaining_minor = eligible_minor - applied_minor - reserved_minor
 ```
 
-Các điều kiện cần giữ:
+Conditions to uphold:
 
 ```text
 eligible_minor >= 0
@@ -91,72 +91,72 @@ applied_minor >= 0
 reserved_minor >= 0
 applied_minor + reserved_minor <= eligible_minor
 amount_minor > 0
-amount_minor <= remaining_minor trước khi nhận xử lý mới
+amount_minor <= remaining_minor before accepting new processing
 ```
 
-Các đại lượng phải có cùng mã tiền, cùng thành phần tiền và cùng phạm vi giao dịch gốc. Ví dụ, hoàn phí và hoàn tiền hàng có thể dùng hai hạn mức riêng; không lấy phần còn lại của phí để tăng tiền hàng được hoàn nếu chính sách không cho phép.
+All quantities must share the same currency code, monetary component, and original transaction scope. For instance, fee refunds and item refunds may use separate budgets; never use leftover fee budget to raise refundable item principal unless policy permits it.
 
-Giới hạn này áp dụng cho loại hoàn tiền đang xét, không phải giới hạn phổ quát cho mọi bút toán điều chỉnh. Bồi hoàn bổ sung hoặc ghi nhận khoản phải thu có thể có quy tắc khác, phải dùng loại nghiệp vụ và ngân sách riêng.
+This bound applies to the refund type under consideration, not universally to all adjustment entries. Goodwill payouts or recording receivables may have different rules and must use separate operation types and budgets.
 
-Các kênh cùng làm giảm quyền lợi tiền trên giao dịch gốc phải được xét chung theo chính sách. Ví dụ, refund và chargeback có thể chồng lặp hiệu ứng trả tiền cho khách. Không để mỗi kênh có một bộ đếm riêng mà không phối hợp với sự kiện bên ngoài và việc đối soát.
+Channels that jointly reduce monetary entitlement on the original transaction must be accounted for together per policy. For example, refunds and chargebacks can overlap in returning funds to the customer. Never let each channel track an isolated counter without coordinating external events and reconciliation.
 
-### 4.3. Bất biến quyền và thực thi
+### 4.3. Authority and execution invariants
 
-- Tenant, giao dịch gốc, tài khoản và người hưởng phải thuộc phạm vi được phép.
-- Thực thi phải khớp chính xác phiên bản nội dung đã được phê duyệt.
-- Không bỏ qua trạng thái bắt buộc hoặc dùng phê duyệt của yêu cầu khác.
-- Mỗi hành động nghiệp vụ được phê duyệt chỉ tạo hiệu ứng theo số lần mà chính sách cho phép.
-- Kết quả chưa rõ không được coi là thất bại chắc chắn để mở lại hạn mức và chi thêm.
+- Tenant, original transaction, accounts, and beneficiary must fall within permitted scope.
+- Execution must match the exact approved version of contents.
+- Never skip mandatory states or reuse another request's approval.
+- Each approved business action produces effects only as many times as policy permits.
+- Unknown outcomes must never be treated as confirmed failures to reopen limits and spend more.
 
-Sổ cái cân bằng không tự chứng minh tất cả các bất biến trên. Một giao dịch lấy đúng số tiền từ sai khách hàng vẫn có thể cân bằng về mặt số học.
+A balanced ledger does not automatically prove the invariants above. A transaction taking the right amount from the wrong customer can still balance arithmetically.
 
-## 5. Biến chính sách thành dữ liệu có thể kiểm tra
+## 5. Turning policy into verifiable data
 
-Một chính sách hữu ích cần định nghĩa được điều kiện quyết định, thay vì chỉ yêu cầu “phải có người duyệt”.
+A useful policy defines decision criteria rather than merely requiring "someone must approve."
 
-| Thành phần chính sách | Nội dung cần xác định |
+| Policy component | What must be defined |
 | --- | --- |
-| Loại và lý do | Ví dụ: thu trùng, sai phí, trả hàng, sai phân bổ; mỗi loại có điều kiện và bằng chứng riêng |
-| Giao dịch đủ điều kiện | Trạng thái đã thu/đã ghi nhận, chưa bị xử lý hết, chưa nằm trong tranh chấp không tương thích |
-| Phạm vi đối tượng | Tenant, đơn vị vận hành, loại tài khoản, chủ thể có quyền yêu cầu |
-| Giá trị cho phép | Số tiền tối đa từng lần, tổng tích lũy, thành phần phí/thuế và mã tiền |
-| Nguồn và đích tiền | Tài khoản đối ứng theo mẫu; ưu tiên trả về nguồn gốc nếu chính sách yêu cầu |
-| Phê duyệt | Vai trò, số người duyệt, tách người tạo/người duyệt, thời hạn hiệu lực |
-| Thời gian | Khoảng được yêu cầu, thời điểm hiệu lực, quy tắc với kỳ đã khóa |
-| Thực thi và phục hồi | Nội bộ hay bên ngoài, cách giữ hạn mức, retry, kết quả chưa rõ và đối soát |
-| Kiểm toán | Bằng chứng, phiên bản chính sách, danh tính và chuỗi liên kết giao dịch |
+| Type and reason | E.g., duplicate charge, wrong fee, return, misallocation; each has distinct conditions and evidence |
+| Eligible transactions | Collected/posted status, not exhausted, not under an incompatible dispute |
+| Object scope | Tenant, business unit, account types, principals allowed to request |
+| Permitted values | Per-request max, cumulative total, fee/tax components, currency code |
+| Source and destination | Offsetting accounts per template; prefer returning to original source if policy requires |
+| Approval | Roles, approver count, maker-checker separation, validity expiration |
+| Timing | Request window, effective date, rules for closed periods |
+| Execution and recovery | Internal vs. external, budget reservation, retries, unknown outcomes, reconciliation |
+| Auditing | Evidence, policy version, identities, and transaction link chain |
 
-Ví dụ một chính sách nội bộ có thể yêu cầu người tạo và người duyệt độc lập cho hoàn tiền; yêu cầu thêm người duyệt cấp cao với giá trị lớn hoặc đích nhận ngoại lệ. Những ngưỡng này là cấu hình sản phẩm, không phải giá trị suy ra từ tên vai trò hay một quy định pháp lý mặc định.
+For instance, an internal policy may require distinct maker and checker for refunds, and a senior approver for large amounts or exception destinations. These thresholds are product configuration, not values inferred from role names or a default legal rule.
 
-Nếu ngưỡng phê duyệt chỉ xét từng yêu cầu, người dùng có thể chia một khoản lớn thành nhiều khoản nhỏ. Chính sách cần xác định các nhóm tích lũy liên quan, như cùng giao dịch, vụ việc, người hưởng hoặc khoảng thời gian. Việc kiểm tra và tiêu thụ hạn mức tích lũy cũng cần cơ chế đồng thời, không chỉ một báo cáo sau xử lý.
+If approval thresholds evaluate only single requests, users can split one large amount into several small ones. Policy must define relevant cumulative groupings, such as same transaction, case, beneficiary, or time window. Checking and consuming cumulative limits also requires concurrency control, not just a post-hoc report.
 
-### Những trường client không được tự quyết định
+### Fields the client must never decide
 
-Máy chủ phải xác định hoặc xác minh tenant, giao dịch gốc, số tiền đủ điều kiện, mã tiền, mẫu tài khoản, người hưởng, phiên bản chính sách và tập quyền phê duyệt. Client có thể đề nghị số tiền hoặc lý do, nhưng không được tự đặt `approvedBy`, `approvalRequired = false`, `refundableAmount` hoặc `force = true` để vượt quy tắc.
+The server must determine or verify tenant, original transaction, eligible amount, currency, account template, beneficiary, policy version, and approval set. The client may propose an amount or reason, yet must never set `approvedBy`, `approvalRequired = false`, `refundableAmount`, or `force = true` to bypass rules.
 
-Các tài khoản ghi Nợ/Có không nên là các ID tùy ý trên API hỗ trợ thông thường. Máy chủ chọn chúng từ loại nghiệp vụ và dữ liệu gốc; luồng điều chỉnh kế toán chuyên biệt nếu có phải có quyền và chính sách riêng.
+Debit/Credit accounts should not be arbitrary IDs on standard support APIs. The server selects them from operation type and original data; specialized accounting adjustment flows, if any, need separate permissions and policies.
 
-## 6. Gắn phê duyệt với đúng nội dung sẽ thực thi
+## 6. Binding approval to the exact contents that will execute
 
-Phân quyền theo vai trò chỉ trả lời một phần câu hỏi. Một người có vai trò hỗ trợ không tự động được hoàn mọi giao dịch hoặc chọn mọi tài khoản nhận.
+Role-based access control answers only part of the question. Someone with a support role is not automatically permitted to refund every transaction or pick any recipient account.
 
-### 6.1. Kiểm tra theo hành động và đối tượng
+### 6.1. Action- and object-level checks
 
-Một mô hình quyền minh họa:
+An illustrative permission model:
 
-| Hành động | Điều kiện ví dụ |
+| Action | Example conditions |
 | --- | --- |
-| Tạo đề nghị | Có quyền trên tenant và giao dịch, lý do được phép sử dụng |
-| Phê duyệt | Đúng cấp giá trị, đúng đơn vị, độc lập với người tạo theo chính sách |
-| Thực thi | Dịch vụ chuyên trách, yêu cầu đã được duyệt và còn đủ điều kiện |
-| Tra cứu | Có quyền xem cả yêu cầu điều chỉnh lẫn giao dịch liên quan |
-| Điều chỉnh ngoại lệ | Quyền chuyên biệt, phạm vi giới hạn, căn cứ và kiểm toán tăng cường |
+| Create proposal | Permission on tenant and transaction, allowed reason code |
+| Approve | Within value tier and business unit, independent from creator per policy |
+| Execute | Dedicated service, request approved and still eligible |
+| View | Permission to view both the correction request and related transaction |
+| Exception adjustment | Specialized permission, narrow scope, justification, heightened auditing |
 
-Kiểm tra quyền phải có tại máy chủ và tại cổng thực thi cuối. API quản trị, batch, consumer và tác vụ sửa dữ liệu không được dùng đường ghi riêng để bỏ qua quy tắc.
+Authorization checks must exist on the server and at the final execution gate. Admin APIs, batch jobs, consumers, and data-fix scripts must not use separate write paths to skip rules.
 
-### 6.2. Phê duyệt một phiên bản, không phê duyệt một cờ
+### 6.2. Approving a version, not approving a flag
 
-Bản nội dung được duyệt nên bao gồm tối thiểu:
+Approved contents should include at minimum:
 
 ```text
 correction_id, revision
@@ -167,48 +167,48 @@ reason_code, evidence_reference
 policy_version, expires_at
 ```
 
-Hệ thống có thể lưu một snapshot bất biến của phiên bản và hash của biểu diễn chuẩn hóa. Phê duyệt tham chiếu đến revision và hash đó. Hash giúp phát hiện nội dung khác nhau, nhưng không thay thế phân quyền hoặc chứng minh dữ liệu đã được một người hợp lệ duyệt.
+The system can persist an immutable snapshot of the revision and a hash of its canonicalized representation. Approvals reference that revision and hash. Hashes help detect differing contents, yet do not replace authorization or prove a valid person approved the data.
 
-Nếu thay đổi số tiền, loại điều chỉnh, nguồn/đích, bằng chứng có ảnh hưởng hoặc phiên bản chính sách áp dụng, phải tạo revision mới và xử lý lại phê duyệt theo chính sách. Không chuyển nguyên cờ `approved = true` sang bản mới.
+If amount, adjustment kind, source/destination, material evidence, or applicable policy version changes, create a new revision and re-run approvals per policy. Never carry `approved = true` onto the new version.
 
-OWASP khuyến nghị bảo vệ dữ liệu giao dịch trong quá trình xác nhận, kiểm soát thứ tự các bước và kiểm tra ủy quyền ngay trước thực thi. Đây là cơ sở để gắn phê duyệt với nội dung cụ thể trong thiết kế này. Xem [OWASP: Transaction Authorization](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
+OWASP recommends protecting transaction data during confirmation, enforcing step ordering, and checking authorization immediately before execution. That is the basis for binding approvals to concrete contents in this design. See [OWASP: Transaction Authorization](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
 
-Một phê duyệt còn hạn không có nghĩa dữ liệu nghiệp vụ vẫn còn hợp lệ. Trước khi thực thi, cần kiểm tra lại hạn mức còn lại, trạng thái tranh chấp, tài khoản bị khóa và các hạn chế đang có hiệu lực. Nếu chính sách mới làm phê duyệt cũ không còn chấp nhận được, xử lý theo quy tắc tái phê duyệt; không tự động hạ yêu cầu kiểm soát.
+An unexpired approval does not guarantee business data is still valid. Before execution, re-check remaining budget, dispute status, frozen accounts, and active restrictions. If a new policy invalidates an older approval, follow re-approval rules; never silently downgrade control requirements.
 
-## 7. State machine cho yêu cầu điều chỉnh
+## 7. State machine for correction requests
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> IN_REVIEW: Gửi phiên bản yêu cầu
-    IN_REVIEW --> APPROVED: Đủ phê duyệt
-    IN_REVIEW --> REJECTED: Không chấp thuận
-    IN_REVIEW --> DRAFT: Sửa và tạo revision mới
-    APPROVED --> EXPIRED: Quá hạn hoặc mất hiệu lực
-    APPROVED --> EXECUTING: Kiểm tra cuối và giành quyền xử lý
-    EXECUTING --> APPLIED: Ghi nhận nội bộ thành công
-    EXECUTING --> EXTERNAL_PENDING: Đã nhận xử lý bên ngoài
-    EXECUTING --> NEEDS_RECONCILIATION: Chưa rõ kết quả
-    EXTERNAL_PENDING --> APPLIED: Có kết quả thành công tin cậy
-    EXTERNAL_PENDING --> FAILED_FINAL: Thất bại cuối được xác nhận
-    EXTERNAL_PENDING --> NEEDS_RECONCILIATION: Kết quả thiếu hoặc mâu thuẫn
-    NEEDS_RECONCILIATION --> APPLIED: Đối soát xác nhận thành công
-    NEEDS_RECONCILIATION --> FAILED_FINAL: Xác nhận không có hiệu ứng
+    DRAFT --> IN_REVIEW: Submit request revision
+    IN_REVIEW --> APPROVED: Sufficient approvals
+    IN_REVIEW --> REJECTED: Declined
+    IN_REVIEW --> DRAFT: Edit and create new revision
+    APPROVED --> EXPIRED: Expired or invalidated
+    APPROVED --> EXECUTING: Final checks and claim processing
+    EXECUTING --> APPLIED: Internal recording succeeded
+    EXECUTING --> EXTERNAL_PENDING: Accepted for external processing
+    EXECUTING --> NEEDS_RECONCILIATION: Unknown outcome
+    EXTERNAL_PENDING --> APPLIED: Reliable success outcome
+    EXTERNAL_PENDING --> FAILED_FINAL: Confirmed final failure
+    EXTERNAL_PENDING --> NEEDS_RECONCILIATION: Missing or conflicting outcome
+    NEEDS_RECONCILIATION --> APPLIED: Reconciliation confirms success
+    NEEDS_RECONCILIATION --> FAILED_FINAL: Confirmed no effect
     APPLIED --> [*]
     FAILED_FINAL --> [*]
     REJECTED --> [*]
     EXPIRED --> [*]
 ```
 
-Đây là state machine minh họa của ứng dụng, không phải danh sách trạng thái bắt buộc của một nhà cung cấp. Một số chuyển trạng thái có thể diễn ra trong cùng transaction; không cần commit riêng từng mũi tên.
+This is an illustrative application state machine, not a mandatory list of provider statuses. Some transitions can occur within the same transaction; there is no need to commit each arrow separately.
 
-Các quy tắc chuyển trạng thái phải được kiểm tra cùng với phiên bản hàng hoặc dưới khóa phù hợp. Không cho phép client tự gửi `status = APPLIED`. Không chuyển từ `APPLIED` về `APPROVED` để chạy lại. Muốn sửa một điều chỉnh đã có hiệu lực, tạo điều chỉnh mới liên kết với nó và tiếp tục chuỗi kiểm toán.
+State transition rules must be checked against row versions or under appropriate locks. Never let clients send `status = APPLIED`. Never transition from `APPLIED` back to `APPROVED` to rerun. To fix an effective correction, create a new linked correction and continue the audit chain.
 
-Nếu cho hủy yêu cầu đã được duyệt nhưng chưa thực thi, cần thêm chuyển trạng thái có điều kiện và giải phóng các khoản đã giữ đúng một lần. Khi đã gửi lệnh bên ngoài, nút hủy chỉ được xác nhận hoàn tất sau khi xác định việc hủy thực sự có hiệu lực; không dùng thay đổi trạng thái nội bộ để giả định tiền chưa được chuyển.
+If allowing cancellation of approved but unexecuted requests, add a conditional transition and release held budgets exactly once. Once dispatched externally, cancel may only finalize after confirming cancellation genuinely took effect; never use an internal state change to assume funds were not moved.
 
-## 8. Dữ liệu cần giữ để truy nguyên và chống thực thi lại
+## 8. Data to retain for traceability and preventing re-execution
 
-Có thể tách dữ liệu thành các nhóm sau:
+Data can be separated into these groups:
 
 ```text
 Correction request / revision:
@@ -232,24 +232,24 @@ Posted journal:
   immutable entries, recorded_at, effective_date
 ```
 
-`root_id` giữ cùng một gốc nghiệp vụ khi có chuỗi điều chỉnh. `corrects_correction_id` mô tả mắt xích đang được sửa. Phải chặn liên kết khác tenant, sai gốc hoặc tạo chu trình; không dùng việc đổi cha để làm mới hạn mức.
+`root_id` preserves the shared business root across a chain of corrections. `corrects_correction_id` identifies the specific link being fixed. Block cross-tenant links, wrong roots, or cycles; never re-parent records to refresh budgets.
 
-Một số ràng buộc duy nhất hữu ích:
+Useful unique constraints include:
 
-- `(tenant_id, case_id, action_id)` xác định một hành động đã được phê duyệt trong vụ việc.
-- `(tenant_id, correction_id, effect_kind)` ngăn ghi lại cùng loại hiệu ứng sổ cái cho một điều chỉnh.
-- Phạm vi idempotency gồm tenant, người gọi, thao tác và key.
-- ID sự kiện nhà cung cấp được chống trùng trong đúng tài khoản/kết nối nhà cung cấp.
+- `(tenant_id, case_id, action_id)` identifies one approved action within a case.
+- `(tenant_id, correction_id, effect_kind)` prevents posting the same ledger effect kind twice for one correction.
+- Idempotency scope comprises tenant, caller, operation, and key.
+- Provider event IDs are deduplicated within the right provider account/connection.
 
-`action_id` phải do quy trình vụ việc xác định và kiểm soát, không chỉ là chuỗi mới do client tạo mỗi lần. Một vụ việc có thể có nhiều hành động hợp lệ, nhưng từng hành động cần căn cứ và giới hạn riêng.
+`action_id` must be assigned and governed by the case workflow, not merely a fresh string generated by the client each time. A case may have multiple valid actions, yet each action needs its own basis and bounds.
 
-Idempotency key và danh tính hành động nghiệp vụ giải quyết hai lớp khác nhau: cùng key phải replay an toàn; đổi key vẫn không được thực thi lại cùng hành động đã áp dụng.
+Idempotency keys and business action identities solve two distinct layers: the same key must replay safely; changing the key must still never re-execute an already applied action.
 
-## 9. Giữ hạn mức nguyên tử để tránh điều chỉnh vượt mức
+## 9. Reserving budget atomically to avoid over-correction
 
-### 9.1. Một bảng hạn mức minh họa
+### 9.1. An illustrative budget table
 
-Ví dụ sau chỉ mô hình hóa hạn mức hoàn cho một thành phần tiền của giao dịch gốc. Nó không thay thế toàn bộ sổ cái hay chính sách kế toán:
+The example below models only the refund budget for one monetary component of an original transaction. It does not replace the full ledger or accounting policy:
 
 ```sql
 CREATE TABLE return_budget (
@@ -266,11 +266,11 @@ CREATE TABLE return_budget (
 );
 ```
 
-Dùng đơn vị tiền nhỏ nhất được sản phẩm hỗ trợ và phép tính có kiểm tra tràn ở tầng ứng dụng. Không đi qua `double` để tính số tiền điều chỉnh. Các dữ kiện như `eligible_minor` phải được tạo từ nghiệp vụ có thẩm quyền, không lấy từ giá trị client khai báo.
+Use the smallest currency unit supported by the product and overflow-checked arithmetic in the application layer. Never pass correction amounts through `double`. Facts like `eligible_minor` must be generated from authoritative business logic, never from client-declared values.
 
-Các ràng buộc trên kiểm tra từng hàng. Chúng không tự bảo đảm tổng Nợ/Có của nhiều dòng journal, quyền người gọi hoặc sự khớp nhau giữa budget và từng yêu cầu điều chỉnh. Những bất biến đó cần được bảo vệ bởi luồng ghi sổ/transaction và quyền truy cập dữ liệu tương ứng.
+The constraints above check single rows. They do not guarantee multi-line journal Debit/Credit balance, caller permissions, or consistency between the budget and individual correction requests. Those invariants must be protected by the posting/transaction flow and data access controls.
 
-### 9.2. Nhận xử lý bằng phép cập nhật có điều kiện
+### 9.2. Claiming capacity via conditional update
 
 ```sql
 UPDATE return_budget
@@ -284,19 +284,19 @@ WHERE tenant_id = :authenticated_tenant_id
 RETURNING eligible_minor, applied_minor, reserved_minor;
 ```
 
-Các tham số `:...` là bind parameter của tầng truy cập dữ liệu. Câu lệnh được gọi sau khi máy chủ xác minh yêu cầu và giành quyền xử lý điều chỉnh cụ thể.
+`:...` parameters are bind parameters of the data-access layer. The statement runs after the server verifies the request and claims exclusive handling for the specific correction.
 
-Trong ví dụ một hàng tại PostgreSQL `READ COMMITTED`, nếu có cập nhật tranh chấp, điều kiện của `UPDATE` được đánh giá lại sau khi transaction cập nhật trước đã commit. Đây là cơ sở để hai yêu cầu không cùng tiêu thụ phần còn lại dựa trên một lần đọc cũ. Xem [PostgreSQL 18: Read Committed](https://www.postgresql.org/docs/18/transaction-iso.html#XACT-READ-COMMITTED).
+In this single-row example under PostgreSQL `READ COMMITTED`, if a contending update occurs, the `UPDATE` condition is re-evaluated after the earlier updating transaction commits. This prevents two requests from both consuming remaining allowance based on a stale read. See [PostgreSQL 18: Read Committed](https://www.postgresql.org/docs/18/transaction-iso.html#XACT-READ-COMMITTED).
 
-Với hạn mức ban đầu 1.000.000 và hai yêu cầu 700.000, 600.000, chỉ một yêu cầu có thể giữ phần tương ứng nếu chúng cùng dùng hàng budget này. Không xác định trước yêu cầu nào thắng. Yêu cầu còn lại phải bị từ chối hoặc chờ xử lý nghiệp vụ phù hợp; không tự giảm số tiền đã được duyệt để làm cho nó vừa hạn mức.
+With an initial budget of 1,000,000 and two requests for 700,000 and 600,000, only one can reserve its share when sharing this budget row. Which one wins is non-deterministic. The other must be rejected or routed to an appropriate business flow; never shrink an approved amount to force it to fit remaining budget.
 
-Không có hàng trả về nghĩa là không có budget khớp đầy đủ điều kiện hoặc không còn đủ hạn mức. Dừng trước khi tạo hiệu ứng tiền và phân loại kết quả trong phạm vi dữ liệu được phép truy cập; không suy ra nguyên nhân chỉ từ một con số đếm hàng.
+Zero rows returned means no budget matched all conditions or insufficient budget remained. Stop before creating monetary effects and classify the outcome within permitted data scope; never deduce the exact cause solely from a zero row count.
 
-### 9.3. Giữ và giải phóng đúng một lần
+### 9.3. Reserving and releasing exactly once
 
-Câu lệnh trên không tự chống giữ lặp cho cùng điều chỉnh. Luồng gọi phải khóa bản ghi điều chỉnh và chỉ chuyển `capacity_state` từ `NONE` sang `RESERVED` một lần, cùng transaction với tăng `reserved_minor`.
+The statement above does not by itself prevent duplicate reservations for the same correction. The caller flow must lock the correction record and transition `capacity_state` from `NONE` to `RESERVED` once, in the same transaction as incrementing `reserved_minor`.
 
-Khi xác nhận hiệu ứng hoàn thành công:
+Upon confirming the refund effect succeeded:
 
 ```text
 RESERVED -> APPLIED
@@ -304,27 +304,27 @@ reserved_minor -= amount_minor
 applied_minor  += amount_minor
 ```
 
-Khi có bằng chứng thất bại cuối, không còn hiệu ứng trả tiền:
+Upon confirmed final failure with no payout effect:
 
 ```text
 RESERVED -> RELEASED
 reserved_minor -= amount_minor
-applied_minor không đổi
+applied_minor unchanged
 ```
 
-Mỗi chuyển trạng thái và cập nhật budget phải cùng transaction, có kiểm tra trạng thái trước đó. Callback lặp hoặc hai worker cạnh tranh không được làm các phép cộng/trừ này lần thứ hai.
+Each transition and budget update must share a transaction and verify prior state. Duplicate callbacks or two competing workers must never repeat these additions/subtractions a second time.
 
-Nếu timeout hoặc chưa nhận đủ kết quả, tiếp tục giữ hạn mức và chuyển sang đối soát. Hết thời gian chờ nội bộ không chứng minh nhà cung cấp chưa trả tiền. Nếu muốn hủy, phải có xác nhận hủy phù hợp trước khi giải phóng.
+On timeout or incomplete outcomes, keep the budget reserved and move to reconciliation. An internal timeout does not prove the provider did not pay out. To cancel, require valid cancellation confirmation before releasing.
 
-Khi sửa sai một khoản hoàn đã có hiệu lực, không tự giảm `applied_minor` chỉ vì một nhân viên đổi trạng thái bản ghi. Việc tái mở hạn mức cần bằng chứng hiệu ứng trả tiền trước đã được vô hiệu hoặc thu hồi theo một nghiệp vụ được phép, có bút toán và liên kết đầy đủ.
+When correcting an already-effective refund, never decrement `applied_minor` merely because an employee edited a record status. Reopening budget requires evidence that the prior payout effect was voided or recovered through an authorized operation with full entries and links.
 
-Nếu một sự kiện như chargeback làm thay đổi quyền hoàn, cập nhật phải đi qua cùng cơ chế điều phối trên giao dịch gốc. Trường hợp nghĩa vụ mới xung đột với khoản đang giữ cần được đóng băng/đối soát theo chính sách; không ép các bộ đếm về một giá trị vượt ràng buộc để chạy tiếp.
+If an event such as a chargeback alters refund eligibility, updates must go through the same coordination mechanism on the original transaction. When a new obligation conflicts with reserved amounts, freeze/reconcile per policy; never force counters past constraints to keep running.
 
-## 10. Ranh giới transaction khi thực thi điều chỉnh
+## 10. Transaction boundaries when executing corrections
 
-### 10.1. Điều chỉnh chỉ có hiệu ứng nội bộ
+### 10.1. Corrections with internal-only effects
 
-Một luồng thực thi có thể tổ chức như sau. Đây là mã giả mô tả trách nhiệm, không phải mã Java hoàn chỉnh:
+An execution flow can be organized as follows. This pseudocode describes responsibilities, not complete Java code:
 
 ```text
 authenticate executor
@@ -357,79 +357,79 @@ COMMIT
 return applied result
 ```
 
-Các luồng xử lý cùng tập đối tượng phải thống nhất thứ tự khóa, ví dụ bản ghi idempotency của lệnh, giao dịch gốc/budget, điều chỉnh, rồi tài khoản theo thứ tự ID. Khi có nhiều hàng budget, cũng cần thứ tự ổn định. Deadlock hoặc lỗi serialization có thể cần rollback và retry toàn bộ transaction với cùng danh tính lệnh, có giới hạn.
+Flows touching the same set of objects must follow a consistent lock order, e.g., command idempotency record, original transaction/budget, correction, then accounts in ID order. With multiple budget rows, use a stable order too. Deadlocks or serialization errors may require rolling back and bounded retrying of the whole transaction with the same command identity.
 
-Nếu không đủ số dư ở tài khoản bị ghi giảm hoặc ràng buộc sổ cái thất bại, không được commit riêng phần tăng số dư người nhận. Cách xử lý khoản thiếu phải do loại nghiệp vụ cho phép, như chuyển sang quy trình khoản phải thu đã định nghĩa; không tự bỏ kiểm tra số dư.
+If funds are insufficient in the debited account or ledger constraints fail, never commit only the recipient credit half. Shortfall handling must follow what the operation kind permits, such as routing to a defined receivables workflow; never silently drop balance checks.
 
-Nếu ghi journal, cập nhật projection hoặc ghi outbox thất bại, rollback toàn bộ hiệu ứng nội bộ của nhánh thực thi. Chỉ trả thành công sau commit. Khi mất kết nối quanh commit, kết quả có thể chưa rõ; tra cứu hoặc replay cùng danh tính lệnh trước khi kết luận thất bại.
+If journal creation, projection updates, or outbox writes fail, roll back all internal effects of the execution branch. Return success only after commit. If connection drops around commit, outcome may be unknown; query or replay with the same command identity before concluding failure.
 
-### 10.2. Giới hạn của một transaction cục bộ
+### 10.2. Limits of a local transaction
 
-Transaction nội bộ không bao trùm được một lời gọi HTTP đến nhà cung cấp. Không giữ khóa cơ sở dữ liệu trong lúc chờ mạng rồi giả định rằng rollback nội bộ sẽ hoàn tác tiền đã chuyển ngoài hệ thống.
+An internal transaction cannot wrap an HTTP call to a provider. Never hold database locks during network waits and assume local rollback will reverse money already transferred externally.
 
-Một cách chia ranh giới:
+One way to split boundaries:
 
 ```text
 Transaction A:
-  xác minh phiên bản và phê duyệt
-  giữ hạn mức một lần
-  lưu execution_id và provider_operation_key ổn định
-  ghi lệnh vào outbox
-  ghi nhận đang chờ thực thi/kết quả bên ngoài
+  verify revision and approvals
+  reserve budget once
+  persist stable execution_id and provider_operation_key
+  write command to outbox
+  record pending external execution/outcome
   COMMIT
 
-Worker bên ngoài:
-  gửi lệnh với cùng provider_operation_key cho cùng operation
-  khi timeout: tra cứu / retry theo hợp đồng nhà cung cấp
-  không tự tạo operation mới vì chưa thấy phản hồi
+External worker:
+  send command with same provider_operation_key for same operation
+  on timeout: query / retry per provider contract
+  never invent a new operation because response is missing
 
-Transaction B khi có kết quả tin cậy:
-  khóa giao dịch gốc/budget và điều chỉnh theo cùng quy tắc
-  áp dụng đúng một chuyển trạng thái kết quả
-  cập nhật budget và bút toán tương ứng
-  lưu kết quả, sự kiện và dấu vết kiểm toán
+Transaction B when reliable result arrives:
+  lock original transaction/budget and correction under same rules
+  apply exactly one outcome state transition
+  update budget and corresponding entries
+  persist outcome, events, and audit trail
   COMMIT
 ```
 
-Mô hình có thể ghi nhận nghĩa vụ phải trả trước khi tiền được hoàn thực sự, nếu chính sách kế toán yêu cầu. Những bút toán đó phải có loại và trạng thái riêng; không dùng chúng để tuyên bố khách đã nhận tiền.
+A model may record a payable obligation before funds are actually refunded if accounting policy requires. Those entries must have distinct types and states; never use them to claim the customer has already received funds.
 
-## 11. Idempotency, callback và kết quả chưa rõ
+## 11. Idempotency, callbacks, and unknown outcomes
 
-### 11.1. Ba lớp định danh cần phối hợp
+### 11.1. Three identifier layers to coordinate
 
-1. **Key của lệnh API:** gắn với tenant, người gọi, thao tác và fingerprint, giúp nhận diện retry của một lệnh.
-2. **Danh tính hành động nghiệp vụ:** gắn với yêu cầu, revision và hành động được duyệt, giúp chặn thực thi lại bằng key khác.
-3. **Định danh thao tác bên ngoài:** ổn định trong suốt quá trình gửi, tra cứu và nhận callback cho một lần hoàn.
+1. **API command key:** bound to tenant, caller, operation, and fingerprint, identifying retries of a command.
+2. **Business action identity:** bound to request, revision, and approved action, blocking re-execution via different keys.
+3. **External operation identifier:** stable across sending, querying, and callback handling for one refund execution.
 
-Cùng key nhưng đổi amount, origin, revision hoặc loại thao tác phải bị từ chối xung đột. Cùng key và cùng lệnh không tạo hiệu ứng mới. API có thể trả lại phản hồi đã lưu của bước nhận xử lý, còn trạng thái mới nhất được lấy qua API tra cứu; hợp đồng phải nói rõ điểm này.
+Same key with changed amount, origin, revision, or operation kind must be rejected as a conflict. Same key and same command produce no new effects. The API may return the saved acceptance response while latest status comes from a query endpoint; the contract must state this clearly.
 
-Một ví dụ hỗ trợ retry là idempotency của Stripe. Hành vi lưu kết quả và vòng đời key phụ thuộc phiên bản API, nên adapter phải bám hợp đồng cụ thể, không mặc định mọi nhà cung cấp giống nhau. Xem [Stripe: Idempotent requests](https://docs.stripe.com/api/idempotent_requests).
+One retry-support example is Stripe's idempotency. Result caching and key lifetimes depend on API version, so adapters must adhere to the exact contract rather than assuming all providers behave alike. See [Stripe: Idempotent requests](https://docs.stripe.com/api/idempotent_requests).
 
-Nếu đã vượt khoảng lưu key của nhà cung cấp, không giả định việc gửi lại cùng chuỗi key vẫn chống trùng. Phải tra cứu và đối soát thao tác đã có trước khi quyết định tạo lệnh mới.
+Once beyond a provider's key retention window, do not assume resending the same key string still deduplicates. Query and reconcile existing operations before deciding to issue a new command.
 
-### 11.2. Callback không được trở thành đường bỏ qua chính sách
+### 11.2. Callbacks must never become a policy bypass
 
-Khi nhận một sự kiện bên ngoài, cần:
+When receiving an external event:
 
-- Xác thực chữ ký hoặc cơ chế nguồn gốc theo adapter, trên dữ liệu được nhà cung cấp quy định.
-- Xác định đúng tài khoản nhà cung cấp, tenant và giao dịch đã liên kết; không tin tenant hoặc người nhận do payload tùy ý khai báo.
-- Đối chiếu định danh thao tác, khoản tiền, mã tiền và trạng thái có thể chấp nhận.
-- Chống trùng sự kiện và bảo vệ chuyển trạng thái của điều chỉnh.
-- Ghi bút toán, tiêu thụ/giải phóng hạn mức và đánh dấu sự kiện đã xử lý trong ranh giới transaction phù hợp.
+- Verify signature or origin mechanism per adapter on provider-specified payload bytes.
+- Identify the exact provider account, tenant, and linked transaction; never trust arbitrary tenant or recipient fields in payloads.
+- Match operation identifier, amount, currency, and acceptable statuses.
+- Deduplicate events and guard correction state transitions.
+- Record entries, consume/release budget, and mark the event processed within an appropriate transaction boundary.
 
-Nếu dùng inbox để lưu callback trước, phải phân biệt “đã nhận bền vững” với “đã xử lý xong”. Lỗi khi áp dụng journal không được để lại dấu đã xử lý khiến lần gửi lại bị bỏ qua vĩnh viễn.
+If using an inbox to stage callbacks first, distinguish "durably received" from "fully processed." Errors applying the journal must not leave a processed marker that permanently skips redeliveries.
 
-Callback đến muộn hoặc sai thứ tự không được làm `APPLIED` quay về trạng thái chờ hay tự giải phóng hạn mức. Nếu có kết quả mâu thuẫn với trạng thái đã chốt, đưa vào đối soát và xác minh nguồn có thẩm quyền trước khi tạo hiệu ứng tài chính mới.
+Late or out-of-order callbacks must never move `APPLIED` back to pending or wrongly release budget. When an outcome conflicts with finalized state, route to reconciliation and query the authoritative source before creating any new financial effect.
 
-### 11.3. Phân biệt đã nhận lệnh và đã hoàn tiền
+### 11.3. Distinguishing accepted command from completed refund
 
-Tạo một đối tượng refund thành công ở nhà cung cấp không luôn đồng nghĩa tiền đã hoàn tất ở mọi bước. Stripe, chẳng hạn, mô tả refund có thể ở trạng thái pending hoặc thất bại, và giới hạn tổng hoàn theo khoản đã thu. Xem [Stripe: Refund and cancel payments](https://docs.stripe.com/refunds).
+Successfully creating a refund object at a provider does not always mean money has completed every step. Stripe, for example, notes refunds can be pending or fail, and caps total refunds at the captured amount. See [Stripe: Refund and cancel payments](https://docs.stripe.com/refunds).
 
-Trong giao diện và API, dùng trạng thái phản ánh đúng bằng chứng đang có, như “đã tiếp nhận”, “đang xử lý”, “hoàn tất theo nhà cung cấp” hoặc “cần đối soát”. Không trả thông báo “đã hoàn tiền thành công” chỉ vì đã ghi một hàng vào outbox.
+In UIs and APIs, use statuses reflecting actual evidence on hand, such as "accepted," "processing," "completed per provider," or "needs reconciliation." Never return "refund succeeded" merely because a row was written to an outbox.
 
-## 12. Ví dụ hợp đồng API bảo vệ nội dung đã duyệt
+## 12. Example API contract protecting approved contents
 
-Một yêu cầu đề nghị điều chỉnh có thể tham chiếu hành động đã được đăng ký trong vụ việc:
+A correction proposal request can reference an action registered on a case:
 
 ```http
 POST /payments/pay-42/corrections
@@ -448,9 +448,9 @@ Content-Type: application/json
 }
 ```
 
-Máy chủ kiểm tra hành động thuộc vụ việc, vụ việc liên quan đúng giao dịch, tiền tệ và đích nhận từ nguồn dữ liệu có thẩm quyền. Việc client đổi `caseId` hoặc `actionId` không tự tạo quyền điều chỉnh mới.
+The server checks that the action belongs to the case, the case relates to that exact transaction, and currency and destination come from authoritative data. Changing `caseId` or `actionId` on the client creates no new correction authority.
 
-Người duyệt đọc snapshot do máy chủ cung cấp và xác nhận một revision cụ thể. Lệnh thực thi chỉ cần tham chiếu nội dung đã duyệt, ví dụ:
+The approver reviews the server-provided snapshot and confirms a specific revision. The execute command only needs to reference approved contents, for example:
 
 ```http
 POST /corrections/cor-93/execute
@@ -464,9 +464,9 @@ Content-Type: application/json
 }
 ```
 
-Không nhận lại số tiền hoặc tài khoản đích để âm thầm ghi đè snapshot ở API thực thi. Nếu revision không còn đúng, yêu cầu phải thất bại theo hợp đồng thay vì tự thực thi bản mới mà người gọi chưa xác nhận.
+Never re-accept amount or destination account to silently overwrite the snapshot on the execute API. If the revision no longer matches, the request must fail per contract instead of executing a newer revision the caller did not confirm.
 
-Với hiệu ứng bên ngoài, phản hồi HTTP `202 Accepted` có thể chỉ xác nhận đã tiếp nhận:
+For external effects, an HTTP `202 Accepted` response may confirm acceptance only:
 
 ```json
 {
@@ -476,128 +476,128 @@ Với hiệu ứng bên ngoài, phản hồi HTTP `202 Accepted` có thể chỉ
 }
 ```
 
-Mã HTTP cụ thể là lựa chọn của hợp đồng API. Bất kể mã nào, trạng thái và thông báo phải phân biệt rõ tiếp nhận xử lý với hiệu ứng đã có kết quả cuối.
+Specific HTTP status codes are API contract choices. Regardless of status code, states and messages must clearly separate processing acceptance from finalized outcomes.
 
-## 13. Kiểm toán, kỳ ghi nhận và sửa sai lần tiếp theo
+## 13. Auditing, accounting periods, and subsequent corrections
 
-### 13.1. Lưu lịch sử đủ để giải thích một con số
+### 13.1. Storing enough history to explain any figure
 
-Từ mỗi hiệu ứng điều chỉnh cần truy được:
+Every correction effect should trace back to:
 
-- Giao dịch gốc, các điều chỉnh trước và mắt xích bị sửa.
-- Lý do, bằng chứng và phiên bản quy tắc đã dùng để quyết định.
-- Người tạo, người duyệt, dịch vụ thực thi, thời điểm và phạm vi quyền liên quan.
-- Snapshot được duyệt, phiên bản đã thực thi và kết quả cuối.
-- Journal, tài khoản, số tiền, mã tiền và tham chiếu nhà cung cấp.
+- Original transaction, prior corrections, and the specific link being corrected.
+- Reason, evidence, and rule version used in the decision.
+- Creator, approver, executing service, timestamps, and relevant permission scopes.
+- Approved snapshot, executed revision, and final outcome.
+- Journal, accounts, amounts, currency codes, and provider references.
 
-Bằng chứng nhạy cảm nên được lưu ở nơi có quyền truy cập phù hợp; bản ghi nghiệp vụ giữ tham chiếu và thông tin kiểm chứng cần thiết. Không đưa token xác thực, thông tin thẻ hoặc toàn bộ tài liệu cá nhân vào log ứng dụng.
+Sensitive evidence should live in appropriately access-controlled storage; business records keep references and needed verification info. Never place auth tokens, card details, or full personal documents in application logs.
 
-Dữ liệu journal và dữ liệu kiểm toán cần quyền ghi được giới hạn, cơ chế phát hiện can thiệp và quy trình vận hành thích hợp. Một cột hash trong cùng bảng mà mọi quản trị viên đều sửa được không tự tạo thành lịch sử chống sửa đổi.
+Journal and audit data require restricted write privileges, tampering detection, and proper operational controls. A hash column in the same table editable by any admin does not create tamper-evident history on its own.
 
-### 13.2. Phân biệt thời điểm sự kiện và thời điểm ghi nhận
+### 13.2. Distinguishing event time and recording time
 
-Có thể cần lưu:
-
-```text
-occurred_at   = thời điểm nghiệp vụ xảy ra theo bằng chứng
-recorded_at   = thời điểm hệ thống ghi nhận sự kiện
-effective_date = ngày hiệu lực theo chính sách kỳ ghi sổ
-```
-
-`recorded_at` không nên bị sửa lùi để che việc phát hiện muộn. Nếu kỳ cũ đã khóa, xử lý điều chỉnh theo quy tắc của sản phẩm, như ghi ở kỳ đang mở với tham chiếu về kỳ gốc, hoặc dùng quy trình mở lại có phê duyệt. Không cho API hỗ trợ tùy ý chọn ngày nhằm thay đổi báo cáo lịch sử.
-
-Báo cáo có thể trình bày hiệu ứng ròng và trạng thái đã điều chỉnh, nhưng người có quyền kiểm toán vẫn phải xem được sự kiện ban đầu và chuỗi sửa sai. Projection báo cáo có thể dựng lại; journal gốc không được chỉnh để “làm sạch” lịch sử.
-
-### 13.3. Khi chính điều chỉnh cũng sai
-
-Nếu điều chỉnh chỉ đang ở bản nháp, sửa bằng revision theo vòng đời. Nếu đã ghi nhận nội bộ, tạo một điều chỉnh mới có căn cứ để sửa hiệu ứng đó. Nếu đã trả tiền bên ngoài, việc khôi phục quyền đòi tiền không tự thu lại tiền đã trả; cần nghiệp vụ thu hồi riêng và theo dõi kết quả thực tế.
-
-Không dùng vòng lặp “đảo rồi hoàn lại” để làm mới hạn mức. Toàn bộ chuỗi vẫn phải gắn cùng gốc, xét hiệu ứng kinh tế ròng, số tiền còn được phép xử lý và các khoản đang chờ có liên quan.
-
-## 14. Kiểm thử các tình huống tấn công logic
-
-Các kiểm thử cần xác minh số tiền, sổ cái, trạng thái, budget và hiệu ứng bên ngoài, thay vì chỉ kiểm tra thông báo thành công hay thất bại.
-
-### 14.1. Quyền theo đối tượng và nội dung phê duyệt
-
-| Tình huống | Kỳ vọng |
-| --- | --- |
-| Dùng ID giao dịch của tenant khác | Bị từ chối; không tiết lộ thông tin hay thay đổi dữ liệu bên đó |
-| Người tạo tự duyệt khi chính sách yêu cầu độc lập | Không đủ điều kiện phê duyệt |
-| Dùng người duyệt ngoài phạm vi giá trị hoặc đơn vị | Không được tính vào tập phê duyệt hợp lệ |
-| Tăng số tiền hoặc đổi đích sau khi được duyệt | Revision cũ không áp dụng cho nội dung mới; phải qua quy trình tương ứng |
-| Gọi thẳng API thực thi từ trạng thái `DRAFT` | Không tạo hiệu ứng tiền |
-| Tái sử dụng phê duyệt của yêu cầu khác | Bị từ chối do khác định danh hoặc snapshot |
-| Phê duyệt hết hạn hoặc tài khoản bị khóa trước lúc chạy | Cổng thực thi cuối xử lý theo chính sách hiện hành |
-| Chia nhỏ để tránh cấp duyệt cao | Hạn mức tích lũy và chính sách nhóm vẫn được kiểm tra |
-
-### 14.2. Hạn mức, phí và dữ liệu tiền
-
-- Hoàn đúng phần còn lại: được chấp nhận nếu các điều kiện khác hợp lệ.
-- Hoàn vượt phần còn lại một đơn vị nhỏ nhất: bị từ chối, không tạo journal hoặc lệnh ngoài.
-- Hai yêu cầu 700.000 và 600.000 trên budget 1.000.000: tổng `applied + reserved` không vượt 1.000.000 sau mọi trạng thái đã commit.
-- Số tiền âm, 0, quá lớn hoặc sai mã tiền: bị chặn trước hiệu ứng tài chính.
-- Hoàn phí bằng budget tiền hàng: bị từ chối nếu chính sách tách thành phần.
-- Refund từ API và tác vụ nền cùng lúc: cùng tranh chấp hạn mức gốc.
-- Chargeback xuất hiện khi refund đang chờ: không tự tạo thêm quyền hoàn; chuyển sang xử lý phối hợp/đối soát theo mô hình.
-
-Kiểm thử đồng thời phải dùng nhiều kết nối và transaction độc lập trên cơ sở dữ liệu mục tiêu. Dùng barrier hoặc điểm đồng bộ để tạo tranh chấp, không chỉ thêm `sleep` rồi cho rằng đã kiểm tra được race condition.
-
-### 14.3. Gửi trùng, timeout và callback
-
-| Tình huống | Kỳ vọng |
-| --- | --- |
-| Cùng key, cùng lệnh, gửi đồng thời | Chỉ một lần nhận xử lý có hiệu ứng |
-| Cùng key, khác số tiền hoặc revision | Xung đột, không chuyển key sang ý định mới |
-| Key khác, cùng hành động đã thực thi | Không tạo lần áp dụng thứ hai |
-| Gửi lại lệnh sau mất phản hồi commit | Tìm được kết quả đã có hoặc trạng thái cần đối soát |
-| Nhà cung cấp đã nhận nhưng worker chết trước lưu phản hồi | Dùng cùng định danh để tra cứu/retry theo hợp đồng; không tạo operation mới tùy ý |
-| Callback trùng | Journal và budget chỉ cập nhật một lần |
-| Callback đến sai thứ tự | Không hạ trạng thái đã chốt hoặc giải phóng hạn mức sai |
-| Callback sai chữ ký, số tiền hoặc giao dịch | Không áp dụng; lưu dấu vết và xử lý ngoại lệ phù hợp |
-| Timeout kéo dài | Không tự giải phóng khoản giữ chỉ vì hết giờ chờ |
-| Thất bại cuối đã được xác nhận, xử lý lặp | Giải phóng đúng một lần |
-
-### 14.4. Lỗi giữa chừng và bất biến xuyên suốt
-
-Chủ động tạo lỗi sau từng bước quan trọng: giữ budget, ghi journal, cập nhật số dư, lưu kết quả, ghi outbox và xử lý callback. Với transaction nội bộ, không được để lại hiệu ứng đã commit một nửa. Với lời gọi bên ngoài, trạng thái phải cho phép tra cứu và hoàn tất xử lý mà không trả tiền lần nữa.
-
-Một số thuộc tính hữu ích sau mỗi trạng thái đã commit:
+It may be necessary to store:
 
 ```text
-Mỗi journal hoàn chỉnh cân bằng theo từng loại tiền.
-Không có hiệu ứng đã áp dụng mà thiếu journal tương ứng.
-Một correction/effect_kind không được ghi hai lần.
-Budget áp dụng + budget đang giữ không vượt hạn mức của phạm vi đó.
-Tổng đang giữ khớp các correction có capacity_state = RESERVED.
-Mọi lần thực thi truy được đúng revision và tập phê duyệt hợp lệ.
-Trạng thái đã hoàn tất không bị lùi bởi callback cũ.
-Bút toán gốc không đổi sau chuỗi điều chỉnh.
+occurred_at    = when the business event occurred per evidence
+recorded_at    = when the system recorded the event
+effective_date = effective date per accounting period policy
 ```
 
-Đối chiếu thêm với kết quả nhà cung cấp và sao kê khi kiểm thử tích hợp; tính nhất quán nội bộ không tự chứng minh rằng tiền ngoài hệ thống đã đi đúng một lần.
+`recorded_at` should not be backdated to conceal late discovery. If an older period is closed, handle adjustments per product rules, such as posting in an open period referencing the original period, or using an approved reopening workflow. Never let support APIs pick arbitrary dates to alter historical reports.
 
-## 15. Vận hành chính sách và xử lý ngoại lệ
+Reports may present net effects and adjusted states, yet authorized auditors must still see the original event and correction chain. Reporting projections can be rebuilt; original journals must never be edited to "clean up" history.
 
-Theo dõi giá trị điều chỉnh theo loại, người tạo, người duyệt, giao dịch gốc và người hưởng; số lần xung đột key; thời gian chờ; số khoản cần đối soát; và chênh lệch giữa budget, journal và kết quả bên ngoài. Các chỉ số này giúp phát hiện lỗi quy trình và hành vi lạm dụng như chia nhỏ, đổi key liên tục hoặc dùng mã lý do không phù hợp.
+### 13.3. When a correction itself is wrong
 
-Đối soát cần phân biệt ít nhất ba lớp: quyết định nghiệp vụ và hạn mức, hiệu ứng sổ cái nội bộ, hiệu ứng tiền tại nhà cung cấp. Một khoản có thể thành công ở lớp này nhưng đang thiếu dữ liệu ở lớp khác. Cách sửa phải bổ sung đúng sự kiện còn thiếu hoặc mở quy trình sửa sai có căn cứ, không chỉ đổi tất cả trạng thái về `APPLIED`.
+If the correction is still a draft, edit via a new revision per lifecycle. If already posted internally, create a new justified correction to fix that effect. If paid out externally, restoring claim rights does not automatically recover paid money; a separate recovery workflow and tracking of actual outcomes are required.
 
-Luồng khẩn cấp nếu có cần quyền riêng, phạm vi và thời hạn giới hạn, lý do, kiểm toán và rà soát sau thực hiện. Nó vẫn phải giữ các bất biến cốt lõi như truy nguyên, không áp dụng trùng và không sửa bút toán gốc. Một tham số “bỏ qua mọi kiểm tra” không phải là cơ chế xử lý sự cố.
+Never use a "reverse then re-refund" loop to refresh budgets. The entire chain must remain bound to the same root, accounting for net economic effect, remaining eligible amount, and related pending amounts.
 
-Khi thay đổi chính sách, lưu phiên bản và xác định ảnh hưởng đến các yêu cầu đã tạo, đã duyệt, đang giữ hạn mức và đang chờ bên ngoài. Thay đổi cấu hình không được khiến khoản đang chờ biến mất khỏi đối soát hoặc tự thực thi lại dưới quy tắc mới.
+## 14. Testing logic abuse scenarios
 
-## 16. Tiêu chí hoàn thiện chính sách
+Tests must verify amounts, ledger, states, budgets, and external effects rather than merely checking success or failure messages.
 
-Một chính sách điều chỉnh có thể thực thi và kiểm tra được cần trả lời rõ:
+### 14.1. Object-level authorization and approved contents
 
-1. Đang hủy ý định, sửa sổ, hoàn tiền hay chi bồi hoàn; hiệu ứng nào thực sự thay đổi?
-2. Giao dịch nào là gốc, loại tiền và thành phần nào nằm trong hạn mức chung?
-3. Ai được đề nghị, duyệt và chạy trên từng đối tượng; nội dung nào đã được duyệt?
-4. Điều kiện nào được kiểm tra lại tại thời điểm thực thi?
-5. Cơ chế nào chống giữ hạn mức và áp dụng lặp khi nhiều yêu cầu cùng chạy?
-6. Lịch sử gốc được bảo vệ và liên kết với chuỗi sửa sai ra sao?
-7. Khi mất phản hồi hoặc có kết quả mâu thuẫn, hệ thống giữ trạng thái và đối soát thế nào?
-8. Bằng chứng nào đủ để đánh dấu hoàn tất hoặc giải phóng khoản đang giữ?
+| Scenario | Expectation |
+| --- | --- |
+| Use another tenant's transaction ID | Rejected; no info leaked or data altered across tenants |
+| Creator self-approves when policy requires independence | Insufficient for approval |
+| Use approver outside value tier or unit | Excluded from valid approval set |
+| Increase amount or change destination after approval | Old revision does not apply to new contents; requires matching workflow |
+| Call execute API directly from `DRAFT` | No monetary effect created |
+| Reuse approval from another request | Rejected due to differing identity or snapshot |
+| Approval expires or account freezes before run | Final execution gate handles per active policy |
+| Split amounts to evade higher approval tier | Cumulative limits and grouping policies still enforced |
 
-Chính sách có giá trị khi những câu trả lời này hiện diện trong dữ liệu, state machine, kiểm tra quyền và ranh giới transaction của ứng dụng. Nhờ đó, việc sửa sai tài chính vẫn bảo vệ đúng quy tắc nghiệp vụ như một luồng thanh toán thông thường.
+### 14.2. Budgets, fees, and monetary inputs
+
+- Refund exact remaining amount: accepted if other conditions hold.
+- Refund exceeding remaining by one minor unit: rejected, no journal or external command created.
+- Two requests of 700,000 and 600,000 on a 1,000,000 budget: total `applied + reserved` never exceeds 1,000,000 across all committed states.
+- Negative, zero, oversized, or wrong-currency amount: blocked before financial effects.
+- Refunding fees from item-principal budget: rejected if policy separates components.
+- Concurrent refund from API and background job: contend on the same original budget.
+- Chargeback arrives while refund is pending: creates no extra refund rights; routes to coordinated/reconciliation handling per model.
+
+Concurrency tests must use multiple independent connections and transactions against the target database. Use barriers or synchronization points to force contention rather than adding `sleep` and assuming race conditions were tested.
+
+### 14.3. Duplicates, timeouts, and callbacks
+
+| Scenario | Expectation |
+| --- | --- |
+| Same key, same command, sent concurrently | Only one receives processing with effect |
+| Same key, different amount or revision | Conflict; never reassigns key to new intent |
+| Different key, same already-executed action | Does not create a second application |
+| Resend command after lost commit response | Finds existing outcome or reconciliation state |
+| Provider accepted, worker crashed before saving response | Uses same ID to query/retry per contract; never invents arbitrary new operation |
+| Duplicate callback | Journal and budget update only once |
+| Out-of-order callback | Never downgrades finalized state or wrongly releases budget |
+| Callback with invalid signature, amount, or transaction | Not applied; audit trail saved and exception handled |
+| Prolonged timeout | Does not automatically release holds merely because timeout elapsed |
+| Confirmed final failure processed repeatedly | Releases budget exactly once |
+
+### 14.4. Mid-flight failures and end-to-end invariants
+
+Intentionally inject failures after each critical step: reserving budget, writing journal, updating balance, saving result, writing outbox, and handling callbacks. For internal transactions, never leave half-committed effects. For external calls, state must allow querying and completing without paying out twice.
+
+Useful assertions after every committed state:
+
+```text
+Every complete journal balances per currency.
+No applied effect lacks a corresponding journal.
+One correction/effect_kind is never posted twice.
+Applied budget + reserved budget never exceeds the scope's limit.
+Total reserved matches corrections with capacity_state = RESERVED.
+Every execution traces to the exact revision and valid approval set.
+Completed states are never reverted backward by stale callbacks.
+Original entries remain unchanged across correction chains.
+```
+
+Also reconcile against provider outcomes and statements in integration tests; internal consistency alone does not prove external funds moved exactly once.
+
+## 15. Operating policy and exception handling
+
+Monitor correction values by kind, creator, approver, original transaction, and beneficiary; key conflict counts; wait times; items needing reconciliation; and drift between budgets, journals, and external outcomes. These metrics reveal process bugs and abuse such as splitting, key cycling, or misusing reason codes.
+
+Reconciliation should distinguish at least three layers: business decision and budget, internal ledger effects, and provider money movement. An item can succeed in one layer while missing data in another. Remediation must supply the missing event or open a justified correction flow, rather than flipping every status to `APPLIED`.
+
+Emergency flows, if permitted, need separate permissions, narrow scope and duration, reasons, auditing, and post-action review. They must still preserve core invariants like traceability, single application, and untouched original entries. A `"skip all checks"` flag is not an incident-handling mechanism.
+
+When changing policies, persist versions and evaluate impacts on existing created, approved, budget-holding, and externally pending requests. Configuration changes must never drop pending items from reconciliation or re-execute them automatically under new rules.
+
+## 16. Policy completion criteria
+
+An enforceable, testable correction policy must clearly answer:
+
+1. Are we cancelling an intent, fixing books, refunding, or paying goodwill; what actually changes?
+2. Which transaction is the origin, and which currencies and components share the budget?
+3. Who may propose, approve, and run on each object; which contents were approved?
+4. Which conditions are re-verified at execution time?
+5. Which mechanism stops concurrent requests from double-reserving or double-applying?
+6. How is original history protected and linked to the correction chain?
+7. On lost responses or conflicting outcomes, how does the system retain state and reconcile?
+8. What evidence suffices to mark completion or release reserved budgets?
+
+A policy holds real value when these answers live in the application's data model, state machines, authorization checks, and transaction boundaries. That ensures financial corrections protect business rules just as strictly as primary payment flows.

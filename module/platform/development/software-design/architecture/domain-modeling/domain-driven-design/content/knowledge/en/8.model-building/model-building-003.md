@@ -1,70 +1,70 @@
-# Biểu diễn hành vi và bất biến thay vì chỉ tập hợp thuộc tính
+# Expressing Behavior and Invariants Instead of Merely Collecting Attributes
 
-Trong Domain-Driven Design (DDD), mô hình miền cần diễn tả cách doanh nghiệp đưa ra quyết định và bảo đảm các quy tắc nghiệp vụ. Một đối tượng miền vì vậy không chỉ là nơi lưu các thuộc tính như mã, tên, số lượng hay trạng thái. Nó cần thể hiện những hành động có ý nghĩa nghiệp vụ, kiểm tra điều kiện để hành động hợp lệ và bảo vệ các bất biến mà doanh nghiệp yêu cầu.
+In Domain-Driven Design (DDD), a domain model needs to express how the business makes decisions and guarantees business rules. A domain object is therefore not just a container for attributes such as an ID, name, quantity, or status. It needs to express business-meaningful actions, check preconditions for an action to be valid, and protect the invariants required by the enterprise.
 
-Một mô hình chỉ có dữ liệu, còn mọi quyết định được thực hiện bên ngoài thông qua các câu lệnh gán thuộc tính, thường được gọi là **Anemic Domain Model (mô hình miền thiếu hành vi)**. Cách tổ chức này có thể phù hợp với một số ứng dụng CRUD đơn giản, nhưng trở nên khó kiểm soát khi nghiệp vụ có nhiều trạng thái, điều kiện, ngoại lệ và quan hệ giữa các đối tượng.
+A model that holds only data, while all decisions are executed externally through attribute assignments, is commonly called an **Anemic Domain Model**. This style may suit simple CRUD applications, but it becomes hard to control when the business involves many states, conditions, exceptions, and relationships across objects.
 
-Bài học này trình bày cách xây dựng mô hình miền giàu hành vi (Rich Domain Model): đặt hành vi gần dữ liệu và quy tắc mà nó bảo vệ, thể hiện rõ chuyển trạng thái, đóng gói bất biến trong ranh giới phù hợp và để tầng ứng dụng điều phối các bước của ca sử dụng. Ví dụ xuyên suốt sử dụng một đơn hàng để minh họa cách chuyển từ tập hợp thuộc tính sang mô hình có trách nhiệm nghiệp vụ.
+This lesson explains how to build a Rich Domain Model: placing behavior close to the data and rules it protects, making state transitions explicit, encapsulating invariants within appropriate boundaries, and letting the application layer orchestrate use-case steps. An order example runs throughout the lesson to illustrate the shift from a bag of attributes to a model with business responsibilities.
 
-## 1. Từ đối tượng chứa dữ liệu đến đối tượng có trách nhiệm nghiệp vụ
+## 1. From Data-Holding Objects to Objects with Business Responsibilities
 
-### 1.1. Mô hình miền phải mô tả điều doanh nghiệp làm
+### 1.1. A Domain Model Must Describe What the Business Does
 
-Giả sử một hệ thống bán hàng có đối tượng đơn hàng với các thuộc tính:
+Suppose a sales system has an order object with the following attributes:
 
-- Mã đơn hàng.
-- Danh sách dòng hàng.
-- Tổng tiền.
-- Trạng thái.
-- Thời điểm tạo.
+- Order ID.
+- List of order lines.
+- Total amount.
+- Status.
+- Creation timestamp.
 
-Nếu đối tượng chỉ cung cấp getter và setter, các lớp khác có thể tự thay đổi trạng thái, số lượng và tổng tiền. Những câu hỏi nghiệp vụ như “đơn nào được phép xác nhận?”, “đơn đã giao có được hủy không?” hoặc “đơn không có dòng hàng có thể xác nhận không?” sẽ nằm rải rác trong controller, service hoặc giao diện.
+If the object only exposes getters and setters, other classes can freely change status, quantities, and totals. Business questions such as “which orders are allowed to be confirmed?”, “can a delivered order be cancelled?”, or “can an order with no lines be confirmed?” end up scattered across controllers, services, or the UI.
 
-Khi quy tắc được phân tán, mỗi nơi có thể áp dụng điều kiện khác nhau. Một chức năng quên kiểm tra trạng thái, một chức năng khác cập nhật tổng tiền không đồng bộ với dòng hàng. Dữ liệu có thể vẫn đúng kiểu và không rỗng, nhưng trạng thái nghiệp vụ đã trở nên vô nghĩa.
+When rules are scattered, each place can apply different checks. One feature forgets to check status; another updates the total amount out of sync with the order lines. Data may still have valid types and be non-null, yet the business state has become meaningless.
 
-Mô hình có hành vi đưa quyết định về nơi có đủ hiểu biết để bảo vệ quy tắc. Thay vì yêu cầu một đối tượng bên ngoài tự sửa nhiều thuộc tính, ta yêu cầu đối tượng thực hiện một hành động có ý nghĩa:
+A behavioral model places decisions where enough knowledge exists to protect the rules. Instead of asking an external object to mutate multiple attributes directly, we ask the object to perform a meaningful action:
 
-- Thêm dòng hàng.
-- Thay đổi số lượng khi đơn còn được phép chỉnh sửa.
-- Xác nhận đơn khi các điều kiện đã thỏa mãn.
-- Hủy đơn khi chính sách cho phép.
-- Đánh dấu đã bàn giao khi đơn đã được xác nhận.
+- Add an order line.
+- Change quantity while the order is still editable.
+- Confirm the order when conditions are met.
+- Cancel the order when policy permits.
+- Mark as shipped once the order is confirmed.
 
-Tên phương thức thể hiện ngôn ngữ nghiệp vụ và giới hạn những thay đổi có thể xảy ra.
+Method names express the business language and constrain which changes can occur.
 
-### 1.2. Phân biệt dữ liệu, hành vi và bất biến
+### 1.2. Distinguishing Data, Behavior, and Invariants
 
-Ba yếu tố này liên hệ chặt chẽ nhưng có vai trò khác nhau:
+These three elements are closely related yet play distinct roles:
 
-| Yếu tố | Ý nghĩa | Ví dụ trong đơn hàng |
+| Element | Meaning | Example in an Order |
 |---|---|---|
-| Dữ liệu (state) | Thông tin mô tả đối tượng tại một thời điểm | Trạng thái đơn, dòng hàng, số lượng |
-| Hành vi (behavior) | Hành động nghiệp vụ mà đối tượng có thể thực hiện | Xác nhận, hủy, thay đổi số lượng |
-| Bất biến (invariant) | Điều kiện phải luôn đúng trong phạm vi mô hình | Số lượng dòng hàng phải lớn hơn 0; đơn rỗng không được xác nhận |
+| Data (state) | Information describing the object at a point in time | Order status, order lines, quantities |
+| Behavior | Business action the object can perform | Confirm, cancel, change quantity |
+| Invariant | Condition that must always hold true within the model boundary | Line quantity must be greater than 0; an empty order cannot be confirmed |
 
-Hành vi thường làm thay đổi trạng thái, nhưng không phải mọi thay đổi trạng thái đều hợp lệ. Bất biến xác định những điều kiện mà mô hình phải giữ đúng trước và sau khi hành vi được thực hiện.
+Behavior typically changes state, but not every state change is valid. Invariants define the conditions the model must uphold before and after behavior executes.
 
-Ví dụ, trạng thái đơn hàng có thể chuyển từ Nháp sang Đã xác nhận. Nhưng chuyển từ Đã giao trở lại Nháp có thể không hợp lệ. Mô hình cần biết các chuyển đổi được phép thay vì để mã gọi bên ngoài tự gán giá trị trạng thái.
+For example, order status may transition from Draft to Confirmed. Transitioning from Delivered back to Draft, however, may be invalid. The model should know the allowed transitions instead of letting external callers assign status values directly.
 
-### 1.3. Mô hình miền là cách diễn đạt kiến thức nghiệp vụ
+### 1.3. A Domain Model Expresses Business Knowledge
 
-Mô hình không chỉ là bản sao cấu trúc dữ liệu từ cơ sở dữ liệu. Nó là sự trừu tượng hóa những khái niệm, quy tắc và quyết định quan trọng trong một phạm vi nghiệp vụ.
+A model is not merely a copy of database table structures. It is an abstraction of the key concepts, rules, and decisions within a business scope.
 
-Một bảng dữ liệu có cột ORDER_STATUS không tự giải thích được:
+A database table with an `ORDER_STATUS` column does not by itself explain:
 
-- Những trạng thái nào tồn tại?
-- Điều kiện nào cho phép chuyển từ trạng thái này sang trạng thái khác?
-- Ai có quyền thực hiện chuyển đổi?
-- Khi chuyển đổi, những cam kết nào được tạo ra?
-- Có hành động nào phải bị từ chối?
+- Which statuses exist?
+- Which conditions allow transitioning from one status to another?
+- Who is authorized to perform a transition?
+- What commitments are created upon transition?
+- Which actions must be rejected?
 
-Mô hình miền trả lời những câu hỏi đó bằng các kiểu dữ liệu, phương thức, quy tắc và mối quan hệ có ý nghĩa.
+A domain model answers those questions through meaningful data types, methods, rules, and relationships.
 
-## 2. Anemic Domain Model và Rich Domain Model
+## 2. Anemic Domain Model vs. Rich Domain Model
 
-### 2.1. Mô hình miền thiếu hành vi
+### 2.1. Anemic Domain Model
 
-Trong Anemic Domain Model, các lớp miền chủ yếu chứa thuộc tính và getter/setter. Logic nghiệp vụ được đặt trong các service bên ngoài. Ví dụ đơn giản:
+In an Anemic Domain Model, domain classes mainly contain fields and getters/setters. Business logic lives in external services. Simple example:
 
 ~~~java
 public class Order {
@@ -94,7 +94,7 @@ public class Order {
 }
 ~~~
 
-Một service bên ngoài có thể thực hiện:
+An external service might do:
 
 ~~~java
 public class OrderService {
@@ -112,13 +112,13 @@ public class OrderService {
 }
 ~~~
 
-Đoạn mã có thể hoạt động, nhưng quy tắc xác nhận đơn đang nằm trong OrderService. Nếu một tác vụ khác cũng cần xác nhận đơn và quên kiểm tra điều kiện, nó có thể tạo ra hành vi không nhất quán.
+This code can work, but the confirmation rule lives in `OrderService`. If another task also needs to confirm an order and forgets to check the preconditions, inconsistent behavior results.
 
-Một vấn đề khác là setter cho phép mọi nơi thay đổi trạng thái mà không cần đi qua quy tắc. Mô hình không tự bảo vệ được trạng thái hợp lệ.
+Another problem is that setters allow any caller to change state without passing through any rules. The model cannot protect its own valid state.
 
-### 2.2. Mô hình miền giàu hành vi
+### 2.2. Rich Domain Model
 
-Trong Rich Domain Model, đối tượng sở hữu dữ liệu cũng sở hữu những hành vi và quy tắc liên quan trực tiếp đến dữ liệu đó.
+In a Rich Domain Model, the object that owns the data also owns the behaviors and rules directly tied to that data.
 
 ~~~java
 public class Order {
@@ -143,40 +143,40 @@ public class Order {
 }
 ~~~
 
-Mã gọi bên ngoài chỉ cần yêu cầu:
+External callers simply request:
 
 ~~~java
 order.confirm();
 ~~~
 
-Order tự kiểm tra điều kiện và thực hiện chuyển trạng thái. Bên gọi không cần biết cách bảo vệ các quy tắc nội bộ.
+`Order` checks its preconditions and performs the state transition itself. Callers do not need to know how internal rules are enforced.
 
-Điểm quan trọng không nằm ở việc chuyển vài dòng if vào một lớp khác. Hành vi phải thuộc về đối tượng hoặc dịch vụ miền có trách nhiệm và đủ hiểu biết để thực hiện quyết định đó.
+The key point is not merely moving a few `if` statements into another class. Behavior must belong to the object or domain service that holds the responsibility and knowledge required to make that decision.
 
-### 2.3. Không phải mọi ứng dụng đều cần mô hình giàu hành vi
+### 2.3. Not Every Application Needs a Rich Model
 
-Rich Domain Model hữu ích khi nghiệp vụ có quy tắc, trạng thái, hành vi và các quyết định thay đổi theo bối cảnh. Với một màn hình CRUD đơn giản, dữ liệu ít quy tắc và không có vòng đời đáng kể, mô hình đơn giản có thể phù hợp hơn.
+A Rich Domain Model is valuable when the business has rules, states, behaviors, and context-dependent decisions. For a simple CRUD screen with few rules and no meaningful lifecycle, a simpler model may be a better fit.
 
-Không nên thêm nhiều lớp, interface hoặc factory chỉ để làm ứng dụng trông giống DDD. Mức độ phong phú của mô hình cần tương ứng với độ phức tạp nghiệp vụ. DDD hướng đến mô hình hóa đúng vấn đề, không phải tối đa hóa số lượng pattern.
+Do not add extra classes, interfaces, or factories just to make an application look like DDD. The richness of the model should match the complexity of the business. DDD aims to model the actual problem accurately, not maximize pattern count.
 
-## 3. Hành vi cần diễn đạt ý định nghiệp vụ
+## 3. Behavior Should Express Business Intent
 
-### 3.1. Dùng phương thức thể hiện hành động
+### 3.1. Use Methods That Express Actions
 
-Một phương thức tốt thường diễn đạt điều người dùng hoặc nghiệp vụ muốn làm:
+Good methods express what the user or business wants to do:
 
-- confirm()
-- cancel(reason)
-- addLine(product, quantity, price)
-- changeQuantity(product, quantity)
-- reserve()
-- release()
-- approve()
-- reject(reason)
+- `confirm()`
+- `cancel(reason)`
+- `addLine(product, quantity, price)`
+- `changeQuantity(product, quantity)`
+- `reserve()`
+- `release()`
+- `approve()`
+- `reject(reason)`
 
-Tên phương thức giúp người đọc hiểu mục đích mà không phải suy luận từ một chuỗi setter.
+Method names help readers understand intent without having to infer it from a sequence of setters.
 
-So sánh:
+Compare:
 
 ~~~java
 order.setStatus("CONFIRMED");
@@ -184,19 +184,19 @@ order.setConfirmedAt(now);
 order.setCanEdit(false);
 ~~~
 
-với:
+with:
 
 ~~~java
 order.confirm();
 ~~~
 
-Cách thứ hai cho phép mô hình tự quyết định những thuộc tính nào cần thay đổi, điều kiện nào phải kiểm tra và sự kiện nào cần ghi nhận.
+The second form lets the model decide which attributes need updating, which conditions must be checked, and which events must be recorded.
 
-### 3.2. Đóng gói trạng thái
+### 3.2. Encapsulate State
 
-Đóng gói có nghĩa là giới hạn cách bên ngoài quan sát và thay đổi trạng thái. Không nên công khai setter cho mọi thuộc tính quan trọng. Các tập hợp nội bộ cũng không nên được trả về dưới dạng có thể sửa trực tiếp.
+Encapsulation means restricting how external code observes and modifies state. Avoid exposing setters for critical attributes. Internal collections should likewise never be returned in a directly mutable form.
 
-Ví dụ:
+For example:
 
 ~~~java
 public List<OrderLine> lines() {
@@ -204,80 +204,80 @@ public List<OrderLine> lines() {
 }
 ~~~
 
-Bên gọi nhận được một bản sao không thể thay đổi. Muốn thêm hoặc xóa dòng hàng phải gọi phương thức của Order, nơi các quy tắc liên quan được kiểm tra.
+Callers receive an unmodifiable copy. Adding or removing an order line requires calling a method on `Order`, where the relevant rules are enforced.
 
-Đóng gói không chỉ là khai báo field private. Nếu đối tượng trả về một collection có thể sửa, hoặc cung cấp setter công khai cho trạng thái nghiệp vụ, quyền kiểm soát vẫn bị rò rỉ ra ngoài.
+Encapsulation is not just declaring fields `private`. If an object returns a mutable collection, or exposes public setters for business state, control still leaks outward.
 
-### 3.3. Hành vi nên giữ ngữ nghĩa rõ ràng
+### 3.3. Keep Behavior Semantics Clear
 
-Một phương thức như update() hoặc process() quá chung chung. Nó không cho biết quyết định nghiệp vụ nào đang diễn ra.
+A method like `update()` or `process()` is too generic. It does not indicate which business decision is taking place.
 
-Hãy dùng tên phản ánh mục tiêu và điều kiện:
+Use names that reflect goals and conditions:
 
-- submitForApproval() thể hiện yêu cầu đưa hồ sơ vào quy trình phê duyệt.
-- approve() thể hiện quyết định chấp thuận.
-- markAsPaid() có thể gây hiểu nhầm nếu thực tế chỉ mới nhận được yêu cầu thanh toán.
-- recordPaymentAuthorization() diễn đạt chính xác hơn nếu nghiệp vụ chỉ xác nhận khoản tiền được ủy quyền.
+- `submitForApproval()` expresses a request to enter an approval workflow.
+- `approve()` expresses the approval decision.
+- `markAsPaid()` can be misleading if only a payment request was received.
+- `recordPaymentAuthorization()` expresses the fact accurately if the business is only confirming an authorized amount.
 
-Tên gọi chính xác giúp tránh nhầm lẫn giữa yêu cầu, kết quả và trạng thái.
+Precise naming prevents confusion between requests, outcomes, and states.
 
-## 4. Bất biến nghiệp vụ (Invariant)
+## 4. Business Invariants
 
-### 4.1. Bất biến là điều kiện phải luôn được bảo đảm
+### 4.1. Invariants Are Conditions That Must Always Be Guaranteed
 
-Invariant là một điều kiện mà mô hình phải duy trì đúng trong suốt vòng đời của đối tượng hoặc trong ranh giới nhất quán được xác định.
+An invariant is a condition that the model must maintain throughout an object's lifecycle or within a defined consistency boundary.
 
-Ví dụ với đơn hàng:
+Examples for an order:
 
-- Số lượng của mỗi dòng hàng phải lớn hơn 0.
-- Đơn hàng chỉ chứa các dòng hàng có cùng loại tiền tệ với đơn.
-- Đơn rỗng không được xác nhận.
-- Đơn đã giao không thể quay lại trạng thái Nháp.
-- Đơn đã xác nhận không được thay đổi dòng hàng nếu chính sách không cho phép.
+- Every order line's quantity must be greater than 0.
+- An order may contain only lines in the same currency as the order.
+- An empty order cannot be confirmed.
+- A delivered order cannot revert to Draft status.
+- A confirmed order cannot have its lines modified unless policy permits.
 
-Các điều kiện này khác với một kiểm tra giao diện. Dù hành động đến từ API, batch job, message handler hay màn hình quản trị, quy tắc vẫn phải được bảo vệ.
+These conditions differ from UI checks. Whether an action arrives from an API, a batch job, a message handler, or an admin screen, the rule must still be enforced.
 
-### 4.2. Phân biệt bất biến với validation đầu vào
+### 4.2. Distinguish Invariants from Input Validation
 
-Không phải mọi kiểm tra dữ liệu đều là invariant.
+Not every data check is an invariant.
 
-| Loại kiểm tra | Ví dụ | Nơi thường xử lý |
+| Check Type | Example | Typical Handling Layer |
 |---|---|---|
-| Kiểm tra cú pháp đầu vào | Chuỗi ngày tháng đúng định dạng | API boundary hoặc parser |
-| Kiểm tra trường bắt buộc | Request có mã khách hàng | API/application layer và kiểu dữ liệu phù hợp |
-| Kiểm tra giá trị hợp lệ | Quantity lớn hơn 0 | Value Object hoặc mô hình miền |
-| Quy tắc nghiệp vụ | Chỉ đơn Nháp mới được sửa dòng hàng | Entity hoặc Aggregate |
-| Bất biến của Aggregate | Tổng tiền và các dòng hàng phải nhất quán theo chính sách | Aggregate Root |
-| Quy tắc phối hợp nhiều ngữ cảnh | Chỉ tiếp tục thực hiện sau khi có kết quả giữ hàng và thanh toán phù hợp | Application service hoặc Process Manager |
+| Input syntax check | Date string matches expected format | API boundary or parser |
+| Required field check | Request includes customer ID | API/application layer and appropriate types |
+| Value validity check | Quantity is greater than 0 | Value Object or domain model |
+| Business rule | Only Draft orders allow editing lines | Entity or Aggregate |
+| Aggregate invariant | Total amount and lines remain consistent per policy | Aggregate Root |
+| Cross-context coordination rule | Proceed only after suitable reservation and payment results | Application service or Process Manager |
 
-Một số kiểm tra có thể xuất hiện ở nhiều lớp vì mục đích khác nhau. API có thể kiểm tra sớm để trả thông báo thân thiện, nhưng mô hình miền vẫn phải bảo vệ invariant để không phụ thuộc vào việc mọi lời gọi đều đi qua API đó.
+Some checks may appear in multiple layers for different purposes. An API can validate early to return friendly messages, yet the domain model must still protect invariants so it never depends on every call passing through that API.
 
-### 4.3. Bất biến phải được bảo vệ tại nơi có quyền quyết định
+### 4.3. Invariants Must Be Protected Where Decision Authority Lives
 
-Nếu một quy tắc liên quan đến một đối tượng và các thành phần bên trong nó, đặt quy tắc tại Entity hoặc Aggregate phù hợp.
+If a rule involves an object and its internal parts, place the rule on the corresponding Entity or Aggregate.
 
-Ví dụ, Order kiểm soát việc xác nhận đơn vì nó sở hữu trạng thái đơn và danh sách dòng hàng. Một controller không nên tự kiểm tra rồi gán trạng thái.
+For example, `Order` controls order confirmation because it owns the order status and line list. A controller should not check those conditions itself and then assign the status.
 
-Nếu quy tắc cần phối hợp nhiều Aggregate hoặc nhiều Bounded Context, không nên tạo một đối tượng khổng lồ để giữ tất cả. Hãy phân biệt:
+If a rule spans multiple Aggregates or multiple Bounded Contexts, do not build one giant object to hold everything. Distinguish among:
 
-- Invariant cần bảo đảm nguyên tử bên trong một Aggregate.
-- Quy tắc phối hợp giữa nhiều Aggregate.
-- Quy trình dài cần xử lý bất đồng bộ và bù trừ.
-- Quy tắc thuộc một dịch vụ miền vì không có Entity nào sở hữu tự nhiên.
+- Invariants that must be enforced atomically inside a single Aggregate.
+- Rules coordinating across multiple Aggregates.
+- Long-running processes requiring asynchronous handling and compensation.
+- Rules belonging to a domain service because no single Entity naturally owns them.
 
-### 4.4. Invariant cần đúng sau mọi hành vi công khai
+### 4.4. Invariants Must Hold After Every Public Behavior
 
-Một Aggregate có thể được tạo mới, tải từ repository, thay đổi qua API hoặc xử lý từ message. Mọi đường đi đều phải giữ được các điều kiện mà mô hình cam kết.
+An Aggregate can be newly created, loaded from a repository, modified via an API, or updated from a message. Every execution path must preserve the conditions the model guarantees.
 
-Không nên chỉ bảo vệ invariant trong constructor rồi cho phép setter bỏ qua chúng. Tương tự, không nên để một phương thức public trả về đối tượng nội bộ có thể sửa trực tiếp.
+Do not enforce invariants only in a constructor and then let setters bypass them. Similarly, never let a public method return a directly mutable internal object.
 
-Một invariant bị vi phạm có thể khiến dữ liệu lưu trữ không còn đại diện cho một trạng thái nghiệp vụ hợp lệ. Khi tải dữ liệu cũ, cần có cơ chế phát hiện và xử lý dữ liệu không hợp lệ thay vì giả định rằng mọi bản ghi đều đúng.
+A violated invariant can leave persisted data no longer representing a valid business state. When loading legacy data, have mechanisms to detect and handle invalid records rather than assuming every stored row is valid.
 
-## 5. Thể hiện vòng đời bằng trạng thái và chuyển đổi hợp lệ
+## 5. Expressing Lifecycles with States and Valid Transitions
 
-### 5.1. Trạng thái không chỉ là một chuỗi
+### 5.1. State Is More Than a Raw String
 
-Dùng string tự do cho trạng thái dễ tạo ra lỗi chính tả và giá trị không hợp lệ. Có thể biểu diễn tập trạng thái bằng enum:
+Using free-form strings for status invites typos and invalid values. A finite set of states can be represented with an enum:
 
 ~~~java
 public enum OrderStatus {
@@ -288,11 +288,11 @@ public enum OrderStatus {
 }
 ~~~
 
-Enum giới hạn các giá trị có thể biểu diễn, nhưng không tự bảo đảm chuyển đổi hợp lệ. Vẫn cần hành vi kiểm soát vòng đời.
+An enum constrains the values that can be represented, but it does not automatically enforce valid transitions. Behavioral methods are still needed to govern the lifecycle.
 
-### 5.2. Mô tả state transition
+### 5.2. Describing State Transitions
 
-Một sơ đồ chuyển trạng thái giúp chuyên gia và đội phát triển cùng kiểm tra quy tắc:
+A state transition diagram helps domain experts and developers verify rules together:
 
 ~~~text
           add/change/remove lines
@@ -300,7 +300,7 @@ Một sơ đồ chuyển trạng thái giúp chuyên gia và đội phát triể
                     v
                  DRAFT
                 /     \
-       cancel /       \ confirm (có dòng hàng)
+       cancel /       \ confirm (has lines)
              v         v
          CANCELLED  CONFIRMED
                        /  \
@@ -309,21 +309,21 @@ Một sơ đồ chuyển trạng thái giúp chuyên gia và đội phát triể
                 CANCELLED SHIPPED
 ~~~
 
-Sơ đồ là ví dụ minh họa. Chính sách thực tế có thể cho phép hủy sau khi xác nhận, nhưng yêu cầu hủy có thể cần kiểm tra xem hàng đã được lấy hoặc bàn giao hay chưa.
+This diagram is illustrative. Actual policy may allow cancelling after confirmation, yet cancellation might require checking whether items have already been picked or handed over.
 
-Cần ghi rõ:
+Specify clearly:
 
-- Trạng thái bắt đầu.
-- Hành động được phép.
-- Điều kiện trước khi chuyển.
-- Trạng thái kết quả.
-- Những hành động bị cấm.
-- Vai trò hoặc quyền hạn có liên quan.
-- Sự kiện miền được tạo ra sau chuyển đổi.
+- Starting state.
+- Allowed action.
+- Preconditions before transitioning.
+- Resulting state.
+- Forbidden actions.
+- Relevant roles or permissions.
+- Domain events produced after transitioning.
 
-### 5.3. Không cho phép chuyển trạng thái tùy ý
+### 5.3. Disallow Arbitrary State Transitions
 
-Tránh phương thức kiểu setStatus(nextStatus) nếu nó cho phép bên ngoài chọn bất kỳ trạng thái nào. Thay vào đó, cung cấp các hành vi có ý nghĩa và kiểm tra điều kiện.
+Avoid methods like `setStatus(nextStatus)` if they allow callers to pick any status arbitrarily. Instead, provide meaningful behaviors that check preconditions.
 
 ~~~java
 public void markShipped() {
@@ -337,30 +337,30 @@ public void markShipped() {
 }
 ~~~
 
-Nếu có nhiều nhánh hoặc điều kiện phức tạp, có thể tách các chính sách hoặc state transition thành những thành phần dễ kiểm tra hơn. Tuy nhiên, quyền quyết định cuối cùng vẫn cần nằm ở mô hình sở hữu trạng thái.
+If there are many branches or complex conditions, policies or state transitions can be factored into easier-to-test components. However, final decision authority should remain with the model that owns the state.
 
-## 6. Đặt hành vi đúng vào Entity, Value Object và Aggregate
+## 6. Placing Behavior Properly in Entity, Value Object, and Aggregate
 
-### 6.1. Entity: hành vi gắn với một danh tính
+### 6.1. Entity: Behavior Tied to an Identity
 
-Entity có danh tính riêng và tồn tại qua nhiều lần thay đổi trạng thái. Hai Entity có cùng thuộc tính vẫn có thể là hai đối tượng khác nhau nếu danh tính khác nhau.
+An Entity has a distinct identity and persists across multiple state changes. Two Entities with identical attributes can still be two separate objects if their identities differ.
 
-Ví dụ, hai đơn hàng có cùng khách hàng, dòng hàng và tổng tiền vẫn là hai đơn khác nhau vì Order ID khác nhau.
+For example, two orders with the same customer, lines, and total amount are still two different orders because their Order IDs differ.
 
-Entity thường sở hữu hành vi làm thay đổi trạng thái của chính nó. Order có thể xác nhận hoặc hủy đơn. Account có thể khóa hoặc mở khóa tài khoản theo chính sách.
+Entities usually own behaviors that change their own state. `Order` can confirm or cancel an order. `Account` can lock or unlock an account according to policy.
 
-Không phải mọi Entity đều cần nhiều phương thức. Hãy đặt hành vi vào Entity khi hành vi đó phụ thuộc vào danh tính, trạng thái hoặc quy tắc thuộc trách nhiệm của Entity.
+Not every Entity needs many methods. Place behavior on an Entity when that behavior depends on the Entity's identity, state, or owned rules.
 
-### 6.2. Value Object: hành vi dựa trên giá trị
+### 6.2. Value Object: Behavior Based on Values
 
-Value Object không có danh tính độc lập; nó được xác định bởi giá trị của các thuộc tính và thường nên bất biến.
+A Value Object has no independent identity; it is defined by the values of its attributes and should generally be immutable.
 
-Ví dụ Money có thể cung cấp:
+For example, `Money` can provide:
 
-- Cộng hai khoản tiền cùng loại tiền tệ.
-- Nhân với số lượng hợp lệ.
-- So sánh giá trị.
-- Từ chối phép toán giữa hai loại tiền tệ khác nhau nếu chưa có quy tắc chuyển đổi.
+- Adding two monetary amounts in the same currency.
+- Multiplying by a valid quantity.
+- Comparing values.
+- Rejecting operations between two different currencies unless a conversion rule exists.
 
 ~~~java
 public record Money(BigDecimal amount, Currency currency) {
@@ -408,31 +408,31 @@ public record Money(BigDecimal amount, Currency currency) {
 }
 ~~~
 
-Money vừa giữ dữ liệu vừa bảo vệ quy tắc của phép toán. Bên gọi không cần tự kiểm tra loại tiền tệ trước mỗi lần cộng.
+`Money` both holds data and protects operation rules. Callers do not have to check currencies manually before every addition.
 
-Ví dụ này minh họa cấu trúc; hệ thống tài chính thực tế còn cần quy định scale, rounding mode, đơn vị tiền tệ không có phần thập phân và quy tắc làm tròn theo nghiệp vụ.
+This example illustrates structure; real financial systems also need rules for scale, rounding mode, zero-decimal currencies, and domain-specific rounding policies.
 
-### 6.3. Aggregate: ranh giới bảo vệ invariant
+### 6.3. Aggregate: Boundary Protecting Invariants
 
-Aggregate là một cụm đối tượng miền được xem như một đơn vị nhất quán. Aggregate Root là điểm truy cập từ bên ngoài và chịu trách nhiệm bảo vệ invariant của cụm.
+An Aggregate is a cluster of domain objects treated as a consistency unit. The Aggregate Root is the external entry point responsible for protecting the cluster's invariants.
 
-Ví dụ Order có thể là Aggregate Root, quản lý các OrderLine bên trong. Mã bên ngoài yêu cầu Order thêm hoặc sửa dòng hàng thông qua hành vi của Order, thay vì lấy OrderLine ra rồi thay đổi tùy ý.
+For example, `Order` can be the Aggregate Root managing internal `OrderLine` instances. External code asks `Order` to add or edit lines through `Order`'s behavior, rather than pulling out an `OrderLine` and modifying it arbitrarily.
 
-Một Aggregate nên có phạm vi vừa đủ để bảo vệ các quy tắc cần nhất quán cùng nhau. Nếu gom quá nhiều đối tượng vào một Aggregate, mọi thay đổi có thể trở nên nặng nề và gây tranh chấp. Nếu chia quá nhỏ, các invariant cần được bảo vệ cùng nhau có thể bị vi phạm.
+An Aggregate should be scoped just large enough to protect the rules that must remain consistent together. Packing too many objects into one Aggregate makes every change heavy and causes contention. Splitting too finely leaves invariants that belong together vulnerable to violation.
 
-### 6.4. Repository: lưu và tải Aggregate
+### 6.4. Repository: Saving and Loading Aggregates
 
-Repository cung cấp cách lấy và lưu Aggregate theo ngôn ngữ miền. Application layer thường dùng repository để tải Aggregate, gọi hành vi rồi lưu kết quả.
+A Repository provides a domain-language interface for retrieving and storing Aggregates. The application layer typically uses a repository to load an Aggregate, invoke behavior, and save the result.
 
-Repository không nên trở thành nơi chứa quy tắc xác nhận, hủy hoặc tính giá. Nó chịu trách nhiệm truy xuất và lưu trữ; Aggregate chịu trách nhiệm giữ trạng thái nghiệp vụ hợp lệ.
+A Repository should not become the home for confirmation, cancellation, or pricing rules. Its job is retrieval and persistence; the Aggregate's job is keeping business state valid.
 
-## 7. Ví dụ Java: xây dựng Order có hành vi và invariant
+## 7. Java Example: Building an Order with Behavior and Invariants
 
-Ví dụ dưới đây dùng Java 17 với record cho Value Object và các kiểu dữ liệu nhỏ. Mục tiêu là minh họa cách đặt quy tắc vào mô hình. Trong dự án thực tế, mỗi public type nên nằm trong file riêng và có thể cần tích hợp với framework persistence.
+The example below uses Java 17 with `record` for Value Objects and small data types. Its goal is to illustrate how rules are placed in the model. In a real project, each public type should live in its own file and may need integration with a persistence framework.
 
-Để tập trung vào mô hình, các import chuẩn như java.math.BigDecimal và các kiểu trong java.util được lược bỏ khỏi những đoạn mã minh họa.
+To stay focused on the model, standard imports such as `java.math.BigDecimal` and `java.util` types are omitted from these snippets.
 
-### 7.1. Định nghĩa các kiểu miền
+### 7.1. Defining Domain Types
 
 ~~~java
 public record OrderId(String value) {
@@ -471,7 +471,7 @@ public enum OrderStatus {
 }
 ~~~
 
-OrderLine trong ví dụ là một thành phần được quản lý bên trong Order. Nó bất biến để việc thay đổi số lượng tạo ra một giá trị mới và Order kiểm soát quá trình thay thế.
+`OrderLine` in this example is a component managed inside `Order`. It is immutable so changing quantity produces a new value, with `Order` controlling the replacement.
 
 ~~~java
 public record OrderLine(
@@ -500,9 +500,9 @@ public record OrderLine(
 }
 ~~~
 
-### 7.2. Định nghĩa sự kiện miền
+### 7.2. Defining Domain Events
 
-Sự kiện miền biểu diễn một sự việc có ý nghĩa đã xảy ra trong mô hình.
+A domain event represents a meaningful occurrence that has happened in the model.
 
 ~~~java
 public interface DomainEvent {
@@ -532,9 +532,9 @@ public record OrderShipped(
 }
 ~~~
 
-Các event trên là ví dụ tối giản. Hệ thống thực tế có thể cần event ID, thời điểm xảy ra, phiên bản schema, correlation ID hoặc thông tin truy vết. Không đưa dữ liệu nhạy cảm vào event nếu bên nhận không cần sử dụng.
+These events are minimal examples. Real systems may require an event ID, occurrence timestamp, schema version, correlation ID, or tracing metadata. Do not include sensitive data in events if consumers do not need it.
 
-### 7.3. Xây dựng Aggregate Root
+### 7.3. Building the Aggregate Root
 
 ~~~java
 public final class Order {
@@ -708,69 +708,69 @@ public final class Order {
 }
 ~~~
 
-Phương thức pullDomainEvents trong ví dụ chỉ minh họa cách Aggregate cung cấp các sự kiện đã ghi nhận. Ứng dụng thực tế cần lưu sự kiện bền vững cùng transaction của Aggregate, chẳng hạn qua Transactional Outbox; không xóa sự kiện khỏi bộ nhớ trước khi cơ chế lưu trữ sự kiện đã tiếp nhận thành công.
+The `pullDomainEvents` method in the example merely illustrates how an Aggregate exposes recorded events. Real applications must persist events durably alongside the Aggregate's transaction—such as via a Transactional Outbox—and avoid clearing events from memory before the event storage mechanism has reliably accepted them.
 
-### 7.4. Những invariant mà Order bảo vệ
+### 7.4. Invariants Protected by Order
 
-| Invariant | Nơi bảo vệ | Cách bảo vệ |
+| Invariant | Protected By | How It Is Protected |
 |---|---|---|
-| Mã đơn không rỗng | OrderId | Kiểm tra khi tạo Value Object |
-| Mã sản phẩm không rỗng | ProductId | Kiểm tra khi tạo Value Object |
-| Số lượng dòng hàng lớn hơn 0 | OrderLine | Constructor kiểm tra |
-| Tiền tệ dòng hàng trùng tiền tệ đơn | Order | ensureCurrency |
-| Không thêm trùng mã sản phẩm | Order | addLine kiểm tra map |
-| Chỉ đơn Nháp mới được sửa | Order | ensureDraft |
-| Đơn rỗng không được xác nhận | Order | confirm |
-| Chỉ đơn đã xác nhận mới được giao | Order | markShipped |
-| Không hủy đơn đã giao | Order | cancel |
+| Order ID is non-empty | `OrderId` | Checked on Value Object creation |
+| Product ID is non-empty | `ProductId` | Checked on Value Object creation |
+| Order line quantity > 0 | `OrderLine` | Checked in constructor |
+| Line currency matches order currency | `Order` | `ensureCurrency` |
+| No duplicate product IDs | `Order` | `addLine` checks the map |
+| Only Draft orders can be modified | `Order` | `ensureDraft` |
+| Empty orders cannot be confirmed | `Order` | `confirm` |
+| Only confirmed orders can be shipped | `Order` | `markShipped` |
+| Shipped orders cannot be cancelled | `Order` | `cancel` |
 
-Khi các hành vi công khai đều đi qua Aggregate Root, những điều kiện này không phụ thuộc vào việc controller hoặc application service có nhớ kiểm tra hay không.
+When all public behaviors pass through the Aggregate Root, these conditions do not depend on whether a controller or application service remembers to check them.
 
-Ví dụ chỉ minh họa một chính sách đơn hàng. Doanh nghiệp có thể cho phép chỉnh sửa đơn sau xác nhận trong một khoảng thời gian, hủy đơn sau khi đóng gói với phê duyệt, hoặc có trạng thái riêng cho giao hàng một phần. Khi đó cần điều chỉnh mô hình theo quy tắc đã xác nhận với chuyên gia.
+This example illustrates just one order policy. A business might allow editing an order for a window after confirmation, cancelling after packing with approval, or having dedicated statuses for partial delivery. In such cases, adjust the model to match the rules confirmed with domain experts.
 
-### 7.5. Hạn chế của ví dụ và điều cần làm rõ trước khi dùng thực tế
+### 7.5. Limitations of the Example and Questions to Clarify Before Real Use
 
-Ví dụ trên cố ý giữ đơn giản. Một hệ thống thực tế cần làm rõ thêm:
+The example above is intentionally simplified. A real system needs to clarify further:
 
-- Giá dòng hàng là giá tại thời điểm đặt hay giá hiện tại của danh mục?
-- Thuế, chiết khấu và phí vận chuyển được tính ở đâu?
-- Một sản phẩm có được xuất hiện thành nhiều dòng hàng không?
-- Đơn có thể giao một phần không?
-- Hủy đơn sau khi đã giữ hàng có cần giải phóng Reservation không?
-- Thanh toán có thể thành công sau khi đơn đã hết hạn không?
-- Ai được quyền hủy hoặc xác nhận đơn?
-- Sự kiện miền được lưu cùng Aggregate thế nào để tránh mất event khi tiến trình gặp sự cố?
+- Is the line price the price at order placement time or the current catalog price?
+- Where are taxes, discounts, and shipping fees calculated?
+- Can the same product appear on multiple order lines?
+- Can an order be partially delivered?
+- Does cancelling an order after reserving stock require releasing a `Reservation`?
+- Can a payment succeed after the order has expired?
+- Who is authorized to cancel or confirm an order?
+- How are domain events stored with the Aggregate to avoid losing events during process crashes?
 
-Không nên bổ sung các quy tắc trên bằng suy đoán kỹ thuật. Chúng cần được khám phá trong miền nghiệp vụ.
+Do not fill in those rules using technical guesses. Discover them within the business domain.
 
-## 8. Phân chia trách nhiệm giữa Domain, Application và Infrastructure
+## 8. Separating Responsibilities Between Domain, Application, and Infrastructure
 
-Rich Domain Model không có nghĩa mọi thứ phải nằm trong Entity. Mỗi lớp nên giữ đúng loại trách nhiệm.
+A Rich Domain Model does not mean everything belongs inside Entities. Each layer should hold the right kind of responsibility.
 
 ### 8.1. Domain Model
 
-Domain layer chứa khái niệm và quy tắc nghiệp vụ:
+The domain layer holds business concepts and rules:
 
-- Entity và Value Object.
-- Aggregate và Aggregate Root.
-- Domain Service khi hành vi không thuộc tự nhiên một Entity hoặc Value Object.
-- Domain Event.
-- Các chính sách và đặc tả nghiệp vụ khi cần.
+- Entities and Value Objects.
+- Aggregates and Aggregate Roots.
+- Domain Services when behavior does not naturally belong to an Entity or Value Object.
+- Domain Events.
+- Business policies and specifications when needed.
 
-Domain Model không nên phụ thuộc trực tiếp vào HTTP request, controller, SQL, message broker hoặc framework cụ thể.
+The Domain Model should not depend directly on HTTP requests, controllers, SQL, message brokers, or specific frameworks.
 
 ### 8.2. Application Service
 
-Application Service điều phối một ca sử dụng:
+An Application Service coordinates a use case:
 
-1. Nhận yêu cầu từ giao diện hoặc message handler.
-2. Tải Aggregate qua repository.
-3. Gọi hành vi nghiệp vụ.
-4. Lưu Aggregate.
-5. Điều phối việc phát hoặc xử lý sự kiện theo cơ chế của ứng dụng.
-6. Trả kết quả cho bên gọi.
+1. Receive the request from an interface or message handler.
+2. Load the Aggregate via a repository.
+3. Invoke domain behavior.
+4. Save the Aggregate.
+5. Coordinate publishing or handling events according to the application's mechanism.
+6. Return the result to the caller.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class ConfirmOrderUseCase {
@@ -798,13 +798,13 @@ public class ConfirmOrderUseCase {
 }
 ~~~
 
-Application Service không tự kiểm tra danh sách dòng hàng rồi gán trạng thái. Nó yêu cầu Order thực hiện hành vi và để Order bảo vệ invariant.
+The Application Service does not check the line list itself and then assign the status. It asks `Order` to execute the behavior and lets `Order` protect its invariants.
 
-Trong triển khai thực tế, transaction boundary và phát event cần được thiết kế để tránh tình trạng lưu Aggregate thành công nhưng event bị mất, hoặc event được phát khi transaction chưa commit. Transactional Outbox là một kỹ thuật thường được cân nhắc cho trường hợp này.
+In real deployments, transaction boundaries and event publishing must be designed to avoid saving an Aggregate while losing its events, or publishing events before a transaction commits. Transactional Outbox is a technique commonly considered for this case.
 
 ### 8.3. Repository
 
-Repository tập trung vào việc truy xuất và lưu Aggregate:
+A Repository focuses on retrieving and persisting Aggregates:
 
 ~~~java
 public interface OrderRepository {
@@ -814,104 +814,104 @@ public interface OrderRepository {
 }
 ~~~
 
-Repository không nên có các phương thức mang logic nghiệp vụ như confirmOrder, cancelOrder hoặc calculateBusinessEligibility nếu các quyết định đó thuộc mô hình miền. Repository có thể cung cấp truy vấn phục vụ việc tìm Aggregate, nhưng hành vi vẫn được thực hiện trên Aggregate.
+A Repository should not contain methods carrying business logic such as `confirmOrder`, `cancelOrder`, or `calculateBusinessEligibility` when those decisions belong to the domain model. Repositories can provide queries to locate Aggregates, while behavior still executes on the Aggregate.
 
 ### 8.4. Domain Service
 
-Một số quy tắc liên quan đến nhiều Entity hoặc Value Object mà không có đối tượng nào sở hữu tự nhiên. Khi đó có thể dùng Domain Service.
+Some rules involve multiple Entities or Value Objects with no single object naturally owning them. In that case, a Domain Service can be used.
 
-Ví dụ, tính điều kiện đủ tiêu chuẩn cho một chính sách định giá có thể cần thông tin về khách hàng, hợp đồng và sản phẩm. Nếu đây là một quyết định nghiệp vụ, có thể biểu diễn bằng dịch vụ miền với tên theo ngôn ngữ nghiệp vụ.
+For example, evaluating eligibility for a pricing policy may require information about the customer, contract, and product. If this is a business decision, it can be modeled as a domain service named in the Ubiquitous Language.
 
-Domain Service nên stateless, có tên thể hiện hành vi miền và không trở thành nơi chứa toàn bộ logic chỉ vì dễ gọi. Nếu hành vi thực sự thuộc Order hoặc một Aggregate cụ thể, hãy đặt nó ở đó.
+A Domain Service should be stateless, named to express domain behavior, and never become a dumping ground for all logic simply because it is convenient to call. If behavior truly belongs to `Order` or a specific Aggregate, place it there.
 
 ### 8.5. Infrastructure
 
-Infrastructure thực hiện chi tiết kỹ thuật như:
+Infrastructure handles technical details such as:
 
-- Kết nối cơ sở dữ liệu.
-- ORM và mapping.
-- Gửi message.
-- Gọi dịch vụ thanh toán.
-- Lưu trữ file.
-- Ghi log và telemetry.
+- Database connections.
+- ORM and mappings.
+- Sending messages.
+- Calling payment gateways.
+- File storage.
+- Logging and telemetry.
 
-Infrastructure hỗ trợ mô hình miền hoạt động. Nó không nên trở thành nơi quyết định các quy tắc như đơn có được xác nhận hay không.
+Infrastructure supports the domain model's operation. It should not become the place that decides rules such as whether an order can be confirmed.
 
-## 9. Cách tìm hành vi và invariant từ nghiệp vụ
+## 9. How to Discover Behavior and Invariants from the Business
 
-Để tránh thiết kế mô hình từ phỏng đoán, hãy khám phá hành vi qua tình huống và quyết định thực tế.
+To avoid designing models from guesswork, discover behavior through concrete scenarios and real decisions.
 
-### 9.1. Bắt đầu bằng động từ nghiệp vụ
+### 9.1. Start with Business Verbs
 
-Đọc lại mô tả công việc và ghi các động từ:
+Reread job descriptions and write down the verbs:
 
-- Xác nhận đơn.
-- Giữ hàng.
-- Phê duyệt hồ sơ.
-- Đánh giá rủi ro.
-- Hủy yêu cầu.
-- Hoàn tiền.
-- Bàn giao lô hàng.
+- Confirm order.
+- Reserve stock.
+- Approve application.
+- Assess risk.
+- Cancel request.
+- Issue refund.
+- Dispatch shipment.
 
-Với mỗi động từ, hỏi ai có quyền thực hiện, điều kiện trước khi thực hiện, kết quả sau hành động và lý do từ chối.
+For each verb, ask who is authorized to perform it, preconditions before execution, post-action outcomes, and reasons for rejection.
 
-### 9.2. Tìm câu chứa từ chỉ điều kiện
+### 9.2. Look for Conditional Phrasing
 
-Các từ thường hé lộ invariant hoặc business rule:
+Certain words often reveal invariants or business rules:
 
-- Chỉ khi...
-- Không được...
-- Phải luôn...
-- Trừ khi...
-- Tối đa...
-- Ít nhất...
-- Trong thời hạn...
-- Khi và chỉ khi...
+- Only when...
+- Must not...
+- Must always...
+- Unless...
+- At most...
+- At least...
+- Within...
+- If and only if...
 
-Ví dụ: “Chỉ khi khách đã xác nhận phương án thay thế thì nhân viên mới được tiếp tục xử lý đơn.” Câu này có thể dẫn đến một hành vi xác nhận phương án và một điều kiện chuyển trạng thái.
+For example: “Only when the customer has confirmed the substitution option may staff resume processing the order.” That sentence can lead to a substitution-confirmation behavior and a state transition precondition.
 
-### 9.3. Dùng ví dụ và phản ví dụ
+### 9.3. Use Examples and Counterexamples
 
-Với mỗi quy tắc, hãy tìm:
+For each rule, find:
 
-- Một trường hợp quy tắc được áp dụng.
-- Một trường hợp gần giống nhưng không áp dụng.
-- Một trường hợp ngoại lệ có quyền phê duyệt đặc biệt.
-- Một trường hợp dữ liệu thiếu hoặc đến muộn.
+- A case where the rule applies.
+- A closely related case where it does not apply.
+- An exception case with special approval authority.
+- A case with missing or late-arriving data.
 
-Ví dụ, nếu “đơn đã xác nhận không được sửa” là quy tắc, hãy hỏi liệu nhân viên có được sửa địa chỉ giao hàng hay không, trong điều kiện nào, và thay đổi đó có ảnh hưởng đến giá, thuế hoặc vận chuyển không.
+For example, if “a confirmed order cannot be edited” is a rule, ask whether staff may change the delivery address, under what conditions, and whether that change affects pricing, taxes, or shipping.
 
-### 9.4. Xác định phạm vi của invariant
+### 9.4. Determine the Scope of an Invariant
 
-Một điều kiện có thể thuộc nhiều phạm vi:
+A condition may belong to different scopes:
 
-- Thuộc Value Object: tiền không âm, mã định danh không rỗng.
-- Thuộc Entity: tài khoản đã khóa không thể tự thực hiện hành động yêu cầu quyền hoạt động.
-- Thuộc Aggregate: đơn rỗng không được xác nhận.
-- Thuộc quy trình nhiều Aggregate: chỉ khởi tạo giao hàng khi đã có giữ hàng và điều kiện thanh toán phù hợp.
-- Thuộc nhiều Bounded Context: một quy trình phải điều phối kết quả từ các mô hình độc lập.
+- Value Object scope: non-negative money, non-empty identifier.
+- Entity scope: a locked account cannot perform actions requiring active status.
+- Aggregate scope: an empty order cannot be confirmed.
+- Multi-Aggregate workflow scope: initiate shipment only after stock reservation and suitable payment conditions exist.
+- Multi-Bounded-Context scope: a workflow must coordinate outcomes from independent models.
 
-Xác định phạm vi giúp tránh đặt quy tắc quá thấp hoặc quá cao. Một quy tắc không nên bị lặp ở nhiều nơi mà không có một chủ sở hữu rõ ràng.
+Identifying scope prevents placing rules too low or too high. A rule should not be duplicated across multiple places without a clear owner.
 
-### 9.5. Viết quy tắc thành ví dụ có thể kiểm tra
+### 9.5. Write Rules as Testable Examples
 
-Có thể dùng bảng:
+You can use a table:
 
-| Given (điều kiện ban đầu) | When (hành động) | Then (kết quả mong đợi) |
+| Given (initial state) | When (action) | Then (expected outcome) |
 |---|---|---|
-| Đơn Nháp có ít nhất một dòng hàng | Xác nhận đơn | Đơn chuyển sang Đã xác nhận |
-| Đơn Nháp không có dòng hàng | Xác nhận đơn | Hành động bị từ chối |
-| Đơn đã xác nhận | Thay đổi số lượng | Hành động bị từ chối theo chính sách ví dụ |
-| Đơn đã giao | Hủy đơn | Hành động bị từ chối |
-| Dòng hàng có số lượng bằng 0 | Tạo dòng hàng | Không tạo được OrderLine |
+| Draft order with at least one line | Confirm order | Order transitions to Confirmed |
+| Draft order with no lines | Confirm order | Action is rejected |
+| Confirmed order | Change quantity | Action is rejected per example policy |
+| Shipped order | Cancel order | Action is rejected |
+| Line with quantity 0 | Create order line | Cannot create `OrderLine` |
 
-Các ví dụ này có thể trở thành unit test cho mô hình miền. Khi chuyên gia thay đổi quy tắc, đội phát triển cập nhật ví dụ và kiểm thử tương ứng.
+These examples can become unit tests for the domain model. When domain experts change a rule, the team updates the corresponding examples and tests.
 
-## 10. Kiểm thử hành vi và invariant
+## 10. Testing Behavior and Invariants
 
-### 10.1. Kiểm thử hành vi qua API miền
+### 10.1. Test Behavior Through the Domain API
 
-Kiểm thử nên gọi các hành vi công khai, không sửa trực tiếp field nội bộ. Điều này kiểm tra cách người dùng mô hình thực sự tương tác với đối tượng.
+Tests should invoke public behaviors rather than mutating internal fields directly. This verifies how callers of the model actually interact with the object.
 
 ~~~java
 @Test
@@ -953,130 +953,129 @@ void shouldRejectConfirmationWhenOrderIsEmpty() {
 }
 ~~~
 
-Bài kiểm thử thứ hai xác nhận hai điều: hành động bị từ chối và trạng thái không bị thay đổi. Một phương thức thất bại không được để lại Aggregate ở trạng thái nửa chừng.
+The second test verifies two things: the action is rejected and the state remains unchanged. A failed method must never leave an Aggregate in a half-updated state.
 
-### 10.2. Kiểm thử Value Object
+### 10.2. Testing Value Objects
 
-Value Object nên được kiểm tra ở các phép toán và điều kiện hợp lệ:
+Value Objects should be tested for their operations and validity conditions:
 
-- Money cộng hai khoản cùng tiền tệ.
-- Money từ chối phép cộng khác tiền tệ.
-- Quantity không chấp nhận giá trị không hợp lệ.
-- Địa chỉ hoặc khoảng thời gian tuân thủ điều kiện của miền.
+- `Money` adds two amounts in the same currency.
+- `Money` rejects addition across different currencies.
+- `Quantity` rejects invalid values.
+- Addresses or date ranges satisfy domain constraints.
 
-### 10.3. Kiểm thử chuyển trạng thái
+### 10.3. Testing State Transitions
 
-Với mỗi trạng thái, liệt kê hành động được phép và bị cấm. Có thể tạo bảng quyết định hoặc state transition table để tránh bỏ sót nhánh.
+For each status, list allowed and forbidden actions. You can build a decision table or state transition table to avoid missing branches.
 
-Không cần kiểm thử mọi tổ hợp nếu chúng không có ý nghĩa nghiệp vụ. Ưu tiên các chuyển đổi hợp lệ, chuyển đổi bị cấm và các trường hợp biên quan trọng.
+There is no need to test every combination if they lack business meaning. Prioritize valid transitions, forbidden transitions, and important boundary cases.
 
-### 10.4. Kiểm thử ở cấp độ Aggregate và tích hợp
+### 10.4. Testing at the Aggregate and Integration Levels
 
-Unit test kiểm tra invariant nội bộ. Integration test cần xác nhận repository lưu và tải lại Aggregate mà không làm mất ý nghĩa hoặc phá vỡ trạng thái. Với event, cần kiểm tra event chỉ được công bố theo cơ chế đã thống nhất sau khi thay đổi được commit.
+Unit tests verify internal invariants. Integration tests should verify that repositories save and reload Aggregates without losing semantics or breaking state. For events, verify that events are published only through the agreed mechanism after changes are committed.
 
-Không nên dùng unit test để mô phỏng lại toàn bộ logic của implementation. Kiểm thử cần xác nhận hành vi quan sát được và các cam kết nghiệp vụ.
+Avoid using unit tests to mirror every detail of the implementation. Tests should verify observable behavior and business commitments.
 
-## 11. Những sai lầm thường gặp khi mô hình hóa hành vi
+## 11. Common Mistakes When Modeling Behavior
 
-### Chỉ chuyển setter thành các phương thức có tên đẹp
+### Turning Setters into Nicely Named Methods
 
-Một phương thức setConfirmed() vẫn là setter nếu nó chỉ gán trạng thái mà không kiểm tra điều kiện và bảo vệ quy tắc. Hành vi cần diễn đạt quyết định nghiệp vụ, không chỉ đổi tên thao tác kỹ thuật.
+A `setConfirmed()` method is still a setter if it merely assigns state without checking preconditions and enforcing rules. Behavior must express business decisions, not just rename technical mutations.
 
-### Đưa tất cả logic vào một Service
+### Putting All Logic into a Service
 
-Nếu mọi hành vi đều nằm trong OrderService, CustomerService hoặc một DomainManager khổng lồ, Entity vẫn chỉ là túi dữ liệu. Hãy đặt hành vi gần dữ liệu và invariant mà nó bảo vệ.
+If all behavior lives in `OrderService`, `CustomerService`, or a giant `DomainManager`, Entities remain mere data bags. Place behavior close to the data and invariants it protects.
 
-### Đưa mọi logic vào Entity
+### Putting All Logic into Entities
 
-Không phải mọi quy tắc đều thuộc một Entity. Hành vi phối hợp nhiều Aggregate có thể thuộc Domain Service hoặc Application Service tùy bản chất. Việc gọi hệ thống bên ngoài và điều phối transaction thuộc application/infrastructure.
+Not every rule belongs on an Entity. Behavior coordinating multiple Aggregates may belong in a Domain Service or Application Service depending on its nature. Calling external systems and managing transactions belong to application/infrastructure layers.
 
-### Công khai setter để ORM dễ lưu
+### Exposing Setters to Please an ORM
 
-Tiện lợi của framework không nên làm mất khả năng bảo vệ invariant. Hãy chọn mapping, constructor hoặc factory phù hợp và giữ API miền rõ ràng. Nếu framework cần constructor hoặc accessor đặc biệt, giới hạn phạm vi truy cập theo khả năng của framework và dự án.
+Framework convenience should not sacrifice invariant protection. Choose appropriate mappings, constructors, or factories while keeping the domain API clear. If a framework needs special constructors or accessors, restrict their visibility as far as the framework and project allow.
 
-### Tính lại dữ liệu theo nhiều cách
+### Recalculating Data in Multiple Ways
 
-Nếu tổng tiền có thể được cập nhật từ dòng hàng ở nhiều nơi, chúng có thể lệch nhau. Hãy xác định giá trị nào là nguồn sự thật, giá trị nào có thể tính lại và quy tắc làm tròn thuộc đâu.
+If the order total can be updated from order lines in several places, they can drift out of sync. Define which value is the source of truth, which values can be derived, and where rounding rules belong.
 
-### Dùng trạng thái tự do và cho phép chuyển tùy ý
+### Using Free-Form Statuses and Allowing Arbitrary Transitions
 
-String trạng thái cùng setter công khai dễ tạo ra giá trị sai và chuyển đổi bất hợp lệ. Dùng kiểu trạng thái rõ ràng và phương thức thể hiện hành vi.
+String statuses paired with public setters easily produce invalid values and illegal transitions. Use explicit state types and behavioral methods.
 
-### Bảo vệ invariant chỉ ở giao diện
+### Enforcing Invariants Only in the UI
 
-Một API khác, batch job hoặc message handler có thể bỏ qua validation giao diện. Mô hình miền phải tự bảo vệ các quy tắc cốt lõi.
+Another API, batch job, or message handler can bypass UI validation. The domain model must protect core rules itself.
 
-### Tạo Aggregate quá lớn
+### Making Aggregates Too Large
 
-Đưa mọi đối tượng liên quan đến một đơn hàng vào cùng Aggregate có thể làm tăng tải, tranh chấp và khó thay đổi. Chỉ giữ trong Aggregate những gì cần được bảo đảm nhất quán cùng nhau.
+Putting every object related to an order into the same Aggregate increases load size, contention, and change friction. Keep inside an Aggregate only what must remain consistent together.
 
-### Nhầm invariant với quy trình toàn hệ thống
+### Confusing Invariants with System-Wide Workflows
 
-Một quy trình gồm nhiều Bounded Context không thể luôn được bảo vệ bằng một Aggregate. Hãy dùng điều phối, sự kiện và hành động bù trừ khi phù hợp.
+A workflow spanning multiple Bounded Contexts cannot always be enforced inside a single Aggregate. Use orchestration, events, and compensating actions where appropriate.
 
-## 12. Checklist xây dựng mô hình giàu hành vi
+## 12. Checklist for Building a Rich Behavioral Model
 
-Trước khi xem một mô hình là đủ rõ, hãy kiểm tra:
+Before considering a model sufficiently clear, verify:
 
-- Các khái niệm chính được đặt tên theo ngôn ngữ nghiệp vụ.
-- Entity có danh tính và hành vi phù hợp với vòng đời.
-- Value Object có tính bất biến và bảo vệ điều kiện của giá trị.
-- Aggregate Root kiểm soát các thay đổi cần bảo vệ cùng nhau.
-- Không có setter công khai làm phá vỡ invariant quan trọng.
-- Các collection nội bộ không bị sửa trực tiếp từ bên ngoài.
-- Các hành vi có tên diễn đạt ý định nghiệp vụ.
-- Mỗi hành vi kiểm tra điều kiện và chuyển trạng thái hợp lệ.
-- Domain Event chỉ mô tả sự việc đã xảy ra.
-- Application Service điều phối use case, không chiếm quyền sở hữu quy tắc miền.
-- Repository lưu và tải Aggregate, không thay thế hành vi nghiệp vụ.
-- Các quy tắc đã được chuyển thành ví dụ và kiểm thử.
-- Mức độ phức tạp của mô hình phù hợp với độ phức tạp thực tế của nghiệp vụ.
+- Main concepts are named using the business language.
+- Entities have identity and behaviors matching their lifecycle.
+- Value Objects are immutable and protect value constraints.
+- Aggregate Roots control changes that must remain consistent together.
+- No public setters break critical invariants.
+- Internal collections cannot be mutated directly from outside.
+- Behavior names express business intent.
+- Each behavior checks preconditions and performs valid state transitions.
+- Domain Events describe only facts that have actually occurred.
+- Application Services coordinate use cases without usurping domain rules.
+- Repositories save and load Aggregates without replacing business behavior.
+- Rules have been turned into examples and tests.
+- Model complexity matches actual business complexity.
 
-## 13. Bài tập thực hành: mô hình hóa yêu cầu hoàn tiền
+## 13. Practice Exercise: Modeling a Refund Request
 
-Một cửa hàng trực tuyến nhận yêu cầu hoàn tiền cho đơn hàng đã thanh toán. Chính sách giả định:
+An online store receives refund requests for paid orders. Assumed policy:
 
-- Chỉ đơn đã thanh toán mới đủ điều kiện gửi yêu cầu hoàn tiền.
-- Số tiền yêu cầu phải lớn hơn 0 và không vượt quá số tiền còn có thể hoàn.
-- Một đơn có thể được hoàn nhiều lần nếu tổng số tiền không vượt quá giới hạn.
-- Khi yêu cầu được chấp nhận, hệ thống ghi nhận một yêu cầu hoàn tiền đang chờ xử lý.
-- Chỉ khi nhà cung cấp thanh toán xác nhận hoàn thành thì số tiền mới được ghi nhận là đã hoàn.
+- Only paid orders are eligible for a refund request.
+- The requested amount must be greater than 0 and must not exceed the remaining refundable amount.
+- An order may be refunded multiple times as long as the cumulative amount does not exceed the limit.
+- When a request is accepted, the system records a pending refund request.
+- Only when the payment provider confirms completion is the amount recorded as refunded.
 
-Hãy thực hiện:
+Tasks:
 
-1. Xác định Entity, Value Object và Aggregate phù hợp.
-2. Liệt kê các invariant của từng đối tượng.
-3. Đề xuất hành vi để gửi yêu cầu, chấp nhận, từ chối và ghi nhận kết quả.
-4. Phân biệt lệnh yêu cầu hoàn tiền với sự kiện hoàn tiền hoàn thành.
-5. Xác định trách nhiệm của Application Service và Payment Gateway Adapter.
-6. Viết các trường hợp Given-When-Then cho yêu cầu hợp lệ, vượt số tiền còn lại, thanh toán chưa hoàn tất và phản hồi nhà cung cấp đến muộn.
+1. Identify the appropriate Entity, Value Object, and Aggregate.
+2. List the invariants of each object.
+3. Propose behaviors to submit, approve, reject, and record results.
+4. Distinguish a refund request command from a refund completed event.
+5. Define the responsibilities of the Application Service and the Payment Gateway Adapter.
+6. Write Given-When-Then cases for a valid request, exceeding the remaining amount, an unpaid order, and a delayed provider callback.
 
-### 13.1. Gợi ý mô hình
+### 13.1. Suggested Model
 
-Có thể có:
+You might model:
 
-- Payment là Aggregate sở hữu số tiền đã thu và số tiền đã hoàn.
-- Money là Value Object bảo vệ loại tiền và phép toán.
-- RefundRequest có thể là Entity nếu có vòng đời và danh tính riêng.
-- Payment có hành vi requestRefund(amount), nhưng việc thực sự ghi nhận hoàn thành chỉ xảy ra khi nhận kết quả đã xác minh từ nhà cung cấp.
+- `Payment` as an Aggregate owning the captured amount and refunded amount.
+- `Money` as a Value Object protecting currency and arithmetic.
+- `RefundRequest` as an Entity if it has its own lifecycle and identity.
+- `Payment` having a `requestRefund(amount)` behavior, while actually recording completion occurs only upon receiving a verified result from the provider.
 
-Một chính sách quan trọng là không trừ số tiền đã hoàn ngay khi chỉ gửi yêu cầu. Có thể cần theo dõi số tiền đang chờ hoàn để tránh nhiều yêu cầu đồng thời vượt quá giới hạn. Đây là invariant cần được chuyên gia xác nhận và mô hình hóa theo cách doanh nghiệp quản lý giao dịch.
+An important policy point is not deducting the refunded amount immediately upon submitting a request. Tracking pending refund amounts may be necessary to prevent concurrent requests from exceeding the limit. This is an invariant to verify with domain experts and model according to how the enterprise manages transactions.
 
-### 13.2. Một số ví dụ kiểm thử
+### 13.2. Sample Test Cases
 
 | Given | When | Then |
 |---|---|---|
-| Payment đã thu 1.000.000 VND, chưa có yêu cầu hoàn | Yêu cầu hoàn 300.000 VND | Yêu cầu được ghi nhận nếu chính sách cho phép |
-| Payment chưa được thu tiền | Yêu cầu hoàn tiền | Bị từ chối |
-| Đã hoàn thành 800.000 VND | Yêu cầu hoàn thêm 300.000 VND trên giới hạn 1.000.000 VND | Bị từ chối |
-| Yêu cầu hoàn đang chờ nhà cung cấp | Callback chưa đến | Không đánh dấu đã hoàn thành |
-| Nhà cung cấp xác nhận hoàn thành | Ghi nhận kết quả | Số tiền đã hoàn được cập nhật và phát sự kiện phù hợp |
+| Payment captured 1,000,000 VND, no refund requests | Request refund of 300,000 VND | Request is recorded if policy allows |
+| Payment has not captured funds | Request refund | Rejected |
+| 800,000 VND already refunded | Request additional 300,000 VND against 1,000,000 VND limit | Rejected |
+| Refund request awaiting provider | Callback has not arrived yet | Not marked as completed |
+| Provider confirms completion | Record outcome | Refunded amount updated and appropriate event emitted |
 
-Các tình huống này là dữ liệu kiểm thử cho chính sách giả định. Hệ thống thực tế cần xác nhận cách xử lý nhiều yêu cầu đang chờ, callback trùng lặp, hoàn một phần và đối soát.
+These scenarios serve as test data for the assumed policy. A real system needs to confirm how multiple pending requests, duplicate callbacks, partial refunds, and reconciliation are handled.
 
-## Kết luận
+## Conclusion
 
-Mô hình miền trong DDD cần thể hiện hành vi và bảo vệ bất biến để phản ánh cách doanh nghiệp thực sự đưa ra quyết định. Entity, Value Object và Aggregate không chỉ là các cấu trúc dữ liệu; chúng là nơi diễn đạt ý nghĩa, hành động, trạng thái và điều kiện hợp lệ của miền.
+A domain model in DDD must express behavior and protect invariants to reflect how the business actually makes decisions. Entities, Value Objects, and Aggregates are not just data structures; they are where domain meaning, actions, states, and validity conditions live.
 
-Khi hành vi được đặt đúng chỗ, bên ngoài không cần tự sửa nhiều thuộc tính hoặc ghi nhớ mọi quy tắc. Application Service điều phối ca sử dụng, Repository quản lý việc lưu và tải Aggregate, còn Domain Model giữ quyền quyết định đối với các quy tắc nghiệp vụ mà nó sở hữu. Bắt đầu từ tình huống thực tế, xác định invariant, mô tả chuyển trạng thái và kiểm thử hành vi giúp mô hình trở thành ngôn ngữ có thể trao đổi giữa chuyên gia và đội phát triển.
-
+When behavior is placed properly, external code does not need to mutate multiple attributes directly or memorize every rule. Application Services coordinate use cases, Repositories manage loading and saving Aggregates, and the Domain Model retains decision authority over the business rules it owns. Starting from real scenarios, identifying invariants, modeling state transitions, and testing behaviors turns the model into a shared language between experts and developers.

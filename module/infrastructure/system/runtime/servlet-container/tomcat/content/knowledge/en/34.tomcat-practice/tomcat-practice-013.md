@@ -1,23 +1,23 @@
-# Tái hiện lỗi classloader và rò rỉ sau redeploy
+# Reproducing Classloader Conflicts and Leaks After Redeploy
 
-Một ứng dụng Tomcat có thể chạy ổn định trong thời gian dài nhưng tăng bộ nhớ sau mỗi lần redeploy. Một nguyên nhân thường gặp là tài nguyên do ứng dụng tạo ra vẫn tồn tại sau khi context dừng: thread nền chưa kết thúc, ThreadLocal chưa được xóa, hoặc một registry dùng chung vẫn giữ đối tượng của ứng dụng cũ. Các tham chiếu đó có thể giữ toàn bộ WebappClassLoader của lần triển khai trước.
+A Tomcat application can run reliably for long periods yet steadily grow in memory after every redeploy. A frequent cause is resources created by the application surviving after the context stops: background threads never stopped, `ThreadLocal` values never removed, or a shared registry continuing to hold objects from the prior deployment. Those references keep the entire `WebappClassLoader` of the previous deployment alive.
 
-Bài thực hành này tạo một lỗi có chủ đích, quan sát classloader cũ sau undeploy, phân biệt lỗi trùng lớp với rò rỉ classloader, rồi sửa vòng đời tài nguyên để redeploy nhiều lần mà không tích lũy thread và classloader cũ.
+This lab constructs a deliberate leak, observes stale classloaders after undeploy, distinguishes class-identity conflicts from classloader leaks, and then fixes resource lifecycle cleanup so repeated redeploys do not accumulate stale threads or classloaders.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao cùng tên lớp nhưng được nạp bởi hai classloader khác nhau lại là hai kiểu lớp khác nhau.
-- Tạo thread giữ tham chiếu đến WebappClassLoader để tái hiện rò rỉ sau undeploy.
-- Nhận diện dấu hiệu trong log Tomcat, classloader statistics và heap dump.
-- Tìm đường tham chiếu từ GC Root đến classloader cũ.
-- Dừng executor, xóa ThreadLocal và giải phóng registry đúng thời điểm trong vòng đời ứng dụng.
-- Kiểm chứng kết quả bằng nhiều lần deploy và undeploy liên tiếp.
+- Explain why two classes with the same name loaded by different classloaders are distinct class types.
+- Create a thread retaining a reference to `WebappClassLoader` to reproduce a leak after undeploy.
+- Recognize warning signs in Tomcat logs, classloader statistics, and heap dumps.
+- Trace reference chains from GC Roots to a retained classloader.
+- Shut down executors, clean `ThreadLocal` entries, and unregister callbacks at the proper point in the application lifecycle.
+- Verify the fix across multiple consecutive deploy and undeploy cycles.
 
-## 1. Hiểu classloader trong Tomcat
+## 1. Understanding Classloaders in Tomcat
 
-Tomcat tạo classloader riêng cho từng web application. Cấu trúc thường gặp:
+Tomcat creates a dedicated classloader for each web application. Typical hierarchy:
 
 ~~~text
 Bootstrap ClassLoader
@@ -36,43 +36,43 @@ WEB-INF/classes              WEB-INF/classes
 WEB-INF/lib/*.jar            WEB-INF/lib/*.jar
 ~~~
 
-Common ClassLoader cung cấp thư viện dùng chung cho Tomcat và các ứng dụng. Mỗi web application có WebappClassLoader riêng để cô lập lớp và thư viện trong WAR. Cấu hình Tomcat có thể bổ sung Shared hoặc Server ClassLoader, nhưng nguyên tắc mỗi ứng dụng có classloader riêng vẫn là điểm cần nhớ.
+`Common ClassLoader` supplies libraries shared by Tomcat and web applications. Each web application receives its own `WebappClassLoader` to isolate classes and libraries inside the WAR. Tomcat configurations may also introduce Shared or Server classloaders, though the principle that each application owns an isolated classloader remains central.
 
-Trên JDK 8, vị trí Platform ClassLoader trong sơ đồ tương ứng với Extension ClassLoader.
+On JDK 8, the `Platform ClassLoader` slot in the diagram corresponds to the Extension ClassLoader.
 
-Theo mặc định, WebappClassLoader thường ưu tiên tìm lớp ứng dụng trong web application trước rồi mới hỏi parent; một số nhóm lớp của nền tảng và API container tuân theo quy tắc bảo vệ riêng. Thuộc tính delegate có thể thay đổi thứ tự delegation. Khi điều tra một lớp cụ thể, hãy kiểm tra cả vị trí JAR và classloader thực sự đã định nghĩa lớp đó.
+By default, `WebappClassLoader` generally checks the web application's classes before delegating to the parent, while certain core platform and container API packages follow protected delegation rules. The `delegate` attribute alters delegation order. When investigating a specific class, inspect both JAR locations and which classloader actually defined that class.
 
-**Danh tính của một lớp Java gồm tên nhị phân và classloader định nghĩa lớp.** Nếu hai WebappClassLoader cùng nạp lớp **com.example.dto.Customer**, JVM xem đó là hai kiểu khác nhau dù tên gói và tên lớp giống hệt nhau. Điều này có thể gây lỗi dạng:
+**A Java class's runtime identity consists of its binary name plus the classloader that defined it.** If two `WebappClassLoader` instances each load `com.example.dto.Customer`, the JVM treats them as two incompatible types despite identical package and class names. This leads to errors such as:
 
 ~~~text
 ClassCastException: com.example.dto.Customer cannot be cast to
 com.example.dto.Customer
 ~~~
 
-Trên JDK mới, thông báo đầy đủ thường hiển thị hai classloader khác nhau ở phần mô tả. Lỗi có thể xuất hiện khi một thư viện dùng chung giữ hoặc trả về đối tượng được tạo bởi lần triển khai cũ, trong khi mã mới ép kiểu đối tượng đó sang lớp cùng tên do WebappClassLoader mới định nghĩa.
+On modern JDKs, the full exception message typically prints both distinct classloaders in the description. This occurs when a shared library retains or returns an instance created by an earlier deployment while new code casts it to the same class name defined by the new `WebappClassLoader`.
 
-Khi redeploy, Tomcat dừng context cũ và tạo môi trường classloading mới cho context được triển khai lại. Các lớp của lần triển khai cũ chỉ được thu hồi khi classloader cũ và mọi đối tượng do nó định nghĩa không còn đường tham chiếu mạnh từ các GC Root. Việc dừng context tự nó không bảo đảm điều đó.
+On redeploy, Tomcat stops the old context and creates a fresh classloading environment for the redeployed context. Old classes are garbage-collected only when the old classloader and every object it defined have zero strong reference paths from GC Roots. Stopping the context alone does not guarantee that cleanup.
 
-### Rò rỉ classloader khác gì rò rỉ bộ nhớ thông thường?
+### How Does a Classloader Leak Differ from an Ordinary Memory Leak?
 
-Một classloader cũ bị giữ lại có thể giữ theo:
+A retained old classloader pins down:
 
-- Các đối tượng được tạo từ lớp của ứng dụng cũ.
-- Các lớp đã nạp và metadata tương ứng trong Metaspace.
-- Thread, Runnable, proxy, listener, cache hoặc registry tham chiếu đến lớp và đối tượng của ứng dụng.
-- Tài nguyên ngoài heap như socket, file handle, timer hoặc kết nối nếu ứng dụng không đóng chúng.
+- Object instances created from the previous deployment's classes.
+- Loaded classes and their metadata in Metaspace.
+- Threads, `Runnable`s, proxies, listeners, caches, or registries referencing the app's classes and instances.
+- Off-heap resources such as sockets, file handles, timers, or connections left unclosed.
 
-Heap chứa các đối tượng Java. Metaspace lưu metadata của lớp trong vùng nhớ native của JVM. Nếu classloader cũ không thể được thu hồi, metadata lớp của nó cũng không thể được giải phóng. Vì vậy, số lớp đang nạp và mức dùng Metaspace có thể tăng sau nhiều lần redeploy. Tuy nhiên, Metaspace tăng chưa đủ để kết luận có classloader leak; cần tìm đường tham chiếu giữ loader.
+The heap holds Java objects. Metaspace stores class metadata in JVM native memory. If an old classloader cannot be collected, its class metadata cannot be freed either. Consequently, loaded class counts and Metaspace usage climb across repeated redeploys. Still, rising Metaspace alone does not confirm a classloader leak; you must trace the reference chain retaining the loader.
 
-Một vòng tham chiếu chỉ nằm bên trong chính classloader không nhất thiết gây rò rỉ. Ví dụ, static field của một lớp ứng dụng tham chiếu đến một đối tượng khác cũng thuộc cùng ứng dụng thường vẫn được thu hồi cùng classloader nếu không có tham chiếu từ bên ngoài. Vấn đề xuất hiện khi một đối tượng còn sống bên ngoài vòng đời ứng dụng giữ lớp, instance hoặc classloader của ứng dụng.
+Reference cycles wholly internal to a single classloader do not automatically leak. For example, a static field inside an application class referencing another instance from the same app is collected alongside the classloader once external references disappear. Leaks arise when an object outliving the application holds a class, instance, or classloader from the application.
 
-## 2. Chuẩn bị môi trường thực hành
+## 2. Preparing the Lab Environment
 
-Dùng một Tomcat cài riêng trong môi trường thử nghiệm và một JDK có công cụ jcmd. Không chạy bài tái hiện cố ý rò rỉ trên production.
+Use a dedicated Tomcat installation in a test environment along with a JDK containing `jcmd`. Never run deliberate leak reproductions in production.
 
-Ví dụ dưới đây dùng Tomcat 10.1 trở lên và Jakarta Servlet 6.0. Nếu dùng Tomcat 9, thay package jakarta.servlet.* bằng javax.servlet.* và dùng Servlet API tương ứng với phiên bản Tomcat đó.
+Examples below target Tomcat 10.1 or later and Jakarta Servlet 6.0. For Tomcat 9, change `jakarta.servlet.*` imports to `javax.servlet.*` and pick the Servlet API matching that Tomcat release.
 
-Cấu trúc mã nguồn tối thiểu:
+Minimal source layout:
 
 ~~~text
 classloader-lab/
@@ -87,7 +87,7 @@ classloader-lab/
           web.xml
 ~~~
 
-Khai báo Servlet API là dependency do Tomcat cung cấp, không đóng gói API này vào WAR:
+Declare the Servlet API as container-provided without packaging it inside the WAR:
 
 ~~~xml
 <dependency>
@@ -98,11 +98,11 @@ Khai báo Servlet API là dependency do Tomcat cung cấp, không đóng gói AP
 </dependency>
 ~~~
 
-Có thể dùng Maven WAR Plugin theo cấu hình dự án hiện tại. Phần quan trọng của lab là listener được nạp bởi WebappClassLoader và được gọi khi context khởi động hoặc dừng.
+Use the Maven WAR Plugin per your project setup. The key element of this lab is a listener loaded by `WebappClassLoader` and invoked on context startup and shutdown.
 
-## 3. Tái hiện thread giữ WebappClassLoader
+## 3. Reproducing a Thread Retaining WebappClassLoader
 
-Tạo listener sau. Đoạn mã cố ý tạo một thread nền nhưng không dừng thread khi context bị undeploy.
+Create the following listener. It intentionally spawns a background thread and fails to stop it when the context is undeployed.
 
 ~~~java
 package lab;
@@ -135,7 +135,7 @@ public final class LeakyLifecycleListener
 
         worker.setDaemon(true);
 
-        // Cố ý giữ classloader của web application trong thread.
+        // Intentionally retain the web application's classloader on the thread.
         worker.setContextClassLoader(appLoader);
         worker.start();
 
@@ -155,12 +155,12 @@ public final class LeakyLifecycleListener
             + " - thread is intentionally left running"
         );
 
-        // LỖI CỐ Ý: không interrupt và không chờ worker kết thúc.
+        // DELIBERATE BUG: fails to interrupt or wait for worker termination.
     }
 }
 ~~~
 
-Đăng ký listener trong **WEB-INF/web.xml**:
+Register the listener in `WEB-INF/web.xml`:
 
 ~~~xml
 <listener>
@@ -168,40 +168,40 @@ public final class LeakyLifecycleListener
 </listener>
 ~~~
 
-Thread đang chạy có tham chiếu đến Runnable do ứng dụng định nghĩa. Thread cũng có Context ClassLoader được đặt trực tiếp thành WebappClassLoader. Một thread còn sống có thể được JVM giữ từ các GC Root; trường contextClassLoader và Runnable của nó tạo đường tham chiếu đến classloader của ứng dụng cũ.
+The running thread holds a reference to the `Runnable` defined by the application. Its `ContextClassLoader` is also set directly to `WebappClassLoader`. Live threads act as GC Roots in the JVM; both `contextClassLoader` and the `Runnable` retain the previous deployment's classloader.
 
-Đặt thread ở chế độ daemon không giải quyết được vấn đề. Daemon thread không ngăn JVM tắt, nhưng vẫn có thể sống qua thời điểm undeploy và giữ classloader cũ.
+Marking the thread as a daemon does not solve the leak. Daemon threads simply avoid blocking JVM exit, yet they remain alive past undeploy and retain the old classloader.
 
-### Các bước tái hiện
+### Reproduction Steps
 
-1. Build WAR và triển khai vào Tomcat với context path, ví dụ **/classloader-lab**.
-2. Đọc log, ghi lại dòng **LAB_START**, loader identity và tên thread.
-3. Dùng Tomcat Manager undeploy context hoặc thao tác deploy/undeploy tương đương trong môi trường lab.
-4. Đọc log để xác nhận **contextDestroyed** đã chạy.
-5. Triển khai lại cùng WAR. Ghi lại loader identity mới và tên thread mới.
-6. Lặp lại chu kỳ undeploy/deploy vài lần.
+1. Build the WAR and deploy it to Tomcat at a context path such as `/classloader-lab`.
+2. Inspect logs and record the `LAB_START` line, loader identity, and thread name.
+3. Use Tomcat Manager to undeploy the context or perform your lab's deploy/undeploy step.
+4. Read logs to verify `contextDestroyed` executed.
+5. Redeploy the same WAR. Record the new loader identity and new thread name.
+6. Repeat the undeploy/deploy cycle several times.
 
-Tomcat thường ghi cảnh báo tương tự khi phát hiện thread do web application khởi tạo vẫn còn chạy sau khi context dừng:
+Tomcat normally logs a warning like this when detecting threads spawned by a web application still running after context stop:
 
 ~~~text
 The web application [...] appears to have started a thread named
 [...] but has failed to stop it. This is very likely to create a memory leak.
 ~~~
 
-Câu chữ và mức độ phát hiện có thể khác theo phiên bản Tomcat. Cảnh báo là bằng chứng cần điều tra, nhưng không tự cho biết toàn bộ đường tham chiếu đang giữ classloader. Nếu lặp lại lab, bạn có thể thấy nhiều thread có cùng tiền tố tên và nhiều WebappClassLoader cũ cùng tồn tại.
+Exact wording and detection depth depend on the Tomcat version. Such warnings warrant investigation, though they do not map out every reference path holding the classloader. Repeating the lab leaves multiple threads sharing the same name prefix and multiple old `WebappClassLoader` instances alive simultaneously.
 
-Không kết luận chỉ từ một lần kiểm tra ngay sau undeploy. Một số đối tượng cần thời gian mới trở nên không còn tham chiếu; GC cũng không chạy theo thời điểm cố định. Hãy quan sát xu hướng qua nhiều chu kỳ và dùng heap dump khi cần tìm nguyên nhân.
+Do not draw conclusions from a single check immediately after undeploy. Some objects take time to become unreachable, and GC runs nondeterministically. Observe trends across multiple cycles and inspect heap dumps when pinpointing root causes.
 
-## 4. Tái hiện lỗi cùng tên lớp nhưng khác classloader
+## 4. Reproducing Same-Name Class Conflicts Across Classloaders
 
-Rò rỉ classloader và lỗi trùng lớp có liên quan nhưng là hai hiện tượng khác nhau:
+Classloader leaks and class identity conflicts are related but distinct issues:
 
-- **Classloader leak:** classloader cũ vẫn được giữ sống sau khi ứng dụng đã undeploy.
-- **Class identity conflict:** cùng tên lớp được định nghĩa bởi hai classloader khác nhau, khiến việc ép kiểu hoặc trao đổi đối tượng thất bại.
+- **Classloader leak:** an old classloader remains alive after its web application undeploys.
+- **Class identity conflict:** the same class name is defined by two separate classloaders, causing casts or object handoffs to fail.
 
-Một tình huống thường gặp là một JAR API được đặt đồng thời trong thư viện dùng chung của Tomcat và trong **WEB-INF/lib**. Thư viện dùng chung có thể tạo hoặc trả về đối tượng dùng kiểu do Common ClassLoader định nghĩa, trong khi mã web application lại nạp bản sao của kiểu đó từ WebappClassLoader.
+A classic trigger is placing an API JAR both in Tomcat's shared library directory and inside `WEB-INF/lib`. Shared library code instantiates or returns objects typed via `Common ClassLoader`, while web app code loads a duplicate definition from `WebappClassLoader`.
 
-Đoạn kiểm tra sau minh họa cách so sánh hai định nghĩa lớp. Kết quả chỉ khác nhau khi hai loader thực sự định nghĩa riêng lớp đó; nếu một loader ủy quyền và cả hai cùng nhận lớp từ parent thì kết quả có thể giống nhau.
+The snippet below illustrates comparing two class definitions. It shows divergence only when the two loaders actually define separate copies; if one delegates and both resolve from the parent loader, the references are equal.
 
 ~~~java
 Class<?> fromLoaderA =
@@ -215,21 +215,21 @@ System.out.println(fromLoaderA.getClassLoader());
 System.out.println(fromLoaderB.getClassLoader());
 ~~~
 
-Nếu hai classloader định nghĩa hai bản sao, phép so sánh trả về **false**. Một instance của bản thứ nhất không thể được ép kiểu thành bản thứ hai.
+If the two classloaders defined separate copies, equality evaluates to `false`. An instance of the first cannot be cast to the second.
 
-### Cách sửa
+### How to Fix
 
-- Chọn một nơi duy nhất để định nghĩa API hoặc DTO được chia sẻ giữa các thành phần.
-- Nếu thư viện dùng chung của Tomcat cần API đó, loại bản sao tương ứng khỏi **WEB-INF/lib** để các bên dùng cùng định nghĩa từ parent loader.
-- Nếu các web application không cần chia sẻ đối tượng, đóng gói thư viện riêng trong từng WAR và không truyền instance qua ranh giới classloader.
-- Không giữ instance, Class, Method, proxy hoặc callback của ứng dụng trong static cache của thư viện dùng chung sau khi context dừng.
-- Xóa dữ liệu của ứng dụng cũ khỏi registry và cache khi kết thúc vòng đời context.
+- Pick one authoritative location to define APIs or DTOs shared across components.
+- If Tomcat shared libraries require that API, remove the duplicate JAR from `WEB-INF/lib` so all callers share the parent loader's definition.
+- If web applications do not need to exchange instances, package libraries individually inside each WAR and never pass instances across classloader boundaries.
+- Never retain application instances, `Class`, `Method`, proxies, or callbacks in static caches of shared libraries past context stop.
+- Purge stale application entries from shared registries and caches when the context stops.
 
-Đừng chỉ dựa vào tên lớp khi điều tra lỗi. Hãy ghi nhận classloader của đối tượng và classloader của kiểu đích. Hai tên lớp giống nhau không chứng minh hai kiểu có cùng danh tính.
+Never judge class compatibility solely by class name. Record both the object's classloader and the target type's classloader. Identical class names never prove identical runtime types.
 
-## 5. Tìm tham chiếu giữ classloader cũ
+## 5. Tracing References Retaining an Old Classloader
 
-Bắt đầu bằng log Tomcat và số liệu JVM. Với HotSpot JVM, xác định PID của Tomcat rồi chạy:
+Start with Tomcat logs and JVM diagnostics. On HotSpot JVMs, find Tomcat's PID and run:
 
 ~~~bash
 jcmd -l
@@ -237,53 +237,53 @@ jcmd <PID> VM.classloader_stats
 jcmd <PID> GC.class_histogram
 ~~~
 
-**VM.classloader_stats** giúp xem thống kê classloader và số lớp được nạp theo loader. **GC.class_histogram** cho biết phân bố instance theo lớp tại thời điểm lấy thống kê. Các lệnh và trường hiển thị phụ thuộc JDK; chạy **jcmd <PID> help** nếu JVM không hỗ trợ một lệnh cụ thể.
+`VM.classloader_stats` lists active classloaders and loaded class counts per loader. `GC.class_histogram` shows live instance counts by class. Available commands and columns vary by JDK; run `jcmd <PID> help` if a command is unsupported.
 
-Nếu cần phân tích đường tham chiếu, tạo heap dump trong môi trường lab:
+To trace full reference chains, capture a heap dump in your lab environment:
 
 ~~~bash
 jcmd <PID> GC.heap_dump /tmp/tomcat-classloader-lab.hprof
 ~~~
 
-Heap dump có thể gây pause, tiêu tốn dung lượng đĩa và ảnh hưởng đáng kể đến tiến trình. Chỉ thực hiện khi đã chuẩn bị đủ dung lượng và chấp nhận tác động trong môi trường thử nghiệm.
+Heap dumps pause the JVM, consume substantial disk space, and impact running processes. Run them only with adequate disk space and acceptable lab impact.
 
-Mở heap dump bằng Eclipse Memory Analyzer Tool (MAT), tìm các instance **org.apache.catalina.loader.ParallelWebappClassLoader** hoặc lớp cơ sở WebappClassLoader tương ứng với phiên bản Tomcat. Chọn **Path to GC Roots** để xác định đối tượng nào giữ loader sống. Các đường tham chiếu thường gặp:
+Open the heap dump in Eclipse Memory Analyzer Tool (MAT), locate instances of `org.apache.catalina.loader.ParallelWebappClassLoader` or the base `WebappClassLoader` matching your Tomcat version, and run **Path to GC Roots** to see what keeps the loader alive. Common paths include:
 
-| Đường tham chiếu trong heap | Nguyên nhân có thể | Hướng xử lý |
+| Heap Reference Path | Likely Cause | Resolution |
 |---|---|---|
-| Thread → contextClassLoader → WebappClassLoader | Thread nền chưa dừng | Dừng executor hoặc thread trong contextDestroyed |
-| Thread → target/Runnable → lớp ứng dụng | Tác vụ nền vẫn chạy hoặc thread bị giữ | Kết thúc tác vụ và giải phóng tham chiếu |
-| Thread → ThreadLocalMap → Entry.value → đối tượng ứng dụng | ThreadLocal trên thread sống lâu chưa được xóa | Gọi remove trong finally |
-| Common-loaded singleton → cache → đối tượng ứng dụng | Thư viện dùng chung giữ instance của WAR | Xóa cache khi context dừng |
-| DriverManager → JDBC Driver → lớp ứng dụng | Driver do web application đăng ký chưa được deregister | Đóng pool và deregister driver thuộc ứng dụng |
-| MBeanServer → MBean hoặc listener → lớp ứng dụng | MBean/listener chưa unregister | Hủy đăng ký trong vòng đời dừng |
-| Runtime → shutdown hook → lớp ứng dụng | Shutdown hook còn đăng ký | Gỡ hook đã đăng ký khi context dừng |
+| Thread -> contextClassLoader -> WebappClassLoader | Unstopped background thread | Shut down executor or thread in `contextDestroyed` |
+| Thread -> target/Runnable -> app class | Background task running or thread retained | Stop task and clear reference |
+| Thread -> ThreadLocalMap -> Entry.value -> app object | `ThreadLocal` on long-lived thread never removed | Call `remove()` inside `finally` |
+| Common-loaded singleton -> cache -> app object | Shared library holds WAR instance | Clear cache entries on context stop |
+| DriverManager -> JDBC Driver -> app class | App-registered driver never deregistered | Close pool and deregister app-owned drivers |
+| MBeanServer -> MBean or listener -> app class | MBean/listener never unregistered | Unregister on lifecycle shutdown |
+| Runtime -> shutdown hook -> app class | Registered shutdown hook still active | Unregister hook when context stops |
 
-Với Metaspace, có thể xem thống kê native memory nếu JVM được khởi động cùng Native Memory Tracking:
+For Metaspace tracking, inspect native memory statistics if the JVM started with Native Memory Tracking enabled:
 
 ~~~bash
 jcmd <PID> VM.native_memory summary
 ~~~
 
-Lệnh này yêu cầu bật Native Memory Tracking từ lúc khởi động JVM, ví dụ bằng tùy chọn **-XX:NativeMemoryTracking=summary**. Nó hữu ích để xem xu hướng vùng nhớ native, nhưng không thay thế heap dump khi cần tìm đối tượng đang giữ classloader.
+This requires enabling Native Memory Tracking at JVM startup, e.g. `-XX:NativeMemoryTracking=summary`. It reveals native memory trends without replacing heap dumps for finding object retention paths.
 
-Có thể theo dõi thêm các thuộc tính JMX của **java.lang:type=ClassLoading**, gồm số lớp đang được nạp, tổng số lớp đã nạp và số lớp đã unload. Phân biệt số lớp đang sống với bộ đếm tích lũy. Chỉ số tổng số lớp đã nạp không giảm sau GC vì đó là bộ đếm lịch sử; hãy xem số lớp hiện đang được nạp và số lớp đã unload theo thời gian. Không dùng một chỉ số đơn lẻ để kết luận leak.
+You can also monitor JMX attributes on `java.lang:type=ClassLoading`, including loaded class count, total loaded classes, and unloaded classes. Distinguish active loaded classes from cumulative totals. Total loaded classes never drops on GC because it is a cumulative historical counter; watch currently loaded classes and unloaded class counts over time instead. Never diagnose a leak from a single isolated metric.
 
-## 6. Các nguồn giữ classloader thường gặp
+## 6. Common Sources That Retain Classloaders
 
-### Thread và executor
+### Threads and Executors
 
-Ứng dụng tự tạo thread nhưng không dừng khi context kết thúc là nguyên nhân dễ tái hiện nhất. Các thread được tạo bởi Timer, ScheduledExecutorService, ExecutorService hoặc thư viện chạy nền cũng cần được quản lý.
+Application-spawned threads left running past context shutdown are the easiest leak to reproduce. Threads started by `Timer`, `ScheduledExecutorService`, `ExecutorService`, or background libraries must all be managed.
 
-Thread có thể giữ classloader qua Context ClassLoader, Runnable, Callable, thread-local value hoặc stack frame của tác vụ đang chạy. Thread daemon không thay thế việc dừng thread. Interrupt cũng chỉ là yêu cầu hợp tác; tác vụ phải xử lý InterruptedException và thoát đúng cách.
+A thread can retain a classloader via its `ContextClassLoader`, `Runnable`, `Callable`, thread-local values, or stack frames of running tasks. Daemon status never substitutes for stopping threads. Interruption is also cooperative; tasks must handle `InterruptedException` and exit cleanly.
 
 ### ThreadLocal
 
-ThreadLocal thường được dùng để giữ request context, user context hoặc dữ liệu tracing. Thread của Tomcat có thể được tái sử dụng cho nhiều request. Nếu ứng dụng đặt dữ liệu vào ThreadLocal nhưng không xóa, giá trị cũ có thể tồn tại trên thread lâu hơn request.
+`ThreadLocal` commonly holds request contexts, user contexts, or tracing metadata. Tomcat worker threads are reused across requests. Setting a `ThreadLocal` without removing it leaves stale objects attached to the thread beyond the request.
 
-ThreadLocalMap dùng weak reference cho key, nhưng value vẫn là tham chiếu mạnh. Khi key bị thu hồi, entry cũ có thể còn giữ value cho đến khi map dọn entry đó. Nếu value chứa lớp do WebappClassLoader định nghĩa, classloader có thể bị giữ lại.
+`ThreadLocalMap` uses weak references for keys, yet values remain strong references. Even after a key is collected, stale entries can retain values until the map expunges slots. If a value references a class defined by `WebappClassLoader`, that classloader stays pinned.
 
-Dùng try/finally để bảo đảm xóa giá trị:
+Use `try`/`finally` to guarantee removal:
 
 ~~~java
 package lab;
@@ -332,13 +332,13 @@ public final class RequestContextFilter implements Filter {
 }
 ~~~
 
-Trong ví dụ này, RequestContext là lớp do WebappClassLoader định nghĩa. Nếu value còn nằm trong ThreadLocalMap của thread Tomcat sau khi request kết thúc, value có thể giữ classloader cũ. Luôn đặt remove trong finally để cả đường thành công lẫn đường ném exception đều dọn dữ liệu.
+Here `RequestContext` is defined by `WebappClassLoader`. Leaving it in a Tomcat thread's `ThreadLocalMap` after request completion can pin the old classloader. Always call `remove()` inside `finally` so both normal returns and exceptions clean up.
 
-### JDBC Driver và connection pool
+### JDBC Drivers and Connection Pools
 
-Driver được đăng ký toàn cục qua DriverManager có thể giữ classloader đã nạp driver. Nếu ứng dụng tự đóng gói JDBC driver, hãy đóng connection pool và các kết nối do ứng dụng sở hữu, sau đó deregister những driver do chính ứng dụng đăng ký.
+Drivers registered globally via `DriverManager` can retain the classloader that loaded the driver. If an application bundles its own JDBC driver, close application-owned connection pools and connections, then deregister drivers loaded by the application's own classloader.
 
-Ví dụ minh họa trong context listener:
+Illustrative snippet inside a context listener:
 
 ~~~java
 ClassLoader appLoader = getClass().getClassLoader();
@@ -353,21 +353,21 @@ while (drivers.hasMoreElements()) {
 }
 ~~~
 
-Đoạn mã trên chỉ minh họa cách lọc driver được định nghĩa bởi classloader của ứng dụng. Hãy gọi nó trong quá trình dừng context, xử lý SQLException phù hợp và đóng pool trước khi deregister. Không deregister driver do Tomcat hoặc thành phần dùng chung quản lý.
+This snippet illustrates filtering for drivers loaded by the app classloader. Run it during context shutdown with proper `SQLException` handling after closing the pool. Never deregister drivers managed by Tomcat or shared container components.
 
-### Registry, MBean và cache dùng chung
+### Shared Registries, MBeans, and Caches
 
-Một thư viện đặt trong Common ClassLoader có thể sống lâu hơn web application. Nếu singleton của thư viện giữ một listener, callback, Class, proxy hoặc instance từ WAR, classloader của WAR sẽ tiếp tục được giữ.
+Libraries placed in `Common ClassLoader` outlive individual web applications. If a library singleton holds a listener, callback, `Class`, proxy, or instance from a WAR, that WAR's classloader stays alive.
 
-Khi đăng ký MBean, listener, JDBC driver hoặc callback với một thành phần dùng chung, hãy ghi lại thông tin đăng ký để có thể hủy đúng đối tượng trong contextDestroyed. Cache cần có API remove/clear theo application hoặc context. Không xóa toàn bộ cache dùng chung nếu các ứng dụng khác vẫn đang sử dụng nó.
+Whenever registering MBeans, listeners, JDBC drivers, or callbacks with shared components, store registration handles so you can unregister exact entries in `contextDestroyed`. Shared caches need per-application/per-context clear or remove APIs; never wipe an entire shared cache still used by sibling apps.
 
-### Timer và shutdown hook
+### Timers and Shutdown Hooks
 
-Timer tạo thread riêng. Hãy gọi cancel và purge khi ứng dụng kết thúc. Shutdown hook đăng ký với Runtime tồn tại đến khi JVM tắt; hook tham chiếu đến lớp ứng dụng có thể giữ classloader suốt thời gian Tomcat còn chạy. Nếu buộc phải đăng ký hook, lưu đúng instance Thread và gỡ hook khi context dừng, đồng thời xử lý trường hợp JVM đã bắt đầu shutdown.
+`Timer` spawns its own thread; call `cancel()` and `purge()` on shutdown. Shutdown hooks registered with `Runtime` live until JVM exit; a hook referencing app classes pins the classloader for Tomcat's entire lifetime. If a shutdown hook is truly needed, retain the `Thread` reference and remove it on context stop, handling the case where JVM shutdown has already begun.
 
-## 7. Sửa lab bằng quản lý vòng đời executor
+## 7. Fixing the Lab with Executor Lifecycle Management
 
-Thay listener lỗi bằng listener quản lý executor. Ví dụ sau tạo một scheduler cho ứng dụng và yêu cầu dừng nó khi context kết thúc.
+Replace the leaky listener with one managing an executor. The following example creates an application scheduler and shuts it down cleanly on context destruction.
 
 ~~~java
 package lab;
@@ -402,7 +402,7 @@ public final class ManagedLifecycleListener
             @Override
             public void run() {
                 try {
-                    // Thay bằng công việc định kỳ của ứng dụng.
+                    // Replace with actual periodic application work.
                     Thread.sleep(250L);
                 } catch (InterruptedException ex) {
                     Thread.currentThread().interrupt();
@@ -433,81 +433,80 @@ public final class ManagedLifecycleListener
 }
 ~~~
 
-Trong ứng dụng thật, thay phần sleep bằng công việc có thể dừng hợp tác. Nếu tác vụ đang chờ I/O, đóng tài nguyên hoặc dùng timeout để nó có thể thoát. Nếu tác vụ bỏ qua interrupt hoặc bị kẹt trong lời gọi không thể hủy, shutdownNow không bảo đảm thread đã kết thúc. Khi đó cần xử lý nguyên nhân khiến tác vụ không dừng và ghi log đủ thông tin để điều tra.
+In real apps, replace `sleep` with cooperatively cancelable work. If tasks block on I/O, close underlying streams/sockets or use timeouts so they exit. If a task ignores interrupts or hangs in non-cancelable calls, `shutdownNow` cannot guarantee termination; fix why the task fails to stop and log adequate diagnostics.
 
-ThreadFactory trong ví dụ không cố chuyển Context ClassLoader sang một loader khác. Thread được tạo để phục vụ riêng ứng dụng, vì vậy điều quan trọng là kết thúc thread khi ứng dụng dừng. Chỉ đổi Context ClassLoader không giải phóng Runnable, stack frame hoặc các đối tượng ứng dụng mà thread còn tham chiếu.
+Notice `ThreadFactory` does not attempt to swap `ContextClassLoader` to a parent loader. Because the thread serves only this application, the real goal is terminating it on app stop. Swapping `ContextClassLoader` alone does not release `Runnable`, stack frames, or application objects referenced by the thread.
 
-Áp dụng cùng nguyên tắc cho mọi tài nguyên có vòng đời dài hơn một request:
+Apply the same discipline to every resource outliving a single request:
 
-- Lưu tham chiếu đến executor, scheduler, Timer, listener và hook mà ứng dụng tạo.
-- Dừng nhận tác vụ mới khi context bắt đầu dừng.
-- Hủy hoặc hoàn tất tác vụ đang chạy, đóng kết nối và tài nguyên ngoài.
-- Xóa ThreadLocal trong finally ở mỗi request hoặc tác vụ.
-- Xóa đăng ký trong registry dùng chung và đóng pool thuộc ứng dụng.
-- Chờ thread kết thúc trong một khoảng thời gian hữu hạn, rồi ghi log nếu vẫn còn thread sống.
+- Retain handles to every executor, scheduler, `Timer`, listener, and hook created by the app.
+- Stop accepting new tasks as soon as context shutdown starts.
+- Cancel or drain in-flight tasks and close external connections and resources.
+- Clear `ThreadLocal` values in `finally` on every request or task.
+- Unregister entries from shared registries and close app-owned pools.
+- Await thread termination for a bounded duration and log clearly if any thread refuses to stop.
 
-## 8. Kiểm chứng sau khi sửa
+## 8. Verifying After the Fix
 
-Build WAR đã sửa và triển khai lại vào Tomcat lab. Thực hiện nhiều chu kỳ deploy/undeploy liên tiếp, giữ lại log và số liệu ở từng chu kỳ.
+Build the fixed WAR and redeploy to the lab Tomcat instance. Perform multiple consecutive deploy/undeploy cycles while saving logs and metrics per cycle.
 
-Một lần kiểm chứng tốt cần có các dấu hiệu sau:
+Healthy verification shows:
 
-1. Mỗi lần deploy tạo classloader mới, có thể nhận diện qua log identity.
-2. Khi undeploy, listener dừng scheduler và các thread do ứng dụng tạo kết thúc trong thời gian chờ.
-3. Tomcat không còn cảnh báo thread nền của lab bị bỏ lại sau khi context dừng.
-4. Sau GC và khi không còn tham chiếu hợp lệ, heap dump không còn đường GC Root giữ WebappClassLoader của các lần triển khai cũ.
-5. Số classloader cũ và mức dùng Metaspace không tăng đều theo mỗi chu kỳ redeploy.
+1. Each deployment creates a fresh classloader, identifiable via logged identity hash.
+2. On undeploy, the listener stops the scheduler and app-created threads exit within timeout.
+3. Tomcat no longer emits warnings about lingering lab background threads after context stop.
+4. After GC with no valid references remaining, heap dumps contain no GC Root paths pinning old `WebappClassLoader` instances.
+5. Old classloader counts and Metaspace usage stop climbing steadily across redeploys.
 
-Không yêu cầu số lớp đang nạp phải trở về đúng con số ban đầu ngay lập tức. Tomcat, JVM và các thư viện dùng chung có thể nạp thêm lớp theo hoạt động bình thường. Điều cần xác nhận là classloader của ứng dụng cũ không còn bị giữ bởi thread hoặc registry sau khi mọi tài nguyên của ứng dụng đã dừng.
+Do not expect loaded class counts to drop back to the exact initial count immediately. Tomcat, the JVM, and shared libraries load classes naturally during normal operation. What matters is verifying old app classloaders are no longer pinned by threads or registries once app resources have shut down.
 
-Nếu vẫn thấy loader cũ trong heap dump, đừng thêm lệnh gọi System.gc hoặc tăng heap ngay lập tức. Mở **Path to GC Roots**, lần theo tham chiếu mạnh đầu tiên nằm ngoài WebappClassLoader, rồi sửa thành phần sở hữu tham chiếu đó. Tăng heap chỉ kéo dài thời gian trước khi triệu chứng xuất hiện nếu nguyên nhân giữ loader vẫn còn.
+If old loaders still appear in heap dumps, do not immediately insert `System.gc()` calls or raise heap limits. Run **Path to GC Roots**, trace the first strong reference outside `WebappClassLoader`, and fix the component owning that reference. Enlarging heap or Metaspace only delays symptoms while the underlying retention path remains.
 
-## 9. Quy trình điều tra khi gặp lỗi ở môi trường thật
+## 9. Investigation Workflow in Real Environments
 
-Khi người dùng báo lỗi sau deploy hoặc hệ thống tăng Metaspace theo từng lần release, thực hiện theo thứ tự:
+When operators report post-deploy errors or Metaspace climbing across releases, follow this sequence:
 
-1. Ghi nhận phiên bản Tomcat, JDK, cách deploy và số lần reload/undeploy đã diễn ra.
-2. Đọc log quanh thời điểm context dừng, chú ý cảnh báo thread, JDBC driver, ThreadLocal và tài nguyên chưa được đóng.
-3. So sánh classloader statistics trước và sau một chu kỳ deploy trong điều kiện tải tương đương.
-4. Nếu xu hướng bất thường còn tồn tại, lấy heap dump trong cửa sổ bảo trì phù hợp và phân tích đường GC Root.
-5. Xác định thành phần tạo tham chiếu mạnh: thread, executor, ThreadLocal, registry, driver, MBean hoặc cache.
-6. Sửa nơi sở hữu tài nguyên, bổ sung cleanup đúng vòng đời và triển khai lại.
-7. Lặp lại kiểm chứng qua nhiều chu kỳ, đồng thời theo dõi request, thread count, heap và Metaspace.
+1. Record Tomcat version, JDK version, deployment mechanism, and how many reloads/undeploys occurred.
+2. Read logs around context stop, checking warnings for lingering threads, JDBC drivers, `ThreadLocal` entries, and unclosed resources.
+3. Compare `VM.classloader_stats` before and after one deploy cycle under comparable load.
+4. If the upward trend persists, capture a heap dump during an appropriate maintenance window and trace GC Root paths.
+5. Identify the owner creating the strong reference: thread, executor, `ThreadLocal`, registry, driver, MBean, or cache.
+6. Fix lifecycle cleanup at the resource owner and redeploy.
+7. Re-verify across multiple deploy cycles while tracking requests, thread counts, heap, and Metaspace.
 
-Tomcat có một số cơ chế phát hiện và dọn dẹp best-effort khi web application dừng. Những cơ chế này giúp phát hiện lỗi và xử lý một số trường hợp phổ biến, nhưng không thể bảo đảm dừng an toàn mọi thread hoặc hiểu cách giải phóng mọi registry do thư viện bên thứ ba tạo ra. Ứng dụng vẫn phải chịu trách nhiệm quản lý tài nguyên mà nó khởi tạo.
+Tomcat includes best-effort leak detection and cleanup mechanisms on web application stop. They help surface bugs and mitigate common cases, yet they cannot safely force-stop arbitrary threads or understand how to purge custom third-party registries. Applications remain responsible for cleaning up resources they allocate.
 
-Không dùng Thread.stop để ép thread kết thúc. Không dựa vào việc Tomcat tự sửa mọi ThreadLocal hoặc deregister mọi tài nguyên. Cũng không dùng việc tăng heap, tăng Metaspace hay gọi System.gc làm cách sửa gốc. Hãy tìm và loại bỏ tham chiếu giữ classloader cũ.
+Never call `Thread.stop` to forcibly kill threads. Never rely on Tomcat automatically cleaning all `ThreadLocal` entries or deregistering arbitrary resources. Never treat enlarging heap, enlarging Metaspace, or calling `System.gc()` as root-cause fixes; locate and sever the reference retaining the old classloader.
 
-## 10. Bài tập thực hành
+## 10. Practice Exercises
 
-**Bài 1 — Xác định class identity**
+**Exercise 1 — Identifying Class Identity**
 
-Đặt cùng một JAR chứa DTO vào hai web application khác nhau. Ghi lại classloader của DTO ở mỗi ứng dụng. Giải thích vì sao hai instance không thể trao đổi trực tiếp qua một API yêu cầu kiểu DTO được định nghĩa bởi loader còn lại.
+Place the same DTO JAR inside two separate web applications. Log the DTO's classloader in each app. Explain why instances cannot be exchanged directly across an API expecting the DTO type defined by the sibling loader.
 
-**Bài 2 — Tái hiện ThreadLocal leak**
+**Exercise 2 — Reproducing a ThreadLocal Leak**
 
-Tạo một Filter đặt một đối tượng do ứng dụng định nghĩa vào ThreadLocal nhưng không gọi remove. Gửi nhiều request, undeploy ứng dụng và phân tích heap dump. Sau đó thêm finally/remove và so sánh đường GC Root.
+Create a Filter storing an application-defined object in a `ThreadLocal` without calling `remove()`. Send multiple requests, undeploy the app, and inspect a heap dump. Then add `finally`/`remove()` and compare GC Root paths.
 
-**Bài 3 — Tái hiện registry leak**
+**Exercise 3 — Reproducing a Registry Leak**
 
-Tạo một registry dùng chung hoặc mô phỏng bằng một singleton được nạp từ parent loader. Đăng ký callback do web application định nghĩa, undeploy mà không hủy đăng ký, rồi kiểm tra heap dump. Bổ sung API unregister và xác minh classloader cũ được giải phóng.
+Create a shared registry or simulate one using a singleton loaded from a parent loader. Register a web-app-defined callback, undeploy without unregistering, and inspect a heap dump. Add an unregister API and verify the old classloader is freed.
 
-**Bài 4 — Lập báo cáo kiểm chứng**
+**Exercise 4 — Writing a Verification Report**
 
-Thực hiện ít nhất năm chu kỳ deploy/undeploy cho bản lỗi và bản đã sửa. Ghi lại số thread lab còn sống, số WebappClassLoader quan sát được, số lớp đang nạp và mức dùng Metaspace. Giải thích giới hạn của từng chỉ số và kết luận dựa trên đường tham chiếu trong heap dump.
+Execute at least five deploy/undeploy cycles for both the buggy and fixed builds. Record surviving lab threads, observed `WebappClassLoader` instances, loaded class counts, and Metaspace usage. Explain the limitations of each metric and base conclusions on heap dump reference paths.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Vì sao hai lớp có cùng fully qualified name vẫn có thể gây ClassCastException?
-2. Một thread còn sống giữ WebappClassLoader qua những tham chiếu nào?
-3. Vì sao daemon thread vẫn có thể gây classloader leak?
-4. Vì sao ThreadLocalMap có weak key nhưng value vẫn có thể giữ classloader?
-5. Khi nào static cache thực sự giữ được classloader của web application?
-6. Tại sao số lớp đã nạp tích lũy không phải chỉ số phù hợp để xác nhận lớp cũ đã unload?
-7. Heap dump và Path to GC Roots giúp trả lời câu hỏi nào mà log Tomcat không trả lời được?
-8. Vì sao shutdownNow cần đi cùng xử lý interrupt và kiểm tra awaitTermination?
-9. Tài nguyên nào cần được đóng hoặc deregister trong contextDestroyed?
-10. Vì sao tăng Metaspace không sửa được nguyên nhân của classloader leak?
+1. Why can two classes with identical fully qualified names still trigger `ClassCastException`?
+2. Through which references can a running thread pin a `WebappClassLoader`?
+3. Why can a daemon thread still cause a classloader leak?
+4. Why can `ThreadLocalMap` values still retain a classloader despite weak keys?
+5. When does a static cache actually pin a web application's classloader?
+6. Why is the cumulative total loaded classes metric unsuitable for confirming old classes unloaded?
+7. Which question do heap dumps and Path to GC Roots answer that Tomcat logs cannot?
+8. Why should `shutdownNow` be paired with interrupt handling and `awaitTermination` checks?
+9. Which resources must be closed or deregistered inside `contextDestroyed`?
+10. Why does increasing Metaspace fail to fix the root cause of a classloader leak?
 
-Một ứng dụng Tomcat có thể redeploy an toàn khi mọi thread, tác vụ, ThreadLocal và đăng ký do ứng dụng tạo đều kết thúc hoặc được gỡ bỏ theo vòng đời context. Khi cần chứng minh điều đó, hãy kết hợp log Tomcat, classloader statistics và đường tham chiếu từ GC Root trong heap dump.
-
+A Tomcat application redeploys safely when every thread, task, `ThreadLocal`, and shared registration created by the app terminates or unregisters alongside the context lifecycle. To prove it, combine Tomcat logs, classloader statistics, and GC Root reference paths from heap dumps.

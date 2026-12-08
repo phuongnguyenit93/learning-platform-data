@@ -1,41 +1,41 @@
-# Khi nào dùng task có sẵn và khi nào tạo task type riêng trong Gradle
+# When to Use Built-in Tasks and When to Create a Custom Task Type in Gradle
 
-## 1. Câu hỏi cốt lõi: tái sử dụng hay tự xây dựng?
+## 1. The core question: reuse or build your own?
 
-Gradle dùng **task** để mô tả một đơn vị công việc trong quá trình build: biên dịch, kiểm thử, sao chép file, đóng gói, tạo mã nguồn, kiểm tra chất lượng hoặc phát hành artifact. Khi cần bổ sung một công việc, người mới thường viết ngay:
+Gradle uses a **task** to describe a unit of work during the build: compiling, testing, copying files, packaging, generating source code, checking quality, or publishing artifacts. When needing to add a job, beginners often immediately write:
 
 ~~~kotlin
 tasks.register("viecMoi") {
     doLast {
-        // Công việc tùy chỉnh
+        // Custom work
     }
 }
 ~~~
 
-Cách này hợp lệ với những thao tác rất nhỏ, nhưng **không phải luôn là lựa chọn tốt nhất**. Gradle đã có nhiều **task type** và plugin chuyên xử lý công việc phổ biến. Khi dùng lại chúng, ta nhận được API đầu vào/đầu ra, quy tắc thực thi, khả năng tích hợp và các cơ chế tối ưu đã được thiết kế sẵn. Chỉ nên tạo **custom task type** khi nghiệp vụ thực sự không khớp task có sẵn, hoặc cần một thành phần build có hợp đồng rõ ràng và tái sử dụng lâu dài.
+This approach is valid for very small operations, but **it is not always the best choice**. Gradle already has many **task types** and plugins specialized for handling common jobs. When reusing them, we get input/output APIs, execution rules, integration capabilities, and pre-designed optimizations. You should only create a **custom task type** when the business logic truly does not match any existing task, or when you need a build component with a clear contract and long-term reusability.
 
-Bài học giúp bạn lựa chọn giữa bốn phương án:
+This lesson helps you choose among four options:
 
-1. **Cấu hình task đã được plugin tạo**: ví dụ `test`, `compileJava`, `jar`.
-2. **Đăng ký thêm một instance của task type có sẵn**: `Copy`, `Sync`, `Zip`, `Delete`, `JavaExec`, v.v.
-3. **Đăng ký task đơn giản với `doLast` hoặc `doFirst`**: thích hợp khi công việc nhỏ, cục bộ và không có mô hình đầu vào/đầu ra phức tạp.
-4. **Viết custom task type** kế thừa `DefaultTask`, khai báo properties và `@TaskAction`: phù hợp với logic đặc thù, cần kiểm tra hợp đồng, tính lazy, khả năng tái sử dụng và tối ưu build.
+1. **Configure a task already created by a plugin**: for example `test`, `compileJava`, `jar`.
+2. **Register another instance of a built-in task type**: `Copy`, `Sync`, `Zip`, `Delete`, `JavaExec`, etc.
+3. **Register a simple task with `doLast` or `doFirst`**: suitable when the job is small, local, and does not have a complex input/output model.
+4. **Write a custom task type** extending `DefaultTask`, declaring properties and `@TaskAction`: suitable for specific logic requiring contract validation, laziness, reusability, and build optimization.
 
-**Quy tắc lựa chọn ngắn:** ưu tiên plugin/task đã có; nếu chỉ thiếu một trường hợp chạy mới, đăng ký thêm **instance** của loại đó; khi công việc thật sự khác bản chất và cần mô hình riêng, mới viết **task type**.
+**Short selection rule:** prioritize existing plugins/tasks; if only a new run case is missing, register another **instance** of that type; only when the work is genuinely different in nature and needs its own model should you write a **task type**.
 
-## 2. Task, task type và task instance khác nhau như thế nào?
+## 2. How do task, task type, and task instance differ?
 
-Ba khái niệm cần tách bạch:
+Three concepts need to be separated:
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| **Task** | `test`, `jar`, `copyDocs` | Công việc có tên trong đồ thị build |
-| **Task type** | `Test`, `Jar`, `Copy`, `DefaultTask`, `UppercaseTextTask` | Kiểu đối tượng định nghĩa API và hành vi của task |
-| **Task instance** | Task tên `copyDocs` thuộc type `Copy` | Một task cụ thể được đăng ký/cấu hình từ một type |
-| **Task action** | `doLast { ... }` hoặc method có `@TaskAction` | Phần công việc Gradle chạy khi thực thi task |
-| **TaskProvider<T>** | Giá trị trả về từ `tasks.register<Copy>(...)` | Handle dùng để cấu hình/lấy task theo cách lazy |
+| **Task** | `test`, `jar`, `copyDocs` | Named unit of work in the build graph |
+| **Task type** | `Test`, `Jar`, `Copy`, `DefaultTask`, `UppercaseTextTask` | Object type defining the API and behavior of a task |
+| **Task instance** | Task named `copyDocs` of type `Copy` | A specific task registered/configured from a type |
+| **Task action** | `doLast { ... }` or a method with `@TaskAction` | The work Gradle runs when executing the task |
+| **TaskProvider<T>** | Return value from `tasks.register<Copy>(...)` | Handle used to configure/retrieve a task lazily |
 
-Một type có thể được dùng cho nhiều instance:
+One type can be used for multiple instances:
 
 ~~~kotlin
 tasks.register<Copy>("copyGuides") {
@@ -49,42 +49,42 @@ tasks.register<Copy>("copySamples") {
 }
 ~~~
 
-Cả hai task trên thuộc **cùng type `Copy`**, nhưng có tên, nguồn và đích khác nhau. Không cần viết hai lớp custom task để làm hai phép sao chép. Khi chạy `copyGuides`, Gradle không tự chạy `copySamples`, trừ khi dependency graph có quan hệ yêu cầu điều đó.
+Both tasks above belong to the **same type `Copy`**, but have different names, sources, and destinations. You do not need to write two custom task classes to perform two copy operations. When running `copyGuides`, Gradle does not automatically run `copySamples`, unless the dependency graph has a relationship requiring it.
 
-Mỗi task có thể thuộc một plugin: chẳng hạn plugin `java` thường tạo các task liên quan biên dịch/kiểm thử/đóng JAR. **Cấu hình task đã tồn tại** khác với **đăng ký task mới**, và cả hai khác với **định nghĩa một class task type mới**.
+Each task can belong to a plugin: for example, the `java` plugin typically creates tasks related to compiling/testing/packaging JARs. **Configuring an existing task** differs from **registering a new task**, and both differ from **defining a new task type class**.
 
-## 3. Bảng quyết định: chọn cách nào cho công việc nào?
+## 3. Decision table: which approach for which job?
 
-| Nhu cầu | Cách ưu tiên | Vì sao? |
+| Need | Preferred approach | Why? |
 | --- | --- | --- |
-| Chạy unit test theo JUnit Platform | Cấu hình task `Test` do Java plugin tạo | `Test` đã biết cách chạy test, báo cáo, classpath, test filters |
-| Đổi encoding của biên dịch Java | Cấu hình `JavaCompile` | Tránh viết lại trình biên dịch |
-| Sao chép resource từ thư mục A sang B | `Copy` | Đã có `from`, `into`, filters, copy specs |
-| Đồng bộ thư mục đích theo nguồn, loại file thừa | `Sync` | Có semantics đồng bộ, không cần tự xóa file |
-| Tạo archive ZIP | `Zip` | Có API archive, filename, destination |
-| Xóa output tạm có phạm vi xác định | `Delete` | Có API delete; cần cẩn trọng đường dẫn |
-| Chạy một Java main class | `JavaExec` hoặc plugin `application` | Có API classpath/JVM args/main class |
-| Chỉ in thông báo hướng dẫn dùng local | Task thường có `doLast` | Ít mã, không cần tạo class |
-| Tạo file từ một định dạng dữ liệu đặc thù | Custom task type nếu không có plugin phù hợp | Cần input/output và action chuyên biệt |
-| Kiểm tra schema riêng của tổ chức trên hàng trăm module | Task type + plugin dùng chung | Có hợp đồng có kiểu và tái sử dụng |
-| Upload, deploy, gọi API có side effect | Ưu tiên plugin chuyên dụng hoặc custom task không cache tùy tiện | Cần retry, authentication, permissions, side effects |
-| Tạo nhiều task cùng logic nhưng nguồn/đích khác nhau | Một task type + nhiều instance | Tránh nhân bản logic |
+| Running unit tests on JUnit Platform | Configure the `Test` task created by the Java plugin | `Test` already knows how to run tests, reporting, classpath, test filters |
+| Changing Java compilation encoding | Configure `JavaCompile` | Avoids rewriting the compiler integration |
+| Copying resources from directory A to B | `Copy` | Already has `from`, `into`, filters, copy specs |
+| Synchronizing destination directory with source, removing extra files | `Sync` | Has synchronization semantics, no need to delete files manually |
+| Creating a ZIP archive | `Zip` | Has archive, filename, and destination APIs |
+| Deleting temporary outputs with a defined scope | `Delete` | Has delete API; requires careful path handling |
+| Running a Java main class | `JavaExec` or the `application` plugin | Has classpath/JVM args/main class APIs |
+| Just printing local usage instructions | Plain task with `doLast` | Minimal code, no need to create a class |
+| Generating files from a proprietary data format | Custom task type if no suitable plugin exists | Needs dedicated inputs/outputs and action |
+| Validating an organization's custom schema across hundreds of modules | Task type + shared plugin | Provides a typed contract and reusability |
+| Uploading, deploying, calling APIs with side effects | Prefer dedicated plugin or task without arbitrary caching | Needs retries, authentication, permissions, side effects |
+| Creating multiple tasks with the same logic but different sources/destinations | One task type + multiple instances | Avoids duplicating logic |
 
-### Quy trình quyết định 5 câu
+### 5-question decision process
 
-1. **Gradle hoặc plugin chính thức đã có task làm công việc này chưa?** Nếu có, cấu hình nó.
-2. **Task type có sẵn phù hợp hoàn toàn nhưng cần chạy thêm lần khác không?** Tạo thêm một instance qua `tasks.register<Type>`.
-3. **Công việc chỉ nhỏ, một lần, không cần hợp đồng input/output hay tái sử dụng?** `doLast` có thể đủ.
-4. **Có logic riêng, file input/output, nhiều tham số, hoặc nhiều module dùng chung?** Tạo một class task type với properties và `@TaskAction`.
-5. **Có plugin bên thứ ba đã giải quyết bài toán tốt hơn không?** Xem mức độ tin cậy, bảo trì, tương thích phiên bản, quyền truy cập của plugin và độ cần thiết; không tự viết lại một hệ thống phức tạp chỉ vì chưa tìm hiểu plugin.
+1. **Does Gradle or an official plugin already have a task that does this job?** If yes, configure it.
+2. **Does a built-in task type fit completely, just needing another run case?** Create another instance via `tasks.register<Type>`.
+3. **Is the work small, one-off, and without a need for an input/output contract or reuse?** `doLast` may be enough.
+4. **Is there custom logic, input/output files, multiple parameters, or sharing across modules?** Create a task type class with properties and `@TaskAction`.
+5. **Is there a third-party plugin that already solves the problem better?** Evaluate the plugin's reliability, maintenance, version compatibility, permissions, and necessity; do not reimplement a complex system just because you have not explored existing plugins.
 
-Mục tiêu không phải giảm số dòng bằng mọi giá, mà là **mô hình build rõ, dự đoán được và dễ bảo trì**.
+The goal is not to minimize line count at all costs, but to have a **clear, predictable, and maintainable build model**.
 
-## 4. Dùng task có sẵn khi chỉ cần cấu hình hành vi
+## 4. Use built-in tasks when you only need to configure behavior
 
-Một dự án Java thường không cần tự viết task để biên dịch, kiểm thử và tạo JAR. Plugin Gradle đã cung cấp chúng.
+A Java project usually does not need custom tasks to compile, test, and create a JAR. Gradle plugins already provide them.
 
-Ví dụ **`build.gradle.kts`**:
+Example **`build.gradle.kts`**:
 
 ~~~kotlin
 import org.gradle.api.tasks.compile.JavaCompile
@@ -103,12 +103,12 @@ tasks.withType<Test>().configureEach {
 }
 ~~~
 
-- `plugins { java }` áp dụng Java plugin, tạo mô hình source sets và các task cần thiết.
-- `tasks.withType<JavaCompile>().configureEach` cấu hình các task biên dịch Java, không thay phần logic biên dịch của Gradle.
-- `tasks.withType<Test>().configureEach` chỉ cấu hình cách chạy test. Nó **không tự thêm** dependency JUnit 5: để test thực sự chạy, dự án còn phải khai báo test dependencies phù hợp.
-- `configureEach` giúp cấu hình theo kiểu lazy, áp dụng cho task thuộc type cần thiết mà không bắt buộc tạo toàn bộ instance sớm.
+- `plugins { java }` applies the Java plugin, creating the source sets model and required tasks.
+- `tasks.withType<JavaCompile>().configureEach` configures Java compilation tasks without replacing Gradle's compilation logic.
+- `tasks.withType<Test>().configureEach` only configures how tests are run. It **does not automatically add** JUnit 5 dependencies: for tests to actually run, the project must still declare the appropriate test dependencies.
+- `configureEach` configures lazily, applying to tasks of the target type without forcing all instances to be realized eagerly.
 
-Nếu chỉ muốn cấu hình task tên `test`:
+If you only want to configure the task named `test`:
 
 ~~~kotlin
 tasks.named<Test>("test") {
@@ -116,15 +116,15 @@ tasks.named<Test>("test") {
 }
 ~~~
 
-Điểm khác biệt: `named<Test>("test")` chỉ nhắm đúng task tên `test`; `withType<Test>().configureEach` nhắm tất cả task thuộc type `Test`.
+The difference: `named<Test>("test")` targets only the task named `test`; `withType<Test>().configureEach` targets all tasks of type `Test`.
 
-**Khi nào không tạo task type riêng?** Khi yêu cầu chỉ là đổi `options.encoding`, thêm compiler arguments, đổi test filtering hoặc cấu hình JAR manifest. Những việc này đã nằm trong API của task có sẵn.
+**When not to create a custom task type?** When the requirement is simply changing `options.encoding`, adding compiler arguments, adjusting test filtering, or configuring a JAR manifest. These already reside in the built-in task APIs.
 
-## 5. Đăng ký instance mới của type có sẵn: Copy, Zip, Sync
+## 5. Registering a new instance of a built-in type: Copy, Zip, Sync
 
-Giả sử bạn có thư mục `docs` và muốn đưa tài liệu vào thư mục build, rồi tạo một archive. Không cần custom task type.
+Suppose you have a `docs` directory and want to bring the documentation into the build directory, then create an archive. No custom task type is needed.
 
-**File `build.gradle.kts` độc lập:**
+**Standalone `build.gradle.kts` file:**
 
 ~~~kotlin
 import org.gradle.api.tasks.Copy
@@ -146,7 +146,7 @@ tasks.register<Zip>("zipDocs") {
 }
 ~~~
 
-Tạo trước file `docs/hello.txt` bằng editor, với nội dung `Hello Gradle`, rồi chạy:
+Create the file `docs/hello.txt` beforehand using an editor, with content `Hello Gradle`, then run:
 
 ~~~bash
 # Linux/macOS
@@ -160,25 +160,25 @@ Tạo trước file `docs/hello.txt` bằng editor, với nội dung `Hello Grad
 .\gradlew.bat zipDocs
 ~~~
 
-Khi đầu vào có file và build directory giữ mặc định, kết quả thường là:
+When the input contains the file and the build directory remains at its default, the typical outputs are:
 
 ~~~text
 build/docs-copy/hello.txt
 build/archives/docs.zip
 ~~~
 
-Đây là **đường dẫn output**, không phải stdout cố định từ Gradle. Tùy cấu hình project/Gradle, console còn có các dòng `> Task :...`, thông báo up-to-date hoặc các warning.
+These are **output paths**, not fixed stdout from Gradle. Depending on project/Gradle configuration, the console will also show `> Task :...` lines, up-to-date notices, or warnings.
 
-Phân tích:
+Analysis:
 
-- `Copy` đã biết cách sao chép; `from` và `into` là **mã cấu hình** task chứ không thực hiện copy ngay khi build script được đọc.
-- `Zip` đã biết cách đóng gói; `archiveFileName` và `destinationDirectory` là các properties cấu hình output.
-- `layout.buildDirectory.dir(...)` là provider trỏ tới đường dẫn bên trong build directory theo cách Gradle quản lý, tốt hơn hardcode toàn bộ đường dẫn tuyệt đối.
-- Task `copyDocs` và `zipDocs` độc lập. Một task không tự chạy sau task kia nếu không có quan hệ `dependsOn` hoặc quan hệ mô hình phù hợp.
+- `Copy` already knows how to copy; `from` and `into` are task **configuration code**, not executing the copy immediately when the build script is evaluated.
+- `Zip` already knows how to package; `archiveFileName` and `destinationDirectory` are output configuration properties.
+- `layout.buildDirectory.dir(...)` is a provider pointing to a path inside the build directory managed by Gradle, which is better than hardcoding full absolute paths.
+- `copyDocs` and `zipDocs` are independent. One task does not automatically run after the other unless there is a `dependsOn` or appropriate model relationship.
 
-### 5.1. Sync không giống Copy
+### 5.1. Sync is not the same as Copy
 
-`Sync` giống thao tác copy có thêm semantics **đồng bộ đích với tập nội dung nguồn**; file không còn nằm trong nguồn có thể bị loại khỏi đích. Dùng khi thư mục đích là vùng staging **do task sở hữu riêng**:
+`Sync` is like a copy operation with added semantics to **synchronize the destination with the source content set**; files no longer present in the source may be removed from the destination. Use it when the destination directory is a staging area **exclusively owned by the task**:
 
 ~~~kotlin
 import org.gradle.api.tasks.Sync
@@ -189,9 +189,9 @@ tasks.register<Sync>("stageDocs") {
 }
 ~~~
 
-**Cảnh báo:** không trỏ `Sync` vào thư mục chứa dữ liệu người dùng hay thư mục dùng chung. Nó có thể xóa những file thừa trong vùng đích để kết quả khớp nguồn. Nếu chỉ cần copy thêm file mà không quản lý cả vùng đích, `Copy` thích hợp hơn.
+**Warning:** do not point `Sync` at a directory containing user data or a shared directory. It may delete extra files in the destination area so the result matches the source. If you only need to copy additional files without managing the entire destination area, `Copy` is more appropriate.
 
-### 5.2. Delete cần giới hạn phạm vi
+### 5.2. Delete needs a restricted scope
 
 ~~~kotlin
 import org.gradle.api.tasks.Delete
@@ -201,13 +201,13 @@ tasks.register<Delete>("removeGeneratedScratch") {
 }
 ~~~
 
-Đây là một ví dụ dùng type có sẵn cho thao tác xóa. Chỉ xóa thư mục output được quản lý bởi build; tránh đường dẫn dựa trên đầu vào chưa xác thực hoặc biến môi trường không tin cậy. Trong dự án thực tế, ưu tiên task `clean` do plugin cung cấp khi muốn dọn output build thông thường.
+This is an example using a built-in type for deletion. Only delete output directories managed by the build; avoid paths based on unvalidated inputs or untrusted environment variables. In real projects, prefer the `clean` task provided by plugins when wanting to clean normal build outputs.
 
-## 6. Một task thường với doLast phù hợp khi nào?
+## 6. When is a plain task with doLast appropriate?
 
-Không phải công việc nhỏ nào cũng cần một class. Với thao tác thuần túy để học Gradle, in thông báo hoặc một tác vụ điều phối ngắn, `tasks.register` kết hợp `doLast` là đủ.
+Not every small job needs a class. For pure Gradle learning exercises, printing a message, or a short orchestration task, `tasks.register` combined with `doLast` is enough.
 
-**File `build.gradle.kts` chạy được:**
+**Runnable `build.gradle.kts` file:**
 
 ~~~kotlin
 tasks.register("helloBuild") {
@@ -220,42 +220,42 @@ tasks.register("helloBuild") {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew -q helloBuild
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 .\gradlew.bat -q helloBuild
 ~~~
 
-Dòng stdout do task in:
+Stdout line printed by the task:
 
 ~~~text
 Hello from Gradle
 ~~~
 
-Một khối `doLast { ... }` là **action được đăng ký** cho task; code trong đó không chạy chỉ vì Gradle cấu hình build. `group`, `description` thuộc **mã cấu hình task**; chúng giúp task dễ tìm trong `./gradlew tasks`.
+A `doLast { ... }` block is an **action registered** on the task; code inside it does not run merely because Gradle configures the build. `group` and `description` belong to **task configuration code**; they help make the task easy to find in `./gradlew tasks`.
 
-Sử dụng task thường hợp lý khi:
+Using a plain task makes sense when:
 
-- Công việc rất nhỏ, chỉ dành cho project hiện tại.
-- Không cần validate nhiều input/parameters.
-- Không cần mô hình output, incremental build hay Build Cache.
-- Không có nhu cầu dùng lại logic ở nhiều module.
+- The work is very small and specific to the current project.
+- There is no need to validate many inputs/parameters.
+- There is no need for an output model, incremental build, or Build Cache.
+- There is no need to reuse the logic across multiple modules.
 
-**Không nên kéo dài kiểu này** để đọc nhiều file, xử lý dữ liệu phức tạp, gọi mạng hoặc ghi nhiều output mà không khai báo input/output. Một task `doLast` không có outputs thường được Gradle coi là cần chạy khi được yêu cầu; việc có một đoạn logic trong `doLast` không tự tạo cơ chế up-to-date hoặc cache.
+**Do not stretch this style** to read many files, process complex data, make network calls, or write multiple outputs without declaring inputs/outputs. A `doLast` task without outputs is normally considered by Gradle as needing to run whenever requested; having logic inside `doLast` does not automatically provide up-to-date or caching mechanisms.
 
-### 6.1. Anti-pattern: làm việc trong pha cấu hình
+### 6.1. Anti-pattern: doing work in the configuration phase
 
-Đoạn sau **không nên áp dụng** trong build thực:
+The following snippet **should not be used** in real builds:
 
 ~~~kotlin
 tasks.register("generateReport") {
-    // KHONG NEN: thuc thi IO ngay khi task duoc realize.
+    // DO NOT: perform IO immediately when the task is realized.
     val data = file("data/input.txt").readText()
 
     doLast {
@@ -264,33 +264,33 @@ tasks.register("generateReport") {
 }
 ~~~
 
-Việc đọc file nằm ngay trong **mã cấu hình task**, không phải action, khiến Gradle có thể đọc sớm ngay cả khi chỉ đang lập kế hoạch hoặc công cụ nào đó realize task. Dữ liệu cũng bị capture trong closure; điều này làm reasoning về Configuration Cache khó hơn.
+Reading the file sits right inside the **task configuration code**, not the action, causing Gradle to read it early even when only planning or when some tool realizes the task. The data is also captured in the closure; this makes reasoning about the Configuration Cache harder.
 
-Muốn xử lý file đúng cách: để **I/O vào execution**, công khai input/output với Gradle, không truy cập `Project`/script object trong action nếu không phù hợp với Configuration Cache; cách bền vững là một custom task type có kiểu.
+To handle files properly: put **I/O in execution**, expose inputs/outputs to Gradle, and do not access `Project`/script objects inside the action if incompatible with the Configuration Cache; the sustainable approach is a typed custom task type.
 
-## 7. Khi nào cần custom task type?
+## 7. When do you need a custom task type?
 
-Tạo custom task type khi công việc có **bản chất riêng**, không được task type có sẵn hỗ trợ đầy đủ và cần một hoặc nhiều đặc tính:
+Create a custom task type when the work has a **distinct nature**, is not adequately supported by built-in task types, and needs one or more characteristics:
 
-1. **Hợp đồng có kiểu:** input file, output file, chế độ xử lý, options, flags hoặc nhiều thuộc tính có validation rõ.
-2. **Incremental/up-to-date:** Gradle cần biết input nào ảnh hưởng output nào để bỏ qua việc không đổi.
-3. **Build Cache:** cần điều kiện cache rõ ràng khi task thực sự deterministic và có thể tái sử dụng kết quả.
-4. **Tái sử dụng:** nhiều module đăng ký cùng loại task với các input/output khác nhau.
-5. **Kiểm thử build logic:** tách một class, task action và cấu hình để dễ bảo trì, test độc lập hoặc đưa vào plugin.
-6. **Configuration Cache:** tránh action capture đối tượng không serialize được, dùng managed properties/provider theo cơ chế Gradle.
-7. **Phân định trách nhiệm:** task type định nghĩa **cách làm**, build script chỉ định **làm với dữ liệu nào**.
+1. **Typed contract:** input files, output files, processing modes, options, flags, or multiple properties with clear validation.
+2. **Incremental/up-to-date:** Gradle needs to know which inputs affect which outputs to skip unchanged work.
+3. **Build Cache:** clear cache conditions are needed when the task is genuinely deterministic and results can be reused.
+4. **Reusability:** multiple modules register the same task type with different inputs/outputs.
+5. **Testing build logic:** separating a class, task action, and configuration for easier maintenance, independent testing, or packaging into a plugin.
+6. **Configuration Cache:** avoiding actions that capture non-serializable objects, using managed properties/providers according to Gradle's mechanism.
+7. **Separation of concerns:** the task type defines **how to do it**, while the build script specifies **what data to do it with**.
 
-Ví dụ hợp lý: một công cụ của tổ chức cần đọc một file văn bản rồi chuyển đổi nội dung theo quy tắc nội bộ thành một file output, và được dùng ở nhiều subproject. Nếu không có plugin phù hợp, một `UppercaseTextTask` custom giúp xác định rõ input/output và action.
+Reasonable example: an organization's tool needs to read a text file, transform its contents according to internal rules into an output file, and be used across multiple subprojects. If no suitable plugin exists, a custom `UppercaseTextTask` helps clearly define inputs/outputs and the action.
 
-Ví dụ **không đáng** tạo class riêng: chỉ thêm một bản sao file bằng `Copy`, đổi định dạng ZIP bằng `Zip`, hoặc cấu hình task `Test` mà Java plugin đã tạo.
+Examples **not worth** creating a separate class for: just adding a file copy via `Copy`, changing a ZIP format via `Zip`, or configuring the `Test` task already created by the Java plugin.
 
-## 8. Ví dụ hoàn chỉnh: custom task type có InputFile, OutputFile và TaskAction
+## 8. Complete example: custom task type with InputFile, OutputFile, and TaskAction
 
-Ví dụ này nhận file UTF-8, biến toàn bộ chữ cái thành chữ hoa và ghi ra file UTF-8 khác. Logic đủ nhỏ để hiểu nhưng thể hiện cấu trúc của custom task type thật.
+This example takes a UTF-8 file, converts all letters to uppercase, and writes to another UTF-8 file. The logic is small enough to understand while demonstrating the structure of a real custom task type.
 
-### 8.1. Khai báo type trong build.gradle.kts
+### 8.1. Declaring the type in build.gradle.kts
 
-**File `build.gradle.kts` (độc lập):**
+**`build.gradle.kts` file (standalone):**
 
 ~~~kotlin
 import org.gradle.api.DefaultTask
@@ -333,31 +333,31 @@ tasks.register<UppercaseTextTask>("uppercaseMessage") {
 }
 ~~~
 
-**Phần trong class `UppercaseTextTask`:**
+**Inside the `UppercaseTextTask` class:**
 
-- `DefaultTask` là base class cho task tùy chỉnh.
-- `@get:InputFile` khai báo `sourceFile` là file đầu vào mà Gradle cần theo dõi.
-- `@get:PathSensitive(PathSensitivity.RELATIVE)` mô tả cách Gradle xét phần đường dẫn của file input; relative path giúp tránh khóa cache hoàn toàn vào absolute path của workspace khi semantics cho phép.
-- `@get:OutputFile` khai báo file kết quả.
-- `RegularFileProperty` là managed property cho file; Gradle hỗ trợ tính lazy và xác thực property.
-- `@TaskAction` đánh dấu method Gradle gọi khi task thực sự thực thi.
-- `@CacheableTask` khai báo task type có thể dùng Build Cache. **Chỉ nên đánh dấu như vậy khi output là hàm deterministic của những inputs được khai báo**. Trong ví dụ, input là nội dung file, output là chuỗi uppercase bằng API Kotlin; không phụ thuộc network hoặc đồng hồ.
+- `DefaultTask` is the base class for custom tasks.
+- `@get:InputFile` declares `sourceFile` as an input file that Gradle needs to track.
+- `@get:PathSensitive(PathSensitivity.RELATIVE)` describes how Gradle considers the path portion of the input file; a relative path avoids locking the cache completely to the workspace's absolute path when semantics permit.
+- `@get:OutputFile` declares the result file.
+- `RegularFileProperty` is a managed property for files; Gradle supports laziness and property validation.
+- `@TaskAction` marks the method Gradle invokes when the task actually executes.
+- `@CacheableTask` declares that the task type can use the Build Cache. **Only mark this when the output is a deterministic function of the declared inputs**. In this example, the input is file contents and the output is an uppercase string via Kotlin API; it does not depend on network or clock.
 
-**Phần đăng ký instance:**
+**Instance registration:**
 
-- `tasks.register<UppercaseTextTask>("uppercaseMessage")` tạo một task provider theo kiểu mới.
-- `sourceFile.set(...)` và `destinationFile.set(...)` cấu hình dữ liệu cần đọc/ghi; không chuyển đổi file ở thời điểm cấu hình.
-- `layout.projectDirectory.file(...)` trỏ tới input thuộc project; `layout.buildDirectory.file(...)` là provider cho output bên trong thư mục build.
+- `tasks.register<UppercaseTextTask>("uppercaseMessage")` creates a task provider of the new type.
+- `sourceFile.set(...)` and `destinationFile.set(...)` configure the data to read/write; they do not convert the file at configuration time.
+- `layout.projectDirectory.file(...)` points to an input in the project; `layout.buildDirectory.file(...)` is a provider for output inside the build directory.
 
-### 8.2. Chuẩn bị input và chạy thử
+### 8.2. Preparing input and testing
 
-Tạo thủ công file UTF-8 **`data/message.txt`** (UTF-8 không BOM) trong project, nội dung chính xác:
+Manually create the UTF-8 file **`data/message.txt`** (UTF-8 without BOM) in the project, with exact content:
 
 ~~~text
 hello gradle
 ~~~
 
-Sau đó chạy:
+Then run:
 
 ~~~bash
 # Linux/macOS
@@ -369,25 +369,25 @@ Sau đó chạy:
 .\gradlew.bat uppercaseMessage --console=plain
 ~~~
 
-Đọc file output `build/generated/message-uppercase.txt`. Nội dung chính xác:
+Read the output file `build/generated/message-uppercase.txt`. Exact content:
 
 ~~~text
 HELLO GRADLE
 ~~~
 
-Dòng này là **nội dung file**, không phải stdout được task in; task không dùng `println`. Trên console, Gradle hiển thị tên task/trạng thái tùy lần build và phiên bản, chẳng hạn chạy thực tế, `UP-TO-DATE` hoặc `FROM-CACHE`.
+This line is **file content**, not stdout printed by the task; the task does not use `println`. On the console, Gradle displays task names/statuses depending on the build run and version, such as actually executing, `UP-TO-DATE`, or `FROM-CACHE`.
 
-Lần chạy sau, nếu input/output không đổi và Gradle có đủ trạng thái cần thiết, task có thể được đánh dấu `UP-TO-DATE`. Để thử cơ chế Build Cache, có thể chạy:
+On subsequent runs, if inputs/outputs have not changed and Gradle has the necessary state, the task can be marked `UP-TO-DATE`. To test the Build Cache mechanism, you can run:
 
 ~~~bash
 ./gradlew uppercaseMessage --build-cache
 ~~~
 
-Cờ `--build-cache` bật dùng Build Cache cho lời gọi; **không bảo đảm** lần nào cũng có cache hit. Task có thể cần chạy để tạo cache entry lần đầu, hoặc build bị thay đổi đầu vào/implementation.
+The `--build-cache` flag enables using the Build Cache for the invocation; it **does not guarantee** a cache hit every time. The task may need to run to create a cache entry on the first run, or if the build has input/implementation changes.
 
-### 8.3. Thử nhiều instance cùng một type
+### 8.3. Trying multiple instances of the same type
 
-Nếu có hai file input khác nhau, bạn chỉ cần đăng ký thêm task, **không copy toàn bộ method convert**:
+If you have two different input files, you just register another task, **without copying the entire convert method**:
 
 ~~~kotlin
 tasks.register<UppercaseTextTask>("uppercaseNotes") {
@@ -398,62 +398,62 @@ tasks.register<UppercaseTextTask>("uppercaseNotes") {
 }
 ~~~
 
-Đây là **snippet bổ sung** cho file ở mục 8.1 (vì sử dụng type `UppercaseTextTask` đã được khai báo). Mỗi instance có input/output của riêng nó, nhưng cùng một implementation. Khi thêm instance, phải bảo đảm output không bị hai task khác nhau cùng ghi vào một đường dẫn; overlapping outputs làm kết quả và cache khó dự đoán.
+This is an **additional snippet** for the file in section 8.1 (since it uses the already-declared `UppercaseTextTask` type). Each instance has its own input/output, but shares the same implementation. When adding instances, ensure that outputs are not written to the same path by two different tasks; overlapping outputs make results and caching unpredictable.
 
-## 9. Vì sao phải khai báo input/output?
+## 9. Why must inputs/outputs be declared?
 
-Gradle không thể biết công việc của custom code nếu bạn chỉ đọc và ghi file bằng Java/Kotlin API mà không khai báo. Các annotation giúp Gradle biết:
+Gradle cannot know what custom code does if you merely read and write files using Java/Kotlin APIs without declaring them. Annotations help Gradle know:
 
-- Input nào khiến kết quả có thể thay đổi.
-- Output nào thuộc task.
-- Task có thể bỏ qua vì `UP-TO-DATE` hay cần chạy lại.
-- Có thể lưu/khôi phục kết quả trong Build Cache hay không.
-- Task có được validate đầy đủ trước khi chạy hay không.
+- Which inputs can cause the result to change.
+- Which outputs belong to the task.
+- Whether the task can be skipped as `UP-TO-DATE` or needs to rerun.
+- Whether results can be stored/restored in the Build Cache.
+- Whether the task is properly validated before running.
 
-Một số annotation cần nhận diện:
+Some annotations to recognize:
 
-| Annotation / kiểu | Mục đích | Ví dụ |
+| Annotation / type | Purpose | Example |
 | --- | --- | --- |
-| `@Input` | Giá trị dữ liệu, flag hoặc option | `Property<String>`, `Property<Boolean>` |
-| `@InputFile` | Một file đầu vào | `RegularFileProperty` |
-| `@InputFiles` | Nhiều file đầu vào | `ConfigurableFileCollection` |
-| `@InputDirectory` | Thư mục đầu vào | `DirectoryProperty` |
-| `@Classpath` | Một classpath; áp dụng normalization phù hợp | Dependency classpath của task |
-| `@PathSensitive` | Xác định cách đường dẫn đóng góp vào fingerprint | `PathSensitivity.RELATIVE` |
-| `@OutputFile` | File đầu ra | `RegularFileProperty` |
-| `@OutputDirectory` | Thư mục đầu ra | `DirectoryProperty` |
-| `@Nested` | Object phức tạp chứa properties tiếp tục được Gradle phân tích | Nhóm tùy chọn có kiểu |
-| `@Internal` | Không tham gia mô hình input/output | Thuộc tính chỉ phục vụ nội bộ, không quyết định kết quả |
-| `@Optional` | Input hợp lệ khi không có | Chỉ dùng với property có thể vắng mặt theo hợp đồng |
-| `@TaskAction` | Phương thức thực hiện công việc của task | `fun convert()` |
+| `@Input` | Data value, flag, or option | `Property<String>`, `Property<Boolean>` |
+| `@InputFile` | A single input file | `RegularFileProperty` |
+| `@InputFiles` | Multiple input files | `ConfigurableFileCollection` |
+| `@InputDirectory` | Input directory | `DirectoryProperty` |
+| `@Classpath` | A classpath; applies appropriate normalization | Task dependency classpath |
+| `@PathSensitive` | Specifies how paths contribute to the fingerprint | `PathSensitivity.RELATIVE` |
+| `@OutputFile` | Output file | `RegularFileProperty` |
+| `@OutputDirectory` | Output directory | `DirectoryProperty` |
+| `@Nested` | Complex object containing properties further analyzed by Gradle | Typed option group |
+| `@Internal` | Does not participate in the input/output model | Property for internal use only, does not determine output |
+| `@Optional` | Input is valid when absent | Only use with properties allowed to be absent by contract |
+| `@TaskAction` | Method performing the task's work | `fun convert()` |
 
-Đừng đánh dấu property thật sự ảnh hưởng output là `@Internal` chỉ để tránh lỗi validation; điều đó có thể dẫn tới kết quả cũ được tái sử dụng sai.
+Do not mark a property that truly affects the output as `@Internal` just to avoid validation errors; that can lead to stale results being wrongly reused.
 
-**Input mang nội dung nhạy cảm:** không đưa secret vào output, task logs hoặc cache một cách tùy tiện; với dữ liệu nhạy cảm, xem chính sách cache và isolation của CI. Không coi `@Input` là một kho bảo mật secret.
+**Inputs with sensitive content:** do not arbitrarily put secrets into outputs, task logs, or caches; for sensitive data, review cache policies and CI isolation. Do not treat `@Input` as a secret vault.
 
-### 9.1. @CacheableTask không phải “bật nhanh” cho mọi thứ
+### 9.1. @CacheableTask is not a "quick toggle" for everything
 
-Chỉ đánh dấu task type có thể cache khi:
+Only mark a task type as cacheable when:
 
-1. Output có thể tái tạo hoàn toàn từ các input được khai báo, phiên bản implementation và môi trường ảnh hưởng được mô hình hóa.
-2. Không dựa vào thời gian thực, số ngẫu nhiên không kiểm soát, trạng thái mạng hoặc dữ liệu bên ngoài không khai báo.
-3. Không tạo tác dụng phụ ngoài output đã khai báo.
-4. Việc tái sử dụng output ở máy khác là hợp lệ và an toàn.
+1. The output can be completely reproduced from the declared inputs, implementation version, and modeled influencing environment.
+2. It does not rely on wall-clock time, uncontrolled random numbers, network state, or undeclared external data.
+3. It produces no side effects outside the declared outputs.
+4. Reusing outputs on another machine is valid and safe.
 
-Task publish artifact, gửi email, deploy, đổi trạng thái server hoặc thực hiện giao dịch bên ngoài thường **không phù hợp** với cách cache output như một phép chuyển đổi file. Nên dùng plugin chuyên dụng hoặc custom task có semantics rõ về idempotency, credentials, retry và failure; không gắn `@CacheableTask` chỉ để tăng tốc.
+Tasks that publish artifacts, send emails, deploy, modify server state, or perform external transactions are usually **not suitable** for caching outputs like a file transformation. Use dedicated plugins or custom tasks with clear semantics for idempotency, credentials, retries, and failures; do not attach `@CacheableTask` just to speed things up.
 
-## 10. Task type đặt ở đâu: build.gradle.kts, buildSrc hay plugin riêng?
+## 10. Where to place task types: build.gradle.kts, buildSrc, or a separate plugin?
 
-Việc đặt class trong build script như mục 8 giúp học nhanh, nhưng khi build logic lớn nên tách code:
+Placing the class in the build script as in section 8 helps you learn quickly, but when build logic grows you should separate the code:
 
-| Nơi đặt logic | Phù hợp khi | Lưu ý |
+| Placement | Suitable when | Notes |
 | --- | --- | --- |
-| `build.gradle.kts` | Demo, một task nhỏ và chỉ một project | Khó tái sử dụng rộng; script phình to nếu có nhiều class |
-| `buildSrc/src/main/kotlin/` | Logic dùng trong cùng một multi-project build | `buildSrc` là build riêng; thay đổi có thể tác động cấu hình các project |
-| Included build/convention plugins như `build-logic` | Nhiều module cần quy tắc chung | Có thể kiểm thử, versioning và tách ranh giới rõ |
-| Gradle plugin riêng | Logic cần chia sẻ giữa repository hoặc tổ chức | Cần duy trì API, test, phân phối và khả năng tương thích |
+| `build.gradle.kts` | Demos, a single small task, and only one project | Hard to reuse broadly; scripts bloat if there are many classes |
+| `buildSrc/src/main/kotlin/` | Logic used within the same multi-project build | `buildSrc` is a separate build; changes can impact configuration across projects |
+| Included build/convention plugins like `build-logic` | Multiple modules need shared rules | Can be tested, versioned, and keeps clear boundaries |
+| Standalone Gradle plugin | Logic needs to be shared across repositories or organizations | Requires maintaining APIs, tests, distribution, and compatibility |
 
-**Ví dụ cấu trúc khi tách build logic:**
+**Example structure when separating build logic:**
 
 ~~~text
 my-project/
@@ -467,13 +467,13 @@ my-project/
         └── UppercaseTextTask.kt
 ~~~
 
-Ở đây, class đặt trong `UppercaseTextTask.kt` và build script chỉ đăng ký task/configure properties. Đây là **sơ đồ minh họa**, không phải file buildSrc hoàn chỉnh: khi tách code thật, buildSrc cần plugin/dependencies Gradle thích hợp, khai báo class, package và import tương ứng. Với nhiều repository, convention plugin hoặc plugin chuyên dụng thường dễ kiểm soát hơn các đoạn script copy/paste.
+Here, the class sits in `UppercaseTextTask.kt` and the build script only registers the task/configures properties. This is an **illustrative diagram**, not a complete buildSrc setup: when actually separating code, buildSrc needs appropriate Gradle plugins/dependencies, class declarations, packages, and corresponding imports. Across multiple repositories, convention plugins or dedicated plugins are usually easier to control than copy/pasted script snippets.
 
-Lựa chọn điểm đặt phụ thuộc phạm vi dùng lại. **Tạo type riêng** không đồng nghĩa bắt buộc **xuất bản một plugin riêng** ngay từ đầu.
+The choice of placement depends on the scope of reuse. **Creating a custom type** does not automatically require **publishing a separate plugin** from the start.
 
-## 11. So sánh Kotlin DSL và Groovy DSL cho task type
+## 11. Comparing Kotlin DSL and Groovy DSL for task types
 
-Nếu chỉ dùng task có sẵn, hai DSL khác nhau chủ yếu ở cú pháp.
+If only using built-in tasks, the two DSLs differ mainly in syntax.
 
 **Kotlin DSL:**
 
@@ -495,7 +495,7 @@ tasks.register('copyDocs', Copy) {
 }
 ~~~
 
-Với custom task type, Kotlin thường dùng abstract properties và getter annotations:
+For custom task types, Kotlin commonly uses abstract properties and getter annotations:
 
 ~~~kotlin
 @get:InputFile
@@ -503,17 +503,17 @@ abstract val sourceFile: RegularFileProperty
 
 @TaskAction
 fun convert() {
-    // Thuc thi cong viec
+    // Perform the work
 }
 ~~~
 
-Trong Groovy, type tương đương có thể khai báo abstract getters/properties và các annotation Gradle; cú pháp sẽ khác nhưng **hợp đồng Gradle về input/output/action không thay đổi**. Không dùng cú pháp method call Groovy trong file `.gradle.kts`; Kotlin DSL kiểm tra type và overload của API.
+In Groovy, an equivalent type can declare abstract getters/properties and Gradle annotations; the syntax differs, but **Gradle's contract regarding inputs/outputs/actions does not change**. Do not use Groovy method call syntax in `.gradle.kts` files; Kotlin DSL enforces API types and overloads.
 
-Cần tra đúng tài liệu của task type, thay vì giả định vì cả hai có cặp `{ ... }` nên cú pháp bên trong giống nhau hoàn toàn.
+Consult the exact documentation for the task type rather than assuming that because both have `{ ... }` braces the syntax inside is completely identical.
 
-## 12. Lazy configuration: register, named và configureEach
+## 12. Lazy configuration: register, named, and configureEach
 
-Custom task type nên được kết hợp với **Task Configuration Avoidance** để không tạo/cấu hình mọi task quá sớm.
+Custom task types should be combined with **Task Configuration Avoidance** to avoid creating/configuring every task too early.
 
 ~~~kotlin
 val docsCopy = tasks.register<Copy>("docsCopy") {
@@ -526,134 +526,134 @@ tasks.register("prepareDocs") {
 }
 ~~~
 
-Đây là snippet dùng type `Copy` và `Task` trong build script, mô tả việc dùng **`TaskProvider`** trong quan hệ dependency. `dependsOn(docsCopy)` cho Gradle biết khi chạy `prepareDocs` thì `docsCopy` phải được thực thi trước nếu cần. Một task chưa được chọn vẫn không tự chạy action.
+This is a snippet using `Copy` and `Task` in a build script, illustrating the use of **`TaskProvider`** in a dependency relationship. `dependsOn(docsCopy)` tells Gradle that when running `prepareDocs`, `docsCopy` must be executed first if needed. An unselected task still will not run its action automatically.
 
-Những API thường gặp:
+Common APIs:
 
-- `tasks.register<Type>("name") { ... }`: đăng ký task mới theo cách lazy.
-- `tasks.named<Type>("name") { ... }`: cấu hình task đã được đăng ký theo type và tên.
-- `tasks.withType<Type>().configureEach { ... }`: cấu hình các task thuộc type theo cách lazy.
-- `tasks.getByName("name")` và một số API `create(...)`: có thể realize task sớm; tránh dùng chỉ để truy cập property có thể cấu hình qua provider.
+- `tasks.register<Type>("name") { ... }`: registers a new task lazily.
+- `tasks.named<Type>("name") { ... }`: configures an already-registered task by type and name.
+- `tasks.withType<Type>().configureEach { ... }`: configures tasks of a type lazily.
+- `tasks.getByName("name")` and some `create(...)` APIs: can realize tasks early; avoid using them merely to access properties configurable via providers.
 
-**Sự khác biệt quan trọng:** mã trong khối `register`/`named` dùng để **cấu hình** khi task được realize; `doLast` hoặc `@TaskAction` làm công việc khi task **thực thi**, và có thể không chạy nếu task đã `UP-TO-DATE`, được khôi phục `FROM-CACHE`, bị skip hoặc không thuộc task graph.
+**Important distinction:** code inside `register`/`named` blocks is used for **configuration** when the task is realized; `doLast` or `@TaskAction` does work when the task **executes**, and may not run if the task is already `UP-TO-DATE`, restored `FROM-CACHE`, skipped, or not in the task graph.
 
-## 13. Configuration Cache và custom task type
+## 13. Configuration Cache and custom task types
 
-**Configuration Cache** lưu một phần mô hình cấu hình build để tái sử dụng ở những lần chạy sau. Với custom task type:
+The **Configuration Cache** stores part of the build configuration model for reuse in subsequent runs. For custom task types:
 
-- Khai báo input/output dưới dạng managed properties và provider.
-- Tránh đọc file, mở network, ghi output hoặc tính toán nặng trong lúc cấu hình.
-- Không truy cập `project`, `Task.project` hay script instance tùy tiện bên trong `@TaskAction`; một số truy cập như vậy bị cấm khi chạy với Configuration Cache.
-- Dùng `layout.projectDirectory` và `layout.buildDirectory` trong lúc cấu hình để gán provider; action sử dụng giá trị property đã cấu hình thay vì hỏi lại `Project`.
-- Tránh capture các object/services không hỗ trợ serialization trong action.
-- Kiểm tra plugin/task khi bật `--configuration-cache` và xử lý báo cáo vi phạm; không giả định custom task sẽ tương thích chỉ nhờ có `@TaskAction`.
+- Declare inputs/outputs as managed properties and providers.
+- Avoid reading files, opening network connections, writing outputs, or performing heavy computation during configuration.
+- Do not arbitrarily access `project`, `Task.project`, or script instances inside `@TaskAction`; such accesses are forbidden when running with the Configuration Cache.
+- Use `layout.projectDirectory` and `layout.buildDirectory` during configuration to assign providers; the action uses configured property values rather than querying `Project` again.
+- Avoid capturing objects/services that do not support serialization inside actions.
+- Test plugins/tasks with `--configuration-cache` enabled and resolve any violation reports; do not assume a custom task is compatible simply by having `@TaskAction`.
 
-Ví dụ ở mục 8 cố ý chuyển input/output file qua `RegularFileProperty` và để `convert()` chỉ dùng properties của task. Đây là mô hình phù hợp hơn việc để action gọi `project.file(...)` hoặc đọc property của `Project`.
+The example in section 8 deliberately passes input/output files via `RegularFileProperty` and keeps `convert()` using only task properties. This is a more suitable model than having the action call `project.file(...)` or read `Project` properties.
 
-**Configuration Cache khác Build Cache:** cái thứ nhất giảm chi phí **cấu hình build**; cái thứ hai tái sử dụng **output task**. Một task type có thể tuân thủ Configuration Cache nhưng không cacheable, hoặc cacheable mà build logic xung quanh vẫn có vấn đề với Configuration Cache.
+**Configuration Cache differs from Build Cache:** the first reduces **build configuration** cost; the second reuses **task outputs**. A task type can be Configuration Cache compliant without being cacheable, or cacheable while surrounding build logic still has issues with the Configuration Cache.
 
-## 14. Những lỗi phổ biến khi quyết định và triển khai
+## 14. Common mistakes when deciding and implementing
 
-| Dấu hiệu | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| Tự viết hàm copy file dài dòng bằng `doLast` | Không tận dụng task type `Copy` | Thay bằng `tasks.register<Copy>` với `from`/`into` |
-| Task custom chạy lại mọi lần dù input không đổi | Không khai báo input/output, hoặc có output không ổn định | Dùng properties và annotations đúng hợp đồng |
-| Task custom báo lỗi input file chưa được cấp | `@InputFile` không có giá trị/file hợp lệ | Cấu hình `sourceFile.set(...)`; bảo đảm file tồn tại hoặc đổi hợp đồng cho đúng |
-| Task không tái sử dụng được output từ Build Cache | Chưa đánh dấu cacheable, cache chưa bật hoặc cache miss | Chỉ dùng `@CacheableTask` khi deterministic; kiểm tra `--build-cache` |
-| Cùng output bị hai task ghi | Output paths chồng chéo | Tách riêng output của từng task hoặc thiết kế ownership rõ |
-| Dùng `Sync` khiến file trong đích bị xóa | Không hiểu Sync quản lý toàn bộ destination | Dùng thư mục staging riêng hoặc chuyển sang `Copy` |
-| Dùng `Delete` và xóa nhầm dữ liệu | Đường dẫn quá rộng hoặc không được kiểm tra | Chỉ xóa output biết rõ, không dùng path do input không tin cậy |
-| `Unresolved reference: from` | Đăng ký task thường chứ không phải `Copy` | Chỉ rõ type `register<Copy>` |
-| `@TaskAction` dùng `project.file` rồi Configuration Cache báo lỗi | Action truy cập Project lúc execution | Truyền `RegularFileProperty` từ cấu hình, chỉ dùng property trong action |
-| Nhiều subproject copy/paste task logic | Chưa tách thành type/plugin dùng chung | Đưa type vào build logic chung, đăng ký các instances khác nhau |
-| Dùng `@Internal` để né task validation | Gradle không biết input thật | Khai báo `@Input...`/`@Output...` đúng, không che dữ liệu ảnh hưởng output |
-| Task deploy bị gắn `@CacheableTask` | Side effects ngoài Gradle output không cache-safe | Bỏ cacheability, dùng plugin hoặc task type phù hợp |
-| Build script bị chậm do đọc file khi cấu hình | I/O đặt sai thời điểm | Chuyển vào `@TaskAction`, khai báo input, dùng providers |
+| Writing a verbose file-copy function using `doLast` | Not leveraging the `Copy` task type | Replace with `tasks.register<Copy>` with `from`/`into` |
+| Custom task reruns every time even when inputs are unchanged | Inputs/outputs not declared, or unstable outputs | Use properties and annotations matching the contract |
+| Custom task errors saying input file was not provided | `@InputFile` lacks a value/valid file | Configure `sourceFile.set(...)`; ensure file exists or adjust contract properly |
+| Task does not reuse outputs from Build Cache | Not marked cacheable, cache not enabled, or cache miss | Only use `@CacheableTask` when deterministic; test with `--build-cache` |
+| Same output written by two tasks | Overlapping output paths | Separate each task's outputs or design clear ownership |
+| Using `Sync` causes destination files to be deleted | Not understanding `Sync` manages the entire destination | Use a dedicated staging directory or switch to `Copy` |
+| Using `Delete` accidentally deletes data | Path too broad or unvalidated | Only delete well-known outputs, never use paths from untrusted inputs |
+| `Unresolved reference: from` | Registered a plain task instead of `Copy` | Specify the type `register<Copy>` |
+| `@TaskAction` uses `project.file` and Configuration Cache fails | Action accesses Project at execution time | Pass `RegularFileProperty` from configuration, use only properties in action |
+| Multiple subprojects copy/paste task logic | Not extracted into a shared type/plugin | Move type into shared build logic, register distinct instances |
+| Using `@Internal` to bypass task validation | Gradle is unaware of real inputs | Declare `@Input...`/`@Output...` properly, do not hide data affecting outputs |
+| Deploy task annotated with `@CacheableTask` | Side effects outside Gradle outputs are not cache-safe | Remove cacheability, use an appropriate plugin or task type |
+| Build script is slow due to file reading during configuration | I/O placed in the wrong phase | Move into `@TaskAction`, declare inputs, use providers |
 
-### 14.1. Cách chẩn đoán từng bước
+### 14.1. Step-by-step diagnosis
 
-Nếu thấy task chạy chậm hoặc bất ngờ chạy lại:
+If a task seems slow or reruns unexpectedly:
 
 ~~~bash
-# Quan sát lý do task được chạy hoặc bị bỏ qua
+# Observe why the task executed or was skipped
 ./gradlew uppercaseMessage --info --console=plain
 
-# Kiểm tra cơ chế Build Cache khi task type đáp ứng điều kiện
+# Check Build Cache behavior when the task type meets requirements
 ./gradlew uppercaseMessage --build-cache --info --console=plain
 
-# Kiểm tra Configuration Cache
+# Check Configuration Cache
 ./gradlew uppercaseMessage --configuration-cache --console=plain
 
-# Chạy lại task, bỏ qua up-to-date checks theo cơ chế Gradle
+# Rerun the task, bypassing up-to-date checks via Gradle's mechanism
 ./gradlew uppercaseMessage --rerun-tasks --console=plain
 ~~~
 
-Dùng những lệnh trên khi project có task `uppercaseMessage` từ mục 8. Những cờ này có vai trò khác nhau:
+Use these commands when the project has the `uppercaseMessage` task from section 8. These flags serve different purposes:
 
-- `--info` bổ sung thông tin chẩn đoán; không nên chia sẻ log chưa kiểm tra secret.
-- `--build-cache` yêu cầu sử dụng Build Cache cho những task cacheable, không chắc chắn sẽ tạo `FROM-CACHE`.
-- `--configuration-cache` thử lưu/tái sử dụng cấu hình nếu build logic đáp ứng yêu cầu.
-- `--rerun-tasks` bỏ qua up-to-date thông thường để yêu cầu thực thi lại task; vẫn không biến một task bị disable hoặc thiếu input thành task chạy thành công.
+- `--info` adds diagnostic details; do not share logs without checking for secrets.
+- `--build-cache` requests using the Build Cache for cacheable tasks, without guaranteeing `FROM-CACHE`.
+- `--configuration-cache` attempts to store/reuse configuration if the build logic meets requirements.
+- `--rerun-tasks` bypasses normal up-to-date checks to force task re-execution; it still does not turn a disabled task or one missing inputs into a successful run.
 
-Quan sát thêm vị trí output thật và task graph, không chỉ dựa vào một dòng log.
+Also inspect the actual output location and task graph, rather than relying solely on a single log line.
 
-## 15. Bài tập tình huống: lựa chọn giải pháp đúng
+## 15. Scenario exercises: choosing the right solution
 
-**Bài 1.** Bạn cần gộp thư mục hướng dẫn từ hai module vào một thư mục staging. Nên viết custom `MergeDocsTask` không?  
-**Gợi ý:** trước tiên thử `Copy` hoặc `Sync`, khai báo nhiều `from` và `into`. Nếu chỉ cần tập hợp file, type có sẵn có thể đáp ứng. Xem xung đột tên file và ownership destination.
+**Exercise 1.** You need to merge documentation directories from two modules into one staging directory. Should you write a custom `MergeDocsTask`?  
+**Hint:** first try `Copy` or `Sync`, declaring multiple `from`s and an `into`. If you just need to collect files, built-in types may suffice. Watch for filename collisions and destination ownership.
 
-**Bài 2.** Nhóm muốn đổi `testLogging` hoặc dùng JUnit Platform cho tất cả test tasks. Nên tạo một subclass của `Test`?  
-**Đáp án:** thường không; cấu hình `tasks.withType<Test>().configureEach { ... }`. `Test` đã có cơ chế chạy test và báo cáo.
+**Exercise 2.** The team wants to change `testLogging` or use JUnit Platform for all test tasks. Should you create a subclass of `Test`?  
+**Answer:** usually no; configure `tasks.withType<Test>().configureEach { ... }`. `Test` already has the test execution and reporting mechanisms.
 
-**Bài 3.** Bạn cần parse một định dạng nội bộ, kiểm tra schema, phát sinh file Java source theo quy tắc doanh nghiệp và dùng cho nhiều module. Lựa chọn nào?  
-**Đáp án:** nếu chưa có plugin phù hợp, custom task type có `@InputFile`/`@OutputDirectory` hoặc các properties thích hợp, `@TaskAction`, khai báo quan hệ với biên dịch; đưa vào convention/plugin để tái sử dụng.
+**Exercise 3.** You need to parse an internal format, validate a schema, generate Java source files following enterprise rules, and use it across many modules. Which option?  
+**Answer:** if no suitable plugin exists yet, a custom task type with `@InputFile`/`@OutputDirectory` or appropriate properties, `@TaskAction`, and declared relationships with compilation; place it in a convention/plugin for reuse.
 
-**Bài 4.** Tác vụ chỉ in `Welcome developers` khi chạy một lệnh thủ công. Có cần tạo type không?  
-**Đáp án:** không; task thường với `doLast` là đủ.
+**Exercise 4.** A task only prints `Welcome developers` when run manually. Do you need to create a type?  
+**Answer:** no; a plain task with `doLast` is sufficient.
 
-**Bài 5.** Hai task đều tạo `build/result.txt` và bạn muốn cache output cả hai. Ổn không?  
-**Đáp án:** không nên; overlapping outputs khiến ownership và việc theo dõi/caching không tin cậy. Mỗi task nên có output riêng hoặc thiết kế lại pipeline.
+**Exercise 5.** Two tasks both generate `build/result.txt` and you want to cache both outputs. Is that fine?  
+**Answer:** no; overlapping outputs make ownership and tracking/caching unreliable. Each task should have its own output or redesign the pipeline.
 
-**Bài 6.** Cần tự đồng bộ thư mục nhưng không được xóa file do người dùng thêm vào destination. Chọn `Sync` hay `Copy`?  
-**Đáp án:** thường chọn `Copy`, vì `Sync` có semantics xóa file không thuộc nguồn trong vùng đích.
+**Exercise 6.** Need to sync a directory automatically without deleting files added by users in the destination. Choose `Sync` or `Copy`?  
+**Answer:** usually choose `Copy`, because `Sync` has semantics that delete files in the destination not present in the source.
 
-**Bài 7.** Custom task đã có `@TaskAction` nhưng vẫn không `UP-TO-DATE`. Vì sao?  
-**Đáp án:** `@TaskAction` chỉ đánh dấu phương thức thực thi, không tự định nghĩa inputs/outputs; cần khai báo chính xác các properties và kiểm tra task outcome.
+**Exercise 7.** A custom task already has `@TaskAction` yet still never becomes `UP-TO-DATE`. Why?  
+**Answer:** `@TaskAction` only marks the execution method and does not define inputs/outputs; you need to declare properties accurately and check the task outcome.
 
-**Bài 8.** Task chạy network API để publish release. Có nên đánh dấu `@CacheableTask` để lần hai không gửi request?  
-**Đáp án:** không dùng Build Cache thay cho semantics của thao tác publish. Ưu tiên plugin chuyên dụng và kiểm soát idempotency/credentials/failure; external side effects không được mô hình hóa thành output cache thông thường.
+**Exercise 8.** A task calls a network API to publish a release. Should you mark it `@CacheableTask` so the second run does not send requests?  
+**Answer:** do not use the Build Cache as a substitute for publish operation semantics. Prefer dedicated plugins and control idempotency/credentials/failure; external side effects should not be modeled as ordinary output caches.
 
-**Bài 9.** Bạn đang dùng `tasks.register<Copy>("copyDocs")` ở nhiều project, chỉ khác nguồn và đích. Có cần clone class Copy?  
-**Đáp án:** không; đăng ký các instances từ `Copy` hoặc đặt quy tắc đăng ký chung trong convention plugin khi số module lớn.
+**Exercise 9.** You use `tasks.register<Copy>("copyDocs")` across multiple projects, differing only in source and destination. Do you need to clone the Copy class?  
+**Answer:** no; register instances of `Copy`, or put shared registration rules in a convention plugin when the number of modules grows.
 
-**Bài 10.** Người viết task gọi `project.file(...)` trong `@TaskAction` và bật Configuration Cache thì báo lỗi. Cách sửa?  
-**Đáp án:** chuyển việc xác định file sang cấu hình task, truyền bằng `RegularFileProperty`/`DirectoryProperty` và để action chỉ dùng property đã cấp; tránh truy cập Project lúc execution.
+**Exercise 10.** A task author called `project.file(...)` inside `@TaskAction`, and enabling Configuration Cache raises an error. How to fix?  
+**Answer:** move file resolution to task configuration, pass it via `RegularFileProperty`/`DirectoryProperty`, and have the action only use the provided property; avoid accessing Project at execution time.
 
-## 16. Checklist khi thiết kế một công việc Gradle mới
+## 16. Checklist when designing a new Gradle task
 
-Trước khi viết custom task type, hãy tự trả lời:
+Before writing a custom task type, ask yourself:
 
-- [ ] Có task type/plugin đã xử lý được nghiệp vụ này chưa?
-- [ ] Chỉ cần cấu hình task được plugin tạo hay cần đăng ký một task instance mới?
-- [ ] Nếu viết `doLast`, công việc có thực sự nhỏ và không cần hợp đồng input/output phức tạp?
-- [ ] Nếu tạo custom task type, input/output đã được khai báo đúng và có thể validate chưa?
-- [ ] Task action có tránh thực hiện I/O tại pha configuration không?
-- [ ] Output có do task sở hữu riêng và không chồng chéo với task khác không?
-- [ ] Task có deterministic, không có side effects và thực sự phù hợp với `@CacheableTask` không?
-- [ ] Có dùng `TaskProvider`, `register`/`named`/`configureEach` để giữ cấu hình lazy không?
-- [ ] Có cân nhắc Configuration Cache, secret handling và các plugin liên quan không?
-- [ ] Logic sẽ chỉ sống trong project hay cần tách thành build logic/plugin dùng chung?
-- [ ] Đã kiểm tra task outcome và output thật thay vì suy từ tên task chưa?
+- [ ] Is there already a task type/plugin handling this logic?
+- [ ] Do I only need to configure a plugin-created task, or register a new task instance?
+- [ ] If writing `doLast`, is the job truly small and free of complex input/output contracts?
+- [ ] If creating a custom task type, are inputs/outputs properly declared and validatable?
+- [ ] Does the task action avoid performing I/O during the configuration phase?
+- [ ] Are outputs exclusively owned by the task and non-overlapping with other tasks?
+- [ ] Is the task deterministic, free of side effects, and genuinely suitable for `@CacheableTask`?
+- [ ] Are `TaskProvider` and `register`/`named`/`configureEach` used to keep configuration lazy?
+- [ ] Have Configuration Cache, secret handling, and related plugins been considered?
+- [ ] Should the logic live only in the project or be extracted into shared build logic/plugins?
+- [ ] Have task outcomes and actual outputs been verified rather than inferred from task names?
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official references
 
-- [Gradle — Working with Tasks](https://docs.gradle.org/current/userguide/more_about_tasks.html): các task types, task actions và cấu hình.
-- [Gradle — Implementing Custom Tasks](https://docs.gradle.org/current/userguide/implementing_custom_tasks.html): phát triển task class, properties và `@TaskAction`.
-- [Gradle — Incremental Builds](https://docs.gradle.org/current/userguide/incremental_build.html): khai báo inputs/outputs và up-to-date checks.
-- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): cacheability và tái sử dụng output.
+- [Gradle — Working with Tasks](https://docs.gradle.org/current/userguide/more_about_tasks.html): task types, task actions, and configuration.
+- [Gradle — Implementing Custom Tasks](https://docs.gradle.org/current/userguide/implementing_custom_tasks.html): developing task classes, properties, and `@TaskAction`.
+- [Gradle — Incremental Builds](https://docs.gradle.org/current/userguide/incremental_build.html): declaring inputs/outputs and up-to-date checks.
+- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): cacheability and output reuse.
 - [Gradle — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): `register`, `named`, `configureEach`, `TaskProvider`.
-- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): các điều kiện để tái sử dụng trạng thái cấu hình.
-- [Gradle — Authoring Maintainable Builds](https://docs.gradle.org/current/userguide/organizing_gradle_projects.html): tổ chức build logic và module.
-- [Gradle Kotlin DSL API](https://docs.gradle.org/current/kotlin-dsl/): chữ ký chính xác của `Copy`, `Sync`, `Zip`, `DefaultTask` và task APIs.
+- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): conditions for reusing configuration state.
+- [Gradle — Authoring Maintainable Builds](https://docs.gradle.org/current/userguide/organizing_gradle_projects.html): organizing build logic and modules.
+- [Gradle Kotlin DSL API](https://docs.gradle.org/current/kotlin-dsl/): exact signatures of `Copy`, `Sync`, `Zip`, `DefaultTask`, and task APIs.
 
-**Kết luận:** không viết custom task type chỉ vì muốn thêm một task có tên mới. **Tái sử dụng task/plugin có sẵn trước**, cấu hình hoặc đăng ký instance theo nhu cầu; `doLast` dành cho việc nhỏ; custom task type dành cho logic đặc thù cần hợp đồng input/output, kiểm thử, cacheability và tái sử dụng rõ ràng.
+**Conclusion:** do not write a custom task type just because you want to add a task with a new name. **Reuse existing tasks/plugins first**, configure or register instances as needed; `doLast` is for small jobs; custom task types are for specialized logic requiring clear input/output contracts, testing, cacheability, and reusability.

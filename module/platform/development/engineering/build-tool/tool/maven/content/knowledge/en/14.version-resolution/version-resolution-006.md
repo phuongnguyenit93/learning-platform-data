@@ -1,34 +1,34 @@
-# Thay đổi phiên bản dependency trong Maven: khai báo trực tiếp và quản lý tập trung
+# Changing Dependency Versions in Maven: Direct Declarations vs. Centralized Management
 
-## 1. Vì sao thay một phiên bản có thể ảnh hưởng cả hệ thống?
+## 1. Why Can Changing One Version Affect the Entire System?
 
-Giả sử nhóm phát triển có nhiều module Maven cùng sử dụng `org.apache.commons:commons-lang3`. Một module khai `3.14.0`, module khác dùng `3.17.0`, còn một thư viện bắc cầu yêu cầu một bản cũ hơn. Sau một lần nâng cấp, người học thấy:
+Suppose a development team has multiple Maven modules sharing `org.apache.commons:commons-lang3`. One module declares `3.14.0`, another uses `3.17.0`, and a transitive library requests an older version. After an upgrade, developers notice:
 
-- Chạy `mvn clean verify` ở module riêng thì thành công, nhưng chạy cả reactor lại có vấn đề ở module khác.
-- File POM chứa một phiên bản, còn `mvn dependency:tree` lại hiển thị phiên bản được chọn khác trong một nhánh dependency.
-- Một thành viên chỉ sửa `pom.xml` ở module ứng dụng, còn những module dùng thư viện chung chưa được kiểm tra.
-- Maven đã cập nhật `dependencyManagement` nhưng thư viện không xuất hiện ở nơi cần dùng, vì module chưa khai báo dependency thực tế.
-- Build thành công song runtime báo `NoSuchMethodError` hoặc `ClassNotFoundException` do API và JAR được nạp không tương thích.
+- Running `mvn clean verify` on a single module succeeds, yet running the whole reactor hits an issue in another module.
+- The POM file contains one version, while `mvn dependency:tree` shows a different selected version on a dependency branch.
+- A team member edits only `pom.xml` in the application module, while modules sharing common libraries were not checked.
+- Maven updated `dependencyManagement`, yet the library does not appear where needed because the module has not declared an actual dependency.
+- The build succeeds, yet runtime throws `NoSuchMethodError` or `ClassNotFoundException` because the API and loaded JAR are incompatible.
 
-Chủ đề này tập trung vào **phân giải phiên bản dependency**: khi cần đổi version, bạn nên chỉnh **khai báo trực tiếp**, **property dùng chung**, **dependencyManagement của POM cha**, hay **BOM được import**? Và sau khi sửa, làm cách nào chứng minh Maven thực sự chọn phiên bản bạn muốn?
+This topic focuses on **dependency version resolution**: when you need to change a version, should you edit a **direct declaration**, a **shared property**, the **parent POM's dependencyManagement**, or an **imported BOM**? And after editing, how do you prove Maven actually selected the version you intended?
 
-Mục tiêu sau khi học:
+Learning objectives:
 
-1. Hiểu thế nào là dependency trực tiếp, dependency bắc cầu và **dependency mediation**.
-2. Biết đặt `<version>` trực tiếp khi chỉ một dependency cần kiểm soát cục bộ.
-3. Biết gom version vào `<properties>` hoặc `<dependencyManagement>` để nhiều module dùng một quy tắc.
-4. Phân biệt `dependencyManagement` với `dependencies`, và `pluginManagement` với quản lý thư viện ứng dụng.
-5. Hiểu cách import BOM bằng `<type>pom</type>` và `<scope>import</scope>`.
-6. Thử nâng phiên bản Commons Lang trong dự án Java 17/JUnit 5 chạy được; kiểm chứng bằng `dependency:tree`, `help:effective-pom` và test.
-7. Lập quy trình thay phiên bản an toàn, kiểm soát tương thích API, dependency bắc cầu, mã chạy và artifact phát hành.
+1. Understand direct dependencies, transitive dependencies, and **dependency mediation**.
+2. Know when to place `<version>` directly when only one dependency needs local control.
+3. Know how to group versions into `<properties>` or `<dependencyManagement>` so multiple modules share one rule.
+4. Distinguish `dependencyManagement` from `dependencies`, and `pluginManagement` from application library management.
+5. Understand how to import a BOM using `<type>pom</type>` and `<scope>import</scope>`.
+6. Practice upgrading Commons Lang in a runnable Java 17/JUnit 5 project; verify with `dependency:tree`, `help:effective-pom`, and tests.
+7. Establish a safe version-change workflow controlling API compatibility, transitive dependencies, runnable code, and release artifacts.
 
-Bài dùng Maven **3.9.x**, JDK **17 trở lên**, các dependency và plugin có phiên bản tường minh. Các số version trong ví dụ là giá trị **minh họa để học cơ chế**; khi áp dụng production, hãy kiểm tra compatibility, chính sách bảo mật và phiên bản được tổ chức phê duyệt.
+This lesson uses Maven **3.9.x**, JDK **17 or higher**, and dependencies and plugins with explicit versions. Version numbers in the examples are **illustrative values for learning the mechanism**; in production, verify compatibility, security policies, and organization-approved versions.
 
-## 2. Maven giải quyết dependency theo những thông tin nào?
+## 2. What Information Does Maven Use to Resolve Dependencies?
 
-### 2.1. Tọa độ và scope
+### 2.1. Coordinates and Scope
 
-Một dependency được nhận diện chủ yếu bởi `groupId`, `artifactId`, `type` và `classifier`; version được xác định từ khai báo trực tiếp, phần quản lý dependency và kết quả giải quyết graph. Trong tình huống phổ biến với JAR không classifier, bạn thường viết:
+A dependency is primarily identified by `groupId`, `artifactId`, `type`, and `classifier`; the version is determined from direct declarations, dependency management, and graph resolution. In the common case of a JAR without a classifier, you typically write:
 
 ~~~xml
 <dependency>
@@ -39,19 +39,19 @@ Một dependency được nhận diện chủ yếu bởi `groupId`, `artifactId
 </dependency>
 ~~~
 
-Ở đây:
+Here:
 
-- `groupId:artifactId` là `org.apache.commons:commons-lang3`.
-- `version=3.14.0` là phiên bản được yêu cầu trên dependency trực tiếp.
-- `scope=compile` áp dụng cho việc biên dịch, chạy ứng dụng và test. Nếu bỏ `<scope>`, Maven dùng **compile** mặc định.
-- Không cần thêm `<type>jar</type>` cho dependency JAR thông thường.
-- Một dependency có `type` hoặc `classifier` khác có thể là một phần tử quản lý riêng, nên khi quản lý tập trung phải kiểm tra đúng bộ nhận diện của dependency.
+- `groupId:artifactId` is `org.apache.commons:commons-lang3`.
+- `version=3.14.0` is the version requested on the direct dependency.
+- `scope=compile` applies to compiling, running the application, and tests. If `<scope>` is omitted, Maven defaults to **compile**.
+- There is no need to add `<type>jar</type>` for a normal JAR dependency.
+- A dependency with a different `type` or `classifier` can be a separate managed element, so when managing centrally you must check the exact dependency identifier.
 
-Một phiên bản hiển thị trong POM **không tự chứng minh** tất cả module đã sử dụng version đó. Mỗi Maven project có model và dependency graph riêng; cần kiểm tra resolved tree ở project đang quan tâm.
+A version shown in a POM **does not by itself prove** that every module uses that version. Each Maven project has its own model and dependency graph; check the resolved tree in the specific project of interest.
 
-### 2.2. Direct dependency và transitive dependency
+### 2.2. Direct Dependencies and Transitive Dependencies
 
-Ví dụ ứng dụng `A` phụ thuộc `B`; `B` lại khai dependency đến `C`:
+Suppose application `A` depends on `B`; `B` in turn declares a dependency on `C`:
 
 ~~~text
 A
@@ -59,13 +59,13 @@ A
     └── C:1.2
 ~~~
 
-`B` là dependency trực tiếp của `A`; `C` là dependency **bắc cầu (transitive)**. Maven có thể đưa `C` vào graph và classpath phù hợp scope. Nếu `A` có nhiều nhánh cùng kéo về `C` nhưng với các version khác nhau, Maven cần quyết định **version nào được chọn**.
+`B` is a direct dependency of `A`; `C` is a **transitive dependency**. Maven can place `C` into the graph and classpaths matching its scope. If `A` has multiple branches pulling in `C` at different versions, Maven must decide **which version is selected**.
 
-Đây là lý do nâng version ở một chỗ đôi khi thay đổi JAR thực tế mà bạn không trực tiếp viết `<version>` cho JAR đó.
+This is why bumping a version in one place can sometimes change the actual JAR used even though you never wrote `<version>` for that JAR directly.
 
-### 2.3. Dependency mediation: nearest definition
+### 2.3. Dependency Mediation: Nearest Definition
 
-Ví dụ:
+Example:
 
 ~~~text
 A
@@ -76,9 +76,9 @@ A
     └── D:1.0
 ~~~
 
-Đường từ `A` qua `E` đến `D:1.0` **ngắn hơn** đường qua `B`, `C` đến `D:2.0`. Theo quy tắc **nearest definition** của Maven 3, `D:1.0` thường thắng trong graph của `A`, trừ khi `A` có khai báo trực tiếp/quản lý dependency làm thay đổi quyết định.
+The path from `A` through `E` to `D:1.0` is **shorter** than the path through `B` and `C` to `D:2.0`. Under Maven 3's **nearest definition** rule, `D:1.0` usually wins in `A`'s graph, unless `A` has a direct declaration/dependency management that alters the decision.
 
-Nếu hai đường có **cùng độ sâu**, Maven ưu tiên khai báo gặp **trước** theo quy tắc mediation. Vì thế thay thứ tự dependency trực tiếp trong POM đôi khi làm thay version bắc cầu; đây là tình huống cần quản lý rõ thay vì dựa vào vị trí XML tình cờ.
+If two paths have **equal depth**, Maven prefers the declaration encountered **first** according to mediation rules. Hence changing direct dependency order in a POM can sometimes change a transitive version; this is a situation to manage explicitly rather than relying on accidental XML position.
 
 ~~~text
 A
@@ -88,11 +88,11 @@ A
     └── D:1.0
 ~~~
 
-Nếu hai `D` ở cùng độ sâu và không có cấu hình quản lý/khai báo nào can thiệp, nhánh được khai trước có thể ảnh hưởng phiên bản D được chọn. **Không khuyến nghị sửa dependency bằng cách đảo thứ tự XML** để ép version một cách khó hiểu.
+If both `D`s are at equal depth and no management/declaration intervenes, the branch declared first can determine which version of D is selected. **Do not "fix" dependencies by reordering XML** to obscurely force a version.
 
-### 2.4. Khai báo trực tiếp có thể loại bỏ sự mơ hồ
+### 2.4. Direct Declarations Can Remove Ambiguity
 
-Ở project `A`, bạn có thể khai thêm `D` **trực tiếp** nếu mã của `A` sử dụng `D` và muốn chủ động chọn version:
+In project `A`, you can declare `D` **directly** if `A`'s code uses `D` and you want to choose the version intentionally:
 
 ~~~xml
 <dependencies>
@@ -104,13 +104,13 @@ Nếu hai `D` ở cùng độ sâu và không có cấu hình quản lý/khai b�
 </dependencies>
 ~~~
 
-Đây là **đoạn mô tả cú pháp**, không phải artifact `example:d` thật được yêu cầu tải trong bài. Nó làm đường `A → D` thành đường trực tiếp và cho Maven một yêu cầu version gần nhất. Phương án này hợp lý khi `A` **trực tiếp sử dụng API của D**. Nếu chỉ muốn thống nhất version của D trên nhiều nhánh transitive mà không thêm dependency trực tiếp không cần thiết, `dependencyManagement` thường phù hợp hơn.
+This is a **syntax snippet**, not a real `example:d` artifact to be downloaded in this lesson. It makes `A → D` a direct path and gives Maven the closest version requirement. This approach makes sense when `A` **directly uses `D`'s API**. If you only want to align `D`'s version across multiple transitive branches without adding an unnecessary direct dependency, `dependencyManagement` is usually more suitable.
 
-## 3. Cách 1: đổi version ngay tại dependency trực tiếp
+## 3. Method 1: Changing the Version Directly on the Direct Dependency
 
-### 3.1. Cú pháp
+### 3.1. Syntax
 
-Nếu một project chỉ cần Commons Lang, bạn có thể viết:
+If a project only needs Commons Lang, you can write:
 
 ~~~xml
 <dependencies>
@@ -122,32 +122,32 @@ Nếu một project chỉ cần Commons Lang, bạn có thể viết:
 </dependencies>
 ~~~
 
-Khi được phê duyệt nâng cấp, đổi duy nhất phần tử:
+When an upgrade is approved, change only one element:
 
 ~~~xml
 <version>3.17.0</version>
 ~~~
 
-**Không được đặt thêm một dependency có cùng tọa độ với version mới bên cạnh dependency cũ để “ghi đè”.** Khai báo trùng tọa độ trong cùng `<dependencies>` có thể khiến Maven cảnh báo model không hợp lệ và làm build khó dự đoán. Hãy **sửa chính khai báo đang tồn tại**.
+**Do not add a second dependency with the same coordinates and the new version alongside the old one to "override" it.** Duplicate coordinate declarations in the same `<dependencies>` can trigger Maven invalid-model warnings and make builds unpredictable. Always **edit the existing declaration**.
 
-### 3.2. Ưu điểm và nhược điểm
+### 3.2. Pros and Cons
 
-| Khía cạnh | Version trực tiếp |
+| Aspect | Direct Version |
 | --- | --- |
-| Dễ đọc | Nhìn ngay dependency biết version dự định |
-| Phạm vi thay đổi | Hẹp ở project/POM khai báo |
-| Project nhỏ | Thường đủ và đơn giản |
-| Nhiều module | Dễ xuất hiện nhiều số version bị copy/paste |
-| Bảo trì | Muốn nâng đồng bộ phải kiểm tra nhiều POM nếu không có quản lý chung |
-| Kiểm chứng | Vẫn cần `dependency:tree` để xem version thực tế và dependency bắc cầu |
+| Readability | Immediately see the intended version at the dependency |
+| Change scope | Narrow to the declaring project/POM |
+| Small projects | Usually sufficient and simple |
+| Multi-module | Easy to end up with copied/pasted version numbers |
+| Maintenance | Coordinated upgrades require inspecting many POMs if not centrally managed |
+| Verification | Still need `dependency:tree` to confirm actual version and transitive dependencies |
 
-Trong một dịch vụ độc lập, chỉ một POM và ít dependency, khai báo trực tiếp có thể là lựa chọn hợp lý. Chuyển sang parent/BOM quá sớm không tự làm dự án tốt hơn nếu nó khiến cấu hình khó đọc.
+In a standalone service with one POM and few dependencies, direct declarations can be a sensible choice. Moving to a parent/BOM too early does not automatically improve a project if it makes configuration harder to read.
 
-## 4. Ví dụ Java 17/JUnit 5 chạy được với khai báo version trực tiếp
+## 4. Runnable Java 17/JUnit 5 Example with Direct Version Declarations
 
-Ví dụ đầu tiên dùng một POM đơn, không cần parent/BOM. Sau khi chạy được, ta sẽ triển khai cùng mã nguồn theo cách quản lý tập trung.
+The first example uses a single POM, with no parent/BOM required. Once it runs, we will implement the same source code using centralized management.
 
-### 4.1. Cây thư mục
+### 4.1. Directory Tree
 
 ~~~text
 version-demo/
@@ -157,9 +157,9 @@ version-demo/
     └── test/java/vn/example/version/AppTest.java
 ~~~
 
-Tất cả lệnh Maven dưới đây chạy từ thư mục `version-demo` có file `pom.xml`, trừ khi ghi rõ vị trí khác.
+All Maven commands below run from the `version-demo` directory containing `pom.xml`, unless noted otherwise.
 
-### 4.2. POM hoàn chỉnh: `version-demo/pom.xml`
+### 4.2. Complete POM: `version-demo/pom.xml`
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -223,16 +223,16 @@ Tất cả lệnh Maven dưới đây chạy từ thư mục `version-demo` có 
 </project>
 ~~~
 
-Lưu ý:
+Notes:
 
-- `maven.compiler.release=17` chỉ định mức Java cho compiler; máy chạy Maven vẫn cần JDK phù hợp.
-- Commons Lang là dependency **compile** mặc định vì `App.java` trực tiếp import `StringUtils`.
-- JUnit Jupiter là `test`; test cần nhưng runtime ứng dụng không cần.
-- Maven Dependency Plugin được ghim version để thử goal `dependency:tree` và `dependency:copy-dependencies`. Không tự chạy goal copy chỉ vì khai báo plugin: ta sẽ gọi nó rõ ràng.
-- `includeScope=runtime` ở goal `copy-dependencies` chọn dependency phù hợp runtime classpath, trong đó có **compile + runtime**, không kéo JUnit `test` vào thư mục lib.
-- JAR Plugin mặc định tạo JAR của project **không nhúng mọi dependency**. Để chạy ứng dụng phải cung cấp Commons Lang trên runtime classpath.
+- `maven.compiler.release=17` sets the Java release target for the compiler; the machine running Maven still needs a compatible JDK.
+- Commons Lang has the default `compile` scope because `App.java` directly imports `StringUtils`.
+- JUnit Jupiter is `test`; tests need it, while application runtime does not.
+- Maven Dependency Plugin's version is pinned so we can run `dependency:tree` and `dependency:copy-dependencies`. Declaring the plugin does not run the copy goal automatically: we will invoke it explicitly.
+- `includeScope=runtime` on `copy-dependencies` selects dependencies suitable for the runtime classpath, which includes **compile + runtime**, without pulling `test`-scoped JUnit into the lib directory.
+- The JAR Plugin by default builds a project JAR **without embedding dependencies**. To run the application, Commons Lang must be provided on the runtime classpath.
 
-### 4.3. Mã Java chính
+### 4.3. Main Java Code
 
 File `src/main/java/vn/example/version/App.java`:
 
@@ -258,15 +258,15 @@ public final class App {
 }
 ~~~
 
-`StringUtils.capitalize` và `StringUtils.upperCase(String, Locale)` tồn tại trong cả hai phiên bản Commons Lang được sử dụng ở bài. `Locale.ROOT` làm việc đổi chữ hoa ổn định, không phụ thuộc locale mặc định của máy. Vì vậy cùng một chương trình có thể kiểm tra cả version cũ và mới mà không thay source.
+`StringUtils.capitalize` and `StringUtils.upperCase(String, Locale)` exist in both Commons Lang versions used in this lesson. `Locale.ROOT` makes case conversion deterministic, independent of the machine's default locale. Thus the same program can test both old and new versions without changing source code.
 
-Stdout mong đợi khi runtime classpath đã đủ:
+Expected stdout when the runtime classpath is complete:
 
 ~~~text
 Maven BUILD
 ~~~
 
-### 4.4. Test JUnit
+### 4.4. JUnit Test
 
 File `src/test/java/vn/example/version/AppTest.java`:
 
@@ -284,18 +284,18 @@ class AppTest {
 }
 ~~~
 
-Một test đơn giản nhưng có giá trị: nó biên dịch và chạy đúng đoạn mã sử dụng Commons Lang ở môi trường của Surefire. Tuy nhiên **test PASS không có nghĩa mọi ứng dụng lớn tương thích hoàn toàn** với bản library mới.
+A simple yet valuable test: it compiles and executes the exact code using Commons Lang inside Surefire's environment. However, **a passing test does not mean a large application is completely compatible** with a new library release.
 
-### 4.5. Build và chạy
+### 4.5. Build and Run
 
-Kiểm tra môi trường:
+Check the environment:
 
 ~~~bash
 java -version
 mvn -version
 ~~~
 
-Chạy từ thư mục `version-demo`:
+Run from the `version-demo` directory:
 
 ~~~bash
 mvn clean verify
@@ -303,7 +303,7 @@ mvn dependency:tree
 mvn dependency:copy-dependencies
 ~~~
 
-Khi Maven đã tải artifact cần thiết từ repository, `clean verify` biên dịch Java 17, chạy một test và đóng gói JAR. Kiểm tra:
+Once Maven downloads required artifacts from repositories, `clean verify` compiles Java 17, runs one test, and packages the JAR. Inspect:
 
 ~~~text
 target/
@@ -314,61 +314,61 @@ target/
 └── runtime-libs/commons-lang3-3.14.0.jar
 ~~~
 
-`target/runtime-libs` xuất hiện **sau goal copy-dependencies**, không phải tự động sau `verify`. Thư mục `target` cũng có thể chứa nhiều file Maven metadata khác; bảng chỉ liệt kê file cần quan sát.
+`target/runtime-libs` appears **after the copy-dependencies goal**, not automatically after `verify`. The `target` directory may also contain various Maven metadata files; the listing shows only the files to observe.
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~bash
 java -cp "target/version-demo-1.0.0.jar:target/runtime-libs/*" vn.example.version.App
 ~~~
 
-Trên Windows PowerShell/CMD:
+On Windows PowerShell/CMD:
 
 ~~~bat
 java -cp "target\version-demo-1.0.0.jar;target\runtime-libs\*" vn.example.version.App
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 Maven BUILD
 ~~~
 
-`:` là dấu phân tách classpath trên Linux/macOS; `;` trên Windows. Java launcher hiểu wildcard `*` để lấy các JAR trong một thư mục. Nếu chỉ chạy `java -cp target/version-demo-1.0.0.jar ...` mà không cấp Commons Lang, ứng dụng có thể lỗi `NoClassDefFoundError: org/apache/commons/lang3/StringUtils` khi gọi method. Đó là lỗi **runtime classpath**, không chứng minh Maven chọn version sai.
+`:` is the classpath separator on Linux/macOS; `;` on Windows. The Java launcher expands the `*` wildcard to pick up JARs in a directory. If you run only `java -cp target/version-demo-1.0.0.jar ...` without providing Commons Lang, the application can fail with `NoClassDefFoundError: org/apache/commons/lang3/StringUtils` when calling the method. That is a **runtime classpath** error, not proof that Maven picked the wrong version.
 
-### 4.6. Đọc version thực tế
+### 4.6. Reading the Actual Version
 
 ~~~bash
 mvn dependency:tree -Dincludes=org.apache.commons:commons-lang3
 ~~~
 
-Khi không có override/conflict khác trong ví dụ, bạn tìm thấy node tương đương:
+With no other overrides/conflicts in the example, you will find a matching node:
 
 ~~~text
 org.apache.commons:commons-lang3:jar:3.14.0:compile
 ~~~
 
-Từ khóa `compile` là Maven scope; số `3.14.0` là version resolved. Tên plugin, prefix và cách thụt cây trong log có thể khác.
+The keyword `compile` is the Maven scope; `3.14.0` is the resolved version. Plugin names, prefixes, and tree indentation in logs may vary.
 
-Nếu muốn lưu dependency tree cho review, có thể chạy goal với `-DoutputFile=dependency-tree.txt`; file này là báo cáo phát sinh, không phải nguồn cấu hình version. Trong một repository thật, chỉ commit báo cáo khi nhóm có quy định rõ.
+If you want to save the dependency tree for review, you can run the goal with `-DoutputFile=dependency-tree.txt`; this file is a generated report, not a version configuration source. In a real repository, commit reports only if the team has an explicit convention for them.
 
-## 5. Thí nghiệm: nâng version trực tiếp từ 3.14.0 lên 3.17.0
+## 5. Experiment: Upgrading the Direct Version from 3.14.0 to 3.17.0
 
-Giữ nguyên `App.java` và `AppTest.java`. Trong `version-demo/pom.xml`, thay:
+Keep `App.java` and `AppTest.java` unchanged. In `version-demo/pom.xml`, change:
 
 ~~~xml
 <version>3.14.0</version>
 ~~~
 
-của **đúng dependency `commons-lang3`** thành:
+on **specifically the `commons-lang3` dependency** to:
 
 ~~~xml
 <version>3.17.0</version>
 ~~~
 
-Đừng thay `<version>1.0.0</version>` của project: đó là phiên bản artifact **của ứng dụng**, không phải phiên bản Commons Lang. Đừng thay phiên bản Compiler Plugin hoặc JUnit ngoài phạm vi thử nghiệm.
+Do not change `<version>1.0.0</version>` on the project: that is the **application's** artifact version, not the Commons Lang version. Do not change the Compiler Plugin or JUnit versions outside the scope of this experiment.
 
-Sau đó chạy:
+Then run:
 
 ~~~bash
 mvn clean verify
@@ -376,33 +376,33 @@ mvn dependency:tree -Dincludes=org.apache.commons:commons-lang3
 mvn dependency:copy-dependencies
 ~~~
 
-Phiên bản resolved trong tree dự kiến là:
+The resolved version in the tree is expected to be:
 
 ~~~text
 org.apache.commons:commons-lang3:jar:3.17.0:compile
 ~~~
 
-Thư mục `target/runtime-libs` sau bước copy mới chứa:
+The `target/runtime-libs` directory after the new copy contains:
 
 ~~~text
 commons-lang3-3.17.0.jar
 ~~~
 
-Vì ví dụ chạy sau `mvn clean verify`, thư mục output cũ được dọn trước khi copy. Nếu không clean, goal copy có thể để lại file JAR version trước trong `runtime-libs`, khiến wildcard classpath nạp **nhiều bản thư viện cùng lúc**. Đó là rủi ro thực tế khi thử version mới; hãy bắt đầu từ một trạng thái sạch.
+Because the example runs after `mvn clean verify`, the old output directory is cleaned before copying. Without `clean`, the copy goal could leave the previous version's JAR file in `runtime-libs`, causing the wildcard classpath to load **multiple versions of the library at once**. That is a real risk when testing a new version; always start from a clean state.
 
-Chạy lại chương trình như mục 4.5; stdout vẫn là:
+Re-run the program as in Section 4.5; stdout remains:
 
 ~~~text
 Maven BUILD
 ~~~
 
-Test vẫn phải PASS. Điều này cho thấy chương trình mẫu dùng API tồn tại trong hai version, **không** chứng minh tất cả API/dependency transitive của phiên bản mới đã tương thích với mọi ứng dụng.
+The test must still PASS. This shows that the sample program uses APIs present in both versions; it does **not** prove that all APIs/transitive dependencies of the new version are compatible with every application.
 
-**Lưu ý rất quan trọng về artifact:** `version-demo-1.0.0.jar` trong ví dụ là JAR thông thường. Nó **không nhúng Commons Lang JAR**. Nâng dependency có thể thay đổi **runtime distribution** (`runtime-libs` và resolved classpath) ngay cả khi JAR ứng dụng riêng lẻ không nhất thiết đổi byte. Nếu dùng fat JAR/Shade hoặc một plugin tạo metadata về dependency, nội dung gói phát hành có thể đổi. Đừng dựa một mình vào checksum của app JAR để kết luận toàn bộ bản phân phối không thay đổi.
+**Very important note on artifacts:** `version-demo-1.0.0.jar` in this example is a regular JAR. It **does not embed the Commons Lang JAR**. Upgrading a dependency can change the **runtime distribution** (`runtime-libs` and the resolved classpath) even when the standalone application JAR does not necessarily change bytes. If using a fat JAR/Shade or a plugin generating dependency metadata, the released package contents can change. Do not rely solely on the app JAR's checksum to conclude the entire distribution did not change.
 
-## 6. Cách 2: dùng property quản lý version tại một nơi
+## 6. Method 2: Using a Property to Manage a Version in One Place
 
-Thay vì viết số `3.14.0` trực tiếp nhiều lần, có thể đưa nó vào property trong `pom.xml`:
+Instead of writing `3.14.0` directly in multiple places, you can put it into a property in `pom.xml`:
 
 ~~~xml
 <properties>
@@ -418,15 +418,15 @@ Thay vì viết số `3.14.0` trực tiếp nhiều lần, có thể đưa nó v
 </dependencies>
 ~~~
 
-Đây là **trích đoạn POM**; đặt `properties` và `dependencies` trực tiếp dưới `project`, không copy thêm một `<project>` thứ hai. Khi muốn nâng từ `3.14.0` sang `3.17.0`, sửa một dòng property. Maven nội suy `${commons.lang3.version}` trong cấu hình dependency.
+This is a **POM excerpt**; place `properties` and `dependencies` directly under `project`, rather than copying a second `<project>` tag. When upgrading from `3.14.0` to `3.17.0`, edit one property line. Maven interpolates `${commons.lang3.version}` into the dependency configuration.
 
-### 6.1. Property giải quyết vấn đề gì?
+### 6.1. What Problem Does a Property Solve?
 
-Nó giảm việc copy một số version trong nhiều vị trí **cùng POM hoặc chuỗi POM có kế thừa property**. Tuy nhiên, property **không tự thêm dependency** vào module và **không đảm bảo** mọi dependency có cùng `groupId:artifactId` đều dùng version đó nếu còn khai báo/management khác.
+It avoids duplicating a version number across multiple places **within the same POM or a chain of POMs inheriting that property**. However, a property **does not automatically add a dependency** to a module and **does not guarantee** that every dependency with the same `groupId:artifactId` uses that version if other declarations/management entries exist.
 
-### 6.2. Dùng property ở parent có đủ chưa?
+### 6.2. Is Putting a Property in the Parent Enough?
 
-Nếu parent chỉ có:
+If the parent only has:
 
 ~~~xml
 <properties>
@@ -434,27 +434,27 @@ Nếu parent chỉ có:
 </properties>
 ~~~
 
-thì module con **không tự có Commons Lang trên classpath**. Module phải khai báo một dependency dùng property đó, ví dụ `<version>${commons.lang3.version}</version>`. Với vài module, lặp một dòng placeholder có thể chấp nhận được; với nhiều module, `dependencyManagement` thường giúp child bỏ cả `<version>`.
+then a child module **does not automatically get Commons Lang on its classpath**. The module must declare a dependency using that property, e.g., `<version>${commons.lang3.version}</version>`. With a few modules, repeating one placeholder line may be acceptable; with many modules, `dependencyManagement` typically allows children to omit `<version>` altogether.
 
-### 6.3. CLI user property có thể override version
+### 6.3. CLI User Properties Can Override Versions
 
-Nếu POM quản lý version qua property, có thể thử:
+If a POM manages versions via properties, you can try:
 
 ~~~bash
 mvn -Dcommons.lang3.version=3.17.0 clean verify
 ~~~
 
-User property `-D` thường có thể thay giá trị được nội suy trong lần build. Đây là cách tiện để kiểm thử version mới **tạm thời**, nhưng cũng là nguồn biến động nếu CI hoặc IDE truyền cờ mà build record không lưu.
+A `-D` user property can generally override the interpolated value for that build. This is a convenient way to **temporarily** test a new version, but it is also a source of drift if CI or an IDE passes flags not captured in the build record.
 
-Đừng dùng override CLI không được kiểm soát để phát hành hai artifact khác nhau dưới cùng một version ứng dụng. Khi đã chốt upgrade, nên sửa POM/property được review và commit, sau đó xác minh resolved tree trong CI.
+Do not use uncontrolled CLI overrides to release two different artifacts under the same application version. Once an upgrade is finalized, update the reviewed POM/property, commit it, and verify the resolved tree in CI.
 
-## 7. Cách 3: dependencyManagement ở POM cha
+## 7. Method 3: dependencyManagement in the Parent POM
 
-`<dependencyManagement>` là cơ chế chính để **quản lý version, scope và một số thuộc tính dependency được áp dụng khi được tham chiếu**. Nó thường nằm trong parent POM khi nhiều module kế thừa chung.
+`<dependencyManagement>` is the primary mechanism for **managing versions, scopes, and certain dependency attributes applied when referenced**. It typically lives in a parent POM when multiple modules share inheritance.
 
-### 7.1. Quy tắc căn bản
+### 7.1. Fundamental Rules
 
-Trong **POM cha**:
+In the **parent POM**:
 
 ~~~xml
 <dependencyManagement>
@@ -468,7 +468,7 @@ Trong **POM cha**:
 </dependencyManagement>
 ~~~
 
-Trong **POM con** có quan hệ `<parent>` hợp lệ:
+In a **child POM** with a valid `<parent>` relationship:
 
 ~~~xml
 <dependencies>
@@ -479,22 +479,22 @@ Trong **POM con** có quan hệ `<parent>` hợp lệ:
 </dependencies>
 ~~~
 
-Maven sử dụng version được quản lý (`3.14.0`) cho dependency mà child **thực sự khai báo**. Nếu module không cần Commons Lang và không khai dependency, chỉ vì parent quản lý version **không có nghĩa module đó tự kéo Commons Lang vào classpath**.
+Maven uses the managed version (`3.14.0`) for the dependency that the child **actually declares**. If a module does not need Commons Lang and does not declare the dependency, merely having the parent manage the version **does not mean that module automatically pulls Commons Lang onto its classpath**.
 
-Sự khác biệt:
+The difference:
 
-| Vị trí | Quản lý version? | Tự đưa dependency vào project? |
+| Location | Manages Versions? | Automatically Adds Dependency to Project? |
 | --- | --- | --- |
-| `<dependencies>` | Có thể khai version trực tiếp | **Có**, khi dependency hợp lệ và scope áp dụng |
-| `<dependencyManagement>` | **Có** | **Không** |
-| `<properties>` | Chỉ cung cấp giá trị có thể được dùng | **Không** |
-| `<build><pluginManagement>` | Quản lý Maven plugins | **Không quản lý project dependencies** |
+| `<dependencies>` | Can declare direct versions | **Yes**, when the dependency is valid and scope applies |
+| `<dependencyManagement>` | **Yes** | **No** |
+| `<properties>` | Only provides values that can be referenced | **No** |
+| `<build><pluginManagement>` | Manages Maven plugins | **Does not manage project dependencies** |
 
-Đừng đưa Commons Lang vào parent `<dependencies>` chỉ để “quản lý version”. Các dependency bình thường ở parent `dependencies` có thể **được kế thừa** vào mọi child, bao gồm module không cần thư viện đó. Đặt version trong parent `dependencyManagement`, còn child tự chọn thư viện nào thực sự dùng, là thiết kế minh bạch hơn.
+Do not put Commons Lang into the parent's `<dependencies>` just to "manage the version". Regular dependencies in a parent's `dependencies` are **inherited** by every child, including modules that do not need that library. Putting the version in parent `dependencyManagement`, while each child selects the libraries it actually uses, is a much cleaner design.
 
-### 7.2. Parent có thể vừa quản lý vừa dùng property
+### 7.2. The Parent Can Both Manage and Use a Property
 
-Ví dụ:
+Example:
 
 ~~~xml
 <properties>
@@ -512,27 +512,27 @@ Ví dụ:
 </dependencyManagement>
 ~~~
 
-Khi muốn đổi version cho mọi module con **đang dùng managed dependency này**, bạn sửa **một giá trị property** rồi build/test lại các module. Parent cho phép mọi child nhận cùng chính sách version, miễn là chúng thực sự khai dependency và không override bằng version/management riêng.
+When you want to change the version for all child modules **using this managed dependency**, you edit **one property value** and rebuild/retest the modules. The parent lets all children receive the same version policy, provided they actually declare the dependency and do not override it with their own version/management.
 
-## 8. Ví dụ thứ hai: parent quản lý version, child khai dependency không ghi version
+## 8. Second Example: Parent Manages the Version, Child Declares Dependency Without Version
 
-Để kiểm tra inheritance thật, tạo **dự án riêng** `managed-demo`. Mã Java và test được dùng lại từ `version-demo`, nhưng nằm dưới `app/src`.
+To test real inheritance, create a **separate project** `managed-demo`. The Java source and test are reused from `version-demo`, placed under `app/src`.
 
-### 8.1. Cây thư mục
+### 8.1. Directory Tree
 
 ~~~text
 managed-demo/
 ├── pom.xml                     # parent + aggregator
 └── app/
-    ├── pom.xml                 # project jar con
+    ├── pom.xml                 # child jar project
     └── src/
         ├── main/java/vn/example/version/App.java
         └── test/java/vn/example/version/AppTest.java
 ~~~
 
-Copy nguyên văn nội dung `App.java` và `AppTest.java` từ mục 4.3–4.4 vào **đúng hai đường dẫn mới**. Đây là việc tổ chức lại source; không phải một chương trình khác.
+Copy the exact contents of `App.java` and `AppTest.java` from Sections 4.3–4.4 into **the two new paths**. This is a reorganization of sources, not a different program.
 
-### 8.2. POM cha đầy đủ: `managed-demo/pom.xml`
+### 8.2. Complete Parent POM: `managed-demo/pom.xml`
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -601,19 +601,19 @@ Copy nguyên văn nội dung `App.java` và `AppTest.java` từ mục 4.3–4.4 
 </project>
 ~~~
 
-Parent ở đây làm hai vai trò:
+The parent here performs two roles:
 
-- **Aggregator** qua `<modules><module>app</module></modules>` để build parent và app trong reactor.
-- **Parent POM** qua quan hệ `<parent>` mà `app/pom.xml` sẽ khai báo.
+- **Aggregator** via `<modules><module>app</module></modules>` to build parent and app in the reactor.
+- **Parent POM** via the `<parent>` relationship that `app/pom.xml` will declare.
 
-Lưu ý: `<modules>` **không tự làm child kế thừa**. Nếu app không khai `<parent>`, nó không tự nhận `dependencyManagement` của parent chỉ vì được liệt kê trong reactor.
+Note: `<modules>` **does not automatically cause a child to inherit**. If app did not declare `<parent>`, it would not receive the parent's `dependencyManagement` simply by being listed in the reactor.
 
-Hai cấu trúc quản lý khác nhau:
+Two distinct management structures:
 
-- `dependencyManagement` quản lý **dependencies của ứng dụng**, như Commons Lang/JUnit.
-- `pluginManagement` quản lý **plugin build** như Compiler/Surefire/Dependency Plugin. Nó không thay thế `dependencyManagement` và không tự chạy một plugin goal tùy ý chỉ vì plugin xuất hiện ở phần management.
+- `dependencyManagement` manages **application dependencies**, such as Commons Lang/JUnit.
+- `pluginManagement` manages **build plugins** such as Compiler/Surefire/Dependency Plugin. It does not replace `dependencyManagement` and does not automatically execute an arbitrary plugin goal simply because the plugin appears in the management section.
 
-### 8.3. POM con đầy đủ: `managed-demo/app/pom.xml`
+### 8.3. Complete Child POM: `managed-demo/app/pom.xml`
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -658,19 +658,19 @@ Hai cấu trúc quản lý khác nhau:
 </project>
 ~~~
 
-Maven dùng:
+Maven uses:
 
-- `vn.example:version-parent:1.0.0` để giải quyết POM cha.
-- `commons-lang3` version `3.14.0` (qua parent property và dependencyManagement).
-- `junit-jupiter` version `5.11.4` qua parent management; `scope=test` từ chính child.
-- Compiler/Surefire/JAR plugin versions từ parent pluginManagement khi plugin được kích hoạt bởi lifecycle mặc định của packaging `jar`.
-- Dependency Plugin version `3.8.1` từ parent pluginManagement, vì child khai báo plugin và trực tiếp gọi goal copy-dependencies.
+- `vn.example:version-parent:1.0.0` to resolve the parent POM.
+- `commons-lang3` version `3.14.0` (via parent property and dependencyManagement).
+- `junit-jupiter` version `5.11.4` via parent management; `scope=test` from the child itself.
+- Compiler/Surefire/JAR plugin versions from parent pluginManagement when those plugins are triggered by the default lifecycle of `jar` packaging.
+- Dependency Plugin version `3.8.1` from parent pluginManagement, because the child declares the plugin and explicitly invokes the `copy-dependencies` goal.
 
-**Không có `<version>` ở hai dependency của child**. Đó là tác dụng dễ nhìn nhất của quản lý tập trung. Hai dependency vẫn thuộc app vì chúng được child khai trong `<dependencies>`.
+**There is no `<version>` on either of the child's dependencies.** That is the most visible benefit of centralized management. Both dependencies still belong to app because they are declared in the child's `<dependencies>`.
 
-### 8.4. Build và chạy từ reactor root
+### 8.4. Build and Run from the Reactor Root
 
-Từ thư mục `managed-demo`:
+From the `managed-demo` directory:
 
 ~~~bash
 mvn -version
@@ -679,9 +679,9 @@ mvn -pl :version-demo dependency:tree -Dincludes=org.apache.commons:commons-lang
 mvn -pl :version-demo dependency:copy-dependencies
 ~~~
 
-`mvn clean package` từ gốc reactor build parent `packaging=pom` rồi app `packaging=jar`. Hai command có `-pl :version-demo` chọn đúng module app đã tồn tại; bản demo này chỉ có một module con, không cần `-am`.
+`mvn clean package` from the reactor root builds the `packaging=pom` parent and then the `packaging=jar` app. The two commands with `-pl :version-demo` select the existing app module; this demo has only one child module, so `-am` is not needed.
 
-Quan sát sau khi build:
+Observe after building:
 
 ~~~text
 managed-demo/
@@ -694,35 +694,35 @@ managed-demo/
         └── runtime-libs/commons-lang3-3.14.0.jar
 ~~~
 
-Trên Linux/macOS, từ **reactor root**:
+On Linux/macOS, from the **reactor root**:
 
 ~~~bash
 java -cp "app/target/version-demo-1.0.0.jar:app/target/runtime-libs/*" vn.example.version.App
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~bat
 java -cp "app\target\version-demo-1.0.0.jar;app\target\runtime-libs\*" vn.example.version.App
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 Maven BUILD
 ~~~
 
-Cả hai dự án trực tiếp và quản lý tập trung cho cùng kết quả vì cùng nguồn Java, version Commons Lang và cách ghép runtime classpath. Sự khác nhau nằm ở **nơi định nghĩa version và cách nhiều module có thể dùng chung quy tắc**.
+Both the direct-version project and the centrally managed project produce the same result because they share the same Java source, Commons Lang version, and runtime classpath assembly. The difference lies in **where the version is defined and how multiple modules can share the same rule**.
 
-### 8.5. Nâng version từ một nơi
+### 8.5. Upgrade the Version from One Place
 
-Trong `managed-demo/pom.xml`, đổi đúng property:
+In `managed-demo/pom.xml`, change just the property:
 
 ~~~xml
 <commons.lang3.version>3.17.0</commons.lang3.version>
 ~~~
 
-Rồi chạy lại:
+Then re-run:
 
 ~~~bash
 mvn clean package
@@ -730,21 +730,21 @@ mvn -pl :version-demo dependency:tree -Dincludes=org.apache.commons:commons-lang
 mvn -pl :version-demo dependency:copy-dependencies
 ~~~
 
-Phiên bản mong đợi trong tree là `3.17.0`, trong thư mục runtime-libs là `commons-lang3-3.17.0.jar`. Child POM **không cần sửa version**. `AppTest` phải PASS, và chương trình vẫn in:
+The expected version in the tree is `3.17.0`, and in `runtime-libs` it is `commons-lang3-3.17.0.jar`. The child POM **needs no version edits**. `AppTest` must PASS, and the program still prints:
 
 ~~~text
 Maven BUILD
 ~~~
 
-Nếu sau này thêm nhiều module con có `<parent>version-parent</parent>` và khai Commons Lang **không kèm version riêng**, chúng có thể nhận cùng managed version. Vẫn phải test mọi module bị ảnh hưởng; thay một property trung tâm có thể mở rộng phạm vi thay đổi hơn một dòng direct dependency.
+If you later add more child modules with `<parent>version-parent</parent>` and declare Commons Lang **without their own version**, they can receive the same managed version. You must still test all affected modules; changing a central property has a wider blast radius than a single direct dependency line.
 
-## 9. Điều gì có ưu tiên khi vừa có direct version vừa có dependencyManagement?
+## 9. What Takes Precedence When Both a Direct Version and dependencyManagement Exist?
 
-Hiểu thứ tự giúp tránh kiểu nghĩ “parent luôn thắng”. Maven có nhiều cơ chế: khai báo trực tiếp, management, mediation và POM inheritance.
+Understanding precedence avoids the "parent always wins" mindset. Maven combines multiple mechanisms: direct declarations, management, mediation, and POM inheritance.
 
-### 9.1. Một dependency trực tiếp khai version riêng
+### 9.1. A Direct Dependency Declares Its Own Version
 
-Giả sử parent quản lý Commons Lang `3.14.0`, nhưng child viết:
+Suppose the parent manages Commons Lang `3.14.0`, yet the child writes:
 
 ~~~xml
 <dependencies>
@@ -756,11 +756,11 @@ Giả sử parent quản lý Commons Lang `3.14.0`, nhưng child viết:
 </dependencies>
 ~~~
 
-Child đã **chủ động khai phiên bản trực tiếp**. Đối với dependency trực tiếp ấy, version khai ở child thông thường được sử dụng thay vì version do parent quản lý. Không nên chờ `dependencyManagement` của parent ép child về `3.14.0` khi child đã có khai báo explicit version.
+The child **explicitly declared a direct version**. For that direct dependency, the version declared in the child is normally used instead of the version managed by the parent. Do not expect the parent's `dependencyManagement` to force the child back to `3.14.0` when the child has an explicit version declaration.
 
-Đây là một kỹ thuật override hợp lệ nếu module cần một exception đã được review. Nhưng nếu tổ chức đặt policy “mọi module phải dùng bản 3.14.0” thì child có version riêng có thể vi phạm chính sách; nên dùng kiểm tra automated thay vì chỉ tin parent đã quản lý.
+This is a valid override technique if a module needs a reviewed exception. However, if the organization enforces a policy that "every module must use 3.14.0", a child with its own version could violate that policy; use automated checks rather than merely trusting parent management.
 
-### 9.2. Child có dependencyManagement riêng
+### 9.2. Child Has Its Own dependencyManagement
 
 Parent:
 
@@ -776,11 +776,11 @@ Parent:
 </dependencyManagement>
 ~~~
 
-Child cũng có `dependencyManagement` cho cùng tọa độ với `3.17.0` và dependency thực tế không ghi version. Khi Maven hợp nhất model, khai báo quản lý **ở POM hiện tại** có ưu tiên so với inherited dependencyManagement của parent cho cùng entry. Kết quả version được quản lý ở child sẽ là `3.17.0`.
+If the child also has `dependencyManagement` for the same coordinates at `3.17.0` and the actual dependency omits `<version>`, when Maven merges the model, the management declaration **in the current POM** takes precedence over the parent's inherited `dependencyManagement` for the same entry. The resulting managed version in the child will be `3.17.0`.
 
-### 9.3. Managed version và transitive mediation
+### 9.3. Managed Versions and Transitive Mediation
 
-Giả sử ứng dụng `A` kéo một thư viện `D` qua hai nhánh:
+Suppose application `A` pulls library `D` through two branches:
 
 ~~~text
 A
@@ -788,30 +788,30 @@ A
 └── C:1.0 ──> D:2.0
 ~~~
 
-Không quản lý `D`, nearest-definition và thứ tự nhánh có thể quyết định. Nhưng nếu `A` khai trong `dependencyManagement` một version `D:2.0`, Maven có thể điều khiển version `D` được chọn trong **transitive dependencies**, thay vì chỉ dựa trên mediation.
+Without managing `D`, nearest-definition and branch order can decide. However, if `A` declares `D:2.0` in `dependencyManagement`, Maven can control the version of `D` chosen in **transitive dependencies**, rather than relying solely on mediation.
 
-Phần management này **không tự thêm một dependency mới** nếu graph hoàn toàn không cần `D`. Nó là quy tắc áp dụng khi Maven gặp entry phù hợp. Bảng tóm tắt:
+This management section **does not add a new dependency on its own** if the graph does not require `D` at all. It is a rule applied when Maven encounters a matching entry. Summary table:
 
-| Trường hợp | Version nào chi phối? |
+| Case | Which Version Governs? |
 | --- | --- |
-| POM hiện tại khai direct dependency có version cụ thể | Version trực tiếp khai báo, theo dependency resolution và các ràng buộc hợp lệ |
-| Direct dependency bỏ version, có dependencyManagement hiệu lực | Version được quản lý |
-| Transitive dependency có nhiều version, có management ở project hiện tại | Management được áp dụng theo Maven rules và thường ưu tiên hơn mediation |
-| Transitive dependency có nhiều version, không có management | Nearest definition; nếu cùng độ sâu, khai báo gặp trước |
-| Child có management riêng và parent quản lý cùng entry | Management ở child thường ưu tiên sau model merge |
-| Không có dependency trong graph, chỉ có management | Không phát sinh JAR tự động |
+| Current POM declares a direct dependency with an explicit version | The directly declared version, per dependency resolution and valid constraints |
+| Direct dependency omits version, effective `dependencyManagement` exists | The managed version |
+| Transitive dependency has multiple versions, management exists in current project | Management applies per Maven rules and generally takes precedence over mediation |
+| Transitive dependency has multiple versions, no management | Nearest definition; if equal depth, declaration encountered first |
+| Child has its own management and parent manages the same entry | Child management generally takes precedence after model merge |
+| No dependency in the graph, only management | No JAR is automatically added |
 
-**Hãy dùng `dependency:tree` để kiểm chứng trường hợp thật.** Bảng trên là cơ chế cơ bản; version ranges, classifier/type, scope, exclusions, BOM imports hoặc parent chain phức tạp có thể làm kết quả khác suy đoán từ một đoạn POM.
+**Use `dependency:tree` to verify real cases.** The table above covers the basic mechanisms; version ranges, classifiers/types, scopes, exclusions, BOM imports, or complex parent chains can make results differ from guesses based on a single POM snippet.
 
-## 10. Dùng BOM để quản lý cả nhóm phiên bản thư viện
+## 10. Using a BOM to Manage an Entire Group of Library Versions
 
-### 10.1. BOM là gì?
+### 10.1. What Is a BOM?
 
-**BOM (Bill of Materials)** trong Maven là một POM chủ yếu tập hợp các entry quản lý dependency, đặc biệt hữu ích khi một framework hoặc một họ thư viện cần nhiều module có **version tương thích nhau**.
+A **BOM (Bill of Materials)** in Maven is a POM primarily collecting dependency management entries, especially useful when a framework or library family needs multiple modules at **mutually compatible versions**.
 
-Bạn có thể **import** BOM từ một project độc lập, không cần biến nó thành parent POM. Điều này quan trọng vì một Maven project chỉ có một `<parent>` trực tiếp, nhưng có thể import các BOM hợp lệ vào `dependencyManagement`.
+You can **import** a BOM from an independent project without turning it into a parent POM. This matters because a Maven project can have only one direct `<parent>`, yet it can import valid BOMs inside `dependencyManagement`.
 
-Cú pháp import của Maven 3:
+Maven 3 import syntax:
 
 ~~~xml
 <dependencyManagement>
@@ -827,7 +827,7 @@ Cú pháp import của Maven 3:
 </dependencyManagement>
 ~~~
 
-Trong POM dùng BOM, bạn vẫn khai dependency thật:
+In a POM using the BOM, you still declare actual dependencies:
 
 ~~~xml
 <dependencies>
@@ -839,35 +839,35 @@ Trong POM dùng BOM, bạn vẫn khai dependency thật:
 </dependencies>
 ~~~
 
-Khi BOM đã quản lý đúng entry, `junit-jupiter` không cần viết version riêng. Dù vậy **BOM không tự thêm JUnit vào dự án**. Các module chỉ nhận dependency nào chúng khai báo (hoặc đến qua transitive graph theo quy tắc thông thường).
+When the BOM manages the matching entry, `junit-jupiter` does not need its own version. Even so, **a BOM does not automatically add JUnit to the project**. Modules receive only the dependencies they declare (or pull in via the transitive graph under normal rules).
 
-### 10.2. BOM khác parent POM như thế nào?
+### 10.2. How Does a BOM Differ from a Parent POM?
 
-| Parent POM | BOM import |
+| Parent POM | BOM Import |
 | --- | --- |
-| Child khai `<parent>`; chỉ có một parent trực tiếp | Import trong `dependencyManagement`; có thể phối hợp nhiều BOM |
-| Có thể truyền properties, pluginManagement, build config, dependencyManagement... | Chủ yếu mang tập managed dependency entries vào POM nhập |
-| Phù hợp tổ chức build chung nhiều module trong team | Phù hợp giữ đồng bộ version cho một họ thư viện/framework |
-| Có thể đồng thời là aggregator `<modules>` | Không tự làm aggregator hoặc parent cho project nhập |
-| Có thể chứa pluginManagement | BOM import không thay thế pluginManagement |
+| Child declares `<parent>`; only one direct parent allowed | Imported inside `dependencyManagement`; multiple BOMs can be combined |
+| Can pass properties, pluginManagement, build config, dependencyManagement, etc. | Primarily brings managed dependency entries into the importing POM |
+| Suited for organizing shared builds across a team's modules | Suited for keeping versions aligned across a library/framework family |
+| Can simultaneously be a `<modules>` aggregator | Does not act as an aggregator or parent for the importing project |
+| Can contain pluginManagement | A BOM import does not replace pluginManagement |
 
-Một kiến trúc phổ biến là **parent POM của tổ chức quản lý Maven plugins và tiêu chuẩn build**, đồng thời import một hoặc nhiều BOM để quản lý version của các framework. Child chỉ khai dependencies nó thực sự sử dụng.
+A common architecture is **an organization parent POM managing Maven plugins and build standards**, while importing one or more BOMs to manage framework versions. Each child declares only the dependencies it actually uses.
 
-### 10.3. Import nhiều BOM có cùng entry
+### 10.3. Importing Multiple BOMs with Overlapping Entries
 
-Nếu hai BOM import cùng quản lý một tọa độ, thứ tự import và khả năng đã có một entry quản lý explicit trong POM nhập đều quan trọng. Trong Maven 3, **khi các BOM import cùng quản lý một tọa độ, BOM được khai trước thường thắng** cho entry trùng, nếu không có quy tắc quản lý explicit/overrides khác ưu tiên hơn.
+If two imported BOMs manage the same coordinates, both import order and whether an explicit management entry already exists in the importing POM matter. In Maven 3, **when imported BOMs manage the same coordinates, the BOM declared first usually wins** for the overlapping entry, unless explicit management/override rules take precedence.
 
-Vì thế không nên import nhiều BOM trùng nhau rồi mặc định “BOM mới nhất thắng”. Khi cần một version riêng được tổ chức chấp nhận, dùng dependencyManagement explicit trong POM nhập/parent ở cấp phù hợp, và xác minh bằng effective POM + resolved tree.
+Therefore, do not import multiple overlapping BOMs and assume "the newest BOM wins". When a specific organization-approved version is needed, use explicit `dependencyManagement` in the importing POM/parent at the right level, and verify via effective POM + resolved tree.
 
-### 10.4. Không nhầm import BOM với dependency loại pom thông thường
+### 10.4. Do Not Confuse BOM Import with a Normal pom Dependency
 
-Chỉ `<type>pom</type>` và `<scope>import</scope>` **bên trong `dependencyManagement`** mới tạo hành vi import các managed entries. Đặt một POM dependency có `scope=compile` trong `dependencies` không tự có tác dụng quản lý version như BOM.
+Only `<type>pom</type>` and `<scope>import</scope>` **inside `dependencyManagement`** produce BOM import behavior for managed entries. Putting a POM dependency with `scope=compile` in `<dependencies>` does not manage versions like a BOM.
 
-Trong ví dụ managed-demo, thay việc parent quản lý JUnit trực tiếp bằng JUnit BOM là một **phương án refactor riêng**, không cần áp dụng đồng thời chỉ để học cách nâng Commons Lang. Nếu có cả BOM và entry explicit cho cùng artifact, cần biết entry nào được chọn theo quy tắc quản lý và model merge.
+In `managed-demo`, replacing the parent's direct JUnit management with the JUnit BOM is a **separate refactoring option**, not something you must apply simultaneously just to learn how to upgrade Commons Lang. If both a BOM and an explicit entry exist for the same artifact, verify which entry wins under management and model-merge rules.
 
-## 11. Đừng đổi nhầm project version, dependency version và plugin version
+## 11. Do Not Confuse Project Version, Dependency Version, and Plugin Version
 
-Trong một POM có nhiều trường `<version>`:
+A POM contains multiple `<version>` tags:
 
 ~~~xml
 <project>
@@ -894,186 +894,186 @@ Trong một POM có nhiều trường `<version>`:
 </project>
 ~~~
 
-Đoạn trên minh họa những vị trí riêng biệt:
+The snippet above illustrates separate locations:
 
-- `project.version=1.0.0`: version **artifact ứng dụng** `vn.example:version-demo`.
-- `commons-lang3.version=3.17.0` ở dependency: version **thư viện ứng dụng**.
-- `maven-compiler-plugin.version=3.14.1`: version **công cụ build**, không phải Commons Lang.
-- `junit-jupiter.version=5.11.4`: version thư viện test.
+- `project.version=1.0.0`: version of the **application artifact** `vn.example:version-demo`.
+- `commons-lang3` `<version>3.17.0</version>` in dependencies: version of the **application library**.
+- `maven-compiler-plugin` `<version>3.14.1</version>`: version of a **build tool**, not Commons Lang.
+- `junit-jupiter` version `5.11.4`: version of the test library.
 
-**Lưu ý:** trích đoạn `<project>` có comment `<!-- ... -->` để minh họa vị trí, **không phải POM hoàn chỉnh**. Hãy chạy ví dụ nguyên vẹn ở mục 4 hoặc 8 thay vì copy một snippet như project độc lập.
+**Note:** the `<project>` snippet with `<!-- ... -->` illustrates placement and is **not a complete POM**. Run the intact examples in Section 4 or 8 rather than copying a snippet as a standalone project.
 
-### 11.1. dependencyManagement không quản lý plugin transitive dependencies
+### 11.1. dependencyManagement Does Not Manage Plugin Transitive Dependencies
 
-Maven docs nêu rõ: project `dependencyManagement` **không áp dụng cho các transitive dependencies của Maven plugins**. Ví dụ bạn quản lý `commons-lang3` trong project thì không được mặc định kết luận plugin Maven vốn phụ thuộc một bản Commons Lang nào đó sẽ dùng chính version này.
+Maven documentation explicitly states: a project's `dependencyManagement` **does not apply to transitive dependencies of Maven plugins**. For instance, managing `commons-lang3` in your project does not mean a Maven plugin that happens to depend on Commons Lang will use that version.
 
-Muốn kiểm soát **plugin version**, dùng `pluginManagement` hoặc `build/plugins` với version rõ. Khi cần thay dependency bên trong một plugin, đó là phạm vi **plugin configuration/dependency** khác với project dependency và cần tài liệu plugin tương ứng.
+To control **plugin versions**, use `pluginManagement` or `build/plugins` with explicit versions. When you need to change a dependency inside a plugin, that falls under **plugin configuration/dependencies**, distinct from project dependencies, and requires consulting that plugin's documentation.
 
-### 11.2. Đổi project.version không phải nâng dependency
+### 11.2. Changing project.version Is Not Upgrading Dependencies
 
-Lệnh/phương pháp thay `project.version` chỉ đổi bản phát hành artifact ứng dụng; nó **không tự nâng** version của các thư viện ngoài. Nếu dependency được khai bằng property `${project.version}` để trỏ tới module cùng reactor thì có thể đổi theo version ứng dụng — nhưng không áp dụng công thức đó bừa bãi cho Commons Lang/JUnit.
+Changing `project.version` only changes the released version of the application artifact; it **does not upgrade** third-party library versions. If a dependency is declared with `${project.version}` to reference a sibling module in the same reactor, it changes along with the application version — but never apply that formula indiscriminately to Commons Lang/JUnit.
 
-Với multi-module, thay `project.version` còn có thể cần đồng bộ các `<parent><version>` và dependency giữa module; hãy dùng quy trình release/versioning đã được tổ chức chuẩn hóa.
+In multi-module projects, changing `project.version` may also require updating `<parent><version>` and inter-module dependencies; use an organization-standardized release/versioning workflow.
 
-## 12. Cách kiểm tra phiên bản Maven thực sự chọn
+## 12. How to Verify Which Version Maven Actually Selected
 
-Một quy trình gỡ lỗi version resolution nên có **ba nguồn bằng chứng**: effective POM, resolved dependency tree và test/runtime.
+A version resolution debugging workflow should rely on **three sources of evidence**: the effective POM, the resolved dependency tree, and tests/runtime.
 
-### 12.1. Đọc dependency tree
+### 12.1. Reading the Dependency Tree
 
-Trong project đơn:
+In a single project:
 
 ~~~bash
 mvn dependency:tree
 mvn dependency:tree -Dincludes=org.apache.commons:commons-lang3
 ~~~
 
-Trong reactor có app:
+In a reactor containing app:
 
 ~~~bash
 mvn -pl :version-demo dependency:tree
 mvn -pl :version-demo dependency:tree -Dincludes=org.apache.commons:commons-lang3
 ~~~
 
-Các node hiển thị version resolved và scope, ví dụ:
+Nodes display resolved versions and scopes, e.g.:
 
 ~~~text
 org.apache.commons:commons-lang3:jar:3.17.0:compile
 ~~~
 
-Với xung đột, Maven Dependency Plugin có thể hỗ trợ thông tin verbose/omitted theo goal và phiên bản. Đừng đọc một vài dòng log rồi suy đoán toàn bộ mediation; dùng graph đầy đủ và kiểm tra version plugin goal đang dùng.
+For conflicts, the Maven Dependency Plugin can support verbose/omitted output depending on the goal and plugin version. Do not read a few log lines and guess the entire mediation; inspect the full graph and check the plugin goal version in use.
 
-### 12.2. Đọc effective POM
+### 12.2. Reading the Effective POM
 
 ~~~bash
 mvn help:effective-pom
 mvn -pl :version-demo help:effective-pom
 ~~~
 
-Effective POM cho thấy dependencyManagement, dependencies, properties, parent và profile đã được hợp nhất. Nếu muốn tìm nguồn gốc khai báo, Help Plugin có chế độ verbose:
+The effective POM shows `dependencyManagement`, `dependencies`, `properties`, parent, and profiles merged together. To trace the origin of declarations, Help Plugin has a verbose mode:
 
 ~~~bash
 mvn -pl :version-demo help:effective-pom -Dverbose
 ~~~
 
-Hãy tìm `<commons.lang3.version>` và entry `org.apache.commons:commons-lang3` trong management và dependencies của **đúng module**.
+Look for `<commons.lang3.version>` and the `org.apache.commons:commons-lang3` entries in both management and dependencies of **the right module**.
 
-Một effective POM có version bạn mong muốn **chưa đủ chứng minh** resolved graph và runtime classpath; `dependency:tree` là kiểm tra bổ sung không thể bỏ qua.
+An effective POM showing your desired version is **not enough on its own to prove** the resolved graph and runtime classpath; `dependency:tree` is an indispensable complementary check.
 
-### 12.3. Kiểm tra resolved artifact ở runtime
+### 12.3. Inspecting Resolved Artifacts at Runtime
 
-Trong ví dụ:
+In the example:
 
 ~~~bash
 mvn clean package
 mvn dependency:copy-dependencies
 ~~~
 
-Xem `target/runtime-libs` để xác nhận JAR của Commons Lang version đúng. Sau đó chạy `java -cp` với **đúng thư mục runtime-libs mới**, không trộn một JAR 3.14.0 từ lần thử trước với 3.17.0.
+Inspect `target/runtime-libs` to confirm the Commons Lang JAR has the right version. Then run `java -cp` against **the newly populated `runtime-libs` directory**, without mixing a 3.14.0 JAR from an earlier run with 3.17.0.
 
-Khi dự án dùng Shade, WAR, Spring Boot packaging, Docker hoặc application server, hãy kiểm tra **bộ phân phối mà tiến trình triển khai thực sự nạp**, không chỉ artifact trong local Maven repository.
+When a project uses Shade, WAR, Spring Boot packaging, Docker, or an application server, inspect **the distribution actually loaded by the deployed process**, not just the artifact in the local Maven repository.
 
-### 12.4. Kiểm tra phụ thuộc phiên bản trôi do SNAPSHOT và ranges
+### 12.4. Checking for Version Drift from SNAPSHOTs and Ranges
 
-Trong dự án phát hành ổn định, nên tránh dùng version range rộng hoặc SNAPSHOT không có quy trình quản lý rõ, bởi cùng POM có thể giải quyết nội dung khác theo thời điểm/repository.
+In stable release builds, avoid wide version ranges or unmanaged SNAPSHOTs, because the same POM can resolve different contents depending on time/repository state.
 
-Ví dụ range:
+Example range:
 
 ~~~xml
 <version>[3.14.0,4.0.0)</version>
 ~~~
 
-Đây là yêu cầu chọn một version trong khoảng, **không ghim một phiên bản duy nhất**. Nó cũng không thay thế việc đánh giá API/compatibility. Tránh dùng `LATEST`/`RELEASE` theo ví dụ cũ không còn phù hợp với Maven hiện đại. Với release cần truy vết, ghi lại phiên bản thực tế đã resolve và artifact được phát hành.
+This is a request to select a version within a range, **not pinning a single version**. Nor does it replace API/compatibility evaluation. Avoid `LATEST`/`RELEASE` from legacy examples that are unsuitable for modern Maven. For traceable releases, record the actual resolved versions and released artifacts.
 
-`-U` có thể yêu cầu Maven kiểm tra metadata/SNAPSHOT mới nhưng không đồng nghĩa “ép dùng version mới nhất của mọi dependency”. `mvn clean` chỉ dọn output trong `target`, không xóa Maven dependency cache.
+`-U` tells Maven to recheck updated metadata/SNAPSHOTs, which does not mean "force the newest version of every dependency". `mvn clean` only cleans output under `target`, not Maven's dependency cache.
 
-## 13. Thay version an toàn trong dự án nhiều module: quy trình đề xuất
+## 13. Safe Version Changes in Multi-Module Projects: Recommended Workflow
 
-### Bước 1 — Xác định phạm vi version cần thay
+### Step 1 — Define the Scope of the Version Change
 
-Ghi rõ **tọa độ** `groupId:artifactId`, version cũ và version mục tiêu đã được phê duyệt. Ví dụ:
+Explicitly record the **coordinates** `groupId:artifactId`, old version, and approved target version. For example:
 
 ~~~text
 org.apache.commons:commons-lang3
 3.14.0 -> 3.17.0
 ~~~
 
-Đừng đổi theo chuỗi toàn repo `3.14.0` mà không nhìn ngữ cảnh: chuỗi đó có thể xuất hiện ở tài liệu, plugin version khác hoặc dependency có tọa độ khác.
+Do not find-and-replace the string `3.14.0` across the entire repo without checking context: that string may appear in docs, unrelated plugin versions, or dependencies with different coordinates.
 
-### Bước 2 — Xác định version đến từ đâu
+### Step 2 — Identify Where the Version Comes From
 
-Tìm ở những nơi thực sự có thể quyết định version của project:
+Check the places that actually determine a project's version:
 
-- `<dependencies><dependency><version>` trong POM module.
-- Property như `<commons.lang3.version>`.
-- `<dependencyManagement>` trong parent chain.
-- Imported BOM.
-- Effective profile đang hoạt động.
-- Transitive dependency path và mediation khi không có entry explicit/management tương ứng.
+- `<dependencies><dependency><version>` in the module POM.
+- Properties such as `<commons.lang3.version>`.
+- `<dependencyManagement>` along the parent chain.
+- Imported BOMs.
+- Active effective profiles.
+- Transitive dependency paths and mediation when no matching explicit/management entry exists.
 
-Khi thông tin ở POM con trông thiếu, **đừng vội thêm version**; nó có thể cố ý sử dụng version từ parent/BOM.
+When `<version>` looks missing in a child POM, **do not rush to add a version**; it may intentionally inherit the version from a parent/BOM.
 
-### Bước 3 — Chọn một điểm sửa phù hợp
+### Step 3 — Pick One Appropriate Edit Point
 
-| Tình huống | Nơi nên sửa | Điều phải kiểm tra |
+| Situation | Where to Edit | What to Verify |
 | --- | --- | --- |
-| Một project độc lập, version chỉ khai một nơi | Dependency direct `<version>` | Runtime/test của project |
-| Nhiều tham chiếu cùng version trong một model | `<properties>` và các reference | Có vị trí nào không dùng property? |
-| Nhiều module kế thừa parent chung | Parent `dependencyManagement` hoặc property của parent | Module nào override version? |
-| Nhiều artifact của cùng framework phải đồng bộ | BOM version hoặc dependencyManagement tích hợp BOM | Version tương thích và các entry BOM quản lý |
-| Chỉ một module cần ngoại lệ | Child direct version hoặc child dependencyManagement | Tương thích với các module khác và policy |
-| Version do transitive dependency mang đến | Management ở project dùng, hoặc nâng parent dependency thích hợp | Không phá dependency graph/ABI |
-| Plugin build cần nâng | `pluginManagement` hoặc `build/plugins` | Plugin compatibility với Maven/JDK, không nhầm project deps |
+| Standalone project, version declared in one place | Direct dependency `<version>` | Project runtime/tests |
+| Multiple references to the same version in one model | `<properties>` and its references | Any places not using the property? |
+| Multiple modules inheriting a common parent | Parent `dependencyManagement` or parent property | Are any modules overriding the version? |
+| Multiple artifacts of the same framework must align | BOM version or BOM-importing dependencyManagement | Compatible version and entries managed by BOM |
+| Only one module needs an exception | Child direct version or child dependencyManagement | Compatibility with other modules and policy |
+| Version comes from a transitive dependency | Management in consuming project, or upgrade parent dependency appropriately | Does not break dependency graph/ABI |
+| Build plugin needs an upgrade | `pluginManagement` or `build/plugins` | Plugin compatibility with Maven/JDK, not confused with project deps |
 
-Một quy tắc đơn giản: **đổi tại nguồn quản lý thực sự đang quyết định version**, thay vì thêm override ở nhiều tầng khiến lần nâng sau khó kiểm soát.
+A simple rule: **change the version at the management source actually governing it**, instead of stacking overrides across multiple layers that make the next upgrade harder to control.
 
-### Bước 4 — Xem diff và chạy build sạch
+### Step 4 — Review the Diff and Run a Clean Build
 
-Tối thiểu:
+At a minimum:
 
 ~~~bash
 mvn clean verify
 mvn dependency:tree -Dincludes=org.apache.commons:commons-lang3
 ~~~
 
-Với reactor lớn, nên kiểm tra tất cả module bị ảnh hưởng; nhiều module có thể cần integration test, contract test hoặc runtime smoke test. Có thể dùng `-pl`/`-am` để rút phạm vi khi điều tra, nhưng trước khi release cần build/QA theo pipeline chính thức.
+For large reactors, test all affected modules; many modules may require integration tests, contract tests, or runtime smoke tests. You can use `-pl`/`-am` to narrow scope during investigation, but before releasing, run build/QA through the official pipeline.
 
-### Bước 5 — Kiểm tra API, binary và hành vi runtime
+### Step 5 — Check API, Binary, and Runtime Behavior
 
-Một phiên bản mới có thể:
+A new version can:
 
-- Đổi hoặc bỏ API làm mã compile không còn.
-- Giữ API biên dịch được nhưng thay runtime behavior, gây lỗi logic.
-- Kéo transitive dependency khác, thay method/class có sẵn lúc runtime.
-- Yêu cầu JDK/bytecode target cao hơn.
-- Thay behavior serialization, logging, encodings hoặc chuẩn giao tiếp.
-- Sửa lỗ hổng nhưng đồng thời đưa breaking change cần xử lý.
+- Change or remove APIs so code no longer compiles.
+- Keep APIs compilable while altering runtime behavior, causing logic bugs.
+- Pull different transitive dependencies, altering classes/methods available at runtime.
+- Require a higher JDK/bytecode target.
+- Change serialization, logging, encodings, or communication defaults.
+- Patch a vulnerability while introducing a breaking change that must be handled.
 
-Không đánh đồng `mvn clean package` thành công với tất cả hệ thống đã tương thích. Hãy đọc release notes của thư viện liên quan và chạy kiểm thử theo rủi ro của project.
+Do not equate `mvn clean package` succeeding with the entire system being compatible. Read the library's release notes and run tests proportional to project risk.
 
-### Bước 6 — Chốt phát hành và khả năng truy vết
+### Step 6 — Finalize the Release and Traceability
 
-Lưu commit, version mới, Maven/JDK version, active profiles, resolved tree hoặc build report phù hợp, checksum của artifact/distribution và kết quả test. Nếu release artifact được xuất bản lên repository với chính sách bất biến, không ghi đè một version đã phát hành bằng một build có dependency khác mà không thay release identity.
+Record the commit, new version, Maven/JDK versions, active profiles, resolved tree or appropriate build report, checksums of artifacts/distributions, and test results. If release artifacts are published to an immutable repository, never overwrite an already-released version with a build having different dependencies without changing the release identity.
 
-Ưu tiên xây **một artifact chuẩn trên CI**, lưu nó, rồi triển khai chính artifact đó thay vì build lại cùng version trên nhiều máy với settings/profile khác.
+Prefer building **one canonical artifact on CI**, storing it, and deploying that exact artifact rather than rebuilding the same version on multiple machines with different settings/profiles.
 
-## 14. Dependency mediation không thay thế quy tắc tương thích
+## 14. Dependency Mediation Does Not Replace Compatibility Rules
 
-Giải quyết được một version không đồng nghĩa version ấy là lựa chọn tốt nhất. Maven chọn theo quy tắc model/graph; Maven không tự suy luận compatibility giữa mọi API.
+Resolving a version does not mean that version is the best choice. Maven selects according to model/graph rules; Maven does not infer compatibility across APIs.
 
-### 14.1. Lỗi khi build
+### 14.1. Build-Time Errors
 
-Nếu mã ứng dụng import một method đã bị xóa trong phiên bản mới:
+If application code imports a method removed in a new version:
 
 ~~~text
 cannot find symbol
 ~~~
 
-là bằng chứng compile classpath không cung cấp API được dùng. Bạn cần xem compiler log, version resolved và release notes; không thể khẳng định “Maven bị lỗi version” chỉ từ thông điệp này.
+this proves the compile classpath does not supply the API being used. Inspect compiler logs, the resolved version, and release notes; you cannot claim "Maven broke the version" from this message alone.
 
-### 14.2. Lỗi khi chạy
+### 14.2. Runtime Errors
 
-Nếu code compile với một API nhưng runtime classpath lại nạp một bản không tương thích, lỗi có thể là:
+If code compiled against one API yet the runtime classpath loads an incompatible version, errors can include:
 
 ~~~text
 java.lang.NoSuchMethodError
@@ -1081,23 +1081,23 @@ java.lang.NoClassDefFoundError
 java.lang.ClassNotFoundException
 ~~~
 
-Một JAR bị thiếu cũng có thể gây lỗi tương tự. Hãy xem **classpath thực tế**, class loader, dependency tree, cách đóng gói và phiên bản trong thư mục lib. Đừng vội thêm exclusions hoặc sửa scope khi chưa tìm ra class nào vắng mặt và vì sao.
+A missing JAR can also cause similar errors. Check the **actual classpath**, classloaders, dependency tree, packaging, and versions in the lib directory. Do not rush to add exclusions or change scopes before identifying which class is missing and why.
 
-### 14.3. Dependency convergence
+### 14.3. Dependency Convergence
 
-Một dự án có thể có hai đường dependency tới hai version khác nhau của cùng artifact. Maven thông thường chọn một version cuối theo mediation, nhưng việc phụ thuộc hai version khác nhau có thể làm đội ngũ khó nâng cấp.
+A project can have two dependency paths to two different versions of the same artifact. Maven normally picks one final version via mediation, yet depending on two different versions can make team upgrades difficult.
 
-Maven Enforcer Plugin có rule **`dependencyConvergence`** và **`requireUpperBoundDeps`** để phát hiện những tình huống nhất định. Rule hội tụ chặt có thể gây nhiều cảnh báo/lỗi trong project framework lớn, nên cần policy và exceptions được review thay vì bật bừa toàn bộ rules mà không hiểu. Đây là công cụ bổ sung, **không thay thế** `dependency:tree` và kiểm thử runtime.
+The Maven Enforcer Plugin has **`dependencyConvergence`** and **`requireUpperBoundDeps`** rules to detect specific cases. Strict convergence rules can trigger many warnings/failures in large framework projects, so establish policies and reviewed exceptions rather than blindly enabling every rule without understanding it. These are supplementary checks, **not replacements for `dependency:tree` and runtime testing**.
 
-### 14.4. Exclusions và optional
+### 14.4. Exclusions and Optional
 
-- `<exclusions>` có thể loại một dependency bắc cầu qua **một cạnh cụ thể** của graph. Loại nhầm artifact cần lúc chạy có thể gây `NoClassDefFoundError`.
-- `<optional>true</optional>` đánh dấu dependency không tự lan sang downstream như dependency bắt buộc; nó **không** nói artifact là an toàn để bỏ trong project khai báo nó.
-- Khi muốn đổi version, ưu tiên quản lý/chọn version có chủ đích; chỉ dùng exclusion khi **có căn cứ loại dependency**, không dùng như một “bộ chọn version” mơ hồ.
+- `<exclusions>` can remove a transitive dependency along **a specific graph edge**. Excluding an artifact needed at runtime can cause `NoClassDefFoundError`.
+- `<optional>true</optional>` marks a dependency as not automatically propagating downstream as a required dependency; it does **not** mean the artifact is safe to omit inside the project declaring it.
+- When changing a version, prefer deliberate version management/selection; use exclusions only when **there is valid justification to remove the dependency**, not as a vague "version selector".
 
-## 15. Tình huống thực tế: version chung và ngoại lệ đã được phê duyệt
+## 15. Real-World Scenario: Shared Version and Approved Exception
 
-Giả sử công ty có một parent:
+Suppose a company has a parent:
 
 ~~~text
 company-parent
@@ -1106,90 +1106,90 @@ company-parent
     junit-jupiter = 5.11.4
 ~~~
 
-Các module:
+Modules:
 
 ~~~text
 service-a
   dependencies:
-    commons-lang3 (không ghi version)
+    commons-lang3 (no version specified)
 service-b
   dependencies:
-    commons-lang3 (không ghi version)
+    commons-lang3 (no version specified)
 legacy-adapter
   dependencies:
-    commons-lang3 = 3.14.0 (override có chủ đích)
+    commons-lang3 = 3.14.0 (intentional override)
 ~~~
 
-`service-a` và `service-b` nhận managed version `3.17.0`. `legacy-adapter` đang chọn bản riêng để xử lý tương thích legacy. Nếu không ghi rõ ngoại lệ, một đồng đội có thể nhầm đó là version “bị bỏ quên” và sửa cưỡng bức, gây lỗi.
+`service-a` and `service-b` receive the managed version `3.17.0`. `legacy-adapter` selects its own version for legacy compatibility. Without documenting the exception, a teammate might mistake it for a "forgotten" version and forcefully change it, causing bugs.
 
-Quy trình tốt là:
+Good practice is to:
 
-- Ghi **lý do kỹ thuật** và người chấp thuận ngoại lệ trong tài liệu quản lý dependency/issue nội bộ.
-- Có thời hạn/điều kiện loại ngoại lệ, thay vì để tồn tại mãi.
-- CI kiểm tra resolved tree của các module quan trọng.
-- Test cả module dùng bản chung và module legacy sau khi thay parent.
-- Không giả định hai module có cùng parent luôn có cùng classpath nếu một trong hai khai explicit version hoặc profile riêng.
+- Record the **technical reason** and approver of the exception in dependency management documentation or an internal issue.
+- Set a timeline/condition for removing the exception rather than leaving it indefinitely.
+- Have CI check the resolved trees of critical modules.
+- Test both shared-version modules and the legacy module after updating the parent.
+- Never assume two modules sharing a parent always have identical classpaths if one declares an explicit version or a separate profile.
 
-Ví dụ này là **sơ đồ policy**, không phải POM hoàn chỉnh. Để thực hành runnable, dùng mã và POM ở mục 4 và 8.
+This example is a **policy diagram**, not a complete POM. For runnable practice, use the code and POMs in Sections 4 and 8.
 
-## 16. Những lỗi thường gặp và cách xử lý
+## 16. Common Errors and How to Handle Them
 
-| Triệu chứng | Nguyên nhân có thể | Hành động phù hợp |
+| Symptom | Possible Cause | Appropriate Action |
 | --- | --- | --- |
-| Child khai dependency không có `version` và Maven báo thiếu | Không có managed entry hiệu lực; parent/BOM chưa được giải quyết hoặc tọa độ không khớp | Xem `<parent>`, dependencyManagement, `type/classifier` và effective POM |
-| Đã nâng property ở parent nhưng resolved tree vẫn version cũ | Child direct override hoặc child management/BOM/profile khác | Kiểm tra effective POM đúng module, loại override không chủ đích |
-| `dependencyManagement` có Commons Lang nhưng module không thấy thư viện | Management không tự thêm dependency | Khai dependency thật trong `<dependencies>` của module cần |
-| Hai nhánh transitive yêu cầu hai version | Nearest-definition hoặc management đang chọn một version | Xem dependency tree và quản lý version phù hợp |
-| Maven chọn version khác vì đổi thứ tự dependency | Các đường bằng độ sâu, khai trước thắng | Khai managed version rõ ràng, không dựa vào thứ tự XML |
-| Cập nhật `pluginManagement` nhưng project dependency không đổi | Plugin version khác project dependency | Sửa đúng phần `dependencyManagement` hoặc `dependencies` |
-| Import BOM nhưng dependency vẫn không được nhận | BOM chỉ quản lý version, không tự thêm dependency | Khai dependency thật, xác nhận BOM đã import đúng |
-| BOM version không có tác dụng với entry cụ thể | Entry explicit hoặc BOM khác đang ưu tiên | Xem management order và effective POM |
-| Test pass nhưng runtime báo `NoSuchMethodError` | Runtime JAR khác compile hoặc API binary không tương thích | Kiểm tra bản phân phối/classpath, transitive conflicts và smoke test |
-| `-Dcommons.lang3.version` trên CI làm build khác developer | Property override theo môi trường | Loại override ngầm hoặc lưu build parameter và kiểm soát phát hành |
-| Dùng SNAPSHOT/range khiến build khác ngày | Dependency resolution động hoặc metadata repository thay đổi | Ghim release version và lưu resolved metadata |
-| Thư mục runtime-libs có cả hai version | Chưa clean sau khi đổi dependency hoặc packaging copy cũ | Dọn output project, build/copy lại và kiểm tra file thực tế |
-| `mvn dependency:tree` có lỗi không tải plugin | Repository, mirror, proxy hoặc Maven Dependency Plugin chưa có trong cache | Phân biệt lỗi tải plugin với lỗi graph; kiểm tra settings |
-| CI dùng JDK khác máy developer | Library yêu cầu Java version/bytecode khác hoặc profiles kích hoạt khác | Cố định JDK/Maven, kiểm tra toolchain và active profiles |
-| Chỉ sửa version app để “nâng Commons Lang” | Đổi nhầm `project.version` | Phân biệt tọa độ ứng dụng, dependency và plugin version |
-| Maven warning duplicate dependency | Khai cùng `groupId:artifactId:type:classifier` nhiều lần trong một POM | Hợp nhất thành một khai báo có version rõ |
-| Build một module đơn thành công nhưng reactor lỗi | Các module khác dùng version hoặc API khác | Chạy reactor QA và test các downstream consumers |
-| Có version trực tiếp nhưng child vẫn không compile | Scope sai, repo lỗi, API không còn hoặc classpath chưa đúng | Đọc lỗi thật và `dependency:tree` thay vì chỉ đổi version |
+| Child declares dependency without `<version>` and Maven reports missing version | No effective managed entry; parent/BOM not resolved or coordinates do not match | Check `<parent>`, dependencyManagement, `type/classifier`, and effective POM |
+| Bumped property in parent, yet resolved tree still shows old version | Child direct override or different child management/BOM/profile | Inspect effective POM of the right module; remove unintended overrides |
+| `dependencyManagement` has Commons Lang, yet module lacks the library | Management does not add dependencies automatically | Declare the actual dependency in `<dependencies>` of the needing module |
+| Two transitive branches request two versions | Nearest-definition or management is selecting one version | Inspect dependency tree and manage version appropriately |
+| Maven selects a different version after reordering dependencies | Equal-depth paths; first declared wins | Declare an explicit managed version; do not rely on XML order |
+| Updated `pluginManagement`, yet project dependency did not change | Plugin versions are separate from project dependencies | Edit `dependencyManagement` or `dependencies` appropriately |
+| Imported a BOM, yet dependency is still missing | BOM only manages versions; does not add dependencies | Declare the actual dependency; confirm BOM was imported properly |
+| BOM version has no effect on a specific entry | Explicit entry or another BOM takes precedence | Check management order and effective POM |
+| Tests pass, yet runtime throws `NoSuchMethodError` | Runtime JAR differs from compile or binary API incompatibility | Inspect distribution/classpath, transitive conflicts, and run smoke tests |
+| `-Dcommons.lang3.version` on CI produces a different build from developer | Environment-driven property override | Remove hidden overrides or record build parameters and control releases |
+| Using SNAPSHOTs/ranges causes builds to vary by day | Dynamic dependency resolution or changing repository metadata | Pin release versions and record resolved metadata |
+| `runtime-libs` directory contains both versions | Did not clean after changing dependency, or packaging copied stale files | Clean project outputs, rebuild/re-copy, and inspect actual files |
+| `mvn dependency:tree` fails unable to download plugin | Repository, mirror, proxy, or Maven Dependency Plugin not cached | Distinguish plugin download errors from graph errors; check settings |
+| CI uses a different JDK than developer machine | Library requires different Java version/bytecode or different profiles activate | Pin JDK/Maven, check toolchains and active profiles |
+| Edited only the app version to "upgrade Commons Lang" | Mistakenly changed `project.version` | Distinguish application, dependency, and plugin version coordinates |
+| Maven warns about duplicate dependency | Same `groupId:artifactId:type:classifier` declared multiple times in one POM | Consolidate into a single declaration with a clear version |
+| Single-module build succeeds, yet reactor fails | Other modules use different versions or APIs | Run reactor QA and test downstream consumers |
+| Direct version is present, yet child still fails to compile | Wrong scope, repo issue, removed API, or wrong classpath | Read the actual error and `dependency:tree` instead of blindly changing versions |
 
-Mỗi khi có lỗi, hãy phân biệt ba lớp:
+Whenever an error occurs, distinguish three layers:
 
-1. **Model/configuration**: POM, parent, property, BOM, profile và effective POM.
-2. **Resolution/classpath**: dependency graph, version được chọn, scope và JAR thật.
-3. **Behavior**: compile, test, runtime và cách đóng gói triển khai.
+1. **Model/configuration**: POM, parent, properties, BOM, profiles, and effective POM.
+2. **Resolution/classpath**: dependency graph, selected version, scope, and actual JARs.
+3. **Behavior**: compile, tests, runtime, and deployment packaging.
 
-Sửa ở đúng lớp thay vì thay version liên tục không có bằng chứng.
+Fix at the right layer instead of repeatedly swapping versions without evidence.
 
-## 17. Bài tập cuối bài
+## 17. End-of-Lesson Exercises
 
-**Bài tập A — Direct version.** Dựng `version-demo`, chạy `mvn clean verify`, xem `dependency:tree` có Commons Lang `3.14.0`. Chạy chương trình với runtime-libs, xác nhận `Maven BUILD`. Sau đó đổi direct dependency sang `3.17.0`, build sạch và xác nhận version resolved đã đổi.
+**Exercise A — Direct version.** Build `version-demo`, run `mvn clean verify`, and check that `dependency:tree` shows Commons Lang `3.14.0`. Run the program with `runtime-libs` and confirm `Maven BUILD`. Then change the direct dependency to `3.17.0`, run a clean build, and verify the resolved version changed.
 
-**Bài tập B — Property.** Trong POM đơn, thay literal version bằng `${commons.lang3.version}` và đặt property trong `<properties>`. Thử thay một property rồi kiểm tra effective POM. Giải thích lợi ích và giới hạn của property nếu có nhiều module.
+**Exercise B — Property.** In the single POM, replace the literal version with `${commons.lang3.version}` and define the property in `<properties>`. Try changing the property and inspecting the effective POM. Explain the benefits and limitations of properties when there are multiple modules.
 
-**Bài tập C — DependencyManagement.** Tạo `managed-demo` từ hai POM hoàn chỉnh, copy source/test vào `app`. Xóa version trong hai dependency của child nhưng giữ managed entries trong parent. Chạy `mvn clean package` và `mvn -pl :version-demo dependency:tree`. Chứng minh phiên bản thư viện đến từ parent.
+**Exercise C — DependencyManagement.** Create `managed-demo` from the two complete POMs and copy the source/test into `app`. Remove `<version>` from both child dependencies while keeping the managed entries in the parent. Run `mvn clean package` and `mvn -pl :version-demo dependency:tree`. Prove the library versions come from the parent.
 
-**Bài tập D — Override cục bộ.** Trong `managed-demo/app/pom.xml`, thêm `<version>3.17.0</version>` trực tiếp cho Commons Lang trong child, trong khi parent vẫn quản lý `3.14.0`. Dự đoán version resolved, kiểm tra tree, rồi xóa override để về trạng thái quản lý chung.
+**Exercise D — Local override.** In `managed-demo/app/pom.xml`, add `<version>3.17.0</version>` directly to Commons Lang in the child while the parent still manages `3.14.0`. Predict the resolved version, inspect the tree, then remove the override to return to centralized management.
 
-**Bài tập E — BOM.** Viết snippet import `org.junit:junit-bom:5.11.4` ở `dependencyManagement` và bỏ version của JUnit dependency thực tế. Giải thích vì sao thiếu khai báo trong `dependencies` thì JUnit không tự được thêm vào project.
+**Exercise E — BOM.** Write a snippet importing `org.junit:junit-bom:5.11.4` in `dependencyManagement` and omit `<version>` on the actual JUnit dependency. Explain why without declaring it in `<dependencies>`, JUnit is not automatically added to the project.
 
-**Bài tập F — Mediation.** Với graph `A → B → C → D:2.0` và `A → E → D:1.0`, dự đoán version D nếu không có management. Sau đó đề xuất khai báo ở `A/dependencyManagement` để version D được điều khiển tường minh.
+**Exercise F — Mediation.** Given the graph `A → B → C → D:2.0` and `A → E → D:1.0`, predict the version of D without management. Then propose a declaration in `A/dependencyManagement` to control D's version explicitly.
 
-**Bài tập G — Build reproducibility.** Một thành viên build với `-Dcommons.lang3.version=3.17.0`, người khác không truyền flag. Hãy giải thích vì sao hai build có thể cùng version ứng dụng nhưng runtime-libs khác. Đề xuất cách CI ghi nhận tham số và artifact thực tế.
+**Exercise G — Build reproducibility.** One teammate builds with `-Dcommons.lang3.version=3.17.0` while another passes no flag. Explain why two builds can share the same application version yet produce different `runtime-libs`. Propose how CI should record parameters and actual artifacts.
 
-**Bài tập H — Review nâng cấp.** Viết checklist cho lần nâng version production: tọa độ, version cũ/mới, nơi quản lý thực sự, effective POM, dependency tree, unit/integration test, kiểm tra Java compatibility, runtime smoke test, release notes và provenance.
+**Exercise H — Upgrade review.** Write a checklist for a production version upgrade: coordinates, old/new versions, actual management source, effective POM, dependency tree, unit/integration tests, Java compatibility check, runtime smoke test, release notes, and provenance.
 
-Bạn hoàn thành bài khi có thể **chọn đúng điểm sửa** để thay dependency version, giải thích sự khác biệt giữa *direct declaration*, *property*, *dependencyManagement* và *BOM*, rồi **chứng minh bằng Maven output** rằng version được chọn đúng thay vì chỉ nhìn một dòng XML.
+You have completed this lesson when you can **choose the right edit point** to change a dependency version, explain the differences among *direct declaration*, *property*, *dependencyManagement*, and *BOM*, and **prove with Maven output** that the expected version was selected rather than just looking at one line of XML.
 
-## 18. Tài liệu Apache Maven chính thức và nguồn phiên bản
+## 18. Official Apache Maven Documentation and Version Sources
 
-- [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): direct/transitive dependencies, nearest-definition, management precedence và BOM.
-- [Apache Maven — POM Reference](https://maven.apache.org/pom.html): `dependencies`, `dependencyManagement`, properties, parent, pluginManagement và version requirements.
-- [Apache Maven — Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html): reactor, aggregation và dependency graph giữa module.
-- [Apache Maven Dependency Plugin — dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html): resolved dependency tree và bộ lọc `includes`.
-- [Apache Maven Dependency Plugin — copy-dependencies](https://maven.apache.org/plugins/maven-dependency-plugin/copy-dependencies-mojo.html): `includeScope` và `outputDirectory`.
-- [Apache Maven Help Plugin — effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html): xem cấu hình POM sau merge/inheritance.
-- [Maven Central — Commons Lang 3.14.0](https://central.sonatype.com/artifact/org.apache.commons/commons-lang3/3.14.0) và [3.17.0](https://central.sonatype.com/artifact/org.apache.commons/commons-lang3/3.17.0): tọa độ của hai bản thư viện dùng trong bài.
-- [Maven Central — JUnit Jupiter 5.11.4](https://central.sonatype.com/artifact/org.junit.jupiter/junit-jupiter/5.11.4): dependency test và JUnit BOM tương ứng.
+- [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): direct/transitive dependencies, nearest-definition, management precedence, and BOMs.
+- [Apache Maven — POM Reference](https://maven.apache.org/pom.html): `dependencies`, `dependencyManagement`, properties, parent, pluginManagement, and version requirements.
+- [Apache Maven — Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html): reactor, aggregation, and inter-module dependency graphs.
+- [Apache Maven Dependency Plugin — dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html): resolved dependency tree and the `includes` filter.
+- [Apache Maven Dependency Plugin — copy-dependencies](https://maven.apache.org/plugins/maven-dependency-plugin/copy-dependencies-mojo.html): `includeScope` and `outputDirectory`.
+- [Apache Maven Help Plugin — effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html): viewing POM configuration after merge/inheritance.
+- [Maven Central — Commons Lang 3.14.0](https://central.sonatype.com/artifact/org.apache.commons/commons-lang3/3.14.0) and [3.17.0](https://central.sonatype.com/artifact/org.apache.commons/commons-lang3/3.17.0): coordinates of the two library versions used in this lesson.
+- [Maven Central — JUnit Jupiter 5.11.4](https://central.sonatype.com/artifact/org.junit.jupiter/junit-jupiter/5.11.4): test dependency and corresponding JUnit BOM.

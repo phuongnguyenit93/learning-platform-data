@@ -1,38 +1,38 @@
-# Thông tin đánh dấu, cha và khoảng cách khi duyệt đồ thị
+# Visited Markers, Parent Pointers, and Distances During Graph Traversal
 
-Khi duyệt đồ thị bằng **BFS** (*Breadth-First Search*) hoặc **DFS** (*Depth-First Search*), thuật toán không chỉ cần biết đỉnh nào đã được thăm. Ta thường lưu thêm **cha** (*parent*), **khoảng cách** (*distance*), **thời điểm khám phá** (*discovery time*) và **thời điểm kết thúc** (*finish time*) để mô tả quá trình duyệt, dựng cây duyệt, khôi phục đường đi và phân tích cấu trúc đồ thị.
+When traversing a graph using **BFS** (*Breadth-First Search*) or **DFS** (*Depth-First Search*), an algorithm needs more than knowing which vertices were visited. We often also store **parent**, **distance**, **discovery time**, and **finish time** to describe the traversal process, construct a traversal tree, reconstruct paths, and analyze graph structure.
 
-Các trường này trả lời những câu hỏi khác nhau:
+These fields answer different questions:
 
-- **visited/color**: đỉnh đã được phát hiện hay đang được xử lý ở trạng thái nào?
-- **parent**: đỉnh nào đã phát hiện đỉnh này lần đầu trong cây duyệt?
-- **distance**: cần ít nhất bao nhiêu cạnh để đi từ nguồn tới đỉnh này trong đồ thị không trọng số?
-- **discovery/finish time**: DFS đi vào và rời khỏi một đỉnh ở thời điểm nào?
+- **visited/color**: whether a vertex has been discovered or what processing state it is in.
+- **parent**: which vertex first discovered this vertex in the traversal tree.
+- **distance**: the minimum number of edges needed to reach this vertex from the source in an unweighted graph.
+- **discovery/finish time**: when DFS enters and exits a vertex.
 
-Không nên gộp các ý nghĩa này thành một trường duy nhất. Đặc biệt, **parent của BFS tạo một cây đường đi ngắn nhất theo số cạnh**, còn **parent của DFS chỉ mô tả cây duyệt**; độ sâu DFS không phải khoảng cách ngắn nhất.
+Do not conflate these meanings into a single field. In particular, **BFS parents form a shortest-path tree by edge count**, whereas **DFS parents only describe a traversal tree**; DFS depth is not shortest distance.
 
-Bài thuộc chương **Biểu diễn đồ thị** của học phần cấu trúc dữ liệu. Ta sẽ xây dựng các metadata, bất biến khi cập nhật chúng, cài đặt BFS/DFS bằng Python, khôi phục đường đi và phân biệt kết quả trên đồ thị liên thông, không liên thông, có hướng và có trọng số.
+This lesson belongs to the **Graph Representations** chapter of the data structures module. We will formalize these metadata fields and their update invariants, implement BFS/DFS in Python, reconstruct paths, and contrast results on connected, disconnected, directed, and weighted graphs.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của visited và màu trắng/xám/đen trong duyệt đồ thị.
-- Xây dựng mảng parent để biểu diễn cây BFS hoặc rừng DFS.
-- Tính distance theo số cạnh bằng BFS và hiểu điều kiện để kết quả là ngắn nhất.
-- Phân biệt distance của BFS với depth của DFS.
-- Giải thích discovery time và finish time trong DFS.
-- Khôi phục một đường đi từ nguồn tới đích bằng mảng parent.
-- Mở rộng duyệt từ một nguồn thành duyệt toàn bộ đồ thị bằng rừng duyệt.
-- Phân biệt cây DFS, thành phần liên thông và thành phần liên thông mạnh.
-- Phân tích thời gian O(V+E) và bộ nhớ O(V) của metadata duyệt.
-- Chọn thuật toán khác khi đồ thị có trọng số.
+- Explain the roles of `visited` and white/gray/black colors in graph traversal.
+- Build a `parent` array representing a BFS tree or DFS forest.
+- Compute edge-count distances with BFS and understand when results are shortest paths.
+- Distinguish BFS distance from DFS depth.
+- Explain discovery time and finish time in DFS.
+- Reconstruct a path from source to target using the `parent` array.
+- Extend single-source traversal to full-graph traversal via a traversal forest.
+- Distinguish DFS trees, connected components, and strongly connected components.
+- Analyze O(V+E) time and O(V) space for traversal metadata.
+- Select different algorithms when graphs are weighted.
 
-## 1. Vì sao cần metadata khi duyệt đồ thị?
+## 1. Why Do We Need Metadata During Graph Traversal?
 
-Một đồ thị có thể có chu trình, nhiều đường đi tới cùng một đỉnh và nhiều thành phần không kết nối với nhau. Nếu thuật toán chỉ đi theo cạnh mà không ghi nhận trạng thái, nó có thể lặp vô hạn hoặc xử lý một đỉnh nhiều lần.
+A graph may contain cycles, multiple paths to the same vertex, and disconnected components. If an algorithm merely follows edges without recording state, it can loop infinitely or process a vertex repeatedly.
 
-Ví dụ đồ thị vô hướng:
+Undirected graph example:
 
 ~~~text
     0
@@ -44,106 +44,106 @@ Ví dụ đồ thị vô hướng:
     5
 ~~~
 
-Từ đỉnh 0 có nhiều đường tới 3: 0–1–3 và 0–2–3. Đỉnh 5 tách biệt khỏi phần còn lại.
+From vertex 0 there are multiple paths to 3: 0–1–3 and 0–2–3. Vertex 5 is isolated from the rest.
 
-Khi duyệt, ta cần biết:
+During traversal, we need to know:
 
-- Đỉnh nào đã được phát hiện để không đưa vào hàng đợi/ngăn xếp lặp lại.
-- Đỉnh nào đã được dùng để phát hiện một đỉnh khác.
-- Đường đi nào thuật toán chọn để tới đích.
-- Đỉnh nào không thể tới được từ nguồn.
-- Với DFS, một nhánh đã được xử lý xong hay vẫn đang nằm trên ngăn xếp đệ quy.
+- Which vertices have been discovered so they are not re-added to the queue/stack.
+- Which vertex was used to discover another vertex.
+- Which path the algorithm took to reach a target.
+- Which vertices are unreachable from the source.
+- In DFS, whether a branch has finished or still sits on the recursion stack.
 
-### Các trường dữ liệu thường gặp
+### Common Metadata Fields
 
-| Trường | Ý nghĩa | Thường dùng trong |
+| Field | Meaning | Commonly used in |
 |---|---|---|
-| visited hoặc color | Trạng thái phát hiện/xử lý | BFS, DFS |
-| parent[v] | Cha của v trong cây duyệt | BFS, DFS |
-| dist[v] | Số cạnh ngắn nhất từ nguồn tới v | BFS trên đồ thị không trọng số |
-| tin[v] | Thời điểm DFS khám phá v | DFS |
-| tout[v] | Thời điểm DFS kết thúc v | DFS |
-| component[v] | Mã cây duyệt/thành phần được gán | Duyệt toàn đồ thị |
+| `visited` or `color` | Discovery/processing state | BFS, DFS |
+| `parent[v]` | Parent of v in traversal tree | BFS, DFS |
+| `dist[v]` | Fewest edges from source to v | BFS on unweighted graphs |
+| `tin[v]` | DFS discovery time of v | DFS |
+| `tout[v]` | DFS finish time of v | DFS |
+| `component[v]` | Assigned traversal tree/component ID | Full-graph traversal |
 
-Không phải thuật toán nào cũng cần mọi trường. BFS thường cần visited, parent và distance; DFS thường cần color, parent và thời gian vào/ra.
+Not every algorithm needs all fields. BFS typically uses `visited`, `parent`, and `distance`; DFS typically uses `color`, `parent`, and entry/exit timestamps.
 
-## 2. visited: đánh dấu đỉnh đã phát hiện
+## 2. `visited`: Marking Discovered Vertices
 
-Cách đơn giản nhất là mảng Boolean:
+The simplest form is a Boolean array:
 
 ~~~python
 visited = [False] * n
 ~~~
 
-Ban đầu mọi đỉnh đều chưa được phát hiện. Khi thuật toán lần đầu nhìn thấy đỉnh v, đặt:
+Initially all vertices are undiscovered. When the algorithm first sees vertex v, set:
 
 ~~~python
 visited[v] = True
 ~~~
 
-Từ đó, những lần gặp lại v qua cạnh khác sẽ không thêm v vào hàng đợi hoặc ngăn xếp như một đỉnh mới.
+Thereafter, encountering v again along another edge will not add v to the queue or stack as a new vertex.
 
-### Đánh dấu lúc nào?
+### When to Mark?
 
-Với BFS, nên đánh dấu **ngay khi enqueue** (đưa vào hàng đợi), không đợi tới khi dequeue. Điều này bảo đảm mỗi đỉnh chỉ được đưa vào hàng đợi tối đa một lần.
+In BFS, mark **immediately upon enqueueing**, rather than waiting until dequeueing. This guarantees each vertex is enqueued at most once.
 
-Nếu chỉ đánh dấu khi lấy ra, nhiều đỉnh cha có thể cùng enqueue một đỉnh chưa được đánh dấu; hàng đợi sẽ có bản sao và parent/distance có thể bị ghi đè.
+Marking only when dequeueing allows multiple parents to enqueue the same unmarked vertex; the queue will hold duplicates and `parent`/`distance` can be overwritten.
 
 ~~~text
-Không nên:
-u thấy v -> enqueue(v)
-x cũng thấy v -> enqueue(v)
-v có thể nằm trong queue hai lần
+Avoid:
+u sees v -> enqueue(v)
+x also sees v -> enqueue(v)
+v can enter the queue twice
 
-Nên:
-u thấy v -> visited[v] = True -> enqueue(v)
-x thấy v -> thấy visited[v] đã True -> bỏ qua
+Prefer:
+u sees v -> visited[v] = True -> enqueue(v)
+x sees v -> sees visited[v] is True -> skip
 ~~~
 
-Với DFS đệ quy, đánh dấu v ngay khi vào hàm visit(v), trước khi duyệt các cạnh đi ra.
+In recursive DFS, mark v immediately upon entering `visit(v)`, before iterating outgoing edges.
 
-## 3. Ba màu trong DFS: trắng, xám, đen
+## 3. Three Colors in DFS: White, Gray, Black
 
-DFS thường dùng ba trạng thái để mô tả tiến trình:
+DFS frequently uses three states to track progress:
 
-- **Trắng (WHITE)**: chưa được phát hiện.
-- **Xám (GRAY)**: đã được phát hiện và vẫn đang được xử lý; lời gọi DFS của đỉnh còn trên ngăn xếp.
-- **Đen (BLACK)**: đã xử lý xong tất cả cạnh đi ra.
+- **WHITE**: undiscovered.
+- **GRAY**: discovered and still active; the vertex's DFS call remains on the stack.
+- **BLACK**: finished processing all outgoing edges.
 
 ~~~text
 WHITE --discover--> GRAY --finish--> BLACK
 ~~~
 
-Ba màu chi tiết hơn một mảng visited Boolean. Nếu chỉ cần tránh thăm lại, Boolean là đủ; nếu cần phát hiện cạnh ngược hoặc phân loại cạnh DFS, trạng thái xám/đen rất hữu ích.
+Three colors carry finer detail than a Boolean `visited` array. If you only need to avoid revisiting, Boolean suffices; if you need to detect back edges or classify DFS edges, gray/black states are very useful.
 
-### Bất biến màu
+### Color Invariants
 
-- Một đỉnh chuyển từ trắng sang xám đúng một lần.
-- Một đỉnh chuyển từ xám sang đen đúng một lần.
-- Đỉnh đen không quay lại xám hoặc trắng.
-- Khi đang xử lý u, mọi đỉnh xám khác nằm trên đường tổ tiên hiện tại trong DFS đệ quy.
+- A vertex transitions from white to gray exactly once.
+- A vertex transitions from gray to black exactly once.
+- A black vertex never returns to gray or white.
+- While processing u, all other gray vertices lie on the current ancestor path in recursive DFS.
 
-Trạng thái xám cho phép nhận ra cạnh đi từ một đỉnh đang xử lý tới một tổ tiên đang hoạt động. Trong đồ thị có hướng, đó là dấu hiệu của cạnh ngược và chu trình có hướng.
+The gray state detects edges leading from an active vertex to an active ancestor. In directed graphs, that signals a back edge and a directed cycle.
 
-## 4. parent: cây duyệt và rừng duyệt
+## 4. `parent`: Traversal Trees and Forests
 
-Khi một đỉnh v được phát hiện lần đầu từ u, ta lưu:
+When vertex v is first discovered from u, record:
 
 \[
 parent[v]=u.
 \]
 
-Điều này nói rằng thuật toán đã đi từ u tới v để phát hiện v. Các cạnh parent tạo thành một **cây duyệt** nếu chỉ chạy từ một nguồn trong phần có thể tới được.
+This states that the algorithm stepped from u to v to discover v. Parent edges form a **traversal tree** when run from a single source across its reachable portion.
 
-Nguồn gốc không có cha:
+The root source has no parent:
 
 \[
 parent[source]=None.
 \]
 
-Với các đỉnh không thể tới được từ nguồn, parent cũng thường là None. Cần dùng thêm visited hoặc distance để phân biệt nguồn với đỉnh chưa tới được.
+For vertices unreachable from the source, `parent` is also typically `None`. Use `visited` or `distance` alongside it to distinguish the source from unreached vertices.
 
-Ví dụ một cây BFS:
+BFS tree example:
 
 ~~~text
         0
@@ -159,31 +159,31 @@ parent[3] = 1
 parent[4] = 2
 ~~~
 
-### Parent không nhất thiết duy nhất
+### Parent Need Not Be Unique
 
-Nếu có nhiều đường ngắn nhất tới cùng một đỉnh, BFS chọn cha tùy theo thứ tự duyệt láng giềng trong adjacency list. Các cây parent khác nhau vẫn có thể hợp lệ và cùng cho khoảng cách tối ưu.
+If multiple shortest paths exist to the same vertex, BFS picks a parent depending on neighbor inspection order in the adjacency list. Different parent trees can still be valid and yield the same optimal distances.
 
-Parent lưu **một** đường đi được thuật toán chọn, không lưu tất cả đường đi có thể có.
+`parent` stores **one** path chosen by the algorithm, not all possible paths.
 
-### Parent không phải danh sách cha trong dữ liệu nghiệp vụ
+### Parent Is Not a Business-Domain Parent
 
-Parent ở đây là quan hệ tạm thời được tạo bởi một lần chạy traversal. Nó không có nghĩa u là cha thật của v trong mô hình nghiệp vụ, cũng không nhất thiết là cạnh có trọng số nhỏ nhất.
+`parent` here is a temporary relation created by a single traversal run. It does not mean u is a true parent of v in the business model, nor necessarily the lowest-weight edge.
 
-## 5. distance trong BFS: số cạnh ngắn nhất từ nguồn
+## 5. `distance` in BFS: Fewest Edges from Source
 
-Với BFS trên đồ thị không trọng số, đặt:
+For BFS on an unweighted graph, set:
 
 \[
 dist[source]=0.
 \]
 
-Khi từ u phát hiện một đỉnh v chưa được thăm:
+When discovering an unvisited vertex v from u:
 
 \[
 dist[v]=dist[u]+1.
 \]
 
-Nếu v chưa được phát hiện thì ta gán parent và distance cùng lúc:
+When v has not yet been discovered, assign `parent` and `distance` together:
 
 ~~~python
 parent[v] = u
@@ -192,16 +192,16 @@ visited[v] = True
 queue.append(v)
 ~~~
 
-BFS xử lý các đỉnh theo lớp khoảng cách tăng dần:
+BFS processes vertices in non-decreasing distance layers:
 
-- Lớp 0: nguồn.
-- Lớp 1: các đỉnh cách nguồn một cạnh.
-- Lớp 2: các đỉnh cách nguồn hai cạnh.
+- Layer 0: source.
+- Layer 1: vertices one edge from source.
+- Layer 2: vertices two edges from source.
 - ...
 
-Vì hàng đợi FIFO, mọi đỉnh ở lớp k được xử lý trước khi các đỉnh ở lớp k+1 được lấy ra. Do đó, lần đầu phát hiện v đã cho một đường đi có số cạnh nhỏ nhất.
+Because the queue is FIFO, every vertex in layer k is processed before any vertex in layer k+1 is dequeued. Hence, the first discovery of v yields a path with the fewest edges.
 
-### Ví dụ
+### Example
 
 ~~~text
        1
@@ -210,7 +210,7 @@ Vì hàng đợi FIFO, mọi đỉnh ở lớp k được xử lý trước khi 
       \ /
        3 --- 4
 
-Nguồn: 0
+Source: 0
 
 dist[0] = 0
 dist[1] = 1
@@ -219,46 +219,46 @@ dist[3] = 1
 dist[4] = 2
 ~~~
 
-Nếu adjacency list của 0 xét 1, 2, 3, thì parent của cả ba có thể là 0. Đỉnh 4 được phát hiện từ 3 nên parent[4]=3. Nếu đồ thị có một cạnh khác nối 1 tới 4, thứ tự láng giềng có thể làm parent[4] khác đi, nhưng dist[4] vẫn là 2.
+If 0's adjacency list inspects 1, 2, 3, the parent of all three can be 0. Vertex 4 is discovered from 3, so `parent[4]=3`. If the graph had another edge connecting 1 to 4, neighbor ordering could change `parent[4]`, yet `dist[4]` remains 2.
 
-### Đỉnh không thể tới được
+### Unreachable Vertices
 
-Có thể khởi tạo:
+You can initialize:
 
 ~~~python
 dist = [None] * n
 ~~~
 
-None biểu thị chưa có đường đi từ nguồn. Sau BFS, dist[v] vẫn None nếu v không thể tới được từ nguồn theo chiều cạnh.
+`None` denotes no path yet from the source. After BFS, `dist[v]` stays `None` if v is unreachable from the source along edge directions.
 
-Nếu dùng số nguyên, có thể khởi tạo bằng vô cực (infinity), nhưng cần giữ nhất quán khi cộng và so sánh.
+If using integers, infinity can be used as the initial value, provided addition and comparisons stay consistent.
 
-## 6. Bất biến của BFS
+## 6. BFS Invariants
 
-Khi BFS bắt đầu từ nguồn s, các điều kiện sau phải luôn đúng:
+When BFS starts from source s, the following must always hold:
 
-1. Nếu v đã được phát hiện, visited[v] là True.
-2. Nếu v=s, dist[v]=0 và parent[v]=None.
-3. Với mọi đỉnh v khác s đã phát hiện, parent[v] là một đỉnh kề có cạnh parent[v] → v (hoặc cạnh vô hướng tương ứng).
-4. Với mọi đỉnh v đã phát hiện khác s, dist[v]=dist[parent[v]]+1.
-5. Mỗi đỉnh được enqueue tối đa một lần nếu đánh dấu lúc enqueue.
-6. Các đỉnh trong queue xuất hiện theo thứ tự distance không giảm.
+1. If v has been discovered, `visited[v]` is `True`.
+2. If v=s, `dist[v]=0` and `parent[v]=None`.
+3. For every discovered vertex v != s, `parent[v]` is an adjacent vertex with edge `parent[v] → v` (or the corresponding undirected edge).
+4. For every discovered vertex v != s, `dist[v]=dist[parent[v]]+1`.
+5. Each vertex is enqueued at most once when marked upon enqueueing.
+6. Vertices in the queue appear in non-decreasing `distance` order.
 
-Bất biến 3 và 4 cho thấy parent tạo một đường từ s tới v có đúng dist[v] cạnh. Tính chất lớp của BFS bảo đảm không có đường nào ít cạnh hơn.
+Invariants 3 and 4 show that `parent` traces a path from s to v with exactly `dist[v]` edges. BFS's layered property guarantees no path uses fewer edges.
 
-### Vì sao phải gán parent cùng lúc phát hiện?
+### Why Assign `parent` Upon Discovery?
 
-Nếu đợi tới khi dequeue mới gán parent, một đỉnh có thể đã được nhiều đỉnh khác enqueue. Ta phải quyết định cha nào thắng và có nguy cơ ghi đè một đường ngắn hơn. Gán parent cùng lúc visited chuyển sang True giúp mỗi đỉnh có một cha ổn định trong cây BFS.
+Waiting until dequeue to assign `parent` allows multiple vertices to enqueue the same vertex. You would have to arbitrate which parent wins and risk overwriting a shorter path. Assigning `parent` at the exact moment `visited` turns `True` gives each vertex a stable parent in the BFS tree.
 
-## 7. Khôi phục đường đi bằng parent
+## 7. Reconstructing a Path Using `parent`
 
-Sau BFS, nếu đích t có thể tới được, ta có thể lần ngược parent từ t về nguồn s:
+After BFS, if target t is reachable, trace `parent` backward from t to source s:
 
-1. Bắt đầu với t.
-2. Thêm đỉnh hiện tại vào danh sách.
-3. Chuyển sang parent của nó.
-4. Dừng khi gặp None.
-5. Đảo ngược danh sách.
+1. Start at t.
+2. Append current vertex to a list.
+3. Move to its `parent`.
+4. Stop upon reaching `None`.
+5. Reverse the list.
 
 ~~~python
 def reconstruct_path(parent, dist, target):
@@ -276,24 +276,24 @@ def reconstruct_path(parent, dist, target):
     return path
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 parent[4] = 3
 parent[3] = 0
 parent[0] = None
 
-Lần ngược: 4 <- 3 <- 0
-Đảo lại:   0 -> 3 -> 4
+Backtrack: 4 <- 3 <- 0
+Reverse:   0 -> 3 -> 4
 ~~~
 
-Độ phức tạp khôi phục là O(L_path), với L_path là số cạnh của đường đi. Đây là chi phí cần thiết để xuất toàn bộ đường đi.
+Reconstruction complexity is O(L_path), where L_path is the path's edge count. This is the necessary cost to output the full path.
 
-Nếu chỉ cần khoảng cách, đọc dist[t] là O(1) sau khi BFS kết thúc.
+If only distance is needed, reading `dist[t]` is O(1) after BFS finishes.
 
-## 8. Cài đặt BFS lưu visited, parent và distance
+## 8. Implementing BFS Storing `visited`, `parent`, and `distance`
 
-Ví dụ dùng adjacency list, đỉnh đánh số từ 0 tới n−1:
+Example using an adjacency list with vertices numbered 0 to n−1:
 
 ~~~python
 from collections import deque
@@ -352,90 +352,90 @@ assert reconstruct_path(
 )[0] == 0
 ~~~
 
-Hàm trả cả `order`, tức thứ tự các đỉnh được dequeue. Thứ tự này có thể thay đổi khi thứ tự láng giềng trong adjacency list thay đổi; các khoảng cách ngắn nhất vẫn đúng.
+The function also returns `order`, the dequeue order of vertices. This order can change when neighbor order in the adjacency list changes; shortest distances remain accurate.
 
-### BFS nhiều nguồn
+### Multi-Source BFS
 
-Nếu có nhiều nguồn cùng lúc, đặt distance của tất cả nguồn bằng 0 và enqueue tất cả trước khi chạy vòng lặp. Khi đó dist[v] là khoảng cách ngắn nhất tới **nguồn gần nhất** trong tập nguồn. Parent của một đỉnh sẽ dẫn tới một nguồn đã phát hiện nó.
+With multiple simultaneous sources, set `dist` of all sources to 0 and enqueue all of them before starting the loop. Then `dist[v]` is the shortest distance to the **nearest source** in the source set. Each vertex's `parent` leads back to whichever source discovered it.
 
-## 9. DFS: parent và độ sâu của cây DFS
+## 9. DFS: `parent` and Depth in the DFS Tree
 
-DFS đi sâu theo một nhánh trước khi quay lui. Khi từ u phát hiện v lần đầu, ta lưu parent[v]=u như BFS. Các parent tạo thành cây DFS.
+DFS goes deep along a branch before backtracking. When discovering v for the first time from u, record `parent[v]=u` just like BFS. These parents form a DFS tree.
 
-Tuy nhiên, **độ sâu DFS không phải khoảng cách ngắn nhất**. DFS có thể chọn một đường vòng dài trước khi khám phá một đường ngắn hơn.
+However, **DFS depth is not shortest distance**. DFS can follow a long detour before exploring a shorter edge.
 
-Ví dụ:
+Example:
 
 ~~~text
 0 --- 1 --- 2 --- 3
 |               /
 +---------------+
 
-Có đường 0 -> 3 dài 1 cạnh.
-DFS có thể đi 0 -> 1 -> 2 -> 3 trước,
-nên depth_DFS[3] = 3.
-Khoảng cách ngắn nhất từ 0 tới 3 vẫn là 1.
+Edge 0 -> 3 has length 1.
+DFS may visit 0 -> 1 -> 2 -> 3 first,
+so depth_DFS[3] = 3.
+The shortest distance from 0 to 3 is still 1.
 ~~~
 
-Parent DFS hữu ích để:
+DFS parents are useful for:
 
-- Khôi phục đường đi trong cây DFS.
-- Phân tích cấu trúc duyệt và phát hiện chu trình.
-- Tạo rừng DFS cho đồ thị không liên thông.
-- Xác định quan hệ tổ tiên/hậu duệ trong cây DFS.
+- Reconstructing paths inside the DFS tree.
+- Analyzing traversal structure and detecting cycles.
+- Building a DFS forest for disconnected graphs.
+- Determining ancestor/descendant relationships in the DFS tree.
 
-Không dùng depth DFS thay cho dist BFS khi đề bài hỏi số cạnh ít nhất.
+Never substitute DFS depth for BFS `dist` when the problem asks for fewest edges.
 
-## 10. Discovery time và finish time
+## 10. Discovery Time and Finish Time
 
-Trong DFS, mỗi đỉnh có hai mốc thời gian:
+In DFS, each vertex receives two timestamps:
 
-- **tin[v]** (*discovery/entry time*): thời điểm lần đầu đi vào v.
-- **tout[v]** (*finish/exit time*): thời điểm đã duyệt xong mọi cạnh đi ra của v và chuẩn bị rời khỏi v.
+- **tin[v]** (*discovery/entry time*): when v is first entered.
+- **tout[v]** (*finish/exit time*): when all outgoing edges of v have been explored and DFS leaves v.
 
-Có thể dùng một bộ đếm tăng dần mỗi lần ghi nhận sự kiện:
+A counter incremented at each recorded event works:
 
 ~~~text
 visit(u):
     tin[u] = ++timer
-    xử lý các cạnh và đệ quy vào con
+    process edges and recurse into children
     tout[u] = ++timer
 ~~~
 
-Với mỗi đỉnh được thăm:
+For every visited vertex:
 
 \[
 tin[v] < tout[v].
 \]
 
-Các khoảng thời gian lồng nhau phản ánh quan hệ tổ tiên trong cây DFS. Nếu u là tổ tiên thực sự của v trong cây DFS, ta có:
+Nested intervals reflect ancestor relationships in the DFS tree. If u is a proper ancestor of v in the DFS tree, then:
 
 \[
 tin[u] < tin[v] < tout[v] < tout[u].
 \]
 
-Nếu hai khoảng không lồng nhau, hai đỉnh thuộc các nhánh DFS đã kết thúc độc lập trong cây duyệt hoặc trong rừng.
+If two intervals are disjoint, the two vertices lie in independently completed DFS branches in the traversal tree or forest.
 
-### Ví dụ trực giác
+### Intuition Example
 
 ~~~text
-DFS vào A       tin[A] = 1
-  DFS vào B     tin[B] = 2
-    DFS vào D   tin[D] = 3
-    rời D       tout[D] = 4
-  rời B         tout[B] = 5
-  DFS vào C     tin[C] = 6
-  rời C         tout[C] = 7
-rời A           tout[A] = 8
+DFS enters A       tin[A] = 1
+  DFS enters B     tin[B] = 2
+    DFS enters D   tin[D] = 3
+    exits D        tout[D] = 4
+  exits B          tout[B] = 5
+  DFS enters C     tin[C] = 6
+  exits C          tout[C] = 7
+exits A            tout[A] = 8
 
-Khoảng của B nằm trọn trong khoảng của A.
+B's interval lies completely inside A's interval.
 ~~~
 
-Thời điểm là nhãn thứ tự sự kiện, không phải thời gian thực hoặc số cạnh từ nguồn.
+Timestamps are event sequence numbers, not wall-clock time or edge distance from the source.
 
-## 11. Cài đặt DFS với parent, màu và thời gian
+## 11. Implementing DFS with `parent`, Colors, and Timestamps
 
-Cài đặt đệ quy sau tạo một **DFS forest** cho mọi đỉnh, kể cả khi đồ thị không liên thông:
+The recursive implementation below builds a **DFS forest** over all vertices, even if the graph is disconnected:
 
 ~~~python
 def dfs_metadata(adj):
@@ -485,19 +485,19 @@ def dfs_metadata(adj):
     }
 ~~~
 
-### Ý nghĩa component trong kết quả DFS
+### Meaning of `component` in DFS Results
 
-Với đồ thị vô hướng, mỗi cây của DFS forest tương ứng đúng một thành phần liên thông.
+For undirected graphs, each tree in the DFS forest corresponds to exactly one connected component.
 
-Với đồ thị có hướng, `component` trong đoạn mã chỉ là mã cây DFS theo thứ tự bắt đầu; nó **không** phải thành phần liên thông mạnh (*strongly connected component*). Muốn tìm SCC cần thuật toán riêng như Kosaraju hoặc Tarjan.
+For directed graphs, `component` in the snippet is merely the DFS tree ID by starting order; it is **not** a *strongly connected component*. Finding SCCs requires dedicated algorithms such as Kosaraju or Tarjan.
 
-### Giới hạn đệ quy
+### Recursion Limits
 
-DFS đệ quy dễ diễn đạt nhưng một đồ thị dạng chuỗi có thể tạo độ sâu đệ quy O(V). Với đồ thị rất lớn, có thể vượt giới hạn recursion của Python. Khi đó dùng DFS lặp với stack tường minh; nếu cần chính xác tin/tout như DFS đệ quy, stack phải lưu cả vị trí cạnh kế tiếp của từng đỉnh.
+Recursive DFS is clean to write, yet a path-like graph can produce O(V) recursion depth. On very large graphs, Python's recursion limit can be exceeded. Use iterative DFS with an explicit stack instead; if exact `tin`/`tout` matching recursive DFS are needed, each stack frame must also store the next edge index for that vertex.
 
-## 12. DFS lặp và stack frame
+## 12. Iterative DFS and Stack Frames
 
-Một cách DFS lặp đơn giản có thể lưu visited và parent:
+A simple iterative DFS can store `visited` and `parent`:
 
 ~~~python
 def dfs_iterative(adj, source):
@@ -524,9 +524,9 @@ def dfs_iterative(adj, source):
     return visited, parent, order
 ~~~
 
-Cách này tránh đưa cùng một đỉnh vào stack nhiều lần bằng cách đánh dấu ngay khi push. Nếu nhiều nhánh cùng push một đỉnh trước khi nó được pop, parent có thể khác với cây DFS đệ quy. Khi cần mô phỏng chính xác discovery/finish time, dùng stack frame lưu đỉnh và vị trí láng giềng kế tiếp.
+This approach avoids pushing the same vertex multiple times by marking upon push. If multiple branches push a vertex before it is popped, `parent` can differ from the recursive DFS tree. When exact discovery/finish times must be simulated, use stack frames storing the vertex and next neighbor index.
 
-Đoạn mã sau mô phỏng sát DFS đệ quy: mỗi frame nhớ chỉ số láng giềng tiếp theo, nên một đỉnh con được xử lý xong trước khi cha chuyển sang cạnh kế tiếp. Nó tạo parent, màu và cả tin/tout mà không dùng call stack Python:
+The code below mirrors recursive DFS closely: each frame remembers the next neighbor index, so a child finishes completely before the parent moves to its next edge. It produces `parent`, colors, and `tin`/`tout` without using Python's call stack:
 
 ~~~python
 def dfs_iterative_metadata(adj):
@@ -578,30 +578,30 @@ def dfs_iterative_metadata(adj):
     return parent, color, tin, tout, component, order
 ~~~
 
-Với cùng thứ tự adjacency list, phiên bản stack frame và phiên bản đệ quy tạo cùng thứ tự khám phá, parent và tin/tout. Bộ nhớ stack tường minh tối đa O(V).
+Given the same adjacency list order, the stack-frame version and recursive version produce identical discovery order, `parent`, and `tin`/`tout`. Explicit stack memory is at most O(V).
 
-## 13. Phân loại cạnh bằng màu và thời gian DFS
+## 13. Classifying Edges Using DFS Colors and Timestamps
 
-Trong đồ thị có hướng, DFS có thể phân loại cạnh:
+In a directed graph, DFS classifies edges into:
 
-- **Tree edge**: đi từ đỉnh xám hiện tại tới đỉnh trắng và phát hiện đỉnh đó.
-- **Back edge**: đi tới một đỉnh xám đang là tổ tiên trong ngăn xếp DFS.
-- **Forward edge**: đi tới một đỉnh đen là hậu duệ trong cây DFS nhưng không phải tree edge.
-- **Cross edge**: đi giữa các nhánh không có quan hệ tổ tiên/hậu duệ.
+- **Tree edge**: goes from the current gray vertex to a white vertex, discovering it.
+- **Back edge**: goes to a gray vertex that is currently an ancestor on the DFS stack.
+- **Forward edge**: goes to a black vertex that is a descendant in the DFS tree, but not a tree edge.
+- **Cross edge**: goes between branches with no ancestor/descendant relationship.
 
-u là tổ tiên của v trong DFS tree nếu thời điểm vào u nhỏ hơn thời điểm vào v, đồng thời thời điểm kết thúc v nhỏ hơn thời điểm kết thúc u.
+u is an ancestor of v in the DFS tree if u's entry time precedes v's entry time while v's finish time precedes u's finish time.
 
-Trong đồ thị có hướng, tồn tại back edge là dấu hiệu có chu trình có hướng. Ngược lại, nếu DFS không gặp back edge, đồ thị có hướng là DAG.
+In a directed graph, encountering a back edge indicates a directed cycle. Conversely, if DFS finds no back edge, the directed graph is a DAG.
 
-Với đồ thị vô hướng, do mỗi cạnh được lưu hai chiều, cạnh đi ngược về parent cần được bỏ qua khi phát hiện chu trình. Các loại forward/cross edge như trong directed graph không xuất hiện theo cùng cách phân loại DFS vô hướng chuẩn; cạnh không phải tree thường là back edge tới tổ tiên.
+In undirected graphs, because each edge is stored in both directions, the edge leading back to `parent` must be skipped when detecting cycles. Forward/cross edges as classified in directed DFS do not appear in standard undirected DFS; non-tree edges are normally back edges to ancestors.
 
-Nếu đồ thị vô hướng là multigraph, chỉ bỏ qua đúng **cạnh cây** đã dùng để đi từ parent tới child. Cần lưu edge ID trong stack/parent metadata; nếu chỉ bỏ mọi cạnh có đích là parent, một cạnh song song khác có thể bị bỏ nhầm và làm lọt chu trình độ dài 2. Self-loop cũng là một chu trình và được nhận ra khi cạnh quay về chính đỉnh đang xám.
+If the undirected graph is a multigraph, skip only the exact **tree edge** used to move from parent to child. Store `edge_id` in stack/parent metadata; skipping every edge targeting `parent` would skip parallel edges and miss length-2 cycles. A self-loop is also a cycle and is recognized when an edge loops back to the currently gray vertex.
 
-## 14. Duyệt toàn bộ đồ thị và thành phần
+## 14. Full-Graph Traversal and Components
 
-Một lần BFS/DFS từ nguồn s chỉ thăm những đỉnh có thể tới được từ s. Nếu đồ thị không liên thông, các đỉnh khác vẫn chưa được thăm.
+One BFS/DFS run from source s visits only vertices reachable from s. If the graph is disconnected, other vertices remain unvisited.
 
-Để duyệt toàn bộ đồ thị, lặp qua tất cả đỉnh:
+To traverse the entire graph, loop over all vertices:
 
 ~~~python
 def bfs_forest(adj):
@@ -639,132 +639,132 @@ def bfs_forest(adj):
     return parent, dist, component, component_id
 ~~~
 
-Với đồ thị vô hướng, mỗi component_id xác định một thành phần liên thông và dist đo khoảng cách từ root được chọn của thành phần đó. Root của mỗi cây có parent None và dist 0.
+For undirected graphs, each `component_id` identifies one connected component, and `dist` measures distance from that component's chosen root. Each tree's root has `parent` `None` and `dist` 0.
 
-Với đồ thị có hướng, kết quả là một rừng theo quy tắc duyệt và thứ tự đỉnh bắt đầu; không được gọi nó là phân hoạch thành SCC. Reachability trong đồ thị có hướng không đối xứng.
+For directed graphs, the output is a forest shaped by traversal rules and starting vertex order; do not call it an SCC partition. Reachability in directed graphs is not symmetric.
 
-## 15. Đồ thị có trọng số: distance không còn là số cạnh
+## 15. Weighted Graphs: `distance` Is No Longer Edge Count
 
-BFS cho khoảng cách ngắn nhất theo **số cạnh**. Nếu các cạnh có trọng số khác nhau, đường ít cạnh nhất có thể không có tổng trọng số nhỏ nhất.
+BFS produces shortest distances by **edge count**. When edges have differing weights, the fewest-edge path may not have the smallest total weight.
 
-Ví dụ:
+Example:
 
 ~~~text
 A --2--> B --2--> D
 A -------1-------> D
 
-Đường A -> D: 1 cạnh, tổng trọng số 1
-Đường A -> B -> D: 2 cạnh, tổng trọng số 4
+Path A -> D: 1 edge, total weight 1
+Path A -> B -> D: 2 edges, total weight 4
 ~~~
 
-Ở đây BFS tìm đường ít cạnh nhất; trong ví dụ này hai tiêu chí tình cờ cùng chọn A→D. Nhưng nếu cạnh trực tiếp có trọng số 10 và hai cạnh qua B có trọng số 4 mỗi cạnh, BFS vẫn ưu tiên đường một cạnh dù tổng chi phí 10 lớn hơn 8.
+Here BFS picks the fewest-edge path; in this example both criteria happen to pick A→D. However, if the direct edge had weight 10 and the two edges through B each had weight 4, BFS would still pick the one-edge path despite total cost 10 exceeding 8.
 
-Với weighted graph:
+For weighted graphs:
 
-- Dijkstra dùng dist là tổng trọng số tốt nhất đã biết, cập nhật bằng relaxation.
-- Bellman–Ford phù hợp khi có cạnh âm và không có chu trình âm ảnh hưởng tới kết quả.
-- Khi relaxation cải thiện dist[v], parent[v] cũng phải cập nhật theo cạnh làm giảm khoảng cách.
-- Nếu có trọng số âm, BFS không giải quyết bài toán shortest weighted path.
+- Dijkstra uses `dist` as best known total weight, updated via relaxation.
+- Bellman–Ford applies when negative edges exist and no negative cycle affects results.
+- Whenever relaxation improves `dist[v]`, `parent[v]` must also update to the edge that lowered the distance.
+- If negative weights exist, BFS does not solve the shortest weighted path problem.
 
-Do đó, tên trường dist không tự nói lên ý nghĩa. Phải ghi rõ đó là số cạnh hay tổng trọng số.
+Thus the field name `dist` does not specify its meaning on its own. Document whether it means edge count or total weight.
 
-## 16. Độ phức tạp thời gian và bộ nhớ
+## 16. Time and Space Complexity
 
-Với adjacency list, BFS và DFS đều duyệt mỗi đỉnh và cạnh một số lần hằng số:
+With an adjacency list, BFS and DFS visit each vertex and edge a constant number of times:
 
-| Thao tác | Thời gian | Bộ nhớ phụ trợ |
-|---|---:|---:|
-| BFS từ một nguồn | O(V+E) | O(V) cho queue và metadata |
-| DFS từ một nguồn | O(V+E) | O(V) cho stack/recursion và metadata |
-| BFS/DFS toàn rừng | O(V+E) | O(V) |
-| Khôi phục đường đi | O(L_path) | O(L_path) |
-| Tạo mảng visited/parent/dist | O(V) | O(V) |
-| Lưu tin/tout/color/component | O(V) | O(V) |
+| Operation | Time | Auxiliary space |
+|---|---|---|
+| Single-source BFS | O(V+E) | O(V) for queue and metadata |
+| Single-source DFS | O(V+E) | O(V) for stack/recursion and metadata |
+| Full-forest BFS/DFS | O(V+E) | O(V) |
+| Reconstruct path | O(L_path) | O(L_path) |
+| Allocate visited/parent/dist | O(V) | O(V) |
+| Store tin/tout/color/component | O(V) | O(V) |
 
-Với adjacency matrix, duyệt láng giềng của một đỉnh cần quét V ô; BFS/DFS thường tốn O(V²) thời gian, kể cả khi đồ thị thưa.
+With an adjacency matrix, iterating a vertex's neighbors scans V cells; BFS/DFS usually costs O(V²) time, even when the graph is sparse.
 
-Nếu lưu cả visited, parent, dist, tin, tout và component, mỗi mảng có O(V) phần tử; tổng metadata vẫn là O(V), chỉ tăng hằng số bộ nhớ.
+Storing `visited`, `parent`, `dist`, `tin`, `tout`, and `component` gives O(V) elements per array; total metadata remains O(V), increasing only constant space factors.
 
-## 17. Các lỗi thường gặp
+## 17. Common Mistakes
 
-1. **Đánh dấu visited quá muộn trong BFS:** có thể enqueue cùng một đỉnh nhiều lần.
-2. **Gán parent sau khi dequeue:** nhiều đỉnh có thể tranh làm cha và ghi đè kết quả.
-3. **Quên parent của nguồn:** gốc cây duyệt thường có parent None.
-4. **Nhầm parent với quan hệ cha thật:** parent chỉ thuộc một lần chạy traversal.
-5. **Coi parent là duy nhất:** nhiều đường đi hợp lệ có thể tạo các cây BFS khác nhau.
-6. **Dùng depth DFS làm shortest distance:** DFS không bảo đảm đường ít cạnh nhất.
-7. **Dùng BFS cho weighted shortest path tùy ý:** BFS tối ưu số cạnh, không tối ưu tổng trọng số khác nhau.
-8. **Không kiểm tra dist None:** đỉnh chưa tới được không có đường để khôi phục.
-9. **Quên terminal condition khi reconstruct:** phải dừng ở root có parent None.
-10. **Nhầm tin với distance:** tin là thứ tự sự kiện DFS, không phải số cạnh từ nguồn.
-11. **Gán tout ngay khi vừa vào DFS:** tout chỉ được ghi sau khi duyệt xong mọi cạnh đi ra.
-12. **Nhầm màu xám với đen:** xám còn đang trên ngăn xếp; đen đã xử lý xong.
-13. **Gọi cây DFS của đồ thị có hướng là SCC:** DFS forest không tự tính thành phần liên thông mạnh.
-14. **Chỉ chạy từ một nguồn khi cần duyệt toàn đồ thị:** phải lặp qua các đỉnh chưa thăm.
-15. **Cho rằng DFS lặp đơn giản luôn có tin/tout giống đệ quy:** cần stack frame để mô phỏng sự kiện vào/ra.
-16. **Bỏ qua cạnh song song hoặc self-loop:** chúng có thể ảnh hưởng phát hiện chu trình và số cạnh duyệt.
-17. **Không xét thứ tự adjacency list:** thứ tự parent và traversal order có thể thay đổi dù tính đúng đắn không đổi.
-18. **Dùng ma trận kề nhưng vẫn ghi O(V+E) cho BFS/DFS:** quét hàng ma trận làm chi phí O(V²).
+1. **Marking `visited` too late in BFS:** can enqueue the same vertex multiple times.
+2. **Assigning `parent` after dequeue:** multiple parents can race and overwrite results.
+3. **Forgetting the source's `parent`:** traversal tree roots normally have `parent` `None`.
+4. **Confusing `parent` with real domain hierarchy:** `parent` belongs solely to one traversal run.
+5. **Assuming `parent` is unique:** multiple valid shortest paths can produce different BFS trees.
+6. **Using DFS depth as shortest distance:** DFS does not guarantee fewest-edge paths.
+7. **Using BFS for arbitrary weighted shortest paths:** BFS optimizes edge count, not differing total weights.
+8. **Not checking for `None` `dist`:** unreachable vertices have no path to reconstruct.
+9. **Forgetting termination condition during reconstruction:** stop at root where `parent` is `None`.
+10. **Confusing `tin` with distance:** `tin` is DFS event sequence order, not edge count from source.
+11. **Assigning `tout` right upon entering DFS:** `tout` is recorded only after all outgoing edges finish.
+12. **Confusing gray with black:** gray is still on the stack; black has finished processing.
+13. **Calling a directed DFS tree an SCC:** a DFS forest does not automatically compute strongly connected components.
+14. **Running from only one source when full-graph traversal is needed:** loop over unvisited vertices.
+15. **Assuming simple iterative DFS matches recursive `tin`/`tout`:** stack frames are needed to mirror entry/exit events.
+16. **Ignoring parallel edges or self-loops:** they affect cycle detection and scanned edge counts.
+17. **Overlooking adjacency list ordering:** parent and traversal order can shift while correctness stays intact.
+18. **Using an adjacency matrix yet claiming O(V+E) for BFS/DFS:** scanning matrix rows pushes cost to O(V²).
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-Check Exercises
 
-Dùng đồ thị vô hướng sau cho câu 1–6:
+Use this undirected graph for Questions 1–6:
 
 ~~~text
-Cạnh: 0-1, 0-2, 1-2, 1-3, 2-3, 3-4
-Đỉnh 5 cô lập.
-Nguồn BFS: 0
+Edges: 0-1, 0-2, 1-2, 1-3, 2-3, 3-4
+Vertex 5 is isolated.
+BFS source: 0
 ~~~
 
-**Câu 1.** Giá trị dist của nguồn là bao nhiêu? Các đỉnh cách nguồn đúng một cạnh là những đỉnh nào?
+**Question 1.** What is the source's `dist`? Which vertices are exactly one edge from the source?
 
-**Câu 2.** Nếu 3 được phát hiện từ 1, parent[3] là gì và dist[3] là bao nhiêu?
+**Question 2.** If 3 is discovered from 1, what is `parent[3]` and what is `dist[3]`?
 
-**Câu 3.** Vì sao parent[3] có thể là 1 hoặc 2 tùy thứ tự adjacency list mà dist[3] vẫn đúng?
+**Question 3.** Why can `parent[3]` be 1 or 2 depending on adjacency list order while `dist[3]` remains right?
 
-**Câu 4.** dist[5] sau BFS từ 0 nên biểu diễn thế nào? Vì sao?
+**Question 4.** How should `dist[5]` be represented after BFS from 0? Why?
 
-**Câu 5.** Nếu parent của 4 là 3 và parent của 3 là 1, hãy khôi phục đường đi từ 0 tới 4 khi parent[1]=0.
+**Question 5.** If 4's parent is 3 and 3's parent is 1, reconstruct the path from 0 to 4 given `parent[1]=0`.
 
-**Câu 6.** Nếu DFS đi theo 0→1→3→4 trước khi quay lui, depth DFS của 4 là bao nhiêu? Điều đó có chứng minh distance ngắn nhất là 3 không?
+**Question 6.** If DFS follows 0→1→3→4 before backtracking, what is the DFS depth of 4? Does that prove the shortest distance is 3?
 
-**Câu 7.** Phân biệt trạng thái WHITE, GRAY và BLACK.
+**Question 7.** Distinguish WHITE, GRAY, and BLACK states.
 
-**Câu 8.** Một đỉnh v có tin[v]=4 và tout[v]=11. Khoảng thời gian của một hậu duệ u phải thỏa quan hệ nào với hai mốc này?
+**Question 8.** Vertex v has `tin[v]=4` and `tout[v]=11`. What inequality must a descendant u's interval satisfy relative to these two timestamps?
 
-**Câu 9.** Vì sao trong DFS đệ quy, cạnh từ đỉnh hiện tại tới một đỉnh GRAY có thể báo hiệu chu trình có hướng?
+**Question 9.** Why does an edge in recursive DFS from the current vertex to a GRAY vertex signal a directed cycle?
 
-**Câu 10.** DFS forest trên đồ thị có hướng có tự động cho biết các strongly connected components không?
+**Question 10.** Does a DFS forest on a directed graph automatically reveal strongly connected components?
 
-**Câu 11.** Khi dùng BFS trên đồ thị có trọng số 2, 5 và 9, dist tính được biểu diễn đại lượng nào?
+**Question 11.** When running BFS on a graph with weights 2, 5, and 9, what quantity does the computed `dist` represent?
 
-**Câu 12.** Nếu Dijkstra tìm được đường tốt hơn tới v qua u, những metadata nào cần cập nhật?
+**Question 12.** If Dijkstra finds a better path to v via u, which metadata fields must be updated?
 
-**Câu 13.** Vì sao BFS/DFS dùng adjacency list có O(V+E), còn dùng adjacency matrix thường là O(V²)?
+**Question 13.** Why is adjacency-list BFS/DFS O(V+E), whereas adjacency-matrix BFS/DFS is typically O(V²)?
 
-**Câu 14.** Khi nào cần dùng DFS lặp với stack frame thay cho stack chỉ chứa đỉnh?
+**Question 14.** When is iterative DFS with stack frames needed instead of a vertex-only stack?
 
-### Gợi ý đáp án
+### Answer Hints
 
-1. dist[0]=0; các đỉnh 1 và 2 kề trực tiếp với 0 nên có dist=1.
-2. parent[3]=1; đường 0→1→3 có hai cạnh nên dist[3]=2.
-3. BFS có thể tìm một trong nhiều đường ngắn nhất; thứ tự láng giềng quyết định đường nào được phát hiện trước, không thay đổi số cạnh tối thiểu.
-4. dist[5]=None (hoặc infinity theo quy ước) vì 5 không thể tới được từ 0.
-5. Lần ngược 4←3←1←0, đảo lại được 0→1→3→4.
-6. depth DFS của 4 là 3. Trong đồ thị đã cho, đường ngắn nhất tới 4 cũng có 3 cạnh; tuy nhiên, điều đó phải được xác nhận bằng BFS hoặc lập luận về đồ thị, không thể suy ra chỉ từ depth DFS. Một đồ thị khác có thể có đường ngắn hơn mà DFS không chọn trước.
-7. WHITE chưa phát hiện; GRAY đã phát hiện và còn đang xử lý; BLACK đã xử lý xong mọi cạnh đi ra.
-8. Nếu v là tổ tiên thực sự của u thì tin[v] < tin[u] < tout[u] < tout[v].
-9. Đỉnh GRAY còn nằm trên đường đệ quy hiện tại; cạnh tới tổ tiên đang hoạt động tạo chu trình có hướng.
-10. Không. Cần thuật toán SCC như Kosaraju hoặc Tarjan.
-11. BFS tính số cạnh, coi mỗi cạnh là một bước; nó không tối ưu tổng trọng số khác nhau.
-12. Cập nhật dist[v] và parent[v]=u khi relaxation thành công; nếu dùng priority queue thì cập nhật/đẩy trạng thái tương ứng.
-13. Adjacency list chỉ duyệt cạnh tồn tại, tổng O(V+E); ma trận phải quét V ô cho mỗi đỉnh, nên O(V²).
-14. Khi cần mô phỏng chính xác discovery/finish time và thứ tự quay lui của DFS đệ quy mà không dùng call stack; mỗi frame cần nhớ vị trí láng giềng kế tiếp.
+1. `dist[0]=0`; vertices 1 and 2 are directly adjacent to 0 so `dist=1`.
+2. `parent[3]=1`; path 0→1→3 has two edges so `dist[3]=2`.
+3. BFS can find any one of multiple shortest paths; neighbor ordering decides which path is discovered first without changing minimum edge count.
+4. `dist[5]=None` (or infinity by convention) because 5 is unreachable from 0.
+5. Backtrack 4←3←1←0, reverse to get 0→1→3→4.
+6. DFS depth of 4 is 3. In this graph, the shortest path to 4 also has 3 edges; however, that must be verified via BFS or graph reasoning, not inferred solely from DFS depth. Another graph could have a shorter path that DFS did not take first.
+7. WHITE is undiscovered; GRAY is discovered and active; BLACK has finished all outgoing edges.
+8. If v is a proper ancestor of u, then `tin[v] < tin[u] < tout[u] < tout[v]`.
+9. A GRAY vertex still lies on the active recursion path; an edge to an active ancestor closes a directed cycle.
+10. No. You need an SCC algorithm like Kosaraju or Tarjan.
+11. BFS computes edge count, treating each edge as one step; it does not optimize differing total weights.
+12. Update `dist[v]` and `parent[v]=u` when relaxation succeeds; if using a priority queue, update/push the corresponding state.
+13. Adjacency lists inspect only existing edges, totaling O(V+E); matrices scan V cells per vertex, giving O(V²).
+14. When exact discovery/finish times and backtracking order of recursive DFS must be simulated without the call stack; each frame tracks the next neighbor index.
 
-## Ghi nhớ
+## Key Takeaways
 
-Khi duyệt đồ thị, **visited/color** ngăn xử lý lặp; **parent** lưu đỉnh phát hiện một nút và tạo cây hoặc rừng duyệt. Trong BFS, đặt dist[source]=0 và khi phát hiện v từ u thì gán parent[v]=u, dist[v]=dist[u]+1, đánh dấu visited trước khi enqueue. Với đồ thị không trọng số, dist là số cạnh ngắn nhất; parent cho phép khôi phục một đường đi ngắn nhất.
+During graph traversal, **visited/color** prevents repeated processing; **parent** records which vertex discovered a node and builds a traversal tree or forest. In BFS, initialize `dist[source]=0`, and when discovering v from u set `parent[v]=u`, `dist[v]=dist[u]+1`, and mark `visited` before enqueueing. On unweighted graphs, `dist` is the minimum edge count; `parent` enables reconstructing a shortest path.
 
-Trong DFS, parent mô tả cây DFS, còn tin/tout ghi thời điểm vào và rời một đỉnh. WHITE là chưa thăm, GRAY là đang xử lý, BLACK là đã xong. Khoảng tin/tout lồng nhau biểu diễn quan hệ tổ tiên/hậu duệ; DFS depth không thay thế shortest distance. DFS forest trên đồ thị có hướng cũng không đồng nghĩa SCC.
+In DFS, `parent` describes the DFS tree, while `tin`/`tout` record entry and exit times of a vertex. WHITE means unvisited, GRAY means in progress, BLACK means finished. Nested `tin`/`tout` intervals express ancestor/descendant relationships; DFS depth does not replace shortest distance. Nor does a DFS forest on a directed graph equal SCCs.
 
-BFS/DFS trên adjacency list có thời gian O(V+E) và metadata O(V). Nếu đồ thị có trọng số khác nhau, dùng thuật toán shortest path phù hợp và cập nhật dist/parent qua relaxation. Luôn phân biệt ý nghĩa từng trường, đánh dấu đúng thời điểm và xử lý riêng các đỉnh không thể tới được.
+BFS/DFS on an adjacency list runs in O(V+E) time and O(V) metadata space. If a graph has differing edge weights, use an appropriate shortest-path algorithm and update `dist`/`parent` via relaxation. Always keep field meanings distinct, mark at the proper time, and handle unreachable vertices explicitly.

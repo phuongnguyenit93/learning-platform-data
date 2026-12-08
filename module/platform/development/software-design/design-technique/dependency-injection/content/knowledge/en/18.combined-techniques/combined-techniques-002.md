@@ -1,24 +1,24 @@
-# DI với Adapter để cô lập dịch vụ bên ngoài
+# DI with Adapter to Isolate External Services
 
-Trong chương **Kỹ thuật kết hợp** của module **Dependency Injection (DI)**, ta kết hợp hai công cụ giải quyết hai vấn đề khác nhau:
+In the **Combined Techniques** chapter of the **Dependency Injection (DI)** module, we combine two tools that solve two distinct problems:
 
-- **Adapter** chuyển một giao diện không phù hợp (SDK, REST API, client JDBC, message broker...) thành **hợp đồng mà ứng dụng thực sự cần**, qua đó cô lập kiểu dữ liệu và cách hoạt động riêng của nhà cung cấp.
-- **Dependency Injection** cung cấp adapter đó cho mã nghiệp vụ từ bên ngoài, thay vì để mã nghiệp vụ tự khởi tạo client hoặc tự chọn nhà cung cấp. **Inversion of Control (IoC)** xuất hiện khi quyền tạo và lắp ghép được đưa về *composition root* hoặc một DI container.
+- **Adapter** translates an incompatible interface (SDK, REST API, JDBC client, message broker...) into **the contract the application actually needs**, thereby isolating vendor-specific data types and behavior.
+- **Dependency Injection** supplies that adapter to business code from the outside, instead of letting business code instantiate the client or choose the provider itself. **Inversion of Control (IoC)** arises when creation and assembly authority is moved to the *composition root* or a DI container.
 
-Chỉ dùng DI để inject trực tiếp một SDK bên ngoài **chưa đủ cô lập** dịch vụ đó: lớp nghiệp vụ vẫn có thể hiểu endpoint, HTTP status code hoặc kiểu exception của SDK. Chỉ dùng Adapter mà để lớp nghiệp vụ tự gọi `new VendorAdapter(...)` cũng **chưa tách được lựa chọn triển khai**. Ghép cả hai giúp consumer chỉ biết một **port** ổn định, còn composition root quyết định **adapter cụ thể**.
+Using DI alone to directly inject an external SDK **is not enough to isolate** that service: the business class may still end up knowing endpoints, HTTP status codes, or SDK exception types. Using Adapter alone while letting the business class call `new VendorAdapter(...)` also **fails to decouple implementation selection**. Pairing both lets the consumer know only a stable **port**, while the composition root decides the **concrete adapter**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **port hướng consumer**, **adapter hạ tầng**, **client/SDK của bên thứ ba** và **composition root**.
-- Vẽ hướng phụ thuộc mã nguồn và luồng gọi runtime khi kết hợp DI với Adapter.
-- Chuyển đổi request/response và lỗi bên ngoài mà không làm lộ chi tiết HTTP/SDK vào use case.
-- Tạo một adapter cụ thể tại composition root, truyền qua constructor injection và thay bằng fake trong unit test Java thuần.
-- Thiết kế các trường hợp dịch vụ ngoài trả kết quả không xác định, mất kết nối, thay đổi phiên bản hoặc quá tải.
-- Xem xét scope, vòng đời, bảo mật, retry, timeout và transaction trước khi mở rộng sang DI container.
+- Distinguish a **consumer-facing port**, an **infrastructure adapter**, a **third-party client/SDK**, and the **composition root**.
+- Diagram source-code dependency direction and runtime call flow when combining DI with Adapter.
+- Translate external requests/responses and errors without leaking HTTP/SDK details into use cases.
+- Instantiate a concrete adapter at the composition root, pass it via constructor injection, and replace it with a fake in plain-Java unit tests.
+- Design for cases where external services return unknown results, lose connectivity, change versions, or become overloaded.
+- Evaluate scope, lifecycle, security, retries, timeouts, and transactions before scaling to a DI container.
 
-## 1. Bài toán: nghiệp vụ phụ thuộc quá chặt vào API của nhà cung cấp
+## 1. The Problem: Business Logic Tightly Coupled to a Provider's API
 
-Giả sử ứng dụng thuê xe cần kiểm tra một xe có còn khả dụng trong khoảng thời gian đặt hay không. Đội xe được quản lý bởi một hệ thống ngoài với API trả:
+Suppose a car rental application needs to check whether a vehicle is available during a booking interval. The fleet is managed by an external system whose API returns:
 
 ```text
 GET /fleet/availability?vehicleCode=CAR-12&from=2026-12-01&until=2026-12-04
@@ -27,17 +27,17 @@ HTTP 200
 { "availabilityCode": "FREE" }
 ```
 
-Đây là **giao thức minh họa**, không phải endpoint thực. Hệ thống ngoài dùng `FREE`, `BUSY`, `NO_DATA` và HTTP status để diễn đạt trạng thái. Nghiệp vụ ứng dụng chỉ muốn biết: **có thể tiếp tục đặt xe hay không?**
+This is an **illustrative protocol**, not a real endpoint. The external system uses `FREE`, `BUSY`, `NO_DATA`, and HTTP statuses to express state. Application business logic only wants to know: **can booking proceed or not?**
 
-Một cách viết dễ mắc phải:
+An easy-to-make implementation mistake:
 
 ```java
-// Phản mẫu minh họa; tên các lớp SDK chỉ mang tính giả định.
+// Illustrative anti-pattern; SDK class names are hypothetical.
 final class BadBookingService {
     private final VendorFleetSdk sdk;
 
     BadBookingService(VendorFleetSdk sdk) {
-        this.sdk = sdk; // Có DI nhưng nghiệp vụ vẫn phụ thuộc SDK!
+        this.sdk = sdk; // Has DI, yet business logic still depends on the SDK!
     }
 
     void book(String vehicleId, String from, String until) {
@@ -47,27 +47,27 @@ final class BadBookingService {
             throw new RuntimeException("Vendor request failed");
         }
         if ("FREE".equals(reply.availabilityCode())) {
-            // Tiếp tục lưu đặt xe...
+            // Proceed to save booking...
         }
     }
 }
 ```
 
-Các lớp `VendorFleetSdk` và `VendorHttpReply` ở đây là kiểu **giả định để minh họa phản mẫu**; ví dụ đầy đủ ở phần 5 sẽ tự định nghĩa loại dữ liệu tương đương.
+The classes `VendorFleetSdk` and `VendorHttpReply` here are **hypothetical types to illustrate the anti-pattern**; the complete example in section 5 defines equivalent types.
 
-Vấn đề không nằm ở việc constructor có inject hay không. `BadBookingService` vẫn phải biết:
+The issue is not whether the constructor injects dependencies. `BadBookingService` still has to know:
 
-1. Mã `"FREE"` do vendor quy ước.
-2. `200` là một HTTP status thành công.
-3. Cách định dạng ngày và tên tham số của request.
-4. Khi nào vendor lỗi và kiểu exception cần xử lý.
-5. SDK của hãng đang được sử dụng.
+1. The vendor-defined code `"FREE"`.
+2. That `200` is a success HTTP status.
+3. Date formatting and request parameter names.
+4. When the vendor fails and what exception types to handle.
+5. Which vendor's SDK is currently in use.
 
-Nếu chuyển sang nhà cung cấp khác trả `"AVAILABLE"` hoặc cấu trúc JSON khác, mã nghiệp vụ có thể phải sửa. Nếu vendor đổi thư viện, nhiều unit test cũng phải phụ thuộc kiểu dữ liệu của thư viện ấy. **DI đã tách phần tạo SDK, nhưng chưa tách ngôn ngữ của SDK khỏi nghiệp vụ.**
+If we switch to another provider returning `"AVAILABLE"` or a different JSON structure, business code may have to change. If the vendor updates its library, many unit tests also depend on that library's data types. **DI separated SDK creation, but it did not separate the SDK's language from business logic.**
 
-## 2. Kết hợp Port + Adapter + Dependency Injection
+## 2. Combining Port + Adapter + Dependency Injection
 
-Hãy thiết kế theo nhu cầu của **consumer** trước:
+Design around the **consumer's** needs first:
 
 ```java
 enum Availability {
@@ -80,9 +80,9 @@ interface VehicleAvailability {
 }
 ```
 
-`VehicleAvailability` là **port** (hợp đồng ứng dụng cần). `AvailabilityRequest` là dữ liệu ứng dụng chứa mã xe và khoảng ngày. Các kiểu này không nói về HTTP, tên vendor, JSON, connection hoặc SDK.
+`VehicleAvailability` is the **port** (the contract the application needs). `AvailabilityRequest` is application data containing the vehicle ID and date range. These types say nothing about HTTP, vendor names, JSON, connections, or SDKs.
 
-Một `VendorFleetAdapter` triển khai `VehicleAvailability` và dịch giao thức bên ngoài:
+A `VendorFleetAdapter` implements `VehicleAvailability` and translates the external protocol:
 
 ```text
 BookingService
@@ -90,81 +90,81 @@ BookingService
        -> VendorFleetAdapter
           -> VendorFleetClient.fetch(vehicleCode, fromIso, untilIso)
           <- VendorReply(statusCode, availabilityCode)
-       <- AVAILABLE / UNAVAILABLE / lỗi ứng dụng
-    -> tiếp tục hoặc từ chối đặt xe
+       <- AVAILABLE / UNAVAILABLE / application error
+    -> proceed with or reject booking
 ```
 
-### Hai hướng phụ thuộc cần nhận diện
+### Two Dependency Directions to Identify
 
 ```mermaid
 flowchart TB
     Root["Composition root"]
     Service["BookingService"]
-    Port["VehicleAvailability: port ứng dụng"]
+    Port["VehicleAvailability: application port"]
     Adapter["VendorFleetAdapter: infrastructure"]
     Client["VendorFleetClient / SDK"]
-    Vendor["Dịch vụ ngoài"]
-    Store["BookingStore: port ứng dụng"]
+    Vendor["External service"]
+    Store["BookingStore: application port"]
     Repo["InMemory / JDBC booking adapter"]
 
     Root -->|new & constructor injection| Service
-    Root -->|tạo| Adapter
-    Root -->|tạo| Repo
-    Service -->|mã nguồn phụ thuộc interface| Port
+    Root -->|creates| Adapter
+    Root -->|creates| Repo
+    Service -->|source code depends on interface| Port
     Service --> Store
     Adapter -.->|implements| Port
     Adapter --> Client
-    Client -->|HTTP/giao thức riêng| Vendor
+    Client -->|HTTP/custom protocol| Vendor
     Repo -.->|implements| Store
 ```
 
-**Hướng phụ thuộc trong mã nguồn:** `BookingService` phụ thuộc port của ứng dụng. `VendorFleetAdapter` phụ thuộc port đó để triển khai và phụ thuộc client của vendor để gọi ra ngoài. **Hướng lời gọi lúc chạy:** `BookingService` gọi một object adapter cụ thể đã được lắp sẵn.
+**Source-code dependency direction:** `BookingService` depends on the application's port. `VendorFleetAdapter` depends on that port to implement it and on the vendor's client to make outbound calls. **Runtime call direction:** `BookingService` calls a concrete adapter object that has already been wired in.
 
-Không cần đặt tên chính xác là `Port` trong mọi class. Điểm quyết định là **mã nghiệp vụ không import kiểu vendor** và **việc lựa chọn adapter nằm ngoài mã nghiệp vụ**.
+You do not need to put `Port` in every class name. What matters is that **business code does not import vendor types** and **adapter selection lives outside business code**.
 
-| Thành phần | Có quyền biết gì? | Không nên gánh trách nhiệm gì? |
+| Component | What is it allowed to know? | What should it not take on? |
 | --- | --- | --- |
-| `BookingService` (consumer) | Quy tắc đặt xe, `VehicleAvailability`, `BookingStore` | HTTP, JSON, SDK vendor, token, retry của client |
-| `VehicleAvailability` (port) | Dữ liệu và ý nghĩa nghiệp vụ của việc kiểm tra | DTO/status code/exception riêng của vendor |
-| `VendorFleetAdapter` | Cả port lẫn SDK; ánh xạ input, output, lỗi | Quyết định toàn bộ chính sách đặt xe của use case |
-| `VendorFleetClient` | Giao thức kết nối tới hệ thống vendor | Quy tắc xác nhận đặt xe của ứng dụng |
-| Composition root | Chọn implementation, cấu hình client, scope và ownership | Xử lý logic đặt xe mỗi lần request |
+| `BookingService` (consumer) | Booking rules, `VehicleAvailability`, `BookingStore` | HTTP, JSON, vendor SDK, tokens, client retries |
+| `VehicleAvailability` (port) | Data and business meaning of the check | Vendor-specific DTOs, status codes, exceptions |
+| `VendorFleetAdapter` | Both the port and SDK; maps input, output, errors | Deciding the entire use case's booking policy |
+| `VendorFleetClient` | Connection protocol to vendor system | Application booking confirmation rules |
+| Composition root | Selecting implementation, configuring client, scope, ownership | Handling booking logic per request |
 
-Adapter tại ranh giới dịch vụ ngoài đôi khi được gọi là **anti-corruption layer**: nó hạn chế việc mô hình/thuật ngữ của hệ thống khác lan vào mô hình của ứng dụng.
+An adapter at an external service boundary is sometimes called an **anti-corruption layer**: it limits another system's model and terminology from leaking into the application's model.
 
-## 3. Thiết kế hợp đồng trước khi viết adapter
+## 3. Design the Contract Before Writing the Adapter
 
-Một port tốt không nhất thiết có nhiều method. Hãy mô tả đầy đủ **ngữ nghĩa** của hành vi:
+A good port does not need many methods. Describe the full **semantics** of the behavior:
 
-- **Input:** mã xe có rỗng không, khoảng ngày gồm đầu/cuối nào, có hợp lệ không?
-- **Output:** `AVAILABLE` khác `UNAVAILABLE` thế nào? Có bao gồm số lượng xe hay chỉ một xe?
-- **Không xác định:** vendor trả `NO_DATA` có nghĩa “hết xe” hay “không thể kết luận”? Không tự gộp hai trường hợp nếu nghiệp vụ cần phân biệt.
-- **Lỗi:** mất mạng, timeout và vendor từ chối request được biểu diễn ở ranh giới nào?
-- **Thời gian:** trạng thái “khả dụng” có hiệu lực trong bao lâu? Nó có bảo đảm giữ chỗ sau khi kiểm tra không?
-- **Nhất quán:** kiểm tra trước, ghi sau có bảo đảm không trùng đặt xe khi hai request chạy đồng thời không?
+- **Input:** can the vehicle ID be blank, which endpoints are inclusive/exclusive in the date interval, is it valid?
+- **Output:** how does `AVAILABLE` differ from `UNAVAILABLE`? Does it cover fleet count or a single vehicle?
+- **Indeterminate:** does vendor `NO_DATA` mean “out of stock” or “cannot determine”? Do not silently merge the two if business logic needs to tell them apart.
+- **Errors:** how are network drops, timeouts, and vendor rejections represented at the boundary?
+- **Timing:** how long is an “available” status valid? Does checking guarantee a hold?
+- **Consistency:** does checking first and saving afterward prevent double-booking when two requests run concurrently?
 
-Trong bài này, port trả **hai trạng thái nghiệp vụ** `AVAILABLE` và `UNAVAILABLE`. Khi vendor lỗi hoặc trả kết quả không thể hiểu, adapter ném một **exception ứng dụng**, không tự đổi thành `UNAVAILABLE`. Cách xử lý này tránh đánh đồng “không còn xe” với “không biết do dịch vụ ngoài lỗi”.
+In this lesson, the port returns **two business states**, `AVAILABLE` and `UNAVAILABLE`. When the vendor fails or returns an unintelligible result, the adapter throws an **application exception** rather than turning it into `UNAVAILABLE`. This avoids conflating “no vehicle left” with “unknown due to external service failure.”
 
-Nếu use case thực sự cần phân biệt nhiều trạng thái hơn (ví dụ `UNKNOWN` là kết quả nghiệp vụ có thể hiển thị), có thể thiết kế một *result type* giàu thông tin thay vì exception. Điều quan trọng là **hợp đồng rõ**, không phải mọi port đều phải dùng enum + exception giống hệt nhau.
+If a use case truly needs to distinguish more states (e.g., `UNKNOWN` as a displayable business outcome), you can design a richer *result type* instead of an exception. What matters is a **clear contract**, not that every port uses the exact same enum + exception pattern.
 
-## 4. Adapter dịch những thứ gì?
+## 4. What Does an Adapter Translate?
 
-| Bên ngoài có thể cung cấp | Adapter chuyển thành | Vì sao nên dịch? |
+| What external system provides | Adapter translates to | Why translate? |
 | --- | --- | --- |
-| `vehicleCode`, ngày ISO trong query string | `AvailabilityRequest(vehicleId, fromInclusive, untilExclusive)` | Consumer dùng thuật ngữ và kiểu Java có ngữ nghĩa |
-| `"FREE"` và `"BUSY"` | `AVAILABLE` và `UNAVAILABLE` | Không rò mã trạng thái riêng của vendor |
-| `"NO_DATA"` hoặc mã không biết | Lỗi ứng dụng có ngữ nghĩa “chưa xác định” | Không nhầm lẫn với việc thật sự hết chỗ |
-| Lỗi socket/timeout của SDK | `AvailabilityCheckFailedException` giữ `cause` | Consumer không cần catch loại lỗi của SDK |
-| HTTP 503 hoặc response không hợp lệ | Lỗi tích hợp theo hợp đồng port | Quyết định retry/fallback tập trung ở biên phù hợp |
-| URL, API key, retry/backoff, TLS | Cấu hình client/adapter tại hạ tầng | Không làm bẩn constructor nghiệp vụ |
+| `vehicleCode`, ISO dates in query string | `AvailabilityRequest(vehicleId, fromInclusive, untilExclusive)` | Consumer uses domain terms and semantic Java types |
+| `"FREE"` and `"BUSY"` | `AVAILABLE` and `UNAVAILABLE` | Prevents leaking vendor-specific status codes |
+| `"NO_DATA"` or unknown code | Application error meaning “indeterminate” | Avoids confusing with genuinely sold out |
+| SDK socket/timeout error | `AvailabilityCheckFailedException` preserving `cause` | Consumer does not need to catch SDK error types |
+| HTTP 503 or invalid response | Integration failure per port contract | Retry/fallback decisions stay centralized at the right boundary |
+| URL, API key, retry/backoff, TLS | Client/adapter config in infrastructure | Keeps business constructors clean |
 
-**Không nên giả vờ trừu tượng hóa:** đổi tên `VendorHttpReply` thành `FleetResult` nhưng vẫn giữ nguyên `getStatusCode()` và `getRawJson()`, buộc consumer tự diễn giải vendor, thì ranh giới chưa thật sự được cải thiện.
+**Do not fake abstraction:** renaming `VendorHttpReply` to `FleetResult` while keeping `getStatusCode()` and `getRawJson()`, forcing the consumer to interpret vendor semantics itself, does not genuinely improve the boundary.
 
-## 5. Ví dụ Java 17 chạy được: cô lập API kiểm tra tình trạng xe
+## 5. Runnable Java 17 Example: Isolating a Vehicle Availability Check API
 
-Ví dụ dưới đây là **Java thuần**. `VendorFleetClient` mô phỏng API/SDK của bên thứ ba để bạn tự chạy mà không cần mạng; trong ứng dụng thật, một implementation của client sẽ gọi HTTP/SDK. `VendorFleetAdapter` chuyển giao thức giả định sang hợp đồng ứng dụng. `BookingService` được tạo bằng constructor injection.
+The example below is **plain Java**. `VendorFleetClient` simulates a third-party API/SDK so you can run it offline; in a real application, a client implementation would call HTTP/SDK. `VendorFleetAdapter` translates the hypothetical protocol into the application contract. `BookingService` is built with constructor injection.
 
-Đặt toàn bộ vào file `DiAdapterIsolationDemo.java`:
+Put everything in `DiAdapterIsolationDemo.java`:
 
 ```java
 import java.time.LocalDate;
@@ -173,7 +173,7 @@ import java.util.List;
 import java.util.Objects;
 
 public class DiAdapterIsolationDemo {
-    // --------- Model và port thuộc phía ứng dụng ---------
+    // --------- Application-side models and ports ---------
 
     record AvailabilityRequest(
             String vehicleId,
@@ -214,7 +214,7 @@ public class DiAdapterIsolationDemo {
         }
     }
 
-    // Lỗi của port: không yêu cầu caller biết SDK cụ thể.
+    // Port-level error: does not require callers to know a specific SDK.
     static final class AvailabilityCheckFailedException
             extends RuntimeException {
         AvailabilityCheckFailedException(String message) {
@@ -226,7 +226,7 @@ public class DiAdapterIsolationDemo {
         }
     }
 
-    // --------- Use case chỉ phụ thuộc port ---------
+    // --------- Use case depends only on ports ---------
 
     static final class BookingService {
         private final VehicleAvailability availability;
@@ -255,8 +255,8 @@ public class DiAdapterIsolationDemo {
         }
     }
 
-    // --------- Giao thức mô phỏng của nhà cung cấp ---------
-    // Chỉ adapter và mã cấu hình cần hiểu các loại này.
+    // --------- Simulated provider protocol ---------
+    // Only the adapter and configuration code need to understand these types.
 
     record VendorReply(int httpStatus, String availabilityCode) { }
 
@@ -273,7 +273,7 @@ public class DiAdapterIsolationDemo {
                 String vehicleCode, String fromIso, String untilIso);
     }
 
-    // --------- Adapter kết nối port ứng dụng với vendor ---------
+    // --------- Adapter bridging application port and vendor ---------
 
     static final class VendorFleetAdapter
             implements VehicleAvailability {
@@ -313,7 +313,7 @@ public class DiAdapterIsolationDemo {
         }
     }
 
-    // Test double chỉ ở phía hạ tầng: giả lập vendor cụ thể.
+    // Infrastructure-side test double: simulates a specific vendor.
     static final class RecordingVendorClient implements VendorFleetClient {
         private final VendorReply reply;
         private final boolean failTransport;
@@ -422,7 +422,7 @@ public class DiAdapterIsolationDemo {
     }
 
     static void testPureUseCaseWithoutVendor() {
-        // Unit test use case hoàn toàn không cần vendor hoặc adapter.
+        // Unit test the use case with zero vendor or adapter involvement.
         List<Booking> stored = new ArrayList<>();
         BookingService service = new BookingService(
                 request -> Availability.AVAILABLE,
@@ -434,7 +434,7 @@ public class DiAdapterIsolationDemo {
     }
 
     public static void main(String[] args) {
-        // Một composition root minh họa, không mở mạng thật.
+        // An illustrative composition root, opening no real network connection.
         VendorFleetClient client = (code, from, until) ->
                 new VendorReply(200, "FREE");
         VehicleAvailability adapter = new VendorFleetAdapter(client);
@@ -453,43 +453,43 @@ public class DiAdapterIsolationDemo {
 }
 ```
 
-Biên dịch và chạy trong thư mục chứa file:
+Compile and run in the directory containing the file:
 
 ```bash
 javac DiAdapterIsolationDemo.java
 java DiAdapterIsolationDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 PASS: 5 tests of DI + Adapter
 ```
 
-### Đọc ví dụ theo từng ranh giới
+### Reading the Example Boundary by Boundary
 
-**Tại `BookingService`:** constructor chỉ nhận `VehicleAvailability` và `BookingStore`. Không có import `VendorReply`, không biết `"FREE"`, không biết URL hay mã HTTP. Unit test của use case có thể truyền một lambda trả `Availability.AVAILABLE` để bỏ qua toàn bộ hạ tầng.
+**At `BookingService`:** the constructor accepts only `VehicleAvailability` and `BookingStore`. There is no import of `VendorReply`, no knowledge of `"FREE"`, no URLs or HTTP codes. Use-case unit tests can pass a lambda returning `Availability.AVAILABLE` to bypass all infrastructure.
 
-**Tại `VendorFleetAdapter`:** method `check` nhận kiểu ứng dụng, chuyển `LocalDate` thành ISO-8601 string phù hợp với giao thức vendor, gọi `VendorFleetClient.fetch`, rồi chuyển dữ liệu trả về thành enum hoặc exception của ứng dụng. Nếu mã vendor không xác định, adapter **không mặc định cho phép đặt xe**.
+**At `VendorFleetAdapter`:** `check` accepts application types, formats `LocalDate` into ISO-8601 strings matching the vendor protocol, calls `VendorFleetClient.fetch`, and translates the return value into an application enum or exception. If the vendor code is unknown, the adapter **does not allow booking by default**.
 
-**Tại composition root:** mã khởi động tạo client, adapter và service. Trong production, `VendorFleetClient` có thể là một client HTTP đã cấu hình base URL, credential, timeout và connection pool. Những chi tiết đó không làm thay đổi constructor `BookingService`.
+**At the composition root:** startup code creates the client, adapter, and service. In production, `VendorFleetClient` could be an HTTP client configured with base URL, credentials, timeouts, and a connection pool. Those details do not change `BookingService`'s constructor.
 
-**Tại test:** mỗi bài test tạo một client giả hoặc một port giả để kiểm tra đúng lớp đang quan tâm. Thử sai mã vendor kiểm tra adapter; dùng lambda `request -> AVAILABLE` kiểm tra service mà không phụ thuộc vendor.
+**In tests:** each test creates a fake client or fake port to exercise the exact layer of interest. Testing invalid vendor codes checks the adapter; using `request -> AVAILABLE` tests the service without depending on the vendor.
 
-Ví dụ dùng `List` thường và chạy tuần tự; nó không mô phỏng quy tắc đồng thời của database thật hoặc khả năng giữ chỗ nguyên tử. `VendorReply` cũng chỉ là DTO tự viết để minh họa giao diện SDK, **không phải** yêu cầu ứng dụng phải tự phát triển HTTP client production.
+The example uses a plain `List` and runs sequentially; it does not simulate real database concurrency rules or atomic hold guarantees. `VendorReply` is also just a self-written DTO illustrating an SDK interface, **not** a requirement to build your own production HTTP client.
 
-## 6. Tách kiểm thử use case khỏi kiểm thử adapter
+## 6. Separating Use-Case Tests from Adapter Tests
 
-Khi dùng DI với Adapter, hai lớp kiểm thử nên trả lời **hai câu hỏi độc lập**:
+When using DI with Adapter, two test layers should answer **two independent questions**:
 
-| Lớp kiểm thử | Câu hỏi | Dependency thay thế |
+| Test layer | Question | Substituted dependency |
 | --- | --- | --- |
-| **Unit test của `BookingService`** | Khi port trả khả dụng/hết chỗ/lỗi, use case có đúng không? | Fake/stub của `VehicleAvailability` và `BookingStore` |
-| **Unit test của `VendorFleetAdapter`** | Adapter có ánh xạ ngày, status, lỗi của vendor chính xác không? | Fake của `VendorFleetClient` |
-| **Contract/integration test của client thật** | JSON, timeout, xác thực và API bên ngoài có thực sự đúng hợp đồng đã giả định không? | Dùng mock HTTP server có kiểm soát, sandbox hoặc môi trường tích hợp phù hợp |
-| **Integration test của composition root** | Cấu hình DI có chọn đúng adapter/credential/scope và đóng tài nguyên đúng không? | Graph hoặc DI container với hạ tầng kiểm thử |
+| **`BookingService` unit tests** | When the port returns available/unavailable/error, is the use case right? | Fake/stub of `VehicleAvailability` and `BookingStore` |
+| **`VendorFleetAdapter` unit tests** | Does the adapter map vendor dates, statuses, and errors accurately? | Fake of `VendorFleetClient` |
+| **Real client contract/integration tests** | Do JSON, timeouts, auth, and the external API actually match the assumed contract? | Controlled mock HTTP server, sandbox, or suitable integration environment |
+| **Composition root integration tests** | Does DI configuration pick the right adapter/credentials/scope and close resources properly? | Graph or DI container with test infrastructure |
 
-### Test use case không cần biết vendor
+### Testing the Use Case Without Knowing the Vendor
 
 ```java
 List<Booking> stored = new ArrayList<>();
@@ -508,9 +508,9 @@ if (!rejected || !stored.isEmpty()) {
 }
 ```
 
-Đây là đoạn ngắn có thể đặt bên trong `DiAdapterIsolationDemo` (nơi tên các kiểu nested và `sampleRequest()` có sẵn). Nó làm nổi bật giá trị DI: **test tự làm composition root nhỏ**, tạo SUT bằng `new` và truyền implementation mà nó kiểm soát.
+This is a short snippet that can live inside `DiAdapterIsolationDemo` (where the nested type names and `sampleRequest()` are available). It highlights DI's value: **the test acts as a mini composition root**, instantiating the SUT with `new` and supplying an implementation it controls.
 
-### Test adapter không cần BookingService
+### Testing the Adapter Without `BookingService`
 
 ```java
 RecordingVendorClient client = new RecordingVendorClient(
@@ -523,40 +523,40 @@ if (result != Availability.UNAVAILABLE) {
 }
 ```
 
-Với một SDK thực, ta nên có thêm **contract test** để phát hiện vendor đổi tên field, đổi ý nghĩa status code hoặc thay cách xác thực. Fake trả đúng dữ liệu ta tưởng tượng **không chứng minh** hệ thống bên ngoài luôn tuân theo giả định đó.
+With a real SDK, you should also have **contract tests** to detect when the vendor renames fields, changes status-code semantics, or alters authentication. A fake returning the exact data we imagine **does not prove** the external system always obeys those assumptions.
 
-## 7. Lỗi bên ngoài: đừng để API vendor quyết định toàn bộ chính sách nghiệp vụ
+## 7. External Errors: Do Not Let the Vendor API Dictate Business Policy
 
-Lỗi ở ranh giới tích hợp không phải chỉ có thành công và thất bại:
+Failures at integration boundaries are not merely success vs. failure:
 
-| Tình huống | Adapter cần làm rõ | Consumer/ứng dụng cần quyết định |
+| Situation | What the adapter should clarify | What the consumer/app must decide |
 | --- | --- | --- |
-| Vendor nói xe hết chỗ | Trả `UNAVAILABLE` | Thông báo không thể đặt |
-| Timeout hoặc mất mạng | Chuyển thành lỗi tích hợp; giữ `cause` | Dừng, retry có kiểm soát hoặc xử lý trạng thái chưa xác định |
-| Vendor trả trạng thái lạ | Từ chối ánh xạ thiếu căn cứ | Báo/giám sát thay đổi hợp đồng hoặc đưa vào quy trình xử lý lỗi |
-| HTTP 429/quota | Giữ thông tin có thể retry nếu hợp đồng cần | Backoff/jitter, tôn trọng quota và deadline |
-| HTTP 401/403 | Phân biệt lỗi cấu hình/quyền truy cập | Sửa credential/permission; không retry vô hạn |
-| Vendor trả response thành công nhưng dữ liệu thiếu | Xác minh dữ liệu bắt buộc ở adapter | Không xem dữ liệu không xác định là `AVAILABLE` |
+| Vendor says vehicle is busy | Return `UNAVAILABLE` | Notify that booking cannot proceed |
+| Timeout or network drop | Translate to integration failure; keep `cause` | Abort, controlled retry, or handle indeterminate state |
+| Vendor returns unknown status | Refuse ungrounded mapping | Alert/monitor contract drift or route to error handling |
+| HTTP 429/quota | Preserve retryability info if contract requires | Backoff/jitter, respect quota and deadline |
+| HTTP 401/403 | Distinguish configuration/permission error | Fix credentials/permissions; do not retry indefinitely |
+| Vendor returns 200 with missing data | Validate required fields in adapter | Do not treat indeterminate data as `AVAILABLE` |
 
-**Không nên bắt mọi `RuntimeException` rồi âm thầm trả `UNAVAILABLE`.** Cách đó trộn lỗi lập trình, lỗi parse và tình trạng thật sự hết chỗ. Trong ví dụ, adapter chỉ bắt `VendorTransportException` tại lời gọi client; các response sai được kiểm tra và báo lỗi có chủ đích. Adapter production cần một bộ chuyển lỗi đầy đủ hơn theo hợp đồng SDK.
+**Do not catch every `RuntimeException` and silently return `UNAVAILABLE`.** That mixes programming bugs, parse failures, and genuine unavailability. In the example, the adapter only catches `VendorTransportException` around the client call; invalid responses are checked and reported deliberately. A production adapter needs a fuller error translator matching the SDK contract.
 
-Việc chọn **fail-open** hay **fail-closed** là quyết định có tác động nghiệp vụ và an toàn, không phải mẹo kỹ thuật. Với hành động tạo booking, trả lời `AVAILABLE` khi dịch vụ ngoài không phản hồi có thể tạo đặt trùng. Nhưng quyết định tạm ngừng toàn bộ đặt xe khi vendor chập chờn cũng có chi phí vận hành; cần quy định rõ trong use case và chính sách sản phẩm.
+Choosing **fail-open** vs. **fail-closed** is a business and safety decision, not a technical trick. For creating bookings, answering `AVAILABLE` when the external service is unresponsive can cause double-bookings. Yet halting all bookings whenever a vendor blips also carries operational cost; it must be explicitly specified in the use case and product policy.
 
-### Retry, timeout và idempotency
+### Retries, Timeouts, and Idempotency
 
-Các lớp hạ tầng có thể điều khiển timeout, retry, backoff, circuit breaker, rate limiting và caching. Tuy nhiên:
+Infrastructure layers can manage timeouts, retries, backoff, circuit breakers, rate limiting, and caching. However:
 
-- **Retry** chỉ an toàn khi thao tác có hợp đồng phù hợp. Truy vấn kiểm tra tình trạng thường dễ retry hơn thao tác thanh toán/tạo đặt xe có side effect.
-- **Timeout** cần budget tổng theo request; nhiều tầng retry có thể cộng dồn khiến request chờ quá lâu.
-- **Circuit breaker** có thể ngắt gọi ra ngoài khi vendor lỗi liên tục; nó không tự biết chính sách fallback nghiệp vụ.
-- **Cache** có thể trả dữ liệu cũ. Với tình trạng xe, dữ liệu cũ có thể gây đặt trùng, nên phải xác định TTL và mức nhất quán.
-- **Observability** cần phân biệt lỗi vendor, lỗi adapter và từ chối nghiệp vụ, nhưng không log API key, token hoặc dữ liệu cá nhân nhạy cảm.
+- **Retries** are only safe when the operation's contract allows them. Read-only availability checks are usually easier to retry than payment or booking creation calls with side effects.
+- **Timeouts** need an overall per-request budget; layered retries can add up and stall requests too long.
+- **Circuit breakers** can trip outbound calls during sustained vendor failures; they do not know your business fallback policy on their own.
+- **Caching** can return stale data. For vehicle availability, stale data can cause double-bookings, so TTL and consistency guarantees must be defined.
+- **Observability** must distinguish vendor failures, adapter errors, and business rejections without logging API keys, tokens, or sensitive personal data.
 
-Đặc biệt, thao tác **kiểm tra còn chỗ rồi ghi booking** không bảo đảm tính nguyên tử: giữa hai bước, request khác có thể giữ xe. Nếu quy tắc bắt buộc là **không bao giờ đặt trùng**, nên thiết kế một thao tác *reserve/commit* nguyên tử ở phía có quyền quyết định tồn kho, hoặc dùng một giao thức đặt giữ chỗ/cơ chế nhất quán thích hợp. Adapter chỉ đổi giao diện, **không tạo ra transaction phân tán**.
+In particular, **checking availability and then writing a booking** is not atomic: between the two steps, another request may claim the vehicle. If the hard rule is **never double-book**, design an atomic *reserve/commit* operation on the system authoritative for inventory, or use an appropriate reservation protocol/consistency mechanism. An adapter only changes an interface; **it does not create distributed transactions**.
 
-## 8. Một hay nhiều adapter?
+## 8. One Adapter or Multiple?
 
-Có thể cần nhiều adapter cùng triển khai một port:
+You may need multiple adapters implementing the same port:
 
 ```text
 VehicleAvailability
@@ -566,10 +566,10 @@ VehicleAvailability
   └── InMemoryAvailabilityFake (test)
 ```
 
-Composition root có thể chọn theo environment, feature flag hoặc deployment:
+The composition root can select based on environment, feature flag, or deployment:
 
 ```java
-// Pseudocode trong composition root, không phải code hoàn chỉnh:
+// Pseudocode in the composition root, not complete runnable code:
 VehicleAvailability port =
         config.useExternalFleet()
             ? new VendorFleetAdapter(configuredVendorClient)
@@ -578,11 +578,11 @@ VehicleAvailability port =
 BookingService service = new BookingService(port, bookingStore);
 ```
 
-Phần cấu hình nằm ngoài consumer. Nếu lựa chọn phụ thuộc **từng request** (ví dụ xe thuộc nhà cung cấp A hay B), có thể inject một **routing port** hoặc strategy/factory mà hợp đồng vẫn theo ngôn ngữ nghiệp vụ. Đừng để `BookingService` tự gọi `new VendorAClient(...)` hoặc switch trên tên SDK trừ khi đó thực sự là quyết định miền nghiệp vụ cần hiển thị ở use case.
+Configuration stays outside the consumer. If selection depends on **each request** (e.g., whether a vehicle belongs to provider A or B), inject a **routing port** or strategy/factory whose contract remains in business terms. Do not let `BookingService` call `new VendorAClient(...)` or switch on SDK names unless that is genuinely a domain decision belonging in the use case.
 
-### Adapter có thể trang trí adapter khác
+### Adapters Can Decorate Other Adapters
 
-Một `CachingAvailabilityAdapter` có thể triển khai cùng `VehicleAvailability`, nhận một `VehicleAvailability` khác qua constructor và thêm cache. Một `LoggingAvailabilityAdapter` có thể đo latency hay gắn trace mà không thay service. Đây là kết hợp Adapter với **Decorator** và DI:
+A `CachingAvailabilityAdapter` can implement `VehicleAvailability`, accept another `VehicleAvailability` via constructor, and add caching. A `LoggingAvailabilityAdapter` can measure latency or attach traces without touching the service. This combines Adapter with **Decorator** and DI:
 
 ```text
 BookingService
@@ -591,22 +591,22 @@ BookingService
           -> VendorFleetClient
 ```
 
-Composition root lắp đúng thứ tự các lớp. Chỉ thêm cache, fallback, metrics hoặc retry khi chính sách của chúng được xác định rõ; không cần tạo chuỗi wrapper phức tạp cho mọi tích hợp.
+The composition root assembles the layers in the right order. Only add caching, fallbacks, metrics, or retries when their policies are clearly specified; there is no need to build complex wrapper chains for every integration.
 
-## 9. Scope, lifecycle và quyền sở hữu tài nguyên
+## 9. Scope, Lifecycle, and Resource Ownership
 
-**Một adapter có thể được chia sẻ** nếu nó không giữ dữ liệu của từng request và các dependency bên dưới hỗ trợ gọi đồng thời. Nhưng việc constructor inject một client với field `final` **không tự làm client thread-safe**.
+**An adapter can be shared** if it holds no per-request state and its underlying dependencies support concurrent calls. However, constructor-injecting a client into a `final` field **does not automatically make the client thread-safe**.
 
-| Thành phần | Vòng đời thường hợp lý | Ai chịu trách nhiệm dọn? |
+| Component | Typically sensible lifetime | Who is responsible for cleanup? |
 | --- | --- | --- |
-| `BookingService` không có trạng thái request | Có thể dùng chung theo ứng dụng nếu các port phù hợp | Composition root/container quản lý đối tượng; không tự đóng client mượn |
-| `VendorFleetAdapter` không có trạng thái request | Có thể dùng chung theo ứng dụng | Chỉ đóng tài nguyên **do adapter thực sự sở hữu** theo hợp đồng |
-| HTTP client/connection pool | Thường sống lâu, tái sử dụng theo host | Composition root hoặc container nếu chính nó tạo/sở hữu |
-| HTTP request/response body/connection lease | Theo từng lời gọi tới vendor | Client/adapter đóng hoặc hoàn trả theo API cụ thể |
-| Request ID, khoảng ngày, correlation ID | Theo từng lời gọi | Truyền qua tham số/context đúng scope; không lưu trên singleton |
-| Client theo phiên giao dịch | Theo transaction/job nếu API quy định | Owner tương ứng đóng khi unit of work kết thúc |
+| Stateless `BookingService` | Shared application-wide if ports permit | Composition root/container manages object; does not close borrowed clients |
+| Stateless `VendorFleetAdapter` | Shared application-wide | Only closes resources **actually owned by the adapter** per contract |
+| HTTP client / connection pool | Usually long-lived, reused per host | Composition root or container if it created/owns it |
+| HTTP request/response body/connection lease | Per vendor call | Client/adapter closes or returns per specific API |
+| Request ID, date range, correlation ID | Per call | Passed via properly scoped parameter/context; never stored on a singleton |
+| Transaction-scoped client | Per transaction/job if API requires | Corresponding owner closes when unit of work ends |
 
-Để áp dụng DI bằng Java thuần, composition root có thể tạo client, bọc bằng adapter, rồi inject port:
+To apply DI in plain Java, the composition root can build the client, wrap it in an adapter, and inject the port:
 
 ```java
 VendorFleetClient client = buildVendorClient(config);
@@ -615,76 +615,76 @@ BookingService bookingService =
         new BookingService(availability, bookingStore);
 ```
 
-Đây là **mã cấu trúc**: `buildVendorClient`, `config` và `bookingStore` đại diện cho phần bootstrap thực tế. Nếu client là `AutoCloseable` và được root tạo, root phải đóng nó theo lifecycle sau khi ngừng nhận request và xử lý những công việc còn sử dụng client. Không để `BookingService` tự ý `close()` client/adapter được inject để dùng chung.
+This is **structural code**: `buildVendorClient`, `config`, and `bookingStore` represent actual bootstrap wiring. If the client is `AutoCloseable` and created by the root, the root must close it per lifecycle after stopping incoming requests and finishing in-flight work still using the client. Never let `BookingService` unilaterally call `close()` on a shared injected client/adapter.
 
-Khi dùng Spring, CDI hoặc container khác, cấu hình bean có thể thay chỗ các lệnh `new`. Nhưng nguyên tắc không đổi: **adapter triển khai port**, container chỉ thực hiện việc đăng ký/cấp dependency và những callback vòng đời mà nó quản lý. Container không tự sửa mapping vendor hoặc giải quyết mọi vấn đề idempotency, concurrency và timeout.
+When using Spring, CDI, or another container, bean configuration can replace `new` calls. Yet the principle remains unchanged: **the adapter implements the port**, and the container merely handles registration, dependency provisioning, and managed lifecycle callbacks. A container will not fix vendor mapping on its own or solve idempotency, concurrency, and timeout issues.
 
-## 10. Chiến lược thay nhà cung cấp mà không làm vỡ nghiệp vụ
+## 10. Strategy for Replacing a Provider Without Breaking Business Logic
 
-Khi vendor đổi API hoặc doanh nghiệp thay nhà cung cấp:
+When a vendor changes its API or the business switches providers:
 
-1. **Giữ ngữ nghĩa port** nếu nhu cầu nghiệp vụ chưa đổi. Đừng chỉnh tên method port theo từng phiên bản SDK.
-2. **Viết adapter mới** cho giao thức/SDK mới; dịch các mã, đơn vị đo và lỗi sang cùng hợp đồng ứng dụng.
-3. **Đặt contract test cho từng adapter** để chứng minh chúng tuân theo ý nghĩa chung của `VehicleAvailability`.
-4. **Chuyển binding ở composition root** theo môi trường hoặc cấu hình rollout, không sửa `BookingService`.
-5. **Quan sát hành vi và lỗi**, đặc biệt khi hai vendor diễn giải khác nhau về ngày kết thúc, múi giờ, trạng thái “chưa xác định” hoặc độ trễ dữ liệu.
-6. **Dọn client cũ theo ownership**, tránh đóng tài nguyên khi còn request đang dùng nếu thực hiện chuyển đổi nóng.
+1. **Preserve port semantics** if business needs have not changed. Do not rename port methods for every SDK version.
+2. **Write a new adapter** for the new protocol/SDK; translate codes, units, and errors into the same application contract.
+3. **Run contract tests against each adapter** to prove they honor the shared semantics of `VehicleAvailability`.
+4. **Switch bindings in the composition root** per environment or rollout config, without modifying `BookingService`.
+5. **Observe behavior and errors**, especially where two vendors interpret inclusive/exclusive end dates, timezones, “indeterminate” states, or data staleness differently.
+6. **Clean up the old client according to ownership**, avoiding closing resources while requests are still using them during hot swaps.
 
-Việc giữ nguyên interface không bảo đảm hai vendor có cùng **hành vi thật**. Ví dụ, một nhà cung cấp coi ngày kết thúc là **bao gồm**, còn port dùng `untilExclusive`. Adapter phải chuyển đúng quy tắc thời gian; nếu không thể biểu đạt hoặc bảo đảm đầy đủ, cần điều chỉnh hợp đồng hoặc công bố giới hạn thay vì âm thầm giả định tương đương.
+Keeping the same interface does not guarantee two vendors have the same **actual behavior**. For instance, one provider treats the end date as **inclusive**, whereas the port uses `untilExclusive`. The adapter must convert date rules properly; if full equivalence cannot be expressed or guaranteed, update the contract or document the limitation rather than silently assuming parity.
 
-## 11. Các phản mẫu cần tránh
+## 11. Anti-Patterns to Avoid
 
-| Phản mẫu | Vì sao có hại | Hướng điều chỉnh |
+| Anti-pattern | Why is it harmful? | Corrective direction |
 | --- | --- | --- |
-| Inject thẳng SDK và đưa `VendorReply` vào use case | Lộ chi tiết vendor, khó thay đổi và unit test | Định nghĩa port hướng consumer, viết adapter dịch dữ liệu |
-| Service tự tạo `new VendorFleetAdapter(...)` | Mã nghiệp vụ quyết định triển khai và cấu hình | Lắp adapter tại composition root |
-| Adapter chỉ chuyển tiếp `getRawResponse()` | Consumer vẫn phải hiểu HTTP/JSON | Adapter ánh xạ thành khái niệm nghiệp vụ có ngữ nghĩa |
-| Mọi lỗi vendor bị chuyển thành “hết xe” | Che sự cố tích hợp, có thể đưa ra quyết định sai | Phân biệt `UNAVAILABLE` với lỗi/không xác định |
-| Dùng HTTP status code như business status | HTTP `200` chỉ nói request thành công, không nói xe còn trống | Kiểm tra cả payload và điều kiện nghiệp vụ |
-| Dùng singleton adapter giữ request ID/user token trong field mutable | Rò dữ liệu giữa request, không an toàn đa luồng | Truyền dữ liệu theo request hoặc scope phù hợp |
-| Retry mọi thao tác mà không xét idempotency | Có thể gây đặt trùng, trừ tiền hai lần | Retry theo hợp đồng và idempotency key khi cần |
-| Mock vendor trong mọi unit test của BookingService | Unit test bị buộc biết SDK, phức tạp khi vendor đổi | Unit test service bằng port fake; test adapter riêng |
-| Xem adapter là giải pháp đảm bảo không đặt trùng | Kiểm tra và lưu vẫn là hai bước cạnh tranh | Thiết kế reserve/commit nguyên tử hoặc giao thức nhất quán |
+| Directly injecting the SDK and passing `VendorReply` into the use case | Leaks vendor details, hard to swap and unit test | Define a consumer-facing port, write a translating adapter |
+| Service creates `new VendorFleetAdapter(...)` itself | Business code decides implementation and configuration | Wire the adapter at the composition root |
+| Adapter merely forwards `getRawResponse()` | Consumer still has to understand HTTP/JSON | Adapter maps into semantic domain concepts |
+| Converting all vendor errors into “unavailable” | Masks integration outages, risks bad decisions | Distinguish `UNAVAILABLE` from errors/indeterminate |
+| Using HTTP status code as business status | HTTP `200` only says the request succeeded, not that a vehicle is free | Inspect both payload and business conditions |
+| Singleton adapter holding request ID / user token in mutable fields | Cross-request data leak, thread-unsafe | Pass per-request data or use appropriate scope |
+| Retrying every operation without checking idempotency | Can cause duplicate bookings or double charges | Retry per contract with idempotency keys where needed |
+| Mocking the vendor in every `BookingService` unit test | Tests become coupled to the SDK and break on vendor change | Unit-test service with fake port; test adapter separately |
+| Treating the adapter as a guarantee against double-booking | Checking and saving remain two racing steps | Design atomic reserve/commit or consistency protocol |
 
-## 12. Bài tập và tự kiểm tra
+## 12. Exercises and Self-Check
 
-### Bài tập 1 — Refactor mã phụ thuộc SDK
+### Exercise 1 — Refactor SDK-Coupled Code
 
-Cho một service trực tiếp gọi `VendorFleetClient.fetch` rồi kiểm tra `"FREE"`. Hãy refactor service nhận `VehicleAvailability` qua constructor, viết `VendorFleetAdapter` để chuyển DTO và đổi phần khởi tạo trong composition root. Chỉ rõ file/lớp nào phải import kiểu vendor.
+Given a service directly calling `VendorFleetClient.fetch` and checking `"FREE"`, refactor the service to receive `VehicleAvailability` via constructor, write `VendorFleetAdapter` to convert DTOs, and update initialization in the composition root. Identify exactly which files/classes should import vendor types.
 
-### Bài tập 2 — Thêm trạng thái vendor
+### Exercise 2 — Add a Vendor Status
 
-Giả sử vendor bắt đầu trả `"MAINTENANCE"`. Quyết định nó có thể ánh xạ sang `UNAVAILABLE` theo **hợp đồng** hay cần một trạng thái/lỗi riêng. Viết test adapter chứng minh cách xử lý; **không** tự gộp trạng thái nếu chưa hiểu ngữ nghĩa.
+Suppose the vendor starts returning `"MAINTENANCE"`. Decide whether it maps to `UNAVAILABLE` under the **contract** or requires a distinct state/error. Write an adapter test proving the handling; do **not** merge states without understanding their semantics.
 
-### Bài tập 3 — Kiểm thử hai ranh giới
+### Exercise 3 — Test Both Boundaries
 
-Viết hai test độc lập:
+Write two independent tests:
 
-- Unit test `BookingService` bằng lambda port `request -> Availability.UNAVAILABLE`; xác nhận không lưu đặt xe.
-- Unit test `VendorFleetAdapter` bằng `RecordingVendorClient` trả HTTP 200 + `"BUSY"`; xác nhận ánh xạ về `UNAVAILABLE` và định dạng ngày chính xác.
+- Unit-test `BookingService` with the lambda port `request -> Availability.UNAVAILABLE`; verify no booking is saved.
+- Unit-test `VendorFleetAdapter` with `RecordingVendorClient` returning HTTP 200 + `"BUSY"`; verify mapping to `UNAVAILABLE` and exact date formatting.
 
-Giải thích vì sao test thứ nhất không cần biết vendor trong khi test thứ hai phải kiểm tra giao thức vendor.
+Explain why the first test needs no knowledge of the vendor while the second must verify the vendor protocol.
 
-### Bài tập 4 — Lỗi nhà cung cấp
+### Exercise 4 — Provider Failures
 
-Cho client ném `VendorTransportException` hoặc trả HTTP 503. Kiểm tra adapter chuyển thành `AvailabilityCheckFailedException` và không cho phép `BookingService` lưu booking. Nếu vendor có thể trả `429`, đề xuất cách phân biệt lỗi tạm thời để retry có giới hạn mà không làm lộ HTTP status vào use case.
+Have the client throw `VendorTransportException` or return HTTP 503. Verify the adapter translates it to `AvailabilityCheckFailedException` and prevents `BookingService` from saving a booking. If the vendor can return `429`, propose how to classify transient errors for bounded retries without leaking HTTP status codes into the use case.
 
-### Bài tập 5 — Scope và shutdown
+### Exercise 5 — Scope and Shutdown
 
-Giả sử `VendorFleetClient` thực tế dùng HTTP connection pool. Hãy xác định nơi tạo/đóng pool, nơi lưu request data, thứ tự ngừng nhận request rồi đóng client, và vì sao field `final` không tự bảo đảm thread-safety.
+Suppose the real `VendorFleetClient` uses an HTTP connection pool. Identify where to create/close the pool, where to store per-request data, the order of stopping incoming requests before closing the client, and why `final` fields do not automatically guarantee thread safety.
 
-### Bài tập 6 — Giới hạn của kiểm tra còn xe
+### Exercise 6 — Limits of Availability Checks
 
-Hai khách cùng gọi `VehicleAvailability.check` và đều nhận `AVAILABLE` trước khi bất kỳ ai lưu booking. Hãy giải thích vì sao Adapter + DI **không loại bỏ race condition**. Đề xuất port mạnh hơn như `ReservationPort.tryReserve(...)` được hiện thực bằng thao tác nguyên tử phía hệ thống có quyền quyết định tồn kho.
+Two customers call `VehicleAvailability.check` concurrently and both receive `AVAILABLE` before either saves a booking. Explain why Adapter + DI **does not eliminate the race condition**. Propose a stronger port such as `ReservationPort.tryReserve(...)` backed by an atomic operation in the inventory-authoritative system.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- DI giải quyết phần nào mà Adapter không tự giải quyết, và ngược lại?
-- Một service được inject SDK trực tiếp đã được cô lập khỏi vendor chưa?
-- Vì sao port nên dùng `LocalDate` và enum nghiệp vụ thay vì DTO HTTP của nhà cung cấp?
-- Vì sao `NO_DATA` hoặc timeout không nên mặc định tương đương `UNAVAILABLE`?
-- Khi nào cần test `BookingService` với fake port, khi nào cần contract test adapter với server giả hoặc sandbox?
-- Adapter dùng chung giữa nhiều request có tự an toàn đa luồng không?
-- Khi thay nhà cung cấp, thành phần nào thường phải thay và thành phần nào có thể giữ nguyên?
+- What does DI solve that Adapter does not solve on its own, and vice versa?
+- Is a service directly injected with an SDK truly isolated from the vendor?
+- Why should a port use `LocalDate` and domain enums instead of the provider's HTTP DTOs?
+- Why shouldn't `NO_DATA` or a timeout default to `UNAVAILABLE`?
+- When should you test `BookingService` with a fake port, and when do you need adapter contract tests against a mock server or sandbox?
+- Is an adapter shared across multiple requests automatically thread-safe?
+- When switching providers, which components typically change and which remain unchanged?
 
-**Kết hợp DI với Adapter** nghĩa là thiết kế một **hợp đồng do ứng dụng làm chủ**, viết adapter để chuyển giao thức bên ngoài sang hợp đồng đó, rồi dùng **constructor injection** và **composition root** để lựa chọn triển khai. Cách tiếp cận này giúp thay client, SDK hoặc nhà cung cấp với tác động nhỏ hơn lên use case; kiểm thử logic nghiệp vụ bằng **Java thuần** trước khi đưa DI container vào ứng dụng. Sự cô lập thực sự còn phụ thuộc vào việc xử lý đúng ngữ nghĩa dữ liệu, lỗi, tính nhất quán, scope và vòng đời tài nguyên.
+**Combining DI with Adapter** means designing an **application-owned contract**, writing an adapter to translate external protocols to that contract, and using **constructor injection** and a **composition root** to select implementations. This approach lets you swap clients, SDKs, or providers with minimal impact on use cases and test business logic in **plain Java** before introducing a DI container. True isolation also depends on handling data semantics, errors, consistency, scope, and resource lifecycles properly.

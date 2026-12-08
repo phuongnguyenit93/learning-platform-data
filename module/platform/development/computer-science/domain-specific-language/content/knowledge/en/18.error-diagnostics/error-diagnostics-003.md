@@ -1,26 +1,26 @@
-# Lỗi ngữ nghĩa trong DSL
+# Semantic Errors in a DSL
 
-Một chương trình trong ngôn ngữ đặc tả miền (Domain-Specific Language, DSL) có thể được viết đúng quy tắc từ vựng và cú pháp nhưng vẫn không có ý nghĩa hợp lệ. Ví dụ, biểu thức có thể cộng một ngày với tên khách hàng, gọi một hàm bằng sai số lượng tham số, tham chiếu đến một thuộc tính không tồn tại trên kiểu dữ liệu, hoặc khai báo một quy tắc vi phạm ràng buộc của miền nghiệp vụ.
+A program in a Domain-Specific Language (DSL) may conform to all lexical and syntactic rules yet still lack valid meaning. For instance, an expression might add a date to a customer name, call a function with the wrong number of parameters, reference a non-existent property on a data type, or declare a rule that violates a business domain constraint.
 
-Những vấn đề đó thuộc nhóm **lỗi ngữ nghĩa** (*semantic errors*). Chúng xuất hiện khi cấu trúc chương trình đã được phân tích nhưng ý nghĩa của cấu trúc không phù hợp với quy tắc của ngôn ngữ, hệ kiểu hoặc miền bài toán. Lỗi ngữ nghĩa có thể được phát hiện trước khi chạy, trong quá trình biên dịch hoặc chỉ khi thực thi, tùy vào thông tin mà hệ thống có thể biết ở từng thời điểm.
+Such issues belong to **semantic errors**. They occur when the program structure has been parsed, yet the meaning of that structure violates the rules of the language, type system, or problem domain. Semantic errors may be detected before execution, during compilation, or only at runtime, depending on what information the system has available at each stage.
 
-Chẩn đoán lỗi ngữ nghĩa giúp người dùng hiểu vì sao một cấu trúc hợp lệ về hình thức lại không thể được chấp nhận hoặc không thể thực hiện đúng. Một compiler DSL tốt cần phân biệt lỗi ngữ nghĩa với lỗi cú pháp, phân loại nguyên nhân, gắn lỗi với vị trí nguồn và tránh báo nhiều lỗi dây chuyền từ cùng một vấn đề gốc.
+Diagnosing semantic errors helps users understand why a formally well-structured construct cannot be accepted or executed properly. A good DSL compiler needs to distinguish semantic errors from syntax errors, classify their causes, attach them to source locations, and avoid emitting many cascading errors from a single root issue.
 
-## 1. Lỗi ngữ nghĩa là gì?
+## 1. What is a semantic error?
 
-### 1.1. Cú pháp đúng chưa có nghĩa là chương trình đúng
+### 1.1. Valid syntax does not mean a valid program
 
-Xét biểu thức:
+Consider the expression:
 
 ~~~text
 customer.total + "free shipping"
 ~~~
 
-Parser có thể nhận diện biểu thức này là phép cộng giữa hai toán hạng. Cấu trúc cú pháp hợp lệ nếu grammar cho phép biểu thức cộng. Tuy nhiên, nếu customer.total có kiểu Money còn chuỗi có kiểu String, phép cộng có thể không được định nghĩa.
+The parser can recognize this expression as an addition between two operands. Its syntax is valid if the grammar allows addition expressions. However, if `customer.total` has type `Money` and the string has type `String`, addition may be undefined.
 
-Parser chỉ xác nhận rằng các token được kết hợp theo grammar. Semantic analyzer xác định biểu thức có ý nghĩa theo quy tắc kiểu và miền hay không.
+The parser only confirms that tokens combine according to the grammar. The semantic analyzer determines whether the expression makes sense under type and domain rules.
 
-Một ví dụ khác:
+Another example:
 
 ~~~text
 rule Discount {
@@ -29,103 +29,103 @@ rule Discount {
 }
 ~~~
 
-Đoạn DSL có thể parse thành công. Nhưng nếu hàm applyDiscount chỉ chấp nhận tỷ lệ từ 0 đến 100, giá trị 150 vi phạm ràng buộc miền. Đây là lỗi ngữ nghĩa hoặc lỗi validation tĩnh tùy cách DSL định nghĩa giá trị và thời điểm kiểm tra.
+This DSL snippet can parse successfully. Yet if `applyDiscount` only accepts a rate from 0 to 100, the value `150` violates a domain constraint. This is a semantic error or static validation error depending on how the DSL defines values and check timing.
 
-### 1.2. Ngữ nghĩa của chương trình
+### 1.2. Program semantics
 
-Ngữ nghĩa (*semantics*) mô tả ý nghĩa và hành vi của cấu trúc DSL. Nó trả lời các câu hỏi:
+*Semantics* describes the meaning and behavior of DSL constructs. It answers questions such as:
 
-- Biểu thức tạo ra giá trị thuộc kiểu nào?
-- Phép toán có được phép áp dụng cho các kiểu đó không?
-- Tên tham chiếu chỉ đến khai báo nào?
-- Hàm được gọi có tồn tại và nhận đúng đối số không?
-- Quy tắc có thỏa điều kiện miền không?
-- Giá trị có nằm trong phạm vi cho phép không?
-- Hành động có thể thực hiện trong ngữ cảnh hiện tại không?
-- Chương trình có thể thực thi theo mô hình dữ liệu và quyền hiện có không?
+- What type of value does an expression produce?
+- Is an operation allowed for those types?
+- Which declaration does a referenced name refer to?
+- Does the called function exist and receive the right arguments?
+- Does the rule satisfy domain conditions?
+- Is the value within allowed bounds?
+- Can the action be performed in the current context?
+- Can the program execute under the existing data model and permissions?
 
-Ngữ nghĩa có thể được định nghĩa bằng quy tắc kiểu, quy tắc đánh giá biểu thức, hợp đồng API, bất biến miền và chính sách thực thi.
+Semantics can be defined through typing rules, expression evaluation rules, API contracts, domain invariants, and execution policies.
 
-### 1.3. Lỗi ngữ nghĩa không chỉ là lỗi kiểu
+### 1.3. Semantic errors are not limited to type errors
 
-Lỗi kiểu là một nhóm quan trọng của lỗi ngữ nghĩa, nhưng không phải toàn bộ. Những lỗi sau cũng có thể là lỗi ngữ nghĩa:
+Type errors are an important category of semantic errors, but not the entirety. The following can also be semantic errors:
 
-- Dùng một biến trước khi được khởi tạo.
-- Gọi hàm không đúng số lượng hoặc kiểu tham số.
-- Trả về giá trị không phù hợp với kiểu kết quả.
-- Khai báo hai thành phần vi phạm quy tắc duy nhất.
-- Tạo khoảng thời gian có ngày kết thúc trước ngày bắt đầu.
-- Áp dụng hành động không được phép trong trạng thái hiện tại.
-- Vi phạm ràng buộc nghiệp vụ như tỷ lệ chiết khấu ngoài giới hạn.
-- Dùng một biểu thức không phải Boolean ở vị trí điều kiện.
-- Tham chiếu một phần tử không tồn tại trong mô hình dữ liệu đã xác định.
+- Using a variable before it is initialized.
+- Calling a function with the wrong number or types of arguments.
+- Returning a value incompatible with the return type.
+- Declaring two elements that violate a uniqueness rule.
+- Creating a date range whose end date precedes its start date.
+- Applying an action disallowed in the current state.
+- Violating business constraints such as an out-of-bounds discount rate.
+- Using a non-Boolean expression in a condition position.
+- Referencing an element that does not exist in the defined data model.
 
-### 1.4. Ngữ nghĩa tĩnh và ngữ nghĩa động
+### 1.4. Static semantics and dynamic semantics
 
-Có thể chia kiểm tra ngữ nghĩa thành hai nhóm lớn:
+Semantic checks can be divided into two broad groups:
 
-| Nhóm | Thời điểm kiểm tra | Ví dụ |
+| Group | Check timing | Example |
 |---|---|---|
-| Ngữ nghĩa tĩnh | Trước khi thực thi, khi đã có đủ thông tin | Kiểu hai vế phép cộng không tương thích |
-| Ngữ nghĩa động | Khi chương trình chạy, phụ thuộc dữ liệu hoặc môi trường thực tế | Số dư tài khoản không đủ để thanh toán |
+| Static semantics | Before execution, when sufficient info is available | Incompatible operand types in addition |
+| Dynamic semantics | At runtime, depending on live data or environment | Insufficient account balance for payment |
 
-Ranh giới giữa hai nhóm phụ thuộc thiết kế DSL. Nếu một giá trị là hằng số tại thời điểm biên dịch, hệ thống có thể kiểm tra nó tĩnh. Nếu giá trị chỉ có khi nhận dữ liệu thực tế, việc kiểm tra có thể phải diễn ra lúc chạy.
+The boundary between the two groups depends on DSL design. If a value is constant at compile time, the system can check it statically. If the value is only available from live data, checking may have to happen at runtime.
 
-## 2. Phân biệt lỗi từ vựng, cú pháp, phân giải tên, kiểu và ngữ nghĩa miền
+## 2. Distinguishing lexical, syntax, name resolution, type, and domain semantic errors
 
-Các giai đoạn xử lý DSL thường tạo ra những loại lỗi khác nhau. Phân loại đúng giúp diagnostic chỉ ra nguyên nhân thay vì dùng một thông báo chung.
+Different DSL processing phases typically produce different error categories. Proper classification helps diagnostics point to the root cause instead of using a generic message.
 
-| Loại lỗi | Câu hỏi hệ thống cần trả lời | Ví dụ |
+| Error category | Question the system must answer | Example |
 |---|---|---|
-| Từ vựng | Ký tự có tạo thành token hợp lệ không? | Chuỗi chưa đóng dấu nháy |
-| Cú pháp | Token có được sắp xếp theo grammar không? | Thiếu từ khóa then hoặc dấu đóng khối |
-| Phân giải tên | Tên tham chiếu có chỉ đến khai báo hợp lệ không? | Biến taxRate chưa được khai báo |
-| Kiểu | Các giá trị và phép toán có tương thích kiểu không? | Cộng Money với Customer |
-| Ngữ nghĩa miền | Cấu trúc có thỏa quy tắc nghiệp vụ không? | Tỷ lệ giảm giá là 150% khi giới hạn là 100% |
-| Thực thi | Hành động có thể hoàn tất trong môi trường thực tế không? | Dịch vụ thanh toán không phản hồi |
+| Lexical | Do characters form valid tokens? | Unclosed string quote |
+| Syntax | Are tokens arranged per the grammar? | Missing `then` keyword or closing brace |
+| Name resolution | Does a referenced name point to a valid declaration? | Undeclared variable `taxRate` |
+| Type | Are values and operations type-compatible? | Adding `Money` and `Customer` |
+| Domain semantics | Does the construct satisfy business rules? | Discount rate of 150% when limit is 100% |
+| Execution | Can the action complete in the live environment? | Payment service unresponsive |
 
-Các nhóm có thể liên quan. Ví dụ, nếu tên chưa được phân giải, type checker không thể biết kiểu của biểu thức. Khi đó, lỗi tên là nguyên nhân gốc; một lỗi kiểu phát sinh tiếp theo có thể chỉ là hệ quả.
+Categories can be related. For example, if a name fails to resolve, the type checker cannot know the expression's type. In that case, the name error is the root cause; any subsequent type error may merely be a consequence.
 
-### 2.1. Ví dụ cú pháp đúng nhưng ngữ nghĩa sai
+### 2.1. Example of valid syntax but invalid semantics
 
 ~~~text
 let deliveryDate: Date = customer.name
 ~~~
 
-Giả sử customer.name có kiểu String. Cú pháp khai báo biến có thể hợp lệ, tên customer và name đều được phân giải, nhưng giá trị String không thể gán cho Date nếu DSL không có chuyển đổi phù hợp. Đây là lỗi tương thích kiểu.
+Suppose `customer.name` has type `String`. Variable declaration syntax may be valid, and both `customer` and `name` resolve, yet a `String` value cannot be assigned to `Date` unless the DSL has an appropriate conversion. This is a type compatibility error.
 
-### 2.2. Ví dụ kiểu đúng nhưng vi phạm miền
+### 2.2. Example of valid type but domain violation
 
 ~~~text
 let discountRate: Decimal = 1.75
 ~~~
 
-Decimal là kiểu hợp lệ, nhưng nếu miền quy định tỷ lệ giảm giá nằm trong khoảng từ 0 đến 1, giá trị 1.75 vi phạm ràng buộc. Đây không phải lỗi cú pháp và cũng không nhất thiết là lỗi kiểu cơ bản; đó là lỗi ràng buộc miền.
+`Decimal` is a valid type, yet if the domain specifies that discount rates lie between 0 and 1, `1.75` violates the constraint. This is neither a syntax error nor necessarily a basic type error; it is a domain constraint error.
 
-### 2.3. Ví dụ hợp lệ khi biên dịch nhưng thất bại lúc chạy
+### 2.3. Example valid at compile time but failing at runtime
 
 ~~~text
 when account.balance >= payment.amount
 then transfer(payment.amount)
 ~~~
 
-Nếu số dư thay đổi giữa lúc kiểm tra và lúc chuyển tiền, hành động vẫn có thể thất bại. Đây là vấn đề thực thi và nhất quán dữ liệu, không thể luôn được phát hiện bằng kiểm tra tĩnh.
+If the balance changes between the check and the transfer, the action can still fail. This is an execution and data-consistency issue that cannot always be caught by static checking.
 
-## 3. Các giai đoạn phân tích ngữ nghĩa
+## 3. Phases of semantic analysis
 
-Một pipeline DSL thường tách việc phân tích cú pháp khỏi việc xác định ý nghĩa. Một luồng khái quát:
+A DSL pipeline typically separates parsing from determining meaning. A general flow:
 
 ~~~mermaid
 flowchart TD
-    A["Nguồn DSL"] --> B["Lexer"]
+    A["DSL Source"] --> B["Lexer"]
     B --> C["Parser"]
     C --> D["AST"]
-    D --> E["Xây dựng symbol và scope"]
-    E --> F["Phân giải tên"]
-    F --> G["Kiểm tra kiểu"]
-    G --> H["Kiểm tra ràng buộc miền"]
-    H --> I["IR hoặc mô hình đã kiểm tra"]
-    I --> J["Thực thi hoặc sinh mã"]
+    D --> E["Build symbols and scopes"]
+    E --> F["Name resolution"]
+    F --> G["Type checking"]
+    G --> H["Domain constraint checking"]
+    H --> I["IR or checked model"]
+    I --> J["Execution or code generation"]
     B -.-> K["Diagnostic"]
     C -.-> K
     F -.-> K
@@ -134,64 +134,64 @@ flowchart TD
     J -.-> K
 ~~~
 
-Đây là một cách tổ chức phổ biến. DSL nhỏ có thể gộp một số bước; DSL lớn có thể chia thành nhiều pass riêng.
+This is one common organization. Small DSLs may merge some steps; large DSLs may split them into multiple distinct passes.
 
-### 3.1. Xây dựng mô hình khai báo
+### 3.1. Building the declaration model
 
-Sau khi parser tạo AST, compiler thu thập khai báo kiểu, biến, hàm, module và quy tắc. Những thông tin này được đưa vào symbol table hoặc mô hình tương đương.
+After the parser builds an AST, the compiler collects declarations of types, variables, functions, modules, and rules. These are placed in a symbol table or equivalent model.
 
-Mục tiêu là có đủ thông tin để phân giải các tham chiếu và kiểm tra quan hệ giữa các thành phần.
+The goal is to gather enough information to resolve references and verify relationships among elements.
 
-### 3.2. Phân giải tên
+### 3.2. Name resolution
 
-Resolver tìm đối tượng tương ứng với mỗi tên. Nếu không tìm thấy, tên mơ hồ hoặc không được truy cập, compiler phát diagnostic và có thể tạo ký hiệu lỗi để tiếp tục.
+The resolver finds the target corresponding to each name. If not found, ambiguous, or inaccessible, the compiler emits a diagnostic and may create an error symbol to continue.
 
-### 3.3. Kiểm tra kiểu
+### 3.3. Type checking
 
-Type checker xác định kiểu của biểu thức và kiểm tra những phép toán, lời gọi, phép gán và kết quả trả về có hợp lệ hay không.
+The type checker determines expression types and checks whether operations, calls, assignments, and return values are valid.
 
-### 3.4. Kiểm tra ràng buộc miền
+### 3.4. Domain constraint checking
 
-Semantic analyzer có thể kiểm tra những điều kiện chuyên biệt của miền như giới hạn số tiền, trạng thái quy trình, quan hệ giữa các trường, tính hợp lệ của khoảng ngày hoặc quyền áp dụng một hành động.
+The semantic analyzer can check domain-specific conditions such as amount limits, workflow state transitions, inter-field relationships, date-range validity, or authorization to apply an action.
 
-### 3.5. Tạo mô hình đã kiểm tra
+### 3.5. Producing the checked model
 
-Khi các kiểm tra cần thiết thành công, compiler có thể tạo IR hoặc mô hình đã xác nhận ngữ nghĩa. Backend và runtime sử dụng cấu trúc này để sinh mã hoặc thực thi.
+Once required checks succeed, the compiler can produce an IR or semantically validated model. The backend and runtime use this structure for code generation or execution.
 
-Không nên để backend phải tự diễn giải lại những quy tắc ngữ nghĩa cơ bản mà các pass trước đã có thể kiểm tra.
+The backend should not have to re-interpret basic semantic rules that earlier passes could already verify.
 
-## 4. Lỗi kiểu dữ liệu
+## 4. Data type errors
 
-### 4.1. Phép toán không tương thích kiểu
+### 4.1. Type-incompatible operations
 
-Mỗi toán tử có những kiểu toán hạng được phép. Ví dụ:
+Each operator has permitted operand types. Examples:
 
-| Toán tử | Kiểu thường được hỗ trợ | Ví dụ không hợp lệ |
+| Operator | Commonly supported types | Invalid example |
 |---|---|---|
-| Cộng số | Integer, Decimal hoặc kiểu số tương thích | 10 + Customer |
-| So sánh ngày | Date với Date | Date > Money |
-| Logic AND | Boolean với Boolean | true and "yes" |
-| Nối chuỗi | String với kiểu được chuyển đổi rõ | String + Payment |
-| Truy cập chỉ mục | Collection và kiểu chỉ mục hợp lệ | Date[2] |
+| Numeric addition | `Integer`, `Decimal`, or compatible numeric types | `10 + Customer` |
+| Date comparison | `Date` with `Date` | `Date > Money` |
+| Logical AND | `Boolean` with `Boolean` | `true and "yes"` |
+| String concatenation | `String` with explicitly converted types | `String + Payment` |
+| Index access | Collection and valid index type | `Date[2]` |
 
-DSL có thể định nghĩa phép toán khác với ngôn ngữ lập trình thông thường. Chẳng hạn, phép cộng hai giá trị Money chỉ hợp lệ khi chúng cùng đơn vị tiền tệ.
+A DSL may define operations differently from general-purpose languages. For instance, adding two `Money` values may be valid only when they share the same currency.
 
-### 4.2. Gán sai kiểu
+### 4.2. Type mismatch in assignment
 
 ~~~text
 let customerCount: Integer = "twenty"
 ~~~
 
-Nếu chuỗi không được chuyển đổi tường minh, việc gán String cho Integer không hợp lệ.
+Without an explicit conversion, assigning a `String` to an `Integer` is invalid.
 
-Diagnostic nên nêu:
+The diagnostic should state:
 
-- Kiểu đích mà khai báo yêu cầu.
-- Kiểu thực tế của biểu thức.
-- Vị trí của biểu thức không tương thích.
-- Chuyển đổi tường minh được hỗ trợ nếu có.
+- Target type required by the declaration.
+- Actual type of the expression.
+- Location of the incompatible expression.
+- Supported explicit conversion, if one exists.
 
-### 4.3. Sai kiểu tham số hàm
+### 4.3. Function parameter type mismatch
 
 ~~~text
 function applyDiscount(rate: Decimal, order: Order)
@@ -199,9 +199,9 @@ function applyDiscount(rate: Decimal, order: Order)
 applyDiscount(order, 0.10)
 ~~~
 
-Tên hàm được tìm thấy và số lượng đối số đúng, nhưng thứ tự kiểu không đúng. Diagnostic nên chỉ ra vị trí tham số và kiểu mong đợi tương ứng.
+The function name is found and the argument count is right, yet the type order is wrong. The diagnostic should indicate the parameter position and corresponding expected type.
 
-### 4.4. Sai kiểu kết quả trả về
+### 4.4. Return type mismatch
 
 ~~~text
 function calculateTotal(order: Order): Money {
@@ -209,87 +209,87 @@ function calculateTotal(order: Order): Money {
 }
 ~~~
 
-Nếu order.customer có kiểu Customer, giá trị trả về không tương thích với Money.
+If `order.customer` has type `Customer`, the returned value is incompatible with `Money`.
 
-### 4.5. Kiểu không thể suy luận
+### 4.5. Uninferable type
 
-Một biểu thức generic hoặc biểu thức rỗng có thể không cung cấp đủ thông tin để xác định kiểu.
+A generic or empty expression may not provide enough information to determine its type.
 
 ~~~text
 let empty = []
 ~~~
 
-Nếu DSL không có kiểu danh sách rỗng mặc định và không có ngữ cảnh đích, compiler có thể yêu cầu khai báo kiểu:
+If the DSL has no default empty-list type and no target context, the compiler may require an explicit type annotation:
 
 ~~~text
 let empty: List<Customer> = []
 ~~~
 
-Không nên tự chọn một kiểu tùy ý nếu điều đó làm thay đổi hành vi về sau.
+It should not pick an arbitrary type if doing so alters downstream behavior.
 
-### 4.6. Kiểu nullable và giá trị vắng mặt
+### 4.6. Nullable types and absent values
 
-Nếu một trường có thể không có giá trị, hệ kiểu cần biểu diễn điều đó rõ ràng, chẳng hạn Optional<T> hoặc kiểu nullable.
+If a field may lack a value, the type system should represent that explicitly, such as `Optional<T>` or a nullable type.
 
 ~~~text
 let email: Optional<String> = customer.email
 sendEmail(email)
 ~~~
 
-Nếu sendEmail yêu cầu String, truyền Optional<String> trực tiếp là không hợp lệ. Người dùng cần kiểm tra sự hiện diện hoặc cung cấp giá trị thay thế.
+If `sendEmail` requires a `String`, passing `Optional<String>` directly is invalid. The user must check presence or supply a fallback value.
 
-### 4.7. Null và quy tắc so sánh
+### 4.7. Null and comparison rules
 
-DSL cần định nghĩa cách xử lý null:
+The DSL must define how null is handled:
 
-- Có kiểu Null riêng không?
-- Có cho phép gán null vào mọi kiểu không?
-- So sánh null dùng phép bằng thông thường hay toán tử riêng?
-- Phép toán trên giá trị null tạo lỗi, null hay kết quả Boolean đặc biệt?
+- Is there a separate `Null` type?
+- Is assigning `null` permitted for every type?
+- Does null comparison use regular equality or a dedicated operator?
+- Do operations on null produce an error, null, or a special Boolean result?
 
-Nếu quy tắc không rõ, cùng một biểu thức có thể được hiểu khác nhau ở parser, type checker và runtime.
+If rules are unclear, the same expression may be interpreted differently by the parser, type checker, and runtime.
 
-## 5. Lỗi chuyển đổi kiểu
+## 5. Type conversion errors
 
-### 5.1. Chuyển đổi ngầm và tường minh
+### 5.1. Implicit and explicit conversions
 
-Một số hệ kiểu cho phép chuyển đổi ngầm giữa những kiểu tương thích, ví dụ Integer sang Decimal. Chuyển đổi khác cần được viết rõ:
+Some type systems allow implicit conversions between compatible types, such as `Integer` to `Decimal`. Other conversions must be written explicitly:
 
 ~~~text
 let amount: Money = parseMoney(input)
 ~~~
 
-Chuyển đổi ngầm làm cú pháp gọn nhưng có thể che giấu mất dữ liệu hoặc thay đổi ý nghĩa. DSL nên giới hạn những chuyển đổi được phép và tài liệu hóa chúng.
+Implicit conversions make syntax concise but can hide data loss or alter meaning. A DSL should restrict permitted conversions and document them.
 
-### 5.2. Mất độ chính xác
+### 5.2. Loss of precision
 
 ~~~text
 let whole: Integer = decimalValue
 ~~~
 
-Nếu decimalValue là 12.8, chuyển sang Integer có thể làm tròn hoặc cắt phần thập phân. Hệ thống cần quy định hành vi và yêu cầu chuyển đổi tường minh nếu có nguy cơ mất thông tin.
+If `decimalValue` is `12.8`, converting to `Integer` may round or truncate the fractional part. The system must specify behavior and require explicit conversion when information loss is possible.
 
-### 5.3. Chuyển đổi không được định nghĩa
+### 5.3. Undefined conversions
 
-Không phải mọi kiểu đều có thể chuyển đổi sang nhau. Chẳng hạn, một Customer không thể tự động trở thành Money. Diagnostic nên tránh đề xuất phép ép kiểu chỉ để làm cho biểu thức biên dịch được.
+Not all types can convert to one another. For example, a `Customer` cannot automatically become `Money`. Diagnostics should avoid suggesting casts merely to make an expression compile.
 
-### 5.4. Chuyển đổi do người dùng định nghĩa
+### 5.4. User-defined conversions
 
-DSL có thể cho phép đăng ký converter:
+A DSL may allow registering converters:
 
 ~~~text
 converter String to Money using parseMoney
 ~~~
 
-Khi có nhiều converter cùng phù hợp, việc chọn converter cũng có thể mơ hồ. Semantic analyzer cần xác định quy tắc ưu tiên hoặc yêu cầu người dùng chỉ định converter.
+When multiple converters match equally well, converter selection can be ambiguous. The semantic analyzer needs precedence rules or must require the user to specify the converter.
 
-### 5.5. Chuyển đổi có thể thất bại
+### 5.5. Fallible conversions
 
-Chuyển một chuỗi thành số có thể thất bại khi dữ liệu không đúng định dạng. Nếu đầu vào chỉ được biết lúc chạy, kết quả chuyển đổi nên biểu diễn khả năng lỗi, chẳng hạn Result<Integer, ParseError>, thay vì giả định luôn thành công.
+Parsing a string into a number can fail when data is malformed. If input is only known at runtime, the conversion result should represent possible failure, such as `Result<Integer, ParseError>`, instead of assuming success.
 
-## 6. Lỗi lời gọi hàm và toán tử
+## 6. Function call and operator errors
 
-### 6.1. Số lượng tham số
+### 6.1. Argument count
 
 ~~~text
 function calculateTax(amount: Money, region: Region): Money
@@ -297,37 +297,37 @@ function calculateTax(amount: Money, region: Region): Money
 calculateTax(order.total)
 ~~~
 
-Lời gọi thiếu đối số region. Đây là lỗi chữ ký hàm, có thể được phát hiện sau khi phân giải tên.
+The call is missing the `region` argument. This is a signature error detectable after name resolution.
 
-### 6.2. Tên tham số và đối số có tên
+### 6.2. Parameter names and named arguments
 
-Nếu DSL hỗ trợ đối số có tên:
+If the DSL supports named arguments:
 
 ~~~text
 calculateTax(amount = order.total, country = "VN")
 ~~~
 
-thì tên tham số country phải tồn tại trong chữ ký. Nếu hàm chỉ khai báo region, country là tên đối số không hợp lệ.
+the parameter name `country` must exist in the signature. If the function only declares `region`, `country` is an invalid argument name.
 
-### 6.3. Overload không phù hợp
+### 6.3. No matching overload
 
-Một tên hàm có thể có nhiều chữ ký. Semantic analyzer phải chọn overload theo kiểu đối số và quy tắc chuyển đổi. Nếu không có chữ ký phù hợp, diagnostic cần liệt kê chữ ký được hỗ trợ.
+A function name may have multiple signatures. The semantic analyzer must choose an overload based on argument types and conversion rules. If no signature matches, the diagnostic should list supported signatures.
 
-### 6.4. Overload mơ hồ
+### 6.4. Ambiguous overload
 
-Nếu hai overload đều phù hợp với cùng đối số, hệ thống cần một quy tắc chọn duy nhất hoặc báo lỗi mơ hồ. Không nên dựa vào thứ tự khai báo nếu thứ tự đó không phải một phần hợp đồng của DSL.
+If two overloads both match the same arguments equally, the system needs a unique tie-breaking rule or must report an ambiguity error. It should not rely on declaration order unless that order is part of the DSL contract.
 
-### 6.5. Toán tử chưa được định nghĩa cho kiểu
+### 6.5. Undefined operator for type
 
 ~~~text
 customerA + customerB
 ~~~
 
-Nếu kiểu Customer không định nghĩa phép cộng, biểu thức không hợp lệ. Nếu DSL cho phép operator overloading, semantic analyzer cần xác định toán tử được ánh xạ đến hàm nào và kiểm tra chữ ký của hàm đó.
+If `Customer` does not define addition, the expression is invalid. If the DSL permits operator overloading, the semantic analyzer must determine which function the operator maps to and validate its signature.
 
-## 7. Lỗi về khai báo và luồng điều khiển
+## 7. Declaration and control-flow errors
 
-### 7.1. Biến chưa được khởi tạo
+### 7.1. Uninitialized variable
 
 ~~~text
 let total: Money
@@ -337,13 +337,13 @@ if order.isPaid {
 applyDiscount(total)
 ~~~
 
-Nếu nhánh điều kiện không chạy, total chưa có giá trị. Một phân tích luồng dữ liệu có thể phát hiện rằng biến chưa được gán trên mọi đường đi trước khi sử dụng.
+If the conditional branch does not execute, `total` has no value. Dataflow analysis can detect that the variable is not assigned along all paths before use.
 
-### 7.2. Khai báo trùng hoặc khai báo không hợp lệ
+### 7.2. Duplicate or invalid declarations
 
-Một DSL có thể yêu cầu tên duy nhất trong một phạm vi, hoặc yêu cầu một loại khai báo chỉ xuất hiện một lần. Vi phạm các quy tắc đó là vấn đề ngữ nghĩa của môi trường khai báo.
+A DSL may require unique names within a scope, or require a kind of declaration to appear only once. Violating those rules is a semantic error of the declaration environment.
 
-### 7.3. Return thiếu hoặc sai kiểu
+### 7.3. Missing or mismatched return
 
 ~~~text
 function getCustomer(id: CustomerId): Customer {
@@ -353,9 +353,9 @@ function getCustomer(id: CustomerId): Customer {
 }
 ~~~
 
-Nếu hàm yêu cầu trả về Customer trên mọi đường đi, nhánh id không hợp lệ đang thiếu giá trị trả về. Compiler có thể yêu cầu trả về Optional<Customer>, ném lỗi hoặc xử lý nhánh còn lại theo quy tắc của DSL.
+If the function must return `Customer` on every path, the invalid-`id` branch lacks a return value. The compiler may require returning `Optional<Customer>`, throwing an error, or handling the remaining branch per DSL rules.
 
-### 7.4. Return không phù hợp với hàm
+### 7.4. Return type incompatible with function
 
 ~~~text
 function isEligible(customer: Customer): Boolean {
@@ -363,22 +363,22 @@ function isEligible(customer: Customer): Boolean {
 }
 ~~~
 
-Nếu customer.name có kiểu String, giá trị trả về không phù hợp với Boolean.
+If `customer.name` has type `String`, the return value does not match `Boolean`.
 
-### 7.5. Break hoặc continue ngoài vòng lặp
+### 7.5. Break or continue outside a loop
 
-Nếu DSL có vòng lặp, break và continue chỉ hợp lệ trong ngữ cảnh được quy định. Dùng chúng ở ngoài vòng lặp có thể là lỗi ngữ nghĩa dù parser nhận diện đúng từ khóa.
+If the DSL has loops, `break` and `continue` are only valid in defined contexts. Using them outside a loop can be a semantic error even when the parser recognizes the keywords properly.
 
-### 7.6. Đường đi không thể tiếp cận
+### 7.6. Unreachable code
 
 ~~~text
 return result
 applyDiscount(0.10)
 ~~~
 
-Nếu return kết thúc hàm, câu lệnh sau không thể được thực thi. Một DSL có thể báo warning về mã không thể tiếp cận. Tùy chính sách, warning không nhất thiết làm chương trình thất bại.
+If `return` terminates the function, the following statement cannot execute. A DSL may emit a warning about unreachable code. Depending on policy, a warning does not necessarily fail the program.
 
-### 7.7. Điều kiện không phải Boolean
+### 7.7. Non-Boolean condition
 
 ~~~text
 if order.total {
@@ -386,19 +386,19 @@ if order.total {
 }
 ~~~
 
-Nếu điều kiện yêu cầu Boolean nhưng order.total là Money, biểu thức không hợp lệ. DSL nên yêu cầu phép so sánh tường minh.
+If the condition requires `Boolean` but `order.total` is `Money`, the expression is invalid. The DSL should require an explicit comparison.
 
-## 8. Ràng buộc miền nghiệp vụ
+## 8. Business domain constraints
 
-### 8.1. Khác biệt giữa kiểu cơ bản và kiểu miền
+### 8.1. Difference between primitive types and domain types
 
-Kiểu Decimal có thể biểu diễn nhiều số, nhưng không phải mọi số đều hợp lệ làm tỷ lệ giảm giá. Kiểu Money có thể biểu diễn số tiền, nhưng giá trị âm có thể không hợp lệ cho một số thao tác.
+A `Decimal` can represent many numbers, yet not every number is valid as a discount rate. `Money` can represent an amount, yet negative values may be invalid for certain operations.
 
-Ràng buộc miền bổ sung điều kiện lên giá trị hoặc quan hệ giữa nhiều giá trị.
+Domain constraints add conditions on values or relationships among multiple values.
 
-### 8.2. Miền giá trị
+### 8.2. Value domains
 
-Ví dụ:
+Examples:
 
 ~~~text
 discountRate: Decimal between 0 and 1
@@ -406,11 +406,11 @@ quantity: Integer greater than 0
 age: Integer between 0 and 130
 ~~~
 
-Nếu giá trị hằng nằm ngoài miền, compiler có thể phát hiện ngay. Nếu giá trị được nạp từ dữ liệu lúc chạy, validator hoặc runtime cần kiểm tra trước khi thực hiện hành động.
+If a constant value falls outside the domain, the compiler can catch it immediately. If the value is loaded from runtime data, a validator or the runtime must check it before executing actions.
 
-### 8.3. Bất biến giữa các trường
+### 8.3. Inter-field invariants
 
-Một khoảng thời gian cần ngày kết thúc không sớm hơn ngày bắt đầu:
+A date range requires an end date no earlier than its start date:
 
 ~~~text
 type DateRange {
@@ -420,180 +420,180 @@ type DateRange {
 }
 ~~~
 
-Hai trường có thể đều đúng kiểu Date nhưng đối tượng vẫn vi phạm bất biến nếu end nhỏ hơn start.
+Both fields may have valid `Date` types while the object still violates the invariant if `end` is less than `start`.
 
-### 8.4. Ràng buộc phụ thuộc trạng thái
+### 8.4. State-dependent constraints
 
-Một hành động có thể chỉ hợp lệ ở một số trạng thái:
+An action may only be valid in certain states:
 
 ~~~text
 when order.status is PAID
 then ship(order)
 ~~~
 
-Nếu hành động ship chỉ được phép khi đơn hàng đã thanh toán, compiler có thể kiểm tra khi trạng thái là hằng hoặc được ràng buộc tĩnh. Nếu trạng thái đến từ dữ liệu thực tế, runtime cần xác nhận trước khi thực hiện.
+If `ship` is only allowed when an order is paid, the compiler can check it when the state is constant or statically constrained. If the state comes from live data, the runtime must verify it before executing.
 
-### 8.5. Ràng buộc quyền nghiệp vụ
+### 8.5. Business authorization constraints
 
-Một DSL workflow có thể quy định chỉ người có vai trò MANAGER mới được phê duyệt đơn hàng trên một ngưỡng nhất định. Nếu vai trò được xác định từ cấu hình tĩnh, một phần kiểm tra có thể làm trước. Nếu phụ thuộc người dùng đăng nhập, kiểm tra phải diễn ra tại thời điểm thực thi và dựa trên danh tính đã xác thực.
+A workflow DSL might stipulate that only a user with role `MANAGER` may approve orders above a threshold. If roles are derived from static configuration, part of the check can be done upfront. If it depends on the logged-in user, the check must happen at execution time based on verified identity.
 
-### 8.6. Ràng buộc đơn vị
+### 8.6. Unit constraints
 
-Hai giá trị cùng có kiểu số vẫn có thể không tương thích nếu đơn vị khác nhau:
+Two numeric values can still be incompatible if their units differ:
 
 ~~~text
 distance: 10 km
 duration: 30 minutes
 ~~~
 
-Không thể cộng distance với duration. Một số phép toán có thể tạo kiểu đơn vị mới, chẳng hạn distance chia cho duration tạo vận tốc. DSL có thể dùng dimensional analysis để phát hiện phép toán sai đơn vị trước khi chạy.
+`distance` cannot be added to `duration`. Some operations produce new unit types, such as `distance` divided by `duration` yielding speed. A DSL can use dimensional analysis to catch unit mismatches before execution.
 
-### 8.7. Tiền tệ
+### 8.7. Currency
 
-Money thường gồm số tiền và mã tiền tệ. Cộng 100 VND với 10 USD không nên được cho phép nếu chưa có quy tắc chuyển đổi tỷ giá rõ ràng.
+`Money` typically pairs an amount with a currency code. Adding `100 VND` to `10 USD` should not be permitted without an explicit exchange-rate conversion rule.
 
-Nếu chuyển đổi tiền tệ phụ thuộc tỷ giá tại thời điểm giao dịch, phép chuyển đổi có thể cần dữ liệu runtime và nguồn tỷ giá được xác định.
+If currency conversion depends on transaction-time rates, conversion may require runtime data and a defined rate source.
 
-## 9. Lỗi ngày giờ và khoảng thời gian
+## 9. Date/time and interval errors
 
-### 9.1. Ngày không hợp lệ
+### 9.1. Invalid date
 
-Một literal ngày có thể đúng cú pháp nhưng không tồn tại:
+A date literal may be syntactically valid yet non-existent:
 
 ~~~text
 date = 2026-02-30
 ~~~
 
-Nếu DSL biết lịch Gregorian và kiểm tra literal tĩnh, nó có thể báo ngày không hợp lệ ngay khi phân tích.
+If the DSL knows the Gregorian calendar and checks literals statically, it can report an invalid date during analysis.
 
-### 9.2. Múi giờ
+### 9.2. Time zones
 
-Một thời điểm không có múi giờ có thể mơ hồ khi được diễn giải trong nhiều môi trường. DSL cần quy định thời gian không có múi giờ được hiểu theo timezone nào hoặc yêu cầu người dùng cung cấp offset.
+A timestamp without a time zone can be ambiguous across environments. The DSL needs to specify which time zone naive datetimes use or require the user to provide an offset.
 
-### 9.3. Khoảng thời gian đảo ngược
+### 9.3. Reversed interval
 
 ~~~text
 between 2026-12-01 and 2026-11-01
 ~~~
 
-Nếu DSL yêu cầu điểm đầu không muộn hơn điểm cuối, đây là lỗi ràng buộc miền.
+If the DSL requires the start point to be no later than the end point, this is a domain constraint error.
 
-### 9.4. Thời gian tương đối
+### 9.4. Relative time
 
-Biểu thức last 30 days phụ thuộc thời điểm đánh giá và timezone. Nó không nhất thiết là lỗi, nhưng compiler cần biết đây là biểu thức động và không nên cố đánh giá như hằng số nếu chưa có đồng hồ hoặc ngữ cảnh thời gian được cung cấp.
+The expression `last 30 days` depends on the evaluation timestamp and time zone. It is not necessarily an error, but the compiler must treat it as a dynamic expression and avoid evaluating it as a constant unless a clock or time context is provided.
 
-### 9.5. Giờ mùa hè và thời điểm không tồn tại
+### 9.5. Daylight saving time and non-existent local times
 
-Một giờ địa phương có thể không tồn tại hoặc xuất hiện hai lần khi chuyển đổi giờ mùa hè. Nếu DSL hỗ trợ thời gian địa phương, cần định nghĩa cách xử lý những trường hợp này và tạo diagnostic hoặc yêu cầu chính sách rõ ràng.
+A local time may not exist or may occur twice during daylight saving transitions. If the DSL supports local times, it must define how these cases are handled and emit diagnostics or require an explicit policy.
 
-## 10. Hằng số và biểu thức có thể đánh giá tĩnh
+## 10. Constants and statically evaluable expressions
 
-### 10.1. Constant expression
+### 10.1. Constant expressions
 
-Một biểu thức hằng chỉ phụ thuộc vào những giá trị được biết trong quá trình biên dịch:
+A constant expression depends only on values known at compile time:
 
 ~~~text
 let maxRetries = 2 + 3
 ~~~
 
-Compiler có thể tính ra 5. Quá trình này được gọi là constant folding.
+The compiler can compute `5`. This process is called constant folding.
 
-### 10.2. Phát hiện lỗi khi đánh giá hằng
+### 10.2. Detecting errors during constant evaluation
 
 ~~~text
 let invalid = 10 / 0
 ~~~
 
-Nếu DSL định nghĩa phép chia cho zero là lỗi và cả hai toán hạng đều là hằng, compiler có thể báo lỗi trước khi thực thi.
+If the DSL defines division by zero as an error and both operands are constants, the compiler can report the error prior to execution.
 
-### 10.3. Không đánh giá quá mức
+### 10.3. Avoid over-evaluating
 
 ~~~text
 let result = 10 / runtimeValue
 ~~~
 
-Nếu runtimeValue chưa biết, compiler không thể kết luận phép chia sẽ lỗi. Nó có thể chèn kiểm tra runtime hoặc yêu cầu xử lý lỗi tùy ngữ nghĩa DSL.
+If `runtimeValue` is unknown, the compiler cannot conclude the division will fail. It can insert a runtime check or require error handling depending on DSL semantics.
 
-### 10.4. Tràn số và độ chính xác
+### 10.4. Overflow and precision
 
-Một biểu thức hằng có thể vượt phạm vi của kiểu số. Compiler cần định nghĩa overflow là lỗi, giá trị bão hòa hay phép toán modulo. Với kiểu Decimal dùng cho tiền, cần quy tắc scale và làm tròn rõ ràng.
+A constant expression may exceed a numeric type's range. The compiler must define whether overflow is an error, saturating, or modular arithmetic. For `Decimal` types used for money, clear scale and rounding rules are necessary.
 
-### 10.5. Phép tính không thuần
+### 10.5. Impure computations
 
-Không nên đánh giá hàm có tác dụng phụ trong quá trình biên dịch chỉ vì đối số trông giống hằng số. Constant evaluation nên giới hạn ở các phép toán thuần và được cho phép rõ ràng.
+Functions with side effects should not be evaluated at compile time merely because arguments look constant. Constant evaluation should be restricted to pure, explicitly permitted operations.
 
-## 11. Lỗi trong biểu thức điều kiện và logic
+## 11. Errors in conditional and logical expressions
 
-### 11.1. Kết hợp giá trị không phải Boolean
+### 11.1. Combining non-Boolean values
 
 ~~~text
 when customer.age and order.isPaid
 ~~~
 
-Nếu age là Integer, biểu thức AND không hợp lệ khi toán tử yêu cầu Boolean ở cả hai vế.
+If `age` is `Integer`, the `and` expression is invalid when the operator requires `Boolean` on both sides.
 
-### 11.2. Phủ định
+### 11.2. Negation
 
 ~~~text
 not order.total
 ~~~
 
-Nếu total là Money, toán tử not không được áp dụng trừ khi DSL có quy tắc truthiness được định nghĩa. Với DSL nghiệp vụ, yêu cầu Boolean tường minh thường dễ hiểu hơn.
+If `total` is `Money`, the `not` operator cannot apply unless the DSL defines truthiness rules. For business DSLs, requiring explicit Booleans is usually easier to understand.
 
-### 11.3. So sánh giữa kiểu không tương thích
+### 11.3. Comparing incompatible types
 
 ~~~text
 customer.birthDate > order.total
 ~~~
 
-Hai kiểu Date và Money không có quan hệ so sánh hợp lệ. Diagnostic nên nêu hai kiểu và toán tử gây lỗi.
+`Date` and `Money` have no valid comparison relation. The diagnostic should name both types and the offending operator.
 
-### 11.4. So sánh null
+### 11.4. Null comparisons
 
-Nếu giá trị nullable, phép so sánh thông thường có thể không trả về Boolean theo logic hai giá trị. DSL cần quy định null propagation, three-valued logic hoặc yêu cầu kiểm tra null trước.
+With nullable values, ordinary comparisons may not yield a standard two-valued Boolean. The DSL must specify null propagation, three-valued logic, or require checking for null first.
 
-### 11.5. Điều kiện luôn đúng hoặc luôn sai
+### 11.5. Tautological or unsatisfiable conditions
 
-Một điều kiện hằng có thể được nhận diện:
+A constant condition may be detected:
 
 ~~~text
 when true
 then applyDiscount(0.10)
 ~~~
 
-Điều này không nhất thiết là lỗi. Nhưng compiler có thể cảnh báo rằng điều kiện luôn đúng, khiến quy tắc được áp dụng mọi lần. Warning cần phản ánh rủi ro hoặc sự bất thường, không tự động coi mọi điều kiện hằng là sai.
+This is not necessarily an error. However, the compiler can warn that the condition is always true, causing the rule to fire every time. Warnings should reflect risk or anomalies rather than automatically treating every constant condition as an error.
 
-## 12. Lỗi trong mô hình quy tắc và workflow
+## 12. Errors in rule and workflow models
 
-### 12.1. Quy tắc thiếu thành phần bắt buộc
+### 12.1. Rule missing required components
 
-Một rule có thể cần ít nhất một điều kiện và một hành động. Nếu AST cho phép parser tạo rule nhưng thiếu phần cần thiết do cú pháp tùy chọn, semantic validation có thể phát hiện cấu trúc chưa đủ ý nghĩa.
+A rule may require at least one condition and one action. If the AST lets the parser build a rule missing needed parts due to optional syntax, semantic validation can detect the incomplete construct.
 
-### 12.2. Hành động không phù hợp với ngữ cảnh
+### 12.2. Action inappropriate for context
 
-Một hành động như refund có thể chỉ hợp lệ sau khi payment thành công. Nếu workflow khai báo refund ở trạng thái trước thanh toán, đó là lỗi mô hình hoặc lỗi ràng buộc trạng thái.
+An action like `refund` may only be valid after `payment` succeeds. If a workflow declares `refund` in a pre-payment state, that is a model error or state-constraint error.
 
-### 12.3. Trạng thái không thể đạt tới
+### 12.3. Unreachable state
 
-Một workflow có thể chứa trạng thái không có đường chuyển đến. Đây có thể là warning hoặc error tùy yêu cầu của DSL. Semantic analyzer có thể dùng đồ thị trạng thái để kiểm tra khả năng tiếp cận.
+A workflow may contain a state with no incoming transitions. This can be a warning or error depending on DSL requirements. The semantic analyzer can use a state graph to check reachability.
 
-### 12.4. Trạng thái không có đường thoát
+### 12.4. State with no exit path
 
-Một trạng thái có thể tạo vòng lặp vô hạn hoặc không có chuyển tiếp kết thúc. Nếu DSL yêu cầu mọi workflow phải có đường kết thúc, hệ thống có thể báo lỗi.
+A state may create an infinite loop or lack a terminating transition. If the DSL requires every workflow to have a completion path, the system can report an error.
 
-### 12.5. Điều kiện chuyển trạng thái mâu thuẫn
+### 12.5. Conflicting transition conditions
 
-Hai chuyển tiếp từ cùng trạng thái có thể có điều kiện không thể đồng thời đúng hoặc có thể cùng đúng mà không có quy tắc ưu tiên. Trường hợp đầu có thể làm một nhánh không bao giờ xảy ra; trường hợp sau có thể tạo tính không xác định.
+Two transitions from the same state may have conditions that can never be simultaneously true or can both be true without priority rules. The former can prevent a branch from ever executing; the latter can introduce nondeterminism.
 
-### 12.6. Hành động trùng lặp hoặc xung đột
+### 12.6. Duplicate or conflicting actions
 
-Một quy tắc có thể áp dụng hai hành động không tương thích, chẳng hạn vừa khóa vừa mở cùng một tài khoản trong cùng bước mà không có thứ tự xác định. Semantic validation có thể phát hiện một số xung đột dựa trên hợp đồng hành động.
+A rule may apply two incompatible actions, such as both locking and unlocking the same account in the same step without defined ordering. Semantic validation can catch some conflicts based on action contracts.
 
-## 13. Lỗi phụ thuộc dữ liệu và môi trường lúc chạy
+## 13. Data- and environment-dependent runtime errors
 
-### 13.1. Dữ liệu thực tế không đáp ứng giả định
+### 13.1. Live data violates assumptions
 
-Một chương trình có thể được kiểm tra tĩnh thành công nhưng dữ liệu thực tế thiếu trường, sai định dạng hoặc nằm ngoài miền.
+A program may pass static checks yet live data is missing fields, malformed, or out of range.
 
 ~~~text
 let age = customer.age
@@ -601,45 +601,45 @@ when age >= 18
 then allowPurchase()
 ~~~
 
-Nếu customer.age là null hoặc dữ liệu đầu vào không có trường age, runtime cần xử lý theo chính sách null và validation dữ liệu.
+If `customer.age` is null or input data lacks `age`, the runtime must handle it according to null and data validation policies.
 
-### 13.2. Tài nguyên không tồn tại
+### 13.2. Missing resources
 
-Một tên nguồn dữ liệu có thể hợp lệ theo schema nhưng bảng hoặc file thực tế đã bị xóa. Đây là lỗi môi trường hoặc lỗi tài nguyên lúc chạy, trừ khi compiler có thể truy vấn metadata đáng tin cậy tại thời điểm kiểm tra.
+A data source name may be valid per the schema, yet the actual table or file was deleted. This is a runtime environment or resource error unless the compiler can query authoritative metadata during checking.
 
-### 13.3. Quyền bị thay đổi
+### 13.3. Changed permissions
 
-Một người dùng có thể có quyền khi biên dịch nhưng mất quyền trước lúc thực thi. Runtime phải kiểm tra quyền tại thời điểm hành động cần được thực hiện, đặc biệt với thao tác nhạy cảm.
+A user may have permissions at compile time yet lose them before execution. The runtime must verify permissions when actions execute, especially for sensitive operations.
 
-### 13.4. Lỗi dịch vụ bên ngoài
+### 13.4. External service failures
 
-Gọi API, cơ sở dữ liệu hoặc dịch vụ thanh toán có thể thất bại do timeout, lỗi mạng hoặc trạng thái từ chối. Những lỗi này không nhất thiết làm cho DSL sai ngữ nghĩa, nhưng là lỗi thực thi cần được biểu diễn và chẩn đoán.
+Calls to APIs, databases, or payment services can fail due to timeouts, network errors, or rejections. These do not necessarily mean the DSL has invalid semantics, but they are execution errors that must be represented and diagnosed.
 
-### 13.5. Phân biệt lỗi chương trình và lỗi dữ liệu
+### 13.5. Distinguishing program errors from data errors
 
-Nếu DSL yêu cầu trường total phải là Money nhưng bản ghi đầu vào chứa String, lỗi có thể thuộc validation dữ liệu. Nếu chương trình cố cộng Money với Customer, lỗi thuộc chương trình. Phân biệt hai nguồn giúp xác định đúng nơi cần sửa.
+If the DSL requires field `total` to be `Money` yet an input record contains a `String`, the error may belong to data validation. If the program tries to add `Money` to `Customer`, the error belongs to the program. Separating the two sources helps identify where fixes are needed.
 
-## 14. Thiết kế diagnostic cho lỗi ngữ nghĩa
+## 14. Designing diagnostics for semantic errors
 
-### 14.1. Cấu trúc một diagnostic
+### 14.1. Structure of a diagnostic
 
-Một diagnostic hữu ích thường chứa:
+A useful diagnostic typically contains:
 
-- Mã lỗi ổn định.
-- Mức độ: error, warning hoặc information.
-- Thông điệp ngắn và rõ.
-- Vị trí nguồn chính.
-- Vị trí liên quan nếu có.
-- Kiểu mong đợi và kiểu thực tế nếu lỗi liên quan đến kiểu.
-- Gợi ý sửa hoặc tài liệu liên quan.
+- Stable error code.
+- Severity level: error, warning, or information.
+- Short, clear message.
+- Primary source location.
+- Related locations if applicable.
+- Expected type and actual type if type-related.
+- Fix suggestions or related documentation.
 
-Ví dụ cấu trúc khái niệm:
+Example conceptual structure:
 
 ~~~text
 Diagnostic {
     code: "SEM_TYPE_MISMATCH"
     severity: Error
-    message: "Không thể gán String cho biến kiểu Date"
+    message: "Cannot assign String to variable of type Date"
     primarySpan: source:8:24-8:36
     related: []
     expectedType: Date
@@ -647,90 +647,90 @@ Diagnostic {
 }
 ~~~
 
-### 14.2. Nêu rõ mong đợi và thực tế
+### 14.2. State expected and actual clearly
 
-Thông báo “type error” không đủ hữu ích. Người dùng cần biết kiểu nào được yêu cầu và kiểu nào thực tế được suy ra.
+Saying "type error" is not helpful enough. Users need to know what type was required and what type was actually inferred.
 
-Ví dụ:
+Example:
 
 ~~~text
-Không thể truyền order.customer vào tham số orderId.
-Kiểu mong đợi: OrderId
-Kiểu thực tế: Customer
+Cannot pass order.customer to parameter orderId.
+Expected type: OrderId
+Actual type: Customer
 ~~~
 
-### 14.3. Gắn lỗi với toán tử hoặc biểu thức gây vấn đề
+### 14.3. Attach errors to the offending operator or expression
 
-Với biểu thức:
+For the expression:
 
 ~~~text
 order.total + customer
 ~~~
 
-vị trí lỗi có thể là toán tử + hoặc toán hạng customer tùy chính sách. Diagnostic nên chọn vùng giúp người dùng hiểu phép toán nào không được định nghĩa.
+the error span can be the `+` operator or the `customer` operand depending on policy. Diagnostics should pick the span that helps the user see which operation is undefined.
 
-### 14.4. Diagnostic nhiều vị trí
+### 14.4. Multi-location diagnostics
 
-Một lỗi có thể liên quan đến hai hoặc nhiều nơi:
+An error may involve two or more places:
 
-- Khai báo kiểu và nơi sử dụng.
-- Tham số hàm và đối số được truyền.
-- Hai trường vi phạm một bất biến.
-- Hai nhánh điều kiện có kết quả kiểu khác nhau.
+- Type declaration and usage site.
+- Function parameter and passed argument.
+- Two fields violating an invariant.
+- Two conditional branches returning different types.
 
-Diagnostic nên chỉ ra vị trí chính và các vị trí liên quan thay vì nối tất cả thành một thông báo dài.
+The diagnostic should indicate a primary location and related locations rather than concatenating everything into one long message.
 
-### 14.5. Mã lỗi ổn định
+### 14.5. Stable error codes
 
-Một số mã minh họa:
+Illustrative codes:
 
-| Mã | Ý nghĩa |
+| Code | Meaning |
 |---|---|
-| SEM_TYPE_MISMATCH | Kiểu thực tế không tương thích kiểu mong đợi |
-| SEM_INVALID_OPERATOR | Toán tử không được định nghĩa cho toán hạng |
-| SEM_ARGUMENT_COUNT | Sai số lượng đối số |
-| SEM_RETURN_MISMATCH | Kiểu trả về không phù hợp |
-| SEM_UNINITIALIZED_VALUE | Dùng biến chưa được gán trên mọi đường đi |
-| SEM_UNREACHABLE_CODE | Mã không thể được thực thi |
-| SEM_DOMAIN_CONSTRAINT | Vi phạm ràng buộc miền |
-| SEM_INVALID_RANGE | Khoảng giá trị hoặc thời gian không hợp lệ |
-| SEM_UNIT_MISMATCH | Đơn vị đo không tương thích |
-| SEM_CONSTANT_EVALUATION | Lỗi khi đánh giá biểu thức hằng |
-| SEM_INVALID_STATE_TRANSITION | Chuyển trạng thái không hợp lệ |
+| `SEM_TYPE_MISMATCH` | Actual type incompatible with expected type |
+| `SEM_INVALID_OPERATOR` | Operator undefined for operands |
+| `SEM_ARGUMENT_COUNT` | Wrong number of arguments |
+| `SEM_RETURN_MISMATCH` | Return type mismatch |
+| `SEM_UNINITIALIZED_VALUE` | Variable used without assignment on all paths |
+| `SEM_UNREACHABLE_CODE` | Code cannot be executed |
+| `SEM_DOMAIN_CONSTRAINT` | Domain constraint violation |
+| `SEM_INVALID_RANGE` | Invalid value or time range |
+| `SEM_UNIT_MISMATCH` | Incompatible measurement units |
+| `SEM_CONSTANT_EVALUATION` | Error evaluating constant expression |
+| `SEM_INVALID_STATE_TRANSITION` | Invalid state transition |
 
-Mã lỗi nên độc lập với câu chữ và ngôn ngữ hiển thị để IDE, CLI và CI có thể xử lý ổn định.
+Error codes should be independent of wording and display language so IDEs, CLIs, and CI can handle them reliably.
 
-### 14.6. Phân biệt error và warning
+### 14.6. Distinguishing errors and warnings
 
-Không phải mọi bất thường đều khiến chương trình không thể thực thi.
+Not every anomaly makes a program unexecutable.
 
-| Mức độ | Cách dùng thường gặp |
+| Severity | Typical usage |
 |---|---|
-| Error | Chương trình không thể được chấp nhận hoặc thực thi an toàn |
-| Warning | Cấu trúc hợp lệ nhưng có dấu hiệu bất thường hoặc rủi ro |
-| Information | Gợi ý hoặc thông tin giúp hiểu chương trình |
+| Error | Program cannot be accepted or executed safely |
+| Warning | Valid construct showing signs of anomaly or risk |
+| Information | Hint or information helping understand the program |
 
-Ví dụ, biến không được sử dụng có thể là warning; gán String cho Date thường là error. Chính sách cụ thể tùy DSL và môi trường triển khai.
+For example, an unused variable can be a warning; assigning a `String` to `Date` is usually an error. Exact policy depends on the DSL and deployment environment.
 
-## 15. Phục hồi và tránh lỗi dây chuyền
+## 15. Recovery and avoiding cascading errors
 
-### 15.1. Lỗi gốc và lỗi phụ
+### 15.1. Root errors and secondary errors
 
-Một lỗi ở đầu biểu thức có thể khiến những bước kiểm tra sau không còn đủ thông tin. Ví dụ, nếu tên customer không phân giải được, hệ thống không biết kiểu của customer.address.
+An error early in an expression can deprive later checks of needed information. For example, if `customer` fails to resolve, the system cannot know the type of `customer.address`.
 
-Không nên tiếp tục báo hàng loạt lỗi kiểu cho từng thành phần con nếu chúng đều xuất phát từ cùng một tên chưa biết.
+Do not keep emitting a cascade of type errors for every sub-component if they all stem from the same unknown name.
 
 ### 15.2. Error type
 
-Compiler có thể dùng một kiểu lỗi đặc biệt để đánh dấu biểu thức đã có lỗi. Những phép kiểm tra sau nhận biết kiểu này và tránh phát thêm diagnostic trùng lặp.
+The compiler can use a special error type to mark expressions that already failed. Later checks recognize this type and avoid emitting duplicate diagnostics.
 
 ~~~text
 unknownCustomer.address + 10
 ~~~
 
-Nếu unknownCustomer không tồn tại, resolver phát một lỗi tên. Các pass sau có thể gán ErrorType cho biểu thức và tiếp tục phân tích phần độc lập.
+If `unknownCustomer` does not exist, the resolver emits one name error. Later passes can assign `ErrorType` to the expression and continue analyzing independent sections.
 
-### 15.3. Tiếp tục kiểm tra phần độc lập
+### 15.3. Continuing to check independent parts
 
 ~~~text
 let first = 10 + "text"
@@ -738,21 +738,21 @@ let second = customer.total
 let third = 20 + 30
 ~~~
 
-Compiler có thể báo lỗi kiểu ở first, lỗi tên hoặc thuộc tính ở second, đồng thời vẫn xác định third có kiểu hợp lệ.
+The compiler can report a type error on `first`, a name or property error on `second`, and still determine that `third` has a valid type.
 
-### 15.4. Giới hạn số lỗi
+### 15.4. Limiting error counts
 
-Một chương trình có thể tạo hàng nghìn diagnostic từ cùng một lỗi gốc hoặc dữ liệu sai. Compiler nên có giới hạn hợp lý, nhóm lỗi lặp lại và dừng một pass khi không còn đủ thông tin để tiếp tục an toàn.
+A program can generate thousands of diagnostics from a single root error or malformed data. The compiler should set reasonable bounds, group repeated errors, and halt a pass when insufficient information remains to proceed safely.
 
-### 15.5. Không che giấu lỗi gốc
+### 15.5. Do not mask root errors
 
-Việc phục hồi không nên biến một lỗi thật thành thành công giả. Mô hình IR có thể chứa node lỗi để tiếp tục phân tích, nhưng backend không nên thực thi chương trình có lỗi ngữ nghĩa nghiêm trọng trừ khi có chế độ đặc biệt được xác định rõ.
+Recovery should not turn a real error into a false success. The IR may retain error nodes to continue analysis, yet the backend must not execute a program with severe semantic errors unless an explicitly defined mode allows it.
 
-## 16. Phân tích luồng dữ liệu và trạng thái
+## 16. Dataflow and state analysis
 
 ### 16.1. Definite assignment
 
-Phân tích definite assignment kiểm tra biến đã được gán giá trị trên mọi đường đi trước khi đọc hay chưa.
+Definite assignment analysis checks whether a variable is assigned a value on every path before being read.
 
 ~~~text
 let result: Money
@@ -762,11 +762,11 @@ if condition {
 return result
 ~~~
 
-Nếu condition có thể sai, result có đường đi chưa được gán. Semantic analyzer có thể báo lỗi.
+If `condition` may be false, `result` has an unassigned path. The semantic analyzer can report an error.
 
-### 16.2. Phân tích nhánh
+### 16.2. Branch analysis
 
-Nếu cả hai nhánh đều gán:
+If both branches assign:
 
 ~~~text
 let result: Money
@@ -778,45 +778,45 @@ if condition {
 return result
 ~~~
 
-thì biến được gán trên mọi nhánh theo mô hình điều khiển đơn giản.
+then the variable is assigned along all paths under a simple control-flow model.
 
-### 16.3. Phân tích khả năng null
+### 16.3. Nullability analysis
 
-Một biến có thể được gán null ở một nhánh và giá trị thực ở nhánh khác. Type checker có thể theo dõi trạng thái nullable để cảnh báo khi truy cập mà chưa kiểm tra.
+A variable may be assigned null on one branch and a concrete value on another. The type checker can track nullability states to warn on unchecked accesses.
 
-### 16.4. Phân tích trạng thái workflow
+### 16.4. Workflow state analysis
 
-Với DSL workflow, trạng thái hiện tại có thể được mô hình hóa thành node trong đồ thị. Semantic analyzer kiểm tra chuyển tiếp, trạng thái kết thúc và những nhánh không thể đạt tới.
+For workflow DSLs, current states can be modeled as graph nodes. The semantic analyzer checks transitions, terminal states, and unreachable branches.
 
-### 16.5. Phân tích luồng không phải chứng minh mọi hành vi
+### 16.5. Flow analysis does not prove every behavior
 
-Phân tích tĩnh thường dùng mô hình xấp xỉ. Nó có thể cảnh báo bảo thủ hoặc bỏ sót lỗi phụ thuộc môi trường. Diagnostic nên diễn đạt mức độ chắc chắn phù hợp, tránh tuyên bố chương trình chắc chắn sai khi hệ thống chỉ phát hiện một khả năng rủi ro.
+Static analysis usually uses approximate models. It may warn conservatively or miss environment-dependent bugs. Diagnostics should convey an appropriate level of certainty, avoiding claiming a program is definitely broken when only a potential risk was detected.
 
-## 17. Kiểm tra ràng buộc miền và validation
+## 17. Checking domain constraints and validation
 
-### 17.1. Validation tĩnh
+### 17.1. Static validation
 
-Nếu giá trị được biết trước:
+If a value is known ahead of time:
 
 ~~~text
 discountRate = 1.5
 ~~~
 
-và DSL giới hạn tỷ lệ trong khoảng từ 0 đến 1, compiler có thể phát hiện ngay.
+and the DSL restricts rates to between 0 and 1, the compiler can detect it immediately.
 
-### 17.2. Validation lúc chạy
+### 17.2. Runtime validation
 
-Nếu giá trị đến từ input:
+If a value comes from input:
 
 ~~~text
 discountRate = request.discountRate
 ~~~
 
-thì cần kiểm tra dữ liệu thực tế trước khi áp dụng. Một schema có thể mô tả giới hạn, còn runtime thực hiện validation trên giá trị nhận được.
+the actual data must be checked before applying it. A schema can describe limits while the runtime validates received values.
 
-### 17.3. Bất biến đối tượng
+### 17.3. Object invariants
 
-Một đối tượng miền có thể có bất biến:
+A domain object can have invariants:
 
 ~~~text
 type Transfer {
@@ -829,39 +829,39 @@ type Transfer {
 }
 ~~~
 
-Hai tài khoản phải khác nhau và số tiền phải dương. Một đối tượng có thể đúng kiểu ở mọi trường nhưng vẫn vi phạm bất biến tổng thể.
+Both accounts must differ and the amount must be positive. An object can have valid field types everywhere yet still violate an overall invariant.
 
-### 17.4. Bất biến liên quan đến dữ liệu bên ngoài
+### 17.4. Invariants involving external data
 
-Một quy tắc có thể yêu cầu khách hàng tồn tại hoặc tài khoản đang hoạt động. Nếu thông tin được lưu trong hệ thống khác, compiler có thể không xác minh được khi biên dịch. Runtime cần truy vấn hoặc xác thực bằng nguồn dữ liệu có thẩm quyền.
+A rule may require a customer to exist or an account to be active. If that data lives in another system, the compiler may be unable to verify it at compile time. The runtime must query or validate against an authoritative data source.
 
-### 17.5. Phân biệt validation và authorization
+### 17.5. Distinguishing validation from authorization
 
-Validation xác nhận dữ liệu hoặc cấu trúc có đáp ứng quy tắc hay không. Authorization xác nhận chủ thể có quyền thực hiện hành động hay không. Một DSL có thể mô tả cả hai, nhưng kiểm tra quyền phải dựa trên danh tính và chính sách có thẩm quyền tại thời điểm thích hợp.
+Validation verifies whether data or structure meets rules. Authorization verifies whether a principal has permission to perform an action. A DSL may describe both, yet permission checks must rely on authoritative identities and policies at the appropriate time.
 
-## 18. Diagnostic trong IDE, CLI và language server
+## 18. Diagnostics in IDEs, CLIs, and language servers
 
-### 18.1. Hiển thị trong editor
+### 18.1. Editor display
 
-IDE có thể gạch chân biểu thức sai, hiển thị kiểu mong đợi và kiểu thực tế khi rê chuột, đồng thời cung cấp quick fix.
+An IDE can underline offending expressions, display expected and actual types on hover, and offer quick fixes.
 
-### 18.2. Quick fix có căn cứ
+### 18.2. Justified quick fixes
 
-Ví dụ, nếu DSL có một phép chuyển đổi an toàn duy nhất, IDE có thể đề xuất thêm chuyển đổi tường minh. Nếu có nhiều cách chuyển đổi hoặc việc sửa có thể mất dữ liệu, IDE nên hiển thị lựa chọn và giải thích thay vì tự động thay đổi.
+For example, if a DSL has a single safe conversion, the IDE can propose inserting an explicit conversion. If multiple conversions exist or editing risks data loss, the IDE should display options and explain them rather than changing code automatically.
 
-### 18.3. Điều hướng đến định nghĩa kiểu
+### 18.3. Navigating to type definitions
 
-Khi báo kiểu không tương thích, IDE có thể liên kết đến khai báo kiểu hoặc chữ ký hàm. Điều này giúp người dùng tìm ra hợp đồng mà biểu thức phải tuân theo.
+When reporting incompatible types, the IDE can link to the type declaration or function signature. This helps users inspect the contract the expression must satisfy.
 
-### 18.4. Diagnostic dạng máy đọc được
+### 18.4. Machine-readable diagnostics
 
-Một công cụ có thể xuất cấu trúc JSON:
+A tool can output a JSON structure:
 
 ~~~json
 {
   "code": "SEM_TYPE_MISMATCH",
   "severity": "error",
-  "message": "Không thể gán String cho Date",
+  "message": "Cannot assign String to Date",
   "range": {
     "start": { "line": 7, "character": 22 },
     "end": { "line": 7, "character": 35 }
@@ -871,64 +871,64 @@ Một công cụ có thể xuất cấu trúc JSON:
 }
 ~~~
 
-Đây là định dạng minh họa. Nếu công cụ tích hợp Language Server Protocol, nó có thể ánh xạ thông tin sang cấu trúc Diagnostic của giao thức.
+This format is illustrative. If the tool integrates the Language Server Protocol, it can map the fields to the protocol's `Diagnostic` structure.
 
-### 18.5. Chẩn đoán trong CI
+### 18.5. Diagnostics in CI
 
-CI có thể thu thập diagnostic theo mã, mức độ, file và vị trí. Một số warning có thể được cấu hình thành lỗi trong quy trình phát hành. Tuy nhiên, chính sách CI không nên thay đổi ngữ nghĩa cơ bản của chương trình.
+CI can collect diagnostics by code, severity, file, and position. Certain warnings can be configured as errors in release pipelines. However, CI policy should not alter the underlying language semantics.
 
-## 19. Thiết kế thông báo lỗi hướng người dùng
+## 19. Designing user-oriented error messages
 
-### 19.1. Tránh thông báo quá kỹ thuật
+### 19.1. Avoid overly technical messages
 
-Thông báo như “No applicable method found” hoặc “Type inference failed” có thể hữu ích cho người phát triển compiler nhưng chưa đủ cho người viết DSL.
+Messages like "No applicable method found" or "Type inference failed" can be helpful for compiler authors yet insufficient for DSL users.
 
-Nên nói rõ thao tác miền đang được thực hiện và điều kiện không được đáp ứng.
+State the domain operation being performed and the condition not met.
 
-### 19.2. Nêu kiểu mong đợi và kiểu thực tế
+### 19.2. State expected and actual types
 
-Ví dụ:
-
-~~~text
-Tham số amount của calculateTax cần kiểu Money,
-nhưng biểu thức order.quantity có kiểu Integer.
-~~~
-
-### 19.3. Nêu ràng buộc cụ thể
+Example:
 
 ~~~text
-Giá trị discountRate là 1.25.
-Miền cho phép: từ 0 đến 1.
+Parameter amount of calculateTax expects Money,
+but expression order.quantity has type Integer.
 ~~~
 
-Thông điệp này tốt hơn “Invalid value” vì người dùng biết giới hạn và giá trị gây lỗi.
-
-### 19.4. Giải thích khi lỗi phụ thuộc ngữ cảnh
+### 19.3. State specific constraints
 
 ~~~text
-Hành động refund chỉ được phép khi payment.status là PAID.
-Trạng thái hiện tại được xác định là PENDING.
+Value of discountRate is 1.25.
+Allowed range: from 0 to 1.
 ~~~
 
-Nếu trạng thái có thể thay đổi lúc chạy, thông báo cần nói đây là kiểm tra runtime hoặc điều kiện tại thời điểm đánh giá, không khẳng định lỗi tĩnh nếu không đủ cơ sở.
+This message is better than "Invalid value" because the user sees the limit and the offending value.
 
-### 19.5. Bản địa hóa
+### 19.4. Explain context-dependent errors
 
-Mã lỗi nên ổn định, còn thông điệp có thể được dịch. Tên kiểu, tên trường và biểu thức người dùng viết nên được giữ nguyên để họ có thể đối chiếu với tài liệu nguồn.
+~~~text
+Action refund is only allowed when payment.status is PAID.
+Current status was determined to be PENDING.
+~~~
 
-### 19.6. Vị trí và đơn vị chỉ số
+If status can change at runtime, the message should indicate this is a runtime check or evaluation-time condition, avoiding asserting a static error without sufficient grounds.
 
-Nếu nguồn có Unicode, compiler và editor cần thống nhất cách tính offset. Một thành phần có thể đếm byte UTF-8, thành phần khác đếm UTF-16 code unit. Nếu không chuyển đổi đúng, vùng lỗi có thể bị gạch chân sai vị trí.
+### 19.5. Localization
 
-## 20. Lỗi ngữ nghĩa trong DSL có đơn vị đo
+Error codes should be stable, while messages can be translated. User-written type names, field names, and expressions should be preserved verbatim so users can cross-reference their source.
 
-### 20.1. Kiểu số chưa đủ để mô tả ý nghĩa
+### 19.6. Locations and index units
 
-Một giá trị Decimal có thể đại diện cho tiền, phần trăm, trọng lượng hoặc tỷ lệ. Nếu DSL chỉ dùng kiểu số chung, nhiều phép toán sai miền có thể vẫn vượt qua kiểm tra kiểu.
+If source contains Unicode, the compiler and editor must agree on offset calculations. One component might count UTF-8 bytes while another counts UTF-16 code units. Without proper conversion, error underlines can appear at the wrong offsets.
 
-### 20.2. Kiểm tra thứ nguyên
+## 20. Semantic errors in DSLs with units of measurement
 
-Có thể gắn đơn vị vào kiểu:
+### 20.1. Numeric types alone are insufficient for meaning
+
+A `Decimal` value may represent money, percentages, weights, or ratios. If a DSL only uses generic numeric types, many domain-invalid operations can still pass type checking.
+
+### 20.2. Dimensional checking
+
+Units can be attached to types:
 
 ~~~text
 Distance
@@ -936,140 +936,140 @@ Duration
 Speed
 ~~~
 
-Phép toán hợp lệ có thể được mô tả:
+Valid operations can be described:
 
 ~~~text
 Distance / Duration -> Speed
 Speed * Duration -> Distance
 ~~~
 
-Phép cộng Distance với Duration bị từ chối vì thứ nguyên không tương thích.
+Adding `Distance` to `Duration` is rejected because dimensions are incompatible.
 
-### 20.3. Chuyển đổi đơn vị
+### 20.3. Unit conversion
 
-Chuyển 1 km thành 1000 m có thể là chuyển đổi xác định. Chuyển USD sang VND cần tỷ giá và thời điểm tham chiếu. Hai loại chuyển đổi có đặc tính khác nhau và cần hợp đồng rõ.
+Converting `1 km` to `1000 m` can be a deterministic conversion. Converting `USD` to `VND` requires an exchange rate and reference timestamp. Both conversion kinds have distinct properties and require clear contracts.
 
-### 20.4. Làm tròn và độ chính xác
+### 20.4. Rounding and precision
 
-Khi tính tiền hoặc phần trăm, cần xác định scale, chế độ làm tròn và thời điểm làm tròn. Hai biểu thức có cùng kiểu nhưng khác chính sách làm tròn có thể tạo kết quả nghiệp vụ khác nhau.
+When computing money or percentages, scale, rounding mode, and rounding timing must be specified. Two expressions with the same type but different rounding policies can produce different business results.
 
-## 21. Lỗi ngữ nghĩa trong DSL truy vấn và dữ liệu
+## 21. Semantic errors in query and data DSLs
 
-### 21.1. Trường không tồn tại trong schema
+### 21.1. Non-existent field in schema
 
-Một truy vấn có thể parse đúng nhưng tham chiếu đến trường không có trong schema dữ liệu:
+A query may parse cleanly yet reference a field absent from the data schema:
 
 ~~~text
 select customer.fullName from Customers
 ~~~
 
-Nếu schema chỉ có firstName và lastName, hệ thống có thể báo trường fullName không tồn tại và gợi ý cách ghép trường nếu DSL hỗ trợ.
+If the schema only has `firstName` and `lastName`, the system can report that `fullName` does not exist and suggest how to concatenate fields if the DSL supports it.
 
-### 21.2. So sánh kiểu không tương thích
+### 21.2. Incompatible comparison types
 
 ~~~text
 where order.createdAt > 100
 ~~~
 
-Nếu createdAt là Date, so sánh với Integer không hợp lệ nếu không có quy tắc chuyển đổi.
+If `createdAt` is `Date`, comparing against `Integer` is invalid without a conversion rule.
 
-### 21.3. Hàm tổng hợp không áp dụng được
+### 21.3. Inapplicable aggregate function
 
 ~~~text
 sum(customer.name)
 ~~~
 
-Nếu sum chỉ nhận kiểu số, truyền String là lỗi kiểu. Một diagnostic tốt chỉ rõ sum yêu cầu kiểu số và trường name có kiểu String.
+If `sum` only accepts numeric types, passing a `String` is a type error. A good diagnostic points out that `sum` requires a numeric type and field `name` has type `String`.
 
-### 21.4. Nhóm và phép tổng hợp
+### 21.4. Grouping and aggregation
 
-Một truy vấn có thể yêu cầu mọi trường không tổng hợp phải xuất hiện trong nhóm. Đây là ràng buộc ngữ nghĩa của DSL truy vấn, dù từng trường đều tồn tại và đúng kiểu.
+A query may require every non-aggregated field to appear in the `group by` clause. This is a semantic constraint of query DSLs, even when every field exists and has a valid type.
 
-### 21.5. Schema thay đổi
+### 21.5. Schema evolution
 
-Nếu schema dữ liệu được cập nhật sau khi DSL đã được biên dịch, một tham chiếu trước đây hợp lệ có thể trở thành không hợp lệ. Hệ thống cần xác định thời điểm kiểm tra schema, cache metadata và cách phát hiện phiên bản schema không còn phù hợp.
+If a data schema is updated after a DSL was compiled, a previously valid reference can become invalid. The system must define when schema checks happen, how metadata is cached, and how stale schema versions are detected.
 
-## 22. Kiểm thử chẩn đoán lỗi ngữ nghĩa
+## 22. Testing semantic error diagnostics
 
-### 22.1. Kiểm thử từng loại lỗi
+### 22.1. Testing each error category
 
-Với mỗi quy tắc ngữ nghĩa, cần có ví dụ hợp lệ và không hợp lệ. Chẳng hạn:
+For every semantic rule, prepare valid and invalid examples. For example:
 
-- Gán kiểu tương thích và không tương thích.
-- Gọi hàm đúng và sai chữ ký.
-- Biến được gán trên mọi đường đi và chưa được gán.
-- Giá trị trong và ngoài miền.
-- Phép toán đúng và sai đơn vị.
-- Workflow có và không có đường kết thúc.
+- Compatible and incompatible type assignments.
+- Valid and invalid function signatures.
+- Variables assigned on all paths vs. uninitialized.
+- In-range and out-of-range values.
+- Matching and mismatching unit operations.
+- Workflows with and without terminal paths.
 
-### 22.2. Kiểm thử vị trí nguồn
+### 22.2. Testing source locations
 
-Không chỉ kiểm tra mã lỗi. Cần xác nhận source span trỏ đúng biểu thức, toán tử, tham số hoặc literal gây lỗi.
+Do not test only the error code. Confirm that the source span points accurately to the offending expression, operator, parameter, or literal.
 
-### 22.3. Kiểm thử không tạo lỗi dây chuyền
+### 22.3. Testing absence of cascading errors
 
-Với một tên chưa phân giải hoặc biểu thức có ErrorType, xác nhận compiler không tạo hàng loạt diagnostic phụ cho mọi node con.
+With an unresolved name or an `ErrorType` expression, verify the compiler does not emit a flood of secondary diagnostics for every child node.
 
-### 22.4. Kiểm thử nhiều lỗi độc lập
+### 22.4. Testing multiple independent errors
 
-Một chương trình có thể chứa nhiều lỗi không phụ thuộc nhau. Compiler nên phát hiện chúng trong cùng lượt phân tích khi có thể.
+A program may contain multiple independent errors. The compiler should detect them in the same analysis pass when possible.
 
-### 22.5. Kiểm thử ranh giới tĩnh và động
+### 22.5. Testing static and dynamic boundaries
 
-Giá trị hằng sai miền nên bị phát hiện tĩnh nếu DSL cam kết kiểm tra. Giá trị chỉ biết lúc chạy cần được kiểm tra tại runtime. Không nên báo lỗi tĩnh khi chưa đủ thông tin.
+Out-of-range constants should be caught statically if the DSL commits to checking them. Values known only at runtime must be checked at runtime. Do not emit static errors when information is insufficient.
 
-### 22.6. Kiểm thử diagnostic ổn định
+### 22.6. Testing diagnostic stability
 
-Mã lỗi, mức độ và cấu trúc dữ liệu nên ổn định qua những thay đổi câu chữ hoặc bản dịch thông báo. Điều này giúp IDE và CI dựa vào hợp đồng máy đọc được.
+Error codes, severities, and data structures should remain stable across wording changes or message translations. This lets IDEs and CI rely on the machine-readable contract.
 
-## 23. Những sai lầm thường gặp
+## 23. Common mistakes
 
-### 23.1. Coi mọi lỗi sau parser là lỗi kiểu
+### 23.1. Treating every post-parser error as a type error
 
-Ràng buộc miền, luồng điều khiển, quyền và trạng thái cũng có thể gây lỗi ngữ nghĩa. Cần phân loại theo nguyên nhân thực tế.
+Domain constraints, control flow, permissions, and states can also cause semantic errors. Classify according to actual cause.
 
-### 23.2. Đẩy mọi kiểm tra sang runtime
+### 23.2. Pushing all checks to runtime
 
-Những lỗi có thể phát hiện tĩnh nên được báo sớm. Nếu chờ đến runtime, người dùng có thể chỉ phát hiện lỗi khi một quy tắc hiếm gặp được kích hoạt.
+Errors detectable statically should be reported early. Waiting until runtime means users may only discover errors when a rare rule triggers.
 
-### 23.3. Cố kiểm tra tĩnh dữ liệu chưa biết
+### 23.3. Attempting to statically check unknown data
 
-Ngược lại, không nên giả định compiler biết giá trị phụ thuộc database, đồng hồ hoặc dịch vụ bên ngoài. Cần dùng validation runtime cho những điều kiện đó.
+Conversely, do not assume the compiler knows values depending on databases, clocks, or external services. Use runtime validation for those conditions.
 
-### 23.4. Cho phép chuyển đổi ngầm quá rộng
+### 23.4. Allowing overly broad implicit conversions
 
-Chuyển đổi tự động có thể làm mất dữ liệu, thay đơn vị hoặc che giấu lỗi nghiệp vụ. Nên chỉ cho phép chuyển đổi an toàn và có quy tắc rõ.
+Automatic conversions can lose data, change units, or mask business bugs. Allow only safe conversions with clear rules.
 
-### 23.5. Báo lỗi phụ thay vì lỗi gốc
+### 23.5. Reporting secondary errors instead of root errors
 
-Nếu tên hoặc kiểu gốc đã lỗi, các lỗi tiếp theo có thể chỉ là hệ quả. Cần dùng ErrorSymbol hoặc ErrorType để kiểm soát diagnostic.
+If a root name or type already failed, subsequent errors may merely be consequences. Use `ErrorSymbol` or `ErrorType` to control diagnostics.
 
-### 23.6. Diagnostic chỉ nêu mã nội bộ
+### 23.6. Diagnostics showing only internal codes
 
-Người dùng cần hiểu biểu thức nào sai và sửa ra sao. Mã lỗi nên đi kèm thông điệp và thông tin ngữ cảnh.
+Users need to understand which expression failed and how to fix it. Error codes should accompany messages and contextual info.
 
-### 23.7. Coi warning luôn vô hại
+### 23.7. Treating warnings as always harmless
 
-Một warning về workflow không có đường kết thúc hoặc điều kiện luôn đúng có thể ảnh hưởng đáng kể đến nghiệp vụ. Cần đặt mức độ dựa trên hậu quả và hợp đồng của DSL.
+A warning about a workflow lacking an exit path or an always-true condition can significantly impact business logic. Set severities based on consequences and the DSL contract.
 
-## 24. Quy trình xây dựng semantic analyzer
+## 24. Workflow for building a semantic analyzer
 
-Một quy trình triển khai có thể gồm:
+An implementation workflow may include:
 
-1. **Định nghĩa ngữ nghĩa:** mô tả hành vi của từng cấu trúc DSL và các quy tắc miền.
-2. **Xác định dữ liệu cần kiểm tra:** kiểu, khai báo, trạng thái, đơn vị, giới hạn và quyền.
-3. **Tạo mô hình khai báo:** thu thập symbol, scope, type và chữ ký.
-4. **Phân giải tên:** liên kết tham chiếu với khai báo.
-5. **Suy luận và kiểm tra kiểu:** xác định kiểu biểu thức và tính hợp lệ của phép toán.
-6. **Kiểm tra luồng điều khiển:** definite assignment, return, unreachable code và trạng thái.
-7. **Kiểm tra ràng buộc miền:** giá trị, bất biến, đơn vị và điều kiện nghiệp vụ.
-8. **Phân loại lỗi:** tách lỗi gốc, lỗi phụ, warning và lỗi runtime.
-9. **Tạo diagnostic có cấu trúc:** mã, mức độ, vị trí, kiểu mong đợi và thông tin liên quan.
-10. **Tạo mô hình đã kiểm tra:** chỉ chuyển sang backend khi những điều kiện cần thiết đã được đáp ứng.
+1. **Define semantics:** describe the behavior of each DSL construct and domain rules.
+2. **Identify data to check:** types, declarations, states, units, bounds, and permissions.
+3. **Build declaration model:** collect symbols, scopes, types, and signatures.
+4. **Resolve names:** bind references to declarations.
+5. **Infer and check types:** determine expression types and operation validity.
+6. **Check control flow:** definite assignment, returns, unreachable code, and states.
+7. **Check domain constraints:** values, invariants, units, and business conditions.
+8. **Classify errors:** separate root errors, secondary errors, warnings, and runtime errors.
+9. **Create structured diagnostics:** code, severity, location, expected type, and related info.
+10. **Produce the checked model:** pass to the backend only when required conditions are satisfied.
 
-## 25. Ví dụ tổng hợp: quy tắc ưu đãi đơn hàng
+## 25. Comprehensive example: order promotion rule
 
-Giả sử DSL có các kiểu:
+Suppose a DSL has the types:
 
 ~~~text
 Order
@@ -1079,7 +1079,7 @@ Decimal
 Boolean
 ~~~
 
-Một quy tắc:
+A rule:
 
 ~~~text
 rule MemberDiscount {
@@ -1089,65 +1089,65 @@ rule MemberDiscount {
 }
 ~~~
 
-Giả sử chữ ký hàm là:
+Suppose the function signature is:
 
 ~~~text
 function applyDiscount(order: Order, rate: Decimal): Money
 ~~~
 
-### 25.1. Trường hợp hợp lệ
+### 25.1. Valid case
 
-Nếu customer và order được khai báo đúng kiểu, tier là thuộc tính hợp lệ, total là Money, hằng 2000000 có đơn vị VND và applyDiscount nhận đúng hai đối số, quy tắc có thể vượt qua các kiểm tra ngữ nghĩa tương ứng.
+If `customer` and `order` are declared with proper types, `tier` is a valid property, `total` is `Money`, the constant `2000000` has unit `VND`, and `applyDiscount` receives the right two arguments, the rule passes the corresponding semantic checks.
 
-### 25.2. Sai kiểu so sánh
+### 25.2. Comparison type mismatch
 
 ~~~text
 order.total >= customer.name
 ~~~
 
-Nếu total là Money và name là String, phép so sánh không được định nghĩa. Diagnostic nên nêu hai kiểu và toán tử gây lỗi.
+If `total` is `Money` and `name` is `String`, the comparison is undefined. The diagnostic should state both types and the offending operator.
 
-### 25.3. Sai ràng buộc miền
+### 25.3. Domain constraint violation
 
 ~~~text
 applyDiscount(order, 1.50)
 ~~~
 
-Nếu tỷ lệ hợp lệ nằm trong khoảng 0 đến 1, giá trị 1.50 vi phạm giới hạn. Nếu đây là hằng số, lỗi có thể được phát hiện tĩnh.
+If valid rates lie in `[0, 1]`, `1.50` violates the bound. Since this is a constant, the error can be detected statically.
 
-### 25.4. Sai đơn vị
+### 25.4. Unit mismatch
 
 ~~~text
 order.total >= 2000 kg
 ~~~
 
-Hai vế không cùng thứ nguyên. Đây là lỗi đơn vị, dù cả hai giá trị có thể được lưu bằng số.
+The two sides have incompatible dimensions. This is a unit error, even though both values might be stored numerically.
 
-### 25.5. Sai trạng thái
+### 25.5. Invalid state
 
-Nếu applyDiscount chỉ được phép trước khi đơn hàng đã thanh toán, nhưng quy tắc được cấu hình cho trạng thái SHIPPED, semantic validation có thể phát hiện xung đột với hợp đồng hành động.
+If `applyDiscount` is only permitted before an order is paid, yet the rule is configured for state `SHIPPED`, semantic validation can detect the conflict with the action contract.
 
-### 25.6. Giá trị phụ thuộc runtime
+### 25.6. Runtime-dependent value
 
-Nếu tỷ lệ giảm giá được đọc từ cấu hình bên ngoài, compiler có thể không biết giá trị thực. Runtime phải xác thực tỷ lệ trước khi áp dụng và trả lỗi miền nếu cấu hình vượt giới hạn.
+If the discount rate is read from external configuration, the compiler may not know the actual value. The runtime must validate the rate before applying it and return a domain error if the config exceeds bounds.
 
-Ví dụ này cho thấy semantic analyzer cần kết hợp hệ kiểu, đơn vị, ràng buộc miền và ngữ cảnh trạng thái. Không một bước kiểm tra đơn lẻ nào thay thế được toàn bộ các quy tắc đó.
+This example shows that a semantic analyzer must combine type systems, units, domain constraints, and state context. No single check alone replaces all of those rules.
 
-## 26. Câu hỏi tự đánh giá
+## 26. Self-assessment questions
 
-1. Vì sao một chương trình đúng cú pháp vẫn có thể sai ngữ nghĩa?
-2. Phân biệt lỗi kiểu với lỗi ràng buộc miền.
-3. Những lỗi nào có thể phát hiện tĩnh và những lỗi nào cần kiểm tra lúc chạy?
-4. Vì sao chuyển đổi ngầm có thể gây lỗi nghiệp vụ?
-5. Definite assignment kiểm tra điều gì?
-6. ErrorType giúp tránh lỗi dây chuyền như thế nào?
-7. Vì sao cùng kiểu Decimal vẫn có thể không tương thích về đơn vị?
-8. Phân biệt validation dữ liệu với authorization.
-9. Diagnostic lỗi ngữ nghĩa nên nêu những thông tin nào?
-10. Khi nào compiler nên tạo IR hoặc cho phép backend thực thi?
+1. Why can a syntactically valid program still be semantically invalid?
+2. Distinguish type errors from domain constraint errors.
+3. Which errors can be detected statically and which require runtime checking?
+4. Why can implicit conversions cause business bugs?
+5. What does definite assignment check?
+6. How does `ErrorType` help avoid cascading errors?
+7. Why can two values of the same `Decimal` type still be incompatible in units?
+8. Distinguish data validation from authorization.
+9. What information should a semantic error diagnostic include?
+10. When should the compiler generate IR or permit backend execution?
 
-## Kết luận
+## Conclusion
 
-Lỗi ngữ nghĩa xuất hiện khi cấu trúc DSL đã được phân tích nhưng ý nghĩa của nó không phù hợp với hệ kiểu, quy tắc ngôn ngữ hoặc miền nghiệp vụ. Lỗi có thể liên quan đến kiểu dữ liệu, chuyển đổi, chữ ký hàm, luồng điều khiển, giá trị chưa khởi tạo, đơn vị, ngày giờ, bất biến và trạng thái workflow. Một số lỗi có thể được phát hiện tĩnh; những lỗi phụ thuộc dữ liệu hoặc môi trường cần được kiểm tra lúc chạy.
+Semantic errors occur when a DSL construct has been parsed yet its meaning conflicts with the type system, language rules, or business domain. Errors can involve data types, conversions, function signatures, control flow, uninitialized values, units, date/time, invariants, and workflow states. Some errors can be caught statically; those depending on live data or environment require runtime checks.
 
-Semantic analyzer cần phân giải tên, xác định kiểu, kiểm tra ràng buộc và tạo diagnostic có cấu trúc. Thông báo tốt nêu rõ vị trí, kiểu hoặc điều kiện mong đợi, giá trị thực tế và cách khắc phục. Cơ chế phục hồi cần tránh lỗi dây chuyền nhưng vẫn giữ trạng thái lỗi để backend không thực thi nhầm chương trình chưa hợp lệ. Khi các quy tắc ngữ nghĩa được định nghĩa rõ và kiểm tra ở đúng thời điểm, DSL trở nên dễ hiểu, an toàn và dự đoán được hơn.
+The semantic analyzer must resolve names, determine types, verify constraints, and produce structured diagnostics. Good messages state the location, expected type or condition, actual value, and remediation. Recovery mechanisms must curb cascading errors while preserving failed state so the backend does not mistakenly execute an invalid program. When semantic rules are well-defined and checked at the right time, a DSL becomes easier to understand, safer, and more predictable.

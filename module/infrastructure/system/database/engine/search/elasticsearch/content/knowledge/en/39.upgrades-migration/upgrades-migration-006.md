@@ -1,174 +1,174 @@
-# Kiểm tra API tương thích và kế hoạch chuyển đổi máy khách
+# API Compatibility Checking and Client Migration Planning
 
-Khi nâng cấp Elasticsearch hoặc thay thư viện client, một ứng dụng có thể vẫn kết nối được nhưng hoạt động sai ở một số API. Request cũ có thể gọi endpoint đã bị loại bỏ, response có thể đổi cấu trúc, kiểu dữ liệu có thể không còn được giải mã như trước, hoặc một tính năng mới chưa được client hiện tại hỗ trợ. Vì vậy, kiểm tra tương thích cần xem xét toàn bộ đường đi từ ứng dụng, thư viện client, transport, REST API đến cluster và dữ liệu được lập chỉ mục.
+When upgrading Elasticsearch or swapping client libraries, an application may still connect while behaving incorrectly on certain APIs. Old requests may call removed endpoints, responses may change structure, data types may no longer deserialize as before, or a new feature may not yet be supported by the current client. Therefore, compatibility checking must examine the entire path from application, client library, transport, and REST API to the cluster and indexed data.
 
-Bài học này tập trung vào hai công việc: xác định chính xác những gì tương thích giữa máy chủ và client, sau đó lập kế hoạch chuyển đổi client có kiểm soát. Ví dụ chính sử dụng Java và quá trình chuyển từ Rest High Level REST Client (HLRC) sang Elasticsearch Java API Client; các nguyên tắc kiểm tra cũng áp dụng cho client của ngôn ngữ khác.
+This lesson focuses on two tasks: accurately identifying what is compatible between server and client, and creating a controlled client migration plan. The main examples use Java and the migration from REST High Level Client (HLRC) to Elasticsearch Java API Client; the same verification principles apply to clients in other languages.
 
-Một kế hoạch chuyển đổi tốt phải trả lời được:
+A solid migration plan must answer:
 
-- Phiên bản Elasticsearch hiện tại và phiên bản đích là gì?
-- Ứng dụng đang dùng client, transport, API và tính năng nào?
-- Những endpoint, tham số, kiểu dữ liệu hoặc hành vi nào có thể thay đổi?
-- Có thể dùng REST API compatibility mode trong giai đoạn chuyển tiếp hay không?
-- Những kiểm thử nào chứng minh client mới hoạt động đúng?
-- Có thể triển khai từng phần, theo dõi và quay lại phiên bản ứng dụng trước như thế nào?
+- What are the current and target Elasticsearch versions?
+- Which clients, transports, APIs, and features does the application use?
+- Which endpoints, parameters, data types, or behaviors may change?
+- Can REST API compatibility mode be used during the transition phase?
+- Which tests prove the new client works correctly?
+- How can rollout happen incrementally, be monitored, and roll back to the previous application version?
 
-## 1. Phân biệt các lớp tương thích
+## 1. Distinguishing Compatibility Layers
 
-Từ “tương thích” có nhiều nghĩa. Một ứng dụng có thể tương thích ở tầng kết nối nhưng không tương thích ở tầng API hoặc dữ liệu. Cần tách các lớp sau khi đánh giá.
+The word "compatibility" has multiple meanings. An application can be compatible at the connection layer while incompatible at the API or data layer. Separate these layers when evaluating.
 
-| Lớp | Nội dung cần kiểm tra | Ví dụ lỗi |
+| Layer | What to Check | Example Failure |
 |---|---|---|
-| Kết nối và transport | HTTP/HTTPS, TLS, xác thực, proxy, timeout, connection pool | Client không tin cậy CA hoặc không xác thực được |
-| REST API | Endpoint, HTTP method, path, query parameter, header, request/response | Endpoint đã bị loại bỏ hoặc tham số đổi tên |
-| Client library | Phiên bản thư viện, method, kiểu request/response, serializer | Code cũ không biên dịch hoặc deserialize sai |
-| Hành vi API | Default, semantics, lỗi, timeout, partial result, refresh | Request vẫn thành công nhưng kết quả khác trước |
-| Mapping và dữ liệu | Field type, analyzer, mapping, index template, document shape | Query hoặc aggregation không còn chạy đúng |
-| Tính năng mở rộng | Plugin, ingest processor, security, vector search, CCS | Client không biểu diễn được API của plugin hoặc tính năng mới |
+| Connection and transport | HTTP/HTTPS, TLS, authentication, proxy, timeouts, connection pool | Client does not trust CA or fails authentication |
+| REST API | Endpoints, HTTP methods, paths, query parameters, headers, requests/responses | Endpoint was removed or parameter renamed |
+| Client library | Library version, methods, request/response types, serializers | Legacy code fails to compile or deserializes wrongly |
+| API behavior | Defaults, semantics, errors, timeouts, partial results, refresh | Request succeeds but returns different results |
+| Mapping and data | Field types, analyzers, mappings, index templates, document shape | Queries or aggregations no longer run properly |
+| Extended features | Plugins, ingest processors, security, vector search, CCS | Client cannot express plugin or new feature APIs |
 
-Cần phân biệt tương thích REST API với tương thích giao thức nội bộ giữa các node. Client ứng dụng thường giao tiếp với Elasticsearch qua HTTP REST API. Các node Elasticsearch lại cần tuân theo quy tắc tương thích riêng khi rolling upgrade. Việc một client HTTP kết nối được với cluster không chứng minh các node có thể nâng cấp theo bất kỳ thứ tự nào.
+Distinguish REST API compatibility from internal node-to-node protocol compatibility. Application clients typically talk to Elasticsearch over the HTTP REST API. Elasticsearch nodes follow separate compatibility rules during rolling upgrades. An HTTP client connecting to a cluster does not prove nodes can be upgraded in any arbitrary order.
 
-Tương tự, client mới có thể biên dịch thành công nhưng request vẫn không phù hợp với phiên bản server. Khả năng biên dịch chỉ chứng minh code dùng được API của thư viện; kiểm thử tích hợp mới xác nhận server đích hiểu request và trả response đúng.
+Similarly, a new client may compile successfully while its requests still fail against the server version. Compilation only proves the code matches the library's API; integration tests confirm the target server understands requests and returns expected responses.
 
-## 2. Lập ma trận phiên bản trước khi thay đổi
+## 2. Building a Version Matrix Before Changing Code
 
-Trước khi sửa code, hãy ghi lại phiên bản của mọi thành phần có tham gia vào đường truy cập Elasticsearch.
+Before modifying code, record the version of every component along the Elasticsearch access path.
 
-### 2.1. Thu thập phiên bản server
+### 2.1. Collecting Server Versions
 
-Có thể gọi root endpoint:
+Call the root endpoint:
 
 ~~~http
 GET /
 ~~~
 
-Response chứa thông tin node, cluster và phiên bản Elasticsearch. Trong môi trường nhiều node, cần kiểm tra toàn bộ node thay vì chỉ dựa vào một endpoint load balancer. Ví dụ:
+The response provides node, cluster, and Elasticsearch version details. In multi-node environments, check every node rather than relying on a single load balancer endpoint. Example:
 
 ~~~http
 GET /_nodes?filter_path=nodes.*.name,nodes.*.version,nodes.*.roles
 ~~~
 
-Ghi lại:
+Record:
 
-- Phiên bản cluster và phiên bản từng node.
-- Phiên bản hiện tại, phiên bản đích và đường nâng cấp được hỗ trợ.
-- Trạng thái cluster, shard và replica.
-- Các plugin đã cài đặt và phiên bản tương ứng.
-- Các tính năng được ứng dụng sử dụng như security, ingest, vector search hoặc cross-cluster search.
+- Cluster version and individual node versions.
+- Current version, target version, and supported upgrade path.
+- Cluster, shard, and replica health.
+- Installed plugins and their versions.
+- Features used by applications such as security, ingest, vector search, or cross-cluster search.
 
-Không tự chọn phiên bản đích chỉ vì thư viện client mới nhất đã phát hành. Phải kiểm tra đường nâng cấp của Elasticsearch, yêu cầu của plugin, phiên bản Java và nền tảng triển khai.
+Do not pick a target version solely because the newest client library was released. Check Elasticsearch upgrade paths, plugin requirements, Java versions, and deployment platforms.
 
-### 2.2. Kiểm kê client trong ứng dụng
+### 2.2. Inventorying Clients in Applications
 
-Một ứng dụng có thể chứa nhiều client do các module được phát triển ở những thời điểm khác nhau. Kiểm kê tối thiểu:
+A single application may contain multiple clients because modules evolved at different times. Inventory at a minimum:
 
-| Thành phần | Thông tin cần ghi |
+| Component | Information to Record |
 |---|---|
-| Java runtime | Phiên bản JDK và cấu hình TLS |
-| Elasticsearch client | HLRC, Java API Client hay low-level REST Client |
-| Client version | Major, minor, patch và dependency được resolve thực tế |
-| Spring Data | Phiên bản Spring Data Elasticsearch và Spring Boot |
-| Transport | Apache HTTP client, REST transport hoặc transport tùy chỉnh |
-| Serializer | Jackson, JSON-P mapper hoặc serializer tự viết |
-| API được gọi | Search, Bulk, Index, Update, Delete, Scroll, PIT, Aggregation, Cluster API |
-| Cách xác thực | Basic authentication, API key, TLS certificate hoặc cơ chế khác |
-| Cấu hình runtime | Timeout, retry, connection pool, sniffing, proxy và node list |
+| Java runtime | JDK version and TLS configuration |
+| Elasticsearch client | HLRC, Java API Client, or low-level REST Client |
+| Client version | Major, minor, patch, and actual resolved dependency |
+| Spring Data | Spring Data Elasticsearch and Spring Boot versions |
+| Transport | Apache HTTP client, REST transport, or custom transport |
+| Serializer | Jackson, JSON-P mapper, or custom serializer |
+| APIs called | Search, Bulk, Index, Update, Delete, Scroll, PIT, Aggregation, Cluster API |
+| Authentication method | Basic authentication, API key, TLS certificate, or other mechanism |
+| Runtime settings | Timeouts, retries, connection pool, sniffing, proxy, and node list |
 
-Đừng chỉ xem phiên bản khai báo trong file build. Dependency có thể bị ghi đè bởi BOM, dependency management hoặc một thư viện khác. Hãy kiểm tra dependency tree của ứng dụng để biết chính xác phiên bản được nạp lúc chạy.
+Do not inspect only versions declared in build files. Dependencies can be overridden by BOMs, dependency management, or transitive libraries. Inspect the application's dependency tree to know the exact version loaded at runtime.
 
-### 2.3. Tạo ma trận tương thích
+### 2.3. Creating a Compatibility Matrix
 
-Ma trận là nơi ghi rõ cặp phiên bản nào đã được xác minh. Ví dụ:
+The matrix records which version pairs have been verified. Example:
 
-| Thành phần | Hiện tại | Mục tiêu | Trạng thái cần xác minh |
+| Component | Current | Target | Status to Verify |
 |---|---|---|---|
-| Elasticsearch server | 8.x | 9.x | Đường nâng cấp, breaking changes |
-| Java runtime | JDK 17 | JDK 21 | Runtime và TLS |
-| Java client | HLRC 7.17 | Java API Client 9.x | API, transport, compatibility mode |
-| Spring Data Elasticsearch | Dòng hiện tại | Dòng hỗ trợ mục tiêu | Release train và client được dùng |
-| Mapping/index | products-v3 | products-v4 | Field type, analyzer, template |
-| Plugin | Phiên bản đang chạy | Phiên bản hỗ trợ server đích | API và tương thích plugin |
+| Elasticsearch server | 8.x | 9.x | Upgrade path, breaking changes |
+| Java runtime | JDK 17 | JDK 21 | Runtime and TLS |
+| Java client | HLRC 7.17 | Java API Client 9.x | APIs, transport, compatibility mode |
+| Spring Data Elasticsearch | Current line | Target supported line | Release train and underlying client |
+| Mapping/index | products-v3 | products-v4 | Field types, analyzers, templates |
+| Plugin | Running version | Target-supported version | APIs and plugin compatibility |
 
-Các phiên bản trong bảng chỉ minh họa một dự án chuyển từ Elasticsearch 8 sang 9. Không xem bảng này là xác nhận rằng mọi cặp client/server đều được hỗ trợ. Điền trạng thái bằng một trong các giá trị:
+Versions in the table only illustrate a project moving from Elasticsearch 8 to 9. Do not treat this table as confirmation that every client/server pair is supported. Populate statuses using one of these values:
 
-- **SUPPORTED:** cặp phiên bản được nhà cung cấp hỗ trợ và đã kiểm thử.
-- **COMPATIBILITY MODE:** chỉ hoạt động trong phạm vi REST compatibility mode đã được hỗ trợ.
-- **TESTED:** đã chạy contract/integration test với cấu hình xác định.
-- **UNSUPPORTED:** nằm ngoài ma trận hỗ trợ hoặc dùng API đã bị loại bỏ.
-- **UNKNOWN:** chưa có bằng chứng, cần kiểm tra.
+- **SUPPORTED:** version pair is vendor-supported and tested.
+- **COMPATIBILITY MODE:** works only within documented REST compatibility mode limits.
+- **TESTED:** contract/integration tests have passed with a defined configuration.
+- **UNSUPPORTED:** outside the support matrix or uses removed APIs.
+- **UNKNOWN:** no evidence yet; requires verification.
 
-Một cặp phiên bản chỉ nên được đưa vào sản xuất khi đã có căn cứ từ ma trận hỗ trợ chính thức và bằng chứng kiểm thử của ứng dụng.
+A version pair should enter production only when backed by the official support matrix and application test evidence.
 
-## 3. Phát hiện API sắp bị loại bỏ hoặc đã thay đổi
+## 3. Detecting Deprecated or Changed APIs
 
-Một trong những cách giảm rủi ro khi nâng cấp major version là tìm các API deprecated trước khi chuyển đổi.
+One way to reduce risk in major upgrades is discovering deprecated APIs before migrating.
 
-### 3.1. Chạy Migration Deprecations API
+### 3.1. Running the Migration Deprecations API
 
-Khi phiên bản Elasticsearch hỗ trợ Migration API, có thể truy vấn:
+When your Elasticsearch version supports the Migration API, query:
 
 ~~~http
 GET /_migration/deprecations
 ~~~
 
-API này giúp phát hiện các vấn đề liên quan đến deprecation ở cluster, index và node. Kết quả có thể chỉ ra setting, cấu hình hoặc cách sử dụng cần được xử lý trước khi nâng cấp.
+This API identifies deprecation issues across cluster, index, and node levels. Its output highlights settings, configurations, or usages that need attention before upgrading.
 
-Không phải mọi phiên bản Elasticsearch đều có cùng nội dung hoặc mức độ chi tiết của báo cáo. Hãy đọc tài liệu đúng phiên bản đang chạy và kiểm tra API có sẵn trong môi trường thực tế.
+Not all Elasticsearch versions provide the same payload structure or detail level in this report. Read documentation for the running version and verify API availability in your environment.
 
-### 3.2. Thu thập deprecation warning và log
+### 3.2. Collecting Deprecation Warnings and Logs
 
-Trong quá trình chạy ứng dụng, cần quan sát:
+While running the application, observe:
 
-- HTTP Warning header do server trả về.
-- Deprecation log của Elasticsearch.
-- Log phía client khi gặp endpoint không còn được hỗ trợ.
-- Lỗi parse request hoặc response.
-- Lỗi mapping, field type hoặc query validation.
+- HTTP `Warning` headers returned by the server.
+- Elasticsearch deprecation logs.
+- Client-side logs when hitting unsupported endpoints.
+- Request or response parsing errors.
+- Mapping, field type, or query validation errors.
 
-Một request có thể vẫn chạy được trong phiên bản hiện tại nhưng đã phát ra warning. Nếu bỏ qua warning, ứng dụng có thể gặp lỗi ngay sau khi nâng cấp.
+A request may still succeed in the current version while emitting a warning. Ignoring warnings can lead to immediate failures once upgraded.
 
-Có thể kiểm tra response header trong một request mẫu:
+You can inspect response headers on a sample request:
 
 ~~~http
 GET /products-v1/_search
 Accept: application/json
 ~~~
 
-Khi response có Warning header, ghi lại endpoint, tham số, phiên bản server và call site tương ứng trong ứng dụng. Không chỉ lưu thông điệp warning; cần truy ra module hoặc method đã tạo request đó.
+When a response includes a `Warning` header, record the endpoint, parameters, server version, and corresponding call site in the application. Do not save only the warning message; trace which module or method generated that request.
 
-### 3.3. Kiểm tra API theo mức độ rủi ro
+### 3.3. Prioritizing API Checks by Risk
 
-Ưu tiên rà soát các nhóm sau:
+Prioritize reviewing these groups:
 
-| Nhóm API | Điểm cần kiểm tra |
+| API Group | What to Check |
 |---|---|
-| Document CRUD | Index, create, update, delete và bulk semantics |
-| Search | Query DSL, sort, pagination, scroll, PIT và timeout |
-| Aggregation | Bucket limit, field type, composite pagination và giá trị xấp xỉ |
-| Mapping | Dynamic mapping, field type, analyzer và multi-fields |
-| Index lifecycle | Template, rollover, alias, data stream và reindex |
-| Cluster administration | Settings, allocation, health và node APIs |
-| Security | User, role, API key, TLS và quyền index |
-| Plugin | Endpoint, request/response và phiên bản plugin |
+| Document CRUD | Index, create, update, delete, and bulk semantics |
+| Search | Query DSL, sorting, pagination, scroll, PIT, and timeouts |
+| Aggregation | Bucket limits, field types, composite pagination, and approximate values |
+| Mapping | Dynamic mappings, field types, analyzers, and multi-fields |
+| Index lifecycle | Templates, rollover, aliases, data streams, and reindex |
+| Cluster administration | Settings, allocation, health, and node APIs |
+| Security | Users, roles, API keys, TLS, and index privileges |
+| Plugin | Endpoints, requests/responses, and plugin versions |
 
-Đặc biệt chú ý API nội bộ hoặc endpoint ít được sử dụng trong luồng chính. Một job quản trị chạy mỗi tháng có thể không xuất hiện trong smoke test hàng ngày nhưng vẫn bị lỗi sau nâng cấp.
+Pay special attention to internal APIs or endpoints rarely called in primary flows. A monthly administrative job might not appear in daily smoke tests yet still break after an upgrade.
 
-### 3.4. Phân biệt deprecation với breaking change
+### 3.4. Distinguishing Deprecations from Breaking Changes
 
-- **Deprecated:** API vẫn có thể chạy nhưng được khuyến nghị thay thế và có thể bị loại bỏ ở major version sau.
-- **Breaking change:** hành vi hoặc cấu trúc đã thay đổi, có thể khiến ứng dụng lỗi ngay khi nâng cấp.
-- **Behavioral change:** request vẫn hợp lệ nhưng kết quả hoặc default thay đổi.
-- **New API:** chỉ có trên phiên bản mới; client cũ có thể không có kiểu request/response tương ứng.
+- **Deprecated:** API still works, though replacement is recommended and it may be removed in a later major version.
+- **Breaking change:** behavior or structure already changed, potentially breaking the application immediately upon upgrade.
+- **Behavioral change:** request remains valid, yet defaults or results change.
+- **New API:** exists only on the newer version; older clients may lack matching request/response types.
 
-Một endpoint không phát warning vẫn có thể chịu ảnh hưởng bởi thay đổi default hoặc semantics. Vì vậy, cần đối chiếu breaking changes theo từng major version bên cạnh việc chạy deprecation scan.
+An endpoint that emits no warning can still be affected by changed defaults or semantics. Cross-check major-version breaking changes alongside running deprecation scans.
 
-## 4. REST API compatibility mode
+## 4. REST API Compatibility Mode
 
-Elasticsearch cung cấp REST API compatibility mode cho một số giai đoạn chuyển đổi giữa hai major version liền kề. Cơ chế này cho phép request và response sử dụng định dạng tương thích với major version cũ trong phạm vi được hỗ trợ.
+Elasticsearch provides REST API compatibility mode for certain transitions between two adjacent major versions. This mechanism lets requests and responses use formats compatible with the previous major version within supported bounds.
 
-### 4.1. Cách hoạt động
+### 4.1. How It Works
 
-Compatibility mode sử dụng media type có tham số phiên bản. Ví dụ, client tương thích với định dạng REST API của Elasticsearch 8 khi kết nối tới server 9 có thể gửi:
+Compatibility mode uses versioned media types. For example, a client compatible with Elasticsearch 8's REST API format connecting to an Elasticsearch 9 server can send:
 
 ~~~http
 GET /products-v1/_search
@@ -176,79 +176,79 @@ Accept: application/vnd.elasticsearch+json;compatible-with=8
 Content-Type: application/vnd.elasticsearch+json;compatible-with=8
 ~~~
 
-Header Accept chỉ định định dạng response client mong đợi. Content-Type chỉ định định dạng request body. Với request không có body, Content-Type có thể không cần thiết; client nên tự xử lý header theo tài liệu tương ứng.
+The `Accept` header specifies the response format the client expects. `Content-Type` specifies the request body format. For requests without a body, `Content-Type` may be unnecessary; clients should handle headers according to their documentation.
 
-Tham số compatible-with biểu thị major version của định dạng API mà client muốn sử dụng. Chỉ dùng giá trị được server và client hỗ trợ theo tài liệu của cặp phiên bản đang triển khai.
+The `compatible-with` parameter specifies the major version of the API format the client wants. Use only values supported by both server and client per documentation for your deployed versions.
 
-### 4.2. Giới hạn của compatibility mode
+### 4.2. Limitations of Compatibility Mode
 
-Compatibility mode giúp giảm số thay đổi cần thực hiện cùng lúc, nhưng không biến hai major version thành hoàn toàn giống nhau.
+Compatibility mode reduces how many changes must happen simultaneously, but it does not make two major versions identical.
 
-Nó không:
+It does not:
 
-- Khôi phục endpoint đã bị loại bỏ khỏi phạm vi tương thích.
-- Làm cho tính năng mới xuất hiện trên server cũ.
-- Bảo đảm mọi plugin hoặc API tùy chỉnh có cùng semantics.
-- Thay thế việc kiểm tra mapping, analyzer, index template và dữ liệu.
-- Bảo đảm mọi phiên bản client cũ đều có thể giao tiếp với mọi phiên bản server mới.
-- Thay thế kiểm thử request/response và hành vi lỗi.
+- Restore endpoints removed from the compatibility scope.
+- Bring new server features to older servers.
+- Guarantee identical semantics for plugins or custom APIs.
+- Replace checking mappings, analyzers, index templates, and data.
+- Guarantee every old client version can talk to every new server version.
+- Replace request/response and error-behavior testing.
 
-Compatibility mode chỉ nên là cầu nối có thời hạn. Kế hoạch chuyển đổi phải có ngày kết thúc, tiêu chí loại bỏ header tương thích và phiên bản client đích.
+Compatibility mode should only be a time-boxed bridge. The migration plan must include an end date, criteria for removing compatibility headers, and a target client version.
 
-### 4.3. Cấu hình ở tầng client
+### 4.3. Client-Layer Configuration
 
-Nếu client library hỗ trợ compatibility mode, hãy dùng cấu hình chính thức của thư viện. Nếu client không hỗ trợ tự động, có thể cấu hình header ở tầng HTTP transport trong phạm vi tài liệu cho phép.
+If your client library supports compatibility mode, use the library's official configuration. If the client does not configure it automatically, headers can be injected at the HTTP transport layer within documented limits.
 
-Không tự thêm header tương thích vào mọi request mà chưa kiểm tra:
-- Request có gửi body hay không.
-- Content type của Bulk API có phải NDJSON hay không.
-- API endpoint có nằm trong phạm vi tương thích không.
-- Client có tự đặt header riêng gây xung đột không.
+Do not blindly inject compatibility headers on all requests without checking:
+- Whether the request sends a body.
+- Whether Bulk API content type must remain NDJSON.
+- Whether the API endpoint falls within compatibility scope.
+- Whether the client already sets conflicting headers.
 
-Đối với Bulk API, body sử dụng NDJSON và cần giữ đúng content type, newline cuối và định dạng action/source. Không thay content type của Bulk body bằng JSON thông thường chỉ vì đang bật compatibility mode.
+For the Bulk API, the body uses NDJSON and must retain its proper content type, trailing newline, and action/source format. Do not replace the Bulk body content type with plain JSON just because compatibility mode is active.
 
-### 4.4. Kết thúc giai đoạn tương thích
+### 4.4. Ending the Compatibility Phase
 
-Khi client đã được nâng cấp:
+Once clients are upgraded:
 
-1. Tắt compatibility mode trong môi trường thử nghiệm.
-2. Chạy lại toàn bộ contract và integration test.
-3. So sánh response, lỗi, latency và kết quả tìm kiếm.
-4. Kiểm tra deprecation warning còn lại.
-5. Chỉ loại bỏ header tương thích trong sản xuất sau khi client mới đã được xác nhận.
+1. Disable compatibility mode in a test environment.
+2. Rerun all contract and integration tests.
+3. Compare responses, errors, latency, and search results.
+4. Inspect any remaining deprecation warnings.
+5. Remove compatibility headers in production only after the new client is verified.
 
-Không để compatibility mode tồn tại vô thời hạn vì nó che khuất các call site chưa được chuyển đổi.
+Do not leave compatibility mode enabled indefinitely, as it masks unmigrated call sites.
 
-## 5. Chọn client Java cho phiên bản đích
+## 5. Choosing a Java Client for the Target Version
 
-Đối với ứng dụng Java, cần phân biệt low-level REST Client, Rest High Level REST Client và Java API Client.
+For Java applications, distinguish between low-level REST Client, REST High Level Client, and Java API Client.
 
-| Client | Vai trò | Hướng sử dụng |
+| Client | Role | Usage Guidance |
 |---|---|---|
-| Low-level REST Client | Gửi HTTP request và quản lý kết nối | Dùng khi cần API chưa được client cấp cao biểu diễn hoặc cần kiểm soát REST trực tiếp |
-| Rest High Level REST Client (HLRC) | API Java cấp cao cũ, dựa trên request/response class | Đang tồn tại trong ứng dụng cũ; cần lập kế hoạch chuyển đổi |
-| Elasticsearch Java API Client | Client Java mới với API typed được sinh từ API specification | Lựa chọn cho phát triển mới và lộ trình thay thế HLRC |
+| Low-level REST Client | Sends HTTP requests and manages connections | Use when needing APIs not yet modeled by high-level clients or direct REST control |
+| REST High Level Client (HLRC) | Legacy high-level Java API based on request/response classes | Present in legacy apps; plan migration off it |
+| Elasticsearch Java API Client | Modern Java client with typed APIs generated from API specs | Choice for new development and replacement path for HLRC |
 
-HLRC đã bị deprecated và được thay thế bởi Java API Client. Với hệ thống hiện có, cần xác định phiên bản HLRC đang dùng, cách cấu hình compatibility mode và thời điểm có thể loại bỏ thư viện cũ.
+HLRC has been deprecated and replaced by Java API Client. For existing systems, identify which HLRC version is used, how compatibility mode is configured, and when the legacy library can be retired.
 
-Không nên chỉ đổi dependency rồi giữ nguyên toàn bộ code. Hai client có mô hình API, kiểu dữ liệu và cách xây dựng request khác nhau. Cần chuyển đổi có chủ đích theo từng nhóm nghiệp vụ.
+Do not simply swap dependencies and expect all code to stay identical. The two clients have different API models, data types, and request builders. Migrate intentionally by business domain group.
 
-### 5.1. Chọn phiên bản client
+### 5.1. Choosing the Client Version
 
-Nguyên tắc lựa chọn:
+Selection rules:
 
-- Chọn major version client theo major version server đích và ma trận tương thích chính thức.
-- Ưu tiên một phiên bản client được hỗ trợ cho server mục tiêu.
-- Ghi rõ phiên bản Java runtime và dependency transport.
-- Tránh trộn nhiều major version của thư viện Elasticsearch trong cùng classpath.
-- Với Spring Data, tuân theo ma trận tương thích của release train thay vì tự nâng một dependency con.
-- Cố định phiên bản dependency để build tái tạo được.
+- Pick the client major version matching the target server major version and official compatibility matrix.
+- Prefer a client version supported for your target server.
+- Document Java runtime and transport dependency versions.
+- Avoid mixing multiple major versions of Elasticsearch libraries on the same classpath.
+- With Spring Data, follow the release train compatibility matrix rather than bumping a single child dependency manually.
+- Pin dependency versions for reproducible builds.
 
-Không mặc định client patch version phải bằng server patch version. Điều quan trọng là cặp phiên bản nằm trong phạm vi hỗ trợ và các API được ứng dụng sử dụng đã được kiểm thử.
+Do not assume client patch version must match server patch version. What matters is that the version pair sits within the supported range and the APIs your application calls are tested.
 
-### 5.2. Dependency Maven cho Java API Client
+### 5.2. Maven Dependencies for Java API Client
 
-Ví dụ khai báo phiên bản tập trung:
+Example centralized version declaration:
 
 ~~~xml
 <project>
@@ -272,17 +272,17 @@ Ví dụ khai báo phiên bản tập trung:
 </project>
 ~~~
 
-Chuỗi 9.x.y chỉ là placeholder minh họa. Thay bằng phiên bản cụ thể đã được phê duyệt trong ma trận tương thích của dự án. Nếu dependency management đã quản lý low-level REST Client, cần tránh khai báo một phiên bản khác gây xung đột.
+The string `9.x.y` is an illustrative placeholder. Replace it with a concrete version approved in your project's compatibility matrix. If dependency management already manages the low-level REST Client, avoid declaring a conflicting version.
 
-Sau khi thay đổi, kiểm tra dependency tree để bảo đảm không còn nhiều phiên bản client hoặc thư viện HTTP không tương thích cùng xuất hiện.
+After updating, inspect the dependency tree to ensure multiple client versions or incompatible HTTP libraries are not pulled in together.
 
-## 6. Khởi tạo Java API Client và quản lý transport
+## 6. Initializing Java API Client and Managing Transport
 
-Java API Client sử dụng transport để gửi REST request và mapper để chuyển đổi JSON thành kiểu Java.
+Java API Client uses a transport to send REST requests and a mapper to convert JSON to Java types.
 
-### 6.1. Tạo client tối thiểu
+### 6.1. Minimal Client Creation
 
-Ví dụ tạo client bằng low-level REST Client và Jackson JSON-P mapper:
+Example building a client using low-level REST Client and Jackson JSON-P mapper:
 
 ~~~java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -310,11 +310,11 @@ public final class ElasticsearchClientFactory {
 }
 ~~~
 
-Đoạn code minh họa cách ghép client, transport và JSON mapper. Trong ứng dụng thật, không nên tạo một client mới cho mỗi request. Hãy tạo một client dùng chung theo vòng đời ứng dụng, quản lý đóng transport khi ứng dụng dừng và cấu hình xác thực/TLS phù hợp.
+This snippet illustrates wiring client, transport, and JSON mapper. In real applications, never instantiate a new client per request. Share a client across the application lifecycle, close the transport cleanly on shutdown, and configure authentication/TLS appropriately.
 
-### 6.2. Quản lý vòng đời trong Spring
+### 6.2. Lifecycle Management in Spring
 
-Có thể đăng ký low-level REST Client thành bean để Spring đóng kết nối khi context dừng:
+Register the low-level REST Client as a bean so Spring closes connections when the context stops:
 
 ~~~java
 @Configuration
@@ -346,31 +346,31 @@ public class ElasticsearchConfiguration {
 }
 ~~~
 
-Đây là cấu hình tối thiểu cho mục đích minh họa. Môi trường thật cần cấu hình CA certificate, xác thực, connection timeout, socket timeout, connection pool, proxy nếu có và cách quản lý secret. Không đặt mật khẩu hoặc API key trực tiếp trong source code.
+This is a minimal configuration for illustration. Production environments must configure CA certificates, authentication, connection timeouts, socket timeouts, connection pools, proxies if any, and secret management. Never hardcode passwords or API keys in source code.
 
-Nếu Spring Boot hoặc Spring Data đã tự cấu hình client, hãy kiểm tra bean hiện có trước khi tạo thêm một transport độc lập. Hai client cùng kết nối một cluster có thể tạo connection pool và cấu hình timeout khác nhau, gây khó quan sát.
+If Spring Boot or Spring Data already auto-configures a client, inspect existing beans before registering another standalone transport. Two clients connecting to the same cluster may have differing connection pools and timeouts, complicating observability.
 
-### 6.3. Cấu hình TLS và xác thực
+### 6.3. Configuring TLS and Authentication
 
-Các điều kiện cần kiểm tra:
+Verify these conditions:
 
-- HTTPS được bật và client tin cậy CA của Elasticsearch.
-- Hostname verification không bị vô hiệu hóa tùy tiện.
-- Basic authentication hoặc API key được truyền qua cấu hình secret.
-- API key có đúng quyền cluster/index cho workload.
-- Certificate được xoay vòng mà không làm ứng dụng mất kết nối kéo dài.
-- Timeout và retry không tạo ra request trùng hoặc tải tăng đột biến.
-- Connection pool đủ cho concurrency thực tế.
+- HTTPS is enabled and the client trusts Elasticsearch's CA.
+- Hostname verification is not disabled arbitrarily.
+- Basic authentication or API keys are injected via secret configuration.
+- API keys hold the right cluster/index privileges for the workload.
+- Certificates rotate without causing prolonged application disconnects.
+- Timeouts and retries do not generate duplicate requests or load spikes.
+- Connection pools are sized for actual concurrency.
 
-Trong môi trường phát triển có thể dùng cấu hình đơn giản, nhưng không đưa trust-all certificate hoặc tắt hostname verification vào môi trường production.
+Simple settings may work in development, but never ship trust-all certificates or disabled hostname verification to production.
 
-## 7. Chuyển đổi request và response từ HLRC sang Java API Client
+## 7. Migrating Requests and Responses from HLRC to Java API Client
 
-Phần khó nhất của migration thường nằm ở code gọi API, cách biểu diễn query và xử lý response.
+The hardest part of migration usually lies in API call sites, query representation, and response handling.
 
-### 7.1. So sánh cách tạo Search request
+### 7.1. Comparing Search Request Construction
 
-Ví dụ với HLRC:
+Example with HLRC:
 
 ~~~java
 SearchRequest request = new SearchRequest("products");
@@ -386,7 +386,7 @@ SearchResponse response = oldClient.search(
 );
 ~~~
 
-Tương đương với Java API Client:
+Equivalent with Java API Client:
 
 ~~~java
 SearchResponse<Product> response = client.search(
@@ -402,13 +402,13 @@ SearchResponse<Product> response = client.search(
 );
 ~~~
 
-Java API Client dùng builder lambda và kiểu request được sinh từ API specification. Response có thể được ánh xạ vào class domain như Product thông qua JSON mapper.
+Java API Client uses builder lambdas and typed requests generated from the API specification. Responses can map directly into domain classes like `Product` through the JSON mapper.
 
-Hai class SearchResponse của HLRC và Java API Client nằm ở package khác nhau. Khi migration, cần xóa import cũ và kiểm tra những tên class trùng nhau để tránh dùng nhầm kiểu.
+HLRC and Java API Client `SearchResponse` classes live in different packages. During migration, remove old imports and check colliding class names to avoid mixing types accidentally.
 
-### 7.2. Đọc hit và metadata
+### 7.2. Reading Hits and Metadata
 
-Ví dụ đọc kết quả:
+Example reading results:
 
 ~~~java
 for (Hit<Product> hit : response.hits().hits()) {
@@ -416,26 +416,26 @@ for (Hit<Product> hit : response.hits().hits()) {
     Double score = hit.score();
     Product product = hit.source();
 
-    // Xử lý document và metadata theo hợp đồng ứng dụng
+    // Process document and metadata per application contract
 }
 ~~~
 
-Cần kiểm tra:
+Verify:
 
-- _id và _index có được giữ khi ứng dụng cần truy vết không.
-- _score có thể null trong một số kiểu truy vấn/sort hay không.
-- _source có thể thiếu hoặc không được yêu cầu hay không.
-- total hits có relation là eq hay gte.
-- Response có timed_out hoặc shard failure không.
-- Field được deserialize có đúng kiểu domain không.
+- Whether `_id` and `_index` are preserved when the application needs tracing.
+- Whether `_score` can be null for certain query/sort types.
+- Whether `_source` can be missing or omitted.
+- Whether total hits relation is `eq` or `gte`.
+- Whether the response reports `timed_out` or shard failures.
+- Whether deserialized fields match domain types accurately.
 
-Không chỉ so sánh danh sách source object. Một ứng dụng có thể phụ thuộc vào score, sort values, highlight, aggregations, inner hits hoặc shard metadata; các trường này cũng phải được chuyển đổi.
+Do not compare only the list of source objects. An application may depend on scores, sort values, highlights, aggregations, inner hits, or shard metadata; those fields must be migrated too.
 
-### 7.3. Chuyển Query DSL và kiểu JSON động
+### 7.3. Migrating Query DSL and Dynamic JSON Types
 
-Java API Client có kiểu dữ liệu cho các query phổ biến như match, term, bool, range và nested. Với cấu trúc JSON linh hoạt, có thể dùng JsonData hoặc kiểu JSON tương ứng.
+Java API Client provides typed builders for common queries such as `match`, `term`, `bool`, `range`, and `nested`. For flexible JSON structures, `JsonData` or corresponding JSON types can be used.
 
-Ví dụ bool query:
+Example `bool` query:
 
 ~~~java
 SearchResponse<Product> response = client.search(
@@ -461,13 +461,13 @@ SearchResponse<Product> response = client.search(
 );
 ~~~
 
-Khi chuyển query builder, hãy giữ nguyên logic nghiệp vụ: filter phải tiếp tục nằm trong filter context, điều kiện relevance phải nằm đúng vị trí, nested query phải giữ path và quan hệ, sort phải có tie-breaker nếu cần pagination.
+When translating query builders, keep business logic identical: filters must stay in filter context, relevance clauses in their proper places, `nested` queries must retain paths and relationships, and sorts must preserve tie-breakers for pagination.
 
-Không thay đổi cách xây query chỉ để code mới trông ngắn hơn. Tách migration API khỏi thay đổi ranking giúp xác định nguyên nhân khi kết quả khác nhau.
+Do not rewrite query logic merely to make the new code look shorter. Separating API migration from ranking adjustments makes it clear why results might differ.
 
-### 7.4. Chuyển Bulk và xử lý partial failure
+### 7.4. Migrating Bulk and Handling Partial Failures
 
-Bulk API có thể trả response tổng thể thành công trong khi một số item thất bại. Logic xử lý phải đọc từng item:
+The Bulk API can return an overall successful response while individual items fail. Processing logic must inspect each item:
 
 ~~~java
 BulkResponse response = client.bulk(
@@ -484,160 +484,160 @@ BulkResponse response = client.bulk(
 if (response.errors()) {
     for (BulkResponseItem item : response.items()) {
         if (item.error() != null) {
-            // Ghi nhận item lỗi và phân loại nguyên nhân
+            // Record failed item and classify root cause
         }
     }
 }
 ~~~
 
-Đây là một thao tác index minh họa. Khi migration, cần giữ các quy tắc đang có về:
+This illustrates a single index operation. During migration, preserve existing rules for:
 
-- Batch size và giới hạn payload.
-- External versioning hoặc optimistic concurrency.
-- Retry riêng cho lỗi tạm thời.
-- Không retry mù quáng lỗi mapping hoặc dữ liệu.
-- Dead-letter queue cho item không thể xử lý.
-- Kiểm tra kết quả từng item trước khi commit offset của consumer.
+- Batch sizes and payload limits.
+- External versioning or optimistic concurrency.
+- Targeted retries for transient errors.
+- Not blindly retrying mapping or bad-data errors.
+- Dead-letter queues for unprocessable items.
+- Inspecting per-item results before committing consumer offsets.
 
-Không xem HTTP 200 hoặc response.errors() bằng false là bằng chứng duy nhất cho toàn bộ luồng ingest. Cần xác minh document cuối cùng trong index và độ trễ searchable theo tiêu chí ứng dụng.
+Do not treat HTTP 200 or `response.errors() == false` as sole proof for the entire ingest pipeline. Verify final documents in the index and searchable freshness against application criteria.
 
-### 7.5. Chuẩn hóa lỗi và timeout
+### 7.5. Standardizing Errors and Timeouts
 
-Khi thay client, exception class và cách truy cập chi tiết lỗi có thể khác. Nên xây adapter để chuyển lỗi client thành loại lỗi nghiệp vụ ổn định, ví dụ:
+When switching clients, exception classes and error detail accessors may differ. Build an adapter translating client exceptions into stable domain error categories, for example:
 
-| Loại lỗi | Hành vi ứng dụng |
+| Error Type | Application Behavior |
 |---|---|
-| Lỗi xác thực hoặc quyền | Dừng retry, cảnh báo cấu hình |
-| Request không hợp lệ | Trả lỗi đầu vào hoặc lỗi triển khai |
-| Version conflict | Xử lý xung đột hoặc đọc lại trạng thái |
-| 429 / quá tải | Retry có backoff và giới hạn |
-| Timeout / mất kết nối | Phân biệt kết quả chưa biết với thao tác chắc chắn thất bại |
-| Bulk item failure | Phân loại từng item và gửi DLQ khi cần |
-| Shard failure / partial result | Áp dụng chính sách endpoint strict hoặc partial |
+| Authentication or permission error | Stop retrying, alert on configuration |
+| Invalid request | Return input error or implementation bug |
+| Version conflict | Handle conflict or re-read state |
+| 429 / overload | Retry with backoff and cap |
+| Timeout / connection drop | Distinguish unknown outcome from confirmed failure |
+| Bulk item failure | Classify per item and route to DLQ if needed |
+| Shard failure / partial result | Apply strict or partial endpoint policy |
 
-Timeout ở phía client không chứng minh server chưa thực hiện thao tác. Với request ghi, client có thể mất response sau khi server đã ghi thành công. Vì vậy, retry phải dựa trên ID ổn định, version và tính idempotent.
+A client-side timeout does not prove the server failed to execute the operation. On writes, the client may lose the response after the server succeeded. Therefore, retries must rely on stable IDs, versioning, and idempotency.
 
-## 8. Chuyển đổi Spring Data Elasticsearch
+## 8. Migrating Spring Data Elasticsearch
 
-Ứng dụng dùng Spring Data có thêm một lớp tương thích giữa Spring Data, Spring Boot và Elasticsearch client.
+Applications using Spring Data add another compatibility layer across Spring Data, Spring Boot, and the Elasticsearch client.
 
-### 8.1. Kiểm tra release train
+### 8.1. Checking the Release Train
 
-Trước khi nâng Spring Data Elasticsearch, cần xác định:
+Before upgrading Spring Data Elasticsearch, determine:
 
-- Phiên bản Spring Boot.
-- Phiên bản Spring Data Elasticsearch.
-- Phiên bản Elasticsearch server.
-- Client được Spring Data sử dụng trong release train đó.
-- Phiên bản Java runtime.
-- Các custom converter, repository method và query annotation.
+- Spring Boot version.
+- Spring Data Elasticsearch version.
+- Elasticsearch server version.
+- Underlying client used by Spring Data in that release train.
+- Java runtime version.
+- Custom converters, repository methods, and query annotations.
 
-Không nâng riêng elasticsearch-java lên một major mới rồi kỳ vọng Spring Data cũ tự tương thích. Spring Data có thể được xây dựng và kiểm thử với một client line cụ thể.
+Never bump `elasticsearch-java` independently to a new major version expecting older Spring Data to work automatically. Spring Data is built and tested against a specific client line.
 
-### 8.2. Kiểm tra các abstraction đang dùng
+### 8.2. Auditing Active Abstractions
 
-Rà soát:
+Review:
 
-- ElasticsearchRepository và derived query methods.
-- ElasticsearchOperations hoặc ElasticsearchTemplate.
-- Mapping annotations như Document, Field và Id.
-- Custom conversions và entity callbacks.
-- NativeQuery, CriteriaQuery và query builder.
-- Bulk operations và refresh policy.
-- Custom client configuration và transport bean.
+- `ElasticsearchRepository` and derived query methods.
+- `ElasticsearchOperations` or `ElasticsearchTemplate`.
+- Mapping annotations such as `Document`, `Field`, and `Id`.
+- Custom conversions and entity callbacks.
+- `NativeQuery`, `CriteriaQuery`, and query builders.
+- Bulk operations and refresh policies.
+- Custom client configurations and transport beans.
 
-Sau khi nâng Spring Data, chạy integration test cho repository và template. Một method repository biên dịch thành công không bảo đảm generated query vẫn có semantics giống phiên bản cũ.
+After upgrading Spring Data, run integration tests for repositories and templates. A repository method that compiles cleanly does not guarantee the generated query keeps old-version semantics.
 
-### 8.3. Tránh tạo hai đường truy cập không kiểm soát
+### 8.3. Avoiding Two Uncontrolled Access Paths
 
-Nếu ứng dụng vừa dùng Spring Data vừa gọi Java API Client trực tiếp, hãy xác định rõ trách nhiệm từng lớp. Ví dụ:
+If an application uses both Spring Data and direct Java API Client calls, define clear responsibilities per layer. For example:
 
-- Repository quản lý CRUD và truy vấn nghiệp vụ thông thường.
-- Java API Client trực tiếp phục vụ một số API mới chưa có abstraction tương ứng.
-- Một adapter chung quản lý timeout, lỗi, tracing và xác thực.
+- Repositories handle standard CRUD and business queries.
+- Direct Java API Client handles newer APIs lacking an abstraction.
+- A shared adapter governs timeouts, errors, tracing, and authentication.
 
-Không để mỗi module tự tạo RestClient, tự chọn timeout và tự cấu hình credentials. Cách đó khiến việc xoay vòng certificate, giới hạn kết nối và quan sát lỗi trở nên khó khăn.
+Never let individual modules create their own `RestClient`, pick arbitrary timeouts, or configure credentials independently. That makes certificate rotation, connection limiting, and error observability difficult.
 
-## 9. Xây dựng bộ kiểm thử tương thích
+## 9. Building a Compatibility Test Suite
 
-Kiểm thử tương thích phải dùng đúng phiên bản server đích, client đích, mapping và plugin dự kiến triển khai.
+Compatibility tests must run against the exact target server version, target client, mappings, and plugins planned for deployment.
 
-### 9.1. Contract test cho REST API
+### 9.1. REST API Contract Tests
 
-Với mỗi API ứng dụng sử dụng, lưu:
+For each API called by the application, capture:
 
-- HTTP method và path.
-- Query parameters và headers.
-- Request body đã chuẩn hóa.
-- Response body và các metadata cần dùng.
-- Error response mong đợi.
-- Phiên bản server và client.
-- Điều kiện dữ liệu ban đầu.
+- HTTP method and path.
+- Query parameters and headers.
+- Normalized request body.
+- Response body and required metadata.
+- Expected error responses.
+- Server and client versions.
+- Initial data preconditions.
 
-Contract test có thể so sánh response theo các field nghiệp vụ quan trọng. Không nên so sánh byte JSON nguyên văn nếu thứ tự field hoặc metadata không thuộc hợp đồng ứng dụng.
+Contract tests can compare responses on key business fields. Avoid exact raw JSON byte comparison when field order or non-contract metadata can vary.
 
-### 9.2. Integration test với phiên bản server đích
+### 9.2. Integration Tests Against the Target Server
 
-Tạo cluster kiểm thử hoặc môi trường tương đương phiên bản đích. Chạy các trường hợp:
+Spin up a test cluster or environment matching the target version. Exercise these cases:
 
-| Nhóm | Trường hợp kiểm thử |
+| Category | Test Cases |
 |---|---|
-| Kết nối | HTTPS, CA, xác thực, timeout và connection pool |
-| CRUD | Index, get, update và delete |
-| Search | Match, term, bool, range, nested và sort |
-| Pagination | PIT, search_after và PIT expiration |
-| Aggregation | Terms, metrics, composite và after_key |
-| Bulk | Batch thành công, lỗi một phần, retry và version conflict |
-| Mapping | Text, keyword, numeric, date, nested và multi-fields |
-| Error | 400, 401, 403, 404, 409, 429, 5xx và timeout |
-| Security | API key, role, tenant filter và field restrictions |
-| Observability | Log, metrics, trace và deprecation warning |
+| Connectivity | HTTPS, CA, authentication, timeouts, and connection pool |
+| CRUD | Index, get, update, and delete |
+| Search | `match`, `term`, `bool`, `range`, `nested`, and sort |
+| Pagination | PIT, `search_after`, and PIT expiration |
+| Aggregation | Terms, metrics, composite, and `after_key` |
+| Bulk | Successful batches, partial failures, retries, and version conflicts |
+| Mapping | `text`, `keyword`, numeric, `date`, `nested`, and multi-fields |
+| Errors | 400, 401, 403, 404, 409, 429, 5xx, and timeouts |
+| Security | API keys, roles, tenant filters, and field restrictions |
+| Observability | Logs, metrics, traces, and deprecation warnings |
 
-Dùng dữ liệu fixture cố định để có thể so sánh kết quả giữa client cũ và client mới.
+Use fixed data fixtures so outputs can be compared between old and new clients.
 
-### 9.3. Kiểm thử compatibility mode
+### 9.3. Testing Compatibility Mode
 
-Nếu dùng compatibility mode, phải kiểm tra riêng hai cấu hình:
+If using compatibility mode, test two configurations separately:
 
-1. Client cũ với header compatibility mode trên server đích.
-2. Client mới dùng API native của major version đích.
+1. Old client with compatibility mode headers against the target server.
+2. New client using native APIs of the target major version.
 
-So sánh kết quả correctness, error handling và metadata. Không chỉ kiểm tra request trả HTTP 200.
+Compare correctness, error handling, and metadata. Do not verify only HTTP 200.
 
-### 9.4. Regression test
+### 9.4. Regression Tests
 
-Các test quan trọng cần giữ trong pipeline CI:
+Critical tests to keep in CI pipelines:
 
-- Query nghiệp vụ có đáp án xác định.
-- Filter và tenant isolation.
-- Pagination không trùng hoặc thiếu.
-- Aggregation có đáp án độc lập.
-- Bulk partial failure và retry.
-- Mapping/analyzer contract.
-- Freshness sau ingest.
-- Response metadata mà ứng dụng phụ thuộc.
-- Deprecation warning không tăng ngoài danh sách đã được chấp thuận.
+- Business queries with deterministic expected answers.
+- Tenant filters and isolation.
+- Pagination without duplicates or gaps.
+- Aggregations with independently verified results.
+- Bulk partial failures and retries.
+- Mapping/analyzer contracts.
+- Post-ingest freshness.
+- Response metadata relied upon by the application.
+- No unexpected growth in deprecation warnings beyond approved exceptions.
 
-Performance benchmark nên được chạy trong môi trường ổn định riêng. CI thông thường có thể chạy smoke/performance sanity test nhẹ; không dùng latency của shared CI runner làm SLO production.
+Performance benchmarks belong in a dedicated stable environment. Standard CI can run lightweight smoke/sanity performance checks; never treat shared CI runner latency as a production SLO.
 
-## 10. Kế hoạch chuyển đổi client theo từng giai đoạn
+## 10. Phased Client Migration Plan
 
-Chuyển đổi client và nâng cấp server là hai thay đổi có thể phối hợp nhưng không nên gộp thành một lần thay đổi lớn nếu chưa có bằng chứng. Tách giai đoạn giúp xác định lỗi đến từ server version, client version hay code migration.
+Client migration and server upgrade can be coordinated, yet should not be bundled into one giant change without evidence. Separating phases clarifies whether errors come from server version, client version, or code migration.
 
-### 10.1. Giai đoạn 1 — Inventory và baseline
+### 10.1. Phase 1 — Inventory and Baseline
 
-- Lập danh sách module đang gọi Elasticsearch.
-- Ghi client version và API call site.
-- Thu thập deprecation warning và migration report.
-- Lưu request/response mẫu cho các luồng quan trọng.
-- Ghi baseline latency, throughput, error rate và freshness.
-- Chốt cặp phiên bản server/client đích.
+- List all modules calling Elasticsearch.
+- Record client versions and API call sites.
+- Collect deprecation warnings and migration reports.
+- Save sample requests/responses for critical workflows.
+- Record baseline latency, throughput, error rate, and freshness.
+- Lock the target server/client version pair.
 
-Đầu ra: ma trận tương thích, danh sách API cần sửa và bộ test baseline.
+Outputs: compatibility matrix, list of APIs needing updates, and baseline test suite.
 
-### 10.2. Giai đoạn 2 — Tạo adapter cho client
+### 10.2. Phase 2 — Build a Client Adapter
 
-Đưa việc gọi Elasticsearch qua một interface do ứng dụng sở hữu. Ví dụ:
+Route Elasticsearch calls through an application-owned interface. Example:
 
 ~~~java
 public interface ProductSearchGateway {
@@ -647,133 +647,133 @@ public interface ProductSearchGateway {
 }
 ~~~
 
-Cài đặt hiện tại có thể dùng HLRC, còn implementation mới dùng Java API Client. Service nghiệp vụ chỉ phụ thuộc interface. Cách này giúp chuyển từng use case mà không phải thay toàn bộ ứng dụng trong cùng một lần release.
+The existing implementation can use HLRC, while the new implementation uses Java API Client. Business services depend only on the interface. This lets you migrate use case by use case without rewriting the whole application in one release.
 
-Không đưa kiểu request/response riêng của HLRC ra khỏi adapter. Nếu service nghiệp vụ nhận SearchResponse của HLRC, việc thay client sẽ lan ra toàn bộ codebase.
+Do not leak HLRC-specific request/response types outside the adapter. If business services consume HLRC's `SearchResponse`, client replacement ripples across the entire codebase.
 
-### 10.3. Giai đoạn 3 — Chuyển từng nhóm API
+### 10.3. Phase 3 — Migrate by API Group
 
-Thứ tự có thể là:
+A sensible order is:
 
-1. Search và query builder.
+1. Search and query builders.
 2. Index/get/update/delete.
-3. Bulk ingest và xử lý lỗi từng item.
-4. Aggregation và pagination.
-5. Cluster/admin API.
-6. Plugin hoặc tính năng đặc thù.
+3. Bulk ingest and per-item error handling.
+4. Aggregations and pagination.
+5. Cluster/admin APIs.
+6. Plugins or specialized features.
 
-Mỗi nhóm có contract test và regression test riêng. Sau khi chuyển, so sánh kết quả client cũ và client mới trên cùng dataset.
+Each group gets its own contract and regression tests. After migrating, compare old and new client outputs on the same dataset.
 
-Nếu API nào chưa được Java API Client biểu diễn, có thể giữ một đường low-level REST được đóng gói trong adapter. Ghi rõ endpoint, request body và lý do dùng REST trực tiếp để tránh biến adapter thành một nơi gọi HTTP tùy tiện.
+If an API is not yet represented in Java API Client, keep a low-level REST escape hatch encapsulated inside the adapter. Document the endpoint, request body, and reason for direct REST usage so the adapter does not devolve into ad-hoc HTTP calls.
 
-### 10.4. Giai đoạn 4 — Chạy song song có kiểm soát
+### 10.4. Phase 4 — Controlled Parallel Execution
 
-Có thể dùng shadow request để gửi cùng truy vấn đọc qua client cũ và client mới, sau đó so sánh kết quả. Chỉ một kết quả được trả về người dùng; request shadow phải có giới hạn tải và không được tạo side effect.
+Use shadow requests to send identical read queries through old and new clients and compare outputs. Only one result is returned to the caller; shadow requests must be rate-limited and side-effect-free.
 
-Khi so sánh:
+When comparing:
 
-- So sánh tập ID và total hits.
-- So sánh sort order theo hợp đồng.
-- So sánh aggregation key/count.
-- So sánh metadata và partial result.
-- Ghi nhận chênh lệch score nhưng dùng tolerance hoặc metric relevance phù hợp.
-- Theo dõi latency và error riêng từng client.
+- Compare document ID sets and total hits.
+- Compare sort order against the contract.
+- Compare aggregation keys/counts.
+- Compare metadata and partial results.
+- Log score differences while applying appropriate tolerance or relevance metrics.
+- Track latency and errors separately per client.
 
-Không chạy song song các thao tác ghi nếu không có thiết kế idempotency và versioning rõ ràng. Hai client cùng index một document có thể gây ghi đè hoặc xung đột.
+Never shadow writes without explicit idempotency and versioning design. Two clients indexing the same document concurrently can cause overwrites or conflicts.
 
-### 10.5. Giai đoạn 5 — Canary và mở rộng
+### 10.5. Phase 5 — Canary and Expansion
 
-Triển khai client mới cho một phần traffic hoặc một nhóm instance:
+Roll out the new client to a subset of traffic or instances:
 
-1. Bắt đầu ở staging với dataset tương đương.
-2. Canary ở production với tỷ lệ nhỏ.
-3. Theo dõi error, timeout, 429, latency, connection pool và freshness.
-4. So sánh correctness và kết quả search với baseline.
-5. Tăng dần tỷ lệ khi các ngưỡng đều đạt.
-6. Dừng rollout nếu có vi phạm tiêu chí nghiêm trọng.
+1. Start in staging with an equivalent dataset.
+2. Canary in production at a small percentage.
+3. Monitor errors, timeouts, 429s, latency, connection pools, and freshness.
+4. Compare correctness and search results against baseline.
+5. Ramp traffic gradually as thresholds pass.
+6. Halt rollout if critical criteria are violated.
 
-Canary cần có metric phân biệt client version. Nếu không, lỗi của client mới có thể bị trộn với traffic client cũ và khó phát hiện.
+Canaries must emit metrics tagged by client version. Otherwise, errors from the new client blend into old-client traffic and go unnoticed.
 
-### 10.6. Giai đoạn 6 — Loại bỏ client cũ
+### 10.6. Phase 6 — Remove the Legacy Client
 
-Chỉ xóa HLRC sau khi:
+Remove HLRC only after:
 
-- Tất cả module đã chuyển.
-- Không còn call site hoặc dependency runtime dùng HLRC.
-- Các test tương thích và regression đều đạt.
-- Log không còn request phát sinh từ client cũ.
-- Hệ thống quan sát đủ thời gian qua các chu kỳ tải quan trọng.
-- Runbook và tài liệu triển khai đã cập nhật.
+- All modules have migrated.
+- No call sites or runtime dependencies use HLRC.
+- Compatibility and regression tests pass.
+- Logs show zero requests originating from the old client.
+- The system has been observed across key load cycles.
+- Runbooks and deployment docs are updated.
 
-Sau đó xóa dependency cũ, cấu hình cũ và adapter implementation cũ. Chạy lại dependency tree để xác nhận không có thư viện kéo HLRC trở lại gián tiếp.
+Then drop the old dependency, old configurations, and old adapter implementation. Re-run the dependency tree check to verify no transitive dependency pulls HLRC back in.
 
-## 11. Triển khai và phương án quay lại
+## 11. Deployment and Rollback Plan
 
-Migration cần có kế hoạch triển khai và rollback cụ thể trước khi mở rộng traffic.
+Migration requires a concrete deployment and rollback plan before expanding traffic.
 
-### 11.1. Các điều kiện trước rollout
+### 11.1. Pre-Rollout Prerequisites
 
-- Snapshot và phương án phục hồi dữ liệu đã được xác minh theo quy trình của hệ thống.
-- Cluster đích đã đạt health và shard allocation mong đợi.
-- Mapping, template, analyzer và plugin tương thích.
-- Client mới kết nối được bằng TLS và credentials production.
-- Smoke test, contract test và regression test đạt.
-- Dashboard có phân biệt client version.
-- Có ngưỡng dừng rollout và người chịu trách nhiệm.
+- Snapshots and data recovery procedures are verified per system standards.
+- Target cluster has reached expected health and shard allocation.
+- Mappings, templates, analyzers, and plugins are compatible.
+- New client connects using production TLS and credentials.
+- Smoke, contract, and regression tests pass.
+- Dashboards differentiate client versions.
+- Rollout stop thresholds and responsible owners are assigned.
 
-Nếu thay đổi server major version, phải tuân theo upgrade path được hỗ trợ riêng của Elasticsearch. Không dùng REST compatibility mode để thay thế quy trình nâng cấp cluster.
+If changing server major versions, follow Elasticsearch's dedicated supported upgrade path. Never use REST compatibility mode as a substitute for proper cluster upgrade procedures.
 
-### 11.2. Rollback ứng dụng
+### 11.2. Application Rollback
 
-Nếu client mới gây lỗi, rollback ứng dụng về artifact đã biết hoạt động, cấu hình client trước đó và tỷ lệ traffic cũ. Cần xác nhận client cũ còn nằm trong ma trận tương thích với server đang chạy.
+If the new client causes errors, roll the application back to a known-good artifact, previous client config, and prior traffic split. Confirm the old client remains in the compatibility matrix for the running server.
 
-Nếu client mới đã ghi dữ liệu với mapping hoặc semantics khác, rollback code có thể không đủ. Phải đánh giá khả năng đọc dữ liệu đã ghi, version và schema trước khi quay lại.
+If the new client wrote data with altered mappings or semantics, code rollback alone may be insufficient. Evaluate readability, versioning, and schema compatibility of written data before reverting.
 
-Rollback ứng dụng không đồng nghĩa có thể hạ phiên bản Elasticsearch server. Downgrade server có thể không được hỗ trợ hoặc cần khôi phục từ snapshot theo quy trình riêng. Không thực hiện server downgrade tùy tiện.
+Application rollback does not mean downgrading the Elasticsearch server. Server downgrade may be unsupported or require snapshot restore via a dedicated procedure. Never attempt an ad-hoc server downgrade.
 
-### 11.3. Tiêu chí dừng rollout
+### 11.3. Rollout Stop Criteria
 
-Ví dụ:
+Examples:
 
-- Error rate vượt ngưỡng đã duyệt trong hai cửa sổ quan sát liên tiếp.
-- p95 hoặc p99 vượt SLO kéo dài.
-- Tenant isolation có bất kỳ vi phạm nào.
-- Bulk failure hoặc DLQ tăng vượt ngưỡng.
-- Freshness lag tăng không phục hồi.
-- Kết quả correctness hoặc relevance giảm dưới ngưỡng.
+- Error rate exceeds approved threshold across two consecutive observation windows.
+- Sustained p95 or p99 SLO breach.
+- Any tenant isolation violation.
+- Bulk failures or DLQ rates exceed threshold.
+- Freshness lag grows without recovering.
+- Correctness or relevance drops below threshold.
 
-Các giá trị cụ thể phải lấy từ SLO dự án. Với lỗi phân quyền hoặc rò rỉ dữ liệu, dừng rollout ngay khi có bằng chứng xác nhận.
+Concrete thresholds must come from project SLOs. For authorization bugs or data leaks, halt rollout immediately upon confirmed evidence.
 
-## 12. Ví dụ kế hoạch chuyển HLRC sang Java API Client
+## 12. Example Plan for Migrating HLRC to Java API Client
 
-Giả sử ứng dụng hiện dùng HLRC để tìm kiếm và index sản phẩm, còn mục tiêu là Java API Client trên Elasticsearch major version mới.
+Suppose an application uses HLRC to search and index products, targeting Java API Client on a new Elasticsearch major version.
 
-| Tuần/giai đoạn | Công việc | Đầu ra | Điều kiện hoàn thành |
+| Week/Phase | Work | Deliverable | Exit Criteria |
 |---|---|---|---|
-| 1. Inventory | Tìm client, dependency và API call site | Ma trận tương thích | Không còn module chưa được kiểm kê |
-| 2. Deprecation scan | Chạy migration API và thu warning | Danh sách API cần sửa | Có owner và hướng xử lý |
-| 3. Adapter | Xây interface và implementation mới | Gateway dùng Java API Client | Unit/contract test đạt |
-| 4. API migration | Chuyển Search, CRUD, Bulk, Aggregation | Code mới | Regression test đạt |
-| 5. Integration | Chạy trên server đích | Báo cáo compatibility | Không có lỗi blocker |
-| 6. Shadow/canary | So sánh kết quả và mở traffic dần | Báo cáo production | SLO và correctness đạt |
-| 7. Cleanup | Loại HLRC và cấu hình cũ | Dependency sạch | Không còn call site cũ |
+| 1. Inventory | Find clients, dependencies, and API call sites | Compatibility matrix | No uninventoried modules remain |
+| 2. Deprecation scan | Run Migration API and collect warnings | List of APIs to fix | Owners and plans assigned |
+| 3. Adapter | Build interface and new implementation | Gateway using Java API Client | Unit/contract tests pass |
+| 4. API migration | Migrate Search, CRUD, Bulk, Aggregations | Updated code | Regression tests pass |
+| 5. Integration | Run against target server | Compatibility report | Zero blocker issues |
+| 6. Shadow/canary | Compare outputs and ramp traffic | Production report | SLO and correctness met |
+| 7. Cleanup | Remove HLRC and old configs | Clean dependencies | Zero legacy call sites remain |
 
-Ví dụ checklist migration cho một endpoint search:
+Example migration checklist for one search endpoint:
 
 ~~~text
-[ ] Ghi lại request HLRC và response hiện tại
-[ ] Chuyển query builder sang Java API Client
-[ ] Giữ nguyên tenant filter và business filter
-[ ] Giữ sort, pagination và total-hit semantics
-[ ] Kiểm tra highlight, aggregations và metadata cần dùng
-[ ] So sánh tập ID trên cùng dataset
-[ ] Kiểm tra timeout, shard failure và error mapping
-[ ] Đo latency và throughput
-[ ] Chạy canary và theo dõi metric theo client version
-[ ] Gỡ code cũ sau khi rollout ổn định
+[ ] Capture current HLRC request and response
+[ ] Translate query builder to Java API Client
+[ ] Preserve tenant filters and business filters
+[ ] Preserve sort, pagination, and total-hit semantics
+[ ] Verify highlights, aggregations, and required metadata
+[ ] Compare ID sets on the same dataset
+[ ] Verify timeouts, shard failures, and error mapping
+[ ] Measure latency and throughput
+[ ] Run canary and monitor metrics by client version
+[ ] Remove old code after rollout stabilizes
 ~~~
 
-Báo cáo migration có thể lưu theo cấu trúc:
+A migration report can be stored in this format:
 
 ~~~json
 {
@@ -801,64 +801,63 @@ Báo cáo migration có thể lưu theo cấu trúc:
 }
 ~~~
 
-Các giá trị chỉ minh họa. Báo cáo thực tế phải ghi phiên bản cụ thể, ngưỡng chấp nhận, thời gian đo và bằng chứng.
+Values are illustrative only. Real reports must record concrete versions, acceptance thresholds, measurement windows, and evidence.
 
-## 13. Những lỗi thường gặp khi migration
+## 13. Common Errors During Migration
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| 406 Not Acceptable | Media type hoặc compatibility header không phù hợp | Kiểm tra Accept và Content-Type |
-| 400 Bad Request | Endpoint, query hoặc tham số không hợp lệ | So sánh request với API spec phiên bản đích |
-| 401 Unauthorized | Credentials hoặc API key sai/hết hạn | Kiểm tra secret và quyền xác thực |
-| 403 Forbidden | Role thiếu quyền index/cluster | Kiểm tra privilege theo API thực tế |
-| 404 Not Found | Endpoint hoặc resource không tồn tại | Kiểm tra API đã đổi hoặc index/alias sai |
-| 409 Conflict | Version conflict hoặc optimistic concurrency | Đọc lại version và xử lý xung đột |
-| 429 Too Many Requests | Quá tải hoặc giới hạn tài nguyên | Backoff, giới hạn concurrency và batch |
-| Deserialize error | Response field hoặc JSON shape thay đổi | Kiểm tra mapper và kiểu Java |
-| Query trả kết quả khác | Mapping, analyzer, default hoặc semantics thay đổi | Chạy query regression và kiểm tra dữ liệu |
-| Latency tăng | Connection pool, timeout, retry hoặc query plan khác | Đo riêng transport, query và cluster |
-| Client không đóng kết nối | Vòng đời transport không được quản lý | Quản lý client dùng chung và đóng khi shutdown |
+| 406 Not Acceptable | Incompatible media type or compatibility header | Check `Accept` and `Content-Type` |
+| 400 Bad Request | Invalid endpoint, query, or parameter | Compare request against target API spec |
+| 401 Unauthorized | Wrong or expired credentials or API key | Check secrets and auth permissions |
+| 403 Forbidden | Role lacks index/cluster privileges | Check privileges against actual APIs |
+| 404 Not Found | Endpoint or resource does not exist | Check changed APIs or wrong index/alias |
+| 409 Conflict | Version conflict or optimistic concurrency | Re-read version and handle conflict |
+| 429 Too Many Requests | Overload or resource throttling | Backoff, cap concurrency and batch sizes |
+| Deserialize error | Changed response fields or JSON shape | Inspect mapper and Java types |
+| Query returns different results | Changed mappings, analyzers, defaults, or semantics | Run query regressions and check data |
+| Increased latency | Connection pool, timeouts, retries, or query plan differences | Measure transport, query, and cluster separately |
+| Client leaks connections | Unmanaged transport lifecycle | Share client instance and close on shutdown |
 
-Không xử lý mọi lỗi bằng cách tăng timeout hoặc retry. Lỗi 400, 401, 403 và 404 thường cần sửa request hoặc cấu hình; retry liên tục chỉ làm tăng tải và che khuất nguyên nhân.
+Do not handle every error by raising timeouts or adding retries. 400, 401, 403, and 404 errors usually require fixing the request or configuration; endless retries just amplify load and hide root causes.
 
-## 14. Checklist hoàn tất chuyển đổi máy khách
+## 14. Client Migration Completion Checklist
 
-**Trước khi thay đổi**
+**Before making changes**
 
-- [ ] Ghi phiên bản Elasticsearch server và từng node.
-- [ ] Kiểm kê mọi client, transport và dependency.
-- [ ] Lập danh sách endpoint và API call site.
-- [ ] Chạy migration/deprecation scan nếu phiên bản hỗ trợ.
-- [ ] Đối chiếu breaking changes và compatibility matrix.
-- [ ] Lưu baseline correctness, relevance, latency và freshness.
+- [ ] Record Elasticsearch server and individual node versions.
+- [ ] Inventory all clients, transports, and dependencies.
+- [ ] List endpoints and API call sites.
+- [ ] Run migration/deprecation scans if supported by the version.
+- [ ] Cross-check breaking changes and compatibility matrix.
+- [ ] Save correctness, relevance, latency, and freshness baselines.
 
-**Trong khi chuyển đổi**
+**During migration**
 
-- [ ] Dùng adapter để cô lập client khỏi nghiệp vụ.
-- [ ] Cấu hình đúng REST API compatibility mode nếu cần.
-- [ ] Chuyển Search, CRUD, Bulk và Aggregation theo từng nhóm.
-- [ ] Giữ nguyên tenant filter, versioning và idempotency.
-- [ ] Chuẩn hóa exception, timeout và retry.
-- [ ] Quản lý TLS, credentials và transport lifecycle.
-- [ ] Kiểm tra dependency tree và tránh trộn major version.
+- [ ] Use an adapter to isolate client details from business logic.
+- [ ] Configure REST API compatibility mode properly if needed.
+- [ ] Migrate Search, CRUD, Bulk, and Aggregations incrementally.
+- [ ] Preserve tenant filters, versioning, and idempotency.
+- [ ] Standardize exceptions, timeouts, and retries.
+- [ ] Manage TLS, credentials, and transport lifecycle.
+- [ ] Check dependency tree and avoid mixing major versions.
 
-**Trước rollout**
+**Before rollout**
 
-- [ ] Contract test và integration test đạt trên server đích.
-- [ ] Mapping, analyzer, plugin và index template tương thích.
-- [ ] Bulk partial failure và pagination đã được kiểm tra.
-- [ ] Shadow/canary có metric riêng theo client version.
-- [ ] Có ngưỡng dừng và rollback ứng dụng.
-- [ ] Runbook và tài liệu cấu hình đã cập nhật.
+- [ ] Contract and integration tests pass against target server.
+- [ ] Mappings, analyzers, plugins, and index templates are compatible.
+- [ ] Bulk partial failures and pagination verified.
+- [ ] Shadow/canary emits metrics segmented by client version.
+- [ ] Stop thresholds and application rollback plan exist.
+- [ ] Runbooks and configuration documentation updated.
 
-**Sau rollout**
+**After rollout**
 
-- [ ] Theo dõi error, p95/p99, 429, freshness và shard failure.
-- [ ] Không còn deprecation warning chưa xử lý.
-- [ ] Không còn call site sử dụng client cũ.
-- [ ] Loại bỏ dependency và cấu hình cũ.
-- [ ] Xác nhận rollback path không phụ thuộc vào downgrade server.
-- [ ] Lưu báo cáo và ma trận tương thích cuối cùng.
+- [ ] Monitor errors, p95/p99, 429s, freshness, and shard failures.
+- [ ] No unresolved deprecation warnings remain.
+- [ ] No call sites still use the legacy client.
+- [ ] Legacy dependencies and configurations removed.
+- [ ] Confirmed rollback path does not rely on server downgrade.
+- [ ] Final report and compatibility matrix archived.
 
-Chuyển đổi client an toàn bắt đầu từ việc biết chính xác ứng dụng đang gọi API nào, sau đó xác minh cặp phiên bản server/client và chuyển từng nhóm chức năng qua adapter. REST API compatibility mode có thể hỗ trợ giai đoạn chuyển tiếp trong phạm vi được tài liệu hóa; contract test, integration test, canary và quan sát production mới chứng minh ứng dụng đã sẵn sàng dùng client mới lâu dài.
-
+Safe client migration starts by knowing precisely which APIs your application calls, verifying server/client version pairs, and transitioning functional groups behind an adapter. REST API compatibility mode supports transitional phases within documented bounds; contract tests, integration tests, canaries, and production monitoring are what prove the application is ready to run on the new client long-term.

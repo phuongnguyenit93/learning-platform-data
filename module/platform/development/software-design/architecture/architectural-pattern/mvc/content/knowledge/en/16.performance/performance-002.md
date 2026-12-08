@@ -1,27 +1,27 @@
-# Giảm truy vấn lặp và hiện tượng N+1
+# Reducing Repeated Queries and the N+1 Problem
 
-Một trang danh sách công việc có thể chỉ hiển thị 20 dòng, nhưng máy chủ lại gửi hơn 20 câu truy vấn đến cơ sở dữ liệu. Nguyên nhân thường không nằm ở số lượng phần tử HTML mà ở cách ORM tải các quan hệ. Ứng dụng lấy danh sách công việc bằng một truy vấn, sau đó mỗi lần đọc người phụ trách hoặc bình luận của một công việc lại phát sinh thêm một truy vấn. Đây là hiện tượng **N+1 query**.
+A task list page may display only 20 rows, yet the server sends more than 20 queries to the database. The cause is usually not the number of HTML elements, but how the ORM loads relationships. The application fetches the list of tasks in one query, and then each time it reads a task's assignee or comments, an extra query is issued. This is the **N+1 query** phenomenon.
 
-Trong ứng dụng Model–View–Controller (MVC), N+1 thường xuất hiện khi Service trả entity có quan hệ lazy, rồi Controller hoặc View truy cập quan hệ đó trong vòng lặp. Trang vẫn hiển thị đúng, nhưng thời gian phản hồi tăng theo số bản ghi. Khi dữ liệu tăng từ 10 lên 100 hoặc 1.000 dòng, số lần trao đổi với database có thể tăng tương ứng.
+In a Model–View–Controller (MVC) application, N+1 often appears when a Service returns entities with lazy relationships, and the Controller or View accesses those relationships inside a loop. The page still renders correctly, but response time grows with the number of records. As data scales from 10 to 100 or 1,000 rows, the number of round trips to the database can grow proportionally.
 
-Bài học dùng Spring MVC, Spring Data JPA và Hibernate để giải thích cách phát hiện và giảm truy vấn lặp. Trọng tâm là chọn dữ liệu phù hợp với màn hình, tải quan hệ có chủ đích, phân trang an toàn và đo số truy vấn thực tế.
+This lesson uses Spring MVC, Spring Data JPA, and Hibernate to explain how to detect and reduce repeated queries. The focus is on selecting data tailored to the screen, loading relationships intentionally, paginating safely, and measuring actual query counts.
 
-## 1. N+1 query là gì?
+## 1. What Is an N+1 Query?
 
-N+1 là mẫu truy vấn trong đó ứng dụng thực hiện:
+N+1 is a query pattern in which the application executes:
 
-1. Một truy vấn lấy danh sách N bản ghi chính.
-2. N truy vấn bổ sung, thường là một truy vấn cho mỗi bản ghi để lấy dữ liệu liên quan.
+1. One query to fetch a list of N primary records.
+2. N additional queries, usually one per record, to fetch related data.
 
-Tổng số truy vấn xấp xỉ `1 + N`. Nếu một màn hình có nhiều quan hệ được tải riêng, số truy vấn có thể còn cao hơn.
+The total query count is approximately `1 + N`. If a screen has multiple relationships loaded separately, the query count can be even higher.
 
-Ví dụ, trang danh sách công việc cần hiển thị tiêu đề và tên người phụ trách. Mã truy vấn ban đầu chỉ lấy các công việc:
+For example, a task list page needs to show each task's title and assignee's name. The initial query only fetches tasks:
 
 ```java
 List<Task> tasks = taskRepository.findByProjectId(projectId);
 ```
 
-Entity `Task` có quan hệ lazy đến `User`:
+The `Task` entity has a lazy relationship to `User`:
 
 ```java
 @Entity
@@ -36,59 +36,59 @@ public class Task {
 }
 ```
 
-Khi View đọc `task.getAssignee().getDisplayName()` cho từng dòng, Hibernate có thể phát sinh SQL như sau:
+When the View reads `task.getAssignee().getDisplayName()` for each row, Hibernate may emit SQL like this:
 
 ```sql
--- Truy vấn 1: lấy N công việc
+-- Query 1: fetch N tasks
 SELECT t.id, t.title, t.assignee_id
 FROM task t
 WHERE t.project_id = ?;
 
--- Truy vấn 2: lấy người phụ trách của công việc thứ nhất
+-- Query 2: fetch assignee of the first task
 SELECT u.id, u.display_name
 FROM app_user u
 WHERE u.id = ?;
 
--- Truy vấn 3: lấy người phụ trách của công việc thứ hai
+-- Query 3: fetch assignee of the second task
 SELECT u.id, u.display_name
 FROM app_user u
 WHERE u.id = ?;
 
--- ... tiếp tục cho các công việc còn lại
+-- ... continues for the remaining tasks
 ```
 
-Nếu danh sách có 50 công việc và mỗi công việc tham chiếu đến một người phụ trách khác nhau, ứng dụng có thể thực hiện khoảng 51 truy vấn. Nếu nhiều công việc cùng tham chiếu một người dùng, persistence context cấp một có thể tái sử dụng entity đã tải và số truy vấn thực tế giảm xuống; tuy vậy, số truy vấn vẫn có thể tăng theo số quan hệ khác nhau.
+If the list has 50 tasks and each task references a different assignee, the application may execute around 51 queries. If multiple tasks reference the same user, the first-level persistence context can reuse already-loaded entities and reduce actual queries; nevertheless, the query count can still grow with the number of distinct relationships.
 
 ```mermaid
 flowchart TD
-    A[Service tải danh sách Task] --> Q1[Query 1: SELECT N Task]
-    Q1 --> L[View lặp qua từng Task]
-    L --> Q2[Query 2: tải Assignee của Task 1]
-    L --> Q3[Query 3: tải Assignee của Task 2]
+    A[Service loads Task list] --> Q1[Query 1: SELECT N Tasks]
+    Q1 --> L[View loops over each Task]
+    L --> Q2[Query 2: load Assignee of Task 1]
+    L --> Q3[Query 3: load Assignee of Task 2]
     L --> QN[... Query N+1]
     Q2 --> R[Render HTML]
     Q3 --> R
     QN --> R
 ```
 
-Vấn đề chính là số lượt trao đổi với database tăng theo số dòng. Mỗi truy vấn riêng có thể rất nhanh, nhưng tổng độ trễ mạng, chi phí chuẩn bị statement, lập kế hoạch và chuyển dữ liệu làm request chậm đi.
+The core problem is that the number of database round trips scales with row count. Each individual query may be very fast, yet total network latency, statement preparation, planning, and data transfer overhead slow down the request.
 
-## 2. N+1 thường xuất hiện ở đâu trong MVC?
+## 2. Where Does N+1 Commonly Appear in MVC?
 
-N+1 có thể xuất hiện ở bất kỳ nơi nào truy cập quan hệ chưa được tải, nhưng một số mẫu rất phổ biến trong ứng dụng MVC.
+N+1 can appear anywhere an unloaded relationship is accessed, though several patterns are especially common in MVC applications.
 
-**Trong Service:** lấy danh sách entity rồi lặp qua từng entity để gọi repository lấy dữ liệu liên quan.
+**In the Service:** fetching a list of entities and then looping over each entity to call a repository for related data.
 
 ```java
 List<Task> tasks = taskRepository.findByProjectId(projectId);
 
 for (Task task : tasks) {
     User assignee = userRepository.findById(task.getAssigneeId()).orElse(null);
-    // Chuẩn bị dữ liệu cho View.
+    // Prepare data for the View.
 }
 ```
 
-**Trong View/template:** Controller đưa entity vào Model, template đọc thuộc tính quan hệ lazy trong vòng lặp.
+**In the View/template:** the Controller places entities into the Model, and the template reads lazy relationship properties inside a loop.
 
 ```html
 <tr th:each="task : ${tasks}">
@@ -97,7 +97,7 @@ for (Task task : tasks) {
 </tr>
 ```
 
-**Trong mapper:** mapper chuyển entity sang DTO nhưng lại truy cập từng collection hoặc quan hệ lazy.
+**In a mapper:** the mapper converts entities to DTOs while accessing each lazy collection or relationship.
 
 ```java
 return tasks.stream()
@@ -108,37 +108,37 @@ return tasks.stream()
         .toList();
 ```
 
-Nếu `comments` là collection lazy, việc gọi `size()` có thể khiến mỗi công việc phát sinh một truy vấn riêng.
+If `comments` is a lazy collection, calling `size()` can trigger a separate query per task.
 
-**Trong serializer:** API trả entity trực tiếp; Jackson hoặc serializer truy cập getter của quan hệ để tạo JSON. Việc serialize vô tình kích hoạt lazy loading và có thể gây N+1, vòng lặp quan hệ hoặc lỗi lazy initialization.
+**In a serializer:** an API returns entities directly; Jackson or another serializer invokes relationship getters to build JSON. Serialization inadvertently triggers lazy loading and can cause N+1 queries, circular reference loops, or lazy initialization errors.
 
-Điểm chung là mã hiển thị hoặc chuyển đổi dữ liệu không nhận ra rằng một getter có thể thực hiện truy vấn database. Vì vậy, cần xác định rõ dữ liệu nào phải được tải trước khi đi qua ranh giới Controller–View.
+The common thread is that display or mapping code does not realize a getter can trigger a database query. Therefore, explicitly define which data must be loaded before crossing the Controller–View boundary.
 
-## 3. Đừng nhầm N+1 với mọi trường hợp có nhiều truy vấn
+## 3. Do Not Confuse N+1 with Every Multi-Query Case
 
-Không phải một request thực hiện nhiều truy vấn là thiết kế kém. Một trang có thể cần:
+A request executing multiple queries is not automatically poor design. A page may legitimately need:
 
-- Một truy vấn lấy danh sách công việc.
-- Một truy vấn đếm tổng số bản ghi để phân trang.
-- Một truy vấn lấy thống kê tổng hợp.
+- One query to fetch the task list.
+- One query to count total records for pagination.
+- One query to fetch summary statistics.
 
-Đây có thể là số truy vấn hợp lý và ổn định, không tăng theo số dòng. Điều đáng lo là một truy vấn bổ sung bị thực hiện lặp lại cho từng entity.
+This can be a reasonable and constant query count that does not grow with row count. What is concerning is an extra query executed repeatedly for each entity.
 
-| Dạng truy vấn | Số lượng thường thấy | Đánh giá |
+| Query Pattern | Typical Count | Assessment |
 |---|---:|---|
-| Một truy vấn danh sách | 1 | Bình thường |
-| Truy vấn danh sách và truy vấn count | 2 | Thường hợp lý với `Page` |
-| Một truy vấn danh sách cộng một truy vấn cho mỗi dòng | `1 + N` | Dấu hiệu N+1 |
-| Một truy vấn danh sách cộng một batch truy vấn cho mỗi nhóm 32 dòng | Khoảng `1 + ceil(N/32)` | Có thể là batch fetching; cần đo và đánh giá |
-| Một truy vấn join lấy dữ liệu cần hiển thị | 1 | Có thể tốt, nhưng phải xem kích thước kết quả và phép join |
+| Single list query | 1 | Normal |
+| List query and count query | 2 | Usually reasonable for `Page` |
+| One list query plus one query per row | `1 + N` | Sign of N+1 |
+| One list query plus one batch query per group of 32 rows | Around `1 + ceil(N/32)` | Likely batch fetching; measure and evaluate |
+| Single join query fetching display data | 1 | Can be good, but inspect result size and join behavior |
 
-Mục tiêu không phải ép mọi request xuống đúng một câu SQL. Mục tiêu là số truy vấn có chủ đích, không tăng tuyến tính ngoài dự kiến theo số phần tử, đồng thời không tạo join quá lớn hoặc tải dữ liệu thừa.
+The goal is not to force every request down to exactly one SQL statement. The goal is an intentional query count that does not grow linearly and unexpectedly with the number of items, while avoiding oversized joins or overfetching.
 
-## 4. Thiết kế dữ liệu cho màn hình thay vì trả entity tùy ý
+## 4. Design Data for the Screen Instead of Returning Arbitrary Entities
 
-Trong MVC, View thường chỉ cần một tập trường cụ thể. Ví dụ, danh sách công việc chỉ cần ID, tiêu đề, tên người phụ trách, trạng thái và ngày đến hạn. View không cần toàn bộ entity `User`, danh sách quyền của người đó hoặc toàn bộ bình luận.
+In MVC, a View usually only needs a specific set of fields. For example, a task list only needs ID, title, assignee name, status, and due date. The View does not need the full `User` entity, their permissions list, or all comments.
 
-Một cách thiết kế rõ ràng là tạo **ViewModel** hoặc DTO dành cho màn hình:
+A clean design creates a **ViewModel** or DTO tailored to the screen:
 
 ```java
 public record TaskListItem(
@@ -150,24 +150,24 @@ public record TaskListItem(
 }
 ```
 
-Luồng MVC khi đó là:
+The MVC flow then becomes:
 
 ```mermaid
 flowchart LR
     B[Browser] --> C[TaskController]
     C --> S[TaskQueryService]
-    S --> R[Repository query theo màn hình]
+    S --> R[Screen-specific repository query]
     R --> DB[(Database)]
     DB --> R
     R --> S
     S --> DTO[TaskListItem DTO]
     DTO --> C
-    C --> V[View render các trường đã có]
+    C --> V[View renders available fields]
 ```
 
-View không truy cập repository và không cần kích hoạt lazy loading. Service gọi một truy vấn được thiết kế cho màn hình rồi trả DTO đã đủ dữ liệu.
+The View does not access repositories and does not trigger lazy loading. The Service executes a query designed for the screen and returns a fully populated DTO.
 
-Ví dụ Controller và Service:
+Controller and Service example:
 
 ```java
 @GetMapping("/projects/{projectId}/tasks")
@@ -186,11 +186,11 @@ public List<TaskListItem> getTaskList(long projectId) {
 }
 ```
 
-DTO projection thường là lựa chọn tốt cho màn hình đọc dữ liệu vì nó thể hiện chính xác dữ liệu cần lấy, giảm số cột và không mang theo quan hệ lazy.
+DTO projections are often a strong choice for read screens because they express the exact data required, reduce column count, and carry no lazy relationships.
 
-## 5. Cách 1: dùng DTO projection để lấy đúng trường cần thiết
+## 5. Approach 1: Use DTO Projection to Fetch Exactly the Required Fields
 
-Với Spring Data JPA, có thể dùng JPQL constructor expression để trả DTO trực tiếp:
+With Spring Data JPA, a JPQL constructor expression can return a DTO directly:
 
 ```java
 public interface TaskRepository extends JpaRepository<Task, Long> {
@@ -212,9 +212,9 @@ public interface TaskRepository extends JpaRepository<Task, Long> {
 }
 ```
 
-Tên lớp trong `select new` phải là tên đầy đủ của DTO và constructor phải khớp thứ tự, kiểu dữ liệu các biểu thức. Ví dụ dùng `record`, có constructor canonical tương ứng.
+The class name in `select new` must be the fully qualified DTO name, and the constructor must match the order and types of the expressions. The example uses a `record`, which has a matching canonical constructor.
 
-SQL được tạo sẽ có dạng join người phụ trách trong cùng truy vấn:
+The generated SQL joins the assignee within the same query:
 
 ```sql
 SELECT t.id, t.title, u.display_name, t.status, t.due_date
@@ -224,21 +224,21 @@ WHERE t.project_id = ?
 ORDER BY t.created_at DESC;
 ```
 
-Đối với danh sách chỉ đọc, projection có các ưu điểm:
+For read-only lists, projections offer these advantages:
 
-- Chỉ lấy cột mà màn hình cần.
-- Không trả entity để View vô tình truy cập quan hệ lazy.
-- Không cần duy trì toàn bộ graph entity trong persistence context.
-- Có thể đặt phép join, phép tổng hợp và điều kiện lọc ngay trong query.
-- Dễ kiểm thử hợp đồng dữ liệu của màn hình.
+- Fetches only the columns the screen needs.
+- Does not return entities whose lazy relationships the View might accidentally access.
+- Avoids maintaining an entire entity graph in the persistence context.
+- Allows placing joins, aggregations, and filter predicates directly in the query.
+- Makes the screen's data contract easy to test.
 
-Projection không phải lúc nào cũng cần thiết. Nếu nghiệp vụ cần thay đổi aggregate, cần gọi hành vi Model hoặc lưu entity, hãy tải aggregate phù hợp rồi thao tác trong transaction. Đừng dùng DTO projection để thay thế việc bảo vệ bất biến của Model.
+Projections are not always needed. If a business operation modifies an aggregate, invokes Model behavior, or saves entities, load the appropriate aggregate and operate within a transaction. Do not use DTO projections to bypass protecting Model invariants.
 
-## 6. Cách 2: dùng fetch join cho quan hệ cần tải cùng
+## 6. Approach 2: Use Fetch Join for Relationships Needed Together
 
-Khi cần entity và một số quan hệ cụ thể, JPQL `join fetch` yêu cầu Hibernate tải quan hệ ngay trong truy vấn chính.
+When you need entities along with specific relationships, JPQL `join fetch` instructs Hibernate to load the relationship in the main query.
 
-Ví dụ danh sách công việc cần `assignee`:
+For example, a task list needing `assignee`:
 
 ```java
 @Query("""
@@ -251,24 +251,24 @@ Ví dụ danh sách công việc cần `assignee`:
 List<Task> findAllWithAssignee(@Param("projectId") long projectId);
 ```
 
-Khi `Task` được tải, `assignee` đã có trong kết quả join. Nếu View đọc `task.getAssignee().getDisplayName()`, Hibernate không cần phát thêm một truy vấn cho mỗi công việc.
+When `Task` is loaded, `assignee` is already present in the join result. If the View reads `task.getAssignee().getDisplayName()`, Hibernate does not need to emit an extra query per task.
 
-Fetch join phù hợp khi:
+Fetch join is suitable when:
 
-- Màn hình hoặc ca sử dụng biết rõ quan hệ cần dùng.
-- Số quan hệ được tải có kiểm soát.
-- Dữ liệu trả về không tạo ra quá nhiều dòng do join collection.
-- Vòng đời truy cập entity nằm trong transaction phù hợp.
+- The screen or use case clearly knows which relationships are needed.
+- The number of fetched relationships is controlled.
+- Returned data does not produce excessive rows due to collection joins.
+- Entity access lifecycle stays within an appropriate transaction.
 
-Không nên thêm `fetch` cho tất cả quan hệ chỉ để tránh lazy loading. Việc tải nhiều quan hệ không cần thiết làm tăng dữ liệu truyền, bộ nhớ và độ phức tạp SQL.
+Do not add `fetch` to every relationship just to avoid lazy loading. Fetching unnecessary relationships increases data transfer, memory usage, and SQL complexity.
 
-### Phân biệt quan hệ to-one và collection
+### Distinguishing To-One Relationships from Collections
 
-Fetch join `@ManyToOne` hoặc `@OneToOne` thường không nhân số dòng gốc vì mỗi entity chỉ tham chiếu tối đa một entity ở phía quan hệ. Đây là lựa chọn tương đối an toàn cho danh sách có phân trang, miễn là quan hệ thực sự có tính duy nhất đúng như mapping.
+Fetch joining `@ManyToOne` or `@OneToOne` generally does not multiply root rows because each entity references at most one related entity. This is relatively safe for paginated lists, provided the relationship truly has the uniqueness declared in the mapping.
 
-Fetch join collection như `@OneToMany` có đặc điểm khác. Một công việc có thể có nhiều bình luận, nên kết quả SQL có nhiều dòng cho cùng một công việc. Hibernate phải gom các dòng lại thành entity gốc và collection tương ứng.
+Fetch joining a collection such as `@OneToMany` behaves differently. A task can have many comments, so the SQL result contains multiple rows for the same task. Hibernate must deduplicate rows back into root entities and their corresponding collections.
 
-Ví dụ:
+Example:
 
 ```java
 @Query("""
@@ -280,15 +280,15 @@ Ví dụ:
 List<Task> findAllWithComments(long projectId);
 ```
 
-`distinct` giúp kết quả entity ở tầng JPA không lặp cùng một `Task`; nó không làm biến mất lượng dòng SQL phát sinh từ các bình luận. Nếu một công việc có 20 bình luận, một task vẫn tạo khoảng 20 dòng kết quả join.
+`distinct` keeps JPA-level entity results from duplicating the same `Task`; it does not eliminate the SQL rows generated by comments. If a task has 20 comments, that single task still produces roughly 20 join result rows.
 
-## 7. Cẩn thận khi fetch collection cùng phân trang
+## 7. Be Careful When Fetching Collections Alongside Pagination
 
-Không nên kết hợp tùy tiện `join fetch` collection với `Pageable`.
+Avoid arbitrarily combining collection `join fetch` with `Pageable`.
 
-Giả sử cần lấy 20 công việc, mỗi công việc có nhiều bình luận. Database phân trang trên các dòng sau join, không phải trên 20 entity gốc. Kết quả có thể cắt giữa các bình luận của cùng một công việc hoặc buộc Hibernate tải nhiều dòng rồi phân trang trong bộ nhớ. Điều này làm sai kỳ vọng hiệu năng và có thể tiêu tốn rất nhiều RAM.
+Suppose you want 20 tasks, each with multiple comments. The database paginates over the post-join rows rather than the 20 root entities. Results may be cut off mid-comment for a task, or Hibernate may be forced to load many rows and paginate in memory. This breaks performance expectations and can consume large amounts of RAM.
 
-Trong Hibernate, truy vấn phân trang collection fetch có thể phát cảnh báo về việc áp dụng pagination trong bộ nhớ. Có thể bật cấu hình fail-fast trong môi trường phát triển/test:
+In Hibernate, paginating a collection fetch query can emit a warning about in-memory pagination. You can enable fail-fast configuration in development/test environments:
 
 ```yaml
 spring:
@@ -297,11 +297,11 @@ spring:
       hibernate.query.fail_on_pagination_over_collection_fetch: true
 ```
 
-Hành vi và cách cấu hình có thể phụ thuộc phiên bản Hibernate; cần kiểm tra cảnh báo của phiên bản đang dùng.
+Behavior and configuration keys can depend on the Hibernate version; check the warnings for your version.
 
-### Cách xử lý thứ nhất: projection cho danh sách
+### First Solution: Projection for the List
 
-Nếu trang chỉ cần số bình luận, không cần toàn bộ collection. Có thể dùng một query tổng hợp theo task:
+If the page only needs the comment count, it does not need the entire collection. An aggregated query per task can be used:
 
 ```java
 @Query(value = """
@@ -329,18 +329,18 @@ Page<TaskListItemWithCommentCount> findTaskRows(
         Pageable pageable);
 ```
 
-Ví dụ này chỉ join một collection và nhóm theo các trường được chọn. Khi cần nhiều collection, hãy đánh giá nguy cơ nhân chéo số dòng: join 10 bình luận với 5 tệp đính kèm có thể tạo 50 dòng cho một task. Khi đó, nên tách truy vấn tổng hợp hoặc dùng các projection riêng thay vì join mọi collection trong một query.
+This example joins only one collection and groups by the selected fields. When multiple collections are needed, evaluate the risk of row multiplication: joining 10 comments with 5 attachments can produce 50 rows for a single task. In that case, split aggregate queries or use separate projections rather than joining every collection in one query.
 
-### Cách xử lý thứ hai: phân trang ID rồi tải dữ liệu cho trang đó
+### Second Solution: Paginate IDs First, Then Load Data for That Page
 
-Một chiến lược khác là:
+Another strategy is:
 
-1. Query thứ nhất lấy trang ID công việc theo thứ tự mong muốn và count tổng số bản ghi.
-2. Query thứ hai tải các công việc trong tập ID đó cùng các quan hệ cần thiết.
-3. Sắp xếp lại kết quả theo thứ tự ID của trang đầu, vì `IN (:ids)` không bảo đảm thứ tự.
-4. Nếu cần collection lớn, tải bằng batch hoặc query riêng có kiểm soát.
+1. First query fetches a page of task IDs in the desired order plus the total record count.
+2. Second query loads the tasks for that set of IDs along with required relationships.
+3. Reorder the results to match the ID order from the first page, because `IN (:ids)` does not guarantee order.
+4. If large collections are needed, load them in batches or via controlled separate queries.
 
-Ví dụ repository:
+Repository example:
 
 ```java
 @Query("""
@@ -360,7 +360,7 @@ Page<Long> findTaskIds(@Param("projectId") long projectId, Pageable pageable);
 List<Task> findTasksWithAssignee(@Param("ids") Collection<Long> ids);
 ```
 
-Service có thể giữ thứ tự trang:
+The Service can preserve page ordering:
 
 ```java
 @Transactional(readOnly = true)
@@ -384,17 +384,17 @@ public Page<TaskListItem> getTaskPage(long projectId, Pageable pageable) {
 }
 ```
 
-Đây là phác thảo để minh họa chiến lược; trong mã thực tế cần bảo đảm `pageable` đã được chuẩn hóa và giữ metadata của trang ID. Query tải chi tiết chỉ fetch quan hệ to-one; collection cần thiết nên được xử lý riêng bằng batch hoặc query tổng hợp. Nếu dữ liệu có thể bị thay đổi giữa hai query và yêu cầu snapshot nhất quán, cần chọn isolation/transaction phù hợp.
+This is a sketch illustrating the strategy; production code should ensure `pageable` is normalized and preserve the ID page metadata. The detail query only fetches to-one relationships; needed collections should be handled separately via batching or aggregate queries. If data can change between the two queries and a consistent snapshot is required, choose an appropriate isolation level/transaction.
 
-### Cách xử lý thứ ba: dùng `Slice` khi không cần tổng số trang
+### Third Solution: Use `Slice` When Total Page Count Is Not Needed
 
-Nếu giao diện chỉ cần nút “Tiếp theo” và không cần biết tổng số bản ghi, `Slice` có thể tránh truy vấn count. Spring Data thường lấy thêm một dòng để xác định còn trang tiếp theo hay không. Đây là cách giảm một query ổn định, nhưng không phải giải pháp cho N+1.
+If the UI only needs a "Next" button and does not need the total record count, `Slice` can avoid the count query. Spring Data typically fetches one extra row to determine whether a next page exists. This removes one constant query, though it is not itself a solution for N+1.
 
-## 8. Cách 3: dùng `@EntityGraph` trong Spring Data JPA
+## 8. Approach 3: Use `@EntityGraph` in Spring Data JPA
 
-`@EntityGraph` khai báo những quan hệ cần được tải cùng với truy vấn repository mà không phải viết `join fetch` trực tiếp trong JPQL.
+`@EntityGraph` declares which relationships should be loaded with a repository query without writing `join fetch` directly in JPQL.
 
-Ví dụ:
+Example:
 
 ```java
 @EntityGraph(attributePaths = "assignee")
@@ -403,27 +403,27 @@ Page<Task> findByProjectIdOrderByCreatedAtDesc(
         Pageable pageable);
 ```
 
-Entity graph giúp diễn đạt nhu cầu tải quan hệ ở cấp repository. Nó có thể được dùng cho một phương thức cụ thể mà không thay đổi fetch strategy mặc định của entity.
+An entity graph expresses loading needs at the repository level. It can be applied to a specific method without changing the entity's default fetch strategy.
 
-Ưu điểm:
+Advantages:
 
-- Khai báo rõ quan hệ cần tải cho một use case.
-- Không cần đổi mọi quan hệ thành `EAGER`.
-- Có thể kết hợp với query method của Spring Data.
-- Giảm nguy cơ View truy cập một quan hệ to-one chưa được tải.
+- Explicitly declares relationships needed for a use case.
+- Avoids turning every relationship into `EAGER`.
+- Combines cleanly with Spring Data query methods.
+- Reduces the risk of the View accessing an unloaded to-one relationship.
 
-Lưu ý:
+Notes:
 
-- Entity graph là chỉ dẫn về fetch plan; provider có thể triển khai bằng join hoặc các truy vấn bổ sung.
-- Graph chứa collection vẫn có nguy cơ nhân dòng và vấn đề phân trang tương tự fetch join collection.
-- Cần kiểm tra SQL thực tế và số query của phương thức cụ thể, không giả định `@EntityGraph` luôn tạo đúng một câu SQL.
-- Không nên tạo một entity graph khổng lồ dùng cho mọi màn hình.
+- An entity graph is a hint about the fetch plan; the provider may implement it via joins or extra queries.
+- A graph containing collections still carries row multiplication and pagination risks similar to collection fetch joins.
+- Inspect actual SQL and query counts for each specific method rather than assuming `@EntityGraph` always produces a single SQL statement.
+- Avoid creating one giant entity graph used across every screen.
 
-## 9. Cách 4: batch fetching để gom các lần tải lazy
+## 9. Approach 4: Batch Fetching to Group Lazy Loads
 
-Khi không thể hoặc không nên join tất cả quan hệ, Hibernate có thể gom nhiều lần tải lazy thành một truy vấn dùng `IN`.
+When joining all relationships is impossible or undesirable, Hibernate can group multiple lazy loads into a single query using `IN`.
 
-Ví dụ, thay vì:
+For example, instead of:
 
 ```sql
 SELECT * FROM task_comment WHERE task_id = 1;
@@ -432,7 +432,7 @@ SELECT * FROM task_comment WHERE task_id = 3;
 -- ...
 ```
 
-Hibernate có thể tải một nhóm:
+Hibernate can load a batch:
 
 ```sql
 SELECT *
@@ -440,7 +440,7 @@ FROM task_comment
 WHERE task_id IN (1, 2, 3, ..., 32);
 ```
 
-Có thể cấu hình kích thước batch toàn cục:
+You can configure a global batch size:
 
 ```yaml
 spring:
@@ -449,13 +449,13 @@ spring:
       hibernate.default_batch_fetch_size: 32
 ```
 
-Hoặc cấu hình ở entity/collection:
+Or configure it per entity/collection:
 
 ```java
 @Entity
 @BatchSize(size = 32)
 public class User {
-    // Các thuộc tính của User.
+    // User properties.
 }
 ```
 
@@ -465,17 +465,17 @@ public class User {
 private List<TaskComment> comments = new ArrayList<>();
 ```
 
-Đối với entity proxy, đặt `@BatchSize` trên entity có thể cho phép Hibernate tải nhiều proxy cùng loại. Đối với collection, đặt annotation trên thuộc tính collection để gom việc tải các collection của nhiều owner. Tên annotation thuộc Hibernate (`org.hibernate.annotations.BatchSize`), không phải JPA chuẩn.
+For entity proxies, placing `@BatchSize` on the entity allows Hibernate to load multiple proxies of that type together. For collections, placing the annotation on the collection field groups loading collections across multiple owners. This annotation comes from Hibernate (`org.hibernate.annotations.BatchSize`), not standard JPA.
 
-Batch fetching thường giảm số query từ gần `1 + N` xuống xấp xỉ `1 + ceil(N / B)`, với `B` là batch size, tùy loại quan hệ, số ID cần tải, persistence context và giới hạn của database. Nó là cách giảm số lượt truy vấn, không biến N+1 thành một truy vấn duy nhất.
+Batch fetching typically reduces query count from nearly `1 + N` to roughly `1 + ceil(N / B)`, where `B` is the batch size, depending on relationship type, number of IDs to load, persistence context state, and database limits. It reduces round trips rather than turning N+1 into a single query.
 
-Chọn batch size bằng đo lường. Batch quá nhỏ vẫn tạo nhiều round trip; batch quá lớn tạo câu `IN` dài, dùng nhiều bộ nhớ hoặc vượt giới hạn tham số của database. Batch fetching hữu ích khi cần giữ lazy loading nhưng biết trước một nhóm entity/collection thường được truy cập cùng nhau.
+Choose batch size through measurement. Too small a batch still causes many round trips; too large a batch produces long `IN` clauses, uses more memory, or exceeds database parameter limits. Batch fetching is useful when you want to keep lazy loading while knowing a group of entities/collections is typically accessed together.
 
-## 10. Cách 5: subselect fetching cho collection
+## 10. Approach 5: Subselect Fetching for Collections
 
-Hibernate có chiến lược `SUBSELECT` cho collection. Khi một collection của một entity trong nhóm được tải, Hibernate có thể dùng một subquery để tải collection tương ứng cho các entity cha đã được truy vấn trong persistence context.
+Hibernate provides a `SUBSELECT` strategy for collections. When one collection of an entity in a group is loaded, Hibernate can use a subquery to load the corresponding collections for all parent entities queried in the persistence context.
 
-Ví dụ:
+Example:
 
 ```java
 @OneToMany(mappedBy = "task", fetch = FetchType.LAZY)
@@ -483,37 +483,37 @@ Ví dụ:
 private List<TaskComment> comments = new ArrayList<>();
 ```
 
-Thay vì một query cho từng task, Hibernate có thể tải các comment bằng một query có điều kiện dựa trên truy vấn cha trước đó.
+Instead of one query per task, Hibernate can load comments in one query filtered by a condition based on the preceding parent query.
 
-Subselect fetching có thể hữu ích khi một trang tải một tập entity cha tương đối rõ ràng và phần lớn collection tương ứng đều được truy cập. Tuy nhiên:
+Subselect fetching can be useful when a page loads a relatively well-defined set of parent entities and most of their corresponding collections are accessed. However:
 
-- Đây là tính năng riêng của Hibernate.
-- Có thể tải nhiều collection hơn nhu cầu thực tế.
-- Phạm vi entity cha trong persistence context ảnh hưởng tập dữ liệu được tải.
-- Không thay thế projection nếu màn hình chỉ cần số lượng hoặc một vài trường của collection.
-- Cần đo SQL thực tế để xác nhận lợi ích.
+- It is a Hibernate-specific feature.
+- It may load more collections than actually needed.
+- The set of parent entities in the persistence context affects what data is loaded.
+- It does not replace projections if the screen only needs counts or a few fields of the collection.
+- Actual SQL must be measured to confirm the benefit.
 
-## 11. Tránh đổi `LAZY` thành `EAGER` để chữa N+1
+## 11. Avoid Changing `LAZY` to `EAGER` to Fix N+1
 
-Một cách xử lý dễ gây vấn đề là đổi mọi quan hệ từ `LAZY` sang `EAGER`. Cách này có thể làm truy vấn hiện tại bớt N+1, nhưng khiến mọi use case đều tải quan hệ ngay cả khi không cần.
+A problematic quick fix is changing every relationship from `LAZY` to `EAGER`. This may reduce N+1 in the current query, but it forces every use case to load relationships even when unnecessary.
 
-Hậu quả có thể gồm:
+Consequences can include:
 
-- Tải dữ liệu lớn hơn cho màn hình chỉ cần vài trường.
-- Một entity kéo theo nhiều quan hệ và làm graph dữ liệu khó kiểm soát.
-- ORM phải dùng truy vấn bổ sung hoặc join phức tạp để thỏa eager graph.
-- Các truy vấn khác chậm đi dù không hiển thị quan hệ đó.
-- Tăng nguy cơ vòng lặp khi serialize entity thành JSON.
+- Loading larger datasets for screens needing only a few fields.
+- One entity pulling in many relationships, making the data graph hard to control.
+- The ORM issuing extra queries or complex joins to satisfy the eager graph.
+- Slowing down other queries even when they do not display that relationship.
+- Increasing the risk of cycles when serializing entities to JSON.
 
-Với JPA, `@ManyToOne` và `@OneToOne` mặc định là `EAGER`, còn `@OneToMany` và `@ManyToMany` mặc định là `LAZY`. Trong ứng dụng cần kiểm soát hiệu năng, thường nên khai báo fetch mặc định một cách thận trọng rồi chọn fetch plan theo use case bằng projection, fetch join hoặc entity graph.
+In JPA, `@ManyToOne` and `@OneToOne` default to `EAGER`, whereas `@OneToMany` and `@ManyToMany` default to `LAZY`. In performance-sensitive applications, it is usually better to declare conservative default fetch modes and select per-use-case fetch plans via projections, fetch joins, or entity graphs.
 
-`EAGER` không đồng nghĩa với “một query join”. Nó chỉ quy định quan hệ phải được khởi tạo khi entity được tải; provider có thể dùng cách thực thi khác nhau. Luôn xem SQL thực tế.
+`EAGER` does not mean "one join query." It only specifies that the relationship must be initialized when the entity is loaded; the provider may use different execution strategies. Always inspect the actual SQL.
 
-## 12. Đặt ranh giới transaction và tránh lazy loading trong View
+## 12. Set Transaction Boundaries and Avoid Lazy Loading in the View
 
-Trong Spring Boot web application, Open Session in View (OSIV) có thể giữ persistence context mở trong suốt quá trình xử lý request và render View. Nhờ đó, template có thể truy cập quan hệ lazy sau khi Service kết thúc transaction. Điều này tiện trong phát triển ban đầu nhưng dễ che giấu N+1: mỗi lần template đọc một quan hệ có thể phát sinh SQL ngay trong lúc render.
+In Spring Boot web applications, Open Session in View (OSIV) can keep the persistence context open throughout request processing and View rendering. As a result, templates can access lazy relationships after the Service finishes its transaction. While convenient early in development, this easily hides N+1: every time a template reads a relationship, SQL can fire during rendering.
 
-Một cách tổ chức rõ ràng hơn là tải và chuyển đổi dữ liệu trong Service, rồi đưa DTO/ViewModel đã hoàn chỉnh cho Controller:
+A cleaner organization loads and transforms data in the Service, then hands a complete DTO/ViewModel to the Controller:
 
 ```java
 @Transactional(readOnly = true)
@@ -522,7 +522,7 @@ public List<TaskListItem> getTaskList(long projectId) {
 }
 ```
 
-Với cách này, View chỉ đọc các trường có sẵn và không cần truy cập persistence context. Có thể tắt OSIV trong Spring Boot:
+With this approach, the View only reads available fields and does not need access to the persistence context. OSIV can be disabled in Spring Boot:
 
 ```yaml
 spring:
@@ -530,33 +530,33 @@ spring:
     open-in-view: false
 ```
 
-Khi tắt OSIV, phải bảo đảm Service tải đủ dữ liệu và tạo DTO trước khi transaction kết thúc. Nếu View truy cập quan hệ lazy chưa tải, ứng dụng có thể gặp `LazyInitializationException`. Đây là tín hiệu cho thấy fetch plan hoặc ranh giới dữ liệu chưa rõ, không phải lý do để bật EAGER cho toàn bộ entity.
+When disabling OSIV, ensure the Service loads all required data and builds DTOs before the transaction ends. If the View accesses an unloaded lazy relationship, the application may throw `LazyInitializationException`. That is a signal that the fetch plan or data boundary is unclear—not a reason to switch entities to `EAGER`.
 
-`@Transactional(readOnly = true)` diễn đạt một use case đọc và có thể giúp provider tối ưu theo cấu hình. Nó không tự động ngăn N+1 và cũng không thay thế query được thiết kế tốt.
+`@Transactional(readOnly = true)` expresses a read use case and may allow provider-level optimizations depending on configuration. It does not automatically prevent N+1 or replace well-designed queries.
 
-## 13. Nhiều quan hệ có thể tạo ra tích Descartes
+## 13. Multiple Relationships Can Create a Cartesian Product
 
-Giảm số câu SQL không có nghĩa là join càng nhiều càng tốt. Giả sử một trang cần cả comments và attachments của mỗi task. Nếu join hai collection trong cùng query, số dòng có thể là tích số phần tử của hai collection.
+Reducing the number of SQL statements does not mean joining as much as possible. Suppose a page needs both comments and attachments for each task. Joining two collections in the same query can produce a row count equal to the product of the two collection sizes.
 
-Ví dụ một task có 10 comments và 4 attachments có thể tạo 40 dòng join cho riêng task đó. Với nhiều task, dữ liệu trung gian tăng nhanh dù chỉ có vài chục entity gốc.
+For example, a task with 10 comments and 4 attachments can generate 40 join rows for that task alone. Across many tasks, intermediate data grows rapidly even with only a few dozen root entities.
 
-Các hướng xử lý:
+Remedies:
 
-- Dùng DTO projection cho các trường hiển thị chính.
-- Lấy số lượng collection bằng query tổng hợp thay vì tải toàn bộ phần tử.
-- Tải mỗi collection bằng query riêng theo tập ID của trang, không query từng task.
-- Dùng batch fetching khi collection thực sự cần được khởi tạo.
-- Chia màn hình: chỉ tải chi tiết comments/attachments khi người dùng mở phần tương ứng.
+- Use DTO projections for the primary display fields.
+- Fetch collection counts via aggregate queries rather than loading every element.
+- Load each collection in a separate query scoped to the page's ID set rather than querying per task.
+- Use batch fetching when collections genuinely need to be initialized.
+- Split screens: load detailed comments/attachments only when the user opens that section.
 
-Ví dụ, danh sách có thể hiển thị `commentCount` bằng một truy vấn group theo `task_id`, sau đó ghép kết quả theo ID. Đây vẫn là một truy vấn bổ sung ổn định theo trang, không phải một truy vấn cho từng dòng.
+For instance, the list can show `commentCount` using one query grouped by `task_id`, then merge results by ID. That remains one constant additional query per page, not one query per row.
 
-## 14. Đo và phát hiện N+1
+## 14. Measuring and Detecting N+1
 
-Không thể xác nhận đã loại bỏ N+1 chỉ bằng cách đọc code. Cần quan sát số SQL được thực thi khi dữ liệu có đủ số lượng và quan hệ.
+You cannot confirm N+1 is gone merely by reading code. Observe the actual SQL executed when data has sufficient volume and relationships.
 
-### Bật log SQL trong môi trường phát triển
+### Enabling SQL Logging in Development
 
-Với Hibernate, có thể bật log SQL:
+With Hibernate, SQL logging can be enabled:
 
 ```yaml
 logging:
@@ -565,11 +565,11 @@ logging:
     org.hibernate.orm.jdbc.bind: TRACE
 ```
 
-Log bind parameter hữu ích khi điều tra nhưng có thể chứa dữ liệu nhạy cảm. Chỉ bật có kiểm soát ở môi trường phù hợp; không ghi toàn bộ giá trị request hoặc thông tin cá nhân vào log production.
+Bind parameter logging is helpful when investigating, but it may contain sensitive data. Enable it carefully only in appropriate environments; do not log full request values or personal information in production logs.
 
-### Dùng Hibernate Statistics
+### Using Hibernate Statistics
 
-Trong môi trường kiểm thử, có thể bật statistics:
+In test environments, statistics can be enabled:
 
 ```yaml
 spring:
@@ -578,7 +578,7 @@ spring:
       hibernate.generate_statistics: true
 ```
 
-Sau đó lấy `SessionFactory` và kiểm tra số prepared statement:
+Then obtain `SessionFactory` and assert the prepared statement count:
 
 ```java
 SessionFactory sessionFactory = entityManagerFactory
@@ -595,36 +595,36 @@ long statementCount = statistics.getPrepareStatementCount();
 assertThat(statementCount).isLessThanOrEqualTo(2L);
 ```
 
-Ví dụ giả định test dùng một `EntityManagerFactory` riêng, dữ liệu kiểm thử đã được tạo trước khi xóa statistics và phương thức trả `Page` cần một query dữ liệu cùng một query count. Với `Slice` hoặc projection không cần tổng số trang, số query có thể khác. Không dùng một ngưỡng cố định nếu repository có thêm truy vấn hợp lệ mà test chưa tính đến.
+This example assumes the test uses an isolated `EntityManagerFactory`, test data was set up before clearing statistics, and the method returning `Page` needs one data query plus one count query. For `Slice` or projections without total page counts, query counts may differ. Do not hardcode a fixed threshold if the repository executes additional legitimate queries not accounted for by the test.
 
-`getPrepareStatementCount()` là thống kê ở mức SessionFactory và có thể bị ảnh hưởng bởi truy vấn từ test khác nếu chạy song song. Cần cô lập test, xóa statistics đúng thời điểm và không tính truy vấn setup. Có thể dùng datasource proxy hoặc công cụ quan sát SQL để kiểm tra query count ở cấp request.
+`getPrepareStatementCount()` is a SessionFactory-level statistic and can be affected by queries from other tests running in parallel. Isolate tests, clear statistics at the right moment, and exclude setup queries. A datasource proxy or SQL observation tool can also verify query counts per request.
 
-### Dùng dữ liệu đủ lớn
+### Using Sufficiently Large Datasets
 
-Một danh sách chỉ có một công việc không làm lộ rõ N+1. Hãy tạo dữ liệu với nhiều bản ghi và quan hệ khác nhau, ví dụ 30–100 task với assignee và comments riêng. So sánh số query khi tăng số dòng từ 10 lên 50 rồi 100.
+A list with only one task will not expose N+1 clearly. Create data with multiple records and distinct relationships—for example, 30–100 tasks with separate assignees and comments. Compare query counts as rows increase from 10 to 50 to 100.
 
-Nếu số query tăng gần tuyến tính theo số dòng, hãy kiểm tra vòng lặp, template, mapper và quan hệ lazy. Nếu query count ổn định nhưng thời gian vẫn cao, cần xem execution plan, index, lượng dữ liệu trả về, lock hoặc thời gian của dịch vụ phụ thuộc.
+If query count grows nearly linearly with row count, inspect loops, templates, mappers, and lazy relationships. If query count is stable yet latency remains high, inspect execution plans, indexes, returned data volume, locks, or dependent service latency.
 
-## 15. Đánh giá hiệu năng không chỉ bằng số lượng query
+## 15. Evaluating Performance Beyond Query Count
 
-Giảm N+1 là quan trọng, nhưng một query join rất lớn vẫn có thể chậm hơn vài query nhỏ được tối ưu tốt. Khi so sánh các phương án, cần xem:
+Reducing N+1 is important, yet a single massive join query can still be slower than a few well-tuned small queries. When comparing approaches, inspect:
 
-- **Query count:** số lần gửi SQL trong một request.
-- **Total database time:** tổng thời gian database xử lý các truy vấn.
-- **Rows returned:** số dòng trung gian và số dòng cuối cùng.
-- **Bytes transferred:** lượng dữ liệu truyền giữa database và ứng dụng.
-- **Execution plan:** database dùng index, join order và scan nào.
-- **Application mapping time:** thời gian ORM hydrate entity, tạo DTO và render template.
-- **Latency percentile:** p50, p95, p99 dưới tải đại diện.
-- **Memory:** số entity và collection được giữ trong persistence context.
+- **Query count:** number of SQL statements issued per request.
+- **Total database time:** total time the database spends executing the queries.
+- **Rows returned:** intermediate and final row counts.
+- **Bytes transferred:** data volume sent between database and application.
+- **Execution plan:** indexes, join order, and scans chosen by the database.
+- **Application mapping time:** time for ORM entity hydration, DTO creation, and template rendering.
+- **Latency percentiles:** p50, p95, p99 under representative load.
+- **Memory:** number of entities and collections held in the persistence context.
 
-Một query có nhiều join và nhiều cột có thể giảm round trip nhưng tăng chi phí đọc và hydrate. Ngược lại, nhiều query nhỏ có thể bị chi phối bởi latency mạng. Chọn phương án dựa trên đo lường với dữ liệu và tải gần thực tế.
+A query with many joins and many columns may reduce round trips while increasing read and hydration overhead. Conversely, many small queries can be dominated by network latency. Choose based on measurements with realistic data and load.
 
-## 16. Index và truy vấn có điều kiện phù hợp
+## 16. Indexes and Appropriately Filtered Queries
 
-Sau khi giảm N+1, truy vấn chính có thể trở thành nút thắt. Hãy xem điều kiện lọc và thứ tự sắp xếp của màn hình.
+After reducing N+1, the primary query itself can become the bottleneck. Inspect the screen's filter predicates and sort order.
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT id, title, status, created_at
@@ -634,55 +634,55 @@ ORDER BY created_at DESC
 LIMIT ? OFFSET ?;
 ```
 
-Một index phù hợp có thể bắt đầu bằng `project_id` rồi đến `created_at`, tùy hệ quản trị và điều kiện truy vấn:
+An appropriate index might start with `project_id` followed by `created_at`, depending on the DBMS and query predicates:
 
 ```sql
 CREATE INDEX idx_task_project_created
 ON task (project_id, created_at DESC);
 ```
 
-Đây chỉ là ví dụ, không phải index mặc định cho mọi hệ thống. Cần dùng `EXPLAIN` hoặc `EXPLAIN ANALYZE` trên database thật để xem index có được sử dụng, chi phí sort và số dòng ước lượng/thực tế. Index tăng tốc đọc theo một số mẫu nhưng làm chậm ghi và tốn dung lượng; chỉ thêm khi có bằng chứng.
+This is only an example, not a universal default index for every system. Use `EXPLAIN` or `EXPLAIN ANALYZE` on a real database to verify index usage, sort cost, and estimated vs. actual rows. Indexes speed up reads for certain patterns but slow down writes and consume storage; add them only with evidence.
 
-## 17. Cache có thể hỗ trợ nhưng không thay thế fetch plan
+## 17. Caching Can Help, but Does Not Replace a Fetch Plan
 
-Hibernate first-level cache trong persistence context có thể tránh tải lại cùng một entity trong cùng phiên làm việc. Second-level cache hoặc application cache có thể giảm truy vấn lặp giữa các request nếu dữ liệu phù hợp.
+Hibernate's first-level cache within the persistence context avoids reloading the same entity within a session. A second-level cache or application cache can reduce repeated queries across requests when data fits.
 
-Tuy nhiên, cache không phải giải pháp đầu tiên cho N+1:
+However, caching is not the primary solution for N+1:
 
-- Cache miss vẫn có thể tạo một loạt query.
-- Cache có thể che giấu query shape kém trong môi trường ít tải.
-- Cần chiến lược invalidation và nhất quán dữ liệu.
-- Quan hệ collection và dữ liệu thay đổi thường xuyên có thể không phù hợp để cache rộng.
-- Query cache không tự bảo đảm các quan hệ lazy được tải theo cách hiệu quả.
+- Cache misses can still trigger a burst of queries.
+- Caching can mask poor query shapes in low-load environments.
+- Invalidation and data consistency strategies are required.
+- Collection relationships and frequently changing data may not suit broad caching.
+- A query cache does not by itself ensure lazy relationships are loaded efficiently.
 
-Trước tiên hãy xác định dữ liệu cần cho màn hình và chọn query/fetch plan phù hợp. Sau đó mới đánh giá cache cho dữ liệu đọc nhiều, ít thay đổi và có chính sách hết hạn rõ ràng.
+First define the data required by the screen and choose an appropriate query/fetch plan. Only then evaluate caching for read-heavy, infrequently changing data with clear expiration policies.
 
-## 18. Các mẫu thiết kế nên tránh
+## 18. Patterns to Avoid
 
-| Mẫu | Vì sao gây vấn đề | Cách cải thiện |
+| Pattern | Why It Causes Problems | Improvement |
 |---|---|---|
-| Controller trả entity trực tiếp cho template | View có thể kích hoạt lazy loading và N+1 | Trả ViewModel/DTO đã chuẩn bị |
-| Lặp entity rồi gọi repository trong từng vòng | Tạo một query bổ sung cho mỗi dòng | Dùng projection, fetch plan hoặc batch query |
-| Đổi mọi quan hệ thành `EAGER` | Tải dữ liệu thừa cho mọi use case | Giữ fetch mặc định thận trọng, chọn theo màn hình |
-| Fetch join nhiều collection | Nhân dòng và tăng dữ liệu trung gian | Tách query, projection hoặc batch fetching |
-| Fetch collection cùng Pageable | Phân trang trên dòng join hoặc tải phân trang trong bộ nhớ | Projection hoặc phân trang ID trước |
-| Tắt OSIV nhưng không chuẩn bị DTO | View gặp `LazyInitializationException` | Tải và map dữ liệu trong transaction của Service |
-| Chỉ kiểm tra query khi danh sách có một dòng | Không phát hiện query tăng theo N | Test với tập dữ liệu nhiều entity và quan hệ |
-| Thêm cache để che query lặp | Cache miss vẫn chậm và khó nhất quán | Sửa query shape trước, cache sau khi đo |
+| Controller passes entities directly to template | View can trigger lazy loading and N+1 | Return a prepared ViewModel/DTO |
+| Looping over entities and calling repository inside each iteration | Issues an extra query per row | Use projection, fetch plan, or batch query |
+| Changing every relationship to `EAGER` | Overfetches data across all use cases | Keep conservative defaults; choose per screen |
+| Fetch joining multiple collections | Multiplies rows and bloats intermediate data | Split queries, use projections, or batch fetch |
+| Fetching a collection with `Pageable` | Paginates on join rows or paginates in memory | Use projections or paginate IDs first |
+| Disabling OSIV without preparing DTOs | View throws `LazyInitializationException` | Load and map data inside the Service transaction |
+| Testing queries only on a single-row list | Fails to detect query growth with N | Test with datasets having multiple entities and relationships |
+| Adding cache to hide repeated queries | Cache misses stay slow and consistency gets hard | Fix query shape first; cache after measuring |
 
-## 19. Quy trình xử lý một màn hình có dấu hiệu N+1
+## 19. Workflow for Fixing a Screen Showing N+1 Symptoms
 
-Khi một trang danh sách hoặc API chậm dần theo số bản ghi, hãy làm theo trình tự:
+When a list page or API slows down as record count grows, follow this sequence:
 
-1. Xác định request cụ thể và tập dữ liệu mà màn hình cần hiển thị.
-2. Bật SQL log hoặc datasource instrumentation ở môi trường kiểm thử.
-3. Tạo dữ liệu đủ lớn, sau đó đo query count và thời gian xử lý.
-4. Tìm truy vấn lặp theo từng ID trong log; lần ngược về Service, mapper, template hoặc serializer đã kích hoạt nó.
-5. Xác định quan hệ nào thực sự cần cho màn hình và trường nào có thể bỏ.
-6. Ưu tiên DTO projection cho danh sách đọc; dùng fetch join hoặc `@EntityGraph` cho quan hệ phù hợp.
-7. Với collection, cân nhắc batch fetching, query tổng hợp hoặc phân trang ID trước khi tải chi tiết.
-8. Kiểm tra nguy cơ nhân dòng, truy vấn count và thứ tự kết quả sau khi dùng `IN`.
-9. Đo lại query count, total database time, số dòng và p95 với dữ liệu tương đương.
-10. Thêm integration test để bảo vệ giới hạn truy vấn của use case.
+1. Identify the specific request and the dataset the screen must display.
+2. Enable SQL logging or datasource instrumentation in a test environment.
+3. Seed a sufficiently large dataset, then measure query count and processing time.
+4. Look for repeated per-ID queries in the logs; trace back to the Service, mapper, template, or serializer triggering them.
+5. Determine which relationships the screen truly needs and which fields can be dropped.
+6. Prefer DTO projections for read lists; use fetch join or `@EntityGraph` for appropriate relationships.
+7. For collections, consider batch fetching, aggregate queries, or paginating IDs before loading details.
+8. Check for row multiplication, count queries, and result ordering after `IN` clauses.
+9. Re-measure query count, total database time, row count, and p95 with equivalent data.
+10. Add an integration test guarding the query count limit of the use case.
 
-N+1 là vấn đề về cách dữ liệu được tải qua ranh giới ORM, thường lộ ra khi View hoặc mapper truy cập quan hệ lazy theo từng dòng. Cách xử lý bền vững là để Service lấy dữ liệu theo nhu cầu của màn hình, ưu tiên projection cho danh sách đọc, dùng fetch join hoặc entity graph có chọn lọc, và dùng batch fetching khi cần giữ lazy loading. Với collection và phân trang, phải kiểm soát số dòng join và cách database áp dụng limit. Cuối cùng, đo SQL và kiểm thử với dữ liệu đủ lớn để xác nhận số truy vấn không tăng bất ngờ theo số bản ghi.
+N+1 is an issue of how data is loaded across the ORM boundary, typically surfacing when a View or mapper accesses lazy relationships row by row. The sustainable fix is having the Service fetch data tailored to the screen's needs, preferring projections for read lists, using fetch joins or entity graphs selectively, and applying batch fetching when lazy loading must remain. For collections and pagination, control join row counts and how the database applies limits. Finally, measure SQL and test with large enough datasets to verify query count does not grow unexpectedly with record count.

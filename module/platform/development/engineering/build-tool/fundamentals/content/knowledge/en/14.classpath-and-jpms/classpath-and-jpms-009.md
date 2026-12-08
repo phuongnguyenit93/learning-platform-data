@@ -1,22 +1,22 @@
-# Phụ thuộc có thể đọc và package được xuất trong mô hình JPMS
+# Readable Dependencies and Exported Packages in the JPMS Model
 
-JPMS (Java Platform Module System) bổ sung một lớp tổ chức và kiểm soát truy cập cho ứng dụng Java. Trong mô hình module, việc một thư viện có mặt trên module path chưa đủ để một module khác sử dụng nó. Module sử dụng phải có quyền **đọc** module cung cấp, và module cung cấp phải **xuất** package chứa API mà consumer cần truy cập.
+JPMS (Java Platform Module System) adds a layer of organization and access control to Java applications. In the module model, simply having a library present on the module path is not enough for another module to use it. The consuming module must have permission to **read** the providing module, and the providing module must **export** the package containing the API the consumer needs to access.
 
-Hai quy tắc này được khai báo trong tệp **module-info.java**. Mệnh đề **requires** tạo quan hệ readability giữa các module; mệnh đề **exports** công khai package cho module khác. Hiểu đúng hai khái niệm này giúp giải thích các lỗi như module không đọc module khác, package không được export, hoặc thư viện có trong dependency graph nhưng mã nguồn vẫn không thể import lớp.
+These two rules are declared in the **module-info.java** file. The **requires** clause establishes readability between modules; the **exports** clause exposes a package to other modules. Understanding these two concepts clearly helps explain errors such as a module not reading another module, an unexported package, or a library existing in the dependency graph while source code still cannot import a class.
 
-## 1. JPMS và ranh giới module
+## 1. JPMS and module boundaries
 
-Trước JPMS, Java thường tổ chức mã nguồn theo package và classpath. Package giúp nhóm lớp theo namespace, nhưng bản thân package không tạo ra ranh giới module có metadata về dependency và quyền truy cập.
+Before JPMS, Java typically organized source code using packages and the classpath. Packages group classes into namespaces, yet a package alone does not create a module boundary carrying dependency metadata and access controls.
 
-JPMS giới thiệu **named module**. Một module có:
+JPMS introduces the **named module**. A module has:
 
-- Tên module duy nhất trong module graph.
-- Các package và lớp thuộc module đó.
-- Những module mà nó yêu cầu đọc.
-- Những package mà nó xuất cho module khác.
-- Có thể có thêm quy tắc mở package cho reflection.
+- A unique module name in the module graph.
+- Packages and classes belonging to that module.
+- Modules that it requires to read.
+- Packages that it exports to other modules.
+- Optionally, rules opening packages for reflection.
 
-Ví dụ, một ứng dụng có thể chia thành hai module:
+For example, an application can be split into two modules:
 
 ~~~text
 project/
@@ -30,24 +30,24 @@ project/
         └── com/example/app/Main.java
 ~~~
 
-Module **com.example.geometry** cung cấp API hình học. Module **com.example.app** sử dụng API đó. JPMS yêu cầu cả hai phía khai báo đúng quan hệ: module app cần đọc geometry, và geometry cần export package chứa Point.
+Module **com.example.geometry** provides the geometry API. Module **com.example.app** uses that API. JPMS requires both sides to declare the proper relationships: the app module must read geometry, and geometry must export the package containing `Point`.
 
-Một module có thể nằm trong thư mục module đã biên dịch, trong JAR có module descriptor, hoặc là automatic module được đặt trên module path.
+A module can reside in a compiled module directory, inside a JAR with a module descriptor, or as an automatic module placed on the module path.
 
-## 2. Module descriptor và module-info.java
+## 2. Module descriptors and module-info.java
 
-Tệp **module-info.java** là module descriptor. Nó nằm ở gốc source set của module, bên ngoài các thư mục package.
+The **module-info.java** file is the module descriptor. It sits at the root of the module's source set, outside package directories.
 
-Một descriptor tối giản:
+A minimal descriptor:
 
 ~~~java
 module com.example.geometry {
 }
 ~~~
 
-Tên sau từ khóa **module** là tên module. Tên này là định danh được dùng trong các mệnh đề requires, exports, opens, uses và provides.
+The name following the **module** keyword is the module name. This name is the identifier used in `requires`, `exports`, `opens`, `uses`, and `provides` clauses.
 
-Một descriptor có thể khai báo:
+A descriptor can declare:
 
 ~~~java
 module com.example.geometry {
@@ -56,18 +56,18 @@ module com.example.geometry {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- **requires java.logging** khai báo module geometry cần đọc module java.logging.
-- **exports com.example.geometry.api** công khai package API cho các module khác đọc geometry.
+- **requires java.logging** declares that the geometry module needs to read the `java.logging` module.
+- **exports com.example.geometry.api** exposes the API package to other modules that read geometry.
 
-Tên module không nhất thiết giống tên package, group ID hay tên file JAR. Khi dùng module path, hãy phân biệt tên module trong descriptor với tọa độ artifact của dependency.
+The module name does not necessarily match the package name, group ID, or JAR filename. When using the module path, distinguish the module name in the descriptor from the artifact coordinates of a dependency.
 
-## 3. Readability là gì?
+## 3. What is readability?
 
-**Readability** là quan hệ cho biết một module có thể đọc các kiểu và API được module khác cung cấp hay không.
+**Readability** is the relationship indicating whether a module can read types and APIs supplied by another module.
 
-Nếu module A khai báo:
+If module A declares:
 
 ~~~java
 module com.example.app {
@@ -75,9 +75,9 @@ module com.example.app {
 }
 ~~~
 
-thì module **com.example.app** đọc module **com.example.geometry**. Nhờ đó, mã nguồn trong app có thể tham chiếu đến các kiểu public thuộc package mà geometry đã export.
+then module **com.example.app** reads module **com.example.geometry**. Consequently, source code in app can reference public types belonging to packages that geometry has exported.
 
-Có thể hình dung:
+You can visualize this as:
 
 ~~~text
 com.example.app
@@ -87,20 +87,20 @@ com.example.app
 com.example.geometry
 ~~~
 
-Readability không tự động làm mọi package của module geometry trở nên công khai. Module app có thể đọc geometry nhưng chỉ truy cập các package được export phù hợp.
+Readability does not automatically make all packages of the geometry module public. The app module can read geometry, yet it can only access packages that are appropriately exported.
 
-Vì vậy cần tách hai câu hỏi:
+Therefore, separate two questions:
 
-1. **Module app có đọc geometry không?** Được quyết định bởi requires và quan hệ readability.
-2. **Module app có truy cập được package cần dùng trong geometry không?** Được quyết định bởi exports và quyền truy cập Java thông thường.
+1. **Does the app module read geometry?** Determined by `requires` and readability relationships.
+2. **Can the app module access the needed package in geometry?** Determined by `exports` and normal Java access rules.
 
-Nếu một trong hai điều kiện không thỏa mãn, việc import hoặc truy cập kiểu có thể thất bại.
+If either condition is unsatisfied, importing or accessing a type can fail.
 
-## 4. requires: khai báo dependency module
+## 4. requires: declaring module dependencies
 
-Mệnh đề **requires** tạo một dependency module và làm cho module hiện tại đọc module được yêu cầu.
+The **requires** clause creates a module dependency and makes the current module read the required module.
 
-Ví dụ:
+Example:
 
 ~~~java
 module com.example.app {
@@ -108,9 +108,9 @@ module com.example.app {
 }
 ~~~
 
-Khi biên dịch và chạy, module geometry phải có mặt trong module graph và được tìm thấy trên module path hoặc qua một nguồn module phù hợp.
+At compile time and runtime, the geometry module must be present in the module graph and located on the module path or through an appropriate module source.
 
-Một module có thể yêu cầu nhiều module:
+A module can require multiple modules:
 
 ~~~java
 module com.example.app {
@@ -120,18 +120,18 @@ module com.example.app {
 }
 ~~~
 
-Các module được yêu cầu trực tiếp phải được giải quyết trong module graph. Nếu thiếu một module bắt buộc, JVM hoặc compiler có thể báo lỗi module không tìm thấy.
+Directly required modules must be resolved in the module graph. If a mandatory module is missing, the JVM or compiler can report a module-not-found error.
 
-### requires không thay thế exports
+### requires does not replace exports
 
-Giả sử geometry có descriptor:
+Suppose geometry has the descriptor:
 
 ~~~java
 module com.example.geometry {
 }
 ~~~
 
-App khai báo:
+App declares:
 
 ~~~java
 module com.example.app {
@@ -139,13 +139,13 @@ module com.example.app {
 }
 ~~~
 
-App đọc geometry, nhưng nếu geometry không export package **com.example.geometry.api**, app vẫn không thể sử dụng kiểu trong package đó như API công khai. Cần thêm exports ở phía geometry.
+App reads geometry, yet if geometry does not export package **com.example.geometry.api**, app still cannot use types in that package as a public API. An `exports` clause must be added on the geometry side.
 
-## 5. exports: công khai package cho module khác
+## 5. exports: exposing packages to other modules
 
-Mệnh đề **exports** làm cho các kiểu public trong package được chỉ định có thể truy cập từ các module đọc module hiện tại, theo các quy tắc truy cập Java thông thường.
+The **exports** clause makes public types in the specified package accessible to modules that read the current module, subject to standard Java access rules.
 
-Module geometry:
+Geometry module:
 
 ~~~java
 module com.example.geometry {
@@ -153,7 +153,7 @@ module com.example.geometry {
 }
 ~~~
 
-Lớp API:
+API class:
 
 ~~~java
 package com.example.geometry.api;
@@ -173,7 +173,7 @@ public class Point {
 }
 ~~~
 
-Module app:
+App module:
 
 ~~~java
 module com.example.app {
@@ -181,7 +181,7 @@ module com.example.app {
 }
 ~~~
 
-Mã app có thể sử dụng lớp Point:
+App code can use the `Point` class:
 
 ~~~java
 package com.example.app;
@@ -196,20 +196,20 @@ public class Main {
 }
 ~~~
 
-Ở đây, app đọc geometry nhờ **requires**, còn Point có thể được import vì package **com.example.geometry.api** được export.
+Here, app reads geometry via **requires**, and `Point` can be imported because package **com.example.geometry.api** is exported.
 
-### Export package không làm mọi lớp trở thành public
+### Exporting a package does not make every class public
 
-Exports chỉ mở package theo quy tắc module. Những quy tắc truy cập của ngôn ngữ Java vẫn có hiệu lực:
+`exports` only opens a package under module rules. Java language access rules remain in effect:
 
-- Lớp cần được khai báo **public** nếu muốn truy cập từ package khác.
-- Constructor, method và field cũng phải có mức truy cập phù hợp.
-- Thành viên **private** vẫn là private.
-- Package không được export vẫn bị đóng với truy cập thông thường từ module khác.
+- Classes must be declared **public** to be accessible from another package.
+- Constructors, methods, and fields must also have appropriate visibility.
+- **private** members remain private.
+- Unexported packages remain closed to ordinary access from other modules.
 
-## 6. Package không được export được đóng gói như thế nào?
+## 6. How are unexported packages encapsulated?
 
-Một module có thể chứa package nội bộ mà không export:
+A module can contain internal packages without exporting them:
 
 ~~~text
 com.example.geometry
@@ -225,11 +225,11 @@ module com.example.geometry {
 }
 ~~~
 
-Package **com.example.geometry.internal** không được export. Module khác không thể import các kiểu trong package này như một API công khai, kể cả khi các kiểu đó được khai báo public.
+Package **com.example.geometry.internal** is not exported. Other modules cannot import types from this package as a public API, even if those types are declared `public`.
 
-Cách tổ chức này cho phép thư viện giữ implementation details ở bên trong module và chỉ công khai API ổn định. Nhóm có thể thay đổi lớp nội bộ mà không buộc consumer phụ thuộc vào các chi tiết đó.
+This organization lets libraries keep implementation details inside the module and expose only stable APIs. Teams can refactor internal classes without forcing consumers to depend on those details.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
 com.example.geometry
@@ -237,13 +237,13 @@ com.example.geometry
 └── internal  [not exported]
 ~~~
 
-Module consumer chỉ có thể sử dụng API công khai đã export. Việc giữ package nội bộ không export giúp giảm coupling và hạn chế việc ứng dụng khác phụ thuộc vào implementation.
+Consuming modules can only use exported public APIs. Keeping internal packages unexported reduces coupling and prevents other applications from depending on implementation details.
 
-## 7. Qualified exports: chỉ xuất package cho module được chỉ định
+## 7. Qualified exports: exporting a package only to specified modules
 
-Không phải lúc nào một package cũng cần được công khai cho tất cả module. **Qualified exports** giới hạn package được xuất cho một hoặc một nhóm module cụ thể.
+A package does not always need to be exposed to every module. **Qualified exports** restrict an exported package to one or a specific group of modules.
 
-Ví dụ:
+Example:
 
 ~~~java
 module com.example.geometry {
@@ -252,12 +252,12 @@ module com.example.geometry {
 }
 ~~~
 
-Trong đó:
+In this example:
 
-- **com.example.geometry.api** được xuất cho mọi module đọc geometry.
-- **com.example.geometry.spi** chỉ được xuất cho module **com.example.plugin**.
+- **com.example.geometry.api** is exported to all modules reading geometry.
+- **com.example.geometry.spi** is exported only to module **com.example.plugin**.
 
-Module plugin phải có descriptor phù hợp:
+The plugin module must have a matching descriptor:
 
 ~~~java
 module com.example.plugin {
@@ -265,23 +265,23 @@ module com.example.plugin {
 }
 ~~~
 
-Khi plugin đọc geometry, nó có thể truy cập các kiểu public trong package SPI đã được export riêng cho nó. Một module khác dù có **requires com.example.geometry** cũng không tự động có quyền truy cập package SPI đó.
+When plugin reads geometry, it can access public types in the SPI package exported specifically to it. Another module, even if it has **requires com.example.geometry**, does not automatically gain access to that SPI package.
 
-Qualified exports hữu ích khi một thư viện có API công khai cho mọi consumer nhưng chỉ muốn cung cấp SPI hoặc integration API cho một số module được kiểm soát.
+Qualified exports are useful when a library has a public API for all consumers yet wants to supply an SPI or integration API only to a controlled set of modules.
 
-Nếu module mục tiêu chưa được xác định trong module graph, compiler hoặc runtime có thể đưa ra cảnh báo về module target không tồn tại hoặc không được đọc. Tên trong mệnh đề to phải là tên module, không phải package hay tên artifact.
+If the target module has not been resolved in the module graph, the compiler or runtime may emit a warning about a non-existent or unread target module. The names in the `to` clause must be module names, not packages or artifact names.
 
-## 8. requires transitive: truyền readability qua API
+## 8. requires transitive: propagating readability through an API
 
-Thông thường, nếu module A requires B, điều đó không có nghĩa module C requires A cũng tự động đọc B.
+Normally, if module A requires B, that does not mean module C requiring A automatically reads B.
 
-Giả sử:
+Suppose:
 
 ~~~text
 app -> library -> data-api
 ~~~
 
-Các descriptor:
+Descriptors:
 
 ~~~java
 module com.example.data {
@@ -302,9 +302,9 @@ module com.example.app {
 }
 ~~~
 
-App đọc library. Nhưng quan hệ requires thông thường của library tới data không tự động truyền readability đến app.
+App reads library. Yet a plain `requires` from library to data does not automatically propagate readability to app.
 
-Điều này có thể gây vấn đề nếu API public của library sử dụng kiểu thuộc data-api:
+This causes an issue if library's public API uses types belonging to data-api:
 
 ~~~java
 package com.example.library.api;
@@ -316,7 +316,7 @@ public interface Repository {
 }
 ~~~
 
-Consumer sử dụng Repository có thể cần truy cập kiểu Record trong chữ ký API. Khi đó module library có thể khai báo:
+A consumer using `Repository` may need access to the `Record` type in the API signature. In that case, the library module can declare:
 
 ~~~java
 module com.example.library {
@@ -325,9 +325,9 @@ module com.example.library {
 }
 ~~~
 
-**requires transitive** vừa yêu cầu library đọc data, vừa làm cho module đọc library cũng đọc data thông qua quan hệ bắc cầu.
+**requires transitive** both causes library to read data and allows modules reading library to also read data transitively.
 
-Đồ thị readability:
+Readability graph:
 
 ~~~text
 com.example.app
@@ -341,24 +341,24 @@ com.example.library
 com.example.data
 ~~~
 
-Khi app requires library, app cũng đọc data vì library đã khai báo dependency transitive.
+When app requires library, app also reads data because library declared the dependency as transitive.
 
-### Khi nào nên dùng requires transitive?
+### When should you use requires transitive?
 
-Dùng khi dependency là một phần của API mà consumer cần nhìn thấy. Ví dụ:
+Use it when a dependency is part of the API that consumers need to see. Examples:
 
-- Kiểu của dependency xuất hiện trong tham số hoặc kiểu trả về của public method.
-- Interface công khai kế thừa một interface từ module khác.
-- Public class kế thừa hoặc triển khai kiểu từ module khác.
-- Public API dùng annotation hoặc kiểu cần được consumer tham chiếu khi biên dịch.
+- Types from the dependency appear in parameters or return types of public methods.
+- A public interface extends an interface from another module.
+- A public class extends or implements a type from another module.
+- A public API uses annotations or types that consumers must reference at compile time.
 
-Không nên đánh dấu mọi dependency là transitive chỉ để làm build script consumer ngắn hơn. Điều đó làm mở rộng readability graph và khiến consumer phụ thuộc gián tiếp vào module mà API của library có thể không thực sự cần công khai.
+Do not mark every dependency as transitive simply to shorten consumer build scripts. Doing so widens the readability graph and creates indirect consumer dependencies on modules that the library's API may not actually need to expose.
 
-## 9. requires static: dependency cần khi biên dịch nhưng tùy chọn lúc chạy
+## 9. requires static: dependencies needed at compile time yet optional at runtime
 
-Mệnh đề **requires static** biểu thị một dependency cần có khi biên dịch module hiện tại nhưng không bắt buộc phải hiện diện ở runtime.
+The **requires static** clause denotes a dependency required when compiling the current module that does not have to be present at runtime.
 
-Ví dụ:
+Example:
 
 ~~~java
 module com.example.library {
@@ -367,29 +367,29 @@ module com.example.library {
 }
 ~~~
 
-Cách này có thể phù hợp với annotation hoặc công cụ chỉ cần khi biên dịch, nếu ứng dụng không cần module đó ở runtime.
+This can fit annotations or tools needed only at compile time, provided the application does not need that module at runtime.
 
-Cần hiểu rõ:
+Understand clearly:
 
-- Compiler vẫn cần tìm module được yêu cầu khi biên dịch module khai báo **requires static**.
-- Khi chạy, module đó không bắt buộc phải có mặt chỉ vì có mệnh đề requires static.
-- Nếu module đó có mặt trong runtime module graph, quan hệ readability vẫn có thể được thiết lập theo quy tắc JPMS.
-- Nếu mã runtime thực sự cần lớp từ module đó nhưng module không có mặt, ứng dụng vẫn có thể thất bại khi nạp hoặc sử dụng lớp.
+- The compiler still needs to locate the required module when compiling the module declaring **requires static**.
+- At runtime, that module is not required to be present solely because of the `requires static` clause.
+- If that module is present in the runtime module graph, readability can still be established according to JPMS rules.
+- If runtime code actually needs classes from that module while the module is absent, the application can still fail when loading or using those classes.
 
-Ví dụ, nếu library chỉ dùng annotation trong source và annotation không cần thiết khi chạy, requires static có thể phù hợp. Nhưng nếu code gọi method của module đó ở runtime, không thể dựa vào requires static để bỏ module khỏi runtime.
+For instance, if a library only uses annotations in source code and those annotations are unnecessary at runtime, `requires static` may fit. However, if code calls methods of that module at runtime, you cannot rely on `requires static` to omit the module from runtime.
 
-## 10. Kết hợp requires, transitive và static
+## 10. Combining requires, transitive, and static
 
-Các modifier này giải quyết những vấn đề khác nhau:
+These modifiers solve different problems:
 
-| Mệnh đề | Ý nghĩa |
+| Clause | Meaning |
 |---|---|
-| **requires M** | Module hiện tại cần đọc M ở compile và runtime |
-| **requires transitive M** | Module hiện tại cần M và truyền readability của M đến các module đọc nó |
-| **requires static M** | M cần khi compile nhưng không bắt buộc ở runtime |
-| **requires static transitive M** | Kết hợp dependency compile-time tùy chọn ở runtime với readability bắc cầu khi module có mặt |
+| **requires M** | Current module needs to read M at compile time and runtime |
+| **requires transitive M** | Current module needs M and passes readability of M to modules reading it |
+| **requires static M** | M is needed at compile time but optional at runtime |
+| **requires static transitive M** | Combines compile-time dependency optional at runtime with transitive readability when the module is present |
 
-Ví dụ:
+Example:
 
 ~~~java
 module com.example.library {
@@ -398,15 +398,15 @@ module com.example.library {
 }
 ~~~
 
-Module library công khai kiểu từ data cho consumer, nhưng chỉ cần annotations khi biên dịch theo thiết kế của thư viện.
+The library module exposes types from data to consumers, while needing annotations only at compile time per the library's design.
 
-Cần chọn modifier dựa trên cách dependency được sử dụng, không chỉ dựa trên việc module đó có nằm trong dependency graph của Gradle hay không. Gradle dependency declaration và JPMS requires có liên quan nhưng là hai lớp cấu hình khác nhau.
+Choose modifiers based on how the dependency is used, not simply based on whether that module appears in Gradle's dependency graph. Gradle dependency declarations and JPMS `requires` are related, yet they are two distinct configuration layers.
 
-## 11. exports khác opens như thế nào?
+## 11. How does exports differ from opens?
 
-**exports** công khai package cho truy cập thông thường từ module khác. **opens** cho phép reflection sâu vào các kiểu và thành viên trong package tại runtime, theo cơ chế truy cập reflection của JPMS.
+**exports** exposes a package for normal access from other modules. **opens** permits deep reflection on types and members within a package at runtime, under JPMS reflection access rules.
 
-Ví dụ:
+Example:
 
 ~~~java
 module com.example.model {
@@ -415,14 +415,14 @@ module com.example.model {
 }
 ~~~
 
-- Package **com.example.model.api** được công khai như API thông thường.
-- Package **com.example.model.internal** được mở cho deep reflection lúc chạy nhưng không trở thành API compile-time thông thường.
+- Package **com.example.model.api** is exposed as a standard API.
+- Package **com.example.model.internal** is opened for deep reflection at runtime without becoming a standard compile-time API.
 
-Framework có thể dùng reflection để truy cập constructor, field hoặc method không public, ví dụ để tạo object, ánh xạ dữ liệu hoặc inject dependency. Trong module system, thao tác deep reflection như vậy có thể bị chặn nếu package không được mở phù hợp.
+Frameworks may use reflection to access non-public constructors, fields, or methods—for example, to instantiate objects, map data, or inject dependencies. In the module system, such deep reflection can be blocked unless the package is opened appropriately.
 
 ### Qualified opens
 
-Có thể chỉ mở package cho một module framework cụ thể:
+You can open a package only to a specific framework module:
 
 ~~~java
 module com.example.model {
@@ -430,11 +430,11 @@ module com.example.model {
 }
 ~~~
 
-Khi đó module **com.example.orm** có quyền reflection sâu vào package được mở. Các module khác không được cấp quyền này chỉ vì chúng đọc module model.
+Then module **com.example.orm** receives deep reflection rights to the opened package. Other modules do not gain this permission merely because they read the model module.
 
 ### Open module
 
-Có thể mở toàn bộ package của module cho deep reflection bằng:
+You can open all packages of a module for deep reflection using:
 
 ~~~java
 open module com.example.model {
@@ -442,29 +442,29 @@ open module com.example.model {
 }
 ~~~
 
-Một open module làm cho các package của nó được mở cho deep reflection theo quy tắc JPMS. Điều này không có nghĩa mọi package đều được export như API compile-time. **opens** và **exports** vẫn có mục đích khác nhau.
+An open module makes its packages open for deep reflection under JPMS rules. This does not mean every package is exported as a compile-time API. **opens** and **exports** still serve distinct purposes.
 
-| Mệnh đề | Truy cập thông thường ở compile-time | Deep reflection ở runtime |
+| Clause | Normal compile-time access | Deep reflection at runtime |
 |---|---|---|
-| **exports package** | Có, với public types và thành viên truy cập được | Không tự động cho phép mọi truy cập private |
-| **opens package** | Không làm package trở thành API công khai | Có |
-| **exports p to m** | Chỉ module m được truy cập API package p | Không tự động mở private members |
-| **opens p to m** | Không công khai API compile-time | Chỉ module m được deep reflection vào p |
+| **exports package** | Yes, for public types and accessible members | Does not automatically permit all private access |
+| **opens package** | Does not make package a public API | Yes |
+| **exports p to m** | Only module m can access package p's API | Does not automatically open private members |
+| **opens p to m** | Does not expose compile-time API | Only module m can perform deep reflection into p |
 
-Nếu compiler báo package không được export, thêm opens không giải quyết vấn đề import. Nếu framework báo không thể truy cập private field qua reflection, exports có thể chưa đủ; cần opens phù hợp.
+If the compiler reports that a package is not exported, adding `opens` does not solve the import issue. If a framework reports it cannot access private fields via reflection, `exports` may not suffice; appropriate `opens` is needed.
 
-## 12. Readability và exports phải cùng thỏa mãn
+## 12. Both readability and exports must be satisfied
 
-Giả sử app muốn dùng **com.example.geometry.api.Point**. Có bốn trường hợp cơ bản:
+Suppose app wants to use **com.example.geometry.api.Point**. There are four basic cases:
 
-| App requires geometry? | Geometry exports package api? | Kết quả |
+| App requires geometry? | Geometry exports package api? | Result |
 |---|---|---|
-| Có | Có | App có thể truy cập public API trong package |
-| Có | Không | App đọc module nhưng package không được công khai |
-| Không | Có | Package được export nhưng app không có readability dependency tương ứng |
-| Không | Không | Không có quan hệ cần thiết để sử dụng package |
+| Yes | Yes | App can access public APIs in the package |
+| Yes | No | App reads the module, but the package is not exposed |
+| No | Yes | Package is exported, but app lacks the corresponding readability dependency |
+| No | No | Neither condition required to use the package is present |
 
-Hai khai báo phối hợp:
+Two declarations working together:
 
 ~~~java
 // geometry/module-info.java
@@ -480,36 +480,36 @@ module com.example.app {
 }
 ~~~
 
-Chỉ khi cả quan hệ readability và package export phù hợp, mã app mới có thể sử dụng API geometry như ví dụ.
+Only when both readability and package export are satisfied can app code use the geometry API as in the example.
 
-## 13. Module path và classpath
+## 13. Module path and classpath
 
-JPMS phân biệt **module path** và **classpath**.
+JPMS distinguishes the **module path** and the **classpath**.
 
-- **Module path** là nơi JVM/compiler tìm các module có tên, gồm explicit modules và automatic modules.
-- **Classpath** là nơi tìm các lớp và JAR theo mô hình classpath truyền thống. Các lớp trên classpath thuộc unnamed module.
+- **Module path** is where the JVM/compiler finds named modules, including explicit modules and automatic modules.
+- **Classpath** is where classes and JARs are found under the traditional classpath model. Classes on the classpath belong to the unnamed module.
 
-Khi dùng module path, một JAR có thể là explicit module nếu chứa module descriptor, hoặc automatic module nếu không có descriptor nhưng được đặt trên module path và có thể xác định tên module.
+When using the module path, a JAR can be an explicit module if it contains a module descriptor, or an automatic module if it lacks a descriptor yet is placed on the module path and a module name can be determined.
 
 ### Explicit module
 
-Một JAR chứa **module-info.class** được biên dịch từ module-info.java. Module descriptor xác định tên module, requires và exports.
+A JAR containing **module-info.class** compiled from `module-info.java`. The module descriptor specifies the module name, `requires`, and `exports`.
 
 ### Automatic module
 
-Một JAR thông thường không có module descriptor nhưng được đặt trên module path có thể trở thành automatic module. Tên module có thể được xác định từ manifest entry **Automatic-Module-Name** hoặc từ tên JAR theo quy tắc đặt tên module.
+A regular JAR without a module descriptor placed on the module path can become an automatic module. Its module name can be determined from the manifest entry **Automatic-Module-Name** or derived from the JAR name under module naming rules.
 
-Automatic module có semantics dễ tích hợp với thư viện cũ hơn: nó đọc các named module quan sát được và export các package của chính nó. Tuy nhiên, đây là cơ chế chuyển tiếp; không nên xem automatic module như một module được thiết kế đầy đủ với ranh giới API rõ ràng.
+Automatic modules have semantics easier to integrate with legacy libraries: they read observable named modules and export their own packages. However, this is a transition mechanism; do not view automatic modules as fully designed modules with explicit API boundaries.
 
 ### Unnamed module
 
-Các lớp trên classpath thuộc unnamed module. Unnamed module có khả năng đọc các named modules quan sát được theo quy tắc JPMS, và các package của nó không bị kiểm soát bằng exports như named module.
+Classes on the classpath belong to the unnamed module. The unnamed module can read observable named modules under JPMS rules, and its packages are not gated by `exports` like a named module.
 
-Named module không thể khai báo **requires** đến unnamed module. Vì vậy, khi một ứng dụng chuyển sang JPMS, dependency cũ trên classpath có thể cần được chuyển sang module path dưới dạng automatic module hoặc được thay bằng phiên bản có module descriptor.
+A named module cannot declare **requires** on the unnamed module. Therefore, when an application migrates to JPMS, legacy dependencies on the classpath may need to move to the module path as automatic modules or be replaced with versions containing module descriptors.
 
-## 14. Biên dịch và chạy module bằng javac/java
+## 14. Compiling and running modules with javac/java
 
-Giả sử dự án có hai module:
+Suppose a project has two modules:
 
 ~~~text
 src/
@@ -521,7 +521,7 @@ src/
     └── com/example/app/Main.java
 ~~~
 
-Module geometry:
+Geometry module:
 
 ~~~java
 module com.example.geometry {
@@ -529,7 +529,7 @@ module com.example.geometry {
 }
 ~~~
 
-Module app:
+App module:
 
 ~~~java
 module com.example.app {
@@ -537,7 +537,7 @@ module com.example.app {
 }
 ~~~
 
-Biên dịch module geometry:
+Compile the geometry module:
 
 ~~~bash
 javac -d mods/com.example.geometry \
@@ -545,7 +545,7 @@ javac -d mods/com.example.geometry \
     src/com.example.geometry/com/example/geometry/api/Point.java
 ~~~
 
-Biên dịch app với geometry trên module path:
+Compile app with geometry on the module path:
 
 ~~~bash
 javac --module-path mods \
@@ -554,26 +554,26 @@ javac --module-path mods \
     src/com.example.app/com/example/app/Main.java
 ~~~
 
-Chạy module app:
+Run the app module:
 
 ~~~bash
 java --module-path mods \
     -m com.example.app/com.example.app.Main
 ~~~
 
-Tùy chọn **--module-path** cho compiler hoặc JVM biết nơi tìm module. Tùy chọn **-m** hoặc **--module** chỉ định module và lớp main cần chạy.
+The **--module-path** option tells the compiler or JVM where to find modules. The **-m** or **--module** option specifies the module and main class to run.
 
-Nếu module geometry không được export package API hoặc module app thiếu requires, quá trình biên dịch sẽ thất bại dù thư mục chứa class đã tồn tại.
+If the geometry module does not export the API package or the app module lacks `requires`, compilation will fail even though the directory containing the classes already exists.
 
-## 15. Gradle và module-info.java
+## 15. Gradle and module-info.java
 
-Với Gradle Java plugin, module descriptor thường nằm ở:
+With the Gradle Java plugin, the module descriptor typically resides at:
 
 ~~~text
 src/main/java/module-info.java
 ~~~
 
-Ví dụ dự án nhiều module có project **geometry** và **app**. Module app khai báo dependency project trong build script:
+Example multi-module project with projects **geometry** and **app**. The app module declares a project dependency in its build script:
 
 ~~~kotlin
 dependencies {
@@ -581,7 +581,7 @@ dependencies {
 }
 ~~~
 
-Đồng thời, module descriptor của app cần khai báo quan hệ JPMS:
+At the same time, app's module descriptor must declare the JPMS relationship:
 
 ~~~java
 module com.example.app {
@@ -589,7 +589,7 @@ module com.example.app {
 }
 ~~~
 
-Module geometry export package API:
+The geometry module exports its API package:
 
 ~~~java
 module com.example.geometry {
@@ -597,9 +597,9 @@ module com.example.geometry {
 }
 ~~~
 
-Gradle dependency khai báo project dependency giúp Gradle biết quan hệ build và artifact cần thiết. Mệnh đề **requires** trong module-info.java mô tả readability của JPMS. Hai lớp khai báo này phục vụ các mục đích liên quan nhưng không thay thế lẫn nhau.
+Gradle dependencies declare project dependencies so Gradle knows build relationships and required artifacts. The **requires** clause in `module-info.java` describes JPMS readability. These two declaration layers serve related purposes yet do not replace each other.
 
-Java plugin của Gradle có cơ chế suy luận module path cho dự án modular. Có thể cấu hình rõ trong build script Groovy:
+Gradle's Java plugin provides module path inference for modular projects. It can be configured explicitly in a Groovy build script:
 
 ~~~groovy
 java {
@@ -607,64 +607,64 @@ java {
 }
 ~~~
 
-Khả năng suy luận và hành vi cụ thể phụ thuộc phiên bản Gradle, Java plugin và cách source set được cấu hình. Khi build không đặt dependency trên module path như mong muốn, hãy kiểm tra phiên bản Gradle, vị trí module-info.java và log compile task.
+Exact inference support and behavior depend on the Gradle version, Java plugin, and how source sets are configured. When a build does not place dependencies on the module path as expected, inspect the Gradle version, `module-info.java` location, and compile task logs.
 
-## 16. Các lỗi JPMS thường gặp
+## 16. Common JPMS errors
 
-| Thông báo hoặc biểu hiện | Nguyên nhân thường gặp | Hướng xử lý |
+| Message or symptom | Common cause | Resolution direction |
 |---|---|---|
-| **module not found** | Module được requires nhưng không có trên module path hoặc tên module sai | Kiểm tra module path, tên module và artifact |
-| **module does not read** | Module hiện tại chưa khai báo requires đến module chứa kiểu cần dùng | Thêm requires phù hợp trong module-info.java |
-| **package is not visible** | Module được đọc nhưng package cần dùng không được export | Export package ở module cung cấp hoặc dùng qualified exports phù hợp |
-| **package is declared in module ... but module does not export it** | Package thuộc named module nhưng không được công khai cho consumer | Kiểm tra exports trong module descriptor |
-| **does not open ... to ...** | Framework cần deep reflection nhưng package chưa được opens | Mở package cho module framework bằng opens hoặc cấu hình runtime phù hợp |
-| **module not found khi chạy** | Module có lúc compile nhưng thiếu trên runtime module path | Kiểm tra runtime module path và dependency triển khai |
-| **automatic module name thay đổi** | Tên module suy ra từ tên JAR không ổn định sau khi đổi tên artifact | Dùng Automatic-Module-Name hoặc module descriptor rõ ràng |
-| **split package** | Cùng một package xuất hiện trong nhiều named module không tương thích với quy tắc module | Hợp nhất package hoặc điều chỉnh ranh giới module |
+| **module not found** | Required module is missing from the module path or module name is wrong | Check module path, module name, and artifacts |
+| **module does not read** | Current module has not declared `requires` for the module containing the needed type | Add appropriate `requires` in `module-info.java` |
+| **package is not visible** | Module is read, yet the needed package is not exported | Export the package in the providing module or use appropriate qualified exports |
+| **package is declared in module ... but module does not export it** | Package belongs to a named module yet is not exposed to the consumer | Check `exports` in the module descriptor |
+| **does not open ... to ...** | Framework needs deep reflection, yet the package is not opened | Open the package to the framework module via `opens` or appropriate runtime config |
+| **module not found at runtime** | Module was present at compile time but missing from the runtime module path | Check runtime module path and deployment dependencies |
+| **automatic module name changes** | Module name inferred from JAR filename is unstable after artifact rename | Use `Automatic-Module-Name` or an explicit module descriptor |
+| **split package** | The same package appears across multiple named modules incompatibly with module rules | Consolidate packages or adjust module boundaries |
 
-Không nên giải quyết mọi lỗi JPMS bằng cách thêm **--add-exports** hoặc **--add-opens** ngay lập tức. Các tùy chọn này có thể hữu ích để tương thích với thư viện cũ hoặc trong môi trường kiểm thử, nhưng cần xác định module nguồn, module đích và package cụ thể. Với module do nhóm kiểm soát, ưu tiên sửa module descriptor.
+Do not fix every JPMS error by immediately adding **--add-exports** or **--add-opens**. These options can be useful for compatibility with legacy libraries or in test environments, yet you should identify the specific source module, target module, and package. For modules your team controls, prefer fixing the module descriptor.
 
-## 17. Cách chẩn đoán vấn đề readability và exports
+## 17. How to diagnose readability and export issues
 
-Khi một module không thể sử dụng kiểu từ module khác, hãy đi theo thứ tự:
+When a module cannot use a type from another module, follow this order:
 
-1. Xác định kiểu thuộc package và module nào.
-2. Xác nhận dependency artifact có mặt trong module path.
-3. Kiểm tra tên module trong module-info.java của provider.
-4. Kiểm tra consumer có requires provider hay không.
-5. Kiểm tra provider có exports package chứa kiểu hay không.
-6. Nếu dùng qualified exports, xác nhận tên module consumer nằm trong danh sách đích.
-7. Nếu lỗi xuất hiện khi framework dùng reflection, kiểm tra opens thay vì chỉ kiểm tra exports.
-8. Nếu module chỉ cần ở compile-time, xem xét requires static; nếu API cần readability truyền cho consumer, xem xét requires transitive.
-9. Kiểm tra runtime module path có chứa các module bắt buộc khi chạy ứng dụng.
-10. Với JAR cũ, xác định nó là automatic module hay vẫn nằm trong unnamed module trên classpath.
+1. Identify which package and module the type belongs to.
+2. Confirm the dependency artifact is present on the module path.
+3. Check the module name in the provider's `module-info.java`.
+4. Check whether the consumer has `requires` for the provider.
+5. Check whether the provider has `exports` for the package containing the type.
+6. If using qualified exports, verify the consumer's module name is in the target list.
+7. If the error occurs when a framework uses reflection, check `opens` rather than only checking `exports`.
+8. If the module is only needed at compile time, consider `requires static`; if the API needs to pass readability to consumers, consider `requires transitive`.
+9. Verify the runtime module path contains the required modules when running the application.
+10. For legacy JARs, determine whether it is an automatic module or still resides in the unnamed module on the classpath.
 
-Có thể dùng công cụ JDK để xem module descriptor:
+You can use JDK tools to inspect a module descriptor:
 
 ~~~bash
 jar --describe-module --file path/to/library.jar
 ~~~
 
-Với một module đã được resolve trên module path:
+For a module resolved on a module path:
 
 ~~~bash
 java --module-path mods --describe-module com.example.geometry
 ~~~
 
-Các lệnh này giúp xác định tên module và những package được export/open theo descriptor.
+These commands reveal the module name and which packages are exported/opened according to the descriptor.
 
-## 18. Những nguyên tắc cần nhớ
+## 18. Principles to remember
 
-- JPMS dùng named module để khai báo dependency và kiểm soát ranh giới package.
-- **requires** tạo readability: module hiện tại có thể đọc module được yêu cầu.
-- **exports** công khai package cho module khác; nó không tự thêm dependency vào graph.
-- **requires transitive** truyền readability của dependency đến các module đọc module hiện tại.
-- **requires static** yêu cầu module khi biên dịch nhưng không bắt buộc nó hiện diện ở runtime.
-- **qualified exports** chỉ công khai package cho module được chỉ định.
-- **opens** cho phép deep reflection ở runtime; nó không thay thế exports cho truy cập compile-time.
-- Package không export giúp giữ implementation details bên trong module.
-- Classpath chứa unnamed module; module path chứa explicit hoặc automatic modules.
-- Gradle project dependency mô tả quan hệ build, còn requires trong module descriptor mô tả readability của JPMS.
-- Khi chẩn đoán, luôn kiểm tra cả module path, requires và exports; với framework reflection, kiểm tra thêm opens.
+- JPMS uses named modules to declare dependencies and enforce package boundaries.
+- **requires** creates readability: the current module can read the required module.
+- **exports** exposes a package to other modules; it does not add dependencies to the graph by itself.
+- **requires transitive** propagates readability of a dependency to modules reading the current module.
+- **requires static** requires a module at compile time without requiring its presence at runtime.
+- **qualified exports** expose a package only to specified modules.
+- **opens** permits deep reflection at runtime; it does not replace `exports` for compile-time access.
+- Unexported packages keep implementation details inside the module.
+- The classpath holds the unnamed module; the module path holds explicit or automatic modules.
+- Gradle project dependencies describe build relationships, whereas `requires` in a module descriptor describes JPMS readability.
+- When diagnosing, always check the module path, `requires`, and `exports`; for reflective frameworks, also check `opens`.
 
-JPMS kiểm soát khả năng sử dụng thư viện bằng hai câu hỏi tách biệt: module consumer có đọc được module provider không, và package cần dùng có được provider xuất ra không. Khi cả hai điều kiện được khai báo đúng, ứng dụng có thể dùng API công khai trong khi implementation details vẫn được giữ kín bên trong module.
+JPMS governs library usage through two separate questions: can the consuming module read the providing module, and has the providing module exported the required package? When both conditions are declared properly, an application can use public APIs while implementation details stay encapsulated inside the module.

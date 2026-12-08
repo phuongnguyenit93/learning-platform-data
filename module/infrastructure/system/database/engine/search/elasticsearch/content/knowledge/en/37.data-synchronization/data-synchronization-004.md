@@ -1,63 +1,63 @@
-# Thiết kế document ID ổn định và xử lý sự kiện trùng
+# Designing Stable Document IDs and Handling Duplicate Events
 
-Khi đồng bộ dữ liệu từ cơ sở dữ liệu, message broker hoặc một dịch vụ khác vào Elasticsearch, cùng một thay đổi có thể được gửi nhiều lần. Consumer có thể gửi lại sau timeout, broker có thể phát lại message chưa được xác nhận, hoặc tiến trình có thể dừng ngay sau khi Elasticsearch đã ghi thành công nhưng trước khi consumer kịp xác nhận message. Đây là hành vi bình thường của hệ thống phân tán.
+When synchronizing data from a database, message broker, or another service into Elasticsearch, the same change may be delivered multiple times. Consumers can resend after timeouts, brokers can redeliver unacknowledged messages, or a process can crash right after Elasticsearch succeeds but before the consumer acknowledges the message. This is normal behavior in distributed systems.
 
-Muốn pipeline chịu được những lần gửi lại đó, mỗi thực thể cần có một document ID ổn định và mỗi sự kiện cần có cách nhận diện, kiểm tra thứ tự riêng. Hai cơ chế này giải quyết hai vấn đề khác nhau: document ID xác định document đại diện cho thực thể nào; event ID và phiên bản nguồn xác định sự kiện nào đã được xử lý và trạng thái nào mới hơn.
+To make a pipeline resilient to such redeliveries, every entity needs a stable document ID and every event needs its own identity and ordering check. These two mechanisms solve distinct problems: the document ID identifies which document represents which entity, whereas the event ID and source version determine which events have been processed and which state is newer.
 
-## 1. Phân biệt định danh thực thể và định danh sự kiện
+## 1. Distinguishing Entity Identity from Event Identity
 
-Giả sử hệ thống bán hàng phát ra các sự kiện cập nhật sản phẩm. Một sản phẩm có thể thay đổi tên, giá và trạng thái nhiều lần. Elasticsearch thường lưu một document đại diện cho trạng thái hiện tại của sản phẩm.
+Suppose an e-commerce system emits product update events. A product may change its name, price, and status many times. Elasticsearch typically stores a single document representing the product's current state.
 
-| Định danh | Ví dụ | Mục đích |
+| Identifier | Example | Purpose |
 |---|---|---|
-| Business key | `tenant-7` + `product-1007` | Xác định sản phẩm trong miền nghiệp vụ |
-| Document ID (`_id`) | `p1_a81...` | Xác định document trong một index Elasticsearch |
-| Event ID | `evt-8f21...` | Nhận diện duy nhất một sự kiện phát ra từ nguồn |
-| Source version | `42` | Xác định thứ tự trạng thái của sản phẩm |
+| Business key | `tenant-7` + `product-1007` | Identifies the product within the business domain |
+| Document ID (`_id`) | `p1_a81...` | Identifies the document within an Elasticsearch index |
+| Event ID | `evt-8f21...` | Uniquely identifies a single event emitted from the source |
+| Source version | `42` | Determines the state ordering of the product |
 
-Không nên dùng một định danh cho tất cả mục đích. Một sản phẩm có thể có hàng trăm event ID theo thời gian nhưng vẫn chỉ có một document ID. Ngược lại, một sự kiện có thể cập nhật nhiều document, vì vậy event ID cũng không nhất thiết là document ID.
+Do not reuse one identifier for all purposes. A single product can have hundreds of event IDs over time while having only one document ID. Conversely, one event may update multiple documents, so the event ID is not necessarily the document ID either.
 
-Elasticsearch dùng `_id` để định danh document trong một index. `_id` không phải khóa duy nhất trên toàn cluster hoặc trên mọi index. Nếu hai index khác nhau chứa document có cùng `_id`, cả hai document vẫn tồn tại. Khi cần truy vấn hoặc đối soát theo khóa nghiệp vụ, hãy lưu khóa đó thành field có mapping phù hợp, thường là `keyword`, thay vì chỉ dựa vào `_id`.
+Elasticsearch uses `_id` to identify a document within an index. `_id` is not globally unique across an entire cluster or across multiple indexes. If two different indexes contain documents with the same `_id`, both documents exist independently. When querying or reconciling by business key, store that key in a properly mapped field—typically `keyword`—rather than relying solely on `_id`.
 
-## 2. Chọn document ID ổn định
+## 2. Choosing a Stable Document ID
 
-Một document ID tốt cần đáp ứng các yêu cầu sau:
+A good document ID must satisfy these requirements:
 
-- Cùng một thực thể luôn tạo ra cùng một ID qua mọi lần retry, replay và chạy lại batch.
-- Hai thực thể khác nhau không vô tình dùng chung ID.
-- ID không phụ thuộc vào thuộc tính có thể thay đổi như tên, email, địa chỉ, trạng thái hoặc thời điểm cập nhật.
-- ID được tạo nhất quán ở mọi consumer và mọi phiên bản ứng dụng.
-- ID có phạm vi rõ ràng khi hệ thống có nhiều tenant, nhiều nguồn dữ liệu hoặc nhiều loại thực thể.
+- The same entity always produces the same ID across all retries, replays, and batch reruns.
+- Two distinct entities never accidentally share an ID.
+- The ID does not depend on mutable attributes such as name, email, address, status, or update timestamp.
+- The ID is generated consistently across all consumers and application versions.
+- The ID is clearly scoped when the system spans multiple tenants, data sources, or entity types.
 
-Có ba cách thường dùng.
+Three approaches are commonly used.
 
-### Dùng ID do hệ thống nguồn cấp
+### Using a Source-Provided ID
 
-Nếu cơ sở dữ liệu nguồn đã có khóa chính ổn định, có thể dùng khóa đó trực tiếp hoặc kết hợp thêm namespace. Ví dụ, khóa `1007` chỉ duy nhất trong bảng `products` của một tenant, vì vậy ID logic nên chứa cả loại thực thể và tenant.
+If the source database already has a stable primary key, it can be used directly or combined with a namespace. For example, key `1007` is unique only within a tenant's `products` table, so the logical ID should include both entity type and tenant:
 
 ```text
 product:tenant-7:1007
 ```
 
-Đây là cách đơn giản và dễ điều tra khi ID nguồn có định dạng an toàn, độ dài phù hợp và không chứa dữ liệu nhạy cảm. Nếu nguồn đã cấp UUID cho thực thể, hãy tạo UUID một lần khi thực thể được tạo và lưu lại ở nguồn. Không tạo UUID mới mỗi lần consumer nhận message.
+This is straightforward and easy to investigate when source IDs have a safe format, reasonable length, and contain no sensitive data. If the source assigns UUIDs to entities, generate the UUID once at entity creation and persist it at the source. Never generate a new UUID each time a consumer receives a message.
 
-### Tạo ID từ khóa ghép
+### Building an ID from a Composite Key
 
-Khi khóa chính chỉ duy nhất trong một phạm vi, hãy ghép các thành phần tạo nên danh tính thực thể. Ví dụ:
+When a primary key is unique only within a scope, concatenate the components forming the entity's identity. For example:
 
 ```text
 <entity-type> + <tenant-id> + <source-id> + <business-key>
 ```
 
-Quy tắc ghép phải tránh nhập nhằng. Ghép bằng dấu phân cách tùy ý có thể tạo ra va chạm logic nếu giá trị thành phần cũng chứa dấu phân cách. Có thể mã hóa riêng từng thành phần trước khi ghép, hoặc dùng định dạng length-prefixed được quy định rõ.
+Concatenation rules must avoid ambiguity. Joining with an arbitrary delimiter can cause logical collisions if component values themselves contain the delimiter. Either encode each component individually before joining or use an explicitly defined length-prefixed format.
 
-Chuẩn hóa dữ liệu đầu vào cũng phải có quy tắc thống nhất. Unicode có thể biểu diễn cùng một ký tự bằng các chuỗi code point khác nhau; nếu miền nghiệp vụ coi chúng là tương đương, hãy chuẩn hóa trước khi tạo ID. Chỉ chuyển chữ thường khi khóa nghiệp vụ thực sự không phân biệt hoa thường. Không tự ý thay đổi khoảng trắng, dấu hoặc cách viết nếu điều đó làm thay đổi ý nghĩa khóa.
+Input normalization must also follow consistent rules. Unicode can represent the same character with different code-point sequences; if the business domain treats them as equivalent, normalize before generating the ID. Convert to lowercase only if the business key is genuinely case-insensitive. Do not arbitrarily alter whitespace, punctuation, or spelling if doing so changes the key's meaning.
 
-### Băm khóa ghép thành ID ngắn, ổn định
+### Hashing a Composite Key into a Short, Stable ID
 
-Nếu khóa ghép dài hoặc chứa dữ liệu không phù hợp để đưa vào `_id`, có thể băm biểu diễn chuẩn hóa của khóa. SHA-256 tạo ra kết quả cố định cho cùng đầu vào và có xác suất va chạm thực tế rất thấp. Hãy thêm tiền tố phiên bản để có thể thay đổi quy tắc tạo ID trong tương lai.
+If a composite key is long or contains characters unsuitable for `_id`, hash the normalized representation of the key. SHA-256 produces deterministic output for identical inputs with a practically negligible collision probability. Include a version prefix so ID generation rules can evolve in the future.
 
-Ví dụ Java:
+Java example:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -86,7 +86,7 @@ public final class ElasticsearchDocumentIds {
             throw new IllegalArgumentException("Tenant and product IDs are required");
         }
 
-        // Base64 URL không chứa dấu |, nên các thành phần không nhập nhằng.
+        // Base64 URL does not contain |, so components are unambiguous.
         String canonicalKey = "product:v1|"
             + encodePart(tenantId) + "|"
             + encodePart(productId);
@@ -104,49 +104,49 @@ public final class ElasticsearchDocumentIds {
 }
 ```
 
-Trong ví dụ này, `tenantId` và `productId` là các thành phần bất biến của danh tính sản phẩm. Tên sản phẩm, giá và `updatedAt` không tham gia tạo ID. Tiền tố `product:v1` nằm trong đầu vào băm để phân biệt loại thực thể và phiên bản quy tắc. Nếu đổi thuật toán hoặc cách chuẩn hóa, cần có kế hoạch di trú ID; đổi quy tắc âm thầm sẽ khiến cùng một thực thể được ghi thành document mới.
+In this example, `tenantId` and `productId` are the immutable components of the product's identity. Product name, price, and `updatedAt` do not participate in ID generation. The prefix `product:v1` is included in the hashed input to distinguish entity type and rule version. If changing the algorithm or normalization, prepare an ID migration plan; silently changing rules causes the same entity to be written as a brand-new document.
 
-Không dùng `Object.hashCode()`, `String.hashCode()` hoặc hash của JSON tùy tiện làm document ID. Các cách đó không phải định dạng định danh bền vững giữa các ngôn ngữ, phiên bản hoặc thay đổi thứ tự field. Nếu băm payload, chỉ một thay đổi về tên, giá hoặc timestamp cũng tạo ID mới, khiến mỗi phiên bản trở thành một document riêng.
+Never use `Object.hashCode()`, `String.hashCode()`, or arbitrary JSON hashing as a document ID. Those are not durable across languages, runtime versions, or field-order changes. If you hash the payload, any change to name, price, or timestamp creates a new ID, turning each version into a separate document.
 
-## 3. Giữ nhất quán giữa index, routing và tenant
+## 3. Keeping Index, Routing, and Tenant Consistent
 
-`_id` được kiểm tra duy nhất trong phạm vi shard. Khi không cấu hình custom routing, Elasticsearch tính shard từ ID. Nếu ứng dụng dùng custom routing, cùng một document phải luôn được gửi với cùng giá trị routing trong các thao tác index, get, update và delete.
+`_id` uniqueness is enforced per shard. Without custom routing, Elasticsearch computes the shard from the ID. If the application uses custom routing, the same document must always be sent with the exact same routing value across index, get, update, and delete operations.
 
-Ví dụ, nếu dùng `tenant_id` làm routing để gom dữ liệu của tenant vào cùng shard, mọi event của sản phẩm phải gửi cùng `tenant_id` làm routing. Cùng `_id` nhưng routing khác nhau có thể đưa hai lần ghi đến hai shard khác nhau và tạo ra hai document. Vì vậy, routing là một phần của quy tắc định danh vận hành và phải được lưu hoặc tái tạo nhất quán.
+For instance, if `tenant_id` is used as routing to co-locate a tenant's data on the same shard, every product event must supply that same `tenant_id` as routing. Sending the same `_id` with different routing values can land two writes on different shards and create two documents. Thus, routing is part of the operational identity contract and must be stored or reproduced consistently.
 
-Routing theo tenant có thể giúp truy vấn theo tenant hiệu quả hơn, nhưng một tenant rất lớn có thể tạo shard nóng. Chỉ bật custom routing khi có lý do đo đạc rõ ràng; nếu bật, cần kiểm thử phân bố dữ liệu và tải giữa các shard.
+Tenant-based routing can speed up tenant queries, yet a very large tenant can create a hot shard. Enable custom routing only with clear, measured justification; when enabled, test data distribution and load across shards.
 
-Phạm vi index cũng rất quan trọng. Một alias ghi có thể trỏ đến index hiện tại và được chuyển sang index mới khi rollover. Sau rollover, cùng `_id` được ghi vào index mới không tự động thay thế document ở index cũ. Khi truy vấn qua alias đọc bao gồm cả hai index, ứng dụng có thể nhìn thấy hai document của cùng một thực thể.
+Index scope also matters greatly. A write alias can point to the current index and switch to a new index upon rollover. After rollover, writing the same `_id` into the new index does not automatically replace the document in the old index. When querying through a read alias spanning both indexes, the application may see two documents for the same entity.
 
-Với dữ liệu trạng thái hiện tại, hãy chọn chiến lược ghi và di trú để bảo đảm một thực thể chỉ có một bản hiện hành trong phạm vi truy vấn. Với dữ liệu lịch sử hoặc event theo thời gian, việc cùng một khóa xuất hiện ở nhiều index có thể là chủ đích; khi đó cần thêm thời điểm, phiên bản hoặc quy tắc chọn bản mới nhất để phân biệt các bản ghi.
+For current-state data, choose a write and migration strategy ensuring an entity has only one active record within query scope. For time-based historical or event data, having the same key appear across multiple indexes may be intentional; in that case, include a timestamp, version, or latest-record selection rule to distinguish records.
 
-## 4. Chọn thao tác ghi có tính idempotent
+## 4. Choosing Idempotent Write Operations
 
-Một thao tác idempotent là thao tác có thể thực hiện lại nhiều lần mà kết quả cuối cùng vẫn như nhau. Document ID ổn định giúp Elasticsearch ghi đè đúng document, nhưng bản thân nó chưa bảo đảm toàn bộ xử lý event là idempotent.
+An idempotent operation can be executed multiple times while yielding the same final outcome. A stable document ID helps Elasticsearch overwrite the right document, but by itself does not guarantee entire event processing is idempotent.
 
-### `index`: thay thế toàn bộ trạng thái document
+### `index`: Replacing Full Document State
 
-`index` với `_id` xác định sẽ tạo document nếu chưa có và thay thế nội dung document nếu đã có. Đây là lựa chọn phù hợp khi mỗi event mang toàn bộ trạng thái mới nhất của thực thể.
+`index` with an explicit `_id` creates the document if missing and replaces its contents if present. This fits well when each event carries the entity's full latest state.
 
-Nếu cùng một payload được gửi lại, kết quả cuối cùng vẫn giống nhau. Tuy nhiên, nếu event cũ đến sau event mới, `index` không tự biết event nào mới hơn và có thể ghi đè trạng thái mới bằng dữ liệu cũ. Cần kết hợp kiểm soát phiên bản nguồn.
+If the same payload is re-sent, the end state remains identical. However, if an old event arrives after a new event, `index` does not inherently know which event is newer and can overwrite fresh state with stale data. Pair it with source version controls.
 
-### `create`: chỉ tạo khi document chưa tồn tại
+### `create`: Creating Only When Absent
 
-`create` chỉ thành công khi `_id` chưa tồn tại trong index đích. Nếu gửi lại thao tác tạo, Elasticsearch trả về xung đột `409`. Cách này phù hợp với dữ liệu chỉ ghi một lần như một số bản ghi sự kiện bất biến. Consumer có thể xem xung đột là bản gửi lại đã tồn tại sau khi xác minh ngữ cảnh phù hợp.
+`create` succeeds only when `_id` does not already exist in the target index. Resending a create operation returns a `409` conflict from Elasticsearch. This suits write-once data such as immutable event records. Consumers can treat conflicts as existing redeliveries after verifying appropriate context.
 
-Không nên tự động coi mọi `409` là duplicate hợp lệ. Xung đột cũng có thể cho thấy hai thực thể bị gán cùng ID hoặc hai payload khác nhau đang tranh cùng một khóa.
+Do not automatically assume every `409` is a benign duplicate. A conflict can also indicate two entities collided on the same ID or two differing payloads contested the same key.
 
-### `update`: cập nhật một phần document
+### `update`: Partial Document Updates
 
-`update` hữu ích khi event chỉ mang một số field. Các phép gán giá trị cố định, ví dụ đặt `status` thành `PAID`, có thể idempotent nếu cùng event được áp dụng nhiều lần. Ngược lại, script tăng số lượng như `ctx._source.quantity += params.amount` sẽ tăng thêm mỗi lần retry. Nếu phải dùng phép cộng dồn, cần có cơ chế ghi nhận event đã áp dụng hoặc thiết kế phép cập nhật có điều kiện theo phiên bản.
+`update` is useful when events carry only a subset of fields. Constant assignments—such as setting `status` to `PAID`—can be idempotent if applied repeatedly. By contrast, an increment script such as `ctx._source.quantity += params.amount` will add again on every retry. If cumulative updates are unavoidable, track applied event IDs or design version-conditioned updates.
 
-Với event chứa trạng thái đầy đủ, dùng thao tác `index` thường dễ suy luận và đối soát hơn. Với event dạng delta, phải thiết kế rõ thứ tự, event ID và cơ chế chống áp dụng delta hai lần.
+With full-state events, `index` operations are usually easier to reason about and reconcile. With delta events, explicitly design ordering, event IDs, and mechanisms preventing double application.
 
-## 5. Kiểm soát thứ tự bằng phiên bản từ nguồn
+## 5. Controlling Order with Source Versions
 
-Thời điểm nhận message ở consumer không phản ánh chắc chắn thứ tự thay đổi ở hệ thống nguồn. Một event phát ra trước có thể bị retry lâu hơn và đến sau event mới. Không nên dùng thời gian xử lý tại consumer để quyết định trạng thái nào mới hơn.
+Message arrival time at the consumer does not reliably reflect change order at the source system. An earlier event may retry longer and arrive after a newer event. Never use consumer processing time to decide which state is fresher.
 
-Ưu tiên một phiên bản tăng đơn điệu do nguồn cấp cho từng thực thể, chẳng hạn số revision, sequence hoặc version của aggregate. Lưu phiên bản đó trong document để quan sát và đối soát:
+Prefer a monotonically increasing version issued per entity by the source, such as a revision number, sequence, or aggregate version. Store that version inside the document for observability and reconciliation:
 
 ```json
 {
@@ -154,13 +154,13 @@ Thời điểm nhận message ở consumer không phản ánh chắc chắn th�
   "product_id": "product-1007",
   "source_version": 42,
   "last_event_id": "evt-8f21",
-  "name": "Bàn phím cơ",
+  "name": "Mechanical Keyboard",
   "price": 1290000,
   "updated_at": "2026-11-29T08:30:00Z"
 }
 ```
 
-Elasticsearch hỗ trợ external versioning. Consumer gửi version từ nguồn trong metadata của thao tác ghi:
+Elasticsearch supports external versioning. The consumer sends the source version in the write operation's metadata:
 
 ```http
 PUT /products-write/_doc/p1_a81...?version=42&version_type=external
@@ -171,29 +171,29 @@ Content-Type: application/json
   "product_id": "product-1007",
   "source_version": 42,
   "last_event_id": "evt-8f21",
-  "name": "Bàn phím cơ",
+  "name": "Mechanical Keyboard",
   "price": 1290000
 }
 ```
 
-Với `version_type=external`, Elasticsearch chỉ chấp nhận lần ghi có version lớn hơn version đang lưu. Event cũ đến sau sẽ bị từ chối do version conflict, nhờ đó không ghi đè trạng thái mới. Một lần retry cùng version cũng có thể nhận `409`, vì vậy consumer cần phân biệt replay hợp lệ với xung đột dữ liệu thực sự.
+With `version_type=external`, Elasticsearch accepts a write only if its version is strictly greater than the stored version. Old events arriving late are rejected with a version conflict, protecting newer state from overwrites. Retrying the same version also returns `409`, so the consumer must distinguish valid replays from genuine data conflicts.
 
-`version_type=external_gte` chấp nhận version lớn hơn hoặc bằng version đang lưu. Nó thuận tiện khi cùng một version luôn đại diện cho đúng một payload bất biến: replay có thể ghi lại cùng trạng thái. Chỉ dùng chế độ này khi nguồn bảo đảm điều kiện đó. Nếu hai payload khác nhau có cùng version, lần ghi đến sau có thể thay thế nội dung trước mà không bị phát hiện.
+`version_type=external_gte` accepts versions greater than or equal to the stored version. It is convenient when a given version always represents one immutable payload: replays can safely rewrite the same state. Use this mode only when the source enforces that guarantee. If two differing payloads share the same version, the later write silently replaces earlier content.
 
-Khi nhận version conflict, có thể đọc document hiện tại và so sánh `source_version` cùng `last_event_id`:
+Upon receiving a version conflict, you can fetch the current document and compare `source_version` and `last_event_id`:
 
-- Version hiện tại lớn hơn event: event đến muộn; có thể đánh dấu đã xử lý nếu chính sách đồng bộ cho phép bỏ qua trạng thái cũ.
-- Version bằng nhau và event ID giống nhau: nhiều khả năng là replay của cùng event.
-- Version bằng nhau nhưng event ID hoặc payload khác nhau: cần xem là xung đột dữ liệu để điều tra.
-- Version hiện tại nhỏ hơn event: cần kiểm tra lại thao tác ghi, routing và index đích vì event mới hơn lẽ ra phải được chấp nhận.
+- Stored version > event version: late event; mark handled if sync policy permits dropping stale states.
+- Equal version and matching event ID: likely a replay of the same event.
+- Equal version but differing event ID or payload: treat as a data conflict and investigate.
+- Stored version < event version: check write operation, routing, and target index because the newer event should have been accepted.
 
-Nếu nguồn không cung cấp version tăng đơn điệu, có thể dùng optimistic concurrency control với `if_seq_no` và `if_primary_term` khi đọc rồi cập nhật document. Cơ chế này ngăn một lần ghi dựa trên trạng thái cũ ghi đè thay đổi mới trong Elasticsearch. Nó không thay thế event ID hoặc version nguồn: consumer vẫn cần logic để quyết định event nào hợp lệ và retry ra sao.
+If the source does not supply a monotonic version, optimistic concurrency control using `if_seq_no` and `if_primary_term` can be used for read-modify-write flows. This prevents a write based on stale reads from overwriting newer Elasticsearch updates. It does not replace event IDs or source versions: the consumer still needs logic to determine which events are valid and how to retry.
 
-## 6. Chống xử lý trùng bằng event ID
+## 6. Preventing Duplicate Processing with Event IDs
 
-Document ID ổn định bảo vệ việc tạo document trùng cho cùng một thực thể, nhưng không ngăn một event bị thực thi nhiều lần. Ví dụ, hai lần nhận cùng event `OrderPaid` có thể cùng ghi một document đơn hàng nhưng vẫn gửi hai email, trừ tiền hai lần hoặc tăng bộ đếm hai lần.
+A stable document ID prevents creating duplicate documents for the same entity, but does not prevent an event from executing multiple times. For instance, receiving the same `OrderPaid` event twice might write the same order document yet still send two emails, charge money twice, or increment a counter twice.
 
-Mỗi event nên có ID duy nhất, bất biến từ hệ thống phát. Consumer có thể duy trì một inbox hoặc bảng idempotency với khóa duy nhất theo phạm vi consumer:
+Every event should carry a unique, immutable ID from the emitter. Consumers can maintain an inbox or idempotency table with a consumer-scoped unique key:
 
 ```sql
 CREATE TABLE processed_events (
@@ -204,19 +204,19 @@ CREATE TABLE processed_events (
 );
 ```
 
-Khi nhận event, consumer kiểm tra hoặc ghi event ID vào inbox theo cơ chế có ràng buộc unique. Nếu event đã được xử lý, bỏ qua phần xử lý lặp. Nếu chưa, thực hiện công việc và ghi nhận trạng thái hoàn tất theo quy trình phù hợp. Với các thay đổi nằm trong cùng một cơ sở dữ liệu, ghi inbox và cập nhật dữ liệu nghiệp vụ trong cùng transaction giúp tránh trạng thái ghi nhận event nhưng nghiệp vụ chưa được cập nhật, hoặc ngược lại.
+When receiving an event, the consumer checks or inserts the event ID into the inbox enforced by the unique constraint. If already processed, skip duplicate execution. Otherwise, perform the work and record completion appropriately. For changes within the same database, recording the inbox row and updating business data in one transaction prevents states where the event is marked done while business data wasn't updated, or vice versa.
 
-Elasticsearch và cơ sở dữ liệu quan hệ không tham gia chung một transaction ACID mặc định. Nếu consumer ghi Elasticsearch rồi mới đánh dấu inbox, tiến trình có thể dừng giữa hai bước. Khi retry, thao tác ghi Elasticsearch phải an toàn khi chạy lại, thường nhờ document ID ổn định và version nguồn. Nếu đánh dấu inbox trước khi ghi Elasticsearch, tiến trình có thể dừng sau khi đánh dấu và làm mất cập nhật. Vì vậy, không được coi hai thao tác độc lập này là một transaction nguyên tử.
+Elasticsearch and a relational database do not participate in a shared ACID transaction by default. If a consumer writes to Elasticsearch first and then marks the inbox, the process can crash between steps. On retry, the Elasticsearch write must be safe to re-run, typically via stable document IDs and source versions. If marking the inbox before writing to Elasticsearch, crashing after marking drops the update. Never treat these two independent operations as a single atomic transaction.
 
-Với hệ thống nguồn dùng database, transactional outbox là một mẫu phù hợp: transaction nghiệp vụ đồng thời ghi một bản ghi outbox; publisher hoặc CDC chuyển bản ghi đó đến broker; consumer cập nhật Elasticsearch bằng ID ổn định và version nguồn. Publisher có thể phát lại bản ghi outbox, nên consumer vẫn cần idempotency. Mẫu này bảo đảm thay đổi nghiệp vụ và ý định phát event được lưu cùng transaction ở nguồn.
+For database-backed sources, transactional outbox is a well-suited pattern: the business transaction simultaneously writes an outbox record; a publisher or CDC relays it to the broker; the consumer updates Elasticsearch using stable IDs and source versions. Since the publisher may redeliver outbox records, consumers still need idempotency. This pattern ensures business changes and publishing intent commit together at the source.
 
-Không nên chỉ lưu event ID cuối cùng trong document rồi coi đó là cơ chế dedupe đầy đủ. Nếu các event đến sai thứ tự, event ID mới nhất không cho biết mọi event cũ hơn đã được xử lý hay chưa. Một field `last_event_id` hữu ích cho chẩn đoán và nhận diện replay gần nhất, còn việc dedupe lâu dài hoặc chống side effect cần kho lưu event ID có ràng buộc duy nhất và thời hạn lưu phù hợp.
+Do not rely solely on storing the last event ID inside the document as a complete deduplication mechanism. If events arrive out of order, the latest event ID does not tell you whether all older events were already processed. A `last_event_id` field helps diagnostics and detecting immediate replays, whereas durable deduplication or side-effect protection requires an event ID store with a unique constraint and appropriate retention.
 
-## 7. Xử lý event xóa và nguy cơ document sống lại
+## 7. Handling Delete Events and Document Resurrection Risk
 
-Xóa cũng là một thay đổi có thứ tự. Giả sử event version 43 xóa sản phẩm, nhưng event cập nhật version 42 được retry sau đó. Nếu consumer không giữ thông tin về lần xóa, event cũ có thể tạo lại document đã bị xóa.
+Deletions are ordered changes too. Suppose event version 43 deletes a product, but update event version 42 is retried afterward. If the consumer retains no record of the deletion, the old event can recreate the deleted document.
 
-Một lựa chọn là ghi tombstone thay cho xóa vật lý ngay lập tức:
+One option is writing a tombstone instead of immediate physical deletion:
 
 ```json
 {
@@ -228,13 +228,13 @@ Một lựa chọn là ghi tombstone thay cho xóa vật lý ngay lập tức:
 }
 ```
 
-Tombstone giữ lại version của lần xóa, giúp consumer từ chối các event cũ hơn. Ứng dụng đọc dữ liệu phải lọc `is_deleted: false`, và quy trình dọn tombstone cần xét thời gian replay tối đa, thời hạn lưu event và khả năng đồng bộ lại toàn bộ dữ liệu.
+The tombstone preserves the deletion version, enabling consumers to reject older events. Read queries must filter `is_deleted: false`, and tombstone cleanup must account for maximum replay windows, event retention, and full-resync schedules.
 
-Nếu dùng thao tác delete vật lý, Elasticsearch có cơ chế lưu dấu xóa trong một khoảng thời gian giới hạn để hỗ trợ kiểm tra version của các lần xóa gần nhau. Dấu này không phải sổ ghi nhận vĩnh viễn. Khi cần chống event cũ làm sống lại document sau thời gian dài, hãy lưu version hoặc tombstone ở một nơi có thời hạn lưu đủ dài, hoặc giữ tombstone trong index cho đến khi chắc chắn không còn event cũ có thể được phát lại.
+If using physical deletes, Elasticsearch retains deletion version markers for a limited time to support version checks on near-simultaneous deletes. These markers are not permanent ledgers. When long-term protection against old events resurrecting documents is needed, persist deleted versions or tombstones in a store with sufficient retention, or keep tombstones in the index until no older events can possibly be replayed.
 
-## 8. Tổ chức mapping và bulk request
+## 8. Structuring Mappings and Bulk Requests
 
-Các field phục vụ đối soát nên có kiểu dữ liệu rõ ràng. Ví dụ mapping cho index sản phẩm:
+Fields supporting reconciliation should have explicit data types. Example mapping for a product index:
 
 ```json
 PUT products-v1
@@ -255,77 +255,77 @@ PUT products-v1
 }
 ```
 
-`tenant_id`, `product_id`, `source_id` và `last_event_id` thường dùng để lọc hoặc đối chiếu chính xác nên phù hợp với `keyword`. `source_version` cần kiểu số để so sánh. Field `updated_at` dùng cho quan sát và truy vấn theo thời gian; không nên thay thế version nguồn nếu timestamp không bảo đảm thứ tự duy nhất và đơn điệu.
+`tenant_id`, `product_id`, `source_id`, and `last_event_id` are commonly used for exact filtering or reconciliation, fitting `keyword`. `source_version` requires a numeric type for comparisons. `updated_at` supports observability and time-range queries; it should not replace source versions if timestamps do not guarantee unique, monotonic ordering.
 
-Bulk API giảm chi phí mạng khi đồng bộ nhiều document. Mỗi thao tác có metadata riêng, vì vậy có thể gửi ID và version cho từng document:
+The Bulk API reduces network overhead when syncing many documents. Each operation carries its own metadata, allowing per-document IDs and versions:
 
 ```http
 POST /products-write/_bulk
 Content-Type: application/x-ndjson
 
 {"index":{"_id":"p1_a81...","version":42,"version_type":"external"}}
-{"tenant_id":"tenant-7","product_id":"product-1007","source_version":42,"last_event_id":"evt-8f21","name":"Bàn phím cơ","price":1290000}
+{"tenant_id":"tenant-7","product_id":"product-1007","source_version":42,"last_event_id":"evt-8f21","name":"Mechanical Keyboard","price":1290000}
 {"index":{"_id":"p1_b92...","version":18,"version_type":"external"}}
-{"tenant_id":"tenant-7","product_id":"product-1008","source_version":18,"last_event_id":"evt-9a32","name":"Chuột không dây","price":450000}
+{"tenant_id":"tenant-7","product_id":"product-1008","source_version":18,"last_event_id":"evt-9a32","name":"Wireless Mouse","price":450000}
 ```
 
-Bulk request phải có newline ở cuối body. HTTP response thành công không có nghĩa mọi item đều thành công; consumer phải đọc `errors` và kết quả của từng item. Chỉ retry item lỗi có thể retry, giữ nguyên `_id`, routing, payload và version. Không gửi lại toàn bộ batch một cách mù quáng vì batch có thể chứa item đã thành công và item thất bại do lỗi dữ liệu.
+Bulk requests must end with a trailing newline. A successful HTTP response does not mean all items succeeded; the consumer must inspect `errors` and each item's outcome. Retry only retryable failed items while preserving the exact `_id`, routing, payload, and version. Never blindly resend the entire batch, as it may mix already-succeeded items with data-error items.
 
-Một luồng xử lý thường có các bước:
+A typical processing pipeline follows these steps:
 
-1. Nhận event và kiểm tra schema, event ID, business key cùng source version.
-2. Xác định index đích, document ID và routing theo quy tắc ổn định.
-3. Chuyển event thành document hoặc thao tác cập nhật có tính idempotent.
-4. Gửi bulk request và kiểm tra kết quả của từng item.
-5. Retry lỗi tạm thời như timeout hoặc quá tải với backoff và giới hạn số lần thử.
-6. Phân loại version conflict, lỗi mapping và dữ liệu không hợp lệ; đưa lỗi không thể tự phục hồi vào dead-letter queue để xử lý.
-7. Chỉ xác nhận message sau khi kết quả đã được xử lý theo chính sách của consumer.
+1. Receive the event and validate its schema, event ID, business key, and source version.
+2. Determine the target index, document ID, and routing via deterministic rules.
+3. Transform the event into a document or idempotent update operation.
+4. Send the bulk request and inspect every item's response.
+5. Retry transient errors such as timeouts or overload with backoff and retry limits.
+6. Classify version conflicts, mapping errors, and invalid data; route unrecoverable errors to a dead-letter queue.
+7. Acknowledge the message only after results are handled per consumer policy.
 
-Nếu timeout xảy ra sau khi Elasticsearch đã ghi nhưng trước khi consumer nhận response, consumer không thể biết chắc thao tác đã hoàn tất hay chưa. Hãy retry cùng document ID và cùng version; đây chính là tình huống mà thiết kế idempotent cần xử lý.
+If a timeout occurs after Elasticsearch wrote the document but before the consumer received the response, the consumer cannot be sure whether the operation completed. Retry with the exact same document ID and version; this is precisely the scenario idempotent design handles.
 
-## 9. Theo dõi và đối soát pipeline
+## 9. Pipeline Monitoring and Reconciliation
 
-Để phát hiện lỗi đồng bộ, nên theo dõi ít nhất các chỉ số sau:
+To catch synchronization failures, monitor at least these metrics:
 
-| Chỉ số | Điều cần quan sát |
+| Metric | What to Observe |
 |---|---|
-| Số event nhận, thành công và retry | Phát hiện broker phát lại hoặc consumer gặp sự cố |
-| Số version conflict | Phân biệt event cũ, duplicate và xung đột version bất thường |
-| Số lỗi bulk theo loại | Phát hiện mapping error, lỗi dữ liệu và quá tải |
-| Độ trễ từ nguồn đến Elasticsearch | Đo mức chậm của pipeline |
-| Số bản ghi trong dead-letter queue | Theo dõi dữ liệu cần xử lý thủ công |
-| Số document theo tenant hoặc nguồn | Phát hiện thiếu hoặc tăng bất thường |
+| Events received, succeeded, and retried | Detects broker redeliveries or consumer failures |
+| Version conflict count | Distinguishes stale events, duplicates, and abnormal version collisions |
+| Bulk errors by category | Detects mapping errors, bad data, and cluster overload |
+| End-to-end latency from source to Elasticsearch | Measures pipeline lag |
+| Dead-letter queue record count | Tracks data requiring manual intervention |
+| Document count per tenant or source | Detects missing records or unexpected spikes |
 
-Định kỳ đối chiếu số lượng và tập khóa giữa nguồn với Elasticsearch. Với dữ liệu quan trọng, có thể phân vùng theo tenant hoặc khoảng khóa, sau đó so sánh checksum của các field nghiệp vụ và version. Khi phát hiện lệch, hãy xác định nguyên nhân trước khi chạy lại: thiếu event, sai routing, ghi vào index khác sau rollover, mapping lỗi hay event cũ ghi đè trạng thái mới.
+Periodically reconcile counts and key sets between the source and Elasticsearch. For critical data, partition by tenant or key range and compare checksums of business fields and versions. When drift is detected, determine the root cause before replaying: missing events, wrong routing, writes hitting a different index after rollover, mapping failures, or stale events overwriting fresh state.
 
-Replay từ một checkpoint cần giữ nguyên quy tắc tạo ID và version. Nếu thay đổi thuật toán ID, mapping hoặc cách chuyển đổi document, hãy xem đó là một lần migration có kế hoạch: tạo index đích, backfill có kiểm soát, kiểm tra số lượng và version, chuyển alias khi đã xác minh, rồi mới dọn dữ liệu cũ theo chính sách lưu trữ.
+Replaying from a checkpoint must preserve identical ID and version generation rules. When changing ID algorithms, mappings, or document transformations, treat it as a planned migration: create a destination index, perform controlled backfill, verify counts and versions, swap the alias once validated, and clean up old data per retention policy.
 
-## 10. Những lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-- **Tạo UUID mới mỗi lần retry:** cùng một thực thể trở thành nhiều document. Hãy cấp ID một lần ở nguồn hoặc tạo ID xác định từ khóa bất biến.
-- **Dùng field có thể thay đổi để tạo ID:** đổi tên hoặc email làm phát sinh document mới. Chỉ dùng các thành phần định danh ổn định.
-- **Băm toàn bộ payload:** timestamp, thứ tự field hoặc thay đổi nghiệp vụ làm thay đổi ID. Hãy băm business key đã chuẩn hóa.
-- **Bỏ tenant hoặc source khỏi khóa ghép:** hai nguồn có cùng ID có thể ghi đè dữ liệu của nhau. Hãy thêm namespace cần thiết.
-- **Thay routing giữa các lần ghi:** cùng `_id` có thể nằm trên các shard khác nhau. Hãy cố định routing hoặc bỏ custom routing.
-- **Chỉ dùng document ID để chống duplicate event:** ID ổn định không ngăn script cộng dồn hoặc side effect chạy hai lần. Hãy quản lý event ID riêng.
-- **Dùng thời gian nhận event để sắp thứ tự:** retry và độ trễ mạng có thể đảo thứ tự. Hãy dùng version hoặc sequence từ nguồn.
-- **Coi mọi `409` là replay hợp lệ:** xung đột có thể che giấu ID collision hoặc hai payload khác nhau dùng cùng version. Hãy phân loại theo version và event ID.
-- **Không xét index rollover:** cùng ID ở index mới không thay thế document trong index cũ. Hãy thiết kế phạm vi index và chiến lược migration rõ ràng.
-- **Retry toàn bộ bulk mà không đọc item response:** lỗi dữ liệu bị lặp vô hạn và làm tăng tải. Hãy retry có chọn lọc, có backoff và dead-letter queue.
+- **Generating a new UUID on every retry:** One entity turns into multiple documents. Issue IDs once at the source or derive deterministic IDs from immutable keys.
+- **Using mutable fields to construct IDs:** Changing a name or email spawns a new document. Use only stable identity components.
+- **Hashing the entire payload:** Timestamps, field ordering, or business edits alter the ID. Hash only the normalized business key.
+- **Omitting tenant or source from composite keys:** Two sources sharing the same ID overwrite each other's data. Include necessary namespaces.
+- **Changing routing between writes:** The same `_id` can land on different shards. Pin routing rules or omit custom routing.
+- **Relying on document IDs alone for event deduplication:** Stable IDs do not prevent increment scripts or side effects from firing twice. Track event IDs separately.
+- **Using event receipt time for ordering:** Retries and network delays invert order. Use source-assigned versions or sequences.
+- **Treating every `409` as a valid replay:** Conflicts can mask ID collisions or differing payloads sharing a version. Classify by version and event ID.
+- **Overlooking index rollover:** Writing the same ID to a new index does not replace the document in the old index. Design index scope and migration strategies clearly.
+- **Retrying entire bulk batches without reading item responses:** Bad records loop infinitely and amplify load. Retry selectively with backoff and a dead-letter queue.
 
-## 11. Quy trình thiết kế trước khi triển khai
+## 11. Pre-Implementation Design Checklist
 
-Trước khi xây consumer, hãy trả lời rõ các câu hỏi sau:
+Before building a consumer, answer these questions clearly:
 
-1. Khóa nghiệp vụ nào xác định duy nhất một thực thể? Khóa có cần thêm tenant, loại thực thể hoặc nguồn dữ liệu không?
-2. Nguồn cấp ID ổn định hay consumer phải tạo ID xác định? Quy tắc chuẩn hóa và phiên bản thuật toán được quản lý ở đâu?
-3. Document nằm trong index nào? Alias có rollover không? Phạm vi duy nhất cần bảo đảm là một index hay nhiều index?
-4. Có dùng custom routing không? Mọi thao tác đọc, ghi, cập nhật và xóa có tái tạo đúng routing không?
-5. Event có ID duy nhất và source version tăng đơn điệu không? Hai event cùng version có thể mang payload khác nhau không?
-6. Consumer dùng `index`, `create`, `update` hay delete? Thao tác đó có an toàn khi retry không?
-7. Cách ghi nhận event đã xử lý là gì? Side effect ngoài Elasticsearch được bảo vệ khỏi chạy hai lần ra sao?
-8. Xóa được biểu diễn bằng tombstone hay delete vật lý? Hệ thống giữ thông tin chống event cũ sống lại trong bao lâu?
-9. Bulk item lỗi được phân loại, retry và đưa vào dead-letter queue như thế nào?
-10. Có chỉ số và quy trình đối soát nào để phát hiện document thiếu, trùng hoặc cũ hơn nguồn?
+1. Which business key uniquely identifies an entity? Does it need tenant, entity type, or data source scoping?
+2. Does the source provide a stable ID or must the consumer derive a deterministic one? Where are normalization rules and algorithm versions managed?
+3. Which index holds the documents? Does the alias roll over? Is uniqueness enforced within one index or across multiple indexes?
+4. Is custom routing used? Do all reads, writes, updates, and deletes reproduce the exact same routing?
+5. Do events carry unique IDs and monotonically increasing source versions? Can two events with the same version hold different payloads?
+6. Does the consumer use `index`, `create`, `update`, or delete? Is that operation safe under retries?
+7. How are processed event IDs recorded? How are external side effects protected from executing twice?
+8. Are deletions represented by tombstones or physical deletes? How long does the system retain anti-resurrection metadata?
+9. How are failed bulk items classified, retried, and routed to a dead-letter queue?
+10. What metrics and reconciliation jobs detect missing, duplicate, or stale documents compared to the source?
 
-Một thiết kế tốt kết hợp khóa thực thể ổn định, event ID riêng, version có thứ tự, thao tác ghi idempotent và quy trình retry có quan sát. Khi các quy tắc này được dùng nhất quán từ lúc ingest đến lúc replay hoặc migration, pipeline có thể chịu được message trùng, timeout và event đến sai thứ tự mà vẫn duy trì trạng thái Elasticsearch có thể kiểm chứng.
+A solid design combines stable entity keys, distinct event IDs, ordered versions, idempotent writes, and observable retry workflows. When these rules are applied consistently from ingestion through replay or migration, the pipeline tolerates duplicate messages, timeouts, and out-of-order events while keeping Elasticsearch state verifiable.

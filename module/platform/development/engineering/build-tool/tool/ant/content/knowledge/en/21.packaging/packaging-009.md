@@ -1,35 +1,35 @@
-# Tạo ZIP, TAR, GZip và các gói phân phối bằng Apache Ant
+# Creating ZIP, TAR, GZip, and Distribution Packages with Apache Ant
 
-Apache Ant có các task để gom file và thư mục thành archive, nén dữ liệu và tạo gói phát hành. Với một dự án Java, build có thể biên dịch mã nguồn, chạy test, tập hợp JAR cùng cấu hình và script, rồi tạo các định dạng phù hợp với cách phân phối: ZIP cho Windows và môi trường đa nền tảng, TAR cho hệ Unix-like, TAR.GZ hoặc TAR.BZ2 để giảm dung lượng, và JAR cho thư viện hoặc ứng dụng Java.
+Apache Ant provides tasks to bundle files and directories into archives, compress data, and create release packages. For a Java project, the build can compile source code, run tests, gather JARs alongside configurations and scripts, and generate formats suited to distribution: ZIP for Windows and cross-platform environments, TAR for Unix-like systems, TAR.GZ or TAR.BZ2 to reduce size, and JAR for Java libraries or applications.
 
-Các task chính cần biết:
+The key tasks to know:
 
-- `<zip>` tạo archive ZIP từ file và thư mục.
-- `<tar>` tạo archive TAR, có thể kết hợp nén gzip hoặc bzip2.
-- `<gzip>` và `<bzip2>` nén một file thành luồng nén riêng.
-- `<jar>` tạo Java Archive, là định dạng dựa trên ZIP có quy ước dành cho Java.
-- `<unzip>`, `<untar>` và `<unjar>` giải nén các định dạng tương ứng.
+- `<zip>` creates a ZIP archive from files and directories.
+- `<tar>` creates a TAR archive, optionally combined with gzip or bzip2 compression.
+- `<gzip>` and `<bzip2>` compress a single file into a separate compressed stream.
+- `<jar>` creates a Java Archive, a ZIP-based format with conventions for Java.
+- `<unzip>`, `<untar>`, and `<unjar>` extract the corresponding formats.
 
-Để tạo gói phân phối dễ sử dụng và có thể tái tạo, cần xác định rõ file nào được đưa vào, chúng nằm ở đâu bên trong archive, metadata nào phải giữ và cách đặt tên artifact theo phiên bản.
+To produce an easy-to-use and reproducible distribution package, clearly specify which files are included, where they sit inside the archive, what metadata must be preserved, and how artifacts are named by version.
 
-## 1. Archive và compression là hai công việc khác nhau
+## 1. Archiving and Compression Are Two Separate Operations
 
-Archive gom nhiều file và thư mục thành một cấu trúc có tên đường dẫn. Compression giảm kích thước dữ liệu bằng thuật toán nén.
+Archiving bundles multiple files and directories into a single structure with path names. Compression reduces data size using a compression algorithm.
 
-| Định dạng | Vai trò | Đặc điểm thường gặp |
+| Format | Role | Common Characteristics |
 |---|---|---|
-| ZIP | Archive có thể chứa nhiều file và thư mục | Dễ trao đổi trên Windows, Linux và macOS; hỗ trợ nén từng entry |
-| TAR | Archive gom nhiều file thành một luồng | Phổ biến trên Unix-like; bản thân TAR không nén |
-| GZip (.gz) | Nén một luồng/file | Thường dùng nén file TAR thành .tar.gz |
-| BZip2 (.bz2) | Nén một luồng/file | Thường dùng nén file TAR thành .tar.bz2 |
-| JAR | Archive theo quy ước Java | Dựa trên ZIP và có thể chứa manifest, class, resource |
+| ZIP | Archive capable of holding multiple files and directories | Easy to exchange across Windows, Linux, and macOS; supports per-entry compression |
+| TAR | Archive bundling multiple files into one stream | Common on Unix-like systems; TAR itself does not compress |
+| GZip (.gz) | Compresses a single stream/file | Commonly used to compress a TAR file into `.tar.gz` |
+| BZip2 (.bz2) | Compresses a single stream/file | Commonly used to compress a TAR file into `.tar.bz2` |
+| JAR | Archive following Java conventions | Based on ZIP and can hold manifests, classes, and resources |
 
-Một file `.tar` có thể chứa cả cây thư mục nhưng không tự làm dữ liệu nhỏ hơn. Khi cần nén, có thể tạo TAR rồi nén thành GZip hoặc BZip2. ZIP thường kết hợp cả gom file và nén trong một bước.
+A `.tar` file can hold an entire directory tree without shrinking data size. When compression is needed, you can create a TAR and compress it to GZip or BZip2. ZIP typically combines bundling and compression in one step.
 
-Ví dụ về hai chuỗi thao tác tương đương:
+Example of two equivalent operation chains:
 
 ~~~text
-Nhiều file + thư mục
+Multiple files + directories
        |
        +----> ZIP task ----------------> application.zip
        |
@@ -40,13 +40,13 @@ Nhiều file + thư mục
                                          +----> BZip2 task -> application.tar.bz2
 ~~~
 
-Không nên nhầm GZip với ZIP. GZip không phải định dạng archive đa file thông thường; nó nén một luồng dữ liệu. Muốn nén cả cây thư mục bằng GZip, thường tạo TAR trước rồi mới nén file TAR.
+Do not confuse GZip with ZIP. GZip is not a general multi-file archive format; it compresses a single data stream. To compress an entire directory tree with GZip, first create a TAR and then compress the TAR file.
 
-## 2. Chuẩn bị thư mục staging cho gói phát hành
+## 2. Preparing a Staging Directory for Release Packages
 
-Một quy trình đóng gói tốt thường không lấy file trực tiếp từ nhiều vị trí trong source tree ở từng task. Thay vào đó, tạo một thư mục staging có cấu trúc giống thư mục người dùng sẽ nhận được.
+A solid packaging workflow generally does not pull files directly from scattered locations in the source tree inside each archive task. Instead, assemble a staging directory structured identically to what users will receive.
 
-Ví dụ:
+Example:
 
 ~~~text
 inventory/
@@ -61,7 +61,7 @@ inventory/
 └── dist/
 ~~~
 
-Sau khi biên dịch và tập hợp file, staging có thể có cấu trúc:
+After compiling and assembling files, staging might look like:
 
 ~~~text
 build/staging/
@@ -77,9 +77,9 @@ build/staging/
     └── LICENSE
 ~~~
 
-Khi archive được giải nén, người nhận có một thư mục gốc duy nhất là `inventory-1.4.0`. Cấu trúc này giúp tránh việc các file bị bung trực tiếp vào thư mục hiện tại và lẫn với dữ liệu khác.
+When the archive is extracted, recipients get a single root directory named `inventory-1.4.0`. This layout prevents files from unpacking directly into the current directory and mixing with existing data.
 
-Khai báo property dùng chung:
+Declare shared properties:
 
 ~~~xml
 <property name="app.name" value="inventory" />
@@ -93,15 +93,15 @@ Khai báo property dùng chung:
           location="${staging.dir}/${release.root}" />
 ~~~
 
-Dùng property giúp đổi phiên bản hoặc thư mục đầu ra tại một nơi. Nếu version được truyền từ dòng lệnh, có thể dùng `-Dapp.version=...` để tạo artifact cho lần build cụ thể.
+Using properties lets you change versions or output directories in one place. If the version is passed from the command line, `-Dapp.version=...` can produce an artifact for a specific build.
 
-## 3. Tạo file ZIP bằng task zip
+## 3. Creating a ZIP File with the `zip` Task
 
-Task `<zip>` tạo archive ZIP từ một thư mục cơ sở hoặc một hay nhiều resource collection như FileSet và ZipFileSet.
+The `<zip>` task creates a ZIP archive from a base directory or one or more resource collections such as FileSet and ZipFileSet.
 
-### 3.1. ZIP toàn bộ thư mục staging
+### 3.1. Zipping the Entire Staging Directory
 
-Cách đơn giản nhất là chỉ định basedir:
+The simplest approach is specifying `basedir`:
 
 ~~~xml
 <target name="zip-release">
@@ -112,9 +112,9 @@ Cách đơn giản nhất là chỉ định basedir:
 </target>
 ~~~
 
-Task đưa nội dung của staging vào archive theo đường dẫn tương đối với basedir. Nếu staging chứa thư mục inventory-1.4.0, thư mục này cũng xuất hiện trong ZIP.
+The task puts contents of `staging` into the archive using paths relative to `basedir`. If `staging` contains `inventory-1.4.0`, that directory appears inside the ZIP as well.
 
-Có thể dùng thuộc tính includes và excludes để giới hạn file:
+You can use `includes` and `excludes` attributes to restrict files:
 
 ~~~xml
 <zip destfile="${dist.dir}/${release.root}.zip"
@@ -123,7 +123,7 @@ Có thể dùng thuộc tính includes và excludes để giới hạn file:
      excludes="**/*.tmp,**/*.bak,**/.DS_Store" />
 ~~~
 
-Khi cần quy tắc phức tạp hơn, nested FileSet dễ đọc và có thể chứa nhiều include/exclude:
+When more complex rules are needed, a nested FileSet is easier to read and supports multiple includes/excludes:
 
 ~~~xml
 <zip destfile="${dist.dir}/${release.root}.zip">
@@ -136,11 +136,11 @@ Khi cần quy tắc phức tạp hơn, nested FileSet dễ đọc và có thể 
 </zip>
 ~~~
 
-FileSet xác định thư mục gốc để quét. Các mẫu được tính tương đối với thư mục đó. Dùng `**/*` khi muốn chọn file ở mọi cấp, sau đó loại các file không nên phát hành.
+FileSet defines the root directory to scan. Patterns are evaluated relative to that directory. Use `**/*` to match files at all depths, then exclude files that should not be distributed.
 
-### 3.2. Sắp xếp đường dẫn bên trong ZIP bằng zipfileset
+### 3.2. Organizing Paths Inside a ZIP with `zipfileset`
 
-Khi các file nguồn nằm ở nhiều vị trí nhưng cần gom vào một cấu trúc thống nhất, dùng `<zipfileset>` với thuộc tính `prefix`.
+When source files sit in multiple locations but need to be assembled into a unified layout, use `<zipfileset>` with the `prefix` attribute.
 
 ~~~xml
 <zip destfile="${dist.dir}/${release.root}.zip">
@@ -169,18 +169,18 @@ Khi các file nguồn nằm ở nhiều vị trí nhưng cần gom vào một c�
 </zip>
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Các JAR từ build/libs được đặt dưới thư mục lib.
-- Cấu hình được đặt dưới conf.
-- Script được đặt dưới bin.
-- README và LICENSE nằm ở thư mục gốc của bản phát hành.
+- JARs from `build/libs` are placed under `lib`.
+- Configuration files are placed under `conf`.
+- Scripts are placed under `bin`.
+- `README.md` and `LICENSE` sit at the root of the release directory.
 
-`prefix` thêm đường dẫn đứng trước tên tương đối của file trong archive. Nhờ vậy, cấu trúc ZIP không phụ thuộc vào việc file nguồn đang nằm ở thư mục nào trong repository.
+`prefix` prepends a path before each file's relative path in the archive. As a result, the ZIP layout does not depend on where source files reside in the repository.
 
-### 3.3. Dùng fullpath cho một file có vị trí cố định
+### 3.3. Using `fullpath` for a Single File at a Fixed Path
 
-Thuộc tính `fullpath` của ZipFileSet đặt một file vào đúng một đường dẫn trong archive. Nó phù hợp khi chỉ chọn một file và muốn đổi tên hoặc vị trí:
+The `fullpath` attribute of ZipFileSet places one file at an exact path inside the archive. It suits selecting a single file while renaming or relocating it:
 
 ~~~xml
 <zip destfile="${dist.dir}/${release.root}.zip">
@@ -190,28 +190,28 @@ Thuộc tính `fullpath` của ZipFileSet đặt một file vào đúng một đ
 </zip>
 ~~~
 
-Không dùng fullpath cho một tập nhiều file vì tất cả file được chọn sẽ cạnh tranh cùng một đường dẫn. Với nhiều file, dùng prefix để giữ cấu trúc tương đối.
+Do not use `fullpath` for a multi-file set because all selected files would contend for the same path. For multiple files, use `prefix` to preserve relative structure.
 
-## 4. Các tùy chọn ZIP thường dùng
+## 4. Common ZIP Options
 
-Task zip có một số thuộc tính kiểm soát cách tạo archive.
+The `zip` task offers several attributes controlling how archives are created.
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| destfile | Đường dẫn archive ZIP cần tạo |
-| basedir | Thư mục nguồn cơ sở |
-| update | Cập nhật archive hiện có thay vì tạo lại toàn bộ |
-| compress | Có nén dữ liệu của từng entry hay lưu không nén |
-| level | Mức nén, thường từ 0 đến 9 |
-| encoding | Encoding dùng cho tên entry trong archive |
-| filesonly | Chỉ thêm file, không thêm entry thư mục |
-| whenempty | Cách xử lý khi không có file để thêm |
-| duplicate | Cách xử lý khi nhiều nguồn tạo entry trùng tên |
-| keepcompression | Giữ phương pháp nén của entry cũ khi cập nhật, trong trường hợp áp dụng |
+| `destfile` | Path of the ZIP archive to create |
+| `basedir` | Base source directory |
+| `update` | Updates an existing archive instead of recreating the entire archive |
+| `compress` | Whether to compress entry data or store uncompressed |
+| `level` | Compression level, typically from 0 to 9 |
+| `encoding` | Encoding used for entry names in the archive |
+| `filesonly` | Adds only files, omitting directory entries |
+| `whenempty` | How to behave when no files are selected |
+| `duplicate` | How to handle duplicate entry names from multiple sources |
+| `keepcompression` | Preserves the compression method of existing entries when updating, where applicable |
 
-### 4.1. update và việc tạo archive mới
+### 4.1. `update` and Creating a Fresh Archive
 
-Mặc định, task zip tạo archive theo nội dung nguồn của lần chạy. Đặt `update="true"` khi muốn cập nhật archive đã tồn tại:
+By default, the `zip` task builds the archive from the run's source set. Set `update="true"` when updating an existing archive:
 
 ~~~xml
 <zip destfile="${dist.dir}/${release.root}.zip"
@@ -219,13 +219,13 @@ Mặc định, task zip tạo archive theo nội dung nguồn của lần chạy
      update="true" />
 ~~~
 
-Ở chế độ update, Ant thêm entry mới hoặc cập nhật entry cần thiết theo trạng thái file. Các entry cũ không còn trong thư mục nguồn có thể vẫn tồn tại trong archive. Vì vậy, update phù hợp với quy trình cập nhật có chủ đích, nhưng không phải lựa chọn tốt khi cần archive phản ánh chính xác toàn bộ nội dung hiện tại của staging.
+In update mode, Ant adds new entries or updates modified ones based on file state. Old entries no longer present in the source directory may remain in the archive. Thus, `update` suits intentional incremental updates, not cases where the archive must accurately mirror the current staging contents.
 
-Với gói phát hành cần nội dung sạch, thường nên tạo lại archive từ staging đã được chuẩn bị đầy đủ thay vì cập nhật archive cũ.
+For release packages requiring clean contents, regenerate the archive from a freshly prepared staging directory rather than updating an old archive.
 
-### 4.2. Mức nén và tốc độ
+### 4.2. Compression Level and Speed
 
-Thuộc tính compress điều khiển việc nén entry. Mức nén có thể đặt qua level:
+The `compress` attribute controls entry compression. Compression strength can be configured via `level`:
 
 ~~~xml
 <zip destfile="${dist.dir}/${release.root}.zip"
@@ -234,25 +234,25 @@ Thuộc tính compress điều khiển việc nén entry. Mức nén có thể �
      level="9" />
 ~~~
 
-Mức nén cao có thể giảm dung lượng nhưng tốn CPU và thời gian hơn. Với file đã nén như JAR, PNG, JPEG, MP4 hoặc ZIP khác, nén thêm thường không giảm đáng kể dung lượng. Có thể giữ mức nén mặc định hoặc chọn mức thấp hơn để tăng tốc build.
+Higher compression levels can shrink size at the cost of CPU and time. For already-compressed files such as JAR, PNG, JPEG, MP4, or other ZIPs, extra compression rarely yields significant savings. Keep the default level or choose a lower level to speed up builds.
 
-Nếu cần lưu file không nén trong ZIP, có thể dùng `compress="false"`. Điều này vẫn tạo archive ZIP nhưng lưu entry theo dạng stored.
+To store files uncompressed inside a ZIP, use `compress="false"`. This still produces a ZIP archive, storing entries in stored mode.
 
-### 4.3. Tên file trùng nhau trong archive
+### 4.3. Duplicate Filenames Inside the Archive
 
-Nếu nhiều FileSet hoặc ZipFileSet tạo ra cùng một đường dẫn bên trong archive, cần xác định chính sách duplicate. Tùy chọn duplicate của task zip cho phép lựa chọn cách xử lý các entry trùng tên; các chế độ thường dùng gồm add, preserve hoặc fail.
+If multiple FileSets or ZipFileSets yield the same path inside the archive, define a `duplicate` policy. The `zip` task's `duplicate` option lets you choose how duplicate entry names are handled; common modes are `add`, `preserve`, or `fail`.
 
-Để tránh archive khó dự đoán, nên thiết kế prefix riêng cho từng nhóm nguồn và không để hai FileSet ghi vào cùng một đường dẫn trừ khi có lý do rõ ràng. Nếu cần bảo đảm không có trùng lặp, dùng chế độ fail để phát hiện lỗi cấu trúc sớm.
+To avoid unpredictable archives, assign distinct prefixes per source group and avoid having two FileSets write to the same path without clear reason. To guarantee zero duplicates, use `fail` to detect structural collisions early.
 
-### 4.4. Archive rỗng
+### 4.4. Empty Archives
 
-Thuộc tính whenempty kiểm soát cách xử lý khi không có tài nguyên nào được chọn. Tùy chọn có thể yêu cầu báo lỗi, bỏ qua hoặc tạo archive rỗng. Với gói phát hành, một archive rỗng thường là dấu hiệu staging sai hoặc mẫu include không khớp; hãy chọn hành vi làm lộ lỗi thay vì âm thầm xuất bản artifact không có nội dung.
+The `whenempty` attribute controls behavior when no resources are selected. Options can fail the build, skip, or create an empty archive. For release bundles, an empty archive usually signals broken staging or mismatched include patterns; choose a setting that surfaces the failure instead of silently publishing an empty artifact.
 
-## 5. Tạo TAR bằng task tar
+## 5. Creating a TAR with the `tar` Task
 
-TAR gom file và thư mục vào một archive tuần tự. Task `<tar>` nhận FileSet hoặc TarFileSet để xác định nội dung.
+TAR bundles files and directories into a sequential archive. The `<tar>` task accepts FileSets or TarFileSets to specify contents.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <tar destfile="${dist.dir}/${release.root}.tar">
@@ -261,9 +261,9 @@ Ví dụ:
 </tar>
 ~~~
 
-Tất cả nội dung trong release.dir được lưu dưới thư mục gốc release.root trong archive. Khi giải nén, người nhận có cấu trúc thư mục phát hành tương ứng.
+All contents of `release.dir` are stored under the `release.root` directory inside the archive. When extracted, recipients get the corresponding release directory tree.
 
-Có thể chọn file bằng include/exclude:
+Files can be filtered with `include`/`exclude`:
 
 ~~~xml
 <tar destfile="${dist.dir}/${release.root}.tar">
@@ -277,13 +277,13 @@ Có thể chọn file bằng include/exclude:
 </tar>
 ~~~
 
-TarFileSet hỗ trợ metadata phù hợp với TAR như quyền file, quyền thư mục và thông tin chủ sở hữu. Điều này quan trọng khi gói được giải nén trên Unix-like và cần giữ script có quyền thực thi.
+TarFileSet supports TAR-specific metadata such as file permissions, directory permissions, and ownership. This matters when the package is extracted on Unix-like systems and scripts must retain execute permissions.
 
-## 6. Giữ quyền file và thư mục trong TAR
+## 6. Preserving File and Directory Permissions in TAR
 
-Khác với ZIP phổ biến trong trao đổi đa nền tảng, TAR thường được dùng để triển khai trên Linux/Unix, nơi quyền file có ý nghĩa trực tiếp.
+Unlike ZIP, which is common for cross-platform exchange, TAR is frequently used for Linux/Unix deployments where file permissions have direct effect.
 
-TarFileSet cho phép đặt `filemode` và `dirmode`:
+TarFileSet allows setting `filemode` and `dirmode`:
 
 ~~~xml
 <tar destfile="${dist.dir}/${release.root}.tar">
@@ -303,32 +303,32 @@ TarFileSet cho phép đặt `filemode` và `dirmode`:
 </tar>
 ~~~
 
-Ví dụ này đặt:
+This example sets:
 
-- File thông thường ở quyền 644: chủ sở hữu có quyền đọc/ghi, nhóm và người khác có quyền đọc.
-- Thư mục ở quyền 755: chủ sở hữu có quyền đọc/ghi/truy cập, nhóm và người khác có quyền đọc/truy cập.
-- Script inventory.sh ở quyền 755 để có thể thực thi sau khi giải nén.
+- Regular files to mode `644`: owner read/write, group and others read-only.
+- Directories to mode `755`: owner read/write/traverse, group and others read/traverse.
+- `inventory.sh` to mode `755` so it is executable after extraction.
 
-Các giá trị mode thường được viết theo hệ bát phân. Hãy chọn quyền tối thiểu cần thiết. Không nên đặt mọi file thành 777 vì điều đó cho phép mọi người ghi và thực thi nội dung, làm giảm an toàn của gói phát hành.
+Mode values are typically written in octal. Choose least-privilege permissions. Never set every file to `777`, as that grants world write and execute permissions and weakens release package security.
 
-Nếu cần lưu metadata owner/group, TarFileSet có thể nhận các thuộc tính liên quan như username, group, uid và gid. Việc người giải nén có thể khôi phục đúng owner hay không còn phụ thuộc quyền của tiến trình và công cụ giải nén trên hệ thống đích.
+If owner/group metadata is needed, TarFileSet accepts related attributes such as `username`, `group`, `uid`, and `gid`. Whether extraction restores original ownership depends on the extracting process's privileges and extraction tool on the target system.
 
-## 7. Xử lý tên đường dẫn dài trong TAR
+## 7. Handling Long Path Names in TAR
 
-Định dạng TAR truyền thống có giới hạn về cách lưu tên file và đường dẫn. Dự án có package hoặc resource nằm trong cây thư mục sâu có thể tạo đường dẫn dài hơn giới hạn của header TAR cũ.
+The traditional TAR format has limits on storing filenames and paths. Projects with deeply nested packages or resources may produce paths longer than legacy TAR header limits.
 
-Task tar có thuộc tính `longfile` để chọn cách xử lý tên dài. Các chế độ thường gặp:
+The `tar` task provides the `longfile` attribute to choose how long names are handled. Common modes:
 
-| Chế độ | Hành vi |
+| Mode | Behavior |
 |---|---|
-| warn | Cảnh báo khi gặp tên dài và dùng cách xử lý tương thích theo cấu hình |
-| fail | Báo lỗi khi tên vượt giới hạn |
-| truncate | Cắt ngắn tên |
-| omit | Bỏ qua entry có tên không thể biểu diễn |
-| gnu | Dùng phần mở rộng tên dài theo GNU TAR |
-| posix | Dùng định dạng POSIX/PAX để biểu diễn tên dài |
+| `warn` | Warns on long names and applies configured compatibility handling |
+| `fail` | Fails when a name exceeds the limit |
+| `truncate` | Truncates the name |
+| `omit` | Skips entries whose names cannot be represented |
+| `gnu` | Uses GNU TAR long-name extensions |
+| `posix` | Uses POSIX/PAX format to represent long names |
 
-Ví dụ dùng định dạng POSIX/PAX:
+Example using POSIX/PAX format:
 
 ~~~xml
 <tar destfile="${dist.dir}/${release.root}.tar"
@@ -338,17 +338,17 @@ Ví dụ dùng định dạng POSIX/PAX:
 </tar>
 ~~~
 
-Chế độ posix phù hợp khi cần giữ nguyên đường dẫn dài và công cụ giải nén đích hỗ trợ PAX. Chế độ gnu phù hợp với hệ sinh thái GNU TAR. Nếu cần tương thích với hệ thống rất cũ, hãy kiểm tra công cụ giải nén thực tế trước khi chọn định dạng.
+`posix` suits cases where full long paths must be preserved and the target extraction tool supports PAX. `gnu` fits the GNU TAR ecosystem. If targeting very old systems, verify the target extraction tool before choosing a format.
 
-Không nên dùng truncate cho gói phát hành nếu tên file đầy đủ là cần thiết; hai file có tên dài khác nhau có thể bị cắt thành cùng một tên và gây xung đột.
+Do not use `truncate` for release packages when full filenames matter; two distinct files with long names could truncate to the same name and collide.
 
-## 8. Nén TAR bằng GZip hoặc BZip2
+## 8. Compressing TAR with GZip or BZip2
 
-TAR chỉ gom file. Để giảm dung lượng, có thể nén bằng GZip hoặc BZip2.
+TAR only bundles files. To reduce size, compress with GZip or BZip2.
 
-### 8.1. Tạo TAR.GZ trực tiếp
+### 8.1. Creating TAR.GZ Directly
 
-Task tar hỗ trợ thuộc tính compression để nén archive khi tạo:
+The `tar` task supports the `compression` attribute to compress the archive as it is written:
 
 ~~~xml
 <tar destfile="${dist.dir}/${release.root}.tar.gz"
@@ -359,11 +359,11 @@ Task tar hỗ trợ thuộc tính compression để nén archive khi tạo:
 </tar>
 ~~~
 
-Ant tạo archive TAR và nén bằng GZip, kết quả là file `.tar.gz` (cũng thường được viết `.tgz`).
+Ant creates the TAR archive and compresses it with GZip, yielding a `.tar.gz` file (also commonly written `.tgz`).
 
-### 8.2. Tạo TAR.BZ2
+### 8.2. Creating TAR.BZ2
 
-Có thể chọn BZip2:
+You can select BZip2:
 
 ~~~xml
 <tar destfile="${dist.dir}/${release.root}.tar.bz2"
@@ -374,11 +374,11 @@ Có thể chọn BZip2:
 </tar>
 ~~~
 
-BZip2 thường nén tốt với một số loại dữ liệu văn bản nhưng có thể tốn thời gian và CPU hơn GZip. Hãy đo dung lượng và thời gian trên dữ liệu thật trước khi chọn.
+BZip2 often compresses certain text-heavy datasets better, though it can take more CPU and time than GZip. Benchmark size and build time on real data before choosing.
 
-### 8.3. Nén TAR đã tạo bằng task gzip hoặc bzip2
+### 8.3. Compressing a Pre-Built TAR with `gzip` or `bzip2`
 
-Một cách khác là tạo file TAR trước, sau đó gọi task nén riêng:
+Another approach is building the `.tar` file first and then invoking a separate compression task:
 
 ~~~xml
 <target name="tar-then-gzip">
@@ -392,51 +392,51 @@ Một cách khác là tạo file TAR trước, sau đó gọi task nén riêng:
 </target>
 ~~~
 
-Tương tự với BZip2:
+Similarly for BZip2:
 
 ~~~xml
 <bzip2 src="${dist.dir}/${release.root}.tar"
        destfile="${dist.dir}/${release.root}.tar.bz2" />
 ~~~
 
-Dùng compression ngay trong task tar thường gọn hơn vì chỉ cần một task. Tách hai bước hữu ích khi muốn giữ lại file TAR chưa nén hoặc cần tái sử dụng nó cho nhiều định dạng.
+Setting `compression` directly on `tar` is usually cleaner since it takes one task. Splitting into two steps is useful if you want to retain the uncompressed TAR or reuse it across multiple formats.
 
-Không nên vừa yêu cầu tar nén gzip vừa gọi gzip lần nữa trên file kết quả. Điều đó tạo nén lồng, không phải archive `.tar.gz` thông thường.
+Do not pass `compression="gzip"` on `tar` and then invoke `gzip` again on the output file. That double-compresses the file instead of creating a standard `.tar.gz` archive.
 
-## 9. Nén một file riêng bằng GZip hoặc BZip2
+## 9. Compressing a Single File with GZip or BZip2
 
-Task `<gzip>` và `<bzip2>` nén một file đầu vào thành một file nén. Chúng không tự gom nhiều file từ thư mục.
+`<gzip>` and `<bzip2>` compress a single input file into a compressed file. They do not bundle multiple files from a directory.
 
-Ví dụ nén một file log:
+Example compressing a log file:
 
 ~~~xml
 <gzip src="build/logs/application.log"
       destfile="dist/application.log.gz" />
 ~~~
 
-Với BZip2:
+With BZip2:
 
 ~~~xml
 <bzip2 src="build/reports/report.txt"
        destfile="dist/report.txt.bz2" />
 ~~~
 
-Các task này phù hợp khi cần lưu trữ hoặc truyền một file lớn như log, dump dữ liệu hoặc báo cáo. Nếu cần đóng gói nhiều file cùng cấu trúc thư mục, hãy tạo ZIP hoặc TAR trước.
+These tasks fit archiving or transferring a single large file such as a log, data dump, or report. To package multiple files with a directory layout, create a ZIP or TAR first.
 
-Thông thường, file nguồn vẫn được giữ lại sau khi nén. Nếu muốn xóa file nguồn sau khi tạo archive, hãy dùng task delete riêng sau khi chắc chắn quá trình nén thành công và file đích hợp lệ.
+Normally, the source file remains intact after compression. To remove the source file after creating the archive, run a separate `delete` task once compression succeeds and the target file is verified.
 
-## 10. Tạo JAR cho ứng dụng hoặc thư viện Java
+## 10. Creating a JAR for a Java Application or Library
 
-Task `<jar>` tạo Java Archive, là định dạng dựa trên ZIP với quy ước về nội dung và manifest. JAR thường chứa class đã biên dịch, resource và metadata để Java runtime hoặc công cụ khác sử dụng.
+The `<jar>` task creates a Java Archive, a ZIP-based format with conventions for contents and manifest. A JAR typically holds compiled classes, resources, and metadata for the Java runtime or other tools.
 
-Ví dụ đóng gói lớp ứng dụng:
+Example packaging application classes:
 
 ~~~xml
 <jar destfile="${dist.dir}/inventory.jar"
      basedir="build/classes" />
 ~~~
 
-Để tạo JAR có manifest chỉ định lớp chạy chính:
+To create a JAR with a manifest specifying the main class:
 
 ~~~xml
 <jar destfile="${dist.dir}/inventory.jar"
@@ -450,19 +450,19 @@ Ví dụ đóng gói lớp ứng dụng:
 </jar>
 ~~~
 
-Sau khi tạo, có thể chạy ứng dụng bằng:
+Once built, the application can be run with:
 
 ~~~bash
 java -jar dist/inventory.jar
 ~~~
 
-Nếu ứng dụng phụ thuộc các JAR ngoài, chỉ thêm chúng vào classpath khi chạy chưa đủ để lệnh `java -jar` tự tìm thấy chúng. Có thể:
+If the application depends on external JARs, merely placing them on a runtime classpath is not enough for `java -jar` to locate them automatically. You can:
 
-- Đóng gói dependency vào một cấu trúc phân phối riêng và cung cấp script chạy với classpath.
-- Tạo manifest Class-Path trỏ đến các JAR tương đối trong cùng gói.
-- Dùng công cụ tạo executable/fat JAR nếu dự án cần một JAR duy nhất chứa dependency.
+- Package dependencies into a separate distribution layout and provide a launch script with the classpath.
+- Create a manifest `Class-Path` pointing to relative JARs in the same bundle.
+- Use an executable/fat JAR packaging workflow if the project requires a single JAR bundling dependencies.
 
-Ví dụ manifest Class-Path:
+Example manifest `Class-Path`:
 
 ~~~xml
 <jar destfile="${dist.dir}/inventory.jar"
@@ -476,11 +476,11 @@ Ví dụ manifest Class-Path:
 </jar>
 ~~~
 
-Các đường dẫn trong Class-Path được phân giải tương đối với vị trí JAR. Vì vậy, khi phân phối, hãy giữ các JAR trong thư mục lib tương ứng với manifest.
+Paths in `Class-Path` resolve relative to the JAR's location. Therefore, when distributing, keep JARs in the `lib` directory matching the manifest.
 
-## 11. Ghép nhiều archive bằng zipgroupfileset
+## 11. Merging Multiple Archives with `zipgroupfileset`
 
-Khi cần tạo một ZIP chứa nội dung của các ZIP/JAR khác, có thể dùng `zipgroupfileset`:
+When creating a ZIP containing contents from other ZIPs/JARs, you can use `zipgroupfileset`:
 
 ~~~xml
 <zip destfile="${dist.dir}/all-libraries.zip">
@@ -491,40 +491,40 @@ Khi cần tạo một ZIP chứa nội dung của các ZIP/JAR khác, có thể 
 </zip>
 ~~~
 
-ZipGroupFileSet lấy nội dung bên trong các archive nguồn và thêm vào archive đích. Nó khác với FileSet thông thường: FileSet chọn chính file ZIP/JAR như một file, còn ZipGroupFileSet đọc các entry bên trong archive.
+ZipGroupFileSet pulls contents from inside source archives and adds them to the target archive. Unlike a normal FileSet—which selects the ZIP/JAR file itself as a file—ZipGroupFileSet reads entries inside the archive.
 
-Cần cẩn thận với tên entry trùng nhau khi ghép nhiều JAR. Hai thư viện có thể chứa cùng một resource hoặc file metadata. Xác định chính sách duplicate và kiểm tra archive kết quả để tránh ghi đè tài nguyên không mong muốn.
+Be careful with duplicate entry names when merging multiple JARs. Two libraries may contain the same resource or metadata file. Define a `duplicate` policy and inspect the resulting archive to prevent unintended resource overwrites.
 
-Không phải mọi JAR đều nên được hợp nhất thành một JAR. Manifest, chữ ký số, service descriptor và metadata của thư viện có thể cần xử lý riêng khi tạo fat JAR. Nếu yêu cầu đóng gói phức tạp, hãy dùng plugin hoặc công cụ chuyên biệt phù hợp thay vì chỉ ghép ZIP một cách máy móc.
+Not all JARs should be merged into one JAR. Manifests, digital signatures, service descriptors, and library metadata may require dedicated handling when building a fat JAR. For complex packaging requirements, use specialized plugins or tools rather than mechanically merging ZIPs.
 
-## 12. Giải nén ZIP, TAR và JAR
+## 12. Extracting ZIP, TAR, and JAR
 
-Ant có các task giải nén tương ứng.
+Ant provides corresponding extraction tasks.
 
-### 12.1. Giải nén ZIP
+### 12.1. Extracting ZIP
 
 ~~~xml
 <unzip src="${dist.dir}/${release.root}.zip"
        dest="build/unpacked" />
 ~~~
 
-### 12.2. Giải nén TAR
+### 12.2. Extracting TAR
 
 ~~~xml
 <untar src="${dist.dir}/${release.root}.tar"
        dest="build/unpacked" />
 ~~~
 
-### 12.3. Giải nén JAR
+### 12.3. Extracting JAR
 
 ~~~xml
 <unjar src="${dist.dir}/inventory.jar"
        dest="build/jar-contents" />
 ~~~
 
-Các task giải nén hữu ích trong kiểm thử gói phân phối: tạo archive, bung ra một thư mục tạm và xác nhận các file quan trọng có mặt.
+Extraction tasks are useful for distribution testing: create the archive, extract into a temporary directory, and verify critical files are present.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <target name="verify-zip">
@@ -542,11 +542,11 @@ Ví dụ:
 </target>
 ~~~
 
-Khi giải nén archive không đáng tin cậy, hãy dùng thư mục đích riêng, có kiểm soát quyền ghi và không giải nén vào thư mục chứa dữ liệu quan trọng. Chỉ xử lý archive do nguồn tin cậy tạo ra trong quy trình phát hành.
+When extracting untrusted archives, use an isolated destination directory with controlled write permissions and never extract into directories holding sensitive data. Only process archives generated by trusted sources in release workflows.
 
-## 13. Ví dụ hoàn chỉnh: tạo ZIP và TAR.GZ cho một bản phát hành
+## 13. Complete Example: Creating ZIP and TAR.GZ for a Release
 
-Buildfile sau tập hợp JAR, dependency, cấu hình, script, README và LICENSE vào staging, rồi tạo hai định dạng phân phối.
+The following buildfile gathers the JAR, dependencies, configs, scripts, `README.md`, and `LICENSE` into staging, then builds two distribution formats.
 
 ~~~xml
 <project name="inventory" default="dist" basedir=".">
@@ -650,13 +650,13 @@ Buildfile sau tập hợp JAR, dependency, cấu hình, script, README và LICEN
 </project>
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ant clean dist
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 dist/
@@ -664,15 +664,15 @@ dist/
 └── inventory-1.4.0.tar.gz
 ~~~
 
-ZIP giữ cấu trúc thư mục để người dùng dễ giải nén trên nhiều hệ điều hành. TAR.GZ giữ quyền thực thi của script theo metadata TAR, phù hợp hơn khi triển khai trên Linux/Unix.
+ZIP preserves the directory layout for easy extraction across operating systems. TAR.GZ preserves script execute permissions via TAR metadata, making it better suited for Linux/Unix deployments.
 
-Trong dự án thực tế, target stage nên bao gồm output sau khi test thành công, các dependency đúng phiên bản và file cấu hình mẫu. Không đưa cấu hình chứa mật khẩu, token, file tạm hoặc dữ liệu môi trường cá nhân vào gói phát hành.
+In real projects, the `stage` target should include outputs after tests pass, exact-version dependencies, and sample configuration files. Never bundle configurations containing passwords, tokens, temporary files, or personal environment data into release packages.
 
-## 14. Kiểm tra nội dung archive sau khi tạo
+## 14. Inspecting Archive Contents After Creation
 
-Một task tạo archive kết thúc thành công chưa đủ để khẳng định gói phát hành có đúng nội dung. Có thể kiểm tra bằng cách giải nén vào thư mục tạm và xác nhận các file quan trọng.
+An archive task finishing without error does not guarantee the release package contains the right contents. Verify by extracting into a temporary directory and confirming key files exist.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <target name="verify-distribution" depends="dist">
@@ -701,31 +701,31 @@ Ví dụ:
 </target>
 ~~~
 
-Có thể mở archive bằng công cụ tương ứng để xem danh sách entry. Trên Linux/macOS thường dùng `unzip -l`, `tar -tf` hoặc `gzip -t`; trên Windows có thể dùng công cụ giải nén hỗ trợ ZIP/TAR/GZip.
+You can open archives with standard tools to inspect entry lists. On Linux/macOS, `unzip -l`, `tar -tf`, or `gzip -t` are common; on Windows, use extraction utilities supporting ZIP/TAR/GZip.
 
-Khi kiểm tra TAR.GZ, cần xác nhận cả hai lớp: file GZip giải nén được và nội dung TAR bên trong có danh sách file đúng.
+When checking `.tar.gz`, verify both layers: the GZip stream decompresses cleanly and the inner TAR contains the expected file list.
 
-## 15. Tính nhất quán và khả năng tái tạo gói phát hành
+## 15. Consistency and Reproducibility of Release Packages
 
-Hai lần build cùng mã nguồn không nhất thiết tạo ra byte archive giống hệt nhau nếu timestamp, thứ tự file, metadata hoặc môi trường khác nhau. Nếu cần so sánh checksum hoặc tạo artifact có thể tái lập, hãy kiểm soát:
+Two builds from identical source code do not necessarily yield byte-identical archives if timestamps, file ordering, metadata, or environments differ. When comparing checksums or aiming for reproducible artifacts, control:
 
-- Phiên bản JDK và Ant.
-- Phiên bản dependency được đóng gói.
-- Nội dung staging và thứ tự/nguồn file.
-- Timestamp được ghi trong archive nếu công cụ và cấu hình hỗ trợ chuẩn hóa.
-- Quyền file và metadata TAR.
-- Encoding tên file trong ZIP.
-- Các file môi trường, log và file tạm bị loại khỏi gói.
+- JDK and Ant versions.
+- Versions of packaged dependencies.
+- Staging contents and file order/sources.
+- Timestamps written into archives where tools and configuration support normalization.
+- File permissions and TAR metadata.
+- Filename encoding inside ZIPs.
+- Exclusion of environment files, logs, and temporary files.
 
-Không nên tự ý chỉnh timestamp hoặc metadata nếu yêu cầu phân phối cần giữ thời gian sửa đổi thực tế. Hãy xác định mục tiêu: lưu dấu vết thời gian gốc hay tạo archive có thể tái lập để so sánh byte-for-byte.
+Do not arbitrarily alter timestamps or metadata if distribution requirements expect real modification times. Clarify the goal: preserving original timestamps or producing reproducible archives for byte-for-byte comparison.
 
-Đối với gói phát hành, nên tạo staging mới từ đầu hoặc dọn sạch staging trước khi tập hợp file. Nếu chỉ ghi thêm vào staging cũ, file đã bị xóa khỏi source có thể vẫn còn trong gói mới.
+For release packages, create a fresh staging directory from scratch or clean staging before gathering files. Writing incrementally into an old staging folder can leave deleted source files inside the new bundle.
 
-## 16. Tạo checksum cho artifact
+## 16. Generating Checksums for Artifacts
 
-Sau khi tạo archive, có thể tạo checksum để người nhận xác nhận file tải xuống không bị thay đổi. Ant có task checksum.
+After creating the archive, you can generate checksums so recipients can verify downloaded files were not altered. Ant provides the `checksum` task.
 
-Ví dụ tạo SHA-256:
+Example generating SHA-256:
 
 ~~~xml
 <checksum file="${dist.dir}/${release.root}.zip"
@@ -737,70 +737,70 @@ Ví dụ tạo SHA-256:
           fileext=".sha256" />
 ~~~
 
-Kết quả là các file checksum cạnh archive. Người nhận có thể tính lại SHA-256 và so sánh với giá trị đã công bố.
+This writes checksum files beside the archives. Recipients can recompute SHA-256 and compare against the published values.
 
-Checksum giúp phát hiện lỗi truyền tải hoặc thay đổi ngoài ý muốn; nó không chứng minh nguồn phát hành là đáng tin cậy nếu checksum được lấy từ cùng một kênh không an toàn. Với yêu cầu xác thực nguồn gốc, cần ký artifact hoặc checksum bằng cơ chế chữ ký số phù hợp.
+Checksums detect transmission errors or accidental modifications; they do not prove publisher authenticity if fetched over the same insecure channel. For origin authenticity, sign the artifact or checksum with an appropriate digital signature mechanism.
 
-## 17. Lỗi thường gặp khi đóng gói
+## 17. Common Packaging Errors
 
-### 17.1. Archive rỗng hoặc thiếu file
+### 17.1. Empty Archive or Missing Files
 
-Kiểm tra basedir, dir của FileSet và các mẫu include/exclude. Mẫu được tính tương đối với thư mục gốc, không phải thư mục làm việc của shell.
+Check `basedir`, FileSet `dir`, and `include`/`exclude` patterns. Patterns are evaluated relative to the base directory, not the shell working directory.
 
-### 17.2. Đường dẫn bên trong archive sai
+### 17.2. Wrong Paths Inside the Archive
 
-Dùng prefix của ZipFileSet hoặc TarFileSet để điều khiển thư mục gốc. Nếu file được đặt ở sai vị trí, kiểm tra basedir và đường dẫn tương đối trước khi thêm các thao tác đổi tên phức tạp.
+Use `prefix` on ZipFileSet or TarFileSet to control the root directory. If files land in the wrong places, inspect `basedir` and relative paths before adding complex renaming steps.
 
-### 17.3. File cũ vẫn còn trong ZIP
+### 17.3. Old Files Remain in the ZIP
 
-Nếu update=true, entry cũ không có trong source mới có thể vẫn tồn tại. Tạo lại archive từ đầu khi cần nội dung phản ánh chính xác staging hiện tại.
+When `update=true`, old entries absent from current sources may persist. Recreate the archive from scratch whenever contents must accurately reflect current staging.
 
-### 17.4. Script không chạy được sau khi giải nén TAR
+### 17.4. Scripts Fail to Execute After Extracting TAR
 
-Kiểm tra filemode của TarFileSet. Script shell thường cần quyền thực thi như 755. ZIP không phải lúc nào cũng bảo toàn quyền Unix theo cách nhất quán giữa các công cụ giải nén.
+Check `filemode` on TarFileSet. Shell scripts usually need execute permissions such as `755`. ZIP does not always preserve Unix permissions consistently across extraction tools.
 
-### 17.5. Tên file dài bị lỗi trong TAR
+### 17.5. Long Filenames Fail in TAR
 
-Chọn longfile="posix" hoặc "gnu" tùy hệ thống đích hỗ trợ. Tránh truncate nếu cần giữ nguyên tên file.
+Select `longfile="posix"` or `"gnu"` depending on target system support. Avoid `truncate` when full filenames must be preserved.
 
-### 17.6. Nén TAR hai lần
+### 17.6. Compressing TAR Twice
 
-Nếu đã dùng compression="gzip" trong task tar, không gọi gzip thêm lần nữa trên kết quả. Hãy chọn một trong hai cách: tar nén trực tiếp hoặc tar không nén rồi gzip riêng.
+If `compression="gzip"` is already set on `tar`, do not invoke `gzip` again on the result. Pick one approach: direct compressed `tar` or uncompressed `tar` followed by separate `gzip`.
 
-### 17.7. JAR chạy không tìm thấy dependency
+### 17.7. JAR Fails to Find Dependencies at Runtime
 
-Kiểm tra manifest Class-Path hoặc script khởi chạy. JAR không tự bao gồm các thư viện ngoài chỉ vì chúng nằm trong thư mục lib của dự án.
+Check manifest `Class-Path` or the launch script. A JAR does not automatically bundle external libraries merely because they exist in the project's `lib` directory.
 
-### 17.8. Gói phát hành chứa file nhạy cảm
+### 17.8. Release Package Contains Sensitive Files
 
-Kiểm tra staging và các mẫu FileSet. Loại file cấu hình cá nhân, secret, log, cache, file tạm và dữ liệu test khỏi archive.
+Review staging and FileSet patterns. Exclude local config files, secrets, logs, caches, temp files, and test data from archives.
 
-### 17.9. ZIP chứa entry trùng tên
+### 17.9. ZIP Contains Duplicate Entry Names
 
-Nhiều FileSet có thể cùng thêm một đường dẫn. Dùng prefix riêng hoặc cấu hình chính sách duplicate để phát hiện và xử lý xung đột.
+Multiple FileSets may contribute the same path. Use distinct prefixes or configure a `duplicate` policy to catch and resolve collisions.
 
-## 18. Thực hành tốt
+## 18. Best Practices
 
-- **Tạo staging trước khi archive.** Tập hợp các file cần phát hành vào một cây thư mục dễ kiểm tra.
-- **Đặt tên artifact theo phiên bản.** Ví dụ inventory-1.4.0.zip và inventory-1.4.0.tar.gz.
-- **Dùng include/exclude rõ ràng.** Loại file tạm, log, backup, dữ liệu cá nhân và secret.
-- **Dùng prefix để kiểm soát cấu trúc archive.** Đảm bảo khi giải nén có thư mục gốc nhất quán.
-- **Chọn định dạng theo môi trường người nhận.** ZIP phù hợp trao đổi đa nền tảng; TAR.GZ thường phù hợp phân phối trên Linux/Unix.
-- **Giữ quyền thực thi trong TAR.** Đặt filemode và dirmode phù hợp, không cấp quyền quá rộng.
-- **Chọn longfile theo hệ thống đích.** Dùng PAX hoặc GNU extension khi cần tên đường dẫn dài.
-- **Không dùng update cho archive cần phản ánh chính xác staging.** Tạo mới để tránh entry cũ còn sót.
-- **Tách archive và compression trong tư duy.** ZIP vừa gom vừa nén; TAR gom file; GZip/BZip2 nén một luồng.
-- **Kiểm tra archive sau khi tạo.** Giải nén vào thư mục tạm và xác nhận file quan trọng có mặt.
-- **Tạo checksum hoặc chữ ký khi phát hành.** Hỗ trợ kiểm tra tính toàn vẹn và nguồn gốc artifact.
-- **Giữ build có thể tái lập.** Cố định dependency, công cụ, nội dung staging và metadata theo yêu cầu phát hành.
+- **Stage before archiving.** Assemble files to release into an easily inspectable directory tree.
+- **Name artifacts with versions.** For example, `inventory-1.4.0.zip` and `inventory-1.4.0.tar.gz`.
+- **Use explicit includes/excludes.** Exclude temp files, logs, backups, local data, and secrets.
+- **Use `prefix` to control archive layout.** Ensure extraction produces a consistent root folder.
+- **Choose formats matching the recipient environment.** ZIP suits cross-platform sharing; TAR.GZ suits Linux/Unix distribution.
+- **Preserve execute permissions in TAR.** Set appropriate `filemode` and `dirmode` without granting overly broad permissions.
+- **Choose `longfile` for target systems.** Use PAX or GNU extensions when long paths are required.
+- **Do not use `update` when archives must mirror staging.** Recreate fresh archives to avoid leftover entries.
+- **Keep archiving and compression distinct mentally.** ZIP bundles and compresses; TAR bundles files; GZip/BZip2 compress a single stream.
+- **Inspect archives after creation.** Extract to a temporary directory and verify key files exist.
+- **Generate checksums or signatures on release.** Support verifying artifact integrity and provenance.
+- **Keep builds reproducible.** Pin dependencies, tools, staging contents, and metadata per release policy.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Apache Ant hỗ trợ tạo gói phân phối bằng nhiều định dạng. Task zip gom file và thư mục thành ZIP, ZipFileSet giúp đặt file vào cấu trúc đích bằng prefix hoặc fullpath. Task tar tạo archive TAR và có thể nén trực tiếp bằng gzip hoặc bzip2; TarFileSet cho phép chọn file và đặt quyền file/thư mục. Task gzip và bzip2 nén một file riêng, còn jar tạo Java Archive có thể chứa manifest cho ứng dụng hoặc thư viện.
+Apache Ant supports creating distribution packages in multiple formats. The `zip` task bundles files and directories into ZIPs, with ZipFileSet organizing target paths via `prefix` or `fullpath`. The `tar` task builds TAR archives and can compress directly with `gzip` or `bzip2`; TarFileSet lets you filter files and set file/directory permissions. The `gzip` and `bzip2` tasks compress individual files, while `jar` creates Java Archives that can carry manifests for applications or libraries.
 
-Một quy trình phát hành đáng tin cậy nên biên dịch và kiểm thử trước, tạo staging sạch, chọn file bằng include/exclude, tạo archive với cấu trúc và metadata phù hợp, sau đó giải nén kiểm tra và tạo checksum. Chọn ZIP cho trao đổi đa nền tảng, TAR.GZ hoặc TAR.BZ2 cho môi trường Unix-like và JAR cho thành phần Java. Kiểm soát rõ nội dung, đường dẫn và quyền file giúp gói phát hành dễ cài đặt, an toàn và nhất quán.
+A reliable release workflow compiles and tests first, prepares clean staging, filters files with includes/excludes, generates archives with proper layout and metadata, then extracts to verify and creates checksums. Choose ZIP for cross-platform sharing, TAR.GZ or TAR.BZ2 for Unix-like environments, and JAR for Java components. Explicit control over contents, paths, and file permissions makes release packages easy to install, safe, and consistent.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Ant Zip Task](https://ant.apache.org/manual/Tasks/zip.html)
 - [Apache Ant Tar Task](https://ant.apache.org/manual/Tasks/tar.html)
@@ -809,4 +809,3 @@ Một quy trình phát hành đáng tin cậy nên biên dịch và kiểm thử
 - [Apache Ant Jar Task](https://ant.apache.org/manual/Tasks/jar.html)
 - [Apache Ant Checksum Task](https://ant.apache.org/manual/Tasks/checksum.html)
 - [Apache Ant Unzip Task](https://ant.apache.org/manual/Tasks/unzip.html)
-

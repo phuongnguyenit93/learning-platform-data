@@ -1,99 +1,99 @@
-# Giảm chi phí kết hợp và tái sử dụng vùng nhớ
+# Reducing Combine Cost and Reusing Workspace
 
-**Chia để trị** (*divide and conquer*) giải bài toán lớn bằng cách chia thành các bài toán con, giải từng phần rồi **kết hợp** (*combine*) kết quả. Nhiều lời giải chỉ chú ý đến cách chia và số lời gọi đệ quy mà bỏ qua hai chi phí quan trọng: **thao tác kết hợp có thể làm lặp công việc** và **cấp phát/sao chép vùng nhớ ở mỗi lời gọi có thể tạo lượng overhead lớn**.
+**Divide and conquer** solves a large problem by breaking it into subproblems, solving each part, and **combining** the results. Many solutions focus only on how to split and how many recursive calls to make while overlooking two major costs: **the combine step can repeat work**, and **allocating or copying memory on every call can introduce heavy overhead**.
 
-Bài học này đưa ra một phương pháp tối ưu có kiểm chứng: phân tích chính xác phần kết hợp, bỏ những lần kết hợp không cần thiết, đưa công việc có thể gộp vào cùng một lượt, và **tái sử dụng một vùng nhớ phụ** cho toàn bộ cây đệ quy. Merge sort là ví dụ xuyên suốt vì bước trộn hai nửa có thứ tự làm rõ cả chi phí thời gian lẫn bộ nhớ. Một chương trình Java 17+ cuối bài minh họa sắp xếp ổn định, bỏ qua lượt trộn khi hai nửa đã đúng thứ tự, dùng chung buffer và **đếm cặp nghịch thế ngay khi trộn**.
+This lesson presents a verifiable optimization methodology: analyze the combine step accurately, skip unnecessary combines, fold compatible work into a single pass, and **reuse one auxiliary workspace** across the entire recursion tree. Merge sort serves as the running example because merging two sorted halves illuminates both time and memory costs. A complete Java 17+ program at the end demonstrates stable sorting, skipping merges when halves are already ordered, sharing one buffer, and **counting inversions right inside the merge pass**.
 
-## 1. Phần kết hợp nằm ở đâu trong chia để trị?
+## 1. Where Does Combining Fit in Divide and Conquer?
 
-Một lời giải chia để trị thường có ba bước:
+A divide-and-conquer solution typically has three steps:
 
-1. **Divide:** Chia đầu vào thành những phần nhỏ hơn.
-2. **Conquer:** Giải các bài toán con; thông thường gọi đệ quy.
-3. **Combine:** Kết hợp lời giải con thành lời giải cho toàn bộ đầu vào.
+1. **Divide:** break the input into smaller parts.
+2. **Conquer:** solve the subproblems, usually recursively.
+3. **Combine:** merge sub-results into the solution for the whole input.
 
-Có thể mô tả tổng thời gian bằng một hệ thức:
+Total time can be modeled with the relation:
 
 ```text
 T(n) = a * T(n/b) + D(n) + C(n)
 
-a    = số bài toán con được giải
-n/b  = kích thước xấp xỉ của mỗi bài toán con
-D(n) = chi phí chia và quản lý
-C(n) = chi phí kết hợp
+a    = number of subproblems solved
+n/b  = approximate size of each subproblem
+D(n) = cost of dividing and bookkeeping
+C(n) = cost of combining
 ```
 
-Đây là **mô hình** cho trường hợp các bài toán con có kích thước gần nhau, không phải công thức áp dụng máy móc cho mọi đệ quy. Ví dụ quicksort có kích thước hai phía phụ thuộc pivot; phân hoạch là công việc ở mức hiện tại và kết hợp gần như không cần làm gì. Merge sort chia đôi đơn giản nhưng phải **trộn** hai phần đã sắp.
+This is a **model** for roughly equal-sized subproblems, not a formula to apply blindly to every recursion. For instance, quicksort's partition sizes depend on the pivot; partitioning happens at the current level and combining does almost nothing. Merge sort splits cleanly in half, yet must **merge** two sorted parts.
 
-Với merge sort, chia chỉ số là O(1), mỗi nửa có kích thước gần n/2 và trộn hai nửa có tổng n phần tử trong O(n):
+In merge sort, index splitting is `O(1)`, each half has size roughly `n / 2`, and merging two halves totaling `n` elements takes `O(n)`:
 
 ```text
 T(n) = 2T(n/2) + Θ(n)
-     = Θ(n log n)          (n > 1, làm tròn khi cần)
+     = Θ(n log n)          (n > 1, with rounding as needed)
 ```
 
-Nếu làm phần kết hợp một cách ngây thơ, ví dụ mỗi lần trộn phải **quét lại một nửa nhiều lần** hoặc dùng hai vòng lặp lồng nhau trên hai nửa, chi phí kết hợp có thể tăng lên Θ(n²). Khi đó:
+If combining is done naively—such as **rescanning a half repeatedly** or using two nested loops across both halves—combine cost can rise to `Θ(n²)`, yielding:
 
 ```text
 T(n) = 2T(n/2) + Θ(n²) = Θ(n²)
 ```
 
-Ngược lại, trong một bài toán chỉ cần tổng hợp giá trị vô hướng từ hai lời giải con, phần kết hợp có thể chỉ O(1); với hai bài toán con kích thước n/2, hệ thức kiểu `2T(n/2)+O(1)` cho thời gian O(n). Vì vậy trước khi tối ưu cú pháp vòng lặp, phải hỏi: **Combine đang làm bao nhiêu công việc ở mỗi nút?** và **công việc nào thực sự cần thiết?**
+Conversely, if a problem only aggregates scalar values from two sub-results, combining may take `O(1)`; with two subproblems of size `n / 2`, `2T(n/2) + O(1)` runs in `O(n)` time. So before micro-optimizing loop syntax, ask: **How much work does combine do at each node?** and **Which work is actually necessary?**
 
-## 2. Phân biệt ba loại chi phí thường bị gộp làm một
+## 2. Distinguishing Three Costs Often Lumped Together
 
-Trong một chương trình thực tế, thao tác kết hợp có thể tốn:
+In a real program, combining can incur:
 
-- **Phép toán xử lý dữ liệu:** so sánh, cộng dồn, trộn, cập nhật cấu trúc dữ liệu.
-- **Di chuyển dữ liệu:** sao chép mảng, tạo mảng con, đóng gói đối tượng, ghi lại phần tử giữa các bộ đệm.
-- **Quản lý vùng nhớ:** cấp phát, khởi tạo bộ nhớ, tạo nhiều đối tượng ngắn hạn, áp lực thu gom rác (*garbage collection*), hiệu ứng bộ nhớ đệm CPU.
+- **Data processing operations:** comparisons, accumulations, merging, updating data structures.
+- **Data movement:** array copies, creating subarrays, boxing objects, writing elements between buffers.
+- **Memory management:** allocations, zero-initialization, short-lived object churn, garbage collection pressure, CPU cache effects.
 
-Không phải mọi cải tiến đều thay đổi Big O.
+Not every improvement changes Big-O.
 
-**Ví dụ:** Merge sort dùng bộ đệm mới ở mỗi lần trộn và merge sort dùng một bộ đệm chung đều có thể mất **Θ(n log n)** phép so sánh/di chuyển dữ liệu ở trường hợp tổng quát. Nhưng phiên bản dùng chung buffer giảm số lần gọi `new`, giảm tổng lượng bộ nhớ được cấp phát tạm và giúp chương trình có đặc tính sử dụng bộ nhớ dễ dự đoán hơn.
+**Example:** Merge sort allocating a fresh buffer per merge and merge sort reusing one shared buffer both take **`Θ(n log n)`** comparisons and element moves in general. However, the shared-buffer version eliminates repeated `new` calls, cuts total temporary memory allocated, and makes memory behavior far more predictable.
 
-Ngược lại, nếu bỏ hẳn một vòng lặp lồng nhau làm chi phí một lượt kết hợp từ O(n²) xuống O(n), ta có thể **thay đổi cả độ phức tạp tổng thể**. Đừng quảng cáo “giảm từ O(n log n) xuống O(n)” chỉ vì chuyển buffer từ trong hàm trộn ra ngoài nếu lượng công việc trộn thực chất không đổi.
+By contrast, eliminating a nested loop that drops per-merge cost from `O(n²)` to `O(n)` **changes the overall asymptotic complexity**. Never claim "reduced from `O(n log n)` to `O(n)`" just for hoisting a buffer outside the merge function if merge work itself is unchanged.
 
-### Một bảng câu hỏi khi đánh giá combine
+### Questions for Auditing Combine Cost
 
-| Câu hỏi | Tác dụng |
+| Question | Purpose |
 | --- | --- |
-| Ở kích thước m, một lần combine duyệt bao nhiêu phần tử? | Ước lượng C(m) |
-| Có phần tử nào bị đọc/ghi nhiều lần vô ích không? | Nhận diện sao chép hoặc quét lặp |
-| Có thể duy trì một thống kê trong lúc kết hợp không? | Gộp nhiều pass thành một |
-| Kết quả hai nửa đã thỏa điều kiện thứ tự chưa? | Có thể bỏ qua combine |
-| Buffer được cấp phát ở đâu và bao nhiêu lần? | Phân biệt dung lượng đang dùng với tổng lượng cấp phát |
-| Các lời gọi có thể dùng chung vùng nhớ hay đang chạy song song? | Xác định ownership, tránh ghi đè/race |
+| At size `m`, how many elements does one combine touch? | Estimate `C(m)` |
+| Are elements read or written multiple times unnecessarily? | Spot redundant copies or repeated scans |
+| Can an extra statistic be maintained during combine? | Fold multiple passes into one |
+| Do the two halves' outputs already satisfy order? | Potentially skip combine |
+| Where and how often is the buffer allocated? | Distinguish live footprint from total allocations |
+| Can calls share workspace or are they running in parallel? | Define ownership, prevent overwrites/races |
 
-## 3. Ví dụ cơ bản: trộn hai đoạn đã có thứ tự
+## 3. Core Example: Merging Two Sorted Ranges
 
-Giả sử mảng `a` có hai đoạn **nửa mở**:
+Suppose array `a` holds two **half-open** ranges:
 
-- Đoạn trái `[lo, mid)` đã sắp tăng không giảm.
-- Đoạn phải `[mid, hi)` đã sắp tăng không giảm.
+- Left range `[lo, mid)` already sorted in non-decreasing order.
+- Right range `[mid, hi)` already sorted in non-decreasing order.
 
-Một bước trộn dùng hai con trỏ `i=lo`, `j=mid` và một vị trí ghi `k=lo`. Ở mỗi bước, so sánh hai đầu chưa xử lý; lấy phần tử nhỏ hơn rồi tiến con trỏ của phía tương ứng.
+A merge uses two pointers `i = lo`, `j = mid` and a write index `k = lo`. At each step, compare the two unconsumed fronts; take the smaller element and advance that side's pointer.
 
-Ví dụ:
+Example:
 
 ```text
-Trái: [1, 4, 8]      Phải: [2, 3, 7]
+Left: [1, 4, 8]      Right: [2, 3, 7]
 
-Lấy 1 (trái), 2 (phải), 3 (phải),
-4 (trái), 7 (phải), 8 (trái)
+Take 1 (left), 2 (right), 3 (right),
+4 (left), 7 (right), 8 (left)
 
-Sau trộn: [1, 2, 3, 4, 7, 8]
+After merge: [1, 2, 3, 4, 7, 8]
 ```
 
-Vì mỗi lần ghi lấy **đúng một phần tử** và tiến một con trỏ, trộn m phần tử mất **Θ(m)** trong mô hình mảng thông thường. Không cần so sánh lại mọi cặp phần tử của hai nửa.
+Since each write consumes **exactly one element** and advances one pointer, merging `m` elements takes **`Θ(m)`** in the standard array model—no need to compare every pair across the two halves.
 
-**Tính ổn định:** Nếu hai đầu có giá trị bằng nhau, ưu tiên phần tử của **nửa trái** (điều kiện `left <= right`). Nếu mỗi nửa đã giữ thứ tự tương đối của bản ghi đồng khóa, bước merge này cũng giữ thứ tự tương đối đó. Trong ví dụ mã mảng `int[]`, hai số bằng nhau nhìn không phân biệt được; tính ổn định quan trọng khi các phần tử là bản ghi có khóa và thông tin phụ.
+**Stability:** when the two front values are equal, favor the **left half** (`left <= right`). If each half already preserves the relative order of equal-key records, this merge preserves that order too. On a primitive `int[]` array, equal numbers are indistinguishable; stability matters when elements are records with keys and payloads.
 
-### Vì sao trộn trực tiếp vào cùng mảng khó?
+### Why Is Direct In-Place Merging Into the Same Array Tricky?
 
-Nếu ghi ngay vào phần đầu `a` khi vẫn đang đọc hai nửa trên chính mảng đó, ta có thể **ghi đè một phần tử chưa đọc** ở phía phải/trái. Cách đơn giản, an toàn là đọc từ **mảng phụ chứa bản sao của đoạn** rồi ghi vào mảng chính.
+Writing straight into the start of `a` while still reading both halves from `a` can **overwrite unread elements** on either side. A simple, safe approach reads from an **auxiliary array holding a copy of the slice** and writes back into the main array.
 
-Ví dụ mã khái niệm:
+Conceptual snippet:
 
 ```java
 System.arraycopy(a, lo, aux, lo, hi - lo);
@@ -113,26 +113,26 @@ for (int k = lo; k < hi; k++) {
 }
 ```
 
-Đoạn trên giả định **aux đã được cấp phát đủ kích thước và dùng cho đoạn [lo,hi)**. Nó không phải chương trình Java độc lập; chương trình chạy được ở phần 9.
+This snippet assumes **`aux` is already allocated large enough and covers `[lo, hi)`**. It is not a standalone Java program; the runnable version is in Section 9.
 
-## 4. Tối ưu thứ nhất: tái sử dụng một mảng phụ
+## 4. Optimization 1: Reusing a Single Auxiliary Array
 
-### Cách kém hiệu quả: cấp phát ở mỗi lời gọi
+### Inefficient Approach: Allocating on Every Call
 
-Một cách viết phổ biến là tạo các mảng con của nửa trái và nửa phải bằng `Arrays.copyOfRange` ở mọi mức đệ quy, rồi tạo thêm mảng kết quả khi trộn. Chương trình vẫn có thể đúng nhưng mỗi mức phải tạo nhiều mảng tạm và sao chép dữ liệu.
+A common pattern slices left and right subarrays via `Arrays.copyOfRange` at every recursion level, then allocates another output array when merging. While functionally correct, every level allocates multiple temporary arrays and copies data repeatedly.
 
-Với n phần tử:
+For `n` elements:
 
-- Cây chia đôi có khoảng **n−1 nút kết hợp** (khi đến từng phần tử).
-- Nếu mỗi nút tạo ít nhất một mảng tạm, số **lượt cấp phát** có thể lên đến Θ(n).
-- Tổng độ dài các mảng/bản sao được cấp phát qua mọi mức có thể là **Θ(n log n)** ở cách hiện thực điển hình.
-- **Dung lượng sống đồng thời** và **đỉnh sử dụng bộ nhớ** phụ thuộc thời điểm giải phóng, số mảng được giữ trên stack và cơ chế runtime; không được tự đồng nhất “tổng cấp phát Θ(n log n)” với “peak memory Θ(n log n)”.
+- A binary split tree down to single elements has roughly **`n − 1` combine nodes**.
+- If every node allocates at least one temporary array, **allocation count** reaches `Θ(n)`.
+- Total length of arrays/copies allocated across all levels can reach **`Θ(n log n)`** in typical implementations.
+- **Simultaneously live memory** and **peak memory** depend on when arrays are freed, how many stay referenced on the stack, and runtime behavior; never automatically equate "`Θ(n log n)` total allocations" with "`Θ(n log n)` peak memory".
 
-Tạo nhiều mảng nhỏ có thể làm tăng chi phí cấp phát, khởi tạo, quản lý đối tượng và GC trên JVM. Dù không phải lúc nào cũng làm chậm đáng kể, đây là chi phí có thể loại bỏ rõ ràng.
+Allocating many small arrays increases allocation, zeroing, object bookkeeping, and GC overhead on the JVM. Even when not always the primary bottleneck, it is a clear, avoidable cost.
 
-### Cách nên dùng: cấp phát một lần
+### Recommended Approach: Allocate Once
 
-Tổ chức hàm theo hai lớp:
+Structure the functions in two layers:
 
 ```text
 sort(a):
@@ -145,185 +145,185 @@ mergeSort(a, aux, lo, hi):
     merge current segment using aux[lo .. hi)
 ```
 
-**Tính chất chính:**
+**Key properties:**
 
-- Chỉ có **một mảng aux có chiều dài n** cho toàn bộ quá trình sắp xếp.
-- Các lời gọi đệ quy chỉ truyền **tham chiếu tới cùng một mảng** cùng biên `lo, mid, hi`; không copy các nửa ra mảng mới.
-- Các lời gọi diễn ra **tuần tự**; khi trộn đoạn cha, các lời gọi trộn ở hai con đã kết thúc. Vì vậy vùng aux được dùng lại an toàn theo thời điểm.
-- Trong một lượt trộn, mọi thao tác đọc dữ liệu từ aux[lo..hi) sau khi sao chép từ a, và ghi vào a[lo..hi).
-- Phần tử **ngoài đoạn hiện tại** không được sửa.
+- Only **one `aux` array of length `n`** is allocated for the entire sort.
+- Recursive calls pass only **references to the same array** and bounds `lo, mid, hi`; halves are never copied into new arrays.
+- Calls execute **sequentially**; when merging a parent slice, both child merges have finished, so reusing `aux` over time is safe.
+- During a merge, all reads come from `aux[lo..hi)` after copying from `a`, and all writes go to `a[lo..hi)`.
+- Elements **outside the current slice** are never touched.
 
-Ở đây, “tái sử dụng” có nghĩa là **tái sử dụng dung lượng**, không có nghĩa bỏ bớt các phép ghi/copy cần thiết của trộn. Tổng thời gian merge sort vẫn O(n log n) ở trường hợp tổng quát; không gian phụ cho aux giảm về **O(n)** với một buffer.
+Here, "reuse" means **reusing storage capacity**, not skipping necessary merge reads/writes. Total merge sort time stays `O(n log n)` in general; auxiliary space for `aux` drops cleanly to **`O(n)`** with one buffer.
 
-### Một buffer cho nhiều lần gọi hàm từ bên ngoài?
+### One Buffer Across Multiple External Calls?
 
-Nếu một dịch vụ thực hiện nhiều lượt sort liên tiếp, có thể tái sử dụng workspace giữa các lần gọi để giảm cấp phát hơn nữa, nhưng phải xác định **chủ sở hữu và vòng đời vùng nhớ**. Không nên dùng một mảng `static` dùng chung không đồng bộ cho nhiều luồng: hai lời gọi đồng thời có thể ghi đè dữ liệu của nhau. Có thể cấp buffer cho từng tác vụ hoặc dùng pool có cơ chế cấp phát/hoàn trả và giới hạn dung lượng rõ ràng.
+If a service performs many sorts back to back, reusing a workspace across calls can cut allocations further, provided **buffer ownership and lifetime** are clearly defined. Never share an unsynchronized `static` array across threads: concurrent calls will overwrite each other's data. Allocate per task or use a properly managed pool with explicit acquire/release and capacity limits.
 
-Trong mã cuối bài, buffer được tạo đúng **một lần cho mỗi thao tác phân tích**, không có trạng thái tĩnh dùng chung và không làm thay đổi input.
+In the complete code below, the buffer is allocated **once per `analyze` invocation**, with no shared static state and without mutating the caller's input.
 
-## 5. Tối ưu thứ hai: bỏ lượt trộn khi đã có thứ tự
+## 5. Optimization 2: Skipping Merge When Already Ordered
 
-Sau khi hai nửa đã được sắp tăng, ta biết:
+Once both halves are sorted ascending, we know:
 
 ```text
-a[lo .. mid)   đã sắp tăng
-a[mid .. hi)   đã sắp tăng
+a[lo .. mid)   is sorted ascending
+a[mid .. hi)   is sorted ascending
 ```
 
-Nếu **phần tử cuối của nửa trái không lớn hơn phần tử đầu của nửa phải**:
+If the **last element of the left half is no larger than the first element of the right half**:
 
 ```text
 a[mid - 1] <= a[mid]
 ```
 
-thì **cả đoạn [lo,hi) đã sắp đúng thứ tự**. Khi đó không cần gọi merge, không cần `System.arraycopy` và không cần đọc/ghi toàn đoạn lần nữa.
+then **the entire slice `[lo, hi)` is already sorted**. We can skip `merge`, skip `System.arraycopy`, and avoid reading/writing the slice again.
 
 ```java
 mergeSort(a, aux, lo, mid);
 mergeSort(a, aux, mid, hi);
 
-// Chỉ khi hai nửa không tự ghép thành thứ tự tăng:
+// Only when the two halves do not already join in ascending order:
 if (a[mid - 1] <= a[mid]) {
-    return; // Bỏ lượt merge
+    return; // Skip merge
 }
 merge(a, aux, lo, mid, hi);
 ```
 
-Điều kiện này an toàn vì cả hai nửa đã **được đảm bảo sắp xếp** trước khi kiểm tra. Không thể dùng nó khi chưa bảo đảm tính đúng của hai lời gọi con; chỉ so sánh hai giá trị biên của **hai đoạn chưa có thứ tự** là không đủ.
+This check is safe because both halves are **already guaranteed sorted** before comparing. It cannot be used without first completing both child calls; checking two boundary elements of **unsorted slices** proves nothing.
 
-**Ví dụ bỏ lượt trộn:**
+**Merge-skip example:**
 
 ```text
-Trái đã sắp: [1, 2, 3]    Phải đã sắp: [4, 5, 6]
+Sorted left: [1, 2, 3]    Sorted right: [4, 5, 6]
 a[mid-1] = 3 <= a[mid] = 4
-=> [1, 2, 3, 4, 5, 6] đã sắp, không cần copy/merge.
+=> [1, 2, 3, 4, 5, 6] is already sorted; skip copy/merge.
 ```
 
-Với đầu vào vốn đã được sắp tăng, **mọi nút kết hợp** trong cây merge sort có thể bỏ merge, chỉ làm một phép so sánh biên. Cây có O(n) nút, nên phiên bản này có thể chạy **O(n)** thời gian trên dữ liệu đã sắp sẵn (bao gồm sao chép đầu vào một lần nếu API giữ nguyên dữ liệu gốc), thay vì thực hiện O(n log n) di chuyển phần tử. Trường hợp tổng quát/xấu nhất vẫn **O(n log n)**.
+On already-sorted input, **every combine node** in the merge sort tree skips merging after a single boundary comparison. Since the tree has `O(n)` nodes, this variant runs in **`O(n)`** time on already-sorted inputs (including one initial clone if preserving the original array), instead of performing `O(n log n)` element moves. General/worst-case time remains **`O(n log n)`**.
 
-Nếu hai biên **bằng nhau**, dùng điều kiện `<=` vẫn an toàn và ổn định: nửa trái được giữ trước nửa phải trong đoạn đã ghép. Dùng `<` cũng đúng về thứ tự nhưng có thể làm trộn không cần thiết trên dữ liệu có nhiều bản sao.
+On **equal** boundary elements, `<=` remains safe and stable: the left half stays before the right half in the joined slice. Using `<` is still order-correct yet performs unnecessary merges on inputs with many duplicates.
 
-### Khi nào tối ưu bỏ merge không giúp?
+### When Does Merge Skipping Not Help?
 
-Ví dụ `[9, 7, 5, 3, 1]` ngược thứ tự: ở nhiều nút, giá trị lớn nhất của nửa trái vượt quá giá trị nhỏ nhất của nửa phải, nên phải trộn thật sự. Điều kiện chỉ bổ sung O(1) phép so sánh ở mỗi nút, đổi lại có thể tiết kiệm nhiều phép copy trên đầu vào có thứ tự hoặc gần có thứ tự.
+On reversed input `[9, 7, 5, 3, 1]`: at many nodes, the left half's maximum exceeds the right half's minimum, so real merges must execute. The check adds only `O(1)` comparison per node in exchange for saving substantial copying on sorted or nearly sorted data.
 
-## 6. Tối ưu thứ ba: gộp tính toán vào ngay lúc merge
+## 6. Optimization 3: Folding Extra Computation Directly Into Merge
 
-Nhiều bài chia để trị không chỉ muốn sắp mà còn cần **thống kê quan hệ giữa hai nửa**. Nếu làm một lượt merge rồi lại quét các cặp phần tử để thống kê, ta có thể tạo chi phí lớn. Có thể tận dụng việc **hai nửa đã được sắp** để tính toán trực tiếp trong lúc merge.
+Many divide-and-conquer problems do not stop at sorting—they also compute **relationships between the two halves**. Merging first and then scanning pairs afterward can be slow. Instead, exploit the fact that **both halves are sorted** and compute the statistic directly during the merge pass.
 
-Ví dụ **cặp nghịch thế** (*inversion*): hai chỉ số i<j sao cho `a[i] > a[j]` trong mảng đầu vào gốc. Số cặp nghịch thế đo mức “chưa có thứ tự” của dãy.
+Example: **inversions**—pairs of indices `i < j` with `a[i] > a[j]` in the original array. The inversion count measures how "out of order" a sequence is.
 
-Với mảng:
+For array:
 
 ```text
 a = [3, 1, 2]
-Các nghịch thế: (3,1), (3,2)
-Tổng = 2
+Inversions: (3,1), (3,2)
+Total = 2
 ```
 
-Ta tách cặp nghịch thế thành:
+Split inversions into three kinds:
 
-1. Cặp nằm hoàn toàn trong nửa trái.
-2. Cặp nằm hoàn toàn trong nửa phải.
-3. **Cặp chéo**, một phần tử thuộc nửa trái, một phần tử thuộc nửa phải.
+1. Pairs wholly inside the left half.
+2. Pairs wholly inside the right half.
+3. **Cross pairs**, one element in the left half and one in the right half.
 
-Hai loại đầu được đếm đệ quy. Loại chéo được đếm trong khi trộn **hai nửa đã sắp**.
+The first two are counted recursively. Cross pairs are counted while merging the **two sorted halves**.
 
-Giả sử con trỏ i đang ở nửa trái và j ở nửa phải:
+With pointer `i` in the left half and `j` in the right half:
 
-- Nếu `aux[i] <= aux[j]`, chọn aux[i] vào output; không có nghịch thế chéo nào giữa phần tử ấy với các phần tử chưa xét bên phải.
-- Nếu `aux[i] > aux[j]`, chọn aux[j] trước. Vì nửa trái đã sắp tăng, **tất cả `mid-i` phần tử còn lại ở nửa trái đều lớn hơn aux[j]**. Ta cộng thẳng `mid-i` vào bộ đếm; không cần duyệt từng cặp.
+- If `aux[i] <= aux[j]`, emit `aux[i]` to output; it forms no cross inversions with remaining right elements.
+- If `aux[i] > aux[j]`, emit `aux[j]` first. Because the left half is sorted ascending, **all `mid - i` remaining elements in the left half also exceed `aux[j]`**. Add `mid - i` directly to the counter instead of looping over pairs.
 
-Minh họa:
+Illustration:
 
 ```text
-Trái đã sắp: [2, 5, 8]        Phải đã sắp: [3, 7]
+Sorted left: [2, 5, 8]        Sorted right: [3, 7]
 
-i trỏ 2, j trỏ 3: chọn 2, không cộng.
-i trỏ 5, j trỏ 3: chọn 3, cộng 2 nghịch thế
-                 (5,3) và (8,3).
-i trỏ 5, j trỏ 7: chọn 5, không cộng.
-i trỏ 8, j trỏ 7: chọn 7, cộng 1 nghịch thế (8,7).
-Tổng nghịch thế chéo = 3.
+i at 2, j at 3: take 2, add 0.
+i at 5, j at 3: take 3, add 2 inversions
+                (5,3) and (8,3).
+i at 5, j at 7: take 5, add 0.
+i at 8, j at 7: take 7, add 1 inversion (8,7).
+Total cross inversions = 3.
 ```
 
-Việc đếm này chỉ thêm **O(1)** thao tác cho mỗi lần chọn phần tử trong merge, nên vẫn **O(n log n)** tổng thể. Cách ngây thơ so sánh mọi cặp i<j để đếm có **O(n²)** thời gian.
+This adds only **`O(1)`** work per element emitted during merge, keeping overall runtime **`O(n log n)`**. Naive pairwise comparison takes **`O(n²)`**.
 
-**Tương thích với bỏ merge:** Nếu hai nửa đã có thứ tự và `a[mid-1] <= a[mid]`, thì **mọi giá trị ở nửa trái đều ≤ mọi giá trị ở nửa phải**. Do đó có **0 nghịch thế chéo** và có thể bỏ combine, vừa giữ đúng kết quả sort vừa giữ đúng kết quả đếm. Số nghịch thế đã đếm trong từng nửa vẫn được giữ nguyên.
+**Compatibility with merge skipping:** if both halves are sorted and `a[mid - 1] <= a[mid]`, then **every left value is `<=` every right value**. Thus there are **0 cross inversions** and combining can be skipped safely, keeping both sorting and inversion counting exact. Inversions inside each half remain preserved.
 
-**Lưu số đếm bằng long:** Với n phần tử, số nghịch thế có thể lên tới `n(n−1)/2`, vượt giới hạn `int` khi n đủ lớn. Trong Java, dùng `long` cho tổng; không lấy hiệu hai giá trị int để so sánh vì có thể tràn.
+**Use `long` for counts:** for `n` elements, inversions can reach `n(n − 1) / 2`, overflowing `int` for large `n`. In Java, accumulate in `long`, and avoid subtracting two `int`s to compare because subtraction can overflow.
 
-## 7. Chứng minh tính đúng của giải pháp tái sử dụng buffer
+## 7. Proving Correctness of the Buffer-Reusing Solution
 
-Một lời giải merge sort có tối ưu cần chứng minh cả **đầu ra** lẫn **sự an toàn khi dùng lại vùng nhớ**.
+An optimized merge sort must prove both **output correctness** and **workspace reuse safety**.
 
-### Bất biến của merge
+### Merge Invariant
 
-Giả sử `aux[lo..mid)` và `aux[mid..hi)` đã sắp. Ở đầu mỗi lần ghi vị trí k:
+Assume `aux[lo..mid)` and `aux[mid..hi)` are sorted. At the start of each write to index `k`:
 
-- `a[lo..k)` chứa **k−lo giá trị nhỏ nhất** trong hợp hai nửa, ở thứ tự tăng không giảm.
-- `i` và `j` trỏ tới hai phần tử đầu tiên **chưa dùng** của nửa trái và phải.
-- Mỗi phần tử trong hai nửa sẽ được đọc và ghi **chính xác một lần** tại một lượt merge.
-- Hai phần có khóa bằng nhau được lấy từ nửa trái trước (đảm bảo ổn định).
+- `a[lo..k)` holds the **`k − lo` smallest values** from the union of both halves in non-decreasing order.
+- `i` and `j` point to the first **unconsumed** elements of the left and right halves.
+- Every element in both halves is read and written **exactly once** per merge pass.
+- Equal-key elements are taken from the left half first (preserving stability).
 
-**Khởi tạo:** k=lo, output rỗng, i=lo và j=mid nên bất biến đúng.
+**Initialization:** `k = lo`, output slice empty, `i = lo` and `j = mid`, so the invariant holds.
 
-**Duy trì:** Phần tử nhỏ nhất chưa dùng là một trong hai đầu đang xét. Chọn đầu nhỏ hơn (hoặc đầu trái khi bằng) rồi tăng đúng một con trỏ. Output vẫn tăng và chứa đúng các phần tử nhỏ nhất đã lấy.
+**Maintenance:** the next smallest unconsumed element must be at `i` or `j`. Picking the smaller (or left on ties) and advancing that pointer keeps `a[lo..k]` non-decreasing with the smallest consumed elements.
 
-**Kết thúc:** Sau `hi−lo` lượt, tất cả phần tử của cả hai nửa đều đã được chọn, do đó a[lo..hi) là hợp đa tập đầy đủ, sắp tăng và ổn định.
+**Termination:** after `hi − lo` iterations, every element from both halves has been placed, so `a[lo..hi)` is the complete, sorted, stable multiset union.
 
-### Vì sao reuse aux không làm mất dữ liệu?
+### Why Does Reusing `aux` Not Corrupt Data?
 
-Trước **mỗi lượt merge**, chương trình thực hiện:
+Before **each merge pass**, the code executes:
 
 ```java
 System.arraycopy(a, lo, aux, lo, hi - lo);
 ```
 
-Từ thời điểm đó đến hết merge, mọi phép **đọc dữ liệu gốc của đoạn** diễn ra trên aux, trong khi mọi phép **ghi kết quả** diễn ra trên a. Vì thế ghi a[k] không thể phá dữ liệu chưa đọc từ aux. Các lời gọi con đã kết thúc trước khi cha gọi merge, nên việc cha ghi đè vào vùng aux đã được dùng bởi con là **hợp lệ**.
+From that point until the merge finishes, all **reads of slice inputs** happen on `aux`, while all **output writes** go to `a`. Hence writing `a[k]` cannot clobber unread data in `aux`. Both child calls have already completed before the parent calls `merge`, so the parent overwriting regions of `aux` used earlier by children is **completely safe**.
 
-Sự tái sử dụng ở đây dựa trên **thứ tự thực thi tuần tự và phạm vi đoạn**. Nếu làm đồng thời hai lời gọi merge có đoạn aux **chồng lấn**, sẽ có race; không được sao chép nguyên thiết kế tuần tự cho hệ thống song song mà thiếu quản lý quyền sử dụng bộ nhớ.
+This reuse relies on **sequential execution order and scoped slices**. Running two overlapping `aux` merges concurrently causes a data race; never copy a sequential workspace design straight into parallel code without proper memory ownership rules.
 
-### Quy nạp theo đoạn
+### Induction Over Ranges
 
-- **Cơ sở:** Đoạn 0 hoặc 1 phần tử đã sắp sẵn, số nghịch thế 0.
-- **Bước quy nạp:** Hai nửa được sắp đúng và đếm đúng nghịch thế bên trong bởi giả thiết quy nạp. Nếu biên thỏa `a[mid-1] <= a[mid]`, cả đoạn đã có thứ tự và không có nghịch thế chéo. Nếu không, trộn theo bất biến trên cho đầu ra đúng và cộng chính xác mọi nghịch thế chéo. Cộng cả ba loại nghịch thế được số đếm chính xác của đoạn.
-- **Kết luận:** Lời gọi cho đoạn toàn mảng tạo bản sao đã sắp tăng, và trả chính xác số nghịch thế trong dữ liệu ban đầu.
+- **Base case:** a 0- or 1-element slice is already sorted with `0` inversions.
+- **Inductive step:** both halves are sorted and internally counted by the inductive hypothesis. If `a[mid - 1] <= a[mid]`, the joined slice is already sorted with `0` cross inversions. Otherwise, merging per the invariant produces sorted output and adds every cross inversion accurately. Summing all three categories gives the exact slice inversion count.
+- **Conclusion:** the top-level call returns a sorted copy of the input along with its exact initial inversion count.
 
-### Chứng minh kết thúc
+### Termination Proof
 
-Mỗi lời gọi đệ quy trên đoạn dài m>1 chia thành hai đoạn có độ dài nhỏ hơn m. Số phần tử tại lá là 0 hoặc 1. Vòng trộn nếu chạy tăng k mỗi lượt, giới hạn bởi hi; mỗi bước tiêu thụ một phần tử. Bài toán có kích thước giảm nghiêm ngặt, nên thuật toán dừng.
+Every recursive call with length `m > 1` splits into two slices strictly shorter than `m`. Leaves have length `0` or `1`. The merge loop, when run, increments `k` up to `hi`, consuming one element per step. Problem size strictly decreases, so the algorithm terminates.
 
-## 8. Chi phí thời gian và bộ nhớ sau tối ưu
+## 8. Post-Optimization Time and Space Cost
 
-Giả sử n≥1 và thao tác so sánh/ghi phần tử int mất O(1):
+Assume `n ≥ 1` and `int` comparison/write costs `O(1)`:
 
-| Thành phần | Thời gian | Không gian |
+| Component | Time | Space |
 | --- | --- | --- |
-| Sao chép input để bảo toàn mảng gốc | O(n) | O(n) cho bản sao |
-| Cấp phát `aux` một lần | O(n) để cấp/khởi tạo trong mô hình mảng | O(n) |
-| Hai lời gọi merge sort con | 2T(n/2) xấp xỉ | Đệ quy O(log n) stack |
-| Kiểm tra `a[mid−1] <= a[mid]` | O(1) mỗi nút | O(1) |
-| Một merge thực sự, đoạn dài m | Θ(m) | Dùng lại `aux` |
-| Đếm nghịch thế chéo đồng thời merge | O(1) thêm mỗi lần chọn | O(1) biến đếm |
-| **Trường hợp xấu/tổng quát** | **O(n log n)** | **O(n)** tổng dung lượng phụ |
-| **Đầu vào đã sắp** | **O(n)** cho bản sao, khởi tạo và các kiểm tra nút | O(n) |
+| Clone input to protect caller array | `O(n)` | `O(n)` for copy |
+| Single `aux` allocation | `O(n)` allocation/zeroing in array model | `O(n)` |
+| Two recursive merge sort calls | `2T(n/2)` approx. | `O(log n)` recursion stack |
+| Check `a[mid − 1] <= a[mid]` | `O(1)` per node | `O(1)` |
+| Actual merge on length `m` | `Θ(m)` | Reuses `aux` |
+| Cross-inversion counting during merge | `O(1)` extra per selection | `O(1)` counter |
+| **General / worst case** | **`O(n log n)`** | **`O(n)`** total auxiliary space |
+| **Already sorted input** | **`O(n)`** for copy, init, and node checks | `O(n)` |
 
-**Hai mảng độ dài n vẫn là O(n) bộ nhớ**, không phải O(n²): mã minh họa có `work=input.clone()` và `aux=new int[n]`, cộng O(log n) stack, nên tổng O(n). Nếu API cho phép **sửa trực tiếp input**, có thể bỏ mảng clone và chỉ giữ aux n phần tử (vẫn O(n)).
+**Two arrays of length `n` are still `O(n)` space**, not `O(n²)`: the code holds `work = input.clone()` and `aux = new int[n]`, plus `O(log n)` stack, totaling `O(n)`. If the API is permitted to **mutate the input in place**, the clone can be dropped, keeping only the `n`-element `aux` (still `O(n)`).
 
-Nếu mục tiêu là **chỉ sắp tăng** không cần đếm nghịch thế, có thể bỏ bộ đếm long và mọi lệnh cộng nghịch thế, nhưng cấu trúc merge với buffer dùng lại vẫn giống nhau.
+If you only need **ascending sorting** without counting inversions, remove the `long` counter and additions while keeping the exact same buffer-reusing merge structure.
 
-### Không gian *đang dùng* khác tổng *đã cấp phát*
+### *Live* Space vs. *Total Allocated* Space
 
-Giả sử mã cũ tạo mảng tạm mỗi lần merge. Tổng số ô mảng được xin cấp qua toàn bộ đời thuật toán có thể là Θ(n log n), nhưng các mảng tạm có thể được giải phóng sau mỗi lời gọi. Do đó **tổng lượng cấp phát theo thời gian** và **mức bộ nhớ đỉnh** không phải một. Cách dùng một aux dài n loại bỏ nhiều lần cấp phát, nhưng không có nghĩa số byte thực sự ghi/đọc trong mọi merge đều giảm từ Θ(n log n) xuống O(n).
+Suppose old code allocates a temp array on every merge. Total array cells allocated over the algorithm's lifetime can reach `Θ(n log n)`, yet temp arrays can be freed after each call. Thus **total lifetime allocations** and **peak memory usage** are distinct. Using one `aux` of length `n` eliminates repeated allocations, though it does not reduce total bytes read/written across all merges from `Θ(n log n)` to `O(n)`.
 
-Với dãy đã sắp, **bỏ merge** mới là tối ưu có thể giảm **cả số phép di chuyển phần tử trên dữ liệu cụ thể đó**. Nếu không có điều kiện bỏ merge, chia để trị vẫn chạy đầy đủ các bước trộn ngay cả khi hai nửa đã ở đúng thứ tự.
+For already-sorted arrays, **merge skipping** is what actually reduces **element movement on that input**. Without merge skipping, divide and conquer still runs full merges even when both halves are already ordered.
 
-## 9. Chương trình Java 17+ hoàn chỉnh
+## 9. Complete Java 17+ Program
 
-Chương trình tạo bản sao input, dùng **một mảng aux duy nhất** cho mọi lượt trộn, đồng thời tính số nghịch thế và đếm số lượt combine **thực sự trộn** / **được bỏ qua**. Số liệu này cho thấy khi input đã có thứ tự, nhiều lượt merge không cần thiết đã được loại bỏ.
+This program clones the input, reuses **one single `aux` array** across all merges, counts inversions, and tracks how many combine nodes **actually merged** vs. **were skipped**. Those metrics show that on sorted inputs, unnecessary merges are eliminated.
 
-Lưu tệp **`MergeWorkspaceReuse.java`**:
+Save as **`MergeWorkspaceReuse.java`**:
 
 ```java
 import java.util.Arrays;
@@ -341,8 +341,8 @@ public class MergeWorkspaceReuse {
     public static Report analyze(int[] input) {
         Objects.requireNonNull(input, "input must not be null");
 
-        int[] work = input.clone();       // Khong sua input cua caller
-        int[] aux = new int[work.length]; // Chi cap mot buffer cho ca cay
+        int[] work = input.clone();       // Do not mutate caller's input
+        int[] aux = new int[work.length]; // Allocate one buffer for the whole tree
         Counters counters = new Counters();
 
         splitAndMerge(work, aux, 0, work.length, counters);
@@ -353,7 +353,7 @@ public class MergeWorkspaceReuse {
                 counters.skipped);
     }
 
-    // Su dung doan nua mo [lo, hi).
+    // Uses half-open range [lo, hi).
     private static void splitAndMerge(
             int[] a, int[] aux, int lo, int hi, Counters stats) {
         if (hi - lo <= 1) {
@@ -364,10 +364,10 @@ public class MergeWorkspaceReuse {
         splitAndMerge(a, aux, lo, mid, stats);
         splitAndMerge(a, aux, mid, hi, stats);
 
-        // Hai nua deu da sap: bien tiep giap du de xet ghep.
+        // Both halves are sorted: adjacent elements suffice to check order.
         if (a[mid - 1] <= a[mid]) {
             stats.skipped++;
-            return;  // Khong co nghich the cheo.
+            return;  // Zero cross inversions.
         }
 
         stats.merges++;
@@ -382,7 +382,7 @@ public class MergeWorkspaceReuse {
             } else if (j >= hi) {
                 a[k] = aux[i++];
             } else if (aux[i] <= aux[j]) {
-                a[k] = aux[i++];  // Uu tien nua trai khi bang
+                a[k] = aux[i++];  // Prefer left half on ties
             } else {
                 a[k] = aux[j++];
                 stats.inversions += mid - i;
@@ -417,14 +417,14 @@ public class MergeWorkspaceReuse {
 }
 ```
 
-Biên dịch, chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac MergeWorkspaceReuse.java
 java MergeWorkspaceReuse
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 Sample: [1, 1, 2, 3, 4, 8] | inversions=12, merges=4, skipped=1
@@ -437,125 +437,125 @@ Single: [42] | inversions=0, merges=0, skipped=0
 Input unchanged: [8, 4, 2, 1, 3, 1]
 ```
 
-### Đọc kết quả thực nghiệm
+### Interpreting Experimental Output
 
-- **Sample:** Có 12 cặp nghịch thế. Chương trình chỉ thực hiện 4 lượt merge và bỏ 1 lượt ghép khi hai nửa vốn đã ở đúng thứ tự.
-- **Sorted:** Có 6 phần tử; cây chia đôi có 5 nút trong, cả 5 lượt merge đều được bỏ. Số nghịch thế 0, dữ liệu được sao chép một lần nhưng không bị trộn lại.
-- **Reverse:** Mảng ngược thứ tự dài 5 có tối đa `5×4/2=10` nghịch thế. Cả 4 nút kết hợp đều phải merge.
-- **Duplicates:** Với `[2,2,1,1]`, có 4 nghịch thế chéo giữa hai số 2 và hai số 1. Hai nửa riêng đã sắp nên bỏ hai lượt trộn con, chỉ trộn ở nút gốc.
-- **Extremes:** Code so sánh `aux[i] <= aux[j]` trực tiếp, không trừ hai số có thể tràn kiểu int; số nghịch thế là 2.
-- **Empty/Single:** Không có lời gọi merge nào vì đoạn dài ≤1; không có nghịch thế.
-- **Input unchanged:** Mảng gốc còn đúng thứ tự ban đầu nhờ `clone()`.
+- **Sample:** `12` inversions. Only `4` merges executed and `1` merge was skipped where halves were already ordered.
+- **Sorted:** `6` elements; the binary split tree has `5` internal nodes, and all `5` merges were skipped. Inversions `0`; data was cloned once without ever being merged again.
+- **Reverse:** reversed length-5 array has the maximum `5 × 4 / 2 = 10` inversions. All `4` combine nodes had to merge.
+- **Duplicates:** `[2, 2, 1, 1]` has `4` cross inversions between the two `2`s and two `1`s. Both individual halves are already sorted, so both child merges were skipped, merging only at the root.
+- **Extremes:** compares `aux[i] <= aux[j]` directly rather than subtracting two ints that could overflow; inversion count is `2`.
+- **Empty/Single:** zero merges since length `≤ 1`; zero inversions.
+- **Input unchanged:** original array stays intact thanks to `clone()`.
 
-**Tính chất cấp phát:** Mỗi lần gọi `analyze` tạo **một bản sao đầu vào và một aux cùng độ dài n** (ngoài đối tượng Report/Counters), nhưng **không tạo mảng con mới trong mỗi lời gọi splitAndMerge**. Việc có nhiều lần gọi `analyze` riêng biệt ở chương trình demo sẽ tạo buffer mới cho **mỗi lần chạy riêng**, không phải một buffer toàn cục. Điều này làm API dễ kiểm soát, tránh việc hai thao tác độc lập chia sẻ buffer mà không có quy tắc đồng bộ.
+**Allocation behavior:** each call to `analyze` allocates **one input clone and one `aux` of length `n`** (besides `Report`/`Counters`), and **never allocates subarrays inside `splitAndMerge`**. Multiple calls to `analyze` in the demo create fresh buffers per **run**, rather than sharing a global buffer. That keeps the API predictable and prevents independent operations from unsafely sharing workspace.
 
-## 10. Các cách giảm chi phí kết hợp khác
+## 10. Other Ways to Reduce Combine Cost
 
-### 10.1. Gộp nhiều thống kê vào một lượt
+### 10.1. Folding Multiple Statistics into One Pass
 
-Trong lúc trộn hai đoạn đã sắp, có thể tính thêm những thống kê sử dụng trực tiếp thứ tự hai nửa, miễn là **chứng minh được công thức cập nhật**. Đếm nghịch thế là ví dụ điển hình. Tương tự, trong nhiều bài chia để trị, phần kết hợp có thể tích lũy số cặp thỏa điều kiện theo hai con trỏ hoặc kỹ thuật quét tuyến tính thay vì thêm vòng lặp duyệt lại mọi cặp.
+While merging two sorted slices, you can compute additional statistics that directly leverage sorted order, provided you **prove the update formula**. Counting inversions is the classic example. Similarly, many divide-and-conquer combine steps can accumulate qualifying pairs via two pointers or linear scans instead of nested loops.
 
-Không phải thống kê nào cũng gộp miễn phí. Nếu thống kê phải duy trì một cấu trúc tốn O(log n) cho mỗi phần tử, chi phí combine có thể tăng theo. Cần đo lại C(n) chứ không chỉ viết “tính trong khi merge”.
+Not every statistic folds in for free. If maintaining a statistic costs `O(log n)` per element, combine cost rises accordingly. Re-measure `C(n)` rather than merely assuming "computing during merge is free".
 
-### 10.2. Truyền chỉ số thay vì tạo mảng con
+### 10.2. Passing Indices Instead of Slicing Arrays
 
-Thay vì:
+Instead of:
 
 ```java
 int[] left = Arrays.copyOfRange(a, 0, mid);
 int[] right = Arrays.copyOfRange(a, mid, a.length);
 ```
 
-hãy truyền **tham chiếu tới mảng gốc và các biên** `(lo, mid, hi)`. Cách này tránh cấp phát/copy để chia dữ liệu. Với Java, mảng không tự tạo view chỉ bằng slicing; gọi `Arrays.copyOfRange` thực sự tạo bản sao.
+pass a **reference to the original array plus bounds** `(lo, mid, hi)`. This eliminates allocation/copying to split data. In Java, arrays have no zero-copy slice views; `Arrays.copyOfRange` always allocates a copy.
 
-Nếu làm việc với cấu trúc khác (ví dụ `List.subList`), phải hiểu đặc tả view, thay đổi lan truyền và chi phí truy cập. Đừng mặc định mọi view có chi phí O(1) ở mọi kiểu danh sách hoặc đều an toàn với sửa đổi đồng thời.
+When working with other structures (e.g., `List.subList`), understand view semantics, mutation propagation, and access costs. Never assume every view is `O(1)` across all list implementations or safe under concurrent modification.
 
-### 10.3. Luân phiên hai buffer (*ping-pong merge sort*)
+### 10.3. Alternating Two Buffers (*Ping-Pong Merge Sort*)
 
-Một biến thể có thể **đổi vai trò mảng đọc và mảng ghi** theo từng mức đệ quy, nhờ đó tránh một số lượt chép `a→aux` ngay trước merge. Nguyên tắc cần giữ: tại mỗi lời gọi, phải biết chính xác **mảng nào chứa hai đoạn đã sắp**, và **mảng nào nhận output**; ở cơ sở đệ quy cũng phải bảo đảm phần tử được đặt đúng nơi.
+A variant can **swap input and output array roles** at alternating recursion levels, avoiding the `a → aux` copy right before merging. The invariant to maintain: at every call, you must know exactly **which array holds the two sorted slices** and **which array receives the output**; base cases must also place elements in the expected array.
 
-Cách này có thể giảm băng thông sao chép trong một số triển khai nhưng làm bất biến và code phức tạp hơn. Không được đơn giản xóa `System.arraycopy` trong thuật toán đã viết mà vẫn đọc aux: khi ấy aux có thể chứa dữ liệu cũ hoặc chưa được khởi tạo, kết quả sẽ sai.
+This can cut copy bandwidth in some implementations at the expense of trickier invariants and code. Never simply delete `System.arraycopy` from the current implementation while still reading `aux`: `aux` would hold stale or uninitialized data, producing wrong output.
 
-### 10.4. Đổi sang thuật toán đơn giản cho đoạn nhỏ
+### 10.4. Switching to a Simpler Algorithm for Small Slices
 
-Khi độ dài đoạn còn nhỏ, `insertion sort` có overhead thấp và có thể tận dụng dãy gần có thứ tự. Một phương án là dừng chia khi độ dài ≤ngưỡng hằng (ví dụ 16–32 phần tử) và sắp đoạn bằng insertion sort, sau đó vẫn merge ở mức cha.
+When slice length is small, `insertion sort` has low overhead and exploits nearly sorted runs. One option stops splitting at a constant cutoff (e.g., `16–32` elements), sorts with insertion sort, and still merges at higher levels.
 
-Với ngưỡng cố định, cận tiệm cận tổng thể thường vẫn O(n log n) ở trường hợp tổng quát, nhưng có thể giảm lời gọi hàm và thao tác quản lý buffer. Ngưỡng thực tế cần benchmark trên JVM và dữ liệu thật; không có một con số tốt nhất cho mọi hệ thống.
+With a fixed threshold, general asymptotic order remains `O(n log n)`, yet function calls and buffer operations drop. Pick the threshold by benchmarking on the target JVM and data; no single cutoff fits every machine.
 
-### 10.5. Đổi từ đệ quy sang bottom-up
+### 10.5. Switching from Recursive to Bottom-Up
 
-**Bottom-up merge sort** khởi đầu từ các đoạn dài 1, ghép thành đoạn dài 2, rồi 4, 8... cho tới toàn dãy. Nó có thể dùng **một buffer chung**, tránh stack đệ quy nhưng cần cẩn thận ở đoạn cuối không đủ chiều dài. Chi phí thời gian tổng quát vẫn O(n log n), bộ nhớ phụ cho merge thường O(n).
+**Bottom-up merge sort** starts from length-1 runs, merging into length-2, then 4, 8, ... across the sequence. It can reuse **one shared buffer** and avoid recursion stack overhead, though you must handle short trailing runs carefully. General runtime remains `O(n log n)`, and auxiliary merge space remains `O(n)`.
 
-Nếu cần sắp song song, các đoạn được merge cùng một lượt phải có **vùng ghi không chồng lấn**. Tái sử dụng cùng một aux vẫn có thể hợp lệ nếu phân chia quyền sở hữu theo đoạn; không được cho hai task ghi cùng chỉ số.
+For parallel sorting, ranges merged in the same pass must have **disjoint write regions**. Reusing one `aux` remains valid if write ownership is partitioned by slice; never let two tasks write to the same indices.
 
-### 10.6. Trộn tại chỗ: đánh đổi không gian và độ phức tạp
+### 10.6. In-Place Merging: Space vs. Complexity Trade-Offs
 
-Có thuật toán **in-place merge** cố gắng trộn bằng rất ít bộ nhớ ngoài mảng, nhưng các biến thể đơn giản có thể tốn nhiều lần dời phần tử. Ví dụ mỗi lần chèn một phần tử của nửa phải vào vị trí của nửa trái bằng cách dịch các phần tử trung gian có thể làm **O(m²)** công việc trên một đoạn m.
+**In-place merge** algorithms try to merge with minimal extra space, yet naive variants perform heavy element shifting. For instance, inserting each right-half element into the left half by shifting intervening elements can take **`O(m²)`** work on a slice of length `m`.
 
-Do đó tối ưu “không cấp phát aux” không tự động tốt hơn: giảm bộ nhớ nhưng có thể **tăng thời gian** hoặc làm chứng minh/tính ổn định phức tạp hơn. Khi không có ràng buộc bộ nhớ gắt, một buffer O(n) với merge tuyến tính thường là lựa chọn đáng tin cậy.
+Thus "avoiding `aux`" is not automatically better: saving space can **inflate runtime** or complicate proofs and stability. When memory is not tightly constrained, an `O(n)` buffer with linear merging is usually the reliable choice.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-1. **Cấp phát mảng phụ ngay trong mọi lời gọi merge.** Chạy đúng nhưng tạo nhiều đối tượng/ngốn công copy; nên cân nhắc tạo buffer chung ngoài cây.
-2. **Tự nhận buffer reuse làm giảm Big O thời gian.** Reuse giảm allocation overhead; merge sort vẫn O(n log n) ở trường hợp tổng quát nếu tất cả mức đều phải merge.
-3. **Nhầm dung lượng đỉnh với tổng lượng cấp phát.** Các mảng tạm tạo nối tiếp không đồng nghĩa tất cả còn sống cùng lúc; cần phân biệt khái niệm khi đo bộ nhớ.
-4. **Quên sao chép dữ liệu trước khi merge bằng aux.** Nếu aux chưa chứa đúng hai nửa đã sắp, đọc từ aux cho kết quả sai.
-5. **Dùng hai lời gọi song song ghi cùng vùng aux.** Buffer chung chỉ an toàn khi các đoạn ghi không chồng và có đồng bộ/ownership hợp lệ.
-6. **Kiểm tra biên skip merge trước khi sắp hai nửa.** Hai giá trị biên chưa đủ chứng minh toàn đoạn có thứ tự nếu các nửa chưa sắp.
-7. **Dùng điều kiện skip sai:** Đối với thứ tự tăng, `a[mid-1] <= a[mid]` là điều kiện đúng khi hai nửa đã tăng; đảo dấu sẽ làm bỏ merge không hợp lệ.
-8. **Quên xử lý khi i hoặc j đã cạn.** Trong vòng merge phải ưu tiên lấy từ nửa còn phần tử; nếu truy cập `aux[i]` khi i==mid hoặc aux[j] khi j==hi sẽ vượt phạm vi.
-9. **Làm mất tính ổn định ở trường hợp bằng nhau.** Khi khóa bằng, chọn nửa trái trước để giữ thứ tự trong một stable merge.
-10. **Đếm nghịch thế bằng điều kiện `>=`.** Nghịch thế yêu cầu `a[i] > a[j]` nghiêm ngặt; hai giá trị bằng nhau **không** là nghịch thế.
-11. **Cộng 1 thay vì cộng `mid-i` khi lấy phần tử từ nửa phải nhỏ hơn.** Một phần tử phải có thể tạo nghịch thế với **nhiều** phần tử trái còn lại.
-12. **Dùng `int` cho số nghịch thế.** Tổng có thể lên tới n(n−1)/2; dùng `long`.
-13. **Sao chép cả mảng trong mọi lượt merge.** Chỉ cần copy đoạn đang trộn `[lo,hi)`; copy toàn n tại mỗi nút có thể tăng khối lượng sao chép rất nhiều.
-14. **Nhầm đoạn đóng và nửa mở.** Mã dùng `[lo,hi)`, điểm giữa mid thuộc nửa phải và độ dài đoạn là hi−lo.
-15. **Nghĩ bỏ merge đồng nghĩa bỏ luôn việc đệ quy.** Cần sắp xong hai nửa trước để biết có thể ghép không cần trộn; mảng đã sắp vẫn đi qua các lời gọi chia.
-16. **Bỏ qua chi phí của clone khi công bố bộ nhớ.** Mã giữ nguyên input nên tồn tại cả bản sao và aux; vẫn O(n), nhưng không phải “chỉ cấp đúng một mảng”.
-17. **Không xác định luồng dữ liệu trong ping-pong buffer.** Đổi vai trò đọc/ghi sai có thể ghi đè dữ liệu chưa đọc hoặc trả kết quả ở nhầm mảng.
+1. **Allocating an auxiliary array inside every merge call.** Correct yet creates excessive objects and copying; hoist a shared buffer outside the recursion tree.
+2. **Claiming buffer reuse lowers Big-O runtime.** Reuse cuts allocation overhead; merge sort remains `O(n log n)` in general whenever all levels still merge.
+3. **Confusing peak memory with total lifetime allocations.** Sequentially created temp arrays are not all live simultaneously; distinguish the two when measuring space.
+4. **Forgetting to copy data into `aux` before merging.** If `aux` does not hold both sorted halves, reading `aux` produces corrupt output.
+5. **Letting two parallel calls write to overlapping `aux` regions.** A shared buffer is safe only when write slices are disjoint with valid synchronization/ownership.
+6. **Checking the merge-skip boundary before sorting both halves.** Two boundary elements cannot prove a whole slice is sorted if its halves are still unsorted.
+7. **Using the wrong skip condition:** for ascending order, `a[mid - 1] <= a[mid]` is right once both halves are sorted; flipping the sign skips necessary merges.
+8. **Forgetting exhausted `i` or `j` checks.** The merge loop must pull from the remaining half; reading `aux[i]` at `i == mid` or `aux[j]` at `j == hi` goes out of bounds.
+9. **Breaking stability on equal keys.** Pick the left half first on equal keys in a stable merge.
+10. **Counting inversions with `>=`.** Inversions require strict `a[i] > a[j]`; equal values are **not** inversions.
+11. **Adding `1` instead of `mid - i` when taking a smaller right element.** One right element can form inversions with **all** remaining left elements.
+12. **Using `int` for inversion counts.** Totals reach `n(n − 1) / 2`; use `long`.
+13. **Copying the entire array in every merge.** Copy only the active `[lo, hi)` slice; copying all `n` elements per node bloats data movement dramatically.
+14. **Mixing closed and half-open intervals.** The code uses `[lo, hi)`, where `mid` begins the right half and length is `hi − lo`.
+15. **Thinking merge skipping skips recursion too.** Both halves must be sorted first to know they join cleanly; already-sorted arrays still traverse the split calls.
+16. **Ignoring `clone()` cost when stating memory.** Keeping the input intact allocates both a working copy and `aux`; still `O(n)`, though not "literally one array".
+17. **Losing track of data flow in ping-pong buffers.** Swapping read/write roles inconsistently overwrites unread data or leaves output in the wrong array.
 
-## 12. Bài tập tự kiểm tra có đáp án
+## 12. Self-Check Exercises with Answers
 
-**Bài 1.** Merge sort có hệ thức `T(n)=2T(n/2)+Θ(n)`. Nếu một phương án combine dùng hai vòng lặp lồng nhau làm `C(n)=Θ(n²)`, độ phức tạp tổng trở thành gì?
+**Exercise 1.** Merge sort has `T(n) = 2T(n / 2) + Θ(n)`. If a combine approach uses two nested loops taking `C(n) = Θ(n²)`, what is the total complexity?
 
-**Đáp án:** Với các nửa cân bằng, `T(n)=2T(n/2)+Θ(n²)=Θ(n²)`. Chi phí combine tại mức gốc đã là Θ(n²) và tổng các mức nhỏ hơn tạo cùng cấp.
+**Answer:** With balanced halves, `T(n) = 2T(n / 2) + Θ(n²) = Θ(n²)`. Root combine work is already `Θ(n²)`, and smaller levels sum to the same order.
 
-**Bài 2.** Vì sao tạo một mảng aux dài n ngoài cây đệ quy không tự làm merge sort thành O(n) thời gian?
+**Exercise 2.** Why does allocating one length-`n` `aux` array outside recursion not make merge sort `O(n)` time?
 
-**Đáp án:** Các phần tử vẫn có thể phải được đọc/ghi trong lượt merge ở **mỗi** mức log n, tạo tổng O(n log n). Một aux giúp tránh cấp phát mảng mới, nhưng không loại bỏ các lượt merge cần thiết.
+**Answer:** Elements still must be read and written during merges at **each** of the `log n` levels, costing `O(n log n)`. One `aux` avoids allocating new arrays, not the merge work itself.
 
-**Bài 3.** Hai nửa đã sắp là `[1,3,5]` và `[5,6,9]`. Có thể bỏ merge không? Điều này có giữ tính ổn định không?
+**Exercise 3.** Two sorted halves are `[1, 3, 5]` and `[5, 6, 9]`. Can we skip merging? Does that preserve stability?
 
-**Đáp án:** Có, vì 5≤5 tại biên. Ghép hai nửa đã tạo đoạn tăng không giảm; các phần tử bằng 5 của nửa trái vẫn ở trước nửa phải, nên giữ ổn định.
+**Answer:** Yes, since `5 ≤ 5` at the boundary. Concatenating gives a non-decreasing slice; the `5` from the left half stays ahead of the `5` from the right half, preserving stability.
 
-**Bài 4.** Với hai nửa đã sắp `[2,5,8]` và `[3,7]`, có bao nhiêu nghịch thế chéo?
+**Exercise 4.** Given sorted halves `[2, 5, 8]` and `[3, 7]`, how many cross inversions exist?
 
-**Đáp án:** Có **3**: (5,3), (8,3), (8,7). Khi chọn 3 từ nửa phải, cộng 2; khi chọn 7 từ nửa phải, cộng 1.
+**Answer:** **`3`**: `(5, 3)`, `(8, 3)`, `(8, 7)`. Picking `3` from right adds `2`; picking `7` from right adds `1`.
 
-**Bài 5.** Mảng `[2,2,1,1]` có bao nhiêu nghịch thế? Hai giá trị 2 có tạo nghịch thế với nhau không?
+**Exercise 5.** How many inversions does `[2, 2, 1, 1]` have? Do the two `2`s form an inversion with each other?
 
-**Đáp án:** Có **4** nghịch thế vì mỗi số 2 đứng trước cả hai số 1. Hai số 2 bằng nhau không tạo nghịch thế do định nghĩa cần dấu lớn hơn nghiêm ngặt.
+**Answer:** **`4`** inversions, since each `2` precedes both `1`s. Equal `2`s do not form an inversion because the definition requires strict greater-than.
 
-**Bài 6.** Với n=6 đã sắp tăng, cây merge sort chia đến đoạn một phần tử có bao nhiêu nút kết hợp? Tối ưu skip merge sẽ gọi combine thực sự bao nhiêu lần?
+**Exercise 6.** For an ascending input of `n = 6`, how many combine nodes exist in the merge sort tree down to length 1? How many actual merges run with merge skipping?
 
-**Đáp án:** Có **5 nút kết hợp** trong cây nhị phân đầy đủ có 6 lá. Vì tất cả biên đều đúng thứ tự, số merge thực sự bằng **0**, số lượt bỏ qua bằng **5**.
+**Answer:** **`5` combine nodes** in a full binary tree with `6` leaves. Since every boundary is already ordered, actual merges = **`0`** and skipped merges = **`5`**.
 
-**Bài 7.** Tại sao mảng `aux` dùng chung an toàn trong merge sort tuần tự dù cả nút cha và hai nút con đều dùng cùng vùng chỉ số?
+**Exercise 7.** Why is sharing one `aux` array safe in sequential merge sort even though parent and children use overlapping index ranges?
 
-**Đáp án:** Hai nút con đã kết thúc trước khi cha bắt đầu merge. Cha có thể sao chép lại dữ liệu mới nhất vào aux rồi đọc từ đó; không có hai thao tác merge cùng lúc ghi đè vùng đang dùng. Với tính song song, cần thêm quy tắc phân đoạn/ownership.
+**Answer:** Both children complete before the parent begins merging. The parent copies fresh slice data into `aux` and reads from there; no two merges ever overwrite an active region simultaneously. Parallel execution requires slice partitioning/ownership rules.
 
-**Bài 8.** Nếu muốn API sắp xếp mà **không thay đổi mảng đầu vào**, trong mã minh họa cần các vùng nhớ nào và tổng cấp độ bộ nhớ là gì?
+**Exercise 8.** If the API must sort **without mutating the input array**, what memory does the demo allocate and what is its total space order?
 
-**Đáp án:** Một bản sao `work` dài n, một `aux` dài n, stack đệ quy O(log n) và bộ đếm/Report O(1). Tổng không gian phụ O(n).
+**Answer:** One length-`n` working copy `work`, one length-`n` `aux`, `O(log n)` recursion stack, and `O(1)` counters/`Report`. Total auxiliary space is `O(n)`.
 
-**Bài 9.** Vì sao tính tổng nghịch thế bằng `long` thay vì `int`?
+**Exercise 9.** Why accumulate inversions in `long` instead of `int`?
 
-**Đáp án:** Dãy ngược thứ tự có n(n−1)/2 nghịch thế, có thể vượt 2.147.483.647 khi n đủ lớn. `long` có miền lớn hơn và đủ chứa số cặp của một mảng Java `int[]` có độ dài hợp lệ.
+**Answer:** A reversed sequence has `n(n − 1) / 2` inversions, exceeding `2,147,483,647` for large `n`. `long` has a wider range sufficient for any valid Java `int[]` length.
 
-**Bài 10.** Có nên bỏ ngay `System.arraycopy` để “tiết kiệm một pass” mà giữ nguyên các phép đọc `aux[i]` và `aux[j]`?
+**Exercise 10.** Should you delete `System.arraycopy` to "save a pass" while leaving `aux[i]` and `aux[j]` reads as-is?
 
-**Đáp án:** Không. Cách merge được viết đòi aux chứa **bản sao mới nhất của đoạn [lo,hi)**. Xóa copy mà không thiết kế lại vai trò nguồn/đích làm đọc dữ liệu cũ hoặc chưa khởi tạo. Muốn tránh copy phải dùng thiết kế khác có bất biến rõ ràng, ví dụ ping-pong buffer.
+**Answer:** No. This merge requires `aux` to hold the **latest copy of `[lo, hi)`**. Deleting the copy without redesigning source/destination roles reads stale or uninitialized data. Avoiding that copy requires a different invariant, such as ping-pong buffering.
 
-## Ghi nhớ
+## Key Takeaways
 
-Để tối ưu một thuật toán **chia để trị**, hãy phân tích **C(n) ở bước kết hợp** trước khi thay đổi code. Với merge sort, hai con trỏ giúp trộn mỗi đoạn dài m trong Θ(m). Một **mảng aux cấp phát một lần và được truyền cùng biên đoạn** giảm cấp phát/copy dư thừa; điều kiện `a[mid−1] <= a[mid]` cho phép **bỏ merge** khi hai nửa đã có thứ tự; việc **đếm nghịch thế ngay trong merge** tránh một lượt kiểm tra cặp O(n²). Phân biệt rõ **thời gian tiệm cận, số lần cấp phát, bộ nhớ đỉnh và số lượt di chuyển phần tử**. Tái sử dụng workspace chỉ an toàn khi xác định đúng phạm vi, vòng đời và quyền ghi, đặc biệt khi có đệ quy hoặc chạy song song.
+To optimize a **divide-and-conquer** algorithm, analyze **`C(n)` in the combine step** before rewriting code. In merge sort, two pointers merge each length-`m` slice in `Θ(m)`. A **single pre-allocated `aux` array passed alongside slice bounds** eliminates wasteful allocations and copies; checking `a[mid − 1] <= a[mid]` **skips merges** when halves are already ordered; and **counting inversions inside merge** avoids a separate `O(n²)` pass. Always distinguish **asymptotic time, allocation count, peak memory, and element movement**. Workspace reuse is safe only when scopes, lifetimes, and write ownership are clearly enforced—especially under recursion or parallelism.

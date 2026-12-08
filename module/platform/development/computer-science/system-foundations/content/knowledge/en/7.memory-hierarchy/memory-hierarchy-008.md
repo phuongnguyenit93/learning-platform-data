@@ -1,172 +1,172 @@
-# Nhất quán cache giữa các lõi và vai trò của giao thức coherence
+# Cache Coherence Across Cores and the Role of Coherence Protocols
 
-Trong bộ xử lý đa lõi, mỗi lõi thường có cache riêng để giữ các cache line mà nó vừa sử dụng. Nếu hai lõi cùng đọc một biến, mỗi lõi có thể giữ một bản sao trong cache. Nhưng khi một lõi ghi biến đó, các bản sao còn lại phải được cập nhật hoặc vô hiệu hóa; nếu không, lõi khác có thể tiếp tục đọc giá trị cũ. Cơ chế phối hợp các bản sao này gọi là **cache coherence** (nhất quán cache).
+In a multicore processor, each core typically has private caches holding cache lines it has recently used. If two cores read the same variable, each core may hold a copy in its cache. However, when one core writes that variable, the remaining copies must be updated or invalidated; otherwise, another core could continue reading the stale value. The mechanism coordinating these copies is called **cache coherence**.
 
-Các giao thức như **MESI** và **MOESI** theo dõi trạng thái của từng cache line để bảo đảm nhiều lõi không đồng thời sử dụng các bản sao ghi xung đột. Chúng điều phối quyền đọc, quyền ghi, truyền dữ liệu giữa cache và bộ nhớ, đồng thời giảm số lần truy cập RAM. Giao thức coherence là một phần quan trọng giúp hệ thống đa lõi vừa có hiệu năng cao vừa duy trì hành vi bộ nhớ có thể dự đoán.
+Protocols such as **MESI** and **MOESI** track the state of each cache line to ensure multiple cores do not simultaneously use conflicting writable copies. They coordinate read permissions, write permissions, data transfers between caches and memory, and reduce RAM accesses. Coherence protocols are a vital part of enabling multicore systems to achieve high performance while maintaining predictable memory behavior.
 
-Trong module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**, bài học này kết nối phân cấp bộ nhớ với CPU đa lõi, bus/interconnect, bộ nhớ đệm, đồng bộ luồng và hiệu năng chương trình. Ta sẽ tìm hiểu cache line, các bất biến coherence, MESI/MOESI, snooping và directory, phân biệt coherence với memory consistency, vai trò của atomic/fence, hiện tượng false sharing và cách chẩn đoán tranh chấp cache trong ứng dụng.
+In the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module, this lesson connects the memory hierarchy with multicore CPUs, buses/interconnects, caches, thread synchronization, and program performance. We will explore cache lines, coherence invariants, MESI/MOESI, snooping and directory schemes, coherence versus memory consistency, the role of atomics/fences, false sharing, and diagnosing cache contention in applications.
 
-## 1. Vì sao nhiều lõi cần cache coherence?
+## 1. Why Do Multiple Cores Need Cache Coherence?
 
-RAM có độ trễ cao hơn cache trên chip. Để giảm thời gian chờ, mỗi lõi thường có cache gần lõi như L1 và có thể có L2 riêng; các lõi có thể cùng chia sẻ L3/LLC. Một dòng dữ liệu từ RAM có thể được sao chép vào nhiều cache cùng lúc.
+RAM has higher latency than on-chip caches. To reduce wait times, each core typically has near-core caches such as L1 and possibly private L2; cores may share L3/LLC. A line of data from RAM can be copied into multiple caches simultaneously.
 
-Giả sử biến x ban đầu bằng 10:
+Suppose variable `x` initially equals 10:
 
-1. Core 0 đọc x và đưa cache line chứa x vào cache riêng.
-2. Core 1 cũng đọc x và giữ một bản sao.
-3. Core 0 ghi x = 20.
-4. Nếu Core 1 tiếp tục đọc bản sao cũ mà không có cơ chế phối hợp, nó có thể thấy 10 trong khi Core 0 đã ghi 20.
+1. Core 0 reads `x` and brings the cache line containing `x` into its private cache.
+2. Core 1 also reads `x` and holds a copy.
+3. Core 0 writes `x = 20`.
+4. If Core 1 keeps reading its old copy without a coordination mechanism, it could observe 10 even though Core 0 wrote 20.
 
-Một hệ thống coherent phải bảo đảm các lõi có một cách nhất quán để quan sát các thao tác trên cùng vị trí bộ nhớ. Khi một lõi muốn ghi, nó cần giành quyền sở hữu cache line và làm mất hiệu lực các bản sao xung đột ở lõi khác, hoặc dùng một giao thức cập nhật các bản sao.
+A coherent system must guarantee that cores have a consistent view of operations on the same memory location. When a core wants to write, it must acquire ownership of the cache line and invalidate conflicting copies in other cores, or use an update protocol to update those copies.
 
-Cache coherence không có nghĩa mọi cache luôn chứa dữ liệu giống hệt nhau ở mọi thời điểm. Các cache có thể có bản sao hợp lệ ở những trạng thái khác nhau; giao thức xác định khi nào bản sao được đọc, khi nào cần chuyển dữ liệu và khi nào một bản sao phải bị vô hiệu hóa.
+Cache coherence does not mean every cache holds identical data at every instant. Caches can hold valid copies in different states; the protocol defines when a copy may be read, when data must be transferred, and when a copy must be invalidated.
 
-## 2. Đơn vị coherence thường là cache line
+## 2. The Unit of Coherence Is Typically the Cache Line
 
-CPU không thường phối hợp coherence theo từng byte hoặc từng biến C/C++. Đơn vị trao đổi và theo dõi phổ biến là **cache line** (dòng cache), thường có kích thước 64 byte trên nhiều bộ xử lý hiện đại nhưng không phải mọi kiến trúc đều như vậy.
+CPUs generally do not coordinate coherence per individual byte or per C/C++ variable. The common unit of transfer and tracking is the **cache line**, often 64 bytes on many modern processors, though not on every architecture.
 
-Ví dụ, hai biến độc lập nằm trong cùng một cache line:
+For example, two independent variables residing in the same cache line:
 
 ~~~text
-Cache line 64 byte (ví dụ trên một số CPU)
+64-byte cache line (example on some CPUs)
 +----------------------+----------------------+
 | counter_A            | counter_B            |
 +----------------------+----------------------+
        Core 0                  Core 1
 ~~~
 
-Nếu Core 0 thường xuyên ghi counter_A và Core 1 thường xuyên ghi counter_B, cả hai lõi vẫn có thể tranh quyền sở hữu cùng một cache line. Đây là cơ sở của **false sharing**: các luồng không truy cập cùng biến nhưng gây traffic coherence vì dữ liệu nằm chung một dòng cache.
+If Core 0 frequently writes `counter_A` and Core 1 frequently writes `counter_B`, both cores can still contend for ownership of the same cache line. This is the basis of **false sharing**: threads do not access the same variable, yet generate coherence traffic because the data shares a cache line.
 
-Kích thước cache line, alignment và cách phân chia cache phụ thuộc kiến trúc. Khi tối ưu, hãy kiểm tra thông số phần cứng thay vì mặc định mọi hệ thống đều dùng 64 byte.
+Cache line size, alignment, and cache partitioning depend on architecture. When optimizing, check hardware specifications rather than assuming every system uses 64 bytes.
 
-## 3. Hai bất biến cốt lõi của coherence
+## 3. Two Core Coherence Invariants
 
-Giao thức coherence thường được mô tả bằng các bất biến. Cách diễn đạt cụ thể thay đổi giữa giao thức, nhưng hai ý tưởng quan trọng là:
+Coherence protocols are commonly described in terms of invariants. Exact phrasing varies across protocols, but two key ideas are:
 
 ### Single-writer, multiple-reader (SWMR)
 
-Với một cache line tại một thời điểm:
+For a given cache line at any point in time:
 
-- Có thể có nhiều cache giữ bản sao chỉ đọc (shared).
-- Hoặc có một cache giữ quyền độc quyền để ghi (exclusive/modified).
-- Không được có hai cache độc lập cùng giữ quyền ghi đối với cùng một line.
+- Either multiple caches hold read-only copies (shared),
+- Or a single cache holds exclusive permission to write (exclusive/modified).
+- Two independent caches must never simultaneously hold write permission for the same line.
 
-SWMR ngăn hai lõi cùng ghi trên hai bản sao riêng mà không có cơ chế thống nhất.
+SWMR prevents two cores from writing to separate copies without a unifying mechanism.
 
 ### Data-value invariant
 
-Khi một lõi đọc một vị trí, giá trị được cung cấp phải phù hợp với thứ tự ghi được giao thức coherence thiết lập cho vị trí đó. Các lõi cần quan sát những lần ghi vào cùng một vị trí theo một thứ tự thống nhất, dù thời điểm một lõi nhìn thấy thay đổi ở các vị trí khác có thể phụ thuộc memory consistency model.
+When a core reads a location, the value supplied must conform to the write order established by the coherence protocol for that location. Cores must observe writes to the same location in a consistent order, even though when a core sees changes to other locations may depend on the memory consistency model.
 
-Nói đơn giản: coherence bảo đảm các bản sao của cùng một cache line không tự ý tạo ra những lịch sử ghi mâu thuẫn.
+Simply put: coherence ensures copies of the same cache line do not spontaneously produce conflicting write histories.
 
-## 4. Coherence khác memory consistency
+## 4. Coherence Differs from Memory Consistency
 
-Hai khái niệm này thường bị nhầm lẫn:
+These two concepts are often confused:
 
-| Khái niệm | Câu hỏi trả lời | Phạm vi |
+| Concept | Question Answered | Scope |
 |---|---|---|
-| Cache coherence | Các lõi phối hợp bản sao và thứ tự ghi trên cùng vị trí/cache line thế nào? | Tính nhất quán của một vị trí hoặc line |
-| Memory consistency model | Một luồng có thể quan sát thứ tự các thao tác đọc/ghi ở nhiều vị trí như thế nào? | Thứ tự quan sát giữa nhiều thao tác bộ nhớ |
+| Cache coherence | How do cores coordinate copies and write order for the same location/cache line? | Consistency of a single location or line |
+| Memory consistency model | In what orders can a thread observe reads/writes across multiple locations? | Observed ordering across multiple memory operations |
 
-Một CPU có thể duy trì coherence cho từng cache line nhưng vẫn cho phép một lõi quan sát các thao tác ở hai địa chỉ khác nhau theo thứ tự khác với thứ tự trong mã nguồn. Memory model của kiến trúc và ngôn ngữ lập trình quy định những thứ tự nào được phép.
+A CPU can maintain coherence for every individual cache line while still allowing a core to observe operations on two different addresses in an order different from source code order. The memory models of the architecture and programming language define which orderings are permitted.
 
-Vì vậy, MESI không tự bảo đảm chương trình đa luồng có hành vi tuần tự nhất quán (sequentially consistent). Lập trình viên vẫn cần dùng atomic, mutex và memory ordering phù hợp.
+Therefore, MESI alone does not guarantee that a multithreaded program behaves as sequentially consistent. Programmers still need atomics, mutexes, and appropriate memory orderings.
 
-## 5. Read sharing và write sharing
+## 5. Read Sharing and Write Sharing
 
-Hai kiểu truy cập có tác động khác nhau đến coherence:
+Two access patterns have very different effects on coherence:
 
-- **Read sharing:** nhiều lõi đọc cùng một cache line. Các bản sao shared có thể cùng tồn tại; sau lần lấy dữ liệu ban đầu, nhiều lần đọc có thể được phục vụ từ cache cục bộ.
-- **Write sharing:** nhiều lõi ghi cùng một cache line. Mỗi lần chuyển quyền ghi có thể yêu cầu vô hiệu hóa bản sao của lõi khác và chuyển quyền sở hữu.
+- **Read sharing:** multiple cores read the same cache line. Shared copies can coexist; after the initial fetch, many reads can be served from local caches.
+- **Write sharing:** multiple cores write to the same cache line. Each transfer of write permission may require invalidating other cores' copies and transferring ownership.
 
-Read sharing thường mở rộng tốt hơn write sharing. Một biến cấu hình chỉ đọc có thể được nhiều lõi dùng hiệu quả. Một bộ đếm chung được nhiều lõi tăng liên tục có thể tạo ra cache line ping-pong giữa các lõi.
+Read sharing generally scales much better than write sharing. A read-only configuration variable can be used efficiently by many cores. A shared counter incremented continuously by many cores can cause cache-line ping-pong between cores.
 
-## 6. Write-invalidate và write-update
+## 6. Write-Invalidate and Write-Update
 
-Giao thức coherence cần xử lý khi một lõi ghi vào line mà lõi khác đang giữ.
+A coherence protocol must handle writes by one core to a line held by other cores.
 
 ### Write-invalidate
 
-Lõi ghi yêu cầu quyền sở hữu line và gửi thông điệp invalidate đến các bản sao khác. Các bản sao đó chuyển sang trạng thái invalid. Sau đó, lõi sở hữu có thể ghi nhiều lần vào line mà không cần gửi invalidate cho từng lần ghi tiếp theo.
+The writing core requests line ownership and sends invalidation messages to other copies. Those copies transition to the Invalid state. Afterward, the owning core can perform multiple writes to the line without sending invalidations for each subsequent write.
 
-Ưu điểm:
+Advantages:
 
-- Phù hợp khi một lõi thực hiện nhiều lần ghi liên tiếp.
-- Giảm lượng dữ liệu cập nhật phải phát đi.
-- Cho phép giữ line ở trạng thái có quyền ghi cho đến khi lõi khác yêu cầu.
+- Suits bursts of consecutive writes by a single core.
+- Reduces the amount of update data that must be broadcast.
+- Lets a core retain write permission until another core requests the line.
 
-Nhược điểm:
+Disadvantages:
 
-- Lõi khác đọc lại line sẽ bị miss và cần lấy dữ liệu mới.
-- Nhiều writer luân phiên có thể gây invalidate và chuyển quyền liên tục.
+- Other cores reading the line again will miss and must fetch the new data.
+- Alternating writers can cause continuous invalidations and ownership transfers.
 
 ### Write-update
 
-Khi một lõi ghi, giao thức gửi giá trị mới đến các cache đang giữ bản sao để cập nhật chúng. Các lõi khác có thể tiếp tục đọc mà không cần miss do invalidate.
+When a core writes, the protocol broadcasts the new value to caches holding copies so they update in place. Other cores can keep reading without suffering invalidation misses.
 
-Ưu điểm là có thể giảm miss khi nhiều lõi đọc sau mỗi lần cập nhật. Nhược điểm là mỗi lần ghi có thể tạo traffic cập nhật, ngay cả khi các lõi khác chưa cần đọc giá trị mới.
+The advantage is potentially fewer misses when multiple cores read after each update. The disadvantage is that every write can generate update traffic, even when other cores do not yet need the new value.
 
-Các giao thức thực tế thường ưu tiên invalidate cho cache đa lõi tổng quát, vì write-update có thể tạo nhiều traffic khi ghi thường xuyên. Một số hệ thống hoặc cấu trúc dữ liệu chuyên biệt có thể dùng chính sách khác.
+Real protocols typically favor write-invalidate for general-purpose multicore caches, because write-update can generate heavy traffic under frequent writes. Certain specialized systems or data structures may use other policies.
 
-## 7. MESI: bốn trạng thái của cache line
+## 7. MESI: Four Cache Line States
 
-**MESI** là giao thức coherence phổ biến, tên lấy từ bốn trạng thái:
+**MESI** is a classic coherence protocol named after its four states:
 
-| Trạng thái | Tên đầy đủ | Ý nghĩa |
+| State | Full Name | Meaning |
 |---|---|---|
-| M | Modified | Cache line đã bị sửa trong cache này; bản sao ở memory có thể cũ; cache này có quyền ghi |
-| E | Exclusive | Chỉ cache này giữ line và line sạch, trùng với bản sao ở cấp bộ nhớ thấp hơn |
-| S | Shared | Có thể có nhiều cache giữ bản sao sạch; line chưa bị sửa so với bản sao ở cấp dưới |
-| I | Invalid | Bản sao trong cache không hợp lệ và không được dùng để trả lời load |
+| M | Modified | Cache line has been modified in this cache; memory copy may be stale; this cache holds write permission |
+| E | Exclusive | Only this cache holds the line and it is clean, matching lower memory |
+| S | Shared | Multiple caches may hold clean copies; line is unmodified relative to lower tier |
+| I | Invalid | Copy in this cache is invalid and must not be used to satisfy loads |
 
-Các trạng thái mô tả quyền và tính hợp lệ của một line, không phải trạng thái của cả cache hay cả tiến trình.
+These states describe the permissions and validity of a single line, not the state of the whole cache or an entire process.
 
 ### M: Modified
 
-Line chỉ có một bản sao cache được phép ghi theo giao thức. Dữ liệu đã thay đổi so với bản sao ở cấp thấp hơn; khi một lõi khác cần dữ liệu hoặc line bị thay thế, chủ sở hữu phải cung cấp hoặc ghi lại dữ liệu theo giao thức.
+Only one cache copy holds write permission under the protocol. Data has changed relative to the lower tier; when another core needs the data or the line is evicted, the owner must supply or write back the data per the protocol.
 
 ### E: Exclusive
 
-Line sạch và chỉ cache này giữ bản sao hợp lệ. Vì không có cache khác đang chia sẻ line, lõi có thể chuyển E sang M khi ghi mà không cần yêu cầu invalidate các lõi khác.
+The line is clean and only this cache holds a valid copy. Because no other cache shares the line, the core can transition from E to M on a write without requesting invalidations from other cores.
 
 ### S: Shared
 
-Nhiều cache có thể giữ bản sao sạch. Một lõi muốn ghi phải lấy quyền độc quyền và làm mất hiệu lực các bản sao khác.
+Multiple caches may hold clean copies. A core wishing to write must acquire exclusive ownership and invalidate other copies.
 
 ### I: Invalid
 
-Cache không có bản sao hợp lệ cho line. Một load hoặc store cần lấy line từ tầng cache khác, memory hoặc nguồn sở hữu hiện tại.
+The cache has no valid copy of the line. A load or store must fetch the line from another cache level, memory, or the current owner.
 
-## 8. Các chuyển trạng thái MESI thường gặp
+## 8. Common MESI State Transitions
 
-Bảng dưới đây mô tả hành vi khái quát trong giao thức snooping đơn giản. Tên bus message và chi tiết trạng thái trung gian thay đổi theo vi kiến trúc.
+The table below outlines general behavior in a simple snooping protocol. Specific bus message names and transient states vary by microarchitecture.
 
-| Trạng thái hiện tại | Sự kiện | Hành động/chuyển trạng thái thường gặp |
+| Current State | Event | Typical Action / State Transition |
 |---|---|---|
-| I | Local read miss, không có cache khác giữ line | Lấy line và có thể vào E |
-| I | Local read miss, cache khác đang giữ bản sao | Lấy line và vào S |
-| I | Local write miss | Yêu cầu quyền ghi/read-for-ownership, invalidate bản sao khác, vào M |
-| S | Local read | Giữ S |
-| S | Local write | Gửi yêu cầu upgrade/invalidate, chờ quyền ghi, vào M |
-| E | Local read | Giữ E |
-| E | Local write | Chuyển E sang M, thường không cần invalidate cache khác |
-| M | Local read/write | Giữ M |
-| E | Cache khác đọc line | Có thể chuyển E sang S và chia sẻ dữ liệu |
-| M | Cache khác đọc line | Chủ sở hữu cung cấp/ghi dữ liệu theo giao thức; có thể chuyển M sang S |
-| S/E/M | Cache khác yêu cầu quyền ghi | Bản sao bị invalidate; chuyển sang I |
+| I | Local read miss, no other cache holds line | Fetch line and may enter E |
+| I | Local read miss, another cache holds copy | Fetch line and enter S |
+| I | Local write miss | Request write permission / read-for-ownership, invalidate other copies, enter M |
+| S | Local read | Stay S |
+| S | Local write | Send upgrade/invalidate request, wait for write permission, enter M |
+| E | Local read | Stay E |
+| E | Local write | Transition E to M, typically without invalidating other caches |
+| M | Local read/write | Stay M |
+| E | Another cache reads line | May transition E to S and share data |
+| M | Another cache reads line | Owner supplies/writes data per protocol; may transition M to S |
+| S/E/M | Another cache requests write permission | Copy is invalidated; transition to I |
 
-Một số giao thức có trạng thái trung gian như IS, IM, SM hoặc các trạng thái pending để biểu diễn request đang chờ phản hồi. Bảng trên lược giản các trạng thái trung gian để tập trung vào ý nghĩa của bốn trạng thái chính.
+Some protocols include transient states such as IS, IM, SM, or pending states to represent requests awaiting responses. The table omits transient states to focus on the four stable states.
 
-## 9. Ví dụ: hai lõi cùng đọc rồi một lõi ghi
+## 9. Example: Two Cores Read, Then One Core Writes
 
-Giả sử line X ban đầu nằm trong memory và chưa có cache nào giữ:
+Suppose line X is initially in memory and held by no cache:
 
-1. Core 0 đọc X. Line được nạp vào cache Core 0 ở trạng thái E nếu không có sharer khác.
-2. Core 1 đọc X. Core 0 nhận biết yêu cầu đọc từ Core 1; line được chia sẻ và hai cache có thể ở S.
-3. Core 0 muốn ghi X. Nó yêu cầu quyền độc quyền và gửi invalidate.
-4. Core 1 chuyển bản sao của X sang I.
-5. Khi Core 0 đã có quyền ghi, nó chuyển line sang M và thực hiện store.
-6. Nếu Core 1 đọc X sau đó, nó phải lấy dữ liệu mới từ Core 0 hoặc từ tầng lưu trữ được cập nhật theo giao thức.
+1. Core 0 reads X. The line is loaded into Core 0's cache in state E if there are no other sharers.
+2. Core 1 reads X. Core 0 observes the read request from Core 1; the line becomes shared and both caches can enter S.
+3. Core 0 wants to write X. It requests exclusive ownership and sends an invalidation.
+4. Core 1 transitions its copy of X to I.
+5. Once Core 0 holds write permission, it transitions the line to M and performs the store.
+6. If Core 1 reads X afterward, it must fetch the new data from Core 0 or an updated storage tier per the protocol.
 
 ~~~mermaid
 sequenceDiagram
@@ -179,160 +179,160 @@ sequenceDiagram
     I->>C0: Snoop read X
     C0-->>I: Supply/indicate shared
     I-->>C1: Data X, state S
-    Note over C0,C1: Hai bản sao ở trạng thái Shared
+    Note over C0,C1: Both copies in Shared state
     C0->>I: Upgrade / invalidate X
     I->>C1: Invalidate X
     C1-->>I: Invalidate acknowledgement
     I-->>C0: Ownership granted
-    Note over C0: Core 0 ghi X ở trạng thái Modified
+    Note over C0: Core 0 writes X in Modified state
 ~~~
 
-Thông điệp cụ thể có thể là BusRd, BusRdX, BusUpgr, RFO hoặc tên nội bộ khác. Chúng biểu diễn các yêu cầu đọc, lấy quyền ghi và invalidate; không phải mọi CPU đều công khai cùng tên tín hiệu.
+Specific messages may be called BusRd, BusRdX, BusUpgr, RFO, or internal names. They represent read, write-ownership, and invalidation requests; not all CPUs expose the same signal names.
 
-## 10. Read-for-ownership và quyền ghi độc quyền
+## 10. Read-for-Ownership and Exclusive Write Permission
 
-Khi một lõi muốn ghi vào line chưa có trong cache hoặc đang ở trạng thái Shared, nó thường cần một yêu cầu tương đương **Read For Ownership (RFO)** hoặc upgrade request.
+When a core wants to write to a line absent from its cache or currently in the Shared state, it typically needs an equivalent of a **Read For Ownership (RFO)** or upgrade request.
 
-RFO có hai mục tiêu:
+RFO serves two goals:
 
-1. Lấy nội dung line để thực hiện thao tác ghi.
-2. Đảm bảo các bản sao khác không còn quyền đọc hợp lệ theo trạng thái trước đó nếu giao thức dùng write-invalidate.
+1. Obtain the line contents to perform the write operation.
+2. Ensure other copies no longer retain valid read permission under a write-invalidate protocol.
 
-Sau khi sở hữu line ở trạng thái phù hợp, lõi có thể thực hiện nhiều store cục bộ mà không cần xin quyền lại cho từng store. Khi lõi khác muốn đọc hoặc ghi, coherence sẽ điều phối việc chuyển dữ liệu/quyền sở hữu.
+Once owning the line in the appropriate state, the core can perform multiple local stores without re-requesting permission for each store. When another core wants to read or write, coherence coordinates transferring data/ownership.
 
-Một store miss do cần RFO có thể tốn nhiều thời gian hơn store vào line đã ở M. Đây là lý do write-sharing giữa nhiều lõi có thể làm giảm throughput dù dữ liệu chỉ là một biến nhỏ.
+A store miss requiring an RFO can take much longer than a store to a line already in M. This is why write-sharing across multiple cores can reduce throughput even when the data is just a small variable.
 
-## 11. MOESI: thêm trạng thái Owned
+## 11. MOESI: Adding the Owned State
 
-**MOESI** mở rộng MESI bằng trạng thái O (Owned). O cho phép một cache giữ bản sao dirty có trách nhiệm cung cấp dữ liệu cho các cache khác, trong khi nhiều cache có thể giữ bản sao shared của cùng line.
+**MOESI** extends MESI with the O (Owned) state. O allows one cache to hold a dirty copy responsible for supplying data to other caches while multiple caches hold shared copies of the same line.
 
-Trong một tình huống điển hình:
+In a typical scenario:
 
-- Core 0 có line đã sửa, memory vẫn có thể giữ dữ liệu cũ.
-- Core 1 yêu cầu đọc line.
-- Thay vì buộc Core 0 ghi dữ liệu về memory ngay lập tức, giao thức cho phép Core 0 chuyển từ M sang O và cung cấp dữ liệu cho Core 1.
-- Core 1 nhận bản sao S.
-- Core 0 giữ trách nhiệm owner của phiên bản dirty cho đến khi dữ liệu được ghi lại hoặc quyền sở hữu chuyển tiếp theo giao thức.
+- Core 0 holds a modified line; memory may still contain stale data.
+- Core 1 requests to read the line.
+- Instead of forcing Core 0 to write data back to memory immediately, the protocol lets Core 0 transition from M to O and supply the data to Core 1.
+- Core 1 receives an S copy.
+- Core 0 retains owner responsibility for the dirty version until data is written back or ownership transfers per the protocol.
 
-Lợi ích là có thể truyền dữ liệu trực tiếp giữa các cache mà chưa cần writeback về memory. Điều này giảm traffic đến memory và tận dụng cache-to-cache transfer.
+The benefit is transferring data directly between caches without an immediate write-back to memory. This reduces memory traffic and leverages cache-to-cache transfers.
 
-### Phân biệt O với S
+### Distinguishing O from S
 
-S thường biểu thị bản sao sạch, trùng với tầng memory theo mô hình giao thức. O biểu thị bản sao shared nhưng có một cache đang giữ trách nhiệm đối với dữ liệu mới hơn memory. Do đó, O là một trạng thái owner dirty.
+S generally denotes a clean copy matching memory under the protocol model. O denotes a shared copy where one cache holds responsibility for data newer than memory. Hence, O is a dirty owner state.
 
-## 12. MOESIF và trạng thái Forward
+## 12. MOESIF and the Forward State
 
-Một số giao thức bổ sung trạng thái F (Forward) để chọn một cache trong nhóm Shared làm responder ưu tiên cho yêu cầu đọc tiếp theo.
+Some protocols add an F (Forward) state to designate one cache in a Shared group as the preferred responder for subsequent read requests.
 
-F giúp tránh việc nhiều cache cùng phản hồi một yêu cầu dữ liệu. Cache ở trạng thái F có thể được chỉ định làm nguồn cung cấp line, trong khi các cache S khác giữ bản sao chỉ đọc.
+F helps prevent multiple caches from responding simultaneously to a single data request. The cache in state F can be designated as the supplier of the line, while other S caches hold read-only copies.
 
-MESIF thường được mô tả bằng các trạng thái Modified, Exclusive, Shared, Invalid và Forward. MOESIF kết hợp thêm Owned. Đây là các biến thể theo thiết kế nền tảng; tên trạng thái không bảo đảm mọi CPU dùng cùng chính sách hoặc cùng đường truyền vật lý.
+MESIF is typically described with Modified, Exclusive, Shared, Invalid, and Forward states. MOESIF adds Owned. These are platform-specific design variants; state names do not guarantee every CPU uses the same policy or physical datapath.
 
-## 13. Snooping protocol: các cache nghe thông điệp coherence
+## 13. Snooping Protocols: Caches Monitor Coherence Messages
 
-Trong **snooping-based coherence**, các cache theo dõi thông điệp trên bus hoặc interconnect. Khi một lõi phát request, các cache khác kiểm tra line của mình và phản hồi nếu đang giữ bản sao liên quan.
+In **snooping-based coherence**, caches monitor messages on a bus or interconnect. When one core issues a request, other caches check their own lines and respond if they hold a relevant copy.
 
-Ví dụ:
+Examples:
 
-- BusRd: một lõi yêu cầu đọc line.
-- BusRdX/RFO: một lõi yêu cầu line cùng quyền ghi độc quyền.
-- BusUpgr: một lõi đang có line shared yêu cầu nâng quyền để ghi.
-- Invalidate: thông báo các cache khác loại bỏ bản sao.
-- Writeback/Flush: chủ sở hữu cung cấp hoặc ghi dữ liệu đã sửa theo quy tắc giao thức.
+- BusRd: a core requests to read a line.
+- BusRdX/RFO: a core requests a line with exclusive write permission.
+- BusUpgr: a core holding a shared line requests an upgrade to write.
+- Invalidate: notifies other caches to drop their copies.
+- Writeback/Flush: owner supplies or writes back modified data per protocol rules.
 
-### Ưu điểm và hạn chế
+### Advantages and Limitations
 
-Ưu điểm:
+Advantages:
 
-- Cơ chế khái niệm tương đối trực tiếp.
-- Các cache có thể phản ứng nhanh với request broadcast.
-- Phù hợp với hệ thống có số lượng lõi và topology interconnect phù hợp.
+- Conceptually straightforward mechanism.
+- Caches can react quickly to broadcast requests.
+- Fits systems with suitable core counts and interconnect topologies.
 
-Hạn chế:
+Limitations:
 
-- Broadcast/snoop traffic có thể tăng khi số lõi tăng.
-- Mọi cache snoop có thể phải kiểm tra request dù không giữ line.
-- Interconnect và snoop filter cần được thiết kế để tránh traffic quá lớn.
+- Broadcast/snoop traffic can grow as core count increases.
+- Every snooping cache may have to check requests even if it does not hold the line.
+- Interconnects and snoop filters must be designed to avoid excessive traffic.
 
-Trong CPU hiện đại, interconnect thường phức tạp hơn bus chia sẻ cổ điển. Các hệ thống có thể dùng point-to-point fabric, snoop filter hoặc nhiều tầng để giảm phạm vi snoop.
+In modern CPUs, interconnects are usually more complex than a classic shared bus. Systems may use point-to-point fabrics, snoop filters, or multiple tiers to narrow snoop scope.
 
-## 14. Directory-based coherence
+## 14. Directory-Based Coherence
 
-Với hệ thống nhiều lõi hoặc nhiều socket, broadcast mọi yêu cầu đến mọi cache có thể không mở rộng tốt. **Directory-based coherence** dùng một directory để theo dõi cache nào đang giữ line và cache nào đang có quyền sở hữu.
+In systems with many cores or multiple sockets, broadcasting every request to every cache may not scale well. **Directory-based coherence** uses a directory to track which caches hold a line and which cache holds ownership.
 
-Directory có thể lưu:
+A directory may store:
 
-- Trạng thái coherence của line.
-- Owner hiện tại nếu có.
-- Danh sách hoặc vector các sharer.
-- Thông tin cần để gửi invalidate và thu thập acknowledgement.
+- The line's coherence state.
+- Current owner, if any.
+- List or bit-vector of sharers.
+- Information needed to send invalidations and collect acknowledgements.
 
-Khi Core 0 muốn ghi một line đang được Core 1, Core 2 và Core 3 chia sẻ:
+When Core 0 wants to write a line shared by Core 1, Core 2, and Core 3:
 
-1. Core 0 gửi yêu cầu đến home node/directory của line.
-2. Directory xác định các sharer.
-3. Directory gửi invalidate đến Core 1, Core 2 và Core 3.
-4. Các cache loại bỏ bản sao và phản hồi acknowledgement.
-5. Khi đủ điều kiện, directory cấp quyền ghi cho Core 0.
+1. Core 0 sends a request to the line's home node/directory.
+2. The directory identifies the sharers.
+3. The directory sends invalidations to Core 1, Core 2, and Core 3.
+4. Those caches drop their copies and reply with acknowledgements.
+5. Once conditions are met, the directory grants write permission to Core 0.
 
 ~~~mermaid
 flowchart TD
-    A["Core 0 yêu cầu quyền ghi line X"] --> B["Home node / directory tra trạng thái X"]
-    B --> C["Tìm các sharer: Core 1, 2, 3"]
-    C --> D["Gửi invalidate đến các sharer"]
-    D --> E["Các cache chuyển X sang Invalid"]
-    E --> F["Nhận acknowledgement"]
-    F --> G["Cấp quyền sở hữu ghi cho Core 0"]
+    A["Core 0 requests write permission for line X"] --> B["Home node / directory checks X state"]
+    B --> C["Find sharers: Core 1, 2, 3"]
+    C --> D["Send invalidations to sharers"]
+    D --> E["Caches transition X to Invalid"]
+    E --> F["Receive acknowledgements"]
+    F --> G["Grant write ownership to Core 0"]
 ~~~
 
-### Ưu điểm và chi phí
+### Advantages and Costs
 
-Directory gửi thông điệp đến đúng sharer thay vì broadcast đến mọi cache. Điều này có thể mở rộng tốt hơn khi số lõi lớn.
+A directory sends messages only to actual sharers rather than broadcasting to every cache. This can scale better at higher core counts.
 
-Đổi lại, directory cần lưu metadata, xử lý request đồng thời và có thể trở thành điểm tranh chấp hoặc nút cổ chai. Đường đi qua home node cũng tạo độ trễ. Một số hệ thống dùng directory phân tán theo địa chỉ vật lý hoặc kết hợp snooping với directory.
+In return, the directory must store metadata, handle concurrent requests, and can become a contention point or bottleneck. Routing through the home node also adds latency. Some systems distribute directories by physical address or combine snooping with directories.
 
-## 15. Snooping và directory: so sánh
+## 15. Snooping vs. Directory: Comparison
 
-| Tiêu chí | Snooping | Directory |
+| Criterion | Snooping | Directory |
 |---|---|---|
-| Theo dõi sharer | Cache quan sát request broadcast | Directory lưu metadata sharer/owner |
-| Cách gửi invalidate | Thường broadcast trong phạm vi snoop domain | Gửi có mục tiêu đến các sharer |
-| Chi phí metadata | Ít hoặc không cần danh sách sharer trung tâm | Cần lưu trạng thái directory |
-| Khả năng mở rộng | Broadcast có thể tốn kém khi nhiều lõi | Có thể mở rộng tốt hơn với topology phù hợp |
-| Độ trễ | Có thể thấp trong hệ nhỏ | Có thể thêm bước tra directory và phản hồi |
-| Nút cổ chai | Interconnect/broadcast domain | Home node, directory và metadata traffic |
+| Tracking sharers | Caches observe broadcast requests | Directory stores sharer/owner metadata |
+| Sending invalidations | Typically broadcast within snoop domain | Targeted delivery to sharers |
+| Metadata overhead | Little or no central sharer list needed | Must store directory state |
+| Scalability | Broadcasts can become costly at high core counts | Can scale better with suitable topology |
+| Latency | Can be low in small systems | May add directory lookup and reply hop |
+| Bottleneck | Interconnect/broadcast domain | Home node, directory, and metadata traffic |
 
-Không có lựa chọn nào luôn nhanh hơn. Thiết kế phụ thuộc số lõi, số socket, topology, workload, kích thước cache và cách triển khai.
+Neither option is always faster. Design choice depends on core count, socket count, topology, workload, cache sizes, and implementation.
 
-## 16. Cache-to-cache transfer và vai trò của memory
+## 16. Cache-to-Cache Transfer and the Role of Memory
 
-Khi một cache giữ line ở trạng thái dirty, memory có thể chưa chứa phiên bản mới nhất. Nếu lõi khác yêu cầu line, dữ liệu có thể được chuyển trực tiếp từ cache đang sở hữu sang cache yêu cầu qua interconnect.
+When a cache holds a line in a dirty state, memory may not yet hold the latest version. If another core requests the line, data can be transferred directly from the owning cache to the requesting cache across the interconnect.
 
-Điều này thường được gọi là **cache-to-cache transfer** hoặc cache intervention. Nó giúp tránh phải ghi line về RAM rồi đọc lại từ RAM.
+This is often called **cache-to-cache transfer** or cache intervention. It avoids writing the line back to RAM and reading it back from RAM.
 
-Trong các giao thức có trạng thái Owned, owner dirty có thể tiếp tục chịu trách nhiệm cung cấp dữ liệu cho sharer. Ở các giao thức khác, việc chuyển trạng thái có thể yêu cầu writeback hoặc chuyển ownership tùy trường hợp.
+In protocols with an Owned state, the dirty owner can continue serving data to sharers. In other protocols, state transitions may require a write-back or ownership transfer depending on the case.
 
-Vì vậy, memory không nhất thiết là nơi có bản sao mới nhất của mọi cache line ở mọi thời điểm. Giao thức coherence xác định cache nào đang sở hữu phiên bản có thẩm quyền và cách các yêu cầu khác lấy dữ liệu.
+Thus, memory does not necessarily hold the newest copy of every cache line at every instant. The coherence protocol determines which cache holds the authoritative version and how other requests retrieve data.
 
-## 17. Trạng thái trung gian và yêu cầu đồng thời
+## 17. Transient States and Concurrent Requests
 
-Các bảng MESI đơn giản chỉ thể hiện trạng thái ổn định. Phần cứng thực tế cần xử lý nhiều request đồng thời:
+Simple MESI tables show only stable states. Real hardware must handle many concurrent requests:
 
-- Một lõi đang gửi RFO thì lõi khác cũng yêu cầu đọc.
-- Invalidate đang được gửi nhưng acknowledgement chưa về.
-- Một line bị thay thế trong lúc có request đến.
-- Owner dirty nhận yêu cầu từ một lõi khác trong khi writeback đang diễn ra.
-- Nhiều request cùng đến home node/directory.
+- One core is sending an RFO while another core also issues a read.
+- Invalidations have been sent, yet acknowledgements have not arrived.
+- A line is evicted while a request arrives.
+- A dirty owner receives a request from another core while a write-back is in flight.
+- Multiple requests arrive at the home node/directory simultaneously.
 
-Để quản lý các tình huống đó, giao thức có thể dùng transient state, transaction ID, queue, retry hoặc serialization tại một điểm điều phối. Cache line chưa chắc chuyển trực tiếp từ I sang M trong một chu kỳ; nó có thể trải qua các trạng thái đang chờ dữ liệu hoặc chờ invalidate hoàn tất.
+To manage these situations, protocols may use transient states, transaction IDs, queues, retries, or serialization at a coordination point. A cache line does not necessarily jump directly from I to M in one cycle; it can pass through states waiting for data or invalidation completion.
 
-Chi tiết transient state khác nhau giữa CPU và thường không được lập trình viên điều khiển trực tiếp. Tuy nhiên, chúng giải thích vì sao một store miss hoặc cache line ping-pong có độ trễ đáng kể.
+Transient state details differ across CPUs and are normally not directly controlled by programmers. However, they explain why a store miss or cache-line ping-pong incurs substantial latency.
 
-## 18. Coherence và atomic operations
+## 18. Coherence and Atomic Operations
 
-Atomic read-modify-write như compare-and-swap, fetch-add hoặc exchange cần được thực hiện như một thao tác nguyên tử đối với các lõi khác. CPU thường phối hợp coherence để lấy quyền phù hợp trên cache line và thực hiện thao tác mà không cho một lõi khác xen vào giữa phần đọc và phần ghi của thao tác đó.
+Atomic read-modify-write operations such as compare-and-swap, fetch-add, or exchange must execute atomically with respect to other cores. CPUs typically coordinate with coherence to acquire the required permission on the cache line and perform the operation without another core interleaving between the read and write parts.
 
-Ví dụ C++:
+C++ example:
 
 ~~~cpp
 #include <atomic>
@@ -344,27 +344,27 @@ void increment() {
 }
 ~~~
 
-Atomic bảo đảm phép tăng là một thao tác nguyên tử theo semantics của C++. Dùng memory_order_relaxed vẫn yêu cầu tính nguyên tử và modification order cho chính atomic object, nhưng không tạo các ràng buộc ordering mạnh hơn đối với những thao tác bộ nhớ khác.
+An atomic guarantees that the increment is atomic under C++ semantics. Using `memory_order_relaxed` still requires atomicity and a modification order on the atomic object itself, while imposing no stronger ordering constraints on other memory operations.
 
-Nếu nhiều lõi liên tục tăng cùng một atomic counter, cache line chứa counter có thể phải chuyển quyền sở hữu giữa các lõi. Phép toán đúng về mặt đồng bộ nhưng vẫn có thể là điểm nghẽn hiệu năng.
+If many cores repeatedly increment the same atomic counter, the cache line containing `counter` may have to transfer ownership across cores. The operation is synchronization-correct yet can still become a performance bottleneck.
 
-## 19. Memory fence không phải lệnh flush mọi cache
+## 19. A Memory Fence Is Not a Full Cache Flush
 
-Memory fence/barrier điều khiển thứ tự quan sát của các thao tác bộ nhớ theo memory model của kiến trúc hoặc ngôn ngữ. Nó không đồng nghĩa với việc ghi mọi cache line về RAM.
+A memory fence/barrier constrains the observed ordering of memory operations under the architecture or language memory model. It does not mean writing every cache line back to RAM.
 
-Phân biệt:
+Distinguish:
 
-- **Coherence operation:** xử lý quyền và bản sao của cache line.
-- **Memory ordering/fence:** giới hạn thứ tự mà các thao tác load/store được phép quan sát.
-- **Cache flush/persist operation:** một số lệnh đặc biệt có thể ghi hoặc invalidate cache line cho mục đích như DMA hoặc persistent memory, theo kiến trúc.
+- **Coherence operation:** manages permissions and copies of a cache line.
+- **Memory ordering/fence:** constrains the order in which load/store operations may be observed.
+- **Cache flush/persist operation:** special instructions that may write back or invalidate cache lines for purposes such as DMA or persistent memory, depending on the architecture.
 
-Không nên dùng một memory fence thay cho mutex/atomic khi chương trình có data race. Cũng không nên giả định volatile trong C/C++ tạo đồng bộ giữa các thread; volatile chủ yếu ảnh hưởng cách compiler xử lý truy cập volatile, không thay thế atomic hoặc lock.
+Do not use a memory fence in place of a mutex/atomic when a program has a data race. Also do not assume `volatile` in C/C++ provides thread synchronization; `volatile` primarily affects how the compiler treats volatile accesses, not replacing atomics or locks.
 
-## 20. False sharing: tranh chấp trên cùng cache line dù biến khác nhau
+## 20. False Sharing: Contention on the Same Cache Line Despite Different Variables
 
-**False sharing** xảy ra khi các lõi truy cập các biến độc lập nhưng những biến đó nằm trên cùng cache line. Giao thức coherence làm việc ở mức line nên một lõi ghi có thể invalidate line mà lõi khác đang dùng, dù hai luồng không chia sẻ cùng biến logic.
+**False sharing** occurs when cores access independent variables that reside on the same cache line. Because the coherence protocol operates at line granularity, one core writing can invalidate the line used by another core, even though the two threads do not share the same logical variable.
 
-Ví dụ:
+Example:
 
 ~~~cpp
 #include <atomic>
@@ -375,7 +375,7 @@ struct CountersPacked {
     std::atomic<unsigned long long> b{0};
 };
 
-// Minh họa giả định cache line 64 byte trên nền tảng phù hợp.
+// Illustrative example assuming a 64-byte cache line on a matching platform.
 struct alignas(64) PaddedCounter {
     std::atomic<unsigned long long> value{0};
 };
@@ -383,61 +383,61 @@ struct alignas(64) PaddedCounter {
 PaddedCounter separate[2];
 ~~~
 
-Trong cấu trúc CountersPacked, a và b có thể nằm cùng cache line. Nếu hai thread tăng a và b liên tục, line có thể ping-pong giữa các core. PaddedCounter minh họa cách đặt các bộ đếm cách nhau theo alignment; 64 byte chỉ là giá trị thường gặp, cần xác minh trên nền tảng mục tiêu.
+In `CountersPacked`, `a` and `b` may share the same cache line. If two threads increment `a` and `b` continuously, the line can ping-pong between cores. `PaddedCounter` illustrates spacing counters by alignment; 64 bytes is only a common value and must be verified on the target platform.
 
-### Cách giảm false sharing
+### Ways to Reduce False Sharing
 
-- Đặt các biến ghi độc lập trên các cache line khác nhau bằng alignment/padding phù hợp.
-- Dùng bộ đếm cục bộ theo thread rồi gộp định kỳ.
-- Partition dữ liệu để mỗi lõi chủ yếu ghi vào vùng riêng.
-- Tránh đặt cờ nóng và dữ liệu đọc nhiều vào cùng line với bộ đếm bị ghi liên tục.
-- Đo trước và sau tối ưu vì padding làm tăng footprint bộ nhớ và có thể gây tác động khác.
+- Place independently written variables on separate cache lines using suitable alignment/padding.
+- Use per-thread local counters and merge periodically.
+- Partition data so each core mainly writes to its own region.
+- Avoid placing hot flags and read-mostly data on the same line as a continuously written counter.
+- Measure before and after optimization because padding increases memory footprint and can have other effects.
 
-Padding không phải lúc nào cũng tốt. Nếu các trường thường được đọc cùng nhau và ít ghi, đặt gần nhau có thể tận dụng spatial locality tốt hơn.
+Padding is not always better. If fields are frequently read together and rarely written, placing them close together can better exploit spatial locality.
 
-## 21. Cache line ping-pong và chi phí write sharing
+## 21. Cache-Line Ping-Pong and the Cost of Write Sharing
 
-Giả sử Core 0 và Core 1 luân phiên ghi cùng một biến:
+Suppose Core 0 and Core 1 alternate writing the same variable:
 
-1. Core 0 sở hữu line ở M.
-2. Core 1 cần ghi, gửi RFO/invalidate.
-3. Core 0 mất quyền sở hữu và line chuyển sang Core 1.
-4. Core 0 lại ghi, cần lấy ownership từ Core 1.
-5. Quá trình lặp lại.
+1. Core 0 owns the line in M.
+2. Core 1 needs to write and sends an RFO/invalidation.
+3. Core 0 loses ownership and the line moves to Core 1.
+4. Core 0 writes again and must reclaim ownership from Core 1.
+5. The cycle repeats.
 
-Mỗi lần chuyển quyền có thể cần thông điệp interconnect, phản hồi invalidate và chuyển dữ liệu. Nếu hai lõi nằm ở hai socket, chi phí có thể lớn hơn do đi qua liên kết giữa socket.
+Each ownership transfer can require interconnect messages, invalidation replies, and data transfers. If the two cores reside on different sockets, the cost can be even higher due to traversing the inter-socket link.
 
-Đây là lý do một biến nhỏ có thể giới hạn throughput của chương trình đa luồng. Chi phí không đến từ phép cộng hay phép gán, mà từ việc đồng bộ quyền sở hữu cache line.
+This is why a single small variable can bottleneck throughput in a multithreaded program. The cost comes not from the addition or assignment instruction, but from synchronizing cache-line ownership.
 
-## 22. NUMA và coherence giữa các socket
+## 22. NUMA and Coherence Across Sockets
 
-Trong hệ thống NUMA (Non-Uniform Memory Access), mỗi socket có bộ điều khiển memory và vùng RAM gần socket. Một lõi truy cập RAM local thường có độ trễ/băng thông khác với RAM remote.
+In NUMA (Non-Uniform Memory Access) systems, each socket has its own memory controller and local RAM region. A core accessing local RAM typically experiences different latency/bandwidth than accessing remote RAM.
 
-Coherence vẫn cần phối hợp bản sao cache giữa các lõi, kể cả khi chúng ở các socket khác nhau. Đường truyền coherence liên socket có thể làm tăng độ trễ và tiêu thụ băng thông.
+Coherence must still coordinate cache copies across cores even when they sit on different sockets. Inter-socket coherence traffic can increase latency and consume link bandwidth.
 
-Một số nguyên tắc tối ưu:
+Optimization principles:
 
-- Đặt thread gần vùng memory mà nó thường truy cập.
-- Phân vùng dữ liệu để giảm ghi chéo socket.
-- Tránh một cache line nóng bị nhiều socket tranh ownership.
-- Dùng first-touch placement và NUMA policy phù hợp với workload.
-- Đo local/remote memory access và inter-socket traffic khi tối ưu.
+- Place threads near the memory regions they frequently access.
+- Partition data to reduce cross-socket writes.
+- Avoid a single hot cache line contested for ownership by multiple sockets.
+- Use first-touch placement and NUMA policies suited to the workload.
+- Measure local/remote memory accesses and inter-socket traffic when optimizing.
 
-NUMA placement và cache coherence liên quan nhưng không đồng nhất: NUMA nói về chi phí truy cập các vùng memory; coherence nói về tính nhất quán của các bản sao cache.
+NUMA placement and cache coherence are related yet distinct: NUMA concerns the access cost of memory regions, whereas coherence concerns consistency among cache copies.
 
-## 23. Coherence với DMA và thiết bị I/O
+## 23. Coherence with DMA and I/O Devices
 
-Không phải mọi thiết bị DMA đều tự động tham gia cùng coherence domain với CPU. Trên nền tảng **I/O-coherent**, thiết bị hoặc interconnect có thể phối hợp với cache CPU để duy trì nhất quán. Trên nền tảng không coherent, driver có thể cần thực hiện cache clean/invalidate hoặc dùng DMA mapping API phù hợp.
+Not all DMA devices automatically participate in the same coherence domain as the CPU. On **I/O-coherent** platforms, devices or interconnects can coordinate with CPU caches to maintain consistency. On non-coherent platforms, drivers may need to perform cache clean/invalidate operations or use appropriate DMA mapping APIs.
 
-Ví dụ, CPU ghi buffer trong cache rồi thiết bị DMA đọc RAM. Nếu dữ liệu dirty chưa được ghi xuống nơi thiết bị nhìn thấy, thiết bị có thể đọc dữ liệu cũ. Ở chiều ngược lại, thiết bị DMA ghi vào RAM nhưng CPU vẫn giữ cache line cũ; CPU cần invalidate hoặc đồng bộ theo API của nền tảng.
+For example, the CPU writes a buffer in cache and a DMA device reads RAM. If dirty data has not been written out to where the device sees it, the device could read stale data. Conversely, if a DMA device writes to RAM while the CPU holds an old cache line, the CPU must invalidate or sync via the platform's API.
 
-Driver không nên tự phỏng đoán lệnh cache maintenance. Hãy dùng DMA API của hệ điều hành và kiến trúc vì API này xử lý cả mapping, alignment, ownership và yêu cầu đồng bộ.
+Drivers should not guess cache maintenance instructions manually. Use the OS and architecture DMA APIs, which handle mapping, alignment, ownership, and synchronization requirements.
 
-## 24. Coherence không thay thế synchronization ở cấp chương trình
+## 24. Coherence Does Not Replace Program-Level Synchronization
 
-Phần cứng có thể bảo đảm cache line không tồn tại hai bản sao ghi xung đột, nhưng chương trình vẫn có thể sai nếu các thread truy cập dữ liệu không được đồng bộ theo ngôn ngữ.
+Hardware can ensure a cache line does not have two conflicting writable copies, yet a program can still be wrong if threads access data without language-level synchronization.
 
-Ví dụ, trong C++:
+For example, in C++:
 
 ~~~cpp
 int shared_value = 0;
@@ -449,51 +449,51 @@ shared_value = 1;
 int x = shared_value;
 ~~~
 
-Nếu hai thao tác chạy đồng thời mà không có happens-before hoặc atomic/lock phù hợp, chương trình có data race và hành vi là undefined behavior theo C++. Coherence phần cứng không biến data race thành chương trình hợp lệ.
+If both operations run concurrently without a `happens-before` relationship or proper atomics/locks, the program has a data race and undefined behavior in C++. Hardware coherence does not turn a data race into a valid program.
 
-Hãy dùng:
+Use:
 
-- Mutex hoặc read-write lock cho vùng dữ liệu cần bảo vệ.
-- Atomic cho biến đồng bộ và thao tác cần tính nguyên tử.
-- Condition variable, semaphore hoặc primitive đồng bộ phù hợp cho phối hợp thread.
-- Memory order/fence theo mô hình ngôn ngữ khi xây dựng thuật toán lock-free.
+- Mutexes or read-write locks for protected state regions.
+- Atomics for synchronization variables and operations requiring atomicity.
+- Condition variables, semaphores, or suitable synchronization primitives for thread coordination.
+- Language-defined memory orders/fences when building lock-free algorithms.
 
-## 25. Đo và chẩn đoán vấn đề coherence
+## 25. Measuring and Diagnosing Coherence Issues
 
-Một chương trình chậm không nhất thiết do cache coherence. Có thể do cache miss dung lượng, cache miss capacity, TLB miss, memory bandwidth, branch misprediction, lock contention hoặc scheduler. Cần dùng nhiều loại bằng chứng.
+A slow program is not necessarily suffering from cache coherence. The cause could be capacity misses, TLB misses, memory bandwidth, branch misprediction, lock contention, or scheduling. Use multiple forms of evidence.
 
-### Dấu hiệu đáng nghi
+### Warning Signs
 
-- Throughput không tăng dù thêm thread.
-- Hiệu năng giảm mạnh khi thread chạy trên nhiều core/socket.
-- Một atomic counter hoặc lock được truy cập rất thường xuyên.
-- Cache-to-cache transfer hoặc HITM event tăng.
-- Hai thread thao tác trên biến độc lập nhưng cùng cache line.
-- Latency tăng khi các worker chạy trên các socket khác nhau.
+- Throughput fails to scale even as threads are added.
+- Performance drops sharply when threads run across multiple cores/sockets.
+- An atomic counter or lock is accessed very frequently.
+- Cache-to-cache transfers or HITM events spike.
+- Two threads operate on independent variables that share a cache line.
+- Latency rises when workers run across different sockets.
 
-### Công cụ
+### Tools
 
-- Linux perf có thể cung cấp hardware performance counters; lệnh perf c2c trên nền tảng được hỗ trợ giúp tìm cache line có sharing/coherence traffic cao.
-- Intel VTune hoặc công cụ tương đương có thể phân tích memory access, false sharing và contention.
-- AMD uProf hoặc công cụ vendor có thể cung cấp counter theo kiến trúc.
-- Bộ đếm cache miss chung trong perf stat hữu ích nhưng không đủ để xác định false sharing.
+- Linux `perf` can expose hardware performance counters; `perf c2c` on supported platforms helps locate cache lines with high sharing/coherence traffic.
+- Intel VTune or equivalent tools can analyze memory accesses, false sharing, and contention.
+- AMD uProf or vendor tools provide architecture-specific counters.
+- Aggregate cache miss counters in `perf stat` are useful, yet insufficient by themselves to diagnose false sharing.
 
-Tên event, quyền truy cập counter và độ chính xác phụ thuộc CPU, kernel, hypervisor và phiên bản công cụ. Hãy kiểm tra event được hỗ trợ trên máy thực tế.
+Event names, counter access, and precision depend on CPU, kernel, hypervisor, and tool versions. Check supported events on the target machine.
 
-### Quy trình điều tra
+### Investigation Workflow
 
-1. Đo baseline với số thread khác nhau.
-2. Xác định thread/core/socket placement.
-3. Kiểm tra các atomic, lock và biến được nhiều thread ghi.
-4. Dùng profiler/counter để xác định cache line có traffic bất thường.
-5. Kiểm tra alignment và offset của các trường.
-6. Thử partition hoặc padding trong một nhánh thử nghiệm.
-7. Đo lại throughput, latency và footprint bộ nhớ.
-8. Chạy kiểm thử tính đúng đắn để chắc rằng thay đổi layout không làm hỏng synchronization.
+1. Measure a baseline with varying thread counts.
+2. Identify thread/core/socket placement.
+3. Inspect atomics, locks, and variables written by multiple threads.
+4. Use profilers/counters to locate cache lines with anomalous traffic.
+5. Inspect field alignment and offsets.
+6. Test partitioning or padding in an experimental branch.
+7. Re-measure throughput, latency, and memory footprint.
+8. Run correctness and data-race tests to verify layout changes did not break synchronization.
 
-## 26. Ví dụ thiết kế bộ đếm đa luồng
+## 26. Multithreaded Counter Design Example
 
-Một bộ đếm toàn cục đơn giản:
+A simple global counter:
 
 ~~~cpp
 #include <atomic>
@@ -506,9 +506,9 @@ void record_event() {
 }
 ~~~
 
-Đoạn mã này đơn giản và đúng cho việc đếm atomic, nhưng nhiều thread cập nhật cùng một line có thể tạo contention. Nếu ứng dụng chỉ cần tổng gần đúng theo chu kỳ, có thể dùng counter riêng cho từng worker và gộp khi cần. Nếu cần giá trị chính xác tại mọi thời điểm, thiết kế sharding phải định nghĩa rõ cách đọc tổng và đồng bộ các counter.
+This code is simple and correct for atomic counting, yet many threads updating the same line can cause contention. If the application only needs an approximate periodic total, per-worker counters merged as needed can be used. If an exact value is required at all times, a sharded design must explicitly define how reads sum and synchronize the counters.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~cpp
 #include <cstdint>
@@ -516,89 +516,89 @@ Ví dụ khái niệm:
 
 struct WorkerStats {
     std::uint64_t events = 0;
-    // Có thể thêm alignment/padding theo cache line của nền tảng.
+    // Platform cache-line alignment/padding can be added here.
 };
 
 std::vector<WorkerStats> stats;
 ~~~
 
-Mỗi worker cập nhật phần tử của mình. Cách này giảm write sharing nếu các vùng thực sự nằm trên cache line khác nhau. Nếu vector đặt các phần tử sát nhau, false sharing vẫn có thể xảy ra; cần dùng alignment/padding và đo trên nền tảng đích.
+Each worker updates its own element. This reduces write sharing if the elements actually reside on separate cache lines. If the vector packs elements tightly together, false sharing can still occur; use alignment/padding and measure on the target platform.
 
-## 27. Những hiểu nhầm thường gặp
+## 27. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| Coherence có nghĩa mọi cache luôn giống nhau | Cache có thể giữ bản sao ở trạng thái khác nhau; giao thức kiểm soát quyền và dữ liệu hợp lệ |
-| MESI bảo đảm sequential consistency | MESI xử lý coherence; memory consistency model còn quy định thứ tự giữa nhiều địa chỉ |
-| Cache line luôn bằng 64 byte | 64 byte phổ biến nhưng phụ thuộc kiến trúc |
-| Hai biến khác nhau không thể tranh chấp cache | Nếu cùng cache line, chúng có thể false-share |
-| Atomic luôn nhanh vì không dùng lock | Atomic vẫn cần coherence và có thể tranh ownership giữa các lõi |
-| Memory fence flush mọi cache về RAM | Fence điều khiển thứ tự bộ nhớ; cache flush/persist là thao tác khác |
-| volatile thay thế atomic | volatile không tạo đồng bộ thread trong C/C++ |
-| Quorum/directory luôn nhanh hơn snooping | Mỗi thiết kế có chi phí metadata, broadcast, lookup và topology riêng |
-| Memory luôn chứa phiên bản mới nhất | Cache ở trạng thái dirty có thể giữ phiên bản mới hơn memory |
-| Chỉ cần thêm thread để tăng throughput | Write sharing, false sharing và interconnect contention có thể làm hiệu năng giảm |
+| Coherence means all caches are always identical | Caches can hold copies in different states; the protocol governs permissions and valid data |
+| MESI guarantees sequential consistency | MESI handles coherence; the memory consistency model also governs ordering across multiple addresses |
+| Cache lines are always 64 bytes | 64 bytes is common, but architecture-dependent |
+| Two different variables cannot contend in cache | If on the same cache line, they can false-share |
+| Atomics are always fast because they are lock-free | Atomics still require coherence and can contend for line ownership across cores |
+| A memory fence flushes all caches to RAM | Fences constrain memory ordering; cache flush/persist is a separate operation |
+| `volatile` replaces atomics | `volatile` does not provide thread synchronization in C/C++ |
+| Directory is always faster than snooping | Each design has distinct metadata, broadcast, lookup, and topology costs |
+| Memory always holds the newest version | A dirty cache line can hold a version newer than memory |
+| Adding threads always increases throughput | Write sharing, false sharing, and interconnect contention can reduce performance |
 
-## 28. Bài tập phân tích trạng thái MESI
+## 28. MESI State Analysis Exercise
 
-Giả sử line X ban đầu không nằm trong cache của Core 0 hoặc Core 1:
+Suppose line X is initially absent from both Core 0's and Core 1's caches:
 
-1. Core 0 đọc X.
-2. Core 1 đọc X.
-3. Core 0 ghi X.
-4. Core 1 đọc X.
-5. Core 1 ghi X.
+1. Core 0 reads X.
+2. Core 1 reads X.
+3. Core 0 writes X.
+4. Core 1 reads X.
+5. Core 1 writes X.
 
-Hãy dự đoán trạng thái ổn định của line trong hai cache sau mỗi bước, với giả định giao thức MESI snooping cơ bản và không có cache thứ ba.
+Predict the steady state of the line in both caches after each step, assuming a basic snooping MESI protocol and no third cache.
 
-Gợi ý:
+Hints:
 
-- Sau bước 1, Core 0 có thể ở E.
-- Sau bước 2, cả hai có thể ở S.
-- Sau bước 3, Core 0 phải lấy quyền ghi; Core 1 chuyển I và Core 0 ở M.
-- Sau bước 4, Core 1 lấy dữ liệu mới; owner có thể cung cấp dữ liệu và hai cache chuyển sang trạng thái shared phù hợp với giao thức.
-- Sau bước 5, Core 1 phải lấy ownership và invalidate bản sao còn lại.
+- After step 1, Core 0 can be in E.
+- After step 2, both can be in S.
+- After step 3, Core 0 must acquire write permission; Core 1 transitions to I and Core 0 is in M.
+- After step 4, Core 1 fetches the new data; the owner can supply the data and both caches transition to a shared state per the protocol.
+- After step 5, Core 1 must acquire ownership and invalidate the remaining copy.
 
-Chi tiết phản hồi và trạng thái trung gian tùy implementation; mục tiêu là xác định khi nào có nhiều reader và khi nào chỉ một writer được phép.
+Exact response details and transient states vary by implementation; the goal is identifying when multiple readers exist and when only one writer is allowed.
 
-## 29. Bài tập false sharing
+## 29. False Sharing Exercise
 
-Một chương trình có hai thread:
+A program has two threads:
 
-- Thread A tăng biến counter_A trong vòng lặp.
-- Thread B tăng biến counter_B trong vòng lặp.
-- Hai biến là hai trường liên tiếp trong cùng một struct.
+- Thread A increments `counter_A` in a loop.
+- Thread B increments `counter_B` in a loop.
+- Both variables are consecutive fields in the same struct.
 
-Hãy trả lời:
+Answer:
 
-1. Vì sao hai thread có thể gây cache line ping-pong dù không truy cập cùng biến?
-2. Điều gì thay đổi nếu mỗi counter được đặt trên cache line riêng?
-3. Padding có thể làm tăng chi phí nào?
-4. Làm thế nào xác minh false sharing bằng profiler thay vì chỉ suy đoán?
-5. Nếu counter được thay bằng biến cục bộ của thread rồi gộp cuối kỳ, semantics đọc tổng thay đổi thế nào?
+1. Why can the two threads cause cache-line ping-pong even though they do not access the same variable?
+2. What changes if each counter is placed on its own cache line?
+3. What cost can padding increase?
+4. How do you verify false sharing with a profiler rather than guessing?
+5. If counters are replaced by thread-local variables merged at the end, how do total-read semantics change?
 
-Một phương án tối ưu chỉ được chấp nhận khi vừa cải thiện phép đo đại diện vừa giữ đúng yêu cầu đồng bộ và độ chính xác của ứng dụng.
+An optimization is only acceptable when it improves representative measurements while preserving synchronization requirements and application correctness.
 
-## 30. Checklist thiết kế và tối ưu coherence
+## 30. Coherence Design and Optimization Checklist
 
-- [ ] Đã xác định cache line size và topology của CPU mục tiêu chưa?
-- [ ] Dữ liệu nào được nhiều lõi đọc chung, dữ liệu nào được nhiều lõi ghi?
-- [ ] Có biến nóng hoặc atomic counter bị nhiều core cập nhật không?
-- [ ] Các trường độc lập có vô tình nằm cùng cache line không?
-- [ ] Có thể partition dữ liệu theo thread, core hoặc socket không?
-- [ ] Có thể gộp cập nhật cục bộ theo batch không?
-- [ ] Atomic/mutex và memory order có đúng semantics chương trình không?
-- [ ] Có đang nhầm memory fence với cache flush không?
-- [ ] DMA buffer có dùng API đồng bộ của hệ điều hành không?
-- [ ] Đã đo cache-to-cache traffic, HITM hoặc false sharing bằng công cụ phù hợp chưa?
-- [ ] Đã kiểm tra NUMA placement và inter-socket traffic chưa?
-- [ ] Sau khi padding/sharding, đã đo lại throughput, latency và memory footprint chưa?
-- [ ] Đã chạy kiểm thử data race và kiểm thử tính đúng đắn chưa?
+- [ ] Have cache line size and topology of the target CPU been identified?
+- [ ] Which data is shared read-only across cores, and which is written by multiple cores?
+- [ ] Are any hot variables or atomic counters updated by multiple cores?
+- [ ] Do independent fields accidentally share the same cache line?
+- [ ] Can data be partitioned per thread, core, or socket?
+- [ ] Can local updates be batched?
+- [ ] Do atomics/mutexes and memory orders match program semantics?
+- [ ] Is a memory fence being confused with a cache flush?
+- [ ] Do DMA buffers use OS synchronization APIs?
+- [ ] Have cache-to-cache traffic, HITM, or false sharing been measured with appropriate tools?
+- [ ] Have NUMA placement and inter-socket traffic been checked?
+- [ ] After padding/sharding, have throughput, latency, and memory footprint been re-measured?
+- [ ] Have data-race tests and correctness tests been run?
 
-## 31. Kết nối với phân cấp bộ nhớ và lập trình đa lõi
+## 31. Connection to the Memory Hierarchy and Multicore Programming
 
-Cache coherence cho phép nhiều lõi dùng cache riêng mà vẫn phối hợp các bản sao của cùng cache line. MESI phân biệt line modified, exclusive, shared và invalid; MOESI bổ sung owner dirty để chia sẻ dữ liệu mà chưa cần ghi ngay về memory; các biến thể như MESIF thêm forwarder để điều phối cache phản hồi. Snooping dùng thông điệp quan sát trong một miền interconnect, còn directory theo dõi sharer/owner để gửi request có mục tiêu.
+Cache coherence allows multiple cores to use private caches while still coordinating copies of the same cache line. MESI distinguishes modified, exclusive, shared, and invalid lines; MOESI adds a dirty owner state to share data without immediately writing back to memory; variants such as MESIF add a forwarder to coordinate cache responses. Snooping monitors requests broadcast across an interconnect domain, while directory protocols track sharers/owners to send targeted requests.
 
-Coherence bảo vệ tính nhất quán của một vị trí bộ nhớ; memory consistency quy định thứ tự quan sát giữa nhiều thao tác. Atomic và lock dùng các bảo đảm của phần cứng để tạo synchronization ở cấp chương trình, nhưng chúng vẫn chịu chi phí chuyển quyền sở hữu cache line. False sharing và NUMA có thể làm traffic coherence trở thành nút thắt hiệu năng.
+Coherence protects single-location consistency; memory consistency governs observed ordering across multiple operations. Atomics and locks rely on hardware guarantees to provide program-level synchronization, yet still pay the cost of cache-line ownership transfers. False sharing and NUMA can turn coherence traffic into a performance bottleneck.
 
-Khi thiết kế ứng dụng đa lõi, hãy xem dữ liệu được chia sẻ ở **ranh giới cache line**, xác định ai đọc và ai ghi, giảm write sharing không cần thiết, dùng synchronization đúng mô hình ngôn ngữ và đo trên topology phần cứng thật. Nhờ đó, chương trình vừa duy trì tính đúng đắn giữa các lõi vừa tận dụng tốt phân cấp cache.
+When designing multicore applications, inspect shared data at **cache-line boundaries**, identify who reads and who writes, minimize unnecessary write sharing, use language-compliant synchronization, and measure on real hardware topology. That way, programs maintain correctness across cores while utilizing the cache hierarchy effectively.

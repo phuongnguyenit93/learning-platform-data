@@ -1,178 +1,178 @@
-# Force merge trên index ít thay đổi và rủi ro khi dùng sai thời điểm
+# Force Merge on Rarely Modified Indices and Risks of Running at the Wrong Time
 
-## 1. Force merge giải quyết vấn đề gì?
+## 1. What problem does force merge solve?
 
-Elasticsearch lưu dữ liệu của mỗi shard bằng một Lucene index. Lucene index được chia thành nhiều **segment**. Segment là các đơn vị dữ liệu bất biến: khi document được index, Lucene ghi segment mới; khi document bị cập nhật hoặc xóa, hệ thống ghi phiên bản mới hoặc đánh dấu document cũ đã xóa. Segment cũ không bị sửa trực tiếp.
+Elasticsearch stores each shard's data as a Lucene index. A Lucene index is divided into multiple **segments**. Segments are immutable data units: when documents are indexed, Lucene writes new segments; when documents are updated or deleted, the system writes new versions or marks old documents as deleted. Old segments are never modified in place.
 
-Theo thời gian, một shard có thể có nhiều segment nhỏ. Elasticsearch tự động chạy background merge để hợp nhất các segment, giảm overhead khi search và dọn dữ liệu đã xóa. Đây là hoạt động bình thường của Lucene và thường không cần can thiệp thủ công.
+Over time, a shard can accumulate many small segments. Elasticsearch automatically runs background merges to combine segments, reduce search overhead, and purge deleted data. This is normal Lucene operation and generally requires no manual intervention.
 
-**Force merge** là API cho phép yêu cầu Elasticsearch chủ động hợp nhất segment của một hoặc nhiều index shard. Thao tác có thể:
+**Force merge** is an API allowing you to explicitly instruct Elasticsearch to merge segments of one or more index shards. The operation can:
 
-- Giảm số segment trên mỗi shard.
-- Gộp các segment nhỏ thành segment lớn hơn.
-- Loại bỏ dữ liệu document đã xóa trong quá trình merge.
-- Tạo cấu trúc segment gọn hơn cho index đã ngừng nhận write.
-- Hỗ trợ giai đoạn warm/archive của index theo thời gian.
+- Reduce the number of segments per shard.
+- Combine small segments into larger ones.
+- Expunge deleted document data during the merge process.
+- Produce a more compact segment layout for indices that no longer receive writes.
+- Support the warm/archive stage of indices over time.
 
-Force merge hữu ích nhất với index đã rollover và không còn nhận write, ví dụ backing index cũ của data stream hoặc index log theo ngày đã hoàn tất ingest.
+Force merge is most useful on indices that have rolled over and no longer accept writes, such as old data stream backing indices or completed daily log indices.
 
-Elasticsearch khuyến nghị chỉ force merge index read-only. Nếu tiếp tục update/delete sau khi force merge, segment rất lớn có thể giữ soft-deleted documents lâu hơn, làm tăng disk usage và giảm search performance. Force merge còn cần thêm disk tạm thời và tài nguyên CPU/I/O đáng kể.
+Elasticsearch recommends force merging only read-only indices. If updates/deletes continue after a force merge, very large segments may retain soft-deleted documents longer, increasing disk usage and degrading search performance. Force merge also requires extra temporary disk space and substantial CPU/I/O resources.
 
-Bài thuộc chương **Vòng đời dữ liệu** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Nội dung kết nối Lucene segments, background merge, Force Merge API, read-only index, data streams, rollover, ILM, disk capacity, task monitoring, snapshot cost, vector graph và vận hành an toàn.
+This lesson belongs to the **Index Lifecycle** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. It connects Lucene segments, background merging, the Force Merge API, read-only indices, data streams, rollover, ILM, disk capacity, task monitoring, snapshot costs, vector graphs, and safe operations.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích segment và background merge trong Lucene.
-2. Phân biệt force merge với flush, refresh, shrink và delete.
-3. Chọn đúng index ít thay đổi để force merge.
-4. Dùng max_num_segments và only_expunge_deletes đúng mục tiêu.
-5. Khóa write sau rollover trước khi chạy force merge.
-6. Ước lượng disk space và resource budget cho merge.
-7. Theo dõi segment count, deleted docs và force merge task.
-8. Chạy API đồng bộ hoặc bất đồng bộ và hiểu giới hạn cancel.
-9. Tích hợp force merge vào ILM warm phase.
-10. Nhận biết rủi ro khi tiếp tục ghi sau khi đã tạo segment lớn.
-11. Đánh giá tác động tới snapshot, merge backlog và vector graph.
-12. Lập quy trình canary, kiểm chứng và rollback vận hành.
+1. Explain segments and background merging in Lucene.
+2. Distinguish force merge from flush, refresh, shrink, and delete.
+3. Select suitable rarely modified indices for force merge.
+4. Use `max_num_segments` and `only_expunge_deletes` for the right goals.
+5. Block writes after rollover before running force merge.
+6. Estimate disk space and resource budgets for merging.
+7. Monitor segment counts, deleted docs, and force merge tasks.
+8. Run the API synchronously or asynchronously and understand cancellation limits.
+9. Integrate force merge into the ILM warm phase.
+10. Recognize risks when writes continue after large segments are created.
+11. Assess impacts on snapshots, merge backlogs, and vector graphs.
+12. Establish canary, verification, and operational rollback procedures.
 
-**Nguyên tắc chính:** để Elasticsearch tự merge trong khi index còn nhận write; chỉ cân nhắc force merge sau khi index đã hoàn tất ingest và được chuyển sang read-only.
+**Core principle:** let Elasticsearch handle merging automatically while an index still receives writes; consider force merge only after ingestion completes and the index is switched to read-only.
 
-## 2. Segment và background merge
+## 2. Segments and background merge
 
-### 2.1. Segment là gì?
+### 2.1. What is a segment?
 
-Một shard là một Lucene index. Lucene index được tạo từ nhiều segment. Mỗi segment chứa dữ liệu đã index như:
+A shard is a Lucene index. A Lucene index consists of multiple segments. Each segment contains indexed structures such as:
 
-- Inverted index cho full-text search.
-- Doc values cho sort và aggregation.
-- Stored fields và metadata.
-- Norms và các cấu trúc hỗ trợ relevance.
-- Vector data/graph nếu index có dense_vector được index.
+- Inverted index for full-text search.
+- Doc values for sorting and aggregations.
+- Stored fields and metadata.
+- Norms and structures supporting relevance scoring.
+- Vector data/graphs if the index has indexed `dense_vector` fields.
 
-Segment bất biến sau khi tạo. Lucene không sửa một segment để cập nhật một document. Thay đổi tạo ra dữ liệu mới và đánh dấu phiên bản cũ là deleted/soft-deleted theo cơ chế tương ứng.
+Segments are immutable once written. Lucene does not edit a segment in place to update a document. Modifications write new data and mark older versions as deleted/soft-deleted via the corresponding mechanism.
 
 ~~~mermaid
 flowchart TD
-    A["Document được index"] --> B["Segment mới"]
-    C["Document update/delete"] --> D["Segment mới hoặc tombstone"]
-    B --> E["Nhiều segment trên shard"]
+    A["Documents indexed"] --> B["New segments"]
+    C["Documents updated/deleted"] --> D["New segments or tombstones"]
+    B --> E["Many segments on shard"]
     D --> E
     E --> F["Background merge"]
-    F --> G["Segment lớn hơn, ít segment hơn"]
-    G --> H["Search và lưu trữ"]
+    F --> G["Larger, fewer segments"]
+    G --> H["Search and storage"]
 ~~~
 
 ### 2.2. Background merge
 
-Elasticsearch tự động hợp nhất segment nhỏ thành segment lớn hơn. Merge scheduler điều phối công việc và sử dụng tài nguyên node. Elasticsearch có cơ chế throttle để cân bằng merge với search và indexing.
+Elasticsearch automatically merges small segments into larger ones. A merge scheduler coordinates the work using node resources. Elasticsearch applies throttling to balance merging with search and indexing.
 
-Background merge giúp:
+Background merge helps:
 
-- Giảm số segment phải mở và kiểm tra khi search.
-- Hợp nhất cấu trúc dữ liệu.
-- Dọn document đã bị xóa khi các segment được viết lại.
-- Kiểm soát tốc độ merge để tránh chiếm toàn bộ disk I/O.
+- Reduce the number of segments opened and scanned during search.
+- Consolidate data structures.
+- Clean up deleted documents when segments are rewritten.
+- Pace merge rates to avoid saturating disk I/O.
 
-Merge không phải thao tác bất thường. Một index có nhiều segment không đồng nghĩa index đang lỗi; số segment phụ thuộc shard size, refresh interval, ingest rate và lịch sử update/delete.
+Merging is not an abnormal event. An index having multiple segments does not indicate an error; segment count depends on shard size, refresh interval, ingest rate, and update/delete history.
 
-### 2.3. Vì sao không nên can thiệp thường xuyên?
+### 2.3. Why should you avoid frequent manual intervention?
 
-Background merge được thiết kế để vận hành liên tục trong khi index vẫn nhận write. Force merge cố gắng đưa shard về số segment thấp hơn theo yêu cầu, có thể phải viết lại lượng dữ liệu lớn trong một lần.
+Background merging is designed to run continuously while an index accepts writes. Force merge attempts to compact a shard down to a lower requested segment count, potentially rewriting huge amounts of data in one pass.
 
-Nếu force merge quá thường xuyên:
+If force merge is run too frequently:
 
-- Tốn CPU và disk I/O.
-- Tăng nhu cầu disk tạm thời.
-- Có thể cạnh tranh tài nguyên với search và indexing.
-- Tạo segment rất lớn.
-- Làm snapshot tốn thời gian và storage hơn khi segment bị viết lại.
-- Gây merge backlog nếu nhiều index cùng chạy.
+- It consumes CPU and disk I/O.
+- It increases temporary disk requirements.
+- It can compete for resources with search and indexing.
+- It creates very large segments.
+- It makes snapshots take longer and consume more storage when segments are rewritten.
+- It causes merge backlogs when multiple indices run concurrently.
 
-Hãy xem force merge là một bước maintenance trong lifecycle, không phải nút tối ưu thường xuyên cho mọi index.
+Treat force merge as a lifecycle maintenance step, not a routine optimization button for every index.
 
-## 3. Force merge khác gì các thao tác index khác?
+## 3. How does force merge differ from other index operations?
 
-| Thao tác | Mục tiêu | Thay đổi segment? | Tác động chính |
+| Operation | Goal | Changes segments? | Primary impact |
 |---|---|---|---|
-| Refresh | Làm document mới có thể search | Có thể tạo segment mới sau refresh | Tăng search visibility |
-| Flush | Commit translog và tạo commit point | Không phải công cụ hợp nhất segment | Durability/recovery |
-| Background merge | Tự hợp nhất segment theo scheduler | Có | Quản lý segment thường xuyên |
-| Force merge | Chủ động yêu cầu hợp nhất segment | Có | CPU, disk I/O và disk tạm |
-| Shrink | Giảm số primary shards bằng index mới | Có thể tạo lại cấu trúc | Thay đổi shard topology |
-| Delete index | Xóa toàn bộ index | Xóa dữ liệu | Giải phóng storage sau khi xóa |
+| Refresh | Make new documents searchable | May create new segments upon refresh | Improves search visibility |
+| Flush | Commit translog and create a commit point | Not a segment compaction tool | Durability/recovery |
+| Background merge | Automatically merge segments via scheduler | Yes | Routine segment management |
+| Force merge | Explicitly request segment compaction | Yes | CPU, disk I/O, and temporary disk |
+| Shrink | Reduce primary shards via a new index | Can rebuild layout | Changes shard topology |
+| Delete index | Delete the entire index | Deletes data | Reclaims storage after deletion |
 
-Force merge không thay thế shrink. Nếu một index có 12 primary shards và muốn giảm xuống 3 primary shards, cần xem xét shrink. Force merge chỉ điều chỉnh số segment trong từng shard.
+Force merge does not replace shrink. If an index has 12 primary shards and needs to drop to 3 primary shards, consider shrink. Force merge only adjusts the segment count inside each shard.
 
-Force merge cũng không phải cách để làm document mới xuất hiện trong search. Việc đó thuộc refresh.
+Force merge is also not the mechanism to make newly written documents visible to search. That is handled by refresh.
 
-## 4. Khi nào nên force merge?
+## 4. When should you force merge?
 
-### 4.1. Trường hợp phù hợp
+### 4.1. Suitable scenarios
 
-Force merge có thể hữu ích khi:
+Force merge can be helpful when:
 
-- Index đã rollover và không còn là write index.
-- Backing index của data stream đã hoàn tất ingest.
-- Index archive được giữ lại để truy vấn đọc.
-- Index ít thay đổi hoặc gần như read-only.
-- Segment count cao và benchmark cho thấy việc giảm segment có ích.
-- Có đủ disk headroom, CPU và I/O budget cho maintenance.
+- An index has rolled over and is no longer the write index.
+- A data stream backing index has completed ingestion.
+- An archive index is retained for read queries.
+- An index rarely changes or is practically read-only.
+- Segment counts are high and benchmarks show reducing segments helps.
+- Sufficient disk headroom, CPU, and I/O budget exist for maintenance.
 
-Ví dụ một data stream log có backing indices theo thời gian:
+For example, a log data stream has backing indices over time:
 
 ~~~text
-logs-app-000001  -> đã rollover, read-only
-logs-app-000002  -> đã rollover, read-only
-logs-app-000003  -> đang nhận write
+logs-app-000001  -> rolled over, read-only
+logs-app-000002  -> rolled over, read-only
+logs-app-000003  -> currently receiving writes
 ~~~
 
-Hai backing index cũ có thể được đánh giá để force merge. Index đang nhận write cần tiếp tục dựa vào background merge.
+The two older backing indices can be evaluated for force merging. The index actively receiving writes should continue relying on background merging.
 
-### 4.2. Trường hợp không phù hợp
+### 4.2. Unsuitable scenarios
 
-Không force merge chỉ vì:
+Do not force merge merely because:
 
-- Index vừa được tạo.
-- CAT API hiển thị nhiều segment nhưng chưa có vấn đề đo được.
-- Search latency cao do query, mapping hoặc shard topology.
-- Index còn nhận update/delete thường xuyên.
-- Disk đang gần watermark.
-- Node đang quá tải hoặc merge backlog lớn.
-- Không có thời gian bảo trì hoặc khả năng theo dõi.
-- Muốn xóa một vài document cụ thể.
+- An index was just created.
+- CAT APIs show many segments without any measured issue.
+- Search latency is high due to query design, mappings, or shard topology.
+- The index still receives regular updates/deletes.
+- Disk is near watermarks.
+- Nodes are overloaded or have large merge backlogs.
+- There is no maintenance window or monitoring capacity.
+- You want to delete a few specific documents.
 
-Nếu search chậm, hãy kiểm tra query profile, shard count, cache, mapping, segment stats và workload trước khi quyết định force merge.
+If search is slow, inspect query profiles, shard counts, caches, mappings, segment stats, and workloads before deciding to force merge.
 
-### 4.3. Mục tiêu sau rollover
+### 4.3. Post-rollover lifecycle target
 
-Với time-based index, một vòng đời thường gặp:
+For time-based indices, a common lifecycle is:
 
-1. Hot index nhận write.
-2. Index đạt ngưỡng tuổi/kích thước và rollover.
-3. Index cũ trở thành read-only.
-4. Index cũ được force merge ở warm tier.
-5. Index được migrate sang phần cứng phù hợp với nhu cầu đọc.
-6. Index hết retention thì bị xóa.
+1. Hot index receives writes.
+2. Index reaches age/size thresholds and rolls over.
+3. Old index becomes read-only.
+4. Old index is force merged on the warm tier.
+5. Index migrates to hardware suited to read workloads.
+6. Index is deleted when retention expires.
 
-Rollover tạo index mới làm write target; nó không tự động force merge index cũ trừ khi lifecycle policy có action tương ứng.
+Rollover creates a new index as the write target; it does not automatically force merge the old index unless the lifecycle policy defines that action.
 
-### 4.4. Force merge không đảm bảo search nhanh hơn
+### 4.4. Force merge does not guarantee faster searches
 
-Giảm segment count có thể giảm một số overhead và giúp Lucene dùng cấu trúc hiệu quả hơn. Tuy nhiên, kết quả còn phụ thuộc:
+Lowering segment count can reduce certain overhead and help Lucene use structures more efficiently. However, outcomes also depend on:
 
-- Query pattern.
-- Số shard và segment trước/sau.
-- Kích thước từng segment.
+- Query patterns.
+- Shard and segment counts before and after.
+- Individual segment sizes.
 - Cache warmth.
 - Filesystem/page cache.
-- Disk type và I/O throughput.
-- Số document và deleted docs.
-- Vector fields và graph structures.
-- Concurrency của search.
+- Disk type and I/O throughput.
+- Document counts and deleted docs.
+- Vector fields and graph structures.
+- Search concurrency.
 
-Đo latency trước và sau trên cùng query set. Không suy luận rằng một segment trên shard luôn nhanh hơn mọi cấu hình nhiều segment.
+Measure latency before and after using the same query set. Do not assume one segment per shard is always faster than every multi-segment layout.
 
-## 5. Tham số của Force Merge API
+## 5. Force Merge API parameters
 
 Endpoint:
 
@@ -180,71 +180,71 @@ Endpoint:
 POST /<index>/_forcemerge
 ~~~
 
-Có thể nhắm một index, nhiều index, alias hoặc data stream. Với data stream, thao tác áp dụng trên backing indices được target. Cần xác định chính xác index nào còn nhận write trước khi gửi request.
+You can target one index, multiple indices, an alias, or a data stream. With a data stream, the operation applies to the targeted backing indices. Verify exactly which indices still receive writes before sending the request.
 
 ### 5.1. max_num_segments
 
-max_num_segments đặt số segment tối đa mà mỗi shard được yêu cầu merge tới.
+`max_num_segments` sets the maximum number of segments each shard is requested to merge down to.
 
-Ví dụ:
+Example:
 
 ~~~http
 POST logs-archive-000123/_forcemerge?max_num_segments=1
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- 1: yêu cầu mỗi shard được merge xuống một segment.
-- 2 hoặc số lớn hơn: cho phép giữ lại nhiều segment hơn.
-- Không truyền tham số: Elasticsearch chọn mức merge động.
+- `1`: requests each shard to merge down to a single segment.
+- `2` or higher: allows retaining more segments.
+- Omitted: Elasticsearch chooses the merge level dynamically.
 
-max_num_segments=1 là thao tác nặng nhất trong các trường hợp phổ biến vì có thể phải viết lại phần lớn dữ liệu shard thành một segment. Dùng khi index thực sự read-only và đã có resource budget phù hợp.
+`max_num_segments=1` is the heaviest option in typical scenarios because it may rewrite nearly all shard data into one segment. Use it when the index is truly read-only and an adequate resource budget is available.
 
-Force merge là best effort ở cấp shard. Ví dụ shard đang relocating có thể không được merge trong lần gọi đó. Hãy đọc response và kiểm tra segment stats sau khi task hoàn tất.
+Force merge is best-effort at the shard level. For example, a relocating shard may not be merged during that call. Inspect the response and check segment stats after the task finishes.
 
 ### 5.2. only_expunge_deletes
 
-Tham số only_expunge_deletes=true yêu cầu chỉ merge các segment có document đã bị xóa để giải phóng phần dữ liệu đó.
+`only_expunge_deletes=true` requests merging only segments that contain deleted documents in order to reclaim that space.
 
 ~~~http
 POST logs-archive-000123/_forcemerge?only_expunge_deletes=true
 ~~~
 
-Nó phù hợp khi mục tiêu là expunge deleted documents trong các segment có delete. Nó không có nghĩa là merge toàn bộ shard về một segment.
+It fits when the goal is expunging deleted documents in segments with deletions. It does not mean merging the entire shard down to one segment.
 
-Phân biệt:
+Distinguish:
 
-| Tham số | Mục tiêu |
+| Parameter | Goal |
 |---|---|
-| max_num_segments=1 | Giảm số segment tới một segment tối đa mỗi shard |
-| only_expunge_deletes=true | Chỉ tập trung merge segment có deleted documents |
+| `max_num_segments=1` | Reduce segment count to at most one segment per shard |
+| `only_expunge_deletes=true` | Focus only on merging segments containing deleted documents |
 
-Không dùng hai tham số như thể chúng đồng nghĩa. Chọn theo mục tiêu maintenance.
+Do not treat the two parameters as synonymous. Choose based on the maintenance goal.
 
 ### 5.3. flush
 
-Force Merge API có tham số flush, mặc định true, để flush index sau khi thao tác merge hoàn tất. Đây là hành vi đi kèm API; không nên dùng force merge chỉ để thay thế thao tác flush riêng.
+The Force Merge API has a `flush` parameter, defaulting to `true`, which flushes the index once the merge completes. This is an accompanying API behavior; do not use force merge as a substitute for a standalone flush operation.
 
 ### 5.4. wait_for_completion
 
-Mặc định wait_for_completion=true. Request chờ tới khi merge hoàn tất trước khi trả response.
+By default, `wait_for_completion=true`. The request waits until merging finishes before returning a response.
 
-Nếu dùng wait_for_completion=false:
+When using `wait_for_completion=false`:
 
-- Elasticsearch thực hiện preflight checks.
-- Tác vụ được khởi chạy ở background.
-- Response trả task ID.
-- Có thể theo dõi task qua Tasks API.
-- Force merge task không thể cancel.
-- Elasticsearch tạo task record tại _tasks/<task_id>; sau khi hoàn tất và không cần tra cứu nữa, có thể xóa task record để thu hồi phần lưu trữ metadata.
+- Elasticsearch runs preflight checks.
+- The task starts in the background.
+- The response returns a task ID.
+- You can track the task via the Tasks API.
+- Force merge tasks cannot be canceled.
+- Elasticsearch creates a task record at `_tasks/<task_id>`; once completed and no longer needed for lookup, you can delete the task record to reclaim metadata storage.
 
-Ví dụ:
+Example:
 
 ~~~http
 POST logs-archive-000123/_forcemerge?max_num_segments=1&wait_for_completion=false
 ~~~
 
-Response minh họa:
+Illustrative response:
 
 ~~~json
 {
@@ -252,85 +252,85 @@ Response minh họa:
 }
 ~~~
 
-Theo dõi:
+Monitoring:
 
 ~~~http
 GET _tasks/node-1:123456
 ~~~
 
-Task API trả trạng thái completed/running và thông tin kết quả khi có. Force merge task không cancel được; đừng gửi _tasks/_cancel với kỳ vọng dừng merge. Sau khi task hoàn tất và đã ghi nhận kết quả:
+The Tasks API returns completed/running status and result details when available. Force merge tasks are non-cancellable; do not send `_tasks/_cancel` expecting to stop a merge. After the task finishes and results are recorded:
 
 ~~~http
 DELETE _tasks/node-1:123456
 ~~~
 
-Chỉ xóa task record sau khi đã kiểm tra trạng thái và lưu thông tin cần thiết cho audit.
+Delete the task record only after checking status and saving any information required for auditing.
 
-## 6. Rủi ro lớn nhất: force merge index vẫn nhận write
+## 6. Greatest risk: force merging an index that still receives writes
 
-### 6.1. Segment rất lớn
+### 6.1. Very large segments
 
-Force merge có thể tạo segment rất lớn, có thể vượt 5 GB. Các segment vượt giới hạn này không đủ điều kiện cho regular background merge trong cùng cách các segment nhỏ được xử lý.
+Force merge can create very large segments, potentially exceeding 5 GB. Segments above this limit are ineligible for regular background merging in the same manner as smaller segments.
 
-Khi document trong segment lớn bị update hoặc delete:
+When documents in a large segment are updated or deleted:
 
-- Phiên bản cũ được đánh dấu soft-deleted/tombstone.
-- Phiên bản mới được ghi vào segment khác nếu là update.
-- Segment lớn cũ không được regular merge xử lý để expunge soft deletes theo cách thông thường.
-- Deleted documents có thể tích lũy.
-- Disk usage có thể tăng.
-- Search performance có thể giảm.
+- Old versions are marked soft-deleted/tombstoned.
+- For updates, new versions are written into different segments.
+- The large old segment is not handled by regular merges to expunge soft deletes normally.
+- Deleted documents can accumulate.
+- Disk usage can rise.
+- Search performance can degrade.
 
-Đây là lý do Elasticsearch khuyến nghị force merge chỉ trên index read-only.
+This is why Elasticsearch recommends force merging only on read-only indices.
 
-### 6.2. Snapshot có thể tốn kém hơn
+### 6.2. Snapshots can become costlier
 
-Snapshot của Elasticsearch tái sử dụng segment files chưa thay đổi giữa các snapshot. Force merge viết lại segment thành các file mới; những file mới này cần được snapshot chuyển lên repository.
+Elasticsearch snapshots reuse unchanged segment files across snapshots. Force merge rewrites segments into new files; those new files must be uploaded to the snapshot repository.
 
-Nếu force merge một index đang tiếp tục thay đổi, các lần merge tiếp theo có thể tạo nhiều file segment mới, khiến snapshot phải truyền thêm dữ liệu và tốn storage hơn. Tránh lặp force merge trên index có write workload.
+If you force merge an index that keeps changing, subsequent merges keep generating new segment files, forcing snapshots to transfer extra data and consume more storage. Avoid repeated force merges on indices with write workloads.
 
-### 6.3. Disk tạm thời có thể tăng rất cao
+### 6.3. Temporary disk usage can spike dramatically
 
-Khi force merge về một segment, Elasticsearch có thể cần free disk space tạm thời lên tới khoảng ba lần kích thước shard đang merge để viết lại segment mới trong khi segment cũ vẫn tồn tại.
+When force merging down to one segment, Elasticsearch may require temporary free disk space up to roughly three times the size of the shard being merged to write the new segment while the old segments still exist.
 
-Ví dụ:
+Example:
 
-| Kích thước shard | Free disk tạm thời cần dự trù minh họa |
+| Shard size | Illustrative temporary free disk to reserve |
 |---:|---:|
-| 20 GB | Có thể tới khoảng 60 GB |
-| 100 GB | Có thể tới khoảng 300 GB |
-| 500 GB | Có thể tới khoảng 1.5 TB |
+| 20 GB | Potentially up to ~60 GB |
+| 100 GB | Potentially up to ~300 GB |
+| 500 GB | Potentially up to ~1.5 TB |
 
-Đây là mức dự trù theo cảnh báo API, không phải công thức dự báo chính xác cho mọi shard. Nhu cầu thực tế phụ thuộc segment layout, deletes, merge plan và các hoạt động đồng thời.
+These are rough reserves aligned with API warnings, not exact predictive formulas for every shard. Actual requirements depend on segment layout, deletes, merge plans, and concurrent activities.
 
-Không bắt đầu force merge nếu node hosting shard không có đủ headroom. Merge đã chạy có thể tiếp tục ngay cả khi disk watermark bị vượt trong lúc thực thi.
+Do not start a force merge if the node hosting the shard lacks sufficient headroom. An already-running merge may continue even if disk watermarks are crossed during execution.
 
-### 6.4. CPU và disk I/O
+### 6.4. CPU and disk I/O
 
-Force merge đọc các segment cũ, ghi segment mới và cập nhật cấu trúc index. Nó có thể cạnh tranh với:
+Force merge reads old segments, writes new segments, and updates index structures. It can compete with:
 
-- Search request.
+- Search requests.
 - Bulk indexing.
-- Background merge khác.
-- Snapshot/restore.
-- Recovery và shard relocation.
-- Vector graph construction/rewrite.
+- Other background merges.
+- Snapshots/restores.
+- Recovery and shard relocation.
+- Vector graph construction/rewriting.
 
-Force merge có thread pool riêng; khả năng chạy song song bị giới hạn theo cấu hình node và phiên bản. Không tăng thread pool chỉ để làm maintenance hoàn thành nhanh hơn khi chưa benchmark, vì có thể tạo cascading resource pressure.
+Force merge uses a dedicated thread pool; parallelism is bounded by node configuration and version. Do not increase thread pool size just to finish maintenance faster without benchmarking, as doing so can trigger cascading resource pressure.
 
-### 6.5. Vector graph cũng có chi phí
+### 6.5. Vector graphs also carry a cost
 
-Nếu index chứa dense_vector được index bằng HNSW, segment merge có thể phải xây lại các cấu trúc vector graph cho segment mới. Với vector dimensions lớn và corpus lớn, merge có thể tiêu tốn đáng kể CPU và memory.
+If an index contains `dense_vector` fields indexed with HNSW, segment merges may need to rebuild vector graph structures for the new segment. With high vector dimensions and large corpora, merging can consume substantial CPU and memory.
 
-Theo dõi cả heap, native/off-heap usage, page cache và disk throughput. Không đánh giá force merge chỉ qua segment count khi index có vector fields.
+Monitor heap, native/off-heap usage, page cache, and disk throughput. Do not evaluate force merge solely by segment count when an index contains vector fields.
 
-## 7. Chuẩn bị index read-only trước khi merge
+## 7. Preparing a read-only index before merging
 
-### 7.1. Rollover trước
+### 7.1. Roll over first
 
-Nếu index là write index của alias hoặc data stream, hãy rollover để chuyển write target sang index mới. Xác minh alias/data stream write index đã chuyển đúng trước khi khóa index cũ.
+If the index is the write index of an alias or data stream, roll over to switch the write target to a new index. Verify the alias/data stream write index switched properly before locking the old index.
 
-Ví dụ với write alias:
+Example with a write alias:
 
 ~~~http
 POST orders-write/_rollover
@@ -344,45 +344,45 @@ Content-Type: application/json
 }
 ~~~
 
-Sau rollover, xác định index cũ và index mới bằng alias/rollover response hoặc resolve index API. Không đoán tên backing index.
+After rollover, identify the old and new indices via the alias/rollover response or resolve index API. Do not guess backing index names.
 
-### 7.2. Chặn write
+### 7.2. Block writes
 
-Elasticsearch có index block để ngăn write. Có thể dùng Add Index Block API:
+Elasticsearch provides index blocks to prevent writes. You can use the Add Index Block API:
 
 ~~~http
 PUT orders-2026.11.01/_block/write
 ~~~
 
-Block write chỉ chặn data write operations; metadata vẫn có thể được thay đổi. API này đợi các shard xác nhận block, giúp bảo đảm các write đang chạy đã được xử lý trước khi block được xác nhận thành công.
+A write block blocks only data write operations; metadata can still be updated. This API waits for shards to acknowledge the block, ensuring in-flight writes finish before the block reports success.
 
-Có thể dùng setting index.blocks.write=true, nhưng Add Index Block API có semantics đồng bộ rõ ràng hơn cho maintenance. Chỉ áp dụng trên index đã được xác nhận không còn là write target.
+You can set `index.blocks.write=true`, though the Add Index Block API provides clearer synchronous semantics for maintenance. Apply it only to indices verified to no longer be write targets.
 
-### 7.3. Xác minh write block
+### 7.3. Verify the write block
 
-Đọc settings:
+Inspect settings:
 
 ~~~http
 GET orders-2026.11.01/_settings?filter_path=*.settings.index.blocks
 ~~~
 
-Kiểm tra alias/data stream:
+Inspect the alias/data stream:
 
 ~~~http
 GET _cat/aliases/orders-write?v
 ~~~
 
-Đối với data stream:
+For a data stream:
 
 ~~~http
 GET _data_stream/orders-events
 ~~~
 
-Đảm bảo index cũ không còn được ứng dụng ghi trực tiếp và không còn là write index.
+Confirm the old index is no longer written to directly by applications and is no longer the write index.
 
-### 7.4. Mở lại write khi cần
+### 7.4. Re-open writes if needed
 
-Nếu cần rollback maintenance và index phải nhận write trở lại, bỏ write block:
+If maintenance must be rolled back and the index needs to accept writes again, remove the write block:
 
 ~~~http
 PUT orders-2026.11.01/_settings
@@ -397,138 +397,138 @@ Content-Type: application/json
 }
 ~~~
 
-Chỉ bỏ block sau khi xác nhận index đó được phép nhận write và alias/write routing đã đúng. Với backing index cũ của data stream, thường không nên đưa nó trở lại làm write index; hãy dùng rollover/write index hiện tại.
+Remove the block only after verifying the index is permitted to accept writes and alias/write routing is correct. For old backing indices of a data stream, you generally should not restore them as the write index; use the current rollover/write index.
 
-## 8. Kiểm tra segment trước và sau force merge
+## 8. Inspecting segments before and after force merge
 
 ### 8.1. CAT segments
 
-Để kiểm tra nhanh bằng Kibana Console hoặc terminal:
+For quick checks in Kibana Console or terminal:
 
 ~~~http
 GET _cat/segments/orders-2026.11.01?v=true&h=index,shard,prirep,segment,docs.count,docs.deleted,size
 ~~~
 
-Các cột quan trọng:
+Key columns:
 
-- index: tên index.
-- shard: shard ID.
-- prirep: primary hoặc replica.
-- segment: segment name.
-- docs.count: số document sống được Lucene ghi nhận, không gồm deleted docs.
-- docs.deleted: số deleted docs được ghi nhận.
-- size: kích thước segment.
+- `index`: index name.
+- `shard`: shard ID.
+- `prirep`: primary or replica.
+- `segment`: segment name.
+- `docs.count`: live documents reported by Lucene, excluding deleted docs.
+- `docs.deleted`: deleted docs recorded.
+- `size`: segment size.
 
-CAT APIs dành cho người vận hành đọc trong terminal/Kibana, không phải contract ổn định cho ứng dụng.
+CAT APIs are meant for human operators reading terminal/Kibana output, not as stable application contracts.
 
 ### 8.2. Index Segments API
 
-Dùng API JSON cho automation:
+Use the JSON API for automation:
 
 ~~~http
 GET orders-2026.11.01/_segments
 ~~~
 
-Response có số committed/search segments theo shard và metadata của từng segment như size_in_bytes, num_docs, deleted_docs, generation, committed và search.
+The response lists committed/search segment counts per shard and metadata for each segment such as `size_in_bytes`, `num_docs`, `deleted_docs`, `generation`, `committed`, and `search`.
 
-Dùng _segments để:
+Use `_segments` to:
 
-- So sánh số segment trước/sau.
-- Xác định shard còn nhiều segment.
-- Kiểm tra deleted_docs.
-- Theo dõi shard đang relocating.
-- Xác nhận force merge đã có hiệu lực.
+- Compare segment counts before and after.
+- Identify shards still holding many segments.
+- Check `deleted_docs`.
+- Spot relocating shards.
+- Confirm force merge took effect.
 
 ### 8.3. Index Stats
 
-Có thể kiểm tra thống kê segment và store:
+You can inspect segment and store statistics:
 
 ~~~http
 GET orders-2026.11.01/_stats?level=shards&filter_path=indices.*.primaries.segments,indices.*.total.segments,indices.*.primaries.store,indices.*.total.store
 ~~~
 
-Phân biệt primary stats với total stats:
+Distinguish primary stats from total stats:
 
-- primaries: chỉ tính primary shards.
-- total: tổng primary và replica shards.
+- `primaries`: counts primary shards only.
+- `total`: sums primary and replica shards.
 
-Khi so sánh disk usage, cần biết đang đọc primary hay total để tránh cộng replica hai lần.
+When comparing disk usage, know whether you are reading `primaries` or `total` to avoid double-counting replicas.
 
-### 8.4. So sánh trước/sau
+### 8.4. Before/after comparison
 
-Ghi nhận cùng các thông tin trước và sau:
+Record the same metrics before and after:
 
-| Chỉ số | Trước merge | Sau merge |
+| Metric | Before merge | After merge |
 |---|---:|---:|
-| Segment count theo shard | Ghi lại | Ghi lại |
-| Deleted docs | Ghi lại | Ghi lại |
-| Store size | Ghi lại | Ghi lại |
-| Search p50/p95/p99 | Đo | Đo |
-| CPU và disk I/O | Đo | Đo |
-| Snapshot duration/bytes | Ghi lại | Ghi lại |
-| Vector search recall/latency nếu có | Đo | Đo |
+| Segment count per shard | Record | Record |
+| Deleted docs | Record | Record |
+| Store size | Record | Record |
+| Search p50/p95/p99 | Measure | Measure |
+| CPU and disk I/O | Measure | Measure |
+| Snapshot duration/bytes | Record | Record |
+| Vector search recall/latency if applicable | Measure | Measure |
 
-Không chỉ nhìn segment count. Force merge có thể giảm số segment nhưng không cải thiện query latency nếu bottleneck nằm ở query design, shard fan-out hoặc disk.
+Do not look solely at segment count. Force merge can reduce segment count without improving query latency if the bottleneck lies in query design, shard fan-out, or disk.
 
-## 9. Chạy Force Merge API
+## 9. Running the Force Merge API
 
-### 9.1. Merge về một segment
+### 9.1. Merge to one segment
 
 ~~~http
 POST orders-2026.11.01/_forcemerge?max_num_segments=1
 ~~~
 
-API chờ đến khi hoàn tất nếu không truyền wait_for_completion=false. Response có thông tin shard success/failure. Đọc response và xác minh số shard thành công, thất bại.
+The API waits until completion unless `wait_for_completion=false` is passed. The response reports shard success/failure counts. Inspect the response and verify succeeded and failed shard counts.
 
-### 9.2. Merge bất đồng bộ
+### 9.2. Asynchronous merge
 
 ~~~http
 POST orders-2026.11.01/_forcemerge?max_num_segments=1&wait_for_completion=false
 ~~~
 
-Theo dõi task ID từ response:
+Track the task ID from the response:
 
 ~~~http
 GET _tasks/<node_id>:<task_number>
 ~~~
 
-Không thể cancel force merge task. Nếu request client timeout hoặc mất kết nối, task có thể vẫn tiếp tục chạy ở background. Không gửi request force merge trùng lặp để "thử lại" khi chưa kiểm tra task đang chạy.
+Force merge tasks cannot be canceled. If the client request times out or disconnects, the task may still continue running in the background. Do not send duplicate force merge requests to "retry" without checking running tasks first.
 
-Sau khi task hoàn tất, xóa task record nếu không còn cần giữ:
+After the task finishes, delete the task record if no longer needed:
 
 ~~~http
 DELETE _tasks/<node_id>:<task_number>
 ~~~
 
-### 9.3. Chỉ expunge deleted documents
+### 9.3. Expunge deleted documents only
 
 ~~~http
 POST orders-2026.11.01/_forcemerge?only_expunge_deletes=true
 ~~~
 
-Dùng khi mục tiêu là xử lý các segment có deleted documents. Kiểm tra deleted_docs trước/sau để xác minh kết quả. Không kỳ vọng API này đưa mọi shard về một segment.
+Use when the goal is processing segments with deleted documents. Check `deleted_docs` before and after to verify results. Do not expect this API to compact every shard down to one segment.
 
-### 9.4. Target nhiều index
+### 9.4. Targeting multiple indices
 
-API có thể nhận nhiều index:
+The API accepts multiple indices:
 
 ~~~http
 POST orders-2026.10.01,orders-2026.10.02,orders-2026.10.03/_forcemerge?max_num_segments=1&wait_for_completion=false
 ~~~
 
-Mỗi shard được xử lý riêng. Chạy nhiều index cùng lúc làm tăng số merge đồng thời và disk pressure trên node chứa shard. Với nhiều index lớn, nên chia batch theo dung lượng và node placement, rồi quan sát task/resource trước khi tiếp tục.
+Each shard is processed individually. Running many indices together increases concurrent merges and disk pressure on nodes hosting those shards. For many large indices, batch by size and node placement, observing tasks and resources before continuing.
 
-Tránh dùng wildcard rộng như _all hoặc * nếu chưa xác định chính xác phạm vi. Force merge toàn cluster có thể tạo workload rất lớn.
+Avoid broad wildcards like `_all` or `*` unless the exact scope is verified. Cluster-wide force merges can generate massive workloads.
 
-## 10. ILM: tự động force merge sau rollover
+## 10. ILM: automatic force merge after rollover
 
 ### 10.1. ILM lifecycle
 
-Index Lifecycle Management (ILM) quản lý index qua các phase như hot, warm, cold, frozen và delete. Force merge action được hỗ trợ trong hot và warm phase; force merge ở hot phase yêu cầu policy có rollover action.
+Index Lifecycle Management (ILM) manages indices through phases such as hot, warm, cold, frozen, and delete. The force merge action is supported in the hot and warm phases; force merging in the hot phase requires the policy to include a rollover action.
 
-Warm phase thường phù hợp hơn cho force merge vì index đã ngừng nhận write và có thể chuyển sang tier phù hợp với workload đọc.
+The warm phase is typically better suited for force merge because the index has stopped receiving writes and can transition to a tier matched to read workloads.
 
-### 10.2. Ví dụ ILM policy
+### 10.2. Example ILM policy
 
 ~~~http
 PUT _ilm/policy/logs-archive-force-merge-v1
@@ -565,158 +565,158 @@ Content-Type: application/json
 }
 ~~~
 
-Policy minh họa:
+Illustrative policy flow:
 
-1. Hot index nhận write.
-2. Khi đạt điều kiện rollover, index mới được tạo làm write target.
-3. Index cũ đi vào warm phase.
-4. ILM đặt read-only.
-5. ILM force merge shard tới tối đa một segment.
-6. Khi hết retention, index bị xóa.
+1. Hot index receives writes.
+2. When rollover conditions are met, a new index is created as the write target.
+3. The old index enters the warm phase.
+4. ILM sets it read-only.
+5. ILM force merges shards down to at most one segment.
+6. Upon retention expiry, the index is deleted.
 
-Cần cấu hình index template/rollover alias hoặc data stream phù hợp để policy được gắn đúng index. Kiểm tra policy bằng Explain API và theo dõi ILM execution.
+Configure the corresponding index template/rollover alias or data stream so the policy attaches to the right indices. Verify the policy via the Explain API and monitor ILM execution.
 
-### 10.3. Force merge action trong ILM là best effort
+### 10.3. Force merge in ILM is best effort
 
-Force merge trong ILM không đảm bảo mọi shard đều được merge nếu shard đang relocating hoặc có vấn đề allocation. Theo dõi ILM explain output và shard state để biết action có hoàn tất hay không.
+Force merge in ILM does not guarantee every shard is merged if a shard is relocating or hits allocation issues. Monitor ILM explain output and shard state to verify whether the action completed.
 
-Không thay đổi min_age hàng loạt khiến nhiều index cùng đủ điều kiện force merge ngay lập tức. Nếu quá nhiều index bắt đầu merge cùng lúc, cluster có thể bị quá tải.
+Do not alter `min_age` broadly in ways that make many indices immediately eligible for force merge simultaneously. If too many indices start merging together, the cluster can become overloaded.
 
-### 10.4. Chọn hot hay warm tier
+### 10.4. Choosing hot or warm tier
 
-- Hot tier: phần cứng nhanh, merge có thể hoàn tất nhanh hơn nhưng cạnh tranh với ingest.
-- Warm tier: index ít thay đổi, merge ít ảnh hưởng ingest; phần cứng có thể chậm hơn.
-- Searchable snapshot: ILM có thể cần force merge ở phase trước khi mount snapshot để đạt hiệu năng phù hợp.
+- Hot tier: faster hardware so merges may finish sooner, but competes with ingestion.
+- Warm tier: data changes rarely so merges have less impact on ingestion; hardware may be slower.
+- Searchable snapshot: ILM may need to force merge in an earlier phase before mounting snapshots to achieve suitable performance.
 
-Chọn tier theo SLA search, disk capacity và chi phí vận hành.
+Choose the tier based on search SLAs, disk capacity, and operational cost.
 
 ### 10.5. index_codec best_compression
 
-ILM force merge action có tùy chọn index_codec=best_compression. Codec này dùng compression ratio cao hơn nhưng stored fields retrieval có thể chậm hơn. ILM đóng rồi mở lại index trước khi force merge với codec này, nên index tạm thời không khả dụng cho read/write.
+The ILM force merge action offers an `index_codec=best_compression` option. This codec achieves higher compression ratios, though stored fields retrieval can be slower. ILM closes and reopens the index before force merging with this codec, making the index temporarily unavailable for reads and writes.
 
-Chỉ dùng khi lợi ích tiết kiệm storage đáng giá trade-off availability và fetch latency. Kiểm tra maintenance window và query workload trước khi bật.
+Use it only when storage savings outweigh availability and fetch latency trade-offs. Check maintenance windows and query workloads before enabling.
 
-## 11. Force merge với data streams và time-based indices
+## 11. Force merge with data streams and time-based indices
 
 ### 11.1. Data stream backing indices
 
-Data stream có một write index hiện tại và các backing indices cũ sau rollover. Force merge phù hợp với backing indices cũ đã ngừng nhận write.
+A data stream has one current write index and older backing indices after rollover. Force merge fits older backing indices that have stopped receiving writes.
 
-Ví dụ liệt kê backing indices:
+Example listing backing indices:
 
 ~~~http
 GET _data_stream/logs-app
 ~~~
 
-Sau khi xác định backing index cũ, có thể target index cụ thể:
+After identifying an old backing index, target that specific index:
 
 ~~~http
 POST .ds-logs-app-prod-2026.11.01-000001/_forcemerge?max_num_segments=1
 ~~~
 
-Tên ví dụ chỉ minh họa. Luôn lấy tên backing index thật từ response _data_stream hoặc API tương ứng.
+Example names are illustrative. Always retrieve real backing index names from `_data_stream` or the corresponding API.
 
-### 11.2. Không merge write index đang hoạt động
+### 11.2. Do not merge an active write index
 
-Data stream name đại diện cho toàn bộ stream. Nếu gửi force merge tới tên data stream, request có thể target nhiều backing indices, bao gồm index hiện tại tùy cách resolve. Hãy xác định phạm vi trước khi gọi.
+A data stream name represents the entire stream. Sending a force merge request to the data stream name can target multiple backing indices, including the active index depending on resolution. Determine exact scope before calling.
 
-ILM là cách phù hợp để tự động chọn backing indices theo lifecycle. Nếu chạy thủ công, target backing index cũ bằng tên cụ thể.
+ILM is the appropriate way to select backing indices automatically by lifecycle. When running manually, target specific old backing indices by name.
 
 ### 11.3. Time-based indices
 
-Log, metric và event index thường được chia theo ngày/tuần/tháng. Sau khi rollover, index cũ ít hoặc không còn write, phù hợp cho force merge.
+Log, metric, and event indices are often split by day/week/month. After rollover, old indices receive few or no writes and suit force merging.
 
-Không cần force merge mọi index ngay sau rollover nếu:
+Do not force merge every index right after rollover if:
 
-- Index nhỏ và ít segment.
-- Search workload không bị ảnh hưởng.
-- Disk headroom không đủ.
-- Merge backlog đang cao.
-- Index sắp hết retention và bị xóa sớm.
+- The index is small with few segments.
+- Search workloads are unaffected.
+- Disk headroom is tight.
+- Merge backlog is already high.
+- The index is near retention expiry and will be deleted soon.
 
-Tính chi phí maintenance so với thời gian index còn được giữ.
+Weigh maintenance cost against how long the index will be retained.
 
-## 12. Force merge và snapshot lifecycle
+## 12. Force merge and snapshot lifecycle
 
-### 12.1. Snapshot trước maintenance
+### 12.1. Snapshot before maintenance
 
-Trước thao tác maintenance lớn, xác nhận snapshot policy và khả năng restore. Force merge không phải thao tác xóa document về mặt logic, nhưng nó có thể viết lại cấu trúc segment và gây áp lực storage.
+Before major maintenance operations, verify snapshot policies and restore readiness. Force merge does not logically delete documents, yet it rewrites segment layouts and stresses storage.
 
-Nếu dữ liệu quan trọng, có snapshot gần thời điểm bảo trì theo quy trình backup hiện có. Đừng xem snapshot là cách bù đắp cho việc chạy force merge sai phạm vi hoặc thiếu disk.
+For critical data, ensure recent snapshots exist per current backup procedures. Do not treat snapshots as compensation for running force merge on the wrong scope or with insufficient disk.
 
-### 12.2. Tác động tới incremental snapshots
+### 12.2. Impact on incremental snapshots
 
-Snapshot tái sử dụng segment files đã có trong repository nếu chúng không thay đổi. Force merge tạo segment files mới; snapshot tiếp theo phải truyền các file mới đó.
+Snapshots reuse segment files already present in the repository if unchanged. Force merge creates new segment files; the next snapshot must upload those new files.
 
-Khi force merge lặp lại trên index đang ghi, snapshot có thể mất lợi ích incremental và tốn thêm thời gian/storage. Đây là một lý do khác để chỉ force merge index read-only.
+Repeatedly force merging an index receiving writes can undermine incremental snapshot efficiency and consume extra time and storage. This is another reason to force merge only read-only indices.
 
-### 12.3. Xác minh snapshot sau merge
+### 12.3. Verifying snapshots after merge
 
-Theo dõi:
+Monitor:
 
 - Snapshot duration.
 - Bytes uploaded.
-- Số file mới.
+- Count of new files.
 - Snapshot failures.
 - Repository capacity.
-- Restore time nếu có thể kiểm thử.
+- Restore time if testable.
 
-Đừng chỉ quan sát tổng index store size. Snapshot repository và disk của node có lifecycle khác nhau.
+Do not watch total index store size alone. Snapshot repositories and node disks follow separate lifecycles.
 
-## 13. Performance planning và giới hạn tài nguyên
+## 13. Performance planning and resource limits
 
 ### 13.1. Disk headroom
 
-Trước force merge, ước lượng:
+Before force merging, estimate:
 
-- Store size theo primary shard.
-- Disk free trên node đang chứa shard.
-- Các merge khác đang chạy.
-- Recovery/relocation có thể chuyển shard trong thời gian merge.
-- Disk watermark của cluster.
-- Dung lượng snapshot repository nếu snapshot song song.
+- Store size per primary shard.
+- Free disk on nodes hosting the shards.
+- Other running merges.
+- Recoveries/relocations that may move shards during the merge.
+- Cluster disk watermarks.
+- Snapshot repository capacity if snapshotting concurrently.
 
-Với max_num_segments=1, dự trù worst-case temporary storage có thể lên tới khoảng ba lần shard size. Đừng bắt đầu nếu disk free chỉ vừa bằng kích thước index hiện tại.
+With `max_num_segments=1`, reserve worst-case temporary storage up to roughly three times shard size. Do not start if free disk barely equals the current index size.
 
-### 13.2. CPU và I/O
+### 13.2. CPU and I/O
 
-Force merge đọc/ghi lượng dữ liệu lớn. Theo dõi:
+Force merge reads and writes large data volumes. Monitor:
 
 - CPU usage.
 - Disk read/write throughput.
 - I/O latency.
 - Search latency.
-- Indexing latency ở các index khác.
-- Merge/force_merge task backlog.
-- Thread pool rejections nếu có.
+- Indexing latency on other indices.
+- Merge/`force_merge` task backlogs.
+- Thread pool rejections if any.
 
-### 13.3. Không chạy hàng loạt theo wildcard
+### 13.3. Avoid bulk wildcard runs
 
-Không dùng một request wildcard rộng trên hàng trăm index chỉ để tiết kiệm thao tác. Điều đó có thể tạo nhiều shard merge task trên cùng node.
+Do not issue a broad wildcard request across hundreds of indices just to save typing. That can queue numerous shard merge tasks on the same nodes.
 
-Thay vào đó:
+Instead:
 
-1. Nhóm index theo kích thước.
-2. Nhóm theo tier/node placement.
-3. Chạy một batch nhỏ.
-4. Theo dõi resource.
-5. Chỉ mở rộng khi cluster ổn định.
+1. Group indices by size.
+2. Group by tier/node placement.
+3. Run a small batch.
+4. Monitor resources.
+5. Expand only while the cluster stays healthy.
 
 ### 13.4. Force merge thread pool
 
-Force merge sử dụng thread pool riêng. Mức song song bị giới hạn để tránh tất cả shard cùng tiêu thụ tài nguyên. Giá trị mặc định và hành vi có thể khác theo phiên bản Elasticsearch.
+Force merge uses a dedicated thread pool. Concurrency is capped to prevent all shards from saturating resources at once. Defaults and behavior can vary by Elasticsearch version.
 
-Không chỉnh thread pool như bước tuning đầu tiên. Nếu queue backlog kéo dài, xác định nguyên nhân disk/CPU và số lượng tác vụ trước; tăng concurrency có thể làm node thiếu disk hoặc memory nhanh hơn.
+Do not tune the thread pool as a first step. If queue backlogs persist, inspect disk/CPU bottlenecks and task counts first; raising concurrency can exhaust node disk or memory faster.
 
-### 13.5. Segment merge và HNSW memory
+### 13.5. Segment merge and HNSW memory
 
-Index có vector fields có thể cần xây lại vector graph khi segment merge. Theo dõi memory usage và disk I/O khi merge vector-heavy indices. Nếu node từng gặp memory pressure khi merge HNSW graph, cân nhắc giảm concurrency hoặc điều chỉnh workload theo hướng dẫn merge resource settings của phiên bản.
+Indices with vector fields may need to rebuild vector graphs during segment merges. Monitor memory usage and disk I/O when merging vector-heavy indices. If nodes previously hit memory pressure merging HNSW graphs, consider lowering concurrency or tuning per version-specific merge resource settings.
 
-## 14. REST lab: force merge trên index archive
+## 14. REST lab: force merge on an archive index
 
-Lab tạo index riêng, ghi dữ liệu mẫu, kiểm tra segments, khóa write, force merge và mở lại write block. Dùng cluster thử nghiệm hoặc index lab mới; không áp dụng trên index nghiệp vụ.
+This lab creates an isolated index, writes sample data, inspects segments, blocks writes, runs force merge, and clears the write block. Use a test cluster or new lab index; never run on business indices.
 
-### 14.1. Chuẩn bị
+### 14.1. Preparation
 
 ~~~bash
 export ES_URL="https://your-elasticsearch-endpoint"
@@ -724,9 +724,9 @@ export ES_API_KEY="your-api-key"
 export INDEX="lab_force_merge_007"
 ~~~
 
-Các giá trị là placeholder. Không commit API key hoặc đưa secret vào URL/log. Nếu index cùng tên đã tồn tại, chọn tên lab khác.
+These values are placeholders. Never commit API keys or expose secrets in URLs or logs. If an index with the same name exists, pick a different lab name.
 
-### 14.2. Tạo index lab
+### 14.2. Create the lab index
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -751,9 +751,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Replica bằng 0 chỉ để lab một node dễ chạy. Production cần replica theo yêu cầu availability.
+Setting replicas to 0 is only to simplify a single-node lab. Production requires replicas according to availability needs.
 
-### 14.3. Ghi nhiều batch nhỏ
+### 14.3. Write multiple small batches
 
 ~~~bash
 for batch in 1 2 3 4 5
@@ -771,9 +771,9 @@ NDJSON
 done
 ~~~
 
-Nhiều refresh nhỏ tạo cơ hội sinh nhiều segment trong lab. Số segment thực tế tùy lịch refresh/merge, vì vậy không giả định chính xác số segment trước khi kiểm tra.
+Multiple small refreshes provide an opportunity to generate multiple segments in the lab. Actual segment counts depend on refresh/merge timing, so do not assume exact counts before inspecting.
 
-### 14.4. Xem segment trước merge
+### 14.4. Inspect segments before merge
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -781,7 +781,7 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Đọc chi tiết JSON:
+Inspect JSON details:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -789,9 +789,9 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Ghi lại num_search_segments, num_committed_segments, segment sizes và deleted_docs.
+Note `num_search_segments`, `num_committed_segments`, segment sizes, and `deleted_docs`.
 
-### 14.5. Tạo deleted documents
+### 14.5. Create deleted documents
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -799,7 +799,7 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Có thể update một document để tạo phiên bản mới:
+You can update a document to create a new version:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -815,9 +815,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Kiểm tra docs.deleted trước khi force merge. Lucene có thể thể hiện số deleted docs khác với số thao tác delete/update đã gửi vì refresh và merge timing.
+Inspect `docs.deleted` before force merging. Lucene may report a different deleted doc count than the number of delete/update calls sent due to refresh and merge timing.
 
-### 14.6. Chặn write
+### 14.6. Block writes
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -825,9 +825,9 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Chờ response acknowledged và shards_acknowledged. Khi write block được xác nhận, các write đang chạy đã được xử lý theo semantics của API.
+Wait for `acknowledged` and `shards_acknowledged` in the response. Once the write block is acknowledged, in-flight writes have completed per API semantics.
 
-Kiểm tra settings:
+Check settings:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -835,7 +835,7 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-### 14.7. Chạy force merge bất đồng bộ
+### 14.7. Run asynchronous force merge
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -843,7 +843,7 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Lưu task ID từ response. Theo dõi:
+Save the task ID from the response. Monitor:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -851,9 +851,9 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Thay placeholder bằng task ID thực tế. Không thể cancel force merge task. Đợi task hoàn tất rồi mới tiếp tục.
+Replace placeholders with the actual task ID. Force merge tasks cannot be canceled. Wait for the task to finish before continuing.
 
-### 14.8. Kiểm tra segment sau merge
+### 14.8. Inspect segments after merge
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -861,9 +861,9 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Với shard lab không relocating và merge thành công, kỳ vọng segment count giảm đáng kể, có thể còn một segment. Kiểm tra shard failure và response của task thay vì chỉ dựa vào số segment.
+On a non-relocating lab shard with a successful merge, expect the segment count to drop significantly, potentially down to one segment. Check shard failures and task responses rather than relying on segment count alone.
 
-### 14.9. Xóa task record sau khi hoàn tất
+### 14.9. Delete task record after completion
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -871,9 +871,9 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Chỉ chạy sau khi task đã hoàn tất và thông tin kết quả cần thiết đã được lưu.
+Run only after the task completes and needed output details are saved.
 
-### 14.10. Mở write block
+### 14.10. Remove write block
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -889,21 +889,21 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Trong lab, bỏ block để có thể tiếp tục thử ghi. Trong production, chỉ mở lại write nếu index được phép nhận write và routing/alias đã được xác nhận.
+In the lab, remove the block so you can keep testing writes. In production, re-open writes only if the index is supposed to accept writes and routing/aliases are confirmed.
 
-### 14.11. Thử only_expunge_deletes
+### 14.11. Test only_expunge_deletes
 
-Trên một index lab khác có deleted documents, có thể thử:
+On another lab index with deleted documents, you can test:
 
 ~~~http
 POST lab_force_merge_deletes_007/_forcemerge?only_expunge_deletes=true
 ~~~
 
-So sánh docs.deleted và segment count trước/sau. Không kỳ vọng số segment về một.
+Compare `docs.deleted` and segment counts before and after. Do not expect the segment count to drop to one.
 
-### 14.12. Dọn index lab
+### 14.12. Clean up the lab index
 
-Chỉ xóa index do bạn tạo và không còn cần:
+Delete only indices you created and no longer need:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -911,13 +911,13 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Lệnh này xóa toàn bộ index lab. Không chạy trên index nghiệp vụ hoặc index dùng chung.
+This command deletes the entire lab index. Never run it on business or shared indices.
 
-## 15. Tích hợp Java và Spring Data Elasticsearch
+## 15. Java and Spring Data Elasticsearch integration
 
 ### 15.1. Elasticsearch Java API Client
 
-Force merge có API client tương ứng. Ví dụ đồng bộ:
+Force merge has a corresponding client API. Synchronous example:
 
 ~~~java
 ForceMergeResponse response = client.indices().forcemerge(f -> f
@@ -927,7 +927,7 @@ ForceMergeResponse response = client.indices().forcemerge(f -> f
 );
 ~~~
 
-Ví dụ bất đồng bộ:
+Asynchronous example:
 
 ~~~java
 ForceMergeResponse response = client.indices().forcemerge(f -> f
@@ -939,144 +939,144 @@ ForceMergeResponse response = client.indices().forcemerge(f -> f
 String taskId = response.task();
 ~~~
 
-Tên builder và kiểu response phụ thuộc version Java API Client. Kiểm tra generated client đang dùng. Không coi request trả task ID là merge đã hoàn tất.
+Builder names and response types depend on the Java API Client version. Check the generated client in use. Do not treat a request returning a task ID as a completed merge.
 
-### 15.2. Điều phối maintenance trong ứng dụng
+### 15.2. Coordinating maintenance in an application
 
-Một service maintenance có thể:
+A maintenance service can:
 
-1. Xác minh index không còn là write index.
-2. Xác minh index block đã được bật.
-3. Kiểm tra disk headroom và cluster health.
-4. Đọc segment stats trước merge.
-5. Gửi force merge async.
-6. Poll task status theo interval có giới hạn.
-7. Đọc segment stats sau merge.
-8. Ghi audit kết quả và lỗi.
-9. Chỉ mở write block khi policy cho phép.
+1. Verify the index is no longer the write index.
+2. Verify the index write block is enabled.
+3. Check disk headroom and cluster health.
+4. Read segment stats before merging.
+5. Submit an async force merge.
+6. Poll task status at a bounded interval.
+7. Read segment stats after merging.
+8. Audit-log results and errors.
+9. Remove the write block only when policy allows.
 
-Không để một API public tùy ý gọi force merge trên index bất kỳ. Đây là thao tác maintenance cần role và giới hạn riêng.
+Never expose a public API allowing arbitrary force merges on arbitrary indices. This is a maintenance operation requiring dedicated roles and safeguards.
 
 ### 15.3. Spring Data Elasticsearch
 
-Spring Data Elasticsearch cung cấp repository và ElasticsearchOperations cho thao tác document. Force merge là Index Management API; tùy version Spring Data, có thể dùng Elasticsearch Java API Client được cấu hình cùng application.
+Spring Data Elasticsearch provides repositories and `ElasticsearchOperations` for document operations. Force merge is an Index Management API; depending on the Spring Data version, use the Elasticsearch Java API Client configured alongside the application.
 
-Nếu abstraction hiện có không expose force merge, gọi client chuyên trách qua maintenance service. Tránh thực thi force merge trong request path của người dùng cuối.
+If existing abstractions do not expose force merge, call the dedicated client from a maintenance service. Avoid running force merge inside end-user request paths.
 
 ### 15.4. Error handling
 
-Ứng dụng cần phân biệt:
+Applications should distinguish:
 
-- Index không tồn tại hoặc đã đóng.
-- Không đủ quyền maintenance.
-- Index đang bị block/read-only ngoài dự kiến.
-- Shard unavailable hoặc relocating.
+- Index does not exist or is closed.
+- Insufficient maintenance privileges.
+- Index unexpectedly blocked/read-only.
+- Shard unavailable or relocating.
 - Disk watermark/resource pressure.
-- Force merge task đang chạy.
-- Task hoàn tất nhưng có shard failure.
-- Client timeout trong khi task vẫn chạy.
+- Force merge task already running.
+- Task completed with shard failures.
+- Client timeout while the task continues running.
 
-Nếu client timeout, tra task/status trước khi gửi lại. Force merge task không thể cancel; retry mù quáng có thể làm maintenance khó kiểm soát.
+If a client times out, inspect task status before resubmitting. Force merge tasks cannot be canceled; blind retries can make maintenance hard to control.
 
-## 16. Các lỗi thường gặp
+## 16. Common errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Force merge làm indexing chậm | Index vẫn nhận write hoặc merge cạnh tranh CPU/I/O | Rollover, read-only và chuyển maintenance sang warm tier |
-| Disk tăng mạnh khi merge | Segment mới được viết trong khi segment cũ còn tồn tại | Dự trù temporary disk, theo dõi watermark |
-| Search tệ hơn sau force merge | Segment quá lớn, soft deletes tích lũy hoặc cache behavior thay đổi | Kiểm tra write sau merge, deleted_docs và query latency |
-| Deleted docs tăng sau force merge | Index vẫn bị update/delete và segment lớn không regular-merge được | Dừng write vào index cũ; rollover sang index mới |
-| Snapshot tăng dung lượng | Force merge viết lại segment files | Tránh merge lặp trên index đang ghi |
-| Task không thấy hoàn tất | Đang kiểm tra sai task ID hoặc task chạy lâu | GET đúng _tasks/<task_id> |
-| Muốn cancel nhưng không được | Force merge task không cancellable | Đánh giá trước khi chạy; để task hoàn tất |
-| Segment count không về 1 | Shard relocating, shard failure hoặc best-effort behavior | Kiểm tra task response và shard state |
-| only_expunge_deletes không giảm segment nhiều | Chỉ merge segment có deleted docs | Dùng max_num_segments nếu mục tiêu là giảm segment toàn shard |
-| Chạy data stream force merge ảnh hưởng write index | Target quá rộng | Target backing index cũ cụ thể hoặc dùng ILM |
-| ILM force merge backlog | Nhiều index cùng vào phase hoặc thread pool/resource giới hạn | Điều chỉnh rollout/phase timing và theo dõi queue |
-| Vector index merge memory cao | HNSW graph phải được xây lại | Giảm concurrency, kiểm tra merge memory và page cache |
-| Merge request treo đồng bộ | Client đang chờ merge hoàn tất | Dùng wait_for_completion=false và theo dõi task |
-| Write block không bật được | Index state/permissions hoặc shard acknowledgement có vấn đề | Kiểm tra response, cluster health và quyền |
-| Index vẫn nhận write sau maintenance | Chưa block đúng index hoặc alias trỏ tới index khác | Kiểm tra alias/data stream write target và index settings |
+| Force merge slows indexing | Index still accepts writes or merge competes for CPU/I/O | Roll over, set read-only, and move maintenance to warm tier |
+| Disk spikes sharply during merge | New segment written while old segments remain | Reserve temporary disk, monitor watermarks |
+| Search worsens after force merge | Oversized segment, accumulating soft deletes, or cache shift | Check post-merge writes, `deleted_docs`, and query latency |
+| Deleted docs grow after force merge | Index still updated/deleted and large segments skip regular merges | Stop writes to old index; roll over to new index |
+| Snapshots grow in size | Force merge rewrites segment files | Avoid repeated merges on writable indices |
+| Task never seems to finish | Checking wrong task ID or long-running task | `GET` the exact `_tasks/<task_id>` |
+| Cannot cancel a running merge | Force merge tasks are non-cancellable | Evaluate before running; let the task finish |
+| Segment count does not reach 1 | Relocating shard, shard failure, or best-effort behavior | Check task response and shard state |
+| `only_expunge_deletes` barely shrinks segment count | Only merges segments containing deleted docs | Use `max_num_segments` if reducing total shard segments |
+| Data stream force merge hits write index | Target too broad | Target specific old backing indices or use ILM |
+| ILM force merge backlog | Many indices enter phase together or thread pool/resources limited | Stagger rollout/phase timing and monitor queues |
+| High memory merging vector indices | HNSW graphs must be rebuilt | Reduce concurrency, monitor merge memory and page cache |
+| Synchronous merge request hangs | Client waiting on merge completion | Use `wait_for_completion=false` and monitor task |
+| Write block fails to enable | Index state/permissions or shard acknowledgement issue | Check response, cluster health, and privileges |
+| Index still accepts writes after maintenance | Wrong index blocked or alias points elsewhere | Check alias/data stream write target and index settings |
 
-### 16.1. Trình tự chẩn đoán
+### 16.1. Diagnostic sequence
 
-1. Xác định chính xác index và shard cần merge.
-2. Kiểm tra index còn là write target không.
-3. Kiểm tra write block và alias/data stream routing.
-4. Đọc segment stats, deleted docs và store size.
-5. Kiểm tra disk free và disk watermarks trên node hosting shard.
-6. Kiểm tra merge/force_merge task đang chạy.
-7. Chạy force merge async trên phạm vi nhỏ.
-8. Đọc task result và shard failures.
-9. Đọc lại _segments để xác nhận.
-10. Đo search latency và snapshot cost sau maintenance.
-11. Nếu có write sau merge, đánh giá soft-delete accumulation.
-12. Không retry force merge khi task trước vẫn đang chạy.
+1. Identify the exact index and shards to merge.
+2. Verify the index is no longer a write target.
+3. Verify the write block and alias/data stream routing.
+4. Read segment stats, deleted docs, and store size.
+5. Check free disk and disk watermarks on nodes hosting shards.
+6. Check running merge/`force_merge` tasks.
+7. Run async force merge on a small scope.
+8. Inspect task results and shard failures.
+9. Re-read `_segments` to confirm.
+10. Measure search latency and snapshot cost post-maintenance.
+11. If writes occurred post-merge, check for soft-delete accumulation.
+12. Never retry a force merge while the previous task is still running.
 
-## 17. Checklist trước khi force merge
+## 17. Pre-force-merge checklist
 
-- [ ] Đã xác định đúng index cụ thể.
-- [ ] Index đã rollover nếu trước đây là write index.
-- [ ] Alias/data stream write target đã chuyển sang index mới.
-- [ ] Index cũ không còn nhận write.
-- [ ] Đã bật write block và xác nhận block thành công.
-- [ ] Đã đọc segment count và deleted_docs trước merge.
-- [ ] Đã kiểm tra primary shard size và replica placement.
-- [ ] Node hosting shard có disk headroom đủ lớn.
-- [ ] Đã dự trù temporary disk có thể tới khoảng 3 lần shard size khi merge về một segment.
-- [ ] CPU, disk I/O và search SLO có maintenance budget.
-- [ ] Snapshot policy và khả năng restore đã được kiểm tra.
-- [ ] Đã chọn max_num_segments hoặc only_expunge_deletes theo mục tiêu.
-- [ ] Không target wildcard hoặc data stream write index ngoài ý muốn.
-- [ ] Đã chọn wait_for_completion phù hợp.
-- [ ] Đã biết force merge task không thể cancel.
-- [ ] Có task ID và quy trình theo dõi.
-- [ ] Đã kiểm tra shard failures sau khi task hoàn tất.
-- [ ] Đã so sánh segment stats trước/sau.
-- [ ] Đã đo search latency sau merge.
-- [ ] Index không bị mở write lại ngoài kế hoạch.
-- [ ] ILM policy không kích hoạt nhiều force merge đồng thời.
-- [ ] Với dense_vector/HNSW, đã tính chi phí memory và graph rebuild.
-- [ ] Không chạy force merge định kỳ trên index đang nhận update/delete.
+- [ ] Identified the exact target index.
+- [ ] Index has rolled over if it was previously a write index.
+- [ ] Alias/data stream write target moved to a new index.
+- [ ] Old index no longer receives writes.
+- [ ] Write block enabled and confirmed acknowledged.
+- [ ] Recorded segment count and `deleted_docs` before merging.
+- [ ] Checked primary shard size and replica placement.
+- [ ] Hosting nodes have sufficient disk headroom.
+- [ ] Reserved temporary disk up to roughly 3x shard size when merging to 1 segment.
+- [ ] CPU, disk I/O, and search SLOs have maintenance budget.
+- [ ] Snapshot policy and restore capability checked.
+- [ ] Selected `max_num_segments` or `only_expunge_deletes` matching the goal.
+- [ ] Not accidentally targeting broad wildcards or the data stream write index.
+- [ ] Selected appropriate `wait_for_completion` setting.
+- [ ] Aware that force merge tasks cannot be canceled.
+- [ ] Have task ID and monitoring procedure ready.
+- [ ] Checked shard failures after task completion.
+- [ ] Compared segment stats before and after.
+- [ ] Measured search latency post-merge.
+- [ ] Index will not be reopened to writes unintentionally.
+- [ ] ILM policy does not trigger many concurrent force merges.
+- [ ] For `dense_vector`/HNSW, accounted for memory and graph rebuild costs.
+- [ ] Not running periodic force merges on indices receiving updates/deletes.
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-check questions
 
-1. Segment của Lucene là gì và vì sao segment bất biến?
-2. Background merge khác force merge như thế nào?
-3. Force merge khác refresh, flush và shrink ở mục tiêu nào?
-4. Vì sao force merge phù hợp với index sau rollover?
-5. max_num_segments=1 yêu cầu điều gì?
-6. only_expunge_deletes khác max_num_segments ra sao?
-7. Vì sao Elasticsearch khuyến nghị force merge chỉ trên read-only index?
-8. Segment lớn hơn 5 GB gây rủi ro gì với soft deletes?
-9. Vì sao tiếp tục update/delete có thể làm disk usage tăng sau force merge?
-10. Vì sao snapshot có thể tốn hơn sau khi segment bị viết lại?
-11. Tại sao cần dự trù disk tạm thời lên tới khoảng ba lần shard size?
-12. wait_for_completion=false trả về gì?
-13. Có thể cancel force merge task không?
-14. Vì sao không nên retry khi task cũ vẫn chạy?
-15. Làm sao dùng write block để ngăn write trong maintenance?
-16. CAT segments và _segments API khác nhau về mục đích sử dụng?
-17. Force merge có đảm bảo mọi shard thành một segment không?
-18. ILM warm phase có thể tự động force merge thế nào?
-19. Vì sao không nên force merge hàng loạt theo wildcard?
-20. Vector HNSW graph có thể làm merge memory tăng như thế nào?
-21. Thiết kế rollout cho một data stream có backing index cũ.
-22. Xây dashboard theo dõi force merge task, segment count và disk headroom.
-23. Khi nào nên chọn only_expunge_deletes thay vì max_num_segments=1?
-24. Thiết kế rollback nếu write block bị bật trên nhầm index.
+1. What is a Lucene segment, and why are segments immutable?
+2. How does background merge differ from force merge?
+3. How does force merge differ in purpose from refresh, flush, and shrink?
+4. Why is force merge well suited to indices after rollover?
+5. What does `max_num_segments=1` request?
+6. How does `only_expunge_deletes` differ from `max_num_segments`?
+7. Why does Elasticsearch recommend force merging only on read-only indices?
+8. What risk do segments larger than 5 GB pose regarding soft deletes?
+9. Why can continued updates/deletes raise disk usage after force merge?
+10. Why can snapshots become costlier after segments are rewritten?
+11. Why reserve temporary disk up to roughly three times shard size?
+12. What does `wait_for_completion=false` return?
+13. Can a force merge task be canceled?
+14. Why should you avoid retrying while an earlier task is still running?
+15. How do you use a write block to prevent writes during maintenance?
+16. How do CAT segments and the `_segments` API differ in intended use?
+17. Does force merge guarantee every shard shrinks to one segment?
+18. How can the ILM warm phase automate force merging?
+19. Why should you avoid bulk force merges using wildcards?
+20. How can vector HNSW graphs increase merge memory consumption?
+21. Design a rollout for a data stream with older backing indices.
+22. Design a dashboard tracking force merge tasks, segment counts, and disk headroom.
+23. When should you pick `only_expunge_deletes` over `max_num_segments=1`?
+24. Design a rollback if a write block is enabled on the wrong index.
 
-## 19. Tài liệu tham khảo chính thức
+## 19. Official references
 
-- [Elasticsearch — Force merge API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-forcemerge): max_num_segments, only_expunge_deletes, flush, wait_for_completion, task và giới hạn tài nguyên.
-- [Elasticsearch — Force merge ILM action](https://www.elastic.co/docs/reference/elasticsearch/index-lifecycle-actions/ilm-forcemerge): force merge trong hot/warm phase, max_num_segments và performance considerations.
-- [Elasticsearch — Index lifecycle management](https://www.elastic.co/docs/manage-data/lifecycle/index-lifecycle-management): rollover, read-only, warm phase, force merge và delete lifecycle.
-- [Elasticsearch — Index blocks](https://www.elastic.co/docs/reference/elasticsearch/index-settings/index-block): write block và read-only settings.
-- [Elasticsearch — Add index block API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-add-block): khóa write và đợi shard xác nhận.
-- [Elasticsearch — Get index segments API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-segments): segment count, size, deleted docs và shard state.
-- [Elasticsearch — CAT segments API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-cat-segments): kiểm tra segment trong terminal/Kibana.
-- [Elasticsearch — Merge settings](https://www.elastic.co/docs/reference/elasticsearch/index-settings/merge): background merge, scheduler và segment behavior.
-- [Elasticsearch — Merge resource limits](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/merge-settings): disk watermark, merge thread pool và memory limits.
-- [Elasticsearch — Index operations reference](https://www.elastic.co/docs/manage-data/data-store/index-operations-reference): tổng quan force merge, refresh, flush và index operations.
+- [Elasticsearch — Force merge API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-forcemerge): `max_num_segments`, `only_expunge_deletes`, `flush`, `wait_for_completion`, tasks, and resource limits.
+- [Elasticsearch — Force merge ILM action](https://www.elastic.co/docs/reference/elasticsearch/index-lifecycle-actions/ilm-forcemerge): force merge in hot/warm phases, `max_num_segments`, and performance considerations.
+- [Elasticsearch — Index lifecycle management](https://www.elastic.co/docs/manage-data/lifecycle/index-lifecycle-management): rollover, read-only, warm phase, force merge, and delete lifecycle.
+- [Elasticsearch — Index blocks](https://www.elastic.co/docs/reference/elasticsearch/index-settings/index-block): write block and read-only settings.
+- [Elasticsearch — Add index block API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-add-block): blocking writes and waiting for shard acknowledgement.
+- [Elasticsearch — Get index segments API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-segments): segment count, size, deleted docs, and shard state.
+- [Elasticsearch — CAT segments API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-cat-segments): inspecting segments in terminal/Kibana.
+- [Elasticsearch — Merge settings](https://www.elastic.co/docs/reference/elasticsearch/index-settings/merge): background merge, scheduler, and segment behavior.
+- [Elasticsearch — Merge resource limits](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/merge-settings): disk watermarks, merge thread pool, and memory limits.
+- [Elasticsearch — Index operations reference](https://www.elastic.co/docs/manage-data/data-store/index-operations-reference): overview of force merge, refresh, flush, and index operations.
 
-**Ghi nhớ:** background merge là cơ chế tự động duy trì segment khi index còn hoạt động. Force merge là maintenance nặng, chỉ nên thực hiện sau rollover trên index read-only. max_num_segments điều khiển số segment mục tiêu; only_expunge_deletes tập trung vào segment có deleted docs. Hãy khóa write, kiểm tra disk headroom, theo dõi task và segment stats, rồi đo lại search/snapshot sau khi hoàn tất.
+**Key takeaway:** Background merge is the automatic mechanism maintaining segments while an index is active. Force merge is heavy maintenance that should only run after rollover on read-only indices. `max_num_segments` controls target segment count; `only_expunge_deletes` focuses on segments containing deleted docs. Block writes, verify disk headroom, monitor tasks and segment stats, and re-measure search/snapshot behavior upon completion.

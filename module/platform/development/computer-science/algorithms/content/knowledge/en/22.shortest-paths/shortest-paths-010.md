@@ -1,36 +1,36 @@
-# 0–1 BFS cho trọng số bằng không hoặc một
+# 0–1 BFS for Zero or One Edge Weights
 
-**0–1 BFS (zero-one breadth-first search)** là thuật toán tìm **đường đi ngắn nhất theo tổng trọng số** trên đồ thị có hướng hoặc vô hướng khi **mọi cạnh có trọng số đúng bằng 0 hoặc 1**. Thuật toán dùng **deque (hàng đợi hai đầu)** thay vì hàng đợi FIFO thuần túy hay hàng đợi ưu tiên tổng quát:
+**0–1 BFS (zero-one breadth-first search)** is an algorithm for finding **shortest paths by total weight** on directed or undirected graphs where **every edge has weight equal to 0 or 1**. The algorithm uses a **deque (double-ended queue)** instead of a pure FIFO queue or a general priority queue:
 
-- Đi qua cạnh có trọng số **0**: đẩy đỉnh được cải thiện vào **đầu deque** (`addFirst`).
-- Đi qua cạnh có trọng số **1**: đẩy đỉnh được cải thiện vào **cuối deque** (`addLast`).
-- Chỉ cập nhật khi tìm thấy **tổng chi phí nhỏ hơn** khoảng cách đã biết, và bỏ qua các mục trong deque đã lỗi thời.
+- Traversing an edge of weight **0**: push the improved vertex to the **front of the deque** (`addFirst`).
+- Traversing an edge of weight **1**: push the improved vertex to the **back of the deque** (`addLast`).
+- Only update when finding a **strictly smaller total cost** than the known distance, and skip stale entries in the deque.
 
-Nhờ hai loại trọng số đặc biệt, deque giữ thứ tự xử lý giống một dạng Dijkstra tối giản nhưng không cần heap. Với danh sách kề, 0–1 BFS có thời gian **O(V+E)** và bộ nhớ **O(V+E)** nếu tính cả danh sách kề và các mục trong deque; mảng khoảng cách/cha dùng O(V). Bài học thuộc nhóm **Đường đi ngắn nhất** của Computer Science Algorithms.
+Thanks to the two special weight values, the deque maintains processing order like a stripped-down Dijkstra without needing a heap. With adjacency lists, 0–1 BFS takes **O(V+E)** time and **O(V+E)** memory when including adjacency lists and deque entries; distance/parent arrays take `O(V)`. This lesson belongs to the **Shortest Paths** group of Computer Science Algorithms.
 
-Bài này giải thích vì sao BFS thường sai khi có cạnh trọng số 0, chứng minh nguyên lý đưa đầu/đưa cuối, cách tránh cập nhật sai hoặc lặp vô hạn, phục dựng đường đi, 0–1 BFS nhiều nguồn, đồ thị có hướng/vô hướng, lưới có di chuyển miễn phí, trường hợp không tới được, đối chiếu với Dijkstra và Bellman–Ford, ví dụ Java 17+ chạy độc lập, kiểm thử và bài tập có lời giải.
+This lesson explains why standard BFS fails when weight-0 edges exist, proves the front/back insertion principle, shows how to avoid wrong updates or infinite loops, covers path reconstruction, multi-source 0–1 BFS, directed/undirected graphs, grids with free moves, unreachable cases, comparisons with Dijkstra and Bellman–Ford, a standalone Java 17+ example, testing, and exercises with solutions.
 
-## 1. Phát biểu bài toán
+## 1. Problem Statement
 
-Cho đồ thị `G=(V,E)`. Mỗi cạnh/cung `e` có trọng số `w(e)∈{0,1}`. Với một đỉnh nguồn `s`, cần tìm khoảng cách:
+Given a graph `G=(V,E)`. Each edge/arc `e` has weight `w(e)∈{0,1}`. Given a source vertex `s`, find distances:
 
 `dist(s,v) = min_{P:s→v} Σ_{e∈P} w(e)`
 
-Trong đó `P` là đường đi hợp lệ theo chiều các cạnh. **Đây là tổng trọng số, không phải số cạnh.** Đường đi có 10 cạnh trọng số 0 có tổng chi phí 0, còn đường đi chỉ có một cạnh trọng số 1 có tổng chi phí 1.
+where `P` is a valid path along edge directions. **This is total weight, not edge count.** A path of 10 weight-0 edges has total cost 0, while a path with a single weight-1 edge has total cost 1.
 
-**Quy ước trong chương trình:**
+**Conventions in the program:**
 
-- Các đỉnh đánh số `0..n-1`.
-- Nguồn `s` có khoảng cách 0 tới chính nó.
-- Đỉnh không thể tới được có `distance=-1` (thay cho vô cùng).
-- Trọng số **chỉ được là 0 hoặc 1**; trọng số 2, -1, 100 hoặc một giá trị thập phân nằm ngoài phạm vi thuật toán này.
-- Có thể có **cạnh song song** và **khuyên tự nối**; chúng không làm sai thuật toán.
-- Bài toán có thể có hướng hoặc vô hướng; phải xây danh sách kề theo đúng đề.
-- Mục tiêu chính là **khoảng cách có tổng trọng số nhỏ nhất** và có thể phục dựng **một đường đi đạt chi phí ấy**, không mặc định chọn ít cạnh nhất trong các đường đồng chi phí.
+- Vertices are numbered `0..n-1`.
+- Source `s` has distance 0 to itself.
+- Unreachable vertices have `distance=-1` (in place of infinity).
+- Weights **must only be 0 or 1**; weights like 2, -1, 100, or fractional values lie outside this algorithm's scope.
+- **Parallel edges** and **self-loops** may exist; they do not break the algorithm.
+- The problem may be directed or undirected; adjacency lists must be built per the specification.
+- The primary objective is **minimum total-weight distance** and optionally reconstructing **one path achieving that cost**, not defaulting to fewest edges among equal-cost paths.
 
-### Ví dụ trọng yếu: ít cạnh nhất khác ít chi phí nhất
+### Crucial Example: Fewest Edges Differs from Lowest Cost
 
-Xét ba cung:
+Consider three arcs:
 
 ~~~text
 0 -> 1     weight 1
@@ -38,31 +38,31 @@ Xét ba cung:
 2 -> 1     weight 0
 ~~~
 
-Đường `0→1` chỉ có **1 cạnh** nhưng chi phí **1**. Đường `0→2→1` có **2 cạnh** nhưng chi phí **0+0=0**. Nếu đề yêu cầu tổng trọng số nhỏ nhất, đáp án từ 0 đến 1 là **0**, với đường đi qua 2.
+Path `0→1` has only **1 edge** yet costs **1**. Path `0→2→1` has **2 edges** yet costs **0+0=0**. If the problem asks for minimum total weight, the answer from 0 to 1 is **0**, via vertex 2.
 
-Một BFS không trọng số thông thường có thể phát hiện đỉnh 1 trước qua cạnh trực tiếp và gán khoảng cách **1 cạnh**; kết quả ấy đúng cho **số cạnh**, nhưng **không đúng cho tổng trọng số**. Vì vậy không thể chỉ thay số 1 trong công thức BFS thành trọng số mà vẫn giữ quy tắc “phát hiện rồi không bao giờ xét lại”.
+A regular unweighted BFS can discover vertex 1 first via the direct edge and assign distance **1 edge**; that answer is right for **edge count**, yet **wrong for total weight**. Hence you cannot simply replace `1` in BFS's formula with edge weights while keeping the “discover once and never revisit” rule.
 
-## 2. Vì sao deque đủ, không cần priority queue?
+## 2. Why Does a Deque Suffice Without a Priority Queue?
 
-Trong Dijkstra tổng quát, ta chọn đỉnh đang có khoảng cách tạm thời nhỏ nhất bằng **hàng đợi ưu tiên**. Với trọng số chỉ 0/1, xét một đỉnh u được xử lý ở khoảng cách d:
+In general Dijkstra, we pick the vertex with the smallest tentative distance using a **priority queue**. With weights only 0/1, consider a vertex `u` processed at distance `d`:
 
-- Qua cạnh 0, khoảng cách đề xuất cho v là **d**.
-- Qua cạnh 1, khoảng cách đề xuất cho v là **d+1**.
+- Via a 0-edge, the proposed distance for `v` is **d**.
+- Via a 1-edge, the proposed distance for `v` is **d+1**.
 
-Nếu các mục deque đang được lấy theo khoảng cách **không giảm**, những mục mới được phát hiện sẽ chỉ có mức **d** hoặc **d+1**. Vì thế:
+If deque entries are being popped in **nondecreasing** distance order, newly discovered entries will only have level **d** or **d+1**. Therefore:
 
-- Mục khoảng cách d được đưa vào **đầu** để xử lý cùng lớp hiện tại.
-- Mục khoảng cách d+1 được đưa vào **cuối** để xử lý sau các mục thuộc lớp d.
+- Entries of distance `d` go to the **front** to be processed with the current layer.
+- Entries of distance `d+1` go to the **back** to be processed after level-`d` entries.
 
-Bằng cách này, deque luôn hỗ trợ lấy ứng viên có khoảng cách nhỏ nhất trong số các ứng viên hợp lệ đang chờ mà không cần sắp xếp toàn bộ bằng heap.
+In this way, the deque always yields the candidate with the smallest distance among pending valid candidates without sorting everything with a heap.
 
-### Quy tắc cập nhật (relaxation)
+### Update Rule (Relaxation)
 
-Cho `distance[u]=d` và cạnh `u→v` có trọng số w. Tính:
+Given `distance[u]=d` and edge `u→v` of weight `w`. Compute:
 
 `candidate = distance[u] + w`
 
-Nếu v chưa có khoảng cách hoặc `candidate < distance[v]`, cập nhật:
+If `v` has no distance yet or `candidate < distance[v]`, update:
 
 ~~~text
 distance[v] = candidate
@@ -74,30 +74,30 @@ else:
     deque.addLast(v)
 ~~~
 
-Nếu `candidate==distance[v]`, **không cập nhật** trong bài chỉ cần một đường ngắn nhất. Nếu cứ cập nhật bằng dấu `<=`, các chu trình trọng số 0 có thể đẩy mục vào deque liên tục mà không cải thiện kết quả.
+If `candidate==distance[v]`, **do not update** when only one shortest path is needed. Updating with `<=` allows zero-weight cycles to push entries into the deque endlessly without improving the result.
 
-### Cần hiểu chính xác “deque không giảm”
+### Understanding “Nondecreasing Deque” Precisely
 
-Một cách cài đặt an toàn lưu **cặp (đỉnh, khoảng cách tại lúc đưa vào deque)** thay vì chỉ lưu số đỉnh. Ví dụ `Entry(vertex, snapshotDistance)`.
+A safe implementation stores **pairs `(vertex, distance at insertion time)`** rather than just vertex IDs. For example, `Entry(vertex, snapshotDistance)`.
 
-Nếu sau đó đỉnh ấy được tìm ra với khoảng cách nhỏ hơn, bản ghi cũ là **stale (lỗi thời)**. Khi lấy đầu deque:
+If that vertex is later reached with a smaller distance, the older record becomes **stale**. Upon popping from the front of the deque:
 
 ~~~text
 entry = deque.removeFirst()
 
 if entry.snapshotDistance != distance[entry.vertex]:
-    continue                 // Bỏ mục cũ.
+    continue                 // Skip stale entry.
 ~~~
 
-Cách này cho phép cùng một đỉnh xuất hiện tạm thời nhiều lần trong deque mà vẫn giữ phép xử lý đúng. Những mục hợp lệ còn chờ được xử lý theo thứ tự mức khoảng cách không giảm; mục cũ bị bỏ mà không duyệt các cạnh của nó. Có thể triển khai bằng deque chỉ lưu đỉnh với một invariant phù hợp, nhưng cặp snapshot rõ ràng và dễ kiểm thử hơn.
+This allows the same vertex to appear temporarily multiple times in the deque while keeping processing accurate. Valid pending entries are processed in nondecreasing distance-level order; stale entries are skipped without scanning their edges. One can implement a vertex-only deque with a suitable invariant, yet snapshot pairs are clearer and easier to test.
 
-**Không dùng mảng visited để khóa đỉnh ngay khi vừa enqueue.** Đỉnh có thể được phát hiện trước qua đường chi phí 1, rồi được cải thiện còn 0 qua một cạnh miễn phí. Nếu chặn mọi lần cập nhật sau phát hiện đầu tiên, đáp án sẽ sai.
+**Never use a `visited` array to lock a vertex immediately upon enqueuing.** A vertex can be discovered first via a cost-1 path and later improved to 0 via a free edge. Blocking updates after first discovery yields wrong answers.
 
-## 3. Một ví dụ đầy đủ có đỉnh cô lập
+## 3. Complete Example with an Isolated Vertex
 
-Xét đồ thị **có hướng** 8 đỉnh và các cung sau, theo thứ tự được khai báo:
+Consider a **directed** graph with 8 vertices and the following arcs, in declared order:
 
-| Cung | Trọng số |
+| Arc | Weight |
 | --- | ---: |
 | 0→1 | 1 |
 | 0→2 | 0 |
@@ -110,47 +110,47 @@ Xét đồ thị **có hướng** 8 đỉnh và các cung sau, theo thứ tự �
 | 5→6 | 1 |
 | 1→6 | 1 |
 
-Đỉnh **7 không có cạnh**. Nguồn là `s=0`.
+Vertex **7 has no edges**. Source is `s=0`.
 
-### Bước khởi đầu
+### Initial Steps
 
 ~~~text
 distance = [0,-1,-1,-1,-1,-1,-1,-1]
 deque = [(0,0)]
 ~~~
 
-Lấy đỉnh 0:
+Pop vertex 0:
 
-- Xét `0→1` có w=1: `distance[1]=1`, đưa `(1,1)` vào cuối.
-- Xét `0→2` có w=0: `distance[2]=0`, đưa `(2,0)` vào đầu.
+- Inspect `0→1` with `w=1`: `distance[1]=1`, push `(1,1)` to the back.
+- Inspect `0→2` with `w=0`: `distance[2]=0`, push `(2,0)` to the front.
 
-Deque sau bước này:
+Deque after this step:
 
 ~~~text
 front [(2,0), (1,1)] back
 ~~~
 
-Vì `(2,0)` ở đầu, thuật toán xử lý 2 trước 1 dù 1 được phát hiện sớm hơn.
+Because `(2,0)` is at the front, the algorithm processes 2 before 1 even though 1 was discovered earlier.
 
-Lấy đỉnh 2, xét:
+Pop vertex 2, inspect:
 
-- `2→1` có w=0, tạo `candidate=0` **nhỏ hơn** khoảng cách cũ `distance[1]=1`. Cập nhật `distance[1]=0`, `parent[1]=2` và thêm `(1,0)` vào đầu deque.
-- `2→4` có w=1, gán `distance[4]=1`, đưa `(4,1)` vào cuối.
+- `2→1` with `w=0`, giving `candidate=0` **smaller** than old `distance[1]=1`. Update `distance[1]=0`, `parent[1]=2`, and push `(1,0)` to the front of the deque.
+- `2→4` with `w=1`, setting `distance[4]=1`, pushing `(4,1)` to the back.
 
-Lúc này deque chứa cả bản ghi mới `(1,0)` lẫn bản ghi cũ `(1,1)`. Khi `(1,1)` được lấy ra sau, kiểm tra snapshot phát hiện nó lỗi thời và **bỏ qua**.
+Now the deque contains both the new record `(1,0)` and the old record `(1,1)`. When `(1,1)` is popped later, the snapshot check sees it is stale and **skips it**.
 
-Tiếp tục xử lý các cung còn lại sẽ cho:
+Continuing through the remaining arcs gives:
 
 ~~~text
 distance = [0,0,0,1,1,1,1,-1]
 parent   = [-1,2,0,1,2,3,1,-1]
 ~~~
 
-Đường ngắn nhất từ 0 đến 1 theo chi phí là `0→2→1`, có **2 cạnh** nhưng **chi phí 0**. Đường 0→2→1→6 có **3 cạnh**, tổng chi phí **1**. Đỉnh 7 không thể tới nên `distance[7]=-1` và đường đi trả về là `[]`.
+The shortest path from 0 to 1 by cost is `0→2→1`, having **2 edges** yet **cost 0**. Path `0→2→1→6` has **3 edges**, total cost **1**. Vertex 7 is unreachable, so `distance[7]=-1` and its returned path is `[]`.
 
-### Bảng so sánh với BFS thường
+### Comparison Table with Regular BFS
 
-| Đích | Khoảng cách theo tổng trọng số 0/1 | Ít cạnh nhất (bỏ qua trọng số) |
+| Target | 0/1 Total-Weight Distance | Fewest Edges (Ignoring Weights) |
 | ---: | ---: | ---: |
 | 0 | 0 | 0 |
 | 1 | 0 | 1 |
@@ -159,11 +159,11 @@ parent   = [-1,2,0,1,2,3,1,-1]
 | 4 | 1 | 2 |
 | 5 | 1 | 3 |
 | 6 | 1 | 2 |
-| 7 | Không thể tới | Không thể tới |
+| 7 | Unreachable | Unreachable |
 
-**Hai câu hỏi khác nhau, hai kết quả có thể khác nhau.** Đừng dùng kết quả BFS thường để kiểm chứng trực tiếp tổng chi phí tối ưu, trừ khi **tất cả trọng số đều bằng 1**.
+**Different questions can have different answers.** Never use regular BFS results to directly validate minimum total cost, unless **all weights equal 1**.
 
-## 4. Giả mã 0–1 BFS một nguồn
+## 4. Single-Source 0–1 BFS Pseudocode
 
 ~~~text
 ALGORITHM ZERO_ONE_BFS(graph, source)
@@ -203,78 +203,78 @@ ALGORITHM ZERO_ONE_BFS(graph, source)
 END ALGORITHM
 ~~~
 
-**INF** biểu thị khoảng cách chưa biết. Trong Java ở mục 8, để tiện in kết quả, ta dùng **-1** là “chưa tới được” và kiểm tra riêng `old==-1` trước phép so sánh. Với trọng số 0/1 không âm, mọi khoảng cách hợp lệ đều không âm nên -1 không gây lẫn lộn.
+**INF** denotes unknown distance. In the Java code in Section 8, for convenient printing, we use **`-1`** as “unreachable” and check `old==-1` separately before comparing. With nonnegative 0/1 weights, all valid distances are nonnegative so `-1` causes no ambiguity.
 
-Điều kiện cải thiện:
+Improvement condition:
 
 ~~~text
 old == -1 OR candidate < old
 ~~~
 
-Nếu không cải thiện, không đưa thêm một mục deque; nếu bằng nhau, không sửa parent. Phương pháp này tìm **một** nghiệm ngắn nhất; nếu cần **tất cả đường đi ngắn nhất**, phải dùng thêm logic và chú ý chu trình 0.
+If there is no improvement, do not push another deque entry; on ties, do not modify `parent`. This method finds **one** shortest solution; if **all shortest paths** are needed, extra logic is required and zero-weight cycles must be handled carefully.
 
-### Có nên đánh dấu đã thăm khi nào?
+### When Should `visited` Be Marked?
 
-BFS thường (mọi cạnh chi phí 1) có thể đánh dấu ngay khi enqueue, vì lần khám phá đầu đã là tối ưu. Nhưng **0–1 BFS không được khóa một đỉnh tại lần enqueue đầu**: đường `0→1` chi phí 1 và `0→2→1` chi phí 0 là phản ví dụ.
+Regular BFS (all edges cost 1) can mark immediately upon enqueuing, because the first discovery is already optimal. Yet **0–1 BFS must not lock a vertex upon first enqueue**: path `0→1` costing 1 and `0→2→1` costing 0 is a counterexample.
 
-Có thể sử dụng trạng thái “đã chốt” khi **lấy ra theo thứ tự khoảng cách tối thiểu** đúng kiểu Dijkstra; khi đó cần bảo đảm invariant chốt và không làm sai quá trình relax. Ví dụ Java không cần `visited`: nó cập nhật khi giảm được khoảng cách và loại bản ghi stale.
+A “settled” state can be used **when popping in minimum-distance order** just like Dijkstra; then you must preserve the settling invariant and not break relaxation. The Java example does not need `visited`: it updates whenever distance decreases and discards stale entries.
 
-## 5. Chứng minh đúng
+## 5. Correctness Proof
 
-### 5.1. Khoảng cách được gán luôn có đường đi thực
+### 5.1. Assigned Distances Always Have an Actual Path
 
-Ban đầu nguồn s có khoảng cách 0 ứng với đường đi rỗng. Mỗi lần relax từ đỉnh u theo cạnh `u→v` có trọng số w, nếu có một đường đi đến u với chi phí `distance[u]`, nối thêm cạnh sẽ tạo đường đến v với chi phí `distance[u]+w`. Vì vậy mọi giá trị hữu hạn `distance[v]` được gán đều là **chi phí của một đường đi hợp lệ**, không thể tự nhiên thấp hơn tối ưu thật.
+Initially source `s` has distance 0 corresponding to the empty path. Each relaxation from `u` along edge `u→v` of weight `w`, given a path to `u` costing `distance[u]`, appends the edge to form a path to `v` costing `distance[u]+w`. Thus every assigned finite `distance[v]` is the **cost of a valid path**, never mysteriously lower than the true optimum.
 
-### 5.2. Các mục hợp lệ được xử lý theo khoảng cách không giảm
+### 5.2. Valid Entries Are Processed in Nondecreasing Distance Order
 
-Giả sử mục hợp lệ được lấy ở mức d. Vì mọi trọng số chỉ 0/1, các cập nhật từ đó có mức **d hoặc d+1**. Mục mức d đặt vào đầu deque, mục mức d+1 đặt vào cuối. Khi bắt đầu, deque chỉ có mức 0, nên bằng quy nạp deque duy trì thứ tự các mức không giảm cho các mục đang có hiệu lực; những bản ghi stale không thay đổi thứ tự xử lý của các mục hợp lệ vì chúng bị bỏ qua.
+Suppose a valid entry is popped at level `d`. Since all weights are only 0/1, updates from it have level **`d` or `d+1`**. Level-`d` entries go to the front of the deque, and level-`(d+1)` entries go to the back. Initially the deque has only level 0, so by induction the deque preserves nondecreasing level order among valid entries; stale entries do not alter the processing order of valid entries because they are skipped.
 
-Chính tính chất này làm deque thay được heap: nó xử lý các mức chi phí theo thứ tự giống Dijkstra, trong đó các cạnh 0 không tăng mức và các cạnh 1 chỉ chuyển sang mức tiếp theo.
+This exact property lets the deque replace a heap: it processes cost levels in Dijkstra-like order, where 0-edges stay in the current level and 1-edges advance to the next level.
 
-### 5.3. Khi một đỉnh được xử lý ở mức nhỏ nhất, không thể còn đường tốt hơn
+### 5.3. When a Vertex Is Processed at Minimum Level, No Better Path Remains
 
-Giả sử u được lấy khỏi deque ở khoảng cách d và tồn tại đường đi từ s đến u có chi phí `d'<d`. Trên đường ấy, xét lần đầu một đỉnh chưa được xử lý ở mức khoảng cách tối ưu; đỉnh đứng trước nó đã có khoảng cách tối ưu và được xử lý trước theo thứ tự không giảm, nên đã relax cạnh dẫn tới nó với chi phí không lớn hơn chi phí của tiền tố đường tối ưu. Lặp lập luận cho các tiền tố cho thấy u phải được phát hiện/được xử lý ở mức không quá `d'` trước khi đến d. Mâu thuẫn.
+Suppose `u` is popped from the deque at distance `d` and there existed a path from `s` to `u` costing `d'<d`. Along that path, consider the first vertex not yet processed at its optimal distance level; its predecessor already had its optimal distance and was processed earlier in nondecreasing order, so it relaxed the edge leading to it with cost no greater than the optimal path's prefix. Repeating this along prefixes shows `u` must have been discovered/processed at level at most `d'` before reaching `d`—a contradiction.
 
-Do đó, cách lấy đầu deque cùng phép relax là hợp lệ: mọi đỉnh tới được cuối cùng nhận khoảng cách tối ưu.
+Therefore, popping from the front of the deque with relaxation is valid: every reachable vertex eventually receives its optimal distance.
 
-### 5.4. Tính đầy đủ và kết thúc
+### 5.4. Completeness and Termination
 
-Mỗi đường đi hợp lệ từ s có thể được xem như chuỗi cạnh. Từ nguồn, các cạnh đi ra được xét; mỗi lần cải thiện khoảng cách của một đỉnh thì đỉnh được đưa vào deque, vì thế các đường có thể mang lại cải thiện sẽ được xét tiếp. Đỉnh không tới được không bao giờ được relax và giữ -1.
+Every valid path from `s` is a sequence of edges. Starting from the source, outgoing edges are examined; each time a vertex's distance improves, it is pushed into the deque, so paths that can yield further improvements continue to be explored. Unreachable vertices are never relaxed and remain `-1`.
 
-Các trọng số không âm, khoảng cách hữu hạn được cập nhật **giảm nghiêm ngặt**, nên thuật toán không cập nhật lặp vô hạn chỉ vì chu trình trọng số 0. Trong 0–1 BFS, thứ tự deque theo mức làm mỗi đỉnh được xử lý ở mức tối ưu và các lần đề xuất cải thiện là hữu hạn; quá trình kết thúc.
+Weights are nonnegative and finite distances update **strictly decreasingly**, so the algorithm cannot update forever due to zero-weight cycles. In 0–1 BFS, level ordering in the deque ensures each vertex is processed at its optimal level and proposed improvements are finite; the process terminates.
 
-### 5.5. Khi nào có thể dừng sớm?
+### 5.5. When Can We Stop Early?
 
-Nếu chỉ cần **giá trị khoảng cách từ nguồn s tới đích t**, có thể dừng khi t được **lấy khỏi deque với snapshot còn đúng** (và trở thành mục có khoảng cách tối thiểu). Không được dừng đơn giản ngay **khi lần đầu enqueue t**, vì t có thể bị cải thiện từ 1 về 0 sau đó.
+If only the **distance value from source `s` to target `t`** is needed, we can stop when `t` is **popped from the deque with a still-valid snapshot** (becoming the minimum-distance entry). Never stop simply **upon first enqueuing `t`**, because `t` may still be improved from 1 down to 0 afterward.
 
-Nếu trả cả mảng khoảng cách của tất cả đỉnh hoặc cần phân tích mọi đường ngắn nhất, hãy chạy cho tới khi deque rỗng. Các mảng tại thời điểm dừng sớm có thể chứa khoảng cách **chưa tối ưu** cho đỉnh khác.
+If returning the entire distance array for all vertices or analyzing all shortest paths, run until the deque empties. The arrays at an early-stop point may still contain **non-optimal** distances for other vertices.
 
-## 6. Độ phức tạp: vì sao O(V+E)?
+## 6. Complexity: Why `O(V+E)`?
 
-Gọi `V` là số đỉnh và `E` là số cạnh/cung.
+Let `V` be the number of vertices and `E` the number of edges/arcs.
 
-- Tạo danh sách kề: **O(V+E)** thời gian và bộ nhớ.
-- Khởi tạo khoảng cách, cha: **O(V)**.
-- Thêm/lấy đầu hay cuối `ArrayDeque`: **O(1) trung bình mỗi thao tác**.
-- Với quy tắc relax đúng và thứ tự deque khi trọng số 0/1, mỗi đỉnh được xử lý hữu ích ở khoảng cách tối ưu; các mục cũ bị phát hiện stale, tổng số mục phát sinh chỉ tương ứng với các lần relax thành công, bị chặn bởi O(V+E).
-- Mỗi danh sách kề chỉ cần được duyệt ở các lần xử lý hữu ích; tổng là **O(E)**.
-- Tổng thuật toán: **O(V+E)** thời gian, **O(V+E)** bộ nhớ tính cả đồ thị và deque; riêng hai mảng `distance,parent` có **O(V)**.
+- Building adjacency lists: **`O(V+E)`** time and memory.
+- Initializing distances and parents: **`O(V)`**.
+- Adding/removing at front or back of `ArrayDeque`: **`O(1)` amortized per operation**.
+- With proper relaxation and the 0/1 deque order, each vertex is usefully processed at its optimal distance; older entries are caught as stale, and the total entries pushed corresponds only to successful relaxations, bounded by `O(V+E)`.
+- Each adjacency list is scanned only during useful pops; total **`O(E)`**.
+- Overall algorithm: **`O(V+E)`** time, **`O(V+E)`** memory including graph and deque; the `distance,parent` arrays alone take **`O(V)`**.
 
-Một cách nhìn khác: 0–1 BFS là **Dijkstra chuyên biệt** với tập trọng số {0,1}. Không phải dùng cây heap có chi phí O(log V) cho từng thao tác vì khoảng cách của các ứng viên chờ chỉ nằm ở hai lớp liên tiếp.
+Another perspective: 0–1 BFS is **specialized Dijkstra** for weight set `{0,1}`. There is no need for a heap tree costing `O(log V)` per operation because pending candidate distances span only two consecutive levels.
 
-### Các cạm bẫy khi phân tích
+### Pitfalls in Analysis
 
-**Không kết luận rằng queue luôn chứa đúng một mục cho mỗi đỉnh** trong phiên bản dùng snapshot. Một đỉnh có thể tồn tại tạm thời dưới hai mức chi phí; mục cũ sẽ bị bỏ. Do đó hãy tính cả chi phí deque chứ không mặc định nó luôn dài ≤V ở từng thời điểm.
+**Do not conclude the queue always holds at most one entry per vertex** in the snapshot version. A vertex can temporarily exist at two cost levels; the stale one will be discarded. Account for the deque cost rather than assuming its length is always `≤V` at every instant.
 
-**Đếm một trạng thái hay một đỉnh:** đồ thị có cạnh song song tạo nhiều phép xem cạnh, nhưng chỉ relax khi cải thiện nghiêm ngặt. Các cạnh có trọng số 0 nối thành chu trình không làm khoảng cách giảm âm.
+**Counting states versus vertices:** graphs with parallel edges cause multiple edge checks, yet relax only on strict improvement. Zero-weight edges forming cycles never push distances negative.
 
-**Không nhầm O(V+E) với O(V²):** nếu duyệt hàng xóm bằng ma trận kề V×V, chi phí đọc các vị trí có thể tăng thành O(V²). Với đồ thị thưa và danh sách kề, O(V+E) là lợi thế lớn.
+**Do not confuse `O(V+E)` with `O(V²)`:** scanning neighbors via a `V×V` adjacency matrix increases lookup cost to `O(V²)`. For sparse graphs with adjacency lists, `O(V+E)` is a major advantage.
 
-**Bộ nhớ đỉnh lớn:** danh sách kề Java có nhiều danh sách và đối tượng; nếu V,E rất lớn có thể dùng CSR hoặc các mảng cạnh để tiết kiệm overhead, nhưng cách relax 0–1 BFS vẫn vậy.
+**High-vertex-count memory:** Java adjacency lists have many list and object allocations; if `V,E` are huge, CSR or flat edge arrays save overhead, while the 0–1 BFS relaxation logic remains the same.
 
-## 7. Phục dựng đường đi ngắn nhất
+## 7. Reconstructing Shortest Paths
 
-Mỗi khi relax `u→v` thành công, đặt `parent[v]=u`. Sau khi thuật toán chạy xong, nếu `distance[t]>=0`, bắt đầu từ t rồi lần ngược parent cho tới -1; đảo dãy để có một đường từ nguồn tới t.
+Whenever relaxing `u→v` succeeds, set `parent[v]=u`. After the algorithm finishes, if `distance[t]>=0`, start from `t` and trace `parent` back to `-1`; reverse the sequence to get a path from source to `t`.
 
 ~~~text
 FUNCTION PATH_TO(target)
@@ -294,27 +294,27 @@ FUNCTION PATH_TO(target)
 END FUNCTION
 ~~~
 
-Với ví dụ, `parent[1]=2` và `parent[2]=0` nên `pathTo(1)=[0,2,1]`. Chi phí đường này là `w(0,2)+w(2,1)=0`, khớp `distance[1]=0`.
+In the example, `parent[1]=2` and `parent[2]=0`, so `pathTo(1)=[0,2,1]`. Its path cost is `w(0,2)+w(2,1)=0`, matching `distance[1]=0`.
 
-**Trường hợp nguồn trùng đích:** `pathTo(s)=[s]`, có 1 đỉnh, **0 cạnh** và tổng chi phí 0. **Đỉnh không tới được:** trả `[]`. Đây là hai tình huống khác nhau.
+**Source equals target:** `pathTo(s)=[s]`, having 1 vertex, **0 edges**, and total cost 0. **Unreachable vertex:** returns `[]`. These are two distinct cases.
 
-**Nhiều đường tối ưu:** nếu có một đường chi phí 1 qua ba cạnh và đường chi phí 1 qua năm cạnh, hai đường đều tối ưu theo **chi phí**. Quy tắc cập nhật nghiêm ngặt `candidate<old` giữ đường xuất hiện trước; nó **không bảo đảm đường ít cạnh nhất trong các đường cùng chi phí** hoặc từ điển nhỏ nhất.
+**Multiple optimal paths:** if a path of cost 1 takes three edges and another path of cost 1 takes five edges, both are optimal by **cost**. The strict `candidate<old` rule keeps whichever appeared earlier; it **does not guarantee the fewest-edge path among equal-cost paths** or the lexicographically smallest path.
 
-**Chu trình trọng số 0:** vẫn có thể tồn tại vô số *walks* chi phí tối ưu do đi vòng nhiều lần qua chu trình 0. 0–1 BFS với parent chỉ trả **một đường đi cụ thể**, không liệt kê mọi walk. Nếu đề yêu cầu đếm đường ngắn nhất, phải định nghĩa đường đơn, walk hoặc đếm đường theo cạnh và xem xét chu trình 0; cách cộng số đường của BFS không trọng số **không được áp dụng máy móc**.
+**Zero-weight cycles:** infinitely many optimal-cost *walks* can still exist by looping around 0-cycles arbitrarily often. 0–1 BFS with `parent` returns only **one concrete path**, not all walks. If a problem asks to count shortest paths, clarify simple paths vs walks vs edge-distinct paths and handle 0-cycles; unweighted BFS's path-counting addition **must not be applied blindly**.
 
-## 8. Java 17+: 0–1 BFS chạy độc lập và kiểm thử
+## 8. Java 17+: Standalone 0–1 BFS and Testing
 
-Chương trình sau dùng:
+The program below uses:
 
-- `Graph` với danh sách kề, có lựa chọn **directed/undirected** và kiểm tra đầu mút cùng trọng số `0/1`.
-- `Entry(vertex,snapshot)` để loại mục deque lỗi thời.
-- `solve(graph,source)` trả khoảng cách và mảng cha; `pathTo` dựng một đường chi phí nhỏ nhất.
-- `multiSourceDistances` khởi tạo nhiều nguồn cùng chi phí 0.
-- `hopDistances` là BFS thường bỏ qua trọng số để cho thấy **mục tiêu ít cạnh nhất khác tổng chi phí nhỏ nhất**.
-- `bellmanFordReference` sử dụng phép nới lỏng lặp n-1 vòng để kiểm tra khoảng cách độc lập trên đồ thị nhỏ.
-- `crossCheck` dùng seed cố định tạo 200 đồ thị có thể có hướng/vô hướng, khuyên, cạnh song song, kiểm tra khoảng cách và tính hợp lệ của đường đi.
+- `Graph` with adjacency lists, a **directed/undirected** option, and validation of endpoints and `0/1` weights.
+- `Entry(vertex,snapshot)` to discard stale deque entries.
+- `solve(graph,source)` returning distances and parent array; `pathTo` constructs a minimum-cost path.
+- `multiSourceDistances` initializing multiple sources simultaneously at cost 0.
+- `hopDistances`, regular BFS ignoring weights to show **fewest edges differs from minimum total cost**.
+- `bellmanFordReference`, performing `n-1` edge-relaxation rounds to independently verify distances on small graphs.
+- `crossCheck` using a fixed seed to generate 200 directed/undirected graphs with self-loops and parallel edges, checking distances and path validity.
 
-Tạo tệp **`ZeroOneBfsDemo.java`**:
+Create file **`ZeroOneBfsDemo.java`**:
 
 ~~~java
 import java.util.ArrayDeque;
@@ -409,7 +409,7 @@ public class ZeroOneBfsDemo {
             int u = entry.vertex();
 
             if (entry.snapshot() != distance[u]) {
-                continue; // Khoảng cách của mục cũ đã lỗi thời.
+                continue; // Distance of old entry is stale.
             }
 
             for (Edge edge : g.adjacency.get(u)) {
@@ -441,7 +441,7 @@ public class ZeroOneBfsDemo {
         return run(graph, sources).distance();
     }
 
-    // BFS thường: MỖI cạnh được tính là 1 bước.
+    // Regular BFS: EVERY edge counts as 1 step.
     private static int[] hopDistances(Graph g, int source) {
         int n = g.size();
         if (source < 0 || source >= n) {
@@ -465,7 +465,7 @@ public class ZeroOneBfsDemo {
         return hops;
     }
 
-    // Oracle độc lập: n-1 vòng relax cạnh, dùng bản sao đồng thời.
+    // Independent oracle: n-1 edge-relaxation rounds using synchronous copy.
     private static int[] bellmanFordReference(
             Graph g, int source) {
         int n = g.size();
@@ -631,14 +631,14 @@ public class ZeroOneBfsDemo {
 }
 ~~~
 
-Biên dịch và chạy với **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ~~~bash
 javac ZeroOneBfsDemo.java
 java ZeroOneBfsDemo
 ~~~
 
-**Đầu ra xác định:**
+**Deterministic output:**
 
 ~~~text
 mainDist=[0, 0, 0, 1, 1, 1, 1, -1]
@@ -657,45 +657,45 @@ emptyGraphSize=0
 crossCheck=PASS (200 graphs)
 ~~~
 
-### Giải thích kết quả Java
+### Explaining the Java Output
 
-**`mainDist`:** 0 đến 1 có chi phí 0 qua hai cạnh miễn phí `0→2→1`. Các đỉnh 3,4,5,6 có chi phí nhỏ nhất là 1. Đỉnh 7 cô lập, do đó -1.
+**`mainDist`:** 0 to 1 costs 0 via two free edges `0→2→1`. Vertices 3, 4, 5, 6 have minimum cost 1. Vertex 7 is isolated, hence `-1`.
 
-**`mainPath6`:** `0→2→1→6` có các trọng số `0+0+1=1`; đường đi hợp lệ và đạt `distance[6]=1`.
+**`mainPath6`:** `0→2→1→6` has weights `0+0+1=1`; a valid path attaining `distance[6]=1`.
 
-**`mainMulti`:** chọn các nguồn 0 và 4. Vì `4→3` có trọng số 0 và `3→5` có trọng số 0, các đỉnh 3 và 5 đạt khoảng cách 0 tới nguồn gần nhất; đỉnh 6 vẫn cần 1.
+**`mainMulti`:** choosing sources 0 and 4. Since `4→3` has weight 0 and `3→5` has weight 0, vertices 3 and 5 achieve distance 0 to the nearest source; vertex 6 still requires 1.
 
-**`fewestEdgesTo1=1` vs `zeroOneCostTo1=0`:** cùng một đồ thị nhưng hai mục tiêu khác nhau, đúng như ví dụ đầu bài.
+**`fewestEdgesTo1=1` vs `zeroOneCostTo1=0`:** same graph, two different objectives, matching the opening example.
 
-**`undirectedDist`:** danh sách cạnh vô hướng được thêm ở **hai chiều**, nên kết quả khoảng cách từ 0 tới tất cả đỉnh là `[0,1,1,1,1]`. Đường `0→1→2→3` dùng 3 cạnh nhưng chi phí chỉ 1.
+**`undirectedDist`:** undirected edges are added in **both directions**, so distances from 0 to all vertices are `[0,1,1,1,1]`. Path `0→1→2→3` uses 3 edges yet costs only 1.
 
-**`loopsAndParallelDist`:** khuyên 0→0 trọng số 0 và cung 2→1 trọng số 0 tạo chu trình miễn phí; không được đưa vào deque mãi do chỉ cập nhật khi `candidate<old`. Hai cung song song 0→1 có trọng số 1 và 0; cạnh 0 giúp giảm khoảng cách của 1 xuống 0.
+**`loopsAndParallelDist`:** self-loop `0→0` weight 0 and arc `2→1` weight 0 form free cycles; they do not keep getting pushed into the deque because updates occur only when `candidate<old`. Two parallel arcs `0→1` have weights 1 and 0; the 0-edge lowers vertex 1's distance to 0.
 
-**`reverseFrom6To0=-1`:** đồ thị có hướng, từ 6 không có đường quay về 0.
+**`reverseFrom6To0=-1`:** directed graph; from 6 there is no path back to 0.
 
-**`crossCheck`:** 200 đồ thị nhỏ dùng seed cố định, có thể có khuyên và cạnh song song; chương trình so khoảng cách một nguồn với Bellman–Ford tham chiếu, kiểm tra các cạnh của đường `parent` và chi phí đường, rồi so kết quả multi-source với min của hai lần Bellman–Ford. Nếu sai, chương trình ném `AssertionError` trước khi in PASS.
+**`crossCheck`:** 200 small graphs using a fixed seed, possibly containing self-loops and parallel edges; compares single-source distances against reference Bellman–Ford, checks `parent` path edges and path cost, and compares multi-source results against the min of two Bellman–Ford runs. If wrong, throws `AssertionError` before printing `PASS`.
 
-### Những giới hạn triển khai
+### Implementation Limitations
 
-Đồ thị n=0 có thể tạo và in kích thước 0, nhưng **không thể gọi `solve(graph,0)`** vì không có đỉnh nguồn hợp lệ. Hàm `multiSourceDistances` nhận mảng nguồn rỗng và trả tất cả -1; với đồ thị rỗng và nguồn rỗng, trả mảng rỗng.
+An `n=0` graph can be constructed and its size 0 printed, yet **`solve(graph,0)` cannot be called** because there is no valid source vertex. `multiSourceDistances` accepts an empty source array and returns all `-1`; with an empty graph and empty sources, it returns an empty array.
 
-Mọi trọng số phải đúng 0/1. Constructor cố ý ném `IllegalArgumentException` khi có đầu mút ngoài phạm vi hoặc trọng số không hợp lệ; không âm thầm sửa 2 thành 1 hay -1 thành 0.
+All weights must be strictly `0/1`. The constructor intentionally throws `IllegalArgumentException` on out-of-range endpoints or invalid weights; it never silently clamps 2 to 1 or -1 to 0.
 
-## 9. Vì sao oracle Bellman–Ford dùng n−1 vòng là đủ?
+## 9. Why Is `n−1` Rounds Enough for the Bellman–Ford Oracle?
 
-Trên đồ thị có **trọng số không âm**, bất kỳ đường đi ngắn nhất nào cũng có thể thay bằng một **đường đi đơn** (không lặp đỉnh) mà **không tăng chi phí**: nếu có chu trình, bỏ chu trình với tổng trọng số ≥0 sẽ không tệ hơn. Một đường đi đơn có tối đa **n−1 cạnh**.
+On graphs with **nonnegative weights**, any shortest path can be replaced by a **simple path** (not repeating vertices) without **increasing cost**: if there is a cycle, dropping a cycle with total weight `≥0` is no worse. A simple path has at most **`n−1` edges**.
 
-Hàm tham chiếu dùng một mảng trước vòng và một bản sao cập nhật đồng thời:
+The reference function uses a previous-round array and a simultaneously updated copy:
 
 `d_next[v] = min(d_previous[v], d_previous[u]+w(u,v))`
 
-cho các cạnh `u→v`. Sau vòng thứ k, các chi phí đúng cho các đường dùng **không quá k cạnh**; n-1 vòng đủ cho tối ưu. Trong ví dụ có trọng số 0, nếu có đường đi chu trình 0 cho cùng chi phí, vẫn tồn tại đường đơn không tệ hơn, nên lập luận còn đúng.
+for arcs `u→v`. After round `k`, costs are exact for paths using **at most `k` edges**; `n-1` rounds suffice for the optimum. When weight-0 cycles yield equal-cost paths, a simple path that is no worse still exists, so the argument holds.
 
-Đây là **oracle kiểm thử** với độ phức tạp có thể O(V(V+E)), chậm hơn 0–1 BFS. Việc hai thuật toán đồng ý ở 200 đồ thị là tín hiệu tốt về triển khai; **chứng minh tính đúng** vẫn dựa vào invariant deque và relaxation.
+This is a **testing oracle** with complexity potentially `O(V(V+E))`, slower than 0–1 BFS. Agreement on 200 graphs is a strong signal for the implementation; **proof of correctness** still rests on the deque and relaxation invariants.
 
-## 10. 0–1 BFS nhiều nguồn
+## 10. Multi-Source 0–1 BFS
 
-Nếu cần khoảng cách từ **nguồn gần nhất** trong một tập S, không phải chạy BFS riêng cho từng nguồn rồi cộng kết quả. Khởi tạo **tất cả nguồn có distance 0** và đưa chúng vào deque trước khi relax:
+If distances from the **nearest source** in a set `S` are needed, do not run BFS separately for each source and combine results. Initialize **all sources to distance 0** and push them into the deque before relaxing:
 
 ~~~text
 distance[v] <- INF for every vertex
@@ -711,28 +711,28 @@ WHILE deque not empty:
     apply usual zero-one BFS relaxation
 ~~~
 
-Vì tất cả nguồn bắt đầu ở mức 0, kết quả là:
+Because all sources start at level 0, the result is:
 
 `distance[v]=min_{s∈S} dist(s,v)`
 
-Thứ tự đưa các nguồn vào deque không làm thay đổi giá trị khoảng cách nhỏ nhất; nó có thể thay đổi đường đi được chọn khi hòa.
+The order in which sources are pushed into the deque does not alter minimum distance values; it can alter which path is chosen on ties.
 
-**Nguồn trùng:** chỉ đưa một lần. **Tập nguồn rỗng:** không có đỉnh nào được phát hiện, mọi khoảng cách là -1. **Nguồn ngoài phạm vi:** báo lỗi đầu vào.
+**Duplicate sources:** push only once. **Empty source set:** no vertex is discovered, all distances are `-1`. **Out-of-range source:** input error.
 
-Nếu có k nguồn, khởi tạo tốn O(k), phần duyệt vẫn O(V+E). Nhiều nguồn giúp tiết kiệm khi cần khoảng cách tới nguồn gần nhất trên cùng một đồ thị.
+With `k` sources, initialization takes `O(k)` and traversal remains `O(V+E)`. Multi-source saves work when needing distances to the nearest source on the same graph.
 
-**Khác biệt giữa “một đường từ nguồn bất kỳ” và “đi qua mọi nguồn”:** multi-source giải câu hỏi **min trên các nguồn**, không tìm đường phải đi qua hết các nguồn.
+**Difference between “a path from any source” and “visiting all sources”:** multi-source solves the **min over sources** query, not finding a route that passes through every source.
 
-## 11. Áp dụng trên lưới, mê cung và chuyển trạng thái
+## 11. Applications on Grids, Mazes, and State Transitions
 
-Nhiều bài toán lưới có hai kiểu di chuyển:
+Many grid problems feature two types of moves:
 
-- Đi sang ô kề phải trả **1** đơn vị.
-- Di chuyển theo một loại đường đặc biệt được **miễn phí (0)**, ví dụ đi theo băng chuyền, cổng dịch chuyển có phí 0, hoặc dùng thao tác đảo hướng không mất điểm.
+- Stepping to an adjacent cell costs **1** unit.
+- Moving along a special route is **free (0)**, such as riding a conveyor belt, a 0-cost teleport, or turning/reversing direction for free.
 
-Mỗi **ô hoặc trạng thái** là một đỉnh, mỗi thao tác hợp lệ sinh một cạnh có trọng số 0 hoặc 1. Chạy 0–1 BFS từ trạng thái bắt đầu để tìm tổng chi phí ít nhất.
+Each **cell or state** is a vertex, and each valid action creates an edge of weight 0 or 1. Run 0–1 BFS from the start state to find the minimum total cost.
 
-Ví dụ trên lưới có R hàng, C cột, nếu chỉ đi bốn hướng:
+For example, on a grid with `R` rows and `C` columns moving in four directions:
 
 ~~~text
 dr = [-1, 1, 0, 0]
@@ -747,164 +747,164 @@ For each state (r,c):
             relax((r,c) -> (nr,nc), weight)
 ~~~
 
-Nếu có hướng quay, chìa khóa hoặc số lần dùng kỹ năng miễn phí, **trạng thái có thể phải là `(r,c,direction,mask,...)`**, không chỉ tọa độ ô. Hai lần đứng trên cùng ô nhưng khác chìa khóa có thể có khả năng tiếp tục khác nhau; gộp nhầm chúng thành một đỉnh sẽ sai.
+If facing direction, keys, or remaining free-skill uses matter, **the state may need to be `(r,c,direction,mask,...)`**, not just cell coordinates. Two visits to the same cell with different keys can have different future continuations; merging them into one vertex causes wrong answers.
 
-### Ví dụ chuyển cạnh đặc biệt
+### Special Transition Example
 
-Ở một trò chơi, di chuyển qua cửa bình thường tốn 1, còn di chuyển theo “đường trượt” tốn 0. Một lộ trình qua nhiều cửa trượt có thể cần nhiều bước hơn nhưng tổng chi phí thấp hơn đường đi ngắn về số cạnh. Đó là bài toán 0–1 BFS đúng nghĩa, không phải BFS thường.
+In a game, walking through a normal door costs 1, whereas sliding through a “slide” costs 0. A route using multiple slides may require more steps yet achieve a lower total cost than the shortest-step path. That is a true 0–1 BFS problem, not regular BFS.
 
-Nếu mỗi thao tác có chi phí **0,1,2** hoặc lớn hơn, không dùng 0–1 BFS trực tiếp: cần Dijkstra hoặc kỹ thuật phù hợp khác. Nếu “miễn phí” thực chất sử dụng một phiếu giới hạn số lần, hãy đưa số phiếu còn lại vào trạng thái hoặc mô hình đúng điều kiện tiêu thụ tài nguyên.
+If actions can cost **0, 1, 2**, or more, do not use 0–1 BFS directly: Dijkstra or another suitable technique is needed. If “free” actually consumes a limited voucher count, include remaining vouchers in the state or model resource consumption accurately.
 
-## 12. So sánh 0–1 BFS, BFS thường, Dijkstra và các biến thể
+## 12. Comparing 0–1 BFS, Regular BFS, Dijkstra, and Variants
 
-| Đặc điểm | BFS thường | 0–1 BFS | Dijkstra với heap |
+| Feature | Regular BFS | 0–1 BFS | Dijkstra with Heap |
 | --- | --- | --- | --- |
-| Trọng số cạnh để tối ưu tổng chi phí | Tất cả =1 | Chỉ {0,1} | Không âm tổng quát |
-| Cấu trúc lấy đỉnh | FIFO queue | Deque hai đầu | Priority queue |
-| Quy tắc đưa vào | Cuối queue | 0→đầu, 1→cuối | Theo khoảng cách tạm thời |
-| Được relax cải thiện đỉnh đã phát hiện? | Không cần nếu chỉ cạnh 1 | **Có** | Có nếu tìm đường tốt hơn |
-| Chi phí điển hình bằng danh sách kề | O(V+E) | O(V+E) | O((V+E)log V) |
-| Phục dựng đường | Parent | Parent | Parent |
-| Khi dễ dùng sai | Áp dụng cho cạnh 0 | Áp dụng cho trọng số khác 0/1 | Dùng khi có trọng số âm |
+| Edge weights to optimize total cost | All `=1` | Only `{0,1}` | General nonnegative |
+| Vertex extraction structure | FIFO queue | Double-ended deque | Priority queue |
+| Insertion rule | Back of queue | 0→front, 1→back | By tentative distance |
+| Can relaxation improve an already discovered vertex? | Unnecessary if all edges 1 | **Yes** | Yes if a better path is found |
+| Typical cost with adjacency lists | `O(V+E)` | `O(V+E)` | `O((V+E)log V)` |
+| Path reconstruction | `parent` | `parent` | `parent` |
+| Common misuse | Applying to 0-edges | Applying to weights other than 0/1 | Using with negative weights |
 
-**Dijkstra** là lựa chọn đúng cho trọng số bất kỳ **không âm**, chẳng hạn 0,1,5,100. Nó cũng giải được trường hợp 0/1 nhưng thường tốn heap không cần thiết.
+**Dijkstra** is the right choice for arbitrary **nonnegative** weights, such as 0, 1, 5, 100. It also solves the 0/1 case, though usually paying needless heap overhead.
 
-**Bellman–Ford** xử lý được cạnh trọng số âm nếu không có chu trình âm làm khoảng cách không bị chặn dưới; có chi phí cao hơn. 0–1 BFS không dành cho trọng số âm.
+**Bellman–Ford** handles negative edge weights if no negative cycle leaves distances unbounded below; at higher cost. 0–1 BFS is not for negative weights.
 
-**Dial's algorithm / bucket shortest paths** tổng quát hóa một phần ý tưởng xử lý theo lớp cho các trọng số nguyên nhỏ không âm. Nhưng với bài chỉ có hai mức 0/1, deque là cấu trúc rất đơn giản.
+**Dial's algorithm / bucket shortest paths** generalizes part of the level-processing idea to small nonnegative integer weights. Yet with only two levels 0/1, a deque is very simple.
 
-### Phản ví dụ khi có trọng số 2
+### Counterexample When Weight 2 Exists
 
 ~~~text
 s -> t       weight 2
 s -> a -> t  weights 1 and 0
 ~~~
 
-Đường qua a có tổng 1, tốt hơn cạnh trực tiếp có tổng 2. Nếu coi trọng số 2 như 1 và đưa nó vào cuối deque theo quy tắc 0/1, thuật toán **không còn bảo đảm thứ tự deque đúng**. Không được “ép” 2 thành 1 chỉ để tái sử dụng 0–1 BFS.
+The path via `a` totals 1, better than the direct edge totaling 2. Treating weight 2 like 1 and pushing it to the back of the deque under the 0/1 rule means the algorithm **no longer guarantees valid deque ordering**. Never “coerce” 2 into 1 just to reuse 0–1 BFS.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-1. **Dùng BFS thường** và đánh dấu đỉnh khi enqueue khi có cạnh trọng số 0.
-2. **Dùng stack LIFO** thay deque, phá thứ tự xử lý theo mức chi phí.
-3. **Cho cả cạnh 0 và cạnh 1 vào cuối deque**, bỏ mất ưu tiên của cạnh 0.
-4. **Cho cả hai vào đầu deque**, xử lý sai thứ tự các mức khác nhau.
-5. **Đưa đỉnh vào deque dù không có cải thiện**, làm nhiều công việc không cần thiết.
-6. **Dùng điều kiện `candidate<=distance[v]`** và thêm lại khi bằng nhau, dễ lặp vô hạn trong chu trình 0.
-7. **Khóa đỉnh tại lần phát hiện đầu**, ngăn cập nhật từ 1 xuống 0.
-8. **Không bỏ stale entry** trong cài đặt dùng snapshot, làm duyệt cạnh thừa hoặc khó chứng minh giới hạn.
-9. **Nhầm ít cạnh nhất với tổng trọng số nhỏ nhất**; có thể trả đường nhiều cạnh nhưng chi phí tốt hơn.
-10. **Nhầm 0–1 BFS với BFS hai nguồn**; tên 0–1 nói về **trọng số**, không phải số nguồn.
-11. **Quên đặt khoảng cách nguồn = 0**, khiến không có phép relax đúng.
-12. **Dùng -1 làm khoảng cách thật rồi cộng trọng số**, không phân biệt sentinel chưa tới.
-13. **Nhầm đỉnh không tới (-1) với đỉnh có chi phí 0**, nhất là khi có nhiều cạnh 0.
-14. **Cho rằng mọi cạnh trọng số 0 làm toàn bộ đồ thị có chi phí 0**, dù có những vùng chỉ qua cạnh 1 mới tới được.
-15. **Áp dụng thuật toán cho trọng số âm hoặc ≥2** mà không thay cấu trúc/tính đúng.
-16. **Tạo đồ thị vô hướng nhưng chỉ thêm một chiều**, khiến kết quả không khớp đề.
-17. **Tự thêm cạnh ngược trong đồ thị có hướng**, tạo đường không tồn tại.
-18. **Không kiểm tra ID đỉnh/trọng số trong đầu vào**, gây truy cập sai hoặc giải bài khác.
-19. **Dừng ngay khi thấy đích lần đầu**, dù còn đường miễn phí có thể cải thiện.
-20. **Không đảo chuỗi parent** khi phục dựng đường đi từ đích về nguồn.
-21. **Trả đường nguồn→nguồn là danh sách rỗng**, nhầm với đỉnh không tới.
-22. **Giả định đường ít cạnh nhất trong các đường có chi phí bằng nhau**, dù không có tie-break.
-23. **Đếm số đường ngắn nhất bằng parent duy nhất**, bỏ sót những đường đồng chi phí.
-24. **Đếm walk trên chu trình 0 mà không xác định rõ nghĩa**, có thể có vô hạn walk đồng chi phí.
-25. **Đọc ma trận kề nhưng tuyên bố tự động có O(V+E)**, bỏ qua chi phí quét ma trận.
-26. **Chạy BFS riêng từng nguồn khi chỉ cần nguồn gần nhất**, bỏ qua multi-source deque.
-27. **Cho rằng PriorityQueue bắt buộc** trong mọi bài shortest path không âm; 0–1 BFS có thể nhanh hơn cho đúng tập trọng số.
-28. **Không kiểm thử cạnh song song/khuyên/cạnh 0**, dẫn đến lỗi xuất hiện ở dữ liệu thực.
-29. **Nhầm chi phí thuật toán với số lần push vào deque** và kết luận cứ trùng đỉnh là sai.
-30. **Bỏ qua kiểm tra đường đi trả về có các cạnh thực và đúng tổng trọng số**, chỉ so mảng distance chưa đủ.
+1. **Using regular BFS** and marking vertices on enqueue when weight-0 edges exist.
+2. **Using a LIFO stack** instead of a deque, breaking cost-level order.
+3. **Pushing both 0-edges and 1-edges to the back of the deque**, losing priority for 0-edges.
+4. **Pushing both to the front of the deque**, scrambling different levels.
+5. **Pushing a vertex into the deque despite no improvement**, causing needless work.
+6. **Using `candidate<=distance[v]`** and re-pushing on ties, easily looping infinitely in 0-cycles.
+7. **Locking a vertex upon first discovery**, preventing updates from 1 down to 0.
+8. **Not skipping stale entries** in snapshot implementations, scanning redundant edges or breaking bound proofs.
+9. **Confusing fewest edges with minimum total weight**; a path with more edges can have better cost.
+10. **Confusing 0–1 BFS with bidirectional BFS**; “0–1” refers to **weights**, not number of sources.
+11. **Forgetting to set source distance `= 0`**, preventing proper relaxation from starting.
+12. **Using `-1` as a real distance and adding weights to it**, failing to separate the unreachable sentinel.
+13. **Confusing unreachable vertices (`-1`) with cost-0 vertices**, especially when many 0-edges exist.
+14. **Assuming any 0-edge makes the entire graph cost 0**, even when some regions require 1-edges to reach.
+15. **Applying the algorithm to negative weights or `≥2`** without changing structure/correctness.
+16. **Building an undirected graph by adding only one direction**, causing results not to match the specification.
+17. **Adding reverse edges in a directed graph**, creating nonexistent paths.
+18. **Not validating vertex IDs/weights in input**, causing invalid accesses or solving the wrong problem.
+19. **Stopping as soon as the target is first seen**, even when a free path could still improve it.
+20. **Forgetting to reverse the `parent` chain** when reconstructing a path from target to source.
+21. **Returning `[]` for source→source**, confusing it with unreachable vertices.
+22. **Assuming fewest edges among equal-cost paths**, despite having no tie-breaker.
+23. **Counting shortest paths via a single `parent`**, missing equal-cost alternatives.
+24. **Counting walks on 0-cycles without defining semantics**, where infinitely many equal-cost walks can exist.
+25. **Reading an adjacency matrix while claiming `O(V+E)`**, ignoring matrix scan cost.
+26. **Running BFS separately per source when only the nearest source is needed**, missing multi-source deque initialization.
+27. **Assuming `PriorityQueue` is mandatory** in all nonnegative shortest-path problems; 0–1 BFS can be faster for its weight set.
+28. **Not testing parallel edges/self-loops/0-edges**, letting bugs surface on real data.
+29. **Confusing algorithm complexity with deque push count** and concluding duplicate vertex pushes are wrong.
+30. **Skipping checks that returned paths use real edges and match total weight**, as comparing only `distance` arrays is insufficient.
 
-## 14. Các trường hợp biên và kiểm thử
+## 14. Boundary Cases and Testing
 
-| Đầu vào | Điều mong đợi |
+| Input | Expectation |
 | --- | --- |
-| Chỉ một đỉnh, không cạnh | Khoảng cách nguồn tới chính nó bằng 0, `pathTo=[source]`. |
-| Đỉnh không thể tới | Khoảng cách -1 và đường đi `[]`. |
-| Toàn cạnh trọng số 1 | Trùng khoảng cách BFS thường theo số cạnh. |
-| Toàn cạnh trọng số 0 trong vùng tới được | Mọi đỉnh trong vùng ấy có chi phí 0. |
-| Cạnh trực tiếp 1 vs hai cạnh 0+0 | Chọn đường 0+0 dù nhiều cạnh hơn. |
-| Hai cạnh song song trọng số 1 và 0 | Đường chi phí 0 tốt hơn. |
-| Khuyên trọng số 0 | Không làm giảm dưới 0, không lặp vô hạn. |
-| Chu trình trọng số 0 | Không cập nhật khi bằng, thuật toán kết thúc. |
-| Đồ thị có hướng một chiều | Không tự đi ngược cung. |
-| Đồ thị vô hướng | Phải thêm mỗi cạnh ở hai phía. |
-| Nguồn trùng trong multi-source | Chỉ khởi tạo một lần cho mỗi đỉnh. |
-| Danh sách nguồn rỗng | Toàn bộ khoảng cách -1. |
-| Đồ thị n=0, nguồn rỗng | Trả mảng rỗng theo API multi-source. |
-| Đồ thị n=0, nguồn 0 | Báo lỗi đầu vào vì không tồn tại đỉnh 0. |
-| Trọng số 2 hoặc -1 | Từ chối tại khởi tạo đồ thị. |
-| Nhiều đường đồng chi phí | Khoảng cách đúng; parent chỉ ghi một đường. |
+| Single vertex, no edges | Distance from source to itself is 0, `pathTo=[source]`. |
+| Unreachable vertex | Distance `-1` and path `[]`. |
+| All edges weight 1 | Matches regular BFS edge-count distances. |
+| All edges weight 0 in reachable region | Every vertex in that region costs 0. |
+| Direct edge 1 vs two edges 0+0 | Picks 0+0 path despite more edges. |
+| Two parallel edges weights 1 and 0 | Cost-0 path is better. |
+| Weight-0 self-loop | Does not drop below 0, no infinite loop. |
+| Weight-0 cycle | Does not update on ties, algorithm terminates. |
+| One-way directed graph | Does not traverse backward along arcs. |
+| Undirected graph | Must add each edge in both directions. |
+| Duplicate sources in multi-source | Initializes each vertex only once. |
+| Empty source list | All distances `-1`. |
+| Graph `n=0`, empty sources | Returns empty array per multi-source API. |
+| Graph `n=0`, source 0 | Input error because vertex 0 does not exist. |
+| Weight 2 or -1 | Rejected at graph construction. |
+| Multiple equal-cost paths | Exact distances; `parent` records only one path. |
 
-**Đối chiếu độc lập:** với n nhỏ, dùng thuật toán nới lỏng n-1 vòng như Bellman–Ford để tính khoảng cách chi phí tối ưu, so với 0–1 BFS ở từng đỉnh. Cần kiểm tra cả **các đường parent**, tổng trọng số, nguồn/đích, khả năng tới và multi-source. Chương trình Java thực hiện đúng các nhóm kiểm tra này trên 200 đồ thị ngẫu nhiên tái lập.
+**Independent cross-check:** for small `n`, use an `n-1`-round relaxation algorithm like Bellman–Ford to compute optimal cost distances, comparing against 0–1 BFS at every vertex. Check **`parent` paths**, total weights, source/target, reachability, and multi-source. The Java program performs these checks across 200 reproducible random graphs.
 
-## 15. Bài tập có lời giải
+## 15. Exercises with Solutions
 
-**Bài 1.** Cung `0→1` trọng số 1, `0→2` trọng số 0, `2→1` trọng số 0. Tổng chi phí nhỏ nhất từ 0 đến 1? **Lời giải:** 0 qua `0→2→1`, dù dùng hai cạnh.
+**Exercise 1.** Arcs `0→1` weight 1, `0→2` weight 0, `2→1` weight 0. Minimum total cost from 0 to 1? **Solution:** 0 via `0→2→1`, despite using two edges.
 
-**Bài 2.** Một đường có 5 cạnh đều trọng số 0. Chi phí? **Lời giải:** 0; số cạnh vẫn là 5.
+**Exercise 2.** A path has 5 edges all of weight 0. Cost? **Solution:** 0; edge count remains 5.
 
-**Bài 3.** Khi relax cạnh trọng số 0 thành công, đưa đỉnh mới vào đầu hay cuối deque? **Lời giải:** đầu deque vì khoảng cách đề xuất không tăng.
+**Exercise 3.** When relaxing a weight-0 edge succeeds, push the new vertex to the front or back of the deque? **Solution:** Front of the deque because the proposed distance does not increase.
 
-**Bài 4.** Khi relax cạnh trọng số 1 thành công? **Lời giải:** cuối deque vì khoảng cách tăng một mức.
+**Exercise 4.** When relaxing a weight-1 edge succeeds? **Solution:** Back of the deque because distance increases by one level.
 
-**Bài 5.** Đỉnh 1 được phát hiện lần đầu với chi phí 1, sau đó có đường chi phí 0. Có được cập nhật? **Lời giải:** phải cập nhật 0; đánh dấu visited khóa ngay lần đầu sẽ sai.
+**Exercise 5.** Vertex 1 is first discovered with cost 1, then a cost-0 path is found. Should it update? **Solution:** Must update to 0; locking `visited` on first encounter would be wrong.
 
-**Bài 6.** Nếu một phép relax cho chi phí đúng bằng khoảng cách hiện tại, có enqueue không? **Lời giải:** không trong thuật toán chỉ tìm một đường ngắn nhất; dùng dấu `<` nghiêm ngặt, tránh lặp chu trình 0.
+**Exercise 6.** If a relaxation yields a cost equal to the current distance, should we enqueue? **Solution:** No in an algorithm finding only one shortest path; use strict `<` to avoid looping on 0-cycles.
 
-**Bài 7.** Vì sao mục cũ có snapshot 1 của đỉnh đã giảm xuống 0 cần bỏ? **Lời giải:** nó không còn biểu diễn khoảng cách hiện tại; xử lý lại chỉ gây dư thừa, invariant xử lý theo mức trở nên khó theo dõi.
+**Exercise 7.** Why must a stale entry with snapshot 1 for a vertex already lowered to 0 be skipped? **Solution:** It no longer reflects current distance; reprocessing is redundant and obscures the level-order invariant.
 
-**Bài 8.** Với đồ thị mẫu, mảng khoảng cách từ 0? **Lời giải:** `[0,0,0,1,1,1,1,-1]`.
+**Exercise 8.** For the sample graph, what is the distance array from 0? **Solution:** `[0,0,0,1,1,1,1,-1]`.
 
-**Bài 9.** Với đồ thị mẫu, đường từ 0 đến 6 theo parent có chi phí bao nhiêu? **Lời giải:** `0→2→1→6` có trọng số 0+0+1=1.
+**Exercise 9.** For the sample graph, what is the cost of the `parent` path from 0 to 6? **Solution:** `0→2→1→6` has weights `0+0+1=1`.
 
-**Bài 10.** Đỉnh 7 cô lập có khoảng cách bao nhiêu? **Lời giải:** -1 theo quy ước không thể tới.
+**Exercise 10.** What is the distance of isolated vertex 7? **Solution:** `-1` by the unreachable convention.
 
-**Bài 11.** Trong đồ thị mẫu, BFS thường tính ít cạnh nhất từ 0 tới 1 bằng mấy? **Lời giải:** 1 nhờ cạnh trực tiếp, khác chi phí tối ưu 0 theo 0–1 BFS.
+**Exercise 11.** In the sample graph, what does regular BFS compute for fewest edges from 0 to 1? **Solution:** 1 via the direct edge, differing from optimal cost 0 in 0–1 BFS.
 
-**Bài 12.** Một khuyên `u→u` có trọng số 0 có làm thuật toán chạy mãi không? **Lời giải:** không; chi phí đề xuất bằng chi phí hiện tại, không đạt điều kiện cải thiện nghiêm ngặt.
+**Exercise 12.** Does a self-loop `u→u` of weight 0 make the algorithm run forever? **Solution:** No; the proposed cost equals the current cost, failing the strict improvement condition.
 
-**Bài 13.** Với mọi cạnh đều trọng số 1, 0–1 BFS có trả khoảng cách như BFS thường không? **Lời giải:** có, vì tổng trọng số bằng số cạnh.
+**Exercise 13.** When all edges have weight 1, does 0–1 BFS return the same distances as regular BFS? **Solution:** Yes, because total weight equals edge count.
 
-**Bài 14.** Nếu trọng số chỉ là 0 và 2, có áp dụng code 0–1 BFS nguyên xi không? **Lời giải:** không theo đặc tả. Cần mô hình/thuật toán đúng như Dijkstra; không tự ép 2 thành 1.
+**Exercise 14.** If weights are only 0 and 2, can 0–1 BFS code be applied verbatim? **Solution:** Not per specification. Use a proper model/algorithm like Dijkstra; never force 2 to become 1.
 
-**Bài 15.** Tại sao `pathTo(source)` chứa một đỉnh, không rỗng? **Lời giải:** đường đi rỗng cạnh từ nguồn đến chính nó vẫn có đỉnh nguồn và chi phí 0.
+**Exercise 15.** Why does `pathTo(source)` contain one vertex instead of being empty? **Solution:** The zero-edge path from the source to itself still includes the source vertex and costs 0.
 
-**Bài 16.** Có thể dừng ngay khi enqueue đích t lần đầu không? **Lời giải:** không; t có thể còn được cải thiện qua đường trọng số 0. Dừng an toàn khi lấy mục hợp lệ có khoảng cách tối thiểu của t.
+**Exercise 16.** Can we stop immediately when enqueuing target `t` for the first time? **Solution:** No; `t` may still be improved via weight-0 paths. Stopping is safe when popping a valid minimum-distance entry for `t`.
 
-**Bài 17.** Với hai nguồn s1,s2, khởi tạo khoảng cách hai nguồn? **Lời giải:** cùng bằng 0 rồi chạy một lượt 0–1 BFS; kết quả là min khoảng cách tới một trong hai nguồn theo **chiều đi từ nguồn tới đích**.
+**Exercise 17.** With two sources `s1,s2`, how are their distances initialized? **Solution:** Both set to 0, then run one pass of 0–1 BFS; the result is the minimum distance from either source along **source-to-target edge direction**.
 
-**Bài 18.** Đồ thị vô hướng có cạnh `(0,1,w=0)`. Khoảng cách từ 1 đến 0? **Lời giải:** 0 vì cạnh được đi cả hai chiều, không cần cạnh ngược riêng trong input.
+**Exercise 18.** An undirected graph has edge `(0,1,w=0)`. Distance from 1 to 0? **Solution:** 0 because the edge can be traversed in both directions without needing a separate reverse edge in input.
 
-**Bài 19.** Đồ thị có hướng chỉ có `0→1` trọng số 0. Khoảng cách từ 1 đến 0? **Lời giải:** -1 nếu không còn cung khác đưa về 0.
+**Exercise 19.** A directed graph has only `0→1` weight 0. Distance from 1 to 0? **Solution:** `-1` if no other arcs lead back to 0.
 
-**Bài 20.** Tại sao 0–1 BFS có thể O(V+E) trong khi Dijkstra heap thường O((V+E)logV)? **Lời giải:** với trọng số 0/1, các mức ứng viên chờ chỉ lệch một, deque đủ duy trì thứ tự không giảm mà không cần heap.
+**Exercise 20.** Why can 0–1 BFS run in `O(V+E)` while heap Dijkstra takes `O((V+E)logV)`? **Solution:** With 0/1 weights, pending candidate levels differ by at most 1, so a deque suffices to keep nondecreasing order without a heap.
 
-**Bài 21.** Nếu bài yêu cầu đường ít cạnh nhất trong số các đường có tổng chi phí tối ưu, chỉ lưu parent theo lần cải thiện chi phí có đủ không? **Lời giải:** không mặc nhiên; cần thêm tiêu chí phụ, chẳng hạn tối ưu cặp (chi phí, số cạnh) bằng thuật toán/mô hình phù hợp.
+**Exercise 21.** If a problem requires the fewest-edge path among equal-cost optimal paths, does saving `parent` solely on cost improvements suffice? **Solution:** Not automatically; secondary criteria are needed, such as optimizing pairs `(cost, edgeCount)` with an appropriate algorithm/model.
 
-**Bài 22.** Vì sao khi muốn đếm mọi walk có chi phí nhỏ nhất trên đồ thị có chu trình 0 phải cẩn thận? **Lời giải:** có thể lặp chu trình 0 vô hạn lần mà không tăng chi phí, tạo vô hạn walk; cần quy định chỉ đếm đường đơn hoặc loại nghiệm tương đương.
+**Exercise 22.** Why be careful when counting all minimum-cost walks on a graph with 0-cycles? **Solution:** A 0-cycle can be repeated infinitely many times without increasing cost, creating infinitely many walks; specify counting simple paths or discounting equivalent loops.
 
-**Bài 23.** Trên lưới, một bước trượt miễn phí nối hai ô có phải là cạnh chi phí 0 không? **Lời giải:** có nếu đúng mô hình của đề: mỗi thao tác trượt ấy có tổng phí bằng 0, còn bước thường phí 1.
+**Exercise 23.** On a grid, is a free slide connecting two cells a cost-0 edge? **Solution:** Yes if that matches the problem model: each slide action costs 0 in total, while normal steps cost 1.
 
-**Bài 24.** Với V đỉnh E cung và danh sách kề, thời gian 0–1 BFS? **Lời giải:** O(V+E) với trọng số hợp lệ, phép relax đúng và deque; chi phí xây danh sách kề cũng O(V+E).
+**Exercise 24.** With `V` vertices, `E` arcs, and adjacency lists, what is the time of 0–1 BFS? **Solution:** `O(V+E)` with valid weights, proper relaxation, and a deque; building adjacency lists also takes `O(V+E)`.
 
-## 16. Checklist khi giải bài 0–1 BFS
+## 16. Checklist When Solving 0–1 BFS Problems
 
-1. **Tất cả trọng số thật sự thuộc {0,1} chưa?** Nếu không, chọn phương pháp khác.
-2. **Mục tiêu là tổng trọng số nhỏ nhất hay ít cạnh nhất?** Hai mục tiêu có thể khác nhau.
-3. **Đồ thị có hướng/vô hướng?** Xây cạnh đúng chiều và đúng trọng số.
-4. **Khoảng cách khởi tạo rõ chưa?** Nguồn 0, đỉnh chưa tới -1 hoặc INF.
-5. **Có dùng deque thật sự không?** Cạnh 0 đẩy đầu, cạnh 1 đẩy cuối.
-6. **Có kiểm tra cải thiện nghiêm ngặt?** Chỉ relax khi `candidate<old` hoặc chưa từng tới.
-7. **Có cho phép cải thiện đỉnh đã được phát hiện trước đó?** Không khóa visited tại enqueue.
-8. **Nếu deque lưu snapshot, đã bỏ mục stale khi lấy ra chưa?**
-9. **Có lưu parent nếu cần đường đi và kiểm tra tổng trọng số đường trả về không?**
-10. **Có xử lý chu trình trọng số 0 mà không enqueue khi bằng nhau không?**
-11. **Có phân biệt nguồn→nguồn, đỉnh không tới và đường có chi phí 0 với nhiều cạnh không?**
-12. **Nếu chỉ cần một đích, có dừng khi lấy mục hợp lệ thay vì khi enqueue lần đầu không?**
-13. **Nếu nhiều nguồn, có khởi tạo tất cả nguồn ở chi phí 0 trong một lượt?**
-14. **Đã kiểm tra trọng số 0/1, cạnh song song, khuyên, đồ thị rời rạc, hướng một chiều và nguồn trùng chưa?**
-15. **Nếu cần đếm nghiệm/đường ít cạnh nhất khi đồng chi phí, đã mô hình hóa yêu cầu phụ chưa?**
-16. **Đã đối chiếu với Bellman–Ford/Dijkstra trên dữ liệu nhỏ và đánh giá O(V+E) chưa?**
+1. **Are all weights genuinely in `{0,1}`?** If not, choose another method.
+2. **Is the goal minimum total weight or fewest edges?** The two goals can differ.
+3. **Is the graph directed or undirected?** Build edges with the right direction and weights.
+4. **Are initial distances clear?** Source 0, unreached vertices `-1` or `INF`.
+5. **Are you truly using a deque?** 0-edges push to front, 1-edges push to back.
+6. **Are you checking strict improvement?** Relax only when `candidate<old` or previously unreached.
+7. **Can previously discovered vertices be improved?** Never lock `visited` on enqueue.
+8. **If the deque stores snapshots, are stale entries skipped on pop?**
+9. **Do you store `parent` if paths are needed and verify total weight of returned paths?**
+10. **Are zero-weight cycles handled without enqueuing on ties?**
+11. **Do you distinguish source→source, unreachable vertices, and multi-edge cost-0 paths?**
+12. **If only one target is needed, do you stop on popping a valid entry rather than on first enqueue?**
+13. **If multi-source, do you initialize all sources at cost 0 in a single run?**
+14. **Have you tested 0/1 weights, parallel edges, self-loops, disconnected graphs, one-way orientation, and duplicate sources?**
+15. **If counting solutions or finding fewest-edge tied paths is required, have you modeled the secondary requirement?**
+16. **Have you cross-checked against Bellman–Ford/Dijkstra on small data and verified `O(V+E)`?**
 
-**Ghi nhớ:** 0–1 BFS là thuật toán shortest path đặc biệt hiệu quả khi mọi cạnh có trọng số **0 hoặc 1**. Mấu chốt không phải “thấy đỉnh lần đầu” mà là **relax khoảng cách**, **đưa đầu khi phí 0, đưa cuối khi phí 1**, và **bỏ các trạng thái deque lỗi thời**. Thuật toán trả tổng trọng số nhỏ nhất, không mặc định trả đường ít cạnh nhất.
+**Takeaway:** 0–1 BFS is a specialized, efficient shortest-path algorithm when all edges have weight **0 or 1**. The key is not “first seeing a vertex” but **distance relaxation**, **pushing front on cost 0, pushing back on cost 1**, and **skipping stale deque states**. The algorithm returns minimum total weight, not fewest edges by default.

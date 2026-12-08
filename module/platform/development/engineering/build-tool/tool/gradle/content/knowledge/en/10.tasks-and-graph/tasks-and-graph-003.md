@@ -1,83 +1,83 @@
-# TaskProvider và sự khác biệt giữa đăng ký, cấu hình, khởi tạo task trong Gradle
+# `TaskProvider` and the Difference Between Task Registration, Configuration, and Realization in Gradle
 
-Khi một dự án Gradle có vài trăm task (ví dụ Java, Kotlin, Android, đa module), không phải task nào cũng cần được tạo đối tượng và cấu hình mỗi lần bạn chạy `./gradlew help` hay `./gradlew :app:test`. **Task Configuration Avoidance** cho phép Gradle trì hoãn phần lớn công việc ấy. API trung tâm là **`TaskProvider<T>`**, thường nhận từ `tasks.register(...)` hoặc `tasks.named(...)`.
+When a Gradle project has several hundred tasks (for example Java, Kotlin, Android, or multi-module builds), not every task needs to be instantiated and configured every time you run `./gradlew help` or `./gradlew :app:test`. **Task Configuration Avoidance** allows Gradle to defer most of that work. The central API is **`TaskProvider<T>`**, typically obtained from `tasks.register(...)` or `tasks.named(...)`.
 
-Bốn khái niệm cần phân biệt ngay từ đầu:
+Four concepts must be distinguished right from the start:
 
-1. **Đăng ký (registration):** cho Gradle biết một task có tên, kiểu và hành động cấu hình dự kiến; *chưa nhất thiết tạo đối tượng Task*.
-2. **Cấu hình (configuration):** đặt thuộc tính, input/output, quan hệ phụ thuộc và action cho task. Với API lazy, hành động cấu hình được **khai báo trước**, có thể **chạy sau**.
-3. **Khởi tạo/hiện thực hóa (realization):** Gradle thực sự **tạo đối tượng Task** đã đăng ký và áp dụng các hành động cấu hình liên quan. Trong tài liệu Gradle, từ chính xác thường là *realization*. Nó không phải giai đoạn *initialization* của toàn build.
-4. **Thực thi (execution):** Gradle đưa task vào kế hoạch cần chạy và, khi phù hợp, chạy các action của task (ví dụ `doLast`, `@TaskAction`). Một task đã được hiện thực hóa **không có nghĩa** task ấy sẽ thực thi.
+1. **Registration:** informs Gradle of a task's name, type, and intended configuration actions; *does not necessarily instantiate the `Task` object*.
+2. **Configuration:** sets properties, inputs/outputs, dependency relationships, and actions on the task. With lazy APIs, configuration actions are **declared upfront** and can **run later**.
+3. **Realization (instantiation):** Gradle actually **creates the registered `Task` object** and applies its associated configuration actions. In Gradle documentation, the exact term is *realization*. This is not the *initialization* phase of the overall build.
+4. **Execution:** Gradle includes the task in the execution plan and, when appropriate, runs the task's actions (e.g., `doLast`, `@TaskAction`). A realized task **does not mean** that task will execute.
 
-Nếu chỉ ghi nhớ một ý: **`tasks.register` không giống `tasks.create`, và `TaskProvider.get()` không giống `TaskProvider.configure(...)`.** Khác biệt đó ảnh hưởng tốc độ cấu hình, thứ tự chạy logic build và tính đúng đắn của đồ thị task.
+If you remember only one point: **`tasks.register` is not the same as `tasks.create`, and `TaskProvider.get()` is not the same as `TaskProvider.configure(...)`.** That difference affects configuration speed, build logic execution order, and task graph correctness.
 
-Bài tập trung vào Gradle 8.5+ với Java 17, Groovy DSL (`build.gradle`) và Kotlin DSL (`build.gradle.kts`). Các ví dụ được trình bày độc lập; không cần đọc bài khác để hiểu hoặc chạy thử.
+This lesson focuses on Gradle 8.5+ with Java 17, Groovy DSL (`build.gradle`), and Kotlin DSL (`build.gradle.kts`). Examples are presented standalone; you do not need to read other lessons to understand or try them out.
 
-## 1. Một task có thể ở những trạng thái nào?
+## 1. What States Can a Task Be In?
 
-Hãy tưởng tượng bạn đăng ký task `packageDocs` nhưng lần này chỉ chạy `./gradlew help`:
+Imagine you register a `packageDocs` task, but this time only run `./gradlew help`:
 
 ```text
-Build script được đánh giá
+Build script is evaluated
     │
-    ├─ tasks.register("packageDocs") ──► Gradle biết tên/task type
-    │                                  và giữ lại cấu hình đã khai báo
+    ├─ tasks.register("packageDocs") ──► Gradle knows name/task type
+    │                                  and stores declared configuration
     │
-    ├─ Không ai cần Task instance  ───► Chưa realization
-    │                                  Chưa chạy configuration action
-    │                                  Chưa chạy task action
+    ├─ Nobody needs Task instance ───► Not realized yet
+    │                                  Configuration action has not run
+    │                                  Task action has not run
     │
-    └─ help hoàn tất ─────────────────► packageDocs không cần được tạo
+    └─ help completes ────────────────► packageDocs never needed to be created
 ```
 
-Trong một lần chạy khác, bạn gọi `./gradlew packageDocs`:
+On another run, you invoke `./gradlew packageDocs`:
 
 ```text
 tasks.register("packageDocs")
-       │  Trả về TaskProvider
+       │  Returns TaskProvider
        ▼
-Gradle nhận yêu cầu :packageDocs
-       │  Cần đối tượng task để xác định kế hoạch
+Gradle receives request :packageDocs
+       │  Needs task object to build execution plan
        ▼
-Realization: tạo Task instance
+Realization: creates Task instance
        │
        ▼
-Chạy các configuration action của task
-       │  Đặt group, description, dependsOn,
+Runs task's configuration actions
+       │  Sets group, description, dependsOn,
        │  doLast, inputs, outputs, ...
        ▼
-Xác định task graph và kiểm tra điều kiện
+Determines task graph and checks conditions
        │
        ▼
-Execution: chạy action nếu cần
+Execution: runs actions if needed
 ```
 
-Đây là **sơ đồ khái niệm**, không phải log từng thao tác nội bộ. Gradle có nhiều bước tối ưu/caching và plugin có thể làm phát sinh realization trước khi task được yêu cầu. Điểm cốt lõi: **đăng ký ≠ tạo task ≠ chạy task**.
+This is a **conceptual diagram**, not a log of every internal operation. Gradle has numerous optimizations/caching steps, and plugins can trigger realization before a task is explicitly requested. Core point: **registration != task creation != task execution**.
 
-### Bảng so sánh nhanh
+### Quick Comparison Table
 
-| Thao tác | Task được biết đến? | Task instance phải có ngay? | Configuration action chạy ngay? | Task action chạy? |
+| Operation | Task Known? | `Task` Instance Needed Immediately? | Configuration Action Runs Immediately? | Task Action Runs? |
 | --- | --- | --- | --- | --- |
-| `tasks.register('x')` | Có | **Không**, nếu không có tác nhân khác cần task | Chưa cần | Không |
-| `tasks.register('x') { ... }` | Có | Không bắt buộc | Thường hoãn tới realization | Không |
-| `tasks.named('x')` | Có, với task đã được đăng ký/tồn tại | Không bắt buộc | Không chỉ vì lấy provider | Không |
-| `tasks.named('x') { ... }` hoặc `provider.configure { ... }` | Có | Không bắt buộc | Đăng ký action; chạy khi task được realization, hoặc ngay nếu task đã được realization | Không |
-| `provider.get()` | Có | **Có** | Chạy các configuration action cần thiết | Không chỉ vì gọi `get()` |
-| `tasks.getByName('x')` | Có | **Có** | Cấu hình ngay theo cách eager | Không chỉ vì lấy task |
-| `tasks.create('x')` | Có | **Có** | Tạo/cấu hình theo API eager | Không chỉ vì create |
-| `./gradlew x` | Có | Có khi lập kế hoạch/thực thi | Có | Có thể chạy; còn xét `UP-TO-DATE`, `NO-SOURCE`, `SKIPPED`, cache... |
+| `tasks.register('x')` | Yes | **No**, unless something else needs the task | Not yet needed | No |
+| `tasks.register('x') { ... }` | Yes | Not required | Usually deferred until realization | No |
+| `tasks.named('x')` | Yes, for an already registered/existing task | Not required | Not merely from obtaining the provider | No |
+| `tasks.named('x') { ... }` or `provider.configure { ... }` | Yes | Not required | Registers action; runs on realization, or immediately if already realized | No |
+| `provider.get()` | Yes | **Yes** | Runs required configuration actions | Not merely from calling `get()` |
+| `tasks.getByName('x')` | Yes | **Yes** | Configures immediately in an eager fashion | Not merely from fetching the task |
+| `tasks.create('x')` | Yes | **Yes** | Creates/configures via eager API | Not merely from creating |
+| `./gradlew x` | Yes | Yes during planning/execution | Yes | May run; also subject to `UP-TO-DATE`, `NO-SOURCE`, `SKIPPED`, cache... |
 
-**Lưu ý về từ “cấu hình”:** Câu `tasks.register('x') { group = 'demo' }` *khai báo* một closure cấu hình lúc script được đọc. Phần `group = 'demo'` **không nhất thiết chạy lúc khai báo**. Nó chạy khi Gradle thực sự cấu hình task instance, tức khi realization hoặc khi đối tượng đã tồn tại.
+**Note on the word "configure":** The statement `tasks.register('x') { group = 'demo' }` *declares* a configuration closure when the script is read. The `group = 'demo'` body **does not necessarily run at declaration time**. It runs when Gradle actually configures the task instance—at realization time, or right away if the object already exists.
 
-## 2. `TaskProvider<T>` thực chất là gì?
+## 2. What Is `TaskProvider<T>` Actually?
 
-`TaskProvider<T extends Task>` là **tay nắm tham chiếu lazy** tới một task có tên, chứ không phải một `Task` đã sẵn sàng để bạn thao tác trực tiếp. Nó mở rộng các API provider/đối tượng có tên của Gradle, cung cấp:
+`TaskProvider<T extends Task>` is a **lazy reference handle** to a named task, not a ready-made `Task` object for direct manipulation. It extends Gradle's provider/named-object APIs, providing:
 
-- **`getName()`**: lấy tên task được tham chiếu mà không cần lấy Task instance.
-- **`configure(Action)`**: bổ sung logic cấu hình cho task; hỗ trợ trì hoãn cho tới khi task cần được tạo.
-- **`get()`** (kế thừa Provider API): lấy Task instance; **buộc realization** nếu task vẫn đang ở trạng thái chỉ đăng ký.
+- **`getName()`**: gets the referenced task's name without needing the `Task` instance.
+- **`configure(Action)`**: adds configuration logic to the task; supports deferring until the task needs to be created.
+- **`get()`** (inherited from Provider API): retrieves the `Task` instance; **forces realization** if the task is still in the registered-only state.
 
-Trong Groovy DSL:
+In Groovy DSL:
 
 ```groovy
 def reportProvider = tasks.register('report') {
@@ -88,36 +88,36 @@ def reportProvider = tasks.register('report') {
     }
 }
 
-// Đây là tên, không phải Task instance.
+// This is the name, not a Task instance.
 println reportProvider.name
 
-// Chỉ lên lịch bổ sung cấu hình khi cần.
+// Only schedules additional configuration when needed.
 reportProvider.configure {
     description = 'Print a sample report'
 }
 
-// Không gọi reportProvider.get() nếu không thật sự cần đối tượng Task.
+// Do not call reportProvider.get() unless you truly need the Task object.
 ```
 
-`reportProvider` chứa **provider**, nên `println reportProvider.name` có thể dùng để biết tên mà không buộc khởi tạo task. `reportProvider.get().description` cũng lấy được mô tả nhưng sẽ yêu cầu Gradle hiện thực hóa task; đó là cái giá cần cân nhắc.
+`reportProvider` holds a **provider**, so `println reportProvider.name` can inspect the name without forcing task creation. `reportProvider.get().description` can also read the description, yet requires Gradle to realize the task; that is a cost worth weighing.
 
-Giá trị quan trọng nhất của `TaskProvider` là có thể **truyền nó vào các API khác** như `dependsOn`, `finalizedBy`, `builtBy` mà không cần `get()`. Gradle sẽ hiểu quan hệ task và tự hiện thực hóa những task cần thiết khi xây dựng task graph.
+The most important value of `TaskProvider` is that you can **pass it directly to other APIs** like `dependsOn`, `finalizedBy`, and `builtBy` without calling `get()`. Gradle understands the task relationship and realizes only the required tasks when constructing the task graph.
 
-### TaskProvider không phải “một task vừa được tạo nhưng chưa chạy”
+### `TaskProvider` Is Not "a Newly Created Task That Hasn't Run Yet"
 
-Nhầm lẫn phổ biến là nghĩ `register` đã `new Task()`, còn `get()` chỉ trả về một con trỏ. Với configuration avoidance, **Task instance có thể chưa tồn tại** cho đến lúc realization. Vì vậy không thể lấy các thuộc tính mà chỉ Task instance có rồi mong vẫn giữ lazy hoàn toàn.
+A common misconception is thinking `register` already called `new Task()`, and `get()` merely returns a pointer. With configuration avoidance, the **`Task` instance may not exist yet** until realization. Therefore, you cannot read properties that only exist on the `Task` instance and still expect to stay completely lazy.
 
-Đừng đồng nhất `TaskProvider<Copy>` với `Provider<RegularFile>` hay `Property<String>`. Cùng chia sẻ mô hình provider/lazy của Gradle, nhưng:
+Do not conflate `TaskProvider<Copy>` with `Provider<RegularFile>` or `Property<String>`. They share Gradle's provider/lazy model, yet:
 
-- `TaskProvider<Copy>` đại diện cho **đối tượng task**.
-- `Provider<RegularFile>` đại diện cho **giá trị file được tính lazy**.
-- `Property<String>` chứa **giá trị cấu hình có thể được nối với provider khác**.
+- `TaskProvider<Copy>` represents a **task object**.
+- `Provider<RegularFile>` represents a **lazily computed file value**.
+- `Property<String>` holds a **configuration value that can be wired to another provider**.
 
-Khi thiết kế task mới, nên dùng cả hai đúng vai trò: `TaskProvider` để đăng ký/nối task; `Property`/`Provider` để mô hình hóa **đầu vào, đầu ra** và luồng dữ liệu lazy.
+When designing new tasks, use both in their proper roles: `TaskProvider` for registering/wiring tasks; `Property`/`Provider` for modeling **inputs, outputs**, and lazy data flow.
 
-## 3. Ba API cốt lõi: `register`, `named`, `configure`
+## 3. Three Core APIs: `register`, `named`, `configure`
 
-### 3.1. `register`: đăng ký task mới một cách lazy
+### 3.1. `register`: Lazily Registering a New Task
 
 Groovy DSL:
 
@@ -143,11 +143,11 @@ val verifyDocs = tasks.register("verifyDocs") {
 }
 ```
 
-Cả hai phiên bản tạo **`TaskProvider`** cho task mới. Logic `doLast` là task action, vì vậy chỉ in `Docs OK` khi task thực sự được chạy. Nếu chạy một task khác không cần `verifyDocs`, Gradle có thể tránh toàn bộ việc khởi tạo/cấu hình `verifyDocs`.
+Both versions create a **`TaskProvider`** for a new task. The `doLast` logic is a task action, so `Docs OK` only prints when the task actually executes. If you run another task that does not need `verifyDocs`, Gradle can avoid instantiating and configuring `verifyDocs` altogether.
 
-### 3.2. `named`: lấy provider cho task đã được đăng ký
+### 3.2. `named`: Getting a Provider for an Already Registered Task
 
-Ví dụ sau **chỉ là mảnh cấu hình**, giả sử task `verifyDocs` đã được đăng ký trong cùng project:
+The following example is **only a configuration snippet**, assuming `verifyDocs` has already been registered in the same project:
 
 ```groovy
 tasks.named('verifyDocs') {
@@ -161,15 +161,15 @@ tasks.named("verifyDocs") {
 }
 ```
 
-`named` không tạo task mới. Nếu không có task mang tên đó trong `TaskContainer` phù hợp, Gradle có thể báo `UnknownTaskException` hoặc lỗi tương ứng. Với task do plugin cung cấp, phải bảo đảm plugin đã được áp dụng trước khi `named` truy cập.
+`named` does not create a new task. If there is no task with that name in the corresponding `TaskContainer`, Gradle can throw `UnknownTaskException` or a corresponding error. For plugin-provided tasks, ensure the plugin has been applied before `named` accesses it.
 
-Cần phân biệt:
+Be sure to distinguish:
 
-- `tasks.register('x')`: khai báo **một task mới**; đăng ký hai lần cùng tên không phải cách cộng thêm cấu hình.
-- `tasks.named('x')`: lấy provider của **task đã đăng ký** để thêm cấu hình.
-- `tasks.getByName('x')`: lấy **Task instance** và có thể gây realization ngay.
+- `tasks.register('x')`: declares **a new task**; registering twice with the same name is not how you append configuration.
+- `tasks.named('x')`: retrieves the provider of an **already registered task** to add configuration.
+- `tasks.getByName('x')`: retrieves the **`Task` instance** and can trigger immediate realization.
 
-### 3.3. `provider.configure`: thêm configuration action, không cần `get`
+### 3.3. `provider.configure`: Adding Configuration Actions Without Calling `get`
 
 ```groovy
 def verifyDocs = tasks.register('verifyDocs')
@@ -183,47 +183,47 @@ verifyDocs.configure {
 }
 ```
 
-Hai phần `register` và `configure` có thể viết trong một block, hoặc tách ra để plugin/build logic khác đóng góp cấu hình. **Không bắt buộc có một task chạy ở giữa** thì action `configure` mới được đăng ký; nó là một lời hứa cấu hình cho lúc task được hiện thực hóa.
+`register` and `configure` can be written in a single block, or split so another plugin/build logic can contribute configuration. It is **not necessary for a task to run in between** for the `configure` action to be registered; it is a configuration promise for when the task gets realized.
 
-Nếu task **đã** được realization trước thời điểm gọi `configure`, hành động cấu hình mới có thể chạy **ngay**. Vì vậy `configure` có mục đích lazy nhưng không phải lệnh tuyệt đối “không bao giờ chạy trong configuration phase”.
+If the task has **already** been realized before `configure` is called, the new configuration action can run **immediately**. Hence `configure` aims to be lazy, rather than being an absolute command meaning "never run during the configuration phase".
 
-## 4. Khởi tạo/realization khác giai đoạn initialization và khác execution
+## 4. Realization Differs from the Initialization Phase and from Execution
 
-Gradle thường mô tả vòng đời build gồm:
+Gradle typically describes the build lifecycle as:
 
-1. **Initialization:** tìm settings, xác định root và các subproject của build.
-2. **Configuration:** đánh giá build scripts/plugins, đăng ký tasks, thực hiện các configuration action cần thiết và lập task graph.
-3. **Execution:** xử lý các task đã được chọn và chạy những action phù hợp.
+1. **Initialization:** locates settings, determines the root and subprojects of the build.
+2. **Configuration:** evaluates build scripts/plugins, registers tasks, executes necessary configuration actions, and builds the task graph.
+3. **Execution:** processes selected tasks and runs eligible actions.
 
-**Task realization** là việc tạo/cấu hình **một đối tượng Task** trong quá trình quản lý mô hình task. Nó **không phải** tên khác của giai đoạn **Initialization** của toàn build.
+**Task realization** is the creation/configuration of **a `Task` object** while managing the task model. It is **not** another name for the **Initialization** phase of the entire build.
 
 ```mermaid
 flowchart TD
-    A["Initialization: settings.gradle(.kts)"] --> B["Configuration: build.gradle(.kts) và plugins"]
+    A["Initialization: settings.gradle(.kts)"] --> B["Configuration: build.gradle(.kts) and plugins"]
     B --> C["Task registration: tasks.register"]
-    C --> D{"Gradle cần task instance?"}
-    D -- "Không" --> E["Giữ TaskProvider; tránh tạo/cấu hình task"]
-    D -- "Có" --> F["Realization: tạo Task instance"]
-    F --> G["Chạy configuration actions"]
-    G --> H{"Task thuộc kế hoạch cần chạy?"}
-    H -- "Không" --> I["Đã tạo nhưng không thực thi"]
-    H -- "Có" --> J["Execution: kiểm tra trạng thái, chạy action nếu cần"]
+    C --> D{"Does Gradle need the task instance?"}
+    D -- "No" --> E["Keep TaskProvider; avoid creating/configuring task"]
+    D -- "Yes" --> F["Realization: create Task instance"]
+    F --> G["Run configuration actions"]
+    G --> H{"Is task in the execution plan?"}
+    H -- "No" --> I["Created but not executed"]
+    H -- "Yes" --> J["Execution: check status, run actions if needed"]
 ```
 
-Realization có thể xảy ra do:
+Realization can happen because:
 
-- Người dùng yêu cầu task hoặc một task có **quan hệ phụ thuộc mạnh** đến nó.
-- Lời gọi `TaskProvider.get()`, `tasks.getByName(...)`, `tasks.create(...)` hoặc API eager.
-- Plugin hay script liệt kê/cấu hình tất cả task bằng cách eager.
-- Một API khác cần truy cập Task instance để thiết lập mô hình.
+- The user requests the task, or another task has a **strong dependency** on it.
+- Calls to `TaskProvider.get()`, `tasks.getByName(...)`, `tasks.create(...)`, or eager APIs.
+- A plugin or script enumerates/configures all tasks eagerly.
+- Another API needs access to the `Task` instance to set up the model.
 
-**Realization không bảo đảm action sẽ chạy.** Một task có thể bị realization để xác định quan hệ phụ thuộc, nhưng không nằm trong tập task thực thi cuối cùng; hoặc task nằm trong kế hoạch nhưng được đánh dấu `UP-TO-DATE`, `NO-SOURCE` hoặc `SKIPPED`.
+**Realization does not guarantee actions will run.** A task may be realized to determine dependency relationships without ending up in the final executed set; or it may be in the plan yet marked `UP-TO-DATE`, `NO-SOURCE`, or `SKIPPED`.
 
-Ngược lại, một task được đăng ký nhưng chưa realization không thể thực hiện action, vì chưa có đối tượng để Gradle điều phối công việc của nó.
+Conversely, a registered but unrealized task cannot run its actions, because there is no object yet for Gradle to orchestrate its work.
 
-## 5. Ví dụ runnable: thấy rõ registration, configuration và execution
+## 5. Runnable Example: Seeing Registration, Configuration, and Execution Clearly
 
-Tạo project một module:
+Create a single-module project:
 
 ```text
 task-provider-lab/
@@ -237,7 +237,7 @@ task-provider-lab/
         └── gradle-wrapper.properties
 ```
 
-Các file Wrapper có thể tạo một lần bằng Gradle cài sẵn và phiên bản tương thích, ví dụ `gradle wrapper --gradle-version 8.5`. Sau đó dùng `./gradlew` trên Linux/macOS hoặc `gradlew.bat` trên Windows. Ví dụ này chỉ dùng task tích hợp nên không cần plugin/thư viện ngoài hoặc JDK compiler, nhưng vẫn cần JVM mà Gradle phiên bản đang dùng hỗ trợ.
+Wrapper files can be generated once using an installed compatible Gradle version, e.g., `gradle wrapper --gradle-version 8.5`. Afterwards, use `./gradlew` on Linux/macOS or `gradlew.bat` on Windows. This example uses only built-in tasks, so it needs no external plugins/libraries or JDK compiler, though it still needs a JVM supported by the Gradle version in use.
 
 **`settings.gradle`:**
 
@@ -245,7 +245,7 @@ Các file Wrapper có thể tạo một lần bằng Gradle cài sẵn và phiê
 rootProject.name = 'task-provider-lab'
 ```
 
-**`build.gradle` (toàn bộ, Groovy DSL):**
+**`build.gradle` (complete, Groovy DSL):**
 
 ```groovy
 def prepareProvider = tasks.register('prepare') {
@@ -268,7 +268,7 @@ def reviewProvider = tasks.register('review') {
     }
 }
 
-// Thêm cấu hình cho task đã đăng ký, không gọi get().
+// Add configuration to an already registered task without calling get().
 reviewProvider.configure {
     doFirst {
         println 'ACTION review preflight'
@@ -285,15 +285,15 @@ tasks.register('unrelated') {
 }
 ```
 
-Bản build đã có cả ba task `prepare`, `review`, `unrelated` ở **cấp đăng ký**, nhưng khi gọi `review`, task `unrelated` không cần được tạo và chạy. `review` dùng `dependsOn(prepareProvider)` trực tiếp; **không có `prepareProvider.get()`**.
+The build has all three tasks `prepare`, `review`, and `unrelated` at the **registration level**, yet when invoking `review`, `unrelated` does not need to be instantiated or run. `review` uses `dependsOn(prepareProvider)` directly; **there is no `prepareProvider.get()`**.
 
-### 5.1. Chạy `review`
+### 5.1. Running `review`
 
 ```bash
 ./gradlew -q review
 ```
 
-Stdout do các action của ví dụ in ra, theo đúng thứ tự:
+Stdout printed by the example actions, in exact order:
 
 ```text
 ACTION prepare
@@ -301,48 +301,48 @@ ACTION review preflight
 ACTION review
 ```
 
-Giải thích:
+Explanation:
 
-1. Gradle đăng ký ba task khi cấu hình build.
-2. Yêu cầu `review` làm Gradle cần `review` và dependency mạnh `prepare`.
-3. Gradle hiện thực hóa/cấu hình những task cần thiết. Configuration action thêm bằng `reviewProvider.configure` gắn một `doFirst` cho `review`.
-4. `prepare` được thực hiện trước `review` vì `dependsOn`.
-5. `doFirst` của `review` chạy trước `doLast` của chính task ấy.
+1. Gradle registers the three tasks during build configuration.
+2. Requesting `review` makes Gradle need `review` and its strong dependency `prepare`.
+3. Gradle realizes/configures the needed tasks. The configuration action added via `reviewProvider.configure` attaches a `doFirst` to `review`.
+4. `prepare` runs before `review` due to `dependsOn`.
+5. `review`'s `doFirst` runs before its own `doLast`.
 
-Không có `ACTION unrelated` vì không task nào trong kế hoạch đòi nó.
+There is no `ACTION unrelated` because no task in the plan requires it.
 
-### 5.2. Chạy `unrelated`
+### 5.2. Running `unrelated`
 
 ```bash
 ./gradlew -q unrelated
 ```
 
-Stdout từ action:
+Stdout from the action:
 
 ```text
 ACTION unrelated
 ```
 
-Hai task còn lại đã được *đăng ký trong script* nhưng không thực thi. Trong build độc lập này và khi không có API/plugin eager khác, Gradle còn có thể tránh việc **realization** hai task ấy.
+The other two tasks were *registered in the script* yet did not execute. In this standalone build with no other eager APIs/plugins, Gradle can also avoid **realizing** those two tasks.
 
-### 5.3. Xem task graph mà không chạy action
+### 5.3. Viewing the Task Graph Without Running Actions
 
 ```bash
 ./gradlew review --dry-run
 ```
 
-Các dòng task minh họa:
+Illustrative task lines:
 
 ```text
 > Task :prepare SKIPPED
 > Task :review SKIPPED
 ```
 
-`--dry-run` vẫn cần xác định kế hoạch nên có thể khiến task liên quan được realization/cấu hình; nó chỉ **không chạy action**. Vì vậy không thấy các dòng `ACTION ...` từ `doFirst`/`doLast`. **Đừng dùng `--dry-run` như phép đo chính xác “task nào đã được khởi tạo”.**
+`--dry-run` still needs to resolve the execution plan and can therefore cause relevant tasks to be realized/configured; it only **skips running actions**. Hence you do not see the `ACTION ...` lines from `doFirst`/`doLast`. **Do not use `--dry-run` as an exact measurement of "which tasks were instantiated".**
 
-### 5.4. Thêm quan sát configuration action có kiểm soát
+### 5.4. Observing Configuration Actions Under Controlled Conditions
 
-Nếu muốn quan sát thời điểm **configuration action** chạy trong ví dụ, bạn có thể thêm ngay đầu block `reviewProvider.configure`:
+If you want to observe when the **configuration action** runs in the example, you can add this at the top of the `reviewProvider.configure` block:
 
 ```groovy
 reviewProvider.configure {
@@ -353,13 +353,13 @@ reviewProvider.configure {
 }
 ```
 
-Đây là **mảnh thay thế** cho block `reviewProvider.configure` trong script gốc, không phải block thứ hai phải thêm chồng lên. `CONFIG review` sẽ xuất hiện khi Gradle **cấu hình Task instance** `review`, trước action `review preflight`/ `review` nếu task thực sự được thực thi. Với `./gradlew -q unrelated` trong project cô lập và không có eager lookup khác, `CONFIG review` thường **không xuất hiện**.
+This is a **replacement snippet** for the `reviewProvider.configure` block in the original script, not a second block to append on top. `CONFIG review` will appear when Gradle **configures the `review` `Task` instance**, before the `review preflight`/`review` actions if the task actually executes. With `./gradlew -q unrelated` in an isolated project with no other eager lookups, `CONFIG review` typically **does not appear**.
 
-Lưu ý: dòng `CONFIG review` là side effect dùng để học, không nên giữ trong build thật. Cấu hình có thể được tái sử dụng qua configuration cache, nên **không nên suy ra hành vi tổng quát chỉ từ số lần `println` xuất hiện** khi cache hoạt động.
+Note: the `CONFIG review` line is a side effect used for learning and should not be kept in real builds. Configuration can be reused via the configuration cache, so **do not infer general behavior solely from how many times `println` appears** when caching is active.
 
-## 6. Cùng ví dụ đó với Kotlin DSL
+## 6. The Same Example in Kotlin DSL
 
-Bạn có thể dùng lại tên build nhưng **thay thế** các file Groovy ở mục 5 bằng file `.kts` tương ứng. Đừng giữ `build.gradle` và `build.gradle.kts` cùng vai trò rồi kỳ vọng Gradle cộng dồn chúng.
+You can reuse the build name, but **replace** the Groovy files in section 5 with their `.kts` counterparts. Do not keep both `build.gradle` and `build.gradle.kts` in the same role expecting Gradle to merge them.
 
 **`settings.gradle.kts`:**
 
@@ -406,17 +406,17 @@ tasks.register("unrelated") {
 }
 ```
 
-Lệnh `./gradlew -q review` cho ba dòng `ACTION prepare`, `ACTION review preflight`, `ACTION review` như bản Groovy. **Khác biệt cú pháp** là `val`, chuỗi trong ngoặc và Kotlin lambda; **ngữ nghĩa TaskProvider, registration và realization không đổi**.
+The command `./gradlew -q review` prints the three lines `ACTION prepare`, `ACTION review preflight`, and `ACTION review` just like the Groovy version. The **syntactic differences** are `val`, double-quoted strings, and Kotlin lambdas; the **semantics of `TaskProvider`, registration, and realization remain unchanged**.
 
-Trong Kotlin DSL có thể dùng typed registration, chẳng hạn `tasks.register<Copy>("copyFiles") { ... }`. Trong Groovy DSL, cú pháp gần tương ứng là `tasks.register('copyFiles', Copy) { ... }`. Những typed providers giúp cấu hình đúng API của task type, nhưng không khiến task phải được tạo ngay.
+In Kotlin DSL you can use typed registration, such as `tasks.register<Copy>("copyFiles") { ... }`. In Groovy DSL, the closest equivalent is `tasks.register('copyFiles', Copy) { ... }`. Typed providers allow configuring the task type's exact API without forcing the task to be created immediately.
 
-## 7. Typed TaskProvider và task do plugin cung cấp
+## 7. Typed `TaskProvider` and Plugin-Provided Tasks
 
-Hầu hết Java plugin cung cấp sẵn task như `compileJava`, `classes`, `test`, `jar`. Bạn **không** đăng ký trùng tên để chỉnh chúng; thay vào đó lấy `TaskProvider` của task sẵn có rồi **configure**.
+Most Java plugins pre-register tasks such as `compileJava`, `classes`, `test`, and `jar`. You **do not** register a duplicate name to adjust them; instead, retrieve the `TaskProvider` of the existing task and **configure** it.
 
-### 7.1. Ví dụ Groovy DSL với Java 17
+### 7.1. Groovy DSL Example with Java 17
 
-Cấu trúc:
+Structure:
 
 ```text
 java-provider-demo/
@@ -425,7 +425,7 @@ java-provider-demo/
 └── src/main/java/demo/Hello.java
 ```
 
-Giả định đã thêm Wrapper như ở mục 5 và cài JDK 17 hoặc có Java toolchain tương ứng.
+Assume the Wrapper has been added as in section 5 and JDK 17 is installed or a matching Java toolchain is available.
 
 **`settings.gradle`:**
 
@@ -446,8 +446,8 @@ java {
     }
 }
 
-// compileJava đã được java plugin đăng ký.
-// named trả về TaskProvider<JavaCompile>, không buộc lấy Task instance.
+// compileJava is already registered by the java plugin.
+// named returns TaskProvider<JavaCompile>, without forcing Task instance creation.
 def compileProvider = tasks.named('compileJava', JavaCompile)
 
 compileProvider.configure {
@@ -482,28 +482,28 @@ public final class Hello {
 }
 ```
 
-Với Java plugin, `compileJava` là task kiểu `JavaCompile`; dòng `tasks.named('compileJava', JavaCompile)` lấy provider đã được biết đến, còn `compileProvider.configure` lên lịch đặt encoding cho compilation task. `classes` là lifecycle task phụ thuộc các bước tạo class cần thiết. `verifyClasses` dùng `dependsOn(classesProvider)` nên Gradle tự bảo đảm các class được chuẩn bị trước khi action của `verifyClasses` chạy.
+With the Java plugin, `compileJava` has type `JavaCompile`; `tasks.named('compileJava', JavaCompile)` retrieves the already known provider, and `compileProvider.configure` schedules setting the encoding on the compilation task. `classes` is a lifecycle task that depends on the required class-producing steps. `verifyClasses` uses `dependsOn(classesProvider)` so Gradle ensures classes are prepared before `verifyClasses`'s action runs.
 
-Lệnh:
+Commands:
 
 ```bash
 ./gradlew -q verifyClasses
 java -cp build/classes/java/main demo.Hello
 ```
 
-Nếu môi trường build và toolchain đáp ứng, dòng do task `verifyClasses` in:
+If the build environment and toolchain satisfy requirements, the line printed by `verifyClasses` is:
 
 ```text
 Java classes are available
 ```
 
-Dòng do chương trình Java in:
+The line printed by the Java program is:
 
 ```text
 Hello, Gradle!
 ```
 
-Bạn cũng có thể kiểm tra độc lập bằng JDK 17, không qua Gradle:
+You can also verify independently with JDK 17 without Gradle:
 
 ```bash
 mkdir -p manual-classes
@@ -511,11 +511,11 @@ javac -d manual-classes src/main/java/demo/Hello.java
 java -cp manual-classes demo.Hello
 ```
 
-Output của chương trình vẫn là `Hello, Gradle!`. Trên Windows, thay lệnh tạo thư mục và cách gọi Wrapper bằng cú pháp shell phù hợp. `verifyClasses` chỉ in thông báo; nó **không chứng minh bytecode chạy đúng ở mọi môi trường**, vì vậy ví dụ còn có lệnh `java` để thực thi lớp Java thực tế.
+The program's output is still `Hello, Gradle!`. On Windows, adapt the directory-creation command and Wrapper invocation to your shell syntax. `verifyClasses` only prints a message; it **does not prove the bytecode runs properly in every environment**, which is why the example also runs `java` to execute the actual Java class.
 
-### 7.2. Tương đương Kotlin DSL
+### 7.2. Kotlin DSL Equivalent
 
-Đây là **file thay thế** `build.gradle.kts`, cùng Java source và settings script Kotlin tương ứng:
+This is the **replacement file** `build.gradle.kts`, along with the Java source and matching Kotlin settings script:
 
 ```kotlin
 plugins {
@@ -547,15 +547,15 @@ tasks.register("verifyClasses") {
 }
 ```
 
-Đổi `settings.gradle` thành `settings.gradle.kts` với `rootProject.name = "java-provider-demo"`. Lệnh và kết quả chức năng không đổi. Typed provider khác cú pháp, không khác nguyên tắc lazy.
+Change `settings.gradle` to `settings.gradle.kts` with `rootProject.name = "java-provider-demo"`. Commands and functional results remain the same. Typed providers differ in syntax, not in lazy principles.
 
-**Chú ý:** nếu bỏ `plugins { id 'java' }` (hoặc `plugins { java }` ở Kotlin), `compileJava` và `classes` có thể không tồn tại; `tasks.named('compileJava')` sẽ lỗi vì nó không tự tạo task mới.
+**Note:** if you omit `plugins { id 'java' }` (or `plugins { java }` in Kotlin), `compileJava` and `classes` may not exist; `tasks.named('compileJava')` will fail because it does not create a new task.
 
-## 8. Tại sao `get()` dễ phá configuration avoidance?
+## 8. Why Does `get()` Easily Break Configuration Avoidance?
 
-So sánh hai cách kết nối task:
+Compare two ways of connecting tasks:
 
-**Không nên làm chỉ để khai báo dependency:**
+**Avoid doing this just to declare a dependency:**
 
 ```groovy
 def prepareProvider = tasks.register('prepare') {
@@ -569,9 +569,9 @@ tasks.register('review') {
 }
 ```
 
-`prepareProvider.get()` yêu cầu Task instance **ngay khi biểu thức ấy được đánh giá**. Trong ví dụ, nó nằm trong configuration action của `review`; khi `review` được cấu hình, `prepare` có thể bị hiện thực hóa sớm hơn mức cần thiết. Ở những ngữ cảnh khác, nếu `get()` nằm ngay top level script, nó có thể làm `prepare` realization trong giai đoạn cấu hình kể cả khi người dùng không yêu cầu task nào liên quan.
+`prepareProvider.get()` requests the `Task` instance **as soon as that expression is evaluated**. Here it sits inside `review`'s configuration action; when `review` is configured, `prepare` can be realized earlier than necessary. In other contexts, if `get()` appears directly at the top level of a script, it can force `prepare` to realize during configuration even when the user does not request any related task.
 
-**Nên làm:**
+**Recommended approach:**
 
 ```groovy
 def prepareProvider = tasks.register('prepare') {
@@ -585,34 +585,34 @@ tasks.register('review') {
 }
 ```
 
-Ở bản này, `dependsOn` nhận **provider** và Gradle tự hiện thực hóa dependency khi xây task graph. Bạn không cần chạm đối tượng `Task` chỉ để nói “review cần prepare”.
+In this version, `dependsOn` accepts the **provider** and Gradle realizes the dependency automatically when building the task graph. You do not need to touch the `Task` object just to say "review needs prepare".
 
-### Khi nào được dùng `get()`?
+### When Is `get()` Allowed?
 
-Không phải tuyệt đối cấm. Nếu thật sự cần **Task instance** để tương tác với một API không chấp nhận Provider, `get()` là cách hợp lệ. Nhưng trước khi dùng:
+It is not strictly forbidden. If you genuinely need the **`Task` instance** to interact with an API that does not accept a `Provider`, `get()` is valid. Before using it, however:
 
-1. Kiểm tra API có hỗ trợ `TaskProvider`, `Provider` hay task dependency notation hay không.
-2. Xem có thể cấu hình task thông qua `provider.configure { ... }` không.
-3. Kiểm tra `get()` có đang xuất hiện ngay trong phần top level của build script, trong cấu hình task khác hoặc trong một vòng lặp lớn không.
-4. Nếu chỉ cần tên, dùng `provider.name` / `getName()` thay vì `provider.get().name`.
+1. Check whether the API supports `TaskProvider`, `Provider`, or task dependency notation.
+2. Check whether the task can be configured via `provider.configure { ... }`.
+3. Check whether `get()` appears at the top level of the build script, inside another task's configuration, or inside a large loop.
+4. If you only need the name, use `provider.name` / `getName()` instead of `provider.get().name`.
 
-**Mẹo phân biệt:** `TaskProvider.get()` được thiết kế để lấy **Task instance**; `Property<T>.get()` lấy **giá trị input**. Cả hai đều có thể đẩy việc lazy sang eager, nhưng đối tượng được lấy là khác nhau. Đừng dùng `get()` trên các provider đầu vào trong configuration phase chỉ để nối chuỗi rồi gán vào task, khi API cho phép dùng `map`, `flatMap` hoặc `set(provider)`.
+**Tip for telling them apart:** `TaskProvider.get()` is designed to retrieve a **`Task` instance**; `Property<T>.get()` retrieves an **input value**. Both can turn lazy work into eager work, yet the retrieved object differs. Do not call `get()` on input providers during the configuration phase just to concatenate strings and assign them to a task when the API allows `map`, `flatMap`, or `set(provider)`.
 
-## 9. Eager API và lazy API: chọn đúng cặp thay thế
+## 9. Eager APIs vs. Lazy APIs: Choosing the Right Replacement Pair
 
-| Mục đích | API eager nên hạn chế | API lazy nên ưu tiên |
+| Purpose | Eager API to Minimize | Lazy API to Prefer |
 | --- | --- | --- |
-| Tạo task mới | `tasks.create('x')`, cách viết Groovy `task x { ... }` | `tasks.register('x') { ... }` |
-| Tìm task đã có | `tasks.getByName('x')`, `tasks.findByName('x')` khi phải nhận instance | `tasks.named('x')` |
-| Cấu hình toàn bộ task | `tasks.all { ... }` | `tasks.configureEach { ... }` |
-| Cấu hình một loại task | `tasks.withType(Test) { ... }` (Groovy closure eager) | `tasks.withType(Test).configureEach { ... }` |
-| Cấu hình một task theo tên | Cú pháp Groovy `someTask { ... }` có thể ép realization | `tasks.named('someTask') { ... }` hoặc `provider.configure { ... }` |
-| Sử dụng task như dependency | `dependsOn(provider.get())` | `dependsOn(provider)` |
-| Duyệt task để tìm tên | `tasks.each { ... }`, `tasks.matching { ... }` có thể làm nhiều task realization | `tasks.named('exactName')` khi đã biết tên; dùng API lọc lazy phù hợp |
+| Create a new task | `tasks.create('x')`, Groovy syntax `task x { ... }` | `tasks.register('x') { ... }` |
+| Look up an existing task | `tasks.getByName('x')`, `tasks.findByName('x')` when receiving instance | `tasks.named('x')` |
+| Configure all tasks | `tasks.all { ... }` | `tasks.configureEach { ... }` |
+| Configure tasks of a type | `tasks.withType(Test) { ... }` (eager Groovy closure) | `tasks.withType(Test).configureEach { ... }` |
+| Configure one task by name | Groovy syntax `someTask { ... }` can force realization | `tasks.named('someTask') { ... }` or `provider.configure { ... }` |
+| Use a task as a dependency | `dependsOn(provider.get())` | `dependsOn(provider)` |
+| Iterate tasks to find by name | `tasks.each { ... }`, `tasks.matching { ... }` can realize many tasks | `tasks.named('exactName')` when name is known; use lazy filtering APIs appropriately |
 
-**Quan trọng:** `withType(Test)` riêng lẻ có thể tạo view mà không hiện thực hóa ngay mọi task; **gắn closure trực tiếp** như `tasks.withType(Test) { ... }` mới là trường hợp eager trong hướng dẫn. `withType(Test).configureEach { ... }` giữ hành động cấu hình lazy.
+**Important:** `withType(Test)` alone can create a view without immediately realizing every task; **attaching a closure directly** like `tasks.withType(Test) { ... }` is the eager case in the guide. `withType(Test).configureEach { ... }` keeps configuration actions lazy.
 
-Một ví dụ thực tế với Java plugin:
+A practical example with the Java plugin:
 
 ```groovy
 plugins {
@@ -624,9 +624,9 @@ tasks.withType(Test).configureEach {
 }
 ```
 
-Đây là **mảnh cấu hình**. Nó không tự thêm JUnit dependency và không tự tạo test class; bạn phải khai báo test engine/dependency phù hợp khi muốn test thật. Nhưng nó đặt chính sách cấu hình cho **những task kiểu Test khi chúng được realization**, kể cả task Test được đăng ký sau.
+This is a **configuration snippet**. It does not automatically add JUnit dependencies or create test classes; you must declare appropriate test engine/dependencies when running real tests. However, it sets configuration policy for **`Test`-typed tasks when they get realized**, including `Test` tasks registered later.
 
-Đối với Kotlin DSL:
+In Kotlin DSL:
 
 ```kotlin
 tasks.withType<Test>().configureEach {
@@ -634,23 +634,23 @@ tasks.withType<Test>().configureEach {
 }
 ```
 
-Chỉ cần quan tâm đến task kiểu `Test` đã hoặc sẽ được đưa vào mô hình, thay vì cấu hình tất cả các task ngay khi script được đọc.
+It only touches `Test`-type tasks that are or will be brought into the model, instead of configuring all tasks as soon as the script is read.
 
-## 10. Tránh cấu hình task khác từ trong action cấu hình của task hiện tại
+## 10. Avoid Configuring Another Task Inside the Current Task's Configuration Action
 
-Một anti-pattern rất dễ gặp:
+A very common anti-pattern:
 
 ```groovy
 def checkProvider = tasks.register('checkDocs')
 def verifyProvider = tasks.register('verifyDocs') {
-    // Không nên sửa checkDocs tại đây:
+    // Do not mutate checkDocs here:
     checkProvider.get().dependsOn(this)
 }
 ```
 
-Đây là **đoạn minh họa sai**, không phải code nên chạy. Tại thời điểm Gradle cấu hình `checkDocs`, `verifyDocs` có thể **chưa được realization**, nên đoạn cấu hình `dependsOn` đặt trong `verifyDocs` chưa chạy. Kết quả là task `checkDocs` có thể không phụ thuộc vào `verifyDocs` như tác giả mong muốn. Gọi `get()` còn phá tính lazy của `checkDocs`.
+This is a **wrong-code illustration**, not code to run. At the time Gradle configures `checkDocs`, `verifyDocs` may **not have been realized yet**, so the `dependsOn` configuration placed inside `verifyDocs` has not run. As a result, `checkDocs` might not depend on `verifyDocs` as the author intended. Calling `get()` also breaks `checkDocs`'s laziness.
 
-Hãy cấu hình **mỗi task trong action cấu hình của chính nó**:
+Configure **each task inside its own configuration action**:
 
 ```groovy
 def checkProvider = tasks.register('checkDocs')
@@ -665,22 +665,22 @@ checkProvider.configure {
 }
 ```
 
-Giờ `checkDocs` luôn có quan hệ `dependsOn` với provider `verifyDocs` khi được cấu hình. Việc `verifyDocs` chưa có Task instance ở thời điểm script chạy **không làm mất** dependency.
+Now `checkDocs` always has its `dependsOn` relationship to the `verifyDocs` provider when configured. The fact that `verifyDocs` has no `Task` instance yet when the script runs **does not lose** the dependency.
 
-Hướng dẫn Gradle nhấn mạnh: **chỉ sửa task hiện tại trong configuration action của task đó**. Việc phụ thuộc vào side effect lên task khác là lỗi tiềm ẩn khi Gradle tự tối ưu thứ tự realization, và có thể bị các phiên bản Gradle mới siết chặt.
+Gradle's guide emphasizes: **only mutate the current task inside that task's configuration action**. Relying on side effects on other tasks is a latent bug as Gradle optimizes realization order, and may be restricted further in newer Gradle releases.
 
-## 11. Task graph: dependency mạnh khác ràng buộc thứ tự
+## 11. Task Graph: Strong Dependencies vs. Ordering Constraints
 
-Khi dùng `TaskProvider` để kết nối task, bạn cần biết API có **buộc task khác chạy** hay chỉ **sắp xếp thứ tự nếu cả hai đã được chọn**.
+When using `TaskProvider` to connect tasks, you need to know whether an API **forces the other task to run** or only **orders them if both are already selected**.
 
-| Quan hệ | Ý nghĩa | Có thể khiến task được chọn/realization cùng task hiện tại? |
+| Relationship | Meaning | Can Cause the Referenced Task to Be Selected/Realized with the Current Task? |
 | --- | --- | --- |
-| `dependsOn(provider)` | Task hiện tại **phụ thuộc** task được tham chiếu | **Có**, quan hệ mạnh |
-| `finalizedBy(provider)` | Chỉ định task kết thúc/finalizer cho task hiện tại | **Có** khi task được thực thi phù hợp, quan hệ mạnh |
-| `mustRunAfter(provider)` | Nếu cả hai được chọn thì task hiện tại phải chạy sau task kia | **Không** chỉ vì quan hệ thứ tự |
-| `shouldRunAfter(provider)` | Ưu tiên thứ tự nếu cả hai được chọn; có thể bị bỏ qua trong các tình huống cần thiết | **Không** chỉ vì quan hệ thứ tự |
+| `dependsOn(provider)` | Current task **depends on** referenced task | **Yes**, strong relationship |
+| `finalizedBy(provider)` | Specifies a finalizer task for the current task | **Yes** when task executes appropriately, strong relationship |
+| `mustRunAfter(provider)` | If both are selected, current task must run after the other | **No** merely from ordering relationship |
+| `shouldRunAfter(provider)` | Prefers order if both are selected; may be ignored in certain situations | **No** merely from ordering relationship |
 
-Ví dụ **không tạo dependency tự động**:
+Example that **does not create an automatic dependency**:
 
 ```groovy
 def lint = tasks.register('lintDocs') {
@@ -693,9 +693,9 @@ tasks.register('packageDocs') {
 }
 ```
 
-Chỉ chạy `./gradlew -q packageDocs` thì output action là `PACKAGE`, **không tự chạy `lintDocs`**. Nếu chạy `./gradlew -q lintDocs packageDocs`, Gradle sẽ bảo đảm `lintDocs` xảy ra trước `packageDocs` do `mustRunAfter`.
+Running only `./gradlew -q packageDocs` produces action output `PACKAGE` and **does not automatically run `lintDocs`**. Running `./gradlew -q lintDocs packageDocs` ensures `lintDocs` executes before `packageDocs` due to `mustRunAfter`.
 
-Nếu yêu cầu nghiệp vụ là “không được đóng gói trước khi lint”, dùng:
+If the business requirement is "never package before linting", use:
 
 ```groovy
 tasks.register('packageDocs') {
@@ -704,15 +704,15 @@ tasks.register('packageDocs') {
 }
 ```
 
-Với phiên bản thứ hai, chỉ cần chạy `packageDocs` cũng làm `lintDocs` được đưa vào kế hoạch. **Không dùng `mustRunAfter` như vật thay cho `dependsOn`.**
+With the second version, running just `packageDocs` brings `lintDocs` into the plan. **Do not use `mustRunAfter` as a substitute for `dependsOn`.**
 
-`finalizedBy` có thể dùng cho cleanup hoặc tổng kết sau task, nhưng phải cân nhắc riêng semantics khi task bị bỏ qua/thất bại; không giả định nó tương đương `dependsOn` đảo ngược.
+`finalizedBy` can be used for post-task cleanup or summaries, though its semantics when tasks are skipped/fail must be considered separately; do not assume it equals a reversed `dependsOn`.
 
-## 12. Khởi tạo task chưa chắc xảy ra cùng một thứ tự
+## 12. Task Realization Does Not Necessarily Happen in a Fixed Order
 
-Một vấn đề thực tế của configuration avoidance là thứ tự realization **không phải hợp đồng để đặt logic nghiệp vụ**.
+A practical consequence of configuration avoidance is that realization order **is not a contract for placing business logic**.
 
-Ví dụ:
+For example:
 
 ```groovy
 def alpha = tasks.register('alpha') {
@@ -727,24 +727,24 @@ tasks.register('beta') {
 }
 ```
 
-Nếu chạy `./gradlew -q beta`, điều **được bảo đảm theo quan hệ phụ thuộc** là `ACTION alpha` xảy ra trước `ACTION beta`. Hai dòng `CONFIG alpha` và `CONFIG beta` xảy ra ở thời điểm task được cấu hình; **không nên thiết kế logic dựa vào thứ tự của chúng** hay dựa vào việc luôn được thực thi mỗi lần build có configuration cache.
+If you run `./gradlew -q beta`, what is **guaranteed by the dependency relationship** is that `ACTION alpha` happens before `ACTION beta`. Both `CONFIG alpha` and `CONFIG beta` happen when the tasks are configured; **do not design logic around their relative order** or rely on them running on every build when the configuration cache is enabled.
 
-Nếu cần xây dữ liệu để task `beta` sử dụng, đặt dữ liệu đó trong thuộc tính đầu vào của task hoặc trong **output** của task `alpha`, nối bằng Provider/dependency thích hợp. Đừng đặt một biến mutable toàn script được thay đổi từ configuration action của `alpha` rồi yêu cầu configuration action của `beta` phải đọc được giá trị vừa đổi.
+If you need to produce data for `beta` to use, put that data in the task's input properties or in `alpha`'s **output**, wired via an appropriate `Provider`/dependency. Do not place a script-global mutable variable modified in `alpha`'s configuration action and expect `beta`'s configuration action to read the updated value.
 
-Một nguyên tắc rất hữu ích: **configuration action đặt kế hoạch; task action làm công việc.** Không upload artifact, xóa file hoặc thực thi command bên trong block cấu hình chỉ để “làm trước”; hãy đặt công việc ấy trong task action thích hợp, khai báo inputs/outputs nếu cần.
+A very useful rule of thumb: **configuration actions set up the plan; task actions do the work.** Do not upload artifacts, delete files, or execute commands inside configuration blocks just to "do it ahead of time"; put that work in the appropriate task action, declaring inputs/outputs if needed.
 
-## 13. TaskProvider không thay thế input/output tracking
+## 13. `TaskProvider` Does Not Replace Input/Output Tracking
 
-Configuration avoidance **khác** với:
+Configuration avoidance is **different** from:
 
-- **Incremental build / up-to-date checks:** xem input/output có thay đổi để quyết định task action cần chạy lại không.
-- **Build cache:** có thể tái sử dụng output task đã tạo trước đó, khi task và cache policy cho phép.
-- **Configuration cache:** có thể tái sử dụng trạng thái cấu hình giữa các invocation phù hợp.
-- **Parallel execution:** chạy các task độc lập đồng thời khi điều kiện và cấu hình cho phép.
+- **Incremental build / up-to-date checks:** checking whether inputs/outputs changed to decide whether task actions need to re-run.
+- **Build cache:** potentially reusing previously produced task outputs when the task and cache policy permit.
+- **Configuration cache:** potentially reusing configuration state across eligible invocations.
+- **Parallel execution:** running independent tasks concurrently when conditions and configuration allow.
 
-`tasks.register` giúp Gradle **tránh tạo/cấu hình task không dùng tới**; nó không tự khiến một task có output được cache hay incremental. Để task do bạn viết hoạt động đúng, bạn còn cần khai báo các thuộc tính `@Input`, `@OutputFile`, `@InputFiles`... hoặc API tương đương nếu task tạo/đọc dữ liệu.
+`tasks.register` helps Gradle **avoid instantiating/configuring unused tasks**; it does not by itself make an output-producing task cacheable or incremental. For tasks you write to work properly, you still need `@Input`, `@OutputFile`, `@InputFiles`, etc., or equivalent APIs if the task creates/reads data.
 
-Ví dụ một task kiểu `Copy` đã có cơ chế input/output của task type; bạn chỉ cần cấu hình nguồn/đích phù hợp:
+For example, a `Copy` task already has the task type's input/output mechanisms; you just configure the appropriate source and destination:
 
 ```groovy
 def copyDocs = tasks.register('copyDocs', Copy) {
@@ -753,35 +753,35 @@ def copyDocs = tasks.register('copyDocs', Copy) {
 }
 ```
 
-Đây là **mảnh build script**: nếu thư mục `docs/` không có file, task có thể báo `NO-SOURCE` hoặc không tạo file nào. Tập trung ở đây là `register` trả `TaskProvider<Copy>` và các đường dẫn được cung cấp cho task; không nên dùng `copyDocs.get()` chỉ để đặt `from`/`into`.
+This is a **build script snippet**: if the `docs/` directory has no files, the task may report `NO-SOURCE` or create no files. The focus here is that `register` returns a `TaskProvider<Copy>` and paths are supplied to the task; you should not call `copyDocs.get()` just to set `from`/`into`.
 
-Khi cần task tiêu thụ một file do task khác sinh, tốt nhất nối **Provider của output** (ví dụ `Provider<RegularFile>`) thay vì tự ghép đường dẫn chuỗi và tạo `dependsOn` thủ công không cần thiết. Gradle có thể suy ra task dependency từ Provider mang nguồn gốc task, tùy API/task property liên quan.
+When a task needs to consume a file generated by another task, it is best to wire the **output `Provider`** (e.g., `Provider<RegularFile>`) rather than assembling string paths manually and adding unnecessary manual `dependsOn`. Gradle can infer task dependencies from a `Provider` carrying task provenance, depending on the API/task property involved.
 
-## 14. Các lỗi thường gặp và cách sửa
+## 14. Common Errors and How to Fix Them
 
-| Hiện tượng | Nguyên nhân điển hình | Cách xử lý |
+| Symptom | Typical Cause | Resolution |
 | --- | --- | --- |
-| `./gradlew help` chậm vì cấu hình nhiều task | Dùng `tasks.create`, `tasks.all`, duyệt toàn bộ task hoặc `getByName` | Chuyển dần sang `register`, `named`, `configureEach`; đo lại. |
-| `UnknownTaskException` khi gọi `tasks.named('x')` | Task chưa được đăng ký hoặc plugin chưa áp dụng | Áp dụng đúng plugin trước hoặc dùng `register` khi bạn sở hữu task mới. |
-| Trùng tên task | Gọi `register('x')` nhiều lần | Đăng ký một lần, các nơi sau dùng `named('x')`/provider `configure`. |
-| Tưởng `tasks.register` chạy logic bên trong `doLast` | Lẫn registration và execution | Yêu cầu task qua Wrapper hoặc nối dependency; đừng kỳ vọng side effect lúc đăng ký. |
-| Task bị realization sớm không mong muốn | Có `provider.get()`, `getByName` hoặc API eager | Truyền `TaskProvider` trực tiếp và cấu hình qua `configure`. |
-| Đặt `dependsOn` cho task khác trong configuration action | Side effect chỉ xảy ra nếu task hiện tại được realization | Đặt `dependsOn` trong action cấu hình của **task tiêu thụ**. |
-| `mustRunAfter` không làm task trước xuất hiện | Ràng buộc thứ tự không phải dependency | Dùng `dependsOn` nếu task kia bắt buộc chạy. |
-| Task được realization nhưng không thấy `ACTION ...` | Chưa được chọn/thực thi, hoặc action bị bỏ qua vì trạng thái | Kiểm tra task graph, `--dry-run`, output `UP-TO-DATE`/`SKIPPED`, điều kiện `onlyIf`. |
-| Lệnh `--dry-run` không chạy Java/test | Dry-run vô hiệu hóa task action | Chạy thật khi cần kiểm chứng code/test; dry-run chỉ kiểm tra kế hoạch. |
-| Lỗi Kotlin `Unresolved reference` khi cấu hình task Java | Plugin/typed accessor không có hoặc dùng sai DSL | Áp dụng plugin đúng; dùng `tasks.named<JavaCompile>("compileJava")` và API Kotlin tương ứng. |
-| Thứ tự log `CONFIG` không ổn định | Configuration action chạy lazy, cache/plugin ảnh hưởng realization | Không xây logic dựa vào số lần/thứ tự cấu hình; mô hình hóa input/output rõ. |
+| `./gradlew help` is slow due to configuring many tasks | Using `tasks.create`, `tasks.all`, iterating all tasks, or `getByName` | Gradually migrate to `register`, `named`, `configureEach`; re-measure. |
+| `UnknownTaskException` when calling `tasks.named('x')` | Task not registered yet or plugin not applied | Apply the right plugin first or use `register` when you own the new task. |
+| Duplicate task name | Calling `register('x')` multiple times | Register once; subsequent places use `named('x')`/provider `configure`. |
+| Thinking `tasks.register` runs logic inside `doLast` | Confusing registration and execution | Invoke the task via the Wrapper or wire dependencies; do not expect side effects at registration time. |
+| Task realized unexpectedly early | `provider.get()`, `getByName`, or eager APIs present | Pass `TaskProvider` directly and configure via `configure`. |
+| Setting `dependsOn` for another task inside a configuration action | Side effect only happens if the current task is realized | Set `dependsOn` inside the configuration action of the **consuming task**. |
+| `mustRunAfter` does not make the preceding task appear | Ordering constraint is not a dependency | Use `dependsOn` if the other task must run. |
+| Task realized yet no `ACTION ...` appears | Not selected/executed, or action skipped due to outcome | Check task graph, `--dry-run`, `UP-TO-DATE`/`SKIPPED` output, `onlyIf` conditions. |
+| `--dry-run` does not compile Java or run tests | Dry-run disables task actions | Run for real to verify code/tests; dry-run only inspects the plan. |
+| Kotlin `Unresolved reference` configuring Java tasks | Missing plugin/typed accessor or wrong DSL usage | Apply the right plugin; use `tasks.named<JavaCompile>("compileJava")` and matching Kotlin APIs. |
+| Unstable `CONFIG` log ordering | Configuration actions run lazily; cache/plugins affect realization | Do not build logic on configuration count/order; model inputs/outputs explicitly. |
 
-### Một số anti-pattern cần tránh
+### Some Anti-Patterns to Avoid
 
-**Anti-pattern A — ép tạo task khi chỉ cần cấu hình:**
+**Anti-pattern A — forcing task creation when only configuration is needed:**
 
 ```groovy
 tasks.getByName('test').maxHeapSize = '1g'
 ```
 
-Nếu task `test` tồn tại, cách này có thể gây realization sớm. Cách tốt hơn:
+If `test` exists, this can cause early realization. Better approach:
 
 ```groovy
 tasks.named('test', Test) {
@@ -789,7 +789,7 @@ tasks.named('test', Test) {
 }
 ```
 
-**Anti-pattern B — cấu hình mọi task Test kiểu eager:**
+**Anti-pattern B — configuring all `Test` tasks eagerly:**
 
 ```groovy
 tasks.withType(Test) {
@@ -797,7 +797,7 @@ tasks.withType(Test) {
 }
 ```
 
-Dùng:
+Use:
 
 ```groovy
 tasks.withType(Test).configureEach {
@@ -805,14 +805,14 @@ tasks.withType(Test).configureEach {
 }
 ```
 
-**Anti-pattern C — nhầm `TaskProvider` với Task object:**
+**Anti-pattern C — confusing `TaskProvider` with the `Task` object:**
 
 ```groovy
 def p = tasks.register('report')
 p.get().description = 'A report'
 ```
 
-Dùng:
+Use:
 
 ```groovy
 def p = tasks.register('report')
@@ -821,91 +821,91 @@ p.configure {
 }
 ```
 
-Cả hai cách có thể đạt kết quả cấu hình giống nhau, nhưng cách thứ hai **không buộc realization chỉ để gán description**.
+Both approaches can achieve the same configuration result, yet the second **does not force realization just to assign `description`**.
 
-## 15. Lộ trình chuyển đổi dự án dùng API eager
+## 15. Roadmap for Migrating Projects That Use Eager APIs
 
-Trong dự án cũ có nhiều `task foo { ... }`, `tasks.create` và `tasks.all`, không nhất thiết sửa tất cả trong một lần lớn. Một kế hoạch an toàn:
+In legacy projects with many `task foo { ... }`, `tasks.create`, and `tasks.all`, you do not have to fix everything in one huge pass. A safe plan:
 
-1. **Đo hiện trạng:** chạy một lệnh nhẹ như `./gradlew help` và ghi nhận thời gian cấu hình/báo cáo profiling phù hợp. Không tối ưu dựa vào cảm giác.
-2. **Sửa vòng lặp eager:** thay `tasks.all { ... }` bằng `tasks.configureEach { ... }`; thay `tasks.withType(Test) { ... }` bằng `tasks.withType(Test).configureEach { ... }`.
-3. **Sửa lookup eager:** thay `getByName` hoặc cú pháp task block kiểu Groovy bằng `tasks.named` để cấu hình task hiện có.
-4. **Sửa tạo task eager:** thay `tasks.create`/`task x` bằng `tasks.register`.
-5. **Sửa cách nối task:** truyền provider thẳng cho `dependsOn`/`builtBy` hoặc dùng API output provider; bỏ `get()` không cần thiết.
-6. **Loại side effect trong configuration action:** chỉ sửa đối tượng task hiện tại; chuyển công việc tạo/xóa/tải file vào task action đúng chỗ.
-7. **Kiểm thử hành vi:** so sánh `--dry-run` của các lệnh chính, chạy build/test thật, và bảo đảm đồ thị quan hệ không bị thiếu task.
-8. **Đo lại:** nhất là với lệnh không cần hầu hết task (`help`, `properties` hoặc một task đơn giản). Mức cải thiện tùy plugin, kích thước build và cache.
+1. **Measure the baseline:** run a lightweight command such as `./gradlew help` and record configuration time / appropriate profiling reports. Do not optimize by intuition.
+2. **Fix eager loops:** replace `tasks.all { ... }` with `tasks.configureEach { ... }`; replace `tasks.withType(Test) { ... }` with `tasks.withType(Test).configureEach { ... }`.
+3. **Fix eager lookups:** replace `getByName` or Groovy-style task blocks with `tasks.named` to configure existing tasks.
+4. **Fix eager task creation:** replace `tasks.create`/`task x` with `tasks.register`.
+5. **Fix task wiring:** pass providers directly to `dependsOn`/`builtBy` or use output provider APIs; remove unnecessary `get()` calls.
+6. **Eliminate side effects in configuration actions:** only modify the current task object; move file creation/deletion/downloading into proper task actions.
+7. **Test behavior:** compare `--dry-run` of key commands, run real builds/tests, and ensure the dependency graph has not lost tasks.
+8. **Re-measure:** especially for commands that do not need most tasks (`help`, `properties`, or a single simple task). Improvement varies by plugins, build size, and caching.
 
-Khi có thể, viết kiểm thử cho build logic/plugin bằng **Gradle TestKit**. Đây là cách bắt lỗi wiring task tốt hơn so với chỉ kiểm tra xem script không báo lỗi cú pháp.
+Whenever possible, write tests for build logic/plugins using **Gradle TestKit**. This catches task-wiring bugs much better than merely checking that scripts have no syntax errors.
 
-### Cách quan sát task bị realization
+### How to Observe Realized Tasks
 
-Tài liệu Gradle mô tả phân tích bằng **Build Scan** và mục hiệu năng cấu hình để xem task nào:
+Gradle documentation describes analyzing with **Build Scan** and its configuration performance section to see which tasks:
 
-- Được tạo ngay vì API eager.
-- Bị realization trong configuration phase do `get()` hoặc lookup eager.
-- Được tạo trong lúc tính task graph vì thực sự cần.
-- Không phải tạo trong lần build đó.
+- Were created immediately due to eager APIs.
+- Were realized during configuration due to `get()` or eager lookups.
+- Were created while computing the task graph because they were actually needed.
+- Did not have to be created during that build.
 
-Bạn có thể bắt đầu bằng `./gradlew help --scan` trong môi trường cho phép Build Scan, nhưng hãy cân nhắc chính sách chia sẻ thông tin build trước khi xuất báo cáo lên dịch vụ bên ngoài. Không dùng `println` trong hàng trăm action cấu hình như một cơ chế đo đạc production; điều đó vừa gây nhiễu vừa ảnh hưởng hiệu năng.
+You can start with `./gradlew help --scan` in environments where Build Scan is permitted, though check build-information sharing policies before publishing reports to an external service. Do not put `println` in hundreds of configuration actions as a production measurement mechanism; that both creates noise and hurts performance.
 
-## 16. Câu hỏi ôn tập và đáp án
+## 16. Review Questions and Answers
 
-**1.** `def p = tasks.register('foo')` đã tạo đối tượng `Task` chưa?
+**1.** Has `def p = tasks.register('foo')` created a `Task` object yet?
 
-**Đáp án:** Chưa bắt buộc. Gradle biết task và giữ `TaskProvider`; đối tượng Task có thể chỉ được tạo khi realization.
+**Answer:** Not necessarily. Gradle knows about the task and holds a `TaskProvider`; the `Task` object may only be created upon realization.
 
-**2.** `p.configure { description = 'X' }` có ngay lập tức chạy `description = 'X'` không?
+**2.** Does `p.configure { description = 'X' }` immediately execute `description = 'X'`?
 
-**Đáp án:** Thường đăng ký action để chạy khi task được realization; **nếu task đã realization**, action có thể chạy ngay. Vì vậy không coi configuration action là lời gọi task action.
+**Answer:** Usually it registers the action to run when the task is realized; **if the task is already realized**, the action can run immediately. Therefore, do not treat configuration actions as task action invocations.
 
-**3.** `p.get()` có chạy `doLast` không?
+**3.** Does `p.get()` run `doLast`?
 
-**Đáp án:** Không. Nó buộc realization và cấu hình Task instance, không tự thực thi task action.
+**Answer:** No. It forces realization and configuration of the `Task` instance; it does not execute task actions itself.
 
-**4.** Khác nhau giữa `tasks.register('foo')` và `tasks.named('foo')`?
+**4.** What is the difference between `tasks.register('foo')` and `tasks.named('foo')`?
 
-**Đáp án:** `register` tạo đăng ký mới, còn `named` trả provider của task đã được đăng ký/tồn tại. Không dùng `register` lần thứ hai để thêm cấu hình cùng tên.
+**Answer:** `register` creates a new registration, while `named` returns a provider for an already registered/existing task. Do not use `register` a second time to add configuration under the same name.
 
-**5.** Nếu task `B` phải chạy sau task `A` **và bắt buộc có `A`**, dùng `mustRunAfter` hay `dependsOn`?
+**5.** If task `B` must run after task `A` **and requires `A`**, use `mustRunAfter` or `dependsOn`?
 
-**Đáp án:** `dependsOn`. `mustRunAfter` chỉ đặt thứ tự khi cả hai task đã được chọn.
+**Answer:** `dependsOn`. `mustRunAfter` only enforces order when both tasks are already selected.
 
-**6.** Vì sao `dependsOn(p)` tốt hơn `dependsOn(p.get())`?
+**6.** Why is `dependsOn(p)` better than `dependsOn(p.get())`?
 
-**Đáp án:** Gradle chấp nhận `TaskProvider` để mô tả dependency, nên không cần buộc realization chỉ để lấy Task instance.
+**Answer:** Gradle accepts a `TaskProvider` to describe dependencies, so there is no need to force realization just to obtain a `Task` instance.
 
-**7.** Nếu Gradle cấu hình `alpha`, nó có chắc sẽ chạy `alpha` trong execution không?
+**7.** If Gradle configures `alpha`, will it definitely run `alpha` during execution?
 
-**Đáp án:** Không. Task có thể được realization do API eager hoặc để xây graph nhưng không được thực thi; còn task trong graph có thể không chạy action do trạng thái.
+**Answer:** No. A task can be realized by eager APIs or graph construction without being executed; and a task in the graph may skip actions depending on its outcome.
 
-**8.** `tasks.withType(Test) { ... }` có giống `tasks.withType(Test).configureEach { ... }` không?
+**8.** Is `tasks.withType(Test) { ... }` the same as `tasks.withType(Test).configureEach { ... }`?
 
-**Đáp án:** Không trong khía cạnh configuration avoidance. Dạng gắn closure trực tiếp có thể eager; `configureEach` trì hoãn cấu hình cho task phù hợp khi cần.
+**Answer:** Not from a configuration avoidance standpoint. Directly passing a closure can be eager; `configureEach` defers configuration for matching tasks until needed.
 
-**9.** `./gradlew review --dry-run` không in `ACTION review`. Có phải task `review` chưa được realization?
+**9.** `./gradlew review --dry-run` did not print `ACTION review`. Does that mean `review` was not realized?
 
-**Đáp án:** Không thể kết luận như thế. Dry-run có thể realization task để tính lịch nhưng vô hiệu hóa action, vì vậy không có dòng `ACTION`.
+**Answer:** You cannot conclude that. Dry-run may realize tasks to compute the schedule while disabling actions, hence no `ACTION` line appears.
 
-**10.** Đặt `checkProvider.get().dependsOn(verify)` bên trong configuration action của `verify` có an toàn không?
+**10.** Is placing `checkProvider.get().dependsOn(verify)` inside `verify`'s configuration action safe?
 
-**Đáp án:** Không. Configuration action của `verify` có thể không chạy khi `check` được realization, làm mất dependency. Đặt `dependsOn(verifyProvider)` trong configuration action của chính `check`.
+**Answer:** No. `verify`'s configuration action might not run when `check` gets realized, losing the dependency. Place `dependsOn(verifyProvider)` inside `check`'s own configuration action.
 
-**11.** Task được đăng ký lazy nhưng mất nhiều thời gian chạy lại dù không đổi input. Có phải chỉ cần thay `get()` bằng `configure` là giải quyết được?
+**11.** A task is registered lazily yet takes a long time to re-run even when inputs haven't changed. Will simply replacing `get()` with `configure` solve it?
 
-**Đáp án:** Chưa chắc. Configuration avoidance giảm chi phí **tạo/cấu hình task**; kiểm tra đầu vào/đầu ra, incremental build, caching và action của task là vấn đề khác.
+**Answer:** Not necessarily. Configuration avoidance reduces **task creation/configuration** overhead; checking inputs/outputs, incremental builds, caching, and task actions are separate concerns.
 
-**12.** Muốn cấu hình `compileJava` từ Java plugin mà không khởi tạo task sớm, dùng gì?
+**12.** How do you configure `compileJava` from the Java plugin without instantiating the task eagerly?
 
-**Đáp án:** Sau khi áp dụng plugin, dùng `tasks.named('compileJava', JavaCompile) { ... }` trong Groovy hoặc `tasks.named<JavaCompile>("compileJava") { ... }` trong Kotlin. Đừng `register` lại `compileJava`.
+**Answer:** After applying the plugin, use `tasks.named('compileJava', JavaCompile) { ... }` in Groovy or `tasks.named<JavaCompile>("compileJava") { ... }` in Kotlin. Do not re-`register` `compileJava`.
 
-## 17. Tra cứu tài liệu gốc
+## 17. Official Reference Documentation
 
-- [Gradle — Avoiding Unnecessary Task Configuration](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): hướng dẫn chính về configuration avoidance, so sánh lazy/eager API, `TaskProvider`, quan hệ task và anti-pattern sửa task khác.
-- [Gradle — Creating and Registering Tasks](https://docs.gradle.org/current/userguide/writing_tasks.html): cách đăng ký/cấu hình task và ranh giới giữa configuration với execution.
-- [Gradle — TaskProvider API](https://docs.gradle.org/current/javadoc/org/gradle/api/tasks/TaskProvider.html): chữ ký `configure(Action)`, `getName()` và các phương thức kế thừa.
-- [Gradle — Understanding Tasks](https://docs.gradle.org/current/userguide/more_about_tasks.html): task type, task configuration và thực thi.
-- [Gradle — Lazy vs. Eager Evaluation](https://docs.gradle.org/current/userguide/lazy_eager_evaluation.html): khi nào cần `configureEach` và những tác động tới build lớn.
-- [Gradle — Best Practices for Tasks](https://docs.gradle.org/current/userguide/best_practices_tasks.html): tránh `get()` sớm, quản lý inputs/outputs và mối quan hệ provider.
+- [Gradle — Avoiding Unnecessary Task Configuration](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): main guide on configuration avoidance, lazy/eager API comparisons, `TaskProvider`, task relationships, and anti-patterns for modifying other tasks.
+- [Gradle — Creating and Registering Tasks](https://docs.gradle.org/current/userguide/writing_tasks.html): how to register/configure tasks and the boundary between configuration and execution.
+- [Gradle — TaskProvider API](https://docs.gradle.org/current/javadoc/org/gradle/api/tasks/TaskProvider.html): signatures for `configure(Action)`, `getName()`, and inherited methods.
+- [Gradle — Understanding Tasks](https://docs.gradle.org/current/userguide/more_about_tasks.html): task types, task configuration, and execution.
+- [Gradle — Lazy vs. Eager Evaluation](https://docs.gradle.org/current/userguide/lazy_eager_evaluation.html): when `configureEach` is needed and impacts on large builds.
+- [Gradle — Best Practices for Tasks](https://docs.gradle.org/current/userguide/best_practices_tasks.html): avoiding early `get()`, managing inputs/outputs, and provider relationships.
 
-**Tóm tắt bản chất:** **`register`** tạo đăng ký và trả về **`TaskProvider`**; **`configure`** khai báo cách cấu hình task khi cần; **realization** tạo Task instance và áp dụng cấu hình; **execution** thực hiện công việc nếu task được chọn và không bị bỏ qua. Sử dụng `named`, `configureEach` và quan hệ task thông qua provider giúp Gradle tránh khởi tạo những task không cần thiết, đồng thời giữ task graph rõ ràng, đúng và dễ mở rộng.
+**Core summary:** **`register`** creates a registration and returns a **`TaskProvider`**; **`configure`** declares how to configure the task when needed; **realization** instantiates the `Task` and applies configuration; **execution** performs the work if the task is selected and not skipped. Using `named`, `configureEach`, and provider-based task relationships lets Gradle avoid instantiating unneeded tasks while keeping the task graph clear, accurate, and extensible.

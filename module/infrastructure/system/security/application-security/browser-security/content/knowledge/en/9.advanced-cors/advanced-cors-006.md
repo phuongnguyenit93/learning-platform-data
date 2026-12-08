@@ -1,21 +1,21 @@
-# Expose headers: cho phép JavaScript đọc response header qua CORS
+# Expose Headers: Allowing JavaScript to Read Response Headers via CORS
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vai trò của response header **`Access-Control-Expose-Headers` (ACEH)** trong CORS.
-2. Phân biệt nhóm **CORS-safelisted response headers** được JavaScript đọc mặc định với các response header cần expose tường minh.
-3. Cấu hình expose các header ứng dụng như `ETag`, `Content-Disposition`, `X-Request-Id`, `Retry-After` và header phân trang.
-4. Hiểu chính xác ý nghĩa của wildcard `*`, đặc biệt khi request dùng credentials mode `include`.
-5. Nhận diện các **forbidden response-header names** như `Set-Cookie` mà JavaScript không thể đọc thông qua Fetch/XHR, kể cả khi cố expose.
-6. Phân biệt `Access-Control-Expose-Headers` với `Access-Control-Allow-Headers`, kiểm chứng bằng Fetch API và Chrome DevTools.
+1. Explain the role of the **`Access-Control-Expose-Headers` (ACEH)** response header in CORS.
+2. Distinguish **CORS-safelisted response headers** readable by JavaScript by default from response headers that must be explicitly exposed.
+3. Configure exposure for application headers such as `ETag`, `Content-Disposition`, `X-Request-Id`, `Retry-After`, and pagination headers.
+4. Understand the exact semantics of wildcard `*`, especially when the request uses credentials mode `include`.
+5. Recognize **forbidden response-header names** such as `Set-Cookie` that JavaScript cannot read via Fetch/XHR, even when explicitly listed for exposure.
+6. Distinguish `Access-Control-Expose-Headers` from `Access-Control-Allow-Headers` and verify with the Fetch API and Chrome DevTools.
 
-> **Bối cảnh:** Module Browser Security phân tích ranh giới giữa browser, origin, cookie và ứng dụng web. `Access-Control-Expose-Headers` là một phần của CORS, điều khiển những response header nào được JavaScript của một origin khác nhìn thấy. Nó bổ sung cho SOP và CORS; không xác thực người dùng, không cấp quyền API và không làm cho mọi header của response trở nên công khai.
+> **Context:** The Browser Security module analyzes boundaries between the browser, origins, cookies, and web applications. `Access-Control-Expose-Headers` is part of CORS, controlling which response headers are visible to JavaScript from another origin. It complements SOP and CORS; it does not authenticate users, grant API permissions, or make all response headers public.
 
-## 1. Vì sao JavaScript không đọc được mọi response header?
+## 1. Why Can't JavaScript Read Every Response Header?
 
-Giả sử frontend tại `https://app.example.test` gọi API tại `https://api.example.test`. API trả:
+Suppose a frontend at `https://app.example.test` calls an API at `https://api.example.test`. The API returns:
 
 ```http
 HTTP/1.1 200 OK
@@ -28,61 +28,61 @@ X-RateLimit-Remaining: 87
 Content-Disposition: attachment; filename="report.csv"
 ```
 
-Nếu CORS cho phép frontend đọc response, JavaScript vẫn chỉ được đọc **nhóm response header được CORS safelist mặc định cho phép** và các header server expose thêm. Những header như `ETag`, `X-Request-Id`, `X-RateLimit-Remaining` và `Content-Disposition` không thuộc nhóm safelist mặc định.
+Even when CORS allows the frontend to read the response, JavaScript can still only read **the default CORS-safelisted response headers** plus any headers the server explicitly exposes. Headers such as `ETag`, `X-Request-Id`, `X-RateLimit-Remaining`, and `Content-Disposition` are not in the default safelist.
 
-Vì vậy đoạn mã:
+Therefore, this code:
 
 ```js
 const response = await fetch("https://api.example.test/profile");
 
-console.log(response.status);                       // Có thể đọc nếu response CORS hợp lệ
+console.log(response.status);                       // Readable if CORS response is valid
 console.log(response.headers.get("Content-Type"));  // Safelisted
-console.log(response.headers.get("ETag"));          // null nếu chưa expose
-console.log(response.headers.get("X-Request-Id"));  // null nếu chưa expose
+console.log(response.headers.get("ETag"));          // null if not exposed
+console.log(response.headers.get("X-Request-Id"));  // null if not exposed
 ```
 
-có thể đọc status và `Content-Type` nhưng nhận `null` cho `ETag` và `X-Request-Id`, dù DevTools → Network vẫn hiển thị các header đó trong response.
+can read status and `Content-Type`, yet receives `null` for `ETag` and `X-Request-Id`, even though DevTools → Network still displays those headers in the response.
 
-**`Access-Control-Expose-Headers`** là response header cho phép server chỉ định các header bổ sung được đưa vào danh sách header mà script cross-origin có thể đọc.
+**`Access-Control-Expose-Headers`** is the response header that allows a server to specify additional headers to include in the list of headers readable by cross-origin scripts.
 
-## 2. CORS-safelisted response headers
+## 2. CORS-Safelisted Response Headers
 
-Fetch định nghĩa một nhóm response header names được expose mặc định cho script khi response đã vượt qua các kiểm tra CORS. Nhóm hiện hành gồm:
+Fetch defines a set of response-header names exposed to scripts by default once the response passes CORS checks. The current set consists of:
 
-| Header | Công dụng thường gặp |
+| Header | Common Purpose |
 | --- | --- |
-| `Cache-Control` | Chỉ thị cache |
-| `Content-Language` | Ngôn ngữ nội dung |
-| `Content-Length` | Kích thước body theo byte khi header có mặt |
-| `Content-Type` | Kiểu nội dung |
-| `Expires` | Thời điểm hết hạn cache theo HTTP |
-| `Last-Modified` | Thời điểm tài nguyên được sửa lần cuối |
-| `Pragma` | Chỉ thị tương thích cache kiểu cũ |
+| `Cache-Control` | Caching directives |
+| `Content-Language` | Content language |
+| `Content-Length` | Body size in bytes when the header is present |
+| `Content-Type` | Media type |
+| `Expires` | HTTP cache expiration timestamp |
+| `Last-Modified` | Last modification timestamp of the resource |
+| `Pragma` | Legacy cache compatibility directive |
 
-Không cần thêm các header này vào `Access-Control-Expose-Headers` chỉ để `response.headers.get()` đọc được chúng. Tuy nhiên, header thực tế vẫn phải có trong response; safelist không tự tạo giá trị.
+You do not need to add these headers to `Access-Control-Expose-Headers` just so `response.headers.get()` can read them. However, the header must actually be present in the response; the safelist does not synthesize values.
 
-### Header không nằm trong safelist
+### Headers Not in the Safelist
 
-Các header thường cần expose tường minh:
+Headers that commonly require explicit exposure:
 
-- `ETag`: frontend dùng validator để kiểm soát cache hoặc cập nhật có điều kiện.
-- `Content-Disposition`: frontend cần biết tên tệp hoặc cách xử lý nội dung tải xuống.
-- `X-Request-Id`/`Traceparent`: frontend gửi mã tương quan cho bộ phận hỗ trợ hoặc hệ thống tracing.
-- `Retry-After`: frontend cần biết khi nào nên thử lại sau khi bị giới hạn tốc độ hoặc dịch vụ tạm thời không sẵn sàng.
-- `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`: hiển thị trạng thái quota nếu API sử dụng quy ước này.
-- `Link`: đọc liên kết pagination hoặc quan hệ tài nguyên nếu server dùng header này.
+- `ETag`: the frontend uses the validator for cache control or conditional updates.
+- `Content-Disposition`: the frontend needs the filename or disposition handling for downloads.
+- `X-Request-Id`/`Traceparent`: the frontend sends correlation IDs to support teams or tracing systems.
+- `Retry-After`: the frontend needs to know when to retry after rate limiting or temporary service unavailability.
+- `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`: displays quota status if the API uses this convention.
+- `Link`: reads pagination links or resource relations if the server uses this header.
 
-Tên header không phân biệt chữ hoa/thường theo quy tắc HTTP. Ví dụ `X-Request-Id` và `x-request-id` chỉ cùng một tên header; cách viết hoa/thường trong cấu hình nhằm dễ đọc.
+Header names are case-insensitive under HTTP rules. For example, `X-Request-Id` and `x-request-id` refer to the same header name; casing in configuration is purely for readability.
 
-## 3. Cú pháp Access-Control-Expose-Headers
+## 3. Syntax of `Access-Control-Expose-Headers`
 
-Server trả một danh sách tên response header được expose, phân cách bằng dấu phẩy:
+The server returns a comma-separated list of exposed response header names:
 
 ```http
 Access-Control-Expose-Headers: ETag, Content-Disposition, X-Request-Id
 ```
 
-Sau khi response vượt qua kiểm tra CORS, JavaScript từ origin được phép có thể đọc:
+After the response passes CORS checks, JavaScript from an allowed origin can read:
 
 ```js
 const response = await fetch("https://api.example.test/reports/latest");
@@ -94,7 +94,7 @@ const requestId = response.headers.get("X-Request-Id");
 console.log({ etag, disposition, requestId });
 ```
 
-Nếu cần đọc tất cả header đã được expose cùng safelist:
+To iterate over all exposed headers along with safelisted ones:
 
 ```js
 for (const [name, value] of response.headers) {
@@ -102,9 +102,9 @@ for (const [name, value] of response.headers) {
 }
 ```
 
-Danh sách trên chỉ chứa các header **được phép nhìn thấy qua Fetch API**. Nó không phải bản dump toàn bộ header HTTP của network response.
+This list contains only headers **permitted to be seen via the Fetch API**. It is not a full dump of every HTTP header in the network response.
 
-### Ví dụ response hoàn chỉnh
+### Complete Response Example
 
 ```http
 HTTP/1.1 200 OK
@@ -116,27 +116,27 @@ X-Request-Id: req-2026-0042
 Content-Disposition: attachment; filename="orders.csv"
 ```
 
-Khi CORS hợp lệ, frontend có thể đọc `ETag`, `X-Request-Id` và `Content-Disposition` cùng các header safelist. Nếu response không vượt qua CORS, ACEH cũng không mở quyền đọc response cho JavaScript.
+When CORS is valid, the frontend can read `ETag`, `X-Request-Id`, and `Content-Disposition` alongside safelisted headers. If the response fails CORS, ACEH does not unlock response reading for JavaScript either.
 
-## 4. Wildcard * và credentials mode
+## 4. Wildcard `*` and Credentials Mode
 
-Trong `Access-Control-Expose-Headers`, wildcard `*` có ý nghĩa đặc biệt **khi request không dùng credentials mode `include`**:
+In `Access-Control-Expose-Headers`, wildcard `*` has a special meaning **when the request does not use credentials mode `include`**:
 
 ```http
 Access-Control-Expose-Headers: *
 ```
 
-Khi credentials mode khác `include`, `*` có thể đại diện cho tất cả response header names có thể expose (ngoại trừ các forbidden response-header names). Khi credentials mode là `include`, wildcard **không còn là wildcard**; nó được hiểu như tên header thông thường `*`.
+When credentials mode is not `include`, `*` can represent all exposable response-header names (excluding forbidden response-header names). When credentials mode is `include`, the wildcard **is no longer a wildcard**; it is interpreted as a literal header name `*`.
 
-Đây là điểm dễ nhầm vì wildcard trong `Access-Control-Allow-Origin` và wildcard trong `Access-Control-Expose-Headers` có quy tắc riêng:
+This is easy to confuse because wildcards in `Access-Control-Allow-Origin` and wildcards in `Access-Control-Expose-Headers` follow distinct rules:
 
-| Request credentials mode | ACEH | Ý nghĩa |
+| Request Credentials Mode | ACEH | Meaning |
 | --- | --- | --- |
-| Không phải `include` | `*` | Wildcard: expose các response header names có thể expose |
-| `include` | `*` | Tên header literal `*`, không expose toàn bộ |
-| Bất kỳ mode nào | `ETag, X-Request-Id` | Expose các tên header được liệt kê, nếu không bị cấm |
+| Not `include` | `*` | Wildcard: exposes all exposable response-header names |
+| `include` | `*` | Literal header name `*`, does not expose all headers |
+| Any mode | `ETag, X-Request-Id` | Exposes the listed header names, unless forbidden |
 
-### Trường hợp có credentials
+### Case with Credentials
 
 Frontend:
 
@@ -146,7 +146,7 @@ const response = await fetch("https://api.example.test/account", {
 });
 ```
 
-Response cần cho phép origin cụ thể, credentials và expose các header mong muốn:
+The response must allow a specific origin, credentials, and expose the desired headers:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.test
@@ -154,32 +154,32 @@ Access-Control-Allow-Credentials: true
 Access-Control-Expose-Headers: ETag, X-Request-Id
 ```
 
-Không dựa vào:
+Do not rely on:
 
 ```http
-# Không expose toàn bộ header trong credentials mode include
+# Does not expose all headers in credentials mode include
 Access-Control-Expose-Headers: *
 ```
 
-Khi request dùng credentials, hãy **liệt kê rõ từng header** cần expose. Đồng thời, cookie thực tế được gửi còn phụ thuộc `SameSite`, `Secure`, domain/path, third-party cookie policy và các điều kiện của browser.
+When a request uses credentials, **explicitly list each header** to expose. At the same time, whether cookies are actually sent still depends on `SameSite`, `Secure`, domain/path, third-party cookie policies, and browser conditions.
 
-## 5. Forbidden response-header names: vì sao không expose được Set-Cookie?
+## 5. Forbidden Response-Header Names: Why Can't `Set-Cookie` Be Exposed?
 
-Fetch có một tập **forbidden response-header names**. JavaScript không được đọc các header này thông qua `Response.headers`/`XMLHttpRequest` response header APIs, kể cả server có ghi chúng vào `Access-Control-Expose-Headers`.
+Fetch defines a set of **forbidden response-header names**. JavaScript cannot read these headers via `Response.headers`/`XMLHttpRequest` response header APIs, even if the server lists them in `Access-Control-Expose-Headers`.
 
-Ví dụ quan trọng nhất:
+The most important examples:
 
 - `Set-Cookie`
 - `Set-Cookie2`
 
-Response có thể chứa:
+A response might contain:
 
 ```http
 Set-Cookie: session=abc123; Secure; HttpOnly; SameSite=Lax
 Access-Control-Expose-Headers: Set-Cookie, Set-Cookie2
 ```
 
-Nhưng đoạn mã sau vẫn không đọc được giá trị cookie:
+Yet the following code still cannot read the cookie value:
 
 ```js
 const response = await fetch("https://api.example.test/login", {
@@ -189,20 +189,20 @@ const response = await fetch("https://api.example.test/login", {
 console.log(response.headers.get("Set-Cookie")); // null
 ```
 
-Browser quản lý cookie từ `Set-Cookie` theo chính sách cookie. Header này bị cấm expose cho JavaScript vì lý do bảo mật và quyền riêng tư. `HttpOnly` là một thuộc tính cookie khác, ngăn script đọc cookie qua `document.cookie`; nó không phải lý do duy nhất khiến `Set-Cookie` bị lọc khỏi Fetch response.
+The browser manages cookies from `Set-Cookie` under its cookie policy. This header is forbidden from exposure to JavaScript for security and privacy reasons. `HttpOnly` is a separate cookie attribute preventing scripts from reading cookies via `document.cookie`; it is not the sole reason `Set-Cookie` is filtered from Fetch responses.
 
-**Không thiết kế API yêu cầu frontend đọc `Set-Cookie`.** Nếu ứng dụng cần biết trạng thái đăng nhập, hãy trả dữ liệu nghiệp vụ riêng, ví dụ `{"authenticated": true}`, trong body JSON sau khi server xử lý cookie. Không trả lại bí mật session/token trong body chỉ để thay thế `Set-Cookie`.
+**Do not design an API that requires the frontend to read `Set-Cookie`.** If the application needs to know login state, return separate business data, such as `{"authenticated": true}`, in the JSON body after the server processes the cookie. Never echo session secrets/tokens in the response body just to replace `Set-Cookie`.
 
-## 6. Phân biệt ACEH với Access-Control-Allow-Headers
+## 6. Distinguishing ACEH from `Access-Control-Allow-Headers`
 
-Hai header có tên gần giống nhưng kiểm soát hai chiều khác nhau:
+The two headers have similar names but control two opposite directions:
 
-| Header | Hướng kiểm soát | Câu hỏi |
+| Header | Control Direction | Question |
 | --- | --- | --- |
-| `Access-Control-Allow-Headers` (ACAH) | **Request headers** | JavaScript có được gửi các request header không safelisted này không? |
-| `Access-Control-Expose-Headers` (ACEH) | **Response headers** | JavaScript có được đọc các response header không safelisted này không? |
+| `Access-Control-Allow-Headers` (ACAH) | **Request headers** | May JavaScript send these non-safelisted request headers? |
+| `Access-Control-Expose-Headers` (ACEH) | **Response headers** | May JavaScript read these non-safelisted response headers? |
 
-Ví dụ frontend gửi request:
+Example frontend request:
 
 ```js
 fetch("https://api.example.test/orders", {
@@ -215,67 +215,67 @@ fetch("https://api.example.test/orders", {
 });
 ```
 
-Preflight có thể hỏi server về `content-type` và `x-csrf-token`. Server cần cấu hình ACAH tương ứng:
+Preflight may ask the server about `content-type` and `x-csrf-token`. The server needs matching ACAH configuration:
 
 ```http
 Access-Control-Allow-Headers: Content-Type, X-CSRF-Token
 ```
 
-Nếu response POST trả `X-Request-Id` và frontend muốn đọc giá trị đó, server cần ACEH:
+If the POST response returns `X-Request-Id` and the frontend wants to read that value, the server needs ACEH:
 
 ```http
 Access-Control-Expose-Headers: X-Request-Id
 ```
 
-Một header không thể thay thế header còn lại. Cấu hình ACAH không làm lộ response header; cấu hình ACEH không cho phép gửi request header tùy ý.
+One header cannot substitute for the other. Configuring ACAH does not expose response headers; configuring ACEH does not allow sending arbitrary request headers.
 
-### Luồng request/response
+### Request/Response Flow
 
 ```mermaid
 sequenceDiagram
-    participant JS as JavaScript frontend
+    participant JS as Frontend JavaScript
     participant B as Browser
     participant API as API server
     JS->>B: fetch + X-CSRF-Token
-    B->>API: OPTIONS preflight (nếu cần)
+    B->>API: OPTIONS preflight (if needed)
     API-->>B: ACAO + ACAH + ACAM
-    B->>API: POST với request header
+    B->>API: POST with request headers
     API-->>B: ACAO + ACEH + X-Request-Id
-    B-->>JS: Response body + response headers được expose
+    B-->>JS: Response body + exposed response headers
 ```
 
-ACEH chủ yếu tác động đến **response thực tế mà script nhận**. Không dùng ACEH để thay cấu hình ACAH trên preflight; cũng không chỉ thêm ACEH vào OPTIONS rồi kỳ vọng JavaScript đọc được header của response POST.
+ACEH primarily affects **the actual response received by the script**. Do not use ACEH in place of ACAH configuration on preflight; nor should you add ACEH only to OPTIONS and expect JavaScript to read headers from the POST response.
 
-## 7. Thiết kế expose headers theo nhu cầu API
+## 7. Designing Exposed Headers Around API Needs
 
-Không nên expose mọi header chỉ để tiện debug. Chọn những header mà frontend thực sự cần:
+Do not expose every header merely for debugging convenience. Choose only the headers the frontend actually needs:
 
-| Nhu cầu frontend | Header có thể expose | Lý do |
+| Frontend Need | Header to Expose | Reason |
 | --- | --- | --- |
-| Cache/đồng bộ phiên bản dữ liệu | `ETag` | Đọc validator và gửi `If-None-Match` ở request tiếp theo khi phù hợp |
-| Tải file với tên từ server | `Content-Disposition` | Đọc metadata tên file/kiểu xử lý |
-| Hỗ trợ điều tra lỗi | `X-Request-Id` | Người dùng gửi mã request cho support |
-| Hiển thị quota API | `X-RateLimit-Remaining`, `X-RateLimit-Reset` | Frontend điều chỉnh UI hoặc lịch thử lại |
-| Xử lý retry | `Retry-After` | Biết thời điểm nên gửi lại |
-| Phân trang | `Link` | Đọc các quan hệ `next`, `prev` nếu server dùng định dạng này |
+| Cache/version synchronization | `ETag` | Read validator and send `If-None-Match` on subsequent requests where appropriate |
+| File download with server filename | `Content-Disposition` | Read filename/disposition metadata |
+| Error investigation support | `X-Request-Id` | User provides request ID to support |
+| Displaying API quota | `X-RateLimit-Remaining`, `X-RateLimit-Reset` | Frontend adjusts UI or retry schedule |
+| Retry handling | `Retry-After` | Know when to retry |
+| Pagination | `Link` | Read `next`, `prev` relations if the server uses this format |
 
-### Không expose dữ liệu nhạy cảm
+### Do Not Expose Sensitive Data
 
-Response header có thể chứa thông tin nội bộ như:
+Response headers can contain internal information such as:
 
-- Tên máy chủ nội bộ, topology hoặc phiên bản chi tiết không cần công khai.
-- Debug stack, thông tin đường dẫn filesystem, thông tin định danh nội bộ.
-- Token, khóa, cookie hoặc dữ liệu xác thực.
+- Internal server names, topology, or detailed versions that should not be public.
+- Debug stacks, filesystem path info, or internal identifiers.
+- Tokens, keys, cookies, or authentication data.
 
-Chỉ expose header không đồng nghĩa mọi người đều nhận được dữ liệu: ACAO vẫn phải cho phép origin, nhưng các origin được allowlist có thể đọc header đó. Vì vậy, coi ACEH là một phần của **hợp đồng API** và đánh giá nội dung trước khi công khai.
+Exposing a header does not mean everyone receives the data: ACAO must still permit the origin, but allowlisted origins can read that header. Therefore, treat ACEH as part of the **API contract** and review contents before exposing them.
 
-**Không expose `Server`, `Set-Cookie` hoặc header debug theo mặc định.** Với header không cần thiết, tốt nhất không gửi nó ra response thay vì chỉ dựa vào CORS để che.
+**Do not expose `Server`, `Set-Cookie`, or debug headers by default.** For unnecessary headers, it is best not to send them in the response at all rather than relying solely on CORS to hide them.
 
-## 8. Ví dụ cấu hình backend
+## 8. Backend Configuration Examples
 
 ### Java Spring MVC
 
-Với frontend ở hai origin tin cậy và API có session cookie:
+With frontends at two trusted origins and an API using session cookies:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -312,9 +312,9 @@ public class ApiCorsConfiguration {
 }
 ```
 
-`exposedHeaders(...)` cấu hình response headers được JavaScript đọc; `allowedHeaders(...)` cấu hình request headers được gửi. Nếu dùng Spring Security, phải bảo đảm CORS được tích hợp đúng trong security filter chain và request OPTIONS/preflight không bị chặn trước khi CORS xử lý. Cần kiểm tra response cuối cùng để chắc chắn middleware/proxy không xóa hoặc ghi đè header.
+`exposedHeaders(...)` configures response headers readable by JavaScript; `allowedHeaders(...)` configures request headers allowed to be sent. If using Spring Security, ensure CORS is properly integrated into the security filter chain and OPTIONS/preflight requests are not blocked before CORS processing. Inspect final responses to ensure middleware/proxies do not strip or overwrite headers.
 
-### Node.js: allowlist và expose response headers
+### Node.js: Allowlist and Exposing Response Headers
 
 ```js
 import http from "node:http";
@@ -338,9 +338,9 @@ function appendVary(response, names) {
 
 function applyCors(request, response) {
   const origin = request.headers.origin;
-  // ACAO thay đổi theo Origin request, cache phải phân biệt.
+  // ACAO varies by request Origin; caches must distinguish variants.
   appendVary(response, ["Origin"]);
-  // Request không có Origin không phải CORS request; xử lý theo authz thông thường.
+  // Requests without Origin are not CORS requests; handle via normal authz.
   if (origin === undefined) return true;
   if (typeof origin !== "string" || !allowedOrigins.has(origin)) return false;
 
@@ -383,13 +383,13 @@ http.createServer((request, response) => {
 }).listen(8080);
 ```
 
-Đây là ví dụ chọn origin và expose header cho một route; server production cần tích hợp với middleware CORS thống nhất, xử lý OPTIONS/preflight, xác thực, phân quyền, CSRF, lỗi và gộp `Vary` với các giá trị cache đã có. Không đặt ACAO hoặc ACEH tùy ý dựa trên input client.
+This example illustrates selecting an origin and exposing headers for a route; production servers need integration with unified CORS middleware, OPTIONS/preflight handling, authentication, authorization, CSRF, error handling, and merging `Vary` with existing cache headers. Never set ACAO or ACEH arbitrarily from client input.
 
-## 9. Kiểm chứng bằng Fetch API và Chrome DevTools
+## 9. Verifying with the Fetch API and Chrome DevTools
 
-### Bước 1 — Đọc header mặc định
+### Step 1 — Reading Default Headers
 
-Từ frontend được server cho phép CORS:
+From a frontend allowed by the server's CORS policy:
 
 ```js
 const response = await fetch("https://api.example.test/profile");
@@ -400,11 +400,11 @@ console.log(response.headers.get("ETag"));
 console.log([...response.headers.entries()]);
 ```
 
-Nếu `ETag` chưa được expose, `get("ETag")` trả `null` và `entries()` không liệt kê nó, dù Network có thể nhìn thấy header.
+If `ETag` is not exposed, `get("ETag")` returns `null` and `entries()` omits it, even though Network shows the header.
 
-### Bước 2 — Thêm ACEH ở response API
+### Step 2 — Adding ACEH to the API Response
 
-Cho API trả:
+Configure the API to return:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.test
@@ -413,122 +413,122 @@ ETag: "profile-v7"
 X-Request-Id: req-8f31
 ```
 
-Tải lại request rồi chạy:
+Reload the request and run:
 
 ```js
 console.log(response.headers.get("ETag"));         // "profile-v7"
 console.log(response.headers.get("X-Request-Id"));  // "req-8f31"
 ```
 
-### Bước 3 — Thử wildcard và credentials
+### Step 3 — Testing Wildcard and Credentials
 
-Thử hai request:
+Try two requests:
 
 ```js
-// Request không dùng credentials mode include:
+// Request without credentials mode include:
 const publicResponse = await fetch(
   "https://api.example.test/public",
   { credentials: "omit" }
 );
 
-// Request có credentials mode include:
+// Request with credentials mode include:
 const privateResponse = await fetch(
   "https://api.example.test/private",
   { credentials: "include" }
 );
 ```
 
-Nếu server trả `Access-Control-Expose-Headers: *`, request đầu có thể đọc các response header names được expose (trừ forbidden names); request thứ hai **không** dùng `*` như wildcard. Hãy thay ACEH bằng danh sách rõ ràng rồi thử lại.
+If the server returns `Access-Control-Expose-Headers: *`, the first request can read exposable response-header names (except forbidden names); the second request **does not** treat `*` as a wildcard. Replace ACEH with an explicit list and re-test.
 
-### Bước 4 — Kiểm tra Set-Cookie
+### Step 4 — Checking `Set-Cookie`
 
-Cho response test gửi:
+Have the test response send:
 
 ```http
 Set-Cookie: session=test; Secure; HttpOnly; SameSite=None
 Access-Control-Expose-Headers: Set-Cookie, X-Request-Id
 ```
 
-Trong Console:
+In Console:
 
 ```js
 console.log(response.headers.get("Set-Cookie")); // null
-console.log(response.headers.get("X-Request-Id")); // Có thể đọc nếu CORS hợp lệ
+console.log(response.headers.get("X-Request-Id")); // Readable if CORS is valid
 ```
 
-Kiểm tra cookie trong **Application → Cookies** (nếu cookie đáp ứng chính sách browser). Không dùng `document.cookie` để kỳ vọng đọc cookie `HttpOnly`.
+Inspect the cookie under **Application → Cookies** (if the cookie satisfies browser policies). Do not expect `document.cookie` to read an `HttpOnly` cookie.
 
-### Bước 5 — Phân biệt DevTools và JavaScript
+### Step 5 — Distinguishing DevTools from JavaScript
 
-Trong **Network → Response Headers**, DevTools có thể hiển thị response header mà JavaScript không được expose. Trong **Console**, `response.headers` là danh sách đã lọc theo Fetch/CORS. Hai giao diện trả lời hai câu hỏi khác nhau:
+In **Network → Response Headers**, DevTools can display response headers that are not exposed to JavaScript. In **Console**, `response.headers` is the list filtered according to Fetch/CORS. The two views answer two different questions:
 
-- Network: server/browser nhận được những response header nào?
-- Fetch API: script của trang được phép đọc những response header nào?
+- Network: which response headers did the server send / browser receive?
+- Fetch API: which response headers is the page's script allowed to read?
 
-Postman, curl và server-side HTTP client không thực thi chính sách CORS của browser. Chúng giúp xem server gửi gì, nhưng không chứng minh JavaScript trong browser có quyền đọc header.
+Postman, curl, and server-side HTTP clients do not enforce browser CORS policies. They help inspect what the server sends, but do not prove JavaScript in a browser can read a header.
 
-### Ma trận kiểm thử
+### Testing Matrix
 
-| Trường hợp | ACEH | Kết quả dự kiến trong Fetch |
+| Case | ACEH | Expected Result in Fetch |
 | --- | --- | --- |
-| Chỉ có header safelist | Không có ACEH | Đọc được các header safelist có mặt |
-| `ETag` không được expose | Không có `ETag` trong ACEH | `headers.get("ETag")` trả `null` |
-| `ETag` được expose | `ETag` | Đọc được nếu CORS response hợp lệ |
-| Wildcard, credentials mode không phải `include` | `*` | Expose các header names có thể expose |
-| Wildcard, credentials mode `include` | `*` | `*` là tên literal; không expose toàn bộ |
-| Cố expose cookie | `Set-Cookie` | Không đọc được; đây là forbidden response-header name |
-| CORS không hợp lệ | Có ACEH nhưng ACAO sai/thiếu | Không đọc được response; ACEH không vượt qua CORS |
-| Response `no-cors` opaque | Có ACEH ở server | Script không đọc được header của opaque response |
+| Safelisted headers only | No ACEH | Reads present safelisted headers |
+| `ETag` not exposed | `ETag` absent from ACEH | `headers.get("ETag")` returns `null` |
+| `ETag` exposed | `ETag` | Readable if response CORS is valid |
+| Wildcard, credentials mode not `include` | `*` | Exposes exposable header names |
+| Wildcard, credentials mode `include` | `*` | `*` is a literal name; does not expose all headers |
+| Attempting to expose cookie | `Set-Cookie` | Unreadable; it is a forbidden response-header name |
+| Invalid CORS | ACEH present but ACAO missing/wrong | Cannot read response; ACEH does not bypass CORS |
+| `no-cors` opaque response | ACEH present on server | Script cannot read headers of an opaque response |
 
-## 10. Lỗi cấu hình thường gặp
+## 10. Common Configuration Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nhầm ACEH với ACAH | Đã cho phép gửi request header nhưng vẫn không đọc được response header | Dùng `Access-Control-Expose-Headers` cho response |
-| Chỉ expose header trên OPTIONS | Response thực tế không có danh sách expose cần thiết | Thêm ACEH vào response tài nguyên thực tế |
-| Dùng `*` với credentials mode `include` | Header tùy chỉnh không được expose như mong muốn | Liệt kê tên header tường minh |
-| Cố expose `Set-Cookie` | JavaScript vẫn nhận `null` | Để browser quản lý cookie; trả trạng thái nghiệp vụ riêng nếu cần |
-| Không cấu hình ACAO hợp lệ | ACEH không có tác dụng vì CORS check thất bại | Kiểm tra ACAO và ACAC trước |
-| Expose mọi header không cần thiết | Mở rộng dữ liệu response cho các frontend được phép | Chỉ expose danh sách tối thiểu |
-| Dựa vào DevTools để kết luận script đọc được header | Network hiển thị header không có nghĩa Fetch API expose header đó | Kiểm tra `response.headers.get()` trong trang |
-| Dùng curl/Postman làm bằng chứng CORS | Công cụ không thực thi CORS như browser | Kiểm thử trong browser thật |
-| Dùng `no-cors` để né lỗi | Response opaque, body/header không đọc được | Sửa CORS phía server hoặc dùng kiến trúc backend phù hợp |
+| Confusing ACEH with ACAH | Request headers allowed, yet response headers still unreadable | Use `Access-Control-Expose-Headers` for responses |
+| Exposing headers only on OPTIONS | Actual response lacks the needed expose list | Add ACEH to the actual resource response |
+| Using `*` with credentials mode `include` | Custom headers are not exposed as expected | List header names explicitly |
+| Trying to expose `Set-Cookie` | JavaScript still gets `null` | Let the browser manage cookies; return separate business state if needed |
+| Missing valid ACAO | ACEH has no effect because CORS check fails | Check ACAO and ACAC first |
+| Exposing unnecessary headers | Expands response data visible to permitted frontends | Expose only the minimal list |
+| Relying on DevTools to conclude scripts can read a header | Network showing a header does not mean Fetch API exposes it | Check `response.headers.get()` inside the page |
+| Using curl/Postman as proof of CORS | Tools do not enforce CORS like browsers | Test in a real browser |
+| Using `no-cors` to dodge errors | Opaque response; body/headers unreadable | Fix server CORS or use an appropriate backend architecture |
 
-## 11. Câu hỏi củng cố
+## 11. Reinforcement Questions
 
-**Câu 1.** API trả `ETag` và `X-Request-Id`, nhưng frontend đọc cả hai bằng `response.headers.get()` đều nhận `null`. Network vẫn thấy chúng. Nguyên nhân có thể là gì?
+**Q1.** An API returns `ETag` and `X-Request-Id`, yet the frontend gets `null` from `response.headers.get()` for both. Network still shows them. What could be the cause?
 
-**Giải đáp:** Hai header không nằm trong CORS-safelisted response headers. Server cần expose chúng bằng `Access-Control-Expose-Headers`, đồng thời response phải vượt qua CORS check.
+**Answer:** Neither header is in CORS-safelisted response headers. The server must expose them via `Access-Control-Expose-Headers`, and the response must pass CORS checks.
 
-**Câu 2.** `Access-Control-Expose-Headers: *` có expose tất cả header khi frontend gọi Fetch với `credentials: "include"` không?
+**Q2.** Does `Access-Control-Expose-Headers: *` expose all headers when the frontend calls Fetch with `credentials: "include"`?
 
-**Giải đáp:** Không. Trong credentials mode `include`, `*` được hiểu như tên header literal, không phải wildcard. Liệt kê từng header cần expose.
+**Answer:** No. In credentials mode `include`, `*` is interpreted as a literal header name, not a wildcard. List each header to expose explicitly.
 
-**Câu 3.** Có thể đọc `Set-Cookie` nếu thêm `Set-Cookie` vào ACEH không?
+**Q3.** Can `Set-Cookie` be read if `Set-Cookie` is added to ACEH?
 
-**Giải đáp:** Không. `Set-Cookie` và `Set-Cookie2` là forbidden response-header names, không được expose qua Fetch/XHR.
+**Answer:** No. `Set-Cookie` and `Set-Cookie2` are forbidden response-header names and cannot be exposed via Fetch/XHR.
 
-**Câu 4.** `Access-Control-Allow-Headers: X-Request-Id` có cho frontend đọc response header `X-Request-Id` không?
+**Q4.** Does `Access-Control-Allow-Headers: X-Request-Id` allow the frontend to read the `X-Request-Id` response header?
 
-**Giải đáp:** Không. ACAH cho phép gửi request header; ACEH cho phép đọc response header.
+**Answer:** No. ACAH permits sending request headers; ACEH permits reading response headers.
 
-**Câu 5.** DevTools Network hiển thị `X-Request-Id` nhưng JavaScript không đọc được. Hai kết quả có mâu thuẫn không?
+**Q5.** DevTools Network displays `X-Request-Id`, yet JavaScript cannot read it. Do these two results contradict each other?
 
-**Giải đáp:** Không. Network hiển thị header của response; Fetch API hiển thị tập header đã được browser lọc theo CORS.
+**Answer:** No. Network shows the response's raw headers; the Fetch API shows the set of headers filtered by the browser under CORS.
 
-## 12. Tổng kết
+## 12. Summary
 
-`Access-Control-Expose-Headers` mở rộng danh sách response header mà JavaScript cross-origin được phép đọc ngoài nhóm CORS-safelisted. Hãy expose **đúng các header frontend cần**, chẳng hạn `ETag`, `Content-Disposition`, `X-Request-Id` hoặc `Retry-After`. Wildcard `*` chỉ là wildcard khi credentials mode không phải `include`; với credentials, liệt kê tên cụ thể. Các header bị cấm như `Set-Cookie` không thể được expose bằng ACEH.
+`Access-Control-Expose-Headers` expands the list of response headers cross-origin JavaScript is permitted to read beyond the CORS-safelisted set. Expose **exactly the headers the frontend needs**, such as `ETag`, `Content-Disposition`, `X-Request-Id`, or `Retry-After`. Wildcard `*` only acts as a wildcard when credentials mode is not `include`; with credentials, list specific names. Forbidden headers such as `Set-Cookie` cannot be exposed via ACEH.
 
-Khi debug, đối chiếu **response thực tế**, ACAO/ACAC, ACEH và `response.headers` trong browser. Phân biệt ACEH với ACAH, và luôn giữ xác thực, phân quyền, cookie policy và CSRF defense ở đúng lớp của backend.
+When debugging, compare the **actual response**, ACAO/ACAC, ACEH, and `response.headers` in the browser. Distinguish ACEH from ACAH, and always keep authentication, authorization, cookie policies, and CSRF defenses in their proper backend layers.
 
-## Tài liệu tham khảo
+## References
 
-1. [Fetch Standard — CORS protocol and credentials](https://fetch.spec.whatwg.org/#http-cors-protocol): quy tắc chia sẻ response CORS.
-2. [Fetch Standard — CORS-safelisted response-header name](https://fetch.spec.whatwg.org/#cors-safelisted-response-header-name): danh sách response headers được expose mặc định.
-3. [Fetch Standard — CORS-exposed header-name](https://fetch.spec.whatwg.org/#cors-exposed-header-name): cách xử lý `Access-Control-Expose-Headers`, wildcard và credentials.
-4. [Fetch Standard — Forbidden response-header name](https://fetch.spec.whatwg.org/#forbidden-response-header-name): các header như `Set-Cookie` không thể expose cho script.
-5. [MDN — Access-Control-Expose-Headers](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Expose-Headers): cú pháp, wildcard và ví dụ.
-6. [MDN — Access-Control-Allow-Headers](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Allow-Headers): phân biệt quyền gửi request header với quyền đọc response header.
-7. [MDN — Response.headers](https://developer.mozilla.org/en-US/docs/Web/API/Response/headers): API đọc response headers trong Fetch.
-8. [OWASP — Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): vai trò riêng của CORS và phòng vệ CSRF.
+1. [Fetch Standard — CORS protocol and credentials](https://fetch.spec.whatwg.org/#http-cors-protocol): CORS response-sharing rules.
+2. [Fetch Standard — CORS-safelisted response-header name](https://fetch.spec.whatwg.org/#cors-safelisted-response-header-name): list of response headers exposed by default.
+3. [Fetch Standard — CORS-exposed header-name](https://fetch.spec.whatwg.org/#cors-exposed-header-name): handling `Access-Control-Expose-Headers`, wildcards, and credentials.
+4. [Fetch Standard — Forbidden response-header name](https://fetch.spec.whatwg.org/#forbidden-response-header-name): headers like `Set-Cookie` that cannot be exposed to scripts.
+5. [MDN — Access-Control-Expose-Headers](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Expose-Headers): syntax, wildcard, and examples.
+6. [MDN — Access-Control-Allow-Headers](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Allow-Headers): distinguishing permission to send request headers from permission to read response headers.
+7. [MDN — Response.headers](https://developer.mozilla.org/en-US/docs/Web/API/Response/headers): API for reading response headers in Fetch.
+8. [OWASP — Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): separate roles of CORS and CSRF defense.

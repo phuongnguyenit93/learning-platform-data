@@ -1,57 +1,57 @@
-# Phân biệt Maven deploy với triển khai ứng dụng lên máy chủ
+# Distinguishing Maven `deploy` from Deploying an Application to a Server
 
-## 1. Hai chữ “deploy” dễ gây nhầm lẫn
+## 1. Two meanings of “deploy” easily confused
 
-Trong công việc phát triển Java, cụm từ **“deploy ứng dụng”** thường có nghĩa đưa một phiên bản phần mềm lên môi trường chạy (VM, server, container, Kubernetes, application server…), khởi động hoặc cập nhật tiến trình, kiểm tra health và quản lý rollback.
+In Java development, the phrase **“deploy an application”** typically means pushing a software release to a runtime environment (VM, server, container, Kubernetes, application server…), starting or updating a process, checking health, and managing rollbacks.
 
-Nhưng **`mvn deploy` trong Maven default lifecycle có nghĩa khác**: xuất bản **Maven project artifacts** (thường gồm JAR/WAR/POM và attached artifacts) lên một **Maven repository** được cấu hình. Repository là nơi để các build khác **tải và resolve dependency hoặc bản phát hành**; không phải bản thân tiến trình ứng dụng đang phục vụ người dùng.
+However, **`mvn deploy` in the Maven default lifecycle means something different**: publishing **Maven project artifacts** (usually JAR/WAR/POM and attached artifacts) to a configured **Maven repository**. A repository is where other builds **download and resolve dependencies or releases**; it is not the running application process serving end users.
 
-Ví dụ:
+For example:
 
 ~~~bash
 mvn -B -ntp clean deploy
 ~~~
 
-mặc định là một lệnh **build + publication**. Nó có thể biên dịch, chạy test, đóng gói, install local, rồi upload artifacts tới kho Maven từ xa. Nó **không mặc nhiên** SSH vào server, chép JAR vào `/opt/app`, khởi động `java -jar`, cập nhật Docker/Kubernetes hay kiểm tra HTTP endpoint.
+is by default a **build + publication** command. It can compile, run tests, package, locally install, and upload artifacts to a remote Maven repository. It **does not automatically** SSH into a server, copy a JAR to `/opt/app`, start `java -jar`, update Docker/Kubernetes, or probe an HTTP endpoint.
 
-Ngược lại, một pipeline CD có thể triển khai ứng dụng bằng việc tải artifact đã xuất bản, kiểm tra checksum/provenance, tạo container image, cập nhật workload, rồi chạy smoke test và rollback. Những bước ấy **không phải hành vi mặc định của Maven Deploy Plugin**.
+Conversely, a CD pipeline can deploy an application by downloading a published artifact, verifying checksums/provenance, building a container image, updating workloads, and running smoke tests and rollbacks. Those steps **are not default behaviors of the Maven Deploy Plugin**.
 
-Sau bài học, bạn sẽ:
+After this lesson, you will:
 
-1. Phân biệt **Maven artifact publication** với **application deployment**.
-2. Giải thích `install`, `deploy` và Maven Deploy Plugin trong default lifecycle.
-3. Cấu hình `distributionManagement`, `settings.xml` và chọn release/SNAPSHOT repository.
-4. Hiểu phiên bản 3.x của `altDeploymentRepository=id::url` và `deploy:deploy-file`.
-5. Tạo một **ứng dụng HTTP Java 17 chỉ dùng JDK**, chạy JAR thực sự bằng `java -jar`.
-6. Xuất bản chính JAR/POM ấy vào một **Maven file repository thử nghiệm**, không đụng môi trường production.
-7. Mô phỏng việc **triển khai JAR sang thư mục server** và chạy health check riêng.
-8. Biết cách thiết kế CI/CD với artifact promotion, credentials, approvals, health checks và rollback.
-9. Chẩn đoán lỗi “mvn deploy thành công nhưng website vẫn chạy phiên bản cũ”.
+1. Distinguish **Maven artifact publication** from **application deployment**.
+2. Explain `install`, `deploy`, and the Maven Deploy Plugin in the default lifecycle.
+3. Configure `distributionManagement`, `settings.xml`, and select release/SNAPSHOT repositories.
+4. Understand version 3.x `altDeploymentRepository=id::url` and `deploy:deploy-file`.
+5. Build a **Java 17 HTTP application using only the JDK**, running the actual JAR via `java -jar`.
+6. Publish that same JAR/POM to an **experimental Maven file repository** without touching production environments.
+7. Simulate **deploying the JAR to a server directory** and running a separate health check.
+8. Know how to design CI/CD with artifact promotion, credentials, approvals, health checks, and rollbacks.
+9. Diagnose “`mvn deploy` succeeded yet the website is still running the old version.”
 
-Bài dùng **JDK 17+**, **Maven 3.9.x**, Maven Deploy Plugin **3.1.4** (ghim để tái lập ví dụ). Phiên bản plugin 3.1.4 không nhất thiết là bản mới nhất tại thời điểm bạn học; hãy xem tài liệu đúng version trong dự án.
+The lesson uses **JDK 17+**, **Maven 3.9.x**, and Maven Deploy Plugin **3.1.4** (pinned to reproduce examples). Plugin version 3.1.4 is not necessarily the latest at the time you study; consult the documentation for the exact version in your project.
 
-## 2. Một bảng phân biệt nhanh
+## 2. Quick comparison table
 
-| Tiêu chí | Maven `deploy` | Triển khai ứng dụng (application deployment) |
+| Criterion | Maven `deploy` | Application deployment |
 | --- | --- | --- |
-| Mục đích | Công bố artifact để các build/consumer tải được | Làm phiên bản phần mềm hoạt động trong môi trường mục tiêu |
-| Nơi đến | Maven artifact repository | VM, host, container runtime, Kubernetes, application server, serverless… |
-| Đối tượng | JAR, WAR, POM, source/javadoc JAR, metadata… | JAR đang chạy, image, process/service, configuration, traffic |
-| Công cụ | Maven Deploy Plugin, repository transport | CI/CD, SSH, systemd, Docker, Kubernetes, Helm, GitOps, cloud deploy service… |
-| Lệnh minh họa | `mvn deploy` | `java -jar app.jar`, `systemctl restart service`, `kubectl rollout…` |
-| Kiểm chứng thành công | Repository lưu artifact và POM ở đúng GAV | Process/endpoint khỏe, traffic hoạt động, metrics và smoke tests đạt |
-| Cần credentials gì? | Quyền publish vào Maven repository | Quyền truy cập môi trường/app runtime |
-| Có đổi phiên bản đang chạy ngay không? | Không, **theo mặc định** | Có, khi rollout thành công |
-| Có thể rollback bằng gì? | Publish version mới/chính sách repository; không xóa tùy tiện bản cũ | Chuyển lại artifact/image phiên bản trước, rollback workload |
-| Liên quan local Maven repo? | Default lifecycle thường đi qua `install` trước `deploy` | Không nhất thiết dùng local Maven repo |
-| Cần POM? | Maven publish thường gửi POM cùng artifact | Runtime Java thường không cần POM để chạy một JAR đầy đủ |
+| Purpose | Publish artifacts so builds/consumers can download them | Run a software version in a target environment |
+| Destination | Maven artifact repository | VM, host, container runtime, Kubernetes, application server, serverless… |
+| Subject | JAR, WAR, POM, source/javadoc JARs, metadata… | Running JAR, image, process/service, configuration, traffic |
+| Tooling | Maven Deploy Plugin, repository transport | CI/CD, SSH, systemd, Docker, Kubernetes, Helm, cloud deploy services… |
+| Illustrative command | `mvn deploy` | `java -jar app.jar`, `systemctl restart service`, `kubectl rollout…` |
+| Success verification | Repository stores artifact and POM at exact GAV | Process/endpoint healthy, traffic working, metrics and smoke tests pass |
+| Required credentials | Permission to publish to the Maven repository | Access to the runtime environment/app infrastructure |
+| Changes running version immediately? | No, **by default** | Yes, upon successful rollout |
+| Rollback mechanism | Publish a new version/repository policy; never arbitrarily delete old releases | Switch back to previous artifact/image version, roll back workload |
+| Involves local Maven repo? | Default lifecycle normally runs `install` before `deploy` | Does not necessarily use a local Maven repo |
+| Needs a POM? | Maven publish normally sends POM alongside artifact | Java runtime normally needs no POM to execute a complete JAR |
 
-**Chú ý ngoại lệ:** Maven là công cụ gọi plugin goals. Nếu bạn cố ý bind một plugin SSH/container/deployment vào lifecycle phase `deploy`, lệnh `mvn deploy` **có thể** gây side effects lên server theo cấu hình riêng. Khi nói “`mvn deploy` không triển khai ứng dụng” ở đây, ý là **hành vi mặc định của Maven Deploy Plugin**, không phải mọi plugin tùy biến có thể chạy ở phase đó.
+**Exception note:** Maven is a plugin-goal runner. If you intentionally bind an SSH/container/deployment plugin to the `deploy` lifecycle phase, `mvn deploy` **can** cause server side effects per that custom config. Saying “`mvn deploy` does not deploy an application” here refers to the **default behavior of Maven Deploy Plugin**, not arbitrary custom plugins bound to that phase.
 
-## 3. Hãy hình dung hai đường đi khác nhau
+## 3. Visualize the two separate paths
 
 ~~~text
-                    Source code Java + POM
+                    Java Source Code + POM
                               |
                               v
                      Maven clean verify
@@ -80,17 +80,17 @@ Bài dùng **JDK 17+**, **Maven 3.9.x**, Maven Deploy Plugin **3.1.4** (ghim đ�
                                        Traffic / rollback
 ~~~
 
-Hai luồng **có thể nối với nhau**:
+The two flows **can connect**:
 
 ~~~text
-Build + Maven deploy → Repository lưu artifact → CD tải artifact ấy → Server chạy artifact
+Build + Maven deploy → Repository stores artifact → CD fetches that artifact → Server runs artifact
 ~~~
 
-Nhưng bước **publication** và bước **rollout** vẫn là hai trách nhiệm khác nhau. Một CI pipeline có thể báo `mvn deploy BUILD SUCCESS` và dừng lại ở repository; không có lý do tự động để sản phẩm ngoài production thay đổi.
+Yet **publication** and **rollout** remain two separate responsibilities. A CI pipeline may report `mvn deploy BUILD SUCCESS` and stop at the repository; there is no automatic reason for production workloads to change.
 
-## 4. Maven default lifecycle: deploy đến sau install
+## 4. Maven default lifecycle: `deploy` comes after `install`
 
-Maven có default lifecycle gồm nhiều phase. Các mốc quan trọng:
+Maven has a default lifecycle with many phases. Key milestones:
 
 ~~~text
 validate
@@ -108,39 +108,39 @@ install
 deploy
 ~~~
 
-Sơ đồ đã rút gọn, không liệt kê tất cả phase trung gian. Khi chạy:
+The diagram is simplified and omits intermediate phases. When running:
 
 ~~~bash
 mvn deploy
 ~~~
 
-Maven thực thi các phase trước `deploy` cần thiết theo lifecycle/packaging bindings, bao gồm những checks mà POM đã cấu hình, sau đó thực hiện deploy.
+Maven executes required phases prior to `deploy` per lifecycle/packaging bindings, including checks configured in the POM, and then performs deploy.
 
-Với một project `<packaging>jar</packaging>` thông thường:
+For a typical `<packaging>jar</packaging>` project:
 
-1. Compile Java source.
-2. Chạy tests theo plugin cấu hình.
-3. Tạo JAR trong `target/`.
-4. Thực hiện các quality checks đã bind vào phase thích hợp.
-5. `install` artifact và POM vào **local Maven repository**.
-6. `deploy` artifact và POM lên **Maven deployment repository** được chọn.
+1. Compile Java sources.
+2. Run tests per configured plugins.
+3. Create the JAR in `target/`.
+4. Execute quality checks bound to appropriate phases.
+5. `install` the artifact and POM into the **local Maven repository**.
+6. `deploy` the artifact and POM to the selected **Maven deployment repository**.
 
-Không phải lệnh nào cũng có cùng plugins/tests: đó là do POM, inherited configuration và active profiles. Muốn bảo đảm quality gate, phải xem actual plugin executions, không chỉ ghi `mvn deploy`.
+Not every command runs the same plugins/tests: that depends on the POM, inherited configuration, and active profiles. To ensure quality gates, inspect actual plugin executions rather than merely typing `mvn deploy`.
 
-### package, verify, install, deploy
+### `package`, `verify`, `install`, `deploy`
 
-| Lệnh | Điều chứng minh chủ yếu |
+| Command | Primary proof |
 | --- | --- |
-| `mvn package` | Có thể tạo artifact đóng gói ở `target/` |
-| `mvn verify` | Chạy các checks được cấu hình đến `verify` |
-| `mvn install` | Tạo/cài artifact và POM vào local repository |
-| `mvn deploy` | Tạo/cài rồi publish artifact/POM lên Maven deployment repository |
+| `mvn package` | Can produce packaged artifact in `target/` |
+| `mvn verify` | Runs configured checks through `verify` |
+| `mvn install` | Builds and installs artifact and POM into local repository |
+| `mvn deploy` | Builds/installs and publishes artifact/POM to Maven deployment repository |
 
-**`deploy` không phải “install lên một Linux server”.** “Install” trong Maven cũng có nghĩa cài vào local Maven repository, **không phải cài ứng dụng thành system service**.
+**`deploy` does not mean “install onto a Linux server.”** “Install” in Maven also means installing into the local Maven repository, **not installing an application as a system service**.
 
-## 5. Maven artifact repository là gì?
+## 5. What is a Maven artifact repository?
 
-Maven repository tổ chức artifacts theo coordinates, ví dụ:
+A Maven repository organizes artifacts by coordinates, for example:
 
 ~~~text
 groupId:    dev.learning.release
@@ -149,7 +149,7 @@ version:    1.0.0
 packaging:  jar
 ~~~
 
-Đường dẫn release artifact theo Maven repository layout:
+Release artifact path under Maven repository layout:
 
 ~~~text
 dev/learning/release/hello-service/1.0.0/
@@ -157,49 +157,49 @@ dev/learning/release/hello-service/1.0.0/
 └── hello-service-1.0.0.pom
 ~~~
 
-Tùy repository/transport, có thể có thêm checksum files, metadata và các attached artifacts. Chỉ nêu hai file cốt lõi để hiểu trách nhiệm.
+Depending on repository/transport, checksum files, metadata, and attached artifacts may also appear. Only the two core files are shown to highlight responsibilities.
 
-- **JAR** chứa Java classes/resources.
-- **POM** mô tả project coordinates và metadata/dependency declarations để Maven consumers resolve.
-- **Repository** lưu phiên bản theo GAV và phục vụ nhiều build jobs/consumers.
-- **Application server** chạy code và xử lý requests/jobs; nó không nhất thiết hiểu Maven coordinates hay POM.
+- **JAR** contains Java classes/resources.
+- **POM** describes project coordinates and metadata/dependency declarations for Maven consumers to resolve.
+- **Repository** stores versions by GAV and serves multiple build jobs/consumers.
+- **Application server** runs code and handles requests/jobs; it does not necessarily understand Maven coordinates or POMs.
 
-Artifact repository có thể là Maven Central, một Nexus/Artifactory riêng của tổ chức, một repository service trên cloud hoặc một repository local-file dùng **chỉ cho lab**.
+An artifact repository can be Maven Central, an organization's private Nexus/Artifactory, a cloud repository service, or a local-file repository used **strictly for labs**.
 
-Không trộn khái niệm **local Maven repository** (thường `~/.m2/repository`, dùng bởi Maven Resolver) với **remote/deployment repository** (điểm publication cho team). Một deployment repository có thể có URL `file://` khi thử nghiệm, nhưng vai trò trong lifecycle vẫn là **đích publish**, tách biệt khỏi local resolver cache.
+Do not conflate the **local Maven repository** (typically `~/.m2/repository`, used by Maven Resolver) with a **remote/deployment repository** (team publication point). A deployment repository can use a `file://` URL during testing, yet its lifecycle role remains the **publish target**, distinct from the local resolver cache.
 
-## 6. Maven Deploy Plugin làm gì?
+## 6. What does the Maven Deploy Plugin do?
 
-Apache Maven Deploy Plugin cung cấp hai goal quan trọng:
+The Apache Maven Deploy Plugin provides two primary goals:
 
-- **`deploy:deploy`**: xuất bản artifacts của **Maven project hiện tại** cùng POM, các attached artifacts và metadata theo cơ chế plugin/repository.
-- **`deploy:deploy-file`**: xuất bản một file artifact có sẵn, khi file được xây ngoài Maven project hoặc cần publish riêng.
+- **`deploy:deploy`**: publishes artifacts of the **current Maven project** along with POM, attached artifacts, and metadata per plugin/repository mechanics.
+- **`deploy:deploy-file`**: publishes an existing artifact file when built outside a Maven project or needing standalone publishing.
 
-Với project JAR và Maven default lifecycle, goal `deploy:deploy` được bind vào phase `deploy`. Vì vậy thường gọi:
+For a JAR project and Maven default lifecycle, `deploy:deploy` is bound to the `deploy` phase. Thus you normally run:
 
 ~~~bash
 mvn -B -ntp clean deploy
 ~~~
 
-không phải tự gõ `mvn deploy:deploy` trên một project sạch; gọi goal trực tiếp khi chưa có artifact từ `package` có thể báo không có main artifact để deploy.
+rather than typing `mvn deploy:deploy` on a clean project; calling the goal directly without an artifact from `package` can fail reporting no main artifact to deploy.
 
-### Bản thân Deploy Plugin không làm các việc sau
+### What the Deploy Plugin itself does NOT do
 
-- Không đăng nhập vào server ứng dụng để chạy `java -jar`.
-- Không tạo hoặc nâng cấp Kubernetes Deployment object.
-- Không tự cấp/revoke secrets cho runtime process.
-- Không đảm bảo HTTP endpoint trả 200.
-- Không xoay traffic, thực hiện blue/green/canary rollout.
-- Không rollback một service nếu latency tăng.
-- Không có nghĩa publication đã được kiểm thử trên production.
+- Does not log into an application server to run `java -jar`.
+- Does not create or upgrade a Kubernetes `Deployment` object.
+- Does not provision or revoke secrets for runtime processes.
+- Does not verify an HTTP endpoint returns 200.
+- Does not shift traffic or perform blue/green/canary rollouts.
+- Does not roll back a service if latency spikes.
+- Does not imply publication has been tested in production.
 
-Đây là nhiệm vụ của **application deployment/CD** hoặc plugin đặc thù được chủ động cấu hình bổ sung.
+Those are responsibilities of **application deployment/CD** or specialized plugins explicitly configured additionally.
 
-## 7. Chọn repository đích bằng distributionManagement
+## 7. Selecting the target repository with `distributionManagement`
 
-Trong Maven POM, vùng `<distributionManagement>` cho biết **nơi publish project artifacts**.
+In a Maven POM, `<distributionManagement>` specifies **where to publish project artifacts**.
 
-Ví dụ production-like (URL dùng tên miền **minh họa**, không phải server thật):
+Production-like example (URLs use an **illustrative** domain, not real servers):
 
 ~~~xml
 <distributionManagement>
@@ -217,27 +217,27 @@ Ví dụ production-like (URL dùng tên miền **minh họa**, không phải se
 </distributionManagement>
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `<repository>` là nơi publish **release** versions, ví dụ `1.0.0`.
-- `<snapshotRepository>` là nơi publish **SNAPSHOT** versions, ví dụ `1.1.0-SNAPSHOT`.
-- `<id>` là khóa nhận diện repository, liên kết credentials ở Maven `settings.xml`.
-- `<url>` là endpoint của **artifact repository**, không phải endpoint `https://app.example.org/health`.
-- `distributionManagement` có thể được kế thừa từ parent POM, vì thế không phải mọi module đều cần copy lại.
+- `<repository>` is where **release** versions such as `1.0.0` are published.
+- `<snapshotRepository>` is where **SNAPSHOT** versions such as `1.1.0-SNAPSHOT` are published.
+- `<id>` is the repository identifier linking credentials in Maven `settings.xml`.
+- `<url>` is the **artifact repository** endpoint, not an application endpoint like `https://app.example.org/health`.
+- `distributionManagement` can be inherited from a parent POM so every module need not duplicate it.
 
-**Không nhầm `<repositories>` với `<distributionManagement>`:**
+**Do not confuse `<repositories>` with `<distributionManagement>`:**
 
-- `<repositories>` chủ yếu cho biết **download/resolve project dependencies** từ đâu.
-- `<pluginRepositories>` phục vụ **download/resolve Maven plugins**.
-- `<distributionManagement>` cho biết **publish current project artifacts** đi đâu.
+- `<repositories>` primarily tells Maven where to **download/resolve project dependencies**.
+- `<pluginRepositories>` serves **downloading/resolving Maven plugins**.
+- `<distributionManagement>` tells Maven where to **publish the current project's artifacts**.
 
-Một repository có thể dùng cho cả download và publish nếu cấu hình/quyền cho phép, nhưng khai báo ở những phần này phục vụ các **mục đích khác nhau**.
+One repository can support both download and publish if config/permissions allow, yet declarations in these sections serve **different purposes**.
 
-## 8. Credentials nằm trong settings.xml, không hard-code trong POM
+## 8. Credentials live in `settings.xml`, never hard-coded in the POM
 
-Nếu repository cần xác thực, không đặt password/token trực tiếp trong POM được commit lên Git.
+If a repository requires authentication, never place passwords/tokens directly into a POM committed to Git.
 
-Trong user Maven settings, ví dụ `~/.m2/settings.xml`:
+In user Maven settings, e.g., `~/.m2/settings.xml`:
 
 ~~~xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -256,59 +256,59 @@ Trong user Maven settings, ví dụ `~/.m2/settings.xml`:
 </settings>
 ~~~
 
-Đây là **mẫu cấu hình**, không phải credentials thật. Giá trị biến môi trường phải được cung cấp bởi secret manager của CI hoặc môi trường an toàn.
+This is a **configuration template**, not real credentials. Environment variable values must be supplied by CI's secret manager or a secure environment.
 
-Điểm mấu chốt: ***server ID trong settings phải khớp repository ID trong distributionManagement***. Nếu POM dùng `company-releases` nhưng settings khai báo `company-release` (thiếu chữ s), Maven không tự dùng nhầm credentials.
+Key point: ***the server ID in settings must match the repository ID in `distributionManagement`***. If the POM uses `company-releases` while settings declares `company-release` (missing the `s`), Maven will not apply the wrong credentials automatically.
 
-### Security checklist của publisher
+### Publisher security checklist
 
-- Dùng **least-privilege credentials**: chỉ ghi đúng repository cần publish.
-- Cấu hình token trong secret store, không ghi trực tiếp ở source/POM.
-- Không in `settings.xml` có secrets vào logs hoặc issue tracker.
-- Dùng HTTPS/TLS khi publish qua mạng.
-- Tách token SNAPSHOT và release nếu hệ thống repository hỗ trợ.
-- Xác minh repository ID và URL tương ứng trước khi dùng alternate deployment target; không dùng ID có credentials dành cho một URL rồi trỏ sang URL không tin cậy.
-- Kết hợp approval/protected branches và khóa versioning trước release.
+- Use **least-privilege credentials**: write access only to the repository needing publication.
+- Store tokens in a secret store, never inline in source/POM.
+- Never print `settings.xml` containing secrets into logs or issue trackers.
+- Use HTTPS/TLS when publishing over a network.
+- Separate SNAPSHOT and release tokens if supported by the repository system.
+- Verify repository ID and corresponding URL before using alternate deployment targets; never pair an ID holding credentials for one URL with an untrusted URL.
+- Combine approvals/protected branches with version locking before release.
 
-**Bẫy:** Maven có thể dùng credentials theo `server.id`. Trong những cấu hình alternate URLs hoặc custom repository managers, phải kiểm tra rằng credentials không bị chuyển tới host khác. Đừng coi một chuỗi repository ID là phép chứng minh endpoint an toàn.
+**Trap:** Maven can resolve credentials by `server.id`. With alternate URLs or custom repository managers, verify that credentials are not sent to another host. Never treat a repository ID string as proof of a safe endpoint.
 
-## 9. Release khác SNAPSHOT khi Maven deploy
+## 9. Release vs. SNAPSHOT during Maven `deploy`
 
-Có hai loại version thường gặp:
+Two common version types:
 
 ~~~xml
 <version>1.0.0</version>
 ~~~
 
-và:
+and:
 
 ~~~xml
 <version>1.1.0-SNAPSHOT</version>
 ~~~
 
-### Release 1.0.0
+### Release `1.0.0`
 
-Được dùng như một phiên bản ổn định. Một tổ chức nên coi published release artifact là **immutable**: cùng một tọa độ GAV phải đại diện một binary đã được kiểm soát. Nhiều repository managers có policy ngăn redeploy cùng release version.
+Used as a stable version. An organization should treat a published release artifact as **immutable**: a given GAV must represent one controlled binary. Many repository managers enforce policies blocking redeployment of the same release version.
 
-Nếu một release 1.0.0 có lỗi, thông thường phát hành **1.0.1**, không lặng lẽ thay file của 1.0.0 ở remote repository.
+If release `1.0.0` has a bug, normally publish **`1.0.1`** rather than silently replacing `1.0.0`'s files in the remote repository.
 
 ### SNAPSHOT
 
-Maven snapshots có thể được publish nhiều lần với cùng logical SNAPSHOT version; remote repository có thể dùng timestamped unique snapshots và `maven-metadata.xml` để Maven Resolver chọn bản tương ứng.
+Maven snapshots can be published repeatedly under the same logical SNAPSHOT version; a remote repository may use timestamped unique snapshots and `maven-metadata.xml` so Maven Resolver picks the corresponding build.
 
-**Điều cần nhớ:**
+**Points to remember:**
 
-- `mvn deploy` với version SNAPSHOT thường chọn `snapshotRepository` khi được cấu hình.
-- Cấu trúc filename có thể khác một release JAR do timestamp/build number.
-- SNAPSHOT không đại diện cho một bản phát hành immutable giống release.
-- Consumer dùng SNAPSHOT có thể resolve lại bản khác theo update policy/cache.
-- CI/CD không nên dùng chữ “SNAPSHOT” làm bằng chứng đã deploy đúng source revision: cần lưu artifact coordinates, checksums và provenance.
+- `mvn deploy` with a SNAPSHOT version normally selects `snapshotRepository` when configured.
+- Filename structure may differ from a release JAR due to timestamps/build numbers.
+- SNAPSHOT does not represent an immutable release build.
+- Consumers using SNAPSHOT may resolve a different build depending on update policies/caching.
+- CI/CD should not treat the word “SNAPSHOT” as proof of deploying the right source revision: record artifact coordinates, checksums, and provenance.
 
-**Không** lấy bản SNAPSHOT mới nhất một cách ngầm định để triển khai production nếu quy trình yêu cầu tái lập và rollback.
+**Never** implicitly grab the latest SNAPSHOT for production deployment when reproducibility and rollback are required.
 
-## 10. Một CI/CD pipeline thường có hai công đoạn độc lập
+## 10. A CI/CD pipeline typically has two independent stages
 
-Ví dụ policy đơn giản:
+Simple policy example:
 
 ~~~text
 Commit
@@ -328,7 +328,7 @@ Artifact repository: hello-service:1.0.0
 Approval / release decision
   |
   v
-CD: lấy đúng hello-service:1.0.0 + checksum
+CD: fetch exact hello-service:1.0.0 + checksum
   |
   v
 Prepare runtime config / secrets
@@ -344,22 +344,22 @@ Health check / smoke test / observability
   +-- unhealthy -> rollback
 ~~~
 
-Đây là **luồng mẫu**, không phải bắt buộc mọi team phải dùng hai hệ thống khác nhau. Có nơi CI/CD tích hợp một workflow liên tục; nhưng việc phân tách **trách nhiệm publication và rollout** vẫn quan trọng.
+This is a **sample flow**; not every team must use two separate systems. Some places integrate CI/CD in one continuous workflow, yet separating **publication and rollout responsibilities** remains essential.
 
-CI publish thành công = artifact có thể được consumer lấy từ Maven repository. CD deploy thành công = phần mềm thực sự được đưa vào môi trường và **được kiểm chứng hoạt động**.
+CI publish success = consumers can fetch the artifact from the Maven repository. CD deploy success = software is actually deployed into the environment and **verified running**.
 
-## 11. Lab Java 17: một JAR có HTTP health endpoint
+## 11. Java 17 lab: a JAR with an HTTP health endpoint
 
-Để phân biệt hai khái niệm, ta tạo **một project Java 17 runnable thật**. Nó dùng `com.sun.net.httpserver.HttpServer` từ module JDK `jdk.httpserver`; không cần Spring Boot hoặc thư viện runtime ngoài JDK.
+To distinguish the two concepts, we create **a real runnable Java 17 project**. It uses `com.sun.net.httpserver.HttpServer` from JDK module `jdk.httpserver`, requiring no Spring Boot or external runtime libraries beyond the JDK.
 
-Kết quả:
+Outcome:
 
-- Maven tạo executable **plain JAR** với manifest Main-Class.
-- `java -jar` khởi động HTTP server trên `127.0.0.1:18080`.
-- `GET /health` trả `OK`.
-- `GET /hello` trả một chuỗi message có version.
-- Maven Deploy Plugin có thể publish JAR/POM vào repository thử nghiệm mà **không khởi động server**.
-- Bước application deployment mô phỏng việc copy JAR sang một thư mục khác rồi chạy `java -jar`.
+- Maven builds an executable **plain JAR** with manifest `Main-Class`.
+- `java -jar` starts an HTTP server on `127.0.0.1:18080`.
+- `GET /health` returns `OK`.
+- `GET /hello` returns a message string with the version.
+- Maven Deploy Plugin can publish the JAR/POM to a test repository without **starting the server**.
+- The application deployment step simulates copying the JAR to another directory and running `java -jar`.
 
 Project:
 
@@ -373,9 +373,9 @@ deploy-distinction-lab/
         └── java/dev/learning/release/HelloServiceTest.java
 ~~~
 
-Khi học, đứng tại thư mục `deploy-distinction-lab` chứa `pom.xml` trừ khi lệnh chỉ rõ đường dẫn khác.
+While studying, run from the `deploy-distinction-lab` directory containing `pom.xml` unless a command specifies another path.
 
-### 11.1. pom.xml đầy đủ
+### 11.1. Complete `pom.xml`
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -439,20 +439,20 @@ Khi học, đứng tại thư mục `deploy-distinction-lab` chứa `pom.xml` tr
 </project>
 ~~~
 
-**Tại sao POM không có distributionManagement trong lab?**
+**Why does the lab POM omit `distributionManagement`?**
 
-Vì chúng ta muốn **không vô tình publish tới repository doanh nghiệp/production**. Phần lab sẽ truyền `-DaltDeploymentRepository=lab::file:///...` trực tiếp khi chạy Maven `deploy`. Điều này làm đích đến có chủ đích và dễ kiểm soát.
+Because we want **to prevent accidentally publishing to an enterprise/production repository**. The lab passes `-DaltDeploymentRepository=lab::file:///...` directly when running Maven `deploy`. This keeps the target explicit and controllable.
 
-Các đoạn `distributionManagement` trong mục 7 là ví dụ khi xây pipeline thực, **không** được tự ý chép vào lab rồi chạy deploy lên URL không thuộc quyền của bạn.
+The `distributionManagement` snippets in section 7 are examples for building real pipelines; **do not** copy them into the lab and run `deploy` against a URL you are not authorized to write to.
 
-**POM này tạo plain executable JAR**:
+**This POM creates a plain executable JAR**:
 
-- Maven JAR Plugin đặt manifest `Main-Class`.
-- Ứng dụng runtime chỉ dùng JDK, không cần fat JAR/nested dependencies.
-- JUnit Jupiter là `test` scope, không cần nằm trong runtime JAR.
-- `maven-deploy-plugin` được pin version, nhưng chỉ publish khi đến phase `deploy` và có repository target.
+- Maven JAR Plugin sets manifest `Main-Class`.
+- Application runtime uses only the JDK, needing no fat JAR/nested dependencies.
+- JUnit Jupiter has `test` scope and does not belong in the runtime JAR.
+- `maven-deploy-plugin` has a pinned version, yet only publishes when reaching the `deploy` phase with a repository target.
 
-### 11.2. HelloService.java
+### 11.2. `HelloService.java`
 
 File `src/main/java/dev/learning/release/HelloService.java`:
 
@@ -527,20 +527,20 @@ public final class HelloService {
 }
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. `HttpServer` là API có trong JDK 17; khi biên dịch/chạy với JDK đầy đủ phù hợp, không cần dependency bên ngoài.
-2. Host mặc định là `127.0.0.1`, chỉ cho phép kết nối từ chính máy đang chạy. Đây là default an toàn cho lab.
-3. Port mặc định `18080`, có thể đổi bằng system property `-Dapp.port=...`.
-4. `GET /health` trả body `OK\n`, `GET /hello` trả `hello-service version=1.0.0\n`.
-5. Những HTTP methods khác nhận status 405. Đây là logic cố ý để behavior kiểm chứng được.
-6. `respond` ghi response bằng UTF-8 và đóng response body đúng cách.
-7. `server.start()` khởi động HTTP server và chương trình tiếp tục chạy để nhận requests.
-8. Dòng `LISTENING ...` được in khi HTTP server đã start; nó **không phải** bằng chứng hệ thống load balancer hay external clients đã kết nối được.
-9. `app.host=0.0.0.0` có thể dùng khi muốn container tiếp nhận kết nối từ bên ngoài namespace, nhưng cần cấu hình firewall/network và authentication phù hợp. Không mở service rộng trong production chỉ vì chạy được.
-10. Nếu port đang bận hoặc không có quyền bind, startup có thể báo lỗi. Đó là runtime issue, **khác với Maven repository publication**.
+1. `HttpServer` is an API included in JDK 17; when compiling/running with a suitable full JDK, no external dependency is needed.
+2. Default host is `127.0.0.1`, allowing connections only from the local machine. This is a safe default for the lab.
+3. Default port is `18080`, overridable via system property `-Dapp.port=...`.
+4. `GET /health` returns body `OK\n`; `GET /hello` returns `hello-service version=1.0.0\n`.
+5. Other HTTP methods receive status 405. This behavior is intentional for verifiability.
+6. `respond` writes UTF-8 responses and closes the response body cleanly.
+7. `server.start()` starts the HTTP server and the program stays running to serve requests.
+8. `LISTENING ...` is printed when the HTTP server starts; it **is not** proof that load balancers or external clients can connect.
+9. `app.host=0.0.0.0` can be used when a container needs to accept connections from outside its namespace, yet requires appropriate firewall/network and authentication controls. Never expose a service broadly in production just because it works.
+10. If the port is busy or bind permission is denied, startup can fail. That is a runtime issue, **distinct from Maven repository publication**.
 
-### 11.3. HelloServiceTest.java
+### 11.3. `HelloServiceTest.java`
 
 File `src/test/java/dev/learning/release/HelloServiceTest.java`:
 
@@ -567,13 +567,13 @@ class HelloServiceTest {
 }
 ~~~
 
-Hai tests này kiểm tra business strings, **không khởi động HTTP server** và không mở cổng mạng. Chúng minh họa unit tests tại Maven `test` phase. Bước `curl` phía dưới sẽ là smoke/integration test của application process thật.
+These two tests verify business strings **without starting an HTTP server** or opening a network port. They illustrate unit tests in Maven's `test` phase. The `curl` step below acts as a smoke/integration test of the actual application process.
 
-**Điều cần phân biệt:** JUnit PASS **không tự bảo đảm** Maven repository publication thành công, và cũng không tự bảo đảm deployed process healthy.
+**Key distinction:** JUnit PASSING **does not guarantee** Maven repository publication succeeded, nor does it guarantee the deployed process is healthy.
 
-## 12. Build + kiểm tra artifact trước khi publish
+## 12. Build + inspect the artifact before publishing
 
-Từ project root:
+From the project root:
 
 ~~~bash
 mvn -version
@@ -581,32 +581,32 @@ java -version
 mvn -B -ntp clean verify
 ~~~
 
-Với JDK 17+ và Maven/Artifact repositories hoạt động bình thường:
+With JDK 17+ and working Maven/artifact repositories:
 
-- Java source được biên dịch.
-- Hai JUnit tests PASS.
-- Maven tạo `target/hello-service-1.0.0.jar`.
-- Vì goal Jar Plugin đã cấu hình Main-Class, JAR có thể được chạy bằng `java -jar`.
-- Maven kết thúc `BUILD SUCCESS`.
+- Java sources compile.
+- Two JUnit tests PASS.
+- Maven creates `target/hello-service-1.0.0.jar`.
+- Since JAR Plugin configured `Main-Class`, the JAR can run via `java -jar`.
+- Maven finishes with `BUILD SUCCESS`.
 
-Kiểm tra các classes:
+Inspect classes:
 
 ~~~bash
 jar tf target/hello-service-1.0.0.jar
 ~~~
 
-Entry trọng yếu:
+Key entries:
 
 ~~~text
 dev/learning/release/HelloService.class
 META-INF/MANIFEST.MF
 ~~~
 
-Dòng trên là **hai entries cần tìm**, không phải toàn bộ listing.
+The lines above are **two entries to look for**, not the complete listing.
 
-### Kiểm tra manifest
+### Inspecting the manifest
 
-Ở một thư mục kiểm tra riêng, dùng JDK:
+In a separate inspection directory, using the JDK:
 
 ~~~bash
 mkdir inspect
@@ -614,150 +614,150 @@ cd inspect
 jar --extract --file ../target/hello-service-1.0.0.jar META-INF/MANIFEST.MF
 ~~~
 
-Đọc `inspect/META-INF/MANIFEST.MF` (working directory hiện là `inspect`) để thấy:
+Read `inspect/META-INF/MANIFEST.MF` (working directory is currently `inspect`) to see:
 
 ~~~text
 Main-Class: dev.learning.release.HelloService
 ~~~
 
-Manifest còn có thể có attributes khác, thứ tự không cố định. Đừng nhầm jar executable ở đây với Spring Boot executable JAR: demo này không có `BOOT-INF/lib` hoặc Spring Boot Loader.
+The manifest may contain other attributes in non-fixed order. Do not confuse an executable JAR here with a Spring Boot executable JAR: this demo has no `BOOT-INF/lib` or Spring Boot Loader.
 
-Quay lại project root trước khi chạy các lệnh dưới:
+Return to the project root before running subsequent commands:
 
 ~~~bash
 cd ..
 ~~~
 
-Bước trên là ví dụ shell Unix-like. Trên Windows PowerShell, `mkdir inspect` và `cd inspect` cũng thường hoạt động, nhưng cách đọc file bằng shell tùy hệ điều hành; JDK `jar --extract` là công cụ chính.
+The step above is a Unix-like shell example. On Windows PowerShell, `mkdir inspect` and `cd inspect` normally also work, though shell file-reading commands vary by OS; JDK `jar --extract` is the primary tool.
 
-## 13. Chạy ứng dụng local trước: đây chưa phải Maven deploy
+## 13. Running the app locally first: this is not Maven `deploy` yet
 
-Lệnh:
+Command:
 
 ~~~bash
 java -jar target/hello-service-1.0.0.jar
 ~~~
 
-khởi động HTTP server. Dòng được Java main in (giả sử port mặc định rảnh):
+starts the HTTP server. Line printed by Java `main` (assuming the default port is free):
 
 ~~~text
 LISTENING http://127.0.0.1:18080
 ~~~
 
-Process sẽ **tiếp tục chạy**, không kết thúc ngay sau khi in dòng này. Trong terminal khác, gọi:
+The process **keeps running** and does not exit immediately after printing this line. In another terminal, call:
 
 ~~~bash
 curl --fail --silent http://127.0.0.1:18080/health
 curl --fail --silent http://127.0.0.1:18080/hello
 ~~~
 
-HTTP body tương ứng, mỗi body kết thúc bằng newline:
+Corresponding HTTP bodies, each ending with a newline:
 
 ~~~text
 OK
 hello-service version=1.0.0
 ~~~
 
-Lệnh `curl --fail` giúp trả exit code khác 0 với nhiều HTTP error statuses; tuy nhiên một health check production cần thêm timeout, TLS, DNS/reachability và kiểm tra dependency readiness.
+`curl --fail` returns a nonzero exit code on many HTTP error statuses; however, a production health check also needs timeouts, TLS, DNS/reachability, and dependency readiness checks.
 
-Để kết thúc lab process, nhấn `Ctrl+C` ở terminal chạy Java. **Chưa có artifact nào được publish lên Maven deployment repository** chỉ vì bạn đã chạy `java -jar`.
+To stop the lab process, press `Ctrl+C` in the terminal running Java. **No artifact has been published to a Maven deployment repository** just because you ran `java -jar`.
 
-## 14. Maven deploy vào một file repository thử nghiệm
+## 14. Maven `deploy` into a test file repository
 
-Đây là bài tập **publication**, không phải server rollout. Sử dụng `file://` để tránh cần tài khoản repository công ty.
+This is a **publication** exercise, not a server rollout. Use `file://` to avoid needing company repository credentials.
 
-### 14.1. Chuẩn bị trên Linux/macOS
+### 14.1. Preparing on Linux/macOS
 
-Tạo thư mục riêng bên ngoài Maven local repository:
+Create a separate directory outside the Maven local repository:
 
 ~~~bash
 mkdir -p /tmp/maven-publication-lab
 ~~~
 
-Từ root Maven project:
+From the Maven project root:
 
 ~~~bash
 mvn -B -ntp clean deploy \
   -DaltDeploymentRepository=lab-repo::file:///tmp/maven-publication-lab
 ~~~
 
-Dòng trên sử dụng dấu `\` của shell Unix để nối lệnh; có thể viết một dòng:
+The lines above use Unix shell `\` continuation; it can be written on one line:
 
 ~~~bash
 mvn -B -ntp clean deploy -DaltDeploymentRepository=lab-repo::file:///tmp/maven-publication-lab
 ~~~
 
-Trong Maven Deploy Plugin **3.x**, format là:
+In Maven Deploy Plugin **3.x**, the format is:
 
 ~~~text
 id::url
 ~~~
 
-Không phải format cũ `id::layout::url` của Deploy Plugin 2.x.
+Not the legacy `id::layout::url` format from Deploy Plugin 2.x.
 
-### 14.2. Chuẩn bị trên Windows PowerShell
+### 14.2. Preparing on Windows PowerShell
 
-Tạo thư mục:
+Create the directory:
 
 ~~~powershell
 New-Item -ItemType Directory -Force -Path "C:\maven-publication-lab"
 ~~~
 
-Chạy trong thư mục project:
+Run inside the project directory:
 
 ~~~powershell
 mvn -B -ntp clean deploy "-DaltDeploymentRepository=lab-repo::file:///C:/maven-publication-lab"
 ~~~
 
-Sử dụng absolute file URI dạng `file:///C:/...`, không phải ghép `file://C:\...` một cách tùy ý. Khi đường dẫn chứa khoảng trắng, cần bảo đảm URI encoding/quoting hợp lệ.
+Use an absolute file URI of the form `file:///C:/...`, rather than arbitrarily piecing together `file://C:\...`. When paths contain spaces, ensure proper URI encoding/quoting.
 
-### Điều lệnh Maven thực hiện
+### What the Maven command executes
 
-Với POM lab có Maven Deploy Plugin 3.1.4:
+With the lab POM using Maven Deploy Plugin 3.1.4:
 
-1. Maven chạy toàn default lifecycle tới deploy.
-2. Compiler/JUnit/JAR Plugin tạo artifact đã kiểm thử.
-3. Install phase đưa artifact/POM vào **local Maven repository**.
-4. Deploy Plugin publish artifact/POM vào đường dẫn `file:///tmp/maven-publication-lab` hoặc đường dẫn Windows đã chỉ định.
-5. Không có Java web server nào được launch hoặc restart bởi Deploy Plugin ở POM này.
+1. Maven runs the full default lifecycle up to `deploy`.
+2. Compiler/JUnit/JAR Plugin build the tested artifact.
+3. The `install` phase places the artifact/POM into the **local Maven repository**.
+4. Deploy Plugin publishes the artifact/POM to `file:///tmp/maven-publication-lab` or the specified Windows path.
+5. No Java web server is launched or restarted by Deploy Plugin in this POM.
 
-**Quan trọng:** mặc dù đích ở local filesystem, ở đây nó được chỉ định cho **deploy repository**, khác vai trò mặc định của `~/.m2/repository`. File repository này chỉ mô phỏng một Maven artifact repository từ xa, không phải một production application server.
+**Important:** although the target is on the local filesystem, here it is designated as the **deploy repository**, serving a different role from default `~/.m2/repository`. This file repository merely simulates a remote Maven artifact repository, not a production application server.
 
-## 15. Kiểm tra kết quả Maven publication
+## 15. Inspecting Maven publication results
 
-Trên Linux/macOS, sau khi publish:
+On Linux/macOS, after publishing:
 
 ~~~bash
 ls -l /tmp/maven-publication-lab/dev/learning/release/hello-service/1.0.0/
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Get-ChildItem "C:\maven-publication-lab\dev\learning\release\hello-service\1.0.0"
 ~~~
 
-Những file chính:
+Main files:
 
 ~~~text
 hello-service-1.0.0.jar
 hello-service-1.0.0.pom
 ~~~
 
-Có thể còn checksum/metadata do Maven repository transport/plugin tạo. Không nên kiểm tra “chỉ được phép có đúng hai files”.
+Checksums/metadata generated by Maven repository transport/plugins may also exist. Never assert “only two files are allowed.”
 
-**Lúc này Java HTTP service không tự xuất hiện ở cổng 18080.** Maven repository chứa file. Bạn vẫn cần **một quá trình application deployment** để chạy file trên môi trường mục tiêu.
+**At this point, the Java HTTP service does not magically appear on port 18080.** The Maven repository holds files. You still need **an application deployment process** to run the file in the target environment.
 
-### Phân biệt hai câu “deploy thành công”
+### Distinguishing two “deploy succeeded” statements
 
-- “Maven deploy thành công”: có artifact/POM đúng GAV ở Maven publication repository.
-- “Ứng dụng deploy thành công”: JAR/image đúng version được đưa lên runtime và process/health/traffic được kiểm tra.
+- “Maven deploy succeeded”: artifact/POM at exact GAV exist in the Maven publication repository.
+- “Application deploy succeeded”: the right versioned JAR/image is placed in runtime and process/health/traffic are verified.
 
-Nếu log Maven báo `BUILD SUCCESS` và `Uploading ...`, đó là bằng chứng publication. Nếu bạn cần chứng minh ứng dụng đã chạy, hãy kiểm tra runtime/process, không chỉ Maven output.
+If Maven logs report `BUILD SUCCESS` and `Uploading ...`, that is evidence of publication. If you need to prove the application is running, check the runtime/process, not just Maven output.
 
-## 16. Mô phỏng application deployment mà không cần server thật
+## 16. Simulating application deployment without a real server
 
-Sau khi đã build, mô phỏng một máy chủ ứng dụng bằng **thư mục độc lập**.
+After building, simulate an application server using an **independent directory**.
 
 Linux/macOS:
 
@@ -767,20 +767,20 @@ cp target/hello-service-1.0.0.jar \
    /tmp/hello-server/releases/1.0.0/hello-service.jar
 ~~~
 
-Chạy bản trong “server folder” ở terminal thứ nhất:
+Run the version in the “server folder” in the first terminal:
 
 ~~~bash
 java -Dapp.port=18080 \
      -jar /tmp/hello-server/releases/1.0.0/hello-service.jar
 ~~~
 
-Một dòng stdout của app:
+Expected stdout line from the app:
 
 ~~~text
 LISTENING http://127.0.0.1:18080
 ~~~
 
-Trong terminal thứ hai:
+In the second terminal:
 
 ~~~bash
 curl --fail --silent http://127.0.0.1:18080/health
@@ -794,7 +794,7 @@ OK
 hello-service version=1.0.0
 ~~~
 
-**Bây giờ** đã có bước gần với application deployment: chép binary đến vị trí runtime, khởi động process và kiểm tra endpoint. Vì dùng thư mục `/tmp` trên **cùng máy**, đây chỉ là **mô phỏng**, không phải một ứng dụng production được triển khai trên host khác.
+**Now** we have steps resembling application deployment: copying the binary to a runtime location, starting the process, and probing endpoints. Because it uses `/tmp` on **the same machine**, this is only a **simulation**, not a production application deployed on another host.
 
 ### Windows PowerShell
 
@@ -804,41 +804,41 @@ Copy-Item "target\hello-service-1.0.0.jar" "C:\hello-server\releases\1.0.0\hello
 java -Dapp.port=18080 -jar "C:\hello-server\releases\1.0.0\hello-service.jar"
 ~~~
 
-Chạy `curl.exe http://127.0.0.1:18080/health` trong terminal khác. Nếu PowerShell alias `curl` trỏ vào cmdlet riêng, `curl.exe` rõ ràng hơn.
+Run `curl.exe http://127.0.0.1:18080/health` in another terminal. When PowerShell aliases `curl` to its own cmdlet, `curl.exe` is unambiguous.
 
-**Không chạy hai ứng dụng cùng listen port 18080 trên cùng host.** Dừng process cũ bằng `Ctrl+C` trước khi start phiên bản khác, hoặc chọn port khác có chủ đích.
+**Do not run two applications listening on port 18080 on the same host.** Stop the old process with `Ctrl+C` before starting another version, or intentionally pick a different port.
 
-## 17. Mô phỏng khác biệt bằng hai câu kiểm chứng
+## 17. Simulating the difference with two verification questions
 
-### Trường hợp A: chỉ Maven publish
+### Case A: Maven publish only
 
 ~~~bash
 mvn -B -ntp clean deploy -DaltDeploymentRepository=lab-repo::file:///tmp/maven-publication-lab
 ~~~
 
-Kiểm tra:
+Check:
 
 ~~~bash
 ls /tmp/maven-publication-lab/dev/learning/release/hello-service/1.0.0/
 ~~~
 
-Câu trả lời: **JAR/POM tồn tại trong repository**, nhưng **không đủ bằng chứng** rằng một service đang chạy.
+Answer: **JAR/POM exist in the repository**, yet **this is insufficient proof** that a service is running.
 
-### Trường hợp B: chỉ chạy application
+### Case B: running the application only
 
 ~~~bash
 java -jar target/hello-service-1.0.0.jar
 ~~~
 
-Kiểm tra:
+Check:
 
 ~~~bash
 curl --fail http://127.0.0.1:18080/health
 ~~~
 
-Câu trả lời: **service process chạy**; lệnh này **không tự publish JAR/POM** lên Maven repository.
+Answer: **the service process is running**; this command **does not publish the JAR/POM** to a Maven repository.
 
-### Trường hợp C: ghép thành CI/CD
+### Case C: combining into CI/CD
 
 ~~~text
 mvn clean verify
@@ -847,7 +847,7 @@ mvn clean verify
 mvn deploy (publish artifact)
       |
       v
-CD lấy đúng artifact phiên bản
+CD fetches exact versioned artifact
       |
       v
 Copy / image / rollout
@@ -856,37 +856,37 @@ Copy / image / rollout
 Health check + traffic + rollback
 ~~~
 
-Đây là cách ghép có kiểm soát, thay vì nghĩ một lệnh Maven mặc định thực hiện tất cả.
+This is controlled composition, rather than assuming a default Maven command does everything.
 
-## 18. Server thật thường cần những gì ngoài một file JAR?
+## 18. What does a real server usually need beyond a JAR file?
 
-Khi triển khai application lên VM/Linux server, các bước bổ sung có thể gồm:
+When deploying an application onto a VM/Linux server, additional steps may include:
 
-1. **Chọn artifact đã kiểm thử**: version, checksum, provenance, chữ ký khi có.
-2. **Tải artifact** từ Maven repository hoặc artifact store của CI theo policy.
-3. **Đặt binary** vào vị trí thuộc release cụ thể, không ghi đè lẫn lộn.
-4. **Cấu hình runtime**: JDK/JRE tương thích, environment variables, JVM args, config files và secrets.
-5. **Cấu hình permissions**: user/group chạy dịch vụ, file ownership, directories.
-6. **Cấu hình process supervision**: `systemd`, container runtime hoặc process manager phù hợp.
-7. **Kiểm soát port/network**: firewall, reverse proxy, TLS, authentication, service discovery.
-8. **Graceful restart/rollout**: tránh downtime nếu yêu cầu availability cao.
-9. **Health/readiness**: kiểm tra HTTP, database connectivity hoặc tác vụ nghiệp vụ phù hợp.
-10. **Quan sát sau deploy**: logs, metrics, traces, alerts, error rates.
-11. **Rollback**: giữ release trước và switch traffic nếu bản mới lỗi.
+1. **Select the tested artifact**: version, checksum, provenance, and signatures when available.
+2. **Download the artifact** from the Maven repository or CI artifact store per policy.
+3. **Place the binary** into a release-specific location without messy overwrites.
+4. **Configure runtime**: compatible JDK/JRE, environment variables, JVM args, config files, and secrets.
+5. **Configure permissions**: service user/group, file ownership, directories.
+6. **Configure process supervision**: `systemd`, container runtime, or appropriate process manager.
+7. **Control ports/networking**: firewall, reverse proxy, TLS, authentication, service discovery.
+8. **Graceful restart/rollout**: avoid downtime when high availability is required.
+9. **Health/readiness**: verify HTTP, database connectivity, or relevant business tasks.
+10. **Post-deploy observability**: logs, metrics, traces, alerts, error rates.
+11. **Rollback**: keep the previous release and switch traffic back if the new release fails.
 
-Maven repository **không đảm nhận** những nhiệm vụ này. Một release artifact được lưu đúng chỉ là nguyên liệu đầu vào cho bước rollout.
+A Maven repository **handles none of these tasks**. A properly stored release artifact is only the input material for the rollout step.
 
-## 19. Ví dụ systemd: khởi chạy ứng dụng trên VM
+## 19. `systemd` example: launching an app on a VM
 
-Đây là **mẫu khái niệm dành cho Linux server có systemd**, không phải script tự chạy trên máy học. Trước khi dùng thật, cần provision user/app directories, cài JDK và cấu hình permissions.
+This is a **conceptual template for a Linux server with systemd**, not a script to run directly on a study machine. Before real use, provision user/app directories, install the JDK, and configure permissions.
 
-Giả sử binary đã được CD đặt ở:
+Suppose CD placed the binary at:
 
 ~~~text
 /opt/hello-service/releases/1.0.0/hello-service.jar
 ~~~
 
-Mẫu systemd unit:
+Sample systemd unit:
 
 ~~~ini
 [Unit]
@@ -907,16 +907,16 @@ SuccessExitStatus=143
 WantedBy=multi-user.target
 ~~~
 
-Điều cần hiểu:
+Key points:
 
-- `User/Group` phải tồn tại và chỉ có quyền tối thiểu.
-- `ExecStart` trỏ tới **JAR đã được chuyển đến môi trường runtime**, không phải Maven repository remote URL.
-- Ứng dụng demo bind loopback; muốn đưa ra ngoài máy, cần reverse proxy/network policy hoặc bind có chủ đích.
-- `Restart=on-failure` là process management, không phải Maven Deploy Plugin behavior.
-- `SuccessExitStatus=143` là một lựa chọn khi Java process kết thúc với code này; cần quan sát cách JVM/process wrapper thực tế xử lý SIGTERM.
-- Systemd unit không tự biết GAV; CD phải quyết định chính xác release path.
+- `User`/`Group` must exist and hold least-privilege permissions.
+- `ExecStart` points to the **JAR transferred to the runtime environment**, not a remote Maven repository URL.
+- The demo app binds loopback; exposing it off-host requires a reverse proxy/network policy or intentional binding.
+- `Restart=on-failure` is process management, not Maven Deploy Plugin behavior.
+- `SuccessExitStatus=143` is an option when the Java process exits with this code; verify how your actual JVM/process wrapper handles SIGTERM.
+- The systemd unit has no awareness of GAVs; CD must resolve the exact release path.
 
-Khi cấu hình trên server thuộc quyền quản trị, các thao tác có thể gồm:
+When configuring on an administered server, operations may include:
 
 ~~~bash
 sudo systemctl daemon-reload
@@ -925,11 +925,11 @@ sudo systemctl status hello-service
 curl --fail http://127.0.0.1:18080/health
 ~~~
 
-**Không coi các lệnh trên là lab cần chạy** nếu bạn không sở hữu/có quyền quản lý service đó. Người học chỉ thực hành an toàn với thư mục `/tmp/hello-server` trước.
+**Do not treat the commands above as a lab to run** unless you own/administer that service. Learners should practice safely with `/tmp/hello-server` first.
 
-### Rollback dưới dạng release path
+### Rollback via release paths
 
-Thực tế nên giữ:
+In practice, maintain:
 
 ~~~text
 /opt/hello-service/releases/
@@ -937,11 +937,11 @@ Thực tế nên giữ:
 └── 1.0.1/hello-service.jar
 ~~~
 
-Một pipeline rollback có thể chuyển systemd unit/symlink hoặc release pointer về bản trước rồi restart/health check. Việc xóa version 1.0.1 khỏi Maven repository **không** thay thế việc rollback process đã chạy.
+A rollback pipeline can switch the systemd unit/symlink or release pointer back to the prior version and restart/health-check. Deleting version `1.0.1` from the Maven repository **does not** replace rolling back the running process.
 
-## 20. Container/Kubernetes là application deployment, không phải Maven repository deploy
+## 20. Container/Kubernetes is application deployment, not Maven repository deploy
 
-Một pipeline khác có thể:
+Another pipeline might do:
 
 ~~~text
 Maven build → executable JAR → Docker image → Container registry
@@ -953,14 +953,14 @@ Maven build → executable JAR → Docker image → Container registry
                                            Health/readiness
 ~~~
 
-Maven Deploy Plugin **publish JAR/POM tới Maven repository**. Còn:
+Maven Deploy Plugin **publishes JAR/POM to a Maven repository**. Meanwhile:
 
-- `docker build` tạo OCI/container image.
-- `docker push` xuất bản image lên **container registry**, không phải Maven artifact repository.
-- `kubectl apply`/`kubectl set image`/Helm/GitOps thay đổi resources trong cluster.
-- `kubectl rollout status` đánh giá trạng thái rollout của workload; cần thêm application smoke/functional checks nếu yêu cầu.
+- `docker build` creates an OCI/container image.
+- `docker push` publishes the image to a **container registry**, not a Maven artifact repository.
+- `kubectl apply`/`kubectl set image`/Helm/GitOps modifies resources in the cluster.
+- `kubectl rollout status` evaluates workload rollout status; add application smoke/functional checks if required.
 
-### Dockerfile minh họa cho JAR Java 17 của lab
+### Illustrative Dockerfile for the lab's Java 17 JAR
 
 ~~~dockerfile
 FROM eclipse-temurin:17-jre
@@ -970,30 +970,30 @@ EXPOSE 18080
 ENTRYPOINT ["java", "-Dapp.host=0.0.0.0", "-Dapp.port=18080", "-jar", "/app/hello-service.jar"]
 ~~~
 
-Đây là **ví dụ Dockerfile**, không phải file có sẵn trong project mặc định của lab. Dùng khi project đã qua `mvn clean package`, tại Docker build context chứa thư mục `target/`.
+This is an **illustrative Dockerfile**, not a file pre-existing in the default lab project. Use after the project passes `mvn clean package`, with `target/` inside the Docker build context.
 
-Build/run local ví dụ:
+Local build/run example:
 
 ~~~bash
 docker build -t hello-service:1.0.0 .
 docker run --rm -p 18080:18080 hello-service:1.0.0
 ~~~
 
-Trong terminal khác:
+In another terminal:
 
 ~~~bash
 curl --fail http://127.0.0.1:18080/health
 ~~~
 
-Vì app bind `0.0.0.0` trong container, Docker port mapping mới đưa request từ host vào được. **EXPOSE** là metadata, không tự publish port; tham số `-p` mới tạo port mapping ở demo Docker.
+Because the app binds `0.0.0.0` inside the container, Docker port mapping forwards requests from the host. **`EXPOSE`** is metadata and does not automatically publish a port; `-p` creates the port mapping in the Docker demo.
 
-**Bảo mật:** `0.0.0.0` làm server chấp nhận trên các interfaces trong container. Production cần network policies, reverse proxy, TLS và authentication tùy ứng dụng. Image tag `17-jre` là tag có thể thay đổi; release nghiêm ngặt nên pin digest và scan image.
+**Security:** `0.0.0.0` makes the server listen on all interfaces inside the container. Production requires network policies, reverse proxies, TLS, and authentication tailored to the application. Image tag `17-jre` is mutable; strict releases should pin by digest and scan images.
 
-**Không thể nói** `mvn deploy` tự làm Docker steps chỉ vì Maven project có thể tạo JAR dùng để build image.
+**You cannot claim** `mvn deploy` handles Docker steps just because a Maven project produces a JAR used to build an image.
 
-## 21. DistributionManagement không phải nơi chỉ định server chạy app
+## 21. `distributionManagement` is not where you specify the app runtime server
 
-Một lỗi cấu hình ý niệm:
+A conceptual configuration error:
 
 ~~~xml
 <distributionManagement>
@@ -1004,9 +1004,9 @@ Một lỗi cấu hình ý niệm:
 </distributionManagement>
 ~~~
 
-Đây là **phản ví dụ**. URL `/health` là HTTP endpoint của ứng dụng, không phải Maven repository transport endpoint để upload artifacts và metadata theo repository layout. Deploy Plugin sẽ không tự hiểu đó là vị trí phải chạy code.
+This is an **anti-example**. The `/health` URL is the application's HTTP endpoint, not a Maven repository transport endpoint for uploading artifacts and metadata per repository layout. Deploy Plugin will never interpret that as a location to execute code.
 
-Đúng hơn:
+Properly:
 
 ~~~xml
 <distributionManagement>
@@ -1017,13 +1017,13 @@ Một lỗi cấu hình ý niệm:
 </distributionManagement>
 ~~~
 
-và ứng dụng production dùng **deployment configuration riêng**, ví dụ Kubernetes manifests, VM release scripts hoặc managed deployment service.
+and the production application uses **separate deployment configuration**, such as Kubernetes manifests, VM release scripts, or a managed deployment service.
 
-Hai URLs có thể cùng thuộc một tổ chức nhưng phục vụ hoàn toàn khác nhau.
+Two URLs may belong to the same organization yet serve completely different purposes.
 
-## 22. altDeploymentRepository: phù hợp cho lab và CI
+## 22. `altDeploymentRepository`: well-suited for labs and CI
 
-Trong Deploy Plugin 3.x, bạn có thể thay đích publication mà không đổi POM:
+In Deploy Plugin 3.x, you can change the publication destination without editing the POM:
 
 ~~~bash
 mvn deploy -DaltDeploymentRepository=lab-repo::file:///tmp/maven-publication-lab
@@ -1035,31 +1035,31 @@ Format:
 <repository-id>::<repository-url>
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- ID là tên repository dùng để nhận diện và (nếu có) map tới Maven settings server credentials.
-- URL là đích artifact publication.
-- Không có segment `layout` như Deploy Plugin 2.x.
+- ID is the repository name used to identify and (if applicable) map to Maven settings server credentials.
+- URL is the artifact publication destination.
+- There is no `layout` segment as in Deploy Plugin 2.x.
 
-Có các user properties riêng trong plugin:
+The plugin has dedicated user properties:
 
-- `altDeploymentRepository`: alternative repository chung.
-- `altReleaseDeploymentRepository`: alternative repository dành cho release.
-- `altSnapshotDeploymentRepository`: alternative repository dành cho snapshot.
+- `altDeploymentRepository`: general alternative repository.
+- `altReleaseDeploymentRepository`: alternative repository for releases.
+- `altSnapshotDeploymentRepository`: alternative repository for snapshots.
 
-Khi có nhiều loại, phải hiểu thứ tự ưu tiên được tài liệu plugin mô tả cho version đang dùng. Một policy CI có thể dùng riêng URLs releases/snapshots để ngăn snapshots làm bẩn release repository.
+When multiple types exist, understand the precedence order documented for your plugin version. A CI policy can use separate release/snapshot URLs to keep snapshots from polluting release repositories.
 
-**Lưu ý an toàn:** Đừng truyền một server ID có credentials production cùng một URL không đáng tin. Ngoài việc cấu hình đúng, cần giới hạn nơi CI cho phép publish.
+**Safety note:** Never pass a server ID holding production credentials together with an untrusted URL. Beyond accurate syntax, restrict where CI is allowed to publish.
 
-## 23. deploy:deploy-file khác deploy:deploy
+## 23. `deploy:deploy-file` differs from `deploy:deploy`
 
-Một JAR bên ngoài Maven build, ví dụ:
+A JAR built outside Maven, such as:
 
 ~~~text
 third-party/vendor-tool-1.0.jar
 ~~~
 
-có thể được publish bằng goal:
+can be published via the goal:
 
 ~~~bash
 mvn org.apache.maven.plugins:maven-deploy-plugin:3.1.4:deploy-file \
@@ -1072,30 +1072,30 @@ mvn org.apache.maven.plugins:maven-deploy-plugin:3.1.4:deploy-file \
     -Durl=file:///tmp/maven-publication-lab
 ~~~
 
-Đây là **lệnh minh họa Unix-like**, chỉ chạy nếu file vendor JAR thật sự tồn tại. Nó không thuộc lab Java 17 chính.
+This is a **Unix-like illustrative command** that runs only if the vendor JAR file actually exists. It is not part of the main Java 17 lab.
 
-Tác dụng:
+Behavior:
 
-- Publication một file artifact theo coordinates/URL được chỉ định.
-- Nếu vendor cung cấp POM đúng, dùng `-DpomFile=...` để giữ dependency metadata thật.
-- Nếu không có POM, plugin có thể tạo một POM tối thiểu theo option/default thích hợp; nó **không thể tự suy ra đầy đủ** các transitive dependencies của binary.
-- `deploy-file` **vẫn không khởi động ứng dụng trên VM**.
+- Publishes one artifact file using specified coordinates/URL.
+- If the vendor supplies an accurate POM, pass `-DpomFile=...` to preserve true dependency metadata.
+- Without a POM, the plugin can generate a minimal POM per appropriate option/default; it **cannot automatically infer** all transitive dependencies of the binary.
+- `deploy-file` **still does not start the application on a VM**.
 
-**Không gọi `deploy-file` cho project Maven bình thường khi `mvn deploy` đã có thể xử lý main artifact, POM và attached artifacts nhất quán.**
+**Do not invoke `deploy-file` for a regular Maven project when `mvn deploy` already handles main artifact, POM, and attached artifacts consistently.**
 
-## 24. Deploy Plugin hỗ trợ nhiều tham số, nhưng không thay CD
+## 24. Deploy Plugin supports many parameters, yet does not replace CD
 
-| Tham số | Ý nghĩa thực tế |
+| Parameter | Practical meaning |
 | --- | --- |
-| `altDeploymentRepository` | Thay đích Maven publication |
-| `altReleaseDeploymentRepository` | Thay đích cho bản release |
-| `altSnapshotDeploymentRepository` | Thay đích cho SNAPSHOT |
-| `maven.deploy.skip` | Bỏ qua goal publication theo mode được hỗ trợ |
-| `deployAtEnd` | Hoãn publication cho multi-module build để giảm partial deploy |
-| `retryFailedDeploymentCount` | Số lần thử lại nếu repository transfer lỗi, theo giới hạn plugin |
-| `allowIncompleteProjects` | Cho phép một số project không có main artifact (chỉ dùng khi hiểu packaging) |
+| `altDeploymentRepository` | Overrides Maven publication target |
+| `altReleaseDeploymentRepository` | Overrides target for releases |
+| `altSnapshotDeploymentRepository` | Overrides target for SNAPSHOTs |
+| `maven.deploy.skip` | Skips publication goal per supported mode |
+| `deployAtEnd` | Defers publication in multi-module builds to reduce partial deploys |
+| `retryFailedDeploymentCount` | Retry count on repository transfer errors, within plugin limits |
+| `allowIncompleteProjects` | Permits certain projects lacking a main artifact (use only when packaging is understood) |
 
-Trong plugin 3.x, `skip` có thể nhận:
+In plugin 3.x, `skip` can accept:
 
 ~~~text
 true
@@ -1104,23 +1104,23 @@ snapshots
 false
 ~~~
 
-Tùy phiên bản cụ thể, giá trị không hợp lệ có thể làm build fail; không ghi `-Dmaven.deploy.skip=something` rồi cho rằng nó chắc chắn là false.
+Depending on the exact version, invalid values can fail the build; never write `-Dmaven.deploy.skip=something` assuming it safely evaluates to false.
 
-### Ví dụ kiểm tra không publish
+### Example checking without publishing
 
 ~~~bash
 mvn -B -ntp deploy -Dmaven.deploy.skip=true
 ~~~
 
-Bước build/test/install trước `deploy` vẫn có thể diễn ra; nhưng goal upload artifacts được skip. **BUILD SUCCESS lúc này không chứng minh artifact mới đã có trên repository**.
+Build/test/install steps prior to `deploy` may still run, yet the artifact upload goal is skipped. **`BUILD SUCCESS` here does not prove a new artifact exists in the repository**.
 
-Vì vậy CI release không nên lặng lẽ dùng `skip=true` hoặc `skip=releases` khi mục tiêu là publish một release.
+Therefore, release CI should never silently leave `skip=true` or `skip=releases` when the goal is publishing a release.
 
-## 25. deployAtEnd không phải transaction
+## 25. `deployAtEnd` is not a transaction
 
-Trong multi-module Maven reactor, nếu từng module deploy ngay khi tới phase `deploy`, một module sau fail có thể để lại **một số artifacts đã publish**.
+In a multi-module Maven reactor, if each module deploys immediately upon reaching the `deploy` phase, a later module failure can leave **some artifacts already published**.
 
-Maven Deploy Plugin hỗ trợ:
+Maven Deploy Plugin supports:
 
 ~~~xml
 <plugin>
@@ -1133,81 +1133,81 @@ Maven Deploy Plugin hỗ trợ:
 </plugin>
 ~~~
 
-Đây là một **POM fragment** đặt trong `<build><plugins>` hoặc cấu hình kế thừa phù hợp của multi-module project.
+This is a **POM fragment** placed inside `<build><plugins>` or an appropriate inherited configuration of a multi-module project.
 
-Ý tưởng: hoãn publication đến cuối reactor để giảm khả năng chỉ vài modules đã được upload trong khi những module khác còn chưa pass.
+Idea: defer publication until the end of the reactor to reduce the chance that only a few modules uploaded while others failed.
 
-**Nhưng:** `deployAtEnd=true` không có nghĩa publication là một database transaction với atomic commit/rollback. Nếu upload nhiều artifacts/repositories rồi lỗi giữa chừng, một số remote uploads có thể đã tồn tại. Hành vi chi tiết phụ thuộc plugin version, reactor modules và repository manager.
+**However:** `deployAtEnd=true` does not make publication a database transaction with atomic commit/rollback. If uploading multiple artifacts/repositories fails midway, some remote uploads may already exist. Exact behavior depends on plugin version, reactor modules, and repository manager.
 
-Production release có thể cần staging repository, release promotion và kiểm soát immutable coordinates, không chỉ một cờ Maven.
+Production releases may require staging repositories, release promotion, and immutable coordinate controls, not just a single Maven flag.
 
-## 26. Maven local repo, Maven remote repo và server runtime
+## 26. Maven local repo, Maven remote repo, and server runtime
 
-Ba nơi khác nhau:
+Three distinct places:
 
 ~~~text
 1. Local Maven repository:
    ~/.m2/repository/...
-   Dùng để resolve/install artifacts trên môi trường build.
+   Used to resolve/install artifacts in the build environment.
 
 2. Maven remote/deployment repository:
    https://repo.example.org/maven-releases/...
-   Dùng để publish/share artifacts cho các consumer builds.
+   Used to publish/share artifacts for consumer builds.
 
 3. Application runtime:
    /opt/hello-service/releases/1.0.0/hello-service.jar
-   hoặc container image đang chạy trong cluster.
-   Dùng để phục vụ requests/jobs cho người sử dụng.
+   or a container image running in a cluster.
+   Used to serve requests/jobs to end users.
 ~~~
 
-Sự khác nhau này cũng giải thích vì sao:
+This separation also explains why:
 
-- Developer chạy `mvn install` trên laptop không làm production thay đổi.
-- CI chạy `mvn deploy` upload thành công không tự khởi động process trên server.
-- SRE chạy `systemctl restart` không tự publish Maven artifact.
-- Kubernetes rollout image không nhất thiết sử dụng Maven Deploy Plugin.
-- Consumer Maven tải dependency từ remote repository không đồng nghĩa **deploy application**.
+- A developer running `mvn install` on a laptop does not change production.
+- CI running `mvn deploy` and uploading cleanly does not automatically start a server process.
+- An SRE running `systemctl restart` does not publish a Maven artifact.
+- A Kubernetes image rollout does not necessarily use the Maven Deploy Plugin.
+- A consumer Maven downloading a dependency from a remote repository does not equal **deploying an application**.
 
-## 27. “Deploy thành công” phải có tiêu chí chấp nhận riêng
+## 27. “Deploy succeeded” must have separate acceptance criteria
 
 ### Maven artifact publication checks
 
-- Repository endpoint có đúng path GAV?
-- JAR/WAR/POM có đầy đủ không?
-- Version đúng loại release/SNAPSHOT?
-- Attached source/javadoc artifacts (nếu policy yêu cầu) có được publish?
-- Checksum/digest có khớp artifact đã build?
-- Maven log có upload thành công?
-- Consumer build từ một môi trường clean có resolve được tọa độ đó?
-- Repository policies (immutability, signature, provenance, retention) được tuân thủ?
+- Does the repository endpoint have the exact GAV path?
+- Are JAR/WAR/POM complete?
+- Does the version match release/SNAPSHOT type?
+- Are attached source/javadoc artifacts (if required by policy) published?
+- Does the checksum/digest match the built artifact?
+- Did the Maven log show successful upload?
+- Can a consumer build from a clean environment resolve those coordinates?
+- Are repository policies (immutability, signatures, provenance, retention) respected?
 
 ### Application deployment checks
 
-- Đúng **artifact version/digest** được đưa vào runtime?
-- Process/container thực sự chạy?
-- Config/secrets đúng môi trường?
-- Port, DNS, TLS và routing hoạt động?
-- HTTP health/readiness endpoints đạt?
-- Smoke tests và critical workflows đạt?
-- Error rate/latency/resource usage sau rollout bình thường?
-- Rollback artifact/image trước được giữ và có thể kích hoạt?
-- Deployment events/metrics được ghi để truy vết?
+- Was the exact tested **artifact/image version/digest** placed into runtime?
+- Is the process/container actually running?
+- Are environment configs/secrets right?
+- Are ports, DNS, TLS, and routing working?
+- Do HTTP health/readiness endpoints pass?
+- Do smoke tests and critical workflows pass?
+- Are post-rollout error rates/latency/resource usage normal?
+- Is the previous artifact/image retained and ready for rollback?
+- Are deployment events/metrics recorded for traceability?
 
-Một Maven build report không thay thế được health/readiness report của production.
+A Maven build report cannot substitute for production health/readiness reports.
 
-## 28. Tại sao dùng cùng artifact cho các môi trường?
+## 28. Why use the same artifact across environments?
 
-Một anti-pattern phổ biến:
+A common anti-pattern:
 
 ~~~text
-Build 1.0.0 trên máy developer → publish
-Build lại cùng GAV 1.0.0 ở CI staging → deploy staging
-Build lại cùng GAV 1.0.0 ở CI production → deploy production
+Build 1.0.0 on developer machine → publish
+Rebuild same GAV 1.0.0 in CI staging → deploy staging
+Rebuild same GAV 1.0.0 in CI production → deploy production
 ~~~
 
-Nếu ba lần build tạo bytecode/dependency graph khác nhau, cùng version label `1.0.0` không còn đủ để chứng minh “bản đã test là bản đang chạy”.
+If the three builds produce different bytecode/dependency graphs, the shared version label `1.0.0` is no longer enough to prove “the tested build is what is running.”
 
-Chiến lược tốt hơn:
+Better strategy:
 
 ~~~text
 Build once → test → record checksum/digest
@@ -1215,18 +1215,18 @@ Build once → test → record checksum/digest
      v
 Publish immutable artifact
      |
-     +-- deploy staging từ chính binary đó
+     +-- deploy staging from that exact binary
      |
-     +-- promote/deliver production từ chính binary đó
+     +-- promote/deliver production from that exact binary
      |
-     +-- rollback bằng artifact/version đã biết
+     +-- roll back using a known artifact/version
 ~~~
 
-Đây là **artifact promotion**. Trên container images, dùng digest thay vì chỉ mutable tag khi yêu cầu tính bất biến.
+This is **artifact promotion**. For container images, use digests rather than mutable tags alone when immutability is required.
 
-Maven Deploy Plugin góp phần ở nhánh **publish Maven artifact**, nhưng không tự hoàn thành toàn bộ deployment governance.
+Maven Deploy Plugin contributes to the **publish Maven artifact** branch, yet does not single-handedly complete full deployment governance.
 
-## 29. Maven coordinates không đủ để nhận diện một process đang chạy
+## 29. Maven coordinates are insufficient to identify a running process
 
 Maven dependency coordinates:
 
@@ -1234,37 +1234,37 @@ Maven dependency coordinates:
 dev.learning.release:hello-service:1.0.0
 ~~~
 
-xác định Maven artifact được yêu cầu. Nhưng khi một service chạy trên host, bạn còn cần thông tin:
+identify the requested Maven artifact. Yet when a service runs on a host, you also need:
 
-- JAR/image digest được thực thi.
+- Digest of the executed JAR/image.
 - Runtime Java version.
-- Startup flags và environment configuration.
+- Startup flags and environment configuration.
 - Instance/host/pod identity.
-- Deployment timestamp, release commit/build provenance.
-- Health checks, traffic và runtime metrics.
+- Deployment timestamp and release commit/build provenance.
+- Health checks, traffic, and runtime metrics.
 
-Nếu version text trong code là `1.0.0` nhưng process thực tế vẫn dùng JAR cũ, request `GET /hello` có thể in output cũ. Vì vậy demo vừa kiểm tra **file repository**, vừa kiểm tra **HTTP endpoint** theo hai bước tách biệt.
+If the version text in code says `1.0.0` while the running process still uses an older JAR, `GET /hello` can print stale output. That is why the demo checks **both the file repository** and **the HTTP endpoint** in two separate steps.
 
-Khi triển khai production, nên expose một endpoint read-only chứa release metadata an toàn và đối chiếu với artifact manifest/digest mà CD đã chọn. **Không lộ secrets hoặc thông tin nội bộ nhạy cảm** qua endpoint.
+In production deployments, expose a read-only endpoint with safe release metadata and reconcile it against the artifact manifest/digest chosen by CD. **Never expose secrets or sensitive internal details** via the endpoint.
 
-## 30. Maven Deploy Plugin không thay Docker/Helm/Cargo/Jib goals
+## 30. Maven Deploy Plugin does not replace Docker/Helm/Cargo/Jib goals
 
-Một số tools dùng chữ “deploy” cho hành vi khác:
+Several tools use the word “deploy” for different actions:
 
-- Maven Cargo Plugin có thể thao tác container/application server theo goal/config riêng.
-- Một số plugins có goals upload hoặc restart server.
-- Maven Jib Plugin build/push container image theo cấu hình.
-- Spring Boot Maven Plugin có thể build OCI image qua buildpacks.
-- Docker CLI có `docker push` để publish image lên registry.
-- Kubernetes controllers thực hiện rollout khi desired state thay đổi.
+- Maven Cargo Plugin can manipulate containers/application servers per its own goals/config.
+- Some plugins offer goals that upload to or restart servers.
+- Maven Jib Plugin builds/pushes container images per config.
+- Spring Boot Maven Plugin can build OCI images via buildpacks.
+- Docker CLI has `docker push` to publish images to a registry.
+- Kubernetes controllers execute rollouts when desired state changes.
 
-Những hoạt động này **không đồng nhất** với Maven Deploy Plugin `deploy:deploy`. Mỗi plugin có goals riêng, lifecycle bindings riêng, permissions riêng và output khác nhau.
+These operations **are not identical** to Maven Deploy Plugin `deploy:deploy`. Each plugin has its own goals, lifecycle bindings, permissions, and outputs.
 
-**Đọc đúng goal name trong Maven log**, ví dụ `maven-deploy-plugin:3.1.4:deploy`, thay vì chỉ tìm chữ “deploy”.
+**Read the exact goal name in Maven logs**, such as `maven-deploy-plugin:3.1.4:deploy`, rather than merely searching for the word “deploy.”
 
-## 31. Giải thích những thông báo Maven thường gặp
+## 31. Explaining common Maven messages
 
-Một build thành công có thể có những dòng theo ý nghĩa:
+A successful build may print lines representing:
 
 ~~~text
 ... compiler:compile ...
@@ -1275,300 +1275,300 @@ Một build thành công có thể có những dòng theo ý nghĩa:
 BUILD SUCCESS
 ~~~
 
-Đây là **sơ đồ goals rút gọn**, không phải output cụ thể của một lần chạy. Version/goal execution IDs và thứ tự log chi tiết phụ thuộc Maven configuration.
+This is a **simplified goal diagram**, not literal output from one run. Exact versions/goal execution IDs and detailed log order depend on Maven configuration.
 
-Trong Deploy Plugin, log có thể cho thấy:
+In Deploy Plugin, logs may show:
 
 ~~~text
 Uploading to lab-repo: file:///tmp/maven-publication-lab/...
 Uploaded to lab-repo: file:///tmp/maven-publication-lab/...
 ~~~
 
-Đó là bằng chứng publication, **không phải log của Java HTTP process**.
+That is evidence of publication, **not a log from the Java HTTP process**.
 
-Ngược lại dòng:
+Conversely, the line:
 
 ~~~text
 LISTENING http://127.0.0.1:18080
 ~~~
 
-do code `HelloService.main` in khi process start, không phải dấu hiệu POM đã publish lên Maven repository.
+is printed by `HelloService.main` when the process starts, not a sign the POM was published to a Maven repository.
 
-## 32. Bảng lỗi phổ biến và hướng xử lý
+## 32. Common error table and troubleshooting
 
-| Triệu chứng | Nguyên nhân có khả năng | Cách xác minh |
+| Symptom | Likely cause | Verification method |
 | --- | --- | --- |
-| `mvn deploy` báo thiếu repository | Chưa có distributionManagement/altDeploymentRepository | Xem POM effective model và CLI properties |
-| Repository báo 401/403 | Credentials hoặc quyền publish sai | So server ID, token scopes và URL thật |
-| Maven dùng sai release/snapshot repository | POM version hoặc distributionManagement sai | Kiểm tra `version` và snapshotRepository |
-| Lỗi `altDeploymentRepository` syntax | Dùng cú pháp `id::layout::url` của plugin 2.x | Với plugin 3.x dùng `id::url` |
-| Maven deploy thành công nhưng service vẫn version cũ | Artifact publish nhưng không rollout | Kiểm tra CD job, process/image digest và endpoint |
-| Server đang dùng JAR khác bản publish | CD chọn nhầm file/tag/cache | So checksum/digest và release path |
-| Tests PASS, server không chạy | Port bận, runtime/config missing, permission lỗi | Chạy artifact trong environment mục tiêu, xem process logs |
-| Docker port mapping không truy cập được | App bind loopback trong container | Dùng host binding phù hợp và kiểm soát network |
-| Artifact có trong local `.m2` nhưng không có remote | Mới `install`, chưa `deploy`, hoặc skip deploy | Đọc Deploy Plugin log, remote repository listing |
-| JAR/POM remote đúng nhưng consumer không resolve | repositories/mirror/credentials/metadata khác | Xem effective settings, Maven Resolver diagnostics |
-| Deploy file repo được nhưng HTTPS repo fail | URL/auth/TLS/network/policy khác nhau | Điều tra đúng remote transport và server credentials |
-| 409 hoặc repository từ chối release | Immutable/version redeploy policy | Dùng version mới theo release process |
-| SNAPSHOT được publish nhưng runtime cũ | Không có CD trigger hoặc rollout chưa hoàn thành | Xem deployment events và image/JAR digest |
-| CI `BUILD SUCCESS` nhưng không upload | `maven.deploy.skip=true` hoặc goal không chạy như mong | Xem actual execution log |
-| Một vài modules publish, module khác fail | Multi-module partial deployment | Cân nhắc deployAtEnd/staging và repository governance |
-| `deploy-file` không chạy | File vendor path không tồn tại hoặc metadata thiếu | Kiểm tra file path/pomFile và goal arguments |
-| Không tìm thấy Main-Class khi `java -jar` | JAR không executable hoặc manifest sai | Kiểm tra JAR manifest |
-| Ứng dụng trả 503 sau rollout | Runtime dependency chưa sẵn sàng | Xem readiness/dependencies và rollback policy |
-| Health check chỉ trả 200 nhưng nghiệp vụ lỗi | Health quá nông, smoke tests thiếu | Kiểm tra critical endpoints và metrics |
-| Rollback nhưng process vẫn cũ | Deployment pointer/restart/traffic chưa chuyển | Xác nhận release path, instance/image và load balancer |
+| `mvn deploy` reports missing repository | Missing `distributionManagement`/`altDeploymentRepository` | Inspect effective POM model and CLI properties |
+| Repository returns 401/403 | Wrong credentials or publish permissions | Compare server ID, token scopes, and real URL |
+| Maven picks wrong release/snapshot repository | Wrong POM version or `distributionManagement` | Check `version` and `snapshotRepository` |
+| `altDeploymentRepository` syntax error | Used plugin 2.x `id::layout::url` syntax | For plugin 3.x use `id::url` |
+| Maven deploy succeeds yet service stays on old version | Artifact published without rollout | Check CD job, process/image digest, and endpoint |
+| Server runs a different JAR than published | CD picked wrong file/tag/cache | Compare checksums/digests and release path |
+| Tests PASS, server fails to start | Port busy, missing runtime/config, permission error | Run artifact in target environment; read process logs |
+| Docker port mapping unreachable | App bound loopback inside container | Use appropriate host binding and control networking |
+| Artifact in local `.m2` yet absent remotely | Only ran `install`, not `deploy`, or skipped deploy | Inspect Deploy Plugin log and remote repository listing |
+| Remote JAR/POM right yet consumer cannot resolve | Different `repositories`/mirror/credentials/metadata | Inspect effective settings, Maven Resolver diagnostics |
+| File repo deploy works yet HTTPS repo fails | URL/auth/TLS/network/policy differs | Investigate actual remote transport and server credentials |
+| 409 or repository rejects release | Immutable/version redeploy policy | Use a new version per release process |
+| SNAPSHOT published yet runtime stale | Missing CD trigger or incomplete rollout | Inspect deployment events and image/JAR digest |
+| CI `BUILD SUCCESS` yet nothing uploaded | `maven.deploy.skip=true` or goal didn't run as expected | Inspect actual execution logs |
+| Some modules published, another failed | Multi-module partial deployment | Consider `deployAtEnd`/staging and repository governance |
+| `deploy-file` fails to run | Vendor file path missing or incomplete metadata | Check file path/`pomFile` and goal arguments |
+| `Main-Class` not found on `java -jar` | JAR not executable or wrong manifest | Inspect JAR manifest |
+| Application returns 503 after rollout | Runtime dependency not ready | Check readiness/dependencies and rollback policy |
+| Health check returns 200 yet business logic fails | Health check too shallow, smoke tests missing | Check critical endpoints and metrics |
+| Rolled back yet process remains old | Deployment pointer/restart/traffic didn't switch | Verify release path, instance/image, and load balancer |
 
-**Không tự suy đoán** một lỗi `HTTP 403` là quyền ứng dụng server: nếu lỗi xuất hiện ở Maven Upload step, có thể là quyền **Maven repository**; nếu xuất hiện khi gọi `/health`, đó là vấn đề của **runtime endpoint**. Cần đọc nơi phát sinh và HTTP host.
+**Do not guess** that an `HTTP 403` error is an application server permission error: if it occurs at the Maven Upload step, it likely relates to **Maven repository** permissions; if it occurs calling `/health`, it is a **runtime endpoint** issue. Inspect where it originated and which HTTP host returned it.
 
-## 33. Quy trình debug: Maven deploy xanh nhưng app không cập nhật
+## 33. Debug workflow: Maven `deploy` green yet app not updated
 
-Nếu người vận hành nói “chạy `mvn deploy` rồi nhưng production chưa thay đổi”, xử lý như sau:
+If an operator says “we ran `mvn deploy` yet production hasn't changed,” proceed as follows:
 
-1. Đọc actual Maven log: Maven Deploy Plugin goal có chạy hay bị skip?
-2. Xác định repository URL nhận artifacts, GAV và timestamp/version.
-3. Kiểm tra artifact JAR/POM có trên repository đúng không.
-4. Xác minh CI/CD trigger: publication có kích hoạt application deployment pipeline không?
-5. Nếu có trigger, xem CD đã tải artifact nào và digest/checksum nào.
-6. So sánh digest của artifact được publish với binary/image đang chạy.
-7. Kiểm tra environment/namespace/host mục tiêu; có thể bạn deploy staging thay vì production.
-8. Kiểm tra rollout events, systemd logs hoặc Kubernetes deployment/pod status.
-9. Gọi health/readiness và một endpoint phiên bản/feature an toàn.
-10. Đọc logs/metrics để biết lỗi startup/permission/port/secrets.
-11. Nếu unhealthy, rollback theo policy; đừng tự chạy lại Maven deploy một cách mù quáng.
-12. Ghi nguyên nhân: lỗi publication, pipeline handoff, artifact selection hay runtime rollout.
+1. Read actual Maven logs: did the Maven Deploy Plugin goal run or was it skipped?
+2. Identify the repository URL receiving artifacts, GAV, and timestamp/version.
+3. Verify the JAR/POM artifacts actually exist on the repository.
+4. Check the CI/CD trigger: did publication trigger the application deployment pipeline?
+5. If triggered, check which artifact and digest/checksum CD downloaded.
+6. Compare the published artifact's digest against the running binary/image.
+7. Check target environment/namespace/host; you may have deployed to staging instead of production.
+8. Inspect rollout events, systemd logs, or Kubernetes deployment/pod status.
+9. Call health/readiness and a safe version/feature endpoint.
+10. Read logs/metrics for startup/permission/port/secret failures.
+11. If unhealthy, roll back per policy; never blindly re-run Maven deploy.
+12. Record root cause: publication error, pipeline handoff, artifact selection, or runtime rollout.
 
-Nhờ phân tách như vậy, không phải cứ “app không lên” là sửa POM `distributionManagement`; có thể lỗi hoàn toàn ở CD runtime configuration.
+By separating these concerns, “app didn't come up” does not immediately trigger editing `distributionManagement` in the POM when the fault lies purely in CD runtime configuration.
 
-## 34. Bảo mật và quản trị release
+## 34. Security and release governance
 
 ### 34.1. Artifact repository
 
-- Token publish riêng; không dùng admin credentials.
-- Bảo vệ release repo, tránh overwrite releases.
-- Scan dependencies/SBOM và malware/vulnerability phù hợp.
-- Ký/ghi provenance nếu release pipeline cần supply-chain assurance.
-- Bảo đảm chỉ protected branch/tag được publish bản release.
-- Không dùng snapshots trong production khi policy cần immutable artifact.
-- Giữ retention và quyền đọc phù hợp cho consumers.
-- Khi alternate repository URL thay đổi, review endpoint và credential binding.
+- Dedicated publish tokens; never use admin credentials.
+- Protect release repos to prevent overwriting releases.
+- Run dependency/SBOM scans and malware/vulnerability checks appropriately.
+- Sign/record provenance if the release pipeline requires supply-chain assurance.
+- Ensure only protected branches/tags can publish releases.
+- Never use snapshots in production when policy demands immutable artifacts.
+- Maintain appropriate retention and read permissions for consumers.
+- Whenever alternate repository URLs change, review endpoints and credential bindings.
 
 ### 34.2. Application runtime
 
-- Dùng service account riêng, không chạy Java process bằng root nếu không cần.
-- Secrets qua vault/secret manager, không gói password trong JAR/POM.
-- JDK/JRE versions được pin/cập nhật an toàn.
-- Network policies, firewall, TLS và authentication đúng workload.
-- Liveness khác readiness: process sống chưa chắc sẵn sàng nhận traffic.
-- Log/metrics không được chứa token, dữ liệu cá nhân hoặc toàn bộ environment.
-- Rolling/canary/blue-green có smoke tests và rollback plan.
-- Giới hạn người/quy trình có quyền deploy production.
+- Use a dedicated service account; do not run Java processes as root unnecessarily.
+- Deliver secrets via vault/secret manager; never package passwords in JARs/POMs.
+- Pin/update JDK/JRE versions safely.
+- Apply proper network policies, firewalls, TLS, and authentication for workloads.
+- Liveness differs from readiness: a live process is not necessarily ready for traffic.
+- Logs/metrics must never contain tokens, personal data, or full environments.
+- Rolling/canary/blue-green deployments must have smoke tests and rollback plans.
+- Restrict who/what has permission to deploy to production.
 
-**Maven deploy lên repo không cần quyền quản trị application server.** Ngược lại, người deploy application không nhất thiết cần quyền publish Maven artifacts. Tách quyền giúp giảm tác hại khi credential bị lộ.
+**Maven deploy to a repo requires no application server admin rights.** Conversely, someone deploying the application does not necessarily need permission to publish Maven artifacts. Separating permissions limits blast radius if a credential is compromised.
 
-## 35. Ứng dụng web khác WAR deploy lên Tomcat thế nào?
+## 35. How do web apps and WAR deploys to Tomcat differ?
 
-Cần phân biệt ba trường hợp:
+Distinguish three cases:
 
-1. **`mvn deploy`**: publish `my-app.war` và `my-app.pom` lên Maven artifact repository theo Maven Deploy Plugin.
-2. **Deploy WAR vào Tomcat**: copy/upload WAR tới một Tomcat instance hoặc dùng Tomcat/Cargo plugin/API để server load ứng dụng; đây là **application deployment**.
-3. **Spring Boot executable JAR**: build executable JAR rồi chạy `java -jar` trên VM/container hoặc image; đây cũng là **application deployment**.
+1. **`mvn deploy`**: publishes `my-app.war` and `my-app.pom` to a Maven artifact repository via Maven Deploy Plugin.
+2. **Deploying a WAR to Tomcat**: copying/uploading the WAR to a Tomcat instance or using a Tomcat/Cargo plugin/API so the server loads the app; this is **application deployment**.
+3. **Spring Boot executable JAR**: building an executable JAR and running `java -jar` on a VM/container or image; this is also **application deployment**.
 
-Cùng chữ “deploy” nhưng **destination và success criteria khác nhau**.
+Same word “deploy,” yet **destination and success criteria differ**.
 
-Một Spring Boot JAR có thể được xuất bản vào Maven repository rồi vài giờ sau mới được CD rollout. Một WAR có thể được cài vào Tomcat theo pipeline mà không bao giờ được publish vào Maven repository (dù thường vẫn nên lưu artifact release được kiểm soát).
+A Spring Boot JAR may be published to a Maven repository and rolled out by CD hours later. A WAR may be installed into Tomcat by a pipeline without ever being published to a Maven repository (though retaining controlled release artifacts is still generally advisable).
 
-Đừng định nghĩa khái niệm chỉ dựa trên đuôi `.jar` hay `.war`.
+Do not define concepts purely by `.jar` vs. `.war` extension.
 
-## 36. Tự kiểm tra sau từng bước của lab
+## 36. Self-check after each lab step
 
-| Bước | Lệnh | Dấu hiệu thành công | Điều không chứng minh |
+| Step | Command | Success indicator | What it does NOT prove |
 | --- | --- | --- | --- |
-| Build/test | `mvn clean verify` | Tests PASS, JAR ở target | Chưa publish repository |
-| Chạy local | `java -jar target/...jar` | `/health` trả `OK` | Không có remote publication |
-| Maven publish | `mvn clean deploy -DaltDeploymentRepository=...` | Repository có JAR/POM | Chưa khởi động runtime service |
-| Deploy mô phỏng | Copy JAR vào thư mục server và `java -jar` | Process chạy từ release folder | Không tự xác nhận repository auth |
-| Runtime smoke | `curl /health` và `curl /hello` | Endpoint đáp ứng | Chưa chứng minh tất cả nghiệp vụ |
-| Production release | CD chọn artifact/digest rồi rollout | Health/traffic/metrics và policy PASS | Không thể suy từ Maven BUILD SUCCESS đơn thuần |
+| Build/test | `mvn clean verify` | Tests PASS, JAR in `target` | Not published to repository |
+| Run locally | `java -jar target/...jar` | `/health` returns `OK` | No remote publication |
+| Maven publish | `mvn clean deploy -DaltDeploymentRepository=...` | Repository has JAR/POM | Runtime service not started |
+| Simulated deploy | Copy JAR to server folder and `java -jar` | Process runs from release folder | Does not verify repository auth |
+| Runtime smoke | `curl /health` and `curl /hello` | Endpoints respond | Does not prove all business logic |
+| Production release | CD selects artifact/digest then rolls out | Health/traffic/metrics and policy PASS | Cannot be inferred from Maven `BUILD SUCCESS` alone |
 
-Kết quả lab phụ thuộc môi trường: port 18080 phải rảnh; JDK và Maven phải có khả năng chạy; plugins/JUnit được Maven resolve từ repository hợp lệ. Không khẳng định mình đã chạy những lệnh này trên máy của người đọc; các đoạn output được trình bày là **dự kiến theo mã và cấu hình đã cung cấp**.
+Lab outcomes depend on environment: port 18080 must be free; JDK and Maven must be runnable; plugins/JUnit are resolved by Maven from a valid repository. Do not claim to have run these commands on the reader's machine; sample outputs are **expected results given the provided code and configuration**.
 
-## 37. Bài tập có đáp án
+## 37. Exercises with answers
 
-1. **`mvn deploy` mặc định gửi artifact đến đâu?**  
-   **Đáp án:** Maven deployment repository được cấu hình, không phải VM ứng dụng.
+1. **Where does `mvn deploy` send artifacts by default?**  
+   **Answer:** The configured Maven deployment repository, not an application VM.
 
-2. **Maven deploy có tự khởi động JVM trên server không?**  
-   **Đáp án:** Không theo Maven Deploy Plugin mặc định.
+2. **Does Maven `deploy` automatically start a JVM on a server?**  
+   **Answer:** Not under default Maven Deploy Plugin behavior.
 
-3. **Khi gọi Maven deploy, phase install có nằm trước deploy không?**  
-   **Đáp án:** Có trong default lifecycle.
+3. **When invoking Maven `deploy`, does the `install` phase run before `deploy`?**  
+   **Answer:** Yes, in the default lifecycle.
 
-4. **Mục đích của `distributionManagement`?**  
-   **Đáp án:** Chỉ định đích publication artifacts, gồm release/snapshot repositories.
+4. **What is the purpose of `distributionManagement`?**  
+   **Answer:** Specifies artifact publication targets, including release/snapshot repositories.
 
-5. **Credentials repository đặt ở đâu?**  
-   **Đáp án:** Maven settings `<servers>`/secret manager, không hard-code POM.
+5. **Where should repository credentials live?**  
+   **Answer:** Maven settings `<servers>` / secret manager, never hard-coded in the POM.
 
-6. **Server ID ở settings phải khớp giá trị nào?**  
-   **Đáp án:** Repository ID của đích publish.
+6. **What value must a settings Server ID match?**  
+   **Answer:** The repository ID of the publish target.
 
-7. **`<repositories>` khác `<distributionManagement>`?**  
-   **Đáp án:** Repositories chủ yếu tải dependencies; distributionManagement publish project artifacts.
+7. **How does `<repositories>` differ from `<distributionManagement>`?**  
+   **Answer:** `repositories` primarily downloads dependencies; `distributionManagement` publishes project artifacts.
 
-8. **Có thể Maven deploy thành công nhưng app production vẫn cũ không?**  
-   **Đáp án:** Có; CD rollout là bước riêng.
+8. **Can Maven `deploy` succeed while the production app stays on an old version?**  
+   **Answer:** Yes; CD rollout is a separate step.
 
-9. **Release repository nên cho phép overwrite GAV cũ không?**  
-   **Đáp án:** Thông thường không; cần immutable release policy.
+9. **Should a release repository allow overwriting an existing GAV?**  
+   **Answer:** Normally no; immutable release policy is required.
 
-10. **SNAPSHOT artifact có thể đổi nội dung ở logical version không?**  
-    **Đáp án:** Có, theo snapshot publishing/resolution policy.
+10. **Can a SNAPSHOT artifact change content under the same logical version?**  
+    **Answer:** Yes, per snapshot publishing/resolution policies.
 
-11. **Maven Deploy Plugin goal chính cho Maven project?**  
-    **Đáp án:** `deploy:deploy`.
+11. **What is the main Maven Deploy Plugin goal for a Maven project?**  
+    **Answer:** `deploy:deploy`.
 
-12. **Goal cho binary được tạo ngoài Maven?**  
-    **Đáp án:** `deploy:deploy-file`.
+12. **Which goal handles a binary built outside Maven?**  
+    **Answer:** `deploy:deploy-file`.
 
-13. **Tại sao deploy-file với generated minimal POM có thể thiếu thông tin?**  
-    **Đáp án:** Nó không tự suy ra transitive dependencies.
+13. **Why might `deploy-file` with a generated minimal POM miss information?**  
+    **Answer:** It does not automatically infer transitive dependencies.
 
-14. **Cú pháp altDeploymentRepository của plugin 3.x?**  
-    **Đáp án:** `id::url`.
+14. **What is the `altDeploymentRepository` syntax in plugin 3.x?**  
+    **Answer:** `id::url`.
 
-15. **Dùng format plugin 2.x `id::layout::url` trên plugin 3.x có đúng không?**  
-    **Đáp án:** Không; format đã thay đổi.
+15. **Is using the 2.x format `id::layout::url` valid in plugin 3.x?**  
+    **Answer:** No; the format changed.
 
-16. **Một repository `file://` có phải server ứng dụng không?**  
-    **Đáp án:** Không; đó là cách mô phỏng đích Maven artifact publication.
+16. **Is a `file://` repository an application server?**  
+    **Answer:** No; it simulates a Maven artifact publication target.
 
-17. **Trong lab, endpoint health trả gì?**  
-    **Đáp án:** HTTP body `OK\n` với status 200 cho GET.
+17. **In the lab, what does the `/health` endpoint return?**  
+    **Answer:** HTTP body `OK\n` with status 200 for GET.
 
-18. **Endpoint hello trả gì?**  
-    **Đáp án:** `hello-service version=1.0.0\n`.
+18. **What does the `/hello` endpoint return?**  
+    **Answer:** `hello-service version=1.0.0\n`.
 
-19. **Lệnh chạy JAR sau build trong lab?**  
-    **Đáp án:** `java -jar target/hello-service-1.0.0.jar`.
+19. **What command runs the JAR after building in the lab?**  
+    **Answer:** `java -jar target/hello-service-1.0.0.jar`.
 
-20. **Lệnh `java -jar` có publish Maven POM không?**  
-    **Đáp án:** Không.
+20. **Does `java -jar` publish a Maven POM?**  
+    **Answer:** No.
 
-21. **Tại sao POM lab có cấu hình Main-Class?**  
-    **Đáp án:** Để plain JAR có thể chạy bằng `java -jar` mà không cần fat packaging.
+21. **Why does the lab POM configure `Main-Class`?**  
+    **Answer:** So the plain JAR can run with `java -jar` without fat packaging.
 
-22. **JAR demo cần Spring Boot ở runtime không?**  
-    **Đáp án:** Không; nó dùng JDK HttpServer.
+22. **Does the demo JAR need Spring Boot at runtime?**  
+    **Answer:** No; it uses JDK `HttpServer`.
 
-23. **Trong container, vì sao ví dụ dùng `app.host=0.0.0.0`?**  
-    **Đáp án:** Để app lắng nghe interface container, cho port mapping vào được.
+23. **In a container, why does the example use `app.host=0.0.0.0`?**  
+    **Answer:** So the app listens on container interfaces, allowing port mapping to reach it.
 
-24. **Docker EXPOSE có tự mở host port không?**  
-    **Đáp án:** Không; `docker run -p` thực hiện port mapping trong ví dụ.
+24. **Does Docker `EXPOSE` automatically open a host port?**  
+    **Answer:** No; `docker run -p` creates the port mapping in the example.
 
-25. **`docker push` publish tới đâu?**  
-    **Đáp án:** Container registry, không phải Maven repository.
+25. **Where does `docker push` publish?**  
+    **Answer:** A container registry, not a Maven repository.
 
-26. **`kubectl rollout` liên quan điều gì?**  
-    **Đáp án:** Trạng thái thay đổi workload trong Kubernetes cluster.
+26. **What does `kubectl rollout` relate to?**  
+    **Answer:** Workload change status inside a Kubernetes cluster.
 
-27. **`maven.deploy.skip=true` có thể khiến publication không diễn ra?**  
-    **Đáp án:** Có; BUILD SUCCESS không có nghĩa artifacts đã upload.
+27. **Can `maven.deploy.skip=true` prevent publication from happening?**  
+    **Answer:** Yes; `BUILD SUCCESS` does not guarantee artifacts uploaded.
 
-28. **`deployAtEnd=true` có đảm bảo atomic transaction cho mọi artifact không?**  
-    **Đáp án:** Không.
+28. **Does `deployAtEnd=true` guarantee an atomic transaction across all artifacts?**  
+    **Answer:** No.
 
-29. **Nếu runtime health thất bại, có nên chỉ chạy lại `mvn deploy`?**  
-    **Đáp án:** Không; phải điều tra CD/runtime và rollback theo policy.
+29. **If runtime health fails, should you simply re-run `mvn deploy`?**  
+    **Answer:** No; investigate CD/runtime and roll back per policy.
 
-30. **Để chứng minh đã publish artifact, cần gì?**  
-    **Đáp án:** Repository có đúng JAR/POM/GAV và transfer thành công.
+30. **What is needed to prove an artifact was published?**  
+    **Answer:** Repository contains exact JAR/POM/GAV and transfer succeeded.
 
-31. **Để chứng minh app đã triển khai, cần gì?**  
-    **Đáp án:** Runtime version/digest đúng, process chạy và health/smoke checks đạt.
+31. **What is needed to prove an app was deployed?**  
+    **Answer:** Right runtime version/digest, running process, and passing health/smoke checks.
 
-32. **Vì sao cần artifact promotion?**  
-    **Đáp án:** Đảm bảo cùng binary đã kiểm thử được chuyển qua staging/production.
+32. **Why is artifact promotion needed?**  
+    **Answer:** Ensures the exact tested binary moves through staging/production.
 
-33. **Cùng GAV có đủ chứng minh runtime binary đúng không?**  
-    **Đáp án:** Không; nên đối chiếu checksum/digest và deployment metadata.
+33. **Is the same GAV enough to prove the runtime binary is right?**  
+    **Answer:** No; reconcile checksums/digests and deployment metadata.
 
-34. **Maven Repo 401/403 có nhất thiết là lỗi HTTP endpoint app không?**  
-    **Đáp án:** Không; xem host và bước nào phát sinh lỗi.
+34. **Is a Maven Repo 401/403 necessarily an app HTTP endpoint error?**  
+    **Answer:** No; inspect the host and which step raised the error.
 
-35. **Nếu dùng application deployment plugin được bind vào Maven phase deploy, điều gì xảy ra?**  
-    **Đáp án:** Có thể có side effects server riêng do plugin ấy; không phải hành vi mặc định của Maven Deploy Plugin.
+35. **What happens if an application deployment plugin is bound to Maven's `deploy` phase?**  
+    **Answer:** It may cause custom server side effects due to that plugin; that is not default Maven Deploy Plugin behavior.
 
-36. **Khi nào nên dùng release repository thay snapshot repository?**  
-    **Đáp án:** Khi xuất bản version release ổn định/immutable.
+36. **When should a release repository be used instead of a snapshot repository?**  
+    **Answer:** When publishing a stable/immutable release version.
 
-37. **Maven deploy có quản lý systemd service không?**  
-    **Đáp án:** Không theo plugin mặc định.
+37. **Does Maven `deploy` manage `systemd` services?**  
+    **Answer:** Not under default plugins.
 
-38. **Health endpoint trả 200 có chứng minh mọi nghiệp vụ hoạt động không?**  
-    **Đáp án:** Không; cần smoke/integration tests/metrics thích hợp.
+38. **Does a `/health` endpoint returning 200 prove all business functionality works?**  
+    **Answer:** No; appropriate smoke/integration tests and metrics are needed.
 
-39. **Cách xử lý app chưa cập nhật sau Maven publication?**  
-    **Đáp án:** Kiểm tra CD trigger, artifact digest, environment, rollout và health.
+39. **How should you investigate an app that hasn't updated after Maven publication?**  
+    **Answer:** Check CD trigger, artifact digest, environment, rollout, and health.
 
-40. **Thông điệp quan trọng nhất bài học?**  
-    **Đáp án:** Maven `deploy` = **publish artifact**, application deployment = **đưa bản chạy vào môi trường và xác minh nó hoạt động**.
+40. **What is the core takeaway of the lesson?**  
+    **Answer:** Maven `deploy` = **publish artifact**; application deployment = **deliver the runnable release to an environment and verify it works**.
 
-## 38. Checklist kiểm chứng trước khi release
+## 38. Verification checklist before releasing
 
-### Publication phía Maven
+### Maven publication side
 
-- [ ] Chạy Maven/JDK/Plugin versions được dự án phê duyệt.
-- [ ] Chạy đủ test/quality gates trước publication.
-- [ ] Biết artifact coordinates gồm groupId/artifactId/version/packaging/classifier.
-- [ ] Kiểm tra `distributionManagement` hoặc alternate repository URL đúng môi trường.
-- [ ] Release đi repository releases, SNAPSHOT đi snapshots theo policy.
-- [ ] Server IDs của settings khớp repository IDs.
-- [ ] Không commit token/password vào Git hoặc ghi secrets vào logs.
-- [ ] Không dùng `maven.deploy.skip=true` ngoài ý muốn.
-- [ ] Không nhầm `install` local với `deploy` remote.
-- [ ] Kiểm tra JAR/WAR/POM và attached artifacts ở repository.
-- [ ] Kiểm tra checksum/digest/signature/provenance khi release yêu cầu.
-- [ ] Không overwrite release version đã published.
-- [ ] Khi multi-module, kiểm soát partial deploy và hiểu giới hạn `deployAtEnd`.
-- [ ] Khi dùng alternate repo, review ID/URL/credential binding.
-- [ ] Lưu Maven build logs và publication metadata.
+- [ ] Run project-approved Maven/JDK/Plugin versions.
+- [ ] Run full tests/quality gates before publication.
+- [ ] Know artifact coordinates: `groupId`/`artifactId`/`version`/`packaging`/`classifier`.
+- [ ] Verify `distributionManagement` or alternate repository URL matches the environment.
+- [ ] Releases go to releases repo, SNAPSHOTs go to snapshots repo per policy.
+- [ ] Settings server IDs match repository IDs.
+- [ ] Never commit tokens/passwords to Git or print secrets to logs.
+- [ ] Avoid accidental `maven.deploy.skip=true`.
+- [ ] Never confuse local `install` with remote `deploy`.
+- [ ] Verify JAR/WAR/POM and attached artifacts in the repository.
+- [ ] Verify checksums/digests/signatures/provenance when required by release policy.
+- [ ] Never overwrite an already-published release version.
+- [ ] For multi-module builds, manage partial deploy and understand `deployAtEnd` limits.
+- [ ] When using an alternate repo, review ID/URL/credential binding.
+- [ ] Retain Maven build logs and publication metadata.
 
-### Rollout phía application
+### Application rollout side
 
-- [ ] CD chọn chính xác artifact/image version/digest đã kiểm thử.
-- [ ] JDK/JRE/runtime version phù hợp môi trường mục tiêu.
-- [ ] Đường dẫn binary/image trong runtime đúng.
-- [ ] Config/secret/service account theo principle of least privilege.
-- [ ] Startup command, port và network binding đúng.
-- [ ] Health/readiness/smoke tests đạt.
-- [ ] Logs/metrics/error rates được giám sát.
-- [ ] Có lịch sử deployment và rollback plan.
-- [ ] Tách staging và production endpoints/credentials.
-- [ ] Không xem Maven BUILD SUCCESS thay thế health check.
-- [ ] Khi dùng Docker, lưu image digest, không chỉ tag.
-- [ ] Khi dùng VM/systemd, giữ release directories có thể rollback.
-- [ ] Khi rollout thất bại, phân biệt publication error với runtime error.
-- [ ] Chỉ cấp quyền môi trường production cho automation/người được ủy quyền.
-- [ ] Ghi rõ nguồn binary và target environment trong báo cáo deploy.
+- [ ] CD selects the exact tested artifact/image version/digest.
+- [ ] JDK/JRE/runtime version fits the target environment.
+- [ ] Runtime binary/image path is exact.
+- [ ] Config/secrets/service accounts follow least privilege.
+- [ ] Startup command, port, and network binding are right.
+- [ ] Health/readiness/smoke tests pass.
+- [ ] Logs/metrics/error rates are monitored.
+- [ ] Deployment history and rollback plan exist.
+- [ ] Separate staging and production endpoints/credentials.
+- [ ] Never treat Maven `BUILD SUCCESS` as a substitute for health checks.
+- [ ] With Docker, record image digests, not tags alone.
+- [ ] With VM/systemd, keep rollback-capable release directories.
+- [ ] When a rollout fails, distinguish publication errors from runtime errors.
+- [ ] Grant production environment access only to authorized automation/personnel.
+- [ ] Document binary source and target environment in the deployment report.
 
-## 39. Nguồn chính thức để học tiếp
+## 39. Official sources for further study
 
-- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): thứ tự `package`, `verify`, `install`, `deploy`.
-- [Apache Maven — Maven Deploy Plugin](https://maven.apache.org/plugins/maven-deploy-plugin/): mục đích publication artifacts.
+- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): ordering of `package`, `verify`, `install`, `deploy`.
+- [Apache Maven — Maven Deploy Plugin](https://maven.apache.org/plugins/maven-deploy-plugin/): purpose of artifact publication.
 - [Apache Maven — Deploy Plugin Usage](https://maven.apache.org/plugins/maven-deploy-plugin/usage.html): `deploy:deploy`, `deploy:deploy-file`, `distributionManagement`.
-- [Apache Maven — deploy:deploy Goal](https://maven.apache.org/plugins/maven-deploy-plugin/deploy-mojo.html): `altDeploymentRepository`, skip, deployAtEnd, retries. Chú ý trang này có thể mô tả version plugin mới hơn bản 3.1.4 được ghim trong lab.
-- [Apache Maven — deploy:deploy-file Goal](https://maven.apache.org/plugins/maven-deploy-plugin/deploy-file-mojo.html): publication third-party artifacts/POM.
-- [Apache Maven — Deploying Using Alternative Repository](https://maven.apache.org/plugins/maven-deploy-plugin/examples/deploying-with-alt-deployment-repository.html): `id::url` ở plugin 3.x.
-- [Apache Maven — Guide to Deployment and Security Settings](https://maven.apache.org/guides/mini/guide-deployment-security-settings.html): `distributionManagement` và `settings.xml/servers`.
-- [Apache Maven — Deploying over HTTP, FTP and SSH](https://maven.apache.org/guides/mini/guide-deployment-transports.html): repository transport và file staging.
-- [Apache Maven — Maven Settings Reference](https://maven.apache.org/settings.html): cấu hình server credentials và mirrors.
+- [Apache Maven — deploy:deploy Goal](https://maven.apache.org/plugins/maven-deploy-plugin/deploy-mojo.html): `altDeploymentRepository`, skip, `deployAtEnd`, retries. Note this page may describe a plugin version newer than 3.1.4 pinned in the lab.
+- [Apache Maven — deploy:deploy-file Goal](https://maven.apache.org/plugins/maven-deploy-plugin/deploy-file-mojo.html): publishing third-party artifacts/POMs.
+- [Apache Maven — Deploying Using Alternative Repository](https://maven.apache.org/plugins/maven-deploy-plugin/examples/deploying-with-alt-deployment-repository.html): `id::url` in plugin 3.x.
+- [Apache Maven — Guide to Deployment and Security Settings](https://maven.apache.org/guides/mini/guide-deployment-security-settings.html): `distributionManagement` and `settings.xml/servers`.
+- [Apache Maven — Deploying over HTTP, FTP and SSH](https://maven.apache.org/guides/mini/guide-deployment-transports.html): repository transports and file staging.
+- [Apache Maven — Maven Settings Reference](https://maven.apache.org/settings.html): configuring server credentials and mirrors.
 - [Apache Maven — Introduction to Repositories](https://maven.apache.org/guides/introduction/introduction-to-repositories.html): local/remote repository roles.
-- [Apache Maven — Maven JAR Plugin](https://maven.apache.org/plugins/maven-jar-plugin/): tạo executable JAR manifest trong lab.
-- [Oracle Java 17 — HttpServer API](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): HTTP server chạy bằng JDK.
-- [Oracle Java 17 — jar Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jar.html): đọc entries/manifest để kiểm tra artifact.
-- [Kubernetes — Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/): rollout ứng dụng trong cluster.
+- [Apache Maven — Maven JAR Plugin](https://maven.apache.org/plugins/maven-jar-plugin/): creating executable JAR manifests in the lab.
+- [Oracle Java 17 — HttpServer API](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): HTTP server running with the JDK.
+- [Oracle Java 17 — jar Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jar.html): inspecting entries/manifests to verify artifacts.
+- [Kubernetes — Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/): rolling out applications in a cluster.
 - [Kubernetes — Probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/): liveness/readiness/startup checks.
 
-**Ghi nhớ:** Khi thấy `mvn deploy`, hãy hỏi **“Artifact được publish đến Maven repository nào?”** Khi thấy “deploy ứng dụng”, hãy hỏi **“Bản chạy nào đã đến môi trường nào, khởi động ra sao, kiểm chứng health và rollback thế nào?”** Hai câu trả lời có thể nằm trong cùng một pipeline, nhưng không thể thay thế cho nhau.
+**Remember:** When you see `mvn deploy`, ask **“Which Maven repository was the artifact published to?”** When you see “deploy an application,” ask **“Which runnable release reached which environment, how did it start, how was health verified, and how is rollback handled?”** Both answers may live in the same pipeline, yet neither can replace the other.

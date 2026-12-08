@@ -1,56 +1,56 @@
-# Vòng đời socket: tạo, bind, listen, accept, connect và close
+# Socket Lifecycle: Create, Bind, Listen, Accept, Connect, and Close
 
-## Socket là gì và vì sao cần một vòng đời?
+## What Is a Socket and Why Does It Need a Lifecycle?
 
-Trong lập trình mạng, chương trình cần một giao diện để gửi và nhận dữ liệu qua hệ điều hành. **Socket** là điểm cuối giao tiếp do hệ điều hành cung cấp cho chương trình. Chương trình tạo socket, cấu hình địa chỉ và kiểu giao tiếp, sau đó dùng các thao tác đọc/ghi để trao đổi dữ liệu với một điểm cuối khác.
+In network programming, a program needs an interface to send and receive data through the operating system. A **socket** is a communication endpoint provided by the operating system to a program. The program creates a socket, configures its address and communication type, and then uses read/write operations to exchange data with another endpoint.
 
-Socket thường được nhận diện qua một bộ thông tin gồm họ địa chỉ, kiểu socket, giao thức và địa chỉ đầu cuối. Với TCP/IP, địa chỉ đầu cuối thường gồm địa chỉ IP và cổng (*port*). Ví dụ, **192.0.2.10:443** biểu diễn một dịch vụ ở IP **192.0.2.10**, cổng **443**. Địa chỉ IP giúp định vị giao diện mạng; cổng giúp hệ điều hành phân phối dữ liệu đến đúng socket hoặc dịch vụ trên máy đó.
+A socket is typically identified by a set of information consisting of an address family, socket type, protocol, and endpoint address. With TCP/IP, an endpoint address usually consists of an IP address and a *port*. For example, **192.0.2.10:443** represents a service at IP **192.0.2.10**, port **443**. The IP address locates the network interface; the port helps the operating system deliver data to the right socket or service on that machine.
 
-Socket không tự định nghĩa ý nghĩa của dữ liệu ứng dụng. TCP cung cấp luồng byte tin cậy và có thứ tự; UDP cung cấp các datagram độc lập. HTTP, DNS, giao thức trò chơi hoặc giao thức riêng của ứng dụng được xây dựng ở các tầng phía trên. Vì vậy, tạo được socket mới chỉ là bước thiết lập kênh truyền, chương trình vẫn cần thống nhất định dạng thông điệp và cách xử lý dữ liệu.
+A socket does not define the meaning of application data on its own. TCP provides a reliable, ordered byte stream; UDP provides independent datagrams. HTTP, DNS, game protocols, or custom application protocols are built at higher layers. Therefore, creating a socket only establishes the transport channel; programs still need to agree on message formats and how data is processed.
 
-Một vòng đời TCP phổ biến có hai vai trò:
+A common TCP lifecycle has two roles:
 
-- **Máy chủ (server):** tạo socket, gắn socket với địa chỉ cục bộ bằng **bind**, chuyển socket sang trạng thái chờ kết nối bằng **listen**, nhận từng kết nối bằng **accept**, trao đổi dữ liệu rồi đóng socket kết nối.
-- **Máy khách (client):** tạo socket, chủ động kết nối đến địa chỉ máy chủ bằng **connect**, trao đổi dữ liệu rồi đóng socket.
+- **Server:** creates a socket, binds the socket to a local address with **bind**, transitions the socket to a connection-waiting state with **listen**, accepts each connection with **accept**, exchanges data, and then closes the connected socket.
+- **Client:** creates a socket, actively connects to the server address with **connect**, exchanges data, and then closes the socket.
 
-Các lời gọi này thường được thể hiện bằng API Berkeley sockets trên hệ thống Unix-like và được hỗ trợ với khác biệt nhất định trên Windows Winsock. Trong Python, mô-đun **socket** cung cấp giao diện mức cao hơn cho cùng các khái niệm.
+These calls are typically expressed via the Berkeley sockets API on Unix-like systems and are supported with certain differences on Windows Winsock. In Python, the **socket** module provides a higher-level interface for the same concepts.
 
-## Hai vai trò và hai loại socket trong TCP server
+## Two Roles and Two Types of Sockets in a TCP Server
 
-Một máy chủ TCP thường có ít nhất hai loại socket với nhiệm vụ khác nhau:
+A TCP server typically has at least two types of sockets with different responsibilities:
 
-1. **Socket lắng nghe (listening socket):** được tạo, gắn địa chỉ và đưa vào trạng thái lắng nghe. Nó tiếp nhận yêu cầu kết nối mới.
-2. **Socket kết nối (connected socket):** được trả về từ **accept** khi một kết nối được chấp nhận. Nó đại diện cho một phiên giao tiếp cụ thể với một máy khách.
+1. **Listening socket:** created, bound to an address, and placed into the listening state. It receives incoming connection requests.
+2. **Connected socket:** returned by **accept** when a connection is accepted. It represents a specific communication session with a single client.
 
-Sự phân biệt này rất quan trọng. **accept** không biến socket lắng nghe thành socket dành riêng cho một máy khách. Socket lắng nghe vẫn tồn tại để nhận kết nối tiếp theo; socket mới trả về từ **accept** được dùng để gửi và nhận dữ liệu với máy khách vừa kết nối.
+This distinction is very important. **accept** does not turn the listening socket into a socket dedicated to one client. The listening socket continues to exist to receive subsequent connections; the new socket returned by **accept** is used to send and receive data with the newly connected client.
 
 ~~~mermaid
 flowchart TD
-    S["Socket lắng nghe của server"] --> A["accept()"]
-    A --> C1["Socket kết nối với client A"]
-    A --> C2["Socket kết nối với client B"]
-    A --> C3["Socket kết nối với client C"]
-    C1 --> X1["Trao đổi dữ liệu rồi close"]
-    C2 --> X2["Trao đổi dữ liệu rồi close"]
-    C3 --> X3["Trao đổi dữ liệu rồi close"]
+    S["Server listening socket"] --> A["accept()"]
+    A --> C1["Connected socket with client A"]
+    A --> C2["Connected socket with client B"]
+    A --> C3["Connected socket with client C"]
+    C1 --> X1["Exchange data then close"]
+    C2 --> X2["Exchange data then close"]
+    C3 --> X3["Exchange data then close"]
     S --> A
 ~~~
 
-Một máy chủ có thể xử lý các socket kết nối theo kiểu tuần tự, tạo một luồng hoặc tiến trình cho mỗi kết nối, hoặc dùng mô hình bất đồng bộ/sự kiện. Dù chọn mô hình nào, socket lắng nghe vẫn có nhiệm vụ nhận kết nối mới, còn mỗi socket kết nối quản lý dữ liệu của một phiên cụ thể.
+A server can handle connected sockets sequentially, spawn a thread or process per connection, or use an asynchronous/event-driven model. Regardless of the model chosen, the listening socket remains responsible for accepting new connections, while each connected socket manages data for one specific session.
 
-## Vòng đời phía máy chủ: socket → bind → listen → accept
+## Server-Side Lifecycle: socket → bind → listen → accept
 
-### 1. socket() — tạo socket
+### 1. socket() — Create a Socket
 
-Chương trình gọi **socket()** để yêu cầu hệ điều hành tạo một socket và trả về một định danh để sử dụng ở các lời gọi tiếp theo. Trên POSIX, định danh thường là một số nguyên gọi là *file descriptor*. Trên Windows, Winsock dùng kiểu **SOCKET**.
+A program calls **socket()** to ask the operating system to create a socket and return an identifier for use in subsequent calls. On POSIX, the identifier is usually an integer called a *file descriptor*. On Windows, Winsock uses the **SOCKET** type.
 
-Lời gọi có ba tham số khái niệm:
+The call has three conceptual parameters:
 
-- **Họ địa chỉ (address family):** xác định loại địa chỉ, chẳng hạn **AF_INET** cho IPv4, **AF_INET6** cho IPv6 hoặc **AF_UNIX** cho giao tiếp cục bộ trên hệ thống hỗ trợ.
-- **Kiểu socket (socket type):** **SOCK_STREAM** thường dùng với TCP; **SOCK_DGRAM** thường dùng với UDP.
-- **Giao thức:** chỉ rõ giao thức cụ thể; giá trị **0** thường yêu cầu hệ điều hành chọn giao thức mặc định phù hợp với họ địa chỉ và kiểu socket.
+- **Address family:** specifies the address type, such as **AF_INET** for IPv4, **AF_INET6** for IPv6, or **AF_UNIX** for local communication on supported systems.
+- **Socket type:** **SOCK_STREAM** is typically used with TCP; **SOCK_DGRAM** is typically used with UDP.
+- **Protocol:** specifies a particular protocol; a value of **0** usually asks the operating system to choose the default protocol matching the address family and socket type.
 
-Ví dụ trong Python:
+Example in Python:
 
 ~~~python
 import socket
@@ -58,69 +58,69 @@ import socket
 server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 ~~~
 
-Lệnh trên tạo socket TCP dùng IPv4. Ở thời điểm này, chương trình chưa yêu cầu socket lắng nghe trên một cổng cụ thể và cũng chưa có kết nối đến máy khách.
+The command above creates a TCP socket using IPv4. At this point, the program has not yet asked the socket to listen on a specific port and has no connection to any client.
 
-Việc tạo socket có thể thất bại do hết tài nguyên hệ thống, tham số không hợp lệ hoặc giao thức không được hỗ trợ. Chương trình cần kiểm tra lỗi ngay sau lời gọi tạo socket và giải phóng tài nguyên đã tạo nếu các bước sau thất bại.
+Socket creation can fail due to exhausted system resources, invalid parameters, or an unsupported protocol. A program should check for errors immediately after creating a socket and release created resources if subsequent steps fail.
 
-### 2. bind() — gắn socket với địa chỉ cục bộ
+### 2. bind() — Bind the Socket to a Local Address
 
-**bind()** gắn socket với một địa chỉ cục bộ, thường gồm địa chỉ IP của giao diện mạng và số cổng. Máy chủ thường cần **bind** để công bố địa chỉ mà máy khách có thể kết nối đến.
+**bind()** associates a socket with a local address, usually consisting of a network interface's IP address and a port number. A server typically needs **bind** to advertise the address to which clients can connect.
 
-Ví dụ:
+Example:
 
 ~~~python
 server_socket.bind(("127.0.0.1", 5000))
 ~~~
 
-Địa chỉ **127.0.0.1** là loopback IPv4, chỉ dùng để giao tiếp trong cùng máy. Máy khác trong mạng không thể kết nối tới địa chỉ loopback này. Để dịch vụ nhận kết nối qua các giao diện IPv4 của máy, máy chủ có thể bind vào **0.0.0.0**; để chỉ nhận ở một giao diện cụ thể, hãy bind vào địa chỉ IP của giao diện đó.
+The address **127.0.0.1** is IPv4 loopback, used only for communication within the same machine. Other machines on the network cannot connect to this loopback address. For a service to accept connections across the machine's IPv4 interfaces, the server can bind to **0.0.0.0**; to accept only on a specific interface, bind to that interface's IP address.
 
-Một số khái niệm cần phân biệt:
+Several concepts to distinguish:
 
-- **Địa chỉ cụ thể:** giới hạn socket ở một giao diện/IP cục bộ.
-- **Địa chỉ wildcard:** **0.0.0.0** trong IPv4 biểu thị mọi giao diện IPv4 cục bộ; **::** là địa chỉ wildcard IPv6. Hành vi nhận cả IPv4 qua socket IPv6 phụ thuộc cấu hình hệ điều hành.
-- **Cổng cố định:** thường được dùng cho dịch vụ máy chủ để máy khách biết nơi kết nối.
-- **Cổng tạm thời (ephemeral port):** hệ điều hành có thể tự chọn cổng phù hợp khi chương trình bind cổng **0**, hoặc khi socket máy khách kết nối mà chưa bind địa chỉ cục bộ trước.
+- **Specific address:** restricts the socket to one local interface/IP.
+- **Wildcard address:** **0.0.0.0** in IPv4 denotes all local IPv4 interfaces; **::** is the IPv6 wildcard address. Whether an IPv6 socket also accepts IPv4 depends on operating system configuration.
+- **Fixed port:** typically used for server services so clients know where to connect.
+- **Ephemeral port:** the operating system can automatically choose a suitable port when a program binds port **0**, or when a client socket connects without binding a local address beforehand.
 
-**bind()** có thể thất bại nếu cổng đã được tiến trình khác sử dụng theo quy tắc của hệ điều hành, địa chỉ không thuộc máy cục bộ, chương trình không có quyền dùng cổng đó hoặc cấu hình địa chỉ không hợp lệ. Lỗi **EADDRINUSE** thường báo địa chỉ/cổng đang được sử dụng.
+**bind()** can fail if the port is already in use by another process according to operating system rules, if the address does not belong to the local machine, if the program lacks permission to use that port, or if the address configuration is invalid. The **EADDRINUSE** error typically indicates that the address/port is already in use.
 
-Một số máy chủ thiết lập tùy chọn socket trước khi bind, ví dụ:
+Some servers set socket options before binding, for example:
 
 ~~~python
 server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 ~~~
 
-**SO_REUSEADDR** có thể hỗ trợ khởi động lại dịch vụ trong một số tình huống liên quan đến việc tái sử dụng địa chỉ. Quy tắc cụ thể khác nhau giữa hệ điều hành; tùy chọn này không có nghĩa nhiều tiến trình bất kỳ đều có thể cùng bind một cặp IP/cổng. **SO_REUSEPORT** là tùy chọn khác, có hành vi và mức hỗ trợ riêng theo nền tảng.
+**SO_REUSEADDR** can assist with restarting a service in certain situations related to address reuse. Exact rules differ across operating systems; this option does not mean arbitrary multiple processes can bind the same IP/port pair simultaneously. **SO_REUSEPORT** is a different option, with its own platform-specific behavior and support level.
 
-### 3. listen() — chuyển socket TCP sang trạng thái chờ kết nối
+### 3. listen() — Transition a TCP Socket to the Connection-Waiting State
 
-Sau khi bind, máy chủ gọi **listen()** để đánh dấu socket TCP là socket thụ động, sẵn sàng nhận yêu cầu kết nối đến.
+After binding, the server calls **listen()** to mark the TCP socket as a passive socket, ready to accept incoming connection requests.
 
 ~~~python
 server_socket.listen(5)
 ~~~
 
-Tham số backlog là gợi ý/giới hạn liên quan đến hàng đợi kết nối đang chờ ứng dụng chấp nhận. Cách hệ điều hành diễn giải, giới hạn tối đa và việc quản lý các hàng đợi kết nối chưa hoàn tất hoặc đã hoàn tất phụ thuộc nền tảng. Backlog không phải là số lượng máy khách tối đa mà ứng dụng có thể phục vụ trong toàn bộ thời gian chạy.
+The backlog parameter is a hint/limit related to the queue of connections waiting for the application to accept. How the operating system interprets it, its maximum limit, and how incomplete or completed connection queues are managed depend on the platform. Backlog is not the maximum number of clients an application can serve over its entire runtime.
 
-Sau **listen**, socket ở trạng thái chờ. Nó chưa đại diện cho một phiên dữ liệu với máy khách cụ thể. Máy chủ có thể tiếp tục gọi **accept()** để lấy các kết nối đang chờ.
+After **listen**, the socket is in a waiting state. It does not yet represent a data session with a specific client. The server can proceed to call **accept()** to retrieve pending connections.
 
-**listen()** áp dụng cho socket kiểu hướng kết nối như TCP. UDP không có quy trình **listen** và **accept** theo mô hình này vì UDP không thiết lập kết nối truyền tải như TCP.
+**listen()** applies to connection-oriented sockets such as TCP. UDP does not have a **listen** and **accept** flow in this model because UDP does not establish a transport connection like TCP.
 
-### 4. accept() — nhận một kết nối đến
+### 4. accept() — Accept an Incoming Connection
 
-**accept()** lấy một yêu cầu kết nối đang chờ trên socket lắng nghe. Với socket ở chế độ blocking mặc định, lời gọi thường chờ cho đến khi có kết nối hoặc xảy ra lỗi.
+**accept()** retrieves a pending connection request on the listening socket. With a socket in default blocking mode, the call typically waits until a connection arrives or an error occurs.
 
 ~~~python
 client_socket, client_address = server_socket.accept()
 ~~~
 
-Kết quả gồm:
+The result consists of:
 
-- **client_socket:** socket mới dùng để trao đổi dữ liệu với máy khách vừa được chấp nhận.
-- **client_address:** địa chỉ của phía máy khách, thường gồm IP và cổng nguồn.
+- **client_socket:** a new socket used to exchange data with the newly accepted client.
+- **client_address:** the remote client's address, usually consisting of its source IP and port.
 
-Socket lắng nghe vẫn mở sau khi **accept** trả về. Máy chủ dùng socket mới để giao tiếp với máy khách và tiếp tục gọi **accept** trên socket lắng nghe để nhận phiên khác.
+The listening socket remains open after **accept** returns. The server uses the new socket to communicate with the client and continues calling **accept** on the listening socket to receive other sessions.
 
-Một vòng lặp máy chủ cơ bản:
+A basic server loop:
 
 ~~~python
 while True:
@@ -131,107 +131,107 @@ while True:
     client_socket.close()
 ~~~
 
-Đây là dạng tuần tự: máy chủ chỉ xử lý kết nối tiếp theo sau khi xử lý xong kết nối hiện tại. Trong ứng dụng thật, nếu xử lý một kết nối lâu, máy chủ có thể tạo luồng/tiến trình hoặc đưa socket vào bộ điều phối sự kiện để phục vụ nhiều máy khách đồng thời.
+This is a sequential pattern: the server only handles the next connection after finishing the current one. In a real application, if handling a connection takes a long time, the server can spawn threads/processes or register the socket with an event dispatcher to serve multiple clients concurrently.
 
-**accept()** có thể bị gián đoạn bởi tín hiệu hoặc trả lỗi nếu socket đã đóng, hàng đợi không còn hợp lệ hay tài nguyên hệ thống cạn. Với socket không blocking, nếu chưa có kết nối sẵn sàng, lời gọi có thể trả lỗi tương đương **EAGAIN** hoặc **EWOULDBLOCK** thay vì chờ.
+**accept()** can be interrupted by a signal or return an error if the socket is closed, the queue is no longer valid, or system resources are exhausted. With a non-blocking socket, if no connection is ready yet, the call can return an error equivalent to **EAGAIN** or **EWOULDBLOCK** instead of waiting.
 
-## Vòng đời phía máy khách: socket → connect
+## Client-Side Lifecycle: socket → connect
 
-### 5. connect() — chủ động kết nối đến máy chủ
+### 5. connect() — Actively Connect to the Server
 
-Máy khách tạo socket cùng họ địa chỉ và kiểu giao tiếp tương thích với dịch vụ đích, sau đó gọi **connect()** với địa chỉ máy chủ.
+The client creates a socket with an address family and communication type compatible with the target service, then calls **connect()** with the server's address.
 
 ~~~python
 client_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 client_socket.connect(("127.0.0.1", 5000))
 ~~~
 
-Với TCP blocking, **connect()** thường chỉ trả về thành công sau khi quá trình thiết lập kết nối TCP hoàn tất. Nếu máy chủ không lắng nghe, máy khách có thể nhận lỗi từ chối kết nối (**ECONNREFUSED**). Nếu máy chủ hoặc đường mạng không phản hồi trong thời hạn, kết nối có thể hết thời gian chờ (**ETIMEDOUT**). Các lỗi cụ thể còn phụ thuộc hệ điều hành và trạng thái mạng.
+With blocking TCP, **connect()** usually returns successfully only after the TCP connection establishment process completes. If the server is not listening, the client may receive a connection refused error (**ECONNREFUSED**). If the server or network path does not respond within the time limit, the connection may time out (**ETIMEDOUT**). Specific errors also depend on the operating system and network state.
 
-Nếu chương trình chưa gọi **bind()** ở phía máy khách, hệ điều hành thường tự chọn địa chỉ cục bộ và cổng nguồn phù hợp. Cặp địa chỉ/cổng nguồn này cùng địa chỉ/cổng đích giúp phân biệt kết nối TCP. Một kết nối TCP thường được nhận diện bởi bộ bốn địa chỉ nguồn, cổng nguồn, địa chỉ đích và cổng đích, cùng giao thức vận chuyển.
+If the program has not called **bind()** on the client side, the operating system usually chooses a suitable local address and source port automatically. This source address/port pair together with the destination address/port helps distinguish the TCP connection. A TCP connection is typically identified by the four-tuple of source address, source port, destination address, and destination port, along with the transport protocol.
 
-### TCP thiết lập kết nối như thế nào?
+### How Does TCP Establish a Connection?
 
-TCP thường dùng bắt tay ba bước (*three-way handshake*) để đồng bộ trạng thái kết nối:
+TCP typically uses a *three-way handshake* to synchronize connection state:
 
 ~~~mermaid
 sequenceDiagram
-    participant C as Máy khách
-    participant S as Máy chủ
+    participant C as Client
+    participant S as Server
     C->>S: SYN
     S->>C: SYN + ACK
     C->>S: ACK
-    Note over C,S: Kết nối TCP được thiết lập
+    Note over C,S: TCP connection established
 ~~~
 
-1. Máy khách gửi **SYN** để yêu cầu mở kết nối và thông báo số thứ tự ban đầu.
-2. Máy chủ phản hồi **SYN + ACK**, xác nhận yêu cầu và thông báo số thứ tự của phía máy chủ.
-3. Máy khách gửi **ACK** để xác nhận phản hồi. Hai bên có thể bắt đầu trao đổi dữ liệu.
+1. The client sends **SYN** to request opening a connection and announce its initial sequence number.
+2. The server responds with **SYN + ACK**, acknowledging the request and announcing the server's sequence number.
+3. The client sends **ACK** to acknowledge the response. Both sides can begin exchanging data.
 
-**connect()** là lời gọi API ở phía chương trình; bắt tay TCP là hoạt động của giao thức mạng do ngăn xếp TCP/IP trong hệ điều hành thực hiện. Chương trình không cần tự tạo từng gói SYN/ACK khi dùng socket TCP thông thường.
+**connect()** is an API call on the program side; the TCP handshake is a network protocol operation executed by the TCP/IP stack in the operating system. A program does not need to manually craft individual SYN/ACK packets when using ordinary TCP sockets.
 
-Với socket không blocking, **connect()** có thể trả về ngay khi quá trình kết nối còn đang diễn ra, thường với trạng thái **EINPROGRESS** trên POSIX. Chương trình cần đợi socket sẵn sàng theo cơ chế **select**, **poll**, **epoll**, **kqueue** hoặc API tương ứng, rồi kiểm tra kết quả kết nối bằng tùy chọn **SO_ERROR**. Việc socket báo sẵn sàng ghi trong trường hợp này không tự nó bảo đảm kết nối thành công.
+With a non-blocking socket, **connect()** may return immediately while the connection process is still in progress, typically with status **EINPROGRESS** on POSIX. The program must wait for the socket to become ready via **select**, **poll**, **epoll**, **kqueue**, or an equivalent API, and then check the connection outcome using the **SO_ERROR** option. In this case, the socket reporting writable readiness does not by itself guarantee that the connection succeeded.
 
-## Trao đổi dữ liệu sau khi kết nối
+## Exchanging Data After Connecting
 
-Sau khi **accept()** hoặc **connect()** thành công, hai đầu dùng socket kết nối để gửi và nhận dữ liệu. Với API mức thấp, các thao tác phổ biến là **send()** và **recv()**; trong Python có **send()**, **sendall()** và **recv()**.
+After **accept()** or **connect()** succeeds, both ends use the connected socket to send and receive data. With low-level APIs, the common operations are **send()** and **recv()**; in Python, there are **send()**, **sendall()**, and **recv()**.
 
 ~~~python
 client_socket.sendall(b"Xin chao")
 data = client_socket.recv(1024)
 ~~~
 
-Có một đặc điểm quan trọng: **TCP là luồng byte, không phải giao thức giữ ranh giới từng thông điệp**. Một lần gọi **send()** ở phía gửi không tương ứng bắt buộc với đúng một lần **recv()** ở phía nhận. Dữ liệu có thể được chia thành nhiều đoạn hoặc nhiều lần gửi có thể được nhận chung trong một lần đọc. **recv(1024)** có nghĩa là đọc tối đa 1024 byte hiện có theo điều kiện của socket, không phải chờ đủ 1024 byte.
+There is an important characteristic: **TCP is a byte stream, not a protocol that preserves individual message boundaries**. A single **send()** call on the sending side does not necessarily correspond to a single **recv()** on the receiving side. Data may be split across multiple segments, or multiple sends may be received together in one read. **recv(1024)** means reading up to 1024 currently available bytes according to socket conditions, not waiting until 1024 bytes arrive.
 
-Ứng dụng phải tự định nghĩa cách phân định thông điệp (*message framing*), ví dụ:
+The application must define its own *message framing*, for example:
 
-- kết thúc thông điệp bằng ký tự xuống dòng;
-- dùng trường độ dài cố định ở đầu thông điệp;
-- dùng kích thước bản ghi cố định;
-- dùng dấu phân cách có cơ chế escape phù hợp.
+- terminating messages with a newline character;
+- using a fixed-size length field at the start of the message;
+- using fixed record sizes;
+- using a delimiter with an appropriate escape mechanism.
 
-**send()** có thể chỉ gửi được một phần dữ liệu được yêu cầu, vì vậy chương trình mức thấp phải lặp đến khi gửi hết hoặc gặp lỗi. Python **sendall()** hỗ trợ gửi toàn bộ bộ đệm hoặc phát sinh ngoại lệ. Ở phía nhận, chương trình cũng cần lặp để thu thập đủ một thông điệp theo quy ước đã chọn.
+**send()** may only transmit part of the requested data, so low-level programs must loop until everything is sent or an error occurs. Python's **sendall()** helps send the entire buffer or raises an exception. On the receiving side, the program also needs to loop to collect a complete message according to the chosen convention.
 
-Với TCP, khi **recv()** trả về **b""** trong Python (hoặc trả về **0** trong API POSIX), điều đó báo phía bên kia đã đóng hướng gửi một cách có trật tự và không còn dữ liệu nào đang chờ đọc. Đây là dấu hiệu kết thúc luồng, không phải một thông điệp rỗng do ứng dụng gửi.
+With TCP, when **recv()** returns **b""** in Python (or returns **0** in the POSIX API), it indicates that the peer has closed its sending direction in an orderly manner and no more data is waiting to be read. This is an end-of-stream signal, not an empty message sent by the application.
 
-## close() và kết thúc kết nối
+## close() and Connection Termination
 
-### 6. close() — giải phóng socket
+### 6. close() — Release the Socket
 
-Khi không còn cần socket, chương trình đóng nó để giải phóng định danh và tài nguyên liên quan.
+When a socket is no longer needed, the program closes it to release the descriptor and associated resources.
 
 ~~~python
 client_socket.close()
 ~~~
 
-Với máy chủ, thường có hai thao tác đóng riêng:
+For a server, there are typically two separate close operations:
 
-- đóng socket kết nối sau khi xử lý xong một máy khách;
-- đóng socket lắng nghe khi dịch vụ dừng và không cần nhận kết nối mới nữa.
+- closing the connected socket after finishing with a client;
+- closing the listening socket when the service stops and no longer needs to accept new connections.
 
-Trong ví dụ Python dùng **with**, socket sẽ được đóng khi thoát khỏi khối **with**, kể cả khi có ngoại lệ được truyền ra ngoài. Cách quản lý tài nguyên này giúp giảm nguy cơ quên đóng socket.
+In Python examples using **with**, the socket is closed upon exiting the **with** block, even if an exception is propagated out. This resource management pattern reduces the risk of forgetting to close sockets.
 
-Đóng socket TCP thường khởi động quy trình đóng kết nối có trật tự của TCP. TCP có thể gửi các byte dữ liệu còn trong bộ đệm trước khi gửi FIN để báo không còn dữ liệu theo hướng đó. Phía nhận đọc hết dữ liệu rồi nhận EOF. Quá trình đóng TCP có thể tiếp tục ở các trạng thái giao thức sau khi chương trình đã gọi **close**; vì vậy, việc đóng định danh ở chương trình và việc kết thúc mọi trạng thái TCP trong mạng là hai khái niệm liên quan nhưng không đồng nhất.
+Closing a TCP socket usually initiates TCP's orderly connection teardown procedure. TCP can transmit any remaining buffered bytes before sending a FIN to indicate no more data in that direction. The receiving side reads all remaining data and then sees EOF. TCP teardown may continue through protocol states after the program has called **close**; thus, closing the descriptor in the program and terminating all TCP state in the network are related but not identical concepts.
 
-### shutdown() khác close() như thế nào?
+### How Does shutdown() Differ from close()?
 
-**shutdown()** cho phép tắt một hoặc cả hai hướng giao tiếp của socket đã kết nối:
+**shutdown()** allows disabling one or both communication directions of a connected socket:
 
-- **SHUT_RD:** ngừng nhận dữ liệu;
-- **SHUT_WR:** ngừng gửi dữ liệu; với TCP, phía bên kia sẽ được báo kết thúc hướng gửi sau khi dữ liệu đã xếp hàng được xử lý;
-- **SHUT_RDWR:** ngừng cả hai hướng.
+- **SHUT_RD:** stops receiving data;
+- **SHUT_WR:** stops sending data; with TCP, the peer is notified of the end of the sending direction once queued data has been processed;
+- **SHUT_RDWR:** stops both directions.
 
-**shutdown()** không thay thế việc **close()** để giải phóng socket. Chương trình có thể dùng **shutdown(SHUT_WR)** khi đã gửi xong yêu cầu nhưng vẫn muốn tiếp tục đọc phản hồi, sau đó gọi **close()** khi hoàn tất.
+**shutdown()** does not replace **close()** for releasing the socket. A program can use **shutdown(SHUT_WR)** when it has finished sending a request while still wanting to read the response, and then call **close()** when done.
 
-Một bên đóng hướng gửi không nhất thiết làm mất ngay dữ liệu ở hướng ngược lại. TCP hỗ trợ đóng một nửa (*half-close*), nhờ đó hai phía có thể kết thúc việc gửi độc lập. Ứng dụng cần quy định rõ bên nào gửi dấu kết thúc và khi nào kết thúc phiên.
+One side closing its sending direction does not necessarily discard data in the reverse direction immediately. TCP supports *half-close*, allowing the two sides to end sending independently. The application must clearly specify which side sends the end marker and when the session ends.
 
-Khi đóng kết nối, một số trạng thái TCP như **TIME_WAIT** có thể tồn tại trong ngăn xếp mạng một khoảng thời gian để xử lý các gói tin đến muộn và bảo đảm kết nối cũ kết thúc an toàn. Đây là trạng thái của TCP, không phải một socket ứng dụng mới mà chương trình cần gọi **accept()** để nhận.
+When closing a connection, some TCP states such as **TIME_WAIT** may persist in the network stack for a period of time to handle late-arriving packets and ensure the old connection terminates safely. This is a TCP state, not a new application socket that the program must call **accept()** to receive.
 
-## Ví dụ hoàn chỉnh: TCP echo server và client bằng Python
+## Complete Example: Python TCP Echo Server and Client
 
-Ví dụ dưới đây dùng giao thức dòng đơn giản: máy khách gửi một dòng kết thúc bằng **\n**; máy chủ trả lại một dòng phản hồi. **makefile()** tạo giao diện đọc/ghi theo dòng trên socket, giúp ví dụ thể hiện rõ ranh giới thông điệp ở tầng ứng dụng.
+The example below uses a simple line-based protocol: the client sends a line ending with **\n**; the server returns a response line. **makefile()** creates a line-oriented read/write interface over the socket, helping the example clearly illustrate application-layer message boundaries.
 
-Chạy máy chủ trước:
+Run the server first:
 
 ~~~python
 # server.py
@@ -258,7 +258,7 @@ with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
                     stream.flush()
 ~~~
 
-Sau đó chạy máy khách trong một terminal khác:
+Then run the client in another terminal:
 
 ~~~python
 # client.py
@@ -276,40 +276,40 @@ with socket.create_connection((HOST, PORT), timeout=5) as sock:
         print(response.decode("utf-8").rstrip())
 ~~~
 
-Kết quả phía máy khách:
+Client-side output:
 
 ~~~text
 Server da nhan: Xin chao server
 ~~~
 
-Luồng hoạt động tương ứng:
+Corresponding execution flow:
 
-1. Máy chủ gọi **socket()** để tạo socket TCP.
-2. Máy chủ đặt tùy chọn tái sử dụng địa chỉ, gọi **bind()** với **127.0.0.1:5000**, sau đó **listen()**.
-3. Máy khách tạo socket và **connect()** tới cùng địa chỉ. Hệ điều hành thực hiện bắt tay TCP.
-4. **accept()** phía máy chủ trả về socket **conn** và địa chỉ máy khách.
-5. Máy khách gửi một dòng; máy chủ đọc dòng, tạo phản hồi và gửi lại.
-6. Khi thoát khỏi các khối **with**, socket phía máy khách và socket kết nối phía máy chủ được đóng. Socket lắng nghe vẫn mở để nhận máy khách tiếp theo.
+1. The server calls **socket()** to create a TCP socket.
+2. The server sets the address-reuse option, calls **bind()** with **127.0.0.1:5000**, and then **listen()**.
+3. The client creates a socket and calls **connect()** to the same address. The operating system performs the TCP handshake.
+4. **accept()** on the server side returns the **conn** socket and client address.
+5. The client sends a line; the server reads the line, constructs a response, and sends it back.
+6. Upon exiting the **with** blocks, the client socket and the server's connected socket are closed. The listening socket remains open to accept the next client.
 
-Ví dụ này phục vụ từng máy khách một và chỉ đọc một dòng cho mỗi kết nối. Một máy chủ thực tế cần giới hạn thời gian chờ, xác thực dữ liệu, xử lý nhiều thông điệp, quản lý đồng thời, giới hạn tài nguyên và quy định cách dừng dịch vụ. **127.0.0.1** chỉ cho phép thử trên cùng máy; để máy khác truy cập, cần bind địa chỉ giao diện phù hợp và cấu hình mạng/tường lửa cho phép.
+This example serves one client at a time and reads only one line per connection. A production server needs timeouts, data validation, handling multiple messages, concurrency management, resource limits, and a defined shutdown procedure. **127.0.0.1** only allows testing on the same machine; for other machines to access it, the server must bind to an appropriate interface address and have network/firewall rules configured to allow traffic.
 
-## TCP và UDP có vòng đời khác nhau
+## TCP and UDP Have Different Lifecycles
 
-Không nên áp dụng nguyên xi chuỗi **listen()** → **accept()** → **connect()** cho mọi socket. Các thao tác phụ thuộc kiểu socket và giao thức.
+You should not blindly apply the **listen()** → **accept()** → **connect()** sequence to every socket. Operations depend on the socket type and protocol.
 
-| Đặc điểm | TCP (SOCK_STREAM) | UDP (SOCK_DGRAM) |
+| Characteristic | TCP (SOCK_STREAM) | UDP (SOCK_DGRAM) |
 |---|---|---|
-| Kiểu giao tiếp | Luồng byte có kết nối | Datagram, không thiết lập kết nối truyền tải |
-| listen() / accept() | Dùng ở phía máy chủ | Không dùng |
-| connect() | Thiết lập kết nối TCP tới máy chủ | Có thể đặt địa chỉ mặc định và lọc peer; không có bắt tay TCP |
-| Gửi dữ liệu | send() / sendall() | sendto() hoặc send() sau khi connect |
-| Nhận dữ liệu | recv() đọc luồng byte | recvfrom() nhận datagram và địa chỉ nguồn |
-| Ranh giới thông điệp | Ứng dụng tự định nghĩa | Mỗi datagram giữ ranh giới gói |
-| Độ tin cậy và thứ tự | TCP đảm nhiệm truyền tin cậy, có thứ tự | UDP không tự bảo đảm giao hàng, thứ tự hoặc chống trùng lặp |
+| Communication model | Connection-oriented byte stream | Datagram, no transport connection establishment |
+| listen() / accept() | Used on the server side | Not used |
+| connect() | Establishes a TCP connection to the server | Can set a default destination and filter peer; no TCP handshake |
+| Sending data | send() / sendall() | sendto() or send() after connect |
+| Receiving data | recv() reads from byte stream | recvfrom() receives datagram and source address |
+| Message boundaries | Application-defined | Each datagram preserves packet boundaries |
+| Reliability and ordering | TCP handles reliable, ordered delivery | UDP does not guarantee delivery, ordering, or deduplication |
 
-Với UDP, máy chủ thường tạo socket datagram, **bind()** vào cổng rồi dùng **recvfrom()** để nhận từng datagram và **sendto()** để gửi phản hồi đến địa chỉ nguồn. Máy khách có thể gửi bằng **sendto()** mà không cần **connect()**. Nếu gọi **connect()** trên socket UDP, hệ điều hành ghi nhận peer mặc định cho các thao tác gửi/nhận; thao tác này không thực hiện bắt tay và không biến UDP thành TCP.
+With UDP, a server typically creates a datagram socket, calls **bind()** on a port, and uses **recvfrom()** to receive individual datagrams and **sendto()** to send replies back to the source address. A client can send via **sendto()** without calling **connect()**. If **connect()** is called on a UDP socket, the operating system records a default peer for send/receive operations; this does not perform a handshake and does not turn UDP into TCP.
 
-Một ví dụ UDP tối giản:
+A minimal UDP example:
 
 ~~~python
 import socket
@@ -320,48 +320,48 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server:
     server.sendto(b"Da nhan: " + data, peer)
 ~~~
 
-Đoạn mã minh họa khác biệt về API: không có **listen()** hoặc **accept()**, và mỗi lần **recvfrom()** nhận một datagram. Kích thước datagram bị giới hạn bởi giao thức và môi trường mạng; datagram quá lớn có thể bị phân mảnh hoặc không truyền được tùy đường mạng.
+This snippet illustrates the API differences: there is no **listen()** or **accept()**, and each **recvfrom()** receives one datagram. Datagram size is bounded by the protocol and network environment; an overly large datagram may be fragmented or fail to traverse the network depending on the path.
 
-## Các lỗi thường gặp và cách xử lý
+## Common Errors and How to Handle Them
 
-| Tình huống | Nguyên nhân có thể | Hướng kiểm tra |
+| Situation | Possible Cause | What to Check |
 |---|---|---|
-| socket() thất bại | Hết tài nguyên, họ địa chỉ hoặc kiểu socket không hỗ trợ | Kiểm tra tham số, giới hạn hệ thống và thông tin lỗi |
-| bind() báo EADDRINUSE | Địa chỉ/cổng đang được dùng hoặc chưa thể tái sử dụng theo chính sách hệ điều hành | Kiểm tra tiến trình đang nghe, địa chỉ bind và tùy chọn socket |
-| bind() báo lỗi địa chỉ | Địa chỉ IP không thuộc máy hoặc sai họ địa chỉ | Kiểm tra cấu hình giao diện, IPv4/IPv6 và cấu trúc địa chỉ |
-| accept() chờ mãi | Chưa có máy khách kết nối; socket đang blocking | Kiểm tra máy khách, IP/cổng, tường lửa và timeout |
-| connect() báo ECONNREFUSED | Không có dịch vụ nhận ở cổng đích hoặc kết nối bị từ chối | Kiểm tra máy chủ đã gọi listen(), địa chỉ và cổng |
-| connect() hết thời gian | Máy chủ/đường mạng không phản hồi hoặc gói tin bị lọc | Kiểm tra định tuyến, tường lửa, trạng thái dịch vụ và timeout |
-| recv() trả về dữ liệu thiếu | TCP trả về phần dữ liệu hiện có, chưa đủ một thông điệp | Lặp đọc theo quy tắc framing của ứng dụng |
-| recv() trả về 0 | Peer đã kết thúc hướng gửi một cách có trật tự | Hoàn tất xử lý dữ liệu đã nhận và đóng phiên phù hợp |
-| Gửi dữ liệu thất bại giữa chừng | Peer đóng kết nối, lỗi mạng hoặc socket không còn hợp lệ | Bắt lỗi, xác định trạng thái phiên và không giả định gửi lại luôn an toàn |
+| socket() fails | Out of resources, unsupported address family or socket type | Check arguments, system limits, and error details |
+| bind() reports EADDRINUSE | Address/port already in use or cannot yet be reused per OS policy | Check listening processes, bind address, and socket options |
+| bind() reports address error | IP address does not belong to machine or wrong address family | Check interface config, IPv4/IPv6, and address structure |
+| accept() waits forever | No client has connected yet; socket is blocking | Check client, IP/port, firewall, and timeouts |
+| connect() reports ECONNREFUSED | No service listening at destination port or connection rejected | Check that server called listen(), address, and port |
+| connect() times out | Server/network unresponsive or packets filtered | Check routing, firewall, service status, and timeout |
+| recv() returns incomplete data | TCP returned currently available bytes, less than one full message | Loop reading according to application framing rules |
+| recv() returns 0 | Peer closed its sending direction in an orderly way | Finish processing received data and close session properly |
+| Sending data fails partway | Peer closed connection, network error, or socket no longer valid | Catch errors, determine session state, and do not assume retrying is always safe |
 
-Trên POSIX, lỗi thường được báo qua giá trị trả về và **errno**; trong Python, nhiều lỗi socket được biểu diễn bằng ngoại lệ như **OSError**, **socket.timeout** hoặc các lớp con. Trên Windows Winsock, mã lỗi và một số chi tiết API khác với POSIX. Chương trình nên ghi lại thao tác thất bại, địa chỉ đích và mã lỗi để chẩn đoán, đồng thời giải phóng socket khi không thể tiếp tục sử dụng.
+On POSIX, errors are usually reported via return values and **errno**; in Python, many socket errors are represented by exceptions such as **OSError**, **socket.timeout**, or subclasses. On Windows Winsock, error codes and some API details differ from POSIX. Programs should log the failed operation, target address, and error code for diagnostics, and release sockets when they can no longer be used.
 
-Một số nguyên tắc triển khai an toàn và bền vững:
+Some principles for safe and resilient implementation:
 
-- Luôn kiểm tra kết quả của từng lời gọi tạo, bind, listen, accept và connect.
-- Đặt timeout phù hợp cho thao tác có thể chờ lâu; với server, cân nhắc timeout đọc/ghi và thời gian sống của kết nối.
-- Đóng socket trong mọi đường đi của chương trình, kể cả khi xảy ra ngoại lệ.
-- Không giả định một lần recv() nhận đủ thông điệp hoặc một lần send() gửi hết dữ liệu.
-- Xác thực và giới hạn kích thước dữ liệu nhận được trước khi cấp phát bộ nhớ hoặc xử lý.
-- Không coi địa chỉ IP và cổng là cơ chế xác thực người dùng. Dịch vụ cần xác thực, phân quyền và mã hóa khi yêu cầu bảo mật.
-- Với TCP không blocking, thiết kế rõ trạng thái kết nối và xử lý các sự kiện sẵn sàng; không coi mọi lỗi tạm thời là lỗi kết nối vĩnh viễn.
+- Always check the result of each create, bind, listen, accept, and connect call.
+- Set appropriate timeouts for operations that may block indefinitely; on servers, consider read/write timeouts and connection lifetimes.
+- Close sockets on every execution path, including when exceptions occur.
+- Never assume a single recv() receives a full message or a single send() transmits all data.
+- Validate and bound received data sizes before allocating memory or processing.
+- Do not treat IP addresses and ports as a user authentication mechanism. Services require authentication, authorization, and encryption when security is needed.
+- With non-blocking TCP, explicitly design connection states and handle readiness events; do not treat every transient error as a permanent connection failure.
 
-## Từ socket đến dịch vụ mạng
+## From Sockets to Network Services
 
-Socket là điểm nối giữa chương trình ứng dụng và ngăn xếp giao thức của hệ điều hành. Khi một máy khách gọi **connect()**, hệ điều hành xử lý các chi tiết TCP/IP như bắt tay, truyền lại, kiểm soát luồng và kiểm soát tắc nghẽn. Khi chương trình gọi **send()** hoặc **recv()**, dữ liệu được trao đổi qua bộ đệm socket và ngăn xếp mạng; ứng dụng không trực tiếp điều khiển từng gói Ethernet hoặc từng gói IP.
+A socket is the junction between an application program and the operating system's protocol stack. When a client calls **connect()**, the operating system handles TCP/IP details such as handshaking, retransmission, flow control, and congestion control. When a program calls **send()** or **recv()**, data is exchanged through socket buffers and the network stack; the application does not directly manipulate individual Ethernet frames or IP packets.
 
-Một dịch vụ thường xếp chồng nhiều lớp:
+A service typically stacks multiple layers:
 
 ~~~mermaid
 flowchart TD
-    APP["Giao thức ứng dụng<br/>HTTP · giao thức riêng"]
-    TLS["TLS (nếu cần bảo mật)"]
-    TRANS["TCP hoặc UDP"]
+    APP["Application protocol<br/>HTTP · custom protocol"]
+    TLS["TLS (if security is needed)"]
+    TRANS["TCP or UDP"]
     NET["IP"]
-    LINK["Liên kết dữ liệu<br/>Ethernet · Wi-Fi"]
-    PHY["Môi trường truyền dẫn"]
+    LINK["Data link<br/>Ethernet · Wi-Fi"]
+    PHY["Transmission medium"]
     APP --> TLS
     TLS --> TRANS
     TRANS --> NET
@@ -369,13 +369,12 @@ flowchart TD
     LINK --> PHY
 ~~~
 
-TLS thường được xây dựng trên một luồng TCP để mã hóa và xác thực kênh giao tiếp; một số giao thức bảo mật khác có thể hoạt động trên UDP. HTTP/1.1 và HTTP/2 thường chạy trên TCP (thường qua TLS); HTTP/3 dùng QUIC trên UDP. Do đó, lựa chọn TCP hay UDP phụ thuộc yêu cầu ứng dụng về thứ tự, độ tin cậy, độ trễ và cách xử lý mất gói.
+TLS is usually built over a TCP stream to encrypt and authenticate the communication channel; some other security protocols can operate over UDP. HTTP/1.1 and HTTP/2 typically run over TCP (often via TLS); HTTP/3 uses QUIC over UDP. Consequently, choosing between TCP and UDP depends on application requirements for ordering, reliability, latency, and packet loss handling.
 
-Vòng đời socket kết nối các khái niệm lập trình với cơ chế hệ thống: hệ điều hành cấp phát và quản lý socket, địa chỉ IP/cổng xác định điểm cuối, TCP hoặc UDP vận chuyển dữ liệu, còn chương trình quy định thông điệp và xử lý lỗi. Khi hiểu đúng vai trò của từng lời gọi, người học có thể đọc mã mạng, tìm nguyên nhân lỗi kết nối và xây dựng dịch vụ có quản lý tài nguyên rõ ràng.
+The socket lifecycle connects programming concepts with system mechanisms: the operating system allocates and manages sockets, IP addresses/ports identify endpoints, TCP or UDP transports data, and the program defines messages and error handling. Understanding the exact role of each call enables learners to read network code, diagnose connection failures, and build services with clear resource management.
 
-## Ghi nhớ
+## Key Takeaways
 
-Với TCP server, chuỗi thao tác cơ bản là **socket()** → **bind()** → **listen()** → **accept()** → trao đổi dữ liệu → **close()**. **accept()** trả về socket kết nối riêng cho từng máy khách; socket lắng nghe tiếp tục nhận kết nối mới. Với TCP client, chuỗi thao tác thường là **socket()** → **connect()** → trao đổi dữ liệu → **close()**.
+For a TCP server, the basic sequence of operations is **socket()** → **bind()** → **listen()** → **accept()** → data exchange → **close()**. **accept()** returns a dedicated connected socket for each client; the listening socket continues accepting new connections. For a TCP client, the typical sequence is **socket()** → **connect()** → data exchange → **close()**.
 
-**bind()** xác định địa chỉ cục bộ, **listen()** chuẩn bị socket TCP thụ động, **accept()** lấy kết nối đến, **connect()** yêu cầu kết nối tới máy chủ và **close()** giải phóng socket. Sau khi kết nối được thiết lập, TCP cung cấp luồng byte; ứng dụng phải tự phân định thông điệp và xử lý các lần đọc/ghi một phần. UDP dùng mô hình datagram với **sendto()**/**recvfrom()** và không có **listen()**/**accept()** như TCP. Nắm được các khác biệt này là nền tảng để xây dựng, vận hành và gỡ lỗi chương trình mạng.
-
+**bind()** assigns a local address, **listen()** prepares a passive TCP socket, **accept()** retrieves an incoming connection, **connect()** initiates a connection to a server, and **close()** releases the socket. Once established, TCP provides a byte stream; applications must implement message framing and handle partial reads and writes. UDP uses a datagram model with **sendto()**/**recvfrom()** and does not use **listen()**/**accept()** like TCP. Grasping these differences is foundational for building, operating, and debugging network programs.

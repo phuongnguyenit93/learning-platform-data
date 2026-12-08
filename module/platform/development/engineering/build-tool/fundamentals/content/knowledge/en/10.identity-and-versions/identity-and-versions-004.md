@@ -1,39 +1,39 @@
-# Phiên bản phát hành ổn định và phiên bản đang phát triển
+# Stable Release Versions and In-Development Versions
 
-Một thư viện hoặc ứng dụng Java thường trải qua nhiều lần thay đổi trước khi được phát hành. Trong lúc phát triển, nhóm có thể cần chia sẻ bản build mới để kiểm thử, tích hợp hoặc nhận phản hồi. Khi đã phát hành, người dùng cần một phiên bản có định danh rõ ràng và có thể tải lại với cùng nội dung.
+A Java library or application typically goes through many changes before being released. During development, a team may need to share new builds for testing, integration, or feedback. Once released, users need a version with a clear identity that can be re-downloaded with identical contents.
 
-Vì vậy, dự án thường phân biệt **phiên bản đang phát triển** với **phiên bản phát hành ổn định**. Sự phân biệt này ảnh hưởng đến cách đặt version, cách xuất bản artifact, cách build tool tìm dependency và cách CI/CD quản lý bản phát hành.
+Therefore, projects commonly distinguish **in-development versions** from **stable release versions**. This distinction affects how versions are assigned, how artifacts are published, how build tools resolve dependencies, and how CI/CD manages releases.
 
-Ví dụ một chu kỳ phát triển:
+Example of a development cycle:
 
 ```text
-Đang phát triển phiên bản tiếp theo
+Developing the next version
           |
           v
      1.5.0-SNAPSHOT
           |
-          | Hoàn tất tính năng, kiểm thử và xác nhận phát hành
+          | Finish features, test, and approve release
           v
-       1.5.0
+        1.5.0
           |
-          | Bắt đầu chu kỳ tiếp theo
+          | Start the next cycle
           v
      1.6.0-SNAPSHOT
 ```
 
-`1.5.0-SNAPSHOT` biểu thị một bản phát triển đang thay đổi. `1.5.0` biểu thị phiên bản phát hành ổn định. Khi đã phát hành `1.5.0`, artifact mang định danh đó cần giữ nguyên nội dung để người dùng có thể tái lập build và tin cậy dependency.
+`1.5.0-SNAPSHOT` denotes an in-development version that is still changing. `1.5.0` denotes a stable release version. Once `1.5.0` is released, the artifact carrying that identifier must retain the exact same content so users can reproduce builds and trust the dependency.
 
-## 1. Version dùng để định danh điều gì?
+## 1. What Does a Version Identify?
 
-Build tool cần biết artifact nào đang được tạo và artifact đó thuộc phiên bản nào. Với thư viện Java, định danh thường gồm ba thành phần:
+Build tools need to know which artifact is being built and which version it belongs to. For a Java library, the identifier typically consists of three parts:
 
-- **Group:** tổ chức hoặc nhóm sở hữu, ví dụ `com.example`.
-- **Artifact:** tên thư viện hoặc module, ví dụ `payment-core`.
-- **Version:** phiên bản cụ thể, ví dụ `1.5.0`.
+- **Group:** the owning organization or group, e.g., `com.example`.
+- **Artifact:** the library or module name, e.g., `payment-core`.
+- **Version:** the specific version, e.g., `1.5.0`.
 
-Trong Maven, ba thành phần này thường được gọi là `groupId`, `artifactId` và `version`. Trong Gradle, chúng tương ứng với `group`, tên project/module và `version` khi xuất bản.
+In Maven, these three parts are commonly called `groupId`, `artifactId`, and `version`. In Gradle, they correspond to `group`, project/module name, and `version` when published.
 
-Một dependency có thể được biểu diễn như sau:
+A dependency can be represented as:
 
 ```text
 com.example:payment-core:1.5.0
@@ -43,22 +43,22 @@ com.example:payment-core:1.5.0
 +---------------------------- Group
 ```
 
-Build tool sử dụng định danh này để tìm artifact trong repository, phân biệt các phiên bản và đưa đúng JAR vào compile/runtime classpath. Khi version thay đổi, dependency được xem là một định danh khác và build tool có thể phải giải quyết artifact tương ứng.
+Build tools use this identifier to find artifacts in repositories, distinguish versions, and place the right JAR onto the compile/runtime classpath. When the version changes, the dependency is treated as a different identifier, and the build tool may have to resolve the corresponding artifact.
 
-Version của ứng dụng hoặc thư viện cũng khác với phiên bản của công cụ build. Các giá trị sau có mục đích riêng:
+An application or library version is also distinct from build tool versions. The following values each serve their own purpose:
 
-| Loại phiên bản | Ví dụ | Ý nghĩa |
+| Version Type | Example | Meaning |
 |---|---|---|
-| Phiên bản ứng dụng/thư viện | `1.5.0` | Định danh sản phẩm đang build hoặc phát hành. |
-| Phiên bản Gradle Wrapper | `8.5` trong `gradle-wrapper.properties` | Chọn phiên bản Gradle dùng để chạy build. |
-| Phiên bản JDK/toolchain | `21` | Chọn bộ công cụ Java dùng để biên dịch hoặc chạy. |
-| Phiên bản plugin | `org.springframework.boot` `3.3.x` | Chọn phiên bản plugin mở rộng quy trình build. |
+| Application/library version | `1.5.0` | Identifies the product being built or released. |
+| Gradle Wrapper version | `8.5` in `gradle-wrapper.properties` | Selects the Gradle version used to run the build. |
+| JDK/toolchain version | `21` | Selects the Java toolchain used for compiling or running. |
+| Plugin version | `org.springframework.boot` `3.3.x` | Selects the version of a plugin extending the build process. |
 
-Nâng Gradle Wrapper hoặc JDK không tự động có nghĩa ứng dụng đã tăng version phát hành. Hãy quản lý từng loại theo mục đích của nó.
+Upgrading the Gradle Wrapper or JDK does not automatically mean the application's release version has increased. Manage each type according to its purpose.
 
-## 2. Phiên bản phát hành ổn định
+## 2. Stable Release Versions
 
-Phiên bản phát hành ổn định là phiên bản đã được nhóm chấp nhận để người dùng hoặc hệ thống khác phụ thuộc vào. Ví dụ:
+A stable release version is a version accepted by the team for users or other systems to depend on. For example:
 
 ```text
 1.0.0
@@ -66,23 +66,23 @@ Phiên bản phát hành ổn định là phiên bản đã được nhóm chấ
 2.0.0
 ```
 
-Một bản stable thường có các đặc điểm:
+A stable build typically has these characteristics:
 
-- Đã qua những bước kiểm tra và phê duyệt phát hành của dự án.
-- Có định danh version rõ ràng và được công bố trong repository phát hành.
-- Artifact được xem là bất biến sau khi phát hành.
-- Có thể được dùng làm dependency lâu dài trong các dự án khác.
-- Có thể được truy vết về source commit, quy trình build và các dependency đã sử dụng.
+- Has passed the project's verification checks and release approvals.
+- Has a clear version identifier and is published to a release repository.
+- Its artifact is considered immutable after release.
+- Can be used as a long-term dependency in other projects.
+- Can be traced back to a source commit, build process, and used dependencies.
 
-Điểm quan trọng nhất là tính ổn định của định danh. Nếu `com.example:payment-core:1.5.0` đã được phát hành, không nên tải lên một JAR khác với nội dung thay đổi nhưng vẫn dùng đúng tọa độ đó. Một nhóm build hôm nay và một nhóm build tháng sau phải nhận được cùng artifact khi yêu cầu cùng phiên bản release.
+The most important aspect is identifier stability. Once `com.example:payment-core:1.5.0` is released, you should not upload another JAR with modified contents under those exact same coordinates. A team building today and a team building next month must receive the exact same artifact when requesting the same release version.
 
-Nếu phát hiện lỗi trong phiên bản đã phát hành, hãy sửa mã nguồn rồi tạo version mới theo chính sách versioning của dự án, ví dụ `1.5.1`. Việc ghi đè artifact release cũ làm mất khả năng tái lập và có thể khiến cache của người dùng giữ nội dung khác với repository.
+If a bug is discovered in an already released version, fix the source code and create a new version according to the project's versioning policy, such as `1.5.1`. Overwriting an old release artifact breaks reproducibility and can leave users' caches holding different contents from the repository.
 
-## 3. Phiên bản đang phát triển
+## 3. In-Development Versions
 
-Phiên bản đang phát triển đại diện cho mã nguồn chưa được chốt thành một bản phát hành ổn định. Nhóm có thể build và chia sẻ nhiều lần trong cùng chu kỳ phát triển.
+An in-development version represents source code that has not yet been finalized into a stable release. A team can build and share it multiple times within the same development cycle.
 
-Ví dụ:
+For example:
 
 ```text
 1.5.0-SNAPSHOT
@@ -91,40 +91,40 @@ Ví dụ:
 1.5.0-rc.1
 ```
 
-Các dạng version trên không hoàn toàn đồng nghĩa:
+The version formats above are not completely synonymous:
 
-- `1.5.0-SNAPSHOT` thường được dùng theo quy ước Maven cho bản snapshot đang phát triển.
-- `1.5.0-alpha.1` thường biểu thị bản thử nghiệm sớm.
-- `1.5.0-beta.2` thường biểu thị bản beta, đã có thêm tính năng nhưng vẫn đang kiểm chứng.
-- `1.5.0-rc.1` thường là release candidate, ứng viên phát hành cần được xác nhận.
+- `1.5.0-SNAPSHOT` is typically used under Maven conventions for an actively developed snapshot build.
+- `1.5.0-alpha.1` typically denotes an early experimental build.
+- `1.5.0-beta.2` typically denotes a beta build, containing more features while still under verification.
+- `1.5.0-rc.1` typically denotes a release candidate awaiting confirmation before release.
 
-Những hậu tố `alpha`, `beta`, `rc` là quy ước phổ biến trong quản lý phiên bản. Dự án cần công bố ý nghĩa cụ thể của chúng để người dùng biết mức độ sẵn sàng. Một bản `rc` có thể được xem là gần phát hành nhưng vẫn chưa phải stable release.
+Suffixes like `alpha`, `beta`, and `rc` are common versioning conventions. Projects should publish their specific meanings so users know the level of readiness. An `rc` build may be considered close to release, yet it is still not a stable release.
 
-Trong quá trình phát triển, cùng một nhánh version có thể được build nhiều lần. Nếu repository cho phép thay đổi artifact cùng một tọa độ snapshot, người dùng có thể nhận nội dung mới sau khi build tool làm mới metadata hoặc hết thời gian cache. Điều này thuận tiện cho tích hợp liên tục nhưng khiến snapshot không phù hợp làm dependency ổn định dài hạn.
+During development, the same version line may be built repeatedly. If a repository allows updating the artifact under the same snapshot coordinates, users can receive new contents after the build tool refreshes metadata or cache timeouts expire. This is convenient for continuous integration, yet makes snapshots unsuitable as long-term stable dependencies.
 
-## 4. Quy ước Semantic Versioning
+## 4. Semantic Versioning Convention
 
-Một quy ước phổ biến để đặt version là Semantic Versioning (SemVer). Dạng cơ bản:
+A popular convention for assigning versions is Semantic Versioning (SemVer). Basic format:
 
 ```text
 MAJOR.MINOR.PATCH
 ```
 
-Ví dụ `2.4.1` gồm:
+For example, `2.4.1` consists of:
 
-- `MAJOR = 2`: tăng khi có thay đổi không tương thích với API hoặc hợp đồng công khai theo chính sách của dự án.
-- `MINOR = 4`: tăng khi bổ sung chức năng tương thích ngược.
-- `PATCH = 1`: tăng khi sửa lỗi tương thích ngược.
+- `MAJOR = 2`: incremented for changes incompatible with the public API or contract per the project's policy.
+- `MINOR = 4`: incremented when adding backward-compatible functionality.
+- `PATCH = 1`: incremented for backward-compatible bug fixes.
 
-Ví dụ minh họa một thư viện có API công khai:
+Illustration for a library with a public API:
 
-| Thay đổi | Version trước | Version sau |
+| Change | Previous Version | Next Version |
 |---|---:|---:|
-| Sửa lỗi không làm thay đổi API công khai | `2.4.1` | `2.4.2` |
-| Thêm method mới mà vẫn tương thích | `2.4.2` | `2.5.0` |
-| Xóa hoặc đổi chữ ký method công khai gây không tương thích | `2.5.0` | `3.0.0` |
+| Fix a bug without changing the public API | `2.4.1` | `2.4.2` |
+| Add a new method while remaining compatible | `2.4.2` | `2.5.0` |
+| Remove or alter a public method signature breaking compatibility | `2.5.0` | `3.0.0` |
 
-SemVer còn hỗ trợ nhãn prerelease:
+SemVer also supports pre-release labels:
 
 ```text
 2.5.0-alpha.1
@@ -133,23 +133,23 @@ SemVer còn hỗ trợ nhãn prerelease:
 2.5.0
 ```
 
-Theo quy tắc precedence của SemVer, bản phát hành không có nhãn prerelease có độ ưu tiên cao hơn các bản prerelease cùng `MAJOR.MINOR.PATCH`. Trong chuỗi prerelease, các định danh được so sánh theo quy tắc SemVer; ví dụ `alpha` đứng trước `beta`, rồi đến `rc` nếu các nhóm dự án dùng thứ tự đó.
+Under SemVer precedence rules, a release without a pre-release label has higher precedence than pre-releases sharing the same `MAJOR.MINOR.PATCH`. Within pre-release strings, identifiers are compared according to SemVer rules; for instance, `alpha` precedes `beta`, followed by `rc` when project teams follow that ordering.
 
-SemVer mô tả ý nghĩa của version dựa trên API công khai. Nó không tự kiểm tra thay đổi mã nguồn và không tự quyết định version cho bạn. Nhóm phát triển phải đánh giá thay đổi và chọn số version phù hợp.
+SemVer describes the meaning of a version based on the public API. It does not automatically inspect source changes or choose versions for you. The development team must evaluate changes and select the appropriate version number.
 
-### Trước phiên bản 1.0.0
+### Before Version 1.0.0
 
-Trong SemVer, các version `0.y.z` biểu thị giai đoạn phát triển ban đầu; API có thể thay đổi. Dự án nên mô tả rõ mức độ ổn định của API trước khi phát hành `1.0.0`.
+In SemVer, `0.y.z` versions denote the initial development phase; the API may change. Projects should clearly state the API stability level before releasing `1.0.0`.
 
-### Không phải mọi công cụ đều so sánh version giống hệt SemVer
+### Not All Tools Compare Versions Identically to SemVer
 
-Maven và Gradle có cơ chế phân tích, so sánh và chọn version riêng cho dependency. Không nên dựa vào các chuỗi version tùy biến phức tạp hoặc giả định mọi công cụ đều áp dụng toàn bộ quy tắc SemVer giống nhau. Nếu cần hành vi dễ dự đoán, hãy dùng dạng version phổ biến, version cụ thể và chính sách rõ ràng của repository.
+Maven and Gradle have their own mechanisms for parsing, comparing, and selecting dependency versions. Do not rely on complex custom version strings or assume every tool applies all SemVer rules identically. When predictable behavior is required, use standard version formats, explicit versions, and clear repository policies.
 
-## 5. Maven: phiên bản `SNAPSHOT` và phiên bản release
+## 5. Maven: `SNAPSHOT` Versions and Release Versions
 
-Maven có quy ước nổi bật để phân biệt bản phát triển và bản release: hậu tố `-SNAPSHOT`.
+Maven has a well-known convention for distinguishing development builds from release builds: the `-SNAPSHOT` suffix.
 
-Ví dụ trong `pom.xml`:
+Example in `pom.xml`:
 
 ```xml
 <project>
@@ -161,17 +161,17 @@ Ví dụ trong `pom.xml`:
 </project>
 ```
 
-Version `1.5.0-SNAPSHOT` cho biết artifact đang được phát triển. Sau khi chốt phát hành, version được đổi thành:
+Version `1.5.0-SNAPSHOT` indicates the artifact is under development. Once the release is finalized, the version is changed to:
 
 ```xml
 <version>1.5.0</version>
 ```
 
-### Snapshot repository và release repository
+### Snapshot Repositories and Release Repositories
 
-Repository Maven có thể được cấu hình để quản lý riêng snapshot và release. Snapshot repository chấp nhận các phiên bản phát triển có thể được cập nhật. Release repository thường chỉ chấp nhận version phát hành và không cho ghi đè artifact đã tồn tại.
+Maven repositories can be configured to manage snapshots and releases separately. A snapshot repository accepts updatable development versions. A release repository typically accepts only release versions and forbids overwriting existing artifacts.
 
-Một cấu hình `distributionManagement` minh họa:
+An illustrative `distributionManagement` configuration:
 
 ```xml
 <distributionManagement>
@@ -187,56 +187,56 @@ Một cấu hình `distributionManagement` minh họa:
 </distributionManagement>
 ```
 
-Các URL trên chỉ là địa chỉ minh họa; thay bằng repository của tổ chức. Thông tin đăng nhập thường được khai báo trong `settings.xml` với `server/id` khớp `company-releases` hoặc `company-snapshots`, không đưa mật khẩu vào `pom.xml` được commit.
+The URLs above are illustrative addresses; replace them with your organization's repositories. Credentials are typically declared in `settings.xml` with `server/id` matching `company-releases` or `company-snapshots`, without placing passwords in a committed `pom.xml`.
 
-Khi chạy `mvn deploy`, Maven Deploy Plugin xuất bản artifact vào repository đã cấu hình. Với version có hậu tố `-SNAPSHOT`, Maven sử dụng `snapshotRepository`; với version release, Maven sử dụng `repository`.
+When running `mvn deploy`, the Maven Deploy Plugin publishes the artifact to the configured repository. For versions with the `-SNAPSHOT` suffix, Maven uses `snapshotRepository`; for release versions, Maven uses `repository`.
 
-### Snapshot timestamped
+### Timestamped Snapshots
 
-Trong repository Maven từ xa, snapshot thường được lưu bằng tên artifact có timestamp và build number. Ví dụ một version logic `1.5.0-SNAPSHOT` có thể được lưu thành một bản cụ thể như:
+In remote Maven repositories, snapshots are usually stored with artifact names containing a timestamp and build number. For example, a logical version `1.5.0-SNAPSHOT` may be stored as a specific build such as:
 
 ```text
 payment-core-1.5.0-20261113.061500-4.jar
 ```
 
-Repository duy trì metadata để ánh xạ version `1.5.0-SNAPSHOT` đến snapshot cụ thể mới nhất theo quy tắc của repository. Người dùng khai báo dependency bằng version logic `1.5.0-SNAPSHOT`; Maven tra metadata để tìm bản snapshot tương ứng.
+The repository maintains metadata to map version `1.5.0-SNAPSHOT` to the latest specific snapshot according to repository rules. Users declare the dependency with the logical version `1.5.0-SNAPSHOT`; Maven consults metadata to locate the corresponding snapshot.
 
-Timestamp giúp repository lưu nhiều lần deploy snapshot mà không phải ghi đè trực tiếp cùng một tệp vật lý. Tuy vậy, từ góc nhìn người dùng, tọa độ `1.5.0-SNAPSHOT` vẫn là một dependency có thể thay đổi theo thời gian.
+Timestamps allow the repository to store multiple snapshot deployments without directly overwriting the same physical file. Even so, from a user's perspective, the `1.5.0-SNAPSHOT` coordinates still represent a dependency whose contents can change over time.
 
-### Local install và remote deploy
+### Local Install vs. Remote Deploy
 
-Hai lệnh sau có mục đích khác nhau:
+These two commands serve different purposes:
 
 ```shell
 mvn install
 mvn deploy
 ```
 
-- `mvn install` chạy lifecycle đến `install` và đưa artifact vào local Maven repository của máy, thường là `~/.m2/repository`.
-- `mvn deploy` chạy đến phase `deploy` và xuất bản artifact lên remote repository đã cấu hình.
+- `mvn install` runs the lifecycle through `install` and places the artifact in the machine's local Maven repository, typically `~/.m2/repository`.
+- `mvn deploy` runs through the `deploy` phase and publishes the artifact to the configured remote repository.
 
-Việc cài vào local repository chỉ giúp các dự án trên máy đó tham chiếu artifact. Nó không có nghĩa thư viện đã được chia sẻ với đồng đội hoặc CI.
+Installing into the local repository only allows projects on that machine to reference the artifact. It does not mean the library has been shared with teammates or CI.
 
-## 6. Gradle: khai báo version của project
+## 6. Gradle: Declaring Project Versions
 
-Gradle cho phép đặt `group` và `version` trong build script:
+Gradle allows setting `group` and `version` in the build script:
 
 ```groovy
 group = 'com.example'
 version = '1.5.0-SNAPSHOT'
 ```
 
-Các giá trị này là metadata của project và được dùng bởi những plugin/task xuất bản hoặc đóng gói. Ví dụ, JAR được tạo bởi Java plugin thường có tên chứa project name và version:
+These values are project metadata and are used by publishing or packaging plugins and tasks. For example, a JAR created by the Java plugin usually has a name containing the project name and version:
 
 ```text
 build/libs/payment-core-1.5.0-SNAPSHOT.jar
 ```
 
-Tên chính xác còn phụ thuộc `archivesName`, `archiveVersion`, cấu hình archive và plugin.
+The exact name also depends on `archivesName`, `archiveVersion`, archive settings, and plugins.
 
-### Đưa version vào thuộc tính build
+### Parameterizing Version via Build Properties
 
-Để dễ thay đổi version trong CI, có thể đọc một Gradle project property:
+To make changing versions in CI easier, you can read a Gradle project property:
 
 ```groovy
 group = 'com.example'
@@ -245,41 +245,41 @@ version = providers.gradleProperty('releaseVersion')
     .get()
 ```
 
-Trong `gradle.properties`:
+In `gradle.properties`:
 
 ```properties
 releaseVersion=1.5.0-SNAPSHOT
 ```
 
-Hoặc truyền giá trị khi chạy:
+Or pass the value at invocation time:
 
 ```shell
 ./gradlew build -PreleaseVersion=1.5.0
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 .\gradlew.bat build -PreleaseVersion=1.5.0
 ```
 
-Nếu dùng thuộc tính theo môi trường hoặc CI, hãy xác định rõ nguồn version được ưu tiên. Tránh để cùng lúc nhiều file và biến môi trường có thể đặt các version khác nhau mà không có quy tắc rõ ràng.
+If using properties by environment or CI, clearly define which version source takes precedence. Avoid having multiple files and environment variables setting different versions simultaneously without clear rules.
 
-### Xem version hiện tại
+### Viewing the Current Version
 
-Gradle có thể hiển thị các thuộc tính của project:
+Gradle can display project properties:
 
 ```shell
 ./gradlew properties
 ```
 
-Tìm các dòng `group`, `name` và `version` trong kết quả. Với build nhiều module, có thể xem riêng một project bằng cách gọi task tương ứng theo đường dẫn project, hoặc thêm task in metadata nếu dự án cần báo cáo version cho tất cả module.
+Look for the `group`, `name`, and `version` lines in the output. In multi-module builds, you can inspect a single project by invoking the corresponding task with its project path, or add a task that prints metadata if the project needs a version report across all modules.
 
-## 7. Gradle và dependency thay đổi (changing modules)
+## 7. Gradle and Changing Dependencies (Changing Modules)
 
-Gradle quản lý cache dependency để tránh tải lại metadata và artifact ở mọi lần build. Tuy nhiên, một dependency có thể thay đổi nội dung dù tọa độ version không đổi. Đây là trường hợp của module được xem là *changing*; Maven SNAPSHOT được Gradle nhận diện như một dạng dependency thay đổi khi phân giải từ Maven repository.
+Gradle manages a dependency cache to avoid re-downloading metadata and artifacts on every build. However, a dependency can change contents even when its version coordinates remain unchanged. This is the case for modules treated as *changing*; Maven SNAPSHOTs are recognized by Gradle as a kind of changing dependency when resolved from Maven repositories.
 
-Ví dụ dependency:
+Example dependency:
 
 ```groovy
 dependencies {
@@ -287,19 +287,19 @@ dependencies {
 }
 ```
 
-Nếu nhóm vừa deploy một snapshot mới lên repository, Gradle có thể vẫn dùng metadata hoặc artifact đã cache trong khoảng thời gian cache policy cho phép. Vì vậy, người phát triển đôi khi cần làm mới dependency để nhận snapshot mới.
+If a team has just deployed a new snapshot to the repository, Gradle might still use cached metadata or artifacts for as long as the cache policy permits. Therefore, developers sometimes need to refresh dependencies to receive the new snapshot.
 
-Chạy:
+Run:
 
 ```shell
 ./gradlew build --refresh-dependencies
 ```
 
-`--refresh-dependencies` yêu cầu Gradle làm mới quá trình phân giải dependency. Nó không có nghĩa mọi tệp đều luôn được tải lại nguyên trạng; Gradle vẫn có thể kiểm tra metadata và nội dung để quyết định cần tải gì.
+`--refresh-dependencies` instructs Gradle to refresh dependency resolution. It does not mean every file is always re-downloaded from scratch; Gradle can still verify metadata and contents to decide what needs downloading.
 
-### Thay đổi thời gian cache cho changing modules
+### Changing Cache Duration for Changing Modules
 
-Có thể cấu hình thời gian cache cho dependency thay đổi:
+You can configure the cache duration for changing dependencies:
 
 ```groovy
 configurations.configureEach {
@@ -307,13 +307,13 @@ configurations.configureEach {
 }
 ```
 
-Ví dụ trên yêu cầu Gradle không giữ kết quả changing module trong khoảng thời gian cache thông thường. Điều này có thể hữu ích khi phát triển với snapshot cập nhật liên tục, nhưng làm tăng số lần kiểm tra repository và có thể làm build chậm hơn hoặc phụ thuộc mạng nhiều hơn.
+The example above tells Gradle not to retain changing module results for the normal cache duration. This can be useful during development with continuously updated snapshots, though it increases repository checks and can make builds slower or more network-dependent.
 
-Không nên tùy tiện tắt cache cho mọi dependency trong build dùng chung. Hãy chọn chính sách phù hợp với môi trường phát triển, CI và khả năng sẵn sàng của repository.
+Do not indiscriminately disable caching for all dependencies in shared builds. Choose a policy suited to your development environment, CI, and repository availability.
 
-## 8. Xuất bản artifact bằng Gradle
+## 8. Publishing Artifacts with Gradle
 
-Gradle không tự áp đặt quy trình release/snapshot cho mọi dự án. Plugin xuất bản và cấu hình repository quyết định artifact được gửi đi đâu. Với Maven Publish Plugin, một dự án Java có thể khai báo publication như sau:
+Gradle does not enforce a single release/snapshot workflow for every project. Publishing plugins and repository configurations determine where artifacts are sent. With the Maven Publish Plugin, a Java project can declare a publication as follows:
 
 ```groovy
 plugins {
@@ -344,105 +344,105 @@ publishing {
 }
 ```
 
-Các URL là ví dụ và cần được thay bằng repository thực tế. Cấu hình trên chọn đích xuất bản dựa trên hậu tố version. Repository đích cũng cần có chính sách cho phép snapshot hoặc release tương ứng.
+The URLs are examples and should be replaced with actual repositories. The configuration above selects the publish destination based on the version suffix. The target repository must also have policies allowing snapshots or releases accordingly.
 
-Gradle tạo các task xuất bản theo publication và repository đã khai báo. Có thể xem các task bằng:
+Gradle generates publish tasks based on declared publications and repositories. You can view the tasks with:
 
 ```shell
 ./gradlew tasks --all
 ```
 
-Với publication tên `mavenJava` và repository tên `internal`, các task thường có tên tương tự:
+With publication named `mavenJava` and repository named `internal`, the task typically has a name like:
 
 ```shell
 ./gradlew publishMavenJavaPublicationToInternalRepository
 ```
 
-Để xuất bản vào local Maven repository:
+To publish to the local Maven repository:
 
 ```shell
 ./gradlew publishToMavenLocal
 ```
 
-Task cụ thể phụ thuộc tên publication, repository và plugin đã cấu hình. Hãy kiểm tra task list của chính dự án trước khi gọi.
+Exact task names depend on publication names, repository names, and configured plugins. Check your own project's task list before invoking them.
 
-Thông tin xác thực repository nên được truyền qua Gradle properties, biến môi trường hoặc secret của CI. Không ghi token hoặc mật khẩu trực tiếp vào build script hay file được commit.
+Repository credentials should be supplied via Gradle properties, environment variables, or CI secrets. Do not write tokens or passwords directly in build scripts or committed files.
 
-## 9. Quy trình chuyển từ development sang stable release
+## 9. Workflow for Transitioning from Development to Stable Release
 
-Một quy trình release thường có các bước sau:
+A release workflow typically includes the following steps:
 
 ```text
-Mã nguồn đang phát triển
+Source code in development
           |
           v
-Version development
+Development version
           |
           v
-Build + unit test + integration test
+Build + unit tests + integration tests
           |
           v
-Kiểm tra artifact và metadata
+Verify artifacts and metadata
           |
           v
-Chốt version release
+Finalize release version
           |
           v
-Build từ source commit đã xác định
+Build from identified source commit
           |
           v
-Publish vào release repository
+Publish to release repository
           |
           v
-Tạo tag và ghi release notes
+Create tag and write release notes
           |
           v
-Tăng version cho chu kỳ tiếp theo
+Increment version for the next cycle
 ```
 
-Các bước cụ thể tùy quy trình của tổ chức, nhưng nên bảo đảm:
+Exact steps vary by organization workflow, but you should ensure:
 
-1. **Chọn version trước khi build release:** version trong source, manifest, POM và artifact cần nhất quán.
-2. **Xác định source commit:** có thể truy ngược artifact về commit đã tạo ra nó.
-3. **Chạy các kiểm tra bắt buộc:** test, kiểm tra tương thích, kiểm tra bảo mật hoặc các bước phê duyệt của dự án.
-4. **Kiểm tra artifact:** xác nhận tên, version, manifest, dependency metadata và nội dung gói.
-5. **Publish một lần vào release repository:** repository nên từ chối ghi đè version release đã tồn tại.
-6. **Gắn tag và ghi chú phát hành:** giúp nhóm và người dùng tìm lại source, thay đổi và artifact.
-7. **Chuyển sang version phát triển tiếp theo:** ví dụ sau `1.5.0` thì bắt đầu `1.6.0-SNAPSHOT` theo kế hoạch.
+1. **Choose the version before building the release:** versions in source, manifest, POM, and artifacts must be consistent.
+2. **Identify the source commit:** artifacts can be traced back to the commit that produced them.
+3. **Run mandatory checks:** tests, compatibility checks, security checks, or project approval steps.
+4. **Verify artifacts:** confirm name, version, manifest, dependency metadata, and package contents.
+5. **Publish once to the release repository:** the repository should reject overwriting an existing release version.
+6. **Tag and write release notes:** help the team and users find the source, changes, and artifacts.
+7. **Move to the next development version:** for example, after `1.5.0`, begin `1.6.0-SNAPSHOT` according to plan.
 
-Với Maven, một quy trình release có thể đổi `1.5.0-SNAPSHOT` thành `1.5.0`, deploy bản release, sau đó cập nhật POM lên `1.6.0-SNAPSHOT`. Có thể dùng Maven Release Plugin hoặc quy trình CI riêng để tự động hóa, nhưng cần hiểu các thay đổi mà plugin thực hiện với SCM và POM.
+With Maven, a release workflow might change `1.5.0-SNAPSHOT` to `1.5.0`, deploy the release, and then update the POM to `1.6.0-SNAPSHOT`. You can use the Maven Release Plugin or a custom CI pipeline to automate this, while understanding the changes the plugin makes to SCM and POMs.
 
-Với Gradle, nhóm có thể truyền `releaseVersion` từ pipeline, tạo artifact từ commit/tag đã xác định và publish đến release repository. Sau khi phát hành, cập nhật version phát triển tiếp theo trong source hoặc cấu hình version của pipeline.
+With Gradle, teams can pass `releaseVersion` from the pipeline, produce artifacts from a specific commit/tag, and publish to the release repository. After releasing, update the next development version in source or pipeline version configuration.
 
-## 10. Vì sao không nên ghi đè một version release?
+## 10. Why Should You Not Overwrite a Release Version?
 
-Giả sử hai lần build tạo ra:
+Suppose two builds produce:
 
 ```text
 com.example:payment-core:1.5.0
 ```
 
-Lần thứ nhất chứa nội dung A. Sau đó một người tải lên nội dung B với cùng group, artifact và version. Từ thời điểm đó, cùng một dependency declaration có thể cho kết quả khác nhau tùy repository, cache hoặc thời điểm build.
+The first contains content A. Later, someone uploads content B under the same group, artifact, and version. From that point on, the same dependency declaration can produce different results depending on the repository, cache, or build timing.
 
-Hệ quả có thể gồm:
+Potential consequences include:
 
-- Build không còn tái lập được từ cùng source declaration.
-- Máy của lập trình viên và CI có thể giữ hai nội dung khác nhau trong cache.
-- SBOM, kiểm tra lỗ hổng và báo cáo phát hành không còn trỏ đến một artifact duy nhất.
-- Người dùng không thể xác định chắc chắn JAR nào đã được kiểm thử hoặc triển khai.
-- Việc rollback trở nên khó khăn vì version cũ không còn đại diện cho cùng nội dung.
+- Builds are no longer reproducible from the same source declarations.
+- Developer machines and CI can hold two different contents in their caches.
+- SBOMs, vulnerability scans, and release reports no longer point to a single artifact.
+- Users cannot be certain which JAR was tested or deployed.
+- Rollbacks become difficult because the old version no longer represents the same content.
 
-Vì vậy, release repository thường áp dụng chính sách immutability: một tọa độ release đã tồn tại thì không được ghi đè. Nếu cần phát hành lại sau khi sửa lỗi, hãy tăng version, ví dụ `1.5.1`, và ghi rõ thay đổi.
+Therefore, release repositories typically enforce an immutability policy: existing release coordinates cannot be overwritten. If you need to re-release after a bug fix, bump the version, such as `1.5.1`, and document the changes clearly.
 
-Snapshot repository có thể cho phép cập nhật cùng version logic vì mục đích của snapshot là phục vụ quá trình phát triển. Dù vậy, CI vẫn nên lưu lại timestamp, build number, commit SHA hoặc checksum để biết chính xác bản snapshot nào đã được kiểm thử.
+Snapshot repositories can allow updates to the same logical version because snapshots exist to serve ongoing development. Even so, CI should still record timestamps, build numbers, commit SHAs, or checksums to know exactly which snapshot build was tested.
 
-## 11. Ảnh hưởng đến dependency và tính tái lập của build
+## 11. Impact on Dependencies and Build Reproducibility
 
-Khi một dự án phụ thuộc vào thư viện khác, version khai báo quyết định artifact mà build tool cần phân giải.
+When a project depends on another library, the declared version determines which artifact the build tool needs to resolve.
 
-### Dùng version cụ thể cho dependency ổn định
+### Using Specific Versions for Stable Dependencies
 
-Ví dụ Gradle:
+Gradle example:
 
 ```groovy
 dependencies {
@@ -450,7 +450,7 @@ dependencies {
 }
 ```
 
-Ví dụ Maven:
+Maven example:
 
 ```xml
 <dependency>
@@ -460,11 +460,11 @@ Ví dụ Maven:
 </dependency>
 ```
 
-Khai báo version cụ thể giúp dependency có định danh rõ ràng. Để build có thể tái lập tốt hơn, còn cần quản lý repository, metadata, dependency bắc cầu, plugin, JDK và các đầu vào khác.
+Declaring a specific version gives the dependency a clear identity. To make builds even more reproducible, you also need to manage repositories, metadata, transitive dependencies, plugins, JDKs, and other inputs.
 
-### Tránh version động trong build cần tái lập
+### Avoiding Dynamic Versions in Builds Requiring Reproducibility
 
-Ví dụ Gradle:
+Gradle example:
 
 ```groovy
 dependencies {
@@ -472,13 +472,13 @@ dependencies {
 }
 ```
 
-`1.+` là version động: Gradle có thể chọn một phiên bản phù hợp mới hơn theo metadata repository và cache policy. Một build chạy hôm nay và ngày mai có thể chọn version khác dù mã nguồn của dự án không đổi.
+`1.+` is a dynamic version: Gradle can pick a newer matching version depending on repository metadata and cache policies. A build run today and one run tomorrow can pick different versions even though the project's source code has not changed.
 
-Các dạng như `latest.release`, version range của Maven hoặc wildcard tương tự cũng có thể làm kết quả phân giải thay đổi theo thời gian. Chúng có thể hữu ích trong một số quy trình cập nhật dependency có kiểm soát, nhưng không phù hợp nếu muốn mọi lần build tự động chọn chính xác cùng một dependency.
+Forms such as `latest.release`, Maven version ranges, or similar wildcards can also cause resolution results to change over time. They can be useful in controlled dependency update workflows, but are unsuitable when you want every build to automatically select the exact same dependency.
 
-### Dependency locking
+### Dependency Locking
 
-Gradle hỗ trợ dependency locking để ghi lại version đã được phân giải cho các configuration được bật khóa. Ví dụ:
+Gradle supports dependency locking to record resolved versions for configurations where locking is enabled. For example:
 
 ```groovy
 dependencyLocking {
@@ -486,69 +486,69 @@ dependencyLocking {
 }
 ```
 
-Sau khi cấu hình locking, dự án có thể ghi lock state bằng các task/cách chạy phù hợp với phiên bản Gradle đang dùng. Lock file giúp giữ version đã chọn ổn định giữa các lần build. Nó không biến một snapshot thành artifact bất biến; nếu cùng version snapshot thay đổi nội dung, việc quản lý cache và repository vẫn rất quan trọng.
+After configuring locking, the project can write lock state using tasks/invocations appropriate for the Gradle version in use. Lock files keep selected versions stable across builds. They do not turn a snapshot into an immutable artifact; if the same snapshot version changes contents, cache and repository management remain crucial.
 
-Maven cũng có các cơ chế quản lý dependency qua version cụ thể, dependency management và plugin hỗ trợ lock/flatten theo nhu cầu dự án. Cốt lõi là phải có chính sách rõ ràng về version được phép thay đổi và cách cập nhật chúng.
+Maven also has mechanisms to manage dependencies via exact versions, dependency management, and plugins supporting locking/flattening according to project needs. The core requirement is having a clear policy on which versions may change and how they are updated.
 
-## 12. Phân biệt các dạng version thường gặp
+## 12. Distinguishing Common Version Forms
 
-| Dạng version | Ví dụ | Mục đích thường gặp | Tính chất |
+| Version Type | Example | Common Purpose | Characteristics |
 |---|---|---|---|
-| Stable release | `1.5.0` | Phát hành chính thức | Artifact cần bất biến. |
-| Patch release | `1.5.1` | Sửa lỗi tương thích ngược | Một release mới với định danh mới. |
-| Minor release | `1.6.0` | Bổ sung chức năng tương thích ngược | Một release mới với định danh mới. |
-| Major release | `2.0.0` | Thay đổi không tương thích | Có thể cần migration. |
-| Maven snapshot | `1.6.0-SNAPSHOT` | Bản phát triển liên tục | Có thể được cập nhật. |
-| Alpha | `1.6.0-alpha.1` | Thử nghiệm sớm | Prerelease, chưa ổn định. |
-| Beta | `1.6.0-beta.1` | Kiểm thử rộng hơn | Prerelease, còn có thể thay đổi. |
-| Release candidate | `1.6.0-rc.1` | Ứng viên phát hành | Chờ xác nhận trước stable release. |
+| Stable release | `1.5.0` | Official release | Artifact should be immutable. |
+| Patch release | `1.5.1` | Backward-compatible bug fix | A new release with a new identifier. |
+| Minor release | `1.6.0` | Backward-compatible feature addition | A new release with a new identifier. |
+| Major release | `2.0.0` | Incompatible changes | May require migration. |
+| Maven snapshot | `1.6.0-SNAPSHOT` | Continuous development build | Can be updated. |
+| Alpha | `1.6.0-alpha.1` | Early testing | Pre-release, unstable. |
+| Beta | `1.6.0-beta.1` | Broader testing | Pre-release, still subject to change. |
+| Release candidate | `1.6.0-rc.1` | Release candidate | Awaiting confirmation before stable release. |
 
-Không nên dùng các nhãn trên tùy tiện. Hãy thống nhất chính sách trong dự án: version nào được đưa vào snapshot repository, version nào được phép xuất bản release, ai phê duyệt và khi nào một candidate được chuyển thành stable.
+Do not use these labels arbitrarily. Agree on a project policy: which versions go to the snapshot repository, which versions may be published as releases, who approves them, and when a candidate transitions to stable.
 
-## 13. Những lỗi và nhầm lẫn thường gặp
+## 13. Common Errors and Misunderstandings
 
-| Biểu hiện hoặc nhầm lẫn | Nguyên nhân | Cách xử lý |
+| Symptom or Misunderstanding | Cause | How to Handle |
 |---|---|---|
-| Đã deploy snapshot mới nhưng Gradle vẫn dùng nội dung cũ | Metadata hoặc artifact còn trong cache theo chính sách changing module. | Dùng `--refresh-dependencies`, kiểm tra repository metadata và cache policy. |
-| `mvn deploy` không tìm thấy repository | Chưa cấu hình `distributionManagement` hoặc cấu hình profile không được kích hoạt. | Kiểm tra `pom.xml`, active profile và repository id. |
-| Maven deploy báo lỗi xác thực | `server/id` trong `settings.xml` không khớp repository id hoặc credentials sai. | Kiểm tra cấu hình đăng nhập ngoài POM và quyền của tài khoản. |
-| Gradle publish không có task mong muốn | Chưa áp dụng `maven-publish`, publication hoặc repository chưa được khai báo. | Kiểm tra plugin và danh sách task bằng `tasks --all`. |
-| Release repository từ chối publish | Version đã tồn tại hoặc repository không cho ghi đè. | Tăng version và tạo release mới theo chính sách. |
-| Hai máy build cùng version nhưng có JAR khác nhau | Version release bị ghi đè, snapshot thay đổi hoặc đầu vào build khác nhau. | Kiểm tra checksum, commit, cache và chính sách immutability. |
-| Version trong tên JAR khác version mong đợi | Project version, archive version hoặc cấu hình plugin bị đặt ở nhiều nơi. | Kiểm tra `group`, `version`, archive task và metadata publication. |
-| Tăng Gradle version nhưng artifact version không đổi | Nhầm phiên bản build tool với version ứng dụng. | Quản lý wrapper/toolchain và project version độc lập. |
-| Dùng `1.+` khiến build chọn bản mới bất ngờ | Version động được phân giải theo metadata và cache. | Dùng version cụ thể hoặc dependency locking. |
+| Deployed a new snapshot, yet Gradle still uses old content | Metadata or artifact remains in cache per changing module policy. | Use `--refresh-dependencies`, check repository metadata and cache policy. |
+| `mvn deploy` cannot find repository | `distributionManagement` not configured or configuration profile not activated. | Check `pom.xml`, active profiles, and repository IDs. |
+| Maven deploy fails authentication | `server/id` in `settings.xml` does not match repository ID or credentials are wrong. | Check login configuration outside the POM and account permissions. |
+| Gradle publish lacks expected task | `maven-publish` not applied, or publication/repository not declared. | Check plugins and task list with `tasks --all`. |
+| Release repository rejects publish | Version already exists or repository forbids overwrites. | Increment version and create a new release per policy. |
+| Two machines build the same version yet get different JARs | Release version was overwritten, snapshot changed, or build inputs differ. | Check checksums, commits, caches, and immutability policies. |
+| Version in JAR filename differs from expected version | Project version, archive version, or plugin config set in multiple places. | Check `group`, `version`, archive tasks, and publication metadata. |
+| Bumped Gradle version but artifact version stayed the same | Confusing build tool version with application version. | Manage wrapper/toolchain and project version independently. |
+| Using `1.+` causes build to pick unexpected newer version | Dynamic version resolved based on metadata and cache. | Use specific versions or dependency locking. |
 
-## 14. Quy trình kiểm tra version trước khi publish
+## 14. Pre-Publish Version Verification Workflow
 
-Trước khi xuất bản một artifact, hãy xác nhận các điểm sau trong quy trình phát triển của dự án:
+Before publishing an artifact, confirm these items in the project's development workflow:
 
-1. `group`, `artifact` và `version` đúng với module cần phát hành.
-2. Version đang là snapshot/prerelease hay stable theo đúng trạng thái của source.
-3. Version trong POM, metadata publication, tên archive và thông tin manifest nhất quán.
-4. Release version chưa được sử dụng trong repository đích.
-5. Build được tạo từ commit đã xác định và các kiểm tra bắt buộc đã hoàn tất.
-6. Dependency version được phân giải theo chính sách đã thống nhất.
-7. Artifact có thể được tải lại và checksum được lưu nếu quy trình yêu cầu.
-8. Credentials được cung cấp từ môi trường/secret và không nằm trong repository.
-9. Release notes, tag và thông tin truy vết được cập nhật.
-10. Version phát triển tiếp theo được chuẩn bị sau khi release hoàn tất.
+1. `group`, `artifact`, and `version` match the module to release.
+2. Version is snapshot/prerelease or stable matching the state of the source.
+3. Versions in POM, publication metadata, archive name, and manifest information are consistent.
+4. The release version has not already been used in the target repository.
+5. The build was created from an identified commit and mandatory checks passed.
+6. Dependency versions are resolved according to agreed policy.
+7. The artifact can be re-downloaded and checksums are stored if required by policy.
+8. Credentials are supplied from environment/secrets and are not in the repository.
+9. Release notes, tags, and traceability information are updated.
+10. The next development version is prepared after the release completes.
 
-Đây là quy trình vận hành cần được tự động hóa phù hợp với dự án. Bản thân việc đổi chuỗi `1.5.0-SNAPSHOT` thành `1.5.0` chưa đủ để bảo đảm artifact đã được kiểm thử, publish đúng repository và không bị ghi đè.
+This is an operational process that should be automated appropriately for the project. Simply changing the string `1.5.0-SNAPSHOT` to `1.5.0` is not enough to guarantee the artifact was tested, published to the right repository, and not overwritten.
 
-## 15. Bài thực hành
+## 15. Hands-On Exercise
 
-Thực hành trên một thư viện Java nhỏ có thể đóng gói thành JAR:
+Practice on a small Java library that can be packaged as a JAR:
 
-1. Đặt `group` và `version` của dự án, ví dụ `com.example` và `1.5.0-SNAPSHOT`.
-2. Chạy build và quan sát version xuất hiện trong tên JAR hoặc metadata của artifact.
-3. Tạo một dependency có version `1.5.0-SNAPSHOT` trong một dự án thử nghiệm và xác định repository mà build tool dùng để phân giải nó.
-4. Với Maven, cấu hình riêng snapshot repository và release repository bằng các địa chỉ thử nghiệm hoặc repository local phù hợp.
-5. Chạy `mvn install` và xác định artifact được đưa vào local repository. Phân biệt kết quả đó với `mvn deploy` lên remote repository.
-6. Với Gradle, áp dụng Maven Publish Plugin, khai báo một publication từ Java component và xem các task publish được tạo.
-7. Thử thay version thành `1.5.0`, build artifact và kiểm tra định danh release.
-8. Thử dùng `1.5.0-rc.1`, `1.5.0` và giải thích ý nghĩa prerelease theo quy ước versioning mà dự án chọn.
-9. Thay đổi nội dung rồi build lại cùng version snapshot. Quan sát ảnh hưởng của cache và thử `--refresh-dependencies` ở dự án tiêu thụ.
-10. Viết quy trình release cho thư viện: chốt commit, chọn version, chạy test, publish, tag source và tăng version development tiếp theo.
+1. Set the project's `group` and `version`, e.g., `com.example` and `1.5.0-SNAPSHOT`.
+2. Run a build and observe how the version appears in the JAR filename or artifact metadata.
+3. Create a dependency with version `1.5.0-SNAPSHOT` in a test project and identify which repository the build tool uses to resolve it.
+4. With Maven, configure separate snapshot and release repositories using test URLs or suitable local repositories.
+5. Run `mvn install` and observe the artifact placed in the local repository. Contrast that result with `mvn deploy` to a remote repository.
+6. With Gradle, apply the Maven Publish Plugin, declare a publication from the Java component, and inspect the generated publish tasks.
+7. Try changing the version to `1.5.0`, build the artifact, and verify the release identity.
+8. Try using `1.5.0-rc.1` and `1.5.0`, and explain the pre-release meaning according to the project's chosen versioning convention.
+9. Change the content and rebuild under the same snapshot version. Observe the effect of caching and try `--refresh-dependencies` in the consuming project.
+10. Write a release procedure for the library: lock the commit, choose the version, run tests, publish, tag the source, and increment the next development version.
 
-Sau bài thực hành, bạn cần phân biệt được version stable với version development, hiểu ý nghĩa của `-SNAPSHOT`, biết SemVer hỗ trợ giao tiếp về mức độ thay đổi API ra sao, phân biệt local install với remote deploy, và giải thích vì sao release artifact phải bất biến. Đây là nền tảng để quản lý dependency và phát hành thư viện Java có thể truy vết, kiểm soát và tái lập.
+After this exercise, you should be able to distinguish stable versions from development versions, understand the meaning of `-SNAPSHOT`, see how SemVer communicates API change magnitude, distinguish local install from remote deploy, and explain why release artifacts must be immutable. This is the foundation for managing dependencies and releasing Java libraries in a traceable, controlled, and reproducible way.

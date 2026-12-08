@@ -1,19 +1,19 @@
-# Biên dịch trước JSP và kiểm tra lỗi trước triển khai
+# JSP Precompilation and Pre-Deployment Error Checking
 
-Trong Apache Tomcat, **JSP (JavaServer Pages, hiện thuộc Jakarta Server Pages)** là công nghệ tạo nội dung web động được xử lý bởi **Jasper**. Jasper dịch JSP thành mã nguồn servlet Java, biên dịch thành bytecode rồi thực thi để trả HTTP response. Khi quá trình này chỉ diễn ra ở lần truy cập đầu, một lỗi JSP chưa được phát hiện lúc build có thể trở thành lỗi HTTP 500 trong production.
+In Apache Tomcat, **JSP (JavaServer Pages, now under Jakarta Server Pages)** is a dynamic web content technology processed by **Jasper**. Jasper translates JSPs into Java servlet source code, compiles them into bytecode, and executes them to return HTTP responses. When this process only runs on the first hit, a JSP error missed at build time can turn into an HTTP 500 error in production.
 
-**Biên dịch trước JSP (JSP precompilation)** đưa nhiều lỗi cú pháp, tag library và classpath từ thời điểm phục vụ request về bước build hoặc kiểm thử trước phát hành. Với module học kiến trúc và vận hành Tomcat, đây là bước quan trọng để quản lý WAR, kiểm soát thời gian khởi động và giảm rủi ro triển khai.
+**JSP precompilation** shifts many syntax, tag library, and classpath errors from request-serving time back to the build or pre-release testing stage. In learning Tomcat architecture and operations, this is an important step for managing WARs, controlling startup time, and reducing deployment risk.
 
-Có hai mục tiêu khác nhau:
+There are two distinct goals:
 
-- **Kiểm tra trước triển khai (validation-only):** chạy JSPC để phát hiện lỗi, không nhất thiết phân phối generated servlet classes.
-- **Đóng gói JSP đã biên dịch (runtime precompiled):** đưa generated classes và servlet mappings phù hợp vào WAR để Tomcat sử dụng ở runtime.
+- **Pre-deployment validation (validation-only):** run JSPC to catch errors without necessarily distributing the generated servlet classes.
+- **Packaging compiled JSPs (runtime precompiled):** bundle the generated classes and matching servlet mappings into the WAR for Tomcat to use at runtime.
 
-Một lần chạy JSPC thành công **không tự động** có nghĩa WAR đã đóng gói JSP ở dạng servlet đã biên dịch. Bài học này giải thích cả hai quy trình và cách kiểm chứng đúng.
+A successful JSPC run **does not automatically** mean the WAR packages JSPs as precompiled servlets. This lesson explains both workflows and how to verify them properly.
 
-## 1. Vì sao JSP có thể lỗi dù Java build thành công?
+## 1. Why Can a JSP Fail Even When the Java Build Succeeds?
 
-Một WAR có thể có cấu trúc:
+A WAR might have the structure:
 
 ~~~text
 orders.war
@@ -35,9 +35,9 @@ orders.war
         └── orders-dependencies.jar
 ~~~
 
-Các class Java của ứng dụng thường được biên dịch ở bước build. Tuy nhiên, JSP có thể vẫn được đóng gói ở dạng source; Tomcat mới biên dịch trang khi có request phù hợp.
+The application's Java classes are normally compiled during the build step. However, JSPs may still be packaged in source form; Tomcat only compiles pages when a matching request arrives.
 
-Ví dụ:
+Example:
 
 ~~~jsp
 <%@ page contentType="text/html;charset=UTF-8" %>
@@ -48,33 +48,33 @@ Ví dụ:
 %>
 ~~~
 
-Nếu OrderView đã bị chuyển sang package khác, build Java vẫn có thể pass vì JSP chưa được dịch thành servlet. Lần truy cập trang chi tiết đầu tiên sẽ kích hoạt Jasper và báo lỗi.
+If `OrderView` was moved to another package, the Java build can still pass because the JSP has not been translated into a servlet yet. The first visit to the order detail page will trigger Jasper and throw an error.
 
-Những lỗi thường được phát hiện muộn:
+Errors often discovered late:
 
-- JSP chứa directive, scriptlet hoặc cú pháp EL không hợp lệ.
-- Class được import đã bị đổi tên hoặc thiếu trong WAR.
-- Thư viện tag/TLD không được đóng gói.
-- Custom tag hoặc fragment bị lỗi.
-- JSP sử dụng API Servlet/JSP không tương thích phiên bản Tomcat.
-- Một trang ít sử dụng không nằm trong các smoke test.
-- Bản runtime dùng version dependency khác bản đã dùng để compile.
+- JSP containing invalid directives, scriptlets, or EL syntax.
+- Imported class renamed or missing from the WAR.
+- Tag library/TLD not packaged.
+- Broken custom tag or fragment.
+- JSP using Servlet/JSP APIs incompatible with the Tomcat version.
+- An infrequently used page omitted from smoke tests.
+- Runtime using a different dependency version than the one used at compile time.
 
-Mục tiêu của precompilation là chuyển các lỗi kỹ thuật này thành **lỗi build có thể sửa trước release**.
+The goal of precompilation is to turn these technical issues into **build errors fixable before release**.
 
-## 2. Vòng đời dịch và biên dịch JSP của Jasper
+## 2. Jasper's JSP Translation and Compilation Lifecycle
 
-Jasper thực hiện các bước khái niệm:
+Jasper performs these conceptual steps:
 
 ~~~mermaid
 flowchart TD
     JSP["JSP / JSPX / tag files"]
-    Parse["Phân tích directives, includes, taglib và cú pháp"]
-    Java["Sinh mã Java servlet"]
-    Compile["Biên dịch thành .class"]
-    Load["Webapp ClassLoader nạp servlet"]
-    Init["Khởi tạo Servlet khi cần"]
-    Execute["Xử lý request và tạo response"]
+    Parse["Parse directives, includes, taglibs, and syntax"]
+    Java["Generate Java servlet code"]
+    Compile["Compile into .class"]
+    Load["Webapp ClassLoader loads servlet"]
+    Init["Initialize Servlet as needed"]
+    Execute["Process request and generate response"]
 
     JSP --> Parse
     Parse --> Java
@@ -84,21 +84,21 @@ flowchart TD
     Init --> Execute
 ~~~
 
-Trong quá trình compile runtime, các file Java và class trung gian thường xuất hiện trong thư mục **work** của Tomcat, ví dụ dưới **$CATALINA_BASE/work/Catalina/** theo Host và Context.
+During runtime compilation, intermediate Java and class files usually appear in Tomcat's **work** directory, for instance under **$CATALINA_BASE/work/Catalina/** by Host and Context.
 
-Đừng nhầm các giai đoạn:
+Do not confuse the phases:
 
-1. **Translation:** phân tích JSP và sinh mã Java.
-2. **Compilation:** biến mã Java được sinh thành bytecode.
-3. **Loading:** nạp class qua ClassLoader.
-4. **Initialization:** khởi tạo servlet theo quy tắc của container.
-5. **Execution:** chạy servlet với request cụ thể.
+1. **Translation:** parse JSP and generate Java code.
+2. **Compilation:** turn generated Java into bytecode.
+3. **Loading:** load the class via ClassLoader.
+4. **Initialization:** initialize the servlet per container rules.
+5. **Execution:** run the servlet for a specific request.
 
-Một trang có thể translation/compilation pass nhưng execution vẫn lỗi do dữ liệu request, JNDI, database, phân quyền hoặc các dependency.
+A page can pass translation/compilation yet still fail execution due to request data, JNDI, database, authorization, or dependency issues.
 
-### 2.1. JSP nằm trong WEB-INF
+### 2.1. JSPs Inside WEB-INF
 
-Một file dưới **/WEB-INF/views/order-detail.jsp** không được client tải trực tiếp qua HTTP. Ứng dụng thường dùng controller hoặc Servlet để forward:
+A file under **/WEB-INF/views/order-detail.jsp** cannot be fetched directly by clients over HTTP. Applications normally use a controller or Servlet to forward:
 
 ~~~java
 request.setAttribute("order", order);
@@ -106,78 +106,78 @@ request.getRequestDispatcher("/WEB-INF/views/order-detail.jsp")
         .forward(request, response);
 ~~~
 
-Trang vẫn cần được JSPC kiểm tra dù URL trực tiếp trả 404. Smoke test của nó phải thực hiện qua controller hoặc luồng forward tương ứng.
+The page still needs to be checked by JSPC even though a direct URL returns 404. Its smoke test must run through the corresponding controller or forward flow.
 
-### 2.2. Mã Java do Jasper sinh ra
+### 2.2. Java Code Generated by Jasper
 
-Một JSP có thể được Jasper dịch thành một servlet class dưới package như **org.apache.jsp**. Vì vậy, stack trace đôi lúc có tên class và số dòng trong generated Java thay vì chỉ ra trực tiếp vị trí JSP.
+A JSP can be translated by Jasper into a servlet class under a package such as **org.apache.jsp**. Therefore, stack traces sometimes show generated Java class names and line numbers instead of directly pointing to the JSP location.
 
-Không nên sửa trực tiếp code sinh ra trong thư mục work hoặc thư mục JSPC output. Hãy tìm JSP, tag file hoặc dependency gốc gây lỗi rồi build lại.
+Do not edit generated code directly in the `work` directory or JSPC output directory. Find the originating JSP, tag file, or dependency causing the error and rebuild.
 
-## 3. Jasper JspC: công cụ biên dịch trước
+## 3. Jasper JspC: The Precompilation Tool
 
-Tomcat phân phối công cụ có main class thường là:
+Tomcat distributes a tool whose main class is typically:
 
 ~~~text
 org.apache.jasper.JspC
 ~~~
 
-**JspC** dùng các thành phần Jasper để dịch và có thể biên dịch JSP trước khi web application phục vụ request.
+**JspC** uses Jasper components to translate and optionally compile JSPs before the web application serves requests.
 
-Nó cần:
+It requires:
 
-| Đầu vào | Vai trò |
+| Input | Role |
 |---|---|
-| Web application root | Thư mục có cấu trúc giống nội dung WAR |
-| Tomcat/Jasper libraries | JSP engine và Servlet/JSP API tương thích |
-| WEB-INF/classes | Class đã compile của ứng dụng |
-| WEB-INF/lib | Dependency runtime, taglib và TLD |
-| Output directory | Nơi ghi generated source/class |
-| Metadata | web.xml, JSP directives, custom tags và tài nguyên cần thiết |
+| Web application root | Directory structured like the WAR contents |
+| Tomcat/Jasper libraries | Compatible JSP engine and Servlet/JSP APIs |
+| WEB-INF/classes | Compiled application classes |
+| WEB-INF/lib | Runtime dependencies, taglibs, and TLDs |
+| Output directory | Where generated source/class files are written |
+| Metadata | `web.xml`, JSP directives, custom tags, and required resources |
 
-Chạy javac trực tiếp trên một file .jsp không có ý nghĩa: JSP cần được dịch thành Java trước.
+Running `javac` directly on a `.jsp` file makes no sense: the JSP must first be translated into Java.
 
-### 3.1. Phiên bản Tomcat và JSP API
+### 3.1. Tomcat Versions and JSP APIs
 
-| Tomcat | Servlet API | JSP/Pages API | Namespace Java |
+| Tomcat | Servlet API | JSP/Pages API | Java Namespace |
 |---|---|---|---|
-| Tomcat 9 | Servlet 4.0 | JSP 2.3 | javax.servlet / javax.servlet.jsp |
-| Tomcat 10.1 | Servlet 6.0 | Jakarta Pages 3.1 | jakarta.servlet / jakarta.servlet.jsp |
-| Tomcat 11 | Servlet 6.1 | Jakarta Pages 4.0 | jakarta.servlet / jakarta.servlet.jsp |
+| Tomcat 9 | Servlet 4.0 | JSP 2.3 | `javax.servlet` / `javax.servlet.jsp` |
+| Tomcat 10.1 | Servlet 6.0 | Jakarta Pages 3.1 | `jakarta.servlet` / `jakarta.servlet.jsp` |
+| Tomcat 11 | Servlet 6.1 | Jakarta Pages 4.0 | `jakarta.servlet` / `jakarta.servlet.jsp` |
 
-Cần dùng Jasper và bộ API tương thích với Tomcat mục tiêu. Việc trộn JspC của Tomcat 9 với dependency servlet thuộc thế hệ jakarta có thể làm build báo lỗi hoặc tạo artifact không phù hợp.
+Use Jasper and API sets compatible with the target Tomcat. Mixing Tomcat 9's `JspC` with `jakarta` servlet dependencies can fail the build or produce an unusable artifact.
 
-JDK chạy JSPC cũng cần hỗ trợ class file version mà ứng dụng và dependency đã được biên dịch.
+The JDK running JSPC must also support the class file version that the application and its dependencies were compiled with.
 
-### 3.2. Không dùng JSPC để che lỗi javax/jakarta
+### 3.2. Do Not Use JSPC to Mask javax/jakarta Errors
 
-Ví dụ import của Tomcat 9:
+Tomcat 9 import example:
 
 ~~~java
 import javax.servlet.http.HttpServlet;
 ~~~
 
-Đối với Tomcat 10.1:
+For Tomcat 10.1:
 
 ~~~java
 import jakarta.servlet.http.HttpServlet;
 ~~~
 
-Đây là hai API khác nhau. Nếu WAR và thư viện tag vẫn dùng javax trên Tomcat 10.1, cần cập nhật source và dependency tương thích; thêm một servlet-api JAR cũ vào WEB-INF/lib không giải quyết bản chất sai namespace.
+These are two distinct APIs. If a WAR and tag libraries still use `javax` on Tomcat 10.1, update source code and dependencies to compatible versions; dropping an old `servlet-api` JAR into `WEB-INF/lib` does not fix the underlying namespace mismatch.
 
-## 4. Chuẩn bị staging webroot đúng với artifact cuối
+## 4. Preparing a Staging Webroot Matching the Final Artifact
 
-Một pipeline nên thực hiện:
+A pipeline should do:
 
-1. Compile Java và generated source nếu có.
-2. Copy JSP, JSPX, tag files và các tài nguyên vào staging webroot.
-3. Copy WEB-INF/web.xml và metadata khác.
-4. Đưa class ứng dụng vào WEB-INF/classes.
-5. Đưa dependency runtime và taglib vào WEB-INF/lib.
-6. Chạy JspC trên **chính staging webroot** này.
-7. Kiểm tra kết quả rồi mới đóng gói WAR.
+1. Compile Java and generated sources if any.
+2. Copy JSP, JSPX, tag files, and resources into the staging webroot.
+3. Copy `WEB-INF/web.xml` and other metadata.
+4. Place application classes into `WEB-INF/classes`.
+5. Place runtime dependencies and taglibs into `WEB-INF/lib`.
+6. Run `JspC` against **this exact staging webroot**.
+7. Verify the results before packaging the WAR.
 
-Ví dụ:
+Example:
 
 ~~~text
 build/staged-webapp/
@@ -194,21 +194,21 @@ build/staged-webapp/
         └── jstl-dependencies.jar
 ~~~
 
-Nếu JSPC sử dụng classpath khác với WAR cuối cùng, kết quả precompile không còn đại diện cho runtime. Một class chỉ tồn tại trên build machine nhưng không được đóng gói có thể giúp JSPC pass trong khi production vẫn lỗi.
+If JSPC uses a different classpath than the final WAR, precompilation results no longer represent runtime. A class present only on the build machine and omitted from packaging can let JSPC pass while production still fails.
 
-### 4.1. Classpath phải có gì?
+### 4.1. What Must the Classpath Include?
 
-- Các JAR của Jasper/Tomcat tương ứng với phiên bản mục tiêu.
-- WEB-INF/classes chứa application classes.
-- WEB-INF/lib chứa thư viện JSP dùng ở runtime.
-- Tag library JAR/TLD và các dependency mở rộng.
-- Các output do annotation processing hoặc source generation tạo ra nếu JSP tham chiếu.
+- Jasper/Tomcat JARs matching the target version.
+- `WEB-INF/classes` containing application classes.
+- `WEB-INF/lib` containing JSP runtime libraries.
+- Tag library JARs/TLDs and extension dependencies.
+- Outputs from annotation processing or source generation if referenced by JSPs.
 
-Nếu một trang import OrderDto nhưng JspC không thấy class, cần kiểm tra build order và classpath trước khi đổi code JSP.
+If a page imports `OrderDto` yet JspC cannot find the class, check build ordering and classpath before modifying JSP code.
 
-## 5. Ví dụ chạy JspC bằng dòng lệnh
+## 5. Command-Line JspC Examples
 
-Ví dụ trên Linux/macOS, giả sử CATALINA_HOME trỏ đến Tomcat của môi trường build:
+Example on Linux/macOS, assuming `CATALINA_HOME` points to the build environment's Tomcat:
 
 ~~~bash
 APP_DIR="/workspace/build/orders-webapp"
@@ -227,22 +227,22 @@ java -cp "$JASPER_CP" org.apache.jasper.JspC \
   -compile
 ~~~
 
-Ý nghĩa tham số thường gặp:
+Common options:
 
-| Tham số | Mục đích |
+| Option | Purpose |
 |---|---|
-| -uriroot | Chỉ định root của web application |
-| -d | Chỉ định output directory |
-| -classpath | Classpath phục vụ dịch và biên dịch |
-| -compile | Biên dịch generated Java thành class |
-| -webinc | Sinh đoạn khai báo servlet/mapping để tích hợp web.xml |
-| -webxml | Sinh web.xml theo cơ chế mà JspC hỗ trợ |
+| `-uriroot` | Specifies the root of the web application |
+| `-d` | Specifies the output directory |
+| `-classpath` | Classpath used for translation and compilation |
+| `-compile` | Compiles generated Java into classes |
+| `-webinc` | Generates servlet/mapping declarations fragment to include in `web.xml` |
+| `-webxml` | Generates `web.xml` per JspC-supported mechanism |
 
-Cú pháp là mẫu minh họa. Khi đưa vào build script, hãy kiểm tra các option được hỗ trợ bởi **đúng phiên bản JspC** và quy tắc classpath của môi trường. Không tự ghi đè descriptor ứng dụng chỉ vì JspC sinh được một file XML.
+The syntax is an illustrative sample. When adding it to a build script, verify the options supported by **your exact JspC version** and your environment's classpath rules. Do not blindly overwrite the application's deployment descriptor simply because JspC generated an XML file.
 
-### 5.1. Dùng PowerShell trên Windows
+### 5.1. Using PowerShell on Windows
 
-Trên Windows, các phần tử classpath được ngăn bằng dấu chấm phẩy, thay vì dấu hai chấm như nhiều môi trường Unix.
+On Windows, classpath entries are separated by semicolons instead of colons as on many Unix environments.
 
 ~~~powershell
 $appDir = "C:\build\orders-webapp"
@@ -270,11 +270,11 @@ if ($LASTEXITCODE -ne 0) {
 }
 ~~~
 
-Đường dẫn trong ví dụ cần thay theo dự án thực tế. Nếu build tool có cách định nghĩa classpath riêng, nên sử dụng cơ chế đó để tránh sai khác giữa Windows và Linux.
+Paths in the example must be replaced for the actual project. If your build tool provides its own classpath abstraction, prefer that mechanism to avoid differences between Windows and Linux.
 
-### 5.2. Bắt lỗi trong pipeline
+### 5.2. Failing the Pipeline on Errors
 
-Một script không được bỏ qua exit status:
+A script must not ignore the exit status:
 
 ~~~bash
 java -cp "$JASPER_CP" org.apache.jasper.JspC \
@@ -290,11 +290,11 @@ if [ "$code" -ne 0 ]; then
 fi
 ~~~
 
-Nếu JspC được gọi từ plugin, Ant task hoặc wrapper, cần cấu hình để lỗi dịch/biên dịch thực sự làm pipeline thất bại. Hãy lưu log lỗi và kiểm tra phạm vi JSP đã được quét.
+If JspC is invoked from a plugin, Ant task, or wrapper, configure it so translation/compilation failures actually fail the pipeline. Save error logs and verify the scope of scanned JSPs.
 
-## 6. Các lỗi JSPC có thể phát hiện
+## 6. Errors JSPC Can Catch
 
-### 6.1. Lỗi cú pháp trong JSP
+### 6.1. Syntax Errors in JSP
 
 ~~~jsp
 <%@ page contentType="text/html;charset=UTF-8" %>
@@ -303,9 +303,9 @@ Nếu JspC được gọi từ plugin, Ant task hoặc wrapper, cần cấu hìn
 %>
 ~~~
 
-Đây là Java code không hợp lệ trong scriptlet. Jasper sẽ tạo lỗi ở translation hoặc compilation. Cần sửa source JSP, không bỏ qua chỉ vì trang ít được truy cập.
+This is invalid Java code inside a scriptlet. Jasper will raise an error during translation or compilation. Fix the JSP source; do not ignore it just because the page gets little traffic.
 
-### 6.2. Lỗi import class
+### 6.2. Class Import Errors
 
 ~~~jsp
 <%@ page import="com.example.orders.OldOrderDto" %>
@@ -314,19 +314,19 @@ Nếu JspC được gọi từ plugin, Ant task hoặc wrapper, cần cấu hìn
 %>
 ~~~
 
-Nếu class không có trong WEB-INF/classes hoặc dependency, JSPC có thể báo import/type không tồn tại.
+If the class is not in `WEB-INF/classes` or dependencies, JSPC may report a missing import/type.
 
-Cách khoanh vùng:
+Isolation steps:
 
-1. Package trong JSP có đúng với source hiện tại không?
-2. Class đã được biên dịch trước JSPC chưa?
-3. Generated classes có trong staging WEB-INF/classes không?
-4. Class nằm trong JAR nào và JAR có trong WEB-INF/lib không?
-5. Có dùng nhầm phiên bản thư viện không?
+1. Does the package in the JSP match the current source?
+2. Was the class compiled before running JSPC?
+3. Are generated classes present in staging `WEB-INF/classes`?
+4. Which JAR holds the class, and is that JAR in `WEB-INF/lib`?
+5. Is the wrong library version being pulled in?
 
-### 6.3. Lỗi tag library và JSTL
+### 6.3. Tag Library and JSTL Errors
 
-Ví dụ dùng Jakarta Tags:
+Example using Jakarta Tags:
 
 ~~~jsp
 <%@ taglib prefix="c" uri="jakarta.tags.core" %>
@@ -335,116 +335,116 @@ Ví dụ dùng Jakarta Tags:
 </c:if>
 ~~~
 
-Tomcat tích hợp JSP engine nhưng không mặc định cung cấp mọi thư viện tag bên ngoài. Nếu ứng dụng dùng Jakarta Tags/JSTL, cần đưa API/implementation/TLD tương thích vào dependency của ứng dụng theo cách library yêu cầu.
+Tomcat ships the JSP engine but does not bundle every external tag library by default. If the application uses Jakarta Tags/JSTL, include the compatible API/implementation/TLD in application dependencies as required by the library.
 
-Với ứng dụng Tomcat 9, JSTL thế hệ Java EE có URI và artifact khác. Không dùng URI jakarta mới trong khi dependency vẫn là JSTL cũ dựa trên javax.
+For Tomcat 9 applications, Java EE-era JSTL uses different URIs and artifacts. Do not use the newer `jakarta` URI while the dependency is still legacy `javax`-based JSTL.
 
-### 6.4. Lỗi custom tag
+### 6.4. Custom Tag Errors
 
 ~~~jsp
 <%@ taglib prefix="app" tagdir="/WEB-INF/tags" %>
 <app:badge label="PAID" />
 ~~~
 
-Cần bảo đảm file tag tồn tại, thuộc tính truyền vào hợp lệ và dependency của tag có sẵn. Một lỗi custom tag có thể khiến nhiều trang dùng tag đó không biên dịch được.
+Verify that the tag file exists, passed attributes are valid, and the tag's dependencies are available. One broken custom tag can prevent many pages using that tag from compiling.
 
-### 6.5. Lỗi Expression Language
+### 6.5. Expression Language Errors
 
 ~~~jsp
 <p>Order: ${order.id}</p>
 <p>Total: ${order.total}</p>
 ~~~
 
-JSPC có thể phát hiện lỗi cú pháp EL, nhưng không bảo đảm request sẽ luôn có object order hoặc getter chạy thành công. Kiểm thử runtime vẫn cần dữ liệu và các nhánh điều kiện thực tế.
+JSPC can catch EL syntax errors, yet cannot guarantee the request will always have an `order` object or that its getter will succeed without exception. Runtime testing with realistic data and conditional branches is still necessary.
 
-## 7. JSP, JSPX, JSPF và tag files khác nhau thế nào?
+## 7. How Do JSP, JSPX, JSPF, and Tag Files Differ?
 
-| Loại file | Vai trò | Cần lưu ý |
+| File Type | Role | Things to Note |
 |---|---|---|
-| .jsp | JSP page thông thường | Nên được kiểm tra như trang độc lập |
-| .jspx | JSP document theo cú pháp XML | Có yêu cầu cú pháp XML/JSP riêng |
-| .jspf | JSP fragment | Thường được dịch trong ngữ cảnh trang include |
-| .tag/.tagx | Custom tag file | Cần kiểm tra khi tag được sử dụng |
-| TLD | Mô tả tag library | Cần được Jasper tìm thấy trong phạm vi scan |
+| `.jsp` | Standard JSP page | Should be validated as a standalone page |
+| `.jspx` | XML-syntax JSP document | Has distinct XML/JSP syntax rules |
+| `.jspf` | JSP fragment | Usually translated in the context of the including page |
+| `.tag`/`.tagx` | Custom tag file | Needs verification wherever the tag is used |
+| TLD | Tag library descriptor | Must be discovered by Jasper within scan scope |
 
-### 7.1. Static include
+### 7.1. Static Include
 
 ~~~jsp
 <%@ include file="/WEB-INF/fragments/header.jspf" %>
 ~~~
 
-Nội dung header.jspf được hợp nhất khi dịch trang. Cùng một fragment có thể hoạt động khác nhau tùy trang cha, directive và các biến đã khai báo.
+The contents of `header.jspf` are merged during page translation. The same fragment can behave differently depending on the parent page, directives, and declared variables.
 
-### 7.2. Dynamic include
+### 7.2. Dynamic Include
 
 ~~~jsp
 <jsp:include page="/WEB-INF/fragments/banner.jsp" />
 ~~~
 
-Dynamic include được xử lý lúc chạy. Precompile trang gọi không nhất thiết bao phủ mọi trang được chọn động. Cần quét trang đích và viết smoke test cho các nhánh quan trọng.
+Dynamic includes are resolved at runtime. Precompiling the calling page does not necessarily cover every dynamically selected target page. Scan target pages too and write smoke tests for key branches.
 
-### 7.3. JSP trong WEB-INF
+### 7.3. JSPs Inside WEB-INF
 
-Trang:
+The page:
 
 ~~~text
 /WEB-INF/views/order-detail.jsp
 ~~~
 
-không được truy cập trực tiếp bằng URL:
+cannot be accessed directly via URL:
 
 ~~~text
 http://localhost:8080/orders/WEB-INF/views/order-detail.jsp
 ~~~
 
-Cần test qua Servlet/controller forward. Không xem response 404 của URL truy cập trực tiếp là lỗi JSPC.
+Test it through the Servlet/controller forward. Do not treat a 404 from the direct URL as a JSPC failure.
 
-## 8. Hai cách sử dụng output của JSPC
+## 8. Two Ways to Use JSPC Output
 
-### 8.1. Chỉ kiểm tra (validation-only)
+### 8.1. Validation-Only
 
-Quy trình:
-
-~~~text
-Compile Java
-→ Assemble staged webapp
-→ Chạy JspC
-→ Kiểm tra lỗi
-→ Bỏ output tạm
-→ Đóng gói WAR có JSP source
-~~~
-
-Ưu điểm:
-
-- Dễ bổ sung vào CI.
-- Giữ nguyên cơ chế runtime compilation.
-- Bắt sớm nhiều lỗi JSP.
-
-Hạn chế:
-
-- Runtime vẫn có thể dịch/biên dịch JSP khi request đầu.
-- Không giảm chắc chắn độ trễ cold start.
-- Nếu WAR runtime khác staging build, vẫn có thể phát sinh lỗi.
-
-### 8.2. Đóng gói servlet đã biên dịch
-
-Quy trình:
+Workflow:
 
 ~~~text
 Compile Java
 → Assemble staged webapp
-→ Chạy JspC và tạo generated classes/mappings
-→ Đưa generated classes vào WEB-INF/classes
-→ Tích hợp mappings vào WEB-INF/web.xml
-→ Đóng gói WAR
-→ Deploy kiểm thử
+→ Run JspC
+→ Check for errors
+→ Discard temporary output
+→ Package WAR with JSP sources
 ~~~
 
-Cần xác minh **class và mapping khớp nhau**. Nếu chỉ bỏ generated class vào WAR nhưng request vẫn được JspServlet mặc định xử lý, Tomcat có thể tiếp tục compile JSP runtime.
+Advantages:
 
-### 8.3. Generated mapping
+- Easy to add to CI.
+- Keeps existing runtime compilation behavior.
+- Catches many JSP errors early.
 
-Ví dụ mang tính minh họa:
+Limitations:
+
+- Runtime may still translate/compile JSPs on the first request.
+- Does not guarantee lower cold-start latency.
+- If the runtime WAR differs from staged build inputs, errors can still arise.
+
+### 8.2. Packaging Compiled Servlets
+
+Workflow:
+
+~~~text
+Compile Java
+→ Assemble staged webapp
+→ Run JspC and produce generated classes/mappings
+→ Put generated classes in WEB-INF/classes
+→ Merge mappings into WEB-INF/web.xml
+→ Package WAR
+→ Deploy and test
+~~~
+
+Verify that **classes and mappings match**. If you only drop generated classes into the WAR while requests still route to the default `JspServlet`, Tomcat may continue compiling JSPs at runtime.
+
+### 8.3. Generated Mappings
+
+Illustrative example:
 
 ~~~xml
 <servlet>
@@ -457,144 +457,144 @@ Ví dụ mang tính minh họa:
 </servlet-mapping>
 ~~~
 
-Không tự hardcode tên class này. Hãy dùng tên và mappings **thực sự do Jasper sinh ra** cho JSP đang build.
+Do not hard-code these class names manually. Use the exact names and mappings **actually generated by Jasper** for the JSPs being built.
 
-Khi merge với WEB-INF/web.xml:
+When merging into `WEB-INF/web.xml`:
 
-- Không ghi đè Filter, Listener, session-config hoặc security constraint.
-- Không tạo servlet-name/URL mapping trùng ngoài ý muốn.
-- Dùng đúng namespace/schema Servlet API.
-- Không xem fragment từ -webinc là một web.xml hoàn chỉnh.
-- Kiểm tra file web.xml thực tế bên trong WAR cuối.
-- Test controller forward đến JSP nằm dưới WEB-INF.
+- Do not overwrite Filters, Listeners, `session-config`, or security constraints.
+- Do not introduce unintended duplicate `servlet-name` or URL mappings.
+- Use the matching Servlet API namespace/schema.
+- Do not treat the fragment from `-webinc` as a complete `web.xml`.
+- Inspect the actual `web.xml` inside the final WAR.
+- Test controller forwards to JSPs residing under `WEB-INF`.
 
-## 9. Tích hợp Maven, Gradle và Ant
+## 9. Maven, Gradle, and Ant Integration
 
-Có thể chạy JspC thông qua:
+JspC can be run through:
 
-- **Ant:** task Java hoặc taskdef phù hợp Jasper, classpath xác định tường minh.
-- **Maven:** plugin/precompile step hỗ trợ đúng Tomcat/Servlet API đang dùng.
-- **Gradle:** JavaExec hoặc build task chuyên biệt với inputs, outputs và classpath chuẩn.
-- **Build container:** image chứa JDK/Tomcat version cố định để giảm khác biệt môi trường.
+- **Ant:** Java task or Jasper-compatible `taskdef` with an explicit classpath.
+- **Maven:** plugin/precompile step supporting the exact Tomcat/Servlet API in use.
+- **Gradle:** `JavaExec` or dedicated build task with well-defined inputs, outputs, and classpath.
+- **Build container:** image pinning fixed JDK/Tomcat versions to minimize environment drift.
 
-Không nên chọn một plugin precompile cũ chỉ vì chạy được trên Tomcat 9 nếu ứng dụng đã chuyển sang Jakarta Servlet.
+Do not pick an old precompile plugin simply because it worked on Tomcat 9 if the application has moved to Jakarta Servlet.
 
-Khi triển khai:
+When implementing:
 
-1. Đặt task sau bước compile Java và dựng webroot.
-2. Truyền classpath gần nhất với runtime WAR.
-3. Khóa version của Jasper và dependency.
-4. Khi JSPC fail, chặn package/release.
-5. Lưu log có tên trang JSP và nguyên nhân lỗi.
-6. Nếu có output runtime precompiled, ghi rõ nơi đóng gói class và mapping.
+1. Run the task after Java compilation and webroot assembly.
+2. Pass a classpath matching the runtime WAR as closely as possible.
+3. Pin Jasper and dependency versions.
+4. On JSPC failure, block packaging/release.
+5. Preserve logs showing the JSP page name and root cause.
+6. If producing runtime precompiled output, clearly document where classes and mappings are packaged.
 
-## 10. Một pipeline CI hoàn chỉnh
+## 10. A Complete CI Pipeline
 
 ~~~mermaid
 flowchart TD
-    Checkout["Checkout source đúng revision"]
-    Java["Compile Java, generated sources và resources"]
+    Checkout["Checkout source at exact revision"]
+    Java["Compile Java, generated sources, and resources"]
     Stage["Assemble staged webapp"]
     JSPC["Jasper JSPC: scan, translate, compile"]
-    Passed{"JSPC thành công?"}
-    Failed["Fail build và báo lỗi"]
+    Passed{"JSPC succeeded?"}
+    Failed["Fail build and report error"]
     Package["Package WAR"]
-    Inspect["Kiểm tra WAR contents"]
-    Deploy["Deploy trên Tomcat test"]
-    Smoke["Smoke/integration test"]
-    Release["Phát hành theo quy trình"]
+    Inspect["Inspect WAR contents"]
+    Deploy["Deploy to test Tomcat"]
+    Smoke["Smoke/integration tests"]
+    Release["Release per process"]
 
     Checkout --> Java
     Java --> Stage
     Stage --> JSPC
     JSPC --> Passed
-    Passed -->|"Không"| Failed
-    Passed -->|"Có"| Package
+    Passed -->|"No"| Failed
+    Passed -->|"Yes"| Package
     Package --> Inspect
     Inspect --> Deploy
     Deploy --> Smoke
     Smoke --> Release
 ~~~
 
-Tiêu chí để kết quả đáng tin cậy:
+Criteria for reliable results:
 
-- Staged webroot đại diện cho WAR cuối.
-- Mọi JSP cần được quét đều thực sự có trong phạm vi JspC.
-- Log/exit status không bị wrapper che đi.
-- Dependency classpath không thay đổi bất ngờ giữa JSPC và WAR.
-- Nếu precompiled runtime, artifact phải có generated class và mapping.
-- Trên Tomcat test, các trang hoạt động với dữ liệu, security và session thực tế.
+- Staged webroot accurately represents the final WAR.
+- Every JSP needing validation is actually in JspC's scan scope.
+- Logs and exit status are not swallowed by wrappers.
+- Dependency classpath does not silently shift between JSPC and WAR packaging.
+- If runtime precompiled, the artifact actually includes generated classes and mappings.
+- On test Tomcat, pages work with real data, security, and sessions.
 
-## 11. Kiểm tra WAR trước deploy
+## 11. Inspecting the WAR Before Deployment
 
-Sau build:
+After building:
 
 ~~~bash
 jar tf orders.war
 ~~~
 
-Đối chiếu:
+Verify:
 
-| Thành phần | Điều cần xác minh |
+| Component | What to Verify |
 |---|---|
-| JSP/JSPX nguồn | Có đủ nếu chọn phát hành JSP dạng source |
-| WEB-INF/classes | Có application classes; thêm generated JSP classes nếu runtime precompiled |
-| WEB-INF/lib | Đúng dependency và taglib cần thiết |
-| WEB-INF/web.xml | Đúng mapping, không mất Filter/Listener/security |
-| META-INF/TLD/tag files | Metadata và resources cần thiết tồn tại |
-| JSP/Servlet APIs | Tương thích Tomcat; tránh đóng gói API để thay thế container |
-| CSS/JS/ảnh | Không bị loại nhầm khỏi artifact |
+| Source JSP/JSPX | Present if shipping JSPs as source |
+| `WEB-INF/classes` | Contains application classes; plus generated JSP classes if runtime precompiled |
+| `WEB-INF/lib` | Correct required dependencies and taglibs |
+| `WEB-INF/web.xml` | Accurate mappings, no lost Filters/Listeners/security |
+| `META-INF`/TLD/tag files | Required metadata and resources exist |
+| JSP/Servlet APIs | Tomcat-compatible; avoid packaging APIs to override the container |
+| CSS/JS/images | Not accidentally omitted from artifact |
 
-Kết quả build precompile không đủ nếu WAR cuối bị đóng gói thiếu file hoặc chứa phiên bản thư viện khác với classpath validation.
+A passing precompile build is insufficient if the final WAR omits files or ships different library versions than the validation classpath.
 
-## 12. Deploy test và smoke test
+## 12. Deploy Test and Smoke Tests
 
-Thực hiện trên cùng dòng Tomcat với production:
+Run against the same Tomcat branch as production:
 
-1. Deploy WAR vào đúng Host/Context path.
-2. Kiểm tra Catalina log và application log để xác nhận Context start.
-3. Test JSP công khai nếu có.
-4. Test các JSP dưới WEB-INF qua endpoint controller.
-5. Test trang danh sách, chi tiết, form và lỗi.
-6. Test custom tags, JSTL và EL với dữ liệu đại diện.
-7. Kiểm tra response status, Content-Type và nội dung quan trọng.
-8. Kiểm tra CSS, JavaScript và ảnh có được tải không.
-9. Theo dõi JasperException hoặc dependency errors.
-10. Nếu dùng precompiled runtime, xác minh servlet mapping thực sự dùng generated class.
+1. Deploy the WAR to the exact Host/Context path.
+2. Check Catalina and application logs to confirm Context startup.
+3. Test public JSPs if any.
+4. Test JSPs under `WEB-INF` via controller endpoints.
+5. Test list, detail, form, and error pages.
+6. Test custom tags, JSTL, and EL with representative data.
+7. Verify response status, `Content-Type`, and key page content.
+8. Verify CSS, JavaScript, and images load properly.
+9. Watch for `JasperException` or dependency errors.
+10. If using runtime precompilation, verify servlet mappings actually invoke generated classes.
 
-Ví dụ:
+Example:
 
 ~~~text
 GET /orders/order/123
 → OrderController
 → RequestDispatcher.forward(...)
 → /WEB-INF/views/order-detail.jsp
-→ HTTP 200 + nội dung chi tiết
+→ HTTP 200 + order detail content
 ~~~
 
-HTTP 200 không đủ nếu nội dung chính bị thiếu. Nên kiểm tra ít nhất một giá trị quan trọng của view.
+HTTP 200 is not enough if primary content is missing. Assert at least one key rendered value from the view.
 
-## 13. Lỗi thường gặp và cách khoanh vùng
+## 13. Common Errors and Isolation Steps
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Không nạp được org.apache.jasper.JspC | Thiếu Jasper JAR hoặc classpath sai | Dùng lib từ đúng Tomcat/Jasper |
-| JSPC thiếu Servlet/JSP API | Classpath build chưa đủ | Thêm đúng API từ Tomcat mục tiêu |
-| Không tìm thấy application class | Chưa compile Java hoặc thiếu WEB-INF/classes | Chạy compile trước, sửa classpath |
-| URI taglib không được resolve | Thiếu TLD/JSTL hoặc dùng URI sai thế hệ | Sửa dependency và taglib URI |
-| JSP báo lỗi cú pháp | Directive/scriptlet/EL/include sai | Sửa JSP hoặc tag file gốc |
-| JSPC pass nhưng runtime lỗi | Artifact hoặc runtime classpath khác build | Kiểm tra WAR và log container |
-| Lần đầu request vẫn compile JSP | Pipeline validation-only | Chấp nhận runtime compile hoặc đóng gói precompiled output |
-| JSP dưới WEB-INF trả 404 khi truy cập trực tiếp | Cơ chế bảo vệ chuẩn | Test qua controller/forward |
-| 500 với JasperException | Lỗi JSP hoặc classpath | Đọc stack trace và Caused by |
-| NoSuchMethodError | Dependency version khác lúc compile | Đồng bộ version thư viện |
-| Mapping bị trùng | Merge generated XML sai | Kiểm tra web.xml cuối |
-| Khởi động chậm | Quét JAR/TLD hoặc khởi tạo ứng dụng | Đo thời gian và kiểm tra JarScanner |
-| Lỗi sau nâng cấp Tomcat | javax/jakarta và API không tương thích | Dùng Jasper/dependency đúng dòng Tomcat |
+| Cannot load `org.apache.jasper.JspC` | Missing Jasper JAR or bad classpath | Use libs from the matching Tomcat/Jasper |
+| JSPC missing Servlet/JSP API | Incomplete build classpath | Add matching APIs from target Tomcat |
+| Application class not found | Java not yet compiled or missing `WEB-INF/classes` | Run compile step first, fix classpath |
+| Taglib URI cannot be resolved | Missing TLD/JSTL or wrong-generation URI | Fix dependencies and taglib URI |
+| JSP syntax error | Invalid directive/scriptlet/EL/include | Fix the source JSP or tag file |
+| JSPC passes yet runtime fails | Artifact or runtime classpath differs from build | Inspect WAR and container logs |
+| First request still compiles JSP | Validation-only pipeline | Accept runtime compile or package precompiled output |
+| JSP under `WEB-INF` returns 404 directly | Standard protection mechanism | Test via controller/forward |
+| 500 with `JasperException` | JSP or classpath error | Read stack trace and `Caused by` |
+| `NoSuchMethodError` | Different dependency version than at compile time | Align library versions |
+| Duplicate mappings | Incorrect merge of generated XML | Inspect final `web.xml` |
+| Slow startup | JAR/TLD scanning or app initialization | Measure timing and inspect `JarScanner` |
+| Errors after upgrading Tomcat | Incompatible `javax`/`jakarta` and APIs | Use Jasper/dependencies matching the Tomcat branch |
 
-### 13.1. Đọc stack trace của Jasper
+### 13.1. Reading a Jasper Stack Trace
 
-Ví dụ:
+Example:
 
 ~~~text
 org.apache.jasper.JasperException:
@@ -602,61 +602,61 @@ org.apache.jasper.JasperException:
     An error occurred at line 18 in /WEB-INF/views/order-detail.jsp
 ~~~
 
-Khi xử lý:
+Steps to handle:
 
-1. Xác định JSP path và line được báo.
-2. Xem directive, tag hoặc include ở vị trí tương ứng.
-3. Tìm Caused by đầu tiên để xác định lỗi gốc.
-4. Đối chiếu application classpath và JSP/Tomcat API.
-5. Sửa source/dependency, build lại.
-6. Chạy lại JSPC rồi deploy test.
+1. Identify the reported JSP path and line number.
+2. Inspect the directive, tag, or include at that position.
+3. Find the first `Caused by` to locate the root error.
+4. Cross-check application classpath and JSP/Tomcat APIs.
+5. Fix source/dependencies and rebuild.
+6. Re-run JSPC and deploy test.
 
-Không sửa generated Java trong thư mục work để che lỗi của JSP nguồn.
+Do not edit generated Java in the `work` directory to hide bugs in the source JSP.
 
-## 14. Những lỗi không được bảo đảm phát hiện bằng JSPC
+## 14. Errors Not Guaranteed to Be Caught by JSPC
 
-Precompilation tập trung vào translation/compilation. Những lỗi sau vẫn có thể xuất hiện runtime:
+Precompilation focuses on translation and compilation. The following errors can still surface at runtime:
 
-- Controller quên đặt model attribute cần thiết.
-- EL gọi getter phát sinh exception.
-- Dynamic include chọn view chưa được kiểm tra.
-- Custom tag handler gọi database và thất bại.
-- JNDI Resource thiếu hoặc sai cấu hình.
-- Session hoặc quyền truy cập làm flow khác dự kiến.
-- CSS/JS/ảnh bị 404 hoặc bị Filter chặn.
-- Runtime nạp version JAR khác so với lúc build.
-- Dữ liệu null hoặc logic nghiệp vụ sai.
-- JSP hoặc template được lựa chọn động từ nguồn ngoài phạm vi JspC.
+- Controller forgets to set a required model attribute.
+- EL invokes a getter that throws an exception.
+- Dynamic include chooses an untested view.
+- Custom tag handler queries the database and fails.
+- Missing or misconfigured JNDI Resource.
+- Session or authorization alters the expected flow.
+- CSS/JS/images return 404 or are blocked by a Filter.
+- Runtime loads a different JAR version than at build time.
+- Null data or flawed business logic.
+- JSP or template dynamically selected from outside JspC's scope.
 
-Do đó, **JSPC pass là một kiểm soát quan trọng nhưng chưa phải điều kiện đủ cho release**.
+Therefore, **passing JSPC is an important control, not a sufficient condition for release on its own**.
 
-## 15. Hiệu năng và vận hành
+## 15. Performance and Operations
 
-### 15.1. Cold start
+### 15.1. Cold Start
 
-Khi output precompiled thực sự được đóng gói, Tomcat có thể tránh một phần chi phí dịch/biên dịch JSP ở request đầu. Tác động thực tế phụ thuộc vào số lượng JSP, cách dùng generated classes và tải hệ thống.
+When precompiled output is actually packaged, Tomcat can avoid part of the JSP translation/compilation cost on the first hit. Real impact depends on JSP count, how generated classes are used, and system load.
 
-Nếu chỉ chạy validation rồi bỏ output, Tomcat vẫn có thể dịch/biên dịch JSP ở runtime. Đừng kỳ vọng validation-only sẽ tự giảm response time.
+If you only run validation and discard the output, Tomcat can still translate/compile JSPs at runtime. Do not expect validation-only runs to lower response time automatically.
 
-### 15.2. TLD scanning
+### 15.2. TLD Scanning
 
-Tomcat có cơ chế quét JAR/TLD để hỗ trợ tag library. Nếu startup chậm, có thể đánh giá JarScanner/JarScanFilter nhưng cần tránh bỏ qua JAR đang cung cấp TLD quan trọng.
+Tomcat scans JARs/TLDs to support tag libraries. If startup is slow, evaluate `JarScanner`/`JarScanFilter`, while avoiding skipping JARs that supply essential TLDs.
 
-Trước khi tối ưu:
+Before optimizing:
 
-- Xác định JAR nào chứa taglib.
-- Quan sát startup log và thời gian scan.
-- Thay đổi có kiểm soát.
-- Chạy lại JSPC và smoke test.
-- Xác nhận không phát sinh taglib resolution error.
+- Identify which JARs contain taglibs.
+- Observe startup logs and scan durations.
+- Make controlled changes.
+- Re-run JSPC and smoke tests.
+- Confirm no taglib resolution errors arise.
 
-### 15.3. Quyền ghi runtime
+### 15.3. Runtime Write Permissions
 
-Tomcat có thể cần ghi vào work, temp và log. Precompile không có nghĩa có thể xóa bừa hoặc thay đổi quyền filesystem của các thư mục runtime đang được container sử dụng.
+Tomcat may need write access to `work`, `temp`, and `logs`. Precompilation does not mean you can arbitrarily delete or alter filesystem permissions on runtime directories actively used by the container.
 
-## 16. Thực hành: chuyển lỗi JSP thành lỗi build
+## 16. Hands-On: Turning a JSP Error into a Build Error
 
-Giả sử dự án Orders có ba view:
+Suppose the Orders project has three views:
 
 ~~~text
 /WEB-INF/views/order-list.jsp
@@ -664,63 +664,62 @@ Giả sử dự án Orders có ba view:
 /WEB-INF/views/error.jsp
 ~~~
 
-Class **com.example.orders.OrderView** vừa được chuyển thành **com.example.orders.web.OrderView**, nhưng order-detail.jsp vẫn import đường dẫn cũ.
+Class **com.example.orders.OrderView** was just moved to **com.example.orders.web.OrderView**, yet `order-detail.jsp` still imports the old path.
 
-### Khi chưa có JSPC
+### Without JSPC
 
-- Compile Java pass.
-- WAR được deploy.
-- Trang danh sách hoạt động.
-- Người dùng xem chi tiết đơn hàng gặp JasperException.
-- Lỗi xảy ra sau phát hành.
+- Java compile passes.
+- WAR is deployed.
+- Order list page works.
+- Users viewing order details hit `JasperException`.
+- Error happens after release.
 
-### Khi có JSPC validation
+### With JSPC Validation
 
-- Compile Java và dựng staging webroot.
-- JSPC quét order-detail.jsp.
-- Import sai gây lỗi compile.
-- Pipeline chặn release.
-- Developer sửa import và build lại.
-- WAR được kiểm chứng trên Tomcat test trước production.
+- Compile Java and build staging webroot.
+- JSPC scans `order-detail.jsp`.
+- Bad import triggers a compile error.
+- Pipeline blocks the release.
+- Developer fixes the import and rebuilds.
+- WAR is verified on test Tomcat before production.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Cố tình tạo lỗi ở test branch khiến JSPC fail.
-- Sửa source khiến JSPC pass.
-- WAR cuối chứa đúng các class, JSP, taglib.
-- Controller forward đến JSP thành công.
-- Không có JasperException ở các request kiểm thử.
-- Nếu chọn precompiled runtime, generated class/mapping thực sự nằm trong WAR.
+- Deliberately introduce an error on a test branch so JSPC fails.
+- Fix the source so JSPC passes.
+- Final WAR contains the exact expected classes, JSPs, and taglibs.
+- Controller forwards to JSP successfully.
+- Zero `JasperException` occurrences across test requests.
+- If choosing runtime precompilation, generated classes/mappings are actually inside the WAR.
 
-## 17. Checklist trước khi phát hành
+## 17. Pre-Release Checklist
 
-- [ ] Xác định Tomcat và JDK mục tiêu.
-- [ ] JSP/Servlet/JSTL dùng đúng namespace javax hoặc jakarta.
-- [ ] Compile Java hoàn tất trước JSPC.
-- [ ] Staged webroot phản ánh WAR cuối.
-- [ ] WEB-INF/classes và WEB-INF/lib đầy đủ.
-- [ ] Các JSP/JSPX, custom tag và fragment quan trọng được kiểm tra.
-- [ ] JSPC failure làm CI fail và có log rõ ràng.
-- [ ] Quyết định rõ validation-only hay runtime precompiled.
-- [ ] Nếu runtime precompiled, generated class/mapping đã được đóng gói đúng.
-- [ ] web.xml cuối không trùng mapping, không mất security Filter.
-- [ ] WAR cuối được kiểm tra bằng công cụ đóng gói.
-- [ ] Deploy thử trên đúng Tomcat đích.
-- [ ] Các trang trong WEB-INF được smoke test qua forward.
-- [ ] Test EL, dữ liệu model, session, authorization.
-- [ ] CSS/JS/ảnh và Content-Type đúng.
-- [ ] Có artifact release trước để rollback.
+- [ ] Identified target Tomcat and JDK versions.
+- [ ] JSP/Servlet/JSTL use consistent `javax` or `jakarta` namespaces.
+- [ ] Java compilation finishes before JSPC.
+- [ ] Staged webroot accurately mirrors the final WAR.
+- [ ] `WEB-INF/classes` and `WEB-INF/lib` are complete.
+- [ ] Critical JSPs/JSPXs, custom tags, and fragments are validated.
+- [ ] JSPC failure fails CI with clear logs.
+- [ ] Decided clearly between validation-only and runtime precompiled.
+- [ ] If runtime precompiled, generated classes/mappings are packaged properly.
+- [ ] Final `web.xml` has no duplicate mappings or dropped security Filters.
+- [ ] Final WAR inspected with archive tools.
+- [ ] Deployed and tested on the exact target Tomcat version.
+- [ ] Pages inside `WEB-INF` smoke-tested via forwards.
+- [ ] Tested EL, model data, sessions, and authorization.
+- [ ] CSS/JS/images and `Content-Type` headers are accurate.
+- [ ] Previous release artifact available for rollback.
 
-## 18. Tổng kết
+## 18. Summary
 
-**Biên dịch trước JSP bằng Jasper JspC** là cách phát hiện nhiều lỗi cú pháp, taglib, import và classpath ở thời điểm build thay vì để người dùng production gặp lỗi. Để kết quả có ý nghĩa, JSPC phải sử dụng đúng bản Jasper/Tomcat, cùng hệ Javax hoặc Jakarta, và classpath đại diện cho WAR cuối.
+**Precompiling JSPs with Jasper JspC** catches many syntax, taglib, import, and classpath errors at build time instead of exposing production users to failures. For meaningful results, JSPC must use the matching Jasper/Tomcat version, the same Javax or Jakarta ecosystem, and a classpath representative of the final WAR.
 
-Bốn nguyên tắc cần nhớ:
+Four key principles to remember:
 
-1. **Validation-only không đồng nghĩa runtime precompiled:** muốn dùng servlet class sinh sẵn cần đóng gói class và mapping phù hợp.
-2. **Classpath và Servlet/JSP API phải chính xác:** JSPC pass trên môi trường khác WAR cuối không đủ tin cậy.
-3. **Bao phủ các JSP nằm dưới WEB-INF, tag files và include:** không chỉ kiểm tra trang chủ.
-4. **Luôn deploy test và smoke test:** nhiều lỗi model, JNDI, security, session và static resource chỉ lộ ra lúc chạy.
+1. **Validation-only is not runtime precompilation:** to use pre-generated servlet classes, package the classes and matching mappings.
+2. **Classpath and Servlet/JSP APIs must be exact:** JSPC passing in an environment different from the final WAR is not trustworthy.
+3. **Cover JSPs under `WEB-INF`, tag files, and includes:** do not test only the home page.
+4. **Always deploy-test and smoke-test:** many model, JNDI, security, session, and static resource errors only appear at runtime.
 
-Kết hợp JSPC với kiểm tra WAR và kiểm thử trên đúng Tomcat mục tiêu giúp đưa lỗi JSP về sớm, giảm rủi ro phát hành và cải thiện tính lặp lại của quy trình vận hành ứng dụng web Java.
-
+Combining JSPC with WAR inspection and testing on the exact target Tomcat catches JSP bugs earlier, lowers release risk, and improves repeatability in Java web operations.

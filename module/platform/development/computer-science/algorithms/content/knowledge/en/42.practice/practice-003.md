@@ -1,89 +1,89 @@
-# Kết hợp tìm kiếm nhị phân trên đáp án với phép kiểm tra khả thi
+# Combining Binary Search on the Answer with Feasibility Checks
 
-**Tìm kiếm nhị phân trên đáp án (binary search on answer)** là mẫu giải bài toán tối ưu hóa khi khó tính trực tiếp giá trị tốt nhất nhưng có thể kiểm tra một **giá trị ứng viên x** bằng câu hỏi Có/Không: **“Có tồn tại một phương án thỏa yêu cầu tại ngưỡng x không?”**
+**Binary search on the answer** is a pattern for solving optimization problems where computing the best value directly is hard, but checking a **candidate value x** is easy via a Yes/No question: **"Does a valid solution exist at threshold x?"**
 
-Sau khi biến bài tối ưu thành bài toán quyết định **F(x)**, ta dùng tính **đơn điệu** để loại bỏ nửa miền ứng viên trong mỗi lần kiểm tra. Độ khó lớn nhất thường không nằm ở vòng while, mà ở việc **chứng minh checker đúng và đầy đủ**, chọn các cận bao trùm đáp án và tính toán không tràn số.
+After converting the optimization problem into a decision problem **F(x)**, we use **monotonicity** to discard half the candidate domain at each check. The hardest part usually lies not in the `while` loop, but in **proving the checker is sound and complete**, choosing bounds that enclose the answer, and avoiding overflow.
 
-Bài thuộc chủ đề **Thực hành tổng hợp** với các bài toán minh họa:
+This lesson belongs to **Integrated Practice** with illustrative problems:
 
-1. **Tìm sức chứa nhỏ nhất** để vận chuyển các kiện theo thứ tự trong D ngày.
-2. **Tìm tốc độ nhỏ nhất** để hoàn thành các đống công việc trong H giờ.
-3. **Tìm khoảng cách nhỏ nhất lớn nhất** khi chọn k điểm trên trục số.
-4. **Chia mảng thành đúng k đoạn liên tiếp** để tổng đoạn lớn nhất nhỏ nhất.
-5. **Tìm căn bậc hai nguyên** bằng kiểm tra điều kiện r²≤N không overflow.
+1. **Finding minimum capacity** to ship packages in order within D days.
+2. **Finding minimum speed** to finish piles of work within H hours.
+3. **Finding the maximum minimum distance** when choosing k points on a number line.
+4. **Splitting an array into exactly k contiguous subarrays** to minimize the largest subarray sum.
+5. **Finding the integer square root** by checking r²≤N without overflow.
 
-Tất cả bài có ví dụ, phân tích độ phức tạp, giới hạn hợp đồng và code **Java 17+ chạy độc lập**. Các ví dụ Java dùng **int[]** cho dữ liệu đầu vào và **long** cho những tổng, khoảng cách, tốc độ hoặc dung lượng có thể vượt miền int.
+All problems include examples, complexity analysis, contract bounds, and **standalone Java 17+ code**. The Java examples use **int[]** for input data and **long** for sums, distances, speeds, or capacities that may exceed `int` range.
 
-## 1. Từ tối ưu hóa sang bài toán quyết định
+## 1. From Optimization to a Decision Problem
 
-Giả sử cần **minimize x** mà x là một ngưỡng tài nguyên. Ta định nghĩa:
+Suppose we need to **minimize x**, where x is a resource threshold. Define:
 
-**F(x)=true** nếu có một phương án hợp lệ sử dụng không quá ngưỡng x.
+**F(x)=true** if there is a valid plan using at most threshold x.
 
-Nếu có cách làm ở x, nhiều bài toán cũng có cách làm ở mọi x'≥x. Khi đó:
+If a plan works at x, in many problems a plan also works at every x'≥x. Then:
 
 ~~~text
-x tăng:    0  1  2  3  4  5  6  7  8
-F(x):      F  F  F  F  T  T  T  T  T
+x increases: 0  1  2  3  4  5  6  7  8
+F(x):        F  F  F  F  T  T  T  T  T
                         ^
                      first true
 ~~~
 
-**Đáp án tối ưu = vị trí true đầu tiên**.
+**Optimal answer = the first true position**.
 
-Đối với bài **maximize x**, x thường là mức chất lượng tối thiểu cần đạt. Đòi mức cao hơn khó hơn:
+For **maximize x** problems, x is typically a minimum quality level to achieve. Demanding a higher level is harder:
 
 ~~~text
-x tăng:    0  1  2  3  4  5  6  7  8
-G(x):      T  T  T  T  T  F  F  F  F
+x increases: 0  1  2  3  4  5  6  7  8
+G(x):        T  T  T  T  T  F  F  F  F
                         ^
                      last true
 ~~~
 
-**Đáp án tối ưu = vị trí true cuối cùng**.
+**Optimal answer = the last true position**.
 
-Không nên nhầm tính đơn điệu của **predicate khả thi** với độ tăng/giảm của một hàm mục tiêu tùy ý. Thứ cần nhị phân hóa là **ranh giới chuyển trạng thái true/false**.
+Do not confuse monotonicity of the **feasibility predicate** with the increase/decrease of an arbitrary objective function. What we binary search over is the **true/false transition boundary**.
 
-## 2. Ba điều kiện tiên quyết
+## 2. Three Preconditions
 
-Để binary search on answer đúng, phải có:
+For binary search on the answer to be correct, we must have:
 
-**(1) Miền đáp án có thứ tự và cận hữu hạn.** Ví dụ capacity là số nguyên không âm trong [maxItem,sumAll].
+**(1) Ordered, finitely bounded answer domain.** For example, capacity is a non-negative integer in [maxItem,sumAll].
 
-**(2) Predicate đơn điệu.** Với first true, x tăng không thể biến true thành false. Với last true, x tăng không thể biến false thành true.
+**(2) Monotone predicate.** For first true, increasing x cannot turn true into false. For last true, increasing x cannot turn false into true.
 
-**(3) Checker vừa sound vừa complete.**
+**(3) Checker is both sound and complete.**
 
-- **Sound:** trả true ⇒ có một phương án thực sự hợp lệ.
-- **Complete:** có phương án hợp lệ ⇒ checker trả true.
+- **Sound:** returning true ⇒ a truly valid solution exists.
+- **Complete:** a valid solution exists ⇒ the checker returns true.
 
-Một checker tham lam thất bại **không chứng minh không có phương án khác**, trừ khi đã chứng minh greedy là đầy đủ.
+A failing greedy checker **does not prove no other solution exists**, unless greedy has been proved complete.
 
-### Vì sao phải chứng minh đủ cả hai chiều?
+### Why Must Both Directions Be Proved?
 
-Nếu checker thỉnh thoảng trả false dù có một phương án khác khả thi, binary search sẽ loại bỏ cả một khoảng chứa đáp án thật. Nếu checker trả true cho một phương án vi phạm điều kiện, thuật toán có thể trả ngưỡng quá nhỏ hoặc quá lớn.
+If the checker occasionally returns false even when another feasible plan exists, binary search will discard a range containing the real answer. If the checker returns true for an invalid plan, the algorithm can return a threshold that is too small or too large.
 
-Do đó phải **chứng minh thuật toán kiểm tra**, không chỉ chứng minh vòng binary search.
+Therefore, you must **prove the checking algorithm**, not just the binary search loop.
 
-## 3. Hai dạng predicate đơn điệu
+## 3. Two Forms of Monotone Predicates
 
-| Bài | F(x) có nghĩa gì? | x tăng | Mẫu tìm kiếm |
+| Problem | What does F(x) mean? | As x increases | Search pattern |
 | --- | --- | --- | --- |
-| Giao hàng | Giao hết trong ≤D ngày với capacity x | Dễ hơn | First true |
-| Tốc độ xử lý | Xong trong ≤H giờ ở tốc độ x | Dễ hơn | First true |
-| Chia mảng | Có ≤k đoạn với mỗi sum≤x | Dễ hơn | First true |
-| Chọn k điểm | Mọi khoảng cách liên tiếp giữa điểm chọn ≥x | Khó hơn | Last true |
-| Căn nguyên | x²≤N | Khó hơn | Last true |
+| Shipping | Ship everything in ≤D days with capacity x | Easier | First true |
+| Processing speed | Finish in ≤H hours at speed x | Easier | First true |
+| Array splitting | Exists ≤k subarrays each with sum≤x | Easier | First true |
+| Choosing k points | All consecutive gaps between chosen points ≥x | Harder | Last true |
+| Integer square root | x²≤N | Harder | Last true |
 
-Một cách tự kiểm tra trước khi code: viết câu **“Nếu F(x) đúng, điều gì chắc chắn đúng với F(x+1)?”**
+A self-check before coding: write the sentence **"If F(x) is true, what is guaranteed to hold for F(x+1)?"**
 
-- Nếu đúng kéo theo F(x+1) đúng ⇒ first true.
-- Nếu F(x+1) đúng kéo theo F(x) đúng ⇒ last true.
-- Nếu không chứng minh được chiều nào ⇒ cần mô hình/checker khác.
+- If F(x) true implies F(x+1) true ⇒ first true.
+- If F(x+1) true implies F(x) true ⇒ last true.
+- If neither direction can be proved ⇒ a different model/checker is needed.
 
-## 4. Mẫu first true — giá trị nhỏ nhất khả thi
+## 4. First-True Pattern — Minimum Feasible Value
 
-Giả sử x thuộc **[lo,hi]** gồm các số nguyên và **F(hi)=true**. Predicate có dạng false→true.
+Suppose x lies in integer range **[lo,hi]** and **F(hi)=true**. The predicate transitions false→true.
 
 ~~~text
 while lo < hi:
@@ -97,30 +97,30 @@ while lo < hi:
 return lo
 ~~~
 
-### Bất biến
+### Invariant
 
-**Đáp án tối ưu x* luôn thuộc [lo,hi].**
+**The optimal answer x* is always in [lo,hi].**
 
-Nếu F(mid)=true, mid có thể là true đầu tiên; giữ mid bằng hi=mid.
+If F(mid)=true, mid may be the first true; keep mid via hi=mid.
 
-Nếu F(mid)=false, mọi x≤mid cũng false; bỏ tất cả bằng lo=mid+1.
+If F(mid)=false, every x≤mid is also false; discard all of them via lo=mid+1.
 
-### Vì sao kết thúc?
+### Why Does It Terminate?
 
-Khi lo<hi, midpoint lệch trái thỏa **lo≤mid<hi**. Nhánh hi=mid giảm hi; nhánh lo=mid+1 tăng lo. Chiều dài khoảng thu nhỏ nghiêm ngặt.
+When lo<hi, the left-biased midpoint satisfies **lo≤mid<hi**. Branch hi=mid decreases hi; branch lo=mid+1 increases lo. The interval length shrinks strictly.
 
-Số vòng **O(log(hi₀−lo₀+1))**.
+Iteration count is **O(log(hi₀−lo₀+1))**.
 
-### Chú ý đặc biệt
+### Special Notes
 
-- **F(lo) có thể true**; khi ấy đáp án là lo, hoàn toàn hợp lệ.
-- **hi phải chắc chắn khả thi**. Nếu hi chỉ là giá trị đoán, thuật toán có thể trả sai.
-- Không dùng lo=mid ở nhánh false; nếu hi=lo+1 thì mid=lo và vòng có thể vô hạn.
-- Không dùng hi=mid−1 khi mid khả thi, vì điều đó có thể loại mất đáp án mid.
+- **F(lo) can be true**; then the answer is lo, which is completely valid.
+- **hi must definitely be feasible**. If hi is only a guess, the algorithm can return a wrong answer.
+- Never use lo=mid in the false branch; if hi=lo+1 then mid=lo and the loop can run forever.
+- Never use hi=mid−1 when mid is feasible, as that could discard the true answer mid.
 
-## 5. Mẫu last true — giá trị lớn nhất khả thi
+## 5. Last-True Pattern — Maximum Feasible Value
 
-Giả sử F có dạng true→false trên **[lo,hi]** và **F(lo)=true**.
+Suppose F transitions true→false on **[lo,hi]** and **F(lo)=true**.
 
 ~~~text
 while lo < hi:
@@ -134,60 +134,60 @@ while lo < hi:
 return lo
 ~~~
 
-Với lo,hi kiểu long trong một miền mà hi−lo+1 không tràn:
+For `long` bounds lo,hi in a domain where hi−lo+1 does not overflow:
 
 ~~~java
 long mid = lo + (hi - lo + 1L) / 2L;
 ~~~
 
-### Vì sao cần midpoint lệch phải?
+### Why Is a Right-Biased Midpoint Required?
 
-Khi hi=lo+1, midpoint lệch trái bằng lo. Nếu F(lo)=true và gán lo=mid, không có tiến triển.
+When hi=lo+1, a left-biased midpoint equals lo. If F(lo)=true and you assign lo=mid, no progress is made.
 
-Midpoint lệch phải đảm bảo **mid>lo** khi lo<hi.
+A right-biased midpoint guarantees **mid>lo** whenever lo<hi.
 
-### Bất biến
+### Invariant
 
 **x*∈[lo,hi]**.
 
-- F(mid)=true ⇒ có thể giữ mid và bỏ mọi ứng viên nhỏ hơn.
-- F(mid)=false ⇒ mọi x≥mid không khả thi, nên bỏ cả mid bằng hi=mid−1.
+- F(mid)=true ⇒ keep mid and discard all smaller candidates.
+- F(mid)=false ⇒ every x≥mid is infeasible, so discard mid too via hi=mid−1.
 
-**F(lo)=true** là điều kiện cho correctness; F(hi) có thể true hoặc false.
+**F(lo)=true** is required for correctness; F(hi) may be true or false.
 
-## 6. Chọn miền tìm kiếm: công việc quan trọng nhất trước vòng lặp
+## 6. Choosing the Search Domain: The Most Important Work Before the Loop
 
-Cần lập luận được hai cận.
+You must justify both bounds.
 
 **First true:**
 
-- lo phải không lớn hơn x*.
-- hi phải không nhỏ hơn x*, và **hi khả thi**.
+- lo must be no larger than x*.
+- hi must be no smaller than x*, and **hi must be feasible**.
 
 **Last true:**
 
-- lo phải không lớn hơn x*, và **lo khả thi**.
-- hi phải không nhỏ hơn x*.
+- lo must be no larger than x*, and **lo must be feasible**.
+- hi must be no smaller than x*.
 
-Không nên chọn hi=1e9 theo thói quen. Những bài có tổng nhiều int có thể có đáp án lớn hơn 1e9 và thậm chí lớn hơn Integer.MAX_VALUE.
+Do not habitually pick hi=1e9. Problems summing multiple `int` values can have answers exceeding 1e9 and even exceeding `Integer.MAX_VALUE`.
 
-### Trường hợp không có nghiệm
+### Cases with No Solution
 
-Nếu bài không cho được một cận khả thi, có thể:
+If the problem cannot guarantee a feasible bound, you can:
 
-1. Dùng **exponential search** để nhân đôi cận cho tới khi đạt vùng true, nhưng phải tránh overflow và có cách phát hiện không thể đạt.
-2. Kiểm tra điều kiện tồn tại nghiệm trước.
-3. Trả kiểu Optional/giá trị sentinel được định nghĩa, hoặc ném lỗi hợp đồng.
+1. Use **exponential search** to double the bound until reaching the true region, while avoiding overflow and detecting impossibility.
+2. Check existence conditions beforehand.
+3. Return an `Optional`/defined sentinel value, or throw a contract exception.
 
-Không được mặc định binary search “sẽ tự tìm ra” khi toàn miền false.
+Never assume binary search "will figure it out" when the entire domain is false.
 
-## 7. Bài 1 — Giao hàng theo thứ tự trong D ngày
+## 7. Problem 1 — Shipping Packages in Order Within D Days
 
-Có mảng **weights[0..n−1]** gồm các trọng lượng **không âm**, bắt buộc giao theo đúng thứ tự. Mỗi ngày chở một đoạn liên tiếp của phần hàng còn lại và tổng trọng lượng không vượt **capacity C**.
+Given array **weights[0..n−1]** of **non-negative** weights, required to be shipped in order. Each day ships a contiguous prefix of remaining packages with total weight not exceeding **capacity C**.
 
-Mục tiêu: tìm **C nhỏ nhất** để giao tất cả trong **không quá D ngày**, D≥1.
+Goal: find the **minimum C** to ship everything in **at most D days**, D≥1.
 
-Ví dụ:
+Example:
 
 ~~~text
 weights = [1,2,3,4,5,6,7,8,9,10]
@@ -195,19 +195,19 @@ days = 5
 answer = 15
 ~~~
 
-Không được sắp xếp lại weights, bởi điều đó thay đổi ý nghĩa của bài vận chuyển theo thứ tự.
+Do not reorder `weights`, as that changes the meaning of shipping in order.
 
-### Câu hỏi quyết định
+### Decision Question
 
-Với một C cho trước:
+For a given C:
 
-**Có thể chia mảng thành ≤D nhóm liên tiếp, mỗi nhóm có tổng≤C không?**
+**Can the array be partitioned into ≤D contiguous groups, each with sum≤C?**
 
-Một checker O(n) là đủ để thử nhiều giá trị C bằng binary search.
+An O(n) checker is fast enough to test candidate values of C via binary search.
 
-## 8. Checker greedy: giao được với C không?
+## 8. Greedy Checker: Can We Ship with Capacity C?
 
-Giả sử C≥0:
+Assuming C≥0:
 
 ~~~text
 canShip(C):
@@ -230,39 +230,39 @@ canShip(C):
     return true
 ~~~
 
-**Greedy nhét tiền tố dài nhất có thể vào ngày hiện tại**. Khi item kế không vừa, mới bắt đầu ngày sau.
+**Greedy packs the longest possible prefix into the current day**. Only when the next item does not fit does it start the next day.
 
-### Chứng minh soundness
+### Soundness Proof
 
-Nếu checker trả true, ta vừa xây dựng một lịch chia thành không quá D nhóm liên tiếp với mỗi tổng ≤C, nên lịch thật sự hợp lệ.
+If the checker returns true, we just constructed a valid schedule partitioning the items into at most D contiguous groups with each sum ≤C, so a valid schedule indeed exists.
 
-### Chứng minh completeness
+### Completeness Proof
 
-So với bất kỳ lịch giao hàng hợp lệ với capacity C:
+Compare against any valid shipping schedule with capacity C:
 
-- Trong ngày đầu, greedy chở nhiều item đầu tiên nhất có thể. Lịch khác không thể chở hơn greedy vì item tiếp theo sẽ vượt C.
-- Giả sử sau t ngày greedy đã giao ít nhất số item của lịch bất kỳ, thì ngày t+1, greedy tiếp tục lấy được tiền tố dài nhất của phần chưa giao.
-- Suy ra bằng quy nạp, greedy dùng không nhiều ngày hơn lịch khác.
+- On day 1, greedy ships as many initial items as possible. Another schedule cannot ship more because the next item would exceed C.
+- Suppose after t days greedy has shipped at least as many items as any other schedule; then on day t+1, greedy again takes the longest prefix of the remaining items.
+- By induction, greedy uses no more days than any other schedule.
 
-Nếu greedy vẫn cần >D ngày thì **không tồn tại lịch hợp lệ**. Với trọng lượng không âm và thứ tự cố định, checker là đầy đủ.
+If greedy still needs >D days, **no valid schedule exists**. With non-negative weights and fixed order, the checker is complete.
 
-## 9. Đơn điệu, cận và trace của bài giao hàng
+## 9. Monotonicity, Bounds, and Trace for Shipping
 
-Nếu giao được với C, tăng capacity không làm lịch cũ mất hợp lệ. Vậy F(C) dạng false→true.
+If shipping succeeds with C, increasing capacity cannot invalidate the old schedule. Thus F(C) is false→true.
 
-Cận dưới:
+Lower bound:
 
-**lo=max(weights)**, vì một item không được chia.
+**lo=max(weights)**, because one item cannot be split.
 
-Cận trên:
+Upper bound:
 
-**hi=sum(weights)**, vì có thể giao tất cả trong một ngày.
+**hi=sum(weights)**, because everything can be shipped in one day.
 
-Nếu mảng rỗng hoặc toàn số 0, code demo quy ước capacity=0 và D≥1.
+If the array is empty or all zeros, the demo code defines capacity=0 with D≥1.
 
-Với weights=[1..10], D=5:
+For weights=[1..10], D=5:
 
-| Bước | lo | hi | mid | canShip(mid) | Khoảng tiếp |
+| Step | lo | hi | mid | canShip(mid) | Next interval |
 | ---: | ---: | ---: | ---: | :---: | --- |
 | 1 | 10 | 55 | 32 | true | [10,32] |
 | 2 | 10 | 32 | 21 | true | [10,21] |
@@ -270,143 +270,143 @@ Với weights=[1..10], D=5:
 | 4 | 10 | 15 | 12 | false | [13,15] |
 | 5 | 13 | 15 | 14 | false | [15,15] |
 
-**Đáp án 15**.
+**Answer 15**.
 
-Chứng nhận hai phía:
+Two-sided certificate:
 
 **canShip(14)=false**, **canShip(15)=true**.
 
-Từ monotonicity và correctness của checker, 15 là capacity nhỏ nhất.
+By monotonicity and checker correctness, 15 is the minimum capacity.
 
-## 10. Ca biên và số lớn trong bài giao hàng
+## 10. Edge Cases and Large Numbers in Shipping
 
-**D=1:** phải giao toàn bộ trong một ngày, capacity=sum(weights).
+**D=1:** everything must ship in one day, capacity=sum(weights).
 
-**D≥n>0:** mỗi item có thể dùng riêng một ngày, capacity=max(weights).
+**D≥n>0:** each item can take its own day, capacity=max(weights).
 
-**Item bằng 0:** không làm tăng load.
+**Zero-weight item:** does not increase load.
 
-**Mảng toàn 0:** capacity=0 đủ.
+**All-zero array:** capacity=0 suffices.
 
-**Mảng rỗng:** trong API minh họa, capacity=0; một hệ thống khác có thể quy định input n=0 không hợp lệ, nhưng phải ghi rõ.
+**Empty array:** in the demo API, capacity=0; another system may define n=0 as invalid, which must be documented.
 
-**Item âm:** không hợp đồng trọng lượng thông thường; code từ chối.
+**Negative item:** outside the standard weight contract; the code rejects it.
 
-**D≤0:** không hợp lệ.
+**D≤0:** invalid.
 
-**Tổng vượt int:** ví dụ hai item Integer.MAX_VALUE phải giao cùng ngày:
+**Sum exceeds int:** e.g., two `Integer.MAX_VALUE` items shipped on the same day:
 
 **capacity=2147483647+2147483647=4294967294**.
 
-Dùng long cho tổng, load và kết quả; **cast sau khi cộng int đã overflow là quá muộn**.
+Use `long` for sums, load, and result; **casting after `int` addition has already overflowed is too late**.
 
-### Không nhầm đúng D với không quá D
+### Do Not Confuse Exact D with At Most D
 
-Code dùng **≤D**. Nếu bài yêu cầu đúng D ngày có hàng, cần n≥D và lập luận có thể tách nhóm; không mặc định mọi input đều đáp ứng.
+The code uses **≤D**. If a problem requires exactly D non-empty days, you need n≥D and an argument that groups can be split; do not assume every input satisfies this.
 
-## 11. Bài 2 — Tốc độ nhỏ nhất để hoàn thành H giờ
+## 11. Problem 2 — Minimum Speed to Finish in H Hours
 
-Cho n đống công việc, mỗi đống **piles[i]>0**. Với tốc độ nguyên r>0, thời gian xử lý đống i là:
+Given n piles of work, each **piles[i]>0**. At integer speed r>0, the time to process pile i is:
 
-**ceil(piles[i]/r)** giờ.
+**ceil(piles[i]/r)** hours.
 
-Theo mô hình này, một giờ chỉ xử lý một đống; phần thời gian dư trong giờ không được dùng để làm đống tiếp theo.
+Under this model, at most one pile is worked on per hour; leftover time within an hour cannot be used on the next pile.
 
-Tìm r nhỏ nhất để tổng giờ xử lý **≤H**.
+Find the minimum r so that total processing hours **≤H**.
 
-Ví dụ:
+Example:
 
 ~~~text
 piles = [3,6,7,11]
 H = 8
 
-r=3 -> 1+2+3+4=10 giờ -> false
-r=4 -> 1+2+2+3=8 giờ  -> true
+r=3 -> 1+2+3+4=10 hours -> false
+r=4 -> 1+2+2+3=8 hours  -> true
 
 answer = 4
 ~~~
 
-### Vì sao H≥n là tiền điều kiện?
+### Why Is H≥n a Precondition?
 
-Mỗi đống dương cần ít nhất một giờ, bất kể r lớn. Nếu H<n thì **không có tốc độ hữu hạn khả thi**. Code từ chối input này trước binary search.
+Each positive pile needs at least one hour, regardless of how large r is. If H<n, **no finite feasible speed exists**. The code rejects this input before binary search.
 
-## 12. Checker cho tốc độ: tổng ceil division
+## 12. Speed Checker: Sum of Ceiling Divisions
 
-Định nghĩa:
+Define:
 
 **neededHours(r) = Σ ceil(pile/r)**.
 
 **F(r)=(neededHours(r)≤H)**.
 
-Khi r tăng, mỗi ceil(pile/r) không tăng, nên F dạng false→true.
+As r increases, each ceil(pile/r) is non-increasing, so F transitions false→true.
 
-Biên:
+Bounds:
 
 **lo=1**.
 
 **hi=max(piles)**.
 
-Nếu r=max(piles), mỗi đống mất đúng một giờ, tổng n≤H, vì vậy upper bound chắc chắn khả thi.
+If r=max(piles), each pile takes exactly one hour, total n≤H, so the upper bound is guaranteed feasible.
 
-### Tránh overflow
+### Avoiding Overflow
 
-Công thức phổ biến:
+The common formula:
 
 **ceil(a/b) = (a+b−1)/b**
 
-có nguy cơ tràn nếu a+b−1 được tính trong int.
+risks overflow if a+b−1 is computed in `int`.
 
-Với **a>0,b>0**, dùng:
+For **a>0,b>0**, use:
 
 **ceil(a/b) = (a−1)/b+1**.
 
-Trong Java:
+In Java:
 
 ~~~java
 long hoursForPile = (pile - 1L) / rate + 1L;
 ~~~
 
-Trong checker có thể **trả false sớm** ngay khi neededHours>H, vì các đống còn lại chỉ có thể tăng tổng số giờ.
+In the checker, you can **return false early** as soon as neededHours>H, because remaining piles can only increase total hours.
 
-### Khi tốc độ tối thiểu bằng 1?
+### When Minimum Speed Is 1
 
-Nếu H đủ lớn để xử lý tất cả các đống ở tốc độ 1, first true phải trả ngay 1. Không cần yêu cầu F(lo) ban đầu false.
+If H is large enough to process all piles at speed 1, first true must immediately return 1. You do not need F(lo) to start false.
 
-## 13. Bài 3 — Tối đa hóa khoảng cách tối thiểu
+## 13. Problem 3 — Maximize the Minimum Distance
 
-Cho n vị trí nguyên trên một trục, chọn **k bản ghi vị trí** sao cho khoảng cách nhỏ nhất giữa những điểm được chọn là lớn nhất.
+Given n integer positions on a line, select **k position entries** so that the smallest distance between chosen points is maximized.
 
-Đây là mô hình **aggressive cows / maximize minimum distance**.
+This is the **aggressive cows / maximize minimum distance** model.
 
-Giả thiết:
+Assumptions:
 
 **2≤k≤n**.
 
-Nếu k=1, không có cặp điểm để định nghĩa khoảng cách nhỏ nhất; code từ chối thay vì tùy ý đặt 0 hoặc vô hạn.
+If k=1, there is no pair of points to define a minimum distance; the code rejects it rather than arbitrarily returning 0 or infinity.
 
-Ví dụ:
+Example:
 
 ~~~text
 positions = [1,2,8,4,9]
 sorted    = [1,2,4,8,9]
 k = 3
 
-Chọn [1,4,8]:
-gap 3,4 -> minimum gap 3
+Choose [1,4,8]:
+gaps 3,4 -> minimum gap 3
 
 answer = 3
 ~~~
 
-Khác với bài capacity, ở đây ngưỡng d càng lớn càng khó đạt.
+Unlike the capacity problem, here a larger threshold d is harder to achieve.
 
-## 14. Checker greedy: đặt đủ k điểm cách ít nhất d
+## 14. Greedy Checker: Place k Points at Least d Apart
 
-Sau khi sort positions tăng dần:
+After sorting positions ascending:
 
-1. Chọn vị trí đầu tiên (nhỏ nhất).
-2. Đi từ trái sang phải.
-3. Chọn vị trí sớm nhất có khoảng cách từ điểm vừa chọn **≥d**.
-4. Nếu chọn được ít nhất k điểm thì true.
+1. Pick the first (smallest) position.
+2. Scan left to right.
+3. Pick the earliest position whose distance from the last chosen point is **≥d**.
+4. Return true if at least k points are chosen.
 
 ~~~text
 canPlace(d):
@@ -423,49 +423,49 @@ canPlace(d):
     return count >= k
 ~~~
 
-### Chứng minh bằng trao đổi
+### Exchange Proof
 
-Xét bất kỳ cách đặt k điểm khả thi x₁≤...≤xₖ với gap≥d.
+Consider any feasible placement of k points x₁≤...≤xₖ with gaps≥d.
 
-Greedy chọn g₁≤x₁. Giả sử g_j≤x_j. Điểm x_{j+1} cách g_j ít nhất d, vì x_{j+1}−g_j ≥ x_{j+1}−x_j ≥d. Greedy chọn vị trí hợp lệ **sớm nhất**, nên g_{j+1}≤x_{j+1}.
+Greedy picks g₁≤x₁. Suppose g_j≤x_j. Point x_{j+1} is at least d from g_j, since x_{j+1}−g_j ≥ x_{j+1}−x_j ≥d. Greedy picks the **earliest** valid position, so g_{j+1}≤x_{j+1}.
 
-Theo quy nạp, nếu có phương án chọn k điểm, greedy cũng chọn được k điểm. Checker không chỉ đúng khi true, mà còn đầy đủ khi false.
+By induction, whenever a valid placement of k points exists, greedy also places k points. The checker is not only sound when true, but also complete when false.
 
-### Hướng đơn điệu
+### Monotonicity Direction
 
-Nếu đặt được k điểm với gap≥d, chính phương án ấy cũng đáp ứng mọi d'≤d. Do đó F(d) dạng:
+If k points can be placed with gap≥d, the same placement satisfies every d'≤d. Thus F(d) has the pattern:
 
 **true,true,...,false**.
 
-Cần **last true**.
+We need **last true**.
 
-## 15. Biên và trace bài khoảng cách
+## 15. Bounds and Trace for the Distance Problem
 
-Cận dưới:
+Lower bound:
 
-**lo=0**, chắc khả thi vì có n≥k bản ghi vị trí.
+**lo=0**, guaranteed feasible because there are n≥k position entries.
 
-Cận trên:
+Upper bound:
 
 **hi=max(position)−min(position)**.
 
-Khoảng cách nhỏ nhất của k điểm không thể vượt toàn bộ span tọa độ.
+The minimum distance among k points cannot exceed the full coordinate span.
 
-Với positions=[1,2,4,8,9], k=3:
+For positions=[1,2,4,8,9], k=3:
 
-| Bước | lo | hi | mid lệch phải | canPlace(mid) | Khoảng sau |
+| Step | lo | hi | right-biased mid | canPlace(mid) | Next interval |
 | ---: | ---: | ---: | ---: | :---: | --- |
 | 1 | 0 | 8 | 4 | false | [0,3] |
 | 2 | 0 | 3 | 2 | true | [2,3] |
 | 3 | 2 | 3 | 3 | true | [3,3] |
 
-**Đáp án 3**.
+**Answer 3**.
 
-Chứng nhận:
+Certificate:
 
 **canPlace(3)=true**, **canPlace(4)=false**.
 
-### Duplicates không phải lỗi tự động
+### Duplicates Are Not Automatically Errors
 
 Input:
 
@@ -475,33 +475,33 @@ k=3
 answer=0
 ~~~
 
-Nếu các bản ghi là ba vị trí được phép chọn dù cùng tọa độ, d=0 khả thi. Không nên tự loại duplicates, vì như vậy số lượng ứng viên thay đổi.
+If entries are three selectable positions even at equal coordinates, d=0 is feasible. Do not automatically deduplicate, because that changes the candidate count.
 
-Nếu bài thực tế yêu cầu tọa độ phải phân biệt, hãy thêm validation theo đúng hợp đồng đó.
+If a real problem requires distinct coordinates, add validation per that contract.
 
-### Khoảng cách vượt int
+### Distances Exceeding int
 
-Nếu có hai vị trí **Integer.MIN_VALUE** và **Integer.MAX_VALUE**:
+If two positions are **Integer.MIN_VALUE** and **Integer.MAX_VALUE**:
 
 **span=4294967295**.
 
-Cần:
+Use:
 
 ~~~java
 long span = (long) sorted[n - 1] - sorted[0];
 ~~~
 
-Cast **trước** phép trừ.
+Cast **before** subtracting.
 
-## 16. Bài 4 — Chia thành đúng k đoạn liên tiếp
+## 16. Problem 4 — Split into Exactly k Contiguous Subarrays
 
-Cho mảng số **không âm** a độ dài n≥1 và k thỏa 1≤k≤n.
+Given a **non-negative** array `a` of length n≥1 and k with 1≤k≤n.
 
-Chia mảng thành **đúng k đoạn liên tiếp không rỗng**, phủ hết a, nhằm:
+Partition the array into **exactly k non-empty contiguous subarrays**, covering all of `a`, to:
 
-**Minimize giá trị lớn nhất trong các tổng đoạn**.
+**Minimize the largest subarray sum**.
 
-Ví dụ:
+Example:
 
 ~~~text
 a=[7,2,5,10,8]
@@ -514,17 +514,17 @@ largest sum=18
 answer=18
 ~~~
 
-### Biến thành feasibility
+### Converting to Feasibility
 
-Với threshold T, hỏi:
+For threshold T, ask:
 
-**Có thể chia a thành ≤k nhóm liên tiếp, mỗi nhóm có tổng ≤T không?**
+**Can `a` be split into ≤k contiguous groups, each with sum ≤T?**
 
-Dùng **≤k** trong checker vì greedy tìm **số nhóm ít nhất**. Khi tất cả a[i]≥0 và 1≤k≤n, nếu có ≤k nhóm hợp lệ thì có thể **chia thêm** các nhóm có từ hai phần tử thành đúng k nhóm không rỗng mà không làm tổng nhóm nào tăng. Vì vậy predicate ≤k tương đương tồn tại phân hoạch đúng k trong mô hình này.
+We use **≤k** in the checker because greedy finds the **minimum number of groups**. When all a[i]≥0 and 1≤k≤n, if ≤k valid groups exist, any multi-element group can be **split further** into exactly k non-empty groups without increasing any group sum. Thus the ≤k predicate is equivalent to the existence of an exact k-partition in this model.
 
-## 17. Checker greedy và cận bài chia mảng
+## 17. Greedy Checker and Bounds for Array Splitting
 
-Với T:
+For T:
 
 ~~~text
 canPartition(T):
@@ -547,85 +547,85 @@ canPartition(T):
     return true
 ~~~
 
-Với phần tử không âm và yêu cầu liên tiếp, greedy nhét **tiền tố dài nhất** vào từng nhóm, nên dùng **ít nhóm nhất**.
+With non-negative elements and contiguity required, greedy packs the **longest prefix** into each group, thereby using the **fewest groups**.
 
-Cận dưới:
+Lower bound:
 
 **lo=max(a)**.
 
-Cận trên:
+Upper bound:
 
 **hi=sum(a)**.
 
-Nếu T khả thi, T'>T cũng khả thi: predicate dạng false→true, tìm first true.
+If T is feasible, any T'>T is also feasible: the predicate is false→true, find first true.
 
-Ví dụ:
+Example:
 
 ~~~text
 a=[7,2,5,10,8], k=2
 
 T=17: [7,2,5] | [10] | [8]
-      cần 3 nhóm -> false
+      needs 3 groups -> false
 
 T=18: [7,2,5] | [10,8]
-      cần 2 nhóm -> true
+      needs 2 groups -> true
 
 answer=18
 ~~~
 
-## 18. Những giả thiết không được bỏ trong greedy chia mảng
+## 18. Assumptions You Must Not Drop in Greedy Array Splitting
 
-**Không âm:** Nếu có số âm, một nhóm có thể tạm vượt T rồi giảm khi thêm số âm phía sau. Greedy cắt ngay khi vượt ngưỡng sẽ sai.
+**Non-negativity:** If negative numbers exist, a group can temporarily exceed T and drop back when negative numbers follow. Greedy cutting immediately upon exceeding the threshold will fail.
 
-Ví dụ [10,−9] có tổng 1≤5 nhưng checker nhìn 10>5 có thể trả false. Đây là một bài toán khác.
+For example, [10,−9] has sum 1≤5, yet a checker seeing 10>5 would return false. That is a different problem.
 
-**Liên tiếp:** Nếu cho phép gom các phần tử bất kỳ không theo thứ tự, bài toán cân bằng các nhóm có thể yêu cầu dynamic programming hoặc những phương pháp khó hơn.
+**Contiguity:** If arbitrary non-contiguous grouping is allowed, balancing group sums may require dynamic programming or harder methods.
 
-**Đúng k không rỗng:** Nếu k>n, không thể chia thành k nhóm chứa ít nhất một phần tử. Code từ chối.
+**Exactly k non-empty:** If k>n, you cannot split into k groups each having at least one element. The code rejects it.
 
-**Không giới hạn độ dài nhóm bổ sung:** Nếu có giới hạn số phần tử tối thiểu/tối đa ở mỗi nhóm, lập luận “cứ chia nhỏ” không còn tự đúng.
+**No extra group-length limits:** If each group has minimum/maximum element count constraints, the "just split further" argument is no longer automatically valid.
 
-Bài toán feasibility phải được xây từ **đúng đề**, không chỉ từ mô hình có tên gần giống.
+The feasibility problem must be built from the **exact problem**, not merely from a similarly named model.
 
-## 19. Một ví dụ cuối: căn bậc hai nguyên
+## 19. One Final Example: Integer Square Root
 
-Cho N≥0 kiểu long. Cần tìm r nguyên lớn nhất sao cho:
+Given N≥0 of type `long`. Find the largest integer r such that:
 
 **r²≤N**.
 
-Predicate true→false theo r≥0, nên dùng last true.
+The predicate transitions true→false over r≥0, so use last true.
 
-Tuy nhiên:
+However:
 
 ~~~java
 mid * mid <= value
 ~~~
 
-có thể overflow long và cho kết quả sai.
+can overflow `long` and yield a wrong answer.
 
-Với mid>0, tương đương:
+For mid>0, this is equivalent to:
 
 ~~~java
 mid <= value / mid
 ~~~
 
-Dùng phép chia để kiểm tra.
+Use division to check.
 
-### Cận hữu hạn
+### Finite Bounds
 
-Với N≤Long.MAX_VALUE:
+For N≤Long.MAX_VALUE:
 
 **floor(sqrt(N))≤3037000499**.
 
-Có thể đặt:
+We can set:
 
 **lo=0**.
 
 **hi=min(N,3037000499)**.
 
-Khi N=0, vòng không chạy, kết quả 0. Khi N>0 và lo<hi, midpoint lệch phải luôn ≥1 nên phép chia N/mid hợp lệ.
+When N=0, the loop does not execute and returns 0. When N>0 and lo<hi, the right-biased midpoint is always ≥1 so `N/mid` is valid.
 
-Các ví dụ:
+Examples:
 
 ~~~text
 sqrtFloor(0)=0
@@ -634,51 +634,51 @@ sqrtFloor(16)=4
 sqrtFloor(Long.MAX_VALUE)=3037000499
 ~~~
 
-### Chứng nhận
+### Certificate
 
-Kết quả r thỏa:
+The result r satisfies:
 
 **r²≤N<(r+1)²**,
 
-nhưng nếu dùng phép nhân trên long để kiểm tra ở biên lớn, chính phép kiểm tra có thể tràn. Dùng BigInteger hoặc so sánh chia nguyên để xác minh.
+but if you multiply in `long` to verify near the upper limit, the check itself can overflow. Use `BigInteger` or integer division comparison to verify.
 
-## 20. Độ phức tạp: binary search nhân với chi phí checker
+## 20. Complexity: Binary Search Multiplied by Checker Cost
 
-Gọi:
+Let:
 
-- **U=hi−lo+1** là số ứng viên nguyên trong miền ban đầu.
-- **T_check(n)** là thời gian mỗi predicate.
-- **T_pre(n)** là thời gian tiền xử lý.
+- **U=hi−lo+1** be the number of integer candidates in the initial domain.
+- **T_check(n)** be the time per predicate call.
+- **T_pre(n)** be preprocessing time.
 
-Khi có tính đơn điệu:
+When monotonicity holds:
 
 **T_total = T_pre(n)+O(T_check(n)·log U)**.
 
-Ví dụ:
+Examples:
 
-| Bài | Tiền xử lý | Checker | Tổng |
+| Problem | Preprocessing | Checker | Total |
 | --- | --- | --- | --- |
-| Shipping | O(n) lấy max/sum | O(n) | O(n log U) |
-| Eating | O(n) lấy max | O(n) | O(n log maxPile) |
+| Shipping | O(n) for max/sum | O(n) | O(n log U) |
+| Eating | O(n) for max | O(n) | O(n log maxPile) |
 | Max gap | O(n log n) sort | O(n) | O(n log n+n log(span+1)) |
-| Split array | O(n) lấy max/sum | O(n) | O(n log U) |
-| Căn nguyên | O(1) | O(1) | O(log N) |
+| Split array | O(n) for max/sum | O(n) | O(n log U) |
+| Integer sqrt | O(1) | O(1) | O(log N) |
 
-Bộ nhớ các checker trên thường O(1) ngoài input; max gap cần O(n) để clone/sort vị trí.
+Space for these checkers is usually O(1) beyond input; max gap needs O(n) to clone/sort positions.
 
-**Không gọi tổng thời gian O(log n)** chỉ vì vòng binary search chạy O(log U) bước. Mỗi bước có thể quét n phần tử.
+**Do not call total time O(log n)** just because the binary search loop runs O(log U) steps. Each step can scan n elements.
 
-### Số vòng thực tế
+### Practical Iteration Count
 
-Tìm trên khoảng độ rộng 10¹² cần xấp xỉ 40 lần kiểm tra, nhưng mỗi lần có thể O(n). Nếu n lớn, chi phí checker mới là phần chi phối.
+Searching an interval of width 10¹² needs roughly 40 checks, but each check can take O(n). When n is large, the checker cost dominates.
 
-### Tái sử dụng tiền xử lý
+### Reusing Preprocessing
 
-Trong bài gap, sort positions **một lần trước binary search**, không sort lại trong mỗi lời gọi canPlace. Nếu sort ở mỗi checker, tổng chi phí có thể tăng không cần thiết.
+In the gap problem, sort `positions` **once before binary search**, not inside every `canPlace` call. Sorting inside each checker call adds unnecessary cost.
 
-## 21. Một template chung nhưng đừng giấu semantics
+## 21. A Generic Template—Without Hiding Semantics
 
-Có thể viết các helper tổng quát nhận LongPredicate:
+You can write generic helpers accepting a `LongPredicate`:
 
 ~~~java
 // Conceptual snippet, not the standalone program.
@@ -696,70 +696,70 @@ static long firstTrue(long lo, long hi,
 }
 ~~~
 
-Nhưng **caller phải chứng minh f(hi)=true và f đơn điệu**. Một thư viện search không thể tự biết ngưỡng có khả thi hay không.
+However, **the caller must prove f(hi)=true and f is monotone**. A search library cannot verify feasibility bounds on its own.
 
-Trong bài học, chương trình Java viết vòng lặp rõ trong từng lời giải để người đọc nhìn trực tiếp sự liên hệ giữa câu hỏi feasibility và cập nhật lo/hi.
+In this lesson's Java program, the loop is written explicitly in each solver so readers can directly see the connection between the feasibility question and updating lo/hi.
 
-### Tại sao không luôn dùng một template?
+### Why Not Always Use One Template?
 
-Một helper trả ranh giới đúng về cú pháp nhưng đôi khi che mất:
+A helper produces a syntactically clean boundary search, yet sometimes obscures:
 
 - Feasible direction.
 - Feasible boundary.
-- Giới hạn của miền đáp án.
-- Có thể không có nghiệm.
-- Checker cần dữ liệu sort hay thứ tự gốc.
-- Kiểu int/long của khoảng cách.
+- Answer domain limits.
+- Possibility of no solution.
+- Whether the checker expects sorted data or original order.
+- `int`/`long` type of differences.
 
-Khi mới học, thiết kế đúng từng bài quan trọng hơn tái sử dụng một vòng while rất ngắn.
+While learning, designing each problem cleanly matters more than reusing a tiny `while` loop.
 
-## 22. Kiểm soát overflow trong checker và biên
+## 22. Controlling Overflow in Checkers and Bounds
 
-**(1) Sum int:** tổng nhiều int có thể lớn hơn Integer.MAX_VALUE.
+**(1) Sum of ints:** summing multiple `int` values can exceed `Integer.MAX_VALUE`.
 
-**(2) Midpoint:** dùng lo+(hi−lo)/2 nếu hi−lo không tràn. Mẫu last true dùng hi−lo+1, cần miền đủ nhỏ để phép cộng an toàn.
+**(2) Midpoint:** use lo+(hi−lo)/2 if hi−lo does not overflow. Last true uses hi−lo+1, requiring a small enough range for the addition to be safe.
 
-**(3) Gap:** cast long trước khi trừ tọa độ.
+**(3) Gap:** cast to `long` before subtracting coordinates.
 
-**(4) Ceil division:** dùng (p−1L)/r+1 thay vì p+r−1 với int.
+**(4) Ceil division:** use (p−1L)/r+1 instead of p+r−1 in `int`.
 
-**(5) Bình phương:** dùng r≤N/r (r>0) thay vì r*r≤N nếu r*r có thể tràn.
+**(5) Squaring:** use r≤N/r (r>0) instead of r*r≤N when r*r can overflow.
 
-**(6) Phép cộng trong checker:** dùng long cho runningSum, hoursUsed và capacity.
+**(6) Additions in checker:** use `long` for runningSum, hoursUsed, and capacity.
 
-### Long không phải không giới hạn
+### `long` Is Not Unlimited
 
-Với bài có input **long[]** hoặc dữ liệu ngoài bộ nhớ với số phần tử khổng lồ, tổng có thể vượt long. Khi đó cần checked arithmetic hoặc BigInteger. Không nên tuyên bố đổi int sang long luôn giải quyết mọi overflow.
+For problems with `long[]` inputs or out-of-memory streams with huge counts, sums can exceed `long`. Then checked arithmetic or `BigInteger` is required. Do not claim switching `int` to `long` eliminates all overflow.
 
-### Early exit đúng
+### Proper Early Exit
 
-Trong các predicate tổng những lượng không âm, nếu đã vượt ngưỡng thì có thể trả false ngay. Điều này vừa tiết kiệm thời gian vừa hạn chế việc tích lũy tiếp những số lớn không cần thiết.
+In predicates summing non-negative quantities, returning false immediately upon exceeding the threshold both saves time and avoids unnecessary accumulation of huge numbers.
 
-## 23. Vì sao input validation là một phần của correctness?
+## 23. Why Input Validation Is Part of Correctness
 
-Một API rõ ràng nên kiểm tra các tiền điều kiện:
+A clear API should validate core preconditions:
 
-- Shipping: days≥1, weights không âm; n=0 được code demo định nghĩa answer=0.
-- Eating: ít nhất một đống, mỗi đống >0, H≥n.
-- Gap: 2≤k≤n; duplicates được phép, vì mỗi phần tử của input là một ứng viên chọn riêng.
-- Split: n>0, 1≤k≤n, mọi a[i]≥0.
+- Shipping: days≥1, weights non-negative; n=0 is defined by the demo code as answer=0.
+- Eating: at least one pile, each pile >0, H≥n.
+- Gap: 2≤k≤n; duplicates are allowed because each input entry is a separate candidate choice.
+- Split: n>0, 1≤k≤n, all a[i]≥0.
 - Sqrt: N≥0.
 
-Nếu nhập sai, **ném IllegalArgumentException** rõ ràng hơn trả một “đáp án” không có nghĩa.
+On invalid input, **throwing `IllegalArgumentException`** is clearer than returning a meaningless "answer".
 
-### Phân biệt public entrypoint và helper
+### Distinguishing Public Entrypoints from Helpers
 
-Một helper canPlace có thể giả định positions đã sorted và k hợp lệ vì entrypoint luôn chuẩn bị điều đó. Nếu công khai helper cho caller bất kỳ, cần kiểm tra riêng các tiền điều kiện. Đừng coi một checker với input ngoài hợp đồng là chứng minh cho bài tối ưu.
+A helper `canPlace` may assume `positions` is sorted and `k` is valid because its entrypoint prepares them. If exposed publicly to arbitrary callers, validate those preconditions separately. Never treat a checker running on out-of-contract input as a valid problem test.
 
-### Checker cần cùng một dữ liệu qua mọi lần gọi
+### Checker Must See the Same Data Across Calls
 
-Nếu một predicate vô tình sort/mutate hoặc xóa phần tử trong input, những lần kiểm tra sau có thể thấy **bài toán khác**. Tính đơn điệu lý thuyết giả định đầu vào cố định, nên code nên giữ input immutable trong suốt quá trình search.
+If a predicate accidentally sorts, mutates, or removes elements from the input, subsequent checks may see a **different problem**. Theoretical monotonicity assumes fixed input, so code should keep input immutable throughout the search.
 
-## 24. Java 17+ độc lập: bốn bài tối ưu và căn nguyên
+## 24. Standalone Java 17+: Four Optimization Problems and Integer Square Root
 
-Chương trình dưới đây triển khai **first true** cho shipping, eating và split; **last true** cho gap và căn nguyên. Các giới hạn và kiểu số được xác định rõ, không bỏ trường hợp rỗng/mức 0 hoặc tọa độ cực trị.
+The program below implements **first true** for shipping, eating, and splitting; **last true** for gap and integer square root. Bounds and numeric types are clearly specified, without skipping empty/zero cases or extreme coordinates.
 
-**Tên tệp: BinaryAnswerFeasibilityDemo.java**
+**Filename: BinaryAnswerFeasibilityDemo.java**
 
 ~~~java
 import java.util.Arrays;
@@ -1156,14 +1156,14 @@ public class BinaryAnswerFeasibilityDemo {
 }
 ~~~
 
-Biên dịch/chạy với **JDK 17+**:
+Compile/run with **JDK 17+**:
 
 ~~~bash
 javac -encoding UTF-8 BinaryAnswerFeasibilityDemo.java
 java BinaryAnswerFeasibilityDemo
 ~~~
 
-**Đầu ra mẫu:**
+**Sample output:**
 
 ~~~text
 Ship example 1: 15
@@ -1200,67 +1200,67 @@ Sqrt(Long.MAX_VALUE): 3037000499
 Negative split rejected: true
 ~~~
 
-### Đọc code theo invariant
+### Reading the Code via Invariants
 
-Ba hàm minimize dùng:
+The three minimize functions use:
 
-**mid lệch trái**, trả true ⇒ hi=mid, trả false ⇒ lo=mid+1.
+**left-biased mid**, true ⇒ hi=mid, false ⇒ lo=mid+1.
 
-Hai hàm maximize dùng:
+The two maximize functions use:
 
-**mid lệch phải**, trả true ⇒ lo=mid, trả false ⇒ hi=mid−1.
+**right-biased mid**, true ⇒ lo=mid, false ⇒ hi=mid−1.
 
-**canShip** và **canPartition** gom tiền tố liên tiếp nhiều nhất có thể; chúng không thay thứ tự phần tử.
+**canShip** and **canPartition** pack the longest possible contiguous prefix; they never reorder elements.
 
-**canEat** tính tổng ceil division bằng long và dừng sớm nếu vượt H.
+**canEat** sums ceiling divisions in `long` and stops early if exceeding H.
 
-**canPlace** dùng khoảng cách long, sort một clone và xử lý cả tọa độ trùng/âm.
+**canPlace** uses `long` distances, sorts a clone, and handles duplicate/negative coordinates.
 
-**floorSqrt** tránh phép nhân mid*mid có thể overflow.
+**floorSqrt** avoids `mid*mid` multiplication that could overflow.
 
-Các dòng boundary cho thấy khi tìm first true, sát dưới đáp án false và tại đáp án true; khi tìm last true, tại đáp án true và sát trên false.
+The boundary lines show that for first true, just below the answer is false and at the answer is true; for last true, at the answer is true and just above is false.
 
-### Có phải chương trình đã kiểm tra mọi input trong helper?
+### Does the Program Validate All Helper Inputs?
 
-Các entrypoints minShipCapacity, minEatingSpeed, maxMinDistance, minLargestPartSum và floorSqrt validate các tiền điều kiện cốt lõi. Các checker **canShip, canEat, canPlace, canPartition** giả định input đã được entrypoint hợp lệ chuẩn bị. Chúng được gọi trực tiếp trong main với dữ liệu xác định hợp lệ chỉ để in chứng nhận.
+The entrypoints `minShipCapacity`, `minEatingSpeed`, `maxMinDistance`, `minLargestPartSum`, and `floorSqrt` validate core preconditions. Checkers **canShip, canEat, canPlace, canPartition** assume inputs were prepared by a valid entrypoint. They are called directly in `main` with known valid inputs solely to print certificates.
 
-Nếu đưa helper ra thành API công khai, cần validate lại sortedness, miền k và giá trị đầu vào; không coi hành vi ngoài hợp đồng là kết quả của bài toán.
+If exposing helpers as public APIs, re-validate sortedness, k range, and input values; do not treat out-of-contract behavior as problem results.
 
-## 25. Kiểm thử bằng brute oracle độc lập
+## 25. Testing with Independent Brute-Force Oracles
 
-Một chương trình tìm kiếm nhị phân có thể trả kết quả trông hợp lý ngay cả khi checker greedy sai. Vì vậy cần oracle chậm nhưng **độc lập về thuật toán** để thử dữ liệu nhỏ.
+A binary search program can return plausible-looking results even when the greedy checker is wrong. Therefore, you need a slow but **algorithmically independent** oracle to test small data.
 
 ### Shipping
 
-Liệt kê mọi cách đặt vạch ngăn giữa các item. Với n item có n−1 khe, mỗi khe có thể cắt hoặc không, nên có **2^(n−1)** cách chia. Chỉ giữ những cách có ≤D nhóm, tính maximum group sum của mỗi cách và lấy minimum qua các cách.
+Enumerate every way to place dividers between items. With n items there are n−1 gaps, each either cut or uncut, giving **2^(n−1)** partitions. Keep only those with ≤D groups, compute the maximum group sum of each, and take the minimum across all valid partitions.
 
-Đây là oracle độc lập với checker tham lam.
+This oracle is independent of the greedy checker.
 
 ### Eating
 
-Thử lần lượt r=1..maxPile. Với mỗi tốc độ r, tính tổng ceil(pile/r) trực tiếp. Tốc độ đầu tiên đáp ứng H là đáp án.
+Try r=1..maxPile sequentially. For each speed r, compute total ceil(pile/r) directly. The first speed satisfying H is the answer.
 
-### Max gap
+### Max Gap
 
-Với n nhỏ, liệt kê mọi tổ hợp k chỉ số trong n vị trí. Sort các vị trí đã chọn, tính minimum gap giữa những điểm kế cận, rồi lấy **maximum** qua mọi tổ hợp.
+For small n, enumerate every combination of k indexes out of n positions. Sort the selected positions, compute the minimum gap between adjacent points, and take the **maximum** across all combinations.
 
-Không gọi lại canPlace để tự xác minh.
+Do not call `canPlace` to verify itself.
 
-### Split array
+### Split Array
 
-Liệt kê mọi tổ hợp **k−1 vị trí cắt** trong n−1 khe giữa các phần tử. Tính tổng từng đoạn, lấy maximum của mỗi phân hoạch, rồi lấy **minimum** trong các phân hoạch.
+Enumerate every combination of **k−1 cut positions** among the n−1 gaps between elements. Compute each subarray sum, take the maximum per partition, and take the **minimum** across partitions.
 
-### Căn nguyên
+### Integer Square Root
 
-Trên số nhỏ có thể thử r=0,1,...; với long lớn dùng **BigInteger** hoặc một oracle Newton nguyên để xác minh r²≤N<(r+1)² mà không tràn số.
+On small numbers try r=0,1,...; on large `long` values use **BigInteger** or an integer Newton oracle to verify r²≤N<(r+1)² without overflow.
 
-**Chỉ chạy brute với n nhỏ**, vì số tổ hợp/phân hoạch tăng theo hàm mũ. Việc oracle chậm không phải vấn đề với unit tests nhỏ.
+**Run brute force only on small n**, because combination/partition counts grow exponentially. A slow oracle is fine in small unit tests.
 
-## 26. Kiểm thử đơn điệu riêng biệt
+## 26. Testing Monotonicity Separately
 
-Kiểm thử đáp án chỉ chứng minh một số kết quả; nên kiểm tra **dạng true/false của predicate**.
+Testing only the final answer checks a single point; you should also verify the **true/false shape of the predicate**.
 
-Với first true:
+For first true:
 
 ~~~text
 seenTrue = false
@@ -1271,9 +1271,9 @@ for x from lower to upper:
         seenTrue = true
 ~~~
 
-Điều này cho phép chuỗi false→true nhưng từ chối true→false.
+This allows false→true sequences while rejecting true→false.
 
-Với last true:
+For last true:
 
 ~~~text
 seenFalse = false
@@ -1284,117 +1284,117 @@ for x from lower to upper:
         seenFalse = true
 ~~~
 
-### Chứng nhận boundary sau khi tìm
+### Post-Search Boundary Certificate
 
-First true trả x*:
-
-- **F(x*)=true**.
-- Nếu x*>lower bound, **F(x*−1)=false**.
-
-Last true trả x*:
+First true returns x*:
 
 - **F(x*)=true**.
-- Nếu x*<upper bound, **F(x*+1)=false**.
+- If x*>lower bound, **F(x*−1)=false**.
 
-Khi cả predicate đúng, bounds bao phủ và monotonicity được chứng minh, những kiểm tra này giúp xác nhận chính xác ranh giới được tìm.
+Last true returns x*:
 
-### Vì sao random test không thay chứng minh?
+- **F(x*)=true**.
+- If x*<upper bound, **F(x*+1)=false**.
 
-Một checker có thể đơn điệu trên 1000 test nhưng sai tại một trường hợp đặc biệt không được sinh. Cần cả proof của greedy, domain validation và oracle để giảm rủi ro.
+Once the predicate is proved correct, bounds enclose the answer, and monotonicity holds, these checks confirm the exact boundary found.
 
-## 27. Các ca biên quan trọng
+### Why Random Tests Do Not Replace a Proof
 
-1. Shipping n=0: convention answer=0 với days≥1.
-2. Shipping n=1: capacity bằng item.
+A checker can be monotone across 1,000 random tests yet fail on a special case not generated. You need the greedy proof, domain validation, and oracles together to reduce risk.
+
+## 27. Important Edge Cases
+
+1. Shipping n=0: convention answer=0 with days≥1.
+2. Shipping n=1: capacity equals the item.
 3. Shipping D=1: capacity=sum.
 4. Shipping D≥n: capacity=max.
-5. Shipping toàn 0: capacity=0.
-6. Shipping negative weights: từ chối.
-7. Shipping sum vượt int: dùng long.
-8. Eating n=0: từ chối.
-9. Eating H<n: không có tốc độ hữu hạn.
+5. Shipping all zeros: capacity=0.
+6. Shipping negative weights: reject.
+7. Shipping sum exceeds `int`: use `long`.
+8. Eating n=0: reject.
+9. Eating H<n: no finite speed exists.
 10. Eating H=n: speed=maxPile.
-11. Eating H rất lớn: speed có thể 1.
-12. Eating piles=0 hoặc âm: từ chối.
-13. Eating pile Integer.MAX_VALUE: ceil division an toàn.
-14. Gap k=1: không định nghĩa min pair distance, từ chối.
-15. Gap k>n: từ chối.
-16. Gap toàn cùng vị trí: answer=0.
-17. Gap k=2: có thể chọn hai đầu xa nhất.
-18. Gap có vị trí âm và cực trị int.
-19. Gap input chưa sort: sort clone.
+11. Eating very large H: speed can be 1.
+12. Eating pile=0 or negative: reject.
+13. Eating pile `Integer.MAX_VALUE`: safe ceil division.
+14. Gap k=1: min pair distance undefined, reject.
+15. Gap k>n: reject.
+16. Gap all equal positions: answer=0.
+17. Gap k=2: can pick the two farthest endpoints.
+18. Gap with negative positions and `int` extremes.
+19. Gap unsorted input: sort a clone.
 20. Split k=1: answer=sum.
 21. Split k=n: answer=max.
-22. Split tất cả 0: answer=0.
-23. Split có số âm: từ chối.
-24. Split n=0/k>n: từ chối.
-25. Miền first true F(lo)=true: trả lo.
-26. Miền last true F(hi)=true: trả hi.
-27. Khoảng tìm chỉ có một ứng viên: vòng không chạy.
-28. Predicate toàn false trong miền: không được giả đáp án.
-29. Căn N=0,1 và perfect squares.
-30. Căn Long.MAX_VALUE.
+22. Split all zeros: answer=0.
+23. Split with negative numbers: reject.
+24. Split n=0/k>n: reject.
+25. First-true domain F(lo)=true: return lo.
+26. Last-true domain F(hi)=true: return hi.
+27. Search range has one candidate: loop does not run.
+28. Predicate all false in domain: must not fake an answer.
+29. Sqrt N=0,1 and perfect squares.
+30. Sqrt `Long.MAX_VALUE`.
 31. Input duplicates.
-32. F(answer±1) ở hai phía.
-33. Upper bound lớn hơn Integer.MAX_VALUE.
-34. Số lần kiểm tra không phụ thuộc chỉ vào n.
-35. Checker không làm biến đổi input qua các lượt.
-36. Các trường hợp không đáp ứng hợp đồng phải bị từ chối.
+32. F(answer±1) on both sides.
+33. Upper bound larger than `Integer.MAX_VALUE`.
+34. Number of checks does not depend solely on n.
+35. Checker does not mutate input across calls.
+36. Out-of-contract cases must be rejected.
 
-## 28. Lỗi thường gặp trong bài nhị phân trên đáp án
+## 28. Common Mistakes in Binary Search on the Answer
 
-1. **Chưa chứng minh predicate đơn điệu.**
-2. **Nhầm minimize với maximize, đổi hướng cập nhật.**
-3. **Midpoint lệch trái trong last true, gán lo=mid khiến không tiến.**
-4. **Midpoint lệch phải thiếu điều kiện dừng hoặc overflow.**
-5. **Đặt hi=mid−1 khi F(mid)=true ở first true, loại mid.**
-6. **Đặt lo=mid khi F(mid)=false ở first true, không loại mid.**
-7. **Đặt hi theo cảm tính mà không chứng minh feasible.**
-8. **Không có phương án nhưng vẫn trả một số.**
-9. **Trộn capacity lớn hơn dễ hơn với min distance lớn hơn khó hơn.**
-10. **Greedy checker chỉ sound nhưng không complete.**
-11. **Sort weights của shipping làm đổi bài toán thứ tự.**
-12. **Cho phép tách item dù checker giả sử không được tách.**
-13. **Quên item>capacity, dẫn tới checker true sai.**
-14. **Dùng int sum, capacity hoặc currentLoad bị tràn.**
-15. **Koko dùng floor thay ceil.**
-16. **Koko dùng pile+rate−1 trong int có thể overflow.**
-17. **Koko cho phép H<n mặc dù mỗi pile cần ít nhất một giờ.**
-18. **Koko không dừng sớm khi totalHours>H.**
-19. **Max gap không sort positions.**
-20. **Max gap tính hiệu hai tọa độ trong int.**
-21. **Max gap xử lý k=1 tùy tiện.**
-22. **Xóa duplicates dù các bản ghi được chọn độc lập.**
-23. **Sort input caller ngoài ý muốn.**
-24. **Split áp dụng greedy cho số âm.**
-25. **Split cho phép nhóm không liên tiếp nhưng dùng checker liên tiếp.**
-26. **Split không giải thích đúng k so với ≤k.**
-27. **Split k>n vẫn tìm kết quả.**
-28. **Báo O(log n) mà quên chi phí checker O(n).**
-29. **Quên preprocessing sort O(n log n) ở bài gap.**
-30. **Không test F(answer−1)/F(answer+1).**
-31. **Oracle dùng lại chính greedy checker.**
-32. **Chỉ thử số nhỏ không thử extreme int/long.**
-33. **Checker mutate input, làm F không cố định.**
-34. **Dùng mid*mid≤N kiểu long, overflow.**
-35. **Chia N/mid với mid=0.**
-36. **Dùng hi+1 sentinel khi hi=Long.MAX_VALUE, overflow.**
-37. **Đổi đơn vị thời gian/vận tốc không thống nhất.**
-38. **Sai dấu ≥/≤ trong predicate.**
-39. **Không phân biệt giá trị tối ưu với một phương án cụ thể.**
-40. **Làm binary search trên miền thực nhưng cập nhật ±1 như số nguyên.**
-41. **Không xét float rounding/NaN làm predicate không ổn định.**
-42. **Tự khẳng định sort+greedy giải mọi scheduling**, nhiều bài khó hơn rất nhiều.
-43. **Không báo upper bound chắc khả thi, đặc biệt khi sum=0.**
-44. **Không kiểm tra D=1 hoặc K=n.**
-45. **Dùng y=x*2 trong exponential search mà không xét overflow.**
-46. **Coi brute oracle là production algorithm.**
-47. **Coi performance một input duy nhất là worst-case proof.**
-48. **Không kiểm tra hàm trả lời có tôn trọng hợp đồng dữ liệu.**
+1. **Not proving the predicate is monotone.**
+2. **Confusing minimize with maximize and flipping update directions.**
+3. **Left-biased midpoint in last true with lo=mid causing an infinite loop.**
+4. **Right-biased midpoint lacking termination check or overflowing.**
+5. **Setting hi=mid−1 when F(mid)=true in first true, discarding mid.**
+6. **Setting lo=mid when F(mid)=false in first true, failing to discard mid.**
+7. **Guessing hi arbitrarily without proving it feasible.**
+8. **Returning a number even when no solution exists.**
+9. **Mixing up larger capacity being easier with larger min distance being harder.**
+10. **Greedy checker is sound but not complete.**
+11. **Sorting shipping weights, altering the ordered problem.**
+12. **Allowing item splitting when the checker assumes indivisible items.**
+13. **Forgetting item>capacity, causing a false-positive true.**
+14. **Using `int` for sum, capacity, or currentLoad and overflowing.**
+15. **Koko using floor instead of ceil.**
+16. **Koko using `pile+rate−1` in `int` which can overflow.**
+17. **Koko allowing H<n even though every pile needs at least one hour.**
+18. **Koko not stopping early when totalHours>H.**
+19. **Max gap forgetting to sort positions.**
+20. **Max gap subtracting two coordinates in `int`.**
+21. **Max gap handling k=1 arbitrarily.**
+22. **Deleting duplicates when entries are independently selectable.**
+23. **Sorting caller's input in-place unexpectedly.**
+24. **Split applying greedy to negative numbers.**
+25. **Split allowing non-contiguous groups while using a contiguous checker.**
+26. **Split failing to justify exact k vs. ≤k.**
+27. **Split still searching when k>n.**
+28. **Reporting O(log n) while forgetting O(n) checker cost.**
+29. **Forgetting O(n log n) sorting preprocessing in max gap.**
+30. **Not testing F(answer−1)/F(answer+1).**
+31. **Oracle reusing the same greedy checker.**
+32. **Testing only small numbers and skipping extreme int/long values.**
+33. **Checker mutating input, making F inconsistent.**
+34. **Using `mid*mid≤N` in `long`, causing overflow.**
+35. **Dividing N/mid when mid=0.**
+36. **Using sentinel hi+1 when hi=Long.MAX_VALUE, causing overflow.**
+37. **Inconsistent time/speed units.**
+38. **Wrong ≥/≤ sign in the predicate.**
+39. **Confusing optimal value with a concrete witness.**
+40. **Doing binary search on reals while updating ±1 like integers.**
+41. **Ignoring float rounding/NaN breaking practical monotonicity.**
+42. **Claiming sort+greedy solves all scheduling problems**, when many are much harder.
+43. **Failing to guarantee a feasible upper bound, especially when sum=0.**
+44. **Not testing D=1 or K=n.**
+45. **Using y=x*2 in exponential search without guarding overflow.**
+46. **Treating a brute-force oracle as a production algorithm.**
+47. **Treating single-input performance as a worst-case proof.**
+48. **Not verifying the solver honors the data contract.**
 
-## 29. Binary search với đáp án thực
+## 29. Binary Search with Real-Valued Answers
 
-Đối với x thực, không có khái niệm “ứng viên kế tiếp” x+1. Một mẫu first true khi lo bất khả thi, hi khả thi:
+For real x, there is no "next candidate" x+1. A first-true pattern when lo is infeasible and hi is feasible:
 
 ~~~text
 repeat a fixed number of iterations:
@@ -1408,147 +1408,147 @@ repeat a fixed number of iterations:
 return hi
 ~~~
 
-Có thể dừng khi hi−lo≤epsilon nếu precision và termination được thiết kế rõ.
+You can stop when hi−lo≤epsilon if precision and termination are carefully designed.
 
-### Những khác biệt quan trọng
+### Key Differences
 
-- Không dùng mid+1 hoặc mid−1.
-- Số lần lặp phải dựa trên range và tolerance.
-- Floating-point midpoint có thể làm tròn thành lo hoặc hi.
-- Predicate có NaN hoặc dao động do sai số làm tròn có thể phá tính đơn điệu thực tế.
-- Không hứa kết quả bitwise chính xác của số thực như khi tìm giá trị nguyên.
+- Do not use mid+1 or mid−1.
+- Iteration count must be chosen from range and tolerance.
+- Floating-point midpoint can round to lo or hi.
+- Predicates with NaN or rounding jitter can break effective monotonicity.
+- Do not promise bitwise exactness for reals as with exact integers.
 
-Nếu bài yêu cầu **đáp án nguyên chính xác**, ưu tiên binary search trên long với các chứng nhận boundary.
+If the problem requires an **exact integer answer**, prefer binary search over `long` with boundary certificates.
 
-## 30. Bài tập tự luyện có đáp án
+## 30. Self-Test Exercises with Answers
 
-**Câu 1.** F(x)=false,false,true,true, minimize x dùng mẫu nào?  
-**Đáp án:** First true.
+**Q1.** F(x)=false,false,true,true, minimize x uses which pattern?  
+**Answer:** First true.
 
-**Câu 2.** F(x)=true,true,false,false, maximize x dùng mẫu nào?  
-**Đáp án:** Last true.
+**Q2.** F(x)=true,true,false,false, maximize x uses which pattern?  
+**Answer:** Last true.
 
-**Câu 3.** First true tại F(mid)=true cập nhật?  
-**Đáp án:** hi=mid.
+**Q3.** In first true, when F(mid)=true, how do you update?  
+**Answer:** hi=mid.
 
-**Câu 4.** First true tại F(mid)=false cập nhật?  
-**Đáp án:** lo=mid+1.
+**Q4.** In first true, when F(mid)=false, how do you update?  
+**Answer:** lo=mid+1.
 
-**Câu 5.** Last true tại F(mid)=true cập nhật?  
-**Đáp án:** lo=mid, dùng midpoint lệch phải.
+**Q5.** In last true, when F(mid)=true, how do you update?  
+**Answer:** lo=mid, using a right-biased midpoint.
 
-**Câu 6.** Last true tại F(mid)=false cập nhật?  
-**Đáp án:** hi=mid−1.
+**Q6.** In last true, when F(mid)=false, how do you update?  
+**Answer:** hi=mid−1.
 
-**Câu 7.** Cận nào của first true phải chắc chắn feasible?  
-**Đáp án:** hi.
+**Q7.** Which bound in first true must be guaranteed feasible?  
+**Answer:** hi.
 
-**Câu 8.** Cận nào của last true phải chắc chắn feasible?  
-**Đáp án:** lo.
+**Q8.** Which bound in last true must be guaranteed feasible?  
+**Answer:** lo.
 
-**Câu 9.** Shipping [1,2,...,10], D=5, đáp án?  
-**Đáp án:** 15.
+**Q9.** Shipping [1,2,...,10], D=5, answer?  
+**Answer:** 15.
 
-**Câu 10.** canShip(14) và canShip(15)?  
-**Đáp án:** false và true.
+**Q10.** canShip(14) and canShip(15)?  
+**Answer:** false and true.
 
-**Câu 11.** Vì sao lo=max(weights)?  
-**Đáp án:** Không thể chia một item thành nhiều ngày.
+**Q11.** Why lo=max(weights)?  
+**Answer:** A single item cannot be split across days.
 
-**Câu 12.** Vì sao hi=sum(weights)?  
-**Đáp án:** Có thể giao tất cả trong một ngày khi D≥1.
+**Q12.** Why hi=sum(weights)?  
+**Answer:** Everything can be shipped in one day when D≥1.
 
-**Câu 13.** Hai item Integer.MAX_VALUE, D=1, capacity?  
-**Đáp án:** 4294967294.
+**Q13.** Two `Integer.MAX_VALUE` items, D=1, capacity?  
+**Answer:** 4294967294.
 
-**Câu 14.** Eating [3,6,7,11], H=8, speed nhỏ nhất?  
-**Đáp án:** 4.
+**Q14.** Eating [3,6,7,11], H=8, minimum speed?  
+**Answer:** 4.
 
-**Câu 15.** Ceil(11/4) bằng mấy?  
-**Đáp án:** 3 giờ.
+**Q15.** What is ceil(11/4)?  
+**Answer:** 3 hours.
 
-**Câu 16.** Ceil division không tràn khi a,b dương?  
-**Đáp án:** (a−1)/b+1.
+**Q16.** Overflow-safe ceil division for positive a,b?  
+**Answer:** (a−1)/b+1.
 
-**Câu 17.** H<n với mọi pile>0 có nghiệm không?  
-**Đáp án:** Không.
+**Q17.** When H<n and all piles>0, does a solution exist?  
+**Answer:** No.
 
-**Câu 18.** Max gap [1,2,8,4,9], k=3?  
-**Đáp án:** 3.
+**Q18.** Max gap [1,2,8,4,9], k=3?  
+**Answer:** 3.
 
-**Câu 19.** canPlace(3),canPlace(4)?  
-**Đáp án:** true rồi false.
+**Q19.** canPlace(3), canPlace(4)?  
+**Answer:** true then false.
 
-**Câu 20.** Vì sao gap dùng last true?  
-**Đáp án:** Đòi khoảng cách càng lớn càng khó khả thi.
+**Q20.** Why does max gap use last true?  
+**Answer:** Requiring a larger gap makes feasibility harder.
 
-**Câu 21.** Span của INT_MIN và INT_MAX?  
-**Đáp án:** 4294967295.
+**Q21.** Span between INT_MIN and INT_MAX?  
+**Answer:** 4294967295.
 
-**Câu 22.** Vì sao không tự xóa duplicate stall coordinates?  
-**Đáp án:** Mỗi bản ghi input có thể là ứng viên riêng biệt.
+**Q22.** Why not automatically delete duplicate stall coordinates?  
+**Answer:** Each input record can be a distinct candidate.
 
-**Câu 23.** Split [7,2,5,10,8] thành k=2, answer?  
-**Đáp án:** 18.
+**Q23.** Split [7,2,5,10,8] into k=2, answer?  
+**Answer:** 18.
 
-**Câu 24.** Checker split dùng ≤k hay đúng k?  
-**Đáp án:** ≤k; với input không âm và k≤n có thể chia thêm thành đúng k nhóm.
+**Q24.** Does the split checker use ≤k or exact k?  
+**Answer:** ≤k; with non-negative inputs and k≤n, groups can be further split into exact k groups.
 
-**Câu 25.** Vì sao greedy split với số âm sai?  
-**Đáp án:** Tổng tạm vượt T có thể giảm lại khi thêm phần tử âm.
+**Q25.** Why does greedy split fail with negative numbers?  
+**Answer:** A running sum exceeding T can drop back when negative elements are added.
 
-**Câu 26.** Checker O(n), miền U ứng viên, complexity?  
-**Đáp án:** O(n log U), cộng preprocessing.
+**Q26.** Checker O(n), domain of U candidates, complexity?  
+**Answer:** O(n log U), plus preprocessing.
 
-**Câu 27.** Floor sqrt Long.MAX_VALUE?  
-**Đáp án:** 3037000499.
+**Q27.** Floor sqrt of `Long.MAX_VALUE`?  
+**Answer:** 3037000499.
 
-**Câu 28.** Vì sao r*r≤N có thể sai trên long lớn?  
-**Đáp án:** Phép nhân overflow.
+**Q28.** Why can r*r≤N fail on large `long` values?  
+**Answer:** The multiplication overflows.
 
-**Câu 29.** Min answer x* phải kiểm tra gì tại boundary?  
-**Đáp án:** F(x*) true và nếu x*>lo thì F(x*−1) false.
+**Q29.** What boundary checks apply to a minimum answer x*?  
+**Answer:** F(x*) is true and if x*>lo then F(x*−1) is false.
 
-**Câu 30.** Max answer x* phải kiểm tra gì?  
-**Đáp án:** F(x*) true và nếu x*<hi thì F(x*+1) false.
+**Q30.** What boundary checks apply to a maximum answer x*?  
+**Answer:** F(x*) is true and if x*<hi then F(x*+1) is false.
 
-## 31. Checklist trước khi nộp
+## 31. Pre-Submission Checklist
 
-1. Mục tiêu minimize hay maximize?
-2. Đã xác định ý nghĩa chính xác của x?
-3. Feasible(x) có hợp đồng rõ không?
-4. Có chứng minh tính đơn điệu theo đúng hướng không?
-5. Checker có cả soundness và completeness không?
-6. Nếu dùng greedy, đã có lập luận trao đổi hoặc induction chưa?
-7. Các điều kiện liên tiếp, thứ tự cố định, số không âm có được giữ không?
-8. Đã phân biệt đúng k với ≤k khi cần?
-9. Có cách phát hiện input vô nghiệm không?
-10. Cận dưới không cao hơn đáp án?
-11. Cận trên không thấp hơn đáp án?
-12. First true có hi feasible?
-13. Last true có lo feasible?
-14. Midpoint không tràn trong miền thực tế?
-15. First true dùng hi=mid và lo=mid+1?
-16. Last true dùng lo=mid và hi=mid−1 cùng upper midpoint?
-17. Trường hợp lo=hi được xử lý không?
-18. Sử dụng long cho tổng, khoảng cách, capacity?
-19. Ceil division được tính đúng và an toàn?
-20. Có early exit khi checker chắc chắn fail?
-21. Checker không mutate input giữa các lần gọi?
-22. Nếu cần sort, có sort một lần trước binary search?
-23. Có phân tích O(T_check log U + T_pre)?
-24. Đã test empty/singleton/zero/duplicates?
-25. Đã test impossible input và invalid bounds?
-26. Đã test int extremes, long sqrt?
-27. Đã dùng brute oracle độc lập cho n nhỏ?
-28. Đã kiểm tra monotonicity trên các miền nhỏ?
-29. Đã kiểm tra boundary F(answer±1)?
-30. Đã phân biệt tìm số thực xấp xỉ với số nguyên chính xác?
+1. Is the goal minimize or maximize?
+2. Is the exact meaning of x defined?
+3. Does feasible(x) have a clear contract?
+4. Is monotonicity proved in the right direction?
+5. Is the checker both sound and complete?
+6. If greedy is used, is there an exchange or induction proof?
+7. Are contiguity, fixed order, and non-negativity preserved?
+8. Is exact k distinguished from ≤k when required?
+9. Is there a way to detect infeasible inputs?
+10. Is lower bound no higher than the answer?
+11. Is upper bound no lower than the answer?
+12. For first true, is hi feasible?
+13. For last true, is lo feasible?
+14. Does midpoint avoid overflow on the actual range?
+15. Does first true use hi=mid and lo=mid+1?
+16. Does last true use lo=mid and hi=mid−1 with upper midpoint?
+17. Is lo=hi handled?
+18. Is `long` used for sums, distances, and capacities?
+19. Is ceil division computed accurately and safely?
+20. Is there early exit when the checker is guaranteed to fail?
+21. Does the checker leave the input unmutated across calls?
+22. If sorting is needed, is it done once before binary search?
+23. Is O(T_check log U + T_pre) analyzed?
+24. Tested empty/singleton/zero/duplicates?
+25. Tested impossible inputs and invalid bounds?
+26. Tested int extremes and long sqrt?
+27. Used an independent brute-force oracle for small n?
+28. Checked monotonicity over small ranges?
+29. Checked boundary F(answer±1)?
+30. Distinguished approximate real search from exact integer search?
 
-## 32. Kết luận
+## 32. Conclusion
 
-**Binary search on answer** là cách biến tối ưu hóa thành một loạt câu hỏi khả thi có trật tự. Khi **miền đáp án hữu hạn, cận tìm kiếm đúng, predicate đơn điệu và phép kiểm tra sound/complete**, mỗi lần binary search loại một nửa ứng viên và chỉ còn O(log U) lần gọi checker.
+**Binary search on the answer** turns optimization into an ordered sequence of feasibility questions. When **the answer domain is finite, search bounds are valid, the predicate is monotone, and the check is sound and complete**, each binary search step eliminates half the candidates and requires only O(log U) checker calls.
 
-Có hai mô hình cần nhớ: **first true** cho ngưỡng nhỏ nhất khi tăng tài nguyên làm dễ hơn, và **last true** cho chất lượng lớn nhất khi tăng ngưỡng làm khó hơn. Những ví dụ shipping, eating speed, max-min distance và split array cùng dùng một ý tưởng nhị phân nhưng khác nhau ở **chiều đơn điệu, chứng minh greedy và xử lý biên**.
+Two patterns to remember: **first true** for minimum thresholds where more resources make the task easier, and **last true** for maximum quality where higher thresholds make it harder. Shipping, eating speed, max-min distance, and split array share the same binary-search core while differing in **monotonicity direction, greedy proofs, and boundary handling**.
 
-Muốn viết lời giải đáng tin cậy trong Java, hãy bắt đầu bằng **chứng minh feasibility**, sau đó mới chọn lo/hi, kiểu long, midpoint và cuối cùng kiểm tra đáp án bằng brute oracle cùng chứng nhận hai bên ranh giới.
+To write reliable Java solutions, start with **proving feasibility**, then pick lo/hi, `long` types, and midpoint calculation, and finally verify the answer with a brute-force oracle and two-sided boundary certificates.

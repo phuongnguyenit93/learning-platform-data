@@ -1,649 +1,649 @@
-# Sắp xếp công việc theo giá trị, rủi ro, phụ thuộc và chi phí trì hoãn
+# Ordering Work by Value, Risk, Dependencies, and Cost of Delay
 
-## 1. Vì sao backlog cần được sắp xếp có chủ đích?
+## 1. Why must a backlog be intentionally ordered?
 
-Trong phát triển phần mềm Agile, **backlog** là tập hợp những điều nhóm có thể cần làm để tạo ra hoặc bảo vệ giá trị sản phẩm. Nguồn ý tưởng có thể là phản hồi người dùng, cơ hội kinh doanh, lỗi, rủi ro bảo mật, phụ thuộc tích hợp, nợ kỹ thuật hoặc kết quả một thử nghiệm. Năng lực thực hiện luôn có giới hạn, trong khi nhu cầu thay đổi theo thời gian. Vì thế, câu hỏi quan trọng không chỉ là **“phải làm những gì?”** mà còn là **“nên làm gì tiếp theo, vì sao, và có thể trì hoãn điều gì?”**
+In Agile software development, a **backlog** is the collection of things a team may need to do to create or protect product value. Ideas can come from user feedback, business opportunities, defects, security risks, integration dependencies, technical debt, or experiment results. Execution capacity is always finite, while needs change over time. Thus, the key question is not only **“what needs to be done?”** but also **“what should we do next, why, and what can wait?”**
 
-Sắp xếp thứ tự (*ordering*) giúp nhóm tập trung vào kết quả quan trọng, nhận phản hồi sớm và giảm thiểu chi phí của việc chờ đợi. Với module **AGILE_DEVELOPMENT**, đây là cầu nối giữa user story, quản lý backlog, giao Increment, Scrum, Kanban, các thực hành kỹ thuật của XP và đo lường luồng công việc.
+*Ordering* helps teams focus on important outcomes, get early feedback, and minimize the cost of waiting. Within the **AGILE_DEVELOPMENT** module, it bridges user stories, backlog management, Increment delivery, Scrum, Kanban, XP technical practices, and workflow metrics.
 
-Hãy xét một nền tảng học trực tuyến có năm yêu cầu: sửa lỗi đăng ký trùng, thêm bộ lọc khóa học, cho phép tự hủy đăng ký, cải thiện kiểm soát quyền truy cập và làm dashboard báo cáo. Nếu chỉ chọn việc “dễ làm nhất” hoặc “người có chức vụ cao nhất vừa yêu cầu”, nhóm có thể bỏ lỡ vấn đề gây thiệt hại lớn hoặc làm chậm những khả năng có ích nhất.
+Consider an online learning platform with five requests: fix a duplicate-registration bug, add course filters, allow self-cancellation, improve access control, and build a reporting dashboard. If the team only picks what is “easiest to build” or “just requested by the highest-paid person,” it risks missing high-damage problems or delaying the most useful capabilities.
 
-**Ưu tiên là quyết định đầu tư năng lực có giới hạn.** Mọi lựa chọn đều có đánh đổi: làm việc A hôm nay thường đồng nghĩa với việc B phải chờ thêm. Cách ra quyết định tốt cần có mục tiêu rõ, bằng chứng phù hợp, giải thích được và sẵn sàng thay đổi khi xuất hiện thông tin mới.
+**Prioritization is an investment decision with limited capacity.** Every choice involves a trade-off: doing item A today usually means item B waits longer. Good decision-making requires clear goals, solid evidence, explainable rationale, and willingness to adapt when new information arrives.
 
-## 2. Hiểu đúng backlog và việc ưu tiên
+## 2. Understanding the backlog and prioritization properly
 
-### 2.1. Backlog không phải danh sách cam kết làm tất cả
+### 2.1. A backlog is not a commitment to build everything
 
-Trong Scrum, **Product Backlog** là danh sách nổi lên, được sắp xếp của những gì cần thiết để cải thiện sản phẩm. **Product Owner** chịu trách nhiệm tối đa hóa giá trị của sản phẩm và quản lý Product Backlog hiệu quả, bao gồm việc sắp xếp các Product Backlog Items. Người này có thể ủy quyền một phần công việc, nhưng vẫn chịu trách nhiệm cuối cùng.
+In Scrum, the **Product Backlog** is an emergent, ordered list of what is needed to improve the product. The **Product Owner** is accountable for maximizing product value and effective Product Backlog management, including ordering Product Backlog Items. They may delegate part of the work, yet remain ultimately accountable.
 
-Trong một nhóm không sử dụng Scrum, backlog vẫn có thể được quản lý theo nguyên tắc tương tự: công việc được mô tả đủ rõ, có người chịu trách nhiệm ưu tiên, có chính sách tiếp nhận và được rà soát định kỳ. Đừng nhầm backlog với lời hứa sẽ thực hiện toàn bộ các mục đã ghi.
+In teams not using Scrum, a backlog can still follow similar principles: work is described clearly enough, someone owns prioritization, an intake policy exists, and items are reviewed periodically. Do not mistake a backlog for a promise to execute every recorded item.
 
-Các mục ở gần thời điểm thực hiện nên được làm rõ và chia nhỏ hơn các ý tưởng ở xa. Đây là **lập kế hoạch thích ứng**: dành độ chi tiết cho những quyết định hiện tại, giảm lãng phí mô tả chính xác những việc có thể không bao giờ được ưu tiên.
+Items close to execution should be clarified and broken down further than distant ideas. This is **adaptive planning**: invest detail in current decisions while reducing waste on specifying work that might never be prioritized.
 
-### 2.2. “Quan trọng”, “khẩn cấp” và “đầu tiên” không đồng nghĩa
+### 2.2. “Important,” “urgent,” and “first” are not synonyms
 
-Một hạng mục **quan trọng** vì có giá trị hoặc ảnh hưởng lớn; nó **khẩn cấp** khi thời điểm thực hiện làm thay đổi mạnh kết quả hoặc rủi ro; nó được làm **đầu tiên** khi lựa chọn đó phù hợp với các điều kiện thực tế như phụ thuộc, năng lực và giới hạn công việc dở dang.
+An item is **important** when it carries high value or impact; it is **urgent** when timing heavily alters the result or risk; it is done **first** when that choice fits real constraints like dependencies, capacity, and work-in-progress limits.
 
-Ví dụ:
+Examples:
 
-- Tính năng xuất báo cáo có giá trị lớn nhưng người dùng chưa cần đến quý sau.
-- Một lỗ hổng đang bị khai thác có thể cần ứng cứu ngay, bất kể điểm ước lượng.
-- Chức năng tự hủy đăng ký có giá trị cao nhưng phụ thuộc một API phân quyền chưa sẵn sàng.
-- Một thử nghiệm nhỏ có thể rẻ, giúp kiểm chứng giả định lớn trước khi nhóm đầu tư vào giải pháp đắt tiền.
+- An export-report feature has high value, yet users will not need it until next quarter.
+- An actively exploited vulnerability may require immediate response regardless of estimate size.
+- Self-cancellation has high value, yet depends on an authorization API that is not ready.
+- A small experiment can be cheap and validate a major assumption before investing in an expensive solution.
 
-Vì vậy, **ưu tiên cao không luôn đồng nghĩa với khả năng bắt đầu ngay**. Nhóm cần vừa sắp xếp theo giá trị, vừa lập thứ tự triển khai có thể thực hiện.
+Therefore, **high priority does not always mean start immediately**. Teams must order both by value and by a feasible execution sequence.
 
-### 2.3. Bốn góc nhìn bổ sung cho nhau
+### 2.3. Four complementary lenses
 
-| Yếu tố | Câu hỏi chính | Ví dụ về quyết định |
+| Factor | Core Question | Decision Example |
 | --- | --- | --- |
-| **Giá trị (value)** | Làm xong sẽ mang lại hoặc bảo vệ lợi ích nào cho ai? | Ưu tiên luồng đăng ký giúp học viên hoàn tất nhanh hơn. |
-| **Rủi ro (risk)** | Điều gì có thể thất bại, tác động ra sao và làm sớm giúp giảm bất định nào? | Kiểm thử xử lý đăng ký đồng thời trước khi tăng lưu lượng. |
-| **Phụ thuộc (dependency)** | Việc nào phải có trước, ai cần phối hợp và đâu là đường găng? | Xác nhận hợp đồng API trước khi tích hợp chức năng hủy đăng ký. |
-| **Chi phí trì hoãn (cost of delay)** | Mỗi khoảng thời gian chờ khiến chúng ta mất điều gì? | Chậm sửa lỗi mỗi tuần tiếp tục gây yêu cầu hỗ trợ và mất đăng ký. |
+| **Value** | Completing this delivers or protects what benefit, and for whom? | Prioritize registration flow so learners complete signup faster. |
+| **Risk** | What could fail, how severe is it, and what uncertainty does doing it early reduce? | Test concurrent registration handling before traffic grows. |
+| **Dependency** | What must come first, who needs to coordinate, and where is the critical path? | Confirm API contract before integrating cancellation. |
+| **Cost of Delay** | What do we lose for each unit of time we wait? | Every week of delaying a bug fix causes more support load and lost signups. |
 
-Không có một công thức điểm chung đúng cho mọi sản phẩm. Bốn góc nhìn này giúp tổ chức **giải thích được sự đánh đổi** và kiểm tra các thiên lệch trong quyết định.
+No single scoring formula fits every product. These four lenses help teams **explain trade-offs** and check biases in their decisions.
 
-## 3. Ưu tiên theo giá trị: tìm kết quả, không chỉ đếm tính năng
+## 3. Prioritizing by value: seek outcomes, not feature counts
 
-### 3.1. Tách đầu ra khỏi kết quả
+### 3.1. Separate output from outcome
 
-**Đầu ra (output)** là thứ nhóm tạo ra: màn hình, API, báo cáo, đoạn mã. **Kết quả (outcome)** là thay đổi có ích ở hành vi hoặc tình trạng của người dùng/tổ chức: tự hoàn tất đăng ký, giảm thời gian xử lý thủ công, giảm lỗi sản xuất hoặc bảo vệ dữ liệu.
+**Output** is what the team builds: screens, APIs, reports, code. **Outcome** is a beneficial change in user or organizational behavior/state: self-completed registration, reduced manual processing time, fewer production defects, or protected data.
 
-Ví dụ:
+Examples:
 
-| Hạng mục | Đầu ra | Kết quả kỳ vọng | Bằng chứng có thể theo dõi |
+| Item | Output | Expected Outcome | Observable Evidence |
 | --- | --- | --- | --- |
-| Đăng ký khóa học trực tuyến | Form, API và bản ghi đăng ký | Học viên tự đăng ký thành công. | Tỷ lệ hoàn tất, thời gian đăng ký, lỗi đăng ký. |
-| Bộ lọc khóa học | Công cụ lọc theo chủ đề | Học viên tìm được lớp phù hợp nhanh hơn. | Tỷ lệ tìm thấy, số thao tác, kết quả thử nghiệm. |
-| Sửa lỗi đăng ký trùng | Quy tắc xử lý đồng thời và test | Giảm dữ liệu sai, giảm xử lý thủ công. | Số bản ghi trùng, ticket hỗ trợ, tỷ lệ lỗi. |
-| Cải thiện logging | Log và cảnh báo có cấu trúc | Phát hiện, điều tra và khôi phục sự cố nhanh hơn. | Thời gian phát hiện, thời gian phục hồi, chất lượng cảnh báo. |
+| Online course registration | Form, API, and enrollment record | Learners self-register successfully. | Completion rate, registration time, registration errors. |
+| Course filtering | Topic filter tool | Learners find fitting classes faster. | Discovery rate, interaction count, test results. |
+| Fix duplicate registration | Concurrency rules and tests | Fewer bad records, less manual work. | Duplicate count, support tickets, error rate. |
+| Improve logging | Structured logs and alerts | Faster detection, investigation, and recovery. | Time to detect, time to restore, alert quality. |
 
-Một tính năng được giao đúng kỹ thuật nhưng ít người dùng hoặc không giải quyết vấn đề có thể tạo **ít giá trị hơn kỳ vọng**. Vì thế, backlog nên gắn hạng mục với kết quả có thể kiểm chứng, không chỉ ước lượng thời gian hoàn thành.
+A feature delivered cleanly in technical terms yet rarely used or failing to solve a problem delivers **less value than expected**. Hence, the backlog should tie items to verifiable outcomes, not just completion time estimates.
 
-### 3.2. Giá trị có nhiều hình thức
+### 3.2. Value takes multiple forms
 
-Giá trị không đồng nhất với doanh thu:
+Value is not synonymous with revenue:
 
-- **Giá trị người dùng:** giảm thao tác, tăng khả năng tiếp cận, tăng độ tin cậy và mức hài lòng.
-- **Giá trị kinh doanh:** tăng chuyển đổi, giữ chân, tiết kiệm chi phí, đáp ứng cam kết dịch vụ.
-- **Giá trị bảo vệ:** tránh tổn thất, vi phạm bảo mật, lỗi dữ liệu hoặc gián đoạn vận hành.
-- **Giá trị hỗ trợ khả năng tương lai:** cải thiện nền tảng kỹ thuật, kiến trúc, tự động hóa để có thể giao nhiều giá trị khác nhanh hơn.
-- **Giá trị học hỏi:** một thử nghiệm nhỏ có thể giúp tránh đầu tư lớn vào giả định sai.
+- **User value:** fewer steps, better accessibility, higher reliability and satisfaction.
+- **Business value:** higher conversion, retention, cost savings, meeting service commitments.
+- **Protective value:** avoiding losses, security breaches, data corruption, or operational outages.
+- **Enabling future capability:** improving technical foundations, architecture, and automation so other value can be delivered faster.
+- **Learning value:** a small experiment that prevents heavy investment in a false assumption.
 
-Một hạng mục kỹ thuật như bổ sung kiểm thử cạnh tranh cơ sở dữ liệu hoặc nâng cấp thư viện có thể không có màn hình mới, nhưng vẫn đáng ưu tiên vì **bảo vệ khả năng giao hàng và niềm tin của người dùng**.
+A technical item like adding database concurrency tests or upgrading a library may have no new UI screen, yet still deserves high priority because it **protects delivery capability and user trust**.
 
-### 3.3. Hỏi “giá trị cho ai?” và “bằng chứng mạnh tới đâu?”
+### 3.3. Ask “value for whom?” and “how strong is the evidence?”
 
-Khi đánh giá một mục, hãy xác định:
+When evaluating an item, determine:
 
-1. Ai hưởng lợi, và vấn đề của họ hiện nghiêm trọng tới đâu?
-2. Kết quả thay đổi nào được kỳ vọng? Có số liệu hiện trạng không?
-3. Bằng chứng dựa trên hành vi thật, thử nghiệm nhỏ, phỏng vấn hay chỉ giả định?
-4. Có phương án nhỏ hơn để nhận cùng phần lớn giá trị không?
-5. Điều gì xảy ra nếu không làm mục đó trong khoảng thời gian hiện tại?
+1. Who benefits, and how severe is their current problem?
+2. What outcome change is expected? Is there baseline data?
+3. Is the evidence based on real behavior, small tests, interviews, or mere assumptions?
+4. Is there a smaller option to capture most of the same value?
+5. What happens if we do not build this item in the current window?
 
-Một ý tưởng có **giá trị dự kiến rất cao nhưng bằng chứng yếu** có thể nên được ưu tiên cho một *spike* hoặc thử nghiệm khám phá trước khi xây toàn bộ tính năng. Không nên xem “độ chắc chắn thấp” là lý do tự động loại bỏ cơ hội; nó là tín hiệu cần thiết kế cách học hiệu quả.
+An idea with **very high expected value but weak evidence** should often be prioritized for a *spike* or discovery experiment before building the entire feature. Do not treat “low certainty” as an automatic reason to reject an opportunity; treat it as a signal to design an efficient way to learn.
 
-## 4. Ưu tiên theo rủi ro: xử lý điều nguy hiểm và điều chưa biết
+## 4. Prioritizing by risk: tackle danger and unknowns
 
-### 4.1. Phân biệt rủi ro với sự không chắc chắn
+### 4.1. Distinguish risk from uncertainty
 
-**Rủi ro** là khả năng một sự kiện hoặc điều kiện không chắc chắn gây tác động lên mục tiêu. Mỗi rủi ro cần nhìn ít nhất vào **khả năng xảy ra** và **mức độ tác động**. Trong thực hành, một đánh giá định tính như thấp/vừa/cao đôi khi hữu ích hơn một điểm số chính xác giả tạo.
+**Risk** is the chance that an uncertain event or condition impacts a goal. Each risk should be examined at least for **likelihood** and **impact**. In practice, qualitative ratings such as low/medium/high are often more useful than falsely precise numeric scores.
 
-**Sự không chắc chắn** bao gồm những điều chưa được biết: người dùng có thật sự cần tính năng không, API đối tác có đáp ứng hiệu năng không, cách chống đăng ký trùng có hoạt động trong tải thực tế không.
+**Uncertainty** covers what is not yet known: whether users truly want a feature, whether a partner API meets performance targets, or whether duplicate prevention works under real load.
 
-Làm sớm một phần việc có thể:
+Doing part of the work early can:
 
-- Giảm xác suất hoặc tác động của một rủi ro, ví dụ sửa kiểm soát truy cập.
-- Cung cấp thông tin để đưa ra quyết định, ví dụ spike kiểm chứng khả năng chịu tải.
-- Tránh phát hiện muộn vấn đề có chi phí sửa cao, ví dụ hợp đồng dữ liệu không tương thích.
-- Bảo vệ công việc đang được xây trên một giả định kỹ thuật quan trọng.
+- Reduce the probability or impact of a risk, such as fixing access control.
+- Provide information to make decisions, such as a load-capacity spike.
+- Avoid late discovery of costly problems, such as incompatible data contracts.
+- Protect work being built on a critical technical assumption.
 
-### 4.2. Ma trận rủi ro chỉ là công cụ thảo luận
+### 4.2. A risk matrix is only a discussion tool
 
-Một nhóm có thể dùng thang định tính:
+A team might use a qualitative scale:
 
-| Rủi ro | Khả năng | Tác động | Hành động ưu tiên tham khảo |
+| Risk | Likelihood | Impact | Reference Priority Action |
 | --- | --- | --- | --- |
-| Sai phân quyền làm lộ thông tin cá nhân | Chưa rõ | Rất cao | Kiểm tra, khoanh vùng và xử lý phù hợp chính sách bảo mật trước khi mở rộng sử dụng. |
-| API bên ngoài thay đổi cấu trúc response | Vừa | Cao | Liên hệ chủ sở hữu hợp đồng, viết contract test và phương án tương thích. |
-| Bộ lọc khóa học ít người dùng | Vừa | Thấp đến vừa | Thử giao diện/prototype, đo mức quan tâm trước khi phát triển toàn bộ. |
-| Một lỗi bố cục nhỏ ở màn phụ | Thấp | Thấp | Sắp xếp theo tác động thực tế và DoD đã thống nhất. |
+| Broken authorization exposes personal data | Unknown | Very high | Inspect, contain, and resolve under security policy before expanding usage. |
+| External API changes response schema | Medium | High | Contact contract owner, write contract tests, and build compatibility handling. |
+| Course filter rarely used | Medium | Low to medium | Test prototype/UI, measure interest before full development. |
+| Minor layout glitch on secondary screen | Low | Low | Schedule based on actual impact and agreed DoD. |
 
-Không được dùng điểm trung bình để trì hoãn **nghĩa vụ bắt buộc** như bảo vệ dữ liệu, ứng cứu sự cố hoặc yêu cầu pháp lý có hạn chót. Những điều này tạo **ràng buộc quyết định** trước khi so sánh điểm ưu tiên thông thường.
+Never use average scores to delay **mandatory obligations** such as data protection, incident response, or regulatory deadlines. These form **decision constraints** before normal priority scores are compared.
 
-### 4.3. Chọn cách giảm rủi ro với chi phí hợp lý
+### 4.3. Reduce risk at reasonable cost
 
-Ví dụ, nhóm định tích hợp một nhà cung cấp thanh toán mới. Chưa biết API có hỗ trợ xử lý giao dịch lặp an toàn không. Thay vì ưu tiên ngay UI thanh toán hoàn chỉnh, nhóm có thể:
+For example, the team plans to integrate a new payment provider without knowing if the API supports safe retry handling. Instead of immediately prioritizing a full payment UI, the team can:
 
-1. Làm rõ yêu cầu idempotency và đối soát với người có thẩm quyền nghiệp vụ.
-2. Thực hiện spike giới hạn thời gian để thử tình huống kết nối gián đoạn, retry và phản hồi trùng.
-3. Viết ra phát hiện, rủi ro còn lại và quyết định thiết kế.
-4. Chia phần triển khai sau đó thành các Increment có thể kiểm chứng.
+1. Clarify idempotency and reconciliation requirements with domain authorities.
+2. Run a timeboxed spike testing dropped connections, retries, and duplicate responses.
+3. Document findings, remaining risks, and design decisions.
+4. Split subsequent implementation into verifiable Increments.
 
-Spike tạo **giá trị học hỏi**, nhưng chưa phải Increment tính năng hoàn tất cho người dùng. Cần hạn chế thời gian, có câu hỏi rõ và quyết định tiếp theo để tránh biến mọi công việc khó thành “nghiên cứu vô thời hạn”.
+A spike generates **learning value**, not a finished user-facing Increment. Timebox it with a clear question and next decision to avoid turning hard work into “open-ended research.”
 
-### 4.4. Nợ kỹ thuật cũng cần được đánh giá theo rủi ro và giá trị
+### 4.4. Technical debt must also be evaluated by risk and value
 
-Không nên ưu tiên nợ kỹ thuật chỉ vì “mã chưa đẹp”, cũng không nên chỉ làm tính năng mới. Với mỗi khoản nợ, hãy hỏi:
+Do not prioritize technical debt merely because “code isn't pretty,” nor build only new features. For each debt item, ask:
 
-- Nó đang gây lỗi, chậm phát hành hoặc khó kiểm thử ở mức nào?
-- Tần suất nhóm phải sửa hoặc đụng tới thành phần này?
-- Chi phí tiếp tục trì hoãn việc cải thiện có tăng theo thời gian không?
-- Có cách cải thiện từng phần, được bảo vệ bằng kiểm thử không?
-- Nó là điều kiện cần để triển khai giá trị sắp tới hay không?
+- How much is it currently causing defects, slowing releases, or hindering testing?
+- How often does the team modify or touch this component?
+- Does the cost of continuing to defer improvement grow over time?
+- Is there an incremental, test-protected way to improve it?
+- Is it a prerequisite for delivering upcoming value?
 
-Một thay đổi kiến trúc có thể đáng làm sớm khi giảm rủi ro nghiêm trọng hoặc mở đường cho nhiều tính năng; nhưng **không nên tự động xếp mọi bản refactor trước công việc người dùng**.
+An architectural change can be worth doing early when it reduces severe risk or unlocks multiple features; however, **do not automatically put every refactor ahead of user work**.
 
-## 5. Ưu tiên theo phụ thuộc: thứ tự giá trị và thứ tự thực hiện
+## 5. Prioritizing by dependencies: value order vs. execution order
 
-### 5.1. Các loại phụ thuộc thường gặp
+### 5.1. Common dependency types
 
-**Phụ thuộc** là quan hệ trong đó một công việc cần điều kiện, đầu ra, quyết định hoặc nguồn lực của công việc/bên khác để có thể bắt đầu hoặc hoàn tất.
+A **dependency** is a relationship where one task requires a condition, output, decision, or resource from another task or party before it can start or finish.
 
-| Loại phụ thuộc | Ví dụ | Cách xử lý |
+| Dependency Type | Example | How to Handle |
 | --- | --- | --- |
-| **Kỹ thuật** | Chức năng hủy đăng ký cần API xác nhận quyền học viên. | Xác định hợp đồng tối thiểu, thực hiện hoặc giả lập có kiểm soát trước khi tích hợp. |
-| **Dữ liệu / nghiệp vụ** | Hệ thống cần quy tắc thế nào là “hết chỗ”. | Làm rõ với Product Owner/chuyên gia nghiệp vụ trước khi cố định thiết kế. |
-| **Liên nhóm** | Đội khác sở hữu dịch vụ email, thanh toán hoặc dữ liệu chung. | Thống nhất người phụ trách, hợp đồng, thời điểm và cách kiểm tra tích hợp. |
-| **Phê duyệt / tuân thủ** | Chưa có đánh giá quyền riêng tư hoặc quyền truy cập sandbox. | Chuẩn bị bằng chứng sớm; phối hợp người có thẩm quyền theo quy trình. |
-| **Năng lực / tài nguyên** | Một môi trường thử nghiệm hoặc chuyên gia chỉ phục vụ được một số việc cùng lúc. | Lập kế hoạch năng lực, giảm WIP và ưu tiên phần việc chặn nhiều hạng mục. |
-| **Tri thức / phát hiện** | Chưa biết dịch vụ đối tác có đạt yêu cầu tải hay không. | Thử nghiệm giới hạn thời gian để giảm rủi ro trước quyết định lớn. |
+| **Technical** | Cancellation requires an API verifying learner permissions. | Define a minimal contract; build or mock cleanly before integration. |
+| **Data / business** | System needs rules defining “full capacity.” | Clarify with Product Owner/domain experts before locking design. |
+| **Cross-team** | Another team owns email, payment, or shared data services. | Agree on owners, contracts, timing, and integration checks. |
+| **Approval / compliance** | Missing privacy review or sandbox credentials. | Prepare evidence early; coordinate with authorized reviewers via process. |
+| **Capacity / resource** | A test environment or specialist only supports limited work at once. | Plan capacity, limit WIP, and prioritize work unblocking many items. |
+| **Knowledge / discovery** | Unsure if a partner service meets load requirements. | Run timeboxed validation to reduce risk before large commitments. |
 
-Phụ thuộc cần được nhìn thấy trên backlog hoặc công cụ công việc, không chỉ được ghi trong một bản kế hoạch ít người đọc.
+Dependencies must be visible on the backlog or work board, not buried in a rarely read plan document.
 
-### 5.2. Phân biệt “phải xong trước” với “thuận tiện hơn nếu xong trước”
+### 5.2. Separate “must finish first” from “convenient if finished first”
 
-Có những quan hệ thực sự bắt buộc, ví dụ không thể kiểm thử tích hợp trên hệ thống thật khi chưa có quyền truy cập. Nhưng cũng có những phụ thuộc do cách tổ chức công việc tạo ra: “toàn bộ database phải xong rồi frontend mới được bắt đầu”.
+Some dependencies are genuinely mandatory—for instance, integration testing against a real system cannot happen without credentials. Others are created by how work is organized: “the entire database must be done before frontend starts.”
 
-Nhóm có thể giảm phụ thuộc bằng:
+Teams can reduce dependencies through:
 
-- **Lát cắt dọc (vertical slice):** xây một hành vi người dùng hoàn chỉnh xuyên qua các lớp cần thiết.
-- **Hợp đồng giao tiếp rõ:** thống nhất API schema, mã lỗi, ví dụ, thời điểm tương thích.
-- **Test double và contract test:** phát triển song song khi hợp đồng đủ rõ, sau đó kiểm chứng với dịch vụ thật.
-- **Tách khả năng thành phần nhỏ:** giao luồng đăng ký cơ bản trước khi xây nhiều báo cáo, bộ lọc và nhắc lịch.
-- **Phối hợp sớm với nhóm phụ thuộc:** công khai điều kiện cần, chủ sở hữu và bằng chứng hoàn tất.
+- **Vertical slices:** build a complete user behavior across needed layers.
+- **Explicit interface contracts:** agree on API schemas, error codes, examples, and compatibility windows.
+- **Test doubles and contract tests:** develop in parallel once the contract is clear, then verify against the real service.
+- **Splitting capabilities:** deliver basic registration before reports, filters, and reminders.
+- **Early alignment with dependent teams:** expose prerequisites, owners, and completion evidence.
 
-Không được đánh dấu tích hợp là Done chỉ vì test với mock đạt nếu DoD yêu cầu xác minh trên hệ thống thật.
+Never mark integration Done solely because mock tests passed if the DoD requires verification against the real system.
 
-### 5.3. Sơ đồ phụ thuộc và đường đi đến giá trị
+### 5.3. Dependency graph and path to value
 
-Giả sử **C — Tự hủy đăng ký** cần **B — API kiểm tra quyền**. Các tính năng **A — Sửa lỗi đăng ký trùng** và **D — Bộ lọc khóa học** có thể làm độc lập:
+Suppose **C — Self-cancellation** needs **B — Permission check API**. Features **A — Fix duplicate registration** and **D — Course filter** can proceed independently:
 
 ~~~mermaid
 flowchart LR
-    B["B: API kiểm tra quyền"] --> C["C: Tự hủy đăng ký"]
-    A["A: Sửa lỗi đăng ký trùng"]
-    D["D: Bộ lọc khóa học"]
+    B["B: Permission API"] --> C["C: Self-cancellation"]
+    A["A: Fix duplicate registration"]
+    D["D: Course filter"]
 ~~~
 
-Nếu C có giá trị rất cao nhưng B chưa hoàn tất, thứ tự thực hiện khả thi phải tính đến B. Có thể:
+If C has very high value while B is incomplete, a feasible execution order must account for B. Options include:
 
-1. Làm B với phạm vi tối thiểu để mở đường cho C.
-2. Phát triển song song phần không phụ thuộc của C trên một hợp đồng đã thống nhất.
-3. Hỏi có cách chia C thành lát cắt nhỏ không cần toàn bộ B hay không.
-4. Rà soát mức ưu tiên của cả **chuỗi B → C**, thay vì chấm riêng B là “ít giá trị” và để chuỗi bị tắc.
+1. Build B with minimal scope to unblock C.
+2. Develop independent parts of C in parallel against an agreed contract.
+3. Ask whether C can be split into a smaller slice that does not need all of B.
+4. Evaluate the priority of the entire **B → C chain**, instead of scoring B alone as “low value” and starving the chain.
 
-Một hạng mục hỗ trợ (*enabler*) có thể có giá trị gián tiếp lớn vì nó mở khóa những hạng mục khác. Tránh cộng toàn bộ giá trị của C vào B rồi lại tính giá trị đó lần nữa trong C; nếu dùng điểm số, cần công bố quy tắc tránh **đếm trùng giá trị**.
+An *enabler* item can carry large indirect value by unlocking other items. Avoid adding all of C's value onto B and then counting that same value again in C; if scoring, publish rules to avoid **double counting value**.
 
-### 5.4. Không nên biến mọi phụ thuộc thành lý do hoãn việc
+### 5.4. Do not turn every dependency into an excuse to stall
 
-Khi thấy phụ thuộc, nhóm cần hỏi liệu có thể:
+When spotting a dependency, ask if the team can:
 
-- Thống nhất giao diện tối thiểu để phát triển song song.
-- Thay đổi thứ tự thử nghiệm để kiểm chứng điều rủi ro nhất trước.
-- Sử dụng dữ liệu giả/ẩn danh đúng quy định cho thử nghiệm sớm.
-- Giảm kích thước hạng mục thay vì đợi một hệ thống hoàn chỉnh.
+- Agree on a minimal interface to develop in parallel.
+- Reorder tests to validate the riskiest part first.
+- Use properly anonymized/synthetic data for early testing.
+- Reduce item size instead of waiting for a complete system.
 
-Nếu phụ thuộc nằm ngoài quyền kiểm soát, cần công khai nguy cơ và người phối hợp. **Sự chờ đợi không được tự động biến thành thêm hàng loạt việc đang dở**, khiến WIP và cycle time tăng lên.
+If a dependency sits outside team control, expose the risk and coordinator. **Waiting should not automatically trigger starting lots of extra work**, which bloats WIP and cycle time.
 
-## 6. Chi phí trì hoãn (Cost of Delay) là gì?
+## 6. What is Cost of Delay?
 
-### 6.1. Định nghĩa
+### 6.1. Definition
 
-**Cost of Delay (CoD)** là **giá trị kinh tế bị mất hoặc chi phí phát sinh do trì hoãn việc giao một kết quả**, so với một mốc giao sớm hơn. Nó giúp chuyển câu hỏi “việc nào quan trọng?” thành “mỗi tuần chậm thêm sẽ gây hậu quả thế nào?”.
+**Cost of Delay (CoD)** is the **economic value lost or cost incurred by delaying delivery of an outcome** compared to an earlier date. It shifts the question from “which item is important?” to “what does each extra week of delay cost us?”
 
-CoD có thể bao gồm:
+CoD can include:
 
-- Doanh thu hoặc cơ hội chuyển đổi bị bỏ lỡ.
-- Chi phí xử lý thủ công hoặc hỗ trợ khách hàng tiếp tục phát sinh.
-- Nguy cơ mất khách hàng và giảm mức hài lòng.
-- Tổn thất từ lỗi, sự cố hoặc rủi ro tiếp tục tồn tại.
-- Giá trị phụ thuộc của những tính năng khác vẫn chưa được mở khóa.
-- Thiệt hại do bỏ lỡ một sự kiện, mùa kinh doanh hoặc hạn chót.
+- Missed revenue or conversion opportunities.
+- Ongoing manual handling or customer support costs.
+- Customer churn risk and declining satisfaction.
+- Losses from unresolved bugs, incidents, or risks.
+- Blocked value of other dependent features waiting to be unlocked.
+- Damage from missing an event, business season, or deadline.
 
-CoD là một **ước lượng phụ thuộc giả định**, đặc biệt khi liên quan tới phản ứng người dùng và cơ hội tương lai. Đừng coi số ước lượng có hai chữ số thập phân là thực tế chắc chắn.
+CoD is an **assumption-dependent estimate**, especially regarding user behavior and future opportunities. Do not mistake a two-decimal estimate for verified fact.
 
-### 6.2. Ví dụ tính đơn giản
+### 6.2. Simple calculation example
 
-Giả sử lỗi đăng ký khiến một nhóm nhân viên phải xử lý thủ công với chi phí ước tính **4 triệu đồng mỗi tuần**, và giả định chi phí này tiếp tục ở mức tương tự nếu chưa sửa. Nếu trì hoãn việc sửa thêm **3 tuần**, chi phí trực tiếp ước tính là:
+Suppose a registration bug forces staff into manual work costing an estimated **4 million VND per week**, assuming similar ongoing cost until fixed. If the fix is delayed by **3 weeks**, the estimated direct cost is:
 
 \[
-\text{Chi phí trì hoãn} \approx 4\ \text{triệu đồng/tuần}\times 3\ \text{tuần}=12\ \text{triệu đồng}.
+\text{Cost of Delay} \approx 4\ \text{million VND/week}\times 3\ \text{weeks}=12\ \text{million VND}.
 \]
 
-Con số **12 triệu đồng** chỉ phản ánh giả định chi phí thủ công trong ví dụ. Nó chưa tính mức hài lòng, khách rời bỏ, những vụ việc nghiêm trọng, công sức xây giải pháp và lợi ích có thể đạt được bằng việc khác. Nếu chi phí thay đổi theo tuần, phải ước lượng từng giai đoạn hoặc dùng mô hình phù hợp.
+The **12 million VND** figure reflects only the manual cost assumption in this example. It excludes satisfaction, churn, severe incidents, build effort, and benefits achievable from other work. If weekly cost varies over time, estimate by period or use an appropriate model.
 
-Nếu làm việc A trong tuần này khiến việc B chậm thêm một tuần, hãy cân nhắc **chi phí trì hoãn biên** của B trong tuần đó, thay vì chỉ nhìn tổng lợi ích dài hạn.
+If doing item A this week delays item B by one week, weigh the **marginal cost of delay** of B during that week rather than only total long-term benefit.
 
-### 6.3. Chi phí trì hoãn không phải lúc nào cũng tuyến tính
+### 6.3. Cost of Delay is not always linear
 
-| Kiểu biến thiên | Đặc điểm | Ví dụ |
+| Curve Pattern | Characteristics | Example |
 | --- | --- | --- |
-| **Gần tuyến tính** | Mỗi đơn vị thời gian chậm gây tổn thất tương đối ổn định trong một khoảng. | Chi phí nhân viên sửa lỗi thủ công mỗi tuần. |
-| **Có hạn chót cố định** | Trước mốc có thể ít tác động; qua mốc xuất hiện thiệt hại lớn. | Tính năng bắt buộc cho một sự kiện hoặc nghĩa vụ tuân thủ có ngày hiệu lực. |
-| **Mất cơ hội dần theo thời gian** | Giá trị giảm khi cửa sổ thị trường đóng hoặc đối thủ tiến lên. | Ưu đãi mùa khai giảng chỉ còn ý nghĩa trong giai đoạn tuyển sinh. |
-| **Rủi ro tích tụ hoặc phi tuyến** | Mức nguy hiểm có thể tăng mạnh theo quy mô, tải hoặc số người bị ảnh hưởng. | Lỗ hổng bảo mật hoặc lỗi mất dữ liệu chưa được xử lý. |
-| **Có thể gần bằng không trong một giai đoạn** | Hoãn ngắn không làm mất nhiều giá trị ở thời điểm hiện tại. | Báo cáo ít được sử dụng trước khi có đủ dữ liệu. |
+| **Nearly linear** | Each unit of delay incurs relatively steady loss over a window. | Weekly staff cost to fix errors manually. |
+| **Fixed deadline** | Little impact before the cutoff; heavy damage past the deadline. | Feature required for an event or compliance date. |
+| **Decaying opportunity** | Value drops as a market window closes or competitors move. | Back-to-school promo only matters during enrollment. |
+| **Accumulating / non-linear risk** | Hazard grows sharply with scale, load, or affected users. | Unpatched security vulnerability or data-loss bug. |
+| **Near zero for a period** | Short delay loses little current value. | Rarely used report before sufficient data exists. |
 
-Với hạn chót bắt buộc hoặc sự cố nghiêm trọng, trước tiên phải tuân theo chính sách quản trị rủi ro. Không nên dùng một phép tính CoD đơn giản để hợp lý hóa việc bỏ qua kiểm soát cần thiết.
+For hard deadlines or severe incidents, follow risk governance policies first. Never use a simple CoD calculation to rationalize skipping required controls.
 
-### 6.4. Cách ước lượng khi không có số tiền tin cậy
+### 6.4. Estimating when reliable monetary figures are unavailable
 
-Nhóm có thể bắt đầu bằng **khoảng giá trị** hoặc **thứ bậc tương đối**:
+Teams can start with **value ranges** or **relative tiers**:
 
-1. Nêu rõ kết quả và người bị ảnh hưởng khi công việc chậm.
-2. Chọn khoảng thời gian để so sánh (một tuần, tháng hoặc tới một mốc).
-3. Liệt kê bằng chứng: số ticket hỗ trợ, lỗi sản xuất, số phiên sử dụng, doanh thu thực tế, thời gian nhân sự.
-4. Ước lượng khoảng thấp/trung bình/cao hoặc mức tương đối.
-5. Ghi giả định và độ tin cậy; điều chỉnh khi có dữ liệu mới.
+1. State the outcome and who is affected when work is delayed.
+2. Pick a comparison timeframe (a week, month, or up to a milestone).
+3. List supporting evidence: support tickets, production bugs, active sessions, actual revenue, staff hours.
+4. Estimate low/medium/high ranges or relative levels.
+5. Record assumptions and confidence; update as new data arrives.
 
-**Không được cộng các chỉ số không cùng đơn vị** như “8 điểm hài lòng + 3 triệu đồng + 5 story point” rồi trình bày như một con số kinh tế. Nếu dùng điểm quy ước, hãy gọi rõ là **điểm để thảo luận** chứ không phải tiền hoặc mức thiệt hại đo được.
+**Never add metrics with incompatible units** such as “8 satisfaction points + 3 million VND + 5 story points” and present the sum as an economic figure. If using conventional points, label them clearly as **discussion scores**, not currency or measured loss.
 
-## 7. Một số kỹ thuật hỗ trợ sắp xếp backlog
+## 7. Techniques to support backlog ordering
 
-Các kỹ thuật dưới đây chỉ giúp **cấu trúc cuộc trao đổi**. Product Owner, nhóm và các bên liên quan vẫn phải kiểm tra rủi ro, phụ thuộc, hạn chót, giá trị học hỏi và mục tiêu sản phẩm.
+The techniques below only help **structure conversation**. The Product Owner, team, and stakeholders still must examine risks, dependencies, deadlines, learning value, and product goals.
 
-### 7.1. Sắp xếp theo giá trị và nỗ lực
+### 7.1. Value–Effort ordering
 
-Một ma trận đơn giản:
+A simple matrix:
 
-| Giá trị kỳ vọng | Nỗ lực/chi phí thấp | Nỗ lực/chi phí cao |
+| Expected Value | Low Effort / Cost | High Effort / Cost |
 | --- | --- | --- |
-| **Cao** | Thường nên xem sớm, nếu không bị chặn hoặc có rủi ro đặc biệt. | Cân nhắc chia lát cắt hoặc spike giảm bất định. |
-| **Thấp** | Có thể làm khi có lý do rõ và không chen mất việc quan trọng hơn. | Thường nên hoãn hoặc bỏ, trừ khi là điều kiện bắt buộc/hỗ trợ chiến lược. |
+| **High** | Usually review early, if unblocked and free of special risks. | Consider slicing or running an uncertainty-reducing spike. |
+| **Low** | Can be done with clear rationale if it doesn't displace more important work. | Usually defer or drop, unless mandatory/strategic enabler. |
 
-Ma trận dễ dùng nhưng bỏ qua **tính cấp thiết theo thời gian** và **quan hệ phụ thuộc**, nên chỉ thích hợp làm bước đầu.
+Easy to use, yet ignores **time sensitivity** and **dependencies**, making it suitable only as an initial filter.
 
 ### 7.2. Weighted Shortest Job First (WSJF)
 
-**WSJF** là cách ưu tiên dựa trên **chi phí trì hoãn tương đối so với quy mô công việc**:
+**WSJF** prioritizes based on **relative cost of delay compared to job size**:
 
 \[
 \text{WSJF}=\frac{\text{Cost of Delay}}{\text{Job Size}}.
 \]
 
-Một cách triển khai được sử dụng trong một số khung thực hành như SAFe ước lượng Cost of Delay bằng ba thành phần **User/Business Value**, **Time Criticality** và **Risk Reduction / Opportunity Enablement** theo **điểm tương đối**, rồi chia cho **Job Size** tương đối. Cần hiểu đây là **một mô hình ưu tiên có giả định và quy ước**, không phải công thức kinh tế chính xác hoặc yêu cầu bắt buộc của Agile/Scrum.
+One implementation used in frameworks such as SAFe estimates Cost of Delay via three components—**User/Business Value**, **Time Criticality**, and **Risk Reduction / Opportunity Enablement**—using **relative points**, divided by relative **Job Size**. Recognize this as **a prioritization model built on assumptions and conventions**, not an exact economic formula or mandatory Agile/Scrum rule.
 
-Lưu ý:
+Notes:
 
-- So sánh các mục ở cùng bối cảnh và cùng quy ước chấm điểm.
-- Job Size phải khác 0 và cần phản ánh khối lượng/độ phức tạp tương đối đã được trao đổi.
-- Một mục có WSJF cao vẫn có thể bị chặn bởi phụ thuộc.
-- Cần xét các công việc bắt buộc và giới hạn chất lượng trước khi áp dụng thứ tự.
-- Không lấy một điểm WSJF làm lý do bỏ qua khả năng học hỏi hoặc tác động lan tỏa không được chấm đủ.
+- Compare items within the same context and scoring convention.
+- Job Size must be non-zero and reflect discussed relative volume/complexity.
+- A high-WSJF item can still be blocked by dependencies.
+- Account for mandatory work and quality limits before applying the order.
+- Do not let a WSJF score excuse ignoring learning potential or under-scored ripple effects.
 
-Nếu có ước lượng CoD bằng tiền/tuần và quy mô bằng ngày công như trong ví dụ sau, thương số là **chỉ số so sánh có đơn vị**, không tự động là “WSJF chuẩn SAFe”. Sự so sánh chỉ có ý nghĩa khi giả định đủ tương đồng.
+If CoD is estimated in money/week and size in person-days as in the example below, the quotient is a **unit-bearing comparison ratio**, not automatically “standard SAFe WSJF.” Comparisons are only meaningful when assumptions are reasonably consistent.
 
-### 7.3. RICE, MoSCoW và các cách khác
+### 7.3. RICE, MoSCoW, and other approaches
 
-| Kỹ thuật | Cách nhìn | Giới hạn cần nhớ |
+| Technique | Perspective | Limitations to Remember |
 | --- | --- | --- |
-| **RICE** | Reach × Impact × Confidence / Effort để so sánh cơ hội sản phẩm. | Dễ bị thổi phồng giả định; không mô tả đầy đủ phụ thuộc, hạn chót và nghĩa vụ bắt buộc. |
-| **MoSCoW** | Must have, Should have, Could have, Won't have (hiện tại) để thương lượng phạm vi. | Nếu mọi mục đều gắn “Must”, phương pháp mất giá trị; cần mốc phạm vi rõ. |
-| **WSJF** | CoD tương đối / kích thước công việc, chú ý chi phí của việc chờ. | Điểm số phụ thuộc cách ước lượng; chưa tự giải quyết chuỗi phụ thuộc. |
-| **Value–Effort Matrix** | So sánh giá trị và nỗ lực trên hai trục. | Đơn giản nhưng dễ bỏ qua đường thời gian, rủi ro và giới hạn bắt buộc. |
+| **RICE** | Reach × Impact × Confidence / Effort to compare product opportunities. | Assumptions are easily inflated; does not fully capture dependencies, deadlines, or mandatory duties. |
+| **MoSCoW** | Must have, Should have, Could have, Won't have (for now) to negotiate scope. | If everything is marked “Must,” it loses utility; requires clear scope boundaries. |
+| **WSJF** | Relative CoD / job size, highlighting the cost of waiting. | Scores depend on estimation; does not automatically resolve dependency chains. |
+| **Value–Effort Matrix** | Compares value and effort on two axes. | Simple, yet easily overlooks timelines, risks, and hard constraints. |
 
-Không nên áp dụng tất cả kỹ thuật cùng lúc để tạo cảm giác chính xác. Chọn phương pháp **vừa đủ phức tạp để ra quyết định tốt** và kiểm tra hiệu quả bằng kết quả sau khi giao.
+Do not apply every technique at once to simulate precision. Choose a method **just complex enough for sound decisions** and validate effectiveness via post-delivery results.
 
-## 8. Tình huống thực tế: sắp xếp backlog cho nền tảng học trực tuyến
+## 8. Realistic scenario: ordering a backlog for an online learning platform
 
-Nhóm đang phát triển khả năng đăng ký và quản lý khóa học. Các mục đều có lý do hợp lệ nhưng nhóm chỉ có năng lực xử lý một phần trong chu kỳ tới.
+The team is building course registration and management capabilities. All items have valid reasons, yet capacity only allows handling a subset in the next cycle.
 
-### 8.1. Tập hợp mục tiêu và ràng buộc
+### 8.1. Goals and constraints
 
-**Mục tiêu sản phẩm hiện tại:** học viên tự hoàn tất đăng ký và quản lý chỗ học đáng tin cậy, giảm lỗi và công sức hỗ trợ.
+**Current product goal:** learners independently complete registration and manage their seats reliably, reducing errors and support effort.
 
-**Ràng buộc:** không để lộ dữ liệu cá nhân, không xác nhận đăng ký vượt sức chứa, các Increment cần đáp ứng Definition of Done. Nếu có sự cố đang xảy ra, nhóm phải thực hiện theo quy trình ứng cứu phù hợp trước khi sắp xếp công việc thông thường.
+**Constraints:** do not expose personal data, do not confirm registrations past capacity, Increments must meet the Definition of Done. If an active incident occurs, the team follows incident response procedures before regular work ordering.
 
-**Thông tin ước lượng giả định** dưới đây dùng để học cách suy nghĩ. CoD chỉ phản ánh thành phần kinh tế giả định theo triệu đồng/tuần, quy mô là số ngày công ước tính; dữ liệu **không phải quan sát của một sản phẩm thực**.
+The **hypothetical estimates** below are for practicing reasoning. CoD reflects only assumed economic impact in million VND/week and size is estimated person-days; data is **not from a real product**.
 
-| ID | Công việc | CoD ước tính (triệu đồng/tuần) | Quy mô (ngày công) | CoD / quy mô | Phụ thuộc |
+| ID | Work Item | Estimated CoD (M VND/week) | Size (person-days) | CoD / Size | Dependencies |
 | --- | --- | ---: | ---: | ---: | --- |
-| **A** | Sửa lỗi tạo đăng ký trùng | 12 | 3 | 4,00 | Không |
-| **B** | Hoàn thiện API phân quyền học viên | 5 | 4 | 1,25 | Không; cần trước C |
-| **C** | Cho phép học viên tự hủy đăng ký | 10 | 5 | 2,00 | Cần B |
-| **D** | Thêm bộ lọc khóa học theo chủ đề | 4 | 2 | 2,00 | Không |
-| **F** | Thử nghiệm cải thiện bước hướng dẫn học viên mới | 3 | 1 | 3,00 | Không |
+| **A** | Fix duplicate registration bug | 12 | 3 | 4.00 | None |
+| **B** | Complete learner permission API | 5 | 4 | 1.25 | None; needed before C |
+| **C** | Allow learner self-cancellation | 10 | 5 | 2.00 | Needs B |
+| **D** | Add topic filter for courses | 4 | 2 | 2.00 | None |
+| **F** | Experiment improving new-learner onboarding step | 3 | 1 | 3.00 | None |
 
-Ví dụ phép tính:
+Example calculation:
 
 \[
-\text{Tỷ số của A}=\frac{12}{3}=4,\qquad
-\text{Tỷ số của C}=\frac{10}{5}=2.
+\text{Ratio for A}=\frac{12}{3}=4,\qquad
+\text{Ratio for C}=\frac{10}{5}=2.
 \]
 
-Nếu chỉ xếp theo tỷ số, ta sẽ có thứ tự gần như **A → F → C/D → B** (C và D cùng điểm). Nhưng **C không thể hoàn tất trước B** theo giả định đã nêu. Vì thế đây **chưa phải kế hoạch thực hiện hợp lệ**.
+Ordering purely by ratio gives roughly **A → F → C/D → B** (C and D tied). However, **C cannot finish before B** under the stated assumptions. Hence that is **not yet a valid execution plan**.
 
-Giả sử còn mục **E — Khắc phục lỗ hổng quyền truy cập dữ liệu** đã được đánh giá là nghiêm trọng và phải xử lý theo chính sách an toàn. Nhóm cần xác minh mức độ, triển khai biện pháp phù hợp và dành năng lực cần thiết theo quy trình bắt buộc. **Không đưa E vào một bảng CoD giả định rồi cho phép điểm thấp khiến nó bị bỏ qua.**
+Suppose there is also item **E — Fix data access permission vulnerability**, assessed as severe and requiring action under security policy. The team must verify severity, deploy proper remediation, and allocate necessary capacity per mandatory procedure. **Do not place E into a hypothetical CoD table and let a low score cause it to be ignored.**
 
-### 8.2. Từ thứ tự điểm số đến kế hoạch khả thi
+### 8.2. From score order to feasible plan
 
-Sau khi xử lý nghĩa vụ cấp thiết, nhóm có thể thảo luận:
+After addressing urgent obligations, the team can discuss:
 
-1. **A** có CoD giả định cao, quy mô nhỏ và bảo vệ luồng đăng ký chính; đây là ứng viên mạnh để xử lý sớm.
-2. **F** có tỷ số cao nhưng giá trị mới là giả thuyết; có thể thử một mẫu nhỏ để lấy phản hồi với ít nỗ lực.
-3. **C** mang lại lợi ích đáng kể nhưng cần **B**; không nên chỉ so B và C như hai mục độc lập. Cần xem tổng giá trị, quy mô, thời điểm có thể giao và khả năng chia nhỏ B.
-4. **D** độc lập và tương đối nhỏ; có thể giao nhanh khi giúp đạt mục tiêu sản phẩm hoặc tận dụng năng lực đang sẵn có.
-5. Những giả định CoD hoặc kích thước còn yếu nên được cập nhật sau trao đổi với nhóm kỹ thuật, người dùng và chủ sở hữu sản phẩm.
+1. **A** has high assumed CoD, small size, and protects the primary registration flow; it is a strong candidate for early action.
+2. **F** has a high ratio, yet its value is still a hypothesis; a small prototype can gather feedback at low effort.
+3. **C** brings substantial benefit yet requires **B**; do not compare B and C simply as isolated items. Examine combined value, size, delivery timing, and whether B can be split.
+4. **D** is independent and relatively small; it can be delivered quickly when supporting the product goal or using available capacity.
+5. Weak CoD or size assumptions should be updated after consulting engineering, users, and the product owner.
 
-Một **phương án minh họa**, sau khi kiểm tra năng lực và hoàn cảnh, là làm A, thực hiện thử nghiệm F, chuẩn bị lát cắt tối thiểu của B, rồi hoàn tất C; D có thể được xếp vào thời điểm phù hợp. Đây **không phải thứ tự duy nhất đúng**: nếu bộ lọc D đang cần gấp trước mùa tuyển sinh còn C chưa có bằng chứng nhu cầu, nhóm có thể ưu tiên D.
+An **illustrative plan**, after checking capacity and context, is doing A, running experiment F, preparing a minimal slice of B, then completing C; D can be scheduled when appropriate. This is **not the only right order**: if filter D is urgently needed before enrollment season while C lacks demand evidence, the team may prioritize D.
 
-### 8.3. Xem giá trị của cả chuỗi phụ thuộc
+### 8.3. Evaluating the full dependency chain
 
-Nếu B có giá trị trực tiếp thấp, nhưng **mở khóa C và nhiều hạng mục khác**, chỉ số độc lập của B sẽ đánh giá thiếu tác dụng của nó.
+If B has low direct value yet **unlocks C and other items**, B's standalone score understates its utility.
 
 ~~~mermaid
 flowchart LR
-    A["A: Sửa đăng ký trùng"] --> G["Luồng đăng ký đáng tin cậy"]
-    B["B: API phân quyền"] --> C["C: Tự hủy đăng ký"]
-    C --> H["Giảm thao tác hỗ trợ"]
-    F["F: Thử nghiệm onboarding"] --> I["Học từ hành vi học viên mới"]
-    D["D: Bộ lọc"] --> J["Tìm khóa phù hợp"]
+    A["A: Fix duplicate registration"] --> G["Reliable registration flow"]
+    B["B: Permission API"] --> C["C: Self-cancellation"]
+    C --> H["Reduced support workload"]
+    F["F: Onboarding experiment"] --> I["Learn from new learner behavior"]
+    D["D: Filter"] --> J["Find suitable courses"]
 ~~~
 
-Câu hỏi không chỉ là “B có điểm bao nhiêu?” mà là:
+The question is not only “what is B's score?” but also:
 
-- Nếu bỏ B, ta mất hoặc hoãn những giá trị nào?
-- Có cách xây **phiên bản B tối thiểu** chỉ phục vụ C không?
-- Có thể bắt đầu phần thiết kế/giao diện của C trong khi chờ B mà không làm tăng WIP vô ích không?
-- Có cần thống nhất hợp đồng API trước khi các nhóm phát triển song song không?
+- If we drop B, what downstream value is lost or delayed?
+- Can we build a **minimal version of B** serving only C?
+- Can we start UI/design work on C while waiting for B without creating useless WIP?
+- Do we need to lock down the API contract before teams develop in parallel?
 
-Thứ tự ưu tiên **đánh giá điều nên đầu tư**; kế hoạch triển khai **kiểm tra điều có thể giao thật**. Hai bước phải được nối với nhau.
+Prioritization **evaluates what to invest in**; execution planning **tests what can actually be delivered**. Both steps must be connected.
 
-### 8.4. Điều gì xảy ra khi bằng chứng thay đổi?
+### 8.4. What happens when evidence changes?
 
-Sau thử nghiệm, nhóm phát hiện tính năng F không cải thiện tỷ lệ học viên hoàn tất bước đầu như kỳ vọng. Họ có thể giảm ưu tiên việc mở rộng F, thay vì tiếp tục chỉ vì nó từng có tỷ số tốt.
+After the experiment, the team finds F does not improve initial learner completion as hoped. They can deprioritize expanding F instead of continuing just because it once had a good ratio.
 
-Nếu lỗi A được khắc phục và số ticket hỗ trợ giảm mạnh, chi phí trì hoãn của A không còn là lý do cho những hạng mục cùng loại khác khi chưa có bằng chứng mới.
+Once bug A is fixed and support tickets drop sharply, A's cost of delay no longer justifies similar items without fresh evidence.
 
-Nếu mùa khai giảng đến gần khiến D có cửa sổ giá trị ngắn, **tính cấp thiết theo thời gian** của D thay đổi, và backlog cần được sắp xếp lại. Đây chính là bản chất của ưu tiên thích ứng: **quyết định dựa trên thông tin mới, không bảo vệ thứ tự cũ bằng mọi giá**.
+If approaching enrollment season gives D a narrow value window, D's **time criticality** shifts, and the backlog must be reordered. That is the essence of adaptive prioritization: **decisions based on new information, not defending an old order at all costs**.
 
-## 9. Một quy trình thực hành để sắp xếp backlog
+## 9. A practical process for ordering a backlog
 
-### Bước 1 — Thống nhất mục tiêu và điều kiện không thể thương lượng
+### Step 1 — Align on goals and non-negotiable conditions
 
-Nêu rõ Product Goal hoặc mục tiêu trong giai đoạn. Xác định:
+State the Product Goal or period objective. Identify:
 
-- Người dùng cần kết quả gì?
-- Tiêu chí nào để kiểm chứng thành công?
-- Nghĩa vụ bảo mật, pháp lý, chất lượng và vận hành nào bắt buộc?
-- Có hạn chót, sự cố hoặc phụ thuộc quan trọng nào đang tồn tại?
+- What outcome do users need?
+- What criteria verify success?
+- Which security, legal, quality, and operational obligations are mandatory?
+- What real deadlines, incidents, or major dependencies exist?
 
-Không thể xếp thứ tự nhất quán nếu mỗi bên đang tối ưu một mục tiêu riêng.
+Consistent ordering is impossible if each party is optimizing a different goal.
 
-### Bước 2 — Làm rõ từng hạng mục ở mức đủ để so sánh
+### Step 2 — Clarify each item just enough to compare
 
-Với các mục nhiều khả năng thực hiện sớm, ghi:
+For items likely to be executed soon, capture:
 
-- Người hưởng lợi, vấn đề và giá trị kỳ vọng.
-- Ví dụ hành vi hoặc kết quả có thể kiểm chứng.
-- Rủi ro nếu làm/không làm, mức độ chắc chắn của giả định.
-- Chi phí trì hoãn hoặc dấu hiệu tính cấp thiết, nếu có.
-- Quy mô/nỗ lực tương đối, các phụ thuộc và người liên quan.
-- Một lát cắt nhỏ hơn nếu mục quá lớn.
+- Beneficiary, problem, and expected value.
+- Behavioral examples or verifiable outcomes.
+- Risks of doing/not doing, confidence in assumptions.
+- Cost of delay or urgency signals, if any.
+- Relative size/effort, dependencies, and stakeholders.
+- A smaller slice if the item is too big.
 
-Các mục xa hơn có thể được mô tả ở mức ý tưởng; không cần làm rõ mọi tiêu chí chấp nhận ngay.
+Distant items can stay at the idea level; there is no need to specify every acceptance criterion immediately.
 
-### Bước 3 — Phát hiện và xử lý các mục bắt buộc hoặc khẩn cấp
+### Step 3 — Surface and handle mandatory or urgent items
 
-Đánh dấu rõ việc ứng cứu sự cố, kiểm soát bảo mật, nghĩa vụ tuân thủ và deadline có hậu quả thực tế. Xác định cách hành động theo quy trình phù hợp trước khi dùng mô hình chấm điểm thông thường.
+Flag incident response, security controls, compliance duties, and deadlines with real consequences. Decide actions via proper procedures before applying regular scoring models.
 
-Điều này không có nghĩa **mọi công việc được gắn nhãn “khẩn cấp” đều phải ưu tiên cao nhất**. Nên yêu cầu nêu bằng chứng tác động và người có thẩm quyền xác nhận.
+This does not mean **everything labeled “urgent” gets top priority**. Require impact evidence and confirmation from authorized decision-makers.
 
-### Bước 4 — So sánh các cơ hội còn lại theo giá trị, rủi ro, CoD và quy mô
+### Step 4 — Compare remaining opportunities by value, risk, CoD, and size
 
-Có thể dùng bảng thảo luận đơn giản:
+Use a simple discussion table:
 
-| Câu hỏi | Dữ liệu hỗ trợ |
+| Question | Supporting Data |
 | --- | --- |
-| Mục nào tạo/bảo vệ giá trị rõ nhất? | Outcome metric, phản hồi người dùng, doanh thu/chi phí, lỗi. |
-| Mục nào đang tích lũy chi phí trì hoãn? | Thời gian chờ, cơ hội mất theo mùa, chi phí hỗ trợ mỗi tuần. |
-| Mục nào giảm rủi ro hoặc bất định lớn? | Mức ảnh hưởng, bằng chứng lỗi, spike, kiểm thử, đánh giá an toàn. |
-| Mục nào mở đường cho những mục khác? | Sơ đồ phụ thuộc, hợp đồng tích hợp, đường găng. |
-| Có lát cắt nhỏ hơn để giao sớm không? | Phân tích user journey, phương án MVP/experiment, ước lượng nhóm. |
+| Which item creates/protects value most clearly? | Outcome metrics, user feedback, revenue/cost, defects. |
+| Which item is accumulating Cost of Delay? | Wait time, seasonal window loss, weekly support cost. |
+| Which item reduces major risk or uncertainty? | Severity, bug evidence, spikes, tests, safety reviews. |
+| Which item unblocks others? | Dependency map, integration contracts, critical path. |
+| Is there a smaller slice for early delivery? | User journey analysis, MVP/experiment options, team estimates. |
 
-Nếu dùng RICE/WSJF, hãy công bố cách chấm và giả định; **không biến công thức thành người ra quyết định**.
+If using RICE/WSJF, publish scoring rules and assumptions; **do not turn a formula into the decision-maker**.
 
-### Bước 5 — Kiểm tra thứ tự thực hiện với năng lực và luồng công việc
+### Step 5 — Check execution order against capacity and workflow
 
-Một backlog được sắp xếp hợp lý chưa phải lịch thực hiện. Developers cần kiểm tra:
+A well-ordered backlog is not yet an execution schedule. Developers must inspect:
 
-- Năng lực thực tế, kỹ năng cần thiết và khả năng phối hợp.
-- Phụ thuộc có thể hoàn tất hay cần lập kế hoạch mở khóa.
-- Hạng mục nào đang thực hiện, giới hạn WIP và tác động đổi ngữ cảnh.
-- Kiểm thử, tích hợp, phát hành và Definition of Done.
-- Rủi ro khi làm nhiều việc song song hoặc giao quá muộn.
+- Actual capacity, needed skills, and collaboration bandwidth.
+- Whether dependencies can be resolved or need unblocking plans.
+- Active work in progress, WIP limits, and context-switching impacts.
+- Testing, integration, release, and Definition of Done.
+- Risks of running too many parallel items or integrating too late.
 
-Tránh chọn đồng loạt nhiều hạng mục “top priority” nếu không đủ năng lực hoàn tất. **Một phần tăng trưởng Done và dùng được thường tạo phản hồi tốt hơn nhiều hạng mục mới bắt đầu**.
+Avoid pulling multiple “top priority” items simultaneously without capacity to finish them. **One Done, usable increment generates better feedback than many newly started items.**
 
-### Bước 6 — Giao, đo kết quả và sắp xếp lại
+### Step 6 — Deliver, measure outcomes, and reorder
 
-Sau khi giao Increment hoặc hoàn tất thử nghiệm:
+After delivering an Increment or completing an experiment:
 
-1. Xác minh phần mềm đáp ứng tiêu chí chấp nhận và DoD.
-2. Đo kết quả sử dụng/kinh doanh và chất lượng phù hợp.
-3. Kiểm tra giả định giá trị, thời gian giao, rủi ro và phụ thuộc.
-4. Cập nhật backlog: bổ sung, chia nhỏ, đổi thứ tự, hoãn hoặc bỏ ý tưởng.
-5. Ghi ngắn quyết định quan trọng và tác động với người liên quan.
+1. Verify the software meets acceptance criteria and DoD.
+2. Measure appropriate usage/business outcomes and quality.
+3. Re-examine assumptions about value, delivery time, risk, and dependencies.
+4. Update the backlog: add, split, reorder, defer, or drop ideas.
+5. Briefly record key decisions and stakeholder impacts.
 
-Ưu tiên tốt là một **quá trình liên tục học hỏi**, không phải một lần chấm điểm để giữ nguyên cả quý.
+Good prioritization is a **continuous learning process**, not a one-time scoring exercise kept unchanged all quarter.
 
-## 10. Scrum và Kanban vận dụng ưu tiên khác nhau thế nào?
+## 10. How Scrum and Kanban apply prioritization differently
 
-### 10.1. Trong Scrum: Product Backlog và Sprint Goal
+### 10.1. In Scrum: Product Backlog and Sprint Goal
 
-Trong Scrum, Product Owner chịu trách nhiệm **ordering** của Product Backlog. Các Developers cung cấp thông tin về kích thước, kỹ thuật, phụ thuộc, rủi ro và khả năng thực hiện; người dùng và stakeholder cung cấp bối cảnh giá trị.
+In Scrum, the Product Owner is accountable for **ordering** the Product Backlog. Developers contribute insight on size, engineering, dependencies, risks, and feasibility; users and stakeholders provide value context.
 
-**Backlog refinement** giúp chia nhỏ và làm rõ những Product Backlog Items sắp được chọn. Trong **Sprint Planning**, Scrum Team thống nhất Sprint Goal; Developers chọn và lập kế hoạch thực hiện các hạng mục phù hợp với mục tiêu trong năng lực dự kiến. Sau đó, trong Sprint, nhóm kiểm tra và thích ứng với thông tin mới.
+**Backlog refinement** helps break down and clarify upcoming Product Backlog Items. In **Sprint Planning**, the Scrum Team agrees on a Sprint Goal; Developers select and plan items fitting that goal within expected capacity. During the Sprint, the team inspects and adapts to new information.
 
-Điểm cần phân biệt:
+Key distinctions:
 
-- **Product Backlog order** cho biết các cơ hội cải thiện sản phẩm đang được ưu tiên như thế nào.
-- **Sprint Goal** cho biết mục tiêu chung mà Sprint cần hướng tới.
-- **Sprint Backlog** là kế hoạch do Developers sở hữu và cập nhật để đạt Sprint Goal.
-- **Definition of Done** là chuẩn chất lượng mà Increment phải đạt; không được giảm chuẩn để làm đẹp tiến độ.
+- **Product Backlog order** shows how product-improvement opportunities are currently prioritized.
+- **Sprint Goal** states the shared objective the Sprint aims toward.
+- **Sprint Backlog** is the plan owned and updated by Developers to reach the Sprint Goal.
+- **Definition of Done** is the quality standard an Increment must meet; never lower quality to make progress look better.
 
-Không nên tự động lấy tất cả mục có điểm số cao nhất vào một Sprint nếu chúng không cùng phục vụ Sprint Goal hoặc không thể hoàn tất. Khi phát hiện điều mới, phạm vi có thể được làm rõ và thương lượng lại với Product Owner, nhưng không nên thay đổi theo cách gây nguy hiểm cho Sprint Goal.
+Do not automatically pull the highest-scoring items into a Sprint if they do not cohere around a Sprint Goal or cannot be completed. When new facts emerge, scope can be clarified and renegotiated with the Product Owner, yet should not change in ways that jeopardize the Sprint Goal.
 
-### 10.2. Trong Kanban: ưu tiên gắn với chính sách nhận việc và WIP
+### 10.2. In Kanban: prioritization tied to pull policies and WIP
 
-Kanban nhấn mạnh **trực quan hóa workflow, chủ động quản lý công việc dở dang, điều hành luồng và cải thiện liên tục**. Nhóm có thể có một hàng đợi đã sắp thứ tự trước cột “Sẵn sàng”, rồi dùng chính sách **pull** để nhận việc khi có năng lực.
+Kanban emphasizes **visualizing workflow, actively managing work in progress, managing flow, and continuous improvement**. A team can keep an ordered queue before a “Ready” column and use a **pull** policy to take work as capacity opens.
 
-Ví dụ về chính sách đơn giản:
+Example simple policy:
 
-| Thời điểm | Quy tắc |
+| Stage | Rule |
 | --- | --- |
-| **Tiếp nhận** | Ghi mục tiêu, người hưởng lợi và tác động; phân biệt ý tưởng với sự cố thực sự. |
-| **Xếp ưu tiên** | Xem giá trị, thời gian cấp thiết, rủi ro, phụ thuộc và quy mô. |
-| **Sẵn sàng** | Hạng mục đủ rõ để nhóm làm, có điều kiện chấp nhận và phụ thuộc quan trọng được xác định. |
-| **Bắt đầu** | Chỉ kéo thêm việc khi có năng lực, theo chính sách WIP. |
-| **Bị chặn** | Hiển thị blocker, người phối hợp và cách xử lý; không giấu tuổi hạng mục. |
-| **Hoàn tất** | Đáp ứng tiêu chuẩn chất lượng; thu phản hồi để cập nhật thứ tự tiếp theo. |
+| **Intake** | Record goal, beneficiary, and impact; separate ideas from real incidents. |
+| **Ordering** | Review value, time criticality, risk, dependencies, and size. |
+| **Ready** | Item is clear enough for the team, with acceptance conditions and key dependencies identified. |
+| **Start** | Pull new work only when capacity exists, honoring WIP policies. |
+| **Blocked** | Display blocker, coordinator, and resolution plan; do not hide item age. |
+| **Done** | Meets quality standards; collect feedback to update subsequent ordering. |
 
-Kanban không bắt buộc có Sprint, nhưng nhóm vẫn cần nhịp xem lại backlog, phụ thuộc và kết quả. Một việc “khẩn cấp” không nên được sử dụng như nhãn miễn phí cho phép phá mọi WIP limit; ngoại lệ cần được định nghĩa rõ và được quan sát tác động.
+Kanban does not require Sprints, yet teams still need a cadence to review the backlog, dependencies, and results. An “urgent” item should not act as a free pass to break every WIP limit; exceptions need clear definitions and observed impact.
 
-### 10.3. XP và chất lượng kỹ thuật bảo vệ giá trị đã ưu tiên
+### 10.3. XP and technical quality protect prioritized value
 
-Các thực hành của **Extreme Programming (XP)** như tích hợp liên tục, kiểm thử tự động, refactoring và làm việc gần với người hiểu nghiệp vụ giúp biến backlog thành Increment đáng tin cậy.
+**Extreme Programming (XP)** practices such as continuous integration, automated testing, refactoring, and close collaboration with domain experts turn prioritized backlog items into reliable Increments.
 
-Ví dụ, nếu nhóm ưu tiên sửa lỗi đăng ký trùng, các test cạnh tranh, kiểm tra tích hợp và refactoring có kiểm soát có thể cần thiết để sửa đúng nguyên nhân. Không nên cắt chúng chỉ vì có nhiều hạng mục giá trị cao đang chờ; **phần mềm chưa đủ chất lượng không tạo ra giá trị bền vững**.
+For example, if the team prioritizes fixing duplicate registrations, concurrency tests, integration checks, and controlled refactoring may be needed to fix the root cause. Do not cut them just because high-value items are waiting; **software below quality standards does not create sustainable value**.
 
-## 11. Những quyết định khó: giá trị cao nhưng rủi ro, chi phí và phụ thuộc cũng cao
+## 11. Tough calls: high value alongside high risk, cost, and dependencies
 
-### 11.1. Công việc lớn có giá trị lớn
+### 11.1. Large, high-value work
 
-Nếu chức năng tự hủy đăng ký có lợi ích lớn nhưng cần nhiều thành phần, lựa chọn không chỉ có “làm cả” hoặc “hoãn cả”. Hãy tìm lát cắt dọc:
+If self-cancellation offers huge benefit yet spans many components, the choice is not just “build all” or “defer all.” Look for vertical slices:
 
-1. Cho học viên hủy trong một điều kiện đơn giản được thống nhất.
-2. Ghi lại lịch sử thay đổi trạng thái.
-3. Mở rộng quy tắc thời hạn hủy.
-4. Bổ sung thông báo hoặc luồng xử lý ngoại lệ sau khi có phản hồi.
+1. Allow learners to cancel under one simple agreed condition.
+2. Log state change history.
+3. Expand cancellation deadline rules.
+4. Add notifications or exception flows after gathering feedback.
 
-Mỗi lát cắt cần đáp ứng chuẩn chất lượng và dùng được trong phạm vi đã công bố. Không chia công việc thành “làm database tuần đầu, API tuần sau, giao diện tuần thứ ba” rồi gọi các phần riêng lẻ chưa tích hợp là Increment tạo giá trị.
+Each slice must meet quality standards and work within its stated scope. Do not split work into “database week 1, API week 2, UI week 3” and call unintegrated pieces a valuable Increment.
 
-### 11.2. Việc rẻ nhưng tác động thấp
+### 11.2. Cheap items with low impact
 
-Hạng mục mất một giờ không tự động nên được làm trước một hạng mục quan trọng đang chờ. Việc “nhặt hết task dễ” có thể tạo cảm giác throughput cao trong khi những vấn đề cốt lõi vẫn tồn tại.
+A one-hour item does not automatically belong ahead of an important waiting item. “Picking all the easy tasks” can inflate apparent throughput while core problems persist.
 
-Có thể tận dụng năng lực rảnh cho việc nhỏ khi phụ thuộc tạm thời chưa mở, nhưng phải cân đối **chuyển ngữ cảnh, WIP và mục tiêu hiện tại**.
+Spare capacity can handle small items when a dependency temporarily blocks primary work, while balancing **context switching, WIP, and current goals**.
 
-### 11.3. Việc cần thiết nhưng khó nhìn thấy giá trị
+### 11.3. Necessary work whose value is hard to see
 
-Nâng cấp bảo mật, chuẩn bị khả năng khôi phục hoặc sửa pipeline có thể không có người dùng trực tiếp bấm vào. Hãy chuyển mô tả từ “nâng cấp thư viện” thành **kết quả bảo vệ** như giảm rủi ro lỗ hổng, loại bỏ phiên bản hết hỗ trợ hoặc giảm số lần triển khai lỗi.
+Security upgrades, recovery readiness, or pipeline fixes may have no button users click directly. Reframe “upgrade library” into **protective outcomes** like reducing vulnerability exposure, removing end-of-life dependencies, or cutting failed deployments.
 
-Những hạng mục như vậy nên có tiêu chí kiểm chứng rõ, không phải lời hứa “sẽ giúp mọi thứ nhanh hơn” không thể đánh giá.
+Such items should have clear verification criteria, not vague promises like “will make everything faster” that cannot be evaluated.
 
-### 11.4. Người có ảnh hưởng lớn yêu cầu một hạng mục
+### 11.4. Influential stakeholders requesting an item
 
-Nguồn đề nghị là thông tin cần xem xét, nhưng **chức vụ người đề nghị không tự động là tiêu chí giá trị**. Có thể hỏi: mục tiêu nào bị ảnh hưởng, người dùng nào hưởng lợi, nếu chậm thì thiệt hại gì, việc này thay thế công việc nào?
+The source of a request is useful context, yet **a requester's job title is not automatically a value criterion**. Ask: which goal is affected, which users benefit, what loss occurs if delayed, and what work does this displace?
 
-Đồng thời cần tôn trọng những quyết định có thẩm quyền theo chính sách tổ chức. Sự minh bạch giúp tránh xung đột do các bên tưởng rằng mọi đề nghị đều được cam kết.
+At the same time, respect authorized decisions under organizational policy. Transparency prevents conflicts caused by stakeholders assuming every request is a commitment.
 
-## 12. Đo lường để kiểm tra cách ưu tiên có hiệu quả không
+## 12. Measuring whether prioritization works
 
-Một bảng điểm đẹp không bảo đảm backlog được sắp xếp đúng. Sau khi thực hiện, nhóm nên đo **giá trị thực tế và chất lượng luồng giao hàng**:
+A neat scoring spreadsheet does not guarantee the backlog is ordered well. After execution, measure **real value and delivery flow quality**:
 
-| Tín hiệu | Mục đích | Cần lưu ý |
+| Signal | Purpose | Cautions |
 | --- | --- | --- |
-| **Outcome metrics** | Kiểm tra thay đổi có mang lại lợi ích người dùng/tổ chức không. | Chọn chỉ số phù hợp mục tiêu, tránh kết luận nhân quả vội vàng. |
-| **Lead time** | Theo dõi thời gian từ một mốc yêu cầu đến mốc hoàn tất/giao đã định nghĩa. | Điểm bắt đầu/kết thúc phải thống nhất và được công bố. |
-| **Cycle time** | Thời gian từ khi bắt đầu xử lý tới khi hoàn tất. | So sánh các loại công việc tương đương; phân tích phân bố và hạng mục bất thường. |
-| **Throughput** | Số hạng mục hoàn tất trong một khoảng thời gian. | Số lượng nhiều không chứng minh giá trị cao; dễ bị ảnh hưởng bởi cách chia việc. |
-| **WIP / work item age** | Nhìn thấy số việc chưa xong và mục đang chờ quá lâu. | Dùng để phát hiện tắc nghẽn, không đổ lỗi cá nhân. |
-| **Chất lượng** | Lỗi sau phát hành, thời gian phục hồi, thất bại triển khai. | Không đánh đổi chất lượng để tối ưu điểm ưu tiên hoặc throughput. |
-| **CoD thực tế so với giả định** | Kiểm tra ước lượng thiệt hại khi trì hoãn có hợp lý không. | Nhiều lợi ích khó quy tiền và có yếu tố bên ngoài ảnh hưởng. |
-| **Thời gian học hỏi** | Từ giả thuyết đến phản hồi đủ tốt để quyết định. | Thử nghiệm nhanh vẫn cần đúng đối tượng và chất lượng dữ liệu. |
+| **Outcome metrics** | Check whether changes delivered user/organizational benefit. | Pick goal-aligned metrics; avoid jumping to causal conclusions. |
+| **Lead time** | Track time from an agreed request point to agreed completion/delivery. | Start/end points must be standardized and published. |
+| **Cycle time** | Time from active start to completion. | Compare similar work types; examine distributions and outliers. |
+| **Throughput** | Items completed per period. | High counts do not prove high value; sensitive to slicing size. |
+| **WIP / work item age** | Surface unfinished work and aging stalled items. | Use to spot bottlenecks, not blame individuals. |
+| **Quality** | Post-release defects, recovery time, deployment failures. | Never trade quality to game priority scores or throughput. |
+| **Actual vs. assumed CoD** | Check whether delay-loss estimates were realistic. | Many benefits are hard to monetize and face external factors. |
+| **Time to learn** | Time from hypothesis to feedback good enough for a decision. | Fast tests still require right audiences and clean data. |
 
-**Ví dụ:** nhóm ưu tiên bộ lọc khóa học vì tin rằng nó tăng chuyển đổi, nhưng sau khi giao tỷ lệ đăng ký không cải thiện. Họ nên kiểm tra thiết kế thử nghiệm, đối tượng sử dụng và giả định giá trị, rồi cập nhật backlog. Tiếp tục đầu tư chỉ vì “đã chấm điểm cao” sẽ đi ngược tinh thần Agile.
+**Example:** A team prioritizes course filters believing they boost conversion, yet enrollment rates do not improve after release. They should inspect experiment design, target users, and value assumptions, then update the backlog. Continuing to invest just because “it scored high earlier” contradicts Agile thinking.
 
-### 12.1. Đừng biến điểm số thành KPI cho cá nhân
+### 12.1. Do not turn scores into individual KPIs
 
-Story point, số ticket hay điểm WSJF/RICE không phải phép đo năng suất cá nhân. Nếu đánh giá nhân viên theo số điểm hoàn thành, họ có thể chia nhỏ việc giả tạo hoặc ưu tiên công việc dễ chấm, làm méo cách ra quyết định.
+Story points, ticket counts, and WSJF/RICE scores are not measures of personal productivity. Evaluating staff on completed points encourages artificial splitting or cherry-picking easy tasks, distorting decision-making.
 
-Hãy dùng dữ liệu để đặt câu hỏi như “vì sao nhóm chờ API quá lâu?”, “hạng mục nào đang chặn giá trị lớn?” và “kết quả nào chứng minh lần ưu tiên trước đúng?”.
+Use data to ask questions like “why is the team waiting so long for APIs?”, “which item is blocking major value?”, and “what outcome showed our last priority call worked?”
 
-## 13. Các phản mẫu khi sắp xếp backlog
+## 13. Anti-patterns in backlog ordering
 
-| Phản mẫu | Hậu quả | Cách cải thiện |
+| Anti-pattern | Consequence | Improvement |
 | --- | --- | --- |
-| **Ai nói lớn nhất được ưu tiên trước** | Backlog thay đổi thất thường, mục tiêu sản phẩm mất rõ ràng. | Công bố tiêu chí giá trị, rủi ro, CoD và quyền quyết định. |
-| **Mọi thứ đều “P0” hoặc “Must have”** | Không còn cách phân biệt tính cấp thiết. | Định nghĩa rõ mức ưu tiên và bằng chứng cho công việc khẩn cấp. |
-| **Chỉ chọn việc dễ hoặc điểm ratio cao** | Bỏ sót phụ thuộc, rủi ro lớn và cơ hội có giá trị lâu dài. | Kiểm tra chuỗi phụ thuộc và ràng buộc bắt buộc trước khi lập kế hoạch. |
-| **Chấm điểm như một phép đo chính xác tuyệt đối** | Tranh luận số lẻ, bỏ qua giả định và bối cảnh. | Dùng khoảng giá trị, mức tin cậy và giải thích bằng chứng. |
-| **Đếm trùng giá trị ở hạng mục nền tảng và tính năng sử dụng nó** | Thổi phồng lợi ích của một chuỗi công việc. | Rà soát giá trị trực tiếp và giá trị mở khóa, tránh cộng hai lần. |
-| **Tự động làm theo deadline không được xác minh** | Công việc quan trọng hơn bị chen mất chỗ. | Hỏi nguồn mốc thời gian và hậu quả thực sự nếu chậm. |
-| **Không cập nhật backlog sau phản hồi** | Tiếp tục đầu tư vào giả định đã không còn đúng. | Rà soát outcome, rủi ro, CoD và phụ thuộc thường xuyên. |
-| **Không tính công việc bảo trì và kiểm thử** | Increment khó phát hành, chất lượng suy giảm. | Đưa rủi ro kỹ thuật và điều kiện DoD vào kế hoạch. |
-| **Mở quá nhiều mục ưu tiên cùng lúc** | WIP lớn, thời gian phản hồi tăng, ít hạng mục Done. | Giới hạn WIP, tập trung hoàn tất lát cắt có giá trị. |
-| **Không giải thích lý do hoãn một đề nghị** | Stakeholder tưởng yêu cầu bị bỏ quên hoặc âm thầm cam kết. | Ghi rõ quyết định, điều kiện xem lại và các đánh đổi. |
+| **Loudest voice wins** | Backlog swings erratically, product goal blurs. | Publish criteria for value, risk, CoD, and decision authority. |
+| **Everything is “P0” or “Must have”** | No way to distinguish urgency. | Define priority levels and required evidence for urgent work. |
+| **Pick only easy items or high ratios** | Misses dependencies, major risks, and long-term value. | Inspect dependency chains and mandatory constraints before planning. |
+| **Treat scores as absolute precision** | Debates over decimals while ignoring assumptions and context. | Use ranges, confidence levels, and explicit evidence. |
+| **Double-count value across enablers and features** | Inflates the benefit of a chain of work. | Review direct vs. unlocking value without counting twice. |
+| **Blindly follow unverified deadlines** | More critical work gets crowded out. | Ask who set the date and the real consequence of missing it. |
+| **Never update backlog after feedback** | Keeps investing in disproven assumptions. | Regularly review outcomes, risks, CoD, and dependencies. |
+| **Ignore maintenance and testing** | Increments become hard to release, quality decays. | Include technical risks and DoD conditions in planning. |
+| **Start too many top priorities at once** | High WIP, slow feedback, few Done items. | Limit WIP and focus on finishing valuable slices. |
+| **Never explain why a request was deferred** | Stakeholders assume it was forgotten or quietly committed. | Record decisions, review triggers, and trade-offs. |
 
-## 14. Bài tập thực hành
+## 14. Practice exercises
 
-### Bài tập 1 — Tính và phản biện thứ tự CoD / quy mô
+### Exercise 1 — Calculate and critique a CoD / size order
 
-Một nhóm có ba hạng mục độc lập, với **số liệu minh họa**:
+A team has three independent items with **illustrative figures**:
 
-| Hạng mục | CoD (triệu đồng/tuần) | Quy mô (ngày công) |
+| Item | CoD (M VND/week) | Size (person-days) |
 | --- | ---: | ---: |
-| X — Giảm thao tác hỗ trợ | 9 | 3 |
-| Y — Cải thiện tìm kiếm | 8 | 4 |
-| Z — Sửa cảnh báo lỗi | 6 | 2 |
+| X — Reduce manual support | 9 | 3 |
+| Y — Improve search | 8 | 4 |
+| Z — Fix error alerts | 6 | 2 |
 
-1. Tính tỷ số CoD / quy mô cho từng mục.
-2. Nếu chỉ xét tỷ số, thứ tự ưu tiên là gì?
-3. Điều gì có thể khiến nhóm chọn thứ tự khác?
+1. Compute the CoD / size ratio for each item.
+2. Based purely on the ratio, what is the priority order?
+3. What might cause the team to pick a different order?
 
-**Lời giải gợi ý:** X = 9/3 = **3**, Y = 8/4 = **2**, Z = 6/2 = **3**. Theo tỷ số, **X và Z đồng hạng**, rồi đến Y. Cần xem tính cấp thiết, rủi ro, giá trị học hỏi, ràng buộc và phụ thuộc. Nếu cảnh báo Z là điều kiện để phát hiện sự cố nghiêm trọng, nó có thể được xử lý trước dù cùng điểm với X; nếu dữ liệu CoD của X kém tin cậy, nhóm cần kiểm chứng thêm.
+**Suggested solution:** X = 9/3 = **3**, Y = 8/4 = **2**, Z = 6/2 = **3**. By ratio, **X and Z tie**, followed by Y. Consider time criticality, risk, learning value, constraints, and dependencies. If alert Z is needed to catch severe outages, it may come first despite tying X; if X's CoD data is unreliable, the team needs further validation.
 
-### Bài tập 2 — Xử lý phụ thuộc
+### Exercise 2 — Handling dependencies
 
-Nhóm muốn giao **T — Học viên tự đổi lịch học**, nhưng T phụ thuộc **P — API kiểm tra quyền đổi lịch**. Một đề nghị **R — Bộ lọc theo chủ đề** độc lập và có thể hoàn tất nhanh.
+The team wants to deliver **T — Learner self-rescheduling**, yet T depends on **P — Reschedule permission API**. Another proposal **R — Topic filter** is independent and fast to complete.
 
-Hãy trả lời:
+Answer:
 
-1. Vì sao không thể chỉ so điểm T với R?
-2. Có thể chia P thành lát cắt nhỏ nào để mở khóa T?
-3. Nhóm cần phối hợp với ai để xác nhận quyền thay đổi lịch?
-4. Khi đang chờ P, nên làm gì để tránh tăng WIP không cần thiết?
-5. Bằng chứng nào cho thấy T đã hoàn tất đúng DoD?
+1. Why can't you just compare T's score against R's?
+2. What small slice of P could unblock T?
+3. Who must the team coordinate with to confirm rescheduling rules?
+4. While waiting on P, what should you do to avoid unnecessary WIP?
+5. What evidence shows T meets the DoD?
 
-**Gợi ý:** xem chuỗi P → T và khả năng làm song song dựa trên hợp đồng API; thống nhất quy tắc với Product Owner/chủ sở hữu nghiệp vụ; phát triển phần độc lập có giới hạn, hoàn tất test tích hợp trước khi tuyên bố Done.
+**Hint:** Examine the P → T chain and parallel development via an API contract; confirm rules with the Product Owner/business owner; limit independent work and complete integration tests before calling Done.
 
-### Bài tập 3 — Ước lượng chi phí trì hoãn với hạn chót
+### Exercise 3 — Estimating Cost of Delay with a deadline
 
-Một đơn vị cần cập nhật chức năng xuất dữ liệu để tuân thủ quy định có hiệu lực vào một ngày xác định. Một nhà quản lý đề nghị đánh giá hạng mục này bằng **“2 điểm giá trị người dùng vì ít người bấm nút xuất”**.
+An organization must update data exports to comply with a regulation taking effect on a fixed date. A manager suggests scoring it **“2 user value points because few users click export.”**
 
-Hãy giải thích:
+Explain:
 
-1. Vì sao cách chấm như vậy có thể bỏ sót yếu tố quan trọng?
-2. Cần làm rõ nghĩa vụ, hậu quả và thời điểm nào?
-3. Hạng mục được ưu tiên và kiểm chứng theo ràng buộc nào?
-4. Nếu có thể chia nhỏ, phần nào phải giao trước hạn?
+1. Why does this scoring miss something critical?
+2. Which obligations, consequences, and dates must be clarified?
+3. By what constraints should the item be prioritized and verified?
+4. If splittable, what must ship before the deadline?
 
-**Gợi ý:** yêu cầu tuân thủ có thể là ràng buộc bắt buộc với thiệt hại lớn tại hạn chót. Nhóm cần xác minh quy định áp dụng, sự phê duyệt và các tiêu chuẩn dữ liệu, rồi lập kế hoạch giao khả năng đáp ứng tối thiểu đúng chất lượng trước mốc yêu cầu.
+**Hint:** Compliance can be a mandatory constraint with severe penalties at the deadline. Verify applicable rules, approvals, and data standards, then plan delivery of a minimum compliant, quality-verified capability ahead of the cutoff.
 
-### Bài tập 4 — Ra quyết định trong một buổi backlog refinement
+### Exercise 4 — Making decisions in a backlog refinement session
 
-Hãy chọn bốn đến sáu hạng mục trong sản phẩm bạn biết. Với mỗi mục, viết:
+Select four to six items from a product you know. For each item, write:
 
-- Người hưởng lợi và kết quả kỳ vọng.
-- Mức rủi ro hoặc giả định chưa được kiểm chứng.
-- Phụ thuộc quan trọng và người có quyền quyết định.
-- Dấu hiệu cấp thiết hoặc chi phí trì hoãn.
-- Kích thước tương đối và lát cắt nhỏ khả thi.
-- Quyết định: làm sớm, thử nghiệm trước, tách nhỏ, hoãn hay bỏ.
+- Beneficiary and expected outcome.
+- Risk level or unvalidated assumptions.
+- Key dependencies and decision owner.
+- Urgency signals or Cost of Delay.
+- Relative size and a feasible small slice.
+- Decision: do early, experiment first, split, defer, or drop.
 
-Sau đó đối chiếu thứ tự khi **giả định thay đổi**, ví dụ một API phụ thuộc bị hoãn một tháng hoặc một hạng mục gần deadline thực. Mục tiêu của bài tập là **giải thích được quyết định**, không phải đưa ra một bộ điểm không thể tranh luận.
+Then compare the order when **assumptions change**—for instance, a dependent API slips by a month or an item approaches a real deadline. The goal is **explaining decisions clearly**, not producing an unarguable set of numbers.
 
-## 15. Checklist trước khi chốt thứ tự ưu tiên
+## 15. Pre-ordering checklist
 
-- [ ] Mục tiêu sản phẩm và kết quả người dùng cần đạt đã rõ.
-- [ ] Mỗi mục gần thời điểm thực hiện có mô tả giá trị và cách kiểm chứng phù hợp.
-- [ ] Đã đánh giá rủi ro bảo mật, chất lượng, vận hành và bất định quan trọng.
-- [ ] Đã kiểm tra hạn chót thật, nghĩa vụ bắt buộc và cách xử lý sự cố.
-- [ ] Đã nhận diện phụ thuộc, người chịu trách nhiệm và khả năng chia lát cắt nhỏ.
-- [ ] Đã xem chi phí trì hoãn hoặc dấu hiệu mất giá trị khi chờ, kèm giả định.
-- [ ] Nếu dùng điểm, cả nhóm hiểu quy ước, nguồn dữ liệu và giới hạn của công thức.
-- [ ] Thứ tự thực hiện phù hợp năng lực, WIP và khả năng tích hợp/kiểm thử.
-- [ ] Các quyết định hoãn, thay thế hoặc loại bỏ được thông báo minh bạch.
-- [ ] Có thời điểm xem lại sau phản hồi và số liệu thực tế.
+- [ ] Product Goal and target user outcomes are clear.
+- [ ] Near-term items describe value and appropriate verification methods.
+- [ ] Security, quality, operational risks, and major uncertainties are assessed.
+- [ ] Real deadlines, mandatory obligations, and incident handling are checked.
+- [ ] Dependencies, owners, and small-slicing options are identified.
+- [ ] Cost of delay or waiting value loss is examined with explicit assumptions.
+- [ ] If using scores, everyone understands conventions, data sources, and formula limits.
+- [ ] Execution order aligns with capacity, WIP, and integration/testing capability.
+- [ ] Decisions to defer, replace, or drop items are communicated transparently.
+- [ ] Review points exist after feedback and real data.
 
-Checklist là công cụ hỗ trợ cuộc trao đổi, không thay thế phán đoán nghề nghiệp. Với sự cố khẩn cấp hoặc nghĩa vụ bắt buộc, áp dụng quy trình tương ứng trước khi cân nhắc thứ tự công việc thông thường.
+A checklist supports conversation; it does not replace professional judgment. For urgent incidents or mandatory obligations, apply the appropriate procedure before normal work ordering.
 
-## 16. Ghi nhớ
+## 16. Key takeaways
 
-**Giá trị** cho biết điều gì đáng theo đuổi. **Rủi ro** cho biết điều gì cần bảo vệ hoặc kiểm chứng sớm. **Phụ thuộc** cho biết thứ tự nào có thể thực hiện và công việc nào mở khóa giá trị khác. **Chi phí trì hoãn** cho biết thời gian chờ làm mất điều gì. Kết hợp chúng với quy mô, năng lực và chuẩn chất lượng giúp sắp xếp backlog có chủ đích.
+**Value** shows what is worth pursuing. **Risk** shows what needs early protection or verification. **Dependencies** show what order is executable and which work unlocks other value. **Cost of Delay** shows what waiting costs. Combining them with size, capacity, and quality standards enables purposeful backlog ordering.
 
-Agile không yêu cầu một công thức ưu tiên cố định. Điều cốt lõi là **giải thích được sự đánh đổi, chọn một phần giá trị có thể giao, nhận phản hồi sớm và thay đổi thứ tự khi bằng chứng thay đổi**.
+Agile does not mandate a fixed prioritization formula. What matters is **explaining trade-offs, picking a deliverable slice of value, getting early feedback, and reordering as evidence changes**.
 
-### Thuật ngữ chính
+### Key terms
 
-| Thuật ngữ | Ý nghĩa ngắn |
+| Term | Brief Meaning |
 | --- | --- |
-| **Backlog** | Danh sách công việc, cơ hội và nhu cầu được xem xét để tạo hoặc bảo vệ giá trị. |
-| **Product Backlog** | Danh sách nổi lên, được sắp xếp của những gì cần thiết để cải thiện sản phẩm trong Scrum. |
-| **Ordering / prioritization** | Quyết định thứ tự tương đối của công việc dựa trên mục tiêu và các đánh đổi. |
-| **Value / outcome** | Lợi ích hoặc thay đổi có ý nghĩa cho người dùng, tổ chức hay các bên liên quan. |
-| **Risk** | Khả năng điều không chắc chắn tác động đến mục tiêu; cần xét khả năng và hậu quả. |
-| **Dependency** | Quan hệ yêu cầu điều kiện, đầu ra hoặc quyết định khác trước khi có thể thực hiện/hoàn tất. |
-| **Enabler** | Công việc hỗ trợ, giảm rủi ro hoặc mở khóa khả năng tạo giá trị khác. |
-| **Cost of Delay (CoD)** | Giá trị mất đi hoặc chi phí phát sinh do trì hoãn kết quả. |
-| **WSJF** | Phương pháp so sánh tỷ lệ chi phí trì hoãn tương đối với quy mô công việc. |
-| **Job Size** | Quy mô/nỗ lực tương đối cần để hoàn tất một mục trong mô hình ưu tiên. |
-| **Backlog refinement** | Hoạt động liên tục làm rõ, chia nhỏ và cập nhật hiểu biết về Product Backlog Items. |
-| **Definition of Done (DoD)** | Tiêu chuẩn chất lượng chung để xác định Increment đã hoàn tất. |
-| **Increment** | Phần sản phẩm tăng thêm, tích hợp và có thể sử dụng, đáp ứng DoD. |
-| **WIP** | Số hạng mục đã bắt đầu nhưng chưa hoàn tất. |
-| **Lead time / cycle time** | Hai cách đo thời gian chờ/giao và thời gian xử lý theo các điểm bắt đầu, kết thúc được xác định rõ. |
+| **Backlog** | List of work, opportunities, and needs considered to create or protect value. |
+| **Product Backlog** | Emergent, ordered list of what is needed to improve the product in Scrum. |
+| **Ordering / prioritization** | Deciding relative work sequence based on goals and trade-offs. |
+| **Value / outcome** | Meaningful benefit or change for users, the organization, or stakeholders. |
+| **Risk** | Possibility that uncertainty affects goals; requires examining likelihood and impact. |
+| **Dependency** | Relationship requiring another condition, output, or decision before starting or finishing. |
+| **Enabler** | Work that supports, reduces risk, or unlocks other value-creating capabilities. |
+| **Cost of Delay (CoD)** | Value lost or cost incurred by delaying an outcome. |
+| **WSJF** | Method comparing relative Cost of Delay to job size. |
+| **Job Size** | Relative scale/effort needed to finish an item in a prioritization model. |
+| **Backlog refinement** | Ongoing activity of clarifying, splitting, and updating understanding of Product Backlog Items. |
+| **Definition of Done (DoD)** | Shared quality standard defining when an Increment is complete. |
+| **Increment** | Concrete, integrated, usable stepping stone toward the Product Goal meeting DoD. |
+| **WIP** | Number of items started but not yet finished. |
+| **Lead time / cycle time** | Two ways to measure waiting/delivery time and active processing time between clearly defined start and end points. |

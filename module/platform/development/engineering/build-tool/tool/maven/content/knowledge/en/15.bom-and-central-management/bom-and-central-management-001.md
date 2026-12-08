@@ -1,15 +1,15 @@
-# Phân biệt dependencies với dependencyManagement trong Maven
+# Distinguishing dependencies from dependencyManagement in Maven
 
-## 1. Cùng chứa `<dependency>`, nhưng khác vai trò
+## 1. Both contain `<dependency>`, but play different roles
 
-Maven dùng **`dependencies`** để biết **module thực sự cần những thư viện nào**; dùng **`dependencyManagement`** để đặt **chính sách quản lý** những thư viện ấy, nhất là phiên bản, scope và các thông tin phù hợp khi chúng được sử dụng.
+Maven uses **`dependencies`** to know **which libraries a module actually needs**; it uses **`dependencyManagement`** to set **management policies** for those libraries, especially versions, scopes, and relevant information when they are used.
 
-Đây là một trong những phân biệt quan trọng nhất khi thiết kế dự án nhiều module và khi nhập BOM (Bill of Materials).
+This is one of the most important distinctions when designing multi-module projects and importing a BOM (Bill of Materials).
 
-- **`project/dependencies/dependency`**: tạo một dependency trực tiếp của module. Maven giải quyết artifact và các dependency bắc cầu phù hợp, sau đó xây dựng compile/test/runtime classpath.
-- **`project/dependencyManagement/dependencies/dependency`**: định nghĩa một **managed dependency**, không tự thêm artifact vào dependency graph hoặc classpath chỉ vì có khai báo.
+- **`project/dependencies/dependency`**: creates a direct dependency of the module. Maven resolves the artifact and appropriate transitive dependencies, then builds the compile/test/runtime classpath.
+- **`project/dependencyManagement/dependencies/dependency`**: defines a **managed dependency**, which does not automatically add the artifact to the dependency graph or classpath just by being declared.
 
-Đoạn này **chỉ quản lý** Commons Lang:
+This snippet **only manages** Commons Lang:
 
 ~~~xml
 <dependencyManagement>
@@ -23,7 +23,7 @@ Maven dùng **`dependencies`** để biết **module thực sự cần những t
 </dependencyManagement>
 ~~~
 
-Đoạn này mới **khai báo sử dụng** Commons Lang:
+This snippet **declares usage** of Commons Lang:
 
 ~~~xml
 <dependencies>
@@ -34,41 +34,41 @@ Maven dùng **`dependencies`** để biết **module thực sự cần những t
 </dependencies>
 ~~~
 
-Khi hai đoạn cùng nằm trong một POM hợp lệ, Maven lấy version `3.14.0` từ management cho dependency trực tiếp, và scope mặc định là **compile**. Nếu chỉ có đoạn thứ nhất, Commons Lang **không tự xuất hiện trong main compile classpath**, nên mã Java import `StringUtils` có thể không biên dịch được.
+When both snippets appear in a valid POM, Maven takes version `3.14.0` from management for the direct dependency, and the default scope is **compile**. If only the first snippet is present, Commons Lang **does not automatically appear on the main compile classpath**, so Java code importing `StringUtils` may fail to compile.
 
-**Công thức ghi nhớ:** `dependencyManagement` = *nếu cần thư viện X, dùng quy tắc gì*; `dependencies` = *module này thực sự cần X*.
+**Rule of thumb to remember:** `dependencyManagement` = *if library X is needed, what rules apply*; `dependencies` = *this module actually needs X*.
 
-## 2. Bảng so sánh
+## 2. Comparison table
 
-| Tiêu chí | `dependencies` | `dependencyManagement` |
+| Criterion | `dependencies` | `dependencyManagement` |
 | --- | --- | --- |
-| Đặt ở đâu? | Trực tiếp dưới `project`. | Dưới `project/dependencyManagement`. |
-| Vai trò | Khai báo dependency của module. | Quản lý thông tin khi dependency được gặp. |
-| Tự thêm dependency vào classpath? | Có, theo scope và graph được giải quyết. | **Không**. |
-| Dependency có cần ghi version? | Có, trừ khi version được quản lý hợp lệ. | Entry quản lý cụ thể cung cấp version hoặc nhận được version phù hợp từ cơ chế khác. |
-| Có thể ảnh hưởng dependency bắc cầu? | Có: tạo nhánh phụ thuộc. | Có: điều khiển version/scope/default của dependency phù hợp đã xuất hiện trong graph. |
-| Có thể kế thừa từ parent? | Có; parent dependencies có thể được child kế thừa. | Có; child nhận **quy tắc quản lý** mà không bị ép dùng mọi thư viện. |
-| Vai trò trong BOM | Không phải cơ chế nhập BOM chính. | Là nơi chứa managed dependencies và import BOM. |
-| Hiển thị trong `dependency:tree` | Artifact được chọn xuất hiện trong graph. | Entry chỉ được quản lý không tự xuất hiện trong tree. |
-| Dùng để quản lý plugin? | Không: đây là dependency của project. | Không quản lý các dependency bắc cầu của plugin. |
+| Where is it placed? | Directly under `project`. | Under `project/dependencyManagement`. |
+| Role | Declares module dependencies. | Manages metadata when a dependency is encountered. |
+| Automatically adds dependency to classpath? | Yes, according to scope and the resolved graph. | **No**. |
+| Does a dependency need a version? | Yes, unless the version is validly managed. | A specific managed entry provides a version or receives an appropriate version from another mechanism. |
+| Can it affect transitive dependencies? | Yes: creates a dependency branch. | Yes: controls version/scope/defaults of matching dependencies already present in the graph. |
+| Can it be inherited from parent? | Yes; parent dependencies can be inherited by children. | Yes; children receive **management rules** without being forced to use every library. |
+| Role in BOM | Not the primary BOM import mechanism. | The place that holds managed dependencies and BOM imports. |
+| Shown in `dependency:tree` | Selected artifacts appear in the graph. | Entries that are only managed do not automatically appear in the tree. |
+| Used to manage plugins? | No: these are project dependencies. | Does not manage transitive dependencies of plugins. |
 
-Chú ý sự khác biệt về vị trí XML. Cả hai có thẻ con `<dependencies>`, nhưng **Maven không coi chúng là cùng một danh sách**. Có thể quản lý một artifact và cũng khai báo sử dụng nó trong cùng POM mà không phải khai báo trùng sai.
+Note the difference in XML location. Both have a `<dependencies>` child tag, but **Maven does not treat them as the same list**. You can manage an artifact and also declare usage of it in the same POM without it being an invalid duplicate declaration.
 
-## 3. Khóa định danh và nguyên tắc lấy version
+## 3. Identity key and version resolution principles
 
-Maven đối chiếu một dependency với entry tương ứng trong `dependencyManagement` bằng các thành phần:
+Maven matches a dependency to a corresponding entry in `dependencyManagement` using these components:
 
 **`groupId + artifactId + type + classifier`**
 
-Với JAR thông thường, `type` mặc định là `jar`, `classifier` vắng mặt, nên hai thuộc tính `groupId` và `artifactId` thường đủ để tìm managed entry.
+For ordinary JARs, `type` defaults to `jar` and `classifier` is absent, so the two attributes `groupId` and `artifactId` are usually enough to find a managed entry.
 
-- **Version không nằm trong khóa đối chiếu**: version là giá trị có thể được management cung cấp hoặc điều khiển.
-- Nếu quản lý `groupId:artifactId` cho artifact **JAR mặc định**, không nên mặc định rằng entry ấy cũng quản lý bản **test-jar** hoặc artifact có classifier `tests`.
-- Scope và những thông tin hợp lệ khác có thể được quản lý như default, nhưng một khai báo dependency trực tiếp có trường tường minh cần được xét theo quy tắc hợp nhất Maven; không nên nghĩ management luôn ghi đè tất cả.
+- **Version is not part of the matching key**: version is the value that management can supply or control.
+- If `groupId:artifactId` is managed for the **default JAR** artifact, you should not assume that entry also manages a **test-jar** or an artifact with classifier `tests`.
+- Scope and other valid metadata can be managed as defaults, but a direct dependency declaration with explicit fields must be evaluated under Maven merging rules; do not assume management always overrides everything.
 
-### Ba trường hợp quan trọng
+### Three important cases
 
-**A. Dependency không có version, management có version:** Maven dùng version được quản lý.
+**A. Dependency has no version, management has a version:** Maven uses the managed version.
 
 ~~~xml
 <dependencyManagement>
@@ -88,7 +88,7 @@ Với JAR thông thường, `type` mặc định là `jar`, `classifier` vắng 
 </dependencies>
 ~~~
 
-**B. Dependency trực tiếp ghi version tường minh:** giá trị tường minh của dependency trực tiếp được dùng cho chính dependency ấy, không tự bị thay bằng managed version khác.
+**B. Direct dependency specifies an explicit version:** the explicit value on the direct dependency is used for that dependency itself, and is not automatically replaced by a different managed version.
 
 ~~~xml
 <dependencyManagement>
@@ -109,23 +109,23 @@ Với JAR thông thường, `type` mặc định là `jar`, `classifier` vắng 
 </dependencies>
 ~~~
 
-Ở đây có **chủ đích override** version trực tiếp thành `3.13.0`; cần kiểm chứng tính tương thích và xem dependency graph, không sử dụng override chỉ để tránh quản lý version tập trung.
+Here there is an **intentional override** of the direct version to `3.13.0`; you must verify compatibility and inspect the dependency graph, and not use overrides merely to bypass centralized version management.
 
-**C. Dependency không có version và không được quản lý:** POM có thể bị Maven từ chối với lỗi tương tự:
+**C. Dependency has no version and is not managed:** Maven may reject the POM with an error similar to:
 
 ~~~text
 'dependencies.dependency.version' for org.apache.commons:commons-lang3:jar is missing
 ~~~
 
-Đây là trích đoạn **nhận diện lỗi**, không phải một stdout cố định. Có thể sửa bằng cách ghi version trực tiếp hoặc định nghĩa/import `dependencyManagement` phù hợp. Không cần ghi lại version ở mọi module nếu parent/BOM đã quản lý đúng.
+This is an **error-identification snippet**, not a fixed stdout string. It can be fixed by specifying the version directly or defining/importing appropriate `dependencyManagement`. You do not need to repeat the version in every module if a parent/BOM already manages it properly.
 
-## 4. Ví dụ Java 17 hoàn chỉnh: management và usage phối hợp
+## 4. Complete Java 17 example: management and usage working together
 
-Ta tạo project `managed-deps-demo` dùng **Commons Lang** trong mã chính và **JUnit Jupiter** để test. Phiên bản đặt trong `dependencyManagement`; phần `dependencies` chọn hai thư viện thật sự cần.
+Let's create a `managed-deps-demo` project using **Commons Lang** in main code and **JUnit Jupiter** for testing. Versions are placed in `dependencyManagement`; the `dependencies` section selects the two libraries actually needed.
 
-Cần JDK 17+, Maven tương thích với các plugin được chọn và một repository tải artifact hợp lệ.
+Requires JDK 17+, a Maven version compatible with the selected plugins, and a valid repository to download artifacts.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 managed-deps-demo/
@@ -202,12 +202,12 @@ managed-deps-demo/
 </project>
 ~~~
 
-Những gì Maven hiểu:
+What Maven understands:
 
-1. `commons-lang3` có version **3.14.0**, scope **compile** do không ghi scope trong dependency sử dụng.
-2. `junit-jupiter` có version **5.10.2**, scope **test** do ghi tường minh ở dependency sử dụng.
-3. Hai entry quản lý không phải hai dependency bổ sung ngoài hai entry ở `dependencies`.
-4. Version của Compiler/Surefire/JAR Plugin được cấu hình riêng ở `build/plugins`: **không phải do project dependencyManagement quản lý**.
+1. `commons-lang3` has version **3.14.0**, scope **compile** because no scope is written on the used dependency.
+2. `junit-jupiter` has version **5.10.2**, scope **test** because it is explicitly written on the used dependency.
+3. The two managed entries are not two extra dependencies in addition to the two entries in `dependencies`.
+4. The versions of Compiler/Surefire/JAR Plugin are configured separately under `build/plugins`: **they are not managed by project dependencyManagement**.
 
 ### 4.2. src/main/java/vn/example/management/Greeting.java
 
@@ -230,7 +230,7 @@ public final class Greeting {
 }
 ~~~
 
-`Greeting` cần Commons Lang để biên dịch và chạy. `StringUtils.capitalize("maven")` cho ra **Maven**.
+`Greeting` needs Commons Lang to compile and run. `StringUtils.capitalize("maven")` produces **Maven**.
 
 ### 4.3. src/test/java/vn/example/management/GreetingTest.java
 
@@ -248,11 +248,11 @@ class GreetingTest {
 }
 ~~~
 
-Test code cần JUnit, nhưng mã ứng dụng chính không cần JUnit khi chạy bình thường.
+Test code needs JUnit, whereas main application code does not need JUnit during normal execution.
 
-### 4.4. Chạy Maven và xem dependency tree
+### 4.4. Running Maven and inspecting the dependency tree
 
-Từ thư mục chứa POM:
+From the directory containing the POM:
 
 ~~~bash
 mvn --version
@@ -260,7 +260,7 @@ mvn -B clean verify
 mvn -B org.apache.maven.plugins:maven-dependency-plugin:3.6.1:tree
 ~~~
 
-Trong môi trường phù hợp, Maven biên dịch hai source, chạy JUnit và tạo JAR. Cây dependency sẽ có các nhánh tương tự:
+In a proper environment, Maven compiles both sources, runs JUnit, and builds the JAR. The dependency tree will contain branches similar to:
 
 ~~~text
 vn.example:managed-deps-demo:jar:1.0.0
@@ -268,17 +268,17 @@ vn.example:managed-deps-demo:jar:1.0.0
 \- org.junit.jupiter:junit-jupiter:jar:5.10.2:test
 ~~~
 
-Đây là **trích đoạn minh họa**, không phải toàn bộ dependency tree vì JUnit có dependency bắc cầu. Dù `dependencies` không ghi version, tree vẫn phản ánh version được quản lý.
+This is an **illustrative excerpt**, not the full dependency tree because JUnit has transitive dependencies. Even though `dependencies` omits versions, the tree still reflects the managed versions.
 
-### 4.5. Chạy mã Java và runtime classpath
+### 4.5. Running Java code and the runtime classpath
 
-JAR thông thường không tự chứa mọi dependency JAR. Ta copy các dependency cần cho runtime:
+A regular JAR does not automatically bundle all dependency JARs. Let's copy the dependencies needed for runtime:
 
 ~~~bash
 mvn -B org.apache.maven.plugins:maven-dependency-plugin:3.6.1:copy-dependencies -DincludeScope=runtime -DoutputDirectory=target/runtime-libs
 ~~~
 
-`-DincludeScope=runtime` ở Dependency Plugin bao gồm **compile + runtime dependencies**, không chỉ các mục có thẻ scope runtime; thường không copy JUnit chỉ có scope test.
+`-DincludeScope=runtime` in the Dependency Plugin includes **compile + runtime dependencies**, not only entries tagged with runtime scope; it normally does not copy JUnit, which only has test scope.
 
 **Linux/macOS**:
 
@@ -292,17 +292,17 @@ java -cp "target/classes:target/runtime-libs/*" vn.example.management.Greeting
 java -cp "target\classes;target\runtime-libs\*" vn.example.management.Greeting
 ~~~
 
-**Stdout chính xác của riêng lệnh Java:**
+**Exact stdout of the Java command alone:**
 
 ~~~text
 Xin chào, Maven!
 ~~~
 
-Java launcher không tự đọc `pom.xml`. `target/classes` cung cấp class chính và `target/runtime-libs/*` thêm các JAR ngoài vào classpath. Java 17 phải được cài và terminal cần hỗ trợ Unicode để hiển thị chính xác tiếng Việt.
+The Java launcher does not read `pom.xml` automatically. `target/classes` provides the main class and `target/runtime-libs/*` adds external JARs to the classpath. Java 17 must be installed and the terminal must support Unicode to display Vietnamese characters accurately.
 
-## 5. Chứng minh management không tự thêm thư viện
+## 5. Proving that management does not automatically add libraries
 
-Trong POM mẫu mục 4, **giữ nguyên** `dependencyManagement` nhưng **xóa dependency Commons Lang khỏi phần `dependencies`**. Khi đó phần sử dụng chỉ còn:
+In the sample POM from section 4, **keep** `dependencyManagement` unchanged, but **remove the Commons Lang dependency from `dependencies`**. Then the usage section only contains:
 
 ~~~xml
 <dependencies>
@@ -314,28 +314,28 @@ Trong POM mẫu mục 4, **giữ nguyên** `dependencyManagement` nhưng **xóa 
 </dependencies>
 ~~~
 
-Đây là **đoạn thay thế**, không phải POM độc lập. Chạy:
+This is a **replacement snippet**, not a standalone POM. Run:
 
 ~~~bash
 mvn -B clean compile
 ~~~
 
-Mã Java vẫn import `StringUtils`, nhưng dependency Commons Lang không được khai báo sử dụng và không tự được đưa vào main compile classpath. Maven Compiler Plugin có thể báo:
+Java code still imports `StringUtils`, but the Commons Lang dependency is not declared for use and is not automatically placed on the main compile classpath. Maven Compiler Plugin may report:
 
 ~~~text
 package org.apache.commons.lang3 does not exist
 cannot find symbol: variable StringUtils
 ~~~
 
-Trích đoạn nhận diện lỗi có thể khác về số dòng và cách trình bày. **Đúng cách sửa là thêm Commons Lang vào `dependencies`**, không cần sao chép lại version nếu đã quản lý.
+The error-identification snippet may differ in line count and formatting. **The right fix is to add Commons Lang to `dependencies`**, without needing to duplicate the version if it is already managed.
 
-Tình huống đối lập: nếu xóa hẳn `dependencyManagement` nhưng giữ Commons Lang ở `dependencies` **với version tường minh**, dự án vẫn có dependency hợp lệ. Management không bắt buộc cho mọi dự án nhỏ; nó giúp tập trung version khi số dependency/module tăng.
+The opposite situation: if you remove `dependencyManagement` entirely while keeping Commons Lang in `dependencies` **with an explicit version**, the project still has a valid dependency. Management is not mandatory for every small project; it helps centralize versions as the number of dependencies/modules grows.
 
-## 6. Parent POM và dự án đa module
+## 6. Parent POM and multi-module projects
 
-Một parent POM thường là nơi tốt để quản lý version chung. Các module con kế thừa `dependencyManagement` nhưng chỉ **tự chọn dependency thực sự cần**.
+A parent POM is usually a good place to manage shared versions. Child modules inherit `dependencyManagement` but only **select the dependencies they actually need**.
 
-Cấu trúc minh họa:
+Illustrative structure:
 
 ~~~text
 parent-project/
@@ -385,9 +385,9 @@ parent-project/
 </project>
 ~~~
 
-Parent POM trên cung cấp version chung. Nó **không tự khiến Commons Lang/JUnit xuất hiện trong classpath của tất cả module**.
+The parent POM above supplies shared versions. It **does not automatically make Commons Lang/JUnit appear on the classpath of all modules**.
 
-### 6.2. Module application muốn dùng Commons Lang
+### 6.2. application module that wants to use Commons Lang
 
 **application/pom.xml**:
 
@@ -414,9 +414,9 @@ Parent POM trên cung cấp version chung. Nó **không tự khiến Commons Lan
 </project>
 ~~~
 
-Module này nhận Commons Lang `3.14.0` từ management của parent. `groupId` và version của module có thể kế thừa parent, không phải ghi lại.
+This module receives Commons Lang `3.14.0` from parent management. The module's `groupId` and version can be inherited from the parent without repeating them.
 
-### 6.3. Module batch chưa cần thư viện nào
+### 6.3. batch module that does not need any library yet
 
 **batch/pom.xml**:
 
@@ -436,17 +436,17 @@ Module này nhận Commons Lang `3.14.0` từ management của parent. `groupId`
 </project>
 ~~~
 
-`batch` kế thừa quy tắc quản lý nhưng **không có Commons Lang** trên classpath chỉ vì parent đã ghi nó trong `dependencyManagement`. Khi code của batch cần thư viện, thêm khai báo tại `batch/pom.xml`.
+`batch` inherits the management rules but **does not get Commons Lang** on its classpath just because the parent listed it in `dependencyManagement`. When batch code needs a library, add the declaration in `batch/pom.xml`.
 
-Các POM ở mục 6 là **mô hình cấu hình**, không chứa source Java để chạy ứng dụng. Ví dụ có source Java và stdout chính xác đã có ở mục 4.
+The POMs in section 6 are **configuration models**, containing no Java sources to run an application. An example with Java sources and exact stdout is already given in section 4.
 
-### 6.4. Aggregator khác parent
+### 6.4. Aggregator differs from parent
 
-Một POM có `<modules>` để điều phối reactor là **aggregator**. Một POM được module con tham chiếu qua `<parent>` là **parent**. Chúng có thể là cùng file như ví dụ, nhưng **`<modules>` không tự tạo quan hệ kế thừa**. Một module chỉ kế thừa management nếu nó chỉ định parent phù hợp (hoặc nhận qua một quan hệ quản lý khác).
+A POM that has `<modules>` to coordinate the reactor is an **aggregator**. A POM referenced by child modules via `<parent>` is a **parent**. They can be the same file as in the example, but **`<modules>` does not automatically create an inheritance relationship**. A module only inherits management if it specifies an appropriate parent (or receives it through another management mechanism).
 
-## 7. Đặt dependency trong parent `dependencies` sẽ khác
+## 7. Putting a dependency in parent `dependencies` behaves differently
 
-Giả sử parent khai báo:
+Suppose the parent declares:
 
 ~~~xml
 <dependencies>
@@ -458,22 +458,22 @@ Giả sử parent khai báo:
 </dependencies>
 ~~~
 
-Trong cơ chế inheritance thông thường, **dependency trực tiếp của parent được kế thừa vào các child POM**. Điều đó có thể khiến tất cả module con nhận Commons Lang, kể cả module `batch` không sử dụng thư viện.
+Under normal inheritance, **direct dependencies of the parent are inherited into child POMs**. This can cause all child modules to receive Commons Lang, including the `batch` module that does not use the library.
 
-Nếu cùng entry nằm trong **parent `dependencyManagement`**, child chỉ nhận **chính sách version**, còn child nào cần mới đặt mục tương ứng trong `dependencies`.
+If the same entry is placed in **parent `dependencyManagement`**, children only receive the **version policy**, and only the child that needs it places the corresponding entry in `dependencies`.
 
-**Quy tắc thiết kế phổ biến:** parent quản lý phiên bản tại `dependencyManagement`; module chọn dependency tại `dependencies`. Đặt dependency trong parent `dependencies` không phải luôn sai — ví dụ mọi module thật sự cần nó — nhưng phải hiểu tác động trên toàn bộ con.
+**Common design rule:** the parent manages versions in `dependencyManagement`; modules choose dependencies in `dependencies`. Putting a dependency in parent `dependencies` is not always wrong—for example if every module truly needs it—but you must understand its impact across all children.
 
-## 8. BOM là dependencyManagement được chia sẻ qua import
+## 8. A BOM is dependencyManagement shared via import
 
-**BOM** (Bill of Materials) là artifact POM cung cấp tập version được thiết kế để dùng cùng nhau. Đối với mô hình Maven POM `4.0.0` quen thuộc, cách nhập BOM là:
+A **BOM** (Bill of Materials) is a POM artifact that provides a set of versions designed to work together. For the familiar Maven POM `4.0.0` model, how to import a BOM is:
 
-- Đặt dependency BOM **bên trong `dependencyManagement/dependencies`**.
-- Ghi **`<type>pom</type>`**.
-- Ghi **`<scope>import</scope>`**.
-- Chọn BOM artifact và version có thực, tương thích với dự án.
+- Place the BOM dependency **inside `dependencyManagement/dependencies`**.
+- Specify **`<type>pom</type>`**.
+- Specify **`<scope>import</scope>`**.
+- Choose a real BOM artifact and version compatible with the project.
 
-Ví dụ nhập **JUnit BOM**:
+Example importing the **JUnit BOM**:
 
 ~~~xml
 <dependencyManagement>
@@ -489,9 +489,9 @@ Ví dụ nhập **JUnit BOM**:
 </dependencyManagement>
 ~~~
 
-Đây chỉ là **đoạn đặt trong `<project>`**. `junit-bom` giúp Maven biết version tương ứng cho nhiều JUnit artifacts; **nó không tự thêm JUnit Jupiter vào test classpath**.
+This is only a **snippet placed inside `<project>`**. `junit-bom` lets Maven know the corresponding versions for many JUnit artifacts; **it does not automatically add JUnit Jupiter to the test classpath**.
 
-Module muốn chạy JUnit Jupiter vẫn khai báo:
+A module that wants to run JUnit Jupiter still declares:
 
 ~~~xml
 <dependencies>
@@ -503,28 +503,28 @@ Module muốn chạy JUnit Jupiter vẫn khai báo:
 </dependencies>
 ~~~
 
-BOM cấp version, dependency sử dụng cấp nhu cầu. Nếu module không viết test JUnit, chỉ import BOM không có nghĩa module tự có JUnit library.
+The BOM supplies the version; the used dependency supplies the demand. If a module writes no JUnit tests, merely importing the BOM does not mean the module automatically gets the JUnit library.
 
-**Không đặt BOM vào `project/dependencies` thông thường rồi ghi `scope=import`**: theo mô hình Maven BOM truyền thống, import scope chỉ dùng trong `dependencyManagement` với type `pom`.
+**Do not place a BOM in regular `project/dependencies` with `scope=import`**: under the traditional Maven BOM model, import scope is only used inside `dependencyManagement` with type `pom`.
 
-### BOM và parent không thay thế hoàn toàn cho nhau
+### BOM and parent do not completely replace each other
 
-Một dự án chỉ có **một parent trực tiếp**, nhưng có thể **import nhiều BOM**. Một parent có thể quản lý cấu hình plugin, resources, properties, modules và dependency policies; BOM import chủ yếu mang vào **managed dependencies**, không phải toàn bộ cấu hình build của POM đó.
+A project can only have **one direct parent**, yet it can **import multiple BOMs**. A parent can manage plugin configurations, resources, properties, modules, and dependency policies; BOM import mainly brings in **managed dependencies**, not the entire build configuration of that POM.
 
-Maven 4 giới thiệu thêm khả năng BOM/packaging riêng trong mô hình mới; khi dùng Maven 4 cần kiểm tra tài liệu tương ứng. Cú pháp `type=pom` + `scope=import` ở trên vẫn là cách học nền tảng cho POM 4.0.0/Maven 3.
+Maven 4 introduces additional dedicated BOM/packaging capabilities in its new model; when using Maven 4, check the corresponding documentation. The `type=pom` + `scope=import` syntax above remains the foundational approach for POM 4.0.0 / Maven 3.
 
-## 9. Nhiều BOM, entry trực tiếp và thứ tự ưu tiên
+## 9. Multiple BOMs, direct entries, and precedence order
 
-Nếu BOM X và BOM Y đều quản lý cùng artifact nhưng khác version, **thứ tự import có thể ảnh hưởng version được sử dụng**.
+If BOM X and BOM Y both manage the same artifact with different versions, **import order can affect the version used**.
 
-Theo hướng dẫn dependency mechanism của Maven:
+According to Maven's dependency mechanism guide:
 
-- **Managed dependency khai báo trực tiếp trong POM nhập BOM** có thể ưu tiên hơn entry được nhập cho cùng khóa.
-- Nếu không có entry trực tiếp và hai BOM cùng quản lý một artifact, **BOM được liệt kê trước thường thắng**.
-- Cơ chế import có thể diễn ra đệ quy nếu BOM nhập BOM khác.
-- Trong dự án có parent/child và override, cần đối chiếu effective model; **không suy luận chỉ từ thứ tự nhìn thấy trong một POM**.
+- A **managed dependency declared directly in the POM importing the BOM** can take precedence over imported entries for the same key.
+- If there is no direct entry and two BOMs manage the same artifact, **the BOM listed first usually wins**.
+- The import mechanism can occur recursively if a BOM imports another BOM.
+- In projects with parent/child and overrides, inspect the effective model; **do not infer solely from the order visible in a single POM**.
 
-Ví dụ về cấu trúc import:
+Example of import structure:
 
 ~~~xml
 <dependencyManagement>
@@ -547,25 +547,25 @@ Ví dụ về cấu trúc import:
 </dependencyManagement>
 ~~~
 
-Đây chỉ là **đoạn minh họa thứ tự import**; `vn.example:bom-x` và `bom-y` không bảo đảm tồn tại ở repository. Muốn thực hành thật, phải sử dụng BOM hợp lệ, công bố hoặc cài chúng trước.
+This is only a **snippet illustrating import order**; `vn.example:bom-x` and `bom-y` are not guaranteed to exist in a repository. To practice for real, you must use valid BOMs, publishing or installing them first.
 
-**Không thay thứ tự BOM trong sản phẩm thật chỉ để “chọn version mới”** nếu chưa kiểm tra các artifact bị overlap và chạy test hồi quy. Một thay đổi nhỏ trong import order có thể thay version của nhiều dependency khác nhau.
+**Do not change BOM order in production just to "pick a newer version"** without checking overlapping artifacts and running regression tests. A small change in import order can alter the versions of many different dependencies.
 
-## 10. dependencyManagement tác động tới dependency bắc cầu
+## 10. dependencyManagement affects transitive dependencies
 
-Maven có **transitive dependencies**: nếu A dùng B và B dùng C, C có thể trở thành dependency của A theo scope/optional/exclusions và các quy tắc mediation.
+Maven has **transitive dependencies**: if A uses B and B uses C, C can become a dependency of A subject to scope/optional/exclusions and mediation rules.
 
-Giả sử:
+Suppose:
 
 ~~~text
-Ứng dụng A
+Application A
   |
   +-- library-b:1.0
         |
         +-- library-d:2.0 (transitive)
 ~~~
 
-A có thể khai báo `library-b` mà không khai báo `library-d` trực tiếp. Nếu POM của A có managed entry cho D:
+A can declare `library-b` without declaring `library-d` directly. If A's POM has a managed entry for D:
 
 ~~~xml
 <dependencyManagement>
@@ -579,28 +579,28 @@ A có thể khai báo `library-b` mà không khai báo `library-d` trực tiếp
 </dependencyManagement>
 ~~~
 
-thì Maven có thể dùng version **1.5.0** cho dependency D xuất hiện trong graph, vì **dependencyManagement của project áp dụng cho transitive project dependencies** khi khóa phù hợp. Đây là một cách giữ các thư viện bắc cầu tương thích mà không cần thêm D thành dependency trực tiếp chỉ để ép version.
+then Maven can use version **1.5.0** for dependency D appearing in the graph, because **the project's dependencyManagement applies to transitive project dependencies** when the key matches. This is a way to keep transitive libraries compatible without adding D as a direct dependency just to force a version.
 
-**Hai điểm không được quên:**
+**Two points not to forget:**
 
-1. `dependencyManagement` **không tự thêm D** nếu D không xuất hiện qua nhánh nào và không được khai báo trực tiếp.
-2. Các tọa độ `vn.example:library-b:1.0` và `vn.example:library-d:1.5.0` ở đây chỉ là **ví dụ khái niệm**, không phải artifact có thật để tải.
+1. `dependencyManagement` **does not add D on its own** if D does not appear through any branch and is not declared directly.
+2. The coordinates `vn.example:library-b:1.0` and `vn.example:library-d:1.5.0` here are only **conceptual examples**, not real downloadable artifacts.
 
-### So với version mediation
+### Compared with version mediation
 
-Nếu D đến từ nhiều nhánh với các version khác nhau và không có management quyết định, Maven thường áp dụng **nearest definition** (dependency gần root hơn); nếu độ sâu bằng nhau, **khai báo trước thắng** theo quy tắc thông thường. `dependencyManagement` giúp kiểm soát version transitive vượt khỏi nhiều kết quả mediation mặc định.
+If D arrives from multiple branches with different versions and no management decides it, Maven typically applies **nearest definition** (the dependency closer to the root); if depths are equal, **the first declaration wins** under standard rules. `dependencyManagement` helps control transitive versions beyond many default mediation outcomes.
 
-Một dependency trực tiếp có version tường minh có cơ chế ưu tiên riêng, nên **không suy diễn rằng một managed version có thể bất chấp mọi version trực tiếp**. Chẩn đoán kết quả bằng `dependency:tree` của module đang build.
+A direct dependency with an explicit version has its own precedence behavior, so **do not assume a managed version overrides every direct version unconditionally**. Diagnose the result with `dependency:tree` on the module being built.
 
-### Optional và exclusions vẫn có hiệu lực
+### Optional and exclusions remain in effect
 
-Nếu một dependency được đánh dấu **`optional=true`** hoặc bị **`exclusions`** loại khỏi nhánh, management không tự kéo nó quay lại. Management không phải lệnh “đưa artifact này vào classpath bằng mọi giá”.
+If a dependency is marked **`optional=true`** or excluded from a branch via **`exclusions`**, management does not pull it back in on its own. Management is not a command to "force this artifact onto the classpath at any cost."
 
-Nếu mã nguồn của A **import trực tiếp API của D**, tốt hơn nên khai báo D **trực tiếp** ở `dependencies` của A. Điều này mô tả đúng nhu cầu của module và tránh sự phụ thuộc tình cờ vào cấu trúc transitive của B.
+If A's source code **directly imports D's API**, it is better to declare D **directly** in A's `dependencies`. This accurately describes the module's needs and avoids accidental reliance on B's transitive structure.
 
-## 11. Management có thể quản lý scope và exclusions
+## 11. Management can manage scope and exclusions
 
-Ví dụ quản lý JUnit Jupiter là scope test:
+Example managing JUnit Jupiter as test scope:
 
 ~~~xml
 <dependencyManagement>
@@ -615,15 +615,15 @@ Ví dụ quản lý JUnit Jupiter là scope test:
 </dependencyManagement>
 ~~~
 
-Khi module khai báo JUnit không có scope/version tường minh trong hoàn cảnh áp dụng phù hợp, Maven có thể lấy các giá trị quản lý đó. Nhưng ở những codebase lớn, **ghi `<scope>test</scope>` ngay trong dependency sử dụng JUnit** giúp người đọc biết tại sao thư viện không nằm trong runtime của ứng dụng.
+When a module declares JUnit without an explicit scope/version in an applicable context, Maven can take those managed values. However, in large codebases, **writing `<scope>test</scope>` right on the dependency using JUnit** helps readers see why the library is not in the application's runtime.
 
-`dependencyManagement` còn hỗ trợ một số metadata như `exclusions`, `type` và `classifier`. **Type/classifier phải khớp** với dependency muốn quản lý. Dùng exclusion tập trung cần cẩn thận: một thư viện bị loại có thể vẫn cần ở runtime và khiến JVM báo `ClassNotFoundException` hoặc `NoClassDefFoundError`.
+`dependencyManagement` also supports metadata such as `exclusions`, `type`, and `classifier`. **Type/classifier must match** the dependency to be managed. Centralized exclusions must be used carefully: an excluded library may still be needed at runtime and cause the JVM to throw `ClassNotFoundException` or `NoClassDefFoundError`.
 
-Không cần thêm các trường tùy chọn vào management chỉ vì muốn cấu hình “đầy đủ”. Quản lý version chung thường là mục tiêu quan trọng nhất; những mặc định khác chỉ nên có khi nhóm thật sự thống nhất chính sách.
+There is no need to add optional fields to management just to make the configuration look "complete." Centralizing versions is usually the main goal; other defaults should only be present when the team truly agrees on a policy.
 
-## 12. Phân biệt dependencyManagement với pluginManagement
+## 12. Distinguishing dependencyManagement from pluginManagement
 
-Một POM Maven còn có:
+A Maven POM also has:
 
 ~~~xml
 <build>
@@ -639,140 +639,140 @@ Một POM Maven còn có:
 </build>
 ~~~
 
-**`pluginManagement`** quản lý version/cấu hình cho Maven plugin. **`dependencyManagement`** quản lý project dependencies. Chúng **không thay thế nhau**.
+**`pluginManagement`** manages versions/configuration for Maven plugins. **`dependencyManagement`** manages project dependencies. They **do not replace each other**.
 
-Tài liệu Maven nêu rõ dependencyManagement **không ảnh hưởng dependency bắc cầu của các plugin** được dùng trong cùng effective POM. Plugin có cơ chế classpath và dependencies phục vụ chính nó; nếu cần cấu hình thư viện của plugin, phải xem cơ chế plugin/dependencies và tài liệu riêng.
+Maven documentation explicitly states that dependencyManagement **does not affect transitive dependencies of plugins** used in the same effective POM. Plugins have their own classpath and dependencies mechanism; if you need to configure a plugin's libraries, check the plugin/dependencies mechanism and separate documentation.
 
-Đừng nhầm thêm `maven-compiler-plugin` vào project `<dependencies>` là đã cấu hình goal `compiler:compile`. Compiler là Maven build plugin; nó chạy do packaging/lifecycle binding hoặc execution phù hợp, không phải vì được đặt vào dependencies của ứng dụng.
+Do not mistake adding `maven-compiler-plugin` to project `<dependencies>` for configuring the `compiler:compile` goal. Compiler is a Maven build plugin; it runs due to packaging/lifecycle binding or an appropriate execution, not because it was placed in application dependencies.
 
-Một số POM parent vừa có `dependencyManagement` cho library, vừa có `pluginManagement` cho plugin version. Đây là **kiểu quản lý tập trung hợp lý**, nếu module con vẫn chọn đúng dependencies và plugin cần thiết.
+Some parent POMs contain both `dependencyManagement` for libraries and `pluginManagement` for plugin versions. This is a **sensible centralized management style**, provided child modules still select the right dependencies and plugins they need.
 
-## 13. Quan sát bằng effective POM và dependency tree
+## 13. Inspecting with effective POM and dependency tree
 
-Để hiểu tại sao version nào đó được chọn, nên dùng **hai góc nhìn**:
+To understand why a particular version is chosen, use **two perspectives**:
 
-- **Effective POM**: Maven thấy cấu hình gì sau khi kế thừa parent, áp dụng profile, import BOM và hợp nhất model?
-- **Dependency tree**: module thực sự có những dependency nào, version/scope và đường đi bắc cầu của chúng?
+- **Effective POM**: what configuration does Maven see after inheriting parents, applying profiles, importing BOMs, and merging the model?
+- **Dependency tree**: which dependencies does the module actually have, along with their versions/scopes and transitive paths?
 
-### 13.1. Xem effective POM
+### 13.1. Viewing the effective POM
 
 ~~~bash
 mvn help:effective-pom -Doutput=effective-pom.xml
 mvn help:active-profiles
 ~~~
 
-Khi đang ở parent và muốn xem riêng module:
+When at the parent and wanting to inspect a specific module:
 
 ~~~bash
 mvn -f application/pom.xml help:effective-pom -Doutput=effective-application-pom.xml
 ~~~
 
-Ở phiên bản Maven Help Plugin có hỗ trợ, `-Dverbose` có thể bổ sung chú thích về nguồn cấu hình:
+In Maven Help Plugin versions that support it, `-Dverbose` can add comments about configuration origin:
 
 ~~~bash
 mvn help:effective-pom -Dverbose -Doutput=effective-verbose-pom.xml
 ~~~
 
-**Không chỉnh file effective-pom sinh ra**; nó chỉ giúp chẩn đoán. Khi thấy một mục Commons Lang trong `dependencyManagement` của effective POM, không được kết luận module đã dùng Commons Lang. Phải kiểm tra `dependencies` và graph tương ứng.
+**Do not edit the generated effective-pom file**; it is only for diagnosis. Seeing a Commons Lang entry in `dependencyManagement` of the effective POM does not mean the module uses Commons Lang. You must check `dependencies` and the corresponding graph.
 
-### 13.2. Xem dependency tree
+### 13.2. Viewing the dependency tree
 
 ~~~bash
 mvn -B org.apache.maven.plugins:maven-dependency-plugin:3.6.1:tree
 ~~~
 
-Lọc riêng Commons Lang:
+Filter specifically for Commons Lang:
 
 ~~~bash
 mvn -B org.apache.maven.plugins:maven-dependency-plugin:3.6.1:tree -Dincludes=org.apache.commons:commons-lang3
 ~~~
 
-Nếu artifact chỉ có ở managed entries và không được dùng trực tiếp/bắc cầu, nó sẽ **không hiện như một dependency được chọn**. Khi tìm version xung đột, hãy xem cây của chính module đang bị lỗi chứ không dựa trên một module khác trong reactor.
+If an artifact is only in managed entries and is not used directly/transitively, it will **not appear as a selected dependency**. When hunting down version conflicts, inspect the tree of the failing module itself rather than relying on another module in the reactor.
 
-### 13.3. Quy trình truy nguyên version
+### 13.3. Version tracing workflow
 
-1. Xác định **POM module** đang build và những profile đang active.
-2. Tìm artifact ở **`dependencies`** trực tiếp; xem có ghi version không.
-3. Tìm managed entry ở POM module, parent và các BOM đã nhập.
-4. Đối chiếu **groupId/artifactId/type/classifier**.
-5. Nếu nhiều BOM overlap, xem thứ tự import và managed entry ghi đè.
-6. Xem dependency bắc cầu có được kéo đến qua những nhánh nào; kiểm tra optional/exclusions.
-7. Chạy `dependency:tree` để lấy version/scope thực tế.
-8. Sau khi sửa, chạy `mvn clean verify` và test chức năng phù hợp.
+1. Identify the **module POM** being built and which profiles are active.
+2. Look for the artifact in direct **`dependencies`**; check whether a version is specified.
+3. Look for a managed entry in the module POM, parent, and imported BOMs.
+4. Match **groupId/artifactId/type/classifier**.
+5. If multiple BOMs overlap, check import order and overriding managed entries.
+6. Check which branches pull in transitive dependencies; inspect optional/exclusions.
+7. Run `dependency:tree` to get the actual version/scope.
+8. After fixing, run `mvn clean verify` and relevant functional tests.
 
-Với dependency không thể tải, hãy phân biệt **lỗi version/model** với **lỗi repository/network/credentials**. Một managed version đúng nhưng artifact không tồn tại trong repository vẫn gây build thất bại khi artifact đó cần được giải quyết.
+For unresolvable dependencies, distinguish **version/model errors** from **repository/network/credentials errors**. A correct managed version whose artifact does not exist in the repository still causes the build to fail when that artifact must be resolved.
 
-## 14. Lỗi hay gặp
+## 14. Common mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Hướng giải quyết |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `package ... does not exist` dù đã khai báo trong dependencyManagement | Chỉ quản lý, chưa có dependency thật. | Thêm dependency vào `dependencies` của module cần dùng. |
-| `dependency.version is missing` | Không có version trực tiếp và không có management phù hợp. | Khai báo version hoặc import/kế thừa đúng managed version. |
-| Build dùng version khác phiên bản trong BOM mong đợi | Module có version trực tiếp, parent/management override hoặc BOM khác được chọn. | Xem effective POM, thứ tự import và dependency tree. |
-| Module con có thêm thư viện dù không khai báo | Parent đặt thư viện trong **`dependencies`** và child kế thừa. | Cân nhắc chuyển policy sang `dependencyManagement` nếu không muốn ép mọi module. |
-| Thêm BOM nhưng JUnit vẫn không nằm trên test classpath | BOM chỉ quản lý version, chưa khai báo `junit-jupiter` trong dependencies. | Thêm dependency `junit-jupiter` với scope test. |
-| Import BOM vào sai chỗ | `scope=import` đặt trong dependencies thường hoặc thiếu `type=pom`. | Chuyển sang `dependencyManagement`, dùng `type=pom` + `scope=import`. |
-| Version không được management áp dụng | Sai type/classifier, artifact hoặc POM/module/parent khác. | So khớp khóa `groupId:artifactId:type:classifier`; đọc effective POM. |
-| Một plugin vẫn dùng dependency nội bộ khác version | Project dependencyManagement không chi phối plugin dependencies. | Kiểm tra cấu hình, version và dependencies riêng của plugin. |
-| Sau khi loại dependency transitive, JVM lỗi | Exclusion/optional làm mất thư viện runtime cần thiết. | Xem graph, phân phối và classpath thực tế. |
-| Artifact không tải được dù version được quản lý | Repository/mirror/credentials/network hoặc artifact chưa được phát hành. | Đọc lỗi resolution cụ thể, xác nhận repository và version tồn tại. |
+| `package ... does not exist` despite being declared in dependencyManagement | Only managed, no actual dependency yet. | Add the dependency to `dependencies` of the module that needs it. |
+| `dependency.version is missing` | No direct version and no matching management. | Declare a version or import/inherit the proper managed version. |
+| Build uses a different version than expected from BOM | Module has a direct version, parent/management override, or another BOM was chosen. | Check effective POM, import order, and dependency tree. |
+| Child module gets extra library without declaring it | Parent placed the library in **`dependencies`** and child inherited it. | Consider moving the policy to `dependencyManagement` if you do not want to force all modules. |
+| Added BOM but JUnit is still missing from test classpath | BOM only manages versions; `junit-jupiter` is not yet declared in dependencies. | Add `junit-jupiter` dependency with test scope. |
+| Imported BOM in the wrong place | `scope=import` placed in regular dependencies or missing `type=pom`. | Move to `dependencyManagement`, using `type=pom` + `scope=import`. |
+| Management version not applied | Wrong type/classifier, artifact, or different POM/module/parent. | Match key `groupId:artifactId:type:classifier`; read effective POM. |
+| A plugin still uses a different internal dependency version | Project dependencyManagement does not govern plugin dependencies. | Check the plugin's own configuration, version, and dependencies. |
+| After excluding a transitive dependency, JVM fails | Exclusion/optional removed a needed runtime library. | Check the graph, distribution, and actual classpath. |
+| Artifact fails to download despite managed version | Repository/mirror/credentials/network issue or unreleased artifact. | Read the specific resolution error; verify repository and that version exists. |
 
-### Một số kết luận sai cần tránh
+### Misconceptions to avoid
 
-**“dependencyManagement là danh sách thư viện ứng dụng được dùng.”** Sai: nó là danh sách quy tắc quản lý.
+**"dependencyManagement is the list of libraries used by the application."** False: it is a list of management rules.
 
-**“Muốn dùng Commons Lang phải ghi version ở dependencies dù parent đã có.”** Sai: version có thể được điền từ management.
+**"To use Commons Lang you must write the version in dependencies even if the parent already has it."** False: the version can be filled in from management.
 
-**“Parent dependencies và parent dependencyManagement giống nhau.”** Sai: dependency thật có thể được child kế thừa và đi vào classpath; managed entry không tự tạo dependency.
+**"Parent dependencies and parent dependencyManagement are the same."** False: real dependencies can be inherited by children and enter the classpath; managed entries do not create dependencies on their own.
 
-**“BOM là một parent khác hoặc thêm mọi thư viện của framework vào project.”** Sai: BOM import đưa vào managed entries; module vẫn cần chọn dependency.
+**"A BOM is another parent or adds all framework libraries to the project."** False: BOM import brings in managed entries; the module still must select dependencies.
 
-**“Management không ảnh hưởng dependency bắc cầu.”** Sai: nó có thể điều khiển version transitive khi artifact xuất hiện trong graph.
+**"Management does not affect transitive dependencies."** False: it can control transitive versions when the artifact appears in the graph.
 
-**“Tất cả managed versions luôn ép mọi version trực tiếp.”** Sai: dependency trực tiếp khai báo tường minh, mediation và management có những quy tắc ưu tiên khác nhau.
+**"All managed versions always force every direct version."** False: explicitly declared direct dependencies, mediation, and management have distinct precedence rules.
 
-**“dependencyManagement quản lý cả Maven plugin dependencies.”** Sai: Maven phân biệt project dependencies với plugin internals.
+**"dependencyManagement also manages Maven plugin dependencies."** False: Maven separates project dependencies from plugin internals.
 
-**“Nếu effective POM có Commons Lang thì chắc chắn runtime classpath có nó.”** Sai: phải xem vị trí trong model và dependency tree, đồng thời còn phải bảo đảm launcher phân phối đúng JAR.
+**"If the effective POM contains Commons Lang, the runtime classpath definitely has it."** False: you must check its position in the model and dependency tree, and also ensure the launcher distributes the right JARs.
 
-## 15. Checklist thiết kế quản lý dependency
+## 15. Dependency management design checklist
 
-1. Liệt kê thư viện **thật sự sử dụng** trong từng module.
-2. Đặt version chung ở **parent `dependencyManagement`** hoặc BOM có kiểm soát.
-3. Cho mỗi module tự khai báo các thư viện cần dùng ở **`dependencies`**.
-4. Tránh lặp version đã được quản lý, trừ override có chủ đích và có test.
-5. Đặt BOM import đúng vị trí, bảo đảm `type=pom`, `scope=import`.
-6. Xem các BOM overlap và thứ tự import; không thay tùy ý.
-7. Dùng `pluginManagement` để quản lý build plugins riêng, không dùng project dependencyManagement để cố kiểm soát plugin internals.
-8. Tránh đưa library vào parent `dependencies` nếu không thực sự muốn mọi child kế thừa.
-9. Kiểm tra dependency transitive, optional và exclusions trước khi ép version.
-10. Chạy `help:effective-pom` và `dependency:tree` trên module quan trọng.
-11. Chạy `mvn clean verify`, và kiểm tra ứng dụng với runtime classpath thực tế khi cần.
-12. Tài liệu hóa các quyết định override và lộ trình nâng phiên bản tập trung.
+1. List the libraries **actually used** in each module.
+2. Put shared versions in **parent `dependencyManagement`** or a controlled BOM.
+3. Have each module declare the libraries it needs in **`dependencies`**.
+4. Avoid repeating versions that are already managed, except for intentional, tested overrides.
+5. Place BOM imports in the right location, ensuring `type=pom`, `scope=import`.
+6. Review overlapping BOMs and import order; do not change them arbitrarily.
+7. Use `pluginManagement` to manage build plugins separately; do not use project dependencyManagement to try to control plugin internals.
+8. Avoid putting libraries in parent `dependencies` unless you truly want every child to inherit them.
+9. Check transitive dependencies, optional flags, and exclusions before forcing versions.
+10. Run `help:effective-pom` and `dependency:tree` on key modules.
+11. Run `mvn clean verify`, and test the application with the actual runtime classpath when needed.
+12. Document override decisions and centralized upgrade roadmaps.
 
-### Bài thực hành
+### Practice exercises
 
-**Bài 1.** Build POM ở mục 4; xem `dependency:tree`. Kiểm tra `commons-lang3` có scope compile và `junit-jupiter` scope test, dù không ghi version ở dependency sử dụng.
+**Exercise 1.** Build the POM in section 4; inspect `dependency:tree`. Verify that `commons-lang3` has compile scope and `junit-jupiter` has test scope, even though no versions are written on the used dependencies.
 
-**Bài 2.** Giữ Commons Lang trong management nhưng xóa khỏi `dependencies`; chạy `mvn clean compile`, giải thích lỗi thiếu `StringUtils`. Sau đó khôi phục.
+**Exercise 2.** Keep Commons Lang in management but remove it from `dependencies`; run `mvn clean compile`, and explain the missing `StringUtils` error. Then restore it.
 
-**Bài 3.** Bỏ managed version của Commons Lang nhưng không ghi version trực tiếp; chạy validate, nhận diện lỗi version missing và khôi phục quản lý hợp lệ.
+**Exercise 3.** Remove the managed version of Commons Lang without writing a direct version; run validate, identify the missing version error, and restore valid management.
 
-**Bài 4.** Tạo parent và hai module như mục 6. Cho `application` dùng Commons Lang còn `batch` không khai báo. So sánh tree từng module để thấy chỉ module cần dùng mới nhận thư viện.
+**Exercise 4.** Create a parent and two modules as in section 6. Have `application` use Commons Lang while `batch` declares none. Compare each module's tree to see that only the module that needs it receives the library.
 
-**Bài 5.** Dùng JUnit BOM `5.10.2` và khai báo JUnit Jupiter ở dependencies không có version. Chạy test để xác nhận BOM cung cấp version chứ không tự thêm test framework.
+**Exercise 5.** Use JUnit BOM `5.10.2` and declare JUnit Jupiter in dependencies without a version. Run tests to confirm the BOM supplies the version rather than adding the test framework on its own.
 
-**Bài 6.** Trong môi trường có hai BOM thật quản lý chung một artifact, thử thay thứ tự import trên project thử nghiệm và so sánh effective POM; không thay đổi policy production trước khi kiểm thử.
+**Exercise 6.** In an environment with two real BOMs managing a shared artifact, try swapping import order on a test project and compare the effective POM; do not change production policy before testing.
 
-## 16. Tổng kết
+## 16. Summary
 
-**`dependencies` = thư viện module đang dùng. `dependencyManagement` = thông tin/chính sách dùng khi thư viện đó xuất hiện.**
+**`dependencies` = libraries the module is using. `dependencyManagement` = information/policy used when that library appears.**
 
-Dự án nhỏ có thể đặt version trực tiếp trong dependencies. Khi có nhiều module, parent và BOM, đặt version ở management rồi để từng module chọn dependencies giúp dependency graph gọn, giảm lặp phiên bản và nâng cấp nhất quán. Đặc biệt, **quản lý version không đồng nghĩa bắt buộc sử dụng thư viện**.
+Small projects can put versions directly in dependencies. When there are multiple modules, a parent, and BOMs, placing versions in management and letting each module choose dependencies keeps the dependency graph clean, reduces version duplication, and enables consistent upgrades. In particular, **managing a version does not mean forcing library usage**.
 
-Hãy xác minh bằng **`help:effective-pom`** (mô hình hiệu lực) và **`dependency:tree`** (graph thực sự) thay vì chỉ nhìn thấy một artifact trong POM và suy đoán nó đã nằm trên classpath.
+Verify with **`help:effective-pom`** (the effective model) and **`dependency:tree`** (the actual graph) instead of merely spotting an artifact in a POM and assuming it is already on the classpath.
 
-### Tài liệu chính thức
+### Official documentation
 
 - [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
 - [Apache Maven — Introduction to the POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html)

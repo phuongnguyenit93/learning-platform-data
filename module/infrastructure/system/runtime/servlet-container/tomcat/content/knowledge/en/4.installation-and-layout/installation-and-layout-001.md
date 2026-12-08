@@ -1,137 +1,137 @@
-# Chọn bản phân phối và kiểm tra tương thích Java
+# Choosing a Distribution and Checking Java Compatibility
 
-Chọn đúng bản phân phối Apache Tomcat và đúng phiên bản Java là bước đầu tiên để triển khai một servlet container ổn định. Một gói cài đặt có thể khởi động thành công trên máy cá nhân nhưng vẫn không phù hợp với production nếu nhánh Tomcat đã hết hỗ trợ, Java runtime không đáp ứng yêu cầu, ứng dụng dùng sai Servlet namespace hoặc dịch vụ thực tế chạy bằng một Java khác với Java trong terminal.
+Choosing the right Apache Tomcat distribution and the right Java version is the first step to deploying a stable servlet container. An installation package may start successfully on a personal machine yet still be unsuitable for production if the Tomcat branch has reached end of support, the Java runtime does not meet requirements, the application uses the wrong Servlet namespace, or the actual service runs on a different Java version than the one in the terminal.
 
-Tomcat là servlet container cho ứng dụng web Java. Nó cung cấp HTTP Connector, môi trường thực thi Jakarta Servlet, quản lý web application và các dịch vụ container liên quan. Vì vậy, khi chọn bản phân phối cần xem đồng thời cách triển khai, hệ điều hành, kiến trúc CPU, phiên bản Java, Servlet API mà ứng dụng sử dụng, quy trình cập nhật bảo mật và khả năng vận hành. Bài viết trình bày cách lựa chọn gói Tomcat, đọc yêu cầu tương thích, kiểm tra Java thực tế và xác minh trước khi đưa ứng dụng vào hoạt động.
+Tomcat is a servlet container for Java web applications. It provides an HTTP Connector, a Jakarta Servlet execution environment, web application management, and related container services. Therefore, when choosing a distribution, you must evaluate the deployment model, operating system, CPU architecture, Java version, the Servlet API used by the application, security update processes, and operability together. This article explains how to choose a Tomcat package, read compatibility requirements, check the actual Java version, and verify everything before putting an application into operation.
 
-## 1. Bắt đầu từ cách triển khai
+## 1. Start with the Deployment Model
 
-Trước khi tải file, hãy xác định Tomcat sẽ chạy theo mô hình nào. Cùng một ứng dụng Java có thể chạy trên Tomcat độc lập, Tomcat nhúng trong một ứng dụng Spring Boot, hoặc một container image. Các mô hình này có cách quản lý phiên bản và vòng đời khác nhau.
+Before downloading files, determine which model Tomcat will run under. The same Java application can run on standalone Tomcat, embedded Tomcat inside a Spring Boot application, or a container image. These models have different version management and lifecycle approaches.
 
-| Mô hình | Cách hoạt động | Khi phù hợp |
+| Model | How It Works | When Suitable |
 |---|---|---|
-| Tomcat độc lập (standalone) | Cài một bản Tomcat riêng, triển khai WAR vào webapps hoặc cấu hình Context | Cần quản trị Connector, nhiều web application, cấu hình server và vòng đời container tập trung |
-| Tomcat nhúng (embedded) | Ứng dụng khởi tạo Tomcat thông qua dependency và thư viện nhúng | Ứng dụng tự đóng gói server, thường gặp trong Spring Boot hoặc ứng dụng Java tự quản lý tiến trình |
-| Container image | Đóng gói Java, Tomcat và ứng dụng vào image; chạy bằng Docker hoặc nền tảng tương thích | Cần môi trường triển khai tái lập, pipeline image và orchestration |
-| Gói của hệ điều hành | Cài Tomcat qua apt, dnf, yum hoặc repository của nhà cung cấp hệ điều hành | Tổ chức muốn dùng cơ chế package, service manager và quy trình vá lỗi tập trung |
-| Dịch vụ nền tảng được quản lý | Nhà cung cấp vận hành một phần hoặc toàn bộ runtime | Đội ngũ muốn giảm công việc quản lý máy chủ, chấp nhận giới hạn cấu hình của nền tảng |
+| Standalone Tomcat | Install a separate Tomcat instance, deploy WARs into webapps, or configure Contexts | Need centralized management of Connectors, multiple web applications, server configuration, and container lifecycle |
+| Embedded Tomcat | The application initializes Tomcat through dependencies and embedded libraries | The application self-packages the server, commonly seen in Spring Boot or self-managed Java processes |
+| Container image | Package Java, Tomcat, and the application into an image; run with Docker or a compatible platform | Need reproducible deployment environments, image pipelines, and orchestration |
+| OS package | Install Tomcat via apt, dnf, yum, or the OS vendor's repository | The organization wants to use OS package mechanisms, service managers, and centralized patching workflows |
+| Managed platform service | The provider operates part or all of the runtime | Teams want to reduce server management overhead and accept platform configuration limits |
 
-Không có một lựa chọn đúng cho mọi hệ thống. Một tổ chức có thể dùng Tomcat độc lập cho ứng dụng WAR cũ, embedded Tomcat cho dịch vụ mới và container image cho cả hai trong một nền tảng triển khai thống nhất. Điều cần giữ nhất quán là nguồn cung cấp, phiên bản, cấu hình và quy trình cập nhật của từng mô hình.
+There is no single right choice for every system. An organization may use standalone Tomcat for legacy WAR applications, embedded Tomcat for new services, and container images for both within a unified deployment platform. What must remain consistent are the supply source, versions, configuration, and update process for each model.
 
-### Tomcat độc lập và Tomcat nhúng
+### Standalone Tomcat vs. Embedded Tomcat
 
-Với Tomcat độc lập, nhóm vận hành quản lý thư mục cài đặt, service, Connector, TLS, log, JVM options, web application và việc nâng cấp container. Ứng dụng thường được đóng gói thành WAR và triển khai vào một instance Tomcat. Mô hình này hữu ích khi cần nhiều ứng dụng dùng chung một container hoặc khi tổ chức đã có quy trình vận hành Tomcat.
+With standalone Tomcat, the operations team manages the installation directory, service, Connectors, TLS, logs, JVM options, web applications, and container upgrades. Applications are typically packaged as WAR files and deployed into a Tomcat instance. This model is useful when multiple applications need to share a single container or when the organization already has established Tomcat operational procedures.
 
-Với Tomcat nhúng, thư viện Tomcat là dependency của ứng dụng. Ứng dụng thường tự khởi chạy một tiến trình và quản lý server cùng vòng đời của nó. Phiên bản Tomcat thường được quyết định bởi dependency trực tiếp hoặc dependency management của framework. Nếu dùng Spring Boot, hãy kiểm tra phiên bản Spring Boot và BOM tương ứng thay vì thêm một phiên bản Tomcat tùy ý rồi để dependency xung đột.
+With embedded Tomcat, Tomcat libraries are dependencies of the application. The application typically launches a single process and manages the server along with its lifecycle. The Tomcat version is usually determined by direct dependencies or the framework's dependency management. If using Spring Boot, check the Spring Boot version and corresponding BOM instead of adding an arbitrary Tomcat version and causing dependency conflicts.
 
-Không nên đồng thời quản lý cùng một ứng dụng như embedded server và WAR triển khai vào một Tomcat ngoài nếu chưa có chủ đích rõ ràng. Hai cách đóng gói có thể khác nhau về classpath, cấu hình, context path, quản lý tiến trình và cách cập nhật thư viện.
+Do not manage the same application simultaneously as both an embedded server and a WAR deployed to an external Tomcat without a clear purpose. The two packaging methods can differ in classpath, configuration, context path, process management, and library update procedures.
 
-## 2. Những loại bản phân phối Tomcat thường gặp
+## 2. Common Types of Tomcat Distributions
 
-Trang tải Apache Tomcat cung cấp các gói nhị phân để sử dụng, gói mã nguồn để tự build và một số gói phục vụ môi trường cụ thể. Tên file và cách cung cấp có thể thay đổi theo phiên bản, nhưng có thể phân loại như sau.
+The Apache Tomcat download page provides binary packages for direct use, source packages for building from scratch, and several packages for specific environments. File names and distribution formats may vary by version, but they can be categorized as follows.
 
-### Binary Core: ZIP và tar.gz
+### Binary Core: ZIP and tar.gz
 
-Đây là gói phổ biến khi cài Tomcat độc lập:
+These are the standard packages when installing standalone Tomcat:
 
-- Gói **tar.gz** thường phù hợp với Linux và Unix; giữ quyền file và cấu trúc thư mục thuận tiện khi giải nén trên hệ thống tương ứng.
-- Gói **zip** thường thuận tiện trên Windows và cũng có thể dùng trên các hệ điều hành khác.
-- Cả hai thường chứa cấu trúc cài đặt Tomcat gồm bin, conf, lib, logs, temp, webapps và work.
+- The **tar.gz** package is typically suited for Linux and Unix; it preserves file permissions and directory structure conveniently when extracted on those systems.
+- The **zip** package is typically convenient on Windows and can also be used on other operating systems.
+- Both generally contain the Tomcat installation structure consisting of `bin`, `conf`, `lib`, `logs`, `temp`, `webapps`, and `work`.
 
-Binary Core là lựa chọn tốt khi cần kiểm soát phiên bản upstream, chủ động bố trí thư mục cài đặt và cấu hình nhiều instance bằng CATALINA_HOME/CATALINA_BASE. Trên production, cần tự thiết lập service, user chạy tiến trình, quyền truy cập, log rotation, cập nhật bảo mật và giám sát.
+Binary Core is a good choice when you need upstream version control, deliberate layout of installation directories, and multi-instance configuration using `CATALINA_HOME`/`CATALINA_BASE`. In production, you must set up the service, process user, permissions, log rotation, security updates, and monitoring yourself.
 
 ### Windows Service Installer
 
-Gói cài đặt Windows có thể cung cấp wizard và tích hợp dịch vụ Windows thông qua service wrapper. Lựa chọn này thuận tiện khi vận hành theo mô hình Windows Service, cần cấu hình tự khởi động cùng hệ điều hành hoặc quản lý JVM options qua công cụ dịch vụ.
+The Windows installer package can provide a setup wizard and Windows Service integration through a service wrapper. This option is convenient when operating under the Windows Service model, needing automatic startup with the OS, or managing JVM options via the service configuration tool.
 
-Trước khi cài, cần xác định kiến trúc 64-bit hay 32-bit, phiên bản Java sẽ dùng và tài khoản chạy service. Đường dẫn Java được cấu hình cho Windows Service có thể khác với Java mà người quản trị nhìn thấy khi chạy java -version trong cửa sổ terminal. Sau cài đặt phải kiểm tra cấu hình service thực tế.
+Before installing, determine the 64-bit or 32-bit architecture, the Java version to use, and the service account. The Java path configured for the Windows Service may differ from the Java an administrator sees when running `java -version` in a terminal window. After installation, you must verify the actual service configuration.
 
-### Source distribution
+### Source Distribution
 
-Gói mã nguồn dành cho người cần đọc mã, tự build, nghiên cứu hoặc áp dụng thay đổi nội bộ. Đây không phải lựa chọn mặc định để triển khai ứng dụng thông thường. Build từ source cần công cụ build và JDK phù hợp, đồng thời tạo thêm trách nhiệm theo dõi patch và tái lập quy trình build.
+The source package is intended for those who need to read the code, build from source, conduct research, or apply internal patches. It is not the default choice for normal application deployment. Building from source requires build tools and a suitable JDK, and creates additional responsibility for tracking patches and reproducing the build process.
 
-Nếu mục tiêu chỉ là chạy ứng dụng, hãy ưu tiên binary distribution đã được phát hành. Chỉ build từ source khi có yêu cầu kỹ thuật rõ ràng và tổ chức có khả năng duy trì nhánh mã đó.
+If the goal is simply to run an application, prefer a released binary distribution. Only build from source when there is a clear technical requirement and the organization has the capability to maintain that code branch.
 
-### Gói của hệ điều hành
+### OS Packages
 
-Gói apt/dpkg, rpm hoặc package do nhà cung cấp hệ điều hành duy trì có thể tích hợp tốt với systemd, user hệ thống, thư mục log và cơ chế cập nhật của máy chủ. Tuy nhiên, cấu trúc thư mục có thể khác bản phân phối upstream:
+Packages maintained by apt/dpkg, rpm, or OS vendors can integrate well with systemd, system users, log directories, and server update mechanisms. However, the directory structure may differ from the upstream distribution:
 
-- cấu hình có thể nằm trong /etc;
-- thư viện và file chương trình có thể nằm ở các thư mục hệ thống;
-- log có thể được đưa vào journald hoặc một thư mục log riêng;
-- service unit có thể tự định nghĩa JAVA_HOME, CATALINA_BASE và các JVM options;
-- phiên bản trong repository có thể chậm hơn upstream hoặc được nhà cung cấp backport bản vá.
+- configuration files may reside in `/etc`;
+- libraries and program files may reside in system directories;
+- logs may be routed to journald or a separate log directory;
+- the service unit may define `JAVA_HOME`, `CATALINA_BASE`, and JVM options on its own;
+- versions in the repository may lag behind upstream or receive backported patches from the vendor.
 
-Gói hệ điều hành có thể là lựa chọn tốt nếu đội vận hành đã chuẩn hóa quy trình package và hiểu chính sách cập nhật của nhà cung cấp. Cần kiểm tra chính xác phiên bản Tomcat, trạng thái hỗ trợ và nguồn backport bảo mật thay vì chỉ nhìn số phiên bản trên tên gói.
+An OS package can be a good choice if the operations team has standardized package workflows and understands the vendor's update policy. Verify the exact Tomcat version, support status, and security backport source instead of just looking at the version number in the package name.
 
-### Container image
+### Container Images
 
-Image Tomcat giúp cố định môi trường chạy trong pipeline. Khi chọn image, kiểm tra tag gắn với major Tomcat và Java, kiến trúc CPU, hệ điều hành nền, user mặc định, đường dẫn triển khai và chính sách cập nhật image.
+Tomcat images help pin the runtime environment in pipelines. When choosing an image, check the tag tied to the Tomcat major version and Java version, CPU architecture, base OS, default user, deployment paths, and image update policy.
 
-Không nên dùng tag mơ hồ như latest cho production vì nội dung có thể thay đổi khi build hoặc pull ở thời điểm khác. Nên pin tag có phiên bản cụ thể; với quy trình yêu cầu tính bất biến cao, có thể pin digest image và chủ động cập nhật digest sau khi kiểm thử. Image cần được rebuild định kỳ để nhận bản vá của cả Tomcat, Java và hệ điều hành nền.
+Do not use ambiguous tags like `latest` for production because contents can change when built or pulled at different times. Pin tags with specific versions; for workflows requiring high immutability, pin the image digest and proactively update the digest after testing. Images must be rebuilt periodically to receive patches for Tomcat, Java, and the base OS.
 
-Một image nhỏ không tự động an toàn hơn. Hãy xác minh nguồn image, chữ ký hoặc digest, SBOM nếu có, các package được cài, user chạy ứng dụng và cách nhận log. Không nhúng mật khẩu, private key hoặc credential vào layer image.
+A smaller image is not automatically more secure. Verify the image source, signatures or digest, SBOM if available, installed packages, application runtime user, and log output handling. Never embed passwords, private keys, or credentials into image layers.
 
-### Dependency cho Tomcat nhúng
+### Dependencies for Embedded Tomcat
 
-Trong ứng dụng nhúng, Tomcat được lấy từ Maven repository hoặc hệ thống dependency tương đương. Cần phân biệt dependency compile, runtime và test; kiểm tra dependency tree để phát hiện nhiều phiên bản Tomcat hoặc Servlet API cùng xuất hiện. Khi dùng framework, nên tuân theo phiên bản do framework quản lý để bảo đảm tương thích giữa container, Servlet API và các thư viện liên quan.
+In an embedded application, Tomcat is pulled from a Maven repository or an equivalent dependency system. Distinguish between compile, runtime, and test dependencies; inspect the dependency tree to detect multiple versions of Tomcat or the Servlet API appearing together. When using a framework, follow the versions managed by the framework to ensure compatibility among the container, Servlet API, and related libraries.
 
-## 3. Cách chọn bản phân phối theo tình huống
+## 3. Choosing a Distribution by Scenario
 
-| Tình huống | Điểm bắt đầu hợp lý | Điều cần xác minh |
+| Scenario | Reasonable Starting Point | What to Verify |
 |---|---|---|
-| Máy Linux chạy một hoặc nhiều WAR | Binary Core tar.gz hoặc package hệ điều hành | Quyền file, service, thư mục cấu hình, cập nhật bảo mật, log |
-| Máy Windows chạy Tomcat như service | ZIP hoặc Windows Service Installer | Kiến trúc, Java path của service, tài khoản service, JVM options |
-| Dịch vụ Spring Boot đóng gói executable JAR | Embedded Tomcat do Spring Boot quản lý | Spring Boot version, BOM, Tomcat dependency, Servlet namespace |
-| Nền tảng Docker/Kubernetes | Image có tag Tomcat và Java rõ ràng | Digest, user, volume, health check, log, patch image |
-| Cần chỉnh sửa mã Tomcat | Source distribution và quy trình build riêng | JDK, công cụ build, patch nội bộ, tái lập build và hỗ trợ lâu dài |
-| Ứng dụng cũ dùng javax.servlet | Nhánh Tomcat tương thích với Java EE/Servlet namespace của ứng dụng | JDK tối thiểu, framework và thư viện cũ, thời hạn hỗ trợ |
-| Ứng dụng mới dùng jakarta.servlet | Nhánh Tomcat hỗ trợ Jakarta Servlet mà ứng dụng yêu cầu | JDK tối thiểu, Servlet level, framework và dependency |
+| Linux machine running one or more WARs | Binary Core tar.gz or OS package | File permissions, service, config directories, security updates, logs |
+| Windows machine running Tomcat as a service | ZIP or Windows Service Installer | Architecture, service Java path, service account, JVM options |
+| Spring Boot service packaged as executable JAR | Embedded Tomcat managed by Spring Boot | Spring Boot version, BOM, Tomcat dependency, Servlet namespace |
+| Docker/Kubernetes platform | Image with explicit Tomcat and Java tags | Digest, user, volumes, health check, logs, image patching |
+| Need to modify Tomcat source code | Source distribution and custom build process | JDK, build tools, internal patches, reproducible builds, and long-term support |
+| Legacy app using `javax.servlet` | Tomcat branch compatible with the app's Java EE/Servlet namespace | Minimum JDK, legacy frameworks and libraries, end-of-support timeline |
+| New app using `jakarta.servlet` | Tomcat branch supporting the Jakarta Servlet level required by the app | Minimum JDK, Servlet level, frameworks and dependencies |
 
-Khi có nhiều lựa chọn, ưu tiên phương án mà nhóm có thể cập nhật đều đặn và tái tạo được. Một bản Tomcat mới nhưng không có quy trình vá lỗi, log và rollback rõ ràng có thể gây rủi ro vận hành lớn hơn một bản phân phối được tổ chức quản lý tốt.
+When multiple options exist, prioritize the approach your team can update regularly and reproduce reliably. A newer Tomcat version without clear patching, logging, and rollback procedures can pose greater operational risk than a distribution well-managed by the organization.
 
-## 4. Hiểu ma trận tương thích giữa Tomcat và Java
+## 4. Understanding the Compatibility Matrix Between Tomcat and Java
 
-Tomcat chạy trên Java Virtual Machine. Mỗi nhánh Tomcat quy định phiên bản Java tối thiểu và Servlet/Jakarta API mà nó triển khai. Hai câu hỏi cần trả lời riêng:
+Tomcat runs on the Java Virtual Machine. Each Tomcat branch specifies a minimum Java version and the Servlet/Jakarta APIs it implements. Two separate questions must be answered:
 
-1. Java runtime có đủ mới để chạy phiên bản Tomcat hay không?
-2. Phiên bản Tomcat có cung cấp Servlet API mà ứng dụng và các thư viện đang cần hay không?
+1. Is the Java runtime new enough to run the Tomcat version?
+2. Does the Tomcat version provide the Servlet API required by the application and its libraries?
 
-Phiên bản Java tối thiểu chỉ là điều kiện kỹ thuật để khởi chạy. Nó không đồng nghĩa với phiên bản Java được khuyến nghị cho một hệ thống mới, cũng không chứng minh nhánh Tomcat còn được hỗ trợ bảo mật.
+The minimum Java version is only a technical prerequisite to start. It does not equate to the recommended Java version for a new system, nor does it prove the Tomcat branch still receives security support.
 
-### Các nhánh Tomcat thường gặp
+### Common Tomcat Branches
 
-Bảng dưới đây nêu mức Java tối thiểu và Servlet API chính của các nhánh phổ biến. Đây là mốc tương thích của nhánh, không phải khuyến nghị dùng mọi nhánh trong production.
+The table below lists the minimum Java level and primary Servlet API of common branches. These are branch compatibility baselines, not recommendations to use every branch in production.
 
-| Nhánh Tomcat | Java tối thiểu | Servlet API | Namespace Servlet | Ghi chú lựa chọn |
+| Tomcat Branch | Minimum Java | Servlet API | Servlet Namespace | Selection Notes |
 |---|---:|---|---|---|
-| Tomcat 11.0 | Java 17 | Jakarta Servlet 6.1 | jakarta.servlet | Phù hợp ứng dụng mới đã sẵn sàng cho Servlet 6.1 và Java 17+ |
-| Tomcat 10.1 | Java 11 | Jakarta Servlet 6.0 | jakarta.servlet | Nhánh Jakarta trưởng thành cho ứng dụng cần Servlet 6.0 |
-| Tomcat 10.0 | Java 8 | Jakarta Servlet 5.0 | jakarta.servlet | Nhánh cũ đã hết vòng đời hỗ trợ; không chọn cho triển khai mới |
-| Tomcat 9.0 | Java 8 | Java Servlet 4.0 | javax.servlet | Dành cho ứng dụng còn phụ thuộc Java EE 8/Servlet 4; cần kế hoạch chuyển đổi |
-| Tomcat 8.5 | Java 7 | Java Servlet 3.1 | javax.servlet | Nhánh cũ đã hết vòng đời hỗ trợ; cần nâng cấp |
+| Tomcat 11.0 | Java 17 | Jakarta Servlet 6.1 | `jakarta.servlet` | Suitable for new apps ready for Servlet 6.1 and Java 17+ |
+| Tomcat 10.1 | Java 11 | Jakarta Servlet 6.0 | `jakarta.servlet` | Mature Jakarta branch for apps needing Servlet 6.0 |
+| Tomcat 10.0 | Java 8 | Jakarta Servlet 5.0 | `jakarta.servlet` | Legacy branch past end-of-life; do not choose for new deployments |
+| Tomcat 9.0 | Java 8 | Java Servlet 4.0 | `javax.servlet` | For apps still depending on Java EE 8/Servlet 4; needs a migration plan |
+| Tomcat 8.5 | Java 7 | Java Servlet 3.1 | `javax.servlet` | Legacy branch past end-of-life; needs upgrading |
 
-Theo danh sách nhánh đang được hỗ trợ của Apache Tomcat tại thời điểm biên soạn, các nhánh stable là 11.0.x, 10.1.x và 9.0.x. Dự án đã công bố ngày kết thúc hỗ trợ Tomcat 9.0.x là 31-03-2027; vì vậy, nếu ứng dụng còn cần Servlet 4.0, cần lập kế hoạch nâng cấp hoặc chuyển đổi trước mốc này. Tomcat 10.0.x và 8.5.x đã hết vòng đời hỗ trợ.
+According to Apache Tomcat's supported branch list at the time of writing, the stable branches are 11.0.x, 10.1.x, and 9.0.x. The project has announced the end-of-support date for Tomcat 9.0.x as 2027-03-31; therefore, if an application still requires Servlet 4.0, plan to upgrade or migrate before this deadline. Tomcat 10.0.x and 8.5.x have reached end-of-life.
 
-Yêu cầu chi tiết có thể thay đổi theo bản vá, cấu hình và tính năng được bật. Trước khi chốt phiên bản, hãy đọc [Which Version?](https://tomcat.apache.org/whichversion.html), [Migration Guide](https://tomcat.apache.org/migration.html) và RUNNING.txt đi kèm đúng bản phát hành trên trang Apache Tomcat. Kiểm tra thêm thông báo end-of-life và chính sách hỗ trợ của tổ chức. Không dùng bảng tóm tắt này thay cho tài liệu của bản phát hành cụ thể.
+Detailed requirements can vary depending on patches, configuration, and enabled features. Before locking in a version, read [Which Version?](https://tomcat.apache.org/whichversion.html), the [Migration Guide](https://tomcat.apache.org/migration.html), and the `RUNNING.txt` included with the exact release on the Apache Tomcat site. Also check end-of-life announcements and your organization's support policies. Do not use this summary table as a substitute for release-specific documentation.
 
-### Java tối thiểu khác Java được khuyến nghị
+### Minimum Java Differs from Recommended Java
 
-Ví dụ, một nhánh Tomcat có thể khởi chạy trên Java 11, nhưng ứng dụng vẫn có thể cần Java 17 do dùng bytecode, API hoặc dependency chỉ có trong Java 17. Ngược lại, chạy Tomcat trên Java mới hơn không bảo đảm ứng dụng cũ hoạt động: API đã bị loại bỏ, hành vi JVM thay đổi, TLS mặc định khác hoặc thư viện cũ có thể không tương thích.
+For example, a Tomcat branch may start on Java 11, yet the application might still require Java 17 due to bytecode, APIs, or dependencies only available in Java 17. Conversely, running Tomcat on a newer Java version does not guarantee legacy applications will work: removed APIs, changed JVM behaviors, different TLS defaults, or old libraries may be incompatible.
 
-Nên chọn một phiên bản Java đang được nhà cung cấp hỗ trợ và phù hợp với framework, driver, thư viện, hệ điều hành cùng chính sách bảo mật. Đối với production, phải có lịch cập nhật CPU/security patch và một bộ kiểm thử hồi quy trước khi nâng JDK.
+Choose a Java version that is vendor-supported and compatible with your framework, drivers, libraries, operating system, and security policies. For production, maintain a CPU/security patch schedule and a regression test suite before upgrading the JDK.
 
-## 5. Phân biệt JDK, JRE và phiên bản biên dịch ứng dụng
+## 5. Distinguishing JDK, JRE, and Application Compilation Version
 
-**JDK (Java Development Kit)** cung cấp runtime cùng compiler và các công cụ phát triển, chẩn đoán. **JRE (Java Runtime Environment)** là môi trường thực thi Java; cách phân phối JRE riêng phụ thuộc nhà cung cấp và phiên bản Java. Từ Java 9 trở đi, mô hình module và các bản phân phối JDK đã thay đổi; không nên giả định mọi nhà cung cấp đều có một gói JRE độc lập như các bản Java cũ.
+The **JDK (Java Development Kit)** provides the runtime along with the compiler and development/diagnostic tools. The **JRE (Java Runtime Environment)** is the Java execution environment; whether a separate JRE is distributed depends on the vendor and Java version. From Java 9 onward, the module system and JDK distributions changed; do not assume every vendor provides a standalone JRE package like older Java releases did.
 
-Tomcat cần một Java runtime để chạy. Việc build ứng dụng cần JDK và bộ công cụ build phù hợp. Production có thể chạy bằng runtime tối giản nếu runtime đó chứa đủ module và công cụ cần thiết; tuy nhiên, khi cần chẩn đoán bằng jcmd, jstack hoặc công cụ JVM khác, hãy xác nhận các công cụ tương ứng có sẵn trong môi trường vận hành.
+Tomcat needs a Java runtime to run. Building the application requires a JDK and appropriate build tools. Production can run on a minimal runtime if that runtime contains all necessary modules and tools; however, when diagnostics using `jcmd`, `jstack`, or other JVM tools are needed, confirm the corresponding tools are available in the operational environment.
 
-### Kiểm tra bytecode target
+### Checking Bytecode Target
 
-Một ứng dụng được biên dịch bằng JDK mới có thể chạy trên JDK cũ nếu bytecode và API được giới hạn đúng mức tương thích. Ngược lại, nếu class được biên dịch với target mới hơn runtime đang dùng, JVM có thể báo UnsupportedClassVersionError.
+An application compiled with a newer JDK can run on an older JDK if bytecode and API usage are properly constrained to that compatibility level. Conversely, if classes are compiled with a target newer than the active runtime, the JVM may throw `UnsupportedClassVersionError`.
 
-Với Maven Compiler Plugin, có thể chỉ định release để đồng bộ ngôn ngữ, bytecode và API nền tảng:
+With the Maven Compiler Plugin, you can specify `release` to align language level, bytecode, and platform APIs:
 
 ~~~xml
 <properties>
@@ -139,24 +139,24 @@ Với Maven Compiler Plugin, có thể chỉ định release để đồng bộ 
 </properties>
 ~~~
 
-Ví dụ trên đặt target Java 17. Giá trị thực tế phải khớp baseline của dự án và runtime production. Với Gradle, có thể cấu hình Java toolchain và options.release tương ứng; tránh chỉ đặt sourceCompatibility mà quên target bytecode hoặc API được phép sử dụng.
+The example above sets the target to Java 17. The actual value must match the project baseline and production runtime. With Gradle, configure the Java toolchain and `options.release` accordingly; avoid setting only `sourceCompatibility` while forgetting target bytecode or allowed APIs.
 
-Ngoài bytecode của ứng dụng, hãy kiểm tra bytecode của mọi dependency. Một thư viện mới hơn có thể được biên dịch cho Java cao hơn ứng dụng chính. Công cụ phân tích dependency và kiểm tra class file giúp phát hiện sớm trường hợp này.
+In addition to application bytecode, check the bytecode of all dependencies. A newer library might be compiled for a higher Java version than the main application. Dependency analysis and class file inspection tools help detect this early.
 
-## 6. Hiểu thay đổi namespace javax.servlet và jakarta.servlet
+## 6. Understanding the `javax.servlet` and `jakarta.servlet` Namespace Change
 
-Đây là ranh giới tương thích quan trọng nhất khi nâng từ Tomcat 9 lên Tomcat 10 trở lên.
+This is the most critical compatibility boundary when upgrading from Tomcat 9 to Tomcat 10 or higher.
 
-- Tomcat 9 triển khai Servlet 4.0 thuộc hệ sinh thái Java EE 8, dùng package javax.servlet.
-- Tomcat 10.0 chuyển sang Jakarta EE 9 và đổi package Servlet thành jakarta.servlet.
-- Tomcat 10.1 triển khai Jakarta Servlet 6.0.
-- Tomcat 11.0 triển khai Jakarta Servlet 6.1.
+- Tomcat 9 implements Servlet 4.0 from the Java EE 8 ecosystem, using the `javax.servlet` package.
+- Tomcat 10.0 transitioned to Jakarta EE 9 and changed the Servlet package to `jakarta.servlet`.
+- Tomcat 10.1 implements Jakarta Servlet 6.0.
+- Tomcat 11.0 implements Jakarta Servlet 6.1.
 
-Sự thay đổi namespace là thay đổi ở cấp package và binary. Một WAR được biên dịch với javax.servlet thường không thể chỉ đem thả vào Tomcat 10+ rồi mong container tự hiểu. Tương tự, ứng dụng dùng jakarta.servlet không chạy trên Tomcat 9 vì Tomcat 9 không cung cấp namespace đó.
+The namespace change is a package-level and binary-level change. A WAR compiled with `javax.servlet` generally cannot simply be dropped into Tomcat 10+ and expected to work automatically. Similarly, an application using `jakarta.servlet` will not run on Tomcat 9 because Tomcat 9 does not provide that namespace.
 
-### Ví dụ khác biệt trong mã nguồn
+### Source Code Difference Example
 
-Ứng dụng dùng Servlet API cũ:
+Application using the legacy Servlet API:
 
 ~~~java
 import javax.servlet.http.HttpServlet;
@@ -164,7 +164,7 @@ import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 ~~~
 
-Ứng dụng dùng Jakarta Servlet:
+Application using Jakarta Servlet:
 
 ~~~java
 import jakarta.servlet.http.HttpServlet;
@@ -172,63 +172,63 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 ~~~
 
-Không được thay thế hàng loạt mọi chuỗi javax. Nhiều package Java SE vẫn mang tên javax, chẳng hạn javax.sql, javax.naming, javax.crypto và javax.xml. Chỉ các package thuộc API đã chuyển sang Jakarta mới cần chuyển đổi theo phiên bản tương ứng.
+Do not blindly replace every occurrence of `javax`. Many Java SE packages still retain the `javax` name, such as `javax.sql`, `javax.naming`, `javax.crypto`, and `javax.xml`. Only packages belonging to APIs that moved to Jakarta need to be converted according to the corresponding version.
 
-### Những thành phần cần kiểm tra khi chuyển đổi
+### Components to Check During Conversion
 
-Một ứng dụng không chỉ có class Servlet. Cần kiểm tra:
+An application consists of more than just Servlet classes. Check:
 
-- Servlet, Filter, Listener và các annotation liên quan;
-- web.xml và các descriptor có khai báo class hoặc schema theo phiên bản cũ;
-- framework MVC, thư viện xác thực, upload, session và thư viện tích hợp;
-- thư viện cung cấp Servlet API ở compile/test scope;
-- JSP, JSTL, EL và các thư viện tag nếu ứng dụng có dùng;
-- mã nguồn được sinh tự động, plugin build, test fixture và các WAR phụ thuộc.
+- Servlets, Filters, Listeners, and related annotations;
+- `web.xml` and descriptors that declare classes or schemas from older versions;
+- MVC frameworks, authentication libraries, upload handlers, session libraries, and integration libraries;
+- libraries providing the Servlet API in compile/test scope;
+- JSP, JSTL, EL, and tag libraries if used by the application;
+- auto-generated source code, build plugins, test fixtures, and dependent WARs.
 
-Jakarta EE Migration Tool của Apache Tomcat có thể hỗ trợ chuyển đổi một số ứng dụng từ namespace cũ sang namespace mới. Công cụ này là phương tiện hỗ trợ migration, không thay thế việc nâng cấp framework/dependency và chạy kiểm thử. Sau chuyển đổi cần build, deploy, chạy integration test và kiểm tra log thực tế.
+The Apache Tomcat Migration Tool for Jakarta EE can assist in converting some applications from the old namespace to the new namespace. This tool is a migration aid, not a replacement for upgrading frameworks/dependencies and running tests. After conversion, build, deploy, run integration tests, and inspect actual logs.
 
-### Chọn nhánh Tomcat cho ứng dụng hiện có
+### Choosing a Tomcat Branch for Existing Applications
 
-Nếu ứng dụng phụ thuộc sâu vào javax.servlet, có thể cần giữ Tomcat 9 trong thời gian chuyển đổi. Tuy nhiên, phải kiểm tra tình trạng hỗ trợ của nhánh đó, thời hạn nâng cấp và các yêu cầu Java của ứng dụng. Nếu ứng dụng đã dùng jakarta.servlet, hãy chọn Tomcat 10.1 hoặc 11 theo Servlet level, Java baseline và framework.
+If an application depends heavily on `javax.servlet`, you may need to stay on Tomcat 9 during the transition period. However, check the support status of that branch, upgrade deadlines, and the application's Java requirements. If the application already uses `jakarta.servlet`, select Tomcat 10.1 or 11 based on Servlet level, Java baseline, and framework support.
 
-Đừng nâng Tomcat và JDK cùng lúc trong một thay đổi lớn nếu chưa có bộ kiểm thử đủ tốt. Khi có thể, hãy thay đổi từng biến số, ghi lại kết quả và giữ đường rollback có thể thực hiện.
+Do not upgrade Tomcat and the JDK simultaneously in one large change without a solid test suite. When possible, change one variable at a time, record the results, and maintain a viable rollback path.
 
-## 7. Kiểm tra tương thích của toàn bộ stack
+## 7. Checking Full-Stack Compatibility
 
-Kiểm tra riêng Tomcat và Java là chưa đủ. Một triển khai thực tế còn phụ thuộc framework, thư viện, driver, hệ điều hành và các tính năng native.
+Checking Tomcat and Java in isolation is not enough. A real-world deployment also depends on frameworks, libraries, drivers, the operating system, and native features.
 
-| Lớp cần kiểm tra | Câu hỏi |
+| Layer to Check | Questions |
 |---|---|
-| Hệ điều hành | Phiên bản OS còn được hỗ trợ? Kiến trúc x86_64 hay ARM64 có được gói Java và native library hỗ trợ? |
-| Java runtime | Nhà cung cấp, phiên bản, bản vá, kiến trúc và module có phù hợp? |
-| Tomcat | Nhánh và patch release có được hỗ trợ? Có tương thích với Java đã chọn? |
-| Servlet API | Ứng dụng dùng javax.servlet hay jakarta.servlet? Cần Servlet level nào? |
-| Framework | Phiên bản Spring, framework MVC, ORM và thư viện bảo mật hỗ trợ JDK/Tomcat nào? |
-| Dependency | Có thư viện yêu cầu bytecode Java cao hơn hoặc Servlet namespace khác không? |
-| JDBC driver | Driver tương thích Java, database server và TLS policy hiện tại? |
-| TLS/native | Có dùng OpenSSL, APR hoặc native library không? Kiến trúc và ABI có khớp? |
-| Build pipeline | JDK build, test và production runtime có cùng baseline được công bố? |
-| Vận hành | Log, metrics, health check, service account, quyền file và quy trình patch đã sẵn sàng? |
+| Operating System | Is the OS version still supported? Is the x86_64 or ARM64 architecture supported by Java and native library packages? |
+| Java Runtime | Are the vendor, version, patch level, architecture, and modules appropriate? |
+| Tomcat | Are the branch and patch release supported? Is it compatible with the chosen Java version? |
+| Servlet API | Does the app use `javax.servlet` or `jakarta.servlet`? Which Servlet level is needed? |
+| Framework | Which JDK/Tomcat versions do Spring, MVC frameworks, ORMs, and security libraries support? |
+| Dependencies | Does any library require newer Java bytecode or a different Servlet namespace? |
+| JDBC Driver | Is the driver compatible with Java, the database server, and current TLS policies? |
+| TLS/Native | Are OpenSSL, APR, or native libraries used? Do architecture and ABI match? |
+| Build Pipeline | Do build JDK, test runtime, and production runtime share the declared baseline? |
+| Operations | Are logs, metrics, health checks, service accounts, file permissions, and patching procedures ready? |
 
-### Hệ điều hành và kiến trúc CPU
+### Operating System and CPU Architecture
 
-Tomcat chủ yếu là Java nên có thể chạy trên nhiều hệ điều hành có Java runtime phù hợp. Tuy nhiên, các thành phần native, script khởi động, service manager và công cụ giám sát phụ thuộc nền tảng. Nếu dùng APR/native connector, OpenSSL native hoặc agent giám sát native, phải kiểm tra binary đúng hệ điều hành, kiến trúc và ABI.
+Tomcat is primarily Java, so it can run on many operating systems with a suitable Java runtime. However, native components, startup scripts, service managers, and monitoring tools are platform-dependent. If using APR/native connectors, native OpenSSL, or native monitoring agents, verify that binaries match the OS, architecture, and ABI.
 
-Không nên giả định image hoặc gói x86_64 sẽ chạy trực tiếp trên ARM64. Kiểm tra manifest đa kiến trúc của image, bản phân phối JDK và native dependency. Với máy chủ Linux, cũng cần xét thư viện hệ thống và chính sách SELinux/AppArmor nếu có.
+Do not assume an x86_64 image or package will run directly on ARM64. Check multi-arch manifests of images, JDK distributions, and native dependencies. On Linux servers, also consider system libraries and SELinux/AppArmor policies if active.
 
-### TLS và thư viện mật mã
+### TLS and Cryptographic Libraries
 
-Tomcat có thể dùng TLS thông qua JSSE của Java hoặc cấu hình native dựa trên OpenSSL tùy phiên bản và cách triển khai. Chọn JDK cần xét thuật toán được hỗ trợ, trust store, provider, chính sách cipher và quy định bảo mật của tổ chức. Nếu bật native TLS, cần kiểm tra phiên bản OpenSSL, cách cập nhật và tương thích với Tomcat.
+Tomcat can use TLS via Java's JSSE or native OpenSSL-based configurations depending on the version and deployment. Choosing a JDK requires evaluating supported algorithms, trust stores, providers, cipher policies, and organizational security regulations. If enabling native TLS, check the OpenSSL version, update process, and compatibility with Tomcat.
 
-Một cấu hình TLS hoạt động trên máy phát triển có thể thất bại ở production do trust store, chứng chỉ, hostname, quyền đọc private key hoặc khác biệt provider. Hãy kiểm thử handshake và chuỗi chứng chỉ trên đúng môi trường đích.
+A TLS configuration that works on a development machine can fail in production due to trust stores, certificates, hostnames, private key read permissions, or provider differences. Test the handshake and certificate chain in the actual target environment.
 
-## 8. Kiểm tra Java mà Tomcat thực sự sử dụng
+## 8. Checking Which Java Tomcat Actually Uses
 
-Một lỗi phổ biến là máy có nhiều JDK cùng lúc. Lệnh java trong terminal có thể trỏ đến Java 21, trong khi Windows Service hoặc systemd unit vẫn khởi chạy Tomcat bằng Java 17. Cần kiểm tra runtime của chính tiến trình Tomcat, không chỉ kiểm tra PATH của tài khoản đăng nhập.
+A common mistake occurs when a machine has multiple JDKs installed simultaneously. The `java` command in the terminal may point to Java 21, while the Windows Service or systemd unit still launches Tomcat using Java 17. You must check the runtime of the Tomcat process itself, not just the PATH of the login account.
 
-### Kiểm tra trong terminal
+### Checking in the Terminal
 
-Trên Linux hoặc Unix:
+On Linux or Unix:
 
 ~~~bash
 java -version
@@ -237,7 +237,7 @@ which java
 echo "$JAVA_HOME"
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 java -version
@@ -246,56 +246,56 @@ Get-Command java
 $env:JAVA_HOME
 ~~~
 
-Kết quả cần được đối chiếu:
+Cross-check the results:
 
-- java -version cho biết runtime được gọi qua PATH;
-- javac -version cho biết compiler có trong JDK được gọi;
-- JAVA_HOME nên trỏ đến thư mục gốc của JDK hoặc Java runtime dự kiến;
-- Get-Command/which cho biết executable thực tế được shell tìm thấy.
+- `java -version` shows the runtime invoked via PATH;
+- `javac -version` shows the compiler available in the invoked JDK;
+- `JAVA_HOME` should point to the root directory of the expected JDK or Java runtime;
+- `Get-Command`/`which` shows the actual executable found by the shell.
 
-Nếu javac không tồn tại, máy có thể chỉ có runtime hoặc PATH không trỏ đến JDK. Điều đó không nhất thiết ngăn Tomcat chạy, nhưng có thể gây khó khăn khi build hoặc chẩn đoán.
+If `javac` does not exist, the machine may only have a runtime or PATH does not point to a JDK. That does not necessarily prevent Tomcat from running, though it can complicate building or diagnostics.
 
-### Kiểm tra phiên bản từ Tomcat
+### Checking the Version from Tomcat
 
-Từ thư mục cài đặt Tomcat, chạy lệnh version:
+From the Tomcat installation directory, run the version command:
 
 ~~~bash
 bin/catalina.sh version
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 bin\catalina.bat version
 ~~~
 
-Thông tin hiển thị thường bao gồm phiên bản Tomcat, phiên bản JVM, hệ điều hành, kiến trúc và các đường dẫn Tomcat. Đây là cách kiểm tra hữu ích vì lệnh được thực hiện qua script của Tomcat và môi trường hiện tại của script.
+The output typically includes the Tomcat version, JVM version, operating system, architecture, and Tomcat paths. This is a useful check because it runs through Tomcat's own script and the script's current environment.
 
-Lệnh trên vẫn chưa chứng minh service production đang dùng cùng Java. Khi Tomcat chạy như service, hãy kiểm tra cấu hình của service:
+That command still does not prove the production service uses the same Java. When Tomcat runs as a service, inspect the service configuration:
 
-- Với systemd, xem unit file và các file EnvironmentFile được nạp; kiểm tra JAVA_HOME, JRE_HOME, CATALINA_HOME, CATALINA_BASE và các biến JVM.
-- Với Windows Service, kiểm tra cấu hình Java/JVM trong service wrapper hoặc Tomcat configuration monitor; xác nhận đường dẫn jvm.dll hoặc Java executable mà service đang dùng.
-- Với container, kiểm tra image digest, command/entrypoint, biến môi trường và java -version bên trong đúng container đang chạy.
-- Với embedded Tomcat, kiểm tra runtime của tiến trình ứng dụng và dependency tree đã đóng gói.
+- For systemd, inspect the unit file and loaded `EnvironmentFile` files; check `JAVA_HOME`, `JRE_HOME`, `CATALINA_HOME`, `CATALINA_BASE`, and JVM variables.
+- For Windows Service, inspect the Java/JVM configuration in the service wrapper or Tomcat configuration monitor; verify the path to `jvm.dll` or the Java executable used by the service.
+- For containers, check the image digest, command/entrypoint, environment variables, and `java -version` inside the actual running container.
+- For embedded Tomcat, check the application process runtime and packaged dependency tree.
 
-Nếu service đang chạy, có thể dùng công cụ JVM như jcmd -l hoặc lệnh chẩn đoán tương ứng để xác định tiến trình Java. Quyền truy cập và công cụ có sẵn phụ thuộc môi trường. Không kết luận từ một terminal khác tài khoản hoặc khác container.
+If the service is running, you can use JVM tools like `jcmd -l` or equivalent diagnostics to inspect the Java process. Available tools and access rights depend on the environment. Do not draw conclusions from a terminal under a different user account or container.
 
-## 9. Cấu hình JAVA_HOME và các đường dẫn Tomcat
+## 9. Configuring `JAVA_HOME` and Tomcat Paths
 
-Tomcat dùng script khởi động để tìm Java runtime và xác định thư mục cài đặt. Các biến môi trường phổ biến:
+Tomcat uses startup scripts to locate the Java runtime and determine installation directories. Common environment variables:
 
-| Biến | Ý nghĩa |
+| Variable | Meaning |
 |---|---|
-| JAVA_HOME | Đường dẫn đến JDK |
-| JRE_HOME | Đường dẫn đến Java runtime nếu cấu hình riêng |
-| CATALINA_HOME | Thư mục cài đặt Tomcat, chứa bin, lib và các thành phần dùng chung |
-| CATALINA_BASE | Thư mục cấu hình và dữ liệu của một instance Tomcat |
-| CATALINA_OPTS | JVM options dành cho tiến trình Tomcat, thường dùng heap, GC và system properties |
-| JAVA_OPTS | JVM options được script sử dụng ở các lệnh liên quan; cần hiểu phạm vi áp dụng trước khi đặt |
+| `JAVA_HOME` | Path to the JDK |
+| `JRE_HOME` | Path to the Java runtime if configured separately |
+| `CATALINA_HOME` | Tomcat installation directory, containing `bin`, `lib`, and shared components |
+| `CATALINA_BASE` | Configuration and data directory for a specific Tomcat instance |
+| `CATALINA_OPTS` | JVM options for the Tomcat process, typically heap, GC, and system properties |
+| `JAVA_OPTS` | JVM options used by scripts across related commands; understand its scope before setting |
 
-Khi JAVA_HOME và JRE_HOME cùng tồn tại, script Tomcat có quy tắc ưu tiên riêng để xác định runtime. Để tránh nhầm lẫn, chỉ cấu hình các biến cần thiết và bảo đảm chúng trỏ đến cùng một bản Java đã chọn. Đọc RUNNING.txt của đúng phiên bản Tomcat để biết quy tắc cụ thể.
+When both `JAVA_HOME` and `JRE_HOME` exist, Tomcat scripts have specific precedence rules to determine the runtime. To avoid confusion, configure only the necessary variables and ensure they point to the same chosen Java installation. Read the `RUNNING.txt` of the exact Tomcat version for specific rules.
 
-Ví dụ trên Linux:
+Example on Linux:
 
 ~~~bash
 export JAVA_HOME=/opt/java/jdk-17
@@ -304,7 +304,7 @@ export CATALINA_BASE=/srv/tomcat/shop-instance
 export PATH="$JAVA_HOME/bin:$PATH"
 ~~~
 
-Ví dụ trên Windows PowerShell cho phiên làm việc hiện tại:
+Example on Windows PowerShell for the current session:
 
 ~~~powershell
 $env:JAVA_HOME = 'C:\Program Files\Java\jdk-17'
@@ -313,138 +313,138 @@ $env:CATALINA_BASE = 'D:\Tomcat\shop-instance'
 $env:Path = "$env:JAVA_HOME\bin;$env:Path"
 ~~~
 
-Đây là ví dụ cấu hình môi trường của một shell. Khi cài Windows Service hoặc systemd service, hãy đặt biến trong cấu hình service tương ứng. Không dựa vào biến môi trường của cửa sổ terminal để kết luận service sẽ nhận cùng giá trị.
+These are examples of configuring a shell's environment. When installing as a Windows Service or systemd service, set variables in the corresponding service configuration. Do not rely on terminal window environment variables to assume the service will receive the same values.
 
-### Vì sao tách CATALINA_HOME và CATALINA_BASE?
+### Why Separate `CATALINA_HOME` and `CATALINA_BASE`?
 
-CATALINA_HOME là nơi chứa bản cài Tomcat. CATALINA_BASE là vùng dữ liệu riêng của một instance, thường chứa conf, logs, temp, webapps và work. Tách hai đường dẫn giúp:
+`CATALINA_HOME` holds the Tomcat installation. `CATALINA_BASE` is the instance-specific data area, typically containing `conf`, `logs`, `temp`, `webapps`, and `work`. Separating the two paths helps:
 
-- chạy nhiều instance từ cùng một bản cài mà vẫn có cấu hình và ứng dụng riêng;
-- nâng cấp bản cài bằng cách thay CATALINA_HOME theo quy trình có kiểm soát;
-- sao lưu cấu hình và dữ liệu instance độc lập với binary;
-- giới hạn quyền ghi vào thư mục cài đặt.
+- run multiple instances from the same installation while keeping separate configurations and applications;
+- upgrade the installation by swapping `CATALINA_HOME` through a controlled process;
+- back up instance configuration and data independently from binaries;
+- restrict write permissions on the installation directory.
 
-Không phải mọi package hệ điều hành đều dùng bố cục giống binary Core. Hãy kiểm tra service unit và tài liệu package trước khi tự đặt lại đường dẫn.
+Not every OS package uses the same layout as Binary Core. Check the service unit and package documentation before resetting paths manually.
 
-## 10. Quy trình tải và xác minh bản phân phối
+## 10. Download and Distribution Verification Process
 
-Một quy trình tải an toàn cần xác định nguồn và tính toàn vẹn của artifact.
+A secure download process must verify the source and integrity of the artifact.
 
-1. Mở trang tải chính thức của Apache Tomcat và chọn đúng nhánh phiên bản cần dùng.
-2. Chọn gói binary phù hợp với hệ điều hành và mô hình triển khai.
-3. Đọc thông báo phát hành, yêu cầu Java, thay đổi tương thích và cảnh báo bảo mật.
-4. Tải file checksum và chữ ký tương ứng nếu dự án cung cấp.
-5. Kiểm tra checksum để phát hiện file tải lỗi hoặc không khớp artifact đã công bố.
-6. Xác minh chữ ký PGP bằng khóa phát hành đáng tin cậy khi quy trình yêu cầu xác minh nguồn phát hành.
-7. Lưu lại phiên bản, nguồn tải, checksum, thời điểm tải và người phê duyệt trong hồ sơ triển khai.
+1. Open the official Apache Tomcat download page and select the desired version branch.
+2. Select the binary package matching the operating system and deployment model.
+3. Read the release notes, Java requirements, compatibility changes, and security advisories.
+4. Download the corresponding checksum and signature files if provided by the project.
+5. Verify the checksum to detect corrupted downloads or mismatches against the published artifact.
+6. Verify the PGP signature using a trusted release key when your process requires publisher verification.
+7. Record the version, download source, checksum, download timestamp, and approver in deployment records.
 
-Checksum và chữ ký giải quyết hai mục tiêu khác nhau. Checksum xác nhận file nhận được khớp với giá trị tham chiếu; chữ ký số giúp xác minh artifact được ký bởi khóa phát hành tương ứng. Nếu lấy cả file và checksum từ cùng một nguồn không được xác minh, checksum đơn thuần không bảo đảm nguồn tải là đáng tin cậy.
+Checksums and signatures solve two different goals. A checksum confirms the received file matches a reference value; a digital signature verifies the artifact was signed by the corresponding release key. If both the file and checksum are fetched from the same unverified source, a checksum alone does not guarantee the download source is trustworthy.
 
-Không tải Tomcat từ trang chia sẻ file không rõ nguồn, bản repack không có thông tin build hoặc image không rõ người duy trì. Với package hệ điều hành, xác minh repository và chữ ký package theo quy trình của hệ điều hành.
+Do not download Tomcat from unverified file-sharing sites, repackaged builds without build info, or images with unknown maintainers. For OS packages, verify the repository and package signatures according to OS procedures.
 
-## 11. Quy trình preflight trước khi cài đặt
+## 11. Preflight Procedure Before Installation
 
-Trước khi giải nén hoặc cài package, hãy tạo một bản ghi tương thích cho ứng dụng và môi trường đích.
+Before extracting or installing a package, create a compatibility record for the application and target environment.
 
-### Bước 1: Ghi nhận yêu cầu của ứng dụng
+### Step 1: Record Application Requirements
 
-Thu thập:
+Collect:
 
-- phiên bản Java tối thiểu và phiên bản Java đã kiểm thử;
-- phiên bản Tomcat hiện tại nếu đang nâng cấp;
-- Servlet namespace: javax.servlet hay jakarta.servlet;
-- Servlet API, JSP, EL và JSTL mà ứng dụng sử dụng;
-- framework, thư viện bảo mật, JDBC driver và các dependency chính;
-- yêu cầu TLS, keystore/truststore, native library và hệ điều hành;
-- yêu cầu session, JNDI, file upload, tài nguyên ghi và giới hạn kết nối.
+- minimum Java version and tested Java version;
+- current Tomcat version if upgrading;
+- Servlet namespace: `javax.servlet` or `jakarta.servlet`;
+- Servlet API, JSP, EL, and JSTL levels used by the application;
+- frameworks, security libraries, JDBC drivers, and major dependencies;
+- TLS, keystore/truststore, native library, and OS requirements;
+- session, JNDI, file upload, writable resources, and connection limit requirements.
 
-### Bước 2: Chọn nhánh Tomcat
+### Step 2: Select Tomcat Branch
 
-Chọn một nhánh còn được hỗ trợ, đáp ứng Servlet API và Java baseline của ứng dụng. Nếu ứng dụng còn phụ thuộc namespace cũ, lập kế hoạch migration và đánh giá thời gian hỗ trợ còn lại. Nếu xây dựng ứng dụng mới, ưu tiên Jakarta Servlet và nhánh Tomcat được hỗ trợ phù hợp với Java LTS đã chọn.
+Select a supported branch that meets the application's Servlet API and Java baseline. If the application still relies on the legacy namespace, create a migration plan and assess remaining support time. If building a new application, prioritize Jakarta Servlet and a supported Tomcat branch aligned with the chosen Java LTS.
 
-### Bước 3: Chọn bản Java
+### Step 3: Select Java Release
 
-Chọn JDK/runtime từ nhà cung cấp được tổ chức chấp thuận. Kiểm tra phiên bản, bản vá, kiến trúc và chính sách hỗ trợ. Đối chiếu Java baseline của Tomcat, framework, driver và toàn bộ dependency.
+Choose a JDK/runtime from an organization-approved vendor. Check the version, patch level, architecture, and support policy. Cross-check against the Java baselines of Tomcat, frameworks, drivers, and all dependencies.
 
-### Bước 4: Chọn gói phân phối
+### Step 4: Select Distribution Package
 
-Chọn binary Core, Windows Service Installer, package hệ điều hành, image hoặc dependency nhúng theo mô hình vận hành. Ghi rõ phiên bản và nguồn artifact, tránh tag mơ hồ hoặc tự động cập nhật không qua kiểm thử.
+Choose Binary Core, Windows Service Installer, OS package, container image, or embedded dependency according to the operational model. Specify the exact version and artifact source; avoid ambiguous tags or untested automatic updates.
 
-### Bước 5: Xác minh môi trường
+### Step 5: Verify the Environment
 
-Kiểm tra Java executable, JAVA_HOME, CATALINA_HOME, CATALINA_BASE, quyền thư mục, port, firewall, TLS và tài khoản service. Với container, xác minh image đang chạy và cấu hình volume/secret.
+Check the Java executable, `JAVA_HOME`, `CATALINA_HOME`, `CATALINA_BASE`, directory permissions, ports, firewall, TLS, and service account. For containers, verify the running image and volume/secret configurations.
 
-### Bước 6: Thử triển khai
+### Step 6: Test Deployment
 
-Triển khai WAR thử nghiệm hoặc ứng dụng kiểm tra tối thiểu, khởi động Tomcat, gọi một endpoint và xác nhận access log cùng application log. Kiểm tra startup không có lỗi class loading, Servlet API, bytecode hoặc TLS.
+Deploy a test WAR or minimal verification application, start Tomcat, call an endpoint, and confirm both access logs and application logs. Verify startup has no class loading, Servlet API, bytecode, or TLS errors.
 
-### Bước 7: Ghi nhận và phê duyệt
+### Step 7: Record and Approve
 
-Lưu lại phiên bản Tomcat, Java vendor/version, artifact checksum hoặc image digest, cấu hình runtime, kết quả test và phương án rollback. Chỉ đưa vào production khi các điều kiện tương thích và vận hành đã được xác minh.
+Document the Tomcat version, Java vendor/version, artifact checksum or image digest, runtime configuration, test results, and rollback plan. Only promote to production once compatibility and operational conditions are verified.
 
-## 12. Một số lỗi tương thích thường gặp
+## 12. Common Compatibility Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Tomcat không khởi động, báo Java version không phù hợp | Runtime thấp hơn mức tối thiểu của Tomcat | Kiểm tra Java của chính service; cài runtime phù hợp và cấu hình lại service |
-| UnsupportedClassVersionError | Ứng dụng hoặc dependency được biên dịch cho Java mới hơn runtime | Kiểm tra class file target, compiler release và Java của tiến trình |
-| ClassNotFoundException hoặc NoClassDefFoundError cho javax.servlet | WAR cũ chạy trên Tomcat Jakarta hoặc thiếu Servlet API ở classpath kiểm thử | Chọn Tomcat phù hợp hoặc chuyển ứng dụng và dependency sang Jakarta |
-| ClassNotFoundException cho jakarta.servlet | Ứng dụng Jakarta chạy trên Tomcat 9 hoặc dependency/API không được cung cấp | Dùng nhánh Tomcat hỗ trợ Jakarta Servlet tương ứng |
-| NoSuchMethodError sau khi nâng Tomcat | Dependency hoặc Servlet API bị lệch phiên bản | Kiểm tra dependency tree, loại API container khỏi WAR và đồng bộ phiên bản thư viện |
-| Service chạy bằng Java cũ dù terminal hiển thị Java mới | Service wrapper/systemd/container dùng đường dẫn runtime riêng | Kiểm tra cấu hình và tiến trình service; không chỉ sửa PATH của shell |
-| Lỗi native library hoặc UnsatisfiedLinkError | Sai kiến trúc, ABI, đường dẫn thư viện hoặc phiên bản native | Kiểm tra OS/CPU, native library, loader path và tính tương thích |
-| TLS handshake thất bại sau khi đổi JDK | Khác biệt provider, trust store, thuật toán hoặc chính sách TLS | Kiểm tra chứng chỉ, truststore, cipher/protocol và log handshake |
-| Ứng dụng chạy nhưng JSP/JSTL lỗi | JSP/EL/JSTL dependency không tương thích với Servlet/Jakarta level | Kiểm tra phiên bản API và thư viện tag; nâng cấp đồng bộ |
-| WAR chạy trên máy cá nhân nhưng không chạy trên production | Khác JDK, biến môi trường, dependency hoặc quyền file | So sánh runtime, cấu hình service, artifact và log giữa hai môi trường |
+| Tomcat fails to start, reporting unsuitable Java version | Runtime is lower than Tomcat's minimum requirement | Check the service's actual Java; install a compatible runtime and reconfigure the service |
+| `UnsupportedClassVersionError` | Application or dependency compiled for a newer Java than the runtime | Check class file target, compiler release, and process Java version |
+| `ClassNotFoundException` or `NoClassDefFoundError` for `javax.servlet` | Legacy WAR running on Jakarta Tomcat or Servlet API missing from test classpath | Choose a compatible Tomcat or migrate the app and dependencies to Jakarta |
+| `ClassNotFoundException` for `jakarta.servlet` | Jakarta app running on Tomcat 9 or dependency/API not provided | Use a Tomcat branch supporting the corresponding Jakarta Servlet |
+| `NoSuchMethodError` after upgrading Tomcat | Dependency or Servlet API version mismatch | Inspect dependency tree, exclude container APIs from WAR, and align library versions |
+| Service runs old Java despite terminal showing new Java | Service wrapper/systemd/container uses a separate runtime path | Inspect service configuration and process; don't just modify shell PATH |
+| Native library error or `UnsatisfiedLinkError` | Wrong architecture, ABI, library path, or native version | Check OS/CPU, native library, loader path, and compatibility |
+| TLS handshake failure after changing JDK | Provider, trust store, algorithm, or TLS policy differences | Check certificates, truststore, cipher/protocol, and handshake logs |
+| App runs but JSP/JSTL fails | JSP/EL/JSTL dependencies incompatible with Servlet/Jakarta level | Check API and tag library versions; upgrade together |
+| WAR runs on personal machine but fails in production | Different JDK, environment variables, dependencies, or file permissions | Compare runtimes, service configs, artifacts, and logs between both environments |
 
-## 13. Ví dụ lựa chọn cho hai ứng dụng
+## 13. Selection Examples for Two Applications
 
-### Ứng dụng A: WAR cũ dùng javax.servlet
+### Application A: Legacy WAR Using `javax.servlet`
 
-Một ứng dụng nội bộ được biên dịch với Java 8, dùng Servlet 4.0 và nhiều thư viện cũ dựa trên javax.servlet. Nhóm muốn triển khai trên Tomcat độc lập.
+An internal application is compiled with Java 8, uses Servlet 4.0, and relies on many legacy libraries based on `javax.servlet`. The team wants to deploy it on standalone Tomcat.
 
-Quy trình lựa chọn:
+Selection process:
 
-1. Xác nhận ứng dụng thực sự dùng Servlet 4.0 và namespace javax.servlet, không chỉ dựa vào tên file WAR.
-2. Kiểm tra framework và mọi dependency có hỗ trợ một JDK mới hơn hay không.
-3. Tomcat 9 là nhánh tương thích Servlet 4.0; xác minh Java tối thiểu và patch release của bản Tomcat định triển khai.
-4. Đánh giá tình trạng hỗ trợ còn lại của Tomcat 9 và lập kế hoạch chuyển ứng dụng sang Jakarta Servlet.
-5. Nếu thời hạn hỗ trợ hoặc chính sách bảo mật không cho phép tiếp tục nhánh cũ, phải thực hiện migration ứng dụng trước khi chọn nhánh Jakarta.
+1. Confirm the application actually uses Servlet 4.0 and the `javax.servlet` namespace, rather than relying solely on the WAR filename.
+2. Check whether the framework and all dependencies support a newer JDK.
+3. Tomcat 9 is the branch compatible with Servlet 4.0; verify the minimum Java and patch release of the planned Tomcat version.
+4. Assess the remaining support window of Tomcat 9 and plan the application migration to Jakarta Servlet.
+5. If support timelines or security policies do not allow continuing on the legacy branch, migrate the application before selecting a Jakarta branch.
 
-Không nên chỉ nâng Java rồi giữ nguyên toàn bộ thư viện mà không chạy kiểm thử. Cũng không nên đưa WAR javax.servlet lên Tomcat 10/11 mà chưa chuyển đổi.
+Do not simply upgrade Java and keep all libraries unchanged without running tests. Nor should you deploy a `javax.servlet` WAR onto Tomcat 10/11 without conversion.
 
-### Ứng dụng B: Dịch vụ mới dùng Jakarta Servlet
+### Application B: New Service Using Jakarta Servlet
 
-Một dịch vụ mới được biên dịch bằng Java 17, dùng framework hỗ trợ Jakarta Servlet 6.1 và đóng gói trong container image.
+A new service is compiled with Java 17, uses a framework supporting Jakarta Servlet 6.1, and is packaged in a container image.
 
-Quy trình lựa chọn:
+Selection process:
 
-1. Xác nhận framework và dependency tương thích Jakarta Servlet 6.1.
-2. Chọn Tomcat 11.0 nếu các thư viện và môi trường đã đáp ứng yêu cầu của nhánh này; nếu framework yêu cầu Servlet 6.0, cân nhắc Tomcat 10.1.
-3. Chọn image có Tomcat và Java rõ ràng, pin tag phiên bản cụ thể và lưu digest.
-4. Xác minh image cho đúng kiến trúc CPU, user chạy ứng dụng, health check, log ra stdout/stderr và cách cấp secret.
-5. Chạy integration test với đúng image sẽ đưa lên môi trường staging, sau đó mới phát hành digest đã kiểm thử.
+1. Confirm the framework and dependencies are compatible with Jakarta Servlet 6.1.
+2. Select Tomcat 11.0 if libraries and the environment meet its requirements; if the framework requires Servlet 6.0, consider Tomcat 10.1.
+3. Select an image with explicit Tomcat and Java tags, pin a specific version tag, and record the digest.
+4. Verify the image matches the CPU architecture, application runtime user, health checks, stdout/stderr logging, and secret injection method.
+5. Run integration tests against the exact image bound for staging before releasing the tested digest.
 
-Hai ví dụ cho thấy lựa chọn Tomcat phải bắt đầu từ hợp đồng tương thích của ứng dụng. Số phiên bản mới nhất tự nó không đủ để quyết định.
+Both examples show that choosing Tomcat must start from the application's compatibility contract. The latest version number alone is insufficient to make the decision.
 
-## 14. Checklist lựa chọn và kiểm tra
+## 14. Selection and Verification Checklist
 
-- [ ] Đã xác định standalone, embedded, package hệ điều hành hay container image.
-- [ ] Đã xác định nhánh Tomcat và kiểm tra trạng thái hỗ trợ của nhánh.
-- [ ] Đã đọc yêu cầu Java của đúng bản phát hành.
-- [ ] Đã xác nhận Java runtime thực tế của tiến trình/service.
-- [ ] Đã kiểm tra JDK build, bytecode target và Java baseline của dependency.
-- [ ] Đã xác nhận Servlet namespace javax hay jakarta và Servlet API level.
-- [ ] Đã kiểm tra framework, JSP/EL/JSTL, JDBC driver và thư viện tích hợp.
-- [ ] Đã xác nhận hệ điều hành, kiến trúc CPU và native library nếu có.
-- [ ] Đã chọn nguồn phân phối đáng tin cậy và xác minh checksum/chữ ký hoặc image digest.
-- [ ] Đã kiểm tra JAVA_HOME, CATALINA_HOME, CATALINA_BASE và cấu hình service.
-- [ ] Đã xác nhận quyền file, tài khoản chạy, port, TLS và log.
-- [ ] Đã thử khởi động, triển khai WAR, gọi endpoint và kiểm tra log.
-- [ ] Đã ghi nhận artifact, phiên bản, kết quả kiểm thử và phương án rollback.
+- [ ] Determined standalone, embedded, OS package, or container image model.
+- [ ] Identified the Tomcat branch and checked its support status.
+- [ ] Read the Java requirements for the exact release.
+- [ ] Confirmed the actual Java runtime of the process/service.
+- [ ] Checked build JDK, bytecode target, and dependency Java baselines.
+- [ ] Confirmed `javax` vs. `jakarta` Servlet namespace and Servlet API level.
+- [ ] Checked frameworks, JSP/EL/JSTL, JDBC drivers, and integration libraries.
+- [ ] Confirmed OS, CPU architecture, and native libraries if applicable.
+- [ ] Chosen a trusted distribution source and verified checksum/signature or image digest.
+- [ ] Checked `JAVA_HOME`, `CATALINA_HOME`, `CATALINA_BASE`, and service configuration.
+- [ ] Confirmed file permissions, runtime account, ports, TLS, and logging.
+- [ ] Tested startup, WAR deployment, endpoint calls, and log inspection.
+- [ ] Recorded artifacts, versions, test results, and rollback plan.
 
-## Kết luận
+## Conclusion
 
-Chọn bản phân phối Tomcat là quyết định về mô hình vận hành, nguồn cung cấp và khả năng cập nhật. Chọn Java là quyết định về runtime, bytecode, framework và dependency. Hai quyết định phải được kiểm tra cùng Servlet namespace và API level mà ứng dụng sử dụng.
+Choosing a Tomcat distribution is a decision about operational model, supply source, and updatability. Choosing Java is a decision about runtime, bytecode, frameworks, and dependencies. Both decisions must be evaluated alongside the Servlet namespace and API level used by the application.
 
-Một quy trình tốt bắt đầu bằng việc xác định ứng dụng cần gì, chọn nhánh Tomcat còn được hỗ trợ, đối chiếu Java tối thiểu và dependency, chọn artifact đáng tin cậy, rồi kiểm tra Java mà service thực sự chạy. Khi các bước này được ghi nhận và kiểm thử trên đúng môi trường triển khai, việc cài đặt, nâng cấp và xử lý lỗi tương thích sẽ có cơ sở rõ ràng hơn.
+A solid workflow begins with identifying application requirements, selecting a supported Tomcat branch, cross-checking minimum Java and dependencies, choosing a trusted artifact, and verifying the Java version the service actually executes. When these steps are documented and tested in the actual deployment environment, installation, upgrades, and compatibility troubleshooting have a clear foundation.

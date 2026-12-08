@@ -1,120 +1,120 @@
-# Phạm vi kiểm thử: Vẽ ranh giới hệ thống và các thành phần thuộc phạm vi trách nhiệm
+# Testing Scope: Drawing System Boundaries and Components Within Responsibility
 
-## 1. Vì sao phải xác định ranh giới hệ thống?
+## 1. Why Define System Boundaries?
 
-Trước khi chọn loại kiểm thử, viết kịch bản hoặc ước lượng công sức, nhóm cần thống nhất **đang kiểm thử hệ thống nào, thành phần nào nằm trong quyền kiểm soát của nhóm và phần nào chỉ là phụ thuộc bên ngoài**. Nếu ranh giới không rõ, một nhóm có thể bỏ sót dịch vụ quan trọng, kiểm thử nhầm một hệ thống dùng chung, quy lỗi cho sai chủ sở hữu hoặc đưa ra kết luận chất lượng vượt quá bằng chứng đã thu thập.
+Before selecting test types, writing scenarios, or estimating effort, the team needs to agree on **which system is being tested, which components are within the team's control, and which parts are external dependencies**. If boundaries are unclear, a team may miss a critical service, test a shared system by mistake, attribute defects to the wrong owner, or make quality claims beyond the evidence collected.
 
-Trong VALIDATION_TESTING_STRATEGY, xác định phạm vi là bước chuyển mục tiêu xác nhận của sản phẩm thành một mô hình có thể hành động: thành phần được kiểm thử, tương tác cần xác nhận, trách nhiệm của từng bên, môi trường và dữ liệu được sử dụng, cùng các giới hạn đã biết. Đây là cơ sở để chọn kiểm thử đơn vị, tích hợp, hệ thống, đầu cuối và chấp nhận theo rủi ro.
+In VALIDATION_TESTING_STRATEGY, scoping is the step that turns product validation goals into an actionable model: the components to test, the interactions to validate, each party's responsibilities, the environments and data used, and known limitations. This forms the basis for selecting unit, integration, system, end-to-end, and acceptance testing based on risk.
 
-Một ranh giới hệ thống tốt trả lời được các câu hỏi:
+A good system boundary answers the following questions:
 
-- Người dùng hoặc hệ thống gọi đang tương tác với sản phẩm qua giao diện nào?
-- Thành phần nào trực tiếp thực hiện quy tắc nghiệp vụ và lưu giữ trạng thái?
-- Những dịch vụ, nhà cung cấp hoặc nền tảng nào nằm ngoài quyền kiểm soát của nhóm?
-- Ai chịu trách nhiệm về mã nguồn, cấu hình, dữ liệu, vận hành và hợp đồng của từng thành phần?
-- Nhóm có thể quan sát và thu thập bằng chứng ở những điểm nào?
-- Những phần nào được kiểm thử trực tiếp, được mô phỏng, chỉ được xác nhận qua hợp đồng hoặc nằm ngoài phạm vi?
+- Through which interfaces do users or calling systems interact with the product?
+- Which components directly enforce business rules and hold state?
+- Which services, providers, or platforms lie outside the team's control?
+- Who is responsible for the source code, configuration, data, operations, and contracts of each component?
+- At which points can the team observe and collect evidence?
+- Which parts are tested directly, simulated, validated only via contracts, or out of scope?
 
-Phạm vi không phải một danh sách công cụ hay một danh sách tất cả dịch vụ xuất hiện trong sơ đồ kiến trúc. Nó là tuyên bố có căn cứ về **đối tượng, tương tác và trách nhiệm mà chiến lược kiểm thử sẽ xác nhận**.
+Scope is not a list of tools or a list of every service appearing in an architecture diagram. It is a justified statement of **the objects, interactions, and responsibilities that the testing strategy will validate**.
 
-## 2. Các khái niệm cần phân biệt
+## 2. Concepts to Distinguish
 
-| Khái niệm | Ý nghĩa trong thiết kế phạm vi |
+| Concept | Meaning in scope design |
 | --- | --- |
-| Sản phẩm hoặc hệ thống cần xác nhận | Giải pháp mà người dùng hoặc hệ thống khác sử dụng để đạt một mục tiêu |
-| System Under Test (SUT) | Phần hệ thống được chọn làm đối tượng của một hoạt động kiểm thử cụ thể |
-| Ranh giới hệ thống | Đường phân định SUT với người dùng, hệ thống phụ thuộc, hạ tầng hoặc tổ chức bên ngoài |
-| Thành phần nội bộ | Giao diện, dịch vụ, module, kho dữ liệu hoặc bộ xử lý thuộc cấu trúc sản phẩm |
-| Phụ thuộc bên ngoài | Dịch vụ, nền tảng hoặc dữ liệu do nhóm khác hay nhà cung cấp khác quản lý |
-| Phạm vi kiểm thử | Thành phần, hành vi, tương tác, môi trường và rủi ro mà một kế hoạch hoặc chiến lược cam kết xác nhận |
-| Ngoài phạm vi | Nội dung không được xác nhận trực tiếp trong đợt kiểm thử, kèm lý do và cách xử lý rủi ro nếu có |
-| Chủ sở hữu | Cá nhân hoặc nhóm chịu trách nhiệm về một thành phần, hợp đồng hoặc quyết định vận hành |
+| Product or system to validate | The solution that users or other systems use to achieve a goal |
+| System Under Test (SUT) | The part of the system selected as the target of a specific testing activity |
+| System boundary | The dividing line between the SUT and users, dependent systems, infrastructure, or external organizations |
+| Internal component | An interface, service, module, data store, or processor belonging to the product structure |
+| External dependency | A service, platform, or data managed by another team or another provider |
+| Testing scope | The components, behaviors, interactions, environments, and risks that a plan or strategy commits to validating |
+| Out of scope | Content not directly validated in the test cycle, along with rationale and risk handling if applicable |
+| Owner | The individual or team responsible for a component, contract, or operational decision |
 
-SUT có thể thay đổi theo cấp độ kiểm thử. Khi kiểm thử một dịch vụ độc lập, dịch vụ đó là SUT và cơ sở dữ liệu hoặc API khác có thể là phụ thuộc. Khi kiểm thử toàn bộ hành trình sản phẩm, nhiều dịch vụ nội bộ cùng thuộc SUT. Vì vậy, không nên vẽ một ranh giới duy nhất rồi mặc định nó áp dụng cho mọi bài kiểm thử; cần nêu rõ ranh giới tương ứng với mục tiêu và cấp độ kiểm thử.
+The SUT can change depending on the test level. When testing a standalone service, that service is the SUT and a database or another API may be a dependency. When testing an entire product journey, multiple internal services together belong to the SUT. Therefore, you should not draw a single boundary and assume it applies to every test; state the boundary corresponding to the test objective and level.
 
-### 2.1. Ranh giới kỹ thuật và ranh giới trách nhiệm
+### 2.1. Technical Boundaries and Responsibility Boundaries
 
-Ranh giới kỹ thuật thể hiện nơi các thành phần giao tiếp qua API, event, giao thức mạng, truy vấn dữ liệu hoặc giao diện người dùng. Ranh giới trách nhiệm thể hiện ai có quyền thay đổi, triển khai, cấu hình, vận hành và hỗ trợ thành phần đó.
+Technical boundaries show where components communicate via APIs, events, network protocols, data queries, or user interfaces. Responsibility boundaries show who has the authority to change, deploy, configure, operate, and support that component.
 
-Hai ranh giới này thường không trùng nhau. Một dịch vụ có thể do nhóm khác vận hành nhưng vẫn nằm trên đường đi quan trọng của sản phẩm. Một nền tảng đám mây có thể do bộ phận hạ tầng quản lý, trong khi nhóm sản phẩm chịu trách nhiệm cấu hình tài nguyên và kiểm tra cách ứng dụng sử dụng chúng. Vì thế, cần ghi cả **ranh giới tương tác** lẫn **chủ sở hữu và trách nhiệm**.
+These two boundaries often do not coincide. A service may be operated by another team yet still sit on the product's critical path. A cloud platform may be managed by the infrastructure department, while the product team is responsible for configuring resources and testing how the application uses them. Therefore, document both **interaction boundaries** and **owners and responsibilities**.
 
-### 2.2. Phạm vi kiểm thử không đồng nghĩa với quyền sở hữu mã nguồn
+### 2.2. Testing Scope Does Not Equal Source Code Ownership
 
-Một thành phần do nhà cung cấp quản lý vẫn có thể ảnh hưởng trực tiếp đến hành vi sản phẩm. Nhóm có thể cần xác nhận cách ứng dụng gọi dịch vụ đó, xử lý phản hồi, timeout, lỗi xác thực và callback. Tuy nhiên, nhóm không thể khẳng định đã xác nhận toàn bộ logic nội bộ của nhà cung cấp nếu không có quyền truy cập hoặc bằng chứng tương ứng.
+A provider-managed component can still directly affect product behavior. The team may need to validate how the application calls that service, handles responses, timeouts, authentication errors, and callbacks. However, the team cannot claim to have validated the provider's entire internal logic without corresponding access or evidence.
 
-Tương tự, một thành phần do nhóm sở hữu có thể được kiểm thử qua nhiều cấp độ khác nhau. Quyền sở hữu mã nguồn không tự động có nghĩa mọi chức năng của thành phần đều phải nằm trong mọi bộ kiểm thử. Phạm vi cần được quyết định theo mục tiêu, rủi ro và mức bằng chứng cần đạt.
+Similarly, a team-owned component can be tested across multiple levels. Owning the source code does not automatically mean every function of the component must be in every test suite. Scope should be decided based on objectives, risks, and the required level of evidence.
 
-## 3. Quy trình vẽ ranh giới hệ thống
+## 3. Process for Drawing System Boundaries
 
-### 3.1. Bắt đầu từ mục tiêu và hành trình cần xác nhận
+### 3.1. Start from Objectives and Journeys to Validate
 
-Hãy mô tả điều người dùng cần hoàn thành và kết quả nghiệp vụ mà sản phẩm phải tạo ra. Một mục tiêu cụ thể giúp nhận diện đúng thành phần tham gia. Ví dụ: “người dùng có thể đặt lịch, thanh toán và nhận xác nhận đặt chỗ” rõ ràng hơn yêu cầu chung chung như “kiểm thử ứng dụng”.
+Describe what users need to accomplish and the business outcomes the product must produce. A concrete objective helps identify the right participating components. For example, "users can book an appointment, pay, and receive a booking confirmation" is clearer than a vague requirement like "test the application."
 
-Với mỗi hành trình, xác định:
+For each journey, identify:
 
-1. Ai khởi tạo hành động: người dùng, tác vụ theo lịch hay một hệ thống khác?
-2. Điểm vào của hành động: giao diện web, ứng dụng di động, API công khai hay sự kiện?
-3. Các bước nghiệp vụ và trạng thái quan trọng.
-4. Dữ liệu được tạo, đọc, cập nhật hoặc truyền qua hệ thống.
-5. Kết quả mà người dùng hoặc hệ thống gọi có thể quan sát.
-6. Các trường hợp lỗi có thể làm gián đoạn hoặc làm sai kết quả.
+1. Who initiates the action: a user, a scheduled job, or another system?
+2. Entry point of the action: web UI, mobile app, public API, or event?
+3. Key business steps and states.
+4. Data created, read, updated, or passed across the system.
+5. Observable outcomes for the user or calling system.
+6. Failure cases that can interrupt or corrupt the outcome.
 
-Mỗi hành trình quan trọng nên có ít nhất một kết quả mong đợi có thể kiểm chứng. Kết quả này sẽ dẫn dắt việc xác định thành phần và điểm tích hợp cần đưa vào phạm vi.
+Each key journey should have at least one verifiable expected outcome. This outcome guides the identification of components and integration points to include in scope.
 
-### 3.2. Vẽ sơ đồ ngữ cảnh trước khi đi vào chi tiết
+### 3.2. Draw a Context Diagram Before Going into Detail
 
-Sơ đồ ngữ cảnh đặt sản phẩm ở trung tâm và thể hiện các tác nhân, hệ thống bên ngoài cùng luồng tương tác chính. Ở bước này, không cần mô tả mọi class, pod hoặc bảng dữ liệu. Mục tiêu là nhìn thấy hệ thống nào gửi dữ liệu vào, hệ thống nào nhận dữ liệu ra và những ranh giới tổ chức quan trọng.
+A context diagram places the product at the center and shows actors, external systems, and primary interaction flows. At this step, there is no need to describe every class, pod, or data table. The goal is to see which systems send data in, which systems receive data out, and which organizational boundaries matter.
 
-Ví dụ dưới đây minh họa một nền tảng đặt lịch. Khung “Nền tảng đặt lịch” là hệ thống đang được xác nhận; các hệ thống thanh toán, thông báo và định danh là phụ thuộc bên ngoài. Sơ đồ không đại diện cho một triển khai cụ thể.
+The example below illustrates a booking platform. The "Booking Platform" box is the system being validated; the payment, notification, and identity systems are external dependencies. The diagram does not represent a specific implementation.
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"] -->|"Tìm kiếm, đặt lịch"| WEB["Web / Mobile"]
+    U["User"] -->|"Search, book"| WEB["Web / Mobile"]
     WEB -->|"HTTPS / API"| SUT
-    subgraph SUT["Nền tảng đặt lịch — SUT"]
+    subgraph SUT["Booking Platform — SUT"]
         API["API / Backend"]
-        BOOK["Dịch vụ lịch hẹn"]
-        SLOT["Dịch vụ khung giờ"]
-        DB[("Cơ sở dữ liệu đặt lịch")]
+        BOOK["Appointment Service"]
+        SLOT["Time Slot Service"]
+        DB[("Booking Database")]
         API --> BOOK
         BOOK --> SLOT
         BOOK <--> DB
     end
-    IDP["Nhà cung cấp định danh"] <-->|"OIDC / OAuth"| API
-    PAY["Cổng thanh toán"] <-->|"API / callback"| BOOK
-    MSG["Dịch vụ email / SMS"] <-->|"API / event"| BOOK
-    OPS["Nhóm vận hành nền tảng"] -.->|"Hạ tầng, giám sát"| SUT
+    IDP["Identity Provider"] <-->|"OIDC / OAuth"| API
+    PAY["Payment Gateway"] <-->|"API / callback"| BOOK
+    MSG["Email / SMS Service"] <-->|"API / event"| BOOK
+    OPS["Platform Operations Team"] -.->|"Infrastructure, monitoring"| SUT
 ~~~
 
-Khi vẽ sơ đồ thực tế, hãy đặt tên theo vai trò hoặc tên thành phần đã được nhóm thống nhất. Mỗi mũi tên nên có nhãn mô tả loại tương tác như HTTP API, event, truy vấn dữ liệu, file hoặc thao tác thủ công. Nếu một luồng đi qua nhiều nhóm, hãy ghi rõ điểm bàn giao.
+When drawing an actual diagram, name items according to roles or component names agreed upon by the team. Each arrow should have a label describing the interaction type, such as HTTP API, event, data query, file, or manual action. If a flow crosses multiple teams, clearly mark the handoff points.
 
-### 3.3. Phân rã hệ thống thành thành phần có thể kiểm thử
+### 3.3. Decompose the System into Testable Components
 
-Sau sơ đồ ngữ cảnh, phân rã SUT theo các nhóm có hành vi hoặc hợp đồng riêng:
+After the context diagram, decompose the SUT into groups with distinct behaviors or contracts:
 
-- **Kênh tương tác:** web, mobile, API công khai, giao diện quản trị.
-- **Thành phần nghiệp vụ:** dịch vụ hoặc module thực hiện quy tắc, kiểm tra điều kiện và chuyển trạng thái.
-- **Thành phần dữ liệu:** cơ sở dữ liệu, cache, kho tệp, chỉ mục tìm kiếm và cơ chế sao chép dữ liệu.
-- **Xử lý nền:** worker, scheduler, queue consumer và tác vụ định kỳ.
-- **Tích hợp:** adapter, gateway, client và bộ chuyển đổi giao thức kết nối hệ thống khác.
-- **Nền tảng chạy:** cấu hình triển khai, mạng, danh tính dịch vụ, secret, giám sát và cơ chế phục hồi.
+- **Interaction channels:** web, mobile, public API, admin interface.
+- **Business components:** services or modules enforcing rules, checking conditions, and managing state transitions.
+- **Data components:** databases, caches, file stores, search indexes, and data replication mechanisms.
+- **Background processing:** workers, schedulers, queue consumers, and periodic jobs.
+- **Integrations:** adapters, gateways, clients, and protocol converters connecting to other systems.
+- **Runtime platform:** deployment configuration, networking, service identity, secrets, monitoring, and recovery mechanisms.
 
-Chỉ phân rã đến mức giúp xác định trách nhiệm và thiết kế kiểm thử. Không cần đưa mọi thư viện nội bộ hoặc chi tiết hạ tầng vào sơ đồ phạm vi cấp sản phẩm nếu chúng không làm thay đổi quyết định kiểm thử.
+Decompose only to the level that helps assign responsibilities and design tests. There is no need to put every internal library or infrastructure detail into a product-level scope diagram if they do not change testing decisions.
 
 ~~~mermaid
 flowchart TB
-    subgraph SUT["SUT — Nền tảng đặt lịch"]
+    subgraph SUT["SUT — Booking Platform"]
         CH["Web / Mobile / Public API"]
-        subgraph APP["Lớp ứng dụng"]
-            AUTH["Xử lý phiên và quyền"]
-            BOOK["Quản lý đặt lịch"]
-            SLOT["Kiểm tra khung giờ"]
+        subgraph APP["Application Layer"]
+            AUTH["Session and Permission Handling"]
+            BOOK["Booking Management"]
+            SLOT["Time Slot Check"]
         end
-        subgraph DATA["Lớp dữ liệu"]
-            DB[("Đặt lịch và khách hàng")]
-            CACHE[("Cache khung giờ")]
+        subgraph DATA["Data Layer"]
+            DB[("Bookings and Customers")]
+            CACHE[("Time Slot Cache")]
         end
-        WORK["Worker và scheduler"]
+        WORK["Workers and Schedulers"]
         CH --> AUTH
         AUTH --> BOOK
         BOOK --> SLOT
@@ -122,183 +122,183 @@ flowchart TB
         SLOT <--> CACHE
         WORK <--> DB
     end
-    IDP["Định danh bên ngoài"] <-->|"Token / claim"| AUTH
-    PAY["Thanh toán bên ngoài"] <-->|"Payment API / callback"| BOOK
-    NOTIFY["Thông báo bên ngoài"] <-->|"Message API"| WORK
+    IDP["External Identity"] <-->|"Token / claim"| AUTH
+    PAY["External Payment"] <-->|"Payment API / callback"| BOOK
+    NOTIFY["External Notification"] <-->|"Message API"| WORK
 ~~~
 
-### 3.4. Đánh dấu các ranh giới tin cậy và dữ liệu
+### 3.4. Mark Trust and Data Boundaries
 
-Ranh giới tin cậy thường xuất hiện khi dữ liệu đi từ thiết bị người dùng vào backend, từ mạng nội bộ ra nhà cung cấp, giữa các tenant hoặc giữa môi trường kiểm thử và production. Ở mỗi ranh giới, cần xác định:
+Trust boundaries typically appear when data moves from a user device to the backend, from the internal network to a provider, between tenants, or between test and production environments. At each boundary, identify:
 
-- Ai được phép gửi dữ liệu và danh tính được xác minh bằng cách nào?
-- Dữ liệu được kiểm tra, lọc, mã hóa hoặc biến đổi ở đâu?
-- Có thông tin cá nhân, thông tin thanh toán hoặc bí mật nào đi qua không?
-- Thành phần nào được phép đọc hoặc ghi dữ liệu?
-- Có log hoặc trace nào có thể vô tình chứa dữ liệu nhạy cảm không?
+- Who is allowed to send data and how is identity verified?
+- Where is data validated, filtered, encrypted, or transformed?
+- Does any personal data, payment information, or secret pass through?
+- Which components are permitted to read or write the data?
+- Could any logs or traces inadvertently contain sensitive data?
 
-Những câu hỏi này giúp đưa kiểm soát bảo mật và quyền riêng tư vào phạm vi phù hợp. Kiểm thử nên sử dụng dữ liệu tổng hợp hoặc dữ liệu đã được khử định danh, với quyền truy cập tối thiểu cần thiết.
+These questions help bring security and privacy controls into the appropriate scope. Testing should use synthetic or de-identified data, with the minimum necessary access permissions.
 
-## 4. Phân loại thành phần theo phạm vi và trách nhiệm
+## 4. Classifying Components by Scope and Responsibility
 
-Không nên chỉ đánh dấu một thành phần là “có” hoặc “không” trong phạm vi. Trên thực tế, một thành phần bên ngoài có thể cần kiểm thử hợp đồng, một nền tảng dùng chung có thể cần xác nhận cấu hình, còn một hệ thống legacy có thể chỉ được kiểm tra qua luồng tương tác được hỗ trợ.
+Do not simply mark a component as "in" or "out" of scope. In practice, an external component may require contract testing, a shared platform may require configuration validation, and a legacy system may only be testable through supported interaction flows.
 
-Có thể dùng bốn nhóm sau:
+Four categories can be used:
 
-| Phân loại | Ý nghĩa | Cách xử lý trong chiến lược |
+| Classification | Meaning | Handling in strategy |
 | --- | --- | --- |
-| Trong phạm vi trực tiếp | Nhóm sở hữu hoặc kiểm soát đủ để kiểm thử hành vi của thành phần | Kiểm thử logic, trạng thái, dữ liệu, lỗi và các thuộc tính chất lượng liên quan |
-| Trong phạm vi qua giao diện | Thành phần ngoài nhóm quản lý nhưng tương tác của SUT với thành phần đó là quan trọng | Kiểm thử hợp đồng, cấu hình client, timeout, retry, xử lý lỗi và kết quả quan sát được |
-| Phụ thuộc được mô phỏng | Phụ thuộc được thay bằng stub, fake hoặc sandbox trong một số cấp độ kiểm thử | Ghi rõ điều được mô phỏng, hành vi giả định và các rủi ro cần xác nhận ở môi trường khác |
-| Ngoài phạm vi đợt kiểm thử | Không được xác nhận trong mục tiêu hoặc lịch kiểm thử hiện tại | Ghi lý do, tác động, chủ sở hữu rủi ro và cách xác nhận thay thế nếu cần |
+| Directly in scope | The team owns or has sufficient control to test the component's behavior | Test logic, state, data, errors, and relevant quality attributes |
+| In scope via interface | A component managed outside the team, but the SUT's interaction with it is critical | Test contracts, client configuration, timeouts, retries, error handling, and observable results |
+| Simulated dependency | A dependency replaced by a stub, fake, or sandbox at certain test levels | Clearly state what is simulated, assumed behaviors, and risks needing validation in another environment |
+| Out of scope for the cycle | Not validated in the current testing objective or schedule | State rationale, impact, risk owner, and alternative validation if needed |
 
-“Ngoài phạm vi” không có nghĩa là thành phần đó không quan trọng. Nếu một phụ thuộc quan trọng chưa được kiểm thử, báo cáo cần nêu rõ giới hạn bằng chứng và rủi ro còn lại để người quyết định phát hành hiểu đúng.
+"Out of scope" does not mean the component is unimportant. If an important dependency has not been tested, the report must clearly state evidence limits and residual risks so release decision-makers understand accurately.
 
-### 4.1. Ma trận thành phần và trách nhiệm
+### 4.1. Component and Responsibility Matrix
 
-Mỗi thành phần nên có một bản ghi tối thiểu gồm vai trò, nhóm sở hữu, ranh giới tương tác, cách kiểm thử và bằng chứng. Ví dụ:
+Each component should have a minimal record containing role, owning team, interaction boundary, verification approach, and evidence. Example:
 
-| Thành phần | Vai trò | Chủ sở hữu giả định | Phạm vi xác nhận | Bằng chứng |
+| Component | Role | Assumed owner | Validation scope | Evidence |
 | --- | --- | --- | --- | --- |
-| Web / Mobile | Thu nhận thao tác và hiển thị trạng thái | Nhóm kênh người dùng | Luồng thao tác, validation phía client, khả năng hiển thị lỗi và quyền truy cập | Kết quả UI, ảnh chụp, request/response liên quan |
-| API / Backend | Điều phối nghiệp vụ và cung cấp hợp đồng | Nhóm nền tảng sản phẩm | Quy tắc nghiệp vụ, schema, xác thực, phân quyền và mã lỗi | API test, log, trace và trạng thái nghiệp vụ |
-| Dịch vụ lịch hẹn | Tạo, đổi, hủy và chuyển trạng thái đặt lịch | Nhóm lịch hẹn | Quy tắc đặt lịch, xung đột khung giờ, tính nhất quán và idempotency | Trạng thái bản ghi, event và kết quả API |
-| Cơ sở dữ liệu | Lưu trạng thái đặt lịch | Nhóm dữ liệu hoặc nhóm dịch vụ | Ràng buộc, migration, giao dịch và truy cập theo quyền | Kiểm tra dữ liệu được cho phép, migration report |
-| Cổng thanh toán | Xử lý giao dịch bên ngoài | Nhà cung cấp thanh toán | Hợp đồng gọi dịch vụ, callback, timeout và đối soát trạng thái | Sandbox result, callback log đã làm sạch dữ liệu |
-| Dịch vụ thông báo | Gửi email hoặc SMS | Nhóm nền tảng thông báo / nhà cung cấp | Nội dung, điều kiện phát, retry và xử lý lỗi gửi | Event, trạng thái gửi và thông tin correlation |
-| Nền tảng triển khai | Cung cấp môi trường chạy | Nhóm vận hành / hạ tầng | Cấu hình, quyền, kết nối, health check và khả năng quan sát | Deployment record, cấu hình đã che secret, metric |
+| Web / Mobile | Capture user actions and display status | User Channel Team | User flows, client-side validation, error display, and access permissions | UI results, screenshots, related requests/responses |
+| API / Backend | Orchestrate business logic and provide contracts | Product Platform Team | Business rules, schemas, authentication, authorization, and error codes | API tests, logs, traces, and business state |
+| Appointment Service | Create, reschedule, cancel, and transition booking states | Booking Team | Booking rules, time slot conflicts, consistency, and idempotency | Record state, events, and API results |
+| Database | Store booking state | Data Team or Service Team | Constraints, migrations, transactions, and permission-based access | Authorized data checks, migration report |
+| Payment Gateway | Process external transactions | Payment Provider | Service call contract, callbacks, timeouts, and status reconciliation | Sandbox results, sanitized callback logs |
+| Notification Service | Send email or SMS | Notification Platform Team / Provider | Content, dispatch conditions, retries, and delivery failure handling | Events, delivery status, and correlation info |
+| Deployment Platform | Provide runtime environment | Operations / Infrastructure Team | Configuration, permissions, connectivity, health checks, and observability | Deployment record, secret-masked configuration, metrics |
 
-Tên nhóm trong bảng chỉ là ví dụ. Khi lập ma trận thật, thay bằng chủ sở hữu được xác nhận trong tổ chức. Nếu trách nhiệm được chia sẻ, hãy tách rõ ai chịu trách nhiệm về mã nguồn, ai quản lý môi trường, ai sở hữu dữ liệu và ai xử lý sự cố.
+Team names in the table are examples only. When building an actual matrix, replace them with confirmed owners within your organization. If responsibility is shared, clearly separate who owns source code, who manages the environment, who owns data, and who handles incidents.
 
-### 4.2. Xác định trách nhiệm ở điểm tích hợp
+### 4.2. Defining Responsibilities at Integration Points
 
-Với mỗi API hoặc event, cần chỉ ra bên cung cấp và bên tiêu thụ hợp đồng:
+For each API or event, identify the contract provider and consumer:
 
-- **Provider:** công bố schema, ý nghĩa trường, quy tắc tương thích, mã lỗi và cam kết vận hành.
-- **Consumer:** gửi dữ liệu đúng hợp đồng, xác thực phản hồi, xử lý timeout và lỗi, bảo đảm retry an toàn.
-- **Chủ sở hữu luồng nghiệp vụ:** xác định kết quả đầu cuối mong đợi và cách xử lý khi một bên không sẵn sàng.
-- **Nhóm vận hành:** cung cấp giám sát, cảnh báo, quyền truy cập và quy trình xử lý sự cố trong phạm vi trách nhiệm.
+- **Provider:** publishes schemas, field semantics, compatibility rules, error codes, and operational commitments.
+- **Consumer:** sends contract-compliant data, validates responses, handles timeouts and errors, and ensures safe retries.
+- **Business flow owner:** defines expected end-to-end outcomes and handling when one party is unavailable.
+- **Operations team:** provides monitoring, alerting, access permissions, and incident response procedures within its scope of responsibility.
 
-Một điểm tích hợp có thể có nhiều chủ sở hữu. Cần ghi người hoặc nhóm chịu trách nhiệm cuối cùng cho từng quyết định để lỗi không bị chuyển vòng giữa các nhóm.
+An integration point can have multiple owners. Record the person or team ultimately accountable for each decision so defects are not bounced back and forth between teams.
 
-## 5. Chuyển ranh giới thành kế hoạch kiểm thử
+## 5. Turning Boundaries into a Test Plan
 
-Sau khi phân loại thành phần, chọn cấp độ kiểm thử dựa trên hành vi và rủi ro. Một thành phần có thể xuất hiện ở nhiều cấp độ, nhưng mỗi cấp độ cần có mục tiêu và oracle riêng.
+After classifying components, choose test levels based on behavior and risk. A component may appear at multiple levels, but each level needs its own objective and oracle.
 
-| Cấp độ | Ranh giới thường gặp | Câu hỏi xác nhận |
+| Level | Common boundary | Validation question |
 | --- | --- | --- |
-| Unit / Component | Một hàm, module hoặc dịch vụ cô lập | Quy tắc và trạng thái nội bộ có đúng với đầu vào đã cho? |
-| Contract | Ranh giới giữa provider và consumer | Hai bên có hiểu cùng schema, semantics, mã lỗi và version không? |
-| Integration | Một nhóm thành phần nội bộ hoặc một phụ thuộc | Dữ liệu và trạng thái có được truyền, lưu và xử lý đúng giữa các thành phần? |
-| System / End-to-end | Toàn bộ SUT qua hành trình nghiệp vụ | Người dùng có đạt kết quả mong đợi qua các thành phần thuộc SUT? |
-| Acceptance | Ranh giới giữa sản phẩm và nhu cầu người dùng/nghiệp vụ | Sản phẩm có đáp ứng tiêu chí chấp nhận trong bối cảnh sử dụng thực tế? |
+| Unit / Component | A function, module, or isolated service | Are internal rules and state correct for given inputs? |
+| Contract | Boundary between provider and consumer | Do both parties share the same understanding of schemas, semantics, error codes, and versions? |
+| Integration | A group of internal components or a dependency | Is data and state passed, stored, and processed properly between components? |
+| System / End-to-end | The entire SUT across a business journey | Does the user achieve the expected outcome across the SUT's components? |
+| Acceptance | Boundary between the product and user/business needs | Does the product meet acceptance criteria in a realistic usage context? |
 
-Không phải mọi thành phần đều cần một bài kiểm thử đầu cuối riêng. Hãy đặt kiểm thử gần ranh giới nơi hành vi có thể được xác nhận rõ nhất. Kiểm thử đầu cuối nên tập trung vào hành trình có giá trị cao và tương tác mà các tầng thấp hơn không thể chứng minh đầy đủ.
+Not every component needs its own end-to-end test. Place tests close to the boundary where the behavior can be validated most clearly. End-to-end testing should focus on high-value journeys and interactions that lower layers cannot fully prove.
 
-### 5.1. Ví dụ: luồng đặt lịch có thanh toán
+### 5.1. Example: Booking Flow with Payment
 
-Giả sử người dùng chọn khung giờ, tạo đặt lịch, thanh toán và nhận thông báo. Phạm vi hệ thống là nền tảng đặt lịch; nhà cung cấp định danh, cổng thanh toán và dịch vụ email/SMS nằm ngoài quyền quản lý trực tiếp của nhóm sản phẩm.
+Suppose a user selects a time slot, creates a booking, pays, and receives a notification. The system scope is the booking platform; the identity provider, payment gateway, and email/SMS service lie outside the product team's direct management.
 
-Một lát cắt kiểm thử có thể được xác định như sau:
+A testing slice can be defined as follows:
 
-| Tình huống | Thành phần trực tiếp liên quan | Phần thuộc trách nhiệm nhóm sản phẩm | Bằng chứng cần có |
+| Situation | Directly involved components | Part within product team responsibility | Required evidence |
 | --- | --- | --- | --- |
-| Người dùng đã đăng nhập đặt khung giờ còn trống | Web, API, dịch vụ lịch hẹn, database, định danh | Kiểm tra token, quyền, điều kiện khung giờ và trạng thái đặt lịch | Kết quả UI/API và trạng thái đặt lịch |
-| Hai người cùng chọn một khung giờ | API, dịch vụ lịch hẹn, database | Bảo đảm quy tắc chống đặt trùng và xử lý xung đột | Một kết quả thành công, kết quả còn lại bị từ chối theo quy tắc |
-| Thanh toán được chấp nhận | Dịch vụ lịch hẹn, adapter thanh toán, cổng thanh toán | Gửi yêu cầu đúng hợp đồng, liên kết giao dịch và cập nhật trạng thái | Mã tham chiếu giao dịch, callback và trạng thái cuối |
-| Thanh toán timeout | Adapter thanh toán, dịch vụ lịch hẹn | Giữ trạng thái chưa xác định phù hợp, đối soát và tránh tạo giao dịch lặp | Log/trace theo correlation ID và trạng thái sau đối soát |
-| Nhà cung cấp email tạm thời lỗi | Worker, queue, adapter thông báo | Retry theo chính sách, ghi nhận lỗi và không làm mất trạng thái đặt lịch | Trạng thái event, số lần retry và kết quả gửi cuối |
+| Logged-in user books an available slot | Web, API, appointment service, database, identity | Validate token, permissions, slot availability rules, and booking status | UI/API results and booking status |
+| Two users select the same time slot | API, appointment service, database | Enforce anti-double-booking rules and conflict handling | One successful result, the other rejected according to rules |
+| Payment accepted | Appointment service, payment adapter, payment gateway | Send contract-compliant request, link transaction, and update status | Transaction reference ID, callback, and final status |
+| Payment timeout | Payment adapter, appointment service | Maintain appropriate undetermined state, reconcile, and avoid duplicate transactions | Logs/traces by correlation ID and post-reconciliation status |
+| Email provider temporarily fails | Worker, queue, notification adapter | Retry according to policy, log error, and preserve booking state | Event status, retry count, and final delivery result |
 
-Trong ví dụ này, nhóm sản phẩm không xác nhận thuật toán nội bộ của nhà cung cấp thanh toán hay hạ tầng email. Nhóm xác nhận cách sản phẩm sử dụng hợp đồng, phản ứng với các kết quả và bảo toàn trạng thái nghiệp vụ. Nếu cần xác nhận độ tin cậy của nhà cung cấp, đó là một hoạt động riêng với dữ liệu SLA, báo cáo vận hành hoặc bằng chứng từ nhà cung cấp.
+In this example, the product team does not validate the payment provider's internal algorithms or email infrastructure. The team validates how the product uses the contract, responds to outcomes, and preserves business state. If provider reliability must be verified, that is a separate activity using SLA data, operational reports, or provider-supplied evidence.
 
-### 5.2. Đặt oracle đúng phía ranh giới
+### 5.2. Placing Oracles on the Right Side of the Boundary
 
-Một assertion phải kiểm tra điều mà thành phần chịu trách nhiệm. Ví dụ, consumer có trách nhiệm gửi đúng request và xử lý phản hồi; consumer không thể chứng minh nội bộ provider đã ghi nhận giao dịch nếu không có phản hồi hoặc bằng chứng đối soát đáng tin cậy.
+An assertion must check what the component is responsible for. For example, the consumer is responsible for sending the right request and handling the response; the consumer cannot prove the provider's internals recorded the transaction without a reliable response or reconciliation evidence.
 
-Với từng ranh giới, xác định:
+For each boundary, determine:
 
-1. Dữ liệu được gửi và phiên bản hợp đồng.
-2. Kết quả được kỳ vọng theo hợp đồng.
-3. Trạng thái mà bên gọi có thể quan sát.
-4. Bằng chứng bổ sung cần lấy từ provider hoặc hệ thống giám sát.
-5. Giới hạn kết luận khi không truy cập được hệ thống phía bên kia.
+1. Data sent and contract version.
+2. Expected outcome per the contract.
+3. State observable by the caller.
+4. Additional evidence needed from the provider or monitoring systems.
+5. Conclusion limits when the system on the other side cannot be accessed.
 
-Điều này tránh khẳng định quá mức. Chẳng hạn, phản hồi HTTP thành công chỉ chứng minh request được chấp nhận theo hợp đồng tại điểm đó; nó chưa chắc chứng minh một tác vụ bất đồng bộ đã hoàn tất.
+This avoids over-claiming. For instance, a successful HTTP response only proves the request was accepted under the contract at that point; it does not necessarily prove an asynchronous task has completed.
 
-## 6. Môi trường, dữ liệu và cấu hình cũng thuộc phạm vi
+## 6. Environment, Data, and Configuration Are Also in Scope
 
-Ranh giới kiểm thử không chỉ bao gồm mã ứng dụng. Môi trường và dữ liệu có thể làm thay đổi kết quả, do đó cần xác định rõ:
+Testing boundaries do not cover application code alone. Environment and data can alter results, so define them clearly:
 
-- **Môi trường:** local, integration, staging, sandbox hoặc production-like; nêu các khác biệt quan trọng so với production.
-- **Cấu hình:** feature flag, endpoint, timeout, retry policy, giới hạn tài nguyên và phiên bản schema.
-- **Danh tính và quyền:** tài khoản kiểm thử, vai trò, quyền service-to-service và cách cấp/thu hồi quyền.
-- **Dữ liệu:** nguồn tạo dữ liệu, trạng thái ban đầu, tính cách ly, dữ liệu nhạy cảm và cách dọn dẹp.
-- **Phụ thuộc:** phiên bản dịch vụ ngoài, sandbox hay stub, trạng thái sẵn sàng và giới hạn quota.
-- **Quan sát:** log, metric, trace, correlation ID và quyền truy cập bằng chứng.
+- **Environment:** local, integration, staging, sandbox, or production-like; note significant differences from production.
+- **Configuration:** feature flags, endpoints, timeouts, retry policies, resource limits, and schema versions.
+- **Identity and permissions:** test accounts, roles, service-to-service permissions, and how permissions are granted/revoked.
+- **Data:** data generation sources, initial state, isolation, sensitive data, and cleanup methods.
+- **Dependencies:** external service versions, sandbox or stub, availability status, and quota limits.
+- **Observability:** logs, metrics, traces, correlation IDs, and access to evidence.
 
-Một kết quả kiểm thử chỉ có thể tái lập nếu thông tin về artifact, cấu hình và dữ liệu đủ rõ. Không ghi secret hoặc token thật vào tài liệu, log hay ảnh chụp; chỉ ghi tên cấu hình hoặc tham chiếu an toàn.
+A test result is reproducible only if artifact, configuration, and data details are sufficiently clear. Do not put real secrets or tokens in documents, logs, or screenshots; record only configuration names or safe references.
 
-## 7. Quản lý thay đổi phạm vi và các rủi ro thường gặp
+## 7. Managing Scope Changes and Common Risks
 
-Phạm vi cần được xem xét lại khi kiến trúc, yêu cầu, hợp đồng hoặc quyền sở hữu thay đổi. Một dịch vụ mới, một event mới hoặc việc chuyển dữ liệu sang nhà cung cấp khác có thể tạo ra ranh giới kiểm thử mới dù giao diện người dùng không đổi.
+Scope must be reviewed when architecture, requirements, contracts, or ownership change. A new service, a new event, or migrating data to another provider can create new testing boundaries even if the user interface does not change.
 
-Các lỗi thường gặp gồm:
+Common mistakes include:
 
-| Lỗi xác định phạm vi | Hậu quả | Cách khắc phục |
+| Scoping mistake | Consequence | Remedy |
 | --- | --- | --- |
-| Chỉ vẽ các thành phần do nhóm trực tiếp viết | Bỏ qua phụ thuộc có ảnh hưởng lớn đến hành vi | Bổ sung hệ thống ngoài và hợp đồng trên đường đi nghiệp vụ |
-| Gộp mọi thành phần vào một SUT | Khó xác định oracle, chủ sở hữu và nguyên nhân lỗi | Chia phạm vi theo cấp độ kiểm thử và ranh giới tương tác |
-| Ghi “ngoài phạm vi” mà không có lý do | Rủi ro bị che khuất và không ai nhận xử lý | Ghi tác động, chủ sở hữu rủi ro và bằng chứng thay thế |
-| Nhầm mock với tích hợp thật | Kết quả pass tạo cảm giác tin cậy quá mức | Ghi rõ hành vi được mô phỏng và kiểm thử bổ sung cần thiết |
-| Không xác định chủ sở hữu hợp đồng | Lỗi tích hợp bị chuyển qua lại giữa các nhóm | Gán provider, consumer và người chịu trách nhiệm luồng nghiệp vụ |
-| Không cập nhật sơ đồ khi kiến trúc đổi | Bộ kiểm thử không còn phản ánh sản phẩm | Gắn rà soát phạm vi vào quy trình thay đổi kiến trúc và release |
-| Bỏ qua môi trường và dữ liệu | Lỗi khó tái hiện hoặc kết quả không đại diện | Quản lý phiên bản cấu hình, dữ liệu và điều kiện chạy |
+| Drawing only components written directly by the team | Missing dependencies with major behavioral impact | Add external systems and contracts along the business path |
+| Lumping every component into one SUT | Hard to determine oracles, owners, and defect root causes | Split scope by test level and interaction boundary |
+| Writing "out of scope" without rationale | Risks are hidden and no one takes ownership | Record impact, risk owner, and alternative evidence |
+| Mistaking mocks for real integration | Passing results create false confidence | Clearly state simulated behavior and required follow-up tests |
+| Not identifying contract owners | Integration defects bounce back and forth between teams | Assign provider, consumer, and business flow owners |
+| Not updating diagrams when architecture changes | Test suites no longer reflect the product | Tie scope reviews to architecture change and release processes |
+| Ignoring environment and data | Defects are hard to reproduce or results are unrepresentative | Version-control configuration, data, and execution conditions |
 
-Khi có thay đổi, hãy đánh giá tác động theo chuỗi: thành phần thay đổi → hợp đồng bị ảnh hưởng → hành trình nghiệp vụ liên quan → kịch bản và dữ liệu cần cập nhật → bằng chứng cần thu thập. Cách truy vết này giúp điều chỉnh phạm vi có kiểm soát thay vì mở rộng toàn bộ bộ kiểm thử sau mỗi thay đổi nhỏ.
+When a change occurs, assess impact along the chain: changed component → affected contracts → related business journeys → scenarios and data needing updates → evidence to collect. This traceability enables controlled scope adjustments rather than expanding the entire test suite after every minor change.
 
-## 8. Mẫu tuyên bố phạm vi kiểm thử
+## 8. Test Scope Statement Template
 
-Một tuyên bố ngắn, có cấu trúc giúp các bên thống nhất trước khi thực thi. Có thể dùng mẫu sau và điền thông tin của sản phẩm:
+A short, structured statement helps stakeholders align before execution. You can use the following template and fill in product details:
 
 ~~~text
-Mục tiêu xác nhận:
-Hành trình / khả năng nghiệp vụ:
+Validation objective:
+Business journey / capability:
 
 SUT:
-Thành phần trong phạm vi trực tiếp:
-Các ranh giới API / event / dữ liệu cần xác nhận:
+Components directly in scope:
+API / event / data boundaries to validate:
 
-Phụ thuộc bên ngoài:
-Cách xác nhận phụ thuộc (contract / stub / sandbox / live):
-Các thành phần ngoài phạm vi:
-Lý do và rủi ro còn lại:
+External dependencies:
+Dependency validation approach (contract / stub / sandbox / live):
+Components out of scope:
+Rationale and residual risks:
 
-Chủ sở hữu thành phần:
-Chủ sở hữu hợp đồng:
-Chủ sở hữu môi trường và dữ liệu:
+Component owner:
+Contract owner:
+Environment and data owner:
 
-Môi trường và phiên bản:
-Dữ liệu kiểm thử và cách dọn dẹp:
-Tiêu chí chấp nhận / quality gate:
-Bằng chứng cần lưu:
-Điều kiện xem xét lại phạm vi:
+Environment and version:
+Test data and cleanup approach:
+Acceptance criteria / quality gate:
+Evidence to retain:
+Conditions for revisiting scope:
 ~~~
 
-Tuyên bố này nên được thống nhất bởi chủ sản phẩm, QA, kiến trúc, phát triển và vận hành khi họ cùng chịu trách nhiệm cho kết quả. Nếu một thành phần chưa có chủ sở hữu rõ ràng, cần ghi nhận đây là khoảng trống trách nhiệm trước khi dựa vào thành phần đó làm điều kiện phát hành.
+This statement should be agreed upon by the product owner, QA, architecture, development, and operations when they share responsibility for outcomes. If a component has no clear owner, record this as an accountability gap before relying on that component as a release condition.
 
-## 9. Checklist trước khi chốt ranh giới
+## 9. Checklist Before Finalizing Boundaries
 
-- [ ] Mục tiêu người dùng và hành trình nghiệp vụ cần xác nhận đã được mô tả cụ thể.
-- [ ] SUT được định nghĩa cho từng cấp độ kiểm thử.
-- [ ] Sơ đồ ngữ cảnh có tác nhân, hệ thống nội bộ, phụ thuộc bên ngoài và luồng tương tác chính.
-- [ ] Các thành phần nội bộ được phân rã đến mức đủ để xác định trách nhiệm và oracle.
-- [ ] Ranh giới kỹ thuật, ranh giới tin cậy và ranh giới tổ chức đã được xem xét.
-- [ ] Mỗi thành phần có chủ sở hữu về mã nguồn, hợp đồng, dữ liệu hoặc vận hành phù hợp.
-- [ ] Phụ thuộc bên ngoài có cách xác nhận rõ ràng và giới hạn bằng chứng được ghi nhận.
-- [ ] Thành phần ngoài phạm vi có lý do, tác động và chủ sở hữu rủi ro.
-- [ ] Môi trường, cấu hình, dữ liệu và danh tính kiểm thử đã được xác định.
-- [ ] Các kịch bản được gắn với thành phần, điểm tích hợp và tiêu chí chấp nhận.
-- [ ] Có cách thu thập log, metric, trace và kết quả để tái hiện lỗi.
-- [ ] Có điều kiện rà soát lại phạm vi khi yêu cầu hoặc kiến trúc thay đổi.
+- [ ] User goals and business journeys to validate are concretely described.
+- [ ] The SUT is defined for each test level.
+- [ ] The context diagram includes actors, internal systems, external dependencies, and primary interaction flows.
+- [ ] Internal components are decomposed enough to define responsibilities and oracles.
+- [ ] Technical, trust, and organizational boundaries have been reviewed.
+- [ ] Each component has an appropriate owner for source code, contracts, data, or operations.
+- [ ] External dependencies have a clear validation approach and recorded evidence limits.
+- [ ] Out-of-scope components have rationale, impact, and a risk owner.
+- [ ] Environment, configuration, data, and test identities are defined.
+- [ ] Scenarios are linked to components, integration points, and acceptance criteria.
+- [ ] Mechanisms exist to collect logs, metrics, traces, and results to reproduce defects.
+- [ ] Conditions exist to re-review scope when requirements or architecture change.
 
-Khi hoàn tất các bước này, nhóm có thể giải thích rõ hệ thống nào đang được xác nhận, tương tác nào được kiểm thử, ai chịu trách nhiệm cho từng ranh giới và phần nào còn là rủi ro chưa được chứng minh. Đó là nền tảng để chiến lược validation testing có phạm vi thực tế, có thể truy vết và hỗ trợ quyết định phát hành.
+Once these steps are complete, the team can clearly explain which system is being validated, which interactions are tested, who is responsible for each boundary, and what remains as unproven risk. That is the foundation for a validation testing strategy with realistic, traceable scope that supports release decisions.

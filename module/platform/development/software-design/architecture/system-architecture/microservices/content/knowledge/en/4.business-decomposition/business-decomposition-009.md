@@ -1,127 +1,127 @@
-# Phân biệt bounded context với đơn vị triển khai dịch vụ
+# Distinguishing a Bounded Context from a Service Deployment Unit
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi phân rã một hệ thống thành Microservices, rất dễ nghe quy tắc “mỗi bounded context là một microservice”. Quy tắc này có thể là **điểm khởi đầu để suy nghĩ**, nhưng không phải định nghĩa hay bắt buộc của Domain-Driven Design (DDD). Hai khái niệm trả lời **hai câu hỏi khác nhau**:
+When decomposing a system into Microservices, it is easy to hear the rule "every bounded context is one microservice". That rule can be a **starting point for thinking**, yet it is neither a definition nor a mandate of Domain-Driven Design (DDD). The two concepts answer **two different questions**:
 
-- **Bounded context:** Trong phạm vi nào một mô hình nghiệp vụ, thuật ngữ và các quy tắc của nó có ý nghĩa nhất quán?
-- **Đơn vị triển khai dịch vụ:** Phần mềm nào có thể được đóng gói, phát hành, chạy, mở rộng, giám sát và khôi phục như một đơn vị vận hành?
+- **Bounded context:** Within what scope do a business model, its terminology, and its rules hold consistent meaning?
+- **Service deployment unit:** Which software artifact can be packaged, released, run, scaled, monitored, and recovered as a single operational unit?
 
-Một bounded context là **ranh giới ngữ nghĩa và mô hình**. Một đơn vị triển khai là **ranh giới kỹ thuật và vận hành**. Chúng thường nên được điều chỉnh để hỗ trợ nhau, nhưng không đương nhiên trùng nhau theo tỷ lệ 1:1.
+A bounded context is a **semantic and model boundary**. A deployment unit is a **technical and operational boundary**. They should generally be aligned to support each other, yet they do not automatically correspond 1:1.
 
-Sau bài này, bạn có thể:
-- Định nghĩa bounded context và phân biệt nó với subdomain, aggregate, module và microservice.
-- Giải thích vì sao một bounded context có thể được triển khai cùng các context khác hoặc bởi nhiều tiến trình/thành phần.
-- Nhận diện ranh giới nghiệp vụ trước khi chọn hình thức đóng gói, repository và triển khai.
-- Đánh giá một quyết định tách dịch vụ dựa trên tính tự chủ, quyền sở hữu dữ liệu, nhu cầu scale, giao dịch và chi phí phân tán.
-- Tránh biến một mô hình nghiệp vụ chưa rõ ranh giới thành hệ thống phân tán phụ thuộc chặt.
+After this lesson, you will be able to:
+- Define a bounded context and distinguish it from a subdomain, aggregate, module, and microservice.
+- Explain why one bounded context may be deployed alongside other contexts or across multiple processes/components.
+- Identify business boundaries before selecting packaging, repository, and deployment topologies.
+- Evaluate a service-extraction decision based on autonomy, data ownership, scaling needs, transactions, and distributed overhead.
+- Avoid turning an ill-defined business model into a tightly coupled distributed system.
 
-## 1. Hai loại ranh giới cùng xuất hiện trong kiến trúc
+## 1. Two Kinds of Boundaries Coexisting in Architecture
 
-Hãy tưởng tượng một nền tảng thương mại có chức năng sản phẩm, đặt hàng, kho, thanh toán và vận chuyển.
+Imagine an e-commerce platform with product catalog, ordering, warehouse, payments, and shipping functions.
 
-Ở mức nghiệp vụ, từ “sản phẩm” có thể mang nhiều nghĩa:
+At the business level, the word "product" can carry several meanings:
 
-- Bộ phận quản lý danh mục xem sản phẩm như thông tin mô tả, hình ảnh, thuộc tính, trạng thái xuất bản.
-- Bộ phận bán hàng quan tâm sản phẩm nào được phép đặt, giá đã chốt, các điều kiện khuyến mại.
-- Bộ phận kho quan tâm SKU, vị trí lưu trữ, tồn khả dụng, số lượng đã giữ.
-- Bộ phận vận chuyển quan tâm trọng lượng, kích thước và điều kiện giao hàng.
+- Merchandising views a product as descriptions, images, attributes, and publication status.
+- Sales cares about which products can be ordered, locked prices, and promotion conditions.
+- Warehouse cares about SKUs, bin locations, available stock, and reserved quantities.
+- Shipping cares about weight, dimensions, and handling constraints.
 
-Nếu ép tất cả vào một lớp Product chung cho mọi chức năng, trường dữ liệu và quy tắc sẽ nhanh chóng xung đột. Đây là vấn đề về **mô hình nghiệp vụ**. DDD giúp xác định các bounded context như Catalog, Ordering, Inventory, Shipping; mỗi context có mô hình đúng với nhu cầu của nó.
+Forcing everything into one shared `Product` class across all features quickly causes field and rule conflicts. This is a **business modeling** problem. DDD helps identify bounded contexts such as Catalog, Ordering, Inventory, and Shipping, each with a model tailored to its needs.
 
-Sau khi xác định ranh giới này, đội ngũ mới cân nhắc **triển khai**:
+Only after identifying these boundaries does the team weigh **deployment**:
 
-- Có thể đóng gói cả bốn context trong một ứng dụng modular monolith.
-- Có thể triển khai từng context thành dịch vụ độc lập.
-- Có thể tạm triển khai Catalog và Pricing cùng một đơn vị, còn Ordering và Inventory thành đơn vị khác.
-- Có thể triển khai một context qua API, worker và bộ xử lý sự kiện riêng nhưng vẫn quản lý cùng một mô hình, trách nhiệm nghiệp vụ và quy tắc nhất quán.
+- Package all four contexts inside one modular monolith application.
+- Deploy each context as an independent service.
+- Temporarily deploy Catalog and Pricing together as one unit, while deploying Ordering and Inventory separately.
+- Deploy a single context via separate API, worker, and event-processor executables while governing one shared model, business responsibility, and consistent rule set.
 
-Các phương án triển khai khác nhau không tự đổi nghĩa của thuật ngữ “sản phẩm” trong từng context.
+Different deployment choices do not alter what "product" means inside each context.
 
 ~~~text
-GÓC NHÌN MÔ HÌNH NGHIỆP VỤ
+BUSINESS MODEL VIEW
 +----------------+  +----------------+  +----------------+
 | Catalog        |  | Ordering       |  | Inventory      |
 | Product        |  | OrderLine      |  | StockItem      |
 | attributes     |  | price snapshot |  | available qty  |
 +----------------+  +----------------+  +----------------+
-           Ranh giới bounded context
+           Bounded context boundaries
 
-GÓC NHÌN TRIỂN KHAI (một phương án)
+DEPLOYMENT VIEW (one option)
 +---------------------------------------------------------+
-| Ứng dụng Spring Boot: modular monolith                   |
+| Spring Boot app: modular monolith                       |
 | [Catalog module] [Ordering module] [Inventory module]   |
 +---------------------------------------------------------+
-            Một artifact / một lịch deploy
+            One artifact / one deploy schedule
 
-GÓC NHÌN TRIỂN KHAI (phương án khác)
+DEPLOYMENT VIEW (another option)
 +----------------+  +----------------+  +----------------+
 | Catalog API    |  | Ordering API   |  | Inventory API  |
 | Deploy A       |  | Deploy B       |  | Deploy C       |
 +----------------+  +----------------+  +----------------+
-      Các đơn vị có thể triển khai độc lập
+          Independently deployable units
 ~~~
 
-**Điểm cốt lõi:** số bounded context phản ánh sự khác biệt mô hình nghiệp vụ; số đơn vị triển khai phản ánh lựa chọn tổ chức mã, runtime, ownership và vận hành. Không nên dùng một con số để suy ra con số kia.
+**Core point:** the number of bounded contexts reflects differences in business models; the number of deployment units reflects choices in code organization, runtime, ownership, and operations. Never derive one number mechanically from the other.
 
-## 2. Bounded context là gì?
+## 2. What Is a Bounded Context?
 
-Trong Domain-Driven Design, **bounded context** xác định phạm vi mà một mô hình miền (domain model) và ngôn ngữ chung (ubiquitous language) được dùng với ý nghĩa nhất quán. Bên trong context, các từ, quy tắc, quan hệ và bất biến nghiệp vụ phải được hiểu theo một mô hình được thống nhất giữa người làm nghiệp vụ và người phát triển.
+In Domain-Driven Design, a **bounded context** defines the boundary within which a domain model and ubiquitous language carry consistent meaning. Inside the context, words, rules, relationships, and business invariants must follow one model agreed upon by business practitioners and developers.
 
-Ví dụ “Order”:
-- Trong Ordering, Order là yêu cầu mua hàng của khách, chứa dòng hàng, giá đã chốt và trạng thái đặt.
-- Trong Fulfillment, Order có thể được biểu diễn như yêu cầu chuẩn bị giao hàng, ưu tiên phân bổ kiện và tiến độ xử lý.
-- Trong Billing, một đơn được quan tâm ở góc độ nghĩa vụ thanh toán, hóa đơn và đối soát.
+Example of "Order":
+- In Ordering, `Order` is a customer purchase request containing line items, locked prices, and placement status.
+- In Fulfillment, `Order` may be modeled as a fulfillment instruction, parcel allocation priority, and picking progress.
+- In Billing, an order matters in terms of payment obligations, invoices, and reconciliation.
 
-Cùng một danh từ ngoài đời, nhưng các context có thể có **entity, value object, hành vi, trạng thái và vòng đời** khác nhau. Ranh giới này giúp từng mô hình không phải gánh mọi nghĩa của cùng một thuật ngữ.
+Despite sharing the same real-world noun, contexts can have distinct **entities, value objects, behaviors, states, and lifecycles**. This boundary keeps any single model from carrying every possible meaning of a word.
 
-### 2.1. Bounded context bao gồm những gì?
+### 2.1. What Does a Bounded Context Encompass?
 
-Một bounded context có thể xác định:
-1. **Ngôn ngữ chung:** thuật ngữ nào được sử dụng và được định nghĩa thế nào.
-2. **Mô hình và quy tắc:** entity, value object, aggregate, domain service, invariant thuộc phạm vi nào.
-3. **Trách nhiệm:** hành vi nghiệp vụ nào context thực hiện và quyết định.
-4. **Hợp đồng với context khác:** dữ liệu, command, event, API và phép chuyển đổi ngữ nghĩa.
-5. **Quyền sở hữu mô hình:** nhóm hoặc người nào chịu trách nhiệm giải thích và phát triển quy tắc.
+A bounded context defines:
+1. **Ubiquitous language:** which terms are used and what they mean.
+2. **Model and rules:** which entities, value objects, aggregates, domain services, and invariants sit in scope.
+3. **Responsibilities:** which business behaviors the context executes and decides.
+4. **Contracts with other contexts:** data, commands, events, APIs, and semantic translations.
+5. **Model ownership:** which team or person owns explaining and evolving the rules.
 
-Một bounded context **không được định nghĩa** bởi tên thư mục, hostname, bảng database, repository Git, container Docker hay số lượng pod Kubernetes. Chúng là cách triển khai có thể giúp bảo vệ ranh giới, nhưng không tạo ra ranh giới ngữ nghĩa nếu mô hình vẫn trộn lẫn.
+A bounded context is **not defined** by directory names, hostnames, database tables, Git repositories, Docker containers, or Kubernetes pod counts. Those mechanisms can help enforce boundaries, but they do not create semantic boundaries if models remain entangled.
 
-### 2.2. Bounded context không đồng nghĩa subdomain
+### 2.2. Bounded Context Is Not Subdomain
 
-**Subdomain** là một phần của không gian vấn đề kinh doanh: ví dụ quản lý danh mục, quản lý tồn kho, vận hành thanh toán. Nó trả lời: tổ chức cần giải quyết loại vấn đề gì?
+A **subdomain** is part of the business problem space—such as catalog management, inventory management, or payment operations. It answers: what kind of problem must the organization solve?
 
-**Bounded context** là ranh giới áp dụng một mô hình để giải quyết một phạm vi vấn đề: nó trả lời mô hình nào được dùng, với ngữ nghĩa và hợp đồng nào.
+A **bounded context** is the boundary where a model is applied to solve a problem scope: it answers which model applies, with what semantics and contracts.
 
-Một subdomain có thể dẫn đến một bounded context, nhiều bounded context, hoặc được mô hình hóa theo cách khác tùy độ phức tạp và nhu cầu. Ngược lại, một bounded context có thể hỗ trợ nhiều hoạt động liên quan của một subdomain khi chúng chia sẻ ngôn ngữ và mô hình đủ nhất quán.
+One subdomain may yield one bounded context, multiple bounded contexts, or be modeled differently depending on complexity and need. Conversely, one bounded context may support multiple related activities of a subdomain when they share a sufficiently cohesive language and model.
 
-Không nên coi danh sách phòng ban hoặc menu chức năng là sơ đồ bounded context hoàn chỉnh.
+Never mistake a department list or UI navigation menu for a complete bounded context map.
 
-### 2.3. Bounded context không đồng nghĩa aggregate
+### 2.3. Bounded Context Is Not Aggregate
 
-**Aggregate** là ranh giới nhất quán và truy cập dữ liệu bên trong một domain model, thường tập trung quanh aggregate root. Ví dụ trong Ordering có thể có Order aggregate bảo vệ quy tắc chuyển trạng thái đơn hàng.
+An **aggregate** is a consistency and data-access boundary inside a domain model, typically centered around an aggregate root. For example, Ordering may contain an `Order` aggregate enforcing order status transition rules.
 
-Một bounded context thường chứa nhiều aggregate, service và value object. Quy tắc “mỗi aggregate thành một microservice” thường tạo các dịch vụ quá nhỏ, làm các luồng nghiệp vụ trở thành chuỗi request mạng và transaction phân tán.
+One bounded context typically holds multiple aggregates, domain services, and value objects. The heuristic "one aggregate per microservice" routinely produces overly granular services, turning business flows into chains of network calls and distributed transactions.
 
-### 2.4. Bounded context không đồng nghĩa một nhóm phát triển
+### 2.4. Bounded Context Is Not a Development Team
 
-Ranh giới mô hình thường cần ownership rõ ràng; một nhóm có thể sở hữu một hoặc vài context. Nhưng số context không bắt buộc bằng số team. Cấu trúc tổ chức giúp vận hành ranh giới, không thay thế việc tìm hiểu nghiệp vụ.
+Model boundaries usually benefit from clear ownership; one team can own one or several contexts. Yet context count does not have to equal team count. Organizational structure helps operate boundaries rather than replacing domain discovery.
 
-## 3. Đơn vị triển khai dịch vụ là gì?
+## 3. What Is a Service Deployment Unit?
 
-Một **đơn vị triển khai** là phần mềm có vòng đời phát hành và vận hành xác định: xây dựng artifact, cấu hình, release, rollback, restart, scale và theo dõi.
+A **deployment unit** is a software artifact with a defined release and operational lifecycle: building an artifact, configuring, releasing, rolling back, restarting, scaling, and monitoring.
 
-Trong Microservices, mỗi dịch vụ thường có khả năng triển khai độc lập tương đối và có trách nhiệm nghiệp vụ rõ. Ví dụ:
-- ordering-service được build thành một container image.
-- Có pipeline CI/CD và lịch phát hành riêng.
-- Có cấu hình, health check, metrics, logs và cảnh báo riêng.
-- Có chính sách scale, rollback và giới hạn tài nguyên riêng.
-- Cung cấp API hoặc event contract để các dịch vụ khác tương tác.
+In Microservices, each service typically enjoys relative deployment independence alongside clear business responsibility. For example:
+- `ordering-service` builds into a container image.
+- Has its own CI/CD pipeline and release cadence.
+- Has dedicated configuration, health checks, metrics, logs, and alerts.
+- Has independent scaling, rollback, and resource limits.
+- Exposes APIs or event contracts for other services to interact with.
 
-Một đơn vị triển khai có thể là JAR Spring Boot, container image, serverless function, worker hoặc bộ tiến trình có bản phát hành được điều phối. Khi thảo luận phải nói rõ **đơn vị nào được phát hành độc lập**.
+A deployment unit may be a Spring Boot JAR, container image, serverless function, worker, or coordinated set of processes sharing a release. In discussions, specify clearly **which unit deploys independently**.
 
-### 3.1. Một deployment không phải một runtime instance
+### 3.1. One Deployment Is Not One Runtime Instance
 
-Giả sử một Spring Boot service chạy thành 5 pod:
+Suppose a Spring Boot service runs across 5 pods:
 
 ~~~text
                Load Balancer
@@ -130,45 +130,45 @@ Giả sử một Spring Boot service chạy thành 5 pod:
             |       |       |
           Pod 1   Pod 2   Pod 3
           Pod 4   Pod 5
-           Cùng image, cùng service identity
+         Same image, same service identity
 ~~~
 
-Năm pod là năm instance, không phải năm bounded context. Việc scale nhiều replica cùng một artifact cũng không tạo thêm năm microservice khác nhau.
+Five pods are five instances, not five bounded contexts. Scaling replicas of the same artifact does not create five distinct microservices.
 
-Tương tự, một Kubernetes Deployment hoặc một executable là công cụ vận hành; nó không tự cho biết giới hạn nghiệp vụ của mô hình bên trong.
+Likewise, a Kubernetes Deployment or executable binary is an operational construct; it says nothing by itself about the business scope of the model inside.
 
-### 3.2. Triển khai độc lập có nghĩa gì?
+### 3.2. What Does Independent Deployment Mean?
 
-Một dịch vụ được coi là có khả năng triển khai độc lập khi thay đổi của nó không thường xuyên buộc các đơn vị khác phát hành đồng thời để giữ hệ thống hoạt động đúng. Để đạt điều đó cần:
-- Hợp đồng API/event tương thích giữa phiên bản cũ và mới.
-- Ranh giới và quyền sở hữu dữ liệu đủ độc lập.
-- Quy trình database migration an toàn, ví dụ expand/contract khi thay schema.
-- Observability, rollback và xử lý lỗi khi đối tác chậm hoặc không khả dụng.
-- Tránh chia sẻ mô hình domain nội bộ thành thư viện bắt mọi service cập nhật đồng loạt.
+A service is independently deployable when changes to it rarely force other units to release simultaneously to keep the system working properly. Achieving this requires:
+- Backward- and forward-compatible API/event contracts between versions.
+- Sufficiently independent data boundaries and ownership.
+- Safe database migration practices, such as expand/contract for schema changes.
+- Observability, rollback capability, and graceful handling when peers are slow or unavailable.
+- Avoiding shared internal domain model libraries that force lockstep upgrades across services.
 
-Chia một chương trình thành ba JAR nhưng luôn deploy cả ba cùng lúc **chưa chắc** mang lại lợi ích độc lập của Microservices.
+Splitting a program into three JARs while always deploying all three together **does not** deliver Microservices independence.
 
-## 4. So sánh trực tiếp hai khái niệm
+## 4. Direct Comparison of the Two Concepts
 
-| Câu hỏi | Bounded context | Đơn vị triển khai dịch vụ |
+| Question | Bounded context | Service deployment unit |
 | --- | --- | --- |
-| Thuộc lớp nào? | Thiết kế miền, mô hình và ngữ nghĩa | Runtime, đóng gói và vận hành |
-| Mục đích chính | Tránh xung đột ý nghĩa; bảo vệ quy tắc miền | Phát hành, scale, cô lập và quản lý vòng đời |
-| Ranh giới được phát hiện bằng | Khác biệt từ vựng, trách nhiệm, quy tắc, invariant và tương tác | Nhu cầu release, tải, độ sẵn sàng, team, hạ tầng và chi phí |
-| Ví dụ về thành phần | Catalog, Ordering, Inventory với mô hình riêng | catalog-api.jar, ordering-worker image, payment-service |
-| Cần mạng để tương tác không? | Không: context có thể ở cùng process | Có nếu các deploy nói chuyện với nhau qua mạng; nội bộ deploy không cần |
-| Một bên đổi thì bên kia bắt buộc đổi? | Không | Không |
-| Có bắt buộc sở hữu DB độc lập? | Cần sở hữu logic và dữ liệu được quy định rõ; không nhất thiết DB vật lý riêng | Có thể chọn database riêng để tự chủ; chi tiết tùy kiến trúc |
-| Bao nhiêu là “đúng”? | Số lượng được tìm ra từ mô hình miền | Số lượng được chọn từ nhu cầu vận hành |
-| Sai lầm điển hình | Dùng một domain model chung cho mọi nghĩa | Tách rất nhiều service nhưng phải deploy đồng loạt |
+| Which layer? | Domain design, modeling, and semantics | Runtime, packaging, and operations |
+| Primary purpose | Prevent meaning conflicts; protect domain rules | Release, scale, isolate, and manage lifecycle |
+| How boundaries are discovered | Differences in vocabulary, responsibilities, rules, invariants, and interactions | Release cadence, load, availability, team, infra, and cost needs |
+| Example artifacts | Catalog, Ordering, Inventory with distinct models | `catalog-api.jar`, `ordering-worker` image, `payment-service` |
+| Requires network to interact? | No: contexts can share a process | Yes across separate deployments; no within the same deployment |
+| Changing one forces changing the other? | No | No |
+| Must own a separate DB? | Must own explicit logic and data rules; not necessarily separate physical DB | May choose dedicated database for autonomy; details depend on architecture |
+| How many is "right"? | Discovered from the domain model | Chosen from operational needs |
+| Typical mistake | Sharing one domain model across all meanings | Splitting into many services yet deploying in lockstep |
 
-Hai ranh giới tạo thành **hai trục thiết kế tương đối độc lập**. Căn chỉnh chúng giúp giảm coupling; ép chúng trùng nhau bất kể bối cảnh có thể tạo ra hệ thống tốn kém.
+These two boundaries form **two relatively independent design axes**. Aligning them reduces coupling; forcing them to match blindly regardless of context can build an expensive system.
 
-## 5. Các cách ánh xạ bounded context vào đơn vị triển khai
+## 5. Ways to Map Bounded Contexts to Deployment Units
 
-### 5.1. Một bounded context → một dịch vụ độc lập
+### 5.1. One Bounded Context → One Independent Service
 
-Đây là mô hình thường được đề xuất khi ranh giới miền rõ, nhóm sở hữu đủ năng lực, dữ liệu có thể quản lý độc lập và các bên cần vòng đời phát hành khác nhau.
+This pattern is commonly recommended when domain boundaries are clear, the owning team is capable, data can be managed independently, and release cadences differ.
 
 ~~~text
 [Catalog BC]  ----> [catalog-service]
@@ -176,23 +176,23 @@ Hai ranh giới tạo thành **hai trục thiết kế tương đối độc l�
 [Inventory BC]----> [inventory-service]
 ~~~
 
-**Thuận lợi:**
-- Dễ gắn một model owner với một service owner.
-- Quy tắc và dữ liệu của một miền ít bị can thiệp trực tiếp từ nơi khác.
-- Có thể version, deploy, scale và quan sát theo từng năng lực.
-- Dễ phân tích điều gì thuộc về ai khi xảy ra sự cố.
+**Advantages:**
+- Easy to align one model owner with one service owner.
+- Domain rules and data face minimal direct interference from elsewhere.
+- Can version, deploy, scale, and observe per capability.
+- Clearer accountability during incidents.
 
-**Chi phí và giới hạn:**
-- Tương tác xuyên context thường là tương tác mạng.
-- Giao dịch liên miền cần thiết kế nhất quán, idempotency và xử lý lỗi từng phần.
-- Tăng số pipeline, cấu hình, cảnh báo và hạ tầng.
-- Có nguy cơ tách quá sớm khi hiểu biết về mô hình còn đang thay đổi.
+**Costs and limits:**
+- Cross-context interactions become network calls.
+- Cross-domain workflows require consistency, idempotency, and partial-failure design.
+- Multiplies pipelines, configs, alerts, and infrastructure.
+- Risk of premature extraction while model understanding is still shifting.
 
-**Kết luận cho trường hợp này:** ánh xạ 1:1 là một lựa chọn thuận tiện nếu điều kiện phù hợp, **không phải điều kiện để một context được công nhận là bounded context**.
+**Takeaway for this case:** a 1:1 mapping is a convenient option under the right conditions, **not a prerequisite for recognizing a bounded context**.
 
-### 5.2. Nhiều bounded context → một đơn vị triển khai
+### 5.2. Multiple Bounded Contexts → One Deployment Unit
 
-Một ứng dụng modular monolith có thể chứa nhiều context với package/module và API rõ ràng:
+A modular monolith can host multiple contexts with explicit packages/modules and APIs:
 
 ~~~text
                     One deployable
@@ -209,106 +209,106 @@ Một ứng dụng modular monolith có thể chứa nhiều context với packa
 | | own model      | | own model      |             |
 | +----------------+ +----------------+             |
 +----------------------------------------------------+
-                     Một pipeline
+                     One pipeline
 ~~~
 
-Điều kiện để cách này có giá trị:
-- Các context không dùng chung bừa bãi entity và bảng dữ liệu.
-- Module có API công khai rõ; các module khác không truy cập trực tiếp repository nội bộ.
-- Có kiểm thử bảo vệ ranh giới phụ thuộc.
-- Có ownership cho quy tắc và dữ liệu dù cùng repository.
-- Các context có nhịp release tương tự nên một deployment chưa gây cản trở lớn.
+Conditions for this approach to work well:
+- Contexts do not promiscuously share entities and tables.
+- Modules expose explicit public APIs; other modules never access internal repositories directly.
+- Automated tests enforce dependency boundaries.
+- Clear rule and data ownership despite sharing a repository.
+- Contexts share a similar release cadence so one deployment causes little friction.
 
-**Ưu điểm:** giao tiếp nội bộ nhanh; giao dịch cục bộ có thể đơn giản hơn khi phạm vi nghiệp vụ cho phép; chi phí vận hành thấp; dễ refactor ranh giới khi sản phẩm còn biến động.
+**Pros:** fast in-process calls; simpler local transactions where business scope permits; low operational overhead; easy boundary refactoring while products evolve.
 
-**Nhược điểm:** release, resource envelope và mức cô lập lỗi bị chia sẻ. Nếu một context cần phát hành hàng giờ hoặc chịu tải rất khác, phải cân nhắc tách deploy.
+**Cons:** shared release schedule, resource envelope, and fault isolation. If one context needs hourly deploys or vastly different scaling, consider splitting deployments.
 
-**Quan trọng:** gom nhiều context vào một deployment không có nghĩa gộp chúng thành một mô hình duy nhất. Chúng vẫn là các bounded context khác nhau nếu có ngôn ngữ và luật riêng được bảo vệ thực tế.
+**Important:** placing multiple contexts in one deployment does not mean collapsing them into one model. They remain distinct bounded contexts whenever separate languages and rules are actively preserved.
 
-### 5.3. Một bounded context → nhiều thành phần triển khai
+### 5.3. One Bounded Context → Multiple Deployment Components
 
-Đôi khi một mô hình nghiệp vụ cần nhiều quá trình chạy hoặc chu kỳ mở rộng khác nhau:
+Sometimes a single business model requires multiple runtime processes or scaling profiles:
 
 ~~~text
                      Ordering BC
-               Một mô hình và một owner
+               One model and one owner
                           |
         +-----------------+-------------------+
         |                 |                   |
   ordering-api      order-worker        order-projector
-  tiếp nhận lệnh    xử lý tác vụ nền     cập nhật read model
+  handles commands  background jobs     updates read models
   Deploy A          Deploy B            Deploy C
 ~~~
 
-Ba thành phần có thể phục vụ **cùng bounded context Ordering** nhưng khác nhu cầu tài nguyên, độ trễ hoặc cách kích hoạt công việc. Chúng cần thỏa thuận rõ về ownership của domain rule, trạng thái và sơ đồ dữ liệu.
+All three components can serve the **same Ordering bounded context** while having different resource profiles, latency requirements, or trigger mechanisms. They must maintain clear agreement on domain rule ownership, states, and data schemas.
 
-Có hai trường hợp cần phân biệt:
+Distinguish two situations:
 
-1. **Nhiều replica/thành phần của một dịch vụ logic:** ví dụ API và worker cùng dùng một mô hình do một đội sở hữu, có thể được phát hành điều phối. Đây không đương nhiên là nhiều microservice độc lập.
-2. **Nhiều microservice thực sự trong một context:** có thể tách đơn vị deploy vì tải hoặc công nghệ, nhưng vẫn cần tránh tách một bất biến phải giao dịch nguyên tử qua ranh giới mạng khi không cần thiết. Cách chia đó phải được biện minh bằng nhu cầu vận hành và hợp đồng rõ ràng.
+1. **Multiple components/processes of one logical service:** e.g., an API and worker sharing one model owned by one team, released coherently. These are not automatically separate independent microservices.
+2. **Multiple true microservices within one context:** deployments may split for load or technology reasons, while avoiding splitting an atomic invariant across network boundaries unnecessarily. Such splits must be justified by operational needs and clear contracts.
 
-Nếu các nhóm bắt đầu có ngôn ngữ, quy tắc và dữ liệu độc lập thật sự, đó có thể là tín hiệu mô hình cần được nhận diện thành nhiều bounded context mới. Không mặc định điều này chỉ từ số container.
+If components begin developing genuinely independent languages, rules, and data, that may signal new bounded contexts emerging. Never assume that solely from container counts.
 
-### 5.4. Ánh xạ nhiều-nhiều và thay đổi theo thời gian
+### 5.4. Many-to-Many Mappings and Evolution Over Time
 
-Trong một hệ thống lớn, mapping có thể thay đổi qua từng giai đoạn: ban đầu nhiều context trong một monolith, sau đó tách một context có yêu cầu scale đặc thù, trong khi context khác vẫn chung deployment. Một context có thể có nhiều worker hoặc projector nhưng không cần phát triển thành hàng chục microservice nghiệp vụ.
+In large systems, mappings shift across stages: initially multiple contexts inside a monolith, later extracting a context with unique scaling demands while others remain together. One context may run multiple workers or projectors without fracturing into dozens of business microservices.
 
-Sơ đồ ranh giới nghiệp vụ vì vậy nên được duy trì **riêng** với sơ đồ runtime/deployment. Khi chuyển cách triển khai, không được ngầm đổi semantic contract.
+Therefore, maintain the business boundary map **separately** from the runtime/deployment diagram. Changing deployment topology must never silently alter semantic contracts.
 
-## 6. Ví dụ xuyên suốt: nền tảng thương mại điện tử
+## 6. End-to-End Example: E-Commerce Platform
 
-Giả sử doanh nghiệp có các nhu cầu:
-- Tạo và xuất bản danh mục sản phẩm.
-- Tính giá theo chính sách khuyến mại và vùng bán.
-- Nhận và xác nhận đơn hàng.
-- Giữ tồn kho, điều chỉnh số lượng khả dụng.
-- Thu tiền, hoàn tiền và đối soát.
-- Xếp kiện và theo dõi vận chuyển.
+Suppose a business needs to:
+- Create and publish a product catalog.
+- Calculate prices by promotion rules and sales regions.
+- Accept and confirm orders.
+- Reserve stock and adjust available quantities.
+- Collect payments, issue refunds, and reconcile.
+- Pack parcels and track shipments.
 
-### 6.1. Tách ngữ nghĩa trước
+### 6.1. Separate Semantics First
 
-| Context | Khái niệm nổi bật | Quy tắc sở hữu | Không nên nhầm với |
+| Context | Prominent concepts | Owned rules | Do not confuse with |
 | --- | --- | --- | --- |
-| Catalog | Product, Category, Publication | Điều kiện sản phẩm được hiển thị | SKU tồn kho |
-| Pricing | PriceQuote, DiscountPolicy | Tính báo giá theo chính sách | Giá đã chốt của dòng đơn |
-| Ordering | Order, OrderLine, OrderStatus | Quy tắc đặt/chuyển trạng thái đơn | Đơn giao hàng |
-| Inventory | StockItem, Reservation | Không giữ quá số tồn khả dụng | Product description |
-| Payments | PaymentAttempt, Settlement, Refund | Trạng thái thu tiền và hoàn tiền | Trạng thái đơn mua hàng |
-| Shipping | Shipment, Parcel, TrackingEvent | Quy trình giao và theo dõi | Trạng thái thanh toán |
+| Catalog | Product, Category, Publication | Visibility and catalog publishing rules | Warehouse stock SKUs |
+| Pricing | PriceQuote, DiscountPolicy | Quote calculation by policy | Locked price on an order line |
+| Ordering | Order, OrderLine, OrderStatus | Order placement and status rules | Delivery shipment |
+| Inventory | StockItem, Reservation | Never reserve past available stock | Product description |
+| Payments | PaymentAttempt, Settlement, Refund | Capture and refund state | Order fulfillment status |
+| Shipping | Shipment, Parcel, TrackingEvent | Delivery and tracking workflow | Payment status |
 
-Tên trong bảng là **một mô hình minh họa**, không phải mẫu bắt buộc của mọi tổ chức. Cần xác minh qua nghiệp vụ thật, event storming, phản hồi từ domain expert và lịch sử thay đổi.
+Names in this table represent **one illustrative model**, not a universal template. Validate against real business rules, event storming, domain experts, and change history.
 
-Chẳng hạn Catalog có Product với trường title, description, categories. Ordering có OrderLine với productId, displayNameSnapshot và agreedPrice. Chúng cùng tham chiếu một hàng hóa ngoài đời nhưng phục vụ những sự thật nghiệp vụ khác nhau.
+For instance, Catalog's `Product` holds `title`, `description`, and `categories`. Ordering's `OrderLine` holds `productId`, `displayNameSnapshot`, and `agreedPrice`. Both reference the same physical item while serving distinct business truths.
 
-**Vì sao snapshot giá ở Ordering?** Nếu Catalog hoặc Pricing cập nhật giá sau khi khách đặt hàng, OrderLine không được lặng lẽ thay giá đã cam kết. Ordering cần lưu giá và quy tắc áp dụng tại thời điểm chốt.
+**Why store price snapshots in Ordering?** If Catalog or Pricing updates prices after purchase, `OrderLine` must never silently alter the committed price. Ordering persists the price and rules locked at checkout.
 
-### 6.2. Tương tác giữa các context
+### 6.2. Cross-Context Interactions
 
-Một luồng đặt hàng có thể diễn ra:
+An ordering flow might run as:
 
 ~~~text
-Khách hàng
+Customer
     |
     v
-Ordering  --(yêu cầu báo giá)------> Pricing
-    |                                  |
-    |<--- PriceQuote (hợp đồng rõ)------+
+Ordering  --(request price quote)-----> Pricing
+    |                                     |
+    |<--- PriceQuote (clear contract)-----+
     |
-    +----(reserve SKU, quantity)-----> Inventory
-    |<--- reservation result ----------+
+    +----(reserve SKU, quantity)--------> Inventory
+    |<--- reservation result -------------+
     |
-    +---- OrderPlaced event ----------> Payments / Shipping
+    +---- OrderPlaced event -------------> Payments / Shipping
     |
-    +---- trạng thái đơn có thẩm quyền
+    +---- authoritative order state
 ~~~
 
-Đây là sơ đồ nghiệp vụ ở mức khái niệm. Khi triển khai trong một monolith, các lời gọi có thể là lời gọi API nội bộ hoặc service method. Khi triển khai Microservices, chúng có thể là HTTP/gRPC và message. **Ranh giới context vẫn có ý nghĩa** trong cả hai trường hợp.
+This is a conceptual business diagram. Inside a monolith, arrows may be in-process API or service method calls. In Microservices, they may be HTTP/gRPC and messaging. **Context boundaries remain meaningful** in both cases.
 
-Không nên dùng một object entity chung chuyển thẳng giữa Ordering và Payments; nên xác định public contract phản ánh thông tin tối thiểu mỗi bên cần.
+Do not pass one shared entity object directly between Ordering and Payments; define public contracts carrying only the minimum data each side needs.
 
-### 6.3. Hai phương án triển khai cùng một mô hình
+### 6.3. Two Deployment Options for the Same Model
 
-**Phương án A — modular monolith**
+**Option A — modular monolith**
 
 ~~~text
 commerce-app.jar
@@ -320,9 +320,9 @@ commerce-app.jar
   shipping/
 ~~~
 
-Tất cả chạy một ứng dụng; vẫn có code ownership theo context và giao tiếp qua interface/event nội bộ. Phù hợp nếu team nhỏ, thay đổi liên miền thường xuyên và một pipeline vẫn đáp ứng nhịp giao hàng.
+Everything runs in one application; code ownership per context remains enforced via internal interfaces and events. Fits small teams, frequent cross-domain changes, and when one pipeline satisfies delivery cadence.
 
-**Phương án B — tách một số dịch vụ**
+**Option B — extract selected services**
 
 ~~~text
 catalog-app.jar    → Catalog BC
@@ -332,15 +332,15 @@ payment-app.jar    → Payments BC
 shipping-worker    → Shipping BC
 ~~~
 
-Ví dụ này cho thấy có thể tách Inventory và Payments do yêu cầu scale, bảo mật, tích hợp hoặc release riêng, trong khi Pricing và Ordering vẫn cùng một deploy. Dù gộp deploy, hai context bên trong commerce-app vẫn phải giữ semantic boundary.
+This illustrates extracting Inventory and Payments for independent scaling, security, integration, or releases, while Pricing and Ordering share one deployable. Even when co-deployed, both contexts inside `commerce-app` must preserve their semantic boundary.
 
-Không thể kết luận phương án B tốt hơn A chỉ vì có nhiều executable.
+You cannot declare Option B superior to Option A merely because it produces more executables.
 
-## 7. Context map: Ranh giới ngữ nghĩa được kết nối ra sao?
+## 7. Context Map: How Do Semantic Boundaries Connect?
 
-Một **context map** mô tả quan hệ giữa các bounded context và cách dịch ngôn ngữ/mô hình khi chúng tương tác. Nó khác với sơ đồ topology hạ tầng.
+A **context map** describes relationships among bounded contexts and how models/languages translate at interaction points. It differs from an infrastructure topology diagram.
 
-Ví dụ:
+Example:
 
 ~~~text
 [Catalog Context] --Published Product Contract--> [Ordering Context]
@@ -349,116 +349,116 @@ Ví dụ:
 [External PSP] ----Anti-Corruption Adapter------> [Payments Context]
 ~~~
 
-Mỗi mũi tên thể hiện quan hệ giữa **mô hình và hợp đồng**. Về triển khai, hai đầu mũi tên có thể ở cùng process hoặc ở hai dịch vụ khác nhau.
+Each arrow represents a relationship between **models and contracts**. At deployment time, both ends may live in the same process or separate services.
 
-Một số mẫu quan hệ DDD cần nhận biết:
+Key DDD relationship patterns to recognize:
 
-- **Upstream / Downstream:** context upstream công bố thông tin hoặc hành vi mà downstream sử dụng. Trách nhiệm tương thích và mức độ ảnh hưởng cần được thỏa thuận.
-- **Published Language:** sử dụng schema công khai được thống nhất để trao đổi, thường là DTO hoặc event contract có version.
-- **Open Host Service:** upstream cung cấp giao diện tương đối ổn định cho nhiều consumer thay vì kết nối tùy biến riêng lẻ.
-- **Anti-Corruption Layer (ACL):** downstream chuyển đổi mô hình bên ngoài sang mô hình nội bộ, tránh cho từ ngữ và cấu trúc của hệ thống khác xâm nhập domain model.
-- **Conformist:** downstream chấp nhận model của upstream khi không thể hoặc không cần chủ động chuyển đổi, hiểu rõ coupling đi kèm.
-- **Shared Kernel:** hai context chia sẻ một phần mô hình được đồng thuận và đồng sở hữu; cần rất thận trọng vì dễ tạo phụ thuộc thay đổi.
+- **Upstream / Downstream:** upstream publishes data or capabilities consumed by downstream. Compatibility obligations and impact levels must be agreed upon.
+- **Published Language:** using an agreed public exchange schema, typically versioned DTOs or event contracts.
+- **Open Host Service:** upstream exposes a stable interface for multiple consumers instead of custom per-consumer integrations.
+- **Anti-Corruption Layer (ACL):** downstream translates external models into internal ones, keeping external vocabulary and structures out of the domain model.
+- **Conformist:** downstream accepts upstream's model when translation is impractical or unneeded, accepting the coupling.
+- **Shared Kernel:** two contexts co-own an agreed subset of a model; apply cautiously because it creates change coupling.
 
-Không cần dùng mọi pattern trong một hệ thống. Điều quan trọng là **giao tiếp xuyên context phải có ý nghĩa nghiệp vụ được định nghĩa rõ**, ngay cả khi chỉ là một lời gọi method trong cùng ứng dụng.
+You do not need every pattern in one system. What matters is **defining clear business meaning for cross-context communication**, even when implemented as an in-process method call.
 
-## 8. Vì sao không nên chọn service boundary chỉ từ sơ đồ bounded context?
+## 8. Why Not Derive Service Boundaries Solely from Bounded Context Diagrams?
 
-Có ít nhất năm lý do.
+There are at least five reasons.
 
-### 8.1. Semantic boundary không tự tạo nhu cầu deploy độc lập
+### 8.1. Semantic Boundaries Do Not Automatically Create Independent Deployment Needs
 
-Catalog và Ordering có mô hình khác nhau, nhưng nếu cùng một nhóm phát triển, phát hành đồng thời, cùng mục tiêu SLA và cùng tải vừa phải thì tách service có thể chỉ phát sinh thêm networking, observability và dữ liệu phân tán.
+Catalog and Ordering have different models, yet if the same team develops them, releases them together, shares SLAs, and sees moderate load, splitting services may only add networking, observability, and distributed data overhead.
 
-DDD giúp tìm ranh giới **đúng về mặt ngữ nghĩa**. Quyết định Microservices còn cần chứng minh lợi ích vận hành đủ lớn.
+DDD identifies **semantically sound** boundaries. Microservices decisions must also prove sufficient operational payoff.
 
-### 8.2. Giao dịch và bất biến có thể bị chia cắt
+### 8.2. Transactions and Invariants May Be Torn Apart
 
-Ví dụ cập nhật trạng thái đơn hàng và giữ tồn cần bảo đảm một số invariant. Nếu split service trước khi làm rõ invariant, có thể buộc luồng nghiệp vụ chuyển sang saga, outbox, retry, idempotency và compensation.
+Updating order status and holding stock may uphold specific invariants. Splitting services before clarifying invariants can force workflows into sagas, outboxes, retries, idempotency, and compensation.
 
-Giữ hai context trong một deploy có thể làm các tương tác kỹ thuật đơn giản hơn, nhưng **không được tự động coi một transaction cơ sở dữ liệu xuyên context là thiết kế nghiệp vụ tốt**. Cần cân nhắc quyền sở hữu dữ liệu và mức kết dính thực sự. Nếu tách sau này, phải có contract và migration strategy.
+Keeping two contexts in one deployment simplifies technical mechanics, yet **you must never treat a cross-context database transaction as inherently good business design**. Weigh data ownership and genuine cohesion. If extracted later, prepare contracts and migration strategies.
 
-### 8.3. Đội ngũ và trách nhiệm còn tập trung
+### 8.3. Teams and Ownership Remain Concentrated
 
-Một số tổ chức có ít kỹ sư. Tách hàng chục service khiến mỗi kỹ sư phải lo thêm alert, deploy, schema migrations, bảo mật, vận hành và phân tích distributed traces mà chưa có nhóm đủ năng lực trực.
+Small organizations have limited engineering bandwidth. Splitting into dozens of services forces every engineer to manage extra alerts, deployments, schema migrations, security, operations, and distributed traces without sufficient on-call capacity.
 
-Có thể tiếp tục modular monolith, duy trì module owner và dùng kiến thức về bounded context để giảm nợ thiết kế.
+Staying with a modular monolith while maintaining module owners and bounded context discipline reduces design debt cleanly.
 
-### 8.4. Khác biệt tải có thể xuất hiện bên trong một context
+### 8.4. Load Profiles Can Diverge Inside a Single Context
 
-Trong Ordering, API xác nhận đơn có thể nhạy với latency, còn worker xuất báo cáo hoạt động nền tốn CPU. Nếu hai workload xung đột tài nguyên, đội ngũ có thể tách worker thành deployment riêng **dù vẫn thuộc Ordering context**.
+Inside Ordering, the order-confirmation API may be latency-sensitive while a background report-export worker is CPU-heavy. If those workloads contend for resources, the team can deploy the worker separately **even while it remains inside the Ordering context**.
 
-Như vậy **workload boundary** và **model boundary** không bắt buộc trùng nhau.
+Thus **workload boundaries** and **model boundaries** do not have to align 1:1.
 
-### 8.5. Ranh giới mô hình có thể đang biến động
+### 8.5. Model Boundaries May Still Be Evolving
 
-Trong giai đoạn khám phá sản phẩm, thuật ngữ và business invariant còn thay đổi. Tách thành nhiều service sớm có thể đóng cứng một phân chia chưa ổn định thành API và dữ liệu khó thay đổi.
+During early product discovery, terminology and business invariants shift frequently. Splitting prematurely into multiple services freezes unstable assumptions into hard-to-change APIs and data stores.
 
-Có thể làm rõ bounded context ở mức code và giao tiếp nội bộ trước khi trả chi phí phân tán.
+Refine bounded contexts in code and internal interfaces before paying distributed costs.
 
-## 9. Tìm ranh giới bounded context theo nghiệp vụ
+## 9. Finding Bounded Context Boundaries from Business Needs
 
-Trước khi bàn cần bao nhiêu service, hãy lập bản đồ miền.
+Before debating service counts, map the domain.
 
-### Bước 1 — Thu thập ngôn ngữ và quy trình
+### Step 1 — Gather Language and Processes
 
-Phỏng vấn domain expert, phân tích use case, quy trình và các sự kiện nghiệp vụ. Chú ý từ nào có nghĩa khác nhau giữa những nhóm người.
+Interview domain experts, analyze use cases, workflows, and business events. Watch for words carrying different meanings across groups.
 
-Ví dụ từ “đơn hàng hoàn tất” có thể nghĩa là đã chốt đơn trong Ordering, đã trả tiền trong Payments hoặc đã giao tới khách trong Shipping. Nếu buộc một trạng thái DONE chung, hệ thống dễ xuất hiện logic phụ thuộc và mơ hồ.
+For example, "order completed" may mean order confirmed in Ordering, paid in Payments, or delivered in Shipping. Enforcing one shared `DONE` state breeds conditional logic and ambiguity.
 
-### Bước 2 — Liệt kê quy tắc và người có thẩm quyền quyết định
+### Step 2 — List Rules and Authoritative Decision Makers
 
-Với mỗi quy tắc, hỏi:
-- Ai chịu trách nhiệm thay đổi quy tắc này?
-- Dữ liệu nào được dùng để quyết định?
-- Điều gì phải đúng đồng thời trong một transaction?
-- Ngữ nghĩa trạng thái nào được chấp nhận?
-- Nếu context khác cần dữ liệu, nó đang cần sự thật nào: trạng thái mới nhất, snapshot đã chốt hay một event?
+For each rule, ask:
+- Who owns changing this rule?
+- Which data informs the decision?
+- What must hold simultaneously in one transaction?
+- Which state semantics are acceptable?
+- When another context needs data, which truth does it need: latest state, locked snapshot, or an event?
 
-Ví dụ Pricing quyết định giá chào bán, Ordering chịu trách nhiệm giữ **agreed price** trên đơn. Chúng trao đổi PriceQuote, nhưng không nên dùng chung một MutablePrice entity.
+For example, Pricing decides offered prices while Ordering holds the **agreed price** on the order. They exchange `PriceQuote` rather than sharing a `MutablePrice` entity.
 
-### Bước 3 — Nhóm các quy tắc thành mô hình nhất quán
+### Step 3 — Group Rules into Cohesive Models
 
-Tập hợp những hành vi chia sẻ thuật ngữ, vòng đời, invariant và ownership. Đánh dấu nơi xuất hiện xung đột ngôn ngữ hoặc các quy tắc không còn phù hợp với cùng một model.
+Cluster behaviors sharing vocabulary, lifecycles, invariants, and ownership. Flag spots where terminology clashes or rules stop fitting one model cleanly.
 
-Không suy ra rằng một trang UI, một API endpoint, một database table hay một aggregate bằng một bounded context.
+Never assume one UI page, one API endpoint, one database table, or one aggregate equals one bounded context.
 
-### Bước 4 — Vẽ context map
+### Step 4 — Draw the Context Map
 
-Chỉ rõ context nào phụ thuộc context nào; phía nào phát hành contract; dữ liệu nào là snapshot, reference hay bản sao; ai xử lý phiên bản và lỗi tích hợp.
+Specify which context depends on which; who publishes contracts; which data is snapshot, reference, or replica; and who owns versioning and integration failures.
 
-### Bước 5 — Kiểm chứng bằng thay đổi thực tế
+### Step 5 — Validate Against Real Changes
 
-Quan sát commit, yêu cầu và luồng làm việc:
-- Hai phần có thường phải thay đổi cùng lúc do cùng quy tắc không?
-- Một thuật ngữ có bị hiểu sai hoặc kéo vào không đúng model không?
-- Một thay đổi của Catalog có làm hỏng invariant của Ordering không?
-- Hai nhóm nghiệp vụ có các định nghĩa trạng thái trái nhau không?
+Inspect commits, tickets, and workflows:
+- Do two areas routinely change together for the same rule?
+- Is a term misunderstood or pulled into the wrong model?
+- Does a Catalog change break Ordering invariants?
+- Do two business groups maintain conflicting state definitions?
 
-Nếu phải đổi cả hai context, điều đó không tự chứng minh ranh giới sai: các context khác nhau vẫn có tích hợp. Cần phân biệt **phụ thuộc hợp đồng hợp lệ** với **rò rỉ mô hình nội bộ**.
+Changing both contexts together does not automatically prove boundaries are wrong: distinct contexts still integrate. Distinguish **valid contract dependency** from **internal model leakage**.
 
-## 10. Sau đó mới chọn ranh giới triển khai
+## 10. Choose Deployment Boundaries Afterward
 
-Bảng dưới giúp đánh giá có nên biến một context (hoặc nhóm context) thành dịch vụ độc lập.
+The table below helps evaluate whether a context (or group of contexts) should become an independent service.
 
-| Tiêu chí | Giữ chung deployment thường thuận lợi khi | Tách deployment có thể đáng cân nhắc khi |
+| Criterion | Keeping in one deployment is favorable when | Splitting deployment is worth considering when |
 | --- | --- | --- |
-| Nhịp phát hành | Các phần phát hành đồng bộ, ít chặn nhau | Nhóm độc lập thường xuyên chờ release chung |
-| Ownership | Cùng nhóm dễ phối hợp và kiểm thử | Có nhóm sở hữu độc lập, hợp đồng ổn định |
-| Tải và tài nguyên | Nhu cầu scale tương đối giống nhau | Một workload cần CPU/RAM/IO hoặc scale khác biệt rõ |
-| Độ tin cậy | Có thể cô lập tài nguyên trong cùng process ở mức chấp nhận được | Sự cố ở một vùng liên tục làm ảnh hưởng luồng trọng yếu |
-| Dữ liệu và giao dịch | Luồng đồng bộ và invariant còn cần phối hợp chặt | Dữ liệu có ownership rõ, chấp nhận mô hình consistency phù hợp |
-| Bảo mật | Cùng mức kiểm soát dữ liệu/chính sách | Cần ranh giới quyền hoặc hạ tầng đặc thù |
-| Công nghệ | Một stack giải quyết tốt mọi workload | Có yêu cầu công nghệ vận hành khác thực sự |
-| Chi phí | Pipeline và giám sát đơn giản đem lại lợi ích lớn | Lợi ích tự chủ/scale vượt overhead network, vận hành, CI/CD |
+| Release cadence | Parts release synchronously with little blocking | Independent teams routinely wait on joint releases |
+| Ownership | Same team coordinates and tests easily | Independent owning teams with stable contracts |
+| Load and resources | Similar scaling profiles | One workload has markedly distinct CPU/RAM/I/O or scaling needs |
+| Reliability | Resource isolation in-process is acceptable | Failures in one area repeatedly disrupt critical paths |
+| Data and transactions | Sync flows and invariants still need tight coordination | Clear data ownership and compatible consistency models |
+| Security | Uniform data-access controls and policies | Distinct permission boundaries or specialized infrastructure required |
+| Technology | One stack serves all workloads well | Genuinely divergent runtime technology requirements |
+| Cost | Simple pipelines and monitoring bring major value | Autonomy/scale gains outweigh network, ops, and CI/CD overhead |
 
-Một quyết định kiến trúc tốt cần **bằng chứng đo được**: lead time, release coupling, change failure rate, p95/p99 latency, tải CPU/RAM, DB contention, chi phí cloud, sự cố và thời gian khôi phục.
+Good architectural choices rely on **measurable evidence**: lead time, release coupling, change failure rate, p95/p99 latency, CPU/RAM load, DB contention, cloud cost, incidents, and recovery time.
 
-Không có ngưỡng phổ quát như “đủ 10 endpoint” hoặc “đủ 5 bảng thì tách service”.
+There is no universal threshold such as "split once you hit 10 endpoints" or "5 tables".
 
-## 11. Thiết kế modular monolith để bảo vệ bounded context
+## 11. Designing a Modular Monolith to Protect Bounded Contexts
 
-Trong Java/Spring Boot, có thể bắt đầu bằng các package theo context và kiểm soát dependency.
+In Java/Spring Boot, start with context-oriented packages and enforce dependency rules.
 
 ~~~text
 src/main/java/com/example/commerce/
@@ -486,30 +486,30 @@ src/main/java/com/example/commerce/
     CommerceApplication.java
 ~~~
 
-Trong cấu trúc này:
-- Phần domain của Catalog không nên import entity/repository nội bộ của Ordering.
-- Ordering chỉ sử dụng API hoặc sự kiện công khai mà Catalog/Pricing cung cấp.
-- Các DTO dùng để tích hợp có thể khác hẳn entity domain.
-- Dữ liệu do một context sở hữu cần được chỉ rõ ngay cả khi dùng chung database server.
-- Những luật nghiệp vụ quan trọng phải có test ở context sở hữu.
+In this layout:
+- Catalog's domain must never import Ordering's internal entities or repositories.
+- Ordering consumes only public APIs or events exposed by Catalog/Pricing.
+- Integration DTOs may look completely different from domain entities.
+- Data owned by each context must be explicitly designated even when sharing one database server.
+- Core business rules must have tests inside the owning context.
 
-Ví dụ public contract giữa Pricing và Ordering:
+Example public contract between Pricing and Ordering:
 
 ~~~java
-// Contract công khai của Pricing context.
-// Đây là DTO trao đổi, không phải entity persistence nội bộ.
+// Public contract of the Pricing context.
+// This is an exchange DTO, not an internal persistence entity.
 public record PriceQuote(
         String productId,
         String currency,
         long amountMinor,
         String quoteId) {}
 
-// Port được Ordering sử dụng.
+// Port consumed by Ordering.
 public interface PriceQuotation {
     PriceQuote quoteFor(String productId, String customerId);
 }
 
-// Ordering chuyển kết quả báo giá thành snapshot của mình.
+// Ordering converts the quote into its own snapshot.
 public record OrderLine(
         String productId,
         int quantity,
@@ -541,188 +541,188 @@ public final class OrderPlacement {
 }
 ~~~
 
-Đây là ví dụ **về biên giới mô hình và phép chuyển dữ liệu**. Hệ thống thực còn phải thiết kế hạn hiệu lực quote, xác thực currency, tính tiền an toàn, transaction, idempotency, đồng thời và các trường hợp giá thay đổi. Không nên kết luận rằng một DTO hay interface tự động bảo đảm đúng toàn bộ quy tắc đặt hàng.
+This illustrates **model boundaries and data translation**. Real systems must also design quote expiration, currency validation, safe monetary math, transactions, idempotency, concurrency, and price-change handling. Never assume a DTO or interface alone guarantees complete ordering correctness.
 
-### 11.1. Khi còn cùng database
+### 11.1. While Sharing One Database
 
-Có thể dùng một DB instance cho nhiều context nhưng quy định quyền sở hữu logic:
+One DB instance can host multiple contexts under logical ownership:
 
 ~~~text
 Database server
-  catalog_schema.products      ← Catalog sở hữu
-  pricing_schema.price_rules   ← Pricing sở hữu
-  ordering_schema.orders       ← Ordering sở hữu
-  inventory_schema.stock       ← Inventory sở hữu
+  catalog_schema.products      ← owned by Catalog
+  pricing_schema.price_rules   ← owned by Pricing
+  ordering_schema.orders       ← owned by Ordering
+  inventory_schema.stock       ← owned by Inventory
 ~~~
 
-Các schema chỉ minh họa cách biểu diễn ownership. Một database instance không có nghĩa mọi module được đọc/ghi tùy ý bảng của nhau. Có thể dùng schema riêng, account quyền hạn hoặc kiểm thử kiến trúc để kiểm soát đường truy cập.
+Schemas illustrate logical ownership. Sharing one database instance does not allow modules to freely read/write each other's tables. Enforce access via separate schemas, scoped credentials, or architecture tests.
 
-Lúc tách deployment, việc một service trực tiếp truy vấn bảng do service khác sở hữu sẽ cản trở phát hành độc lập. Vì vậy, **quyền sở hữu dữ liệu nên được làm rõ trước khi tách vật lý**.
+Once deployments split, directly querying another service's tables blocks independent releases. Hence, **clarify data ownership before physically separating services**.
 
-### 11.2. Bảo vệ ranh giới bằng kiểm thử kiến trúc
+### 11.2. Enforcing Boundaries with Architecture Tests
 
-Có thể dùng ArchUnit hoặc các cơ chế kiểm tra dependency để ngăn package ordering.domain phụ thuộc catalog.infrastructure; dùng integration test kiểm tra public contract và bất biến của từng context.
+Use ArchUnit or dependency checks to forbid `ordering.domain` from depending on `catalog.infrastructure`; use integration tests to verify public contracts and each context's invariants.
 
-Những công cụ này chỉ giúp thực thi quy tắc đã thống nhất; chúng không tự quyết định domain boundary cho đội ngũ.
+These tools enforce agreed rules; they do not discover domain boundaries for the team.
 
-## 12. Chuyển từ một deployment sang nhiều deployment
+## 12. Transitioning from One Deployment to Multiple Deployments
 
-Giả sử lúc đầu Catalog và Ordering cùng một Spring Boot application. Về sau Catalog phải phát hành thường xuyên, có tải đọc tăng lớn và nhóm độc lập vận hành.
+Suppose Catalog and Ordering start inside one Spring Boot app. Later, Catalog needs frequent releases, faces high read traffic, and gains an independent operations team.
 
-Có thể tiến hành theo chuỗi:
+Proceed in stages:
 
-### Giai đoạn A — Làm sạch ranh giới ngữ nghĩa
+### Phase A — Clean Semantic Boundaries
 
-- Xác định Catalog sở hữu ProductPublication, Ordering sở hữu Order và snapshot của sản phẩm đã đặt.
-- Dùng public contract để Ordering lấy dữ liệu Catalog.
-- Loại bỏ truy cập trực tiếp vào entity và bảng nội bộ không được phép.
-- Làm rõ hành vi khi Catalog không trả lời, khi dữ liệu cũ và khi sản phẩm bị ngừng bán.
+- Confirm Catalog owns `ProductPublication`, while Ordering owns `Order` and ordered-item snapshots.
+- Route Ordering reads of Catalog data through public contracts.
+- Eliminate unauthorized direct access to internal entities and tables.
+- Define behavior when Catalog is unreachable, data is stale, or products are discontinued.
 
-### Giai đoạn B — Thay kết nối nội bộ bằng adapter có thể tách
+### Phase B — Swap Internal Calls for Extractable Adapters
 
-Ban đầu:
+Initially:
 ~~~text
 Ordering module → Catalog Java interface → Catalog module
 ~~~
 
-Sau khi tách:
+After extraction:
 ~~~text
 Ordering service → Catalog client adapter → Catalog HTTP/gRPC API
 ~~~
 
-Ordering vẫn dùng cùng **ý nghĩa nghiệp vụ** của hợp đồng. Phần transport và xử lý lỗi thay đổi, nhưng domain model của Ordering không nên bị ép thành entity của Catalog.
+Ordering preserves the same **business semantics** in its contract. Transport and error handling change, while Ordering's domain model remains insulated from Catalog's entities.
 
-### Giai đoạn C — Tách dữ liệu và quyền ghi
+### Phase C — Separate Data and Write Authority
 
-- Xác định catalog data owner duy nhất trong quá trình migration.
-- Có kế hoạch chuyển dữ liệu, đồng bộ tạm thời hoặc chuyển quyền đọc/ghi có kiểm soát.
-- Tránh dual-write không có cơ chế nhất quán; nếu có phát event, cân nhắc transactional outbox và idempotent consumer.
-- Thiết kế versioning, cache invalidation và fallback cho người dùng.
-- Xác minh phiên bản mới/cũ của hợp đồng còn tương thích trong giai đoạn chuyển tiếp.
+- Designate a single catalog data owner during migration.
+- Plan data backfill, temporary synchronization, or controlled cutover of read/write paths.
+- Avoid uncoordinated dual writes; if emitting events, consider transactional outbox and idempotent consumers.
+- Design versioning, cache invalidation, and user fallbacks.
+- Verify old and new contract versions stay compatible throughout rollout.
 
-### Giai đoạn D — Triển khai độc lập và đo lợi ích
+### Phase D — Deploy Independently and Measure Value
 
-Catalog có pipeline, config, giám sát, rollback và scale riêng; Ordering không phải deploy cùng lúc cho mỗi lần sửa Catalog. Đo release lead time, lỗi liên dịch vụ, p95/p99 và chi phí vận hành.
+Catalog gets its own pipeline, configuration, monitoring, rollback, and scaling; Ordering no longer deploys for Catalog edits. Measure release lead time, cross-service errors, p95/p99 latency, and operational cost.
 
-**Chỉ tách deploy khi động lực này đủ rõ**. Không phải mọi bounded context trong monolith đều cần đi qua các giai đoạn trên.
+**Extract deployments only when drivers are clear.** Not every bounded context in a monolith needs to undergo these stages.
 
-## 13. Bẫy thiết kế thường gặp
+## 13. Common Design Traps
 
-### Bẫy 1 — “Một bounded context bắt buộc bằng một microservice”
+### Trap 1 — "One bounded context must equal one microservice"
 
-Không chính xác. Boundaries miền và boundaries vận hành không phải cùng một loại. Một context có thể nằm trong modular monolith; một context cũng có thể cần nhiều loại process phục vụ cùng mô hình.
+False. Domain boundaries and operational boundaries belong to different dimensions. One context can live in a modular monolith; one context can also span multiple processes serving the same model.
 
-### Bẫy 2 — “Mỗi bảng dữ liệu thành một service”
+### Trap 2 — "Every database table becomes a service"
 
-Bảng là cấu trúc lưu trữ, không nói đủ về bất biến và ngôn ngữ nghiệp vụ. Tách một bảng thành service có thể khiến luồng nghiệp vụ cần gọi mạng liên tục và mất transaction cục bộ.
+Tables are storage structures that fail to capture invariants and domain language. Extracting one table into a service forces constant network chatter and breaks local transactions.
 
-### Bẫy 3 — “Một REST controller là một bounded context”
+### Trap 3 — "One REST controller is one bounded context"
 
-Controller phản ánh giao diện kỹ thuật và cách tổ chức API; một controller có thể cung cấp nhiều use case, còn một context có thể có nhiều controller, message handler và worker. Ranh giới nghiệp vụ không hình thành từ việc đếm endpoint.
+Controllers organize API delivery; one controller may expose multiple use cases, and one context may contain multiple controllers, message handlers, and workers. Business boundaries do not come from counting endpoints.
 
-### Bẫy 4 — “Tách service rồi sẽ tự có boundary đúng”
+### Trap 4 — "Splitting services automatically produces clean boundaries"
 
-Nếu mọi service dùng chung một domain model package, một database schema và phải deploy đồng loạt, đó là coupling phân tán. Network boundary có thể làm lỗi và chi phí tăng lên mà không cải thiện tính tự chủ.
+If every service shares one domain package, one database schema, and lockstep deployments, that is distributed coupling. Network hops raise failure rates and costs without delivering autonomy.
 
-### Bẫy 5 — “Các context có cùng tên entity thì phải dùng cùng class”
+### Trap 5 — "Contexts sharing entity names must share classes"
 
-Trong Catalog, Product là đối tượng xuất bản; trong Ordering, một dòng đơn cần snapshot tên và giá đã chốt; trong Inventory, SKU là đối tượng quản lý tồn. Chia sẻ tên không đồng nghĩa chia sẻ mô hình hoặc vòng đời.
+In Catalog, `Product` is a published listing; in Ordering, a line item needs locked name and price snapshots; in Inventory, `SKU` tracks stock. Shared names do not imply shared models or lifecycles.
 
-### Bẫy 6 — “Bị tách deployment thì context cũng phải tách”
+### Trap 6 — "Splitting deployment means splitting the context"
 
-Tách worker vì tải CPU không nhất thiết thay đổi ngữ nghĩa Ordering. Ngược lại, hai nhóm đã có ngôn ngữ và quy tắc nghiệp vụ khác nhau vẫn có thể là hai context dù deploy cùng một ứng dụng.
+Extracting a worker for CPU load does not change Ordering semantics. Conversely, two groups with divergent domain language and rules remain two contexts even when deployed in one binary.
 
-### Bẫy 7 — “Dùng chung database đồng nghĩa một bounded context”
+### Trap 7 — "Sharing a database means one bounded context"
 
-Một DB có thể chứa nhiều context với ownership logic. Nhưng dùng chung DB dễ làm rò rỉ quyền truy cập; cần có quy tắc và đường chuyển đổi rõ nếu mục tiêu là độc lập hóa deployment.
+One DB can house multiple contexts with logical ownership. Still, shared DBs invite accidental coupling; establish strict access rules and migration paths if independent deployment is the goal.
 
-### Bẫy 8 — “Số service càng lớn thì kiến trúc càng trưởng thành”
+### Trap 8 — "More services means a more mature architecture"
 
-Độ trưởng thành thể hiện ở tính đúng của mô hình, mức tự chủ có ích, khả năng phát hành và vận hành đáp ứng mục tiêu. Thêm service không phải thành tích nếu chưa giải quyết vấn đề đo được.
+Maturity shows in model accuracy, meaningful autonomy, and reliable delivery/operations matching goals. Adding services is no achievement unless it solves a measurable problem.
 
-## 14. Bài tập nhận diện và ra quyết định
+## 14. Recognition and Decision Exercises
 
-### Bài tập 1 — Một monolith, ba ngôn ngữ
+### Exercise 1 — One Monolith, Three Languages
 
-Một ứng dụng Spring Boot duy nhất có ba module:
-- Catalog gọi “Product” là thông tin xuất bản.
-- Ordering gọi “OrderLine” là giá và hàng hóa đã chốt.
-- Inventory gọi “StockItem” là SKU và tồn khả dụng.
+A single Spring Boot application contains three modules:
+- Catalog calls "Product" publishing metadata.
+- Ordering calls "OrderLine" locked items and prices.
+- Inventory calls "StockItem" SKUs and available stock.
 
-Cả ba có API nội bộ và model riêng, nhưng deploy bằng một JAR.
+All three maintain separate internal APIs and models, deployed in one JAR.
 
-**Câu hỏi:** Có bao nhiêu bounded context và bao nhiêu đơn vị triển khai?
+**Question:** How many bounded contexts and how many deployment units exist?
 
-**Gợi ý trả lời:** Theo cách mô tả, có ba bounded context được chủ đích thiết kế và một đơn vị triển khai. Việc xác nhận context trên hệ thống thật còn phụ thuộc ranh giới quy tắc, ngôn ngữ và ownership, không chỉ tên package.
+**Suggested answer:** As described, there are three intentionally designed bounded contexts and one deployment unit. Confirming contexts in a real codebase still depends on rule boundaries, language, and ownership, not package names alone.
 
-### Bài tập 2 — Một context, nhiều worker
+### Exercise 2 — One Context, Multiple Workers
 
-Ordering có một API tiếp nhận đặt hàng và ba worker xử lý hàng đợi, đều cùng model và owner. Các worker scale độc lập.
+Ordering runs one API accepting orders and three queue workers sharing the same model and owner. Workers scale independently.
 
-**Câu hỏi:** Có buộc phải có bốn bounded context không?
+**Question:** Must there be four bounded contexts?
 
-**Gợi ý trả lời:** Không. Số tiến trình là lựa chọn vận hành. Hãy xem các thành phần có mô hình/ngôn ngữ/quy tắc độc lập hay chỉ là những executor khác nhau trong cùng Ordering context.
+**Suggested answer:** No. Process count is an operational choice. Check whether components hold distinct models/languages/rules or simply act as different executors within the same Ordering context.
 
-### Bài tập 3 — Các service vẫn deploy đồng loạt
+### Exercise 3 — Services Still Deploying in Lockstep
 
-Bốn service riêng chia sẻ chung thư viện JPA entity và cùng sửa bảng orders. Mỗi lần đổi trạng thái đơn đều phải sửa và deploy cả bốn.
+Four separate services share a common JPA entity library and mutate the same `orders` table. Every order-status change forces updating and deploying all four.
 
-**Câu hỏi:** Kiến trúc này đã có độc lập triển khai chưa? Đâu là bước cải thiện phù hợp?
+**Question:** Does this architecture achieve independent deployment? What is the right next step?
 
-**Gợi ý trả lời:** Tính độc lập còn yếu; cần làm rõ ownership nghiệp vụ, data owner, public contract, versioning và phép chuyển đổi model. Tránh đặt mục tiêu tạo thêm service trước khi giải quyết coupling.
+**Suggested answer:** Independence is weak; clarify business ownership, authoritative data owners, public contracts, versioning, and model translation. Do not aim to create additional services before resolving coupling.
 
-### Bài tập 4 — Quyết định tách Inventory
+### Exercise 4 — Deciding to Extract Inventory
 
-Inventory xử lý cập nhật tồn kho với mức tải rất cao, có team vận hành riêng, cần scale khác Ordering. Luồng checkout phụ thuộc kết quả giữ tồn.
+Inventory handles heavy stock-update load, has a dedicated operations team, and scales differently from Ordering. Checkout depends on reservation outcomes.
 
-**Câu hỏi:** Những điều kiện nào phải có trước khi tách Inventory thành deploy độc lập?
+**Question:** What prerequisites must exist before deploying Inventory independently?
 
-**Gợi ý trả lời:** Bounded context Inventory phải có invariant và quyền ghi rõ; cần giao thức reserve/release, transaction boundary, timeout/retry/idempotency, observability, SLA của checkout, khả năng rollback và kế hoạch migration. Lợi ích scale/ownership cần được đo để so với chi phí phân tán.
+**Suggested answer:** Inventory's bounded context must have crisp invariants and write ownership; define reserve/release contracts, transaction boundaries, timeouts/retries/idempotency, observability, checkout SLAs, rollback plans, and migration steps. Measure scale/ownership benefits against distributed costs.
 
-## 15. Mẫu ghi lại quyết định kiến trúc
+## 15. Architecture Decision Record Template
 
-Khi thống nhất mapping giữa context và deployment, nên ghi một Architecture Decision Record (ADR) ngắn:
+When finalizing how contexts map to deployments, write a brief Architecture Decision Record (ADR):
 
 ~~~text
-Decision: Giữ Catalog và Pricing là hai bounded context
-          trong cùng một commerce application.
+Decision: Keep Catalog and Pricing as two bounded contexts
+          inside a single commerce application.
 Business semantics:
-  Catalog  → xuất bản và mô tả sản phẩm
-  Pricing  → chính sách và phiên bản báo giá
+  Catalog  → product publishing and descriptions
+  Pricing  → pricing policies and quote versioning
 Ownership:
-  Mỗi context có mô hình và hợp đồng công khai riêng.
+  Each context maintains its own model and public contract.
 Deployment:
-  Một JAR, một CI/CD pipeline, scale cùng ứng dụng.
+  Single JAR, single CI/CD pipeline, scaled together.
 Rationale:
-  Cùng nhóm vận hành; release chung chưa làm chậm nghiệp vụ;
-  chi phí phân tán chưa mang lại lợi ích tương xứng.
+  Same owning team; joint releases do not bottleneck business;
+  distributed overhead currently offers no commensurate payoff.
 Guardrails:
-  Không chia sẻ entity domain/repository; tránh đọc trực tiếp
-  dữ liệu nội bộ; có contract test và architecture test.
+  No shared domain entities/repositories; forbid direct internal
+  data reads; enforce contract tests and architecture tests.
 Revisit when:
-  Lead time do release coupling tăng đáng kể, hoặc một context
-  có nhu cầu scale/safety/reliability riêng vượt mức chấp nhận.
+  Release-coupling lead time climbs significantly, or one context
+  develops scaling/safety/reliability needs exceeding current tolerance.
 ~~~
 
-Một ADR khác có thể chọn triển khai 1:1 nếu có đủ căn cứ. Giá trị của ADR là làm rõ **vì sao các ranh giới được ánh xạ như vậy**, những giới hạn được chấp nhận và điều kiện thay đổi sau này.
+Another ADR might justify a 1:1 deployment given sufficient evidence. An ADR's value lies in clarifying **why boundaries map this way**, accepted trade-offs, and triggers for revisiting later.
 
-## 16. Câu hỏi tự kiểm tra khi thiết kế Microservices
+## 16. Self-Check Questions for Microservices Design
 
-Khi nhìn vào một sơ đồ mới, hãy tự hỏi:
+When reviewing a new diagram, ask:
 
-- [ ] Từng bounded context có ngôn ngữ và quy tắc nghiệp vụ riêng được mô tả rõ chưa?
-- [ ] Có đang nhầm subdomain, aggregate, module, API endpoint hoặc bảng DB với bounded context không?
-- [ ] Các hệ thống dùng cùng thuật ngữ có thực sự cùng ý nghĩa và vòng đời dữ liệu không?
-- [ ] Context map đã chỉ rõ upstream, downstream, contract và phép chuyển đổi ngữ nghĩa chưa?
-- [ ] Sơ đồ deployment được lập riêng với sơ đồ domain chưa?
-- [ ] Nếu gom nhiều context cùng deploy, ranh giới model và ownership có còn được bảo vệ không?
-- [ ] Nếu tách một context thành nhiều process, đã xác định rõ owner và invariant xuyên process chưa?
-- [ ] Service được coi là độc lập có thật sự deploy/rollback mà không phải cập nhật hàng loạt service khác không?
-- [ ] Quyết định tách dựa trên dữ liệu về release, tải, độ tin cậy hoặc chi phí vận hành chưa?
-- [ ] Có ADR và tiêu chí xét lại khi nghiệp vụ hoặc quy mô thay đổi chưa?
+- [ ] Does each bounded context clearly document its own language and business rules?
+- [ ] Are subdomains, aggregates, modules, API endpoints, or DB tables being confused with bounded contexts?
+- [ ] Do systems reusing the same term actually share identical semantics and data lifecycles?
+- [ ] Does the context map specify upstream, downstream, contracts, and semantic translations?
+- [ ] Is the deployment diagram maintained separately from the domain diagram?
+- [ ] When co-deploying multiple contexts, are model boundaries and ownership actively protected?
+- [ ] When splitting one context across processes, are owners and cross-process invariants clear?
+- [ ] Can a supposedly independent service deploy and roll back without bulk-updating other services?
+- [ ] Are extraction decisions backed by evidence on releases, load, reliability, or ops cost?
+- [ ] Is there an ADR with criteria for revisiting when scale or business needs shift?
 
-## 17. Kết luận
+## 17. Conclusion
 
-**Bounded context là ranh giới của ý nghĩa nghiệp vụ**: một mô hình, từ vựng và tập quy tắc có tính nhất quán trong một phạm vi được xác định. **Đơn vị triển khai dịch vụ là ranh giới của phần mềm trong vận hành**: nơi đóng gói, phát hành, scale, quan sát và khôi phục.
+A **bounded context is a boundary of business meaning**: one model, vocabulary, and rule set holding consistently within a defined scope. A **service deployment unit is an operational software boundary**: packaging, releasing, scaling, observing, and recovering.
 
-Chúng có thể ánh xạ **một-một, nhiều-một hoặc một-nhiều** tùy năng lực nghiệp vụ, nhu cầu đội ngũ và đặc tính tải. Việc tìm bounded context thường nên đi trước quyết định cắt deployment: thiết kế đúng mô hình, bảo vệ API và ownership, sau đó chọn mức phân tán mang lại lợi ích thực. Trong một hệ thống Microservices tốt, service boundary hỗ trợ domain boundary; nó không thay thế quá trình khám phá miền.
+They can map **one-to-one, many-to-one, or one-to-many** depending on business capabilities, team needs, and load profiles. Discovering bounded contexts should precede cutting deployments: get the model right, protect APIs and ownership, then choose the degree of distribution that delivers real value. In sound Microservices architecture, service boundaries support domain boundaries—never replacing domain discovery.

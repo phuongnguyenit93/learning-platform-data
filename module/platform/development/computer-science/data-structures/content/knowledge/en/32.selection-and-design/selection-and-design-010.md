@@ -1,116 +1,116 @@
-# Chọn cấu trúc cho lịch sự kiện, gợi ý tiền tố và truy vấn thời gian
+# Choosing Structures for Event Calendars, Prefix Suggestions, and Time Queries
 
-Một ứng dụng lịch sự kiện thường phải giải quyết nhiều kiểu truy vấn khác nhau: tìm sự kiện theo mã, liệt kê sự kiện trong một khoảng thời gian, tìm các sự kiện đang diễn ra, lấy sự kiện sắp bắt đầu và gợi ý tên lịch hoặc địa điểm khi người dùng nhập vài ký tự đầu. Không có một cấu trúc dữ liệu đơn lẻ tối ưu cho tất cả các thao tác này.
+An event calendar application typically must support several distinct query types: looking up an event by ID, listing events within a time window, finding currently ongoing events, retrieving the next starting event, and suggesting calendar titles or locations as the user types the first few characters. No single data structure is optimal for all of these operations.
 
-Trong module **COMPUTER_SCIENCE_DATA_STRUCTURES**, việc lựa chọn cấu trúc dựa trên bất biến, thao tác và chi phí thời gian, bộ nhớ. Bài này dùng một hệ thống lịch làm ví dụ để phối hợp bảng băm, chỉ mục có thứ tự theo thời gian, interval tree, heap và trie. Mục tiêu là hiểu mỗi cấu trúc phục vụ truy vấn nào, dữ liệu nào cần được lập chỉ mục, và chi phí phát sinh khi một sự kiện được thêm, sửa hoặc xóa.
+In the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, structure selection relies on invariants, operations, and time and memory costs. This lesson uses a calendar system as a case study combining hash tables, time-ordered indexes, interval trees, heaps, and tries. The goal is to understand which queries each structure serves, which fields must be indexed, and the costs incurred when an event is added, updated, or deleted.
 
-## 1. Xác định dữ liệu và câu hỏi cần trả lời
+## 1. Define the Data and Questions to Answer
 
-Một bản ghi sự kiện có thể gồm:
+An event record may include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| event_id | Mã duy nhất của sự kiện |
-| calendar_id | Lịch hoặc nhóm sở hữu sự kiện |
-| title | Tiêu đề sự kiện |
-| start_time | Thời điểm bắt đầu |
-| end_time | Thời điểm kết thúc |
-| timezone_id | Múi giờ dùng để hiển thị và diễn giải lịch |
-| location | Địa điểm, nếu có |
-| version | Phiên bản hoặc số thứ tự cập nhật |
+| `event_id` | Unique identifier of the event |
+| `calendar_id` | Calendar or group owning the event |
+| `title` | Event title |
+| `start_time` | Start timestamp |
+| `end_time` | End timestamp |
+| `timezone_id` | Time zone used for display and calendar interpretation |
+| `location` | Location, if any |
+| `version` | Version or update sequence number |
 
-Ta giả định sự kiện có khoảng thời gian không rỗng, với bất biến:
+We assume events have non-empty durations, with the invariant:
 
 \[
 start\_time < end\_time.
 \]
 
-Để tránh sự kiện chạm biên bị tính là chồng lấn, bài này dùng khoảng nửa mở:
+To prevent boundary-touching events from counting as overlapping, this lesson uses half-open intervals:
 
 \[
 [start\_time,end\_time).
 \]
 
-Điều đó có nghĩa sự kiện bao gồm thời điểm bắt đầu nhưng không bao gồm thời điểm kết thúc. Hai sự kiện [09:00, 10:00) và [10:00, 11:00) không chồng lấn.
+This means an event includes its start instant and excludes its end instant. Two events `[09:00, 10:00)` and `[10:00, 11:00)` do not overlap.
 
-Trước khi chọn chỉ mục, hãy phân biệt các truy vấn:
+Before selecting indexes, distinguish the queries:
 
-1. Tìm một sự kiện theo event_id.
-2. Liệt kê sự kiện có thời điểm bắt đầu nằm trong [from, to).
-3. Liệt kê sự kiện có bất kỳ phần nào giao với [from, to).
-4. Tìm sự kiện đang diễn ra tại thời điểm t.
-5. Tìm sự kiện tiếp theo bắt đầu sau hoặc tại thời điểm hiện tại.
-6. Gợi ý tiêu đề, lịch hoặc địa điểm bắt đầu bằng tiền tố người dùng nhập.
+1. Find an event by `event_id`.
+2. List events whose `start_time` lies in `[from, to)`.
+3. List events having any overlap with `[from, to)`.
+4. Find events ongoing at instant `t`.
+5. Find the next event starting at or after the current time.
+6. Suggest titles, calendars, or locations starting with a user-entered prefix.
 
-Truy vấn 2 và 3 trông giống nhau nhưng có điều kiện khác nhau. Sự kiện bắt đầu trước from vẫn có thể kéo dài vào khoảng truy vấn. Sự khác biệt này quyết định có cần một chỉ mục khoảng thời gian hay chỉ cần chỉ mục theo start_time.
+Queries 2 and 3 look similar yet have different conditions. An event starting before `from` can still extend into the query interval. This difference determines whether an interval index is needed or a `start_time` index suffices.
 
-## 2. Hai kiểu truy vấn thời gian không được nhầm lẫn
+## 2. Two Time Query Types That Must Not Be Confused
 
-### 2.1. Sự kiện bắt đầu trong khoảng
+### 2.1. Events Starting Within an Interval
 
-Với khoảng truy vấn [a,b), điều kiện là:
+For query interval \([a,b)\), the condition is:
 
 \[
 a \le start\_time < b.
 \]
 
-Nếu dữ liệu được sắp xếp theo start_time, ta tìm vị trí đầu tiên có start_time không nhỏ hơn a bằng lower_bound, rồi đọc tiếp đến khi start_time đạt b. Với N sự kiện và K kết quả:
+If data is sorted by `start_time`, we locate the first entry with `start_time` not less than `a` via `lower_bound`, then read forward until `start_time` reaches `b`. With N events and K results:
 
 \[
 O(\log N + K).
 \]
 
-Đây là truy vấn thuận lợi cho mảng đã sắp xếp, cây tìm kiếm cân bằng hoặc B+ tree có khóa theo thời gian.
+This query is favorable for a sorted array, balanced search tree, or B+ tree keyed by time.
 
-### 2.2. Sự kiện giao với khoảng truy vấn
+### 2.2. Events Intersecting the Query Interval
 
-Một sự kiện [s,e) giao với khoảng [a,b) khi và chỉ khi:
+An event \([s,e)\) intersects \([a,b)\) if and only if:
 
 \[
-s < b \quad\text{và}\quad e > a.
+s < b \quad\text{and}\quad e > a.
 \]
 
-Ví dụ, truy vấn [10:00, 12:00) phải trả về sự kiện [09:30, 10:30), dù sự kiện bắt đầu trước 10:00. Chỉ mục theo start_time có thể tìm các sự kiện có s nhỏ hơn b, nhưng nếu có nhiều sự kiện cũ đã kết thúc trước a, ta vẫn phải loại bỏ chúng sau khi đọc.
+For instance, querying `[10:00, 12:00)` must return `[09:30, 10:30)` even though it started before 10:00. An index keyed by `start_time` can find events with `s < b`, yet if many old events ended before `a`, we still have to filter them out after reading.
 
-Muốn tìm hiệu quả các khoảng chồng lấn, có thể dùng **interval tree**. Một cách triển khai là cây tìm kiếm cân bằng theo (start_time, event_id), đồng thời lưu max_end của mỗi cây con:
+To efficiently find overlapping intervals, an **interval tree** can be used. One implementation is a balanced search tree keyed by `(start_time, event_id)` augmented with `max_end` for each subtree:
 
 \[
 max\_end(x)=\max(end(x),max\_end(left),max\_end(right)).
 \]
 
-Nếu max_end của một cây con không lớn hơn a, không khoảng nào trong cây con đó có thể giao với [a,b), nên có thể bỏ qua cả nhánh. Nếu start_time của một nút đã không nhỏ hơn b, nút và các nút bên phải theo thứ tự start_time không thể giao với truy vấn.
+If a subtree's `max_end` is no greater than `a`, no interval in that subtree can intersect `[a,b)`, so the entire branch can be skipped. If a node's `start_time` is already at least `b`, the node and its right subtree in `start_time` order cannot intersect the query.
 
-Việc tăng cường max_end giúp loại bỏ nhiều nhánh không liên quan. Số nút phải thăm phụ thuộc cách phân bố khoảng và số kết quả; không nên mặc định mọi biến thể cây tăng cường đều có chi phí O(log N + K) cho mọi truy vấn báo cáo. Cần chọn biến thể interval tree có bảo đảm phù hợp, hoặc đo số nút thăm trong workload thật.
+Augmenting with `max_end` prunes many irrelevant branches. The number of visited nodes depends on interval distribution and result count; do not assume every augmented tree variant guarantees `O(log N + K)` for all reporting queries. Choose an interval tree variant with suitable guarantees, or measure visited nodes on real workloads.
 
-### 2.3. Sự kiện đang diễn ra tại một thời điểm
+### 2.3. Events Ongoing at an Instant
 
-Với thời điểm t, một sự kiện đang diễn ra khi:
+At instant `t`, an event is ongoing when:
 
 \[
 start\_time \le t < end\_time.
 \]
 
-Đây là truy vấn điểm trên tập khoảng. Interval tree có thể tìm các khoảng chứa t và bỏ qua những cây con có max_end không vượt t hoặc có start_time nằm sau t.
+This is a stabbing query on a set of intervals. An interval tree can find intervals containing `t` while pruning subtrees whose `max_end` does not exceed `t` or whose `start_time` lies after `t`.
 
-Nếu ứng dụng chỉ cần biết sự kiện tiếp theo bắt đầu, điều kiện lại khác: tìm giá trị start_time nhỏ nhất không nhỏ hơn now. Heap hoặc chỉ mục có thứ tự theo start_time phù hợp hơn.
+If the application only needs the next event to start, the condition differs: find the smallest `start_time` not less than `now`. A heap or an ordered index on `start_time` is a better fit.
 
-## 3. Bảng băm: tra cứu sự kiện theo mã
+## 3. Hash Table: Looking Up Events by ID
 
-Một bảng băm ánh xạ event_id đến bản ghi sự kiện:
+A hash table maps `event_id` to the event record:
 
 \[
 event\_id \longrightarrow Event.
 \]
 
-Tra cứu, thêm và xóa thường có chi phí O(1) kỳ vọng khi hàm băm tốt và hệ số tải được kiểm soát. Bảng băm thích hợp cho:
+Lookup, insertion, and deletion typically take O(1) expected cost with a good hash function and controlled load factor. Hash tables suit:
 
-- Mở trang chi tiết khi người dùng chọn một sự kiện.
-- Xác thực event_id khi cập nhật hoặc xóa.
-- Tìm bản ghi hiện tại trước khi cập nhật các chỉ mục phụ.
+- Opening a detail page when a user selects an event.
+- Validating `event_id` on update or deletion.
+- Reading the current record before updating secondary indexes.
 
-Bảng băm không giữ thứ tự thời gian. Nó không phù hợp để liệt kê sự kiện trong một khoảng thời gian hoặc tìm tiền tố của tiêu đề.
+A hash table does not preserve chronological order. It is unsuitable for listing events in a time window or prefix-matching titles.
 
-Một lớp quản lý có thể giữ bản ghi chính trong bảng băm:
+A management layer can store primary records in a hash table:
 
 ~~~cpp
 #include <string>
@@ -126,207 +126,207 @@ struct Event {
 std::unordered_map<std::string, Event> events_by_id;
 ~~~
 
-Đây mới là kho tra cứu theo ID. Để truy vấn thời gian, ta cần thêm chỉ mục phụ; không nên quét toàn bộ bảng băm mỗi lần người dùng đổi ngày trên lịch nếu số sự kiện lớn.
+This is only the ID lookup store. For time queries, secondary indexes are needed; avoid scanning the entire hash table every time a user changes dates on the calendar if event counts are large.
 
-## 4. Chỉ mục có thứ tự theo thời gian
+## 4. Time-Ordered Index
 
-### 4.1. Mảng đã sắp xếp
+### 4.1. Sorted Array
 
-Nếu lịch ít thay đổi hoặc được nạp theo lô, có thể lưu một vector các cặp (start_time, event_id), sắp xếp theo thứ tự:
+If the calendar changes infrequently or is batch-loaded, you can store a vector of `(start_time, event_id)` pairs sorted by:
 
 \[
 (start\_time,event\_id).
 \]
 
-Truy vấn sự kiện bắt đầu trong [a,b) dùng lower_bound để tìm a rồi duyệt đến b. Chi phí O(log N + K). Duyệt cả lịch theo thứ tự thời gian tốn O(N) và tận dụng bộ nhớ liên tục tốt.
+Querying events starting in `[a,b)` uses `lower_bound` to find `a` and iterates until `b`, costing `O(log N + K)`. Traversing the entire calendar chronologically costs `O(N)` and utilizes contiguous memory well.
 
-Điểm yếu là chèn hoặc xóa giữa vector cần dịch chuyển phần tử, tốn O(N). Với cập nhật nhỏ, có thể chấp nhận; với cập nhật liên tục, cây cân bằng hoặc B+ tree thường phù hợp hơn.
+The weakness is that middle inserts or deletes require shifting elements, costing `O(N)`. For minor updates, this can be acceptable; for continuous updates, a balanced tree or B+ tree usually fits better.
 
-### 4.2. Cây tìm kiếm cân bằng
+### 4.2. Balanced Search Tree
 
-Cây cân bằng lưu các khóa theo (start_time,event_id). Nó hỗ trợ tìm biên, chèn, xóa và duyệt theo thứ tự trong O(log N) cho thao tác tìm/cập nhật và O(N) cho duyệt toàn bộ. Với truy vấn bắt đầu trong [a,b), chi phí thường là O(log N + K).
+A balanced tree stores keys ordered by `(start_time,event_id)`. It supports bound lookups, inserts, deletes, and ordered traversal in `O(log N)` for search/update and `O(N)` for full traversal. Queries starting in `[a,b)` typically cost `O(log N + K)`.
 
-Cây cân bằng thích hợp khi dữ liệu thay đổi thường xuyên và cần thứ tự. Nó cần thêm con trỏ và metadata cân bằng cho mỗi nút; locality thường kém hơn vector do các nút có thể nằm rải rác trong bộ nhớ.
+Balanced trees fit when data changes frequently and ordering is required. They add pointers and balancing metadata per node; locality is usually worse than vectors because nodes can be scattered in memory.
 
-### 4.3. B+ tree cho dữ liệu lớn
+### 4.3. B+ Tree for Large Datasets
 
-Nếu dữ liệu vượt RAM và lưu trên SSD hoặc ổ đĩa, B+ tree có thể lưu nhiều khóa trong một trang. Chỉ mục có thể dùng khóa ghép:
+If data exceeds RAM and resides on SSD or disk, a B+ tree packs many keys per page. The index can use a composite key:
 
 \[
 (calendar\_id,start\_time,event\_id).
 \]
 
-Khi truy vấn theo một lịch và một khoảng bắt đầu, hệ thống tìm trang lá đầu tiên rồi đọc liên tiếp các trang lá. Chi phí I/O xấp xỉ:
+When querying by calendar and start interval, the system locates the first leaf page and reads consecutive leaf pages sequentially. Approximate I/O cost is:
 
 \[
 O(\log_F N + K/B),
 \]
 
-trong đó F là hệ số phân nhánh và B là số mục chỉ mục hoặc bản ghi mỗi trang. Ước lượng này giả định dữ liệu kết quả được lưu trong các trang lá hoặc có bố trí locality tốt; nếu chỉ mục trỏ đến bản ghi phân tán, việc lấy bản ghi thật có thể tạo thêm I/O.
+where `F` is the branching factor and `B` is index entries or records per page. This estimate assumes result data resides inside leaf pages or has good locality; if the index points to scattered records, fetching actual records can incur extra I/O.
 
-## 5. Heap: tìm sự kiện sắp bắt đầu
+## 5. Heap: Finding the Next Event to Start
 
-Nếu ứng dụng thường xuyên cần lấy sự kiện có start_time nhỏ nhất, min-heap là lựa chọn tự nhiên. Mỗi nút cha có khóa không lớn hơn các nút con; phần tử nhỏ nhất nằm ở gốc.
+If the application frequently retrieves the event with the smallest `start_time`, a min-heap is a natural choice. Each parent has a key no greater than its children; the smallest element sits at the root.
 
-- Xây heap từ N phần tử bằng bottom-up heapify: O(N).
-- Xem sự kiện sắp tới: O(1) để đọc gốc.
-- Lấy sự kiện sắp tới: O(log N).
-- Thêm sự kiện: O(log N).
+- Build a heap from N elements via bottom-up heapify: O(N).
+- Peek at the upcoming event: O(1) to read the root.
+- Pop the upcoming event: O(log N).
+- Insert an event: O(log N).
 
-Heap không hỗ trợ tìm hoặc xóa tùy ý một event_id nhanh nếu không có thêm chỉ mục vị trí. Một lịch có thể hủy sự kiện trước thời điểm bắt đầu; nếu chỉ dùng heap, có thể dùng **lazy deletion**:
+A heap does not support fast arbitrary lookup or deletion by `event_id` without an auxiliary position index. A calendar may cancel an event before its start time; with only a plain heap, **lazy deletion** can be used:
 
-1. Mỗi sự kiện có version hoặc trạng thái hiện hành trong bảng băm theo ID.
-2. Khi sửa hoặc hủy, cập nhật bản ghi chính và tăng version.
-3. Đưa phiên bản mới vào heap nếu cần.
-4. Khi lấy phần tử ở gốc, đối chiếu ID và version với bảng băm. Nếu phần tử đã bị hủy hoặc là phiên bản cũ, bỏ nó và lấy phần tử tiếp theo.
+1. Each event has a current version or status in the ID hash table.
+2. When modifying or canceling, update the primary record and increment the version.
+3. Push the new version into the heap if needed.
+4. When popping from the root, cross-check ID and version against the hash table. If canceled or stale, discard it and pop the next element.
 
-Cách này đơn giản nhưng heap có thể tích tụ phần tử cũ. Cần dọn heap định kỳ hoặc dùng indexed heap nếu cập nhật/hủy tùy ý xảy ra thường xuyên.
+This approach is simple, though stale entries can accumulate in the heap. Periodically purge the heap or use an indexed heap if arbitrary updates/cancellations happen frequently.
 
-## 6. Trie: gợi ý theo tiền tố
+## 6. Trie: Prefix Suggestions
 
-Truy vấn tiền tố khác truy vấn thời gian. Nếu người dùng nhập “họp”, ứng dụng muốn tìm các tiêu đề bắt đầu bằng “họp”, chẳng hạn “Họp nhóm”, “Họp dự án” hoặc “Họp phụ huynh”.
+Prefix queries differ from time queries. If a user types “họp”, the application wants titles starting with “họp”, such as “Họp nhóm”, “Họp dự án”, or “Họp phụ huynh”.
 
-**Trie** là cây ký tự. Mỗi cạnh biểu diễn một ký tự hoặc đơn vị ký tự; đường đi từ gốc đến một nút biểu diễn tiền tố. Nút có thể đánh dấu kết thúc một từ hoặc lưu danh sách gợi ý.
+A **trie** is a character tree. Each edge represents a character or character unit; the path from root to a node represents a prefix. Nodes can mark word endings or store suggestion lists.
 
-Với tiền tố dài L và K kết quả, việc đi đến nút tiền tố tốn O(L). Phần lấy kết quả phụ thuộc cách lưu danh sách gợi ý ở nút:
+With a prefix of length L and K results, walking to the prefix node takes O(L). Retrieving results depends on how suggestion lists are stored at nodes:
 
-- Nếu duyệt toàn bộ cây con, chi phí phụ thuộc số nút được thăm và số kết quả.
-- Nếu mỗi nút lưu sẵn top K gợi ý, truy vấn có thể nhanh hơn, đổi lại cập nhật một tiêu đề có thể phải cập nhật metadata trên đường từ nút lá về gốc.
-- Nếu dùng hàng đợi ưu tiên để lấy top K theo điểm xếp hạng, còn có chi phí duyệt và chọn kết quả.
+- If traversing the entire subtree, cost depends on visited nodes and result count.
+- If each node pre-stores top K suggestions, queries can be faster, at the trade-off that updating a title may require updating metadata along the path from leaf back to root.
+- If using a priority queue to select top K by ranking score, there is also traversal and selection cost.
 
-Trie có thể dùng nhiều bộ nhớ vì mỗi nút chứa nhiều nhánh hoặc bảng con. Trie nén (radix tree) gộp các đoạn đường chỉ có một nhánh để giảm số nút.
+Tries can use significant memory because each node stores multiple branches or child tables. A compressed trie (radix tree) merges single-child paths to reduce node count.
 
-### 6.1. Mảng từ điển đã sắp xếp
+### 6.1. Sorted Dictionary Array
 
-Nếu tập tiêu đề ít thay đổi, một vector các chuỗi được chuẩn hóa và sắp xếp từ điển cũng hỗ trợ truy vấn tiền tố:
+If titles change infrequently, a vector of normalized, lexicographically sorted strings also supports prefix queries:
 
-1. Dùng lower_bound để tìm chuỗi đầu tiên không nhỏ hơn prefix.
-2. Duyệt các chuỗi tiếp theo khi chúng còn bắt đầu bằng prefix.
-3. Dừng ngay khi tiền tố không còn khớp.
+1. Use `lower_bound` to find the first string not less than `prefix`.
+2. Scan subsequent strings while they still start with `prefix`.
+3. Stop as soon as the prefix no longer matches.
 
-Chi phí tìm vị trí là O(log N), sau đó phụ thuộc số chuỗi cần kiểm tra và số kết quả K. Cách này thường tiết kiệm bộ nhớ hơn trie và tận dụng locality tốt, nhưng cập nhật chuỗi giữa vector có thể tốn O(N).
+Locating the position costs O(log N), followed by checking matching strings and emitting K results. This approach typically saves memory over a trie and enjoys good locality, though inserting/deleting strings in the middle of a vector can cost O(N).
 
-### 6.2. Vì sao bảng băm không thay thế trie?
+### 6.2. Why Hash Tables Cannot Replace Tries
 
-Bảng băm tốt cho tra cứu toàn bộ khóa như “Họp dự án A”. Nhưng tiền tố “Họp” không phải một khóa hoàn chỉnh. Muốn tìm mọi chuỗi bắt đầu bằng tiền tố, bảng băm thường phải quét toàn bộ khóa, tốn O(N) kỳ vọng theo số chuỗi được lưu.
+A hash table is great for looking up full keys like “Họp dự án A”. However, the prefix “Họp” is not a complete key. Finding all strings starting with a prefix in a hash table generally requires scanning all stored keys, costing O(N) expected in the number of stored strings.
 
-Nếu sản phẩm cần gợi ý khi người dùng gõ từng ký tự, trie hoặc mảng đã sắp xếp là lựa chọn phù hợp hơn. Nếu chỉ cần tìm chính xác sau khi người dùng nhập xong, bảng băm có thể đủ.
+If the product needs live suggestions as the user types character by character, a trie or sorted array fits better. If only exact lookup is needed after the user finishes typing, a hash table can suffice.
 
-### 6.3. Chuẩn hóa tiếng Việt và Unicode
+### 6.3. Vietnamese and Unicode Normalization
 
-Không nên xem chuỗi UTF-8 là mảng byte mà mỗi byte tương ứng một ký tự. Một ký tự tiếng Việt có thể được biểu diễn bằng nhiều byte; cùng một văn bản nhìn giống nhau cũng có thể có dạng Unicode tổ hợp khác nhau.
+Do not treat UTF-8 strings as byte arrays where each byte corresponds to one character. A Vietnamese character can span multiple bytes; visually identical text can also have different Unicode composed/decomposed forms.
 
-Trước khi lập chỉ mục tiền tố, cần quy định:
+Before indexing prefixes, define:
 
-- Chuẩn hóa Unicode, thường dùng NFC hoặc một dạng chuẩn thống nhất.
-- Chính sách không phân biệt hoa/thường.
-- Có phân biệt dấu tiếng Việt hay không. Nếu cho phép tìm không dấu, có thể duy trì khóa chuẩn hóa phụ hoặc tạo các biến thể tìm kiếm; không nên âm thầm bỏ dấu nếu điều đó gây nhập nhằng.
-- Tiền tố được tính theo ký tự Unicode hay theo byte. Giao diện nên cắt theo ranh giới ký tự hợp lệ.
+- Unicode normalization, typically NFC or a unified canonical form.
+- Case-insensitivity policy.
+- Whether Vietnamese diacritics are distinguished. If accent-insensitive search is permitted, maintain a secondary normalized key or generate search variants; do not silently strip accents if doing so introduces ambiguity.
+- Whether prefixes are measured in Unicode characters or bytes. Interfaces should slice along valid character boundaries.
 
-Ví dụ, tìm “hop” có thể được định nghĩa là tìm không dấu các tiêu đề “Họp nhóm”. Đây là một quyết định sản phẩm và chuẩn hóa dữ liệu, không phải tính chất tự động của trie.
+For example, searching “hop” can be defined as accent-insensitive matching for titles like “Họp nhóm”. This is a product and data-normalization decision, not an automatic property of a trie.
 
-## 7. Phối hợp nhiều chỉ mục trong một hệ thống lịch
+## 7. Coordinating Multiple Indexes in a Calendar System
 
-Một kiến trúc thực tế có thể duy trì nhiều chỉ mục phục vụ các truy vấn khác nhau:
+A realistic architecture can maintain multiple indexes serving different queries:
 
-| Chỉ mục | Khóa | Mục đích |
+| Index | Key | Purpose |
 |---|---|---|
-| Bảng băm chính | event_id | Mở, sửa hoặc xóa sự kiện theo ID |
-| Chỉ mục thời gian | (calendar_id, start_time, event_id) | Liệt kê sự kiện bắt đầu trong khoảng và duyệt theo lịch |
-| Interval tree | (start_time, event_id), kèm max_end | Tìm sự kiện giao với khoảng hoặc chứa một thời điểm |
-| Min-heap | start_time, event_id, version | Lấy sự kiện bắt đầu tiếp theo |
-| Trie hoặc từ điển sắp xếp | title đã chuẩn hóa | Gợi ý tiêu đề theo tiền tố |
+| Primary hash table | `event_id` | Open, edit, or delete events by ID |
+| Time index | `(calendar_id, start_time, event_id)` | List events starting in an interval and scan by calendar |
+| Interval tree | `(start_time, event_id)`, with `max_end` | Find events intersecting an interval or containing an instant |
+| Min-heap | `start_time, event_id, version` | Retrieve the next event to start |
+| Trie or sorted dictionary | normalized `title` | Prefix title suggestions |
 
-Không nhất thiết phải triển khai cả năm chỉ mục. Mỗi chỉ mục thêm bộ nhớ, chi phí xây dựng và chi phí cập nhật. Chỉ thêm cấu trúc khi một nhóm truy vấn đủ quan trọng để bù chi phí đó.
+Implementing all five indexes is not mandatory. Each index adds memory, build cost, and update cost. Add a structure only when its query group is important enough to justify that cost.
 
-### 7.1. Quy trình thêm hoặc sửa sự kiện
+### 7.1. Adding or Editing an Event
 
-Khi một sự kiện thay đổi thời gian hoặc tiêu đề, cần cập nhật tất cả chỉ mục liên quan. Một quy trình logic:
+When an event changes time or title, all affected indexes must be updated. A logical workflow:
 
-1. Tìm bản ghi cũ bằng event_id.
-2. Xác định khóa cũ trong chỉ mục thời gian, interval tree, heap và trie.
-3. Xóa hoặc đánh dấu vô hiệu các mục cũ.
-4. Kiểm tra bất biến start_time < end_time và chuẩn hóa tiêu đề.
-5. Cập nhật bản ghi chính và chèn các khóa mới vào chỉ mục.
-6. Công bố thay đổi theo một giao dịch hoặc cơ chế đồng bộ nhất quán.
+1. Look up the old record by `event_id`.
+2. Determine old keys in the time index, interval tree, heap, and trie.
+3. Delete or invalidate old entries.
+4. Validate `start_time < end_time` and normalize the title.
+5. Update the primary record and insert new keys into the indexes.
+6. Publish changes within a transaction or consistent synchronization mechanism.
 
-Nếu chỉ cập nhật bảng băm chính mà quên chỉ mục thời gian, người dùng có thể thấy sự kiện ở ngày cũ. Nếu cập nhật chỉ mục trước rồi thao tác ghi bản ghi chính thất bại, chỉ mục có thể trỏ đến dữ liệu không tồn tại.
+Updating only the primary hash table while forgetting the time index can leave users seeing the event on the old date. Updating indexes first and failing to write the primary record can leave indexes pointing to non-existent data.
 
-Trong cơ sở dữ liệu, nên dùng transaction để cập nhật bản ghi và các chỉ mục có liên quan trong cùng một giao dịch. Trong bộ nhớ, có thể dùng mutex chung cho trạng thái liên quan hoặc một cơ chế snapshot/version được thiết kế rõ ràng. Lazy deletion trong heap là ngoại lệ có chủ đích: phần tử cũ được giữ tạm thời nhưng phải được xác minh trước khi sử dụng.
+In a database, use a transaction to update the record and related indexes atomically. In memory, use a shared mutex protecting related state or a well-designed snapshot/versioning mechanism. Lazy deletion in a heap is an intentional exception: stale items remain temporarily yet must be validated before use.
 
-### 7.2. Xóa sự kiện
+### 7.2. Deleting an Event
 
-Xóa cần xử lý tất cả các biểu diễn phụ:
+Deletion must handle all secondary representations:
 
-- Xóa bản ghi trong bảng băm.
-- Xóa khóa thời gian và khoảng.
-- Đánh dấu phần tử heap cũ là không còn hợp lệ hoặc xóa bằng indexed heap.
-- Xóa tiêu đề khỏi trie/từ điển, đồng thời cập nhật gợi ý top-K nếu có.
+- Delete the record from the hash table.
+- Delete time and interval keys.
+- Mark stale heap items invalid or delete them using an indexed heap.
+- Remove the title from the trie/dictionary, updating top-K suggestions if cached.
 
-Nếu việc xóa có thể được thử lại sau lỗi mạng, thao tác nên idempotent: xóa một event_id đã không còn tồn tại không được làm hỏng các chỉ mục hoặc xóa nhầm phiên bản mới.
+If deletions may be retried after network errors, operations should be idempotent: deleting an `event_id` that no longer exists must not corrupt indexes or mistakenly delete a newer version.
 
-## 8. Truy vấn hàng loạt và xử lý theo lô
+## 8. Batch Queries and Batch Processing
 
-Khi người dùng tải lịch một tuần, hệ thống có thể cần nhiều truy vấn ngày liên tiếp. Thực hiện từng ngày bằng một truy vấn độc lập có thể lặp lại việc tìm kiếm và đọc cùng các trang.
+When a user loads a weekly calendar, the system may need multiple consecutive day queries. Executing each day as an independent query can repeat searches and read the same pages.
 
-Nếu truy vấn là các khoảng thời gian liên tiếp hoặc không chồng lấn, có thể:
+If queries are consecutive or non-overlapping intervals, you can:
 
-1. Sắp xếp các truy vấn theo thời điểm bắt đầu.
-2. Duyệt các sự kiện theo start_time một lần.
-3. Phân phối sự kiện cho các khoảng phù hợp bằng sweep line hoặc hai con trỏ.
+1. Sort queries by start time.
+2. Scan events once in `start_time` order.
+3. Distribute events to matching intervals using a sweep line or two pointers.
 
-Với các truy vấn khoảng chồng lấn, cần quản lý tập sự kiện đang hoạt động: thêm sự kiện khi start_time đi vào vùng quan tâm và loại bỏ khi end_time không còn giao với truy vấn. Một min-heap theo end_time có thể hỗ trợ loại bỏ nhanh sự kiện đã kết thúc; một cấu trúc khác lưu các sự kiện đang hoạt động để phát kết quả.
+For overlapping interval queries, maintain an active event set: add events as `start_time` enters the window and remove them once `end_time` no longer intersects the query. A min-heap keyed by `end_time` can quickly evict finished events; another structure tracks currently active events to emit results.
 
-Với nhiều tiền tố gợi ý, có thể sắp xếp các tiền tố và duyệt trie hoặc từ điển theo nhóm để tái sử dụng phần đường đi chung. Nếu các tiền tố có chung “họp”, không nhất thiết phải bắt đầu tìm từ gốc cho từng tiền tố.
+For multiple prefix suggestions, prefixes can be sorted and traversed in the trie or dictionary as a group to reuse shared path segments. If multiple prefixes share “họp”, starting from the root for every single prefix is unnecessary.
 
-Xử lý theo lô có lợi khi số truy vấn đủ lớn và có thể trì hoãn trả kết quả. Nếu giao diện yêu cầu phản hồi ngay sau mỗi phím gõ, độ trễ của từng truy vấn và debounce có thể quan trọng hơn thông lượng tối đa.
+Batching helps when query counts are large enough and responses can be deferred slightly. If the UI requires instant feedback after every keystroke, per-query latency and debouncing may matter more than peak throughput.
 
-## 9. Múi giờ, sự kiện lặp và các biên thời gian
+## 9. Time Zones, Recurring Events, and Time Boundaries
 
-Thời gian là dữ liệu có quy tắc riêng. Một sự kiện được tạo lúc 09:00 theo giờ địa phương không nên được diễn giải chỉ bằng chuỗi “09:00”, vì múi giờ và thay đổi giờ mùa hè có thể làm thời điểm UTC khác nhau.
+Time data follows its own rules. An event created for 09:00 local time should not be interpreted merely as the string `"09:00"`, because time zones and daylight saving transitions can shift the underlying UTC instant.
 
-Một thiết kế thường lưu:
+A design typically stores:
 
-- Thời điểm bắt đầu/kết thúc đã chuyển thành instant chuẩn, chẳng hạn timestamp UTC.
-- Múi giờ IANA của lịch hoặc sự kiện để hiển thị lại đúng giờ địa phương.
-- Quy tắc lặp (nếu có) cùng ngoại lệ và lần sửa riêng lẻ.
+- Start/end times converted into canonical instants, such as UTC timestamps.
+- The IANA time zone of the calendar or event to render local times accurately.
+- Recurrence rules (if any) along with exceptions and per-instance overrides.
 
-Với sự kiện lặp hằng tuần, không nhất thiết tạo trước mọi lần xuất hiện vô hạn. Có thể lưu quy tắc lặp và mở rộng các lần xuất hiện trong một khoảng thời gian truy vấn. Khi đó, chỉ mục thời gian thường lập trên các occurrence đã được mở rộng trong một cửa sổ hữu hạn, hoặc dùng một lớp truy vấn riêng cho quy tắc lặp.
+For weekly recurring events, generating infinite future instances ahead of time is unnecessary. You can store the recurrence rule and expand occurrences within a query window. Time indexes then generally cover materialized occurrences within a finite window, or use a dedicated query layer for recurrence rules.
 
-Luôn xác định rõ khoảng thời gian truy vấn là [from,to), xử lý thời điểm bằng nhau, sự kiện kéo dài qua nửa đêm và sự kiện chạm biên. Nếu dùng thời gian nguyên có độ phân giải giây hoặc mili giây, hãy thống nhất độ chính xác trên toàn hệ thống.
+Always explicitly define query intervals as `[from,to)`, handle equal timestamps, events spanning midnight, and boundary-touching events. If using integer timestamps at second or millisecond precision, keep precision uniform across the entire system.
 
-## 10. Ví dụ lựa chọn theo nhu cầu
+## 10. Example Selection by Requirements
 
-Giả sử một ứng dụng quản lý 500.000 sự kiện, mỗi ngày có 8.000 lần tạo/sửa/xóa. Người dùng thường:
+Suppose an application manages 500,000 events with 8,000 creates/edits/deletes per day. Users commonly:
 
-- Mở sự kiện theo ID.
-- Xem lịch tuần hoặc tháng.
-- Tìm mọi sự kiện đang diễn ra tại một thời điểm.
-- Nhận gợi ý tiêu đề khi gõ.
-- Xem sự kiện tiếp theo cần tham gia.
+- Open events by ID.
+- View weekly or monthly calendars.
+- Find all events ongoing at a given time.
+- Receive title suggestions while typing.
+- View the next upcoming event.
 
-Một thiết kế hợp lý có thể là:
+A sensible design could be:
 
-- Bảng băm theo event_id cho thao tác mở và cập nhật.
-- B+ tree theo (calendar_id,start_time,event_id) nếu dữ liệu nằm trong cơ sở dữ liệu và cần truy vấn tuần/tháng theo thứ tự.
-- Interval tree nếu truy vấn chồng lấn hoặc sự kiện đang diễn ra có tần suất cao và số lượng lớn.
-- Min-heap nếu có một worker cần liên tục lấy sự kiện sắp đến; nếu nhiều worker hoặc cần hủy thường xuyên, cân nhắc hàng đợi ưu tiên có khóa hoặc indexed heap.
-- Trie cho gợi ý tiền tố khi tiêu đề được cập nhật thường xuyên; từ điển sắp xếp nếu dữ liệu ít thay đổi và cần tiết kiệm bộ nhớ.
+- Hash table keyed by `event_id` for open and update operations.
+- B+ tree keyed by `(calendar_id,start_time,event_id)` if data lives in a database and needs ordered weekly/monthly queries.
+- Interval tree if overlap or ongoing-event queries are high-frequency and large-scale.
+- Min-heap if a worker continuously pops the next upcoming event; if multiple workers or frequent cancellations exist, consider a keyed priority queue or indexed heap.
+- Trie for prefix suggestions when titles update frequently; sorted dictionary if titles rarely change and memory savings matter.
 
-Nếu hệ thống chỉ có vài nghìn sự kiện trong RAM, một vector đã sắp xếp theo start_time cùng bảng băm theo ID có thể đơn giản và đủ nhanh. Interval tree, trie hoặc heap chuyên biệt chỉ nên được thêm khi phép đo cho thấy truy vấn tương ứng là nút thắt.
+If the system holds only a few thousand events in RAM, a vector sorted by `start_time` plus an ID hash table may be simpler and fast enough. Add specialized interval trees, tries, or heaps only when measurements show the corresponding queries are bottlenecks.
 
-| Nhu cầu chính | Lựa chọn gọn | Khi nào cần cấu trúc bổ sung |
+| Primary Need | Compact Choice | When Additional Structures Are Needed |
 |---|---|---|
-| Tìm theo ID | Hash map | Khi cần duyệt theo thời gian, thêm chỉ mục có thứ tự |
-| Bắt đầu trong khoảng | Sorted vector, balanced tree hoặc B+ tree | Chọn B+ tree khi dữ liệu lớn hoặc ở trên đĩa |
-| Chồng lấn thời gian | Interval tree | Khi chỉ mục start_time phải quét quá nhiều sự kiện cũ |
-| Sự kiện tiếp theo | Min-heap | Indexed heap nếu cần xóa/sửa tùy ý thường xuyên |
-| Gợi ý tiền tố | Trie hoặc sorted dictionary | Trie khi cập nhật nhanh và phản hồi tiền tố thường xuyên |
+| Lookup by ID | Hash map | Add an ordered index when chronological traversal is needed |
+| Starts within interval | Sorted vector, balanced tree, or B+ tree | Choose B+ tree when data is large or on disk |
+| Overlapping time intervals | Interval tree | When `start_time` index scans too many old events |
+| Next upcoming event | Min-heap | Indexed heap when arbitrary deletions/updates are frequent |
+| Prefix suggestions | Trie or sorted dictionary | Trie when updates are fast and prefix responses are frequent |
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-Lịch sự kiện kết hợp nhiều loại truy vấn nên thường cần nhiều chỉ mục chuyên biệt. Hash map tìm bản ghi theo ID; mảng/cây/B+ tree theo start_time phục vụ truy vấn bắt đầu trong khoảng; interval tree phục vụ truy vấn chồng lấn; min-heap lấy sự kiện tiếp theo; trie hoặc từ điển sắp xếp phục vụ gợi ý tiền tố.
+An event calendar combines multiple query types and thus often benefits from multiple specialized indexes. Hash maps look up records by ID; arrays/trees/B+ trees keyed by `start_time` serve starts-in-interval queries; interval trees serve overlap queries; min-heaps retrieve the next upcoming event; tries or sorted dictionaries serve prefix suggestions.
 
-Phải phân biệt “bắt đầu trong khoảng” với “giao với khoảng”: điều kiện thứ hai cần xét cả end_time. Phải thống nhất khoảng nửa mở, múi giờ và quy tắc sự kiện lặp. Khi cập nhật hoặc xóa một sự kiện, mọi chỉ mục phụ phải được đồng bộ theo một giao dịch hoặc giao thức nhất quán.
+Distinguish “starts in interval” from “intersects interval”: the latter must examine `end_time` as well. Standardize half-open intervals, time zones, and recurring-event rules. When updating or deleting an event, synchronize all secondary indexes under a single transaction or consistent protocol.
 
-Không nên thêm mọi cấu trúc có thể dùng. Hãy đo workload, chọn chỉ mục phục vụ truy vấn quan trọng, tính chi phí cập nhật và bộ nhớ, rồi tối ưu theo số liệu thực tế.
+Do not add every possible structure upfront. Measure the workload, pick indexes serving critical queries, account for update and memory costs, and optimize from empirical data.

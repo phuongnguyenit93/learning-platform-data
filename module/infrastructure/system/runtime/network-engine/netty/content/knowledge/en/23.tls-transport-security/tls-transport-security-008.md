@@ -1,101 +1,101 @@
-# Handshake timeout, thông báo lỗi và đóng kết nối TLS trong Netty
+# Handshake Timeouts, Error Reporting, and Closing TLS Connections in Netty
 
-## 1. Bài toán: TCP kết nối được nhưng TLS chưa an toàn
+## 1. The Problem: A Connected TCP Socket Is Not Yet Secure TLS
 
-Trong module `RUNTIME_NETWORK_ENGINE_NETTY`, chúng ta xây dựng client/server mạng bất đồng bộ bằng Netty, sử dụng `EventLoop`, `Channel`, `ChannelPipeline` và codec cho TCP, HTTP hoặc WebSocket. Khi bổ sung TLS, `SslHandler` xử lý bắt tay, mã hóa và giải mã dữ liệu ở lớp truyền tải. Một kết nối TCP vừa được thiết lập **chưa đồng nghĩa** với việc kết nối TLS đã hoàn tất, đã xác thực đúng peer hoặc sẵn sàng nhận dữ liệu nghiệp vụ.
+In the `RUNTIME_NETWORK_ENGINE_NETTY` module, we build asynchronous network clients and servers using Netty, leveraging `EventLoop`, `Channel`, `ChannelPipeline`, and codecs for TCP, HTTP, or WebSocket. When adding TLS, `SslHandler` handles handshaking, encryption, and decryption at the transport layer. A newly established TCP connection **does not mean** the TLS connection is complete, has authenticated the right peer, or is ready to accept business data.
 
-Hãy tưởng tượng server Netty đang phục vụ dịch vụ WSS. Một client gửi `ClientHello` rồi ngừng trao đổi; nếu server không giới hạn thời gian bắt tay, tài nguyên kết nối có thể bị chiếm lâu. Một client khác gửi certificate không hợp lệ, server cần từ chối nhanh và ghi nhận lỗi có kiểm soát. Khi kết thúc một phiên hợp lệ, server còn phải cân nhắc việc gửi thông báo TLS `close_notify`, chờ phản hồi trong giới hạn và đóng socket để không giữ tài nguyên vô hạn.
+Imagine a Netty server serving a WSS service. One client sends `ClientHello` and then stops communicating; if the server does not bound handshake duration, connection resources can remain tied up for a long time. Another client sends an invalid certificate; the server must reject it quickly and log the failure under control. When ending a valid session, the server must also manage sending a TLS `close_notify` alert, waiting for a reply within a bound, and closing the socket so resources are not held indefinitely.
 
-Bài học này tập trung vào **ba trách nhiệm vận hành liên quan chặt chẽ**:
+This lesson focuses on **three tightly coupled operational responsibilities**:
 
-1. Đặt và hiểu hạn hoàn tất TLS handshake trong Netty.
-2. Nhận diện, phân loại và quan sát lỗi handshake, lỗi I/O, lỗi xác thực chứng chỉ.
-3. Đóng kết nối đúng tầng giao thức, quản lý `close_notify`, timeout đóng và dọn tài nguyên của `Channel`.
+1. Setting and understanding the deadline for TLS handshake completion in Netty.
+2. Identifying, categorizing, and observing handshake errors, I/O errors, and certificate validation failures.
+3. Closing connections at the right protocol layer, managing `close_notify`, close timeouts, and `Channel` resource cleanup.
 
-Sau bài học, bạn có thể cấu hình `SslHandler`, viết handler nhận sự kiện TLS, phân biệt các loại timeout và xây dựng quy trình đóng phù hợp cho cả TLS trên TCP lẫn HTTPS/WSS.
+After this lesson, you can configure `SslHandler`, write handlers consuming TLS events, distinguish timeout types, and build an appropriate closing workflow for both raw TLS over TCP and HTTPS/WSS.
 
-## 2. Vòng đời một Channel có TLS
+## 2. Lifecycle of a TLS-Enabled Channel
 
-Với TLS trực tiếp trên TCP (không phải giao thức nâng cấp kiểu STARTTLS), pipeline thường được bố trí:
+For direct TLS over TCP (not an upgrade protocol like STARTTLS), the pipeline is typically arranged as:
 
 ```text
 SocketChannel
-  └─ SslHandler                ← TLS record, handshake, encrypt/decrypt
-       └─ TlsLifecycleHandler ← Giám sát handshake/close/error
+  └─ SslHandler                ← TLS records, handshake, encrypt/decrypt
+       └─ TlsLifecycleHandler ← Monitors handshake/close/error
             └─ HTTP codec / TCP frame decoder
                  └─ Business handlers
 ```
 
-Đối với WSS, phải hoàn tất **TCP connect → TLS handshake → HTTP Upgrade → WebSocket hoạt động**. Mỗi bước có thể thất bại và có giới hạn thời gian riêng.
+For WSS, **TCP connect → TLS handshake → HTTP Upgrade → active WebSocket** must complete in sequence. Each step can fail and has its own timeout.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> TCP_CONNECTED: TCP connect thành công
-    TCP_CONNECTED --> TLS_HANDSHAKING: SslHandler bắt đầu handshake
-    TLS_HANDSHAKING --> TLS_READY: Handshake thành công
-    TLS_HANDSHAKING --> FAILED: Timeout / TLS alert / xác thực thất bại / EOF
-    TLS_READY --> APPLICATION_ACTIVE: HTTP Upgrade hoặc protocol init hoàn tất
-    TLS_READY --> CLOSING: Đóng theo ứng dụng
-    APPLICATION_ACTIVE --> CLOSING: Đóng theo ứng dụng
-    APPLICATION_ACTIVE --> FAILED: I/O error / lỗi giải mã
-    CLOSING --> CLOSED: close_notify / deadline / socket đóng
-    FAILED --> CLOSED: Dọn tài nguyên
+    [*] --> TCP_CONNECTED: TCP connect succeeds
+    TCP_CONNECTED --> TLS_HANDSHAKING: SslHandler starts handshake
+    TLS_HANDSHAKING --> TLS_READY: Handshake succeeds
+    TLS_HANDSHAKING --> FAILED: Timeout / TLS alert / auth failure / EOF
+    TLS_READY --> APPLICATION_ACTIVE: HTTP Upgrade or protocol init completes
+    TLS_READY --> CLOSING: Application-initiated close
+    APPLICATION_ACTIVE --> CLOSING: Application-initiated close
+    APPLICATION_ACTIVE --> FAILED: I/O error / decryption error
+    CLOSING --> CLOSED: close_notify / deadline / socket closed
+    FAILED --> CLOSED: Resource cleanup
     CLOSED --> [*]
 ```
 
-Một số tín hiệu cần phân biệt:
+Several signals must be distinguished:
 
-| Tín hiệu | Cho biết điều gì? | Không bảo đảm điều gì? |
+| Signal | What Does It Indicate? | What Does It Not Guarantee? |
 | --- | --- | --- |
-| `channelActive()` | TCP channel đã hoạt động | TLS đã bắt tay, certificate đã hợp lệ |
-| `SslHandshakeCompletionEvent.SUCCESS` | TLS handshake đã hoàn tất theo TLS engine | HTTP Upgrade hoặc đăng nhập nghiệp vụ đã hoàn tất |
-| `SslHandler.handshakeFuture()` thành công | Có thể coi TLS handshake đã thành công | Peer còn sống mãi về sau |
-| `SslHandler.sslCloseFuture()` | Trạng thái đóng chiều TLS inbound theo quan sát của handler | HTTP/WebSocket close handshake đã diễn ra đầy đủ |
-| `channelInactive()` | Channel không còn hoạt động | Peer đã gửi `close_notify` đúng quy trình |
-| `ChannelFuture` của `writeAndFlush()` thành công | Netty đã hoàn tất thao tác ghi liên quan theo outbound pipeline | Ứng dụng ở phía bên kia đã đọc và xử lý dữ liệu |
+| `channelActive()` | TCP channel is active | That TLS finished handshaking or certificates are valid |
+| `SslHandshakeCompletionEvent.SUCCESS` | TLS handshake completed per TLS engine | That HTTP Upgrade or application login completed |
+| `SslHandler.handshakeFuture()` succeeds | TLS handshake can be considered successful | That the peer will stay alive indefinitely |
+| `SslHandler.sslCloseFuture()` | Inbound TLS closure state as observed by the handler | That HTTP/WebSocket close handshake completed fully |
+| `channelInactive()` | Channel is no longer active | That the peer sent `close_notify` cleanly |
+| `ChannelFuture` of `writeAndFlush()` succeeds | Netty completed the write operation across the outbound pipeline | That the remote application read and processed the data |
 
-**Nguyên tắc:** chỉ bắt đầu hoạt động yêu cầu TLS đã xác thực sau khi nhận thành công của handshake. Với WSS, còn phải chờ sự kiện hoàn tất WebSocket upgrade mới được gửi WebSocket frame nghiệp vụ.
+**Principle:** start operations requiring authenticated TLS only after receiving handshake success. For WSS, wait additionally for the WebSocket upgrade completion event before sending business WebSocket frames.
 
-## 3. Handshake timeout là gì?
+## 3. What Is a Handshake Timeout?
 
-TLS handshake là quá trình trao đổi thông điệp và thực hiện mật mã để hai peer thỏa thuận phiên bản TLS, bộ thuật toán, xác thực chứng chỉ và tạo khóa phiên. Đó là quá trình **bất đồng bộ**: Netty nhận byte từ socket, `SslHandler` giải mã TLS record và tiếp tục handshake khi có đủ dữ liệu.
+The TLS handshake exchanges messages and performs cryptography so two peers agree on TLS version, cipher suite, authenticate certificates, and derive session keys. It is an **asynchronous** process: Netty reads bytes from the socket, `SslHandler` decrypts TLS records, and advances the handshake as enough data arrives.
 
-**Handshake timeout** giới hạn khoảng thời gian mà `SslHandler` cho phép quá trình bắt tay tiếp diễn. Nó bảo vệ hệ thống trước các peer bị treo, mạng lỗi hoặc kết nối cố tình giữ ở trạng thái bắt tay quá lâu.
+**Handshake timeout** bounds the duration `SslHandler` permits the handshake to continue. It protects the system against hung peers, broken networks, or connections intentionally lingering in the handshake state too long.
 
-Trường hợp điển hình:
+Typical scenarios:
 
-- Client kết nối TCP rồi không gửi `ClientHello`.
-- Server hoặc proxy trả lời quá chậm, không gửi đủ dữ liệu để hoàn tất handshake.
-- Peer ngắt giữa chừng hoặc thiết bị trung gian bỏ kết nối.
-- Xác thực client certificate trong mTLS kéo dài do tải lớn hay cấu hình thực thi không phù hợp.
-- `EventLoop` bị chặn khiến việc xử lý handshake hoặc timer trễ.
+- A client connects TCP and never sends `ClientHello`.
+- A server or proxy responds too slowly and fails to deliver enough data to finish the handshake.
+- A peer drops midway or an intermediary drops the connection.
+- Client certificate verification in mTLS stalls due to high load or poor execution setup.
+- A blocked `EventLoop` delays handshake processing or timers.
 
-`SslHandler` cung cấp API:
+`SslHandler` provides the API:
 
 ```java
 sslHandler.setHandshakeTimeoutMillis(8_000);
-// Tương đương về ý nghĩa cấu hình:
+// Equivalent configuration semantics:
 // sslHandler.setHandshakeTimeout(8, TimeUnit.SECONDS);
 ```
 
-Trong ví dụ, 8 giây là **giá trị minh họa**, không phải yêu cầu của TLS hay cấu hình tối ưu cho mọi mạng. Timeout thực tế phụ thuộc độ trễ mạng, loại thiết bị, TLS provider, hạ tầng proxy, tải máy chủ và yêu cầu nghiệp vụ.
+In this example, 8 seconds is an **illustrative value**, not a TLS requirement or optimal setting for every network. Actual timeouts depend on network latency, client devices, TLS provider, proxy infrastructure, server load, and business requirements.
 
-### 3.1. Không nhầm với những timeout khác
+### 3.1. Do Not Confuse with Other Timeouts
 
-| Timeout | Tầng áp dụng | Khi nào bắt đầu quan tâm? |
+| Timeout | Applicable Layer | When Does It Matter? |
 | --- | --- | --- |
-| TCP connect timeout | TCP/Netty bootstrap phía client | Chưa kết nối được socket đến peer |
-| **TLS handshake timeout** | `SslHandler` | Socket đã có, TLS handshake chưa hoàn tất |
-| HTTP request / WebSocket upgrade timeout | Giao thức ứng dụng | TLS đã sẵn sàng, nhưng giao thức tiếp theo chưa hoàn tất |
-| Idle timeout | Đọc/ghi khi kết nối hoạt động | Không có hoạt động theo chính sách, chưa chắc peer đã chết |
-| Application heartbeat timeout | Ứng dụng | Peer không trả lời heartbeat theo thời hạn riêng |
-| **TLS close_notify flush/read timeout** | Đóng kết nối TLS | Đang kết thúc một phiên TLS |
+| TCP connect timeout | Client-side TCP/Netty bootstrap | Socket cannot connect to peer yet |
+| **TLS handshake timeout** | `SslHandler` | Socket exists, TLS handshake has not finished |
+| HTTP request / WebSocket upgrade timeout | Application protocol | TLS is ready, but the next protocol step has not finished |
+| Idle timeout | Reads/writes on an active connection | No activity per policy, peer is not necessarily dead |
+| Application heartbeat timeout | Application | Peer did not answer heartbeat within dedicated deadline |
+| **TLS close_notify flush/read timeout** | Closing TLS connection | Terminating an active TLS session |
 
-Đặt chỉ một handshake timeout rồi nghĩ rằng đã xử lý mọi loại treo là không đủ. Ví dụ, một kết nối đã handshake thành công nhưng không gửi HTTP request vẫn có thể giữ tài nguyên; phần đó thuộc chính sách request/idle timeout của ứng dụng.
+Setting only a handshake timeout and assuming all hangs are handled is insufficient. For example, a connection can finish the handshake and then never send an HTTP request, holding resources indefinitely; that belongs to the application's request/idle timeout policy.
 
-## 4. Cấu hình SslHandler và pipeline phía server
+## 4. Configuring SslHandler and Server Pipeline
 
-Ví dụ sau dùng Netty 4.1 và TLS ngay từ đầu kết nối. Giả định certificate chain cùng khóa riêng của server đã được triển khai tại đường dẫn riêng, certificate khớp private key, và `SslContext` được xây dựng khi khởi động server.
+The following example uses Netty 4.1 and immediate TLS upon connection. It assumes the server's certificate chain and private key are deployed at dedicated paths, the certificate matches the private key, and `SslContext` is built at server startup.
 
 ```java
 import io.netty.channel.ChannelInitializer;
@@ -139,24 +139,24 @@ public final class SecureWebSocketServerInitializer
                 .addLast("http", new HttpServerCodec())
                 .addLast("httpAggregator", new HttpObjectAggregator(65_536))
                 .addLast("ws", new WebSocketServerProtocolHandler("/ws"));
-        // Handler nghiệp vụ WebSocket được nối sau "ws".
+        // WebSocket business handlers are appended after "ws".
     }
 }
 ```
 
-Ý nghĩa cấu hình:
+Configuration significance:
 
-- **Mỗi channel có một `SslHandler` mới.** Không được chia sẻ `SslHandler` hoặc `SSLEngine` giữa các kết nối. `SslContext` thích hợp để dùng lại.
-- **`SslHandler` đứng trước HTTP/WebSocket codec.** Giao thức phía sau chỉ nhận plaintext sau giải mã TLS, không nhận TLS record thô.
-- **Đặt timeout trước khi thêm handler vào pipeline.** Handshake có thể bắt đầu khi channel hoạt động; cấu hình sẵn tránh tạo khoảng trống giữa lúc bắt đầu và đặt deadline.
-- **Ba timeout có mục đích khác nhau.** `setHandshakeTimeoutMillis` quản lý bắt tay; hai tham số `close_notify` quản lý giai đoạn đóng an toàn.
-- **Tạo context ngoài EventLoop.** Không đọc private key, trust store hoặc gọi secret manager chặn I/O trong `initChannel` cho mỗi kết nối. Ví dụ tạo context riêng nhằm minh họa; hãy tạo một lần, kiểm tra và truyền vào initializer.
+- **Each channel gets a new `SslHandler`.** Never share `SslHandler` or `SSLEngine` across connections. `SslContext` is suitable for reuse.
+- **`SslHandler` sits ahead of HTTP/WebSocket codecs.** Downstream protocols receive only decrypted TLS plaintext, never raw TLS records.
+- **Set timeouts before adding the handler to the pipeline.** The handshake can begin as soon as the channel is active; pre-configuring avoids a gap between start and deadline setup.
+- **Three timeouts serve different goals.** `setHandshakeTimeoutMillis` bounds the handshake; the two `close_notify` parameters bound safe closure.
+- **Build context outside the EventLoop.** Never read private keys, trust stores, or invoke blocking secret managers inside `initChannel` per connection. The static context helper is illustrative; build once, validate, and pass into the initializer.
 
-Với TLS 1.3 và TLS 1.2, cấu hình phiên bản giao thức, cipher suite và certificate validation còn phụ thuộc provider/JDK và chính sách bảo mật. Những timeout trên không thay thế kiểm tra chuỗi chứng chỉ hoặc xác thực hostname ở phía client.
+With TLS 1.3 and TLS 1.2, protocol versions, cipher suites, and certificate validation also depend on the provider/JDK and security policy. These timeouts do not replace certificate chain checks or client-side hostname verification.
 
-## 5. Theo dõi kết quả handshake bằng sự kiện
+## 5. Tracking Handshake Results via Events
 
-`SslHandler` phát `SslHandshakeCompletionEvent` vào pipeline khi handshake hoàn tất hoặc thất bại. Đây là cách tự nhiên để handler nghiệp vụ biết TLS đã sẵn sàng.
+`SslHandler` emits `SslHandshakeCompletionEvent` into the pipeline when the handshake succeeds or fails. This is a natural way for business handlers to know TLS is ready.
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -174,35 +174,35 @@ public final class TlsLifecycleHandler extends ChannelInboundHandlerAdapter {
             SslHandshakeCompletionEvent completion =
                     (SslHandshakeCompletionEvent) event;
 
-            // Mỗi Channel dùng một handler instance, không dùng @Sharable.
+            // Each Channel uses its own handler instance, not @Sharable.
             if (!handshakeReported) {
                 handshakeReported = true;
 
                 if (completion.isSuccess()) {
-                    // Ghi metric thành công ở đây.
-                    // Với WSS, vẫn phải chờ HTTP Upgrade WebSocket.
+                    // Record success metrics here.
+                    // For WSS, still wait for WebSocket HTTP Upgrade.
                 } else {
                     Throwable cause = completion.cause();
-                    // Phân loại cause và ghi log/metric an toàn.
-                    // Không gửi nguyên văn lỗi certificate cho client.
+                    // Categorize cause and log/record metrics safely.
+                    // Never send verbatim certificate errors back to client.
                     ctx.close();
                 }
             }
         }
 
-        // Cho handler phía sau quan sát được sự kiện nếu cần.
+        // Let downstream handlers observe the event if needed.
         super.userEventTriggered(ctx, event);
     }
 }
 ```
 
-Tại sao nên có trạng thái `handshakeReported`? Một lỗi có thể được quan sát qua **sự kiện handshake**, qua `handshakeFuture()` và sau đó qua `exceptionCaught()` hoặc `channelInactive()`. Khi tích hợp nhiều điểm giám sát, phải thống nhất nơi ghi metric để không đếm cùng một lần thất bại nhiều lần. Biến này chỉ minh họa cơ chế bảo vệ trong một handler; nếu hệ thống còn ghi metric trong listener khác, cần cùng một chính sách hợp nhất.
+Why keep `handshakeReported` state? A single failure can be observed via the **handshake event**, via `handshakeFuture()`, and subsequently via `exceptionCaught()` or `channelInactive()`. When integrating multiple observation points, unify where metrics are recorded so the same failure is not counted multiple times. This flag illustrates protection inside one handler; if another listener also records metrics, enforce a single unified policy.
 
-Trong pipeline WSS, một handshake TLS thành công chưa chứng minh đường dẫn HTTP `/ws` đã được upgrade. Sự kiện `WebSocketServerProtocolHandler.HandshakeComplete` thuộc **bước tiếp theo** và có thể có deadline độc lập.
+In a WSS pipeline, a successful TLS handshake does not prove the HTTP `/ws` route upgraded. `WebSocketServerProtocolHandler.HandshakeComplete` belongs to the **next step** and can have an independent deadline.
 
-### 5.1. Theo dõi bằng handshakeFuture
+### 5.1. Tracking via handshakeFuture
 
-Ngoài event, một `SslHandler` có `handshakeFuture()` cho phép thành phần vừa khởi tạo kết nối chờ kết quả mà không cần tạo thêm handler riêng:
+In addition to events, an `SslHandler` exposes `handshakeFuture()`, allowing the component initiating the connection to await the result without adding a separate handler:
 
 ```java
 import io.netty.channel.ChannelFutureListener;
@@ -212,52 +212,52 @@ SslHandler tls = channel.pipeline().get(SslHandler.class);
 if (tls != null) {
     tls.handshakeFuture().addListener((ChannelFutureListener) future -> {
         if (future.isSuccess()) {
-            // TLS handshake thành công.
-            // Bước tiếp theo có thể là HTTP Upgrade hoặc application auth.
+            // TLS handshake succeeded.
+            // Next step can be HTTP Upgrade or application auth.
         } else {
             Throwable cause = future.cause();
-            // Phân loại và ghi metric (nếu chưa được ghi ở nơi khác).
+            // Categorize and record metric (if not already recorded elsewhere).
             future.channel().close();
         }
     });
 }
 ```
 
-Đoạn trên giả định biến `channel` đã được tạo bởi client/server bootstrap và handler TLS đã được thêm vào pipeline. Khi viết client thật, bạn có thể đăng ký listener sau khi TCP connect thành công; nếu handshake đã hoàn tất, future vẫn có thể gọi listener theo cơ chế của Netty.
+This snippet assumes `channel` was created by client/server bootstrap and the TLS handler is already in the pipeline. In a real client, you can register the listener after TCP connect succeeds; if the handshake already completed, Netty's future will still invoke the listener.
 
-**Không dùng** `future.sync()` hoặc `await()` ngay trong `EventLoop`: thao tác chờ đồng bộ có thể chặn những channel khác và có nguy cơ deadlock. Hãy sử dụng listener và callback bất đồng bộ.
+**Never call** `future.sync()` or `await()` inside the `EventLoop`: synchronous waits can block other channels and risk deadlocks. Use asynchronous listeners and callbacks.
 
-## 6. Phân loại nguyên nhân handshake thất bại
+## 6. Categorizing Handshake Failure Causes
 
-Một `SSLHandshakeException` chỉ là biểu hiện bên ngoài. Nguyên nhân gốc có thể thuộc nhiều nhóm:
+An `SSLHandshakeException` is only the outer symptom. Root causes fall into several categories:
 
-| Nhóm lỗi | Dấu hiệu điển hình | Hướng xử lý |
+| Failure Category | Typical Indicators | Remediation |
 | --- | --- | --- |
-| **Hết hạn handshake** | `SslHandshakeTimeoutException` hoặc thông báo handshake timeout | Xem kết nối chậm, cấu hình timeout, tải CPU/EventLoop, client không gửi dữ liệu |
-| **Không tin certificate chain** | `PKIX path building failed`, `unable to find valid certification path` | Kiểm tra trust store của phía xác minh và intermediate CA mà peer gửi |
-| **Hostname mismatch** | `No subject alternative names matching...` | Kiểm tra SAN DNS/IP, host mong muốn, cấu hình endpoint identification |
-| **Certificate hết hạn/chưa hiệu lực** | `CertificateExpiredException` hoặc `CertificateNotYetValidException` | Kiểm tra thời hạn, đồng hồ và quy trình gia hạn |
-| **mTLS thiếu/không hợp lệ client certificate** | TLS alert như `certificate_required`, `bad_certificate`, `unknown_ca` | Kiểm tra `ClientAuth.REQUIRE`, key manager client, trust manager server |
-| **Phiên bản/cipher không tương thích** | `protocol_version`, `handshake_failure`, `no cipher suites in common` | Kiểm tra TLS provider, phiên bản, cipher suite và cấu hình hai bên |
-| **Sai giao thức trên cổng TLS** | `NotSslRecordException` | Kiểm tra client có gửi plaintext HTTP/TCP tới cổng HTTPS/WSS hay không |
-| **Peer ngắt giữa handshake** | `ClosedChannelException`, `EOFException` hoặc `connection reset` | Kiểm tra đường mạng, proxy, timeout đồng thời và thao tác đóng client |
-| **TLS record sai hoặc không giải mã được** | `SSLException`, các alert về bad record/MAC | Kiểm tra hỏng dữ liệu, proxy, cấu hình; không tiếp tục xử lý ứng dụng trên phiên lỗi |
+| **Handshake timeout** | `SslHandshakeTimeoutException` or handshake timeout message | Check slow network, timeout config, CPU/EventLoop load, silent client |
+| **Untrusted certificate chain** | `PKIX path building failed`, `unable to find valid certification path` | Check verifier's trust store and intermediate CAs sent by peer |
+| **Hostname mismatch** | `No subject alternative names matching...` | Check DNS/IP SAN, expected host, endpoint identification config |
+| **Expired/not-yet-valid cert** | `CertificateExpiredException` or `CertificateNotYetValidException` | Check validity dates, system clock, and renewal workflow |
+| **mTLS missing/invalid client cert** | TLS alerts such as `certificate_required`, `bad_certificate`, `unknown_ca` | Check `ClientAuth.REQUIRE`, client key manager, server trust manager |
+| **Incompatible version/cipher** | `protocol_version`, `handshake_failure`, `no cipher suites in common` | Check TLS provider, versions, cipher suites, and both sides' configs |
+| **Wrong protocol on TLS port** | `NotSslRecordException` | Check whether client sent plaintext HTTP/TCP to an HTTPS/WSS port |
+| **Peer disconnected mid-handshake** | `ClosedChannelException`, `EOFException`, or `connection reset` | Check network path, proxy, concurrent timeouts, and client close behavior |
+| **Malformed/undecryptable TLS record** | `SSLException`, bad record/MAC alerts | Check corruption, proxy interference, config; never process app data on failed session |
 
-Thông báo thực tế phụ thuộc phiên bản TLS, JDK, OpenSSL provider và cách exception được bọc bởi decoder. Ví dụ, trong `exceptionCaught()` bạn có thể thấy `DecoderException` bao ngoài `SSLException`. Vì vậy hãy phân tích **chuỗi nguyên nhân (cause chain)** trước khi gán mã lỗi quan sát.
+Actual messages vary by TLS version, JDK, OpenSSL provider, and decoder wrapping. For instance, inside `exceptionCaught()` you may see a `DecoderException` wrapping an `SSLException`. Always inspect the **cause chain** before assigning an observed error code.
 
-Không phân loại mọi `SSLException` thành “chứng chỉ sai”. Một `SSLException` có thể phản ánh lỗi ciphertext, đóng bất ngờ, cấu hình giao thức hoặc bug trong mã tích hợp.
+Do not classify every `SSLException` as "bad certificate." An `SSLException` can reflect ciphertext corruption, abrupt closure, protocol misconfiguration, or integration bugs.
 
-### 6.1. Không trả thông báo nội bộ về cho peer
+### 6.1. Do Not Return Internal Details to the Peer
 
-Đối với kết nối TLS chưa bắt tay xong, server **không thể gửi một HTTP response đáng tin cậy** vì tầng HTTP chưa hoạt động trên kênh bảo mật. TLS engine có thể phát alert khi phù hợp, nhưng ứng dụng không nên cố gửi JSON/HTTP qua một handshake đã thất bại.
+For a TLS connection whose handshake did not finish, the server **cannot send a reliable HTTP response** because HTTP is not yet active on the secured channel. The TLS engine may emit an alert when appropriate, but the application should never attempt to send JSON/HTTP over a failed handshake.
 
-Trong logs nội bộ có thể ghi: thời điểm, nhóm lỗi, địa chỉ peer đã được chuẩn hóa/giới hạn, tên server cấu hình, ID request hoặc connection, phiên bản TLS nếu có, và nguyên nhân đã lọc. Tránh ghi private key, mật khẩu, plaintext credential, nội dung đầy đủ của certificate client nếu không cần, hoặc thông báo lỗi nguyên văn có thể chứa dữ liệu nhạy cảm.
+Internal logs can record: timestamp, failure category, normalized/bounded peer address, configured server name, request or connection ID, TLS version if known, and sanitized cause. Avoid logging private keys, passwords, plaintext credentials, full client certificates unless necessary, or verbatim error messages containing sensitive data.
 
-Phía client nên nhận lỗi có ý nghĩa về chính sách, ví dụ “Không thể thiết lập kết nối an toàn” kèm mã nội bộ ổn định; không khuyến khích người dùng tắt kiểm tra chứng chỉ để tiếp tục.
+Clients should receive a policy-meaningful error, such as "Unable to establish a secure connection" with a stable internal code; never encourage users to disable certificate verification to proceed.
 
-## 7. Một helper đơn giản để phân loại lỗi
+## 7. A Simple Helper for Classifying Errors
 
-Đoạn mã Java sau minh họa việc đi sâu vào cause chain, xác định nhóm có thể quan sát bằng metric. Không nên dùng chuỗi exception message làm API hợp đồng lâu dài vì thông báo có thể khác giữa các provider.
+The following Java snippet illustrates walking the cause chain to determine observable metric categories. Do not treat exception message strings as long-term API contracts, as messages vary across providers.
 
 ```java
 import io.netty.handler.ssl.NotSslRecordException;
@@ -278,7 +278,7 @@ public final class TlsFailureClassifier {
             return "unknown";
         }
 
-        // Identity set ngăn lặp vô hạn nếu cause chain bị tạo sai.
+        // Identity set prevents infinite loops on malformed cause chains.
         Set<Throwable> visited =
                 Collections.newSetFromMap(new IdentityHashMap<>());
 
@@ -314,92 +314,92 @@ public final class TlsFailureClassifier {
 }
 ```
 
-Đây là **phân loại ở mức khái quát**, chưa xử lý được mọi certificate validation failure bởi một số provider chỉ chuyển lỗi thành TLS alert hoặc message. Trên một hệ thống thực, nên kết hợp log root cause, thông tin TLS alert có sẵn, metric từ cả hai phía và bộ quy tắc phân loại được kiểm thử với provider đã chọn.
+This is a **high-level classification** and does not catch every certificate validation failure because some providers translate errors solely into TLS alerts or messages. In a real system, combine root-cause logs, available TLS alert info, metrics from both sides, and classification rules tested against the chosen provider.
 
-## 8. Timeout không phải lúc nào cũng chứng minh peer có lỗi
+## 8. A Timeout Does Not Always Mean the Peer Is at Fault
 
-Ví dụ server giới hạn handshake trong 8 giây. Client có thể ở xa, sử dụng mạng di động yếu hoặc đi qua proxy có độ trễ bất thường. Nếu server bị nghẽn `EventLoop`, thao tác đọc TLS record và callback timer đều có thể bị trễ.
+Suppose the server bounds handshakes to 8 seconds. A client may be geographically distant, on a poor mobile link, or behind a proxy experiencing unusual latency. If the server's `EventLoop` is congested, both reading TLS records and firing timer callbacks are delayed.
 
-Do đó, khi tăng tỷ lệ handshake timeout, điều cần kiểm tra là:
+Therefore, when handshake timeout rates rise, check:
 
-- Phân bố thời gian TCP connect và TLS handshake theo loại client, vùng mạng và phiên bản ứng dụng.
-- Tình trạng CPU, độ trễ scheduler, độ trễ `EventLoop` và các điểm chặn như I/O, `Thread.sleep()` hoặc truy vấn blocking trong handler.
-- Tải kiểm tra certificate, mTLS và TLS provider, đặc biệt khi số kết nối mới tăng đột ngột.
-- Giới hạn của proxy/load balancer, idle timeout phía trước và kết nối bị reset trước khi Netty nhận thông điệp hoàn chỉnh.
-- Tần suất retry của client: retry đồng loạt có thể làm nghiêm trọng hơn tình trạng quá tải.
+- Distributions of TCP connect and TLS handshake times by client type, network region, and application version.
+- CPU usage, scheduler delay, `EventLoop` lag, and blocking spots such as I/O, `Thread.sleep()`, or blocking queries in handlers.
+- Certificate validation, mTLS, and TLS provider load, especially during bursts of new connections.
+- Upstream proxy/load balancer limits, frontend idle timeouts, and connections reset before Netty receives full messages.
+- Client retry frequency: synchronized retries can worsen overload.
 
-Giá trị timeout phải cân bằng khả năng chịu mạng chậm và nguy cơ giữ kết nối dở dang. Một deadline theo thời gian thực còn phụ thuộc khả năng EventLoop được lên lịch, nên timeout Netty là **cơ chế giới hạn vận hành**, không phải bảo đảm mọi kênh sẽ bị đóng chính xác ở từng mili giây.
+The timeout value must balance tolerating slow networks against holding half-open connections. Wall-clock deadlines also depend on EventLoop scheduling, so Netty timeouts are **operational bounding mechanisms**, not guarantees that every channel closes to the exact millisecond.
 
-Nếu cần bảo vệ chống lượng lớn kết nối bắt tay đồng thời, nên phối hợp giới hạn connection, giới hạn tốc độ tạo kết nối, quota per-IP phù hợp, load shedding và timeout. Chỉ tăng handshake timeout không giải quyết việc tài nguyên bị lạm dụng.
+To defend against floods of concurrent handshakes, combine connection limits, connection-rate limits, appropriate per-IP quotas, load shedding, and timeouts. Raising or lowering the handshake timeout alone does not stop resource abuse.
 
-## 9. Đóng TCP, đóng TLS và đóng WebSocket là ba việc khác nhau
+## 9. Closing TCP, Closing TLS, and Closing WebSocket Are Three Distinct Operations
 
-Một kết nối HTTPS/WSS có nhiều tầng giao thức, mỗi tầng có cách kết thúc:
+An HTTPS/WSS connection spans multiple protocol layers, each with its own termination mechanism:
 
-| Tầng | Tín hiệu đóng | Ý nghĩa |
+| Layer | Close Signal | Meaning |
 | --- | --- | --- |
-| WebSocket | `CloseWebSocketFrame` | Thỏa thuận đóng phiên WebSocket, có thể kèm mã lý do |
-| TLS | Alert `close_notify` | Bên gửi thông báo sẽ không gửi thêm dữ liệu ứng dụng trên chiều TLS này |
-| TCP | FIN hoặc RST | Kết thúc hoặc hủy vận chuyển byte của socket |
+| WebSocket | `CloseWebSocketFrame` | Negotiates WebSocket session closure, optionally with a reason code |
+| TLS | `close_notify` alert | Sender announces no further application data will follow on this TLS direction |
+| TCP | FIN or RST | Ends or aborts socket byte transport |
 
-Một frame WebSocket Close có thể được mã hóa thành TLS application data và gửi trước TLS `close_notify`. Tương tự, TLS `close_notify` được mang bên trong TLS record trước khi đóng transport.
+A WebSocket Close frame can be encrypted as TLS application data and sent before TLS `close_notify`. Likewise, TLS `close_notify` is carried inside a TLS record before closing the transport.
 
-**Không suy luận** rằng nhận TCP FIN/RST đồng nghĩa peer đã gửi `close_notify`, hoặc nhận WebSocket Close đồng nghĩa TLS handshake đóng đã hoàn tất.
+**Never infer** that receiving TCP FIN/RST means the peer sent `close_notify`, or that receiving a WebSocket Close means the TLS closing handshake is complete.
 
-### 9.1. Close_notify dùng để làm gì?
+### 9.1. What Is `close_notify` Used For?
 
-`close_notify` là một TLS alert thông báo kết thúc dữ liệu từ bên gửi. Việc đóng đúng quy trình giúp peer biết dòng TLS đã kết thúc theo ý định giao thức, hạn chế tình huống dữ liệu bị cắt đột ngột mà không thể phân biệt với lỗi truyền dẫn.
+`close_notify` is a TLS alert announcing the end of data from the sender. Clean closure helps the peer know the TLS stream ended as intended by the protocol, distinguishing intentional end-of-stream from truncation or transport faults.
 
-Trong TLS 1.3, đóng bằng `close_notify` liên quan đến chiều truyền dữ liệu tương ứng; hai phía có thể gửi thông báo đóng riêng. Cách ứng dụng thực hiện full-duplex close, half-close và chờ thông báo từ peer phụ thuộc TLS API/provider cùng chính sách giao thức tầng trên. Nên dùng cơ chế do `SslHandler` cung cấp thay vì tự xây TLS alert bằng byte.
+In TLS 1.3, sending `close_notify` applies to the respective write direction; both sides may send independent close alerts. How an application handles full-duplex close, half-close, and waiting for the peer's alert depends on the TLS API/provider and upper-protocol policy. Use the mechanisms provided by `SslHandler` rather than hand-crafting raw TLS alert bytes.
 
-Không phải mọi kết nối lỗi đều có thể đóng “lịch sự”. Khi handshake thất bại, socket bị reset hoặc TLS engine báo lỗi không thể phục hồi, phần mềm có thể phải đóng Channel ngay. Không nên tiếp tục ghi application data sau khi TLS đã thất bại.
+Not every failing connection can close "politely." On handshake failure, socket reset, or unrecoverable TLS engine error, the software may need to close the Channel immediately. Never continue writing application data after TLS fails.
 
-## 10. Giới hạn thời gian close_notify trong SslHandler
+## 10. Bounding `close_notify` Timeouts in SslHandler
 
-Netty cho phép cấu hình hai timeout liên quan giai đoạn đóng:
+Netty lets you configure two timeouts for the close phase:
 
 ```java
 SslHandler tls = sslContext.newHandler(channel.alloc());
 
-// Hạn cho việc flush thông báo close_notify ra transport.
+// Deadline for flushing the close_notify alert to the transport.
 tls.setCloseNotifyFlushTimeoutMillis(3_000);
 
-// Hạn chờ peer phản hồi close_notify khi áp dụng cơ chế chờ đóng.
+// Deadline for waiting on peer's close_notify when close-wait applies.
 tls.setCloseNotifyReadTimeoutMillis(2_000);
 ```
 
-Phân biệt rõ:
+Distinguish clearly:
 
-- **Close-notify flush timeout:** giới hạn khoảng đợi flush thông báo đóng. Nếu kênh không thể đẩy dữ liệu, Netty phải có lối thoát để không giữ socket mãi.
-- **Close-notify read timeout:** giới hạn thời gian chờ nhận `close_notify` từ peer trong các đường đóng có áp dụng chờ phản hồi. Giá trị và hành vi cụ thể tùy phiên bản Netty/API, nên cần kiểm tra bằng integration test thực tế.
-- **Handshake timeout:** áp dụng trước khi kết nối TLS sẵn sàng, không thay thế hai timeout đóng.
+- **Close-notify flush timeout:** bounds how long to wait for flushing the close alert. If the channel cannot drain outbound bytes, Netty needs an escape hatch so the socket is not held forever.
+- **Close-notify read timeout:** bounds waiting to receive `close_notify` from the peer on close paths that await peer response. Exact behavior depends on Netty version/API, so verify with real integration tests.
+- **Handshake timeout:** applies before TLS becomes ready; does not replace the two close timeouts.
 
-Những giá trị 3 và 2 giây ở đây là ví dụ. Chọn thời hạn quá ngắn có thể cắt dữ liệu đang flush hoặc làm client quan sát EOF bất thường; thời hạn quá dài có thể gây giữ Channel khi peer biến mất.
+Values of 3 and 2 seconds here are illustrative. Choosing deadlines that are too short can truncate flushing data or cause clients to observe abrupt EOF; deadlines that are too long can retain Channels when peers vanish.
 
-### 10.1. Đóng Channel qua pipeline
+### 10.1. Closing the Channel Through the Pipeline
 
-Khi ứng dụng muốn chấm dứt một kết nối TLS đã hoàn tất, sử dụng đường đóng của Channel:
+When the application wants to terminate an established TLS connection, close through the Channel pipeline:
 
 ```java
 import io.netty.channel.ChannelFutureListener;
 
-// Giả định ctx thuộc handler ở sau SslHandler trong pipeline.
+// Assumes ctx belongs to a handler downstream of SslHandler in the pipeline.
 ctx.close().addListener((ChannelFutureListener) future -> {
     if (future.isSuccess()) {
-        // Channel đã đóng thành công theo Future.
+        // Channel closed successfully per Future.
     } else {
-        // Ghi nhận lỗi cleanup nếu cần; không retry close vô hạn.
+        // Record cleanup error if needed; do not retry close indefinitely.
     }
 });
 ```
 
-Khi lời gọi close đi qua `SslHandler` ở outbound pipeline, handler có cơ hội thực hiện hành vi đóng TLS, trong đó có gửi `close_notify` phù hợp trạng thái. **Không** tự tạo raw TLS alert hoặc gọi `Socket.close()` từ ngoài pipeline để thay thế cơ chế này trong trường hợp đóng chủ động.
+When a close propagates through `SslHandler` in the outbound pipeline, the handler gets a chance to perform TLS shutdown, including sending `close_notify` when state permits. **Never** craft raw TLS alerts or call `Socket.close()` outside the pipeline to bypass this mechanism during intentional closure.
 
-Chú ý: mã ví dụ trên là **đóng kết nối TLS/TCP**, chưa xử lý đóng WebSocket có mã close/reason. Đối với WSS, nên xử lý trình tự đóng WebSocket trước khi đóng Channel, tùy cơ chế của `WebSocketServerProtocolHandler` và deadline của ứng dụng.
+Note: the snippet above handles **TLS/TCP connection closure** and does not yet perform WebSocket closure with close codes/reasons. For WSS, handle the WebSocket closing sequence before closing the Channel, according to `WebSocketServerProtocolHandler` mechanics and application deadlines.
 
-## 11. Theo dõi việc peer gửi close_notify
+## 11. Observing Peer `close_notify`
 
-`SslHandler.sslCloseFuture()` cho phép quan sát khi TLS inbound đóng theo cách mà handler nhận biết. Có thể đăng ký listener để ghi nhận việc peer đóng, nhưng không được coi đó là thông báo nghiệp vụ xác nhận toàn bộ dữ liệu đã được xử lý.
+`SslHandler.sslCloseFuture()` lets you observe when inbound TLS closes as recognized by the handler. You can attach a listener to record peer closure, but never treat it as a business acknowledgment confirming all data was processed.
 
 ```java
 import io.netty.channel.ChannelFutureListener;
@@ -409,62 +409,62 @@ SslHandler tls = channel.pipeline().get(SslHandler.class);
 if (tls != null) {
     tls.sslCloseFuture().addListener((ChannelFutureListener) future -> {
         if (future.isSuccess()) {
-            // Đã quan sát việc đóng TLS inbound.
+            // Observed inbound TLS closure.
         } else {
-            // Đóng TLS inbound thất bại/bất thường nếu API báo như vậy.
+            // Inbound TLS closure failed/abnormal if reported by the API.
         }
     });
 }
 ```
 
-Một số phiên bản Netty còn phát sự kiện `SslCloseCompletionEvent` để báo trạng thái đóng. Trong ứng dụng có nhiều phiên bản Netty, nên chọn cơ chế giám sát được hỗ trợ thống nhất và thử nghiệm rõ các trường hợp close bình thường, EOF đột ngột và reset.
+Some Netty versions also fire `SslCloseCompletionEvent` to report close status. In applications spanning Netty versions, choose a consistently supported monitoring mechanism and test normal closure, abrupt EOF, and resets explicitly.
 
-`sslCloseFuture()` không thay thế `Channel.closeFuture()`:
+`sslCloseFuture()` does not replace `Channel.closeFuture()`:
 
-- `sslCloseFuture` liên quan tới tầng TLS inbound.
-- `closeFuture` liên quan tới vòng đời `Channel`.
-- Một peer đóng TCP đột ngột có thể khiến Channel đóng mà không có `close_notify` hợp lệ.
+- `sslCloseFuture` tracks the inbound TLS layer.
+- `closeFuture` tracks the `Channel` lifecycle.
+- An abrupt TCP close from a peer can close the Channel without a valid `close_notify`.
 
-Nếu ứng dụng cần bằng chứng nghiệp vụ rằng một thông điệp đã được xử lý, hãy thiết kế application-level acknowledgment; `close_notify` chỉ nói về kết thúc luồng TLS, không xác nhận đã ghi dữ liệu xuống database hoặc hoàn thành lệnh.
+If the application needs business proof that a message was processed, design an application-level acknowledgment; `close_notify` signals only the end of the TLS stream, not database persistence or command completion.
 
-## 12. Quy trình đóng có kiểm soát cho WSS
+## 12. Controlled Closing Workflow for WSS
 
-Một client WSS bình thường có thể yêu cầu đóng bằng WebSocket Close frame. Server xử lý theo RFC 6455 trước khi đóng transport. Có thể mô tả chuỗi mong muốn:
+A normal WSS client may request closure with a WebSocket Close frame. The server handles it per RFC 6455 before closing the transport. The desired sequence is:
 
 ```mermaid
 sequenceDiagram
     participant C as WebSocket client
     participant S as Netty server
-    Note over C,S: TCP + TLS + WebSocket đang hoạt động
+    Note over C,S: TCP + TLS + WebSocket active
     C->>S: CloseWebSocketFrame (TLS application data)
-    S-->>C: CloseWebSocketFrame phản hồi
-    Note over S: Đóng Channel qua SslHandler
-    S-->>C: TLS close_notify (nếu có thể flush)
-    C-->>S: TLS close_notify (tùy đường đóng của peer)
-    Note over C,S: TCP FIN/đóng socket theo timeout
+    S-->>C: CloseWebSocketFrame reply
+    Note over S: Close Channel via SslHandler
+    S-->>C: TLS close_notify (if flushable)
+    C-->>S: TLS close_notify (depending on peer close path)
+    Note over C,S: TCP FIN/socket close per timeout
 ```
 
-Đây là **chuỗi tham chiếu**, không phải bảo đảm từng bước đều hoàn tất khi peer mất kết nối. Trên thực tế, handler protocol có thể tự xử lý frame Close và phát lệnh đóng; cách thiết kế deadline còn tùy sản phẩm. Ứng dụng cần:
+This is a **reference sequence**, not a guarantee that every step completes if the peer disconnects. In practice, protocol handlers may handle Close frames and initiate close automatically; deadline design depends on product needs. The application should:
 
-1. Ngừng tiếp nhận yêu cầu nghiệp vụ mới trên channel sắp đóng.
-2. Cho WebSocket close handshake cơ hội hoàn tất nhưng đặt deadline.
-3. Đóng Channel qua outbound pipeline để `SslHandler` xử lý TLS shutdown.
-4. Dọn timeout/heartbeat task, queue, trạng thái phiên và reference của `ByteBuf` đang được ứng dụng sở hữu.
+1. Stop accepting new business requests on the closing channel.
+2. Give the WebSocket close handshake a bounded chance to finish.
+3. Close the Channel through the outbound pipeline so `SslHandler` runs TLS shutdown.
+4. Clean up timeout/heartbeat tasks, queues, session state, and application-owned `ByteBuf` references.
 
-**Không** gọi `writeAndFlush(CloseWebSocketFrame).addListener(CLOSE)` một cách máy móc nếu chính sách đòi chờ peer trả lời Close frame; cách đó có thể đóng ngay sau khi write hoàn tất. Nếu cần theo dõi hai chiều, hãy dùng cơ chế close handshake của protocol handler hoặc một state machine riêng có hạn thời gian.
+**Do not** blindly call `writeAndFlush(CloseWebSocketFrame).addListener(CLOSE)` if policy requires waiting for the peer's Close reply; that can close immediately once the write finishes. To track bidirectional closure, use the protocol handler's close handshake support or a dedicated time-bounded state machine.
 
-## 13. Khi TLS handshake thất bại phải đóng thế nào?
+## 13. How Should Connections Close When TLS Handshake Fails?
 
-Khi bắt tay thất bại, kết nối chưa được coi là một phiên ứng dụng đã xác thực. Phản ứng đúng thường là:
+When a handshake fails, the connection has not become an authenticated application session. The proper response is typically:
 
-- Ghi nhận nhóm lỗi thông qua `SslHandshakeCompletionEvent` hoặc `handshakeFuture()`, tránh đếm trùng.
-- Đóng `Channel`; không cố gửi message HTTP/WebSocket hoặc tiếp tục giữ client với kỳ vọng tự sửa lỗi TLS trên cùng phiên.
-- Để TLS provider/Netty phát alert phù hợp nếu trạng thái giao thức cho phép. Không giả định peer chắc chắn sẽ đọc được alert.
-- Dọn các tài nguyên mà ứng dụng đã tạo: timer, queue, session chờ xác thực, metric gauge và các buffer đang được giữ.
+- Record the failure category via `SslHandshakeCompletionEvent` or `handshakeFuture()`, avoiding double counting.
+- Close the `Channel`; do not try to send HTTP/WebSocket messages or keep the client open hoping TLS recovers on the same session.
+- Let the TLS provider/Netty send an appropriate alert if protocol state permits. Never assume the peer will necessarily read that alert.
+- Clean up application-created resources: timers, queues, pending auth sessions, metric gauges, and retained buffers.
 
-### 13.1. ExceptionCaught không nên nuốt mọi ngoại lệ
+### 13.1. `exceptionCaught` Should Not Swallow Every Exception
 
-Một handler giám sát nên phân biệt lỗi TLS đã được ghi nhận và lỗi của nghiệp vụ về sau. Ví dụ:
+A monitoring handler should distinguish already-recorded TLS failures from subsequent business errors. Example:
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -483,66 +483,66 @@ public final class ChannelFailureHandler extends ChannelInboundHandlerAdapter {
                 || category.equals("certificate_validation")
                 || category.equals("handshake_failure")
                 || category.equals("ssl_error")) {
-            // Ghi metric/nhật ký theo nhóm, có thể kiểm tra đã ghi trước đó.
+            // Record metric/log by category, checking if already recorded earlier.
             ctx.close();
             return;
         }
 
-        // Chính sách riêng cho lỗi ứng dụng; ví dụ tối thiểu: đóng kết nối.
+        // Dedicated policy for application errors; minimal example: close connection.
         ctx.close();
     }
 }
 ```
 
-Ví dụ chỉ minh họa quyết định đóng, không có logging triển khai thật. Khi đã có `TlsLifecycleHandler` ghi metric handshake, hãy gộp điểm ghi thống kê theo Channel để tránh log/metric lặp. Đừng dùng `instanceof SSLException` ở lớp ngoài làm quy tắc duy nhất vì ngoại lệ có thể được bọc trong `DecoderException`.
+This example illustrates only the close decision, omitting real logging implementation. When `TlsLifecycleHandler` already records handshake metrics, unify per-Channel accounting to avoid duplicate logs/metrics. Do not rely solely on outer `instanceof SSLException`, because exceptions may arrive wrapped inside `DecoderException`.
 
-## 14. Những sai lầm phổ biến khi cấu hình timeout
+## 14. Common Mistakes When Configuring Timeouts
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Gửi application data ngay khi `channelActive` | Nghiệp vụ chạy trước khi danh tính peer được xác thực | Chờ `handshakeFuture()`/`SslHandshakeCompletionEvent.SUCCESS` |
-| Dùng `ChannelOption.CONNECT_TIMEOUT_MILLIS` để thay handshake timeout | TCP connect xong nhưng handshake vẫn có thể treo | Cấu hình `SslHandler.setHandshakeTimeoutMillis(...)` |
-| Gọi `sync()` trong callback EventLoop để đợi handshake | Chặn các Channel khác, có thể deadlock | Dùng listener bất đồng bộ |
-| Cài timer riêng nhưng quên hủy khi handshake xong | Đóng nhầm kết nối hợp lệ | Ưu tiên API timeout của SslHandler; quản lý state/timer nếu tự mở rộng |
-| Dùng quá nhiều `ReadTimeoutHandler` trước và trong TLS | Một timeout khác đóng kênh giữa handshake | Thiết kế deadline từng giai đoạn, hiểu thứ tự pipeline |
-| Chỉ kiểm tra TCP `closeFuture()` | Không biết có nhận `close_notify` hay không | Theo dõi thêm trạng thái đóng inbound TLS khi cần |
-| Tắt hostname verification để “sửa” lỗi handshake | Mất xác thực danh tính host | Cấp đúng chứng chỉ/SAN và cấu hình trust store/endpoint identification |
-| Log nguyên certificate hoặc secret | Rò thông tin nhạy cảm | Log mã lỗi, metadata tối thiểu và giới hạn quyền xem |
-| Ngay lập tức retry vô hạn với lỗi trust/certificate | Tăng tải nhưng lỗi chính sách không tự biến mất | Tách lỗi cấu hình/xác thực khỏi lỗi mạng tạm thời |
-| Không dọn tài nguyên khi handshake bị hủy | Leak timer, queue, session hoặc buffer | Dọn trong `channelInactive`, `handlerRemoved` và callback thất bại |
+| Sending application data right at `channelActive` | Business logic runs before peer identity is verified | Wait for `handshakeFuture()`/`SslHandshakeCompletionEvent.SUCCESS` |
+| Using `ChannelOption.CONNECT_TIMEOUT_MILLIS` in place of handshake timeout | TCP connect finishes yet handshake can still hang | Configure `SslHandler.setHandshakeTimeoutMillis(...)` |
+| Calling `sync()` inside an EventLoop callback to wait for handshake | Blocks other Channels, risks deadlock | Use asynchronous listeners |
+| Setting a custom timer and forgetting to cancel it when handshake finishes | Drops healthy connections prematurely | Prefer `SslHandler` timeout APIs; manage custom state/timers carefully |
+| Stacking `ReadTimeoutHandler` before and inside TLS indiscriminately | Another timeout closes the channel mid-handshake | Design per-stage deadlines and understand pipeline ordering |
+| Checking only TCP `closeFuture()` | Cannot tell whether `close_notify` was received | Monitor inbound TLS close state additionally when needed |
+| Disabling hostname verification to "fix" handshake failures | Loses host identity authentication | Issue proper certificates/SANs and configure trust store/endpoint identification |
+| Logging raw certificates or secrets | Leaks sensitive material | Log error codes, minimal metadata, and restrict log access |
+| Immediately retrying infinitely on trust/certificate errors | Amplifies load while policy failure persists | Separate configuration/auth errors from transient network errors |
+| Failing to clean up resources when handshake aborts | Leaks timers, queues, sessions, or buffers | Clean up in `channelInactive`, `handlerRemoved`, and failure callbacks |
 
-Khi nâng cấp từ HTTP sang HTTPS/WSS, còn phải xác nhận proxy ở trước server **đang kết thúc TLS hay chuyển tiếp TLS end-to-end**. Nếu TLS đã được terminate tại proxy, backend có thể nhận HTTP/WebSocket plaintext. Đưa `SslHandler` vào backend plaintext một cách nhầm lẫn sẽ sinh lỗi `NotSslRecordException`; ngược lại, bỏ TLS khỏi backend mà proxy chuyển TLS record nguyên vẹn thì HTTP decoder cũng không hiểu dữ liệu.
+When upgrading from HTTP to HTTPS/WSS, also verify whether an upstream proxy **terminates TLS or forwards TLS end-to-end**. If TLS terminates at the proxy, the backend receives plaintext HTTP/WebSocket. Mistakenly placing `SslHandler` on a plaintext backend triggers `NotSslRecordException`; conversely, omitting TLS from the backend when the proxy forwards raw TLS records causes the HTTP decoder to fail on encrypted bytes.
 
-## 15. Kiểm thử timeout và đóng kết nối
+## 15. Testing Timeouts and Connection Closure
 
-Nên có cả **unit test handler** và **integration test qua socket/TLS engine thật**. `EmbeddedChannel` hỗ trợ kiểm thử việc handler xử lý user event, chuyển tiếp message, cleanup và một số lịch task, nhưng không đủ để chứng minh hành vi xác thực certificate hay close_notify qua mạng thực.
+Combine **handler unit tests** with **integration tests over real sockets and TLS engines**. `EmbeddedChannel` helps verify user event handling, message forwarding, cleanup, and certain scheduled tasks, but is insufficient to prove certificate validation or real-network `close_notify` behavior.
 
-### 15.1. Ma trận tình huống
+### 15.1. Scenario Matrix
 
-| Trường hợp | Cách tạo | Kết quả mong đợi |
+| Scenario | How to Reproduce | Expected Outcome |
 | --- | --- | --- |
-| TLS handshake bình thường | Client tin certificate server, trả lời đầy đủ | `handshakeFuture` thành công trước deadline |
-| Client gửi TCP rồi im lặng | Socket TCP kết nối nhưng không gửi TLS record | Handshake timeout, Channel bị đóng và cleanup |
-| Sai trust anchor | Client dùng trust store không tin server | Handshake thất bại; client không gửi business request |
-| Hostname mismatch | Client kết nối tên không có trong SAN | Bắt tay/xác minh endpoint thất bại theo cấu hình client |
-| Client gửi plaintext vào cổng TLS | Gửi HTTP `GET /` không có TLS | Lỗi record/handshake, đóng Channel |
-| Peer reset giữa handshake | Đóng socket đột ngột ở client | Handshake failure, không leak task hoặc buffer |
-| Close bình thường | Server đóng sau khi app hoàn tất, client phản hồi | Đường đóng TLS kết thúc, socket đóng |
-| Peer không trả `close_notify` | Client cố tình không đáp ứng thông báo TLS close | Đóng theo timeout thay vì chờ mãi |
-| Client cắt socket sau khi gửi dữ liệu | RST/FIN không có TLS close handshake | Phân biệt close bất thường với đóng có close_notify |
-| WSS Close hợp lệ | Client và server trao đổi WebSocket Close | Không tiếp tục gửi application frames sau khi bắt đầu close |
-| Nhiều client bị timeout đồng thời | Tải nhiều handshake chưa hoàn tất | EventLoop không bị block, số active channel giảm sau deadline |
+| Normal TLS handshake | Client trusts server cert and completes reply | `handshakeFuture` succeeds before deadline |
+| Client connects TCP then stays silent | TCP socket opens without sending TLS records | Handshake timeout triggers, Channel closes and cleans up |
+| Wrong trust anchor | Client trust store does not trust server | Handshake fails; client sends no business requests |
+| Hostname mismatch | Client connects with name missing from SAN | Handshake/endpoint verification fails per client config |
+| Client sends plaintext to TLS port | Send raw HTTP `GET /` without TLS | Record/handshake error, Channel closes |
+| Peer resets mid-handshake | Client closes socket abruptly | Handshake failure, no leaked tasks or buffers |
+| Normal close | Server closes after app finishes, client responds | TLS closure completes, socket closes |
+| Peer omits `close_notify` | Client intentionally ignores TLS close alert | Closes by timeout instead of hanging forever |
+| Client cuts socket after sending data | RST/FIN without TLS close handshake | Distinguish abnormal close from `close_notify` close |
+| Valid WSS Close | Client and server exchange WebSocket Close | No further application frames sent after closing starts |
+| Many concurrent client timeouts | Load many incomplete handshakes | EventLoop stays unblocked, active channel count drops after deadline |
 
-### 15.2. Gợi ý dựng integration test
+### 15.2. Suggestions for Building Integration Tests
 
-1. Tạo CA/certificate test hợp lệ cho `localhost` và cấu hình trust store test; chạy server TLS Netty trên cổng loopback.
-2. Dùng một client Netty có `SslHandler` và bật hostname verification, xác nhận handshake hoàn tất.
-3. Dùng client TCP thuần mở socket rồi không gửi gì; chờ quá deadline và xác nhận server đóng. Đặt deadline nhỏ **chỉ trong test**, có sai số phù hợp scheduler.
-4. Dùng client TLS cấu hình trust store sai để kiểm tra nhánh fail và tránh retry tự động.
-5. Đóng chủ động từ hai phía và đối chiếu kết quả `sslCloseFuture()`, `closeFuture()`; thử thêm trường hợp abrupt close.
-6. Lặp nhiều kết nối trong một đợt test tải, quan sát handshake latency, event-loop lag, số channel chưa hoàn tất handshake và lượng direct memory.
+1. Create a valid test CA/certificate for `localhost` and configure a test trust store; run the Netty TLS server on a loopback port.
+2. Use a Netty client with `SslHandler` and hostname verification enabled; verify the handshake completes.
+3. Use a plain TCP client to open a socket and send nothing; wait past the deadline and assert the server closes it. Use short deadlines **only in tests**, allowing margin for scheduler jitter.
+4. Use a TLS client with a wrong trust store to verify the failure branch and avoid automatic retries.
+5. Initiate close from both sides and inspect `sslCloseFuture()` and `closeFuture()`; test abrupt closes as well.
+6. Loop many connections in a load test, observing handshake latency, event-loop lag, incomplete handshakes, and direct memory.
 
-Trong unit test của handler xử lý event, có thể mô phỏng:
+In handler unit tests handling events, you can simulate:
 
 ```java
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -551,75 +551,75 @@ import io.netty.handler.ssl.SslHandshakeCompletionEvent;
 EmbeddedChannel channel =
         new EmbeddedChannel(new TlsLifecycleHandler());
 
-// Test logic phản ứng trước event, KHÔNG phải TLS handshake thật.
+// Tests event-reaction logic ONLY, NOT a real TLS handshake.
 channel.pipeline().fireUserEventTriggered(
         SslHandshakeCompletionEvent.SUCCESS);
 
 channel.finishAndReleaseAll();
 ```
 
-Để kiểm thử timeout thực sự của `SslHandler`, cần có `SslHandler` và tiến trình handshake tương ứng. Nếu dùng `EmbeddedChannel` và các tác vụ thời gian mô phỏng, hãy kiểm tra khả năng hỗ trợ của phiên bản Netty; đừng giả định chỉ tạo event SUCCESS là đã kiểm thử TLS.
+To test actual `SslHandler` timeouts, you need a real `SslHandler` and handshake progression. If using `EmbeddedChannel` with simulated time tasks, verify your Netty version's support; never assume firing a synthetic `SUCCESS` event tests TLS itself.
 
-## 16. Theo dõi vận hành và điều chỉnh chính sách
+## 16. Operational Monitoring and Policy Tuning
 
-Hệ thống production nên có các metric tối thiểu:
+Production systems should emit at least these minimal metrics:
 
-| Metric gợi ý | Tại sao cần? |
+| Suggested Metric | Why Is It Needed? |
 | --- | --- |
-| `tls_handshake_started_total` | Tổng số kết nối đã bắt đầu TLS handshake |
-| `tls_handshake_succeeded_total` | Số handshake hoàn tất |
-| `tls_handshake_failed_total{reason}` | Phân loại lỗi mà không tạo nhãn có cardinality quá lớn |
-| `tls_handshake_duration_seconds` | Histogram hoặc phân vị thời gian handshake |
-| `tls_handshake_inflight` | Số channel đang bắt tay và đang giữ tài nguyên |
-| `tls_close_notify_observed_total` | Số peer kết thúc TLS có thông báo được quan sát |
-| `tls_abrupt_close_total` | Đóng không mong đợi, phục vụ điều tra mạng/proxy |
-| `event_loop_lag_seconds` | Phân biệt mạng chậm với server không xử lý đúng hạn |
+| `tls_handshake_started_total` | Total connections that started a TLS handshake |
+| `tls_handshake_succeeded_total` | Completed handshakes |
+| `tls_handshake_failed_total{reason}` | Failure categorization without high-cardinality labels |
+| `tls_handshake_duration_seconds` | Histogram or quantiles of handshake duration |
+| `tls_handshake_inflight` | Channels currently handshaking and holding resources |
+| `tls_close_notify_observed_total` | Peers observed terminating TLS with close notification |
+| `tls_abrupt_close_total` | Unexpected closes, aiding network/proxy investigations |
+| `event_loop_lag_seconds` | Distinguishes slow networks from stalled server processing |
 
-Ghi nhận timeout phải phân biệt **connect**, **handshake**, **idle**, **application response** và **TLS close**. Không kết luận server bị tấn công chỉ vì tỷ lệ timeout tăng; deploy proxy sai cấu hình hoặc một vùng mạng mất kết nối cũng có thể gây hiện tượng tương tự.
+Timeout metrics must separate **connect**, **handshake**, **idle**, **application response**, and **TLS close**. Do not assume the server is under attack solely because timeout rates rise; a misconfigured proxy deployment or regional network loss can look identical.
 
-Khi thiết lập retry phía client:
+When configuring client-side retries:
 
-- Lỗi mạng tạm thời có thể retry theo exponential backoff và jitter, giới hạn số lần.
-- Lỗi certificate chain, hostname mismatch, khóa/cipher không phù hợp thường cần sửa cấu hình hoặc phát hành chứng chỉ; retry liên tục không giúp giải quyết.
-- Nếu hệ thống có chính sách failover, mỗi endpoint phải được xác thực độc lập; không tự động tắt trust validation để chuyển traffic.
+- Transient network errors can retry with exponential backoff and jitter up to a bounded cap.
+- Certificate chain, hostname mismatch, and key/cipher mismatches require fixing configuration or reissuing certificates; repeated retries will not fix them.
+- If the system implements failover, each endpoint must be verified independently; never disable trust validation to shift traffic.
 
-Trường hợp dừng server có kiểm soát, hãy dừng nhận kết nối mới trước, cho các giao dịch đang chạy khoảng thời gian hoàn tất, thực hiện close protocol của ứng dụng khi phù hợp, sau đó đóng Channel qua TLS pipeline trong một deadline tổng thể. Cuối cùng dọn resources và shutdown EventLoopGroup theo quy trình bất đồng bộ của Netty; không chặn EventLoop để chờ đồng loạt các channel.
+For controlled server shutdown, stop accepting new connections first, allow in-flight transactions a bounded window to complete, run application close protocols when applicable, and then close Channels through the TLS pipeline within an overall deadline. Finally, clean up resources and shut down the `EventLoopGroup` asynchronously per Netty's model; never block the EventLoop waiting synchronously across all channels.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-**Bài 1 — Handshake deadline.** Tạo một server Netty có `SslHandler` với timeout 5 giây. Dùng một socket TCP thuần kết nối nhưng không gửi bytes. Dự đoán thời điểm kết nối bị đóng, sau đó đo thời gian thực tế và giải thích độ sai khác.
+**Exercise 1 — Handshake deadline.** Build a Netty server with `SslHandler` set to a 5-second timeout. Connect with a raw TCP socket and send zero bytes. Predict when the connection closes, measure the actual duration, and explain any variance.
 
-**Bài 2 — Ba loại lỗi.** Tạo ba client: trust store sai, hostname không trùng SAN, và plaintext TCP gửi đến cổng TLS. Phân loại lỗi trong metric sao cho không lộ thông tin nhạy cảm và không làm mất dấu root cause.
+**Exercise 2 — Three failure classes.** Build three clients: wrong trust store, hostname absent from SAN, and plaintext TCP sent to the TLS port. Classify the failures into metrics without leaking sensitive info or obscuring the root cause.
 
-**Bài 3 — Đóng an toàn.** Với cặp TLS client/server hợp lệ, đo trạng thái `handshakeFuture`, `sslCloseFuture` và `closeFuture` khi đóng đúng quy trình. Thử lần hai bằng cách tắt socket đột ngột; so sánh tín hiệu giữa hai lần.
+**Exercise 3 — Safe closure.** Using a valid TLS client/server pair, inspect `handshakeFuture`, `sslCloseFuture`, and `closeFuture` during a clean close. Run a second test snapping the socket shut abruptly; compare signals across both runs.
 
-**Bài 4 — WSS theo thứ tự giao thức.** Triển khai WebSocket server qua TLS. Dùng listener riêng theo dõi TLS handshake và `WebSocketServerProtocolHandler.HandshakeComplete`, sau đó thực hiện Close frame đúng giao thức. Đảm bảo handler không gửi WebSocket message trước HTTP Upgrade.
+**Exercise 4 — WSS in protocol order.** Implement a WebSocket server over TLS. Track the TLS handshake and `WebSocketServerProtocolHandler.HandshakeComplete` separately, then execute a proper Close frame exchange. Ensure handlers never send WebSocket messages before HTTP Upgrade.
 
-**Bài 5 — EventLoop bị chặn.** Tạo một tác vụ chặn có kiểm soát trong môi trường test để quan sát handshake timeout và các timer bị trễ. Sửa thiết kế để tác vụ chặn chạy trên executor chuyên biệt, không nằm trên `EventLoop`.
+**Exercise 5 — Blocked EventLoop.** Introduce a controlled blocking task in a test environment to observe handshake timeouts and delayed timers. Refactor so blocking work runs on a dedicated executor, off the `EventLoop`.
 
-## 18. Câu hỏi tự đánh giá
+## 18. Self-Assessment Questions
 
-1. Vì sao `channelActive` không đủ để khẳng định TLS đã xác thực peer?
-2. Handshake timeout và TCP connect timeout khác nhau về thời điểm và nguyên nhân như thế nào?
-3. Tại sao không nên gọi `handshakeFuture().sync()` trong `EventLoop`?
-4. Khi handshake thất bại, server có nên cố gửi HTTP 500 hay JSON báo lỗi hay không? Vì sao?
-5. Một Channel đã đóng TCP có chắc chắn peer đã gửi `close_notify` không?
-6. Vì sao không nên đếm cùng một handshake failure trong cả `SslHandshakeCompletionEvent` và `exceptionCaught`?
-7. Khi nào cần đóng WebSocket ở tầng ứng dụng trước khi đóng TLS?
-8. Vì sao timeout ở Netty không bảo đảm mọi kết nối đóng chính xác tại từng mili giây?
+1. Why is `channelActive` insufficient to confirm TLS has authenticated the peer?
+2. How do handshake timeout and TCP connect timeout differ in timing and root cause?
+3. Why should you avoid calling `handshakeFuture().sync()` inside an `EventLoop`?
+4. When a handshake fails, should the server attempt to send an HTTP 500 or JSON error body? Why or why not?
+5. If a Channel closes TCP, is it certain the peer sent `close_notify`?
+6. Why should you avoid counting the same handshake failure in both `SslHandshakeCompletionEvent` and `exceptionCaught`?
+7. When must WebSocket be closed at the application layer before closing TLS?
+8. Why do Netty timeouts not guarantee every connection closes at the exact millisecond?
 
-**Gợi ý trả lời:** (1) TCP chưa hoàn thành TLS; (2) connect giới hạn mở socket, handshake giới hạn xác thực TLS; (3) chặn EventLoop làm trì hoãn I/O và có thể deadlock; (4) HTTP chưa khả dụng trên kênh TLS bị lỗi, hãy ghi log/metric và đóng; (5) không; (6) tránh double counting; (7) khi phiên WSS đã được thiết lập và muốn đóng đúng RFC 6455; (8) timeout phụ thuộc scheduler, EventLoop và trạng thái runtime.
+**Answer hints:** (1) TCP does not complete TLS; (2) connect bounds opening the socket, handshake bounds TLS authentication; (3) blocks the EventLoop, delaying I/O and risking deadlocks; (4) HTTP is unavailable on a failed TLS channel—log/record metrics and close; (5) no; (6) prevents double counting; (7) once a WSS session is established and you want RFC 6455 clean closure; (8) timeouts depend on the scheduler, EventLoop load, and runtime state.
 
-## 19. Kết luận
+## 19. Conclusion
 
-TLS handshake cần có deadline và được quan sát như một bước độc lập sau TCP connect. Trong Netty, sử dụng `SslHandler.setHandshakeTimeoutMillis(...)`, theo dõi `SslHandshakeCompletionEvent` hoặc `handshakeFuture()`, phân loại nguyên nhân lỗi và chỉ cho phép nghiệp vụ chạy khi TLS đã thành công. Khi đóng, phân biệt WebSocket Close, TLS `close_notify` và TCP close; cấu hình thời hạn flush/read close_notify để không giữ kênh mãi.
+TLS handshakes need deadlines and must be observed as an independent stage after TCP connect. In Netty, use `SslHandler.setHandshakeTimeoutMillis(...)`, monitor `SslHandshakeCompletionEvent` or `handshakeFuture()`, classify failure causes, and allow business logic to run only after TLS succeeds. On closure, distinguish WebSocket Close, TLS `close_notify`, and TCP close; configure `close_notify` flush/read deadlines so channels are not held forever.
 
-Một kết nối TLS được quản lý tốt là kết nối có **vòng đời rõ ràng**, lỗi được quan sát an toàn, không block EventLoop và luôn có đường dọn tài nguyên. Đây là nền tảng để vận hành HTTPS/WSS và các giao thức Netty trên TCP an toàn, ổn định dưới tải thực tế.
+A well-managed TLS connection has a **clear lifecycle**, safe failure observability, non-blocking EventLoop execution, and deterministic resource cleanup. This is the foundation for running HTTPS/WSS and Netty TCP protocols safely and reliably under real load.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 8446 — TLS 1.3: Alerts và closure](https://www.rfc-editor.org/rfc/rfc8446#section-6.1).
-- [RFC 5246 — TLS 1.2: Closure alerts](https://www.rfc-editor.org/rfc/rfc5246#section-7.2.1).
+- [RFC 8446 — TLS 1.3: Alerts and Closure](https://www.rfc-editor.org/rfc/rfc8446#section-6.1).
+- [RFC 5246 — TLS 1.2: Closure Alerts](https://www.rfc-editor.org/rfc/rfc5246#section-7.2.1).
 - [RFC 6455 — WebSocket: Closing Handshake](https://www.rfc-editor.org/rfc/rfc6455#section-7.1.2).
 - [Netty 4.1 API — SslHandler](https://netty.io/4.1/api/io/netty/handler/ssl/SslHandler.html).
 - [Netty 4.1 API — SslHandshakeCompletionEvent](https://netty.io/4.1/api/io/netty/handler/ssl/SslHandshakeCompletionEvent.html).

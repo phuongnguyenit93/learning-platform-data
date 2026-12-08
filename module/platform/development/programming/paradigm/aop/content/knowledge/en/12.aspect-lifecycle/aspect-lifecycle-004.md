@@ -1,93 +1,93 @@
-# Thời điểm tạo, khởi tạo và giải phóng aspect
+# When Aspects Are Created, Initialized, and Disposed
 
-## 1. Vì sao cần hiểu vòng đời của aspect?
+## 1. Why Understand the Aspect Lifecycle?
 
-Trong **lập trình hướng khía cạnh (Aspect-Oriented Programming — AOP)**, một **aspect** tổ chức các mối quan tâm cắt ngang như ghi audit, đo thời gian, kiểm soát truy cập và tracing. **Pointcut** chọn những *join point* có thể can thiệp; **advice** mô tả hành vi được thực thi tại đó. Tuy nhiên, khái niệm “một aspect” không tự nói rõ **đối tượng chứa trạng thái advice tồn tại trong bao lâu, được tạo lúc nào và được giải phóng bởi ai**.
+In **Aspect-Oriented Programming (AOP)**, an **aspect** organizes cross-cutting concerns such as auditing, timing, access control, and tracing. **Pointcuts** select interceptable *join points*; **advice** describes the behavior executed there. However, the phrase “an aspect” does not by itself clarify **how long the object holding advice state lives, when it is created, and who disposes of it**.
 
-Đây là ba việc khác nhau:
+These are three distinct activities:
 
-1. **Tạo (creation/instantiation):** có một instance của thành phần aspect, interceptor hoặc state holder; các field nhận giá trị mặc định và constructor hoặc cơ chế tương đương có thể chạy.
-2. **Khởi tạo (initialization):** chuẩn bị cấu hình, các phụ thuộc và tài nguyên cần dùng cho advice, ví dụ bộ đếm, sink metrics hoặc trạng thái theo target. Việc này có thể nằm trong constructor hoặc một bước riêng.
-3. **Giải phóng (disposal/cleanup):** ngừng tiếp nhận thao tác mới khi thích hợp, đóng tài nguyên, flush có kiểm soát, loại đăng ký interceptor và loại bỏ tham chiếu sở hữu. Đây **không đồng nghĩa chỉ chờ garbage collection (GC)**.
+1. **Creation/instantiation:** an instance of the aspect component, interceptor, or state holder exists; fields receive default values and the constructor or equivalent mechanism may run.
+2. **Initialization:** preparing configuration, dependencies, and resources needed for advice, such as counters, metrics sinks, or per-target state. This may happen in the constructor or in a separate step.
+3. **Disposal/cleanup:** stopping acceptance of new operations when appropriate, closing resources, flushing under control, unregistering interceptors, and dropping owning references. This **is not synonymous with merely waiting for garbage collection (GC)**.
 
-**Không có một vòng đời duy nhất áp dụng cho tất cả công cụ AOP.** Một engine weaving có thể hỗ trợ một instance dùng chung, instance gắn với từng đối tượng, hoặc một phạm vi điều khiển động; một proxy có thể được tạo mỗi khi factory chạy; một advice không có trạng thái có thể không cần instance đặc biệt. Phải đọc mô hình instantiation và ownership thực tế của công nghệ đang sử dụng.
+**There is no single lifecycle applicable to all AOP tools.** One weaving engine may support a shared instance, instances bound per object, or a dynamic control-flow scope; a proxy may be created whenever a factory runs; stateless advice may not need a special instance. You must read the actual instantiation and ownership model of the technology in use.
 
-### Tình huống mở đầu
+### Opening scenario
 
-Một hệ thống đo thời gian gọi `paymentService.pay()` nhiều lần. Nếu aspect lưu `startedAt` trong field dùng chung, hai request đồng thời có thể ghi đè mốc nhau. Nếu tạo một metrics client cho **mỗi invocation** nhưng không đóng nó, hệ thống rò tài nguyên. Nếu đóng shared metrics client ngay khi một target được dừng, các target khác có thể bị lỗi. Cả ba đều là lỗi **chọn sai vòng đời và chủ sở hữu** hơn là lỗi cú pháp pointcut.
+A system times repeated calls to `paymentService.pay()`. If the aspect stores `startedAt` in a shared field, two concurrent requests can overwrite each other's timestamps. If it creates a metrics client **per invocation** without closing it, the system leaks resources. If it closes a shared metrics client as soon as one target stops, other targets fail. All three are failures of **choosing the wrong lifecycle and owner** rather than pointcut syntax errors.
 
-Bài này tập trung vào **vòng đời aspect AOP nói chung**: thời điểm instance được tạo, initialization, trạng thái, phạm vi, threading, dọn dẹp, proxy/weaving, classloader, bất đồng bộ và kiểm thử. Ví dụ Java 17 chạy độc lập là **mô phỏng các phạm vi quản lý vòng đời bằng JDK proxy**, không tự nhận là bộ bytecode weaver.
+This article focuses on **general AOP aspect lifecycles**: instance creation timing, initialization, state, scopes, threading, cleanup, proxies/weaving, classloaders, asynchrony, and testing. The standalone Java 17 example is a **JDK-proxy simulation of lifecycle-managed scopes**, not a bytecode weaver.
 
-## 2. Năm mốc thời gian dễ bị nhập làm một
+## 2. Five Timestamps Commonly Conflated
 
-Một luồng AOP có thể trải qua những mốc:
+An AOP flow may pass through these milestones:
 
 ~~~text
-T0: Định nghĩa aspect, pointcut và advice trong source/config
+T0: Define aspect, pointcuts, and advice in source/config
  |
-T1: Kết hợp AOP: build-time weaving / load-time weaving / tạo proxy
+T1: AOP integration: build-time weaving / load-time weaving / proxy creation
  |
-T2: Tạo một aspect instance hoặc state holder, nếu mô hình yêu cầu
+T2: Create an aspect instance or state holder, if the model requires one
  |
-T3: Khởi tạo tài nguyên, hoàn tất registration và sẵn sàng nhận call
+T3: Initialize resources, complete registration, and become ready for calls
  |
-T4: Join point xuất hiện -> advice thực thi (nhiều lần)
+T4: Join point occurs -> advice executes (multiple times)
  |
-T5: Ngừng sử dụng phạm vi, cleanup/disposal; GC có thể diễn ra muộn hơn
+T5: End scope usage, cleanup/disposal; GC may occur later
 ~~~
 
-**Thời điểm weaving không bắt buộc là thời điểm tạo aspect instance.** Compile-time weaving có thể hoàn tất trước khi chương trình chạy; mã đã dệt chỉ tạo instance hay gọi advice khi một class được khởi tạo hoặc một join point xuất hiện. Load-time weaving có thể biến đổi class trước lúc chạy method; việc biến đổi bytecode cũng không tự có nghĩa “constructor của aspect chạy đúng một lần lúc class load”.
+**Weaving time is not necessarily aspect instance creation time.** Compile-time weaving can finish before the program runs; woven code only creates instances or invokes advice when a class is initialized or a join point occurs. Load-time weaving can transform classes before method execution; transforming bytecode also does not automatically mean “the aspect constructor runs exactly once at class load.”
 
-Ở chiều khác, một proxy có thể được tạo lúc khởi động nhưng chỉ **gọi advice** khi request đến. Một proxy được factory tạo theo yêu cầu có thể được tạo muộn hơn. Một aspect **stateless** có thể dùng hàm static hoặc object shared mà không có tài nguyên cần đóng.
+Conversely, a proxy might be created at startup yet **invoke advice** only when requests arrive. A proxy created by a factory on demand may be created later. A **stateless** aspect might use static functions or a shared object with no resources needing closure.
 
-Vì vậy, phải tách tối thiểu bốn câu hỏi:
+Therefore, separate at least four questions:
 
-- **Installation:** pointcut và advice được lắp/biên dịch/dệt vào đường chạy vào lúc nào?
-- **Instantiation:** khi nào và bao nhiêu instance/state holder được tạo?
-- **Invocation:** một advice thực sự chạy bao nhiêu lần, trong phạm vi nào?
-- **Disposal:** sự kiện nào kết thúc quyền sở hữu và ai chịu trách nhiệm cleanup?
+- **Installation:** when are pointcuts and advice installed/compiled/woven into the execution path?
+- **Instantiation:** when and how many instances/state holders are created?
+- **Invocation:** how many times does an advice actually run, and in what scope?
+- **Disposal:** which event ends ownership and who is responsible for cleanup?
 
-Không trả lời những câu này bằng suy đoán dựa trên từ “Aspect” hoặc từ “singleton”. **Scope phụ thuộc engine và cách cấu hình**, không phải một quy tắc phổ quát của AOP.
+Do not answer these by guessing based on the word “Aspect” or “singleton.” **Scope depends on the engine and configuration**, not a universal AOP rule.
 
-## 3. Vòng đời cơ bản và ý nghĩa các giai đoạn
+## 3. Basic Lifecycle and Meaning of Each Phase
 
-| Giai đoạn | Hoạt động có thể xảy ra | Rủi ro nếu hiểu sai |
+| Phase | Possible activities | Risk if misunderstood |
 | --- | --- | --- |
-| **Definition** | Viết pointcut, advice, luật thứ tự | Tưởng định nghĩa đã tự chạy advice |
-| **Installation/weaving** | Biến đổi bytecode, tạo proxy, đăng ký interceptor | Pointcut không được đưa vào đúng đường gọi |
-| **Creation** | Cấp phát instance, thiết lập field mặc định | Tạo nhiều instance ngoài dự kiến |
-| **Initialization** | Constructor, inject dependency, mở tài nguyên có giới hạn | Object bị đưa ra dùng trước khi sẵn sàng |
-| **Activation** | Advice chạy tại join point | Nhầm số lần advice với số instance |
-| **Operation** | Nhiều lời gọi, đồng thời, retry, nested invocation | State dùng chung bị ghi đè hoặc không thread-safe |
-| **Deactivation** | Ngừng chọn/gọi advice, ngừng tạo request mới | In-flight call vẫn còn dùng tài nguyên |
-| **Disposal** | Cleanup, close, flush, unregister | Rò tài nguyên, mất dữ liệu hoặc đóng quá sớm |
-| **GC/unloading** | JVM thu gom object/classloader khi không còn giữ | Không phải lời hứa thời điểm cleanup |
+| **Definition** | Writing pointcuts, advice, ordering rules | Thinking definition alone executes advice |
+| **Installation/weaving** | Bytecode transformation, proxy creation, interceptor registration | Pointcut not applied to the right call path |
+| **Creation** | Allocating instances, setting default fields | Creating more instances than expected |
+| **Initialization** | Constructor, dependency injection, opening bounded resources | Object exposed for use before ready |
+| **Activation** | Advice runs at join point | Confusing advice count with instance count |
+| **Operation** | Multiple calls, concurrency, retries, nested invocations | Shared state overwritten or not thread-safe |
+| **Deactivation** | Stop selecting/invoking advice, stop admitting new requests | In-flight calls still using resources |
+| **Disposal** | Cleanup, close, flush, unregister | Resource leaks, data loss, or closing too early |
+| **GC/unloading** | JVM collects objects/classloaders when unreferenced | Not a promise of cleanup timing |
 
-Một constructor chạy đúng một lần **cho mỗi object được tạo**, nhưng có thể có nhiều object. Một advice `before` có thể chạy hàng nghìn lần trên **cùng aspect instance**. Ngược lại, một per-invocation state có thể được tạo mỗi lần advice chạy. Nếu cần kiểm chứng, đếm **constructor, advice entries và close** độc lập.
+A constructor runs once **per created object**, yet there can be many objects. A `before` advice can run thousands of times on **the same aspect instance**. Conversely, per-invocation state can be created every time advice runs. To verify, count **constructors, advice entries, and closes** independently.
 
-## 4. Scope quyết định số instance và vòng đời
+## 4. Scope Determines Instance Count and Lifecycle
 
-Các mô hình quản lý aspect/state có thể được khái quát như sau. Tên gọi cụ thể ở các engine có thể khác; chỉ dùng chúng như **kiểu phạm vi kiến trúc**, không khẳng định API của mọi thư viện.
+Aspect/state management models can be generalized as follows. Specific names in engines may vary; use these solely as **architectural scope patterns**, without claiming APIs for every library.
 
-| Scope/strategy | Một instance tồn tại cho | Mốc tạo điển hình | Mốc giải phóng có thể có |
+| Scope/strategy | One instance exists for | Typical creation milestone | Possible disposal milestone |
 | --- | --- | --- | --- |
-| **Application/global** | Một vùng ứng dụng hoặc một registry | Startup hoặc lần dùng đầu tiên | Shutdown/đóng registry |
-| **Per-type / classloader** | Một class hoặc một classloader scope | Lúc initialization của class hoặc lazy lookup | Classloader scope kết thúc; cleanup tường minh nếu có tài nguyên |
-| **Per-target** | Một đối tượng nghiệp vụ được quản lý | Khi target được instrument hoặc proxy được tạo | Khi target/handle bị bỏ đăng ký, đóng hoặc được thu hồi |
-| **Per-proxy** | Một wrapper được tạo riêng | Khi factory tạo proxy | Khi wrapper owner đóng/hủy |
-| **Per-invocation** | Một lần advice/join point invocation | Khi vào phạm vi gọi | `finally` hoặc sau khi completion theo định nghĩa |
-| **Per-control-flow** | Một chuỗi lời gọi động có điểm bắt đầu/chấm dứt | Khi vào luồng điều khiển đã chọn | Khi rời luồng, kể cả exceptional exit |
-| **Pooled / keyed** | Một tập instance tái sử dụng hoặc theo khóa | Tạo trước hoặc theo nhu cầu | Khi pool/key hết hạn và không còn người dùng |
-| **Stateless/static** | Có thể không cần instance trạng thái riêng | Tùy cách biên dịch/gọi | Thường không có cleanup gắn với state, nhưng dependency bên ngoài vẫn có |
+| **Application/global** | An application region or a registry | Startup or first use | Shutdown / closing registry |
+| **Per-type / classloader** | A class or classloader scope | During class initialization or lazy lookup | Classloader scope ends; explicit cleanup if holding resources |
+| **Per-target** | A managed business object | When target is instrumented or proxy is created | When target/handle is unregistered, closed, or reclaimed |
+| **Per-proxy** | A separately created wrapper | When factory creates proxy | When wrapper owner closes/destroys |
+| **Per-invocation** | One advice/join-point invocation | Upon entering call scope | `finally` or after completion per definition |
+| **Per-control-flow** | A dynamic call chain with start/end points | Upon entering selected control flow | Upon leaving flow, including exceptional exit |
+| **Pooled / keyed** | A pool of reusable or keyed instances | Pre-created or on demand | When pool/key expires and no users remain |
+| **Stateless/static** | May not need a dedicated stateful instance | Depends on compilation/invocation | Usually no state-tied cleanup, though external dependencies may have it |
 
-**Một instance per target không có nghĩa một invocation.** Target có thể nhận nhiều request. **Một instance shared không có nghĩa advice chỉ chạy một lần.** Instance và invocation là hai trục riêng.
+**One instance per target does not mean one invocation.** A target can receive many requests. **One shared instance does not mean advice runs only once.** Instance and invocation are two separate axes.
 
-### 4.1. Global hoặc singleton-like aspect
+### 4.1. Global or singleton-like aspect
 
-Một state holder chung có thể tiết kiệm khởi tạo tài nguyên đắt tiền và tập trung metrics. Nó cũng là nơi nguy hiểm khi lưu dữ liệu gắn với **một lời gọi** trong field mutable:
+A shared state holder can avoid expensive resource initialization and centralize metrics. It is also dangerous when storing **per-call** data in mutable fields:
 
 ~~~java
-// Pseudocode cấu trúc có vấn đề: một field dùng chung
+// Pseudocode of a problematic structure: a shared field
 class SharedTimer {
     long startedAt;
 
@@ -101,24 +101,24 @@ class SharedTimer {
 }
 ~~~
 
-Đây là **đoạn minh họa không độc lập** vì `record` chưa được định nghĩa. Nếu hai thread chạy `before` xen kẽ, chúng có thể dùng sai mốc thời gian. Hãy lưu dữ liệu theo invocation trong local variable, context đúng scope hoặc cấu trúc concurrency phù hợp. Với bộ đếm chia sẻ, `AtomicLong`/`LongAdder` có thể cần thiết, nhưng lựa chọn còn tùy số liệu và mức chính xác.
+This is a **non-standalone snippet** because `record` is undefined. If two threads interleave `before`, they may use the wrong start timestamp. Store per-invocation data in local variables, properly scoped context, or suitable concurrency structures. For shared counters, `AtomicLong`/`LongAdder` may be necessary, depending on metric semantics and accuracy requirements.
 
 ### 4.2. Per-target aspect
 
-Một per-target aspect có thể giữ cấu hình liên quan đối tượng được quan sát: tenant policy, danh tính kỹ thuật của target, hoặc tài nguyên riêng. Nhưng per-target state có thể dẫn tới:
+A per-target aspect can hold configuration tied to the observed object: tenant policy, target technical identity, or dedicated resources. However, per-target state can lead to:
 
-- Số instance tăng theo số target, không theo số request.
-- Một target được tái sử dụng nhiều lần sẽ dùng chung state, nên cần thread-safety.
-- Nếu registry nắm tham chiếu mạnh tới target mãi, target có thể không được GC.
-- Nếu aspect giữ target, dùng `WeakHashMap<Target,Aspect>` **không luôn tránh rò rỉ**: value aspect có tham chiếu ngược mạnh tới key target có thể tạo đường giữ sống qua map.
-- Khi target được đóng, phải quản lý reference count/in-flight calls trước khi giải phóng resource.
-- Khi proxy lồng nhau, “mỗi target” có thể được hiểu là object bên trong hay proxy bên ngoài — phải xác định bằng ownership.
+- Instance count growing with target count rather than request count.
+- A target reused many times shares state, requiring thread-safety.
+- If a registry holds strong references to targets forever, targets cannot be GC'd.
+- If the aspect retains the target, using `WeakHashMap<Target,Aspect>` **does not always avoid leaks**: the aspect value holding a strong back-reference to the key target creates a retention path through the map.
+- When a target closes, reference counts or in-flight calls must be managed before releasing resources.
+- With nested proxies, “per target” could be interpreted as the inner object or outer proxy — clarify via ownership.
 
-### 4.3. Per-invocation aspect hoặc context
+### 4.3. Per-invocation aspect or context
 
-Mỗi lời gọi tạo một scope riêng giúp tránh lẫn dữ liệu khi đồng thời và recursion. Nhưng không cần tạo client mạng, thread pool hoặc resource đắt tiền **mỗi lần** nếu có thể dùng shared client thread-safe. Thông thường, context ngắn hạn chứa start time, invocation ID, counters riêng, trong khi sink metrics là dependency sống dài hơn.
+Creating a separate scope per call prevents data mixing under concurrency and recursion. Yet you do not need to create a network client, thread pool, or expensive resource **every time** if a thread-safe shared client works. Typically, short-lived context holds start time, invocation ID, and per-call counters, while the metrics sink is a longer-lived dependency.
 
-Mẫu:
+Pattern:
 
 ~~~java
 long start = System.nanoTime();
@@ -129,13 +129,13 @@ try {
 }
 ~~~
 
-Đây là pseudocode Java minh họa, không độc lập (`proceed`/`recordElapsed` phải được cung cấp). `start` là local variable theo lần gọi, tránh chia sẻ qua thread. Nếu `recordElapsed` ném lỗi trong `finally`, nó có thể che result/exception gốc: phải định nghĩa lỗi sink theo chính sách phù hợp.
+This is illustrative Java pseudocode, not standalone (`proceed`/`recordElapsed` must be supplied). `start` is a per-call local variable, avoiding cross-thread sharing. If `recordElapsed` throws inside `finally`, it can mask the original result/exception: sink errors must follow an appropriate policy.
 
 ### 4.4. Per-control-flow
 
-Một scope theo luồng điều khiển động có thể bắt đầu khi bước xử lý chính diễn ra rồi bao gồm các join point lồng trong nó. Khái niệm này có thể mang tên riêng ở những công nghệ AOP khác nhau. Nó **không tự đồng nghĩa per-thread** và cũng không đảm bảo bám theo asynchronous continuation qua thread khác.
+A dynamic control-flow scope can begin when a main processing step starts and encompass nested join points inside it. This concept may bear different names in different AOP technologies. It **is not automatically synonymous with per-thread**, nor does it guarantee following asynchronous continuations across threads.
 
-Ví dụ:
+Example:
 
 ~~~text
 enter checkout() -> context A created
@@ -146,27 +146,27 @@ leave checkout() -> context A disposed
 enter checkout() again -> context B created
 ~~~
 
-Nếu `checkout` gọi lại chính nó (recursion), thiết kế phải xác định một scope cho luồng ngoài hay scope lồng riêng; không có quy tắc chung. Nếu công việc chuyển sang executor thread, context propagation cần được thiết kế rõ, không dựa vào `ThreadLocal` tự động đi qua mọi thread.
+If `checkout` calls itself (recursion), the design must define whether one scope covers the outer flow or nested scopes are separate; there is no universal rule. If work moves to an executor thread, context propagation must be explicitly designed rather than relying on `ThreadLocal` crossing every thread automatically.
 
-## 5. “Khi nào aspect được tạo?” phụ thuộc runtime thực tế
+## 5. “When Is the Aspect Created?” Depends on Actual Runtime
 
-Một số chiến lược có thể gặp:
+Strategies you may encounter:
 
-- **Eager creation:** registry/factory tạo các instance lúc startup để phát hiện lỗi cấu hình sớm.
-- **Lazy creation:** instance được tạo khi có lần gọi/target đầu tiên cần advice.
-- **On-demand proxy:** wrapper được tạo khi factory cần cấp một đối tượng cho caller.
-- **Class initialization:** static holder được JVM khởi tạo ở sự kiện class initialization, không phải chắc chắn ngay khi file class được nạp.
-- **Instrumented code lookup:** mã đã woven truy xuất aspect instance từ một registry hoặc factory; thời điểm registry tạo instance phụ thuộc thiết kế.
-- **Per-flow creation:** instance được tạo khi luồng điều khiển liên quan được khởi đầu.
-- **Explicit ownership:** người gọi tạo một đối tượng advice hoặc handler và truyền nó vào factory; lifecycle theo code quản lý đối tượng.
+- **Eager creation:** registry/factory creates instances at startup to catch config errors early.
+- **Lazy creation:** instance is created on the first call or target needing advice.
+- **On-demand proxy:** wrapper is created when the factory provides an object to a caller.
+- **Class initialization:** static holder is initialized by the JVM at class initialization, not necessarily when the class file is loaded.
+- **Instrumented code lookup:** woven code retrieves the aspect instance from a registry or factory; when the registry creates it depends on the design.
+- **Per-flow creation:** instance is created when the relevant control flow starts.
+- **Explicit ownership:** caller creates an advice/handler object and passes it into a factory; lifecycle follows the code managing that object.
 
-**Class loading khác class initialization.** Trong Java, một lớp có thể được nạp/định nghĩa nhưng chưa thực hiện static initialization. Cần tránh kết luận “load-time weaver đã biến đổi class thì constructor mọi aspect đã chạy”.
+**Class loading differs from class initialization.** In Java, a class can be loaded/defined without having executed static initialization yet. Avoid concluding “the load-time weaver transformed the class, so all aspect constructors have already run.”
 
-Tương tự, class đã dệt ở compile-time **không nhất thiết** tạo aspect instance ngay lúc JVM khởi động. Việc weaving tạo khả năng can thiệp; việc tạo instance do mã/hợp đồng runtime quyết định.
+Similarly, compile-time woven classes **do not necessarily** instantiate aspects at JVM startup. Weaving enables interception; runtime code and contracts decide instance creation.
 
-## 6. Constructor, khởi tạo và trạng thái sẵn sàng
+## 6. Constructor, Initialization, and Readiness State
 
-Một instance được tạo không có nghĩa nó đã sẵn sàng sử dụng. Có thể có các bước:
+An instance being created does not mean it is ready for use. Steps may include:
 
 ~~~text
 allocate
@@ -177,30 +177,30 @@ allocate
   -> expose to callers
 ~~~
 
-Đây là một **lifecycle thiết kế**, không phải quy tắc bắt buộc của Java hay mọi engine. Thứ tự Java object construction có những quy tắc riêng về superclass/field initializers, nhưng ở mức ứng dụng cần quan tâm **không công bố instance khi chưa hoàn tất khởi tạo**.
+This is a **design lifecycle**, not a mandatory rule of Java or every engine. Java object construction order has its own rules for superclasses/field initializers, yet at the application level you must care about **not publishing an instance before initialization completes**.
 
-### 6.1. Khởi tạo tài nguyên sớm hay muộn?
+### 6.1. Early or late resource initialization?
 
-**Sớm:** có thể fail-fast nếu thiếu endpoint metrics hay cấu hình, nhưng kéo dài startup và có thể cấp phát resource không dùng đến.
+**Early:** fails fast if metrics endpoints or config are missing, yet lengthens startup and may allocate unused resources.
 
-**Muộn:** giảm công việc startup, nhưng lỗi khởi tạo có thể xuất hiện ngay trên request đầu tiên. Nếu nhiều thread đồng thời cùng lazy-create, cần đảm bảo chỉ một object được tạo hoặc có cách xử lý nhiều lần đúng; đừng dùng cờ boolean không đồng bộ rồi giả định an toàn.
+**Late:** reduces startup work, yet initialization failures may surface on the first request. If multiple threads lazy-create concurrently, ensure only one object is created or handle multiple attempts properly; never use an unsynchronized boolean flag assuming it is safe.
 
-### 6.2. Không để `this` thoát khi constructor chưa kết thúc
+### 6.2. Do not let `this` escape before the constructor finishes
 
-Đăng ký một callback/interceptor mang `this` với hệ thống khác trong constructor trước khi tất cả field được khởi tạo có thể làm thread khác gọi advice trên một object chưa sẵn sàng. Nếu có khả năng callback chạy ngay, thiết kế nên tách `construct`, `initialize`, `register` với điều kiện sẵn sàng rõ ràng.
+Registering a callback/interceptor carrying `this` with another system inside the constructor before all fields are initialized can let another thread invoke advice on an unready object. If callbacks can fire immediately, separate `construct`, `initialize`, and `register` with clear readiness conditions.
 
-### 6.3. Constructor bị lỗi
+### 6.3. Constructor failures
 
-Nếu constructor hoặc init hook ném ngoại lệ:
+If a constructor or init hook throws an exception:
 
-- Target/registry không nên công bố instance chưa hoàn tất.
-- Những tài nguyên đã cấp phát trước lúc lỗi phải có cleanup phù hợp, ví dụ try/catch hoặc resource ownership cục bộ.
-- Không tự đánh dấu aspect “đã init” nếu bước init chưa thành công.
-- Cần rõ retry khởi tạo có được phép không: đối với stateful resource, retry có thể cần cleanup từ lần thất bại trước.
+- Targets/registries must not publish the incomplete instance.
+- Resources already allocated before the error must have proper cleanup, such as try/catch or local resource ownership.
+- Do not mark the aspect as “initialized” if the init step did not succeed.
+- Clarify whether initialization retries are allowed: for stateful resources, retries may require cleaning up from the previous failure.
 
-## 7. Phân biệt vòng đời aspect với vòng đời target, proxy và join point
+## 7. Distinguishing Aspect Lifecycle from Target, Proxy, and Join Point Lifecycles
 
-Bốn đối tượng/hiện tượng có thể không sống cùng khoảng thời gian:
+Four entities/phenomena do not necessarily share the same lifespan:
 
 ~~~text
 Application lifespan:   |---------------------------------------|
@@ -212,26 +212,26 @@ Invocation #2:                       |-|
 Target #2:                             |-------------|
 ~~~
 
-- Target có thể được tạo trước proxy.
-- Proxy có thể bị ngừng sử dụng trước khi target bị GC.
-- Aspect shared có thể phục vụ nhiều target và sống lâu hơn chúng.
-- Aspect per-target có thể được tạo cùng proxy và đóng cùng owner của proxy.
-- Per-invocation scope mở/đóng **nhiều lần** khi target còn tồn tại.
-- Join point là **điểm thực thi**, không phải một Java object buộc phải có lifecycle riêng.
+- A target can be created before its proxy.
+- A proxy can stop being used before the target is GC'd.
+- A shared aspect can serve many targets and outlive them.
+- A per-target aspect can be created with the proxy and closed with the proxy's owner.
+- A per-invocation scope opens/closes **many times** while the target stays alive.
+- A join point is an **execution point**, not a Java object bound to have its own lifecycle.
 
-Trong một engine bytecode weaving, khái niệm “proxy instance” có thể hoàn toàn không tồn tại ở đường gọi. Đừng thiết kế disposal chỉ dựa trên việc “proxy đã chết” nếu advice được cài vào class và dùng state registry độc lập.
+In a bytecode weaving engine, the concept of a “proxy instance” may not exist on the call path at all. Do not design disposal around “when the proxy dies” if advice is installed directly into classes using an independent state registry.
 
-## 8. Ví dụ Java 17 chạy độc lập: ba phạm vi, hai target, ba lời gọi
+## 8. Standalone Runnable Java 17 Example: Three Scopes, Two Targets, Three Calls
 
-Chương trình dùng **JDK interface proxy**, **không** dùng bytecode weaving. Nó mô phỏng ba phạm vi nhằm kiểm chứng thời điểm tạo và dọn dẹp:
+This program uses a **JDK interface proxy**, **not** bytecode weaving. It simulates three scopes to verify creation and cleanup timing:
 
-1. `GlobalTrace` được tạo một lần, được cả hai target sử dụng, và đóng ở cuối vùng ứng dụng.
-2. `TargetAspect` được tạo riêng khi một `ManagedJob` được thiết lập, gắn với một target.
-3. `InvocationScope` được tạo **mỗi lần lời gọi đi qua proxy**, đóng ngay sau lời gọi bằng `try-with-resources`, kể cả khi target ném exception.
+1. `GlobalTrace` is created once, used by both targets, and closed at the end of the application region.
+2. `TargetAspect` is created separately when a `ManagedJob` is set up, bound to one target.
+3. `InvocationScope` is created **each time a call passes through the proxy**, closed immediately after the call via `try-with-resources`, even if the target throws an exception.
 
-Code còn minh họa `AtomicBoolean` để `close()` của `ManagedJob` là idempotent theo phạm vi demo; `Method.invoke` bóc `InvocationTargetException` để giữ nguyên ngoại lệ nghiệp vụ. Ví dụ chạy **tuần tự** và đóng owner sau khi tất cả invocation kết thúc. Trong ứng dụng đồng thời, chỉ cờ `closed` **không** đủ để xử lý graceful shutdown; phải chờ các lời gọi đang chạy kết thúc trước khi đóng resource chúng dùng.
+The code also illustrates `AtomicBoolean` so `ManagedJob.close()` is idempotent within demo scope; `Method.invoke` unwraps `InvocationTargetException` to preserve business exceptions. The example runs **sequentially** and closes owners after all invocations finish. In concurrent applications, a `closed` flag alone is **not** enough for graceful shutdown; you must wait for running calls to finish before closing resources they use.
 
-Tạo file `AspectLifecycleDemo.java`:
+Create `AspectLifecycleDemo.java`:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -335,14 +335,14 @@ public final class AspectLifecycleDemo {
 }
 ~~~
 
-Lệnh với JDK 17 trở lên:
+Commands for JDK 17 or later:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 AspectLifecycleDemo.java
 java AspectLifecycleDemo
 ~~~
 
-Đầu ra đã xác minh bằng biên dịch và chạy chương trình thật:
+Output verified by compiling and running the real program:
 
 ~~~text
 GLOBAL create+init
@@ -374,68 +374,68 @@ TARGET close A
 GLOBAL close
 ~~~
 
-### 8.1. Vì sao có một `GLOBAL` nhưng hai `TARGET`?
+### 8.1. Why is there one `GLOBAL` but two `TARGET`s?
 
-`main()` tạo một `GlobalTrace` trong try-with-resources ngoài. Hai `ManagedJob` dùng cùng đối tượng ấy, nên chỉ xuất hiện **một** dòng `GLOBAL create+init`. Constructor của mỗi `ManagedJob` lại tạo một `TargetAspect` riêng, nên có `TARGET create+init A` và `TARGET create+init B`.
+`main()` creates one `GlobalTrace` in the outer try-with-resources. Both `ManagedJob` instances use that same object, so only **one** `GLOBAL create+init` line appears. Each `ManagedJob` constructor creates its own `TargetAspect`, yielding `TARGET create+init A` and `TARGET create+init B`.
 
-Ba lần gọi `run()` không tạo thêm `GlobalTrace` hay `TargetAspect`. **Số lần advice thực thi không nhất thiết bằng số instance aspect.**
+Three calls to `run()` create no additional `GlobalTrace` or `TargetAspect`. **The number of advice executions does not necessarily equal the number of aspect instances.**
 
-### 8.2. Vì sao có ba lần `CALL open` và ba lần `CALL release`?
+### 8.2. Why are there three `CALL open` and three `CALL release` lines?
 
-Mỗi lần lời gọi qua proxy tạo một `InvocationScope` mới. Hai lần của A và một lần của B tương ứng ba scopes. `try-with-resources` đóng scope khi rời khối, kể cả ở lần `run(0)` ném `IllegalArgumentException`.
+Every call through the proxy creates a new `InvocationScope`. Two calls on A and one call on B correspond to three scopes. `try-with-resources` closes the scope upon leaving the block, even during `run(0)` which throws `IllegalArgumentException`.
 
-Đây là mô phỏng **per-invocation context** thông qua Java object lifetime, không khẳng định mọi AOP engine tạo một Java object cho mỗi join point.
+This simulates **per-invocation context** via Java object lifetimes, without claiming every AOP engine creates a Java object per join point.
 
-### 8.3. Vì sao `TARGET close B` xuất hiện trước `TARGET close A`?
+### 8.3. Why does `TARGET close B` appear before `TARGET close A`?
 
-Trong Java try-with-resources, các resources cùng danh sách được đóng **theo thứ tự ngược thứ tự khai báo**. `second` được tạo sau `first` nhưng đóng trước `first`. Sau khi phạm vi trong kết thúc, `GlobalTrace` ở phạm vi ngoài mới được đóng.
+In Java try-with-resources, resources in the same header are closed **in reverse declaration order**. `second` was created after `first` and closes before `first`. After the inner scope finishes, `GlobalTrace` in the outer scope is closed last.
 
-Vì sao quan trọng? Nếu `TargetAspect` dựa vào `GlobalTrace` như shared sink, target aspects cần được đóng trong khi sink còn sống. Cấu trúc owner scopes của ví dụ sắp xếp việc đóng theo cách ấy.
+Why does this matter? If `TargetAspect` relies on `GlobalTrace` as a shared sink, target aspects must close while the sink is still alive. The example's owner-scope structure enforces that closing order.
 
-### 8.4. Ngoại lệ nghiệp vụ có bị thay đổi không?
+### 8.4. Is the business exception altered?
 
-Không. `Core.run(0)` ném `IllegalArgumentException`; `invoke()` bóc `InvocationTargetException` do Reflection sinh ra; handler ghi `TARGET throwing`, `InvocationScope.close()` chạy, rồi caller bắt đúng loại exception gốc. **Không cần catch và nuốt ngoại lệ nghiệp vụ chỉ để cleanup.**
+No. `Core.run(0)` throws `IllegalArgumentException`; `invoke()` unwraps the `InvocationTargetException` produced by Reflection; the handler prints `TARGET throwing`, `InvocationScope.close()` runs, and the caller catches the exact original exception type. **You do not need to catch and swallow business exceptions just to clean up.**
 
-Lưu ý: nếu `close()` của resource cũng ném exception, Java try-with-resources có cơ chế **suppressed exceptions** khi đã có lỗi chính. Một implementation cleanup có side effect phức tạp phải kiểm thử cả lỗi disposal, tránh giả định close luôn vô hại.
+Note: if a resource's `close()` also throws an exception, Java try-with-resources attaches it as a **suppressed exception** when a primary error already exists. A cleanup implementation with complex side effects must also test disposal failures rather than assuming `close` is always harmless.
 
-### 8.5. Giới hạn minh họa của demo
+### 8.5. Illustrative limitations of the demo
 
-- Instance lifetime được code chủ động quản lý; không chứng minh một weaver cụ thể hỗ trợ `per-target` hay `per-control-flow` bằng ngôn ngữ pointcut.
-- `GlobalTrace` không thực sự là singleton JVM; chỉ là một object được tạo một lần trong ví dụ. Chạy `main()` hai lần sẽ tạo hai object.
-- Proxy chỉ thấy lời gọi đi qua `api()`; target gọi trực tiếp sẽ không có scope/advice do proxy này tạo.
-- `AtomicBoolean` giúp `close` idempotent trong code demo nhưng **không ngăn một invocation đã qua cổng kiểm tra đồng thời với việc close**.
-- `TargetAspect.throwing()` chỉ in loại lỗi; code không biến đổi result hoặc exception của target.
-- Việc in log sync là để học; production nên xem xét chi phí I/O, dữ liệu nhạy cảm và thread safety.
-- Nếu một phương thức trả `CompletableFuture`, `InvocationScope` trong handler này sẽ đóng khi Future được **trả về**, không chờ tác vụ bên trong hoàn tất.
+- Instance lifetimes are explicitly managed by code; this does not prove a specific weaver supports `per-target` or `per-control-flow` in its pointcut language.
+- `GlobalTrace` is not truly a JVM singleton; it is simply an object created once in the example. Running `main()` twice creates two objects.
+- The proxy only sees calls going through `api()`; direct target calls do not get the scopes/advice created by this proxy.
+- `AtomicBoolean` makes `close` idempotent in the demo code, yet **does not stop an invocation that already passed the check from racing with `close`**.
+- `TargetAspect.throwing()` only prints the error type; the code does not alter the target's result or exception.
+- Synchronous log printing is for learning; production must consider I/O cost, sensitive data, and thread safety.
+- If a method returns a `CompletableFuture`, the `InvocationScope` in this handler closes when the Future is **returned**, not waiting for the work inside to complete.
 
-## 9. Khởi tạo với lazy instance: chi phí và tính an toàn
+## 9. Lazy Instance Initialization: Cost and Safety
 
-Nếu một aspect instance được tạo **lần đầu khi join point khớp**, cần xem:
+If an aspect instance is created **the first time a join point matches**, consider:
 
-1. Cùng một lần khớp có thể xảy ra trên nhiều thread cùng lúc không?
-2. Factory có đảm bảo single initialization cho phạm vi intended không?
-3. Nếu init thất bại, có retry lần sau hay ghi nhớ trạng thái failed?
-4. Nếu target biến mất trước lần gọi đầu, liệu aspect có cần được tạo không?
-5. Nếu policy bị tắt rồi bật lại, object cũ được tái sử dụng hay tạo mới?
-6. Nếu aspect có tài nguyên đóng, ai nắm ownership khi factory tạo lazy?
+1. Can the same first match happen on multiple threads simultaneously?
+2. Does the factory guarantee single initialization for the intended scope?
+3. If initialization fails, should subsequent calls retry or remember the failed state?
+4. If the target disappears before the first call, did the aspect need to be created?
+5. If a policy is disabled and re-enabled, is the old object reused or recreated?
+6. If the aspect holds closeable resources, who holds ownership when the factory creates it lazily?
 
-Mô hình double-checked locking chỉ an toàn khi thực hiện đúng quy tắc Java Memory Model, ví dụ field `volatile` cùng quy trình initialization phù hợp. Nếu không có nhu cầu học/viết primitive concurrency, nên ưu tiên một lazy holder/factory đã có bảo đảm rõ ràng.
+Double-checked locking is only safe when implemented strictly per Java Memory Model rules, e.g., a `volatile` field with proper initialization flow. If there is no need to write concurrency primitives yourself, prefer a lazy holder/factory with clear guarantees.
 
-Tránh để advice tự kiểm tra `if (client == null) client = new Client()` trên một field dùng chung mà không đồng bộ. Hai request có thể tạo hai clients, leak một client, hoặc công bố instance chưa khởi tạo đầy đủ.
+Avoid letting advice check `if (client == null) client = new Client()` on an unsynchronized shared field. Two requests can create two clients, leak one, or publish a partially initialized instance.
 
-## 10. Cleanup: GC không thay thế `close()`
+## 10. Cleanup: GC Does Not Replace `close()`
 
-Java **garbage collection** quyết định thu gom bộ nhớ của các object không còn reachable. GC không hứa thời điểm chính xác object được thu hồi. Tài nguyên như socket, file descriptor, thread, executor, batch buffer hoặc subscription nên có **đường đóng tường minh** khi cần.
+Java **garbage collection** determines memory reclamation for unreachable objects. GC makes no promise about the exact time an object is collected. Resources like sockets, file descriptors, threads, executors, batch buffers, or subscriptions should have **explicit closing paths** when needed.
 
-Các khái niệm cần phân biệt:
+Concepts to distinguish:
 
-- **Object unreachable:** chương trình không còn đường tham chiếu mạnh có thể truy cập object.
-- **Resource disposed:** socket/file/client/subscription đã được đóng theo hợp đồng.
-- **Classloader unloadable:** toàn bộ classloader và các class liên quan không còn bị giữ sống.
-- **Advice deactivated:** không còn lời gọi mới kích hoạt advice theo registry/pointcut.
-- **In-flight invocation completed:** các lời gọi đã bắt đầu dùng tài nguyên đã thực sự kết thúc.
+- **Object unreachable:** the program has no remaining strong reference path to access the object.
+- **Resource disposed:** socket/file/client/subscription has been closed per contract.
+- **Classloader unloadable:** the entire classloader and its associated classes are no longer kept alive.
+- **Advice deactivated:** new calls no longer trigger advice per registry/pointcut.
+- **In-flight invocation completed:** calls that already started using the resource have truly finished.
 
-Một aspect có thể bị deactivated nhưng còn in-flight calls. Nếu đóng resource ngay tại thời điểm deactivation, lời gọi đang chạy có thể mất sink hoặc context. Vì vậy, với shutdown thực tế thường cần:
+An aspect can be deactivated while in-flight calls remain. Closing resources immediately at deactivation time can cut off running calls from their sink or context. Therefore, real shutdown often needs:
 
 ~~~text
 STOP_ACCEPTING_NEW_CALLS
@@ -449,51 +449,51 @@ CLOSE SHARED RESOURCES
 UNREGISTER / RELEASE REFERENCES
 ~~~
 
-Đây là **quy trình ý niệm**; triển khai chính xác phụ thuộc resource và cơ chế registration. Không được mặc định `AtomicBoolean closed` tự triển khai toàn bộ trình tự graceful shutdown.
+This is a **conceptual procedure**; exact implementation depends on the resources and registration mechanism. Do not assume `AtomicBoolean closed` alone implements an entire graceful shutdown sequence.
 
-## 11. Sở hữu tài nguyên: ai tạo thì ai đóng?
+## 11. Resource Ownership: Who Creates Must Close
 
-Một nguyên tắc hữu ích là gắn trách nhiệm cleanup với **owner** đã thiết lập vòng đời:
+A useful principle is tying cleanup responsibility to the **owner** that established the lifecycle:
 
-| Resource | Scope phù hợp có thể cân nhắc | Owner/disposal điển hình |
+| Resource | Possible scope to consider | Typical owner/disposal |
 | --- | --- | --- |
-| Metrics client chia sẻ | Application/global | Application registry hoặc service manager |
-| Tham số cấu hình riêng target | Per-target | Target proxy manager hoặc factory |
-| Stopwatch start time | Per-invocation | Local scope, kết thúc trong `finally` |
-| Trace span | Per-invocation / async task | Span owner, kết thúc đúng sự kiện completion |
-| Subscription/listener | Per-target hoặc application | Thành phần đã đăng ký subscription |
-| Executor/thread pool | Thường scope dài được chia sẻ có kiểm soát | Executor owner gọi shutdown |
-| Buffer batch logs | Theo sink instance | Sink owner flush rồi close |
-| Security context | Theo request/control-flow | Request context owner, có cleanup chính xác |
+| Shared metrics client | Application/global | Application registry or service manager |
+| Target-specific config parameters | Per-target | Target proxy manager or factory |
+| Stopwatch start time | Per-invocation | Local scope, ends in `finally` |
+| Trace span | Per-invocation / async task | Span owner, ends at proper completion event |
+| Subscription/listener | Per-target or application | Component that registered the subscription |
+| Executor/thread pool | Usually long-lived controlled shared scope | Executor owner calls shutdown |
+| Batch log buffer | Per sink instance | Sink owner flushes then closes |
+| Security context | Per request/control-flow | Request context owner, with exact cleanup |
 
-Không để per-invocation advice tự đóng một client dùng chung: request sau sẽ gặp lỗi. Cũng không để per-target aspect giữ **một request context mãi trong field**, vì target có thể phục vụ nhiều requests khác nhau.
+Do not let per-invocation advice close a shared client: subsequent requests will fail. Nor should a per-target aspect hold **a request context permanently in a field**, because the target can serve many different requests.
 
-### 11.1. Có thể có nhiều owners cùng gọi close?
+### 11.1. Can multiple owners call close?
 
-Nên thiết kế **một owner logic rõ ràng**. Nếu hoàn cảnh có khả năng `close()` được gọi nhiều lần, `close` nên có hợp đồng idempotent hoặc xử lý repeat call rõ; song idempotent `close` không đồng nghĩa với việc an toàn khi bị gọi đồng thời cùng `use()`.
+Design **one clear logical owner**. If circumstances allow `close()` to be called multiple times, `close` should have an idempotent contract or clear repeat-call handling; however, an idempotent `close` does not imply safety when called concurrently with `use()`.
 
-### 11.2. Khi cleanup cũng thất bại
+### 11.2. When cleanup also fails
 
-Nếu đang rời advice vì exception nghiệp vụ mà `close()` ném thêm lỗi, cần giữ ngữ nghĩa lỗi gốc. Try-with-resources hỗ trợ suppressed exception trong những trường hợp thích hợp. Nếu tự viết `finally`, phải xem lỗi cleanup có thể che lỗi ban đầu hay không.
+If leaving advice due to a business exception and `close()` throws another error, preserve the original error semantics. Try-with-resources supports suppressed exceptions in appropriate cases. If writing `finally` manually, check whether cleanup errors can mask the initial error.
 
-Đối với observability sink theo chính sách **fail-open**, có thể ghi lỗi cleanup ra kênh riêng và không làm hỏng nghiệp vụ; nếu policy có tính bắt buộc, cần định nghĩa failure semantics rõ. Không catch mọi `Throwable` rồi âm thầm bỏ qua.
+For observability sinks under a **fail-open** policy, cleanup errors can be reported to a separate channel without breaking business logic; if a policy is mandatory, define failure semantics explicitly. Never catch all `Throwable` and silently ignore them.
 
-## 12. Concurrency: aspect instance dùng chung không đồng nghĩa thread-safe
+## 12. Concurrency: A Shared Aspect Instance Is Not Thread-Safe by Default
 
-Nếu một aspect phục vụ nhiều target hoặc nhiều invocations, **các field mutable** có thể bị truy cập đồng thời. Một số quy tắc:
+If an aspect serves multiple targets or invocations, **mutable fields** can be accessed concurrently. Rules:
 
-- **State theo invocation:** lưu trong local variables của advice, hoặc object context không chia sẻ tùy tiện.
-- **State theo target:** tạo riêng per-target nhưng vẫn cần bảo vệ nếu cùng target bị gọi nhiều thread.
-- **Shared counters:** dùng atomic/concurrent data structures phù hợp.
-- **Immutable configuration:** ưu tiên cấu hình bất biến được công bố an toàn.
-- **External clients:** chỉ chia sẻ nếu library contract cho phép concurrent calls.
-- **Shutdown:** không chỉ set boolean và đóng sink; phải phân định rõ các invocation đang chạy.
-- **Recursion:** một advice instance có thể được tái nhập (reentrant) trên cùng thread, nên field `currentInvocation` dùng chung cũng có nguy cơ hỏng dù không có multithreading.
-- **ThreadLocal:** cần cleanup trong `finally` khi dùng thread pool; không tự truyền qua task async/thread khác.
+- **Per-invocation state:** store in advice local variables, or a context object not arbitrarily shared.
+- **Per-target state:** created per target yet still needs protection if the same target is called by multiple threads.
+- **Shared counters:** use appropriate atomic/concurrent data structures.
+- **Immutable configuration:** prefer immutable config safely published.
+- **External clients:** share only if the library contract allows concurrent calls.
+- **Shutdown:** do not just set a boolean and close the sink; account clearly for in-flight invocations.
+- **Recursion:** an advice instance can be reentered on the same thread, so a shared `currentInvocation` field risks corruption even without multithreading.
+- **ThreadLocal:** needs cleanup in `finally` when using thread pools; does not automatically cross async tasks/threads.
 
-### Mốc bắt đầu đo thời gian
+### Timing start timestamp
 
-Sai lầm:
+Buggy pattern:
 
 ~~~java
 class SharedTimingState {
@@ -503,22 +503,22 @@ class SharedTimingState {
 }
 ~~~
 
-Đây là ví dụ logic có thể gặp lỗi; không có chương trình test độc lập. Nếu thread A gọi `enter`, thread B ghi `started` sau đó thread A gọi `exit`, elapsed của A dùng mốc của B.
+This is a buggy logic example; there is no standalone test program. If thread A calls `enter`, thread B writes `started`, and then thread A calls `exit`, A's elapsed time uses B's timestamp.
 
-Cách đúng về scope là `long started` cục bộ trong một lần `around` hoặc một đối tượng per-invocation đúng hợp đồng. Không nhất thiết tạo mới cả **aspect instance** để có state per-invocation; aspect shared có thể dùng local variables.
+The scope-correct approach is a local `long started` inside an `around` or a properly contracted per-invocation object. You do not necessarily create a new **aspect instance** just to get per-invocation state; a shared aspect can use local variables.
 
-## 13. Aspect theo control-flow và vấn đề `ThreadLocal`
+## 13. Per-Control-Flow Aspects and `ThreadLocal` Issues
 
-Một control-flow scope có thể gắn với hoạt động đang diễn ra, ví dụ “trong thời gian xử lý giao dịch X”. Nhưng Java có:
+A control-flow scope can bind to an ongoing operation, such as “during transaction X processing.” Yet Java has:
 
 - Nested method calls.
 - Recursion.
 - Thread pools.
-- `CompletableFuture` và callback.
-- Virtual threads hoặc execution contexts khác, tùy JDK.
-- Cancellation, timeout, exceptional completion.
+- `CompletableFuture` and callbacks.
+- Virtual threads or other execution contexts, depending on JDK.
+- Cancellation, timeouts, exceptional completion.
 
-Một `ThreadLocal` chỉ gắn state với thread cụ thể; nó không tự thể hiện “ngữ cảnh logic X” xuyên mọi scheduler và async boundary. Nếu dùng `ThreadLocal` để mô phỏng control-flow, cần đảm bảo:
+A `ThreadLocal` only binds state to a specific thread; it does not automatically represent “logical context X” across schedulers and async boundaries. If using `ThreadLocal` to simulate control flow, ensure:
 
 ~~~java
 Context previous = context.get();
@@ -531,13 +531,13 @@ try {
 }
 ~~~
 
-Đây là **mã Java minh họa không độc lập** vì `Context`, `context` và `runWork()` chưa được định nghĩa. Kỹ thuật “lưu previous/khôi phục trong finally” quan trọng khi có nested context. Nhưng nó **chưa giải quyết** việc truyền context qua thread khác; muốn làm điều đó phải thiết kế propagation riêng theo executor/task semantics.
+This is **non-standalone illustrative Java** because `Context`, `context`, and `runWork()` are undefined. The “save previous / restore in finally” pattern is vital when nested contexts exist. Still, it **does not solve** propagating context across different threads; doing that requires dedicated propagation per executor/task semantics.
 
-Đặc biệt, không được để một control-flow aspect giả định luôn kết thúc khi một method trả Future. **Method return** có thể xảy ra trước **task completion**.
+In particular, never let a control-flow aspect assume it always ends when a method returns a Future. **Method return** can happen before **task completion**.
 
-## 14. Bất đồng bộ: thời điểm giải phóng nào mới đúng?
+## 14. Asynchrony: When Is Disposal Actually Correct?
 
-Giả sử:
+Suppose:
 
 ~~~java
 CompletableFuture<String> loadAsync() {
@@ -545,20 +545,20 @@ CompletableFuture<String> loadAsync() {
 }
 ~~~
 
-Đoạn này là **minh họa chưa độc lập** vì `compute()` chưa được định nghĩa.
+This snippet is **non-standalone** because `compute()` is undefined.
 
-Nếu around advice mở một invocation scope trước `proceed` và đóng trong `finally` ngay khi `proceed` trả `CompletableFuture`, nó đã dọn dẹp scope của **method return**, không phải scope của **tác vụ đến khi hoàn tất**.
+If around advice opens an invocation scope before `proceed` and closes it in `finally` right when `proceed` returns the `CompletableFuture`, it cleaned up the scope of **method return**, not the scope of **the task until completion**.
 
-Muốn quản lý lifecycle dài đến completion:
+To manage lifecycle until completion:
 
-1. Phải định nghĩa completion event rõ: successful, exceptional hoặc cancellation.
-2. Gắn callback/handle thích hợp vào Future hoặc abstraction bất đồng bộ tương ứng.
-3. Không đóng tài nguyên mà callback còn cần trước completion.
-4. Đảm bảo cleanup được thực hiện đúng một lần nếu completion và cancellation race.
-5. Xác định ai sở hữu tài nguyên nếu caller hủy/bỏ Future.
-6. Tránh block `join()` trong after-returning chỉ để đóng resource; làm vậy có thể phá API async.
+1. Define completion events clearly: successful, exceptional, or cancellation.
+2. Attach appropriate callbacks/handles to the Future or async abstraction.
+3. Do not close resources still needed by callbacks before completion.
+4. Ensure cleanup runs exactly once if completion and cancellation race.
+5. Determine who owns resources if the caller cancels/abandons the Future.
+6. Avoid blocking with `join()` inside after-returning just to close resources; doing so can break async APIs.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 long start = System.nanoTime();
@@ -569,37 +569,37 @@ future.whenComplete((result, error) -> {
 });
 ~~~
 
-Đây không phải một chương trình độc lập (`startAsync` và `observeCompletion` cần được triển khai). `whenComplete` trả một stage mới; lỗi do callback có thể ảnh hưởng stage phụ thuộc. Nếu giữ tài nguyên cho callback, cần đảm bảo completion callback đó không bị mất theo policy và luôn có nơi quản lý lỗi của chính callback.
+This is not a standalone program (`startAsync` and `observeCompletion` must be implemented). `whenComplete` returns a new stage; errors from the callback can affect dependent stages. If retaining resources for a callback, ensure that completion callback cannot be lost under policy and errors of the callback itself are handled.
 
-**Không gộp** hai nghĩa “vòng đời invocation của method” và “vòng đời operation bất đồng bộ”; lựa chọn phụ thuộc metric/audit mà aspect chịu trách nhiệm.
+**Do not conflate** “method invocation lifecycle” and “asynchronous operation lifecycle”; the choice depends on the metrics/audits the aspect is responsible for.
 
-## 15. Proxy, weaving và vòng đời đối tượng không đồng nhất
+## 15. Heterogeneous Proxies, Weaving, and Object Lifecycles
 
-### 15.1. Với proxy
+### 15.1. With proxies
 
-Factory thường sở hữu hoặc cấp proxy; state handler có thể gắn với proxy, target hoặc một registry riêng. Phạm vi quan sát bị giới hạn bởi **đường caller dùng proxy**.
+Factories typically own or issue proxies; handler state may be bound to the proxy, the target, or a separate registry. Observation scope is limited to **paths where callers use the proxy**.
 
-Nếu caller giữ target raw và gọi trực tiếp, handler proxy không có invocation nào để mở/đóng context. Một target có thể tiếp tục tồn tại sau khi proxy bị đóng. Phải quy định rõ `close()` tác động tới proxy/handler, target thật hay cả hai, tránh đóng một target shared ngoài ý định.
+If a caller holds the raw target and invokes it directly, the proxy handler has no invocation to open/close context. A target can continue existing after the proxy is closed. Specify clearly whether `close()` affects the proxy/handler, the real target, or both, avoiding closing a shared target unintentionally.
 
-### 15.2. Với code/bytecode weaving
+### 15.2. With code/bytecode weaving
 
-Advice có thể được gắn vào method execution hoặc join point khác khi class được dệt. Một method woven có thể chạy dù không có wrapper proxy. Trạng thái advice có thể nằm trong field được sinh, registry, helper class hoặc cấu trúc engine quản lý.
+Advice can be attached to method executions or other join points when classes are woven. A woven method can run without a wrapper proxy. Advice state may live in generated fields, registries, helper classes, or engine-managed structures.
 
-Vì thế không nên khẳng định “mỗi target được weaving sẽ tự có constructor aspect riêng”. Một weaver có thể tạo instance per-object, dùng singleton hoặc không lưu state, tùy mô hình instantiation hỗ trợ.
+Therefore, do not claim “every woven target automatically gets its own aspect constructor.” A weaver may instantiate per-object, use a singleton, or hold no state, depending on supported instantiation models.
 
-### 15.3. Với load-time weaving
+### 15.3. With load-time weaving
 
-Class transformation thường xảy ra trước khi JVM định nghĩa class. Nhưng aspect instance có thể được tạo muộn hơn. Nếu class đã nạp trước khi transformer được thiết lập, nó có thể không được instrument bởi LTW thông thường; hỗ trợ retransformation/redefinition nếu có là cơ chế riêng có giới hạn.
+Class transformation usually occurs before the JVM defines the class. Yet aspect instances may be created later. If a class was already loaded before the transformer was set up, regular LTW may not instrument it; retransformation/redefinition support, if available, is a separate mechanism with limitations.
 
-### 15.4. Với nhiều classloaders
+### 15.4. With multiple classloaders
 
-Trong JVM, class identity gắn với **tên class và defining classloader**. Nếu một holder static được khai báo trong class do hai classloaders khác nhau định nghĩa, có thể tồn tại những copies riêng của class và static state. Do đó từ “một singleton cho cả JVM” thường quá mạnh: hãy nói **một instance trong registry/classloader scope cụ thể** theo khả năng thực tế.
+In the JVM, class identity is tied to **class name and defining classloader**. If a static holder is declared in a class defined by two different classloaders, separate copies of the class and static state can exist. Thus “one singleton for the whole JVM” is often too strong: say **one instance within a specific registry/classloader scope** as actually supported.
 
-Nếu một registry toàn cục nắm tham chiếu mạnh tới classloader hoặc class từ plugin đã gỡ, việc unload có thể bị cản. Cleanup đúng cần unregister aspect/transformer/callback và loại những reference không còn cần.
+If a global registry holds strong references to classloaders or classes from an unloaded plugin, unloading can be blocked. Proper cleanup must unregister aspects/transformers/callbacks and drop unneeded references.
 
-## 16. Tính tuần tự và thứ tự teardown
+## 16. Ordering and Teardown Sequence
 
-Một hệ thống có nhiều tầng:
+A system has multiple layers:
 
 ~~~text
 Application
@@ -610,182 +610,182 @@ Application
       InvocationScope #B
 ~~~
 
-Nếu `InvocationScope` còn ghi metrics lúc đóng, shared sink phải **còn sống** cho tới khi mọi scope liên quan hoàn tất. Thứ tự đóng hợp lý thường là:
+If `InvocationScope` still records metrics upon closing, the shared sink must **stay alive** until all related scopes finish. A sensible closing order is typically:
 
-1. Dừng admission/lời gọi mới.
-2. Đợi các calls đang chạy hoàn tất hoặc tới deadline đã xác định.
-3. Đóng các per-invocation/per-flow contexts còn sở hữu.
-4. Đóng các per-target registrations/aspects.
-5. Flush và đóng shared services.
-6. Bỏ đăng ký và giải phóng tham chiếu còn lại.
+1. Stop admission / new calls.
+2. Wait for in-flight calls to complete or reach a defined deadline.
+3. Close any owned per-invocation/per-flow contexts.
+4. Close per-target registrations/aspects.
+5. Flush and close shared services.
+6. Unregister and release remaining references.
 
-Đây là quy trình **mang tính thiết kế**; có resource cần đóng theo thứ tự khác. Điều quan trọng là tạo **dependency graph**: nếu A cần B trong `close()`, đừng đóng B trước A.
+This is a **design-oriented** sequence; some resources may need a different closing order. What matters is building a **dependency graph**: if A needs B during `close()`, do not close B before A.
 
-Trong ví dụ `AspectLifecycleDemo`, resource list của try-with-resources tự đóng theo thứ tự ngược: target B rồi target A, cuối cùng global. Điều đó chứng minh trật tự cleanup **do owner scopes quyết định**, không phải mặc nhiên JVM luôn đóng aspects theo cùng một thứ tự.
+In the `AspectLifecycleDemo` example, try-with-resources' resource list closes in reverse order: target B, then target A, and finally global. That demonstrates cleanup order **is determined by owner scopes**, rather than the JVM magically closing aspects in a fixed order.
 
-## 17. Rủi ro memory leak và quản lý registry
+## 17. Memory Leak Risks and Registry Management
 
-Một registry instance per-target có thể trở thành nơi giữ sống target vô hạn.
+A per-target instance registry can become a place keeping targets alive indefinitely.
 
-Những mối nguy:
+Hazards include:
 
-- `Map<Target, Aspect>` là map thường, giữ mạnh cả key và value.
-- `WeakHashMap<Target, Aspect>` nhưng aspect value giữ lại chính target key; weak key không còn đủ giúp entry biến mất nếu value reachable qua map lại tham chiếu ngược key.
-- Handler đăng ký với event bus toàn cục nhưng không unregister.
-- `ThreadLocal` giữ context trên thread pool lâu dài.
-- Static cache có key classloader hoặc `Class<?>` làm plugin classloader không unload.
-- Future callbacks giữ tham chiếu tới target, aspect và payload tới khi hoàn tất; nếu Future không bao giờ complete, chúng có thể ở lại.
-- Một aspect tạo executor/thread mới và không shutdown.
-- Một proxy bị quên dispose dù giữ subscription/resource.
+- `Map<Target, Aspect>` as a normal map holding strong keys and values.
+- `WeakHashMap<Target, Aspect>` where the aspect value retains the target key itself; weak keys cannot let entries disappear if map-reachable values point back to keys.
+- Handlers registered on a global event bus without unregistering.
+- `ThreadLocal` retaining context on long-lived thread pools.
+- Static caches keyed by classloader or `Class<?>` preventing plugin classloaders from unloading.
+- Future callbacks holding references to targets, aspects, and payloads until completion; if the Future never completes, they stay alive.
+- An aspect creating a new executor/thread and failing to shut it down.
+- A proxy forgotten to be disposed even though it holds subscriptions/resources.
 
-**Giải pháp tốt nhất bắt đầu bằng ownership và scope**, không chỉ thêm weak reference. Xác định điều gì tạo instance, ai biết khi nào target không dùng nữa, và khi nào một reference cần được loại khỏi registry.
+**The best solution starts with ownership and scope**, not merely adding weak references. Identify what creates instances, who knows when targets are no longer used, and when references must be removed from registries.
 
-## 18. Khi nào cần có `close()` hay disposal hook?
+## 18. When Do You Need `close()` or a Disposal Hook?
 
-Không phải aspect nào cũng cần cleanup riêng.
+Not every aspect needs dedicated cleanup.
 
-**Không có tài nguyên:** advice chỉ đọc tham số và ghi counter thread-safe vào một sink đã được application sở hữu thì per-invocation scope có thể kết thúc khi method return; không cần tạo `AutoCloseable` mỗi lần.
+**No owned resources:** advice only reads parameters and writes thread-safe counters to an application-owned sink; per-invocation scope can end at method return without creating an `AutoCloseable` every time.
 
-**Có tài nguyên riêng:** nếu aspect sở hữu file, socket, listener, subscription hoặc buffer riêng, cần quy tắc dọn dẹp rõ. `AutoCloseable` là một lựa chọn Java thuận tiện nhưng không phải API bắt buộc của mọi AOP engine.
+**Dedicated resources:** if the aspect owns files, sockets, listeners, subscriptions, or private buffers, clear cleanup rules are required. `AutoCloseable` is a convenient Java choice, though not a mandatory API across all AOP engines.
 
-**Có tài nguyên chia sẻ:** aspect chỉ **mượn** một metrics client thì không tự đóng client khi một target hoàn tất. Application owner đóng nó vào shutdown.
+**Borrowed shared resources:** an aspect merely **borrowing** a metrics client must not close the client when one target finishes. The application owner closes it at shutdown.
 
-**Có asynchronous work:** nếu advice mở span cho task kéo dài, phải đóng ở completion/cancellation theo contract thay vì return của method tạo task.
+**Asynchronous work:** if advice opens a span for a long-running task, close at completion/cancellation per contract rather than when the task-creating method returns.
 
-Với retry/timeout/cancellation, hãy xác định event nào làm scope kết thúc để tránh close hai lần hoặc leak.
+With retries/timeouts/cancellations, define which event ends the scope to avoid double-close or leaks.
 
-## 19. Kiểm thử vòng đời theo scope
+## 19. Testing Lifecycle by Scope
 
-Nên có **ba bộ đếm khác nhau**:
+Keep **three separate counters**:
 
-- `createdCount`: số instance/state holders tạo thành công.
-- `adviceEntryCount`: số lần advice được gọi.
-- `closedCount`: số instance/resource đóng đúng hợp đồng.
+- `createdCount`: number of instances/state holders successfully created.
+- `adviceEntryCount`: number of times advice was entered.
+- `closedCount`: number of instances/resources closed per contract.
 
-Ví dụ, nếu có một global, hai targets và ba invocations:
+For example, with one global, two targets, and three invocations:
 
-| Scope | Tạo dự kiến | Kích hoạt dự kiến | Đóng dự kiến |
+| Scope | Expected creations | Expected activations | Expected closes |
 | --- | ---: | ---: | ---: |
-| GlobalTrace | 1 | 3 lần `before` | 1 |
-| TargetAspect A | 1 | 2 lần `before` | 1 |
-| TargetAspect B | 1 | 1 lần `before` | 1 |
+| GlobalTrace | 1 | 3 `before` calls | 1 |
+| TargetAspect A | 1 | 2 `before` calls | 1 |
+| TargetAspect B | 1 | 1 `before` call | 1 |
 | InvocationScope | 3 | 3 | 3 |
 
-Cần nhớ “một advice đã in log” không phải bằng chứng nó chỉ có một instance. Muốn kiểm tra scope, đưa định danh **instance** và **invocation** khác nhau vào test, tránh dùng object `hashCode` làm bằng chứng tuyệt đối về danh tính.
+Remember “advice printed a log” is not proof there is only one instance. To test scope, give **instances** and **invocations** distinct identifiers in tests, avoiding relying on `hashCode` as absolute proof of identity.
 
-### 19.1. Ma trận test quan trọng
+### 19.1. Essential test matrix
 
-| Ca thử | Kỳ vọng |
+| Test case | Expectation |
 | --- | --- |
-| Tạo factory nhưng chưa gọi method | Đúng policy eager/lazy, không phát sinh advice invocation |
-| Gọi một target hai lần | Per-target instance tái sử dụng nếu scope yêu cầu |
-| Tạo hai targets | Hai per-target states độc lập, shared dependency không bị tạo lại |
-| Method thành công | Open/close invocation cân bằng, return được bảo toàn |
-| Method ném exception | Close vẫn chạy, ngoại lệ gốc không mất |
-| Advice có lỗi khi init | Không public instance chưa sẵn sàng; cleanup tài nguyên đã mở |
-| Close được gọi hai lần | Theo hợp đồng idempotence, không đóng tài nguyên hai lần |
-| Close đồng thời với invocation | Quy tắc ngừng tiếp nhận và chờ in-flight rõ ràng |
-| Lời gọi đệ quy | Nested contexts không ghi đè state |
-| Nhiều thread cùng target | Shared/per-target state được đồng bộ đúng |
-| Truy cập bằng raw target bỏ qua proxy | Không mong đợi proxy advice thực thi |
-| Method trả Future chưa xong | Scope method return và scope task completion được phân biệt |
-| Classloader bị gỡ | Registry và callback không giữ references cũ |
-| Bật/tắt aspect runtime | Không leak registration/state sau mỗi lần thay cấu hình |
-| Shutdown | Per-target đóng trước shared sink nếu cần |
-| Two advice có chung tài nguyên | Không đóng shared resource bởi advice không sở hữu |
+| Create factory without calling methods | Matches eager/lazy policy, zero advice invocations |
+| Call one target twice | Per-target instance reused if scope requires |
+| Create two targets | Two independent per-target states, shared dependency not recreated |
+| Method succeeds | Open/close invocations balanced, return preserved |
+| Method throws exception | Close still runs, original exception not lost |
+| Advice fails during init | Unready instance not published; opened resources cleaned up |
+| Close called twice | Idempotent per contract, does not close resources twice |
+| Close concurrent with invocation | Clear admission stop and in-flight wait rules |
+| Recursive calls | Nested contexts do not overwrite state |
+| Multiple threads on same target | Shared/per-target state properly synchronized |
+| Raw target access bypassing proxy | Proxy advice not expected to run |
+| Method returns incomplete Future | Method-return scope and task-completion scope distinguished |
+| Classloader unloaded | Registries and callbacks do not retain old references |
+| Toggle aspect at runtime | No registration/state leaks across config changes |
+| Shutdown | Per-target closes before shared sink if needed |
+| Two advice sharing resource | Shared resource not closed by non-owning advice |
 
-### 19.2. Test với lỗi disposal
+### 19.2. Testing disposal failures
 
-Cần thử trường hợp close resource thất bại, đặc biệt khi target đã ném exception. Với try-with-resources của Java, có thể kiểm tra lỗi chính và `getSuppressed()` để hiểu ngoại lệ dọn dẹp. Nếu tự viết `finally`, cần đảm bảo policy không vô tình che nguyên nhân nghiệp vụ.
+Test cases where closing a resource fails, especially when the target already threw an exception. With Java try-with-resources, inspect the primary error and `getSuppressed()` to understand cleanup exceptions. If writing `finally` manually, ensure policy does not accidentally mask the business root cause.
 
-### 19.3. Test lazy initialization dưới concurrency
+### 19.3. Testing lazy initialization under concurrency
 
-Nhiều request đồng thời gọi lần đầu có thể bộc lộ race không xảy ra khi test đơn luồng. Sử dụng concurrency test với barrier hoặc latch phù hợp để xác nhận chỉ số lượng instance mong muốn được tạo và không ai nhận được object khởi tạo dở. Không dùng `Thread.sleep()` ngắn rồi khẳng định đó là test race đầy đủ.
+Multiple concurrent requests hitting the first call can expose races absent in single-threaded tests. Use concurrency tests with barriers or latches to verify only the intended number of instances are created and nobody receives a half-initialized object. Do not use a short `Thread.sleep()` and claim it is a complete race test.
 
-## 20. Thực hành thiết kế an toàn
+## 20. Safe Design Practices
 
-Một quy trình áp dụng được:
+An actionable workflow:
 
-1. **Định nghĩa policy scope:** application, per-target, per-invocation hay per-flow; đừng chọn theo tên annotation.
-2. **Xác định chủ sở hữu:** ai tạo aspect/state holder và ai gọi dispose?
-3. **Tách installation khỏi instance creation:** weaver/proxy được thiết lập lúc nào và state được tạo lúc nào?
-4. **Liệt kê phụ thuộc và tài nguyên:** thành phần nào shared, thành phần nào owned?
-5. **Chọn init eager hay lazy:** cân nhắc startup, lỗi init và số instance.
-6. **Giữ data theo invocation ở scope ngắn:** local vars/context, không field global mutable.
-7. **Định nghĩa concurrency và reentrancy:** nếu per-target được chia sẻ giữa threads, đồng bộ ra sao?
-8. **Chọn shutdown protocol:** chặn invocation mới, đợi in-flight, đóng từ scope nhỏ tới owner lớn.
-9. **Phân biệt method return với async completion:** scope cần đóng khi nào?
-10. **Kiểm soát classloader/registry:** unregister callbacks, dọn caches và tránh reference cycles qua maps.
-11. **Bảo toàn behavior nghiệp vụ:** advice chỉ quan sát không đổi return, ngoại lệ hay số lần target được gọi.
-12. **Integration test chính đường can thiệp:** một unit test gọi method advice không chứng minh proxy/weaving gắn đúng.
-13. **Ghi metrics cho lifecycle:** số instances được tạo/đóng, active scopes, queues, errors và resource usage.
-14. **Kiểm thử khi bật/tắt/redeploy:** không để handler cũ sống song song với handler mới ngoài ý định.
+1. **Define scope policy:** application, per-target, per-invocation, or per-flow; do not pick by annotation name.
+2. **Identify the owner:** who creates the aspect/state holder and who calls dispose?
+3. **Separate installation from instance creation:** when is the weaver/proxy set up and when is state created?
+4. **List dependencies and resources:** which components are shared, which are owned?
+5. **Choose eager or lazy init:** weigh startup, init errors, and instance counts.
+6. **Keep per-invocation data in short scopes:** local vars/context, not global mutable fields.
+7. **Define concurrency and reentrancy:** if per-target is shared across threads, how is it synchronized?
+8. **Choose shutdown protocol:** reject new invocations, wait for in-flight, close from inner scopes up to outer owners.
+9. **Distinguish method return from async completion:** when should the scope close?
+10. **Control classloaders/registries:** unregister callbacks, clear caches, and avoid reference cycles through maps.
+11. **Preserve business behavior:** observational advice does not alter return values, exceptions, or target call counts.
+12. **Integration-test the actual interception path:** a unit test calling the advice method directly does not prove proxy/weaving attachment.
+13. **Record lifecycle metrics:** instances created/closed, active scopes, queues, errors, and resource usage.
+14. **Test enable/disable/redeploy:** avoid leaving old handlers running alongside new ones unintentionally.
 
-Với hệ thống lớn, nên có một **lifecycle owner registry** rõ ràng thay vì để mỗi advice tự mở và đóng tài nguyên một cách phân tán.
+For large systems, maintain an explicit **lifecycle owner registry** rather than letting individual advice pieces open and close resources in a scattered manner.
 
-## 21. Các lỗi hiểu sai thường gặp
+## 21. Common Misconceptions
 
-1. **“Weaving xảy ra tại build nên aspect instance cũng được tạo ở build.”** Không đúng; đó là hai thời điểm khác nhau.
-2. **“Có một aspect definition thì chỉ có một instance.”** Phụ thuộc scope và engine.
-3. **“Một aspect singleton chỉ chạy một lần.”** Instance shared có thể được gọi hàng nghìn lần.
-4. **“Per-target có nghĩa per-invocation.”** Target thường có nhiều calls.
-5. **“Constructor chạy xong thì mọi dependency đã sẵn sàng.”** Có thể còn init/registration riêng.
-6. **“GC sẽ tự gọi close ngay khi không còn dùng.”** GC không bảo đảm cleanup tài nguyên đúng lúc.
-7. **“Một `WeakHashMap` luôn tránh leak per-target state.”** Không đúng khi value giữ key hoặc có reference khác.
-8. **“Một flag closed là đủ cho graceful shutdown.”** Không; còn in-flight invocations và race với cleanup.
-9. **“ThreadLocal tự theo context qua Future và executor.”** Không tự động trong mọi đường async.
-10. **“Method trả Future là task đã hoàn tất.”** Không; scope theo completion có thể dài hơn.
-11. **“Mọi exception được ghi trong advice là lỗi từ target.”** Có thể là lỗi init, sink hoặc cleanup.
-12. **“Một aspect shared có thể lưu `startedAt` dùng chung.”** Không an toàn với concurrency/reentrancy.
-13. **“Dùng proxy là thay đổi target bytecode và lifecycle target.”** Không bắt buộc; wrapper có owner riêng.
-14. **“LTW khởi tạo mọi aspect ngay khi classload.”** Không có quy tắc chung.
-15. **“Một instance đóng thì shared metrics client nên đóng theo.”** Chỉ owner của shared client được quyết định.
-16. **“Chạy unit test advice đủ chứng minh lifecycle thật.”** Cần integration test với đường proxy/weaving và container/application owner thực tế.
-17. **“Classloader không liên quan singleton.”** Static state của classes từ các defining loaders khác nhau có thể tách biệt.
-18. **“Đóng aspect không cần xét lỗi cleanup.”** Cleanup có thể ném exception và che lỗi chính hoặc gây mất dữ liệu.
-19. **“Phạm vi per-control-flow chỉ là per-thread.”** Context logic và thread vật lý không phải luôn cùng một phạm vi.
-20. **“Số events bằng số aspect instances.”** Events, advice entries, target invocations và created instances là các số đếm khác nhau.
+1. **“Weaving happens at build time, so the aspect instance is also created at build time.”** False; those are two different moments.
+2. **“One aspect definition means only one instance.”** Depends on scope and engine.
+3. **“A singleton aspect runs only once.”** A shared instance can be invoked thousands of times.
+4. **“Per-target means per-invocation.”** A target usually handles many calls.
+5. **“Once the constructor finishes, all dependencies are ready.”** Separate init or registration steps may remain.
+6. **“GC will call close immediately when unused.”** GC does not guarantee timely resource cleanup.
+7. **“A `WeakHashMap` always prevents per-target state leaks.”** False when values retain keys or other references exist.
+8. **“A `closed` flag is enough for graceful shutdown.”** No; in-flight invocations and cleanup races still exist.
+9. **“ThreadLocal follows context across Futures and executors.”** Not automatically on every async path.
+10. **“Method returning a Future means the task is finished.”** No; completion-scoped lifetime can be longer.
+11. **“Every exception logged in advice is a target error.”** It could be an init, sink, or cleanup error.
+12. **“A shared aspect can store a shared `startedAt`.”** Unsafe under concurrency/reentrancy.
+13. **“Using a proxy changes target bytecode and target lifecycle.”** Not necessarily; the wrapper has its own owner.
+14. **“LTW instantiates every aspect upon classload.”** There is no universal rule.
+15. **“When one instance closes, the shared metrics client should close too.”** Only the shared client's owner decides that.
+16. **“Running advice unit tests proves the real lifecycle.”** Integration tests through actual proxy/weaving paths and application/container owners are needed.
+17. **“Classloaders are unrelated to singletons.”** Static state of classes from different defining loaders can be separate.
+18. **“Closing an aspect doesn't need to consider cleanup errors.”** Cleanup can throw and mask primary errors or cause data loss.
+19. **“Per-control-flow scope is just per-thread.”** Logical context and physical threads are not always the same scope.
+20. **“Event count equals aspect instance count.”** Events, advice entries, target invocations, and created instances are distinct counts.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-**Câu 1.** Aspect được dệt tại compile-time, constructor instance chạy khi nào?  
-**Trả lời:** Tùy cơ chế instantiation runtime của công cụ; không mặc định chạy trong lúc build.
+**Question 1.** An aspect is woven at compile-time; when does its instance constructor run?  
+**Answer:** Depends on the tool's runtime instantiation mechanism; it does not run at build time by default.
 
-**Câu 2.** Một instance global, hai target, ba lời gọi: số lần advice chạy có nhất thiết bằng một không?  
-**Trả lời:** Không. Instance được tạo một lần nhưng advice có thể chạy ba lần hoặc theo số join points đã chọn.
+**Question 2.** One global instance, two targets, three calls: must the advice run count equal one?  
+**Answer:** No. The instance is created once, yet advice can run three times or per selected join points.
 
-**Câu 3.** Per-target aspect có luôn an toàn thread không?  
-**Trả lời:** Không. Hai thread có thể đồng thời gọi cùng target và cùng aspect state.
+**Question 3.** Is a per-target aspect always thread-safe?  
+**Answer:** No. Two threads can concurrently call the same target and the same aspect state.
 
-**Câu 4.** Vì sao không để stopwatch start time trong field của một shared aspect?  
-**Trả lời:** Calls đồng thời hoặc reentrant có thể ghi đè mốc, tính elapsed sai. Dùng local/per-invocation context.
+**Question 4.** Why not keep stopwatch start time in a field of a shared aspect?  
+**Answer:** Concurrent or reentrant calls can overwrite the timestamp, yielding wrong elapsed times. Use local/per-invocation context.
 
-**Câu 5.** Một aspect sở hữu socket. GC có phải là cơ chế dispose đủ tin cậy không?  
-**Trả lời:** Không. Nên có lifecycle owner và đóng tường minh theo hợp đồng.
+**Question 5.** An aspect owns a socket. Is GC a sufficiently reliable disposal mechanism?  
+**Answer:** No. Have a lifecycle owner and close explicitly per contract.
 
-**Câu 6.** Tại sao `Target close B` trước `Target close A` trong ví dụ?  
-**Trả lời:** Java try-with-resources đóng resources theo thứ tự ngược khai báo, khi ra khỏi scope.
+**Question 6.** Why does `TARGET close B` come before `TARGET close A` in the example?  
+**Answer:** Java try-with-resources closes resources in reverse declaration order upon exiting scope.
 
-**Câu 7.** Ngoại lệ target có làm `InvocationScope` không được đóng không?  
-**Trả lời:** Không trong ví dụ: try-with-resources đảm bảo close khi rời khối theo cơ chế Java bình thường.
+**Question 7.** Does a target exception prevent `InvocationScope` from being closed?  
+**Answer:** Not in the example: try-with-resources guarantees closing when leaving the block under normal Java mechanics.
 
-**Câu 8.** Có thể dùng một `AtomicBoolean closed` rồi ngay lập tức đóng sink trong ứng dụng nhiều thread không?  
-**Trả lời:** Chưa đủ. Invocation đã bắt đầu có thể còn đang dùng sink; cần chính sách chờ in-flight và đồng bộ.
+**Question 8.** Can you use an `AtomicBoolean closed` and immediately close the sink in a multithreaded app?  
+**Answer:** Insufficient. Invocations already started may still be using the sink; you need in-flight waiting and synchronization policies.
 
-**Câu 9.** Với `CompletableFuture`, nên đóng context khi method return hay khi task complete?  
-**Trả lời:** Phụ thuộc ý nghĩa scope. Nếu đo method return thì đóng khi return; nếu đo toàn task thì quản lý tới completion/cancellation.
+**Question 9.** With `CompletableFuture`, should context close on method return or task completion?  
+**Answer:** Depends on scope meaning. Close on return if measuring method return; manage until completion/cancellation if measuring the whole task.
 
-**Câu 10.** `WeakHashMap<Target,Aspect>` có tự tránh leak nếu `Aspect` giữ mạnh `Target` không?  
-**Trả lời:** Không chắc; value có thể giữ key reachable qua map. Cần xem toàn bộ đường tham chiếu.
+**Question 10.** Does `WeakHashMap<Target,Aspect>` automatically prevent leaks if `Aspect` holds a strong `Target` reference?  
+**Answer:** Not guaranteed; the value can keep the key reachable through the map. Inspect the entire reference path.
 
-**Câu 11.** Tại sao một class static holder có thể không phải singleton chung cả JVM?  
-**Trả lời:** Class được định nghĩa riêng bởi những classloaders khác nhau có thể có static state riêng.
+**Question 11.** Why might a static holder class not be a single JVM-wide singleton?  
+**Answer:** Classes defined separately by different classloaders can have separate static state.
 
-**Câu 12.** Làm sao chứng minh lifecycle đúng trong hệ AOP thật?  
-**Trả lời:** Đếm creation/advice entry/disposal riêng, chạy integration tests qua đúng proxy/weaving, bao gồm success, throw, lazy init, concurrency, shutdown, async và bypass.
+**Question 12.** How do you prove lifecycle correctness in a real AOP system?  
+**Answer:** Count creation/advice entry/disposal separately, and run integration tests through actual proxy/weaving paths covering success, throw, lazy init, concurrency, shutdown, async, and bypass.
 
-## 23. Tổng kết
+## 23. Summary
 
-**Vòng đời aspect không chỉ là lúc advice chạy.** Cần phân biệt rõ **thời điểm cài đặt pointcut/weaving**, **lúc tạo instance**, **lúc khởi tạo tài nguyên**, **số lần lời gọi kích hoạt advice**, và **lúc giải phóng scope/tài nguyên**. Các scope ứng dụng, per-target, per-invocation, per-control-flow hay stateless có điểm mạnh và rủi ro khác nhau; không có quy tắc khởi tạo/huỷ chung cho mọi engine AOP.
+**Aspect lifecycle is not just when advice runs.** You must clearly separate **pointcut/weaving installation time**, **instance creation time**, **resource initialization time**, **number of calls triggering advice**, and **scope/resource disposal time**. Application, per-target, per-invocation, per-control-flow, and stateless scopes each have distinct strengths and risks; there is no universal creation/destruction rule across all AOP engines.
 
-Thiết kế đúng phải xuất phát từ **ownership**: state per-invocation nằm ở phạm vi ngắn; per-target state được quản lý theo target; shared resources sống tới khi mọi consumer kết thúc. Cleanup cần tường minh và an toàn trước lỗi/đồng thời, không phó mặc cho GC. Với async, phân biệt method return và task completion; với weaving/proxy, kiểm chứng instance lifecycle thực tế và đường join point đã được can thiệp. **Bằng chứng tốt nhất là integration tests đo riêng creation, advice invocation và disposal, đồng thời xác minh result/exception và số lần nghiệp vụ không đổi ngoài hợp đồng**.
+Proper design stems from **ownership**: per-invocation state stays in short scopes; per-target state is managed per target; shared resources live until all consumers finish. Cleanup must be explicit and safe under errors and concurrency, not left to GC. For async work, distinguish method return from task completion; for weaving/proxies, verify actual instance lifecycles and intercepted join point paths. **The strongest proof is integration tests measuring creation, advice invocation, and disposal independently, while confirming results, exceptions, and business execution counts remain unaltered outside the contract.**

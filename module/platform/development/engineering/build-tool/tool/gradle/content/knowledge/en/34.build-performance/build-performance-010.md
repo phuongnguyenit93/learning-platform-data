@@ -1,265 +1,265 @@
-# So sánh kết quả nhiều lần và tránh đánh đổi tính đúng để tăng tốc Gradle build
+# Comparing Repeated Runs and Avoiding Correctness Trade-offs to Speed Up Gradle Builds
 
-## 1. Build nhanh hơn chỉ có giá trị khi kết quả vẫn đúng
+## 1. Faster Builds Only Have Value When Results Remain Correct
 
-Một đội Java đang tối ưu Gradle có thể thấy số liệu như sau:
+A Java team optimizing Gradle might look at numbers like:
 
 ```text
-Trước tối ưu: ./gradlew clean check → 28 giây
-Sau tối ưu:   ./gradlew assemble    → 12 giây
+Before optimization: ./gradlew clean check → 28 seconds
+After optimization:  ./gradlew assemble    → 12 seconds
 ```
 
-Không thể kết luận build đã nhanh hơn 57%, vì **hai lệnh thực hiện công việc khác nhau**. `check` có thể chạy các verification tasks, trong khi `assemble` thường tập trung vào tạo artifacts. Nếu bỏ kiểm thử, bỏ phân tích chất lượng hoặc dùng output cũ, thời gian thấp đi không phải một cải thiện tương đương.
+You cannot claim the build got 57% faster, because **the two commands perform different work**. `check` runs verification tasks, whereas `assemble` focuses on producing artifacts. Dropping tests, disabling quality checks, or serving stale outputs makes time drop without delivering an equivalent optimization.
 
-Ngay cả khi dùng cùng một lệnh, hai lần đo cũng có thể khác nhau do daemon JVM warm-up, operating-system file cache, Gradle dependency cache, số core CPU trống, tải server, network latency, Gradle Build Cache, Configuration Cache và tình trạng up-to-date của tasks.
+Even with the exact same command, two runs can differ due to daemon JVM warm-up, OS file caches, Gradle dependency cache, available CPU cores, server load, network latency, Gradle Build Cache, Configuration Cache, and task up-to-date states.
 
-Vì vậy bài học đặt **hai điều kiện bắt buộc** cho mọi tối ưu:
+Accordingly, this lesson enforces **two mandatory conditions** on every optimization:
 
-1. **Công bằng về phép đo**: so cùng workload và environment tương đương, chạy đủ số lần, phân biệt warm/cold/incremental/no-op, lưu những mẫu đo chứ không chọn một kết quả đẹp nhất.
-2. **Giữ tính đúng**: outputs, API/ABI, tests, runtime behavior, dependency graph, security policy, task inputs/outputs và release artifacts vẫn đáp ứng hợp đồng đã xác định.
+1. **Measurement fairness**: compare identical workloads and equivalent environments across enough iterations, distinguish warm/cold/incremental/no-op, and record all samples rather than cherry-picking the best run.
+2. **Preserving correctness**: outputs, API/ABI, tests, runtime behavior, dependency graphs, security policies, task inputs/outputs, and release artifacts continue to satisfy their defined contracts.
 
-**Tiêu chí thành công:** chỉ chấp nhận tối ưu khi có **bằng chứng cải thiện hiệu năng lặp lại được** và **quality gates không suy giảm**. Những con số thời gian trong ví dụ ở đây là dữ liệu **minh họa**, không phải benchmark đã đo trên máy của người đọc.
+**Success criterion:** accept an optimization only with **reproducible performance evidence** and **uncompromised quality gates**. All timings in this lesson's examples are **illustrative**, not real measurements from a reader's machine.
 
-### 1.1. Mô hình trước – sau đúng
+### 1.1. Proper before–after model
 
 ```text
-          Định nghĩa workload và correctness contract
+          Define workload and correctness contract
                               |
                               v
-                 Baseline A: nhiều lần chạy
+                 Baseline A: multiple runs
                               |
                               v
-                    Một thay đổi có chủ đích
+                    One deliberate change
                               |
                               v
-                 Candidate B: nhiều lần chạy
+                 Candidate B: multiple runs
                               |
                               v
-           So sánh median / spread / p95 / noise
+           Compare median / spread / p95 / noise
                               |
                +--------------+---------------+
                |                              |
                v                              v
-        Correctness PASS                Correctness FAIL
-         + speedup có thật                    |
+        Correctness PASS               Correctness FAIL
+         + real speedup                       |
                |                              v
                v                       REJECT / REVERT
-        Chấp nhận có điều kiện
-         + monitor CI regressions
+       Conditionally accept
+        + monitor CI regressions
 ```
 
-Không nên chạy candidate B một lần trên một daemon đã warm và so với baseline A lần đầu tải dependencies từ Internet. Chênh lệch đó chủ yếu phản ánh **điều kiện thử nghiệm**, không phản ánh thay đổi build logic.
+Never run Candidate B once on a warm daemon and compare it against Baseline A fetching dependencies from the internet for the first time. That gap reflects **test conditions**, not build-logic changes.
 
-## 2. Những loại build phải được đo riêng
+## 2. Build Scenarios That Must Be Measured Separately
 
-Đối với Gradle, từ “build time” chưa đủ chính xác. Cần chỉ rõ người dùng đang làm thao tác gì.
+In Gradle, saying “build time” is too vague. Specify the exact operation a user is running.
 
-| Kịch bản | Định nghĩa thực tế | Tình huống đại diện |
+| Scenario | Practical definition | Representative situation |
 | --- | --- | --- |
-| **Cold start / cold daemon** | Gradle daemon mới khởi động; JIT và caches trong process chưa warm | CI runner mới, lần đầu mở IDE/build |
-| **Clean build** | Xóa outputs của project bằng `clean` rồi thực hiện tasks | Build từ workspace không có `build/` |
-| **Warm build** | Gradle daemon và một phần caches đã warm | Developer chạy command nhiều lần |
-| **No-op / up-to-date build** | Không đổi source/config, tasks nên được bỏ qua nếu inputs/outputs không đổi | Developer nhấn Run/Test lại |
-| **Incremental non-ABI change** | Sửa implementation mà public API không đổi | Đổi thân method Java |
-| **Incremental ABI change** | Sửa chữ ký hoặc public API | Đổi interface, public method/field |
-| **Cache-hit build** | Output không còn trong workspace nhưng có thể lấy từ Build Cache | CI khác reuse artifact |
-| **Configuration-cache reuse** | Task graph được khôi phục từ Configuration Cache | Build lặp với cấu hình không đổi |
-| **Test iteration** | Developer chỉ chạy tests liên quan | `:app:test` thay vì tất cả modules |
-| **Full verification** | Chạy toàn bộ quality gate đã định nghĩa | `clean check` hoặc pipeline release |
+| **Cold start / cold daemon** | Fresh Gradle daemon starting; in-process JIT and caches are cold | Fresh CI runner, first build after opening IDE |
+| **Clean build** | Project outputs deleted via `clean`, then tasks execute | Build from a workspace without `build/` |
+| **Warm build** | Gradle daemon and some caches are already warm | Developer running commands repeatedly |
+| **No-op / up-to-date build** | No source/config changes; tasks skip if inputs/outputs unchanged | Developer hitting Run/Test again |
+| **Incremental non-ABI change** | Implementation edited with public API unchanged | Editing a Java method body |
+| **Incremental ABI change** | Signature or public API edited | Editing an interface or public method/field |
+| **Cache-hit build** | Outputs absent from workspace yet retrievable from Build Cache | Another CI job reusing artifacts |
+| **Configuration-cache reuse** | Task graph restored from Configuration Cache | Repeated build with unchanged configuration |
+| **Test iteration** | Developer runs only relevant tests | `:app:test` instead of all modules |
+| **Full verification** | Runs the entire defined quality gate | `clean check` or release pipeline |
 
-Những kịch bản này **không thể dùng thay nhau để tạo tuyên bố phần trăm tăng tốc**.
+These scenarios **cannot be swapped for one another to claim percentage speedups**.
 
-### 2.1. `clean` không đồng nghĩa “cold hoàn toàn”
+### 2.1. `clean` does not mean “completely cold”
 
-Lệnh:
+The command:
 
 ```bash
 ./gradlew clean build
 ```
 
-xóa outputs theo task `clean` của build, nhưng **không nhất thiết** xóa:
+deletes build outputs per the `clean` task, yet **does not necessarily** clear:
 
 - Gradle User Home dependency caches.
-- Build Cache local/remote.
-- Gradle Daemon đang chạy và JIT state.
-- OS file system caches.
-- Docker layer caches hoặc CI caches khác.
-- Configuration Cache ở `.gradle` nếu chưa bị invalidation.
+- Local/remote Build Cache.
+- Running Gradle Daemon and its JIT state.
+- OS filesystem caches.
+- Docker layer caches or external CI caches.
+- Configuration Cache in `.gradle` if uninvalidated.
 
-Đây là “workspace clean build” chứ chưa chắc là cold-daemon hoặc cold-dependency build. Trong báo cáo cần ghi tên scenario cụ thể, tránh dùng chữ “cold” quá rộng.
+This is a “workspace clean build”, not necessarily a cold-daemon or cold-dependency build. Name the exact scenario in reports instead of using “cold” loosely.
 
-### 2.2. `UP-TO-DATE`, `FROM-CACHE` và `SUCCESS`
+### 2.2. `UP-TO-DATE`, `FROM-CACHE`, and `SUCCESS`
 
-- `UP-TO-DATE`: Gradle xác định inputs/outputs của task hiện tại không cần chạy lại.
-- `FROM-CACHE`: task outputs được tái sử dụng từ Build Cache.
-- `SUCCESS` / task được thực thi: task action chạy thành công.
-- `NO-SOURCE`: một task có thể không có nguồn xử lý.
-- `SKIPPED`: task bị skip theo cấu hình/hành vi task.
+- `UP-TO-DATE`: Gradle verified task inputs/outputs require no re-execution.
+- `FROM-CACHE`: task outputs restored from the Build Cache.
+- `SUCCESS` / executed: task action actually ran and succeeded.
+- `NO-SOURCE`: task had no input sources to process.
+- `SKIPPED`: task skipped by task configuration or predicate.
 
-Nếu benchmark no-op nhưng một thay đổi làm `test` trở thành `SKIPPED` thay vì `UP-TO-DATE`, phải xem **nguyên nhân skip**. Nó có thể phản ánh việc bỏ kiểm thử chứ không phải tăng hiệu quả cache.
+If during a no-op benchmark a change turns `test` into `SKIPPED` instead of `UP-TO-DATE`, inspect **why it skipped**. It may indicate tests were disabled rather than better caching.
 
-## 3. Viết giả thuyết trước khi tối ưu
+## 3. Form a Hypothesis Before Optimizing
 
-Một phép thử tốt bắt đầu với **một giả thuyết có thể bác bỏ**.
+A sound experiment starts with a **falsifiable hypothesis**.
 
-Ví dụ:
+Example:
 
-> Việc chuyển configuration-time file scan của custom plugin sang Provider/task execution sẽ giảm median của `help` và `:app:test` trong chế độ warm, trong khi số tasks, test coverage, generated files và runtime output không đổi.
+> Moving a custom plugin's configuration-time file scan into a `Provider`/task execution will reduce the warm median of `help` and `:app:test` while leaving task counts, test coverage, generated files, and runtime output unchanged.
 
-Giả thuyết nên nêu:
+A hypothesis should state:
 
-1. **Bottleneck**: configuration, dependency resolution, compilation, tests, I/O, GC hay network.
-2. **Thay đổi duy nhất**: nâng Gradle/plugin, bật cache, tối ưu task inputs, cấu hình parallelism...
-3. **Workload cụ thể**: `help`, `:app:test`, `check`, incremental edit, clean build.
-4. **Chỉ số chính**: median elapsed time hoặc p95 (tùy nhu cầu).
-5. **Guardrail**: tests, lint, artifact consistency, cache correctness, security.
-6. **Tiêu chí đạt**: ví dụ giảm ít nhất 10% median với độ biến động chấp nhận được, trên cùng nhóm máy.
-7. **Giới hạn**: JDK/Gradle versions và nền tảng được thử.
+1. **Bottleneck**: configuration, dependency resolution, compilation, tests, I/O, GC, or network.
+2. **Single change**: Gradle/plugin upgrade, enabling cache, fixing task inputs, tuning parallelism, etc.
+3. **Specific workload**: `help`, `:app:test`, `check`, incremental edit, clean build.
+4. **Primary metric**: median elapsed time or p95 (as needed).
+5. **Guardrails**: tests, lint, artifact consistency, cache correctness, security.
+6. **Pass criterion**: e.g., at least 10% median reduction with acceptable variance on the same host class.
+7. **Scope limits**: tested JDK/Gradle versions and platforms.
 
-Không nên bắt đầu bằng “bật tất cả flags tối ưu rồi xem có nhanh không”, vì khi kết quả thay đổi rất khó biết yếu tố nào gây ra khác biệt.
+Never start by “enabling all optimization flags at once to see if it gets faster”, because when timings shift you cannot tell which flag caused the effect.
 
-## 4. Quy trình A/B có kiểm soát
+## 4. Controlled A/B Procedure
 
-### 4.1. Chốt baseline A và candidate B
+### 4.1. Lock Baseline A and Candidate B
 
-- **A**: một commit hoặc tag có build logic hiện tại.
-- **B**: commit chỉ chứa thay đổi tối ưu đang đánh giá, hoặc một bộ thay đổi được định nghĩa rõ.
-- Cả hai phải chạy **cùng task targets**, test suites và input data.
-- Dùng cùng Gradle Wrapper version, JDK, OS, CPU profile, worker count, memory settings và network policy **trừ yếu tố đang chủ động so sánh**.
-- Không để candidate tự tải dependency versions khác do notation dynamic như `1.+` hoặc `latest.release`.
-- Ghi `git rev-parse HEAD`, `./gradlew --version`, toolchain và môi trường CI.
-- Không chạy song song các tác vụ benchmark nặng làm tranh chấp cùng CPU/disk.
+- **A**: a commit or tag representing current build logic.
+- **B**: a commit containing only the optimization under evaluation, or a well-defined change set.
+- Both must execute the **exact same task targets**, test suites, and input data.
+- Hold Gradle Wrapper version, JDK, OS, CPU profile, worker count, memory settings, and network policy identical **except for the variable intentionally under test**.
+- Prevent Candidate B from resolving different dependency versions via dynamic notations like `1.+` or `latest.release`.
+- Record `git rev-parse HEAD`, `./gradlew --version`, toolchain, and CI environment.
+- Do not run heavy competing workloads concurrently on the same CPU/disk.
 
-Nếu B chính là **nâng Gradle** hoặc **nâng JDK**, phải ghi rõ version là biến độc lập; không giả vờ environment không thay đổi.
+If B itself **is** a Gradle or JDK upgrade, explicitly mark the version as the independent variable rather than pretending the environment didn't change.
 
-### 4.2. Dùng nhiều vòng thay vì đo một lần
+### 4.2. Run multiple iterations instead of a single shot
 
-Một protocol hợp lý để bắt đầu:
+A reasonable starting protocol:
 
-1. Chạy **warm-up 3–6 lượt** (không tính vào số liệu) cho scenario có daemon nóng.
-2. Thu **10–20 lượt đo** cho mỗi scenario/biến thể, hoặc nhiều hơn nếu biến động lớn.
-3. Luân phiên A/B theo block A→B→B→A hoặc thứ tự cân bằng để hạn chế nhiễu do thời gian.
-4. Lưu **từng mẫu đo**, exit code, trạng thái tasks, cache hit/miss.
-5. Tính median, spread (IQR hoặc độ lệch) và p95 khi mẫu đủ nhiều.
-6. Nếu chênh lệch nhỏ so với noise, không kết luận cải thiện.
-7. Lặp lại trên một máy/runner khác hoặc một khoảng thời gian khác nếu kết quả quan trọng.
+1. Run **3–6 warm-up iterations** (excluded from measurements) for warm-daemon scenarios.
+2. Collect **10–20 measured runs** per scenario/variant, or more if variance is high.
+3. Alternate A/B in blocks (`A→B→B→A`) or balanced order to curb time-dependent drift.
+4. Store **every raw sample**, exit code, task status, and cache hit/miss.
+5. Compute median, spread (IQR or deviation), and p95 when sample count warrants.
+6. If the delta sits inside noise, do not claim an improvement.
+7. Replicate on a second host/runner or different time window for major decisions.
 
-3–6 warm-ups hay 10–20 samples là **gợi ý khởi đầu, không phải ngưỡng thống kê thần kỳ**. Độ dài phép thử phụ thuộc mục tiêu, noise và mức cải thiện kỳ vọng.
+3–6 warm-ups and 10–20 samples are **starting guidelines, not magic statistical cutoffs**. Trial length depends on your goal, noise floor, and expected effect size.
 
-### 4.3. Vì sao thứ tự chạy có thể gây thiên lệch?
+### 4.3. Why execution order causes bias
 
-Nếu chạy 10 lần A trước rồi mới chạy 10 lần B:
+If you run 10 iterations of A followed by 10 iterations of B:
 
-- B có thể hưởng OS file cache tốt hơn.
-- JIT có thể đã warm sau A.
-- Server remote cache có thể được A populate.
-- CPU có thể nóng/thermal throttle ở lượt sau.
-- CI runner có thể bị thay workload/network giữa hai nhóm.
+- B may benefit from a warmer OS file cache.
+- JIT may have warmed up further during A.
+- A remote cache server may have been populated by A.
+- CPU may thermal-throttle in later runs.
+- Shared CI runners may experience shifting background load/network traffic between blocks.
 
-Phương án tốt hơn là thực hiện A/B theo block trên các environments tương đương, hoặc dùng Gradle Profiler với scenario/mutator được quản lý thống nhất. Tuy nhiên, **đừng chạy A và B đồng thời trên cùng host** nếu chúng tranh chấp nguồn lực.
+Alternating A/B blocks on equivalent environments, or using Gradle Profiler with managed scenarios/mutators, mitigates order bias. **Never run A and B simultaneously on the same host**, as they will contend for shared resources.
 
-### 4.4. Lập nhật ký phép đo
+### 4.4. Keep a measurement log
 
-Một bảng kết quả nên có:
+A results table should capture:
 
-| Trường | Ví dụ minh họa |
+| Field | Illustrative example |
 | --- | --- |
-| Baseline commit | `A_SHA` (hash commit thực tế) |
+| Baseline commit | `A_SHA` (actual commit hash) |
 | Candidate commit | `B_SHA` |
-| Gradle | Version từ Wrapper |
-| Gradle daemon JVM | Vendor/version từ `--version` |
+| Gradle | Version from Wrapper |
+| Gradle daemon JVM | Vendor/version from `--version` |
 | Toolchain | Java 17 |
 | OS/runner | Linux CI, 4 vCPU |
-| Command/scenario | `check`, no-op hoặc clean |
+| Command/scenario | `check`, no-op or clean |
 | Build Cache | On/Off, local/remote |
 | Configuration Cache | On/Off, reuse/miss |
 | Parallel workers | `--max-workers=4` |
 | Warm-ups/iterations | 5/15 |
-| Wall-clock samples | CSV số liệu từ profiler |
-| Correctness | JUnit PASS, artifacts checked |
-| Anomalies | Dependency download, noisy runner |
-| Quyết định | Accept, reject hoặc repeat |
+| Wall-clock samples | CSV metrics from profiler |
+| Correctness | JUnit PASS, artifacts verified |
+| Anomalies | Dependency downloads, noisy runner |
+| Decision | Accept, reject, or repeat |
 
-**Không sao chép số liệu minh họa vào báo cáo thực**. Thay bằng kết quả của đúng machine/pipeline đã chạy.
+**Never copy illustrative values into a real report.** Fill in actual data from the exact machine/pipeline tested.
 
-## 5. Công cụ Gradle cho việc quan sát
+## 5. Gradle Tools for Observability
 
-### 5.1. `--profile`: báo cáo HTML cục bộ
+### 5.1. `--profile`: local HTML report
 
 ```bash
 ./gradlew check --profile --console=plain
 ```
 
-Gradle tạo HTML profile report thường ở:
+Gradle generates an HTML profile report typically in:
 
 ```text
 build/reports/profile/
 ```
 
-Report có thông tin thời gian initialization/configuration/task execution ở mức khái quát. Nó là **một mẫu profile**, không phải công cụ tự làm benchmark thống kê với nhiều lượt. Khi chẩn đoán công việc chậm, nó là bước khởi đầu tiện lợi.
+The report provides a high-level timing breakdown of initialization, configuration, and task execution. It is a **single-run profile**, not a multi-iteration statistical benchmark tool. When diagnosing slowness, it is a convenient starting point.
 
-### 5.2. Build Scan: timeline và build cache insight
+### 5.2. Build Scan: timeline and build cache insights
 
 ```bash
 ./gradlew check --scan --console=plain
 ```
 
-Trong môi trường được cấu hình hỗ trợ Build Scan/Develocity và cho phép xuất bản thông tin, scan có thể cho thấy:
+In environments supporting Build Scan/Develocity and authorized to publish data, a scan reveals:
 
-- Timeline và critical path.
-- Tasks nào chạy, bị skip, up-to-date hoặc from-cache.
-- Configuration và dependency resolution time.
-- Test execution time.
-- Cache hit/miss và lý do không cacheable.
-- Worker parallelism, CPU/memory/GC, network download.
+- Timeline and critical path.
+- Which tasks executed, skipped, were `UP-TO-DATE`, or restored `FROM-CACHE`.
+- Configuration and dependency resolution durations.
+- Test execution times.
+- Cache hit/miss status and non-cacheability reasons.
+- Worker parallelism, CPU/memory/GC, and network downloads.
 
-**Cảnh báo bảo mật:** Build Scan có thể gửi metadata về build, source paths, task names, dependencies hoặc môi trường lên dịch vụ scan. Chỉ dùng khi tổ chức cho phép, kiểm tra terms/redaction và data access; không tự upload scan của dự án nhạy cảm.
+**Security warning:** Build Scan can send build metadata, source paths, task names, dependencies, and environment details to a scan service. Use it only when authorized by policy, after reviewing terms/redaction and access controls; never upload scans from sensitive projects blindly.
 
-### 5.3. `--info`, `--debug` và `--dry-run`
+### 5.3. `--info`, `--debug`, and `--dry-run`
 
 ```bash
 ./gradlew check --info --console=plain
 ./gradlew check --dry-run --console=plain
 ```
 
-`--info` giúp chẩn đoán vì sao task được chạy/cache hit hoặc không. `--dry-run` chỉ hiển thị kế hoạch task, **không đo thời gian thực thi và không xác nhận tests pass**.
+`--info` helps diagnose why tasks ran or missed caches. `--dry-run` prints only the task plan—**it does not measure execution time or verify tests pass**.
 
-`--debug` có thể sinh logs lớn, tiết lộ thông tin cấu hình hoặc dữ liệu nhạy cảm. Không dùng debug làm mặc định khi benchmark; logs quá lớn cũng có thể **làm sai số đo** do I/O.
+`--debug` emits huge logs that can expose configuration details or sensitive data. Never enable debug by default during benchmarks; massive log I/O also **skews timing measurements**.
 
-### 5.4. Gradle Profiler: benchmark nhiều lần
+### 5.4. Gradle Profiler: multi-iteration benchmarking
 
-[Gradle Profiler](https://github.com/gradle/gradle-profiler) là công cụ riêng để chạy một hoặc nhiều scenarios lặp lại, thu mẫu và xuất CSV/HTML/JSON. Những flags hữu ích:
+[Gradle Profiler](https://github.com/gradle/gradle-profiler) is a standalone tool for running scenarios repeatedly, collecting samples, and outputting CSV/HTML/JSON. Useful flags:
 
-| Flag | Chức năng |
+| Flag | Function |
 | --- | --- |
-| `--benchmark` | Chế độ benchmark lặp nhiều builds |
-| `--project-dir` | Thư mục root build |
-| `--scenario-file` | File HOCON mô tả workload |
-| `--warmups` | Số lượt warm-up |
-| `--iterations` | Số lượt đo |
-| `--output-dir` | Thư mục lưu reports |
-| `--csv-format long` | CSV dạng một sample một dòng |
-| `--cold-daemon` | Dùng Gradle daemon vừa khởi động |
-| `--no-daemon` | Không tái sử dụng daemon theo cách thông thường |
-| `--gradle-version` | So phiên bản Gradle cụ thể |
-| `--measure-config-time` | Đo thêm chi tiết configuration time |
-| `--profile jfr` | Lấy Java Flight Recorder profile khi tương thích |
+| `--benchmark` | Multi-iteration benchmarking mode |
+| `--project-dir` | Root build directory |
+| `--scenario-file` | HOCON file describing workloads |
+| `--warmups` | Number of warm-up runs |
+| `--iterations` | Number of measured runs |
+| `--output-dir` | Directory for generated reports |
+| `--csv-format long` | Long CSV format (one sample per row) |
+| `--cold-daemon` | Starts a fresh Gradle daemon per iteration |
+| `--no-daemon` | Disables regular daemon reuse |
+| `--gradle-version` | Compares specific Gradle versions |
+| `--measure-config-time` | Captures finer configuration timing detail |
+| `--profile jfr` | Captures Java Flight Recorder profiles where compatible |
 
-Với CLI hiện hành, Gradle Profiler mặc định có thể dùng Gradle version từ **Wrapper** của project. Không coi thời gian chạy ứng dụng `gradle-profiler` là một phần Java application mà người dùng đang tạo.
+With current CLI versions, Gradle Profiler defaults to using the project's **Wrapper** Gradle version. Never mistake the runtime of the `gradle-profiler` wrapper process for the Java application you are building.
 
-**Không nhầm `gradle-profiler --benchmark` với `./gradlew --profile`.** Một cái orchestrate nhiều runs và samples; cái kia tạo profile report cho một Gradle invocation.
+**Do not confuse `gradle-profiler --benchmark` with `./gradlew --profile`.** One orchestrates repeated runs and sampling; the other writes a profile report for a single Gradle invocation.
 
-## 6. Bài thực hành Java 17: giữ output và tests làm tiêu chuẩn đúng
+## 6. Java 17 Practice Lab: Keeping Output and Tests as Correctness Standards
 
-Ta tạo một Gradle Java application nhỏ có hành vi deterministic. Mục tiêu không phải chứng minh project nhỏ cần optimization, mà là có một **fixture runnable** để tập thao tác profiling và correctness gates.
+We create a small Gradle Java application with deterministic behavior. The goal is not proving a tiny project needs optimization, but providing a **runnable fixture** for practicing profiling and correctness gates.
 
-### 6.1. Cây thư mục
+### 6.1. Directory layout
 
 ```text
 gradle-benchmark-lab/
 ├── settings.gradle.kts
 ├── build.gradle.kts
-├── gradle.properties        (tùy chọn, không chứa secrets)
+├── gradle.properties        (optional, no secrets)
 ├── performance.scenarios    (Gradle Profiler)
 ├── src/main/java/demo/
 │   ├── Calculator.java
@@ -270,7 +270,7 @@ gradle-benchmark-lab/
     └── BenchmarkStats.java
 ```
 
-Yêu cầu: Gradle Wrapper tương thích Java 17, JDK 17/toolchain được Gradle tìm thấy; Maven Central hoặc dependency cache để tải JUnit 5. Nếu project chưa có Wrapper, cần một Gradle tương thích đã cài để chạy `gradle wrapper` một lần.
+Requirements: a Gradle Wrapper compatible with Java 17, JDK 17/toolchain discoverable by Gradle, and Maven Central or dependency cache for JUnit 5. If the project lacks a Wrapper yet, use an installed compatible Gradle once to run `gradle wrapper`.
 
 ### 6.2. `settings.gradle.kts`
 
@@ -278,7 +278,7 @@ Yêu cầu: Gradle Wrapper tương thích Java 17, JDK 17/toolchain được Gra
 rootProject.name = "gradle-benchmark-lab"
 ```
 
-Không cần multi-project để giải thích đo lường. Khi chuyển sang codebase thật, dùng đúng root settings, dependency graph và CI task graph hiện có; đừng biến một single-project toy thành bằng chứng tăng tốc của một multi-module monorepo.
+Multi-project complexity is unnecessary to explain measurement discipline. When moving to a real codebase, use its actual root settings, dependency graph, and CI task graph; never extrapolate monorepo speedups from a single-project toy.
 
 ### 6.3. `build.gradle.kts`
 
@@ -312,7 +312,7 @@ tasks.test {
 }
 ```
 
-Không thêm `-x test` hay `test { enabled = false }`. Build script giữ `test` là quality gate thực sự. `application` tạo `run`, còn các Java tasks cung cấp `classes`, `jar`, `test`, `check`.
+Do not add `-x test` or `test { enabled = false }`. The build script keeps `test` as a real quality gate. `application` provides `run`, while Java tasks provide `classes`, `jar`, `test`, and `check`.
 
 ### 6.4. `Calculator.java`
 
@@ -339,9 +339,9 @@ public final class Calculator {
 }
 ```
 
-Hàm tính tổng bình phương các số từ 1 tới `n`. Với `n=1000`, kết quả là `333833500`. Tính toán hoàn toàn deterministic trong phạm vi test; không phụ thuộc network, clock, locale hay random number generator.
+Computes the sum of squares from 1 to `n`. For `n=1000`, the result is `333833500`. Calculation is completely deterministic across test inputs, independent of network, clock, locale, or RNGs.
 
-**Lưu ý giới hạn:** `long` cũng có thể overflow nếu `n` quá lớn; API minh họa chỉ kiểm thử dải `0..1000`. Trong thư viện production, phải có contract giới hạn input hoặc dùng số lớn hơn khi yêu cầu.
+**Limit note:** `long` can overflow for huge `n`; the demo API tests only `0..1000`. Production libraries must document input bounds or use wider numeric types if required.
 
 ### 6.5. `Main.java`
 
@@ -362,9 +362,9 @@ public final class Main {
 }
 ```
 
-Chương trình tạo một kết quả cụ thể có thể so sánh trước và sau tối ưu.
+Produces a concrete result verifiable before and after optimization.
 
-### 6.6. JUnit 5 kiểm tra nhiều inputs
+### 6.6. JUnit 5 covering multiple inputs
 
 **File `src/test/java/demo/CalculatorTest.java`:**
 
@@ -395,11 +395,11 @@ final class CalculatorTest {
 }
 ```
 
-Tính đúng không chỉ là một stdout sample. Test kiểm tra một khoảng đầu vào cùng hợp đồng xử lý input âm. Khi candidate dùng một thuật toán nhanh hơn (ví dụ thay vòng lặp bằng công thức), **cả hai tests phải tiếp tục pass**, đồng thời cần đánh giá overflow/behavior với input lớn theo contract thực.
+Correctness is not just a single stdout sample. The test checks a range of inputs plus the negative-input contract. If a candidate swaps in a faster algorithm (e.g., closed-form formula), **both tests must still pass**, and overflow behavior on large inputs must also match contract.
 
-### 6.7. Chạy verification và xác nhận stdout
+### 6.7. Running verification and checking stdout
 
-Từ root `gradle-benchmark-lab`, Linux/macOS:
+From `gradle-benchmark-lab` root, Linux/macOS:
 
 ```bash
 ./gradlew clean check --no-build-cache --no-configuration-cache --console=plain
@@ -413,17 +413,17 @@ Windows PowerShell:
 .\gradlew.bat run --quiet
 ```
 
-**Stdout chính xác do `demo.Main` in:**
+**Exact stdout printed by `demo.Main`:**
 
 ```text
 checksum=333833500
 ```
 
-Lệnh `clean check` phải thực sự chạy tests trong fixture đã tạo. Nếu task `test` báo `NO-SOURCE` thì source layout/test detection đang sai, không được tính là correctness PASS.
+`clean check` must actually execute the tests in the fixture. If `test` reports `NO-SOURCE`, your source layout or test discovery is broken and cannot count as a correctness PASS.
 
-### 6.8. Kiểm tra trực tiếp bằng `javac`/`java`
+### 6.8. Direct check with `javac`/`java`
 
-Mặc dù app được Gradle quản lý, Java code không phụ thuộc thư viện ngoài, nên có thể biên dịch độc lập:
+Although Gradle manages the app, the main Java code uses no external libraries and can compile standalone:
 
 Linux/macOS:
 
@@ -441,55 +441,55 @@ javac -d build\manual-classes src\main\java\demo\Calculator.java src\main\java\d
 java -cp build\manual-classes demo.Main
 ```
 
-Kết quả vẫn là `checksum=333833500`. Đây là kiểm tra độc lập của Java source chính; **không thay thế** `:test` vì JUnit và Gradle pipeline còn kiểm tra các phần khác.
+Output remains `checksum=333833500`. This verifies the main Java code independently; it **does not replace** `:test`, as JUnit and the Gradle pipeline verify additional contracts.
 
-## 7. Thực hành các kịch bản trước khi tối ưu
+## 7. Practicing Scenarios Before Optimizing
 
-### 7.1. Kịch bản A — clean workspace build
+### 7.1. Scenario A — clean workspace build
 
 ```bash
 ./gradlew clean check --no-build-cache --no-configuration-cache --console=plain
 ```
 
-Ở đây ta cố tình tắt cả Build Cache và Configuration Cache để đo task execution của build từ outputs mới, **không tắt tests**. Đây vẫn không phải cold-dependency hay cold-daemon build.
+Both Build Cache and Configuration Cache are intentionally disabled to measure full task execution from clean outputs **without disabling tests**. Remember this is still not a cold-dependency or cold-daemon build.
 
-Không chạy một lần rồi chốt con số. Dùng Gradle Profiler trong mục 8 để lặp workload tương đương.
+Do not run once and record that single figure. Use Gradle Profiler in section 8 to repeat the exact workload.
 
-### 7.2. Kịch bản B — no-op build
+### 7.2. Scenario B — no-op build
 
 ```bash
 ./gradlew check --no-build-cache --no-configuration-cache --console=plain
 ./gradlew check --no-build-cache --no-configuration-cache --console=plain
 ```
 
-Nếu không có thay đổi, Gradle có thể báo `UP-TO-DATE` cho compilation/tests và chỉ có phần khởi tạo/cấu hình. No-op build trả lời câu hỏi: “developer chạy lại cùng command sau khi không sửa gì có phải chờ bao lâu?”.
+With no edits, Gradle reports `UP-TO-DATE` for compilation/tests, leaving only initialization and configuration. No-op builds answer: “how long must a developer wait when re-running the same command after changing nothing?”.
 
-**Không dùng no-op sau khi task `test` đã được vô hiệu hóa** để chứng minh tối ưu testing. Phải đọc task outcomes.
+**Never measure no-op after disabling `test`** and present it as a testing optimization. Inspect task outcomes.
 
-### 7.3. Kịch bản C — thay đổi implementation giữ ABI
+### 7.3. Scenario C — implementation change preserving ABI
 
-Trong `Calculator.sumOfSquares`, giả sử đổi thuật toán vòng lặp thành một implementation khác **vẫn giữ cùng public signature**. Đây là non-ABI change. Trong một multi-project build, Gradle có thể tránh compile downstream modules khi ABI không đổi.
+In `Calculator.sumOfSquares`, suppose you swap the loop for another implementation **keeping the exact public signature**. That is a non-ABI change. In a multi-project build, Gradle can skip recompiling downstream modules when the ABI stays unchanged.
 
-Không phải mọi non-ABI change đều bảo toàn behavior. Test từ `0..1000` là guardrail; nếu candidate trả kết quả sai, reject dù compile task nhanh hơn.
+Not every non-ABI change preserves behavior. Tests across `0..1000` act as the guardrail; if a candidate returns wrong answers, reject it regardless of compile speed.
 
-### 7.4. Kịch bản D — thay đổi API
+### 7.4. Scenario D — API change
 
-Một thay đổi như chuyển tên method `sumOfSquares` thành `sumSquares` hoặc đổi visibility có thể phá contract. Build tool phải phát hiện/recompile các consumers cần thiết. Nếu sau tối ưu build bỏ qua recompilation sai, đó là **regression về tính đúng**, không phải một thành công về compile avoidance.
+Renaming `sumOfSquares` to `sumSquares` or altering visibility changes the contract. The build tool must detect and recompile affected consumers. If an optimization mistakenly skips recompiling them, that is a **correctness regression**, not a compile-avoidance win.
 
-Đo non-ABI và ABI workloads riêng, vì chúng đòi hỏi lượng công việc khác nhau.
+Measure non-ABI and ABI workloads separately because they require different amounts of work.
 
-### 7.5. Kịch bản E — Build Cache on/off
+### 7.5. Scenario E — Build Cache on/off
 
 ```bash
 ./gradlew clean check --no-build-cache --console=plain
 ./gradlew clean check --build-cache --console=plain
 ```
 
-Hai lệnh ở trên **không phải phép A/B hoàn hảo** nếu warm-up, cache population và configuration state khác. Chúng giúp minh họa flags. Để so sánh đúng, phải định nghĩa trạng thái cache cold/hit cho từng scenario, tách lần populate cache khỏi lần đo và kiểm soát environment.
+These two commands **are not a clean A/B comparison** if warm-up, cache population, and configuration states differ; they serve to demonstrate the flags. For a proper comparison, define cold vs. hit cache states per scenario, separate cache population from measured runs, and control the environment.
 
-Với `--build-cache`, những tasks đủ điều kiện có thể báo `FROM-CACHE`. Nhưng chỉ vì có cache hit cũng không đảm bảo build nhanh hơn: tải/giải nén outputs qua remote network có thể tốn hơn chạy task rẻ tại máy.
+With `--build-cache`, eligible tasks can report `FROM-CACHE`. Still, a cache hit alone does not guarantee speed: downloading and unpacking outputs over a slow network can cost more than executing a cheap task locally.
 
-### 7.6. Kịch bản F — Configuration Cache on/off
+### 7.6. Scenario F — Configuration Cache on/off
 
 ```bash
 ./gradlew help --configuration-cache --console=plain
@@ -497,17 +497,17 @@ Với `--build-cache`, những tasks đủ điều kiện có thể báo `FROM-C
 ./gradlew help --no-configuration-cache --console=plain
 ```
 
-Hai invocation đầu minh họa lưu và sử dụng configuration cache khi inputs không đổi và build logic tương thích. Lệnh thứ ba là đối chứng không dùng cache. `help` hữu ích để cô lập overhead configuration, nhưng không thể đại diện đầy đủ cho `check`.
+The first two invocations demonstrate storing and reusing the configuration cache when inputs match and build logic is compatible. The third is a non-cached control. `help` isolates configuration overhead cleanly, though it cannot represent full `check`.
 
-Nếu lần đầu báo configuration-cache incompatibility, cần sửa build logic/plugin. **Không dùng `--configuration-cache-problems=warn` như quality gate lâu dài**, vì warning mode có thể che vi phạm và dẫn tới kết quả không đúng khi cache được dùng lại.
+If the first run reports configuration-cache incompatibilities, fix the build logic or plugin. **Never rely on `--configuration-cache-problems=warn` as a permanent quality gate**, because warning mode masks violations and risks wrong results when the cache is reused.
 
-## 8. Dùng Gradle Profiler đo nhiều lượt
+## 8. Running Multi-Iteration Measurements with Gradle Profiler
 
-Gradle Profiler là công cụ độc lập. Cài hoặc build từ [repository chính thức](https://github.com/gradle/gradle-profiler) theo release/documentation tương thích, bảo đảm lệnh `gradle-profiler` có trong PATH. Nó **không** phải Gradle built-in task và không xuất hiện chỉ vì project dùng Java plugin.
+Gradle Profiler is a standalone tool. Install or build it from the [official repository](https://github.com/gradle/gradle-profiler) per compatible release documentation, ensuring `gradle-profiler` is on PATH. It is **not** a built-in Gradle task and does not appear merely because a project applies the Java plugin.
 
 ### 8.1. File `performance.scenarios`
 
-Trong root `gradle-benchmark-lab`, tạo:
+In the `gradle-benchmark-lab` root, create:
 
 ```hocon
 default-scenarios = ["clean_check", "no_op_check", "incremental_non_abi"]
@@ -530,17 +530,17 @@ incremental_non_abi {
 }
 ```
 
-Đây là cú pháp **HOCON của Gradle Profiler**, không phải một file Gradle Kotlin/Groovy script.
+This uses **Gradle Profiler's HOCON syntax**, not a Gradle Kotlin or Groovy build script.
 
-- `clean_check` gọi `clean` như cleanup trước workload `check`.
-- `no_op_check` chạy `check` liên tiếp sau warm-up; nếu inputs/outputs ổn định, nhiều tasks có thể up-to-date.
-- `incremental_non_abi` sử dụng mutator của Gradle Profiler sửa phần thân method Java giữa iterations. Vì source bị mutate, phải chạy trong **checkout/worktree thử nghiệm riêng**, không dùng repository có thay đổi chưa commit.
+- `clean_check` runs `clean` as cleanup before each `check` workload.
+- `no_op_check` runs `check` repeatedly after warm-up; with stable inputs/outputs, tasks remain up-to-date.
+- `incremental_non_abi` uses a Gradle Profiler mutator to modify a Java method body between iterations. Because it mutates source files, run it in a **disposable checkout/worktree**, never a working copy with uncommitted edits.
 
-Khi dùng mutator, kiểm tra thông tin diff và test results; một mutator nhằm mô phỏng change type **không thay thế xác nhận behavior của ứng dụng**.
+When using mutators, inspect the diff and test results; mutators simulate structural change types **and do not replace verifying application behavior**.
 
-### 8.2. Chạy benchmark
+### 8.2. Running the benchmark
 
-Từ root project đã có Gradle Profiler CLI:
+From the project root with Gradle Profiler CLI installed:
 
 ```bash
 gradle-profiler --benchmark \
@@ -552,43 +552,43 @@ gradle-profiler --benchmark \
   --output-dir benchmark-results
 ```
 
-PowerShell, viết một dòng để tránh khác biệt ký hiệu nối dòng:
+PowerShell (single line to avoid line-continuation differences):
 
 ```powershell
 gradle-profiler --benchmark --project-dir . --scenario-file performance.scenarios --warmups 5 --iterations 15 --csv-format long --output-dir benchmark-results
 ```
 
-Lưu ý:
+Notes:
 
-- 5 warm-ups và 15 measured iterations là **cấu hình mẫu**, không phải khẳng định mọi project đủ số liệu thống kê.
-- Gradle Profiler tạo CSV/JSON/HTML trong output directory, có thể dùng để lưu toàn bộ samples.
-- Với scenario sử dụng mutator, Profiler có thể điều chỉnh source trong quá trình chạy, nên kiểm tra worktree sau benchmark.
-- Không chạy song song với một benchmark khác nặng trên cùng machine.
-- Gradle Profiler thường dùng một Gradle User Home riêng trong project cho phép thử; lưu rõ cơ chế cache và đường dẫn đang dùng để không vô tình so với setup khác.
-- Nó có thể cần network tải Gradle distribution và dependencies lần đầu; tách thời gian setup khỏi measured samples.
-- Một file HOCON và lệnh CLI này không tự đảm bảo QA pass. Quality gate vẫn phải chạy và kiểm tra outputs.
+- 5 warm-ups and 15 measured iterations are an **example configuration**, not a universal statistical guarantee for every project.
+- Gradle Profiler outputs CSV/JSON/HTML into `--output-dir`, preserving all raw samples.
+- Scenarios using mutators edit source files during runs, so inspect your worktree afterward.
+- Never run another heavy benchmark concurrently on the same host.
+- Gradle Profiler often uses a dedicated Gradle User Home inside the project during tests; document exact cache paths and modes so you do not compare mismatched setups.
+- First runs may need network access to fetch Gradle distributions and dependencies; exclude setup time from measured samples.
+- A HOCON file and CLI command do not prove QA passes on their own. Quality gates must still execute and have their outputs verified.
 
-### 8.3. Phân biệt warm-daemon và cold-daemon benchmark
+### 8.3. Warm-daemon vs. cold-daemon benchmarks
 
-Để đo chi phí khởi động daemon, Gradle Profiler có tùy chọn:
+To measure daemon startup cost, Gradle Profiler provides:
 
 ```bash
 gradle-profiler --benchmark --project-dir . --cold-daemon --warmups 2 --iterations 10 check
 ```
 
-Đây là một scenario khác với warm-daemon default. Phải ghi tên riêng trong báo cáo, không cộng các mẫu cold-daemon với warm-daemon thành một median chung.
+This is a separate scenario from the warm-daemon default. Name it explicitly in reports and never pool cold-daemon and warm-daemon samples into one median.
 
-Nếu chỉ muốn đo **một lần đầu khởi động**, Profiler còn có `--single-shot`. Một sample đơn lẻ hữu ích để quan sát startup path, nhưng **không đủ** kết luận hồi quy hiệu năng có ý nghĩa thống kê.
+To inspect a **first-ever startup**, Profiler also supports `--single-shot`. A single sample helps inspect the startup path, yet **cannot** establish statistically meaningful performance regressions.
 
-### 8.4. So sánh Gradle versions
+### 8.4. Comparing Gradle versions
 
-Nếu giả thuyết là nâng Gradle làm nhanh hơn, Profiler có thể chọn nhiều versions bằng `--gradle-version` hoặc cấu hình version theo scenario. Giữ JDK/OS/inputs nhất quán.
+If your hypothesis is that upgrading Gradle improves speed, Profiler can test multiple versions via `--gradle-version` or per-scenario version settings, keeping JDK/OS/inputs constant.
 
-Đừng so version A trên Java 17 với version B trên Java 21 nếu mục tiêu chỉ là ảnh hưởng Gradle version. Nếu phải đổi JDK vì compatibility, ghi rõ đó là **combined migration**, không quy toàn bộ speedup cho Gradle.
+Do not compare Version A on Java 17 against Version B on Java 21 if your goal is isolating the Gradle version effect. When compatibility forces a concurrent JDK bump, label it a **combined migration** instead of attributing the entire speedup to Gradle.
 
-### 8.5. Đọc kết quả Profiler
+### 8.5. Reading Profiler outputs
 
-Output của Gradle Profiler có thể gồm:
+Gradle Profiler outputs can include:
 
 ```text
 benchmark-results/
@@ -597,24 +597,24 @@ benchmark-results/
 └── benchmark.json
 ```
 
-Khi báo cáo, lưu:
+When reporting, keep:
 
-- Đủ tất cả samples, không chỉ fastest run.
-- Median/mean và variation của từng scenario.
-- Số iterations và warm-ups.
-- Exit status/correctness của builds.
-- Toolchain và baseline/candidate identifiers.
-- Notes về cache, dependency downloads, CI noise.
+- All samples, not only the fastest run.
+- Median/mean and variation for each scenario.
+- Warm-up and iteration counts.
+- Build exit statuses and correctness verification.
+- Toolchain and baseline/candidate identifiers.
+- Notes on cache state, dependency downloads, and CI noise.
 
-**Không giả định filename luôn cố định trong mọi version/cấu hình**; hãy xem output thực tế của tool. CSV có thể ở định dạng `wide` hay `long` tùy flag.
+**Do not assume output filenames stay identical across all versions/configs**; inspect the actual output directory. CSV layout may be `wide` or `long` depending on flags.
 
-## 9. Chọn thống kê phù hợp thay vì săn thời gian thấp nhất
+## 9. Choose Appropriate Statistics Instead of Chasing the Minimum
 
 ### 9.1. Median
 
-**Median** là giá trị trung tâm khi sắp xếp samples. Nó ít nhạy hơn mean với một số outlier. Vì độ trễ build thường có outliers do GC, tải máy hoặc network, median hữu ích làm số liệu chính.
+The **median** is the middle value of sorted samples. It is far less sensitive than the mean to occasional outliers. Because build durations often experience GC, host-load, or network spikes, median makes a strong primary metric.
 
-Ví dụ dataset **tự tạo để học**, đơn vị milliseconds:
+**Synthetic learning dataset**, in milliseconds:
 
 ```text
 Baseline A:
@@ -624,48 +624,48 @@ Candidate B:
 900, 950, 920, 990, 960, 910, 930, 940, 970, 980
 ```
 
-Sau khi sắp xếp, baseline median = **1285 ms**, candidate median = **945 ms**. Phần giảm tương đối theo median:
+Once sorted, baseline median = **1285 ms**, candidate median = **945 ms**. Relative reduction in median:
 
 ```text
 (1285 - 945) / 1285 × 100% ≈ 26.46%
 ```
 
-Đây là **tốc độ cải thiện minh họa**, không phải kết quả Gradle đo thật.
+This is an **illustrative improvement**, not a real Gradle measurement.
 
-### 9.2. P95 và tail latency
+### 9.2. P95 and tail latency
 
-**P95** (95th percentile) là ngưỡng mà phần lớn samples nằm dưới hoặc bằng. Nó có ích khi đội muốn giảm những lần build chậm nhất ảnh hưởng trải nghiệm developer.
+**P95** (95th percentile) is the threshold at or below which 95% of samples fall. It matters when teams want to shrink the worst-case slow builds hurting developer flow.
 
-Với **nearest-rank method** và mỗi nhóm 10 samples, P95 nằm ở vị trí `ceil(0.95 × 10) = 10` trong dãy đã sắp xếp:
+Using the **nearest-rank method** with 10 samples per group, P95 lies at rank `ceil(0.95 × 10) = 10` in the sorted list:
 
 - Baseline P95 = **1400 ms**.
 - Candidate P95 = **990 ms**.
 
-**Cẩn thận:** Với chỉ 10 samples, P95 thực chất bằng maximum trong mẫu, rất không ổn định. Để đánh giá tail latency nghiêm túc, cần nhiều mẫu hơn và phải ghi rõ percentile method. P95 của một bộ 10 lượt không phải kết luận đáng tin về 95% hành vi dài hạn.
+**Caution:** With only 10 samples, P95 equals the sample maximum, making it noisy. Serious tail-latency evaluation requires larger sample counts and stating your percentile method explicitly. A 10-run P95 is not a reliable estimate of long-run 95th-percentile behavior.
 
-### 9.3. Mean, standard deviation và outliers
+### 9.3. Mean, standard deviation, and outliers
 
-- **Mean** cho trung bình số học, nhưng có thể bị vài lần GC/network spike kéo lên.
-- **Standard deviation** mô tả độ phân tán theo một quy ước; hữu ích nhưng không thay thế việc nhìn distribution.
-- **IQR** (P75 − P25) tương đối bền với outliers.
-- **P95** nhấn mạnh tail.
-- **Min** thường chỉ cho biết lần may mắn nhất, không phải trải nghiệm điển hình.
-- **Max** có thể hữu ích cho tìm outlier, nhưng rất nhạy với noise.
+- **Mean** gives the arithmetic average, easily pulled upward by a few GC or network spikes.
+- **Standard deviation** summarizes dispersion under a standard formula; useful, yet not a substitute for inspecting the distribution.
+- **IQR** (P75 − P25) resists outliers well.
+- **P95** highlights the slow tail.
+- **Min** usually shows only the luckiest run, not typical experience.
+- **Max** helps spot extreme outliers, though it is highly sensitive to noise.
 
-Không tự xóa slow samples chỉ vì chúng làm candidate B trông tệ. Nếu outlier do sự kiện ngoại lai có bằng chứng (CI host bị restart, dependency server 503), ghi lý do loại bỏ và chạy lại cả hai nhóm theo policy thống nhất.
+Never delete slow samples simply because they make Candidate B look worse. When an outlier has a documented external cause (CI host restart, dependency server 503), record the exclusion reason and re-run both groups under a consistent policy.
 
-### 9.4. Speedup ratio khác percentage reduction
+### 9.4. Speedup ratio vs. percentage reduction
 
-Nếu A median = 20 s, B median = 15 s:
+If A median = 20 s and B median = 15 s:
 
-- **Time reduction** = (20−15)/20 = **25%**.
+- **Time reduction** = (20 − 15)/20 = **25%**.
 - **Speedup factor** = 20/15 = **1.33×**.
 
-Không viết “nhanh hơn 33%” khi thực ra đang nói “thời gian giảm 25%” mà không giải thích phương pháp tính. Với các báo cáo team, dùng **time reduction (%)** cùng số giây rõ ràng.
+Never write “33% faster” when citing a “25% time reduction” without clarifying the math. For team reports, state **time reduction (%)** alongside exact seconds.
 
-## 10. Java 17 program tính median và P95 từ mẫu minh họa
+## 10. Java 17 Program Computing Median and P95 from Illustrative Samples
 
-Để tránh sai phép tính khi học, tạo một chương trình Java độc lập. Nó tính thống kê đơn giản từ **hai mảng dữ liệu minh họa cố định**, không tự lấy số liệu Gradle Profiler.
+To avoid arithmetic mistakes while practicing, write a standalone Java helper. It computes basic statistics over **two fixed illustrative arrays**, without invoking Gradle Profiler itself.
 
 **File `tools/BenchmarkStats.java`:**
 
@@ -729,7 +729,7 @@ public final class BenchmarkStats {
 }
 ```
 
-Chạy từ root project với Java 17:
+Run from project root with Java 17:
 
 Linux/macOS:
 
@@ -747,7 +747,7 @@ javac -d tools\out tools\BenchmarkStats.java
 java -cp tools\out BenchmarkStats
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 baseline median=1285.0 ms, p95=1400 ms
@@ -755,63 +755,63 @@ candidate median=945.0 ms, p95=990 ms
 median time reduction=26.46%
 ```
 
-Đây là code độc lập, không phụ thuộc Gradle runtime. Nếu dùng số liệu thực, cần đọc CSV mà Profiler sinh ra rồi tính toán với cùng phương pháp, giữ cả source samples và recording metadata.
+This code is standalone and independent of the Gradle runtime. For real data, parse the CSV generated by Profiler using the same statistical definitions, keeping raw samples and recording metadata alongside.
 
-### 10.1. Không dùng chương trình này làm bằng chứng thống kê tự động
+### 10.1. Do not use this program as automated statistical proof
 
-Java helper không tự thực hiện benchmark, không thực hiện test hypothesis và không loại bỏ confounders. Nó minh họa phép tính trên các mẫu được cung cấp. Để ra quyết định production cần **số liệu thực**, sample count phù hợp, đối chứng A/B và correctness gates.
+The Java helper runs no benchmarks, executes no hypothesis tests, and removes no confounders. It demonstrates calculations over supplied samples. Production decisions require **empirical data**, sufficient sample sizes, A/B controls, and correctness gates.
 
-## 11. Chỉ số đo phải đi cùng điều kiện chất lượng
+## 11. Metrics Must Be Paired with Quality Guardrails
 
-Một báo cáo tối ưu nên có **hai bảng song song**.
+Every optimization report should present **two side-by-side tables**.
 
 ### 11.1. Performance metrics
 
-| Chỉ số | Điều cần ghi |
+| Metric | What to record |
 | --- | --- |
-| Total wall-clock time | Median, p95, n samples |
-| Configuration time | Có/không Configuration Cache reuse |
-| Task execution time | Các tasks thực thi và critical path |
-| Compile time | Java/Kotlin compile tasks theo scenario |
-| Test time | Số tests thực chạy và test duration |
+| Total wall-clock time | Median, p95, `n` samples |
+| Configuration time | With/without Configuration Cache reuse |
+| Task execution time | Executed tasks and critical path |
+| Compile time | Java/Kotlin compile tasks per scenario |
+| Test time | Executed test count and test duration |
 | Cache hit rate | Local/remote, `FROM-CACHE` |
-| Skipped/up-to-date | Số lượng và lý do |
+| Skipped/up-to-date | Counts and reasons |
 | Remote cache cost | GET/PUT latency, transfer bytes |
-| CPU/memory/GC | Resource pressure và possible regressions |
-| Developer workflow | No-op/incremental/test-only |
-| CI workflow | Clean/check/release trên runners tương đương |
+| CPU/memory/GC | Resource pressure and potential regressions |
+| Developer workflow | No-op / incremental / test-only |
+| CI workflow | Clean/check/release on comparable runners |
 
 ### 11.2. Correctness metrics
 
-| Guardrail | Không được suy giảm |
+| Guardrail | Must not regress |
 | --- | --- |
-| Unit tests | Cùng tests, assertions và outcomes |
-| Integration tests | Cùng environment và coverage |
-| Static analysis | Checkstyle/PMD/SpotBugs/lint không bị bỏ |
-| Source compilation | Không bỏ modules hoặc source sets |
-| Public API/ABI | Không vô tình đổi contract |
-| Runtime behavior | Output, exit code, side effects đúng |
-| JAR/distribution content | Cùng files cần thiết, không bỏ resources |
-| Dependency graph | Không âm thầm đổi versions/scopes |
-| Security | Không cache secrets hoặc mở quyền ghi cache |
-| Reproducibility | Từ clean checkout vẫn tạo artifact hợp lệ |
-| Build cache correctness | Cache hit cho output đúng với inputs |
-| Configuration cache correctness | Không ignore violations lâu dài |
-| Test reports | Không làm mất test XML/reports cần cho CI |
+| Unit tests | Same tests, assertions, and outcomes |
+| Integration tests | Same environment and coverage |
+| Static analysis | Checkstyle/PMD/SpotBugs/lint not dropped |
+| Source compilation | No modules or source sets omitted |
+| Public API/ABI | No unintended contract breakage |
+| Runtime behavior | Output, exit codes, and side effects accurate |
+| JAR/distribution contents | Same required files, no dropped resources |
+| Dependency graph | No silent changes to versions or scopes |
+| Security | No cached secrets or open cache write access |
+| Reproducibility | Clean checkout still builds valid artifacts |
+| Build cache correctness | Cache hits yield exact outputs for inputs |
+| Configuration cache correctness | No long-term suppressed violations |
+| Test reports | Test XML/reports required by CI remain intact |
 
-Nếu một dòng guardrail FAIL, cần **REJECT** hoặc sửa lại thay đổi, cho dù median cải thiện rõ rệt.
+If any guardrail FAILS, **REJECT** or fix the change, no matter how strongly the median improved.
 
-## 12. Những cách “tăng tốc” sai hoặc gây đánh đổi tính đúng
+## 12. Flawed “Speedups” That Trade Away Correctness
 
-### 12.1. Bỏ tests bằng `-x test`
+### 12.1. Skipping tests with `-x test`
 
 ```bash
 ./gradlew build -x test
 ```
 
-Lệnh này có thể nhanh hơn `./gradlew build` vì không chạy test task. Nó là **một workload khác**, không được dùng để khẳng định tối ưu full build. Có thể hợp lý trong một developer workflow có kiểm thử riêng, nhưng release gate phải tiếp tục chạy đúng tests.
+This runs faster than `./gradlew build` because it skips `test`. It is a **different workload**, never valid as proof of optimizing the full build. It may fit a local step with separate test runs, while release gates must still execute required tests.
 
-### 12.2. Tắt test task
+### 12.2. Disabling the test task
 
 ```kotlin
 tasks.test {
@@ -819,9 +819,9 @@ tasks.test {
 }
 ```
 
-Task báo `SKIPPED`, không kiểm thử. Nếu mục tiêu là cải thiện test execution time, phải tối ưu phân luồng tests, test fixtures, forks hoặc giảm I/O **mà vẫn giữ tests hợp lệ**, không vô hiệu hóa chúng.
+The task reports `SKIPPED` without testing anything. To cut test execution time, optimize test splitting, fixtures, forks, or I/O **while keeping all valid tests running**—never disable them.
 
-### 12.3. Che thất bại test
+### 12.3. Hiding test failures
 
 ```kotlin
 tasks.test {
@@ -829,9 +829,9 @@ tasks.test {
 }
 ```
 
-Thiết lập này cho phép build tiếp tục dù tests thất bại. Có thể hữu ích trong một workflow riêng chỉ thu thập reports, nhưng **không phù hợp làm quality gate bắt buộc**. Không được gọi job xanh nếu test failures bị ẩn.
+This lets the build continue even when tests fail. Useful only in specialized report-gathering workflows, **never as a mandatory quality gate**. Never declare a job green if test failures are suppressed.
 
-### 12.4. Buộc task UP-TO-DATE bằng điều kiện giả
+### 12.4. Forcing `UP-TO-DATE` with fake conditions
 
 Anti-pattern:
 
@@ -841,13 +841,13 @@ tasks.named("compileJava") {
 }
 ```
 
-Đoạn trên không có nghĩa Gradle đã chứng minh compiler outputs hợp lệ. Ép Gradle tin tasks up-to-date mà không dựa trên inputs/outputs đúng có thể làm build dùng artifacts cũ. Không dùng như giải pháp hiệu năng.
+This does not mean Gradle verified compiler outputs are valid. Forcing Gradle to treat tasks as up-to-date without real input/output tracking causes stale artifacts. Never use it as a performance hack.
 
-### 12.5. Custom task khai báo thiếu input
+### 12.5. Custom tasks omitting declared inputs
 
-Ví dụ nguy hiểm: task đọc `config/templates/schema.json` nhưng chỉ khai báo `source.java` là input. Khi schema thay đổi, Gradle có thể không chạy task lại hoặc restore cached output sai.
+Dangerous example: a task reads `config/templates/schema.json` yet declares only `source.java` as input. When the schema changes, Gradle may skip the task or restore stale cached outputs.
 
-Cách đúng là khai báo **toàn bộ inputs thực sự ảnh hưởng outputs**:
+The proper approach is declaring **every input that genuinely affects outputs**:
 
 ```kotlin
 tasks.register("generateSchemaReport") {
@@ -867,203 +867,203 @@ tasks.register("generateSchemaReport") {
 }
 ```
 
-Đây là **mảnh task minh họa** yêu cầu file `config/templates/schema.json` tồn tại. Nó chưa phải một custom cacheable task type cho production và không nên dùng để tự tuyên bố Configuration Cache compatibility. Với task phức tạp, ưu tiên typed task class và `Property`/`RegularFileProperty` thay vì truy cập project model ở execution phase.
+This is an **illustrative task snippet** requiring `config/templates/schema.json` to exist. It is not a production-grade cacheable task type and should not be used to claim Configuration Cache compatibility. For complex tasks, prefer typed task classes and `Property`/`RegularFileProperty` over accessing project models at execution time.
 
-Kết luận: muốn incremental/cache đúng, Gradle phải biết **cái gì thực sự thay đổi kết quả**.
+Takeaway: for accurate incremental/cached builds, Gradle must know **everything that actually changes outputs**.
 
-### 12.6. Đánh lừa benchmark bằng thay đổi target
+### 12.6. Gaming benchmarks by changing targets
 
 ```text
 A: ./gradlew clean check
 B: ./gradlew :app:compileJava
 ```
 
-Hai lệnh phục vụ hai mục tiêu khác nhau. Phải so A và B với **cùng task set** hoặc đặt tên là hai separate developer workflows. Không tổng hợp vào một chỉ số “build time”.
+The two commands serve different goals. Compare A and B on **the exact same task set**, or label them as distinct developer workflows. Never collapse them into one “build time” figure.
 
-### 12.7. Tắt lint/static checks
+### 12.7. Turning off lint/static analysis
 
-Lấy `spotbugsMain` hoặc `checkstyleMain` khỏi CI graph có thể tiết kiệm thời gian, nhưng mất quality coverage. Nếu muốn giảm thời gian, hãy tìm incremental analysis, lọc phạm vi phù hợp, cache chuẩn, chạy kiểm tra song song hoặc phân tầng workflows **mà release gate vẫn chạy đầy đủ**.
+Dropping `spotbugsMain` or `checkstyleMain` from the CI graph saves time at the expense of quality coverage. Instead, pursue incremental analysis, tighter scoping, proper caching, parallel checks, or tiered workflows **where release gates still run everything**.
 
-### 12.8. Sử dụng `--offline` làm kết quả tối ưu chung
+### 12.8. Claiming `--offline` as a universal optimization
 
 ```bash
 ./gradlew check --offline
 ```
 
-Offline mode phù hợp khi tất cả dependencies có sẵn trong cache, giúp tránh network. Nhưng nếu clean checkout trên CI không có cache, lệnh có thể fail. Không gọi đây là tối ưu đảm bảo cho mọi môi trường. Cần test online clean state khi đánh giá release reproducibility.
+Offline mode avoids network traffic when all dependencies are already cached. On a clean CI checkout lacking caches, it fails. Never present it as a universal speedup across environments. Test online clean states when evaluating release reproducibility.
 
-## 13. Tối ưu hợp lệ: chọn đúng nguyên nhân gây chậm
+## 13. Valid Optimizations: Targeting the Real Cause of Slowness
 
 ### 13.1. Gradle/JDK/plugin updates
 
-Nâng Gradle/JDK/plugin versions có thể mang lại cải tiến hiệu năng, bug fixes và support cache. Nhưng cũng có thể thay đổi behavior hoặc compatibility. Cần giữ baseline/candidate rõ và chạy tests, dependency verification, build logic/plugin compatibility cùng published artifact smoke tests.
+Upgrading Gradle/JDK/plugin versions can deliver performance gains, bug fixes, and caching improvements, yet can also alter behavior or compatibility. Keep baseline/candidate clearly separated and run tests, dependency verification, build-logic/plugin compatibility checks, and published artifact smoke tests.
 
-**Không tự động bật một tính năng experimental trên production** chỉ vì benchmark nhỏ nhất cho kết quả nhanh; kiểm tra support matrix và regression risk.
+**Never auto-enable experimental features in production** simply because a microbenchmark looked fast; check support matrices and regression risks.
 
 ### 13.2. Configuration Cache
 
-`--configuration-cache` có thể giảm configuration overhead cho builds lặp. Nhưng build logic cần tương thích; nếu có problems, Gradle mặc định fail (và tài liệu khuyến nghị không lạm dụng `problems=warn`).
+`--configuration-cache` trims configuration overhead on repeated builds, provided build logic is compatible; when problems occur, Gradle fails by default (and docs advise against abusing `problems=warn`).
 
 Correctness gate:
 
-1. Chạy khi chưa có entry để build cache state.
-2. Chạy lại xem “Configuration cache entry reused”.
-3. Thay đổi một configuration input có liên quan.
-4. Đảm bảo cache invalidates và task graph phản ánh thay đổi.
-5. Đọc problems report và sửa code thay vì suppress warnings lâu dài.
+1. Run with no cached entry to populate state.
+2. Run again and confirm `Configuration cache entry reused`.
+3. Modify a relevant configuration input.
+4. Verify the cache invalidates and the task graph reflects the change.
+5. Read the problems report and fix code instead of suppressing warnings indefinitely.
 
 ### 13.3. Build Cache
 
-`--build-cache` có thể reuse outputs khi inputs và task implementation phù hợp. Muốn đúng cần tasks deterministic, inputs/outputs khai báo đầy đủ, không cache secret-derived outputs và quản lý remote cache trust.
+`--build-cache` reuses outputs when inputs and task implementations match. Correctness requires deterministic tasks, complete input/output declarations, never caching secret-derived outputs, and securing remote cache trust.
 
-Một tăng cache-hit rate do bỏ khai báo input quan trọng là **sai**. Nó có thể làm build rất nhanh nhưng dùng stale artifacts.
+Raising cache-hit rates by omitting an important input declaration is **wrong**. It yields fast builds built on stale artifacts.
 
 ### 13.4. Parallel execution
 
-`--parallel` cho phép một số work chạy song song. Nó có thể giảm critical path nhưng tăng CPU/memory/disk contention và làm lộ race conditions trong tasks dùng shared mutable state.
+`--parallel` runs eligible work concurrently. It can shrink the critical path while raising CPU/memory/disk contention and exposing race conditions in tasks sharing mutable state.
 
-Nên đo nhiều configurations, ví dụ:
+Measure multiple configurations, such as:
 
 ```bash
 ./gradlew check --parallel --max-workers=4
 ./gradlew check --no-parallel --max-workers=4
 ```
 
-Dùng cùng quality gate và môi trường; tách cold/no-op/incremental scenarios. Nếu outputs không ổn định hoặc test flakiness xuất hiện, phải sửa synchronization/task dependencies thay vì coi build pass nhanh một lần là thành công.
+Hold quality gates and environments constant; separate cold/no-op/incremental scenarios. If outputs become flaky or tests fail intermittently, fix synchronization and task dependencies rather than celebrating a single fast run.
 
 ### 13.5. Heap/GC tuning
 
-Tăng `org.gradle.jvmargs` có thể giảm GC pauses trong build cần memory; quá lớn có thể khiến OS swap, tăng memory footprint hoặc ảnh hưởng CI parallel jobs. Đo heap/GC bằng profile/JFR, không tự đặt `-Xmx8g` cho mọi runner.
+Raising `org.gradle.jvmargs` reduces GC pauses in memory-bound builds, yet sizing it too high triggers OS swapping, bloats footprint, or starves parallel CI jobs. Measure heap/GC with profiles/JFR instead of slapping `-Xmx8g` on every runner.
 
 ### 13.6. Dependency resolution optimization
 
-Giảm repository thừa, không resolve dependencies trong configuration phase, cố định versions, dùng version catalog/constraints hợp lý và tránh network calls trong plugin apply có thể giảm độ trễ. Nhưng đừng bỏ dependency verification, cắt repository bắt buộc hoặc ép version sai chỉ để resolve nhanh.
+Trimming redundant repositories, avoiding configuration-phase dependency resolution, pinning versions, using version catalogs/constraints wisely, and removing network calls from plugin `apply` reduce latency. Never drop dependency verification, remove mandatory repositories, or pin wrong versions just to resolve faster.
 
-### 13.7. Test execution tối ưu đúng cách
+### 13.7. Optimizing test execution properly
 
-- Tách test tasks theo unit/integration suites với quy tắc rõ.
-- Cân nhắc `maxParallelForks` phù hợp CPU và memory.
-- Tắt hoặc giảm log I/O quá mức nhưng vẫn giữ báo cáo bắt buộc.
-- Sửa flaky tests/thời gian chờ không cần thiết.
-- Dùng Test Fixtures/temporary directories ổn định.
-- Cân nhắc test distribution hoặc impacted tests trong developer workflow, nhưng **full release gate vẫn có coverage**.
+- Split test tasks into unit/integration suites with clear rules.
+- Tune `maxParallelForks` to match CPU and memory.
+- Trim excessive console log I/O while preserving required reports.
+- Fix flaky tests and unnecessary sleep/waits.
+- Use stable Test Fixtures and temporary directories.
+- Consider test distribution or impacted-test selection in developer loops, keeping **full coverage on release gates**.
 
-Một CI nhanh hơn nhưng luôn bỏ 30% integration tests không phải tối ưu cùng nghĩa.
+A CI pipeline that runs faster by permanently dropping 30% of integration tests is not an equivalent optimization.
 
-## 14. Cache hit không chứng minh correctness
+## 14. A Cache Hit Does Not Prove Correctness
 
 ### 14.1. Build Cache
 
-Task được đánh dấu `FROM-CACHE` nghĩa Gradle đã phục hồi output khớp theo cache key mà nó biết. Nếu custom task **thiếu declared inputs** hoặc remote cache bị poisoning, có thể có kết quả sai.
+`FROM-CACHE` means Gradle restored an output matching the cache key it computed. If a custom task **omits declared inputs** or a remote cache suffers poisoning, the restored result can be wrong.
 
-Chính sách cần:
+Required policies:
 
-- Declared inputs/outputs đủ.
+- Complete declared inputs/outputs.
 - Deterministic task actions.
-- Source path normalization khi có thể.
-- Không cache secret outputs.
-- Remote cache server read/write access kiểm soát.
-- CI có cách chạy `--no-build-cache --rerun-tasks` để so kết quả khi cần.
-- Nếu nghi cache lỗi, rebuild từ checkout tin cậy và so correctness trước khi bật lại shared cache.
+- Normalized source paths where applicable.
+- Never cache secret outputs.
+- Controlled read/write access on remote cache servers.
+- Ability for CI to run `--no-build-cache --rerun-tasks` to cross-check results when needed.
+- If cache corruption is suspected, rebuild from a clean trusted checkout and verify correctness before re-enabling shared caching.
 
 ### 14.2. Configuration Cache
 
-Configuration Cache có thể skip configuration phase, nhưng những plugin giữ state hoặc truy cập model không đúng giai đoạn có thể gây errors/incorrect behavior. Đừng persist `--configuration-cache-problems=warn` để CI xanh; cần sửa build logic và kiểm tra invalidation khi inputs thay đổi.
+Configuration Cache skips configuration, yet plugins retaining static state or accessing models in the wrong phase can produce errors or wrong behavior. Never leave `--configuration-cache-problems=warn` on to keep CI green; fix build logic and test invalidation when inputs change.
 
 ### 14.3. Up-to-date checks
 
-Up-to-date không phải “không làm gì tùy ý”. Nó dựa vào mô hình inputs/outputs/implementation Gradle biết. Một task dùng clock hoặc external service nhưng không khai báo có thể bị skip sai.
+Up-to-date checking is not “arbitrarily skipping work”. It relies on the inputs, outputs, and implementation Gradle tracks. A task reading the system clock or an undeclared external service can skip incorrectly.
 
-Nếu không thể mô hình hóa đầy đủ inputs (ví dụ kiểm tra dịch vụ thời gian thực), có thể không nên cache/up-to-date task đó. Tính đúng được ưu tiên hơn một cache hit giả tạo.
+If inputs cannot be modeled completely (e.g., probing a live external service), disable caching/up-to-date checks for that task. Correctness outweighs a bogus cache hit.
 
-## 15. Kiểm tra artifact đầu ra, không chỉ exit code
+## 15. Inspect Output Artifacts, Not Just Exit Codes
 
-Một build báo `BUILD SUCCESSFUL` có thể vẫn tạo artifact khác dự kiến vì cấu hình đã thay đổi. Correctness contract cần chọn những điều thực sự bất biến.
+A `BUILD SUCCESSFUL` build can still emit the wrong artifact after configuration changes. Correctness contracts must define true invariants.
 
-### 15.1. API/ABI và behavior
+### 15.1. API/ABI and behavior
 
-- Unit tests cho business logic và edge cases.
-- Integration/contract tests qua public APIs.
-- Compiler warnings và static analysis không bị bỏ.
-- Kiểm thử classloading/runtime classpath phù hợp.
-- Nếu thay compiler/toolchain, kiểm tra bytecode target/version.
-- Nếu output phụ thuộc nguồn dữ liệu ngoài, kiểm tra fixtures và reproducibility.
+- Unit tests covering business logic and edge cases.
+- Integration/contract tests across public APIs.
+- Compiler warnings and static analysis preserved.
+- Classloading and runtime classpath verified.
+- Bytecode target/version verified after compiler/toolchain changes.
+- Fixtures and reproducibility checked when outputs depend on external data.
 
-### 15.2. JAR/distribution content
+### 15.2. JAR/distribution contents
 
-Sau khi chạy:
+After running:
 
 ```bash
 ./gradlew clean build --no-build-cache --no-configuration-cache
 jar tf build/libs/gradle-benchmark-lab-1.0.0.jar
 ```
 
-Trong lab, tìm ít nhất:
+In the lab, look for at least:
 
 ```text
 demo/Calculator.class
 demo/Main.class
 ```
 
-Nếu đổi build logic làm JAR mất `Main.class` hoặc resources bắt buộc, cải thiện build time không hợp lệ. Với release thực, nên dùng checksums, API compatibility checks, integration tests và artifact verification phù hợp.
+If a build-logic change drops `Main.class` or required resources from the JAR, faster build times mean nothing. In real releases, pair checksums, API compatibility checks, integration tests, and artifact verification.
 
-**Byte-for-byte equality** hữu ích khi hai builds chỉ khác một optimization thuần nội bộ; nhưng có trường hợp metadata/timestamp/timestamps của toolchain làm hash khác mà behavior vẫn đúng. Cần xác định trước mức “same output” được yêu cầu: byte-identical, ABI-identical, behavior-equivalent hay distribution-equivalent. Không dùng checksum equality đơn độc thay tests.
+**Byte-for-byte equality** helps when two builds differ only by a purely internal optimization; still, toolchain metadata or timestamps can change hashes while behavior stays identical. Define upfront which level of “same output” applies: byte-identical, ABI-identical, behavior-equivalent, or distribution-equivalent. Never rely solely on checksum equality in place of tests.
 
-### 15.3. Kiểm tra test reports
+### 15.3. Inspecting test reports
 
-Gradle Java Test task thường tạo JUnit XML ở `build/test-results/test` và HTML report trong `build/reports/tests/test`. Một optimized pipeline không nên vô tình xóa/gạt report mà CI cần đọc.
+Gradle's Java `Test` task writes JUnit XML under `build/test-results/test` and HTML reports under `build/reports/tests/test`. An optimized pipeline must not accidentally delete or omit reports CI expects to parse.
 
-Nếu `:test` báo `NO-SOURCE` hoặc chỉ chạy 0 tests trong project vốn có tests, quality gate phải coi đây là vấn đề cần điều tra.
+If `:test` reports `NO-SOURCE` or runs 0 tests in a project that contains tests, the quality gate must flag it as an error to investigate.
 
-## 16. So sánh thời gian trên CI và máy developer
+## 16. Comparing Timings Across CI and Developer Machines
 
 ### 16.1. Developer workloads
 
-Developer thường quan tâm:
+Developers care most about:
 
-- No-op command lặp lại.
-- Compile một module sau sửa non-ABI.
+- Repeated no-op commands.
+- Compiling a module after a non-ABI edit.
 - IDE import/sync.
-- Test một class/module.
-- Gradle Daemon warm.
-- Local Build Cache hit.
+- Running a single test class or module.
+- Warm Gradle Daemon.
+- Local Build Cache hits.
 
-Nếu tối ưu chỉ làm clean CI nhanh hơn nhưng khiến no-op local chậm hơn, cần nêu trade-off rõ. Không lấy một metric duy nhất đại diện mọi người dùng.
+If an optimization speeds up clean CI builds while making local no-op builds slower, document that trade-off clearly. Never let a single metric speak for all personas.
 
 ### 16.2. CI workloads
 
-CI thường quan tâm:
+CI cares most about:
 
-- Build từ checkout mới.
-- Download dependency/cache availability.
-- Tests và verification đầy đủ.
-- Artifact publish/sign.
-- Remote Build Cache GET/PUT cost.
-- Parallel runners và CI queue time.
-- Network/cold container setup.
+- Building from fresh checkouts.
+- Dependency downloads and cache availability.
+- Full tests and verification.
+- Artifact publishing/signing.
+- Remote Build Cache GET/PUT overhead.
+- Parallel runners and CI queue wait time.
+- Network and cold container startup.
 
-Tổng “pipeline latency” có thể bao gồm thời gian chờ queue, provision runner, pull container image và upload artifacts. **Đó không hoàn toàn là Gradle execution time**. Khi tối ưu Gradle, cần tách phần Gradle đo được khỏi overhead của CI platform.
+Total “pipeline latency” includes queue wait, runner provisioning, container image pulls, and artifact uploads. **That is not purely Gradle execution time.** When optimizing Gradle, separate Gradle timings from CI platform overhead.
 
-### 16.3. Hosted runners có độ biến động lớn
+### 16.3. Hosted runners have high variance
 
-Hosted CI có thể chạy trên máy khác nhau, noisy neighbors, storage/network khác nhau. Nếu performance regression nhỏ, một lần run CI không đủ xác nhận. Với benchmark quan trọng, dùng fixed-size runners/dedicated hosts hoặc tăng samples, record hardware identifiers và so distribution thay vì chỉ một pipeline tổng.
+Hosted CI runs on varied hardware with noisy neighbors and fluctuating storage/network performance. For small deltas, a single CI run proves nothing. For important benchmarks, use fixed-size/dedicated hosts or larger sample counts, record hardware identifiers, and compare distributions rather than single pipeline totals.
 
-### 16.4. Chi phí của remote Build Cache
+### 16.4. Cost of the remote Build Cache
 
-Remote cache có thể giảm compile time nhưng tốn:
+A remote cache can cut compile times while costing:
 
-- Latency GET/PUT.
-- Packing/unpacking artifacts.
+- GET/PUT network latency.
+- Packing/unpacking archives.
 - CPU hashing inputs.
-- Network transfer.
-- Storage và retention.
-- Server maintenance/security.
+- Network bandwidth.
+- Storage and retention.
+- Server operations/security.
 
-Vì vậy metric tốt không chỉ là “cache hit % cao”, mà là **net wall-clock time tiết kiệm** và tính đúng. Với task rất nhỏ, cache lookup có thể đắt hơn tự chạy task.
+Hence the right metric is not “high cache hit %”, but **net wall-clock time saved** alongside correctness. For tiny tasks, cache lookup can cost more than running the task locally.
 
-## 17. Một mẫu báo cáo tối ưu có thể dùng trong PR
+## 17. Sample Optimization Report Template for PRs
 
-### 17.1. Bảng minh họa (không phải số liệu đo thật)
+### 17.1. Illustrative table (not real measured data)
 
 | Scenario | Baseline median | Candidate median | Time reduction | Correctness |
 | --- | ---: | ---: | ---: | --- |
@@ -1072,9 +1072,9 @@ Vì vậy metric tốt không chỉ là “cache hit % cao”, mà là **net wal
 | Incremental non-ABI | 19 s | 17 s | 10.5% | PASS |
 | Integration tests | 34 s | 34 s | 0.0% | PASS |
 
-Đây là **số liệu giả định chỉ để minh họa cách báo cáo**. Báo cáo thật phải lưu sample CSV, n, warm-ups, p95/spread và machine metadata, và chỉ điền PASS khi có evidence.
+These are **hypothetical numbers purely illustrating report formatting**. Real reports must attach raw sample CSVs, `n`, warm-ups, p95/spread, and machine metadata, and mark `PASS` only with verified evidence.
 
-### 17.2. Template kết luận chuẩn
+### 17.2. Standard conclusion template
 
 ```text
 Hypothesis:
@@ -1114,186 +1114,186 @@ Decision:
   Accept / Reject / Repeat, with rationale
 ```
 
-Dấu ngoặc trong template là các trường phải **điền bằng dữ liệu thật**, không phải output runtime hoặc giá trị đã được xác minh.
+Bracketed fields in the template must be **populated with real data**, never placeholder runtime outputs or unverified claims.
 
-### 17.3. Thresholds: tránh quyết định dựa trên một con số
+### 17.3. Thresholds: avoid decisions based on a single number
 
-Một đội có thể đặt ví dụ:
+A team might require, for example:
 
-- Candidate giảm median ít nhất 10%.
-- P95 không tăng quá mức cho phép.
-- Không phát sinh flaky tests mới.
-- Không làm thay đổi release artifact contract.
-- Không có failure của Config Cache, security scan hoặc dependency verification.
-- Hiệu quả lặp được trên CI runner chuẩn.
+- Candidate cuts median by at least 10%.
+- P95 does not regress beyond an agreed tolerance.
+- Zero new flaky tests introduced.
+- Release artifact contract unchanged.
+- Zero Config Cache, security scan, or dependency verification failures.
+- Gains reproducible on standard CI runners.
 
-Các ngưỡng cần dựa vào baseline variability, mức độ phức tạp và chi phí thay đổi. Đừng chấp nhận một tối ưu làm code khó bảo trì/khó debug chỉ vì nhanh hơn 1% trong khoảng nhiễu đo.
+Base thresholds on baseline variance, code complexity, and maintenance cost. Never accept an optimization that complicates debugging and maintenance for a 1% gain buried inside measurement noise.
 
-## 18. Chẩn đoán vì sao kết quả đo không ổn định
+## 18. Diagnosing Why Measurements Are Unstable
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng điều tra |
+| Symptom | Common cause | Where to investigate |
 | --- | --- | --- |
-| Lần đầu chậm, sau đó nhanh | Daemon/JIT/dependency downloads | Tách warm-up khỏi measured iterations |
-| No-op nhanh bất thường | Tasks UP-TO-DATE hoặc SKIPPED | Xem task outcomes và quality scope |
-| No-op vẫn compile/test | Inputs thay đổi, outputs không ổn định | `--info`, inspect task input tracking |
-| Candidate nhanh khi chạy sau A | OS cache/daemon warmed | Cân bằng A/B order |
-| Candidate chậm trên CI nhưng nhanh local | Runner, JVM, network, cache policy khác | So môi trường, build scan |
-| `FROM-CACHE` khi lẽ ra cần compile | Key collision/thiếu input hoặc cache state hợp lệ? | Xem task inputs, verify outputs |
-| Cache hit % tăng nhưng total time tăng | Lookup/upload overhead hoặc task rẻ | Xem transfer/pack latency |
-| `--parallel` giảm time nhưng tests flaky | Race/shared state | Sửa task dependencies, stop claim |
-| Configuration Cache reuse không ổn định | Dynamic versions/environment inputs | Config Cache report và Providers |
-| Candidate `check` có ít tasks hơn A | Verification bị bỏ hoặc module không included | So task graph/coverage |
-| Test failures bị ẩn | `ignoreFailures=true` hoặc pipeline ignore exit code | Khôi phục failing gate |
-| `NO-SOURCE` bất ngờ | Source path sai hoặc tests không được discover | Kiểm tra test reports và source sets |
-| Benchmark p95 dao động mạnh | Quá ít samples / noise | Tăng iterations, theo dõi distribution |
-| Cùng Gradle flags nhưng thời gian khác nhiều | JDK/Gradle plugin versions | Chốt toolchain và wrapper |
-| Benchmark kéo dài đột biến | CI noisy neighbor, GC, disk pressure | Record CPU/RAM/GC; rerun |
-| Warm measurement lại tải dependencies | Cache isolation/TTL/network | Log dependency resolution |
-| Profiling làm build chậm | Instrumentation overhead | Tách profile run và benchmark run |
-| Gradle Profiler làm thay đổi source | Mutator đang active | Dùng disposable worktree, kiểm tra diff |
-| Tối ưu build làm JAR thiếu class | Đổi task graph/packaging sai | So artifact contents và tests |
-| Dependency phiên bản thay đổi | Dynamic constraints/repositories | Lock/pin versions và inspect graph |
-| `--configuration-cache-problems=warn` làm xanh | Problems bị chuyển thành warnings | Dùng fail mode, sửa incompatibility |
-| Chỉ tối ưu `help`, không cải thiện build | Bottleneck không nằm ở configuration | Đo workload thực tế |
+| First run slow, subsequent runs fast | Daemon/JIT/dependency downloads | Separate warm-ups from measured iterations |
+| No-op suspiciously fast | Tasks `UP-TO-DATE` or `SKIPPED` | Inspect task outcomes and quality scope |
+| No-op still compiles/tests | Changing inputs or unstable outputs | `--info`, inspect task input tracking |
+| Candidate fast when run right after A | Warm OS cache / warmed daemon | Balance A/B order |
+| Candidate slow on CI yet fast locally | Different runner, JVM, network, or cache policy | Compare environments, Build Scan |
+| `FROM-CACHE` when compile was expected | Key collision/missing input, or valid cache hit? | Inspect task inputs and verify outputs |
+| Cache hit % rises yet total time rises | Lookup/upload overhead or trivial task | Measure transfer/packing latency |
+| `--parallel` cuts time yet tests flake | Race / shared state | Fix task dependencies; do not claim win |
+| Configuration Cache reuse unstable | Dynamic versions / environment inputs | Config Cache report and Providers |
+| Candidate `check` runs fewer tasks than A | Verification dropped or module excluded | Compare task graphs and coverage |
+| Test failures hidden | `ignoreFailures=true` or pipeline swallows exit code | Restore failing gate |
+| Unexpected `NO-SOURCE` | Wrong source path or tests undiscovered | Check test reports and source sets |
+| Benchmark p95 swings wildly | Too few samples / noise | Increase iterations; inspect distribution |
+| Identical Gradle flags yet timings diverge | Different JDK/Gradle plugin versions | Pin toolchain and Wrapper |
+| Sudden spike in benchmark run | CI noisy neighbor, GC, disk pressure | Record CPU/RAM/GC; rerun |
+| Warm measurement downloads dependencies | Cache isolation/TTL/network | Log dependency resolution |
+| Profiling slows build down | Instrumentation overhead | Separate profile runs from benchmark runs |
+| Gradle Profiler edits source files | Active mutator | Use disposable worktree; inspect diff |
+| Optimization drops classes from JAR | Broken task graph/packaging | Compare artifact contents and tests |
+| Dependency version changed | Dynamic constraints/repositories | Lock/pin versions and inspect graph |
+| `--configuration-cache-problems=warn` turns green | Problems downgraded to warnings | Run in fail mode; fix incompatibilities |
+| Optimized `help`, build still slow | Bottleneck is not configuration | Measure the real target workload |
 
-### 18.1. Quy trình debug từng bước
+### 18.1. Step-by-step debugging workflow
 
-1. Xác nhận **cùng command/task targets** A/B.
-2. Xác nhận build có **cùng correctness gate** và tests thực sự chạy.
-3. Xác nhận environment, Gradle Wrapper/JVM, plugins và dependency versions.
-4. Phân loại clean/no-op/incremental/cache-hit.
-5. Dùng `--profile` hoặc Build Scan xem bottleneck.
-6. Dùng Gradle Profiler benchmark nhiều lần, warm-ups nhất quán.
-7. Thu samples và thống kê median/p95/variance.
-8. Xem outcomes `UP-TO-DATE`, `FROM-CACHE`, `SKIPPED`.
-9. Khi nghi stale output, chạy correctness build `--no-build-cache --rerun-tasks` trên checkout tin cậy.
-10. Nếu correctness fail, rollback tối ưu; nếu kết quả không rõ ràng, tăng bằng chứng và chạy lại.
+1. Confirm **identical commands/task targets** for A and B.
+2. Confirm both maintain the **same correctness gates** and tests actually ran.
+3. Verify environment, Gradle Wrapper/JVM, plugins, and dependency versions.
+4. Classify clean / no-op / incremental / cache-hit clearly.
+5. Inspect bottlenecks with `--profile` or Build Scan.
+6. Run multi-iteration Gradle Profiler benchmarks with consistent warm-ups.
+7. Gather samples and compute median/p95/variance.
+8. Inspect `UP-TO-DATE`, `FROM-CACHE`, and `SKIPPED` outcomes.
+9. When suspecting stale outputs, run a correctness check with `--no-build-cache --rerun-tasks` on a trusted checkout.
+10. If correctness fails, roll back; if results are inconclusive, gather better evidence and repeat.
 
-## 19. Các lệnh Gradle cần nhớ
+## 19. Essential Gradle Commands to Know
 
-| Lệnh | Mục đích |
+| Command | Purpose |
 | --- | --- |
-| `./gradlew --version` | Chốt Gradle và Gradle JVM |
-| `./gradlew clean check` | Verification từ workspace clean theo build hiện tại |
+| `./gradlew --version` | Pin Gradle and Gradle JVM |
+| `./gradlew clean check` | Verification from a clean workspace for current build |
 | `./gradlew check --profile` | Local HTML profile |
-| `./gradlew check --info` | Diagnose task execution/up-to-date/cache |
-| `./gradlew check --scan` | Build Scan khi chính sách cho phép |
-| `./gradlew check --build-cache` | Bật Build Cache |
-| `./gradlew check --no-build-cache` | Không dùng Build Cache |
-| `./gradlew help --configuration-cache` | Thử Configuration Cache |
-| `./gradlew help --no-configuration-cache` | Đối chứng config không reuse |
-| `./gradlew check --parallel` | Thử task parallelism |
-| `./gradlew check --max-workers=4` | Cố định số workers |
-| `./gradlew check --dry-run` | Chỉ xem task graph, không kiểm thử thật |
-| `./gradlew check --no-build-cache --rerun-tasks` | Ép task thực thi lại để kiểm chứng outputs |
-| `./gradlew tasks --all` | Kiểm tra targets/verification tasks tồn tại |
-| `gradle-profiler --benchmark ...` | Benchmark nhiều lượt bằng Profiler |
-| `gradle-profiler --profile jfr ...` | CPU/GC profiling qua JFR (khi hỗ trợ) |
+| `./gradlew check --info` | Diagnose task execution/up-to-date/caching |
+| `./gradlew check --scan` | Build Scan when policy permits |
+| `./gradlew check --build-cache` | Enable Build Cache |
+| `./gradlew check --no-build-cache` | Disable Build Cache |
+| `./gradlew help --configuration-cache` | Test Configuration Cache |
+| `./gradlew help --no-configuration-cache` | Non-cached configuration control |
+| `./gradlew check --parallel` | Test task parallelism |
+| `./gradlew check --max-workers=4` | Fix worker count |
+| `./gradlew check --dry-run` | Inspect task graph without running tests |
+| `./gradlew check --no-build-cache --rerun-tasks` | Force re-execution to verify outputs |
+| `./gradlew tasks --all` | Verify target and verification tasks exist |
+| `gradle-profiler --benchmark ...` | Multi-iteration benchmarking with Profiler |
+| `gradle-profiler --profile jfr ...` | CPU/GC profiling via JFR (where supported) |
 
-Dùng chính xác command tương ứng với dự án. Trong multi-project build, cần cân nhắc `:app:check`, `:library:check` hoặc root `check` theo policy; task scope khác nhau không thể so sánh trực tiếp.
+Use the exact command fitting your project. In multi-project builds, weigh `:app:check`, `:library:check`, or root `check` per policy; commands with differing task scopes cannot be compared directly.
 
-## 20. Checklist ra quyết định trước khi merge
+## 20. Pre-Merge Decision Checklist
 
-1. Đã nêu rõ bottleneck và giả thuyết chưa?
-2. Có baseline và candidate commits riêng chưa?
-3. Có cùng task graph/verification scope chưa?
-4. Gradle Wrapper/plugin versions có được chốt chưa?
-5. Java toolchain và Gradle daemon JVM có được ghi rõ chưa?
-6. Cache flags và tình trạng cache của hai bên có tương đương không?
-7. Clean, no-op và incremental scenarios có được tách riêng không?
-8. Có warm-up và đủ measured iterations không?
-9. Có lưu raw CSV/JSON/logs đã redact không?
-10. Có báo median và spread, không chỉ fastest run không?
-11. Có xác định p95 method và cỡ mẫu đủ cho tail chưa?
-12. Có loại trừ noise/outliers theo quy tắc minh bạch không?
-13. Có chứng cứ tests thực sự đã chạy và pass không?
-14. Có kiểm tra `NO-SOURCE` hoặc `SKIPPED` bất ngờ không?
-15. Static analysis/security/dependency checks có còn không?
-16. Public API, runtime behavior và artifact content có đúng không?
-17. Custom tasks có khai báo tất cả inputs/outputs không?
-18. Cache hits có phục hồi outputs đúng không?
-19. Configuration Cache có violations/warnings bị bỏ qua không?
-20. Remote Build Cache có quyền ghi và provenance được bảo vệ không?
-21. Candidate có tạo flakiness/race khi parallel không?
-22. Developer workflows có cải thiện hoặc ít nhất không suy giảm quá mức không?
-23. CI performance có kết quả lặp lại trên runner chuẩn không?
-24. Chi phí maintenance/cấu hình có tương xứng gain không?
-25. Có rollback/monitor plan khi production regress không?
+1. Are the bottleneck and hypothesis clearly stated?
+2. Are baseline and candidate commits isolated?
+3. Do both share the exact same task graph and verification scope?
+4. Are Gradle Wrapper and plugin versions pinned?
+5. Are the Java toolchain and Gradle daemon JVM recorded?
+6. Are cache flags and cache states equivalent on both sides?
+7. Are clean, no-op, and incremental scenarios measured separately?
+8. Are warm-ups and enough measured iterations included?
+9. Are raw CSV/JSON/redacted logs archived?
+10. Are median and spread reported instead of just the fastest run?
+11. Is the P95 calculation method defined and backed by enough samples?
+12. Are noise/outliers handled under transparent rules?
+13. Is there evidence that tests actually ran and passed?
+14. Have unexpected `NO-SOURCE` or `SKIPPED` outcomes been ruled out?
+15. Are static analysis, security, and dependency checks intact?
+16. Are public API, runtime behavior, and artifact contents verified?
+17. Do custom tasks declare all inputs and outputs?
+18. Do cache hits restore accurate outputs?
+19. Are there zero ignored Configuration Cache violations/warnings?
+20. Are Remote Build Cache write permissions and provenance protected?
+21. Does the candidate introduce zero flakiness or races under parallel execution?
+22. Do developer workflows improve, or at least suffer no severe regression?
+23. Are CI gains reproducible on standard runners?
+24. Do maintenance and configuration costs justify the gain?
+25. Is there a rollback and regression-monitoring plan for production?
 
-**Quyết định:** Chỉ chấp nhận optimization nếu tất cả correctness gates trọng yếu đều PASS và performance gain có bằng chứng vượt noise phù hợp với mục tiêu.
+**Decision rule:** Accept an optimization only when all critical correctness gates PASS and the measured performance gain clearly exceeds noise for the target goal.
 
-## 21. Bài tập thực hành
+## 21. Practice Exercises
 
-**Bài tập A — nhận diện so sánh sai.** Một kỹ sư so `clean check` với `assemble` rồi báo giảm 40%. Hãy chỉ ra các sai khác về workload và thiết kế lại phép thử.
+**Exercise A — spotting an invalid comparison.** An engineer compares `clean check` against `assemble` and reports a 40% speedup. Identify the workload mismatches and redesign the experiment.
 
-**Bài tập B — tạo lab.** Tạo `gradle-benchmark-lab` đầy đủ theo mục 6, chạy `clean check` và `run`; xác nhận stdout `checksum=333833500`.
+**Exercise B — building the lab.** Create the complete `gradle-benchmark-lab` from section 6, run `clean check` and `run`, and verify stdout `checksum=333833500`.
 
-**Bài tập C — test correctness.** Đổi một phép toán trong `Calculator.sumOfSquares` làm hàm sai với `n=2`. Chạy `test` và giải thích vì sao tối ưu phải bị reject dù runtime nhanh hơn.
+**Exercise C — testing correctness.** Alter one operation in `Calculator.sumOfSquares` so it returns a wrong answer for `n=2`. Run `test` and explain why the optimization must be rejected even if runtime drops.
 
-**Bài tập D — profile.** Chạy `./gradlew check --profile` và tìm HTML report. Những phần nào thuộc configuration, phần nào thuộc task execution?
+**Exercise D — profiling.** Run `./gradlew check --profile` and locate the HTML report. Which parts belong to configuration, and which to task execution?
 
-**Bài tập E — no-op.** Chạy `check` hai lần liên tiếp với cùng inputs, giải thích `UP-TO-DATE` và vì sao lần đó không kiểm chứng toàn bộ tests đã được chạy lại.
+**Exercise E — no-op.** Run `check` twice consecutively with identical inputs, explain `UP-TO-DATE`, and explain why the second run does not re-verify all test executions from scratch.
 
-**Bài tập F — Build Cache.** Bật `--build-cache`, phân biệt `FROM-CACHE` với `UP-TO-DATE`. Vì sao hai tình huống có performance khác nhau?
+**Exercise F — Build Cache.** Enable `--build-cache` and distinguish `FROM-CACHE` from `UP-TO-DATE`. Why do their performance profiles differ?
 
-**Bài tập G — Config Cache.** Chạy `help --configuration-cache` hai lần. Nếu plugin báo problem, tại sao không nên giữ `problems=warn` vĩnh viễn?
+**Exercise G — Config Cache.** Run `help --configuration-cache` twice. If a plugin reports a problem, why shouldn't `problems=warn` stay enabled permanently?
 
-**Bài tập H — Profiler.** Tạo `performance.scenarios` và chạy `gradle-profiler --benchmark` với warm-ups/iterations. Lưu CSV và giải thích ý nghĩa mỗi scenario.
+**Exercise H — Profiler.** Create `performance.scenarios` and run `gradle-profiler --benchmark` with warm-ups/iterations. Save the CSV and explain each scenario's purpose.
 
-**Bài tập I — non-ABI vs ABI.** Thử thay thân method và thay public signature trong hai branches riêng. Tại sao lượng recompilation khác nhau?
+**Exercise I — non-ABI vs. ABI.** Edit a method body vs. a public signature on separate branches. Why does recompilation scope differ?
 
-**Bài tập J — thống kê.** Chạy `tools/BenchmarkStats.java`, xác nhận median 1285 và 945. Tính time reduction 26.46% và nêu vì sao P95 từ 10 samples còn yếu.
+**Exercise J — statistics.** Run `tools/BenchmarkStats.java` and verify medians 1285 and 945. Compute the 26.46% time reduction and explain why P95 from 10 samples is weak.
 
-**Bài tập K — đổi thứ tự.** Giả sử B luôn chạy sau A trên cùng runner. Thiết kế lịch A→B→B→A để giảm order bias; liệt kê noise còn có thể tồn tại.
+**Exercise K — order reversal.** Suppose B always runs after A on the same runner. Design an `A→B→B→A` schedule to mitigate order bias, and list residual noise sources.
 
-**Bài tập L — tối ưu task graph.** Một candidate làm `check` không chạy `test`. Vì sao không được so median với baseline?
+**Exercise L — task graph gaming.** A candidate drops `test` from `check`. Why can't its median be compared to baseline?
 
-**Bài tập M — thiếu declared input.** Custom generator đọc JSON schema nhưng chỉ khai báo Java sources làm input. Dự đoán behavior khi schema đổi và sửa task model.
+**Exercise M — missing declared input.** A custom generator reads a JSON schema while declaring only Java sources as input. Predict what happens when the schema changes, and fix the task model.
 
-**Bài tập N — parallel flakiness.** Bật `--parallel` được median tốt hơn nhưng integration tests thỉnh thoảng fail. Có nên merge không? Nêu cách sửa race và kiểm chứng.
+**Exercise N — parallel flakiness.** Enabling `--parallel` lowers median time yet integration tests occasionally fail. Should you merge? Describe how to fix the race and re-verify.
 
-**Bài tập O — remote cache.** Tỷ lệ `FROM-CACHE` cao nhưng build chậm hơn do network. Nêu metrics cần xem và cách so sánh đúng.
+**Exercise O — remote cache.** `FROM-CACHE` rate is high, yet builds slow down due to network overhead. List the metrics to inspect and how to run a proper comparison.
 
-**Bài tập P — artifact equivalence.** So manifest/JAR entries/API/behavior và checksums của baseline vs candidate; xác định tiêu chí nào thực sự bắt buộc.
+**Exercise P — artifact equivalence.** Compare manifest, JAR entries, API, behavior, and checksums between baseline and candidate; identify which criteria are strictly mandatory.
 
-**Bài tập Q — CI dashboard.** Thiết kế biểu đồ median và p95 cho clean/no-op/incremental, ghi Gradle/JDK/commit/caches, phát hiện regressions có guardrails.
+**Exercise Q — CI dashboard.** Design median and p95 charts for clean/no-op/incremental runs tracking Gradle/JDK/commit/caches to catch regressions with guardrails.
 
-**Bài tập R — release gate.** Một optimization khiến test failures bị ignore nhưng pipeline xanh. Hãy sửa cấu hình và giải thích vì sao cần giữ failure signal.
+**Exercise R — release gate.** An optimization causes test failures to be ignored so the pipeline stays green. Fix the configuration and explain why failure signals must be preserved.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao một lần chạy nhanh không đủ kết luận build đã được tối ưu?
-2. `clean` có xóa Daemon/OS caches không?
-3. Cold daemon khác clean workspace ở đâu?
-4. No-op khác incremental change như thế nào?
-5. Non-ABI change có thể tránh downstream recompilation nhờ cơ chế nào?
-6. Vì sao dùng cùng task targets khi so A/B?
-7. Warm-up được dùng để giảm loại nhiễu gì?
-8. Tại sao chạy toàn bộ A trước rồi toàn bộ B có thể thiên lệch?
-9. Median có lợi gì khi có outliers?
-10. P95 có ý nghĩa gì và tại sao 10 samples thường chưa đủ?
-11. Time reduction (%) khác speedup factor ở đâu?
-12. `--profile` của Gradle khác Gradle Profiler như thế nào?
-13. Build Scan có thể cung cấp thông tin gì về critical path?
-14. Vì sao cần phê duyệt khi upload Build Scan của dự án nhạy cảm?
-15. Gradle Profiler dùng `performance.scenarios` định nghĩa những gì?
-16. `cleanup-tasks` trong scenario không đồng nghĩa xóa dependency cache vì sao?
-17. `--cold-daemon` đo yếu tố khác default warm daemon như thế nào?
-18. `--build-cache` và `--configuration-cache` tối ưu hai giai đoạn khác nhau ra sao?
-19. `FROM-CACHE` có chứng minh task output đúng khi inputs khai báo thiếu không?
-20. Vì sao `-x test` không được xem là cải thiện full verification?
-21. `ignoreFailures=true` gây nguy cơ gì cho release quality gate?
-22. Vì sao `--dry-run` không dùng để xác nhận correctness?
-23. Vì sao test task `NO-SOURCE` bất ngờ phải được điều tra?
-24. Vì sao một build nhanh hơn nhưng JAR mất classes là regression?
-25. `--rerun-tasks --no-build-cache` giúp kiểm tra điều gì?
-26. Bật parallel có thể tạo race condition nào?
-27. Vì sao Configuration Cache warning mode không nên là policy lâu dài?
-28. Tại sao cache hit rate cao chưa chắc cải thiện elapsed time?
-29. CI queue time có phải Gradle execution time không?
-30. Khi một phép đo nằm trong noise, quyết định hợp lý là gì?
+1. Why is a single fast run insufficient to prove a build was optimized?
+2. Does `clean` delete Daemon or OS caches?
+3. How does a cold daemon differ from a clean workspace?
+4. How does a no-op build differ from an incremental change?
+5. Which mechanism lets a non-ABI change skip downstream recompilation?
+6. Why keep task targets identical when comparing A and B?
+7. What kinds of noise do warm-ups mitigate?
+8. Why can running all A iterations before all B iterations introduce bias?
+9. What advantage does median have when outliers occur?
+10. What does P95 measure, and why are 10 samples usually insufficient?
+11. How does time reduction (%) differ from speedup factor?
+12. How does Gradle's `--profile` differ from Gradle Profiler?
+13. What critical-path insights can Build Scan reveal?
+14. Why is approval required before uploading Build Scans of sensitive projects?
+15. What does Gradle Profiler define in `performance.scenarios`?
+16. Why doesn't `cleanup-tasks` in a scenario clear the dependency cache?
+17. What does `--cold-daemon` measure compared to the default warm daemon?
+18. How do `--build-cache` and `--configuration-cache` optimize different phases?
+19. Does `FROM-CACHE` guarantee a task output is valid if declared inputs are incomplete?
+20. Why isn't `-x test` a valid optimization for full verification?
+21. What risk does `ignoreFailures=true` pose to a release quality gate?
+22. Why cannot `--dry-run` verify correctness?
+23. Why must an unexpected `NO-SOURCE` on a test task be investigated?
+24. Why is a faster build whose JAR omits classes a regression?
+25. What does `--rerun-tasks --no-build-cache` help verify?
+26. What race conditions can parallel execution expose?
+27. Why shouldn't Configuration Cache warning mode be a permanent policy?
+28. Why might a high cache hit rate fail to improve elapsed time?
+29. Is CI queue wait part of Gradle execution time?
+30. When a delta sits within measurement noise, what is the right decision?
 
-## 22. Tài liệu chính thức
+## 22. Official Documentation
 
 - [Gradle — Improve the Performance of Gradle Builds](https://docs.gradle.org/current/userguide/performance.html)
 - [Gradle — Best Practices for Performance](https://docs.gradle.org/current/userguide/best_practices_performance.html)
@@ -1304,4 +1304,4 @@ Dùng chính xác command tương ứng với dự án. Trong multi-project buil
 - [Gradle — Command-Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html)
 - [Gradle Profiler — GitHub](https://github.com/gradle/gradle-profiler)
 
-**Ghi nhớ:** Đánh giá tối ưu Gradle cần **cùng workload + nhiều lượt đo + thống kê rõ + các correctness gates không đổi**. Tách clean/no-op/incremental/cold/cache-hit; dùng `--profile` để chẩn đoán và Gradle Profiler để thu mẫu; báo median, tail và độ biến động chứ không chọn thời gian thấp nhất. Không “tăng tốc” bằng cách bỏ tests, giấu lỗi, khai báo thiếu inputs hoặc dùng stale cache. Build chỉ thật sự tốt hơn khi **nhanh hơn một cách lặp lại được và vẫn tạo đúng sản phẩm**.
+**Key takeaway:** Evaluating Gradle optimizations demands **identical workloads + repeated measurements + clear statistics + unchanged correctness gates**. Separate clean, no-op, incremental, cold, and cache-hit scenarios; use `--profile` for diagnosis and Gradle Profiler for sampling; report median, tail latency, and variance instead of picking the fastest run. Never “speed up” builds by dropping tests, hiding failures, omitting declared inputs, or serving stale cache outputs. A build is genuinely better only when it is **reproducibly faster while still producing the exact right artifacts**.

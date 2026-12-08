@@ -1,31 +1,31 @@
-# Ranh giới giữa logic build, script tiện ích và nghiệp vụ ứng dụng
+# Boundaries Between Build Logic, Utility Scripts, and Application Business Logic
 
-Một repository Java thường chứa nhiều loại mã phục vụ những thời điểm và mục đích khác nhau. Có mã cấu hình cách project được biên dịch và đóng gói; có script hỗ trợ lập trình viên hoặc CI thực hiện các thao tác lặp lại; và có mã xử lý nghiệp vụ khi ứng dụng chạy. Ba nhóm này có thể cùng xuất hiện trong một repository, nhưng chúng có vòng đời, môi trường thực thi, người sử dụng và yêu cầu kiểm thử khác nhau.
+A Java repository typically contains multiple kinds of code serving different times and purposes. There is code configuring how the project is compiled and packaged; scripts helping developers or CI execute repetitive operations; and code implementing business logic when the application runs. All three groups may coexist in the same repository, yet they have different lifecycles, execution environments, consumers, and testing requirements.
 
-Phân biệt đúng ranh giới giúp tránh việc build script trở thành một ứng dụng thứ hai, tránh nhúng nghiệp vụ vào plugin Gradle, đồng thời giúp các công cụ tự động hóa có thể tái sử dụng mà không làm ứng dụng phụ thuộc vào môi trường build.
+Defining clear boundaries prevents build scripts from turning into a second application, avoids embedding business logic inside Gradle plugins, and allows automation tools to be reused without making the application depend on the build environment.
 
-## 1. Ba nhóm logic phục vụ ba mục đích khác nhau
+## 1. Three Logic Groups Serving Three Different Purposes
 
-Có thể bắt đầu bằng câu hỏi: **đoạn mã này tồn tại để tạo ra phần mềm, hỗ trợ người phát triển, hay thực hiện chức năng của phần mềm?**
+Start by asking: **does this code exist to produce the software, assist the developer, or execute the software's features?**
 
-| Nhóm | Mục tiêu chính | Thời điểm chạy | Người hoặc hệ thống sử dụng |
+| Group | Primary Goal | Execution Time | Consuming User or System |
 |---|---|---|---|
-| Logic build | Cấu hình và điều phối quá trình tạo, kiểm tra, đóng gói sản phẩm | Khi Gradle cấu hình hoặc thực thi build | Gradle, plugin, task và CI |
-| Script tiện ích | Hỗ trợ thao tác phát triển, quản trị repository hoặc điều phối công cụ | Khi người dùng hoặc pipeline gọi script | Lập trình viên, maintainer, CI |
-| Nghiệp vụ ứng dụng | Thực hiện quy tắc và chức năng mà sản phẩm cung cấp | Khi ứng dụng hoặc dịch vụ chạy | Người dùng, API client, hệ thống nghiệp vụ |
+| Build logic | Configures and orchestrates building, verifying, and packaging the product | When Gradle configures or executes the build | Gradle, plugins, tasks, and CI |
+| Utility scripts | Assists development workflows, repository management, or tool orchestration | When a user or pipeline invokes the script | Developers, maintainers, CI |
+| Application business logic | Implements rules and features delivered by the product | When the application or service runs | End users, API clients, business systems |
 
-Ba nhóm có thể phối hợp với nhau theo một luồng:
+The three groups can coordinate in a single flow:
 
 ~~~text
-Lập trình viên / CI
+Developer / CI
         |
         +----------------------+
         |                      |
         v                      v
-Script tiện ích           Gradle Wrapper
+Utility scripts           Gradle Wrapper
         |                      |
         |                      v
-        |                Logic build
+        |                Build logic
         |                - plugins
         |                - tasks
         |                - dependencies
@@ -37,64 +37,64 @@ Script tiện ích           Gradle Wrapper
                          Application artifact
                                |
                                v
-                         Ứng dụng chạy
+                         Application runs
                                |
                                v
-                      Nghiệp vụ ứng dụng
+                   Application business logic
 ~~~
 
-Script tiện ích có thể gọi Gradle; Gradle tạo artifact; artifact được triển khai và thực thi nghiệp vụ. Quan hệ đó không có nghĩa ba nhóm phải được viết trong cùng một ngôn ngữ, cùng module hoặc cùng tiến trình.
+A utility script can invoke Gradle; Gradle builds the artifact; the artifact is deployed and executes business logic. That relationship does not mean all three groups should be written in the same language, module, or process.
 
-### Logic build trả lời câu hỏi về việc tạo phần mềm
+### Build Logic Answers Questions About Producing Software
 
-Ví dụ:
+Examples:
 
-- Project cần plugin nào?
-- Dùng JDK/toolchain nào để biên dịch?
-- Dependency nào cần có trên compile classpath hoặc runtime classpath?
-- Task nào chạy trước task nào?
-- Làm sao tạo JAR, WAR, ZIP hoặc tài liệu?
-- Điều kiện nào khiến task được chạy lại hoặc lấy output từ cache?
-- Làm sao xác thực cấu trúc, chất lượng hoặc artifact trước khi publish?
+- Which plugins does the project need?
+- Which JDK/toolchain is used to compile?
+- Which dependencies are needed on the compile classpath or runtime classpath?
+- Which task runs before which task?
+- How are JAR, WAR, ZIP, or documentation artifacts created?
+- Under what conditions does a task re-run or pull outputs from cache?
+- How are structure, quality, or artifacts validated prior to publishing?
 
-Những câu hỏi này thuộc build system vì chúng mô tả cách tạo và kiểm tra sản phẩm.
+These questions belong to the build system because they describe how the product is built and verified.
 
-### Script tiện ích trả lời câu hỏi về thao tác xung quanh repository
+### Utility Scripts Answer Questions About Operations Around the Repository
 
-Ví dụ:
+Examples:
 
-- Làm sao kiểm tra máy đã cài đúng công cụ trước khi chạy build?
-- Làm sao chuẩn bị thư mục làm việc hoặc tạo dữ liệu mẫu?
-- Làm sao gọi nhiều lệnh theo một trình tự của CI?
-- Làm sao đóng gói, đổi tên hoặc thu thập artifact sau một thao tác?
-- Làm sao hỗ trợ maintainer thực hiện một tác vụ quản trị repository?
+- How do you verify a machine has the right tools installed before running a build?
+- How do you prepare a working directory or generate sample data?
+- How do you invoke multiple commands in a CI sequence?
+- How do you package, rename, or collect artifacts after an operation?
+- How do you help maintainers perform repository administration tasks?
 
-Script tiện ích có thể gọi Gradle, Git, Docker hoặc công cụ khác. Nó là lớp điều phối bên ngoài, thường không cần trở thành một phần của ứng dụng.
+Utility scripts can invoke Gradle, Git, Docker, or other tools. They act as an external orchestration layer and usually do not need to become part of the application.
 
-### Nghiệp vụ ứng dụng trả lời câu hỏi về hành vi sản phẩm
+### Application Business Logic Answers Questions About Product Behavior
 
-Ví dụ:
+Examples:
 
-- Khách hàng có được áp dụng mức giảm giá hay không?
-- Đơn hàng chuyển sang trạng thái nào sau khi thanh toán?
-- Người dùng có quyền truy cập tài nguyên nào?
-- Cách tính phí, hạn mức hoặc điểm thưởng là gì?
-- API cần trả về kết quả nào khi một điều kiện nghiệp vụ xảy ra?
+- Is a customer eligible for a discount?
+- What state does an order transition to after payment?
+- Which resources is a user authorized to access?
+- How are fees, limits, or reward points calculated?
+- What result should an API return when a business condition occurs?
 
-Những quy tắc này thuộc ứng dụng vì chúng quyết định hành vi của sản phẩm khi chạy. Chúng cần được kiểm thử bằng test nghiệp vụ và có thể được gọi từ nhiều giao diện hoặc adapter khác nhau.
+These rules belong to the application because they determine product behavior at runtime. They must be verified with business tests and can be invoked from various interfaces or adapters.
 
-## 2. Logic build gồm những gì?
+## 2. What Does Build Logic Consist Of?
 
-Trong Gradle, logic build thường xuất hiện ở các lớp sau:
+In Gradle, build logic typically appears across these layers:
 
-- **Settings script**: xác định cấu trúc build, project tham gia và included build.
-- **Build script**: áp dụng plugin, cấu hình dependency, task và các quy ước của project.
-- **Plugin**: đóng gói khả năng hoặc quy ước để áp dụng cho một hay nhiều project.
-- **Task type**: mô tả một loại công việc có input, output và action.
-- **Task configuration**: chọn giá trị cụ thể cho task trong project.
-- **Build convention**: thiết lập thống nhất như Java toolchain, test, compiler options hoặc quy tắc đóng gói.
+- **Settings script**: defines build structure, participating projects, and included builds.
+- **Build script**: applies plugins, configures dependencies, tasks, and project conventions.
+- **Plugin**: packages capabilities or conventions to apply to one or more projects.
+- **Task type**: describes a kind of work with inputs, outputs, and actions.
+- **Task configuration**: supplies concrete values for tasks in a project.
+- **Build conventions**: standard settings such as Java toolchain, tests, compiler options, or packaging rules.
 
-Ví dụ, một project Java có thể cấu hình:
+For example, a Java project might configure:
 
 ~~~groovy
 plugins {
@@ -112,15 +112,15 @@ tasks.test {
 }
 ~~~
 
-Đoạn này xác định cách build biên dịch và kiểm thử project. Nó không định nghĩa cách ứng dụng tính giá sản phẩm hoặc xử lý đơn hàng.
+This snippet specifies how the build compiles and tests the project. It does not define how the application calculates product prices or processes orders.
 
-Một task có thể tạo dữ liệu được ứng dụng sử dụng, chẳng hạn sinh mã nguồn, copy resource hoặc tạo file metadata. Đây vẫn là logic build nếu công việc đó phục vụ quá trình tạo artifact và được thực hiện trước hoặc trong build. Cần phân biệt **dữ liệu được tạo lúc build** với **quy tắc nghiệp vụ được thực thi lúc ứng dụng chạy**.
+A task can generate data used by the application, such as generating source code, copying resources, or writing metadata files. That remains build logic if the work serves artifact creation and runs before or during the build. Distinguish **data generated at build time** from **business rules executed at application runtime**.
 
-### Build script là nơi cấu hình, không phải nơi chứa mọi thuật toán
+### Build Scripts Are for Configuration, Not Every Algorithm
 
-Một build script có thể dùng biểu thức và logic điều kiện để chọn cấu hình. Tuy nhiên, khi script ngày càng chứa nhiều hàm xử lý, truy cập mạng, thao tác file tùy ý hoặc quy tắc khó kiểm thử, nó trở nên khó bảo trì.
+A build script may use expressions and conditional logic to select configuration. However, once a script accumulates helper functions, network calls, arbitrary file operations, or hard-to-test rules, it becomes difficult to maintain.
 
-Ví dụ, đoạn cấu hình sau phù hợp với vai trò của build script:
+For example, the following configuration fits a build script's role:
 
 ~~~groovy
 tasks.named('test') {
@@ -128,24 +128,24 @@ tasks.named('test') {
 }
 ~~~
 
-Ngược lại, việc đặt toàn bộ thuật toán phân tích dữ liệu, gọi nhiều dịch vụ từ xa và xử lý hàng nghìn bản ghi trực tiếp trong build.gradle khiến cấu hình project trở thành một chương trình lớn. Khi công việc đó là một phần của build, nên đóng gói nó thành task type hoặc plugin; nếu nó chỉ điều phối công cụ ngoài repository, cân nhắc script tiện ích.
+Conversely, putting full data-analysis algorithms, calls to multiple remote services, and processing thousands of records directly inside `build.gradle` turns project configuration into a large program. When such work is part of the build, encapsulate it in a task type or plugin; if it merely orchestrates tools outside the repository, consider a utility script.
 
-### Phân biệt configuration phase và task execution
+### Distinguishing the Configuration Phase from Task Execution
 
-Gradle đánh giá settings/build script để cấu hình project và chuẩn bị task graph. Sau đó, các task action mới thực thi. Vì vậy:
+Gradle evaluates settings and build scripts to configure projects and build the task graph. Only afterward do task actions execute. Therefore:
 
-- Khai báo plugin, dependency và task thuộc logic cấu hình build.
-- Khai báo input/output và điều kiện task thuộc cấu hình task.
-- Đọc input, xử lý và ghi output thuộc task action.
-- Thao tác không liên quan đến task nhưng đặt trực tiếp ở cấp build script có thể chạy trong configuration phase, kể cả khi task liên quan không được chọn.
+- Declaring plugins, dependencies, and tasks belongs to build configuration logic.
+- Declaring inputs/outputs and task conditions belongs to task configuration.
+- Reading inputs, processing, and writing outputs belong inside task actions.
+- Operations unrelated to tasks placed directly at the top level of a build script may run during the configuration phase, even when the relevant task is not requested.
 
-Ví dụ, đọc file hoặc gọi một process trực tiếp trong lúc cấu hình có thể khiến mọi lệnh Gradle đều phải thực hiện thao tác đó. Nếu công việc chỉ cần chạy khi một task được yêu cầu, hãy đặt nó trong task action và khai báo input/output phù hợp.
+For instance, reading files or spawning a process directly during configuration forces every Gradle invocation to run that operation. If work only needs to run when a task is requested, place it inside a task action and declare proper inputs and outputs.
 
-## 3. Script tiện ích là lớp hỗ trợ bên ngoài
+## 3. Utility Scripts Are an External Support Layer
 
-Script tiện ích thường là shell script, PowerShell script, Python script hoặc một chương trình nhỏ phục vụ người phát triển và CI. Nó có thể điều phối nhiều công cụ mà không cần đưa tất cả vào Gradle.
+Utility scripts are usually shell scripts, PowerShell scripts, Python scripts, or small programs serving developers and CI. They can coordinate multiple tools without pulling everything into Gradle.
 
-Ví dụ, một script kiểm tra môi trường trước khi build:
+For example, an environment-checking script run prior to a build:
 
 ~~~powershell
 $ErrorActionPreference = 'Stop'
@@ -164,45 +164,45 @@ java -version
 .\gradlew.bat build
 ~~~
 
-Script này kiểm tra một điều kiện môi trường cơ bản, hiển thị Java/Gradle version rồi gọi build. Nó không nên chứa logic tính giá đơn hàng hoặc kiểm tra quyền truy cập của người dùng trong sản phẩm.
+This script checks a basic environment precondition, prints Java/Gradle versions, and invokes the build. It should never contain order-pricing logic or product user authorization checks.
 
-Script tiện ích có thể phù hợp khi:
+Utility scripts are appropriate when:
 
-- Công việc phụ thuộc vào shell hoặc công cụ của hệ điều hành.
-- Cần điều phối nhiều repository hoặc nhiều công cụ độc lập.
-- Công việc phục vụ thao tác maintainer, bootstrap hoặc CI.
-- Không cần Gradle quản lý từng bước như một task có input/output.
-- Công việc đơn giản và không có nhu cầu tái sử dụng như một khả năng build.
+- The work depends on a shell or operating system tools.
+- Multiple repositories or independent tools must be orchestrated.
+- The work supports maintainer tasks, bootstrapping, or CI operations.
+- Gradle does not need to manage each step as a task with inputs/outputs.
+- The work is simple and does not need reuse as a build capability.
 
-Tuy nhiên, nếu script thực hiện một công việc cốt lõi của build, cần cân nhắc đưa công việc đó vào Gradle task. Khi task là một phần của graph, Gradle có thể hiểu dependency, thứ tự, input/output, trạng thái up-to-date và build cache.
+However, if a script performs a core build step, consider moving that step into a Gradle task. Once a task is part of the graph, Gradle understands dependencies, ordering, inputs/outputs, up-to-date status, and the build cache.
 
-### Script tiện ích và Gradle task có thể gọi lẫn nhau
+### Utility Scripts and Gradle Tasks Can Invoke One Another
 
-Một script có thể gọi Gradle:
+A script can invoke Gradle:
 
 ~~~shell
 ./gradlew clean build
 ~~~
 
-Một Gradle task cũng có thể gọi công cụ ngoài qua API như Exec, nếu công cụ đó là một phần có chủ đích của công việc build. Điểm quyết định không phải là ngôn ngữ được sử dụng mà là **ai sở hữu công việc và cần quản lý nó ở cấp nào**.
+A Gradle task can also invoke an external tool via APIs like `Exec` if that tool is an intentional part of the build step. The deciding factor is not the language used, but **who owns the work and at what level it must be managed**.
 
-Nếu pipeline cần nhìn thấy công việc như một node trong task graph, cần dependency rõ ràng và output được quản lý, Gradle task thường là lựa chọn phù hợp. Nếu chỉ cần chuẩn bị môi trường, chọn runner, checkout repository hoặc gọi nhiều hệ thống ngoài, script hoặc workflow CI có thể là lớp điều phối thích hợp.
+If the pipeline needs to see the work as a node in the task graph with explicit dependencies and managed outputs, a Gradle task is usually right. If it only prepares an environment, selects a runner, checks out a repository, or coordinates multiple external systems, a script or CI workflow may be the right orchestration layer.
 
-### Script không tự động có tính di động
+### Scripts Are Not Automatically Portable
 
-Một script tiện ích có thể phụ thuộc vào:
+A utility script can depend on:
 
-- Shell cụ thể, ví dụ Bash hoặc PowerShell.
-- Lệnh được cài trên máy, ví dụ git, docker, curl hoặc tar.
-- Quyền thực thi, quyền ghi thư mục và current working directory.
-- Biến môi trường, proxy, credential và cấu hình mạng.
-- Cách xử lý đường dẫn, dấu phân cách, encoding và line ending.
+- Specific shells, such as Bash or PowerShell.
+- Tools installed on the machine, such as `git`, `docker`, `curl`, or `tar`.
+- Execution permissions, directory write permissions, and current working directory.
+- Environment variables, proxies, credentials, and network settings.
+- Path handling, separators, encoding, and line endings.
 
-Nếu repository hỗ trợ nhiều hệ điều hành, cần xác định rõ script hỗ trợ shell nào và cung cấp cách gọi tương ứng. Không nên giả định một file .sh có thể chạy trực tiếp trong PowerShell hoặc mọi runner đều cài sẵn cùng công cụ.
+If a repository supports multiple operating systems, explicitly document which shells each script supports and provide matching entry points. Do not assume a `.sh` file runs directly in PowerShell or that every runner pre-installs the exact same tools.
 
-## 4. Nghiệp vụ ứng dụng thuộc mã nguồn runtime
+## 4. Application Business Logic Belongs in Runtime Source Code
 
-Mã nghiệp vụ thường nằm trong source set của ứng dụng hoặc thư viện, ví dụ:
+Business logic typically lives inside the source sets of an application or library, for example:
 
 ~~~text
 src/
@@ -218,9 +218,9 @@ src/
     java/
 ~~~
 
-Tên package và cách chia tầng phụ thuộc kiến trúc ứng dụng. Điều quan trọng là nghiệp vụ nằm trong thành phần được biên dịch thành ứng dụng/thư viện và được thực thi khi runtime cần xử lý yêu cầu.
+Package names and layering depend on application architecture. What matters is that business logic lives in components compiled into the application/library and executed at runtime to handle requests.
 
-Ví dụ, một dịch vụ tính giá:
+For example, a pricing service:
 
 ~~~java
 public final class PriceCalculator {
@@ -233,26 +233,26 @@ public final class PriceCalculator {
 }
 ~~~
 
-Đây là ví dụ khái niệm; kiểu Money, Order và Customer được giả định là các kiểu của ứng dụng. Quy tắc áp dụng giảm giá là nghiệp vụ vì nó quyết định kết quả của sản phẩm khi xử lý một đơn hàng.
+This is a conceptual example; `Money`, `Order`, and `Customer` are assumed to be application types. The discount rule is business logic because it determines the product's outcome when processing an order.
 
-Nếu đặt quy tắc này trong Gradle plugin, ứng dụng sẽ phải phụ thuộc vào build tooling để thực hiện một hành vi vốn cần chạy trong production. Điều đó làm sai chiều phụ thuộc và khiến nghiệp vụ khó dùng ngoài build.
+Putting this rule inside a Gradle plugin would force the application to depend on build tooling to perform behavior needed in production. That inverts the dependency direction and makes business logic difficult to use outside the build.
 
-### Dấu hiệu nhận biết logic thuộc ứng dụng
+### Signs Logic Belongs to the Application
 
-Một đoạn logic thường thuộc runtime nếu:
+Logic typically belongs to runtime if:
 
-- Nó quyết định kết quả nghiệp vụ mà người dùng/API nhận được.
-- Nó cần dữ liệu giao dịch, người dùng, đơn hàng hoặc trạng thái miền nghiệp vụ.
-- Nó cần chạy khi có request, message, schedule hoặc event của ứng dụng.
-- Nó cần được triển khai cùng ứng dụng và có vòng đời theo phiên bản ứng dụng.
-- Nó cần được kiểm thử độc lập với Gradle hoặc CI.
-- Nó có thể được gọi từ nhiều adapter, chẳng hạn REST API, message consumer hoặc batch endpoint.
+- It determines business outcomes returned to users or APIs.
+- It requires transaction, user, order, or business-domain state.
+- It must run upon application requests, messages, schedules, or events.
+- It deploys with the application and follows the application's release lifecycle.
+- It must be testable independently of Gradle or CI.
+- It can be invoked from multiple adapters, such as a REST API, message consumer, or batch endpoint.
 
-Build có thể biên dịch và kiểm tra mã nghiệp vụ, nhưng không nên sở hữu chính sách nghiệp vụ đó.
+The build compiles and verifies business code, but it should never own those business policies.
 
-## 5. Ranh giới phụ thuộc và classpath
+## 5. Dependency and Classpath Boundaries
 
-Một cách kiểm tra ranh giới là xem thành phần nào phải phụ thuộc vào thành phần nào.
+One way to verify boundaries is to examine which component depends on which.
 
 ~~~text
               Build system
@@ -269,33 +269,33 @@ Một cách kiểm tra ranh giới là xem thành phần nào phải phụ thu�
 Utility scripts ---> invoke Gradle / Git / Docker / CI tools
 ~~~
 
-Build system có thể đọc metadata của project, cấu hình dependency và tạo artifact. Ứng dụng không nên cần Gradle API để xử lý nghiệp vụ lúc chạy.
+The build system can read project metadata, configure dependencies, and produce artifacts. The application should not need Gradle APIs to execute business logic at runtime.
 
-Ví dụ về các nhóm dependency:
+Examples of dependency groups:
 
-| Dependency | Nơi thường dùng | Lý do |
+| Dependency | Typical Usage Location | Reason |
 |---|---|---|
-| Gradle API | Plugin hoặc build logic | Đăng ký/cấu hình task, truy cập build model |
-| Gradle TestKit | Kiểm thử plugin/task | Chạy build mẫu và quan sát hành vi |
-| Java/Jakarta/Spring API | Mã nguồn ứng dụng | Xây dựng chức năng runtime |
-| JUnit hoặc test framework | Test của ứng dụng hoặc build logic | Kiểm thử hành vi tương ứng |
-| CLI tool | Script tiện ích hoặc task gọi process | Thực hiện thao tác ngoài JVM |
+| Gradle API | Plugins or build logic | Registering/configuring tasks, accessing the build model |
+| Gradle TestKit | Plugin/task testing | Running sample builds and observing behavior |
+| Java/Jakarta/Spring API | Application source code | Building runtime functionality |
+| JUnit or test frameworks | Application or build logic tests | Testing respective behavior |
+| CLI tools | Utility scripts or process-invoking tasks | Performing operations outside the JVM |
 
-Nếu class của ứng dụng import org.gradle.api.* chỉ để xử lý nghiệp vụ, đó thường là dấu hiệu phụ thuộc sai chiều. Nếu plugin cần import các class runtime của ứng dụng để tính toán một quy tắc nghiệp vụ, cần xem xét chuyển quy tắc về module ứng dụng hoặc một thư viện domain độc lập phù hợp.
+If an application class imports `org.gradle.api.*` just to process business logic, that usually indicates an inverted dependency. If a plugin needs to import application runtime classes to compute a business rule, consider moving the rule back to an application module or a suitable standalone domain library.
 
-### Không nhầm dependency build-time với dependency runtime
+### Do Not Confuse Build-Time Dependencies with Runtime Dependencies
 
-Một thư viện có thể cần để chạy Gradle plugin nhưng không cần trong artifact của ứng dụng. Ngược lại, thư viện ứng dụng có thể cần trong runtime nhưng không nên được đưa vào classpath của build logic chỉ vì hai phần nằm trong cùng repository.
+A library may be required to run a Gradle plugin yet unneeded in the application artifact. Conversely, an application library may be needed at runtime yet should not be added to the build logic classpath simply because both live in the same repository.
 
-Hãy khai báo dependency trong đúng build hoặc source set sở hữu nó. Điều này giúp classpath rõ ràng và tránh đóng gói nhầm công cụ build vào sản phẩm.
+Declare dependencies in the exact build or source set that owns them. This keeps classpaths clean and prevents accidentally bundling build tools into the product.
 
-## 6. Đặt logic build ở đâu trong Gradle?
+## 6. Where Should Build Logic Live in Gradle?
 
-Gradle có nhiều cách tổ chức build logic. Lựa chọn phụ thuộc vào mức độ tái sử dụng, số project, độ phức tạp và nhu cầu kiểm thử.
+Gradle offers multiple ways to organize build logic. The choice depends on reuse level, project count, complexity, and testing needs.
 
-### Build script của project
+### Project Build Scripts
 
-Dùng build.gradle hoặc build.gradle.kts cho cấu hình ngắn gọn, gắn trực tiếp với project:
+Use `build.gradle` or `build.gradle.kts` for concise configuration tied directly to the project:
 
 ~~~groovy
 plugins {
@@ -307,13 +307,13 @@ tasks.test {
 }
 ~~~
 
-Đây là nơi phù hợp để áp dụng plugin, khai báo dependency và cấu hình task hiện có. Nếu một build script chứa nhiều lớp, nhiều thuật toán hoặc logic lặp lại giữa các project, nên tách phần đó ra.
+This is the right place to apply plugins, declare dependencies, and configure existing tasks. If a build script accumulates many classes, algorithms, or logic duplicated across projects, extract those parts.
 
-### Script plugin
+### Script Plugins
 
-Script plugin là một file script được áp dụng từ build script khác. Nó có thể gom cấu hình dùng chung nhưng vẫn là script được đánh giá trong ngữ cảnh build.
+A script plugin is a script file applied from another build script. It can group shared configuration, though it remains a script evaluated in the build context.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 // gradle/common-java.gradle
@@ -322,19 +322,19 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-Áp dụng:
+Applying it:
 
 ~~~groovy
 apply from: "$rootDir/gradle/common-java.gradle"
 ~~~
 
-Script plugin phù hợp với việc chia nhỏ cấu hình đơn giản. Khi cần API rõ ràng, type-safe, versioning, test độc lập hoặc tái sử dụng rộng, binary/convention plugin thường là hướng phù hợp hơn.
+Script plugins fit splitting simple configurations. When you need clear APIs, type safety, versioning, isolated tests, or broad reuse, binary or convention plugins are usually the better direction.
 
-### buildSrc
+### `buildSrc`
 
-buildSrc là một build đặc biệt mà Gradle tự nhận diện trong root project. Nó có thể chứa source code của custom task, plugin và thư viện hỗ trợ build logic. Các lớp ở đó có thể được dùng trong build script của build chính.
+`buildSrc` is a special build automatically recognized by Gradle inside the root project. It can hold source code for custom tasks, plugins, and supporting build-logic libraries. Classes defined there become available to the main build's scripts.
 
-Cấu trúc thường gặp:
+Typical structure:
 
 ~~~text
 buildSrc/
@@ -348,11 +348,11 @@ buildSrc/
         ...
 ~~~
 
-buildSrc thuận tiện khi bắt đầu trích xuất build logic khỏi script. Tuy nhiên, thay đổi trong buildSrc có thể làm mất hiệu quả cache/cấu hình của build chính vì build logic này được build như một phần liên quan chặt chẽ. Với build lớn hoặc cần ranh giới module rõ, included build riêng cho build logic thường dễ quản lý hơn.
+`buildSrc` is convenient when first extracting build logic out of scripts. However, changes in `buildSrc` can invalidate configuration/caching across the main build because this build logic is built as a tightly coupled piece. For large builds or when clear module boundaries are needed, a dedicated included build for build logic is usually easier to manage.
 
-### Included build dành cho build logic
+### Included Builds for Build Logic
 
-Một included build có thể đóng gói convention plugin và custom task. Ví dụ, repository tổ chức:
+An included build can package convention plugins and custom tasks. For example, a repository structured as:
 
 ~~~text
 repository/
@@ -372,7 +372,7 @@ repository/
     build.gradle
 ~~~
 
-Root settings có thể kết nối included build:
+Root settings can connect the included build:
 
 ~~~groovy
 pluginManagement {
@@ -380,41 +380,41 @@ pluginManagement {
 }
 ~~~
 
-Trong included build, có thể định nghĩa plugin dùng chung. Cấu trúc và cách khai báo cụ thể tùy convention plugin được viết bằng Groovy hay Kotlin DSL.
+Inside the included build, shared plugins can be defined. Exact structure and declarations depend on whether convention plugins are written in Groovy or Kotlin DSL.
 
-Included build giúp build logic có cấu trúc và dependency riêng, có thể kiểm thử và phát triển độc lập hơn. Nó cũng tạo một ranh giới rõ ràng giữa cấu hình project và phần triển khai plugin.
+Included builds give build logic its own structure and dependencies, allowing more independent testing and development. They also establish a clean boundary between project configuration and plugin implementation.
 
-### Init script
+### Init Scripts
 
-Init script là script Gradle được áp dụng cho một lần chạy hoặc một môi trường người dùng, thường để thiết lập hành vi dùng chung ngoài repository, chẳng hạn cấu hình nội bộ của tổ chức hoặc quan sát build.
+An init script is a Gradle script applied for a single run or a user environment, typically to configure shared behavior outside the repository, such as internal organizational settings or build observability.
 
-Init script thường không phải nơi thích hợp để lưu quy tắc build bắt buộc của một project, vì người clone repository có thể không có init script trên máy của họ. Nếu build cần một cấu hình để tạo artifact đúng, cấu hình đó nên được version-control trong repository hoặc dependency/plugin đã được quản lý rõ ràng.
+Init scripts are usually not the right place to store mandatory project build rules, because someone cloning the repository may not have that init script on their machine. If a build needs a configuration to produce artifacts properly, that configuration should be version-controlled in the repository or managed through explicit dependencies/plugins.
 
-## 7. Khi nào nên dùng custom task hoặc plugin?
+## 7. When Should You Use a Custom Task or Plugin?
 
-Không phải mọi đoạn code trong build script đều cần trở thành plugin. Hãy chọn mức tổ chức phù hợp.
+Not every piece of code in a build script needs to become a plugin. Pick the appropriate organizational level.
 
-| Nhu cầu | Cách tổ chức thường phù hợp |
+| Need | Usually Appropriate Organization |
 |---|---|
-| Cấu hình một vài property của task hiện có | Build script |
-| Chia sẻ vài dòng cấu hình giữa một số project | Convention hoặc script plugin tùy độ phức tạp |
-| Có một công việc build mới với input/output cụ thể | Custom task |
-| Tái sử dụng task và quy ước trên nhiều project | Convention/binary plugin |
-| Build logic lớn, có test và dependency riêng | Included build cho build logic |
-| Thiết lập cá nhân hoặc chính sách môi trường ngoài repository | Init script hoặc cấu hình môi trường |
-| Điều phối checkout, cài công cụ và nhiều dịch vụ CI | CI workflow hoặc script tiện ích |
-| Quy tắc xử lý đơn hàng, giá hoặc quyền người dùng | Module nghiệp vụ của ứng dụng |
+| Configuring a few properties of an existing task | Build script |
+| Sharing a few configuration lines across some projects | Convention or script plugin depending on complexity |
+| A new build step with concrete inputs/outputs | Custom task |
+| Reusing tasks and conventions across multiple projects | Convention/binary plugin |
+| Large build logic with dedicated tests and dependencies | Included build for build logic |
+| Personal settings or external environment policies | Init script or environment configuration |
+| Orchestrating checkouts, tool installs, and multiple CI services | CI workflow or utility script |
+| Order processing, pricing, or user authorization rules | Application business module |
 
-### Ví dụ: convention plugin
+### Example: Convention Plugin
 
-Giả sử nhiều project Java trong repository cần cùng quy tắc:
+Suppose multiple Java projects in a repository share these rules:
 
-- Dùng Java toolchain 21.
-- Compile với UTF-8.
-- Chạy test bằng JUnit Platform.
-- Bật một số compiler warning.
+- Use Java toolchain 21.
+- Compile with UTF-8.
+- Run tests with JUnit Platform.
+- Enable specific compiler warnings.
 
-Đây là quy ước build lặp lại. Có thể đóng gói trong plugin, chẳng hạn plugin có id example.java-conventions. Các project chỉ cần áp dụng plugin:
+This is a repeated build convention. It can be packaged in a plugin, such as one with ID `example.java-conventions`. Projects simply apply the plugin:
 
 ~~~groovy
 plugins {
@@ -422,33 +422,33 @@ plugins {
 }
 ~~~
 
-Như vậy, mỗi project không cần sao chép cùng một khối cấu hình. Plugin sở hữu quy ước build; project chỉ chọn áp dụng quy ước đó.
+This way, each project avoids copying the same configuration block. The plugin owns the build conventions; projects simply opt in to those conventions.
 
-### Ví dụ: custom task
+### Example: Custom Task
 
-Giả sử build cần tạo một file phiên bản từ metadata của source tree. Đây là công việc build có input và output xác định, có thể đóng gói thành task type GenerateVersionFile. Task nhận metadata làm input, tạo file trong build/generated/ làm output và được nối vào task cần file đó.
+Suppose a build needs to generate a version file from source tree metadata. This is build work with identifiable inputs and outputs, suitable for packaging as a `GenerateVersionFile` task type. The task takes metadata as input, writes a file in `build/generated/` as output, and is wired into tasks needing that file.
 
-Task nên khai báo các property input/output bằng Gradle managed properties và annotation tương ứng. Không nên đọc một biến môi trường ngầm hoặc truy cập mạng mà không khai báo chúng là input nếu các giá trị đó ảnh hưởng đến kết quả.
+The task should declare input/output properties using Gradle managed properties and corresponding annotations. Avoid reading hidden environment variables or accessing the network without declaring them as inputs if those values affect the output.
 
-### Ví dụ: nghiệp vụ không phải custom task
+### Example: Business Logic Is Not a Custom Task
 
-Giả sử ứng dụng cần tính phí giao hàng theo khu vực, trọng lượng và loại khách hàng. Quy tắc này được gọi khi xử lý đơn hàng, nên nằm trong module nghiệp vụ và có unit test. Gradle chỉ biên dịch, chạy test và đóng gói module đó.
+Suppose the application calculates shipping fees based on region, weight, and customer tier. This rule is invoked while processing orders, so it belongs in a business module with unit tests. Gradle simply compiles, tests, and packages that module.
 
-Không nên tạo task calculateShippingFee để ứng dụng gọi trong runtime. Task thuộc build lifecycle; nó không phải API nghiệp vụ của ứng dụng.
+Do not create a `calculateShippingFee` task for the application to call at runtime. Tasks belong to the build lifecycle; they are not runtime business APIs.
 
-## 8. Thiết kế custom task có ranh giới rõ
+## 8. Designing Custom Tasks with Clear Boundaries
 
-Một custom task tốt nên thể hiện rõ:
+A well-designed custom task clearly expresses:
 
-1. **Mục đích**: task tạo ra hoặc kiểm tra kết quả gì?
-2. **Input**: dữ liệu nào ảnh hưởng đến kết quả?
-3. **Output**: file hoặc trạng thái nào task tạo ra?
-4. **Dependencies**: task cần output hoặc công việc nào khác?
-5. **Execution**: action thực hiện công việc gì?
-6. **Environment**: task cần công cụ, mạng hoặc biến môi trường nào?
-7. **Failure behavior**: lỗi nào cần làm task thất bại và thông báo ra sao?
+1. **Purpose**: what output or check does the task produce?
+2. **Inputs**: which data affects the outcome?
+3. **Outputs**: which files or states does the task produce?
+4. **Dependencies**: which other outputs or tasks does it require?
+5. **Execution**: what work does the action perform?
+6. **Environment**: which tools, network access, or environment variables does the task need?
+7. **Failure behavior**: which errors should fail the task and with what messages?
 
-Ví dụ, task kiểm tra metadata:
+For example, a metadata validation task:
 
 ~~~groovy
 abstract class ValidateModuleMetadata extends DefaultTask {
@@ -469,46 +469,46 @@ abstract class ValidateModuleMetadata extends DefaultTask {
 }
 ~~~
 
-Task này kiểm tra điều kiện kỹ thuật của file metadata trong build. Nó không nên quyết định một chính sách nghiệp vụ như khách hàng nào được phép mua sản phẩm.
+This task checks technical preconditions of a metadata file during the build. It should not decide a business policy such as which customers are allowed to buy a product.
 
-Trong ví dụ thực tế, cần đảm bảo property input bắt buộc được cấu hình, thông báo lỗi có ích và task không thay đổi file nguồn. Nếu task chỉ kiểm tra input, có thể không cần khai báo output. Nếu task tạo report, khai báo output file/directory tương ứng.
+In practice, ensure required input properties are configured, error messages are helpful, and the task never modifies source files. If a task only validates inputs, it may not need to declare outputs. If a task generates reports, declare the corresponding output file or directory.
 
-### Giữ action độc lập với Project model
+### Keep Actions Independent of the Project Model
 
-Trong thiết kế task hiện đại, nên đưa dữ liệu cần thiết vào task properties và dùng Gradle-managed types. Action tập trung vào xử lý các property đã được cấu hình.
+In modern task design, pass needed data into task properties and use Gradle-managed types. Actions focus on processing configured properties.
 
-Tránh để action truy cập tùy ý vào Project, Settings, hoặc các đối tượng model Gradle khác. Điều đó có thể làm task khó kiểm thử, khó cache và không tương thích với configuration cache.
+Avoid letting actions arbitrarily access `Project`, `Settings`, or other Gradle model objects. Doing so makes tasks harder to test, harder to cache, and incompatible with the configuration cache.
 
-Task action cũng nên hạn chế side effect ngoài output đã khai báo. Nếu task tự ý ghi vào source tree, gọi dịch vụ từ xa hoặc sửa file ngoài thư mục build, Gradle khó xác định kết quả và quyết định khi nào có thể tái sử dụng output.
+Task actions should also limit side effects outside declared outputs. If a task arbitrarily writes into the source tree, calls remote services, or edits files outside the build directory, Gradle struggles to track outputs and decide when outputs can be reused.
 
-### Không để plugin sở hữu dữ liệu của project
+### Do Not Let Plugins Own Project Data
 
-Plugin nên cung cấp khả năng và quy ước; project cung cấp giá trị cấu hình. Ví dụ, plugin có thể tạo task kiểm tra metadata nhưng đường dẫn file, phiên bản hoặc chế độ kiểm tra nên được cấu hình thông qua extension hoặc task property phù hợp.
+Plugins should provide capabilities and conventions; projects supply configuration values. For example, a plugin can create a metadata validation task, while file paths, versions, or check modes should be configured via appropriate extensions or task properties.
 
-Tránh hard-code đường dẫn của một máy cá nhân, username, thư mục tuyệt đối hoặc credential vào plugin. Điều đó khiến plugin khó dùng trong project khác và gây lỗi trên CI.
+Avoid hardcoding personal machine paths, usernames, absolute directories, or credentials inside plugins. That makes plugins hard to reuse in other projects and causes failures on CI.
 
-## 9. Kiểm thử từng nhóm logic ở đúng tầng
+## 9. Testing Each Logic Group at the Right Layer
 
-Ranh giới mã nguồn cũng nên thể hiện trong cách kiểm thử.
+Code boundaries should also be reflected in testing strategy.
 
-| Nhóm | Loại kiểm thử phù hợp | Điều cần xác nhận |
+| Group | Appropriate Test Type | What to Verify |
 |---|---|---|
-| Logic build | Unit test cho lớp thuần; Gradle TestKit cho plugin/task | Plugin áp dụng được, task được tạo đúng, input/output và kết quả build đúng |
-| Script tiện ích | Kiểm thử hàm/script hoặc integration test trên môi trường hỗ trợ | Exit code, thông báo lỗi, file tạo ra, cách xử lý tham số và môi trường |
-| Nghiệp vụ ứng dụng | Unit test domain/use case, integration test adapter | Quy tắc nghiệp vụ và kết quả runtime đúng với các tình huống |
+| Build logic | Unit tests for pure classes; Gradle TestKit for plugins/tasks | Plugin applies, tasks created properly, inputs/outputs and build results correct |
+| Utility scripts | Function/script tests or integration tests on supported environments | Exit codes, error messages, generated files, argument and environment handling |
+| Application business logic | Domain/use case unit tests, adapter integration tests | Business rules and runtime outcomes across scenarios |
 
-### Kiểm thử plugin và task với Gradle TestKit
+### Testing Plugins and Tasks with Gradle TestKit
 
-Gradle TestKit cho phép test plugin bằng cách tạo một project mẫu, áp dụng plugin và chạy build thử. Test có thể kiểm tra:
+Gradle TestKit lets you test plugins by creating a sample project, applying the plugin, and running test builds. Tests can verify:
 
-- Plugin được áp dụng thành công.
-- Task mong đợi xuất hiện.
-- Task nhận đúng cấu hình.
-- Build thành công hoặc thất bại theo điều kiện.
-- Output được tạo đúng.
-- Task có trạng thái up-to-date hoặc lấy từ cache khi phù hợp.
+- The plugin applies successfully.
+- Expected tasks exist.
+- Tasks receive the right configuration.
+- Builds succeed or fail under specified conditions.
+- Outputs are generated accurately.
+- Tasks hit up-to-date or cached states when appropriate.
 
-Ví dụ ý tưởng kiểm thử:
+Conceptual test example:
 
 ~~~java
 BuildResult result = GradleRunner.create()
@@ -520,61 +520,61 @@ BuildResult result = GradleRunner.create()
 assertTrue(result.getOutput().contains("BUILD SUCCESSFUL"));
 ~~~
 
-Đây là đoạn minh họa sử dụng Gradle TestKit trong test của plugin; cần chuẩn bị project test và plugin classpath theo cấu trúc của module. TestKit kiểm tra hành vi plugin qua một Gradle build thật, thay vì chỉ gọi trực tiếp một phương thức Java.
+This snippet illustrates using Gradle TestKit in plugin tests; you must prepare the test project and plugin classpath according to your module structure. TestKit verifies plugin behavior through an actual Gradle build rather than just calling a Java method directly.
 
-### Kiểm thử nghiệp vụ độc lập
+### Testing Business Logic Independently
 
-Ví dụ, PriceCalculatorTest nên kiểm tra các trường hợp giảm giá, khách hàng không đủ điều kiện, tổng tiền bằng không và các giới hạn liên quan. Test không cần khởi chạy Gradle plugin để gọi logic tính giá. Gradle chỉ là công cụ chạy test đó.
+For example, `PriceCalculatorTest` should test discount cases, ineligible customers, zero totals, and related boundaries. Tests do not need to launch a Gradle plugin to invoke pricing logic. Gradle is merely the tool running those tests.
 
-Sự độc lập này giúp nghiệp vụ có thể được kiểm thử từ IDE, Maven hoặc một hệ thống build khác nếu dự án thay đổi công cụ build.
+This independence ensures business logic can be tested from an IDE, Maven, or another build system if the project changes build tools.
 
-### Kiểm thử script tiện ích
+### Testing Utility Scripts
 
-Script cần kiểm tra các nhánh thành công và thất bại: thiếu executable, thiếu biến môi trường, tham số sai, quyền ghi bị từ chối hoặc công cụ con trả exit code khác 0. Với script điều phối, nên kiểm tra rằng lỗi từ lệnh con được truyền lên và pipeline không báo thành công giả.
+Scripts should be tested for both success and failure paths: missing executables, missing environment variables, invalid arguments, denied write permissions, or subcommands returning non-zero exit codes. For orchestration scripts, verify that child command failures propagate upward and the pipeline never reports false success.
 
-## 10. Quản lý cấu hình và secret đúng nơi
+## 10. Managing Configuration and Secrets in the Right Place
 
-Các giá trị cấu hình có thể xuất hiện ở build time và runtime, nhưng ý nghĩa khác nhau.
+Configuration values appear at both build time and runtime, with distinct meanings.
 
-| Giá trị | Nơi quản lý phù hợp |
+| Value | Appropriate Management Location |
 |---|---|
-| Phiên bản Gradle Wrapper | Repository |
-| Java toolchain cần cho compile/test | Build logic của repository |
-| Quy tắc compiler và test | Build script hoặc convention plugin |
-| Đường dẫn công cụ riêng của runner | CI configuration hoặc environment |
-| Token truy cập repository riêng | Secret store/credential store |
-| Database URL của ứng dụng | Runtime configuration |
-| Mật khẩu database | Secret manager hoặc cơ chế secret của môi trường chạy |
-| Mức giảm giá hoặc chính sách nghiệp vụ | Mô hình/quy tắc nghiệp vụ, có nguồn cấu hình được kiểm soát |
+| Gradle Wrapper version | Repository |
+| Java toolchain for compile/test | Repository build logic |
+| Compiler and test rules | Build script or convention plugin |
+| Runner-specific tool paths | CI configuration or environment |
+| Private repository access tokens | Secret store/credential store |
+| Application database URL | Runtime configuration |
+| Database password | Secret manager or runtime environment secret mechanism |
+| Discount rates or business policies | Business model/rules with controlled config sources |
 
-Một số task có thể cần credential để publish artifact. Credential đó phục vụ build/publish và nên được cấp từ secret store hoặc Gradle credential mechanism, không ghi vào script hoặc log.
+Some tasks may need credentials to publish artifacts. Those credentials serve build/publish steps and should come from a secret store or Gradle credential mechanism, never written into scripts or logs.
 
-Ứng dụng runtime có thể cần một credential khác, chẳng hạn kết nối database. Không nên đóng gói secret runtime vào artifact trong quá trình build. Artifact nên nhận cấu hình và secret từ môi trường triển khai.
+The runtime application may need different credentials, such as database connection details. Avoid baking runtime secrets into artifacts during the build. Artifacts should receive runtime configuration and secrets from the deployment environment.
 
-Nếu một giá trị ảnh hưởng đến output của task, hãy xác định nó như input theo cách phù hợp. Nếu giá trị là secret, không đưa nội dung bí mật vào log, task path, tên artifact hoặc cache key công khai. Cần chọn chính sách cache phù hợp cho task xử lý dữ liệu nhạy cảm.
+If a value affects a task's output, model it as an input appropriately. If the value is a secret, never include sensitive content in logs, task paths, artifact names, or public cache keys. Choose appropriate caching policies for tasks handling sensitive data.
 
-## 11. Những dấu hiệu ranh giới đang bị đặt sai
+## 11. Warning Signs That Boundaries Are Misplaced
 
-Một số dấu hiệu thường gặp cho thấy logic đang nằm sai nơi:
+Common symptoms indicating logic is sitting in the wrong place:
 
-| Dấu hiệu | Vấn đề có thể có | Hướng tổ chức lại |
+| Symptom | Potential Problem | How to Reorganize |
 |---|---|---|
-| build.gradle chứa hàng trăm dòng thuật toán và thao tác file | Build script khó đọc và cấu hình có side effect | Trích xuất thành task type hoặc plugin |
-| Nhiều project sao chép cùng cấu hình | Quy ước build bị phân tán | Tạo convention plugin |
-| Plugin Gradle chứa logic tính giá hoặc quyền người dùng | Build tooling sở hữu nghiệp vụ runtime | Chuyển logic vào module domain/application |
-| Ứng dụng import Gradle API để chạy nghiệp vụ | Runtime phụ thuộc build system | Loại bỏ dependency build khỏi application classpath |
-| Script tiện ích chứa cùng một đoạn lệnh bị sao chép ở nhiều nơi | Khó sửa và khó đồng bộ | Tạo script dùng chung hoặc task/plugin phù hợp |
-| Task tự sửa source file hoặc gọi mạng ngầm | Input/output và side effect không rõ | Khai báo input/output, làm rõ dependency và môi trường |
-| Init script chứa cấu hình bắt buộc của project | Build phụ thuộc máy người dùng | Đưa cấu hình bắt buộc vào repository |
-| Task dùng credential runtime của ứng dụng | Trộn trách nhiệm build và vận hành | Tách secret theo môi trường và mục đích |
+| `build.gradle` contains hundreds of lines of algorithms and file operations | Build script is hard to read and configuration causes side effects | Extract into task types or plugins |
+| Multiple projects copy identical configuration | Build conventions are scattered | Create convention plugins |
+| Gradle plugin contains pricing or user permission logic | Build tooling owns runtime business logic | Move logic into domain/application modules |
+| Application imports Gradle API to run business logic | Runtime depends on build system | Remove build dependencies from application classpath |
+| Utility scripts duplicate the same command blocks everywhere | Hard to edit and synchronize | Create shared scripts or suitable tasks/plugins |
+| Task silently edits source files or makes hidden network calls | Unclear inputs/outputs and side effects | Declare inputs/outputs, clarify dependencies and environment |
+| Init script contains mandatory project configuration | Build depends on user machine state | Move mandatory config into the repository |
+| Task uses runtime application credentials | Mixing build and operational responsibilities | Separate secrets by environment and purpose |
 
-Không phải cứ có nhiều dòng trong build script là phải tạo plugin. Mục tiêu là chọn ranh giới giúp người đọc hiểu công việc thuộc về đâu, có thể kiểm thử ở đâu và ai chịu trách nhiệm cho vòng đời của nó.
+Having many lines in a build script does not automatically demand creating a plugin. The goal is choosing boundaries that make it obvious where work belongs, where it can be tested, and who owns its lifecycle.
 
-## 12. Ví dụ tổng hợp: từ mã nguồn đến ứng dụng chạy
+## 12. Comprehensive Example: From Source Code to Running Application
 
-Giả sử một dịch vụ đặt hàng cần build, kiểm tra và triển khai.
+Suppose an ordering service needs to be built, verified, and deployed.
 
-### Cấu trúc minh họa
+### Illustrative Layout
 
 ~~~text
 order-service/
@@ -597,76 +597,76 @@ order-service/
       java/
 ~~~
 
-Trong cấu trúc này:
+In this layout:
 
-- build.gradle áp dụng plugin và cấu hình project.
-- build-logic/ có thể là included build chứa convention plugin và task type dùng chung.
-- scripts/ chứa script hỗ trợ môi trường hoặc điều phối release.
-- src/main/java/ chứa mã nguồn ứng dụng, bao gồm nghiệp vụ đặt hàng.
-- src/test/java/ chứa test của ứng dụng.
+- `build.gradle` applies plugins and configures the project.
+- `build-logic/` can be an included build containing shared convention plugins and task types.
+- `scripts/` holds scripts supporting environment checks or release orchestration.
+- `src/main/java/` holds application source code, including order business logic.
+- `src/test/java/` holds application tests.
 
-Tên thư mục chỉ có ý nghĩa khi settings/build script thực sự kết nối included build và plugin được cấu hình. Một thư mục tên build-logic tự nó không tự động trở thành Gradle included build.
+Directory names are only meaningful when settings/build scripts actually connect the included build and plugins are configured. A directory named `build-logic` does not automatically become a Gradle included build on its own.
 
-### Luồng thực hiện
+### Execution Flow
 
-1. CI cấp runner và checkout source.
-2. Script tiện ích có thể kiểm tra công cụ hoặc chuẩn bị môi trường.
-3. Gradle Wrapper khởi chạy Gradle.
-4. Convention plugin cấu hình Java toolchain, compiler và test.
-5. Các task biên dịch mã nguồn và chạy test.
-6. Task đóng gói tạo artifact.
-7. Script hoặc workflow CI lưu artifact và thực hiện bước triển khai theo quyền được cấp.
-8. Ứng dụng khởi chạy ở runtime, nhận cấu hình môi trường và xử lý nghiệp vụ đặt hàng.
+1. CI provisions a runner and checks out source code.
+2. Utility scripts may check tools or prepare the environment.
+3. The Gradle Wrapper launches Gradle.
+4. Convention plugins configure the Java toolchain, compiler, and tests.
+5. Tasks compile source code and run tests.
+6. Packaging tasks produce artifacts.
+7. Scripts or CI workflows archive artifacts and perform deployment steps under granted permissions.
+8. The application starts at runtime, reads environment configuration, and executes order business logic.
 
-Build có thể kiểm tra rằng file cấu hình tồn tại hoặc artifact có đúng cấu trúc. Nghiệp vụ ứng dụng mới quyết định một đơn hàng có hợp lệ, tổng tiền là bao nhiêu hoặc trạng thái nào được phép chuyển tiếp.
+The build can verify that configuration files exist or artifacts have valid structure. Application business logic determines whether an order is valid, what its total is, or which state transitions are allowed.
 
-### Khi thay đổi yêu cầu
+### When Requirements Change
 
-- Đổi Java version để compile: thay đổi toolchain/convention build.
-- Thêm task sinh file metadata: thay đổi custom task/plugin.
-- Thay cách kiểm tra môi trường CI: thay đổi script hoặc workflow.
-- Thay quy tắc tính tổng đơn hàng: thay đổi mã nghiệp vụ và test ứng dụng.
-- Thay secret database production: thay đổi cấu hình/secret của môi trường runtime.
+- Changing Java version for compilation: update toolchain/build conventions.
+- Adding a metadata file generation task: update custom task/plugin.
+- Changing CI environment checks: update scripts or workflows.
+- Changing order total calculation rules: update business code and application tests.
+- Rotating production database secrets: update runtime environment configuration/secrets.
 
-Phân loại theo mục đích giúp xác định đúng module cần thay đổi và giới hạn phạm vi ảnh hưởng.
+Categorizing by purpose identifies the exact module to update and limits blast radius.
 
-## 13. Cách quyết định đặt một đoạn logic ở đâu
+## 13. How to Decide Where to Place a Piece of Logic
 
-Khi chưa rõ một đoạn logic thuộc nhóm nào, hãy tự hỏi theo trình tự:
+When unsure which group a piece of logic belongs to, ask in order:
 
-1. **Nó quyết định hành vi sản phẩm khi chạy không?** Nếu có, đó thường là nghiệp vụ ứng dụng.
-2. **Nó tạo, kiểm tra hoặc đóng gói artifact?** Nếu có, đó thường là logic build.
-3. **Nó điều phối công cụ hoặc thao tác repository/môi trường bên ngoài build?** Nếu có, script tiện ích hoặc CI workflow thường phù hợp.
-4. **Nhiều project cần dùng cùng quy ước build?** Cân nhắc convention plugin.
-5. **Công việc có input/output rõ và cần tham gia task graph?** Cân nhắc custom task.
-6. **Logic thuần có thể dùng độc lập với Gradle không?** Nếu có, giữ nó trong thư viện hoặc module độc lập phù hợp, rồi để build logic gọi qua API cần thiết thay vì buộc domain phụ thuộc Gradle.
+1. **Does it determine product behavior at runtime?** If yes, it is usually application business logic.
+2. **Does it build, verify, or package artifacts?** If yes, it is usually build logic.
+3. **Does it orchestrate tools or manipulate the repository/environment outside the build?** If yes, a utility script or CI workflow usually fits.
+4. **Do multiple projects need the same build conventions?** Consider a convention plugin.
+5. **Does the work have explicit inputs/outputs and belong in the task graph?** Consider a custom task.
+6. **Can pure logic be used independently of Gradle?** If yes, keep it in a suitable standalone library or module and have build logic call it via an API rather than forcing domain code to depend on Gradle.
 
-Bảng quyết định nhanh:
+Quick decision table:
 
-| Câu hỏi về đoạn code | Vị trí nên xem xét |
+| Question About the Code | Location to Consider |
 |---|---|
-| Có quyết định nghiệp vụ khi request/event đến? | Application/domain code |
-| Có cấu hình compiler, dependency hoặc task? | Build script/convention plugin |
-| Có tạo hoặc kiểm tra output của build? | Custom task/task type |
-| Có lặp lại quy ước trên nhiều project? | Convention plugin |
-| Có chuẩn bị máy, gọi CLI hoặc điều phối nhiều hệ thống? | Utility script/CI workflow |
-| Có cấu hình cá nhân ngoài repository? | Init script hoặc môi trường người dùng |
+| Does it make business decisions when requests/events arrive? | Application/domain code |
+| Does it configure compilers, dependencies, or tasks? | Build script/convention plugin |
+| Does it create or validate build outputs? | Custom task/task type |
+| Does it repeat conventions across multiple projects? | Convention plugin |
+| Does it prepare machines, invoke CLIs, or coordinate multiple systems? | Utility script/CI workflow |
+| Is it personal configuration outside the repository? | Init script or user environment |
 
-Một số công việc nằm ở ranh giới. Ví dụ, sinh mã nguồn có thể dùng thuật toán phức tạp nhưng vẫn là build logic nếu nó chuyển input của source tree thành output được biên dịch. Ngược lại, việc kiểm tra một chính sách nghiệp vụ không trở thành build logic chỉ vì người phát triển muốn chạy nó trước khi publish. Hãy nhìn vào mục đích và thời điểm sử dụng, không chỉ nhìn vào độ phức tạp hoặc ngôn ngữ lập trình.
+Some jobs sit near the boundary. For example, code generation may involve complex algorithms yet remains build logic if it transforms source-tree inputs into compiled outputs. Conversely, validating a business policy does not become build logic merely because developers want to run it before publishing. Look at purpose and execution time, not just complexity or programming language.
 
-## 14. Những nhầm lẫn thường gặp
+## 14. Common Misconceptions
 
-| Dễ nhầm | Cách hiểu đúng |
+| Common Misconception | Accurate Understanding |
 |---|---|
-| Mọi mã trong repository đều là mã ứng dụng | Repository có thể chứa build logic, script tiện ích, test, tài liệu và mã runtime |
-| Build script là nơi viết mọi automation | Build script cấu hình build; công việc build phức tạp nên nằm trong task/plugin |
-| Script tiện ích và Gradle task là một | Script điều phối bên ngoài; task tham gia task graph và có input/output do Gradle quản lý |
-| Custom task là nơi đặt quy tắc nghiệp vụ | Task phục vụ quá trình build; nghiệp vụ thuộc application/domain |
-| Plugin phải chứa toàn bộ logic của project | Plugin nên cung cấp khả năng và quy ước có thể tái sử dụng, project cung cấp cấu hình |
-| build-logic/ tự động được Gradle nhận diện | Included build cần được kết nối từ settings; tên thư mục không tạo quan hệ đó |
-| buildSrc và included build luôn giống nhau | Chúng đều có thể chứa build logic nhưng có cơ chế tích hợp và ranh giới build khác nhau |
-| Mọi cấu hình đều nên nằm trong init script | Cấu hình bắt buộc để build project đúng cần được version-control cùng project |
-| Build cache có thể lưu mọi task tùy ý | Task cần khai báo input/output và đáp ứng yêu cầu cacheability |
-| Secret có thể ghi vào build script cho tiện | Secret nên được cấp từ credential/secret store theo đúng môi trường và mục đích |
+| All code in a repository is application code | A repository can contain build logic, utility scripts, tests, documentation, and runtime code |
+| Build scripts are where all automation should be written | Build scripts configure the build; complex build work belongs in tasks/plugins |
+| Utility scripts and Gradle tasks are the same | Scripts orchestrate externally; tasks participate in the task graph with Gradle-managed inputs/outputs |
+| Custom tasks are where business rules live | Tasks serve the build process; business logic belongs in application/domain code |
+| Plugins must contain all project logic | Plugins should provide reusable capabilities and conventions; projects supply configuration |
+| `build-logic/` is automatically recognized by Gradle | Included builds must be connected from settings; directory names alone do not create that link |
+| `buildSrc` and included builds are always identical | Both can hold build logic, yet they have different integration mechanisms and build boundaries |
+| All configuration belongs in init scripts | Configuration required to build the project correctly must be version-controlled with the project |
+| The build cache can store any arbitrary task | Tasks must declare inputs/outputs and satisfy cacheability requirements |
+| Secrets can be written into build scripts for convenience | Secrets should come from credential/secret stores scoped by environment and purpose |
 
-Ranh giới tốt giúp mỗi thành phần có một trách nhiệm dễ giải thích: Gradle quyết định cách tạo sản phẩm; script tiện ích hỗ trợ con người và pipeline thao tác với môi trường; ứng dụng thực hiện chức năng mà sản phẩm cam kết. Khi đặt logic đúng chỗ, từng phần có thể được kiểm thử, thay đổi và tái sử dụng theo vòng đời của chính nó.
+Clean boundaries give each component one easily explainable responsibility: Gradle decides how the product is built; utility scripts help humans and pipelines interact with the environment; the application delivers the features the product promises. Placing logic in the right layer allows each part to be tested, modified, and reused according to its own lifecycle.

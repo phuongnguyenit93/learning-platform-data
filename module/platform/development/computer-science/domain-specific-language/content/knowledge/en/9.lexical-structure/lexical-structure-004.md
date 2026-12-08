@@ -1,10 +1,10 @@
-# Giá trị literal
+# Literals
 
-## 1. Giá trị literal là gì?
+## 1. What Is a Literal?
 
-Trong ngôn ngữ chuyên biệt miền (Domain-Specific Language — DSL), **giá trị literal** là giá trị được viết trực tiếp trong văn bản nguồn. Khi đọc một chương trình DSL, parser nhận diện phần văn bản đó như một giá trị cụ thể, thay vì xem nó là tên biến, tên thuộc tính hoặc một biểu thức cần tra cứu.
+In a Domain-Specific Language (DSL), a **literal** is a value written directly in the source text. When reading a DSL program, the parser recognizes that piece of text as a concrete value rather than treating it as a variable name, property name, or an expression requiring lookup.
 
-Ví dụ:
+Example:
 
 ~~~text
 promotion "Gold member"
@@ -14,57 +14,57 @@ promotion "Gold member"
   expires_on 2026-12-31
 ~~~
 
-Trong ví dụ minh họa này:
+In this illustrative example:
 
-- Gold member là literal chuỗi.
-- 10 và 2000000 là literal số.
-- true là literal Boolean.
-- 2026-12-31 có thể được định nghĩa là literal ngày.
+- `Gold member` is a string literal.
+- `10` and `2000000` are numeric literals.
+- `true` is a Boolean literal.
+- `2026-12-31` may be defined as a date literal.
 
-Các giá trị được viết trực tiếp giúp mô tả DSL dễ đọc và tự chứa. Tuy nhiên, một chuỗi ký tự trông giống số hoặc ngày chưa chắc đã mang kiểu số hoặc ngày. Ý nghĩa của literal phụ thuộc vào grammar, kiểu dữ liệu và quy tắc ngữ nghĩa mà DSL quy định.
+Values written directly make DSL descriptions readable and self-contained. However, a character sequence that looks like a number or date does not necessarily carry a numeric or date type. The meaning of a literal depends on the grammar, data types, and semantic rules defined by the DSL.
 
-Ví dụ, 2026-12-31 có thể được lexer nhận thành một literal ngày duy nhất, hoặc được phân tích thành phép trừ giữa ba số nếu grammar không dành riêng cú pháp ngày. Vì vậy, DSL phải xác định rõ cách nhận diện và diễn giải từng dạng literal.
+For example, `2026-12-31` can be recognized by the lexer as a single date literal, or parsed as subtraction between three numbers if the grammar does not reserve date syntax. Therefore, the DSL must explicitly specify how each literal form is recognized and interpreted.
 
-## 2. Phân biệt literal, identifier và expression
+## 2. Distinguishing Literals, Identifiers, and Expressions
 
-Ba khái niệm thường xuất hiện cạnh nhau:
+Three concepts frequently appear side by side:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Element | Meaning | Example |
 |---|---|---|
-| Literal | Giá trị được viết trực tiếp | 100, "ACTIVE", true |
-| Identifier | Tên dùng để tham chiếu một thành phần đã được khai báo hoặc định nghĩa | customer, order_total, GOLD |
-| Expression | Cấu trúc kết hợp literal, identifier, toán tử hoặc lời gọi hàm để tạo ra một giá trị | order_total >= 1000000 |
+| Literal | Value written directly | `100`, `"ACTIVE"`, `true` |
+| Identifier | Name referencing a declared or defined element | `customer`, `order_total`, `GOLD` |
+| Expression | Structure combining literals, identifiers, operators, or function calls to produce a value | `order_total >= 1000000` |
 
-Xét biểu thức:
+Consider the expression:
 
 ~~~text
 order_total >= 1000000
 ~~~
 
-order_total là identifier tham chiếu thuộc tính trong ngữ cảnh hiện tại; >= là toán tử; 1000000 là literal số. Toàn bộ biểu thức tạo ra một giá trị Boolean.
+`order_total` is an identifier referencing a property in the current context; `>=` is an operator; `1000000` is a numeric literal. The entire expression produces a Boolean value.
 
-Một tên như GOLD có thể là identifier tham chiếu một hằng hoặc enum đã khai báo, nhưng cũng có thể được DSL định nghĩa là literal enum không cần khai báo riêng. Cần quyết định rõ để người dùng biết khi nào phải đặt tên trong dấu nháy và khi nào dùng tên định danh.
+A name like `GOLD` can be an identifier referencing a declared constant or enum, or it can be defined by the DSL as an enum literal requiring no separate declaration. Decide clearly so users know when to quote names and when to use identifiers.
 
-Literal thường không có danh tính độc lập. Hai lần xuất hiện của literal 10 thường biểu diễn cùng một giá trị số. Ngược lại, hai identifier giống nhau có thể tham chiếu đến cùng một biến, thuộc tính hoặc thành phần được định nghĩa trong phạm vi.
+Literals typically do not have independent identity. Two occurrences of the literal `10` normally represent the same numeric value. Conversely, two identical identifiers can refer to the same variable, property, or element defined in scope.
 
-## 3. Vai trò của literal trong từ vựng DSL
+## 3. Role of Literals in the DSL Lexicon
 
-Literal là một phần quan trọng của vocabulary vì chúng xuất hiện trong điều kiện, cấu hình, chính sách và hành động. Một thiết kế tốt cần xác định:
+Literals are an important part of the vocabulary because they appear in conditions, configurations, policies, and actions. A good design needs to specify:
 
-- Những loại giá trị nào người dùng được viết trực tiếp.
-- Ký hiệu nào dùng để nhận diện mỗi loại.
-- Kiểu dữ liệu của giá trị sau khi phân tích.
-- Giới hạn và quy tắc hợp lệ của từng kiểu.
-- Cách biểu diễn giá trị đặc biệt như null, ngày giờ hoặc đơn vị đo.
-- Cách báo lỗi khi literal sai cú pháp hoặc không hợp lệ trong ngữ cảnh.
+- Which kinds of values users can write directly.
+- Which notation is used to recognize each kind.
+- The data type of the value after parsing.
+- Limits and validity rules for each type.
+- How special values like null, date-time, or units of measure are represented.
+- How errors are reported when a literal is syntactically malformed or invalid in context.
 
-Không nên thêm nhiều dạng literal chỉ vì parser có thể nhận diện chúng. Mỗi dạng cần có ý nghĩa nghiệp vụ và cách xử lý rõ ràng. Ví dụ, nếu miền chỉ làm việc với ngày lịch, không nhất thiết phải hỗ trợ mọi dạng timestamp và timezone của một nền tảng.
+Do not add many literal forms simply because the parser can recognize them. Each form needs a clear business meaning and processing behavior. For example, if the domain only works with calendar dates, there is no need to support every platform timestamp and timezone format.
 
-## 4. Các nhóm literal phổ biến
+## 4. Common Literal Categories
 
-### 4.1 Literal số nguyên
+### 4.1 Integer literals
 
-Literal số nguyên biểu diễn một giá trị không có phần thập phân:
+Integer literals represent values with no fractional part:
 
 ~~~text
 0
@@ -73,22 +73,22 @@ Literal số nguyên biểu diễn một giá trị không có phần thập ph�
 -5
 ~~~
 
-DSL cần quyết định:
+The DSL needs to decide:
 
-- Có cho phép dấu âm không?
-- Có cho phép dấu cộng ở đầu không?
-- Có cho phép dấu phân cách hàng nghìn không?
-- Có cho phép dấu gạch dưới để dễ đọc không?
-- Giới hạn giá trị là gì?
-- Giá trị được lưu bằng kiểu số nguyên nào?
+- Is a negative sign allowed?
+- Is a leading plus sign allowed?
+- Are thousands separators allowed?
+- Are underscores allowed for readability?
+- What are the value bounds?
+- Which integer type stores the value?
 
-Nếu hỗ trợ dấu phân cách, cần quy định chính xác vị trí hợp lệ. Ví dụ, 2_000_000 có thể được chấp nhận trong DSL kỹ thuật, trong khi 2,000,000 dễ gây nhầm lẫn với dấu thập phân ở một số locale.
+If separators are supported, specify exact valid positions. For instance, `2_000_000` may be accepted in technical DSLs, whereas `2,000,000` can easily be confused with a decimal separator in some locales.
 
-Số 0 ở đầu cũng cần quy định. Chuỗi 0012 có thể được hiểu là số 12, một mã có các số 0 đầu, hoặc một dạng literal không hợp lệ. Nếu giá trị là mã bưu chính, mã tài khoản hoặc mã sản phẩm, nên dùng string thay vì integer để giữ số 0 đầu và không thực hiện phép toán số học.
+Leading zeros also need rules. `0012` might be interpreted as the number `12`, a code with leading zeros, or an invalid literal form. If the value is a postal code, account code, or product code, use a string instead of an integer to preserve leading zeros and prevent arithmetic operations.
 
-### 4.2 Literal số thập phân
+### 4.2 Decimal literals
 
-Literal thập phân biểu diễn giá trị có phần lẻ:
+Decimal literals represent values with a fractional part:
 
 ~~~text
 0.5
@@ -97,39 +97,39 @@ Literal thập phân biểu diễn giá trị có phần lẻ:
 -0.25
 ~~~
 
-DSL cần định nghĩa dấu thập phân và cách viết. Đối với ngôn ngữ cấu hình hoặc file được trao đổi giữa nhiều hệ thống, dấu chấm thường dễ chuẩn hóa hơn dấu phẩy. Không nên để cách viết phụ thuộc vào thiết lập vùng của máy đang chạy parser.
+The DSL must define the decimal mark and spelling. For configuration languages or files exchanged across systems, a dot is usually easier to standardize than a comma. Do not let syntax depend on the regional settings of the machine running the parser.
 
-Không phải mọi kiểu số đều có cùng độ chính xác. Số thực dấu phẩy động có thể không biểu diễn chính xác nhiều phân số thập phân. Ví dụ, một phép tính tiền tệ dùng binary floating point có thể tạo sai số làm tròn.
+Not all numeric types share the same precision. Floating-point numbers cannot represent many decimal fractions accurately. For example, monetary calculations using binary floating point can introduce rounding errors.
 
-Nếu literal được dùng cho tiền, tỷ lệ hoặc số lượng cần độ chính xác, nên định nghĩa kiểu Decimal hoặc kiểu miền tương ứng. Parser nên giữ biểu diễn thập phân chính xác cho đến khi chuyển sang kiểu đích đã xác định, thay vì chuyển sớm sang double.
+If literals are used for money, rates, or quantities requiring exactness, define a `Decimal` type or corresponding domain type. The parser should retain the exact decimal representation until converting to the target type, rather than converting early to `double`.
 
-### 4.3 Literal dạng khoa học
+### 4.3 Scientific notation literals
 
-Một số DSL kỹ thuật có thể hỗ trợ ký pháp khoa học:
+Some technical DSLs may support scientific notation:
 
 ~~~text
 1.5e3
 2E-4
 ~~~
 
-Ký pháp này hữu ích cho số rất lớn hoặc rất nhỏ. Tuy nhiên, với DSL dành cho người làm nghiệp vụ, nó có thể khó đọc và không cần thiết. Nếu hỗ trợ, cần xác định chữ E viết hoa hay viết thường, dấu số mũ, giới hạn exponent và kiểu dữ liệu kết quả.
+This notation is useful for very large or very small numbers. However, in a DSL for business users, it can be hard to read and unnecessary. If supported, define uppercase or lowercase `E`, exponent signs, exponent limits, and the resulting data type.
 
-### 4.4 Literal Boolean
+### 4.4 Boolean literals
 
-Boolean biểu diễn hai giá trị logic:
+Booleans represent two logical values:
 
 ~~~text
 true
 false
 ~~~
 
-Nên chọn một cách viết nhất quán. Nếu DSL phân biệt chữ hoa chữ thường, TRUE hoặc True có thể không hợp lệ. Nếu không phân biệt, lexer cần chuẩn hóa cách nhận diện.
+Choose one consistent spelling. If the DSL is case-sensitive, `TRUE` or `True` may be invalid. If case-insensitive, the lexer needs to normalize recognition.
 
-Không nên dùng các chuỗi như yes, no, on, off, 1 hoặc 0 thay cho Boolean trừ khi có lý do nghiệp vụ rõ ràng. Việc chấp nhận quá nhiều biến thể làm grammar khó đoán và dễ tạo khác biệt giữa các công cụ.
+Do not use strings like `yes`, `no`, `on`, `off`, `1`, or `0` in place of Booleans unless there is a clear business reason. Accepting too many variants makes the grammar unpredictable and introduces discrepancies across tools.
 
-### 4.5 Literal chuỗi
+### 4.5 String literals
 
-Chuỗi biểu diễn văn bản:
+Strings represent text:
 
 ~~~text
 "Gold member"
@@ -137,32 +137,32 @@ Chuỗi biểu diễn văn bản:
 "Customer's order"
 ~~~
 
-DSL cần chọn dấu nháy đơn, nháy kép hoặc cả hai. Nếu hỗ trợ cả hai, phải quy định cách thoát dấu nháy bên trong và cách chuẩn hóa.
+The DSL needs to choose single quotes, double quotes, or both. If both are supported, specify how inner quotes are escaped and normalized.
 
-Ví dụ với dấu nháy kép:
+Example with double quotes:
 
 ~~~text
 message "Customer said: \"Approved\""
 path "C:\\policies\\gold.dsl"
 ~~~
 
-Các escape sequence thường gặp:
+Common escape sequences:
 
-| Escape | Ý nghĩa |
+| Escape | Meaning |
 |---|---|
-| \\" | Dấu nháy kép |
-| \\' | Dấu nháy đơn nếu DSL quy định |
-| \\\\ | Dấu gạch chéo ngược |
-| \\n | Xuống dòng |
-| \\r | Carriage return |
-| \\t | Tab |
-| \\uXXXX | Ký tự Unicode theo dạng mã hóa được quy định |
+| `\"` | Double quote |
+| `\'` | Single quote if specified by the DSL |
+| `\\` | Backslash |
+| `\n` | Newline |
+| `\r` | Carriage return |
+| `\t` | Tab |
+| `\uXXXX` | Unicode character in the specified encoding form |
 
-Không nên mặc định mọi escape của Java, JSON hoặc ngôn ngữ chủ đều được hỗ trợ trong DSL. Grammar và tài liệu phải nêu rõ tập escape hợp lệ. Escape không hợp lệ cần tạo diagnostic tại vị trí phù hợp.
+Do not assume every escape from Java, JSON, or the host language is supported in the DSL. The grammar and documentation must state the valid escape set. Invalid escapes must produce a diagnostic at the appropriate position.
 
-### 4.6 Literal chuỗi nhiều dòng
+### 4.6 Multiline string literals
 
-Một số DSL cho phép chuỗi nhiều dòng để viết nội dung dài:
+Some DSLs allow multiline strings for writing long content:
 
 ~~~text
 description """
@@ -171,68 +171,68 @@ description """
 """
 ~~~
 
-Nếu hỗ trợ, cần quy định:
+If supported, specify:
 
-- Dấu mở và đóng chuỗi.
-- Cách biểu diễn dấu kết thúc bên trong nội dung.
-- Có giữ nguyên xuống dòng hay chuẩn hóa về LF không.
-- Có loại bỏ khoảng trắng đầu dòng hay không.
-- Có cho phép nội suy biểu thức hay không.
+- Opening and closing delimiters.
+- How to represent the closing delimiter inside the content.
+- Whether newlines are preserved verbatim or normalized to LF.
+- Whether leading indentation is stripped.
+- Whether expression interpolation is permitted.
 
-Đừng tự động loại bỏ khoảng trắng nếu nội dung có ý nghĩa định dạng, chẳng hạn template email, biểu mẫu hoặc đoạn mã.
+Do not strip whitespace automatically if formatting matters in the content, such as email templates, forms, or code snippets.
 
-### 4.7 Literal null hoặc giá trị vắng mặt
+### 4.7 Null or absent-value literals
 
-null thường biểu diễn việc không có giá trị hoặc một giá trị chưa được xác định:
+`null` usually represents the absence of a value or an undetermined value:
 
 ~~~text
 middle_name = null
 ~~~
 
-Nhưng null không nhất thiết đồng nghĩa với:
+However, `null` is not necessarily synonymous with:
 
-- Thuộc tính không xuất hiện trong tài liệu.
-- Chuỗi rỗng.
-- Số 0.
-- false.
-- Giá trị chưa được người dùng nhập.
-- Không áp dụng trong ngữ cảnh hiện tại.
+- An attribute omitted from the document.
+- An empty string.
+- The number `0`.
+- `false`.
+- A value not yet entered by the user.
+- Not applicable in the current context.
 
-DSL cần định nghĩa null có phải một literal riêng, kiểu nào cho phép null và các phép toán xử lý null ra sao.
+The DSL must define whether `null` is a distinct literal, which types allow null, and how operations handle null.
 
-Đặc biệt, cần phân biệt thuộc tính bị thiếu với thuộc tính có giá trị null nếu DSL dùng cho cấu hình hoặc dữ liệu JSON. Một cấu hình không khai báo timeout có thể yêu cầu dùng giá trị mặc định; timeout: null có thể mang nghĩa tắt timeout hoặc không xác định. Hai trường hợp chỉ giống nhau khi hợp đồng quy định như vậy.
+In particular, distinguish a missing property from a property set to `null` if the DSL is used for configuration or JSON-like data. A config omitting `timeout` may request the default value; `timeout: null` may mean disabling the timeout or leaving it unspecified. The two cases match only when the contract explicitly says so.
 
-### 4.8 Literal ngày, giờ và thời điểm
+### 4.8 Date, time, and instant literals
 
-Ngày lịch có thể viết theo ISO 8601:
+Calendar dates can be written in ISO 8601 format:
 
 ~~~text
 2026-12-31
 ~~~
 
-Thời điểm có timezone:
+Instants with timezone:
 
 ~~~text
 2026-12-31T23:59:59Z
 2026-12-31T23:59:59+07:00
 ~~~
 
-Ngày lịch (LocalDate), giờ địa phương (LocalTime), ngày giờ địa phương (LocalDateTime) và thời điểm tuyệt đối (Instant) là các kiểu khác nhau. Không nên gộp tất cả thành một chuỗi rồi để backend tự suy đoán.
+Calendar dates (`LocalDate`), local times (`LocalTime`), local date-times (`LocalDateTime`), and absolute instants (`Instant`) are different types. Do not lump all of them into a string and let the backend guess.
 
-Khi thiết kế literal thời gian, cần xác định:
+When designing temporal literals, determine:
 
-- Format được chấp nhận.
-- Có bắt buộc timezone không.
-- Độ chính xác phần giây.
-- Cách xử lý ngày không tồn tại, ví dụ ngày 30 của tháng 2.
-- Quy tắc khi chuyển đổi giữa local time và instant.
-- Múi giờ mặc định nếu được phép bỏ qua.
+- Accepted formats.
+- Whether timezone is mandatory.
+- Sub-second precision.
+- How nonexistent dates are handled, e.g., February 30.
+- Rules for converting between local time and instant.
+- Default timezone if omission is allowed.
 
-Với lịch nghiệp vụ như ngày hết hạn, có thể chỉ cần literal ngày. Với thời điểm sự kiện phân tán, nên yêu cầu timezone hoặc offset để tránh phụ thuộc môi trường.
+For business schedules like expiration dates, a date literal alone may suffice. For distributed event timestamps, require a timezone or offset to avoid environment dependence.
 
-### 4.9 Literal thời lượng
+### 4.9 Duration literals
 
-Thời lượng có thể được viết với đơn vị:
+Durations can be written with units:
 
 ~~~text
 30 seconds
@@ -241,13 +241,13 @@ Thời lượng có thể được viết với đơn vị:
 7 days
 ~~~
 
-Đơn vị giúp người đọc hiểu ý nghĩa và tránh nhầm giữa số 30 là giây, phút hay ngày. DSL cần định nghĩa danh sách đơn vị, cách viết số nhiều, quy tắc chuyển đổi và việc làm tròn.
+Units help readers understand meaning and avoid confusing whether `30` means seconds, minutes, or days. The DSL must define the unit list, plural spellings, conversion rules, and rounding.
 
-Không nên xem month và year là số ngày cố định nếu miền cần xử lý lịch. Một tháng lịch có độ dài thay đổi; một năm lịch cũng có thể có 365 hoặc 366 ngày. Hãy phân biệt Duration (khoảng thời gian đo được) với Period (khoảng thời gian theo lịch) nếu nghiệp vụ cần.
+Do not treat `month` and `year` as fixed numbers of days if the domain deals with calendars. Calendar months vary in length; calendar years can have 365 or 366 days. Distinguish `Duration` (a measured span of time) from `Period` (a calendar-based span) if the business requires it.
 
-### 4.10 Literal tiền tệ và phần trăm
+### 4.10 Currency and percentage literals
 
-Trong miền thương mại, literal có đơn vị thường rõ ràng hơn số trần:
+In commercial domains, literals with units are usually clearer than bare numbers:
 
 ~~~text
 2000000 VND
@@ -256,39 +256,39 @@ Trong miền thương mại, literal có đơn vị thường rõ ràng hơn s�
 0.15%
 ~~~
 
-DSL cần định nghĩa:
+The DSL needs to define:
 
-- Mã tiền tệ và danh sách mã hợp lệ.
-- Quy tắc số chữ số thập phân theo đơn vị tiền.
-- Có cho phép ký hiệu tiền tệ hay chỉ mã ISO không.
-- Phần trăm được lưu dưới dạng 10 hay 0.10.
-- Quy tắc làm tròn khi tính toán.
-- Có cho phép cộng hoặc so sánh hai giá trị khác đơn vị không.
+- Currency codes and the valid code list.
+- Decimal-digit rules per currency unit.
+- Whether currency symbols are permitted or only ISO codes.
+- Whether percentages are stored as `10` or `0.10`.
+- Rounding rules during calculations.
+- Whether adding or comparing values in different units is allowed.
 
-Không nên tự động so sánh 100 USD với 2.000.000 VND nếu chưa có quy tắc tỷ giá và thời điểm quy đổi. Kiểu Money nên giữ cả amount và currency.
+Do not automatically compare `100 USD` with `2,000,000 VND` without exchange-rate and conversion-time rules. A `Money` type should retain both amount and currency.
 
-### 4.11 Literal enum và trạng thái
+### 4.11 Enum and status literals
 
-Một miền có thể dùng tập giá trị hữu hạn:
+A domain may use a finite set of values:
 
 ~~~text
 status = ACTIVE
 member_tier = GOLD
 ~~~
 
-Các giá trị ACTIVE và GOLD có thể là enum literal hoặc identifier đã khai báo. Cần xác định:
+`ACTIVE` and `GOLD` may be enum literals or declared identifiers. Determine:
 
-- Danh sách giá trị hợp lệ.
-- Phân biệt chữ hoa chữ thường hay không.
-- Có cho phép alias không.
-- Cách xử lý giá trị đã bị ngừng hỗ trợ.
-- Cách mở rộng enum mà không phá vỡ file cũ.
+- The list of valid values.
+- Whether it is case-sensitive.
+- Whether aliases are allowed.
+- How deprecated values are handled.
+- How to extend enums without breaking old files.
 
-Nếu giá trị là một nhãn văn bản tùy ý, hãy dùng string literal. Nếu nó thuộc tập giá trị miền được kiểm soát, enum giúp phát hiện lỗi gõ sai và hỗ trợ tự động hoàn thành tốt hơn.
+If a value is an arbitrary text label, use a string literal. If it belongs to a controlled set of domain values, enums catch typos and enable better auto-completion.
 
-### 4.12 Literal collection và object
+### 4.12 Collection and object literals
 
-Một số DSL cho phép viết danh sách hoặc object trực tiếp:
+Some DSLs allow writing lists or objects directly:
 
 ~~~text
 supported_currencies = ["VND", "USD", "EUR"]
@@ -298,15 +298,15 @@ limits = {
 }
 ~~~
 
-Grammar cần xác định dấu phân cách, dấu phẩy cuối, khóa trùng, thứ tự phần tử và kiểu của từng phần tử. Nếu object có schema riêng, semantic analyzer cần kiểm tra khóa bắt buộc, khóa không được hỗ trợ và kiểu giá trị.
+The grammar must define delimiters, trailing commas, duplicate keys, element ordering, and element types. If an object has its own schema, the semantic analyzer must validate required keys, unsupported keys, and value types.
 
-Không nên cho phép collection hoặc object lồng sâu không giới hạn nếu DSL không cần. Giới hạn kích thước và độ sâu giúp tránh lỗi tài nguyên và giữ cấu trúc dễ đọc.
+Do not allow arbitrarily deep nested collections or objects if the DSL does not need them. Bounding size and depth avoids resource exhaustion and keeps structures readable.
 
-## 5. Cú pháp literal và quy tắc lexical
+## 5. Literal Syntax and Lexical Rules
 
-Lexer thường nhận diện literal thông qua pattern token. Parser sau đó sử dụng token để xây dựng AST.
+The lexer typically recognizes literals via token patterns. The parser then uses those tokens to build the AST.
 
-Một grammar giản lược có thể mô tả:
+A simplified grammar might look like:
 
 ~~~text
 literal
@@ -337,19 +337,19 @@ decimalLiteral
     ;
 ~~~
 
-Đây chỉ là grammar minh họa. Grammar thực tế phải xử lý xung đột token, dấu âm, exponent, escape và các literal có hậu tố đơn vị.
+This is only an illustrative grammar. Real grammars must handle token conflicts, negative signs, exponents, escapes, and unit-suffixed literals.
 
-### 5.1 Ưu tiên token dài nhất
+### 5.1 Longest-token priority
 
-Lexer thường cần áp dụng quy tắc longest match để nhận diện token dài nhất hợp lệ. Ví dụ, nếu DSL có toán tử >= và >, ký tự >= phải được nhận là một token thay vì hai token > và =.
+The lexer typically needs to apply the longest-match rule to recognize the longest valid token. For example, if the DSL has operators `>=` and `>`, the characters `>=` must be scanned as one token instead of two tokens `>` and `=`.
 
-Tương tự, nếu có literal ngày bắt đầu bằng chữ số và dấu gạch ngang, lexer cần phân biệt cú pháp ngày với phép trừ theo quy tắc grammar.
+Similarly, if there is a date literal starting with digits and hyphens, the lexer or parser must distinguish date syntax from subtraction according to grammar rules.
 
-### 5.2 Dấu âm là một phần literal hay toán tử?
+### 5.2 Is a negative sign part of the literal or an operator?
 
-Trong nhiều ngôn ngữ, -5 được phân tích thành toán tử unary minus áp dụng lên literal 5, thay vì một token số âm duy nhất. Hai cách đều có thể dùng, nhưng cần nhất quán.
+In many languages, `-5` is parsed as a unary minus operator applied to literal `5`, rather than a single negative-number token. Both approaches work, provided they are consistent.
 
-Nếu dấu âm là toán tử, grammar có thể biểu diễn:
+If the minus sign is an operator, the grammar can express:
 
 ~~~text
 unaryExpression
@@ -358,106 +358,106 @@ unaryExpression
     ;
 ~~~
 
-Điều này giúp xử lý biểu thức -a hoặc -(x + 1) thống nhất. Nếu DSL chỉ cho phép số âm ở dạng literal, có thể dùng token số có dấu nhưng sẽ hạn chế biểu thức.
+This handles `-a` or `-(x + 1)` uniformly. If the DSL only allows negative numbers as literals, a signed-number token can be used, though it restricts expressions.
 
-### 5.3 Phân biệt literal với dấu phân cách
+### 5.3 Distinguishing literals from delimiters
 
-Trong cú pháp số, dấu chấm hoặc dấu phẩy có thể mang nhiều ý nghĩa. DSL cần chọn một quy tắc ổn định:
+In numeric syntax, dots or commas can carry multiple meanings. The DSL must pick a stable rule:
 
-- Dấu chấm làm dấu thập phân.
-- Dấu phẩy phân tách phần tử collection hoặc đối số.
-- Dấu gạch dưới có thể phân tách nhóm chữ số nếu được hỗ trợ.
-- Không phụ thuộc locale của máy người dùng.
+- Dot as decimal separator.
+- Comma to separate collection elements or arguments.
+- Underscore optionally separating digit groups if supported.
+- Independent of the user's machine locale.
 
-Ví dụ, 1,234 có thể bị hiểu là một nghìn hai trăm ba mươi bốn hoặc hai giá trị 1 và 234. Tránh cú pháp mơ hồ bằng cách dùng dấu chấm thập phân và dấu phẩy phân cách theo một grammar rõ ràng.
+For example, `1,234` could be misread as one thousand two hundred thirty-four or two values `1` and `234`. Avoid ambiguous syntax by using dots for decimals and commas as delimiters under a clear grammar.
 
-## 6. Từ văn bản literal đến giá trị có kiểu
+## 6. From Literal Text to Typed Value
 
-Một literal thường đi qua các bước:
+A literal typically passes through these stages:
 
-1. Lexer nhận diện chuỗi ký tự và tạo token.
-2. Parser tạo node literal trong AST.
-3. Bộ chuyển đổi đọc biểu diễn văn bản và tạo giá trị tương ứng.
-4. Semantic analyzer xác nhận kiểu và ngữ cảnh sử dụng.
-5. IR hoặc mô hình miền lưu giá trị đã được chuẩn hóa.
-6. Interpreter hoặc backend sử dụng giá trị đó.
+1. The lexer recognizes the character sequence and emits a token.
+2. The parser builds a literal node in the AST.
+3. A converter reads the text representation and constructs the corresponding value.
+4. The semantic analyzer validates the type and usage context.
+5. The IR or domain model stores the normalized value.
+6. The interpreter or backend uses that value.
 
-Ví dụ với literal tiền:
+Example with a monetary literal:
 
 ~~~text
 minimum_order >= 2000000 VND
 ~~~
 
-Lexer có thể nhận 2000000 là NUMBER và VND là identifier hoặc UNIT token. Parser tạo một biểu thức có literal số kèm đơn vị. Semantic analyzer xác nhận VND là mã tiền hợp lệ và toán hạng bên trái có kiểu Money tương thích. Sau đó mô hình miền tạo Money(2000000, VND).
+The lexer may scan `2000000` as `NUMBER` and `VND` as an identifier or `UNIT` token. The parser builds an expression containing the numeric literal with its unit. The semantic analyzer verifies that `VND` is a valid currency code and the left-hand operand has a compatible `Money` type. Then the domain model constructs `Money(2000000, VND)`.
 
-Không nên để mỗi backend tự đọc lại văn bản 2000000 VND. Nếu Java backend và SQL backend tự diễn giải, chúng có thể dùng kiểu số hoặc cách quy đổi khác nhau. Hãy chuẩn hóa giá trị trước khi chuyển đến backend.
+Do not let every backend re-parse the raw text `2000000 VND`. If a Java backend and a SQL backend interpret it separately, they may use different numeric types or conversion rules. Normalize values before handing them off to backends.
 
-### 6.1 Giữ độ chính xác khi parse
+### 6.1 Preserving precision when parsing
 
-Nếu literal thập phân được dùng cho tiền hoặc tỷ lệ, tránh chuyển qua kiểu dấu phẩy động nhị phân quá sớm. Có thể giữ phần chữ số hoặc tạo BigDecimal từ chuỗi nguồn:
+If decimal literals represent money or rates, avoid converting through binary floating point too early. Retain digits or construct a `BigDecimal` from the source string:
 
 ~~~java
 BigDecimal amount = new BigDecimal("1234.56");
 ~~~
 
-Không nên tạo BigDecimal từ một double đã có sai số:
+Do not construct a `BigDecimal` from a `double` that already has representation error:
 
 ~~~java
 BigDecimal amount = new BigDecimal(1234.56);
 ~~~
 
-Hai cách có thể tạo kết quả khác nhau do biểu diễn nhị phân của double. Quy tắc này đặc biệt quan trọng khi literal được dùng trong điều kiện ngưỡng, tính tiền hoặc tỷ lệ.
+The two approaches can produce different results due to binary representation of `double`. This rule is especially important when literals appear in threshold conditions, billing, or rates.
 
-### 6.2 Kiểm tra kiểu theo ngữ cảnh
+### 6.2 Context-based type checking
 
-Một literal có thể hợp lệ về cú pháp nhưng không phù hợp với vị trí sử dụng:
+A literal can be syntactically valid yet inappropriate for its usage site:
 
 ~~~text
 minimum_order = "two million"
 ~~~
 
-Nếu minimum_order yêu cầu Money, string literal không hợp lệ dù chuỗi được viết đúng. Semantic analyzer cần báo lỗi kiểu thay vì để lỗi xuất hiện muộn trong backend.
+If `minimum_order` requires `Money`, a string literal is invalid even though the string itself is properly formed. The semantic analyzer must report a type error instead of letting the failure surface late in the backend.
 
-Các kiểm tra thường cần có:
+Common checks needed:
 
-- Kiểu literal có tương thích với thuộc tính hoặc tham số không?
-- Giá trị có nằm trong miền cho phép không?
-- Đơn vị có tương thích không?
-- Giá trị có cần chuyển đổi tường minh không?
-- Có thể suy luận kiểu mà không gây mơ hồ không?
+- Is the literal's type compatible with the property or parameter?
+- Is the value within the allowed range?
+- Is the unit compatible?
+- Does the value require explicit conversion?
+- Can the type be inferred unambiguously?
 
-### 6.3 Phân biệt lỗi cú pháp và lỗi giá trị
+### 6.3 Distinguishing syntax errors from value errors
 
-Ví dụ:
+Examples:
 
-- 12..5 có thể là lỗi cú pháp số.
-- 999999999999999999999999 có thể vượt giới hạn kiểu đích.
-- 2026-02-30 có dạng ngày nhưng là ngày không tồn tại.
-- 10 XYZ có thể đúng cấu trúc số kèm đơn vị nhưng XYZ không được hỗ trợ.
+- `12..5` may be a numeric syntax error.
+- `999999999999999999999999` may exceed target type bounds.
+- `2026-02-30` matches a date shape but is a nonexistent date.
+- `10 XYZ` may match the number-plus-unit structure, yet `XYZ` is unsupported.
 
-Nên tạo mã lỗi riêng cho từng nhóm. Người dùng cần biết họ phải sửa cách viết, chọn giá trị khác hay dùng đơn vị hợp lệ.
+Use distinct error codes for each category. Users need to know whether to fix their spelling, pick another value, or use a valid unit.
 
-## 7. Literal và kiểu dữ liệu miền
+## 7. Literals and Domain Data Types
 
-DSL nên dùng kiểu dữ liệu phản ánh ý nghĩa miền thay vì chỉ dựa vào kiểu nguyên thủy.
+A DSL should use data types that reflect domain meaning instead of relying only on primitives.
 
-Ví dụ:
+Examples:
 
-| Literal nguồn | Kiểu nguyên thủy có thể gặp | Kiểu miền phù hợp |
+| Source literal | Common primitive type | Appropriate domain type |
 |---|---|---|
-| 2000000 VND | Decimal hoặc integer | Money |
-| 10 percent | Decimal | Percentage hoặc Rate |
-| 2026-12-31 | String | LocalDate |
-| 30 minutes | Integer | Duration |
-| GOLD | String hoặc enum name | CustomerTier |
-| ACTIVE | String | AccountStatus |
-| null | null reference | Optional/nullable type theo ngữ nghĩa |
+| `2000000 VND` | Decimal or integer | `Money` |
+| `10 percent` | Decimal | `Percentage` or `Rate` |
+| `2026-12-31` | String | `LocalDate` |
+| `30 minutes` | Integer | `Duration` |
+| `GOLD` | String or enum name | `CustomerTier` |
+| `ACTIVE` | String | `AccountStatus` |
+| `null` | null reference | Optional/nullable type per semantics |
 
-Kiểu miền giúp giới hạn phép toán hợp lệ. Ví dụ, cộng hai Money cùng currency có thể hợp lệ; cộng Money với Duration không có ý nghĩa. So sánh hai LocalDate có thể hợp lệ; cộng hai ngày có thể không hợp lệ nếu DSL chưa định nghĩa phép toán.
+Domain types restrict valid operations. For example, adding two `Money` values of the same currency is valid; adding `Money` and `Duration` makes no sense. Comparing two `LocalDate` values is valid; adding two dates may be invalid unless the DSL defines an operation.
 
-### 7.1 Chuyển đổi tường minh
+### 7.1 Explicit conversions
 
-Nếu người dùng cần chuyển kiểu, nên cung cấp cú pháp rõ:
+If users need type conversions, provide explicit syntax:
 
 ~~~text
 parse_date("2026-12-31")
@@ -465,11 +465,11 @@ to_money(2000000, VND)
 percent(10)
 ~~~
 
-Không nên tự chuyển mọi string thành số hoặc ngày dựa trên nội dung. Chuyển đổi ngầm có thể khiến một chuỗi mã như "0012" bị hiểu thành số 12, hoặc một ngày bị diễn giải theo locale khác.
+Do not automatically convert every string into a number or date based on content. Implicit conversions can turn a code string like `"0012"` into number `12`, or interpret a date under a different locale.
 
-### 7.2 Literal có đơn vị
+### 7.2 Literals with units
 
-Một giá trị có đơn vị có thể được xem là một literal ghép:
+A value with a unit can be viewed as a compound literal:
 
 ~~~text
 distance = 5 km
@@ -478,19 +478,19 @@ discount = 10 percent
 price = 100 USD
 ~~~
 
-DSL cần xác định:
+The DSL must specify:
 
-- Danh sách đơn vị được hỗ trợ.
-- Đơn vị chuẩn nội bộ.
-- Quy tắc chuyển đổi và độ chính xác.
-- Đơn vị có thể bỏ qua trong trường hợp nào.
-- Có cho phép cộng hoặc so sánh khác đơn vị không.
+- Supported unit list.
+- Internal canonical unit.
+- Conversion rules and precision.
+- Cases where units can be omitted.
+- Whether adding or comparing across different units is allowed.
 
-Đơn vị nên được xử lý ở lớp ngữ nghĩa hoặc kiểu miền, không nên chỉ xóa hậu tố rồi dùng số trần.
+Units should be handled at the semantic or domain-type layer, rather than simply stripping suffixes and working with bare numbers.
 
-## 8. Chuẩn hóa và tuần tự hóa literal
+## 8. Canonicalization and Serialization of Literals
 
-Một giá trị có thể có nhiều cách viết tương đương:
+One value can have multiple equivalent spellings:
 
 ~~~text
 1000
@@ -498,25 +498,25 @@ Một giá trị có thể có nhiều cách viết tương đương:
 1000.0
 ~~~
 
-Tùy kiểu và quy tắc, các cách viết trên có thể biểu diễn cùng một giá trị hoặc khác nhau về scale. DSL cần quyết định khi nào chúng tương đương.
+Depending on types and rules, those spellings may represent the exact same value or differ in scale. The DSL needs to decide when they are equivalent.
 
-**Canonical form** là cách biểu diễn chuẩn để lưu, so sánh hoặc sinh đầu ra. Ví dụ, một ngày có thể luôn được xuất theo YYYY-MM-DD; một thời điểm có thể được chuẩn hóa thành UTC; một mã enum có thể được xuất bằng chữ hoa.
+A **canonical form** is the standard representation used for storage, comparison, or output generation. For example, a date may always be emitted as `YYYY-MM-DD`; an instant may be normalized to UTC; an enum code may be emitted in uppercase.
 
-Chuẩn hóa cần giữ nguyên ý nghĩa:
+Normalization must preserve meaning:
 
-- Không bỏ số 0 đầu nếu giá trị là mã định danh.
-- Không đổi currency nếu chưa có quy tắc quy đổi.
-- Không làm tròn decimal nếu nghiệp vụ yêu cầu giữ scale.
-- Không thay đổi timezone mà không giữ đúng instant.
-- Không chuẩn hóa chuỗi theo cách làm mất ký tự có ý nghĩa.
+- Do not strip leading zeros if the value is an identifier code.
+- Do not change currency without conversion rules.
+- Do not round decimals if business rules require preserving scale.
+- Do not change timezone without preserving the exact instant.
+- Do not normalize strings in ways that drop meaningful characters.
 
-Nếu DSL hỗ trợ serialize và deserialize, cần kiểm tra round-trip: parse nguồn, serialize mô hình, parse lại và xác nhận giá trị cũng như ngữ nghĩa không thay đổi.
+If the DSL supports serialization and deserialization, test round-trip behavior: parse source, serialize the model, re-parse, and verify that both values and semantics remain unchanged.
 
-## 9. Literal trong các ngữ cảnh khác nhau
+## 9. Literals in Different Contexts
 
-Cùng một cách viết có thể mang ý nghĩa khác nhau tùy vị trí, nhưng nên tránh sự mơ hồ không cần thiết.
+The same spelling can carry different meanings depending on location, though unnecessary ambiguity should be avoided.
 
-Ví dụ:
+Example:
 
 ~~~text
 retry_count = 3
@@ -525,42 +525,42 @@ discount = 3 percent
 status = 3
 ~~~
 
-Ba giá trị đầu có thể có kiểu integer, duration và percentage; giá trị cuối có thể không hợp lệ nếu status yêu cầu enum. Nếu DSL chỉ dùng số trần, người đọc không biết 3 biểu thị đơn vị nào.
+The first three values may have types integer, duration, and percentage; the last may be invalid if `status` requires an enum. If the DSL uses bare numbers only, readers cannot tell which unit `3` denotes.
 
-Một literal string cũng có thể là tên hiển thị, mã định danh, pattern hoặc nội dung template. Cần tránh để cùng một kiểu string mang quá nhiều ý nghĩa ngầm.
+A string literal could also be a display name, code, pattern, or template content. Avoid letting the same string type carry too many implicit meanings.
 
-Nếu ngữ cảnh quyết định kiểu, tài liệu phải nêu rõ. Ví dụ, trong trường minimum_order, literal số có thể được hiểu là VND theo mặc định. Tuy nhiên, mặc định theo ngữ cảnh có thể gây bất ngờ khi cùng một literal xuất hiện ở nơi khác. Với giá trị quan trọng, cú pháp có đơn vị tường minh thường an toàn hơn.
+If context determines type, the documentation must state it explicitly. For instance, in the `minimum_order` field, a numeric literal might default to `VND`. However, context-based defaults can surprise users when the same literal appears elsewhere. For critical values, explicit unit syntax is usually safer.
 
-## 10. Locale, Unicode và ký tự đặc biệt
+## 10. Locale, Unicode, and Special Characters
 
-Literal có thể chứa ngôn ngữ tự nhiên, ký tự có dấu, emoji hoặc ký tự ngoài ASCII. Lexer và parser cần xử lý Unicode nhất quán.
+Literals can contain natural language, accented characters, emoji, or non-ASCII characters. The lexer and parser must handle Unicode consistently.
 
-Một số điểm cần quyết định:
+Decisions required:
 
-- Encoding của file nguồn, thường nên là UTF-8.
-- Có chuẩn hóa Unicode NFC hay không.
-- Identifier có cho phép ký tự Unicode không.
-- String literal có giữ nguyên dạng Unicode hay escape.
-- Cách tính độ dài chuỗi: byte, code point hay UTF-16 code unit.
-- Có cấm ký tự điều khiển hoặc ký tự vô hình không.
+- Source file encoding, usually UTF-8.
+- Whether Unicode NFC normalization applies.
+- Whether identifiers allow Unicode characters.
+- Whether string literals preserve raw Unicode or escapes.
+- How string length is measured: bytes, code points, or UTF-16 code units.
+- Whether control characters or invisible characters are forbidden.
 
-Không nên tự động lowercase hoặc normalize mọi chuỗi. Tên hiển thị và nội dung văn bản có thể phân biệt chữ hoa chữ thường hoặc cần giữ nguyên chính tả.
+Do not automatically lowercase or normalize every string. Display names and text content may be case-sensitive or require preserving exact spelling.
 
-Đối với identifier và enum, quy tắc chuẩn hóa có thể chặt hơn string literal. Cần tránh hai tên nhìn giống nhau nhưng khác code point khiến người dùng khó phát hiện.
+For identifiers and enums, normalization rules can be stricter than for string literals. Prevent two visually identical names with different code points from slipping past users unnoticed.
 
-## 11. Literal trong grammar và parser
+## 11. Literals in Grammar and Parser
 
-Khi định nghĩa grammar, cần xác định literal có thể xuất hiện ở đâu:
+When defining a grammar, determine where literals can appear:
 
-- Vế phải của phép gán.
-- Đối số hàm.
-- Phần tử của list.
-- Giá trị thuộc tính object.
-- Điều kiện so sánh.
-- Giá trị mặc định.
-- Nhãn hoặc metadata.
+- Right-hand side of an assignment.
+- Function arguments.
+- List elements.
+- Object property values.
+- Comparison conditions.
+- Default values.
+- Labels or metadata.
 
-Một grammar đơn giản:
+A simple grammar:
 
 ~~~text
 expression
@@ -580,146 +580,146 @@ literal
     ;
 ~~~
 
-Grammar thật cần xử lý precedence, associativity và các token có thể trùng dạng. Ví dụ, dấu trừ vừa là unary operator vừa là binary operator; dấu ngoặc kép có thể mở string; từ khóa true có thể không được phép làm identifier.
+Real grammars must address precedence, associativity, and overlapping token forms. For example, a minus sign is both a unary and binary operator; quotes open strings; the keyword `true` may not be allowed as an identifier.
 
-### 11.1 Vị trí nguồn và diagnostics
+### 11.1 Source locations and diagnostics
 
-AST nên giữ vị trí bắt đầu và kết thúc của literal trong file nguồn. Khi giá trị vượt giới hạn hoặc không hợp kiểu, thông báo có thể chỉ ra chính xác literal cần sửa.
+The AST should retain the start and end positions of a literal in the source file. When a value exceeds bounds or mismatches types, messages can pinpoint the exact literal to fix.
 
-Ví dụ:
+Example:
 
 ~~~text
 minimum_order = 999999999999999999999999999999 VND
 ~~~
 
-Diagnostic tốt có thể nêu rằng giá trị vượt giới hạn được hỗ trợ và chỉ vị trí của con số, thay vì chỉ báo lỗi parse chung.
+A good diagnostic can state that the value exceeds supported bounds and highlight the number's location, rather than emitting a generic parse error.
 
-### 11.2 Không dùng parser theo kiểu đoán nội dung
+### 11.2 Avoid content-guessing parsers
 
-Tránh cách tiếp cận đọc mọi token thành string rồi thử parse theo thứ tự integer, decimal, date hoặc enum. Cách đoán này dễ tạo kết quả không ổn định khi một giá trị hợp lệ ở nhiều kiểu.
+Avoid reading every token as a string and trying to parse it sequentially as integer, decimal, date, or enum. Guessing produces unstable results when a value matches multiple types.
 
-Hãy để grammar xác định dạng literal, sau đó semantic analyzer xác định kiểu và tính hợp lệ theo ngữ cảnh.
+Let the grammar identify the literal's form, then let the semantic analyzer verify type and contextual validity.
 
-## 12. Kiểm thử literal
+## 12. Testing Literals
 
-Mỗi nhóm literal cần có test cho cú pháp hợp lệ, cú pháp không hợp lệ, kiểu dữ liệu và giá trị biên.
+Each literal category needs tests for valid syntax, invalid syntax, data types, and boundary values.
 
-### 12.1 Kiểm thử số
+### 12.1 Testing numbers
 
-Các trường hợp cần xem xét:
+Cases to consider:
 
-- Số 0 và số âm.
-- Số nguyên lớn nhất và vượt giới hạn.
-- Số thập phân với nhiều chữ số.
-- Exponent nếu được hỗ trợ.
-- Dấu phân cách sai vị trí.
-- Số có dấu thập phân nhưng thiếu phần nguyên hoặc phần lẻ.
-- Giá trị có scale vượt giới hạn.
+- Zero and negative numbers.
+- Maximum integer and out-of-bounds values.
+- Decimals with many digits.
+- Exponents if supported.
+- Misplaced separators.
+- Numbers with a decimal point missing the integer or fractional part.
+- Values with scale exceeding limits.
 
-### 12.2 Kiểm thử chuỗi
+### 12.2 Testing strings
 
-- Chuỗi rỗng.
-- Dấu nháy bên trong chuỗi.
-- Escape hợp lệ và không hợp lệ.
-- Unicode và ký tự có dấu.
-- Chuỗi nhiều dòng.
-- Ký tự điều khiển.
-- Chuỗi dài vượt giới hạn.
+- Empty strings.
+- Quotes inside strings.
+- Valid and invalid escapes.
+- Unicode and accented characters.
+- Multiline strings.
+- Control characters.
+- Strings exceeding length limits.
 
-### 12.3 Kiểm thử ngày giờ và đơn vị
+### 12.3 Testing dates, times, and units
 
-- Ngày hợp lệ và ngày không tồn tại.
-- Timestamp có Z hoặc offset.
-- Thiếu timezone khi timezone bắt buộc.
-- Thời lượng bằng 0 hoặc âm.
-- Đơn vị không hỗ trợ.
-- Chuyển đổi đơn vị có phần lẻ.
-- Ranh giới ngày bắt đầu và ngày kết thúc.
+- Valid dates and nonexistent dates.
+- Timestamps with `Z` or offsets.
+- Missing timezone when timezone is mandatory.
+- Zero or negative durations.
+- Unsupported units.
+- Unit conversions with fractional parts.
+- Start-date and end-date boundaries.
 
-### 12.4 Kiểm thử null và enum
+### 12.4 Testing null and enums
 
-- null tại vị trí cho phép và không cho phép.
-- Thuộc tính bị thiếu so với thuộc tính có null.
-- Enum đúng và sai chính tả.
-- Khác biệt chữ hoa chữ thường.
-- Enum cũ đã bị deprecate.
+- `null` in allowed and disallowed positions.
+- Missing property versus property set to `null`.
+- Correct and misspelled enums.
+- Case differences.
+- Deprecated enum values.
 
-### 12.5 Kiểm thử round-trip
+### 12.5 Round-trip testing
 
-Nếu DSL có formatter hoặc serializer:
+If the DSL has a formatter or serializer:
 
-1. Parse literal thành giá trị có kiểu.
-2. Serialize giá trị thành dạng chuẩn.
-3. Parse lại dạng chuẩn.
-4. So sánh kiểu và giá trị.
-5. Kiểm tra ngữ nghĩa không thay đổi.
+1. Parse the literal into a typed value.
+2. Serialize the value into canonical form.
+3. Re-parse the canonical form.
+4. Compare types and values.
+5. Verify semantics remain unchanged.
 
-Không nhất thiết chuỗi nguồn phải giống hệt sau round-trip, vì formatter có thể chuẩn hóa khoảng trắng hoặc dấu nháy. Điều cần giữ là giá trị và ý nghĩa.
+The source string does not have to remain character-for-character identical after a round trip, because the formatter may normalize whitespace or quotes. What must be preserved are the value and meaning.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-### Dùng string cho mọi thứ
+### Using strings for everything
 
-Nếu mọi literal đều trở thành String, lỗi kiểu chỉ xuất hiện muộn và backend phải tự chuyển đổi.
+If every literal becomes a `String`, type errors surface late and backends must perform conversions themselves.
 
-**Cách xử lý:** định nghĩa kiểu literal rõ ràng và thực hiện type checking trước khi thực thi.
+**Solution:** define explicit literal types and run type checking before execution.
 
-### Dùng số thực cho tiền
+### Using floating-point numbers for money
 
-Binary floating point có thể gây sai số trong phép tính và so sánh ngưỡng.
+Binary floating point can introduce errors in calculations and threshold comparisons.
 
-**Cách xử lý:** dùng Decimal hoặc Money với độ chính xác và quy tắc làm tròn được xác định.
+**Solution:** use `Decimal` or `Money` with well-defined precision and rounding rules.
 
-### Phụ thuộc locale của máy
+### Depending on machine locale
 
-Một file có thể parse khác nhau trên máy dùng dấu phẩy thập phân và máy dùng dấu chấm.
+A file can parse differently on a machine using decimal commas versus decimal dots.
 
-**Cách xử lý:** quy định format cố định, độc lập locale, và chỉ chuyển đổi ở giao diện nhập/xuất nếu cần.
+**Solution:** mandate a fixed, locale-independent format, converting only at input/output UI boundaries if needed.
 
-### Không phân biệt null và missing
+### Failing to distinguish null and missing
 
-Hai trạng thái có thể mang ý nghĩa khác nhau trong cấu hình và dữ liệu.
+The two states can carry different meanings in configuration and data.
 
-**Cách xử lý:** định nghĩa riêng cách biểu diễn thuộc tính vắng mặt và literal null.
+**Solution:** define separate representations for an absent property and the `null` literal.
 
-### Cho phép quá nhiều dạng viết tương đương
+### Allowing too many equivalent spellings
 
-Nhiều kiểu dấu nháy, Boolean, số và đơn vị làm tăng độ phức tạp của parser và tài liệu.
+Multiple quote styles, Boolean spellings, numbers, and units inflate parser and documentation complexity.
 
-**Cách xử lý:** chọn một dạng mặc định, chỉ hỗ trợ alias khi có nhu cầu thực tế.
+**Solution:** pick one default form and support aliases only when genuinely needed.
 
-### Tự suy đoán kiểu theo nội dung
+### Inferring types by guessing content
 
-Chuỗi "0012" có thể bị biến thành số 12; chuỗi "2026-01-01" có thể bị hiểu thành ngày dù người dùng chỉ muốn văn bản.
+The string `"0012"` might turn into number `12`; `"2026-01-01"` might be treated as a date even when the user wanted plain text.
 
-**Cách xử lý:** dùng dấu nháy, hậu tố đơn vị hoặc cú pháp typed literal rõ ràng.
+**Solution:** use quotes, unit suffixes, or explicit typed-literal syntax.
 
-### Để backend tự diễn giải literal
+### Leaving backends to interpret literals
 
-Java và SQL có thể xử lý số, null và thời gian khác nhau.
+Java and SQL can handle numbers, nulls, and dates/times differently.
 
-**Cách xử lý:** parse và chuẩn hóa thành giá trị có kiểu trước khi chuyển sang backend.
+**Solution:** parse and normalize into typed values before passing to backends.
 
-## 14. Quy trình thiết kế literal cho một DSL
+## 14. Process for Designing Literals in a DSL
 
-Có thể thực hiện theo các bước:
+Follow these steps:
 
-1. **Thu thập ví dụ miền:** tìm các giá trị người dùng thường khai báo, so sánh hoặc truyền vào thao tác.
-2. **Nhóm theo ý nghĩa:** phân biệt số, văn bản, Boolean, thời gian, đơn vị, enum và cấu trúc dữ liệu.
-3. **Chọn kiểu miền:** xác định kiểu dữ liệu phản ánh ý nghĩa, chẳng hạn Money, Percentage, LocalDate hoặc Duration.
-4. **Thiết kế cú pháp:** quy định dấu nháy, dấu phân cách, hậu tố đơn vị và format ngày giờ.
-5. **Định nghĩa giới hạn:** giá trị tối đa, độ chính xác, độ dài, độ sâu và tập giá trị hợp lệ.
-6. **Định nghĩa ngữ nghĩa:** null, chuyển đổi, làm tròn, timezone và phép toán được phép.
-7. **Thiết kế diagnostics:** chỉ rõ lỗi cú pháp, lỗi kiểu và lỗi giá trị.
-8. **Kiểm thử parser và kiểu:** dùng ví dụ hợp lệ, không hợp lệ và trường hợp biên.
-9. **Chuẩn hóa đầu ra:** xác định canonical form nếu DSL cần serialize hoặc so sánh phiên bản.
-10. **Tài liệu hóa:** đưa ví dụ rõ ràng để người dùng biết cách viết và giới hạn.
+1. **Collect domain examples:** find values users regularly declare, compare, or pass into operations.
+2. **Group by meaning:** distinguish numbers, text, Booleans, temporals, units, enums, and data structures.
+3. **Choose domain types:** pick types reflecting meaning, such as `Money`, `Percentage`, `LocalDate`, or `Duration`.
+4. **Design syntax:** specify quotes, separators, unit suffixes, and date-time formats.
+5. **Define bounds:** maximum values, precision, length, depth, and valid value sets.
+6. **Define semantics:** `null`, conversions, rounding, timezones, and permitted operations.
+7. **Design diagnostics:** clearly distinguish syntax, type, and value errors.
+8. **Test parser and types:** use valid, invalid, and edge-case examples.
+9. **Canonicalize output:** specify canonical forms if the DSL needs serialization or version comparison.
+10. **Document:** provide clear examples so users know how to write literals and their limits.
 
-Không cần hỗ trợ mọi loại literal ngay từ đầu. Hãy bắt đầu với các kiểu mà miền thực sự cần và mở rộng khi có ví dụ chứng minh nhu cầu.
+There is no need to support every literal kind from day one. Start with the types the domain genuinely needs and expand when concrete examples prove the need.
 
-## 15. Ví dụ tổng hợp
+## 15. Comprehensive Example
 
-Giả sử DSL mô tả chính sách khuyến mãi:
+Suppose a DSL describes promotion policies:
 
 ~~~text
 promotion "Gold member"
@@ -733,43 +733,43 @@ promotion "Gold member"
   description "Applies to verified gold members"
 ~~~
 
-Một cách phân tích có thể là:
+A possible analysis:
 
-| Nguồn | Loại literal | Kiểu miền dự kiến | Kiểm tra |
+| Source | Literal kind | Expected domain type | Checks |
 |---|---|---|---|
-| "Gold member" | String | PromotionName | Không rỗng, giới hạn độ dài |
-| true | Boolean | Boolean | Chỉ true hoặc false |
-| GOLD | Enum literal | CustomerTier | Phải thuộc tập hạng được hỗ trợ |
-| 2000000 VND | Number + unit | Money | Giá trị không âm, currency hợp lệ |
-| 10 percent | Number + unit | Percentage | Nằm trong miền cho phép |
-| 2026-12-01 | Date | LocalDate | Ngày lịch hợp lệ |
-| 2026-12-31 | Date | LocalDate | Không trước ngày bắt đầu |
-| 1000 | Integer | PositiveCount | Phải lớn hơn 0 |
-| "Applies to..." | String | Description | Quy tắc độ dài và ký tự |
+| `"Gold member"` | String | `PromotionName` | Non-empty, length limit |
+| `true` | Boolean | `Boolean` | Only `true` or `false` |
+| `GOLD` | Enum literal | `CustomerTier` | Must belong to supported tier set |
+| `2000000 VND` | Number + unit | `Money` | Non-negative value, valid currency |
+| `10 percent` | Number + unit | `Percentage` | Within allowed range |
+| `2026-12-01` | Date | `LocalDate` | Valid calendar date |
+| `2026-12-31` | Date | `LocalDate` | Not before start date |
+| `1000` | Integer | `PositiveCount` | Must be greater than `0` |
+| `"Applies to..."` | String | `Description` | Length and character rules |
 
-Sau khi parse, semantic analyzer còn cần kiểm tra quan hệ giữa các giá trị:
+After parsing, the semantic analyzer also checks relationships across values:
 
-- Ngày kết thúc không trước ngày bắt đầu.
-- Phần trăm giảm nằm trong giới hạn chính sách.
-- Hạng thành viên được định nghĩa.
-- Đơn vị tiền phù hợp với chiến dịch.
-- Số lượt sử dụng tối đa có ý nghĩa với loại chương trình.
+- End date is not before start date.
+- Discount percentage falls within policy limits.
+- Member tier is defined.
+- Currency matches the campaign.
+- Maximum uses makes sense for the promotion kind.
 
-Như vậy, literal không chỉ là token. Nó là đầu vào cho hệ thống kiểu và các quy tắc miền.
+Thus, a literal is not merely a token. It is an input to the type system and domain rules.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Phân biệt literal, identifier và expression.
-2. Vì sao một chuỗi ký tự trông giống ngày chưa chắc đã là literal ngày?
-3. Nêu các loại literal thường gặp trong DSL.
-4. Vì sao cần phân biệt null với thuộc tính bị thiếu?
-5. Những vấn đề nào cần được quy định khi hỗ trợ string escape?
-6. Vì sao không nên dùng double cho literal tiền tệ?
-7. Khi nào nên dùng enum literal thay cho string?
-8. Literal có đơn vị giúp tránh nhầm lẫn như thế nào?
-9. Phân biệt lỗi cú pháp, lỗi kiểu và lỗi giá trị.
-10. Vì sao cần chuẩn hóa literal trước khi chuyển đến nhiều backend?
-11. Round-trip test xác nhận điều gì?
-12. Làm thế nào để thiết kế literal ngày giờ không phụ thuộc timezone mặc định của máy?
+1. Distinguish between a literal, an identifier, and an expression.
+2. Why might a character sequence resembling a date not be a date literal?
+3. List common literal categories in DSLs.
+4. Why is it important to distinguish `null` from a missing property?
+5. What issues need specification when supporting string escapes?
+6. Why should `double` not be used for monetary literals?
+7. When should an enum literal be used instead of a string?
+8. How do literals with units help prevent confusion?
+9. Distinguish syntax errors, type errors, and value errors.
+10. Why should literals be normalized before handing them to multiple backends?
+11. What does a round-trip test verify?
+12. How do you design date-time literals that do not depend on the machine's default timezone?
 
-Khi thiết kế từ vựng DSL, hãy chọn literal theo ý nghĩa của miền, xác định kiểu và giới hạn ngay từ đầu, rồi kiểm tra chúng qua parser, semantic analyzer và backend. Một literal được định nghĩa rõ giúp mô tả dễ đọc, giảm chuyển đổi ngầm và giữ cùng một ý nghĩa trong toàn bộ hệ thống.
+When designing a DSL lexicon, choose literals according to domain meaning, define types and limits upfront, and validate them across the parser, semantic analyzer, and backend. A well-defined literal keeps specifications readable, minimizes implicit conversions, and preserves a single meaning across the entire system.

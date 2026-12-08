@@ -1,96 +1,96 @@
-# Xử lý sự kiện theo thứ tự và quy tắc khi cùng thời điểm
+# Processing Events in Order and Tie-Breaking Rules
 
-Nhiều bài toán thuật toán không xử lý một dãy giá trị độc lập, mà xử lý **các sự kiện (events)** xảy ra theo thời gian hoặc theo một tọa độ: cuộc họp bắt đầu/kết thúc, xe vào/ra bãi, khách đến/rời quầy, các đoạn trên trục số bắt đầu/kết thúc, giao dịch được thêm/xóa hoặc truy vấn trạng thái tại một mốc. Một kỹ thuật phổ biến là **biến đổi dữ liệu thành các sự kiện, sắp theo thứ tự rồi quét từ trái sang phải (sweep line)**.
+Many algorithmic problems do not process an array of independent values, but rather **events** occurring over time or along a coordinate axis: meetings starting/ending, cars entering/leaving a lot, customers arriving/departing, intervals on a number line beginning/ending, transactions being added/removed, or state queries at a point in time. A common technique is **transforming data into events, sorting them in order, and sweeping from left to right (sweep line)**.
 
-Điểm khó không chỉ là “sắp theo thời điểm tăng dần”. **Nhiều sự kiện có thể mang cùng thời điểm**, và kết quả có thể thay đổi nếu xử lý START trước END, END trước START hay QUERY ở giữa. Vì vậy, **quy tắc phá hòa (tie-breaking rule)** phải được rút ra từ **đặc tả thời gian và ý nghĩa trạng thái**, không được chọn tùy tiện.
+The tricky part is not merely "sorting by ascending timestamp." **Multiple events can share the exact same timestamp**, and the answer can change depending on whether `START` is processed before `END`, `END` before `START`, or `QUERY` in between. Therefore, the **tie-breaking rule** must be derived from **the time specification and state semantics**, never chosen arbitrarily.
 
-Bài học giải thích cách xây dựng sự kiện, quy tắc tại mốc trùng, bất biến quét, cách xử lý theo nhóm cùng thời điểm, tính đúng đắn, độ phức tạp và chương trình Java 17+ có thể biên dịch/chạy. Ví dụ chủ đạo là **số khoảng hoạt động đồng thời lớn nhất**; mô hình này cũng là nền tảng của bài toán số phòng họp tối thiểu và nhiều bài xử lý khoảng.
+This lesson explains how to model events, tie-breaking rules at equal timestamps, sweep invariants, timestamp-group batching, correctness, complexity, and a compilable/runnable Java 17+ program. The flagship example is **maximum number of concurrently active intervals**, which also underpins minimum meeting rooms and many interval-processing problems.
 
-## 1. Mô hình sự kiện gồm những gì?
+## 1. What Makes Up an Event Model?
 
-Một sự kiện thường có ít nhất:
+An event typically contains at least:
 
-- **`time`**: thời điểm hoặc tọa độ xảy ra.
-- **`kind`**: loại sự kiện, chẳng hạn `START`, `END`, `QUERY`.
-- **`payload`** (khi cần): mã đối tượng, số lượng thay đổi, giá trị truy vấn hoặc một trường dữ liệu nghiệp vụ.
-- **`sequence`** (khi cần): vị trí xuất hiện ban đầu để xử lý các sự kiện mà thứ tự ghi nhận cũng có ý nghĩa.
+- **`time`**: timestamp or coordinate at which it occurs.
+- **`kind`**: event type, such as `START`, `END`, `QUERY`.
+- **`payload`** (when needed): object ID, delta amount, query value, or domain field.
+- **`sequence`** (when needed): original appearance index for events whose recording order matters.
 
-Ví dụ cho một cuộc họp `[2,5)`:
+Example for a meeting `[2,5)`:
 
 ```text
 (time=2, kind=START, id=A)
 (time=5, kind=END,   id=A)
 ```
 
-Sau khi biến đổi `n` khoảng thành các sự kiện bắt đầu/kết thúc, có tối đa **`2n` sự kiện**. Nếu dùng danh sách để sắp theo thời điểm, ta có thể tính số khoảng đang hoạt động bằng cách tăng bộ đếm khi gặp `START`, giảm khi gặp `END`. Nhưng trước khi viết comparator, phải xác định chính xác **“đang hoạt động tại t”** nghĩa là gì.
+After converting `n` intervals into start/end events, there are at most **`2n` events**. Using a list sorted by time, we can compute active interval counts by incrementing a counter on `START` and decrementing on `END`. Yet before writing the comparator, we must define precisely what **"active at `t`"** means.
 
-## 2. Quy ước khoảng nửa mở và khoảng đóng
+## 2. Half-Open vs. Closed Interval Conventions
 
-Hai quy ước được dùng nhiều nhất là:
+The two most common conventions are:
 
-| Quy ước | Ký hiệu | Hoạt động tại thời điểm `t` khi nào? | Ý nghĩa tại cận kết thúc |
+| Convention | Notation | When is it active at time `t`? | Meaning at the end boundary |
 | --- | --- | --- | --- |
-| **Nửa mở** (đầu gồm, cuối không gồm) | `[start, end)` | `start ≤ t < end` | Tại `t=end`, khoảng **không còn** hoạt động. |
-| **Đóng** (gồm cả hai cận) | `[start, end]` | `start ≤ t ≤ end` | Tại `t=end`, khoảng **vẫn còn** hoạt động. |
+| **Half-open** (start included, end excluded) | `[start, end)` | `start ≤ t < end` | At `t=end`, the interval is **no longer** active. |
+| **Closed** (both bounds included) | `[start, end]` | `start ≤ t ≤ end` | At `t=end`, the interval is **still** active. |
 
-Xét hai cuộc họp `A=[1,3)` và `B=[3,5)`. Tại đúng `t=3`, `A` đã kết thúc còn `B` vừa bắt đầu, nên chỉ cần **một phòng** nếu phòng được tái sử dụng ngay khi cuộc họp trước kết thúc. Trái lại, với hai khoảng đóng `A=[1,3]`, `B=[3,5]`, cả hai cùng chứa thời điểm 3 theo nghĩa toán học; số khoảng đồng thời tại mốc đó là **2**.
+Consider two meetings `A=[1,3)` and `B=[3,5)`. Right at `t=3`, `A` has ended while `B` has just begun, so only **one room** is needed if a room can be reused immediately once the prior meeting finishes. By contrast, with two closed intervals `A=[1,3]` and `B=[3,5]`, both mathematically contain point `3`; the concurrent count at that timestamp is **2**.
 
 ```text
-Nửa mở [start,end):
-A: 1 ------- 3)          A không hoạt động tại 3
+Half-open [start,end):
+A: 1 ------- 3)          A is not active at 3
 B:           [3 ------- 5)
-active tại t=3: 1
+active at t=3: 1
 
-Đóng [start,end]:
-A: [1 ------- 3]         A có mặt tại 3
+Closed [start,end]:
+A: [1 ------- 3]         A is present at 3
 B:           [3 ------- 5]
-active tại t=3: 2
+active at t=3: 2
 ```
 
-**Khoảng có độ dài 0 cần xét riêng.** Trong quy ước nửa mở, `[3,3)` là **rỗng**, không hoạt động ở bất kỳ thời điểm nào; trong mô hình quét, nên **bỏ qua** cả cặp START/END của khoảng ấy. Với quy ước đóng, `[3,3]` là **một điểm**, hoạt động đúng tại `t=3`.
+**Zero-length intervals need special care.** Under half-open rules, `[3,3)` is **empty**, active at no time; in a sweep model, **skip** both `START` and `END` for it. Under closed rules, `[3,3]` is **a single point**, active right at `t=3`.
 
-Nếu một đề bài dùng mốc thời gian nguyên mà cho “kết thúc tại phút 3”, đừng tự đoán mốc 3 có được tính hay không. Quy tắc phụ thuộc định nghĩa của bài toán, không phụ thuộc việc mốc được biểu diễn bằng `int`, `long` hay thời gian lịch.
+If a problem uses integer timestamps and says "ends at minute 3," never guess whether minute 3 is included. The rule depends on the problem definition, not on whether timestamps are represented as `int`, `long`, or calendar times.
 
-## 3. Quy tắc khi các sự kiện cùng thời điểm
+## 3. Rules When Events Share the Same Timestamp
 
-Giả sử ta tính `active`: số khoảng đang hoạt động, cập nhật `+1` cho START và `-1` cho END. Để đếm **số khoảng đồng thời lớn nhất (peak overlap)**, thứ tự xử lý các sự kiện có cùng `time` phải khớp quy ước:
+Suppose we track `active`: the count of active intervals, updating `+1` for `START` and `-1` for `END`. To compute **maximum concurrent intervals (peak overlap)**, the processing order of events sharing `time` must match the convention:
 
-| Ngữ nghĩa | Ưu tiên sự kiện tại cùng `t` | Lý do |
+| Semantics | Event priority at equal `t` | Reason |
 | --- | --- | --- |
-| Khoảng **`[start,end)`** | **END trước START** | Những khoảng kết thúc ở `t` đã rời đi trước khi đếm các khoảng bắt đầu tại `t`. |
-| Khoảng **`[start,end]`** | **START trước END** | Cả khoảng vừa bắt đầu và khoảng vừa kết thúc đều hiện diện tại `t`; phải đếm chúng cùng lúc. |
-| Truy vấn số khoảng của **`[start,end)` tại `t`** | **END → START → QUERY** | Truy vấn cần trạng thái sau khi loại các khoảng kết thúc và thêm các khoảng bắt đầu đúng `t`. |
-| Truy vấn số khoảng của **`[start,end]` tại `t`** | **START → QUERY → END** | Truy vấn phải thấy cả khoảng bắt đầu lẫn khoảng kết thúc tại `t`. |
+| **`[start,end)`** intervals | **`END` before `START`** | Intervals ending at `t` have already departed before counting intervals starting at `t`. |
+| **`[start,end]`** intervals | **`START` before `END`** | Both newly starting and ending intervals are present at `t`; count them simultaneously. |
+| Querying interval count of **`[start,end)` at `t`** | **`END → START → QUERY`** | Query needs the state after removing ending intervals and adding intervals starting at `t`. |
+| Querying interval count of **`[start,end]` at `t`** | **`START → QUERY → END`** | Query must observe both starting and ending intervals at `t`. |
 
-**Phản ví dụ đơn giản:** với hai khoảng nửa mở `[1,3)` và `[3,5)`, nếu xử lý START ở `t=3` trước END rồi cập nhật `peak` sau từng sự kiện, ta thấy tạm thời `active=2` và trả **2 sai**. Quy tắc END trước START cho `peak=1`, đúng với đặc tả. Ngược lại, cùng hai khoảng theo quy ước đóng thì **2** mới là đáp án đúng.
+**Simple counterexample:** given two half-open intervals `[1,3)` and `[3,5)`, if `START` at `t=3` is processed before `END` and `peak` is updated after each event, we briefly observe `active=2` and wrongly return **2**. The `END`-before-`START` rule gives `peak=1`, matching the spec. Conversely, for the exact same two intervals under closed rules, **2** is the true answer.
 
-Nếu hệ thống có các loại sự kiện khác như `DELETE`, `UPDATE`, `CREATE`, `QUERY`, thứ tự phá hòa phải xác định dựa vào quy tắc nghiệp vụ. Chẳng hạn, “truy vấn sau khi áp dụng mọi thay đổi tại `t`” khác với “truy vấn trạng thái ngay trước mọi thay đổi tại `t`”. Không có một thứ tự START/END/QUERY “đúng cho mọi bài toán”.
+If a system has other event kinds like `DELETE`, `UPDATE`, `CREATE`, `QUERY`, tie-breaking order must follow business rules. For instance, "query after applying all changes at `t`" differs from "query state immediately before any changes at `t`." There is no universal `START`/`END`/`QUERY` order valid for every problem.
 
-### Cách thiết kế khóa sắp xếp
+### How to Design the Sort Key
 
-Một khóa sắp xếp thường gồm:
+A typical sort key consists of:
 
 ```text
-(time tăng dần, priority(kind) tăng dần, sequence tăng dần nếu cần)
+(time ascending, priority(kind) ascending, sequence ascending if needed)
 ```
 
-Trong đó `priority` được định nghĩa rõ theo bài toán. Ví dụ, với khoảng nửa mở, `priority(END)=0`, `priority(START)=1`; với khoảng đóng thì đảo hai giá trị. Trường `sequence` chỉ cần nếu hai sự kiện **cùng time và cùng priority** còn phải được xử lý theo thứ tự ghi nhận.
+where `priority` is defined explicitly by the problem. For example, with half-open intervals, `priority(END)=0`, `priority(START)=1`; with closed intervals, swap those two values. The `sequence` field is only needed when two events with **equal `time` and equal `priority`** must also follow recording order.
 
-**Không nên mặc định dựa vào tính ổn định của sort để giải quyết ngữ nghĩa phá hòa.** Kể cả khi sort ổn định, nó chỉ giữ thứ tự đầu vào cho các sự kiện có khóa so sánh bằng nhau; điều đó không tự tạo ra quy tắc nghiệp vụ START/END. Hãy viết ưu tiên rõ ràng trong comparator.
+**Do not rely by default on sort stability to resolve tie-breaking semantics.** Even when a sort is stable, it only preserves input order for events whose comparison keys tie; it does not magically enforce `START`/`END` domain rules. Encode explicit priority in the comparator.
 
-## 4. Sweep line đếm số khoảng đồng thời
+## 4. Sweep Line for Counting Concurrent Intervals
 
-**Bài toán:** cho `n` khoảng thời gian `[start_i,end_i)` với `start_i ≤ end_i`, tìm số khoảng cùng hoạt động lớn nhất tại một thời điểm. Mỗi khoảng rỗng `[t,t)` không được tính.
+**Problem:** given `n` time intervals `[start_i,end_i)` with `start_i ≤ end_i`, find the maximum number of intervals active simultaneously at any time. Empty intervals `[t,t)` are ignored.
 
-Phương pháp:
+Method:
 
-1. Với mỗi khoảng không rỗng, tạo START tại `start` và END tại `end`.
-2. Sắp tất cả sự kiện theo `time` tăng dần, khi bằng thời điểm cho **END trước START**.
-3. Khởi tạo `active=0`, `peak=0`.
-4. Duyệt lần lượt: gặp END thì giảm `active`, gặp START thì tăng `active`; sau mỗi cập nhật, đặt `peak=max(peak,active)`.
-5. Trả `peak`.
+1. For each non-empty interval, create `START` at `start` and `END` at `end`.
+2. Sort all events by `time` ascending, placing **`END` before `START`** on ties.
+3. Initialize `active=0`, `peak=0`.
+4. Sweep through events: decrement `active` on `END`, increment `active` on `START`; after each update, set `peak=max(peak,active)`.
+5. Return `peak`.
 
-Giả mã:
+Pseudocode:
 
 ```text
 ALGORITHM PEAK_OVERLAP_HALF_OPEN(intervals)
@@ -99,7 +99,7 @@ ALGORITHM PEAK_OVERLAP_HALF_OPEN(intervals)
     FOR EACH interval [s,e) IN intervals DO
         REQUIRE s <= e
         IF s = e THEN
-            CONTINUE  // Khoảng nửa mở rỗng.
+            CONTINUE  // Empty half-open interval.
         END IF
         APPEND (time=s, priority=1, delta=+1) TO events
         APPEND (time=e, priority=0, delta=-1) TO events
@@ -119,15 +119,15 @@ ALGORITHM PEAK_OVERLAP_HALF_OPEN(intervals)
 END ALGORITHM
 ```
 
-**Bất biến:** trước khi xử lý thời điểm kế tiếp, `active` bằng số khoảng nửa mở đang hoạt động ở trạng thái ngay sau mốc đã xử lý trước đó. Khi duyệt các sự kiện ở cùng `t`, quy tắc END trước START lần lượt loại những khoảng không còn chứa `t`, rồi thêm những khoảng chứa `t`. Sau toàn bộ nhóm sự kiện của `t`, `active` bằng đúng số khoảng hoạt động tại `t`.
+**Invariant:** before processing the next timestamp, `active` equals the number of half-open intervals active right after the previously processed timestamp. When iterating through events at `t`, `END`-before-`START` first removes intervals no longer containing `t`, then adds intervals containing `t`. After the entire group of events at `t`, `active` equals the exact number of intervals active at `t`.
 
-Các trạng thái trung gian trong cùng một nhóm thời điểm là **trạng thái xử lý**, không phải những thời điểm thực khác nhau. Với END trước START, chúng không tạo ra `peak` lớn giả, vì các END chỉ giảm và các START mới tăng số đếm tới giá trị thật tại `t`. Do đó việc cập nhật `peak` sau từng sự kiện vẫn cho kết quả đúng.
+Intermediate states within the same timestamp group are **processing steps**, not distinct real timestamps. With `END` before `START`, they never create a false high `peak`, because `END`s only decrease the count and `START`s raise it up to the true value at `t`. Hence updating `peak` after every event still gives the right answer.
 
-Nếu đã sắp theo START trước END đối với khoảng nửa mở mà vẫn cập nhật `peak` từng sự kiện, có thể ghi nhận một đỉnh **không tồn tại** tại thời điểm thực, như phản ví dụ hai cuộc họp liền nhau.
+If sorted `START` before `END` for half-open intervals while updating `peak` per event, a **nonexistent** peak can be recorded at a boundary timestamp, as in the back-to-back meetings counterexample.
 
-## 5. Ví dụ chi tiết khi nhiều START và END trùng nhau
+## 5. Detailed Trace with Multiple Overlapping Starts and Ends
 
-Cho năm khoảng:
+Given five intervals:
 
 ```text
 A = [1,4)
@@ -137,9 +137,9 @@ D = [4,5)
 E = [5,7)
 ```
 
-Các sự kiện theo thứ tự nửa mở:
+Events under half-open ordering:
 
-| Thời điểm | Sự kiện trong cùng mốc | Trạng thái sau mốc `active` |
+| Timestamp | Events at that timestamp | Post-timestamp `active` |
 | ---: | --- | ---: |
 | 1 | START A | 1 |
 | 2 | START B | 2 |
@@ -148,32 +148,32 @@ Các sự kiện theo thứ tự nửa mở:
 | 6 | END C | 1 |
 | 7 | END E | 0 |
 
-Tại `t=4`, `A` và `B` rời đi, còn `C`, `D` bắt đầu. Số khoảng hoạt động ngay sau mốc vẫn là 2. Tại `t=5`, `D` kết thúc và `E` bắt đầu; số khoảng vẫn bằng 2. Vậy **`peak=2`**.
+At `t=4`, `A` and `B` depart while `C` and `D` start. The active count right after the timestamp remains `2`. At `t=5`, `D` ends and `E` starts; active count remains `2`. Thus **`peak=2`**.
 
-Nếu **chuyển cùng các cặp cận sang khoảng đóng**, tại `t=4` cả `A,B,C,D` đều chứa thời điểm 4, nên đỉnh là **4**. Trong sweep kiểu đóng, START của C và D phải được áp dụng **trước** END của A và B; nếu loại END trước ta sẽ bỏ sót sự chồng lấp ngay tại biên.
+If we **switch the same endpoints to closed intervals**, at `t=4` all four of `A,B,C,D` contain `4`, making the peak **4**. In a closed sweep, `START` of `C` and `D` must apply **before** `END` of `A` and `B`; removing `END` first would miss the boundary overlap.
 
-Đây là lý do **một thứ tự sắp xếp sai có thể cho kết quả sai dù mọi timestamp đều được sắp tăng dần**.
+This is why **a wrong tie-break order yields wrong answers even when all timestamps are sorted ascending**.
 
-## 6. Xử lý theo nhóm thời điểm: giải pháp khác cho các sự kiện cộng gộp
+## 6. Grouping by Timestamp: Alternative for Additive Events
 
-Thay vì thao tác trên từng sự kiện, có thể gom mọi sự kiện có cùng `time` rồi cập nhật số đếm **một lần cho mỗi mốc**. Cách này đặc biệt hữu ích khi nhiều sự kiện trùng thời điểm hoặc khi có truy vấn “trạng thái sau mọi cập nhật tại `t`”.
+Instead of stepping event by event, you can batch all events sharing `time` and update counts **once per timestamp**. This is especially useful when many events share timestamps or when queries ask for "the state after all updates at `t`."
 
-Với **khoảng nửa mở**, đặt:
+For **half-open intervals**, define:
 
-- `startCount(t)`: số khoảng không rỗng bắt đầu tại `t`.
-- `endCount(t)`: số khoảng kết thúc tại `t`.
-- `activeBefore`: số khoảng còn hoạt động ngay trước lúc thực hiện nhóm sự kiện tại `t`, sau mốc trước đó.
+- `startCount(t)`: number of non-empty intervals starting at `t`.
+- `endCount(t)`: number of intervals ending at `t`.
+- `activeBefore`: number of intervals still active right before processing the event group at `t`, after the prior timestamp.
 
-Ta có:
+We have:
 
 ```text
 activeAfter(t) = activeBefore - endCount(t) + startCount(t)
 peak = MAX(peak, activeAfter(t))
 ```
 
-Công thức này chính là **quét mảng sai phân/sự kiện (difference events)**: START đóng góp `+1`, END đóng góp `-1`, rồi lấy tổng tích lũy theo thời gian. Với nửa mở, `activeAfter(t)` phản ánh số khoảng hoạt động tại `t`. Nếu các khoảng không rỗng và hợp lệ, số khoảng sau mỗi mốc không âm.
+This is essentially **difference-event sweeping**: `START` contributes `+1`, `END` contributes `-1`, accumulated chronologically. Under half-open rules, `activeAfter(t)` reflects the active count at `t`. Provided intervals are non-empty and valid, the post-timestamp count is never negative.
 
-Với **khoảng đóng**, nhóm thời điểm cần phân biệt trạng thái **tại mốc** với **sau mốc**:
+For **closed intervals**, timestamp grouping must separate state **at the timestamp** from **after the timestamp**:
 
 ```text
 activeAt(t) = activeBefore + startCount(t)
@@ -181,24 +181,24 @@ peak = MAX(peak, activeAt(t))
 activeAfter(t) = activeAt(t) - endCount(t)
 ```
 
-Tại `t`, những khoảng cũ kết thúc lúc đó và những khoảng mới bắt đầu lúc đó **đồng thời hiện diện**. Nếu chỉ lấy `activeBefore + startCount - endCount` rồi tính peak, có thể làm mất đỉnh ngay tại mốc. Đây là khác biệt quan trọng giữa **quét từng sự kiện có priority** và **gộp số lượng theo timestamp**.
+At `t`, old intervals ending then and new intervals starting then are **simultaneously present**. Taking `activeBefore + startCount - endCount` directly before updating `peak` can miss the instantaneous peak right at `t`. This is an important difference between **per-event sweeping with priority** and **aggregating counts per timestamp**.
 
-### Khi nào có thể bỏ qua thứ tự nội bộ?
+### When can internal order be ignored?
 
-Nếu chỉ cần trạng thái **sau toàn bộ nhóm thay đổi** và các phép cập nhật là các phép cộng hợp lệ, tổng `+1/-1` có tính giao hoán; ta có thể cộng gộp trước rồi áp dụng một lần. Tuy nhiên, nếu bài toán yêu cầu:
+If only the state **after the entire batch of changes** is needed and updates are valid additions, `+1/-1` sums commute; you can total deltas upfront and apply once. However, if the problem requires:
 
-- phát hiện **đỉnh tức thời** theo một quy ước khoảng đóng;
-- trả lời **QUERY nằm giữa** các pha cập nhật;
-- kiểm tra các ràng buộc trung gian như “không xóa mục chưa tồn tại”;
-- phân phối tài nguyên cho từng đối tượng có mã;
+- detecting an **instantaneous peak** under a closed-interval rule;
+- answering **`QUERY` events interleaved** between update phases;
+- checking intermediate constraints like "never delete a nonexistent item";
+- allocating resources to specific identified objects;
 
-thì việc chỉ biết **tổng delta** là chưa đủ. Phải giữ thông tin loại sự kiện, giai đoạn xử lý hoặc thứ tự `sequence` theo đặc tả.
+then knowing only the **net delta** is insufficient. You must retain event types, phase order, or `sequence` per specification.
 
-## 7. Java 17+: chương trình quét sự kiện chạy được
+## 7. Java 17+: Runnable Event-Sweep Program
 
-Chương trình bên dưới hỗ trợ cả khoảng **nửa mở** `[start,end)` lẫn khoảng **đóng** `[start,end]`. Nó sắp sự kiện bằng **khóa kép `(time, priority)`**, không trừ trực tiếp hai timestamp trong comparator. Kết quả in ra bao gồm đỉnh đồng thời, trạng thái sau từng mốc nửa mở, hai khoảng chạm biên và trường hợp khoảng có hai cận trùng nhau.
+The program below supports both **half-open** `[start,end)` and **closed** `[start,end]` intervals. It sorts events using a **two-part key `(time, priority)`**, avoiding direct subtraction of timestamps in the comparator. Printed outputs cover peak concurrency, state after each half-open timestamp, touching intervals, and zero-width point intervals.
 
-Tạo tệp **`EventSweepDemo.java`**:
+Create **`EventSweepDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -230,7 +230,7 @@ public class EventSweepDemo {
                 throw new IllegalArgumentException("start > end");
             }
 
-            // [t,t) rỗng; [t,t] là một điểm hợp lệ.
+            // [t,t) is empty; [t,t] is a valid single point.
             if (halfOpen && interval.start() == interval.end()) {
                 continue;
             }
@@ -277,7 +277,7 @@ public class EventSweepDemo {
                 active += events.get(i).kind() == Kind.START ? 1 : -1;
                 i++;
             }
-            // Ghi trạng thái sau TOÀN BỘ sự kiện cùng time.
+            // Record state after ALL events sharing this timestamp.
             out.add(time + ":" + active);
         }
 
@@ -321,14 +321,14 @@ public class EventSweepDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac EventSweepDemo.java
 java EventSweepDemo
 ```
 
-**Đầu ra chính xác:**
+**Exact output:**
 
 ```text
 halfOpenPeak=2
@@ -341,138 +341,138 @@ pointClosed=1
 emptyHalfOpen=0
 ```
 
-**Đọc kết quả:**
+**Reading the output:**
 
-1. `halfOpenPeak=2`: tại mốc 4, hai khoảng cũ đã kết thúc trước khi hai khoảng mới bắt đầu; không có bốn khoảng cùng hoạt động.
-2. `closedPeak=4`: cả bốn khoảng chứa mốc 4 nếu cận kết thúc được tính vào khoảng.
-3. `halfOpenTimeline` chỉ ghi một trạng thái **sau mỗi mốc thời gian khác nhau**, không ghi các giá trị trung gian chưa hoàn tất nhóm sự kiện.
-4. Hai khoảng chạm biên có đỉnh 1 với quy ước nửa mở và đỉnh 2 với quy ước đóng.
-5. `[3,3)` không có phần tử thời gian nào và bị bỏ qua; `[3,3]` có một điểm nên đỉnh bằng 1.
-6. Với danh sách khoảng rỗng, không có sự kiện, đỉnh bằng 0.
+1. `halfOpenPeak=2`: at `4`, two old intervals finish before two new intervals start; four intervals are never active together.
+2. `closedPeak=4`: all four intervals contain `4` when the end boundary is included.
+3. `halfOpenTimeline` records only one state **after each distinct timestamp**, omitting intermediate values within a timestamp group.
+4. Two touching intervals yield peak `1` under half-open rules and peak `2` under closed rules.
+5. `[3,3)` contains no time points and is skipped; `[3,3]` contains one point, giving peak `1`.
+6. For an empty interval array, there are no events, giving peak `0`.
 
-**Giải thích mã:** `buildEvents` tạo tối đa hai sự kiện cho mỗi khoảng, bỏ qua khoảng rỗng khi `halfOpen=true`, rồi sắp bằng `Comparator.comparingLong(Event::time).thenComparingInt(...)`. `peakOverlap` duyệt từng sự kiện đã sắp, còn `halfOpenTimeline` gom mọi sự kiện trùng timestamp trước khi ghi lại trạng thái.
+**Code notes:** `buildEvents` emits up to two events per interval, skips empty intervals when `halfOpen=true`, and sorts via `Comparator.comparingLong(Event::time).thenComparingInt(...)`. `peakOverlap` scans every sorted event, whereas `halfOpenTimeline` aggregates all events sharing a timestamp before recording the state.
 
-Ở đây các sự kiện **cùng time và cùng kind** chỉ làm thay đổi một bộ đếm bằng phép cộng, nên thứ tự của chúng không ảnh hưởng kết quả. Nếu sự kiện có mã người dùng, giao dịch hoặc các tác động không giao hoán, cần thêm quy tắc phá hòa thứ ba theo `sequence` hoặc `id` phù hợp.
+Here, events with **equal `time` and equal `kind`** only mutate a counter via addition, so their relative order does not affect the result. If events carry user IDs, transactions, or non-commutative effects, add a third tie-breaker such as `sequence` or `id`.
 
-**Kiểu dữ liệu:** timestamp dùng `long`. Comparator không làm `(int)(a.time-b.time)` hoặc `a.time-b.time`, vì phép trừ có thể tràn; API `comparingLong` xử lý so sánh theo giá trị có thứ tự. Bộ đếm `int` đủ khi số khoảng được truyền bằng độ dài mảng Java; giá trị `active` không vượt số khoảng đầu vào hợp lệ.
+**Data types:** timestamps use `long`. The comparator avoids `(int)(a.time-b.time)` or `a.time-b.time`, since subtraction can overflow; `comparingLong` compares ordered values safely. An `int` counter suffices when the number of intervals comes from a Java array length; `active` never exceeds the valid input interval count.
 
-## 8. Chứng minh đúng và phân tích độ phức tạp
+## 8. Proof of Correctness and Complexity Analysis
 
-### Tính đúng của bản quét nửa mở
+### Correctness of the half-open sweep
 
-Gọi `S(t)` là số khoảng `[s,e)` thỏa `s ≤ t < e`. Sau khi xử lý tất cả sự kiện ở một timestamp `t`, ta muốn `active=S(t)`.
+Let `S(t)` be the number of intervals `[s,e)` satisfying `s ≤ t < e`. After processing all events at timestamp `t`, we want `active=S(t)`.
 
-**Cơ sở:** trước timestamp nhỏ nhất, không có khoảng không rỗng nào bắt đầu; `active=0`.
+**Base case:** prior to the smallest timestamp, no non-empty interval has started; `active=0`.
 
-**Bước quy nạp:** xét timestamp kế tiếp `t`. Từ trạng thái ở mốc trước, chỉ các khoảng có END tại `t` thôi không còn hoạt động, và chỉ các khoảng có START tại `t` mới bắt đầu hoạt động. Không có thay đổi tại những thời điểm trung gian vì tất cả cận đều đã được biểu diễn bằng sự kiện. Xử lý END trước START cho:
+**Inductive step:** consider the next timestamp `t`. Compared to the previous timestamp's state, only intervals with `END` at `t` cease to be active, and only intervals with `START` at `t` become active. No changes occur at intermediate times because every boundary is represented by an event. Processing `END` before `START` yields:
 
-`active mới = active cũ - endCount(t) + startCount(t) = S(t)`.
+`new active = old active - endCount(t) + startCount(t) = S(t)`.
 
-Do số đếm đúng sau mỗi timestamp và không thay đổi giữa các timestamp liên tiếp, đỉnh của các trạng thái đúng ấy là **số khoảng hoạt động đồng thời lớn nhất**. Với END trước START, các bước trung gian không vượt đỉnh thật tại mốc; vì vậy cập nhật `peak` ngay sau từng sự kiện cũng đúng.
+Because the count is exact after every timestamp and constant between consecutive timestamps, the maximum of these valid states is the **maximum number of concurrently active intervals**. With `END` before `START`, intermediate steps never exceed the true count at the timestamp; thus updating `peak` right after each individual event also remains correct.
 
-Đối với bản **khoảng đóng**, xét trạng thái tại đúng mốc `t` sau START nhưng **trước END**; đó là lúc mọi khoảng đóng chứa `t` đều được tính. Bởi thế cập nhật `peak` khi START được xử lý trước END cũng cho đúng đỉnh.
+For the **closed-interval** version, inspect the state right at `t` after `START`s but **before `END`s**; that is when every closed interval containing `t` is counted. Therefore updating `peak` when `START` precedes `END` also produces the exact peak.
 
-**Kết thúc:** danh sách sự kiện hữu hạn (tối đa `2n` mục); sau sort, vòng duyệt xử lý từng mục đúng một lần. Không có vòng lặp phụ nào không giảm chỉ số; `halfOpenTimeline` tăng `i` sau mỗi sự kiện, nên chắc chắn kết thúc.
+**Termination:** the event list is finite (at most `2n` entries); after sorting, the sweep visits each item once. No nested loop fails to advance its index; `halfOpenTimeline` increments `i` after every event, guaranteeing termination.
 
-### Chi phí
+### Costs
 
-Với `n` khoảng:
+Given `n` intervals:
 
-| Giai đoạn | Thời gian | Bộ nhớ phụ |
+| Phase | Time | Auxiliary space |
 | --- | --- | --- |
-| Tạo sự kiện | O(n) | O(n) cho tối đa `2n` sự kiện |
-| Sắp theo `(time,priority)` | O(n log n) với sort so sánh | Phụ thuộc thuật toán sắp xếp của thư viện |
-| Quét tính peak | O(n) | O(1) ngoài danh sách đã sắp |
-| Ghi timeline theo timestamp | O(n) bước quét, cộng chi phí tạo chuỗi đầu ra | O(k) cho kết quả chuỗi với `k` mốc khác nhau |
+| Build events | `O(n)` | `O(n)` for up to `2n` events |
+| Sort by `(time,priority)` | `O(n log n)` with comparison sort | Depends on library sort implementation |
+| Sweep for peak | `O(n)` | `O(1)` besides sorted list |
+| Record timeline by timestamp | `O(n)` sweep steps, plus output string construction | `O(k)` for string output over `k` distinct timestamps |
 
-Tổng thời gian của lời gọi quét gồm bước sort là **O(n log n)** trong trường hợp xấu nhất của thuật toán sắp xếp so sánh phù hợp; bộ nhớ để lưu sự kiện là **O(n)**. Không được tuyên bố toàn bộ lời giải dùng O(1) bộ nhớ chỉ vì bước quét có vài biến đếm.
+Total sweep-call time including sorting is **`O(n log n)`** worst-case with an appropriate comparison sort; event storage is **`O(n)`**. Do not claim the whole solution uses `O(1)` space just because the sweep loop uses a few scalar counters.
 
-Nếu đầu vào đã là các sự kiện được sắp đúng khóa, bản quét riêng có thể chỉ O(n); nhưng phải bảo đảm **cả thứ tự thời gian và priority khi trùng mốc**, không chỉ thời gian.
+If input already consists of events sorted by the exact full key, the sweep alone takes `O(n)`; however, **both timestamp order and tie-breaking priority** must be guaranteed, not timestamps alone.
 
-Trong một số bài với thời điểm nguyên nằm trong miền nhỏ, có thể dùng **mảng sai phân** hoặc **đếm theo tọa độ** thay vì sort. Nếu các mốc rất lớn hoặc rất thưa, danh sách sự kiện + sort thường tránh việc cấp bộ nhớ theo toàn bộ miền thời gian.
+In problems where integer timestamps lie within a small range, a **difference array** or **coordinate counting** can replace sorting. When timestamps are huge or very sparse, event list + sorting avoids allocating memory across the entire time span.
 
-## 9. Truy vấn trạng thái tại cùng thời điểm
+## 9. Querying State at the Same Timestamp
 
-Nhiều bài không chỉ hỏi peak mà còn hỏi **“đang hoạt động bao nhiêu tại t?”**. Hãy coi truy vấn như một loại event:
+Many problems ask not only for the peak, but also **"how many are active at `t`?"**. Model each query as an event:
 
 ```text
 Event(time, kind=QUERY, queryId)
 ```
 
-Lúc này quy tắc ưu tiên phải bao hàm QUERY:
+Now the priority rule must include `QUERY`:
 
-- Với khoảng **nửa mở**: `END(0) → START(1) → QUERY(2)`. Query tại `t` nhìn thấy các khoảng bắt đầu tại `t`, không nhìn thấy các khoảng kết thúc tại `t`.
-- Với khoảng **đóng**: `START(0) → QUERY(1) → END(2)`. Query tại `t` thấy cả hai loại khoảng có cận tại `t`.
+- For **half-open** intervals: `END(0) → START(1) → QUERY(2)`. A query at `t` observes intervals starting at `t` and excludes intervals ending at `t`.
+- For **closed** intervals: `START(0) → QUERY(1) → END(2)`. A query at `t` observes both kinds of intervals with a boundary at `t`.
 
-Ví dụ `A=[1,3)`, `B=[3,5)`, truy vấn tại `t=3` phải trả 1. Nếu đẩy QUERY lên trước START, nó có thể trả 0 sau khi END của A đã được xử lý; đó là **trạng thái giữa hai pha**, không phải trạng thái tại `t=3` theo quy ước nửa mở.
+For example, with `A=[1,3)` and `B=[3,5)`, a query at `t=3` must return `1`. Placing `QUERY` before `START` could return `0` after `A`'s `END` has run; that is an **in-between processing state**, not the true state at `t=3` under half-open rules.
 
-Với các phép xử lý không có tính giao hoán, chẳng hạn “nạp tiền” và “rút tiền” vào cùng tài khoản, chưa chắc chỉ một quy tắc ưu tiên START/END là đủ. Cần đặc tả rõ các giao dịch cùng thời điểm được xử lý theo thứ tự bản ghi, số thứ tự giao dịch hay cơ chế nguyên tử nào. Nếu đề bài không nói, không nên tự gán kết quả được coi là duy nhất.
+For non-commutative operations like "deposit" and "withdraw" on the same account, a single `START`/`END` priority rule may not suffice. Specify whether same-timestamp transactions execute by record order, sequence number, or an atomic rule. Never invent a supposedly unique answer if the problem omits this specification.
 
-## 10. So sánh các hướng xử lý sự kiện
+## 10. Comparing Event-Processing Approaches
 
-| Phương pháp | Khi nào phù hợp | Điểm cần nhớ |
+| Method | When appropriate | Points to remember |
 | --- | --- | --- |
-| **Sort sự kiện + quét** | Khoảng hoạt động, giao nhau, đếm lịch sự kiện; tọa độ thưa/lớn | Định nghĩa `(time,priority)` chính xác. |
-| **Nhóm các timestamp rồi áp dụng delta** | Chỉ quan tâm trạng thái sau mốc, cập nhật cộng dồn | Với khoảng đóng cần tính peak **trước khi trừ END**. |
-| **Mảng sai phân trực tiếp** | Thời điểm là chỉ số nguyên trong miền nhỏ | Cẩn thận cách đổi cận đóng/nửa mở và kích thước mảng. |
-| **Nén tọa độ + sai phân** | Nhiều timestamp rất lớn nhưng chỉ ít mốc khác nhau | Giữ thứ tự mốc; mỗi mốc có thể chứa nhiều sự kiện. |
-| **Min-heap thời điểm kết thúc** | Bài toán phân phòng họp/số tài nguyên cần mở | Phải xác định tại `start == end` phòng cũ có thể tái sử dụng không. |
+| **Sort events + sweep** | Active intervals, overlaps, event schedules; sparse/large coordinates | Define `(time,priority)` accurately. |
+| **Group timestamps then apply deltas** | Only care about post-timestamp state, additive updates | For closed intervals, record peak **before subtracting `END`**. |
+| **Direct difference array** | Timestamps are integer indices in a small range | Be careful converting closed/half-open endpoints and sizing the array. |
+| **Coordinate compression + difference** | Very large timestamps with few distinct points | Preserve coordinate order; each point may hold multiple events. |
+| **Min-heap of end times** | Meeting-room assignment / opening minimum resources | Determine whether an old room can be reused at `start == end`. |
 
-Ví dụ số phòng họp tối thiểu cho các cuộc họp nửa mở, với một phòng không chứa hai cuộc họp chồng nhau: đáp án bằng **`peak`** của sweep. Khi một cuộc họp kết thúc đúng lúc cuộc họp khác bắt đầu, có thể dùng lại phòng, do đó END trước START là đúng.
+For minimum meeting rooms on half-open meetings where one room cannot host overlapping meetings: the answer equals **`peak`** from the sweep. When a meeting ends right as another starts, the room can be reused, so `END` before `START` is valid.
 
-Nếu bài toán yêu cầu **gán mã phòng cụ thể**, chỉ đếm `peak` chưa đủ để xuất phương án. Ta có thể cần heap chứa thời điểm kết thúc và ID phòng, cùng quy tắc giải phóng/tái sử dụng. Khái niệm tie-break vẫn cần thiết, nhưng cấu trúc kết quả nhiều hơn một bộ đếm.
+If the problem asks to **assign explicit room IDs**, counting `peak` alone cannot output an assignment. You may need a heap tracking end times and room IDs, alongside release/reuse rules. Tie-breaking remains essential, though the output structure is richer than a single counter.
 
-## 11. Lỗi thường gặp
+## 11. Common Mistakes
 
-1. **Chỉ sắp theo timestamp mà không xét thứ tự trùng.** Thứ tự START/END có thể làm kết quả `peak` sai dù toàn bộ mốc tăng dần.
-2. **Tự coi mọi khoảng là nửa mở.** Một đề yêu cầu cả hai đầu đều được tính thì cần START trước END tại mốc trùng.
-3. **Xử lý `[t,t)` như khoảng hoạt động.** Khoảng nửa mở độ dài 0 là rỗng; nếu không bỏ qua, END trước START có thể làm `active` tạm âm.
-4. **Đếm đỉnh chỉ ở cuối nhóm timestamp cho khoảng đóng.** Có thể bỏ lỡ trạng thái tất cả khoảng cùng hiện diện đúng tại mốc.
-5. **Ghi `QUERY` sai pha.** Query tại `t` phải được đặt giữa/bên cạnh các sự kiện khác theo chính xác ngữ nghĩa của bài.
-6. **Dựa vào stable sort như một quy tắc nghiệp vụ.** Sort ổn định không tự thay comparator có priority đúng.
-7. **Comparator dùng phép trừ timestamp.** `a.time-b.time` có thể tràn số, làm kết quả so sánh không nhất quán; dùng `Long.compare` hoặc `Comparator.comparingLong`.
-8. **Quên ranh giới cận.** `[s,e)` hoạt động khi `s ≤ t < e`, còn `[s,e]` hoạt động khi `s ≤ t ≤ e`; chỉ khác một dấu nhưng ảnh hưởng tie.
-9. **Gộp sự kiện khi tác động không giao hoán.** Một chuỗi UPDATE/DELETE/QUERY không thể luôn rút gọn thành tổng delta.
-10. **Đọc trạng thái giữa những sự kiện cùng mốc rồi tưởng là trạng thái thực.** Cần xác định điểm đọc trạng thái sau nhóm nào.
-11. **Dùng thời gian địa phương không rõ múi giờ/DST.** Nếu sự kiện có thể trải qua chuyển giờ hoặc nhiều múi giờ, nên chuẩn hóa về các mốc thời gian có thứ tự xác định (ví dụ `Instant`) trước khi so sánh.
-12. **Báo O(n) cho toàn thuật toán khi còn phải sort.** Quét O(n) nhưng việc sort `2n` sự kiện thường O(n log n).
-13. **Không kiểm tra khoảng không hợp lệ.** Nếu `start > end`, phải xác định lỗi thay vì âm thầm sinh sự kiện không đúng ngữ nghĩa.
-14. **Không kiểm thử sự kiện trùng thời điểm.** Dữ liệu có các mốc liền nhau, tất cả bắt đầu/kết thúc cùng lúc và khoảng rỗng là các kiểm thử bắt buộc.
+1. **Sorting only by timestamp without tie-breaking order.** `START`/`END` ordering can break `peak` even when timestamps are ascending.
+2. **Assuming all intervals are half-open.** A specification including both endpoints requires `START` before `END` on ties.
+3. **Treating `[t,t)` as an active interval.** A zero-length half-open interval is empty; failing to skip it can let `END` before `START` push `active` temporarily negative.
+4. **Recording peak only at the end of a timestamp group for closed intervals.** Misses the state where all intervals are concurrently present right at the timestamp.
+5. **Placing `QUERY` in the wrong phase.** A query at `t` must sit relative to other events according to exact domain semantics.
+6. **Relying on stable sort as a business rule.** Sort stability cannot substitute for a comparator with proper priorities.
+7. **Comparator using timestamp subtraction.** `a.time-b.time` can overflow, producing inconsistent comparisons; use `Long.compare` or `Comparator.comparingLong`.
+8. **Forgetting endpoint boundaries.** `[s,e)` is active for `s ≤ t < e`, whereas `[s,e]` is active for `s ≤ t ≤ e`; a single inequality symbol changes tie behavior.
+9. **Aggregating events when effects do not commute.** A sequence of `UPDATE`/`DELETE`/`QUERY` cannot always collapse into a net delta sum.
+10. **Reading state mid-batch at equal timestamps and mistaking it for real state.** Define clearly after which phase state is observed.
+11. **Using local wall-clock times unclear about time zones/DST.** If events span DST transitions or multiple time zones, normalize to unambiguously ordered instants (e.g., `Instant`) before comparing.
+12. **Reporting `O(n)` for the whole algorithm when sorting is required.** Sweeping is `O(n)`, yet sorting `2n` events typically takes `O(n log n)`.
+13. **Not validating invalid intervals.** If `start > end`, fail explicitly rather than silently emitting nonsensical events.
+14. **Skipping tests with simultaneous events.** Back-to-back boundaries, many simultaneous `START`/`END`s, and empty intervals are mandatory tests.
 
-## 12. Bài tập tự kiểm tra và lời giải
+## 12. Self-Check Exercises and Solutions
 
-**Bài 1.** Hai khoảng `[1,3)` và `[3,5)` cần tối thiểu bao nhiêu phòng? **Đáp án:** 1 phòng, vì tại `t=3` khoảng thứ nhất không còn hoạt động; xử lý END trước START.
+**Exercise 1.** How many rooms minimum do `[1,3)` and `[3,5)` require? **Answer:** 1 room, because at `t=3` the first interval is no longer active; process `END` before `START`.
 
-**Bài 2.** Nếu cùng hai khoảng ở Bài 1 đổi thành `[1,3]` và `[3,5]`, số khoảng hoạt động lớn nhất là bao nhiêu? **Đáp án:** 2; tại `t=3` cả hai khoảng đóng đều chứa mốc này, nên START trước END.
+**Exercise 2.** If the same two intervals in Exercise 1 become `[1,3]` and `[3,5]`, what is the maximum active count? **Answer:** 2; at `t=3` both closed intervals contain the point, so `START` precedes `END`.
 
-**Bài 3.** Với các khoảng nửa mở `[1,4),[2,4),[4,6),[4,5),[5,7)`, giá trị `active` sau xử lý toàn bộ sự kiện tại `t=4` là bao nhiêu? **Đáp án:** `2`; có hai END và hai START tại mốc đó.
+**Exercise 3.** Given half-open intervals `[1,4),[2,4),[4,6),[4,5),[5,7)`, what is `active` after processing all events at `t=4`? **Answer:** `2`; there are two `END`s and two `START`s at that timestamp.
 
-**Bài 4.** Vì sao `[7,7)` nên bỏ qua trong thuật toán đếm số khoảng đồng thời nửa mở? **Đáp án:** đây là tập thời điểm rỗng. Sinh END và START rồi xử lý END trước START có thể làm số đếm tạm thời âm mà không biểu diễn một khoảng thực.
+**Exercise 4.** Why should `[7,7)` be skipped in the half-open peak overlap algorithm? **Answer:** it represents an empty set of times. Emitting `END` and `START` and running `END` before `START` can temporarily make the count negative without representing a real interval.
 
-**Bài 5.** Với khoảng đóng `[1,4]` và `[4,6]`, nếu chỉ cộng `(+1)` cho START và `(-1)` cho END rồi ghi trạng thái **sau mọi sự kiện** tại `t=4`, có thể bỏ sót điều gì? **Đáp án:** đỉnh 2 đúng tại `t=4`. Phải xét trạng thái sau START nhưng trước END.
+**Exercise 5.** Given closed intervals `[1,4]` and `[4,6]`, if you only sum `(+1)` for `START` and `(-1)` for `END` and record state **after all events** at `t=4`, what might be missed? **Answer:** the peak of `2` right at `t=4`. State must be checked after `START`s and before `END`s.
 
-**Bài 6.** Nếu cần truy vấn số khoảng nửa mở hoạt động tại chính thời điểm `t`, thứ tự END, START, QUERY là gì? **Đáp án:** `END → START → QUERY`; truy vấn phải thấy khoảng mới bắt đầu và không thấy khoảng vừa kết thúc.
+**Exercise 6.** To query the count of half-open intervals active right at `t`, what is the order of `END`, `START`, `QUERY`? **Answer:** `END → START → QUERY`; the query must see newly started intervals and exclude newly ended ones.
 
-**Bài 7.** Nếu có `n` khoảng và tạo hai sự kiện mỗi khoảng, độ phức tạp sort + quét là bao nhiêu? **Đáp án:** O(n log n) thời gian và O(n) bộ nhớ để lưu sự kiện, vì `2n=O(n)`.
+**Exercise 7.** Given `n` intervals generating two events each, what is the complexity of sort + sweep? **Answer:** `O(n log n)` time and `O(n)` space to hold events, since `2n=O(n)`.
 
-**Bài 8.** Hai sự kiện `START` có cùng timestamp nhưng thuộc hai người dùng khác nhau. Có cần sắp theo `id` không? **Đáp án:** không cần nếu bài chỉ đếm số lượng (hai phép cộng giao hoán); nếu hệ thống cần thứ tự thao tác nghiệp vụ hoặc log xác định, phải có khóa thứ ba như `sequence` hoặc `id` theo đặc tả.
+**Exercise 8.** Two `START` events share a timestamp but belong to different users. Must we sort by `id`? **Answer:** not if the problem only counts totals (two additions commute); if the system needs deterministic business execution or logging order, add a third key like `sequence` or `id` per specification.
 
-**Bài 9.** Vì sao `Comparator.comparingLong(Event::time)` an toàn hơn `(int)(a.time() - b.time())`? **Đáp án:** kiểu `long` có thể tràn khi trừ hai mốc cách xa nhau; ép xuống `int` còn làm mất thông tin. API so sánh số nguyên đúng thứ tự tránh lỗi đó.
+**Exercise 9.** Why is `Comparator.comparingLong(Event::time)` safer than `(int)(a.time() - b.time())`? **Answer:** `long` subtraction can overflow for widely separated timestamps; narrowing to `int` loses further information. Ordered integer comparison APIs avoid this bug.
 
-**Bài 10.** Với đúng một khoảng đóng `[3,3]` và một khoảng nửa mở `[3,3)`, kết quả đỉnh khác nhau thế nào? **Đáp án:** đóng cho 1, nửa mở cho 0, vì một khoảng gồm điểm 3 còn khoảng kia rỗng.
+**Exercise 10.** Given a single closed interval `[3,3]` vs. a single half-open interval `[3,3)`, how do their peaks differ? **Answer:** closed gives `1`, half-open gives `0`, because one contains point `3` and the other is empty.
 
-## 13. Checklist thiết kế một thuật toán sự kiện
+## 13. Checklist for Designing an Event-Processing Algorithm
 
-Trước khi viết code, hãy trả lời:
+Before writing code, answer:
 
-1. **Đơn vị thời gian/toạ độ là gì?** Số nguyên, timestamp thực hay `Instant`? Có vấn đề múi giờ và giá trị bằng nhau không?
-2. **Khoảng có bao gồm cận cuối không?** `[s,e)` hay `[s,e]`? Khoảng `s=e` có hợp lệ và có ý nghĩa gì?
-3. **Những loại sự kiện nào có mặt?** START, END, QUERY hay cập nhật khác?
-4. **Quy tắc phá hòa là gì?** Viết rõ bảng priority khi `time` bằng nhau, và thêm `sequence` nếu cần.
-5. **Trạng thái được quan sát khi nào?** Sau mỗi sự kiện, sau mọi sự kiện cùng timestamp, hay chính xác ở pha QUERY?
-6. **Có thể gộp theo timestamp không?** Chỉ gộp những phép cập nhật có tính chất toán học/giữ ngữ nghĩa phù hợp.
-7. **Bất biến quét là gì?** `active` phải mô tả tập khoảng nào tại thời điểm đã xử lý.
-8. **Độ phức tạp tính đủ chưa?** Có tính tạo sự kiện, sort, bộ nhớ sự kiện và dữ liệu kết quả không?
-9. **Kiểm thử các mốc trùng chưa?** Chạm biên, nhiều START/END đồng thời, khoảng rỗng, mảng rỗng, khoảng sai cận và timestamp lớn.
+1. **What is the unit of time/coordinate?** Integers, real timestamps, or `Instant`? Any time zone or equality issues?
+2. **Do intervals include their right endpoint?** `[s,e)` or `[s,e]`? Are `s=e` intervals valid and what do they mean?
+3. **Which event kinds exist?** `START`, `END`, `QUERY`, or other updates?
+4. **What is the tie-breaking rule?** Write out the priority table for equal `time`, adding `sequence` if needed.
+5. **When is state observed?** After each event, after all events at a timestamp, or at a `QUERY` phase?
+6. **Can events be batched by timestamp?** Only batch updates whose mathematical properties preserve semantics.
+7. **What is the sweep invariant?** Which set of intervals must `active` describe at each processed timestamp?
+8. **Is complexity accounted for fully?** Include event creation, sorting, event memory, and output data?
+9. **Have simultaneous-timestamp edge cases been tested?** Touching bounds, multiple simultaneous `START`/`END`s, zero-length intervals, empty arrays, invalid bounds, and large timestamps.
 
-**Ghi nhớ:** thuật toán xử lý sự kiện phải sắp xếp theo **thứ tự ngữ nghĩa**, không chỉ theo giá trị thời gian. Khi nhiều sự kiện cùng timestamp, quyết định END/START/QUERY trước–sau là **một phần của đặc tả và chứng minh đúng**, không phải chi tiết triển khai nhỏ có thể bỏ qua.
+**Key takeaway:** event-processing algorithms must sort by **semantic order**, not just timestamp value. When multiple events share a timestamp, deciding `END`/`START`/`QUERY` precedence is **part of the specification and correctness proof**, not a minor implementation detail to overlook.

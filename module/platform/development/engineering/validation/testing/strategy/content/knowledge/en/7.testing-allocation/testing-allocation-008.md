@@ -1,283 +1,283 @@
-# Giảm kiểm tra trùng mục tiêu giữa nhiều tầng
+# Reducing Duplicate-Objective Checks Across Multiple Layers
 
-Trong chiến lược kiểm thử xác thực (**VALIDATION_TESTING_STRATEGY**), phân bổ kiểm thử là quyết định xem mỗi mục tiêu xác minh nên được kiểm tra ở tầng nào và bằng loại bằng chứng nào. Một mục tiêu có thể xuất hiện trong unit test, component test, integration test và end-to-end test. Việc lặp lại đôi khi cần thiết để kiểm tra các ranh giới khác nhau, nhưng nếu nhiều tầng chỉ xác nhận cùng một quy tắc theo cùng một cách thì bộ kiểm thử sẽ tốn thời gian, khó bảo trì và làm chậm phản hồi mà không tăng tương ứng mức độ tin cậy.
+In a validation testing strategy (**VALIDATION_TESTING_STRATEGY**), test allocation decides at which layer and with what type of evidence each verification objective should be tested. An objective may appear across unit tests, component tests, integration tests, and end-to-end tests. Repetition is sometimes necessary to test different boundaries, yet if multiple layers merely assert the exact same rule in the exact same way, the suite wastes time, becomes hard to maintain, and slows feedback without proportionally raising confidence.
 
-Giảm kiểm tra trùng mục tiêu không có nghĩa là giảm tùy tiện số lượng kiểm thử. Mục tiêu là giao cho mỗi tầng một vai trò rõ ràng: tầng phù hợp nhất xác minh quy tắc chi tiết; các tầng cao hơn xác minh cách các thành phần phối hợp và những luồng quan trọng có hoạt động trong môi trường gần thực tế hay không. Nhờ vậy, nhóm vẫn giữ được bằng chứng cần thiết nhưng giảm các lần xác nhận giống nhau.
+Reducing duplicate-objective checks does not mean arbitrarily cutting test counts. The goal is giving each layer a clear role: the most suitable layer verifies detailed rules; higher layers verify how components collaborate and whether critical flows operate in near-real environments. Thus, the team retains essential evidence while trimming identical confirmations.
 
-## 1. Hiểu thế nào là kiểm tra trùng mục tiêu?
+## 1. What Is a Duplicate-Objective Check?
 
-Một mục tiêu kiểm thử là hành vi, quy tắc hoặc thuộc tính mà nhóm muốn xác minh. Ví dụ: “mã giảm giá hết hạn không được áp dụng vào tổng tiền đơn hàng” là một mục tiêu cụ thể.
+A test objective is a behavior, rule, or attribute the team wants to verify. For example: "expired coupon codes must not be applied to order totals" is a concrete objective.
 
-Kiểm tra trùng mục tiêu xảy ra khi nhiều ca kiểm thử ở các tầng khác nhau cùng xác nhận một kết luận giống nhau, với dữ liệu và điều kiện tương đương, trong khi tầng bổ sung không kiểm tra thêm ranh giới hoặc rủi ro có ý nghĩa.
+Duplicate-objective checking occurs when multiple test cases across different layers confirm the exact same conclusion, under equivalent data and conditions, without the higher layer verifying any additional meaningful boundary or risk.
 
-Ví dụ, cả unit test của hàm tính giảm giá, integration test của API tạo đơn và end-to-end test trên giao diện đều chỉ kiểm tra rằng mã giảm giá hết hạn bị từ chối. Nếu integration test và end-to-end test không xác minh thêm việc dữ liệu được lưu đúng, phản hồi API được ánh xạ đúng hoặc giao diện hiển thị lỗi phù hợp, chúng có thể chỉ lặp lại quy tắc đã được unit test kiểm tra trực tiếp.
+For example, a unit test on the discount function, an integration test on the order creation API, and a UI end-to-end test all strictly verify that an expired coupon is rejected. If the integration and end-to-end tests do not additionally verify that data is persisted properly, API responses map properly, or the UI shows an appropriate error, they may simply repeat the rule already directly checked by the unit test.
 
-Ngược lại, các ca kiểm thử có cùng một mục tiêu nghiệp vụ nhưng kiểm tra những ranh giới khác nhau có thể bổ sung bằng chứng cho nhau. Unit test có thể xác minh quy tắc tính tiền; integration test xác minh giao dịch và lưu trạng thái; end-to-end test xác minh người dùng nhìn thấy tổng tiền chính xác sau khi hoàn tất quy trình. Chúng không phải bản sao nếu mỗi ca có một câu hỏi riêng.
+Conversely, test cases sharing a business objective while testing different boundaries can supply complementary evidence. Unit tests can verify pricing math; integration tests verify transactions and state persistence; end-to-end tests verify users see the accurate total after completing the workflow. They are not duplicates if each case answers a distinct question.
 
-### 1.1. Phân biệt lặp lại có ích và lặp lại không cần thiết
+### 1.1. Distinguishing Useful Repetition from Unnecessary Repetition
 
-| Loại kiểm tra | Đặc điểm | Cách xử lý |
+| Check type | Characteristics | Handling |
 |---|---|---|
-| Trùng hoàn toàn | Cùng quy tắc, cùng điều kiện, cùng kết luận; tầng cao hơn không thêm bằng chứng về ranh giới. | Chọn một tầng phù hợp làm nơi xác minh chính; xem xét bỏ hoặc thu hẹp bản lặp. |
-| Trùng một phần | Có cùng một số assertion nhưng mỗi tầng còn xác minh hành vi riêng. | Giữ phần kiểm tra ranh giới có giá trị; loại assertion lặp nếu không cần thiết. |
-| Bổ sung theo tầng | Cùng luồng nghiệp vụ nhưng mỗi tầng xác minh một khía cạnh khác nhau. | Giữ các ca vì chúng cung cấp bằng chứng khác nhau. |
-| Kiểm tra hồi quy có chủ đích | Một quy tắc quan trọng được xác minh ở nhiều ranh giới để giảm nguy cơ lỗi tích hợp hoặc cấu hình. | Giữ có chọn lọc, ghi rõ rủi ro mà mỗi tầng bổ sung đang bao phủ. |
+| Exact duplicate | Same rule, same conditions, same conclusion; higher layer adds no boundary evidence. | Pick one suitable layer as primary verifier; consider removing or narrowing duplicates. |
+| Partial duplicate | Shares some assertions while each layer also verifies distinct behavior. | Keep valuable boundary checks; drop redundant assertions if unnecessary. |
+| Layered complement | Same business flow, yet each layer verifies a different aspect. | Keep cases because they provide different evidence. |
+| Intentional regression check | A critical rule verified across multiple boundaries to reduce integration or config risk. | Keep selectively, documenting which risk each added layer covers. |
 
-Không nên quyết định chỉ dựa vào tên test hoặc câu mô tả. Hai ca có tên khác nhau vẫn có thể kiểm tra cùng một assertion; hai ca có tên gần giống nhau lại có thể kiểm tra các ranh giới hoàn toàn khác nhau. Cần đọc điều kiện, dữ liệu, kết quả mong đợi và các tương tác mà ca kiểm thử thực sự bao phủ.
+Do not decide based on test names or descriptions alone. Two differently named cases might test the same assertion; two similarly named cases might test completely different boundaries. Read the actual conditions, data, expected results, and interactions each test case covers.
 
-### 1.2. Vì sao kiểm tra trùng mục tiêu gây tốn kém?
+### 1.2. Why Duplicate-Objective Checks Are Costly
 
-Kiểm tra lặp không cần thiết có thể gây ra một số hệ quả:
+Unnecessary duplicate checks can trigger several consequences:
 
-- **Phản hồi chậm:** end-to-end test thường khởi tạo nhiều dịch vụ, dữ liệu và giao diện nên có thể mất nhiều thời gian hơn unit test.
-- **Bảo trì tăng:** một thay đổi nghiệp vụ buộc nhóm cập nhật nhiều ca giống nhau ở nhiều tầng.
-- **Lỗi khó định vị:** cùng một quy tắc thất bại ở nhiều tầng có thể tạo nhiều lỗi báo cáo cho một nguyên nhân.
-- **Flaky test tăng:** ca kiểm thử ở tầng cao chịu ảnh hưởng của mạng, thời gian, dữ liệu dùng chung và trạng thái môi trường.
-- **Tín hiệu bị nhiễu:** số lượng ca lớn có thể tạo cảm giác bao phủ rộng dù nhiều ca chỉ xác nhận một hành vi.
-- **Chi phí CI tăng:** pipeline sử dụng thêm tài nguyên và kéo dài thời gian chờ của nhóm phát triển.
+- **Slow feedback:** end-to-end tests often boot multiple services, datasets, and UIs, taking far longer than unit tests.
+- **Higher maintenance:** a single business change forces the team to update multiple identical cases across layers.
+- **Harder fault localization:** one broken rule failing across layers generates multiple failure reports for a single root cause.
+- **More flaky tests:** higher-layer tests suffer from network, timing, shared data, and environment state instability.
+- **Noisy signals:** high case counts create an illusion of broad coverage even when many cases confirm just one behavior.
+- **Higher CI costs:** pipelines consume extra compute and lengthen developer wait times.
 
-Một bộ kiểm thử nhỏ hơn không mặc nhiên tốt hơn. Nếu bỏ nhầm kiểm tra ở tầng tích hợp, nhóm có thể mất khả năng phát hiện lỗi giao tiếp hoặc cấu hình. Vì vậy, mỗi lần loại bỏ hoặc thay đổi một ca cần dựa trên mục tiêu và bằng chứng mà ca đó cung cấp.
+A smaller test suite is not inherently better. Accidentally removing an integration check can blind the team to communication or configuration bugs. Therefore, every removal or adjustment of a case must be grounded in its objective and the evidence it provides.
 
-## 2. Vai trò riêng của từng tầng kiểm thử
+## 2. Distinct Roles of Each Test Layer
 
-Để phân bổ mục tiêu, nhóm cần thống nhất câu hỏi mà mỗi tầng trả lời. Tên tầng có thể khác nhau giữa các dự án, nhưng nguyên tắc là chọn nơi có thể kiểm tra hành vi với chi phí và độ phức tạp phù hợp.
+To allocate objectives, the team must agree on what question each layer answers. Layer names may vary across projects, yet the principle remains choosing where behavior can be verified at suitable cost and complexity.
 
-| Tầng | Câu hỏi chính | Mục tiêu phù hợp |
+| Layer | Core question | Suitable objectives |
 |---|---|---|
-| Unit test | Quy tắc hoặc đơn vị logic có xử lý đúng đầu vào và trạng thái không? | Phép tính, điều kiện, chuyển trạng thái, kiểm tra giá trị biên và xử lý lỗi cục bộ. |
-| Component test | Một thành phần có hoạt động đúng với các phụ thuộc được kiểm soát không? | Logic nội bộ của service, adapter, repository hoặc component với test double. |
-| Integration test | Các thành phần hoặc hệ thống có trao đổi và phối hợp đúng không? | Truy vấn cơ sở dữ liệu, giao dịch, serialization, message broker, cấu hình và giao tiếp thực tế giữa các thành phần. |
-| Contract test | Hai phía của một giao tiếp có tuân thủ thỏa thuận không? | Schema, trường bắt buộc, kiểu dữ liệu, mã phản hồi, định dạng sự kiện và tương thích hợp đồng. |
-| End-to-end test | Một luồng quan trọng của người dùng có hoạt động xuyên suốt trong môi trường gần thực tế không? | Đăng nhập, đặt hàng, thanh toán, kích hoạt tài khoản và các hành trình có rủi ro cao. |
-| Kiểm thử phi chức năng | Hệ thống có đáp ứng thuộc tính chất lượng trong điều kiện đã định không? | Hiệu năng, tải, bảo mật, khả năng truy cập, phục hồi và độ tin cậy. |
+| Unit test | Does the rule or logic unit handle inputs and states accurately? | Calculations, conditions, state transitions, boundary checks, and local error handling. |
+| Component test | Does one component operate properly with controlled dependencies? | Internal logic of a service, adapter, repository, or component with test doubles. |
+| Integration test | Do components or systems exchange data and collaborate properly? | Database queries, transactions, serialization, message brokers, configs, and real component communication. |
+| Contract test | Do both sides of a communication obey their agreement? | Schemas, required fields, data types, response codes, event formats, and contract compatibility. |
+| End-to-end test | Does a critical user flow work end-to-end in a near-real environment? | Login, ordering, checkout, account activation, and high-risk journeys. |
+| Non-functional test | Does the system meet quality attributes under defined conditions? | Performance, load, security, accessibility, recovery, and reliability. |
 
-### 2.1. Ưu tiên kiểm tra quy tắc ở tầng gần quy tắc nhất
+### 2.1. Prioritize Testing Rules at the Layer Closest to the Rule
 
-Quy tắc thuần logic thường dễ kiểm tra ở unit test. Tầng này chạy nhanh, ít phụ thuộc môi trường và giúp chỉ ra nguyên nhân lỗi cụ thể.
+Pure logic rules are usually easy to test in unit tests. This layer runs fast, has few environment dependencies, and pinpoints specific root causes.
 
-Ví dụ, cách tính thuế theo vùng có thể được kiểm tra với các giá trị biên trong unit test. Không cần chạy toàn bộ trình duyệt và nhiều dịch vụ cho từng giá trị đầu vào nếu mục tiêu chỉ là xác minh công thức.
+For example, regional tax rules can be tested with boundary values in unit tests. There is no need to run a full browser and multiple services for every input value if the objective is strictly verifying the formula.
 
-### 2.2. Dùng tầng tích hợp để xác minh ranh giới
+### 2.2. Use the Integration Layer to Verify Boundaries
 
-Unit test có thể xác minh một hàm tạo ra kết quả đúng nhưng không chứng minh dữ liệu được ghi đúng vào cơ sở dữ liệu hoặc thông điệp được gửi đúng schema. Integration test cần tập trung vào các tương tác đó.
+Unit tests can confirm a function produces the right value without proving data writes cleanly to a database or messages match schemas. Integration tests need to focus on those interactions.
 
-Ví dụ, khi lưu đơn hàng, integration test có thể xác minh transaction, khóa ngoại, rollback và trạng thái được đọc lại. Nó không cần lặp lại toàn bộ tổ hợp giá trị biên của công thức tính tiền nếu các trường hợp đó đã được kiểm tra ở unit test.
+For instance, when saving an order, an integration test can verify transactions, foreign keys, rollbacks, and re-read states. It need not repeat the entire suite of pricing boundary combinations if those cases are already checked in unit tests.
 
-### 2.3. Giữ end-to-end cho hành trình có giá trị cao
+### 2.3. Reserve End-to-End for High-Value Journeys
 
-End-to-end test nên tập trung vào một số hành trình quan trọng mà lỗi ở giao diện, cấu hình, xác thực hoặc kết nối giữa các dịch vụ có thể gây hậu quả lớn.
+End-to-end tests should focus on critical journeys where UI, configuration, authentication, or cross-service wiring defects carry major consequences.
 
-Một ca end-to-end có thể xác minh người dùng đăng nhập, tạo đơn, thanh toán trên sandbox và nhìn thấy trạng thái đơn chính xác. Ca này không cần lặp lại hàng chục biến thể giá trị biên của hàm tính thuế; nó nên dùng một kịch bản đại diện để xác minh luồng xuyên suốt.
+An end-to-end case can verify a user logs in, creates an order, pays on a sandbox, and sees the accurate order status. This case does not need to repeat dozens of tax formula boundary variants; it should use a representative scenario to confirm the end-to-end flow.
 
-### 2.4. Chọn contract test khi ranh giới giao tiếp là trọng tâm
+### 2.4. Choose Contract Tests When Communication Boundaries Are the Focus
 
-Nếu mục tiêu là bảo đảm producer và consumer hiểu cùng một schema, contract test có thể cung cấp phản hồi nhanh hơn và rõ hơn so với việc chạy toàn bộ luồng đầu cuối.
+If the goal is ensuring producers and consumers understand the same schema, contract tests deliver faster and clearer feedback than running an entire end-to-end flow.
 
-Ví dụ, contract test xác minh payment service phát sự kiện với các trường bắt buộc và order service có thể tiêu thụ định dạng đó. End-to-end test vẫn có thể giữ một ca đại diện để xác nhận sự kiện thực sự dẫn đến trạng thái đơn hàng mà người dùng nhìn thấy.
+For example, a contract test verifies the payment service emits events with required fields and the order service consumes that format. End-to-end tests can still retain a representative case to confirm the event actually leads to the order status users observe.
 
-## 3. Quy tắc phân bổ mục tiêu giữa các tầng
+## 3. Rules for Allocating Objectives Across Layers
 
-Nhóm có thể dùng các nguyên tắc sau để quyết định nơi đặt kiểm tra chính và khi nào cần xác minh bổ sung.
+Teams can apply the following principles to decide where primary checks belong and when supplementary verification is needed.
 
-### 3.1. Mỗi mục tiêu cần có một nơi xác minh chính
+### 3.1. Every Objective Needs One Primary Verification Location
 
-Với mỗi quy tắc hoặc assertion, hãy chỉ định tầng chịu trách nhiệm xác minh chi tiết nhất. Tầng đó là nơi chứa phần lớn biến thể dữ liệu, giá trị biên và trường hợp lỗi liên quan.
+For each rule or assertion, designate the layer responsible for the most detailed verification. That layer holds the bulk of data variants, boundary values, and related failure cases.
 
-Ví dụ:
+Examples:
 
-- Quy tắc làm tròn tiền: unit test của module tính tiền.
-- Quy tắc phân quyền theo chủ sở hữu đơn hàng: unit test cho policy và integration test ở ranh giới API.
-- Cấu trúc thông điệp thanh toán: contract test.
-- Transaction ghi đơn và payment: integration test với cơ sở dữ liệu.
-- Người dùng hoàn thành thanh toán và thấy trạng thái xác nhận: một end-to-end test đại diện.
+- Currency rounding rules: unit tests of the pricing module.
+- Order-owner authorization rules: unit tests for policy and integration tests at the API boundary.
+- Payment message structure: contract tests.
+- Order and payment persistence transaction: database integration tests.
+- User completes payment and sees confirmed status: one representative end-to-end test.
 
-Một nơi xác minh chính giúp tránh phải sửa nhiều bộ test khi quy tắc thay đổi. Tuy nhiên, điều này không cấm các tầng khác kiểm tra tác động của quy tắc tại ranh giới của chúng.
+A single primary verification location prevents updating multiple suites whenever a rule shifts. However, this does not prohibit other layers from checking the rule's impact at their boundaries.
 
-### 3.2. Chỉ lặp lại assertion khi có lý do về ranh giới hoặc rủi ro
+### 3.2. Repeat Assertions Only When Justified by Boundary or Risk
 
-Trước khi giữ cùng một assertion ở nhiều tầng, hãy trả lời:
+Before keeping the same assertion across multiple layers, answer:
 
-1. Tầng bổ sung có kiểm tra một tương tác hoặc ranh giới khác không?
-2. Nếu bỏ assertion này, có rủi ro thực tế nào không còn được phát hiện?
-3. Tầng hiện tại có thể phát hiện lỗi mà tầng thấp hơn không thể phát hiện không?
-4. Chi phí chạy và bảo trì có tương xứng với giá trị bằng chứng không?
+1. Does the added layer check a different interaction or boundary?
+2. If this assertion were dropped, would any real risk go undetected?
+3. Can the current layer catch defects that lower layers cannot?
+4. Are execution and maintenance costs commensurate with evidence value?
 
-Nếu không có câu trả lời cụ thể, nhiều khả năng assertion đang bị lặp mà không tạo thêm giá trị.
+If no concrete answer emerges, the assertion is likely duplicated without adding value.
 
-### 3.3. Tách mục tiêu nghiệp vụ khỏi chi tiết triển khai
+### 3.3. Separate Business Objectives from Implementation Details
 
-Một ca kiểm thử tốt mô tả hành vi cần xác minh thay vì phụ thuộc quá sâu vào cấu trúc nội bộ. Khi một quy tắc được kiểm tra ở unit test và end-to-end test, hãy phân biệt:
+A good test case describes behavior to verify rather than coupling deeply to internal structure. When a rule is checked in both unit and end-to-end tests, distinguish:
 
-- Unit test xác minh thuật toán hoặc quy tắc nội bộ.
-- End-to-end test xác minh hệ thống thực thi quy tắc đó đúng qua luồng người dùng và các ranh giới liên quan.
+- Unit tests verify the internal algorithm or rule.
+- End-to-end tests verify the system executes that rule properly across user flows and related boundaries.
 
-Không cần sao chép cùng bộ dữ liệu chi tiết sang mọi tầng. Hãy dùng dữ liệu đại diện ở tầng cao và dành bộ dữ liệu phong phú cho tầng phù hợp nhất.
+Do not copy the exact same detailed dataset across every layer. Use representative data at higher layers and reserve rich datasets for the most suitable layer.
 
-### 3.4. Ưu tiên phát hiện lỗi sớm, nhưng không bỏ qua lỗi tích hợp
+### 3.4. Prioritize Early Detection, Without Neglecting Integration Defects
 
-Nếu một lỗi có thể được phát hiện nhanh bằng unit test, hãy đặt kiểm tra chi tiết ở đó. Nhưng lỗi do serialization, cấu hình, transaction, quyền ở gateway hoặc sự khác biệt giữa dịch vụ thường cần kiểm tra ở tầng tích hợp.
+If a defect can be caught fast via unit tests, put detailed checks there. Yet bugs from serialization, configuration, transactions, gateway permissions, or cross-service discrepancies generally require integration-layer verification.
 
-Không nên đẩy mọi kiểm thử xuống unit test chỉ vì nó nhanh. Mục tiêu là chọn tầng có khả năng xác minh đáng tin cậy nhất với chi phí hợp lý.
+Do not push every test into unit tests merely for speed. The goal is picking the layer capable of verifying most reliably at reasonable cost.
 
-### 3.5. Giữ kiểm tra nhiều tầng cho rủi ro có hậu quả lớn
+### 3.5. Retain Multi-Layer Checks for High-Consequence Risks
 
-Một số mục tiêu cần bằng chứng ở nhiều ranh giới, ví dụ quyền truy cập, tính toàn vẹn dữ liệu, thanh toán hoặc xử lý giao dịch. Khi giữ kiểm tra nhiều tầng, cần ghi rõ mỗi ca bổ sung xác minh điều gì.
+Certain objectives need evidence across multiple boundaries, such as access control, data integrity, billing, or transaction processing. When keeping multi-layer checks, clearly document what each extra case verifies.
 
-Ví dụ, quyền truy cập đơn hàng có thể được kiểm tra trong unit test của policy, integration test của API gateway và một end-to-end test đại diện. Ba ca này có thể cần thiết vì chúng xác minh logic policy, thực thi ở ranh giới HTTP và hành vi thực tế của người dùng.
+For instance, order access permissions can be checked in policy unit tests, API gateway integration tests, and one representative end-to-end test. All three may be warranted because they verify policy logic, enforcement at the HTTP boundary, and actual user behavior.
 
-## 4. Quy trình phát hiện và xử lý kiểm tra trùng mục tiêu
+## 4. Process for Detecting and Resolving Duplicate-Objective Checks
 
-Có thể thực hiện theo các bước sau khi tạo bộ kiểm thử mới hoặc rà soát bộ kiểm thử hiện tại.
+Follow these steps when creating a new test suite or auditing an existing one.
 
-### Bước 1: Lập danh sách mục tiêu cần xác minh
+### Step 1: List Verification Objectives
 
-Tách yêu cầu thành các hành vi hoặc thuộc tính nhỏ, có thể quan sát. Tránh dùng tên tính năng quá rộng như “thanh toán hoạt động đúng”.
+Break requirements down into small, observable behaviors or attributes. Avoid overly broad feature names like "checkout works properly."
 
-Ví dụ với thanh toán:
+Example for checkout:
 
-- Tổng tiền được tính chính xác.
-- Mã giảm giá hết hạn bị từ chối.
-- Người dùng không thể thanh toán đơn của người khác.
-- Callback trùng không tạo giao dịch lặp.
-- Trạng thái đơn được cập nhật sau khi thanh toán thành công.
-- Người dùng nhìn thấy kết quả thanh toán cuối cùng.
+- Total amount is calculated accurately.
+- Expired coupon codes are rejected.
+- Users cannot pay for someone else's order.
+- Duplicate callbacks do not create duplicate transactions.
+- Order status updates after successful payment.
+- User sees the final payment outcome.
 
-### Bước 2: Gắn từng mục tiêu với các ca kiểm thử hiện có
+### Step 2: Map Each Objective to Existing Test Cases
 
-Ghi ID hoặc tên ca, tầng kiểm thử, điều kiện, dữ liệu, assertion và phụ thuộc. Một ca có thể kiểm tra nhiều mục tiêu; một mục tiêu cũng có thể xuất hiện ở nhiều ca.
+Record case ID or name, test layer, conditions, data, assertions, and dependencies. One case may verify multiple objectives; one objective may also appear across multiple cases.
 
-### Bước 3: So sánh giá trị bằng chứng
+### Step 3: Compare Evidence Value
 
-Không chỉ so sánh tên hoặc kết quả đạt/thất bại. Hãy xác định mỗi ca có kiểm tra thêm điều gì: logic, giao tiếp, lưu trữ, cấu hình, phân quyền hay hiển thị.
+Look beyond names or pass/fail counts. Identify what extra thing each case verifies: logic, communication, persistence, configuration, authorization, or display.
 
-### Bước 4: Chọn nơi xác minh chính
+### Step 4: Select the Primary Verification Location
 
-Chọn tầng có thể kiểm tra mục tiêu trực tiếp, ổn định, nhanh và dễ chẩn đoán. Chuyển các biến thể chi tiết đến tầng này.
+Pick the layer able to verify the objective directly, stably, quickly, and diagnosably. Move detailed variants into this layer.
 
-### Bước 5: Giữ các kiểm tra bổ sung có lý do
+### Step 5: Keep Supplementary Checks with Justification
 
-Với tầng cao hơn, giữ lại các assertion liên quan đến ranh giới, tích hợp hoặc hành trình người dùng. Thu hẹp các ca chỉ lặp quy tắc đã được xác minh ở tầng thấp hơn.
+At higher layers, keep assertions tied to boundaries, integrations, or user journeys. Narrow cases that merely repeat rules already verified at lower layers.
 
-### Bước 6: Đánh giá rủi ro trước khi loại bỏ
+### Step 6: Assess Risk Before Removing
 
-Xem xét lịch sử lỗi, độ quan trọng của luồng, khả năng phát hiện lỗi ở tầng khác và mức độ đại diện của môi trường. Nếu chưa đủ bằng chứng, hãy giữ ca cho đến khi có kiểm tra thay thế đáng tin cậy.
+Review defect history, flow criticality, detectability at other layers, and environment representativeness. If evidence is insufficient, keep the case until a reliable replacement test exists.
 
-### Bước 7: Cập nhật tài liệu và theo dõi kết quả
+### Step 7: Update Documentation and Track Outcomes
 
-Ghi lại nơi xác minh chính, lý do giữ hoặc bỏ assertion lặp, ca thay thế và kết quả sau thay đổi. Theo dõi thời gian pipeline, độ ổn định và loại lỗi phát hiện được để xác nhận quyết định có hiệu quả.
+Document the primary verification location, rationale for keeping or removing duplicate assertions, replacement cases, and post-change results. Monitor pipeline time, stability, and detected defect types to confirm decisions work.
 
-## 5. Ví dụ: phân bổ kiểm thử cho luồng đặt hàng và thanh toán
+## 5. Example: Test Allocation for Ordering and Payment Flows
 
-Giả sử hệ thống có các thành phần tính giá, API đơn hàng, cơ sở dữ liệu, dịch vụ thanh toán và giao diện web. Ban đầu, nhiều tầng đều kiểm tra cùng các trường hợp mã giảm giá, thuế và tổng tiền. Bộ kiểm thử chạy lâu, nhưng phần lớn thời gian được dùng để xác nhận lại quy tắc tính toán.
+Suppose a system includes pricing calculation, order API, database, payment service, and web UI. Initially, multiple layers test the same coupon, tax, and subtotal cases. The suite runs slowly, spending most of its time re-confirming calculation rules.
 
-Có thể phân bổ lại như sau:
+It can be reallocated as follows:
 
-| Mục tiêu | Tầng xác minh chính | Kiểm tra bổ sung ở tầng khác |
+| Objective | Primary verification layer | Supplementary checks at other layers |
 |---|---|---|
-| Tính thuế, giảm giá và làm tròn | Unit test của PriceCalculator | Một ca end-to-end đại diện xác nhận tổng tiền hiển thị đúng. |
-| Từ chối mã giảm giá hết hạn | Unit test của discount policy | Integration test xác minh API trả lỗi nghiệp vụ đúng; không lặp toàn bộ bộ dữ liệu giá trị biên. |
-| Chặn người dùng truy cập đơn hàng của người khác | Unit test của authorization policy | Integration test xác minh HTTP 403; end-to-end test có thể giữ một ca đại diện cho hành vi người dùng. |
-| Lưu đơn hàng và payment nhất quán | Integration test với cơ sở dữ liệu | End-to-end test xác minh trạng thái cuối cùng qua luồng thanh toán. |
-| Định dạng callback từ nhà cung cấp | Contract test | Integration test xác minh handler xử lý thông điệp; end-to-end test dùng một callback đại diện. |
-| Callback lặp không tạo giao dịch lặp | Unit test cho idempotency logic và integration test cho trạng thái lưu trữ | End-to-end chỉ cần một kịch bản retry đại diện nếu đây là rủi ro trọng yếu. |
-| Người dùng hoàn tất thanh toán và thấy xác nhận | End-to-end test | Không cần lặp toàn bộ quy tắc tính tiền đã được kiểm tra chi tiết ở unit test. |
+| Calculate tax, discounts, and rounding | Unit tests of PriceCalculator | One representative end-to-end case confirms total displays properly. |
+| Reject expired coupon codes | Unit tests of discount policy | Integration test verifies API returns right business error; does not repeat full boundary dataset. |
+| Block users from accessing others' orders | Unit tests of authorization policy | Integration test verifies HTTP 403; end-to-end can keep one representative user behavior case. |
+| Persist order and payment consistently | Database integration tests | End-to-end test verifies final state through checkout flow. |
+| Provider callback format | Contract tests | Integration test verifies handler processes message; end-to-end uses one representative callback. |
+| Duplicate callbacks do not create duplicate transactions | Unit tests for idempotency logic and integration tests for persisted state | End-to-end needs only one representative retry scenario if this is a critical risk. |
+| User completes payment and sees confirmation | End-to-end tests | No need to repeat full pricing rules already thoroughly verified in unit tests. |
 
-Sau khi phân bổ, nhóm có thể giữ:
+After reallocation, the team can maintain:
 
-- Nhiều unit test nhanh cho công thức tính giá và các giá trị biên.
-- Một số integration test tập trung vào transaction, quyền truy cập, callback và trạng thái dữ liệu.
-- Contract test cho giao tiếp với nhà cung cấp.
-- Một số ít end-to-end test bao phủ hành trình quan trọng từ giao diện đến kết quả cuối.
+- Many fast unit tests for pricing formulas and boundary values.
+- Focused integration tests targeting transactions, access rights, callbacks, and data state.
+- Contract tests for provider communication.
+- A few end-to-end tests covering critical journeys from UI to final outcome.
 
-Cách phân bổ này giảm các assertion lặp trong end-to-end test nhưng vẫn giữ bằng chứng về giao tiếp và hành vi người dùng. Nếu một lỗi thực tế từng xuất hiện do cấu hình hoặc mapping ở tầng API, hãy giữ kiểm tra ở đúng ranh giới đó thay vì cho rằng unit test đã đủ.
+This allocation reduces duplicate assertions in end-to-end tests while retaining evidence for communication and user behavior. If a real bug once occurred due to configuration or API-layer mapping, keep checks at that exact boundary rather than assuming unit tests suffice.
 
-## 6. Ma trận phân bổ mục tiêu
+## 6. Objective Allocation Matrix
 
-Ma trận giúp nhìn thấy mục tiêu nào đang được xác minh ở đâu và phát hiện các vùng bị lặp hoặc chưa có bằng chứng.
+The matrix helps visualize where each objective is verified and spot duplicated or unverified areas.
 
-| Mục tiêu | Unit | Component | Integration | Contract | End-to-end |
+| Objective | Unit | Component | Integration | Contract | End-to-end |
 |---|---|---|---|---|---|
-| Quy tắc tính giá | Chính | Có thể có | Chỉ kiểm tra mapping cần thiết | — | Một ca đại diện |
-| Giá trị biên của mã giảm giá | Chính | — | Không lặp toàn bộ | — | — |
-| Schema API | — | — | Có thể kiểm tra mapping | Chính | Một luồng smoke nếu cần |
-| Transaction và persistence | — | Có thể có | Chính | — | Một ca xác nhận trạng thái cuối |
-| Phân quyền ở policy | Chính | Có thể có | Kiểm tra thực thi tại API | — | Luồng người dùng đại diện |
-| Giao tiếp producer/consumer | — | — | Kiểm tra tích hợp thực tế | Chính cho hợp đồng | Một luồng xuyên suốt |
-| Hành trình thanh toán của người dùng | — | — | Kiểm tra các ranh giới quan trọng | Hợp đồng liên quan | Chính |
+| Pricing calculation rules | Primary | Optional | Check only necessary mapping | — | One representative case |
+| Coupon boundary values | Primary | — | Do not repeat all | — | — |
+| API schemas | — | — | May check mapping | Primary | One smoke flow if needed |
+| Transactions and persistence | — | Optional | Primary | — | One case verifying final state |
+| Policy authorization | Primary | Optional | Check enforcement at API | — | Representative user flow |
+| Producer/consumer communication | — | — | Check real integration | Primary for contract | One end-to-end flow |
+| User checkout journey | — | — | Check key boundaries | Related contracts | Primary |
 
-Ký hiệu “Chính” thể hiện nơi xác minh chi tiết; “Có thể có” hoặc “Một ca đại diện” chỉ nên dùng khi có giá trị bổ sung. Dấu gạch ngang nghĩa là thường không cần kiểm tra mục tiêu đó ở tầng này, nhưng có thể có ngoại lệ dựa trên rủi ro.
+"Primary" indicates where detailed verification lives; "Optional" or "One representative case" should only be used when adding value. A dash means checking that objective at that layer is generally unnecessary, though risk-based exceptions may apply.
 
-Ma trận không phải quy tắc cứng. Ví dụ, một ứng dụng desktop có thể cần kiểm tra giao diện và tương tác thiết bị ở mức component; một hệ thống phân tán có thể cần nhiều contract test hơn. Hãy điều chỉnh theo kiến trúc và rủi ro thực tế.
+The matrix is not a rigid rule. For instance, a desktop application might need UI and device interaction checks at the component level; a distributed system might need more contract tests. Tailor to actual architecture and risks.
 
-## 7. Cách quyết định giữ, thu hẹp hoặc loại bỏ một ca kiểm thử
+## 7. Deciding Whether to Keep, Narrow, or Remove a Test Case
 
-Trước khi thay đổi bộ kiểm thử, đánh giá từng ca theo giá trị bằng chứng.
+Before altering the suite, evaluate each case by evidence value.
 
-| Quyết định | Khi phù hợp | Việc cần làm |
+| Decision | When appropriate | Action to take |
 |---|---|---|
-| Giữ nguyên | Ca xác minh một ranh giới quan trọng hoặc là bằng chứng duy nhất cho rủi ro cụ thể. | Ghi rõ mục tiêu và lý do cần duy trì. |
-| Thu hẹp | Ca có một số assertion hữu ích nhưng cũng lặp lại quy tắc đã được kiểm tra ở tầng khác. | Giữ assertion về ranh giới; chuyển biến thể chi tiết về tầng chính. |
-| Chuyển tầng | Ca đang kiểm tra logic thuần ở tầng cao, gây chậm và khó chẩn đoán. | Tạo kiểm tra tương đương ở tầng phù hợp, xác nhận độ bao phủ rồi mới loại phần cũ. |
-| Gộp | Nhiều ca cùng xác minh một mục tiêu trong điều kiện tương đương và có thể hợp nhất mà vẫn dễ chẩn đoán. | Gộp có chọn lọc; tránh tạo một ca lớn chứa quá nhiều mục tiêu không liên quan. |
-| Loại bỏ | Ca không còn liên quan, không có giá trị bằng chứng riêng hoặc đã được thay thế bằng kiểm tra đáng tin cậy. | Ghi lý do và bảo đảm không để lại khoảng trống rủi ro. |
+| Keep as-is | Case verifies a critical boundary or is the sole evidence for a specific risk. | Document objective and reason to maintain. |
+| Narrow | Case has some useful assertions but also duplicates rules tested at another layer. | Keep boundary assertions; move detailed variants to primary layer. |
+| Shift layer | Case tests pure logic at a high layer, causing slowness and hard diagnosis. | Create equivalent check at right layer, confirm coverage, then drop old part. |
+| Merge | Multiple cases verify the same objective under equivalent conditions and can combine cleanly while staying diagnosable. | Merge selectively; avoid one giant case holding unrelated objectives. |
+| Remove | Case is obsolete, adds no distinct evidence, or has been replaced by reliable checks. | Log rationale and ensure no risk gap remains. |
 
-Không xóa ca chỉ vì nó chậm hoặc trùng tên. Trước hết, xác định chính xác assertion nào lặp và phần nào đang cung cấp bằng chứng duy nhất. Nếu một ca end-to-end mất nhiều phút nhưng là ca duy nhất phát hiện sai cấu hình routing, cần giữ nó hoặc thay bằng một kiểm tra khác có thể xác minh cùng ranh giới.
+Never delete a case merely because it is slow or shares a name. First pinpoint exactly which assertions duplicate and which parts provide unique evidence. If a multi-minute end-to-end test is the only check catching routing misconfiguration, keep it or replace it with another check capable of verifying that same boundary.
 
-## 8. Đo hiệu quả sau khi giảm trùng lặp
+## 8. Measuring Effectiveness After Reducing Duplication
 
-Sau khi điều chỉnh, nhóm nên theo dõi cả chi phí lẫn chất lượng bằng chứng. Không nên chỉ nhìn số lượng test giảm.
+After adjustments, teams should monitor both cost and evidence quality rather than looking only at reduced test counts.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- **Thời gian phản hồi pipeline:** thời gian từ khi thay đổi mã đến khi có kết quả kiểm thử.
-- **Thời gian chạy theo tầng:** unit, integration, contract và end-to-end để tìm tầng gây chậm.
-- **Tỷ lệ flaky:** số lần chạy không ổn định trên tổng số lần chạy của các ca.
-- **Khả năng định vị lỗi:** mức độ nhanh chóng xác định tầng hoặc thành phần gây lỗi.
-- **Lỗi lọt qua tầng thấp hơn:** lỗi chỉ được phát hiện ở tầng tích hợp hoặc production, dùng để đánh giá liệu phân bổ hiện tại có bỏ sót ranh giới quan trọng không.
-- **Chi phí bảo trì:** số ca phải sửa khi một quy tắc hoặc giao diện thay đổi.
-- **Mức bao phủ mục tiêu:** tỷ lệ mục tiêu quan trọng có ít nhất một ca xác minh phù hợp và có chủ sở hữu.
+- **Pipeline feedback time:** elapsed time from code change to test results.
+- **Runtime by layer:** unit, integration, contract, and end-to-end to locate slow layers.
+- **Flaky rate:** unstable runs out of total case runs.
+- **Fault localization speed:** how fast the failing layer or component is identified.
+- **Lower-layer escaped defects:** defects caught only at integration or production, assessing whether current allocation missed key boundaries.
+- **Maintenance cost:** count of cases needing updates when a rule or interface changes.
+- **Objective coverage:** percentage of key objectives with at least one suitable verifying case and owner.
 
-Không nên tối ưu một chỉ số riêng lẻ. Ví dụ, giảm mạnh thời gian pipeline nhưng đồng thời tăng lỗi tích hợp lọt qua có thể cho thấy nhóm đã loại bỏ kiểm tra cần thiết. Ngược lại, giữ quá nhiều end-to-end test chỉ để tăng số ca đạt không đồng nghĩa với bằng chứng tốt hơn.
+Do not optimize a single metric in isolation. For instance, slashing pipeline time while increasing escaped integration defects signals necessary checks were cut. Conversely, keeping excessive end-to-end tests just to inflate pass counts does not yield better evidence.
 
-## 9. Duy trì phân bổ khi yêu cầu và kiến trúc thay đổi
+## 9. Maintaining Allocation as Requirements and Architecture Evolve
 
-Phân bổ kiểm thử cần được xem xét lại khi:
+Test allocation needs revisiting when:
 
-- Quy tắc nghiệp vụ hoặc tiêu chí chấp nhận thay đổi.
-- Một service được tách, gộp hoặc chuyển sang giao tiếp bất đồng bộ.
-- Schema, API hoặc hợp đồng thông điệp thay đổi.
-- Feature flag hoặc cấu hình tạo thêm nhánh hành vi.
-- Một lỗi production cho thấy tầng hiện tại không phát hiện được vấn đề.
-- Một ca kiểm thử trở nên flaky hoặc chi phí bảo trì tăng đáng kể.
+- Business rules or acceptance criteria change.
+- A service splits, merges, or switches to asynchronous communication.
+- Schemas, APIs, or message contracts change.
+- Feature flags or configs introduce new behavioral branches.
+- A production defect reveals the current layer missed an issue.
+- A test case becomes flaky or maintenance cost spikes significantly.
 
-Khi có thay đổi, hãy cập nhật ma trận mục tiêu, kiểm tra xem tầng xác minh chính còn phù hợp không và xác định các kiểm tra bổ sung cần thiết. Một lỗi lọt qua có thể là bằng chứng rằng mục tiêu cần được kiểm tra ở ranh giới khác; không nhất thiết phải nhân bản toàn bộ ca kiểm thử ở mọi tầng.
+When changes happen, update the objective matrix, verify if primary verification layers still fit, and identify needed additions. An escaped bug may demonstrate the objective needs verification at a different boundary; duplicating the entire test case across every layer is rarely necessary.
 
-Nên lưu liên kết giữa yêu cầu, mục tiêu, ca kiểm thử và lỗi. Điều đó giúp nhóm hiểu vì sao một ca tồn tại và tránh loại bỏ nó trong lần tối ưu sau.
+Preserve links among requirements, objectives, test cases, and defects. Doing so helps teams understand why a case exists and prevents accidentally deleting it during future optimizations.
 
-## 10. Những sai lầm thường gặp
+## 10. Common Mistakes
 
-- **Đồng nhất cùng nghiệp vụ với cùng mục tiêu kiểm thử:** một luồng nghiệp vụ có thể chứa nhiều ranh giới và thuộc tính khác nhau. Hãy mô tả assertion cụ thể.
-- **Chỉ dựa vào tên test để phát hiện trùng lặp:** cần so sánh dữ liệu, điều kiện, kết quả mong đợi và tương tác thực tế.
-- **Đẩy mọi kiểm tra xuống unit test:** unit test không chứng minh tích hợp, cấu hình, giao dịch hoặc hành vi người dùng.
-- **Giữ mọi assertion ở end-to-end:** điều này làm bộ test chậm và dễ lỗi mà không nhất thiết tăng bằng chứng.
-- **Xóa ca trước khi có kiểm tra thay thế:** có thể tạo khoảng trống ở ranh giới quan trọng.
-- **Gộp quá nhiều mục tiêu vào một ca:** khi thất bại sẽ khó biết hành vi nào sai và khó bảo trì.
-- **Không ghi lý do giữ kiểm tra nhiều tầng:** nhóm sau này có thể xóa nhầm ca cần thiết.
-- **Chỉ đo thời gian chạy:** cần theo dõi cả lỗi lọt qua, độ ổn định và khả năng định vị nguyên nhân.
+- **Equating the same business flow with the same test objective:** one business flow spans multiple distinct boundaries and attributes. Describe concrete assertions.
+- **Relying solely on test names to spot duplicates:** compare actual data, conditions, expected outcomes, and interactions.
+- **Pushing every check down to unit tests:** unit tests do not prove integration, configuration, transactions, or user behavior.
+- **Keeping every assertion in end-to-end:** slows the suite and increases brittleness without necessarily adding evidence.
+- **Deleting cases before replacements exist:** can open gaps at critical boundaries.
+- **Cramming too many objectives into one case:** failures become hard to pinpoint and maintain.
+- **Failing to document why multi-layer checks are kept:** future teams may mistakenly remove necessary cases.
+- **Measuring only runtime:** escaped defects, stability, and root-cause localization must be tracked as well.
 
-## 11. Danh sách rà soát trước khi chốt phân bổ
+## 11. Checklist Before Finalizing Allocation
 
-- [ ] Mỗi mục tiêu kiểm thử được mô tả thành hành vi hoặc assertion cụ thể.
-- [ ] Mỗi mục tiêu quan trọng có tầng xác minh chính.
-- [ ] Các ca ở tầng cao tập trung vào ranh giới và luồng có giá trị.
-- [ ] Assertion lặp được nhận diện bằng điều kiện và kết quả thực tế, không chỉ tên test.
-- [ ] Kiểm tra nhiều tầng có lý do gắn với rủi ro hoặc ranh giới riêng.
-- [ ] Ca bị thu hẹp, chuyển tầng hoặc loại bỏ có bằng chứng thay thế phù hợp.
-- [ ] Không bỏ sót tích hợp, cấu hình, persistence hoặc hành vi người dùng.
-- [ ] Ma trận mục tiêu và ca kiểm thử được cập nhật.
-- [ ] Thời gian pipeline, flaky test, lỗi lọt qua và chi phí bảo trì được theo dõi.
-- [ ] Phân bổ được xem xét lại khi yêu cầu, kiến trúc hoặc lịch sử lỗi thay đổi.
+- [ ] Every test objective is described as a concrete behavior or assertion.
+- [ ] Every critical objective has a primary verification layer.
+- [ ] Higher-layer cases focus on valuable boundaries and flows.
+- [ ] Duplicate assertions are identified by actual conditions and outcomes, not just test names.
+- [ ] Multi-layer checks have rationales tied to distinct risks or boundaries.
+- [ ] Narrowed, shifted, or removed cases have appropriate replacement evidence.
+- [ ] Integrations, configurations, persistence, and user behaviors are not overlooked.
+- [ ] Objective and test case matrices are updated.
+- [ ] Pipeline duration, flaky tests, escaped defects, and maintenance costs are tracked.
+- [ ] Allocation is revisited when requirements, architecture, or defect history change.
 
-## Kết luận
+## Conclusion
 
-Giảm kiểm tra trùng mục tiêu là việc phân công rõ nơi xác minh chính và giữ lại những kiểm tra bổ sung có giá trị ở các ranh giới khác nhau. Unit test nên xác minh chi tiết quy tắc cục bộ; integration và contract test tập trung vào giao tiếp, dữ liệu và phối hợp; end-to-end test xác minh một số hành trình quan trọng của người dùng. Khi mỗi ca có mục tiêu rõ, có lý do tồn tại và được liên kết với rủi ro, bộ kiểm thử có thể phản hồi nhanh hơn mà vẫn duy trì bằng chứng cần thiết cho quyết định phát hành.
+Reducing duplicate-objective checks means clearly assigning primary verification locations while keeping valuable supplementary checks across different boundaries. Unit tests should verify detailed local rules; integration and contract tests focus on communication, data, and coordination; end-to-end tests verify key user journeys. When every case has a clear objective, documented rationale, and link to risk, the test suite delivers faster feedback while retaining necessary evidence for release decisions.

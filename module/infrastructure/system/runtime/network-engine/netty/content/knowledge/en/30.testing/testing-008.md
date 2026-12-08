@@ -1,58 +1,58 @@
-# Giải phóng đầu ra và finishAndReleaseAll trong kiểm thử
+# Releasing Outputs and finishAndReleaseAll in Tests
 
-Khi kiểm thử pipeline Netty bằng `EmbeddedChannel`, thông điệp không đi qua socket thật nhưng quy tắc sở hữu bộ nhớ vẫn giống khi chạy ứng dụng. Đặc biệt, `ByteBuf` và các đối tượng triển khai `ReferenceCounted` phải được giải phóng đúng lúc. Nếu bài kiểm thử chỉ xác nhận nội dung mà bỏ quên vòng đời của thông điệp, nó có thể tạo rò rỉ bộ nhớ hoặc che giấu lỗi giải phóng hai lần.
+When testing a Netty pipeline with `EmbeddedChannel`, messages do not cross a real socket, yet memory ownership rules remain identical to production code. In particular, `ByteBuf` and objects implementing `ReferenceCounted` must be released at the right time. If a test only asserts message content while ignoring lifecycle, it can introduce memory leaks or mask double-release bugs.
 
-Bài học này thuộc module `RUNTIME_NETWORK_ENGINE_NETTY`, tập trung vào cách lấy và giải phóng thông điệp trong kiểm thử, cũng như vai trò của `finish()` và `finishAndReleaseAll()` khi kết thúc `EmbeddedChannel`.
+This lesson belongs to the `RUNTIME_NETWORK_ENGINE_NETTY` module and focuses on retrieving and releasing messages in tests, as well as the roles of `finish()` and `finishAndReleaseAll()` when closing an `EmbeddedChannel`.
 
-## 1. Thông điệp đi qua hai hàng đợi của EmbeddedChannel
+## 1. Messages pass through two queues in EmbeddedChannel
 
-`EmbeddedChannel` cung cấp một pipeline chạy trong bộ nhớ để kiểm thử handler, encoder và decoder. Hai hàng đợi của nó giữ các thông điệp chưa được bài kiểm thử lấy ra:
+`EmbeddedChannel` provides an in-memory pipeline for testing handlers, encoders, and decoders. Its two queues hold messages that have not yet been consumed by the test:
 
-| API | Vai trò | Quyền sở hữu sau lời gọi |
+| API | Role | Ownership after call |
 |---|---|---|
-| `writeInbound(msg)` | Đưa thông điệp vào đầu vào của pipeline | Pipeline nhận quyền sở hữu thông điệp; nếu thông điệp đi tới cuối inbound pipeline, `EmbeddedChannel` giữ nó trong inbound queue |
-| `readInbound()` | Lấy thông điệp tiếp theo từ inbound queue | Quyền sở hữu chuyển sang mã kiểm thử |
-| `writeOutbound(msg)` | Gửi thông điệp qua outbound pipeline | Pipeline nhận quyền sở hữu; đầu ra chưa được lấy sẽ nằm trong outbound queue |
-| `readOutbound()` | Lấy thông điệp tiếp theo từ outbound queue | Quyền sở hữu chuyển sang mã kiểm thử |
+| `writeInbound(msg)` | Feeds a message into the start of the pipeline | The pipeline takes ownership; if the message reaches the end of the inbound pipeline, `EmbeddedChannel` keeps it in the inbound queue |
+| `readInbound()` | Retrieves the next message from the inbound queue | Ownership transfers to the test code |
+| `writeOutbound(msg)` | Sends a message through the outbound pipeline | The pipeline takes ownership; unread outputs remain in the outbound queue |
+| `readOutbound()` | Retrieves the next message from the outbound queue | Ownership transfers to the test code |
 
-Khi `readInbound()` hoặc `readOutbound()` trả về một `ByteBuf`, thông điệp đã rời khỏi hàng đợi. `finishAndReleaseAll()` không còn nhìn thấy đối tượng đó, vì vậy bài kiểm thử phải tự giải phóng nó sau khi hoàn tất assertion.
+Once `readInbound()` or `readOutbound()` returns a `ByteBuf`, that message has left the queue. `finishAndReleaseAll()` no longer sees that object, so the test must release it itself after assertions complete.
 
-Các kiểu dữ liệu thông thường như `String`, `Integer` không dùng reference counting nên không cần gọi `release()`. Với `ByteBuf`, `ByteBufHolder` hoặc đối tượng `ReferenceCounted` khác, phải xác định rõ nơi giữ quyền sở hữu và nơi giải phóng.
+Plain types such as `String` or `Integer` are not reference-counted and do not need `release()`. For `ByteBuf`, `ByteBufHolder`, or other `ReferenceCounted` objects, explicitly track where ownership is held and where it is released.
 
-## 2. Quy tắc sở hữu và reference counting
+## 2. Ownership and reference counting rules
 
-Một `ByteBuf` mới thường bắt đầu với `refCnt() == 1`. Mỗi quyền sở hữu được giữ thêm bằng `retain()` phải có một lần giải phóng tương ứng. Khi bộ đếm về 0, vùng nhớ có thể được thu hồi và không được tiếp tục đọc hoặc ghi qua buffer đó.
+A newly created `ByteBuf` typically starts with `refCnt() == 1`. Every extra ownership handle acquired via `retain()` must have a matching release. Once the count reaches 0, backing memory may be reclaimed and the buffer must no longer be read or written.
 
-Các quy tắc quan trọng khi viết handler và bài kiểm thử:
+Key rules when writing handlers and tests:
 
-- Khi handler chuyển thông điệp cho handler tiếp theo bằng `ctx.fireChannelRead(msg)` hoặc ghi thông điệp qua outbound pipeline, quyền sở hữu được chuyển tiếp. Handler hiện tại không được tùy tiện giải phóng thêm lần nữa sau khi đã chuyển.
-- Khi handler tiêu thụ hoặc loại bỏ một thông điệp mà không chuyển tiếp, handler phải giải phóng thông điệp nếu nó đang giữ quyền sở hữu.
-- Khi bài kiểm thử lấy một thông điệp bằng `readInbound()` hoặc `readOutbound()`, bài kiểm thử chịu trách nhiệm giải phóng thông điệp đó.
-- Nếu cần giữ thêm một quyền sở hữu độc lập, gọi `retain()` hoặc dùng API retained tương ứng, rồi giải phóng từng quyền sở hữu đúng một lần.
-- `duplicate()` và `slice()` thường chia sẻ bộ đếm tham chiếu với buffer gốc mà không tự tăng bộ đếm. `retainedDuplicate()` và `retainedSlice()` tăng bộ đếm; `copy()` tạo vùng nhớ độc lập.
+- When a handler forwards a message to the next handler via `ctx.fireChannelRead(msg)` or writes it down the outbound pipeline, ownership transfers onward. The current handler must not arbitrarily release it again after transferring it.
+- When a handler consumes or drops a message without forwarding it, the handler must release the message if it holds ownership.
+- When a test retrieves a message via `readInbound()` or `readOutbound()`, the test is responsible for releasing that message.
+- If you need an additional independent ownership handle, call `retain()` or use the corresponding retained API, then release each handle exactly once.
+- `duplicate()` and `slice()` share the reference count with the source buffer without incrementing it. `retainedDuplicate()` and `retainedSlice()` increment the count; `copy()` creates independent memory.
 
-`ReferenceCountUtil.release(msg)` hữu ích khi kiểu thông điệp chỉ được biết ở dạng `Object`: hàm này giải phóng đối tượng có reference counting và không làm gì với đối tượng thông thường. Trong kiểm thử, ưu tiên `release()` để lỗi ownership được phát hiện. `safeRelease()` chỉ nên dùng cho cleanup best-effort khi có lý do cụ thể, vì nó có thể che khuất lỗi giải phóng.
+`ReferenceCountUtil.release(msg)` is convenient when the message type is only known as `Object`: it releases reference-counted objects and is a no-op for plain objects. In tests, prefer `release()` so ownership errors surface immediately. `safeRelease()` should only be used for best-effort cleanup with a specific reason, since it can mask release bugs.
 
-Một số handler có quy tắc riêng. Ví dụ, `SimpleChannelInboundHandler` mặc định tự giải phóng thông điệp được chấp nhận sau khi `channelRead0` kết thúc. Nếu handler muốn lưu thông điệp hoặc chuyển nó cho nơi khác sau callback, cần giữ thêm tham chiếu trước khi quyền sở hữu tự động bị giải phóng. Tương tự, các codec của Netty có thể quản lý việc giải phóng đầu vào theo hợp đồng của lớp codec; không thêm một lần `release()` thủ công nếu handler đã làm việc đó.
+Some handlers have special rules. For example, `SimpleChannelInboundHandler` automatically releases accepted messages after `channelRead0` returns by default. If a handler needs to keep the message or pass it elsewhere after the callback, it must acquire another reference before auto-release occurs. Likewise, Netty codecs manage input release according to their class contract; never add a manual `release()` if the codec already handles it.
 
-## 3. Phân biệt finish() và finishAndReleaseAll()
+## 3. Distinguishing finish() and finishAndReleaseAll()
 
-Hai phương thức đều kết thúc `EmbeddedChannel` bằng cách đóng channel. Điểm khác nhau là cách xử lý các thông điệp còn nằm trong hai hàng đợi:
+Both methods end an `EmbeddedChannel` by closing the channel. The difference lies in how they treat messages remaining in the two queues:
 
-| Phương thức | Đóng channel | Xử lý thông điệp còn trong queue | Mục đích |
+| Method | Closes channel | Handling of remaining queued messages | Purpose |
 |---|---|---|---|
-| `finish()` | Có | Giữ nguyên để bài kiểm thử có thể đọc và kiểm tra | Phát hiện hoặc kiểm tra thông điệp còn chờ sau khi pipeline kết thúc |
-| `finishAndReleaseAll()` | Có | Giải phóng mọi thông điệp còn trong inbound và outbound queue | Dọn dẹp channel sau bài kiểm thử |
+| `finish()` | Yes | Keeps them intact so tests can read and inspect them | Detecting or inspecting pending messages after the pipeline ends |
+| `finishAndReleaseAll()` | Yes | Releases every message remaining in inbound and outbound queues | Cleaning up the channel after a test |
 
-`finish()` trả về `true` nếu vẫn còn thông điệp chưa được đọc trong inbound hoặc outbound queue. Nó không tự giải phóng các thông điệp đó. Sau khi gọi `finish()`, bài kiểm thử vẫn có thể lấy các thông điệp còn chờ bằng `readInbound()` và `readOutbound()` để xác minh.
+`finish()` returns `true` if unread messages remain in either the inbound or outbound queue. It does not release those messages. After calling `finish()`, the test can still pull pending messages via `readInbound()` and `readOutbound()` to inspect them.
 
-`finishAndReleaseAll()` đóng channel rồi giải phóng các thông điệp vẫn còn nằm trong hai queue. Đây là lựa chọn phù hợp trong `finally` hoặc `@AfterEach` để tránh để sót buffer khi assertion thất bại. Không dùng nó trước khi đọc các đầu ra cần kiểm tra, vì những thông điệp còn trong queue sẽ bị giải phóng và không thể dùng để assertion nữa.
+`finishAndReleaseAll()` closes the channel and then releases messages still sitting in both queues. It is the right choice inside `finally` or `@AfterEach` to avoid leaving buffers behind if an assertion fails. Do not call it before reading outputs you intend to verify, as queued messages will be freed and can no longer be asserted.
 
-Cần nhớ giới hạn quan trọng: `finishAndReleaseAll()` chỉ dọn các thông điệp mà `EmbeddedChannel` vẫn đang giữ trong queue. Nó không giải phóng đối tượng mà bài kiểm thử đã lấy ra, buffer được lưu trong biến hoặc collection khác, hay một tham chiếu bổ sung do handler gọi `retain()`. Mỗi nơi giữ quyền sở hữu vẫn phải giải phóng phần tham chiếu của mình.
+Remember an important boundary: `finishAndReleaseAll()` only cleans up messages that `EmbeddedChannel` still holds in its queues. It cannot release objects the test already pulled out, buffers stored in other variables or collections, or extra references created when a handler called `retain()`. Each owner must still release its own reference.
 
-## 4. Ví dụ: kiểm tra và giải phóng đầu ra của encoder
+## 4. Example: verifying and releasing encoder output
 
-Ví dụ dưới đây dùng `MessageToMessageEncoder` để biến chuỗi thành `ByteBuf`. Bài kiểm thử lấy buffer từ outbound queue, kiểm tra nội dung, rồi giải phóng buffer trong `finally`. Lời gọi `finishAndReleaseAll()` là lớp dọn dẹp cuối cùng cho mọi thông điệp khác còn trong queue.
+The example below uses `MessageToMessageEncoder` to turn strings into `ByteBuf` instances. The test retrieves the buffer from the outbound queue, asserts its content, and releases it in `finally`. Calling `finishAndReleaseAll()` acts as the final cleanup layer for any other messages left in the queues.
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -102,13 +102,13 @@ class EncoderTest {
 }
 ```
 
-Trong ví dụ này, `readOutbound()` chuyển quyền sở hữu buffer từ outbound queue sang biến `actual`. Vì vậy, `finishAndReleaseAll()` không thể giải phóng `actual`; lệnh `ReferenceCountUtil.release(actual)` mới là phần giải phóng tương ứng. Nếu encoder tạo thêm đầu ra nhưng bài kiểm thử chưa đọc, `finishAndReleaseAll()` sẽ dọn các thông điệp còn lại trong queue.
+In this example, `readOutbound()` transfers buffer ownership from the outbound queue to the `actual` variable. Consequently, `finishAndReleaseAll()` cannot release `actual`; `ReferenceCountUtil.release(actual)` performs that release. If the encoder produced additional outputs that the test did not read, `finishAndReleaseAll()` cleans up those remaining queued messages.
 
-`MessageToMessageEncoder` quản lý vòng đời đầu vào được encoder chấp nhận theo hợp đồng của codec. Ví dụ dùng `String` làm đầu vào nên không có bộ đếm tham chiếu cần giải phóng. Với đầu vào là `ByteBuf`, không được giải phóng thủ công lần nữa nếu encoder đã chịu trách nhiệm giải phóng nó.
+`MessageToMessageEncoder` manages the lifecycle of inputs accepted by the encoder per codec contract. The example uses `String` as input, which has no reference count to release. With a `ByteBuf` input, do not release it manually again if the encoder is already responsible for releasing it.
 
-## 5. Ví dụ: finish() giữ thông điệp để kiểm tra
+## 5. Example: finish() keeps messages available for inspection
 
-Có lúc bài kiểm thử cần chứng minh rằng channel còn thông điệp chưa được đọc sau khi đóng. `finish()` cho phép xác nhận điều đó rồi lấy thông điệp ra kiểm tra:
+Sometimes a test needs to prove that a channel still holds unread messages after closing. `finish()` lets you verify that fact and then pull the messages for inspection:
 
 ```java
 @Test
@@ -121,37 +121,37 @@ void finishKeepsPendingInboundMessageAvailable() {
         assertTrue(channel.writeInbound(input));
         assertEquals(1, input.refCnt());
 
-        // true nghĩa là còn thông điệp chưa được đọc trong các queue.
+        // true means unread messages remain in the queues.
         assertTrue(channel.finish());
-        assertEquals(1, input.refCnt()); // finish() không giải phóng queue.
+        assertEquals(1, input.refCnt()); // finish() does not release queues.
 
         received = channel.readInbound();
         assertNotNull(received);
         assertEquals(7, received.readUnsignedByte());
         assertNull(channel.readInbound());
     } finally {
-        // readInbound() đã chuyển quyền sở hữu sang bài kiểm thử.
+        // readInbound() transferred ownership to the test.
         ReferenceCountUtil.release(received);
         channel.finishAndReleaseAll();
     }
 }
 ```
 
-Ở đây không có handler nên `input` được giữ nguyên trong inbound queue và `received` trỏ tới cùng thông điệp sau khi đọc. `finish()` đóng channel nhưng giữ buffer để bài kiểm thử xác minh. Khi đã đọc, bài kiểm thử giải phóng buffer; phần cleanup cuối cùng xử lý các thông điệp khác nếu có.
+Here there are no handlers, so `input` stays untouched in the inbound queue and `received` points to the same message upon reading. `finish()` closes the channel while preserving the buffer for test verification. Once read, the test releases the buffer; the final cleanup handles any other messages if present.
 
-Nếu mục tiêu là bảo đảm pipeline không để sót đầu ra ngoài dự kiến, hãy đọc hết các queue rồi kiểm tra kết quả của `finish()`:
+If the goal is ensuring the pipeline left no unexpected outputs behind, drain both queues and assert the return value of `finish()`:
 
 ```java
 assertNull(channel.readInbound());
 assertNull(channel.readOutbound());
-assertFalse(channel.finish(), "EmbeddedChannel vẫn còn thông điệp chưa được đọc");
+assertFalse(channel.finish(), "EmbeddedChannel still has unread messages");
 ```
 
-Đặt các assertion này trước bước cleanup. Nếu assertion thất bại, `finally` vẫn nên gọi `finishAndReleaseAll()` để giải phóng các thông điệp còn lại.
+Place these assertions before cleanup. If an assertion fails, `finally` should still call `finishAndReleaseAll()` to release any remaining messages.
 
-## 6. Ví dụ: giải phóng thông điệp chưa được đọc
+## 6. Example: releasing unread messages
 
-Khi bài kiểm thử không cần kiểm tra một thông điệp còn trong queue, `finishAndReleaseAll()` có thể giải phóng nó trong bước dọn dẹp:
+When a test does not need to inspect a message remaining in a queue, `finishAndReleaseAll()` can release it during cleanup:
 
 ```java
 @Test
@@ -170,17 +170,17 @@ void finishAndReleaseAllReleasesQueuedInboundMessage() {
 }
 ```
 
-Sau cleanup, `refCnt()` của buffer trong ví dụ là 0 vì queue là nơi giữ quyền sở hữu duy nhất. Nếu một handler đã gọi `retain()` hoặc tạo một retained view, bộ đếm có thể vẫn lớn hơn 0; phần tham chiếu bổ sung đó phải được chủ sở hữu tương ứng giải phóng.
+After cleanup, the buffer's `refCnt()` in this example is 0 because the queue held the sole ownership handle. If a handler had called `retain()` or created a retained view, the count could remain above 0; that extra reference must be released by its respective owner.
 
-## 7. Mẫu cleanup cho bài kiểm thử
+## 7. Test cleanup patterns
 
-Với channel được tạo riêng trong từng test, đặt cleanup trong `finally` để nó luôn chạy kể cả khi assertion hoặc thao tác pipeline ném exception:
+For a channel created per test, place cleanup inside `finally` so it always runs even if assertions or pipeline operations throw:
 
 ```java
 EmbeddedChannel channel = new EmbeddedChannel(handler);
 ByteBuf output = null;
 try {
-    // Gửi dữ liệu, đọc kết quả và thực hiện assertion.
+    // Send data, read output, and perform assertions.
     output = channel.readOutbound();
     // ... assertions ...
 } finally {
@@ -189,39 +189,39 @@ try {
 }
 ```
 
-Nếu channel là field dùng trong một test instance, có thể đặt `finishAndReleaseAll()` trong `@AfterEach`. Dù chọn cách nào, những buffer đã được lấy ra khỏi queue phải được giải phóng riêng. Với nhiều đầu ra, hãy đọc và giải phóng từng phần tử; không giữ các buffer đó trong danh sách sau khi đã giải phóng.
+If the channel is a field on the test instance, you can put `finishAndReleaseAll()` in `@AfterEach`. Either way, buffers already pulled from queues must be released individually. With multiple outputs, read and release each element; do not hold onto buffers in a list after releasing them.
 
-Một quy trình kiểm thử dễ rà soát thường có thứ tự sau:
+An easy-to-audit test sequence usually follows this order:
 
-1. Tạo `EmbeddedChannel` cùng handler cần kiểm thử.
-2. Gửi dữ liệu bằng `writeInbound()` hoặc `writeOutbound()`.
-3. Lấy đầu ra bằng `readInbound()` hoặc `readOutbound()` và kiểm tra nội dung.
-4. Giải phóng từng thông điệp mà bài kiểm thử đã lấy ra.
-5. Nếu cần xác nhận không còn thông điệp thừa, dùng `finish()` và kiểm tra giá trị trả về.
-6. Trong mọi trường hợp, gọi `finishAndReleaseAll()` để dọn các thông điệp còn nằm trong queue.
+1. Create `EmbeddedChannel` with the handlers under test.
+2. Send data using `writeInbound()` or `writeOutbound()`.
+3. Pull outputs via `readInbound()` or `readOutbound()` and verify contents.
+4. Release every message retrieved by the test.
+5. If verifying no unexpected messages remain, call `finish()` and check its return value.
+6. In all cases, call `finishAndReleaseAll()` to clean up remaining queued messages.
 
-## 8. Lỗi thường gặp và cách chẩn đoán
+## 8. Common errors and diagnostics
 
-| Biểu hiện | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Netty báo `LEAK: ByteBuf.release() was not called` | Buffer đã được đọc khỏi queue nhưng không được giải phóng, hoặc queue còn thông điệp khi test kết thúc | Giải phóng mọi kết quả đã đọc và gọi `finishAndReleaseAll()` trong cleanup |
-| `IllegalReferenceCountException` với `refCnt: 0` | Dùng buffer sau khi giải phóng hoặc giải phóng cùng một quyền sở hữu nhiều lần | Lần theo nơi tạo, nơi chuyển giao, nơi `retain()` và nơi `release()` |
-| Bộ đếm vẫn lớn hơn 0 sau `finishAndReleaseAll()` | Có tham chiếu bổ sung được giữ bởi handler, retained slice/duplicate hoặc mã kiểm thử | Xác định chủ sở hữu của từng lần retain và giải phóng tương ứng |
-| Test không phát hiện đầu ra thừa | Cleanup giải phóng queue trước khi test kiểm tra queue | Đọc và assertion đầu ra trước; dùng `finish()` để phát hiện thông điệp còn chờ |
-| Test giải phóng cùng buffer hai lần | Vừa release thủ công vừa giả định queue hoặc handler vẫn sở hữu buffer đó | Ghi rõ điểm chuyển quyền sở hữu; mỗi quyền sở hữu chỉ được release một lần |
+| Netty reports `LEAK: ByteBuf.release() was not called` | Buffer was read from queue without being released, or queue still held messages at test end | Release all read outputs and call `finishAndReleaseAll()` in cleanup |
+| `IllegalReferenceCountException` with `refCnt: 0` | Used buffer after release or released the same ownership handle multiple times | Trace creation, handoff, `retain()`, and `release()` sites |
+| Count stays above 0 after `finishAndReleaseAll()` | Extra reference held by a handler, retained slice/duplicate, or test code | Identify the owner of each retain and release accordingly |
+| Test misses unexpected extra outputs | Cleanup released queues before the test checked them | Read and assert outputs first; use `finish()` to detect leftover messages |
+| Test releases the same buffer twice | Manually released while assuming a queue or handler still owned it | Document ownership handoffs; release each handle exactly once |
 
-Không dùng `finishAndReleaseAll()` như một cách thay thế cho assertion. Nếu luôn gọi nó ngay sau khi gửi dữ liệu, bài kiểm thử có thể âm thầm loại bỏ đầu ra sai hoặc đầu ra thừa. Hãy đọc và xác minh những gì cần kiểm tra trước khi cleanup.
+Never use `finishAndReleaseAll()` as a substitute for assertions. Calling it right after sending data can silently discard wrong or unexpected outputs. Read and verify everything you need to check before cleaning up.
 
-## 9. Tự kiểm tra trước khi hoàn tất test
+## 9. Self-check before finishing a test
 
-- Mỗi `ByteBuf` được tạo hoặc nhận có một chủ sở hữu rõ ràng.
-- Mỗi buffer đã lấy khỏi inbound/outbound queue được giải phóng trong `finally` hoặc cleanup tương đương.
-- Handler chuyển tiếp, tiêu thụ hoặc giữ lại thông điệp theo đúng quy tắc ownership của handler đó.
-- `finish()` chỉ được dùng khi cần kiểm tra trạng thái queue sau khi channel đóng.
-- `finishAndReleaseAll()` được gọi khi kết thúc để dọn các thông điệp chưa được đọc.
-- Không trông chờ `finishAndReleaseAll()` giải phóng các buffer đã được đọc khỏi queue hoặc các tham chiếu đã `retain()` ở nơi khác.
+- Every created or received `ByteBuf` has a clear owner.
+- Every buffer pulled from inbound/outbound queues is released in `finally` or equivalent cleanup.
+- Handlers forward, consume, or retain messages according to their exact ownership contracts.
+- `finish()` is used only when inspecting queue state after closing the channel.
+- `finishAndReleaseAll()` is called at the end to clean up unread messages.
+- Do not expect `finishAndReleaseAll()` to release buffers already pulled from queues or references retained elsewhere.
 
-## Tài liệu API tham khảo
+## API references
 
 - [Netty 4.1 — EmbeddedChannel](https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html)
 - [Netty 4.1 — ReferenceCountUtil](https://netty.io/4.1/api/io/netty/util/ReferenceCountUtil.html)

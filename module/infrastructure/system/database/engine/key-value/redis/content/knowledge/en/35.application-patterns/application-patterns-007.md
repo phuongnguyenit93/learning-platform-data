@@ -1,103 +1,103 @@
-# Gia hạn và giải phóng khóa Redis bằng kiểm tra chủ sở hữu
+# Renewing and Releasing Redis Locks with Ownership Verification
 
-## 1. Vấn đề: khóa hết hạn không có nghĩa worker đã dừng
+## 1. The Problem: Lock Expiration Does Not Mean the Worker Stopped
 
-Redis thường được dùng trong các mẫu ứng dụng để điều phối công việc giữa nhiều instance Java: chỉ một worker xử lý một đơn hàng, chạy một tác vụ tổng hợp, gửi một lô thông báo hoặc tạo báo cáo cho cùng tài nguyên. Một cách tiếp cận là **khóa phân tán có thời hạn** (*distributed lease lock*).
+Redis is frequently used in application patterns to coordinate work across multiple Java instances: ensuring only one worker processes an order, runs an aggregation job, sends a notification batch, or generates a report for the same resource. One approach is a **time-bounded distributed lock** (*distributed lease lock*).
 
-Khác với mutex trong một tiến trình, Redis lock hoạt động qua mạng và phải xử lý tiến trình chết, kết nối lỗi, độ trễ, Redis failover và việc khóa hết hạn trong khi tác vụ cũ vẫn còn chạy. Hai yêu cầu dễ bị bỏ sót là:
+Unlike an in-process mutex, a Redis lock operates over the network and must handle dead processes, connection errors, latency, Redis failovers, and locks expiring while an old task is still running. Two easily overlooked requirements are:
 
-1. **Gia hạn đúng chủ:** chỉ worker đang giữ đúng khóa mới được kéo dài thời gian sống (*renew lease*).
-2. **Giải phóng đúng chủ:** một worker không được xóa khóa mà worker khác đã chiếm sau khi khóa của mình hết hạn (*safe release*).
+1. **Owner-verified renewal:** only the worker holding the matching lock may extend its lifetime (*renew lease*).
+2. **Owner-verified release:** a worker must never delete a lock that another worker acquired after its own lock expired (*safe release*).
 
-Một lệnh `EXPIRE key 30` hoặc `DEL key` đơn lẻ **không có điều kiện nhận diện chủ sở hữu**. Nếu worker A tạm dừng quá lâu, khóa A hết hạn và worker B lấy được khóa mới, sau đó A tỉnh lại và chạy `DEL`, A có thể xóa nhầm khóa B.
+A standalone `EXPIRE key 30` or `DEL key` command **has no ownership check**. If worker A pauses too long, A's lock expires and worker B acquires a new lock; when A wakes up and calls `DEL`, A can wrongly delete B's lock.
 
-Chủ đề này thuộc chương **Mẫu ứng dụng** trong module Redis. Redis cung cấp các cấu trúc String, Hash, Set, Sorted Set, Streams, TTL và các cơ chế lưu bền, nhưng ví dụ khóa dưới đây chỉ cần **một String chứa token chủ sở hữu cùng TTL**. Các cấu trúc khác có thể hỗ trợ hàng đợi hoặc trạng thái nghiệp vụ, không tự thay thế kiểm tra quyền sở hữu khóa.
+This topic belongs to the **Application Patterns** chapter in the Redis module. Redis offers String, Hash, Set, Sorted Set, Streams, TTL, and persistence features, yet the lock example below needs only **one String holding an owner token with a TTL**. Other structures can support queues or business state, but do not replace lock ownership checks.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Tạo khóa với `SET key token NX PX ttlMillis` và hiểu ý nghĩa của từng tham số.
-- Viết Lua script gia hạn bằng so sánh token rồi `PEXPIRE` và giải phóng bằng so sánh token rồi `DEL`.
-- Nhận diện kết quả `OK`, `nil`, `0`, timeout và trạng thái **không biết kết quả**.
-- Tổ chức vòng heartbeat gia hạn, phát hiện mất lease và dừng phần công việc chưa an toàn.
-- Giải thích vì sao token chủ sở hữu không ngăn hoàn toàn *stale worker* gây thay đổi và khi nào cần *fencing token*.
-- Đánh giá yêu cầu nhất quán khi Redis bị failover, replica trễ hoặc khóa bị mất sau sự cố.
-- Thử các tình huống race, pause, timeout và thay đổi chủ bằng bài kiểm tra có thể tái lập.
+- Create locks using `SET key token NX PX ttlMillis` and explain each parameter.
+- Write Lua scripts for renewal via compare-token-then-`PEXPIRE` and release via compare-token-then-`DEL`.
+- Interpret `OK`, `nil`, `0`, timeouts, and **unknown-outcome** states.
+- Structure a heartbeat renewal loop, detect lease loss, and halt unsafe remaining work.
+- Explain why owner tokens do not completely prevent *stale workers* from causing mutations and when *fencing tokens* are required.
+- Assess consistency requirements under Redis failover, replica lag, or lock loss after crashes.
+- Test races, pauses, timeouts, and ownership changes using reproducible tests.
 
-> **Phạm vi bảo đảm:** khóa một Redis primary với TTL và Lua là mẫu phối hợp hữu ích cho nhiều công việc có thể retry. Nó không tự tạo bảo đảm loại trừ tuyệt đối trong mọi tình huống lỗi mạng, mất dữ liệu khi failover hoặc worker cũ tiếp tục thao tác sau khi lease hết hạn. Với thao tác gây hậu quả không thể đảo ngược, cần kiểm soát thêm tại tài nguyên đích.
+> **Guarantee scope:** a single-primary Redis lock with TTL and Lua is a useful coordination pattern for many retryable tasks. It does not create an absolute mutual-exclusion guarantee across network faults, failover data loss, or stale workers continuing work past lease expiry. For irreversible operations, add enforcement at the target resource.
 
-## 2. Từ mutex đến lease có chủ sở hữu
+## 2. From Mutex to Owner-Bound Lease
 
-Một **mutex nội bộ** thường khóa và mở khóa trong cùng tiến trình. Một **Redis lease** là quyền tạm thời được biểu diễn bằng một key, giá trị và thời hạn sống. Worker chỉ được xem là đang giữ lease khi thao tác lấy khóa được Redis xác nhận thành công, lease chưa hết hạn và chưa có bằng chứng nó đã mất quyền.
+An **internal mutex** locks and unlocks within the same process. A **Redis lease** is a temporary permission represented by a key, value, and lifetime. A worker should consider itself holding the lease only when acquisition was confirmed by Redis, the lease has not expired, and there is no evidence of lost ownership.
 
-Giả sử hai instance `worker-A` và `worker-B` cùng muốn xử lý job `invoice:482`. Chúng dùng key:
+Suppose two instances `worker-A` and `worker-B` both want to process job `invoice:482`. They use key:
 
 ```text
 lock:invoice:{482}
 ```
 
-Với Redis Cluster, phần `{482}` là hash tag giúp các key cùng tag (nếu có) thuộc cùng hash slot; đối với ví dụ một key thì không bắt buộc. Không đặt dữ liệu nhạy cảm hay ID khó kiểm soát vào tên key.
+In Redis Cluster, `{482}` is a hash tag keeping co-tagged keys (if any) in the same hash slot; for a single-key example it is optional. Never put sensitive data or unconstrained IDs into key names.
 
-Mỗi **lần lấy khóa** sinh một token ngẫu nhiên, ví dụ UUID v4, và ghi token vào String value:
+Each **lock acquisition attempt** generates a random token, such as a UUID v4, and stores it in the String value:
 
 ```text
 KEY   = lock:invoice:{482}
 VALUE = 9621bd1c-7e23-4c7b-a428-7f4e2c742314
-TTL   = 30.000 ms
+TTL   = 30,000 ms
 ```
 
-Token này là **định danh của lần chiếm khóa**, khác với ID worker, tên máy hoặc ID job. Nếu worker A lấy khóa một lần, để hết hạn rồi lấy lại cùng key, lần lấy sau phải dùng token **mới**. Worker không được sử dụng chung một token cho nhiều lần acquire hoặc cho nhiều tiến trình.
+This token is **the identifier of one lock acquisition**, distinct from worker ID, hostname, or job ID. If worker A acquires the lock once, lets it expire, and reacquires the same key, the second acquisition must use a **new** token. Never share one token across multiple acquisitions or processes.
 
-### 2.1. Các trạng thái cần phân biệt
+### 2.1. States to Distinguish
 
-| Trạng thái | Diễn giải | Worker được phép làm gì? |
+| State | Meaning | What Is the Worker Allowed to Do? |
 |---|---|---|
-| `NOT_HELD` | Chưa lấy khóa hoặc đã giải phóng | Không thao tác tài nguyên yêu cầu khóa |
-| `ACQUIRING` | Đang gửi lệnh lấy khóa | Chưa được coi là chủ |
-| `HELD` | `SET NX PX` trả `OK` và lease còn hiệu lực theo các kiểm tra phù hợp | Thực hiện phần công việc được phép trong thời hạn |
-| `RENEWING` | Đang cố gia hạn | Không được suy diễn kết quả khi chưa có ACK |
-| `LOST` | Token không còn khớp, khóa đã hết hạn, hoặc không thể xác nhận quyền đúng thời hạn | Ngừng thao tác có hậu quả, không tiếp tục như chủ |
-| `RELEASED` | Compare-and-delete trả thành công | Không còn giữ khóa |
-| `UNKNOWN` | Timeout/mất kết nối khiến kết quả không rõ | Xử lý thận trọng như chưa có quyền/đã mất quyền cho thao tác mới |
+| `NOT_HELD` | Not acquired or already released | Do not touch resources requiring the lock |
+| `ACQUIRING` | Sending lock acquisition command | Not yet considered owner |
+| `HELD` | `SET NX PX` returned `OK` and lease remains valid per checks | Execute permitted work within time limit |
+| `RENEWING` | Attempting to extend lease | Do not assume outcome before ACK |
+| `LOST` | Token mismatched, lock expired, or ownership unconfirmed in time | Stop consequential work; do not act as owner |
+| `RELEASED` | Compare-and-delete succeeded | No longer holds lock |
+| `UNKNOWN` | Timeout/disconnect left outcome unclear | Cautiously treat as unowned / lost for new actions |
 
-Điều kiện `HELD` chỉ là **trạng thái ứng dụng tin rằng đang giữ lease**. Trong một khoảng pause dài, thời gian của Redis vẫn tiến triển, vì vậy biến boolean local không đủ để làm bằng chứng quyền sở hữu ở mọi thời điểm.
+`HELD` is only **the application's belief that it holds the lease**. During a long pause, Redis's clock keeps advancing, so a local boolean alone cannot prove ownership at all times.
 
 ```mermaid
 stateDiagram-v2
     [*] --> NOT_HELD
-    NOT_HELD --> ACQUIRING: yêu cầu lấy khóa
-    ACQUIRING --> HELD: SET NX PX trả OK
-    ACQUIRING --> NOT_HELD: key đang có chủ
-    ACQUIRING --> UNKNOWN: timeout/đứt mạng
-    HELD --> RENEWING: đến lịch heartbeat
-    RENEWING --> HELD: token khớp và PEXPIRE thành công
-    RENEWING --> LOST: token khác/khóa hết hạn
-    RENEWING --> UNKNOWN: không có ACK kịp thời
-    HELD --> RELEASED: compare-and-DEL trả 1
-    HELD --> LOST: lease đã hết thời hạn
-    UNKNOWN --> LOST: không thể xác nhận quyền
-    LOST --> NOT_HELD: dọn dẹp và bắt đầu phiên mới
+    NOT_HELD --> ACQUIRING: request lock
+    ACQUIRING --> HELD: SET NX PX returns OK
+    ACQUIRING --> NOT_HELD: key already held
+    ACQUIRING --> UNKNOWN: timeout/network drop
+    HELD --> RENEWING: heartbeat schedule due
+    RENEWING --> HELD: token matches and PEXPIRE succeeds
+    RENEWING --> LOST: token differs/lock expired
+    RENEWING --> UNKNOWN: no timely ACK
+    HELD --> RELEASED: compare-and-DEL returns 1
+    HELD --> LOST: lease lifetime elapsed
+    UNKNOWN --> LOST: ownership cannot be confirmed
+    LOST --> NOT_HELD: clean up and start fresh attempt
     RELEASED --> [*]
 ```
 
-## 3. Lấy khóa an toàn với SET NX PX
+## 3. Safe Acquisition with SET NX PX
 
-Redis hỗ trợ cú pháp:
+Redis supports the syntax:
 
 ```redis
 SET key value NX PX milliseconds
 ```
 
-Trong đó:
+Where:
 
-- `NX`: chỉ ghi nếu key chưa tồn tại.
-- `PX milliseconds`: đặt hạn tồn tại theo mili giây trong **cùng thao tác atomic**.
-- `value`: token duy nhất cho lần chiếm khóa.
-- Kết quả `OK`: Redis đã chấp nhận tạo khóa.
-- Kết quả nil: key đã tồn tại, instance chưa có khóa.
+- `NX`: write only if the key does not exist.
+- `PX milliseconds`: set lifetime in milliseconds in **the same atomic operation**.
+- `value`: unique token for this acquisition attempt.
+- Return `OK`: Redis accepted creating the lock.
+- Return `nil`: key already exists; instance did not acquire the lock.
 
-Ví dụ trong Redis sandbox, ở shell Linux:
+Example in a Redis sandbox on a Linux shell:
 
 ```bash
 LOCK_KEY='lock:invoice:{482}'
@@ -108,82 +108,82 @@ redis-cli SET "$LOCK_KEY" "$TOKEN" NX PX "$LEASE_MS"
 redis-cli PTTL "$LOCK_KEY"
 ```
 
-Cần phân biệt việc `redis-cli` hiển thị `(nil)` khi lock đang có chủ với một timeout/lỗi kết nối. Một timeout lúc acquire có thể nghĩa là Redis **đã** tạo key nhưng ACK bị mất. Worker không được bắt đầu xử lý chỉ vì “có lẽ mình đã lấy được”; có thể chờ lease hết hạn hoặc kiểm tra token và tình trạng theo chính sách, nhưng việc kiểm tra lại vẫn chịu điều kiện thời gian và failover.
+Distinguish `redis-cli` showing `(nil)` when a lock is held from a timeout/connection error. A timeout during acquisition can mean Redis **did** create the key while the ACK was lost. Workers must never start work assuming "I probably got it"; they can wait out the lease or check the token and status per policy, though re-reads still face timing and failover conditions.
 
-### 3.1. Vì sao phải đặt TTL ngay khi acquire?
+### 3.1. Why Must TTL Be Set at Acquisition Time?
 
-Cách cũ gồm hai lệnh:
+Legacy two-command pattern:
 
 ```text
 SETNX lock:invoice:482 token
 PEXPIRE lock:invoice:482 30000
 ```
 
-Nếu chương trình chết giữa `SETNX` và `PEXPIRE`, khóa có thể tồn tại **không có hạn** và chặn tất cả worker khác. Vì vậy dùng một lệnh `SET ... NX PX ...`.
+If the program crashes between `SETNX` and `PEXPIRE`, the lock can remain **with no expiration**, blocking all other workers. Use a single `SET ... NX PX ...` command instead.
 
-Các lệnh kiểm tra:
+Inspection commands:
 
 ```bash
 redis-cli GET "$LOCK_KEY"
 redis-cli PTTL "$LOCK_KEY"
 ```
 
-`PTTL` trả số mili giây sống còn lại; `-2` nếu key không tồn tại, `-1` nếu key tồn tại nhưng **không có expiration**. Khóa không có TTL là tín hiệu nguy hiểm cần cảnh báo và xử lý theo runbook, không tự ý `DEL` nếu chưa biết chủ sở hữu.
+`PTTL` returns remaining lifetime in milliseconds; `-2` if the key does not exist, `-1` if the key exists **without an expiration**. A lock with no TTL is a dangerous anomaly that should trigger alerts and runbook handling—never run `DEL` blindly without knowing the owner.
 
-### 3.2. Vì sao token phải riêng cho từng lần chiếm?
+### 3.2. Why Must Tokens Be Unique Per Acquisition?
 
-Ví dụ token chỉ là chuỗi `worker-A`. A lấy khóa, bị pause đến khi hết TTL; B lấy khóa rồi nhả; A lấy khóa lại với giá trị `worker-A`. Một callback release cũ còn tồn tại có thể thấy token trùng và xóa nhầm **phiên A mới**. Việc tạo token mới mỗi lần acquire ngăn kiểu nhầm lẫn này.
+Suppose the token were just the string `worker-A`. A acquires, pauses past TTL; B acquires and releases; A reacquires using `worker-A`. A stale delayed release callback could match the reused token and delete **A's new session**. Generating a fresh token per acquisition prevents this confusion.
 
-Dùng token được sinh từ nguồn ngẫu nhiên đủ mạnh, ví dụ UUID ngẫu nhiên trong Java. Token không cần thể hiện thời gian hay thông tin người dùng. Không dùng riêng hostname, PID, thread ID, timestamp hay giá trị dễ đoán làm định danh chủ sở hữu.
+Use tokens generated from a strong random source, such as random UUIDs in Java. Tokens need not encode timestamps or user info. Never use hostname, PID, thread ID, timestamp, or guessable values alone as owner identifiers.
 
-## 4. Lỗi điển hình khi giải phóng khóa bằng GET rồi DEL
+## 4. Typical Bug When Releasing via GET Then DEL
 
-Một triển khai không an toàn:
+An unsafe implementation:
 
 ```text
 if redis.GET(key) == myToken:
     redis.DEL(key)
 ```
 
-Hai lệnh riêng biệt không atomic. Lịch sự kiện có thể xảy ra:
+Two separate commands are not atomic. Timeline of failure:
 
 ```text
-t0  A giữ lock token=A, PTTL còn 2 ms
-t1  A gọi GET -> thấy "A"
-t2  Khóa A hết hạn
-t3  B gọi SET key "B" NX PX 30000 -> OK
-t4  A gọi DEL key -> xóa nhầm khóa B
-t5  C có thể lấy lock trong lúc B vẫn chạy
+t0  A holds lock token=A, PTTL = 2 ms left
+t1  A calls GET -> sees "A"
+t2  A's lock expires
+t3  B calls SET key "B" NX PX 30000 -> OK
+t4  A calls DEL key -> wrongly deletes B's lock
+t5  C can acquire lock while B is still running
 ```
 
-Dù A có kiểm tra token, điều kiện chỉ đúng ở **t1**, không còn chắc đúng tại **t4**. Cần thực thi so sánh và xóa **trong cùng một thao tác nguyên tử tại Redis**.
+Even though A checked the token, the check was only true at **t1**, not necessarily at **t4**. Comparison and deletion must happen **in one atomic operation on Redis**.
 
-Cũng không dùng `DEL key` trong khối `finally` mà không kiểm tra token. `finally` chỉ bảo đảm code được gọi khi kết thúc, không bảo đảm lease vẫn thuộc tiến trình hiện tại.
+Also never call bare `DEL key` inside a `finally` block without checking the token. `finally` guarantees code runs on exit, not that the current process still owns the lease.
 
-## 5. Giải phóng khóa an toàn bằng Lua compare-and-delete
+## 5. Safe Release with Lua Compare-and-Delete
 
-Script Redis:
+Redis script:
 
 ```lua
 -- KEYS[1] = lock key
--- ARGV[1] = token của lần acquire
+-- ARGV[1] = token from this acquisition
 if redis.call('GET', KEYS[1]) == ARGV[1] then
     return redis.call('DEL', KEYS[1])
 end
 return 0
 ```
 
-Tất cả các thao tác của một Lua script Redis chạy như một đơn vị atomic đối với các client khác trên node thực thi. Redis không thể chen một lệnh `SET` của worker B **giữa** `GET` và `DEL` của chính script. Khi script thấy token khác hoặc key không tồn tại, nó không xóa.
+All commands inside a Redis Lua script run as an atomic unit with respect to other clients on the executing node. Redis cannot interleave worker B's `SET` **between** the script's `GET` and `DEL`. If the script sees a different token or missing key, it deletes nothing.
 
-Kết quả:
+Outcomes:
 
-| Trả về | Ý nghĩa | Hành động |
+| Return | Meaning | Action |
 |---|---|---|
-| `1` | Token khớp và key đã được xóa | Ghi nhận release thành công |
-| `0` | Key vắng mặt hoặc token không khớp | Không còn sở hữu; không thử `DEL` không điều kiện |
-| Timeout/lỗi kết nối | Có thể script đã chạy nhưng ACK mất | Không kết luận chắc release thành công; retry cùng token có thể an toàn |
+| `1` | Token matched and key was deleted | Record successful release |
+| `0` | Key absent or token mismatch | No longer owner; do not try unconditional `DEL` |
+| Timeout/connection error | Script may have run but ACK was lost | Do not assume release succeeded; retrying with the same token is safe |
 
-Ví dụ CLI kiểm thử, dùng đúng `TOKEN` đã sinh khi acquire:
+CLI test example using the exact `TOKEN` created at acquire:
 
 ```bash
 redis-cli EVAL \
@@ -191,44 +191,44 @@ redis-cli EVAL \
   1 "$LOCK_KEY" "$TOKEN"
 ```
 
-Trong lệnh `EVAL`, số `1` cho biết có một key trong danh sách `KEYS`. Token truyền qua `ARGV` để script không phải nhúng trực tiếp vào nguồn. Khi Redis Cluster, các key được Lua truy cập phải được khai báo đúng và đáp ứng ràng buộc hash slot; mẫu này chỉ dùng **một** key.
+In `EVAL`, `1` denotes one key in `KEYS`. Passing the token via `ARGV` keeps the script generic instead of embedding tokens in script text. In Redis Cluster, keys accessed by Lua must be declared properly and satisfy hash-slot constraints; this pattern uses **one** key.
 
-### 5.1. Nếu timeout sau release thì sao?
+### 5.1. What If Release Times Out?
 
-Release đã có thể thực hiện, nhưng client không nhận ACK. Có thể retry **cùng key và token cũ** bằng chính script:
+Release may have executed while the client missed the ACK. You can safely retry **with the same key and old token** using the same script:
 
-- Nếu khóa đã bị xóa, script trả `0`.
-- Nếu khóa đã hết hạn và B có token khác, script trả `0` và không xóa B.
-- Nếu khóa vẫn thuộc A, script có thể xóa.
-- Nếu key bị xóa rồi một lần acquire khác dùng lại **đúng token cũ**, điều kiện có thể nhầm; vì vậy mỗi lần acquire cần token mới.
+- If the lock was already deleted, the script returns `0`.
+- If the lock expired and B holds a different token, it returns `0` and leaves B intact.
+- If the lock still belongs to A, it deletes it.
+- Only if a later acquire reused **the exact old token** could a match misfire—another reason each acquisition needs a fresh token.
 
-Retry compare-and-delete an toàn hơn một lệnh `DEL` trần, nhưng không cần cố release vô hạn khi Redis down. TTL là cơ chế giải phóng cuối cùng, kết hợp giám sát và giới hạn thời gian xử lý.
+Retrying compare-and-delete is safer than bare `DEL`, though you need not retry forever when Redis is down. TTL acts as the ultimate release backstop alongside monitoring and bounded processing times.
 
-## 6. Gia hạn lease: kiểm tra token và PEXPIRE trong cùng script
+## 6. Renewing a Lease: Token Check and PEXPIRE in One Script
 
-Nếu một công việc chạy lâu hơn TTL, worker cần **gia hạn trước khi khóa hết hạn**. Lệnh đơn giản:
+If work takes longer than TTL, the worker must **renew before expiration**. A naive command:
 
 ```redis
 PEXPIRE lock:invoice:{482} 30000
 ```
 
-là không an toàn: A hết hạn, B lấy khóa rồi A chạy `PEXPIRE` sẽ gia hạn khóa của B. Cũng như release, phải kiểm tra token cùng với thao tác thay đổi TTL.
+is unsafe: if A expired and B acquired the lock, A running `PEXPIRE` extends B's lock. Just like release, token comparison must be paired with the TTL update.
 
 Lua *compare-and-renew*:
 
 ```lua
 -- KEYS[1] = lock key
--- ARGV[1] = token của lần acquire
--- ARGV[2] = TTL gia hạn (mili giây, số dương)
+-- ARGV[1] = token from this acquisition
+-- ARGV[2] = renewal TTL (milliseconds, positive number)
 if redis.call('GET', KEYS[1]) == ARGV[1] then
     return redis.call('PEXPIRE', KEYS[1], ARGV[2])
 end
 return 0
 ```
 
-Một kết quả `1` nghĩa là **vào thời điểm script chạy tại Redis**, khóa còn tồn tại với đúng token và Redis đã đặt lại TTL theo yêu cầu. Kết quả `0` nghĩa là token không còn khớp hoặc key không còn, worker phải xem như **mất lease**. Nếu timeout, kết quả là **không chắc chắn**, không được mặc nhiên tiếp tục như một chủ sở hữu hợp lệ.
+A return value of `1` means **at the instant the script executed on Redis**, the lock existed with the matching token and Redis reset its TTL. `0` means the token mismatched or the key vanished—the worker must treat the lease as **lost**. On timeout, the outcome is **uncertain**; never blindly proceed as a valid owner.
 
-Ví dụ CLI:
+CLI example:
 
 ```bash
 redis-cli EVAL \
@@ -238,55 +238,55 @@ redis-cli EVAL \
 redis-cli PTTL "$LOCK_KEY"
 ```
 
-Không cần gửi giá trị âm hoặc bằng 0 cho TTL. Ở lớp Java nên validate khoảng thời gian hợp lệ trước khi gọi Redis.
+Never send zero or negative TTL values. Validate positive intervals in Java before calling Redis.
 
-### 6.1. Renewal là cấp thêm lease, không phải chứng thực vô hạn
+### 6.1. Renewal Extends a Lease, Not an Infinite Guarantee
 
-Ví dụ: TTL 30 giây; heartbeat tại giây 8, 16, 24 và tiếp tục đều đặn. Khi mỗi lần renewal trả `1`, TTL được đặt lại thành khoảng 30 giây tại thời điểm Redis thực thi.
+Example: TTL 30 seconds; heartbeats at 8s, 16s, 24s, and so on. Each renewal returning `1` resets TTL to ~30 seconds at execution time.
 
-Nhưng nếu worker bị *stop-the-world GC pause* kéo dài 45 giây, thì:
+Yet if the worker suffers a 45-second *stop-the-world GC pause*:
 
-1. Redis vẫn tính thời gian hết hạn, khóa A có thể tự mất ở giây 30.
-2. Worker B lấy khóa mới với token B.
-3. A tỉnh lại, gửi renew với token A, Redis trả `0`.
-4. Nếu A vẫn tiếp tục ghi vào database hoặc gọi API bên ngoài, hai worker có thể cùng tạo hiệu ứng nghiệp vụ.
+1. Redis keeps counting down; A's lock expires at 30 seconds.
+2. Worker B acquires a new lock with token B.
+3. A resumes, sends renew with token A, Redis returns `0`.
+4. If A keeps writing to the database or calling external APIs, both workers cause conflicting business effects.
 
-Vì vậy **không được thiết kế “renew thất bại thì chỉ log và tiếp tục chạy”**. Ứng dụng phải có tín hiệu mất lease, cơ chế hủy công việc và ràng buộc tại tài nguyên đích nếu hậu quả của worker cũ là không chấp nhận được.
+Therefore, **never design "if renew fails, just log and keep running."** Applications need a lease-loss signal, work cancellation, and target-resource constraints whenever stale-worker effects are unacceptable.
 
-## 7. Chọn TTL và chu kỳ gia hạn
+## 7. Choosing TTL and Renewal Intervals
 
-Không có một TTL phù hợp cho mọi workload. Chọn dựa trên thời gian tác vụ, độ trễ mạng/client, biến động scheduler/GC, Redis failover và tốc độ yêu cầu worker khác nhận công việc sau lỗi.
+No single TTL fits all workloads. Base it on task duration, network/client latency, scheduler/GC jitter, Redis failover time, and how fast another worker must take over after a crash.
 
-Một điểm bắt đầu minh họa:
+An illustrative starting point:
 
-| Tham số | Giá trị minh họa | Lý do |
+| Parameter | Illustrative Value | Rationale |
 |---|---:|---|
-| Lease TTL | 30 giây | Cho phép worker chết thì khóa tự hết hạn trong thời gian có giới hạn |
-| Renewal interval | 8 giây | Tạo nhiều cơ hội gia hạn trước deadline |
-| Redis command timeout | 1 giây | Nhận biết thất bại nhanh, tùy mạng thực |
-| Safety margin | 5 giây | Ngừng thao tác trước deadline khi không xác nhận được |
-| Max wait to acquire | 10 giây | Tránh chờ khóa mãi |
-| Retry jitter | 50–150 ms | Giảm nhiều worker thử lấy cùng thời điểm |
+| Lease TTL | 30 seconds | Allows expired lock recovery in bounded time if a worker crashes |
+| Renewal interval | 8 seconds | Provides multiple renewal chances before deadline |
+| Redis command timeout | 1 second | Detects failures quickly, tuned to real network |
+| Safety margin | 5 seconds | Stops operations ahead of deadline if unconfirmed |
+| Max wait to acquire | 10 seconds | Avoids waiting indefinitely for locks |
+| Retry jitter | 50–150 ms | Reduces simultaneous retries across contending workers |
 
-Các giá trị là **ví dụ**, không phải SLA hoặc mặc định Redis. Đo p99/p99.9 client round-trip time, thời gian pause dài nhất có thể chấp nhận, độ trễ scheduler và khả năng Redis chuyển primary. Nếu tác vụ có thể treo không giới hạn hoặc phải mất vài phút mới dừng được, tăng TTL đơn thuần chưa giải quyết an toàn; cần khả năng hủy tác vụ và/hoặc fencing.
+These numbers are **examples**, not SLAs or Redis defaults. Measure p99/p99.9 client RTT, worst acceptable pause, scheduler delay, and primary failover duration. If a task can hang indefinitely or take minutes to abort, raising TTL alone will not make it safe; add task cancellation and/or fencing.
 
-### 7.1. Theo dõi thời gian bằng đồng hồ monotonic
+### 7.1. Tracking Elapsed Time with a Monotonic Clock
 
-Ở worker, nên dùng `System.nanoTime()` để đo khoảng thời gian đã trôi qua trong tiến trình; không lấy `System.currentTimeMillis()` để tính elapsed duration vì đồng hồ tường có thể chỉnh. Redis quản lý expiration theo cơ chế thời gian của server, nên không có đồng hồ monotonic chung để worker chứng minh chính xác lease còn hiệu lực qua mạng.
+On workers, use `System.nanoTime()` to measure elapsed time within the process; never use `System.currentTimeMillis()` for elapsed durations since wall clocks can jump. Redis tracks expiration using the server's timekeeping, so there is no shared monotonic clock across the network proving a lease is still valid.
 
-Một quy tắc bảo thủ: sau khi gửi acquire/renew, nếu thời gian round trip quá lâu hoặc quá sát thời điểm ước tính hết hạn, **không coi ACK muộn là bảo đảm vẫn còn đủ thời gian an toàn**. Xác nhận quyền trước phần việc quan trọng và thiết kế tác vụ có thể bị hủy ngay khi mất lease.
+Conservative rule: after sending acquire/renew, if the round trip took too long or landed too close to the estimated expiry, **never treat a late ACK as proof that sufficient safe time remains**. Re-verify authorization before critical steps and design work to abort immediately upon lease loss.
 
-### 7.2. Tại sao gia hạn liên tục cũng có chi phí?
+### 7.2. Why Continuous Renewal Also Has a Cost
 
-Heartbeat gửi nhiều lệnh Lua và giữ các key sống. Với 100.000 khóa đồng thời và chu kỳ 5 giây, riêng renew đã khoảng 20.000 ops/giây, chưa kể acquire/release và các ứng dụng khác. Trước khi dùng nhiều lease cho các công việc rất nhỏ, cân nhắc phân vùng queue, single consumer theo partition hoặc cơ chế cạnh tranh thấp hơn.
+Heartbeats send frequent Lua calls and keep keys active. With 100,000 concurrent locks and a 5-second interval, renewals alone generate ~20,000 ops/sec, before counting acquires, releases, and other workloads. Before adopting fine-grained leases for tiny jobs, consider partitioned queues, single-consumer partitions, or lower-contention designs.
 
-Nên đo **số khóa giữ đồng thời, renew/s, Redis CPU/latency, keyspace, timeout và thời gian chờ acquire**. Không dùng token hoặc resource ID thô làm label metrics.
+Measure **concurrent held locks, renewals/sec, Redis CPU/latency, keyspace size, timeouts, and acquire wait times**. Never put raw tokens or resource IDs into metric labels.
 
-## 8. Java với Spring Data Redis: acquire, renew và release
+## 8. Java with Spring Data Redis: Acquire, Renew, and Release
 
-Ví dụ sau dùng `StringRedisTemplate` và `DefaultRedisScript<Long>`. Tập trung vào primitive truy cập Redis; ứng dụng phải bổ sung quản lý vòng đời heartbeat, deadline, cancellation và bảo vệ tài nguyên đích.
+The example below uses `StringRedisTemplate` and `DefaultRedisScript<Long>`. It focuses on Redis access primitives; applications must add heartbeat lifecycle, deadlines, cancellation, and target resource protection.
 
-### 8.1. Lớp thao tác Redis
+### 8.1. Redis Operations Class
 
 ```java
 import java.time.Duration;
@@ -362,17 +362,17 @@ public final class RedisLeaseLock {
 }
 ```
 
-Phân biệt ba kết quả khi gọi phương thức:
+Distinguish three call outcomes:
 
-- `tryAcquire(...) == true`: Redis xác nhận acquire thành công.
-- `renew(...) == false`: script trả `0` (không còn là chủ) trong chế độ gọi bình thường. Worker phải chuyển trạng thái `LOST`.
-- Exception như Redis timeout, kết nối lỗi, serialization hoặc script lỗi: **không phải cùng nghĩa** với `false`. Cần ghi nhận `UNKNOWN`/failure và ngừng các thao tác quan trọng trong lúc xác nhận không đủ.
+- `tryAcquire(...) == true`: Redis confirmed acquisition.
+- `renew(...) == false`: script returned `0` (no longer owner) in normal execution. Worker must transition to `LOST`.
+- Exceptions such as Redis timeout, connection drop, serialization, or script error: **do not mean the same as `false`**. Record `UNKNOWN`/failure and halt critical actions while confirmation is lacking.
 
-Ví dụ rút gọn dùng API Spring Data Redis phổ biến. Tùy phiên bản Spring, Redis client và cấu hình serializer, cần kiểm thử kiểu trả về và timeout. `Boolean.TRUE.equals(null)` trả `false`; khi pipeline/transaction làm lệnh trả `null`, không được coi đó là bằng chứng “khóa đang được worker khác giữ” nếu thực ra chưa biết kết quả. Không sử dụng thao tác lease trong pipeline/transaction ứng dụng thiếu xác nhận độc lập.
+This condensed example uses common Spring Data Redis APIs. Depending on Spring version, Redis client, and serializer setup, test return types and timeouts. `Boolean.TRUE.equals(null)` returns `false`; if pipelining/transactions cause commands to return `null`, never treat that as proof "another worker holds the lock" when the outcome is actually unknown. Never use lease operations inside application pipelines/transactions lacking independent confirmation.
 
-### 8.2. Điều phối heartbeat và hủy công việc
+### 8.2. Coordinating Heartbeats and Task Cancellation
 
-Một phác thảo sử dụng `ScheduledExecutorService`:
+An outline using `ScheduledExecutorService`:
 
 ```java
 String key = "lock:invoice:{482}";
@@ -380,7 +380,7 @@ Duration ttl = Duration.ofSeconds(30);
 String token = leaseLock.newToken();
 
 if (!leaseLock.tryAcquire(key, token, ttl)) {
-    return; // Công việc sẽ thử lại theo scheduler của ứng dụng.
+    return; // Work will retry on the application's schedule.
 }
 
 AtomicBoolean leaseLost = new AtomicBoolean(false);
@@ -390,10 +390,10 @@ ScheduledFuture<?> heartBeat = scheduler.scheduleAtFixedRate(() -> {
     try {
         if (!leaseLock.renew(key, token, ttl)) {
             leaseLost.set(true);
-            workCancellation.requestStop(); // hợp đồng hủy của ứng dụng
+            workCancellation.requestStop(); // application cancellation contract
         }
     } catch (RuntimeException e) {
-        leaseLost.set(true); // fail closed với thao tác quan trọng
+        leaseLost.set(true); // fail closed for critical operations
         workCancellation.requestStop();
         metrics.renewFailure("invoice");
     }
@@ -401,8 +401,8 @@ ScheduledFuture<?> heartBeat = scheduler.scheduleAtFixedRate(() -> {
 
 try {
     workCancellation.throwIfStopped();
-    // Xử lý có thể hủy được; trước mỗi bước có side effect,
-    // xác minh quyền ở tầng có thẩm quyền hoặc dùng fencing.
+    // Cancellable work; before each step with side effects,
+    // verify authority at the authoritative tier or use fencing.
     processInvoiceWithIdempotencyAndFence(482, workCancellation);
 } finally {
     leaseLost.set(true);
@@ -411,26 +411,26 @@ try {
         leaseLock.release(key, token);
     } catch (RuntimeException e) {
         metrics.releaseFailure("invoice");
-        // Không DEL key trực tiếp; TTL sẽ giải phóng khi đến hạn.
+        // Never DEL key directly; TTL releases on expiry.
     }
 }
 ```
 
-Đây là **phác thảo tích hợp**, không phải chương trình độc lập chạy ngay: `scheduler`, `workCancellation`, `metrics` và `processInvoiceWithIdempotencyAndFence` là thành phần ứng dụng cần xây dựng. Ngoài ra:
+This is **an integration outline**, not a standalone runnable program: `scheduler`, `workCancellation`, `metrics`, and `processInvoiceWithIdempotencyAndFence` are application components you must build. Also note:
 
-1. `scheduleAtFixedRate` có thể bị trễ khi pool bận hoặc JVM pause; cần đo lịch thực và thời điểm ACK cuối cùng, không giả định callback luôn chạy mỗi 8 giây.
-2. `cancel(false)` không đợi callback đang chạy kết thúc. Tín hiệu `leaseLost` phải chặn mọi renew mới; callback đang chạy hoặc request đã bay vẫn có thể đến Redis. Token riêng và so sánh tại server giúp hạn chế tác động nhầm, nhưng phải quản lý đóng vòng đời thật.
-3. Kiểm tra `leaseLost` ở Java là cơ chế **phát hiện sớm**, không phải rào chắn atomic với transaction database; worker có thể mất lease ngay sau kiểm tra.
-4. Nếu cần thao tác bên ngoài không thể hủy (gửi tiền, gọi API chuyển trạng thái), cần idempotency, fencing hoặc cơ chế loại trừ tại tài nguyên có thẩm quyền.
-5. Worker không được im lặng tiếp tục xử lý sau khi heartbeat báo thất bại. Tùy hợp đồng, trả lại job để retry hoặc dừng ở checkpoint an toàn.
+1. `scheduleAtFixedRate` can slip when pools are busy or during JVM pauses; measure actual execution timing and last ACK timestamp rather than assuming callbacks fire strictly every 8 seconds.
+2. `cancel(false)` does not wait for an in-flight callback to finish. `leaseLost` must block new renewals; in-flight callbacks or network requests can still reach Redis. Unique tokens and server-side checks curb accidental impact, yet lifecycle teardown must still be managed properly.
+3. Checking `leaseLost` in Java is an **early-detection** mechanism, not an atomic barrier with database transactions; a worker can lose its lease immediately after the check.
+4. For external uncancellable actions (transferring funds, calling state-transition APIs), enforce idempotency, fencing, or exclusion at the authoritative resource.
+5. A worker must never silently keep running after heartbeats report failure. Per contract, return the job for retry or stop at a safe checkpoint.
 
-### 8.3. Quy tắc cho worker mới
+### 8.3. Rules for New Workers
 
-Worker B chỉ nhận job khi `SET NX PX` thành công. Worker B cần có **token mới**, ngay cả khi cùng JVM hoặc cùng tên máy với A. Nếu B được yêu cầu xử lý một job có thể đã chạy nửa chừng, công việc phải an toàn khi retry, ví dụ ghi idempotency key vào database hoặc kiểm tra trạng thái job trước khi gửi side effect.
+Worker B takes the job only when `SET NX PX` succeeds. Worker B needs a **new token**, even on the same JVM or hostname as A. If B is asked to run a job that may have half-completed earlier, the work must be retry-safe—for instance by writing an idempotency key to the database or checking job status before issuing side effects.
 
-Không dùng Redis lock làm bằng chứng duy nhất rằng một email chỉ được gửi một lần hoặc một khoản tiền chỉ được ghi nhận một lần. Các hiệu ứng này cần cơ chế idempotency/unique constraint ở nguồn nghiệp vụ.
+Never rely on Redis locks as sole proof that an email was sent once or a payment was recorded once. Those effects require idempotency/unique constraints at the business source.
 
-## 9. Timeline nguy hiểm: chủ cũ tỉnh lại sau khi lease hết hạn
+## 9. Dangerous Timeline: Old Owner Wakes Up After Lease Expiry
 
 ```mermaid
 sequenceDiagram
@@ -440,46 +440,46 @@ sequenceDiagram
     participant D as Database
     A->>R: SET lock token=A NX PX 30000
     R-->>A: OK
-    A->>D: Bắt đầu tính toán
-    Note over A: GC pause hơn 30 giây
-    Note over R: TTL hết hạn, key bị loại bỏ
+    A->>D: Start computation
+    Note over A: GC pause > 30 seconds
+    Note over R: TTL expires, key removed
     B->>R: SET lock token=B NX PX 30000
     R-->>B: OK
-    B->>D: Thao tác với tài nguyên
-    Note over A: A tiếp tục từ điểm pause
+    B->>D: Mutate resource
+    Note over A: A resumes from pause
     A->>R: compare-and-renew token=A
-    R-->>A: 0 (không còn là chủ)
+    R-->>A: 0 (no longer owner)
     A->>R: compare-and-DEL token=A
-    R-->>A: 0 (không xóa khóa B)
-    Note over A,D: A vẫn có thể gây side effect nếu code không dừng đúng
+    R-->>A: 0 (does not delete B's lock)
+    Note over A,D: A can still cause side effects if code fails to stop properly
 ```
 
-Các Lua script trên bảo vệ key Redis của B không bị A kéo dài TTL hoặc xóa nhầm. Nhưng chúng **không tự hủy** các request DB/API mà A đã gửi hoặc vẫn chuẩn bị gửi. A có thể đọc xong dữ liệu, bị pause, rồi tỉnh lại và commit trong khi B đang xử lý.
+The Lua scripts protect B's Redis key from having its TTL extended or being deleted by A. However, they **cannot cancel** DB/API requests A already sent or was about to send. A can read data, pause, wake up, and commit while B is operating.
 
-Đây là ranh giới quan trọng:
+This is the critical boundary:
 
-- **Owner token** trả lời: “Ai được phép sửa/xóa key khóa tại Redis ngay lúc lệnh chạy?”
-- **Fencing token** trả lời: “Thao tác của phiên khóa này có mới hơn mọi phiên đã được chấp nhận trước đó tại tài nguyên cần bảo vệ hay không?”
+- **Owner token** answers: "Who is allowed to update/delete this lock key in Redis right now?"
+- **Fencing token** answers: "Is this lock session's operation newer than every session previously accepted by the protected resource?"
 
-Hai token giải quyết hai lớp vấn đề khác nhau; token ngẫu nhiên **không mang thứ tự** nên không thể tự đóng vai trò fencing token.
+The two tokens solve different layers; random tokens **carry no order** and cannot act as fencing tokens.
 
-## 10. Fencing token cho công việc cần tính đúng đắn mạnh hơn
+## 10. Fencing Tokens for Work Requiring Stronger Correctness
 
-### 10.1. Ý tưởng
+### 10.1. Core Idea
 
-Mỗi lần chiếm quyền được cấp một **số thứ tự tăng đơn điệu** từ hệ thống có thẩm quyền. Ví dụ:
+Each acquisition receives a **monotonically increasing sequence number** from an authoritative system. For example:
 
 ```text
-Worker A lấy lock → fence = 101
-Lease A hết hạn.
-Worker B lấy lock → fence = 102
-Database chấp nhận thao tác từ B ở fence 102.
-A tỉnh lại, gửi lệnh gắn fence 101 → database từ chối.
+Worker A acquires lock → fence = 101
+A's lease expires.
+Worker B acquires lock → fence = 102
+Database accepts operations from B at fence 102.
+A resumes and sends command tagged with fence 101 → database rejects.
 ```
 
-Tài nguyên đích phải **thực thi kiểm tra fence**. Nếu chỉ tạo một số thứ tự nhưng database/API không kiểm tra, fencing không giúp gì.
+The target resource must **enforce the fence check**. Generating a sequence number that the database/API ignores provides zero protection.
 
-Ví dụ một bảng có phiên bản quyền thao tác:
+Example table with an operation-authority version:
 
 ```sql
 CREATE TABLE report_state (
@@ -489,7 +489,7 @@ CREATE TABLE report_state (
 );
 ```
 
-Một điều kiện minh họa cho thao tác ghi:
+Illustrative conditional write:
 
 ```sql
 UPDATE report_state
@@ -499,102 +499,102 @@ WHERE report_id = :report_id
   AND highest_fence <= :incoming_fence;
 ```
 
-Nếu record đã chấp nhận fence 102, thao tác với fence 101 có `affected_rows = 0` và bị loại. Dấu `<=` cho phép thao tác lặp trong **cùng phiên** nếu hợp đồng cho phép; muốn ngăn side effect lặp hoặc ghi theo thứ tự bên trong một phiên phải bổ sung operation ID/version và ràng buộc nghiệp vụ. Nếu dùng `<` thay vì `<=`, chỉ ghi một lần trên cùng fence; phải phù hợp cách chia thao tác.
+If the row already accepted fence 102, an update with fence 101 yields `affected_rows = 0` and is rejected. Using `<=` permits repeated writes within **the same session** if the contract allows; to block duplicate side effects or enforce ordering within a session, add an operation ID/version and business constraints. Using `<` instead of `<=` permits only one write per fence; match this to your operation granularity.
 
-**Giới hạn rất quan trọng:** ví dụ SQL chỉ từ chối A **sau khi** fence 102 đã được ghi vào `highest_fence`. Nếu B vừa lấy lock nhưng chưa đăng ký fence 102 ở nguồn, thao tác cũ với fence 101 có thể vẫn được chấp nhận. Hệ thống cần thiết kế bước **đăng ký/cấp fence có thẩm quyền** trước khi cho phép các thao tác được bảo vệ, hoặc dùng transaction/row lock ở database để đảm bảo trình tự tương ứng. Fencing không phải một dòng `WHERE` thần kỳ cho mọi race.
+**Critical limitation:** the SQL example only rejects A **after** fence 102 has been recorded into `highest_fence`. If B just acquired the lock but has not yet registered fence 102 at the source, stale operations with fence 101 can still sneak in. Design an **authoritative fence registration/issuance** step before allowing guarded writes, or use database transactions/row locks to enforce ordering. Fencing is not a magic `WHERE` clause curing all races automatically.
 
-### 10.2. Lấy fencing token ở đâu?
+### 10.2. Where to Obtain Fencing Tokens?
 
-- Database sequence hoặc transaction tại nguồn có thẩm quyền có thể cung cấp thứ tự tăng bền vững.
-- Một dịch vụ cấp thứ tự có bảo đảm nhất quán phù hợp có thể cấp fence.
-- Redis `INCR` trên **một primary hoạt động bình thường** tạo số tăng cho lệnh đó, nhưng khi failover từ replication bất đồng bộ, trạng thái counter có thể chưa được copy sang primary mới. **Không tự coi Redis `INCR` + failover là sequence tăng bền vững toàn hệ thống.**
-- Phải liên kết đúng fence với lần acquire được xác nhận, không lấy số thứ tự trước khi chắc chắn giữ quyền rồi suy diễn rằng quyền đó được cấp.
+- A database sequence or transaction in an authoritative source can issue durable increasing order.
+- A sequence service with appropriate consistency guarantees can issue fences.
+- Redis `INCR` on a **healthy single primary** produces increasing numbers for that command, yet under asynchronous failover, counter increments may not have reached the new primary. **Do not assume Redis `INCR` + failover provides a system-wide non-rollback sequence.**
+- Always bind a fence to a confirmed acquisition; never fetch a sequence number before confirming ownership and assume ownership followed.
 
-Trong hệ thống mà quyết định quan trọng đã nằm trong một database, dùng constraint, optimistic locking, transaction hoặc row-level lock trực tiếp ở database thường rõ và dễ kiểm chứng hơn việc tạo thêm một giao thức Redis lock + fence phức tạp.
+In systems where critical state already resides in a single database, using database constraints, optimistic locking, transactions, or row-level locks directly is often simpler and easier to prove than layering Redis locks plus fences.
 
-## 11. Lỗi mạng, failover và giới hạn bảo đảm của Redis lock
+## 11. Network Errors, Failover, and Lock Guarantee Limits
 
-### 11.1. Acquire timeout: có thể đã lấy khóa nhưng không có ACK
-
-```text
-A: gửi SET NX PX
-Redis: ghi khóa thành công
-Mạng: làm mất response
-A: nhận timeout
-```
-
-A không được bắt đầu công việc, vì không có xác nhận acquire đáng tin. Redis có thể giữ một key mồ côi đến hết TTL; đây là đánh đổi giữa an toàn và khả dụng. Việc A tự kiểm tra `GET` thấy token có thể giúp chẩn đoán, nhưng sau kiểm tra lease vẫn có thể hết hạn hoặc failover; với thao tác quan trọng, nên yêu cầu một phiên acquire mới có xác nhận và áp các biện pháp bảo vệ bổ sung.
-
-### 11.2. Renew timeout: không biết liệu lease đã được kéo dài
+### 11.1. Acquire Timeout: Lock May Have Been Taken Without ACK
 
 ```text
-A: gửi Lua compare-and-renew
-Redis: có thể đã đặt lại TTL
-Mạng: mất response
-A: không biết kết quả
+A: sends SET NX PX
+Redis: writes lock successfully
+Network: drops response
+A: receives timeout
 ```
 
-Để bảo vệ thao tác quan trọng, A nên chuyển sang trạng thái không chắc quyền, hủy/hoãn các side effect chưa commit và chỉ tiếp tục theo cơ chế xác nhận được thiết kế rõ. Retry với cùng token bằng script có thể an toàn với khóa Redis, nhưng **không xóa** khoảng thời gian A không biết mình còn giữ quyền hay không.
+A must not start work without reliable acquisition confirmation. Redis may hold an orphaned key until TTL expires; that is a safety-vs.-availability trade-off. A checking `GET` to inspect the token aids diagnostics, yet after the read the lease could expire or fail over; for critical tasks, require a newly confirmed acquisition alongside extra guards.
 
-### 11.3. Release timeout: không được dùng DEL trần để “dọn”
+### 11.2. Renew Timeout: Unknown Whether Lease Was Extended
 
-Script release có thể đã chạy. Nếu không nhận ACK, có thể retry bằng **cùng token cũ** khi hợp đồng và ngân sách thời gian cho phép; Redis chỉ xóa nếu token còn khớp. Không tự chuyển sang `DEL key` hoặc admin flush để “chắc chắn giải phóng”.
+```text
+A: sends Lua compare-and-renew
+Redis: may have reset TTL
+Network: drops response
+A: outcome unknown
+```
 
-### 11.4. Redis replication và failover có thể làm mất lock
+To protect critical work, A should transition to uncertain ownership, cancel/defer uncommitted side effects, and proceed only under a clearly designed verification protocol. Retrying the script with the same token is safe on Redis, yet **does not erase** the window where A did not know whether it still held ownership.
 
-Redis replication thông thường là bất đồng bộ. Một lệnh acquire được primary xác nhận nhưng chưa tới replica có thể bị mất nếu primary chết và replica chưa có lệnh đó được nâng lên. Một worker khác có thể lấy key trên primary mới trong khi worker cũ vẫn tin mình giữ lease. Cả hai có thể chạy đồng thời.
+### 11.3. Release Timeout: Never Use Bare DEL to "Clean Up"
 
-Redis AOF/RDB, Sentinel hoặc Cluster hỗ trợ vận hành/khả năng phục hồi theo cấu hình nhưng không đồng nghĩa có bảo đảm khóa nhất quán mạnh trong mọi failure scenario. Redis `WAIT` hoặc `WAITAOF` có thể tăng mức xác nhận theo phiên bản và thiết lập, nhưng không biến mô hình replication bất đồng bộ thành một giao thức đồng thuận có bảo đảm linearizability tổng quát.
+The release script may already have run. Without an ACK, retry with **the same old token** if contract and time budget permit; Redis deletes only if the token still matches. Never fall back to `DEL key` or admin flushes to "make sure it's released."
 
-**Khi cần bảo đảm chặt:** cân nhắc locking/transaction tại database có thẩm quyền, một hệ thống coordination có ngữ nghĩa lease/consensus phù hợp, hoặc resource-level fencing thật sự. Các lựa chọn đều cần đánh giá trade-off, giả định lỗi, tính sẵn sàng và chi phí vận hành.
+### 11.4. Redis Replication and Failover Can Lose Locks
 
-### 11.5. Phân biệt Redlock với primitive của bài
+Redis replication is normally asynchronous. An acquire acknowledged by a primary but not yet replicated can vanish if the primary crashes and a lagging replica is promoted. Another worker can then acquire the key on the new primary while the old worker still believes it holds the lease. Both can run concurrently.
 
-Redlock là một thuật toán dùng nhiều Redis instance độc lập nhằm đạt một số mục tiêu coordination trong mô hình lỗi nhất định. Bài này trình bày **một primary Redis** với token và Lua. Không được tuyên bố an toàn tương đương Redlock hoặc một consensus service chỉ vì đã có TTL và compare-and-delete.
+Redis AOF/RDB, Sentinel, or Cluster aid operations and recovery per configuration, but do not imply strongly consistent locks across all failure modes. `WAIT` or `WAITAOF` can increase acknowledgment levels depending on version and settings, yet do not turn asynchronous replication into a consensus protocol providing general linearizability.
 
-Bất kỳ lựa chọn nào cho thao tác có hậu quả lớn đều phải có phân tích về clock, network partition, pause và failover; nếu không chấp nhận stale worker ghi đè thì cần fencing/kiểm soát tại nguồn.
+**When strict guarantees are required:** consider authoritative database locking/transactions, a coordination system with lease/consensus semantics, or true resource-level fencing. Every option requires evaluating trade-offs, failure assumptions, availability, and operational cost.
 
-## 12. Các phép thử thực hành trong sandbox
+### 11.5. Distinguishing Redlock from This Lesson's Primitives
 
-Bài kiểm tra nên chạy trên Redis sandbox. Ví dụ lệnh shell giúp quan sát primitive; không dùng dữ liệu production.
+Redlock uses multiple independent Redis instances to achieve coordination goals under specific failure assumptions. This lesson covers **a single Redis primary** with tokens and Lua. Never claim safety equivalent to Redlock or a consensus service merely because TTL and compare-and-delete are used.
 
-### 12.1. Kiểm tra A không thể release khóa B
+Any choice for high-impact operations must analyze clocks, network partitions, pauses, and failovers; if stale-worker overwrites are unacceptable, enforce fencing/validation at the source.
 
-Hai phiên giả lập dùng cùng key nhưng token khác:
+## 12. Hands-On Sandbox Tests
+
+Run tests on a sandbox Redis instance. Shell examples demonstrate the primitives; never use production data.
+
+### 12.1. Verify A Cannot Release B's Lock
+
+Two simulated sessions share a key with different tokens:
 
 ```bash
 KEY='lock:demo:{invoice-482}'
 A="$(uuidgen)"
 B="$(uuidgen)"
 
-# A lấy lease 1,5 giây.
+# A takes a 1.5-second lease.
 redis-cli SET "$KEY" "$A" NX PX 1500
-# Kỳ vọng: OK.
+# Expected: OK.
 
-# Mô phỏng A bị pause quá TTL.
+# Simulate A pausing past TTL.
 sleep 2
 
-# B lấy lease mới.
+# B takes a new lease.
 redis-cli SET "$KEY" "$B" NX PX 30000
-# Kỳ vọng: OK.
+# Expected: OK.
 
-# A cố giải phóng: phải trả 0, không ảnh hưởng B.
+# A attempts release: must return 0 without touching B.
 redis-cli EVAL \
   "if redis.call('GET',KEYS[1]) == ARGV[1] then return redis.call('DEL',KEYS[1]) else return 0 end" \
   1 "$KEY" "$A"
 
-# Kiểm chứng khóa vẫn thuộc B.
+# Verify lock still belongs to B.
 redis-cli GET "$KEY"
 
-# B giải phóng: trả 1.
+# B releases: returns 1.
 redis-cli EVAL \
   "if redis.call('GET',KEYS[1]) == ARGV[1] then return redis.call('DEL',KEYS[1]) else return 0 end" \
   1 "$KEY" "$B"
 ```
 
-Kết quả mong muốn: A release trả `0`, `GET` trả đúng token B trước khi B release, sau khi B release thì `GET` trả nil. Nếu tại bước `SET` của B không nhận `OK`, kiểm tra môi trường đã có key từ lần test cũ hay chưa; dùng key sandbox mới và không chạy `FLUSHALL`.
+Expected outcome: A's release returns `0`, `GET` returns B's token before B releases, and `GET` returns nil after B releases. If B's `SET` does not return `OK`, check whether a leftover key exists from a prior test; pick a fresh sandbox key and never run `FLUSHALL`.
 
-### 12.2. Kiểm tra A không thể gia hạn khóa B
+### 12.2. Verify A Cannot Renew B's Lock
 
 ```bash
 KEY='lock:demo:{renew-482}'
@@ -605,7 +605,7 @@ redis-cli SET "$KEY" "$A" NX PX 1200
 sleep 2
 redis-cli SET "$KEY" "$B" NX PX 30000
 
-# Token cũ của A không được kéo dài lease B.
+# A's stale token must not extend B's lease.
 redis-cli EVAL \
   "if redis.call('GET',KEYS[1]) == ARGV[1] then return redis.call('PEXPIRE',KEYS[1],ARGV[2]) else return 0 end" \
   1 "$KEY" "$A" 60000
@@ -614,9 +614,9 @@ redis-cli GET "$KEY"
 redis-cli PTTL "$KEY"
 ```
 
-Kết quả kỳ vọng: renew của A trả `0`, owner vẫn là B; TTL không bị đổi thành 60 giây bởi A. Do thời gian chạy lệnh có biến động, không kiểm thử bằng cách yêu cầu PTTL bằng đúng một số tuyệt đối; đo ngưỡng phù hợp.
+Expected outcome: A's renew returns `0`, owner stays B, and B's TTL is not changed to 60 seconds by A. Because execution timing varies, do not assert `PTTL` equals an exact constant; check appropriate thresholds.
 
-### 12.3. Kiểm tra renew của chủ hợp lệ
+### 12.3. Verify Valid Owner Renewal
 
 ```bash
 KEY='lock:demo:{renew-owner}'
@@ -631,174 +631,174 @@ redis-cli EVAL \
 redis-cli PTTL "$KEY"
 ```
 
-Script phải trả `1` nếu lease A còn sống; `PTTL` gần 30.000 ms nhưng sẽ giảm theo thời gian. Nếu trả `0`, đã mất lease hoặc dùng sai token; không tiếp tục xem mình là chủ.
+The script must return `1` while A's lease is live; `PTTL` will be near 30,000 ms and decreasing over time. If it returns `0`, the lease expired or the token was wrong; stop acting as owner.
 
-### 12.4. Thử lỗi mạng, pause và restart
+### 12.4. Testing Network Faults, Pauses, and Restarts
 
-Trong môi trường Docker/testcontainers dành riêng cho test, dựng hai worker độc lập và bộ kiểm thử tiêm lỗi:
+In a dedicated Docker/Testcontainers test setup, spin up two independent workers and fault-injection tests:
 
-| Kịch bản | Cách tạo | Kết quả đúng |
+| Scenario | How to Simulate | Correct Outcome |
 |---|---|---|
-| A bị pause dài hơn lease | Chặn luồng hoặc pause process test | B có thể acquire sau TTL; A renew/release không đụng B |
-| Redis timeout lúc acquire | Chặn response sau khi lệnh tới server | A không bắt đầu công việc khi chưa có ACK |
-| Redis timeout lúc renew | Chặn response heartbeat | A đánh dấu UNKNOWN/LOST theo deadline, ngừng side effect |
-| Redis timeout lúc release | Mất ACK | Retry compare-and-delete cùng token không xóa owner khác |
-| B lấy khóa sau A | Chờ A hết TTL rồi B acquire | Token mới B duy trì quyền riêng |
-| Restart Redis không lưu key | Restart sandbox với persistence tùy test | Hệ thống nhận diện mất lock, không tự tin giữ lease cũ |
-| Failover Redis có replication lag | Thử cluster staging | Phát hiện khả năng duplicate owner, fencing bảo vệ nguồn |
-| Tác vụ DB dài hơn lease | Giữ transaction/công việc lâu | Từ chối stale writer hoặc có rollback/compensation phù hợp |
-| Nhiều renew đồng thời | Cố ý tạo callback overlap | Điều phối không cho stale callback kéo dài session khác |
+| A pauses longer than lease | Block thread or pause test process | B acquires after TTL; A's renew/release does not touch B |
+| Redis timeout on acquire | Drop response after command hits server | A does not start work without ACK |
+| Redis timeout on renew | Drop heartbeat response | A marks UNKNOWN/LOST per deadline, stops side effects |
+| Redis timeout on release | Drop ACK | Retrying compare-and-delete with same token never deletes another owner |
+| B acquires after A | Wait for A's TTL, then B acquires | New token B maintains isolated ownership |
+| Redis restart without key persistence | Restart sandbox with persistence tuned per test | System detects lock loss instead of blindly trusting old leases |
+| Redis failover with replication lag | Test staging cluster | Exposes potential duplicate owners; fencing protects target |
+| DB task outlasts lease | Hold transaction/work long | Stale writer rejected or compensated appropriately |
+| Overlapping renewals | Force overlapping callbacks | Coordination prevents stale callbacks from extending another session |
 
-**Không** cố tình phá kết nối hoặc failover Redis production trong bài tập. Một test PASS phải bao gồm kiểm tra dữ liệu mục tiêu cuối cùng, không chỉ kết quả của lệnh Redis.
+**Never** deliberately break connections or fail over production Redis during exercises. A passing test must check final target data, not merely Redis command return values.
 
-## 13. Tiêu chí kiểm thử trong Java
+## 13. Java Testing Criteria
 
-Các test có thể dùng `CountDownLatch`, `CyclicBarrier` hoặc một fake clock ở lớp ứng dụng kết hợp Redis thật cho primitive. TTL Redis vẫn chạy theo đồng hồ server nên một test kiểm tra hết hạn cần chấp nhận biến động nhỏ hoặc kiểm soát thời điểm.
+Tests can combine `CountDownLatch`, `CyclicBarrier`, or an application fake clock with a real Redis instance for primitives. Redis TTLs still advance on the server clock, so expiry tests must tolerate slight timing jitter or control timing carefully.
 
-Ví dụ bài test kết hợp:
+Example integration test:
 
 ```text
 Given:
-  Worker A có token A, giữ lock với TTL ngắn.
+  Worker A holds token A with a short TTL.
 When:
-  A bị pause cho tới khi key hết TTL.
-  Worker B acquire thành công với token B.
-  A gọi renew(key, token A) và release(key, token A).
+  A pauses until the key's TTL expires.
+  Worker B successfully acquires with token B.
+  A calls renew(key, token A) and release(key, token A).
 Then:
-  Cả renew và release của A đều trả false/0.
-  Redis vẫn chứa token B.
-  B có thể renew và release key bình thường.
-  A không commit thêm công việc được bảo vệ.
+  Both A's renew and release return false/0.
+  Redis still holds token B.
+  B can renew and release normally.
+  A commits no further guarded work.
 ```
 
-Bài test đầu tiên chỉ chứng minh compare-and-* ở Redis. Bài test tiếp theo cần mô phỏng A đã bắt đầu một database transaction, bị pause, B giành quyền và commit thao tác mới; kiểm tra transaction/cơ chế fencing của A bị từ chối. Nếu nguồn không có điều kiện version/fence, test có thể cho thấy dữ liệu bị ghi đè, và đó là lỗi thiết kế cần giải quyết.
+The first test proves only compare-and-* behavior on Redis. The next test should simulate A starting a DB transaction, pausing, B acquiring and committing new work, and verifying A's transaction/fence is rejected. Without target versioning/fencing, the test will reveal a data overwrite—a design bug that must be fixed.
 
-### Các assertion quan trọng
+### Key Assertions
 
-- `SET NX PX` chỉ cho **một** token nhận `OK` trong điều kiện Redis primary khỏe.
-- Renew/release bằng token sai luôn trả `0` và không sửa TTL/value của chủ hiện tại.
-- Renew đúng chủ khi còn hạn trả `1` và kéo dài TTL tương ứng.
-- Khóa cũ hết hạn không làm worker cũ có quyền tiếp tục.
-- Không có side effect nghiệp vụ trùng lặp khi retry job.
-- Timeout Redis và nil/mismatch được phân biệt trong telemetry.
-- Key khóa không bao giờ tồn tại mãi không TTL do code acquire bình thường.
-- Cơ chế cancellation/fencing ngăn thao tác muộn hoặc phát hiện nó theo policy.
+- `SET NX PX` grants `OK` to **at most one** token on a healthy Redis primary.
+- Renew/release with a wrong token always returns `0` without altering the current owner's TTL or value.
+- Renew by a valid owner before expiry returns `1` and extends TTL accordingly.
+- An expired lock never entitles the old worker to continue.
+- No duplicate business side effects occur on job retries.
+- Redis timeouts and nil/mismatch results are separated in telemetry.
+- Normal acquisition code never leaves lock keys without a TTL.
+- Cancellation/fencing prevents late writes or detects them per policy.
 
-## 14. Quan sát trong vận hành và runbook xử lý sự cố
+## 14. Operational Observability and Troubleshooting Runbook
 
-Một số metric nên có ở Java:
+Recommended Java metrics:
 
-| Metric | Phép đo | Ý nghĩa |
+| Metric | Measurement | Meaning |
 |---|---|---|
-| `lock_acquire_attempt_total` | Số lần thử acquire theo nhóm job | Mức cạnh tranh |
-| `lock_acquire_success_total` | Số lần nhận `OK` | Công việc nhận được quyền |
-| `lock_acquire_timeout_total` | Lỗi/timeout lúc acquire | Khả năng tiếp cận Redis |
-| `lock_wait_duration_seconds` | Histogram thời gian đợi khóa | Tail latency chờ |
-| `lock_renew_total{outcome}` | `SUCCESS` / `OWNER_MISMATCH` / `ERROR` | Lease có ổn định không |
-| `lock_lease_lost_total` | Số phiên bị coi là mất quyền | Rủi ro stale worker |
-| `lock_release_total{outcome}` | `DELETED` / `NOT_OWNER` / `ERROR` | Hiệu quả dọn lock |
-| `lock_held_duration_seconds` | Thời gian ứng dụng giữ lease | So với TTL và thời gian job |
-| `lock_work_cancel_total` | Tác vụ bị dừng do mất lease | Khả năng hủy đúng |
-| `protected_write_rejected_total` | Ghi bị từ chối do version/fence | Stale writer được chặn |
+| `lock_acquire_attempt_total` | Acquire attempts by job type | Contention level |
+| `lock_acquire_success_total` | `OK` acquisitions | Tasks granted permission |
+| `lock_acquire_timeout_total` | Timeouts/errors during acquire | Redis reachability |
+| `lock_wait_duration_seconds` | Histogram of time spent waiting for locks | Wait tail latency |
+| `lock_renew_total{outcome}` | `SUCCESS` / `OWNER_MISMATCH` / `ERROR` | Lease stability |
+| `lock_lease_lost_total` | Sessions treated as lost ownership | Stale-worker risk |
+| `lock_release_total{outcome}` | `DELETED` / `NOT_OWNER` / `ERROR` | Lock cleanup effectiveness |
+| `lock_held_duration_seconds` | Time app holds a lease | Compare against TTL and job runtime |
+| `lock_work_cancel_total` | Tasks halted due to lease loss | Cancellation effectiveness |
+| `protected_write_rejected_total` | Writes rejected by version/fence | Stale writers blocked |
 
-Dùng label `job_type`, `service` và `outcome` với tập giá trị nhỏ; không đưa token, job ID, user ID hoặc lock key thô vào nhãn metric. Log chi tiết có thể chứa mã correlation đã giảm nhạy cảm theo chính sách truy vết.
+Keep `job_type`, `service`, and `outcome` labels low-cardinality; never put tokens, job IDs, user IDs, or raw lock keys into metric labels. Detailed logs can include sanitized correlation IDs per tracing policy.
 
-Redis `INFO stats`, `INFO memory` và `LATENCY LATEST` giúp nhận biết áp lực tổng thể nhưng **không cho biết worker cụ thể đang giữ một khóa**. Nếu cần điều tra, xem `GET`/`PTTL` của đúng key tại môi trường được phép, kết hợp log từ chủ sở hữu. Không quét `KEYS lock:*` trên Redis production có keyspace lớn.
+Redis `INFO stats`, `INFO memory`, and `LATENCY LATEST` show overall pressure but **do not tell you which worker holds a specific lock**. To investigate, inspect `GET`/`PTTL` on that exact key in an authorized environment and correlate with owner logs. Never scan `KEYS lock:*` on a production Redis with a large keyspace.
 
-### Runbook khi công việc bị treo hoặc khóa liên tục bị tranh chấp
+### Runbook for Hung Jobs or Repeated Lock Contention
 
-1. **Xác định tài nguyên:** job key, service và lần acquire gần nhất; quan sát số worker đang thử.
-2. **Kiểm tra TTL và chủ:** trên key cụ thể xem `PTTL` và token (không lộ token ra log công khai); `PTTL=-1` là dấu hiệu thiếu expiration.
-3. **Xác nhận trạng thái worker:** có pause, GC, network timeout hoặc callback heartbeat ngừng không; xem metric renew và timestamp ACK cuối.
-4. **Bảo vệ dữ liệu nguồn:** nếu xuất hiện hai worker cùng thao tác, tạm dừng job, kiểm tra idempotency và trạng thái transaction/side effect.
-5. **Phục hồi có kiểm soát:** cho lease hết hạn hoặc dùng cơ chế administrative recovery đã được thiết kế. Tránh `DEL` thủ công trên production khi chưa biết chủ; việc ép xóa có thể mở cửa cho worker thứ ba chạy đồng thời.
-6. **Đối soát:** kiểm tra output job, event gửi, database version/fence và các thao tác được retry.
-7. **Khắc phục:** điều chỉnh TTL/renew interval, resource fencing, cancellation, số worker, timeout và bổ sung test tái lập.
+1. **Identify the resource:** job key, service, and latest acquisition attempts; check how many workers are contending.
+2. **Check TTL and owner:** inspect `PTTL` and token (never leak tokens into public logs) on the specific key; `PTTL=-1` flags a missing expiration.
+3. **Check worker state:** inspect pauses, GC, network timeouts, or stopped heartbeat callbacks; check renew metrics and last ACK timestamp.
+4. **Protect source data:** if two workers ran together, pause the job and inspect idempotency and transaction/side-effect states.
+5. **Controlled recovery:** let the lease expire or follow designed administrative recovery. Avoid manual `DEL` in production without confirming the holder; force-deleting can let a third worker start concurrently.
+6. **Reconcile:** verify job outputs, emitted events, database versions/fences, and retried operations.
+7. **Remediate:** tune TTL/renew intervals, resource fencing, cancellation, worker count, timeouts, and add regression tests.
 
-Không nên tự động tăng TTL vô hạn để “chữa” các lock bị mất. TTL dài khiến job bị treo khó nhận lại; TTL ngắn khiến worker dễ mất quyền khi pause. Thiết kế phải dựa trên đo đạc và yêu cầu thời gian recovery.
+Never blindly inflate TTLs to "fix" lost locks. Long TTLs delay recovery of crashed jobs; short TTLs make pause-induced lock loss more frequent. Base settings on measurements and recovery targets.
 
-## 15. Những sai lầm phổ biến
+## 15. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| `SETNX` rồi `EXPIRE` tách rời | Crash giữa hai lệnh để lại khóa không TTL | `SET key token NX PX ttl` |
-| Dùng hostname/PID làm token | Dễ trùng giữa nhiều lần acquire | Token ngẫu nhiên mới cho **mỗi** lease |
-| `GET` rồi `DEL` | Race xóa nhầm khóa của chủ mới | Lua compare-and-delete atomic |
-| `PEXPIRE` trần | Chủ cũ gia hạn khóa chủ mới | Lua compare-and-pexpire |
-| Xem timeout là false chắc chắn | Lệnh có thể đã thành công nhưng mất ACK | Trạng thái UNKNOWN, fail closed |
-| Renew `0` nhưng vẫn xử lý | Worker tiếp tục sau khi mất quyền | Đánh dấu LOST, cancel và chặn side effect |
-| Tin rằng boolean `held` ở Java luôn đúng | JVM pause, TTL hết và worker khác acquire | Theo dõi deadline + fencing ở nguồn khi cần |
-| Dùng token UUID làm fencing number | Token không có thứ tự | Cấp số tăng đơn điệu ở nguồn đáng tin |
-| Dùng `INCR` rồi giả định failover vẫn monotonic | Replication bất đồng bộ có thể mất counter | Nguồn fence có bảo đảm phù hợp |
-| Kiểm tra fence nhưng không lưu tại tài nguyên | Không ngăn stale write | Áp điều kiện atomic ở database/resource |
-| Khóa Redis thay cho idempotency API | Retry job vẫn có thể tạo side effect lặp | Unique operation ID/constraint/transaction |
-| Tất cả job dùng chung key | Tranh chấp vô ích và throughput thấp | Key theo tài nguyên thực sự cần loại trừ |
-| Reentrant lock không có thiết kế | Cùng thread lấy lại tạo deadlock hoặc nhầm chủ | Nếu cần reentrancy, thiết kế rõ count/owner/session |
-| Tăng TTL vô hạn khi job chạy lâu | Khóa treo lâu sau crash | Renewal có deadline và recovery |
-| Dùng `FLUSHALL` khi khóa bị kẹt | Xóa dữ liệu khác, tạo tác vụ chạy trùng | Runbook kiểm tra phạm vi, owner và tác động |
+| Separate `SETNX` then `EXPIRE` | Crash in between leaves lock without TTL | `SET key token NX PX ttl` |
+| Using hostname/PID as token | Collides across acquisitions | Fresh random token per **lease** |
+| `GET` then `DEL` | Race deletes a new owner's lock | Atomic Lua compare-and-delete |
+| Bare `PEXPIRE` | Old owner extends new owner's lock | Lua compare-and-pexpire |
+| Treating timeout as definite false | Command may have succeeded without ACK | Mark UNKNOWN, fail closed |
+| Continuing work when renew returns `0` | Worker runs after losing ownership | Mark LOST, cancel, block side effects |
+| Trusting Java `held` boolean alone | JVM pauses past TTL while another acquires | Track deadlines + enforce source fencing when needed |
+| Using UUID token as fencing number | Random tokens carry no order | Issue monotonic numbers from reliable source |
+| Assuming Redis `INCR` stays monotonic across failovers | Async replication can drop counter | Use fence source with suitable guarantees |
+| Checking fence without storing at resource | Does not stop stale writes | Enforce atomic condition at database/resource |
+| Using Redis lock instead of API idempotency | Retried jobs still duplicate side effects | Unique operation IDs/constraints/transactions |
+| Putting all jobs under one lock key | Pointless contention and low throughput | Key by the actual resource needing exclusion |
+| Unplanned reentrant locks | Same thread re-acquiring deadlocks or confuses ownership | If reentrancy is needed, explicitly design count/owner/session |
+| Infinite TTL extension for slow jobs | Locks hang long after crashes | Bounded renewals and recovery |
+| Running `FLUSHALL` on stuck locks | Wipes unrelated data, triggers duplicate jobs | Runbook verifying scope, owner, and impact |
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-### Bài tập A — Phân tích race khi giải phóng
+### Exercise A — Release Race Analysis
 
-Một khóa TTL 5 giây do A giữ. Ở giây 4,99 A thực hiện `GET` và thấy token A. Đúng giây 5 khóa hết hạn. B lấy khóa mới; sau đó A gọi `DEL`.
+A lock with a 5-second TTL is held by A. At 4.99s A runs `GET` and sees token A. At 5.00s the lock expires. B acquires a new lock; then A calls `DEL`.
 
-Hãy mô tả kết quả với GET-then-DEL và với Lua compare-and-delete. Tại sao so sánh trước khi gửi lệnh `DEL` là không đủ? Nếu A không nhận ACK của script release, cách retry nào phù hợp?
+Describe the outcome under GET-then-DEL versus Lua compare-and-delete. Why is comparing before sending `DEL` insufficient? If A misses the ACK from the release script, how should it safely retry?
 
-### Bài tập B — Gia hạn theo chủ
+### Exercise B — Owner-Verified Renewal
 
-Thiết kế test với `LEASE_MS=3000`:
+Design a test with `LEASE_MS=3000`:
 
-1. A acquire với token A.
-2. Sau 1 giây, A renew; quan sát `PTTL`.
-3. Cho A ngừng renew đến khi khóa hết hạn.
-4. B acquire với token B.
-5. A renew bằng token cũ, xác nhận trả `0` và `PTTL` của B không bị đặt lại bởi A.
-6. B release, A release lần nữa; cả hai không được xóa sai phiên lock.
+1. A acquires with token A.
+2. After 1 second, A renews; inspect `PTTL`.
+3. Stop A from renewing until the lock expires.
+4. B acquires with token B.
+5. A renews with its old token; confirm it returns `0` and B's `PTTL` is not reset by A.
+6. B releases, then A releases again; neither may delete the wrong lock session.
 
-Ghi rõ các phép đo có thể dao động theo thời gian, và các điều kiện nào không được giả định tuyệt đối.
+Note which measurements fluctuate with timing and which conditions cannot be assumed exact.
 
-### Bài tập C — Tác vụ dài hơn TTL và fencing
+### Exercise C — Task Outlasting TTL and Fencing
 
-Hai worker cùng xử lý báo cáo của một khách hàng. A có lease TTL 20 giây và fence 41, bị pause 30 giây. B có fence 42, hoàn thành báo cáo và cập nhật DB. A tỉnh lại và định ghi kết quả cũ.
+Two workers process a customer's report. A holds a 20-second lease and fence 41, and pauses for 30 seconds. B gets fence 42, finishes the report, and updates the DB. A wakes up and tries writing stale results.
 
-Hãy thiết kế bảng dữ liệu, điểm tạo fence có thẩm quyền, điều kiện atomic ngăn A ghi đè, cùng trường hợp B mới acquire nhưng **chưa** cập nhật fence tại DB. Đưa ra một test chứng minh xử lý đúng cả hai lịch sự kiện.
+Design the table, authoritative fence issuer, atomic condition blocking A's overwrite, and the edge case where B acquired the lock but **has not yet** updated the DB fence. Provide a test proving both schedules behave safely.
 
-### Bài tập D — Tính tải heartbeat
+### Exercise D — Calculating Heartbeat Load
 
-Một hệ thống có 50.000 khóa đồng thời, TTL 30 giây, renew mỗi 10 giây. Tính số renew/s trung bình do heartbeat trong trạng thái ổn định, chưa tính retry. Nếu mỗi lần renew là một Redis script, hãy giải thích vì sao cần đo cả Redis CPU, round-trip p99, đường mạng và thời gian queue ở Java.
+A system holds 50,000 concurrent locks with a 30-second TTL, renewed every 10 seconds. Compute the steady-state average renewals/sec excluding retries. If each renewal runs a Redis script, explain why you must measure Redis CPU, p99 RTT, network, and Java queueing time.
 
-*Kết quả kiểm tra:* `50.000 / 10 = 5.000 renew/s` trung bình, có thể burst cao hơn nhiều nếu các worker căn lịch đồng thời.
+*Check result:* `50,000 / 10 = 5,000 renewals/sec` on average, with potentially much higher bursts if workers synchronize schedules.
 
-### Bài tập E — Chọn kiến trúc
+### Exercise E — Choosing an Architecture
 
-So sánh ba cách cho job tính toán lại thống kê không quá quan trọng và một job phát hành khoản hoàn tiền:
+Compare three approaches for a low-stakes stats recomputation job vs. a refund-issuing job:
 
-- Redis lease + compare-and-release và retry.
-- Redis lease + fencing/version ở database.
-- Claim/row lock/transaction và unique constraint ở database.
+- Redis lease + compare-and-release + retries.
+- Redis lease + database fencing/versioning.
+- Database claim/row lock/transaction and unique constraints.
 
-Với mỗi loại job, hãy nêu failure model, yêu cầu thứ tự, tác động của một worker cũ sau TTL và bằng chứng test cần có trước khi dùng production.
+For each job, describe failure models, ordering needs, impact of stale workers past TTL, and required test evidence before production.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Vì sao `SET key token NX PX ttl` tốt hơn `SETNX` rồi `PEXPIRE`?
-2. Token nhận diện chủ sở hữu nên sinh theo worker ID hay mỗi lần acquire?
-3. Tại sao `GET` rồi `DEL` vẫn có thể xóa nhầm khóa?
-4. Lua compare-and-delete trả `0` có nghĩa gì?
-5. Vì sao `PEXPIRE` trần là một sai lầm khi lease đã chuyển chủ?
-6. Khi renew timeout, worker có được coi lease còn hiệu lực chắc chắn không?
-7. Có phải cứ renew trước 1/3 TTL là sẽ không bao giờ mất lease?
-8. Vì sao `AtomicBoolean leaseLost` không chặn được mọi stale write ở database?
-9. Fencing token khác owner token ở điểm nào?
-10. Vì sao fencing cần được **tài nguyên đích** kiểm tra và lưu lại?
-11. Một Redis `INCR` có bảo đảm số tăng xuyên mọi failover không?
-12. Redis replication/AOF/Sentinel giải quyết được loại lỗi nào và không giải quyết loại nào?
-13. Những trường hợp nào nên dùng transaction/row lock ở database thay cho Redis lock?
-14. Vì sao cần idempotency ngay cả khi chỉ một worker có thể giữ lease tại một thời điểm trong điều kiện khỏe?
-15. Tại sao cần tính tổng tải heartbeat của nhiều khóa, không chỉ latency của một lệnh Lua?
+1. Why is `SET key token NX PX ttl` better than `SETNX` followed by `PEXPIRE`?
+2. Should owner tokens be generated per worker ID or per acquisition attempt?
+3. Why can `GET` followed by `DEL` still delete the wrong lock?
+4. What does Lua compare-and-delete returning `0` mean?
+5. Why is bare `PEXPIRE` a bug when a lease has changed hands?
+6. When a renewal times out, can the worker assume its lease is still valid?
+7. Does renewing every 1/3 of TTL guarantee you never lose a lease?
+8. Why can `AtomicBoolean leaseLost` not block every stale database write?
+9. How does a fencing token differ from an owner token?
+10. Why must fencing tokens be checked and persisted by **the target resource**?
+11. Does Redis `INCR` guarantee monotonic numbers across every failover?
+12. Which failures do Redis replication/AOF/Sentinel solve, and which do they not?
+13. When should you prefer database transactions/row locks over Redis locks?
+14. Why is idempotency still needed even when only one worker holds a lease at a time under healthy conditions?
+15. Why must you budget total heartbeat load across many locks rather than only single-script latency?
 
-## Tài liệu tham khảo
+## References
 
 - Redis, *SET*: https://redis.io/docs/latest/commands/set/
 - Redis, *PEXPIRE*: https://redis.io/docs/latest/commands/pexpire/
@@ -809,4 +809,4 @@ Với mỗi loại job, hãy nêu failure model, yêu cầu thứ tự, tác đ�
 - Redis, *Replication*: https://redis.io/docs/latest/operate/oss_and_stack/management/replication/
 - Spring Data Redis, *Redis scripting*: https://docs.spring.io/spring-data/redis/reference/redis/scripting.html/
 
-> **Điểm cần nhớ:** Mỗi lần lấy lease phải có token riêng và TTL được đặt nguyên tử. Gia hạn dùng **so sánh token rồi `PEXPIRE`**, giải phóng dùng **so sánh token rồi `DEL`** trong cùng Lua script. Hai thao tác đó giữ an toàn cho **key khóa** khi owner thay đổi, nhưng muốn ngăn worker cũ gây side effect sau khi TTL hết cần thêm cancellation, idempotency và khi phù hợp là fencing được kiểm tra ở tài nguyên có thẩm quyền.
+> **Key takeaway:** Each lease acquisition must use a unique token and set its TTL atomically. Renewal uses **compare-token-then-`PEXPIRE`**, and release uses **compare-token-then-`DEL`** inside a Lua script. Those two operations keep **the lock key** safe when ownership changes, but preventing a stale worker from causing side effects past TTL requires cancellation, idempotency, and—where appropriate—fencing enforced at an authoritative resource.

@@ -1,199 +1,199 @@
-# Đo hiệu năng toàn luồng trước khi tối ưu từng thành phần
+# Measuring End-to-End Performance Before Optimizing Individual Components
 
-## 1. Mục tiêu
+## 1. Objective
 
-Trong kiến trúc Software Design, System Architecture và Microservices, một thao tác người dùng có thể đi qua frontend, API Gateway, nhiều dịch vụ, cache, database, broker và hệ thống bên ngoài. Việc một hàm Java chạy nhanh hơn 50% không có nghĩa toàn bộ hành trình người dùng nhanh hơn 50%. Nếu thời gian chờ ở một dependency khác mới là nút thắt, thay đổi cục bộ có thể gần như không tạo ra lợi ích nhìn thấy được.
+In Software Design, System Architecture, and Microservices, a user action can traverse the frontend, API Gateway, multiple services, caches, databases, brokers, and external systems. Making one Java method 50% faster does not mean the entire user journey becomes 50% faster. If waiting on another dependency is the real bottleneck, local changes may produce almost no visible improvement.
 
-**Nguyên tắc chủ đạo: đo hiệu năng toàn luồng (end-to-end) trên hành trình và tải đại diện, xác định đường đi quyết định thời gian hoàn tất, sau đó mới chọn thành phần để tối ưu.**
+**Guiding principle: measure end-to-end performance across representative journeys and workloads, identify the path governing completion time, and only then choose which component to optimize.**
 
-Bài học giúp người đọc:
+This lesson helps readers:
 
-- Phân biệt latency từ người dùng, thời gian API server, thời gian từng span và thời gian hoàn tất nghiệp vụ.
-- Xác định phạm vi đo, SLI/SLO, baseline và traffic profile trước khi thay đổi hệ thống.
-- Đọc distributed traces, waterfall, service dependency và critical path để tìm vị trí chặn tiến độ.
-- Hiểu percentiles, tail latency, concurrency, throughput, error rate, saturation và hàng đợi.
-- Chọn cách kiểm tra CPU, database, cache, mạng, queue, lock, external dependency sau khi có bằng chứng toàn luồng.
-- Thiết kế phép thử có đối chứng để xác nhận tối ưu thực sự cải thiện kết quả của người dùng.
-- Tránh tối ưu nhầm một thành phần không nằm trên critical path hoặc cải thiện latency nhưng làm sai dữ liệu.
-- Triển khai dashboard, tracing, load test và quy trình theo dõi regression hiệu năng.
+- Distinguish user-perceived latency, API server time, individual span durations, and business completion time.
+- Define measurement scope, SLIs/SLOs, baselines, and traffic profiles before changing the system.
+- Read distributed traces, waterfalls, service dependencies, and critical paths to locate what blocks progress.
+- Understand percentiles, tail latency, concurrency, throughput, error rates, saturation, and queueing.
+- Decide how to inspect CPU, databases, caches, networks, queues, locks, and external dependencies using end-to-end evidence.
+- Design controlled experiments to prove an optimization genuinely improves user outcomes.
+- Avoid optimizing components off the critical path or improving latency at the cost of corrupting data.
+- Implement dashboards, tracing, load tests, and performance regression tracking workflows.
 
-## 2. Vì sao tối ưu từng thành phần trước dễ gây sai lầm?
+## 2. Why optimizing individual components first misleads teams
 
-Giả sử một request tạo đơn mất tổng cộng 2.000 ms:
+Suppose an order-creation request takes 2,000 ms in total:
 
-| Công đoạn | Thời gian quan sát |
+| Stage | Observed duration |
 |---|---:|
-| Nhận request, xác thực | 100 ms |
-| Đọc thông tin giỏ hàng | 150 ms |
-| Tính giá/khuyến mãi | 100 ms |
-| Chờ Payment Provider | 1.450 ms |
-| Ghi Order | 150 ms |
-| Trả response | 50 ms |
-| **Tổng (giả định tuần tự)** | **2.000 ms** |
+| Receive request, authenticate | 100 ms |
+| Read cart data | 150 ms |
+| Calculate pricing/promotions | 100 ms |
+| Wait on Payment Provider | 1,450 ms |
+| Persist Order | 150 ms |
+| Return response | 50 ms |
+| **Total (assumed sequential)** | **2,000 ms** |
 
-Nếu tối ưu phần tính giá từ 100 ms còn 20 ms, tổng lý tưởng giảm từ 2.000 xuống 1.920 ms, tức khoảng 4%, dù riêng thành phần đã nhanh hơn 80%.
+Optimizing pricing from 100 ms down to 20 ms reduces the ideal total from 2,000 to 1,920 ms—roughly 4%, even though the component itself got 80% faster.
 
-Ngược lại, nếu điều tra thấy lời gọi Payment đang retry hai lần hoặc chờ connection pool không cần thiết, xử lý nguyên nhân này có thể mang lại cải thiện lớn hơn. Nhưng chỉ biết Payment dài 1.450 ms chưa đủ kết luận lỗi tại Provider: khoảng đó có thể bao gồm network, client-side queue, timeout, retry/backoff hoặc xử lý ở Payment Service.
+Conversely, if investigation reveals the Payment call is retrying twice or waiting unnecessarily on a connection pool, fixing that root cause delivers far greater gains. Yet merely seeing a 1,450 ms Payment span does not prove the Provider is at fault: that interval may include networking, client-side queueing, timeouts, retries/backoff, or Payment Service processing.
 
-Từ đó có ba bài học:
+Three lessons follow:
 
-1. **Tối ưu cục bộ không tương đương tối ưu toàn hệ thống.** Cần đo hiệu quả trên end-to-end latency.
-2. **Span dài không tự là nguyên nhân gốc.** Cần phân tách đoạn chờ, xử lý, retry và quan hệ phụ thuộc.
-3. **Một số thành phần chạy song song.** Tổng duration của các span không bằng tổng thời gian người dùng chờ.
+1. **Local optimization does not equal global optimization.** Measure impact on end-to-end latency.
+2. **A long span is not automatically the root cause.** Separate wait time, execution, retries, and dependency relations.
+3. **Some components execute in parallel.** Summing span durations does not equal user wait time.
 
-Nếu chỉ dựa vào profiler của một service, đội phát triển có thể mất nhiều ngày tối ưu CPU nơi request chỉ tiêu 2% thời gian, trong khi chưa xem các dependency đang chặn response.
+Relying solely on one service's profiler can burn days tuning CPU where requests spend 2% of their time while ignoring dependencies blocking the response.
 
-## 3. Định nghĩa "toàn luồng" theo mục tiêu người dùng
+## 3. Defining "end-to-end" around user goals
 
-Trước khi đo, phải thống nhất **điểm bắt đầu** và **điểm kết thúc**. Có ít nhất bốn phạm vi đo thường gặp:
+Before measuring, agree on **start** and **end** points. At least four common measurement scopes exist:
 
-| Phạm vi | Điểm bắt đầu | Điểm kết thúc | Mục tiêu |
+| Scope | Start point | End point | Goal |
 |---|---|---|---|
-| Trải nghiệm người dùng | Người dùng bắt đầu thao tác | UI hiển thị kết quả sử dụng được | End-user latency |
-| Client/network | Client gửi request | Client nhận response đầy đủ | Client-observed API latency |
-| Server request | API/Gateway nhận request | Server phát response | Server-side latency |
-| Nghiệp vụ bất đồng bộ | Tạo yêu cầu nghiệp vụ | Kết quả nghiệp vụ thật sự hoàn tất | Business completion latency |
+| User experience | User initiates action | UI displays usable result | End-user latency |
+| Client/network | Client sends request | Client receives complete response | Client-observed API latency |
+| Server request | API/Gateway receives request | Server emits response | Server-side latency |
+| Asynchronous business flow | Business request created | Business outcome actually finishes | Business completion latency |
 
-Ví dụ POST /reports trả 202 Accepted trong 50 ms nhưng báo cáo chỉ sẵn sàng sau 8 phút:
+For example, `POST /reports` returns `202 Accepted` in 50 ms while the report becomes ready 8 minutes later:
 
 ~~~text
-T0: người dùng yêu cầu tạo báo cáo
-T1: API trả 202 Accepted
-T2: message được consumer lấy từ queue
-T3: worker hoàn tất file
-T4: người dùng nhìn thấy link download
+T0: user requests report generation
+T1: API returns 202 Accepted
+T2: consumer pulls message from queue
+T3: worker completes file
+T4: user sees download link
 ~~~
 
-Trong trường hợp này:
+In this case:
 
-- HTTP API latency = T1 - T0.
-- Queue waiting time = T2 - lúc enqueue.
-- Processing time = T3 - T2.
-- Business completion latency = T3 - T0.
-- User-visible completion latency = T4 - T0.
+- HTTP API latency = `T1 - T0`.
+- Queue waiting time = `T2 - enqueue time`.
+- Processing time = `T3 - T2`.
+- Business completion latency = `T3 - T0`.
+- User-visible completion latency = `T4 - T0`.
 
-Một dashboard chỉ đo HTTP 202 có thể báo "rất nhanh" trong khi người dùng vẫn đợi nhiều phút. Phải lựa chọn phạm vi phù hợp với cam kết sản phẩm.
+A dashboard tracking only HTTP 202 may report "super fast" while users wait minutes. Pick the scope matching the product commitment.
 
-### 3.1. Backend nhanh chưa chắc frontend nhanh
+### 3.1. Fast backend does not guarantee fast frontend
 
-Giao diện có thể bị chậm vì JavaScript bundle lớn, hydration, rendering, API waterfall trên trình duyệt, retry hoặc hiển thị skeleton quá lâu. Cần thêm Real User Monitoring (RUM), browser timings và client-side spans khi trải nghiệm tương tác là mục tiêu.
+The UI can stall on large JavaScript bundles, hydration, rendering, browser API waterfalls, retries, or prolonged skeletons. Add Real User Monitoring (RUM), browser timings, and client-side spans whenever interactive experience is the goal.
 
-Ví dụ API phản hồi trong 150 ms nhưng UI mất 1.200 ms để render danh sách lớn. Tối ưu SQL từ 150 xuống 100 ms chỉ cải thiện một phần nhỏ thời gian người dùng nhận được giao diện sẵn sàng.
+For instance, an API replies in 150 ms while the UI spends 1,200 ms rendering a huge list. Tuning SQL from 150 down to 100 ms barely moves when the user gets a usable screen.
 
-### 3.2. Không đo lẫn các loại hành trình
+### 3.2. Do not mix distinct journey types
 
-Đăng nhập, tìm kiếm, thanh toán, tải dashboard và export dữ liệu có traffic, dependency và SLO khác nhau. Tránh dùng một con số "latency trung bình toàn ứng dụng" làm mục tiêu chung.
+Login, search, checkout, dashboard loading, and data exports have different traffic, dependencies, and SLOs. Avoid setting a single "app-wide average latency" target.
 
-Mỗi hành trình trọng yếu nên có contract riêng về điểm bắt đầu, kết thúc, outcome, người dùng/cohort, loại dữ liệu và trạng thái thành công.
+Each critical journey should have its own contract specifying start, end, outcome, user/cohort, data shape, and success criteria.
 
-## 4. SLI, SLO và performance budget
+## 4. SLIs, SLOs, and performance budgets
 
-**SLI (Service Level Indicator)** là phép đo chất lượng, ví dụ tỷ lệ checkout hoàn tất dưới hai giây và không sai dữ liệu.
+**SLI (Service Level Indicator)** measures quality—for example, share of checkouts finishing under two seconds without data errors.
 
-**SLO (Service Level Objective)** là mục tiêu đặt trên SLI trong một cửa sổ, ví dụ 99% checkout hợp lệ hoàn tất trong 2 giây trong 28 ngày.
+**SLO (Service Level Objective)** sets a target on an SLI over a window—for example, 99% of valid checkouts complete within 2 seconds over 28 days.
 
-**Performance budget** là cách phân bổ ngân sách thời gian của toàn luồng thành các mục tiêu/giới hạn con nhằm định hướng thiết kế.
+**Performance budget** allocates end-to-end time across sub-targets/limits to guide design.
 
-Ví dụ:
+Example:
 
 ~~~text
-SLO: 99% GET /product-page có kết quả đúng dưới 1.000 ms
+SLO: 99% of GET /product-page return valid results under 1,000 ms
 
-Ngân sách tham khảo:
+Reference budget:
   Client/network        150 ms
   Gateway/auth           80 ms
   Product API           200 ms
   Inventory/Pricing     250 ms (fan-out)
   Render/UI             200 ms
-  Dự phòng              120 ms
+  Reserve               120 ms
 ~~~
 
-Các số trên chỉ là phân bổ thiết kế, không phải mọi yêu cầu đều có đúng cấu trúc đó. Với fan-out song song, ngân sách phải dựa vào nhánh chặn, không cộng thẳng duration của các child span trùng thời gian.
+These allocations are design guides; not every request matches this exact breakdown. For parallel fan-out, budget around the blocking branch rather than summing overlapping child spans.
 
-Một performance budget hữu ích khi:
+A performance budget works well when it:
 
-- Dựa trên mục tiêu cuối cùng có ý nghĩa với người dùng.
-- Mỗi phần có chủ sở hữu, metric và cách đo cụ thể.
-- Có dự phòng cho network variance, GC và tail latency.
-- Được điều chỉnh khi topology hoặc dependency thay đổi.
-- Không bị dùng như lý do tối ưu cục bộ không cần thiết.
+- Derives from an end outcome meaningful to users.
+- Assigns clear owners, metrics, and measurement methods per part.
+- Keeps reserve headroom for network variance, GC, and tail latency.
+- Adjusts when topology or dependencies change.
+- Does not justify unnecessary local micro-optimizations.
 
-**Chỉ số thành công cần kết hợp tốc độ với tính đúng đắn.** Một endpoint trả nhanh dữ liệu sai hoặc response bị cắt bớt không phải một cải thiện hiệu năng hợp lệ.
+**Success metrics must pair speed with correctness.** Returning wrong data or truncated responses quickly is never a valid performance gain.
 
-## 5. Các thước đo bắt buộc trước khi tối ưu
+## 5. Essential signals before optimizing
 
-Một số chỉ số thường được xem như "golden signals" của vận hành:
+Certain signals serve as operational "golden signals":
 
-| Nhóm | Đo điều gì | Ví dụ |
+| Group | What it measures | Examples |
 |---|---|---|
-| Latency | Thời gian hoàn tất, phân bố và tail | p50/p95/p99 checkout |
-| Traffic | Lượng yêu cầu và mức tải | RPS theo route, requests/second/Pod |
-| Errors | Lỗi kỹ thuật/nghiệp vụ | 5xx, timeout, checkout failed |
-| Saturation | Mức độ chạm trần tài nguyên | CPU throttling, DB pool wait |
-| Concurrency | Công việc đang xử lý/chờ | In-flight HTTP, active threads |
-| Queue | Công việc chưa được xử lý | Queue depth, oldest message age |
-| Correctness | Hệ thống có hoàn thành đúng không | Đơn không trùng, tiền không sai |
-| Cost | Tài nguyên cho một đơn vị công việc | CPU-seconds/request, DB queries/request |
+| Latency | Completion time, distributions, and tails | Checkout p50/p95/p99 |
+| Traffic | Request volume and load | RPS per route, requests/second/Pod |
+| Errors | Technical and business failures | 5xx, timeouts, failed checkouts |
+| Saturation | Resource ceiling pressure | CPU throttling, DB pool waits |
+| Concurrency | In-flight or queued work | In-flight HTTP, active threads |
+| Queue | Pending backlog | Queue depth, oldest message age |
+| Correctness | Whether work completes accurately | No duplicate orders, exact money |
+| Cost | Resources per unit of work | CPU-seconds/request, DB queries/request |
 
-Không chỉ lấy latency trung bình. Hai hệ thống có cùng average 200 ms nhưng một hệ thống p99 = 3.000 ms và hệ thống kia p99 = 400 ms sẽ tạo trải nghiệm rất khác cho nhóm người dùng chậm nhất.
+Never rely solely on mean latency. Two systems both averaging 200 ms—one with p99 = 3,000 ms and the other with p99 = 400 ms—deliver vastly different experiences to their slowest users.
 
-### 5.1. Mean, median, p95 và p99
+### 5.1. Mean, median, p95, and p99
 
-- **Mean:** trung bình cộng; nhạy với các giá trị rất lớn.
-- **Median/p50:** một nửa request có latency thấp hơn hoặc bằng ngưỡng.
-- **p95:** khoảng 95% request có latency không vượt quá ngưỡng.
-- **p99:** khoảng 99% request nằm trong ngưỡng, phần đuôi còn lại có thể chậm hơn.
+- **Mean:** arithmetic average; skewed strongly by extreme outliers.
+- **Median / p50:** half of requests have latency at or below this value.
+- **p95:** roughly 95% of requests fall at or below this threshold.
+- **p99:** roughly 99% fall within threshold; the remaining tail can be much slower.
 
-Ví dụ 99 request mất 100 ms, một request mất 10.000 ms. Trung bình xấp xỉ 199 ms, dễ làm người đọc tưởng hệ thống ổn, trong khi một người dùng chờ 10 giây.
+Suppose 99 requests take 100 ms and 1 takes 10,000 ms. The mean (~199 ms) suggests everything is fine while one user waited 10 seconds.
 
-Cần biểu diễn p95/p99 cùng **số mẫu, traffic mix và khoảng thời gian**. Với canary chỉ vài chục request, p99 có độ bất định lớn. Không dùng p99 của 100 request như thể nó đáng tin bằng p99 của một triệu request.
+Always present p95/p99 alongside **sample count, traffic mix, and time window**. On a canary with only dozens of requests, p99 has wide uncertainty. Do not treat p99 from 100 requests as equally reliable as p99 from a million requests.
 
-### 5.2. Không lấy trung bình các percentile
+### 5.2. Never average percentiles
 
-Nếu từng instance báo p95 riêng, trung bình các p95 **không** phải p95 toàn hệ thống. Cần tổng hợp phân bố gốc hoặc histogram buckets đúng cách rồi tính percentile trên phân bố đã hợp nhất.
+If individual instances report their own p95, averaging those p95 values is **not** the system-wide p95. Aggregate raw observations or compatible histogram buckets first, then compute percentiles on the merged distribution.
 
-Điều này quan trọng khi tính p95 across pods, regions, services hoặc version. Phải kiểm tra các histogram có cùng đơn vị và bucket scheme phù hợp trước khi gộp.
+This matters across Pods, regions, services, and versions. Verify histograms share compatible units and bucket schemes before merging.
 
-### 5.3. Đừng để lỗi bị loại khỏi mẫu đo một cách vô hình
+### 5.3. Do not silently drop errors from latency samples
 
-Nếu request timeout bị ghi nhận như thất bại nhưng không có latency sample trong histogram, p95 của các request thành công có thể trông tốt hơn khi hệ thống đang tệ đi.
+If timed-out requests record failures without recording latency samples in the histogram, successful-request p95 can look better even as the system deteriorates.
 
-Theo dõi cùng nhau:
+Track together:
 
-- Latency của thành công.
-- Latency/cancellation/timeout của thất bại.
-- Success rate và tỷ lệ deadline met.
-- Business completion outcome.
-- Số request bỏ cuộc trước khi nhận kết quả.
+- Latency of successes.
+- Latency/cancellations/timeouts of failures.
+- Success rate and deadline-met ratio.
+- Business completion outcomes.
+- Requests aborted by clients before completion.
 
-Một phép đo hiệu năng cần mô tả rõ điều kiện lọc, không chỉ đưa một số p95 không có ngữ cảnh.
+Every latency report must state filtering rules explicitly rather than presenting an uncontextualized p95.
 
-## 6. Thiết lập baseline trước mọi thay đổi
+## 6. Establishing a baseline before making changes
 
-**Baseline** là tập số liệu trước khi tối ưu, được lấy trong điều kiện có thể tái hiện và đủ đại diện. Ghi nhận:
+A **baseline** is a pre-optimization measurement set captured under reproducible, representative conditions. Record:
 
-1. Commit/image digest, service versions, cấu hình, feature flags và schema.
-2. Hạ tầng: CPU, memory, pod/node count, region, autoscaling policy.
-3. Dữ liệu: kích thước bảng, số lượng bản ghi, index, cache state.
-4. Tải: RPS, concurrency, mix route, request payload, tenant/region.
-5. Môi trường: staging hay production, dependencies thật hay giả lập.
-6. Kết quả: p50/p95/p99, throughput, error rate, queue lag, saturation.
-7. Trace/log: một số request nhanh/chậm/lỗi có cùng correlation context.
-8. Business outcome: thành công, duplicate, thiếu event, data freshness.
+1. Commit/image digests, service versions, config, feature flags, and schemas.
+2. Infrastructure: CPU, memory, Pod/node counts, regions, autoscaling policies.
+3. Data: table sizes, row counts, indexes, cache state.
+4. Load: RPS, concurrency, route mix, payload sizes, tenant/region mix.
+5. Environment: staging vs. production, real vs. stubbed dependencies.
+6. Outcomes: p50/p95/p99, throughput, error rates, queue lag, saturation.
+7. Traces/logs: sample fast, slow, and failed requests with correlation context.
+8. Business outcomes: completion, duplicates, dropped events, data freshness.
 
-Một baseline không gồm lưu lượng và dữ liệu thường khó dùng để so sánh. Ví dụ SQL chạy nhanh trên bảng 10.000 hàng ở staging nhưng chậm trên bảng 100 triệu hàng ở production.
+A baseline lacking traffic and dataset details is hard to compare cleanly. SQL can fly on a 10,000-row staging table and crawl on a 100-million-row production table.
 
-### 6.1. Baseline từ production và từ lab khác nhau
+### 6.1. Production baselines vs. lab baselines
 
-Production metrics giúp biết hành vi thực, tỷ lệ route và mức tải. Load-test environment giúp lặp lại điều kiện và thực hiện đối chứng. Cần sử dụng cả hai theo đúng mục đích.
+Production metrics show real behavior, route mixes, and load. Load-test environments enable repeatable conditions and controlled A/B comparisons. Use each for what it does best.
 
-Không chạy tải nguy hiểm lên production nếu chưa có kế hoạch an toàn. Với hệ thống tài chính, dùng synthetic transaction hoặc sandbox được kiểm soát, không tạo giao dịch thật không thể hoàn tác.
+Never run risky load against production without safeguards. For financial systems, use synthetic transactions or isolated sandboxes rather than creating irreversible live transactions.
 
-## 7. Phân rã request bằng distributed tracing
+## 7. Decomposing requests with distributed tracing
 
-**Trace** mô tả hành trình của một yêu cầu qua các service. **Span** biểu diễn một đơn vị công việc có start/end, parent, thuộc tính và event.
+A **trace** captures one request's path across services. A **span** represents a unit of work with start/end times, parent link, attributes, and events.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
 User -> Gateway -> Checkout Service
@@ -209,7 +209,7 @@ User -> Gateway -> Checkout Service
                       +---> Order Service -----> Database
 ~~~
 
-Một trace có thể gồm:
+A trace waterfall may show:
 
 ~~~text
 Trace checkout-abc
@@ -222,45 +222,45 @@ Trace checkout-abc
       order.persist           1640 -------- 1800
 ~~~
 
-Đây là ví dụ thời gian tương đối. Người phân tích cần hỏi:
+Times here are relative examples. Analysts should ask:
 
-- Các bước có thực sự nối tiếp hay chạy song song?
-- Thời điểm nào service bắt đầu chờ kết quả từ một dependency?
-- Có khoảng trống giữa các span cho công việc chưa instrument?
-- CLIENT span và SERVER span của một RPC có chênh lệch bất thường?
-- Có retry, timeout, queue wait, lock wait hoặc connection wait?
-- Trace ID, span ID và parent relationship có được propagate đúng không?
-- Một span ERROR có được retry/fallback thành công hay là nguyên nhân request thất bại?
+- Are steps truly sequential or running in parallel?
+- When does a service begin waiting on a dependency?
+- Do gaps between spans indicate uninstrumented work?
+- Is there an unusual gap between a `CLIENT` span and its matching `SERVER` span?
+- Are retries, timeouts, queue waits, lock waits, or connection waits occurring?
+- Are `traceId`, `spanId`, and parent links propagating accurately?
+- Did an `ERROR` span recover via retry/fallback, or fail the request?
 
-Span duration dài có thể chủ yếu là thời gian chờ, không nhất thiết là CPU. Nên kết hợp span events, profiler, dependency metrics và logs thay vì quy toàn bộ thời gian cho code của service sở hữu span.
+Long span durations often reflect waiting rather than CPU execution. Combine span events, profilers, dependency metrics, and logs rather than blaming code inside the span-owning service prematurely.
 
-### 7.1. Trace context xuyên dịch vụ
+### 7.1. Cross-service trace context
 
-Với HTTP, W3C Trace Context thường truyền traceparent và tracestate. Instrumentation tạo CLIENT span phía gọi và SERVER span phía nhận; các span giữ trace context để kết nối waterfall.
+Over HTTP, W3C Trace Context typically propagates `traceparent` and `tracestate`. Instrumentation records `CLIENT` spans on the caller and `SERVER` spans on the receiver, stitching the waterfall via trace context.
 
-Với thread pool, reactive streams, message queues và batch jobs, context có thể bị mất nếu không được capture/restore đúng. Một trace bị thiếu span không chứng minh bước đó không chạy; có thể là sampling, exporter drop hoặc instrumentation gap.
+Across thread pools, reactive streams, message queues, and batch jobs, context drops unless explicitly captured and restored. A missing span does not prove a step did not run; it may reflect sampling, exporter drops, or instrumentation gaps.
 
-### 7.2. Attributes và events có thể hành động
+### 7.2. Actionable attributes and events
 
-Thông tin hữu ích:
+Useful fields:
 
-- service.name và service.version.
+- `service.name` and `service.version`.
 - Route template, HTTP method, status/outcome.
-- DB operation/system và dependency name.
+- DB operation/system and dependency name.
 - Queue name, message age, retry attempt.
-- Cache hit/miss và key class (không phải raw key nhạy cảm).
-- Event tại fork, join, transaction commit hoặc provider response.
-- Trace ID để mở log tương ứng.
+- Cache hit/miss and key class (not raw sensitive keys).
+- Events at forks, joins, transaction commits, or provider responses.
+- Trace IDs linking to correlated logs.
 
-Tránh ghi access token, cookie, mật khẩu, dữ liệu cá nhân nhạy cảm hoặc toàn bộ payload vào trace.
+Avoid placing access tokens, cookies, passwords, sensitive personal data, or full payloads into traces.
 
-## 8. Critical path: hiểu đoạn thời gian thực sự chặn kết quả
+## 8. Critical path: identifying what actually blocks completion
 
-**Critical path** là chuỗi bước có quan hệ phụ thuộc quyết định thời điểm yêu cầu hoàn tất. Việc tối ưu một nhánh ngoài critical path có thể làm nhánh đó nhanh hơn nhưng không cải thiện tổng latency.
+The **critical path** is the chain of dependent steps governing when a request completes. Speeding up a branch off the critical path makes that branch faster without lowering total latency.
 
-### 8.1. Trường hợp tuần tự
+### 8.1. Sequential case
 
-Nếu request phải qua A -> B -> C -> D không overlap:
+If a request executes A -> B -> C -> D with no overlap:
 
 ~~~text
 A: 100 ms
@@ -271,11 +271,11 @@ D: 100 ms
 Total = 100 + 300 + 700 + 100 = 1200 ms
 ~~~
 
-Tối ưu C từ 700 xuống 350 ms giảm total lý tưởng xuống 850 ms.
+Cutting C from 700 ms to 350 ms lowers the ideal total to 850 ms.
 
-### 8.2. Trường hợp song song
+### 8.2. Parallel case
 
-Giả sử A, B, C chạy cùng lúc rồi phải đợi **tất cả** trước Payment:
+Suppose A, B, and C run concurrently and **all** must finish before Payment:
 
 ~~~text
             +---- A: 300 ms ----+
@@ -285,161 +285,161 @@ Checkout ---+---- B: 700 ms ----+---- Join ---- Payment: 400 ms
                                                Save: 100 ms
 ~~~
 
-Tổng lý tưởng:
+Ideal total:
 
 ~~~text
 Total = max(300,700,450) + 400 + 100 = 1200 ms
 ~~~
 
-B là nhánh chặn tại điểm join. Nếu A giảm từ 300 còn 50 ms, total không đổi. Nếu B giảm còn 400 ms, C = 450 ms sẽ trở thành nhánh chặn; total còn khoảng 950 ms.
+B blocks the join. Cutting A from 300 to 50 ms leaves total unchanged. Cutting B down to 400 ms shifts the bottleneck to C = 450 ms, bringing total down to roughly 950 ms.
 
-Đây là ví dụ về **nút thắt di chuyển**: sau khi tối ưu một phần, phải đo lại vì phần khác có thể thành critical path mới.
+This illustrates **shifting bottlenecks**: re-measure after every optimization because another branch can become the new critical path.
 
-### 8.3. Parent span không được cộng trùng
+### 8.3. Never double-count parent spans
 
-Một parent span có duration 1.200 ms có thể bao phủ child span 700 ms, 400 ms và các khoảng local work. Không cộng 1.200 + 700 + 400 để tính end-to-end: parent đã chứa thời gian con. Các child overlap cũng không được cộng như thực thi tuần tự.
+A 1,200 ms parent span may wrap 700 ms and 400 ms child spans plus local work. Never add `1,200 + 700 + 400` as end-to-end time: the parent already encompasses its children. Overlapping parallel children must not be summed sequentially either.
 
-Nếu không biết rõ join policy, timestamp hoặc asynchronous relationships, critical path chỉ là **giả thuyết**; bổ sung event tại điểm đồng bộ hoặc kiểm tra code thực thi để xác định.
+Without clear join policies, timestamps, or async relationships, a critical path is only a **hypothesis**; emit synchronization events or inspect execution code to confirm.
 
-### 8.4. First-success, quorum và speculative calls
+### 8.4. First-success, quorum, and speculative calls
 
-Không phải mọi nhánh song song đều chờ tất cả. Một hệ thống có thể kết thúc khi replica nhanh nhất trả kết quả hợp lệ hoặc khi đạt quorum. Khi đó nhánh dài nhất không nhất thiết chi phối response.
+Not all parallel branches wait for every sibling. Systems may proceed once the fastest replica responds validly or a quorum is met. In those cases, the slowest branch does not dictate response time.
 
-Do vậy, waterfall timeline chỉ là một phần của bằng chứng; cần biết dependency semantics của từng giai đoạn.
+Thus a waterfall alone is partial evidence; understand each stage's dependency semantics.
 
-## 9. Ví dụ toàn luồng: Checkout 1.800 ms
+## 9. End-to-end example: a 1,800 ms Checkout
 
-Dữ liệu trace giả định:
+Hypothetical trace data:
 
-| Span | Bắt đầu (ms) | Kết thúc (ms) | Duration (ms) |
+| Span | Start (ms) | End (ms) | Duration (ms) |
 |---|---:|---:|---:|
-| checkout.root | 0 | 1800 | 1800 |
-| authenticate | 20 | 100 | 80 |
-| cart.read | 120 | 280 | 160 |
-| inventory.reserve | 300 | 1050 | 750 |
-| price.calculate | 300 | 520 | 220 |
-| shipping.quote | 300 | 680 | 380 |
-| payment.authorize | 1080 | 1640 | 560 |
-| order.save | 1660 | 1750 | 90 |
-| response.encode | 1750 | 1800 | 50 |
+| `checkout.root` | 0 | 1800 | 1800 |
+| `authenticate` | 20 | 100 | 80 |
+| `cart.read` | 120 | 280 | 160 |
+| `inventory.reserve` | 300 | 1050 | 750 |
+| `price.calculate` | 300 | 520 | 220 |
+| `shipping.quote` | 300 | 680 | 380 |
+| `payment.authorize` | 1080 | 1640 | 560 |
+| `order.save` | 1660 | 1750 | 90 |
+| `response.encode` | 1750 | 1800 | 50 |
 
-Giả định inventory, pricing và shipping bắt đầu song song ở mốc 300, Payment chỉ bắt đầu sau khi cả ba hoàn tất.
+Assume `inventory`, `pricing`, and `shipping` launch in parallel at `t=300`, and `payment` starts only after all three finish.
 
-Đường đi quan trọng đi qua authenticate, cart.read, inventory.reserve, payment.authorize, order.save và response.encode. Tổng duration của các bước trên là 1.690 ms. Phần còn lại 110 ms đến từ các khoảng 0–20, 100–120, 280–300, 1050–1080 và 1640–1660; cần giải thích bằng local work, scheduling, network hoặc instrumentation thiếu.
+The critical path runs through `authenticate`, `cart.read`, `inventory.reserve`, `payment.authorize`, `order.save`, and `response.encode`. Those spans sum to 1,690 ms. The remaining 110 ms sits in gaps `0–20`, `100–120`, `280–300`, `1050–1080`, and `1640–1660`, attributable to local work, scheduling, networking, or uninstrumented overhead.
 
-Nếu Shipping giảm từ 380 xuống 100 ms, tổng request vẫn gần 1.800 ms. Nếu Inventory giảm từ 750 xuống 300 ms, Shipping trở thành nhánh chặn. Payment có thể bắt đầu khoảng 710 ms thay vì 1080 ms, tổng giảm xấp xỉ 370 ms nếu những yếu tố khác giữ nguyên.
+Cutting `shipping` from 380 to 100 ms leaves total latency near 1,800 ms. Cutting `inventory` from 750 to 300 ms makes `shipping` (ending at 680 ms) the new blocker. `payment` can begin around 710 ms instead of 1,080 ms, trimming roughly 370 ms off the total if everything else stays constant.
 
-**Kết luận:** để chọn tối ưu, cần định lượng tác động lên điểm join và end-to-end latency, không chỉ so độ dài từng thanh span.
+**Conclusion:** prioritize optimizations by quantifying their effect on join points and end-to-end latency, not merely comparing bar lengths.
 
-## 10. Amdahl's Law: giới hạn của tối ưu cục bộ
+## 10. Amdahl's Law: limits of local optimization
 
-Amdahl's Law giúp ước lượng mức cải thiện tối đa khi chỉ một phần workload được tăng tốc.
+Amdahl's Law bounds maximum overall speedup when accelerating only part of a workload.
 
-Nếu tỷ lệ thời gian của phần tối ưu là p và nó chạy nhanh hơn s lần, speedup toàn hệ thống lý tưởng:
+If the optimized part accounts for fraction $p$ of execution time and is sped up by factor $s$, ideal overall speedup is:
 
 ~~~text
 Speedup = 1 / ((1 - p) + p/s)
 ~~~
 
-Ví dụ một thành phần chiếm 20% total và được tăng tốc gấp 4:
+For example, speeding up a component representing 20% of total time by 4×:
 
 ~~~text
-p = 0,2
+p = 0.2
 s = 4
-Speedup = 1 / (0,8 + 0,2/4)
-        = 1 / 0,85
-        ≈ 1,176
+Speedup = 1 / (0.8 + 0.2/4)
+        = 1 / 0.85
+        ≈ 1.176
 ~~~
 
-Tổng hệ thống chỉ nhanh hơn khoảng 17,6% lý tưởng, chưa tính overhead mới. Nếu thành phần chỉ chiếm 2% thời gian, tăng tốc vô hạn cũng chỉ cải thiện tối đa xấp xỉ 2%.
+The overall system speeds up by only ~17.6% ideally, excluding any new overhead. If a component represents 2% of total time, even infinite speedup yields at most ~2% overall improvement.
 
-**Giới hạn áp dụng:** công thức trên minh họa trường hợp công việc có phần thời gian đóng góp vào total theo mô hình đơn giản. Với các nhánh song song, critical path và điểm join mới quyết định lợi ích. Một công việc tiêu nhiều CPU nhưng nằm ngoài critical path có thể không thay đổi user-visible latency.
+**Applicability limits:** this formula models simple additive time shares. With parallel branches, critical paths and join points dictate real gains. CPU-heavy work off the critical path may not change user-visible latency at all.
 
-Amdahl's Law là công cụ đặt kỳ vọng trước khi đầu tư tối ưu, không thay thế trace và thực nghiệm.
+Use Amdahl's Law to set realistic expectations before investing engineering time, not to replace traces and experiments.
 
-## 11. Phân tích latency theo layer
+## 11. Layer-by-layer latency analysis
 
-Sau khi biết critical path, mới đào sâu vào layer tương ứng:
+Only after locating the critical path should you drill into the matching layer:
 
-| Layer | Điều cần đo | Vấn đề thường gặp |
+| Layer | What to measure | Common issues |
 |---|---|---|
-| Browser/UI | Navigation, render, long tasks, API waterfalls | JavaScript nặng, nhiều request nối tiếp |
-| Edge/Gateway | Proxy wait, TLS, routing, rate limiting | Connection queue, timeout |
-| Application | CPU profile, threads, allocations, lock | Serialization, thread starvation |
-| Network | RTT, connection setup, retransmission, payload | DNS/TLS, packet loss |
-| Cache | Hit ratio, miss penalty, eviction, stale reads | Stampede, TTL, key design |
-| Database | Query plan, lock wait, pool acquire, I/O | N+1, missing index, slow join |
-| Queue/Broker | Enqueue/dequeue time, lag, consumer rate | Hot partition, retries |
-| External API | Client/server spans, retries, quota | Provider latency, 429, timeout |
-| Infrastructure | CPU throttling, GC, scheduling, autoscaling | Pod Pending, cold start |
+| Browser/UI | Navigation, render, long tasks, API waterfalls | Heavy JS, sequential request waterfalls |
+| Edge/Gateway | Proxy wait, TLS, routing, rate limiting | Connection queues, timeouts |
+| Application | CPU profiles, threads, allocations, locks | Serialization, thread starvation |
+| Network | RTT, connection setup, retransmits, payload size | DNS/TLS, packet loss |
+| Cache | Hit ratio, miss penalty, evictions, stale reads | Stampedes, TTLs, key design |
+| Database | Query plans, lock waits, pool acquisition, I/O | N+1, missing indexes, slow joins |
+| Queue/Broker | Enqueue/dequeue times, lag, consumer rate | Hot partitions, retries |
+| External API | Client/server spans, retries, quotas | Provider latency, 429s, timeouts |
+| Infrastructure | CPU throttling, GC, scheduling, autoscaling | Pending Pods, cold starts |
 
-Đào sâu nên có thứ tự: toàn luồng -> giai đoạn -> dependency -> nội bộ thành phần. Việc đo mọi thứ quá chi tiết ngay từ đầu có thể tốn chi phí và khiến tín hiệu quan trọng bị che lấp.
+Drill down in order: end-to-end → stage → dependency → component internals. Profiling everything microscopically up front wastes effort and buries key signals in noise.
 
-## 12. Đo cache trước khi chọn cache làm giải pháp
+## 12. Measure before adopting caching as a fix
 
-Thêm cache có thể giảm số lần gọi DB hoặc external dependency, nhưng cũng có chi phí: miss handling, invalidation, serialization, mạng, memory, nhất quán dữ liệu và nguy cơ stampede.
+Adding a cache cuts DB or external calls, yet carries costs: miss handling, invalidation, serialization, network hops, memory, data consistency, and stampede risks.
 
-Cần biết:
+Answer first:
 
-- Bao nhiêu request đang phải chờ đọc dữ liệu giống nhau?
-- Thành phần đọc dữ liệu đó có nằm trên critical path không?
-- Tỷ lệ cache hit hiện tại là bao nhiêu?
-- Hit và miss khác nhau bao nhiêu về latency?
-- TTL và độ mới dữ liệu chấp nhận được là gì?
-- Nếu cache miss hàng loạt, DB có chịu nổi tải đột biến không?
-- Cache key có phụ thuộc tenant, permission hoặc locale không?
-- Thêm cache có làm sai kết quả hoặc lộ dữ liệu không?
+- How many requests wait to read the exact same data?
+- Does that read lie on the critical path?
+- What is the current cache hit ratio?
+- How large is the latency gap between hits and misses?
+- What TTL and staleness does the business tolerate?
+- If the cache misses en masse, can the DB handle the surge?
+- Do cache keys depend on tenant, permissions, or locale?
+- Could caching introduce wrong answers or data leaks?
 
-### 12.1. Tính kỳ vọng hiệu quả hit/miss
+### 12.1. Estimating hit/miss impact
 
-Ví dụ một thao tác đọc có thời gian:
+Example read timings:
 
 ~~~text
 Cache hit:   5 ms
 Cache miss: 120 ms
 Hit rate:    80%
 
-Expected read latency xấp xỉ:
-0,8 × 5 + 0,2 × 120 = 28 ms
+Expected read latency roughly:
+0.8 × 5 + 0.2 × 120 = 28 ms
 ~~~
 
-Đây là phép tính trung bình đơn giản; **tail latency** có thể bị chi phối bởi các cache miss. Với 20% miss, p95 của thao tác đọc vẫn thường nằm trong nhóm miss và có thể cao hơn nhiều so với hit.
+This is a simple mean; **tail latency** can remain driven by misses. With 20% misses, p95 of this read still falls inside the miss cohort and stays far slower than a hit.
 
-Nếu thao tác cache này chạy song song với một nhánh Payment 500 ms và luôn hoàn tất trước điểm join, giảm read từ 120 xuống 28 ms có thể không làm end-to-end latency cải thiện trong phần lớn request.
+If this cached read runs in parallel with a 500 ms Payment call and already finishes well before the join, cutting average read latency from 120 ms to 28 ms may leave end-to-end latency unchanged on most requests.
 
-### 12.2. Cache stampede và thundering herd
+### 12.2. Cache stampedes and thundering herds
 
-Khi một key phổ biến hết hạn, nhiều request cùng cache miss và đánh xuống database. Cần đo miss rate và số query/giây khi TTL hết hạn, không chỉ hit ratio trung bình.
+When a popular key expires, concurrent misses can flood the database. Measure miss rates and queries/second at TTL boundaries, not just average hit ratios.
 
-Các kỹ thuật có thể áp dụng tùy bài toán:
+Applicable techniques:
 
-- Jitter TTL để tránh đồng loạt hết hạn.
-- Request coalescing/single-flight cho cùng key.
-- Background refresh hoặc stale-while-revalidate khi hợp đồng cho phép.
-- Bounded concurrency và rate limiting khi refresh.
-- Negative caching cho trường hợp phù hợp.
-- Cache warm-up trước các mốc traffic dự báo.
-- Đặt TTL theo khả năng chịu dữ liệu cũ và chính sách invalidation.
+- Jitter TTLs to avoid synchronized expiration.
+- Single-flight / request coalescing per key.
+- Background refreshes or stale-while-revalidate when contracts allow.
+- Bounded concurrency and rate limiting on refreshes.
+- Negative caching where appropriate.
+- Pre-warming ahead of anticipated traffic spikes.
+- Aligning TTLs with staleness tolerance and invalidation policies.
 
-Không cache kết quả phân quyền hoặc dữ liệu nhạy cảm mà bỏ scope tenant/user. Một tối ưu latency chỉ hợp lệ khi vẫn giữ correctness và security.
+Never cache authorization results or sensitive data while omitting tenant/user scope. A latency win is valid only if correctness and security hold.
 
-## 13. Đo truy vấn database sau khi đã biết DB nằm trên đường chặn
+## 13. Inspecting DB queries once the DB is on the blocking path
 
-Một trace có DB span 800 ms; nhưng span đó có thể chứa:
+A trace shows an 800 ms DB span, which may break down as:
 
 ~~~text
-Chờ lấy connection: 520 ms
-Chờ lock:           180 ms
-Thực thi SQL:        60 ms
-Network/result:      40 ms
-Total:              800 ms
+Connection acquisition wait: 520 ms
+Lock wait:                   180 ms
+SQL execution:                60 ms
+Network/result transfer:      40 ms
+Total:                       800 ms
 ~~~
 
-Nếu đội phát triển tối ưu SQL 60 ms xuống 30 ms, total chỉ giảm khoảng 30 ms. Thay vào đó cần kiểm tra pool saturation, transaction giữ connection, lock contention và concurrency.
+Tuning SQL from 60 ms to 30 ms saves only ~30 ms overall. Instead inspect pool saturation, transactions holding connections open, lock contention, and concurrency.
 
 ### 13.1. N+1 queries
 
-Ví dụ API lấy 100 đơn hàng, sau đó query từng customer:
+Suppose an API fetches 100 orders, then queries each customer individually:
 
 ~~~text
 SELECT orders...        25 ms
@@ -449,42 +449,42 @@ get customer #2          8 ms
 get customer #100        9 ms
 ~~~
 
-Ngay cả khi từng query chỉ 9 ms, tổng có thể lớn do số lần round trip. Có thể dùng batch fetch, JOIN đúng chỗ, prefetch hoặc đổi API contract. Nhưng phải đánh giá query plan, dữ liệu lặp và chi phí memory để tránh biến một trăm query nhỏ thành một JOIN khổng lồ thiếu kiểm soát.
+Even at 9 ms per query, round-trips add up. Use batch fetches, targeted `JOIN`s, prefetching, or revised API contracts. Still inspect query plans, row duplication, and memory cost so 100 small queries do not turn into an uncontrolled giant `JOIN`.
 
-### 13.2. Query plan và dữ liệu đại diện
+### 13.2. Query plans and representative data
 
-Dùng EXPLAIN/EXPLAIN ANALYZE hoặc công cụ tương đương theo database, quan sát index usage, rows scanned, sort, hash join, lock waits, I/O và buffer hits. Không chạy truy vấn nguy hiểm trên production khi chưa có quy trình phù hợp.
+Run `EXPLAIN` / `EXPLAIN ANALYZE` or your DB's equivalent to inspect index usage, rows scanned, sorts, hash joins, lock waits, I/O, and buffer hits. Follow safe change/read procedures before running diagnostic queries in production.
 
-Một query có thể nhanh ở staging vì bảng nhỏ và cache nóng, chậm ở production do cardinality, skew hoặc index khác. Baseline và dữ liệu tải phải đủ đại diện.
+A query can fly in staging on small tables and hot buffers while crawling in production due to cardinality, skew, or differing indexes. Baselines and test datasets must reflect real scale.
 
-## 14. Đo request xuyên network và external service
+## 14. Measuring cross-network and external service calls
 
-Với một RPC:
+For an RPC:
 
 ~~~text
 Service A CLIENT span: 0 --------------------- 700 ms
 Service B SERVER span:    100 -------- 450 ms
 ~~~
 
-Chênh lệch không tự bằng "network latency". CLIENT span có thể bao gồm connection pool, DNS/TLS, serialization, proxy queue, retry, response download. SERVER span có thể thiếu phần xử lý trước/sau interceptor.
+The difference is not automatically "network latency." `CLIENT` spans can include connection pool waits, DNS/TLS, serialization, proxy queues, retries, and response reads. `SERVER` spans may miss pre/post interceptor work.
 
-Khi CLIENT lâu hơn SERVER nhiều, kiểm tra:
+When `CLIENT` far exceeds `SERVER`, check:
 
-- Client connection pool wait.
-- DNS, TCP connect, TLS handshake.
-- Proxy/load balancer queue.
-- Request/response payload size.
-- HTTP/2 stream concurrency.
-- Timeout/retry attempts và backoff.
-- Clock skew và propagation/instrumentation.
-- Provider rate limit hoặc 429.
-- Bất thường một region/AZ.
+- Client connection pool waits.
+- DNS, TCP connect, TLS handshakes.
+- Proxy/load balancer queueing.
+- Request/response payload sizes.
+- HTTP/2 stream concurrency limits.
+- Timeouts, retry attempts, and backoff.
+- Clock skew and trace propagation/instrumentation gaps.
+- Provider rate limits or HTTP 429s.
+- Regional/AZ anomalies.
 
-Một lời gọi bên ngoài không phải lúc nào tối ưu được tại server của mình; có thể giảm số lượt gọi, batching, asynchronous workflow, concurrency limit, caching hợp lệ hoặc cải thiện hợp đồng dữ liệu.
+External calls cannot always be tuned inside your own server; consider fewer calls, batching, async workflows, concurrency limits, valid caching, or tighter data contracts.
 
-## 15. Retry, timeout và deadline làm tăng thời gian toàn luồng
+## 15. Retries, timeouts, and deadlines inflating end-to-end time
 
-Ví dụ client gọi inventory ba lần:
+Suppose a client calls inventory three times:
 
 ~~~text
 Attempt 1: 250 ms -> timeout
@@ -492,118 +492,118 @@ Backoff 1: 200 ms
 Attempt 2: 250 ms -> timeout
 Backoff 2: 400 ms
 Attempt 3: 200 ms -> success
-Total xấp xỉ: 1300 ms
+Total roughly: 1300 ms
 ~~~
 
-Nếu chỉ nhìn thời gian attempt thứ ba 200 ms, có thể tưởng dependency nhanh. Nhưng request end-to-end đã tiêu 1.300 ms cho retry và chờ.
+Looking only at Attempt 3's 200 ms makes the dependency look fast, yet the end-to-end request spent 1,300 ms across retries and backoff.
 
-Cần đo:
+Measure:
 
-- Số attempts/request và tỷ lệ retry.
-- Timeout per attempt và overall deadline.
-- Backoff và jitter.
-- Idempotency của thao tác.
-- Downstream load do retries.
-- Phân loại lỗi có retry được không.
-- Số request thành công sau retry nhưng chậm vượt SLO.
+- Attempts per request and retry rate.
+- Per-attempt timeout vs. overall deadline.
+- Backoff and jitter durations.
+- Operation idempotency.
+- Downstream load induced by retries.
+- Which error classes are retryable.
+- Requests succeeding after retries yet breaching the SLO.
 
-Một request deadline 1.000 ms không nên để ba tầng service mỗi tầng tự retry 3 lần mà không chia ngân sách; retry amplification làm quá tải dependency và tăng tail latency.
+With a 1,000 ms request deadline, never let three service tiers each retry 3 times without budget coordination; retry amplification overloads dependencies and wrecks tail latency.
 
-Tối ưu phù hợp có thể là sửa thời gian chờ, dùng timeout/deadline nhất quán, cache hoặc giảm số RPC; không mặc định tăng số retries để tăng success rate nếu làm quá tải hệ thống.
+Better fixes may involve tuning wait times, enforcing consistent deadlines/timeouts, caching, or cutting RPC counts—not blindly raising retry limits to pad success rates while overloading backends.
 
-## 16. Throughput, concurrency và Little's Law
+## 16. Throughput, concurrency, and Little's Law
 
-Trong một hệ thống ổn định, Little's Law:
+In a stable system, Little's Law states:
 
 ~~~text
 L = lambda × W
 
-L = số công việc trung bình trong hệ thống
-lambda = throughput trung bình (công việc/giây)
-W = thời gian trung bình một công việc ở trong hệ thống (giây)
+L = average work items in the system
+lambda = average throughput (items/second)
+W = average time an item spends in the system (seconds)
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
-Throughput: 300 request/giây
-Mean response time: 0,4 giây
-Average in-flight work: 300 × 0,4 = 120
+Throughput: 300 requests/second
+Mean response time: 0.4 seconds
+Average in-flight work: 300 × 0.4 = 120
 ~~~
 
-Nếu thời gian trung bình tăng lên 2 giây trong khi throughput vẫn 300 RPS, số công việc hiện diện có thể gần 600. Tình huống này có thể làm cạn thread pool, connection pool và memory, rồi khuếch đại latency.
+If mean time rises to 2 seconds while throughput stays 300 RPS, in-flight work approaches 600—exhausting thread pools, connection pools, and memory, further amplifying latency.
 
-Đừng suy rằng chỉ cần tăng số replica sẽ sửa được. Nếu W tăng vì DB đã quá tải, thêm application Pods có thể làm DB chịu nhiều request đồng thời hơn.
+Never assume adding replicas fixes everything. If `W` grew because the DB saturated, adding application Pods can push even more concurrent load onto the DB.
 
-### 16.1. Utilization và hàng đợi
+### 16.1. Utilization and queueing
 
-Khi tài nguyên gần capacity, thời gian chờ có thể tăng phi tuyến. Vì vậy throughput đạt 95% capacity không có nghĩa latency chỉ xấu hơn 5%.
+Near capacity limits, wait times grow nonlinearly. Running at 95% capacity does not mean latency worsens by just 5%.
 
-Đo:
+Monitor:
 
-- CPU usage và throttling.
-- Thread pool/worker pool queue depth.
-- DB connection acquire wait.
+- CPU usage and throttling.
+- Thread/worker pool queue depths.
+- DB connection acquisition waits.
 - Lock contention.
 - Network and I/O saturation.
-- Queue wait và broker lag.
+- Queue waits and broker lag.
 - Autoscaler desired/current/ready replicas.
 
-Saturation và queueing thường giải thích vì sao p99 tăng trong khi CPU trung bình chưa chạm 100%.
+Saturation and queueing often explain why p99 spikes even when average CPU sits well below 100%.
 
-## 17. Load testing phải giống hành vi thực
+## 17. Load testing must mirror real behavior
 
-Một benchmark gọi liên tục GET /healthz không cho biết Checkout chịu được bao nhiêu đơn hàng mỗi giây. Một workload đại diện cần mô tả:
+Benchmarking `GET /healthz` tells you nothing about how many orders/second Checkout handles. A representative workload model captures:
 
-- Tỷ lệ các route/business journey.
-- Payload size và biến thể phức tạp.
-- Dữ liệu production-like nhưng an toàn.
+- Route and business-journey mix.
+- Payload sizes and complexity variants.
+- Safe production-like data volumes and distributions.
 - Cache hot/cold mix.
-- Số user đồng thời và tốc độ request đến.
-- Think time giữa các thao tác người dùng.
-- Tỷ lệ tạo/sửa/đọc; contention và transaction.
-- Phân bố region, network RTT và client type.
-- External dependency thật, mock hay sandbox.
-- Error/timeout và retry policy.
-- Autoscaling, startup và số node.
+- Concurrent users and arrival rates.
+- Think time between user actions.
+- Create/update/read ratios, contention, and transactions.
+- Region distribution, network RTT, and client types.
+- Real, mocked, or sandboxed external dependencies.
+- Error/timeout and retry policies.
+- Autoscaling, startup behavior, and node counts.
 
-Một load test nên có các giai đoạn:
+Run structured phases:
 
-1. **Baseline:** tải thấp ổn định.
-2. **Ramp-up:** tăng dần để tìm điểm SLO bắt đầu bị vi phạm.
-3. **Steady load:** giữ tải mục tiêu đủ lâu, xem memory/GC/queue.
-4. **Burst/spike:** tăng đột ngột, đo headroom và time-to-scale.
-5. **Stress:** vượt capacity có kiểm soát, quan sát overload behavior.
-6. **Soak:** duy trì lâu để phát hiện leak, pool exhaustion và cache drift.
-7. **Ramp-down:** giảm tải, xem hệ thống hồi phục và drain.
-8. **Dependency degraded:** mô phỏng DB slow/provider timeout để kiểm tra resilience.
+1. **Baseline:** low steady load.
+2. **Ramp-up:** step up load to find where SLOs break.
+3. **Steady load:** hold target load long enough to inspect memory, GC, and queues.
+4. **Burst/spike:** sudden surges to test headroom and scaling speed.
+5. **Stress:** controlled overload to observe degradation behavior.
+6. **Soak:** sustained runs to expose leaks, pool exhaustion, and cache drift.
+7. **Ramp-down:** ease off load to verify clean draining and recovery.
+8. **Dependency degraded:** simulate slow DBs or provider timeouts to test resilience.
 
-Không nên làm stress/soak trên production nếu chưa được cấp phép và có phương án bảo vệ người dùng.
+Never run stress or soak tests against production without explicit authorization and user safeguards.
 
-## 18. Closed-loop, open-loop và coordinated omission
+## 18. Closed-loop, open-loop, and coordinated omission
 
-Đây là một sai lầm đo hiệu năng dễ bỏ qua.
+This is a subtle benchmarking trap.
 
-**Closed-loop load generator** thường chờ request trước hoàn thành mới gửi request tiếp theo cho virtual user. Khi hệ thống chậm, tốc độ phát request thực có thể giảm. Như vậy benchmark vô tình giảm tải đúng lúc service quá tải, làm latency thống kê trông tốt hơn so với tình huống traffic thật vẫn đến theo lịch.
+**Closed-loop load generators** wait for a virtual user's previous request to finish before sending the next. When the server slows down, the effective request rate drops automatically—meaning the benchmark eases load right when the system struggles, making latency look far better than real traffic arriving on schedule.
 
-**Open-loop/arrival-rate model** gửi request theo tốc độ đến định trước, tách khỏi tốc độ phản hồi, phù hợp để kiểm tra service chịu một arrival rate mục tiêu thế nào. Cần đủ năng lực load generator để duy trì rate và ghi nhận request không thể phát đúng lịch.
+**Open-loop / arrival-rate models** fire requests at a preset schedule decoupled from response speed, accurately testing target arrival rates. The generator must have enough capacity to sustain the schedule and record dropped iterations when unable to launch on time.
 
-**Coordinated omission** là tình huống thời gian hệ thống ngừng tiến triển không được ghi đầy đủ vào thống kê latency do cách phát hoặc đo request. Khi latency tăng, một số phép đo bỏ qua những lần phát lẽ ra đã xảy ra; tail latency bị đánh giá thấp.
+**Coordinated omission** occurs when stalls in request generation or measurement omit delays from latency statistics. As latency spikes, delayed launches are skipped, systematically underreporting tail latency.
 
-Cách kiểm chứng:
+Verification checks:
 
-- Ghi planned vs actual arrival rate.
-- Ghi cả dropped iterations, timeouts và failed requests.
-- Biết công cụ dùng closed-loop hay constant-arrival-rate.
-- Dùng load generator đủ CPU/network để không thành bottleneck.
-- Đo client-observed latency cùng server-side metrics.
-- Không báo latency chỉ cho successful requests mà giấu lượng request không được gửi hoặc đã timeout.
+- Log planned vs. actual arrival rates.
+- Report dropped iterations, timeouts, and failed requests.
+- Know whether your tool uses closed-loop or constant-arrival-rate executors.
+- Provision load generators with ample CPU/network so they never bottleneck.
+- Track client-observed latency alongside server-side metrics.
+- Never report latency solely on successful requests while hiding skipped or timed-out requests.
 
-Công cụ k6, Gatling, JMeter hay các công cụ khác có chế độ phát tải khác nhau; đọc rõ semantics của scenario và executor trước khi diễn giải kết quả.
+Tools like k6, Gatling, and JMeter offer multiple load modes; read executor semantics carefully before interpreting numbers.
 
-## 19. Ví dụ k6 đo một hành trình API
+## 19. k6 example measuring an API journey
 
-Ví dụ dùng k6 để đo một endpoint đọc catalog dưới tải tăng, đồng thời kiểm tra response status. Đây là bài test minh họa; URL và traffic profile phải thay theo môi trường.
+This example uses k6 to test a catalog read endpoint under ramping arrival rates while asserting response status. This is an illustrative script; adapt URLs and profiles to your environment.
 
 ~~~javascript
 import http from "k6/http";
@@ -640,22 +640,22 @@ export default function () {
 }
 ~~~
 
-Mốc p95 500 ms và error 1% là ví dụ, không phải ngưỡng mặc định. Với hành trình checkout thực, cần setup user/cart, xác thực và tạo dữ liệu không xâm hại production; không nên lặp giao dịch thanh toán thật.
+The 500 ms p95 and 1% error thresholds are examples, not universal defaults. Real checkout journeys need test user/cart setup, auth, and non-destructive test data—never repeat live payment charges.
 
-Lưu ý:
+Notes:
 
-- http_req_duration đo góc nhìn k6 cho request ở phạm vi công cụ; nó không bao gồm mọi thao tác render frontend.
-- Threshold trên HTTP 200 chưa bảo đảm correctness nghiệp vụ.
-- Phải theo dõi dropped_iterations, VU utilization, CPU của load generator và thành công đạt arrival rate.
-- Với nhiều route, tạo journey thực thay vì một endpoint duy nhất.
-- Dùng môi trường và dữ liệu có khả năng chịu tải; mô phỏng external dependency khi hợp lý nhưng ghi rõ giả định.
-- Nếu request cần idempotency, tạo request ID và test data theo hợp đồng để tránh double-write.
+- `http_req_duration` reflects k6's client request timing, excluding frontend rendering.
+- Passing an HTTP 200 threshold does not prove business correctness.
+- Monitor `dropped_iterations`, VU utilization, generator CPU, and achieved arrival rate.
+- Across multiple routes, script realistic journeys rather than hitting one isolated endpoint.
+- Use load-capable data and environments; document any mocked external dependencies clearly.
+- For idempotent write endpoints, generate request IDs and test fixtures properly to avoid spurious double-writes.
 
-## 20. Metrics và PromQL cho toàn luồng
+## 20. End-to-end metrics and PromQL
 
-Giả định hệ thống xuất classic HTTP request histogram theo tên http_server_requests_seconds và có các labels job, uri, status. Đây là ví dụ phổ biến; tên metric và label thực tế khác nhau theo framework/exporter.
+Assume the system exports a classic HTTP request histogram `http_server_requests_seconds` with labels `job`, `uri`, and `status`. Metric and label names vary by framework and exporter.
 
-### 20.1. RPS theo route
+### 20.1. RPS by route
 
 ~~~promql
 sum by (uri) (
@@ -663,7 +663,7 @@ sum by (uri) (
 )
 ~~~
 
-### 20.2. Tỷ lệ lỗi 5xx
+### 20.2. 5xx error ratio
 
 ~~~promql
 sum(
@@ -677,9 +677,9 @@ sum(
 )
 ~~~
 
-Khi mẫu số thiếu hoặc bằng 0, cần hiển thị request volume và giá trị không xác định đúng cách. Không xem series mất dữ liệu là error rate bằng 0.
+When the denominator is missing or zero, display request volume and handle undefined ratios properly. Never treat missing series as 0% errors.
 
-### 20.3. p95 latency theo route
+### 20.3. p95 latency by route
 
 ~~~promql
 histogram_quantile(
@@ -692,9 +692,9 @@ histogram_quantile(
 )
 ~~~
 
-Đây là classic histogram query. Với native histograms hoặc tên mới theo OpenTelemetry, cú pháp và metric có thể khác. Không gộp histogram có bucket/đơn vị không tương thích.
+This is a classic histogram query. With native histograms or newer OpenTelemetry metric names, syntax differs. Never merge histograms with incompatible units or bucket boundaries.
 
-### 20.4. Lượng request trong khoảng đo
+### 20.4. Request volume over a window
 
 ~~~promql
 sum by (uri) (
@@ -704,19 +704,19 @@ sum by (uri) (
 )
 ~~~
 
-Các tỷ lệ và percentile cần được xem cùng số request/đơn vị thời gian, đặc biệt khi chia cohort, canary hay region. Không thêm userId hoặc raw URL chứa dữ liệu nhạy cảm vào labels.
+Always view ratios and percentiles alongside request counts, especially when slicing by cohort, canary, or region. Never add `userId` or raw URLs containing sensitive data as labels.
 
-### 20.5. Kết hợp metrics với traces
+### 20.5. Combining metrics and traces
 
-Metrics xác nhận vấn đề ở quy mô tổng thể; traces giúp giải thích một request chậm cụ thể. Nếu backend hỗ trợ exemplars, có thể chọn trace đại diện từ histogram latency.
+Metrics confirm system-wide trends; traces explain why a specific request was slow. Where backends support exemplars, jump from latency histogram buckets directly to representative traces.
 
-Không dùng tập trace chỉ lưu error/slow requests để suy ra tỷ lệ lỗi toàn hệ thống; tail sampling đã làm sai phân bố mẫu có chủ đích.
+Never compute overall error rates from trace sets sampled solely for errors or slow requests; tail-based sampling intentionally biases the sample distribution.
 
-## 21. Instrumentation với OpenTelemetry trong Java
+## 21. Instrumenting with OpenTelemetry in Java
 
-Auto-instrumentation thường tạo spans cho inbound HTTP, outbound HTTP, JDBC và nhiều framework. Với các bước nghiệp vụ không rõ trong trace, có thể thêm INTERNAL span thủ công.
+Auto-instrumentation typically creates spans for inbound HTTP, outbound HTTP, JDBC, and common frameworks. For business steps missing from traces, add manual `INTERNAL` spans.
 
-Ví dụ:
+Example:
 
 ~~~java
 import io.opentelemetry.api.trace.Span;
@@ -754,182 +754,182 @@ public final class CheckoutApplicationService {
 }
 ~~~
 
-PricingClient, Cart và PriceQuote là type nghiệp vụ cần định nghĩa. Tracer phải được cấp qua SDK/agent phù hợp. Nếu HTTP client đã được instrument tự động, CLIENT span của lời gọi Pricing sẽ xuất hiện dưới INTERNAL span.
+`PricingClient`, `Cart`, and `PriceQuote` are domain types you define. `Tracer` comes from the configured SDK or agent. With auto-instrumented HTTP clients, the outbound `CLIENT` span to Pricing appears nested beneath this `INTERNAL` span.
 
-Cần chú ý:
+Guidelines:
 
-- Không tạo span cho từng dòng code hoặc mỗi item trong vòng lặp lớn.
-- Tên span ổn định theo operation, không chứa userId/orderId.
-- Các bước fork/join, cache hit/miss, retry scheduled và transaction commit có thể ghi events.
-- Với thread pool/reactive streams, cần propagate context đúng.
-- Đảm bảo exporter/collector không gây overhead vượt mức chấp nhận.
-- Không gửi token, cookie, mật khẩu hoặc payload riêng tư vào spans.
+- Do not create spans for every line of code or every iteration of large loops.
+- Keep span names stable per operation without embedding `userId` or `orderId`.
+- Record events at forks/joins, cache hits/misses, scheduled retries, and transaction commits.
+- Propagate context properly across thread pools and reactive streams.
+- Keep exporter/collector overhead within acceptable limits.
+- Never send tokens, cookies, passwords, or private payloads into spans.
 
-## 22. Phân tích CPU, allocation và garbage collection
+## 22. Analyzing CPU, allocations, and garbage collection
 
-Sau khi trace chỉ ra đoạn local processing dài, có thể dùng CPU profiler, allocation profiler và GC logs/metrics.
+Once traces isolate a long local-processing segment, reach for CPU profilers, allocation profilers, and GC logs/metrics.
 
-### 22.1. CPU profile
+### 22.1. CPU profiles
 
-Xem call stacks tiêu thụ CPU trong khoảng tải đại diện. Những vị trí thường đáng kiểm tra:
+Inspect hot call stacks under representative load. Frequent hotspots:
 
 - JSON serialization/deserialization.
-- Regex hoặc thuật toán có độ phức tạp xấu.
-- Mapping DTO/entity quá nhiều.
-- Mã hóa/giải mã và compression.
-- Sắp xếp, grouping hoặc xử lý collection lớn.
-- Logging quá nhiều làm tạo string không cần thiết.
-- Cache hash/computation hoặc lock contention.
+- Expensive regexes or poor algorithmic complexity.
+- Excessive DTO/entity mapping.
+- Encryption/decryption and compression.
+- Sorting, grouping, or scanning huge collections.
+- Over-logging that builds unused strings.
+- Cache hash computation or lock contention.
 
-Profiler không nhất thiết nói latency người dùng; một hàm tiêu nhiều CPU trên background thread có thể không nằm trên critical path của request đang chậm.
+Profilers do not automatically map to user latency; a CPU-heavy background thread may sit outside the critical path of slow requests.
 
-### 22.2. Allocation và GC
+### 22.2. Allocations and GC
 
-Với Java, allocations tạo áp lực GC; khi heap chật hoặc GC pause tăng, p99 có thể xấu dù p50 còn tốt. Theo dõi:
+In Java, heavy allocations trigger GC pressure; full heaps or long GC pauses can wreck p99 while p50 stays healthy. Track:
 
 - Allocation rate (bytes/second).
-- Young/old generation collection count/duration.
-- GC pause distribution.
-- Heap used/committed/max.
-- Safepoint time, thread count.
-- CPU throttling và container memory limits.
+- Young/old generation collection counts and durations.
+- GC pause distributions.
+- Used/committed/max heap.
+- Safepoint pauses and thread counts.
+- CPU throttling and container memory limits.
 
-Một tối ưu allocation có thể có lợi lớn tại tải cao nhưng không thấy khác biệt ở microbenchmark tải thấp. Cần đo ở tải khiến GC hoặc CPU thực sự ảnh hưởng tới SLO.
+An allocation optimization can pay off hugely under high load while showing zero difference in low-load microbenchmarks. Measure at loads where GC or CPU actually threatens SLOs.
 
-## 23. Phân tích hiệu năng của queue và workflow bất đồng bộ
+## 23. Analyzing queue and async workflow performance
 
-Trong event-driven systems, API có thể trả 202 rất nhanh nhưng downstream completion chậm vì queue backlog.
+In event-driven systems, APIs can return `202` rapidly while downstream completion lags behind queue backlogs.
 
-Đo các mốc:
+Measure timestamps:
 
 ~~~text
-T0: nhận yêu cầu tạo báo cáo
-T1: message được enqueue
-T2: consumer bắt đầu xử lý
-T3: consumer hoàn thành
-T4: người dùng nhận thông báo sẵn sàng
+T0: report generation requested
+T1: message enqueued
+T2: consumer begins processing
+T3: consumer finishes
+T4: user notified report is ready
 ~~~
 
-Các metric:
+Metrics:
 
-- Queue wait = T2 - T1.
-- Processing time = T3 - T2.
-- End-to-end business time = T4 - T0.
-- Arrival rate vs processing rate.
+- Queue wait = `T2 - T1`.
+- Processing time = `T3 - T2`.
+- End-to-end business time = `T4 - T0`.
+- Arrival rate vs. processing rate.
 - Oldest message age.
-- Retry/redelivery/DLQ.
-- Lag theo partition/consumer group.
-- Số job đang active, timeout/cancel.
+- Retries, redeliveries, and DLQs.
+- Lag per partition / consumer group.
+- Active job counts, timeouts, and cancellations.
 
-Nếu tăng số worker làm processing time riêng từng job không đổi nhưng queue wait giảm từ 5 phút xuống 30 giây, đó có thể là cải thiện end-to-end rất lớn. Nếu queue có hot partition hoặc dependency quota chung, tăng worker có thể không giải quyết.
+If scaling workers leaves per-job processing time unchanged yet slashes queue wait from 5 minutes to 30 seconds, end-to-end latency improves massively. Conversely, if hot partitions or shared dependency quotas throttle throughput, adding workers may not help.
 
-Khi một nghiệp vụ kéo dài nhiều giờ, không nên cố giữ một trace root span mở vô hạn. Dùng span links/correlation IDs, business events và completion metrics để nối các chặng hợp lý.
+For workflows spanning hours, do not keep one root trace span open indefinitely. Connect stages using span links, correlation IDs, business events, and completion metrics.
 
-## 24. Đo từ frontend tới backend
+## 24. Measuring from frontend to backend
 
-Một trang web có thể có thời gian:
+A web page timeline might show:
 
 ~~~text
 Browser request start      T=0
 HTML response              T=150 ms
 JavaScript download        T=400 ms
 Hydration/render           T=850 ms
-API data request complete  T=1.350 ms
-UI ready for interaction   T=1.500 ms
+API data request complete  T=1,350 ms
+UI ready for interaction   T=1,500 ms
 ~~~
 
-Nếu chỉ đo server-side HTML latency 150 ms sẽ bỏ sót phần lớn trải nghiệm. Với web, cần xem các chỉ số phù hợp như navigation timings, resource waterfall, main-thread long tasks và các Core Web Vitals liên quan (ví dụ LCP/INP tùy mục tiêu), nhưng không dùng một chỉ số thay cho toàn bộ business journey.
+Measuring only the 150 ms server HTML response misses almost the entire user wait. For web apps, inspect navigation timings, resource waterfalls, main-thread long tasks, and relevant Core Web Vitals (e.g., LCP/INP where applicable), without substituting a single metric for the whole business journey.
 
-Các câu hỏi:
+Questions to ask:
 
-- Có API waterfall nối tiếp không cần thiết ở frontend?
-- Có request trùng, overfetch hoặc payload quá lớn?
-- Bundle có quá nhiều JavaScript trên tuyến trọng yếu?
-- Có layout shift/re-render hoặc main-thread blocking?
-- Browser cache/CDN có hit ratio phù hợp không?
-- Có gọi API trước khi UI thật sự cần dữ liệu không?
-- User trên mạng chậm hoặc thiết bị yếu có hành vi khác không?
+- Are unnecessary sequential API waterfalls occurring in the frontend?
+- Are duplicate requests, over-fetching, or oversized payloads happening?
+- Are oversized JS bundles blocking the critical path?
+- Are layout shifts, excessive re-renders, or main-thread blocks occurring?
+- Are browser caches and CDNs hitting expected ratios?
+- Are APIs called before the UI actually needs the data?
+- Do slow networks or low-end devices behave differently?
 
-Mỗi tối ưu frontend cũng cần đo lại end-to-end; giảm payload nhưng tăng thời gian parse/CPU có thể không cải thiện tổng.
+Re-measure frontend optimizations end-to-end as well; shrinking payload bytes at the expense of heavier client parsing/CPU may not improve total time.
 
-## 25. Error budget và cân bằng tốc độ với độ tin cậy
+## 25. Error budgets and balancing speed with reliability
 
-Thời gian phản hồi nhanh hơn bằng cách bỏ kiểm tra tính đúng đắn, không chờ transaction commit hoặc tắt xác thực không phải tối ưu hợp lệ.
+Faster responses achieved by skipping correctness checks, bypassing transaction commits, or disabling auth are not valid optimizations.
 
-Với SLO "99% checkout hoàn tất đúng trong 2 giây", phải xem cả:
+For an SLO like "99% of checkouts complete accurately within 2 seconds," verify:
 
-- Request có hoàn tất trước deadline?
-- Kết quả có đúng và nhất quán?
-- Payment và Order có khớp không?
-- Có giao dịch trùng do retry?
-- Các lỗi có được trả đúng nghĩa thay vì che bằng HTTP 200?
-- Nếu công việc được đưa sang async, người dùng có nhận được kết quả cuối đúng hạn?
+- Did requests finish before the deadline?
+- Are results accurate and consistent?
+- Do Payment and Order states match?
+- Were duplicate transactions caused by retries?
+- Are errors surfaced accurately instead of masked behind HTTP 200?
+- For async work, do users receive final outcomes on time?
 
-Một thay đổi có thể giảm p95 của HTTP 200 nhưng tăng số transaction phải xử lý lại. Khi đó business completion latency và error budget có thể xấu hơn.
+A change that lowers HTTP 200 p95 while increasing transactions needing manual reconciliation can worsen business completion latency and burn error budgets faster.
 
-**Ưu tiên tính đúng đắn và an toàn dữ liệu** trước khi tối ưu con số đẹp trên dashboard.
+**Prioritize correctness and data safety** ahead of prettier dashboard numbers.
 
-## 26. Thiết kế thí nghiệm tối ưu có đối chứng
+## 26. Designing controlled optimization experiments
 
-Một tối ưu có chất lượng nên bắt đầu từ một giả thuyết kiểm chứng được.
+Quality optimization starts with a testable hypothesis.
 
-Ví dụ:
+Example:
 
-**Quan sát:** p95 GET /product-details tăng lên 900 ms tại 800 RPS. Trace cho thấy DB read 650 ms trên critical path, trong đó connection acquire wait 500 ms.
+**Observation:** `GET /product-details` p95 climbs to 900 ms at 800 RPS. Traces show a 650 ms DB read on the critical path, of which 500 ms is connection acquisition wait.
 
-**Giả thuyết:** transaction giữ connection lâu và pool cạn; giảm thời gian giữ connection sẽ giảm DB pool wait, cải thiện end-to-end p95 mà không cần tăng pool.
+**Hypothesis:** transactions hold connections too long and exhaust the pool; shortening transaction scope will slash pool wait and improve end-to-end p95 without enlarging the pool.
 
-**Can thiệp:** rút ngắn transaction, tách lời gọi external ra khỏi transaction và giới hạn concurrency đúng chỗ.
+**Intervention:** shrink transaction boundaries, move external calls out of transactions, and cap concurrency appropriately.
 
-**Giữ nguyên:** tải, dữ liệu, số Pod, DB configuration, cache state, test duration và các phiên bản không liên quan.
+**Hold constant:** load profile, dataset, Pod count, DB config, cache state, test duration, and unrelated versions.
 
-**Đo sau thay đổi:**
+**Measure after change:**
 
-- Pool acquire wait p50/p95.
-- Active/idle/waiting connections.
+- Pool acquisition wait p50/p95.
+- Active, idle, and waiting connections.
 - DB query duration.
-- End-to-end GET /product-details p50/p95/p99.
-- HTTP error/timeout và business correctness.
-- CPU, memory và throughput trên mỗi Pod.
+- End-to-end `GET /product-details` p50/p95/p99.
+- HTTP errors/timeouts and business correctness.
+- CPU, memory, and throughput per Pod.
 
-**Tiêu chí thành công:** latency end-to-end cải thiện có thể lặp lại, không tăng lỗi/saturation và không phá tính nhất quán.
+**Success criteria:** repeatable end-to-end latency reduction without higher errors, higher saturation, or broken consistency.
 
-### 26.1. Baseline và candidate phải tương đồng
+### 26.1. Baseline and candidate must be comparable
 
-Nếu baseline chạy 4 Pod còn candidate chạy 16 Pod, không thể quy toàn bộ chênh lệch cho tối ưu code. Nếu candidate có cache nóng còn baseline cache lạnh, kết quả cũng bị sai lệch.
+If the baseline ran 4 Pods and the candidate ran 16 Pods, you cannot credit the difference to code optimization. If the candidate had a warm cache while the baseline was cold, results are invalid.
 
-Ghi rõ:
+Record explicitly:
 
-- Version/commit/artifact.
-- Requests/second và test profile.
-- Số Pod, requests/limits, node type.
-- Database size và index.
-- Cache warm/cold.
-- External provider latency hoặc mock behavior.
-- Môi trường và thời gian đo.
-- Phân bố latency và số mẫu.
-- Error/correctness checks.
+- Version, commit, and artifact digest.
+- Requests/second and load profile.
+- Pod count, CPU/memory requests/limits, node types.
+- Database size and indexes.
+- Warm vs. cold cache state.
+- External provider latency or mock behavior.
+- Environment and measurement timestamps.
+- Latency distributions and sample sizes.
+- Error and correctness checks.
 
-### 26.2. A/B hoặc canary thực tế
+### 26.2. Live A/B or canary validation
 
-Nếu có thể triển khai stable và candidate song song, so sánh cùng thời gian với cohort tương đồng. Canary phải xem traffic allocation thực tế và sample size. Một số thay đổi cần kiểm chứng trên dữ liệu production-like nhưng có rủi ro về tính đúng đắn; không nên dùng canary chưa có guardrail để thử thay đổi gây side effect nguy hiểm.
+When deploying stable and candidate side by side, compare identical cohorts over the same window. Check actual traffic split and sample size on canaries. Changes carrying correctness risks should not be tested via unguarded canaries on live irreversible side effects.
 
-Tương quan sau deploy chưa đủ chứng minh nguyên nhân; cần xem thay đổi dependency, traffic mix và external incidents.
+Post-deploy correlation alone does not prove causality; check dependency changes, traffic mix shifts, and external incidents.
 
-## 27. Ưu tiên tối ưu theo tác động thay vì mức độ hấp dẫn
+## 27. Prioritizing optimizations by impact rather than appeal
 
-Một bảng ưu tiên:
+A prioritization table:
 
-| Ứng viên | Có trên critical path? | Có thể giảm total? | Rủi ro | Quyết định |
+| Candidate | On critical path? | Can cut total? | Risk | Decision |
 |---|---|---|---|---|
-| Bỏ N+1 DB queries | Có | Cao | Vừa | Ưu tiên |
-| Tối ưu JSON mapping 20 ms | Có nhưng nhỏ | Thấp | Thấp | Sau |
-| Cache bước chạy song song hoàn tất sớm | Không trong trace hiện tại | Gần 0 | Vừa | Chưa ưu tiên |
-| Giảm retry do provider timeout | Có | Rất cao nếu nguyên nhân được xác nhận | Vừa/cao | Điều tra và ưu tiên |
-| Tăng Pod khi DB đã nghẽn | Có thể không | Không chắc; có thể tệ hơn | Cao | Không tăng mù |
-| Thay synchronous export bằng async | Đổi phạm vi đo | Cải thiện HTTP, chưa chắc business completion | Vừa | Cần SLO mới |
+| Eliminate N+1 DB queries | Yes | High | Medium | Prioritize |
+| Tune 20 ms JSON mapping | Yes, but tiny | Low | Low | Defer |
+| Cache early-finishing parallel step | Not in current trace | Near 0 | Medium | Hold off |
+| Cut retries from provider timeouts | Yes | Very high if confirmed | Medium/High | Investigate and prioritize |
+| Add Pods while DB is saturated | Possibly not | Uncertain; may worsen | High | Do not scale blindly |
+| Switch synchronous export to async | Changes scope | Improves HTTP, not necessarily business completion | Medium | Needs new SLO |
 
-Một cách ước lượng giá trị:
+Rough value estimator:
 
 ~~~text
 Expected benefit =
@@ -939,180 +939,180 @@ Expected benefit =
   - engineering/risk/cost tradeoffs
 ~~~
 
-Không cần biến biểu thức trên thành một công thức tiền tệ tuyệt đối; nó giúp nhắc rằng thành phần có duration dài chưa chắc là nơi tối ưu đáng đầu tư nhất.
+Do not turn this expression into rigid math; it simply reminds teams that the longest span is not automatically the highest-ROI investment.
 
-### 27.1. Tối ưu giảm tải cho cả hệ thống
+### 27.1. System-wide load-reduction optimizations
 
-Đôi khi thay đổi ngoài critical path của một request vẫn có giá trị vì làm giảm contention chung. Ví dụ giảm CPU background jobs không làm một request đơn lẻ nhanh ngay nhưng giảm saturation, khiến p99 toàn hệ thống tốt hơn ở giờ cao điểm. Hãy đánh giá tác động theo phân bố tải và tài nguyên chung, không chỉ một trace.
+Sometimes an optimization off a single request's critical path still pays off by relieving shared contention. Cutting background job CPU will not directly speed up one isolated request, yet reducing CPU saturation can markedly improve peak-hour p99 across the cluster. Evaluate impact across load distributions and shared resources, not just one trace.
 
-## 28. Bẫy khi đọc kết quả tối ưu
+## 28. Traps when reading optimization results
 
-1. **Chỉ đo microbenchmark:** không thấy network, DB, queue và contention.
-2. **Đo average thay vì tail:** bỏ sót p95/p99 và timeout.
-3. **Bỏ request lỗi khỏi thống kê:** latency trông đẹp khi availability giảm.
-4. **Dùng traffic khác giữa before/after:** tạo cải thiện giả.
-5. **Đo trên data quá nhỏ:** query plan không phản ánh production.
-6. **Không làm nóng JIT/cache:** kết quả lẫn startup và steady state.
-7. **Chạy trên máy phát tải yếu:** benchmark bị giới hạn bởi client.
-8. **Không tính sampling bias:** trace được lưu thiên về request lỗi/chậm.
-9. **Cộng duration parent-child:** đếm trùng thời gian.
-10. **Chọn span dài nhất mà không xem critical path:** tối ưu nhầm nhánh song song.
-11. **Chỉ nhìn CPU service:** không thấy DB pool wait hoặc queue lag.
-12. **Quên external quota và retries:** tăng Pod tạo thêm timeout.
-13. **Cache dữ liệu không có invalidation đúng:** tăng tốc nhưng trả kết quả sai.
-14. **Không xét long-tail input:** một số payload/tenant có hành vi khác biệt.
-15. **Không version metadata:** kết quả test không truy về code/config cụ thể.
-16. **Không kiểm tra correctness:** biến asynchronous thành nhanh giả bằng trả kết quả trước khi hoàn tất.
-17. **Không đo sau deploy:** cải thiện trên staging nhưng regression ở production.
-18. **Không tính autoscaling/cold start:** p95 tốt steady state nhưng flash sale vẫn lỗi.
+1. **Microbenchmarking only:** hides network, DB, queue, and contention effects.
+2. **Measuring mean instead of tail:** misses p95/p99 and timeouts.
+3. **Dropping error requests from stats:** makes latency look better as availability drops.
+4. **Comparing mismatched traffic before/after:** creates illusory gains.
+5. **Testing on tiny datasets:** query plans fail to reflect production scale.
+6. **Skipping JIT/cache warm-up:** mixes cold startup with steady state.
+7. **Underpowered load generators:** benchmark throttles at the client.
+8. **Ignoring sampling bias:** traces sampled heavily toward slow/error requests skew distributions.
+9. **Summing parent and child durations:** double-counts elapsed time.
+10. **Picking the longest span without checking critical path:** optimizes non-blocking parallel branches.
+11. **Inspecting only service CPU:** misses DB pool waits and queue lag.
+12. **Forgetting external quotas and retries:** adding Pods increases timeouts.
+13. **Caching without proper invalidation:** trades correctness for speed.
+14. **Ignoring long-tail inputs:** specific payloads or tenants behave differently.
+15. **Omitting version metadata:** test results cannot tie back to exact code/config.
+16. **Skipping correctness checks:** faking async speed by returning before work finishes.
+17. **Not measuring after deploy:** staging gains regress in production.
+18. **Ignoring autoscaling and cold starts:** steady-state p95 passes while flash sales fail.
 
-## 29. Một runbook điều tra hiệu năng chậm
+## 29. Slow-performance investigation runbook
 
-### Bước 1 — Xác nhận ảnh hưởng người dùng
+### Step 1 — Confirm user impact
 
-Xác định hành trình, loại user, region, thời gian bắt đầu, success/error rate và SLO bị vi phạm. Có cần đo tới khi UI sẵn sàng hoặc job hoàn tất không?
+Identify affected journeys, user cohorts, regions, onset time, success/error rates, and breached SLOs. Does measurement extend to UI readiness or async job completion?
 
-### Bước 2 — Lập baseline
+### Step 2 — Capture baseline
 
-Ghi p50/p95/p99, request volume, concurrency, queue metrics, deployment versions và traffic mix trong khoảng trước/sau sự cố.
+Record p50/p95/p99, request volume, concurrency, queue metrics, deployed versions, and traffic mix before and during the incident.
 
-### Bước 3 — Xem biểu đồ tổng quan
+### Step 3 — Review overview dashboards
 
-So traffic, latency, error, saturation. Kiểm tra deployment, config, feature flag, database migration và provider outage gần thời điểm biến động.
+Compare traffic, latency, errors, and saturation. Check recent deploys, config edits, feature flags, DB migrations, and provider outages around onset time.
 
-### Bước 4 — Lấy traces đại diện
+### Step 4 — Inspect representative traces
 
-Chọn nhanh/chậm/lỗi trong cùng route/cohort. Đọc root, waterfall, các nhánh song song, retries, timeout, async links và instrumentation gaps.
+Sample fast, slow, and failed traces in the same route/cohort. Examine roots, waterfalls, parallel branches, retries, timeouts, async links, and instrumentation gaps.
 
-### Bước 5 — Xác định critical path
+### Step 5 — Map the critical path
 
-Tìm điểm join và dependency chặn response hoặc business completion. Tránh cộng parent/child trùng hoặc các nhánh song song.
+Locate join points and dependencies blocking responses or business completion. Avoid double-counting overlapping parent-child or parallel spans.
 
-### Bước 6 — Đào sâu đúng layer
+### Step 6 — Drill into the right layer
 
-Nếu là DB: pool wait/locks/query plan. Nếu CPU: profiler/GC. Nếu cache: hit/miss, stampede, stale reads. Nếu queue: lag/oldest age. Nếu network: CLIENT/SERVER span, TLS, retries.
+For DB: pool waits/locks/query plans. For CPU: profilers/GC. For caches: hits/misses, stampedes, stale reads. For queues: lag/oldest message age. For networks: `CLIENT`/`SERVER` spans, TLS, retries.
 
-### Bước 7 — Xác định giả thuyết và dự báo tác động
+### Step 7 — Form a hypothesis and estimate impact
 
-Mô tả rõ vì sao can thiệp sẽ giảm latency end-to-end và ước lượng giới hạn cải thiện.
+Explain clearly why the intervention will lower end-to-end latency and bound the expected improvement.
 
-### Bước 8 — Thử nghiệm có đối chứng
+### Step 8 — Run controlled experiments
 
-Giữ cùng traffic/data/environment; đo cả thành phần, total, correctness, errors và resource cost. Dùng nhiều lượt nếu có biến động.
+Hold traffic, data, and environment constant; measure component, total, correctness, errors, and resource costs across multiple runs if noisy.
 
-### Bước 9 — Triển khai có giám sát
+### Step 9 — Roll out with guardrails
 
-Dùng canary/rolling/feature flag phù hợp và giám sát SLI, latency theo version, business outcomes. Có kế hoạch rollback nếu regression.
+Use canary, rolling deploys, or feature flags while watching SLIs, per-version latency, and business outcomes. Keep a rollback plan ready if regressions appear.
 
-### Bước 10 — Đo lại và cập nhật bottleneck
+### Step 10 — Re-measure and track shifting bottlenecks
 
-Tối ưu có thể khiến critical path chuyển chỗ. Đừng giả định sau tối ưu hệ thống tiếp tục bị chặn ở cùng dependency.
+Fixing one bottleneck often shifts the critical path elsewhere. Never assume the next bottleneck stays on the same dependency.
 
-## 30. Ví dụ kiểm chứng cải thiện có giá trị
+## 30. Example of verifying a meaningful improvement
 
-Một hệ thống Search API có baseline tại 500 RPS:
+A Search API baseline at 500 RPS:
 
-| Chỉ số | Trước tối ưu | Sau tối ưu |
+| Metric | Before optimization | After optimization |
 |---|---:|---:|
-| RPS thực | 500 | 500 |
-| p50 Search | 220 ms | 170 ms |
-| p95 Search | 980 ms | 530 ms |
-| p99 Search | 1.850 ms | 1.100 ms |
-| Error rate | 0,40% | 0,35% |
+| Actual RPS | 500 | 500 |
+| Search p50 | 220 ms | 170 ms |
+| Search p95 | 980 ms | 530 ms |
+| Search p99 | 1,850 ms | 1,100 ms |
+| Error rate | 0.40% | 0.35% |
 | DB connection wait p95 | 520 ms | 110 ms |
 | Mean SQL execution | 70 ms | 68 ms |
-| Business correctness | Đạt | Đạt |
+| Business correctness | Pass | Pass |
 | Pod count | 8 | 8 |
 
-Nếu traffic, dữ liệu, environment và các dependency khác tương đồng, bảng gợi ý rằng việc giảm pool wait có liên quan chặt tới cải thiện p95 end-to-end. SQL gần như không đổi, cho thấy không nhất thiết phải thêm index mới là giảm latency.
+Given matching traffic, data, environment, and dependencies, this table indicates cutting connection pool wait closely tracks end-to-end p95 improvement. SQL execution stayed nearly flat, confirming new indexes were unnecessary to cut latency here.
 
-Nhưng vẫn phải kiểm tra nhiều lượt, histogram, request distribution và trace để chắc rằng kết quả không chỉ là hiệu ứng cache warm hoặc traffic mix.
+Still check multiple runs, histograms, request distributions, and traces to ensure gains are not merely warm-cache or traffic-mix artifacts.
 
-Nếu p95 cải thiện nhưng p99 xấu hơn, cần tìm workload nhóm đuôi bị ảnh hưởng. Một tối ưu không nhất thiết đồng đều cho mọi cohort.
+If p95 improves while p99 worsens, investigate which tail cohort was hurt; optimizations rarely benefit all cohorts uniformly.
 
-## 31. Bài tập thực hành
+## 31. Practice exercise
 
-Một API Recommendations cần ba engine chạy song song rồi hợp nhất:
+A Recommendations API invokes three engines in parallel and merges their results:
 
 ~~~text
-T0 = 0 ms: bắt đầu request
-T = 40 ms: khởi tạo cả ba lời gọi
-Engine A: trả tại T = 480 ms
-Engine B: trả tại T = 630 ms
-Engine C: trả tại T = 390 ms
-Combine: 90 ms, bắt đầu sau khi cả ba trả
-Render: 30 ms, bắt đầu sau Combine
+T0 = 0 ms: request starts
+T = 40 ms: all three calls are initiated
+Engine A: responds at T = 480 ms
+Engine B: responds at T = 630 ms
+Engine C: responds at T = 390 ms
+Combine: 90 ms, starts after all three respond
+Render: 30 ms, starts after Combine
 ~~~
 
-### Câu hỏi 1
+### Question 1
 
-Request hoàn tất lúc nào, bỏ qua overhead khác?
+When does the request finish, ignoring other overhead?
 
-**Đáp án:** max(480,630,390) + 90 + 30 = **750 ms**. Các mốc engine đã là thời điểm tuyệt đối tính từ T0.
+**Answer:** `max(480, 630, 390) + 90 + 30` = **750 ms**. The engine timestamps are already absolute times from `T0`.
 
-### Câu hỏi 2
+### Question 2
 
-Trong ba engine, nhánh nào đang chặn điểm hợp nhất?
+Among the three engines, which branch blocks the merge point?
 
-**Đáp án:** Engine B, vì trả kết quả cuối cùng ở T=630 ms.
+**Answer:** Engine B, since it responds last at `T=630 ms`.
 
-### Câu hỏi 3
+### Question 3
 
-Nếu Engine A được tối ưu từ T=480 xuống T=280, tổng request giảm không?
+If Engine A improves from `T=480` to `T=280`, does total request time drop?
 
-**Đáp án:** Không. Engine B vẫn trả ở T=630, nên Combine chưa thể bắt đầu trước đó.
+**Answer:** No. Engine B still finishes at `T=630`, so Combine cannot start earlier.
 
-### Câu hỏi 4
+### Question 4
 
-Nếu Engine B trả sớm hơn 250 ms, request hoàn tất lúc nào?
+If Engine B responds 250 ms earlier, when does the request finish?
 
-**Đáp án:** Engine B trả tại T=380, Engine A vẫn T=480, nên total = 480 + 90 + 30 = **600 ms**.
+**Answer:** Engine B responds at `T=380` while Engine A remains at `T=480`, so total = `480 + 90 + 30` = **600 ms**.
 
-### Câu hỏi 5
+### Question 5
 
-Nếu service đổi logic chỉ cần 2 trong 3 engine, có thể dùng công thức max của cả ba nữa không?
+If the service changes logic to require only 2 of 3 engines, does the max-of-three formula still apply?
 
-**Đáp án:** Không. Phải xét điều kiện thành công, lỗi và chính sách join mới. Không tự đổi semantics nghiệp vụ chỉ để tăng tốc.
+**Answer:** No. Account for the new success criteria, error rules, and join policy—and never alter business semantics just for speed without approval.
 
-### Câu hỏi 6
+### Question 6
 
-Nếu Engine B có cache miss 10% request, phần lớn request có hit nhanh, nên xem mean hay p99?
+If Engine B misses cache on 10% of requests while most requests hit fast, should you inspect mean or p99?
 
-**Đáp án:** Xem cả phân bố theo cache hit/miss, p95/p99 và end-to-end SLO. Một số ít miss có thể chi phối tail latency, nhưng phải xác định miss có nằm trên critical path khi xảy ra hay không.
+**Answer:** Inspect distributions segmented by cache hit/miss, p95/p99, and end-to-end SLOs. A small miss rate can dominate tail latency, provided misses sit on the critical path when they happen.
 
-### Câu hỏi 7
+### Question 7
 
-Nếu tối ưu Engine B làm response nhanh hơn nhưng kết quả thiếu dữ liệu quan trọng, được xem là thành công không?
+If optimizing Engine B speeds up responses while dropping critical data, is it a success?
 
-**Đáp án:** Không. Tối ưu phải giữ hợp đồng nghiệp vụ và correctness.
+**Answer:** No. Optimizations must preserve business contracts and correctness.
 
-## 32. Checklist trước khi tối ưu
+## 32. Pre-optimization checklist
 
-- [ ] Đã xác định hành trình người dùng và điểm bắt đầu/kết thúc của phép đo.
-- [ ] Đã tách HTTP latency khỏi business completion latency nếu có async.
-- [ ] Có SLI/SLO và performance budget rõ.
-- [ ] Baseline ghi version, tải, data, cache state và hạ tầng.
-- [ ] Có p50/p95/p99, request volume, success/error và saturation.
-- [ ] Có trace context liên kết các microservices, DB và queue quan trọng.
-- [ ] Đã tìm critical path chứ không chỉ span dài nhất.
-- [ ] Không cộng trùng parent-child và child spans song song.
-- [ ] Đã kiểm tra retry/backoff, timeout, connection pool và lock wait.
-- [ ] Nếu tối ưu cache, đã xem hit/miss, invalidation, stampede và correctness.
-- [ ] Nếu tối ưu SQL, đã xem pool/lock/query plan trên dữ liệu đại diện.
-- [ ] Load test có traffic mix, payload, concurrency và error semantics phù hợp.
-- [ ] Đã tránh coordinated omission và theo dõi dropped iterations.
-- [ ] Có giả thuyết, mức cải thiện dự kiến và phép thử có đối chứng.
-- [ ] Có kiểm tra lỗi, dữ liệu đúng và chi phí tài nguyên sau thay đổi.
-- [ ] Đã đo lại end-to-end sau rollout, không chỉ benchmark một hàm.
-- [ ] Đã xác định bottleneck mới sau khi tối ưu cũ.
-- [ ] Có regression monitoring và runbook nếu chỉ số xấu đi.
+- [ ] User journey and measurement start/end milestones defined.
+- [ ] HTTP latency separated from async business completion latency where applicable.
+- [ ] SLIs, SLOs, and performance budgets clearly stated.
+- [ ] Baseline records versions, load, data scale, cache state, and infrastructure.
+- [ ] p50/p95/p99, request volume, success/error rates, and saturation tracked.
+- [ ] Trace context links key microservices, DBs, and queues.
+- [ ] Critical path identified rather than targeting the longest span blindly.
+- [ ] Parent-child spans and parallel child spans never double-counted.
+- [ ] Retries/backoff, timeouts, connection pools, and lock waits inspected.
+- [ ] For cache tuning: hit/miss rates, invalidation, stampedes, and correctness checked.
+- [ ] For SQL tuning: pools, locks, and query plans inspected on representative data.
+- [ ] Load tests cover realistic traffic mix, payloads, concurrency, and error semantics.
+- [ ] Coordinated omission avoided and dropped iterations monitored.
+- [ ] Hypothesis, expected ceiling, and controlled experiment defined.
+- [ ] Errors, data correctness, and resource costs verified post-change.
+- [ ] End-to-end re-measured post-rollout, not just single-function benchmarks.
+- [ ] New post-optimization bottleneck identified.
+- [ ] Regression monitoring and runbooks ready if metrics degrade.
 
-## 33. Ghi nhớ
+## 33. Key takeaways
 
-Hiệu năng của microservice không đồng nghĩa hiệu năng của sản phẩm. Người dùng quan tâm thời gian hoàn tất một hành trình và kết quả có đúng hay không; hệ thống có thể tiêu thời gian ở browser, proxy, CPU, database, network, queue hoặc external provider.
+Microservice performance is not product performance. Users care how long an entire journey takes and whether the outcome is right; time can be lost in browsers, proxies, CPU, databases, networks, queues, or external providers.
 
-**Quy trình hiệu quả là đo tổng thể trước, phân rã theo trace và critical path, kiểm tra dependency đang chặn, rồi mới can thiệp thành phần.** Amdahl's Law nhắc rằng tối ưu một phần nhỏ khó tạo cải thiện lớn; xử lý các nhánh chạy song song còn cần hiểu điểm join. Sau khi tối ưu, bottleneck có thể chuyển sang nơi khác.
+**The effective workflow is measuring end-to-end first, decomposing with traces and critical paths, inspecting blocking dependencies, and only then intervening in components.** Amdahl's Law reminds us that accelerating small fractions yields modest gains, while parallel branches require understanding join points. After every optimization, bottlenecks can shift elsewhere.
 
-Dùng metrics để biết mức độ và xu hướng, traces để biết đường đi của request, logs/profilers để hiểu nguyên nhân, load test để kiểm chứng dưới tải đại diện và business metrics để bảo đảm tính đúng đắn.
+Use metrics for magnitude and trends, traces for request paths, logs/profilers for internal causes, load tests for validation under representative load, and business metrics to protect correctness.
 
-**Một tối ưu chỉ được coi là thành công khi phép đo end-to-end cải thiện lặp lại được trong điều kiện tương đương, không làm tăng lỗi, không phá hợp đồng dữ liệu và đem lại lợi ích có thể cảm nhận được cho người dùng.**
+**An optimization succeeds only when end-to-end measurements show repeatable gains under comparable conditions, without raising errors, breaking data contracts, or sacrificing user-perceptible value.**

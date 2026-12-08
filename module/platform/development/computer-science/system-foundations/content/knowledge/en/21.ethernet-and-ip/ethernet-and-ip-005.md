@@ -1,40 +1,40 @@
-# Chia subnet, tính địa chỉ và xác định hai máy có cùng mạng
+# Subnetting, Address Calculation, and Determining Whether Two Hosts Are on the Same Network
 
-Địa chỉ IP cho biết một giao diện mạng được định danh ở lớp mạng. Nhưng chỉ nhìn vào địa chỉ IP thì chưa đủ để biết một máy sẽ gửi gói tin trực tiếp tới máy kia hay phải chuyển gói tin qua router. Thiết bị cần biết phần nào của địa chỉ biểu thị **network prefix** và phần nào dành cho host. Thông tin đó được biểu diễn bằng subnet mask hoặc độ dài prefix CIDR.
+An IP address identifies a network interface at the network layer. However, looking at an IP address alone is not enough to know whether a machine will send a packet directly to another machine or must forward it through a router. Devices need to know which part of the address represents the **network prefix** and which part is reserved for hosts. That information is expressed by a subnet mask or CIDR prefix length.
 
-**Subnetting** là chia một mạng IP lớn thành các mạng con nhỏ hơn. Việc chia subnet giúp tổ chức địa chỉ; trong mạng Ethernet, các subnet thường được kết hợp với VLAN và router để phân chia broadcast domain, tách vùng mạng và áp dụng chính sách định tuyến hoặc bảo mật. Để tính đúng, cần xác định prefix, tìm network address, broadcast address, dải host và kiểm tra hai địa chỉ có cùng prefix mạng hay không.
+**Subnetting** divides a large IP network into smaller subnetworks. Subnetting organizes addresses; in Ethernet networks, subnets are commonly paired with VLANs and routers to partition broadcast domains, isolate network zones, and apply routing or security policies. To compute accurately, you must identify the prefix, find the network address, broadcast address, and host range, and check whether two addresses share the same network prefix.
 
-## 1. Địa chỉ IPv4 và prefix CIDR
+## 1. IPv4 Addresses and CIDR Prefixes
 
-IPv4 có độ dài 32 bit, thường được viết thành bốn octet thập phân, mỗi octet có giá trị từ 0 đến 255.
+IPv4 is 32 bits long, typically written as four decimal octets, each with a value from 0 to 255.
 
-Ví dụ:
+Example:
 
 ```text
 192.168.10.70
 11000000.10101000.00001010.01000110
 ```
 
-Địa chỉ được chia thành hai phần logic:
+The address is split into two logical parts:
 
-- **Network prefix:** xác định mạng hoặc subnet.
-- **Host portion:** xác định giao diện trong subnet đó.
+- **Network prefix:** identifies the network or subnet.
+- **Host portion:** identifies an interface within that subnet.
 
-Ranh giới giữa hai phần được chỉ ra bằng **prefix length**. Ký hiệu CIDR viết prefix sau dấu gạch chéo, ví dụ `192.168.10.70/26`. Số `26` có nghĩa 26 bit đầu là bit mạng và 6 bit còn lại là bit host.
+The boundary between the two parts is indicated by the **prefix length**. CIDR notation writes the prefix after a slash, for example `192.168.10.70/26`. The number `26` means the first 26 bits are network bits and the remaining 6 bits are host bits.
 
-IPv4 có 32 bit nên số bit host là:
+IPv4 has 32 bits, so the number of host bits is:
 
 \[
 h = 32 - p
 \]
 
-Trong đó `p` là prefix length. Subnet mask tương ứng có `p` bit 1 liên tiếp từ trái sang phải, tiếp theo là các bit 0.
+where `p` is the prefix length. The corresponding subnet mask has `p` consecutive 1 bits from left to right, followed by 0 bits.
 
-## 2. Subnet mask và cách đọc prefix
+## 2. Subnet Masks and Reading Prefixes
 
-Subnet mask có cùng độ dài 32 bit với địa chỉ IPv4. Các bit 1 đánh dấu phần mạng; các bit 0 đánh dấu phần host.
+A subnet mask has the same 32-bit length as an IPv4 address. The 1 bits mark the network portion; the 0 bits mark the host portion.
 
-| Prefix | Subnet mask | Số bit host | Tổng số địa chỉ |
+| Prefix | Subnet mask | Host bits | Total addresses |
 | ---: | --- | ---: | ---: |
 | `/24` | `255.255.255.0` | 8 | 256 |
 | `/25` | `255.255.255.128` | 7 | 128 |
@@ -44,28 +44,28 @@ Subnet mask có cùng độ dài 32 bit với địa chỉ IPv4. Các bit 1 đá
 | `/29` | `255.255.255.248` | 3 | 8 |
 | `/30` | `255.255.255.252` | 2 | 4 |
 
-Ví dụ, `/26` có dạng nhị phân:
+For example, `/26` in binary is:
 
 ```text
 11111111.11111111.11111111.11000000
    255      255      255      192
 ```
 
-Hai bit đầu của octet cuối thuộc network prefix; sáu bit còn lại thuộc host portion.
+The first two bits of the last octet belong to the network prefix; the remaining six bits belong to the host portion.
 
-Prefix có thể bắt đầu hoặc kết thúc ở giữa một octet. Không nên giả định subnet luôn chia đúng tại ranh giới `.`. Các prefix `/20`, `/23`, `/27` đều hợp lệ và thường gặp trong thiết kế mạng.
+A prefix can start or end in the middle of an octet. Do not assume subnets always divide cleanly on `.` boundaries. Prefixes like `/20`, `/23`, and `/27` are all valid and common in network design.
 
-## 3. Network address được tính bằng phép AND
+## 3. Computing the Network Address via Bitwise AND
 
-Để tìm địa chỉ mạng, lấy địa chỉ IP thực hiện phép AND theo từng bit với subnet mask:
+To find the network address, perform a bitwise AND between the IP address and the subnet mask:
 
 \[
 \text{Network address} = \text{IP address} \;\text{AND}\; \text{Subnet mask}
 \]
 
-AND cho kết quả 1 chỉ khi cả hai bit tương ứng đều là 1. Do các bit host của mask bằng 0, phép AND xóa phần host và giữ lại phần prefix.
+AND yields 1 only when both corresponding bits are 1. Because the host bits of the mask are 0, AND clears the host portion and preserves the prefix.
 
-Ví dụ `192.168.10.70/26`:
+Example `192.168.10.70/26`:
 
 ```text
 IP:    11000000.10101000.00001010.01000110
@@ -76,45 +76,45 @@ Net:   11000000.10101000.00001010.01000000
        192.168.10.64
 ```
 
-Vậy network address là `192.168.10.64/26`.
+Thus, the network address is `192.168.10.64/26`.
 
-## 4. Broadcast address và dải host IPv4
+## 4. Broadcast Address and IPv4 Host Range
 
-Trong subnet IPv4 thông thường có prefix từ `/1` đến `/30`, hai địa chỉ có ý nghĩa đặc biệt:
+In an ordinary IPv4 subnet with a prefix from `/1` to `/30`, two addresses have special meaning:
 
-- **Network address:** tất cả bit host bằng 0, đại diện cho subnet.
-- **Directed broadcast address:** tất cả bit host bằng 1, đại diện cho broadcast tới subnet.
+- **Network address:** all host bits equal 0, representing the subnet.
+- **Directed broadcast address:** all host bits equal 1, representing a broadcast to the subnet.
 
-Broadcast address có thể tính bằng cách đặt toàn bộ bit host thành 1. Một cách viết tương đương là:
+The broadcast address can be calculated by setting all host bits to 1. An equivalent formula is:
 
 \[
 \text{Broadcast} = \text{Network} \;\text{OR}\; \text{Wildcard mask}
 \]
 
-Wildcard mask là phần đảo bit của subnet mask trong 32 bit.
+The wildcard mask is the bitwise inversion of the 32-bit subnet mask.
 
-Với subnet thông thường `/1` đến `/30`:
+For ordinary subnets `/1` through `/30`:
 
 \[
-\text{Số địa chỉ host dùng được} = 2^{32-p} - 2
+\text{Usable host addresses} = 2^{32-p} - 2
 \]
 
-Hai địa chỉ bị trừ là network address và broadcast address. Dải host thường dùng bắt đầu từ `network + 1` và kết thúc ở `broadcast - 1`.
+The two subtracted addresses are the network address and the broadcast address. The commonly used host range starts at `network + 1` and ends at `broadcast - 1`.
 
-### Ví dụ đầy đủ: `192.168.10.70/26`
+### Complete example: `192.168.10.70/26`
 
-Ta đã tính được network address là `192.168.10.64`. Prefix `/26` có 6 bit host, tức tổng cộng \(2^6 = 64\) địa chỉ. Subnet này chạy từ `.64` tới `.127`:
+We already calculated the network address as `192.168.10.64`. A `/26` prefix has 6 host bits, giving \(2^6 = 64\) total addresses. This subnet spans from `.64` to `.127`:
 
-| Thuộc tính | Giá trị |
+| Property | Value |
 | --- | --- |
-| Địa chỉ đã cho | `192.168.10.70/26` |
+| Given address | `192.168.10.70/26` |
 | Subnet mask | `255.255.255.192` |
 | Network address | `192.168.10.64` |
 | Broadcast address | `192.168.10.127` |
-| Host đầu tiên | `192.168.10.65` |
-| Host cuối cùng | `192.168.10.126` |
-| Tổng số địa chỉ | 64 |
-| Host IPv4 thông thường dùng được | 62 |
+| First host | `192.168.10.65` |
+| Last host | `192.168.10.126` |
+| Total addresses | 64 |
+| Usable standard IPv4 hosts | 62 |
 
 ```text
 192.168.10.64                              192.168.10.127
@@ -123,122 +123,122 @@ Ta đã tính được network address là `192.168.10.64`. Prefix `/26` có 6 b
        .64         .65 ... .126           .127
 ```
 
-Địa chỉ `192.168.10.70` là một host hợp lệ trong subnet này vì nó nằm giữa `.65` và `.126`.
+The address `192.168.10.70` is a valid host in this subnet because it lies between `.65` and `.126`.
 
-## 5. Cách tính nhanh bằng block size
+## 5. Fast Calculation Using Block Size
 
-Khi prefix không kết thúc đúng ranh giới octet, có thể tính nhanh bằng **block size**.
+When a prefix does not end on an octet boundary, you can compute quickly using the **block size**.
 
-1. Viết subnet mask theo dạng thập phân.
-2. Tìm octet đầu tiên có giá trị khác 255 và khác 0.
-3. Tính block size của octet đó: `256 - giá trị mask tại octet`.
-4. Chia giá trị octet của IP cho block size; lấy bội số thấp nhất không vượt quá giá trị đó để tìm đầu subnet.
-5. Broadcast nằm ở cuối block: đầu block cộng block size trừ 1, các octet phía sau bằng 255.
+1. Write the subnet mask in dotted decimal.
+2. Find the first octet whose value is neither 255 nor 0.
+3. Calculate the block size of that octet: `256 - mask value in that octet`.
+4. Divide the IP's octet value by the block size; take the highest multiple not exceeding that value to find the subnet start.
+5. The broadcast lies at the end of the block: block start plus block size minus 1, with subsequent octets set to 255.
 
-Ví dụ `172.16.35.123/20`:
+Example `172.16.35.123/20`:
 
-- `/20` tương ứng mask `255.255.240.0`.
-- Octet thứ ba có mask `240`, nên block size là `256 - 240 = 16`.
-- Các block của octet thứ ba là `0–15`, `16–31`, `32–47`, `48–63` và tiếp tục.
-- Giá trị `35` thuộc block `32–47`.
+- `/20` corresponds to mask `255.255.240.0`.
+- The third octet has mask `240`, so the block size is `256 - 240 = 16`.
+- Blocks in the third octet are `0–15`, `16–31`, `32–47`, `48–63`, and so on.
+- Value `35` falls in block `32–47`.
 
-Kết quả:
+Result:
 
-| Thuộc tính | Giá trị |
+| Property | Value |
 | --- | --- |
-| Địa chỉ | `172.16.35.123/20` |
+| Address | `172.16.35.123/20` |
 | Subnet mask | `255.255.240.0` |
 | Network address | `172.16.32.0` |
 | Broadcast address | `172.16.47.255` |
-| Host đầu tiên | `172.16.32.1` |
-| Host cuối cùng | `172.16.47.254` |
-| Tổng số địa chỉ | 4096 |
-| Host IPv4 thông thường dùng được | 4094 |
+| First host | `172.16.32.1` |
+| Last host | `172.16.47.254` |
+| Total addresses | 4096 |
+| Usable standard IPv4 hosts | 4094 |
 
-Block size chỉ áp dụng trực tiếp ở octet có ranh giới prefix. Nếu prefix kết thúc đúng ranh giới octet, những octet host phía sau sẽ chạy từ 0 đến 255.
+Block size applies directly only to the octet containing the prefix boundary. If the prefix ends on an octet boundary, any trailing host octets run from 0 to 255.
 
-## 6. Chia một mạng thành nhiều subnet
+## 6. Dividing a Network into Multiple Subnets
 
-Subnetting thường lấy một số bit host ban đầu để mở rộng network prefix. Số bit lấy thêm gọi là **borrowed bits**.
+Subnetting typically takes some initial host bits to extend the network prefix. The extra bits taken are called **borrowed bits**.
 
-Nếu một mạng `/p` được chia thành subnet `/q`, với `q > p`:
-
-\[
-\text{Số subnet} = 2^{q-p}
-\]
-
-Mỗi subnet có:
+If a `/p` network is divided into `/q` subnets, with `q > p`:
 
 \[
-\text{Số địa chỉ mỗi subnet} = 2^{32-q}
+\text{Number of subnets} = 2^{q-p}
 \]
 
-Với subnet IPv4 thông thường `/1` đến `/30`, số host dùng được thường là số địa chỉ mỗi subnet trừ 2.
+Each subnet has:
 
-### Ví dụ: chia `192.168.10.0/24` thành bốn subnet `/26`
+\[
+\text{Addresses per subnet} = 2^{32-q}
+\]
 
-Mạng ban đầu `/24` có 8 bit host. Đổi thành `/26` nghĩa là mượn 2 bit để đánh số subnet:
+For ordinary IPv4 subnets `/1` through `/30`, usable hosts usually equal addresses per subnet minus 2.
 
-- Số subnet: \(2^2 = 4\).
-- Mỗi subnet có \(2^6 = 64\) địa chỉ.
-- Mỗi subnet có 62 địa chỉ host IPv4 thông thường dùng được.
+### Example: dividing `192.168.10.0/24` into four `/26` subnets
 
-| Subnet | Network address | Dải host dùng được | Broadcast |
+The original `/24` network has 8 host bits. Changing to `/26` means borrowing 2 bits to number the subnets:
+
+- Number of subnets: \(2^2 = 4\).
+- Each subnet has \(2^6 = 64\) addresses.
+- Each subnet has 62 usable standard IPv4 host addresses.
+
+| Subnet | Network address | Usable host range | Broadcast |
 | --- | --- | --- | --- |
 | 1 | `192.168.10.0/26` | `.1 – .62` | `.63` |
 | 2 | `192.168.10.64/26` | `.65 – .126` | `.127` |
 | 3 | `192.168.10.128/26` | `.129 – .190` | `.191` |
 | 4 | `192.168.10.192/26` | `.193 – .254` | `.255` |
 
-Các subnet không chồng lấn và bao phủ toàn bộ dải địa chỉ của mạng `/24` ban đầu.
+The subnets do not overlap and cover the entire address range of the original `/24` network.
 
-### Công thức tổng quát
+### General formulas
 
-Nếu có `b` bit host được mượn để tạo subnet:
+If `b` host bits are borrowed to create subnets:
 
 \[
-\text{Số subnet} = 2^b
+\text{Number of subnets} = 2^b
 \]
 
 \[
-\text{Số bit host còn lại} = h-b
+\text{Remaining host bits} = h-b
 \]
 
 \[
-\text{Số địa chỉ mỗi subnet} = 2^{h-b}
+\text{Addresses per subnet} = 2^{h-b}
 \]
 
-Trong các bài tập hiện đại, thường dùng toàn bộ tổ hợp subnet bit. Quy tắc cũ loại bỏ subnet all-zero và all-ones không còn được áp dụng trong CIDR hiện đại.
+In modern practice, all subnet bit combinations are used. Legacy rules excluding the all-zeros and all-ones subnets no longer apply in modern CIDR.
 
-## 7. VLSM: chia subnet với kích thước khác nhau
+## 7. VLSM: Subnetting with Variable Sizes
 
-**VLSM (Variable Length Subnet Mask)** cho phép chia cùng một mạng thành các subnet có prefix khác nhau. Cách này tránh cấp một subnet lớn cho nhóm chỉ cần ít địa chỉ.
+**VLSM (Variable Length Subnet Mask)** allows dividing the same network into subnets with different prefixes. This avoids assigning a large subnet to a group needing only a few addresses.
 
-Giả sử mạng `192.168.50.0/24` cần cấp cho ba nhóm:
+Suppose network `192.168.50.0/24` needs to be allocated to three groups:
 
-- Nhóm A cần khoảng 100 host.
-- Nhóm B cần khoảng 50 host.
-- Nhóm C cần khoảng 20 host.
+- Group A needs about 100 hosts.
+- Group B needs about 50 hosts.
+- Group C needs about 20 hosts.
 
-Chọn subnet nhỏ nhất đáp ứng nhu cầu, tính cả network và broadcast IPv4 thông thường:
+Select the smallest subnet that satisfies each requirement, accounting for ordinary IPv4 network and broadcast addresses:
 
-- 100 host cần `/25`: 128 địa chỉ, 126 host dùng được.
-- 50 host cần `/26`: 64 địa chỉ, 62 host dùng được.
-- 20 host cần `/27`: 32 địa chỉ, 30 host dùng được.
+- 100 hosts need `/25`: 128 addresses, 126 usable hosts.
+- 50 hosts need `/26`: 64 addresses, 62 usable hosts.
+- 20 hosts need `/27`: 32 addresses, 30 usable hosts.
 
-Phân bổ từ subnet lớn nhất trước:
+Allocate from largest subnet first:
 
-| Nhóm | Subnet được cấp | Dải host dùng được | Broadcast | Sức chứa host |
+| Group | Allocated subnet | Usable host range | Broadcast | Host capacity |
 | --- | --- | --- | --- | ---: |
 | A | `192.168.50.0/25` | `.1 – .126` | `.127` | 126 |
 | B | `192.168.50.128/26` | `.129 – .190` | `.191` | 62 |
 | C | `192.168.50.192/27` | `.193 – .222` | `.223` | 30 |
 
-Phần `192.168.50.224/27` còn lại chưa được cấp trong ví dụ. Khi thiết kế VLSM, cần bảo đảm mỗi network address thỏa ranh giới của prefix và các subnet không chồng lấn.
+The remaining `192.168.50.224/27` is unallocated in this example. When designing VLSM, ensure every network address satisfies its prefix boundary and subnets do not overlap.
 
-## 8. Xác định hai máy có cùng subnet hay không
+## 8. Determining Whether Two Hosts Are on the Same Subnet
 
-Nếu hai máy dùng cùng subnet mask/prefix, có thể tính network address của từng máy rồi so sánh:
+If two machines use the same subnet mask/prefix, compute each machine's network address and compare:
 
 \[
 N_1 = IP_1 \;\text{AND}\; Mask
@@ -248,94 +248,94 @@ N_1 = IP_1 \;\text{AND}\; Mask
 N_2 = IP_2 \;\text{AND}\; Mask
 \]
 
-Hai địa chỉ thuộc cùng subnet khi:
+The two addresses belong to the same subnet when:
 
 \[
 N_1 = N_2
 \]
 
-### Ví dụ 1: cùng mạng `/26`
+### Example 1: same `/26` network
 
-Máy A: `192.168.10.70/26`  
-Máy B: `192.168.10.120/26`
+Host A: `192.168.10.70/26`  
+Host B: `192.168.10.120/26`
 
-Cả hai đều có network address `192.168.10.64/26`, nên chúng thuộc cùng subnet.
+Both have network address `192.168.10.64/26`, so they belong to the same subnet.
 
-### Ví dụ 2: khác mạng `/26`
+### Example 2: different `/26` networks
 
-Máy A: `192.168.10.70/26`  
-Máy C: `192.168.10.130/26`
+Host A: `192.168.10.70/26`  
+Host C: `192.168.10.130/26`
 
-- Máy A thuộc `192.168.10.64/26`.
-- Máy C thuộc `192.168.10.128/26`.
+- Host A belongs to `192.168.10.64/26`.
+- Host C belongs to `192.168.10.128/26`.
 
-Hai network address khác nhau nên hai máy không thuộc cùng subnet `/26`.
+The two network addresses differ, so the two machines are not on the same `/26` subnet.
 
-### Khi subnet mask của hai máy khác nhau
+### When the two machines have different subnet masks
 
-Không thể chỉ so sánh địa chỉ IP rồi kết luận. Mỗi máy quyết định đích có nằm trên link cục bộ hay không dựa trên prefix và bảng định tuyến của chính nó. Cấu hình mask không nhất quán có thể khiến một máy gửi trực tiếp qua ARP trong khi máy kia lại gửi qua default gateway.
+You cannot simply compare IP addresses and conclude. Each machine decides whether a destination is on the local link based on its own prefix and routing table. Inconsistent mask settings can cause one machine to send directly via ARP while the other sends through its default gateway.
 
-Ví dụ:
+Example:
 
-- Máy A: `192.168.10.70/24`.
-- Máy B: `192.168.10.130/26`.
+- Host A: `192.168.10.70/24`.
+- Host B: `192.168.10.130/26`.
 
-Máy A tính mạng cục bộ là `192.168.10.0/24` nên coi địa chỉ B nằm trong mạng trực tiếp. Máy B tính mạng cục bộ là `192.168.10.128/26`; địa chỉ A nằm ngoài subnet đó nên B coi A là đích cần đi qua router. Đây là cấu hình không nhất quán và có thể gây kết nối bất đối xứng hoặc lỗi giao tiếp.
+Host A computes its local network as `192.168.10.0/24`, so it considers B's address directly reachable on-link. Host B computes its local network as `192.168.10.128/26`; A's address lies outside that subnet, so B considers A a destination requiring a router. This is an inconsistent configuration and can cause asymmetric connectivity or communication failures.
 
-Trong bài tập, hãy dùng cùng prefix nếu đề bài yêu cầu kiểm tra hai host có cùng subnet. Trong hệ thống thật, cần kiểm tra mask của từng giao diện và routing table.
+In exercises, use the same prefix if the problem asks whether two hosts share a subnet. In real systems, inspect each interface's mask and routing table.
 
-## 9. Cùng subnet thì ARP; khác subnet thì gửi tới gateway
+## 9. Same Subnet Uses ARP; Different Subnet Sends to Gateway
 
-Trên IPv4 Ethernet, host thường dùng subnet mask để quyết định cách gửi gói:
+On IPv4 Ethernet, a host typically uses its subnet mask to decide how to send a packet:
 
-1. Host lấy địa chỉ đích và áp dụng mask của giao diện gửi.
-2. Nếu đích thuộc subnet cục bộ, host cần tìm MAC của chính host đích bằng ARP (nếu chưa có trong ARP cache), rồi gửi frame trực tiếp.
-3. Nếu đích nằm ngoài subnet, host chọn next hop theo routing table, thường là default gateway.
-4. Host dùng ARP để tìm MAC của gateway trên link cục bộ rồi gửi frame tới gateway. Địa chỉ IP đích trong gói vẫn là địa chỉ của máy ở mạng xa.
+1. The host takes the destination address and applies the outgoing interface's mask.
+2. If the destination belongs to the local subnet, the host must find the destination host's MAC using ARP (if not already in the ARP cache), then send the frame directly.
+3. If the destination lies outside the subnet, the host selects a next hop from the routing table, usually the default gateway.
+4. The host uses ARP to find the gateway's MAC on the local link and sends the frame to the gateway. The destination IP inside the packet remains the remote machine's address.
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng cần gửi IPv4 packet] --> B[Tra địa chỉ đích với prefix của interface]
-    B --> C{Đích thuộc subnet cục bộ?}
-    C -->|Có| D[ARP tìm MAC của host đích]
-    C -->|Không| E[Tra routing table / chọn gateway]
-    E --> F[ARP tìm MAC của next-hop gateway]
-    D --> G[Đóng Ethernet frame gửi trực tiếp]
-    F --> H[Đóng Ethernet frame gửi tới router]
+    A[Application needs to send IPv4 packet] --> B[Check destination address against interface prefix]
+    B --> C{Destination in local subnet?}
+    C -->|Yes| D[ARP to find destination host's MAC]
+    C -->|No| E[Consult routing table / select gateway]
+    E --> F[ARP to find next-hop gateway's MAC]
+    D --> G[Build Ethernet frame and send directly]
+    F --> H[Build Ethernet frame and send to router]
 ```
 
-ARP phân giải IPv4 address thành địa chỉ MAC trên link cục bộ. ARP không tìm MAC của một máy ở mạng xa; trong trường hợp đó, host tìm MAC của next hop.
+ARP resolves an IPv4 address to a MAC address on the local link. ARP does not look up the MAC of a machine on a remote network; in that case, the host resolves the MAC of the next hop.
 
-Hai máy cùng subnet theo cấu hình IP thường có thể giao tiếp trực tiếp ở lớp liên kết nếu chúng nằm trên cùng broadcast domain và không có chính sách chặn. Ngược lại, hai máy khác subnet thường cần router hoặc thiết bị lớp 3 để chuyển tiếp.
+Two machines in the same IP-configured subnet can typically communicate directly at the link layer if they are in the same broadcast domain and no policy blocks them. Conversely, two machines in different subnets typically require a router or Layer 3 device to forward traffic.
 
-## 10. Network address, broadcast và các prefix đặc biệt
+## 10. Network Address, Broadcast, and Special Prefixes
 
-Quy tắc trừ 2 địa chỉ phù hợp với subnet IPv4 thông thường có ít nhất hai bit host, từ `/1` tới `/30`. Một số prefix có cách dùng đặc biệt:
+The subtract-2 rule applies to ordinary IPv4 subnets with at least two host bits, from `/1` to `/30`. Certain prefixes have special usage:
 
-- **`/31`:** có đúng 2 địa chỉ. Theo RFC 3021, trên liên kết point-to-point IPv4, cả hai địa chỉ có thể được dùng làm địa chỉ endpoint; không dành riêng một network và một broadcast address theo cách subnet multi-access truyền thống.
-- **`/32`:** chỉ một địa chỉ. Thường dùng làm host route hoặc địa chỉ loopback/định tuyến tới một host; không có dải host nhiều địa chỉ.
-- **`/0`:** bao phủ toàn bộ không gian IPv4 và thường được dùng làm default route (`0.0.0.0/0`).
+- **`/31`:** has exactly 2 addresses. Under RFC 3021, on an IPv4 point-to-point link, both addresses can be used as endpoints; neither is reserved as a network or broadcast address in the traditional multi-access subnet style.
+- **`/32`:** only one address. Commonly used as a host route or loopback/single-host routing address; there is no multi-host range.
+- **`/0`:** covers the entire IPv4 space and is typically used as the default route (`0.0.0.0/0`).
 
-Không nên áp dụng công thức `2^h - 2` máy móc cho `/31` và `/32`. Cách diễn giải phụ thuộc mục đích sử dụng và quy tắc của giao thức.
+Do not apply `2^h - 2` mechanically to `/31` and `/32`. Interpretation depends on intended use and protocol rules.
 
-Các địa chỉ như `127.0.0.0/8` dành cho loopback, `169.254.0.0/16` dành cho IPv4 link-local, và các dải private như `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` có mục đích sử dụng riêng. Một địa chỉ nằm trong dải private không tự xác định subnet cụ thể; vẫn cần prefix được cấu hình.
+Addresses like `127.0.0.0/8` for loopback, `169.254.0.0/16` for IPv4 link-local, and private ranges such as `10.0.0.0/8`, `172.16.0.0/12`, and `192.168.0.0/16` have designated purposes. Being in a private range does not define a specific subnet by itself; a configured prefix is still needed.
 
-## 11. Subnetting trong IPv6
+## 11. Subnetting in IPv6
 
-IPv6 có địa chỉ dài 128 bit và dùng prefix length tương tự CIDR, ví dụ `2001:db8:1234:5600::10/64`. Phép so sánh prefix vẫn dựa trên các bit đầu tiên của địa chỉ.
+IPv6 addresses are 128 bits long and use prefix lengths similar to CIDR, such as `2001:db8:1234:5600::10/64`. Prefix comparison still relies on the leading bits of the address.
 
-Một số điểm khác IPv4:
+Some differences from IPv4:
 
-- IPv6 không dùng broadcast; multicast đảm nhiệm nhiều chức năng phân phối tới nhóm.
-- Không áp dụng quy tắc IPv4 trừ network address và broadcast address để tính số host IPv6.
-- `/64` rất phổ biến trên LAN IPv6, đặc biệt trong môi trường SLAAC, nhưng không phải mọi loại mạng IPv6 đều bắt buộc dùng `/64`.
-- Router quảng bá prefix bằng Router Advertisement (RA); host có thể tạo địa chỉ bằng SLAAC hoặc dùng DHCPv6 tùy thiết kế.
+- IPv6 does not use broadcast; multicast handles many group-delivery functions.
+- Do not apply the IPv4 subtract-network-and-broadcast rule to calculate IPv6 host counts.
+- `/64` is very common on IPv6 LANs, especially with SLAAC, though not every type of IPv6 network strictly requires `/64`.
+- Routers advertise prefixes via Router Advertisement (RA); hosts can generate addresses via SLAAC or use DHCPv6 depending on design.
 
-Ví dụ, hai địa chỉ `2001:db8:abcd:1200::10/64` và `2001:db8:abcd:1200::20/64` có cùng 64 bit prefix nên thuộc cùng subnet `/64`. Địa chỉ `2001:db8:abcd:1201::10/64` thuộc prefix khác.
+For example, `2001:db8:abcd:1200::10/64` and `2001:db8:abcd:1200::20/64` share the same 64-bit prefix and therefore belong to the same `/64` subnet. `2001:db8:abcd:1201::10/64` belongs to a different prefix.
 
-Với prefix `/56`, có thể chia thành \(2^{64-56}=256\) subnet `/64`. Ví dụ các subnet có dạng `2001:db8:1234:5600::/64` tới `2001:db8:1234:56ff::/64`.
+A `/56` prefix can be divided into \(2^{64-56}=256\) `/64` subnets. For instance, subnets of the form `2001:db8:1234:5600::/64` through `2001:db8:1234:56ff::/64`.
 
-## 12. Kiểm tra cấu hình trên hệ điều hành
+## 12. Inspecting Configuration on Operating Systems
 
 ### Linux
 
@@ -345,17 +345,17 @@ ip route
 ip route get 192.168.10.130
 ```
 
-- `ip -4 addr show` hiển thị IPv4 address và prefix của các giao diện.
-- `ip route` hiển thị routing table và default route.
-- `ip route get` cho biết kernel chọn đường đi và next hop nào cho một đích cụ thể.
+- `ip -4 addr show` displays IPv4 addresses and prefixes of interfaces.
+- `ip route` displays the routing table and default route.
+- `ip route get` shows which path and next hop the kernel picks for a specific destination.
 
-Nếu có công cụ `ipcalc`, có thể dùng để tính network, broadcast và dải host:
+If `ipcalc` is available, you can use it to calculate network, broadcast, and host ranges:
 
 ```bash
 ipcalc 192.168.10.70/26
 ```
 
-`ipcalc` là công cụ bổ sung, có thể chưa được cài sẵn trên hệ thống.
+`ipcalc` is an optional utility and may not be preinstalled on the system.
 
 ### Windows
 
@@ -364,71 +364,71 @@ ipconfig /all
 route print
 ```
 
-`ipconfig /all` cho biết IPv4 address, subnet mask và default gateway. `route print` hiển thị routing table để xác định đường đi.
+`ipconfig /all` displays the IPv4 address, subnet mask, and default gateway. `route print` displays the routing table to determine forwarding paths.
 
-Ping thành công hoặc thất bại không tự chứng minh hai máy cùng hay khác subnet: firewall, VLAN, route, ACL và trạng thái thiết bị đều có thể ảnh hưởng. Cần đọc địa chỉ, prefix và routing table.
+A successful or failed ping alone does not prove two machines are on the same or different subnets: firewalls, VLANs, routes, ACLs, and device state can all affect it. You must inspect addresses, prefixes, and the routing table.
 
-## 13. Những lỗi thường gặp khi chia subnet
+## 13. Common Mistakes When Subnetting
 
-- **Nhầm số bit prefix với số bit host:** `/26` có 26 bit mạng và 6 bit host, không phải ngược lại.
-- **Quên đổi mask sang nhị phân:** điều này dễ gây sai khi prefix kết thúc giữa một octet.
-- **Tính block size sai:** dùng `256 - mask_octet` tại octet có ranh giới prefix, không phải tùy ý lấy octet cuối.
-- **Coi network address là host:** với subnet IPv4 thông thường, địa chỉ có toàn bit host bằng 0 là network address.
-- **Coi broadcast là host:** với subnet IPv4 thông thường, địa chỉ có toàn bit host bằng 1 là broadcast.
-- **Trừ 2 với mọi prefix:** `/31` và `/32` có quy tắc sử dụng riêng.
-- **Chia subnet không căn biên:** network address của subnet phải nằm đúng bội số block size.
-- **Cấp phát VLSM không theo kích thước:** có thể làm các subnet chồng lấn hoặc để lại khoảng trống khó sử dụng.
-- **So sánh IP mà bỏ qua mask:** hai IP gần nhau có thể ở hai subnet khác nhau; hai IP cách nhau nhiều vẫn có thể cùng subnet nếu prefix đủ ngắn.
-- **Cho rằng cùng subnet luôn có thể ping:** VLAN, firewall, ACL và lỗi lớp liên kết vẫn có thể ngăn kết nối.
-- **Nhầm ARP tìm MAC của máy ở mạng xa:** ARP chỉ phân giải địa chỉ IPv4 trên link cục bộ; host tìm MAC của gateway khi gửi tới mạng khác.
+- **Confusing prefix bits with host bits:** `/26` has 26 network bits and 6 host bits, not the reverse.
+- **Forgetting to convert the mask to binary:** this easily leads to errors when a prefix ends mid-octet.
+- **Miscalculating block size:** use `256 - mask_octet` on the octet containing the prefix boundary, not arbitrarily on the last octet.
+- **Treating the network address as a host:** in an ordinary IPv4 subnet, the address with all host bits 0 is the network address.
+- **Treating the broadcast address as a host:** in an ordinary IPv4 subnet, the address with all host bits 1 is the broadcast address.
+- **Subtracting 2 for every prefix:** `/31` and `/32` follow special usage rules.
+- **Unaligned subnetting:** a subnet's network address must fall on an exact multiple of the block size.
+- **Allocating VLSM out of size order:** can cause overlapping subnets or leave awkward fragmented gaps.
+- **Comparing IPs while ignoring masks:** two nearby IPs can be in different subnets; two distant IPs can be in the same subnet if the prefix is short enough.
+- **Assuming hosts in the same subnet can always ping:** VLANs, firewalls, ACLs, and link-layer issues can still block traffic.
+- **Thinking ARP finds the MAC of a remote host:** ARP resolves IPv4 addresses only on the local link; hosts resolve the gateway's MAC when sending to another network.
 
-## 14. Quy trình giải bài toán subnet
+## 14. Step-by-Step Procedure for Solving Subnet Problems
 
-Khi đề bài cho một địa chỉ IPv4 và prefix, hãy thực hiện theo thứ tự:
+Given an IPv4 address and prefix, proceed in order:
 
-1. Xác định prefix `p` và tính số bit host `h = 32 - p`.
-2. Đổi prefix thành subnet mask.
-3. Tính network address bằng phép AND giữa IP và mask.
-4. Đặt tất cả bit host bằng 1 để tìm broadcast address (với subnet thông thường `/1` đến `/30`).
-5. Tính tổng địa chỉ `2^h` và số host dùng được `2^h - 2` nếu áp dụng quy tắc subnet thông thường.
-6. Xác định host đầu tiên và cuối cùng.
-7. Nếu chia subnet, tính số bit mượn, số subnet và kích thước mỗi subnet.
-8. Nếu kiểm tra hai host, áp dụng cùng mask lên từng địa chỉ rồi so sánh network address.
-9. Nếu cấu hình thật có prefix khác nhau, kiểm tra quyết định local/remote theo từng host và routing table.
+1. Identify prefix `p` and compute host bits `h = 32 - p`.
+2. Convert the prefix to a subnet mask.
+3. Compute the network address by bitwise AND of the IP and mask.
+4. Set all host bits to 1 to find the broadcast address (for ordinary `/1` to `/30` subnets).
+5. Compute total addresses `2^h` and usable hosts `2^h - 2` if ordinary subnet rules apply.
+6. Identify the first and last host.
+7. When dividing subnets, compute borrowed bits, subnet count, and size per subnet.
+8. When checking two hosts, apply the same mask to each address and compare network addresses.
+9. In live configurations with differing prefixes, verify each host's local/remote decision and routing table.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-### Bài 1
+### Exercise 1
 
-Cho `192.168.1.100/27`. Hãy tìm subnet mask, network address, broadcast address và dải host dùng được.
+Given `192.168.1.100/27`, find the subnet mask, network address, broadcast address, and usable host range.
 
-**Lời giải:** `/27` có mask `255.255.255.224`, block size 32 ở octet cuối. Các block là `0–31`, `32–63`, `64–95`, `96–127`, `128–159`... Địa chỉ `.100` thuộc block `96–127`.
+**Solution:** `/27` has mask `255.255.255.224` and block size 32 in the last octet. The blocks are `0–31`, `32–63`, `64–95`, `96–127`, `128–159`... Address `.100` falls in block `96–127`.
 
 - Network: `192.168.1.96`.
 - Broadcast: `192.168.1.127`.
 - Host range: `192.168.1.97 – 192.168.1.126`.
-- Host dùng được: \(2^5 - 2 = 30\).
+- Usable hosts: \(2^5 - 2 = 30\).
 
-### Bài 2
+### Exercise 2
 
-Hai máy `10.20.4.10/23` và `10.20.5.200/23` có cùng subnet không?
+Are `10.20.4.10/23` and `10.20.5.200/23` on the same subnet?
 
-**Lời giải:** `/23` có mask `255.255.254.0`, block size 2 ở octet thứ ba. Các giá trị octet thứ ba 4 và 5 cùng thuộc block `4–5`. Cả hai có network address `10.20.4.0/23`, nên cùng subnet.
+**Solution:** `/23` has mask `255.255.254.0`, block size 2 in the third octet. Third-octet values 4 and 5 both fall in block `4–5`. Both have network address `10.20.4.0/23`, so they are on the same subnet.
 
-### Bài 3
+### Exercise 3
 
-Chia `192.168.8.0/24` thành 8 subnet bằng nhau. Prefix mới và số host thông thường mỗi subnet là bao nhiêu?
+Divide `192.168.8.0/24` into 8 equal subnets. What is the new prefix and how many standard hosts per subnet?
 
-**Lời giải:** cần 3 bit subnet vì \(2^3=8\). Prefix mới là `/27`. Mỗi subnet có 5 bit host, tức \(2^5=32\) địa chỉ và 30 host thông thường dùng được.
+**Solution:** 3 subnet bits are needed since \(2^3=8\). The new prefix is `/27`. Each subnet has 5 host bits, meaning \(2^5=32\) addresses and 30 usable standard hosts.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Prefix CIDR xác định số bit mạng; subnet mask là cách biểu diễn 32 bit của prefix IPv4.
-- Network address được tính bằng `IP AND mask`; broadcast address đặt toàn bộ bit host thành 1 trong subnet IPv4 thông thường.
-- Với prefix `/1` đến `/30`, số host IPv4 thông thường dùng được là \(2^{32-p}-2\); `/31` và `/32` có quy tắc riêng.
-- Block size giúp tìm nhanh network và broadcast khi prefix kết thúc giữa một octet.
-- Chia mạng `/p` thành subnet `/q` tạo \(2^{q-p}\) subnet nếu dùng toàn bộ tổ hợp bit subnet.
-- VLSM cấp các prefix khác nhau theo nhu cầu; nên phân bổ subnet lớn trước và căn đúng ranh giới.
-- Hai máy cùng subnet khi network address tính bằng cùng mask giống nhau; nếu mask khác, cần xem quyết định định tuyến của từng host.
-- Cùng subnet IPv4 thường ARP trực tiếp tới MAC đích; khác subnet thì gửi frame tới MAC của next-hop gateway.
-- IPv6 dùng prefix tương tự nhưng không có broadcast và không áp dụng công thức trừ hai địa chỉ như IPv4.
+- A CIDR prefix specifies the number of network bits; a subnet mask is the 32-bit representation of an IPv4 prefix.
+- The network address is calculated by `IP AND mask`; the broadcast address sets all host bits to 1 in an ordinary IPv4 subnet.
+- For prefixes `/1` through `/30`, usable standard IPv4 hosts equal \(2^{32-p}-2\); `/31` and `/32` have special rules.
+- Block size helps quickly find network and broadcast addresses when a prefix ends inside an octet.
+- Dividing a `/p` network into `/q` subnets creates \(2^{q-p}\) subnets when all subnet bit combinations are used.
+- VLSM assigns different prefixes by demand; allocate largest subnets first and align properly on boundaries.
+- Two hosts share a subnet when their network addresses computed with the same mask match; if masks differ, inspect each host's routing decisions.
+- On the same IPv4 subnet, hosts normally ARP directly for the destination MAC; across subnets, frames are sent to the next-hop gateway's MAC.
+- IPv6 uses similar prefixes but has no broadcast and does not apply the IPv4 subtract-two rule.

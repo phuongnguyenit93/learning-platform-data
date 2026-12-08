@@ -1,93 +1,93 @@
-# Phủ định biểu thức có lượng từ và tránh nhầm thứ tự lượng từ
+# Negating Quantified Expressions and Avoiding Quantifier Order Mistakes
 
-Phủ định một phát biểu có lượng từ không đơn giản là thêm chữ “không” vào đầu câu. Chẳng hạn, phủ định của “**Mọi sinh viên đều học ít nhất một môn**” phải là “**Có ít nhất một sinh viên không học môn nào**”. Nó **không** phải là “Không sinh viên nào học môn nào”. Sai khác này có thể khiến ta hiểu nhầm một yêu cầu hệ thống, kiểm tra sai tính đúng đắn của thuật toán hoặc viết truy vấn cơ sở dữ liệu sai.
+Negating a quantified statement is not as simple as inserting "not" at the start of the sentence. For instance, the negation of "**Every student takes at least one course**" must be "**At least one student takes no courses**". It is **not** "No student takes any course". This difference can cause us to misunderstand a system requirement, wrongly verify algorithm correctness, or write faulty database queries.
 
-Trong chương **Logic và suy luận** thuộc học phần **COMPUTER_SCIENCE_FUNDAMENTALS**, bài học này xây dựng cách phủ định chính xác những phát biểu chứa “mọi”, “tồn tại”, “ít nhất một”, “không có”, đặc biệt là những câu có **nhiều lượng từ lồng nhau**. Ta sẽ liên hệ các quy tắc logic với tư duy tính toán, đặc tả chương trình, thuật toán, cấu trúc dữ liệu, hệ điều hành, mạng và cơ sở dữ liệu.
+In the **Logic and Reasoning** chapter of the **COMPUTER_SCIENCE_FUNDAMENTALS** course, this lesson builds the method for accurately negating statements containing "every", "there exists", "at least one", and "none", especially sentences with **nested quantifiers**. We will connect these logical rules to computational thinking, program specifications, algorithms, data structures, operating systems, networks, and databases.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Nhận diện lượng từ phổ quát \(\forall\), lượng từ tồn tại \(\exists\), vị từ và miền xét.
-2. Phủ định một hoặc nhiều lượng từ bằng quy tắc **đổi loại lượng từ, phủ định mệnh đề bên trong**.
-3. Giữ đúng **thứ tự và phạm vi** lượng từ khi phủ định; phân biệt phủ định với việc tự ý đổi vị trí lượng từ.
-4. Chuyển qua lại giữa câu tiếng Việt, ký hiệu logic và điều kiện trong chương trình.
-5. Xác định một **phản ví dụ** để bác bỏ phát biểu phổ quát, hoặc một **nhân chứng** để chứng minh phát biểu tồn tại.
-6. Xử lý các trường hợp dễ nhầm: “nếu… thì…”, điều kiện miền, tập rỗng, biến tự do và lượng từ phụ thuộc.
-7. Áp dụng tư duy phủ định vào kiểm thử, xác minh thuật toán và truy vấn SQL dùng `EXISTS`/`NOT EXISTS`.
+1. Identify the universal quantifier \(\forall\), existential quantifier \(\exists\), predicates, and domains of discourse.
+2. Negate one or multiple quantifiers using the rule: **flip the quantifier type, negate the inner proposition**.
+3. Preserve **quantifier order and scope** when negating; distinguish negation from arbitrarily swapping quantifier positions.
+4. Convert back and forth between natural-language sentences, logical notation, and program conditions.
+5. Identify a **counterexample** to refute a universal statement, or a **witness** to prove an existential statement.
+6. Handle common edge cases: "if... then...", domain constraints, empty sets, free variables, and dependent quantifiers.
+7. Apply negation reasoning to testing, algorithm verification, and SQL queries using `EXISTS`/`NOT EXISTS`.
 
-## 2. Vị từ, miền xét và lượng từ
+## 2. Predicates, Domains, and Quantifiers
 
-### 2.1. Vị từ là gì?
+### 2.1. What Is a Predicate?
 
-**Vị từ** (*predicate*) là một phát biểu có chứa biến, chỉ trở thành mệnh đề đúng hoặc sai khi các biến nhận giá trị cụ thể trong một miền đã xác định.
+A **predicate** is a statement containing variables that becomes a true or false proposition only when the variables take specific values in a defined domain.
 
-Ví dụ, với miền \(D=\mathbb{Z}\) (các số nguyên), đặt:
+For example, with domain \(D=\mathbb{Z}\) (the integers), let:
 
 \[
 P(x):\quad x^2\ge 0.
 \]
 
-Khi \(x=3\), \(P(3)\) là đúng. Khi \(x=-2\), \(P(-2)\) cũng đúng. Ta có thể phát biểu tính chất cho cả miền:
+When \(x=3\), \(P(3)\) is true. When \(x=-2\), \(P(-2)\) is also true. We can state the property for the entire domain:
 
 \[
 \forall x\in\mathbb{Z},\quad x^2\ge 0.
 \]
 
-Dấu \(\forall\) đọc là “**với mọi**”; dấu \(\exists\) đọc là “**tồn tại ít nhất một**”.
+The symbol \(\forall\) reads "**for all**"; the symbol \(\exists\) reads "**there exists at least one**".
 
-| Ký hiệu | Cách đọc | Điều kiện để đúng |
+| Symbol | Reading | Truth Condition |
 |---|---|---|
-| \(\forall x\in D,\ P(x)\) | Mọi \(x\) trong \(D\) đều thỏa \(P\) | Không có phần tử nào trong \(D\) làm \(P\) sai |
-| \(\exists x\in D,\ P(x)\) | Có ít nhất một \(x\) trong \(D\) thỏa \(P\) | Tìm được một phần tử thuộc \(D\) làm \(P\) đúng |
-| \(\neg P\) | Không phải \(P\) | \(P\) sai |
-| \(P\land Q\) | \(P\) và \(Q\) | Cả hai đều đúng |
-| \(P\lor Q\) | \(P\) hoặc \(Q\) | Ít nhất một đúng; “hoặc” bao hàm |
-| \(P\Rightarrow Q\) | Nếu \(P\) thì \(Q\) | Chỉ sai khi \(P\) đúng nhưng \(Q\) sai |
+| \(\forall x\in D,\ P(x)\) | Every \(x\) in \(D\) satisfies \(P\) | No element in \(D\) makes \(P\) false |
+| \(\exists x\in D,\ P(x)\) | At least one \(x\) in \(D\) satisfies \(P\) | At least one element in \(D\) makes \(P\) true |
+| \(\neg P\) | Not \(P\) | \(P\) is false |
+| \(P\land Q\) | \(P\) and \(Q\) | Both are true |
+| \(P\lor Q\) | \(P\) or \(Q\) | At least one is true; inclusive "or" |
+| \(P\Rightarrow Q\) | If \(P\) then \(Q\) | False only when \(P\) is true yet \(Q\) is false |
 
-**Miền xét là một phần của ý nghĩa.** Câu \(\exists x,\ x^2=2\) sai nếu \(x\) chỉ được chọn từ các số nguyên, nhưng đúng nếu miền là các số thực. Không thể phủ định hay chứng minh đúng một phát biểu khi chưa làm rõ các biến được chọn từ đâu.
+**The domain of discourse is part of the meaning.** The statement \(\exists x,\ x^2=2\) is false if \(x\) can only be chosen from the integers, yet true if the domain is the real numbers. One cannot negate or prove a statement properly without clarifying where the variables are drawn from.
 
-### 2.2. Một và nhiều lượng từ
+### 2.2. Single and Multiple Quantifiers
 
-Với một biến:
+With one variable:
 
 \[
 A:\quad \forall x\in\mathbb{Z},\quad x+0=x.
 \]
 
-Với hai biến:
+With two variables:
 
 \[
 B:\quad \forall x\in\mathbb{Z}\ \exists y\in\mathbb{Z},\quad x+y=0.
 \]
 
-Ở \(B\), ý nghĩa là: “Với **mỗi** số nguyên \(x\), ta có thể chọn **một** số nguyên \(y\) sao cho \(x+y=0\).” Giá trị \(y\) có thể **phụ thuộc vào \(x\)**; cụ thể chọn \(y=-x\).
+In \(B\), the meaning is: "For **each** integer \(x\), we can choose **an** integer \(y\) such that \(x+y=0\)." The value \(y\) may **depend on \(x\)**; specifically, choose \(y=-x\).
 
-Trong khi đó:
+Meanwhile:
 
 \[
 C:\quad \exists y\in\mathbb{Z}\ \forall x\in\mathbb{Z},\quad x+y=0
 \]
 
-đòi **một giá trị \(y\) duy nhất** thỏa cho mọi \(x\). Điều này sai vì cùng một \(y\) không thể đồng thời là \(0\) khi \(x=0\) và \(-1\) khi \(x=1\).
+demands **a single value \(y\)** that works for all \(x\). This is false because the same \(y\) cannot simultaneously be \(0\) when \(x=0\) and \(-1\) when \(x=1\).
 
-Cùng một vị từ \(x+y=0\) và cùng hai loại lượng từ, nhưng **thứ tự khác** khiến \(B\) đúng, \(C\) sai.
+Same predicate \(x+y=0\) and same two quantifier types, yet **different order** makes \(B\) true and \(C\) false.
 
-### 2.3. Phạm vi của lượng từ
+### 2.3. Scope of a Quantifier
 
-Trong biểu thức:
+In the expression:
 
 \[
 \forall x\in D,\quad \bigl(P(x)\Rightarrow\exists y\in E,\ R(x,y)\bigr),
 \]
 
-lượng từ \(\forall x\) chi phối toàn bộ phần trong ngoặc; lượng từ \(\exists y\) chỉ chi phối \(R(x,y)\). Khi dịch sang lời nói, ta cần giữ nguyên phạm vi này.
+the quantifier \(\forall x\) governs everything inside the parentheses; the quantifier \(\exists y\) governs only \(R(x,y)\). When translating into prose, we must preserve this scope.
 
-Các biến được một lượng từ chi phối gọi là **biến bị ràng buộc** (*bound variables*). Biến xuất hiện ngoài phạm vi mọi lượng từ tương ứng là **biến tự do** (*free variables*). Một công thức có biến tự do thường chưa có một giá trị chân lý độc lập cho đến khi xác định giá trị các biến đó.
+Variables governed by a quantifier are called **bound variables**. Variables appearing outside the scope of any corresponding quantifier are **free variables**. A formula with free variables usually lacks a standalone truth value until those variables' values are specified.
 
-## 3. Quy tắc phủ định một lượng từ
+## 3. Rules for Negating a Single Quantifier
 
-Hai quy tắc cốt lõi là:
+The two core rules are:
 
 \[
 \boxed{\neg\bigl(\forall x\in D,\ P(x)\bigr)
@@ -99,66 +99,66 @@ Hai quy tắc cốt lõi là:
 \ \equiv\ \forall x\in D,\ \neg P(x)}
 \]
 
-Ký hiệu \(\equiv\) nghĩa là **tương đương logic**: hai công thức có cùng giá trị đúng/sai trong mọi cách diễn giải hợp lệ.
+The symbol \(\equiv\) means **logical equivalence**: the two formulas have the same true/false value under every valid interpretation.
 
-### 3.1. Vì sao phủ định “mọi” thành “tồn tại”?
+### 3.1. Why Does Negating "All" Yield "There Exists"?
 
-Giả sử câu:
+Consider the sentence:
 
-> Mọi tệp trong thư mục đều có quyền đọc.
+> Every file in the directory has read permission.
 
-Đặt \(P(f)\) là “tệp \(f\) có quyền đọc”, miền \(F\) là các tệp trong thư mục:
+Let \(P(f)\) be "file \(f\) has read permission", with domain \(F\) being files in the directory:
 
 \[
 \forall f\in F,\ P(f).
 \]
 
-Để chứng minh câu ấy **sai**, chỉ cần tìm **một tệp** không có quyền đọc. Vì vậy:
+To prove that sentence **false**, it suffices to find **one file** lacking read permission. Therefore:
 
 \[
 \neg(\forall f\in F,\ P(f))
 \equiv \exists f\in F,\ \neg P(f).
 \]
 
-Phủ định là “**Có ít nhất một tệp không có quyền đọc**”, không phải “**Mọi tệp đều không có quyền đọc**”.
+The negation is "**There exists at least one file without read permission**", not "**No file has read permission**".
 
-### 3.2. Vì sao phủ định “tồn tại” thành “mọi”?
+### 3.2. Why Does Negating "There Exists" Yield "For All"?
 
-Giả sử câu:
+Consider the sentence:
 
-> Có ít nhất một máy chủ đang lỗi.
+> At least one server is currently failing.
 
-Đặt \(E(s)\) là “máy chủ \(s\) đang lỗi”:
+Let \(E(s)\) be "server \(s\) is failing":
 
 \[
 \exists s\in S,\ E(s).
 \]
 
-Để bác bỏ, ta phải khẳng định **không một máy chủ nào** đang lỗi:
+To refute it, we must assert that **not a single server** is failing:
 
 \[
 \neg(\exists s\in S,\ E(s))
 \equiv \forall s\in S,\ \neg E(s).
 \]
 
-Đây là “**Mọi máy chủ đều không lỗi**”, tương đương “**Không có máy chủ nào đang lỗi**”.
+This is "**Every server is not failing**", equivalent to "**No server is failing**".
 
-### 3.3. Bảng dịch nhanh
+### 3.3. Quick Translation Table
 
-| Phát biểu | Phủ định chính xác |
+| Statement | Exact Negation |
 |---|---|
-| Mọi bản ghi đều hợp lệ. | Có ít nhất một bản ghi không hợp lệ. |
-| Có một tài khoản đang bị khóa. | Mọi tài khoản đều không bị khóa. |
-| Không có truy vấn nào thất bại. | Có ít nhất một truy vấn thất bại. |
-| Ít nhất một bài kiểm thử thành công. | Không có bài kiểm thử nào thành công. |
-| Mọi kết nối đều mã hóa. | Tồn tại một kết nối không mã hóa. |
-| Có người đạt điểm tối đa. | Không ai đạt điểm tối đa. |
+| Every record is valid. | At least one record is invalid. |
+| There is an account currently locked. | Every account is unlocked. |
+| No query failed. | At least one query failed. |
+| At least one test case passed. | No test case passed. |
+| Every connection is encrypted. | There exists an unencrypted connection. |
+| Someone achieved the maximum score. | Nobody achieved the maximum score. |
 
-**Mẹo kiểm tra:** Muốn bác bỏ “tất cả”, chỉ cần **một phản ví dụ**. Muốn bác bỏ “có ít nhất một”, phải loại trừ **mọi khả năng**.
+**Verification tip:** To refute "all", just find **one counterexample**. To refute "at least one", you must rule out **every possibility**.
 
-## 4. Phủ định nhiều lượng từ: đổi loại, giữ thứ tự
+## 4. Negating Multiple Quantifiers: Flip Type, Keep Order
 
-Với biểu thức có nhiều lượng từ, phủ định đi **từ ngoài vào trong**, đổi \(\forall\leftrightarrow\exists\), rồi phủ định vị từ cuối cùng. **Không đảo vị trí của các biến hoặc thứ tự lượng từ.**
+For an expression with multiple quantifiers, negation proceeds **from outside in**, flipping \(\forall\leftrightarrow\exists\), and finally negating the innermost predicate. **Do not swap the positions of variables or the order of quantifiers.**
 
 \[
 \neg\Bigl(\forall x\in X\ \exists y\in Y,\ P(x,y)\Bigr)
@@ -166,7 +166,7 @@ Với biểu thức có nhiều lượng từ, phủ định đi **từ ngoài v
 \exists x\in X\ \forall y\in Y,\ \neg P(x,y).
 \]
 
-Và:
+And:
 
 \[
 \neg\Bigl(\exists x\in X\ \forall y\in Y,\ P(x,y)\Bigr)
@@ -174,80 +174,80 @@ Và:
 \forall x\in X\ \exists y\in Y,\ \neg P(x,y).
 \]
 
-Lưu ý vế phải vẫn liệt kê **\(x\) trước \(y\)**. Chỉ có **loại lượng từ** đã đổi.
+Notice the right-hand side still lists **\(x\) before \(y\)**. Only the **quantifier types** changed.
 
-### 4.1. Bốn cấu trúc hai lượng từ
+### 4.1. Four Two-Quantifier Structures
 
-| Phát biểu ban đầu | Phủ định tương đương |
+| Original Statement | Equivalent Negation |
 |---|---|
 | \(\forall x\,\forall y\,P(x,y)\) | \(\exists x\,\exists y\,\neg P(x,y)\) |
 | \(\forall x\,\exists y\,P(x,y)\) | \(\exists x\,\forall y\,\neg P(x,y)\) |
 | \(\exists x\,\forall y\,P(x,y)\) | \(\forall x\,\exists y\,\neg P(x,y)\) |
 | \(\exists x\,\exists y\,P(x,y)\) | \(\forall x\,\forall y\,\neg P(x,y)\) |
 
-Các bảng trên giả định miền xét được giữ nguyên khi phủ định. Nếu hai biến thuộc hai miền khác nhau, tiếp tục giữ đúng miền của từng biến.
+The table assumes domains stay unchanged upon negation. If the two variables belong to different domains, keep each variable's domain intact.
 
-### 4.2. Ví dụ lớp học: “mỗi sinh viên học một môn”
+### 4.2. Classroom Example: "Every Student Takes a Course"
 
-Đặt:
+Let:
 
-- \(S\): tập sinh viên.
-- \(C\): tập môn học.
-- \(H(s,c)\): “sinh viên \(s\) có học môn \(c\)”.
+- \(S\): set of students.
+- \(C\): set of courses.
+- \(H(s,c)\): "student \(s\) takes course \(c\)".
 
-Phát biểu:
+Statement:
 
 \[
 A:\quad \forall s\in S\ \exists c\in C,\ H(s,c).
 \]
 
-Nghĩa là **mỗi sinh viên đều học ít nhất một môn**, nhưng không cần cùng một môn.
+This means **every student takes at least one course**, though not necessarily the same course.
 
-Phủ định:
+Negation:
 
 \[
 \neg A:\quad \exists s\in S\ \forall c\in C,\ \neg H(s,c).
 \]
 
-Nghĩa là **có một sinh viên không học bất kỳ môn nào**.
+This means **there is a student who does not take any course**.
 
-Sai lầm thường gặp là viết:
+A common mistake is writing:
 
 \[
 \forall s\in S\ \forall c\in C,\ \neg H(s,c).
 \]
 
-Công thức sai này nói “không sinh viên nào học môn nào”, mạnh hơn rất nhiều so với điều đủ để phủ định \(A\).
+This wrong formula says "no student takes any course", which is far stronger than what is needed to negate \(A\).
 
-### 4.3. Ví dụ hệ thống: “một bộ giám sát quan sát mọi máy chủ”
+### 4.3. System Example: "One Monitor Observes All Servers"
 
-Đặt \(M\) là tập bộ giám sát, \(S\) là tập máy chủ, \(G(m,s)\) là “\(m\) giám sát \(s\)”.
+Let \(M\) be the set of monitors, \(S\) be the set of servers, and \(G(m,s)\) be "\(m\) monitors \(s\)".
 
 \[
 B:\quad \exists m\in M\ \forall s\in S,\ G(m,s).
 \]
 
-Nghĩa là “có một bộ giám sát theo dõi được **tất cả** máy chủ”.
+This means "there is a monitor that observes **all** servers".
 
-Phủ định:
+Negation:
 
 \[
 \neg B:\quad \forall m\in M\ \exists s\in S,\ \neg G(m,s).
 \]
 
-Nghĩa là “**với mỗi** bộ giám sát, có **ít nhất một** máy chủ nó không theo dõi được”. Máy chủ bị bỏ sót **có thể khác nhau** giữa các bộ giám sát.
+This means "**for each** monitor, there is **at least one** server it fails to observe". The missed server **can differ** across monitors.
 
-Không được thay bằng “có một máy chủ mà mọi bộ giám sát đều không theo dõi được”, tức \(\exists s\forall m\,\neg G(m,s)\). Phát biểu này mạnh hơn và có thể sai dù \(B\) sai.
+Do not replace this with "there is a server that no monitor observes", i.e. \(\exists s\forall m\,\neg G(m,s)\). That statement is stronger and can be false even when \(B\) is false.
 
-### 4.4. Ba lượng từ và thứ tự phụ thuộc
+### 4.4. Three Quantifiers and Dependency Order
 
-Xét:
+Consider:
 
 \[
 A:\quad \forall x\in X\ \exists y\in Y\ \forall z\in Z,\ P(x,y,z).
 \]
 
-Phủ định từng bước:
+Step-by-step negation:
 
 \[
 \begin{aligned}
@@ -258,13 +258,13 @@ Phủ định từng bước:
 \end{aligned}
 \]
 
-Cách đọc: “**Có một \(x\)** sao cho **với mọi \(y\)** đều có **một \(z\)** khiến \(P(x,y,z)\) sai.” \(z\) có thể được chọn tùy theo \(x,y\) đã xuất hiện trước nó.
+Reading: "**There exists an \(x\)** such that **for every \(y\)** there is **a \(z\)** making \(P(x,y,z)\) false." Here \(z\) may be chosen depending on the \(x,y\) appearing before it.
 
-Ví dụ về kiểm thử: “Với mọi cấu hình \(x\), tồn tại một bản sửa \(y\) hoạt động đúng trên mọi bộ dữ liệu \(z\)”. Phủ định là “Tồn tại một cấu hình \(x\) mà với bất kỳ bản sửa \(y\) nào cũng tìm được ít nhất một bộ dữ liệu \(z\) khiến bản sửa đó thất bại.”
+Testing example: "For every configuration \(x\), there exists a patch \(y\) that works correctly on every dataset \(z\)". The negation is "There exists a configuration \(x\) for which, given any patch \(y\), one can find at least one dataset \(z\) where that patch fails."
 
-## 5. Vì sao không được tự ý đổi thứ tự lượng từ?
+## 5. Why Cannot Quantifier Order Be Swapped Arbitrarily?
 
-So sánh hai phát biểu:
+Compare two statements:
 
 \[
 A:\quad \forall x\in X\ \exists y\in Y,\ P(x,y)
@@ -274,28 +274,28 @@ A:\quad \forall x\in X\ \exists y\in Y,\ P(x,y)
 B:\quad \exists y\in Y\ \forall x\in X,\ P(x,y).
 \]
 
-- Với \(A\), ta được chọn \(y\) **sau khi biết** \(x\): mỗi \(x\) có thể có \(y\) riêng.
-- Với \(B\), phải chọn **một \(y\) cố định từ trước** để dùng cho mọi \(x\).
+- In \(A\), we may choose \(y\) **after knowing** \(x\): each \(x\) can have its own \(y\).
+- In \(B\), we must choose **one fixed \(y\) upfront** to work for every \(x\).
 
-### 5.1. Phản ví dụ số nguyên
+### 5.1. Integer Counterexample
 
-Chọn \(X=Y=\mathbb{Z}\) và \(P(x,y)\) là \(x+y=0\).
+Choose \(X=Y=\mathbb{Z}\) and let \(P(x,y)\) be \(x+y=0\).
 
 \[
 \forall x\in\mathbb{Z}\ \exists y\in\mathbb{Z},\ x+y=0
 \]
 
-là **đúng** vì với mỗi \(x\), ta chọn \(y=-x\).
+is **true** because for each \(x\), we choose \(y=-x\).
 
-Nhưng:
+Yet:
 
 \[
 \exists y\in\mathbb{Z}\ \forall x\in\mathbb{Z},\ x+y=0
 \]
 
-là **sai**: nếu \(x=0\) thì phải chọn \(y=0\); nếu \(x=1\) thì phải chọn \(y=-1\). Không có một giá trị \(y\) thỏa cho cả hai.
+is **false**: if \(x=0\) we must pick \(y=0\); if \(x=1\) we must pick \(y=-1\). No single value \(y\) satisfies both.
 
-Vì vậy:
+Therefore:
 
 \[
 \forall x\exists y\,P(x,y)
@@ -303,36 +303,36 @@ Vì vậy:
 \exists y\forall x\,P(x,y).
 \]
 
-### 5.2. Hai loại cam kết khác nhau
+### 5.2. Two Different Kinds of Commitments
 
-| Dạng | Ý nghĩa | Ví dụ |
+| Form | Meaning | Example |
 |---|---|---|
-| \(\forall x\exists y\,P(x,y)\) | Mỗi yêu cầu có thể có một cách xử lý riêng | Mỗi lỗi mạng có ít nhất một biện pháp khắc phục |
-| \(\exists y\forall x\,P(x,y)\) | Một cách xử lý chung cho mọi yêu cầu | Có một biện pháp khắc phục được mọi lỗi mạng |
-| \(\forall s\exists c\,H(s,c)\) | Mỗi sinh viên học một môn nào đó | Các sinh viên có thể chọn môn khác nhau |
-| \(\exists c\forall s\,H(s,c)\) | Có một môn mọi sinh viên đều học | Cùng một môn cho cả lớp |
+| \(\forall x\exists y\,P(x,y)\) | Each request can have its own handling | Every network error has at least one mitigation |
+| \(\exists y\forall x\,P(x,y)\) | One common handling for all requests | There is one mitigation that fixes every network error |
+| \(\forall s\exists c\,H(s,c)\) | Each student takes some course | Students can choose different courses |
+| \(\exists c\forall s\,H(s,c)\) | There is one course every student takes | The same course for the whole class |
 
-Khi các miền liên quan không rỗng, một lời giải chung kiểu \(\exists y\forall x\) cho phép suy ra lời giải riêng cho từng \(x\), nhưng chiều ngược lại **không đúng nói chung**.
+When the relevant domains are non-empty, a universal-shared solution of form \(\exists y\forall x\) implies an individual solution for each \(x\), yet the converse **does not hold in general**.
 
-### 5.3. Hình dung như một trò chơi lựa chọn
+### 5.3. Visualizing as a Selection Game
 
-Với \(\forall x\exists y\,P(x,y)\), người đối diện đưa ra \(x\) trước; sau đó ta được chọn \(y\) để đáp lại. Với \(\exists y\forall x\,P(x,y)\), ta phải công bố \(y\) trước khi đối diện chọn \(x\).
+With \(\forall x\exists y\,P(x,y)\), the opponent gives \(x\) first; then we get to choose \(y\) in response. With \(\exists y\forall x\,P(x,y)\), we must announce \(y\) before the opponent chooses \(x\).
 
 ~~~text
-Mỗi x có một y                  Một y cho tất cả x
+Each x has a y                  One y for all x
 ────────────────────           ─────────────────────
-Đối phương chọn x              Ta chọn y
+Opponent picks x               We pick y
         ↓                              ↓
-Ta chọn y theo x                Đối phương chọn x bất kỳ
+We pick y given x              Opponent picks any x
         ↓                              ↓
-Kiểm tra P(x, y)                Kiểm tra P(x, y)
+Check P(x, y)                  Check P(x, y)
 ~~~
 
-Thứ tự này diễn tả **sự phụ thuộc của nhân chứng** (*witness dependency*). Khi phủ định, ta thay ai cần đưa phản ví dụ, nhưng **không đổi thời điểm chọn biến** trong công thức đã được chuyển đổi.
+This order expresses **witness dependency**. When negating, we switch who must supply the counterexample, yet **do not change when variables are chosen** in the transformed formula.
 
-### 5.4. Những lượng từ nào được đổi thứ tự an toàn?
+### 5.4. Which Quantifiers Can Be Reordered Safely?
 
-Với cùng một phạm vi miền và không có vấn đề phạm vi biến:
+With the same domain scopes and no variable-scope conflicts:
 
 \[
 \forall x\,\forall y\,P(x,y)
@@ -344,15 +344,15 @@ Với cùng một phạm vi miền và không có vấn đề phạm vi biến:
 \equiv \exists y\,\exists x\,P(x,y).
 \]
 
-Hai lượng từ **cùng loại** có thể giao hoán theo điều kiện thông thường. Hai lượng từ **khác loại** không được hoán đổi nếu chưa chứng minh được sự tương đương trong bài toán cụ thể.
+Two quantifiers **of the same kind** commute under standard conditions. Two quantifiers **of different kinds** must not be swapped unless equivalence has been proven in the specific problem.
 
-Khi đổi tên biến, phải tránh **bắt nhầm biến** (*variable capture*). Ví dụ, thay \(x\) bằng \(y\) trong phạm vi một \(\exists y\) có thể làm thay đổi ý nghĩa vì biến tự do vô tình trở thành biến bị ràng buộc. Phủ định theo các quy tắc trên không yêu cầu đổi tên biến và không được làm thay đổi phạm vi của chúng.
+When renaming variables, avoid **variable capture**. For example, replacing \(x\) with \(y\) inside the scope of \(\exists y\) can alter meaning because a free variable accidentally becomes bound. Negating via the rules above does not require renaming variables and must not alter their scopes.
 
-## 6. Phủ định vị từ bên trong: kéo dấu “không” đến đúng chỗ
+## 6. Negating the Inner Predicate: Pushing "Not" to the Right Place
 
-Đổi \(\forall\) thành \(\exists\) mới chỉ là **một nửa** công việc. Phải tiếp tục phủ định **toàn bộ mệnh đề trong phạm vi** cho đến khi đạt những vị từ cơ bản.
+Flipping \(\forall\) to \(\exists\) is only **half** the job. You must continue negating **the entire proposition in scope** until reaching atomic predicates.
 
-### 6.1. Luật De Morgan
+### 6.1. De Morgan's Laws
 
 \[
 \neg(P\land Q)\equiv \neg P\lor\neg Q,
@@ -362,63 +362,63 @@ Khi đổi tên biến, phải tránh **bắt nhầm biến** (*variable capture
 \neg(P\lor Q)\equiv \neg P\land\neg Q.
 \]
 
-Ví dụ:
+Example:
 
-> Mọi giao dịch đều có mã và có thời điểm tạo.
+> Every transaction has a code and a creation timestamp.
 
 \[
 \forall t\in T,\ \bigl(Code(t)\land Time(t)\bigr).
 \]
 
-Phủ định:
+Negation:
 
 \[
 \exists t\in T,\ \bigl(\neg Code(t)\lor\neg Time(t)\bigr).
 \]
 
-Đọc là “Có một giao dịch **thiếu mã hoặc thiếu thời điểm tạo, hoặc thiếu cả hai**”. Phủ định **không** đòi giao dịch ấy đồng thời thiếu cả mã **và** thời điểm.
+Read as "There is a transaction **missing a code or missing a creation timestamp, or missing both**". Negation does **not** require the transaction to lack both code **and** timestamp simultaneously.
 
-### 6.2. Phủ định mệnh đề kéo theo
+### 6.2. Negating Implication
 
-Với “nếu \(P\) thì \(Q\)”:
+For "if \(P\) then \(Q\)":
 
 \[
 P\Rightarrow Q\equiv \neg P\lor Q.
 \]
 
-Do đó:
+Hence:
 
 \[
 \boxed{\neg(P\Rightarrow Q)\equiv P\land\neg Q.}
 \]
 
-**Một mệnh đề kéo theo bị bác bỏ bằng trường hợp tiền đề đúng nhưng kết luận sai.**
+**An implication is refuted by a case where the antecedent is true yet the conclusion is false.**
 
-Ví dụ đặc tả:
+Specification example:
 
-> Với mọi yêu cầu, nếu dữ liệu đầu vào hợp lệ thì hệ thống trả kết quả đúng.
+> For every request, if input data is valid then the system returns a correct result.
 
-Đặt \(V(r)\) là “yêu cầu \(r\) hợp lệ” và \(C(r)\) là “hệ thống trả kết quả đúng cho \(r\)”:
+Let \(V(r)\) be "request \(r\) is valid" and \(C(r)\) be "system returns a correct result for \(r\)":
 
 \[
 \forall r\in R,\ \bigl(V(r)\Rightarrow C(r)\bigr).
 \]
 
-Phủ định:
+Negation:
 
 \[
 \exists r\in R,\ \bigl(V(r)\land\neg C(r)\bigr).
 \]
 
-Ta phải tìm **một yêu cầu hợp lệ** nhưng hệ thống **không xử lý đúng**. Tìm một yêu cầu không hợp lệ chưa đủ bác bỏ cam kết, vì tiền đề “hợp lệ” vốn không thỏa ở trường hợp đó.
+We must find **a valid request** that the system **fails to process correctly**. Finding an invalid request does not refute the commitment, because the "valid" premise is not satisfied in that case.
 
-Đây là điểm mấu chốt khi viết bộ kiểm thử tính đúng đắn: **phản ví dụ phải nằm trong miền mà đặc tả cam kết kết quả**.
+This is a key point when writing correctness test suites: **a counterexample must lie within the domain where the specification guarantees the result**.
 
-### 6.3. Phủ định điều kiện so sánh
+### 6.3. Negating Comparison Conditions
 
-Với các giá trị trong miền có thứ tự toàn phần thông thường, chẳng hạn số nguyên hoặc số thực toán học, ta có:
+For values in a standard totally ordered domain, such as mathematical integers or real numbers, we have:
 
-| Điều kiện | Phủ định |
+| Condition | Negation |
 |---|---|
 | \(x<y\) | \(x\ge y\) |
 | \(x\le y\) | \(x>y\) |
@@ -427,155 +427,155 @@ Với các giá trị trong miền có thứ tự toàn phần thông thường,
 | \(a\le x\le b\) | \(x<a\lor x>b\) |
 | \(x<a\lor x>b\) | \(a\le x\le b\) |
 
-**Điều kiện cần nhớ:** Với số dấu phẩy động có `NaN`, phép so sánh số học không tạo thành thứ tự toàn phần như số thực toán học. Ví dụ, `not (nan < 2)` là `True` trong Python nhưng `nan >= 2` là `False`. Vì vậy chỉ thay `not(x<y)` bằng `x>=y` khi đã bảo đảm miền không chứa giá trị đặc biệt phá tính chất so sánh. Trong SQL, `NULL` tạo ra logic ba giá trị, nên các phép phủ định theo logic hai giá trị cần xét riêng.
+**Important caveat:** With floating-point numbers containing `NaN`, arithmetic comparisons do not form a total order like mathematical real numbers. For example, `not (nan < 2)` is `True` in Python while `nan >= 2` is `False`. Thus only replace `not(x<y)` with `x>=y` when guaranteed the domain contains no special values breaking comparison properties. In SQL, `NULL` produces three-valued logic, so negations under two-valued logic must be checked separately.
 
-### 6.4. Giới hạn miền bằng điều kiện: \(\forall\) đi với kéo theo, \(\exists\) đi với hội
+### 6.4. Restricting Domains with Conditions: \(\forall\) Pairs with Implication, \(\exists\) Pairs with Conjunction
 
-Nếu lượng từ chạy trên miền tổng quát \(U\), nhưng ta chỉ muốn nói tới các phần tử thỏa điều kiện \(D(x)\), ta thường viết:
+If a quantifier ranges over a general domain \(U\), yet we only want to refer to elements satisfying condition \(D(x)\), we usually write:
 
 \[
 \forall x\in U,\quad D(x)\Rightarrow P(x).
 \]
 
-Nghĩa là: “Tất cả **những \(x\) thỏa \(D\)** đều có \(P\).”
+Meaning: "All **\(x\) satisfying \(D\)** have \(P\)."
 
-Phủ định:
+Negation:
 
 \[
 \exists x\in U,\quad D(x)\land\neg P(x).
 \]
 
-Tương đương:
+Equivalently:
 
 \[
 \neg(\forall x\in D,\ P(x))
 \equiv \exists x\in D,\ \neg P(x).
 \]
 
-Tương tự:
+Similarly:
 
 \[
 \exists x\in U,\quad D(x)\land P(x)
 \]
 
-nghĩa là tồn tại một phần tử **vừa thuộc nhóm \(D\), vừa có \(P\)**. Phủ định:
+means there exists an element **both belonging to group \(D\) and having \(P\)**. Negation:
 
 \[
 \forall x\in U,\quad D(x)\Rightarrow\neg P(x).
 \]
 
-**Sai lầm rất phổ biến:** Diễn đạt “Mọi sinh viên đều có email” bằng \(\forall x,\ Student(x)\land Email(x)\). Công thức này đòi **mọi đối tượng trong vũ trụ** vừa là sinh viên vừa có email. Công thức đúng thường là:
+**Very common mistake:** Expressing "Every student has an email" as \(\forall x,\ Student(x)\land Email(x)\). This formula demands that **every object in the universe** is both a student and has an email. The correct formula is typically:
 
 \[
 \forall x,\ Student(x)\Rightarrow Email(x).
 \]
 
-Phủ định phải là:
+Its negation must be:
 
 \[
 \exists x,\ Student(x)\land\neg Email(x).
 \]
 
-## 7. Câu tiếng Việt nào dễ đọc nhầm?
+## 7. Which Natural-Language Sentences Are Easily Misread?
 
-Ngôn ngữ tự nhiên đôi khi mơ hồ về người chọn trước, miền xét và ý nghĩa của chữ “một”. Hãy diễn dịch các câu thành lượng từ **trước khi phủ định**.
+Natural language is sometimes ambiguous about who chooses first, the domain of discourse, and the meaning of "a/one". Translate sentences into quantifiers **before negating**.
 
-| Câu ban đầu | Công thức | Phủ định bằng lời |
+| Original Sentence | Formula | Verbal Negation |
 |---|---|---|
-| Ai cũng có ít nhất một người bạn. | \(\forall x\exists y\,Friend(x,y)\) | Có người không có bất kỳ người bạn nào. |
-| Có một người là bạn của tất cả mọi người. | \(\exists y\forall x\,Friend(x,y)\) | Với mỗi người \(y\), có ít nhất một người \(x\) không là bạn của \(y\). |
-| Mọi máy đều chạy ít nhất một dịch vụ. | \(\forall m\exists d\,Run(m,d)\) | Có một máy không chạy dịch vụ nào. |
-| Có dịch vụ chạy trên mọi máy. | \(\exists d\forall m\,Run(m,d)\) | Mỗi dịch vụ đều có một máy không chạy dịch vụ ấy. |
-| Không ai truy cập được mọi tài liệu. | \(\neg\exists u\forall d\,Access(u,d)\) | Có người truy cập được tất cả tài liệu. |
-| Mọi yêu cầu hợp lệ đều được chấp nhận. | \(\forall r(V(r)\Rightarrow A(r))\) | Có yêu cầu hợp lệ bị từ chối. |
+| Everyone has at least one friend. | \(\forall x\exists y\,Friend(x,y)\) | Someone has no friends at all. |
+| Someone is a friend of everyone. | \(\exists y\forall x\,Friend(x,y)\) | For each person \(y\), at least one person \(x\) is not \(y\)'s friend. |
+| Every machine runs at least one service. | \(\forall m\exists d\,Run(m,d)\) | There is a machine running no service. |
+| A service runs on every machine. | \(\exists d\forall m\,Run(m,d)\) | Every service has a machine not running it. |
+| No one can access every document. | \(\neg\exists u\forall d\,Access(u,d)\) | Someone can access all documents. |
+| Every valid request is accepted. | \(\forall r(V(r)\Rightarrow A(r))\) | Some valid request is rejected. |
 
-Khi viết câu “Mọi người có một mã xác thực”, có ít nhất hai ý có thể xảy ra:
+When writing "Everyone has an authentication code", at least two meanings are possible:
 
-- \(\forall u\exists k\,Code(u,k)\): mỗi người có **một mã nào đó**; mã có thể khác nhau.
-- \(\exists k\forall u\,Code(u,k)\): tồn tại **một mã chung** cho tất cả.
+- \(\forall u\exists k\,Code(u,k)\): each person has **some code**; codes may differ.
+- \(\exists k\forall u\,Code(u,k)\): there exists **one shared code** for everyone.
 
-Trong đặc tả hệ thống, cần hỏi rõ “mã riêng của từng người” hay “mã dùng chung” thay vì suy đoán từ câu không đủ chặt chẽ.
+In system specifications, explicitly ask whether it is an "individual code per user" or a "shared code" rather than guessing from an imprecise sentence.
 
-### 7.1. “Không phải tất cả” khác “tất cả đều không”
+### 7.1. "Not Everyone" Differs from "Everyone Not"
 
-Nếu lớp có 10 sinh viên, 9 người đã nộp bài và 1 người chưa nộp:
+If a class has 10 students, 9 submitted and 1 did not:
 
-- “**Không phải mọi sinh viên đều đã nộp**” là đúng: \(\neg\forall s\,Submitted(s)\).
-- “**Mọi sinh viên đều chưa nộp**” là sai: \(\forall s\,\neg Submitted(s)\).
+- "**Not every student submitted**" is true: \(\neg\forall s\,Submitted(s)\).
+- "**Every student did not submit**" is false: \(\forall s\,\neg Submitted(s)\).
 
-Hai câu này thường bị đánh đồng khi dùng “không” đặt sai vị trí trong tiếng Việt. Có thể diễn đạt phủ định một cách an toàn bằng **“Có ít nhất một…”**.
+These two sentences are often conflated when "not" is misplaced in phrasing. One can safely express the negation using **"There is at least one..."**.
 
-### 7.2. “Không tồn tại người giỏi mọi môn” khác “tồn tại người kém mọi môn”
+### 7.2. "No One Is Good at Every Subject" Differs from "Someone Is Bad at Every Subject"
 
-Đặt \(Good(s,c)\) là “sinh viên \(s\) giỏi môn \(c\)”:
+Let \(Good(s,c)\) be "student \(s\) is good at subject \(c\)":
 
 \[
 \neg\exists s\ \forall c,\ Good(s,c)
 \equiv \forall s\ \exists c,\ \neg Good(s,c).
 \]
 
-Nghĩa là: “**Mỗi sinh viên đều có ít nhất một môn không giỏi**.” Không thể kết luận \(\exists s\forall c\,\neg Good(s,c)\), tức “có một sinh viên không giỏi môn nào”.
+This means: "**Every student has at least one subject they are not good at.**" We cannot conclude \(\exists s\forall c\,\neg Good(s,c)\), i.e., "there is a student good at no subject".
 
-Bài toán chỉ cần mỗi người có **một điểm yếu riêng**, không cần một người yếu ở mọi môn.
+The condition requires only that each person has **their own weak spot**, not that one person is weak at every subject.
 
-## 8. Tập rỗng và ý nghĩa “đúng một cách hiển nhiên”
+## 8. Empty Sets and the Meaning of "Vacuously True"
 
-Trên miền rỗng \(D=\varnothing\):
+Over an empty domain \(D=\varnothing\):
 
 \[
-\forall x\in\varnothing,\ P(x)\quad\text{là đúng},
+\forall x\in\varnothing,\ P(x)\quad\text{is true},
 \]
 
 \[
-\exists x\in\varnothing,\ P(x)\quad\text{là sai}.
+\exists x\in\varnothing,\ P(x)\quad\text{is false}.
 \]
 
-Phát biểu phổ quát đúng vì **không có phản ví dụ**. Điều này gọi là *vacuous truth* (đúng theo nghĩa không có trường hợp vi phạm). Phát biểu tồn tại sai vì không thể chọn một nhân chứng từ miền rỗng.
+The universal statement is true because **there is no counterexample**. This is called *vacuous truth* (true in the sense of having no violating case). The existential statement is false because no witness can be chosen from an empty domain.
 
-**Ví dụ:** Hệ thống chưa có người dùng nào. Câu “Mọi người dùng đều đã xác thực hai bước” có thể đúng theo cách diễn giải logic mặc dù chưa có ai đăng nhập. Câu “Có ít nhất một người dùng đã xác thực hai bước” là sai.
+**Example:** The system currently has zero users. The sentence "Every user has two-factor authentication enabled" can be true under the logical interpretation even though nobody has logged in yet. The sentence "At least one user has two-factor authentication enabled" is false.
 
-### 8.1. Trường hợp nhiều lượng từ với miền rỗng
+### 8.1. Multiple Quantifiers with Empty Domains
 
-Gọi \(X=\varnothing\), \(Y=\varnothing\) hoặc \(Y\) không rỗng:
+Suppose \(X=\varnothing\), while \(Y=\varnothing\) or \(Y\) is non-empty:
 
-| Công thức | Khi \(X=\varnothing\) | Khi \(X\ne\varnothing,\ Y=\varnothing\) |
+| Formula | When \(X=\varnothing\) | When \(X\ne\varnothing,\ Y=\varnothing\) |
 |---|---|---|
-| \(\forall x\in X\exists y\in Y\,P(x,y)\) | Đúng | Sai |
-| \(\exists x\in X\forall y\in Y\,P(x,y)\) | Sai | Đúng |
-| \(\exists y\in Y\forall x\in X\,P(x,y)\) | Đúng **nếu \(Y\) không rỗng** | Sai |
-| \(\forall y\in Y\exists x\in X\,P(x,y)\) | Đúng **nếu \(Y\) rỗng**, ngược lại sai | Đúng |
+| \(\forall x\in X\exists y\in Y\,P(x,y)\) | True | False |
+| \(\exists x\in X\forall y\in Y\,P(x,y)\) | False | True |
+| \(\exists y\in Y\forall x\in X\,P(x,y)\) | True **if \(Y\) is non-empty** | False |
+| \(\forall y\in Y\exists x\in X\,P(x,y)\) | True **if \(Y\) is empty**, otherwise false | True |
 
-Bảng cho thấy việc thay đổi thứ tự \(\forall\) và \(\exists\) có thể ảnh hưởng cả những trường hợp không có phần tử. Những yêu cầu như “mọi học viên có một bài kiểm tra” cần nêu rõ: nếu không có học viên thì điều kiện được chấp nhận là đúng hay cần thêm yêu cầu **ít nhất một học viên tồn tại**?
+The table shows that swapping \(\forall\) and \(\exists\) even affects cases with no elements. Requirements like "every student has a quiz" should clarify: if there are no students, is the condition accepted as true, or must we add a requirement that **at least one student exists**?
 
-Nếu muốn ràng buộc cả hai, hãy viết thêm điều kiện tồn tại rõ ràng, ví dụ:
+If you want to enforce both, explicitly add an existence condition, for example:
 
 \[
 (\exists s\in S,\ \top)\ \land\
 \bigl(\forall s\in S\ \exists c\in C,\ H(s,c)\bigr).
 \]
 
-Ở đây \(\top\) là mệnh đề luôn đúng; thành phần thứ nhất nói \(S\) **không rỗng**. Cách viết này không để một yêu cầu nghiệp vụ về số lượng bị che khuất bởi chân lý trên tập rỗng.
+Here \(\top\) is an always-true proposition; the first part states that \(S\) is **non-empty**. This ensures a cardinality business requirement is not masked by vacuous truth over an empty set.
 
-## 9. Quy trình phủ định chính xác từng bước
+## 9. Step-by-Step Procedure for Accurate Negation
 
-Khi gặp một phát biểu nhiều lớp, làm theo quy trình sau:
+When facing a multi-layered statement, follow this procedure:
 
-1. **Xác định miền** của mọi biến, bao gồm cả các điều kiện giới hạn trong câu.
-2. **Đánh dấu phạm vi** của từng \(\forall\) và \(\exists\) bằng dấu ngoặc.
-3. **Viết công thức gốc trước**: có ngoặc, không đoán ý nghĩa phủ định bằng trực giác.
-4. **Đặt \(\neg\)** bên ngoài toàn bộ công thức cần phủ định.
-5. **Đưa \(\neg\) vào trong**, mỗi khi vượt qua một lượng từ thì đổi \(\forall\leftrightarrow\exists\), giữ nguyên vị trí của biến.
-6. **Phủ định vị từ/điều kiện cuối cùng** bằng De Morgan và \(\neg(P\Rightarrow Q)\equiv P\land\neg Q\).
-7. **Đọc lại thành tiếng Việt**, đặt cụm “mỗi”, “ít nhất một” và “không” đúng chỗ.
-8. **Tìm tình huống cụ thể** khiến công thức gốc sai và công thức phủ định đúng; dùng các miền nhỏ để tự kiểm tra.
+1. **Identify the domain** of every variable, including restrictive conditions in the sentence.
+2. **Mark the scope** of each \(\forall\) and \(\exists\) using parentheses.
+3. **Write the original formula first**: with parentheses, without guessing the negation intuitively.
+4. **Place \(\neg\)** outside the entire formula to be negated.
+5. **Move \(\neg\) inward**, flipping \(\forall\leftrightarrow\exists\) each time it crosses a quantifier while keeping variable order intact.
+6. **Negate the innermost predicate/condition** using De Morgan's laws and \(\neg(P\Rightarrow Q)\equiv P\land\neg Q\).
+7. **Read back into plain English**, placing "each", "at least one", and "not" in the right positions.
+8. **Find concrete scenarios** making the original formula false and the negated formula true; use small domains to self-check.
 
-Ví dụ:
+Example:
 
 \[
 A=\forall u\in U\,\exists r\in R\,\bigl(Authorized(u,r)\land Active(r)\bigr).
 \]
 
-Thực hiện:
+Execution:
 
 \[
 \begin{aligned}
@@ -587,20 +587,20 @@ Thực hiện:
 \end{aligned}
 \]
 
-Đọc: “Có **một người dùng** mà **với mọi vai trò**, vai trò đó **không được cấp cho người dùng ấy hoặc không còn hoạt động**”. Điều này mô tả đúng một người dùng không có vai trò nào **vừa được cấp vừa còn hoạt động**.
+Read: "There is **a user** such that **for every role**, that role is **either not granted to that user or no longer active**." This accurately describes a user who has no role that is **both granted and active**.
 
-Không thể thay `hoặc` bằng `và` ở dòng cuối: một vai trò không hợp lệ vì **một trong hai** điều kiện bị thiếu là đủ.
+One cannot replace `or` with `and` on the last line: a role is invalid as soon as **either** condition is missing.
 
-## 10. Ánh xạ lượng từ vào chương trình: `all` và `any` trong Python
+## 10. Mapping Quantifiers to Code: `all` and `any` in Python
 
-Khi các miền đều **hữu hạn** và có thể duyệt, ta có thể kiểm tra lượng từ bằng các hàm:
+When domains are **finite** and iterable, we can check quantifiers using:
 
-- `all(P(x) for x in X)` tương ứng \(\forall x\in X,\ P(x)\).
-- `any(P(x) for x in X)` tương ứng \(\exists x\in X,\ P(x)\).
+- `all(P(x) for x in X)` corresponds to \(\forall x\in X,\ P(x)\).
+- `any(P(x) for x in X)` corresponds to \(\exists x\in X,\ P(x)\).
 
-Hàm `all` trả `True` nếu không có phần tử nào làm điều kiện sai; hàm `any` trả `True` nếu tìm được một phần tử làm điều kiện đúng.
+`all` returns `True` if no element fails the condition; `any` returns `True` if an element satisfies the condition.
 
-### 10.1. Giữ nguyên thứ tự vòng lặp lồng nhau
+### 10.1. Preserving Nested Loop Order
 
 ~~~python
 students = ["An", "Binh"]
@@ -613,25 +613,25 @@ enrolled = {
 def learns(student: str, course: str) -> bool:
     return (student, course) in enrolled
 
-# A: Mỗi sinh viên có ít nhất một môn học.
+# A: Every student has at least one course.
 A = all(
     any(learns(s, c) for c in courses)
     for s in students
 )
 
-# ¬A: Có sinh viên không học bất cứ môn nào.
+# ¬A: There is a student taking no courses at all.
 not_A = any(
     all(not learns(s, c) for c in courses)
     for s in students
 )
 
-# B: Có một môn mà tất cả sinh viên đều học.
+# B: There is one course taken by every student.
 B = any(
     all(learns(s, c) for s in students)
     for c in courses
 )
 
-# ¬B: Với mỗi môn đều có sinh viên không học môn đó.
+# ¬B: For every course, there is a student not taking that course.
 not_B = all(
     any(not learns(s, c) for s in students)
     for c in courses
@@ -644,11 +644,11 @@ assert (not A) == not_A
 assert (not B) == not_B
 ~~~
 
-Để dịch biểu thức \(\forall s\exists c\), ta đặt vòng duyệt **sinh viên** ở ngoài (`all`) và vòng duyệt **môn học** ở trong (`any`). Muốn phủ định, ta đổi `all` ↔ `any` ở **cùng vị trí**, đồng thời phủ định điều kiện bên trong.
+To translate \(\forall s\exists c\), put the **students** iteration on the outside (`all`) and the **courses** iteration on the inside (`any`). To negate, swap `all` ↔ `any` at **the same positions** while negating the inner condition.
 
-Đừng đặt `courses` ở vòng ngoài vì như vậy sẽ đổi ý nghĩa của “mỗi sinh viên có một môn” sang “mỗi môn có một sinh viên”, vốn là yêu cầu khác.
+Do not put `courses` in the outer loop, as that changes the meaning from "every student has a course" to "every course has a student", which is a different requirement.
 
-### 10.2. Phủ định dạng tổng quát
+### 10.2. Generic Negation Form
 
 ~~~python
 from collections.abc import Callable, Iterable
@@ -678,112 +678,112 @@ print(a, not_a)     # True False
 assert a == (not not_a)
 ~~~
 
-Đoạn mã chỉ chứng minh sự tương ứng khi ta dùng những miền đã được duyệt chính xác; không thể dùng danh sách hữu hạn mẫu để kết luận một phát biểu trên **toàn bộ tập số nguyên** hay **toàn bộ số thực**. Ngoài ra, mọi lần đánh giá vị từ cần xác định, không gây ngoại lệ ngoài hợp đồng hoặc làm thay đổi trạng thái theo cách khiến các lần kiểm tra không còn tương đương.
+The code proves the correspondence only when iterating over the exact domains; a finite sample list cannot establish a statement over **all integers** or **all real numbers**. Also, every predicate evaluation must be deterministic, avoid unexpected exceptions, and not mutate state in ways that make checks non-equivalent.
 
-### 10.3. Vì sao `all([])` là True còn `any([])` là False?
+### 10.3. Why Is `all([])` True While `any([])` Is False?
 
 ~~~python
 print(all([]))   # True
 print(any([]))   # False
 ~~~
 
-Đúng như trường hợp miền rỗng trong logic: phát biểu phổ quát không có phản ví dụ; phát biểu tồn tại không có nhân chứng. Đây là lý do một bộ kiểm thử có thể vượt qua điều kiện “mọi kết quả đều đúng” khi **không hề chạy ca kiểm thử nào**. Muốn bảo đảm có kiểm thử thật, cần thêm điều kiện “số ca kiểm thử > 0” vào đặc tả.
+Just like the empty-domain case in logic: a universal statement has no counterexample; an existential statement has no witness. This is why a test suite can pass the check "all results passed" when **no test cases ran at all**. To ensure real tests ran, add the condition "number of test cases > 0" to the specification.
 
-## 11. Liên hệ với kiểm thử và chứng minh chương trình
+## 11. Connection to Testing and Program Verification
 
-### 11.1. Tính đúng đắn dưới dạng lượng từ
+### 11.1. Correctness in Quantified Form
 
-Một đặc tả cơ bản cho hàm `solve` có thể viết:
+A basic specification for a function `solve` can be written:
 
 \[
 \forall x\in I,\quad Valid(x)\Rightarrow Correct(x,solve(x)).
 \]
 
-Nếu miền \(I\) đã được định nghĩa chỉ chứa đầu vào hợp lệ, có thể viết ngắn:
+If domain \(I\) is already defined to contain only valid inputs, it shortens to:
 
 \[
 \forall x\in I,\quad Correct(x,solve(x)).
 \]
 
-Phủ định là:
+Its negation is:
 
 \[
 \exists x\in I,\quad \neg Correct(x,solve(x)).
 \]
 
-Nghĩa là có **một đầu vào hợp lệ** làm chương trình sai. Nếu tính đúng đắn còn yêu cầu chương trình phải **kết thúc**, vị từ `Correct` cần bao gồm cả điều kiện kết thúc; không thể tự động giả định `solve(x)` trả được kết quả với mọi \(x\).
+That means there is **a valid input** on which the program fails. If correctness also requires **termination**, the predicate `Correct` must include termination; one cannot automatically assume `solve(x)` returns a result for every \(x\).
 
-**Kết nối quan trọng:** một ca kiểm thử thất bại có thể cung cấp **phản ví dụ** đủ để bác bỏ phát biểu “đúng với mọi đầu vào hợp lệ”. Nhưng một triệu ca kiểm thử thành công vẫn chưa chứng minh phát biểu phổ quát trên miền vô hạn, trừ khi có thêm lập luận bao phủ toàn bộ miền hoặc chứng minh hình thức.
+**Key connection:** a failing test case provides a **counterexample** sufficient to refute "correct on all valid inputs". Yet a million passing test cases still do not prove a universal statement over an infinite domain, unless backed by an argument covering the entire domain or a formal proof.
 
-### 11.2. Phân biệt tồn tại lời giải với một lời giải dùng chung
+### 11.2. Distinguishing Existence of a Solution from a Single Shared Solution
 
-Bài toán phân công có thể cam kết:
+An assignment problem might guarantee:
 
 \[
 \forall t\in Tasks\ \exists w\in Workers,\ CanDo(w,t).
 \]
 
-Nghĩa là **mỗi tác vụ có ít nhất một người làm được**. Điều đó **không** khẳng định có một người làm được mọi tác vụ:
+This means **every task has at least one worker who can do it**. It does **not** assert that one worker can do every task:
 
 \[
 \exists w\in Workers\ \forall t\in Tasks,\ CanDo(w,t).
 \]
 
-Nếu viết thuật toán phân công với giả định thứ hai trong khi đặc tả chỉ bảo đảm điều thứ nhất, thuật toán có thể thất bại dù tất cả tác vụ đều có người phù hợp.
+If you write an assignment algorithm assuming the second while the specification guarantees only the first, the algorithm may fail even when every task has a capable worker.
 
-### 11.3. Chiến lược chứng minh theo loại lượng từ
+### 11.3. Proof Strategies by Quantifier Type
 
-| Mục tiêu cần chứng minh | Cách tiếp cận |
+| Goal to Prove | Approach |
 |---|---|
-| \(\forall x\,P(x)\) | Chọn \(x\) tùy ý rồi chứng minh \(P(x)\) |
-| \(\exists x\,P(x)\) | Đưa ra một \(x\) cụ thể và kiểm tra \(P(x)\) |
-| \(\forall x\exists y\,P(x,y)\) | Với \(x\) tùy ý, xây dựng \(y\) có thể phụ thuộc vào \(x\) |
-| \(\exists y\forall x\,P(x,y)\) | Đưa ra **một \(y\) cố định**, rồi chứng minh với mọi \(x\) |
-| \(\neg\forall x\,P(x)\) | Tìm một phản ví dụ \(x\) làm \(P(x)\) sai |
-| \(\neg\exists x\,P(x)\) | Chứng minh mọi \(x\) đều không thỏa \(P(x)\) |
+| \(\forall x\,P(x)\) | Pick arbitrary \(x\), then prove \(P(x)\) |
+| \(\exists x\,P(x)\) | Provide one concrete \(x\) and verify \(P(x)\) |
+| \(\forall x\exists y\,P(x,y)\) | For arbitrary \(x\), construct \(y\) possibly depending on \(x\) |
+| \(\exists y\forall x\,P(x,y)\) | Provide **one fixed \(y\)**, then prove for all \(x\) |
+| \(\neg\forall x\,P(x)\) | Find one counterexample \(x\) making \(P(x)\) false |
+| \(\neg\exists x\,P(x)\) | Prove no \(x\) satisfies \(P(x)\) |
 
-Ví dụ:
+Example:
 
 \[
 \forall n\in\mathbb{Z}\ \exists m\in\mathbb{Z},\quad m>n.
 \]
 
-Chứng minh: lấy \(n\) tùy ý, chọn \(m=n+1\). Phủ định là:
+Proof: take arbitrary \(n\), choose \(m=n+1\). Negation is:
 
 \[
 \exists n\in\mathbb{Z}\ \forall m\in\mathbb{Z},\quad m\le n,
 \]
 
-nghĩa là “tồn tại một số nguyên lớn nhất”. Nó sai; với bất kỳ \(n\), có số nguyên \(n+1\) lớn hơn.
+meaning "there exists a greatest integer". It is false; for any \(n\), there is a larger integer \(n+1\).
 
-**Cẩn thận:** Chọn một vài giá trị \(n=1,2,3\) rồi tìm \(m\) không phải chứng minh cho **mọi** số nguyên. Phải nêu một quy tắc chung như \(m=n+1\).
+**Caution:** Picking a few values \(n=1,2,3\) and finding \(m\) is not a proof for **all** integers. A general rule such as \(m=n+1\) must be given.
 
-## 12. Lượng từ trong SQL và truy vấn cơ sở dữ liệu
+## 12. Quantifiers in SQL and Database Queries
 
-SQL thường diễn đạt điều kiện tồn tại bằng `EXISTS` và không tồn tại bằng `NOT EXISTS`.
+SQL typically expresses existential conditions with `EXISTS` and non-existence with `NOT EXISTS`.
 
-Giả sử có hai bảng:
+Suppose there are two tables:
 
-- `students(student_id, name)`: tập sinh viên \(S\).
-- `enrollments(student_id, course_id)`: các lượt đăng ký môn học.
+- `students(student_id, name)`: set of students \(S\).
+- `enrollments(student_id, course_id)`: course enrollment records.
 
-Phát biểu cần kiểm tra:
+Statement to check:
 
 \[
 \forall s\in S\ \exists c,\ Enrolled(s,c).
 \]
 
-Nghĩa là “mọi sinh viên đều có ít nhất một bản ghi đăng ký môn”.
+Meaning "every student has at least one course enrollment record".
 
-### 12.1. Tìm phản ví dụ thay vì cố kiểm tra trực tiếp “mọi”
+### 12.1. Finding Counterexamples Instead of Checking "All" Directly
 
-Phủ định là:
+The negation is:
 
 \[
 \exists s\in S\ \forall c,\ \neg Enrolled(s,c),
 \]
 
-nghĩa là “có một sinh viên không đăng ký môn nào”. SQL tìm **tất cả** sinh viên vi phạm:
+meaning "there is a student not enrolled in any course". SQL finding **all** violating students:
 
 ~~~sql
 SELECT s.student_id, s.name
@@ -795,20 +795,20 @@ WHERE NOT EXISTS (
 );
 ~~~
 
-Nếu truy vấn không trả dòng nào, phát biểu “mọi sinh viên có ít nhất một đăng ký” **đúng trong dữ liệu được xét**, với điều kiện khóa/quan hệ được thiết kế hợp lệ. Nếu trả dòng, mỗi dòng là một **phản ví dụ**.
+If the query returns no rows, the statement "every student has at least one enrollment" is **true in the examined data**, assuming properly designed keys/relations. If it returns rows, each row is a **counterexample**.
 
-Đây chính là biến đổi:
+This is precisely the transformation:
 
 \[
 \neg\forall s\exists c\,Enrolled(s,c)
 \equiv \exists s\forall c\,\neg Enrolled(s,c).
 \]
 
-Khi bảng `students` rỗng, truy vấn trả rỗng; mệnh đề phổ quát là đúng theo nghĩa trên tập rỗng. Nếu nghiệp vụ bắt buộc có ít nhất một sinh viên, cần kiểm tra riêng.
+When `students` is empty, the query returns empty; the universal proposition is true in the empty-set sense. If business rules require at least one student, check separately.
 
-### 12.2. Một người học tất cả các môn
+### 12.2. Someone Enrolled in All Courses
 
-Giả sử thêm bảng `courses(course_id)`. Để tìm sinh viên học **mọi môn** trong bảng `courses`, có thể dùng hai lớp `NOT EXISTS`:
+Suppose we add a table `courses(course_id)`. To find students enrolled in **every course** in `courses`, we can use two nested `NOT EXISTS`:
 
 ~~~sql
 SELECT s.student_id
@@ -825,27 +825,27 @@ WHERE NOT EXISTS (
 );
 ~~~
 
-Cách đọc: “Chọn sinh viên \(s\) sao cho **không tồn tại** môn \(c\) mà **không tồn tại** bản ghi \(e\) chứng tỏ \(s\) học \(c\).” Đây là cách biểu diễn \(\exists s\forall c\,Enrolled(s,c)\) theo từng sinh viên được chọn.
+Reading: "Select student \(s\) such that **there does not exist** a course \(c\) for which **there does not exist** an enrollment \(e\) showing \(s\) takes \(c\)." This expresses \(\exists s\forall c\,Enrolled(s,c)\) for each selected student.
 
-Nếu bảng `courses` rỗng, **mọi sinh viên** đều thỏa “đã học tất cả môn trong bảng” theo logic trên tập rỗng. Cần cân nhắc liệu điều đó có phù hợp yêu cầu nghiệp vụ.
+If `courses` is empty, **every student** satisfies "enrolled in all courses in the table" under empty-set logic. Consider whether that aligns with business requirements.
 
-### 12.3. Khác biệt với logic hai giá trị
+### 12.3. Differences from Two-Valued Logic
 
-SQL có ngữ nghĩa `NULL` và ba giá trị logic: `TRUE`, `FALSE`, `UNKNOWN`. Vì vậy, phép đổi:
+SQL has `NULL` semantics and three truth values: `TRUE`, `FALSE`, `UNKNOWN`. Therefore, rewriting:
 
 ~~~sql
 NOT (x < 5)
 ~~~
 
-không tương đương với “`x >= 5` hoặc `x IS NULL`” ở tất cả các ngữ cảnh biểu thức; khi `x` là `NULL`, cả `NOT (x < 5)` và `x >= 5` đều cho `UNKNOWN` chứ không phải `TRUE`.
+is not equivalent to "`x >= 5` or `x IS NULL`" in all expression contexts; when `x` is `NULL`, both `NOT (x < 5)` and `x >= 5` yield `UNKNOWN` rather than `TRUE`.
 
-Ngoài ra, `NOT IN (subquery)` có thể có hành vi bất ngờ nếu tập con chứa `NULL`. Khi muốn mô tả “không tồn tại bản ghi thỏa điều kiện”, `NOT EXISTS` thường thể hiện ý định rõ hơn; các khóa liên kết nên có ràng buộc `NOT NULL`/khóa chính/khóa ngoại đúng thiết kế.
+Also, `NOT IN (subquery)` can behave unexpectedly if the subset contains `NULL`. When expressing "no record satisfies the condition", `NOT EXISTS` usually communicates intent more clearly; join keys should have proper `NOT NULL`/primary key/foreign key constraints.
 
-Tương tự, với các hệ quản trị khác nhau, cần phân biệt **truy vấn trên dữ liệu hiện có** với cam kết đúng trong mọi trạng thái cơ sở dữ liệu hoặc trong khi dữ liệu thay đổi đồng thời. Hợp đồng giao dịch và mức cô lập quyết định ảnh chụp dữ liệu được dùng để đánh giá phát biểu.
+Similarly, across different database systems, distinguish **a query on current data** from a guarantee holding across all database states or while data changes concurrently. Transaction contracts and isolation levels determine the data snapshot used to evaluate statements.
 
-## 13. Mở rộng: lượng từ trong định nghĩa giới hạn
+## 13. Extension: Quantifiers in the Definition of a Limit
 
-Một ví dụ nổi tiếng về thứ tự lượng từ trong toán học là định nghĩa giới hạn của hàm tại \(a\):
+A famous example of quantifier order in mathematics is the definition of the limit of a function at \(a\):
 
 \[
 \forall\varepsilon>0\ \exists\delta>0\
@@ -855,11 +855,11 @@ Một ví dụ nổi tiếng về thứ tự lượng từ trong toán học là
 \bigl(|f(x)-L|<\varepsilon\bigr).
 \]
 
-Đọc: “Với **mọi** mức sai số đầu ra \(\varepsilon>0\), ta chọn được **một** độ gần đầu vào \(\delta>0\), sao cho **mọi** \(x\) đủ gần \(a\) (và khác \(a\)) đều cho \(f(x)\) cách \(L\) ít hơn \(\varepsilon\).”
+Read: "For **every** output tolerance \(\varepsilon>0\), we can pick **an** input proximity \(\delta>0\) such that **every** \(x\) sufficiently close to \(a\) (and distinct from \(a\)) produces \(f(x)\) within \(\varepsilon\) of \(L\)."
 
-Ở đây \(\delta\) có thể phụ thuộc \(\varepsilon\), và lựa chọn đó phải hoạt động cho **mọi \(x\)** phù hợp.
+Here \(\delta\) can depend on \(\varepsilon\), and that choice must work for **all suitable \(x\)**.
 
-Phủ định đúng là:
+The exact negation is:
 
 \[
 \boxed{
@@ -871,51 +871,51 @@ Phủ định đúng là:
 }
 \]
 
-Diễn đạt: “Có một mức sai số đầu ra cố định \(\varepsilon\) mà với **mọi** khoảng gần đầu vào \(\delta\), ta vẫn tìm được **một** điểm \(x\) đủ gần \(a\) nhưng kết quả còn cách \(L\) ít nhất \(\varepsilon\).”
+Expressed: "There is a fixed output error \(\varepsilon\) such that for **every** input neighborhood \(\delta\), we can still find **a** point \(x\) close enough to \(a\) whose output remains at least \(\varepsilon\) away from \(L\)."
 
-Lập luận cần dùng cả ba thao tác: đổi \(\forall\varepsilon\) thành \(\exists\varepsilon\); đổi \(\exists\delta\) thành \(\forall\delta\); đổi \(\forall x\) thành \(\exists x\); rồi đổi \(\neg(A\Rightarrow B)\) thành \(A\land\neg B\).
+The derivation uses all three operations: flip \(\forall\varepsilon\) to \(\exists\varepsilon\); flip \(\exists\delta\) to \(\forall\delta\); flip \(\forall x\) to \(\exists x\); then change \(\neg(A\Rightarrow B)\) to \(A\land\neg B\).
 
-Nếu nhầm \(\forall\delta\exists x\) thành \(\exists x\forall\delta\), ta sẽ đòi **một điểm \(x\) cố định** nằm trong mọi khoảng \(0<|x-a|<\delta\), điều không thể xảy ra với một \(x\ne a\). Đây là ví dụ cho thấy **thứ tự lượng từ quyết định điều có thể phụ thuộc vào điều gì**.
+If we mistakenly swap \(\forall\delta\exists x\) into \(\exists x\forall\delta\), we would demand **one fixed point \(x\)** lying in every interval \(0<|x-a|<\delta\), which is impossible for any \(x\ne a\). This illustrates how **quantifier order determines what can depend on what**.
 
-## 14. Những lỗi hay gặp và cách sửa
+## 14. Common Mistakes and How to Fix Them
 
-| Lỗi | Minh họa sai | Cách sửa |
+| Mistake | Wrong Example | How to Fix |
 |---|---|---|
-| Phủ định “mọi” thành “mọi đều không” | \(\neg\forall xP(x)\) viết thành \(\forall x\neg P(x)\) | Dùng \(\exists x\neg P(x)\) |
-| Phủ định “tồn tại” thành “tồn tại không” | \(\neg\exists xP(x)\) viết thành \(\exists x\neg P(x)\) | Dùng \(\forall x\neg P(x)\) |
-| Đảo thứ tự khi đổi lượng từ | \(\neg\forall x\exists yP\) viết thành \(\forall y\exists x\neg P\) | Giữ thứ tự \(x,y\): \(\exists x\forall y\neg P\) |
-| Bỏ qua liên từ trong phạm vi | \(\neg(P\land Q)\) viết \(\neg P\land\neg Q\) | Dùng \(\neg P\lor\neg Q\) |
-| Phủ định kéo theo sai | \(\neg(P\Rightarrow Q)\) viết \(P\Rightarrow\neg Q\) | Dùng \(P\land\neg Q\) |
-| Diễn đạt miền con sai | “Mọi sinh viên…” viết \(\forall x(S(x)\land P(x))\) | Viết \(\forall x(S(x)\Rightarrow P(x))\) |
-| Bỏ qua tập rỗng | “Mọi ca kiểm thử đều đạt” bị coi là chứng minh đã chạy kiểm thử | Xác nhận tập kiểm thử không rỗng nếu cần |
-| Đồng nhất kiểm thử với chứng minh | Chạy nhiều ca đúng rồi kết luận \(\forall x\) | Dùng chứng minh hoặc kiểm tra hết miền hữu hạn |
-| Tin phép so sánh là logic hai giá trị trong mọi hệ thống | Phủ định bất đẳng thức với `NaN`/`NULL` như số thực chuẩn | Định nghĩa miền hữu hạn, null và kiểu dữ liệu rõ ràng |
+| Negating "all" as "all not" | \(\neg\forall xP(x)\) written as \(\forall x\neg P(x)\) | Use \(\exists x\neg P(x)\) |
+| Negating "exists" as "exists not" | \(\neg\exists xP(x)\) written as \(\exists x\neg P(x)\) | Use \(\forall x\neg P(x)\) |
+| Reordering when flipping quantifiers | \(\neg\forall x\exists yP\) written as \(\forall y\exists x\neg P\) | Keep \(x,y\) order: \(\exists x\forall y\neg P\) |
+| Ignoring connectives inside scope | \(\neg(P\land Q)\) written as \(\neg P\land\neg Q\) | Use \(\neg P\lor\neg Q\) |
+| Negating implication wrongly | \(\neg(P\Rightarrow Q)\) written as \(P\Rightarrow\neg Q\) | Use \(P\land\neg Q\) |
+| Misexpressing a subdomain | "Every student..." written \(\forall x(S(x)\land P(x))\) | Write \(\forall x(S(x)\Rightarrow P(x))\) |
+| Ignoring empty sets | "All tests passed" treated as proof tests ran | Confirm the test set is non-empty if needed |
+| Equating testing with proof | Running many passing cases then concluding \(\forall x\) | Use proof or exhaustive check on a finite domain |
+| Assuming comparisons are two-valued everywhere | Negating inequalities with `NaN`/`NULL` like standard reals | Define finite domain, null, and data types clearly |
 
-## 15. Bài luyện tập tự kiểm tra
+## 15. Self-Check Practice Exercises
 
-Hãy **tự viết công thức phủ định trước khi đọc lời giải**, đồng thời chỉ rõ miền xét và cách diễn đạt bằng tiếng Việt.
+**Write the negated formula yourself before reading the solution**, specifying the domain and plain-English phrasing.
 
-### Bài 1 — Phủ định cơ bản
+### Exercise 1 — Basic Negation
 
-Với \(n,m\in\mathbb{Z}\), cho:
+With \(n,m\in\mathbb{Z}\), given:
 
 \[
 A:\quad \forall n\in\mathbb{Z}\ \exists m\in\mathbb{Z},\ m>n.
 \]
 
-**Yêu cầu:** Viết \(\neg A\), cho biết \(A\) đúng hay sai và nêu lý do.
+**Task:** Write \(\neg A\), state whether \(A\) is true or false, and explain why.
 
-**Lời giải định hướng:**
+**Guided solution:**
 
 \[
 \neg A:\quad \exists n\in\mathbb{Z}\ \forall m\in\mathbb{Z},\ m\le n.
 \]
 
-Phủ định nói rằng “tồn tại **một số nguyên lớn nhất**”. Điều này sai. Phát biểu gốc \(A\) đúng vì với \(n\) tùy ý luôn có thể chọn \(m=n+1\). Chứng minh cần quy tắc \(m=n+1\), không chỉ thử vài số.
+The negation says "there exists **a greatest integer**". This is false. The original statement \(A\) is true because for arbitrary \(n\) one can always choose \(m=n+1\). A proof needs the rule \(m=n+1\), not just testing a few numbers.
 
-### Bài 2 — Phân biệt hai thứ tự
+### Exercise 2 — Distinguishing Two Orders
 
-Xét hai công thức trên tập số nguyên:
+Consider two formulas over the integers:
 
 \[
 A:\quad \forall x\exists y,\ x+y=0;
@@ -923,47 +923,47 @@ A:\quad \forall x\exists y,\ x+y=0;
 B:\quad \exists y\forall x,\ x+y=0.
 \]
 
-**Yêu cầu:** Đánh giá \(A,B\) và viết phủ định của \(B\).
+**Task:** Evaluate \(A,B\) and write the negation of \(B\).
 
-**Lời giải định hướng:** \(A\) đúng vì với mỗi \(x\), chọn \(y=-x\). \(B\) sai vì cùng một \(y\) không thỏa cho cả \(x=0\) và \(x=1\).
+**Guided solution:** \(A\) is true because for each \(x\), choose \(y=-x\). \(B\) is false because the same \(y\) cannot work for both \(x=0\) and \(x=1\).
 
 \[
 \neg B:\quad \forall y\in\mathbb{Z}\ \exists x\in\mathbb{Z},\ x+y\ne0.
 \]
 
-Với một \(y\) bất kỳ, chọn \(x=1-y\); khi đó \(x+y=1\ne0\). Chú ý phủ định này **giữ \(y\) trước \(x\)**, như thứ tự trong \(B\).
+For any \(y\), choose \(x=1-y\); then \(x+y=1\ne0\). Note that this negation **keeps \(y\) before \(x\)**, matching the order in \(B\).
 
-### Bài 3 — Phủ định hội trong nhiều lượng từ
+### Exercise 3 — Negating a Conjunction Inside Multiple Quantifiers
 
-Đặt \(E(s,c)\) là “sinh viên \(s\) đăng ký môn \(c\)” và \(P(s,c)\) là “sinh viên \(s\) đạt môn \(c\)”. Xét:
+Let \(E(s,c)\) be "student \(s\) enrolls in course \(c\)" and \(P(s,c)\) be "student \(s\) passes course \(c\)". Consider:
 
 \[
 A:\quad \forall s\in S\ \exists c\in C,\
 \bigl(E(s,c)\land P(s,c)\bigr).
 \]
 
-**Yêu cầu:** Viết phủ định bằng ký hiệu và tiếng Việt.
+**Task:** Write the negation in symbols and plain English.
 
-**Lời giải định hướng:**
+**Guided solution:**
 
 \[
 \neg A:\quad \exists s\in S\ \forall c\in C,\
 \bigl(\neg E(s,c)\lor\neg P(s,c)\bigr).
 \]
 
-Nghĩa là “có một sinh viên mà **không có môn nào vừa đăng ký vừa đạt**”. Với mỗi môn, sinh viên đó có thể không đăng ký, hoặc đăng ký nhưng không đạt. Không được viết \(\neg E\land\neg P\).
+This means "there is a student who **has no course that they both enrolled in and passed**". For each course, that student either did not enroll, or enrolled and did not pass. Do not write \(\neg E\land\neg P\).
 
-### Bài 4 — Một cam kết về API
+### Exercise 4 — An API Commitment
 
-Phát biểu:
+Statement:
 
-> Với mọi yêu cầu \(r\), nếu \(r\) hợp lệ thì tồn tại một phản hồi \(o\) thỏa đặc tả.
+> For every request \(r\), if \(r\) is valid then there exists a response \(o\) satisfying the specification.
 
-Ký hiệu \(V(r)\) là hợp lệ, \(C(r,o)\) là phản hồi \(o\) thỏa yêu cầu \(r\). Miền yêu cầu và phản hồi lần lượt là \(R,O\).
+Let \(V(r)\) be valid, and \(C(r,o)\) be response \(o\) satisfies request \(r\). The domains of requests and responses are \(R,O\), respectively.
 
-**Yêu cầu:** Viết công thức gốc và phủ định, tránh nhầm vị trí lượng từ tồn tại.
+**Task:** Write the original formula and its negation, avoiding misplacing the existential quantifier.
 
-**Lời giải định hướng:**
+**Guided solution:**
 
 \[
 A:\quad
@@ -977,30 +977,30 @@ A:\quad
 \bigl(V(r)\land\forall o\in O,\neg C(r,o)\bigr).
 \]
 
-Ta cần tìm **một yêu cầu hợp lệ** mà **không phản hồi nào** có thể đáp ứng đặc tả. Nếu chỉ tìm một yêu cầu không hợp lệ thì chưa bác bỏ được cam kết.
+We need to find **a valid request** for which **no response** can satisfy the specification. Finding only an invalid request does not refute the commitment.
 
-### Bài 5 — Mỗi máy có bộ giám sát
+### Exercise 5 — Every Machine Has a Monitor
 
-Có hai máy chủ \(s_1,s_2\) và hai bộ giám sát \(m_1,m_2\). \(m_1\) chỉ giám sát \(s_1\); \(m_2\) chỉ giám sát \(s_2\).
+There are two servers \(s_1,s_2\) and two monitors \(m_1,m_2\). \(m_1\) monitors only \(s_1\); \(m_2\) monitors only \(s_2\).
 
-**Yêu cầu:** Cho biết câu nào đúng:
+**Task:** State which sentence is true:
 
-1. Với mỗi máy chủ, tồn tại một bộ giám sát theo dõi nó.
-2. Có một bộ giám sát theo dõi mọi máy chủ.
+1. For every server, there exists a monitor observing it.
+2. There is one monitor observing every server.
 
-Sau đó phủ định câu thứ hai.
+Then negate the second sentence.
 
-**Lời giải định hướng:** Câu 1 là \(\forall s\exists m\,G(m,s)\), đúng: máy nào cũng có ít nhất một bộ giám sát. Câu 2 là \(\exists m\forall s\,G(m,s)\), sai: không bộ giám sát nào theo dõi cả hai máy. Phủ định câu 2:
+**Guided solution:** Sentence 1 is \(\forall s\exists m\,G(m,s)\), true: every server has at least one monitor. Sentence 2 is \(\exists m\forall s\,G(m,s)\), false: neither monitor observes both servers. Negation of sentence 2:
 
 \[
 \forall m\in M\ \exists s\in S,\ \neg G(m,s).
 \]
 
-Mỗi bộ giám sát bỏ sót một máy, nhưng **không cần cùng một máy bị bỏ sót**.
+Each monitor misses a server, though **it does not have to be the same missed server**.
 
-### Bài 6 — Tập rỗng và kiểm thử
+### Exercise 6 — Empty Set and Testing
 
-Cho `tests=[]` và đoạn mã:
+Given `tests=[]` and the snippet:
 
 ~~~python
 tests = []
@@ -1010,9 +1010,9 @@ some_passed = any(test.passed for test in tests)
 print(all_passed, some_passed)  # True False
 ~~~
 
-**Yêu cầu:** Giải thích tại sao không thể suy ra “bộ kiểm thử đã được thực hiện thành công”.
+**Task:** Explain why we cannot conclude "the test suite was executed successfully".
 
-**Lời giải định hướng:** `all_passed=True` chỉ nói không có phần tử nào trong `tests` vi phạm điều kiện, nhưng `tests` rỗng. Nếu yêu cầu nghiệp vụ là “đã chạy ít nhất một ca và tất cả đều đạt”, cần ghi rõ:
+**Guided solution:** `all_passed=True` says only that no element in `tests` violated the condition, yet `tests` is empty. If the business requirement is "at least one case ran and all passed", write explicitly:
 
 ~~~python
 has_tests_and_all_pass = bool(tests) and all(
@@ -1020,29 +1020,29 @@ has_tests_and_all_pass = bool(tests) and all(
 )
 ~~~
 
-Lượng từ phổ quát tự nó không bao gồm cam kết miền xét có phần tử.
+A universal quantifier by itself carries no commitment that the domain contains elements.
 
-### Bài 7 — Thử ba lượng từ
+### Exercise 7 — Trying Three Quantifiers
 
-Phủ định:
+Negate:
 
 \[
 \forall x\in X\ \exists y\in Y\ \forall z\in Z,\
 \bigl(P(x,y,z)\Rightarrow Q(x,y,z)\bigr).
 \]
 
-**Lời giải định hướng:**
+**Guided solution:**
 
 \[
 \exists x\in X\ \forall y\in Y\ \exists z\in Z,\
 \bigl(P(x,y,z)\land\neg Q(x,y,z)\bigr).
 \]
 
-Phải giữ nguyên **thứ tự \(x,y,z\)**, đổi các lượng từ theo thứ tự tương ứng, rồi phủ định kéo theo. Phát biểu mới nói có một \(x\) mà mọi lựa chọn \(y\) đều bị một trường hợp \(z\) phản bác.
+We must preserve **the order \(x,y,z\)**, flip the quantifiers in corresponding order, and then negate the implication. The new statement says there is an \(x\) for which every choice of \(y\) is refuted by some case \(z\).
 
-### Bài 8 — Định nghĩa giới hạn
+### Exercise 8 — Limit Definition
 
-Giả sử:
+Suppose:
 
 \[
 A:\quad
@@ -1051,9 +1051,9 @@ A:\quad
 (0<|x-a|<\delta)\Rightarrow(|f(x)-L|<\varepsilon).
 \]
 
-**Yêu cầu:** Phủ định \(A\) và chỉ ra vì sao không được đổi \(\forall\delta\,\exists x\) thành \(\exists x\,\forall\delta\).
+**Task:** Negate \(A\) and explain why \(\forall\delta\,\exists x\) cannot be swapped to \(\exists x\,\forall\delta\).
 
-**Lời giải định hướng:**
+**Guided solution:**
 
 \[
 \neg A:\quad
@@ -1061,20 +1061,20 @@ A:\quad
 (0<|x-a|<\delta)\land(|f(x)-L|\ge\varepsilon).
 \]
 
-Điểm \(x\) được phép thay đổi theo \(\delta\). Đòi một điểm \(x\ne a\) cố định nằm trong mọi khoảng quanh \(a\) là yêu cầu khác và không phản ánh phủ định chính xác.
+The point \(x\) is allowed to vary with \(\delta\). Demanding one fixed point \(x\ne a\) lying inside every interval around \(a\) is a different requirement and does not reflect the exact negation.
 
-### Bài 9 — “Duy nhất một” có nghĩa gì?
+### Exercise 9 — What Does "Unique One" Mean?
 
-“**Tồn tại duy nhất một** phần tử \(x\) thỏa \(P\)” thường ký hiệu \(\exists!x\,P(x)\). Có thể khai triển:
+"**There exists a unique** element \(x\) satisfying \(P\)" is often written \(\exists!x\,P(x)\). It can be expanded as:
 
 \[
 \exists x\,\Bigl(P(x)\land
 \forall y\,\bigl(P(y)\Rightarrow y=x\bigr)\Bigr).
 \]
 
-**Yêu cầu:** Diễn đạt phủ định bằng lời, không nhất thiết khai triển mọi lượng từ.
+**Task:** Express the negation in words without necessarily expanding every quantifier.
 
-**Lời giải định hướng:** Phủ định của “có đúng một” là “**không có phần tử nào**, hoặc **có ít nhất hai phần tử phân biệt** thỏa \(P\)”. Một cách viết:
+**Guided solution:** The negation of "there is exactly one" is "**there is no element, or there are at least two distinct elements** satisfying \(P\)". One way to write it:
 
 \[
 \neg\exists x\,P(x)\
@@ -1083,25 +1083,25 @@ A:\quad
 \bigl(x\ne y\land P(x)\land P(y)\bigr).
 \]
 
-Đừng nhầm “không đúng một” với “không có”. Phủ định phải bao gồm cả trường hợp **có từ hai nghiệm trở lên**.
+Do not confuse "not exactly one" with "none". The negation must include the case of **two or more solutions**.
 
-## 16. Tóm tắt và checklist
+## 16. Summary and Checklist
 
-Ba nguyên tắc quan trọng nhất:
+The three most important principles:
 
-1. **Phủ định \(\forall\) thành \(\exists\), phủ định \(\exists\) thành \(\forall\)**; tiếp tục đưa dấu phủ định tới tận vị từ.
-2. **Không đảo thứ tự lượng từ khác loại.** Việc chọn một nhân chứng trước hay sau khi biết biến khác làm thay đổi điều kiện cần chứng minh.
-3. **Diễn đạt phản ví dụ chính xác:** để bác bỏ \(\forall x\), hãy tìm một \(x\) sai; để bác bỏ \(\exists x\), hãy chứng minh không có \(x\) nào đúng.
+1. **Negating \(\forall\) gives \(\exists\), negating \(\exists\) gives \(\forall\)**; continue pushing the negation all the way down to atomic predicates.
+2. **Never swap the order of quantifiers of different kinds.** Choosing a witness before versus after knowing another variable changes what must be proven.
+3. **State counterexamples accurately:** to refute \(\forall x\), find one \(x\) that fails; to refute \(\exists x\), prove no \(x\) succeeds.
 
-Khi gặp công thức phức tạp, hãy dùng checklist:
+When facing a complex formula, use this checklist:
 
-- [ ] Đã xác định miền của tất cả biến, bao gồm trường hợp miền rỗng?
-- [ ] Đã đánh dấu phạm vi và thứ tự lượng từ trong phát biểu gốc?
-- [ ] Đã đổi đúng \(\forall\leftrightarrow\exists\) khi đẩy phủ định vào?
-- [ ] Đã giữ nguyên thứ tự và phụ thuộc của các biến?
-- [ ] Đã xử lý đúng De Morgan, kéo theo và các bất đẳng thức?
-- [ ] Đã dịch lại câu phủ định sang tiếng Việt để tránh nhầm “không phải tất cả” với “tất cả đều không”?
-- [ ] Đã kiểm tra bằng một ví dụ hữu hạn nhỏ hoặc một nhân chứng/phản ví dụ?
-- [ ] Nếu dùng trong Python, SQL hay dữ liệu thực tế, đã xét `NULL`, `NaN` và điều kiện thực thi thích hợp?
+- [ ] Have I specified the domains of all variables, including the empty-domain case?
+- [ ] Have I marked the scope and order of quantifiers in the original statement?
+- [ ] Did I flip \(\forall\leftrightarrow\exists\) accurately when pushing negation inward?
+- [ ] Did I preserve the order and dependencies of variables?
+- [ ] Did I handle De Morgan's laws, implications, and inequalities correctly?
+- [ ] Did I translate the negated sentence back into plain language to avoid confusing "not all" with "all not"?
+- [ ] Did I test with a small finite example or a witness/counterexample?
+- [ ] If used in Python, SQL, or real data, did I account for `NULL`, `NaN`, and execution conditions?
 
-Thành thạo phủ định lượng từ giúp ta viết yêu cầu chương trình chặt chẽ, suy luận đúng về tính tổng quát, thiết kế bộ kiểm thử biết tìm phản ví dụ và dịch các cam kết nghiệp vụ thành thuật toán hay truy vấn có thể kiểm chứng. Khi mô hình hóa hệ thống thực tế, việc hiểu **ai được lựa chọn trước** thường quan trọng ngang với việc hiểu **được chọn giá trị gì**.
+Mastering quantifier negation helps write tight program requirements, reason accurately about generality, design test suites that find counterexamples, and translate business commitments into verifiable algorithms or queries. When modeling real systems, understanding **who gets chosen first** is often just as important as understanding **what value gets chosen**.

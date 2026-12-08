@@ -1,1367 +1,1367 @@
-# Chuyển đổi Agile: Điều chỉnh cơ chế giao việc, đánh giá và phân bổ nguồn lực
+# Agile Transformation: Adjusting Task Assignment, Evaluation, and Resource Allocation Mechanisms
 
-Một công ty phát triển nền tảng đăng ký workshop tuyên bố đã chuyển sang Agile: các nhóm có bảng Kanban, họp Daily Scrum và làm việc theo Sprint hai tuần. Thế nhưng trưởng bộ phận vẫn phân task trực tiếp cho từng lập trình viên vào đầu tuần, mỗi người đồng thời phục vụ ba dự án; KPI cá nhân thưởng theo số ticket và story points; Product Owner không được đổi thứ tự Product Backlog nếu chưa qua ba cấp quản lý. Khi có lỗi production, người đang làm Sprint Goal bị kéo sang xử lý sự cố nhưng cam kết ban đầu không thay đổi. Cuối Sprint, nhiều ticket được đóng, song tính năng xác nhận chỗ vẫn chưa đạt Definition of Done.
+A company building a workshop registration platform declares it has transitioned to Agile: teams have Kanban boards, hold Daily Scrums, and work in two-week Sprints. Yet department heads still assign tasks directly to individual Developers at the start of the week, with each person serving three projects simultaneously; individual KPIs reward ticket counts and story points; the Product Owner cannot reorder the Product Backlog without clearing three management levels. When a production bug hits, people working on the Sprint Goal are pulled to fix incidents while original commitments remain unchanged. At Sprint end, many tickets are closed, yet the seat-confirmation feature still fails the Definition of Done.
 
-Vấn đề không nằm ở tên cuộc họp. **Cơ chế giao việc, cách đánh giá và cách phân bổ nguồn lực đang gửi những tín hiệu mâu thuẫn với mục tiêu Agile.** Công việc bị đẩy vào nhiều hơn khả năng hoàn tất; chỉ tiêu cá nhân khuyến khích tối đa hóa số task thay vì cộng tác để tạo Increment; đội hình bị xáo trộn làm thời gian chờ và chi phí chuyển ngữ cảnh tăng.
+The problem does not lie in meeting names. **Task assignment, evaluation, and resource allocation mechanisms are sending signals that clash with Agile goals.** More work is pushed in than can finish; individual targets reward maximizing task counts over collaborating to build Increments; reshuffling teams inflates wait times and context-switching costs.
 
-Ngược lại, thay toàn bộ cơ chế bằng khẩu hiệu “tự quản” cũng không đủ. Tổ chức vẫn phải chọn đầu tư, bảo vệ chất lượng, thực hiện nghĩa vụ nhân sự, đáp ứng ràng buộc tài chính/pháp lý và xử lý ưu tiên khẩn. Một chuyển đổi đáng tin là **thiết kế lại những quyết định hằng ngày**: ai xác định giá trị, ai lựa chọn công việc và cách thực hiện, khi nào được bắt đầu một item mới, đánh giá kết quả bằng bằng chứng nào, nguồn lực ổn định được tài trợ cho mục tiêu nào và cách điều chỉnh khi nhu cầu thay đổi.
+Conversely, replacing every mechanism with a slogan of “self-management” is not enough either. Organizations still must choose investments, protect quality, fulfill HR duties, meet financial/legal constraints, and handle urgent priorities. A credible transformation **redesigns daily decisions**: who defines value, who selects work and how to execute it, when a new item may start, what evidence evaluates outcomes, which goals receive stable capacity funding, and how to adjust when needs change.
 
-Bài thuộc chương **Chuyển đổi Agile**, mô-đun **AGILE_DEVELOPMENT**. Mục tiêu của mô-đun là hiểu giá trị, nguyên tắc Agile trong phát triển thích ứng qua phản hồi sớm và bàn giao sản phẩm tăng dần; thực hành user story, backlog, Scrum, Kanban, XP và số đo dòng công việc để phối hợp phù hợp. Bài này tập trung vào **điều chỉnh cơ chế giao việc, đánh giá và phân bổ nguồn lực** sao cho các cơ chế không tự triệt tiêu khả năng giao giá trị và học từ phản hồi.
+This lesson belongs to the **Agile Transformation** chapter of the **AGILE_DEVELOPMENT** module. The module's goal is understanding Agile values and principles for adaptive development via early feedback and incremental product delivery; practicing user stories, backlogs, Scrum, Kanban, XP, and workflow metrics for effective coordination. This lesson focuses on **adjusting task assignment, evaluation, and resource allocation** so mechanisms stop undermining value delivery and learning from feedback.
 
-Tất cả số liệu doanh nghiệp, ngân sách, tên nhóm, thời hạn và biểu mẫu trong bài là **tình huống giả định để học**. Không có tỷ lệ phân bổ ngân sách, mô hình thưởng hay chu kỳ đánh giá nào đúng cho mọi tổ chức. Những thay đổi liên quan hợp đồng lao động, quyền riêng tư, phân biệt đối xử, công đoàn hoặc thù lao phải được xem xét theo chính sách và pháp luật áp dụng; các ví dụ không thay thế tư vấn nhân sự/pháp lý.
+All company figures, budgets, team names, timelines, and templates here are **hypothetical scenarios for learning**. No single budget split, bonus model, or review cycle fits every organization. Changes touching employment contracts, privacy, non-discrimination, unions, or compensation must undergo review under applicable policies and laws; examples do not replace HR or legal counsel.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao cơ chế giao việc, đánh giá và tài trợ năng lực cần nhất quán với **giá trị, chất lượng, dòng công việc và cải tiến liên tục**.
-2. Phân biệt **push assignment** (đẩy việc), **pull system** (kéo việc theo năng lực/chính sách), tự quản trong phạm vi trách nhiệm và sự buông lỏng quản trị.
-3. Thiết kế chính sách chọn và bắt đầu công việc từ Product Backlog/Ready, WIP limit, handling of expedite và công việc ngoài kế hoạch.
-4. Phân biệt vai trò **Product Owner, Developers, Scrum Master, lãnh đạo, HR, finance và các bên kiểm soát rủi ro** trong các quyết định.
-5. Nhận biết KPI tạo hành vi sai khi thưởng theo **số task, giờ bận, story points hoặc velocity cá nhân**.
-6. Thiết kế bộ đánh giá kết hợp **outcome người dùng, chất lượng, flow, học hỏi và đóng góp cộng tác**, không lấy một thước đo làm phán quyết cá nhân.
-7. Phân biệt đánh giá **hệ thống/nhóm** và đánh giá **phát triển năng lực nhân sự**, bao gồm công bằng, quyền riêng tư và giới hạn dữ liệu.
-8. Giải thích lợi ích và đánh đổi của **nhóm sản phẩm ổn định**, funding theo sản phẩm/dòng giá trị, cấp người ngắn hạn và tài trợ dự án theo mốc.
-9. Lập mô hình **capacity hữu dụng**, phân bổ cho phát triển sản phẩm, vận hành, công việc bắt buộc và dự phòng với giả định minh bạch.
-10. Điều chỉnh portfolio và quyền quyết định khi ngân sách, nhu cầu hoặc bằng chứng sản phẩm thay đổi.
-11. Thiết kế một **lộ trình chuyển đổi tăng dần** với baseline, thử nghiệm, guardrails, mốc xem lại và cơ chế phản hồi.
-12. Phân tích tình huống workshop, tính toán các ví dụ và xây một đề xuất thực thi trong nhóm.
+1. Explain why task assignment, evaluation, and capacity funding must align with **value, quality, workflow, and continuous improvement**.
+2. Distinguish **push assignment**, **pull systems** (pulling by capacity/policy), accountable self-management, and abandoned governance.
+3. Design policies for selecting and starting work from the Product Backlog/Ready queue, WIP limits, expedite handling, and unplanned work.
+4. Separate roles of **Product Owner, Developers, Scrum Master, leadership, HR, finance, and risk controls** across decisions.
+5. Spot KPIs creating perverse behavior when rewarding **task counts, busy hours, story points, or individual velocity**.
+6. Design evaluation combining **user outcomes, quality, flow, learning, and collaborative contributions**, never reducing individuals to one metric.
+7. Separate **system/team evaluation** from **individual staff capability development**, covering fairness, privacy, and data boundaries.
+8. Explain benefits and trade-offs of **stable product teams**, product/value-stream funding, short-term staffing, and milestone project funding.
+9. Model **usable capacity**, allocating for product development, operations, mandatory obligations, and buffers with transparent assumptions.
+10. Adapt portfolios and decision rights when budgets, demand, or product evidence change.
+11. Design an **incremental transformation roadmap** with baselines, experiments, guardrails, review dates, and feedback loops.
+12. Analyze workshop cases, calculate examples, and craft an actionable team proposal.
 
-## 2. Ba cơ chế tạo thành một hệ thống hành vi
+## 2. Three Mechanisms Form One Behavioral System
 
-### 2.1. Giao việc quyết định điều gì được bắt đầu
+### 2.1. Task Assignment Governs What Starts
 
-Cơ chế giao việc trả lời:
-- Ai có quyền xác định mục tiêu và thứ tự ưu tiên?
-- Công việc đi vào hệ thống từ đâu?
-- Khi nào một người hoặc nhóm được kéo item mới?
-- Ai điều chỉnh kế hoạch khi phát hiện thông tin mới?
-- Công việc khẩn và phụ thuộc bên ngoài được xử lý ra sao?
-- Ai chịu trách nhiệm đảm bảo một lát cắt hoàn tất đạt Definition of Done?
+Task assignment answers:
+- Who holds authority to set goals and priority order?
+- Where does work enter the system?
+- When can a person or team pull a new item?
+- Who adjusts plans when new facts arrive?
+- How are urgent work and external dependencies handled?
+- Who is accountable for ensuring a slice meets the Definition of Done?
 
-### 2.2. Đánh giá quyết định điều gì được xem là thành công
+### 2.2. Evaluation Governs What Counts as Success
 
-Cơ chế đánh giá trả lời:
-- Tổ chức đo **sản lượng đầu ra** hay **kết quả đối với người dùng**?
-- Chất lượng và tác động lâu dài được bảo vệ thế nào?
-- Các đóng góp khó đếm như hỗ trợ, review, mentoring, giảm sự cố có được ghi nhận?
-- Một kết quả không đạt giả thuyết nhưng giúp học và tránh đầu tư sai có được xem xét công bằng?
-- Đánh giá để **cải thiện hệ thống** hay để giám sát từng người?
-- Việc phát triển nghề nghiệp, thù lao và phản hồi cá nhân được thực hiện thế nào mà không làm méo flow metrics?
+Evaluation answers:
+- Does the organization measure **output volume** or **user outcomes**?
+- How are quality and long-term impact protected?
+- Are hard-to-count contributions—support, reviews, mentoring, incident prevention—recognized?
+- Is a disproven hypothesis that saved wasted investment judged fairly?
+- Is evaluation used to **improve the system** or surveil individuals?
+- How are career growth, pay, and individual feedback handled without distorting flow metrics?
 
-### 2.3. Phân bổ nguồn lực quyết định điều gì khả thi
+### 2.3. Resource Allocation Governs What Is Possible
 
-Cơ chế phân bổ nguồn lực trả lời:
-- Bao nhiêu **năng lực ổn định** được tài trợ cho một sản phẩm hoặc dòng giá trị?
-- Những chuyên gia dùng chung phục vụ bằng cách nào để tránh nút thắt?
-- Khi thay đổi ưu tiên, điều chỉnh **mục tiêu và backlog** hay thường xuyên chuyển người giữa các nhóm?
-- Có chỗ cho bảo trì, bảo mật, vận hành, nợ kỹ thuật và sự cố không?
-- Ngân sách được xem lại dựa trên bằng chứng ở những mốc nào?
-- Chi phí chuyển đổi, onboarding và mất kiến thức hệ thống được tính ra sao?
+Resource allocation answers:
+- How much **stable capacity** is funded for a product or value stream?
+- How do shared specialists serve teams without becoming bottlenecks?
+- When priorities shift, do we adjust **goals and backlogs** or constantly shuffle people across teams?
+- Is capacity reserved for maintenance, security, operations, tech debt, and incidents?
+- At which milestones are budgets reviewed on evidence?
+- How are switching, onboarding, and lost-system-knowledge costs accounted for?
 
-### 2.4. Một vòng phản hồi sai lệch
+### 2.4. A Dysfunctional Feedback Loop
 
 ~~~mermaid
 flowchart TD
-    A[Quản lý đẩy nhiều task cho từng người] --> B[WIP và chuyển ngữ cảnh tăng]
-    B --> C[Cycle time dài, review và test dồn]
-    C --> D[Không đạt mốc giao giá trị]
-    D --> E[Đánh giá kém theo số task/đúng hạn cục bộ]
-    E --> F[Khuyến khích đóng task nhỏ, bỏ hỗ trợ]
-    F --> G[Tích hợp và chất lượng suy giảm]
+    A[Managers push multiple tasks to individuals] --> B[WIP and context switching climb]
+    B --> C[Long cycle times, review and test queues pile up]
+    C --> D[Value milestones missed]
+    D --> E[Poor ratings based on local task counts/dates]
+    E --> F[Incentivizes closing tiny tasks, skipping collaboration]
+    F --> G[Integration and quality degrade]
     G --> D
-    D --> H[Chuyển người giữa dự án để chữa cháy]
+    D --> H[People shifted between projects to firefight]
     H --> B
 ~~~
 
-Đây là một **vòng lặp có thể xảy ra**, không phải kết luận mọi tổ chức đều vận hành như vậy. Muốn sửa nó, chỉ đổi Daily Scrum thành một định dạng khác không đủ; phải xem lại những **tín hiệu, quyền hạn và luồng đầu tư** đằng sau hành vi.
+This depicts a **plausible recurring loop**, not a claim every company runs this way. Fixing it takes more than changing Daily Scrum format; inspect the **signals, decision rights, and funding streams** driving behavior.
 
-### 2.5. Một vòng phối hợp phù hợp hơn
+### 2.5. A Sounder Coordination Loop
 
 ~~~mermaid
 flowchart TD
-    A[Product Goal và nhu cầu khách hàng] --> B[Product Backlog minh bạch, một trật tự]
-    B --> C[Nhóm có năng lực ổn định kéo việc phù hợp WIP]
-    C --> D[Increment đạt Definition of Done]
-    D --> E[Phát hành và kiểm tra phản hồi]
-    E --> F[Outcome, quality, flow, learning]
-    F --> G[Thích ứng backlog, chính sách và đầu tư]
+    A[Product Goal and customer needs] --> B[Transparent, single-ordered Product Backlog]
+    B --> C[Stable-capacity team pulls work within WIP]
+    C --> D[Increment meets Definition of Done]
+    D --> E[Release and inspect feedback]
+    E --> F[Outcomes, quality, flow, learning]
+    F --> G[Adapt backlog, policies, and funding]
     G --> B
-    G --> H[Phát triển năng lực và gỡ trở ngại tổ chức]
+    G --> H[Build capability and clear org impediments]
     H --> C
 ~~~
 
-Đánh giá và tài trợ ở đây **không biến mất**; chúng giúp nhóm có điều kiện và trách nhiệm để làm việc có ích.
+Here, evaluation and funding **do not disappear**; they give teams conditions and accountability to do meaningful work.
 
-## 3. Chẩn đoán trạng thái hiện tại trước khi thay cơ chế
+## 3. Diagnosing Current State Before Changing Mechanisms
 
-Một thay đổi cơ cấu lớn dựa trên cảm giác có thể tạo thêm thủ tục và mất lòng tin. Hãy quan sát **quyết định và dòng công việc thực**, không chỉ khảo sát “chúng ta có Agile không?”.
+Major structural shifts driven by gut feel breed red tape and distrust. Observe **real decisions and actual workflow**, rather than running “are we Agile yet?” surveys.
 
-### 3.1. Bản đồ hiện trạng
+### 3.1. Current-State Mapping
 
-Với một user story gần đây, truy vết:
-1. Yêu cầu xuất phát từ đâu? Ai xác nhận nhu cầu người dùng?
-2. Ai sắp thứ tự trong backlog? Có bao nhiêu danh sách ưu tiên song song?
-3. Ai chỉ định từng người thực hiện? Nhóm có thể tự chọn cách phối hợp không?
-4. Item bắt đầu khi nào? Có bao nhiêu item đã mở đồng thời?
-5. Bao nhiêu lần chờ review, môi trường, quyết định, phê duyệt?
-6. Khi bị gián đoạn, ai cập nhật dự báo và điều gì được ngừng?
-7. Khi nào item đạt DoD? Có thêm một hàng chờ phát hành khác không?
-8. Người dùng đã nhận giá trị và phản hồi gì?
-9. Ai được đánh giá cao/thấp trong chuỗi này và dựa trên tín hiệu nào?
-10. Việc này được tài trợ bằng nguồn nào, có ngắt vì dự án khác không?
+Trace one recent user story:
+1. Where did the request originate? Who verified the user need?
+2. Who ordered the backlog? How many parallel priority lists exist?
+3. Who assigned individual execution? Can the team organize coordination itself?
+4. When did the item start? How many items were open concurrently?
+5. How many waits hit review, environments, decisions, or approvals?
+6. When interrupted, who updated forecasts and what was paused?
+7. When did it meet DoD? Was there another release queue afterward?
+8. What value and feedback did users experience?
+9. Who was rated high/low across this chain and on what signals?
+10. Which funding stream paid for it; was it interrupted for another project?
 
-### 3.2. Ba mẫu bất nhất thường gặp
+### 3.2. Three Common Mismatches
 
-| Mục tiêu được tuyên bố | Cơ chế thực tế trái chiều | Hành vi có thể xuất hiện |
+| Stated goal | Contradictory actual mechanism | Resulting behavior |
 | --- | --- | --- |
-| “Tập trung vào Sprint Goal” | Trưởng phòng giao việc ngoài Sprint trực tiếp cho từng người | Sprint Goal mất ý nghĩa, kế hoạch thay mà không minh bạch |
-| “Hợp tác đa chức năng” | KPI cá nhân dựa số ticket đóng; hỗ trợ đồng nghiệp không được ghi nhận | Người ta ưu tiên task dễ, né review/test chung |
-| “Giao phần mềm liên tục” | Các nhóm chỉ được cấp người theo dự án ba tuần, đội hình đổi liên tục | Onboarding và handoff lặp lại, CI và ownership yếu |
-| “Phản hồi sớm” | Mọi phát hành nhỏ phải qua nhiều cấp duyệt giống thay đổi dữ liệu lớn | Trễ cơ hội học, backlog tích tụ |
-| “Chất lượng quan trọng” | Thưởng chỉ theo đúng hạn, không theo lỗi hoặc khả năng phục hồi | Đẩy lỗi sang QA/production, giảm test |
-| “Tự chủ nhóm” | Quản lý chỉ định mọi việc và mọi giải pháp kỹ thuật | Nhóm không thể thích ứng với bằng chứng mới |
+| “Focus on the Sprint Goal” | Department heads assign off-Sprint work directly to individuals | Sprint Goal loses meaning; plans shift invisibly |
+| “Cross-functional teamwork” | Individual KPIs count closed tickets; helping peers gets zero credit | People grab easy tickets, avoid shared reviews/tests |
+| “Ship software continuously” | People staffed on three-week projects; teams reshuffle nonstop | Repeated onboarding/handoffs; weak CI and ownership |
+| “Fast feedback” | Minor edits cross the same multi-tier approvals as big data shifts | Late learning, piling backlogs |
+| “Quality matters” | Bonuses reward hitting dates regardless of defects or recoverability | Defects pushed to QA/production; tests skipped |
+| “Team autonomy” | Managers dictate every task and technical design | Teams cannot adapt to new evidence |
 
-Không nên tự kết luận rằng một chỉ tiêu **luôn** gây các hành vi ấy. Đây là giả thuyết cần xem dữ liệu, quan sát và trao đổi an toàn với những người thực hiện.
+Never assume a KPI **always** triggers these behaviors. Treat them as hypotheses to test with data, observation, and safe talks with practitioners.
 
-### 3.3. Baseline tối thiểu trước thay đổi
+### 3.3. Minimal Pre-Change Baseline
 
-| Góc nhìn | Dữ liệu có thể thu | Câu hỏi |
+| Lens | Data to gather | Question |
 | --- | --- | --- |
-| **Giá trị** | Tỷ lệ hoàn thành tác vụ, phản hồi người dùng, mục tiêu sản phẩm | Người dùng thực sự được lợi chưa? |
-| **Flow** | Throughput, cycle time distribution, WIP, work item age | Việc đi qua hệ thống thế nào? |
-| **Chất lượng** | Lỗi nghiêm trọng, lỗi thoát ra production, rework, recovery | Có đánh đổi chất lượng để nhanh hơn không? |
-| **Ưu tiên** | Số lần đổi thứ tự và nguồn yêu cầu ngoài luồng | Có bao nhiêu luồng điều hành song song? |
-| **Năng lực** | Chuyển người giữa dự án, thời gian onboarding, shared dependency | Năng lực có ổn định không? |
-| **Cơ chế đánh giá** | Mục tiêu thưởng/ghi nhận thực tế và hành vi phát sinh | Tín hiệu khuyến khích có hợp mục đích? |
-| **Quyết định** | Số tầng duyệt, thời gian chờ, nguyên nhân block | Đâu là kiểm soát tạo giá trị, đâu là chờ? |
+| **Value** | Task completion rates, user feedback, product goals | Are users actually better off? |
+| **Flow** | Throughput, cycle time distribution, WIP, work item age | How does work move through the system? |
+| **Quality** | Severe defects, production escapes, rework, recovery | Is quality traded off for speed? |
+| **Prioritization** | Priority-churn frequency and off-channel requests | How many competing steering streams exist? |
+| **Capacity** | Cross-project staffing churn, onboarding times, shared bottlenecks | Is capacity stable? |
+| **Evaluation** | Real bonus/recognition criteria and resulting behaviors | Do incentives fit goals? |
+| **Decisions** | Approval tiers, wait times, blocker causes | Which controls add value vs. pure delay? |
 
-Nhớ bảo vệ dữ liệu cá nhân và không gắn tên người để suy diễn năng suất. **Mục tiêu của baseline là cải tiến hệ thống**, không tìm người chịu lỗi.
+Protect personal data and never attach individual names to infer productivity. **Baselines serve system improvement**, not finding scapegoats.
 
-## 4. Cơ chế giao việc: từ “đẩy task cho người” sang “kéo việc để hoàn tất”
+## 4. Assignment Mechanisms: From “Pushing Tasks to People” to “Pulling Work to Finish”
 
-### 4.1. Push và pull khác nhau ở thời điểm bắt đầu
+### 4.1. Push and Pull Differ at When Work Starts
 
-**Push assignment**: người điều phối giao trước nhiều task cho mỗi cá nhân bất kể WIP hiện có. Ví dụ “A làm ba UI tickets, B làm bốn API tickets, C làm hai bug”. Hệ thống dễ tạo nhiều item mở cùng lúc và người nhận bị kỳ vọng xử lý tất cả song song.
+**Push assignment:** coordinators assign multiple tasks upfront per person regardless of active WIP: e.g., “A takes three UI tickets, B takes four API tickets, C takes two bugs.” Open work piles up while people juggle everything in parallel.
 
-**Pull system**: công việc có thứ tự và điều kiện sẵn sàng rõ; khi có năng lực, người/nhóm **kéo item theo chính sách WIP và mục tiêu chung**, tập trung hoàn tất trước khi mở thêm. Pull không có nghĩa muốn chọn bất kỳ việc nào theo sở thích.
+**Pull system:** work has clear ordering and readiness criteria; as capacity opens, individuals/teams **pull items per WIP policy and shared goals**, finishing before starting more. Pull does not mean picking random tasks on whim.
 
-| Quyết định | Push thường gặp | Pull có chính sách |
+| Decision | Typical push | Policy-driven pull |
 | --- | --- | --- |
-| Item nào được ưu tiên? | Nhiều quản lý cùng đẩy việc | Product Backlog/priority minh bạch |
-| Bắt đầu lúc nào? | Ngay khi được giao, dù đã bận | Khi có capacity và đáp ứng điều kiện pull |
-| WIP | Dễ tăng theo số người và đầu việc | Giới hạn theo trạng thái/luồng phù hợp |
-| Blocker | Người thực hiện tự xoay xở | Nhóm hỗ trợ giải chặn theo chính sách |
-| Hoàn tất | Có thể tối ưu task của người | Tập trung Increment/đầu ra thực sự Done |
-| Đổi ưu tiên | Cử thêm người hoặc task bất ngờ | Minh bạch trade-off, tái hoạch định có trách nhiệm |
+| Which item goes first? | Multiple managers push tasks | Transparent Product Backlog / priority |
+| When does it start? | Immediately when assigned, even if overloaded | When capacity frees and pull rules hold |
+| WIP | Grows with headcount and requests | Capped at suitable workflow stages |
+| Blockers | Individual scrambles alone | Team swarms to unblock per policy |
+| Completion | Optimizes individual task closure | Focuses on Increments truly meeting Done |
+| Priority shift | Assign extra people or surprise tasks | Transparent trade-offs; responsible replanning |
 
-### 4.2. Pull không phải bỏ vai trò lãnh đạo
+### 4.2. Pull Does Not Abandon Leadership
 
-Lãnh đạo/nhóm vẫn cần:
-- Product Goal và tiêu chí giá trị.
-- Danh sách công việc được sắp thứ tự.
-- Điều kiện Ready/Started/Finished.
-- Quyền ra quyết định, người xử lý blocker.
-- Giới hạn WIP và chính sách expedite.
-- Guardrails chất lượng, bảo mật, vận hành.
-- Cơ chế đánh giá kết quả và cải tiến.
+Leaders/teams still need:
+- Product Goal and value criteria.
+- Ordered list of work.
+- Explicit Ready/Started/Finished rules.
+- Decision authority and blocker owners.
+- WIP limits and expedite rules.
+- Quality, security, and operational guardrails.
+- Outcome inspection and improvement loops.
 
-Nếu chỉ nói “mọi người cứ tự chọn việc” trong khi có 100 PBI không rõ mục tiêu, đó **không phải một cơ chế phối hợp đủ trưởng thành**.
+Saying “everyone just pick whatever” across 100 fuzzy PBIs **is not a mature coordination system**.
 
-### 4.3. Ví dụ bảng công việc đăng ký workshop
+### 4.3. Workshop Registration Board Example
 
 ~~~text
 Intake --> Ready --> Doing --> Review --> Verify --> Done
                       ^ STARTED                     ^ FINISHED
 
-Quy ước minh họa:
-- Intake: yêu cầu mới, chưa cam kết.
-- Ready: được ưu tiên và đủ thông tin để kéo.
-- Doing: công việc đang được thực hiện.
-- Review/Verify: công việc vẫn thuộc WIP.
-- Done: đạt Definition of Done đã thống nhất.
+Illustrative conventions:
+- Intake: new requests, uncommitted.
+- Ready: prioritized with enough info to pull.
+- Doing: work actively underway.
+- Review/Verify: still counts toward WIP.
+- Done: meets agreed Definition of Done.
 ~~~
 
-Giả sử một nhóm thử giới hạn:
-- Doing ≤ 3 item.
-- Review ≤ 2 item.
-- Tổng WIP từ Started đến Finished ≤ 5 item.
+Suppose a team tests capping:
+- Doing ≤ 3 items.
+- Review ≤ 2 items.
+- Total WIP from Started to Finished ≤ 5 items.
 
-Đây là **ngưỡng giả định để thử**, không phải công thức tính từ số thành viên. Nếu Review đầy, chính sách có thể là **giúp hoàn tất review** trước khi mở thêm Doing. Nếu một item bị blocked, **vẫn tính trong WIP**; chuyển về Ready chỉ để chỉ số đẹp sẽ che tình trạng thật.
+These are **hypothetical trial caps**, not a formula derived from headcount. If Review fills up, policy calls for **helping finish reviews** before pulling into Doing. If an item blocks, **it stays inside WIP**; bouncing it back to Ready just to look clean hides reality.
 
-### 4.4. Cơ chế giao việc còn bao gồm quyền từ chối hoặc đổi cách thực hiện
+### 4.4. Assignment Mechanisms Include Saying No or Reshaping Execution
 
-Một nhóm có trách nhiệm phải có khả năng phản hồi:
-- “Story này chưa rõ acceptance criteria; chưa thể bắt đầu an toàn.”
-- “Có việc khẩn production; cần thương lượng lại phạm vi.”
-- “Để đạt DoD, phải ưu tiên test trước nhánh giao diện mới.”
-- “Chúng tôi có thể giao một lát cắt giá trị nhỏ hơn sớm hơn.”
-- “Không có năng lực để nhận cả hai mục tiêu cùng lúc, cần lựa chọn.”
+An accountable team must be able to respond:
+- “This story lacks clear acceptance criteria; unsafe to start.”
+- “Urgent production issue arrived; let's renegotiate scope.”
+- “To meet DoD, we must prioritize tests ahead of the next UI branch.”
+- “We can ship a smaller valuable slice sooner.”
+- “Capacity cannot hold both goals simultaneously; please choose one.”
 
-**Được phản hồi trên bằng chứng không đồng nghĩa được bỏ mục tiêu.** Trách nhiệm giải thích trade-off, cập nhật dự báo và bảo vệ chất lượng phải đi cùng quyền tự chủ.
+**Pushing back with evidence never excuses dropping goals.** Autonomy carries accountability to explain trade-offs, update forecasts, and protect quality.
 
-## 5. Ai quyết việc gì? Product Owner, Developers, Scrum Master và quản lý
+## 5. Who Decides What? Product Owner, Developers, Scrum Master, and Managers
 
-### 5.1. Trách nhiệm trong Scrum
+### 5.1. Accountabilities in Scrum
 
-Nếu nhóm áp dụng Scrum theo Scrum Guide 2020:
-- **Product Owner** chịu trách nhiệm tối đa hóa giá trị sản phẩm và quản lý hiệu quả Product Backlog, bao gồm mục tiêu sản phẩm và thứ tự backlog.
-- **Developers** chịu trách nhiệm tạo kế hoạch Sprint Backlog, điều chỉnh kế hoạch mỗi ngày hướng Sprint Goal, giữ chất lượng theo Definition of Done và tạo Increment hữu ích.
-- **Scrum Master** chịu trách nhiệm về tính hiệu quả Scrum và giúp tổ chức cải thiện Scrum, gỡ trở ngại.
-- **Scrum Team** tự quản, đa chức năng, không có các phân nhóm hoặc cấp bậc bên trong Scrum Team theo định nghĩa framework.
+If using Scrum per Scrum Guide 2020:
+- **Product Owner** is accountable for maximizing product value and effective Product Backlog management, including Product Goal and ordering.
+- **Developers** are accountable for planning the Sprint Backlog, adapting daily toward the Sprint Goal, upholding quality via Definition of Done, and creating useful Increments.
+- **Scrum Master** is accountable for Scrum effectiveness and helping the organization improve Scrum and remove impediments.
+- The **Scrum Team** is self-managing and cross-functional, with zero internal sub-teams or hierarchies per framework definition.
 
-Lãnh đạo tổ chức vẫn có trách nhiệm về **đầu tư, nhân sự, chiến lược, pháp lý và điều kiện làm việc**. Những trách nhiệm này không tự biến họ thành người chỉ định mọi task hằng ngày trong Sprint.
+Organizational leaders still hold accountabilities for **funding, staffing, strategy, legal compliance, and working conditions**. Those duties do not make them daily task assigners inside a Sprint.
 
-### 5.2. Sprint Goal là cam kết định hướng, không phải danh sách task cứng
+### 5.2. Sprint Goals Are Directional Commitments, Not Rigid Task Lists
 
-Trong Sprint Planning, Scrum Team xác định Sprint Goal và lựa chọn công việc khả thi. Developers lập kế hoạch thực hiện. Nếu phát hiện việc mới:
-- Không nên lặng lẽ giao thêm task rồi giữ nguyên mọi kỳ vọng.
-- Product Owner và Developers có thể **thương lượng phạm vi** theo điều kiện mục tiêu, không làm suy giảm Sprint Goal.
-- Nếu xuất hiện công việc mới đe dọa Sprint Goal, cần minh bạch và điều chỉnh cách phối hợp.
-- Trường hợp Sprint Goal trở nên lỗi thời do hoàn cảnh thay đổi, Scrum Guide cho phép **Product Owner hủy Sprint** theo điều kiện phù hợp; đó không phải công cụ dùng hằng tuần cho mọi việc chen ngang.
+In Sprint Planning, the Scrum Team sets the Sprint Goal and selects feasible work. Developers plan execution. When new work arises:
+- Do not quietly inject extra tasks while keeping expectations frozen.
+- Product Owner and Developers **renegotiate scope** cleanly without endangering the Sprint Goal.
+- If new work threatens the Sprint Goal, make trade-offs explicit and adapt coordination.
+- If the Sprint Goal turns obsolete due to shifting reality, the Scrum Guide permits **the Product Owner to cancel the Sprint** under proper conditions; this is never a weekly habit for casual interruptions.
 
-**Tự quản không có nghĩa Scrum Team có quyền quyết ngân sách hoặc yêu cầu bảo mật ngoài thẩm quyền**, và quản lý nhân sự không có nghĩa được âm thầm sửa Sprint Backlog như một danh sách giao việc cá nhân.
+**Self-management does not grant Scrum Teams budget or security override powers**, nor does people management entitle managers to secretly rewrite Sprint Backlogs as individual task queues.
 
-### 5.3. Ma trận quyền quyết định minh họa
+### 5.3. Illustrative Decision-Rights Matrix
 
-| Quyết định | Người chịu trách nhiệm chính | Người cần phối hợp | Guardrail |
+| Decision | Primary accountable owner | Collaborators | Guardrail |
 | --- | --- | --- | --- |
-| Product Goal và thứ tự Product Backlog | Product Owner | Stakeholders, Developers | Minh bạch chiến lược và giá trị |
-| Sprint Goal và lựa chọn công việc Sprint | Scrum Team theo trách nhiệm từng thành phần | PO/Developers | Khả thi, DoD, capacity thực |
-| Cách phân chia kỹ thuật, pairing, test | Developers | PO khi ảnh hưởng phạm vi/giá trị | Chất lượng và an toàn |
-| WIP policy và cách xử lý blocker | Nhóm quản lý luồng theo thỏa thuận | PO, người điều phối phụ thuộc | Không che WIP, rõ ranh giới |
-| Ưu tiên danh mục nhiều sản phẩm | Lãnh đạo portfolio/những người có thẩm quyền | Product leadership, finance | Mục tiêu và ngân sách |
-| Tuyển, đánh giá nhân sự, thù lao | Cấp quản lý/HR được ủy quyền | Người lao động, chuyên gia liên quan | Công bằng, bảo mật và pháp luật |
-| Review quyền dữ liệu hoặc tuân thủ | Người có thẩm quyền theo chính sách | Developers/security/legal | Không bỏ kiểm soát bắt buộc |
-| Incident nghiêm trọng | Incident lead/on-call theo quy trình | Các bên chịu tác động | Bảo vệ người dùng và phục hồi |
+| Product Goal & Product Backlog order | Product Owner | Stakeholders, Developers | Strategic & value transparency |
+| Sprint Goal & Sprint work selection | Scrum Team per accountabilities | PO / Developers | Feasibility, DoD, real capacity |
+| Technical split, pairing, testing | Developers | PO when scope/value affected | Quality and safety |
+| WIP policy & blocker handling | Workflow team per agreement | PO, dependency coordinators | Never hide WIP; clear bounds |
+| Multi-product portfolio priority | Portfolio leaders / authorities | Product leadership, finance | Goals and budget |
+| Hiring, appraisal, compensation | Authorized managers / HR | Employees, relevant experts | Fairness, privacy, law |
+| Data permission or compliance review | Policy-authorized roles | Developers/security/legal | Never drop mandatory controls |
+| Severe incident | Incident lead / on-call per process | Impacted stakeholders | Protect users and recover |
 
-Bảng chỉ định hướng **phân tách quyền**, không thay chính sách thực của bất kỳ tổ chức nào. Tránh hai cực đoan: **manager quyết mọi chi tiết**, hoặc **không ai chịu trách nhiệm cuối**.
+This table illustrates **separation of authority**, never replacing any real company's policies. Avoid both extremes: **managers decide every detail**, or **nobody owns final accountability**.
 
-## 6. Chính sách nhận công việc khẩn, công việc ngoài luồng và phụ thuộc
+## 6. Policies for Urgent Work, Off-Stream Requests, and Dependencies
 
-### 6.1. “Ưu tiên cao” không tự tạo thêm năng lực
+### 6.1. “High Priority” Creates Zero Extra Capacity
 
-Giả sử nhóm đã có năm item WIP và một production bug nghiêm trọng xuất hiện. Nếu tổ chức yêu cầu nhận bug đồng thời vẫn giữ mọi deadline, người thực hiện có thể phải làm quá giờ hoặc giảm test.
+Suppose a team holds five WIP items and a severe production bug hits. Demanding the bug get fixed while keeping every deadline intact drives overtime or skipped tests.
 
-Một chính sách tốt cần:
-1. Phân loại hậu quả: an toàn/dữ liệu, sự cố dịch vụ, yêu cầu có hạn thật, yêu cầu thường.
-2. Ai có quyền **expedite** một item?
-3. Điều kiện nào cho phép vượt WIP tạm thời, và phải **tạm dừng/đổi việc nào**?
-4. Ai thông báo trade-off tới Product Owner và stakeholder?
-5. Bao giờ xem lại danh mục để tránh mọi item đều là “khẩn”?
-6. Cần bảo vệ đường xử lý incident độc lập ra sao?
+A sound policy defines:
+1. Severity tiers: safety/data risk, service outage, hard external deadlines, routine work.
+2. Who has authority to **expedite** an item?
+3. When temporary WIP exceptions apply, and which active work **pauses or swaps out**?
+4. Who communicates trade-offs to the Product Owner and stakeholders?
+5. When the queue is reviewed so everything doesn't get stamped “urgent”?
+6. How an independent incident-response track is protected?
 
-**Expedite là cơ chế ngoại lệ có kiểm soát**, không phải một backlog thứ hai của người có quyền lực hơn.
+**Expedite is a controlled exception**, never a shadow backlog for louder stakeholders.
 
-### 6.2. Capacity buffer và loại demand
+### 6.2. Capacity Buffers and Demand Types
 
-Một nhóm không chỉ xây tính năng mới. Có:
-- Công việc sản phẩm theo Product Goal.
-- Production support, bug và incident.
-- Bảo mật, tuân thủ, nâng cấp dependency.
-- Test automation, refactoring và giảm nợ kỹ thuật.
-- Học kỹ năng và chia sẻ kiến thức.
-- Công việc khẩn khó dự báo.
+Teams do more than build new features. Demand spans:
+- Product work serving the Product Goal.
+- Production support, bugs, and incidents.
+- Security, compliance, and dependency upgrades.
+- Test automation, refactoring, and tech-debt reduction.
+- Skill learning and knowledge sharing.
+- Unpredictable urgent requests.
 
-Không nên lập kế hoạch 100% thời gian là feature coding rồi coi mọi hoạt động khác là “không năng suất”. Tỷ lệ dự phòng cần dựa **lịch sử demand, rủi ro, năng lực và mục tiêu**, không có chuẩn 10%, 20% hay 30% bắt buộc.
+Never schedule 100% of hours to feature coding and call everything else “unproductive.” Reserve buffers from **historical demand, risk, capacity, and goals**, not arbitrary mandatory 10%, 20%, or 30% rules.
 
-### 6.3. Khi có nhiều yêu cầu từ nhiều nơi
+### 6.3. Handling Requests from Many Channels
 
-Nếu Product Owner đặt một thứ tự backlog nhưng người quản lý phòng ban, sales và vận hành đều giao việc trực tiếp cho Developers, nhóm sẽ có **nhiều kênh ưu tiên thực tế**. Cách sửa:
-- Tạo điểm tiếp nhận và công bố chính sách xử lý.
-- Phân biệt incident thật với đề xuất mới.
-- Với công việc sản phẩm, đưa vào backlog có thứ tự và owner rõ.
-- Với sự cố, dùng on-call/runbook, cập nhật tác động lên kế hoạch.
-- Người có quyền quyết ưu tiên giữa sản phẩm cần nêu **cái gì bị lùi** khi đưa cái mới vào.
-- Ghi nhận thông tin cho stakeholder và điều chỉnh forecast khi cần.
+If the Product Owner sets one backlog order while department heads, sales, and operations push tasks straight to Developers, **multiple competing priority systems** emerge. Fix by:
+- Creating a clear intake channel with published rules.
+- Separating real incidents from new feature proposals.
+- Routing product work into one ordered backlog with a clear owner.
+- Handling incidents via on-call/runbooks while logging capacity impact.
+- Requiring portfolio authorities adding new work to name **what drops or slips**.
+- Updating stakeholders and revising forecasts as needed.
 
-## 7. Từ giao task cá nhân sang ownership của kết quả nhóm
+## 7. From Individual Task Ownership to Team Outcome Ownership
 
-### 7.1. Hoàn thành một task chưa đồng nghĩa hoàn thành user story
+### 7.1. Finishing a Task Does Not Finish a User Story
 
-Ví dụ PBI “Học viên phân biệt rõ đang chờ và đã có chỗ” có những việc:
-- Giao diện dùng đúng nhãn.
-- API trả trạng thái nhất quán.
-- Test quyền và tình huống lỗi.
-- Kiểm chứng trên thiết bị có rủi ro.
-- Thu phản hồi để biết học viên hiểu đúng.
+For PBI “Learners clearly distinguish pending vs. confirmed seats,” work involves:
+- UI displaying accurate labels.
+- API returning consistent status.
+- Permission and error tests.
+- Verifying on high-risk devices.
+- Gathering feedback confirming learner comprehension.
 
-Nếu mỗi người được đánh giá chỉ bằng task riêng, họ có thể đóng UI/API tickets mà không ai chịu trách nhiệm **tích hợp và xác minh end-to-end**.
+If people are judged only on individual tasks, UI/API tickets close while nobody owns **end-to-end integration and verification**.
 
-### 7.2. Phân chia trách nhiệm không phải phân chia silo
+### 7.2. Dividing Work Is Not Building Silos
 
-Developers có thể chủ động:
-- Pairing ở phần khó.
-- Hỗ trợ người đang bị blocker.
-- Review code của nhau.
-- Hoàn tất một story trước khi bắt đầu story khác.
-- Chia sẻ kiến thức để tránh key-person dependency.
-- Làm việc với PO để chia nhỏ story.
+Developers actively:
+- Pair on tricky sections.
+- Help teammates hit by blockers.
+- Review each other's code.
+- Finish active stories before starting fresh ones.
+- Share knowledge to avoid key-person dependencies.
+- Collaborate with the PO to slice stories small.
 
-**Ownership nhóm đối với Increment** không xóa accountability cá nhân về chất lượng công việc và hành vi nghề nghiệp. Nó điều chỉnh nơi tổ chức đặt mục tiêu cuối: **một kết quả chung có ích**, thay vì nhiều phiếu việc riêng lẻ.
+**Team ownership of Increments** never erases individual responsibility for quality craft and professional conduct. It simply aligns the finish line around **one shared useful outcome** instead of disconnected task tickets.
 
-### 7.3. Ví dụ Working Agreement cho giao việc
+### 7.3. Sample Working Agreement for Work Assignment
 
 ~~~text
-- Một Product Backlog với thứ tự ưu tiên minh bạch cho một sản phẩm.
-- Nhóm kéo item từ Ready khi có capacity và đúng mục tiêu.
-- Không giao việc trực tiếp ngoài luồng trừ incident/ngoại lệ đã định nghĩa.
-- Item blocked vẫn nằm trong WIP, có lý do và người hỗ trợ.
-- Trước khi bắt đầu mới, xem item gần Done nào cần giúp.
-- Chia việc và pairing do Developers phối hợp trong guardrails.
-- Thay đổi lớn ảnh hưởng Sprint Goal cần minh bạch với PO/Developers.
-- Không giảm Definition of Done để tăng throughput ngắn hạn.
-- Mỗi item Done phải có bằng chứng chất lượng phù hợp.
-- Mọi chính sách sẽ được xem lại sau một thời gian thử.
+- One Product Backlog with transparent priority order per product.
+- Team pulls from Ready when capacity opens and aligned with goals.
+- No off-channel task injection except defined incidents/exceptions.
+- Blocked items remain in WIP with an owner, reason, and review date.
+- Before starting new items, check near-Done items needing help.
+- Developers coordinate task splits and pairing inside guardrails.
+- Major shifts risking the Sprint Goal stay transparent with PO/Developers.
+- Never weaken Definition of Done to lift short-term throughput.
+- Every Done item carries appropriate quality evidence.
+- Policies are reviewed after an agreed trial window.
 ~~~
 
-Đây là **ví dụ chính sách**, không phải quy tắc bắt buộc cho mọi team.
+This is an **example policy**, not a rigid mandate for every team.
 
-## 8. Đánh giá theo hệ thống kết quả, không tối đa hóa một con số
+## 8. Multi-Dimensional Evaluation Instead of Maximizing One Number
 
-### 8.1. Outcome, output, flow và quality trả lời câu hỏi khác nhau
+### 8.1. Outcome, Output, Flow, and Quality Answer Different Questions
 
-| Góc nhìn | Ví dụ workshop | Câu hỏi | Điều không thể tự kết luận |
-| --- | --- | --- | --- |
-| **Outcome** | Học viên hiểu đúng trạng thái; giảm hỏi lại | Người dùng nhận giá trị không? | Một thay đổi code có là nguyên nhân duy nhất? |
-| **Output** | 15 user stories Done | Đã bàn giao được gì? | Mỗi story có giá trị như nhau? |
-| **Flow** | WIP, throughput, cycle time, work item age | Công việc đi qua hệ thống thế nào? | Ai là nhân viên “giỏi nhất”? |
-| **Quality** | Lỗi xác nhận chỗ, availability, rework | Có giao đúng và an toàn không? | Chỉ số thấp do chất lượng hay do ít traffic? |
-| **Learning** | Giả thuyết đã thử, quyết định thay đổi | Có học từ phản hồi không? | Nhiều thí nghiệm có đồng nghĩa giá trị tăng? |
-| **Capability** | CI, test, chia sẻ kiến thức, độ sẵn sàng ứng phó | Có duy trì khả năng giao lâu dài? | Có thể quy hết cho một cá nhân? |
+| Lens | Workshop example | Question | What cannot be inferred alone |
+|---|---|---|---|
+| **Outcome** | Learners grasp status; fewer repeat questions | Did users receive value? | Was one code edit the sole cause? |
+| **Output** | 15 user stories Done | What was delivered? | Do all stories hold equal value? |
+| **Flow** | WIP, throughput, cycle time, work item age | How does work move through the system? | Who is the “best” employee? |
+| **Quality** | Seat-confirmation bugs, availability, rework | Delivered accurately and safely? | Are low bug counts from quality or low traffic? |
+| **Learning** | Hypotheses tested, shifted decisions | Are we learning from feedback? | Do many experiments equal higher value? |
+| **Capability** | CI, testing, knowledge spread, incident readiness | Can delivery sustain long-term? | Can credit belong to one individual? |
 
-**Không có một KPI thay thế cho phán đoán có bối cảnh.** Các chỉ số cần định nghĩa mẫu số, giai đoạn, mức tin cậy và quyền truy cập phù hợp.
+**No single KPI replaces contextual judgment.** Metrics require denominators, windows, confidence levels, and proper access controls.
 
-### 8.2. Vì sao velocity không phải chỉ số đánh giá cá nhân
+### 8.2. Why Velocity Is Not an Individual Performance Metric
 
-**Story points** là ước lượng tương đối trong bối cảnh một nhóm sử dụng kỹ thuật ước lượng đó. **Velocity** là lượng story points hoàn tất theo Sprint khi nhóm có dùng points; nó có thể hỗ trợ forecast trong cùng nhóm.
+**Story points** are relative estimates within one team's context and conventions. **Velocity** tracks story points finished per Sprint if a team uses points; it aids forecasting within that same team.
 
-Những cách sử dụng có vấn đề:
-- Thưởng theo story points cá nhân.
-- So velocity giữa hai nhóm có thang điểm khác nhau.
-- Yêu cầu mỗi Sprint tăng points dù item và DoD thay đổi.
-- Gọi story points là “giờ công” hoặc “giá trị khách hàng”.
-- Ép tách item chỉ để số ticket/points tăng.
+Problematic uses:
+- Bonuses tied to individual story points.
+- Comparing velocity across teams using different scales.
+- Demanding point growth every Sprint despite shifting items and DoD.
+- Treating story points as “hours” or “customer value.”
+- Forcing ticket splits purely to raise point/ticket counts.
 
-Khi điểm trở thành mục tiêu thưởng, hành vi ước lượng, chia task và chọn item có thể thay đổi để đạt điểm, làm dữ liệu mất ích lợi. **Không nên dùng velocity như bảng xếp hạng năng suất.**
+Once points drive pay, estimation, splitting, and item selection skew to game numbers, ruining forecasting utility. **Never use velocity as a productivity leaderboard.**
 
-### 8.3. Throughput cũng không tự là giá trị
+### 8.3. Throughput Alone Is Not Value Either
 
-Một nhóm đóng 30 ticket nhỏ thay vì 10 ticket tương đối lớn: throughput tăng, nhưng điều này chưa chứng minh:
-- Người dùng tốt hơn.
-- Chất lượng cải thiện.
-- Năng lực được sử dụng hiệu quả hơn.
-- Mục tiêu sản phẩm tiến triển hơn.
-- Những item cũ không bị bỏ lại.
+Closing 30 tiny tickets instead of 10 medium ones raises throughput, yet fails to prove:
+- Users are better off.
+- Quality improved.
+- Capacity was used effectively.
+- Product goals advanced further.
+- Aging items were not left behind.
 
-Cần xem loại item, kích thước, Definition of Done, cycle time distribution và outcome.
+Cross-check item types, sizes, Definition of Done, cycle time distributions, and outcomes.
 
-### 8.4. Nhìn cả hạng mục chưa hoàn tất
+### 8.4. Inspect Unfinished Items Too
 
-Nếu một đội xử lý 20 ticket nhỏ nhanh nhưng còn 4 story cũ bị chặn từ nhiều tuần, báo cáo “cycle time các item đã Done giảm” có thể bỏ qua những item **chưa finished**. Cần nhìn **work item age**, hàng chờ và lý do block song song với phân bố cycle time.
+If a team knocks out 20 tiny tickets while 4 older stories stay blocked for weeks, reporting “completed cycle time dropped” omits **unfinished** work. Pair cycle time distributions with **work item age**, queues, and block reasons.
 
-### 8.5. Không thưởng vì làm hỏng guardrails
+### 8.5. Never Reward Breaking Guardrails
 
-Chỉ số outcome tăng nhưng:
-- Lỗi quyền dữ liệu gia tăng.
-- Xác nhận vượt sức chứa.
-- Incidents production nhiều.
-- Nhân viên phải làm ngoài giờ thường xuyên.
-- Nợ kỹ thuật tích lũy tới mức không thể thay đổi.
+If an outcome metric rises while:
+- Data-permission bugs spike.
+- Overbooking breaches capacity invariants.
+- Production incidents climb.
+- Staff work chronic overtime.
+- Tech debt grows until edits stall.
 
-thì chưa thể gọi là thành công bền vững. Bất biến nghiệp vụ, DoD và điều kiện an toàn phải được xác định **trước** khi đánh giá một thử nghiệm.
+then success is unsustainable. Define business invariants, DoD, and safety conditions **before** judging any trial.
 
-## 9. Đánh giá nhóm và đánh giá con người: hai mục đích khác nhau
+## 9. Team Evaluation vs. People Evaluation: Two Distinct Purposes
 
-### 9.1. Flow metrics chủ yếu dùng để cải tiến hệ thống
+### 9.1. Flow Metrics Primarily Serve System Improvement
 
-Cycle time của một PBI phụ thuộc:
-- Độ khó và kích thước item.
-- Các hệ thống và chuyên gia liên quan.
-- Hàng chờ review, kiểm thử, phê duyệt.
-- Thay đổi ưu tiên và số lần bị ngắt.
-- Tình trạng CI/môi trường.
-- Cách định nghĩa Started/Finished.
+A PBI's cycle time reflects:
+- Item difficulty and size.
+- Involved systems and specialists.
+- Review, testing, and approval queues.
+- Priority churn and interruptions.
+- CI and environment health.
+- How Started/Finished are defined.
 
-Vì vậy **không nên gán cycle time của item cho hiệu suất một cá nhân**. Một người hỗ trợ review, mentoring hoặc xử lý sự cố có thể đóng ít task hơn nhưng tạo đóng góp quan trọng cho cả nhóm.
+Therefore, **never tie item cycle time to an individual's performance rating**. Someone helping reviews, mentoring, or fixing incidents closes fewer personal tickets while contributing hugely to the whole team.
 
-### 9.2. Đánh giá phát triển nhân sự vẫn cần
+### 9.2. Individual Performance and Growth Reviews Still Matter
 
-Agile **không xóa phản hồi nghề nghiệp, đánh giá trách nhiệm hoặc chính sách nhân sự**. Người quản lý và HR vẫn cần hỗ trợ:
-- Năng lực chuyên môn và kỹ năng tăng trưởng.
-- Khả năng cộng tác, chia sẻ kiến thức và hỗ trợ người khác.
-- Chất lượng, sự thận trọng về an toàn và trách nhiệm với cam kết đã thương lượng.
-- Sự chủ động làm rõ bất định và báo rủi ro.
-- Kết quả và đóng góp có thể kiểm chứng trong bối cảnh vai trò.
-- Hướng phát triển nghề nghiệp, đào tạo và hỗ trợ cần thiết.
+Agile **never erases career feedback, professional accountability, or HR governance**. Managers and HR still support:
+- Technical craft and skill growth.
+- Collaboration, knowledge sharing, and helping teammates.
+- Quality, safety rigor, and ownership of negotiated commitments.
+- Proactively clarifying uncertainty and surfacing risks.
+- Verifiable contributions within role context.
+- Career paths, training, and needed support.
 
-Cách đánh giá nên dựa trên **nhiều nguồn bằng chứng, mô tả cụ thể và đối thoại**, có cơ chế kiểm tra thiên lệch. Không biến một dashboard cấp nhóm thành công cụ tự động quyết thù lao từng người.
+Appraisals should rely on **multiple evidence sources, concrete behavioral examples, and dialogue**, with bias checks—never letting a team dashboard automate pay decisions.
 
-### 9.3. Mẫu rubric định tính có bối cảnh
+### 9.3. Contextual Qualitative Rubric Sample
 
-| Năng lực/đóng góp | Bằng chứng hữu ích | Điều phải tránh |
-| --- | --- | --- |
-| **Chuyên môn** | Thiết kế an toàn, test, code review, xử lý sự cố phù hợp | Chỉ đếm số commit/PR |
-| **Cộng tác** | Pairing, hỗ trợ gỡ blocker, chia sẻ hiểu biết | Đếm số tin nhắn/họp |
-| **Kết quả** | Phần trách nhiệm với Increment và mục tiêu nhóm | Gán toàn bộ outcome cho một người |
-| **Học hỏi** | Thử nghiệm có căn cứ, cải thiện kỹ năng, phản hồi | Thưởng cho số “khóa học đã xem” |
-| **Chất lượng** | Bảo vệ DoD, phát hiện lỗi rủi ro cao, khắc phục | Dùng bug count cá nhân không xét ownership |
-| **Trách nhiệm** | Minh bạch tiến độ/rủi ro, phối hợp điều chỉnh | Trừng phạt người nêu blocker sớm |
-| **Tính bền vững** | Hợp tác có kế hoạch, hỗ trợ on-call theo quy tắc | Tôn vinh làm thêm giờ làm chuẩn thành tích |
+| Capability / contribution | Useful evidence | What to avoid |
+|---|---|---|
+| **Craft** | Safe design, tests, code reviews, sound incident fixes | Counting raw commits/PRs |
+| **Collaboration** | Pairing, unblocking peers, spreading knowledge | Counting chat messages/meetings |
+| **Outcomes** | Contribution to Increments and team goals | Attributing all outcomes to one person |
+| **Learning** | Evidence-backed trials, skill growth, feedback receptiveness | Rewarding “courses watched” counts |
+| **Quality** | Protecting DoD, catching high-risk bugs, remediation | Individual bug counts ignoring ownership |
+| **Accountability** | Surfacing progress/risks early, helping adapt plans | Punishing early blocker reports |
+| **Sustainability** | Planned handoffs, rule-compliant on-call support | Glorifying chronic overtime as performance |
 
-Đây không phải biểu mẫu thang lương bắt buộc. **Đánh giá nhân sự có hệ quả thật phải phù hợp luật lao động và chính sách**, có quy trình phản hồi/chỉnh sai, bảo vệ thông tin cá nhân và tránh phân biệt đối xử.
+This is not a mandatory compensation form. **Formal HR evaluations with real consequences must comply with labor law and policy**, offering appeals, privacy protection, and anti-bias safeguards.
 
-### 9.4. Phản hồi 360 độ hoặc peer feedback: dùng cẩn thận
+### 9.4. Use 360 or Peer Feedback Carefully
 
-Nhận xét đồng nghiệp có thể giúp thấy đóng góp vô hình như mentoring và việc gỡ phụ thuộc. Nhưng:
-- Dễ bị thiên lệch quan hệ, độ gần gũi hoặc mức độ hiển thị.
-- Không nên mặc định “nhiều người vote” là công bằng.
-- Cần mô tả hành vi và dẫn chứng, không chỉ đánh giá tính cách.
-- Bảo vệ sự an toàn tâm lý và dữ liệu nhạy cảm.
-- Có người chịu trách nhiệm tổng hợp và giải quyết khác biệt.
+Peer notes can illuminate invisible work like mentoring and dependency clearing. Still:
+- Vulnerable to popularity, proximity, or visibility bias.
+- Never equate “most votes” with fairness.
+- Require concrete behavioral examples rather than personality labels.
+- Protect psychological safety and sensitive data.
+- Assign accountable owners to synthesize and resolve discrepancies.
 
-Mục tiêu là **phản hồi có thể cải thiện**, không biến teamwork thành cuộc thi được yêu thích.
+Aim for **actionable growth feedback**, not turning teamwork into a popularity contest.
 
-### 9.5. Một thí nghiệm thất bại có thể tạo giá trị
+### 9.5. A Failed Experiment Can Create Real Value
 
-Giả sử nhóm thử một giao diện trạng thái mới nhưng người dùng không hiểu rõ hơn. Nếu nhóm:
-- Có giả thuyết hợp lệ.
-- Thiết kế đo lường an toàn.
-- Phát hiện kết quả sớm.
-- Từ chối mở rộng tính năng không hữu ích.
-- Chia sẻ bằng chứng và điều chỉnh backlog.
+Suppose a team tests a new status UI yet users understand no better. If the team:
+- Stated a sound hypothesis.
+- Designed safe measurement.
+- Caught the flat result early.
+- Refused to scale a useless feature.
+- Shared evidence and updated the backlog.
 
-thì thử nghiệm có thể là **một kết quả học tập tốt**, dù outcome không đạt kỳ vọng ban đầu. Không nên thưởng cho việc “mọi thử nghiệm đều thành công”; như vậy tổ chức sẽ che kết quả bất lợi.
+then the trial was **a valuable learning outcome**, despite missing initial expectations. Never reward “100% of experiments succeed,” or teams will hide unfavorable results.
 
-## 10. Thiết kế hệ thống đo hiệu quả đa chiều
+## 10. Designing a Multi-Dimensional Effectiveness System
 
-### 10.1. Chọn ít tín hiệu có câu hỏi rõ
+### 10.1. Pick Few Signals With Clear Questions
 
-Một dashboard ví dụ:
+Example dashboard:
 
-| Mục tiêu | Tín hiệu | Nhịp xem | Quyết định hỗ trợ |
-| --- | --- | --- | --- |
-| Học viên hiểu trạng thái | Tỷ lệ hiểu đúng trong phép đo phù hợp | Theo đợt release/Review | Giữ hay đổi trải nghiệm |
-| Giao Increment thường xuyên | Throughput cấp sản phẩm | Theo tuần/Sprint | Có quá nhiều việc bắt đầu? |
-| Giảm thời gian chờ | Cycle time p85, WIP, aging WIP | Theo tuần và lịch sử đủ mẫu | Review/Verify đang nghẽn ở đâu? |
-| Bảo vệ đúng nghiệp vụ | Vi phạm xác nhận vượt sức chứa | Liên tục với cảnh báo | Dừng xử lý, khôi phục, cải tiến |
-| Duy trì năng lực | CI reliability, rework, incidents | Theo release/tháng | Cần đầu tư test hoặc nền tảng? |
-| Học từ giả thuyết | Quyết định backlog thay từ bằng chứng | Theo Review/quý | Có đang đầu tư sai hướng? |
-| Giảm gián đoạn | Tỷ lệ nhu cầu khẩn và số lần đổi ưu tiên | Theo Sprint/tháng | Capacity policy có phù hợp? |
+| Goal | Signal | Review cadence | Decision supported |
+|---|---|---|---|
+| Learners understand status | Comprehension rate in appropriate measure | Per release / Review | Keep or revise UX |
+| Ship Increments regularly | Product-level throughput | Weekly / Sprint | Are too many items started? |
+| Cut wait times | P85 cycle time, WIP, aging WIP | Weekly + mature history | Where do Review/Verify stall? |
+| Protect business rules | Capacity-overbooking breaches | Continuous alerts | Halt, reconcile, prevent |
+| Sustain capability | CI reliability, rework, incidents | Per release / monthly | Need test or platform investment? |
+| Learn from hypotheses | Backlog choices shifted on evidence | Per Review / quarter | Are we funding wrong bets? |
+| Reduce interruptions | Urgent share and priority-churn count | Per Sprint / month | Does capacity buffer fit? |
 
-Không cần biến mỗi hàng thành một mục tiêu thưởng. Một dashboard phải hỗ trợ **thảo luận và điều chỉnh**, không tạo xung đột chỉ tiêu.
+Do not turn every row into a bonus target. Dashboards must drive **discussion and adaptation**, not conflicting quotas.
 
-### 10.2. Ví dụ tính tỉ lệ lỗi có mẫu số
+### 10.2. Example Error-Rate Calculation With Denominator
 
-Một đợt triển khai giả định:
-- Nhánh giao diện cũ: 9.000 request, 45 lỗi không mong muốn.
-- Nhánh mới: 1.000 request, 15 lỗi không mong muốn.
+Hypothetical rollout:
+- Old UI branch: 9,000 requests, 45 unexpected errors.
+- New branch: 1,000 requests, 15 unexpected errors.
 
 ~~~text
-Error rate cũ = 45/9000 = 0,5%
-Error rate mới = 15/1000 = 1,5%
+Old error rate = 45/9000 = 0.5%
+New error rate = 15/1000 = 1.5%
 ~~~
 
-Nhánh mới có tỷ lệ lỗi cao hơn trong quan sát này, cần điều tra loại lỗi và khác biệt cohort trước khi mở rộng. Không kết luận nhánh mới **chắc chắn gây ra** mọi khác biệt nếu chưa kiểm soát bối cảnh. **Số lỗi tuyệt đối 15 < 45 không có nghĩa nhánh mới tốt hơn**.
+The new branch shows a higher error rate here; investigate error types and cohort differences before expanding. Do not conclude the new branch **definitely caused** every difference without checking context. **Raw count 15 < 45 does not mean the new branch is safer.**
 
-Đây là ví dụ chất lượng gắn với kết quả, không phải KPI hiệu suất người viết UI.
+This ties quality to user outcomes, never serving as a UI Developer's personal KPI.
 
-### 10.3. Nếu một mục tiêu được thưởng quá mạnh
+### 10.3. When One Target Gets Over-Rewarded
 
-Giả sử cuối quý quản lý thưởng theo số story points cá nhân. Hành vi có thể đổi:
-- Các item bị ước lượng cao hơn.
-- Ít người hỗ trợ một task khó vì không ghi điểm.
-- Việc test/review ít người muốn nhận.
-- Task được chia nhỏ vì mục tiêu đếm.
-- Nhóm ngại khám phá vấn đề vì thí nghiệm chưa chắc đạt điểm.
+Suppose quarter-end bonuses tie directly to individual story points. Behavior shifts:
+- Estimates inflate.
+- Fewer people help on hard tasks lacking personal points.
+- Testing and reviews become unpopular.
+- Tasks split artificially to bump counts.
+- Teams dodge discovery because experiments risk zero points.
 
-Không thể kết luận chắc những hành vi ấy xảy ra ở mọi nơi, nhưng chúng là **rủi ro khuyến khích sai** cần đánh giá. Một metric có ích cho forecast có thể mất ích lợi khi trở thành mục tiêu quyền lợi cá nhân.
+While not guaranteed everywhere, these are **predictable perverse-incentive risks** to watch. A metric useful for forecasting loses value once tied to personal payouts.
 
-### 10.4. Đánh giá một thay đổi phải công bố điều chưa biết
+### 10.4. Disclose Unknowns When Evaluating Changes
 
-Bảng trước/sau có thể đẹp hơn vì:
-- Item kỳ sau nhỏ và ít rủi ro hơn.
-- DoD thay đổi.
-- Người dùng ít hơn.
-- Release cadence khác.
-- Một dự án lớn đã kết thúc.
-- Lỗi đo hoặc ticket được đóng hàng loạt.
+Before/after charts can look prettier simply because:
+- Later items were smaller and lower risk.
+- DoD changed.
+- Traffic dropped.
+- Release cadences shifted.
+- A massive legacy project finished.
+- Measurement fixed or tickets bulk-closed.
 
-Không tuyên bố “chuyển đổi thành công” từ hai biểu đồ ngắn. **Chọn thước đo và điều kiện so sánh trước khi thử**, rồi ghi biến gây nhiễu.
+Never declare “transformation succeeded” off two brief charts. **Lock metrics and comparability rules pre-trial**, then log confounders.
 
-## 11. Thưởng, ghi nhận và động lực cộng tác
+## 11. Rewards, Recognition, and Collaboration Incentives
 
-### 11.1. Đừng thưởng cho hành vi xung đột với mục tiêu
+### 11.1. Never Reward Behaviors Clashing With Goals
 
-| Cơ chế thưởng/ghi nhận có rủi ro | Hành vi vô tình có thể khuyến khích | Tín hiệu cần bổ sung hoặc đổi cách nhìn |
-| --- | --- | --- |
-| Chỉ theo số ticket cá nhân | Chọn ticket nhỏ, tránh hỗ trợ | Đóng góp với Increment, chất lượng, hợp tác |
-| Chỉ theo velocity của nhóm | Phóng đại ước lượng, tăng output danh nghĩa | Outcome/quality và bối cảnh forecast |
-| Thưởng ai “bận 100%” | WIP cao, không có buffer cho sự cố | Khả năng hoàn tất và năng lực ứng phó |
-| Chỉ theo ngày giao cam kết cứng | Giấu rủi ro, hạ DoD | Minh bạch forecast và chất lượng |
-| Tôn vinh người cứu production mỗi đêm | Dựa vào anh hùng, không phòng ngừa | Reliability, runbook, giảm sự cố lặp lại |
-| Chỉ theo doanh thu ngắn hạn | Hoãn bảo mật, kiểm thử và nền tảng | Guardrails dài hạn, chi phí vận hành |
-| Chỉ theo tỷ lệ sử dụng nhân lực | Mọi người bị phân vào nhiều dự án | Capacity có dự phòng, flow cấp sản phẩm |
+| Risky reward mechanism | Unintended incentivized behavior | Signals to add or shift |
+|---|---|---|
+| Individual ticket counts | Grabbing easy tickets; dodging support | Increment contributions, quality, teamwork |
+| Team velocity only | Inflating points, fake output | Outcomes/quality and forecast context |
+| Rewarding “100% busy” | High WIP, zero incident buffers | Completion capability and responsiveness |
+| Hard fixed ship dates only | Hiding risks, lowering DoD | Honest forecasts and quality |
+| Heroizing midnight incident saviors | Hero culture, skipping prevention | Reliability, runbooks, cut repeat outages |
+| Short-term revenue only | Deferring security, tests, foundations | Long-term guardrails, ops cost |
+| High utilization % only | Splitting people across many projects | Buffered capacity, product-level flow |
 
-### 11.2. Ghi nhận cả những đóng góp khó đếm
+### 11.2. Recognize Hard-to-Count Contributions
 
-Một đóng góp có giá trị có thể là:
-- Dừng một quyết định khiến lộ dữ liệu.
-- Xây contract tests giúp hai team tích hợp độc lập.
-- Chia sẻ chuyên môn để giảm phụ thuộc vào một người.
-- Refactoring làm giảm lỗi ở nhiều release.
-- Đưa một giả định sai ra ánh sáng trước khi đầu tư lớn.
-- Hỗ trợ Product Owner làm rõ một PBI mơ hồ.
-- Giúp một story chung đạt Done thay vì đóng ba task riêng.
+High-value work often looks like:
+- Stopping a design that would leak data.
+- Building contract tests letting two teams integrate cleanly.
+- Pairing to eliminate a single-person bottleneck.
+- Refactoring that prevents bugs across releases.
+- Disproving a bad assumption before heavy spending.
+- Helping the Product Owner clarify a fuzzy PBI.
+- Helping finish a shared story instead of closing three private tasks.
 
-Việc ghi nhận cần có **ví dụ cụ thể** và không biến thành danh sách hoạt động làm màu.
+Recognition needs **specific concrete examples**, without turning into performative praise checklists.
 
-### 11.3. Tránh hứa hẹn sửa chính sách nhân sự bằng một con số
+### 11.3. Never Promise HR Policy Fixes via One Metric
 
-Thù lao, thưởng, đánh giá năng lực và xử lý hiệu suất là những quyết định có ảnh hưởng lâu dài tới con người. Một chuyển đổi Agile nên:
-- Có HR và lãnh đạo có thẩm quyền tham gia.
-- Tách **flow metrics cấp hệ thống** khỏi quyết định cá nhân.
-- Minh bạch tiêu chí và quyền được phản hồi.
-- Kiểm tra rủi ro thiên lệch, điều kiện làm việc khác nhau và đóng góp ít hiển thị.
-- Tôn trọng nghĩa vụ pháp lý, hợp đồng và dữ liệu cá nhân.
-- Xem lại cơ chế nếu tạo hành vi che giấu blocker hoặc chạy theo metric.
+Pay, bonuses, capability reviews, and performance management carry deep human impact. Agile transformations should:
+- Involve HR and authorized leaders directly.
+- Keep **system-level flow metrics** separate from individual decisions.
+- Publish transparent criteria and feedback channels.
+- Audit bias, unequal work conditions, and invisible glue work.
+- Respect labor laws, contracts, and data privacy.
+- Adjust policies immediately if people hide blockers or game metrics.
 
-**Agile không có nghĩa bỏ trách nhiệm hoặc thay mọi chính sách bằng “thưởng cả team bằng nhau”.** Mô hình ghi nhận cần hợp mục tiêu, công bằng và khả thi với bối cảnh tổ chức.
+**Agile does not mean dropping accountability or replacing every rule with “equal team bonuses.”** Recognition must fit goals, fairness, and organizational realities.
 
-## 12. Phân bổ nguồn lực: từ “cấp người theo task” sang tài trợ năng lực tạo giá trị
+## 12. Resource Allocation: From “Staffing Tasks” to Funding Value-Delivery Capacity
 
-### 12.1. Ba mô hình thường gặp
+### 12.1. Three Common Allocation Models
 
-| Mô hình | Cách vận hành | Điểm mạnh có thể có | Rủi ro cần quản lý |
-| --- | --- | --- | --- |
-| **Phân người theo từng dự án ngắn hạn** | Mỗi dự án xin một phần thời gian của nhiều nhân sự | Linh hoạt với việc ngắn, nguồn lực hiếm | Chuyển ngữ cảnh, đổi team, ownership yếu, hàng chờ |
-| **Tài trợ nhóm sản phẩm tương đối ổn định** | Nhóm giữ năng lực theo Product Goal/value stream qua nhiều đợt | Kiến thức domain, CI, trách nhiệm end-to-end, feedback nhanh | Cần portfolio governance và điều chỉnh đầu tư theo bằng chứng |
-| **Shared services/platform hoặc chuyên môn dùng chung** | Một capability phục vụ nhiều team bằng hợp đồng/chính sách | Tránh lặp kỹ năng hiếm, tạo self-service | Nếu mọi task phải qua ticket queue thì thành nút thắt |
+| Model | How it works | Potential strengths | Risks to manage |
+|---|---|---|---|
+| **Short-term per-project staffing** | Each project borrows slices of multiple staff | Flexible for short bursts or scarce skills | Context switching, churn, weak ownership, queues |
+| **Funding fairly stable product teams** | Team holds steady capacity for a Product Goal/stream across cycles | Domain mastery, CI, end-to-end ownership, fast feedback | Needs portfolio governance and evidence-based reviews |
+| **Shared services / platform / specialist pools** | One capability serves many teams via contracts/policies | Avoids duplicating rare skills; enables self-service | Turns into ticket bottlenecks if every edit queues |
 
-Không nên chọn một kiểu cho toàn bộ doanh nghiệp. Một sản phẩm có nhu cầu dài hạn thường hưởng lợi từ **đội hình ổn định**; một migration có thời hạn có thể cần lực lượng tạm; một dịch vụ bảo mật dùng chung có thể hợp lý nếu hỗ trợ chủ động và không làm cổng duyệt tất cả việc.
+Never force one model enterprise-wide. Long-lived products benefit from **stable teams**; finite migrations may need temporary task forces; shared security services work when enabling proactively instead of gatekeeping every routine edit.
 
-### 12.2. “Resource” ở đây không chỉ là người
+### 12.2. “Resources” Mean More Than Headcount
 
-Khả năng tạo giá trị phụ thuộc vào:
-- **Nhân sự và kỹ năng:** phân tích nghiệp vụ, lập trình, kiểm thử, thiết kế, vận hành.
-- **Thời gian và sự tập trung:** ít chuyển giữa nhiều backlog.
-- **Hạ tầng:** CI, môi trường tích hợp, dữ liệu thử, observability.
-- **Quyền quyết định:** không cần chờ ba cấp cho thay đổi rủi ro thấp.
-- **Ngân sách vận hành:** cloud, nhà cung cấp, support, security.
-- **Kiến thức sản phẩm:** hiểu người dùng, hợp đồng, lỗi lịch sử, kiến trúc.
-- **Khả năng giảm rủi ro:** backup, on-call, rollback, test và bảo mật.
+Delivery capability depends on:
+- **People & skills:** business analysis, coding, testing, UX, operations.
+- **Time & focus:** low switching across competing backlogs.
+- **Infrastructure:** CI, integration environments, test fixtures, observability.
+- **Decision rights:** avoiding three approval tiers for low-risk edits.
+- **Operating budgets:** cloud, vendors, support, security.
+- **Product knowledge:** users, contracts, legacy quirks, architecture.
+- **Risk mitigation:** backups, on-call, rollbacks, testing, security.
 
-Thêm Developers mà môi trường test vẫn chỉ phục vụ một nhóm vào thứ Sáu có thể không tăng throughput cấp sản phẩm.
+Adding Developers while the test environment opens to one team on Fridays fails to lift product throughput.
 
-### 12.3. Tài trợ năng lực ổn định không đồng nghĩa cấp ngân sách vô hạn
+### 12.3. Stable Team Funding Does Not Mean Blank Checks
 
-Một cách tiếp cận là:
-1. Lãnh đạo portfolio xác định **mục tiêu đầu tư và guardrails**.
-2. Nhóm sản phẩm có năng lực tương đối ổn định để theo đuổi Product Goal.
-3. Product Owner điều chỉnh backlog theo giá trị và phản hồi.
-4. Nhóm chọn cách triển khai, giữ chất lượng và quản lý WIP.
-5. Portfolio kiểm tra bằng chứng ở mốc phù hợp để **tiếp tục, tăng/giảm hoặc chuyển hướng đầu tư**.
-6. Với thay đổi đầu tư lớn, xem chi phí chuyển đổi và nghĩa vụ đối với người lao động.
+One practical approach:
+1. Portfolio leaders set **investment goals and guardrails**.
+2. Product teams retain reasonably stable capacity to pursue a Product Goal.
+3. The Product Owner adapts the backlog on value and feedback.
+4. Teams choose execution, uphold quality, and manage WIP.
+5. Portfolio inspects evidence at set milestones to **continue, scale up/down, or redirect funding**.
+6. For major funding shifts, weigh switching costs and obligations to staff.
 
-Điểm khác với mô hình xin người cho từng task là **đầu tư gắn với năng lực và mục tiêu**, thay vì chỉ gắn với một kế hoạch cố định hàng trăm task. Tuy nhiên, finance vẫn có thể yêu cầu dự toán, báo cáo chi phí, phân loại chi phí vốn/chi phí vận hành hoặc hồ sơ dự án theo quy định.
+Unlike requesting people per task, **funding attaches to capability and goals** rather than locking hundreds of tasks upfront. Finance may still require budgets, cost tracking, CapEx/OpEx splits, or regulatory records.
 
-### 12.4. Nhóm ổn định giúp giảm chi phí chuyển ngữ cảnh
+### 12.4. Stable Teams Cut Context-Switching Costs
 
-Giả sử một Developers làm 50% thời gian cho sản phẩm A, 30% cho B, 20% cho C. Đây là **phân bổ kế hoạch**, không bảo đảm ba dòng công việc nhận được các tỷ lệ năng lực tương đương, vì còn:
-- Họp và công cụ khác nhau.
-- Khác domain và thiết kế.
-- Bị ngắt bởi yêu cầu khẩn.
-- Chờ khi người có phụ thuộc đang ở dự án khác.
-- Relearning sau mỗi lần quay lại.
+Suppose a Developer is planned at 50% on product A, 30% on B, 20% on C. That is a **calendar allocation**, never guaranteeing proportional productive output due to:
+- Distinct meetings and tools.
+- Distinct domains and designs.
+- Urgent interruptions across streams.
+- Waiting when dependencies sit in another project.
+- Relearning overhead on every switch.
 
-Không thể khẳng định “chuyển ngữ cảnh mất đúng 20%” nếu chưa đo. Nhưng đó là rủi ro cần quan sát qua **blocked time, lead time, số lần đổi ưu tiên và phản hồi từ team**.
+Never claim “context switching costs exactly 20%” without measurement. Watch **blocked time, lead time, priority churn, and team feedback**.
 
-### 12.5. Chuyển người giữa nhóm phải xét chi phí chuyển đổi
+### 12.5. Account for Transition Costs When Moving People
 
-Có trường hợp chuyển người hợp lý:
-- Một Product Goal đã hoàn thành hoặc không còn có giá trị.
-- Nhu cầu đã thay đổi rõ ràng.
-- Một nhóm liên tục thiếu năng lực mà không thể điều chỉnh workflow khác.
-- Cần đáp ứng nghĩa vụ an toàn hoặc sự cố dài hạn.
-- Phát triển nghề nghiệp của thành viên được thương lượng phù hợp.
+Moving staff makes sense when:
+- A Product Goal finishes or loses value.
+- Demand shifts clearly.
+- One team faces sustained capability shortages unfixable via workflow alone.
+- Mandatory safety or prolonged incident duties require reinforcement.
+- Individual career growth aligns cleanly.
 
-Trước khi chuyển:
-- Có phạm vi và người chịu trách nhiệm bàn giao kiến thức không?
-- Ai tiếp tục sở hữu sự cố cũ?
-- Bao lâu thành viên mới có thể đóng góp an toàn?
-- Những item đang mở phải xử lý thế nào?
-- Là chuyển tạm thời hay dài hạn?
-- Việc thay đổi có làm phá sự ổn định của nhiều team khác không?
+Before moving someone, verify:
+- Is there a knowledge handover window and owner?
+- Who keeps owning legacy incidents?
+- How long until new members contribute safely?
+- What happens to active open work?
+- Is it temporary or permanent?
+- Will shuffling destabilize multiple other teams?
 
-Một chính sách tốt thường **điều chỉnh thứ tự công việc trước khi điều chuyển con người liên tục**, trừ khi có lý do đủ mạnh.
+Sound policy usually **reorders work before constantly moving people**, barring compelling reasons.
 
-## 13. Capacity planning: từ công suất lý thuyết đến kế hoạch có khả năng thực hiện
+## 13. Capacity Planning: From Theoretical Hours to Feasible Commitments
 
-### 13.1. Capacity là ràng buộc để thương lượng, không phải lời hứa sản lượng
+### 13.1. Capacity Is a Negotiation Constraint, Not an Output Promise
 
-Ví dụ một nhóm gồm **8 người** có thể tham gia công việc kỹ thuật trong kỳ 4 tuần, mỗi người có **20 ngày làm việc lý thuyết**. Tổng danh nghĩa:
+Suppose an **8-person** team joins technical work over a 4-week cycle, **20 theoretical working days** each. Nominal total:
 
 ~~~text
-8 người × 20 ngày = 160 person-days danh nghĩa
+8 people × 20 days = 160 nominal person-days
 ~~~
 
-Nhưng trong kỳ giả định:
-- Nghỉ phép và các ngày vắng đã biết: **16 person-days**.
-- Hỗ trợ production/on-call, lỗi phát sinh được dự tính: **24 person-days**.
-- Hoạt động năng lực dùng chung hoặc đào tạo đã lên kế hoạch: **8 person-days**.
+Yet in this hypothetical cycle:
+- Planned leave and known absences: **16 person-days**.
+- Forecasted production support, on-call, and bug fixes: **24 person-days**.
+- Planned shared capability work or training: **8 person-days**.
 
-Công sức còn lại để **lập kế hoạch cho các hạng mục khác** theo giả định:
+Remaining capacity for **planning other items** under these assumptions:
 
 ~~~text
 160 − 16 − 24 − 8 = 112 person-days
 ~~~
 
-**112 person-days không đồng nghĩa 112 story points, 112 ngày lịch hay cam kết chắc chắn xong một lượng PBI cụ thể.** Đây chỉ là ước lượng năng lực thời gian sau các khoản được dự kiến. Kỹ năng, phụ thuộc, rủi ro, kích thước item và sự biến động vẫn cần forecast từ dữ liệu thực.
+**112 person-days does not equal 112 story points, 112 calendar days, or a guarantee of finishing specific PBIs.** It is simply time capacity after known deductions. Skills, dependencies, risk, item sizing, and variation still require empirical flow forecasts.
 
-### 13.2. Khi incident vượt dự tính
+### 13.2. When Incidents Exceed Forecast
 
-Nếu thực tế production support cần **40 person-days** thay vì 24, phần còn lại theo cùng mô hình trở thành:
+If live production support consumes **40 person-days** instead of 24, remaining capacity becomes:
 
 ~~~text
 160 − 16 − 40 − 8 = 96 person-days
-Chênh so với kế hoạch ban đầu = 96 − 112 = −16 person-days
+Variance from initial plan = 96 − 112 = −16 person-days
 ~~~
 
-Đội không được yêu cầu “vẫn giao toàn bộ 112 person-days planned work” như thể 16 person-days đã biến mất có thể bù bằng khẩu hiệu Agile. Cần:
-1. Bảo vệ khôi phục dịch vụ, an toàn dữ liệu.
-2. Product Owner và Developers/nhóm liên quan đánh giá tác động tới Sprint Goal hoặc mục tiêu kỳ.
-3. Điều chỉnh phạm vi, thứ tự và forecast, nêu trade-off.
-4. Ghi nguyên nhân sự cố để đầu tư phòng ngừa.
-5. Xem lại tỷ lệ buffer và cách phân bổ support theo lịch sử.
+Never tell the team “still ship all 112 person-days of planned work” as if 16 vanished days reappear via Agile slogans. Instead:
+1. Protect service recovery and data integrity.
+2. Product Owner and Developers/teams assess impact on the Sprint or period goal.
+3. Adjust scope, priority, and forecasts, stating trade-offs clearly.
+4. Log incident root causes to fund prevention.
+5. Revisit buffer assumptions against historical support load.
 
-### 13.3. Phân bổ tỷ lệ chỉ là điểm xuất phát
+### 13.3. Ratio Splits Are Starting Points Only
 
-Một đề xuất minh họa đối với **112 person-days kế hoạch** còn lại có thể là:
-- 70% cho lát cắt tính năng theo Product Goal.
-- 20% cho độ tin cậy, kỹ thuật nền tảng và giảm rủi ro.
-- 10% cho khám phá/kiểm chứng giả thuyết sản phẩm.
+An illustrative split of the remaining **112 planned person-days**:
+- 70% for Product-Goal feature slices.
+- 20% for reliability, foundational engineering, and risk reduction.
+- 10% for product discovery and hypothesis validation.
 
-Tính ra:
-- Tính năng: **112 × 0,70 = 78,4 person-days**.
-- Nền tảng/chất lượng: **112 × 0,20 = 22,4 person-days**.
-- Khám phá: **112 × 0,10 = 11,2 person-days**.
+Math:
+- Features: **112 × 0.70 = 78.4 person-days**.
+- Foundations / quality: **112 × 0.20 = 22.4 person-days**.
+- Discovery: **112 × 0.10 = 11.2 person-days**.
 
-Các số thập phân là **phép tính kế hoạch**, không phải chỉ dẫn chia người thành 0,4 ngày trong mọi thực tế. Cần chọn đơn vị phân bổ tiện dụng, cân bằng rủi ro và tránh gán cứng thời gian vào mục tiêu không còn giá trị. **Không có tỷ lệ 70–20–10 bắt buộc của Agile.**
+Decimals are **planning arithmetic**, not instructions to slice people into 0.4-day chunks. Pick practical units, balance risk, and never force hours onto goals that lost value. **Agile has no mandatory 70–20–10 rule.**
 
-### 13.4. Dự báo delivery nên dựa trên luồng thực tế
+### 13.4. Forecast Delivery Using Actual Flow
 
-Capacity giúp biết **không thể nhận vô hạn**, còn forecast ngày hoàn tất thường cần:
-- Throughput lịch sử cùng loại item/DoW.
-- Cycle time distribution và mức bất định.
-- WIP/age của việc đang mở.
-- Những phụ thuộc có thể nằm trên critical path.
-- Các sự kiện khẩn, nghỉ phép và thay đổi team.
-- Definition of Done và điều kiện release.
+Capacity prevents **infinite intake**, while completion forecasts require:
+- Historical throughput for comparable item types/DoW.
+- Cycle time distributions and variance.
+- Current WIP and open item ages.
+- Critical-path dependencies.
+- Urgent events, leave, and team shifts.
+- Definition of Done and release conditions.
 
-Một kỳ có 112 person-days kế hoạch không cho phép tự động suy “11 story × 10 person-days sẽ hoàn thành”, nhất là khi item có kích thước và phụ thuộc khác nhau.
+Having 112 planned person-days never guarantees “11 stories × 10 person-days will finish,” especially when item sizes and dependencies vary.
 
-### 13.5. Có cần tận dụng 100% công suất?
+### 13.5. Should We Aim for 100% Utilization?
 
-Một hệ thống không có khoảng trống cho incident, review, học hỏi và cải tiến có thể khiến hàng chờ tăng mạnh khi nhu cầu biến động. **Tối đa hóa tỷ lệ bận của từng người không đồng nghĩa tối đa hóa số Increment Done.**
+A system with zero slack for incidents, reviews, learning, and improvement sees queues explode whenever demand fluctuates. **Maximizing individual busyness does not maximize Done Increments.**
 
-Tuy vậy, buffer quá lớn và không có mục đích cũng có chi phí. Cần đặt dự phòng theo **độ biến động demand, mức rủi ro, SLE/commitments và thực tế**, sau đó đo và điều chỉnh.
+Of course, excessive unguided slack also carries cost. Size buffers using **demand volatility, risk, SLE commitments, and reality**, then measure and tune.
 
-## 14. Portfolio và ngân sách: chuyển từ giám sát task sang kiểm tra giả thuyết đầu tư
+## 14. Portfolio and Budgeting: From Task Policing to Testing Investment Hypotheses
 
-### 14.1. Phân biệt ba cấp quyết định
+### 14.1. Separate Three Decision Tiers
 
-| Cấp | Câu hỏi | Người chịu trách nhiệm theo cấu trúc tổ chức |
-| --- | --- | --- |
-| **Portfolio/chiến lược** | Đầu tư bao nhiêu vào sản phẩm/dòng giá trị nào, vì sao? | Lãnh đạo có thẩm quyền, finance và product leadership |
-| **Sản phẩm** | Product Goal và những PBI nào tạo giá trị tiếp theo? | Product Owner với stakeholders/Developers |
-| **Thực hiện** | Tạo Increment Done bằng cách nào, trong capacity và guardrails nào? | Developers/nhóm có ownership và trách nhiệm kỹ thuật |
+| Tier | Question | Organizational owner |
+|---|---|---|
+| **Portfolio / strategy** | How much to invest in which product/stream and why? | Authorized leaders, finance, product leadership |
+| **Product** | Which Product Goal and PBIs create value next? | Product Owner with stakeholders/Developers |
+| **Execution** | How to build Done Increments within capacity and guardrails? | Developers/teams with technical ownership |
 
-Người cấp ngân sách **không nhất thiết phải giao từng task**, người lập trình **không mặc định được tự quyết ngân sách tổ chức**, và Product Owner không bị yêu cầu làm “người duyệt các microtask kỹ thuật” chỉ vì chịu trách nhiệm giá trị.
+Budget owners **need not assign tasks**; programmers **do not unilaterally decide enterprise budgets**; Product Owners are not “approvers of technical subtasks” merely because they own value.
 
-### 14.2. Ví dụ phân bổ một danh mục có ràng buộc
+### 14.2. Example Constrained Portfolio Allocation
 
-Giả sử ngân sách năng lực sản phẩm ở kỳ tới được quy đổi thành **100 đơn vị đầu tư**, hoàn toàn giả định:
+Suppose next period's product capacity budget equals **100 hypothetical investment units**:
 
-| Dòng đầu tư | Mục tiêu | Phân bổ ban đầu |
-| --- | --- | ---: |
-| **Đăng ký workshop** | Tăng tỷ lệ đăng ký đúng, giảm hiểu nhầm trạng thái | 45 |
-| **Độ tin cậy & dữ liệu** | Bảo vệ bất biến sức chứa, giảm incident | 30 |
-| **Khám phá nhu cầu mới** | Kiểm chứng tính năng cho nhà tổ chức | 15 |
-| **Dự phòng rủi ro danh mục** | Nhu cầu bắt buộc phát sinh, phụ thuộc ngoài dự kiến | 10 |
-| **Tổng** | | **100** |
+| Investment stream | Goal | Initial allocation |
+|---|---|---|
+| **Workshop registration** | Lift accurate registrations; cut status confusion | 45 |
+| **Reliability & data** | Protect seat-capacity invariants; cut incidents | 30 |
+| **New-need discovery** | Validate organizer features | 15 |
+| **Portfolio risk reserve** | Unplanned mandatory rules and dependencies | 10 |
+| **Total** | | **100** |
 
-Bảng này là **phân bổ tài trợ minh họa**, không phải chia 45% thời gian của mỗi Developers cho đăng ký workshop. Các dòng có thể được thực hiện bởi team/capability có ownership rõ, với cách ghi nhận chi phí phù hợp.
+This shows **illustrative funding allocation**, not splitting every Developer's clock 45% to registration. Teams or capabilities with clear ownership execute streams under proper cost accounting.
 
-Sau một đợt thử:
-- Khám phá không thấy nhu cầu: có thể **giảm hoặc dừng đầu tư**, lưu bằng chứng.
-- Incident tăng ở cơ chế xác nhận: có thể **điều chỉnh đầu tư cho độ tin cậy**.
-- Một tính năng có giá trị và khả năng giao tốt: có thể xem **mở rộng năng lực**, sau khi đánh giá chi phí chuyển đổi.
-- Không thay đổi ngân sách hàng ngày theo một biểu đồ ngắn; cần nhịp review ổn định và quyền quyết rõ.
+After one trial cycle:
+- Discovery finds zero demand: **cut or stop funding**, keeping evidence.
+- Confirmation incidents spike: **shift funding toward reliability**.
+- High-value, smooth-delivering feature: evaluate **expanding capacity** after assessing transition costs.
+- Never alter budgets daily off noisy charts; hold steady review rhythms and clear decision rights.
 
-### 14.3. Cost of delay không phải một cách xếp hạng tự động
+### 14.3. Cost of Delay Is Not a Mechanical Ranking Algorithm
 
-Cost of delay là **giá trị bị mất hoặc rủi ro tăng do kết quả đến muộn**. Ví dụ:
-- Vá lỗi cho phép xác nhận vượt sức chứa: rủi ro cao có thể cần xử lý ngay.
-- Ra mắt chức năng bán vé trước mùa workshop: có thể có cửa sổ thời gian.
-- Đổi màu nút đăng ký: có thể ít cấp thiết hơn nếu không có bằng chứng giá trị.
+Cost of delay measures **lost value or rising risk when results arrive late**. Examples:
+- Fixing an overbooking bug: high risk, likely urgent now.
+- Launching ticketing before peak workshop season: clear time window.
+- Recoloring a signup button: lower urgency absent value evidence.
 
-Có thể cân nhắc **cost of delay, thời gian thực hiện, rủi ro giảm được và cơ hội học** trong portfolio. Các mô hình ưu tiên theo tỷ số (như Weighted Shortest Job First trong một số phương pháp quy mô lớn) chỉ hữu ích khi:
-- Các ước lượng có định nghĩa đủ nhất quán.
-- Các hạng mục so sánh trong bối cảnh tương thích.
-- Không bỏ qua nghĩa vụ bắt buộc, chất lượng hoặc dữ liệu nhạy cảm.
-- Người có thẩm quyền có thể xem cả định tính, chứ không chỉ điểm số.
+Portfolios weigh **cost of delay, duration, risk reduction, and learning value**. Ratio prioritization models (like WSJF in some scaling approaches) work only when:
+- Estimates follow consistent definitions.
+- Items compare in compatible contexts.
+- Mandatory obligations, quality, or sensitive data are never bypassed.
+- Authorities apply qualitative judgment alongside scores.
 
-**Đừng coi công thức ưu tiên là phép tính chân lý cho mọi quyết định đầu tư.**
+**Never treat prioritization formulas as infallible truth machines.**
 
-### 14.4. Tài trợ theo value stream không loại bỏ kiểm soát tài chính
+### 14.4. Value-Stream Funding Still Preserves Financial Controls
 
-Tổ chức vẫn có thể cần:
-- Ngân sách và phân quyền phê duyệt theo ngưỡng.
-- Theo dõi chi phí theo sản phẩm hoặc chương trình.
-- Kế toán, phân loại đầu tư, hợp đồng, vendor procurement.
-- Hồ sơ phê duyệt bắt buộc.
-- Các yêu cầu về bảo mật và tuân thủ.
-- Dự toán và thực chi ở các mốc.
+Organizations still maintain:
+- Budgets and tiered spending sign-offs.
+- Cost tracking by product or program.
+- Accounting, CapEx/OpEx rules, contracts, vendor procurement.
+- Mandatory audit documentation.
+- Security and compliance gates.
+- Forecasts vs. actuals at milestones.
 
-Điều chỉnh Agile nằm ở **nhịp đầu tư và quyền quyết phù hợp để học từ kết quả**, không phải từ bỏ accountability tài chính.
+Agile adjustment focuses on **funding cadence and decision rights enabling outcome learning**, not abandoning financial accountability.
 
-### 14.5. Khi nào nên dừng một khoản đầu tư?
+### 14.5. When to Stop an Investment
 
-Những tín hiệu hợp lý:
-- Product Goal không còn liên quan với chiến lược hoặc nhu cầu khách hàng.
-- Giả thuyết giá trị bị bác bỏ qua dữ liệu đủ phù hợp.
-- Chi phí/rủi ro của cơ hội mới vượt lợi ích dự kiến.
-- Một nhu cầu bắt buộc hoặc khẩn cấp có ưu tiên rõ.
-- Năng lực hiện có có thể tạo giá trị lớn hơn ở hướng khác.
-
-Nhưng quyết định dừng cần xem **nghĩa vụ với khách hàng, dữ liệu, các nhân sự liên quan, chi phí chuyển giao và vận hành hệ thống đang chạy**. Không bỏ một team đang duy trì production chỉ vì biểu đồ tính năng mới thấp.
-
-## 15. Những nút thắt nguồn lực dùng chung
-
-### 15.1. Shared specialists có thể thành hàng chờ
+Sound signals include:
+- The Product Goal no longer aligns with strategy or customer needs.
+- Value hypotheses were disproven on solid data.
+- Alternative opportunities deliver far greater value per cost/risk.
+- A mandatory or urgent obligation overrides current bets.
+- Existing capacity creates more value redirected elsewhere.
+
+Even then, weigh **customer obligations, data stewardship, affected staff, handover costs, and live production upkeep**. Never pull funding from a team keeping production alive just because its “new feature” chart looks flat.
+
+## 15. Shared Resource Bottlenecks
+
+### 15.1. Shared Specialists Become Queues
 
-Một chuyên gia về dữ liệu được “phân bổ 20%” cho năm team không có nghĩa mỗi team nhận được đúng 20% năng lực đúng lúc. Khi cả năm cùng cần review schema vào cuối Sprint, chỉ một người có thể trở thành bottleneck.
+Allocating one data specialist “20% each” across five teams never gives each team timely 20% slices. When all five teams need schema reviews at Sprint end, that person becomes a severe bottleneck.
 
-Biểu hiện:
-- Các PBI nằm ở trạng thái Review/Approval rất lâu.
-- Một người được mời vào mọi cuộc họp.
-- Những quyết định nhỏ chờ lịch của chuyên gia.
-- Tổ chức cố tăng throughput bằng cách thêm Developers ở các team đang chờ.
-- Chuyên gia phải làm ngoài giờ để giải quyết nhiều ưu tiên khẩn.
-
-### 15.2. Các phương án thay thế
+Symptoms:
+- PBIs sit in Review/Approval for days.
+- One person gets invited to every meeting.
+- Minor edits stall on specialist calendars.
+- Leadership hires more Developers on waiting teams while ignoring the queue.
+- The specialist works overtime juggling urgent demands.
+
+### 15.2. Alternatives to Try
 
-| Tình huống | Thay đổi có thể thử | Điều phải bảo vệ |
-| --- | --- | --- |
-| Nhiều câu hỏi schema lặp lại | Contract templates và integration tests | Tính đúng và compatibility |
-| Chuyên gia chỉ có một mình | Pairing, mentoring, chuẩn tài liệu | Không ép chuyển giao vội làm tăng rủi ro |
-| Môi trường kiểm thử dùng chung thiếu khả năng | Tự phục vụ, cô lập môi trường, đầu tư CI | An toàn dữ liệu và chi phí |
-| Phê duyệt cho mọi thay đổi | Phân loại rủi ro, ủy quyền trường hợp thấp | Review độc lập khi cần |
-| Cạnh tranh ưu tiên từ nhiều team | Một chính sách intake, WIP, service class | Không bỏ việc khẩn thật |
-| Nhu cầu lâu dài vượt capacity | Tăng năng lực chuyên môn/nhóm platform | Ownership, onboarding và ROI hợp lý |
+| Situation | Change to test | What must stay protected |
+|---|---|---|
+| Repeated schema questions | Contract templates and integration tests | Correctness and compatibility |
+| Lone specialist | Pairing, mentoring, clear docs | Avoid rushed handoffs increasing risk |
+| Scarce shared test environments | Self-service, isolated envs, CI investment | Data safety and cost |
+| Approval required on all edits | Risk tiering; delegate low-risk cases | Independent reviews where warranted |
+| Competing requests across teams | Single intake policy, WIP, service classes | Never drop real emergencies |
+| Sustained demand exceeds capacity | Grow specialist/platform headcount | Clear ownership, onboarding, sound ROI |
 
-### 15.3. Không nhân bản mọi chuyên gia vào mọi team
+### 15.3. Do Not Clone Every Specialist into Every Team
 
-Đặt một security expert, DBA, SRE và designer riêng trong từng nhóm có thể **không khả thi** và tạo thiếu nhất quán. Thiết kế tốt là cân bằng:
-- **Khả năng nhóm tự làm phần phổ biến** qua chuẩn/test.
-- **Hỗ trợ chuyên môn khi rủi ro thật cần**.
-- **Trách nhiệm ownership rõ**.
-- **Cơ chế vận hành tránh một người thành cổng duy nhất**.
+Putting a dedicated security expert, DBA, SRE, and designer inside every squad may be **impossible** and breeds inconsistency. Balanced design combines:
+- **Team self-sufficiency on routine work** via standards and automated tests.
+- **Specialist support where real risk demands**.
+- **Clear ownership**.
+- **Policies preventing one person from becoming a single gate**.
 
-Mục tiêu là giảm những phụ thuộc lặp lại bằng **năng lực và hợp đồng rõ**, không xóa vai trò chuyên môn.
+Cut repeat dependencies with **capability and crisp contracts**, without erasing deep expertise.
 
-## 16. Thay đổi governance: giữ kiểm soát cần thiết, bỏ bước duyệt không tạo giá trị
+## 16. Changing Governance: Keep Essential Controls, Drop Non-Value Sign-Offs
 
-### 16.1. Phân loại quyết định theo mức độ ảnh hưởng
+### 16.1. Tier Decisions by Impact
 
-| Lựa chọn | Rủi ro và khả năng đảo ngược | Cơ chế minh họa |
-| --- | --- | --- |
-| Đổi text/nhãn được test đầy đủ | Thường thấp, dễ đảo ngược | Developers review/test, PO xác nhận ý nghĩa nếu cần |
-| Thay endpoint/API có consumers khác | Phụ thuộc và compatibility | Contract tests, consultation, owner quyết |
-| Migration dữ liệu có nguy cơ mất dữ liệu | Cao, khó đảo ngược | Test rehearsal, recovery plan, review chuyên trách |
-| Đổi quyền truy cập thông tin cá nhân | Rủi ro bảo mật/tuân thủ | Review độc lập theo chính sách |
-| Cấp ngân sách lớn hoặc tuyển dụng dài hạn | Tài chính/nhân sự dài hạn | Người có thẩm quyền phê duyệt |
-| Sự cố đang gây hại | Khẩn cấp | On-call/incident authority và escalation |
+| Change | Risk & reversibility | Illustrative governance |
+|---|---|---|
+| Editing tested UI text/labels | Usually low, easy to reverse | Developer review/test; PO confirms meaning if needed |
+| Editing API endpoints with external consumers | Compatibility dependencies | Contract tests, consultation, owner sign-off |
+| Data migrations risking data loss | High, hard to reverse | Rehearsal tests, recovery plan, specialist review |
+| Changing personal-data access rights | Security / compliance risk | Independent review per policy |
+| Large budgets or permanent hiring | Long-term financial/HR impact | Authorized executive sign-off |
+| Active harmful incident | Urgent | On-call/incident authority and escalation |
 
-Thay đổi governance không đồng nghĩa **xóa mọi approval**. Có thể chuyển từ duyệt tất cả sang **đánh giá theo rủi ro**, tự động hóa điều có thể kiểm tra và giữ quyền phê duyệt thật ở những quyết định quan trọng.
+Changing governance never means **eliminating all approvals**. Shift from blanket sign-offs to **risk-tiered evaluation**, automating verifiable checks while keeping real human approval where stakes demand.
 
-### 16.2. Tránh tạo bộ đôi quyền lực mơ hồ
+### 16.2. Avoid Ambiguous Dual-Authority Systems
 
-Một anti-pattern là Product Owner quyết backlog theo giá trị, nhưng manager lại có thể thay trực tiếp thứ tự task mà không thông qua cơ chế minh bạch. Khi ấy hai hệ thống ưu tiên cạnh tranh.
+An anti-pattern appears when the Product Owner orders the backlog on value while managers privately reorder Developer tasks off-channel, creating two clashing priority systems.
 
-Cần định nghĩa:
-- Ai có quyền thay mục tiêu portfolio?
-- Ai quản lý thứ tự backlog của một sản phẩm?
-- Ai có thể khai báo incident hoặc rủi ro bắt buộc ưu tiên?
-- Ai cùng điều chỉnh Sprint plan hoặc WIP policy?
-- Quyết định nào cần review độc lập?
-- Nơi ghi và công bố quyết định là đâu?
-- Khi bất đồng không giải được, escalate theo đường nào?
+Clarify:
+- Who can change portfolio goals?
+- Who orders a product's backlog?
+- Who can declare urgent incidents or mandatory priorities?
+- Who adjusts Sprint plans or WIP policies together?
+- Which choices demand independent review?
+- Where are decisions logged and published?
+- Where do unresolved conflicts escalate?
 
-### 16.3. Không lấy “tự chủ” làm lý do bỏ trách nhiệm
+### 16.3. Never Use “Autonomy” as an Excuse to Abandon Support
 
-Autonomy cần:
-- **Mục tiêu và ranh giới rõ**.
-- **Thông tin cần thiết** để tự quyết.
-- **Năng lực thực hiện** và hỗ trợ chuyên môn.
-- **Quyền can thiệp** khi nguy cơ không chấp nhận.
-- **Minh bạch tiến triển** và cơ chế hỏi đáp.
-- **Các chuẩn bắt buộc** như DoD, bảo mật, phục hồi và pháp lý.
+Autonomy requires:
+- **Clear goals and boundaries**.
+- **Needed information** to decide wisely.
+- **Execution capability** and specialist support.
+- **Intervention authority** against unacceptable risk.
+- **Transparent progress** and Q&A paths.
+- **Mandatory standards**: DoD, security, recovery, legal compliance.
 
-Một nhóm bị yêu cầu “tự chủ” nhưng không được quyền chọn test environment, không được điều chỉnh backlog và phải xin chữ ký cho mọi PR chỉ là **được trao trách nhiệm mà thiếu quyền thực hiện**.
+Calling a team “autonomous” while blocking test-environment access, denying backlog control, and requiring signatures on every PR is **accountability without authority**.
 
-## 17. Lộ trình điều chỉnh tăng dần thay vì “đổi tên sang Agile”
+## 17. Incremental Adjustment Roadmap Instead of “Renaming to Agile”
 
-### 17.1. Nguyên tắc thực hiện
+### 17.1. Execution Principles
 
-- Chọn **một vấn đề thật** liên quan Product Goal.
-- Quan sát workflow và quyền quyết định đang xảy ra.
-- Không đổi cùng lúc mọi chính sách nhân sự, ngân sách và framework; khó biết điều gì có ích.
-- Có sự tham gia của Developers, Product Owner, lãnh đạo, HR và finance **đúng phạm vi**.
-- Coi thay đổi chính sách nhân sự/tiền lương là quyết định có hậu quả, cần quy trình chính thức.
-- Thử cơ chế **ít đảo ngược trước** và đo cả tác dụng phụ.
-- Đảm bảo nhân viên có kênh phản hồi, đặc biệt khi chỉ tiêu cũ và mới đang xung đột.
-- Không dùng “Agile” để ép giờ làm vô hạn hoặc đổ lỗi cho người phản hồi rủi ro.
+- Pick **one real problem** tied to a Product Goal.
+- Observe live workflows and decision behavior.
+- Never overhaul all HR, budget, and framework policies at once; learning disappears.
+- Engage Developers, Product Owner, leadership, HR, and finance **within proper scope**.
+- Treat HR/compensation edits as high-consequence choices requiring formal processes.
+- Test **reversible mechanisms first** and watch side effects.
+- Give staff safe feedback channels, especially while old and new KPIs overlap.
+- Never use “Agile” to push unlimited hours or blame people surfacing risk.
 
-### 17.2. Lộ trình sáu bước minh họa
+### 17.2. Illustrative Six-Step Roadmap
 
-| Bước | Câu hỏi | Hành động minh họa | Bằng chứng/đầu ra |
-| --- | --- | --- | --- |
-| **1. Baseline** | Vấn đề thực ở đâu? | Lấy mẫu PBI, WIP, blocked, đánh giá/ưu tiên hiện tại | Bản đồ dòng giá trị và các giả thuyết |
-| **2. Căn chỉnh mục tiêu** | Giá trị và guardrails là gì? | Thống nhất Product Goal, DoD, owner, rủi ro bắt buộc | Mục tiêu đo được và quyền rõ |
-| **3. Thử cơ chế giao việc** | Pull/WIP có giảm chờ không? | Một đội thí điểm, intake rõ, hạn WIP, giảm việc ngoài luồng | Item age, quality, phản hồi |
-| **4. Đổi cách đọc kết quả** | Metric có khuyến khích đúng hành vi không? | Dashboard flow/quality/outcome, đối thoại về đóng góp | Quy tắc sử dụng số đo và phản hồi |
-| **5. Thử cách phân bổ năng lực** | Đội hình ổn định tạo giá trị hơn không? | Bảo vệ một team qua vài chu kỳ, thử funding/portfolio cadence | Mức gián đoạn, throughput, chi phí, outcome |
-| **6. Mở rộng/điều chỉnh** | Điều gì có thể áp dụng tiếp? | Ghi bài học, thay chính sách có thẩm quyền, giữ guardrails | Decision log, owner, review trigger |
+| Step | Question | Illustrative action | Evidence / output |
+|---|---|---|---|
+| **1. Baseline** | Where are real problems? | Sample PBIs, WIP, blockers, current appraisals/priorities | Value-stream map and hypotheses |
+| **2. Align goals** | What are value and guardrails? | Align Product Goal, DoD, owners, mandatory risks | Measurable goals and clear rights |
+| **3. Test work assignment** | Do pull/WIP cut waits? | One pilot team, clear intake, WIP limits, cut off-stream injections | Item age, quality, feedback |
+| **4. Shift evaluation reading** | Do metrics drive right behavior? | Flow/quality/outcome dashboard; contribution dialogues | Metric usage rules and feedback |
+| **5. Test capacity allocation** | Do stable teams deliver more value? | Protect one team across cycles; trial product/portfolio cadence | Interruptions, throughput, cost, outcomes |
+| **6. Scale / adjust** | What transfers next? | Record lessons, authorize policy edits, keep guardrails | Decision log, owners, review triggers |
 
-Thời gian mỗi bước phải tùy **rủi ro, cỡ mẫu và năng lực thay đổi**. Không quy định tất cả tổ chức phải hoàn thành trong 30/60/90 ngày.
+Step durations follow **risk, sample size, and absorption capacity**. Never mandate 30/60/90 days for every organization.
 
-### 17.3. Phân biệt “thử trong một team” và “đổi thưởng toàn công ty”
+### 17.3. Separate “Team Trial” from “Company-Wide Pay Changes”
 
-**Có thể thí điểm** một chính sách WIP, kênh intake hoặc dashboard cấp team với đồng thuận và an toàn phù hợp. **Không nên tự ý thí điểm giảm/thay lương thưởng của một nhóm** khi chưa đủ thẩm quyền, cơ sở pháp lý, tham vấn và bảo đảm công bằng. Những thay đổi có hệ quả nhân sự cần chính sách và quy trình chính thức.
+**You can pilot** a WIP cap, intake rule, or team dashboard with appropriate consent and safety. **Never arbitrarily experiment with cutting or altering one team's pay/bonuses** without authority, legal grounding, consultation, and fairness safeguards. Compensation shifts require formal governance.
 
-### 17.4. Khi thay đổi gây hại
+### 17.4. When a Change Causes Harm
 
-Nếu một chính sách mới dẫn tới:
-- Lỗi người dùng tăng nghiêm trọng.
-- Nhân viên bị giao việc không có quyền quyết.
-- Blocked work bị che để đạt KPI.
-- Một nhóm bị kéo làm quá giờ liên tục.
-- Portfolio không thể đáp ứng nghĩa vụ bắt buộc.
+If a new policy causes:
+- Severe user defects to rise.
+- Staff assigned work without decision authority.
+- Blocked work hidden to polish KPIs.
+- A team pushed into chronic overtime.
+- Portfolio missing mandatory obligations.
 
-thì cần **pause hoặc đảo một phần chính sách** và tìm nguyên nhân. Một thử nghiệm Agile phải **có quyền điều chỉnh theo bằng chứng**, không biến kế hoạch chuyển đổi thành “deadline phải thay đổi bằng mọi giá”.
+then **pause or roll back part of the policy** and diagnose causes. An Agile experiment must **adapt on evidence**, never turning into a “change by deadline at any cost” mandate.
 
-## 18. Tình huống xuyên suốt: nền tảng đăng ký workshop thay ba cơ chế
+## 18. Running Case Study: Workshop Platform Changes All Three Mechanisms
 
-### 18.1. Bối cảnh trước chuyển đổi
+### 18.1. Pre-Transformation Context
 
-Tổ chức có:
-- **Team Enrollment:** đăng ký, sức chứa và transaction.
-- **Team Experience:** giao diện, trạng thái và hỗ trợ hành trình người dùng.
-- Một số chuyên gia kiểm thử và dữ liệu phục vụ hai nhóm.
-- Product Owner được yêu cầu “chịu trách nhiệm giá trị” nhưng không thể thay thứ tự ưu tiên khi có chỉ đạo trực tiếp từ nhiều quản lý.
-- Nhân viên nhận task từ cả Product Backlog lẫn các ticket cá nhân của bộ phận.
-- Thưởng theo số task đóng và đúng hạn cá nhân.
-- Một số thành viên bị phân 50% sang dự án khác trong cùng Sprint.
+The organization has:
+- **Team Enrollment:** registration, capacity, transactions.
+- **Team Experience:** UI, status, user-journey support.
+- Shared testing and data specialists serving both teams.
+- A Product Owner told to “own value” yet blocked from reordering work against direct manager mandates.
+- Staff pulled between the Product Backlog and departmental task tickets.
+- Bonuses tied to individual closed tasks and personal due dates.
+- Several members split 50% onto another project mid-Sprint.
 
-Product Goal là **học viên đăng ký đúng chỗ, biết trạng thái đáng tin, nhận phản hồi sớm và có thể tự phục vụ**.
+Product Goal: **learners reserve accurate seats, see trustworthy status, get early feedback, and self-serve smoothly**.
 
-### 18.2. Baseline giả định của một kỳ
+### 18.2. Hypothetical Period Baseline
 
-| Tín hiệu cấp sản phẩm | Trước thử | Lưu ý |
-| --- | ---: | --- |
-| Throughput | 10 user stories Done/tháng | Cùng định nghĩa Done và loại item phù hợp |
-| WIP trung bình | 18 item | Mốc Started/Finished rõ |
-| Cycle time p85 | 14 ngày lịch | Cần mẫu lịch sử đủ phù hợp |
-| Item đang mở có tuổi vượt ngưỡng theo dõi | 6 | Không đưa chúng vào cycle time của item đã Done |
-| Median blocked time do chờ review/quyết định | 3 ngày làm việc | Chỉ những item có block tương ứng |
-| Lỗi nghiêm trọng sau release | 2 | Cỡ mẫu nhỏ |
-| Tỷ lệ học viên hiểu đúng trạng thái trong phép thử | 20/30 = 66,7% | Chỉ trong mẫu 30 người giả định |
-| Thành viên đổi mục tiêu công việc giữa kỳ | 4 | Chưa biết ảnh hưởng nhân quả |
+| Product-level signal | Pre-trial | Notes |
+|---|---:|---|
+| Throughput | 10 user stories Done/month | Consistent Done rule and item types |
+| Average WIP | 18 items | Clear Started/Finished boundaries |
+| Cycle time p85 | 14 calendar days | Requires adequate history |
+| Open items aging past watch threshold | 6 | Never omit from Done cycle time discussions |
+| Median blocked time waiting on review/decisions | 3 working days | Only across items hitting those blocks |
+| Severe post-release defects | 2 | Small sample |
+| Learners accurately grasping status in test | 20/30 = 66.7% | Only inside hypothetical 30-person sample |
+| Members switched goals mid-period | 4 | Causal impact not yet proven |
 
-Tất cả giá trị đều **hoàn toàn giả định** để học. Không có dữ liệu đủ để kết luận việc phân người là nguyên nhân duy nhất khiến cycle time cao.
-
-### 18.3. Ba chính sách thử trong phạm vi kiểm soát
-
-**A. Cơ chế giao việc**
-
-- Product Owner công bố một Product Backlog có thứ tự cho sản phẩm.
-- Các yêu cầu sản phẩm khác đi vào intake; incident được xử lý qua đường khẩn riêng.
-- Nhóm dùng chính sách kéo việc theo Ready/DoW và WIP.
-- Item blocked vẫn ở WIP, có owner, lý do và mốc xem lại.
-- Khi khẩn, PO/Developers minh bạch trade-off với Sprint Goal và forecast.
-
-**B. Cơ chế đánh giá**
-
-- Ngừng dùng số task cá nhân làm **kết luận về hiệu quả dòng công việc** trong phiên cải tiến nhóm.
-- Dùng Product Goal outcome, chất lượng và flow để đánh giá tiến triển sản phẩm.
-- Ghi nhận đóng góp hỗ trợ, test, review, chia sẻ kiến thức.
-- HR/manager giữ quy trình phản hồi nghề nghiệp chính thức, đánh giá dựa bằng chứng nhiều chiều.
-- Việc thay đổi chế độ thưởng/thù lao thực tế chỉ được thực hiện sau quy trình có thẩm quyền.
-
-**C. Phân bổ nguồn lực**
-
-- Thí điểm bảo vệ đội hình ổn định cho một luồng tính năng đăng ký trong một số chu kỳ.
-- Hạn chế đổi người giữa nhiều backlog khi không có rủi ro bắt buộc.
-- Dành capacity có căn cứ cho production support và test automation.
-- Chuyên gia dữ liệu dùng pairing/contract tests để giảm yêu cầu review lặp.
-- Portfolio kiểm tra kết quả ở mốc thống nhất, không đổi nhân sự mỗi khi một stakeholder có ý tưởng mới.
-
-### 18.4. Một quyết định thực tế trong Sprint
-
-Trong Sprint, nhóm đang làm story giao diện trạng thái. Production xuất hiện lỗi khiến một số học viên có nguy cơ nhận thông báo xác nhận sai. Đây là rủi ro quan trọng.
-
-**Cơ chế cũ** có thể: manager giao bug trực tiếp cho một Developers và vẫn yêu cầu đóng toàn bộ task đúng hạn; những người khác không biết nguy cơ với Sprint Goal.
-
-**Cơ chế điều chỉnh**:
-1. Kích hoạt xử lý incident theo policy.
-2. Developers có năng lực thích hợp ưu tiên bảo vệ dữ liệu và xác minh sự cố.
-3. Product Owner cùng Developers đánh giá tác động tới Sprint Goal, phạm vi và forecast.
-4. Cập nhật backlog và thông báo stakeholder có liên quan.
-5. Sau khắc phục, tạo công việc kiểm thử/hệ thống cần thiết để ngăn lặp.
-6. Trong đánh giá nhóm, xem **khả năng phục hồi và học hỏi**, không phạt người mất điểm task vì đã xử lý sự cố.
-
-**Không đánh đổi an toàn để làm đẹp bảng thành tích.**
-
-### 18.5. Dữ liệu sau thử: có tín hiệu nhưng chưa có bằng chứng nhân quả
-
-Giả sử một kỳ đủ quan sát tiếp theo cho bảng giả định:
-
-| Tín hiệu | Trước | Sau |
-| --- | ---: | ---: |
-| Throughput cấp sản phẩm | 10 | 12 item/tháng |
-| WIP trung bình | 18 | 12 item |
-| Cycle time p85 | 14 | 11 ngày lịch |
-| Item đang già hơn ngưỡng theo dõi | 6 | 3 |
-| Median blocked time | 3 | 1,5 ngày làm việc |
-| Lỗi nghiêm trọng sau release | 2 | 1 |
-| Người thử hiểu đúng trạng thái | 20/30 | 24/30 |
-
-Những phép đọc:
-- Throughput tăng **(12−10)/10 = 20%**.
-- WIP trung bình giảm **6 item**.
-- p85 cycle time giảm **3 ngày lịch**.
-- Item đang già giảm **3** trong hai snapshot.
-- Median blocked time giảm **1,5 ngày làm việc**.
-- Tỷ lệ hiểu đúng trong mẫu từ **66,7% lên 80%**.
-
-**Không được tự kết luận ba chính sách mới gây ra toàn bộ cải thiện**: kỳ sau có thể có ít incident, story nhỏ hơn, thay công cụ CI, có nhiều người dùng hơn hoặc DoD khác. Mẫu khảo sát nhỏ, không chứng minh hiệu quả cho tất cả học viên. Phải xem lịch sử, loại item, tiêu chí đo, guardrails và phản hồi.
-
-### 18.6. Nếu đầu ra tăng mà chất lượng xấu đi?
-
-Giả sử throughput tăng từ 10 lên 15, nhưng sau release số lỗi nghiêm trọng tăng từ 2 lên 7 và nhân viên phải làm đêm nhiều hơn. Không nên vội tuyên bố “chuyển đổi hiệu quả 50%”. Cần:
-- Xác minh cách đếm lỗi và lưu lượng.
-- Điều tra phần test/DoD hoặc phụ thuộc bị cắt.
-- Dừng mở rộng chính sách gây hại.
-- Phục hồi chất lượng và nhịp làm việc.
-- Xem lại các chỉ tiêu có khuyến khích đóng ticket bằng mọi giá không.
-
-### 18.7. Quyết định tiếp theo có điều kiện
-
-Một kết luận có trách nhiệm:
+All figures are **purely hypothetical** for learning. Data cannot yet prove staffing splits were the sole cause of high cycle time.
+
+### 18.3. Three Controlled Trial Policies
+
+**A. Task assignment mechanism**
+
+- Product Owner publishes one ordered Product Backlog for the product.
+- Other product requests enter intake; incidents use a separate urgent track.
+- Teams pull per Ready/DoW criteria and WIP limits.
+- Blocked items stay in WIP with an owner, reason, and review milestone.
+- During emergencies, PO/Developers make trade-offs with Sprint Goal and forecasts explicit.
+
+**B. Evaluation mechanism**
+
+- Stop using individual task counts to **judge workflow effectiveness** in team improvements.
+- Evaluate product progress via Product Goal outcomes, quality, and flow.
+- Recognize support, testing, reviews, and knowledge-sharing contributions.
+- HR/managers keep formal career feedback grounded in multi-source evidence.
+- Actual bonus/compensation changes occur only via authorized formal governance.
+
+**C. Resource allocation**
+
+- Pilot protecting a stable team for one registration stream across several cycles.
+- Curb shuffling people across multiple backlogs absent compelling risk.
+- Reserve evidence-backed capacity for production support and test automation.
+- Data specialists use pairing/contract tests to cut repeat review queues.
+- Portfolio reviews outcomes at agreed milestones instead of moving staff on every stakeholder whim.
+
+### 18.4. A Real Decision Mid-Sprint
+
+Mid-Sprint, the team works on a status UI story. Production hits a bug risking wrong confirmation alerts for learners—a major risk.
+
+**Old mechanism:** manager pushes bug directly to one Developer while demanding every original task still close on time; teammates remain blind to the Sprint Goal threat.
+
+**Adjusted mechanism:**
+1. Trigger incident response per policy.
+2. Qualified Developers prioritize data protection and incident verification.
+3. Product Owner and Developers evaluate Sprint Goal, scope, and forecast impact.
+4. Update the backlog and notify impacted stakeholders.
+5. Post-fix, schedule tests/systemic hardening to prevent recurrence.
+6. In team reviews, value **recoverability and learning**—never penalizing responders for losing task points while handling an outage.
+
+**Never sacrifice safety to keep achievement charts green.**
+
+### 18.5. Post-Trial Data: Positive Signals Without Causal Proof
+
+Suppose a subsequent comparable window yields this hypothetical table:
+
+| Signal | Before | After |
+|---|---:|---:|
+| Product-level throughput | 10 | 12 items/month |
+| Average WIP | 18 | 12 items |
+| Cycle time p85 | 14 | 11 calendar days |
+| Items aging past threshold | 6 | 3 |
+| Median blocked time | 3 | 1.5 working days |
+| Severe post-release defects | 2 | 1 |
+| Test users grasping status accurately | 20/30 | 24/30 |
+
+Calculations:
+- Throughput rose **(12−10)/10 = 20%**.
+- Average WIP dropped **6 items**.
+- P85 cycle time dropped **3 calendar days**.
+- Aging items dropped **by 3** between snapshots.
+- Median blocked time dropped **1.5 working days**.
+- Sample comprehension rose from **66.7% to 80%**.
+
+**Never claim the three new policies caused 100% of gains:** the later window may have seen fewer incidents, smaller stories, CI tweaks, higher traffic, or shifted DoD. Sample testing is small and does not prove effects for all learners. Check history, item mix, definitions, guardrails, and qualitative feedback.
+
+### 18.6. What If Output Rises While Quality Drops?
+
+Suppose throughput rises from 10 to 15 while severe post-release defects jump from 2 to 7 and night work climbs. Never declare “50% transformation efficiency gain.” Instead:
+- Audit bug counting and traffic volume.
+- Check which tests/DoD or dependencies were skipped.
+- Halt expansion of harmful policies.
+- Restore quality and sustainable pace.
+- Re-examine whether targets incentivized closing tickets at any cost.
+
+### 18.7. Conditional Next Decision
+
+Responsible conclusion:
 
-> “Cơ chế kéo việc và bảo vệ đội hình cho thấy tín hiệu giảm WIP và thời gian chờ trong ví dụ. Chúng tôi sẽ giữ việc công bố một backlog chung, tiếp tục xem tuổi item và chất lượng; không dùng velocity cá nhân để xếp hạng. Các thay đổi nhân sự/thù lao sẽ thực hiện qua HR và cấp có thẩm quyền. Nếu dependency dữ liệu vẫn là nút thắt, chúng tôi sẽ đánh giá cách tăng capability platform hoặc tự động hóa trước khi tuyển thêm người. Mỗi quyết định có owner và mốc xem lại.”
-
-Đó là **thích ứng trên bằng chứng**, không phải lời hứa chuyển đổi Agile tự động giải quyết mọi vấn đề.
-
-## 19. Những sai lầm phổ biến và cách khắc phục
-
-| Sai lầm | Vì sao gây hại | Cách điều chỉnh |
-| --- | --- | --- |
-| Đổi tên team thành Scrum Team nhưng vẫn giao task trực tiếp | Trách nhiệm và quyền tự quản mâu thuẫn | Làm rõ Product Backlog, Sprint Goal và decision rights |
-| Mỗi quản lý có một backlog riêng | Ưu tiên cạnh tranh, WIP tăng | Intake và thứ tự minh bạch theo sản phẩm |
-| Push mọi item ngay khi có người | Item mở quá nhiều, hàng chờ dài | Pull theo capacity và WIP |
-| Coi pull là ai thích làm gì cũng được | Mất định hướng giá trị | Chính sách Ready, priority, ownership |
-| Bỏ kế hoạch vì “Agile linh hoạt” | Không thể forecast hoặc quản lý rủi ro | Kế hoạch thích ứng và guardrails |
-| Giữ deadline cũ sau khi thêm incident | Ép quá giờ hoặc giảm chất lượng | Minh bạch trade-off, điều chỉnh scope/forecast |
-| Thưởng story points cá nhân | Dễ gaming ước lượng và chia task | Không dùng points làm năng suất cá nhân |
-| Thưởng chỉ theo số ticket đóng | Tránh việc khó, review và hỗ trợ | Xem đóng góp trong Increment/quality/collaboration |
-| So velocity của các team | Điểm tương đối không tương thích | Dùng forecast nội bộ, xem flow và outcome có bối cảnh |
-| Lấy throughput làm giá trị kinh doanh | Item không đồng giá trị | Đo tác động người dùng và DoD |
-| Bỏ item blocked khỏi WIP | Che thời gian chờ | Giữ started, đo age và blocker |
-| Chỉ đo cycle time của completed items | Bỏ qua item tồn đọng | Aging WIP và histogram cùng nhau |
-| Dùng flow metric để phạt cá nhân | Khuyến khích che blocker | Đánh giá hệ thống; nhân sự dựa nhiều bằng chứng |
-| Bỏ đánh giá con người vì tự quản | Thiếu phát triển nghề nghiệp và accountability | HR/manager phản hồi công bằng với bối cảnh |
-| Chỉ thưởng người cứu sự cố đêm khuya | Khuyến khích hero culture | Ghi nhận phòng ngừa, automation và hồi phục bền vững |
-| Cấp người 20% cho năm dự án | Chuyển ngữ cảnh và queue | Bảo vệ capacity ổn định, xét demand thật |
-| Thêm Developers khi CI là bottleneck | Tăng WIP nhưng không tăng Done | Đầu tư platform/test trước |
-| Ấn định mọi team dùng 70–20–10 | Bỏ qua rủi ro/demand | Điều chỉnh dựa dữ liệu và mục tiêu |
-| Lập kế hoạch 100% cho feature | Không có chỗ cho sự cố và chất lượng | Buffer có căn cứ, cập nhật theo thực tế |
-| Bỏ mọi review để nhanh | Vi phạm an toàn hoặc tuân thủ | Review theo mức rủi ro, tự động hóa phần có thể |
-| Duyệt mọi việc nhỏ qua ba cấp | Decision latency tăng | Ủy quyền trong guardrails |
-| Thay cơ cấu toàn công ty một lần | Khó biết nguyên nhân và đảo quyết định | Thí điểm có phạm vi, owner và mốc học |
-| Chỉ thay dashboard, không thay quyền ra quyết định | Chỉ số đẹp nhưng việc vẫn chờ | Xem lại governance và ownership |
-| Thay thưởng mà không có HR/pháp lý | Bất công, rủi ro hợp đồng | Quy trình có thẩm quyền, phản hồi và công bằng |
-| Đổi đội hình liên tục theo ý tưởng mới | Mất kiến thức, onboarding lặp | Đầu tư theo sản phẩm và review cadence |
-| Tuyên bố thành công từ một tháng tốt | Mẫu nhỏ, nhiều biến gây nhiễu | Quan sát nhiều kỳ và nêu giới hạn |
-| Tối ưu tốc độ nhưng lỗi dữ liệu tăng | Giá trị người dùng bị phá | Quality guardrails và incident policy |
-| Coi áp dụng Scrum/Kanban là đích cuối | Quên mục tiêu sản phẩm | Đo khả năng giao và phản hồi người dùng |
-| Dùng “tự chủ” để bỏ trách nhiệm lãnh đạo | Đội thiếu quyền và hỗ trợ | Lãnh đạo cung cấp mục tiêu, nguồn lực, quyết định |
-| Gắn đánh giá nhân sự với số giờ online | Giám sát vi mô, không đo kết quả | Đánh giá năng lực, đóng góp và hành vi có bằng chứng |
+> “Pull policies and protecting team stability showed signals of lower WIP and wait times in the trial. We will keep one shared backlog and continue tracking item age and quality, keeping individual velocity out of rankings. Any HR/pay changes go through HR and formal authorities. If data dependencies remain a bottleneck, we will evaluate platform capability or automation before adding headcount. Every decision keeps an owner and review milestone.”
+
+That is **evidence-based adaptation**, not claiming Agile automatically solves every problem.
+
+## 19. Common Mistakes and Fixes
+
+| Mistake | Why harmful | Fix |
+|---|---|---|
+| Renaming team to Scrum Team while pushing tasks directly | Clashes between accountability and self-management | Align Product Backlog, Sprint Goal, decision rights |
+| Every manager keeps a separate backlog | Competing priorities, soaring WIP | Single transparent intake and product order |
+| Pushing items whenever someone has a slot | Too much open work, long queues | Pull by capacity and WIP |
+| Treating pull as doing whatever anyone wants | Loses value focus | Ready rules, priority, ownership |
+| Dropping planning under “Agile flexibility” | Impossible to forecast or manage risk | Adaptive planning and guardrails |
+| Keeping old deadlines after adding incidents | Forces overtime or quality cuts | Surface trade-offs; update scope/forecasts |
+| Rewarding individual story points | Drives estimation gaming and ticket splitting | Never use points as personal productivity |
+| Rewarding closed ticket counts only | Avoids hard tasks, reviews, collaboration | Evaluate Increment, quality, teamwork |
+| Comparing velocity across teams | Relative scales are non-comparable | Internal forecasts; contextual flow and outcomes |
+| Equating throughput with business value | Items differ wildly in value | Measure user impact and DoD |
+| Excluding blocked items from WIP | Hides wait times | Keep started; track age and block reasons |
+| Measuring cycle time only on completed items | Ignores stalled backlog items | View aging WIP and histograms together |
+| Punishing individuals via flow metrics | Drives hiding blockers | Evaluate systems; appraise people on broad evidence |
+| Dropping people reviews due to self-management | Weakens career growth and accountability | Fair HR/manager feedback in context |
+| Rewarding only late-night firefight heroes | Breeds hero culture | Recognize prevention, automation, sustainable recovery |
+| Splitting people 20% across five projects | Context switching and queues | Protect stable capacity based on real demand |
+| Adding Developers when CI bottlenecks | Raises WIP without lifting Done | Invest in platform/testing first |
+| Mandating 70–20–10 splits for every team | Ignores actual risk/demand | Tune by data and goals |
+| Planning 100% for features | Leaves zero room for incidents/quality | Evidence-backed buffers adjusted to reality |
+| Dropping all reviews for speed | Breaches safety or compliance | Risk-tiered reviews; automate routine checks |
+| Routing tiny edits through three sign-offs | Inflates decision latency | Delegate inside guardrails |
+| Restructuring the entire company at once | Impossible to isolate causes or undo safely | Scoped pilots with owners and learning gates |
+| Changing dashboards without changing authority | Prettier charts while work still stalls | Fix governance and ownership |
+| Changing pay without HR / legal oversight | Inequity and contractual exposure | Authorized processes, input, fairness |
+| Reshuffling teams every new idea | Loses domain mastery; endless onboarding | Invest by product with steady review cadences |
+| Declaring victory from one good month | Small samples and confounders | Observe multiple cycles and disclose limits |
+| Pushing speed while data bugs rise | Destroys user trust | Quality guardrails and incident policies |
+| Treating Scrum/Kanban adoption as the goal | Forgets product outcomes | Measure delivery capability and user feedback |
+| Using “autonomy” to drop leadership duty | Leaves teams powerless and unsupported | Leaders supply goals, resources, decisions |
+| Tying appraisals to hours online | Micromanagement ignoring results | Evaluate skills, contributions, evidence-backed behavior |
 
-## 20. Bài thực hành có đáp án định hướng
+## 20. Practice Exercises With Guided Answers
 
-### 20.1. Bài A – Phát hiện cơ chế mâu thuẫn (10 phút)
+### 20.1. Exercise A — Spotting Clashing Mechanisms (10 min)
 
-Một team có Product Backlog và Sprint Goal. Trong Sprint:
-- Manager giao thêm ba task riêng cho từng Developers.
-- HR thưởng theo ticket đóng.
-- Mỗi thành viên bị phân 30% sang dự án khác.
-- Product Owner không được thay ưu tiên khi có feedback học viên.
+A team has a Product Backlog and Sprint Goal. Mid-Sprint:
+- Manager pushes three private tasks per Developer.
+- HR rewards closed ticket counts.
+- Everyone splits 30% onto another project.
+- Product Owner cannot adjust priority on learner feedback.
 
-Hãy:
-1. Chỉ ra ba mâu thuẫn với mục tiêu giao giá trị tăng dần.
-2. Xác định điều nào thuộc quyền Product Owner, Developers, HR/lãnh đạo.
-3. Chọn thay đổi ít đảo ngược nhất để thử.
-4. Nêu guardrails và cách xem kết quả.
+Tasks:
+1. Identify three clashes with incremental value delivery.
+2. Assign what belongs to Product Owner, Developers, HR/leadership.
+3. Pick the most reversible first change to test.
+4. State guardrails and how to verify results.
 
-**Gợi ý đáp án:** Nhiều nguồn ưu tiên, WIP/chuyển ngữ cảnh và KPI task cá nhân đều có thể cản flow. Thử đầu mối intake, bảo vệ một Sprint Goal và thống nhất cách ghi công việc ngoài luồng. Không tự sửa tiền thưởng mà thiếu thẩm quyền.
+**Suggested answer:** Multiple priority streams, WIP/context switching, and personal task KPIs all stall flow. Test single intake, protect one Sprint Goal, and log off-stream work transparently. Never unilaterally alter pay without authority.
 
-### 20.2. Bài B – Lập chính sách pull (15 phút)
+### 20.2. Exercise B — Setting Pull Policies (15 min)
 
-Một bảng có Ready = 12, Doing = 5, Review = 4, Verify = 2 và Done = 40. Giả sử Started khi vào Doing, Finished khi đạt Done.
+A board shows Ready = 12, Doing = 5, Review = 4, Verify = 2, Done = 40. Assume Started at Doing and Finished at Done.
 
-1. Tính WIP hiện tại.
-2. Nếu WIP limit của luồng là 9, có nên kéo thêm item từ Ready không?
-3. Nếu xuất hiện lỗi dữ liệu nghiêm trọng, nhóm xử lý thế nào?
-4. Việc blocked trong Review có còn là WIP không?
-5. Hãy viết một câu hướng dẫn khi Review đang đầy.
+1. Compute current WIP.
+2. With a flow WIP limit of 9, should the team pull from Ready?
+3. If a severe data bug hits, how should the team handle it?
+4. Do blocked items in Review still count in WIP?
+5. Write a one-sentence rule for when Review is full.
 
-**Đáp án:** WIP = **5 + 4 + 2 = 11**. Với limit 9, không tự kéo thêm thường lệ. Lỗi khẩn có đường xử lý/expedite được định nghĩa, minh bạch công việc bị ảnh hưởng và không bỏ an toàn. Item blocked trong Review vẫn là WIP. Ưu tiên hỗ trợ hoàn tất item gần Done.
+**Answer:** WIP = **5 + 4 + 2 = 11**. Above limit 9, do not pull routine work. Urgent bugs follow an explicit expedite path, making impacted work transparent without sacrificing safety. Blocked items in Review remain in WIP. Prioritize helping near-Done items finish.
 
-### 20.3. Bài C – Giải thích KPI sai (15 phút)
+### 20.3. Exercise C — Explaining Flawed KPIs (15 min)
 
-Hai Developers:
-- Người A đóng 12 ticket nhỏ.
-- Người B đóng 4 ticket, đồng thời review lỗi phân quyền, giúp pairing và sửa CI khiến cả nhóm có thể release an toàn.
+Two Developers:
+- Person A closed 12 tiny tickets.
+- Person B closed 4 tickets while reviewing permission flaws, pairing, and fixing CI so the whole team could release safely.
 
-Hãy:
-1. Giải thích vì sao không thể kết luận A giỏi hơn B chỉ từ 12 so với 4.
-2. Đề xuất ba loại bằng chứng bổ sung.
-3. Phân biệt đánh giá flow nhóm với đánh giá nghề nghiệp.
-4. Nêu cách tránh thiên lệch và hành vi chơi số.
+Tasks:
+1. Explain why 12 vs. 4 cannot prove A outperforms B.
+2. Propose three additional evidence types.
+3. Distinguish team flow evaluation from career evaluation.
+4. Describe how to curb bias and gaming.
 
-**Gợi ý:** Cần độ khó, quality, ownership, đóng góp hỗ trợ, bằng chứng kết quả và phản hồi nghề nghiệp phù hợp. Không đặt thưởng trực tiếp theo ticket count.
+**Suggested answer:** Account for complexity, quality, ownership, enabling contributions, outcome evidence, and contextual career feedback. Never tie bonuses directly to ticket counts.
 
-### 20.4. Bài D – Tính capacity hữu dụng (10 phút)
+### 20.4. Exercise D — Calculating Usable Capacity (10 min)
 
-Nhóm có 8 người, mỗi người 20 ngày làm việc lý thuyết. Nghỉ 16 person-days, support dự tính 24, đào tạo/hoạt động dùng chung 8.
+An 8-person team has 20 theoretical working days each. Planned leave: 16 person-days; forecasted support: 24; shared training/activities: 8.
 
-1. Capacity danh nghĩa?
-2. Capacity còn lại cho kế hoạch?
-3. Nếu support thực tế 40, còn bao nhiêu?
-4. Có thể quy 112 person-days thành 112 story points không?
-5. Khi capacity giảm, nên điều chỉnh gì?
+1. Nominal capacity?
+2. Remaining capacity for planning?
+3. If actual support hits 40, what remains?
+4. Can 112 person-days convert directly into 112 story points?
+5. When capacity drops, what should adjust?
 
-**Đáp án:** Danh nghĩa **160**, còn lại **112 person-days**, khi support tăng thành 40 còn **96**, hụt **16 person-days**. Không đổi sang points hoặc cam kết story máy móc. Điều chỉnh thứ tự/phạm vi, forecast và xem xét phòng ngừa incident.
+**Answer:** Nominal **160**, remaining **112 person-days**; at 40 support days, **96** remain (**−16** shortfall). Never convert to points or rigid story quotas mechanically. Adjust priority/scope, forecasts, and invest in incident prevention.
 
-### 20.5. Bài E – Chia capacity theo mục tiêu (10 phút)
+### 20.5. Exercise E — Splitting Capacity by Goal (10 min)
 
-Dùng 112 person-days kế hoạch. Một phương án giả định chia 70% feature, 20% reliability, 10% discovery.
+Take 112 planned person-days. Hypothetical split: 70% features, 20% reliability, 10% discovery.
 
-1. Tính person-days từng nhóm.
-2. Vì sao không nhất thiết chia mỗi Developers cùng tỷ lệ?
-3. Khi xảy ra sự cố nghiêm trọng, phần nào có thể thay đổi?
-4. Khi nào nên xem lại tỷ lệ?
+1. Compute person-days per bucket.
+2. Why shouldn't every Developer split identically?
+3. During a major outage, what shifts?
+4. When should ratios be revisited?
 
-**Đáp án:** **78,4 / 22,4 / 11,2 person-days**. Đây là phân bổ kế hoạch, không phải bảo đảm output hay ràng buộc nhân sự cứng. Cần điều chỉnh theo demand, rủi ro và mục tiêu.
+**Answer:** **78.4 / 22.4 / 11.2 person-days**. These are planning allocations, not output guarantees or rigid individual schedules. Tune to demand, risk, and goals.
 
-### 20.6. Bài F – Flow metrics và chất lượng (15 phút)
+### 20.6. Exercise F — Flow Metrics and Quality (15 min)
 
-Trước thử nghiệm: throughput 10 item/tháng, WIP 18, cycle time p85 14 ngày, 2 lỗi nghiêm trọng. Sau: throughput 12, WIP 12, p85 11 ngày, 1 lỗi nghiêm trọng.
+Before trial: throughput 10 items/month, WIP 18, cycle time p85 14 days, 2 severe defects. After: throughput 12, WIP 12, p85 11 days, 1 severe defect.
 
-1. Tính phần thay đổi.
-2. Có thể kết luận mọi cải thiện do chuyển sang pull không?
-3. Dữ liệu nào về loại item và DoD cần kiểm?
-4. Nếu lỗi nghiêm trọng tăng từ 2 lên 7 thì quyết định gì?
-5. Outcome của học viên cần đo là gì?
+1. Compute percentage shifts.
+2. Can you prove pull caused every gain?
+3. Which work-type and DoD checks are needed?
+4. If severe defects rose from 2 to 7, what decision follows?
+5. Which learner outcome should pair with this?
 
-**Đáp án:** Throughput **+20%**, WIP **−6**, p85 **−3 ngày**, lỗi nghiêm trọng trong kỳ **−1**. Không chứng minh nhân quả từ một bảng trước/sau. Nếu chất lượng suy giảm lớn, cần dừng/điều chỉnh và điều tra. Outcome có thể là tỷ lệ học viên hiểu đúng trạng thái, hoàn thành đăng ký đáng tin.
+**Answer:** Throughput **+20%**, WIP **−6**, p85 **−3 days**, severe defects **−1**. Pre/post table alone proves no causation. If quality degrades sharply, halt/adjust and investigate. Outcomes: status comprehension rate and reliable registration completion.
 
-### 20.7. Bài G – Vai trò và quyền quyết (15 phút)
+### 20.7. Exercise G — Roles and Decision Rights (15 min)
 
-Cho bốn tình huống:
-- Marketing muốn thêm màn hình khuyến mãi trong Sprint.
-- Một incident có nguy cơ xác nhận vượt sức chứa.
-- Developers muốn thay thư viện logging.
-- Lãnh đạo muốn cắt ngân sách sản phẩm dài hạn.
+Four scenarios:
+- Marketing wants a promo screen added mid-Sprint.
+- An incident risks overbooking seats.
+- Developers want to swap logging libraries.
+- Leadership wants to trim long-term product budgets.
 
-Hãy nêu:
-1. Ai cần quyết hoặc phối hợp cho mỗi trường hợp?
-2. Công việc nào có thể đi theo Product Backlog?
-3. Công việc nào phải kích hoạt đường khẩn?
-4. Khi nào cần kiểm soát bảo mật/tuân thủ?
-5. Thông tin phải được cập nhật ở đâu?
+Tasks:
+1. Who decides or collaborates on each?
+2. Which enter the Product Backlog?
+3. Which trigger urgent paths?
+4. Where do security/compliance gates apply?
+5. Where must updates be recorded?
 
-**Gợi ý:** PO chịu trách nhiệm thứ tự Product Backlog; Developers quản lý kế hoạch thực hiện và chất lượng; incident theo policy; ngân sách thuộc cấp có thẩm quyền. Không để marketing giao trực tiếp cho từng Developers như một backlog ngầm.
+**Suggested answer:** PO orders the Product Backlog; Developers own technical implementation and quality; incidents follow policy; budgets belong to investment authority. Never let marketing inject direct Developer tasks as a shadow backlog.
 
-### 20.8. Bài H – Phân bổ người dùng chung (20 phút)
+### 20.8. Exercise H — Shared Specialist Allocation (20 min)
 
-Một DBA phục vụ năm nhóm, mỗi nhóm được ghi trong bảng “20% DBA”. Mọi team đều cần duyệt migration cuối Sprint.
+One DBA serves five teams listed on a sheet as “20% DBA each.” Every team needs migration sign-off at Sprint end.
 
-Viết đề xuất:
-- Những hàng chờ và chi phí chuyển ngữ cảnh có thể xuất hiện.
-- Cách nhìn blocked time và request age.
-- Một chính sách intake/priority.
-- Một phương án mentoring/contract tests.
-- Điều kiện phải có DBA review độc lập.
-- Khi nào đáng tăng headcount chuyên môn.
+Draft a proposal covering:
+- Queues and context-switching costs likely to appear.
+- Tracking blocked time and request age.
+- An intake/priority policy.
+- Mentoring and contract-testing options.
+- Criteria still requiring independent DBA review.
+- When adding specialist headcount makes sense.
 
-**Gợi ý:** Nhu cầu đồng thời không được giải bằng cách cộng 5 × 20% trên giấy. Cần capacity thật, hướng tự phục vụ, ngưỡng rủi ro và backup.
+**Suggested answer:** Concurrent Sprint-end demand is never solved by summing 5 × 20% on paper. Address real capacity, self-service paths, risk thresholds, and backups.
 
-### 20.9. Bài I – Đánh giá phương án portfolio (20 phút)
+### 20.9. Exercise I — Portfolio Review (20 min)
 
-Danh mục có 100 đơn vị đầu tư với 45 cho Enrollment, 30 cho Reliability, 15 cho Discovery, 10 cho dự phòng. Trong kỳ:
-- Discovery không có bằng chứng nhu cầu đủ lớn.
-- Enrollment có tín hiệu tích cực.
-- Một lỗi dữ liệu nghiêm trọng xuất hiện.
+Portfolio splits 100 investment units: 45 Enrollment, 30 Reliability, 15 Discovery, 10 Reserve. Mid-period:
+- Discovery shows insufficient demand.
+- Enrollment shows positive signs.
+- A severe data bug strikes.
 
-Hãy:
-1. Nêu điều cần ưu tiên xử lý ngay.
-2. Đề xuất cách xem lại đầu tư mà không điều chuyển người liên tục.
-3. Liệt kê quyền quyết và guardrails.
-4. Không được suy luận điều gì từ một tuần dữ liệu?
-5. Ghi một quyết định có mốc xem lại.
+Tasks:
+1. State what gets immediate priority.
+2. Propose rebalancing investments without constantly shuffling staff.
+3. List decision rights and guardrails.
+4. What cannot be inferred from one week of data?
+5. Write a decision with a review date.
 
-**Gợi ý:** Bảo vệ người dùng/dữ liệu trước; xem lại giả thuyết Discovery; cân nhắc năng lực dài hạn và nghĩa vụ vận hành; không chọn lại ngân sách theo một metric ngắn.
+**Suggested answer:** Protect users and data first; review Discovery hypotheses; weigh long-term capability and ops obligations; never swing budgets off one-week metrics.
 
-### 20.10. Bài J – Thiết kế thử nghiệm chuyển đổi (25 phút)
+### 20.10. Exercise J — Designing a Transformation Experiment (25 min)
 
-Một team muốn sửa cả ba cơ chế cùng lúc. Hãy viết kế hoạch gồm:
+A team wants to fix all three mechanisms together. Draft a plan covering:
 - Product Goal.
-- Vấn đề và baseline.
-- Chính sách giao việc sẽ thử.
-- Tín hiệu đánh giá cấp nhóm và đóng góp nghề nghiệp không bị trộn.
-- Capacity/đội hình sẽ giữ ổn định.
-- HR, finance và các bên cần tham vấn.
-- Rủi ro và điều kiện dừng.
-- Mốc review và phương án mở rộng/đảo quyết định.
+- Problem and baseline.
+- Assignment policy to test.
+- Group evaluation signals kept separate from career reviews.
+- Stable capacity/team commitments.
+- HR, finance, and consultation needs.
+- Risks and stop criteria.
+- Review date and expand/rollback plan.
 
-**Gợi ý:** ưu tiên các bước nhỏ, đo được; không tự thay chế độ thù lao; không hạ Definition of Done.
+**Suggested answer:** Favor small, measurable steps; never alter compensation without authority; never lower DoD.
 
-### 20.11. Bài K – Viết thông điệp cho lãnh đạo (15 phút)
+### 20.11. Exercise K — Writing an Executive Summary (15 min)
 
-Hãy viết một đoạn ngắn trình bày:
-- Vì sao tổ chức đang có “Agile về nghi thức” nhưng cơ chế vẫn push?
-- Những thay đổi nào giúp giảm hàng chờ mà không bỏ trách nhiệm?
-- Dựa vào dữ liệu nào để xem hiệu quả?
-- Vì sao thưởng theo velocity cá nhân có rủi ro?
-- Khi nào stable-team funding là lựa chọn tốt?
-- Điều kiện nào khiến phải điều chỉnh hoặc dừng thử?
+Write a brief note explaining:
+- Why the org has “ceremonial Agile” while running on push?
+- Which changes shrink queues without dropping accountability?
+- Which data assesses effectiveness?
+- Why rewarding individual velocity is risky?
+- When stable-team funding makes sense?
+- Conditions triggering adjustment or stopping a trial?
 
-**Tiêu chí:** không đổ lỗi cho cá nhân, có lợi ích/rủi ro, minh bạch giới hạn bằng chứng và bước hành động.
+**Criterion:** Blameless toward individuals, covers benefits/risks, states evidence limits and next actions.
 
-### 20.12. Thang tự đánh giá
+### 20.12. Self-Assessment Rubric
 
-| Tiêu chí | Chưa đạt | Đạt | Vững |
-| --- | --- | --- | --- |
-| **Giao việc** | Mọi task do cấp trên đẩy vào | Có intake, pull, ưu tiên và WIP | Xử lý khẩn, blocker, Sprint Goal minh bạch |
-| **Đánh giá** | Dùng story points/ticket cá nhân | Phân biệt outcome, flow, quality | Công bằng đóng góp, tránh gaming, bảo vệ nhân sự |
-| **Nguồn lực** | Cấp người cho nhiều dự án cùng lúc | Có capacity và đội hình ổn định phù hợp | Portfolio theo bằng chứng và chi phí chuyển đổi |
-| **Quyền quyết** | Mơ hồ hoặc quản lý quyết tất cả | Có Product Owner/Developers/HR/finance đúng phạm vi | Review theo rủi ro, ủy quyền và escalation |
-| **Dữ liệu** | Chỉ xem số lượng output | Có WIP, age, cycle time, outcome, defects | Cỡ mẫu, biến gây nhiễu và guardrails rõ |
-| **Chuyển đổi** | Đổi toàn bộ theo mệnh lệnh | Thử nhỏ với baseline và review | Dừng/chỉnh/mở rộng theo bằng chứng, bền vững |
+| Criterion | Not yet | Developing | Solid |
+|---|---|---|---|
+| **Assignment** | Managers push all tasks | Clear intake, pull, order, WIP | Transparent expedite, blockers, Sprint Goals |
+| **Evaluation** | Individual points/tickets | Separates outcome, flow, quality | Fair contributions, zero gaming, staff protected |
+| **Resources** | Splits staff across projects | Planned capacity and stable teams | Evidence-backed portfolio weighing switching costs |
+| **Decision rights** | Fuzzy or manager decides all | PO/Developers/HR/finance clear in scope | Risk-tiered reviews, delegation, escalation |
+| **Data** | Counts outputs only | Tracks WIP, age, cycle time, outcomes, bugs | Sample sizes, confounders, guardrails explicit |
+| **Transformation** | Big-bang mandates | Small trials with baselines & reviews | Stop/adjust/scale on evidence sustainably |
 
-## 21. Biểu mẫu sử dụng trong nhóm và tổ chức
+## 21. Templates for Teams and Organizations
 
-### 21.1. Phiếu chẩn đoán cơ chế hiện tại
+### 21.1. Current-Mechanism Diagnostic Sheet
 
 ~~~text
-Tên sản phẩm / Product Goal:
-Dịch vụ và Definition of Workflow:
-Nguồn yêu cầu và người sắp thứ tự:
-Ai giao task/có thể đổi kế hoạch:
-Quyền quyết về Sprint Goal/DoD:
-Số backlog/kênh giao việc song song:
-WIP, work item age và blocked reasons:
-Throughput, cycle time distribution:
-Các thước đo đang gắn quyền lợi cá nhân:
-Những hành vi không mong muốn quan sát được:
-Cách phân người và số lần đổi dự án:
-Phụ thuộc chuyên gia dùng chung:
-Đường duyệt chất lượng/rủi ro:
-Outcome và quality guardrails:
-Điều chưa biết và dữ liệu cần kiểm:
+Product name / Product Goal:
+Service & Definition of Workflow:
+Request sources & ordering authority:
+Who assigns tasks / alters plans:
+Sprint Goal / DoD decision rights:
+Parallel backlogs / intake channels:
+WIP, work item age, blocked reasons:
+Throughput & cycle time distribution:
+Metrics currently tied to personal rewards:
+Observed unintended behaviors:
+Staffing splits & project-switching counts:
+Shared specialist dependencies:
+Quality / risk approval paths:
+Outcome & quality guardrails:
+Unknowns & data to verify:
 ~~~
 
-### 21.2. Working agreement về giao việc và ưu tiên
+### 21.2. Assignment and Prioritization Working Agreement
 
 ~~~text
-Product Goal / Sprint Goal (nếu áp dụng):
-Nguồn sự thật chung cho Product Backlog:
-Ai xác định thứ tự ưu tiên:
-Định nghĩa Ready/Started/Finished:
-Điều kiện pull từ Ready:
-WIP limits và cách điều chỉnh:
-Blocked reason và cách hỗ trợ item đang già:
-Kênh tiếp nhận demand thường:
-Kênh incident/expedite, quyền kích hoạt:
-Khi việc khẩn xuất hiện, điều gì được dừng/lùi:
-Cách Product Owner và Developers cập nhật forecast:
-Definition of Done và bảo vệ chất lượng:
-Đối tượng cần thông báo:
-Ngày xem lại chính sách:
+Product Goal / Sprint Goal (if applicable):
+Single source of truth for Product Backlog:
+Who determines priority order:
+Definitions of Ready / Started / Finished:
+Pull criteria from Ready:
+WIP limits and adjustment rules:
+Blocked rules & support for aging items:
+Normal demand intake channel:
+Incident / expedite channel & trigger rights:
+When urgent work hits, what pauses/shifts:
+How PO & Developers update forecasts:
+Definition of Done & quality protection:
+Stakeholders to notify:
+Policy review date:
 ~~~
 
-### 21.3. Phiếu đánh giá kết quả sản phẩm
+### 21.3. Product Outcome Review Sheet
 
 ~~~text
-Khoảng thời gian:
+Time window:
 Product Goal / hypothesis:
-Outcome người dùng và nguồn dữ liệu:
-Output/Increment đã đạt DoD:
+User outcomes & data sources:
+Outputs / Increments meeting DoD:
 WIP, throughput, cycle time, aging WIP:
 Quality: defects, data invariants, security:
-Reliability, incident, recovery:
-Những điều đã học và điều chỉnh backlog:
-Sự khác biệt loại item/cách đo:
-Những item chưa hoàn tất đang bị bỏ ngoài phân bố:
-Các đóng góp hệ thống quan trọng (không xếp hạng cá nhân):
-Rủi ro và giả định chưa xác minh:
-Quyết định giữ/chỉnh/dừng:
+Reliability, incidents, recovery:
+Lessons learned & backlog updates:
+Shifts in item types / measurement rules:
+Unfinished items excluded from completed distributions:
+Key systemic contributions (no individual ranking):
+Open risks & unverified assumptions:
+Decision (keep / adjust / stop):
 ~~~
 
-### 21.4. Phiếu phản hồi phát triển năng lực cá nhân
+### 21.4. Individual Capability Development Feedback Sheet
 
 ~~~text
-Vai trò và kỳ đánh giá theo chính sách:
-Phạm vi công việc và điều kiện thực tế:
-Ví dụ cụ thể về chuyên môn/chất lượng:
-Ví dụ về cộng tác, mentoring và gỡ blocker:
-Tình huống xử lý rủi ro/trách nhiệm:
-Bằng chứng về học tập và phát triển:
-Phản hồi của người liên quan có bối cảnh:
-Điểm mạnh và nhu cầu hỗ trợ:
-Cơ hội phát triển và mục tiêu tiếp theo:
-Những hạn chế/thiên lệch cần kiểm:
-Quy trình phản hồi và giải quyết khác biệt:
-Quyền riêng tư, quyền truy cập và thời hạn lưu theo chính sách:
+Role & review cycle per policy:
+Work scope & actual conditions:
+Concrete craft / quality examples:
+Collaboration, mentoring, unblocking examples:
+Handling risks & accountability cases:
+Learning & growth evidence:
+Contextual peer/stakeholder feedback:
+Strengths & support needs:
+Growth opportunities & next goals:
+Bias checks / measurement limits:
+Feedback & appeal process:
+Privacy, access limits, retention per policy:
 ~~~
 
-Mẫu này chỉ phục vụ **đối thoại và phát triển**, không tạo ra quy định thù lao hoặc nghĩa vụ pháp lý mới.
+This template supports **coaching dialogue and growth** only; it creates no new pay rules or legal obligations.
 
-### 21.5. Phiếu phân bổ capacity
+### 21.5. Capacity Allocation Sheet
 
 ~~~text
-Nhóm sản phẩm / value stream:
-Kỳ kế hoạch:
-Nhân sự và ngày làm việc danh nghĩa:
-Nghỉ/vắng dự kiến:
-Support/incident demand theo lịch sử:
-Nghĩa vụ bảo mật, đào tạo và vận hành:
-Capacity còn cho các mục tiêu khác:
-Các mục tiêu và thứ tự ưu tiên:
-Buffer và giả định nhu cầu phát sinh:
-Shared specialist và các phụ thuộc:
-WIP hiện tại và item đang già:
-Forecast có bất định:
-Người quyết trade-off khi demand đổi:
-Ngày xem lại capacity:
+Product team / value stream:
+Planning window:
+Headcount & nominal working days:
+Planned leave / absences:
+Historical support / incident demand:
+Mandatory security, training, ops duties:
+Remaining capacity for other goals:
+Goals & priority order:
+Buffers & unplanned-demand assumptions:
+Shared specialists & dependencies:
+Current WIP & aging items:
+Uncertainty-banded forecast:
+Who decides trade-offs on demand shifts:
+Capacity review date:
 ~~~
 
-### 21.6. Phiếu quyết định đầu tư portfolio
+### 21.6. Portfolio Investment Decision Sheet
 
 ~~~text
 Product Goal / value stream:
-Chiến lược và outcome kỳ vọng:
-Năng lực/chi phí hiện tại:
-Lựa chọn: tiếp tục / tăng / giảm / chuyển hướng / dừng:
-Bằng chứng outcome/flow/quality:
-Cost of delay và rủi ro:
-Chi phí chuyển người/onboarding/chuyển giao:
-Nhu cầu năng lực dùng chung:
-Guardrails pháp lý, bảo mật, tài chính và con người:
-Người có thẩm quyền quyết:
-Những người cần tham vấn:
-Mốc áp dụng và công bố quyết định:
-Điều kiện xem lại hoặc đảo quyết định:
+Strategy & expected outcomes:
+Current capacity / cost:
+Options: continue / grow / shrink / pivot / stop:
+Outcome / flow / quality evidence:
+Cost of delay & risk:
+Staff transition / onboarding / handover costs:
+Shared capability demand:
+Legal, security, financial, people guardrails:
+Authorized decider:
+Consulted roles:
+Effective date & communication plan:
+Conditions to revisit or reverse:
 ~~~
 
-### 21.7. Phiếu thử nghiệm chuyển đổi
+### 21.7. Transformation Experiment Card
 
 ~~~text
 Experiment ID:
-Vấn đề thật và Product Goal:
-Cơ chế đang gây xung đột:
-Giả thuyết:
-Phạm vi nhóm/loại item:
-Baseline và đơn vị đo:
-Chính sách giao việc mới:
-Cách đọc đánh giá mới:
-Điều chỉnh nguồn lực trong phạm vi được duyệt:
-Owner Product/Engineering/HR/Finance (khi liên quan):
-Guardrails về DoD, dữ liệu, sự cố, sức bền đội:
-Điều kiện dừng/đảo thử:
-Thời gian và cách thu bằng chứng:
-Biến gây nhiễu:
-Ngày xem lại và quyền ra quyết định:
-Kết quả và giới hạn:
-Bước tiếp: giữ / chỉnh / dừng / mở rộng:
+Real problem & Product Goal:
+Clashing mechanism:
+Hypothesis:
+Team / item-type scope:
+Baseline & units:
+New assignment policy:
+New evaluation interpretation:
+Approved resource adjustments:
+Product/Engineering/HR/Finance owners (as relevant):
+Guardrails on DoD, data, incidents, sustainable pace:
+Stop / rollback triggers:
+Duration & evidence collection:
+Confounders:
+Review date & decision authority:
+Results & limits:
+Next step (keep / adjust / stop / expand):
 ~~~
 
-Những biểu mẫu không phải nghĩa vụ của Scrum, Kanban hay XP. Chỉ giữ phần thông tin **giúp người có trách nhiệm đưa ra quyết định có căn cứ**, tránh biến chuyển đổi thành một tầng giấy tờ.
+These templates are not required by Scrum, Kanban, or XP. Keep only fields **helping accountable owners make evidence-based decisions**, avoiding turning transformation into extra paperwork.
 
-## 22. Checklist: ba cơ chế đã hỗ trợ Agile chưa?
+## 22. Checklist: Do These Three Mechanisms Support Agile Yet?
 
-**Cơ chế giao việc**
+**Task assignment mechanism**
 
-- [ ] Product Goal và giá trị người dùng được mô tả rõ.
-- [ ] Có nguồn ưu tiên/backlog minh bạch cho sản phẩm.
-- [ ] Đã phân biệt quyền Product Owner, Developers, lãnh đạo và các bên kiểm soát.
-- [ ] Nhóm có thể chọn và phối hợp cách thực hiện trong guardrails.
-- [ ] Công việc được kéo theo điều kiện Ready/WIP, không đẩy vô hạn.
-- [ ] Blocked items vẫn được ghi và ưu tiên hỗ trợ.
-- [ ] Incident và expedite có chính sách, không tạo backlog ngầm.
-- [ ] Khi nhu cầu khẩn tăng, phạm vi/forecast được thương lượng minh bạch.
-- [ ] Definition of Done và chất lượng không bị hạ để tăng số ticket.
+- [ ] Product Goal and user value clearly described.
+- [ ] Single transparent priority/backlog source per product.
+- [ ] Rights separated across Product Owner, Developers, leadership, and controls.
+- [ ] Teams choose and coordinate execution inside guardrails.
+- [ ] Work pulls on Ready/WIP conditions rather than infinite push.
+- [ ] Blocked items stay logged and prioritized for support.
+- [ ] Incidents and expedites follow policy without creating shadow backlogs.
+- [ ] When urgent demand spikes, scope/forecasts renegotiate transparently.
+- [ ] Definition of Done and quality never drop to boost ticket counts.
 
-**Cơ chế đánh giá**
+**Evaluation mechanism**
 
-- [ ] Phân biệt outcome, output, flow, quality và learning.
-- [ ] Velocity/story points không được dùng như chỉ số năng suất cá nhân.
-- [ ] Throughput và cycle time được đọc theo định nghĩa và loại item.
-- [ ] Work item age của item chưa Done không bị bỏ qua.
-- [ ] Dashboard hỗ trợ cải tiến hệ thống, không phải xếp hạng người.
-- [ ] Có cách ghi nhận test, review, mentoring và gỡ phụ thuộc.
-- [ ] Các thay đổi thưởng/nhân sự đi qua quyền và quy trình hợp lệ.
-- [ ] Đánh giá nghề nghiệp có nhiều nguồn bằng chứng và kênh phản hồi.
-- [ ] Quyền riêng tư và nguy cơ thiên lệch trong đánh giá được xem xét.
-- [ ] Kết quả thử nghiệm bất lợi được chia sẻ để học, không bị che giấu.
+- [ ] Outcomes, outputs, flow, quality, and learning distinguished.
+- [ ] Velocity/story points kept out of individual productivity scoring.
+- [ ] Throughput and cycle time read by definitions and work types.
+- [ ] Work item age of unfinished items never ignored.
+- [ ] Dashboards drive system improvement, not staff rankings.
+- [ ] Testing, reviews, mentoring, and dependency clearing get recognized.
+- [ ] Pay/HR shifts follow proper authority and formal procedures.
+- [ ] Career evaluations combine multi-source evidence and dialogue.
+- [ ] Privacy and bias risks actively checked.
+- [ ] Unfavorable experiment results shared for learning rather than hidden.
 
-**Cơ chế phân bổ nguồn lực**
+**Resource allocation mechanism**
 
-- [ ] Có cách nhìn capacity hữu dụng sau nghỉ, vận hành và công việc bắt buộc.
-- [ ] Không lập kế hoạch 100% mọi người chỉ cho feature coding.
-- [ ] Hạn chế chuyển người liên tục giữa nhiều backlog nếu không có lý do đủ mạnh.
-- [ ] Nhóm sản phẩm có ownership và năng lực tương đối ổn định khi phù hợp.
-- [ ] Năng lực platform/shared specialist có intake và service policy rõ.
-- [ ] Có budget/portfolio review dựa trên Product Goal và bằng chứng.
-- [ ] Chi phí onboarding, chuyển giao và vận hành được tính vào quyết định.
-- [ ] Không coi person-days là story points hay cam kết kết quả.
-- [ ] Đầu tư bảo mật, reliability và kỹ thuật nền tảng không bị bỏ mặc.
-- [ ] Những nghĩa vụ tài chính/pháp lý và quyền lao động được bảo vệ.
+- [ ] Usable capacity calculated after leave, ops, and mandatory duties.
+- [ ] Avoid planning 100% of everyone purely on feature coding.
+- [ ] Curb shuffling people across backlogs without strong cause.
+- [ ] Product teams keep reasonably stable ownership and skills where suited.
+- [ ] Platform/shared specialists maintain clear intake and service policies.
+- [ ] Budget/portfolio reviews follow Product Goals and evidence.
+- [ ] Onboarding, handover, and ops costs factor into decisions.
+- [ ] Person-days never equated to story points or output promises.
+- [ ] Security, reliability, and foundational engineering stay funded.
+- [ ] Financial/legal duties and labor rights protected.
 
-**Chuyển đổi và điều hành**
+**Transformation and governance**
 
-- [ ] Đã có baseline trước khi thay chính sách.
-- [ ] Có giả thuyết và phạm vi thử đủ rõ.
-- [ ] Không đổi quá nhiều cơ chế cùng lúc đến mức mất khả năng học.
-- [ ] Có guardrails chất lượng, dữ liệu, an toàn và sức làm việc bền vững.
-- [ ] Nhóm được tham gia phản hồi thay đổi liên quan công việc của mình.
-- [ ] Quyền ra quyết định/escalation được công bố.
-- [ ] Có mốc xem lại, khả năng điều chỉnh hoặc đảo thử.
-- [ ] Kết luận trước/sau ghi rõ cỡ mẫu, biến gây nhiễu và điều chưa biết.
-- [ ] Mục tiêu cuối là **Increment có ích, khả năng thích ứng và giá trị người dùng**, không phải số nghi thức Agile đã thực hiện.
+- [ ] Baselines collected prior to policy shifts.
+- [ ] Hypotheses and trial scopes clear.
+- [ ] Avoid changing too many mechanisms simultaneously to preserve learning.
+- [ ] Guardrails set for quality, data, safety, and sustainable pace.
+- [ ] Teams give input on changes affecting their work.
+- [ ] Decision rights and escalation paths published.
+- [ ] Review dates and adjustment/rollback mechanisms defined.
+- [ ] Before/after conclusions log sample sizes, confounders, and unknowns.
+- [ ] Ultimate aim is **useful Increments, adaptability, and user value**, not ceremony counts.
 
-## 23. Tổng kết: thay cơ chế để thay hành vi, không chỉ thay nghi thức
+## 23. Summary: Change Mechanisms to Change Behavior, Not Just Ceremonies
 
-**Giao việc, đánh giá và phân bổ nguồn lực là ba đòn bẩy liên kết.** Khi một Product Owner được yêu cầu tối đa hóa giá trị nhưng nhiều quản lý vẫn giao task trực tiếp; khi Developers được khuyến khích cộng tác nhưng thưởng theo ticket cá nhân; khi nhóm được yêu cầu giao Increment liên tục nhưng mỗi người bị chia qua nhiều dự án, tổ chức đang tạo **mâu thuẫn hệ thống**. Đổi tên cuộc họp hoặc bảng công việc không xử lý được mâu thuẫn ấy.
+**Task assignment, evaluation, and resource allocation are three interlocked levers.** When a Product Owner is asked to maximize value while managers push direct tasks; when Developers are urged to collaborate while bonuses reward private tickets; when teams are told to ship Increments continuously while split across projects, the company builds **systemic contradiction**. Renaming meetings or task boards will not resolve it.
 
-Hướng chuyển đổi có trách nhiệm là:
+Responsible transformation focuses on:
 
-1. **Giao việc theo mục tiêu và khả năng hoàn tất:** backlog minh bạch, quyền quyết rõ, pull/WIP, xử lý khẩn có trade-off, bảo vệ DoD.
-2. **Đánh giá theo nhiều chiều:** outcome, chất lượng, flow và học hỏi ở cấp sản phẩm; phản hồi nghề nghiệp có bằng chứng và công bằng, không thưởng cơ học theo velocity cá nhân.
-3. **Phân bổ theo năng lực tạo giá trị:** đội hình ổn định khi phù hợp, capacity có dự phòng, capability dùng chung tự phục vụ, portfolio có quyền điều chỉnh đầu tư theo bằng chứng.
-4. **Thử nghiệm và thích ứng:** bắt đầu từ vấn đề thật, theo dõi chỉ số đúng, giữ các guardrails, học từ kết quả, điều chỉnh chính sách thay vì buộc con người chịu chi phí của hệ thống không hợp lý.
+1. **Goal- and completion-driven assignment:** transparent backlog, clear rights, pull/WIP, explicit urgent trade-offs, DoD protection.
+2. **Multi-dimensional evaluation:** outcomes, quality, flow, and learning at product level; fair evidence-based career feedback, avoiding mechanical personal velocity rewards.
+3. **Value-capability allocation:** stable teams where suited, buffered capacity, self-service shared capabilities, portfolio funding adapted on evidence.
+4. **Experiment and adapt:** start from real problems, track proper metrics, protect guardrails, learn from results, and fix policies instead of making people absorb the cost of flawed systems.
 
-Cơ chế mới chỉ tạo giá trị khi giúp nhóm **nhận phản hồi sớm hơn, giao những lát cắt sản phẩm đạt chất lượng thường xuyên hơn, giảm công việc chờ và duy trì năng lực lâu dài**. Đó là cách chuyển đổi Agile đi từ **nghi thức** tới **hệ thống làm việc thích ứng**.
+New mechanisms only deliver value when they help teams **gather feedback faster, ship quality slices more often, shrink wait times, and sustain long-term capability**. That moves Agile transformation from **ceremony** to **an adaptive work system**.

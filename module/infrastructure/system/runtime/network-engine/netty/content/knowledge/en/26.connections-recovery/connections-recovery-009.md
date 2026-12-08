@@ -1,171 +1,171 @@
-# Xử lý request đang chờ và phản hồi của phiên kết nối cũ trong Netty
+# Handling In-Flight Requests and Old-Session Responses in Netty
 
-> **Chương:** Kết nối và phục hồi  
+> **Chapter:** Connections and Recovery  
 > **Module:** RUNTIME_NETWORK_ENGINE_NETTY  
-> **Ngữ cảnh:** Client/server bất đồng bộ với Netty, sử dụng `Channel`, `EventLoop`, pipeline handler, codec, `ChannelFuture`, `ByteBuf`, backpressure và TLS khi một kết nối bị gián đoạn rồi thiết lập lại.
+> **Context:** Asynchronous client/server with Netty, using `Channel`, `EventLoop`, pipeline handlers, codecs, `ChannelFuture`, `ByteBuf`, backpressure, and TLS when a connection drops and is re-established.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **kết nối TCP**, **phiên kết nối của ứng dụng**, **request đang chờ**, **request ID** và **idempotency key**.
-2. Hiểu vì sao khi kết nối mất, client **không thể suy ra chắc chắn** request đã được server xử lý hay chưa chỉ từ trạng thái write/close.
-3. Thiết kế vòng đời request pending: tạo, gửi, chờ response, timeout, lỗi ghi, đóng Channel, reconnect và dọn tài nguyên.
-4. Phát hiện rồi bỏ qua **phản hồi đến muộn của phiên cũ**, kể cả khi request ID được tái sử dụng ở phiên mới.
-5. Cô lập pending requests theo `Channel` hoặc connection epoch; bảo đảm một request chỉ được hoàn tất một lần.
-6. Chọn chính sách retry theo tính idempotent của nghiệp vụ và khả năng deduplicate phía server.
-7. Viết handler Netty không chặn EventLoop, giới hạn pending và kiểm thử các tình huống race, timeout, reconnect, TLS, ByteBuf.
+1. Distinguish **TCP connection**, **application connection session**, **pending request**, **request ID**, and **idempotency key**.
+2. Understand why upon connection loss, a client **cannot deduce with certainty** whether the server processed a request solely from write/close status.
+3. Design the pending request lifecycle: create, send, await response, timeout, write error, Channel close, reconnect, and resource cleanup.
+4. Detect and discard **late responses from an old session**, even when request IDs are reused in the new session.
+5. Isolate pending requests per `Channel` or connection epoch; guarantee a request completes at most once.
+6. Select retry policies based on business idempotency and server-side deduplication capability.
+7. Write Netty handlers without blocking the EventLoop, bound pending counts, and test race, timeout, reconnect, TLS, and `ByteBuf` scenarios.
 
-## 2. Bài toán: request đã gửi nhưng kết nối bị mất
+## 2. The Problem: Request Sent, Connection Lost
 
-Giả sử client Netty gửi lệnh thanh toán và chờ phản hồi:
+Suppose a Netty client sends a payment command and awaits a reply:
 
 ```text
 Client                       Server
   | ---- request #42 -------> |
-  |                           | xử lý nghiệp vụ
-  |      mất kết nối TCP      X
-  | <--- response #42? -------?  (client không thấy)
+  |                           | business processing
+  |      TCP disconnect       X
+  | <--- response #42? -------?  (unseen by client)
   |
-  | ---- reconnect ---------> |  (Channel mới)
+  | ---- reconnect ---------> |  (new Channel)
 ```
 
-Tại thời điểm đứt kết nối, có ít nhất ba khả năng:
+At the moment of disconnection, at least three possibilities exist:
 
-- Server **chưa nhận** đủ request.
-- Server **đã nhận và xử lý**, nhưng chưa tạo hoặc chưa gửi phản hồi.
-- Server **đã xử lý và gửi phản hồi**, nhưng client không nhận được hoặc không đưa phản hồi tới ứng dụng.
+- The server **never received** the complete request.
+- The server **received and processed** it, but had not created or sent the response yet.
+- The server **processed and sent the response**, yet the client never received it or never delivered it to the application.
 
-Ngay cả khi `channel.writeAndFlush(request)` có future thành công, điều đó cũng **không có nghĩa** server đã thực thi và commit thao tác nghiệp vụ. Một phản hồi không đến cũng không chứng minh yêu cầu chưa thực hiện.
+Even if `channel.writeAndFlush(request)` succeeds its future, that **does not mean** the server executed and committed the business operation. Nor does an unreceived response prove the operation never ran.
 
-Vấn đề phục hồi cần giải quyết đồng thời:
+Recovery must solve simultaneously:
 
-- Số phận của các `CompletableFuture`/promise đang chờ trên **Channel cũ**.
-- Cách ngăn callback hoặc response cũ ảnh hưởng **Channel mới**.
-- Cách ứng dụng quyết định retry, replay hoặc hỏi lại trạng thái từ hệ thống có thẩm quyền.
+- What happens to pending `CompletableFuture`/promises on the **old Channel**.
+- How to stop old callbacks or responses from affecting the **new Channel**.
+- How the application decides whether to retry, replay, or query status from the authoritative system.
 
-## 3. Phân biệt các khái niệm cần thiết
+## 3. Essential Concepts to Distinguish
 
-| Khái niệm | Phạm vi | Vai trò |
+| Concept | Scope | Role |
 | --- | --- | --- |
-| `Channel` | Một kết nối transport Netty cụ thể | Đối tượng I/O, pipeline, EventLoop và close lifecycle |
-| **Connection epoch/generation** | Một lần kết nối logic được kích hoạt | Phân biệt phiên cũ và phiên mới dù cùng remote endpoint |
-| **Request ID** | Duy nhất trong phạm vi correlation đã định | Ghép response với request pending |
-| **Pending map** | Nên thuộc một phiên/Channel | Giữ lời hứa kết quả, timer, metadata |
-| **Idempotency key** | Một thao tác nghiệp vụ qua nhiều lần thử | Cho phép server nhận diện yêu cầu lặp lại |
-| **Application session** | Phiên xác thực/nghiệp vụ có thể qua nhiều kết nối | Không đồng nhất với TCP Channel |
-| **Response/ACK** | Phản hồi theo giao thức ứng dụng | Xác định ý nghĩa đã nhận, đã xử lý hay đã commit theo hợp đồng |
+| `Channel` | One specific Netty transport connection | I/O object, pipeline, EventLoop, and close lifecycle |
+| **Connection epoch/generation** | One activated logical connection instance | Distinguishes old and new sessions even to the same remote endpoint |
+| **Request ID** | Unique within defined correlation scope | Matches a response to a pending request |
+| **Pending map** | Should belong to one session/Channel | Holds result promises, timers, metadata |
+| **Idempotency key** | One business operation across attempts | Enables the server to recognize repeated attempts |
+| **Application session** | Auth/business session potentially spanning multiple connections | Not identical to a TCP Channel |
+| **Response/ACK** | Application protocol reply | Specifies received, processed, or committed meaning per contract |
 
-**Request ID và idempotency key không cùng mục đích.** Sau reconnect, client có thể gửi lại thao tác với request ID mới để tương quan response, đồng thời giữ **cùng idempotency key** để server nhận ra đó là cùng một hành động nghiệp vụ.
+**Request ID and idempotency key serve different purposes.** After reconnecting, the client may resend an operation with a new request ID to correlate the response, while keeping the **same idempotency key** so the server recognizes it as the same business action.
 
-### 3.1. Vì sao phải có epoch?
+### 3.1. Why Is an Epoch Needed?
 
-Giả sử mỗi kết nối đếm request ID từ 1:
+Suppose every connection starts counting request IDs from 1:
 
 ```text
-Phiên epoch=7, Channel A: requestId=1 → timeout/disconnect
-Phiên epoch=8, Channel B: requestId=1 → đang chờ response
+Session epoch=7, Channel A: requestId=1 → timeout/disconnect
+Session epoch=8, Channel B: requestId=1 → awaiting response
 
-Callback muộn của phiên A: response requestId=1
+Late callback from session A: response requestId=1
 ```
 
-Nếu client có **một map pending toàn cục chỉ keyed bởi requestId**, response cũ có thể hoàn tất nhầm request mới. Cách an toàn là:
+If the client keeps **a single global pending map keyed only by requestId**, the old response can wrongly complete the new request. Safe approaches are:
 
-- Mỗi phiên có một pending map riêng, handler response của phiên nào chỉ tra map phiên đó.
-- Hoặc dùng correlation key đủ phạm vi, ví dụ `(epoch, requestId)`, đồng thời kiểm tra epoch của Channel nguồn.
-- Với callback có thể chạy sau reconnect, so sánh **đúng identity của phiên** trước khi cập nhật state của kết nối hiện tại.
+- Each session keeps its own pending map; a session's response handler looks up only its own map.
+- Or use a properly scoped correlation key, such as `(epoch, requestId)`, while verifying the source Channel's epoch.
+- For callbacks that may run after reconnect, compare **exact session identity** before mutating current connection state.
 
-Epoch là dữ liệu do ứng dụng kiểm soát. Không mặc nhiên tin giá trị epoch do client không đáng tin cậy gửi lên mạng để làm căn cứ xác thực.
+Epoch is application-controlled data. Do not blindly trust an epoch value sent over the network by an untrusted client as authentication evidence.
 
-## 4. Vòng đời một request pending
+## 4. Lifecycle of a Pending Request
 
 ```mermaid
 stateDiagram-v2
     [*] --> Created
-    Created --> Registered: Có quota, lưu pending + timer
-    Registered --> Sending: writeAndFlush bất đồng bộ
-    Sending --> Awaiting: Write hoàn tất thành công
-    Registered --> Failed: Không thể gửi
-    Sending --> Failed: Write lỗi
-    Awaiting --> Completed: Response hợp lệ cùng phiên
-    Awaiting --> TimedOut: Quá deadline
-    Registered --> Disconnected: Channel đóng
-    Sending --> Disconnected: Channel đóng
-    Awaiting --> Disconnected: Channel đóng
+    Created --> Registered: Quota ok, store pending + timer
+    Registered --> Sending: async writeAndFlush
+    Sending --> Awaiting: Write succeeds
+    Registered --> Failed: Cannot send
+    Sending --> Failed: Write error
+    Awaiting --> Completed: Valid response from same session
+    Awaiting --> TimedOut: Deadline exceeded
+    Registered --> Disconnected: Channel closed
+    Sending --> Disconnected: Channel closed
+    Awaiting --> Disconnected: Channel closed
     Completed --> [*]
     Failed --> [*]
     TimedOut --> [*]
     Disconnected --> [*]
 ```
 
-Trong thực tế response có thể đến nhanh tới mức listener write future và callback nhận response xen kẽ theo thứ tự khác dự kiến. Do đó pending entry phải được **đăng ký trước thao tác write**. Mọi đường kết thúc đều cần một thao tác “remove pending rồi complete” thống nhất.
+In practice, a response can arrive so fast that the write future listener and response-receive callback interleave unexpectedly. Therefore, a pending entry must be **registered before the write operation**. Every termination path needs one uniform "remove pending then complete" operation.
 
-### 4.1. Các trạng thái kết thúc
+### 4.1. Terminal States
 
-| Sự kiện | Xử lý promise | Có thể tự retry? |
+| Event | Promise Handling | Safe to Auto-Retry? |
 | --- | --- | --- |
-| Response hợp lệ từ đúng phiên | Complete thành công, hủy timeout | Không cần |
-| Response báo lỗi nghiệp vụ | Complete theo lỗi nghiệp vụ | Theo hợp đồng của API |
-| Write future thất bại | Complete exceptionally, dọn pending | Chưa chắc an toàn nếu protocol/transport đã gửi một phần |
-| Deadline hết | Complete timeout, dọn pending | Không có nghĩa remote task tự dừng |
-| `channelInactive()` | Fail tất cả pending của Channel đó | Chỉ retry khi có chính sách nghiệp vụ |
-| Phiên bị thay bằng epoch mới | Retire session cũ, fail/dọn pending | Chính sách ứng dụng quyết định |
-| Response không tìm thấy pending | Bỏ qua, ghi metric có kiểm soát | Không tạo pending mới để xử lý |
-| Response của epoch cũ | Bỏ qua hoặc xử lý tại state cũ đã đóng | Không tác động state epoch mới |
+| Valid response from right session | Complete with success, cancel timeout | Not needed |
+| Business error response | Complete with business error | Per API contract |
+| Write future fails | Complete exceptionally, clean pending | Not necessarily safe if protocol/transport sent partial data |
+| Deadline expires | Complete with timeout, clean pending | Does not mean the remote task stopped |
+| `channelInactive()` | Fail all pending on that Channel | Retry only with a business policy |
+| Session replaced by new epoch | Retire old session, fail/clean pending | Decided by application policy |
+| Response with no pending entry | Ignore, increment controlled metric | Never create a new pending entry to process it |
+| Response from old epoch | Ignore or handle on closed old state | Must not affect new epoch state |
 
-Một request đã complete **không được complete lần hai** khi timeout và disconnect xảy ra gần nhau. Nếu tất cả thao tác map/timer chạy trên một EventLoop của Channel, logic `remove()` sẽ đơn giản và ít race hơn.
+A completed request **must never complete a second time** when timeout and disconnect occur close together. Running all map/timer mutations on the Channel's single EventLoop makes `remove()` logic simpler and less race-prone.
 
-## 5. Thiết kế trách nhiệm theo tầng
+## 5. Layered Responsibility Design
 
 ```mermaid
 flowchart TD
-    U[Caller nghiệp vụ] --> G[Request Gateway]
-    G --> A{Phiên active hiện tại}
+    U[Business Caller] --> G[Request Gateway]
+    G --> A{Current Active Session}
     A --> S[Session epoch=N / Channel N]
-    S --> P[Pending Map riêng của N]
+    S --> P[Private Pending Map of N]
     P --> W[Netty write + timeout]
-    W --> R[Response handler của Channel N]
+    W --> R[Response Handler of Channel N]
     R --> P
     S --> X[disconnect / retire]
-    X --> F[Fail và dọn pending N]
-    G --> N[Reconnect controller]
-    N --> A2[Session epoch=N+1 / Channel mới]
-    A2 --> P2[Pending Map mới]
+    X --> F[Fail and clean pending N]
+    G --> N[Reconnect Controller]
+    N --> A2[Session epoch=N+1 / New Channel]
+    A2 --> P2[New Pending Map]
 ```
 
-Chia trách nhiệm như sau:
+Split responsibilities as follows:
 
-1. **Reconnect controller:** kết nối bất đồng bộ, backoff/jitter, TLS handshake, chọn kết nối nào được xem là “hiện tại”.
-2. **Connection session:** một Channel, epoch, pending map, timer, giới hạn số request đang chờ.
-3. **Inbound response handler:** parse frame, chỉ bàn giao response về đúng session của Channel đã nhận nó.
-4. **Business caller:** biết hành động có được retry hay không, idempotency key, deadline tổng và nơi hỏi trạng thái cuối cùng.
-5. **Observability:** ghi nhận pending, timeout, reconnect, stale response, failed writes và độ trễ theo epoch.
+1. **Reconnect controller:** async connect, backoff/jitter, TLS handshake, deciding which connection is "current".
+2. **Connection session:** one Channel, epoch, pending map, timers, cap on pending requests.
+3. **Inbound response handler:** parses frames, hands responses strictly to the session of the Channel that received them.
+4. **Business caller:** knows whether the action is retryable, idempotency key, overall deadline, and where to query final status.
+5. **Observability:** records pending counts, timeouts, reconnects, stale responses, failed writes, and latencies by epoch.
 
-Không chuyển pending map cũ sang map mới một cách cơ học. Những request đó đã có trạng thái truyền không chắc chắn; cần kết thúc phiên cũ và quyết định lại tại tầng nghiệp vụ.
+Do not mechanically copy the old pending map into the new map. Those requests already have uncertain delivery states; terminate the old session and re-decide at the business layer.
 
-## 6. Gắn state với đúng Channel, không dùng ThreadLocal
+## 6. Bind State to the Right `Channel`, Never Use `ThreadLocal`
 
-Một `EventLoop` Netty có thể phục vụ nhiều Channel. `ThreadLocal` hoặc `FastThreadLocal` gắn với thread chứ không phải connection. Nếu lưu pending map vào ThreadLocal, các Channel có cùng EventLoop có thể nhìn chung map, còn callback ở executor khác lại không thấy map cũ.
+A Netty `EventLoop` can serve many Channels. `ThreadLocal` or `FastThreadLocal` is bound to a thread, not a connection. Storing a pending map in a ThreadLocal lets Channels sharing an EventLoop see each other's maps, while callbacks on other executors will not see the old map.
 
-Các lựa chọn hợp lý:
+Proper options:
 
-- Một `ConnectionSession` được tạo riêng cho mỗi Channel và được handler response của Channel đó giữ.
-- `Channel.attr(AttributeKey<ConnectionSession>)` khi nhiều handler cùng Channel cần truy cập session.
-- Field trong handler **instance riêng cho mỗi Channel**; không `@Sharable` nếu có state theo kết nối.
+- Create a dedicated `ConnectionSession` per Channel held by that Channel's response handler.
+- Use `Channel.attr(AttributeKey<ConnectionSession>)` when multiple handlers on the same Channel need the session.
+- Store fields in a **per-Channel handler instance**; never mark `@Sharable` if holding per-connection state.
 
-Với map mutable, thống nhất **EventLoop sở hữu việc thêm, xóa và complete pending**. Khi caller chạy ngoài EventLoop, đưa thao tác về `channel.eventLoop().execute(...)`. Object `AttributeKey` hay `ConcurrentHashMap` không thay thế đầy đủ thiết kế lifecycle request.
+For mutable maps, standardize on the **EventLoop owning additions, removals, and pending completions**. When callers run off the EventLoop, dispatch via `channel.eventLoop().execute(...)`. `AttributeKey` or `ConcurrentHashMap` does not replace proper request lifecycle design.
 
-## 7. Ví dụ Java Netty: session có pending map riêng
+## 7. Java Netty Example: Session with Its Own Pending Map
 
-Ví dụ dưới đây dùng một giao thức TCP dạng dòng để tập trung vào semantics. Mỗi request/response có dạng:
+The example below uses a line-based TCP protocol to focus on semantics. Each request/response looks like:
 
 ```text
 requestId|payload\n
 ```
 
-`LineBasedFrameDecoder` nhận frame hoàn chỉnh rồi `StringDecoder` chuyển thành `String`. Payload không được chứa ký tự xuống dòng, và code giả sử server echo/trả lời giữ nguyên `requestId`. Trong production phải giới hạn byte và xác thực định dạng, không nhận chuỗi không đáng tin cậy vô hạn.
+`LineBasedFrameDecoder` extracts complete frames and `StringDecoder` converts them to `String`. Payloads must not contain newlines, and the code assumes the server echoes/replies keeping `requestId`. Production must cap byte sizes and validate formats rather than accepting arbitrary strings unboundedly.
 
-### 7.1. Gateway quản lý phiên hiện tại
+### 7.1. Gateway Managing the Current Session
 
 ```java
 import io.netty.channel.Channel;
@@ -179,14 +179,14 @@ final class RequestGateway {
     private final AtomicReference<ConnectionSession> active =
         new AtomicReference<>();
 
-    // Chỉ attach Channel đã active và hoàn tất handshake cần thiết.
+    // Attach only a Channel that is active and finished required handshakes.
     ConnectionSession attach(Channel channel) {
         ConnectionSession next = new ConnectionSession(
             this, channel, epochs.incrementAndGet());
 
         ConnectionSession previous = active.getAndSet(next);
         if (previous != null) {
-            previous.retire(); // Fail pending cũ và đóng Channel cũ.
+            previous.retire(); // Fail old pending and close old Channel.
         }
         return next;
     }
@@ -207,17 +207,17 @@ final class RequestGateway {
     }
 
     void onSessionClosed(ConnectionSession session) {
-        // Callback của phiên cũ không được xóa phiên mới.
+        // An old session's callback must not clear a newer session.
         active.compareAndSet(session, null);
     }
 }
 ```
 
-`active.compareAndSet(session, null)` quan trọng: nếu Channel A đóng **sau khi** Channel B đã được cài làm phiên hiện tại, callback đóng A không thể xóa B khỏi gateway.
+`active.compareAndSet(session, null)` is crucial: if Channel A closes **after** Channel B has already been installed as the current session, A's close callback cannot erase B from the gateway.
 
-Với nhiều kết nối thử đồng thời, reconnect controller phải cấp **attempt token** và chỉ cài phiên của attempt vẫn được chọn. `attach` minh họa thay thế session đã được quyết định; không tự quản lý cuộc đua giữa các lần `Bootstrap.connect()`.
+When multiple connection attempts run concurrently, the reconnect controller must issue an **attempt token** and install only the winning attempt's session. `attach` illustrates replacing an already-decided session; it does not itself manage races among `Bootstrap.connect()` attempts.
 
-### 7.2. Pending request và timeout
+### 7.2. Pending Requests and Timeouts
 
 ```java
 import io.netty.channel.Channel;
@@ -243,7 +243,7 @@ final class ConnectionSession {
     private final Channel channel;
     private final long epoch;
 
-    // Chỉ được truy cập trên EventLoop của channel.
+    // Accessed only on channel's EventLoop.
     private final Map<Long, Pending> pending = new HashMap<>();
     private long nextRequestId;
     private boolean closed;
@@ -299,7 +299,7 @@ final class ConnectionSession {
 
         long id = ++nextRequestId;
         if (id <= 0) {
-            // Không dùng lại ID trong cùng phiên nếu counter tràn.
+            // Do not reuse IDs within the same session if counter overflows.
             result.completeExceptionally(
                 new IllegalStateException("Request ID exhausted"));
             return;
@@ -311,7 +311,7 @@ final class ConnectionSession {
             REQUEST_TIMEOUT_MS, TimeUnit.MILLISECONDS
         );
 
-        // Đăng ký trước khi write để response nhanh luôn có nơi ghép.
+        // Register before writing so fast responses always find a match.
         pending.put(id, new Pending(result, timer));
 
         channel.writeAndFlush(id + "|" + payload + "\n")
@@ -322,15 +322,15 @@ final class ConnectionSession {
             });
     }
 
-    // Chỉ gọi trên EventLoop của đúng Channel sau decode.
+    // Called only on the matching Channel's EventLoop after decoding.
     void onResponse(String wire) {
         if (closed || !gateway.isCurrent(this)) {
-            return; // Response từ Channel đã bị thay thế.
+            return; // Response from a superseded Channel.
         }
 
         int separator = wire.indexOf('|');
         if (separator <= 0) {
-            channel.close(); // Lỗi framing/protocol.
+            channel.close(); // Framing/protocol error.
             return;
         }
 
@@ -344,8 +344,8 @@ final class ConnectionSession {
 
         Pending p = pending.remove(id);
         if (p == null) {
-            // Response trễ, duplicate hoặc không biết request.
-            // Chỉ tăng metric/sampled log; KHÔNG map sang phiên mới.
+            // Late, duplicate, or unknown request response.
+            // Only increment metric/sampled log; NEVER match into new session.
             return;
         }
 
@@ -353,7 +353,7 @@ final class ConnectionSession {
         p.result.complete(wire.substring(separator + 1));
     }
 
-    // Một request chỉ rời map một lần dù lỗi/timeout cùng xảy ra.
+    // A request leaves the map once even if error and timeout collide.
     private void fail(long id, Throwable cause) {
         Pending p = pending.remove(id);
         if (p == null) return;
@@ -361,7 +361,7 @@ final class ConnectionSession {
         p.result.completeExceptionally(cause);
     }
 
-    // Chỉ gọi trên EventLoop của đúng Channel.
+    // Called only on the matching Channel's EventLoop.
     void onInactive(Throwable reason) {
         if (closed) return;
         closed = true;
@@ -386,25 +386,25 @@ final class ConnectionSession {
             });
         } catch (RejectedExecutionException rejected) {
             channel.close();
-            // Khi triển khai thật, bảo đảm shutdown cũng hoàn tất
-            // tất cả promise bằng một cơ chế lifecycle có kiểm soát.
+            // In production, ensure shutdown also completes all promises
+            // via a controlled lifecycle mechanism.
         }
     }
 }
 ```
 
-**Điểm chính của đoạn code:**
+**Key points of the snippet:**
 
-- Mỗi `ConnectionSession` có một `Map<Long, Pending>` riêng nên request ID có thể bắt đầu lại ở Channel mới mà không chồng pending map.
-- `send` có thể được gọi từ thread ứng dụng bất kỳ; thao tác với map được đưa về EventLoop của Channel.
-- Có giới hạn **128 request pending**, kiểm tra `channel.isWritable()`, giới hạn payload 4 KiB và timeout. `isWritable()` là tín hiệu điều tiết, **không phải hard cap** của toàn bộ outbound buffer.
-- Timeout được đăng ký trước `writeAndFlush`; response, timeout, write failure và disconnect đều dùng thao tác remove để tránh complete hai lần.
-- `onInactive()` xóa map, hủy timer và fail các request còn lại; code dùng `CompletableFuture` nên không giữ inbound `ByteBuf`.
-- `retire()` đóng Channel cũ sau khi kết thúc pending. Callback đóng của Channel cũ chỉ `compareAndSet` session cũ; không xóa session mới.
+- Each `ConnectionSession` owns a separate `Map<Long, Pending>` so request IDs can restart on a new Channel without colliding in a shared pending map.
+- `send` can be called from any application thread; map access is dispatched to the Channel's EventLoop.
+- Limits **128 pending requests**, checks `channel.isWritable()`, limits payload to 4 KiB, and sets a timeout. `isWritable()` is a throttling signal, **not a hard cap** on the entire outbound buffer.
+- Timeout is registered before `writeAndFlush`; response, timeout, write failure, and disconnect all remove from the map to avoid double completion.
+- `onInactive()` clears the map, cancels timers, and fails remaining requests; the code uses `CompletableFuture` so it holds no inbound `ByteBuf`.
+- `retire()` closes the old Channel after failing pending entries. The old Channel's close callback only calls `compareAndSet` on the old session; it never deletes the new session.
 
-**Giới hạn cần bổ sung khi đưa vào production:** timeout tổng theo nghiệp vụ, hủy request chủ động, giới hạn tổng payload/byte pending, xử lý `ScheduledFuture` khi executor shutdown, logging/metric, kiểm tra trạng thái TLS, policy khi caller gọi `CompletableFuture.cancel(...)` và giảm số callback nặng chạy trên EventLoop. Một caller cancel future không tự hủy xử lý ở server; ví dụ vẫn giữ entry cho tới timeout hoặc close.
+**Limits to add for production:** overall business timeout, proactive request cancellation, total pending payload/bytes cap, `ScheduledFuture` handling on executor shutdown, logging/metrics, TLS state checks, policy for caller `CompletableFuture.cancel(...)`, and keeping heavy callbacks off the EventLoop. Cancelling a future on the caller does not automatically cancel server work; the example keeps the entry until timeout or close.
 
-### 7.3. Inbound handler gắn đúng phiên với đúng Channel
+### 7.3. Inbound Handler Binding the Right Session to the Right Channel
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -423,7 +423,7 @@ final class ClientResponseHandler
 
     @Override
     public void channelActive(ChannelHandlerContext ctx) throws Exception {
-        // Ví dụ raw TCP: Channel active nghĩa là transport đã kết nối.
+        // Raw TCP example: Channel active means transport is connected.
         session = gateway.attach(ctx.channel());
         ctx.fireChannelActive();
     }
@@ -450,11 +450,11 @@ final class ClientResponseHandler
 }
 ```
 
-Handler này **không được `@Sharable`**, vì giữ field `session` của từng Channel. Khi Channel A đóng, nó gọi `onInactive` của session A; Channel B có handler/session khác.
+This handler **must not be `@Sharable`**, as it holds the per-Channel `session` field. When Channel A closes, it calls `onInactive` on session A; Channel B has a separate handler/session.
 
-Với kết nối dùng TLS, `channelActive()` chỉ xác nhận TCP đã kết nối, **không bảo đảm TLS handshake thành công**. Thay việc `gateway.attach` ở `channelActive()` bằng thao tác sau khi `SslHandler.handshakeFuture()` hoàn tất thành công hoặc sau sự kiện handshake thành công của pipeline. Trường hợp mTLS/ALPN/ủy quyền kết nối còn cần các kiểm tra riêng trước khi nhận request.
+With TLS connections, `channelActive()` only confirms TCP connected; it **does not guarantee the TLS handshake succeeded**. Replace `gateway.attach` in `channelActive()` with attaching after `SslHandler.handshakeFuture()` succeeds or after the pipeline's handshake-success event. mTLS/ALPN/connection authorization require additional checks before accepting requests.
 
-### 7.4. Cấu hình framing trong pipeline
+### 7.4. Configuring Framing in the Pipeline
 
 ```java
 import io.netty.channel.ChannelInitializer;
@@ -481,101 +481,101 @@ final class ClientInitializer extends ChannelInitializer<SocketChannel> {
 }
 ```
 
-`LineBasedFrameDecoder` giải quyết ranh giới message; TCP có thể chia một frame thành nhiều lần read hoặc gom nhiều frame trong một lần read. Không ghép response bằng số lần `channelRead()` hay gán “write số 1” với “read số 1”.
+`LineBasedFrameDecoder` resolves message boundaries; TCP can split a frame across multiple reads or coalesce multiple frames into one read. Never match responses by counting `channelRead()` calls or pairing "write #1" with "read #1".
 
-Ví dụ trên là **client TCP dạng dòng**, không phải pipeline WebSocket. Với WebSocket, thay codec/handler phù hợp (`WebSocketFrame`, fragmentation, Ping/Pong, Close), nhưng quy tắc correlation theo **phiên** vẫn không đổi.
+The example above is a **line-based TCP client**, not a WebSocket pipeline. For WebSocket, substitute appropriate codecs/handlers (`WebSocketFrame`, fragmentation, Ping/Pong, Close), while **session-scoped** correlation rules stay identical.
 
-## 8. Phản hồi của phiên cũ có thể “đến muộn” ở đâu?
+## 8. Where Can Old-Session Responses "Arrive Late"?
 
-Khi đã reconnect, có vài loại sự kiện cũ vẫn có thể hoàn tất:
+After reconnecting, several old events may still complete:
 
-1. Một inbound handler cũ đã decode response và đang trong callback trước khi đóng.
-2. Một worker xử lý request của Channel A trả kết quả muộn, sau khi Gateway chọn Channel B.
-3. Một callback `ChannelFuture` hoặc timer cũ chạy sau khi đã thay active session.
-4. Một connect/handshake attempt cũ hoàn tất sau attempt mới.
-5. Một event business từ session cũ được dispatch qua queue trung gian chưa được hủy.
+1. An old inbound handler decoded a response and was mid-callback before closing.
+2. A worker processing Channel A's request returns a result late, after the Gateway selected Channel B.
+3. An old `ChannelFuture` callback or timer fires after the active session was replaced.
+4. An old connect/handshake attempt finishes after a newer attempt.
+5. A business event from the old session was dispatched through an uncancelled intermediate queue.
 
-**Cách xử lý:** gắn mọi task và callback với **session identity cụ thể**. Trước khi đụng vào current state hoặc gửi outbound, kiểm tra session vẫn là session được phép; callback cũ chỉ cleanup tài nguyên của chính nó hoặc trả kết quả “stale” vào metric.
+**How to handle:** bind every task and callback to a **specific session identity**. Before touching current state or writing outbound, verify the session is still authorized; old callbacks merely clean up their own resources or increment a "stale" metric.
 
-### 8.1. Sơ đồ race điển hình
+### 8.1. Typical Race Diagram
 
 ```mermaid
 sequenceDiagram
     participant A as Channel A / epoch 3
     participant G as RequestGateway
     participant B as Channel B / epoch 4
-    participant W as Business worker
+    participant W as Business Worker
     A->>W: request id=9
     A--xG: disconnect
-    G->>B: chọn phiên mới epoch 4
-    B->>G: request id=9 (mới)
-    W-->>A: hoàn tất response id=9 (cũ)
-    A-->>G: callback phiên cũ
-    Note over G: Phải bỏ qua callback epoch 3
-    B-->>G: response id=9 của epoch 4
-    Note over G: Chỉ complete pending của epoch 4
+    G->>B: select new session epoch 4
+    B->>G: request id=9 (new)
+    W-->>A: complete response id=9 (old)
+    A-->>G: old-session callback
+    Note over G: Must ignore epoch 3 callback
+    B-->>G: response id=9 of epoch 4
+    Note over G: Complete only epoch 4 pending
 ```
 
-Nếu response cũ đã tới handler của Channel cũ, sự cô lập map per-session cộng kiểm tra `gateway.isCurrent(this)` giúp bỏ qua. Nếu response được đưa qua một message bus chung, event phải mang **session identity tin cậy** do backend gắn, không chỉ có request ID.
+If an old response reaches the old Channel's handler, per-session map isolation plus checking `gateway.isCurrent(this)` discards it. If responses arrive via a shared message bus, events must carry a backend-attached **trusted session identity**, not merely a request ID.
 
-### 8.2. Đừng “chuyển” response cũ vào Channel mới
+### 8.2. Do Not "Forward" Old Responses to the New Channel
 
-Một lập trình viên có thể thấy request ID trùng và nghĩ nên chuyển response về phiên hiện tại. Điều đó chỉ đúng nếu **giao thức nghiệp vụ đã định nghĩa correlation ổn định qua reconnect** và có xác minh phù hợp. Đối với request ID local của từng Channel, đó là hành vi sai.
+A developer might notice matching request IDs and think of forwarding the response to the active session. That is valid only if **the business protocol explicitly defines stable cross-reconnect correlation** with proper verification. For per-Channel local request IDs, doing so is incorrect.
 
-Một response từ kết nối cũ **không phải response của request mới** chỉ vì chúng có cùng số ID.
+A response from an old connection **is not the response to a new request** merely because they share the same ID number.
 
-## 9. Phân biệt timeout, disconnect và cancel
+## 9. Distinguishing Timeout, Disconnect, and Cancel
 
-| Sự kiện | Có nghĩa remote task đã dừng? | Cần làm gì? |
+| Event | Does It Mean Remote Task Stopped? | What to Do? |
 | --- | --- | --- |
-| Pending request timeout | **Không** | Hoàn tất timeout, dọn timer/map, áp retry/status policy |
-| Caller gọi `future.cancel(true)` | **Không** | Hủy chờ local, gửi cancel command nếu giao thức hỗ trợ |
-| Channel đóng | **Không** | Fail pending, đóng tài nguyên transport, có thể truy vấn kết quả nghiệp vụ |
-| `writeAndFlush()` thành công | **Không** chứng minh task đã chạy | Tiếp tục chờ ACK/result theo protocol |
-| Response thành công theo hợp đồng | Phụ thuộc ý nghĩa response | Đối chiếu semantics “accepted”, “processed”, “committed” |
-| Server hỗ trợ idempotency và status query | Có thể xác định/tra cứu | Dùng operation ID ổn định qua nhiều attempt |
+| Pending request timeout | **No** | Complete with timeout, clean timer/map, apply retry/status policy |
+| Caller calls `future.cancel(true)` | **No** | Cancel local wait, send cancel command if protocol supports it |
+| Channel closes | **No** | Fail pending, close transport resources, optionally query business outcome |
+| `writeAndFlush()` succeeds | **Does not** prove task ran | Continue waiting for ACK/result per protocol |
+| Successful response per contract | Depends on response semantics | Distinguish "accepted", "processed", and "committed" |
+| Server supports idempotency and status query | Can determine/look up | Use a stable operation ID across attempts |
 
-Cần phân biệt **deadline của từng attempt** (ví dụ 5 giây) với **deadline tổng của yêu cầu nghiệp vụ** (ví dụ 30 giây cho toàn bộ reconnect/retry). Nếu mỗi lần retry lại cấp 30 giây không giới hạn số lần thử, thời gian treo thực tế có thể kéo dài vô hạn.
+Distinguish **per-attempt deadline** (e.g., 5 seconds) from **overall business request deadline** (e.g., 30 seconds across all reconnects/retries). Granting another 30 seconds on every retry without bounding attempt count can stretch hangs indefinitely.
 
-Khi request hết deadline, hãy kiểm tra xem response sau đó có được bỏ qua đúng cách; không để timer chưa hủy “đánh thức” một request ID đã được tái sử dụng.
+When a request hits its deadline, verify that any subsequent response is properly ignored; never let an uncancelled timer "wake up" a reused request ID.
 
-## 10. Retry an toàn: idempotency là điều kiện nghiệp vụ
+## 10. Safe Retries: Idempotency Is a Business Condition
 
-Netty chỉ xử lý transport. Quyết định có gửi lại request phải dựa trên **ngữ nghĩa thao tác**.
+Netty handles only transport. Whether to resend a request must depend on **operation semantics**.
 
-| Loại thao tác | Ví dụ | Chính sách sau disconnect |
+| Operation Type | Example | Post-Disconnect Policy |
 | --- | --- | --- |
-| Đọc dữ liệu không tạo side effect | Truy vấn trạng thái thiết bị | Có thể retry có giới hạn nếu policy cho phép |
-| Cập nhật idempotent | `PUT` thiết lập trạng thái xác định | Có thể retry khi cùng điều kiện nghiệp vụ được giữ |
-| Thay đổi trạng thái không idempotent | Chuyển tiền, tạo đơn, tăng counter | Không retry mù; dùng idempotency key và trạng thái giao dịch |
-| Streaming có offset | Tiêu thụ sự kiện | Replay từ offset/checkpoint đã xác nhận |
-| Fire-and-forget | Telemetry best-effort | Có thể chấp nhận drop; đo đạc theo SLA |
+| Side-effect-free read | Query device status | May retry boundedly if policy allows |
+| Idempotent update | `PUT` setting deterministic state | May retry when business preconditions still hold |
+| Non-idempotent state change | Transfer money, create order, increment counter | Never retry blindly; use idempotency keys and transaction status |
+| Offset-based streaming | Consume events | Replay from confirmed offset/checkpoint |
+| Fire-and-forget | Best-effort telemetry | Dropping may be acceptable; measure against SLA |
 
-Ví dụ gửi thao tác tạo đơn:
+Order creation send example:
 
 ```text
-logicalOperationId = "order-c573"     // Ổn định qua retry
+logicalOperationId = "order-c573"     // Stable across retries
 
 Attempt 1, epoch 20, requestId 6:
     create-order(operationId="order-c573", data=...)
-    Kết nối mất trước khi nhận response.
+    Connection drops before response arrives.
 
 Attempt 2, epoch 21, requestId 1:
     create-order(operationId="order-c573", data=...)
-    Server tra dedup store, trả lại kết quả của cùng operation.
+    Server queries dedup store, returns result of same operation.
 ```
 
-Server cần lưu kết quả/trạng thái theo idempotency key đủ bền vững và có thời hạn hợp lý; xác nhận quyền/tenant của người gọi; xử lý cạnh tranh đồng thời; và có quy tắc với cùng key nhưng payload khác. **Gửi cùng key từ client không tự tạo bảo đảm exactly-once** nếu phía server không hỗ trợ.
+The server must store results/state by idempotency key durably with reasonable retention; verify caller permissions/tenant; handle concurrency races; and define rules for same key with different payloads. **Sending the same key from the client does not create an exactly-once guarantee** without server support.
 
-Nếu không có idempotency/status endpoint, khi mất response của thao tác tạo side effect, trạng thái đúng là **không xác định**, phải tra cứu/đối soát hoặc xử lý bằng quy trình nghiệp vụ trước khi retry.
+Without idempotency or a status endpoint, losing the response to a side-effecting operation leaves the state **unknown**; look up/reconcile or use business workflows before retrying.
 
-## 11. Phía server: worker hoàn tất sau khi Channel cũ đóng
+## 11. Server-Side: Worker Finishes After the Old Channel Closes
 
-Vấn đề không chỉ xuất hiện ở client. Một Netty server có thể đưa request sang executor xử lý nghiệp vụ. Khi worker hoàn tất, client đã reconnect và có Channel mới.
+This problem does not occur only on the client. A Netty server may offload requests to a business executor. By the time the worker finishes, the client has reconnected on a new Channel.
 
-Không được gửi kết quả bằng cách tra `currentChannelByUserId` rồi ghi vào kết nối mới nếu message response thuộc **transport request của Channel cũ** mà protocol chưa hỗ trợ chuyển phiên.
+Never send the result by looking up `currentChannelByUserId` and writing to the new connection if the response belongs to a **transport request on the old Channel** and the protocol does not support session migration.
 
-Ví dụ nguyên tắc:
+Principle example:
 
 ```java
 import io.netty.channel.Channel;
@@ -589,7 +589,7 @@ void handleBusinessAsync(ChannelHandlerContext ctx,
     ConnectionState sessionAtReceive = request.connectionState();
 
     business.execute(() -> {
-        // Worker chỉ tính toán, không sửa state của Channel.
+        // Worker only computes; does not mutate Channel state.
         BusinessResult outcome = process(request);
 
         origin.eventLoop().execute(() -> {
@@ -598,11 +598,11 @@ void handleBusinessAsync(ChannelHandlerContext ctx,
 
             if (!origin.isActive()
                     || stillAttached != sessionAtReceive) {
-                // Kết quả này thuộc phiên cũ: dọn và ghi metric.
+                // Result belongs to old session: clean up and record metric.
                 return;
             }
 
-            // Chỉ tạo outbound frame sau khi xác minh owner.
+            // Build outbound frame only after verifying owner.
             origin.writeAndFlush(
                 encodeResponse(request.requestId(), outcome));
         });
@@ -610,21 +610,21 @@ void handleBusinessAsync(ChannelHandlerContext ctx,
 }
 ```
 
-Các class `RequestContext`, `ConnectionState`, `BusinessExecutor` và `BusinessResult` là thành phần ứng dụng minh họa. Bản production phải giới hạn executor queue và in-flight tasks, timeout/cancellation, xử lý task scheduler từ chối, lỗi nghiệp vụ và kết quả bất đồng bộ khi Channel đóng.
+`RequestContext`, `ConnectionState`, `BusinessExecutor`, and `BusinessResult` are illustrative application components. Production requires bounding executor queues and in-flight tasks, timeouts/cancellation, rejected-task handling, business errors, and async cleanup when the Channel closes.
 
-Quan trọng hơn, **không bỏ kết quả nghiệp vụ đã commit** chỉ vì không còn Channel để gửi. Kết quả side effect phải nằm trong hệ thống nghiệp vụ đáng tin cậy và được truy vấn/replay bằng operation ID, nếu yêu cầu sản phẩm cần phục hồi qua reconnect.
+More importantly, **do not discard committed business results** just because the original Channel closed. Side-effect outcomes must reside in reliable business storage and be queryable/replayable by operation ID if the product requires cross-reconnect recovery.
 
-## 12. ByteBuf và quản lý tài nguyên khi có callback muộn
+## 12. `ByteBuf` and Resource Management with Late Callbacks
 
-Với `SimpleChannelInboundHandler<ByteBuf>` hoặc handler nhận `WebSocketFrame`, inbound message thường có reference counting. Khi task được offload ra khỏi callback:
+With `SimpleChannelInboundHandler<ByteBuf>` or handlers receiving `WebSocketFrame`, inbound messages are typically reference-counted. When offloading a task out of the callback:
 
-- `retain()` hoặc tạo bản sao trước khi callback kết thúc nếu dữ liệu cần sống lâu hơn.
-- Release một lần trong mọi đường hoàn tất: thành công, lỗi, timeout, cancel, stale epoch, shutdown.
-- Không giữ reference tới `ChannelHandlerContext`/Channel cũ trong queue vô hạn.
-- Nếu tạo outbound `ByteBuf`/frame rồi quyết định không gửi vì Channel đã đóng, phải release chính đối tượng đó; đơn giản hơn là **kiểm tra epoch và trạng thái Channel trước khi tạo frame**.
-- Nếu đã giao ownership cho Netty bằng `write()`, không release lần hai.
+- `retain()` or copy before the callback exits if the data must outlive it.
+- Release once along every completion path: success, error, timeout, cancel, stale epoch, shutdown.
+- Do not retain references to old `ChannelHandlerContext`/Channels in unbounded queues.
+- If an outbound `ByteBuf`/frame was built and then not sent because the Channel closed, release that object; simpler yet, **check epoch and Channel state before building the frame**.
+- Once ownership is handed to Netty via `write()`, do not release a second time.
 
-Ví dụ loại bỏ frame lỗi thời đã được tạo trước:
+Example discarding a pre-built stale frame:
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -632,7 +632,7 @@ import io.netty.util.ReferenceCountUtil;
 
 void dropStalePayload(ByteBuf payload) {
     try {
-        // Không dùng payload nếu epoch/Channel không còn hợp lệ.
+        // Do not use payload if epoch/Channel is no longer valid.
         recordStaleDrop();
     } finally {
         ReferenceCountUtil.release(payload);
@@ -640,162 +640,162 @@ void dropStalePayload(ByteBuf payload) {
 }
 ```
 
-Đây là một ví dụ ownership ngắn. Không cố “tận dụng” `ByteBuf` của phiên cũ cho Channel mới mà không có hợp đồng giao thức, giới hạn tài nguyên và chiến lược reference counting rõ ràng.
+This is a brief ownership snippet. Never attempt to "reuse" an old session's `ByteBuf` on a new Channel without an explicit protocol contract, resource bounds, and clear reference-counting strategy.
 
-### 12.1. Chú ý listener và CompletableFuture
+### 12.1. Note on Listeners and `CompletableFuture`
 
-`CompletableFuture.complete(...)` có thể chạy các callback non-async phụ thuộc **ngay trên thread gọi complete**, ở ví dụ là EventLoop. Vì vậy code người gọi cần dùng callback nhẹ hoặc `thenApplyAsync/whenCompleteAsync` với executor hữu hạn cho nghiệp vụ chậm. Không `join()`/`get()` blocking trên EventLoop.
+`CompletableFuture.complete(...)` can execute dependent non-async callbacks **directly on the thread calling complete**, which here is the EventLoop. Callers should therefore keep callbacks lightweight or use `thenApplyAsync/whenCompleteAsync` with a bounded executor for slow work. Never block with `join()`/`get()` on the EventLoop.
 
-`ChannelFutureListener` cũng không được làm I/O blocking hoặc xử lý CPU dài; chỉ cập nhật state/metric ngắn và bàn giao việc khác sang executor phù hợp.
+`ChannelFutureListener` must also avoid blocking I/O or long CPU work; only perform brief state/metric updates and offload heavy work to an appropriate executor.
 
-## 13. Giới hạn pending và bảo vệ backpressure
+## 13. Pending Limits and Backpressure Protection
 
-Request pending giữ promise, timer, metadata và đôi khi cả payload. Nếu mất kết nối hoặc server không trả response, không giới hạn pending sẽ gây rò tài nguyên.
+Pending requests hold promises, timers, metadata, and sometimes payloads. During disconnects or unresponsive servers, unbounded pending requests leak resources.
 
-Các giới hạn nên có:
+Recommended bounds:
 
-| Hạng mục | Chính sách |
+| Item | Policy |
 | --- | --- |
-| Số pending theo Channel | Hạn mức rõ ràng, ví dụ 128 |
-| Tổng số pending trên node | Hạn mức bổ sung để nhiều Channel không làm hết RAM |
-| Kích thước request/response | Giới hạn theo **byte**, kiểm tra ở decoder |
-| Deadline | Timeout cho mỗi attempt và toàn yêu cầu |
-| Queue reconnect/retry | Bounded, có backoff/jitter và số lần thử tối đa |
-| Outbound pressure | Tôn trọng `isWritable()` và `WriteBufferWaterMark` |
-| Worker pool | Bounded executor, không gọi blocking trong EventLoop |
+| Pending count per Channel | Explicit cap, e.g., 128 |
+| Total pending across node | Additional cap so many Channels cannot exhaust RAM |
+| Request/response size | Bounded in **bytes**, enforced at decoder |
+| Deadlines | Per-attempt and overall request timeouts |
+| Reconnect/retry queue | Bounded, with backoff/jitter and max attempts |
+| Outbound pressure | Honor `isWritable()` and `WriteBufferWaterMark` |
+| Worker pool | Bounded executor, no blocking calls on EventLoop |
 | Metrics | Pending count, oldest age, stale responses, failed writes, reconnects |
 
-`setAutoRead(false)` điều tiết inbound; nó không giải quyết outbound pending của request đang gửi. `Channel.isWritable() == false` không có nghĩa Netty sẽ tự từ chối `write()`; application cần tự chặn nhận thêm request.
+`setAutoRead(false)` throttles inbound reads; it does not resolve outbound pending queues of outgoing requests. `Channel.isWritable() == false` does not mean Netty rejects `write()` automatically; the application must stop accepting new requests itself.
 
-Khi reconnect liên tục, không tạo vô hạn pending futures và task đợi kết nối. Thiết kế gateway **fail fast** khi không có phiên active hoặc sử dụng hàng đợi offline hữu hạn với deadline/semantics rõ ràng.
+During continuous reconnects, do not create unbounded pending futures and connection-waiting tasks. Design the gateway to **fail fast** when no active session exists or use a bounded offline queue with explicit deadlines/semantics.
 
-## 14. Kiểm thử bằng EmbeddedChannel
+## 14. Testing with `EmbeddedChannel`
 
-`EmbeddedChannel` cho phép kiểm tra logic pending, handler và close lifecycle mà không cần mở socket. Vì ví dụ dùng `Channel.eventLoop().execute` và timeout scheduled, test cần chạy pending tasks/scheduled tasks theo khả năng của EmbeddedChannel và dùng cách điều khiển thời gian có tính xác định.
+`EmbeddedChannel` allows testing pending logic, handlers, and close lifecycles without opening real sockets. Because the example uses `Channel.eventLoop().execute` and scheduled timeouts, tests must drive pending/scheduled tasks per `EmbeddedChannel` capabilities and control time deterministically.
 
-### 14.1. Ma trận kiểm thử quan trọng
+### 14.1. Key Test Matrix
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Verification Target |
 | --- | --- |
-| Send và response đúng request ID | Promise được complete một lần; timer bị hủy |
-| Response nhanh trước khi write listener được quan sát | Pending đã đăng ký trước write, không mất response |
-| Hai response đến sai thứ tự | Ghép đúng theo request ID |
-| Response không có pending | Bỏ qua và đo stale/unknown response |
-| Timeout rồi response mới đến | Future vẫn timeout; không complete lại |
-| Disconnect khi có nhiều pending | Tất cả future của session cũ lỗi; map/timer được dọn |
-| Reconnect, request ID mới bằng ID cũ | Response của Channel cũ không complete request mới |
-| Callback close của A đến sau khi B active | `compareAndSet(A, null)` không xóa B |
-| Attempt kết nối cũ hoàn tất muộn | Không chiếm lại vai trò active của attempt mới |
-| `writeAndFlush()` báo lỗi | Pending được fail, không giữ timer |
-| 129 request với giới hạn 128 | Request vượt hạn bị từ chối, không giữ queue vô hạn |
-| Client cancel future | Chính sách local cleanup và remote cancellation rõ |
-| Worker hoàn tất sau khi client disconnect | Không gửi vào Channel mới, không giữ `ByteBuf` |
-| TLS handshake thất bại | Session chưa được kích hoạt để gửi request |
-| Nhiều Channel chung EventLoop | Pending map không bị trộn |
-| Server thực thi thao tác nhưng response mất | Retry có idempotency key không nhân đôi side effect |
+| Send and matching request ID response | Promise completes once; timer cancelled |
+| Fast response before write listener is observed | Pending registered before write; response not lost |
+| Two responses arrive out of order | Matched accurately by request ID |
+| Response without pending entry | Ignored and counted as stale/unknown response |
+| Timeout followed by late response | Future stays timed out; never completes again |
+| Disconnect with multiple pending requests | All old-session futures fail; map/timers cleared |
+| Reconnect, new request ID equals old ID | Old Channel's response does not complete new request |
+| Close callback of A arrives after B is active | `compareAndSet(A, null)` does not erase B |
+| Old connection attempt finishes late | Does not take over active role from newer attempt |
+| `writeAndFlush()` fails | Pending fails, no timer retained |
+| 129th request under cap of 128 | Excess request rejected; queue stays bounded |
+| Client cancels future | Clear local cleanup and remote cancellation policy |
+| Worker finishes after client disconnect | Does not write to new Channel; no `ByteBuf` retained |
+| TLS handshake fails | Session not activated for sending requests |
+| Multiple Channels share an EventLoop | Pending maps remain isolated |
+| Server executes op yet response is lost | Retry with idempotency key does not duplicate side effect |
 
-### 14.2. Trình tự thử nghiệm mô phỏng reconnect
+### 14.2. Sequence for Simulating Reconnect
 
 ```text
-1. Tạo EmbeddedChannel A và cài response handler với gateway.
-2. Gửi request id=1 qua A, giữ future F_A đang chờ.
-3. Tạo EmbeddedChannel B và cài cùng gateway.
-4. Gateway chọn B: A bị retire, F_A phải lỗi theo policy.
-5. Gửi request mới qua B, cũng có id=1, giữ F_B.
-6. Tiêm "1|old-result" vào Channel A.
-7. Xác nhận F_B vẫn chưa complete.
-8. Tiêm "1|new-result" vào Channel B.
-9. Xác nhận F_B = new-result; không có pending/timer còn giữ.
-10. Đóng cả A/B bằng finishAndReleaseAll(), dọn các task còn lại.
+1. Create EmbeddedChannel A and install response handler with gateway.
+2. Send request id=1 via A, keep pending future F_A.
+3. Create EmbeddedChannel B and install the same gateway.
+4. Gateway selects B: A is retired, F_A must fail per policy.
+5. Send new request via B, also with id=1, keep F_B.
+6. Inject "1|old-result" into Channel A.
+7. Verify F_B is still incomplete.
+8. Inject "1|new-result" into Channel B.
+9. Verify F_B = new-result; no pending entries/timers retained.
+10. Close both A/B with finishAndReleaseAll(), cleaning remaining tasks.
 ```
 
-Thực tế khi retire đóng A, `EmbeddedChannel.writeInbound` vào Channel đã đóng có thể không còn hoạt động theo kỳ vọng. Để kiểm tra **callback stale** một cách xác định, có thể gọi phương thức xử lý response của session cũ trong mô hình test, hoặc đưa callback đã capture trước khi đóng và giải phóng nó sau khi B active. Mục tiêu test là chứng minh **session identity guard**, không phụ thuộc việc có thể gửi một frame mới qua TCP socket đã đóng.
+In practice, once `retire` closes A, `EmbeddedChannel.writeInbound` on a closed Channel may no longer behave as expected. To test **stale callbacks** deterministically, you can invoke the old session's response-handling method in a test harness, or capture a callback prior to close and release it after B becomes active. The test goal is proving the **session identity guard**, not whether a new frame can traverse a closed TCP socket.
 
-### 14.3. Integration test cần thêm
+### 14.3. Additional Integration Tests Needed
 
-Ngoài unit test, tạo kết nối TCP/TLS thật và mô phỏng các điều kiện:
+Beyond unit tests, establish real TCP/TLS connections and simulate:
 
-- Rút mạng giữa lúc server đã xử lý nhưng client chưa nhận response.
-- Server xử lý rất chậm, client timeout rồi reconnect.
-- Client gửi burst nhiều request, phần lớn đang pending.
-- TLS handshake thất bại hoặc certificate không hợp lệ.
-- Server reset TCP đột ngột, không có graceful close.
-- Mất gói và RTT lớn, reconnection backoff/jitter.
-- Kết nối cũ ngắt đúng lúc kết nối mới được chọn.
+- Pulling the network after the server processed a request but before the client received the response.
+- Very slow server processing causing client timeout then reconnect.
+- Client sending a burst of requests with most still pending.
+- TLS handshake failure or invalid certificate.
+- Abrupt server TCP reset without graceful close.
+- Packet loss and high RTT, reconnection backoff/jitter.
+- Old connection dropping just as the new connection is selected.
 
-Theo dõi cả kết quả nghiệp vụ ở server để xác minh retry không vô tình thực thi side effect hai lần.
+Also inspect server-side business results to verify retries never accidentally execute side effects twice.
 
-## 15. Metric và logging phục vụ điều tra
+## 15. Metrics and Logging for Investigation
 
-| Metric | Điều cần biết |
+| Metric | What to Know |
 | --- | --- |
-| `active_connection_epoch` theo client logical group | Phiên nào đang active (giữ cardinality hợp lý) |
-| `pending_requests` theo phiên / phân phối | Có request nào bị kẹt không |
-| `pending_request_age_ms` p95/p99 | Độ trễ đang chờ |
-| `request_timeout_total` | Tần suất request quá deadline |
-| `pending_failed_disconnect_total` | Số request bị fail khi mất kết nối |
-| `stale_response_total` | Response từ phiên không còn active |
-| `unknown_response_id_total` | Response không có pending hợp lệ |
-| `write_failure_total` | Lỗi outbound |
-| `reconnect_attempt_total`, `reconnect_success_total` | Chất lượng reconnect |
-| `idempotency_hit_total` trên server | Retry trùng đã được deduplicate |
-| `eventloop_lag_ms`, direct memory, heap | Tải và nguy cơ tài nguyên |
+| `active_connection_epoch` per client logical group | Which session is active (keep cardinality reasonable) |
+| `pending_requests` per session / distribution | Whether requests are getting stuck |
+| `pending_request_age_ms` p95/p99 | Waiting latency |
+| `request_timeout_total` | Frequency of requests exceeding deadlines |
+| `pending_failed_disconnect_total` | Requests failed due to disconnects |
+| `stale_response_total` | Responses from non-active sessions |
+| `unknown_response_id_total` | Responses without a valid pending entry |
+| `write_failure_total` | Outbound errors |
+| `reconnect_attempt_total`, `reconnect_success_total` | Reconnect quality |
+| `idempotency_hit_total` on server | Duplicate retries deduplicated |
+| `eventloop_lag_ms`, direct memory, heap | Load and resource risks |
 
-Log cần có correlation: `connectionEpoch`, `channelId` (chỉ trong log/tracing thích hợp), `requestId`, `operationId` và nguyên nhân kết thúc. Không đưa token, khóa riêng, thông tin thanh toán nhạy cảm hoặc nội dung payload bí mật vào log.
+Logs should carry correlation: `connectionEpoch`, `channelId` (only in appropriate logs/traces), `requestId`, `operationId`, and termination cause. Never log tokens, private keys, sensitive payment info, or confidential payloads.
 
-Cẩn trọng: gắn mọi `connectionEpoch`/`requestId` làm **metric label** có thể gây cardinality cao. Dùng metric tổng hợp; giữ ID chi tiết trong log/tracing có kiểm soát.
+Caution: attaching every `connectionEpoch`/`requestId` as a **metric label** causes high cardinality. Use aggregated metrics; keep detailed IDs in controlled logs/tracing.
 
-## 16. Các lỗi thường gặp
+## 16. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Một pending map toàn cục chỉ keyed request ID | Response cũ hoàn tất request mới | Map theo session hoặc key `(epoch, id)` |
-| Reconnect nhưng giữ nguyên pending map cũ | Lẫn trạng thái và timer | Fail/dọn phiên cũ, ứng dụng quyết định retry |
-| Dùng `ThreadLocal` cho pending session | Nhiều Channel có thể dùng cùng EventLoop | Dùng session theo Channel hoặc `Channel.attr` |
-| Có write future thành công nên khẳng định đã xử lý | Nhầm transport với commit nghiệp vụ | Cần ACK/result/status endpoint |
-| Tự retry thao tác không idempotent | Có thể tạo đơn/chuyển tiền hai lần | Idempotency key và dedup server |
-| Callback cũ gọi `active.set(null)` | Xóa nhầm session mới | Dùng `compareAndSet(old, null)` |
-| Response parse theo thứ tự arrival | Sai khi nhiều request in-flight | Correlation theo ID và phiên |
-| Không hủy timer khi response hoàn tất | Timeout muộn và giữ reference | Remove pending, cancel timer |
-| `CompletableFuture.complete` nhiều nơi không đồng bộ lifecycle | Race/cleanup không nhất quán | Chỉ mutate map trên EventLoop và remove-once |
-| Không giới hạn số pending hoặc offline queue | Hết RAM trong outage | Quota và deadline rõ ràng |
-| Callback business cũ ghi vào Channel mới theo userId | Response sai phiên | Kiểm tra owner/epoch trước write |
-| Đưa `ByteBuf` qua worker mà không retain/copy | Use-after-release | Ownership rõ và release đúng |
-| Chặn EventLoop để đợi reconnect | Giảm tiến độ mọi Channel | `Bootstrap.connect` async, không `sync()` trong handler |
-| Cài session trước khi TLS handshake xong | Gửi dữ liệu ứng dụng trên phiên chưa xác thực | Attach sau handshake thành công |
+| Single global pending map keyed only by request ID | Old response completes new request | Map per session or `(epoch, id)` key |
+| Reconnecting while keeping the old pending map | Mixed states and timers | Fail/clean old session; application decides retries |
+| Using `ThreadLocal` for pending session | Multiple Channels may share one EventLoop | Session per Channel or `Channel.attr` |
+| Concluding processed because write future succeeded | Confusing transport with business commit | Require ACK/result/status endpoint |
+| Auto-retrying non-idempotent operations | Double orders or double transfers | Idempotency key and server dedup |
+| Old callback calls `active.set(null)` | Wrongly clears new session | Use `compareAndSet(old, null)` |
+| Matching responses by arrival order | Breaks with multiple in-flight requests | Correlate by ID and session |
+| Not cancelling timer when response finishes | Late timeout and retained references | Remove pending, cancel timer |
+| `CompletableFuture.complete` from multiple places unsynchronized | Race/inconsistent cleanup | Mutate map only on EventLoop and remove-once |
+| Unbounded pending or offline queues | Out of memory during outages | Explicit quotas and deadlines |
+| Old business callback writes to new Channel by userId | Response sent to wrong session | Verify owner/epoch before writing |
+| Passing `ByteBuf` to worker without retain/copy | Use-after-release | Clear ownership and proper release |
+| Blocking EventLoop waiting for reconnect | Stalls all Channels | Async `Bootstrap.connect`, no `sync()` in handlers |
+| Installing session before TLS handshake finishes | Sending app data on unauthenticated session | Attach after handshake succeeds |
 
-## 17. Quy trình áp dụng trong hệ thống thật
+## 17. Checklist for Production Adoption
 
-1. **Xác định semantics:** response xác nhận điều gì; có idempotency key, status query hoặc replay offset không.
-2. **Thiết kế correlation:** request ID, connection epoch và phạm vi unique; phân biệt operation ID xuyên reconnect.
-3. **Cô lập state:** mỗi Channel một session và pending map; các callback chỉ cập nhật đúng owner.
-4. **Giới hạn tài nguyên:** max pending count/bytes, request deadline, executor và offline/retry queue.
-5. **Xử lý kết thúc:** success, lỗi business, timeout, write failure, close và retire đều dọn timer/map/promise.
-6. **Phục hồi:** reconnect async với backoff/jitter, chọn attempt mới nhất, attach khi handshake đã hoàn tất.
-7. **Retry có điều kiện:** đánh giá trạng thái nghiệp vụ không xác định; retry chỉ khi có bảo đảm cần thiết.
-8. **Kiểm thử race:** trả lời trễ, request ID tái sử dụng, callback cũ sau reconnect, ngắt mạng và duplicate.
-9. **Quan sát vận hành:** theo dõi pending lâu, stale response, retry storm, write failure và side effect bị nhân đôi.
+1. **Define semantics:** what a response confirms; whether idempotency keys, status queries, or replay offsets exist.
+2. **Design correlation:** request IDs, connection epoch, and uniqueness scope; separate cross-reconnect operation IDs.
+3. **Isolate state:** one session and pending map per Channel; callbacks update only the right owner.
+4. **Bound resources:** max pending count/bytes, request deadlines, executors, and offline/retry queues.
+5. **Handle termination:** success, business error, timeout, write failure, close, and retire all clean timers/maps/promises.
+6. **Recover:** async reconnect with backoff/jitter, pick latest attempt, attach once handshakes complete.
+7. **Conditional retry:** evaluate uncertain business state; retry only when required guarantees hold.
+8. **Test races:** late replies, reused request IDs, old callbacks after reconnect, network cuts, and duplicates.
+9. **Monitor operations:** track long-pending requests, stale responses, retry storms, write failures, and duplicated side effects.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Vì sao `writeAndFlush()` thành công không chứng minh server đã commit request?
-2. Khi Channel A và B đều có `requestId=1`, bạn dùng thông tin nào để tránh phản hồi A hoàn tất future của B?
-3. Vì sao callback đóng Channel cũ nên gọi `compareAndSet(oldSession, null)`?
-4. Khi một request timeout, có thể khẳng định server không xử lý request đó không?
-5. Khi gửi lại thao tác tạo đơn, `requestId` mới và `idempotencyKey` cũ khác nhau thế nào?
-6. Vì sao pending map nên được cập nhật trên EventLoop của Channel?
-7. Sau `channelInactive()`, phải xử lý các timer và promise đang chờ ra sao?
-8. Điều gì xảy ra nếu một connect attempt cũ hoàn thành sau attempt mới?
-9. `CompletableFuture.cancel(true)` có tự gửi lệnh cancel tới server không?
-10. Tại sao không nên dời result của worker thuộc Channel A sang Channel B chỉ bằng cách tra user ID?
-11. Khi nào cần `retain()` hoặc copy `ByteBuf` trong callback nghiệp vụ bất đồng bộ?
-12. Bạn sẽ dùng kiểm thử nào để tái hiện lỗi response đến muộn sau reconnect?
+1. Why does a successful `writeAndFlush()` not prove the server committed the request?
+2. When Channels A and B both use `requestId=1`, what information prevents A's response from completing B's future?
+3. Why should the old Channel's close callback call `compareAndSet(oldSession, null)`?
+4. When a request times out, can you assert the server never processed that request?
+5. When resending an order-creation operation, how do the new `requestId` and old `idempotencyKey` differ?
+6. Why should the pending map be updated on the Channel's EventLoop?
+7. After `channelInactive()`, how must pending timers and promises be handled?
+8. What happens if an old connect attempt finishes after a newer attempt?
+9. Does `CompletableFuture.cancel(true)` automatically send a cancel command to the server?
+10. Why should a worker result from Channel A not be moved to Channel B simply by looking up user ID?
+11. When must you `retain()` or copy a `ByteBuf` in asynchronous business callbacks?
+12. Which test would you use to reproduce late responses arriving after reconnect?
 
-## 19. Tài liệu tham khảo
+## 19. References
 
 - **Netty 4.1 API:** `Channel`, `ChannelFuture`, `ChannelFutureListener`, `ChannelInboundHandler.channelInactive`, `EventLoop`, `Channel.attr`.
 - **Netty 4.1 API:** `Bootstrap.connect`, `SslHandler.handshakeFuture`, `LineBasedFrameDecoder`, `StringDecoder`, `StringEncoder`, `EmbeddedChannel`.
 - **Java SE:** `CompletableFuture`, `ScheduledFuture`, `AtomicReference.compareAndSet`, `TimeoutException`, `RejectedExecutionException`.
-- **Giao thức ứng dụng:** nguyên tắc correlation ID, idempotency key, deduplication, deadline và replay khi xử lý request qua các kết nối không ổn định.
+- **Application protocols:** principles of correlation IDs, idempotency keys, deduplication, deadlines, and replay when handling requests over unstable connections.
 
-> **Ghi nhớ:** Khi kết nối mất, những request đang chờ có **kết quả chưa chắc chắn**, còn các callback của phiên cũ vẫn có thể đến muộn. Cô lập pending theo Channel/epoch, kết thúc promise đúng một lần, bỏ response stale và để **nghiệp vụ** quyết định retry/replay theo idempotency thay vì dựa vào trạng thái TCP.
+> **Key takeaway:** When a connection drops, pending requests have **uncertain outcomes**, and old-session callbacks can still arrive late. Isolate pending entries per Channel/epoch, finish promises once, discard stale responses, and let the **business layer** decide retry/replay via idempotency instead of relying on TCP state.

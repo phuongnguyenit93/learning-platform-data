@@ -1,186 +1,186 @@
-# Thiết kế healthcheck và điều kiện sẵn sàng của môi trường
+# Designing Healthchecks and Environment Readiness Conditions
 
-Một hệ thống có thể đã khởi động tiến trình nhưng vẫn chưa đủ điều kiện để nhận yêu cầu hoặc chạy kiểm thử. Cơ sở dữ liệu có thể chưa hoàn tất khởi tạo, migration chưa chạy, hàng đợi chưa kết nối, dữ liệu kiểm thử chưa được tạo hoặc dịch vụ phụ thuộc chưa sẵn sàng. Nếu pipeline chỉ kiểm tra rằng một cổng mạng đã mở rồi bắt đầu chạy test, kết quả có thể thất bại ngẫu nhiên và khó phân biệt lỗi sản phẩm với lỗi môi trường.
+A system can have its process running yet still not be in a condition to accept requests or execute tests. The database may not have finished initializing, migrations may not have run, queues may not be connected, test data may not exist, or dependent services may not be ready. If a pipeline checks only that a network port is open and immediately starts tests, runs can fail intermittently and make it hard to separate product bugs from environment issues.
 
-Healthcheck và điều kiện sẵn sàng giúp xác định hệ thống đang ở trạng thái nào, có thể phục vụ loại công việc nào và cần chờ hoặc khắc phục điều gì trước khi tiếp tục. Healthcheck cung cấp tín hiệu sức khỏe của tiến trình hoặc dịch vụ. Điều kiện sẵn sàng của môi trường rộng hơn: chúng xác nhận các thành phần, cấu hình, dữ liệu, quyền truy cập và phụ thuộc cần thiết đã được chuẩn bị cho một mục tiêu cụ thể, chẳng hạn chạy bộ kiểm thử tích hợp hoặc E2E.
+Healthchecks and readiness conditions establish what state a system is in, what kind of work it can handle, and what must be waited on or fixed before proceeding. Healthchecks signal the health of a process or service. Environment readiness is broader: it confirms that required components, configuration, data, access permissions, and dependencies are prepared for a specific goal, such as running an integration or E2E suite.
 
-Trong chiến lược kiểm thử, thiết kế đúng các tín hiệu này giúp pipeline chờ theo điều kiện thực tế thay vì dựa vào thời gian ngủ cố định, ngăn test chạy trên môi trường chưa hoàn chỉnh, giảm flaky test và cung cấp bằng chứng rõ ràng khi môi trường không đáp ứng yêu cầu.
+In a testing strategy, properly designing these signals lets pipelines wait on real conditions rather than fixed sleeps, prevents tests from executing against incomplete environments, reduces flaky tests, and supplies clear evidence when an environment falls short of requirements.
 
-## 1. Phân biệt healthcheck, readiness và environment readiness
+## 1. Distinguishing Healthcheck, Readiness, and Environment Readiness
 
-Các thuật ngữ này thường được dùng gần nhau nhưng trả lời những câu hỏi khác nhau.
+These terms are closely related yet answer different questions:
 
-- **Healthcheck:** phép kiểm tra cho biết tiến trình hoặc dịch vụ có đang hoạt động theo một tiêu chí sức khỏe đã định nghĩa hay không.
-- **Liveness:** tín hiệu cho biết tiến trình còn sống và có khả năng tiếp tục hoạt động hay không. Nếu liveness thất bại liên tục, nền tảng điều phối có thể khởi động lại tiến trình.
-- **Readiness:** tín hiệu cho biết dịch vụ đã sẵn sàng nhận lưu lượng hoặc thực hiện một loại công việc cụ thể hay chưa.
-- **Startup check:** tín hiệu cho biết quá trình khởi động ban đầu đã hoàn tất hay chưa, hữu ích với dịch vụ cần thời gian khởi tạo dài.
-- **Environment readiness:** trạng thái tổng hợp cho biết môi trường kiểm thử đã có đủ hạ tầng, dịch vụ, cấu hình, dữ liệu, quyền và phụ thuộc để thực hiện một nhóm kiểm thử cụ thể.
+- **Healthcheck:** a check indicating whether a process or service operates according to a defined health criterion.
+- **Liveness:** a signal indicating whether the process is alive and able to continue running. If liveness fails repeatedly, the orchestration platform may restart the process.
+- **Readiness:** a signal indicating whether the service is ready to receive traffic or perform a specific category of work.
+- **Startup check:** a signal indicating whether initial startup has completed, useful for services with long initialization times.
+- **Environment readiness:** an aggregate state indicating whether a test environment has sufficient infrastructure, services, configuration, data, permissions, and dependencies to run a specific test group.
 
-Một tiến trình có thể còn sống nhưng chưa sẵn sàng. Ví dụ, ứng dụng đã mở cổng HTTP nhưng vẫn đang nạp cấu hình và chạy migration. Khi đó liveness có thể đạt trong khi readiness chưa đạt. Tương tự, ứng dụng có thể sẵn sàng nhận yêu cầu đọc dữ liệu nhưng chưa sẵn sàng xử lý thanh toán vì kết nối đến cổng thanh toán chưa được thiết lập.
+A process can be alive yet not ready. For instance, an application may have opened its HTTP port while still loading configuration and running migrations. Liveness passes while readiness does not. Likewise, an application may be ready to serve read requests yet not ready to process payments because the payment gateway connection is not established.
 
-### Vì sao không nên dùng một tín hiệu duy nhất?
+### Why Not Use a Single Signal?
 
-Nếu một endpoint health trả về thành công ngay khi tiến trình mở cổng, pipeline có thể hiểu nhầm rằng toàn bộ môi trường đã sẵn sàng. Nếu endpoint đó kiểm tra mọi dịch vụ phụ thuộc và được dùng làm liveness, một sự cố tạm thời ở database có thể khiến nền tảng khởi động lại hàng loạt ứng dụng dù tiến trình vẫn hoạt động bình thường.
+If a health endpoint returns success as soon as the process opens a port, pipelines can mistakenly assume the entire environment is ready. If that endpoint checks every downstream dependency and serves as liveness, a temporary database glitch can cause the platform to restart healthy application instances en masse.
 
-Tách tín hiệu theo mục đích giúp hành động phù hợp:
+Separating signals by purpose ensures appropriate actions:
 
-| Tín hiệu | Câu hỏi | Hành động thường tương ứng |
+| Signal | Question | Typical Corresponding Action |
 |---|---|---|
-| Startup | Ứng dụng đã hoàn tất khởi tạo ban đầu chưa? | Chưa đạt thì tiếp tục chờ trong giới hạn khởi động |
-| Liveness | Tiến trình còn phản hồi và có thể tiếp tục hoạt động không? | Thất bại liên tục có thể kích hoạt restart |
-| Readiness | Dịch vụ có thể nhận loại yêu cầu này an toàn không? | Chưa đạt thì ngừng định tuyến lưu lượng hoặc công việc mới đến dịch vụ |
-| Environment readiness | Môi trường có đủ điều kiện cho bộ kiểm thử được chọn không? | Chưa đạt thì chưa bắt đầu test; báo thành phần hoặc điều kiện còn thiếu |
-| Smoke check | Một số hành vi thiết yếu có hoạt động qua đường đi thực tế không? | Đạt thì cho phép bước kiểm thử tiếp theo theo chính sách |
+| Startup | Has the application finished initial setup? | If not passing, keep waiting within startup limit |
+| Liveness | Is the process responsive and able to continue running? | Repeated failures may trigger a restart |
+| Readiness | Can the service safely receive this type of request? | If not passing, stop routing new traffic or work to the service |
+| Environment readiness | Does the environment meet conditions for the selected test suite? | If not passing, do not start tests; report missing components or conditions |
+| Smoke check | Do essential behaviors work end-to-end along real paths? | If passing, allow the next test stage per policy |
 
-## 2. Thiết kế liveness, readiness và startup check
+## 2. Designing Liveness, Readiness, and Startup Checks
 
-### Liveness: kiểm tra khả năng tiếp tục chạy
+### Liveness: Checking Ability to Keep Running
 
-Liveness nên tập trung vào việc tiến trình có bị treo, deadlock hoặc rơi vào trạng thái không thể phục hồi bằng hoạt động bình thường hay không. Kiểm tra có thể xác nhận event loop hoặc thread xử lý chính còn phản hồi, tiến trình không bị kẹt và endpoint nội bộ vẫn phục vụ được.
+Liveness should focus on whether the process is hung, deadlocked, or stuck in a state unrecoverable through normal execution. Checks can verify that the event loop or main worker thread responds, the process is not wedged, and internal endpoints still serve.
 
-Không nên đưa mọi phụ thuộc bên ngoài vào liveness. Nếu database tạm thời mất kết nối, ứng dụng có thể vẫn còn sống và có thể tự kết nối lại. Nếu liveness thất bại chỉ vì database chậm, nền tảng có thể liên tục restart ứng dụng, làm tăng tải và khiến sự cố lan rộng.
+Do not include every external dependency in liveness. If the database temporarily drops connections, the application may still be alive and capable of reconnecting on its own. If liveness fails solely because the database is slow, the platform may continuously restart applications, increasing load and cascading the outage.
 
-Chỉ dùng liveness để phát hiện tình trạng mà restart thực sự có khả năng khắc phục. Với lỗi cấu hình không thể tự sửa hoặc database đang ngừng hoạt động, restart liên tục thường không giải quyết được nguyên nhân.
+Use liveness strictly to detect conditions that a restart can genuinely resolve. For unfixable configuration errors or a down database, repeated restarts rarely fix the root cause.
 
-### Readiness: kiểm tra khả năng nhận công việc
+### Readiness: Checking Ability to Accept Work
 
-Readiness trả lời liệu dịch vụ có thể nhận yêu cầu mới và xử lý chúng theo hợp đồng hay không. Một dịch vụ có thể chưa ready trong khi đang:
+Readiness answers whether a service can accept new requests and process them per contract. A service may be unready while:
 
-- Nạp cấu hình bắt buộc hoặc hoàn tất khởi tạo.
-- Thiết lập connection pool đến database cần thiết.
-- Xác nhận schema ở phiên bản tương thích.
-- Khôi phục trạng thái hoặc nạp dữ liệu cần thiết.
-- Kết nối đến broker hoặc đăng ký consumer.
-- Nạp mô hình, cache hoặc tài nguyên bắt buộc.
+- Loading mandatory configuration or completing initialization.
+- Establishing connection pools to required databases.
+- Verifying compatible schema versions.
+- Restoring state or preloading essential data.
+- Connecting to brokers or registering consumers.
+- Loading required models, caches, or resources.
 
-Readiness cần gắn với vai trò của dịch vụ. Nếu một tính năng không cần dịch vụ phụ thuộc đang lỗi, có thể vẫn phục vụ các thao tác khác ở chế độ suy giảm. Nếu mọi chức năng đều cần database chính, database chưa sẵn sàng có thể làm readiness của dịch vụ chính thất bại.
+Readiness should align with the service's role. If a feature can function without an optional failing dependency, other operations can continue in degraded mode. If every function requires the primary database, an unready database should fail the primary service's readiness.
 
-### Startup check: bảo vệ quá trình khởi động dài
+### Startup Check: Protecting Slow Initialization
 
-Một số dịch vụ cần thời gian để nạp dữ liệu, chạy warm-up hoặc thực hiện khởi tạo nặng. Startup check cho phép tiến trình có đủ thời gian hoàn tất khởi động trước khi liveness và readiness được đánh giá theo chu kỳ bình thường.
+Some services require time to load data, warm caches, or perform heavy startup work. A startup check gives the process enough time to finish initializing before liveness and readiness probes run on their regular schedules.
 
-Không nên dùng startup check để che giấu việc khởi động bị treo vô thời hạn. Cần có thời hạn tối đa, log tiến trình và trạng thái lỗi rõ ràng khi quá trình khởi tạo không hoàn thành.
+Never use a startup check to mask indefinitely hung startups. Define a maximum timeout, progress logs, and clear error states when initialization fails to complete.
 
-### Ví dụ với dịch vụ xử lý đơn hàng
+### Example with an Order Processing Service
 
-Giả sử dịch vụ đơn hàng cần database để đọc/ghi đơn và broker để phát sự kiện. Một thiết kế có thể là:
+Suppose an order service needs a database to read/write orders and a broker to publish events. One design might be:
 
-- Liveness chỉ xác nhận tiến trình HTTP và worker chính còn phản hồi.
-- Startup check chờ cấu hình, connection pool và quá trình khởi tạo schema hoàn tất.
-- Readiness cho API ghi đơn xác nhận database chính có thể nhận giao dịch và schema tương thích.
-- Readiness của worker xác nhận broker có thể nhận kết nối và consumer đã đăng ký.
-- Nếu dịch vụ email không sẵn sàng, hệ thống vẫn có thể tạo đơn và lưu sự kiện gửi email vào outbox để xử lý sau, tùy thiết kế nghiệp vụ.
+- Liveness verifies only that the HTTP process and main worker remain responsive.
+- Startup check waits for configuration, connection pools, and schema initialization to finish.
+- Readiness for the order-write API confirms the primary database accepts transactions and schema is compatible.
+- Readiness for the worker confirms the broker accepts connections and consumers are registered.
+- If the email service is unavailable, the system can still create orders and store email events in an outbox for later delivery, depending on business design.
 
-Ví dụ này cho thấy readiness có thể khác nhau theo loại công việc. Một endpoint tổng quát cần có định nghĩa rõ nó bảo đảm điều gì, tránh trả một trạng thái ready quá rộng so với khả năng thực tế.
+This example shows readiness can vary by workload type. A general-purpose endpoint needs a clear definition of what it guarantees rather than returning an overly broad ready status that exceeds actual capability.
 
-## 3. Xác định điều kiện sẵn sàng của môi trường kiểm thử
+## 3. Defining Test Environment Readiness Conditions
 
-Environment readiness không chỉ là trạng thái của một ứng dụng. Nó là tập hợp điều kiện cần có để một nhóm kiểm thử cụ thể tạo ra kết quả đáng tin cậy.
+Environment readiness is more than one application's state. It is the set of conditions needed for a specific test group to yield reliable results.
 
-### Hạ tầng và tài nguyên
+### Infrastructure and Resources
 
-Kiểm tra các tài nguyên cần thiết đã được tạo và có thể truy cập:
+Verify required resources are provisioned and reachable:
 
-- Máy ảo, container, cluster, namespace hoặc runner.
-- Mạng, DNS, route, firewall, ingress và chứng thư.
-- Database, cache, message broker, object storage và các dịch vụ phụ trợ.
-- CPU, bộ nhớ, dung lượng đĩa, connection pool và giới hạn quota.
-- Phiên bản runtime, image, trình duyệt và công cụ thực thi kiểm thử.
+- VMs, containers, clusters, namespaces, or runners.
+- Networks, DNS, routes, firewalls, ingress, and certificates.
+- Databases, caches, message brokers, object storage, and auxiliary services.
+- CPU, memory, disk space, connection pools, and quota limits.
+- Runtime versions, images, browsers, and test execution tools.
 
-Không chỉ kiểm tra tài nguyên tồn tại. Một database pod có trạng thái running nhưng chưa chấp nhận kết nối hoặc chưa phục hồi dữ liệu vẫn chưa sẵn sàng cho integration test.
+Do not check merely that a resource exists. A database pod in `running` state that is not yet accepting connections or still restoring data is not ready for integration tests.
 
-### Ứng dụng và phiên bản triển khai
+### Applications and Deployed Versions
 
-Môi trường cần chạy đúng phiên bản ứng dụng, image và cấu hình mà pipeline định kiểm tra. Cần xác nhận:
+The environment must run the exact application versions, images, and configurations the pipeline intends to test. Confirm:
 
-- Các deployment cần thiết đã hoàn tất và không còn rollout dở dang.
-- Phiên bản dịch vụ tương thích với nhau.
-- Endpoint nội bộ và bên ngoài được định tuyến đúng.
-- Migration đã hoàn tất và schema ở phiên bản dự kiến.
-- Feature flag và cấu hình môi trường phản ánh đúng kịch bản test.
-- Không có một lần triển khai khác đang thay đổi thành phần trong lúc test chạy.
+- Required deployments completed with no rollouts still in progress.
+- Service versions are mutually compatible.
+- Internal and external endpoints route accurately.
+- Migrations finished and schemas match expected versions.
+- Feature flags and environment settings reflect the test scenario.
+- No concurrent deployment is mutating components during test execution.
 
-Nếu chỉ kiểm tra endpoint trả HTTP 200 mà không xác nhận phiên bản, pipeline có thể chạy test trên image cũ hoặc một deployment chưa được cập nhật.
+Checking only that an endpoint returns HTTP 200 without verifying version can leave a pipeline testing an old image or stale deployment.
 
-### Dữ liệu và trạng thái ban đầu
+### Data and Initial State
 
-Một số test yêu cầu dữ liệu cụ thể: tài khoản có vai trò nhất định, sản phẩm còn tồn kho, đơn hàng ở trạng thái chờ thanh toán hoặc dữ liệu biên. Điều kiện sẵn sàng nên xác nhận dữ liệu đã được seed thành công và có thể truy vấn theo định danh của lần chạy.
+Certain tests require specific data: accounts with particular roles, stocked products, orders awaiting payment, or boundary data. Readiness should confirm data is seeded and queryable via the run identifier.
 
-Các kiểm tra cần xem xét:
+Checks to consider:
 
-- Seed hoặc fixture đã hoàn tất và có phiên bản phù hợp.
-- Dữ liệu có đủ số lượng và quan hệ cần thiết.
-- Tài khoản và vai trò có quyền đúng với test.
-- Dữ liệu không bị lần chạy khác sửa hoặc xóa.
-- Cleanup hoặc reset có thể thực hiện an toàn.
-- Dữ liệu không chứa thông tin cá nhân hoặc bí mật production không được phép sử dụng.
+- Seed data or fixtures finished loading with matching versions.
+- Data has sufficient volume and required relationships.
+- Accounts and roles hold the permissions required by tests.
+- Data is not modified or deleted by concurrent runs.
+- Cleanup or reset can execute safely.
+- Data contains no unauthorized personal information or production secrets.
 
-Không nên chỉ kiểm tra rằng một bản ghi mẫu tồn tại nếu test cần cả một tập dữ liệu liên kết. Ví dụ, kiểm thử luồng giao hàng có thể cần đơn hàng, địa chỉ, kho, sản phẩm, tồn kho và phương thức vận chuyển tương thích.
+Do not check merely that one sample record exists if tests require an interconnected dataset. For instance, shipping tests may require compatible orders, addresses, warehouses, products, inventory, and shipping methods.
 
-### Quyền truy cập và bí mật
+### Access Permissions and Secrets
 
-Runner phải có quyền cần thiết để gọi API, truy cập database hoặc đọc artifact. Secret cần tồn tại, đúng phạm vi và còn hiệu lực. Không nên kiểm tra bằng cách in token hoặc mật khẩu ra log.
+Runners must have permissions needed to call APIs, access databases, or read artifacts. Secrets must exist, carry proper scope, and remain valid. Never verify secrets by printing tokens or passwords to logs.
 
-Có thể xác nhận quyền bằng một thao tác tối thiểu, an toàn và có thể lặp lại, chẳng hạn gọi endpoint kiểm tra quyền hoặc truy vấn một tài nguyên thử nghiệm được giới hạn. Kiểm tra sẵn sàng không nên thực hiện hành động phá hủy hoặc tạo giao dịch thật ngoài ý muốn.
+Confirm permissions via a minimal, safe, repeatable operation such as calling a permission-check endpoint or querying a restricted test resource. Readiness checks must never execute destructive actions or trigger unintended real transactions.
 
-### Phụ thuộc bên ngoài và sandbox
+### External Dependencies and Sandboxes
 
-Nếu test cần nhà cung cấp thanh toán, email, SMS, dịch vụ định danh hoặc API đối tác, cần xác định môi trường đó có khả dụng và cấu hình đúng không. Sandbox có thể có quota, dữ liệu giả lập, thời gian bảo trì hoặc giới hạn tính năng khác production.
+If tests rely on payment providers, email, SMS, identity services, or partner APIs, verify availability and configuration. Sandboxes may impose quotas, mock datasets, maintenance windows, or feature differences compared to production.
 
-Hãy xác định phụ thuộc nào bắt buộc cho từng nhóm test. Một bộ unit/API test có thể không cần sandbox thanh toán; một contract test có thể dùng stub; một nhóm integration test cần xác minh xác thực và callback thật có thể yêu cầu sandbox. Không để toàn bộ môi trường bị đánh dấu chưa ready chỉ vì một dịch vụ không liên quan đến nhóm test đang chuẩn bị chạy.
+Identify which dependencies are mandatory for each test group. A unit/API test suite may not need the payment sandbox; contract tests may use stubs; integration tests verifying real authentication and callbacks may require the sandbox. Do not mark the entire environment unready because of a service unrelated to the test group about to run.
 
-### Quan sát và thu thập bằng chứng
+### Observability and Evidence Collection
 
-Trước khi test bắt đầu, cần có khả năng thu thập log, metric, trace và trạng thái dịch vụ đủ để điều tra. Nếu môi trường tạm thời sẽ bị hủy sau test, cần xác nhận cơ chế lưu artifact hoạt động.
+Before tests start, confirm logs, metrics, traces, and service states can be collected for investigation. If an ephemeral environment will be torn down afterward, verify artifact storage works.
 
-Môi trường có thể phục vụ request nhưng không đủ điều kiện cho một đợt kiểm thử nếu log không có correlation ID, đồng hồ lệch quá mức hoặc không thể xác định phiên bản triển khai. Những điều kiện này nên được phản ánh trong tiêu chí readiness khi chúng ảnh hưởng trực tiếp đến khả năng chẩn đoán.
+An environment may serve requests yet remain unfit for a test run if logs lack correlation IDs, clocks suffer severe skew, or deployed versions cannot be identified. Reflect such requirements in readiness criteria whenever they directly impact diagnosability.
 
-## 4. Xây dựng mô hình readiness theo mục tiêu kiểm thử
+## 4. Building Readiness Models by Test Objective
 
-Không nên dùng một checklist giống nhau cho mọi loại test. Điều kiện cần thiết phụ thuộc vào mục tiêu kiểm chứng.
+Do not apply an identical checklist to every test type. Required conditions depend on the verification goal.
 
-| Nhóm kiểm thử | Điều kiện sẵn sàng điển hình |
+| Test Group | Typical Readiness Conditions |
 |---|---|
-| Unit test | Runtime và dependency của test đã cài; dữ liệu đầu vào hoặc fixture cục bộ sẵn sàng |
-| Component test | Thành phần được build đúng phiên bản; test double hoặc dịch vụ cục bộ hoạt động |
-| API test | Dịch vụ đã deploy, endpoint truy cập được, schema/migration tương thích, credential hợp lệ và dữ liệu chuẩn bị xong |
-| Contract test | Hợp đồng/schema đúng phiên bản, provider hoặc broker test có thể truy cập và consumer expectations đã được nạp |
-| Integration test | Các dịch vụ, database, queue, cache và cấu hình giao tiếp bắt buộc đã sẵn sàng |
-| System/E2E | Toàn bộ luồng cần thiết, tài khoản, dữ liệu, trình duyệt, sandbox và các dịch vụ liên quan đã sẵn sàng |
-| Performance test | Môi trường có cấu hình và tài nguyên đại diện, dữ liệu đủ lớn, tải nền được kiểm soát và metric đang thu thập |
-| Resilience test | Có khả năng mô phỏng lỗi an toàn, quan sát trạng thái và khôi phục môi trường sau thử nghiệm |
+| Unit test | Test runtime and dependencies installed; local input data or fixtures ready |
+| Component test | Component built at right version; test doubles or local services running |
+| API test | Service deployed, endpoints reachable, schema/migrations compatible, credentials valid, and data prepared |
+| Contract test | Contracts/schemas at right version, provider or test broker reachable, and consumer expectations loaded |
+| Integration test | Required services, databases, queues, caches, and communication config ready |
+| System/E2E | Full required flow, accounts, data, browsers, sandboxes, and related services ready |
+| Performance test | Representative environment config and resources, sufficient data scale, controlled background load, and metrics collecting |
+| Resilience test | Safe fault-simulation capability, state observability, and post-experiment environment recovery |
 
-### Tạo readiness profile
+### Creating Readiness Profiles
 
-Một readiness profile là danh sách điều kiện dành cho một nhóm kiểm thử. Ví dụ, profile E2E thanh toán có thể yêu cầu:
+A readiness profile is a list of conditions tailored to a test group. For example, a payment E2E profile may require:
 
-1. Ứng dụng web và dịch vụ đơn hàng ở đúng phiên bản.
-2. Database đã migrate và có thể ghi/đọc.
-3. Broker và worker đã sẵn sàng.
-4. Sandbox thanh toán có thể xác thực và phản hồi một giao dịch kiểm tra an toàn.
-5. Webhook endpoint có thể nhận callback và xác minh chữ ký.
-6. Tài khoản test và dữ liệu giỏ hàng đã được tạo.
-7. Runner có trình duyệt đúng phiên bản và quyền truy cập.
-8. Log/trace có thể thu thập và môi trường có thể cleanup.
+1. Web application and order service running the target versions.
+2. Database migrated and accepting reads/writes.
+3. Broker and workers ready.
+4. Payment sandbox able to authenticate and respond to a safe test transaction.
+5. Webhook endpoint able to receive callbacks and verify signatures.
+6. Test accounts and cart data created.
+7. Runner equipped with the right browser version and access permissions.
+8. Logs/traces collectible and environment cleanable.
 
-Profile API đọc dữ liệu có thể không cần broker hoặc sandbox thanh toán. Tách profile giúp tránh kiểm tra thừa và giảm thời gian chờ.
+A read-only API profile may skip the broker and payment sandbox. Separate profiles prevent redundant checks and shorten wait times.
 
-### Phân loại điều kiện bắt buộc và điều kiện suy giảm
+### Classifying Required vs. Degraded Conditions
 
-Mỗi điều kiện nên được phân loại:
+Classify each condition:
 
-- **Bắt buộc (required):** thiếu điều kiện thì không thể chạy test hoặc kết quả không có giá trị.
-- **Tùy chọn (optional):** thiếu điều kiện không ngăn test mục tiêu, nhưng có thể làm giảm phạm vi kiểm tra.
-- **Suy giảm có kiểm soát (degraded):** hệ thống có thể hoạt động với chức năng hạn chế; chỉ một số test phù hợp được phép chạy.
-- **Không áp dụng (not applicable):** thành phần không thuộc profile của lần chạy.
+- **Required:** missing condition prevents running tests or invalidates results.
+- **Optional:** missing condition does not block target tests, though it may narrow test scope.
+- **Degraded:** the system operates with limited capability; only matching tests may execute.
+- **Not applicable:** component lies outside the current run's profile.
 
-Ví dụ, email sandbox có thể là optional cho test tạo đơn nhưng required cho test xác nhận email. Database chính là required cho cả hai nếu cả hai cần đọc/ghi đơn hàng.
+For example, an email sandbox may be optional for order-creation tests yet required for email-confirmation tests. The primary database is required for both if both read/write orders.
 
-## 5. Thiết kế endpoint và hợp đồng healthcheck
+## 5. Designing Healthcheck Endpoints and Contracts
 
-Health endpoint cần có ngữ nghĩa ổn định, phản hồi nhanh và không tạo tác dụng phụ. Cấu trúc phản hồi nên giúp máy đọc được trạng thái và con người hiểu thành phần nào chưa đạt.
+Health endpoints need stable semantics, fast responses, and zero side effects. Response structures should allow machines to parse status and humans to see which component fell short.
 
-### Ví dụ phản hồi tổng quát
+### General Response Example
 
 ~~~json
 {
@@ -205,99 +205,99 @@ Health endpoint cần có ngữ nghĩa ổn định, phản hồi nhanh và khô
 }
 ~~~
 
-Đây là ví dụ minh họa. Trong môi trường công khai, không nên tiết lộ hostname nội bộ, chuỗi kết nối, tên database nhạy cảm, stack trace hoặc thông tin bí mật. Có thể cung cấp chi tiết đầy đủ hơn cho hệ thống giám sát nội bộ với quyền truy cập phù hợp.
+This is an illustrative example. In public environments, never expose internal hostnames, connection strings, sensitive database names, stack traces, or secrets. Richer details can be exposed to authenticated internal monitoring systems with appropriate access controls.
 
-### Thiết kế mã trạng thái nhất quán
+### Designing Consistent Status Codes
 
-Nên định nghĩa rõ các trạng thái như:
+Clearly define statuses such as:
 
-- **UP:** kiểm tra thành công và thành phần có thể đáp ứng mục tiêu.
-- **DOWN:** thành phần không hoạt động hoặc không thể đáp ứng điều kiện bắt buộc.
-- **DEGRADED:** vẫn hoạt động nhưng thiếu một năng lực không bắt buộc hoặc có giới hạn.
-- **UNKNOWN:** chưa có đủ dữ liệu để kết luận.
-- **NOT_READY:** dịch vụ hoặc môi trường chưa đủ điều kiện cho mục tiêu được hỏi.
+- **UP:** check passed and component can meet its objective.
+- **DOWN:** component is inactive or cannot satisfy required conditions.
+- **DEGRADED:** operating yet missing a non-required capability or under limits.
+- **UNKNOWN:** insufficient data to conclude.
+- **NOT_READY:** service or environment does not yet meet conditions for the queried goal.
 
-Không nên dùng một mã trạng thái HTTP cho mọi trường hợp mà không định nghĩa ý nghĩa. Ví dụ, endpoint liveness thường trả thành công nếu tiến trình còn sống; endpoint readiness có thể trả trạng thái không sẵn sàng khi thiếu phụ thuộc bắt buộc. Hợp đồng cần nêu rõ consumer nào sử dụng endpoint và hành động nào sẽ được kích hoạt.
+Avoid returning the same HTTP status code for every scenario without defining its meaning. For instance, a liveness endpoint normally returns success when alive; a readiness endpoint returns an unready status when required dependencies are missing. Contracts should specify which consumers use each endpoint and which actions are triggered.
 
-### Tách endpoint theo mục đích
+### Separating Endpoints by Purpose
 
-Một thiết kế có thể cung cấp các endpoint riêng:
+A design may expose distinct endpoints:
 
-- **/health/live:** kiểm tra tiến trình còn sống.
-- **/health/startup:** kiểm tra quá trình khởi tạo đã hoàn tất.
-- **/health/ready:** kiểm tra dịch vụ có thể nhận lưu lượng.
-- **/test-support/readiness:** endpoint nội bộ dành cho pipeline, trả các điều kiện môi trường theo readiness profile.
+- **/health/live:** checks whether the process is alive.
+- **/health/startup:** checks whether initialization completed.
+- **/health/ready:** checks whether the service can accept traffic.
+- **/test-support/readiness:** internal pipeline endpoint returning environment conditions per readiness profile.
 
-Tên endpoint chỉ là ví dụ; tổ chức có thể dùng quy ước khác. Điều quan trọng là không để pipeline suy diễn readiness môi trường từ endpoint liveness của một dịch vụ đơn lẻ.
+Endpoint names are illustrative; organizations may adopt different conventions. What matters is preventing pipelines from inferring environment readiness from a single service's liveness endpoint.
 
-### Thiết kế phép kiểm tra nhẹ và an toàn
+### Designing Lightweight and Safe Checks
 
-Healthcheck nên:
+Healthchecks should:
 
-- Có thời gian thực thi ngắn và giới hạn timeout rõ.
-- Không tạo giao dịch nghiệp vụ hoặc dữ liệu không cần thiết.
-- Không chạy migration hoặc tác vụ khởi tạo nặng trong mỗi lần probe.
-- Dùng truy vấn hoặc thao tác tối thiểu để xác nhận kết nối cần thiết.
-- Có giới hạn tần suất để tránh tạo tải đáng kể.
-- Không trả dữ liệu nhạy cảm ra ngoài.
-- Ghi nhận lỗi đủ để vận hành điều tra mà không làm lộ bí mật.
+- Execute quickly with explicit timeouts.
+- Create no unnecessary business transactions or data.
+- Never run migrations or heavy initialization inside every probe.
+- Use minimal queries or operations to confirm required connectivity.
+- Apply rate limits to prevent significant load.
+- Return no sensitive data externally.
+- Log enough failure detail for operations without exposing secrets.
 
-Nếu cần xác nhận database có thể ghi, hãy cân nhắc một phép kiểm tra an toàn như transaction trên bảng kiểm tra riêng rồi rollback, hoặc một kiểm tra khác được thiết kế để không tạo tác dụng phụ. Không nên chèn/xóa bản ghi nghiệp vụ thật trong mỗi lần health probe.
+If database writability must be verified, consider a safe check such as a transaction on a dedicated check table followed by rollback, or another mechanism designed with zero side effects. Never insert/delete real business records during every health probe.
 
-## 6. Xác định ngưỡng, timeout và chống dao động trạng thái
+## 6. Defining Thresholds, Timeouts, and Anti-Flapping Guards
 
-Một probe có thể thất bại thoáng qua do mạng hoặc tải. Nếu hệ thống đổi trạng thái ngay sau một lần thất bại, traffic có thể bị rút khỏi dịch vụ liên tục; nếu chờ quá lâu, test có thể bắt đầu trên môi trường không còn sẵn sàng.
+Probes can fail transiently due to network blips or load spikes. Switching state immediately on one failure can yank traffic from services continuously; waiting too long risks running tests on an environment no longer ready.
 
-### Timeout và chu kỳ kiểm tra
+### Timeouts and Check Intervals
 
-Mỗi check cần có:
+Each check needs:
 
-- **Timeout:** thời gian tối đa cho một lần kiểm tra.
-- **Interval:** khoảng cách giữa các lần kiểm tra.
-- **Failure threshold:** số lần thất bại liên tiếp trước khi đánh dấu không đạt.
-- **Success threshold:** số lần thành công liên tiếp trước khi chuyển lại trạng thái đạt, nếu cần.
-- **Overall deadline:** thời hạn tối đa mà pipeline hoặc bộ điều phối chờ trạng thái mong muốn.
+- **Timeout:** maximum duration allowed for a single check.
+- **Interval:** time between checks.
+- **Failure threshold:** consecutive failures before marking unhealthy/unready.
+- **Success threshold:** consecutive successes before restoring healthy/ready status, if needed.
+- **Overall deadline:** maximum duration a pipeline or orchestrator waits for the desired state.
 
-Các giá trị cần dựa trên thời gian phản hồi thực tế, mức biến động và hậu quả của việc đánh dấu sai. Timeout quá ngắn gây false negative; timeout quá dài làm chậm phát hiện sự cố. Deadline của pipeline cần hữu hạn để tránh chờ vô hạn.
+Values should reflect real response latencies, variance, and the impact of misclassification. Overly short timeouts cause false negatives; overly long timeouts delay failure detection. Pipeline deadlines must remain finite to prevent infinite waits.
 
-### Chống flapping
+### Preventing Flapping
 
-Flapping là tình trạng trạng thái liên tục chuyển giữa UP và DOWN trong thời gian ngắn. Có thể giảm hiện tượng này bằng cách yêu cầu nhiều lần thất bại hoặc thành công liên tiếp, dùng cửa sổ quan sát, giới hạn tần suất và phân biệt lỗi tạm thời với lỗi kéo dài.
+Flapping occurs when status oscillates rapidly between UP and DOWN. Reduce flapping by requiring consecutive failures or successes, using observation windows, rate-limiting transitions, and distinguishing transient blips from sustained outages.
 
-Không nên làm trơn tín hiệu quá mức đến mức che giấu sự cố thật. Ngưỡng cần phù hợp với mục tiêu: readiness cho traffic có thể phản ứng nhanh hơn một báo cáo sức khỏe tổng hợp dùng cho dashboard.
+Do not over-smooth signals to the point of hiding genuine failures. Tune thresholds to the goal: traffic-routing readiness may react faster than an aggregate dashboard health report.
 
-### Deadline theo giai đoạn
+### Stage-Specific Deadlines
 
-Không nên dùng một timeout khổng lồ cho toàn bộ quá trình. Hãy đặt thời hạn riêng cho:
+Avoid one giant timeout for the entire provisioning process. Set separate deadlines for:
 
-1. Provisioning hạ tầng.
-2. Deployment và startup.
-3. Migration và seed dữ liệu.
-4. Readiness của dịch vụ phụ thuộc.
-5. Smoke test.
-6. Thu thập bằng chứng và bắt đầu test suite.
+1. Infrastructure provisioning.
+2. Deployment and startup.
+3. Database migration and data seeding.
+4. Dependent service readiness.
+5. Smoke tests.
+6. Evidence collection and test suite start.
 
-Khi một giai đoạn hết hạn, báo tên điều kiện chưa đạt, thời gian đã chờ và trạng thái quan sát được. Điều này giúp phân biệt provisioning chậm với database chưa sẵn sàng hoặc seed dữ liệu bị lỗi.
+When a stage times out, report the unmet condition, elapsed wait time, and observed state. This distinguishes slow provisioning from an unready database or broken seed script.
 
-## 7. Điều phối readiness trong CI/CD
+## 7. Orchestrating Readiness in CI/CD
 
-Pipeline nên coi readiness là một cổng có thể kiểm chứng trước khi chạy test. Trình tự cần rõ ràng và có timeout, log cùng khả năng cleanup.
+Pipelines should treat readiness as a verifiable gate before executing tests. Sequences must be explicit with timeouts, logging, and cleanup support.
 
-### Trình tự chuẩn bị môi trường
+### Environment Preparation Sequence
 
-1. Cấp phát runner và môi trường.
-2. Deploy các dịch vụ và cấu hình đúng phiên bản.
-3. Chờ startup check của từng dịch vụ.
-4. Chờ readiness của các phụ thuộc bắt buộc.
-5. Chạy migration và seed dữ liệu theo phiên bản.
-6. Kiểm tra quyền, secret, endpoint và kết nối mạng.
-7. Chạy smoke test để xác nhận một số hành vi thiết yếu.
-8. Đánh dấu environment profile sẵn sàng và bắt đầu bộ test.
-9. Thu thập kết quả, log và trace; sau đó cleanup theo chính sách.
+1. Provision runners and environment.
+2. Deploy services and configuration at exact target versions.
+3. Wait for each service's startup check.
+4. Wait for readiness of required dependencies.
+5. Run migrations and versioned data seeding.
+6. Verify permissions, secrets, endpoints, and network connectivity.
+7. Run smoke tests to confirm essential behaviors.
+8. Mark the environment profile ready and launch the test suite.
+9. Collect results, logs, and traces; then clean up per policy.
 
-Không nên dùng một lệnh sleep cố định rồi giả định môi trường đã sẵn sàng. Thời gian khởi tạo thay đổi theo tải, cache, kích thước dữ liệu và trạng thái dịch vụ. Pipeline nên polling một điều kiện có ý nghĩa cho đến khi đạt hoặc hết deadline.
+Never use a fixed sleep and assume the environment is ready. Initialization times vary with load, caches, data volume, and service status. Pipelines should poll a meaningful condition until satisfied or the deadline expires.
 
-### Ví dụ polling readiness
+### Readiness Polling Example
 
 ~~~text
 deadline = current_time + 180 seconds
@@ -310,11 +310,11 @@ repeat:
   wait for a short interval
 ~~~
 
-Đây là thuật toán minh họa. Trong triển khai thực tế nên phân tích JSON bằng công cụ phù hợp, xử lý HTTP status riêng và che thông tin nhạy cảm trong output. Nếu endpoint trả danh sách check, pipeline nên hiển thị các điều kiện bắt buộc chưa đạt.
+This is an illustrative algorithm. Real implementations should parse JSON with proper tools, handle HTTP status explicitly, and mask sensitive details in output. When checks are returned, pipelines should list which required conditions failed.
 
-### Readiness gate theo profile
+### Profile-Based Readiness Gates
 
-Một pipeline có thể yêu cầu profile khác nhau. Ví dụ profile E2E thanh toán gồm các check bắt buộc:
+A pipeline may require different profiles. For instance, a payment E2E profile includes these required checks:
 
 - webApplication
 - orderService
@@ -326,31 +326,31 @@ Một pipeline có thể yêu cầu profile khác nhau. Ví dụ profile E2E tha
 - browserRunner
 - observability
 
-Profile này chỉ là ví dụ. Danh sách thực tế cần khớp với kiến trúc và test suite. Một test chỉ kiểm tra API đọc đơn hàng không nên bị chặn bởi payment sandbox nếu nó không phụ thuộc vào thanh toán.
+This list is illustrative. Actual checks must match the architecture and test suite. A test suite covering only order-read APIs should not be blocked by the payment sandbox if it has no payment dependency.
 
-### Phân biệt readiness gate và smoke test
+### Distinguishing Readiness Gates from Smoke Tests
 
-Readiness gate kiểm tra điều kiện tiên quyết: dịch vụ có sẵn, phiên bản đúng, kết nối và dữ liệu cần thiết tồn tại. Smoke test kiểm tra một số hành vi tối thiểu qua đường đi thực tế: ví dụ đăng nhập bằng tài khoản thử nghiệm, đọc một tài nguyên hoặc tạo rồi hủy một đối tượng thử nghiệm an toàn.
+Readiness gates verify prerequisites: services are up, versions match, connections work, and required data exists. Smoke tests verify minimal behaviors along real paths: e.g., logging in with a test account, reading a resource, or safely creating and canceling a test object.
 
-Hai bước bổ sung cho nhau. Một endpoint có thể báo ready nhưng ứng dụng vẫn lỗi khi thực hiện request nghiệp vụ; smoke test có thể phát hiện sai cấu hình routing hoặc lỗi xử lý cơ bản. Ngược lại, smoke test không nên thay thế toàn bộ readiness check vì nó có thể không chỉ rõ thành phần nào chưa được chuẩn bị.
+Both steps complement one another. An endpoint might report ready yet still fail on real business requests; smoke tests catch routing misconfigurations or basic processing bugs. Conversely, smoke tests should not replace readiness checks because they may not pinpoint which component lacks preparation.
 
-## 8. Thiết kế readiness trong môi trường container và Kubernetes
+## 8. Designing Readiness in Containers and Kubernetes
 
-Trong môi trường điều phối container, các probe thường được cấu hình để nền tảng quyết định khi nào khởi động lại container hoặc đưa nó vào/ra khỏi tập endpoint nhận traffic. Ý nghĩa của từng probe cần được giữ đúng.
+In container orchestrators, probes tell the platform when to restart containers or add/remove them from traffic-serving endpoints. Keep each probe's semantic role intact.
 
-### Startup probe
+### Startup Probe
 
-Startup probe cho ứng dụng có thời gian khởi động dài. Trong khi startup probe chưa đạt, liveness và readiness chưa được thực hiện theo chu kỳ thông thường. Khi startup thành công, các probe còn lại bắt đầu hoạt động.
+Startup probes serve applications with long startup times. While the startup probe fails, regular liveness and readiness probes stay inactive. Once startup succeeds, the remaining probes take over.
 
-### Liveness probe
+### Liveness Probe
 
-Liveness xác định container có cần được khởi động lại hay không. Nếu probe thất bại đủ số lần theo cấu hình, nền tảng có thể restart container. Chỉ nên dùng cho tình trạng tiến trình không thể tự phục hồi.
+Liveness determines whether a container needs restarting. After configured consecutive failures, the platform may restart the container. Use it strictly for unrecoverable process hangs.
 
-### Readiness probe
+### Readiness Probe
 
-Readiness xác định pod có nên nhận traffic từ service hay không. Pod chưa ready vẫn có thể tiếp tục chạy để hoàn tất khởi tạo hoặc chờ phụ thuộc. Khi readiness đạt, pod có thể được đưa trở lại endpoint phục vụ.
+Readiness determines whether a pod should receive service traffic. An unready pod stays running to finish initialization or wait for dependencies. Once ready, it rejoins serving endpoints.
 
-### Ví dụ cấu hình rút gọn
+### Condensed Configuration Example
 
 ~~~yaml
 apiVersion: v1
@@ -383,105 +383,105 @@ spec:
         failureThreshold: 2
 ~~~
 
-Các con số chỉ minh họa, không phải giá trị mặc định phù hợp cho mọi dịch vụ. Cần chọn period, timeout và threshold dựa trên thời gian khởi động, độ trễ thực tế và hành vi phục hồi. Không nên cấu hình liveness phụ thuộc trực tiếp vào mọi dịch vụ bên ngoài nếu restart không giúp khôi phục.
+Numbers are illustrative, not universal defaults. Choose periods, timeouts, and thresholds based on startup duration, real latency, and recovery behavior. Avoid making liveness directly depend on external services where restarts will not restore them.
 
-## 9. Kiểm thử chính healthcheck và readiness logic
+## 9. Testing Healthcheck and Readiness Logic Itself
 
-Healthcheck cũng là mã sản phẩm và có thể chứa lỗi. Một endpoint luôn trả UP sẽ khiến hệ thống không phát hiện được sự cố; một endpoint luôn trả DOWN có thể loại dịch vụ khỏi traffic. Vì vậy, cần kiểm thử cả logic đánh giá lẫn cách nền tảng hoặc pipeline phản ứng với kết quả.
+Healthchecks are production code and can contain bugs. An endpoint always returning UP misses real outages; an endpoint always returning DOWN pulls healthy services from traffic. Test both evaluation logic and how platforms or pipelines react.
 
-### Kiểm thử trạng thái bình thường
+### Testing Normal State
 
-- Tiến trình khởi động và startup check chuyển sang đạt.
-- Liveness trả trạng thái đúng khi tiến trình phản hồi.
-- Readiness đạt khi mọi phụ thuộc bắt buộc sẵn sàng.
-- Environment readiness đạt khi tất cả điều kiện trong profile đã được xác nhận.
-- Trường version, timestamp và danh sách check phản ánh đúng môi trường đang chạy.
+- Process starts and startup check transitions to passing.
+- Liveness returns healthy while the process responds.
+- Readiness passes when all required dependencies are ready.
+- Environment readiness passes once all profile conditions are verified.
+- Version, timestamp, and check lists reflect the running environment accurately.
 
-### Kiểm thử trạng thái không sẵn sàng
+### Testing Unready States
 
-- Database chưa chấp nhận kết nối.
-- Schema không tương thích hoặc migration chưa hoàn tất.
-- Broker không kết nối được hoặc consumer chưa đăng ký.
-- Secret thiếu hoặc hết hạn.
-- Seed dữ liệu thất bại hoặc dữ liệu không đủ.
-- Runner không truy cập được endpoint do DNS, route hoặc chứng thư.
-- Sandbox bên ngoài không sẵn sàng trong profile có yêu cầu nó.
+- Database not yet accepting connections.
+- Incompatible schema or incomplete migrations.
+- Broker unreachable or consumers unregistered.
+- Missing or expired secrets.
+- Failed or insufficient data seeding.
+- Runner unable to reach endpoints due to DNS, routing, or certificates.
+- External sandbox unavailable under a profile requiring it.
 
-Xác nhận đúng check bị đánh dấu không đạt, pipeline không bắt đầu test phụ thuộc và thông báo chỉ ra nguyên nhân có thể hành động.
+Verify the exact failing check is marked unhealthy, pipelines halt dependent tests, and messages identify actionable causes.
 
-### Kiểm thử phục hồi và chuyển trạng thái
+### Testing Recovery and State Transitions
 
-Mô phỏng phụ thuộc tạm thời mất kết nối rồi phục hồi. Xác nhận readiness chuyển từ NOT_READY sang READY theo ngưỡng, không flapping quá mức và không cần restart nếu tiến trình vẫn khỏe. Với liveness, mô phỏng trạng thái treo có kiểm soát để xác nhận cơ chế restart hoạt động khi phù hợp.
+Simulate a dependency temporarily dropping and recovering. Verify readiness transitions from NOT_READY back to READY per thresholds, without excessive flapping and without restarting a healthy process. For liveness, simulate a controlled hang to confirm restarts trigger appropriately.
 
-### Kiểm thử lỗi và ranh giới
+### Testing Errors and Boundaries
 
-- Endpoint health bị timeout hoặc trả payload sai schema.
-- Phản hồi có trạng thái UNKNOWN hoặc dữ liệu thiếu.
-- Một phụ thuộc optional bị lỗi trong khi chức năng chính vẫn hoạt động.
-- Một lần probe bị gọi đồng thời hoặc thường xuyên.
-- Endpoint bị gọi từ mạng hoặc danh tính không được phép.
-- Môi trường đang rollout và có nhiều phiên bản cùng tồn tại.
+- Health endpoint times out or returns malformed payloads.
+- Responses contain UNKNOWN status or missing fields.
+- An optional dependency fails while core functions stay operational.
+- Probes are invoked concurrently or at high frequency.
+- Endpoints are called from unauthorized networks or identities.
+- Environments undergo rolling updates with mixed versions coexisting.
 
-### Kiểm thử không tạo tác dụng phụ
+### Testing Zero Side Effects
 
-Gọi healthcheck nhiều lần không được tạo đơn hàng, gửi email, tăng số lượt sử dụng mã giảm giá hoặc ghi dữ liệu nghiệp vụ không cần thiết. Nếu cần kiểm tra write path, dùng tài nguyên riêng có thể dọn dẹp an toàn và giới hạn tần suất.
+Repeated healthcheck calls must never create orders, send emails, increment coupon usage, or write unnecessary business data. If a write path must be checked, use isolated cleanable resources with rate limits.
 
-## 10. Bảo mật và quyền truy cập đối với health endpoint
+## 10. Security and Access Control for Health Endpoints
 
-Health endpoint có thể tiết lộ phiên bản, trạng thái phụ thuộc, tên thành phần và cấu trúc nội bộ. Những thông tin này hữu ích cho vận hành nhưng cũng có thể giúp người ngoài hiểu kiến trúc hoặc tìm điểm yếu.
+Health endpoints can disclose versions, dependency statuses, component names, and internal topology. Useful for operations, this information can also help outsiders map architecture or spot weaknesses.
 
-Nên phân loại endpoint:
+Classify endpoints:
 
-- **Public hoặc external health:** chỉ trả thông tin tối thiểu cần cho bộ cân bằng tải hoặc người dùng, không nêu chi tiết nội bộ.
-- **Internal health:** dành cho hệ thống giám sát và vận hành có xác thực, có thể trả chi tiết check cần thiết.
-- **Test readiness endpoint:** chỉ dành cho runner hoặc pipeline được cấp quyền, trả điều kiện của profile kiểm thử.
+- **Public or external health:** returns only minimal info needed by load balancers or users, hiding internal details.
+- **Internal health:** reserved for authenticated monitoring and operations, returning needed check details.
+- **Test readiness endpoint:** restricted to authorized runners or pipelines, returning test profile conditions.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- Không trả secret, token, connection string, stack trace hoặc dữ liệu khách hàng.
-- Hạn chế truy cập theo mạng và danh tính dịch vụ.
-- Không cho endpoint readiness thực hiện hành động quản trị hoặc thay đổi cấu hình.
-- Giới hạn tần suất và bảo vệ khỏi request quá lớn.
-- Ghi log truy cập theo chính sách nhưng không lưu thông tin nhạy cảm.
-- Xác minh rằng môi trường production không vô tình mở endpoint chỉ dành cho kiểm thử.
+- Never return secrets, tokens, connection strings, stack traces, or customer data.
+- Restrict access by network and service identity.
+- Never allow readiness endpoints to perform admin actions or mutate configuration.
+- Rate-limit endpoints and protect against oversized requests.
+- Log access per policy without storing sensitive info.
+- Verify production never accidentally exposes test-only endpoints.
 
-## 11. Quan sát và chẩn đoán readiness
+## 11. Observing and Diagnosing Readiness
 
-Một tín hiệu readiness chỉ hữu ích khi nhóm biết nó thất bại vì điều gì. Phản hồi chung chung “environment not ready” không đủ để điều tra.
+A readiness signal helps only when teams know why it failed. Generic "environment not ready" messages are insufficient for investigation.
 
-### Thông tin nên ghi nhận
+### Information to Record
 
-- Mã lần chạy, môi trường, readiness profile và commit.
-- Thành phần hoặc check chưa đạt.
-- Trạng thái quan sát được và trạng thái mong đợi.
-- Thời điểm bắt đầu, thời điểm kiểm tra gần nhất và thời gian chờ.
-- Mã lỗi đã chuẩn hóa và correlation ID nếu có.
-- Phiên bản dịch vụ, image và schema liên quan.
-- Số lần probe, timeout và chuyển trạng thái.
-- Người hoặc pipeline sở hữu môi trường.
+- Run ID, environment, readiness profile, and commit.
+- Failing component or check.
+- Observed state vs. expected state.
+- Start time, last check time, and elapsed wait duration.
+- Standardized error code and correlation ID if available.
+- Service versions, images, and schema versions involved.
+- Probe counts, timeouts, and state transitions.
+- Owner or pipeline managing the environment.
 
-Không ghi toàn bộ response có thể chứa thông tin nội bộ vào log công khai. Nên có một thông báo tóm tắt cho pipeline và chi tiết đầy đủ trong hệ thống quan sát có kiểm soát quyền.
+Never dump full responses containing internal details into public logs. Provide a concise summary to the pipeline and full details inside access-controlled observability platforms.
 
-### Chỉ số vận hành
+### Operational Metrics
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Time to ready | Thời gian từ khi yêu cầu môi trường đến khi profile đạt |
-| Readiness failure rate | Tỷ lệ lần chuẩn bị môi trường không đạt trong deadline |
-| Dependency availability | Mức sẵn sàng của từng phụ thuộc bắt buộc |
-| Probe timeout rate | Tỷ lệ healthcheck hết thời gian |
-| Flapping count | Số lần trạng thái chuyển qua lại trong một cửa sổ |
-| Environment setup failure | Tỷ lệ provisioning, deployment, migration hoặc seed thất bại |
-| Test blocked by environment | Số lần test không thể bắt đầu do môi trường |
-| Recovery time | Thời gian từ khi check thất bại đến khi readiness được khôi phục |
+| Time to ready | Time from requesting environment until profile becomes ready |
+| Readiness failure rate | Proportion of environment preparations missing the deadline |
+| Dependency availability | Availability level of each required dependency |
+| Probe timeout rate | Proportion of healthchecks timing out |
+| Flapping count | Number of state flips within a time window |
+| Environment setup failure | Failure rate of provisioning, deployment, migration, or seeding |
+| Test blocked by environment | Count of test runs blocked from starting by the environment |
+| Recovery time | Time from check failure until readiness recovers |
 
-Phân tích theo profile, môi trường, dịch vụ và thời gian giúp tìm nút thắt. Nếu time to ready tăng, cần biết do provisioning, migration, seed hay một phụ thuộc bên ngoài; chỉ xem thời gian tổng không đủ để chọn hành động.
+Breaking down metrics by profile, environment, service, and time reveals bottlenecks. If time-to-ready rises, knowing whether provisioning, migrations, seeding, or an external dependency caused it drives action; total duration alone is not enough.
 
-## 12. Quản lý readiness cho môi trường tạm thời
+## 12. Managing Readiness for Ephemeral Environments
 
-Môi trường tạm thời (ephemeral environment) thường được tạo theo pull request hoặc test run. Nó cần một vòng đời có thể quan sát: requested, provisioning, deploying, initializing, seeding, checking, ready, testing, collecting artifacts và cleanup.
+Ephemeral environments are often spun up per pull request or test run. They need an observable lifecycle: requested, provisioning, deploying, initializing, seeding, checking, ready, testing, collecting artifacts, and cleanup.
 
-### Vòng đời môi trường
+### Environment Lifecycle
 
 ~~~mermaid
 stateDiagram-v2
@@ -500,103 +500,103 @@ stateDiagram-v2
     Cleanup --> [*]
 ~~~
 
-Mỗi trạng thái nên có timestamp và timeout. Nếu môi trường thất bại trước khi ready, pipeline cần lưu log provisioning và check lỗi trước cleanup. Nếu test hoàn tất, cần thu thập artifact rồi mới hủy tài nguyên.
+Every state should carry timestamps and timeouts. If an environment fails before becoming ready, the pipeline should save provisioning logs and check failures before cleanup. Once tests finish, collect artifacts before tearing down resources.
 
-### Tránh dùng nhầm môi trường
+### Avoiding Environment Mix-Ups
 
-Gắn môi trường với mã lần chạy hoặc pull request, đồng thời kiểm tra metadata trước khi test. Không nên để hai pipeline ghi vào cùng một namespace hoặc database nếu test có thể thay đổi dữ liệu. Nếu có tài nguyên dùng chung, cần khóa hoặc phân vùng rõ ràng.
+Tag environments with run IDs or pull requests, and validate metadata before starting tests. Never let two pipelines write to the same namespace or database if tests mutate data. If resources are shared, enforce explicit locks or partitioning.
 
-### Dọn dẹp tài nguyên bị bỏ quên
+### Cleaning Up Abandoned Environments
 
-Môi trường có thể bị bỏ lại khi pipeline bị hủy hoặc runner mất kết nối. Dùng TTL, owner label và tác vụ cleanup có kiểm soát để thu hồi tài nguyên hết hạn. Không xóa môi trường còn đang được điều tra hoặc đang được người dùng giữ theo quy trình được phê duyệt.
+Environments can be left behind when pipelines cancel or runners disconnect. Use TTLs, owner labels, and controlled cleanup tasks to reclaim expired resources. Never delete environments currently under active investigation or intentionally held under an approved process.
 
-## 13. Ví dụ thực hành: chuẩn bị môi trường cho E2E thanh toán
+## 13. Practical Example: Preparing an Environment for Payment E2E
 
-Giả sử pipeline cần chạy E2E từ lúc khách hàng tạo đơn đến khi đơn được đánh dấu đã thanh toán. Môi trường gồm web app, order service, payment adapter, database, message broker, webhook receiver và sandbox của nhà cung cấp.
+Suppose a pipeline runs E2E tests from order creation through marking the order paid. The environment includes a web app, order service, payment adapter, database, message broker, webhook receiver, and provider sandbox.
 
-### Xác định readiness profile
+### Defining the Readiness Profile
 
-Các điều kiện bắt buộc:
+Required conditions:
 
-1. Web app, order service và payment adapter đã deploy đúng commit.
-2. Database chấp nhận đọc/ghi và schema ở phiên bản tương thích.
-3. Broker hoạt động, topic hoặc queue đã tồn tại và worker đang nhận sự kiện.
-4. Payment sandbox xác thực được bằng credential test.
-5. Webhook receiver truy cập được từ sandbox và có thể xác minh chữ ký.
-6. Tài khoản test, sản phẩm và giỏ hàng đã được seed.
-7. Runner truy cập được web app và có trình duyệt đúng phiên bản.
-8. Log và trace được bật, có correlation ID và có thể lưu artifact.
+1. Web app, order service, and payment adapter deployed at exact commit.
+2. Database accepting reads/writes with compatible schema.
+3. Broker running, topics/queues created, and workers consuming events.
+4. Payment sandbox authenticating with test credentials.
+5. Webhook receiver reachable from sandbox and verifying signatures.
+6. Test accounts, products, and carts seeded.
+7. Runner able to reach web app with the right browser version.
+8. Logs and traces enabled with correlation IDs and artifact storage working.
 
-### Thực hiện các bước kiểm tra
+### Executing Checks
 
-- Startup check xác nhận từng dịch vụ đã hoàn tất khởi tạo.
-- Readiness của order service xác nhận database và broker bắt buộc sẵn sàng.
-- Check của payment adapter xác nhận cấu hình sandbox và credential hợp lệ bằng thao tác không tạo giao dịch thật ngoài ý muốn.
-- Check webhook xác nhận endpoint có thể truy cập và cấu hình chữ ký đã nạp.
-- Data readiness xác nhận sản phẩm, tài khoản và giỏ hàng của test run tồn tại.
-- Smoke test đăng nhập và đọc giỏ hàng, sau đó mới bắt đầu E2E thanh toán.
+- Startup checks confirm each service finished initialization.
+- Order service readiness confirms required database and broker are ready.
+- Payment adapter check verifies sandbox config and valid credentials via an action creating no unintended real transactions.
+- Webhook check confirms endpoint reachability and loaded signature keys.
+- Data readiness confirms test run products, accounts, and carts exist.
+- Smoke test logs in and reads the cart before starting payment E2E.
 
-### Xử lý một tình huống chưa sẵn sàng
+### Handling an Unready Scenario
 
-Giả sử tất cả dịch vụ đều ready nhưng broker chưa có worker đăng ký. Nếu profile chỉ kiểm tra broker TCP port, nó có thể báo đạt dù sự kiện thanh toán không được xử lý. Cần bổ sung check xác nhận consumer group hoặc worker readiness, hoặc chạy một smoke check an toàn để xác nhận đường đi sự kiện.
+Suppose all services report ready, yet the broker lacks registered workers. If the profile checked only the broker TCP port, it might pass even though payment events go unprocessed. Add a check confirming consumer group or worker readiness, or run a safe smoke check verifying the event path.
 
-Nếu sandbox thanh toán không sẵn sàng, pipeline có thể đánh dấu profile E2E thanh toán là NOT_READY và dừng trước khi test. Các test API không phụ thuộc sandbox vẫn có thể chạy theo profile riêng. Cách phân tách này giữ thông tin chính xác về phạm vi chưa có bằng chứng.
+If the payment sandbox is unavailable, the pipeline marks the payment E2E profile NOT_READY and stops before running those tests. API tests independent of the sandbox can still run under their own profile. This separation keeps reporting accurate regarding unverified scope.
 
-### Bằng chứng sau khi chạy
+### Post-Run Evidence
 
-Kết quả nên ghi nhận readiness profile, phiên bản dịch vụ, thời gian đạt ready, các check đã chạy, smoke test, commit, test run ID và trạng thái cleanup. Khi E2E thất bại, nhóm có thể xác định môi trường đã sẵn sàng trước lúc chạy hay readiness đã thay đổi giữa chừng.
+Results should record the readiness profile, service versions, time-to-ready, executed checks, smoke tests, commit, test run ID, and cleanup status. When E2E fails, teams can determine whether the environment was ready beforehand or readiness degraded mid-run.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Pitfalls
 
-- **Dùng một endpoint health cho mọi mục đích:** liveness, readiness và environment readiness có hành động và phạm vi khác nhau.
-- **Kiểm tra chỉ cổng mạng:** cổng mở không chứng minh ứng dụng đã khởi tạo, schema tương thích hoặc dữ liệu sẵn sàng.
-- **Đưa mọi phụ thuộc vào liveness:** sự cố phụ thuộc có thể gây restart dây chuyền.
-- **Dùng readiness quá rộng:** một dịch vụ optional không nên chặn các test không phụ thuộc vào nó.
-- **Chờ bằng sleep cố định:** môi trường có thể khởi động nhanh hoặc chậm hơn dự kiến; cần polling có deadline.
-- **Không xác nhận phiên bản:** test có thể chạy trên image hoặc schema cũ.
-- **Chỉ kiểm tra dữ liệu tồn tại:** dữ liệu có thể sai trạng thái, thiếu quan hệ hoặc bị test khác thay đổi.
-- **Healthcheck tạo tác dụng phụ:** probe có thể tạo giao dịch hoặc làm tăng tải không cần thiết.
-- **Không giới hạn timeout và tần suất:** probe chậm hoặc quá dày có thể tự tạo áp lực cho dịch vụ.
-- **Không lưu bằng chứng trước cleanup:** mất log và trạng thái khiến điều tra khó khăn.
-- **Tiết lộ thông tin nội bộ:** endpoint công khai có thể làm lộ cấu trúc hoặc chi tiết nhạy cảm.
-- **Không kiểm thử chính healthcheck:** một endpoint luôn trả UP có thể khiến lỗi thật bị bỏ qua.
-- **Không quản lý TTL cho môi trường tạm thời:** tài nguyên bỏ quên làm tăng chi phí và gây xung đột.
+- **Using one health endpoint for everything:** liveness, readiness, and environment readiness serve different scopes and actions.
+- **Checking only network ports:** an open port does not prove initialization, schema compatibility, or ready data.
+- **Putting all dependencies into liveness:** dependency glitches trigger cascading restarts.
+- **Overly broad readiness:** optional services should not block unrelated tests.
+- **Waiting with fixed sleeps:** environments start faster or slower than expected; poll with deadlines.
+- **Not verifying versions:** tests risk running against stale images or schemas.
+- **Checking only that data exists:** data may have wrong state, missing links, or mutations from other tests.
+- **Healthchecks with side effects:** probes create transactions or add needless load.
+- **Unbounded timeouts and probe rates:** slow or frequent probes can self-inflict service pressure.
+- **Not saving evidence before cleanup:** lost logs and states hinder investigation.
+- **Exposing internal details:** public endpoints leak topology or sensitive info.
+- **Not testing healthchecks themselves:** always-UP endpoints let real failures slip by.
+- **Not managing TTLs for ephemeral environments:** abandoned resources raise costs and cause conflicts.
 
-## 15. Danh sách kiểm tra thiết kế healthcheck và readiness
+## 15. Healthcheck and Readiness Design Checklist
 
-**Ngữ nghĩa healthcheck**
+**Healthcheck Semantics**
 
-- Liveness, readiness và startup có mục đích riêng và được định nghĩa rõ chưa?
-- Liveness chỉ kiểm tra tình trạng mà restart có thể khắc phục chưa?
-- Readiness có phản ánh khả năng nhận đúng loại công việc không?
-- Startup có deadline và tín hiệu lỗi khi khởi tạo không hoàn tất không?
+- Are liveness, readiness, and startup clearly separated and defined?
+- Does liveness check only conditions a restart can resolve?
+- Does readiness accurately reflect capacity for the specific workload?
+- Does startup have a deadline and failure signal when initialization hangs?
 
-**Điều kiện môi trường**
+**Environment Conditions**
 
-- Hạ tầng, deployment, phiên bản và schema đã đúng chưa?
-- Các dịch vụ bắt buộc và phụ thuộc của profile đã sẵn sàng chưa?
-- Credential, quyền, network và DNS đã được xác minh an toàn chưa?
-- Dữ liệu test, fixture và trạng thái ban đầu đã đầy đủ, cô lập chưa?
-- Log, metric, trace và lưu artifact có hoạt động không?
+- Are infrastructure, deployments, versions, and schemas verified?
+- Are all required services and profile dependencies ready?
+- Are credentials, permissions, networking, and DNS safely verified?
+- Are test data, fixtures, and initial states complete and isolated?
+- Are logs, metrics, traces, and artifact storage operational?
 
-**Thiết kế và vận hành**
+**Design and Operations**
 
-- Probe có nhanh, an toàn, không tạo tác dụng phụ và có giới hạn tần suất không?
-- Timeout, interval, threshold và overall deadline có phù hợp không?
-- Trạng thái DOWN, DEGRADED, UNKNOWN và NOT_READY có ngữ nghĩa rõ không?
-- Endpoint nội bộ và test readiness có được bảo vệ quyền truy cập không?
-- Pipeline polling theo điều kiện thay vì sleep cố định không?
-- Mỗi readiness profile có chủ sở hữu và phạm vi phụ thuộc rõ không?
-- Môi trường tạm thời có quy trình cleanup và TTL không?
+- Are probes fast, safe, side-effect-free, and rate-limited?
+- Are timeouts, intervals, thresholds, and overall deadlines appropriate?
+- Are DOWN, DEGRADED, UNKNOWN, and NOT_READY semantics explicit?
+- Are internal and test readiness endpoints access-controlled?
+- Do pipelines poll conditions rather than using fixed sleeps?
+- Does each readiness profile have an explicit owner and dependency scope?
+- Do ephemeral environments have cleanup workflows and TTLs?
 
-**Kiểm thử và bằng chứng**
+**Testing and Evidence**
 
-- Đã kiểm thử trường hợp sẵn sàng, không sẵn sàng và phục hồi chưa?
-- Đã mô phỏng phụ thuộc lỗi, timeout và trạng thái dao động chưa?
-- Test có bị chặn khi môi trường thiếu điều kiện bắt buộc không?
-- Báo cáo có chỉ ra check nào thất bại và vì sao không?
-- Có ghi nhận thời gian đạt ready, failure rate và test bị block do môi trường không?
+- Have ready, unready, and recovery cases been tested?
+- Have dependency failures, timeouts, and flapping been simulated?
+- Are tests blocked when environments lack required conditions?
+- Do reports pinpoint which checks failed and why?
+- Are time-to-ready, failure rates, and environment-blocked runs tracked?
 
-## Kết luận
+## Conclusion
 
-Healthcheck xác định sức khỏe của tiến trình hoặc dịch vụ; liveness, startup và readiness phục vụ những quyết định khác nhau; environment readiness xác nhận môi trường đã đủ điều kiện cho một nhóm kiểm thử cụ thể. Thiết kế tốt cần gắn tín hiệu với mục đích, xác định rõ phụ thuộc bắt buộc, phiên bản, dữ liệu, quyền và khả năng quan sát, đồng thời dùng timeout cùng deadline hữu hạn. Khi pipeline chờ theo điều kiện thực tế, chạy smoke test phù hợp và lưu bằng chứng trước cleanup, nhóm giảm được test thất bại do môi trường, phân loại sự cố chính xác hơn và tạo ra kết quả kiểm thử đáng tin cậy.
+Healthchecks assess process or service health; liveness, startup, and readiness drive distinct decisions; environment readiness confirms an environment meets all conditions for a targeted test group. Sound design aligns each signal with its purpose, verifies required dependencies, versions, data, permissions, and observability, and enforces finite timeouts and deadlines. When pipelines wait on real conditions, run appropriate smoke checks, and archive evidence before cleanup, teams cut environment-induced test failures, classify incidents accurately, and produce trustworthy validation results.

@@ -1,131 +1,131 @@
-# Mục tiêu phân tách trách nhiệm của MVC
+# Separation of Responsibilities Goal of MVC
 
-Model–View–Controller (MVC) là mẫu kiến trúc tổ chức phần giao diện của ứng dụng thành ba nhóm trách nhiệm: quản lý trạng thái và nghiệp vụ, trình bày thông tin, và tiếp nhận rồi điều phối tương tác. Mục tiêu cốt lõi của cách tổ chức này là làm cho mỗi phần có một vai trò dễ hiểu, có ranh giới tương đối rõ và có thể thay đổi, kiểm thử mà ít gây ảnh hưởng dây chuyền đến phần còn lại.
+Model–View–Controller (MVC) is an architectural pattern that organizes the interface portion of an application into three groups of responsibilities: managing state and business logic, presenting information, and receiving and coordinating interactions. The core goal of this organization is to give each part an understandable role with relatively clear boundaries that can be changed and tested with minimal cascading impact on the rest.
 
-Trong ứng dụng web, một yêu cầu thường đi qua nhiều bước: nhận HTTP request, đọc dữ liệu biểu mẫu hoặc tham số URL, kiểm tra dữ liệu, thực hiện nghiệp vụ, lấy dữ liệu cần hiển thị và tạo HTTP response. Nếu tất cả các bước nằm trong cùng một đoạn mã, phần xử lý giao diện dễ bị trộn với quy tắc nghiệp vụ và truy cập dữ liệu. MVC cung cấp một cách phân chia để luồng xử lý đó có cấu trúc hơn.
+In a web application, a request typically goes through multiple steps: receiving the HTTP request, reading form data or URL parameters, validating data, executing business logic, fetching data to display, and creating the HTTP response. If all steps sit in the same block of code, UI handling easily gets mixed with business rules and data access. MVC provides a division so that this processing flow is better structured.
 
-## Vì sao cần phân tách trách nhiệm?
+## Why Separate Responsibilities?
 
-Hãy hình dung một trang quản lý công việc. Khi người dùng mở trang, ứng dụng phải lấy danh sách công việc, sắp xếp dữ liệu và dựng HTML. Khi người dùng gửi biểu mẫu tạo công việc, ứng dụng phải đọc tiêu đề, kiểm tra dữ liệu, xác định người dùng có quyền tạo hay không, lưu công việc và phản hồi kết quả.
+Imagine a task management page. When the user opens the page, the application must fetch the task list, sort the data, and build HTML. When the user submits the task creation form, the application must read the title, validate the data, determine whether the user has permission to create, save the task, and respond with the result.
 
-Nếu một lớp vừa đọc request, chạy câu lệnh SQL, kiểm tra quy tắc nghiệp vụ, ghép chuỗi HTML và xử lý thông báo lỗi, lớp đó có nhiều lý do để thay đổi. Một thay đổi nhỏ ở giao diện có thể làm hỏng truy vấn dữ liệu; thay đổi quy tắc nghiệp vụ có thể buộc phải sửa mã dựng HTML. Càng nhiều chức năng được thêm vào, việc hiểu và kiểm thử lớp này càng khó.
+If a single class reads the request, runs SQL statements, checks business rules, concatenates HTML strings, and handles error messages, that class has many reasons to change. A small UI change can break a data query; changing a business rule can force editing HTML generation code. As more features are added, understanding and testing this class becomes increasingly difficult.
 
-MVC hướng đến các mục tiêu sau:
+MVC aims for the following goals:
 
-1. **Tách biệt mối quan tâm:** mỗi thành phần tập trung vào một loại công việc. Mã trình bày không phải nơi quyết định nghiệp vụ; mã nghiệp vụ không phải nơi tạo HTML.
-2. **Giảm phụ thuộc giữa các phần:** thay đổi cách trình bày hoặc cách tiếp nhận request có thể được thực hiện mà không phải viết lại quy tắc miền nghiệp vụ.
-3. **Tăng khả năng tái sử dụng:** cùng một Model có thể phục vụ nhiều màn hình hoặc nhiều cách trình bày; cùng một View có thể hiển thị dữ liệu từ những luồng xử lý khác nhau nếu hợp đồng dữ liệu phù hợp.
-4. **Làm rõ nơi đặt mã:** khi cần tìm quy tắc tính toán, xử lý biểu mẫu hoặc dựng giao diện, nhóm phát triển có thể bắt đầu từ thành phần chịu trách nhiệm tương ứng.
-5. **Hỗ trợ kiểm thử và cộng tác:** nghiệp vụ có thể được kiểm thử độc lập với HTTP và HTML; giao diện có thể được phát triển dựa trên dữ liệu mẫu; các nhóm có thể làm việc song song trên những phần có hợp đồng rõ ràng.
+1. **Separation of concerns:** each component focuses on one kind of work. Presentation code is not where business decisions are made; business code is not where HTML is built.
+2. **Reduced dependencies between parts:** changes to presentation or request reception can be made without rewriting business domain rules.
+3. **Increased reusability:** the same Model can serve multiple screens or presentation styles; the same View can display data from different processing flows if the data contract fits.
+4. **Clearer code placement:** when looking for calculation rules, form processing, or UI rendering, the development team can start from the component responsible for that concern.
+5. **Support for testing and collaboration:** business logic can be tested independently of HTTP and HTML; UI can be developed against sample data; teams can work in parallel on parts with clear contracts.
 
-Phân tách trách nhiệm không có nghĩa là ba thành phần hoàn toàn không liên hệ với nhau. Chúng cần trao đổi dữ liệu theo một luồng có chủ đích. Điều cần tránh là để một thành phần làm thay công việc cốt lõi của thành phần khác hoặc phụ thuộc quá sâu vào chi tiết triển khai của nó.
+Separating responsibilities does not mean the three components never communicate. They must exchange data along an intentional flow. What must be avoided is letting one component do the core work of another or depend too deeply on its implementation details.
 
-## Ba trách nhiệm trong MVC
+## The Three Responsibilities in MVC
 
-### Model: trạng thái và quy tắc của ứng dụng
+### Model: Application State and Rules
 
-Model đại diện cho dữ liệu và hành vi liên quan đến miền nghiệp vụ mà ứng dụng quản lý. Với ví dụ quản lý công việc, Model có thể bao gồm công việc, trạng thái hoàn thành, quy tắc đặt tiêu đề hợp lệ và thao tác hoàn thành công việc.
+The Model represents data and behavior related to the business domain that the application manages. In the task management example, the Model may include tasks, completion status, valid title rules, and the task completion operation.
 
-Model thường chịu trách nhiệm:
+The Model is typically responsible for:
 
-- biểu diễn trạng thái và các khái niệm nghiệp vụ;
-- bảo vệ các bất biến, chẳng hạn tiêu đề công việc không được để trống;
-- thực hiện hoặc phối hợp các thao tác nghiệp vụ;
-- cung cấp dữ liệu cần thiết cho luồng xử lý;
-- phối hợp với thành phần lưu trữ để đọc và ghi dữ liệu.
+- representing state and business concepts;
+- protecting invariants, such as a task title must not be blank;
+- executing or coordinating business operations;
+- providing necessary data to the processing flow;
+- coordinating with the persistence component to read and write data.
 
-Trong một ứng dụng lớn, phần Model có thể được tổ chức thành các đối tượng miền, dịch vụ nghiệp vụ, repository và các thành phần truy cập dữ liệu. Repository là cách tách chi tiết lưu trữ khỏi quy tắc miền; nó không làm thay đổi mục tiêu phân chia trách nhiệm của MVC.
+In a large application, the Model portion can be organized into domain objects, business services, repositories, and data access components. A repository is a way to separate persistence details from domain rules; it does not alter MVC's goal of dividing responsibilities.
 
-Model không đồng nghĩa với một bảng cơ sở dữ liệu hay một lớp ánh xạ ORM. Một đối tượng miền có thể có hành vi và quy tắc, trong khi một bản ghi lưu trữ chỉ phản ánh cấu trúc dữ liệu. Cũng không nên biến Model thành một nơi chứa mọi thứ: mã xử lý HTTP và mã tạo HTML vẫn thuộc trách nhiệm của những phần khác.
+The Model is not synonymous with a database table or an ORM mapping class. A domain object can have behavior and rules, whereas a storage record only reflects data structure. Nor should the Model be turned into a catch-all dumping ground: HTTP handling code and HTML generation code still belong to other parts.
 
-### View: trình bày dữ liệu cho người dùng
+### View: Presenting Data to the User
 
-View quyết định thông tin được trình bày như thế nào. Trong ứng dụng web, View thường là template HTML, thành phần giao diện hoặc trang được dựng từ dữ liệu do luồng xử lý cung cấp.
+The View decides how information is presented. In web applications, the View is typically an HTML template, UI component, or page built from data provided by the processing flow.
 
-View thường chịu trách nhiệm:
+The View is typically responsible for:
 
-- hiển thị dữ liệu và trạng thái phù hợp với người dùng;
-- bố trí nội dung, biểu mẫu, liên kết và thông báo;
-- thể hiện trạng thái rỗng, trạng thái lỗi hoặc trạng thái thành công;
-- định dạng dữ liệu để dễ đọc, chẳng hạn ngày tháng hoặc số tiền;
-- mã hóa dữ liệu đầu ra đúng ngữ cảnh để giảm nguy cơ chèn mã độc vào trang.
+- displaying data and states appropriate for the user;
+- arranging content, forms, links, and messages;
+- representing empty states, error states, or success states;
+- formatting data for readability, such as dates or currency amounts;
+- encoding output data in the proper context to reduce the risk of injecting malicious code into the page.
 
-View nên tập trung vào cách trình bày. Một template có thể dùng điều kiện để ẩn hoặc hiện một phần giao diện, nhưng không nên tự quyết định những quy tắc nghiệp vụ như người dùng có đủ điều kiện hoàn tiền hay một đơn hàng có được phép hủy hay không. Những quyết định đó cần được xác định trong Model hoặc tầng nghiệp vụ.
+The View should focus on presentation. A template may use conditionals to show or hide a part of the UI, but it should not decide business rules such as whether a user is eligible for a refund or whether an order can be canceled. Those decisions need to be determined in the Model or business layer.
 
-View cũng không nên tự truy vấn cơ sở dữ liệu. Thay vào đó, nó nhận một tập dữ liệu đã được chuẩn bị theo hợp đồng rõ ràng, ví dụ danh sách công việc cùng thông tin phân trang và thông báo cần hiển thị.
+The View should also not query the database itself. Instead, it receives a prepared dataset under a clear contract, such as a list of tasks along with pagination info and messages to display.
 
-### Controller: tiếp nhận và điều phối tương tác
+### Controller: Receiving and Coordinating Interactions
 
-Controller là điểm tiếp nhận tương tác từ người dùng hoặc request của ứng dụng. Trong web MVC, một Controller thường gắn với một nhóm URL hoặc một nhóm hành động.
+The Controller is the entry point for user interactions or application requests. In web MVC, a Controller is usually tied to a group of URLs or a group of actions.
 
-Controller thường chịu trách nhiệm:
+The Controller is typically responsible for:
 
-- nhận request và xác định hành động cần thực hiện;
-- đọc tham số URL, dữ liệu biểu mẫu và thông tin ngữ cảnh của request;
-- kiểm tra cấu trúc đầu vào ở ranh giới HTTP, sau đó chuyển dữ liệu thành lệnh hoặc đối tượng phù hợp;
-- gọi Model hoặc dịch vụ nghiệp vụ để thực hiện công việc;
-- chọn View, chuyển dữ liệu cho View hoặc tạo response phù hợp;
-- ánh xạ kết quả và lỗi nghiệp vụ thành phản hồi HTTP thích hợp.
+- receiving requests and determining the action to perform;
+- reading URL parameters, form data, and request context information;
+- validating input structure at the HTTP boundary, then converting data into an appropriate command or object;
+- calling the Model or business service to perform the work;
+- selecting a View, passing data to the View, or creating an appropriate response;
+- mapping business results and errors into suitable HTTP responses.
 
-Controller nên giữ vai trò điều phối. Nếu một phương thức Controller chứa nhiều phép tính nghiệp vụ, truy vấn dữ liệu phức tạp hoặc dựng HTML bằng cách nối chuỗi, ranh giới trách nhiệm đang bị mờ. Có thể chuyển nghiệp vụ vào Model hoặc dịch vụ nghiệp vụ, còn Controller giữ phần tiếp nhận và điều hướng.
+The Controller should maintain a coordinating role. If a Controller method contains many business calculations, complex data queries, or HTML construction via string concatenation, responsibility boundaries are blurring. Business logic can be moved into the Model or a business service, while the Controller keeps reception and routing.
 
-### Bảng phân biệt trách nhiệm
+### Responsibility Distinction Table
 
-| Thành phần | Câu hỏi chính | Ví dụ trong ứng dụng quản lý công việc | Nên tránh |
+| Component | Key Question | Example in Task Management App | What to Avoid |
 |---|---|---|---|
-| Model | Dữ liệu và quy tắc của ứng dụng là gì? | Tạo công việc, kiểm tra tiêu đề, đánh dấu hoàn thành | Đọc trực tiếp HTTP request, tạo HTML |
-| View | Kết quả được trình bày ra sao? | Hiển thị danh sách, biểu mẫu và lỗi nhập liệu | Chạy quy tắc nghiệp vụ, truy vấn cơ sở dữ liệu |
-| Controller | Tương tác được tiếp nhận và điều phối thế nào? | Nhận POST, gọi dịch vụ tạo công việc, chọn trang phản hồi | Chứa toàn bộ nghiệp vụ hoặc logic trình bày |
+| Model | What are the application's data and rules? | Creating a task, validating title, marking complete | Reading HTTP requests directly, generating HTML |
+| View | How is the result presented? | Displaying task list, forms, and input errors | Running business rules, querying the database |
+| Controller | How are interactions received and coordinated? | Receiving POST, calling task-creation service, selecting response page | Containing all business logic or presentation logic |
 
-## Luồng request trong ứng dụng web MVC
+## Request Flow in an MVC Web Application
 
-Một luồng phổ biến bắt đầu khi trình duyệt gửi request đến Controller. Controller gọi Model để lấy hoặc thay đổi dữ liệu. Sau đó, Controller chọn View và cung cấp dữ liệu cần thiết. View tạo nội dung response để gửi lại trình duyệt.
+A common flow begins when the browser sends a request to the Controller. The Controller calls the Model to retrieve or modify data. Then, the Controller selects a View and supplies the necessary data. The View creates the response content to send back to the browser.
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant Browser as Trình duyệt
+    actor User as User
+    participant Browser as Browser
     participant Controller
     participant Model
     participant View
-    User->>Browser: Mở trang danh sách
+    User->>Browser: Open list page
     Browser->>Controller: GET /tasks
-    Controller->>Model: Lấy danh sách công việc
-    Model-->>Controller: Dữ liệu công việc
-    Controller->>View: Chọn trang và truyền dữ liệu
+    Controller->>Model: Get task list
+    Model-->>Controller: Task data
+    Controller->>View: Select page and pass data
     View-->>Browser: HTML response
-    Browser-->>User: Hiển thị danh sách
+    Browser-->>User: Display list
 ```
 
-Khi người dùng gửi biểu mẫu, luồng có thêm bước kiểm tra dữ liệu và xử lý kết quả:
+When the user submits a form, the flow adds data validation and result handling steps:
 
 ```mermaid
 flowchart TD
-    A[Trình duyệt gửi POST /tasks] --> B[Controller đọc dữ liệu biểu mẫu]
-    B --> C{Dữ liệu đầu vào hợp lệ?}
-    C -- Không --> D[Trả lại View cùng lỗi theo trường]
-    D --> E[Người dùng sửa biểu mẫu]
-    C -- Có --> F[Controller gọi Model hoặc dịch vụ nghiệp vụ]
-    F --> G{Nghiệp vụ thành công?}
-    G -- Không --> H[Ánh xạ lỗi sang phản hồi phù hợp]
+    A[Browser sends POST /tasks] --> B[Controller reads form data]
+    B --> C{Is input data valid?}
+    C -- No --> D[Return View with field errors]
+    D --> E[User corrects form]
+    C -- Yes --> F[Controller calls Model or business service]
+    F --> G{Business logic succeeded?}
+    G -- No --> H[Map error to appropriate response]
     H --> D
-    G -- Có --> I[Lưu thay đổi]
-    I --> J[Chuyển hướng hoặc trả response thành công]
+    G -- Yes --> I[Save changes]
+    I --> J[Redirect or return success response]
 ```
 
-Trong thực tế, framework có thể bổ sung router, middleware, bộ lọc, bộ ánh xạ dữ liệu và cơ chế xử lý lỗi chung. Những thành phần đó hỗ trợ luồng MVC nhưng không làm mất đi ba trách nhiệm nền tảng.
+In practice, frameworks may add routers, middleware, filters, data mappers, and global error-handling mechanisms. Those components support the MVC flow without eliminating the three foundational responsibilities.
 
-## Ví dụ: tạo một công việc
+## Example: Creating a Task
 
-Giả sử người dùng nhập tiêu đề công việc vào biểu mẫu. Một thiết kế có ranh giới rõ sẽ chia công việc như sau:
+Suppose the user enters a task title into a form. A design with clear boundaries divides the work as follows:
 
-1. View hiển thị biểu mẫu và gửi trường `title` bằng HTTP POST.
-2. Controller nhận dữ liệu, kiểm tra lỗi đầu vào và gọi dịch vụ tạo công việc.
-3. Model bảo vệ quy tắc miền, chẳng hạn tiêu đề sau khi chuẩn hóa không được rỗng.
-4. Thành phần lưu trữ ghi công việc.
-5. Controller chọn phản hồi: hiển thị lại biểu mẫu khi có lỗi hoặc chuyển hướng đến danh sách khi thành công.
+1. The View displays the form and submits the `title` field via HTTP POST.
+2. The Controller receives the data, checks input errors, and calls the task-creation service.
+3. The Model protects domain rules, such as the normalized title must not be empty.
+4. The persistence component saves the task.
+5. The Controller chooses the response: re-display the form on error or redirect to the list on success.
 
-Ví dụ Java dưới đây minh họa một đối tượng miền giữ quy tắc của chính nó:
+The Java example below illustrates a domain object enforcing its own rules:
 
 ```java
 public final class Task {
@@ -134,7 +134,7 @@ public final class Task {
 
     public Task(String title) {
         if (title == null || title.isBlank()) {
-            throw new IllegalArgumentException("Tiêu đề không được để trống");
+            throw new IllegalArgumentException("Title must not be blank");
         }
         this.title = title.trim();
         this.completed = false;
@@ -154,9 +154,9 @@ public final class Task {
 }
 ```
 
-Đối tượng `Task` không cần biết request đến từ URL nào, biểu mẫu được dựng bằng template nào hoặc dữ liệu được gửi qua HTTP. Nó tập trung vào trạng thái và quy tắc của công việc.
+The `Task` object does not need to know which URL the request came from, which template renders the form, or whether data was sent over HTTP. It focuses on task state and rules.
 
-Một Controller theo phong cách Spring MVC có thể điều phối request như sau:
+A Spring MVC-style Controller can coordinate the request as follows:
 
 ```java
 @PostMapping("/tasks")
@@ -173,79 +173,79 @@ public String create(
 }
 ```
 
-Đoạn mã trên chỉ minh họa vai trò của Controller. `CreateTaskForm` là cấu trúc nhận dữ liệu biểu mẫu; `taskService` phối hợp nghiệp vụ và lưu trữ; View `tasks/new` hiển thị biểu mẫu cùng lỗi nếu dữ liệu không hợp lệ. Trong ứng dụng thực tế, cần bổ sung xử lý lỗi nghiệp vụ và xác thực quyền truy cập theo yêu cầu của chức năng.
+The snippet above only illustrates the Controller's role. `CreateTaskForm` is the structure receiving form data; `taskService` coordinates business logic and persistence; the `tasks/new` View displays the form along with errors if data is invalid. In a real application, business error handling and access authorization must be added per feature requirements.
 
-Một View đơn giản có thể trình bày biểu mẫu:
+A simple View can present the form:
 
 ```html
 <form action="/tasks" method="post">
-  <label for="title">Tên công việc</label>
+  <label for="title">Task name</label>
   <input id="title" name="title" type="text" required>
-  <button type="submit">Tạo công việc</button>
+  <button type="submit">Create task</button>
 </form>
 ```
 
-Thuộc tính `required` giúp trình duyệt hỗ trợ kiểm tra đầu vào, nhưng không thay thế kiểm tra phía máy chủ. Request có thể được gửi mà không đi qua giao diện này, vì vậy Controller và Model vẫn phải bảo vệ dữ liệu và quy tắc nghiệp vụ.
+The `required` attribute helps the browser assist with input validation, but it does not replace server-side validation. Requests can be sent without going through this UI, so the Controller and Model must still protect data and business rules.
 
-## Hợp đồng dữ liệu giữa các thành phần
+## Data Contracts Between Components
 
-Phân tách chỉ có ích khi các thành phần thống nhất dữ liệu trao đổi. Controller cần biết View cần trường nào; Model cần nhận dữ liệu nghiệp vụ ở dạng phù hợp; View cần biết tên và ý nghĩa của dữ liệu được cung cấp.
+Separation is only useful when components agree on the data they exchange. The Controller needs to know which fields the View requires; the Model needs to receive business data in an appropriate shape; the View needs to know the names and meanings of the data provided.
 
-Một số nguyên tắc hữu ích:
+Some useful principles:
 
-- Dùng đối tượng nhận request hoặc form object để biểu diễn dữ liệu đầu vào. Không nhất thiết gắn trực tiếp toàn bộ entity của cơ sở dữ liệu vào biểu mẫu.
-- Dùng DTO hoặc view model để cung cấp đúng dữ liệu View cần. Không buộc View hiểu cấu trúc nội bộ của toàn bộ miền nghiệp vụ.
-- Xác định rõ trường bắt buộc, kiểu dữ liệu, giới hạn độ dài và cách biểu diễn lỗi.
-- Giữ tên trường và ý nghĩa dữ liệu nhất quán giữa form, Controller và View.
-- Không tin dữ liệu từ trình duyệt. Mọi dữ liệu ảnh hưởng đến trạng thái hoặc quyền truy cập đều phải được kiểm tra ở phía máy chủ.
+- Use a request-receiving object or form object to represent input data. Do not necessarily bind an entire database entity directly to a form.
+- Use a DTO or view model to provide just the data the View needs. Do not force the View to understand the internal structure of the entire business domain.
+- Clearly define required fields, data types, length limits, and how errors are represented.
+- Keep field names and data semantics consistent across the form, Controller, and View.
+- Do not trust data from the browser. All data affecting state or access permissions must be validated on the server side.
 
-Tách form object khỏi entity giúp tránh việc người dùng gửi thêm các trường mà họ không được phép thay đổi, chẳng hạn `role`, `ownerId` hoặc `approved`. Controller chỉ chuyển những trường được phép vào lệnh nghiệp vụ.
+Separating the form object from the entity helps prevent users from submitting extra fields they are not allowed to modify, such as `role`, `ownerId`, or `approved`. The Controller only passes allowed fields into the business command.
 
-## Xử lý lỗi, bảo mật và kiểm thử theo ranh giới
+## Error Handling, Security, and Testing Along Boundaries
 
-Phân tách trách nhiệm giúp xác định nơi xử lý từng loại vấn đề:
+Separating responsibilities helps identify where to handle each kind of issue:
 
-| Vấn đề | Nơi xử lý phù hợp | Ví dụ |
+| Issue | Appropriate Handling Location | Example |
 |---|---|---|
-| Thiếu trường hoặc sai định dạng request | Ranh giới Controller / validation đầu vào | Tiêu đề bị bỏ trống, ngày không đúng định dạng |
-| Vi phạm quy tắc nghiệp vụ | Model hoặc dịch vụ nghiệp vụ | Không thể hoàn thành công việc đã bị khóa |
-| Không tìm thấy tài nguyên | Luồng nghiệp vụ và Controller ánh xạ kết quả | Trả về trang 404 hoặc response 404 |
-| Không có quyền thực hiện hành động | Cơ chế xác thực/phân quyền và kiểm tra nghiệp vụ cần thiết | Người dùng không được sửa công việc của người khác |
-| Dữ liệu không an toàn khi hiển thị | View và cơ chế mã hóa đầu ra | Mã hóa nội dung người dùng nhập trước khi đưa vào HTML |
+| Missing field or malformed request | Controller boundary / input validation | Title left blank, date in wrong format |
+| Business rule violation | Model or business service | Cannot complete a locked task |
+| Resource not found | Business flow and Controller result mapping | Returning a 404 page or 404 response |
+| Unauthorized action | Authentication/authorization mechanism and necessary business checks | User cannot edit another user's task |
+| Unsafe data on display | View and output encoding mechanism | Encoding user-entered content before placing it into HTML |
 
-MVC không tự động làm cho ứng dụng an toàn. Ứng dụng vẫn cần xác thực danh tính, kiểm tra quyền ở phía máy chủ, bảo vệ request thay đổi trạng thái khỏi CSRF, kiểm tra dữ liệu và mã hóa đầu ra. View có thể ẩn nút thao tác với người không có quyền, nhưng việc ẩn nút không thay thế kiểm tra quyền tại Controller hoặc tầng nghiệp vụ.
+MVC does not automatically make an application secure. The application still needs to authenticate identity, check permissions on the server side, protect state-changing requests against CSRF, validate data, and encode output. The View can hide action buttons for unauthorized users, but hiding buttons does not replace permission checks in the Controller or business layer.
 
-Ranh giới MVC cũng gợi ý cách tổ chức kiểm thử:
+MVC boundaries also suggest how to organize tests:
 
-- **Kiểm thử Model:** xác minh quy tắc và trạng thái, ví dụ tiêu đề rỗng bị từ chối hoặc thao tác hoàn thành cập nhật trạng thái đúng.
-- **Kiểm thử Controller:** gửi request với dữ liệu hợp lệ và không hợp lệ, xác minh dịch vụ được gọi đúng, trạng thái HTTP hoặc hướng chuyển trang phù hợp.
-- **Kiểm thử View:** xác minh dữ liệu được trình bày, thông báo lỗi xuất hiện và nội dung người dùng nhập được mã hóa an toàn.
-- **Kiểm thử tích hợp:** kiểm tra luồng hoàn chỉnh từ request qua nghiệp vụ và lưu trữ đến response.
+- **Model tests:** verify rules and state, such as blank titles being rejected or completion updating state properly.
+- **Controller tests:** send requests with valid and invalid data, verify the service is called properly, and verify HTTP status or redirect target is appropriate.
+- **View tests:** verify data is presented, error messages appear, and user-entered content is safely encoded.
+- **Integration tests:** check the complete flow from request through business logic and persistence to response.
 
-Không phải mọi ứng dụng đều cần một bộ kiểm thử riêng cho từng template. Chọn mức kiểm thử dựa trên rủi ro và hành vi cần bảo vệ; mục tiêu là kiểm tra được từng trách nhiệm mà không phải khởi chạy toàn bộ hệ thống cho mọi trường hợp.
+Not every application needs a separate test suite for every template. Choose testing levels based on risk and behavior to protect; the goal is to test each responsibility without having to boot the entire system for every case.
 
-## Dấu hiệu thiết kế đang lệch khỏi MVC
+## Signs That a Design Is Drifting Away from MVC
 
-Một số dấu hiệu thường gặp cho thấy trách nhiệm chưa được phân chia tốt:
+Some common signs show that responsibilities are not well divided:
 
-- **Controller quá lớn:** phương thức xử lý request chứa nhiều nhánh nghiệp vụ, tính toán, truy vấn và định dạng dữ liệu. Hãy chuyển phần nghiệp vụ sang Model hoặc dịch vụ phù hợp.
-- **View chứa nghiệp vụ:** template tự quyết định giá, quyền hạn hoặc trạng thái hợp lệ. Hãy đưa quyết định đó về tầng nghiệp vụ và chỉ truyền kết quả cần trình bày.
-- **Model phụ thuộc giao diện:** đối tượng miền chứa tên template, mã HTML hoặc thông tin riêng của request. Hãy giữ Model độc lập với cách người dùng tương tác.
-- **View tự truy cập dữ liệu:** template gọi repository hoặc phát sinh truy vấn. Hãy để luồng xử lý lấy dữ liệu trước rồi truyền kết quả cho View.
-- **Dùng entity làm dữ liệu biểu mẫu cho mọi trường hợp:** người dùng có thể gửi các thuộc tính nội bộ mà chức năng không định cho phép sửa. Hãy định nghĩa form object hoặc command có phạm vi trường rõ ràng.
+- **Oversized Controller:** request handler methods contain many business branches, calculations, queries, and data formatting. Move the business portion to the Model or an appropriate service.
+- **View containing business logic:** templates decide prices, permissions, or valid states themselves. Move those decisions to the business layer and pass only the result to display.
+- **Model depending on UI:** domain objects contain template names, HTML code, or request-specific details. Keep the Model independent of how users interact.
+- **View accessing data directly:** templates call repositories or trigger queries. Let the processing flow fetch data first and pass the result to the View.
+- **Using entities as form data for every case:** users can submit internal attributes that the feature does not intend to allow editing. Define a form object or command with an explicit field scope.
 
-Không nên tạo thêm lớp hoặc tầng chỉ để làm cho sơ đồ trông giống MVC. Với ứng dụng nhỏ, một Controller, một Model và một View đơn giản có thể đã đủ. Khi nghiệp vụ, quy mô nhóm hoặc yêu cầu kiểm thử tăng lên, có thể tách dịch vụ, repository và DTO để giữ các trách nhiệm rõ ràng hơn.
+Do not create extra classes or layers just to make a diagram look like MVC. For a small application, a simple Controller, Model, and View may be enough. As business logic, team size, or testing needs grow, you can separate services, repositories, and DTOs to keep responsibilities clearer.
 
-## Cách tự đánh giá một thiết kế MVC
+## How to Self-Evaluate an MVC Design
 
-Khi xem xét một chức năng, hãy lần theo một request thực tế và tự hỏi:
+When reviewing a feature, trace an actual request and ask yourself:
 
-1. Điểm nào nhận request và chịu trách nhiệm đọc dữ liệu đầu vào?
-2. Quy tắc nào quyết định thao tác có hợp lệ về mặt nghiệp vụ?
-3. Thành phần nào lưu hoặc truy xuất trạng thái?
-4. View nhận dữ liệu nào và có đang tự thực hiện nghiệp vụ hay truy vấn dữ liệu không?
-5. Lỗi đầu vào, lỗi nghiệp vụ và lỗi không tìm thấy tài nguyên được phân biệt ra sao?
-6. Quyền truy cập được kiểm tra ở phía máy chủ tại đâu?
-7. Có thể kiểm thử quy tắc nghiệp vụ mà không cần dựng giao diện hoặc gửi HTTP request không?
+1. Which entry point receives the request and is responsible for reading input data?
+2. Which rules determine whether the operation is valid from a business standpoint?
+3. Which component saves or retrieves state?
+4. What data does the View receive, and is it executing business logic or querying data itself?
+5. How are input errors, business errors, and resource-not-found errors distinguished?
+6. Where are access permissions checked on the server side?
+7. Can business rules be tested without setting up the UI or sending HTTP requests?
 
-Nếu mỗi câu hỏi có câu trả lời rõ ràng và luồng dữ liệu giữa các phần dễ theo dõi, thiết kế đã đạt được mục tiêu chính của MVC. Giá trị của MVC nằm ở khả năng kiểm soát độ phức tạp bằng ranh giới trách nhiệm có ý nghĩa; tên lớp hay cấu trúc thư mục chỉ là cách thể hiện ranh giới đó.
+If each question has a clear answer and the data flow between parts is easy to follow, the design has achieved the main goal of MVC. The value of MVC lies in controlling complexity through meaningful responsibility boundaries; class names or folder structures are merely ways to express those boundaries.

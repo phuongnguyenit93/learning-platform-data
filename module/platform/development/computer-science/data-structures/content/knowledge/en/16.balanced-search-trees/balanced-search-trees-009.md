@@ -1,59 +1,59 @@
-# Quan hệ giữa cây đỏ–đen và cây 2–3–4
+# Relationship Between Red–Black Trees and 2–3–4 Trees
 
-**Cây đỏ–đen** (*Red–Black Tree*) là một cây tìm kiếm nhị phân tự cân bằng. Nó dùng màu đỏ/đen và các quy tắc về đường đi để khống chế chiều cao, nhờ đó tìm kiếm, chèn và xóa có cận O(log n) trong trường hợp xấu nhất.
+A **Red–Black Tree** is a self-balancing binary search tree. It uses red/black colors and path rules to control height, giving search, insertion, and deletion an O(log n) worst-case bound.
 
-Một cách hiểu hữu ích là xem cây đỏ–đen như **cách mã hóa một cây 2–3–4** bằng các nút nhị phân. Trong cây 2–3–4, một nút có thể chứa một, hai hoặc ba khóa và có tương ứng hai, ba hoặc bốn cây con. Trong cây đỏ–đen, một nút đen có thể “hấp thụ” một hoặc hai nút đỏ con để biểu diễn cùng một nút nhiều khóa.
+A helpful mental model is to view a red–black tree as **a binary-node encoding of a 2–3–4 tree**. In a 2–3–4 tree, a node can hold one, two, or three keys and have two, three, or four subtrees accordingly. In a red–black tree, a black node can "absorb" one or two red child nodes to represent the exact same multi-key node.
 
-Quan hệ này giải thích vì sao:
-- Một nút đen không có con đỏ biểu diễn **2-node**.
-- Một nút đen có một con đỏ biểu diễn **3-node**.
-- Một nút đen có hai con đỏ biểu diễn **4-node**.
-- Quy tắc **black-height** tương ứng với việc mọi lá của cây 2–3–4 nằm ở cùng độ sâu.
-- Đổi màu và xoay trong cây đỏ–đen tương ứng về mặt cấu trúc với **tách, mượn hoặc gộp** khóa trong cây 2–3–4.
+This relationship explains why:
+- A black node with no red children represents a **2-node**.
+- A black node with one red child represents a **3-node**.
+- A black node with two red children represents a **4-node**.
+- The **black-height** rule corresponds to all leaves of the 2–3–4 tree sitting at the same depth.
+- Recoloring and rotating in a red–black tree correspond structurally to **splitting, borrowing, or merging** keys in a 2–3–4 tree.
 
-Bài thuộc chương **Cây tìm kiếm cân bằng** của học phần cấu trúc dữ liệu. Ta sẽ xây dựng phép ánh xạ hai chiều, giải thích ý nghĩa của black-height, mô phỏng cập nhật và so sánh độ phức tạp. Mục tiêu là hiểu các bất biến, không học thuộc các ca xoay rời rạc.
+This lesson belongs to the **Balanced Search Trees** chapter in the data structures module. We will construct the two-way mapping, explain the meaning of black-height, simulate updates, and compare complexity. The goal is understanding the invariants rather than memorizing isolated rotation cases.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Mô tả cấu trúc 2-node, 3-node và 4-node của cây 2–3–4.
-- Giải thích cách gộp nút đỏ vào nút đen cha để tạo một nút nhiều khóa.
-- Chuyển một nhóm liên kết đỏ–đen thành các khóa và cây con của nút 2–3–4 tương ứng.
-- Giải thích vì sao black-height bằng nhau bảo đảm các lá của cây 2–3–4 ở cùng độ sâu.
-- Liên hệ color flip, rotation với split, borrow và merge khi chèn/xóa.
-- Phân biệt cây đỏ–đen chuẩn với các biến thể Left-Leaning Red–Black Tree.
-- Phân tích chiều cao và thời gian O(log n) của cả hai cách biểu diễn.
+- Describe the structure of 2-nodes, 3-nodes, and 4-nodes in a 2–3–4 tree.
+- Explain how merging red children into their black parent forms a multi-key node.
+- Convert a group of red–black links into the keys and subtrees of the corresponding 2–3–4 node.
+- Explain why equal black-height ensures all 2–3–4 leaves lie at the same depth.
+- Connect color flips and rotations with splits, borrows, and merges during insertion/deletion.
+- Distinguish standard Red–Black Trees from Left-Leaning Red–Black Tree variants.
+- Analyze the height and O(log n) time complexity of both representations.
 
-## 1. Cây 2–3–4 là gì?
+## 1. What Is a 2–3–4 Tree?
 
-Cây 2–3–4 (*2–3–4 tree*) là cây tìm kiếm nhiều nhánh. Tên gọi mô tả số con của một nút trong:
+A *2–3–4 tree* is a multi-way search tree. Its name describes the number of children an internal node can have:
 
-| Loại nút | Số khóa | Số cây con nếu là nút trong | Ví dụ khóa |
+| Node type | Number of keys | Number of subtrees if internal | Key example |
 |---|---:|---:|---|
 | **2-node** | 1 | 2 | [30] |
 | **3-node** | 2 | 3 | [20, 40] |
 | **4-node** | 3 | 4 | [10, 20, 30] |
 
-Các khóa trong một nút được sắp tăng dần. Với 3-node [a, b], ba cây con có miền khóa:
+Keys inside a node are sorted in ascending order. For a 3-node [a, b], the three subtrees have key ranges:
 
 \[
 T_0<a<T_1<b<T_2.
 \]
 
-Với 4-node [a,b,c]:
+For a 4-node [a,b,c]:
 
 \[
 T_0<a<T_1<b<T_2<c<T_3.
 \]
 
-Một nút lá không có cây con; quy tắc về số cây con áp dụng cho nút trong.
+A leaf node has no subtrees; the child-count rule applies to internal nodes.
 
-**Bất biến tìm kiếm:** mọi khóa trong cây con nằm giữa hai khóa phân cách phải thuộc đúng khoảng tương ứng. Khi tìm khóa k, ta so sánh với các khóa trong nút rồi chọn một trong 2, 3 hoặc 4 nhánh.
+**Search invariant:** every key in a subtree lying between two separator keys must belong to the corresponding interval. When searching for key k, compare against the keys inside the node and follow one of the 2, 3, or 4 branches.
 
-**Bất biến cân bằng:** tất cả lá nằm cùng độ sâu. Vì vậy cây không thể phát triển thành một chuỗi dài như BST thường.
+**Balance invariant:** all leaves sit at the same depth. Hence the tree cannot grow into a long chain like a plain BST.
 
-### Ví dụ một cây 2–3–4
+### Example of a 2–3–4 Tree
 
 ~~~text
                     [30 | 60]
@@ -61,33 +61,33 @@ Một nút lá không có cây con; quy tắc về số cây con áp dụng cho 
              [10 | 20] [40]   [70 | 80 | 90]
 ~~~
 
-Gốc là 3-node chứa 30 và 60 nên có ba cây con. Mỗi nút lá có thể chứa một, hai hoặc ba khóa; tất cả đều ở cùng một mức.
+The root is a 3-node containing 30 and 60, so it has three subtrees. Each leaf node may contain one, two, or three keys; all sit on the same level.
 
-### Vì sao chiều cao logarithmic?
+### Why Is Height Logarithmic?
 
-Mỗi nút trong có ít nhất hai con và mọi lá cùng ở độ sâu h. Ở mỗi mức i từ 0 tới h có ít nhất 2^i nút; mỗi nút chứa ít nhất một khóa. Vì vậy:
+Every internal node has at least two children and all leaves share depth h. At each level i from 0 to h there are at least 2^i nodes; each node holds at least one key. Therefore:
 
 \[
 n\ge 1+2+4+\cdots+2^h=2^{h+1}-1.
 \]
 
-Suy ra \(h\le \log_2(n+1)-1\), nên chiều cao là O(log n). Đây là cận trên cần thiết để chứng minh tìm kiếm không suy biến thành đường đi tuyến tính.
+It follows that \(h\le \log_2(n+1)-1\), so height is O(log n). This is the upper bound needed to prove search does not degenerate into a linear path.
 
-Điều quan trọng là **fanout ít nhất 2 và mọi lá cùng độ sâu**. Không cần mỗi nút đều có bốn con.
+What matters is **fanout at least 2 and all leaves at equal depth**. Every node does not need four children.
 
-## 2. Bất biến của cây đỏ–đen
+## 2. Invariants of a Red–Black Tree
 
-Cây đỏ–đen là BST nhị phân có thêm trường màu cho mỗi nút. Một dạng định nghĩa chuẩn gồm:
+A red–black tree is a binary BST with an added color field per node. A standard definition includes:
 
-1. Mỗi nút là **đỏ** hoặc **đen**.
-2. Gốc là **đen**.
-3. Các lá NIL/sentinel được xem là **đen**.
-4. Một nút đỏ không được có con đỏ; tương đương, không có hai nút đỏ liên tiếp trên đường từ gốc.
-5. Mọi đường từ một nút tới các lá NIL phía dưới có cùng số nút đen, gọi là **black-height**.
+1. Every node is **red** or **black**.
+2. The root is **black**.
+3. NIL/sentinel leaves are treated as **black**.
+4. A red node cannot have a red child; equivalently, no two consecutive red nodes appear on a path from the root.
+5. All paths from a node to descendant NIL leaves contain the same number of black nodes, called **black-height**.
 
-Một cách định nghĩa black-height phổ biến là số nút đen trên đường từ một nút tới lá NIL, không tính chính nút bắt đầu nhưng tính NIL theo quy ước. Một số tài liệu chọn quy ước khác một đơn vị; điều quan trọng là dùng cùng quy ước cho mọi đường.
+A common definition of black-height is the number of black nodes on a path from a node to a NIL leaf, excluding the starting node itself yet including NIL by convention. Some references shift by one unit; what matters is using the same convention for every path.
 
-Trong ví dụ, màu đỏ được ký hiệu (R), màu đen (B):
+In the example, red is denoted (R) and black (B):
 
 ~~~text
                   50(B)
@@ -97,26 +97,26 @@ Trong ví dụ, màu đỏ được ký hiệu (R), màu đen (B):
            20(B) 40(B) 60(B) 80(B)
 ~~~
 
-Mọi đường từ gốc xuống NIL đều đi qua 50(B), một nút đỏ, một nút đen rồi NIL đen. Không có hai nút đỏ liên tiếp và số nút đen trên các đường bằng nhau.
+Every path from root down to NIL passes through 50(B), one red node, one black node, and a black NIL. There are no two consecutive red nodes, and black-node counts across paths are equal.
 
-### Tại sao hai bất biến màu này quan trọng?
+### Why Do These Two Color Invariants Matter?
 
-- Quy tắc **không đỏ–đỏ** giới hạn số nút đỏ có thể xuất hiện liên tiếp.
-- Quy tắc **black-height bằng nhau** bảo đảm mọi đường đi có cùng số tầng đen.
-- Gốc đen giúp định nghĩa chiều cao và phép ánh xạ từ gốc nhất quán.
-- NIL đen làm cho lá thiếu con vẫn tham gia cùng một quy tắc.
+- The **no red–red** rule bounds how many red nodes can appear consecutively.
+- The **equal black-height** rule guarantees all paths have the same number of black levels.
+- A black root makes height definitions and root-level mapping consistent.
+- Black NIL lets missing-child leaves follow the exact same rule.
 
-Hai điều kiện này kết hợp tạo ra cận chiều cao O(log n).
+Together, these two conditions produce the O(log n) height bound.
 
-## 3. Ánh xạ từ nút đỏ–đen sang nút 2–3–4
+## 3. Mapping From Red–Black Nodes to 2–3–4 Nodes
 
-Ý tưởng: **mỗi nút đen là đại diện của một nút 2–3–4**. Các nút đỏ con của nó được gộp vào cùng nút nhiều khóa, không tạo thêm một mức trong cây 2–3–4.
+Idea: **every black node represents a 2–3–4 node**. Its red children merge into that same multi-key node without creating an extra level in the 2–3–4 tree.
 
-Do không có hai nút đỏ liên tiếp, con đỏ của một nút đen không thể có con đỏ. Vì vậy khi gộp, ta thu được tối đa ba khóa và tối đa bốn cây con.
+Because there are no two consecutive red nodes, a red child of a black node cannot have red children of its own. Thus merging yields at most three keys and at most four subtrees.
 
-Có ba trường hợp.
+There are three cases.
 
-### Trường hợp A: nút đen không có con đỏ — 2-node
+### Case A: Black Node with No Red Children — 2-Node
 
 ~~~text
        50(B)                  [50]
@@ -124,11 +124,11 @@ Có ba trường hợp.
       A     B               A      B
 ~~~
 
-Nút đen 50 biểu diễn một 2-node [50] với hai cây con A và B. A, B là các cây con có gốc đen hoặc NIL theo cấu trúc hợp lệ.
+Black node 50 represents a 2-node [50] with two subtrees A and B. A and B are subtrees whose roots are black or NIL in a valid structure.
 
-### Trường hợp B: nút đen có đúng một con đỏ — 3-node
+### Case B: Black Node with Exactly One Red Child — 3-Node
 
-Nếu con đỏ ở bên trái:
+If the red child is on the left:
 
 ~~~text
           50(B)                    [30 | 50]
@@ -138,9 +138,9 @@ Nếu con đỏ ở bên trái:
      A     B
 ~~~
 
-Nút đỏ 30 được gộp với nút đen 50, tạo nút 3-node [30, 50]. Ba cây con theo thứ tự là A, B, C.
+Red node 30 merges with black node 50 to form a 3-node [30, 50]. The three subtrees in order are A, B, C.
 
-Nếu con đỏ ở bên phải:
+If the red child is on the right:
 
 ~~~text
           50(B)                    [50 | 70]
@@ -150,11 +150,11 @@ Nếu con đỏ ở bên phải:
              B     C
 ~~~
 
-Ta thu được [50, 70] với ba cây con A, B, C.
+We obtain [50, 70] with three subtrees A, B, C.
 
-Hai hình có hướng liên kết đỏ khác nhau nhưng biểu diễn cùng loại nút 3-node. Thứ tự khóa trong nút nhiều khóa luôn tăng dần.
+The two diagrams have opposite red-link orientations, yet represent the same 3-node type. Key order inside a multi-key node is always ascending.
 
-### Trường hợp C: nút đen có hai con đỏ — 4-node
+### Case C: Black Node with Two Red Children — 4-Node
 
 ~~~text
                  50(B)                       [30 | 50 | 70]
@@ -164,22 +164,22 @@ Hai hình có hướng liên kết đỏ khác nhau nhưng biểu diễn cùng l
             A    B   C    D
 ~~~
 
-Ba khóa 30, 50, 70 được gộp thành một 4-node. Bốn cây con theo thứ tự là A, B, C, D.
+Three keys 30, 50, 70 merge into one 4-node. The four subtrees in order are A, B, C, D.
 
-### Bảng ghi nhớ ánh xạ
+### Mapping Reference Table
 
-| Hình dạng cục bộ trong RB | Nút 2–3–4 | Các cây con theo thứ tự |
+| Local RB shape | 2–3–4 node | Subtrees in order |
 |---|---|---|
 | x(B) | [x] — 2-node | x.left, x.right |
-| x(B) có a(R) bên trái | [a, x] — 3-node | a.left, a.right, x.right |
-| x(B) có b(R) bên phải | [x, b] — 3-node | x.left, b.left, b.right |
-| x(B) có a(R) trái và b(R) phải | [a, x, b] — 4-node | a.left, a.right, b.left, b.right |
+| x(B) with a(R) on left | [a, x] — 3-node | a.left, a.right, x.right |
+| x(B) with b(R) on right | [x, b] — 3-node | x.left, b.left, b.right |
+| x(B) with a(R) left and b(R) right | [a, x, b] — 4-node | a.left, a.right, b.left, b.right |
 
-Với BST hợp lệ, các miền khóa tự bảo đảm thứ tự trong bảng. Khi chuyển đổi, ta **không** coi nút đỏ là một mức cây 2–3–4 riêng.
+In a valid BST, key ranges automatically guarantee the ordering in the table. When converting, we **do not** treat red nodes as a separate level of the 2–3–4 tree.
 
-## 4. Mã Python minh họa phép gộp nút
+## 4. Python Code Illustrating Node Merging
 
-Ta định nghĩa hai kiểu nút để biểu diễn cùng dữ liệu theo hai hình thức:
+We define two node types to represent the same data in both forms:
 
 ~~~python
 from __future__ import annotations
@@ -190,7 +190,7 @@ from dataclasses import dataclass, field
 @dataclass(eq=False)
 class RBNode:
     key: int
-    color: str                 # "R" hoặc "B"
+    color: str                 # "R" or "B"
     left: RBNode | None = None
     right: RBNode | None = None
 
@@ -202,15 +202,15 @@ class Node234:
 
 
 def rb_to_234(node: RBNode | None) -> Node234 | None:
-    """Gộp các con đỏ vào cha đen.
+    """Merge red children into their black parent.
 
-    Tiền điều kiện: đầu vào là cây đỏ–đen hợp lệ, gốc đen.
+    Precondition: input is a valid red-black tree with a black root.
     """
     if node is None:
         return None
 
     if node.color != "B":
-        raise ValueError("Mỗi nút 2–3–4 phải bắt đầu từ nút đen")
+        raise ValueError("Every 2-3-4 node must start from a black node")
 
     left_red = node.left is not None and node.left.color == "R"
     right_red = node.right is not None and node.right.color == "R"
@@ -273,56 +273,56 @@ assert [child.keys for child in multi_root.children if child is not None] == [
 ]
 ~~~
 
-Hàm trên minh họa việc gộp một cây đỏ–đen hợp lệ thành cấu trúc 2–3–4. Nó dựa trên tiền điều kiện BST và màu hợp lệ; đây không phải validator đầy đủ hoặc cài đặt chèn/xóa sản phẩm. Cây rỗng được biểu diễn bằng None; trong nút lá 2–3–4, danh sách children có thể gồm các giá trị None tương ứng các nhánh NIL.
+The function above illustrates merging a valid red–black tree into a 2–3–4 structure. It relies on BST and valid-color preconditions; it is not a full validator or production insert/delete implementation. Empty trees are represented by None; in a 2–3–4 leaf node, the children list may consist of None entries corresponding to NIL branches.
 
-## 5. Black-height chính là số tầng nhiều nhánh
+## 5. Black-Height Equals the Number of Multi-Way Levels
 
-Khi gộp mỗi nút đỏ vào nút đen cha:
+When each red node is merged into its black parent:
 
-- Một nút đen tạo ra **một nút 2–3–4**.
-- Nút đỏ không tạo thêm tầng; nó chỉ thêm một khóa vào nút nhiều khóa.
-- Một đường từ gốc RB tới NIL đi qua cùng số nút đen, theo quy tắc black-height.
-- Vì vậy mọi đường từ gốc 2–3–4 tới lá có cùng số tầng.
+- One black node produces **one 2–3–4 node**.
+- A red node adds no new level; it simply adds a key into a multi-key node.
+- Every path from the RB root to NIL passes through the same number of black nodes, by the black-height rule.
+- Hence every path from the 2–3–4 root to a leaf has the same number of levels.
 
-Đó chính là bất biến **mọi lá của cây 2–3–4 ở cùng độ sâu**.
+That is precisely the invariant **all leaves of a 2–3–4 tree lie at the same depth**.
 
-### Ví dụ đếm tầng
+### Level-Counting Example
 
 ~~~text
 RB path:        50(B) -> 30(R) -> 20(B) -> NIL(B)
 2–3–4 path:     [30 | 50] -> [20] -> NIL
-Tầng nhiều nhánh:      1          2
+Multi-way level:    1          2
 ~~~
 
-Trong đường RB trên, 30 đỏ được gộp vào 50 đen. Cây 2–3–4 chỉ có hai tầng nút, không phải ba.
+In the RB path above, red 30 merges into black 50. The 2–3–4 tree has only two node levels, not three.
 
-### Quan hệ giữa hai chiều cao
+### Relationship Between the Two Heights
 
-Gọi h_RB là chiều cao cây đỏ–đen tính bằng cạnh, h_234 là chiều cao cây 2–3–4 sau khi gộp các nút đỏ. Mỗi tầng 2–3–4 tương ứng với một nút đen; giữa hai nút đen liên tiếp có thể có tối đa một nút đỏ. Vì thế, với cách đếm cạnh và cây không rỗng:
+Let h_RB be the red–black tree height in edges and h_234 be the 2–3–4 tree height after merging red nodes. Each 2–3–4 level corresponds to a black node; between two consecutive black nodes there can be at most one red node. Therefore, with edge counting and a non-empty tree:
 
 \[
 h_{234}\le h_{RB}\le 2h_{234}+1.
 \]
 
-Hằng số ở biên phụ thuộc quy ước tính NIL, nhưng quan hệ tuyến tính này là điều quan trọng.
+Boundary constants depend on the NIL-counting convention, yet this linear relationship is the key insight.
 
-Mặt khác, mỗi nút 2–3–4 có ít nhất hai con nên chiều cao của nó là O(log n). Từ bất đẳng thức trên, cây đỏ–đen cũng có:
+On the other hand, every 2–3–4 node has at least two children, so its height is O(log n). From the inequality above, the red–black tree also satisfies:
 
 \[
 h_{RB}=O(\log n).
 \]
 
-Đây là lý do màu đỏ/đen không chỉ là nhãn trang trí: chúng mã hóa số tầng nhiều nhánh và giữ đường đi không quá dài.
+This is why red/black colors are not merely decorative labels: they encode multi-way levels and keep paths from getting too long.
 
-## 6. Ánh xạ ngược: từ cây 2–3–4 sang cây đỏ–đen
+## 6. Reverse Mapping: From 2–3–4 Tree to Red–Black Tree
 
-Mỗi nút 2–3–4 có một biểu diễn RB:
+Every 2–3–4 node has an RB representation:
 
-- 2-node [x]: một nút đen x, hai cây con.
-- 3-node [a, b]: chọn b làm nút đen và a làm con đỏ trái; hoặc chọn a làm nút đen và b làm con đỏ phải.
-- 4-node [a, b, c]: b làm nút đen, a làm con đỏ trái, c làm con đỏ phải.
+- 2-node [x]: one black node x, two subtrees.
+- 3-node [a, b]: choose b as black and a as its left red child; or choose a as black and b as its right red child.
+- 4-node [a, b, c]: b as black, a as its left red child, c as its right red child.
 
-Ví dụ:
+Examples:
 
 ~~~text
 2-node [50]:
@@ -344,19 +344,19 @@ Ví dụ:
        30(R)  70(R)
 ~~~
 
-Khi chuyển các cây con, mỗi nút 2–3–4 con trở thành một cây RB gắn vào đúng vị trí. Gốc của biểu diễn RB là đen. Vì các lá 2–3–4 có cùng độ sâu, số nút đen trên mọi đường RB cũng bằng nhau; các nút đỏ chỉ nằm ngang trong cùng nút nhiều khóa, không tạo thêm tầng đen.
+When converting subtrees, each child 2–3–4 node becomes an RB tree attached in the right spot. The root of the RB representation is black. Because 2–3–4 leaves share the same depth, black-node counts on every RB path are equal; red nodes sit horizontally inside the same multi-key node without adding black levels.
 
-### Vì sao biểu diễn 3-node có thể có hai hướng?
+### Why Can a 3-Node Have Two Orientations?
 
-Nút [30, 50] có thể được mã hóa bằng 50 đen với 30 đỏ trái, hoặc 30 đen với 50 đỏ phải. Cả hai đều giữ thứ tự inorder 30, 50 và cùng ba cây con. Các thuật toán có thể chọn một hướng chuẩn để đơn giản hóa việc cập nhật.
+Node [30, 50] can be encoded as black 50 with red left child 30, or black 30 with red right child 50. Both preserve the inorder sequence 30, 50 and the same three subtrees. Algorithms may standardize one orientation to simplify updates.
 
-**Một số biến thể Left-Leaning Red–Black Tree (LLRB)** bắt buộc liên kết đỏ nghiêng trái. Khi đó 3-node thường được mã hóa bằng con đỏ trái. Đây là ràng buộc bổ sung của biến thể; không nên nhầm nó với toàn bộ cây đỏ–đen chuẩn, vốn cho phép liên kết đỏ ở cả hai phía.
+**Some Left-Leaning Red–Black Tree (LLRB) variants** require red links to lean left. Then a 3-node is typically encoded with a left red child. This is an extra constraint of that variant; do not confuse it with standard red–black trees, which allow red links on either side.
 
-## 7. Search trong hai biểu diễn đi qua cùng các miền khóa
+## 7. Searching in Both Representations Traverses the Same Key Ranges
 
-Trong cây 2–3–4, một nút có tối đa ba khóa. Tìm kiếm so khóa cần tìm với các khóa trong nút rồi chọn một trong tối đa bốn nhánh. Trong RB, cùng một nút nhiều khóa được biểu diễn thành một hoặc ba nút nhị phân; phép tìm kiếm có thể dừng ở một nút đỏ hoặc đen tùy khóa.
+In a 2–3–4 tree, a node holds up to three keys. Search compares the target key against keys in the node and picks one of up to four branches. In RB, the same multi-key node is encoded as one to three binary nodes; search may stop at a red or black node depending on the key.
 
-Ví dụ 4-node [30, 50, 70] được biểu diễn:
+Example 4-node [30, 50, 70] encoded as:
 
 ~~~text
              50(B)
@@ -366,42 +366,42 @@ Ví dụ 4-node [30, 50, 70] được biểu diễn:
         A    B   C    D
 ~~~
 
-Tìm khóa 60:
+Searching for key 60:
 
-- Trong cây 2–3–4: tại [30, 50, 70], ta có 50 < 60 < 70, nên đi cây con C.
-- Trong RB: tại 50, đi phải đến 70; tại 70, đi trái đến cây con C.
+- In the 2–3–4 tree: at [30, 50, 70], 50 < 60 < 70, so follow subtree C.
+- In RB: at 50, go right to 70; at 70, go left to subtree C.
 
-Cả hai chọn **cùng một khoảng khóa**, dù số phép so sánh trong cách mã hóa nhị phân có thể khác.
+Both select the **exact same key interval**, even though the number of comparisons in the binary encoding can differ.
 
-### Thứ tự inorder được giữ
+### Inorder Order Is Preserved
 
-Duyệt inorder cây RB cho ra toàn bộ khóa tăng dần. Khi gộp nút đỏ vào nút đen, danh sách khóa trong mỗi nút 2–3–4 cũng tăng dần; duyệt các cây con theo thứ tự giữa các khóa giữ nguyên toàn bộ thứ tự.
+An inorder traversal of the RB tree yields all keys in ascending order. Merging red nodes into black nodes keeps the key list in each 2–3–4 node ascending; traversing subtrees interleaved between keys preserves the entire order.
 
-Điều này có nghĩa hai cấu trúc không chỉ có cùng tập khóa mà còn biểu diễn **cùng quan hệ thứ tự tìm kiếm**.
+This means the two structures not only share the same key set, they represent **the exact same search-order relation**.
 
-## 8. Chèn: split 4-node và đổi màu/xoay
+## 8. Insertion: Splitting a 4-Node and Color Flips/Rotations
 
-Trong cây 2–3–4, khi đi xuống một nút 4-node [a, b, c], một chiến lược chèn top-down có thể **tách nút đầy**:
+In a 2–3–4 tree, when descending into a 4-node [a, b, c], a top-down insertion strategy can **split the full node**:
 
-- Đẩy khóa giữa b lên cha.
-- Tạo hai nút con [a] và [c].
-- Phân phối bốn cây con về hai nút mới.
+- Push the middle key b up to the parent.
+- Create two child nodes [a] and [c].
+- Distribute the four subtrees across the two new nodes.
 
 ~~~text
-Trước:                 Sau split:
+Before:                After split:
 
-       [a | b | c]            b được đẩy lên cha
+       [a | b | c]            b is pushed up to parent
        /   |   \   \          /             \
       T0  T1   T2  T3       [a]             [c]
                             / \             / \
                            T0 T1           T2 T3
 ~~~
 
-Nếu nút đầy là gốc, ta tạo gốc mới chứa b. Điều này tăng chiều cao cây 2–3–4 thêm một mức nhưng vẫn giữ mọi lá cùng độ sâu.
+If the full node is the root, create a new root containing b. This increases the 2–3–4 tree's height by one level while keeping all leaves at the same depth.
 
-### Split được thể hiện ra sao trong RB?
+### How Does a Split Appear in RB?
 
-Một 4-node có dạng RB:
+A 4-node has the RB shape:
 
 ~~~text
              b(B)
@@ -409,7 +409,7 @@ Một 4-node có dạng RB:
           a(R)  c(R)
 ~~~
 
-Đổi màu:
+Flip colors:
 
 ~~~text
              b(R)
@@ -417,16 +417,16 @@ Một 4-node có dạng RB:
           a(B)  c(B)
 ~~~
 
-Nếu b là gốc, ta tô lại b thành đen để gốc luôn đen. Nếu b có cha đen, b có thể trở thành liên kết đỏ với cha và tương ứng khóa giữa được **đẩy lên nút 2–3–4 cha**. Nếu cha của b cũng đỏ, xuất hiện vi phạm đỏ–đỏ và cần tiếp tục xử lý bằng xoay/đổi màu.
+If b is the root, recolor b black so the root stays black. If b has a black parent, b can form a red link to its parent, corresponding to the middle key being **pushed up into the parent 2–3–4 node**. If b's parent is also red, a red–red violation arises and needs further handling via rotation/recoloring.
 
-Đó là lý do **color flip** thường được liên hệ với split 4-node. Chi tiết thời điểm split (top-down hay bottom-up) tùy thuật toán chèn cụ thể.
+That is why a **color flip** is often associated with splitting a 4-node. Exact timing of splits (top-down vs. bottom-up) depends on the specific insertion algorithm.
 
-### Trường hợp chèn tạo đỏ–đỏ và uncle đen
+### Insertion Creating Red–Red with a Black Uncle
 
-Giả sử một nút mới đỏ được thêm dưới một nút cha đỏ, trong khi chú của nó đen. Hai liên kết đỏ liên tiếp không thể được gộp trực tiếp theo dạng 2–3–4 chuẩn. Một hoặc hai phép xoay cùng đổi màu đưa ba khóa về dạng một 4-node hợp lệ hoặc một cấu hình tương đương mà không đổi thứ tự inorder.
+Suppose a new red node is added under a red parent while its uncle is black. Two consecutive red links cannot be merged directly in standard 2–3–4 form. One or two rotations combined with recoloring arrange the three keys into a valid 4-node or an equivalent configuration without changing inorder order.
 
 ~~~text
-LL trước sửa:            Sau xoay phải + đổi màu:
+LL before fix:           After right rotation + recolor:
 
        30(B)                       20(B)
        /                           /   \
@@ -435,41 +435,41 @@ LL trước sửa:            Sau xoay phải + đổi màu:
    10(R)
 ~~~
 
-Sau sửa, 10, 20, 30 nằm trong cùng một nút 4-node được mã hóa bằng 20 đen và hai con đỏ. Trường hợp RR là đối xứng; LR/RL cần xoay kép.
+After fixing, 10, 20, 30 sit in the same 4-node encoded as black 20 with two red children. RR is symmetric; LR/RL need double rotations.
 
-**Không phải mọi lần chèn đều split ngay tại chỗ.** Tùy thuật toán RB, một số trường hợp dùng color flip, một số dùng rotation/recolor. Mối liên hệ 2–3–4 giúp hiểu ý nghĩa của chúng, nhưng khi triển khai phải theo đúng quy tắc của biến thể đã chọn.
+**Not every insertion splits immediately on the spot.** Depending on the RB algorithm, some cases use color flips and some use rotation/recoloring. The 2–3–4 correspondence helps explain their meaning, though when implementing you must follow the exact rules of your chosen variant.
 
-## 9. Xóa: thiếu một khóa tương ứng underflow hoặc double-black
+## 9. Deletion: Missing a Key Corresponds to Underflow or Double-Black
 
-Xóa trong cây 2–3–4 có trực giác:
+Deletion in a 2–3–4 tree has the intuition:
 
-- Nếu nút chứa nhiều hơn một khóa, có thể xóa một khóa mà nút vẫn hợp lệ.
-- Nếu phải xóa khóa duy nhất khỏi một 2-node lá, nút sẽ thiếu khóa (*underflow*).
-- Có thể **mượn/redistribute** một khóa từ anh em có dư khóa, qua khóa phân cách ở cha.
-- Nếu anh em cũng chỉ là 2-node, có thể **gộp** khóa phân cách của cha với hai nút thành một nút lớn hơn; việc thiếu khóa có thể lan lên cha.
+- If a node holds more than one key, one key can be removed and the node remains valid.
+- If the sole key of a 2-node leaf must be deleted, the node lacks keys (*underflow*).
+- It can **borrow/redistribute** a key from a sibling with spare keys, via the separator key in the parent.
+- If the sibling is also only a 2-node, the parent's separator key and both nodes can **merge** into a larger node; the key deficit can propagate up to the parent.
 
-Trong cây đỏ–đen, xóa một nút đen có thể làm một đường đi mất một nút đen so với đường khác. Ta mô tả trực giác đó bằng **double-black/black-height deficit** trong một số cách trình bày thuật toán.
+In a red–black tree, deleting a black node can cause one path to lose a black node relative to another. Some algorithm presentations describe that intuition as a **double-black / black-height deficit**.
 
-### Liên hệ khái niệm
+### Conceptual Correspondence
 
-| Cây 2–3–4 | Cây đỏ–đen | Ý nghĩa |
+| 2–3–4 Tree | Red–Black Tree | Meaning |
 |---|---|---|
-| Xóa khỏi 3-node/4-node nhưng nút còn khóa | Xóa và tái cấu trúc cục bộ | Có thể không gây thiếu tầng đen |
-| Mượn khóa từ anh em | Xoay và đổi màu | Chuyển khóa qua cha để khôi phục phân bố |
-| Gộp hai nút cùng khóa phân cách ở cha | Đổi màu/điều chỉnh black-height | Hấp thụ thiếu hụt vào một nút lớn hơn |
-| Underflow lan lên cha | Double-black lan lên tổ tiên | Cần tiếp tục sửa ở mức trên |
+| Delete from 3-node/4-node leaving keys | Delete and local relink | May cause no black-level deficit |
+| Borrow key from sibling | Rotate and recolor | Shifts key via parent to restore distribution |
+| Merge two nodes with parent separator | Recolor / adjust black-height | Absorbs deficit into a larger node |
+| Underflow propagates to parent | Double-black propagates to ancestor | Further repair needed at higher level |
 
-Bảng này mô tả **tương ứng về cấu trúc**, không phải ánh xạ một-một giữa từng dòng code của mọi thuật toán xóa. Các biến thể Red–Black có quy trình fix-up khác nhau; một số không dùng tên double-black nhưng xử lý cùng loại thiếu hụt black-height.
+This table describes **structural correspondence**, not a line-by-line mapping of every deletion algorithm. Red–Black variants differ in fixup procedures; some do not use the name double-black yet address the same black-height deficit.
 
-### Ví dụ trực giác mượn khóa
+### Borrowing Intuition Example
 
-Giả sử nút cha phân cách hai nút anh em; nút bên trái có 1 khóa, nút bên phải có 2 khóa. Khi nút trái bị thiếu, nó có thể nhận khóa phân cách từ cha, còn khóa nhỏ nhất/lớn nhất thích hợp của anh em chuyển lên cha. Cấu trúc sau đó vẫn thỏa thứ tự và mỗi nút có số khóa hợp lệ.
+Suppose a parent separates two sibling nodes; the left node has 1 key and the right node has 2 keys. When the left node runs short, it can take the separator key from the parent while the appropriate smallest/largest key from the sibling moves up to the parent. The resulting structure keeps valid order and valid key counts per node.
 
-Trong RB, một phép xoay thay đổi ai là cha và con; đổi màu bảo toàn số đen trên các đường. Nhìn theo cây 2–3–4, đó là **mượn/redistribute**.
+In RB, a rotation changes who is parent and child; recoloring preserves black counts along paths. Viewed through a 2–3–4 tree, that is **borrowing/redistribution**.
 
-## 10. Một cây 2–3–4 và RB tương ứng
+## 10. A 2–3–4 Tree and Its Corresponding RB Tree
 
-Xét cây 2–3–4:
+Consider the 2–3–4 tree:
 
 ~~~text
                     [40 | 70]
@@ -477,7 +477,7 @@ Xét cây 2–3–4:
                [20]   [50 | 60] [80]
 ~~~
 
-Một mã hóa RB hợp lệ có thể là:
+One valid RB encoding can be:
 
 ~~~text
                        70(B)
@@ -489,22 +489,22 @@ Một mã hóa RB hợp lệ có thể là:
                     50(R)
 ~~~
 
-Giải thích:
+Explanation:
 
-- Gốc [40 | 70] là 70 đen và 40 đỏ trái.
-- Cây con giữa [50 | 60] là 60 đen với 50 đỏ trái.
-- Cây con trái [20] là nút đen 20.
-- Cây con phải [80] là nút đen 80.
+- Root [40 | 70] is black 70 with left red 40.
+- Middle subtree [50 | 60] is black 60 with left red 50.
+- Left subtree [20] is black node 20.
+- Right subtree [80] is black node 80.
 
-Kiểm tra black-height:
+Verify black-height:
 
-- Đường qua 20: 70(B), 40(R), 20(B), NIL(B).
-- Đường qua 50: 70(B), 40(R), 60(B), 50(R), NIL(B).
-- Đường qua 80: 70(B), 80(B), NIL(B).
+- Path through 20: 70(B), 40(R), 20(B), NIL(B).
+- Path through 50: 70(B), 40(R), 60(B), 50(R), NIL(B).
+- Path through 80: 70(B), 80(B), NIL(B).
 
-Các đường có vẻ khác số nút, nhưng đều có 2 nút đen nội bộ (không tính NIL), hoặc 3 nút đen nếu tính NIL. Hợp lệ.
+Paths appear to have different total node counts, yet all contain 2 internal black nodes (excluding NIL), or 3 black nodes if counting NIL. Valid.
 
-### Sơ đồ gộp
+### Merge Diagram
 
 ~~~text
 RB:                              2–3–4:
@@ -518,133 +518,133 @@ RB:                              2–3–4:
      50(R)
 ~~~
 
-Nút đỏ 40 được gộp với 70 thành [40,70]; nút đỏ 50 được gộp với 60 thành [50,60]. Số tầng đen tương ứng với số tầng của cây 2–3–4.
+Red node 40 merges with 70 into [40,70]; red node 50 merges with 60 into [50,60]. The number of black levels matches the number of levels in the 2–3–4 tree.
 
-## 11. Chiều cao và độ phức tạp của hai cấu trúc
+## 11. Height and Complexity of Both Structures
 
-Cả cây 2–3–4 và cây đỏ–đen đều có chiều cao O(log n):
+Both 2–3–4 trees and red–black trees have O(log n) height:
 
-- Cây 2–3–4: mỗi nút trong có ít nhất 2 con và các lá cùng độ sâu.
-- Cây đỏ–đen: black-height bằng nhau, không có hai nút đỏ liên tiếp; đường đi dài nhất không quá khoảng hai lần số tầng đen.
+- 2–3–4 tree: every internal node has at least 2 children and all leaves lie at the same depth.
+- Red–black tree: equal black-height and no two consecutive red nodes; the longest path is at most roughly twice the number of black levels.
 
-Vì một nút 2–3–4 có tối đa 3 khóa và 4 con, tìm trong một nút tốn số phép so sánh bị chặn bởi hằng số (nếu dùng tuyến tính trên tối đa ba khóa). Số nút nhiều nhánh trên đường đi là O(log n).
+Because a 2–3–4 node holds at most 3 keys and 4 children, searching within a node takes a constant-bounded number of comparisons (if scanning linearly across at most three keys). The number of multi-way nodes along a path is O(log n).
 
-Trong RB, mỗi nút có tối đa hai con; tìm kiếm đi qua O(log n) nút nhị phân. Một đường có thể có thêm nút đỏ nằm trong cùng nút nhiều khóa, nhưng tổng chiều cao vẫn O(log n).
+In RB, each node has at most two children; search traverses O(log n) binary nodes. A path may include extra red nodes residing inside the same multi-key node, yet total height stays O(log n).
 
-| Thao tác | Cây 2–3–4 | Cây đỏ–đen |
+| Operation | 2–3–4 Tree | Red–Black Tree |
 |---|---:|---:|
 | Search | O(log n) | O(log n) |
 | Insert | O(log n) | O(log n) |
 | Delete | O(log n) | O(log n) |
-| Duyệt inorder | Θ(n) | Θ(n) |
-| Metadata chính | Số khóa trong nút, số con | Màu đỏ/đen, liên kết nhị phân |
-| Tái cấu trúc | Split, borrow, merge | Rotation, recolor, fix-up |
+| Inorder traversal | Θ(n) | Θ(n) |
+| Main metadata | Key count in node, child count | Red/black color, binary links |
+| Restructuring | Split, borrow, merge | Rotation, recolor, fixup |
 
-Các cận trên giả định phép so sánh khóa O(1), các thao tác trong nút nhiều khóa có số lượng khóa bị chặn (tối đa 3 trong 2–3–4), và cập nhật cấu trúc tuân thủ thuật toán chuẩn.
+These upper bounds assume O(1) key comparisons, bounded key counts per multi-way node (at most 3 in 2–3–4), and structural updates following standard algorithms.
 
-### Khi nào dùng cách biểu diễn nào?
+### When to Use Which Representation?
 
-- **Cây đỏ–đen:** tiện cho cài đặt ordered map/set trong bộ nhớ, vì nút nhị phân có cấu trúc đơn giản và thao tác xoay/đổi màu cục bộ.
-- **Cây 2–3–4:** hữu ích để giải thích cách một cây nhiều khóa giữ tất cả lá cùng mức; cũng là cầu nối tư duy tới B-tree.
-- **B-tree/B+ tree:** thường phù hợp hơn khi dữ liệu được lưu theo trang/block vì fanout lớn làm giảm số lần truy cập I/O.
+- **Red–black tree:** convenient for in-memory ordered map/set implementations, as binary nodes have uniform structure and local rotation/recolor operations.
+- **2–3–4 tree:** useful for explaining how a multi-key tree keeps all leaves at the same level; also a conceptual bridge to B-trees.
+- **B-tree/B+ tree:** usually better suited when data is stored in pages/blocks because high fanout reduces I/O accesses.
 
-Không nên kết luận RB và 2–3–4 có layout bộ nhớ hoặc hiệu năng giống nhau. Chúng có **cùng thứ tự và quan hệ tầng tương ứng**, nhưng số đối tượng nút, con trỏ, metadata và chi phí cache khác nhau.
+Do not conclude RB and 2–3–4 have identical memory layouts or performance. They share **the same ordering and corresponding level structure**, yet differ in node object counts, pointers, metadata, and cache costs.
 
-## 12. Red–Black chuẩn và Left-Leaning Red–Black Tree
+## 12. Standard Red–Black vs. Left-Leaning Red–Black Trees
 
-Cây đỏ–đen chuẩn cho phép liên kết đỏ bên trái hoặc bên phải, miễn mọi bất biến màu và black-height được giữ.
+Standard red–black trees allow red links on the left or right, provided all color and black-height invariants hold.
 
-**Left-Leaning Red–Black Tree (LLRB)** thêm quy tắc định hướng: liên kết đỏ thường phải nghiêng trái. Biến thể này giúp biểu diễn 3-node theo một hình dạng chuẩn và có mã chèn/xóa gọn hơn.
+A **Left-Leaning Red–Black Tree (LLRB)** adds an orientation rule: red links must normally lean left. This variant represents 3-nodes in a canonical shape and produces shorter insert/delete code.
 
-- Một LLRB kiểu **2–3 tree** thường không cho một nút đen có hai con đỏ đồng thời; nó không biểu diễn 4-node theo cách trực tiếp đó.
-- Một biến thể LLRB kiểu **2–3–4 tree** có thể cho phép hai liên kết đỏ để biểu diễn 4-node.
-- Không phải mọi implementation LLRB đều có cùng hợp đồng; phải biết biến thể cụ thể.
+- A **2–3 tree**-style LLRB usually disallows a black node from having two red children simultaneously; it does not represent 4-nodes directly that way.
+- A **2–3–4 tree**-style LLRB variant may permit two red links to represent 4-nodes.
+- Not every LLRB implementation shares the exact same contract; you must know the specific variant.
 
-Khi học quan hệ Red–Black ↔ 2–3–4, ta đang nói về **cây đỏ–đen chuẩn với các bất biến cơ bản**. Nếu một implementation thêm điều kiện đỏ luôn nghiêng trái, tập hình dạng RB được phép đã bị giới hạn.
+When studying the Red–Black ↔ 2–3–4 correspondence, we are referring to **standard red–black trees with the basic invariants**. If an implementation adds the constraint that red always leans left, the set of permitted RB shapes has been restricted.
 
-## 13. Kiểm tra bất biến: nên kiểm tra gì?
+## 13. Checking Invariants: What Should Be Verified?
 
-Một validator cho cây đỏ–đen cần ít nhất:
+A validator for a red–black tree needs at least:
 
-1. BST ordering trên toàn bộ cây.
-2. Gốc đen.
-3. Không có hai nút đỏ liên tiếp.
-4. Black-height hai nhánh bằng nhau tại mọi nút.
-5. NIL được tính đen theo quy ước.
-6. Không có chu trình hoặc nút được chia sẻ sai trong cấu trúc liên kết.
+1. BST ordering across the entire tree.
+2. Black root.
+3. No two consecutive red nodes.
+4. Equal black-height on both branches at every node.
+5. NIL counted as black per convention.
+6. No cycles or improperly shared nodes in the link structure.
 
-Một validator cho cây 2–3–4 cần:
+A validator for a 2–3–4 tree needs:
 
-1. Mỗi nút có 1–3 khóa tăng dần.
-2. Nút trong có số cây con bằng số khóa + 1.
-3. Miền khóa của các cây con nằm đúng giữa các khóa phân cách.
-4. Tất cả lá cùng độ sâu.
+1. Each node has 1–3 keys in ascending order.
+2. Internal nodes have child count equal to key count + 1.
+3. Key ranges of subtrees fit strictly between separator keys.
+4. All leaves lie at the same depth.
 
-Khi hai validator cùng kiểm tra các cây tương ứng, có thể xác nhận phép ánh xạ giữ thứ tự và số tầng. **Chỉ kiểm tra màu đỏ–đen mà không kiểm tra BST ordering chưa đủ**: cây có thể thỏa màu nhưng khóa nằm sai miền.
+When both validators check corresponding trees, they confirm that the mapping preserves ordering and level counts. **Checking only red–black colors without checking BST ordering is insufficient**: a tree can satisfy color rules while keys sit in wrong ranges.
 
-## 14. Những ngộ nhận thường gặp
+## 14. Common Misconceptions
 
-1. **Nút đỏ là một tầng riêng trong cây 2–3–4.** Sai: nút đỏ được gộp vào nút đen cha.
-2. **Mỗi nút đen luôn là 2-node.** Sai: có thể là 2-, 3- hoặc 4-node tùy số con đỏ.
-3. **Một nút đen chỉ có thể có một con đỏ.** Sai: hai con đỏ biểu diễn 4-node.
-4. **Black-height là chiều cao nhị phân thông thường.** Không: nó đếm nút đen theo quy ước, bỏ qua nút đỏ.
-5. **Red–Black yêu cầu hai nhánh ở mỗi nút cao bằng nhau.** Sai: chỉ yêu cầu black-height bằng nhau; chiều cao tổng có thể khác.
-6. **Color flip chỉ là đổi màu tùy ý.** Sai: nó tương ứng split một 4-node trong diễn giải 2–3–4.
-7. **Rotation làm đổi thứ tự khóa.** Xoay đúng giữ inorder và bất biến BST.
-8. **Xóa chỉ cần xóa nút rồi nối con.** Có thể gây thiếu black-height; cần fix-up tương ứng.
-9. **Double-black là một màu nút chuẩn.** Đây là cách mô tả trạng thái thiếu hụt trong một số thuật toán xóa, không phải màu hợp lệ lâu dài.
-10. **Mọi Red–Black tree đều là LLRB.** Sai: LLRB thêm điều kiện hướng liên kết đỏ.
-11. **Một LLRB luôn biểu diễn 2–3–4 theo cùng cách.** Phụ thuộc biến thể 2–3 hay 2–3–4.
-12. **2–3–4 và RB có bộ nhớ giống nhau.** Sai: một bên lưu nhiều khóa trong nút, bên kia mã hóa bằng nhiều nút nhị phân.
-13. **Cây đỏ–đen có chiều cao logarithmic chỉ nhờ gốc đen.** Sai: cần cả quy tắc không đỏ–đỏ và black-height.
-14. **Mọi đường từ gốc tới NIL có cùng số nút.** Không; chúng có cùng số nút đen, có thể khác số nút đỏ.
-15. **B-tree chính là cây đỏ–đen nhiều khóa.** Chúng có quan hệ về ý tưởng nhiều nhánh và cân bằng, nhưng B-tree có quy tắc occupancy/fanout riêng và không phải mã hóa RB một-một trong triển khai.
+1. **Red nodes form a separate level in the 2–3–4 tree.** False: red nodes are merged into their black parent.
+2. **Every black node is always a 2-node.** False: it can be a 2-, 3-, or 4-node depending on its red children.
+3. **A black node can have at most one red child.** False: two red children represent a 4-node.
+4. **Black-height is ordinary binary height.** No: it counts black nodes per convention, skipping red nodes.
+5. **Red–Black requires both branches at every node to have equal height.** False: it only requires equal black-height; total height can differ.
+6. **A color flip is just an arbitrary recoloring.** False: it corresponds to splitting a 4-node in the 2–3–4 interpretation.
+7. **Rotation changes key order.** Correct rotations preserve inorder and the BST invariant.
+8. **Deletion only removes the node and relinks children.** It can cause a black-height deficit; corresponding fixup is needed.
+9. **Double-black is a permanent node color.** It describes a deficit state in some deletion algorithms, not a valid resting color.
+10. **Every Red–Black tree is an LLRB.** False: LLRB adds a directional constraint on red links.
+11. **An LLRB always represents 2–3–4 the same way.** Depends on whether it is a 2–3 or 2–3–4 variant.
+12. **2–3–4 and RB have identical memory layout.** False: one stores multiple keys per node, while the other encodes them across binary nodes.
+13. **Red–black trees have logarithmic height solely because the root is black.** False: both the no-red–red rule and black-height are required.
+14. **All paths from root to NIL have the same total node count.** No; they have the same black-node count, while red-node counts can differ.
+15. **A B-tree is just a multi-key red–black tree.** They share multi-way and balancing ideas, but B-trees have their own occupancy/fanout rules and are not a one-to-one RB encoding in implementation.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-**Câu 1.** Một nút đen có hai con đỏ. Nó tương ứng với loại nút nào trong cây 2–3–4? Có bao nhiêu khóa và bao nhiêu cây con?
+**Question 1.** A black node has two red children. What node type in a 2–3–4 tree does it correspond to? How many keys and how many subtrees does it have?
 
-**Câu 2.** Nút 50 đen có con trái 30 đỏ, con phải không đỏ. Hãy viết khóa và ba cây con của nút 2–3–4 tương ứng.
+**Question 2.** Black node 50 has left red child 30 and a non-red right child. Write the keys and three subtrees of the corresponding 2–3–4 node.
 
-**Câu 3.** Nếu nút đỏ nằm bên phải nút đen 50 và có khóa 70, tại sao nút nhiều khóa phải là [50, 70], không phải [70, 50]?
+**Question 3.** If a red node lies to the right of black node 50 and has key 70, why must the multi-key node be [50, 70] rather than [70, 50]?
 
-**Câu 4.** Tại sao một nút đỏ không được có con đỏ khi muốn gộp red child vào black parent để tạo nút tối đa ba khóa?
+**Question 4.** Why cannot a red node have a red child if we want to merge red children into black parents to form nodes with at most three keys?
 
-**Câu 5.** Giải thích vì sao black-height bằng nhau tương ứng với mọi lá của cây 2–3–4 ở cùng độ sâu.
+**Question 5.** Explain why equal black-height corresponds to all leaves of a 2–3–4 tree sitting at the same depth.
 
-**Câu 6.** Một đường RB đi qua 4 nút đen và 3 nút đỏ trước NIL. Đường tương ứng trong cây 2–3–4 có bao nhiêu nút nhiều nhánh?
+**Question 6.** An RB path passes through 4 black nodes and 3 red nodes before NIL. How many multi-way nodes does the corresponding path in the 2–3–4 tree contain?
 
-**Câu 7.** Khi tách 4-node [a,b,c] trong cây 2–3–4, khóa nào được đẩy lên cha? Hình thức đổi màu RB tương ứng là gì?
+**Question 7.** When splitting a 4-node [a,b,c] in a 2–3–4 tree, which key is pushed up to the parent? What is the corresponding RB recoloring?
 
-**Câu 8.** Khi chèn tạo chuỗi đỏ–đỏ nhưng uncle đen, tại sao phải dùng rotation/recolor thay vì chỉ đổi màu hai nút đỏ thành đen?
+**Question 8.** When insertion creates a red–red chain with a black uncle, why must rotation/recoloring be used instead of simply coloring both red nodes black?
 
-**Câu 9.** Trong diễn giải 2–3–4, double-black khi xóa thể hiện vấn đề gì? Những thao tác nào có thể khôi phục bất biến?
+**Question 9.** In the 2–3–4 interpretation, what issue does double-black during deletion represent? Which operations can restore the invariant?
 
-**Câu 10.** Tại sao một cây đỏ–đen có thể có các đường từ gốc tới NIL khác số nút nhưng vẫn hợp lệ?
+**Question 10.** Why can a red–black tree have paths from root to NIL with different node counts and still be valid?
 
-**Câu 11.** Phân biệt Red–Black chuẩn và LLRB. Điều kiện bổ sung của LLRB ảnh hưởng cách biểu diễn 3-node ra sao?
+**Question 11.** Distinguish standard Red–Black from LLRB. How does LLRB's extra constraint affect how a 3-node is represented?
 
-**Câu 12.** Vì sao search, insert và delete của cả RB và 2–3–4 có cận O(log n), còn inorder traversal vẫn là Θ(n)?
+**Question 12.** Why do search, insert, and delete in both RB and 2–3–4 have an O(log n) bound, while inorder traversal remains Θ(n)?
 
-### Gợi ý đáp án
+### Answer Hints
 
-1. **4-node**, có 3 khóa (khóa của hai con đỏ và khóa nút đen) và 4 cây con.
-2. Nút [30, 50]; ba cây con theo thứ tự là 30.left, 30.right, 50.right.
-3. Các khóa trong nút nhiều khóa luôn được sắp tăng dần; 50 < 70 nên thứ tự là [50,70].
-4. Nếu con đỏ lại có con đỏ, gộp một tầng có thể tạo nhiều hơn ba khóa hoặc phá cấu trúc nút nhiều nhánh; quy tắc không đỏ–đỏ bảo đảm mỗi nút đen hấp thụ tối đa hai con đỏ.
-5. Mỗi nút đen tương ứng một tầng 2–3–4, nút đỏ bị hấp thụ ngang vào cha; mọi đường có cùng số nút đen nên có cùng số tầng nhiều nhánh.
-6. **4 nút 2–3–4** tương ứng với 4 nút đen; 3 nút đỏ được gộp vào các nút đen cha.
-7. Đẩy khóa giữa **b** lên cha, hai nút còn lại [a] và [c]. Trong RB, đổi màu nút đen giữa thành đỏ và hai con đỏ thành đen; nếu là gốc thì giữ/tô gốc đen.
-8. Rotation đưa ba khóa về thứ tự cấu trúc phù hợp của một 4-node, recolor khôi phục không đỏ–đỏ; chỉ đổi màu có thể không sửa được quan hệ cấu trúc/đường đi.
-9. Nó là thiếu hụt một nút đen trên một nhánh (underflow/black-height deficit). Có thể mượn khóa qua cha (rotation/recolor) hoặc gộp với anh em và khóa phân cách, rồi truyền thiếu hụt lên nếu cần.
-10. Vì red nodes có thể xuất hiện xen giữa các black nodes; bất biến yêu cầu cùng **số nút đen**, không phải cùng tổng số nút.
-11. Red–Black chuẩn cho liên kết đỏ hai phía. LLRB yêu cầu đỏ nghiêng trái, nên 3-node thường có dạng nút đen khóa lớn với con đỏ trái khóa nhỏ; các biến thể LLRB có quy tắc 2–3 hoặc 2–3–4 riêng.
-12. Mỗi thao tác điểm đi theo số tầng O(log n); inorder phải thăm tất cả n khóa nên Θ(n).
+1. **4-node**, with 3 keys (the keys of the two red children and the black node) and 4 subtrees.
+2. Node [30, 50]; the three subtrees in order are 30.left, 30.right, 50.right.
+3. Keys inside a multi-key node are always sorted ascending; 50 < 70 so the order is [50,70].
+4. If a red child could have a red child, merging one level could yield more than three keys or break multi-way node structure; the no-red–red rule ensures each black node absorbs at most two red children.
+5. Each black node corresponds to one 2–3–4 level, while red nodes are absorbed horizontally into their parent; every path has the same black-node count and hence the same number of multi-way levels.
+6. **4 2–3–4 nodes** corresponding to the 4 black nodes; the 3 red nodes merge into their black parents.
+7. Push middle key **b** up to parent, leaving [a] and [c]. In RB, recolor the middle black node red and its two red children black; if it is the root, keep/color the root black.
+8. Rotation arranges the three keys into the structural order of a 4-node, and recoloring restores no-red–red; merely flipping colors could fail to fix structural/path relationships.
+9. It represents a deficit of one black node on one branch (underflow/black-height deficit). One can borrow a key via the parent (rotation/recoloring) or merge with a sibling and separator key, propagating the deficit up if needed.
+10. Because red nodes can appear interspersed between black nodes; the invariant requires equal **black-node counts**, not equal total node counts.
+11. Standard Red–Black allows red links on either side. LLRB requires red links to lean left, so a 3-node usually takes the form of a black node holding the larger key with a left red child holding the smaller key; LLRB variants have specific 2–3 or 2–3–4 rules.
+12. Each point operation traverses O(log n) levels; inorder must visit all n keys so it is Θ(n).
 
-## Ghi nhớ
+## Takeaways
 
-Một cây đỏ–đen có thể được hiểu như **cây 2–3–4 được mã hóa nhị phân**: nút đen là khóa trung tâm, một hoặc hai con đỏ được gộp vào nó. Không có con đỏ là **2-node**, một con đỏ là **3-node**, hai con đỏ là **4-node**. Các nút đỏ không tạo thêm tầng nhiều nhánh.
+A red–black tree can be understood as a **binary-encoded 2–3–4 tree**: a black node serves as the central key, with one or two red children merged into it. No red children is a **2-node**, one red child is a **3-node**, and two red children is a **4-node**. Red nodes do not create extra multi-way levels.
 
-Bất biến **black-height bằng nhau** bảo đảm các đường từ gốc tới NIL có cùng số nút đen; sau khi gộp nút đỏ, điều đó trở thành bất biến **mọi lá 2–3–4 ở cùng độ sâu**. Quy tắc không có hai nút đỏ liên tiếp giới hạn mỗi nút đen chỉ hấp thụ tối đa hai khóa đỏ, nên mỗi nút nhiều nhánh có tối đa ba khóa.
+The **equal black-height** invariant guarantees that all paths from the root to NIL contain the same number of black nodes; after merging red nodes, this becomes the invariant that **all 2–3–4 leaves lie at the same depth**. The rule forbidding two consecutive red nodes limits each black node to absorbing at most two red keys, so every multi-way node has at most three keys.
 
-Trong diễn giải cập nhật, **color flip** gắn với split 4-node; **rotation và recolor** khôi phục cấu trúc sau chèn hoặc mượn khóa; thiếu black-height khi xóa tương ứng underflow cần borrow/merge. Hai biểu diễn có cùng thứ tự tìm kiếm và chiều cao O(log n), nhưng khác cách lưu khóa, liên kết và metadata. Hãy luôn phân biệt Red–Black chuẩn với các biến thể LLRB khi áp dụng quy tắc cụ thể.
+In interpreting updates, a **color flip** corresponds to splitting a 4-node; **rotation and recoloring** restore structure after insertion or borrowing keys; a black-height deficit on deletion corresponds to underflow requiring borrow/merge. Both representations share the same search order and O(log n) height, yet differ in how keys, links, and metadata are stored. Always distinguish standard Red–Black trees from LLRB variants when applying specific rules.

@@ -1,29 +1,29 @@
-# Chèn đầu, chèn sau nút và thêm cuối
+# Prepending, Inserting After a Node, and Appending
 
-> **Học phần:** COMPUTER_SCIENCE_DATA_STRUCTURES  
-> **Phạm vi:** Xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị. Học bất biến, thao tác và độ phức tạp về thời gian, bộ nhớ để lựa chọn cấu trúc phù hợp với từng bài toán.  
-> **Chương:** Danh sách liên kết
+> **Module:** COMPUTER_SCIENCE_DATA_STRUCTURES  
+> **Scope:** Building data structure foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs. Learn invariants, operations, and time/memory complexity to choose the right structure for each problem.  
+> **Chapter:** Linked Lists
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Diễn giải cấu trúc **danh sách liên kết đơn** và vai trò của **head**, **tail**, **next** và **size**.
-2. Thực hiện đúng ba phép toán: **chèn đầu** (prepend), **chèn sau một nút đã biết** (insert after), **thêm cuối** (append).
-3. Xử lý an toàn các trường hợp **danh sách rỗng**, **một nút**, **chèn sau nút cuối** và **chèn giữa hai nút**.
-4. Giữ các **bất biến biểu diễn** sau mỗi phép chèn, đặc biệt là không mất chuỗi liên kết và cập nhật đúng nút cuối.
-5. Phân biệt **chi phí chèn O(1) khi đã biết nút** với **chi phí O(n) để tìm nút**; so sánh đánh đổi với mảng động.
+1. Explain the structure of a **singly linked list** and the roles of **head**, **tail**, **next**, and **size**.
+2. Correctly perform three operations: **prepend**, **insert after a known node**, and **append**.
+3. Safely handle **empty lists**, **single-node lists**, **inserting after the last node**, and **inserting between two nodes**.
+4. Preserve **representation invariants** after each insertion, especially not losing the link chain and updating the last node properly.
+5. Distinguish the **O(1) insertion cost when the node is already known** from the **O(n) cost to find the node**; compare trade-offs with dynamic arrays.
 
-## 1. Từ dãy giá trị đến chuỗi nút
+## 1. From a Sequence of Values to a Chain of Nodes
 
-Giả sử hệ thống quản lý một danh sách tác vụ theo thứ tự. Ta cần thêm việc khẩn cấp vào **đầu**, chèn việc bổ sung **sau một tác vụ cụ thể**, hoặc ghi việc mới vào **cuối**.
+Suppose a system manages an ordered list of tasks. We need to add urgent tasks at the **front**, insert follow-up tasks **after a specific task**, or place new tasks at the **end**.
 
-Một **danh sách liên kết đơn (singly linked list)** lưu mỗi phần tử trong một **nút (node)** gồm:
+A **singly linked list** stores each element in a **node** containing:
 
-- **value:** Dữ liệu của phần tử.
-- **next:** Tham chiếu/con trỏ đến nút tiếp theo; bằng **None/null** nếu không có nút kế tiếp.
+- **value:** The element's data.
+- **next:** A reference/pointer to the next node; equals **None/null** if there is no subsequent node.
 
-Danh sách thường giữ thêm **head** trỏ đến nút đầu, **tail** trỏ đến nút cuối và, nếu muốn lấy độ dài O(1), một biến **size**.
+The list typically keeps **head** pointing to the first node, **tail** pointing to the last node, and, if O(1) length queries are desired, a **size** variable.
 
 ~~~text
 head                                        tail
@@ -31,29 +31,29 @@ head                                        tail
   v                                           v
 [ A | next ] ---> [ B | next ] ---> [ C | null ]
 
-Thứ tự logic: A, B, C
+Logical order: A, B, C
 size = 3
 ~~~
 
-**Các nút không bắt buộc nằm liền nhau trong bộ nhớ.** Thứ tự logic do các liên kết **next** xác định, không phải do địa chỉ bộ nhớ tăng dần như trong một mảng liên tiếp.
+**Nodes do not have to sit contiguously in memory.** The logical order is determined by **next** links, not by increasing memory addresses as in a contiguous array.
 
-Nếu chỉ giữ **head** mà không giữ **tail**, ta vẫn có thể duyệt đến cuối, nhưng muốn thêm cuối thường phải lần theo từng nút từ đầu. Việc giữ **tail** giúp thêm cuối nhanh hơn, đổi lấy một tham chiếu cần duy trì nhất quán.
+If only **head** is stored without **tail**, we can still traverse to the end, but appending usually requires walking node by node from the start. Keeping **tail** makes appending faster in exchange for one reference that must be kept consistent.
 
-## 2. Bất biến biểu diễn phải đúng trước và sau mỗi phép chèn
+## 2. Representation Invariants That Must Hold Before and After Every Insertion
 
-Đặt **n = size**. Với danh sách liên kết đơn tuyến tính có head và tail, ta chọn các bất biến:
+Let **n = size**. For a linear singly linked list with head and tail, we choose these invariants:
 
 1. **n ≥ 0**.
-2. **n = 0** khi và chỉ khi **head is None** và **tail is None**.
-3. **n > 0** thì head và tail đều trỏ đến nút thuộc danh sách.
-4. Bắt đầu từ head rồi đi theo next phải gặp **đúng n nút** trước khi đến None; không có chu trình.
-5. Với danh sách không rỗng, **tail** là nút cuối có thể tới được từ head và **tail.next is None**.
-6. Thứ tự các nút đang có không bị đảo hoặc bỏ mất khi thực hiện phép chèn; nút mới xuất hiện tại vị trí mà hợp đồng thao tác quy định.
+2. **n = 0** if and only if **head is None** and **tail is None**.
+3. If **n > 0**, both head and tail point to nodes belonging to the list.
+4. Starting from head and following next must visit **exactly n nodes** before reaching None; there are no cycles.
+5. For a non-empty list, **tail** is the last node reachable from head and **tail.next is None**.
+6. The order of existing nodes is neither reversed nor lost when inserting; the new node appears at the position specified by the operation's contract.
 
-Ba trạng thái biên cần nhớ:
+Three boundary states to remember:
 
 ~~~text
-RỖNG                       MỘT NÚT                   NHIỀU NÚT
+EMPTY                      SINGLE NODE               MULTIPLE NODES
 head = None                head ─┐                   head
 tail = None                tail ─┴> [ A | None ]       |
 size = 0                   size = 1                   v
@@ -62,15 +62,15 @@ size = 0                   size = 1                   v
                                                                  tail
 ~~~
 
-Trong trường hợp **một nút**, head và tail trỏ tới **cùng đối tượng nút**, không phải hai bản sao dữ liệu độc lập.
+In the **single-node** case, head and tail point to the **same node object**, not two independent copies of the data.
 
-## 3. Chèn đầu (prepend)
+## 3. Prepending (prepend)
 
-**Hợp đồng:** Cho giá trị x, tạo một nút chứa x ở **đầu danh sách**. Các nút cũ giữ nguyên thứ tự phía sau nút mới; size tăng 1.
+**Contract:** Given value x, create a node containing x at the **front of the list**. Existing nodes remain in order behind the new node; size increases by 1.
 
-### Danh sách đang có phần tử
+### Non-Empty List
 
-Ban đầu:
+Initially:
 
 ~~~text
 head -> [ A ] -> [ B ] -> [ C ] -> None
@@ -78,11 +78,11 @@ head -> [ A ] -> [ B ] -> [ C ] -> None
                                    tail
 ~~~
 
-Muốn chèn X vào đầu:
+To insert X at the front:
 
-1. Tạo **new_node** chứa X, đặt **new_node.next = head cũ**.
-2. Cập nhật **head = new_node**.
-3. Giữ nguyên tail vì nút cuối không đổi; tăng size.
+1. Create **new_node** containing X, setting **new_node.next = old head**.
+2. Update **head = new_node**.
+3. Keep tail unchanged since the last node has not changed; increment size.
 
 ~~~text
 new_node.next = old_head
@@ -91,14 +91,14 @@ new_node.next = old_head
 new_node [ X ] ---> [ A ] ---> [ B ] ---> [ C ] ---> None
           ^
           |
-        head mới                              tail vẫn là C
+        new head                              tail is still C
 ~~~
 
-Thứ tự sau phép chèn là **X, A, B, C**. Ta chỉ cần thay đổi một số tham chiếu, không phải dịch chuyển các nút A, B, C.
+The order after insertion is **X, A, B, C**. We only need to update a few references without shifting nodes A, B, and C.
 
-### Danh sách rỗng
+### Empty List
 
-Ban đầu **head = tail = None**. Khi chèn X:
+Initially **head = tail = None**. When inserting X:
 
 ~~~text
 head ----+
@@ -110,9 +110,9 @@ tail ----+
 size = 1
 ~~~
 
-Vì nút mới vừa là nút đầu vừa là nút cuối, phải cập nhật **cả head lẫn tail**. Nếu quên gán tail, phép **append** sau này có thể hỏng vì cấu trúc báo đang có nút đầu nhưng không có nút cuối.
+Since the new node is both the first and the last node, **both head and tail** must be updated. If you forget to assign tail, later **append** calls can break because the structure claims to have a first node without a last node.
 
-### Mã giả
+### Pseudocode
 
 ~~~text
 prepend(x):
@@ -125,76 +125,76 @@ prepend(x):
     return new
 ~~~
 
-**Độ phức tạp:** O(1) thời gian để thay đổi liên kết, O(1) bộ nhớ phụ cho **một nút mới**, theo mô hình cấp phát nút có chi phí hằng số. Tổng bộ nhớ của danh sách vẫn là O(n) với n nút.
+**Complexity:** O(1) time to update links, O(1) extra memory for **one new node**, under a constant-cost node allocation model. Total memory for the list remains O(n) for n nodes.
 
-## 4. Chèn sau một nút đã biết (insert after)
+## 4. Inserting After a Known Node (insert after)
 
-**Hợp đồng:** Cho tham chiếu **target** đến một nút **đang thuộc chính danh sách** và giá trị x, chèn một nút chứa x **ngay sau target**. Thứ tự của các nút cũ không đổi.
+**Contract:** Given a reference **target** to a node **currently belonging to this list** and a value x, insert a node containing x **immediately after target**. The order of existing nodes remains unchanged.
 
-Ví dụ:
+Example:
 
 ~~~text
-Trước:
+Before:
 head -> [ A ] -> [ B ] -> [ C ] -> None
                   ^                  ^
                 target              tail
 
-Sau khi insert_after(B, X):
+After insert_after(B, X):
 head -> [ A ] -> [ B ] -> [ X ] -> [ C ] -> None
                                            ^
                                           tail
 ~~~
 
-### Thứ tự cập nhật con trỏ là cốt lõi
+### Pointer Update Order Is Essential
 
-Giả sử target là B, **target.next** hiện trỏ đến C. Thực hiện theo trình tự:
+Suppose target is B, and **target.next** currently points to C. Follow this sequence:
 
-1. Tạo nút mới X.
-2. **new_node.next = target.next** — giữ được đường đi tới phần còn lại (C).
-3. **target.next = new_node** — gắn X ngay sau B.
-4. Nếu **target is tail**, gán **tail = new_node**; cuối cùng tăng size.
+1. Create new node X.
+2. **new_node.next = target.next** — preserves the path to the remainder (C).
+3. **target.next = new_node** — attaches X right after B.
+4. If **target is tail**, assign **tail = new_node**; finally increment size.
 
 ~~~text
-Trước:       B --------> C
+Before:     B --------> C
 
-Bước 1, 2:  B --------> C
+Steps 1, 2: B --------> C
              \       ^
               X -----+
           (X.next = C)
 
-Bước 3:     B ---> X ---> C
+Step 3:     B ---> X ---> C
 ~~~
 
-Nếu viết **target.next = new_node** trước rồi mới làm **new_node.next = target.next**, thì target.next đã là new_node; kết quả có thể thành **new_node.next = new_node**, tạo **chu trình tự trỏ**, đồng thời làm mất đường nối đến C nếu không lưu C vào biến tạm.
+If you write **target.next = new_node** first and then **new_node.next = target.next**, target.next is already new_node; the result becomes **new_node.next = new_node**, creating a **self-referencing cycle**, while losing the link to C unless C was saved in a temporary variable.
 
-Một thứ tự thay thế cũng đúng là **lưu old_next = target.next trước**, rồi thực hiện liên kết với old_next. Điều quan trọng không phải cú pháp cụ thể mà là **không đánh mất tham chiếu đến phần còn lại**.
+An equally valid alternative order is **saving old_next = target.next first**, then linking using old_next. What matters is not the specific syntax, but **never losing the reference to the rest of the list**.
 
-### Khi target là nút cuối
+### When target Is the Last Node
 
 ~~~text
-Trước: head -> [ A ] -> [ B ] -> None
+Before: head -> [ A ] -> [ B ] -> None
                          ^
                         tail
 
-Sau insert_after(B, X):
-       head -> [ A ] -> [ B ] -> [ X ] -> None
+After insert_after(B, X):
+        head -> [ A ] -> [ B ] -> [ X ] -> None
                                    ^
-                                  tail mới
+                                  new tail
 ~~~
 
-Nếu chỉ sửa **B.next** mà **không chuyển tail sang X**, danh sách vẫn có thể duyệt thấy X từ head, nhưng bất biến **tail.next is None** bị vi phạm và lần append tiếp theo có thể nối sai vị trí.
+If you only update **B.next** without **moving tail to X**, traversing from head may still see X, but the invariant **tail.next is None** is violated and subsequent appends will link at the wrong place.
 
-### Có chèn sau None khi danh sách rỗng không?
+### Can We Insert After None When the List Is Empty?
 
-Không có nút nào để chèn **sau**. Trong đặc tả này, **insert_after(None, x)** là thao tác **không hợp lệ** và báo lỗi, **không tự động** được hiểu thành prepend. Nếu muốn hỗ trợ riêng việc chèn tại vị trí đầu, hãy dùng **prepend** hoặc định nghĩa rõ API khác.
+There is no node to insert **after**. Under this specification, **insert_after(None, x)** is **invalid** and raises an error; it is **not automatically** treated as prepend. To explicitly insert at the front, use **prepend** or define a different API contract clearly.
 
-### Một tiền điều kiện thường bị bỏ qua
+### An Often-Overlooked Precondition
 
-**target phải thực sự thuộc danh sách hiện tại.** Nếu truyền một nút của danh sách khác, hoặc nút đã bị tách ra, phép gán next trên target có thể sửa nhầm danh sách, còn size/tail của danh sách được gọi trở nên không chính xác.
+**target must actually belong to the current list.** If you pass a node from another list, or a detached node, assigning next on target can mutate the wrong list while making size/tail on the called list inaccurate.
 
-Kiểm tra target thuộc danh sách bằng cách **duyệt từ head** thường tốn **O(n)**. Do đó, khi nói **insert_after O(1)**, ta ngầm giả định **đã có một tham chiếu hợp lệ đến nút đích** và API được phép tin vào tiền điều kiện đó. Chi phí tìm nút hoặc xác minh tư cách thành viên là việc riêng.
+Checking whether target belongs to the list by **traversing from head** normally costs **O(n)**. Therefore, when calling **insert_after O(1)**, we implicitly assume **a valid reference to the target node is already held** and the API is allowed to trust that precondition. Finding the node or verifying membership is a separate cost.
 
-### Mã giả
+### Pseudocode
 
 ~~~text
 insert_after(target, x):
@@ -208,44 +208,44 @@ insert_after(target, x):
     return new
 ~~~
 
-**Độ phức tạp:** O(1) để chèn **khi target đã biết**; O(n) nếu phải tìm target từ đầu dựa trên giá trị hoặc vị trí.
+**Complexity:** O(1) to insert **when target is already known**; O(n) if target must be found from the start by value or position.
 
-## 5. Thêm cuối (append) khi có tail
+## 5. Appending (append) When `tail` Is Present
 
-**Hợp đồng:** Thêm giá trị x vào sau phần tử cuối hiện có; x trở thành phần tử cuối mới. Size tăng 1.
+**Contract:** Add value x after the current last element; x becomes the new last element. Size increases by 1.
 
-### Danh sách không rỗng
+### Non-Empty List
 
 ~~~text
-Trước: head -> [ A ] -> [ B ] -> None
+Before: head -> [ A ] -> [ B ] -> None
                          ^
                         tail
 
-Sau append(X):
-       head -> [ A ] -> [ B ] -> [ X ] -> None
+After append(X):
+        head -> [ A ] -> [ B ] -> [ X ] -> None
                                    ^
-                                  tail mới
+                                  new tail
 ~~~
 
-Trình tự:
+Sequence:
 
-1. Tạo new_node với **new_node.next = None**.
-2. **tail.next = new_node** để nối vào cuối.
-3. **tail = new_node**; tăng size.
+1. Create new_node with **new_node.next = None**.
+2. **tail.next = new_node** to link at the end.
+3. **tail = new_node**; increment size.
 
-Nếu cập nhật **tail = new_node** trước rồi mới làm **tail.next = new_node**, ta đang sửa **next của nút mới**, không phải next của nút cuối cũ; có thể tạo chu trình tự trỏ và để nút mới không thể tới được từ head. Cần dùng **tham chiếu đến tail cũ** lúc nối.
+If you update **tail = new_node** first and then execute **tail.next = new_node**, you are modifying the **new node's next**, not the old last node's next; this can create a self-referencing cycle and leave the new node unreachable from head. You must use the **reference to the old tail** while linking.
 
-### Danh sách rỗng
+### Empty List
 
 ~~~text
-append(X) trên danh sách rỗng:
+append(X) on an empty list:
 head -> [ X | None ] <- tail
 size = 1
 ~~~
 
-Tương tự prepend trên danh sách rỗng, nút mới phải được gán cho **cả head và tail**.
+Just like prepend on an empty list, the new node must be assigned to **both head and tail**.
 
-### Mã giả
+### Pseudocode
 
 ~~~text
 append(x):
@@ -260,7 +260,7 @@ append(x):
     return new
 ~~~
 
-Với **tail**, append cần O(1) thời gian để nối một nút mới. **Không có tail**, để tìm nút cuối ta thường phải:
+With **tail**, append takes O(1) time to link a new node. **Without tail**, to find the last node we usually have to do:
 
 ~~~text
 current = head
@@ -269,11 +269,11 @@ while current.next != null:
 current.next = new
 ~~~
 
-Nếu n nút đã tồn tại, bước tìm cuối tốn **O(n)**. Vì vậy, lựa chọn có quản lý tail hay không ảnh hưởng trực tiếp tới độ phức tạp của append.
+If n nodes already exist, finding the end takes **O(n)**. Thus, choosing whether to maintain tail directly impacts the complexity of append.
 
-## 6. Ví dụ Python đầy đủ: ba phép chèn trong cùng một cấu trúc
+## 6. Complete Python Example: All Three Insertions in One Structure
 
-Ví dụ dưới đây cài **danh sách liên kết đơn có head, tail và bộ đếm**. Mỗi thao tác chèn trả về **tham chiếu nút mới** để có thể chèn tiếp sau đúng nút đó mà không phải tìm từ đầu.
+The example below implements a **singly linked list with head, tail, and a counter**. Each insertion operation returns a **reference to the new node** so subsequent insertions right after that node can avoid searching from the front.
 
 ~~~python
 class Node:
@@ -307,8 +307,8 @@ class SinglyLinkedList:
         if target is None:
             raise ValueError("target must be an existing node")
 
-        # Tiền điều kiện: target đang thuộc CHÍNH danh sách này.
-        # Để giữ O(1), phiên bản học tập không duyệt xác minh thành viên.
+        # Precondition: target belongs to THIS exact list.
+        # To keep O(1), this teaching version does not traverse to verify membership.
         new_node = Node(value, target.next)
         target.next = new_node
 
@@ -348,7 +348,7 @@ class SinglyLinkedList:
         return result
 ~~~
 
-### Dùng cùng một danh sách theo nhiều cách
+### Using the Same List in Multiple Ways
 
 ~~~python
 tasks = SinglyLinkedList()
@@ -360,7 +360,7 @@ second = tasks.append("B")      # A -> B
 tasks.prepend("START")          # START -> A -> B
 
 third = tasks.insert_after(second, "C")
-# START -> A -> B -> C; second là B (tail cũ).
+# START -> A -> B -> C; second is B (old tail).
 assert tasks.tail is third
 
 node_a = tasks.find_first("A")
@@ -373,13 +373,13 @@ assert tasks.tail.value == "C"
 assert tasks.tail.next is None
 ~~~
 
-Trong ví dụ này, **first**, **second**, **third** là các tham chiếu đến đối tượng nút. Chúng giúp phân biệt **định danh nút** với **giá trị nút**: hai nút hoàn toàn có thể cùng lưu giá trị "A" nhưng là hai nút khác nhau.
+In this example, **first**, **second**, and **third** are references to node objects. They help distinguish **node identity** from **node value**: two nodes can easily hold the same value "A" while being two distinct nodes.
 
-> **Giới hạn của ví dụ:** Thuộc tính **head**, **tail**, **next** và các tham chiếu Node được lộ ra để minh họa. Trong API sản xuất, nên cân nhắc đóng gói hoặc dùng handle/iterator có hợp đồng rõ ràng để tránh người gọi tự sửa liên kết và phá bất biến. **insert_after** ở đây kiểm tra target khác None nhưng **không** xác minh target thuộc đúng danh sách; đó là tiền điều kiện của người gọi.
+> **Limitation of the example:** The **head**, **tail**, **next** attributes and Node references are exposed for illustration. In a production API, consider encapsulating or using handles/iterators with clear contracts to prevent callers from manually altering links and breaking invariants. Here **insert_after** checks that target is not None but **does not** verify that target belongs to the right list; that is the caller's precondition.
 
-### Kiểm tra bất biến khi học và gỡ lỗi
+### Checking Invariants When Learning and Debugging
 
-Đoạn sau chỉ dùng để **kiểm tra**, không phải phần bắt buộc của mỗi thao tác chèn:
+The following snippet is only for **verification**, not a mandatory part of each insertion:
 
 ~~~python
 def assert_linked_list_valid(linked):
@@ -409,156 +409,156 @@ def assert_linked_list_valid(linked):
 assert_linked_list_valid(tasks)
 ~~~
 
-Việc duyệt để kiểm tra có chi phí **O(n)**, nhưng **không làm thay đổi** độ phức tạp O(1) của ba phép chèn khi chúng được thực hiện **không kèm bước kiểm tra này**. Với cấu trúc dữ liệu thực tế, phép xác minh toàn bộ bất biến thường được tách khỏi đường đi xử lý thường xuyên.
+Traversing to verify costs **O(n)**, yet it **does not change** the O(1) complexity of the three insertions when executed **without this check**. In practical data structures, full invariant verification is normally separated from the hot path.
 
-## 7. Theo dõi các trường hợp biên
+## 7. Tracking Edge Cases
 
-| Trạng thái trước | Thao tác | Head sau | Tail sau | Liên kết quan trọng |
+| State before | Operation | Head after | Tail after | Key links |
 | --- | --- | --- | --- | --- |
-| Rỗng | prepend(X) | X | X | X.next = None |
-| Rỗng | append(X) | X | X | X.next = None |
-| Chỉ A | prepend(X) | X | A | X.next = A |
-| Chỉ A | append(X) | A | X | A.next = X |
+| Empty | prepend(X) | X | X | X.next = None |
+| Empty | append(X) | X | X | X.next = None |
+| Only A | prepend(X) | X | A | X.next = A |
+| Only A | append(X) | A | X | A.next = X |
 | A → B → C | insert_after(B, X) | A | C | B.next = X, X.next = C |
 | A → B → C | insert_after(C, X) | A | X | C.next = X, X.next = None |
-| Rỗng | insert_after(None, X) | Không đổi | Không đổi | Báo lỗi theo hợp đồng |
+| Empty | insert_after(None, X) | Unchanged | Unchanged | Raises error per contract |
 
-Một số điều dễ nhầm:
+A few points easily confused:
 
-- **Chèn đầu khi danh sách rỗng** và **thêm cuối khi danh sách rỗng** dẫn đến cùng trạng thái một nút.
-- **Chèn sau tail** có hiệu quả về vị trí tương tự append; cả hai khiến nút mới trở thành tail.
-- **Chèn sau một nút giữa danh sách** không đổi head hoặc tail.
-- **Chèn đầu danh sách không rỗng** không đổi tail.
-- Với mọi phép chèn thành công, **size tăng đúng một**; một phép chèn không hợp lệ **không nên sửa danh sách**.
+- **Prepending to an empty list** and **appending to an empty list** lead to the same single-node state.
+- **Inserting after tail** has the same positional effect as append; both make the new node become tail.
+- **Inserting after a middle node** changes neither head nor tail.
+- **Prepending to a non-empty list** does not change tail.
+- For every successful insertion, **size increases by exactly one**; an invalid insertion **should not mutate the list**.
 
-## 8. Vì sao O(1) có điều kiện: “đã biết nút” khác “phải tìm nút”
+## 8. Why O(1) Is Conditional: "Node Known" vs. "Must Find Node"
 
-Giả sử danh sách có **n** nút và ta được yêu cầu “chèn X sau phần tử có giá trị 50”.
+Suppose a list has **n** nodes and we are asked to "insert X after the element with value 50."
 
-Hai bước khác nhau:
+Two distinct steps:
 
-1. **Tìm nút đầu tiên chứa 50:** Từ head, kiểm tra từng nút cho đến khi gặp. Trường hợp xấu nhất **O(n)**; có thể không tìm thấy.
-2. **Chèn X sau nút đã tìm được:** Chỉ cập nhật một vài liên kết, **O(1)**.
+1. **Find the first node containing 50:** Starting from head, inspect each node until found. Worst case **O(n)**; may not be found.
+2. **Insert X after the found node:** Only update a couple of links, **O(1)**.
 
-Vậy **tổng thời gian** của yêu cầu “tìm theo giá trị rồi chèn” trong trường hợp xấu nhất là **O(n)**.
+Thus, the **total time** for "search by value then insert" in the worst case is **O(n)**.
 
 ~~~python
-target = tasks.find_first("B")  # Có thể O(n)
+target = tasks.find_first("B")  # May be O(n)
 if target is not None:
-    tasks.insert_after(target, "after-B")  # O(1) khi target hợp lệ
+    tasks.insert_after(target, "after-B")  # O(1) when target is valid
 ~~~
 
-Nếu đã giữ sẵn tham chiếu đến đúng nút B (chẳng hạn **second** trong ví dụ trước), ta bỏ được bước tìm. Tuy nhiên, chương trình cần quản lý sao cho tham chiếu đó không trỏ đến một nút đã bị xóa hoặc chuyển sang danh sách khác.
+If you already hold a reference to the exact node B (such as **second** in the previous example), you skip the search step. However, the program must ensure that reference does not point to a node already deleted or moved to another list.
 
-### Trùng giá trị và tính đúng của nút đích
+### Duplicate Values and Target Node Identity
 
 ~~~text
 head -> [A] -> [B] -> [A] -> None
           ^             ^
-        nút A1         nút A2
+       node A1       node A2
 ~~~
 
-Lệnh “chèn sau giá trị A” là **mơ hồ** nếu đặc tả không nói chọn A đầu tiên, A cuối cùng hay một nút xác định theo danh tính. API **insert_after(node, x)** rõ ràng hơn: tham chiếu đến một **nút cụ thể**. Nếu API nhận giá trị, phải quy định cách chọn kết quả tìm kiếm.
+The command "insert after value A" is **ambiguous** if the specification does not say whether to choose the first A, the last A, or a node specified by identity. The **insert_after(node, x)** API is clearer: it references a **specific node**. If an API accepts a value, it must specify how search matches are chosen.
 
-### Chèn sau nút đã biết khác chèn vào vị trí chỉ số
+### Inserting After a Known Node vs. Inserting at an Index Position
 
-Muốn chèn sau **phần tử ở chỉ số i** trong một danh sách liên kết đơn mà chỉ có head, ta thường phải duyệt đến nút thứ i; chi phí **O(i + 1)**, trường hợp xấu nhất **O(n)**. Ngược lại, với mảng động, truy cập phần tử ở chỉ số i là O(1), nhưng **chèn giữa mảng** thường phải dịch chuyển phần tử phía sau nên tốn O(n).
+To insert after **the element at index i** in a singly linked list with only head, we usually must traverse to the i-th node; cost **O(i + 1)**, worst case **O(n)**. Conversely, with a dynamic array, accessing the element at index i is O(1), yet **inserting in the middle of the array** usually shifts trailing elements, costing O(n).
 
-Vì thế, kết luận “linked list chèn nhanh hơn mảng” chỉ đúng dưới những **giả định cụ thể về vị trí đã biết và công việc phải làm**.
+Therefore, the conclusion "linked lists insert faster than arrays" only holds under **specific assumptions about the known position and the work required**.
 
-## 9. So sánh chi phí các phép chèn
+## 9. Comparison of Insertion Costs
 
-Giả định **danh sách liên kết đơn có head, tail và size**, thao tác cấp phát một nút có chi phí hằng số trong mô hình thuật toán.
+Assume a **singly linked list with head, tail, and size**, and constant-cost node allocation in the algorithmic model.
 
-| Thao tác | Linked list có tail | Linked list chỉ có head | Mảng động thông thường |
+| Operation | Linked list with tail | Linked list with head only | Standard dynamic array |
 | --- | --- | --- | --- |
-| Chèn đầu | **O(1)** | **O(1)** | **O(n)** do dịch chuyển |
-| Chèn sau một **nút đã biết** | **O(1)** | **O(1)** | Không có nút liên kết; chèn sau **chỉ số đã biết** thường O(n) do dịch chuyển |
-| Thêm cuối | **O(1)** | **O(n)** nếu phải dò cuối | **O(1) trung bình phân bổ**; một lần mở rộng có thể O(n) |
-| Tìm nút theo giá trị | **O(n)** | **O(n)** | **O(n)** nếu tìm tuyến tính |
-| Lấy phần tử ở chỉ số i | **O(n)** trường hợp xấu nhất | **O(n)** | **O(1)** |
-| Bộ nhớ cho n phần tử | **O(n)**; mỗi nút có next và chi phí cấp phát | **O(n)** | **O(n)**; có thể dự trữ capacity lớn hơn size |
+| Prepend | **O(1)** | **O(1)** | **O(n)** due to shifting |
+| Insert after a **known node** | **O(1)** | **O(1)** | No linked nodes; insert after **known index** is usually O(n) due to shifting |
+| Append | **O(1)** | **O(n)** if scanning to end | **Amortized O(1)**; single resize can be O(n) |
+| Find node by value | **O(n)** | **O(n)** | **O(n)** via linear search |
+| Get element at index i | **O(n)** worst case | **O(n)** | **O(1)** |
+| Memory for n elements | **O(n)**; each node has next and allocation cost | **O(n)** | **O(n)**; may reserve capacity larger than size |
 
-**Thời gian thực tế** còn chịu ảnh hưởng từ cấp phát nhiều nút, tính cục bộ bộ nhớ (cache locality), chi phí con trỏ và cách biểu diễn payload. Mảng liên tiếp thường có lợi thế khi truy cập ngẫu nhiên hoặc duyệt tuần tự; linked list có lợi khi cần **tái liên kết nút đã biết** mà không phải dịch chuyển cả dãy.
+**Actual runtime** is also affected by allocating many nodes, cache locality, pointer overhead, and payload representation. Contiguous arrays often have an edge in random access or sequential traversal; linked lists have an edge when needing to **relink known nodes** without shifting the whole sequence.
 
-### Chèn và bộ nhớ
+### Insertion and Memory
 
-Mỗi phép chèn trong linked list thường cần cấp phát **một nút mới**, gồm payload và ít nhất một tham chiếu **next**. Trên nền tảng có căn chỉnh và padding, kích thước thật của nút có thể lớn hơn tổng byte payload. Ngoài ra còn có chi phí do allocator hoặc runtime; vì thế, **O(1) bộ nhớ cho một phép chèn** không có nghĩa chi phí byte thực tế nhỏ như một phần tử mảng.
+Each insertion in a linked list normally needs to allocate **one new node**, consisting of the payload and at least one **next** reference. On platforms with alignment and padding, the actual node size can exceed the sum of payload bytes. There is also allocator or runtime overhead; therefore, **O(1) memory for one insertion** does not mean the actual byte cost is as small as an array element.
 
-## 10. Các lỗi thường gặp khi thay đổi liên kết
+## 10. Common Bugs When Modifying Links
 
-### Lỗi 1 — Nối mất phần phía sau
+### Bug 1 — Dropping the Trailing Portion
 
 ~~~python
-# Sai: target.next cũ bị thay trước khi được giữ lại.
+# Wrong: old target.next is overwritten before being saved.
 target.next = new_node
-new_node.next = target.next  # Lúc này là chính new_node!
+new_node.next = target.next  # Now points to new_node itself!
 ~~~
 
-**Hậu quả:** Tạo chu trình tự trỏ ở nút mới, các nút phía sau có thể không còn đến được từ head.
+**Consequence:** Creates a self-loop at the new node; subsequent nodes may become unreachable from head.
 
-**Đúng:**
+**Correct:**
 
 ~~~python
 new_node.next = target.next
 target.next = new_node
 ~~~
 
-### Lỗi 2 — Quên cập nhật tail
+### Bug 2 — Forgetting to Update tail
 
-Nếu target là tail và ta thêm sau target nhưng không làm **tail = new_node**, thì **tail** vẫn chỉ nút không còn cuối. Việc duyệt từ head và giá trị trả về có thể tạm đúng, nhưng bất biến đã sai; append sau đó thường dẫn đến lỗi.
+If target is tail and we insert after target without executing **tail = new_node**, then **tail** still points to a node that is no longer the end. Traversal from head and return values might appear fine temporarily, yet the invariant is broken; subsequent appends usually lead to bugs.
 
-**Cách sửa:** Trong insert_after, sau khi nối, kiểm tra **if self.tail is target** và chuyển tail.
+**Fix:** In insert_after, after linking, check **if self.tail is target** and update tail.
 
-### Lỗi 3 — Chỉ cập nhật head khi chèn vào danh sách rỗng
+### Bug 3 — Updating Only head When Inserting Into an Empty List
 
 ~~~text
-Sau prepend(X) sai:
+After buggy prepend(X):
 head -> X -> None
 tail = None
 ~~~
 
-**Cách sửa:** Khi danh sách ban đầu rỗng, gán **head = tail = new_node**.
+**Fix:** When the list is initially empty, assign **head = tail = new_node**.
 
-### Lỗi 4 — Chuyển tail quá sớm khi append
+### Bug 4 — Advancing tail Too Early During append
 
 ~~~python
-# Sai với danh sách không rỗng:
+# Wrong for a non-empty list:
 self.tail = new_node
-self.tail.next = new_node  # Tự trỏ, không nối vào tail cũ.
+self.tail.next = new_node  # Self-pointing, not linked to old tail.
 ~~~
 
-**Đúng:** Dùng tail cũ để nối **self.tail.next = new_node**, sau đó mới **self.tail = new_node**.
+**Correct:** Use the old tail to link **self.tail.next = new_node**, and only then **self.tail = new_node**.
 
-### Lỗi 5 — Quên tăng size
+### Bug 5 — Forgetting to Increment size
 
-Linked list không nhất thiết tự biết số lượng nút nếu chỉ có head và next. Nếu có biến **size**, mọi phép chèn thành công phải tăng **đúng một lần**, kể cả ở danh sách rỗng và khi chèn sau tail.
+A linked list does not automatically know its node count if it only has head and next. If a **size** variable exists, every successful insertion must increment it **exactly once**, including on empty lists and after tail.
 
-### Lỗi 6 — Dùng nút của danh sách khác
+### Bug 6 — Using a Node from Another List
 
-Nếu một nút từ list A được đưa vào **list B.insert_after**, phiên bản tin vào tiền điều kiện có thể gắn nút mới vào A nhưng lại tăng **size của B**. Đây là lý do một API công khai có thể cần **handle thuộc về đúng container**, hoặc xác minh thành viên trước khi chèn (đổi chi phí thời gian).
+If a node from list A is passed into **list B.insert_after**, a version trusting preconditions may attach the new node into A while incrementing **B's size**. This is why a public API may need **handles tied to the right container**, or membership verification before inserting (trading off time cost).
 
-### Lỗi 7 — Nhầm chèn sau nút với chèn trước nút
+### Bug 7 — Confusing Insert After a Node with Insert Before a Node
 
-Trong linked list **đơn**, nếu chỉ có tham chiếu đến nút B mà không có tham chiếu đến nút trước B, việc chèn **trước B** nói chung không giống với chèn **sau B**. Muốn nối A → X → B, cần sửa **A.next**, nên thường phải có nút trước hoặc tìm nó từ head.
+In a **singly** linked list, if you only hold a reference to node B without a reference to the node before B, inserting **before B** is generally not the same as inserting **after B**. To link A → X → B, you must modify **A.next**, so you usually need the predecessor or must find it from head.
 
-## 11. Chứng minh ngắn rằng ba phép chèn giữ bất biến
+## 11. Short Proof That All Three Insertions Preserve Invariants
 
-Giả sử trước thao tác danh sách đang hợp lệ, có n nút và không có chu trình.
+Assume prior to the operation the list is valid, has n nodes, and has no cycles.
 
-**Prepend:** Nút mới trỏ tới head cũ. Do nút mới chưa thuộc chuỗi cũ, thêm nó ở đầu không tạo chu trình; từ head mới đi qua n + 1 nút rồi tới None. Nếu danh sách rỗng, cả head và tail trở thành nút mới. Nếu không rỗng, tail cũ vẫn là nút cuối.
+**Prepend:** The new node points to the old head. Since the new node was not part of the old chain, adding it at the front introduces no cycles; starting from the new head traverses n + 1 nodes then reaches None. If the list was empty, both head and tail become the new node. If non-empty, the old tail remains the last node.
 
-**Insert after:** Nút mới trước hết trỏ tới nút kế tiếp của target, rồi target trỏ tới nút mới. Nút mới được chèn đúng một lần vào đường đi head → ... → tail. Nếu target là tail, tail đổi sang nút mới; ngược lại tail không đổi. Với điều kiện target thuộc danh sách và nút mới chưa được liên kết trước, chuỗi mới có n + 1 nút và không có chu trình.
+**Insert after:** The new node first points to target's successor, and then target points to the new node. The new node is spliced exactly once onto the path head → ... → tail. If target was tail, tail updates to the new node; otherwise tail does not change. Given that target belongs to the list and the new node was not previously linked, the new chain has n + 1 nodes and no cycles.
 
-**Append:** Nếu danh sách rỗng, nút mới là cả head và tail. Nếu không rỗng, tail cũ trỏ tới nút mới, nút mới trỏ None, tail đổi sang nút mới. Mọi nút cũ vẫn đi được từ head theo thứ tự trước đó; tổng số nút là n + 1.
+**Append:** If the list is empty, the new node becomes both head and tail. If non-empty, the old tail points to the new node, the new node points to None, and tail updates to the new node. All old nodes remain reachable from head in their previous order; total node count is n + 1.
 
-Trong cả ba trường hợp, tăng size từ n lên **n + 1** khớp với số nút thực tế. Vì những phép chèn này **không duyệt danh sách** nếu đã có head/tail/target thích hợp, việc thay đổi liên kết là O(1).
+In all three cases, incrementing size from n to **n + 1** matches the actual number of nodes. Because these insertions **do not traverse the list** once appropriate head/tail/target references are available, updating links is O(1).
 
-## 12. Mở rộng: danh sách liên kết đôi và nút giả
+## 12. Extensions: Doubly Linked Lists and Dummy Nodes
 
-### 12.1. Nếu nút có cả prev và next
+### 12.1. When Nodes Have Both `prev` and `next`
 
-**Danh sách liên kết đôi (doubly linked list)** giữ cả liên kết tới nút trước và nút sau:
+A **doubly linked list** maintains links to both the previous node and the next node:
 
 ~~~text
 None <- [ A ] <-> [ B ] <-> [ C ] -> None
@@ -566,7 +566,7 @@ None <- [ A ] <-> [ B ] <-> [ C ] -> None
          head                 tail
 ~~~
 
-Chèn X sau B phải cập nhật **hai hướng**, không chỉ next:
+Inserting X after B must update **both directions**, not just next:
 
 ~~~text
 old_next = B.next
@@ -579,60 +579,60 @@ else:
     tail = X
 ~~~
 
-Tương tự, chèn đầu phải sửa **head cũ.prev** nếu head cũ tồn tại. Độ phức tạp vẫn O(1) khi biết nút đích, nhưng có thêm con trỏ prev, thao tác cập nhật và bất biến hai chiều (**a.next.prev is a** ở những liên kết tương ứng).
+Similarly, prepending must update **old head.prev** if an old head exists. Complexity remains O(1) when the target node is known, though with an extra prev pointer, more updates, and bidirectional invariants (**a.next.prev is a** across corresponding links).
 
-### 12.2. Nút giả (sentinel/dummy head)
+### 12.2. Dummy / Sentinel Head Node
 
-Một số cấu trúc dùng **nút giả ở đầu** để giảm số nhánh xử lý danh sách rỗng. Nút giả **không phải phần tử dữ liệu**, vì vậy size phải đếm riêng các nút thật.
+Some implementations use a **dummy node at the front** to reduce empty-list branches. The dummy node is **not a data element**, so size must count only real nodes.
 
 ~~~text
 dummy -> [ A ] -> [ B ] -> None
            ^              ^
-       nút dữ liệu đầu   tail thật
+     first data node   real tail
 ~~~
 
-Với sentinel, thao tác chèn sau dummy tương đương chèn vào đầu dãy dữ liệu. Tuy nhiên, nếu có tail, vẫn phải xử lý đúng trường hợp không có phần tử thật. Bài này dùng phiên bản **không có nút giả** để làm rõ chuyển trạng thái head/tail.
+With a sentinel, inserting after dummy is equivalent to inserting at the start of the data sequence. However, if tail exists, the case with zero real elements must still be handled properly. This lesson uses the **sentinel-free** version to highlight head/tail state transitions.
 
-### 12.3. Danh sách vòng là một đặc tả khác
+### 12.3. Circular Lists Have a Different Specification
 
-Trong **danh sách liên kết vòng**, nút cuối có thể trỏ về head thay vì None. Khi đó bất biến **tail.next is None** của bài này **không còn đúng**; nếu chọn cấu trúc vòng, phải định nghĩa lại cách nhận biết điểm dừng và cập nhật liên kết cho các phép chèn. Đừng áp dụng máy móc mã giả của danh sách tuyến tính cho danh sách vòng.
+In a **circular linked list**, the last node may point back to head instead of None. In that case, this lesson's invariant **tail.next is None** **no longer holds**; if choosing a circular structure, you must redefine termination detection and link updates for insertions. Do not mechanically apply linear list pseudocode to circular lists.
 
-## 13. Ví dụ quyết định cấu trúc theo thao tác cần tối ưu
+## 13. Examples of Choosing Structures by Operations to Optimize
 
-### Tình huống A — Hàng đợi công việc
+### Scenario A — Task Queue
 
-Một hàng đợi FIFO cần **thêm cuối** và **lấy đầu**:
+A FIFO queue needs **appending at the end** and **removing from the front**:
 
 ~~~text
-enqueue(x)  -> append(x) vào tail
-dequeue()   -> bỏ head, chuyển head sang head.next
+enqueue(x)  -> append(x) at tail
+dequeue()   -> remove head, move head to head.next
 ~~~
 
-Với danh sách liên kết đơn có **head và tail**, cả hai thao tác có thể O(1), miễn là khi lấy phần tử cuối cùng phải cập nhật **tail = None**. Tuy nhiên, một **deque** hoặc **mảng vòng** cũng thường là ứng viên tốt nhờ locality và chi phí bộ nhớ.
+With a singly linked list having **head and tail**, both operations can be O(1), provided that removing the last element sets **tail = None**. However, a **deque** or **circular array** is also often a strong candidate due to locality and memory overhead.
 
-### Tình huống B — Chèn một bước sau nhiệm vụ đang xử lý
+### Scenario B — Inserting a Step After the Currently Running Task
 
-Nếu hệ thống đã có **tham chiếu đến đúng nút nhiệm vụ hiện tại**, có thể dùng **insert_after(current_node, extra_task)** trong O(1). Nếu chỉ biết mã nhiệm vụ và phải đi tìm nút, tổng thời gian có thể O(n).
+If the system already holds a **reference to the exact current task node**, it can call **insert_after(current_node, extra_task)** in O(1). If only the task ID is known and the node must be searched, total time can be O(n).
 
-### Tình huống C — Danh sách chủ yếu truy cập theo chỉ số
+### Scenario C — List Primarily Accessed by Index
 
-Nếu liên tục cần phần tử thứ i, danh sách liên kết đơn thường phải duyệt từ head với chi phí O(i + 1). **Mảng động** có thể phù hợp hơn vì hỗ trợ truy cập ngẫu nhiên O(1) và duyệt liên tiếp thuận lợi cho cache.
+If the i-th element is constantly needed, a singly linked list typically must traverse from head at O(i + 1) cost. A **dynamic array** may fit better because it supports O(1) random access and cache-friendly contiguous traversal.
 
-**Kết luận lựa chọn:** Không quyết định chỉ dựa vào câu “chèn linked list là O(1)”. Hãy xác định **vị trí đích được cung cấp bằng cách nào**, thao tác tìm kiếm có thường xuyên không, và chi phí bộ nhớ của từng nút có chấp nhận được không.
+**Selection takeaway:** Do not decide solely from the phrase "linked list insertion is O(1)." Determine **how the target position is supplied**, whether searching is frequent, and whether per-node memory overhead is acceptable.
 
-## 14. Quy trình tự rà soát một phép chèn
+## 14. Self-Review Checklist for an Insertion Operation
 
-Trước khi kết luận mã đúng, hãy kiểm tra:
+Before concluding your code is correct, check:
 
-1. **Trạng thái ban đầu:** Danh sách rỗng hay đã có nút? head, tail và size hiện khớp nhau chứ?
-2. **Vị trí chèn:** Đầu, sau một nút cụ thể, hay cuối? Nếu chèn sau, target có hợp lệ và thuộc danh sách không?
-3. **Đường nối cũ:** Có giữ được tham chiếu đến phần còn lại trước khi ghi đè next không?
-4. **Đầu/cuối mới:** Có cần cập nhật head hoặc tail không? Đặc biệt khi chèn vào danh sách rỗng hoặc sau tail.
-5. **Kích thước:** Size tăng đúng một lần trong mọi nhánh thành công chưa?
-6. **Bất biến:** Từ head có duyệt đúng size nút rồi tới None không? tail.next có là None không? Có chu trình không?
-7. **Chi phí:** Có vô tình duyệt toàn bộ danh sách trong thao tác được tuyên bố O(1) không? Nếu phải tìm target, đã tính riêng chi phí đó chưa?
+1. **Initial state:** Is the list empty or already populated? Do head, tail, and size currently match?
+2. **Insertion location:** Front, after a specific node, or end? If inserting after, is target valid and part of the list?
+3. **Old path:** Is the reference to the remaining chain preserved before overwriting next?
+4. **New ends:** Do head or tail need updating? Especially when inserting into an empty list or after tail.
+5. **Size:** Is size incremented exactly once in every successful branch?
+6. **Invariants:** Starting from head, does it traverse exactly size nodes to None? Is tail.next None? Are there any cycles?
+7. **Cost:** Did an operation claimed to be O(1) accidentally traverse the whole list? If target must be searched, was that cost counted separately?
 
-Một bộ dữ liệu nhỏ giúp phát hiện đa số lỗi:
+A small test dataset catches most bugs:
 
 ~~~text
 []
@@ -641,59 +641,59 @@ Một bộ dữ liệu nhỏ giúp phát hiện đa số lỗi:
 [A, B, C]
 ~~~
 
-Thử lần lượt prepend, append, insert_after ở nút giữa và ở tail; sau mỗi bước đối chiếu thứ tự logic, head, tail và size. Với insert_after trên danh sách rỗng hoặc target không hợp lệ, bảo đảm hợp đồng lỗi được thực hiện nhất quán.
+Try prepend, append, and insert_after on a middle node and on tail in turn; after each step verify logical order, head, tail, and size. For insert_after on an empty list or invalid target, ensure the error contract is enforced consistently.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-**Câu 1.** Với danh sách A → B → C, sau **prepend(X)**, head và tail trỏ đến nút nào? Thứ tự mới là gì?
+**Question 1.** Given the list A → B → C, after **prepend(X)**, which nodes do head and tail point to? What is the new order?
 
-**Câu 2.** Tại sao prepend vào danh sách rỗng phải gán **cả head và tail** cho nút mới?
+**Question 2.** Why must prepending to an empty list assign **both head and tail** to the new node?
 
-**Câu 3.** Với A → B → C, chèn X sau B. Hãy viết theo đúng thứ tự hai phép gán next quan trọng.
+**Question 3.** Given A → B → C, insert X after B. Write the two critical next assignments in the right order.
 
-**Câu 4.** Với A → B → C và tail = C, sau **insert_after(C, X)**, tail phải trỏ đến nút nào? Nếu quên cập nhật thì bất biến gì sai?
+**Question 4.** Given A → B → C and tail = C, after **insert_after(C, X)**, which node must tail point to? If you forget to update it, which invariant breaks?
 
-**Câu 5.** Vì sao append có tail là O(1), còn append chỉ có head thường là O(n)?
+**Question 5.** Why is append with tail O(1), while append with only head is usually O(n)?
 
-**Câu 6.** Nếu phải chèn X sau phần tử có giá trị 42 mà chưa biết nút nào chứa 42, thời gian trường hợp xấu nhất là bao nhiêu? Vì sao?
+**Question 6.** If you must insert X after the element with value 42 without knowing which node holds 42, what is the worst-case time? Why?
 
-**Câu 7.** Một danh sách có hai nút khác nhau nhưng cùng chứa "A". Lệnh “chèn sau A” có đủ rõ không? Hãy đề xuất một đặc tả tốt hơn.
+**Question 7.** A list has two distinct nodes both holding "A". Is the command "insert after A" clear enough? Propose a better specification.
 
-**Câu 8.** Cách viết sau sai ở đâu?
+**Question 8.** What is wrong with this code?
 
 ~~~python
 target.next = new_node
 new_node.next = target.next
 ~~~
 
-**Câu 9.** Sau append vào danh sách rỗng, người viết gán head = new_node nhưng quên tail. Lỗi có thể bộc lộ khi thực hiện thao tác nào tiếp theo?
+**Question 9.** After appending to an empty list, the author sets head = new_node but forgets tail. Which subsequent operation could expose the bug?
 
-**Câu 10.** Dùng danh sách liên kết đơn có head, tail và size, hãy mô tả bất biến cần kiểm tra sau mỗi phép chèn thành công.
+**Question 10.** Using a singly linked list with head, tail, and size, describe the invariants to verify after each successful insertion.
 
-**Câu 11.** So sánh chèn sau nút đã biết trong linked list với chèn sau chỉ số đã biết trong mảng động: cấu trúc nào thường phải dịch chuyển các phần tử?
+**Question 11.** Compare inserting after a known node in a linked list with inserting after a known index in a dynamic array: which structure usually has to shift elements?
 
-**Câu 12.** Với danh sách liên kết đôi, chèn X sau B nhưng quên cập nhật **C.prev** khi B.next cũ là C gây bất nhất gì?
+**Question 12.** In a doubly linked list, inserting X after B while forgetting to update **C.prev** when old B.next was C causes what inconsistency?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer Hints</summary>
 
-1. Thứ tự **X → A → B → C**; head = X, tail vẫn = C.
-2. Vì chỉ có một nút nên nút ấy đồng thời là đầu và cuối. Nếu tail còn None, bất biến bị vi phạm.
-3. **new_node.next = B.next** rồi **B.next = new_node**.
-4. Tail phải là X; nếu vẫn là C thì **tail.next** trỏ X, không phải None, và tail không còn là nút cuối.
-5. Có tail, nối vào cuối bằng một số phép gán; chỉ có head phải duyệt qua các nút tới nút cuối.
-6. **O(n)** nếu tìm tuyến tính từ head, rồi chèn sau nút tìm được O(1).
-7. Không rõ đang nói nút A nào. Nên truyền **tham chiếu nút cụ thể** hoặc quy định “sau nút đầu tiên có giá trị A”.
-8. Sau phép gán thứ nhất, target.next đã là new_node. Phép gán thứ hai khiến **new_node.next là chính nó**, mất liên kết tới phần phía sau.
-9. **append** tiếp theo hoặc **insert_after** sau nút cuối có thể phát hiện và làm sai cấu trúc; một phép kiểm tra bất biến cũng phát hiện ngay.
-10. **size tăng 1**, head/tail nhất quán với số nút, từ head đi được đúng size nút không chu trình, nút cuối là tail và **tail.next is None**.
-11. Mảng động thường phải dịch chuyển phần tử sau vị trí chèn, mất O(n); linked list đã biết nút cần cập nhật liên kết O(1).
-12. Liên kết **next** từ B đến X rồi C vẫn có thể đúng, nhưng **prev** từ C lại trỏ B thay vì X, phá bất biến hai chiều.
+1. Order **X → A → B → C**; head = X, tail remains = C.
+2. Because there is only one node, that node is simultaneously the front and the back. If tail remained None, the invariant is violated.
+3. **new_node.next = B.next** then **B.next = new_node**.
+4. Tail must be X; if it stays C, then **tail.next** points to X rather than None, and tail is no longer the last node.
+5. With tail, linking at the end takes a few assignments; with only head, you must walk through the nodes to reach the last node.
+6. **O(n)** if searching linearly from head, then O(1) to insert after the found node.
+7. It is unclear which node A is meant. Pass a **specific node reference** or specify "after the first node with value A."
+8. After the first assignment, target.next is already new_node. The second assignment makes **new_node.next point to itself**, losing the link to the trailing part.
+9. A subsequent **append** or **insert_after** the last node can hit and corrupt the structure; an invariant checker also catches it immediately.
+10. **size increases by 1**, head/tail are consistent with the node count, walking from head visits size nodes without cycles, the last node is tail, and **tail.next is None**.
+11. A dynamic array usually shifts elements after the insertion index, costing O(n); a linked list with a known node only updates links in O(1).
+12. The **next** links from B to X to C may still work, yet **prev** from C still points to B instead of X, breaking bidirectional invariants.
 
 </details>
 
-## Ghi nhớ
+## Takeaways
 
-**Chèn đầu, chèn sau nút đã biết và thêm cuối** trong danh sách liên kết đơn có **head/tail** đều có thể thực hiện bằng **O(1)** thao tác liên kết. Điều kiện quan trọng là **đã biết đúng nút đích** đối với insert_after, và **có tail** đối với append; nếu phải tìm nút, tổng chi phí có thể trở thành **O(n)**.
+**Prepending, inserting after a known node, and appending** in a singly linked list with **head/tail** can all be done with **O(1)** link operations. The crucial condition is **already knowing the exact target node** for insert_after, and **having tail** for append; if the node must be searched, total cost can become **O(n)**.
 
-Trình tự thay đổi **next**, xử lý danh sách rỗng và cập nhật **head/tail/size** quyết định tính đúng của cấu trúc. Luôn giữ bất biến “đi từ head qua đúng size nút rồi tới None, tail là nút cuối”. Khi lựa chọn linked list thay vì mảng động, hãy cân nhắc đồng thời chi phí truy cập, thời gian thao tác, số con trỏ/nút và tính cục bộ bộ nhớ.
+The order of updating **next**, handling empty lists, and updating **head/tail/size** determine structural correctness. Always preserve the invariant "walk from head through exactly size nodes to None, with tail as the last node." When choosing a linked list over a dynamic array, weigh access cost, operation time, pointers per node, and memory locality together.

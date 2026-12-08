@@ -1,72 +1,72 @@
-# Phân biệt định danh nội bộ với định danh được trao đổi
+# Distinguishing Internal Identifiers from Exchanged Identifiers
 
-Trong Domain-Driven Design (DDD), Entity được nhận diện bằng danh tính ổn định trong suốt vòng đời của nó. Tuy nhiên, một hệ thống thường có nhiều Bounded Context, mỗi context có mô hình, ngôn ngữ và quyền sở hữu dữ liệu riêng. Vì vậy, định danh dùng bên trong một context không nhất thiết phải là định danh được công bố cho context khác, API công khai hoặc đối tác.
+In Domain-Driven Design (DDD), an Entity is recognized by a stable identity throughout its lifecycle. However, a system typically has multiple Bounded Contexts, each with its own model, language, and data ownership. Therefore, an identifier used inside one context does not necessarily have to be the identifier published to other contexts, public APIs, or partners.
 
-Nếu dùng một ID cho mọi mục đích mà không xác định rõ ý nghĩa, hệ thống dễ ghép nhầm dữ liệu, phụ thuộc vào cấu trúc lưu trữ nội bộ và khó thay đổi khi tích hợp. Một mã khách hàng trong CRM có thể khác mã khách hàng trong Billing; mã đơn nội bộ có thể khác số đơn hiển thị cho người mua và mã đơn do đối tác vận chuyển cấp.
+Using a single ID for every purpose without defining clear semantics easily causes mismatched data, coupling to internal storage structures, and friction when integrating. A customer code in CRM may differ from a customer code in Billing; an internal order ID may differ from the order number displayed to buyers and the order code issued by a shipping partner.
 
-Bài học này trình bày cách phân biệt định danh nội bộ, định danh nghiệp vụ và định danh trao đổi; cách ánh xạ ID giữa các Bounded Context; cách thiết kế API và Domain Event để tham chiếu đúng thực thể; đồng thời phân biệt Entity ID với event ID, correlation ID và idempotency key. Mục tiêu là giữ quyền sở hữu mô hình ở từng context trong khi vẫn trao đổi được dữ liệu một cách rõ ràng, ổn định và có thể kiểm soát.
+This lesson explains how to distinguish internal identifiers, business identifiers, and exchanged identifiers; how to map IDs across Bounded Contexts; how to design APIs and Domain Events to reference entities accurately; and how to distinguish Entity IDs from event IDs, correlation IDs, and idempotency keys. The goal is to preserve model ownership in each context while exchanging data clearly, reliably, and controllably.
 
-## 1. Định danh trong mô hình miền
+## 1. Identifiers in the Domain Model
 
-### 1.1. Entity được nhận diện bằng danh tính
+### 1.1. Entities Are Identified by Identity
 
-Entity là đối tượng có danh tính riêng và có thể thay đổi trạng thái trong suốt vòng đời. Hai Entity có cùng các thuộc tính không nhất thiết là cùng một Entity.
+An Entity is an object with its own identity that may change state throughout its lifecycle. Two Entities with identical attributes are not necessarily the same Entity.
 
-Ví dụ, hai đơn hàng có cùng khách hàng, sản phẩm và tổng tiền vẫn là hai đơn khác nhau nếu được tạo thành hai giao dịch khác nhau. Order ID giúp hệ thống nhận diện từng đơn hàng xuyên suốt quá trình tạo, xác nhận, giao hàng và hủy.
+For example, two orders with the same customer, products, and total amount remain two distinct orders if created as two separate transactions. Order ID lets the system recognize each order across creation, confirmation, shipping, and cancellation.
 
-Định danh của Entity cần có các đặc tính phù hợp với nghiệp vụ:
+An Entity's identifier should have properties suited to the business:
 
-- Ổn định trong vòng đời Entity.
-- Phân biệt được các Entity trong phạm vi quản lý.
-- Không phụ thuộc vào những thuộc tính có thể thay đổi như tên hoặc địa chỉ.
-- Có thể được dùng để tham chiếu Entity mà không phải truyền toàn bộ dữ liệu của nó.
+- Stable throughout the Entity's lifecycle.
+- Distinguishes Entities within the managed scope.
+- Independent of mutable attributes such as name or address.
+- Usable to reference the Entity without transmitting all of its data.
 
-### 1.2. Định danh luôn có một phạm vi
+### 1.2. An Identifier Always Has a Scope
 
-Một ID chỉ có ý nghĩa khi biết phạm vi mà nó duy nhất.
+An ID only has meaning when you know the scope within which it is unique.
 
-Ví dụ:
+Examples:
 
-- CustomerId duy nhất trong Customer Context.
-- AccountId duy nhất trong Account Context.
-- PartnerOrderId duy nhất trong hệ thống của đối tác.
-- OrderNumber duy nhất theo quy tắc đánh số đơn của một doanh nghiệp hoặc một kênh bán.
+- `CustomerId` is unique within Customer Context.
+- `AccountId` is unique within Account Context.
+- `PartnerOrderId` is unique within a partner's system.
+- `OrderNumber` is unique according to a company's or sales channel's order numbering rules.
 
-Hai hệ thống có thể cùng tạo ra chuỗi 12345 nhưng chuỗi đó không nhất thiết chỉ cùng một đối tượng. Nếu thiếu thông tin về hệ thống phát hành hoặc phạm vi, việc trao đổi ID có thể dẫn đến liên kết nhầm.
+Two systems may both generate the string `12345`, yet that string does not necessarily refer to the same object. Without knowing the issuing system or scope, exchanging IDs can lead to wrong associations.
 
-### 1.3. ID không phải là toàn bộ ý nghĩa của Entity
+### 1.3. An ID Is Not the Whole Meaning of an Entity
 
-Một ID cho biết đối tượng nào đang được tham chiếu, nhưng không tự mô tả:
+An ID indicates which object is being referenced, but does not by itself describe:
 
-- Đối tượng thuộc Bounded Context nào.
-- Ai sở hữu dữ liệu.
-- Đối tượng đang ở trạng thái nào.
-- Bên nhận có quyền đọc hoặc thay đổi nó hay không.
-- ID có thể được sử dụng trong những hợp đồng tích hợp nào.
+- Which Bounded Context the object belongs to.
+- Who owns the data.
+- What state the object is currently in.
+- Whether the receiver is authorized to read or modify it.
+- Which integration contracts the ID may be used in.
 
-Không nên dùng một ID như bằng chứng xác thực hoặc quyền truy cập. Biết OrderId không có nghĩa người gọi được phép xem đơn hàng. Authorization vẫn cần được kiểm tra riêng.
+Never treat an ID as proof of authentication or access permission. Knowing an `OrderId` does not mean the caller is allowed to view the order. Authorization must still be checked separately.
 
-## 2. Các loại định danh thường gặp
+## 2. Common Types of Identifiers
 
-Trong hệ thống DDD, nhiều loại mã có thể cùng xuất hiện trên một Entity. Chúng có mục đích khác nhau và không nên bị đánh đồng.
+In a DDD system, multiple kinds of codes can appear on a single Entity. They serve different purposes and should not be conflated.
 
-| Loại định danh | Mục đích | Ví dụ |
+| Identifier Type | Purpose | Example |
 |---|---|---|
-| Internal ID | Nhận diện Entity trong context sở hữu | SalesOrderId |
-| Business ID / Business Number | Mã có ý nghĩa trong quy trình hoặc giao tiếp nghiệp vụ | SO-2026-00125 |
-| Public ID | Định danh tài nguyên trong API công khai | ord_8f3a... |
-| External ID | Mã do hệ thống hoặc đối tác khác cấp | CarrierShipmentId |
-| Event ID | Nhận diện một thông điệp sự kiện cụ thể | EventId |
-| Correlation ID | Liên kết nhiều thông điệp trong cùng một quy trình | CorrelationId |
-| Idempotency Key | Nhận diện một yêu cầu cần xử lý lặp an toàn | IdempotencyKey |
+| Internal ID | Identifies an Entity within its owning context | `SalesOrderId` |
+| Business ID / Business Number | Code meaningful in business workflows or communication | `SO-2026-00125` |
+| Public ID | Identifies a resource in public APIs | `ord_8f3a...` |
+| External ID | Code issued by another system or partner | `CarrierShipmentId` |
+| Event ID | Identifies a specific event message | `EventId` |
+| Correlation ID | Links multiple messages within the same workflow | `CorrelationId` |
+| Idempotency Key | Identifies a request that must be safely retried | `IdempotencyKey` |
 
-Một hệ thống có thể dùng cùng một giá trị cho nhiều vai trò nếu có chủ đích, nhưng hợp đồng và vòng đời của các vai trò vẫn khác nhau. Khi thiết kế, hãy đặt tên theo ý nghĩa thay vì dùng một trường chung chung id cho mọi loại mã.
+A system can deliberately use the same value for multiple roles, yet those roles still have distinct contracts and lifecycles. When designing, name fields by their meaning rather than using a generic `id` field for every type of identifier.
 
 ### 2.1. Internal ID
 
-Internal ID được tạo và quản lý trong Bounded Context sở hữu Entity. Nó có thể là UUID, số tăng tự động hoặc một kiểu ID chuyên biệt khác.
+An Internal ID is created and managed inside the Bounded Context that owns the Entity. It may be a UUID, auto-increment integer, or specialized ID type.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record SalesOrderId(UUID value) {
@@ -80,19 +80,19 @@ public record SalesOrderId(UUID value) {
 }
 ~~~
 
-Internal ID có thể là khóa chính của database, nhưng hai khái niệm không bắt buộc phải giống nhau. Một hệ thống có thể dùng sequence nội bộ trong database và dùng một ID khác làm định danh của mô hình miền.
+An Internal ID can serve as a database primary key, though the two concepts do not have to match. A system can use an internal database sequence while using a separate ID as the domain model's identifier.
 
-Không cần thay đổi ID chỉ vì nó là số tăng tự động. Cần đánh giá xem việc công bố ID đó có làm lộ thông tin không mong muốn, tạo phụ thuộc vào cấu trúc lưu trữ hoặc gây khó khăn cho hợp đồng tích hợp hay không.
+You do not need to change an ID solely because it is an auto-increment number. Evaluate whether publishing that ID exposes unwanted information, creates coupling to storage structure, or complicates integration contracts.
 
-### 2.2. Business ID hoặc Business Number
+### 2.2. Business ID or Business Number
 
-Business ID là mã được con người hoặc quy trình nghiệp vụ sử dụng. Ví dụ số đơn SO-2026-00125, mã hợp đồng hoặc mã hồ sơ.
+A Business ID is a code used by humans or business processes—for example, order number `SO-2026-00125`, contract code, or case number.
 
-Business ID có thể có định dạng dễ đọc và quy tắc đánh số riêng. Nó thường hữu ích trên hóa đơn, màn hình hỗ trợ khách hàng hoặc chứng từ.
+A Business ID may have a readable format and specific numbering rules. It is often useful on invoices, customer support screens, or official documents.
 
-Tuy nhiên, Business ID không tự động là khóa chính tốt. Một số mã có thể được cấp lại, thay đổi theo năm, có phạm vi duy nhất theo chi nhánh hoặc chứa thông tin có thể được điều chỉnh.
+However, a Business ID is not automatically a good primary key. Some codes may be reissued, change by year, be unique only per branch, or embed information that can be adjusted.
 
-Nếu business number là một phần của ngôn ngữ nghiệp vụ, hãy mô hình hóa nó thành Value Object và xác định rõ phạm vi duy nhất.
+If a business number is part of the ubiquitous language, model it as a Value Object and explicitly define its uniqueness scope.
 
 ~~~java
 public record OrderNumber(String value) {
@@ -108,25 +108,25 @@ public record OrderNumber(String value) {
 
 ### 2.3. Public ID
 
-Public ID được công bố qua API hoặc giao diện bên ngoài. Nó có thể trùng Internal ID nếu doanh nghiệp chấp nhận điều đó và hợp đồng được quản lý rõ.
+A Public ID is exposed over external APIs or interfaces. It can match the Internal ID if the business accepts that and the contract is clearly governed.
 
-Một Public ID riêng có thể giúp hệ thống:
+A separate Public ID can help the system:
 
-- Không phụ thuộc trực tiếp vào kiểu khóa database.
-- Giữ URL ổn định khi thay đổi persistence.
-- Tránh để lộ sequence có thể suy đoán số lượng bản ghi.
-- Phân biệt tài nguyên công khai với khóa nội bộ.
-- Có không gian định danh phù hợp cho nhiều loại tài nguyên.
+- Avoid coupling directly to database key types.
+- Keep URLs stable across persistence changes.
+- Avoid exposing sequences that reveal record volume.
+- Separate public resources from internal keys.
+- Provide an identifier namespace suited to multiple resource types.
 
-Public ID không thay thế kiểm tra quyền truy cập. Một chuỗi khó đoán chỉ giảm khả năng dò mã, không phải cơ chế authorization.
+A Public ID does not replace access control checks. An unguessable string only reduces enumeration risk; it is not an authorization mechanism.
 
 ### 2.4. External ID
 
-External ID được cấp bởi một hệ thống khác. Ví dụ, hệ thống vận chuyển cấp ShipmentId, cổng thanh toán cấp PaymentReference, hoặc nền tảng bán hàng cấp mã đơn của họ.
+An External ID is issued by another system. For example, a carrier system issues a `ShipmentId`, a payment gateway issues a `PaymentReference`, or a marketplace assigns its own order code.
 
-External ID chỉ duy nhất trong phạm vi do hệ thống phát hành quy định. Vì vậy, một External ID thường cần đi kèm tên hệ thống nguồn, tenant, đối tác hoặc loại tài nguyên.
+An External ID is unique only within the scope defined by the issuing system. Therefore, an External ID usually needs to be paired with the source system name, tenant, partner, or resource type.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record ExternalOrderReference(
@@ -149,51 +149,51 @@ public record ExternalOrderReference(
 }
 ~~~
 
-Không nên chỉ lưu externalId = 123 nếu có thể nhận cùng chuỗi 123 từ nhiều đối tác. Phạm vi định danh phải là một phần của khóa ánh xạ.
+Do not store only `externalId = 123` if the same string `123` can arrive from multiple partners. The identifier scope must be part of the mapping key.
 
-## 3. Vì sao không nên mặc định chia sẻ Internal ID giữa các Bounded Context?
+## 3. Why Avoid Sharing Internal IDs Across Bounded Contexts by Default?
 
-### 3.1. Mỗi Bounded Context sở hữu một mô hình riêng
+### 3.1. Each Bounded Context Owns Its Own Model
 
-DDD xem Bounded Context là ranh giới trong đó một mô hình và ngôn ngữ có ý nghĩa nhất quán. Cùng một khái niệm trong hai context có thể có cấu trúc và vòng đời khác nhau.
+DDD views a Bounded Context as the boundary within which a model and language have consistent meaning. The same concept across two contexts can have different structures and lifecycles.
 
-Ví dụ:
+Examples:
 
-- Sales Context quản lý đơn hàng thương mại và khách mua.
-- Fulfillment Context quản lý công việc lấy hàng, đóng gói và giao hàng.
-- Billing Context quản lý hóa đơn, khoản phải thu và chứng từ.
+- Sales Context manages commercial orders and buyers.
+- Fulfillment Context manages picking, packing, and shipping work.
+- Billing Context manages invoices, receivables, and accounting documents.
 
-Sales có thể có SalesOrderId. Fulfillment có thể có FulfillmentOrderId. Billing có thể có InvoiceId. Một đơn hàng thương mại có thể tạo ra nhiều công việc fulfillment và nhiều hóa đơn hoặc chứng từ liên quan.
+Sales may have `SalesOrderId`. Fulfillment may have `FulfillmentOrderId`. Billing may have `InvoiceId`. One commercial order may produce multiple fulfillment jobs and multiple invoices or related documents.
 
-Nếu ép tất cả context dùng chung một lớp Order và một ID nội bộ, các mô hình dễ phụ thuộc vào cách tổ chức dữ liệu của nhau. Một thay đổi trong Sales có thể buộc Fulfillment và Billing thay đổi dù ngữ nghĩa nghiệp vụ của chúng không đổi.
+Forcing all contexts to share a single `Order` class and internal ID easily couples their models to each other's data organization. A change in Sales could force Fulfillment and Billing to change even though their business semantics have not changed.
 
-### 3.2. Cùng một thực thể nghiệp vụ có thể có nhiều cách biểu diễn
+### 3.2. The Same Business Entity Can Have Multiple Representations
 
-Một đơn hàng trong Sales có thể được xem là:
+An order in Sales may be viewed as:
 
-- Đơn hàng đã được khách xác nhận.
-- Một yêu cầu cần giữ hàng trong Fulfillment.
-- Cơ sở phát hành hóa đơn trong Billing.
+- An order confirmed by the customer.
+- A request requiring inventory fulfillment in Fulfillment.
+- The basis for issuing an invoice in Billing.
 
-Các context có thể tham chiếu cùng giao dịch gốc, nhưng không nhất thiết phải dùng cùng Entity hoặc cùng khóa nội bộ. Bên nhận có thể lưu ID do bên gửi cấp như một External Reference và tạo ID riêng cho Aggregate của mình.
+Contexts can reference the same originating transaction without necessarily using the same Entity or internal key. The receiving side can store the sender-issued ID as an External Reference and generate its own ID for its own Aggregate.
 
-### 3.3. Chia sẻ ID vẫn có thể đúng nếu là quyết định kiến trúc có chủ đích
+### 3.3. Sharing IDs Can Still Be Right as a Deliberate Architectural Decision
 
-Không có quy tắc tuyệt đối rằng mọi Bounded Context phải có ID khác nhau. Một tổ chức có thể có Party Context hoặc Identity Context sở hữu một định danh toàn doanh nghiệp. Các context khác có thể dùng định danh đó khi chúng thực sự tham chiếu cùng một khái niệm đã được thống nhất.
+There is no absolute rule that every Bounded Context must have different IDs. An organization may have a Party Context or Identity Context owning an enterprise-wide identifier. Other contexts can use that identifier when they genuinely refer to the same agreed-upon concept.
 
-Điều cần tránh là vô tình chia sẻ khóa database hoặc dùng chung ID chỉ vì thuận tiện. Nếu ID là một phần hợp đồng liên context, cần xác định:
+What must be avoided is accidentally sharing database keys or reusing IDs purely for convenience. If an ID is part of an inter-context contract, define:
 
-- Context nào phát hành và sở hữu ID.
-- ID có ổn định qua thay đổi hệ thống không.
-- Những context nào được phép tham chiếu.
-- Quy tắc khi dữ liệu được hợp nhất, tách hoặc xóa.
-- Ai chịu trách nhiệm duy trì tính duy nhất và ánh xạ.
+- Which context issues and owns the ID.
+- Whether the ID stays stable across system changes.
+- Which contexts are permitted to reference it.
+- Rules when records are merged, split, or deleted.
+- Who is responsible for maintaining uniqueness and mappings.
 
-## 4. Ví dụ: Sales và Fulfillment dùng định danh riêng
+## 4. Example: Sales and Fulfillment Using Separate Identifiers
 
-Giả sử khách đặt một đơn trong Sales Context. Khi đơn được xác nhận, Sales phát sự kiện SalesOrderConfirmed. Fulfillment nhận sự kiện và tạo công việc xử lý giao hàng.
+Suppose a customer places an order in Sales Context. When confirmed, Sales emits `SalesOrderConfirmed`. Fulfillment receives the event and creates delivery processing work.
 
-Hai context có mô hình riêng:
+The two contexts have separate models:
 
 ~~~text
 Sales Context
@@ -216,11 +216,11 @@ Fulfillment Context
         DeliveryStatus
 ~~~
 
-Sales sở hữu SalesOrderId. Fulfillment sở hữu FulfillmentOrderId. Fulfillment lưu SourceSalesOrderId để biết công việc của nó phát sinh từ đơn nào.
+Sales owns `SalesOrderId`. Fulfillment owns `FulfillmentOrderId`. Fulfillment stores `SourceSalesOrderId` to know which order originated its work.
 
-Nếu một đơn Sales tạo hai shipment hoặc nhiều fulfillment order theo kho, không thể giả định một SalesOrderId tương ứng đúng một FulfillmentOrderId. Quan hệ một-nhiều phải được phản ánh trong mô hình tích hợp.
+If one Sales order creates two shipments or multiple fulfillment orders per warehouse, you cannot assume one `SalesOrderId` corresponds to exactly one `FulfillmentOrderId`. One-to-many cardinality must be reflected in the integration model.
 
-### 4.1. Các kiểu ID riêng biệt trong Java
+### 4.1. Distinct ID Types in Java
 
 ~~~java
 public record SalesOrderId(UUID value) {
@@ -236,9 +236,9 @@ public record FulfillmentOrderId(UUID value) {
 }
 ~~~
 
-Dù cả hai dùng UUID, kiểu wrapper giúp compiler và người đọc phân biệt rõ ý nghĩa. Tránh truyền nhầm FulfillmentOrderId vào phương thức yêu cầu SalesOrderId.
+Even though both use `UUID`, wrapper types help the compiler and readers distinguish meaning clearly, preventing accidentally passing `FulfillmentOrderId` into a method expecting `SalesOrderId`.
 
-### 4.2. Event mang định danh của context phát hành
+### 4.2. Events Carry the Publishing Context's Identifier
 
 ~~~java
 public record SalesOrderConfirmed(
@@ -251,11 +251,11 @@ public record SalesOrderConfirmed(
 }
 ~~~
 
-Event mô tả sự việc đã xảy ra trong Sales Context. salesOrderId là ID của đơn hàng do Sales sở hữu. Event không cần mang toàn bộ Entity SalesOrder hoặc chia sẻ lớp domain của Sales cho Fulfillment.
+The event describes what happened in Sales Context. `salesOrderId` is the order ID owned by Sales. The event does not need to carry the full `SalesOrder` Entity or share Sales's domain classes with Fulfillment.
 
-Các trường được chọn phải đủ cho hợp đồng của consumer. Nếu Fulfillment cần dữ liệu dòng hàng, có thể công bố snapshot cần thiết hoặc yêu cầu một API phù hợp; không nên buộc consumer truy cập trực tiếp database của Sales.
+Selected fields must suffice for the consumer's contract. If Fulfillment needs line-item details, publish the necessary snapshot or expose an appropriate API; never force consumers to access Sales's database directly.
 
-### 4.3. Fulfillment tạo ID nội bộ riêng
+### 4.3. Fulfillment Creates Its Own Internal ID
 
 ~~~java
 public final class FulfillmentOrder {
@@ -282,15 +282,15 @@ public final class FulfillmentOrder {
 }
 ~~~
 
-Trong Fulfillment, sourceSalesOrderId là một tham chiếu đến nguồn phát sinh. Nó không biến SalesOrder thành một phần của Fulfillment Aggregate.
+Inside Fulfillment, `sourceSalesOrderId` is a reference to the origin. It does not make `SalesOrder` part of the Fulfillment Aggregate.
 
-## 5. Bảng ánh xạ External ID sang Internal ID
+## 5. Mapping Tables from External ID to Internal ID
 
-### 5.1. Khi nào cần bảng ánh xạ?
+### 5.1. When Is a Mapping Table Needed?
 
-Bảng ánh xạ hữu ích khi context nhận ID từ hệ thống khác và cần liên kết nó với Entity nội bộ.
+A mapping table is useful when a context receives an ID from another system and needs to link it to an internal Entity.
 
-Ví dụ:
+Example:
 
 | Source system | External order ID | Internal fulfillment ID |
 |---|---|---|
@@ -298,11 +298,11 @@ Ví dụ:
 | SALES | SO-1002 | FUL-9002 |
 | PARTNER-A | A-7788 | FUL-9003 |
 
-Bảng này giúp Fulfillment tìm Aggregate của mình khi nhận thông điệp hoặc callback từ nguồn bên ngoài.
+This table helps Fulfillment look up its Aggregate when receiving messages or callbacks from external sources.
 
-### 5.2. Phạm vi duy nhất của External ID
+### 5.2. Uniqueness Scope of External IDs
 
-Một schema đơn giản có thể là:
+A simple schema could be:
 
 ~~~sql
 CREATE TABLE external_order_mapping (
@@ -322,19 +322,19 @@ CREATE TABLE external_order_mapping (
 );
 ~~~
 
-Unique constraint trên bộ ba source_system, external_order_id và fulfillment_order_id ngăn một liên kết bị ghi trùng. Schema này cho phép một external order tạo nhiều Fulfillment Order, đồng thời unique constraint trên fulfillment_order_id thể hiện giả định mỗi Fulfillment Order chỉ có một nguồn đơn trong ví dụ này.
+The unique constraint on `(source_system, external_order_id, fulfillment_order_id)` prevents duplicate link records. This schema allows one external order to produce multiple Fulfillment Orders, while the unique constraint on `fulfillment_order_id` reflects the assumption in this example that each Fulfillment Order has only one source order.
 
-Nếu nghiệp vụ yêu cầu quan hệ một-một, có thể bổ sung unique constraint trên (source_system, external_order_id). Nếu một Fulfillment Order được tạo từ nhiều nguồn, cần bỏ hoặc thay đổi unique constraint trên fulfillment_order_id. Schema phải phản ánh cardinality thực tế.
+If the business requires a one-to-one relationship, add a unique constraint on `(source_system, external_order_id)`. If one Fulfillment Order can be created from multiple sources, remove or adjust the unique constraint on `fulfillment_order_id`. The schema must reflect actual cardinality.
 
-### 5.3. Không ghép ID bằng chuỗi tùy tiện
+### 5.3. Do Not Concatenate IDs as Arbitrary Strings
 
-Tránh cách tạo khóa như:
+Avoid constructing keys like:
 
 ~~~java
 String key = sourceSystem + "-" + externalId;
 ~~~
 
-Nếu thành phần có dấu phân cách hoặc quy tắc escape khác nhau, khóa ghép có thể mơ hồ. Dùng composite key có hai field rõ ràng hoặc một Value Object chuyên biệt.
+If components contain delimiters or differing escaping rules, concatenated keys become ambiguous. Use a two-field composite key or a dedicated Value Object.
 
 ~~~java
 public record ExternalOrderKey(
@@ -354,27 +354,27 @@ public record ExternalOrderKey(
 }
 ~~~
 
-### 5.4. Ánh xạ cần có vòng đời và chính sách
+### 5.4. Mappings Need Lifecycles and Policies
 
-Không nên xóa mapping ngay khi một Aggregate hoàn tất nếu callback, đối soát hoặc yêu cầu hỗ trợ vẫn có thể tham chiếu ID cũ.
+Do not delete a mapping immediately when an Aggregate finishes if callbacks, reconciliations, or support requests may still reference the old ID.
 
-Cần quyết định:
+Decide:
 
-- Mapping được giữ bao lâu?
-- Có được thay đổi đích ánh xạ không?
-- Nếu đối tác đổi mã thì lưu alias hay tạo mapping mới?
-- Nếu hai bản ghi bị hợp nhất, lịch sử mapping được giữ thế nào?
-- Khi nguồn gửi một ID đã từng dùng nhưng nội dung khác, hệ thống xử lý ra sao?
+- How long is a mapping retained?
+- Can the target of a mapping change?
+- If a partner changes a code, store an alias or create a new mapping?
+- If two records are merged, how is mapping history preserved?
+- When a source sends a previously used ID with different contents, how does the system handle it?
 
-Định danh tích hợp là dữ liệu vận hành quan trọng, không chỉ là một cột phụ để join.
+Integration identifiers are critical operational data, not merely an auxiliary join column.
 
-## 6. Anti-Corruption Layer chuyển đổi định danh và mô hình
+## 6. Anti-Corruption Layer Translates Identifiers and Models
 
-### 6.1. Vai trò của Anti-Corruption Layer
+### 6.1. Role of the Anti-Corruption Layer
 
-Anti-Corruption Layer (ACL) bảo vệ mô hình của Bounded Context khỏi ngôn ngữ và cấu trúc của hệ thống bên ngoài. ACL nhận thông điệp, xác thực cấu trúc, chuyển đổi dữ liệu và định danh sang mô hình nội bộ.
+An Anti-Corruption Layer (ACL) protects a Bounded Context's model from external systems' languages and structures. The ACL receives messages, validates structure, and translates data and identifiers into the internal model.
 
-Ví dụ đối tác vận chuyển gửi:
+For example, a shipping partner sends:
 
 ~~~json
 {
@@ -385,7 +385,7 @@ Ví dụ đối tác vận chuyển gửi:
 }
 ~~~
 
-Fulfillment không nên đưa trực tiếp các chuỗi này vào mọi Entity miền. Adapter có thể chuyển thành các kiểu rõ nghĩa:
+Fulfillment should not pass these raw strings into every domain Entity. The adapter can translate them into meaningful types:
 
 ~~~java
 public record CarrierShipmentId(String value) {
@@ -405,25 +405,25 @@ public record CarrierOrderReference(
 }
 ~~~
 
-ACL tra cứu mapping từ merchantOrderRef và carrierCode, sau đó gọi hành vi trên Aggregate nội bộ phù hợp.
+The ACL looks up the mapping from `merchantOrderRef` and `carrierCode`, then invokes behavior on the corresponding internal Aggregate.
 
-### 6.2. Chuyển đổi ở ranh giới, không rải khắp Domain Model
+### 6.2. Translate at the Boundary, Not Across the Domain Model
 
-Nếu mọi Entity đều biết định dạng ID của đối tác, thay đổi API đối tác có thể lan khắp mô hình miền. Hãy tập trung parsing, validation và translation tại integration adapter hoặc ACL.
+If every Entity knows partner ID formats, partner API changes can ripple through the entire domain model. Centralize parsing, validation, and translation in the integration adapter or ACL.
 
-Domain Model nên nhận FulfillmentOrderId, CarrierShipmentId hoặc một kiểu miền đã được xác thực, thay vì tự xử lý JSON và chuỗi không rõ nguồn.
+The Domain Model should receive `FulfillmentOrderId`, `CarrierShipmentId`, or validated domain types rather than handling raw JSON and unverified strings.
 
-### 6.3. Không dùng ACL để che giấu dữ liệu mơ hồ
+### 6.3. Do Not Use an ACL to Hide Ambiguous Data
 
-Nếu một external ID khớp nhiều bản ghi, ACL không nên tùy tiện chọn bản ghi đầu tiên. Nó cần từ chối hoặc đưa thông điệp vào luồng xử lý lỗi để con người hoặc quy trình đối soát giải quyết.
+If an external ID matches multiple records, the ACL must not arbitrarily pick the first one. It should reject the message or route it to an error-handling workflow for human or reconciliation resolution.
 
-Nếu mapping chưa tồn tại, cần xác định có thể tạo mới hay phải chờ một sự kiện khác. Không suy ra Internal ID bằng cách chuyển kiểu hoặc tự ghép chuỗi.
+If a mapping does not yet exist, determine whether to create a new one or wait for another event. Never deduce an Internal ID by casting or string concatenation.
 
-## 7. Định danh trong API công khai
+## 7. Identifiers in Public APIs
 
-### 7.1. API nên công bố định danh có hợp đồng rõ ràng
+### 7.1. APIs Should Expose Identifiers with Clear Contracts
 
-Một API có thể trả về:
+An API may return:
 
 ~~~json
 {
@@ -433,44 +433,44 @@ Một API có thể trả về:
 }
 ~~~
 
-Trong đó:
+Where:
 
-- id là Public ID để gọi lại tài nguyên.
-- orderNumber là mã đơn dễ đọc cho người dùng.
-- status là trạng thái được API công bố.
+- `id` is the Public ID used to address the resource again.
+- `orderNumber` is the human-readable order number.
+- `status` is the status exposed by the API.
 
-Hai trường có thể khác nhau và phục vụ hai mục đích khác nhau. API cần tài liệu hóa phạm vi duy nhất, tính ổn định và quy tắc sử dụng của từng trường.
+These two identifiers can differ and serve different purposes. The API must document uniqueness scope, stability, and usage rules for each field.
 
-### 7.2. Đừng dùng dữ liệu thay đổi làm resource ID
+### 7.2. Do Not Use Mutable Data as Resource IDs
 
-Tên khách, email, số điện thoại hoặc địa chỉ có thể thay đổi. Dùng chúng làm ID thường dẫn đến URL không ổn định, xử lý đổi dữ liệu phức tạp và nguy cơ lộ thông tin cá nhân.
+Customer names, emails, phone numbers, or addresses can change. Using them as IDs often causes unstable URLs, complicated rename handling, and personal data exposure risks.
 
-Nếu nghiệp vụ có một mã tự nhiên bất biến, duy nhất và được quản lý tốt, nó có thể là business identifier phù hợp. Nhưng phải xác nhận các thuộc tính đó thay vì giả định.
+If the business has an immutable, unique, well-governed natural code, it may work as a business identifier. However, verify those properties rather than assuming them.
 
-### 7.3. Public ID không phải bí mật
+### 7.3. Public IDs Are Not Secrets
 
-ID khó đoán không thay thế authorization. API vẫn phải kiểm tra người dùng có quyền truy cập đúng tài nguyên theo tenant, chủ sở hữu và chính sách phân quyền.
+Unguessable IDs do not replace authorization. APIs must still verify the caller has access to the specific resource by tenant, owner, and authorization policy.
 
-Cũng không nên trả Internal ID chỉ vì nghĩ rằng UUID không thể bị đoán. Quyết định công bố ID cần dựa trên hợp đồng và ranh giới sở hữu, không dựa trên việc ID có khó đoán hay không.
+Likewise, do not expose an Internal ID merely assuming a UUID cannot be guessed. Decisions about publishing IDs should rest on contracts and ownership boundaries, not unpredictability.
 
-### 7.4. Giữ API contract độc lập với khóa database
+### 7.4. Keep API Contracts Independent of Database Keys
 
-Nếu API trả trực tiếp khóa sequence, việc chuyển database hoặc thay đổi chiến lược khóa có thể ảnh hưởng client. Public ID ổn định giúp tách hợp đồng API khỏi chi tiết persistence.
+If an API exposes raw sequence keys, migrating databases or changing key-generation strategies can break clients. Stable Public IDs decouple API contracts from persistence details.
 
-Nếu đã công bố một ID, cần quản lý việc thay đổi định dạng, alias và khả năng tra cứu ngược trong thời gian tương thích. Không tái sử dụng ID cũ cho một tài nguyên mới.
+Once an ID is published, manage format changes, aliases, and reverse lookups during compatibility windows. Never reuse an old ID for a new resource.
 
-## 8. Định danh trong Domain Event và Message
+## 8. Identifiers in Domain Events and Messages
 
-### 8.1. Phân biệt Entity ID với Event ID
+### 8.1. Distinguish Entity IDs from Event IDs
 
-Một Entity có thể phát nhiều sự kiện trong vòng đời:
+An Entity can emit multiple events across its lifecycle:
 
-- SalesOrderCreated.
-- SalesOrderConfirmed.
-- SalesOrderCancelled.
-- SalesOrderShipped.
+- `SalesOrderCreated`.
+- `SalesOrderConfirmed`.
+- `SalesOrderCancelled`.
+- `SalesOrderShipped`.
 
-Tất cả sự kiện có thể mang cùng SalesOrderId, nhưng mỗi sự kiện cần EventId riêng để nhận diện một lần phát hành cụ thể.
+All events may carry the same `SalesOrderId`, yet each event needs its own `EventId` to identify that specific emission.
 
 ~~~java
 public record EventEnvelope<T>(
@@ -486,17 +486,17 @@ public record EventEnvelope<T>(
 }
 ~~~
 
-eventId nhận diện thông điệp; payload.salesOrderId nhận diện Entity mà sự kiện nói đến. Không dùng hai giá trị thay thế nhau.
+`eventId` identifies the message; `payload.salesOrderId` identifies the Entity the event describes. Never use the two interchangeably.
 
-### 8.2. Correlation ID và Causation ID
+### 8.2. Correlation ID and Causation ID
 
-Correlation ID liên kết nhiều thông điệp thuộc cùng một quy trình. Ví dụ một đơn hàng phát sinh yêu cầu giữ hàng, thanh toán, giao hàng và các phản hồi tương ứng. Các thông điệp có thể cùng mang một Correlation ID.
+A Correlation ID links multiple messages belonging to the same workflow. For example, an order triggers stock reservation, payment, shipping, and their corresponding responses—all sharing a Correlation ID.
 
-Causation ID chỉ ra thông điệp hoặc hành động trực tiếp dẫn đến sự kiện hiện tại. Nó hữu ích khi truy vết chuỗi nguyên nhân.
+A Causation ID points to the specific message or action that directly caused the current event. It is helpful when tracing causal chains.
 
-Cả hai không phải Entity ID. Một correlation có thể bao gồm nhiều Entity và nhiều Event.
+Neither is an Entity ID. One correlation can span multiple Entities and multiple Events.
 
-### 8.3. Ví dụ event envelope
+### 8.3. Event Envelope Example
 
 ~~~json
 {
@@ -514,28 +514,28 @@ Cả hai không phải Entity ID. Một correlation có thể bao gồm nhiều 
 }
 ~~~
 
-Consumer cần biết ID nào là của nguồn phát hành, ID nào là của message và ID nào dùng để truy vết. Đừng đặt tất cả vào trường id chung chung.
+Consumers need to know which ID belongs to the issuing source, which identifies the message, and which is used for tracing. Do not collapse all of them into a generic `id` field.
 
-### 8.4. Event nên mang định danh ổn định của nguồn
+### 8.4. Events Should Carry the Source's Stable Identifier
 
-Khi consumer nhận event, salesOrderId vẫn là định danh do Sales phát hành. Consumer có thể:
+When a consumer receives an event, `salesOrderId` remains an identifier issued by Sales. The consumer can:
 
-- Lưu nó làm source reference.
-- Tạo mapping với ID nội bộ.
-- Dùng nó làm khóa tra cứu theo nguồn.
-- Chuyển đổi qua ACL trước khi gọi domain behavior.
+- Store it as a source reference.
+- Create a mapping to an internal ID.
+- Use it as a lookup key scoped by source.
+- Translate it through an ACL before invoking domain behavior.
 
-Consumer không nên giả định chuỗi đó là khóa chính của database mình.
+Consumers should not assume that string is their own database primary key.
 
-## 9. Idempotency Key không phải Entity ID hay Event ID
+## 9. Idempotency Keys Are Neither Entity IDs Nor Event IDs
 
-### 9.1. Vì sao cần Idempotency Key?
+### 9.1. Why Are Idempotency Keys Needed?
 
-Client có thể gửi lại cùng một yêu cầu vì timeout, mất kết nối hoặc không nhận được phản hồi. Nếu mỗi lần gửi lại đều tạo một đơn mới, hệ thống có thể phát sinh giao dịch trùng.
+A client may retry the same request due to timeouts, network drops, or missing responses. If every retry creates a new order, the system can generate duplicate transactions.
 
-Idempotency Key giúp hệ thống nhận diện các lần gửi lại của cùng một ý định yêu cầu trong phạm vi được quy định.
+An Idempotency Key lets the system recognize retries of the same request intent within a defined scope.
 
-Ví dụ request:
+Example request:
 
 ~~~http
 POST /orders
@@ -543,22 +543,22 @@ Idempotency-Key: checkout-req-7f91
 Content-Type: application/json
 ~~~
 
-Client gửi lại cùng key trong thời gian hợp lệ, server có thể trả lại kết quả đã lưu thay vì tạo một Order khác.
+When the client resends the same key within the validity window, the server can return the saved result instead of creating another Order.
 
-### 9.2. Phạm vi của Idempotency Key
+### 9.2. Scope of an Idempotency Key
 
-Một key nên được định nghĩa trong phạm vi rõ ràng, chẳng hạn:
+A key should be defined within an explicit scope, such as:
 
-- Client hoặc API credential.
+- Client or API credential.
 - Tenant.
-- Operation hoặc endpoint.
-- Khoảng thời gian lưu giữ.
+- Operation or endpoint.
+- Retention window.
 
-Cùng một key được dùng cho hai khách hàng khác nhau không nên vô tình trùng một bản ghi idempotency nếu phạm vi không cho phép.
+Using the same key across two different customers must not accidentally collide on one idempotency record unless the scope explicitly permits it.
 
-### 9.3. Lưu key cùng dấu vân tay request
+### 9.3. Storing the Key Alongside a Request Fingerprint
 
-Một cách triển khai thường gặp:
+A common implementation:
 
 ~~~sql
 CREATE TABLE idempotency_record (
@@ -578,19 +578,19 @@ CREATE TABLE idempotency_record (
 );
 ~~~
 
-Request hash giúp phát hiện trường hợp client vô tình dùng lại cùng key cho nội dung khác. Nếu key đã tồn tại nhưng request hash khác, server cần trả lỗi theo hợp đồng thay vì dùng kết quả cũ cho một yêu cầu khác.
+`request_hash` detects when a client accidentally reuses the same key for different payload contents. If the key exists with a different `request_hash`, the server should return a contract error rather than returning the cached result for a different request.
 
-### 9.4. Event deduplication có phạm vi khác
+### 9.4. Event Deduplication Has a Different Scope
 
-Consumer thường lưu EventId đã xử lý để tránh xử lý lại cùng message khi broker giao ít nhất một lần. Đó là deduplication của message.
+Consumers typically store processed `EventId` values to avoid reprocessing the same message under at-least-once broker delivery. That is message deduplication.
 
-Idempotency Key của command nhận diện ý định từ client. Entity ID nhận diện đối tượng. Event ID nhận diện một sự kiện. Ba loại này có thể liên quan nhưng không thể thay thế nhau.
+A command's Idempotency Key identifies a client's request intent. An Entity ID identifies an object. An Event ID identifies an event. These three may relate, yet they cannot replace one another.
 
-## 10. Thiết kế kiểu định danh mạnh trong Java
+## 10. Designing Strong Identifier Types in Java
 
-### 10.1. Dùng wrapper type để tránh nhầm ID
+### 10.1. Use Wrapper Types to Prevent Mixing Up IDs
 
-Nếu mọi ID đều là String hoặc UUID, compiler không thể phát hiện truyền nhầm:
+If every ID is a `String` or `UUID`, the compiler cannot catch swapped arguments:
 
 ~~~java
 void shipOrder(UUID orderId, UUID shipmentId) {
@@ -598,7 +598,7 @@ void shipOrder(UUID orderId, UUID shipmentId) {
 }
 ~~~
 
-Người gọi có thể vô tình đảo hai tham số. Wrapper type làm rõ ý nghĩa:
+Callers can accidentally reverse the two parameters. Wrapper types clarify intent:
 
 ~~~java
 public record SalesOrderId(UUID value) {
@@ -621,167 +621,167 @@ void shipOrder(
 }
 ~~~
 
-Compiler sẽ từ chối truyền ShipmentId vào vị trí SalesOrderId.
+The compiler will reject passing `ShipmentId` where `SalesOrderId` is expected.
 
-### 10.2. Không ép mọi ID thành cùng một interface nếu mất ý nghĩa
+### 10.2. Do Not Force All IDs into One Interface If Meaning Is Lost
 
-Có thể tạo interface chung cho các ID nếu nó giúp một framework hoặc thư viện hoạt động. Tuy nhiên, đừng làm mọi ID trở thành một kiểu không phân biệt trong các API miền.
+You can create a common marker interface for IDs if it helps a framework or library work. However, do not turn all IDs into an indistinguishable type inside domain APIs.
 
-Tên kiểu nên thể hiện context và khái niệm sở hữu. CustomerId trong CRM và BillingCustomerId có thể khác nhau dù đều chứa UUID.
+Type names should reflect context and ownership. `CustomerId` in CRM and `BillingCustomerId` can be distinct types even when both wrap a `UUID`.
 
-### 10.3. Kiểm tra null và định dạng tại ranh giới
+### 10.3. Validate Nulls and Formats at the Boundary
 
-Khi nhận ID từ HTTP hoặc message, adapter cần parse và xác thực định dạng trước khi tạo kiểu miền. Nếu định danh không hợp lệ, trả lỗi giao thức hoặc validation rõ ràng.
+When receiving IDs from HTTP or messages, adapters should parse and validate formats before constructing domain types. If an identifier is invalid, return a clear protocol or validation error.
 
-Không nên để chuỗi bất kỳ đi sâu vào Domain Model rồi mới gây lỗi ở một truy vấn database khó hiểu.
+Do not let arbitrary raw strings travel deep into the Domain Model only to fail later in an obscure database query.
 
-## 11. Xử lý thay đổi, hợp nhất và vòng đời định danh
+## 11. Handling Changes, Merges, and Identifier Lifecycles
 
-### 11.1. Không tái sử dụng ID
+### 11.1. Never Reuse IDs
 
-Sau khi một Entity bị xóa hoặc ngừng hoạt động, ID cũ không nên được tái sử dụng cho Entity khác. Event, log, chứng từ và hệ thống tích hợp có thể vẫn tham chiếu ID cũ.
+After an Entity is deleted or deactivated, its old ID must not be reused for another Entity. Events, logs, documents, and integrated systems may still reference the old ID.
 
-Nếu có yêu cầu xóa dữ liệu, cần phân biệt việc xóa thông tin cá nhân với việc tái sử dụng định danh. Có thể cần tombstone, alias hoặc bản ghi tham chiếu tối thiểu theo chính sách lưu trữ.
+If data deletion is required, distinguish erasing personal data from reusing identifiers. Tombstones, aliases, or minimal reference records may be needed per retention policies.
 
-### 11.2. Khi hai Entity được hợp nhất
+### 11.2. When Two Entities Are Merged
 
-Ví dụ hai hồ sơ khách hàng được xác định là cùng một người và cần hợp nhất. Không nên tùy tiện đổi mọi ID đã công bố.
+For example, two customer profiles are determined to be the same person and must be merged. Do not arbitrarily rewrite every previously published ID.
 
-Một quy trình có thể chọn một Entity làm bản ghi còn hiệu lực, lưu alias từ ID cũ sang ID chuẩn và phát sự kiện CustomerMerged. Các context tiêu thụ sự kiện cập nhật mapping hoặc quan hệ theo chính sách.
+A workflow can choose one Entity as the surviving canonical record, record an alias from the old ID to the canonical ID, and emit a `CustomerMerged` event. Consuming contexts update their mappings or relationships per policy.
 
-Nếu context không cần đồng bộ ngay, cần xác định thời gian và cách xử lý tham chiếu cũ.
+If a context does not need immediate synchronization, define retention windows and how legacy references are handled.
 
-### 11.3. Khi nguồn bên ngoài đổi ID
+### 11.3. When an External Source Changes an ID
 
-Nếu đối tác cấp mã mới cho cùng một tài nguyên, cần biết mã mới là alias của tài nguyên cũ hay đại diện cho tài nguyên khác.
+If a partner issues a new code for the same resource, determine whether the new code is an alias for the old resource or represents a distinct resource.
 
-Có thể lưu nhiều External Reference cho cùng một Internal ID nếu hợp đồng cho phép. Cần có trạng thái hiệu lực, thời điểm bắt đầu/kết thúc hoặc nguồn xác nhận khi cần đối soát.
+Multiple External References may map to the same Internal ID if the contract permits. Maintain effective statuses, start/end timestamps, or verification sources when reconciliation is needed.
 
-### 11.4. Không dùng tên hoặc email làm khóa liên context mặc định
+### 11.4. Do Not Use Names or Emails as Default Cross-Context Keys
 
-Tên, email, số điện thoại và địa chỉ có thể thay đổi, có thể trùng hoặc có quy tắc chuẩn hóa phức tạp. Chúng phù hợp làm thuộc tính tìm kiếm hoặc đối chiếu, nhưng không nên mặc định là khóa liên kết lâu dài.
+Names, emails, phone numbers, and addresses can change, collide, or require complex normalization rules. They work well as search or matching attributes, yet should not serve as long-term join keys by default.
 
-Nếu nghiệp vụ thực sự dùng một mã tự nhiên như mã số thuế hoặc mã đăng ký, cần xác nhận tính duy nhất, phạm vi, quyền sở hữu và quy tắc thay đổi trước khi dùng làm business identifier.
+If the business genuinely uses a natural code like a tax ID or registration number, verify its uniqueness, scope, ownership, and change rules before adopting it as a business identifier.
 
-## 12. Bảo mật và quyền riêng tư của định danh
+## 12. Security and Privacy of Identifiers
 
-### 12.1. ID có thể tiết lộ thông tin
+### 12.1. IDs Can Leak Information
 
-Một ID dạng sequence có thể làm lộ tương đối số lượng bản ghi hoặc tốc độ tăng trưởng. Một ID chứa mã khách, khu vực hoặc thời gian có thể tiết lộ dữ liệu nội bộ.
+Sequential IDs can roughly expose record counts or growth rates. An ID embedding customer codes, regions, or timestamps can reveal internal information.
 
-Định danh công khai nên tránh nhúng thông tin nhạy cảm nếu không có lý do nghiệp vụ rõ ràng.
+Public identifiers should avoid embedding sensitive data unless a clear business reason requires it.
 
-### 12.2. ID khó đoán không phải cơ chế bảo vệ
+### 12.2. Unguessable IDs Are Not a Security Mechanism
 
-UUID hoặc chuỗi ngẫu nhiên làm khó việc đoán tài nguyên nhưng không thay thế:
+UUIDs or random strings make resource guessing harder, yet they do not replace:
 
 - Authentication.
 - Authorization.
-- Kiểm tra tenant.
-- Kiểm tra quyền sở hữu.
-- Audit log.
+- Tenant checks.
+- Ownership checks.
+- Audit logs.
 
-API phải kiểm tra quyền truy cập trên từng tài nguyên. Không được cho rằng người gọi biết ID thì đương nhiên có quyền sử dụng nó.
+APIs must enforce access control per resource. Never assume that knowing an ID grants permission to use it.
 
-### 12.3. Tránh đưa dữ liệu cá nhân vào ID
+### 12.3. Avoid Embedding Personal Data in IDs
 
-Không mã hóa email, số điện thoại, tên hoặc ngày sinh vào một ID công khai. Hash dữ liệu cá nhân cũng không tự động làm dữ liệu vô danh; nếu không gian giá trị nhỏ, có thể dò ngược bằng cách thử các đầu vào phổ biến.
+Do not encode emails, phone numbers, names, or birth dates into public IDs. Hashing personal data does not automatically anonymize it either; if the input space is small, common inputs can be brute-forced.
 
-Dùng ID ngẫu nhiên hoặc ID không mang ý nghĩa cá nhân và giữ dữ liệu nhận dạng ở các trường được bảo vệ phù hợp.
+Use random or opaque identifiers free of personal meaning, and store identifying data in properly protected fields.
 
-### 12.4. Giới hạn dữ liệu trong log và event
+### 12.4. Limit Data in Logs and Events
 
-Log và event có thể được lưu lâu hoặc sao chép qua nhiều hệ thống. Chỉ đưa định danh và thuộc tính cần thiết cho mục đích xử lý. Không thêm dữ liệu cá nhân chỉ để thuận tiện debug.
+Logs and events may be retained long-term or replicated across multiple systems. Include only identifiers and attributes needed for processing. Do not add personal data merely for debugging convenience.
 
-## 13. Kiểm thử hợp đồng định danh và mapping
+## 13. Testing Identifier Contracts and Mappings
 
-### 13.1. Unit test cho kiểu ID
+### 13.1. Unit Tests for ID Types
 
-Kiểm tra:
+Verify:
 
-- ID bắt buộc không null.
-- Giá trị rỗng bị từ chối nếu chính sách yêu cầu.
-- Hai kiểu ID khác nhau không thể bị truyền nhầm.
-- Equality của wrapper dựa trên giá trị đúng như mong đợi.
+- Required IDs are non-null.
+- Blank values are rejected when policy requires.
+- Two distinct ID types cannot be passed interchangeably.
+- Wrapper equality works by value as expected.
 
-### 13.2. Integration test cho mapping
+### 13.2. Integration Tests for Mappings
 
-Với bảng external mapping, kiểm tra:
+For external mapping tables, verify:
 
-- Cùng source và external ID tra ra đúng Internal ID.
-- Cùng external ID từ hai source khác nhau được phân biệt.
-- Cùng source và external ID không thể ánh xạ đến hai bản ghi nếu hợp đồng yêu cầu duy nhất.
-- Mapping không tồn tại trả kết quả not found rõ ràng.
-- Callback đến trước sự kiện tạo mapping được xử lý theo chính sách.
-- Mapping được giữ sau khi Aggregate hoàn tất nếu còn cần đối soát.
+- The same source and external ID resolve to the exact Internal ID.
+- Identical external IDs from two different sources are kept distinct.
+- The same source and external ID cannot map to two records if uniqueness is required.
+- Missing mappings return an explicit not-found result.
+- Callbacks arriving before the mapping-creation event follow policy.
+- Mappings are retained after Aggregate completion if needed for reconciliation.
 
-### 13.3. Test consumer với event được giao lặp
+### 13.3. Test Consumers with Duplicate Events
 
-Consumer nên nhận cùng Event ID hai lần và chỉ áp dụng tác động nghiệp vụ một lần. Việc lưu dấu đã xử lý cần có cơ chế nguyên tử phù hợp với cập nhật Aggregate để tránh đánh dấu event thành công nhưng thay đổi nghiệp vụ chưa commit.
+Consumers should receive the same Event ID twice and apply the business side effect only once. Recording processed status must align atomically with Aggregate updates to avoid marking an event processed while business changes fail to commit.
 
-### 13.4. Test thay đổi schema và nguồn phát hành
+### 13.4. Test Schema and Issuer Changes
 
-Nếu một đối tác thay đổi định dạng ID hoặc version event, contract test và adapter test cần xác nhận việc parse và mapping vẫn đúng. Không để thay đổi tên field hoặc kiểu dữ liệu lan vào Domain Model của consumer.
+If a partner changes ID formats or event versions, contract tests and adapter tests must confirm parsing and mapping still succeed. Never allow field-name or type changes to leak into the consumer's Domain Model.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-### Dùng một trường id cho mọi loại mã
+### Using One `id` Field for Every Kind of Code
 
-Điều này làm mờ nguồn phát hành và ý nghĩa. Hãy dùng tên rõ ràng như salesOrderId, externalOrderId, eventId và idempotencyKey.
+This blurs issuing sources and meanings. Use explicit names such as `salesOrderId`, `externalOrderId`, `eventId`, and `idempotencyKey`.
 
-### Dùng khóa database làm hợp đồng liên context
+### Using Database Keys as Inter-Context Contracts
 
-Consumer trở nên phụ thuộc vào cách lưu trữ của producer. Hãy công bố một định danh ổn định theo hợp đồng, hoặc để consumer ánh xạ ID nguồn sang ID nội bộ.
+Consumers couple to the producer's storage design. Publish a stable contract identifier, or let consumers map source IDs to internal IDs.
 
-### Cho rằng ID giống nhau nghĩa là cùng một Entity
+### Assuming Identical IDs Mean the Same Entity
 
-Hai context có thể có cùng chuỗi ID nhưng quản lý những khái niệm khác nhau. Luôn xác định source context và phạm vi duy nhất.
+Two contexts may share identical ID strings yet manage different concepts. Always identify source context and uniqueness scope.
 
-### Dùng email hoặc tên làm khóa
+### Using Emails or Names as Keys
 
-Các thuộc tính này có thể thay đổi hoặc trùng. Dùng định danh ổn định và giữ email/tên như thuộc tính nghiệp vụ.
+These attributes can change or collide. Use stable identifiers and keep emails/names as domain attributes.
 
-### Để External ID đi sâu vào mọi lớp miền
+### Letting External IDs Penetrate Every Domain Layer
 
-Điều này gắn mô hình nội bộ với định dạng đối tác. Hãy chuyển đổi ở ACL hoặc adapter.
+This couples internal models to partner formats. Translate at the ACL or adapter.
 
-### Không đặt unique constraint cho mapping
+### Omitting Unique Constraints on Mappings
 
-Kiểm tra trùng trong code không đủ khi hai message đến đồng thời. Database cần bảo vệ uniqueness ở phạm vi đã định nghĩa.
+Checking duplicates in application code fails under concurrent message delivery. The database must enforce uniqueness within the defined scope.
 
-### Nhầm Event ID với Aggregate ID
+### Confusing Event ID with Aggregate ID
 
-Một Aggregate phát nhiều event. Nếu dùng Aggregate ID làm khóa deduplication, consumer có thể bỏ qua các event hợp lệ tiếp theo của cùng Aggregate.
+An Aggregate emits many events. Using Aggregate ID as the deduplication key causes consumers to drop valid subsequent events for the same Aggregate.
 
-### Nhầm Idempotency Key với Event ID
+### Confusing Idempotency Key with Event ID
 
-Một command có thể tạo ra nhiều event; một event có thể được giao nhiều lần. Hai loại key phục vụ hai ranh giới khác nhau.
+One command can produce multiple events; one event can be delivered multiple times. The two keys protect different boundaries.
 
-### Cho rằng Public ID là bí mật
+### Treating Public IDs as Secrets
 
-ID không thay thế authorization. Luôn kiểm tra quyền trên tài nguyên và tenant.
+IDs do not replace authorization. Always verify resource and tenant permissions.
 
-### Chia sẻ ID toàn cục mà không có chủ sở hữu
+### Sharing Global IDs Without an Owner
 
-Một ID toàn cục cần có context phát hành, quy tắc duy nhất và vòng đời được quản lý. Nếu không, nó dễ trở thành một coupling ẩn giữa các context.
+A global ID needs an issuing context, uniqueness rules, and lifecycle governance. Otherwise, it becomes hidden coupling across contexts.
 
-## 15. Bài tập thực hành: tích hợp đơn hàng với đối tác vận chuyển
+## 15. Practice Exercise: Integrating Orders with Shipping Partners
 
-Một nền tảng thương mại điện tử tích hợp với hai đối tác vận chuyển. Sales phát hành SalesOrderId và OrderNumber. Fulfillment tạo FulfillmentOrderId. Mỗi đối tác cấp CarrierShipmentId riêng và gửi callback cập nhật trạng thái giao hàng.
+An e-commerce platform integrates with two shipping partners. Sales issues `SalesOrderId` and `OrderNumber`. Fulfillment generates `FulfillmentOrderId`. Each partner issues its own `CarrierShipmentId` and sends delivery status callbacks.
 
-Hãy thực hiện:
+Carry out the following:
 
-1. Xác định các loại ID trong Sales, Fulfillment và hệ thống đối tác.
-2. Chọn ID nào được công bố trong API của nền tảng.
-3. Thiết kế event SalesOrderConfirmed có định danh nguồn và metadata cần thiết.
-4. Thiết kế bảng mapping cho SalesOrderId và CarrierShipmentId.
-5. Xác định phạm vi unique của external ID theo từng đối tác.
-6. Thiết kế ACL chuyển callback của đối tác thành lệnh miền trong Fulfillment.
-7. Phân biệt Event ID, Correlation ID và Idempotency Key.
-8. Viết test cho callback trùng, external ID không tồn tại và cùng mã từ hai đối tác.
-9. Xác định cách xử lý khi đối tác đổi mã shipment hoặc gửi callback đến muộn.
+1. Identify all ID types across Sales, Fulfillment, and partner systems.
+2. Decide which IDs are published in the platform's API.
+3. Design the `SalesOrderConfirmed` event with source identifiers and needed metadata.
+4. Design a mapping table for `SalesOrderId` and `CarrierShipmentId`.
+5. Define the uniqueness scope of external IDs per partner.
+6. Design an ACL translating partner callbacks into Fulfillment domain commands.
+7. Distinguish Event ID, Correlation ID, and Idempotency Key.
+8. Write tests for duplicate callbacks, missing external IDs, and identical codes from two partners.
+9. Define how to handle a partner changing a shipment code or sending late callbacks.
 
-### 15.1. Gợi ý mô hình mapping
+### 15.1. Suggested Mapping Model
 
 ~~~java
 public record CarrierShipmentReference(
@@ -805,42 +805,41 @@ public record CarrierShipmentReference(
 }
 ~~~
 
-Một mapping có thể lưu:
+A mapping can store:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| carrier_code | Nguồn phát hành ID |
-| external_shipment_id | Mã shipment do đối tác cấp |
-| fulfillment_order_id | Aggregate nội bộ cần tìm |
-| created_at | Thời điểm tạo mapping |
-| status | Trạng thái hiệu lực nếu cần quản lý alias |
+| `carrier_code` | Issuing source of the ID |
+| `external_shipment_id` | Shipment code assigned by the partner |
+| `fulfillment_order_id` | Internal Aggregate to resolve |
+| `created_at` | Timestamp when mapping was created |
+| `status` | Active status if alias management is needed |
 
-Nếu một Fulfillment Order có nhiều shipment, mapping phải phản ánh quan hệ một-nhiều. Nếu một external shipment có thể được liên kết lại sau đối soát, cần quy tắc cập nhật và audit rõ ràng.
+If one Fulfillment Order has multiple shipments, the mapping must reflect one-to-many cardinality. If an external shipment can be relinked after reconciliation, define explicit update and audit rules.
 
-## 16. Checklist thiết kế định danh giữa các context
+## 16. Cross-Context Identifier Design Checklist
 
-Trước khi công bố hoặc nhận một ID, hãy kiểm tra:
+Before publishing or accepting an ID, check:
 
-- Đã xác định Entity hoặc tài nguyên mà ID nhận diện.
-- Đã biết context phát hành và sở hữu ID.
-- Phạm vi duy nhất được định nghĩa rõ.
-- Internal ID được phân biệt với business number và external ID.
-- Public ID có hợp đồng ổn định và không phụ thuộc vô tình vào khóa database.
-- Consumer không giả định external ID là khóa nội bộ của mình.
-- Mapping có source/tenant scope và unique constraint phù hợp.
-- ACL chuyển đổi định dạng và ngôn ngữ ở ranh giới tích hợp.
-- Event ID, Aggregate ID, Correlation ID và Idempotency Key có mục đích riêng.
-- Callback hoặc message giao lặp được xử lý idempotent.
-- Quy tắc hợp nhất, alias, đổi mã và lưu giữ mapping đã rõ.
-- ID không chứa dữ liệu cá nhân không cần thiết.
-- Authorization được kiểm tra riêng, không dựa vào việc biết ID.
-- Có unit test và integration test cho parsing, mapping, uniqueness và deduplication.
+- Is the Entity or resource identified by the ID clearly defined?
+- Are the issuing and owning contexts identified?
+- Is the uniqueness scope explicitly defined?
+- Are Internal IDs distinguished from business numbers and external IDs?
+- Does the Public ID have a stable contract independent of database keys?
+- Do consumers avoid treating external IDs as their own internal keys?
+- Do mappings include source/tenant scope and suitable unique constraints?
+- Does an ACL translate formats and language at the integration boundary?
+- Do Event ID, Aggregate ID, Correlation ID, and Idempotency Key have distinct purposes?
+- Are duplicate callbacks or messages handled idempotently?
+- Are merge, alias, code-change, and mapping retention rules clear?
+- Are IDs free of unnecessary personal data?
+- Is authorization checked separately rather than relying on possessing an ID?
+- Are there unit and integration tests for parsing, mapping, uniqueness, and deduplication?
 
-## Kết luận
+## Conclusion
 
-Định danh nội bộ giúp một Bounded Context quản lý Entity theo mô hình và vòng đời của chính nó. Định danh được trao đổi là một phần của hợp đồng tích hợp và cần có nguồn phát hành, phạm vi duy nhất, ý nghĩa và chính sách vòng đời rõ ràng. Hai loại định danh có thể trùng giá trị nếu được thiết kế có chủ đích, nhưng không nên mặc định chúng là một.
+Internal identifiers help a Bounded Context manage Entities within its own model and lifecycle. Exchanged identifiers are part of an integration contract and require explicit issuing sources, uniqueness scopes, semantics, and lifecycle policies. The two identifiers may share values if designed deliberately, yet they should never be assumed identical by default.
 
-Khi các context có mô hình riêng, hãy để context sở hữu phát hành Internal ID và để consumer lưu External Reference hoặc ánh xạ sang ID nội bộ của mình. ACL chịu trách nhiệm chuyển đổi dữ liệu và định danh ở ranh giới. Event ID, Correlation ID và Idempotency Key cần được phân biệt với Entity ID để xử lý message, truy vết và yêu cầu gửi lặp đúng cách.
+When contexts have distinct models, let the owning context issue Internal IDs and let consumers store External References or map them to their own internal IDs. An ACL handles data and identifier translation at the boundary. Event IDs, Correlation IDs, and Idempotency Keys must stay distinct from Entity IDs to handle messaging, tracing, and retries properly.
 
-Thiết kế định danh tốt giúp các Bounded Context trao đổi được với nhau mà không phải chia sẻ khóa lưu trữ hoặc phụ thuộc vào cấu trúc nội bộ của nhau. Điều quan trọng là luôn trả lời rõ: ai phát hành ID, nó duy nhất ở đâu, ai sở hữu nó và bên nhận phải dùng nó như thế nào.
-
+Good identifier design enables Bounded Contexts to collaborate without sharing storage keys or coupling to each other's internals. Always answer clearly: who issues the ID, where is it unique, who owns it, and how must receivers use it?

@@ -1,41 +1,41 @@
-# Khai báo interface Button và Checkbox bằng các thao tác phù hợp miền giao diện
+# Declaring the `Button` and `Checkbox` Interfaces with UI-Domain Operations
 
-## 1. Mục tiêu của bước hiện thực
+## 1. Goal of this implementation step
 
-Khi học **Abstract Factory** trong nhóm **Creational Design Patterns** bằng Java, một bước quan trọng là xác định **các loại sản phẩm** mà ứng dụng cần tạo ra, rồi mô tả chúng qua interface. Với miền giao diện người dùng (GUI), hai loại sản phẩm thường gặp là **Button** (nút bấm) và **Checkbox** (ô đánh dấu).
+When learning **Abstract Factory** in **Creational Design Patterns** with Java, an important step is identifying **the types of products** the application needs to create, and then describing them via interfaces. In the graphical user interface (GUI) domain, two common product types are **Button** and **Checkbox**.
 
-Một màn hình cài đặt có thể cần:
+A settings screen might need:
 
-- Một nút **Lưu** để người dùng thực hiện hành động.
-- Một checkbox **Bật thông báo** để biểu diễn và thay đổi lựa chọn bật/tắt.
+- A **Save** button for the user to trigger an action.
+- an **Enable notifications** checkbox to represent and toggle an on/off option.
 
-Ở Windows, macOS hay một bộ giao diện tùy biến, cách vẽ và xử lý tương tác có thể khác nhau. Tuy nhiên, màn hình sử dụng các thành phần này vẫn cần cùng những **khả năng nghiệp vụ của giao diện**: đặt nhãn, hiển thị, kích hoạt nút, đọc và thay đổi trạng thái checkbox.
+Across Windows, macOS, or a custom theme, drawing and interaction handling may differ. However, the screen using these components still needs the same **UI domain capabilities**: setting a label, rendering, triggering a button, and reading or changing checkbox state.
 
-Trong Abstract Factory, `Button` và `Checkbox` được gọi là **Abstract Product**. Chúng mô tả những gì các thành phần GUI có thể làm, không quyết định chúng có màu gì, được vẽ bằng thư viện nào hoặc thuộc hệ điều hành nào.
+In Abstract Factory, `Button` and `Checkbox` are called **Abstract Products**. They describe what GUI components can do, without deciding what colors they have, which library draws them, or which operating system they belong to.
 
-Bài học này tập trung vào cách chọn **phương thức phù hợp miền giao diện**, khai báo hai interface sản phẩm, xác định hợp đồng của chúng và kết nối chúng với factory trong ví dụ Java chạy được.
+This lesson focuses on choosing **operations suited to the UI domain**, declaring the two product interfaces, defining their contracts, and connecting them to a factory in a runnable Java example.
 
-## 2. Bắt đầu từ hành vi, chưa bắt đầu từ lớp cụ thể
+## 2. Start from behavior, not concrete classes
 
-Đặt câu hỏi từ góc nhìn **mã sử dụng** (*client*): màn hình cần làm gì với sản phẩm?
+Ask from the perspective of the **calling code** (*client*): what does the screen need to do with a product?
 
-| Thành phần | Nhu cầu của client | Phương thức minh họa |
+| Component | Client need | Illustrative method |
 | --- | --- | --- |
-| Button | Hiển thị văn bản mô tả hành động | `setLabel(String label)` |
-| Button | Hiển thị nút theo biến thể giao diện đang dùng | `render()` |
-| Button | Kích hoạt nút trong bản demo mô phỏng | `click()` |
-| Checkbox | Đặt trạng thái được chọn hoặc bỏ chọn | `setChecked(boolean checked)` |
-| Checkbox | Đọc trạng thái hiện tại | `isChecked()` |
-| Checkbox | Hiển thị trạng thái theo biến thể giao diện | `render()` |
+| Button | Display text describing an action | `setLabel(String label)` |
+| Button | Display the button according to the active UI variant | `render()` |
+| Button | Trigger the button in the simulated demo | `click()` |
+| Checkbox | Set checked or unchecked state | `setChecked(boolean checked)` |
+| Checkbox | Read current state | `isChecked()` |
+| Checkbox | Display state according to the UI variant | `render()` |
 
-Điểm mấu chốt là **Button và Checkbox có trách nhiệm khác nhau**:
+The key point is that **Button and Checkbox have different responsibilities**:
 
-- Button biểu diễn **một hành động**. Nó có nhãn, được hiển thị và có thể được kích hoạt.
-- Checkbox biểu diễn **một lựa chọn nhị phân**. Nó có trạng thái được chọn/chưa chọn và cần cho phép client đọc hoặc đặt trạng thái đó.
+- A Button represents **an action**. It has a label, is rendered, and can be activated.
+- A Checkbox represents **a binary choice**. It has a checked/unchecked state and must allow the client to read or set that state.
 
-Không nên ép mọi thành phần dùng chung cùng một interface chứa đủ cả `click()` và `setChecked()`. Nút bấm không có ý nghĩa «đang được đánh dấu» trong mô hình này; checkbox không phải một lệnh «Lưu» của màn hình.
+You should not force every component to share a single interface containing both `click()` and `setChecked()`. A button has no meaningful "is checked" concept in this model; a checkbox is not a "Save" command on the screen.
 
-### 2.1. Hai interface sản phẩm cơ bản
+### 2.1. The two basic product interfaces
 
 ~~~java
 interface Button {
@@ -51,19 +51,19 @@ interface Checkbox {
 }
 ~~~
 
-Các phương thức trên diễn tả **hợp đồng hành vi**:
+These methods express a **behavioral contract**:
 
-- `setLabel(label)` cập nhật nhãn hiển thị của nút.
-- `render()` hiển thị thành phần dựa trên dữ liệu hiện tại. Cách vẽ thuộc quyền quyết định của lớp cụ thể.
-- `click()` mô phỏng việc kích hoạt nút trong ví dụ console. Trong GUI thật, sự kiện click thường được chuyển tới chương trình từ hệ thống sự kiện của toolkit.
-- `setChecked(checked)` đặt trạng thái checkbox; lời gọi `isChecked()` sau đó phải phản ánh trạng thái đã đặt nếu không có sự kiện khác thay đổi nó.
-- `isChecked()` là **truy vấn trạng thái**, không nên tự ý thay đổi trạng thái.
-  
-Đây là một **API minh họa có chủ đích** để làm rõ Abstract Factory. Những UI toolkit thực tế có thể dùng tên phương thức khác, cơ chế sự kiện thay cho `click()` hoặc không để client gọi trực tiếp `render()`. Điều quan trọng là các phương thức được chọn biểu diễn hành vi **chung cho mọi biến thể** của cùng loại sản phẩm.
+- `setLabel(label)` updates the button's display label.
+- `render()` displays the component based on its current data. How it is drawn is up to the concrete class.
+- `click()` simulates activating the button in a console example. In a real GUI, click events are usually dispatched to the program by the toolkit's event system.
+- `setChecked(checked)` sets the checkbox state; a subsequent call to `isChecked()` must reflect the set state unless another event changes it.
+- `isChecked()` is a **state query** and must not mutate state on its own.
 
-### 2.2. Vì sao cần cả interface Button và interface Checkbox?
+This is an **intentionally illustrative API** designed to clarify Abstract Factory. Real UI toolkits may use different method names, event listeners instead of `click()`, or not have the client call `render()` directly. What matters is that the chosen methods represent behavior **common across all variants** of the same product type.
 
-Giả sử chỉ dùng một interface tối giản:
+### 2.2. Why do we need both a Button interface and a Checkbox interface?
+
+Suppose we only used one minimal interface:
 
 ~~~java
 interface Widget {
@@ -71,20 +71,20 @@ interface Widget {
 }
 ~~~
 
-Client có thể hiển thị widget, nhưng không có cách **an toàn về kiểu** để hỏi checkbox đã được chọn hay để đặt nhãn nút. Nếu viết:
+The client can render the widget, but has no **type-safe** way to ask whether a checkbox is checked or to set a button's label. If you write:
 
 ~~~java
 Widget widget = factory.createCheckbox();
-// Không có widget.isChecked() trong hợp đồng Widget.
+// There is no widget.isChecked() in the Widget contract.
 ~~~
 
-client sẽ phải ép kiểu về một loại cụ thể hoặc dùng cơ chế riêng để truy cập hành vi. Điều đó làm suy yếu mục tiêu giúp client chỉ phụ thuộc vào trừu tượng.
+the client would have to cast to a concrete type or use a separate mechanism to access behavior. That undermines the goal of having the client depend only on abstractions.
 
-Thiết kế phù hợp hơn là mỗi **loại sản phẩm** có interface thể hiện đúng trách nhiệm của nó. Có thể có thêm interface nền `Widget` khi nhiều sản phẩm thật sự có hành vi chung, nhưng không nên vì vậy mà làm mất các hợp đồng `Button` và `Checkbox`.
+A better design gives each **product type** an interface that accurately reflects its responsibilities. An underlying `Widget` base interface can be added if multiple products genuinely share common behavior, but it should not replace the `Button` and `Checkbox` contracts.
 
-## 3. Vai trò của hai interface trong Abstract Factory
+## 3. Role of the two interfaces in Abstract Factory
 
-Abstract Factory không chỉ là tập các interface GUI. Mẫu thiết kế này còn có **interface factory** với một phương thức tạo cho từng loại sản phẩm:
+Abstract Factory is not just a set of GUI interfaces. The pattern also includes a **factory interface** with one creation method per product type:
 
 ~~~java
 interface GUIFactory {
@@ -93,20 +93,20 @@ interface GUIFactory {
 }
 ~~~
 
-Ở đây có **hai tầng hợp đồng**:
+Here there are **two contract layers**:
 
-1. `GUIFactory` quy định client có thể **yêu cầu tạo những loại sản phẩm nào**.
-2. `Button` và `Checkbox` quy định client có thể **làm gì với sản phẩm đã nhận**.
+1. `GUIFactory` specifies **which product types** the client can request to create.
+2. `Button` and `Checkbox` specify **what the client can do** with the received products.
 
-Mỗi factory cụ thể tạo hai sản phẩm thuộc cùng một **họ biến thể**. Ví dụ:
+Each concrete factory creates two products belonging to the same **variant family**. For example:
 
-| Interface sản phẩm | Họ Windows | Họ macOS |
+| Product interface | Windows family | macOS family |
 | --- | --- | --- |
 | `Button` | `WindowsButton` | `MacButton` |
 | `Checkbox` | `WindowsCheckbox` | `MacCheckbox` |
 | Concrete Factory | `WindowsGUIFactory` | `MacGUIFactory` |
 
-Sơ đồ quan hệ:
+Relationship diagram:
 
 ~~~mermaid
 flowchart TB
@@ -125,40 +125,40 @@ flowchart TB
     MC -. "implements" .-> C
 ~~~
 
-`SettingsScreen` chỉ cần biết các interface. Factory Windows tạo một **WindowsButton** và một **WindowsCheckbox**; factory macOS tạo sản phẩm tương ứng của họ macOS.
+`SettingsScreen` only needs to know the interfaces. The Windows factory creates a **WindowsButton** and a **WindowsCheckbox**; the macOS factory creates the corresponding products for the macOS family.
 
-Trong Java, những lớp cụ thể có thể `implements Button` hoặc `implements Checkbox`. Factory trả về các interface này, vì vậy client không cần biết class nào đang được khởi tạo.
+In Java, these concrete classes can `implements Button` or `implements Checkbox`. The factory returns those interfaces, so the client does not need to know which concrete classes are instantiated.
 
-## 4. Ví dụ Java hoàn chỉnh
+## 4. Complete Java example
 
-Ví dụ sau không dùng thư viện GUI thật; `render()` in ra console để thấy mỗi họ hiển thị khác nhau, còn `click()` mô phỏng việc nút được kích hoạt. Mục đích là quan sát **hợp đồng Abstract Product** và **cách factory tạo sản phẩm đúng họ**.
+The following example does not use a real GUI library; `render()` prints to the console so we can see each family's distinct display, while `click()` simulates activating the button. The goal is to observe the **Abstract Product contracts** and **how the factory produces products from the right family**.
 
-Lưu toàn bộ mã trong tệp **`ButtonCheckboxDemo.java`**:
+Save all the code in the file **`ButtonCheckboxDemo.java`**:
 
 ~~~java
-// Abstract Product 1: hành vi chung của mọi nút.
+// Abstract Product 1: common behavior for all buttons.
 interface Button {
     void setLabel(String label);
     void render();
 
-    // Chỉ dùng để mô phỏng một lần kích hoạt trong bản console.
+    // Only used to simulate a single activation in the console demo.
     void click();
 }
 
-// Abstract Product 2: hành vi chung của mọi ô đánh dấu.
+// Abstract Product 2: common behavior for all checkboxes.
 interface Checkbox {
     void setChecked(boolean checked);
     boolean isChecked();
     void render();
 }
 
-// Abstract Factory: tạo hai loại sản phẩm của cùng một họ.
+// Abstract Factory: creates two product types from the same family.
 interface GUIFactory {
     Button createButton();
     Checkbox createCheckbox();
 }
 
-// ===== Họ Windows =====
+// ===== Windows Family =====
 
 class WindowsButton implements Button {
     private String label = "";
@@ -212,7 +212,7 @@ class WindowsGUIFactory implements GUIFactory {
     }
 }
 
-// ===== Họ macOS =====
+// ===== macOS Family =====
 
 class MacButton implements Button {
     private String label = "";
@@ -266,7 +266,7 @@ class MacGUIFactory implements GUIFactory {
     }
 }
 
-// Client không tham chiếu tới WindowsButton hoặc MacCheckbox.
+// Client does not reference WindowsButton or MacCheckbox.
 class SettingsScreen {
     private final Button saveButton;
     private final Checkbox notificationCheckbox;
@@ -287,7 +287,7 @@ class SettingsScreen {
             "Bật thông báo: " + notificationCheckbox.isChecked()
         );
 
-        // Mô phỏng người dùng nhấn nút trong bản console.
+        // Simulate a user clicking the button in the console version.
         saveButton.click();
     }
 }
@@ -297,7 +297,7 @@ public class ButtonCheckboxDemo {
         boolean mac = args.length > 0
                 && "mac".equalsIgnoreCase(args[0]);
 
-        // Composition root chọn một concrete factory.
+        // Composition root selects one concrete factory.
         GUIFactory factory = mac
                 ? new MacGUIFactory()
                 : new WindowsGUIFactory();
@@ -308,7 +308,7 @@ public class ButtonCheckboxDemo {
 }
 ~~~
 
-Biên dịch bằng JDK có sẵn, không cần thư viện ngoài:
+Compile with the standard JDK without external libraries:
 
 ~~~bash
 javac -encoding UTF-8 ButtonCheckboxDemo.java
@@ -316,7 +316,7 @@ java ButtonCheckboxDemo
 java ButtonCheckboxDemo mac
 ~~~
 
-Kết quả khi chạy với factory Windows:
+Output when running with the Windows factory:
 
 ~~~text
 [Windows] Button: Lưu
@@ -325,7 +325,7 @@ Bật thông báo: true
 [Windows] Click: Lưu
 ~~~
 
-Kết quả khi chạy với factory macOS:
+Output when running with the macOS factory:
 
 ~~~text
 (macOS) Button: Lưu
@@ -334,57 +334,57 @@ Bật thông báo: true
 (macOS) Click: Lưu
 ~~~
 
-**Điểm cần quan sát:** hai lần chạy dùng **chung** mã `SettingsScreen`. Màn hình không kiểm tra `if (mac)`, không cần ép kiểu và không gọi `new WindowsButton()`. Toàn bộ khác biệt của bản demo được quyết định bởi **factory cụ thể** và **lớp triển khai của sản phẩm**.
+**What to observe:** both runs execute the **exact same** `SettingsScreen` code. The screen does not check `if (mac)`, does not cast, and never calls `new WindowsButton()`. All differences in the demo are determined by the **concrete factory** and **product implementation classes**.
 
-### 4.1. Diễn giải luồng thực thi
+### 4.1. Tracing the execution flow
 
-1. `main()` chọn `WindowsGUIFactory` hoặc `MacGUIFactory` từ tham số dòng lệnh.
-2. `SettingsScreen` nhận một đối tượng kiểu `GUIFactory` qua constructor.
-3. Factory tạo một nút và một checkbox thuộc cùng họ.
-4. `SettingsScreen` chỉ dùng các phương thức trên `Button` và `Checkbox`.
-5. Lệnh `render()` được điều phối tới cách hiển thị Windows hoặc macOS tùy đối tượng thực tại runtime.
-6. Lệnh `isChecked()` trả về trạng thái checkbox qua hợp đồng chung, dù mỗi biến thể hiển thị trạng thái theo cách riêng.
+1. `main()` chooses `WindowsGUIFactory` or `MacGUIFactory` from the command-line argument.
+2. `SettingsScreen` receives an object typed as `GUIFactory` via its constructor.
+3. The factory creates a button and a checkbox from the same family.
+4. `SettingsScreen` calls only methods defined on `Button` and `Checkbox`.
+5. `render()` dispatches to either the Windows or macOS rendering depending on the actual runtime object.
+6. `isChecked()` returns the checkbox state through the shared contract, even though each variant renders state differently.
 
-Java thực hiện **dynamic dispatch**: khi một phương thức interface được gọi trên biến `Button`, phương thức của lớp instance thực (`WindowsButton` hoặc `MacButton`) được chạy.
+Java performs **dynamic dispatch**: when an interface method is called on a `Button` variable, the method on the actual instance's class (`WindowsButton` or `MacButton`) is executed.
 
-### 4.2. Vì sao không khai báo kiểu trả về là lớp cụ thể?
+### 4.2. Why not declare concrete classes as the return types?
 
-So sánh:
+Compare:
 
 ~~~java
-// Client bị lộ chi tiết Windows ngay trong API.
+// Client is exposed to Windows details right in the API.
 WindowsButton createButton();
 
-// Client chỉ biết loại sản phẩm chung.
+// Client only knows the general product type.
 Button createButton();
 ~~~
 
-Khi `GUIFactory` trả về `Button`, mã gọi không phụ thuộc vào các phương thức riêng của `WindowsButton`. Nhờ đó cùng một client tiếp tục hoạt động khi factory khác trả về `MacButton`.
+When `GUIFactory` returns `Button`, calling code does not depend on methods specific to `WindowsButton`. As a result, the same client keeps working when another factory returns `MacButton`.
 
-Điều này **không có nghĩa runtime tạo ra «đối tượng interface»**: `new WindowsButton()` vẫn diễn ra trong `WindowsGUIFactory`. Interface chỉ là **kiểu hợp đồng** ở ranh giới giữa code sử dụng và code triển khai.
+This **does not mean the runtime creates an "interface object"**: `new WindowsButton()` still runs inside `WindowsGUIFactory`. An interface is simply the **contract type** at the boundary between consuming code and implementation code.
 
-## 5. Thiết kế hợp đồng phương thức cho đúng miền giao diện
+## 5. Designing method contracts for the UI domain
 
-Chọn phương thức cho interface cần cân bằng hai mục tiêu: **đủ cho client sử dụng** và **không buộc client phụ thuộc chi tiết từng nền tảng**.
+Choosing methods for an interface requires balancing two goals: **being sufficient for the client to use** and **not forcing the client to depend on platform-specific details**.
 
-### 5.1. Chọn tên diễn tả ý nghĩa, tránh lộ nền tảng
+### 5.1. Choose meaningful names and avoid leaking platforms
 
-Những phương thức như `setLabel(String)` và `isChecked()` nói về hành vi của thành phần. Tránh đưa vào interface chung các phương thức như:
+Methods like `setLabel(String)` and `isChecked()` describe component behavior. Avoid putting methods like these into the shared interface:
 
 ~~~java
-// Các tên dưới đây KHÔNG nên đặt trong interface chung
-// nếu chỉ một nền tảng hiểu các khả năng này.
+// Names like these should NOT be placed in the shared interface
+// if only one platform understands these capabilities.
 void applyWindowsNativeStyle();
 void setMacSpecificAppearance();
 ~~~
 
-Chúng khiến client phụ thuộc vào chi tiết cụ thể. Nếu ứng dụng thật sự yêu cầu tính năng đặc thù nền tảng, hãy cân nhắc một abstraction riêng, một adapter hoặc xử lý ở lớp triển khai. Không phải mọi khả năng của concrete product đều phải được công khai trong interface chung.
+They force the client to depend on concrete details. If the application truly requires a platform-specific feature, consider a separate abstraction, an adapter, or handling it inside the implementation class. Not every capability of a concrete product belongs in the shared interface.
 
-### 5.2. Giữ mỗi interface gắn với trách nhiệm của thành phần
+### 5.2. Keep each interface focused on the component's responsibility
 
-`Button` không nhất thiết có `isChecked()`; `Checkbox` không nhất thiết có `setLabel()` nếu mô hình bài toán xem nhãn checkbox là một đối tượng khác. Cũng không nên vì muốn tái sử dụng mà nhét mọi API vào một interface `UIComponent` rất lớn rồi để một số lớp ném `UnsupportedOperationException`.
+`Button` does not necessarily need `isChecked()`; `Checkbox` does not necessarily need `setLabel()` if the domain models the checkbox label as a separate object. Likewise, do not cram every API into a giant `UIComponent` interface for reuse only to have some classes throw `UnsupportedOperationException`.
 
-Ví dụ không phù hợp:
+Inappropriate example:
 
 ~~~java
 interface EverythingWidget {
@@ -395,31 +395,31 @@ interface EverythingWidget {
 }
 ~~~
 
-Một nút thông thường có thể không hỗ trợ `setChecked()`, trong khi một checkbox có thể không thực hiện hành vi nút như mong đợi. Interface quá rộng làm client khó hiểu các khả năng được bảo đảm và dễ vi phạm **Interface Segregation Principle**.
+A regular button may not support `setChecked()`, while a checkbox may not behave like a button as expected. An overly broad interface makes guaranteed capabilities unclear to the client and easily violates the **Interface Segregation Principle**.
 
-### 5.3. Làm rõ trạng thái của Checkbox
+### 5.3. Clarifying Checkbox state
 
-Hai phương thức:
+The two methods:
 
 ~~~java
 void setChecked(boolean checked);
 boolean isChecked();
 ~~~
 
-mang một hợp đồng đơn giản nhưng thiết thực:
+carry a simple yet practical contract:
 
-- Giá trị `true` nghĩa là checkbox đang được chọn; `false` nghĩa là chưa được chọn.
-- `setChecked(value)` đặt trạng thái về `value`.
-- `isChecked()` đọc trạng thái hiện tại.
-- Trong ví dụ console, gọi `setChecked(true)` rồi `isChecked()` sẽ nhận `true`.
+- `true` means the checkbox is currently checked; `false` means it is unchecked.
+- `setChecked(value)` sets the state to `value`.
+- `isChecked()` reads the current state.
+- In the console example, calling `setChecked(true)` and then `isChecked()` returns `true`.
 
-Nếu sau này ứng dụng cần trạng thái thứ ba (*indeterminate*) như «chỉ chọn một phần», boolean không còn biểu diễn đủ. Khi đó cần thiết kế lại hợp đồng có chủ đích, ví dụ một enum `UNCHECKED`, `CHECKED`, `INDETERMINATE`. **Không nên lén dùng `null` hoặc số nguyên tùy tiện** để mang trạng thái mới.
+If the application later needs a third (*indeterminate*) state such as "partially selected," a boolean can no longer represent it adequately. At that point, deliberately redesign the contract—for example, with an enum `UNCHECKED`, `CHECKED`, `INDETERMINATE`. **Never sneak in `null` or arbitrary integers** to represent the new state.
 
-### 5.4. Đừng nhầm thao tác mô phỏng với cơ chế GUI thật
+### 5.4. Do not confuse simulated operations with real GUI mechanisms
 
-`render()` và `click()` trong ví dụ console giúp nhìn thấy hành vi; chúng **không phải yêu cầu bắt buộc của Abstract Factory**.
+`render()` and `click()` in the console example help visualize behavior; they are **not mandatory requirements of Abstract Factory**.
 
-Một UI toolkit thật thường dùng cơ chế sự kiện. Hợp đồng cho nút có thể giống như:
+A real UI toolkit typically uses an event mechanism. A button contract might look like:
 
 ~~~java
 interface Button {
@@ -428,7 +428,7 @@ interface Button {
 }
 ~~~
 
-Checkbox có thể đăng ký callback khi người dùng thay đổi lựa chọn:
+A checkbox might register a callback when the user changes the selection:
 
 ~~~java
 import java.util.function.Consumer;
@@ -440,59 +440,59 @@ interface Checkbox {
 }
 ~~~
 
-Đây là **biến thể API để thảo luận**, không ghép trực tiếp vào tệp demo phía trên. Với API có callback, phải định nghĩa rõ khi nào callback được gọi: chỉ khi người dùng thao tác, hay cả khi code gọi `setChecked()`? Có gọi khi đặt lại cùng giá trị không? Hàm callback chạy trên luồng nào? Các quyết định ấy phụ thuộc vào UI toolkit và yêu cầu ứng dụng, không do Abstract Factory quy định.
+This is an **API variant for discussion**, not meant to be pasted directly into the demo file above. With callback-based APIs, you must clearly define when the callback fires: only on user interaction, or also when code calls `setChecked()`? Does it fire when setting the same value again? Which thread does the callback execute on? Those decisions depend on the UI toolkit and application requirements, not on Abstract Factory.
 
-Trong Swing hoặc JavaFX thật, framework thường quản lý sự kiện và luồng giao diện; không nên lấy bản demo console làm mẫu để tự gọi `render()` hoặc xử lý click ngoài event loop của framework.
+In real Swing or JavaFX applications, the framework typically manages events and the UI thread; you should not treat the console demo as a pattern for calling `render()` directly or handling clicks outside the framework's event loop.
 
-## 6. Chọn interface theo nhu cầu thực tế của client
+## 6. Choosing interfaces based on real client needs
 
-Trước khi thêm một phương thức vào `Button` hoặc `Checkbox`, có thể dùng bốn câu hỏi sau:
+Before adding a method to `Button` or `Checkbox`, you can ask four questions:
 
-1. **Client thực sự cần khả năng này không?** Ví dụ màn hình cần biết người dùng bật thông báo nên `isChecked()` có giá trị rõ ràng.
-2. **Mọi biến thể của sản phẩm có thể cung cấp ngữ nghĩa tương đương không?** Nếu macOS và Windows đều có thể đặt trạng thái checkbox, `setChecked(boolean)` phù hợp để trừu tượng hóa.
-3. **Tên phương thức nói về miền giao diện hay chi tiết kỹ thuật?** `setLabel()` mô tả hành vi; `paintWithGDI()` lộ thư viện đồ họa của một nền tảng.
-4. **Hợp đồng có đủ cụ thể để client tin cậy không?** Ví dụ `isChecked()` phải trả về trạng thái hiện tại; không nên trả dữ liệu không liên quan tùy từng biến thể.
+1. **Does the client genuinely need this capability?** For instance, the screen needs to know whether notifications are enabled, so `isChecked()` has clear value.
+2. **Can all product variants provide equivalent semantics?** If both macOS and Windows can set checkbox state, `setChecked(boolean)` is suitable to abstract.
+3. **Does the method name reflect the UI domain or a technical detail?** `setLabel()` describes behavior; `paintWithGDI()` exposes one platform's graphics library.
+4. **Is the contract specific enough for the client to rely on?** For example, `isChecked()` must return the current state; it should not return unrelated data depending on the variant.
 
-Lưu ý về khả năng mở rộng: việc thêm một **họ GUI** mới, chẳng hạn Linux, thường chỉ cần những concrete product và concrete factory mới. Nhưng nếu thêm một **loại sản phẩm** mới, chẳng hạn `Slider`, cần khai báo interface `Slider`, thêm `createSlider()` vào `GUIFactory` và triển khai phương thức trong mọi concrete factory.
+Regarding extensibility: adding a new **GUI family**, such as Linux, usually only requires new concrete products and a new concrete factory. However, adding a new **product type**, such as `Slider`, requires declaring a `Slider` interface, adding `createSlider()` to `GUIFactory`, and implementing the method in every concrete factory.
 
-## 7. Một số lỗi thường gặp khi khai báo Abstract Product
+## 7. Common mistakes when declaring Abstract Products
 
-| Lỗi | Vì sao gây vấn đề | Cách điều chỉnh |
+| Mistake | Why it causes problems | How to fix |
 | --- | --- | --- |
-| Interface chỉ có `render()` dù client cần đọc trạng thái checkbox | Client phải ép kiểu hoặc kiểm tra class để truy cập chức năng | Khai báo `Checkbox.isChecked()` và `setChecked()` trong loại sản phẩm phù hợp |
-| `GUIFactory.createButton()` trả về `WindowsButton` | Hợp đồng factory bị buộc chặt vào một biến thể | Trả về `Button` |
-| Client dùng `instanceof WindowsCheckbox` | Client biết và phân nhánh theo lớp triển khai | Biểu diễn nhu cầu dùng chung thành phương thức interface, nếu hợp lý |
-| Đặt API riêng Windows/macOS vào interface chung | Các biến thể khác khó triển khai với ngữ nghĩa tương đương | Giữ API chung tập trung vào hành vi miền GUI |
-| Gộp Button và Checkbox thành một interface có mọi phương thức | Một số phương thức vô nghĩa trên một số widget | Chia interface theo từng loại sản phẩm và trách nhiệm |
-| Gọi `setChecked()` nhưng `isChecked()` trả về trạng thái không nhất quán | Phá vỡ hợp đồng client dựa vào | Xác định ngữ nghĩa trạng thái và triển khai nhất quán |
-| Giả định gọi `setChecked()` luôn kích hoạt callback | Dẫn tới xử lý sự kiện trùng hoặc không mong muốn | Xác định chính xác ngữ nghĩa sự kiện theo API đang dùng |
+| Interface only has `render()` even though the client needs to read checkbox state | Client must cast or inspect classes to access functionality | Declare `Checkbox.isChecked()` and `setChecked()` on the appropriate product type |
+| `GUIFactory.createButton()` returns `WindowsButton` | Factory contract is tightly coupled to one variant | Return `Button` |
+| Client uses `instanceof WindowsCheckbox` | Client knows about and branches on concrete implementation classes | Express shared needs as interface methods where appropriate |
+| Putting Windows/macOS-specific APIs in the shared interface | Other variants struggle to implement equivalent semantics | Keep the shared API focused on UI-domain behavior |
+| Merging Button and Checkbox into one interface with all methods | Some methods are meaningless on certain widgets | Split interfaces by product type and responsibility |
+| Calling `setChecked()` while `isChecked()` returns an inconsistent state | Breaks the contract clients depend on | Define state semantics clearly and implement consistently |
+| Assuming calling `setChecked()` always triggers callbacks | Leads to duplicate or unexpected event handling | Specify exact event semantics for the chosen API |
 
-**Không cần tạo interface cho mọi class đơn lẻ.** Interface phát huy giá trị khi có **hợp đồng được client cần đến** và các cách triển khai khác nhau cần dùng chung hợp đồng ấy. Trong Abstract Factory, những loại sản phẩm thuộc nhiều họ là lý do tự nhiên để có interface.
+**You do not need an interface for every standalone class.** An interface adds value when there is a **contract needed by clients** and different implementations must share that contract. In Abstract Factory, product types belonging to multiple families are a natural reason to define interfaces.
 
-## 8. Kiểm tra hiểu bài
+## 8. Check your understanding
 
-**Câu hỏi 1.** `Button` và `Checkbox` là hai interface sản phẩm khác nhau, vậy vì sao `GUIFactory` lại khai báo cả `createButton()` lẫn `createCheckbox()`?
+**Question 1.** `Button` and `Checkbox` are two different product interfaces, so why does `GUIFactory` declare both `createButton()` and `createCheckbox()`?
 
-**Trả lời:** Vì factory đại diện cho **một họ sản phẩm** gồm nhiều **loại sản phẩm**. Mỗi phương thức tạo một loại; cùng factory quyết định biến thể nhất quán cho cả bộ.
+**Answer:** Because the factory represents **one product family** composed of multiple **product types**. Each method creates one type; the same factory determines the consistent variant for the entire set.
 
-**Câu hỏi 2.** Nếu `WindowsButton` có thêm phương thức `setWindowsAccentColor()`, client giữ biến kiểu `Button` có gọi trực tiếp được không?
+**Question 2.** If `WindowsButton` has an extra `setWindowsAccentColor()` method, can a client holding a `Button` variable call it directly?
 
-**Trả lời:** Không. Client chỉ thấy phương thức đã khai báo trên `Button`. Đây là giới hạn có chủ đích để giảm phụ thuộc vào nền tảng; nếu tính năng cần thật, phải cân nhắc lại thiết kế API.
+**Answer:** No. The client only sees methods declared on `Button`. This is an intentional constraint to reduce platform coupling; if the feature is truly needed, the API design must be reconsidered.
 
-**Câu hỏi 3.** Vì sao `Checkbox` cần `isChecked()` thay vì chỉ có `render()`?
+**Question 3.** Why does `Checkbox` need `isChecked()` instead of only `render()`?
 
-**Trả lời:** Màn hình cài đặt phải đọc được trạng thái lựa chọn để sử dụng trong logic của nó. Hành vi «đọc trạng thái checkbox» thuộc hợp đồng của sản phẩm, không chỉ thuộc cách hiển thị.
+**Answer:** The settings screen must read the selection state to use in its logic. "Reading checkbox state" belongs to the product's contract, not merely its rendering.
 
-**Câu hỏi 4.** Đổi `GUIFactory` từ `WindowsGUIFactory` sang `MacGUIFactory` có tự đổi mọi widget đã tạo trước đó không?
+**Question 4.** Does switching `GUIFactory` from `WindowsGUIFactory` to `MacGUIFactory` automatically update all previously created widgets?
 
-**Trả lời:** Không. Factory quyết định sản phẩm được tạo trong những lần gọi mới. Widget đã tạo là instance riêng; nếu muốn thay giao diện đang hiển thị, ứng dụng cần tạo lại widget hoặc cung cấp cơ chế cập nhật riêng.
+**Answer:** No. The factory determines products created in subsequent calls. Previously created widgets are separate instances; to change already-displayed UI, the application must recreate widgets or provide a dedicated update mechanism.
 
-**Câu hỏi 5.** Nếu thêm `Slider`, có cần thay đổi hai interface `Button` và `Checkbox` không?
+**Question 5.** If `Slider` is added, do the `Button` and `Checkbox` interfaces need to change?
 
-**Trả lời:** Thường không. `Slider` là **loại sản phẩm riêng**; cần tạo interface `Slider` cùng phương thức tạo tương ứng ở factory. Hai interface hiện tại chỉ thay đổi nếu nhu cầu hành vi thực sự của chúng thay đổi.
+**Answer:** Usually not. `Slider` is a **separate product type**; you declare a `Slider` interface along with a corresponding creation method on the factory. Existing interfaces only change if their own behavioral requirements genuinely change.
 
-## 9. Ghi nhớ khi viết Java
+## 9. Takeaways when writing Java
 
-Trong Abstract Factory, **`Button` và `Checkbox` là những hợp đồng sản phẩm có trách nhiệm riêng**. `Button` thể hiện hành vi của nút; `Checkbox` thể hiện trạng thái và thao tác của một lựa chọn. Concrete product như `WindowsButton` hay `MacCheckbox` chịu trách nhiệm triển khai hành vi theo từng họ GUI.
+In Abstract Factory, **`Button` and `Checkbox` are product contracts with distinct responsibilities**. `Button` expresses button behavior; `Checkbox` expresses the state and operations of a selection. Concrete products such as `WindowsButton` or `MacCheckbox` implement that behavior for each GUI family.
 
-Khi `GUIFactory` trả về kiểu `Button` và `Checkbox`, mã sử dụng có thể gọi **cùng những phương thức có ý nghĩa trong miền giao diện** mà không cần biết lớp triển khai. Đây là cơ sở để thay đổi toàn bộ họ sản phẩm bằng cách thay factory, giữ client gọn và tránh gắn chặt logic màn hình với từng nền tảng.
+When `GUIFactory` returns `Button` and `Checkbox`, calling code can invoke **the same domain-meaningful methods** without knowing the implementing classes. This is what enables swapping an entire product family by swapping the factory, keeping the client clean and preventing screen logic from being tied to specific platforms.

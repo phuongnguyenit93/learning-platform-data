@@ -1,67 +1,67 @@
-# Lắp ghép cùng nghiệp vụ với hai adapter hạ tầng bằng Java thuần
+# Wiring the Same Business Logic with Two Infrastructure Adapters in Plain Java
 
-## 1. Mục tiêu thực hành và kết quả cần đạt
+## 1. Practice Goals and Expected Outcomes
 
-**Dependency Injection (DI)** giúp tách lớp sử dụng phụ thuộc khỏi việc tạo và lắp ghép phụ thuộc. Trong **Inversion of Control (IoC)**, quyền quyết định dùng hiện thực nào được chuyển ra ngoài lớp nghiệp vụ, thường tập trung ở **composition root**. Bài thực hành này áp dụng những khái niệm đó bằng Java thuần, không dùng Spring hoặc DI container.
+**Dependency Injection (DI)** separates the class that uses a dependency from creating and wiring that dependency. Under **Inversion of Control (IoC)**, the authority to choose which implementation to use is moved outside the business class, usually centralized in the **composition root**. This practice exercise applies those concepts in plain Java, without Spring or a DI container.
 
-Ta xây dựng một chức năng thanh toán đơn giản: từ mã đơn và giá trị hàng hóa, hệ thống xác định phí vận chuyển, tính tổng tiền, tạo biên nhận rồi lưu biên nhận.
+We will build a simple checkout feature: given an order ID and merchandise subtotal, the system determines the shipping fee, calculates the total amount, creates a receipt, and saves the receipt.
 
-**Cùng một `CheckoutService` phải chạy được với hai adapter hạ tầng:**
+**The exact same `CheckoutService` must work with two infrastructure adapters:**
 
-1. **`InMemoryOrderStore`:** lưu biên nhận trong bộ nhớ, thích hợp để minh họa và kiểm thử nhanh.
-2. **`CsvFileOrderStore`:** lưu biên nhận vào file CSV UTF-8; cần quản lý việc mở, ghi, đọc lại và đóng file.
+1. **`InMemoryOrderStore`:** stores receipts in memory, suitable for demonstration and fast testing.
+2. **`CsvFileOrderStore`:** saves receipts into a UTF-8 CSV file; requires managing file opening, writing, reading back, and closing.
 
-Cả hai cùng thực hiện hợp đồng `OrderStore`. `CheckoutService` không biết nó đang lưu vào `ArrayList` hay file.
+Both implement the `OrderStore` contract. `CheckoutService` does not know whether it is saving to an `ArrayList` or a file.
 
-Sau bài này, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Vẽ object graph và phân biệt **business core**, **port**, **adapter** và **composition root**.
-- Viết constructor injection cho phụ thuộc bắt buộc, đồng thời kiểm tra cấu hình và dữ liệu.
-- Lắp **một nghiệp vụ với hai hiện thực hạ tầng** mà không có nhánh phân biệt adapter trong service.
-- Xác định nơi tạo, nơi giữ tham chiếu và nơi đóng resource.
-- Viết unit/contract/integration test bằng Java thuần cho hai adapter.
-- Nhận ra giới hạn của demo trước khi chuyển sang database, server nhiều request hoặc DI container.
+- Draw the object graph and distinguish **business core**, **port**, **adapter**, and **composition root**.
+- Write constructor injection for required dependencies while validating configuration and data.
+- Wire **one piece of business logic with two infrastructure implementations** without adapter-branching logic inside the service.
+- Identify where resources are created, where references are held, and where resources are closed.
+- Write unit/contract/integration tests in plain Java for both adapters.
+- Recognize the limitations of the demo before moving to a database, a multi-request server, or a DI container.
 
-**Phạm vi:** Java 11 trở lên, chạy tuần tự, không cần thư viện ngoài JDK. Đây là bài tập về DI và lắp ghép, không phải hệ thống xử lý thanh toán production.
+**Scope:** Java 11 or later, sequential execution, no external libraries beyond the JDK. This is an exercise in DI and wiring, not a production payment processing system.
 
-## 2. Đề bài nghiệp vụ và tiêu chí chấp nhận
+## 2. Business Problem and Acceptance Criteria
 
-Cho một đơn hàng với hai dữ liệu đầu vào:
+Given an order with two input values:
 
-- `orderId`: chuỗi chữ hoa, chữ số và dấu gạch ngang, ví dụ `ORDER-001`.
-- `subtotalVnd`: số tiền hàng hóa tính bằng VND, phải lớn hơn 0.
+- `orderId`: a string of uppercase letters, digits, and hyphens, e.g. `ORDER-001`.
+- `subtotalVnd`: merchandise amount in VND, which must be greater than 0.
 
-Chính sách tính phí:
+Fee policy:
 
-- Khi `subtotalVnd >= 200_000`: **miễn phí vận chuyển**.
-- Khi `subtotalVnd < 200_000`: phí vận chuyển **20.000 VND**.
-- Tổng thanh toán = tiền hàng + phí vận chuyển, sử dụng `Math.addExact` để phát hiện tràn kiểu `long`.
-- Khi tạo biên nhận, lấy thời điểm từ `Clock` được cấp bên ngoài, không trực tiếp gọi `Instant.now()` trong nghiệp vụ.
-- Chỉ sau khi đầu vào và kết quả hợp lệ, gọi `OrderStore.save(receipt)`.
-- `checkout(...)` trả về biên nhận đã được lưu thành công theo hợp đồng của adapter.
+- When `subtotalVnd >= 200_000`: **free shipping**.
+- When `subtotalVnd < 200_000`: shipping fee is **20,000 VND**.
+- Total payment = subtotal + shipping fee, using `Math.addExact` to detect `long` overflow.
+- When creating a receipt, obtain the timestamp from an externally supplied `Clock` rather than calling `Instant.now()` directly inside business logic.
+- Only after inputs and computed results are valid, call `OrderStore.save(receipt)`.
+- `checkout(...)` returns the receipt that was successfully saved according to the adapter's contract.
 
-Mã nghiệp vụ **không được**:
+Business code **must not**:
 
-- Gọi `new CsvFileOrderStore(...)` bên trong `CheckoutService`.
-- Chọn adapter bằng `if (mode.equals("file"))` trong service.
-- Đọc biến môi trường hoặc file path trong phương thức `checkout`.
-- Tự đóng repository dùng chung khi một đơn xử lý xong.
-- Phụ thuộc vào API của framework DI.
+- Call `new CsvFileOrderStore(...)` inside `CheckoutService`.
+- Select the adapter using `if (mode.equals("file"))` inside the service.
+- Read environment variables or file paths inside the `checkout` method.
+- Close a shared repository itself after processing a single order.
+- Depend on any DI framework API.
 
-### Kết quả mong đợi
+### Expected Results
 
-Với hai đơn:
+For two orders:
 
-| Mã đơn | Tiền hàng | Phí vận chuyển | Tổng tiền |
+| Order ID | Subtotal | Shipping Fee | Total |
 | --- | ---: | ---: | ---: |
-| `ORDER-001` | 150.000 VND | 20.000 VND | 170.000 VND |
-| `ORDER-002` | 250.000 VND | 0 VND | 250.000 VND |
+| `ORDER-001` | 150,000 VND | 20,000 VND | 170,000 VND |
+| `ORDER-002` | 250,000 VND | 0 VND | 250,000 VND |
 
-Khi chạy qua **adapter bộ nhớ** hoặc **adapter file**, kết quả nghiệp vụ phải giống nhau. Điểm khác biệt chỉ là **cách dữ liệu được lưu và thời gian tồn tại của dữ liệu**.
+When run with either the **in-memory adapter** or the **file adapter**, the business results must be identical. The only difference is **how the data is stored and how long the data persists**.
 
-## 3. Thiết kế object graph: một port, hai adapter thay thế
+## 3. Object Graph Design: One Port, Two Swappable Adapters
 
-Ta đặt `OrderStore` là **port hướng ra ngoài** của lớp nghiệp vụ. Cả hai adapter hiện thực cùng port, nên consumer không cần biết chi tiết lưu trữ.
+We define `OrderStore` as an **outbound port** of the business layer. Both adapters implement the same port, so the consumer does not need to know storage details.
 
 ~~~mermaid
 flowchart TB
@@ -72,47 +72,47 @@ flowchart TB
     Memory["InMemoryOrderStore"]
     File["CsvFileOrderStore"]
 
-    Root -->|"tạo và tiêm"| Service
-    Root -->|"cấp thời gian"| Clock
-    Root -->|"chọn một adapter"| Memory
-    Root -->|"hoặc chọn một adapter"| File
+    Root -->|"creates and injects"| Service
+    Root -->|"supplies time"| Clock
+    Root -->|"selects one adapter"| Memory
+    Root -->|"or selects one adapter"| File
     Service -->|"constructor injection"| Store
     Service --> Clock
     Memory -.->|"implements"| Store
     File -.->|"implements"| Store
 ~~~
 
-Các vai trò:
+Roles:
 
-| Vai trò | Thành phần | Trách nhiệm |
+| Role | Component | Responsibility |
 | --- | --- | --- |
-| Business core | `CheckoutService` | Kiểm tra đầu vào, áp dụng chính sách phí, tạo biên nhận |
-| Kết quả nghiệp vụ | `OrderReceipt` | Biểu diễn biên nhận hợp lệ, bất biến sau khi tạo |
-| Port | `OrderStore` | Định nghĩa `save` và `findAll` mà core/ứng dụng cần |
-| Adapter A | `InMemoryOrderStore` | Lưu danh sách biên nhận trong bộ nhớ |
-| Adapter B | `CsvFileOrderStore` | Chuyển đổi biên nhận thành dòng CSV và đọc lại |
-| Composition root | `AdapterPracticeDemo.main` | Chọn adapter theo chế độ chạy và quản lý vòng đời |
-| Seam thời gian | `Clock` | Cấp thời điểm; test có thể dùng đồng hồ cố định |
+| Business core | `CheckoutService` | Validates input, applies fee policy, creates receipt |
+| Business result | `OrderReceipt` | Represents a valid receipt, immutable after creation |
+| Port | `OrderStore` | Defines `save` and `findAll` required by core/application |
+| Adapter A | `InMemoryOrderStore` | Stores a list of receipts in memory |
+| Adapter B | `CsvFileOrderStore` | Converts receipts to CSV lines and reads them back |
+| Composition root | `AdapterPracticeDemo.main` | Chooses the adapter based on run mode and manages lifecycle |
+| Time seam | `Clock` | Supplies timestamps; tests can use a fixed clock |
 
-**Chiều phụ thuộc mã nguồn:** `CheckoutService` phụ thuộc vào `OrderStore`, không import hoặc trực tiếp tạo hai adapter. `main` biết các adapter để quyết định cách lắp ghép. Đây là điểm mấu chốt của DI.
+**Source code dependency direction:** `CheckoutService` depends on `OrderStore`; it does not import or directly instantiate either adapter. `main` knows the adapters to decide how to wire them. This is the key point of DI.
 
-### Đồ thị có hai cách lắp ghép, không phải hai bộ quy tắc nghiệp vụ
+### The graph has two wiring configurations, not two sets of business rules
 
 ~~~mermaid
 flowchart LR
-    A["Chạy mode=memory"] --> M["InMemoryOrderStore"]
-    B["Chạy mode=file"] --> F["CsvFileOrderStore"]
+    A["Run mode=memory"] --> M["InMemoryOrderStore"]
+    B["Run mode=file"] --> F["CsvFileOrderStore"]
     M --> Port["OrderStore"]
     F --> Port
-    Port --> Core["Cùng CheckoutService"]
-    Core --> Result["Cùng quy tắc phí và biên nhận"]
+    Port --> Core["Same CheckoutService"]
+    Core --> Result["Same fee rules and receipts"]
 ~~~
 
-Hai adapter **không được tạo chỉ để đổi thuật toán tính phí**: chúng thay đổi **cơ chế lưu trữ**, còn phép tính vẫn thuộc use case.
+Two adapters **must not be created just to change the fee calculation algorithm**: they change the **storage mechanism**, while the calculation still belongs to the use case.
 
-## 4. Cấu trúc mã nguồn tối giản
+## 4. Minimal Source Code Structure
 
-Để người học có thể sao chép và chạy ngay, ví dụ dùng hai file Java trong cùng một thư mục:
+So learners can copy and run it immediately, the example uses two Java files in the same directory:
 
 ~~~text
 adapter-practice/
@@ -120,7 +120,7 @@ adapter-practice/
 └── AdapterPracticeDemoTest.java
 ~~~
 
-`AdapterPracticeDemo.java` chứa các lớp nhỏ lồng nhau để tránh cấu hình package/build tool. Trong dự án thật, có thể tách chúng thành những file theo cấu trúc như:
+`AdapterPracticeDemo.java` uses small nested classes to avoid package/build-tool configuration. In a real project, you can separate them into files following a structure such as:
 
 ~~~text
 application/
@@ -136,11 +136,11 @@ bootstrap/
     Main.java
 ~~~
 
-Cấu trúc thư mục ở trên **chỉ là một gợi ý**, không phải điều kiện để có DI. Độ rõ của ranh giới trách nhiệm quan trọng hơn số folder.
+The directory structure above is **only a suggestion**, not a prerequisite for DI. Clear responsibility boundaries matter more than the number of folders.
 
-## 5. Ví dụ Java đầy đủ: cùng `CheckoutService`, hai adapter
+## 5. Complete Java Example: Same `CheckoutService`, Two Adapters
 
-Lưu toàn bộ đoạn sau vào **`AdapterPracticeDemo.java`**. Chương trình có thể biên dịch bằng JDK 11 trở lên.
+Save all of the following into **`AdapterPracticeDemo.java`**. The program compiles with JDK 11 or later.
 
 ~~~java
 import java.io.BufferedWriter;
@@ -157,20 +157,20 @@ import java.util.Objects;
 
 public final class AdapterPracticeDemo {
 
-    // Port mà nghiệp vụ cần: không có tên file hay lớp JDBC ở đây.
+    // Port needed by business logic: no filenames or JDBC classes here.
     public interface OrderStore {
         void save(OrderReceipt receipt);
         List<OrderReceipt> findAll();
     }
 
-    // Lỗi của port: adapter file có thể chuyển IOException thành lỗi này.
+    // Port exception: file adapter can translate IOException into this error.
     public static final class StorageException extends RuntimeException {
         public StorageException(String message, Throwable cause) {
             super(message, cause);
         }
     }
 
-    // Value object: không phụ thuộc file, DB, HTTP hay DI container.
+    // Value object: does not depend on file, DB, HTTP, or DI container.
     public static final class OrderReceipt {
         private final String orderId;
         private final long subtotalVnd;
@@ -185,13 +185,13 @@ public final class AdapterPracticeDemo {
                 long totalVnd,
                 Instant createdAt) {
             if (orderId == null || !orderId.matches("[A-Z0-9-]+")) {
-                throw new IllegalArgumentException("orderId không hợp lệ");
+                throw new IllegalArgumentException("Invalid orderId");
             }
             if (subtotalVnd <= 0 || shippingFeeVnd < 0) {
-                throw new IllegalArgumentException("Số tiền không hợp lệ");
+                throw new IllegalArgumentException("Invalid amounts");
             }
             if (totalVnd != Math.addExact(subtotalVnd, shippingFeeVnd)) {
-                throw new IllegalArgumentException("Tổng tiền không khớp");
+                throw new IllegalArgumentException("Total amount mismatch");
             }
 
             this.orderId = orderId;
@@ -222,7 +222,7 @@ public final class AdapterPracticeDemo {
         }
     }
 
-    // Cùng nghiệp vụ cho cả hai adapter.
+    // Same business logic for both adapters.
     public static final class CheckoutService {
         private final OrderStore store;
         private final Clock clock;
@@ -239,7 +239,7 @@ public final class AdapterPracticeDemo {
 
             if (freeShippingFromVnd <= 0 || standardShippingFeeVnd < 0) {
                 throw new IllegalArgumentException(
-                        "Cấu hình vận chuyển không hợp lệ");
+                        "Invalid shipping configuration");
             }
             this.freeShippingFromVnd = freeShippingFromVnd;
             this.standardShippingFeeVnd = standardShippingFeeVnd;
@@ -247,11 +247,11 @@ public final class AdapterPracticeDemo {
 
         public OrderReceipt checkout(String orderId, long subtotalVnd) {
             if (orderId == null || !orderId.matches("[A-Z0-9-]+")) {
-                throw new IllegalArgumentException("orderId không hợp lệ");
+                throw new IllegalArgumentException("Invalid orderId");
             }
             if (subtotalVnd <= 0) {
                 throw new IllegalArgumentException(
-                        "subtotalVnd phải dương");
+                        "subtotalVnd must be positive");
             }
 
             long shippingFeeVnd = subtotalVnd >= freeShippingFromVnd
@@ -262,13 +262,13 @@ public final class AdapterPracticeDemo {
                     orderId, subtotalVnd, shippingFeeVnd,
                     totalVnd, clock.instant());
 
-            // Không biết dữ liệu sẽ đến ArrayList hay CSV.
+            // Does not know whether data goes to ArrayList or CSV.
             store.save(receipt);
             return receipt;
         }
     }
 
-    // Adapter A: dữ liệu tồn tại trong vòng đời của instance.
+    // Adapter A: data lives for the lifetime of the instance.
     public static final class InMemoryOrderStore implements OrderStore {
         private final List<OrderReceipt> receipts = new ArrayList<>();
 
@@ -283,7 +283,7 @@ public final class AdapterPracticeDemo {
         }
     }
 
-    // Adapter B: ghi nối tiếp vào file UTF-8, mở một writer cho vòng đời app.
+    // Adapter B: appends to a UTF-8 file, keeping one writer open for app lifetime.
     public static final class CsvFileOrderStore
             implements OrderStore, AutoCloseable {
         private final Path file;
@@ -304,7 +304,7 @@ public final class AdapterPracticeDemo {
             ensureOpen();
             Objects.requireNonNull(receipt, "receipt");
 
-            // orderId chỉ chứa A-Z, 0-9 và '-' nên không có dấu phẩy.
+            // orderId only contains A-Z, 0-9, and '-', so there are no commas.
             String line = receipt.orderId() + ","
                     + receipt.subtotalVnd() + ","
                     + receipt.shippingFeeVnd() + ","
@@ -317,7 +317,7 @@ public final class AdapterPracticeDemo {
                 writer.flush();
             } catch (IOException failure) {
                 throw new StorageException(
-                        "Không thể ghi biên nhận vào CSV", failure);
+                        "Unable to write receipt to CSV", failure);
             }
         }
 
@@ -333,7 +333,7 @@ public final class AdapterPracticeDemo {
                         String[] parts = line.split(",", -1);
                         if (parts.length != 5) {
                             throw new IllegalArgumentException(
-                                    "Sai số cột CSV");
+                                    "Invalid CSV column count");
                         }
 
                         result.add(new OrderReceipt(
@@ -344,12 +344,12 @@ public final class AdapterPracticeDemo {
                                 Instant.parse(parts[4])));
                     } catch (RuntimeException invalidRow) {
                         throw new StorageException(
-                                "Dữ liệu CSV không hợp lệ", invalidRow);
+                                "Invalid CSV data", invalidRow);
                     }
                 }
             } catch (IOException failure) {
                 throw new StorageException(
-                        "Không thể đọc biên nhận từ CSV", failure);
+                        "Unable to read receipts from CSV", failure);
             }
 
             return List.copyOf(result);
@@ -357,7 +357,7 @@ public final class AdapterPracticeDemo {
 
         private void ensureOpen() {
             if (closed) {
-                throw new IllegalStateException("CSV store đã đóng");
+                throw new IllegalStateException("CSV store is already closed");
             }
         }
 
@@ -370,14 +370,14 @@ public final class AdapterPracticeDemo {
         }
     }
 
-    // Dùng Clock cố định để hai cách lắp ghép dễ đối chiếu.
+    // Use a fixed Clock so both wiring modes are easy to compare.
     private static Clock demoClock() {
         return Clock.fixed(
                 Instant.parse("2026-01-01T00:00:00Z"),
                 java.time.ZoneOffset.UTC);
     }
 
-    // Luồng nghiệp vụ giữ nguyên, không cần biết loại adapter.
+    // Business flow stays identical without knowing the adapter type.
     private static void runScenario(OrderStore store) {
         CheckoutService checkout = new CheckoutService(
                 store, demoClock(), 200_000, 20_000);
@@ -398,7 +398,7 @@ public final class AdapterPracticeDemo {
         String mode = args.length == 0 ? "memory" : args[0];
 
         if ("memory".equals(mode)) {
-            // Một instance bộ nhớ riêng cho lần chạy này.
+            // A separate in-memory instance for this run.
             InMemoryOrderStore store = new InMemoryOrderStore();
             runScenario(store);
             return;
@@ -409,7 +409,7 @@ public final class AdapterPracticeDemo {
                     ? Path.of(args[1])
                     : Path.of("di-practice-orders.csv");
 
-            // Composition root sở hữu và đóng adapter giữ file writer.
+            // Composition root owns and closes the adapter holding the file writer.
             try (CsvFileOrderStore store = new CsvFileOrderStore(file)) {
                 runScenario(store);
             }
@@ -417,19 +417,19 @@ public final class AdapterPracticeDemo {
         }
 
         throw new IllegalArgumentException(
-                "Mode phải là 'memory' hoặc 'file'");
+                "Mode must be 'memory' or 'file'");
     }
 }
 ~~~
 
-### Biên dịch và chạy adapter bộ nhớ
+### Compile and Run the In-Memory Adapter
 
 ~~~bash
 javac AdapterPracticeDemo.java
 java AdapterPracticeDemo memory
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 CREATED ORDER-001: fee=20000, total=170000
@@ -437,15 +437,15 @@ CREATED ORDER-002: fee=0, total=250000
 STORED COUNT 2
 ~~~
 
-Dữ liệu chỉ tồn tại trong `InMemoryOrderStore` đang chạy. Khi chạy lệnh một lần nữa, Java tạo **instance bộ nhớ mới**, không có dữ liệu từ tiến trình trước.
+Data only lives in the running `InMemoryOrderStore`. When you run the command again, Java creates a **new in-memory instance** without data from the previous process.
 
-### Chạy cùng nghiệp vụ với adapter file
+### Run the Same Business Logic with the File Adapter
 
 ~~~bash
 java AdapterPracticeDemo file di-practice-orders.csv
 ~~~
 
-Ở lần chạy đầu tiên với file **chưa tồn tại**, kết quả trên console giống nhánh bộ nhớ:
+On the first run with a file that **does not yet exist**, the console output matches the memory branch:
 
 ~~~text
 CREATED ORDER-001: fee=20000, total=170000
@@ -453,42 +453,42 @@ CREATED ORDER-002: fee=0, total=250000
 STORED COUNT 2
 ~~~
 
-Nội dung file `di-practice-orders.csv`:
+Contents of `di-practice-orders.csv`:
 
 ~~~text
 ORDER-001,150000,20000,170000,2026-01-01T00:00:00Z
 ORDER-002,250000,0,250000,2026-01-01T00:00:00Z
 ~~~
 
-Nếu chạy lại lệnh với **cùng file**, chế độ `APPEND` sẽ thêm hai dòng nữa, vì vậy `STORED COUNT` tăng lên 4. Đó là chủ ý minh họa tính tồn tại của adapter file; đừng diễn giải nó là lỗi DI.
+If you run the command again with the **same file**, `APPEND` mode adds two more lines, so `STORED COUNT` increases to 4. That is intentional to demonstrate the persistence of the file adapter; do not interpret it as a DI bug.
 
-**Quan sát trọng tâm:** muốn đổi cách lưu trữ, chỉ đổi cách tạo `OrderStore` tại `main`. Không cần sửa `CheckoutService`, công thức phí hay cấu trúc `OrderReceipt`.
+**Key observation:** to change the storage mechanism, only change how `OrderStore` is created in `main`. There is no need to edit `CheckoutService`, the fee formula, or the structure of `OrderReceipt`.
 
-## 6. Đọc code theo đường phụ thuộc và nơi tạo
+## 6. Reading the Code by Dependency Direction and Creation Site
 
-Các lệnh liên quan DI nằm ở những điểm sau:
+The DI-related code sits at the following points:
 
-**Bước 1 — Xác định hợp đồng.** `OrderStore` chỉ mô tả nhu cầu `save`/`findAll`. Nó không nêu đường dẫn, encoding hoặc cấu trúc bộ nhớ.
+**Step 1 — Define the contract.** `OrderStore` only describes the `save`/`findAll` needs. It does not mention file paths, encoding, or in-memory structures.
 
-**Bước 2 — Viết consumer.** Constructor `CheckoutService(OrderStore store, Clock clock, ...)` khai báo mọi dependency bắt buộc và cấu hình chính sách. `Objects.requireNonNull` phát hiện thiếu dependency ngay lúc lắp ghép.
+**Step 2 — Write the consumer.** The constructor `CheckoutService(OrderStore store, Clock clock, ...)` declares all required dependencies and policy configuration. `Objects.requireNonNull` detects missing dependencies immediately at wiring time.
 
-**Bước 3 — Tạo adapter tại composition root.** `new InMemoryOrderStore()` hoặc `new CsvFileOrderStore(path)` nằm ở `main`, không nằm trong phương thức nghiệp vụ.
+**Step 3 — Create the adapter at the composition root.** `new InMemoryOrderStore()` or `new CsvFileOrderStore(path)` lives in `main`, not inside business methods.
 
-**Bước 4 — Constructor injection.** `new CheckoutService(store, clock, ...)` nhận instance đã được chọn.
+**Step 4 — Constructor injection.** `new CheckoutService(store, clock, ...)` receives the chosen instance.
 
-**Bước 5 — Thực thi nghiệp vụ.** `checkout` tạo value object `OrderReceipt` bằng `new` — điều này **không vi phạm DI**, vì biên nhận là kết quả nghiệp vụ, không phải adapter ẩn.
+**Step 5 — Execute business logic.** `checkout` constructs the value object `OrderReceipt` with `new` — this **does not violate DI**, because the receipt is a business result, not a hidden adapter.
 
-**Bước 6 — Dọn vòng đời.** Với file adapter, `main` dùng `try-with-resources`; với in-memory adapter không giữ OS resource, không cần `close()`.
+**Step 6 — Lifecycle cleanup.** For the file adapter, `main` uses `try-with-resources`; for the in-memory adapter holding no OS resources, `close()` is unnecessary.
 
-Không có lý do phải thêm một interface `CheckoutServiceInterface` hoặc một factory cho `OrderReceipt` chỉ để làm ví dụ “DI đầy đủ hơn”.
+There is no reason to add a `CheckoutServiceInterface` or a factory for `OrderReceipt` merely to make the example look "more fully DI."
 
-## 7. Kiểm thử cùng hợp đồng đối với cả hai adapter
+## 7. Testing the Same Contract Against Both Adapters
 
-Một bài thực hành thuyết phục cần chứng minh không chỉ biên dịch được mà **cùng một consumer hoạt động với cả hai implementation**.
+A convincing practice exercise must prove not only that the code compiles, but that **the same consumer works with both implementations**.
 
-Ta viết **bộ kiểm thử hợp đồng dùng lại**: phương thức `exerciseStore(...)` nhận `OrderStore`, thực thi chính cùng hai đơn hàng và kiểm tra các đặc điểm mà port cam kết. Sau đó gọi phương thức này với `InMemoryOrderStore` và `CsvFileOrderStore`.
+We write a **reusable contract test suite**: the `exerciseStore(...)` method accepts an `OrderStore`, runs the exact same two orders, and checks the behaviors promised by the port. Then we call it with `InMemoryOrderStore` and `CsvFileOrderStore`.
 
-Lưu đoạn sau thành **`AdapterPracticeDemoTest.java`** cạnh file demo:
+Save the following as **`AdapterPracticeDemoTest.java`** next to the demo file:
 
 ~~~java
 import java.io.IOException;
@@ -513,9 +513,9 @@ public final class AdapterPracticeDemoTest {
                 ZoneOffset.UTC);
     }
 
-    // Cùng một tập hành vi kỳ vọng cho mọi implementation của OrderStore.
+    // Same expected behavior set for every OrderStore implementation.
     private static void exerciseStore(AdapterPracticeDemo.OrderStore store) {
-        check(store.findAll().isEmpty(), "Store mới phải rỗng");
+        check(store.findAll().isEmpty(), "New store must be empty");
 
         AdapterPracticeDemo.CheckoutService checkout =
                 new AdapterPracticeDemo.CheckoutService(
@@ -526,28 +526,28 @@ public final class AdapterPracticeDemoTest {
         AdapterPracticeDemo.OrderReceipt second =
                 checkout.checkout("ORDER-002", 250_000);
 
-        check(first.shippingFeeVnd() == 20_000, "Sai phí đơn đầu");
-        check(first.totalVnd() == 170_000, "Sai tổng đơn đầu");
-        check(second.shippingFeeVnd() == 0, "Đúng ngưỡng phải miễn phí");
-        check(second.totalVnd() == 250_000, "Sai tổng đơn thứ hai");
+        check(first.shippingFeeVnd() == 20_000, "Wrong fee for first order");
+        check(first.totalVnd() == 170_000, "Wrong total for first order");
+        check(second.shippingFeeVnd() == 0, "At threshold must be free shipping");
+        check(second.totalVnd() == 250_000, "Wrong total for second order");
         check(first.createdAt().equals(
                 Instant.parse("2026-01-01T00:00:00Z")),
-                "Clock cố định phải cho thời gian xác định");
+                "Fixed clock must produce deterministic timestamp");
 
         List<AdapterPracticeDemo.OrderReceipt> saved = store.findAll();
-        check(saved.size() == 2, "Phải có đúng hai bản ghi");
+        check(saved.size() == 2, "Must have exactly two records");
         check("ORDER-001".equals(saved.get(0).orderId()),
-                "Sai thứ tự lưu đơn đầu");
+                "Wrong save order for first order");
         check(saved.get(0).subtotalVnd() == 150_000,
-                "Sai tiền hàng đã lưu");
+                "Wrong saved subtotal");
         check(saved.get(0).totalVnd() == 170_000,
-                "Sai tổng tiền đã lưu");
+                "Wrong saved total");
         check("ORDER-002".equals(saved.get(1).orderId()),
-                "Sai thứ tự lưu đơn thứ hai");
+                "Wrong save order for second order");
         check(saved.get(1).shippingFeeVnd() == 0,
-                "Không giữ được kết quả miễn phí");
+                "Free shipping result was not preserved");
         check(saved.get(1).createdAt().equals(second.createdAt()),
-                "Không giữ được thời điểm đã lưu");
+                "Saved timestamp was not preserved");
     }
 
     private static void testInMemoryAdapter() {
@@ -561,21 +561,21 @@ public final class AdapterPracticeDemoTest {
         Path file = directory.resolve("orders.csv");
 
         try {
-            // File mới bảo đảm exerciseStore() bắt đầu từ trạng thái rỗng.
+            // Fresh file ensures exerciseStore() starts from an empty state.
             try (AdapterPracticeDemo.CsvFileOrderStore store =
                     new AdapterPracticeDemo.CsvFileOrderStore(file)) {
                 exerciseStore(store);
             }
 
-            // Chứng minh dữ liệu không mất sau khi đóng rồi mở adapter.
+            // Prove data persists after closing and reopening the adapter.
             try (AdapterPracticeDemo.CsvFileOrderStore reopened =
                     new AdapterPracticeDemo.CsvFileOrderStore(file)) {
                 List<AdapterPracticeDemo.OrderReceipt> persisted =
                         reopened.findAll();
                 check(persisted.size() == 2,
-                        "Hai bản ghi phải còn sau khi mở lại");
+                        "Two records must remain after reopening");
                 check("ORDER-002".equals(persisted.get(1).orderId()),
-                        "Sai bản ghi sau khi mở lại");
+                        "Wrong record after reopening");
             }
         } finally {
             Files.deleteIfExists(file);
@@ -596,7 +596,7 @@ public final class AdapterPracticeDemoTest {
         } catch (IllegalArgumentException expected) {
             invalidIdRejected = true;
         }
-        check(invalidIdRejected, "Mã đơn sai phải bị từ chối");
+        check(invalidIdRejected, "Invalid orderId must be rejected");
 
         boolean invalidAmountRejected = false;
         try {
@@ -604,9 +604,9 @@ public final class AdapterPracticeDemoTest {
         } catch (IllegalArgumentException expected) {
             invalidAmountRejected = true;
         }
-        check(invalidAmountRejected, "Số tiền không hợp lệ phải bị từ chối");
+        check(invalidAmountRejected, "Invalid amount must be rejected");
         check(store.findAll().isEmpty(),
-                "Đầu vào sai không được gây tác dụng phụ");
+                "Invalid input must not cause side effects");
     }
 
     private static void testStorageFailurePropagates() {
@@ -615,7 +615,7 @@ public final class AdapterPracticeDemoTest {
                     @Override
                     public void save(AdapterPracticeDemo.OrderReceipt receipt) {
                         throw new AdapterPracticeDemo.StorageException(
-                                "Lỗi lưu mô phỏng",
+                                "Simulated save failure",
                                 new IOException("Disk unavailable"));
                     }
 
@@ -635,7 +635,7 @@ public final class AdapterPracticeDemoTest {
         } catch (AdapterPracticeDemo.StorageException expected) {
             failed = true;
         }
-        check(failed, "Lỗi adapter phải được báo về caller");
+        check(failed, "Adapter failure must propagate to caller");
     }
 
     public static void main(String[] args) throws IOException {
@@ -643,39 +643,39 @@ public final class AdapterPracticeDemoTest {
         testFileAdapterAndReopen();
         testInvalidInputsBeforeSideEffect();
         testStorageFailurePropagates();
-        System.out.println("Tất cả kiểm thử đều đạt.");
+        System.out.println("All tests passed.");
     }
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac AdapterPracticeDemo.java AdapterPracticeDemoTest.java
 java AdapterPracticeDemoTest
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
-Tất cả kiểm thử đều đạt.
+All tests passed.
 ~~~
 
-Test không dùng framework. Phương thức `exerciseStore` là ví dụ **contract test** đơn giản: nó thực thi một bộ kỳ vọng chung trên nhiều adapter. Test file còn kiểm tra dữ liệu vẫn tồn tại sau khi đóng và mở lại, điều không thể kỳ vọng từ adapter bộ nhớ.
+The tests use no framework. The `exerciseStore` method is a simple **contract test** example: it runs a shared set of expectations across multiple adapters. The file test also verifies that data persists after closing and reopening, which cannot be expected from the in-memory adapter.
 
-### Vì sao cần cả unit test và kiểm thử adapter?
+### Why do we need both unit tests and adapter tests?
 
-- **Unit test nghiệp vụ** dùng in-memory hoặc fake để kiểm tra phí, tổng tiền, input sai và thứ tự lời gọi, không phụ thuộc filesystem.
-- **Contract test** bảo vệ giả định chung của `OrderStore`: lưu đúng kết quả và đọc lại theo thứ tự trong bối cảnh bài học.
-- **Integration test adapter** kiểm tra phần đặc thù file: mã hóa dữ liệu, I/O và khả năng mở lại.
+- **Business unit tests** use in-memory or fake implementations to check fees, totals, invalid inputs, and call ordering without depending on the filesystem.
+- **Contract tests** protect shared `OrderStore` assumptions: saving the exact result and reading back in order within the lesson's context.
+- **Adapter integration tests** verify file-specific behavior: data encoding, I/O, and reopening persistence.
 
-Việc hai adapter cùng hiện thực một interface mới chỉ giúp **đúng chữ ký Java**. Cả hai phải giữ **cùng ý nghĩa hợp đồng** thì mới thay thế được nhau.
+Two adapters implementing the same interface only guarantees **matching Java signatures**. Both must uphold the **same contract semantics** to be truly interchangeable.
 
-## 8. Vòng đời tài nguyên: cùng port không có nghĩa cùng cách đóng
+## 8. Resource Lifecycle: Same Port Does Not Mean Same Closing Mechanism
 
-`InMemoryOrderStore` không mở file, socket hoặc connection; khi ứng dụng không còn tham chiếu, bộ nhớ có thể được thu hồi theo cơ chế của JVM. Với demo này, nó không cần `AutoCloseable`.
+`InMemoryOrderStore` does not open files, sockets, or connections; when the application holds no remaining references, memory can be reclaimed by the JVM. For this demo, it does not need `AutoCloseable`.
 
-`CsvFileOrderStore` mở `BufferedWriter` trong constructor, giữ nó suốt vòng đời adapter và phải đóng khi không còn được dùng. Phần code sử dụng:
+`CsvFileOrderStore` opens a `BufferedWriter` in its constructor, keeps it for the adapter's lifetime, and must close it when no longer used. Usage code:
 
 ~~~java
 try (AdapterPracticeDemo.CsvFileOrderStore store =
@@ -687,17 +687,17 @@ try (AdapterPracticeDemo.CsvFileOrderStore store =
 }
 ~~~
 
-Đây là đoạn phác họa sử dụng các kiểu `path` và `clock` đã được khai báo ở ứng dụng. `try-with-resources` đảm bảo gọi `close()` khi rời phạm vi, kể cả khi xử lý đơn ném ngoại lệ.
+This snippet illustrates usage assuming `path` and `clock` are already declared in the application. `try-with-resources` guarantees `close()` is called on scope exit, even if processing an order throws an exception.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Lớp nghiệp vụ sử dụng resource nhưng không sở hữu nó.** `CheckoutService` chỉ nhận `OrderStore`, không gọi `close()` vì có thể còn các consumer khác.
-- **Composition root sở hữu adapter file** trong demo và có trách nhiệm đóng nó.
-- **File adapter sở hữu writer** vì nó đã mở writer trong constructor.
-- **Nếu mở resource thất bại trước khi tạo ra adapter**, constructor/factory phải không để lộ resource đã được mở dở. Ví dụ chỉ mở một writer bằng API JDK.
-- **Đọc/ghi sau khi đóng** bị từ chối bằng `IllegalStateException` để phát hiện sai vòng đời sớm.
+- **The business class uses the resource but does not own it.** `CheckoutService` only receives `OrderStore` and does not call `close()` because other consumers may still exist.
+- **The composition root owns the file adapter** in the demo and is responsible for closing it.
+- **The file adapter owns the writer** because it opened the writer in its constructor.
+- **If opening the resource fails before the adapter is constructed**, the constructor/factory must not leak a partially opened resource. The example opens only one writer via a JDK API.
+- **Reads/writes after closing** are rejected with `IllegalStateException` to catch lifecycle mistakes early.
 
-Với nhiều tài nguyên, nên đóng theo thứ tự ngược với lúc mở, tiếp tục cố đóng các tài nguyên còn lại nếu một lần đóng thất bại và giữ lỗi gốc cùng suppressed exceptions khi thích hợp.
+With multiple resources, close them in reverse order of opening, still attempt to close remaining resources if one close fails, and preserve the primary error along with suppressed exceptions as appropriate.
 
 ~~~mermaid
 sequenceDiagram
@@ -706,150 +706,150 @@ sequenceDiagram
     participant Service as CheckoutService
     participant Writer as BufferedWriter
     Root->>Store: new CsvFileOrderStore(path)
-    Store->>Writer: Mở writer
+    Store->>Writer: Open writer
     Root->>Service: new CheckoutService(store,...)
     Root->>Service: checkout(orderId,subtotal)
     Service->>Store: save(receipt)
     Store->>Writer: write / flush
-    Store-->>Service: save hoàn tất
-    Service-->>Root: trả biên nhận
-    Root->>Store: close khi thoát try
+    Store-->>Service: save completed
+    Service-->>Root: return receipt
+    Root->>Store: close on try exit
     Store->>Writer: close
 ~~~
 
-**Không buộc port nghiệp vụ `OrderStore` kế thừa `AutoCloseable` chỉ vì một adapter cần đóng.** Đó có thể là một lựa chọn trong ứng dụng khác, nhưng ở đây việc quản lý resource thuộc composition root và concrete adapter. Core chỉ cần hai khả năng nghiệp vụ `save` và `findAll`.
+**Do not force the business port `OrderStore` to extend `AutoCloseable` just because one adapter needs closing.** That might be a choice in another application, but here resource management belongs to the composition root and the concrete adapter. The core only needs the two business capabilities `save` and `findAll`.
 
-## 9. Khi adapter báo lỗi: ai xử lý và cái gì đã xảy ra?
+## 9. When an Adapter Fails: Who Handles It and What Happened?
 
-Lỗi có thể phát sinh ở nhiều tầng:
+Failures can arise at multiple layers:
 
-| Nguồn lỗi | Ví dụ | Phản ứng mong đợi |
+| Error Source | Example | Expected Reaction |
 | --- | --- | --- |
-| Đầu vào nghiệp vụ | ID sai, tiền hàng bằng 0 | `IllegalArgumentException` trước khi lưu |
-| Bất biến kết quả | Tràn `long` khi cộng phí | Ném lỗi trước khi gọi store |
-| File mở thất bại | Sai đường dẫn/quyền truy cập | `IOException` ở lúc composition root tạo adapter |
-| Ghi/đọc file thất bại | Disk đầy, file mất quyền đọc | Adapter ném `StorageException` giữ nguyên cause |
-| File CSV hỏng | Dòng thiếu cột, số không hợp lệ | Adapter báo `StorageException`, không âm thầm bỏ dòng |
-| Vòng đời sai | Sử dụng adapter đã đóng | `IllegalStateException` |
+| Business input | Invalid ID, subtotal of 0 | `IllegalArgumentException` before saving |
+| Result invariant | `long` overflow when adding fee | Throw before calling store |
+| File open failure | Invalid path / permissions | `IOException` when composition root creates the adapter |
+| File write/read failure | Disk full, read permission lost | Adapter throws `StorageException` preserving the cause |
+| Corrupted CSV file | Row missing columns, invalid number | Adapter throws `StorageException`, does not silently skip rows |
+| Wrong lifecycle | Using an already closed adapter | `IllegalStateException` |
 
-Trong code, `CheckoutService.checkout(...)` chỉ trả về biên nhận **sau khi** `store.save(...)` trả về thành công. Nếu adapter ném `StorageException`, phương thức cũng thất bại và không báo đã lưu thành công.
+In the code, `CheckoutService.checkout(...)` returns the receipt **only after** `store.save(...)` returns normally. If the adapter throws `StorageException`, the method also fails and does not report a successful save.
 
-Tuy nhiên, **ngoại lệ I/O không chứng minh chắc chắn chưa có byte nào được ghi**. Việc ghi có thể đã thành công một phần trước khi lỗi xuất hiện. Bài tập CSV không có transaction hoặc cơ chế bảo đảm exactly-once. Nếu gọi lại `checkout` sau lỗi, có nguy cơ ghi trùng.
+However, **an I/O exception does not prove that zero bytes were written**. Writing might have partially succeeded before the error occurred. The CSV exercise has no transactions or exactly-once guarantees. Retrying `checkout` after an error risks writing duplicate records.
 
-Trong hệ thống thực, cần xác định cơ chế idempotency, uniqueness của `orderId`, transactional storage hoặc retry thích hợp. **DI làm dependency thay thế được, không tự tạo tính nguyên tử hay tính nhất quán dữ liệu.**
+In a real system, you must define idempotency, `orderId` uniqueness, transactional storage, or appropriate retry mechanisms. **DI makes dependencies replaceable; it does not create atomicity or data consistency.**
 
-## 10. Giới hạn hạ tầng của hai adapter
+## 10. Infrastructure Limitations of the Two Adapters
 
-Hai adapter có cùng hợp đồng **trong phạm vi bài tập**, nhưng khác những tính chất kỹ thuật quan trọng:
+The two adapters share the same contract **within the scope of this exercise**, but differ in important technical properties:
 
-| Tính chất | `InMemoryOrderStore` | `CsvFileOrderStore` |
+| Property | `InMemoryOrderStore` | `CsvFileOrderStore` |
 | --- | --- | --- |
-| Nơi lưu | `ArrayList` trong process | File CSV UTF-8 |
-| Tồn tại qua restart | Không | Có, nếu file vẫn tồn tại |
-| Tài nguyên cần đóng | Không có trong demo | `BufferedWriter` |
-| Khả năng kiểm thử | Nhanh, cô lập, ít phụ thuộc môi trường | Cần thư mục tạm, I/O và cleanup |
-| Ghi đồng thời | **Chưa** an toàn luồng | **Chưa** có đồng bộ/khóa giữa luồng hoặc tiến trình |
-| Bảo đảm transaction | Không | Không |
-| Chống bản ghi trùng ID | Không | Không |
-| Lưu lượng lớn | Hạn chế do bộ nhớ | Đọc toàn file mỗi `findAll`, không phù hợp quy mô lớn |
+| Storage location | `ArrayList` in process | UTF-8 CSV file |
+| Survives restart | No | Yes, if the file remains |
+| Resource requiring close | None in demo | `BufferedWriter` |
+| Testability | Fast, isolated, minimal environment dependencies | Needs temp directory, I/O, and cleanup |
+| Concurrent writes | **Not** thread-safe | **No** synchronization/locking across threads or processes |
+| Transaction guarantee | None | None |
+| Duplicate ID prevention | None | None |
+| High volume | Limited by memory | Reads entire file on every `findAll`, unsuitable at scale |
 
-**Lưu ý về CSV:** vì mã đơn chỉ gồm chữ hoa, chữ số và dấu gạch ngang, cùng các cột số/thời gian không chứa dấu phẩy, demo có thể dùng cách ghép chuỗi đơn giản. Đây **không phải parser CSV tổng quát**; nếu thêm tên khách hàng, địa chỉ hoặc chuỗi tự do, phải xử lý escape/quoting đúng chuẩn hoặc dùng thư viện phù hợp.
+**Note on CSV:** because order IDs only use uppercase letters, digits, and hyphens, and numeric/timestamp fields contain no commas, the demo can use simple string concatenation. This is **not a general-purpose CSV parser**; if you add customer names, addresses, or free-form strings, you must implement proper escaping/quoting or use an appropriate library.
 
-**Lưu ý về concurrency:** `InMemoryOrderStore` dùng `ArrayList`, `CsvFileOrderStore` dùng một writer và cờ `closed` không đồng bộ. Không dùng hai implementation này nguyên trạng để xử lý nhiều request đồng thời. Khi mở rộng, cần thiết kế thread safety, giới hạn tài nguyên và transaction/storage chuyên dụng.
+**Note on concurrency:** `InMemoryOrderStore` uses an `ArrayList`, and `CsvFileOrderStore` uses an unsynchronized writer and `closed` flag. Do not use these two implementations as-is for concurrent requests. When scaling up, design thread safety, resource bounds, and dedicated transactional storage.
 
-**Lưu ý về đường dẫn:** CLI trong demo chấp nhận một đường dẫn file. Trong server thật, không nên đưa đường dẫn do client tùy ý cung cấp thẳng cho adapter; cần cấu hình tin cậy và kiểm soát quyền truy cập/đường dẫn hợp lệ.
+**Note on paths:** the demo CLI accepts a file path. In a real server, do not pass arbitrary client-supplied paths directly to the adapter; use trusted configuration and enforce access/path validation.
 
-## 11. Khi nào việc thay adapter là quyết định DI, khi nào là quyết định nghiệp vụ?
+## 11. When Is Swapping an Adapter a DI Decision vs. a Business Decision?
 
-**Chọn tại composition root** là đủ khi cùng một bản triển khai ứng dụng chỉ cần một nơi lưu. Ví dụ:
+**Choosing at the composition root** is sufficient when one deployment of the application needs a single storage target. For example:
 
-- Môi trường phát triển dùng `InMemoryOrderStore`.
-- Chạy một chương trình demo trên máy dùng `CsvFileOrderStore`.
-- Production có thể dùng `JdbcOrderStore` thực hiện cùng `OrderStore` nếu hợp đồng phù hợp.
+- Development uses `InMemoryOrderStore`.
+- Local CLI demo runs use `CsvFileOrderStore`.
+- Production can use `JdbcOrderStore` implementing the same `OrderStore` if the contract fits.
 
-Nếu từng request tự chọn nơi lưu, đây là quyết định **runtime**, phải có một lý do nghiệp vụ hoặc kiến trúc rõ ràng. Đừng thêm `if/else` theo loại adapter vào `CheckoutService` chỉ để phục vụ một chế độ chạy. Có thể dùng một router/factory ở ngoài core khi thực sự cần chọn động, đồng thời xác định scope và quy tắc bảo mật.
+If each request chooses its own storage target, that is a **runtime** decision and must have a clear business or architectural reason. Do not put `if/else` branches by adapter type inside `CheckoutService` just to support a run mode. You can use a router/factory outside the core when dynamic selection is genuinely required, while defining scope and security rules.
 
-### Thay bằng adapter thứ ba
+### Adding a Third Adapter
 
-Giả sử muốn thêm `JdbcOrderStore`. Nếu giữ port hiện tại, lớp đó cần cung cấp:
+Suppose you want to add `JdbcOrderStore`. Keeping the current port, that class would need to provide:
 
 ~~~java
-// Phác họa interface của adapter tương lai, không phải code JDBC đầy đủ.
+// Sketch of a future adapter interface, not full JDBC code.
 final class JdbcOrderStore implements AdapterPracticeDemo.OrderStore {
     @Override
     public void save(AdapterPracticeDemo.OrderReceipt receipt) {
-        // Thực hiện INSERT theo hợp đồng bằng JDBC.
+        // Execute INSERT per contract via JDBC.
     }
 
     @Override
     public java.util.List<AdapterPracticeDemo.OrderReceipt> findAll() {
-        // Thực hiện SELECT và ánh xạ kết quả.
+        // Execute SELECT and map results.
         return java.util.List.of();
     }
 }
 ~~~
 
-Đoạn này chỉ để minh họa nơi nối adapter: `findAll` đang trả danh sách rỗng nên **chưa đáp ứng hợp đồng thực tế** và không được dùng như implementation production. Khi xây thật, adapter cần trả dữ liệu đã lưu, bảo vệ schema/mapping và chạy được các contract test tương ứng.
+This snippet only illustrates where an adapter plugs in: `findAll` returns an empty list so it **does not yet fulfill the real contract** and must not be used as a production implementation. When building it for real, the adapter must return persisted records, protect schema/mapping, and pass the corresponding contract tests.
 
-Cùng `CheckoutService` tiếp tục được sử dụng mà không cần import `java.sql`. Đây là **điểm mở rộng có chủ đích** và cũng là lý do hợp lý để giữ port `OrderStore`.
+The same `CheckoutService` continues to be used without importing `java.sql`. This is an **intentional extension point** and a sound justification for keeping the `OrderStore` port.
 
-## 12. Những lỗi dễ mắc khi hoàn thành bài thực hành
+## 12. Common Mistakes When Completing This Exercise
 
-| Sai lầm | Biểu hiện | Cách sửa |
+| Mistake | Symptom | Fix |
 | --- | --- | --- |
-| `CheckoutService` tự tạo `CsvFileOrderStore` | Consumer phụ thuộc đường dẫn và I/O | Tạo adapter ở composition root |
-| Dùng `if (fileMode)` bên trong `checkout` | Nghiệp vụ trộn với lựa chọn hạ tầng | Lựa chọn trước khi constructor injection |
-| Test chỉ một adapter | Adapter thứ hai có thể hiểu port khác | Dùng một contract test cho cả hai |
-| Test file bằng file có sẵn | Kết quả phụ thuộc dữ liệu các lần chạy trước | Dùng thư mục/file tạm mới |
-| Quên đóng `CsvFileOrderStore` | Writer tồn tại quá lâu, khó giải phóng file | `try-with-resources` ở owner |
-| `CheckoutService` gọi `store.close()` | Service có thể đóng resource mà nó không sở hữu | Đưa trách nhiệm đóng về composition root |
-| Lưu một context request thật trong singleton | Captive dependency, dữ liệu request cũ | Truyền theo method hoặc cấp scope đúng |
-| Dùng `Clock.systemUTC()` trong service | Test phải phụ thuộc thời gian thực | Tiêm `Clock`, dùng `Clock.fixed` trong test |
-| Cho rằng hai adapter tự động tương đương | Cùng interface nhưng khác semantics | Định nghĩa hợp đồng và chạy contract tests |
-| Bắt mọi lỗi rồi trả “lưu thành công” | Che mất thất bại của adapter | Propagate/translate lỗi rõ và quản lý retry |
-| Giả định `APPEND` không tạo bản ghi trùng | Chạy lại sinh bản ghi lặp | Thiết kế uniqueness/idempotency nếu cần |
-| Tạo một factory vô nghĩa cho mọi value object | Tăng tầng trừu tượng không cần thiết | Dùng `new OrderReceipt` trong nghiệp vụ |
-| Dùng CSV demo như database production | Thiếu transaction/concurrency/index/khóa | Chọn storage phù hợp khi mở rộng |
+| `CheckoutService` creates `CsvFileOrderStore` itself | Consumer depends on file paths and I/O | Create the adapter at the composition root |
+| Using `if (fileMode)` inside `checkout` | Business logic mixed with infrastructure choice | Choose before constructor injection |
+| Testing only one adapter | Second adapter may interpret the port differently | Run one contract test against both |
+| Testing file adapter with a pre-existing file | Results depend on data from previous runs | Use a fresh temporary directory/file |
+| Forgetting to close `CsvFileOrderStore` | Writer stays open too long, file lock issues | `try-with-resources` at the owner |
+| `CheckoutService` calling `store.close()` | Service may close a resource it does not own | Move closing responsibility to composition root |
+| Storing a real request context in a singleton | Captive dependency, stale request data | Pass via method or assign the right scope |
+| Using `Clock.systemUTC()` inside the service | Tests depend on wall-clock time | Inject `Clock`, use `Clock.fixed` in tests |
+| Assuming two adapters are automatically equivalent | Same interface, different semantics | Define the contract and run contract tests |
+| Catching all errors and returning "saved successfully" | Hides adapter failure | Propagate/translate errors clearly and manage retries |
+| Assuming `APPEND` prevents duplicate records | Reruns produce duplicate records | Design uniqueness/idempotency if needed |
+| Creating a pointless factory for every value object | Adds unnecessary abstraction layers | Use `new OrderReceipt` in business logic |
+| Treating the demo CSV as a production database | Lacks transactions/concurrency/indexes/locks | Choose appropriate storage when scaling |
 
-## 13. Bài tập mở rộng theo cấp độ
+## 13. Tiered Extension Exercises
 
-**Bài tập 1 — Đổi adapter không đổi nghiệp vụ.** Chạy hai mode `memory` và `file`; quan sát kết quả phí và tổng. Chỉ ra chính xác lệnh nào thay đổi đối tượng được tiêm vào constructor, và chứng minh không có nhánh chọn adapter trong `CheckoutService`.
+**Exercise 1 — Swap adapters without changing business logic.** Run both `memory` and `file` modes; observe the fee and total outputs. Point to the exact line that changes the object injected into the constructor, and prove there is no adapter-selection branch in `CheckoutService`.
 
-**Bài tập 2 — Kiểm thử biên chính sách.** Bổ sung các đơn có tiền hàng `199_999`, `200_000` và `200_001`. Chạy cùng bộ test với hai adapter, xác nhận phí chuyển từ `20_000` sang `0` đúng ngưỡng.
+**Exercise 2 — Test policy boundaries.** Add orders with subtotals of `199_999`, `200_000`, and `200_001`. Run the same test suite with both adapters and verify the fee changes from `20_000` to `0` right at the threshold.
 
-**Bài tập 3 — Bảo vệ invariant.** Đặt `subtotalVnd = Long.MAX_VALUE` khi phí tiêu chuẩn vẫn dương, nhưng lưu ý nếu ngưỡng miễn phí là `200_000` thì trường hợp này sẽ được miễn phí. Hãy cấu hình ngưỡng miễn phí lớn hơn số tiền đang thử mà vẫn hợp lệ, hoặc thử một số tiền ngay dưới ngưỡng `Long.MAX_VALUE`, để kiểm tra `Math.addExact` phát hiện tràn trước khi lưu.
+**Exercise 3 — Protect invariants.** Set `subtotalVnd = Long.MAX_VALUE` while standard shipping is positive, noting that with a free-shipping threshold of `200_000` this case would get free shipping. Configure a valid free-shipping threshold higher than the test amount, or test an amount just below `Long.MAX_VALUE`, to verify `Math.addExact` catches overflow before saving.
 
-**Bài tập 4 — Thêm fake báo lỗi.** Tạo `FailingOrderStore` ném `StorageException` khi `save` được gọi. Kiểm tra `checkout` không trả về kết quả thành công. Thảo luận khác biệt giữa “đã ném lỗi” và “chắc chắn chưa ghi bất kỳ byte nào” trong I/O.
+**Exercise 4 — Add a failing fake.** Create `FailingOrderStore` that throws `StorageException` when `save` is called. Verify `checkout` does not return a success result. Discuss the difference between "an error was thrown" and "definitely zero bytes were written" in I/O.
 
-**Bài tập 5 — Đọc CSV hỏng.** Tạo một file chỉ chứa một dòng thiếu cột, sau đó gọi `findAll`. Xác nhận adapter báo `StorageException`. Nêu chiến lược xử lý phù hợp cho dữ liệu production: cảnh báo, dừng hay phục hồi.
+**Exercise 5 — Read corrupted CSV.** Create a file containing a single row missing a column, then call `findAll`. Verify the adapter throws `StorageException`. Describe an appropriate handling strategy for production data: alert, halt, or recover.
 
-**Bài tập 6 — Thêm adapter thứ ba.** Viết `JsonLineOrderStore` hoặc một adapter JDBC đơn giản. Giữ nguyên `OrderStore`/`CheckoutService`, chạy lại `exerciseStore` cho adapter mới và xử lý cleanup trong test.
+**Exercise 6 — Add a third adapter.** Write `JsonLineOrderStore` or a simple JDBC adapter. Keep `OrderStore`/`CheckoutService` untouched, rerun `exerciseStore` for the new adapter, and handle cleanup in the test.
 
-**Bài tập 7 — Quản lý vòng đời và scope.** Giả sử chương trình được biến thành HTTP server xử lý đồng thời. Xác định tại sao hai adapter demo chưa thread-safe; đề xuất mô hình sở hữu repository/client, request context và chính sách đóng khi shutdown.
+**Exercise 7 — Manage lifecycle and scope.** Suppose the program is turned into an HTTP server handling concurrent requests. Identify why the two demo adapters are not yet thread-safe; propose an ownership model for the repository/client, request context, and shutdown closing policy.
 
-**Bài tập 8 — Tách file theo vai trò.** Chuyển các lớp lồng nhau thành file riêng: domain, port, application, adapters, bootstrap. Không thay đổi API công khai hoặc kết quả test. Giải thích vì sao cấu trúc thư mục không thay thế constructor injection.
+**Exercise 8 — Split files by role.** Move the nested classes into separate files: domain, port, application, adapters, bootstrap. Do not change public APIs or test outcomes. Explain why folder structure does not replace constructor injection.
 
-**Bài tập 9 — Tránh overengineering.** Một người đề xuất `OrderReceiptFactory` chỉ gọi `new OrderReceipt(...)` và `CheckoutServiceInterface` chỉ có một implementation. Hãy đánh giá lợi ích thật, chỉ giữ abstraction nếu có lý do thay đổi, kiểm thử hoặc vòng đời rõ ràng.
+**Exercise 9 — Avoid overengineering.** Someone proposes an `OrderReceiptFactory` that only calls `new OrderReceipt(...)` and a `CheckoutServiceInterface` with only one implementation. Evaluate the real benefit, keeping abstractions only when there is a clear reason for variation, testing, or lifecycle.
 
-## 14. Checklist hoàn thành bài
+## 14. Exercise Completion Checklist
 
-Trước khi coi phần thực hành đạt yêu cầu, hãy kiểm tra:
+Before considering this practice complete, check:
 
-- [ ] Có **một** `CheckoutService` dùng được với cả hai adapter.
-- [ ] `CheckoutService` chỉ nhận `OrderStore`, `Clock` và cấu hình nghiệp vụ qua constructor.
-- [ ] Hai adapter thực hiện cùng hợp đồng `save/findAll` và có test chung.
-- [ ] Adapter file được tạo, sử dụng và đóng ở composition root.
-- [ ] Test không cần DI container, thư viện ngoài, database hoặc mạng.
-- [ ] Test file dùng thư mục tạm và dọn dữ liệu sau khi hoàn tất.
-- [ ] Đầu vào sai và lỗi tràn số bị từ chối trước khi lưu.
-- [ ] Lỗi adapter không bị chuyển thành thông báo thành công.
-- [ ] Ghi rõ giới hạn transaction, concurrency và bản ghi trùng.
-- [ ] Biết cách thay một adapter khác mà không sửa core.
+- [ ] There is **one** `CheckoutService` working with both adapters.
+- [ ] `CheckoutService` only receives `OrderStore`, `Clock`, and business configuration via its constructor.
+- [ ] Both adapters implement the same `save/findAll` contract and share a common test.
+- [ ] The file adapter is created, used, and closed at the composition root.
+- [ ] Tests require no DI container, external libraries, database, or network.
+- [ ] File tests use a temporary directory and clean up data afterward.
+- [ ] Invalid inputs and numeric overflow are rejected before saving.
+- [ ] Adapter errors are not turned into success responses.
+- [ ] Transaction, concurrency, and duplicate-record limitations are explicitly noted.
+- [ ] You know how to swap in another adapter without editing the core.
 
-## 15. Tổng kết: DI được chứng minh bằng khả năng thay adapter
+## 15. Summary: DI Is Proven by Adapter Swappability
 
-Điểm then chốt của bài không phải số lượng interface hay annotation. **Giá trị của Dependency Injection nằm ở chỗ cùng một luồng nghiệp vụ có thể nhận các cộng tác viên phù hợp do bên ngoài cấp**, trong khi những quyết định về cách tạo, cấu hình và vòng đời nằm ở nơi lắp ghép.
+The crux of this exercise is not the number of interfaces or annotations. **The value of Dependency Injection lies in letting the same business flow receive appropriate externally supplied collaborators**, while decisions about creation, configuration, and lifecycle live at the wiring site.
 
-Trong ví dụ này, `CheckoutService` không phân biệt bộ nhớ với file CSV. `InMemoryOrderStore` và `CsvFileOrderStore` có cùng hợp đồng `OrderStore`, nhưng khác cách lưu trữ và quyền sở hữu tài nguyên. Composition root chọn adapter, quản lý việc đóng file, còn test cùng một bộ kỳ vọng để xác nhận **hành vi của nghiệp vụ không thay đổi**.
+In this example, `CheckoutService` does not distinguish memory from a CSV file. `InMemoryOrderStore` and `CsvFileOrderStore` share the `OrderStore` contract, but differ in storage mechanism and resource ownership. The composition root chooses the adapter, manages file closing, and tests run a shared expectation set to verify that **business behavior remains unchanged**.
 
-Khi nắm vững cách làm bằng Java thuần, bạn có thể mở rộng sang adapter HTTP/JDBC và DI container với nền tảng rõ ràng về **constructor injection, object graph, scope, lifecycle và kiểm thử** — thay vì phụ thuộc vào container để che giấu các quyết định thiết kế.
+Once you master this in plain Java, you can scale up to HTTP/JDBC adapters and DI containers with a solid foundation in **constructor injection, object graphs, scope, lifecycle, and testing** — instead of relying on a container to hide design decisions.

@@ -1,46 +1,46 @@
-# Dead-letter queue, chạy lại sự kiện và phục hồi đồng bộ
+# Dead-Letter Queues, Event Replay, and Sync Recovery
 
-Một pipeline đồng bộ Elasticsearch có thể gặp những lỗi không thể giải quyết ngay tại thời điểm nhận sự kiện: dữ liệu không đúng mapping, payload bị lỗi, phiên bản ứng dụng chưa hỗ trợ schema mới, cluster quá tải hoặc một dịch vụ phụ thuộc tạm thời mất kết nối. Nếu consumer bỏ message, dữ liệu trong Elasticsearch sẽ thiếu. Nếu consumer gửi lại vô hạn, một message lỗi có thể chiếm tài nguyên và chặn các message phía sau.
+An Elasticsearch synchronization pipeline can encounter failures that cannot be resolved immediately when an event arrives: data violating mappings, malformed payloads, application versions unable to handle new schemas, cluster overload, or a dependent service temporarily losing connectivity. If a consumer drops messages, Elasticsearch misses data. If a consumer retries endlessly, one failing message can tie up resources and block subsequent messages.
 
-Dead-letter queue (DLQ) cung cấp nơi lưu giữ những sự kiện đã vượt qua chính sách retry hoặc cần người vận hành xử lý. DLQ chỉ là một phần của quy trình phục hồi. Để đồng bộ trở lại chính xác, hệ thống còn cần phân loại lỗi, lưu đủ ngữ cảnh, sửa nguyên nhân, replay có kiểm soát, bảo toàn thứ tự và đối soát kết quả với nguồn.
+A Dead-Letter Queue (DLQ) provides a place to hold events that have exhausted retry policies or require operator intervention. A DLQ is only part of recovery. To restore accurate synchronization, the system also needs error classification, rich context capture, root-cause remediation, controlled replay, order preservation, and reconciliation against the source.
 
-Trong phạm vi Elasticsearch, hãy xem dữ liệu nguồn là căn cứ để phục hồi và xem Elasticsearch là bản chiếu phục vụ tìm kiếm, phân tích hoặc truy vấn. Pipeline cần có khả năng tái tạo bản chiếu khi một phần sự kiện bị mất, đến sai thứ tự hoặc không thể xử lý trong lần đầu.
+Within Elasticsearch architectures, treat the source data as the basis for recovery and treat Elasticsearch as a projection serving search, analytics, or queries. The pipeline must be capable of reconstructing projections when subsets of events are lost, arrive out of order, or fail initial processing.
 
-## 1. DLQ giải quyết vấn đề gì?
+## 1. What Problem Does a DLQ Solve?
 
-DLQ là nơi lưu các message không thể tiếp tục xử lý theo luồng bình thường. Nó giúp tách một message lỗi khỏi luồng chính, giữ lại bằng chứng để điều tra và cho phép xử lý lại sau khi nguyên nhân được khắc phục.
+A DLQ isolates messages that cannot proceed along the normal processing path. It separates failing messages from the main stream, preserves evidence for debugging, and allows reprocessing once the underlying cause is resolved.
 
-DLQ không tự sửa dữ liệu và cũng không tự bảo đảm đồng bộ chính xác. Một message nằm trong DLQ có nghĩa là hệ thống đã cách ly nó; trạng thái nghiệp vụ tương ứng trong Elasticsearch có thể vẫn chưa được cập nhật.
+A DLQ does not fix data by itself, nor does it guarantee accurate synchronization on its own. A message sitting in a DLQ means the system has quarantined it; the corresponding business state in Elasticsearch likely remains out of date.
 
-DLQ có thể được triển khai bằng nhiều hình thức:
+DLQs can be implemented in several forms:
 
-| Nơi lưu | Trường hợp sử dụng | Điểm cần quản lý |
+| Storage | Use Case | What to Manage |
 |---|---|---|
-| Kafka DLQ topic | Pipeline dùng Kafka làm message broker | Partition, retention, quyền truy cập và offset của topic gốc |
-| Queue riêng của broker | Hệ thống dùng RabbitMQ hoặc broker có dead-letter exchange | Routing key, dead-letter policy, TTL và giới hạn queue |
-| Logstash Dead Letter Queue | Pipeline Logstash cần giữ event bị output từ chối | Cấu hình DLQ theo pipeline, dung lượng đĩa và cách đọc lại |
-| Cơ sở dữ liệu hoặc object storage | Cần lưu hồ sơ lỗi dài hạn, payload lớn hoặc quy trình phê duyệt | Khóa duy nhất, phân quyền, mã hóa, retention và công cụ replay |
+| Kafka DLQ topic | Pipelines using Kafka as message broker | Partitions, retention, access control, and original topic offsets |
+| Broker dead-letter queue | Systems using RabbitMQ or brokers with dead-letter exchanges | Routing keys, dead-letter policies, TTL, and queue limits |
+| Logstash Dead Letter Queue | Logstash pipelines retaining events rejected by outputs | Per-pipeline DLQ config, disk capacity, and replay input |
+| Database or object storage | Long-term failure tracking, large payloads, or approval workflows | Unique keys, permissions, encryption, retention, and replay tooling |
 
-Elasticsearch không tự cung cấp một message queue tổng quát để thay thế broker. Có thể lưu hồ sơ DLQ trong một index Elasticsearch riêng, nhưng cần bảo đảm chính lỗi khiến thao tác ghi index đích thất bại không làm mất luôn bản ghi DLQ. Với pipeline quan trọng, hãy dùng một nơi lưu độc lập hoặc một cơ chế ghi bền vững đã được kiểm chứng.
+Elasticsearch does not provide a general-purpose message queue to replace a broker. While DLQ records can be written to a separate Elasticsearch index, you must ensure the exact failure preventing writes to the target index does not also drop DLQ records. For critical pipelines, use an independent store or a proven durable write mechanism.
 
-DLQ phù hợp với lỗi gắn với một message hoặc một nhóm message. Nếu cluster Elasticsearch ngừng hoạt động, thông tin xác thực hết hạn hoặc index đích bị xóa, đó có thể là lỗi hệ thống. Đưa toàn bộ message vào DLQ trong tình huống này chỉ che giấu sự cố và làm tăng lượng dữ liệu cần replay. Hãy tạm dừng hoặc giảm tốc consumer, khắc phục hệ thống rồi tiếp tục từ checkpoint.
+DLQs suit errors tied to a specific message or batch of messages. If the entire Elasticsearch cluster goes down, credentials expire, or the target index was deleted, that is a systemic failure. Dumping all messages into a DLQ during a systemic outage masks the outage and inflates replay backlogs. Pause or throttle consumers, fix the underlying issue, and resume from checkpoints.
 
-## 2. Phân loại lỗi trước khi retry hoặc đưa vào DLQ
+## 2. Classifying Errors Before Retrying or Routing to DLQ
 
-Không phải mọi lỗi đều cần retry và không phải mọi lỗi đều nên đưa vào DLQ. Hãy phân loại dựa trên nguyên nhân, trạng thái hệ thống và khả năng thành công khi thực hiện lại cùng payload.
+Not every error warrants retrying, and not every error belongs in a DLQ. Classify errors by root cause, system state, and whether re-executing the identical payload can succeed.
 
-| Nhóm lỗi | Ví dụ | Hành động đề xuất |
+| Error Category | Examples | Recommended Action |
 |---|---|---|
-| Lỗi tạm thời | Timeout, mất kết nối ngắn, HTTP 429, 502, 503 hoặc 504 | Retry có backoff; kiểm tra tình trạng cluster và giới hạn tốc độ |
-| Lỗi dữ liệu | Mapping conflict, sai kiểu field, JSON không hợp lệ, thiếu khóa bắt buộc | Cách ly vào DLQ sau khi xác nhận lỗi thuộc message; sửa dữ liệu hoặc mapping rồi replay |
-| Lỗi schema hoặc phiên bản | Consumer chưa hiểu schema mới, converter chưa hỗ trợ một enum | Giữ nguyên payload, cập nhật consumer hoặc chuyển đổi có kiểm soát rồi replay |
-| Lỗi định danh hoặc thứ tự | Thiếu event ID, source version không hợp lệ, version conflict bất thường | Cách ly hoặc giữ lại để điều tra; không tự ý tạo ID hay đổi version |
-| Lỗi cấu hình hoặc quyền | Sai credentials, thiếu quyền ghi, index/alias đích không tồn tại | Dừng hoặc tạm dừng pipeline và sửa cấu hình; tránh DLQ hàng loạt |
-| Lỗi logic nghiệp vụ | Event vi phạm invariant hoặc không thể áp dụng với trạng thái hiện tại | Cách ly, xác minh với nguồn hoặc chủ sở hữu dữ liệu rồi mới quyết định replay |
+| Transient errors | Timeouts, brief disconnects, HTTP 429, 502, 503, or 504 | Retry with backoff; inspect cluster health and rate limits |
+| Data errors | Mapping conflicts, wrong field types, invalid JSON, missing required keys | Quarantine in DLQ after confirming message-specific cause; fix data or mapping, then replay |
+| Schema or version errors | Consumer lacks support for new schema, converter rejects new enum | Preserve original payload, upgrade consumer or apply controlled transform, then replay |
+| Identity or ordering errors | Missing event ID, invalid source version, unexpected version conflict | Quarantine or hold for investigation; never fabricate IDs or alter versions arbitrarily |
+| Configuration or permission errors | Bad credentials, missing write privileges, missing target index/alias | Stop or pause pipeline and fix configuration; avoid mass DLQ flooding |
+| Business logic errors | Event violates invariants or cannot apply against current state | Quarantine, verify with source or data owner before deciding replay |
 
-Một HTTP response `200` từ Bulk API không có nghĩa mọi document đều được ghi thành công. Phải đọc trường `errors` và kết quả của từng item. Ví dụ, một batch có thể chứa item thành công, item bị `429` và item bị `400` do mapping. Retry toàn bộ batch mà không phân loại có thể lặp lại công việc đã xong và tiếp tục gửi payload sai.
+An HTTP `200` response from the Bulk API does not mean all documents succeeded. Read the `errors` flag and inspect every item's result. For example, a single batch may mix succeeded items, `429` items, and `400` mapping failures. Retrying the entire batch indiscriminately repeats completed work and keeps sending invalid payloads.
 
-Ví dụ một phản hồi Bulk API có lỗi ở một item:
+Sample Bulk API response containing one failed item:
 
 ```json
 {
@@ -68,25 +68,25 @@ Ví dụ một phản hồi Bulk API có lỗi ở một item:
 }
 ```
 
-Consumer cần phân loại theo từng item: item đầu đã hoàn tất; item thứ hai cần điều tra hoặc chuyển DLQ. Trong thực tế cần đọc đầy đủ phần `error` và metadata trả về để xác định chính sách phù hợp. Không chỉ dựa vào mã HTTP của request bên ngoài.
+The consumer must handle each item individually: the first succeeded; the second needs investigation or DLQ quarantine. In production, read the full `error` object and returned metadata to apply the right policy rather than relying solely on the outer HTTP status code.
 
-Mã `409` cũng cần được phân loại theo ngữ cảnh. Với external versioning, version conflict có thể là event cũ đến muộn hoặc replay của cùng version; đây có thể là kết quả mong đợi nếu trạng thái hiện tại đã mới hơn. Nhưng hai payload khác nhau dùng cùng version có thể chỉ ra lỗi ở nguồn. Không biến mọi `409` thành DLQ hoặc bỏ qua mà không kiểm tra.
+Status `409` also requires contextual classification. With external versioning, a version conflict may indicate a late old event or a same-version replay—an expected outcome when stored state is already newer. Yet two differing payloads sharing the same version may indicate a source bug. Never blindly route every `409` to the DLQ or silently drop it without inspection.
 
-## 3. Thiết kế retry có giới hạn
+## 3. Designing Bounded Retries
 
-Retry xử lý lỗi có khả năng tự hết. Một chính sách retry cần có giới hạn số lần thử, tổng thời gian chờ, khoảng nghỉ tăng dần và điều kiện dừng. Không retry vô hạn trong vòng lặp đồng bộ vì một message lỗi có thể giữ worker mãi mãi.
+Retries resolve errors that can self-heal. A retry policy needs caps on attempt count, total elapsed wait time, progressive backoff, and explicit stop conditions. Never retry infinitely inside a synchronous loop, as one broken message can pin a worker forever.
 
-### Exponential backoff và jitter
+### Exponential Backoff and Jitter
 
-Một công thức thường dùng cho lần thử thứ `n` là:
+A common formula for attempt `n` is:
 
 \[
 d_n = \min(d_{max}, d_{base} \times 2^n)
 \]
 
-Có thể thêm full jitter bằng cách chọn thời gian chờ ngẫu nhiên trong khoảng từ 0 đến `d_n`. Jitter giúp nhiều consumer không cùng retry vào một thời điểm sau khi cluster phục hồi. Nếu server trả về `Retry-After`, hãy cân nhắc tôn trọng giá trị đó theo chính sách của client.
+You can apply full jitter by picking a random wait interval between 0 and `d_n`. Jitter keeps multiple consumers from retrying simultaneously the moment a cluster recovers. When servers return `Retry-After`, honor that value per client policy.
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration:
 
 ```yaml
 retry:
@@ -102,27 +102,27 @@ retry:
     - 504
 ```
 
-Các giá trị trên chỉ là điểm khởi đầu. Hãy điều chỉnh theo latency, tải của cluster, throughput nguồn và thời hạn xử lý của nghiệp vụ. Nếu retry nhiều lớp cùng lúc, ví dụ HTTP client retry, Elasticsearch client retry và message consumer retry, tổng số lần gửi có thể nhân lên ngoài dự kiến. Cần xác định một retry budget chung và ghi nhận attempt count xuyên suốt các lớp.
+These values are only a starting baseline. Tune them for cluster latency, load, source throughput, and business SLAs. If retries occur at multiple layers simultaneously—such as HTTP client retries, Elasticsearch client retries, and message consumer retries—total attempts can multiply unexpectedly. Define one unified retry budget and track attempt counts across layers.
 
-### Retry tại chỗ và retry topic
+### In-Place Retries vs. Retry Topics
 
-Retry tại chỗ giữ message hiện tại và đợi trước khi thử lại. Cách này dễ triển khai nhưng có thể chặn các message khác trong cùng partition hoặc worker, đặc biệt khi broker bảo đảm thứ tự theo partition.
+In-place retries hold the current message and sleep before retrying. This is simple to build, though it blocks subsequent messages in the same partition or worker, especially when brokers enforce per-partition ordering.
 
-Retry topic hoặc delayed queue chuyển message sang một luồng chờ riêng với thời điểm thử lại. Cách này giải phóng consumer chính, nhưng có thể làm thay đổi thứ tự xử lý. Nếu các event của cùng một entity là delta cần áp dụng tuần tự, hãy giữ chúng theo cùng khóa và bảo đảm event version thấp hơn được xử lý trước, hoặc dùng cơ chế phát hiện gap và chờ event còn thiếu.
+Retry topics or delayed queues move failed messages to a separate wait queue with a scheduled retry timestamp. This unblocks the main consumer, though it can alter processing order. If events for the same entity are sequential deltas, keep them partitioned by key and enforce lower-version-first ordering, or detect sequence gaps and wait for missing events.
 
-Không đưa lỗi tạm thời vào DLQ ngay sau một lần thất bại. Hãy dùng retry topic hoặc lịch retry có giới hạn trước; chỉ chuyển sang DLQ khi đã hết retry budget hoặc lỗi được xác định là không thể tự phục hồi bằng retry.
+Never send transient failures straight to the DLQ after a single failure. Use retry topics or bounded retry schedules first; escalate to the DLQ only once the retry budget is exhausted or the error is verified non-retryable.
 
-### Backpressure và circuit breaker
+### Backpressure and Circuit Breakers
 
-Khi Elasticsearch trả nhiều `429`, cluster có thể đang chịu áp lực. Tăng tốc retry sẽ làm tình trạng xấu hơn. Consumer nên giảm concurrency, điều tiết tốc độ bulk, tạm dừng nhận thêm hoặc mở circuit breaker theo ngưỡng đã định. Sau khi cluster phục hồi, tăng tải dần và quan sát queue lag, write rejection, heap, disk và latency.
+When Elasticsearch returns frequent `429` responses, the cluster is likely under heavy load. Aggressive retries make matters worse. Consumers should lower concurrency, throttle bulk rates, pause ingestion, or trip a circuit breaker at defined thresholds. Once the cluster recovers, ramp load back gradually while watching queue lag, write rejections, heap, disk, and latency.
 
-Nếu lỗi cấu hình như `401` hoặc `403` xảy ra trên mọi message, hãy dừng pipeline và cảnh báo. Không biến lỗi quyền truy cập thành hàng nghìn bản ghi DLQ.
+If configuration errors like `401` or `403` hit every message, halt the pipeline and alert immediately. Do not turn an authorization failure into thousands of DLQ records.
 
-## 4. Thiết kế bản ghi DLQ có đủ ngữ cảnh
+## 4. Designing Rich DLQ Records
 
-Một bản ghi DLQ cần cho phép người vận hành tái hiện lỗi, tìm lại message nguồn, sửa nguyên nhân và replay an toàn. Chỉ lưu nội dung payload là chưa đủ.
+A DLQ record must give operators everything needed to reproduce the failure, trace the source message, fix the cause, and replay safely. Storing raw payloads alone is not enough.
 
-Ví dụ một envelope có thể dùng cho Kafka DLQ topic hoặc kho lưu trữ riêng:
+Sample envelope for a Kafka DLQ topic or dedicated failure store:
 
 ```json
 {
@@ -164,89 +164,89 @@ Ví dụ một envelope có thể dùng cho Kafka DLQ topic hoặc kho lưu tr�
 }
 ```
 
-Các trường quan trọng thường gồm:
+Essential fields typically include:
 
-- Payload gốc và headers gốc, giữ đúng kiểu dữ liệu và encoding.
-- Event ID, business key, source version và schema version.
-- Topic/queue nguồn, partition, offset hoặc delivery tag, message key và thời điểm phát.
-- Consumer, phiên bản ứng dụng, pipeline và index/alias đích.
-- Routing, ingest pipeline hoặc các tham số cần để tái tạo thao tác ghi.
-- Loại lỗi, mã lỗi, thông báo đã làm sạch, số lần thử và mốc thời gian lỗi đầu/cuối.
-- Trace ID hoặc correlation ID để nối log giữa publisher, broker và consumer.
+- Original payload and headers, preserving data types and encoding.
+- Event ID, business key, source version, and schema version.
+- Source topic/queue, partition, offset or delivery tag, message key, and publish timestamp.
+- Consumer name, application version, pipeline, and target index/alias.
+- Routing, ingest pipeline, or parameters needed to replay the write operation.
+- Error category, code, sanitized message, attempt count, and first/last failure timestamps.
+- Trace ID or correlation ID linking publisher, broker, and consumer logs.
 
-Không lưu credentials, access token hoặc bí mật trong DLQ. Nếu payload có dữ liệu cá nhân hoặc thông tin nhạy cảm, áp dụng mã hóa, giới hạn người đọc, chính sách retention và quy trình xóa phù hợp. Stack trace có thể chứa đường dẫn nội bộ hoặc dữ liệu nhạy cảm; hãy lưu phiên bản đã kiểm soát và giữ log chi tiết trong hệ thống log có quyền truy cập phù hợp.
+Never store credentials, access tokens, or secrets inside DLQ records. If payloads carry personal or sensitive data, enforce encryption, restricted access, retention limits, and erasure workflows. Stack traces may expose internal paths or sensitive values; store a sanitized summary in the DLQ and keep full diagnostics in access-controlled logging systems.
 
-Khóa DLQ nên giúp nhận diện bản ghi lặp. Một lựa chọn là ghép consumer với event ID. Tuy nhiên, nếu cùng một event có thể lỗi nhiều lần vì những nguyên nhân khác nhau, hãy lưu lịch sử attempt hoặc bản ghi failure riêng để không ghi đè mất bằng chứng. DLQ cũng cần lưu trạng thái xử lý, người phê duyệt, lý do sửa và thời điểm replay.
+DLQ keys should help identify duplicates—for instance, combining consumer name and event ID. However, if the same event fails multiple times for distinct reasons, keep an attempt history or separate failure records rather than overwriting earlier evidence. The DLQ should also track resolution status, approver, remediation reason, and replay timestamp.
 
-## 5. Bảo đảm message không bị mất khi chuyển vào DLQ
+## 5. Preventing Message Loss When Routing to a DLQ
 
-Consumer thường có hai thao tác độc lập: ghi message vào DLQ và xác nhận/commit message ở broker nguồn. Nếu commit trước khi DLQ được ghi bền vững, tiến trình có thể dừng giữa hai bước và làm mất message. Nếu ghi DLQ thành công nhưng commit thất bại, message có thể được phát lại và tạo bản ghi DLQ trùng.
+Consumers typically execute two separate operations: writing the message to the DLQ and acknowledging/committing the message on the source broker. Committing before the DLQ write is durable risks crashing in between and losing the message. Writing to the DLQ before committing risks crashing before commit, causing redelivery and duplicate DLQ entries.
 
-Quy trình cơ bản phải tuân theo nguyên tắc: chỉ xác nhận message nguồn sau khi kết quả xử lý chính đã thành công hoặc bản ghi DLQ đã được lưu bền vững. Vì hai thao tác có thể không nằm trong cùng transaction, thiết kế cần chấp nhận duplicate và loại bỏ chúng bằng khóa idempotency.
+Follow this core principle: acknowledge the source message only after either normal processing succeeds or the DLQ record is durably persisted. Because both steps may not share a single transaction, design for duplicates and deduplicate via idempotency keys.
 
-Với Kafka, nếu producer gửi DLQ topic và consumer commit offset cùng nằm trong một cụm Kafka, có thể dùng transaction của Kafka để gửi bản ghi DLQ và đưa offset nguồn vào cùng transaction. Điều này giúp tránh trạng thái chỉ hoàn thành một nửa trong phạm vi Kafka. Tuy nhiên, thao tác ghi Elasticsearch vẫn ở ngoài transaction đó, nên consumer vẫn cần document ID ổn định, source version và quy trình retry an toàn.
+In Kafka, when the DLQ producer and consumer offset commits target the same Kafka cluster, Kafka transactions can wrap publishing to the DLQ topic and committing source offsets into one transaction. This avoids half-completed state within Kafka. Even then, Elasticsearch writes remain outside that Kafka transaction, so consumers still require stable document IDs, source versions, and safe retries.
 
-Nếu không có transaction chung, có thể ghi DLQ với khóa xác định, đợi xác nhận lưu bền vững rồi mới commit offset. Khi xảy ra crash, cùng message có thể tạo bản ghi DLQ lặp; công cụ replay phải nhận diện theo event ID và consumer name. Với broker khác, hãy dùng cơ chế xác nhận và dead-letter routing được hỗ trợ, đồng thời kiểm tra chính xác thời điểm message được ack.
+Without shared transactions, write the DLQ record with a deterministic key, await durable persistence confirmation, and then commit the offset. If a crash duplicates the DLQ record, replay tooling must deduplicate by event ID and consumer name. On other brokers, verify supported acknowledgement and dead-letter routing semantics and trace the exact acknowledgement point.
 
-Tránh cấu hình dead-letter routing quay lại chính queue đang lỗi. Một vòng lặp DLQ có thể làm tăng số lần phát message liên tục và chiếm hết tài nguyên. DLQ nên là đích cách ly rõ ràng, có cảnh báo và quy trình tiêu thụ riêng.
+Avoid routing dead-lettered messages straight back into the failing queue. A DLQ loop replays failing messages endlessly and exhausts system resources. A DLQ should be a distinct quarantine destination with alerting and separate consumption tooling.
 
-## 6. Quy trình điều tra và sửa lỗi trước khi replay
+## 6. Investigating and Fixing Root Causes Before Replay
 
-Replay một message sai dữ liệu mà chưa sửa nguyên nhân sẽ tạo thêm một lần thất bại. Trước khi phát lại, hãy xác định loại lỗi và phạm vi ảnh hưởng.
+Replaying malformed data without fixing the root cause simply triggers another failure. Before replaying, determine the error category and blast radius.
 
-Một quy trình triage có thể gồm:
+A triage workflow typically includes:
 
-1. **Xác định phạm vi:** tìm consumer, topic, partition, offset, event ID, tenant, source version và index đích.
-2. **Nhóm lỗi:** phân biệt lỗi tạm thời, lỗi mapping, schema, dữ liệu nghiệp vụ, quyền truy cập và lỗi thứ tự.
-3. **Đo phạm vi ảnh hưởng:** một event, một tenant, một schema version hay toàn bộ pipeline; tìm các event liên quan bị cách ly cùng thời điểm.
-4. **Kiểm tra nguồn:** xác minh payload gốc, trạng thái hiện tại và lịch sử version ở hệ thống nguồn.
-5. **Sửa nguyên nhân:** cập nhật mapping/index, triển khai consumer tương thích, sửa dữ liệu qua quy trình có audit hoặc điều chỉnh cấu hình.
-6. **Thử nghiệm:** chạy một số event đại diện trong môi trường kiểm thử hoặc trên một index đích tách biệt.
-7. **Phê duyệt replay:** xác nhận quy tắc chuyển đổi, version, routing, index và giới hạn tốc độ.
+1. **Scope identification:** Locate affected consumer, topic, partition, offset, event ID, tenant, source version, and target index.
+2. **Error grouping:** Separate transient errors from mapping, schema, business data, authorization, and ordering issues.
+3. **Impact sizing:** Determine whether failures affect one event, one tenant, one schema version, or the whole pipeline; locate related events quarantined around the same time.
+4. **Source verification:** Inspect the raw payload, current source state, and version history in the source of truth.
+5. **Remediation:** Update mappings/indexes, deploy compatible consumers, repair source data via audited flows, or fix configuration.
+6. **Testing:** Replay a representative sample in a test environment or isolated target index.
+7. **Replay approval:** Verify transformation rules, versions, routing, target index, and rate limits.
 
-Nếu lỗi là mapping, hãy kiểm tra kiểu field đã được lập chỉ mục và khả năng tương thích của dữ liệu mới. Một field đã được tạo với kiểu không phù hợp có thể không đổi kiểu trực tiếp; có thể cần tạo index mới với mapping đúng và reindex hoặc backfill. Không thay mapping chỉ để chấp nhận một giá trị sai mà không xác định hợp đồng dữ liệu.
+For mapping errors, inspect indexed field types and compatibility with incoming values. An already-mapped field often cannot change types in place; you may need to create a new index with corrected mappings and reindex or backfill. Never weaken mappings solely to accept bad values without checking the data contract.
 
-Nếu lỗi do schema mới, giữ payload gốc và schema version. Viết converter có phiên bản rõ ràng để chuyển schema cũ sang dạng mà consumer hiện tại hiểu. Không sửa payload DLQ tại chỗ mà không lưu bản gốc, người thực hiện và quy tắc chuyển đổi.
+For new schema errors, preserve the original payload and schema version. Implement explicitly versioned converters transforming older schemas into the format understood by current consumers. Never mutate DLQ payloads in place without retaining the original payload, operator identity, and transformation rule.
 
-Nếu lỗi do dữ liệu nguồn, phối hợp với chủ sở hữu nguồn để sửa hoặc phát event hiệu chỉnh có version mới. Không tự ý gán source version mới cho payload cũ; làm vậy có thể khiến dữ liệu cũ thắng dữ liệu mới trong cơ chế external versioning.
+For source data bugs, coordinate with data owners to fix records or emit corrective events with newer versions. Never artificially assign a newer source version to an older payload; doing so lets stale data beat fresh data under external versioning.
 
-## 7. Replay an toàn và có thể tiếp tục
+## 7. Safe, Resumable Replay
 
-Replay là đưa một event đã bị cách ly trở lại quy trình xử lý. Công cụ replay nên là một consumer riêng hoặc một job có checkpoint, giới hạn tốc độ và log audit. Không cần thay đổi event ID khi replay; event được phát lại vẫn là cùng một thay đổi nghiệp vụ.
+Replay reintroduces quarantined events back into processing. Replay tooling should run as a dedicated consumer or job with checkpoints, rate limits, and audit logs. Do not change the event ID during replay; a replayed event still represents the same business change.
 
-### Giữ nguyên danh tính và ngữ cảnh
+### Preserving Identity and Context
 
-Replay cần giữ nguyên hoặc tái tạo chính xác:
+Replays must preserve or faithfully reproduce:
 
-- Event ID và business key.
-- Source version và schema version gốc.
-- Quy tắc tạo document ID, routing và index đích.
-- Event timestamp và correlation ID khi các giá trị đó là một phần của hợp đồng dữ liệu.
-- Trạng thái deduplication và lịch sử attempt.
+- Event ID and business keys.
+- Original source version and schema version.
+- Document ID generation rules, routing, and destination index.
+- Event timestamp and correlation ID when part of the data contract.
+- Deduplication state and attempt history.
 
-Nếu cần chuyển đổi payload, hãy ghi rõ converter version và lưu cả payload gốc lẫn payload sau chuyển đổi. Không tạo event ID mới chỉ để vượt qua cơ chế deduplication. Nếu nghiệp vụ thực sự phát sinh một thay đổi mới, nguồn phải tạo event mới với ID và version mới.
+If payload transformation is necessary, record the converter version and store both original and transformed payloads. Never mint new event IDs merely to bypass deduplication. When business logic genuinely produces a new change, the source must issue a new event with a new ID and version.
 
-### Dùng source version để chống ghi đè dữ liệu mới
+### Using Source Versions to Prevent Overwriting Newer Data
 
-Giả sử document sản phẩm hiện có `source_version=50`, còn một event trong DLQ mang version 47. Khi replay, thao tác ghi với external version 47 sẽ bị Elasticsearch từ chối vì trạng thái hiện tại mới hơn. Đây thường là kết quả đúng: không để event cũ ghi đè trạng thái mới.
+Suppose a product document currently has `source_version=50`, while a DLQ event carries version 47. During replay, writing with external version 47 is rejected by Elasticsearch because stored state is newer. This is usually the right outcome: stale events must not overwrite newer state.
 
-Nếu replay event version 51, thao tác có thể được chấp nhận. Nếu version hiện tại và event bằng nhau, hãy so sánh event ID và payload để phân biệt replay cùng sự kiện với hai nội dung mâu thuẫn. Chỉ dùng `external_gte` khi nguồn bảo đảm một version luôn tương ứng với một payload bất biến.
+If replaying event version 51, the write can succeed. When stored and event versions are equal, compare event IDs and payloads to distinguish a replay of the same event from conflicting contents. Use `external_gte` only when the source guarantees a version maps strictly to one immutable payload.
 
-Với event dạng delta, chẳng hạn tăng số lượng tồn kho thêm 3, không thể bỏ qua một event chỉ vì một event khác có version cao hơn nếu delta trước đó chưa được áp dụng. Cần phát hiện gap, replay theo đúng thứ tự hoặc tái dựng trạng thái từ snapshot nguồn. External versioning ngăn ghi cũ lên document nhưng không tự tái tạo các phép cộng dồn đã bị bỏ qua.
+For delta events—such as incrementing stock by 3—you cannot skip an event just because a higher version exists if that prior delta was never applied. Detect sequence gaps, replay in exact order, or reconstruct state from a source snapshot. External versioning blocks stale writes but cannot reconstruct skipped cumulative additions.
 
-### Chạy replay theo lô nhỏ
+### Replaying in Small Batches
 
-Một lượt replay nên có các bước:
+A replay run should proceed through these steps:
 
-1. Chọn một tập DLQ theo loại lỗi, thời gian, tenant hoặc schema version.
-2. Kiểm tra số lượng và chạy chế độ dry-run để xác nhận index, routing, converter và số event dự kiến.
-3. Chạy canary với một nhóm nhỏ, đọc kết quả từng Bulk item và kiểm tra dữ liệu sau ghi.
-4. Tăng dần batch size và concurrency theo khả năng của Elasticsearch.
-5. Lưu checkpoint sau mỗi nhóm đã xử lý; không đánh dấu DLQ record thành công trước khi kết quả ghi được xác nhận.
-6. Dừng khi tỷ lệ lỗi, latency, queue lag hoặc write rejection vượt ngưỡng.
-7. Đánh dấu trạng thái `REPLAYED` chỉ sau khi đã xử lý kết quả; giữ lại lịch sử và bằng chứng.
+1. Select a DLQ subset by error category, time range, tenant, or schema version.
+2. Check counts and run a dry-run verifying target index, routing, converter, and expected event count.
+3. Run a small canary batch, inspect every Bulk item result, and verify written documents.
+4. Ramp batch size and concurrency gradually within Elasticsearch capacity.
+5. Persist checkpoints after each completed group; never mark DLQ records succeeded before writes are confirmed.
+6. Halt automatically if error rates, latency, queue lag, or write rejections exceed thresholds.
+7. Mark status `REPLAYED` only after verifying outcomes; keep full history and evidence.
 
-Ví dụ trạng thái quản lý DLQ:
+Sample DLQ lifecycle states:
 
 ```text
 QUARANTINED
@@ -255,69 +255,69 @@ QUARANTINED
     -> REPLAYING
     -> REPLAYED
 
-Các nhánh kết thúc khác:
+Other terminal or retry paths:
     TRIAGED -> REJECTED
-    REPLAYING -> QUARANTINED (nếu replay thất bại)
+    REPLAYING -> QUARANTINED (if replay fails)
 ```
 
-Mỗi lần replay cần có `replay_run_id`, người hoặc service khởi chạy, thời gian, bộ lọc, converter version, target alias và kết quả. Điều này giúp trả lời event nào đã được replay, event nào còn tồn và lượt replay nào tạo ra lỗi mới.
+Every replay run should record `replay_run_id`, initiating user/service, timestamp, filters, converter version, target alias, and results. This answers which events replayed, which remain pending, and which replay introduced new failures.
 
-### Không tạo vòng lặp vô hạn
+### Avoiding Infinite Replay Loops
 
-Nếu replay thất bại lần nữa, không tự động ghi lại DLQ với một bản sao mới rồi replay liên tục. Cập nhật attempt history, giữ nguyên event ID và chuyển trạng thái về cách ly. Áp dụng giới hạn số lượt replay tự động; những trường hợp cần sửa dữ liệu hoặc phê duyệt phải dừng để người phụ trách quyết định.
+If a replay fails again, do not automatically append a duplicate DLQ copy and re-trigger replays endlessly. Update attempt history, preserve the same event ID, and return its status to quarantine. Enforce automatic replay limits; cases requiring data fixes or approvals must stop for owner decisions.
 
-Nếu replay vào cùng pipeline xử lý ban đầu, hãy thêm metadata nguồn replay để ngăn một message lỗi bị gửi lại DLQ nhiều lần mà không có thay đổi. Tuy vậy, không dùng cờ replay để bỏ qua validation hoặc idempotency.
+If replaying back into the main processing pipeline, attach replay source metadata so failing messages do not loop endlessly into new DLQ entries. Never use replay flags to bypass validation or idempotency checks.
 
-## 8. Khôi phục đồng bộ tăng dần
+## 8. Incremental Sync Recovery
 
-Khôi phục tăng dần phù hợp khi biết rõ checkpoint hoặc khoảng event bị thiếu và nguồn vẫn còn lưu đủ lịch sử thay đổi.
+Incremental recovery works when checkpoints or missing event ranges are known and the source still retains full change history.
 
-Có thể thực hiện theo trình tự:
+Follow this sequence:
 
-1. Khắc phục lỗi khiến consumer dừng hoặc message bị đưa vào DLQ.
-2. Xác định checkpoint cuối cùng đã được xử lý thành công và checkpoint đầu tiên có khả năng bị thiếu.
-3. Kiểm tra retention của broker hoặc outbox để bảo đảm các event trong khoảng đó còn khả dụng.
-4. Phát lại từ checkpoint hoặc chọn các bản ghi DLQ theo đúng phạm vi.
-5. Dùng document ID ổn định và source version để ngăn bản ghi cũ ghi đè bản mới.
-6. Theo dõi consumer lag, số event replay, version conflict và lỗi Bulk API.
-7. Đối soát nguồn với Elasticsearch sau khi bắt kịp.
+1. Fix the issue that halted consumers or routed messages to the DLQ.
+2. Determine the last safely processed checkpoint and the earliest potentially missed checkpoint.
+3. Verify broker or outbox retention still covers all events in that range.
+4. Replay from the checkpoint or select matching DLQ records in scope.
+5. Enforce stable document IDs and source versions so older records cannot overwrite newer state.
+6. Monitor consumer lag, replayed event counts, version conflicts, and Bulk API failures.
+7. Reconcile source against Elasticsearch after catching up.
 
-Checkpoint phải phản ánh ranh giới xử lý thực sự. Với Kafka, offset đã commit là vị trí consumer tuyên bố đã xử lý; nó không chứng minh mọi document trong Elasticsearch đã được ghi nếu ứng dụng commit quá sớm. Nếu consumer xử lý song song trong một partition, cần quản lý offset theo thứ tự hoàn tất hoặc lưu checkpoint riêng để không bỏ qua message chưa xong.
+Checkpoints must reflect true processing boundaries. In Kafka, a committed offset represents what a consumer claimed it handled; it does not prove every Elasticsearch document was written if the app committed prematurely. If a consumer processes records concurrently within a partition, track completion order or persist custom checkpoints so incomplete earlier messages are never skipped.
 
-Khi replay từ broker, không đặt offset lùi trên consumer group sản xuất nếu điều đó làm ảnh hưởng các consumer khác hoặc gây phát lại ngoài phạm vi dự kiến. Có thể dùng consumer group riêng cho backfill/replay, lọc theo partition và offset, rồi ghi vào cùng index bằng quy tắc idempotent. Cần bảo đảm replay không cạnh tranh sai thứ tự với luồng live.
+When replaying from a broker, avoid rewinding offsets on a production consumer group if doing so affects other consumers or triggers unintended wide replays. Use a dedicated backfill/replay consumer group filtered by partition and offset, writing to the same index under idempotent rules. Ensure replays do not race out of order against live streams.
 
-Nếu nguồn là transactional outbox hoặc change data capture (CDC), hãy xác định checkpoint theo log sequence, binlog position hoặc token tương ứng. Không suy ra checkpoint từ thời gian nhận ở consumer vì độ trễ và retry có thể làm sai thứ tự.
+For transactional outbox or CDC sources, anchor checkpoints on log sequences, binlog positions, or equivalent tokens. Never infer checkpoints from consumer arrival times, since delays and retries distort order.
 
-## 9. Full resync và xây dựng lại index
+## 9. Full Resync and Index Rebuilds
 
-Khi lịch sử event đã hết retention, DLQ bị mất, checkpoint không đáng tin cậy hoặc phát hiện sai lệch diện rộng, replay từng message có thể không đủ. Khi đó cần xây dựng lại bản chiếu Elasticsearch từ nguồn chuẩn.
+When event history has expired, DLQs were lost, checkpoints are untrustworthy, or widespread drift is found, message-by-message replay may not suffice. You must rebuild the Elasticsearch projection from the authoritative source.
 
-### Phân biệt restore snapshot và full resync
+### Snapshot Restore vs. Full Resync
 
-Restore snapshot Elasticsearch khôi phục trạng thái đã được backup tại một thời điểm. Đây là lựa chọn cho disaster recovery khi cần khôi phục index hoặc cluster. Nếu snapshot đã chứa sai lệch dữ liệu, restore sẽ khôi phục cả sai lệch đó.
+Restoring an Elasticsearch snapshot recovers cluster/index state backed up at a specific point in time. This fits disaster recovery when restoring indexes or clusters. If the snapshot already held drifted data, restoring preserves that drift.
 
-Full resync đọc lại dữ liệu chuẩn từ hệ thống nguồn và tạo lại document. Cách này phù hợp khi cần sửa mapping, chuyển đổi schema, sửa logic ingest hoặc bảo đảm bản chiếu phản ánh trạng thái hiện tại của nguồn. Hai phương án có thể kết hợp: restore để phục hồi hạ tầng, sau đó đối soát hoặc resync phần dữ liệu bị lệch.
+Full resync re-reads authoritative data from the source system and rebuilds documents. This fits schema changes, mapping fixes, ingestion logic updates, or ensuring projections reflect current source state. Both approaches can pair together: restore snapshots to bring infrastructure back online, then reconcile or resync drifted segments.
 
-### Snapshot cộng với CDC để tránh bỏ sót thay đổi
+### Snapshot Plus CDC to Avoid Missing Changes
 
-Một quy trình rebuild có thể dùng snapshot nhất quán và CDC:
+A rebuild process can combine a consistent snapshot with CDC:
 
-1. Chọn thời điểm hoặc checkpoint nguồn `T0` có thể xác định chính xác.
-2. Bắt đầu giữ lại mọi thay đổi phát sinh sau `T0` bằng CDC hoặc outbox.
-3. Đọc snapshot dữ liệu tại `T0` và bulk index vào index mới.
-4. Áp dụng lần lượt các event có vị trí nguồn sau `T0`, giữ nguyên source version.
-5. Tiếp tục tiêu thụ CDC cho đến khi index mới bắt kịp luồng live.
-6. Đối soát số lượng, khóa, version và checksum theo từng phân vùng.
-7. Chuyển alias đọc/ghi sang index mới bằng thao tác alias phù hợp khi đã xác minh.
-8. Giữ index cũ trong thời gian rollback đã định, sau đó dọn theo chính sách lưu trữ.
+1. Pick an exact, identifiable source point or checkpoint `T0`.
+2. Capture all changes occurring after `T0` via CDC or an outbox.
+3. Read the source snapshot at `T0` and bulk-index into a new index.
+4. Apply events occurring after `T0` in order while keeping source versions.
+5. Continue consuming CDC until the new index catches up with the live stream.
+6. Reconcile counts, keys, versions, and checksums per partition.
+7. Switch read/write aliases to the new index via atomic alias operations once verified.
+8. Retain the old index during the agreed rollback window, then clean up per retention policy.
 
-Điểm quan trọng là snapshot và luồng CDC phải có ranh giới nhất quán. Nếu snapshot được đọc trong lúc nguồn tiếp tục thay đổi mà không có checkpoint chung, có thể bỏ sót hoặc áp dụng hai lần một thay đổi. Duplicate có thể xử lý bằng idempotency; missing event cần được ngăn bằng cơ chế snapshot/CDC đúng.
+Crucially, the snapshot and CDC stream must share a consistent boundary. Reading a snapshot while the source keeps changing without a shared checkpoint risks missing or double-applying updates. Duplicates are handled by idempotency; missing events must be prevented by proper snapshot/CDC alignment.
 
-### Rebuild bằng index mới và alias
+### Rebuilding with a New Index and Alias
 
-Không nên thay mapping quan trọng trên index đang phục vụ truy vấn nếu thay đổi không tương thích. Hãy tạo index mới, ví dụ `products-v2`, với mapping và settings đã kiểm tra. Backfill dữ liệu, áp dụng CDC, chạy đối soát rồi chuyển alias đọc sang index mới. Nếu hệ thống có write alias, cập nhật alias ghi cùng kế hoạch để mọi writer đi đến đúng index.
+Never make breaking mapping changes in place on a live serving index. Create a new index—such as `products-v2`—with verified mappings and settings. Backfill data, catch up CDC, reconcile, and switch the read alias to the new index. If using a write alias, switch it in coordination so all writers target the new index.
 
-Alias action có thể nhóm thao tác remove và add trong một request để chuyển điểm truy cập một cách nguyên tử ở cấp cluster state:
+Alias actions can combine `remove` and `add` in one request to swap endpoints atomically at the cluster-state level:
 
 ```http
 POST /_aliases
@@ -333,62 +333,62 @@ Content-Type: application/json
 }
 ```
 
-Ví dụ giả định hai alias đang tồn tại và mọi writer đều dùng alias. Hãy kiểm tra cấu hình thực tế, quyền truy cập, routing, ingest pipeline và ứng dụng có đang ghi trực tiếp vào tên index vật lý hay không trước khi chuyển. Một writer vẫn ghi thẳng vào `products-v1` có thể làm index cũ tiếp tục thay đổi sau cutover.
+This example assumes both aliases exist and all writers target aliases. Check real cluster configs, permissions, routing, ingest pipelines, and whether any service still writes directly to physical index names before swapping. A stray writer targeting `products-v1` keeps mutating the old index post-cutover.
 
-Nếu cần rollback, phải biết index cũ có còn nhận ghi hay không và cách đồng bộ những thay đổi phát sinh sau cutover. Chỉ đổi alias trở lại không tự động đưa các thay đổi mới từ index mới về index cũ.
+If rollback is required, verify whether the old index still receives writes and how post-cutover mutations will sync back. Simply flipping aliases back does not automatically copy new changes from the new index into the old one.
 
-## 10. Đối soát sau replay hoặc resync
+## 10. Reconciliation After Replay or Resync
 
-Một lượt replay hoàn tất về mặt kỹ thuật chưa chứng minh dữ liệu đã đồng bộ chính xác. Cần kiểm tra kết quả theo nhiều cấp độ.
+A technically completed replay does not yet prove data accuracy. Validate outcomes across multiple layers.
 
-| Kiểm tra | Cách thực hiện | Mục đích |
+| Check | How It Is Performed | Purpose |
 |---|---|---|
-| Số lượng bản ghi | Đếm theo tenant, loại thực thể hoặc khoảng khóa | Phát hiện thiếu hoặc tăng bất thường |
-| Tập khóa | So sánh business key giữa nguồn và Elasticsearch | Tìm document thiếu hoặc thừa |
-| Source version | So sánh version theo từng entity | Phát hiện document cũ hơn nguồn |
-| Checksum | Tính trên các field nghiệp vụ đã chuẩn hóa | Phát hiện payload khác nhau dù số lượng bằng nhau |
-| DLQ còn tồn | Đếm theo trạng thái, loại lỗi và thời gian | Xác nhận phạm vi cách ly đã được xử lý |
-| Consumer lag | So sánh checkpoint với vị trí mới nhất ở nguồn | Xác nhận pipeline đã bắt kịp |
+| Record counts | Count by tenant, entity type, or key range | Spot missing records or unexpected spikes |
+| Key sets | Compare business keys between source and Elasticsearch | Identify missing or extra documents |
+| Source versions | Compare per-entity versions | Detect stale documents lagging behind source |
+| Checksums | Hash normalized business fields | Catch differing payloads despite matching counts |
+| Remaining DLQ | Count by status, error type, and age | Confirm quarantined backlog was handled |
+| Consumer lag | Compare checkpoint against latest source position | Confirm pipeline caught up |
 
-Khi so sánh checksum, phải dùng cùng thứ tự field, chuẩn hóa giá trị ngày giờ, số thập phân, null và Unicode. Không băm JSON tùy tiện nếu thứ tự field hoặc cách serialize có thể khác nhau. Với index lớn, chia đối soát theo tenant, hash bucket hoặc khoảng khóa để có thể chạy lại từng phần.
+When comparing checksums, enforce identical field ordering and normalize dates, decimals, nulls, and Unicode. Never hash arbitrary JSON strings whose serialization order may vary. On large indexes, partition reconciliation by tenant, hash buckets, or key ranges so partial reruns are easy.
 
-Nếu truy vấn ngay sau bulk index, cần hiểu refresh interval của Elasticsearch. Một document đã được ghi thành công có thể chưa xuất hiện trong search ngay lập tức. Đừng kết luận dữ liệu bị mất chỉ vì truy vấn search tức thời chưa thấy document; hãy phân biệt write acknowledgement với khả năng tìm kiếm sau refresh. Chỉ dùng `refresh=wait_for` cho các trường hợp thực sự cần chờ search visibility, vì lạm dụng có thể ảnh hưởng hiệu năng.
+When querying right after bulk indexing, account for Elasticsearch's refresh interval. A written document may not yet appear in search results immediately. Never assume data was lost simply because an instant search query missed it; separate write acknowledgements from post-refresh search visibility. Use `refresh=wait_for` only where read-after-write visibility is strictly required, as overuse hurts throughput.
 
-Kết quả đối soát nên được lưu theo lần chạy, checkpoint, index, thời điểm và phạm vi khóa. Các chênh lệch chưa giải quyết phải có owner và trạng thái xử lý; không chỉ ghi nhận một con số tổng thể rồi kết thúc.
+Persist reconciliation results with run ID, checkpoints, index name, timestamp, and key scope. Unresolved discrepancies must have assigned owners and tracking states rather than stopping at an aggregate number.
 
-## 11. Quan sát và vận hành DLQ
+## 11. DLQ Observability and Operations
 
-DLQ cần được xem là một hàng đợi công việc có tuổi đời, dung lượng và trạng thái. Một DLQ không tăng số lượng nhưng chứa message cũ nhiều tháng vẫn có thể là rủi ro lớn.
+Treat a DLQ as an active work queue with age, depth, and status tracking. A flat DLQ holding months-old failed messages still represents significant risk.
 
-Nên theo dõi các chỉ số sau:
+Monitor these indicators:
 
-- Tổng số DLQ record và số record mới theo thời gian.
-- Tuổi của record cũ nhất chưa xử lý.
-- Số lượng theo loại lỗi, consumer, schema version, tenant và index đích.
-- Retry rate, số lần thử trung bình và tỷ lệ retry thành công.
-- Replay throughput, replay failure rate và thời gian phục hồi dự kiến.
-- Consumer lag, checkpoint, số event bị bỏ qua do version conflict.
-- Elasticsearch bulk item error, `429`, indexing latency, write rejection và tình trạng cluster.
-- Số lượng event đã xử lý nhưng chưa được đối soát.
+- Total DLQ records and arrival rate over time.
+- Age of the oldest unhandled record.
+- Breakdowns by error category, consumer, schema version, tenant, and target index.
+- Retry rate, average attempt count, and retry success rate.
+- Replay throughput, replay failure rate, and estimated recovery time.
+- Consumer lag, checkpoints, and events skipped due to version conflicts.
+- Elasticsearch bulk item errors, `429` counts, indexing latency, write rejections, and cluster health.
+- Processed events awaiting reconciliation.
 
-Alert nên dựa trên cả tốc độ tăng và tuổi tồn đọng. Một lượng nhỏ DLQ có thể bình thường trong hệ thống lớn, nhưng một record có tuổi vượt SLA hoặc một loại lỗi tăng đột ngột có thể cần xử lý ngay.
+Base alerts on both growth rate and backlog age. A trickle of DLQ records can occur normally in large systems, whereas records aging past SLAs or sudden spikes in one error category require immediate action.
 
-Đặt retention đủ dài để điều tra và phục hồi, nhưng có giới hạn dung lượng và chính sách dọn dữ liệu. Trước khi xóa DLQ record, phải xác minh nó đã được replay thành công, bị từ chối có lý do hoặc được lưu trữ theo quy định. Không xóa bản ghi chỉ vì đã quá cũ nếu chưa đánh giá tác động đến khả năng phục hồi.
+Set retention long enough for investigation and recovery while bounding disk growth via cleanup policies. Before deleting any DLQ record, verify it was successfully replayed, explicitly rejected with justification, or archived per regulations. Never purge records merely due to age without assessing recovery impact.
 
-## 12. Runbook phục hồi mẫu
+## 12. Sample Recovery Runbook
 
-Khi phát hiện DLQ tăng nhanh hoặc dữ liệu Elasticsearch lệch nguồn, người vận hành có thể đi theo quy trình sau:
+When noticing a rapid DLQ spike or source-to-Elasticsearch drift, operators can follow this sequence:
 
-1. **Ổn định pipeline:** kiểm tra cluster, broker, consumer và hệ thống nguồn; giảm tốc hoặc tạm dừng consumer nếu lỗi mang tính hệ thống.
-2. **Khoanh vùng:** xác định thời điểm bắt đầu, consumer, tenant, index, schema version, partition và checkpoint bị ảnh hưởng.
-3. **Bảo toàn bằng chứng:** xác nhận DLQ ghi bền vững, lưu log và metadata, không xóa hoặc chỉnh payload gốc.
-4. **Chọn chiến lược:** retry lỗi tạm thời, replay DLQ có chọn lọc, đọc lại CDC hoặc full resync từ snapshot nguồn.
-5. **Sửa và thử nghiệm:** sửa mapping, converter, quyền hoặc dữ liệu; kiểm tra bằng một tập event đại diện.
-6. **Phục hồi có kiểm soát:** chạy canary, giới hạn tốc độ, theo dõi từng Bulk item và lưu checkpoint replay.
-7. **Đối soát:** so sánh key, version, checksum, lag và DLQ còn tồn.
-8. **Đóng sự cố:** ghi nguyên nhân gốc, phạm vi dữ liệu, số event replay, chênh lệch còn lại và biện pháp ngăn tái diễn.
+1. **Stabilize the pipeline:** Check cluster, broker, consumer, and source health; throttle or pause consumers if facing systemic errors.
+2. **Isolate scope:** Identify start time, affected consumer, tenant, index, schema version, partition, and checkpoint.
+3. **Preserve evidence:** Confirm DLQ persistence is durable, capture logs and metadata, and never alter or delete raw payloads.
+4. **Pick a recovery strategy:** Retry transient failures, run selective DLQ replays, re-read CDC, or execute a full source resync.
+5. **Fix and test:** Fix mappings, converters, permissions, or source data; verify with a representative event sample.
+6. **Recover under control:** Run canary batches, apply rate limits, monitor every Bulk item, and save replay checkpoints.
+7. **Reconcile:** Compare keys, versions, checksums, lag, and remaining DLQ entries.
+8. **Close incident:** Document root cause, data scope, replayed counts, remaining discrepancies, and preventive actions.
 
-Ví dụ pseudocode cho quyết định của consumer:
+Illustrative pseudocode for consumer decision flow:
 
 ```text
 result = write_event_to_elasticsearch(event)
@@ -409,38 +409,38 @@ else:
         acknowledge_source_message()
 ```
 
-Đây là luồng khái niệm. Trong triển khai thật, `schedule_retry` phải bảo đảm message không bị ack trước khi lịch retry được lưu bền vững; `persist_dlq_record` cần xử lý trường hợp ghi DLQ thành công nhưng ack nguồn thất bại; và Bulk API cần phân loại theo từng item thay vì một kết quả chung cho cả request.
+This illustrates the conceptual flow. In production implementations, `schedule_retry` must ensure messages are never acknowledged before retry schedules persist durably; `persist_dlq_record` must handle crashes between DLQ writes and source acknowledgements; and Bulk API handling must classify per item rather than applying one outcome to the entire request.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-- **Đưa mọi lỗi vào DLQ:** lỗi cấu hình hoặc cluster down sẽ tạo ra lượng DLQ lớn và che giấu sự cố hệ thống. Hãy phân loại lỗi trước.
-- **Retry vô hạn:** message lỗi có thể chiếm worker và làm nghẽn partition. Hãy đặt retry budget, backoff và giới hạn thời gian.
-- **Commit offset trước khi lưu DLQ:** crash có thể làm mất message. Chỉ ack sau khi xử lý chính hoặc lưu DLQ bền vững.
-- **Chỉ kiểm tra HTTP status của Bulk API:** request có thể trả thành công trong khi một số item lỗi. Hãy kiểm tra từng item.
-- **Replay payload mà không giữ event ID:** có thể phá deduplication và chạy side effect nhiều lần. Hãy giữ nguyên event identity.
-- **Replay event cũ lên trạng thái mới:** có thể làm document lùi version. Hãy dùng source version và quy tắc thứ tự.
-- **Replay delta ngoài thứ tự:** các phép cộng dồn hoặc chuyển trạng thái có thể tạo kết quả sai. Hãy phục hồi đúng thứ tự hoặc dựng lại từ snapshot.
-- **Sửa payload gốc trực tiếp:** mất bằng chứng và không thể tái hiện lỗi. Hãy lưu bản gốc, converter version và audit trail.
-- **Replay toàn bộ DLQ cùng lúc:** có thể gây write rejection và ảnh hưởng luồng live. Hãy canary, rate limit và checkpoint.
-- **Coi restore snapshot là đã sửa sai lệch:** snapshot có thể chứa dữ liệu sai từ trước. Hãy đối soát hoặc full resync từ nguồn chuẩn.
-- **Chuyển alias khi backfill chưa bắt kịp CDC:** dữ liệu sau snapshot có thể bị thiếu. Hãy xác minh checkpoint và độ trễ trước cutover.
-- **Xóa DLQ ngay sau khi gửi replay:** replay có thể thất bại sau đó. Hãy chỉ kết thúc record khi kết quả được xác nhận và audit đã lưu.
+- **Routing every error to the DLQ:** Config mistakes or cluster outages flood the DLQ and obscure systemic failures. Classify errors first.
+- **Infinite retries:** Poison messages tie up workers and stall partitions. Enforce retry budgets, backoff, and time caps.
+- **Committing offsets before persisting DLQ records:** Crashes drop messages permanently. Acknowledge only after main success or durable DLQ writes.
+- **Checking only the Bulk API HTTP status:** Requests return success even when individual items fail. Check every item.
+- **Replaying payloads without preserving event IDs:** Breaks deduplication and triggers duplicate side effects. Preserve event identity.
+- **Replaying stale events over newer state:** Regresses document versions. Enforce source versions and ordering rules.
+- **Replaying deltas out of order:** Cumulative increments or state transitions corrupt outcomes. Recover in order or rebuild from snapshots.
+- **Mutating original payloads in place:** Destroys evidence and prevents reproduction. Preserve raw originals, converter versions, and audit trails.
+- **Dumping the whole DLQ into production at once:** Causes write rejections and degrades live traffic. Use canaries, rate limits, and checkpoints.
+- **Assuming snapshot restores fix drift:** Snapshots can bake in prior drift. Reconcile or full-resync from the source of truth.
+- **Swapping aliases before backfill catches up with CDC:** Post-snapshot changes go missing. Verify checkpoints and lag before cutover.
+- **Deleting DLQ records immediately on replay dispatch:** Replays can fail afterward. Close records only after verified outcomes and saved audits.
 
-## 14. Checklist thiết kế trước khi đưa vào production
+## 14. Pre-Production Design Checklist
 
-Trước khi vận hành pipeline, hãy xác nhận:
+Before launching a pipeline into production, confirm:
 
-1. Lỗi nào được retry, lỗi nào chuyển DLQ và lỗi hệ thống nào khiến consumer phải dừng?
-2. Retry budget, backoff, jitter, concurrency và circuit breaker được cấu hình ở đâu?
-3. DLQ lưu payload gốc, event ID, source version, schema version, offset, routing, lỗi và trace ID chưa?
-4. Message nguồn chỉ được ack sau khi ghi Elasticsearch thành công hoặc DLQ đã bền vững chưa?
-5. Có xử lý duplicate DLQ record khi crash giữa ghi DLQ và commit offset không?
-6. Replay có dry-run, canary, rate limit, checkpoint, audit và cơ chế dừng khẩn cấp không?
-7. Replay có giữ nguyên event ID, document ID, source version và routing không?
-8. Event delta có được phục hồi đúng thứ tự hoặc tái dựng từ snapshot không?
-9. Có chiến lược full resync khi event retention hoặc checkpoint không còn đủ không?
-10. Snapshot và CDC có một ranh giới nhất quán để không bỏ sót thay đổi không?
-11. Index mới được kiểm tra mapping, count, key, version và checksum trước khi chuyển alias chưa?
-12. DLQ có retention, phân quyền, mã hóa, cảnh báo tuổi tồn đọng và owner xử lý chưa?
+1. Which errors retry, which route to the DLQ, and which systemic errors pause consumers?
+2. Where are retry budgets, backoff, jitter, concurrency, and circuit breakers configured?
+3. Does the DLQ capture original payload, event ID, source version, schema version, offset, routing, error details, and trace ID?
+4. Are source messages acknowledged only after confirmed Elasticsearch writes or durable DLQ writes?
+5. Are duplicate DLQ entries handled safely if crashes happen between DLQ writes and offset commits?
+6. Do replays support dry runs, canaries, rate limits, checkpoints, audits, and emergency kill switches?
+7. Do replays preserve original event IDs, document IDs, source versions, and routing?
+8. Are delta events recovered in strict order or rebuilt from snapshots?
+9. Is there a full-resync plan when event retention or checkpoints expire?
+10. Do snapshots and CDC share a consistent boundary so changes are never dropped?
+11. Are new indexes verified for mappings, counts, keys, versions, and checksums prior to alias swap?
+12. Does the DLQ have retention, access control, encryption, backlog-age alerts, and assigned owners?
 
-Một pipeline phục hồi tốt có thể giải thích mỗi event đang ở đâu, vì sao nó thất bại, lần cuối đã thử khi nào và cách đưa nó trở lại trạng thái đúng. Kết hợp DLQ bền vững, retry có giới hạn, replay idempotent, checkpoint rõ ràng và đối soát từ nguồn chuẩn sẽ giúp Elasticsearch phục hồi sau lỗi mà không âm thầm bỏ sót hoặc làm lùi dữ liệu.
+A well-designed recovery pipeline can explain where every event sits, why it failed, when it was last retried, and how to bring it back to a valid state. Combining durable DLQs, bounded retries, idempotent replays, clear checkpoints, and reconciliation against the source enables Elasticsearch to recover from failures without silently dropping or regressing data.

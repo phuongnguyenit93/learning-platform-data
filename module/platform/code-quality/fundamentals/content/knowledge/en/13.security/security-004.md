@@ -1,59 +1,59 @@
-# Tách dữ liệu khỏi câu lệnh hoặc cấu trúc thực thi
+# Separating Data from Statements or Execution Structures
 
-Một chuỗi do người dùng nhập có thể được dùng để tìm kiếm, đặt tên tệp, hiển thị trên trang web hoặc truyền cho một chương trình bên ngoài. Nguy hiểm xuất hiện khi ứng dụng **ghép chuỗi đó vào nơi hệ thống khác đang phân tích cú pháp**: câu SQL, lệnh shell, HTML, JavaScript hoặc biểu thức tìm kiếm. Dữ liệu lúc ấy có nguy cơ bị hiểu thành một phần câu lệnh hoặc cấu trúc điều khiển.
+A user-entered string may be used for searching, naming files, displaying on a web page, or passing to an external program. Danger arises when the application **concatenates that string into a place another system parses as syntax**: a SQL statement, shell command, HTML, JavaScript, or search expression. At that point, data risks being interpreted as part of a command or control structure.
 
-Trong chương **Bảo mật** của module **CODE_QUALITY_FUNDAMENTALS**, cách tách dữ liệu khỏi cú pháp là một thuộc tính quan trọng để mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**. Lập trình viên phải xác định rõ phần nào là **cấu trúc do ứng dụng kiểm soát**, phần nào là **giá trị đến từ bên ngoài**, và cơ chế nào giữ chúng ở hai vai trò khác nhau.
+In the **Security** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, separating data from syntax is an essential property for keeping source code **reliable, understandable, and maintainable**. Developers must clearly identify which parts are **application-controlled structure**, which parts are **externally supplied values**, and which mechanisms keep the two in separate roles.
 
-Nguyên tắc thực hành:
+Practical principle:
 
-> Để trình thực thi nhận cấu trúc lệnh từ ứng dụng và giá trị qua kênh dữ liệu riêng. Khi cần chọn cấu trúc động, chỉ chọn từ các phương án được định nghĩa trước.
+> Let the execution engine receive command structure from the application and values through a separate data channel. When dynamic structure must be chosen, select only from predefined options.
 
-Đây là một cách phòng tránh nhiều dạng **injection**. Tuy nhiên, dùng tham số hóa đúng không thay thế kiểm tra quyền truy cập, tính hợp lệ nghiệp vụ hoặc giới hạn tài nguyên.
+This prevents many forms of **injection**. However, proper parameterization does not replace access control, business validation, or resource limits.
 
-## 1. Nhìn từ nguồn dữ liệu tới điểm diễn giải
+## 1. Looking from Data Source to Interpretation Point
 
 ~~~text
-Nguồn: Form, URL, JSON, CSV, DB, message
+Source: Form, URL, JSON, CSV, DB, message
             |
             v
-Ứng dụng Java: đọc, kiểm tra, biến đổi
+Java Application: read, validate, transform
             |
             v
-Điểm diễn giải: SQL, shell, HTML, JS,
-                template, XPath, regex, ...
+Interpretation point: SQL, shell, HTML, JS,
+                      template, XPath, regex, ...
 ~~~
 
-**Nguồn dữ liệu** (*source*) là nơi một giá trị được nhập hoặc được lấy vào hệ thống. **Điểm sử dụng có khả năng diễn giải cú pháp** (*sink*) là nơi hệ thống khác có thể hiểu các ký tự của giá trị như một phần ngôn ngữ điều khiển.
+A **data source** (*source*) is where a value enters or is retrieved into the system. A **syntax-interpreting usage point** (*sink*) is where another system can interpret characters in that value as part of a control language.
 
-Chẳng hạn, tên đăng nhập có dấu nháy có thể là dữ liệu hợp lệ. Nhưng nếu tên đó được nối thẳng vào văn bản SQL, trình phân tích SQL sẽ đọc cả những dấu nháy ấy như ký tự trong câu lệnh. Lỗi xuất hiện **ở điểm ghép vào truy vấn**, không nhất thiết tại thời điểm nhận tên đăng nhập.
+For example, a username containing an apostrophe can be completely valid data. Yet if that name is concatenated directly into SQL text, the SQL parser reads that apostrophe as a statement character. The bug occurs **at the query-assembly point**, not necessarily when the username was received.
 
-### 1.1. Phân biệt các lớp bảo vệ
+### 1.1. Distinguishing Layers of Defense
 
-| Cơ chế | Mục tiêu | Không tự bảo đảm |
+| Mechanism | Purpose | Does Not Guarantee on Its Own |
 | --- | --- | --- |
-| **Validation** | Kiểm tra loại, miền giá trị, độ dài và quy tắc nghiệp vụ | Không thay thế bind parameter |
-| **Tham số hóa** | Truyền giá trị tách khỏi cấu trúc SQL hoặc API tương tự | Không thay thế phân quyền trên bản ghi |
-| **Mã hóa đầu ra theo ngữ cảnh** | Hiển thị giá trị mà không biến thành cú pháp HTML/JS | Không có một cách mã hóa chung cho mọi ngôn ngữ |
-| **Allowlist cấu trúc** | Giới hạn tên cột, hướng sắp xếp, loại thao tác | Không tự xác nhận người dùng được phép thao tác |
-| **Authorization** | Kiểm soát ai được đọc hoặc sửa dữ liệu nào | Không khắc phục câu lệnh bị ghép chuỗi sai |
+| **Validation** | Check type, value domain, length, and business rules | Does not replace parameter binding |
+| **Parameterization** | Pass values separately from SQL structure or similar APIs | Does not replace record-level authorization |
+| **Contextual output encoding** | Display values without turning into HTML/JS syntax | No single encoding works for every language |
+| **Structural allowlist** | Restrict column names, sort directions, operation types | Does not verify the user is allowed to perform the operation |
+| **Authorization** | Control who may read or modify which data | Does not fix improperly concatenated statements |
 
-Những lớp bảo vệ này **bổ sung nhau**. Một email đã được kiểm tra đúng định dạng vẫn cần truyền dưới dạng tham số SQL. Ngược lại, SQL đã tham số hóa vẫn có thể vô tình trả dữ liệu thuộc tài khoản khác nếu thiếu điều kiện quyền truy cập.
+These layers **complement each other**. An email validated for proper format must still be passed as a SQL parameter. Conversely, parameterized SQL can still accidentally return records belonging to another account if access-control conditions are missing.
 
-## 2. SQL: tách giá trị khỏi cấu trúc truy vấn
+## 2. SQL: Separating Values from Query Structure
 
-### 2.1. Cách dễ mắc lỗi: nối chuỗi
+### 2.1. The Easy Mistake: String Concatenation
 
 ~~~java
-// Không nên dùng nếu username đến từ bên ngoài.
+// Do not use if username comes from outside.
 String sql = "SELECT id FROM accounts WHERE username = '"
         + username + "'";
 Statement statement = connection.createStatement();
 ResultSet rows = statement.executeQuery(sql);
 ~~~
 
-Ở đây **username** vốn là giá trị cần so sánh nhưng lại được đưa trực tiếp vào **văn bản SQL**. Dữ liệu chứa ký tự có ý nghĩa đối với cú pháp SQL có thể làm truy vấn bị diễn giải khác ý định hoặc gây lỗi cú pháp.
+Here **username** is a comparison value, yet it is embedded directly into **SQL text**. Data containing characters meaningful to SQL syntax can alter how the query is parsed or trigger syntax errors.
 
-Không nên tự chế bộ thay thế dấu nháy hay lọc vài ký tự “đáng ngờ”. Cơ chế chuẩn là **PreparedStatement** cùng **bind parameter**:
+Do not invent custom quote-replacing helpers or filter a few "suspicious" characters. The standard mechanism is **PreparedStatement** with **bind parameters**:
 
 ~~~java
 import java.sql.Connection;
@@ -89,35 +89,35 @@ public final class AccountRepository {
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-1. Ứng dụng chọn cố định bảng, cột và phép so sánh.
-2. **?** đánh dấu vị trí dành cho **giá trị**, không phải nơi để chèn câu SQL tùy ý.
-3. **setString(1, username)** để driver truyền giá trị như dữ liệu; dấu nháy hay từ khóa trong tên không biến thành điều kiện SQL.
-4. **try-with-resources** đóng các đối tượng JDBC thuộc phạm vi phương thức.
-5. **Connection** do bên gọi truyền vào, nên phương thức không tự đóng. Chủ sở hữu lượt mượn connection phải dọn dẹp theo hợp đồng.
+1. The application fixes the table, column, and comparison operator.
+2. **?** marks a slot for a **value**, not a place to insert arbitrary SQL.
+3. **setString(1, username)** lets the driver pass the value as data; quotes or keywords in the name do not become SQL conditions.
+4. **try-with-resources** closes JDBC objects scoped to the method.
+5. **Connection** is passed in by the caller, so the method does not close it. Whoever owns borrowing the connection cleans it up per contract.
 
-Mã sử dụng **text block**, có trong Java 15 trở lên. Cú pháp text block chỉ giúp trình bày SQL; **không tự chống injection** nếu nội dung bên trong vẫn được ghép từ dữ liệu không đáng tin.
+The code uses a **text block**, available in Java 15 and later. Text block syntax only formats the SQL string; it **does not prevent injection on its own** if untrusted data is concatenated inside it.
 
-JDBC có các phương thức bind kiểu phù hợp như **setString**, **setLong**, **setInt**, **setTimestamp** và **setNull**. Không cần chuyển mọi đầu vào thành chuỗi rồi ghép thủ công vào SQL. Bind đúng vẫn cần đi cùng validation: một ID âm hoặc giới hạn truy vấn cực lớn có thể không phải injection nhưng vẫn sai hợp đồng.
+JDBC provides type-appropriate bind methods such as **setString**, **setLong**, **setInt**, **setTimestamp**, and **setNull**. Never convert every input to strings and stitch them into SQL manually. Proper binding still needs validation alongside it: a negative ID or huge query limit may not be injection yet still violates the contract.
 
-### 2.2. Truy vấn động không có nghĩa cú pháp tùy ý
+### 2.2. Dynamic Queries Do Not Mean Arbitrary Syntax
 
-Một trường hợp khó là sắp xếp theo cột người dùng chọn. **PreparedStatement** thường bind **giá trị biểu thức**, không dùng dấu **?** làm tên bảng, tên cột hay từ khóa:
+A trickier case is sorting by a user-chosen column. **PreparedStatement** generally binds **expression values**, not **?** placeholders for table names, column names, or keywords:
 
 ~~~java
-// ORDER BY ? thường sắp theo một giá trị, không phải chọn cột động.
+// ORDER BY ? typically sorts by a constant value, not a dynamic column selection.
 String sql = "SELECT id FROM orders ORDER BY ?";
 ~~~
 
-Cũng không an toàn khi nối thẳng một query parameter vào SQL:
+Concatenating a query parameter straight into SQL is equally unsafe:
 
 ~~~java
-// Rủi ro nếu sortBy đến trực tiếp từ HTTP:
+// Risk if sortBy comes directly from HTTP:
 String sql = "SELECT id FROM orders ORDER BY " + sortBy;
 ~~~
 
-Hãy ánh xạ lựa chọn bên ngoài sang **cú pháp thuộc quyền sở hữu của ứng dụng**:
+Map the external choice to **application-owned syntax**:
 
 ~~~java
 public final class OrderSortSql {
@@ -141,7 +141,7 @@ public final class OrderSortSql {
 }
 ~~~
 
-Khi tạo truy vấn:
+When building the query:
 
 ~~~java
 String sql = """
@@ -151,19 +151,19 @@ String sql = """
 
 try (PreparedStatement query = connection.prepareStatement(sql)) {
     query.setLong(1, customerId);
-    // Đọc ResultSet trong một try-with-resources tương ứng.
+    // Read ResultSet inside a corresponding try-with-resources.
 }
 ~~~
 
-Phép nối chuỗi trong ví dụ thứ hai chỉ sử dụng **các hằng thuộc allowlist**. Giá trị **customerId** tiếp tục được bind. Cách làm này khác căn bản với nối một đoạn SQL tùy ý do người dùng cung cấp.
+The string concatenation in the second example uses only **allowlisted constants**. The **customerId** value continues to be bound. This differs fundamentally from concatenating arbitrary user-supplied SQL fragments.
 
-Nếu ứng dụng dùng ORM, query builder hoặc native SQL, vẫn cần rà soát xem **các giá trị thực sự được bind** và **các thành phần cú pháp động chỉ đến từ cấu trúc đã định nghĩa** hay không. Việc dùng framework không tự động xóa mọi nguy cơ injection.
+If the application uses an ORM, query builder, or native SQL, still review whether **values are genuinely bound** and **dynamic syntax components come strictly from predefined structures**. Using a framework does not automatically eliminate all injection risks.
 
-### 2.3. LIKE: bind tham số và xử lý ký tự đại diện là hai việc khác nhau
+### 2.3. LIKE: Parameter Binding and Wildcard Handling Are Separate
 
-Giá trị **%** và **_** có ý nghĩa ký tự đại diện trong nhiều cách dùng SQL **LIKE**. Bind parameter giúp chúng không trở thành cấu trúc SQL, nhưng **không tự khiến chúng có nghĩa là ký tự nguyên văn**.
+**%** and **_** act as wildcards in many SQL **LIKE** usages. Parameter binding stops them from becoming SQL structure, yet **does not automatically make them literal characters**.
 
-Nếu yêu cầu nghiệp vụ là tìm chuỗi *nguyên văn* bên trong một trường, có thể tạo mẫu:
+If business logic requires matching a *literal* substring inside a field, build a pattern like this:
 
 ~~~java
 public static String literalContainsPattern(String text) {
@@ -175,29 +175,29 @@ public static String literalContainsPattern(String text) {
 }
 ~~~
 
-Với hệ quản trị hỗ trợ cú pháp này:
+With a DBMS supporting this syntax:
 
 ~~~sql
 SELECT id FROM products
 WHERE name LIKE ? ESCAPE '!'
 ~~~
 
-Sau đó **bind** kết quả từ **literalContainsPattern** vào dấu **?**. Cần kiểm tra cú pháp, collation và quy tắc chữ hoa/thường của DB thật. **ESCAPE '!'** xử lý ý nghĩa của LIKE; nó không thay thế **PreparedStatement**.
+Then **bind** the result of **literalContainsPattern** to **?**. Check syntax, collation, and case-sensitivity rules of your actual DB. **ESCAPE '!'** handles LIKE semantics; it does not replace **PreparedStatement**.
 
-## 3. Lệnh hệ điều hành: đối số không phải một chuỗi shell
+## 3. OS Commands: Arguments Are Not a Shell String
 
-Ví dụ không nên dùng với tên tệp do người dùng nhập:
+An approach to avoid with user-entered filenames:
 
 ~~~java
-// Không an toàn: dữ liệu trở thành một phần chuỗi lệnh shell.
+// Unsafe: data becomes part of a shell command string.
 new ProcessBuilder(
         "sh", "-c", "cat /srv/reports/" + fileName
 ).start();
 ~~~
 
-Lời gọi này chủ động yêu cầu **sh -c** phân tích một chuỗi lệnh. Nếu **fileName** đến từ ngoài ứng dụng, shell có thể hiểu ký tự của nó như cú pháp thay vì tên tệp thuần túy.
+This call explicitly asks **sh -c** to parse a command string. If **fileName** comes from outside the application, the shell may interpret its characters as syntax rather than a plain filename.
 
-### 3.1. Ưu tiên API chuyên dụng khi chỉ thao tác dữ liệu
+### 3.1. Prefer Dedicated APIs When Only Manipulating Data
 
 ~~~java
 import java.io.IOException;
@@ -210,9 +210,9 @@ public static String readReport(Path path) throws IOException {
 }
 ~~~
 
-**Files.readString** không cần shell. Tuy nhiên, đoạn mã chỉ loại bỏ ranh giới phân tích lệnh; nó **chưa bảo đảm đường dẫn thuộc phạm vi được phép**. Nếu nhận đường dẫn từ người dùng, vẫn cần kiểm soát thư mục cho phép, symlink và quyền truy cập.
+**Files.readString** requires no shell. However, this snippet only removes the command-parsing boundary; it **does not yet ensure the path stays within permitted scope**. When accepting user-supplied paths, permitted directories, symlinks, and access permissions must still be controlled.
 
-### 3.2. Nếu buộc phải chạy một chương trình bên ngoài
+### 3.2. When Running an External Program Is Unavoidable
 
 ~~~java
 public static ProcessBuilder buildExport(String customerCode) {
@@ -229,81 +229,81 @@ public static ProcessBuilder buildExport(String customerCode) {
 }
 ~~~
 
-Ví dụ giả định công cụ **/opt/tools/export-report** đã được ứng dụng cài đặt và tin cậy, hỗ trợ tham số **--customer-code**. Đây là đường dẫn minh họa, không phải một công cụ mặc định của Java.
+This example assumes **/opt/tools/export-report** is installed and trusted by the application and supports the **--customer-code** option. This is an illustrative path, not a standard Java tool.
 
-**ProcessBuilder** nhận executable và các đối số riêng biệt, nên không cần nhờ shell phân tích một chuỗi lệnh. Tuy nhiên, **chương trình đích** vẫn có cú pháp lựa chọn riêng. Cần cố định executable, chỉ cho phép những giá trị đúng hợp đồng, hạn chế quyền tiến trình và kiểm soát timeout, kích thước đầu ra cùng tài nguyên.
+**ProcessBuilder** takes the executable and arguments separately, so no shell is needed to parse a command string. However, the **target program** still has its own option parsing syntax. Fix the executable, allow only contract-compliant values, restrict process privileges, and control timeouts, output size, and resources.
 
-Đừng kết luận **Runtime.exec(String)** luôn tương đương **sh -c**: cách Java xử lý chuỗi cho API đó không giống việc chủ động gọi shell. Quy tắc thiết kế là **không ghép dữ liệu không đáng tin thành một chuỗi chương trình để trình diễn giải lệnh tự đọc**, và ưu tiên đối số được truyền có cấu trúc.
+Do not assume **Runtime.exec(String)** is always identical to **sh -c**: Java's string tokenization in that API differs from explicitly invoking a shell. The design rule is **never concatenate untrusted data into a command string for an interpreter to parse**, and prefer structured argument passing.
 
-## 4. HTML và JavaScript: nội dung hiển thị không phải mã thực thi
+## 4. HTML and JavaScript: Display Content Is Not Executable Code
 
-Giả sử ứng dụng hiển thị lời chào theo tên người dùng:
+Suppose the application displays a greeting with the user's name:
 
 ~~~java
-// Dễ sai nếu displayName do người dùng cung cấp.
-String html = "<p>Xin chào, " + displayName + "</p>";
+// Bug-prone if displayName is user-supplied.
+String html = "<p>Hello, " + displayName + "</p>";
 ~~~
 
-Các ký tự trong **displayName** có thể được trình duyệt xem như cú pháp HTML thay vì văn bản, tạo nguy cơ **cross-site scripting (XSS)**. Không nên xử lý vấn đề này bằng cách tự xóa một vài ký tự hoặc dùng một hàm escape chung cho mọi nơi.
+Characters in **displayName** may be treated by the browser as HTML syntax instead of text, creating **cross-site scripting (XSS)** risk. Do not handle this by deleting a few characters or applying one generic escape function everywhere.
 
-### 4.1. Mã hóa theo đúng ngữ cảnh
+### 4.1. Context-Appropriate Encoding
 
-Nếu giá trị chỉ là **văn bản bên trong một phần tử HTML**, có thể dùng thư viện mã hóa đầu ra theo ngữ cảnh. Ví dụ với dependency **OWASP Java Encoder**:
+If the value is purely **text inside an HTML element**, use a contextual output-encoding library. For example, with the **OWASP Java Encoder** dependency:
 
 ~~~java
 import org.owasp.encoder.Encode;
 
-String html = "<p>Xin chào, "
+String html = "<p>Hello, "
         + Encode.forHtmlContent(displayName)
         + "</p>";
 ~~~
 
-Phương thức **forHtmlContent** phù hợp với nội dung văn bản HTML. Nó **không** phải giải pháp duy nhất cho giá trị thuộc tính HTML, URL, CSS hay mã JavaScript. Mỗi ngữ cảnh có quy tắc riêng; phải chọn API mã hóa theo vị trí dữ liệu **thực sự được xuất ra**, không chỉ theo nguồn dữ liệu.
+**forHtmlContent** suits HTML text content. It is **not** a universal solution for HTML attribute values, URLs, CSS, or JavaScript code. Each context has its own rules; pick the encoding API based on where data **is actually output**, not merely where it came from.
 
-Khi dùng template engine hoặc framework web, nên sử dụng cơ chế **tự mã hóa nội dung biến theo ngữ cảnh**. Tránh cơ chế xuất HTML thô nếu người dùng chỉ nhập văn bản. Trên DOM, gán **textContent** để hiển thị văn bản thuần; **innerHTML** yêu cầu trình duyệt diễn giải chuỗi như HTML, nên có rủi ro nếu chuỗi không đáng tin.
+When using template engines or web frameworks, rely on **automatic contextual variable escaping**. Avoid raw-HTML output modes when users only enter plain text. In the DOM, assign **textContent** for plain text; **innerHTML** asks the browser to parse strings as HTML, posing risk when untrusted.
 
-### 4.2. Khi ứng dụng thực sự muốn nhận HTML có định dạng
+### 4.2. When the Application Genuinely Accepts Formatted HTML
 
-Một trình soạn thảo bài viết có thể cho phép người dùng dùng tiêu đề, in đậm hoặc danh sách. Khi đó, mã hóa toàn bộ thành văn bản có thể không đáp ứng nhu cầu, nhưng đưa HTML thô vào trang cũng không an toàn.
+An article editor may let users include headings, bold text, or lists. Encoding everything as plain text would break functionality, yet outputting raw HTML is unsafe.
 
-Cần dùng **HTML sanitizer chuyên dụng** với chính sách **allowlist** các phần tử và thuộc tính được phép, bảo vệ các ngữ cảnh URL/thuộc tính, và kiểm thử với các biến thể đầu vào. Không nên tự xây sanitizer bằng regex thay thế vài chuỗi.
+Use a **dedicated HTML sanitizer** with an **allowlist** of permitted elements and attributes, protecting URL/attribute contexts, and test against input variants. Never build a sanitizer out of regex string replacements.
 
-**Mã hóa đầu ra** và **sanitization** là hai nhiệm vụ khác nhau:
+**Output encoding** and **sanitization** are two distinct tasks:
 
-- Mã hóa đầu ra khiến dữ liệu được hiển thị an toàn ở một vị trí cụ thể.
-- Sanitization có chủ đích giữ lại một tập con của một ngôn ngữ đánh dấu, đồng thời loại bỏ cấu trúc không được phép.
+- Output encoding makes data render safely in one specific location.
+- Sanitization intentionally preserves a subset of a markup language while removing disallowed structures.
 
-**Content Security Policy (CSP)** là một lớp phòng vệ bổ sung hữu ích, nhưng không thay thế mã hóa đầu ra đúng ngữ cảnh.
+A **Content Security Policy (CSP)** is a helpful defense-in-depth layer, not a replacement for contextual output encoding.
 
-### 4.3. Tạo JSON bằng serializer, không ghép chuỗi
+### 4.3. Build JSON with a Serializer, Not String Concatenation
 
 ~~~java
-// Không nên tạo JSON bằng nối dữ liệu tùy ý:
+// Do not build JSON by concatenating arbitrary data:
 String json = "{\"name\":\"" + displayName + "\"}";
 ~~~
 
-Ký tự dấu nháy, xuống dòng hoặc backslash trong dữ liệu có thể làm cấu trúc JSON bị sai. Nên dùng **JSON serializer** tin cậy, ví dụ Jackson, Gson hoặc cơ chế của framework, với kiểu dữ liệu rõ ràng. Nhưng JSON được tạo hợp lệ **không tự bảo đảm an toàn** khi lại nhúng trực tiếp vào một khối JavaScript hay HTML: cần bảo vệ theo ngữ cảnh nơi nó xuất hiện.
+Quotes, newlines, or backslashes in data can corrupt JSON structure. Use a trusted **JSON serializer** such as Jackson, Gson, or your framework's built-in mechanism with explicit data types. Yet valid JSON **does not automatically make it safe** when embedded directly inside a JavaScript or HTML block: protect it according to the context where it appears.
 
-Không nên dùng chuỗi người dùng làm **mã JavaScript** hoặc nguồn của một template được thực thi nếu chức năng chỉ cần truyền một giá trị văn bản.
+Never use user strings as **JavaScript code** or the source of an evaluated template when the feature only needs to pass a text value.
 
-## 5. Các trình diễn giải khác: template, regex và truy vấn chuyên biệt
+## 5. Other Interpreters: Templates, Regex, and Specialized Queries
 
-Nguyên tắc tách dữ liệu khỏi cú pháp áp dụng rộng hơn SQL và shell:
+The principle of separating data from syntax extends beyond SQL and shells:
 
-| Điểm sử dụng | Rủi ro nếu biến dữ liệu thành cú pháp | Hướng bảo vệ |
+| Usage Point | Risk If Data Becomes Syntax | Protection Direction |
 | --- | --- | --- |
-| SQL, JPQL, HQL, truy vấn ORM thô | Điều kiện và cấu trúc truy vấn bị thay đổi | Bind giá trị; allowlist phần cú pháp động |
-| Shell hoặc chương trình bên ngoài | Dữ liệu thành cú pháp shell, option hay đối số điều khiển | API riêng, đối số tách biệt, kiểm tra hợp đồng công cụ |
-| HTML và DOM | Dữ liệu thành thẻ hoặc thuộc tính thay vì văn bản | Contextual output encoding, DOM text API |
-| JSON hoặc mã JavaScript | Văn bản làm sai cấu trúc hay trở thành mã | Serializer và ranh giới dữ liệu riêng |
-| Template engine | Dữ liệu người dùng bị phân tích thành biểu thức template | Template cố định do ứng dụng sở hữu; truyền giá trị qua biến |
-| XPath, LDAP filter, bộ lọc chuyên dụng | Dữ liệu thay đổi điều kiện lọc | API bind hoặc escaping đặc thù cho ngôn ngữ |
-| Regular expression | Chuỗi literal bị hiểu thành mẫu, hoặc gây tiêu tốn tài nguyên | API tìm literal hoặc Pattern.quote |
-| Log và định dạng máy đọc | Dữ liệu tạo thêm dòng, trường hoặc thông tin giả | Structured logging, xử lý ký tự điều khiển, giới hạn độ dài |
+| SQL, JPQL, HQL, raw ORM queries | Query conditions and structure altered | Bind values; allowlist dynamic syntax parts |
+| Shell or external programs | Data becomes shell syntax, flags, or control arguments | Dedicated APIs, separate arguments, verify tool contracts |
+| HTML and DOM | Data becomes tags or attributes instead of text | Contextual output encoding, DOM text APIs |
+| JSON or JavaScript code | Text breaks structure or becomes executable code | Serializers and explicit data boundaries |
+| Template engines | User data evaluated as template expressions | Application-owned static templates; pass values as variables |
+| XPath, LDAP filters, specialized filters | Data alters filter conditions | Bind APIs or language-specific escaping |
+| Regular expressions | Literal string parsed as pattern, or causes resource exhaustion | Literal search APIs or Pattern.quote |
+| Logs and machine-readable formats | Data injects extra lines, fields, or forged entries | Structured logging, control-character handling, length limits |
 
-### 5.1. Khi chỉ muốn tìm chuỗi nguyên văn, đừng biến nó thành regex
+### 5.1. When You Only Want Literal Substring Search, Do Not Turn It into Regex
 
-Nếu chức năng chỉ yêu cầu xác định một chuỗi con, cách trực tiếp là:
+If a feature only needs substring matching, the direct approach is:
 
 ~~~java
 boolean containsLiteral(String source, String term) {
@@ -311,7 +311,7 @@ boolean containsLiteral(String source, String term) {
 }
 ~~~
 
-Nếu một API buộc dùng regex nhưng giá trị nhập phải là chuỗi nguyên văn, có thể dùng **Pattern.quote**:
+If an API requires regex while the input must match literally, use **Pattern.quote**:
 
 ~~~java
 import java.util.regex.Pattern;
@@ -323,29 +323,29 @@ boolean matchesLiteral(String source, String term) {
 }
 ~~~
 
-Hai ví dụ giả định đầu vào không null. **Pattern.quote** bảo vệ ý nghĩa của một **mẫu literal**; nó không đủ để kiểm soát độ phức tạp nếu ứng dụng thực sự cho phép người dùng gửi **regex tùy ý**. Khi đó cần chính sách riêng cho tập biểu thức được hỗ trợ, giới hạn kích thước và khả năng tiêu tốn CPU.
+Both examples assume non-null inputs. **Pattern.quote** preserves the meaning of a **literal pattern**; it is insufficient to control complexity if the application actually lets users submit **arbitrary regexes**. That case requires explicit rules on supported features, size limits, and CPU consumption.
 
-### 5.2. Template và biểu thức động
+### 5.2. Templates and Dynamic Expressions
 
-Khi muốn gửi lời chào, hãy truyền tên người dùng như **biến dữ liệu** vào một template được ứng dụng quản lý. Không nên nhận một chuỗi từ người dùng rồi dùng nó làm **nguồn template để biên dịch và thực thi**.
+When displaying a greeting, pass the user's name as a **data variable** into an application-managed template. Never accept a user string and compile/execute it as **template source**.
 
-Tương tự, nếu giao diện chỉ cần cho chọn một trong vài thao tác, hãy dùng **enum hoặc danh sách tên hành động được phép** thay vì nhận một “biểu thức thực thi” tùy ý qua các cơ chế script, eval hoặc ngôn ngữ truy vấn tùy biến.
+Similarly, if a UI only lets users pick from a few operations, use an **enum or list of permitted action names** instead of accepting arbitrary "executable expressions" via scripting, eval, or custom query languages.
 
-Việc làm rõ ranh giới cú pháp còn cải thiện khả năng đọc: khi review, người đọc biết chính xác **đâu là thao tác được chọn** và **đâu chỉ là giá trị của thao tác**.
+Clarifying syntax boundaries also improves readability: during review, readers immediately see **which operation is selected** and **what is merely a value for that operation**.
 
-## 6. Đường dẫn và URL: dữ liệu có cấu trúc cũng mang rủi ro
+## 6. Paths and URLs: Structured Data Also Carries Risk
 
-Một đường dẫn hoặc URL không nhất thiết được thực thi như mã, nhưng vẫn có **ý nghĩa điều hướng và quyền truy cập**. Việc tách câu lệnh khỏi dữ liệu chỉ là một phần của thiết kế an toàn.
+A path or URL may not execute as code, yet it still carries **navigation semantics and access privileges**. Separating statements from data is only part of secure design.
 
-### 6.1. Đọc tệp theo đường dẫn người dùng cung cấp
+### 6.1. Reading Files by User-Supplied Path
 
 ~~~java
-// Chưa đủ an toàn nếu requestedName không đáng tin:
+// Insufficiently safe if requestedName is untrusted:
 Path candidate = rootDirectory.resolve(requestedName);
 String content = Files.readString(candidate);
 ~~~
 
-Ký tự đi lên thư mục hoặc đường dẫn tuyệt đối có thể đưa chương trình ra ngoài phạm vi dự kiến. Một bước kiểm tra cho **tệp đã tồn tại** có thể là:
+Parent-directory traversal or absolute paths can escape the intended area. A check for an **existing file** could look like:
 
 ~~~java
 Path root = rootDirectory.toRealPath();
@@ -358,36 +358,36 @@ if (!candidate.startsWith(root)) {
 String content = Files.readString(candidate);
 ~~~
 
-**toRealPath** giúp xác định đường dẫn thực, bao gồm việc giải quyết symlink theo cấu hình mặc định. Nhưng giữa **kiểm tra** và **mở tệp** có thể có race condition (*time of check to time of use*) nếu bên khác có thể thay đổi cây thư mục. Với thư mục bị người dùng không đáng tin thao tác đồng thời, còn cần phân quyền hệ thống tệp hoặc cơ chế mở tệp an toàn hơn, ví dụ **SecureDirectoryStream** khi nền tảng hỗ trợ.
+**toRealPath** resolves the real path, including symlinks by default. Yet between **checking** and **opening**, a race condition (*time of check to time of use*) can occur if another party can modify the directory tree. For directories concurrently manipulated by untrusted users, filesystem permissions or safer opening APIs such as **SecureDirectoryStream** (where platform-supported) are also needed.
 
-Với tài nguyên nghiệp vụ, thiết kế tốt hơn thường là nhận **reportId**, kiểm tra người dùng được phép đọc báo cáo đó, rồi tra cứu đường dẫn đã được hệ thống kiểm soát. Tên tệp có cú pháp hợp lệ không chứng minh người gọi được quyền truy cập.
+For business resources, a better design is usually accepting a **reportId**, checking that the user may read that report, and looking up a system-controlled path. A syntactically valid filename does not prove the caller has access permission.
 
-### 6.2. URL và SSRF
+### 6.2. URLs and SSRF
 
-Nếu ứng dụng nhận URL từ client và tự tải nội dung, người dùng có thể chi phối **đích mạng**. Rủi ro **server-side request forgery (SSRF)** không được giải quyết bằng cách chỉ URL-encode chuỗi.
+If an application accepts a URL from a client and fetches content itself, the user can steer the **network destination**. **Server-side request forgery (SSRF)** risk is not solved simply by URL-encoding strings.
 
-Các lớp bảo vệ tùy kiến trúc bao gồm:
+Depending on architecture, layers of defense include:
 
-- Hạn chế host, scheme, cổng và endpoint được phép.
-- Dùng parser URL chuẩn và kiểm soát chuyển hướng.
-- Kiểm soát địa chỉ thực sự sẽ kết nối, kể cả thay đổi DNS hoặc redirect.
-- Giới hạn timeout, kích thước phản hồi và loại dữ liệu trả về.
-- Không chuyển token hay thông tin xác thực nhạy cảm tới đích do người dùng quyết định.
+- Restricting allowed hosts, schemes, ports, and endpoints.
+- Using a standard URL parser and controlling redirects.
+- Controlling the actual IP address connected to, accounting for DNS changes or redirects.
+- Enforcing timeouts, response size limits, and allowed response types.
+- Never forwarding tokens or sensitive credentials to user-determined destinations.
 
-**URL encoding** xử lý cách biểu diễn giá trị trong URL; nó không quyết định **host nào được phép truy cập**.
+**URL encoding** handles how values are represented inside a URL; it does not govern **which hosts are allowed**.
 
-## 7. Kiểm thử: dữ liệu đặc biệt vẫn chỉ là dữ liệu
+## 7. Testing: Unusual Data Must Remain Just Data
 
-Kiểm thử bảo mật nên xác minh ít nhất hai điều:
+Security testing should verify at least two things:
 
-1. **Giá trị hợp lệ nhưng khác thường** được xử lý đúng, không bị từ chối tùy tiện chỉ vì có dấu nháy, ký tự Unicode, dấu phần trăm hoặc dấu xuống dòng.
-2. Dữ liệu đầu vào **không thể thay đổi cấu trúc thực thi**, không truy cập vượt phạm vi và không tạo tác dụng phụ ngoài hợp đồng.
+1. **Valid but unusual values** are handled properly rather than arbitrarily rejected just for containing quotes, Unicode characters, percent signs, or newlines.
+2. Input data **cannot alter execution structure**, access out-of-scope targets, or cause unintended side effects.
 
-Đừng chỉ thử chuỗi có ký tự lạ rồi kết luận toàn bộ hệ thống đã an toàn. Cần xác định **oracle** của từng điểm sử dụng: SQL phải giữ điều kiện truy vấn, HTML phải hiển thị văn bản, quyền truy cập phải chặn bản ghi không được phép.
+Do not merely throw strings with weird characters and declare the system safe. Define the **oracle** at each usage point: SQL must preserve query structure, HTML must render text, access control must block unauthorized records.
 
-### 7.1. Kiểm thử JDBC tích hợp bằng JUnit 5
+### 7.1. JDBC Integration Testing with JUnit 5
 
-Ví dụ sau dùng **JUnit 5** và cơ sở dữ liệu **H2 in-memory**. H2 cần dependency kiểm thử riêng; ví dụ minh họa cơ chế bind tham số, không phải báo cáo đã chạy trên mọi driver và hệ quản trị.
+The following example uses **JUnit 5** and an **H2 in-memory** database. H2 requires a separate test dependency; the example illustrates parameter binding, not a claim across every driver and DBMS.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -437,11 +437,11 @@ class ParameterBindingTest {
 }
 ~~~
 
-Các chuỗi lạ trong bài kiểm thử là **giá trị tìm kiếm**, không phải yêu cầu thực thi một điều kiện SQL khác. Với các giá trị không tồn tại trong dữ liệu thử, kết quả mong đợi là **0 bản ghi**. Kiểm thử giúp phát hiện thay đổi triển khai khiến giá trị không còn được bind đúng cách.
+The unusual strings in the test are **search values**, not requests to execute another SQL condition. For values absent from test data, the expected count is **0 records**. Testing catches implementation changes where values stop being properly bound.
 
-Một bảng bị tạo và dữ liệu mẫu được thêm bằng SQL cố định trong phần setup kiểm thử không có cùng rủi ro như ghép trực tiếp chuỗi không đáng tin vào truy vấn ứng dụng. Nhưng ngay cả khi kiểm thử trên xanh, ứng dụng vẫn cần kiểm tra những truy vấn còn lại, phân quyền và môi trường triển khai thực.
+Creating a table and inserting sample data using fixed SQL in test setup does not carry the same risk as concatenating untrusted strings into application queries. Even when this test passes, the application still needs checks on remaining queries, authorization, and production deployment configuration.
 
-### 7.2. Kiểm thử allowlist phần cấu trúc
+### 7.2. Testing Structural Allowlists
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -472,79 +472,79 @@ class OrderSortSqlTest {
 }
 ~~~
 
-Kiểm thử này không gọi DB, nhưng chứng minh rằng lựa chọn ngoài allowlist không được biến thành một mảnh SQL từ đầu vào tùy ý. Kiểm thử ở tầng tích hợp vẫn cần để xác nhận truy vấn đầy đủ trả dữ liệu đúng và bảo vệ quyền.
+This test does not hit a DB, yet proves non-allowlisted choices do not become SQL fragments from arbitrary input. Integration testing is still needed to confirm the complete query returns right data and enforces permissions.
 
-### 7.3. Ma trận dữ liệu bất thường
+### 7.3. Edge-Case Data Matrix
 
-| Điểm sử dụng | Đầu vào nên thử | Bằng chứng cần tìm |
+| Usage Point | Inputs to Try | Evidence to Look For |
 | --- | --- | --- |
-| SQL tham số hóa | Tên chứa dấu nháy, khoảng trắng, Unicode | Dấu nháy thuộc giá trị, không mở thêm điều kiện |
-| LIKE | Từ khóa chứa **%**, **_**, ký tự thoát | Khớp nguyên văn hay dùng wildcard đúng hợp đồng |
-| Cột/hướng ORDER BY | Lựa chọn hợp lệ, giá trị lạ, null | Chỉ tạo cú pháp được allowlist cho phép |
-| Đối số chương trình ngoài | Ký tự đặc biệt, chuỗi dài, giá trị trông như tùy chọn | Dữ liệu không tạo thêm câu lệnh hay thay chế độ chạy |
-| Nội dung HTML | Dấu ngoặc, dấu nháy, chuỗi giống thẻ | Được hiển thị như văn bản, không sinh cấu trúc DOM ngoài ý muốn |
-| Template | Nội dung giống biểu thức template | Được truyền như giá trị, không được tính như biểu thức |
-| File path | Thành phần đi lên thư mục, symlink, tên trùng | Không đọc ra ngoài thư mục và quyền cho phép |
-| URL | Host ngoài allowlist, redirect, đích mạng nội bộ | Client không kết nối tới endpoint bị cấm |
-| Dữ liệu nhiều dòng | Xuống dòng hoặc ký tự điều khiển trong log | Không gây hiểu nhầm bản ghi log hoặc làm lộ dữ liệu nhạy cảm |
-| API có quyền | ID bản ghi thuộc người dùng khác | Bị từ chối dù SQL đã tham số hóa an toàn |
+| Parameterized SQL | Names with quotes, spaces, Unicode | Quotes stay inside value, opening no extra condition |
+| LIKE | Keywords with **%**, **_**, escape chars | Literal match vs. wildcard per contract |
+| ORDER BY column/direction | Valid choices, unknown values, null | Produces only allowlisted syntax |
+| External program args | Special chars, long strings, flag-like values | Data adds no extra commands or switches execution mode |
+| HTML content | Angle brackets, quotes, tag-like strings | Displayed as text, produces no unintended DOM nodes |
+| Templates | Content resembling template expressions | Passed as value, not evaluated as expression |
+| File paths | Traversal segments, symlinks, duplicate names | Never reads outside permitted directory and privileges |
+| URLs | Non-allowlisted hosts, redirects, internal network targets | Client does not connect to forbidden endpoints |
+| Multi-line data | Newlines or control chars in logs | Does not spoof log records or leak sensitive data |
+| Authorized API | Record ID belonging to another user | Denied even when SQL is safely parameterized |
 
-Lưu ý **dữ liệu có ký tự đặc biệt không mặc nhiên là dữ liệu không hợp lệ**. Tên một người có dấu nháy hoặc tiếng Việt có thể hoàn toàn hợp lệ. Bộ kiểm thử cần phân biệt lỗi định dạng nghiệp vụ với lỗi dữ liệu bị biến thành cấu trúc thực thi.
+Note that **data with special characters is not invalid by default**. A person's name with an apostrophe or Vietnamese accents can be completely valid. Test suites must distinguish business format errors from data becoming execution structure.
 
-## 8. Cách review đường đi của dữ liệu
+## 8. How to Review Data Flow Paths
 
-Khi review một API, hãy đi theo thứ tự:
+When reviewing an API, trace in order:
 
-1. **Xác định nguồn:** Giá trị đến từ query parameter, HTTP body, header, cookie, DB, file hay message?
-2. **Theo dõi biến đổi:** Có trim, decode, normalize, nối chuỗi, serialize, ghi cache hoặc chuyển qua hàm helper không?
-3. **Xác định điểm diễn giải:** SQL, shell, HTML, template, regex, file path hay URL?
-4. **Chỉ ra phần cú pháp đáng tin:** SQL cố định, executable cố định, template do ứng dụng sở hữu hoặc các trường sort đã allowlist.
-5. **Kiểm tra kênh truyền giá trị:** Bind SQL, đối số ProcessBuilder riêng, API DOM văn bản, serializer hay contextual encoder?
-6. **Tách cấu trúc động:** Nếu có yêu cầu điều khiển tên cột hoặc hành động, dữ liệu đã được ánh xạ sang lựa chọn định nghĩa trước chưa?
-7. **Kiểm soát quyền:** Người gọi có được đọc bản ghi, mở tệp hoặc truy cập endpoint đó không?
-8. **Kiểm thử tình huống bất thường:** Giá trị có dấu nháy, Unicode, ký tự đặc biệt hoặc đường dẫn ngoài phạm vi có tạo kết quả đúng không?
-9. **Xử lý lỗi:** Thông báo có tránh tiết lộ chi tiết nhạy cảm không? Log có tránh ghi token/mật khẩu? Tài nguyên có được giải phóng?
+1. **Identify sources:** Does the value arrive from query parameters, HTTP body, headers, cookies, DB, files, or messages?
+2. **Track transformations:** Is it trimmed, decoded, normalized, concatenated, serialized, cached, or passed through helpers?
+3. **Identify interpretation points:** SQL, shell, HTML, templates, regex, file paths, or URLs?
+4. **Point out trusted syntax:** Fixed SQL, fixed executables, application-owned templates, or allowlisted sort fields.
+5. **Verify value channels:** SQL binding, separate ProcessBuilder arguments, DOM text APIs, serializers, or contextual encoders?
+6. **Isolate dynamic structure:** If column names or actions can be chosen, is data mapped to predefined options?
+7. **Control permissions:** Is the caller allowed to read that record, open that file, or access that endpoint?
+8. **Test unusual cases:** Do quotes, Unicode, special characters, or out-of-scope paths produce right outcomes?
+9. **Error handling:** Do messages avoid leaking sensitive details? Do logs avoid tokens/passwords? Are resources released?
 
-Một thiết kế dễ review thường biểu diễn đường đi:
+A reviewable design often clearly lays out its branches:
 
 ~~~text
 HTTP request
       |
       v
-Parse và kiểm tra hợp đồng
+Parse and validate contract
       |
-      +--> Giá trị lọc ------> PreparedStatement bind
+      +--> Filter values -------> PreparedStatement bind
       |
-      +--> Chọn sort --------> enum / allowlist -> SQL cố định
+      +--> Sort selection ------> enum / allowlist -> fixed SQL
       |
-      +--> Văn bản hiển thị -> output encoding / textContent
+      +--> Display text --------> output encoding / textContent
       |
-      +--> Mã báo cáo -------> kiểm tra quyền -> tra cứu path
+      +--> Report code ---------> permission check -> path lookup
 ~~~
 
-Mỗi nhánh dùng dữ liệu đầu vào nhưng có **điểm sử dụng** khác nhau, vì vậy cần cơ chế bảo vệ thích hợp. Một hàm tên **sanitizeInput** dùng chung cho mọi nhánh thường che giấu khác biệt giữa các ngữ cảnh, gây khó hiểu và dễ sửa sai khi thêm tính năng.
+Each branch uses input data yet goes to a different **point of use**, requiring an appropriate protection mechanism. A single **sanitizeInput** function shared across all branches hides contextual differences, hurts readability, and invites mistakes when features grow.
 
-## 9. Những hiểu nhầm thường gặp
+## 9. Common Misconceptions
 
-**“Đã kiểm tra đầu vào nên nối vào SQL được.”** Validation xác nhận tính hợp lệ nghiệp vụ, không tạo ranh giới cú pháp. Giá trị vẫn nên được bind.
+**"Input was validated, so concatenating into SQL is fine."** Validation verifies business validity, not syntax boundaries. Values should still be bound.
 
-**“Chỉ cần escape dấu nháy.”** Cú pháp của SQL, shell, HTML, JavaScript và các ngôn ngữ khác không có cùng quy tắc. Không nên tự tạo một bộ escape dùng chung.
+**"Just escape single quotes."** SQL, shells, HTML, JavaScript, and other languages have different syntax rules. Do not invent a one-size-fits-all escaper.
 
-**“PreparedStatement giải quyết cả tên bảng và ORDER BY.”** Bind tham số dành cho giá trị; tên cột, tên bảng và từ khóa động cần allowlist cấu trúc.
+**"PreparedStatement handles table names and ORDER BY too."** Parameter binding is for values; dynamic column names, table names, and keywords require structural allowlists.
 
-**“Dùng ORM thì không có injection.”** Query thô hoặc đoạn SQL được nối chuỗi bên trong ORM vẫn có thể bị diễn giải sai.
+**"Using an ORM means no injection."** Raw queries or string-concatenated SQL fragments inside an ORM can still be misparsed.
 
-**“ProcessBuilder tự động ngăn mọi command injection.”** Đối số riêng tránh nhiều vấn đề shell, nhưng executable và bộ phân tích tùy chọn của chương trình đích vẫn cần kiểm soát.
+**"ProcessBuilder automatically prevents all command injection."** Separate arguments prevent many shell issues, yet the executable and target program's option parser still need control.
 
-**“Một hàm encode HTML đủ cho tất cả.”** Nội dung văn bản HTML, thuộc tính, URL và JavaScript có ngữ cảnh khác nhau; dùng sai ngữ cảnh có thể không an toàn.
+**"One HTML encode function covers everything."** HTML text content, attributes, URLs, and JavaScript have different contexts; using the wrong one can be unsafe.
 
-**“URL đã được encode nên gọi đi đâu cũng được.”** SSRF liên quan tới đích mạng được phép, không chỉ cách biểu diễn chuỗi URL.
+**"URL is encoded, so connecting anywhere is safe."** SSRF concerns permitted network destinations, not just URL string encoding.
 
-**“Truy vấn không injection thì người dùng được phép thấy kết quả.”** Authorization vẫn cần bảo vệ từng dữ liệu và hành động.
+**"Query has no injection, so the user is allowed to see results."** Authorization must still protect individual data and actions.
 
-## 10. Tình huống thực hành
+## 10. Practical Scenario
 
-Một API xuất danh sách đơn hàng nhận:
+An order-export API receives:
 
 ~~~text
 GET /orders/export
@@ -555,7 +555,7 @@ GET /orders/export
   &format=...
 ~~~
 
-Một triển khai ban đầu sử dụng:
+An initial implementation does:
 
 ~~~java
 String sql = "SELECT * FROM orders WHERE customer_id = "
@@ -564,25 +564,25 @@ String sql = "SELECT * FROM orders WHERE customer_id = "
         + " ORDER BY " + sortBy + " " + direction;
 
 String command = "export-tool --format " + format;
-// Sau đó chạy command qua shell để tạo file.
+// Then executes command via shell to generate the file.
 ~~~
 
-Hãy phân tích:
+Analyze:
 
-1. Những đầu vào nào đang đi vào **cú pháp SQL**, và đầu vào nào vào **cú pháp shell**?
-2. **customerId** và **search** cần được truyền vào PreparedStatement thế nào?
-3. Vì sao **sortBy** và **direction** phải được ánh xạ qua allowlist thay vì dùng tùy ý?
-4. Nếu chỉ hỗ trợ xuất **CSV** và **JSON**, API nên biểu diễn **format** như thế nào để tránh cấu trúc lệnh tùy ý?
-5. Nếu tạo tệp xuất bất đồng bộ, bên nào sở hữu tệp tạm, khi nào xóa và làm sao tránh đọc ra ngoài thư mục?
-6. Nếu người dùng cố chọn **customerId** thuộc tài khoản khác, việc tham số hóa SQL có đủ ngăn truy cập trái phép không?
-7. Cần những ca kiểm thử nào cho ký tự đặc biệt, quyền truy cập, sắp xếp không hợp lệ và tệp xuất?
+1. Which inputs enter **SQL syntax**, and which enter **shell syntax**?
+2. How should **customerId** and **search** be passed to a PreparedStatement?
+3. Why must **sortBy** and **direction** be mapped through an allowlist rather than used directly?
+4. If only **CSV** and **JSON** exports are supported, how should the API represent **format** to avoid arbitrary command syntax?
+5. If generating export files asynchronously, who owns temporary files, when are they deleted, and how do you prevent reading outside the directory?
+6. If a user tries picking a **customerId** belonging to another account, does SQL parameterization alone block unauthorized access?
+7. Which test cases are needed for special characters, access permissions, invalid sort fields, and exported files?
 
-**Gợi ý đối chiếu:** **customerId** và mẫu **search** cần được bind; nếu tìm kiếm nguyên văn, còn cần escape wildcard theo quy tắc LIKE. **sortBy**, **direction** và **format** nên được ánh xạ từ các lựa chọn hữu hạn sang mã hoặc cấu trúc do ứng dụng sở hữu. Có thể dùng thư viện tạo CSV/JSON thay vì gọi shell. **CustomerId** phải được kiểm tra quyền truy cập độc lập. Tệp tạm cần vòng đời và cơ chế giới hạn đường dẫn phù hợp. Kiểm thử phải chứng minh dữ liệu không thay đổi cấu trúc câu lệnh, không vượt quyền và được xuất theo hợp đồng.
+**Reference hints:** **customerId** and the **search** pattern must be bound; for literal matching, escape wildcards per LIKE rules as well. **sortBy**, **direction**, and **format** should be mapped from finite choices to application-owned codes or structures. CSV/JSON generation libraries can be used instead of invoking a shell. **CustomerId** requires independent access-control checks. Temporary files need proper lifecycles and path-containment enforcement. Tests must prove data neither alters statement structure nor bypasses permissions, and exports adhere to contract.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-- **Injection** xuất hiện khi dữ liệu không đáng tin được diễn giải như một phần câu lệnh hoặc cấu trúc điều khiển.
-- Với SQL, dùng **bind parameter** cho giá trị; với phần cú pháp động, ánh xạ lựa chọn qua **allowlist** sang các hằng do ứng dụng sở hữu.
-- Với hệ điều hành, ưu tiên **API chuyên dụng hoặc đối số riêng**, tránh ghép dữ liệu vào chuỗi shell.
-- Với web, dùng **serializer, contextual output encoding và API DOM dành cho văn bản**; không dùng một kiểu escape cho mọi ngữ cảnh.
-- Dù đã tách dữ liệu khỏi cú pháp, vẫn phải **kiểm tra quyền truy cập, đường dẫn, đích mạng, xử lý lỗi và các trường hợp bất thường**.
+- **Injection** occurs when untrusted data is interpreted as part of a statement or control structure.
+- For SQL, use **bind parameters** for values; for dynamic syntax parts, map choices via an **allowlist** to application-owned constants.
+- For OS operations, prefer **dedicated APIs or separate arguments**, avoiding concatenating data into shell strings.
+- For web output, use **serializers, contextual output encoding, and text-only DOM APIs**; never apply one escaper to every context.
+- Even after separating data from syntax, always check **access permissions, file paths, network destinations, error handling, and edge cases**.

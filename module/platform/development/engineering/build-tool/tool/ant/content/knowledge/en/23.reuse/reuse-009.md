@@ -1,17 +1,17 @@
-# Kết hợp `extension-point` với phần build dùng chung trong Apache Ant
+# Combining `extension-point` with Shared Builds in Apache Ant
 
-Khi nhiều dự án Java cùng dùng Apache Ant, phần lớn quy trình build thường giống nhau: tạo thư mục đầu ra, biên dịch mã nguồn, đóng gói JAR và dọn dẹp. Điểm khác biệt có thể chỉ là một vài việc nhỏ, chẳng hạn thêm thông tin phiên bản vào JAR, sinh tài nguyên hoặc kiểm tra tệp cấu hình trước khi đóng gói. Nếu sao chép toàn bộ `build.xml` cho từng dự án, mỗi lần sửa quy trình chung đều phải sửa ở nhiều nơi.
+When multiple Java projects use Apache Ant, much of the build workflow is usually identical: creating output directories, compiling source code, packaging JARs, and cleaning up. The differences may only be a few minor steps, such as adding version info to the JAR, generating resources, or validating configuration files before packaging. If you copy the entire `build.xml` for every project, every update to the shared workflow requires editing multiple places.
 
-Ant giải quyết tình huống này bằng cách kết hợp hai cơ chế:
+Ant addresses this scenario by combining two mechanisms:
 
-- **`<import>`** đưa các target và cấu hình build dùng chung vào dự án hiện tại.
-- **`<extension-point>`** công bố một vị trí trong chuỗi phụ thuộc để các dự án có thể gắn target riêng vào mà không sửa tệp build chung.
+- **`<import>`** brings shared build targets and configurations into the current project.
+- **`<extension-point>`** exposes a hook in the dependency chain where projects can attach custom targets without modifying the shared build file.
 
-Điểm cốt lõi là **tệp chung quyết định quy trình và công bố điểm mở rộng; tệp dự án chỉ khai báo phần xử lý đặc thù**.
+The core idea is that **the shared file defines the workflow and publishes extension points; each project file only declares its specific processing**.
 
-## 1. Hiểu vai trò của `target`, `depends` và `extension-point`
+## 1. Understanding the roles of `target`, `depends`, and `extension-point`
 
-Trong Ant, một `target` là đơn vị công việc có tên. Thuộc tính `depends` khai báo những target phải chạy trước nó:
+In Ant, a `target` is a named unit of work. The `depends` attribute declares which targets must run before it:
 
 ```xml
 <target name="compile" depends="prepare">
@@ -20,41 +20,41 @@ Trong Ant, một `target` là đơn vị công việc có tên. Thuộc tính `d
 </target>
 ```
 
-Chạy `ant compile` sẽ thực hiện `prepare` trước `compile`, miễn là target `prepare` đã được định nghĩa. Tuy nhiên, `depends` thông thường nêu **đích danh** các target cần thiết. Nếu tệp build chung muốn thực thi thêm một target riêng của dự án, nó sẽ phải biết trước tên target đó.
+Running `ant compile` executes `prepare` before `compile`, provided the `prepare` target is defined. However, standard `depends` lists **explicitly** name the required targets. If the shared build file wanted to run a project-specific target, it would have to know that target's name in advance.
 
-`extension-point` giải quyết vấn đề này. Nó là **một điểm tập hợp phụ thuộc**, có tên và có thể có `depends`, nhưng **không chứa các tác vụ build** như `<javac>`, `<copy>` hay `<jar>`:
+`extension-point` solves this problem. It is **a dependency aggregation point** that has a name and can declare `depends`, yet **contains no build tasks** such as `<javac>`, `<copy>`, or `<jar>`:
 
 ```xml
 <extension-point name="before-package" depends="compile"/>
 
 <target name="package" depends="before-package">
-    <!-- Công việc đóng gói chung -->
+    <!-- Shared packaging work -->
 </target>
 ```
 
-Tệp build của một dự án có thể bổ sung:
+A project's build file can add:
 
 ```xml
 <target name="generate-metadata" extensionOf="before-package">
-    <!-- Công việc riêng của dự án -->
+    <!-- Project-specific work -->
 </target>
 ```
 
-Khai báo `extensionOf="before-package"` khiến Ant thêm `generate-metadata` vào danh sách phụ thuộc của extension-point `before-package`. Bởi `package` phụ thuộc vào điểm này, lệnh `ant package` sẽ chạy cả công việc chung lẫn công việc được gắn thêm.
+Declaring `extensionOf="before-package"` tells Ant to add `generate-metadata` to the dependency list of the `before-package` extension point. Because `package` depends on this point, `ant package` runs both the shared tasks and the attached tasks.
 
-| Thành phần | Chức năng | Ai thường sở hữu? |
+| Component | Function | Who typically owns it? |
 | --- | --- | --- |
-| `target` | Thực hiện tác vụ cụ thể, ví dụ biên dịch hoặc tạo JAR | Build chung hoặc dự án |
-| `depends` | Xác định các target phải chạy trước một target | Nơi định nghĩa target |
-| `extension-point` | Công bố vị trí cho phép bổ sung các target phụ thuộc | Build chung |
-| `extensionOf` trên `target` | Gắn một target vào extension-point đã công bố | Build của dự án |
-| `import` | Tái sử dụng các khai báo từ tệp build khác | Build của dự án |
+| `target` | Performs specific tasks, such as compiling or creating a JAR | Shared build or project |
+| `depends` | Specifies targets that must run before a target | Where the target is defined |
+| `extension-point` | Publishes a hook allowing dependent targets to be attached | Shared build |
+| `extensionOf` on `target` | Attaches a target to a published extension point | Project build |
+| `import` | Reuses declarations from another build file | Project build |
 
-**Lưu ý:** `extension-point` không tự thực hiện công việc; công việc nằm trong những target mà nó phụ thuộc hoặc các target dùng `extensionOf` để mở rộng nó.
+**Note:** `extension-point` performs no work on its own; the work lives in the targets it depends on or the targets using `extensionOf` to extend it.
 
-## 2. Ví dụ hoàn chỉnh: một quy trình chung, hai dự án
+## 2. Complete example: one shared workflow, two projects
 
-Giả sử hai dự án `orders` và `reports` đều biên dịch Java rồi tạo JAR. Riêng `orders` cần thêm tệp `build-info.txt` vào JAR. Ta bố trí thư mục:
+Suppose two projects `orders` and `reports` both compile Java and produce a JAR. Only `orders` needs to add a `build-info.txt` file into its JAR. We lay out the directories:
 
 ```text
 workspace/
@@ -72,73 +72,73 @@ workspace/
             └── Main.java
 ```
 
-### Bước 1: định nghĩa quy trình dùng chung trong `shared/common.xml`
+### Step 1: define the shared workflow in `shared/common.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <project name="shared">
-    <!-- Giá trị mặc định; dự án có thể đặt trước khi import. -->
+    <!-- Default values; projects can set these before importing. -->
     <property name="src.dir" location="src"/>
     <property name="build.dir" location="build"/>
     <property name="classes.dir" location="${build.dir}/classes"/>
     <property name="dist.dir" location="${build.dir}/dist"/>
     <property name="artifact.name" value="application"/>
 
-    <target name="prepare" description="Tạo thư mục build">
+    <target name="prepare" description="Create build directories">
         <mkdir dir="${classes.dir}"/>
         <mkdir dir="${dist.dir}"/>
     </target>
 
     <target name="compile" depends="prepare"
-            description="Biên dịch mã nguồn Java">
+            description="Compile Java source code">
         <javac srcdir="${src.dir}"
                destdir="${classes.dir}"
                includeantruntime="false"/>
     </target>
 
-    <!-- Mỗi dự án có thể bổ sung công việc ở đây. -->
+    <!-- Each project can attach extra work here. -->
     <extension-point name="before-package"
                      depends="compile"
-                     description="Điểm mở rộng trước khi tạo JAR"/>
+                     description="Extension point before creating JAR"/>
 
     <target name="package" depends="before-package"
-            description="Đóng gói JAR">
+            description="Package JAR">
         <jar destfile="${dist.dir}/${artifact.name}.jar"
              basedir="${classes.dir}"/>
     </target>
 
-    <target name="clean" description="Xóa đầu ra build">
+    <target name="clean" description="Delete build output">
         <delete dir="${build.dir}"/>
     </target>
 </project>
 ```
 
-Ở đây, `prepare`, `compile`, `package` và `clean` là các **target tái sử dụng được**. `before-package` là **điểm mở rộng** nằm giữa việc biên dịch và tạo JAR. Bản thân `common.xml` không cần biết dự án nào có bước tạo metadata và dự án nào không.
+Here, `prepare`, `compile`, `package`, and `clean` are **reusable targets**. `before-package` is an **extension point** positioned between compilation and JAR creation. `common.xml` itself does not need to know which project has a metadata-generation step and which does not.
 
-Các đường dẫn `src`, `build` được hiểu theo thư mục gốc của dự án gọi Ant. Vì vậy, dù `common.xml` nằm trong `shared/`, đầu ra vẫn thuộc về từng dự án, không ghi chung vào một thư mục `shared/build`.
+Paths like `src` and `build` are resolved relative to the base directory of the project invoking Ant. Thus, even though `common.xml` lives in `shared/`, outputs belong to each project rather than being written into a single `shared/build` directory.
 
-### Bước 2: thêm target riêng trong `orders/build.xml`
+### Step 2: add a custom target in `orders/build.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <project name="orders" default="package" basedir=".">
-    <!-- Đặt giá trị riêng trước khi nhập build chung. -->
+    <!-- Set project-specific values before importing shared build. -->
     <property name="artifact.name" value="orders"/>
 
     <import file="../shared/common.xml"/>
 
     <target name="write-build-info"
             extensionOf="before-package"
-            description="Thêm thông tin build vào JAR">
+            description="Add build info into JAR">
         <echo file="${classes.dir}/build-info.txt"
               encoding="UTF-8">Project: ${artifact.name}</echo>
     </target>
 </project>
 ```
 
-`orders` dùng nguyên các target chung đã nhập, chỉ thêm `write-build-info`. Target này ghi tệp vào `${classes.dir}` trước khi `package` nén toàn bộ nội dung thư mục đó thành JAR. Không cần chép lại hoặc thay thế target `package`.
+`orders` uses the imported shared targets directly, adding only `write-build-info`. That target writes a file into `${classes.dir}` before `package` archives the entire directory into a JAR. There is no need to copy or replace the `package` target.
 
-Với file `orders/src/demo/Main.java` tối thiểu:
+With a minimal `orders/src/demo/Main.java`:
 
 ```java
 package demo;
@@ -150,9 +150,9 @@ public class Main {
 }
 ```
 
-Lệnh build sẽ tạo `build/dist/orders.jar`, chứa `demo/Main.class` và `build-info.txt`.
+Building produces `build/dist/orders.jar`, containing `demo/Main.class` and `build-info.txt`.
 
-### Bước 3: dự án không cần mở rộng trong `reports/build.xml`
+### Step 3: project needing no extensions in `reports/build.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -162,11 +162,11 @@ Lệnh build sẽ tạo `build/dist/orders.jar`, chứa `demo/Main.class` và `b
 </project>
 ```
 
-`reports` dùng chính các target chung và **không định nghĩa target có `extensionOf`**. Vì thế, `before-package` vẫn hoạt động bình thường như một điểm không có bước mở rộng; JAR của `reports` được tạo mà không có `build-info.txt`. Để chạy thử, đặt một tệp Java hợp lệ trong `reports/src/`, tương tự ví dụ `Main.java` phía trên.
+`reports` uses the exact same shared targets and **defines no target with `extensionOf`**. Thus `before-package` still works normally as a hook with no extra steps; `reports`'s JAR is produced without `build-info.txt`. To try it out, place a valid Java file in `reports/src/`, similar to `Main.java` above.
 
-### Bước 4: chạy Ant và quan sát thứ tự
+### Step 4: run Ant and inspect the execution order
 
-Từ thư mục `orders`:
+From the `orders` directory:
 
 ```bash
 ant -p
@@ -174,9 +174,9 @@ ant package
 jar tf build/dist/orders.jar
 ```
 
-`ant -p` liệt kê các target có mô tả, hữu ích để người dùng biết những lệnh được công bố. Lệnh `ant package` (hoặc chỉ `ant` vì dự án khai báo `default="package"`) tạo JAR; `jar tf` liệt kê nội dung JAR bằng công cụ JDK.
+`ant -p` lists targets with descriptions, which is useful so users know which commands are exposed. `ant package` (or just `ant`, since the project sets `default="package"`) builds the JAR; `jar tf` lists JAR contents using the JDK tool.
 
-Luồng phụ thuộc đối với `orders` có thể nhìn như sau:
+The dependency flow for `orders` looks like this:
 
 ```mermaid
 flowchart LR
@@ -186,33 +186,33 @@ flowchart LR
     D --> E["package"]
 ```
 
-Đây là **thứ tự thực thi khái niệm**, không phải danh sách các lời gọi thủ công. Ant dựng quan hệ phụ thuộc từ `depends` và `extensionOf`, sau đó chỉ thực thi mỗi target một lần trong cùng một lần build. Với `reports`, bước `write-build-info` không tồn tại; `compile` vẫn chạy trước `package`.
+This is the **conceptual execution order**, not a list of manual calls. Ant constructs the dependency graph from `depends` and `extensionOf`, then executes each target only once per build run. For `reports`, the `write-build-info` step does not exist; `compile` still runs before `package`.
 
-Kết quả có thể kiểm tra trong `orders.jar`:
+The result can be verified in `orders.jar`:
 
 ```text
 demo/Main.class
 build-info.txt
 ```
 
-Với `reports.jar`, chỉ có lớp đã biên dịch và các tài nguyên của dự án (nếu có). Tên và thứ tự các mục khi liệt kê JAR có thể khác nhau.
+In `reports.jar`, only compiled classes and project resources (if any) are present. Exact entry names and listing order may vary.
 
-## 3. Vì sao cần cả `import` lẫn `extension-point`?
+## 3. Why are both `import` and `extension-point` needed?
 
-Nếu chỉ dùng `import`, các dự án đã tái sử dụng được những target cố định như `compile` và `package`, nhưng chưa có nơi chuẩn hóa cho bước tùy biến. Dự án có thể tự định nghĩa lại `package`, song việc ghi đè như vậy sẽ khiến nó tự chịu trách nhiệm duy trì phần logic đóng gói chung khi quy trình thay đổi.
+If you only use `import`, projects can reuse fixed targets such as `compile` and `package`, but there is no standardized slot for customization steps. A project could redefine `package`, yet overriding it forces that project to maintain the shared packaging logic whenever the workflow changes.
 
-Nếu chỉ khai báo `extension-point` mà không nhập các target chung, mỗi dự án vẫn phải tự viết phần `prepare`, `compile`, `package`. Khi kết hợp, ta có một hợp đồng rõ ràng:
+If you only declare `extension-point` without importing shared targets, every project still has to write its own `prepare`, `compile`, and `package`. Combined, they form a clear contract:
 
-1. **Build chung** định nghĩa quy trình và tên điểm mở rộng ổn định.
-2. **Build riêng** `import` tệp chung và cấu hình các property cần thiết.
-3. **Build riêng** gắn các target tùy chọn vào điểm đã công bố bằng `extensionOf`.
-4. **Ant** giải quyết quan hệ phụ thuộc khi chạy target cuối cùng, chẳng hạn `package`.
+1. **The shared build** defines the workflow and stable extension-point names.
+2. **Each project build** imports the shared file and sets required properties.
+3. **Each project build** attaches optional targets to published hooks via `extensionOf`.
+4. **Ant** resolves dependencies when running the final target, such as `package`.
 
-Nhờ đó, một thay đổi chung như bổ sung tùy chọn biên dịch chỉ cần sửa ở `common.xml`, còn hành vi đặc thù của `orders` vẫn nằm trong `orders/build.xml`.
+As a result, a common change such as adding compiler options only requires editing `common.xml`, while `orders`-specific behavior stays in `orders/build.xml`.
 
-## 4. Thiết kế nhiều điểm mở rộng trong một pipeline
+## 4. Designing multiple extension points in a pipeline
 
-Với pipeline phức tạp, có thể đặt nhiều extension-point tại những ranh giới có ý nghĩa, chẳng hạn `before-compile`, `after-compile` hoặc `before-package`:
+For complex pipelines, multiple extension points can be placed at meaningful boundaries, such as `before-compile`, `after-compile`, or `before-package`:
 
 ```xml
 <target name="prepare">
@@ -234,9 +234,9 @@ Với pipeline phức tạp, có thể đặt nhiều extension-point tại nh�
 </target>
 ```
 
-Đoạn trên minh họa một **cách tổ chức khác**; không ghép nguyên văn vào ví dụ `common.xml` ở mục 2 vì sẽ trùng tên target. Một dự án có thể gắn target sinh mã vào `before-compile`, hoặc gắn target tạo tài nguyên vào `after-compile`. Khi đặt điểm mở rộng, cần xác định cụ thể đầu vào nào đã tồn tại và công việc nào phải hoàn tất trước khi bước kế tiếp chạy.
+The snippet above illustrates an **alternative layout**; do not paste it verbatim into the `common.xml` example from Section 2 or target names will collide. A project can attach a code-generation target to `before-compile`, or attach a resource-generation target to `after-compile`. When placing extension points, specify clearly which inputs already exist and what work must finish before the next stage runs.
 
-Nếu hai target cùng mở rộng một điểm mà có quan hệ thứ tự, hãy khai báo quan hệ đó bằng `depends` thay vì ngầm dựa vào thứ tự chúng xuất hiện trong XML:
+If two targets extending the same point have an ordering requirement between them, declare that relationship with `depends` rather than implicitly relying on XML order:
 
 ```xml
 <target name="generate-metadata" extensionOf="after-compile">
@@ -253,63 +253,63 @@ Nếu hai target cùng mở rộng một điểm mà có quan hệ thứ tự, h
 </target>
 ```
 
-`verify-metadata` luôn cần `generate-metadata` hoàn thành trước. Dù cả hai cùng gắn vào `after-compile`, quan hệ phụ thuộc tường minh giúp quy tắc vận hành rõ ràng. Các target chỉ bị chạy một lần trong một lần thực thi Ant, kể cả khi chúng xuất hiện qua nhiều đường phụ thuộc.
+`verify-metadata` always requires `generate-metadata` to finish first. Even though both attach to `after-compile`, the explicit dependency keeps operational rules clear. Targets run only once per Ant invocation, even when reached along multiple dependency paths.
 
-## 5. Phân biệt các cơ chế tái sử dụng
+## 5. Comparing reuse mechanisms
 
-| Cơ chế | Dùng khi nào? | Giới hạn cần nhớ |
+| Mechanism | When to use | Limitations to remember |
 | --- | --- | --- |
-| `<import>` | Nhiều dự án dùng chung target, property và quy trình build | Bản thân nó không xác định điểm tùy biến trong pipeline |
-| `depends` | Một target có những bước tiên quyết biết trước | Muốn thêm bước mới thường phải sửa danh sách phụ thuộc |
-| `<extension-point>` + `extensionOf` | Build chung công bố vị trí để dự án khác tự gắn target vào | Điểm mở rộng không chứa task và phải có tên được xác định đúng |
-| `<macrodef>` | Định nghĩa một thao tác lặp lại có tham số, được gọi tại nơi cần dùng | Là cách tái sử dụng tác vụ, không tự tham gia đồ thị phụ thuộc của pipeline |
+| `<import>` | Multiple projects share targets, properties, and build workflows | Does not by itself define customization slots in the pipeline |
+| `depends` | A target has prerequisite steps known in advance | Adding new steps usually requires editing the dependency list |
+| `<extension-point>` + `extensionOf` | Shared build publishes hooks for other projects to attach targets | Extension points contain no tasks and require matching exact names |
+| `<macrodef>` | Defining a parameterized recurring operation called where needed | Task-level reuse; does not participate directly in the pipeline dependency graph |
 
-Trong bài toán này, `import` và `extension-point` **bổ trợ nhau**: cơ chế đầu tái sử dụng phần có sẵn, cơ chế sau thêm công việc theo nhu cầu của từng dự án.
+In this scenario, `import` and `extension-point` **complement each other**: the former reuses existing structure, while the latter injects project-specific work.
 
-## 6. Các lỗi thường gặp và cách tránh
+## 6. Common errors and how to avoid them
 
-### Nhầm `extensionOf` với `depends`
+### Confusing `extensionOf` with `depends`
 
 ```xml
-<!-- Target này phải chạy trước before-package khi điểm đó được dùng. -->
+<!-- This target must run before before-package when that point is used. -->
 <target name="add-info" extensionOf="before-package">
     <echo message="Add project info"/>
 </target>
 
-<!-- Target này chỉ tự yêu cầu before-package chạy trước nó. -->
+<!-- This target merely asks for before-package to run before itself. -->
 <target name="show-info" depends="before-package">
     <echo message="Done"/>
 </target>
 ```
 
-`extensionOf` thay đổi các target phụ thuộc của **điểm mở rộng**; `depends` chỉ khai báo target hiện tại phụ thuộc vào **một target khác**. Đảo hai chiều này sẽ cho một luồng thực thi khác mong muốn.
+`extensionOf` modifies the dependencies of the **extension point**; `depends` merely declares that the current target depends on **another target**. Reversing these two produces a different execution flow than intended.
 
-### Gắn vào tên extension-point không tồn tại
+### Attaching to a nonexistent extension-point name
 
-Trong dự án dùng `before-package`, viết nhầm `extensionOf="before-pakage"` khiến Ant không tìm thấy điểm mở rộng. Hãy thống nhất tên trong tài liệu của build chung, giữ cơ chế báo lỗi mặc định khi thiếu extension-point và sửa lỗi tên thay vì âm thầm bỏ qua bước build cần thiết. Ant cũng hỗ trợ thuộc tính `onMissingExtensionPoint` trên target ở các phiên bản có hỗ trợ tính năng này, nhưng chỉ nên dùng chế độ bỏ qua khi đó là hành vi có chủ đích.
+In a project using `before-package`, misspelling `extensionOf="before-pakage"` causes Ant not to find the extension point. Standardize names in the shared build's documentation, keep the default error behavior when an extension point is missing, and fix typos instead of silently skipping needed build steps. Ant also supports `onMissingExtensionPoint` on targets in versions that provide this feature, though ignoring missing hooks should only be used when intentional.
 
-### Đặt logic riêng trong file chung
+### Putting project-specific logic in the shared file
 
-Nếu `common.xml` trực tiếp gọi `orders.write-build-info`, build chung đã phụ thuộc ngược vào một dự án cụ thể. Thay vào đó, để `common.xml` biết `before-package`, còn `orders` tự đăng ký target `write-build-info` vào điểm đó.
+If `common.xml` directly calls `orders.write-build-info`, the shared build becomes coupled back to a specific project. Instead, let `common.xml` know only about `before-package`, and let `orders` register `write-build-info` onto that point.
 
-### Vô tình ghi đè tên target được import
+### Accidentally overriding imported target names
 
-`import` cho phép target trong tệp chính thay thế target cùng tên ở tệp được nhập. Đây là khả năng hợp lệ của Ant nhưng có thể làm thay đổi cả chuỗi build dùng chung nếu vô tình đặt trùng tên `compile` hoặc `package`. Nên đặt tên riêng dễ nhận biết cho target mở rộng và công bố quy ước tên của các target dùng chung.
+`import` allows targets in the main file to replace same-named targets in the imported file. This is valid Ant behavior, yet accidentally reusing names like `compile` or `package` can alter the entire shared build chain. Give extension targets distinct names and document the naming conventions of shared targets.
 
-### Hiểu sai phạm vi property và đường dẫn
+### Misunderstanding property scope and paths
 
-Property thông thường của Ant có tính chất **gán lần đầu là giữ nguyên**. Nếu dự án cần đặt `artifact.name`, hãy đặt trước dòng `<import>` như trong ví dụ. Ngoài ra, đường dẫn tương đối trong các tác vụ phụ thuộc vào `basedir` của dự án; đừng mặc định chúng sẽ tương đối với thư mục chứa tệp XML được import. Khi cần tham chiếu tài nguyên nằm cạnh tệp chung, nên xác định đường dẫn đó một cách tường minh.
+Standard Ant properties follow **first-write-wins immutability**. If a project needs to set `artifact.name`, place it before `<import>` as shown in the example. In addition, relative paths in tasks resolve relative to the project's `basedir`; do not assume they are relative to the directory containing the imported XML file. When referencing resources next to the shared file, resolve that path explicitly.
 
-### Lạm dụng extension-point cho mọi bước
+### Overusing extension-points for every step
 
-Một bước bắt buộc và giống nhau ở mọi dự án, như `prepare`, thường nên là target thông thường có `depends` rõ ràng. Chỉ công bố extension-point tại vị trí thật sự cần cho phép bổ sung hành vi. Nếu một phần mở rộng yêu cầu bắt buộc phải có mặt, phải có quy tắc kiểm tra riêng, thay vì coi một extension-point trống là lỗi tự động.
+A mandatory step identical across all projects, such as `prepare`, should usually remain a regular target with explicit `depends`. Only expose extension points where adding custom behavior is genuinely needed. If an extension is mandatory, enforce it with an explicit validation check rather than expecting an empty extension point to fail automatically.
 
-## 7. Gợi ý tổ chức build dùng chung có thể bảo trì
+## 7. Tips for organizing maintainable shared builds
 
-- Giữ **target chung** tập trung vào những tác vụ và chính sách thực sự giống nhau giữa các dự án.
-- Đặt tên điểm mở rộng theo **thời điểm và mục đích** (`before-package`, `after-compile`), đồng thời mô tả đầu vào và đầu ra mà target mở rộng có thể dùng.
-- Đặt giá trị tùy biến vào **property** và cung cấp giá trị mặc định phù hợp. Không cần tạo extension-point chỉ để đổi một tên tệp hoặc thư mục.
-- Cho các bước mở rộng độc lập với nhau; nếu có thứ tự bắt buộc, ghi `depends` rõ ràng.
-- Chạy `ant -p`, `ant package` và kiểm tra nội dung artifact ở một dự án **có** mở rộng và một dự án **không** mở rộng khi thay đổi quy trình chung.
+- Keep **shared targets** focused on tasks and policies genuinely identical across projects.
+- Name extension points by **timing and purpose** (`before-package`, `after-compile`), and document which inputs and outputs extending targets can use.
+- Put customizable values into **properties** with sensible defaults. Do not create an extension point just to change a filename or directory.
+- Keep extension steps independent of each other; if ordering is required, state `depends` explicitly.
+- Run `ant -p`, `ant package`, and inspect artifact contents on both a project **with** extensions and a project **without** extensions whenever changing the shared workflow.
 
-Đối với Apache Ant, việc tái sử dụng hiệu quả không chỉ là gom nhiều target vào một tệp XML. **`import` giữ cho quy trình chung được viết một lần, còn `extension-point` tạo ra hợp đồng mở rộng có kiểm soát**: dự án có thể bổ sung đúng bước cần thiết, và pipeline đóng gói vẫn do build chung điều phối.
+In Apache Ant, effective reuse is more than putting targets into one XML file. **`import` lets the shared workflow be written once, while `extension-point` establishes a controlled extension contract**: projects can insert the exact steps they need while the packaging pipeline remains coordinated by the shared build.

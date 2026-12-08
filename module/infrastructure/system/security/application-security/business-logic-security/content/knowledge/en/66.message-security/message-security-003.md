@@ -1,10 +1,10 @@
-# Message schema integrity — Giữ toàn vẹn cấu trúc và ý nghĩa thông điệp
+# Message schema integrity — Preserving message structure and meaning
 
-> Bài học thuộc chương **Message Security** của module **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY**. Trọng tâm là ngăn thông điệp bị diễn giải sai, thay đổi ý nghĩa hoặc lợi dụng khác biệt giữa producer và consumer để vượt quyền, sửa giá trị tiền, bỏ qua phê duyệt hay thực thi trùng.
+> This lesson belongs to the **Message Security** chapter of the **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY** module. The focus is preventing messages from being misinterpreted, having their meaning altered, or exploiting differences between producer and consumer to bypass authorization, alter monetary values, skip approvals, or execute duplicates.
 
-## 1. Schema integrity bảo vệ điều gì?
+## 1. What does schema integrity protect?
 
-Một hệ thống nhận message hoàn tiền có thể gặp những dữ liệu sau:
+A system receiving refund messages might encounter data like this:
 
 ```json
 {
@@ -15,35 +15,35 @@ Một hệ thống nhận message hoàn tiền có thể gặp những dữ li�
 }
 ```
 
-JSON này có thể đúng cú pháp. Nhưng điều đó chưa trả lời:
+This JSON may be syntactically valid. Yet that does not answer:
 
-- Có được phép có trường `approved` trong message không?
-- Giá trị tiền là chuỗi số nguyên hay consumer sẽ tự chuyển đổi từ mọi kiểu?
-- Ai phát hành message và có quyền yêu cầu hoàn khoản đó không?
-- `refundId` có thuộc tenant đang được xử lý không?
-- Phiên bản schema nào quy định ý nghĩa các trường?
-- Một message nhận lại có tạo lần hoàn tiền thứ hai không?
+- Is an `approved` field even allowed in the message?
+- Is the monetary value an integer string, or will the consumer coerce from arbitrary types?
+- Who issued the message and are they authorized to request refunding that amount?
+- Does `refundId` belong to the tenant being processed?
+- Which schema version defines the meaning of the fields?
+- Will receiving the message again create a second refund?
 
-**Message schema integrity** là khả năng giữ đúng hợp đồng cấu trúc và cách diễn giải message qua các ranh giới hệ thống. Consumer phải biết loại thông điệp, phiên bản được hỗ trợ, trường được phép, kiểu dữ liệu, ràng buộc và ý nghĩa nghiệp vụ mà hợp đồng đó quy định.
+**Message schema integrity** is the ability to preserve the exact structural contract and interpretation semantics of a message across system boundaries. The consumer must know the allowed message type, supported version, permitted fields, data types, constraints, and business meaning defined by that contract.
 
-Schema validation là một thành phần của việc này. Nó không tự chứng minh người gửi hợp lệ, dữ liệu chưa bị sửa bởi đối thủ hoặc lệnh nghiệp vụ được phép thực hiện.
+Schema validation is one part of this. It does not by itself prove the sender is legitimate, the data has not been tampered with by an adversary, or the business command is authorized to execute.
 
-### Bốn câu hỏi cần tách riêng
+### Four questions to separate
 
-| Lớp kiểm tra | Câu hỏi | Ví dụ |
+| Verification layer | Question | Example |
 |---|---|---|
-| Cú pháp và khả năng giải mã | Dữ liệu có thể được đọc một cách xác định, trong giới hạn tài nguyên không? | JSON hợp lệ, không có key trùng, không quá sâu |
-| Hợp đồng schema | Message có đúng cấu trúc và phiên bản được chấp nhận không? | `amountMinor` là chuỗi số nguyên dương; không có trường ngoài hợp đồng |
-| Nguồn gốc và toàn vẹn truyền tải | Ai gửi và nội dung được bảo vệ đến ranh giới nào? | Danh tính producer từ broker; chữ ký nội dung nếu thiết kế yêu cầu |
-| Quy tắc nghiệp vụ | Actor có được thực hiện việc này trên đối tượng hiện tại không? | Đúng tenant, đủ phê duyệt, không vượt hạn mức, không thực thi trùng |
+| Syntax and decodability | Can the data be read deterministically within resource limits? | Valid JSON, no duplicate keys, not excessively deep |
+| Schema contract | Does the message match the accepted structure and version? | `amountMinor` is a positive integer string; no out-of-contract fields |
+| Provenance and transport integrity | Who sent it and up to what boundary is the content protected? | Producer identity from broker; content signature if design requires it |
+| Business rules | Is the actor allowed to perform this on the current object? | Right tenant, sufficient approval, within limit, not executed twice |
 
-Một message có thể vượt qua ba lớp đầu nhưng vẫn yêu cầu hoàn tiền vượt số tiền được phép. Consumer phải kiểm tra đủ các lớp có liên quan trước khi tạo hiệu ứng.
+A message can pass the first three layers and still request a refund exceeding the allowed amount. The consumer must verify all relevant layers before causing an effect.
 
-## 2. Những khác biệt diễn giải có thể trở thành đường lạm dụng
+## 2. Interpretation discrepancies that can become abuse paths
 
-### 2.1. Thiếu trường, `null` và giá trị mặc định
+### 2.1. Missing fields, `null`, and default values
 
-Các dữ liệu sau có thể mang ba ý nghĩa khác nhau:
+The following inputs can carry three different meanings:
 
 ```json
 {}
@@ -57,11 +57,11 @@ Các dữ liệu sau có thể mang ba ý nghĩa khác nhau:
 {"approvalId": "AP-19"}
 ```
 
-Nếu trường bắt buộc bị thiếu, consumer không được tự hiểu là “không cần phê duyệt”. Nếu `null` không thuộc hợp đồng, cần từ chối thay vì biến thành chuỗi rỗng hoặc một phê duyệt mặc định.
+If a required field is missing, the consumer must not assume it means "no approval required." If `null` is not part of the contract, reject it instead of turning it into an empty string or a default approval.
 
-Không dùng giá trị mặc định có tác dụng nâng quyền, chẳng hạn thiếu tenant thì dùng tenant toàn cục hoặc thiếu số tiền thì hoàn toàn bộ phần còn lại.
+Do not use default values that escalate privileges, such as falling back to a global tenant when tenant is missing or refunding the entire remaining balance when amount is missing.
 
-### 2.2. Ép kiểu ngầm
+### 2.2. Implicit type coercion
 
 ```json
 {"amountMinor": "1000"}
@@ -75,13 +75,13 @@ Không dùng giá trị mặc định có tác dụng nâng quyền, chẳng h�
 {"amountMinor": 1e3}
 ```
 
-Một hợp đồng có thể chọn một trong các cách biểu diễn, nhưng không nên để mỗi consumer tự chấp nhận và chuyển đổi khác nhau. Sai khác về số nguyên lớn, số thực, dấu âm, chuỗi rỗng hoặc ký hiệu mũ có thể làm sai số tiền và dấu vân tay chống trùng.
+A contract may pick one representation, but each consumer should not independently accept and coerce different forms. Discrepancies with large integers, floating-point numbers, negative signs, empty strings, or scientific notation can corrupt monetary amounts and deduplication fingerprints.
 
-Với tiền, cần biểu diễn chính xác và quy định đơn vị theo loại tiền. Không suy ra đơn vị chỉ từ tên trường hoặc dùng số thực dấu phẩy động rồi làm tròn tùy consumer.
+For money, represent amounts precisely and define units per currency. Do not infer the unit solely from the field name or use floating-point numbers with consumer-dependent rounding.
 
-### 2.3. Key trùng và tên trường gần giống
+### 2.3. Duplicate keys and look-alike field names
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```json
 {
@@ -90,23 +90,23 @@ Ví dụ nguy hiểm:
 }
 ```
 
-Các bộ phân tích có thể chọn giá trị khác nhau hoặc báo lỗi. Nếu một thành phần kiểm tra giá trị đầu còn thành phần thực thi dùng giá trị sau, cùng một message sẽ có hai cách hiểu về tenant.
+Different parsers may pick different values or raise errors. If one component inspects the first value while the execution component uses the last value, the same message will have two interpretations of the tenant.
 
-Cần phát hiện key trùng tại lớp parse, trước khi dữ liệu bị rút gọn thành một map chỉ giữ một giá trị. Schema validator chạy sau khi parse thường không thể khôi phục thông tin đã mất này.
+Detect duplicate keys at the parsing layer, before the data is collapsed into a map holding only one value. Schema validators running after parsing typically cannot recover this lost information.
 
-Tên trường cần được so khớp theo hợp đồng. Không tự nhận `tenant`, `TenantId` hoặc một tên có ký tự Unicode nhìn giống tên chuẩn như thể chúng đồng nghĩa, trừ khi một bước chuyển đổi phiên bản được kiểm soát quy định rõ điều đó.
+Field names must be matched strictly per contract. Do not treat `tenant`, `TenantId`, or a name containing visually similar Unicode characters as equivalent unless an explicitly controlled version migration defines that mapping.
 
-### 2.4. Trường dư và mass assignment
+### 2.4. Extra fields and mass assignment
 
-Nếu consumer ánh xạ toàn bộ message vào entity, các trường như `approved`, `ownerId`, `status`, `refundableLimit` hoặc `skipAuthorization` có thể bị ghi thẳng vào mô hình nghiệp vụ.
+If the consumer binds the entire message directly into an entity, fields such as `approved`, `ownerId`, `status`, `refundableLimit`, or `skipAuthorization` could be written straight into the business model.
 
-Đối với command gây tác động, nên ánh xạ tường minh sang một kiểu đầu vào hẹp. Trường không thuộc hợp đồng phải được xử lý theo chính sách đã định, không âm thầm trở thành thuộc tính có tác dụng trong một phiên bản thư viện mới.
+For effect-causing commands, map explicitly to a narrow input type. Fields outside the contract must be handled per defined policy, never silently becoming active properties in a newer library release.
 
-Không cho payload quyết định tên lớp, kiểu thực thi hoặc trình xử lý tùy ý. Việc chọn message handler phải dựa trên danh mục loại thông điệp được cho phép, không dựa trên cơ chế nạp lớp từ dữ liệu đầu vào.
+Do not let the payload dictate an arbitrary class name, execution type, or handler. Selecting a message handler must rely on an allowlisted message-type catalog, never on class-loading driven by input data.
 
-## 3. Tách envelope khỏi payload và dữ liệu có thẩm quyền
+## 3. Separating the envelope from the payload and authoritative data
 
-Một envelope minh họa:
+An illustrative envelope:
 
 ```json
 {
@@ -126,28 +126,28 @@ Một envelope minh họa:
 }
 ```
 
-Trong ví dụ:
+In the example:
 
-- `messageId` nhận diện một message theo không gian định danh của producer đã xác thực.
-- `messageType` và `schemaVersion` chọn một hợp đồng được consumer cho phép.
-- `tenantId` là một khẳng định cần được ràng buộc với producer, tuyến nhận và đối tượng thực tế.
-- `issuedAt` và `expiresAt` mô tả thời gian theo hợp đồng của command. Chúng không chứng minh người gửi có quyền.
-- `payload` chỉ mang dữ liệu yêu cầu. Nó không có quyền tự phê duyệt chính nó.
-- `expectedRefundVersion` hỗ trợ phát hiện dữ liệu cũ hoặc cạnh tranh. Nó không thay thế kiểm tra trạng thái và quyền.
+- `messageId` identifies a message within the authenticated producer's identifier namespace.
+- `messageType` and `schemaVersion` select a contract permitted by the consumer.
+- `tenantId` is an assertion that must be bound to the producer, ingestion route, and actual target object.
+- `issuedAt` and `expiresAt` describe timing under the command's contract. They do not prove the sender is authorized.
+- `payload` only carries the request data. It has no authority to self-approve.
+- `expectedRefundVersion` helps detect stale data or concurrency conflicts. It does not replace state and authorization checks.
 
-Schema có thể kiểm tra rằng các trường tồn tại và có kiểu phù hợp. Nó không biết `RF-81` có thực sự thuộc `PAY-41` hoặc `shop-a` hay không. Consumer cần nạp dữ liệu có thẩm quyền để kiểm tra các mối quan hệ đó.
+A schema can verify that fields exist and have the right types. It does not know whether `RF-81` actually belongs to `PAY-41` or `shop-a`. The consumer must load authoritative data to verify those relationships.
 
-### Command khác event
+### Commands differ from events
 
-`RefundExecutionRequested` là yêu cầu thực hiện công việc. Nó cần được đánh giá trước khi tạo hiệu ứng mới.
+`RefundExecutionRequested` is a request to perform work. It must be evaluated before creating a new effect.
 
-Một event như `RefundSettled` mô tả sự kiện đã xảy ra. Consumer vẫn phải xác thực nguồn và ràng buộc đối tượng, nhưng không nên mặc nhiên loại một sự thật tài chính chỉ vì nó đến muộn như một command đã hết hạn.
+An event such as `RefundSettled` describes a fact that already occurred. The consumer must still authenticate the source and bind objects, but should not automatically discard a financial fact merely because it arrived late like an expired command.
 
-Không dùng một chính sách thời hạn chung cho mọi message mà bỏ qua ý nghĩa command và event. Cũng không cho một event tự khai là sự thật để vượt qua việc đối chiếu nguồn và thao tác gốc.
+Do not apply a single expiration policy to all messages while ignoring command vs. event semantics. Nor should a self-declared event be accepted as truth to bypass reconciling the source and original operation.
 
-## 4. Ví dụ schema chặt cho command hoàn tiền
+## 4. Example strict schema for a refund command
 
-Ví dụ dưới đây dùng các cấu trúc quen thuộc của JSON Schema để minh họa hợp đồng. Việc tích hợp thực tế cần chọn dialect và cấu hình validator rõ ràng, kiểm tra khả năng hỗ trợ trước khi dùng.
+The example below uses familiar JSON Schema constructs to illustrate the contract. Real integrations must pick an explicit dialect and validator configuration, verifying feature support before use.
 
 ```json
 {
@@ -210,51 +210,51 @@ Ví dụ dưới đây dùng các cấu trúc quen thuộc của JSON Schema đ�
 }
 ```
 
-### Những giới hạn của schema này
+### Limitations of this schema
 
-1. Biểu thức thời gian chỉ kiểm tra hình dạng. Vẫn phải parse ngày giờ nghiêm ngặt, từ chối ngày không tồn tại, kiểm tra thứ tự `issuedAt` và `expiresAt`, cùng chính sách lệch đồng hồ và hạn hiệu lực.
-2. Giới hạn 12 chữ số của `amountMinor` là giới hạn cấu trúc minh họa, không phải số tiền được phép hoàn. Hạn mức nghiệp vụ có thể thấp hơn rất nhiều.
-3. `VND` được giới hạn vì hợp đồng ví dụ chỉ hỗ trợ loại tiền đó. Nếu mở rộng loại tiền, phải định nghĩa đơn vị, giới hạn và cách so khớp với thanh toán gốc.
-4. `additionalProperties: false` xuất hiện ở cả envelope và payload. Khóa chặt một tầng không tự khóa các object lồng bên dưới.
-5. Trường kiểu số nguyên vẫn cần được parser và kiểu dữ liệu đích biểu diễn chính xác. Không để bước ánh xạ sau validation âm thầm làm tròn hoặc tràn số.
-6. Schema không xác nhận quyền, phê duyệt, quan hệ đối tượng, số dư hay trạng thái hiện tại.
+1. Date-time patterns only check syntactic shape. You must still parse timestamps strictly, reject nonexistent calendar dates, verify ordering between `issuedAt` and `expiresAt`, and enforce clock-skew and validity-window policies.
+2. The 12-digit limit on `amountMinor` is an illustrative structural bound, not the permitted refund amount. Business limits may be far lower.
+3. `VND` is restricted because the example contract only supports that currency. When expanding currencies, define units, limits, and how to match against the original payment.
+4. `additionalProperties: false` appears on both the envelope and the payload. Locking down one level does not automatically lock down nested objects underneath.
+5. Integer-typed fields must still be represented accurately by both parser and target data type. Never let the post-validation mapping step silently round or overflow numbers.
+6. The schema does not confirm permissions, approvals, object relationships, balances, or current state.
 
-Nếu cần phần metadata mở rộng, thiết kế vùng riêng với danh sách trường hoặc quy tắc giới hạn rõ ràng. Không cho phần metadata tự do trở thành nơi truyền lệnh như `skipApproval` mà consumer lặng lẽ thực hiện.
+If extensible metadata is needed, design a dedicated section with a clear field allowlist or strict rules. Do not let free-form metadata become a place to pass commands such as `skipApproval` that the consumer silently obeys.
 
-## 5. Kiểm tra từ byte đầu vào đến quyết định nghiệp vụ
+## 5. Checks from raw input bytes to business decision
 
-Một luồng xử lý có thể được tổ chức như sau:
+A processing pipeline can be structured as follows:
 
 ```mermaid
 flowchart TD
-    A[Nhận byte và ngữ cảnh truyền tải] --> B[Giới hạn kích thước và chi phí giải mã]
-    B --> C[Xác thực nguồn và bảo vệ nội dung theo thiết kế]
-    C --> D[Parse nghiêm ngặt, phát hiện key trùng]
-    D --> E[Chọn hợp đồng từ danh mục được cho phép]
-    E --> F[Validate schema và ràng buộc giữa các trường]
-    F --> G[Ánh xạ tường minh sang kiểu đầu vào hẹp]
-    G --> H[Kiểm tra quyền, trạng thái, phê duyệt và idempotency]
-    H --> I[Commit thay đổi và outbox]
-    I --> J[Xác nhận xử lý theo hợp đồng truyền tải]
+    A[Receive bytes and transport context] --> B[Enforce size and decoding cost limits]
+    B --> C[Authenticate source and content protection per design]
+    C --> D[Parse strictly, detect duplicate keys]
+    D --> E[Select contract from allowlisted catalog]
+    E --> F[Validate schema and cross-field constraints]
+    F --> G[Map explicitly to narrow input type]
+    G --> H[Check authorization, state, approval, and idempotency]
+    H --> I[Commit changes and outbox]
+    I --> J[Acknowledge processing per transport contract]
 ```
 
-Thứ tự cụ thể phụ thuộc cơ chế xác thực. Ví dụ, chữ ký nằm trong envelope có thể cần một bước parse giới hạn để lấy thông tin xác minh. Dù bố trí thế nào, dữ liệu chưa được tin cậy không được chọn mã thực thi tùy ý, tải tài nguyên từ URL tùy ý hoặc gây hiệu ứng nghiệp vụ trước khi được kiểm tra.
+The exact order depends on the authentication mechanism. For instance, a signature inside the envelope may require a bounded pre-parse step to extract verification metadata. Regardless of layout, untrusted data must never select arbitrary executable code, fetch resources from arbitrary URLs, or cause business effects before verification.
 
-### 5.1. Giới hạn tài nguyên trước khi đi sâu
+### 5.1. Enforce resource limits early
 
-Cần giới hạn kích thước byte, kích thước sau giải nén nếu có, độ sâu lồng, độ dài chuỗi, số phần tử và thời gian xử lý phù hợp. Schema hợp lệ nhưng rất lớn vẫn có thể làm cạn tài nguyên nếu hợp đồng không đặt giới hạn.
+Enforce appropriate limits on byte size, decompressed size if applicable, nesting depth, string lengths, element counts, and processing time. Even a schema-valid message can exhaust resources if the contract sets no bounds.
 
-Schema nên được chuẩn bị và kiểm tra trước khi nhận message. Tránh biên dịch lại một schema phức tạp cho mỗi message hoặc dùng biểu thức kiểm tra có chi phí không kiểm soát.
+Schemas should be prepared and verified before receiving messages. Avoid recompiling complex schemas per message or using validation expressions with unbounded evaluation cost.
 
-Không cho message tự gửi schema tùy ý rồi yêu cầu consumer tin schema đó. Một tài liệu do đối thủ định nghĩa luôn có thể tuyên bố payload của họ là hợp lệ.
+Never let a message bring its own arbitrary schema and ask the consumer to trust it. An adversary-defined document can always claim its payload is valid.
 
-### 5.2. Parse một cách xác định
+### 5.2. Parse deterministically
 
-Cấu hình parser cần từ chối key trùng và các biểu diễn không thuộc hợp đồng. Không tự chấp nhận một định dạng khác chỉ vì parser có chế độ linh hoạt.
+Configure the parser to reject duplicate keys and representations outside the contract. Never accept an alternate format merely because the parser offers a permissive mode.
 
-Sau validation, ánh xạ rõ từng trường. Tránh ánh xạ trực tiếp vào entity có setter cho trạng thái, quyền, hạn mức hoặc cờ phê duyệt.
+After validation, map each field explicitly. Avoid binding directly onto entities that expose setters for state, permissions, limits, or approval flags.
 
-Ví dụ giả mã cho giá trị tiền:
+Pseudocode example for monetary values:
 
 ```text
 parseAmountMinor(text):
@@ -265,28 +265,28 @@ parseAmountMinor(text):
   return the parsed positive integer
 ```
 
-Bước chuyển đổi này không cắt khoảng trắng, không chấp nhận dấu cộng, dấu âm, dấu phân cách hay ký hiệu mũ. Nó kiểm tra lại điều kiện cần thiết của kiểu miền nghiệp vụ, thay vì giả định mọi chi tiết của parser và validator đều giống nhau.
+This conversion step does not trim whitespace and rejects plus signs, minus signs, separators, and scientific notation. It re-verifies the domain type's invariants rather than assuming parser and validator details are identical.
 
-Định danh cũng cần chính sách chuẩn hóa rõ. Với ID có thẩm quyền, thường nên dùng dạng chuẩn đã quy định và so khớp chính xác; không tự sửa tên hoặc loại bỏ ký tự để biến một giá trị khác thành giá trị được phép.
+Identifiers also need a clear canonicalization policy. For authoritative IDs, typically use the defined canonical form and match exactly; do not alter names or strip characters to turn a different value into an allowed value.
 
-### 5.3. Kiểm tra ràng buộc giữa các trường
+### 5.3. Check cross-field constraints
 
-Sau schema, cần kiểm tra các quan hệ mà cấu trúc đơn lẻ chưa giải quyết:
+After schema validation, verify relationships that single-field structure alone cannot resolve:
 
-- `expiresAt` sau `issuedAt`, và khoảng hiệu lực không vượt chính sách của loại command.
-- Phiên bản hỗ trợ đúng với `messageType` và tuyến nhận.
-- Tenant trong envelope tương thích với phạm vi producer được cấp và tenant của tài nguyên.
-- `refundId` thực sự gắn với `paymentId` được chỉ ra.
-- Currency và amount phù hợp với thao tác đã được phê duyệt.
-- Phiên bản nội dung mà phê duyệt tham chiếu khớp với nội dung chuẩn bị thực hiện.
+- `expiresAt` is after `issuedAt`, and the validity duration does not exceed the command type's policy.
+- The supported version matches `messageType` and the ingestion route.
+- The envelope tenant is compatible with the producer's granted scope and the resource's tenant.
+- `refundId` actually belongs to the specified `paymentId`.
+- Currency and amount match the approved operation.
+- The content version referenced by the approval matches the content about to be executed.
 
-Không để header và body có hai giá trị tenant hoặc message type mâu thuẫn mà mỗi thành phần tự chọn một phía. Phải có nguồn được quy định và kiểm tra ràng buộc giữa các bản biểu diễn nếu chúng cùng tồn tại.
+Never let header and body carry conflicting tenant or message type values where each component picks whichever side it prefers. Establish an authoritative source and verify consistency across representations if both exist.
 
-## 6. Nguồn gốc schema và nội dung phải có ranh giới tin cậy
+## 6. Schema provenance and content must have a trust boundary
 
-### 6.1. Danh mục hợp đồng do hệ thống kiểm soát
+### 6.1. System-controlled contract catalog
 
-Consumer nên tra schema bằng một danh mục cho phép, chẳng hạn:
+The consumer should resolve schemas through an allowlisted catalog, such as:
 
 ```text
 trusted producer namespace
@@ -296,91 +296,91 @@ trusted producer namespace
     -> approved local contract
 ```
 
-Không lấy một `schemaUrl`, `className` hoặc đường dẫn do payload tùy ý cung cấp rồi tải và thực thi. Nếu cơ chế schema có tham chiếu, các tham chiếu phải được giải quyết từ nguồn được kiểm soát; không để validation trở thành cách truy cập mạng nội bộ hoặc thay đổi hợp đồng từ bên ngoài.
+Do not fetch and execute a `schemaUrl`, `className`, or path supplied arbitrarily by the payload. If the schema mechanism supports references, resolve them only from controlled sources; do not let validation become a way to probe internal networks or swap contracts externally.
 
-Schema registry cũng là một phần của ranh giới bảo vệ. Quyền đăng ký, sửa, xóa hoặc chuyển alias cần được kiểm soát, có lịch sử và quy trình phát hành. Nếu schema có thể bị thay thế âm thầm dưới cùng một định danh, consumer có thể chấp nhận một ý nghĩa khác dù message không đổi.
+A schema registry is also part of the defense boundary. Permissions to register, modify, delete, or move aliases must be controlled, audited, and governed by a release process. If a schema can be silently replaced under the same identifier, the consumer may accept a different meaning even for an unchanged message.
 
-Có thể cố định artifact hoặc digest schema theo bản triển khai. Digest chỉ hỗ trợ phát hiện thay đổi khi giá trị mong đợi đến từ nguồn tin cậy; không tin một schema chỉ vì attacker gửi cả schema lẫn digest khớp với nhau.
+Schema artifacts or digests can be pinned per deployment. Digests only detect tampering when the expected digest comes from a trusted source; never trust a schema just because an attacker supplied both the schema and a matching digest.
 
-### 6.2. Schema validation không xác thực producer
+### 6.2. Schema validation does not authenticate the producer
 
-TLS và xác thực broker có thể bảo vệ một chặng truyền tải và xác định danh tính kết nối. Cần biết danh tính đó được chuyển tới consumer như thế nào và producer nào được gửi loại message nào.
+TLS and broker authentication can protect a transport hop and identify the connection. You must know how that identity is propagated to the consumer and which producers may send which message types.
 
-Một trường `producerId` nằm trong JSON là lời tự khai nếu không được ràng buộc với ngữ cảnh đã xác thực. Cùng logic áp dụng cho `actorId`, `tenantId` và `approvedBy`.
+A `producerId` field inside JSON is a self-declared claim unless bound to an authenticated context. The same logic applies to `actorId`, `tenantId`, and `approvedBy`.
 
-Chữ ký nội dung có thể cần khi thông điệp đi qua các trung gian hoặc khi mô hình đe dọa yêu cầu bảo vệ nội dung vượt qua một chặng. Việc có dùng chữ ký hay không phải gắn với ranh giới cần bảo vệ, không phải điều schema tự cung cấp.
+Content signatures may be required when messages traverse intermediaries or when the threat model demands content protection beyond a single hop. Whether to use signatures depends on the boundary being protected, not something the schema itself provides.
 
-### 6.3. Nếu dùng chữ ký, phải xác định chính xác phần được bảo vệ
+### 6.3. If using signatures, define the protected region precisely
 
-Thiết kế cần chỉ rõ:
+The design must specify:
 
-- Byte nội dung nào được ký, hoặc cách biểu diễn chuẩn nào được sử dụng thống nhất.
-- Message type, version, tenant, đối tượng, dữ liệu tiền và thông tin hiệu lực nào nằm trong phần được bảo vệ.
-- Ngữ cảnh đích như audience hoặc tuyến nhận có cần được ràng buộc để ngăn chuyển message sang nơi khác không.
-- Danh mục khóa, thuật toán được phép, thời hạn và cách thu hồi khóa.
-- Cách xử lý replay và thông tin trùng; chữ ký hợp lệ không ngăn gửi lại cùng message.
+- Which content bytes are signed, or which canonical representation is used uniformly.
+- Which message type, version, tenant, object, monetary fields, and validity details are included in the protected region.
+- Whether target context such as audience or route must be bound to prevent redirecting the message elsewhere.
+- Key catalog, allowed algorithms, lifetimes, and key revocation procedures.
+- How replays and duplicates are handled; a valid signature does not prevent resending the same message.
 
-Một lựa chọn là chữ ký tách rời trên chính xác byte body và ngữ cảnh đã định. Khi đó cần xác minh trước khi sửa hoặc tái tuần tự hóa body. Không parse rồi tự xuất JSON theo cách khác và hy vọng chữ ký vẫn giữ đúng ý nghĩa.
+One option is a detached signature over the exact body bytes and defined context. In that case, verify before modifying or re-serializing the body. Do not parse, re-emit JSON differently, and hope the signature still preserves the same meaning.
 
-Nếu chọn chuẩn hóa nội dung, dùng một quy tắc thống nhất và công cụ phù hợp. Không tự sáng tạo cách sắp key hoặc bỏ trường vì có thể vô tình bỏ cả trường mang ý nghĩa bảo mật.
+If content canonicalization is chosen, use a standardized rule and appropriate tooling. Never invent ad-hoc key sorting or field stripping that might accidentally drop a security-relevant field.
 
-Thông tin chọn khóa không được biến thành URL hay đường dẫn tùy ý. Thuật toán và khóa phải thuộc chính sách cho phép; không tin lựa chọn thuật toán chỉ vì message yêu cầu.
+Key selection metadata must not become an arbitrary URL or path. Algorithms and keys must belong to an allowlisted policy; never trust an algorithm selection just because the message requests it.
 
-Ngay cả message có chữ ký hợp lệ vẫn cần bị từ chối nếu chứa key trùng, schema không được hỗ trợ hoặc một lệnh vượt quyền nghiệp vụ.
+Even a message with a valid signature must be rejected if it contains duplicate keys, an unsupported schema, or a command exceeding business authority.
 
-## 7. Quản lý phiên bản mà không tạo đường vòng
+## 7. Managing versions without creating bypasses
 
-### 7.1. Thay đổi cấu trúc có thể là thay đổi quyền
+### 7.1. Structural changes can be authorization changes
 
-Ví dụ, phiên bản 1 yêu cầu một tham chiếu phê duyệt, còn phiên bản 2 bỏ trường đó vì “consumer tự biết”. Đây không chỉ là thay đổi tương thích dữ liệu; nó thay đổi cách chứng minh giao dịch được phép.
+For example, version 1 requires an approval reference, whereas version 2 drops that field because "the consumer already knows." That is not merely a data compatibility change; it changes how transaction authorization is proven.
 
-Các thay đổi cần xem xét cả về ý nghĩa gồm:
+Changes that must be reviewed semantically include:
 
-- Thêm hoặc bỏ trường phê duyệt, tenant, hạn mức hay phiên bản đối tượng.
-- Đổi đơn vị số tiền hoặc cách biểu diễn currency.
-- Cho phép giá trị mặc định khi trường bị thiếu.
-- Mở rộng enum hành động hoặc trạng thái.
-- Thay đổi phạm vi của một loại command.
-- Đổi cách tính dấu vân tay idempotency.
+- Adding or removing approval, tenant, limit, or object-version fields.
+- Changing monetary units or currency representations.
+- Allowing default values when a field is absent.
+- Expanding action or state enums.
+- Changing the scope of a command type.
+- Changing how idempotency fingerprints are computed.
 
-Một công cụ kiểm tra tương thích schema có thể hỗ trợ phát hiện khác biệt cấu trúc. Nó không tự chứng minh các bất biến nghiệp vụ còn được giữ.
+A schema compatibility tool can help detect structural differences. It does not by itself prove that business invariants are preserved.
 
-### 7.2. Từ chối fallback tùy tiện
+### 7.2. Reject arbitrary fallbacks
 
-Sai lầm điển hình:
+Typical mistake:
 
 ```text
 if schemaVersion is unknown:
     try to read it as version 1
 ```
 
-Consumer có thể bỏ qua một trường mới mang điều kiện quan trọng, chẳng hạn loại phê duyệt hoặc phạm vi đối tượng. Phiên bản chưa hỗ trợ cần được đưa tới một kết quả rõ ràng: từ chối, giữ chờ nâng cấp hoặc cách ly theo hợp đồng.
+The consumer might ignore a new field carrying an important condition, such as approval type or object scope. Unsupported versions must reach an explicit outcome: reject, hold awaiting upgrade, or quarantine per contract.
 
-Không thử nhiều schema cho tới khi có một schema dễ dãi chấp nhận. Chọn hợp đồng từ type, version và nguồn được phép, rồi kiểm tra đúng hợp đồng đó.
+Do not try multiple schemas until a permissive one accepts the message. Select the contract from the allowed type, version, and source, then validate against that exact contract.
 
-### 7.3. Chuyển đổi phiên bản phải tường minh
+### 7.3. Version transformations must be explicit
 
-Một adapter có kiểm soát có thể chuyển message cũ sang mô hình nội bộ, nhưng cần:
+A controlled adapter can translate an older message into the internal model, provided it:
 
-1. Xác minh message gốc và validate theo đúng phiên bản gốc.
-2. Dùng quy tắc chuyển đổi đã được phát hành, kiểm thử và ghi nhận phiên bản.
-3. Giữ tham chiếu tới nội dung gốc và kết quả xác minh.
-4. Không tự tạo phê duyệt, quyền hoặc dữ liệu tiền mà message gốc không có căn cứ cung cấp.
-5. Kiểm tra tiếp quyền và bất biến trên mô hình nội bộ.
+1. Verifies the original message and validates against the exact original version.
+2. Uses a published, tested, and versioned transformation rule.
+3. Preserves references to the original content and verification result.
+4. Never fabricates approvals, permissions, or monetary data that the original message had no basis to supply.
+5. Continues checking authorization and invariants on the internal model.
 
-Không gắn nhãn “chữ ký gốc hợp lệ” lên byte đã chuyển đổi như thể chúng là nội dung đã được ký. Bằng chứng chữ ký gắn với biểu diễn và ngữ cảnh gốc; lịch sử chuyển đổi là bằng chứng riêng.
+Do not label transformed bytes as "original signature valid" as if they were the signed content. Signature evidence is bound to the original representation and context; transformation history is separate evidence.
 
-### 7.4. Phát hành lệch phiên bản
+### 7.4. Version skew during rollout
 
-Nếu consumer mới từ chối trường dư theo hợp đồng, producer không nên tự thêm trường vào cùng phiên bản và hy vọng mọi consumer bỏ qua. Với command nhạy cảm, một phiên bản đóng giúp phát hiện thay đổi ý nghĩa ngoài dự kiến.
+If a new consumer rejects extra fields per contract, a producer must not add fields under the same version hoping every consumer ignores them. For sensitive commands, a closed version helps detect unintended semantic shifts.
 
-Có thể chọn chính sách mở cho metadata ít nhạy cảm, nhưng phải chỉ rõ metadata không được dùng để quyết định quyền, giá trị tiền hoặc hành động. Không có một chính sách trường dư duy nhất phù hợp cho mọi loại message.
+An open policy may be chosen for low-sensitivity metadata, but it must explicitly ensure metadata is never used for authorization, monetary values, or action selection. No single unknown-field policy fits every message type.
 
-## 8. Idempotency phải gắn với ý nghĩa đã được kiểm tra
+## 8. Idempotency must bind to verified meaning
 
-### 8.1. Hai lớp định danh
+### 8.1. Two layers of identification
 
-Một inbox có thể dùng khóa theo:
+An inbox may key by:
 
 ```text
 consumer identity
@@ -389,36 +389,36 @@ consumer identity
   + messageId
 ```
 
-Định danh producer ở đây lấy từ ngữ cảnh đã xác thực, không từ một chuỗi tự khai trong payload. Phạm vi khóa phải phù hợp với cách producer bảo đảm tính duy nhất.
+The producer identifier here comes from the authenticated context, not from a self-declared string in the payload. Key scope must match how the producer guarantees uniqueness.
 
-Lớp này chống nhận lại cùng message. Cùng một ý định nghiệp vụ vẫn có thể được phát bằng hai message ID khác nhau, nên cần thêm khóa hoặc định danh nghiệp vụ như `tenant + refundId + action` theo hợp đồng.
+This layer prevents reprocessing the same message. The same business intent can still be emitted under two different message IDs, so a business key or identifier such as `tenant + refundId + action` per contract is also needed.
 
-Không cho đổi message ID làm xuất hiện lần hoàn tiền mới cho cùng một khoản đã thực hiện.
+Do not allow changing a message ID to trigger a new refund for an already-executed payout.
 
-### 8.2. Cùng ID nhưng khác nội dung
+### 8.2. Same ID but different content
 
-Với message ID đã biết, cần kiểm tra ý nghĩa nội dung có khớp yêu cầu gốc không. Không lặng lẽ bỏ qua mọi message trùng ID, vì một producer lỗi hoặc bị lạm dụng có thể dùng lại ID cho số tiền khác.
+For a known message ID, verify whether the semantic content matches the original request. Do not silently ignore every duplicate ID, because a buggy or abused producer might reuse an ID for a different amount.
 
-Có thể lưu cả digest byte gốc để điều tra và dấu vân tay của ý định đã chuẩn hóa theo hợp đồng. Hai loại này có mục đích khác nhau:
+You can store both a raw-byte digest for investigation and a fingerprint of the contract-normalized intent. Both serve different purposes:
 
-- Digest byte cho biết biểu diễn có thay đổi không.
-- Dấu vân tay ý định giúp so sánh những trường quyết định nghiệp vụ và bảo mật theo quy tắc đã định.
+- The byte digest reveals whether the representation changed.
+- The intent fingerprint compares fields affecting business and security decisions per defined rules.
 
-Không tính dấu vân tay bằng cách bỏ tùy tiện trường mà consumer chưa hiểu. Các trường ảnh hưởng tenant, quyền, đối tượng, hành động, phiên bản, số tiền, loại tiền hoặc hiệu lực phải có chính sách rõ ràng.
+Never compute a fingerprint by arbitrarily ignoring fields the consumer does not understand. Fields affecting tenant, permissions, target object, action, version, amount, currency, or validity must have explicit policies.
 
-Nếu hợp đồng quy định một message ID nhận diện một envelope bất biến, việc đổi nội dung hoặc gia hạn command cần một message mới có liên kết với yêu cầu trước. Message mới vẫn không tạo quyền thực thi lại nghĩa vụ đã hoàn tất.
+If the contract states that a message ID identifies an immutable envelope, changing content or extending a command requires a new message linked to the prior request. The new message still does not grant authority to re-execute an already-completed obligation.
 
-### 8.3. Chuẩn hóa không được đổi ý định
+### 8.3. Normalization must not alter intent
 
-Ví dụ, consumer không nên tự biến `amountMinor = "00125000"` thành `"125000"` nếu phiên bản hợp đồng không cho phép dạng đầu. Cũng không tự đổi currency hoặc tenant để “sửa dữ liệu”.
+For example, the consumer should not silently turn `amountMinor = "00125000"` into `"125000"` if the contract version forbids the first form. Nor should it silently rewrite currency or tenant to "fix data."
 
-Bước chuẩn hóa dùng cho so sánh phải có quy tắc xác định, được phát hành cùng hợp đồng. Nó không phải cơ chế cứu mọi payload không hợp lệ.
+Any normalization step used for comparison must follow deterministic rules published alongside the contract. It is not a mechanism to rescue arbitrary invalid payloads.
 
-## 9. Đưa dữ liệu hợp lệ vào giao dịch nghiệp vụ
+## 9. Bringing validated data into the business transaction
 
-Schema validation thường không giữ khóa dữ liệu nghiệp vụ. Trạng thái refund hoặc số dư có thể thay đổi sau khi message được kiểm tra cấu trúc. Vì vậy, các điều kiện quyết định tạo hiệu ứng phải được kiểm tra trong ranh giới giao dịch hoặc cơ chế phối hợp phù hợp.
+Schema validation normally does not hold locks on business data. Refund state or balances can change after the message passes structural checks. Therefore, conditions governing side effects must be verified within the transaction boundary or an appropriate coordination mechanism.
 
-Giả mã dưới đây minh họa một consumer xử lý command:
+The pseudocode below illustrates a command-handling consumer:
 
 ```text
 consume(rawBytes, trustedTransportContext):
@@ -469,179 +469,179 @@ consume(rawBytes, trustedTransportContext):
   acknowledge according to the transport contract
 ```
 
-Đây là mô hình xử lý, không phải mã có thể chạy nguyên trạng. Việc nạp và khóa inbox, refund và số dư phải có thứ tự nhất quán cùng ràng buộc duy nhất hoặc cập nhật điều kiện để hai consumer không cùng cấp phép hiệu ứng.
+This is a processing model, not runnable code as-is. Loading and locking the inbox, refund, and balance must follow a consistent lock order alongside unique constraints or conditional updates so two consumers cannot both authorize the effect.
 
-Các nhánh xử lý cần kết thúc giao dịch rõ ràng khi triển khai. Một kết quả đã commit có thể được nhận lại mà không tạo hiệu ứng mới, nhưng không được dùng idempotency để cấp quyền đọc kết quả cho một chủ thể không còn được phép.
+All handling branches must conclude the transaction cleanly in implementation. A committed outcome may be acknowledged again without causing a new effect, but idempotency must never grant permission for an unauthorized principal to read results.
 
-### 9.1. Kiểm tra phiên bản sau khi nhận diện thao tác đã tồn tại
+### 9.1. Checking version after identifying an existing operation
 
-Một command được nhận lại sau khi thành công có thể mang `expectedRefundVersion = 7`, trong khi refund đã lên version 8. Không nên vì vậy tạo thao tác mới hoặc sửa trạng thái về version cũ.
+A command redelivered after success might carry `expectedRefundVersion = 7`, while the refund is now at version 8. Do not create a new operation or roll state back to an old version because of this.
 
-Consumer cần nhận diện thao tác gốc và ý định khớp để trả kết quả đã có theo hợp đồng. Với một ý định mới hoặc nội dung khác, version cũ có thể là xung đột cần từ chối.
+The consumer must recognize the original operation and matching intent to return the existing result per contract. For a new intent or altered content, a stale version may be a conflict to reject.
 
-Tương tự, một command đã hết hạn không được cấp phép mới. Việc ghi nhận rằng cùng thao tác đã hoàn tất từ trước là một hành vi khác, cần được hợp đồng quy định mà không làm sống lại quyền thực thi.
+Similarly, an expired command must not authorize a new execution. Recording that the same operation already completed earlier is a distinct behavior that must be governed by the contract without reviving execution authority.
 
-### 9.2. Outbox không chứng minh hiệu ứng ngoài chỉ xảy ra một lần
+### 9.2. An outbox does not prove an external effect happens once
 
-Inbox và outbox có thể giúp phối hợp việc nhận message với thay đổi trong DB. Dispatcher vẫn có thể gửi rồi dừng trước khi lưu phản hồi.
+An inbox and outbox can coordinate message ingestion with database changes. A dispatcher can still send an external call and crash before saving the response.
 
-Do đó, thao tác gửi ra nhà cung cấp cần định danh ổn định, chống trùng theo khả năng của nhà cung cấp và quy trình đối soát. Nếu không có những khả năng cần thiết, giữ trạng thái chưa rõ thay vì tuyên bố một giao dịch DB đã giải quyết tính duy nhất của hiệu ứng bên ngoài.
+Therefore, dispatching to an external provider needs a stable identifier, deduplication per the provider's capabilities, and a reconciliation workflow. Without the required capabilities, keep the outcome in an unknown state rather than claiming a local DB transaction solved uniqueness of external effects.
 
-Ack trước khi ghi nhận công việc bền vững có thể làm mất yêu cầu khi process dừng. Ngược lại, commit rồi chưa ack có thể gây giao lại; consumer phải tiếp nhận an toàn bằng cơ chế chống trùng.
+Acking before persisting work durably can lose requests if the process crashes. Conversely, committing before acking can cause redeliveries; the consumer must absorb them safely using deduplication.
 
-## 10. Phân loại lỗi để không biến message xấu thành vòng retry
+## 10. Classifying errors so bad messages do not loop in retries
 
-| Nhóm lỗi | Ví dụ | Cách xử lý theo hợp đồng |
+| Error category | Example | Handling per contract |
 |---|---|---|
-| Không giải mã an toàn | Quá lớn, quá sâu, key trùng | Từ chối hoặc cách ly; không thực thi nghiệp vụ |
-| Nguồn hoặc bảo vệ nội dung không hợp lệ | Producer không được phép, chữ ký sai | Không tạo hiệu ứng; ghi nhận có giới hạn và điều tra khi cần |
-| Sai schema đã biết | Thiếu trường, sai kiểu, trường dư | Phân loại lỗi hợp đồng; tránh retry vô hạn cùng byte |
-| Chưa hỗ trợ version | Producer mới đi trước consumer | Giữ chờ hoặc cách ly theo kế hoạch phát hành; không fallback |
-| Sai quan hệ hoặc bất biến | Refund khác tenant, số tiền vượt hạn mức | Từ chối nghiệp vụ hoặc đưa tới quy trình xử lý riêng |
-| Dữ liệu chưa sẵn sàng do thứ tự đến | Command tới trước một dữ kiện cần thiết | Chờ có giới hạn nếu hợp đồng cho phép; không bỏ điều kiện |
-| Lỗi hạ tầng tạm thời | Không truy cập được DB | Retry có kiểm soát với cùng ý định và định danh |
-| Chưa rõ hiệu ứng bên ngoài | Nhà cung cấp timeout | Đối soát, không gửi mới một cách mù quáng |
+| Cannot decode safely | Too large, too deep, duplicate keys | Reject or quarantine; do not execute business logic |
+| Invalid source or content protection | Unauthorized producer, bad signature | Cause no effect; record with bounds and investigate as needed |
+| Known schema violation | Missing field, wrong type, extra field | Classify contract error; avoid infinite retries of identical bytes |
+| Unsupported version | Newer producer ahead of consumer | Hold or quarantine per rollout plan; do not fall back |
+| Invalid relationship or invariant | Cross-tenant refund, amount over limit | Business rejection or route to dedicated handling workflow |
+| Data not ready due to arrival order | Command arrives before a required fact | Wait within bounds if contract allows; do not skip prerequisites |
+| Transient infrastructure failure | Database unreachable | Controlled retry preserving the same intent and identity |
+| Unknown external effect | Provider timeout | Reconcile; do not blindly send a new request |
 
-Không phải mọi lỗi trạng thái đều vĩnh viễn, và không phải mọi lỗi đều nên retry. Cần phân loại theo nguyên nhân, thời hạn command và quy tắc của từng luồng.
+Not every state error is permanent, and not every error should be retried. Classify by root cause, command deadline, and per-flow rules.
 
-### Dead-letter queue cũng là một ranh giới quyền
+### Dead-letter queues are also an authorization boundary
 
-Đưa message vào DLQ không làm nó trở thành dữ liệu an toàn. Người có quyền đọc hoặc phát lại DLQ có thể tiếp xúc dữ liệu nhạy cảm và tác động tới luồng nghiệp vụ.
+Moving a message into a DLQ does not make it safe data. Anyone authorized to read or replay from a DLQ can access sensitive data and influence business flows.
 
-Khi replay:
+When replaying:
 
-1. Giữ tham chiếu message gốc, nguyên nhân cách ly và người yêu cầu phát lại.
-2. Kiểm tra lại nguồn, hợp đồng, nội dung và điều kiện thực thi hiện hành theo chính sách replay.
-3. Giữ quan hệ idempotency với nghĩa vụ cũ.
-4. Không tự sửa tiền, tenant hoặc phê duyệt rồi phát như message gốc.
-5. Nếu cần sửa nội dung, tạo một yêu cầu mới được cấp phép, có liên kết lịch sử và bảo vệ nội dung tương ứng.
+1. Preserve references to the original message, quarantine reason, and replay requester.
+2. Re-verify source, contract, content, and current execution conditions under replay policy.
+3. Preserve idempotency linkage to the old obligation.
+4. Do not edit amount, tenant, or approvals and emit as if it were the original message.
+5. If content must change, create an authorized new request with historical linkage and appropriate content protection.
 
-Không gia hạn command đã hết hạn chỉ bằng cách thay `expiresAt`. Việc gia hạn quyền yêu cầu là một quyết định nghiệp vụ cần căn cứ, không phải thao tác sửa dữ liệu kỹ thuật.
+Never extend an expired command simply by editing `expiresAt`. Extending request authority is a business decision requiring valid grounds, not a technical data edit.
 
-Nếu không thể lưu lỗi hoặc trạng thái cách ly bền vững, hành vi ack hay retry phải được xác định rõ để không mất message hoặc làm hệ thống quay vòng không kiểm soát.
+If errors or quarantine state cannot be persisted durably, define ack vs. retry behavior explicitly so messages are neither silently dropped nor caught in an uncontrolled loop.
 
-## 11. Tình huống xuyên suốt: producer gửi command hoàn tiền
+## 11. End-to-end scenario: producer submits a refund command
 
-### 11.1. Dữ liệu gốc
+### 11.1. Baseline data
 
-`shop-a` có payment `PAY-41` và refund `RF-81`. Refund version 7 đã được phê duyệt hoàn 125.000 VND, còn đủ hạn mức. Producer được cấp quyền gửi loại command này cho `shop-a`.
+`shop-a` has payment `PAY-41` and refund `RF-81`. Refund version 7 is approved for 125,000 VND, with sufficient remaining limit. The producer is authorized to emit this command type for `shop-a`.
 
-Producer tạo message như ví dụ envelope và phát qua tuyến được cho phép. Consumer hỗ trợ đúng phiên bản 1.
+The producer builds a message matching the envelope example and publishes via an authorized route. The consumer supports exactly version 1.
 
-### 11.2. Trường hợp hợp lệ
+### 11.2. Valid case
 
-1. Consumer xác nhận nguồn và cơ chế bảo vệ nội dung theo thiết kế.
-2. Parser không thấy key trùng, dữ liệu nằm trong giới hạn.
-3. Type và version ánh xạ tới schema đã được phê duyệt; envelope và payload hợp lệ.
-4. Consumer kiểm tra thời gian, ràng buộc tenant, quan hệ `RF-81` với `PAY-41` và dữ liệu có thẩm quyền.
-5. Trong giao dịch, consumer kiểm tra version, trạng thái, phê duyệt và số tiền giữ chỗ.
-6. Inbox, thay đổi nghiệp vụ và outbox được ghi bền vững. Message được xác nhận xử lý theo hợp đồng.
-7. Nếu message được giao lại, nó liên kết với thao tác đã có; không tạo lần hoàn tiền thứ hai.
+1. The consumer verifies provenance and content protection per design.
+2. The parser finds no duplicate keys, and data is within limits.
+3. Type and version map to the approved schema; envelope and payload are valid.
+4. The consumer verifies timing, tenant binding, relationship of `RF-81` to `PAY-41`, and authoritative data.
+5. Within a transaction, the consumer checks version, state, approval, and reserved balance.
+6. Inbox, business changes, and outbox are durably persisted. The message is acknowledged per contract.
+7. If the message is redelivered, it links to the existing operation; no second refund is created.
 
-### 11.3. Các biến thể bị chặn ở những lớp khác nhau
+### 11.3. Variants blocked at different layers
 
-| Biến thể | Lớp phát hiện chính |
+| Variant | Primary detection layer |
 |---|---|
-| Thêm `payload.approved = true` | Schema của payload từ chối trường ngoài hợp đồng |
-| Đổi `amountMinor` thành số JSON | Schema từ chối kiểu khác hợp đồng |
-| Dùng `amountMinor = "-125000"` hoặc chuỗi có khoảng trắng | Schema và chuyển đổi kiểu miền từ chối |
-| Lặp `tenantId` hai lần | Parser nghiêm ngặt từ chối trước khi ánh xạ |
-| Gửi version 99 | Danh mục hợp đồng từ chối hoặc giữ chờ rõ ràng |
-| Producer không có quyền phát command này | Kiểm tra nguồn, tuyến và loại message |
-| Producer có quyền gửi nhưng chọn refund của tenant khác | Ràng buộc tenant, quyền theo đối tượng và dữ liệu có thẩm quyền |
-| Số tiền đúng kiểu nhưng tăng thành 250.000 | Kiểm tra phê duyệt, nội dung và hạn mức nghiệp vụ |
-| Dùng cùng message ID nhưng sửa nội dung | Kiểm tra ý định bất biến của message và idempotency |
-| Đổi message ID để yêu cầu lại refund đã thành công | Kiểm tra thao tác nghiệp vụ và trạng thái refund |
-| Payload hợp lệ nhưng header yêu cầu handler khác | Kiểm tra nhất quán type, nguồn và tuyến nhận |
+| Adding `payload.approved = true` | Payload schema rejects out-of-contract field |
+| Changing `amountMinor` to a JSON number | Schema rejects non-contract type |
+| Using `amountMinor = "-125000"` or string with whitespace | Schema and domain type conversion reject |
+| Repeating `tenantId` twice | Strict parser rejects before mapping |
+| Sending version 99 | Contract catalog explicitly rejects or holds |
+| Producer lacks permission for this command | Source, route, and message-type check |
+| Authorized producer picks another tenant's refund | Tenant binding, object authorization, and authoritative data |
+| Valid amount type, but increased to 250,000 | Approval, content, and business limit checks |
+| Same message ID with modified content | Message intent immutability and idempotency check |
+| Swapping message ID to re-request an already-succeeded refund | Business operation and refund state check |
+| Valid payload, but header requests another handler | Type, source, and route consistency check |
 
-Nếu chữ ký nội dung được áp dụng đúng, việc sửa trường đã được bảo vệ còn có thể bị chặn sớm ở bước xác minh. Tuy nhiên, một producer hợp lệ vẫn có thể phát nội dung sai về nghiệp vụ; vì thế các lớp sau vẫn cần thiết.
+When content signatures are properly applied, modifying protected fields can also be caught early at verification. Still, an authorized producer can emit business-invalid content, so downstream layers remain necessary.
 
-## 12. Phát hành hợp đồng và vận hành kiểm soát
+## 12. Contract releases and operational controls
 
-### 12.1. Những thứ cần được quản lý cùng nhau
+### 12.1. Things that must be managed together
 
-Một bản phát hành liên quan đến schema nên xác định:
+A schema-related release should specify:
 
-- Artifact schema, định danh, phiên bản và nguồn tin cậy.
-- Producer nào được phát loại message đó, tới consumer hoặc tuyến nào.
-- Cấu hình parser và validator có ảnh hưởng cách diễn giải.
-- Kiểu dữ liệu đích và quy tắc ánh xạ, chuẩn hóa.
-- Quy tắc tương thích, adapter và cách xử lý version chưa hỗ trợ.
-- Các bất biến, dấu vân tay ý định và chính sách thời gian.
-- Kế hoạch đưa vào sử dụng, quay lại phiên bản trước và xử lý message tồn đọng.
+- Schema artifact, identifier, version, and trusted source.
+- Which producers may emit that message type, to which consumers or routes.
+- Parser and validator configurations affecting interpretation.
+- Target data types and mapping/normalization rules.
+- Compatibility rules, adapters, and handling of unsupported versions.
+- Invariants, intent fingerprints, and timing policies.
+- Rollout, rollback, and backlog-handling plans.
 
-Đổi schema mà không đổi adapter hoặc kiểu dữ liệu đích tương ứng có thể tạo khác biệt dù mỗi thành phần riêng lẻ đều có vẻ hợp lệ.
+Changing a schema without updating the corresponding adapter or target data types can create discrepancies even when every component appears individually valid.
 
-### 12.2. Quan sát lỗi mà không rò dữ liệu
+### 12.2. Observing errors without leaking data
 
-Có thể ghi nhận mã lỗi, trường vi phạm theo đường dẫn, type, version, nguồn đã xác thực, tenant trong phạm vi được phép và định danh tham chiếu.
+You can record error codes, violating field paths, type, version, verified source, tenant within permitted scope, and reference identifiers.
 
-Không trả hoặc log nguyên payload nhạy cảm chỉ để giải thích validation. Đường dẫn trường và mã lỗi thường đủ cho vận hành, còn dữ liệu gốc được lưu ở nơi có quyền truy cập phù hợp nếu cần điều tra.
+Do not return or log full sensitive payloads just to explain validation failures. Field paths and error codes usually suffice for operations, while raw data is stored in appropriately access-controlled storage if investigation is needed.
 
-Một số chỉ số hữu ích:
+Useful metrics:
 
-- Tỷ lệ sai schema theo producer, type và version.
-- Số message chưa hỗ trợ version và tuổi của tập đang chờ.
-- Số lần gặp key trùng, ép kiểu không hợp lệ hoặc trường ngoài hợp đồng.
-- Số xung đột message ID hoặc ý định nghiệp vụ.
-- Số lỗi ràng buộc tenant, quyền và phê duyệt sau khi schema đã hợp lệ.
-- Số message replay từ DLQ và kết quả của chúng.
+- Schema error rate by producer, type, and version.
+- Count of unsupported-version messages and age of the pending set.
+- Count of duplicate keys, invalid type coercions, or out-of-contract fields.
+- Count of message ID or business-intent conflicts.
+- Count of tenant, authorization, and approval failures after schema validation passed.
+- Count of DLQ replays and their outcomes.
 
-Lỗi schema tăng đột ngột sau triển khai là tín hiệu cần đối chiếu hợp đồng. Không bật chế độ bỏ qua validation chỉ để lượng lỗi giảm.
+A sudden spike in schema errors after deployment is a signal to reconcile contracts. Never turn on a validation-bypass mode merely to make error metrics drop.
 
-## 13. Ma trận kiểm thử tình huống tấn công logic
+## 13. Logic-attack test matrix
 
-Các tình huống dưới đây là đề xuất kiểm thử cho hệ thống áp dụng thiết kế, không phải báo cáo kiểm thử đã chạy trong bài học.
+The scenarios below are proposed tests for systems applying this design, not a report of tests executed within this lesson.
 
-| Tình huống | Kết quả cần kiểm chứng |
+| Scenario | Outcome to verify |
 |---|---|
-| Thiếu trường bắt buộc hoặc gửi `null` | Không tự tạo mặc định làm tăng quyền |
-| Tiền là số thực, ký hiệu mũ, chuỗi âm hoặc quá dài | Từ chối theo biểu diễn và giới hạn đã chọn |
-| Key trùng ở envelope hoặc object lồng | Parser phát hiện trước khi dữ liệu bị mất trong map |
-| Trường dư ở root và payload | Áp dụng đúng chính sách của từng object, không mass assignment |
-| Tên trường khác hoa thường hoặc có ký tự nhìn giống | Không tự gộp thành trường chuẩn ngoài hợp đồng |
-| Ngày có hình dạng đúng nhưng không tồn tại | Parser thời gian nghiêm ngặt từ chối |
-| `expiresAt` trước `issuedAt` hoặc vượt thời hạn cho phép | Phát hiện ràng buộc liên trường |
-| Chữ ký hợp lệ nhưng schema sai | Không tạo hiệu ứng chỉ vì đã xác minh chữ ký |
-| Schema hợp lệ nhưng producer sai quyền | Từ chối tại ranh giới nguồn và quyền |
-| Header và body khác tenant hoặc type | Không chọn giá trị thuận tiện cho từng bước xử lý |
-| Thông điệp chỉ định URL schema hoặc tên lớp tùy ý | Không tải tài nguyên hoặc nạp mã ngoài danh mục được phép |
-| Version chưa hỗ trợ | Không tự đọc như phiên bản cũ hoặc thử schema dễ dãi |
-| Adapter chuyển đổi làm mất điều kiện phê duyệt | Kiểm thử hợp đồng phát hiện thay đổi ý nghĩa |
-| Cùng ID, khác tiền hoặc đối tượng | Phát hiện xung đột, không lặng lẽ bỏ qua hoặc thực thi mới |
-| Hai ID khác nhau cho cùng refund | Chỉ một ý định được cấp phép thực thi theo bất biến |
-| Consumer dừng sau commit nhưng trước ack | Message giao lại không tạo hiệu ứng mới |
-| Consumer dừng trước commit | Không có inbox thành công che mất công việc chưa được ghi |
-| Message đến trước dữ kiện phê duyệt | Chờ hoặc từ chối theo hợp đồng; không bỏ điều kiện |
-| Replay DLQ sau khi command hết hạn | Không tự gia hạn hoặc tạo quyền thực thi mới |
-| Payload nén lớn hoặc lồng rất sâu | Dừng trong giới hạn tài nguyên trước khi gây quá tải |
+| Missing required field or `null` sent | No privilege-escalating defaults created |
+| Amount is float, exponential notation, negative string, or too long | Rejected per chosen representation and bounds |
+| Duplicate key in envelope or nested object | Parser detects before data is lost in a map |
+| Extra field at root and payload | Exact per-object policy enforced; no mass assignment |
+| Field name differs in casing or uses look-alike characters | Not silently merged into canonical field outside contract |
+| Syntactically valid date that does not exist | Strict timestamp parser rejects |
+| `expiresAt` before `issuedAt` or exceeding allowed lifetime | Cross-field constraints detect |
+| Valid signature but invalid schema | No effect merely because signature verified |
+| Valid schema but unauthorized producer | Rejected at source and authorization boundary |
+| Header and body have different tenant or type | Does not pick whichever value is convenient at each step |
+| Message specifies arbitrary schema URL or class name | Does not load external resources or classes outside allowlist |
+| Unsupported version | Does not read as old version or try permissive schemas |
+| Conversion adapter drops approval condition | Contract tests detect semantic change |
+| Same ID, different amount or target object | Conflict detected; not silently ignored or re-executed |
+| Two different IDs for same refund | At most one intent authorized to execute per invariant |
+| Consumer stops after commit before ack | Redelivered message causes no new effect |
+| Consumer stops before commit | No completed inbox entry hides uncommitted work |
+| Message arrives before approval fact | Waits or rejects per contract; does not skip condition |
+| DLQ replay after command expiration | Does not auto-extend or grant new execution rights |
+| Large compressed payload or deeply nested structure | Halts within resource limits before overload |
 
-Nên dùng cùng tập payload để kiểm tra các producer, consumer và adapter liên quan. Nếu hai thành phần chấp nhận khác nhau đối với cùng key trùng, số lớn hoặc trường dư, đó là dấu hiệu hợp đồng và cấu hình chưa thống nhất.
+Use the same payload suite to test producers, consumers, and adapters together. If two components behave differently on the same duplicate key, large number, or extra field, their contracts and configurations are misaligned.
 
-Với tình huống cạnh tranh, cho hai consumer cùng nhận một ý định rồi điều khiển chúng tiến tới điểm ghi inbox và cấp phép hiệu ứng. Kiểm tra số thao tác, số reservation và số hiệu ứng, thay vì chỉ kiểm tra cả hai handler có trả về thành công hay không.
+For race conditions, have two consumers receive the same intent and drive them up to the inbox-claim and effect-authorization points. Verify the count of operations, reservations, and effects rather than merely checking whether both handlers returned success.
 
-## 14. Các thiết kế thường làm mất tính toàn vẹn
+## 14. Designs that commonly break integrity
 
-- **Chỉ kiểm tra JSON parse được:** bỏ qua kiểu, phiên bản, trường dư và quyền nghiệp vụ.
-- **Tin schema do message gửi kèm:** để đầu vào tự định nghĩa điều kiện mà nó cần vượt qua.
-- **Tự tải schema hoặc kiểu thực thi từ URL, đường dẫn hay tên lớp trong payload:** mở rộng ranh giới tin cậy ngoài ý định.
-- **Tự ép kiểu và điền mặc định nhạy cảm:** biến dữ liệu thiếu hoặc sai thành quyền hoặc hành động được phép.
-- **Chỉ khóa trường dư ở envelope:** payload lồng vẫn có thể mang thuộc tính ngoài hợp đồng.
-- **Tin chữ ký thay cho phê duyệt:** một nguồn hợp lệ vẫn có thể yêu cầu thao tác trái quy tắc.
-- **Đổi phiên bản nhưng giữ nguyên nhãn ý nghĩa:** consumer có thể thực hiện hợp đồng cũ trên dữ liệu mới.
-- **Bỏ qua mọi message trùng ID:** che mất xung đột nội dung và sai sót của producer.
-- **Tạo ID mới khi replay để tránh lỗi chống trùng:** làm mất liên kết với nghĩa vụ gốc.
-- **Ack trước khi có quyết định hoặc công việc bền vững:** có thể mất message khi tiến trình dừng.
-- **Tắt validation khi producer phát lỗi hàng loạt:** biến một lỗi tương thích thành đường chấp nhận dữ liệu không kiểm soát.
+- **Checking only that JSON parses:** ignores types, versions, extra fields, and business authority.
+- **Trusting schemas bundled in the message:** lets untrusted input define the rules it must pass.
+- **Loading schemas or execution types from URLs, paths, or class names in the payload:** expands the trust boundary beyond intent.
+- **Implicit coercion and sensitive defaults:** turns missing or bad data into granted permissions or allowed actions.
+- **Locking extra fields only at the envelope:** nested payloads can still carry out-of-contract properties.
+- **Trusting signatures in place of approvals:** a valid source can still request an unauthorized operation.
+- **Changing versions while keeping the same semantic label:** consumers may apply old contracts to new data.
+- **Ignoring every duplicate-ID message:** hides content conflicts and producer bugs.
+- **Minting new IDs on replay to bypass deduplication errors:** breaks linkage to the original obligation.
+- **Acking before durable decisions or work:** risks losing messages on process crashes.
+- **Disabling validation when producers emit bulk errors:** turns a compatibility bug into an uncontrolled data-ingestion path.
 
-## 15. Câu hỏi tự đánh giá
+## 15. Self-assessment questions
 
-1. Consumer có biết chính xác schema nào được phép cho từng nguồn, type và version không?
-2. Key trùng, trường dư, `null`, số lớn và ép kiểu được xử lý thống nhất ở đâu?
-3. Tenant, số tiền và phê duyệt lấy từ dữ liệu có thẩm quyền nào trước khi tạo hiệu ứng?
-4. Nếu một message có chữ ký hợp lệ nhưng yêu cầu vượt hạn mức, lớp nào chặn nó?
-5. Khi nâng phiên bản, điều gì bảo đảm ý nghĩa quyền và dấu vân tay idempotency không bị thay đổi ngầm?
-6. Replay hoặc hai message ID khác nhau có thể làm cùng refund được thực thi hai lần không?
-7. Nếu consumer dừng giữa commit và ack, hệ thống có tiếp tục an toàn mà không mất hoặc lặp hiệu ứng không?
+1. Does the consumer know the exact schema permitted for each source, type, and version?
+2. Where are duplicate keys, extra fields, `null`, large numbers, and type coercions handled uniformly?
+3. From which authoritative data are tenant, amount, and approvals fetched before causing an effect?
+4. If a message has a valid signature yet requests an over-limit amount, which layer blocks it?
+5. During a version upgrade, what guarantees authorization semantics and idempotency fingerprints are not silently altered?
+6. Could replay or two different message IDs cause the same refund to execute twice?
+7. If the consumer stops between commit and ack, does the system recover safely without losing or duplicating the effect?
 
-Một hợp đồng message được bảo vệ tốt cần giữ được cùng ý nghĩa từ byte đầu vào tới quyết định nghiệp vụ. Schema giúp đóng ranh giới cấu trúc; nguồn tin cậy, quyền theo đối tượng, giao dịch và idempotency giữ cho cấu trúc hợp lệ không trở thành một lệnh sai được thực thi thành công.
+A well-protected message contract must preserve the exact same meaning from input bytes to business decision. Schemas close the structural boundary; trusted provenance, object-level authorization, transactions, and idempotency keep valid structures from turning invalid commands into successful executions.

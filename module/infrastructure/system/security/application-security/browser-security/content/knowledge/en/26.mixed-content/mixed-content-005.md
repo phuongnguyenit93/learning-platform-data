@@ -1,127 +1,127 @@
-# HTTP script: vì sao trình duyệt chặn script không an toàn trên trang HTTPS
+# HTTP script: why browsers block insecure scripts on HTTPS pages
 
-Một trang HTTPS được bảo vệ bằng TLS khi trình duyệt trao đổi dữ liệu với máy chủ. Nếu trang đó tải JavaScript từ một URL HTTP, nội dung script có thể bị thay đổi trên đường truyền bởi bên trung gian. Khi script được thực thi, nó chạy trong ngữ cảnh của trang nhúng và có thể đọc dữ liệu, gửi request hoặc thay đổi giao diện theo quyền của trang đó.
+An HTTPS page is protected by TLS when the browser exchanges data with the server. If that page loads JavaScript from an HTTP URL, the script content can be modified in transit by an intermediary. When the script executes, it runs in the context of the embedding page and can read data, send requests, or modify the UI with the privileges of that page.
 
-Đây là một dạng mixed content (nội dung hỗn hợp). Trình duyệt hiện đại xem script tải qua HTTP là nội dung chủ động có khả năng thay đổi hành vi trang, nên sẽ chặn request này khi trang cha được tải qua HTTPS. Cấu hình CORS, SRI hoặc thuộc tính crossorigin không biến một URL HTTP thành kết nối an toàn.
+This is a form of mixed content. Modern browsers treat scripts loaded over HTTP as active content capable of altering page behavior, so they block this request when the parent page is loaded over HTTPS. Configuring CORS, SRI, or the `crossorigin` attribute does not turn an HTTP URL into a secure connection.
 
-Bài học này tập trung vào script HTTP được tham chiếu từ trang HTTPS, các đường tải script thường gặp, cách trình duyệt xử lý redirect và cách sửa lỗi trong ứng dụng thực tế.
+This lesson focuses on HTTP scripts referenced from HTTPS pages, common script loading paths, how browsers handle redirects, and how to fix the issue in real-world applications.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích mixed content và vì sao HTTP script bị chặn trên trang HTTPS.
-- Phân biệt blockable mixed content với upgradable mixed content.
-- Nhận diện script HTTP trong HTML, JavaScript, module, worker và thư viện bên thứ ba.
-- Hiểu cách redirect có thể biến một URL HTTPS ban đầu thành request HTTP không an toàn.
-- Phân biệt vai trò của HTTPS, CSP, CORS, SRI và HSTS.
-- Dùng upgrade-insecure-requests trong giai đoạn chuyển đổi.
-- Sửa nguồn tải script và xác minh kết quả bằng DevTools.
-- Thiết kế quy trình kiểm tra để ngăn URL HTTP quay trở lại trong bản build.
+- Explain mixed content and why HTTP scripts are blocked on HTTPS pages.
+- Distinguish blockable mixed content from upgradable mixed content.
+- Identify HTTP scripts in HTML, JavaScript, modules, workers, and third-party libraries.
+- Understand how redirects can turn an initially HTTPS URL into an insecure HTTP request.
+- Distinguish the roles of HTTPS, CSP, CORS, SRI, and HSTS.
+- Use `upgrade-insecure-requests` during migration.
+- Fix script loading sources and verify results using DevTools.
+- Design a verification process to prevent HTTP URLs from returning in builds.
 
-## 1. Mixed content là gì?
+## 1. What is mixed content?
 
-Mixed content xảy ra khi một tài liệu được tải qua một kết nối an toàn, thường là HTTPS, nhưng tài liệu đó yêu cầu một tài nguyên qua kết nối không an toàn như HTTP.
+Mixed content occurs when a document is loaded over a secure connection, typically HTTPS, yet requests a resource over an insecure connection such as HTTP.
 
-Ví dụ, người dùng mở:
+For example, a user opens:
 
 ~~~text
 https://shop.example.test
 ~~~
 
-Nhưng trang lại chứa:
+Yet the page contains:
 
 ~~~html
 <script src="http://cdn.example.test/app.js"></script>
 ~~~
 
-Tài liệu chính được bảo vệ bằng TLS, còn JavaScript được yêu cầu qua HTTP. Kẻ tấn công có khả năng can thiệp vào mạng có thể thay đổi nội dung app.js trước khi trình duyệt nhận được. Nếu script bị sửa được thực thi, nó có thể chạy với quyền của trang shop.example.test.
+The main document is protected by TLS, while the JavaScript is requested over HTTP. An attacker capable of intercepting network traffic can alter the contents of `app.js` before the browser receives it. If the modified script executes, it can run with the privileges of the `shop.example.test` page.
 
-### 1.1 Vì sao script có rủi ro cao?
+### 1.1 Why are scripts high risk?
 
-Script không chỉ là dữ liệu hiển thị. JavaScript được tải vào trang có thể:
+Scripts are not merely display data. JavaScript loaded into a page can:
 
-- Đọc hoặc sửa DOM mà script được phép truy cập.
-- Đọc dữ liệu trong bộ nhớ JavaScript của ứng dụng.
-- Gửi request đến máy chủ và thực hiện các thao tác mà người dùng hiện tại được phép.
-- Thay đổi form, nút bấm hoặc nội dung hiển thị.
-- Đọc dữ liệu không được bảo vệ khỏi JavaScript, kể cả khi dữ liệu đó đến từ một API hợp lệ.
-- Cài listener để quan sát tương tác của người dùng.
+- Read or modify any DOM accessible to scripts.
+- Read data in the application's JavaScript memory.
+- Send requests to the server and perform actions permitted for the current user.
+- Alter forms, buttons, or displayed content.
+- Read data not protected from JavaScript, even when that data originates from a legitimate API.
+- Attach listeners to observe user interactions.
 
-Một script bên thứ ba được nhúng trực tiếp thường chạy trong môi trường của trang nhúng. Same-Origin Policy không cô lập mã script chỉ vì file JavaScript được tải từ một hostname khác. Vì vậy, nguồn tải script và độ tin cậy của nhà cung cấp đều quan trọng.
+A directly embedded third-party script typically runs in the embedding page's environment. The Same-Origin Policy does not isolate script code simply because the JavaScript file was loaded from a different hostname. Therefore, both the script's loading source and the trustworthiness of the provider matter.
 
-### 1.2 HTTP và HTTPS khác nhau ở lớp truyền tải
+### 1.2 HTTP and HTTPS differ at the transport layer
 
-HTTP gửi request và response mà không mã hóa, không xác thực máy chủ bằng TLS và không bảo đảm tính toàn vẹn dữ liệu trên đường truyền.
+HTTP sends requests and responses without encryption, without authenticating the server via TLS, and without ensuring data integrity in transit.
 
-HTTPS sử dụng TLS để bảo vệ kết nối giữa trình duyệt và máy chủ. Trình duyệt xác minh chứng thư theo chuỗi tin cậy và tên máy chủ, sau đó mã hóa dữ liệu truyền đi.
+HTTPS uses TLS to protect the connection between the browser and the server. The browser verifies the certificate against a trust chain and hostname, then encrypts transmitted data.
 
-TLS không chứng minh mã JavaScript của nhà cung cấp là an toàn về mặt nghiệp vụ. Nó bảo vệ đường truyền và xác thực endpoint theo chứng thư; ứng dụng vẫn phải quyết định có tin cậy nhà cung cấp script hay không.
+TLS does not prove that a vendor's JavaScript code is benign from a business logic standpoint. It protects the transport channel and authenticates the endpoint by certificate; the application must still decide whether to trust the script provider.
 
-## 2. Vì sao HTTP script bị chặn?
+## 2. Why are HTTP scripts blocked?
 
-Trình duyệt phân loại một số tài nguyên được tải từ trang HTTPS theo mức độ ảnh hưởng đến bảo mật.
+Browsers classify certain resources loaded from an HTTPS page by their potential security impact.
 
-Script là nội dung có thể thực thi và thay đổi hành vi của trang. Do đó, request script qua HTTP được xem là blockable mixed content (nội dung hỗn hợp phải chặn).
+Scripts are executable content capable of changing page behavior. Consequently, requesting a script over HTTP is treated as blockable mixed content.
 
-Ví dụ:
+Example:
 
 ~~~html
-<!-- Trang cha được tải bằng HTTPS -->
+<!-- Parent page is loaded over HTTPS -->
 <script src="http://static.example.test/app.js"></script>
 ~~~
 
-Trình duyệt chặn request này trước khi JavaScript HTTP được thực thi. Người dùng thường thấy lỗi Mixed Content trong Console và request có trạng thái blocked trong Network.
+The browser blocks this request before the HTTP JavaScript is executed. Users typically see a Mixed Content error in the Console and the request marked as blocked in Network.
 
-Việc trang chính vẫn hiển thị không có nghĩa mọi tài nguyên đã tải thành công. CSS, ảnh hoặc nội dung tĩnh có thể hiển thị trong khi script quan trọng bị chặn, làm ứng dụng thiếu chức năng hoặc không khởi tạo được.
+The fact that the main page still renders does not mean all resources loaded successfully. CSS, images, or static content may display while a critical script is blocked, leaving the application missing functionality or failing to initialize.
 
-### 2.1 Blockable và upgradable mixed content
+### 2.1 Blockable and upgradable mixed content
 
-Các tài nguyên hỗn hợp được chia thành hai nhóm khái quát:
+Mixed resources are broadly divided into two general groups:
 
-| Nhóm | Hành vi | Ví dụ thường gặp |
+| Group | Behavior | Common examples |
 |---|---|---|
-| Blockable mixed content | Trình duyệt chặn request không an toàn | Script, stylesheet, iframe, fetch/XHR, worker và nhiều loại nội dung có thể thực thi |
-| Upgradable mixed content | Trình duyệt có thể tự nâng URL HTTP thành HTTPS trước khi tải | Một số tài nguyên ảnh, audio và video |
+| Blockable mixed content | Browser blocks the insecure request | Scripts, stylesheets, iframes, fetch/XHR, workers, and many executable content types |
+| Upgradable mixed content | Browser may auto-upgrade HTTP URLs to HTTPS before loading | Certain image, audio, and video resources |
 
-Danh sách và chi tiết triển khai có thể thay đổi theo tiêu chuẩn và trình duyệt. Điểm cần nhớ cho bài học này là script thuộc nhóm blockable. Trình duyệt không nên tự động cho chạy một script HTTP chỉ vì tài nguyên đó có vẻ vô hại.
+Exact lists and implementation details may change by standard and browser. The key point for this lesson is that scripts belong to the blockable group. Browsers should not automatically allow an HTTP script to run merely because the resource looks harmless.
 
-### 2.2 Không phải cứ trang có HTTP URL là mixed content
+### 2.2 Not every page with an HTTP URL is mixed content
 
-Cần xét ngữ cảnh tải:
+Consider the loading context:
 
-- Trang HTTP tải script HTTP: không phải mixed content vì tài liệu cha cũng không được tải bằng HTTPS. Trang vẫn không an toàn.
-- Trang HTTPS tải script HTTP: mixed content và script bị chặn.
-- Trang HTTPS tải script HTTPS: không phải mixed content; vẫn cần kiểm tra nguồn script và CSP.
-- Trang HTTPS tải tài nguyên từ http://localhost hoặc loopback: một số địa chỉ loopback được trình duyệt xem là potentially trustworthy cho mục đích secure context. Đây là ngoại lệ phục vụ phát triển cục bộ, không phải lý do để dùng HTTP cho máy chủ triển khai.
+- HTTP page loads HTTP script: not mixed content because the parent document was not loaded over HTTPS either. The page is still insecure.
+- HTTPS page loads HTTP script: mixed content, and the script is blocked.
+- HTTPS page loads HTTPS script: not mixed content; still verify the script source and CSP.
+- HTTPS page loads resources from `http://localhost` or loopback: certain loopback addresses are treated by browsers as potentially trustworthy for secure-context purposes. This is an exception for local development, not a reason to use HTTP for deployed servers.
 
-Đừng dùng một địa chỉ IP nội bộ bất kỳ và giả định nó được hưởng ngoại lệ localhost. Hãy kiểm thử đúng hostname và trình duyệt mà ứng dụng hỗ trợ.
+Do not pick an arbitrary internal IP address and assume it receives the localhost exception. Test on the exact hostnames and browsers your application supports.
 
-## 3. Những cách script HTTP đi vào trang
+## 3. How HTTP scripts enter a page
 
-URL HTTP không nhất thiết xuất hiện trực tiếp trong file HTML. Nó có thể đến từ cấu hình, mã JavaScript, package hoặc script bên thứ ba.
+An HTTP URL does not necessarily appear directly in an HTML file. It can come from configuration, JavaScript code, packages, or third-party scripts.
 
-### 3.1 Script tag trong HTML
+### 3.1 Script tags in HTML
 
-Đây là trường hợp dễ nhận biết:
+This is the easiest case to spot:
 
 ~~~html
 <script src="http://cdn.example.test/library.js"></script>
 ~~~
 
-Khi trang được phục vụ qua HTTPS, trình duyệt chặn script này.
+When the page is served over HTTPS, the browser blocks this script.
 
-Sửa URL sang HTTPS sau khi xác minh máy chủ hỗ trợ TLS:
+Fix the URL to HTTPS after verifying the server supports TLS:
 
 ~~~html
 <script src="https://cdn.example.test/library.js"></script>
 ~~~
 
-Không chỉ thay chuỗi URL cho hết lỗi. Hãy kiểm tra hostname, chứng thư, redirect và nội dung thực tế của tài nguyên.
+Do not just swap the URL string to make the error disappear. Check the hostname, certificate, redirects, and actual resource content.
 
-### 3.2 Script được tạo bằng JavaScript
+### 3.2 Scripts created via JavaScript
 
-Ứng dụng có thể tạo phần tử script sau khi người dùng mở một tính năng:
+An application may create a script element after the user opens a feature:
 
 ~~~js
 const script = document.createElement("script");
@@ -129,58 +129,58 @@ script.src = "http://cdn.example.test/chart.js";
 document.head.append(script);
 ~~~
 
-Đường tải này vẫn chịu quy tắc mixed content. Việc tạo phần tử bằng JavaScript không né được kiểm tra của trình duyệt.
+This loading path is still subject to mixed content rules. Creating the element via JavaScript does not bypass browser checks.
 
-Hãy tìm cả các vị trí gán src động:
+Also search for places where `src` is assigned dynamically:
 
 ~~~js
 script.src = config.libraryUrl;
 script.setAttribute("src", config.libraryUrl);
 ~~~
 
-Nếu config.libraryUrl đến từ API, CMS, remote config hoặc biến môi trường, cần kiểm tra nguồn dữ liệu đó thay vì chỉ tìm chuỗi http:// trong HTML.
+If `config.libraryUrl` comes from an API, CMS, remote config, or environment variable, inspect that data source rather than only searching for `http://` strings in HTML.
 
-### 3.3 JavaScript module và dynamic import
+### 3.3 JavaScript modules and dynamic imports
 
-Module script có thể được khai báo trong HTML:
+Module scripts can be declared in HTML:
 
 ~~~html
 <script type="module" src="http://cdn.example.test/main.js"></script>
 ~~~
 
-Hoặc được tải động:
+Or loaded dynamically:
 
 ~~~js
 const module = await import("http://cdn.example.test/feature.js");
 ~~~
 
-Các request module vẫn phải tuân theo chính sách mixed content. Module script cũng có quy tắc CORS riêng khi tải cross-origin; CORS không làm request HTTP trở nên an toàn.
+Module requests must still comply with mixed content policy. Module scripts also have dedicated CORS rules when loaded cross-origin; CORS does not make an HTTP request secure.
 
-Hãy chuyển module sang HTTPS và cấu hình CORS trên máy chủ nếu module cross-origin cần được phép tải theo chế độ CORS.
+Migrate modules to HTTPS and configure CORS on the server if cross-origin modules need to be permitted under CORS mode.
 
-### 3.4 Worker và importScripts
+### 3.4 Workers and importScripts
 
-Worker chạy trong một môi trường JavaScript riêng, nhưng script khởi tạo worker vẫn phải được tải an toàn và tuân theo các ràng buộc origin của Worker API.
+Workers run in a separate JavaScript environment, yet the script initializing the worker must still be loaded securely and adhere to the Worker API's origin constraints.
 
-Ví dụ không phù hợp:
+Improper example:
 
 ~~~js
 const worker = new Worker("http://app.example.test/workers/search.js");
 ~~~
 
-Trang HTTPS không thể dùng URL HTTP này để khởi tạo worker an toàn. Hãy phục vụ worker qua HTTPS cùng origin theo yêu cầu của API:
+An HTTPS page cannot use this HTTP URL to initialize a worker securely. Serve the worker over same-origin HTTPS as required by the API:
 
 ~~~js
 const worker = new Worker("/workers/search.js");
 ~~~
 
-Trong classic worker, importScripts() cũng có thể tải thêm script. Các URL phụ thuộc trong worker phải được kiểm tra để không tạo ra request không an toàn hoặc vượt ngoài chính sách của ứng dụng.
+In classic workers, `importScripts()` can also load additional scripts. Dependent URLs inside workers must be audited so they do not issue insecure requests or exceed application policy.
 
-Service Worker yêu cầu secure context. Trên website triển khai, đăng ký Service Worker qua HTTPS; ngoại lệ localhost chỉ dành cho phát triển cục bộ theo quy tắc secure context của trình duyệt.
+Service Workers require a secure context. On deployed websites, register Service Workers over HTTPS; the localhost exception is only for local development under browser secure-context rules.
 
-### 3.5 Script bên thứ ba, tag manager và widget
+### 3.5 Third-party scripts, tag managers, and widgets
 
-Một script bên thứ ba có thể chèn thêm script khác. Ví dụ:
+A third-party script can inject additional scripts. Example:
 
 ~~~js
 const loader = document.createElement("script");
@@ -188,123 +188,123 @@ loader.src = "http://legacy-vendor.example.test/widget.js";
 document.head.append(loader);
 ~~~
 
-Nếu script ban đầu được tải qua HTTPS nhưng sau đó tạo URL HTTP, request thứ hai vẫn là mixed content và bị chặn.
+If the initial script is loaded over HTTPS but subsequently constructs an HTTP URL, the second request is still mixed content and gets blocked.
 
-Các nguồn cần rà soát:
+Sources to audit:
 
-- Tag manager và analytics.
-- SDK thanh toán hoặc đăng nhập.
-- Widget chat và hỗ trợ khách hàng.
-- Thư viện biểu đồ, trình soạn thảo và trình xem tài liệu.
-- Script quảng cáo hoặc đo lường.
-- Remote configuration và CMS có lưu URL script.
+- Tag managers and analytics.
+- Payment or login SDKs.
+- Chat and customer support widgets.
+- Charting, editor, and document-viewer libraries.
+- Advertising or measurement scripts.
+- Remote configuration and CMS systems storing script URLs.
 
-Một script được tải từ HTTPS vẫn có thể là nguồn đưa URL HTTP vào trang. Hãy kiểm tra toàn bộ chuỗi tải, không chỉ thẻ script đầu tiên.
+A script loaded over HTTPS can still be the source introducing HTTP URLs into the page. Inspect the entire loading chain, not just the first script tag.
 
-## 4. Redirect HTTPS sang HTTP vẫn có thể bị chặn
+## 4. HTTPS-to-HTTP redirects can still be blocked
 
-Một lỗi khó tìm là URL trong mã có scheme HTTPS nhưng máy chủ redirect sang HTTP.
+A subtle bug occurs when a URL in code has the HTTPS scheme, yet the server redirects to HTTP.
 
 ~~~text
-Trang HTTPS
+HTTPS page
     |
     | GET https://cdn.example.test/app.js
     v
-Máy chủ CDN
+CDN server
     |
     | 302 Location: http://legacy.example.test/app.js
     v
-Đích HTTP
+HTTP target
     |
-    X Trình duyệt chặn mixed content
+    X Browser blocks mixed content
 ~~~
 
-URL ban đầu có HTTPS không đảm bảo response cuối cùng vẫn dùng HTTPS. Trình duyệt kiểm tra request và các bước điều hướng tiếp theo; nếu tài nguyên script cuối cùng được tải qua HTTP, request không an toàn sẽ bị chặn.
+Starting with an HTTPS URL does not guarantee the final response stays on HTTPS. The browser inspects the request and subsequent navigation steps; if the final script resource is fetched over HTTP, the insecure request will be blocked.
 
-Kiểm tra trong Network:
+Inspect in Network:
 
-- Request URL ban đầu.
-- Mã trạng thái 301, 302, 307 hoặc 308.
-- Header Location.
-- URL cuối cùng.
-- Máy chủ nào tạo redirect.
-- Redirect có đưa sang hostname hoặc scheme ngoài dự kiến không.
+- Initial Request URL.
+- Status codes `301`, `302`, `307`, or `308`.
+- `Location` header.
+- Final URL.
+- Which server issued the redirect.
+- Whether the redirect points to an unexpected hostname or scheme.
 
-Sửa redirect ở máy chủ nguồn để đích cuối cùng là HTTPS. Nếu nhà cung cấp chỉ hỗ trợ HTTP, hãy thay thế hoặc loại bỏ tích hợp đó.
+Fix the redirect on the origin server so the final destination is HTTPS. If the vendor only supports HTTP, replace or remove that integration.
 
-Không dựa vào việc trình duyệt tự theo redirect để biến một endpoint HTTP thành an toàn.
+Do not rely on the browser following redirects to turn an HTTP endpoint into a secure one.
 
-## 5. Mixed content và các cơ chế bảo mật khác
+## 5. Mixed content and other security mechanisms
 
-Các cơ chế bảo mật web giải quyết những câu hỏi khác nhau. Không thể dùng một cơ chế để bỏ qua việc tải script qua HTTP.
+Web security mechanisms answer different questions. None can be used to bypass loading scripts over HTTP.
 
-| Cơ chế | Câu hỏi được giải quyết | Có làm HTTP script an toàn không? |
+| Mechanism | Question addressed | Does it make an HTTP script secure? |
 |---|---|---|
-| HTTPS/TLS | Kết nối đến máy chủ có được mã hóa và xác thực không? | Không trực tiếp; tài nguyên phải thực sự được tải qua HTTPS hợp lệ |
-| Mixed Content blocking | Trang HTTPS có đang yêu cầu tài nguyên không an toàn không? | Chặn request script HTTP |
-| CORS | Origin nào được phép đọc response cross-origin theo chế độ CORS? | Không |
-| SRI | Nội dung tải về có khớp hash mong đợi không? | Không |
-| CSP script-src | Nguồn script nào được phép tải hoặc thực thi? | Không |
-| HSTS | Trình duyệt có nên tự nâng request HTTP của hostname đã biết sang HTTPS không? | Có thể giúp nâng URL của host có HSTS, nhưng không thay thế sửa URL |
-| Trusted Types | Dữ liệu nào được phép đi vào một số DOM sink? | Không |
+| HTTPS/TLS | Is the connection to the server encrypted and authenticated? | Not indirectly; the resource must actually be loaded over valid HTTPS |
+| Mixed Content blocking | Is an HTTPS page requesting an insecure resource? | Blocks the HTTP script request |
+| CORS | Which origins are allowed to read a cross-origin response in CORS mode? | No |
+| SRI | Does the downloaded content match the expected hash? | No |
+| CSP `script-src` | Which script sources are permitted to load or execute? | No |
+| HSTS | Should the browser automatically upgrade HTTP requests for a known hostname to HTTPS? | Can help upgrade URLs for HSTS-enabled hosts, but does not replace fixing URLs |
+| Trusted Types | What data is allowed to enter certain DOM sinks? | No |
 
-### 5.1 CORS không bỏ qua mixed content
+### 5.1 CORS does not bypass mixed content
 
-CORS kiểm soát quyền truy cập response giữa các origin. Ví dụ, module script cross-origin cần máy chủ trả header CORS phù hợp.
+CORS controls response access across origins. For example, cross-origin module scripts require the server to return appropriate CORS headers.
 
-Nhưng CORS không nâng cấp HTTP thành HTTPS. Nếu trang HTTPS yêu cầu script qua HTTP, trình duyệt có thể chặn request ở lớp mixed content trước khi CORS trở thành yếu tố quyết định.
+However, CORS does not upgrade HTTP to HTTPS. If an HTTPS page requests a script over HTTP, the browser can block the request at the mixed content layer before CORS becomes a deciding factor.
 
-Thêm Access-Control-Allow-Origin: * vào máy chủ HTTP không phải cách sửa mixed content.
+Adding `Access-Control-Allow-Origin: *` on an HTTP server is not a fix for mixed content.
 
-### 5.2 SRI không thay thế HTTPS
+### 5.2 SRI does not replace HTTPS
 
-Subresource Integrity (SRI) cho phép trình duyệt kiểm tra nội dung tải về có khớp hash mong đợi hay không:
+Subresource Integrity (SRI) lets the browser verify that downloaded content matches an expected hash:
 
 ~~~html
 <script
   src="https://cdn.example.test/library-4.2.0.min.js"
-  integrity="sha384-BASE64_HASH_DUOC_TAO_TU_FILE"
+  integrity="sha384-BASE64_HASH_GENERATED_FROM_FILE"
   crossorigin="anonymous"></script>
 ~~~
 
-SRI có thể phát hiện nội dung bị thay đổi so với hash đã ghim. Tuy nhiên:
+SRI can detect content altered relative to the pinned hash. However:
 
-- SRI không làm request HTTP trở thành HTTPS.
-- SRI không thay thế kiểm soát nguồn script.
-- Hash cần được tạo và cập nhật từ artifact đáng tin cậy.
-- Script động hoặc phiên bản thay đổi cần quy trình quản lý hash phù hợp.
+- SRI does not turn an HTTP request into HTTPS.
+- SRI does not replace script source control.
+- Hashes must be generated and updated from trusted artifacts.
+- Dynamic or changing-version scripts require an appropriate hash management process.
 
-Trước tiên phải có đường truyền HTTPS hợp lệ. Sau đó, dùng SRI khi phù hợp để kiểm tra tính toàn vẹn của nội dung.
+First establish a valid HTTPS transport. Then apply SRI where appropriate to verify content integrity.
 
-### 5.3 CSP script-src không cho phép vượt qua mixed content
+### 5.3 CSP script-src does not allow bypassing mixed content
 
-CSP script-src giới hạn nguồn script mà trang được phép tải:
+CSP `script-src` restricts the script sources a page is allowed to load:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self' https://cdn.example.test
 ~~~
 
-Directive này giúp giới hạn nguồn script. Tuy nhiên, nếu trang vẫn có URL HTTP, trình duyệt có thể chặn request đó theo mixed content dù một cấu hình CSP khác vô tình cho phép nguồn tương ứng.
+This directive helps limit script origins. However, if the page still contains an HTTP URL, the browser can block that request due to mixed content even if another CSP configuration inadvertently permits that source.
 
-Không đưa scheme HTTP vào allowlist chỉ để làm ứng dụng chạy. Hãy dùng HTTPS và danh sách nguồn tối thiểu.
+Do not add the HTTP scheme to an allowlist just to make an application run. Use HTTPS and a minimal source list.
 
-## 6. Nâng cấp URL bằng CSP upgrade-insecure-requests
+## 6. Upgrading URLs with CSP upgrade-insecure-requests
 
-Trong quá trình chuyển đổi ứng dụng cũ, có thể còn nhiều URL HTTP nằm trong HTML, CSS, JavaScript hoặc dữ liệu CMS. CSP cung cấp directive upgrade-insecure-requests để yêu cầu trình duyệt nâng các URL không an toàn thành HTTPS trước khi tải.
+While migrating legacy applications, many HTTP URLs may still remain in HTML, CSS, JavaScript, or CMS data. CSP provides the `upgrade-insecure-requests` directive to instruct the browser to upgrade insecure URLs to HTTPS before loading.
 
-Ví dụ:
+Example:
 
 ~~~http
 Content-Security-Policy: upgrade-insecure-requests
 ~~~
 
-Trang có thể kết hợp directive này với các chính sách khác:
+Pages can combine this directive with other policies:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self' https://cdn.example.test; upgrade-insecure-requests
 ~~~
 
-Khi trình duyệt xử lý một URL tài nguyên HTTP phù hợp, nó sẽ thử tải qua HTTPS. Ví dụ:
+When the browser processes an eligible HTTP resource URL, it will attempt to load it over HTTPS. Example:
 
 ~~~text
 http://cdn.example.test/app.js
@@ -314,100 +314,100 @@ http://cdn.example.test/app.js
 https://cdn.example.test/app.js
 ~~~
 
-### 6.1 Điều kiện để nâng cấp thành công
+### 6.1 Conditions for a successful upgrade
 
-Directive chỉ giúp nếu endpoint HTTPS thực sự hoạt động:
+The directive only helps if the HTTPS endpoint actually works:
 
-- Hostname có chứng thư TLS hợp lệ.
-- Máy chủ phục vụ đúng tài nguyên trên HTTPS.
-- Đường dẫn và cấu hình virtual host tương ứng.
-- Redirect tiếp theo không quay lại HTTP.
-- CSP script-src cho phép nguồn HTTPS sau khi nâng cấp.
-- Máy chủ không phụ thuộc vào cookie hoặc cấu hình chỉ hoạt động trên HTTP.
+- The hostname has a valid TLS certificate.
+- The server serves the right resource over HTTPS.
+- Paths and virtual host configurations match.
+- Subsequent redirects do not revert to HTTP.
+- CSP `script-src` allows the HTTPS source after upgrading.
+- The server does not depend on cookies or configurations that only work over HTTP.
 
-Nếu máy chủ không hỗ trợ HTTPS hoặc chứng thư không hợp lệ, request nâng cấp sẽ thất bại. Directive không thể tạo TLS cho máy chủ không có TLS.
+If the server does not support HTTPS or has an invalid certificate, the upgraded request fails. The directive cannot create TLS for a server that lacks TLS.
 
-### 6.2 Directive không thay thế việc sửa mã nguồn
+### 6.2 The directive does not replace fixing source code
 
-upgrade-insecure-requests là lớp hỗ trợ chuyển đổi và giảm lỗi URL cũ. Hãy cập nhật URL gốc trong:
+`upgrade-insecure-requests` is a transitional support layer that reduces legacy URL breakage. Update source URLs in:
 
-- HTML template.
-- JavaScript và module.
-- Cấu hình build.
+- HTML templates.
+- JavaScript and modules.
+- Build configurations.
 - Remote configuration.
-- CMS và cơ sở dữ liệu.
-- Tag manager và dashboard của nhà cung cấp.
-- Redirect trên CDN hoặc reverse proxy.
+- CMS and databases.
+- Tag managers and vendor dashboards.
+- Redirects on CDNs or reverse proxies.
 
-Khi URL gốc đã được sửa, ứng dụng dễ kiểm soát hơn và ít phụ thuộc vào hành vi nâng cấp của trình duyệt.
+Once source URLs are fixed, the application is easier to reason about and less dependent on browser upgrade behavior.
 
-### 6.3 Report-Only không thực hiện nâng cấp
+### 6.3 Report-Only does not perform upgrades
 
-Không dùng Content-Security-Policy-Report-Only để kỳ vọng URL HTTP được nâng lên HTTPS. Chế độ Report-Only dùng để báo cáo vi phạm CSP theo chính sách thử nghiệm; nó không thực thi hành vi của upgrade-insecure-requests.
+Do not use `Content-Security-Policy-Report-Only` expecting HTTP URLs to be upgraded to HTTPS. Report-Only mode reports CSP violations against a trial policy; it does not enforce `upgrade-insecure-requests` behavior.
 
-Nếu muốn nâng cấp thực tế, directive phải nằm trong CSP enforcement header. Trước khi bật, xác nhận endpoint HTTPS của các URL cần nâng cấp đã sẵn sàng.
+If you want actual upgrading, the directive must be in the enforcing CSP header. Before enabling it, verify that the HTTPS endpoints for the URLs to be upgraded are ready.
 
-## 7. HSTS có thể hỗ trợ nhưng không thay thế sửa URL
+## 7. HSTS can assist, but does not replace fixing URLs
 
-HTTP Strict Transport Security (HSTS) cho phép máy chủ yêu cầu trình duyệt luôn dùng HTTPS cho hostname đã khai báo:
+HTTP Strict Transport Security (HSTS) lets a server instruct the browser to always use HTTPS for a declared hostname:
 
 ~~~http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ~~~
 
-Nếu hostname đã có chính sách HSTS còn hiệu lực, trình duyệt có thể nâng request HTTP đến hostname đó thành HTTPS trước khi gửi ra mạng.
+If a hostname has an active HSTS policy, the browser can upgrade HTTP requests to that hostname to HTTPS before sending them over the network.
 
-HSTS hữu ích khi:
+HSTS is helpful when:
 
-- Hostname đã hỗ trợ HTTPS đầy đủ.
-- Ứng dụng cần ngăn truy cập HTTP đến hostname đã triển khai.
-- Có quy trình triển khai và gia hạn chứng thư TLS ổn định.
+- The hostname already fully supports HTTPS.
+- The application needs to prevent HTTP access to deployed hostnames.
+- A reliable TLS certificate deployment and renewal pipeline is in place.
 
-HSTS không giải quyết mọi mixed content:
+HSTS does not solve all mixed content:
 
-- Không giúp hostname bên thứ ba chưa có HSTS.
-- Không sửa URL trong mã nguồn hoặc cấu hình.
-- Không bảo đảm redirect của nhà cung cấp không quay lại HTTP.
-- Không thay thế CSP upgrade-insecure-requests.
-- includeSubDomains có thể ảnh hưởng mọi subdomain, nên chỉ bật khi toàn bộ subdomain đã sẵn sàng HTTPS.
+- It does not help third-party hostnames without HSTS.
+- It does not fix URLs in source code or configuration.
+- It does not guarantee vendor redirects will not revert to HTTP.
+- It does not replace CSP `upgrade-insecure-requests`.
+- `includeSubDomains` can affect all subdomains, so enable it only when every subdomain is HTTPS-ready.
 
-HSTS thường được thiết lập từ response HTTPS. Với website mới, hãy triển khai HTTPS và kiểm tra toàn bộ subdomain trước khi cân nhắc includeSubDomains hoặc preload.
+HSTS is typically set from HTTPS responses. For new websites, deploy HTTPS and verify all subdomains before considering `includeSubDomains` or preload.
 
-## 8. Cách sửa lỗi HTTP script
+## 8. How to fix HTTP script errors
 
-### 8.1 Xác minh endpoint HTTPS
+### 8.1 Verify the HTTPS endpoint
 
-Trước khi thay URL, thử mở trực tiếp endpoint HTTPS trong trình duyệt hoặc kiểm tra response bằng công cụ HTTP:
+Before changing URLs, test opening the HTTPS endpoint directly in a browser or inspect the response with an HTTP tool:
 
 ~~~bash
 curl -I https://cdn.example.test/app.js
 ~~~
 
-Kiểm tra:
+Check:
 
-- TLS handshake và chứng thư có hợp lệ không.
-- Response có trả đúng tài nguyên không.
-- Có redirect không.
-- Content-Type có phù hợp với JavaScript không.
-- Máy chủ có trả lỗi do cấu hình host hoặc đường dẫn không.
+- Whether the TLS handshake and certificate are valid.
+- Whether the response returns the expected resource.
+- Whether there are redirects.
+- Whether `Content-Type` is appropriate for JavaScript.
+- Whether the server returns an error due to host or path configuration.
 
-Không dùng tùy chọn bỏ qua xác minh chứng thư như -k để kết luận endpoint HTTPS đã sẵn sàng. Chứng thư không được xác minh là một lỗi cần sửa.
+Do not use certificate-skipping flags like `-k` to conclude an HTTPS endpoint is ready. An unverified certificate is a bug that must be fixed.
 
-### 8.2 Thay URL trong HTML và mã nguồn
+### 8.2 Replace URLs in HTML and source code
 
-Thay:
+Replace:
 
 ~~~html
 <script src="http://cdn.example.test/app.js"></script>
 ~~~
 
-Bằng:
+With:
 
 ~~~html
 <script src="https://cdn.example.test/app.js"></script>
 ~~~
 
-Với script được tạo động:
+For dynamically created scripts:
 
 ~~~js
 const script = document.createElement("script");
@@ -416,48 +416,48 @@ script.async = true;
 document.head.append(script);
 ~~~
 
-Nếu URL được đọc từ cấu hình, hãy sửa cấu hình gốc và kiểm tra dữ liệu đã được cache hoặc publish.
+If URLs are read from configuration, fix the underlying configuration and verify cached or published data.
 
-### 8.3 Ưu tiên URL cùng origin khi có thể
+### 8.3 Prefer same-origin URLs when possible
 
-Nếu ứng dụng đã đóng gói thư viện trong artifact của mình, có thể phục vụ từ cùng origin:
+If the application already bundles the library in its own artifacts, serve it from the same origin:
 
 ~~~html
 <script src="/assets/app.8f2a.js"></script>
 ~~~
 
-Đường dẫn tương đối theo origin của trang sẽ dùng HTTPS khi trang được tải qua HTTPS. Cách này giảm phụ thuộc vào một hostname bên ngoài, nhưng vẫn cần kiểm soát quy trình build, phân phối và tính toàn vẹn của artifact.
+Relative paths on the page's origin use HTTPS when the page is loaded over HTTPS. This approach reduces dependence on external hostnames, though you still need to control the build pipeline, distribution, and artifact integrity.
 
-### 8.4 Xử lý nhà cung cấp chỉ hỗ trợ HTTP
+### 8.4 Handling providers that only support HTTP
 
-Nếu nhà cung cấp không có endpoint HTTPS hợp lệ:
+If a provider lacks a valid HTTPS endpoint:
 
-1. Liên hệ nhà cung cấp để xác nhận hỗ trợ TLS và endpoint chính thức.
-2. Tìm SDK hoặc nhà cung cấp thay thế có hỗ trợ HTTPS.
-3. Nếu phù hợp, đóng gói một phiên bản thư viện đã được kiểm tra và phân phối qua pipeline HTTPS của tổ chức.
-4. Nếu script không cần chạy trong ngữ cảnh trang chính, cân nhắc tích hợp qua iframe trên origin riêng với sandbox và giao thức message có kiểm tra.
-5. Nếu không có phương án an toàn, bỏ tính năng hoặc tích hợp đó.
+1. Contact the provider to confirm TLS support and the official endpoint.
+2. Find an alternative SDK or provider that supports HTTPS.
+3. If appropriate, package an audited version of the library and distribute it through your organization's HTTPS pipeline.
+4. If the script does not need to run in the main page context, consider integrating it via an iframe on a separate origin with `sandbox` and a validated message protocol.
+5. If no safe option exists, remove that feature or integration.
 
-Không dùng proxy HTTP công khai tùy tiện để “bọc” một script không an toàn. Proxy cần được kiểm soát, xác minh nguồn, quản lý phiên bản và phục vụ qua HTTPS; nếu proxy chỉ chuyển tiếp nội dung tùy ý, rủi ro chuỗi cung ứng vẫn còn.
+Do not use an arbitrary public HTTP proxy to "wrap" an insecure script. A proxy must be controlled, verify sources, manage versions, and serve over HTTPS; if a proxy merely forwards arbitrary content, supply-chain risk remains.
 
-## 9. Kiểm tra nguồn script trong ứng dụng
+## 9. Auditing script sources in an application
 
-Một lỗi mixed content có thể được tạo bởi nhiều lớp ứng dụng. Hãy rà soát theo luồng dữ liệu:
+A mixed content error can originate across multiple application layers. Trace along the data flow:
 
 ~~~text
-HTML / cấu hình / API / CMS
+HTML / config / API / CMS
           |
           v
-   Script loader hoặc module
+   Script loader or module
           |
           v
-   Tạo URL script / worker
+   Construct script / worker URL
           |
           v
-     HTTP hoặc HTTPS?
+      HTTP or HTTPS?
           |
           v
-   Redirect và response cuối
+   Redirects and final response
           |
           v
     Mixed content check
@@ -466,11 +466,11 @@ HTML / cấu hình / API / CMS
       |       |
     HTTPS    HTTP
       |       |
-   CSP/CORS   Bị chặn
-   và tải tiếp
+   CSP/CORS   Blocked
+   and load
 ~~~
 
-Các điểm cần tìm trong code:
+Locations to search in code:
 
 ~~~js
 script.src = value;
@@ -480,105 +480,105 @@ import(value);
 importScripts(value);
 ~~~
 
-Đây là các vị trí điều tra. Mỗi API có quy tắc origin, CORS và tải tài nguyên riêng; không kết luận rằng mọi API đều là cùng một loại sink.
+These are investigation points. Each API has its own origin, CORS, and resource-loading rules; do not conclude that all APIs behave as the same kind of sink.
 
-Tìm các chuỗi URL cũ trong source và artifact build. Ví dụ với ripgrep:
+Search for legacy URL strings in source and build artifacts. For example, with ripgrep:
 
 ~~~bash
 rg -n --hidden "http://" src public config
 ~~~
 
-Sau đó phân loại kết quả:
+Then categorize the results:
 
-- URL tài nguyên thật sự được tải từ trang.
-- URL trong tài liệu hoặc ví dụ không chạy.
-- URL chỉ dùng cho backend nội bộ.
-- URL redirect hoặc remote config.
-- URL test chỉ xuất hiện trong môi trường phát triển.
+- Resource URLs actually loaded by the page.
+- URLs in documentation or non-executing examples.
+- URLs used only for internal backends.
+- Redirect URLs or remote config.
+- Test URLs that only appear in development environments.
 
-Không thay mọi chuỗi http:// một cách tự động. Có thể có URL tài liệu, callback test hoặc dữ liệu không phải request tài nguyên. Hãy xác định từng trường hợp trước khi sửa.
+Do not automatically replace every `http://` string. Documentation URLs, test callbacks, or non-resource data may exist. Evaluate each case before editing.
 
-## 10. Kiểm thử bằng DevTools
+## 10. Testing with DevTools
 
 ### 10.1 Console
 
-Mở trang HTTPS, bật DevTools và xem Console. Khi trình duyệt chặn mixed content, thông báo thường nêu:
+Open the HTTPS page, launch DevTools, and inspect the Console. When the browser blocks mixed content, the message typically states:
 
-- Trang cha có origin HTTPS.
-- URL HTTP bị yêu cầu.
-- Loại tài nguyên bị chặn, ví dụ script.
-- Lý do trình duyệt không tải nội dung không an toàn.
+- The parent page's HTTPS origin.
+- The requested HTTP URL.
+- The blocked resource type, e.g., script.
+- The reason the browser did not load the insecure content.
 
-Đọc URL cụ thể để lần về script tag, module loader hoặc thư viện tạo request.
+Read the exact URL to trace back to the script tag, module loader, or library generating the request.
 
 ### 10.2 Network
 
-Trong Network:
+In Network:
 
-1. Bật Preserve log để giữ request qua redirect.
-2. Tải lại trang.
-3. Lọc theo JS hoặc tìm hostname của script.
-4. Xem request bị blocked hoặc trạng thái lỗi.
-5. Mở Initiator để tìm đoạn mã tạo request.
-6. Kiểm tra redirect chain và URL cuối cùng.
-7. Xác minh script HTTPS đã tải thành công sau khi sửa.
+1. Enable Preserve log to retain requests across redirects.
+2. Reload the page.
+3. Filter by JS or search for the script's hostname.
+4. Inspect blocked requests or error statuses.
+5. Open Initiator to find the code creating the request.
+6. Inspect the redirect chain and final URL.
+7. Verify the HTTPS script loads successfully after fixing.
 
-Nếu URL ban đầu là HTTPS nhưng đích cuối cùng là HTTP, lần theo từng response Location.
+If the initial URL is HTTPS but the final destination is HTTP, trace each `Location` response.
 
 ### 10.3 Security panel
 
-Nếu DevTools có Security panel, kiểm tra trạng thái kết nối của trang và tài nguyên liên quan. Panel có thể giúp phát hiện certificate, TLS hoặc mixed-content issue.
+If DevTools has a Security panel, check the connection status of the page and related resources. The panel can help uncover certificate, TLS, or mixed-content issues.
 
-Thông tin hiển thị khác nhau theo trình duyệt và phiên bản. Console và Network vẫn là nơi cần kiểm tra request cụ thể.
+Displayed details vary by browser and version. Console and Network remain the places to inspect specific requests.
 
-### 10.4 Xác nhận script thực sự được tải
+### 10.4 Confirm the script actually loaded
 
-Sau khi sửa, đừng chỉ dựa vào việc lỗi Console biến mất. Xác minh:
+After fixing, do not rely solely on the Console error disappearing. Verify:
 
-- Request script dùng HTTPS.
-- TLS certificate hợp lệ.
-- Response có đúng nội dung.
-- Script không redirect sang HTTP.
-- CSP cho phép script.
-- Ứng dụng khởi tạo chức năng tương ứng thành công.
+- The script request uses HTTPS.
+- The TLS certificate is valid.
+- The response has the right content.
+- The script does not redirect to HTTP.
+- CSP permits the script.
+- The application initializes the corresponding functionality successfully.
 
-## 11. Ví dụ cấu hình CSP cho trang HTTPS
+## 11. Example CSP configuration for an HTTPS page
 
-Một cấu hình khởi đầu có thể giới hạn script vào cùng origin và CDN đã duyệt, đồng thời nâng các URL HTTP cũ:
+A baseline configuration might restrict scripts to same-origin and an approved CDN while upgrading legacy HTTP URLs:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self' https://cdn.example.test; upgrade-insecure-requests; object-src 'none'; base-uri 'self'
 ~~~
 
-Giải thích:
+Explanation:
 
-- default-src 'self': mặc định chỉ cho phép tài nguyên cùng origin nếu directive cụ thể không ghi đè.
-- script-src 'self' https://cdn.example.test: giới hạn nguồn script.
-- upgrade-insecure-requests: yêu cầu nâng các URL không an toàn sang HTTPS.
-- object-src 'none': chặn nội dung plugin kiểu object.
-- base-uri 'self': giới hạn URL cơ sở mà thẻ base có thể đặt.
+- `default-src 'self'`: by default, only allow same-origin resources unless a specific directive overrides it.
+- `script-src 'self' https://cdn.example.test`: restrict script sources.
+- `upgrade-insecure-requests`: instruct upgrading insecure URLs to HTTPS.
+- `object-src 'none'`: block object-style plugin content.
+- `base-uri 'self'`: restrict the base URL that a `base` tag can set.
 
-Đây chỉ là ví dụ để minh họa. CSP thật cần phản ánh script inline, nonce/hash, worker, API và các tài nguyên mà ứng dụng đang dùng. Không sao chép nguyên header nếu chưa kiểm thử.
+This is only an illustrative example. A real CSP must reflect inline scripts, nonces/hashes, workers, APIs, and resources your application uses. Do not copy the header verbatim without testing.
 
-Directive block-all-mixed-content đã lỗi thời trong các trình duyệt hiện đại vì blockable mixed content vốn đã bị chặn. Không thêm directive này như biện pháp bảo vệ chính.
+The `block-all-mixed-content` directive is obsolete in modern browsers because blockable mixed content is already blocked. Do not add this directive as a primary protection mechanism.
 
-## 12. Các tình huống đặc biệt
+## 12. Special scenarios
 
-### 12.1 URL protocol-relative
+### 12.1 Protocol-relative URLs
 
-URL bắt đầu bằng hai dấu gạch chéo:
+URLs starting with two slashes:
 
 ~~~html
 <script src="//cdn.example.test/app.js"></script>
 ~~~
 
-Đây là URL kế thừa scheme của trang hiện tại. Trên trang HTTPS, nó thường được phân giải thành HTTPS; trên trang HTTP, nó thành HTTP.
+These URLs inherit the current page's scheme. On an HTTPS page, they typically resolve to HTTPS; on an HTTP page, they resolve to HTTP.
 
-Cách viết này không tự bảo đảm máy chủ hỗ trợ HTTPS. Nếu endpoint không phục vụ HTTPS, request có thể thất bại. Trong ứng dụng mới, ưu tiên URL HTTPS rõ ràng hoặc URL cùng origin để dễ review.
+This syntax does not guarantee that the server supports HTTPS. If the endpoint does not serve HTTPS, the request can fail. In new applications, prefer explicit HTTPS URLs or same-origin URLs for easier review.
 
-### 12.2 URL được tạo từ API hoặc CMS
+### 12.2 URLs generated from APIs or CMS
 
-Nếu máy chủ trả:
+If the server returns:
 
 ~~~json
 {
@@ -586,159 +586,159 @@ Nếu máy chủ trả:
 }
 ~~~
 
-thì sửa ở frontend chưa chắc đủ. Cần sửa dữ liệu cấu hình gốc, migration dữ liệu và giao diện quản trị có thể tạo URL đó.
+fixing only the frontend may not suffice. You must fix the underlying configuration data, run data migrations, and update admin interfaces that could produce that URL.
 
-Ở phía frontend, chỉ chấp nhận scheme và origin đã được phê duyệt. Không dùng URL từ API để tải script tùy ý.
+On the frontend, accept only approved schemes and origins. Do not use URLs from an API to load arbitrary scripts.
 
-### 12.3 Redirect của CDN
+### 12.3 CDN redirects
 
-CDN có thể trả redirect theo vùng, phiên bản hoặc cấu hình cache. Kiểm tra response ở môi trường production vì local hoặc staging có thể đi theo đường khác.
+CDNs can return redirects based on region, version, or cache settings. Check responses in the production environment because local or staging environments may take different routes.
 
-Nếu CDN có nhiều hostname, xác định hostname nào phục vụ tài nguyên cuối cùng và đưa đúng hostname HTTPS vào CSP.
+If a CDN has multiple hostnames, identify which hostname serves the final resource and include the exact HTTPS hostname in CSP.
 
-### 12.4 localhost trong phát triển
+### 12.4 localhost during development
 
-Trình duyệt xem localhost và địa chỉ loopback là potentially trustworthy trong một số quy tắc secure context. Vì vậy, một số request HTTP đến loopback có thể không bị phân loại giống HTTP đến máy chủ bên ngoài.
+Browsers treat `localhost` and loopback addresses as potentially trustworthy under certain secure-context rules. Consequently, some HTTP requests to loopback may not be classified the same way as HTTP requests to external servers.
 
-Điều này giúp chạy công cụ phát triển cục bộ, nhưng không nên được dùng để thiết kế production. Kiểm thử staging và production với hostname thật, TLS thật và cấu hình redirect thật.
+This helps local development tooling run, but should not guide production design. Test staging and production with real hostnames, real TLS, and real redirect configurations.
 
-### 12.5 WebSocket không an toàn
+### 12.5 Insecure WebSockets
 
-Một trang HTTPS dùng ws:// để mở kết nối WebSocket có thể gặp mixed-content blocking. Dùng wss:// để bảo vệ kết nối. Đây là request kết nối thời gian thực, không phải script file, nhưng cùng nguyên tắc là trang bảo mật không nên hạ cấp kênh truyền xuống HTTP.
+An HTTPS page using `ws://` to open a WebSocket connection can encounter mixed-content blocking. Use `wss://` to protect the connection. While this is a real-time connection request rather than a script file, the same principle applies: a secure page should not downgrade its transport channel to HTTP.
 
-## 13. Lỗi triển khai thường gặp
+## 13. Common implementation mistakes
 
-### 13.1 Chỉ sửa script tag trong HTML
+### 13.1 Only fixing script tags in HTML
 
-Script loader hoặc tag manager có thể tiếp tục tạo URL HTTP. Rà soát initiator và toàn bộ chuỗi tải.
+Script loaders or tag managers can keep generating HTTP URLs. Audit the initiator and the entire loading chain.
 
-### 13.2 Nghĩ CORS giải quyết được mixed content
+### 13.2 Thinking CORS solves mixed content
 
-CORS không nâng scheme và không bỏ qua mixed-content blocking. Cần endpoint HTTPS.
+CORS does not upgrade schemes and does not bypass mixed-content blocking. An HTTPS endpoint is required.
 
-### 13.3 Nghĩ SRI cho phép tải script HTTP
+### 13.3 Thinking SRI allows loading HTTP scripts
 
-SRI kiểm tra hash của nội dung; nó không biến đường truyền HTTP thành an toàn. Trình duyệt vẫn chặn mixed content.
+SRI checks the content hash; it does not make HTTP transport secure. The browser still blocks mixed content.
 
-### 13.4 Dùng upgrade-insecure-requests mà không kiểm tra endpoint
+### 13.4 Using upgrade-insecure-requests without checking endpoints
 
-Nếu host không có HTTPS hợp lệ, request được nâng cấp sẽ thất bại. Xác minh TLS và response trước khi bật directive.
+If the host lacks valid HTTPS, the upgraded request fails. Verify TLS and responses before enabling the directive.
 
-### 13.5 Bỏ qua redirect
+### 13.5 Ignoring redirects
 
-URL nguồn là HTTPS nhưng redirect cuối sang HTTP vẫn có thể bị chặn. Bật Preserve log và xem toàn bộ redirect chain.
+A source URL may be HTTPS, yet a final redirect to HTTP can still be blocked. Enable Preserve log and inspect the full redirect chain.
 
-### 13.6 Chỉ kiểm thử local
+### 13.6 Testing only locally
 
-Localhost có ngoại lệ secure-context nhất định và cấu hình CDN/redirect khác production. Kiểm thử trên môi trường HTTPS có hostname thật.
+Localhost has certain secure-context exceptions, and CDN/redirect configs differ from production. Test in an HTTPS environment with real hostnames.
 
-### 13.7 Thêm HTTP vào CSP allowlist
+### 13.7 Adding HTTP to the CSP allowlist
 
-Cho phép nguồn HTTP trong script-src không làm nó an toàn. Hãy dùng HTTPS và allowlist origin tối thiểu.
+Permitting HTTP sources in `script-src` does not make them safe. Use HTTPS and a minimal origin allowlist.
 
-### 13.8 Tin rằng script từ CDN khác origin bị SOP cô lập
+### 13.8 Believing scripts from a cross-origin CDN are isolated by SOP
 
-Script được nhúng trực tiếp thường chạy với quyền của trang nhúng. Hãy xem nhà cung cấp script như một phần của trusted computing base của trang.
+Directly embedded scripts typically run with the privileges of the embedding page. Treat script providers as part of the page's trusted computing base.
 
-## 14. Bài thực hành
+## 14. Hands-on exercises
 
-Thực hiện trên hai máy chủ lab do bạn kiểm soát. Không dùng script độc hại hoặc endpoint bên ngoài.
+Perform these on two lab servers you control. Do not use malicious scripts or external endpoints.
 
-### Bài 1: Quan sát HTTP script bị chặn
+### Exercise 1: Observe an HTTP script being blocked
 
-Tạo một trang HTTPS và đặt một script URL HTTP trong HTML. Mở Console và Network. Ghi lại thông báo mixed content và xác định request bị chặn.
+Create an HTTPS page and place an HTTP script URL in the HTML. Open Console and Network. Record the mixed content message and identify the blocked request.
 
-### Bài 2: Sửa URL sang HTTPS
+### Exercise 2: Fix the URL to HTTPS
 
-Cấu hình cùng script trên endpoint HTTPS có chứng thư hợp lệ. Thay URL và tải lại trang. Xác nhận request thành công, không redirect về HTTP và script được thực thi.
+Configure the same script on an HTTPS endpoint with a valid certificate. Update the URL and reload the page. Confirm the request succeeds, does not redirect to HTTP, and the script executes.
 
-### Bài 3: Kiểm tra redirect
+### Exercise 3: Test redirects
 
-Cho endpoint HTTPS lab trả redirect đến endpoint HTTP lab. Nhúng URL HTTPS ban đầu vào trang. Bật Preserve log và quan sát request cuối bị chặn. Sửa redirect để đích cuối dùng HTTPS.
+Have a lab HTTPS endpoint return a redirect to a lab HTTP endpoint. Embed the initial HTTPS URL in the page. Enable Preserve log and observe the final request getting blocked. Fix the redirect so the final destination uses HTTPS.
 
-### Bài 4: Thử upgrade-insecure-requests
+### Exercise 4: Test upgrade-insecure-requests
 
-Đặt CSP enforcement:
+Set an enforcing CSP:
 
 ~~~http
 Content-Security-Policy: upgrade-insecure-requests; script-src 'self' https://cdn.example.test
 ~~~
 
-Để một URL script HTTP trỏ đến host lab đã có HTTPS. Xác nhận trình duyệt thử URL HTTPS. Sau đó thử host không có HTTPS và ghi lại lỗi kết nối.
+Leave an HTTP script URL pointing to a lab host that already has HTTPS. Confirm the browser tries the HTTPS URL. Then test a host without HTTPS and record the connection failure.
 
-### Bài 5: Phân biệt CORS và mixed content
+### Exercise 5: Distinguish CORS and mixed content
 
-Dùng một script module cross-origin trên endpoint HTTP. Thử thêm Access-Control-Allow-Origin vào response. Quan sát request vẫn bị chặn bởi mixed content. Sau đó chuyển endpoint sang HTTPS và cấu hình CORS đúng để so sánh.
+Use a cross-origin module script on an HTTP endpoint. Try adding `Access-Control-Allow-Origin` to the response. Observe that the request is still blocked by mixed content. Then switch the endpoint to HTTPS with proper CORS configured to compare.
 
-### Bài 6: Rà soát script loader
+### Exercise 6: Audit a script loader
 
-Tạo một loader đọc URL từ cấu hình JSON. Cố ý đặt URL HTTP, xác định nơi tạo request bằng Initiator. Sửa cấu hình để chỉ chấp nhận HTTPS và origin đã duyệt.
+Create a loader that reads a URL from JSON config. Intentionally set an HTTP URL, locate where the request originates using Initiator, and fix the config/validator to accept only HTTPS and approved origins.
 
-## 15. Checklist review HTTP script
+## 15. HTTP script review checklist
 
-- [ ] Trang triển khai được phục vụ qua HTTPS với chứng thư hợp lệ.
-- [ ] Không có script src HTTP trong HTML hoặc template.
-- [ ] Script được tạo động chỉ dùng URL HTTPS hoặc đường dẫn cùng origin.
-- [ ] Module script và dynamic import không dùng URL HTTP.
-- [ ] Worker và script phụ thuộc của worker được phục vụ an toàn.
-- [ ] Tag manager, analytics, SDK và widget bên thứ ba không tạo request HTTP.
-- [ ] Đã kiểm tra redirect chain đến URL cuối cùng.
-- [ ] CSP script-src chỉ cho phép nguồn script cần thiết.
-- [ ] Đã cân nhắc upgrade-insecure-requests trong giai đoạn chuyển đổi.
-- [ ] Không dựa vào block-all-mixed-content như cơ chế bảo vệ chính.
-- [ ] Không dùng CORS hoặc SRI để thay thế HTTPS.
-- [ ] Endpoint CDN có TLS và chứng thư hợp lệ.
-- [ ] HSTS được triển khai theo kế hoạch phù hợp với hostname/subdomain.
-- [ ] Đã kiểm tra Console, Network và Initiator trên môi trường triển khai.
-- [ ] Có kiểm tra build/config để phát hiện URL HTTP mới.
+- [ ] Deployed pages are served over HTTPS with valid certificates.
+- [ ] No HTTP `script src` exists in HTML or templates.
+- [ ] Dynamically created scripts use only HTTPS URLs or same-origin paths.
+- [ ] Module scripts and dynamic imports do not use HTTP URLs.
+- [ ] Workers and worker dependency scripts are served securely.
+- [ ] Tag managers, analytics, SDKs, and third-party widgets do not issue HTTP requests.
+- [ ] Redirect chains have been checked through to the final URL.
+- [ ] CSP `script-src` permits only necessary script sources.
+- [ ] `upgrade-insecure-requests` has been considered during migration.
+- [ ] Not relying on `block-all-mixed-content` as the primary defense.
+- [ ] Not using CORS or SRI to substitute for HTTPS.
+- [ ] CDN endpoints have TLS and valid certificates.
+- [ ] HSTS is deployed according to a plan aligned with hostnames/subdomains.
+- [ ] Console, Network, and Initiator have been checked in the deployment environment.
+- [ ] Build/config checks exist to detect new HTTP URLs.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-**1. Mixed content là gì?**
+**1. What is mixed content?**
 
-Là tình huống tài liệu được tải qua HTTPS nhưng yêu cầu tài nguyên qua kết nối không an toàn như HTTP.
+It is a situation where a document loaded over HTTPS requests a resource over an insecure connection such as HTTP.
 
-**2. Vì sao HTTP script bị chặn?**
+**2. Why are HTTP scripts blocked?**
 
-Vì script có thể thực thi mã với quyền của trang. Nếu tải qua HTTP, nội dung có thể bị thay đổi trên đường truyền.
+Because scripts can execute code with the page's privileges. If loaded over HTTP, their content can be altered in transit.
 
-**3. Script thuộc blockable hay upgradable mixed content?**
+**3. Do scripts belong to blockable or upgradable mixed content?**
 
-Script thuộc nhóm blockable mixed content. Trình duyệt chặn request HTTP thay vì tự động coi script là an toàn.
+Scripts belong to blockable mixed content. Browsers block the HTTP request rather than automatically treating the script as safe.
 
-**4. CORS có bỏ qua mixed-content blocking không?**
+**4. Does CORS bypass mixed-content blocking?**
 
-Không. CORS kiểm soát quyền truy cập response giữa các origin; nó không biến HTTP thành HTTPS.
+No. CORS controls cross-origin response access; it does not convert HTTP into HTTPS.
 
-**5. SRI có cho phép tải script HTTP không?**
+**5. Does SRI allow loading HTTP scripts?**
 
-Không. SRI kiểm tra hash nội dung và không thay thế TLS hoặc mixed-content policy.
+No. SRI verifies content hashes and does not replace TLS or mixed-content policy.
 
-**6. HTTPS URL redirect sang HTTP có an toàn không?**
+**6. Is an HTTPS URL that redirects to HTTP safe?**
 
-Không. Đích cuối vẫn là HTTP và request script có thể bị chặn. Cần sửa redirect để giữ HTTPS.
+No. The final destination is still HTTP and the script request can be blocked. Fix the redirect to preserve HTTPS.
 
-**7. upgrade-insecure-requests làm gì?**
+**7. What does `upgrade-insecure-requests` do?**
 
-Nó yêu cầu trình duyệt nâng các URL không an toàn sang HTTPS trước khi tải. Endpoint phải hỗ trợ HTTPS hợp lệ để request thành công.
+It instructs the browser to upgrade insecure URLs to HTTPS before loading. The endpoint must support valid HTTPS for the request to succeed.
 
-**8. Report-Only có thực thi upgrade-insecure-requests không?**
+**8. Does Report-Only enforce `upgrade-insecure-requests`?**
 
-Không. Report-Only chỉ báo cáo theo chính sách thử nghiệm; nó không thực hiện việc nâng URL.
+No. Report-Only only reports against a trial policy; it does not perform URL upgrading.
 
-**9. localhost có thể có ngoại lệ nào?**
+**9. What exception might `localhost` have?**
 
-Một số hostname và địa chỉ loopback được xem là potentially trustworthy cho secure context. Đây là ngoại lệ phục vụ phát triển cục bộ, không áp dụng chung cho máy chủ production.
+Certain hostnames and loopback addresses are treated as potentially trustworthy for secure contexts. This is a local development exception, not applicable generally to production servers.
 
-**10. Cách xác minh đã sửa mixed content?**
+**10. How do you verify that mixed content is fixed?**
 
-Kiểm tra Console và Network, xác nhận request script cuối dùng HTTPS, chứng thư hợp lệ, không redirect sang HTTP và chức năng ứng dụng hoạt động.
+Check Console and Network, confirm the final script request uses HTTPS with a valid certificate and no redirect to HTTP, and verify application functionality works.
 
-## Ghi nhớ
+## Key takeaway
 
-Trang HTTPS phải tải script qua HTTPS. Script HTTP là blockable mixed content vì mã có thể thay đổi hành vi và truy cập dữ liệu của trang. CORS, SRI và CSP script-src có vai trò riêng nhưng không thay thế TLS. Hãy sửa URL và redirect gốc, dùng upgrade-insecure-requests khi cần chuyển đổi, rồi xác minh toàn bộ request chain trong DevTools.
+HTTPS pages must load scripts over HTTPS. HTTP scripts are blockable mixed content because code can alter page behavior and access page data. CORS, SRI, and CSP `script-src` have their own roles but do not replace TLS. Fix source URLs and redirects, use `upgrade-insecure-requests` when migrating, and verify the entire request chain in DevTools.
 
-## Tài liệu tham khảo
+## References
 
 - [MDN: Mixed content](https://developer.mozilla.org/en-US/docs/Web/Security/Mixed_content)
 - [W3C: Mixed Content](https://www.w3.org/TR/mixed-content/)

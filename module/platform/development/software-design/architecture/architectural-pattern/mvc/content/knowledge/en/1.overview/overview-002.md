@@ -1,35 +1,35 @@
-# Vấn đề khi giao diện, xử lý đầu vào và nghiệp vụ trộn lẫn
+# Problems When UI, Input Handling, and Business Logic Are Mixed
 
-Hãy hình dung một trang web cho phép khách hàng đặt hàng. Khi người dùng nhấn nút **Đặt hàng**, ứng dụng phải đọc dữ liệu biểu mẫu, kiểm tra dữ liệu, xác định sản phẩm và số lượng còn có thể bán, tính tiền, lưu đơn hàng rồi trả về một trang kết quả. Đây là một luồng nghiệp vụ đơn giản, nhưng nó liên quan đến nhiều loại công việc khác nhau.
+Imagine a web page that lets customers place an order. When the user clicks the **Place Order** button, the application must read form data, validate the data, determine the product and remaining sellable quantity, calculate the price, save the order, and return a result page. This is a simple business flow, yet it involves several different kinds of work.
 
-Nếu một hàm hoặc một lớp vừa đọc request HTTP, vừa xử lý quy tắc đặt hàng, truy vấn cơ sở dữ liệu, vừa tạo HTML để trả về trình duyệt, các trách nhiệm đó sẽ phụ thuộc chặt chẽ vào nhau. Ban đầu cách viết này có vẻ nhanh vì mọi thứ nằm cùng một chỗ. Khi ứng dụng có thêm biểu mẫu, quy tắc và màn hình, mỗi thay đổi nhỏ lại có thể ảnh hưởng đến nhiều phần không liên quan.
+If a single function or class reads the HTTP request, processes ordering rules, queries the database, and builds HTML to return to the browser, those responsibilities become tightly coupled. At first, writing it this way may seem fast because everything sits in one place. As the application grows with more forms, rules, and screens, each small change can affect many unrelated parts.
 
-Mô hình **Model–View–Controller (MVC)** giúp tổ chức ứng dụng bằng cách tách trạng thái và nghiệp vụ của ứng dụng khỏi phần trình bày và phần tiếp nhận tương tác. Để hiểu vì sao cách tổ chức này hữu ích, trước hết cần nhận diện những vấn đề xuất hiện khi các trách nhiệm bị trộn lẫn.
+The **Model–View–Controller (MVC)** pattern helps organize an application by separating its state and business logic from presentation and interaction handling. To understand why this organization is useful, we first need to recognize the problems that arise when responsibilities are mixed together.
 
-## 1. Một request web chứa nhiều loại trách nhiệm
+## 1. A Single Web Request Contains Multiple Types of Responsibilities
 
-Một request thường đi qua nhiều công việc. Chúng có liên quan với nhau trong cùng một luồng xử lý, nhưng mục đích của chúng khác nhau.
+A request typically passes through multiple tasks. They are related within the same processing flow, but their purposes differ.
 
-| Trách nhiệm | Câu hỏi cần giải quyết | Ví dụ trong chức năng đặt hàng |
+| Responsibility | Question to Answer | Example in Order Placement |
 |---|---|---|
-| Giao diện và trình bày | Người dùng nhìn thấy và tương tác với thông tin như thế nào? | Hiển thị biểu mẫu, thông báo lỗi, tổng tiền và trang xác nhận |
-| Tiếp nhận đầu vào | Request mang dữ liệu gì và dữ liệu đó có đúng định dạng không? | Đọc `productId`, `quantity`, `couponCode`; chuyển số lượng thành số nguyên |
-| Nghiệp vụ | Điều kiện nào phải đúng để thao tác được phép xảy ra? | Số lượng phải lớn hơn 0, sản phẩm còn hàng, mã giảm giá còn hiệu lực |
-| Lưu trữ | Dữ liệu được đọc và ghi ở đâu, trong giao dịch nào? | Đọc sản phẩm, tạo đơn hàng, cập nhật tồn kho |
-| Điều phối request và phản hồi | Ứng dụng phản hồi bằng trang, dữ liệu hay chuyển hướng nào? | Trả lại biểu mẫu có lỗi hoặc chuyển đến trang chi tiết đơn hàng |
+| UI and presentation | How do users see and interact with the information? | Displaying the form, error messages, total price, and confirmation page |
+| Input handling | What data does the request carry and is it properly formatted? | Reading `productId`, `quantity`, `couponCode`; parsing quantity as an integer |
+| Business logic | What conditions must hold for the operation to be allowed? | Quantity must be greater than 0, product in stock, coupon code still valid |
+| Persistence | Where is data read and written, and in which transaction? | Reading product, creating order, updating inventory |
+| Request and response coordination | What page, data, or redirect should the application respond with? | Returning the form with errors or redirecting to the order detail page |
 
-Một luồng request cần phối hợp các trách nhiệm này. Vấn đề bắt đầu khi một thành phần phải tự thực hiện tất cả công việc, khiến ranh giới giữa dữ liệu đầu vào, quy tắc nghiệp vụ, lưu trữ và cách hiển thị không còn rõ ràng.
+A request flow needs to coordinate these responsibilities. Problems start when a single component has to do all the work itself, blurring the boundaries between input data, business rules, persistence, and presentation.
 
-## 2. Ví dụ: một Servlet làm tất cả
+## 2. Example: One Servlet Doing Everything
 
-Đoạn mã minh họa dưới đây mô phỏng một Servlet xử lý việc tạo đơn hàng. Đây là ví dụ về cách tổ chức dễ gây vấn đề, không phải mẫu kiến trúc nên áp dụng.
+The illustrative code below simulates a Servlet handling order creation. This is an example of an organization prone to problems, not an architectural pattern to adopt.
 
 ~~~java
 protected void doPost(
         HttpServletRequest request,
         HttpServletResponse response
 ) throws IOException {
-    // 1. Đọc và chuyển đổi dữ liệu từ biểu mẫu.
+    // 1. Read and convert data from the form.
     String productId = request.getParameter("productId");
     String quantityText = request.getParameter("quantity");
     String couponCode = request.getParameter("couponCode");
@@ -38,19 +38,19 @@ protected void doPost(
     try {
         quantity = Integer.parseInt(quantityText);
         if (quantity <= 0) {
-            response.sendError(400, "Số lượng không hợp lệ");
+            response.sendError(400, "Invalid quantity");
             return;
         }
     } catch (NumberFormatException ex) {
-        response.sendError(400, "Số lượng phải là một số nguyên");
+        response.sendError(400, "Quantity must be an integer");
         return;
     }
 
-    // 2. Truy cập dữ liệu và áp dụng quy tắc nghiệp vụ.
+    // 2. Access data and apply business rules.
     try (Connection connection = dataSource.getConnection()) {
         Product product = loadProduct(connection, productId);
         if (product == null || product.getStock() < quantity) {
-            response.sendError(400, "Sản phẩm không khả dụng");
+            response.sendError(400, "Product unavailable");
             return;
         }
 
@@ -61,155 +61,155 @@ protected void doPost(
             total = total.multiply(new BigDecimal("0.90"));
         }
 
-        // 3. Ghi dữ liệu.
+        // 3. Persist data.
         saveOrder(connection, productId, quantity, total);
 
-        // 4. Tạo nội dung giao diện và gửi phản hồi.
+        // 4. Generate UI content and send response.
         response.setContentType("text/html;charset=UTF-8");
         response.getWriter().write(
-                "<html><body><h1>Đặt hàng thành công</h1>"
-                + "<p>Tổng tiền: " + total + "</p></body></html>"
+                "<html><body><h1>Order placed successfully</h1>"
+                + "<p>Total: " + total + "</p></body></html>"
         );
     } catch (SQLException ex) {
-        response.sendError(500, "Không thể tạo đơn hàng");
+        response.sendError(500, "Unable to create order");
     }
 }
 ~~~
 
-Trong cùng một phương thức có ít nhất bốn nhóm trách nhiệm:
+Within the same method, there are at least four groups of responsibilities:
 
-- Đọc tham số HTTP và chuyển kiểu dữ liệu.
-- Kiểm tra điều kiện đặt hàng và tính giá.
-- Mở kết nối, truy vấn và ghi dữ liệu.
-- Quyết định mã phản hồi, tạo HTML và gửi kết quả.
+- Reading HTTP parameters and converting data types.
+- Checking ordering conditions and calculating the price.
+- Opening connections, querying, and writing data.
+- Deciding the status code, generating HTML, and sending the result.
 
-Đoạn mã có thể chạy trong một tình huống nhỏ, nhưng Servlet đang hiểu quá nhiều chi tiết. Nó biết tên tham số của biểu mẫu, cách lưu đơn hàng, quy tắc giảm giá, cấu trúc HTML và cách báo lỗi HTTP. Một thay đổi ở bất kỳ phần nào cũng có thể buộc phải sửa cùng lớp này.
+The code can run in a small scenario, but the Servlet knows too many details. It knows form parameter names, how orders are saved, discount rules, HTML structure, and how to report HTTP errors. A change in any of these parts can force editing this same class.
 
-Ví dụ, nếu ứng dụng cần thêm giao diện di động hoặc một API cho phép đặt hàng, quy tắc tính giá và kiểm tra tồn kho vẫn giống nhau. Tuy nhiên, nếu các quy tắc đó nằm trong Servlet và gắn với phản hồi HTML, luồng API mới có thể phải sao chép chúng hoặc gọi lại một thành phần vốn được thiết kế cho trình duyệt.
+For example, if the application needs to add a mobile interface or an API for placing orders, the pricing and stock-checking rules remain the same. However, if those rules live inside the Servlet and are tied to an HTML response, the new API flow may have to duplicate them or call back into a component originally designed for browsers.
 
-## 3. Những hệ quả của việc trộn lẫn
+## 3. Consequences of Mixing Responsibilities
 
-### 3.1. Thay đổi giao diện có thể làm ảnh hưởng nghiệp vụ
+### 3.1. UI Changes Can Impact Business Logic
 
-Giả sử nhóm phát triển muốn thay trang HTML bằng một mẫu giao diện mới. Nếu mã tạo HTML nằm chung với mã tính tiền và lưu đơn hàng, việc chỉnh sửa giao diện có thể vô tình làm thay đổi luồng nghiệp vụ. Ngược lại, khi quy tắc giảm giá thay đổi, người sửa có thể phải thao tác trong một lớp vốn chủ yếu phục vụ HTTP và HTML.
+Suppose the development team wants to replace the HTML page with a new UI template. If the HTML-generating code is mixed with the pricing and order-saving code, editing the UI can inadvertently alter the business flow. Conversely, when a discount rule changes, the person making the edit may have to work inside a class primarily serving HTTP and HTML.
 
-Đây là dấu hiệu của **liên kết chặt**: một thành phần có quá nhiều lý do để thay đổi và phụ thuộc vào nhiều chi tiết thuộc các phần khác nhau.
+This is a sign of **tight coupling**: a single component has too many reasons to change and depends on many details belonging to different parts.
 
-### 3.2. Nghiệp vụ bị lặp lại giữa các điểm truy cập
+### 3.2. Business Logic Gets Duplicated Across Entry Points
 
-Một ứng dụng có thể tạo đơn hàng từ trang web, ứng dụng di động, API đối tác hoặc tác vụ nền. Nếu mỗi điểm truy cập tự kiểm tra tồn kho và tính giảm giá, các phiên bản quy tắc dễ dần khác nhau.
+An application may create orders from a web page, mobile app, partner API, or background job. If each entry point independently checks inventory and calculates discounts, the rule versions easily drift apart.
 
-Chẳng hạn, trang web có thể từ chối số lượng vượt tồn kho nhưng API lại quên kiểm tra. Một kênh có thể áp dụng mã giảm giá hết hạn vì quy tắc chưa được cập nhật ở đó. Lỗi không nhất thiết xuất phát từ thuật toán phức tạp; nó thường xuất phát từ việc một quy tắc quan trọng được đặt ở nhiều nơi.
+For instance, the web page might reject quantities exceeding stock while the API forgets to check. One channel might apply an expired coupon code because the rule has not been updated there. Bugs do not necessarily stem from complex algorithms; they often stem from placing an important rule in multiple locations.
 
-### 3.3. Kiểm thử khó và tốn kém hơn
+### 3.3. Testing Becomes Harder and More Costly
 
-Khi muốn kiểm tra quy tắc “không được đặt số lượng lớn hơn tồn kho”, người viết test có thể phải tạo request HTTP, dựng Servlet, cấu hình kết nối cơ sở dữ liệu và kiểm tra cả nội dung phản hồi. Một kiểm thử như vậy bao gồm nhiều yếu tố hơn điều kiện nghiệp vụ cần xác minh.
+To test the rule "cannot order a quantity greater than stock", the test author may have to construct an HTTP request, spin up a Servlet, configure a database connection, and inspect the response body. Such a test involves far more factors than the business condition being verified.
 
-Nếu quy tắc được đặt trong một thành phần nghiệp vụ riêng, có thể kiểm tra nó bằng dữ liệu đầu vào và kết quả mong đợi. Các kiểm thử HTTP vẫn cần thiết, nhưng chỉ tập trung vào việc request được tiếp nhận và phản hồi được tạo đúng cách.
+If the rule is placed in a separate business component, it can be tested using input data and expected results. HTTP tests are still needed, but they focus only on ensuring requests are received and responses are constructed properly.
 
-### 3.4. Xử lý lỗi trở nên không nhất quán
+### 3.4. Error Handling Becomes Inconsistent
 
-Một phương thức lớn thường xử lý lỗi theo nhiều cách: lỗi định dạng trả mã 400, lỗi nghiệp vụ trả một chuỗi HTML, lỗi cơ sở dữ liệu trả mã 500. Khi các nhánh lỗi tăng lên, rất dễ có trường hợp cùng một lỗi nhưng mỗi màn hình lại hiển thị khác nhau.
+A large method often handles errors in multiple ways: formatting errors return status 400, business errors return an HTML string, and database errors return status 500. As error branches grow, it becomes very easy for the same error to be displayed differently across screens.
 
-Ngoài ra, lỗi kỹ thuật như mất kết nối cơ sở dữ liệu có thể bị trộn với lỗi người dùng như nhập số lượng không hợp lệ. Hai loại lỗi này cần cách xử lý khác nhau: lỗi đầu vào cần hướng dẫn người dùng sửa biểu mẫu; lỗi kỹ thuật cần được ghi log và trả thông báo an toàn.
+In addition, technical errors such as losing a database connection can get mixed with user errors such as entering an invalid quantity. These two error types require different handling: input errors need to guide the user to fix the form; technical errors need to be logged and return a safe message.
 
-### 3.5. Ranh giới bảo mật khó được kiểm soát
+### 3.5. Security Boundaries Become Hard to Control
 
-Dữ liệu từ trình duyệt luôn cần được xem là dữ liệu không đáng tin cậy. Nếu cùng một đoạn mã vừa nhận dữ liệu, vừa truy vấn, vừa tạo HTML, người phát triển dễ bỏ sót một bước bảo vệ:
+Data from the browser must always be treated as untrusted. If the same piece of code receives data, queries the database, and builds HTML, developers easily miss a protection step:
 
-- Ghép trực tiếp dữ liệu đầu vào vào câu SQL có thể tạo lỗ hổng SQL injection. Truy vấn có tham số giúp giảm rủi ro này.
-- Đưa dữ liệu người dùng vào HTML mà không escape phù hợp có thể tạo lỗ hổng cross-site scripting (XSS).
-- Tin vào giá, vai trò, trạng thái hoặc mã người dùng do trình duyệt gửi lên có thể cho phép người dùng sửa dữ liệu để vượt qua quy tắc.
-- Chỉ ẩn nút trên giao diện không thay thế được việc kiểm tra quyền truy cập ở phía máy chủ.
+- Concatenating input data directly into SQL queries can create SQL injection vulnerabilities. Parameterized queries help reduce this risk.
+- Inserting user data into HTML without proper escaping can create cross-site scripting (XSS) vulnerabilities.
+- Trusting prices, roles, statuses, or user IDs submitted by the browser can allow users to tamper with data to bypass rules.
+- Merely hiding a button in the UI does not replace server-side authorization checks.
 
-Khi trách nhiệm được phân định, nhóm phát triển dễ xác định nơi kiểm tra dữ liệu, nơi áp dụng quyền nghiệp vụ và nơi mã hóa đầu ra. Việc tách lớp không tự động làm ứng dụng an toàn; các biện pháp bảo mật vẫn phải được triển khai ở đúng ranh giới.
+When responsibilities are clearly defined, the development team can easily identify where to validate data, where to enforce business permissions, and where to encode output. Separating layers does not automatically make an application secure; security measures must still be implemented at the right boundaries.
 
-### 3.6. Giao dịch và trạng thái khó được quản lý
+### 3.6. Transactions and State Become Hard to Manage
 
-Tạo đơn hàng có thể bao gồm nhiều thao tác liên quan: kiểm tra tồn kho, giữ hàng, lưu đơn hàng và ghi nhận thanh toán. Nếu các thao tác được rải trong mã xử lý request, khó nhìn ra đâu là một đơn vị công việc cần được thực hiện nhất quán.
+Placing an order may involve multiple related operations: checking stock, reserving items, saving the order, and recording payment. If operations are scattered inside request-handling code, it is hard to see what constitutes a single unit of work that must execute consistently.
 
-Ví dụ, đơn hàng đã được lưu nhưng tồn kho chưa được cập nhật có thể tạo ra trạng thái không hợp lệ. Phần nghiệp vụ hoặc trường hợp sử dụng cần xác định ranh giới giao dịch phù hợp để các thao tác liên quan được xử lý nhất quán.
+For example, saving the order without updating inventory can produce an invalid state. The business layer or use case needs to define appropriate transaction boundaries so that related operations are handled consistently.
 
-## 4. MVC phân chia trách nhiệm như thế nào?
+## 4. How Does MVC Divide Responsibilities?
 
-MVC tổ chức ứng dụng quanh ba vai trò chính. Tên gọi của chúng mô tả trách nhiệm, không bắt buộc mỗi vai trò chỉ được triển khai bằng đúng một lớp.
+MVC organizes an application around three main roles. Their names describe responsibilities, without requiring each role to be implemented by exactly one class.
 
-| Thành phần | Trách nhiệm chính | Ví dụ trong chức năng đặt hàng |
+| Component | Primary Responsibility | Example in Order Placement |
 |---|---|---|
-| **Model** | Đại diện trạng thái và quy tắc của ứng dụng; thực hiện hoặc hỗ trợ các thao tác nghiệp vụ | Sản phẩm, đơn hàng, quy tắc tồn kho, dịch vụ tạo đơn, thành phần lưu trữ |
-| **View** | Trình bày dữ liệu cho người dùng và cung cấp cách tương tác | Biểu mẫu đặt hàng, trang xác nhận, thông báo lỗi |
-| **Controller** | Tiếp nhận tương tác, chuyển dữ liệu request thành đầu vào phù hợp, gọi nghiệp vụ và chọn phản hồi | Nhận `POST /orders`, gọi chức năng tạo đơn, trả biểu mẫu có lỗi hoặc chuyển hướng |
+| **Model** | Represents application state and rules; executes or supports business operations | Product, order, inventory rules, order-creation service, persistence component |
+| **View** | Presents data to the user and provides ways to interact | Order form, confirmation page, error messages |
+| **Controller** | Receives interactions, converts request data into suitable inputs, calls business logic, and selects the response | Receives `POST /orders`, calls order creation, returns form with errors or redirects |
 
-### Model: dữ liệu và quy tắc của ứng dụng
+### Model: Application Data and Rules
 
-Model không chỉ có nghĩa là một lớp chứa các thuộc tính hoặc một bản ghi cơ sở dữ liệu. Trong kiến trúc MVC, Model đại diện cho trạng thái và hành vi nghiệp vụ mà ứng dụng cần bảo vệ.
+The Model does not just mean a class holding attributes or a database record. In MVC architecture, the Model represents the state and business behavior that the application must protect.
 
-Với chức năng đặt hàng, Model có thể bao gồm:
+For the order placement feature, the Model may include:
 
-- Đối tượng `Product` biểu diễn sản phẩm và các điều kiện liên quan đến tồn kho.
-- Đối tượng `Order` biểu diễn đơn hàng và trạng thái của đơn hàng.
-- Dịch vụ hoặc trường hợp sử dụng tạo đơn hàng, tính giá và áp dụng chính sách giảm giá.
-- Thành phần repository hỗ trợ đọc và lưu trạng thái.
+- A `Product` object representing the product and stock-related conditions.
+- An `Order` object representing the order and its status.
+- A service or use case that creates the order, calculates the price, and applies discount policies.
+- A repository component supporting reading and persisting state.
 
-Model cần giữ các quy tắc quan trọng để mọi kênh truy cập đều áp dụng nhất quán. Ví dụ, dù request đến từ trang web hay API, số lượng đặt hàng vẫn phải thỏa mãn quy tắc của ứng dụng.
+The Model should hold important rules so that all access channels enforce them consistently. For example, whether a request comes from a web page or an API, the order quantity must still satisfy the application's rules.
 
-### View: tập trung vào cách trình bày
+### View: Focusing on Presentation
 
-View nhận dữ liệu cần hiển thị và chuyển chúng thành giao diện. View có thể hiển thị tên sản phẩm, tổng tiền, lỗi theo trường và hướng dẫn người dùng sửa biểu mẫu.
+The View receives data to display and turns it into a user interface. The View can show product names, totals, field-level errors, and instructions to help the user correct the form.
 
-View không nên tự quyết định một đơn hàng có được phép tạo hay không, cũng không nên tự truy vấn cơ sở dữ liệu để tìm giá. Những quyết định đó thuộc về Model hoặc các thành phần nghiệp vụ được Model sử dụng. View cũng cần escape dữ liệu khi đưa nội dung động vào HTML.
+The View should not decide on its own whether an order is allowed to be created, nor should it query the database itself to look up prices. Those decisions belong to the Model or business components used by the Model. The View must also escape data when inserting dynamic content into HTML.
 
-### Controller: điều phối tương tác
+### Controller: Coordinating Interactions
 
-Controller là điểm tiếp nhận request hoặc sự kiện từ người dùng. Controller đọc dữ liệu request, phối hợp việc chuyển đổi và kiểm tra định dạng, gọi chức năng nghiệp vụ, sau đó quyết định phản hồi phù hợp.
+The Controller is the entry point for user requests or events. The Controller reads request data, coordinates conversion and format validation, calls business functionality, and then decides on the appropriate response.
 
-Controller nên giữ vai trò điều phối. Nếu Controller tự tính giá, áp dụng chính sách giảm giá, cập nhật tồn kho và tạo câu SQL, nó đang hấp thụ trách nhiệm của Model và lớp lưu trữ.
+The Controller should maintain a coordinating role. If the Controller computes prices itself, applies discount policies, updates stock, and builds SQL queries, it is absorbing the responsibilities of the Model and the persistence layer.
 
-> Trong một số framework web, từ `Model` còn được dùng cho đối tượng chứa thuộc tính được đưa từ Controller sang View. Đối tượng truyền dữ liệu cho View này không đồng nghĩa với toàn bộ Model nghiệp vụ của kiến trúc MVC. Cần phân biệt hai cách dùng thuật ngữ theo ngữ cảnh.
+> In some web frameworks, the word `Model` is also used for an object holding attributes passed from the Controller to the View. This view data-transfer object is not synonymous with the entire business Model of the MVC architecture. You must distinguish the two usages of the term by context.
 
-## 5. Luồng request khi các trách nhiệm được tách rõ
+## 5. Request Flow When Responsibilities Are Clearly Separated
 
-Với biểu mẫu đặt hàng, luồng xử lý có thể diễn ra như sau:
+For the order form, the processing flow can proceed as follows:
 
-1. Trình duyệt gửi `GET /orders/new`. Controller chọn View để hiển thị biểu mẫu.
-2. Người dùng nhập mã sản phẩm, số lượng và mã giảm giá rồi gửi `POST /orders`.
-3. Controller tiếp nhận request và chuyển dữ liệu sang một đối tượng đầu vào có cấu trúc rõ ràng.
-4. Ứng dụng kiểm tra định dạng và các ràng buộc đầu vào cơ bản, chẳng hạn số lượng phải là số nguyên dương.
-5. Controller gọi chức năng tạo đơn hàng trong Model.
-6. Model kiểm tra các quy tắc nghiệp vụ, thực hiện thao tác cần thiết và lưu trạng thái.
-7. Controller nhận kết quả. Nếu có lỗi đầu vào hoặc lỗi nghiệp vụ có thể khắc phục, Controller đưa lỗi trở lại View; nếu thành công, Controller chuyển hướng đến trang chi tiết đơn hàng.
-8. View trình bày kết quả cho người dùng.
+1. The browser sends `GET /orders/new`. The Controller selects a View to display the form.
+2. The user enters the product code, quantity, and coupon code, then submits `POST /orders`.
+3. The Controller receives the request and binds the data into an input object with a clear structure.
+4. The application checks formatting and basic input constraints, such as quantity being a positive integer.
+5. The Controller calls the order creation function in the Model.
+6. The Model checks business rules, performs necessary operations, and saves the state.
+7. The Controller receives the result. If there are input errors or recoverable business errors, the Controller returns the errors to the View; if successful, the Controller redirects to the order detail page.
+8. The View presents the result to the user.
 
 ~~~mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant Browser as Trình duyệt
+    actor User as User
+    participant Browser as Browser
     participant C as Controller
-    participant M as Model / nghiệp vụ
-    participant DB as Kho dữ liệu
+    participant M as Model / Business Logic
+    participant DB as Data Store
     participant V as View
 
-    User->>Browser: Gửi biểu mẫu đặt hàng
+    User->>Browser: Submit order form
     Browser->>C: POST /orders
-    C->>C: Đọc và kiểm tra định dạng đầu vào
+    C->>C: Read and validate input format
     C->>M: createOrder(command)
-    M->>DB: Đọc sản phẩm và lưu đơn hàng
-    DB-->>M: Dữ liệu và kết quả lưu
-    M-->>C: Kết quả nghiệp vụ
-    C->>V: Chọn dữ liệu cho trang phản hồi
+    M->>DB: Read product and save order
+    DB-->>M: Data and save result
+    M-->>C: Business result
+    C->>V: Select data for response page
     V-->>Browser: HTML
-    Browser-->>User: Hiển thị kết quả
+    Browser-->>User: Display result
 ~~~
 
-Sơ đồ mô tả một luồng thành công ở mức khái quát. Trong thực tế, khi kiểm tra đầu vào hoặc nghiệp vụ thất bại, Controller có thể trả lại biểu mẫu cùng thông báo lỗi. Khi tạo đơn thành công, ứng dụng web thường dùng mẫu **Post/Redirect/Get**: phản hồi POST bằng chuyển hướng, sau đó trình duyệt gửi GET để tải trang kết quả. Cách này giúp việc tải lại trang kết quả không vô tình gửi lại biểu mẫu POST.
+The diagram depicts a successful flow at a high level. In practice, when input validation or business logic fails, the Controller may return the form along with error messages. When order creation succeeds, web applications often use the **Post/Redirect/Get** pattern: responding to POST with a redirect, after which the browser sends a GET to load the result page. This prevents reloading the result page from accidentally resubmitting the POST form.
 
-## 6. Phác thảo cách phân chia trong Java
+## 6. Outline of Separation in Java
 
-Có thể tổ chức chức năng tạo đơn hàng thành các thành phần có hợp đồng rõ ràng. Ví dụ sau dùng cú pháp gần với Spring MVC để minh họa vai trò; tên lớp và phương thức có thể khác tùy framework.
+The order creation feature can be organized into components with clear contracts. The following example uses syntax close to Spring MVC to illustrate roles; class and method names may vary by framework.
 
-### Đối tượng tiếp nhận dữ liệu biểu mẫu
+### Form Data Input Object
 
-Không nên mặc định gắn trực tiếp dữ liệu trình duyệt vào đối tượng nghiệp vụ hoặc đối tượng lưu trữ. Một lớp đầu vào riêng giúp xác định rõ những trường mà request được phép gửi.
+Browser data should not be bound directly to business objects or persistence objects by default. A dedicated input class clearly defines which fields a request is allowed to submit.
 
 ~~~java
 public class CreateOrderForm {
@@ -222,13 +222,13 @@ public class CreateOrderForm {
 
     private String couponCode;
 
-    // Getter và setter
+    // Getters and setters
 }
 ~~~
 
-Đối tượng này là hợp đồng dữ liệu của biểu mẫu. Các ràng buộc như trường bắt buộc, kiểu dữ liệu hoặc số lượng dương có thể được kiểm tra trong quá trình binding và validation. Khi chuyển sang nghiệp vụ, ứng dụng có thể ánh xạ nó thành một command phù hợp.
+This object is the form's data contract. Constraints such as required fields, data types, or positive quantity can be checked during binding and validation. When passing to business logic, the application can map it to an appropriate command.
 
-### Controller tiếp nhận và điều phối
+### Controller Receiving and Coordinating
 
 ~~~java
 @Controller
@@ -265,11 +265,11 @@ public class OrderController {
 }
 ~~~
 
-Controller thực hiện các việc thuộc ranh giới web: nhận biểu mẫu, kiểm tra lỗi binding, chuyển dữ liệu thành command, gọi dịch vụ nghiệp vụ và chọn tên View hoặc URL chuyển hướng. Controller không tự tính tổng tiền hay cập nhật tồn kho.
+The Controller performs tasks belonging to the web boundary: receiving the form, checking binding errors, converting data into a command, calling the business service, and choosing the View name or redirect URL. The Controller does not calculate the total price or update stock itself.
 
-Trong một ứng dụng thực tế, cần đặt đối tượng `BindingResult` ngay sau tham số được kiểm tra theo quy ước của framework. Cách ánh xạ lỗi nghiệp vụ thành lỗi toàn biểu mẫu hoặc lỗi theo trường cũng cần được thiết kế nhất quán để View có thể hiển thị đúng vị trí.
+In a real application, the `BindingResult` object must be placed immediately after the validated parameter per framework conventions. Mapping business errors to form-wide errors or field-level errors also needs to be designed consistently so the View can display them in the right place.
 
-### Model thực hiện quy tắc nghiệp vụ
+### Model Executing Business Rules
 
 ~~~java
 public class OrderService {
@@ -298,83 +298,83 @@ public class OrderService {
 }
 ~~~
 
-Đây là phác thảo để thể hiện ranh giới trách nhiệm. Trong ứng dụng có cập nhật tồn kho hoặc nhiều thao tác ghi liên quan, dịch vụ cần phối hợp giao dịch phù hợp; ví dụ, việc giữ hàng và lưu đơn phải được thiết kế để tránh tạo trạng thái dở dang. Các repository và chính sách giá cũng cần có hợp đồng rõ ràng.
+This is an outline to show responsibility boundaries. In an application that updates stock or performs multiple related writes, the service needs to coordinate appropriate transactions; for instance, reserving stock and saving the order must be designed to avoid leaving partial states. Repositories and pricing policies also need clear contracts.
 
-### View trình bày dữ liệu và lỗi
+### View Presenting Data and Errors
 
-View có thể hiển thị một biểu mẫu HTML tương ứng với hợp đồng đầu vào:
+The View can render an HTML form matching the input contract:
 
 ~~~html
 <form method="post" action="/orders">
-    <label for="productId">Mã sản phẩm</label>
+    <label for="productId">Product ID</label>
     <input id="productId" name="productId" type="text">
 
-    <label for="quantity">Số lượng</label>
+    <label for="quantity">Quantity</label>
     <input id="quantity" name="quantity" type="number" min="1">
 
-    <label for="couponCode">Mã giảm giá</label>
+    <label for="couponCode">Coupon code</label>
     <input id="couponCode" name="couponCode" type="text">
 
-    <button type="submit">Đặt hàng</button>
+    <button type="submit">Place Order</button>
 </form>
 ~~~
 
-Khi dùng framework có cơ chế bảo vệ CSRF, biểu mẫu phải gửi token theo đúng cấu hình của ứng dụng. View cũng cần hiển thị lại giá trị hợp lệ đã nhập và thông báo lỗi phù hợp, đồng thời escape dữ liệu động theo ngữ cảnh HTML.
+When using a framework with CSRF protection, the form must submit the token as configured by the application. The View also needs to re-display valid entered values and appropriate error messages while escaping dynamic data in the HTML context.
 
-## 7. Phân biệt kiểm tra đầu vào và quy tắc nghiệp vụ
+## 7. Distinguishing Input Validation and Business Rules
 
-Một điểm dễ nhầm khi áp dụng MVC là đưa toàn bộ việc kiểm tra dữ liệu vào Controller. Không phải mọi quy tắc đều là kiểm tra biểu mẫu.
+A common mistake when applying MVC is putting all data checks in the Controller. Not every rule is form validation.
 
-| Loại kiểm tra | Ví dụ | Vị trí phù hợp |
+| Check Type | Examples | Appropriate Location |
 |---|---|---|
-| Định dạng và cấu trúc request | Thiếu `productId`, `quantity` không chuyển được thành số, chuỗi vượt giới hạn cho phép | Binding, DTO/form và validation ở ranh giới request |
-| Quy tắc nghiệp vụ | Sản phẩm ngừng bán, tồn kho không đủ, mã giảm giá hết hạn, khách hàng không đủ điều kiện mua | Model, domain hoặc dịch vụ nghiệp vụ |
-| Quyền truy cập | Người dùng có được xem đơn hàng này hoặc thực hiện thao tác này không? | Cơ chế xác thực và phân quyền của ứng dụng; kiểm tra quyền trên tài nguyên tại phía máy chủ |
-| An toàn khi trình bày và lưu trữ | Dữ liệu có được escape khi xuất HTML và truyền vào SQL theo cách an toàn không? | View và lớp truy cập dữ liệu, cùng các cơ chế bảo mật liên quan |
+| Request format and structure | Missing `productId`, `quantity` cannot be parsed as a number, string exceeds allowed length | Binding, DTO/form, and validation at the request boundary |
+| Business rules | Discontinued product, insufficient stock, expired coupon, customer ineligible to purchase | Model, domain, or business service |
+| Access permissions | Is the user allowed to view this order or perform this action? | Application authentication and authorization mechanisms; server-side resource permission checks |
+| Safety in presentation and storage | Is data escaped on HTML output and passed safely into SQL? | View and data access layer, along with related security controls |
 
-Ví dụ, `quantity` không phải số nguyên là lỗi định dạng request. Nhưng số lượng lớn hơn tồn kho là quy tắc nghiệp vụ vì nó phụ thuộc vào trạng thái hiện tại của sản phẩm. Quy tắc tồn kho phải được thực thi ở phía Model ngay cả khi Controller đã kiểm tra dữ liệu biểu mẫu.
+For example, `quantity` not being an integer is a request format error. However, quantity exceeding stock is a business rule because it depends on the product's current state. The stock rule must be enforced on the Model side even if the Controller has already validated the form data.
 
-Tương tự, một biểu mẫu có thể không hiển thị trường `price`, nhưng điều đó không có nghĩa máy chủ có thể tin giá do trình duyệt gửi lên. Giá cần được xác định từ nguồn dữ liệu đáng tin cậy và chính sách nghiệp vụ ở phía máy chủ.
+Similarly, a form might not display a `price` field, yet that does not mean the server can trust a price sent by the browser. The price must be determined from trusted data sources and business policies on the server side.
 
-## 8. Kiểm thử cũng được phân chia theo trách nhiệm
+## 8. Testing Is Also Divided by Responsibility
 
-Khi ranh giới giữa các thành phần rõ ràng, mỗi loại kiểm thử có thể tập trung vào một câu hỏi cụ thể:
+When boundaries between components are clear, each type of test can focus on a specific question:
 
-- **Kiểm thử Model hoặc dịch vụ nghiệp vụ:** Với sản phẩm có tồn kho là 2, yêu cầu mua 3 sản phẩm phải bị từ chối. Kiểm thử tập trung vào quy tắc và kết quả nghiệp vụ.
-- **Kiểm thử Controller:** Khi gửi số lượng không hợp lệ, ứng dụng trả lại biểu mẫu với lỗi phù hợp. Khi dữ liệu hợp lệ, Controller gọi chức năng nghiệp vụ và chuyển hướng đúng.
-- **Kiểm thử tích hợp:** Khi tạo đơn hàng thành công, dữ liệu đơn hàng và các thay đổi liên quan được lưu nhất quán.
-- **Kiểm thử View:** Biểu mẫu có đúng tên trường, hiển thị lỗi dễ hiểu và trình bày dữ liệu động an toàn.
+- **Testing the Model or business service:** For a product with stock of 2, an order for 3 items must be rejected. Tests focus on business rules and outcomes.
+- **Testing the Controller:** When submitting an invalid quantity, the application returns the form with appropriate errors. When data is valid, the Controller calls the business function and redirects properly.
+- **Integration testing:** When an order is created successfully, the order data and related changes are persisted consistently.
+- **Testing the View:** The form has the right field names, displays understandable errors, and renders dynamic data safely.
 
-Không phải mọi ứng dụng đều cần cùng một số lượng lớp hoặc cùng một bộ kiểm thử. Mục tiêu là kiểm tra đúng trách nhiệm ở nơi nó được đặt, nhờ đó lỗi được khoanh vùng dễ hơn.
+Not every application needs the same number of classes or the same test suite. The goal is to test each responsibility where it resides, making bugs easier to isolate.
 
-## 9. Tách trách nhiệm mà không chia lớp máy móc
+## 9. Separating Responsibilities Without Mechanical Layering
 
-MVC không yêu cầu tạo thật nhiều lớp chỉ để có đủ ba chữ Model, View và Controller. Một chức năng nhỏ có thể dùng ít thành phần hơn, miễn là ranh giới trách nhiệm vẫn dễ hiểu.
+MVC does not require creating many classes just to have all three words Model, View, and Controller. A small feature can use fewer components as long as responsibility boundaries remain clear.
 
-Một số dấu hiệu cho thấy Controller đang làm quá nhiều việc:
+Some signs that a Controller is doing too much:
 
-- Controller chứa công thức tính giá, chính sách giảm giá hoặc quy tắc chuyển trạng thái.
-- Controller trực tiếp điều khiển nhiều câu truy vấn và cập nhật dữ liệu.
-- Controller tự tạo chuỗi HTML lớn hoặc quyết định chi tiết bố cục giao diện.
-- Nhiều Controller lặp lại cùng một quy tắc nghiệp vụ.
-- Muốn kiểm thử một quy tắc nghiệp vụ phải dựng đầy đủ request, response và giao diện.
+- The Controller contains pricing formulas, discount policies, or state transition rules.
+- The Controller directly orchestrates multiple database queries and updates.
+- The Controller builds large HTML strings or decides UI layout details.
+- Multiple Controllers duplicate the same business rule.
+- Testing a business rule requires setting up a full request, response, and UI.
 
-Khi gặp các dấu hiệu này, hãy xác định phần nào là quy tắc của ứng dụng, phần nào là chi tiết HTTP, phần nào là trình bày, rồi chuyển trách nhiệm về thành phần phù hợp. Không cần tách một phương thức đơn giản thành nhiều lớp nếu việc đó không làm ranh giới rõ hơn.
+When you see these signs, identify which part is an application rule, which part is HTTP detail, and which part is presentation, then move each responsibility to the appropriate component. There is no need to split a simple method into multiple classes if doing so does not make boundaries clearer.
 
-## 10. Checklist nhận diện vấn đề
+## 10. Problem Identification Checklist
 
-Khi xem xét một chức năng web, có thể tự hỏi:
+When reviewing a web feature, you can ask:
 
-1. Nếu thay HTML bằng JSON, quy tắc nghiệp vụ có phải viết lại không?
-2. Nếu một quy tắc nghiệp vụ thay đổi, có phải sửa nhiều Controller hoặc nhiều trang không?
-3. Có thể kiểm thử quy tắc chính mà không cần tạo request HTTP và dựng giao diện không?
-4. Dữ liệu từ trình duyệt có được kiểm tra và chuyển thành hợp đồng đầu vào rõ ràng không?
-5. Giá, quyền và trạng thái quan trọng có được xác định ở phía máy chủ không?
-6. Lỗi đầu vào, lỗi nghiệp vụ và lỗi kỹ thuật có cách xử lý phù hợp không?
-7. View có tập trung vào trình bày, Controller có tập trung vào điều phối và Model có giữ các quy tắc ứng dụng không?
+1. If HTML were replaced with JSON, would the business rules have to be rewritten?
+2. If a business rule changes, would multiple Controllers or pages have to be edited?
+3. Can core rules be tested without creating an HTTP request and rendering a UI?
+4. Is data from the browser validated and converted into a clear input contract?
+5. Are prices, permissions, and critical states determined on the server side?
+6. Are input errors, business errors, and technical errors handled appropriately?
+7. Does the View focus on presentation, the Controller focus on coordination, and the Model hold application rules?
 
-Nếu nhiều câu trả lời cho thấy các phần đang phụ thuộc trực tiếp vào nhau, đó là dấu hiệu nên xem lại cách tổ chức theo MVC.
+If many answers show that parts depend directly on one another, that is a sign to revisit the MVC organization.
 
-## Kết luận
+## Conclusion
 
-Khi giao diện, xử lý đầu vào và nghiệp vụ trộn lẫn, ứng dụng dễ phát sinh liên kết chặt, lặp quy tắc, khó kiểm thử và khó kiểm soát lỗi cũng như bảo mật. MVC giúp làm rõ ba vai trò: Model giữ trạng thái và quy tắc ứng dụng, View trình bày thông tin, Controller tiếp nhận tương tác và điều phối luồng request. Ranh giới này giúp mỗi phần có thể thay đổi và được kiểm thử với phạm vi rõ ràng hơn, đồng thời giữ cho quy tắc nghiệp vụ nhất quán giữa các cách truy cập ứng dụng.
+When UI, input handling, and business logic are mixed together, applications easily develop tight coupling, duplicated rules, hard-to-test code, and poorly controlled error handling and security. MVC clarifies three roles: the Model holds application state and rules, the View presents information, and the Controller receives interactions and coordinates the request flow. These boundaries allow each part to change and be tested within a clearer scope, while keeping business rules consistent across different ways of accessing the application.

@@ -1,98 +1,98 @@
-# Sơ đồ hỗ trợ đọc cấu trúc và luồng dữ liệu
+# Diagrams to Aid Reading Structure and Data Flow
 
-Một hệ thống có thể có những tên lớp dễ hiểu, phương thức ngắn và kiểm thử đầy đủ nhưng người mới tham gia vẫn khó trả lời: **“Khi một yêu cầu đến, dữ liệu đi qua những đâu, phần nào quyết định quy tắc, và phần nào thực sự truy cập cơ sở dữ liệu?”** Việc phải mở hàng chục file để lần theo từng lời gọi khiến bảo trì tốn thời gian; việc hiểu sai hướng phụ thuộc hoặc bỏ sót một bước kiểm tra còn có thể gây lỗi.
+A system may have clear class names, short methods, and thorough tests, yet newcomers still struggle to answer: **"When a request arrives, where does the data go, which part decides the rules, and which part actually accesses the database?"** Opening dozens of files to trace every call makes maintenance slow; misunderstanding dependency direction or missing a validation step can even cause bugs.
 
-Trong chương **Tài liệu** của `CODE_QUALITY_FUNDAMENTALS`, chúng ta học cách dùng **sơ đồ** để giải thích cấu trúc và luồng dữ liệu. Bài học phục vụ mục tiêu hiểu những thuộc tính khiến mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**: tài liệu tốt không chỉ liệt kê thành phần, mà còn làm rõ ranh giới trách nhiệm, dữ liệu đầu vào, nơi chuyển đổi và nơi phát sinh tác dụng phụ.
+In the **Documentation** chapter of `CODE_QUALITY_FUNDAMENTALS`, we learn how to use **diagrams** to explain structure and data flow. This lesson supports understanding the properties that make source code **reliable, understandable, and easy to change**: good documentation does not merely list components, it clarifies responsibility boundaries, input data, transformation points, and where side effects occur.
 
-Sau bài học, bạn có thể chọn đúng loại sơ đồ theo câu hỏi cần trả lời; đọc và vẽ sơ đồ cấu trúc, luồng dữ liệu và trình tự; gắn chúng với một ví dụ Java; đánh dấu ranh giới tin cậy; và biết cách giữ sơ đồ không bị lỗi thời khi mã thay đổi.
+After this lesson, you will be able to pick the right diagram type for the question at hand; read and draw structure, data flow, and sequence diagrams; tie them to a Java example; mark trust boundaries; and keep diagrams from going stale when code changes.
 
-> **Nguyên tắc cốt lõi:** Sơ đồ là một mô hình có chủ đích, được giản lược để trả lời một câu hỏi cụ thể. Nó **hỗ trợ đọc mã và kiểm tra giả thiết**, không tự trở thành bằng chứng rằng mọi hành vi của hệ thống đều đúng.
+> **Core principle:** A diagram is an intentional, simplified model created to answer a specific question. It **supports reading code and checking hypotheses**, rather than serving as proof that all system behaviors are correct.
 
-## 1. Trước khi vẽ, xác định câu hỏi cần giải đáp
+## 1. Before Drawing, Identify the Question to Answer
 
-“Sơ đồ kiến trúc” là một tên gọi rất rộng. Nếu không xác định người đọc đang muốn biết điều gì, sơ đồ dễ trở thành một tấm hình đầy hộp và mũi tên nhưng ít giá trị sử dụng.
+"Architecture diagram" is a very broad term. Without identifying what the reader wants to know, a diagram easily becomes a picture full of boxes and arrows with little practical value.
 
-Các câu hỏi thường gặp:
+Common questions:
 
-- **Cấu trúc:** Những module hoặc lớp chính là gì? Ai phụ thuộc vào ai? Ai sở hữu quy tắc tính giá?
-- **Luồng dữ liệu:** Dữ liệu từ request được kiểm tra và chuyển đổi ở đâu? Giá lấy từ nguồn nào? Kết quả được trả ra đâu?
-- **Trình tự thực thi:** Khi một thao tác được gọi, bước nào phải xảy ra trước bước nào? Có nhánh lỗi hoặc công việc bất đồng bộ không?
-- **Trạng thái:** Một đối tượng trải qua những trạng thái nào? Lời gọi nào thay đổi trạng thái?
-- **Triển khai:** Thành phần chạy trên tiến trình hoặc máy nào, và giao tiếp qua giao thức gì?
+- **Structure:** What are the main modules or classes? Who depends on whom? Who owns the pricing rules?
+- **Data flow:** Where is request data validated and transformed? Where are unit prices fetched from? Where is the result returned?
+- **Execution sequence:** When an operation is invoked, which step must happen before another? Are there error branches or asynchronous tasks?
+- **State:** Which states does an object pass through? Which calls trigger state transitions?
+- **Deployment:** Which processes or machines run each component, and over which protocols do they communicate?
 
-Không nên ép một sơ đồ duy nhất giải đáp cả năm câu hỏi. Thường hiệu quả hơn khi giữ một sơ đồ tổng quan nhỏ và một vài sơ đồ chuyên biệt cho những luồng hoặc ranh giới cần hiểu sâu.
+Do not force a single diagram to answer all five questions. It is usually more effective to keep one small overview diagram alongside a few focused diagrams for flows or boundaries needing deeper understanding.
 
-| Loại sơ đồ | Phù hợp để trả lời | Không nên tự suy ra |
+| Diagram Type | Best Suited to Answer | What Not to Infer |
 | --- | --- | --- |
-| **Cấu trúc/thành phần** | Module, lớp, trách nhiệm, phụ thuộc giữa thành phần | Thứ tự runtime hoặc số lần phương thức được gọi |
-| **Luồng dữ liệu (data flow)** | Nguồn dữ liệu, các bước chuyển đổi, nơi lưu/tiêu thụ, ranh giới tin cậy | Dữ liệu luôn được xử lý tuần tự như vị trí các hộp |
-| **Trình tự (sequence)** | Tương tác theo thời gian cho một kịch bản, nhánh thành công/lỗi | Hành vi của mọi kịch bản chưa được vẽ |
-| **Trạng thái (state)** | Trạng thái hợp lệ và những chuyển đổi được phép | Cơ chế lưu bền vững hay an toàn đồng thời của triển khai |
-| **Triển khai (deployment)** | Tiến trình, dịch vụ, vùng mạng và các kết nối | Chi tiết thuật toán hoặc quyền truy cập dữ liệu nếu chưa được thể hiện |
+| **Structure / component** | Modules, classes, responsibilities, dependencies between components | Runtime order or how many times a method is called |
+| **Data flow (DFD)** | Data sources, transformations, storage/consumption points, trust boundaries | That data is always processed sequentially in box layout order |
+| **Sequence** | Time-ordered interactions for one scenario, success/error branches | Behavior of un-drawn scenarios |
+| **State** | Valid states and permitted transitions | Persistence mechanism or concurrency safety of implementation |
+| **Deployment** | Processes, services, network zones, and connections | Algorithm details or data access rules if not explicitly shown |
 
-Bài này tập trung vào **cấu trúc và luồng dữ liệu**, dùng sơ đồ trình tự làm cầu nối để giải thích cách thực thi một yêu cầu.
+This lesson focuses on **structure and data flow**, using sequence diagrams as a bridge to explain how a request executes.
 
-## 2. Một tình huống Java xuyên suốt: tính báo giá giỏ hàng
+## 2. End-to-End Java Scenario: Calculating a Cart Quote
 
-Xét API minh họa `POST /quotes` của một cửa hàng. Client gửi danh sách mã sản phẩm và số lượng; hệ thống lấy **đơn giá từ danh mục do server quản lý**, tính tổng tiền hàng và phí giao hàng rồi trả báo giá.
+Consider an illustrative store API `POST /quotes`. The client sends a list of product SKUs and quantities; the system fetches **unit prices from a server-managed catalog**, computes merchandise subtotal and shipping fee, and returns a quote.
 
-Quy tắc nghiệp vụ dùng trong bài:
+Business rules used in this lesson:
 
-1. Mỗi dòng có SKU khác rỗng và số lượng dương; một yêu cầu có từ 1 đến 20 dòng.
-2. Đơn giá phải lấy từ `PriceCatalog` tin cậy, **không lấy từ client**.
-3. Khách VIP được miễn phí giao hàng.
-4. Khách thường có tổng tiền hàng từ **300.000 VND** được miễn phí; trường hợp còn lại chịu **30.000 VND**.
-5. Mã SKU không tồn tại được trả về lỗi có ý nghĩa; bài không tự giả định sản phẩm giá bằng 0.
-6. Báo giá chỉ được **tính và trả về**; ví dụ chưa đặt hàng, trừ tiền, giữ tồn kho hay lưu báo giá.
+1. Each line has a non-blank SKU and positive quantity; a request has 1 to 20 lines.
+2. Unit prices must come from the trusted `PriceCatalog`, **not from the client**.
+3. VIP customers receive free shipping.
+4. Regular customers with a merchandise subtotal of **300,000 VND** or more get free shipping; otherwise they pay **30,000 VND**.
+5. Non-existent SKU codes return a meaningful error; the lesson does not assume a default price of 0.
+6. A quote is only **computed and returned**; the example does not place orders, charge payment, reserve stock, or persist quotes.
 
-Lưu ý về danh tính: thông tin `vip` chỉ được sử dụng nếu do **phía server xác minh** từ tài khoản hoặc chính sách khách hàng. Client không được tự gửi `"vip": true` rồi làm thay đổi phí mà không có bước kiểm tra quyền lợi tương ứng.
+Identity note: the `vip` attribute may only be used if **verified server-side** from the customer's account or policy. Clients must not send `"vip": true` themselves and alter the fee without a corresponding authorization check.
 
-Với tình huống này, ta cần ba câu trả lời khác nhau:
+For this scenario, we need three distinct answers:
 
-- **Cấu trúc:** `QuoteService` phụ thuộc vào hợp đồng nào?
-- **Luồng dữ liệu:** SKU, số lượng và đơn giá đi qua những bước nào?
-- **Trình tự:** Nếu một SKU không tồn tại thì phần còn lại của quy trình có được thực hiện không?
+- **Structure:** Which contracts does `QuoteService` depend on?
+- **Data flow:** Which steps do SKU, quantity, and unit price pass through?
+- **Sequence:** If an SKU does not exist, does the rest of the workflow still execute?
 
-## 3. Sơ đồ cấu trúc: nhận diện trách nhiệm và hướng phụ thuộc
+## 3. Structure Diagrams: Identifying Responsibilities and Dependency Direction
 
-Trước hết, vẽ các thành phần chính và hợp đồng mà chúng sử dụng.
+First, draw the main components and the contracts they use.
 
 ```mermaid
 flowchart LR
-    API["QuoteController<br/>biên HTTP"] --> APP["QuoteService<br/>điều phối tính báo giá"]
-    APP --> POLICY["ShippingFeePolicy<br/>quy tắc phí"]
-    APP --> PORT["PriceCatalog<br/>hợp đồng tra đơn giá"]
-    JDBC["JdbcPriceCatalog<br/>adapter dữ liệu"] -.->|"triển khai"| PORT
-    JDBC --> DB[("Database<br/>bảng giá")]
+    API["QuoteController<br/>HTTP boundary"] --> APP["QuoteService<br/>orchestrates quote calculation"]
+    APP --> POLICY["ShippingFeePolicy<br/>fee rules"]
+    APP --> PORT["PriceCatalog<br/>unit price lookup contract"]
+    JDBC["JdbcPriceCatalog<br/>data adapter"] -.->|"implements"| PORT
+    JDBC --> DB[("Database<br/>price table")]
 ```
 
-### 3.1. Đọc đúng ý nghĩa mũi tên
+### 3.1. Reading Arrow Meanings Accurately
 
-Trong sơ đồ **cấu trúc** này:
+In this **structure** diagram:
 
-- Mũi tên từ `QuoteController` đến `QuoteService` nghĩa là controller **sử dụng** API của service.
-- Mũi tên từ `QuoteService` đến `PriceCatalog` là **phụ thuộc vào hợp đồng tra giá**, không phải phụ thuộc trực tiếp vào JDBC.
-- Mũi tên nét đứt từ `JdbcPriceCatalog` đến `PriceCatalog` biểu thị quan hệ **triển khai hợp đồng**.
-- Mũi tên từ adapter tới database biểu thị adapter cần làm việc với nguồn dữ liệu ngoài bộ nhớ ứng dụng.
+- The arrow from `QuoteController` to `QuoteService` means the controller **uses** the service's API.
+- The arrow from `QuoteService` to `PriceCatalog` represents a **dependency on the pricing lookup contract**, not a direct dependency on JDBC.
+- The dashed arrow from `JdbcPriceCatalog` to `PriceCatalog` denotes a **contract implementation** relationship.
+- The arrow from the adapter to the database denotes that the adapter works with a data source outside application memory.
 
-Mũi tên cấu trúc **không có nghĩa** `QuoteController` chạy trước mọi phương thức của `QuoteService` trong mọi hoàn cảnh, cũng không có nghĩa một thành phần chỉ được gọi một lần. Nó thể hiện **quan hệ phụ thuộc và trách nhiệm**, chứ không phải lịch thực thi chi tiết.
+A structural arrow **does not mean** `QuoteController` runs before every method of `QuoteService` in all circumstances, nor that a component is called only once. It expresses **dependency relationships and responsibilities**, not a detailed execution schedule.
 
-Nếu sơ đồ dùng mũi tên theo chiều khác, cần có **chú giải**. Mũi tên `A --> B` đôi khi được dùng để chỉ “A gọi B”, đôi khi chỉ “dữ liệu đi từ A sang B”. Hai cách hiểu này không được trộn lẫn trong cùng một hình nếu không được giải thích.
+If a diagram uses arrows in another sense, include a **legend**. An arrow `A --> B` is sometimes used to mean "A calls B" and sometimes "data flows from A to B". Never mix those two interpretations in the same diagram without explaining them.
 
-### 3.2. Hình vẽ cho thấy điểm mạnh và điểm cần xem lại của cấu trúc
+### 3.2. What the Diagram Reveals About Structural Strengths and Review Points
 
-Nhìn vào sơ đồ, người bảo trì có thể dự đoán:
+Looking at the diagram, a maintainer can predict:
 
-- Đổi ngưỡng miễn phí giao hàng nên tập trung ở `ShippingFeePolicy`.
-- Đổi JDBC sang một nguồn giá khác có thể chỉ cần thay adapter và cấu hình lắp ghép, nếu hợp đồng `PriceCatalog` vẫn phù hợp.
-- Controller nên chịu trách nhiệm nhận/trả HTTP, không tự viết truy vấn SQL hoặc chứa công thức phí.
-- Quy tắc tính phí và thao tác tra giá có thể được kiểm thử độc lập với lớp giao tiếp HTTP.
+- Changing the free-shipping threshold should center on `ShippingFeePolicy`.
+- Switching from JDBC to another pricing source may require changing only the adapter and wiring config, if the `PriceCatalog` contract still fits.
+- The controller should handle HTTP input/output, without writing SQL queries or holding fee formulas.
+- Fee rules and price lookup can be tested independently of the HTTP transport layer.
 
-Nhưng **chỉ nhìn hình vẽ không chứng minh** mã thực tế đã tuân thủ các ranh giới đó. Nếu controller vẫn import thẳng `JdbcPriceCatalog` và tự tạo connection, sơ đồ đang mô tả **thiết kế mong muốn** chứ không phải **hiện trạng**. Tài liệu cần nói rõ đây là mô hình hiện tại, thiết kế đề xuất hay phương án đang chuyển đổi.
+However, **looking at a drawing alone does not prove** actual code obeys those boundaries. If the controller still imports `JdbcPriceCatalog` directly and opens connections itself, the diagram depicts an **intended design** rather than **current reality**. Documentation must clearly state whether a diagram shows current state, a proposed design, or an in-progress transition.
 
-### 3.3. Khi nào cần sơ đồ lớp thay vì sơ đồ thành phần?
+### 3.3. When Do You Need a Class Diagram Instead of a Component Diagram?
 
-Sơ đồ thành phần đủ khi cần biết **ai sở hữu khả năng nào**. Nếu phải hiểu kiểu dữ liệu, interface và quan hệ triển khai Java, có thể dùng sơ đồ lớp giản lược:
+A component diagram suffices when you need to know **who owns which capability**. When you must understand data types, interfaces, and Java implementation relationships, use a simplified class diagram:
 
 ```mermaid
 classDiagram
@@ -108,80 +108,80 @@ classDiagram
     JdbcPriceCatalog ..|> PriceCatalog : implements
 ```
 
-Sơ đồ này nhấn mạnh cách `QuoteService` phụ thuộc vào **abstraction** `PriceCatalog`, trong khi `JdbcPriceCatalog` cung cấp một cách triển khai. Không cần thêm mọi field/private method của cả bốn lớp nếu chúng không giúp trả lời câu hỏi hiện tại.
+This diagram highlights how `QuoteService` depends on the `PriceCatalog` **abstraction**, while `JdbcPriceCatalog` supplies one implementation. There is no need to list every field/private method across all four classes if they do not help answer the current question.
 
-**Quy tắc lựa chọn:** Nếu mục tiêu là onboarding hoặc review kiến trúc, vẽ trách nhiệm và hợp đồng. Nếu mục tiêu là đọc một API phức tạp, bổ sung kiểu dữ liệu và quan hệ class ở mức cần thiết. Sơ đồ càng nhiều chi tiết càng có chi phí cập nhật cao.
+**Selection rule:** If the goal is onboarding or architecture review, draw responsibilities and contracts. If the goal is reading a complex API, add data types and class relationships to the needed degree. The more detail a diagram carries, the higher its maintenance cost.
 
-## 4. Sơ đồ luồng dữ liệu: nguồn, chuyển đổi, kết quả và điểm kiểm tra
+## 4. Data Flow Diagrams: Sources, Transformations, Outputs, and Checks
 
-**Data flow diagram (DFD)** trả lời: dữ liệu được tạo ở đâu, đi qua những xử lý nào, có được biến đổi không, và cuối cùng được lưu hoặc gửi tới đâu?
+A **Data Flow Diagram (DFD)** answers: where is data created, which processing steps does it pass through, is it transformed, and where is it finally stored or sent?
 
-Với API báo giá:
+For the quoting API:
 
 ```mermaid
 flowchart LR
-    subgraph EXTERNAL["Vùng client — dữ liệu đầu vào chưa đáng tin"]
-        CLIENT["Client<br/>SKU và quantity"]
+    subgraph EXTERNAL["Client zone — untrusted input data"]
+        CLIENT["Client<br/>SKU and quantity"]
     end
-    subgraph SERVER["Vùng xử lý của server"]
-        VALIDATE["Validate QuoteRequest<br/>cấu trúc, số lượng"]
-        QUOTE["QuoteService<br/>tính subtotal"]
-        POLICY["ShippingFeePolicy<br/>tính shipping fee"]
-        RESPONSE["Tạo QuoteResponse"]
-        CONTEXT["CustomerContext<br/>đã xác minh ở server"]
+    subgraph SERVER["Server processing zone"]
+        VALIDATE["Validate QuoteRequest<br/>structure, quantity"]
+        QUOTE["QuoteService<br/>compute subtotal"]
+        POLICY["ShippingFeePolicy<br/>compute shipping fee"]
+        RESPONSE["Build QuoteResponse"]
+        CONTEXT["CustomerContext<br/>server-verified"]
     end
-    subgraph DATA["Nguồn giá do server quản lý"]
+    subgraph DATA["Server-managed pricing source"]
         CAT["PriceCatalog"]
-        DB[("Database bảng giá")]
+        DB[("Database price table")]
     end
     CLIENT -->|"request"| VALIDATE
-    VALIDATE -->|"dòng hàng hợp lệ"| QUOTE
+    VALIDATE -->|"valid line items"| QUOTE
     QUOTE -->|"SKU"| CAT
-    CAT -->|"truy vấn"| DB
-    DB -->|"đơn giá"| CAT
-    CAT -->|"đơn giá theo SKU"| QUOTE
-    CONTEXT -->|"quyền lợi VIP"| POLICY
+    CAT -->|"query"| DB
+    DB -->|"unit price"| CAT
+    CAT -->|"unit price by SKU"| QUOTE
+    CONTEXT -->|"VIP benefit"| POLICY
     QUOTE -->|"subtotal"| POLICY
     QUOTE -->|"priced lines, subtotal"| RESPONSE
     POLICY -->|"shipping fee"| RESPONSE
-    RESPONSE -->|"JSON báo giá"| CLIENT
+    RESPONSE -->|"quote JSON"| CLIENT
 ```
 
-### 4.1. Đọc sơ đồ theo câu hỏi dữ liệu
+### 4.1. Reading the Diagram by Tracing Data Fields
 
-Để đọc có ích, hãy lần theo một trường dữ liệu cụ thể:
+To read effectively, trace specific fields:
 
-**`sku`:** Client gửi mã sản phẩm → được kiểm tra theo hợp đồng request → service dùng SKU tra `PriceCatalog` → catalog trả đơn giá hoặc thông báo không có sản phẩm.
+**`sku`:** Client sends product code → validated by request contract → service queries `PriceCatalog` with SKU → catalog returns unit price or reports product missing.
 
-**`quantity`:** Client gửi số lượng → được kiểm tra là số nguyên dương trong giới hạn yêu cầu → service nhân với đơn giá do server lấy để tính thành tiền.
+**`quantity`:** Client sends quantity → validated as a positive integer within request limits → service multiplies by the server-fetched unit price to compute line total.
 
-**`vip`:** Không đi từ JSON của client; nó đến từ `CustomerContext` được phía server xác minh → chính sách phí sử dụng để quyết định miễn phí.
+**`vip`:** Does not come from client JSON; comes from server-verified `CustomerContext` → fee policy uses it to decide free shipping.
 
-**`totalVnd`:** Được tính trên server từ `subtotalVnd` cộng `shippingFeeVnd` → trả về báo giá; chưa có bước lưu hay thu tiền trong bài này.
+**`totalVnd`:** Computed on the server from `subtotalVnd` plus `shippingFeeVnd` → returned in quote; no persistence or payment occurs in this lesson.
 
-Sơ đồ DFD hữu ích vì tách được **dữ liệu do người gọi kiểm soát** khỏi **dữ liệu do hệ thống có thẩm quyền cung cấp**. Điều này giúp người review không vô tình coi một giá do client tự gửi là giá được phép thu.
+A DFD is valuable because it separates **caller-controlled data** from **authoritative system-provided data**. This keeps reviewers from accidentally treating a client-submitted price as a billable price.
 
-### 4.2. Sơ đồ luồng dữ liệu không đồng nghĩa với sơ đồ luồng điều khiển
+### 4.2. A Data Flow Diagram Is Not a Control Flow Diagram
 
-Khi vẽ `QUOTE --> POLICY` với nhãn `subtotal`, mũi tên diễn đạt một **giá trị dữ liệu được dùng**. Nó không chứng minh hai xử lý diễn ra ở hai luồng hoặc hai tiến trình khác nhau. Tương tự, mũi tên từ database quay lại catalog không có nghĩa database chủ động gọi vào catalog; đó chỉ là cách biểu diễn **dữ liệu được trả về**.
+Drawing `QUOTE --> POLICY` labeled `subtotal` expresses a **data value being used**. It does not prove the two processes run on separate threads or processes. Similarly, an arrow from the database back to the catalog does not mean the database actively invokes the catalog; it simply represents **data being returned**.
 
-Nếu câu hỏi là “Trong một request, khi nào service gọi repository và bước nào chạy sau?”, cần dùng **sơ đồ trình tự** thay vì cố suy luận thứ tự từ vị trí các hộp của DFD.
+If the question is "During one request, when does the service call the repository and which step runs next?", use a **sequence diagram** rather than trying to infer order from DFD box positions.
 
-### 4.3. Đánh dấu ranh giới tin cậy và dữ liệu nhạy cảm
+### 4.3. Marking Trust Boundaries and Sensitive Data
 
-Với sơ đồ có dữ liệu khách hàng, nên thể hiện hoặc chú giải:
+For diagrams involving customer data, indicate or annotate:
 
-- Điểm **vào từ bên ngoài**: HTTP body, file upload, event, webhook.
-- Vùng xử lý có **danh tính đã xác minh** hoặc dữ liệu đã qua kiểm tra hợp đồng.
-- Nguồn dữ liệu **có thẩm quyền** cho một quyết định: bảng giá, trạng thái thanh toán, quyền truy cập.
-- Nơi dữ liệu rời khỏi hệ thống: phản hồi, log, message queue, email, dịch vụ đối tác.
-- Dữ liệu nhạy cảm đi qua ranh giới nào và có được phép ghi log hay chuyển tiếp không.
+- **External entry points:** HTTP bodies, file uploads, events, webhooks.
+- Processing zones with **verified identity** or contract-validated data.
+- **Authoritative** data sources for a decision: price tables, payment status, access permissions.
+- Where data leaves the system: responses, logs, message queues, emails, partner services.
+- Which boundaries sensitive data crosses and whether logging or forwarding it is allowed.
 
-Trong ví dụ, `vip` là thuộc tính ảnh hưởng phí, nên không thể chỉ ghi “VIP flag” mà bỏ qua nguồn gốc của nó. Trong dự án thật, nếu báo giá là riêng cho tài khoản, có thể cần kiểm tra xác thực và quyền trước khi trả một số dữ liệu. **Sơ đồ không thay thế việc triển khai và kiểm thử các điều kiện này.**
+In the example, `vip` affects fees, so you cannot just write "VIP flag" while ignoring its origin. In a real project, if quotes are account-specific, authentication and authorization checks may be required before returning certain data. **Diagrams do not replace implementing and testing these conditions.**
 
-## 5. Sơ đồ trình tự: biến một luồng dữ liệu thành câu chuyện thực thi
+## 5. Sequence Diagrams: Turning Data Flow Into an Execution Story
 
-Một **sequence diagram** biểu diễn những lời gọi qua thời gian đối với **một kịch bản**. Dùng nó khi cần hiểu thứ tự, điểm chờ kết quả, vòng lặp và nhánh lỗi.
+A **sequence diagram** represents calls over time for **a single scenario**. Use it when you need to understand ordering, result-waiting points, loops, and error branches.
 
 ```mermaid
 sequenceDiagram
@@ -192,36 +192,36 @@ sequenceDiagram
     participant P as ShippingFeePolicy
 
     Client->>API: POST /quotes (lines)
-    API->>API: Kiểm tra request, lấy CustomerContext
-    alt Request không hợp lệ
+    API->>API: Validate request, get CustomerContext
+    alt Invalid request
         API-->>Client: 400 INVALID_REQUEST
-    else Request hợp lệ
+    else Valid request
         API->>S: createQuote(request, customerContext)
-        alt Gặp SKU không tồn tại trong quá trình tra giá
-            S->>C: unitPriceVnd(sku không tồn tại)
+        alt Missing SKU encountered during price lookup
+            S->>C: unitPriceVnd(missing sku)
             C-->>S: OptionalLong.empty()
-            S-->>API: UnknownSkuException (dừng tính)
-            API-->>Client: 422 UNKNOWN_SKU (ví dụ)
-        else Tất cả SKU có giá
-            loop Mỗi QuoteLine
+            S-->>API: UnknownSkuException (halt calculation)
+            API-->>Client: 422 UNKNOWN_SKU (example)
+        else All SKUs have prices
+            loop Each QuoteLine
                 S->>C: unitPriceVnd(sku)
-                C-->>S: OptionalLong có đơn giá
+                C-->>S: OptionalLong with unit price
             end
             S->>P: calculate(subtotal, isVip)
             P-->>S: shippingFeeVnd
             S-->>API: QuoteResponse
-            API-->>Client: 200 JSON báo giá
+            API-->>Client: 200 Quote JSON
         end
     end
 ```
 
-Trong sơ đồ này, **mũi tên liền** thường biểu diễn lời gọi hoặc yêu cầu, **mũi tên nét đứt** biểu diễn phản hồi. Nhánh `alt` thể hiện các kết quả loại trừ nhau; `loop` thể hiện thao tác tra đơn giá cho nhiều dòng trong nhánh thành công. Nhánh lỗi rút gọn các lần tra giá trước đó (nếu có) để nhấn mạnh rằng quá trình **dừng ngay khi gặp SKU không tồn tại**. HTTP status `422` là **một lựa chọn minh họa** khi SKU không hợp lệ theo quy tắc nghiệp vụ, không phải chuẩn bắt buộc cho mọi hệ thống.
+In this diagram, **solid arrows** typically represent calls or requests, and **dashed arrows** represent responses. `alt` blocks show mutually exclusive outcomes; `loop` shows looking up unit prices for multiple lines in the success branch. The error branch abstracts away earlier lookups (if any) to emphasize that processing **stops immediately upon encountering a non-existent SKU**. HTTP status `422` is **an illustrative choice** for a business-invalid SKU, not a mandatory standard across all systems.
 
-Một chi tiết quan trọng: nếu một SKU không tồn tại, `QuoteService` **không tính phí rồi trả báo giá thành công**. Luồng lỗi cần được thể hiện để người đọc không tự tưởng tượng ra một giá mặc định. Tương tự, sơ đồ chưa nói rõ catalog timeout hay phép tính tràn số thì API phản hồi gì; đó là **phần chưa được đặc tả trong hình**, không phải ngầm bảo đảm những lỗi ấy không xảy ra.
+An important detail: if an SKU does not exist, `QuoteService` **does not compute a fee and return a successful quote**. Error flows must be depicted so readers do not imagine a default price. Likewise, the diagram does not yet specify how the API responds on catalog timeouts or arithmetic overflow; those are **unspecified parts of the drawing**, not an implicit promise that such errors never happen.
 
-### 5.1. Khi có xử lý bất đồng bộ
+### 5.1. When Asynchronous Processing Is Involved
 
-Với quy trình khác, ví dụ “lưu đơn rồi phát sự kiện xác nhận”, sơ đồ trình tự cần cho biết một bước là **đồng bộ** hay **gửi thông điệp bất đồng bộ**. Ghi “gửi sự kiện” không đồng nghĩa người nhận đã xử lý xong.
+For another workflow, such as "save order then emit confirmation event", a sequence diagram must distinguish whether a step is **synchronous** or **asynchronous message dispatch**. Writing "emit event" does not mean the consumer has finished processing.
 
 ```mermaid
 sequenceDiagram
@@ -232,24 +232,24 @@ sequenceDiagram
     participant N as NotificationConsumer
 
     O->>DB: save(order)
-    DB-->>O: kết quả lưu
-    Note over O,OUT: Giả định outbox được ghi cùng transaction của đơn
+    DB-->>O: save result
+    Note over O,OUT: Assumes outbox write shares the order transaction
     O->>OUT: record(OrderCreated)
-    OUT-->>O: ghi nhận thành công
-    O-->>O: hoàn tất đơn vị công việc
-    PUB->>OUT: đọc sự kiện chưa phát
+    OUT-->>O: recorded successfully
+    O-->>O: complete unit of work
+    PUB->>OUT: read unpublished events
     OUT-->>PUB: OrderCreated
-    PUB-->>N: phát sự kiện (bất đồng bộ)
-    Note over N: Consumer có thể xử lý muộn hoặc thử lại
+    PUB-->>N: publish event (asynchronous)
+    Note over N: Consumer may process late or retry
 ```
 
-Sơ đồ thứ hai chỉ là **minh họa khái niệm outbox**, không phải quy trình hoàn chỉnh để triển khai: để có bảo đảm nguyên tử giữa lưu đơn và ghi outbox, hai thao tác phải thực sự nằm trong **cùng một transaction hỗ trợ điều đó**. Hình vẽ không tự tạo transaction hay xử lý trùng thông điệp. Khi dùng để review giải pháp thật, cần mô tả các điểm commit, retry và idempotency bằng hợp đồng/triển khai tương ứng.
+The second diagram only **illustrates the outbox concept**, not a complete production workflow: to guarantee atomicity between saving the order and writing the outbox, both operations must actually share **a single transaction supporting that guarantee**. A drawing does not create transactions or deduplicate messages by itself. When reviewing a real solution, describe commit points, retries, and idempotency through matching contracts and implementations.
 
-## 6. Đối chiếu sơ đồ với mã Java thật
+## 6. Cross-Checking Diagrams Against Real Java Code
 
-Để tránh sơ đồ chỉ là ý tưởng, hãy biểu diễn đúng các trách nhiệm quan trọng trong mã. Dưới đây là một triển khai Java 17 minh họa logic báo giá; các lớp và `record` có thể đặt trong cùng một package, rồi tách file phù hợp ở dự án thực tế.
+To prevent diagrams from being mere wishes, express the key responsibilities faithfully in code. Below is an illustrative Java 17 implementation of the quote logic; classes and `record` types can reside in the same package and be split into files appropriately in a real project.
 
-### 6.1. Kiểu dữ liệu và quy tắc đầu vào
+### 6.1. Data Types and Input Rules
 
 ```java
 import java.util.List;
@@ -284,11 +284,11 @@ record CustomerContext(String customerId, boolean vip) {
 }
 ```
 
-`QuoteRequest` được tạo từ dữ liệu request và bảo đảm số dòng từ 1 đến 20. `List.copyOf` tạo danh sách không cho sửa để phần tính toán không thấy người gọi thay đổi cấu trúc list giữa chừng. `QuoteLine` chứa `String` và kiểu nguyên thủy nên không có trạng thái con mutable cần copy thêm.
+`QuoteRequest` is built from request data and enforces 1 to 20 lines. `List.copyOf` produces an unmodifiable list so the calculation never sees callers mutating list structure mid-flight. `QuoteLine` holds a `String` and primitive, so there is no mutable nested state needing extra copying.
 
-`CustomerContext` có tên riêng để phân biệt với dữ liệu client. **Điều kiện an toàn nằm ở cách tạo nó:** trong ứng dụng thật, controller phải lấy `customerId` và `vip` từ nguồn được server xác minh. Việc tạo một `record` không tự xác thực danh tính.
+`CustomerContext` has a distinct name to separate it from client data. **Safety lies in how it is constructed:** in a real application, the controller must obtain `customerId` and `vip` from a server-verified source. Defining a `record` does not by itself authenticate identity.
 
-### 6.2. Hợp đồng tra giá và lớp tính phí
+### 6.2. Price Lookup Contract and Fee Calculation Class
 
 ```java
 import java.util.OptionalLong;
@@ -317,9 +317,9 @@ final class UnknownSkuException extends RuntimeException {
 }
 ```
 
-`PriceCatalog` là hợp đồng; có thể có adapter JDBC, REST hoặc fake trong test. Mã `QuoteService` không cần import thư viện SQL để đọc đơn giá. Một catalog thực còn cần quy ước lỗi hạ tầng, timeout, đơn vị tiền và dữ liệu giá hợp lệ.
+`PriceCatalog` is a contract; adapters can exist for JDBC, REST, or test fakes. `QuoteService` code does not need to import SQL libraries to read unit prices. A real catalog also needs conventions for infrastructure errors, timeouts, currency units, and valid price data.
 
-### 6.3. Service thực hiện đúng luồng dữ liệu
+### 6.3. Service Implementing the Exact Data Flow
 
 ```java
 import java.util.ArrayList;
@@ -387,17 +387,17 @@ final class QuoteService {
 }
 ```
 
-Đối chiếu mã với sơ đồ:
+Comparing code with diagrams:
 
-- Vòng lặp trong `QuoteService` khớp với `loop Mỗi QuoteLine` ở sequence diagram.
-- `catalog.unitPriceVnd(line.sku())` thể hiện chiều **dữ liệu SKU đi vào catalog, giá trở lại service**.
-- `shipping.calculate(subtotal, customer.vip())` nhận subtotal đã tính và quyền lợi khách hàng từ phía server.
-- `QuoteResponse` là đầu ra **được tính trên server**, không chứa một giá do client tự đặt.
-- `Math.multiplyExact` và `Math.addExact` phát hiện tràn số nguyên; sơ đồ trình tự chưa vẽ đường lỗi này. Nó cần được xử lý tại biên API theo hợp đồng thật.
+- The loop in `QuoteService` matches `loop Each QuoteLine` in the sequence diagram.
+- `catalog.unitPriceVnd(line.sku())` reflects the direction **SKU data enters catalog, price returns to service**.
+- `shipping.calculate(subtotal, customer.vip())` receives the computed subtotal and server-side customer tier.
+- `QuoteResponse` is a **server-computed** output, containing no client-supplied price.
+- `Math.multiplyExact` and `Math.addExact` detect integer overflow; the sequence diagram has not drawn this error path. It must be handled at the API boundary per the real contract.
 
-Ví dụ chỉ đáp ứng các quy tắc đã nêu, **không phải giải pháp checkout production**. Báo giá có thể hết hiệu lực khi giá hoặc tồn kho thay đổi. Nếu nhiều SKU được đọc ở những thời điểm khác nhau, báo giá có thể không đại diện cho một snapshot giá nguyên tử. Khi nghiệp vụ yêu cầu tính nhất quán, cần thêm version bảng giá, transaction/snapshot hoặc điều kiện kiểm tra khi đặt hàng. Sơ đồ nên ghi rõ những giả định này nếu chúng ảnh hưởng quyết định thiết kế.
+The example only fulfills the stated rules, **not a production checkout solution**. Quotes can expire when prices or inventory change. If multiple SKUs are read at different instants, the quote might not represent an atomic price snapshot. When business rules require consistency, add price-list versions, transactions/snapshots, or re-validation when placing an order. Diagrams should note these assumptions if they affect design decisions.
 
-### 6.4. Kiểm thử: sơ đồ là giả thuyết, test là bằng chứng
+### 6.4. Tests: Diagrams Are Hypotheses, Tests Are Evidence
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -465,192 +465,192 @@ class QuoteServiceTest {
 }
 ```
 
-Kiểm thử JUnit 5 dùng **fake catalog** để xác nhận phép tính, giá trị biên và nhánh SKU không tồn tại. Nó không chứng minh adapter JDBC truy vấn đúng schema, controller lấy quyền VIP từ nguồn tin cậy hay JSON thực tế có đúng hợp đồng HTTP. Các ranh giới ấy cần integration/contract tests tương ứng.
+The JUnit 5 tests use a **fake catalog** to verify calculations, boundary values, and the missing-SKU branch. They do not prove the JDBC adapter queries the right schema, that the controller extracts VIP status from a trusted source, or that actual JSON matches the HTTP contract. Those boundaries need matching integration/contract tests.
 
-Khi sơ đồ và mã mâu thuẫn, cần điều tra: **mã có sai thiết kế hay sơ đồ đã cũ?** Không nên tự động coi hình vẽ là sự thật; cũng không nên sửa hình để hợp thức hóa một phụ thuộc mới vô tình xuất hiện.
+When diagrams and code contradict each other, investigate: **does the code violate the design, or is the diagram outdated?** Never automatically treat a drawing as truth; nor blindly update a drawing to legitimize an unintended dependency that slipped in.
 
-## 7. Sơ đồ giúp nhìn thấy chất lượng nào?
+## 7. Which Quality Attributes Do Diagrams Help Expose?
 
-Sơ đồ hữu ích khi hỗ trợ một quyết định kỹ thuật cụ thể. Dưới đây là những liên hệ quan trọng trong `CODE_QUALITY_FUNDAMENTALS`.
+Diagrams are useful when supporting concrete technical decisions. Here are key connections in `CODE_QUALITY_FUNDAMENTALS`:
 
-| Thuộc tính chất lượng | Dấu hiệu có thể nhìn thấy qua sơ đồ | Câu hỏi review |
+| Quality Attribute | Signals Visible Through Diagrams | Review Question |
 | --- | --- | --- |
-| **Khả năng đọc** | Trách nhiệm và đầu vào/đầu ra của từng thành phần rõ | Người mới có lần theo một yêu cầu mà không mở mọi file không? |
-| **Khả năng bảo trì** | Một thay đổi có nơi sở hữu chính | Đổi quy tắc phí có phải sửa controller và adapter lưu trữ không? |
-| **Coupling** | Module nghiệp vụ phụ thuộc vào interface hay chi tiết công nghệ | Nếu thay JDBC, phần nghiệp vụ có phải đổi không? |
-| **Cohesion** | Mỗi thành phần gom những việc có cùng mục tiêu | Lớp tính giá có đang gửi email hoặc tạo SQL không? |
-| **Độ tin cậy** | Nhánh lỗi, điểm có tác dụng phụ, xử lý dữ liệu thiếu | SKU không tồn tại thì hệ thống phản hồi thế nào? |
-| **Bảo mật** | Ranh giới client/server, nguồn dữ liệu có thẩm quyền | VIP và đơn giá có thể bị client tự khai không? |
-| **Tính kiểm thử được** | Ranh giới hợp đồng rõ, adapter có thể thay bằng fake | Có thể test tính phí mà không mở database không? |
-| **Hiệu năng** | Lời gọi lặp hoặc I/O trên đường xử lý | Mỗi SKU có một lần truy vấn DB không? Có rủi ro N+1 không? |
-| **Quan sát vận hành** | Các điểm chờ, nơi phát sinh lỗi, ranh giới ngoài hệ thống | Sự cố ở catalog được nhận diện và truy vết ở đâu? |
+| **Readability** | Clear responsibilities and inputs/outputs per component | Can a newcomer trace a request without opening every file? |
+| **Maintainability** | Each change has a clear primary owner | Does changing a fee rule force edits to the controller and storage adapter? |
+| **Coupling** | Business module depends on interfaces vs. tech details | If JDBC is replaced, must business logic change? |
+| **Cohesion** | Each component groups tasks sharing one purpose | Is the pricing class also sending emails or building SQL? |
+| **Reliability** | Error branches, side-effect points, missing-data handling | How does the system respond when an SKU does not exist? |
+| **Security** | Client/server boundaries, authoritative data sources | Can VIP status or unit prices be forged by the client? |
+| **Testability** | Clear contract boundaries, adapters swappable with fakes | Can fee rules be tested without starting a database? |
+| **Performance** | Repeated calls or I/O on the critical path | Is there one DB query per line item? Any N+1 risk? |
+| **Operational observability** | Wait points, error origins, external system boundaries | Where are catalog failures detected and traced? |
 
-Ví dụ, sequence diagram cho thấy `PriceCatalog.unitPriceVnd` được gọi **một lần mỗi dòng hàng**. Nếu mỗi lời gọi đi tới database, với 100 dòng hàng sẽ có thể phát sinh 100 truy vấn. Đó là **giả thuyết cần kiểm tra**, không phải một kết luận hiệu năng định lượng. Nếu cần tối ưu, ta có thể cân nhắc `findPrices(Set<String> skus)` theo batch, caching có hợp đồng rõ hoặc một truy vấn phù hợp. Cần đo thời gian, số lần I/O và hành vi thực trước khi quyết định.
+For example, the sequence diagram shows `PriceCatalog.unitPriceVnd` is called **once per line item**. If each call hits the database, 100 line items could trigger 100 queries. That is a **hypothesis to test**, not a quantitative performance conclusion. If optimization is needed, consider batching via `findPrices(Set<String> skus)`, caching with a clear contract, or an appropriate query. Measure latency, I/O counts, and real behavior before deciding.
 
-Cũng cần nhớ: sơ đồ không đo được memory allocation, p95 latency hoặc mức độ contention. Để đánh giá những đặc tính ấy, cần **metrics, tracing, profiling và kiểm thử tải** bên cạnh hình vẽ.
+Also remember: diagrams cannot measure memory allocation, p95 latency, or contention levels. Evaluating those traits requires **metrics, tracing, profiling, and load tests** alongside diagrams.
 
-## 8. Phân biệt ba loại mũi tên rất dễ bị nhầm
+## 8. Distinguishing Three Commonly Confused Arrow Types
 
-Trong tài liệu lớn, một mũi tên không nhãn có thể gây hiểu lầm hơn cả việc không có sơ đồ.
+In large documentation, an unlabeled arrow can mislead worse than having no diagram at all.
 
-### 8.1. Mũi tên phụ thuộc mã nguồn
+### 8.1. Source-Code Dependency Arrows
 
-`A --> B` trong sơ đồ cấu trúc: *A cần biết hợp đồng/kiểu của B để biên dịch hoặc phối hợp triển khai*. Nó không đồng nghĩa có request runtime trực tiếp giữa hai tiến trình.
+`A --> B` in a structure diagram: *A needs to know B's contract/types to compile or wire together*. It does not mean there is a direct runtime request between two processes.
 
-Ví dụ `QuoteService --> PriceCatalog` không nói adapter JDBC có chạy ở cùng JVM không; nó chỉ cho thấy service phụ thuộc vào hợp đồng.
+For instance, `QuoteService --> PriceCatalog` says nothing about whether the JDBC adapter runs in the same JVM; it only shows the service depends on the contract.
 
-### 8.2. Mũi tên luồng dữ liệu
+### 8.2. Data Flow Arrows
 
-`A -->|"subtotal"| B` trong DFD: *giá trị subtotal được chuyển hoặc trở thành đầu vào của B*. Nó không nhất thiết có một phương thức Java tên `sendSubtotal` hoặc một HTTP request.
+`A -->|"subtotal"| B` in a DFD: *the subtotal value is passed to or becomes an input of B*. There does not necessarily exist a Java method named `sendSubtotal` or an HTTP request.
 
-Nhãn nên ghi loại dữ liệu hoặc biến đổi có ý nghĩa, thay vì “gửi thông tin”.
+Labels should state meaningful data types or transformations, instead of "sends info".
 
-### 8.3. Mũi tên tương tác theo trình tự
+### 8.3. Sequential Interaction Arrows
 
-`A->>B: method(args)` trong sequence diagram: *A thực hiện tương tác với B tại thời điểm đang xét*. Phản hồi `B-->>A` biểu diễn giá trị hoặc kết quả trở lại. Với xử lý bất đồng bộ, cần ghi rõ việc xếp hàng/acknowledgment và thời điểm công việc hoàn tất; đừng dùng cùng ký hiệu rồi để người đọc tự đoán.
+`A->>B: method(args)` in a sequence diagram: *A interacts with B at that point in time*. Return `B-->>A` represents a value or result coming back. For asynchronous handling, explicitly note queueing/acknowledgment and when work completes; do not reuse the same notation and leave readers guessing.
 
-**Một chú giải nhỏ có thể giúp hơn hàng loạt hộp chi tiết:** “Mũi tên liền = gọi đồng bộ”, “mũi tên nét đứt = phản hồi”, “mũi tên gắn nhãn = dữ liệu được chuyển”, “vùng tô/đường biên = ranh giới tin cậy”. Trong Mermaid, hình thức và ý nghĩa nên được mô tả bên cạnh sơ đồ, nhất là khi kết hợp nhiều kiểu.
+**A tiny legend helps more than dozens of detailed boxes:** "Solid arrow = synchronous call", "Dashed arrow = return", "Labeled arrow = data transferred", "Shaded box/border = trust boundary". In Mermaid, styles and meanings should be explained beside the diagram, especially when combining notations.
 
-## 9. Tạo sơ đồ vừa đủ: phạm vi, mức trừu tượng và tên gọi
+## 9. Creating Diagrams That Are "Just Enough": Scope, Abstraction, and Naming
 
-Một sơ đồ hữu ích thường làm rõ:
+A useful diagram usually clarifies:
 
-1. **Mục đích:** “Cho biết đường đi dữ liệu tạo báo giá” tốt hơn “Tổng thể hệ thống”.
-2. **Phạm vi:** Chỉ một request `POST /quotes`, hay cả checkout, thanh toán và thông báo?
-3. **Mức độ:** Module, lớp, endpoint, bảng dữ liệu hay tiến trình? Tránh trộn ngẫu nhiên.
-4. **Tên gọi:** Dùng tên nghiệp vụ dễ hiểu; thêm tên Java thực tế nếu giúp tra cứu mã.
-5. **Ký hiệu:** Giải thích mũi tên, nhánh lỗi, store, ranh giới.
-6. **Giả định:** Danh tính lấy từ server; bảng giá là nguồn có thẩm quyền; báo giá chưa giữ tồn kho.
-7. **Điểm kết thúc:** Người đọc biết kết quả được trả cho ai hoặc được ghi ở đâu.
+1. **Purpose:** "Shows data path for quote calculation" is better than "System overview".
+2. **Scope:** Only a `POST /quotes` request, or checkout, payment, and notifications too?
+3. **Abstraction level:** Modules, classes, endpoints, database tables, or processes? Avoid mixing levels randomly.
+4. **Naming:** Use understandable domain names; add real Java names if they help look up code.
+5. **Notation:** Explain arrows, error branches, stores, boundaries.
+6. **Assumptions:** Identity comes from server; price table is authoritative; quotes do not reserve stock.
+7. **End point:** Readers know to whom results are returned or where they are stored.
 
-### Ví dụ sơ đồ quá rối
+### Example of an Overcrowded Diagram
 
-Một hình chứa toàn bộ controller, 50 DTO, mọi trường của entity, từng nhánh `if`, 20 bảng SQL và các hành trình UI thường khiến người đọc mất mục tiêu. Khi không thể xác định luồng quan trọng, hãy **tách hình theo câu hỏi**, không chỉ thu nhỏ font chữ.
+One graphic containing every controller, 50 DTOs, every entity field, every `if` branch, 20 SQL tables, and UI journeys causes readers to lose sight of the goal. When the critical flow can no longer be discerned, **split diagrams by question**, do not merely shrink the font size.
 
-### Mức khái quát nên khớp người đọc
+### Abstraction Level Should Match the Audience
 
-- **Người mới onboarding:** thành phần chính, đường đi request, nơi có thể tìm logic.
-- **Reviewer một thay đổi:** trước/sau của các ranh giới bị tác động, dữ liệu nào được truyền.
-- **Nhóm bảo mật:** nguồn input, principal, ranh giới tin cậy, sink nhạy cảm.
-- **Nhóm vận hành:** dịch vụ, queue, database, timeout, retry và điểm đo.
-- **Người thiết kế API:** hợp đồng đầu vào/đầu ra, nhánh lỗi, trạng thái và tính tương thích.
+- **Onboarding newcomers:** main components, request paths, where logic lives.
+- **Change reviewers:** before/after of affected boundaries, which data is passed.
+- **Security teams:** input sources, principals, trust boundaries, sensitive sinks.
+- **Operations teams:** services, queues, databases, timeouts, retries, measurement points.
+- **API designers:** input/output contracts, error branches, states, and compatibility.
 
-Nếu phải cho nhiều đối tượng cùng xem, giữ một sơ đồ tổng quan chung rồi dẫn tới các sơ đồ chuyên biệt.
+If multiple audiences must view the same page, keep one shared overview diagram that links to specialized diagrams.
 
-## 10. Giữ sơ đồ đồng bộ với mã nguồn
+## 10. Keeping Diagrams in Sync With Source Code
 
-Sơ đồ lỗi thời có thể gây hại vì nó tạo **một mô hình sai nhưng có vẻ đáng tin**. Người sửa có thể dựa vào mũi tên cũ và bỏ qua một phụ thuộc mới, một bước xác thực đã bị di chuyển hoặc một nhánh lỗi đã thay đổi.
+Outdated diagrams are harmful because they create **a wrong model that looks trustworthy**. Editors may rely on stale arrows and miss a new dependency, a relocated validation step, or a changed error branch.
 
-### 10.1. Đặt sơ đồ ở nơi dễ review
+### 10.1. Keep Diagrams Where They Are Easy to Review
 
-Khi phù hợp, lưu sơ đồ dưới dạng văn bản (ví dụ Mermaid) gần tài liệu module hoặc luồng nghiệp vụ mà nó mô tả. Lợi ích:
+When practical, store diagrams as text (e.g. Mermaid) near the module or business-flow docs they describe. Benefits:
 
-- Có thể xem diff khi pull request thay đổi kiến trúc.
-- Reviewer nhìn thấy tên thành phần/mũi tên vừa được thêm hoặc bỏ.
-- Có thể tìm kiếm ký hiệu và liên kết sang test hoặc tài liệu.
-- Dễ thống nhất quy ước thay vì mỗi người chỉnh ảnh theo cách riêng.
+- Diffs are visible when pull requests alter architecture.
+- Reviewers see newly added or removed component names/arrows.
+- Symbols are searchable and linkable to tests or docs.
+- Conventions are easier to keep consistent than when everyone edits binary images differently.
 
-Sơ đồ dạng ảnh vẫn có ích cho hình có bố cục đặc thù, nhưng cần bảo đảm **nguồn chỉnh sửa** được lưu và có người cập nhật. Đừng chỉ lưu ảnh xuất ra rồi để mất bản nguồn.
+Image diagrams remain useful for custom layouts, provided **editable source files** are stored and maintained. Never check in only exported images and lose the source.
 
-### 10.2. Tài liệu nên ghi rõ trạng thái và phạm vi
+### 10.2. Documentation Should Record Status and Scope
 
-Ví dụ một tiêu đề sơ đồ có thể kèm:
+A diagram header can include:
 
 ```text
-Tên: Luồng dữ liệu tạo báo giá
-Phạm vi: POST /quotes
-Trạng thái: Hiện trạng (không bao gồm checkout và thanh toán)
-Giả định: VIP do server xác minh; giá do PriceCatalog cung cấp
-Điểm kiểm chứng: QuoteServiceTest; integration test PriceCatalog;
-                 contract test cho JSON response
+Title: Quote creation data flow
+Scope: POST /quotes
+Status: Current state (excludes checkout and payment)
+Assumptions: VIP verified by server; prices supplied by PriceCatalog
+Verification points: QuoteServiceTest; PriceCatalog integration test;
+                     JSON response contract test
 ```
 
-Các tên kiểm thử trong ví dụ là **gợi ý vị trí liên kết**, không phải khẳng định dự án hiện đã có đủ các bài kiểm thử đó. Khi đưa vào repository, điền đường dẫn/test và phiên bản thực tế.
+The test names in this example are **suggested link targets**, not a claim that a project already has all those tests. When adding to a repository, fill in actual paths/tests and versions.
 
-### 10.3. Khi sửa mã, hỏi “sơ đồ nào phải đổi?”
+### 10.3. When Editing Code, Ask "Which Diagram Must Change?"
 
-Một checklist ngắn cho pull request:
+A short pull request checklist:
 
-- Thêm/bỏ module hoặc thay hướng phụ thuộc? → Cập nhật **sơ đồ cấu trúc**.
-- Thay nguồn dữ liệu hoặc cách tính một trường? → Cập nhật **sơ đồ luồng dữ liệu**.
-- Đổi thứ tự gọi hoặc đưa một bước vào hàng đợi? → Cập nhật **sơ đồ trình tự**.
-- Đổi trạng thái hợp lệ hoặc điều kiện chuyển? → Cập nhật **sơ đồ trạng thái**.
-- Dời xác thực, đổi quyền hoặc bắt đầu ghi một dữ liệu mới ra ngoài? → Rà soát **ranh giới tin cậy**.
-- Sơ đồ không còn phản ánh thực tế, nhưng chưa thể sửa trong cùng thay đổi? → Ghi rõ phần đã lỗi thời và người/việc cần cập nhật; không để hình cũ xuất hiện như tài liệu hiện trạng không có cảnh báo.
+- Added/removed modules or changed dependency direction? → Update **structure diagram**.
+- Changed data source or how a field is computed? → Update **data flow diagram**.
+- Changed call order or moved a step to a queue? → Update **sequence diagram**.
+- Changed valid states or transition rules? → Update **state diagram**.
+- Moved authentication, changed permissions, or started sending new data externally? → Review **trust boundaries**.
+- Diagram no longer reflects reality, yet cannot be fixed in the same change? → Explicitly mark what is stale and who/what will update it; never leave old drawings appearing as unwarned current docs.
 
-Không cần sửa sơ đồ cho mỗi thay đổi tên biến cục bộ. Mục tiêu là giữ **những quyết định mà sơ đồ hứa mô tả**, không làm hình thành một bản sao đồ họa của từng dòng mã.
+Do not edit diagrams for every local variable rename. The goal is preserving **the decisions the diagram promises to describe**, not creating a graphical mirror of every line of code.
 
-## 11. Những ngộ nhận cần tránh
+## 11. Misconceptions to Avoid
 
-| Ngộ nhận | Cách hiểu đúng hơn |
+| Misconception | More Accurate Understanding |
 | --- | --- |
-| “Cứ có nhiều hộp và mũi tên là tài liệu đầy đủ.” | Mỗi sơ đồ nên trả lời một câu hỏi và có phạm vi rõ. |
-| “Sơ đồ cấu trúc cũng cho biết thứ tự chạy.” | Phụ thuộc mã nguồn không tự diễn đạt thứ tự thực thi; dùng sequence diagram khi cần. |
-| “Mũi tên dữ liệu tức là có lời gọi mạng.” | Dữ liệu có thể chuyển qua tham số, return value, bộ nhớ hoặc I/O; phải ghi rõ cơ chế nếu quan trọng. |
-| “Vẽ ranh giới bảo mật tức là dữ liệu đã được bảo vệ.” | Hình chỉ mô tả giả thiết; cần kiểm tra mã xác thực, quyền và kiểm thử. |
-| “Đã có sơ đồ nên không cần đọc mã.” | Sơ đồ là tóm tắt, mã và các kiểm chứng là căn cứ về hành vi triển khai. |
-| “Không cần vẽ nhánh lỗi vì đường thành công đủ.” | Nếu lỗi ảnh hưởng quyết định thiết kế, phải thể hiện hoặc chỉ rõ phạm vi bị lược bỏ. |
-| “Sơ đồ phải bao gồm toàn bộ class và phương thức.” | Chỉ đưa chi tiết giúp giải đáp mục tiêu đọc hiểu. |
-| “Mã thay đổi nhưng sơ đồ vẫn dùng được vì chỉ là minh họa.” | Phải ghi rõ đó là minh họa hay thiết kế đề xuất; không được gắn nhãn hiện trạng nếu đã sai. |
-| “Đưa DFD vào tài liệu tự động giải quyết N+1 query.” | Nó giúp nhận diện rủi ro; cần số đo và thay đổi thiết kế/triển khai để cải thiện. |
-| “Mọi yêu cầu đều phải có sơ đồ riêng.” | Chọn sơ đồ khi nó giảm chi phí hiểu, review hoặc bảo trì đủ rõ. |
+| "Lots of boxes and arrows equals complete docs." | Each diagram should answer one question with clear scope. |
+| "Structure diagrams also show execution order." | Code dependencies do not express execution order; use a sequence diagram when needed. |
+| "A data arrow means a network call." | Data can pass via parameters, return values, memory, or I/O; specify mechanism when important. |
+| "Drawing a security boundary means data is protected." | Drawings state assumptions; inspect auth/permission code and tests. |
+| "We have a diagram so we don't need to read code." | Diagrams are summaries; code and tests are evidence of implemented behavior. |
+| "No need to draw error branches because happy path suffices." | If errors affect design decisions, show them or state the omitted scope. |
+| "Diagrams must include every class and method." | Include only details that answer the comprehension goal. |
+| "Code changed, but the diagram still works as an illustration." | Explicitly label it as illustration or proposed design; never label stale drawings as current state. |
+| "Putting a DFD in docs fixes N+1 queries." | It exposes risks; measurements and design/code changes are needed to improve. |
+| "Every requirement needs its own diagram." | Use diagrams when they clearly lower comprehension, review, or maintenance cost. |
 
-## 12. Quy trình 7 bước xây sơ đồ từ một tính năng hiện có
+## 12. Seven-Step Process to Build Diagrams From an Existing Feature
 
-1. **Chọn một hành trình cụ thể.** Ví dụ một yêu cầu `POST /quotes` thành công và một trường hợp SKU không tồn tại.
-2. **Xác định điểm vào và đầu ra.** Request chứa gì? Response chứa gì? Có dữ liệu nào không được phép do client quyết định?
-3. **Tìm trách nhiệm chính.** Ai validate, ai tính giá, ai cung cấp đơn giá, ai tính phí?
-4. **Vẽ cấu trúc trước.** Chỉ đưa những thành phần cần hiểu và nhãn mũi tên có ý nghĩa.
-5. **Lần theo từng giá trị quan trọng.** `sku`, `quantity`, `unitPriceVnd`, `subtotalVnd`, `vip` và `totalVnd`.
-6. **Bổ sung trình tự và nhánh lỗi.** Những bước nào phải hoàn tất trước bước khác? Có gọi network, timeout hoặc side effect không?
-7. **Đối chiếu với mã và test.** Mỗi đường đi được vẽ có hiện diện trong triển khai không? Những giả thiết nào vẫn chưa được kiểm chứng? Ghi rõ phạm vi và cập nhật cùng thay đổi.
+1. **Pick a concrete journey.** E.g. one successful `POST /quotes` request and one missing-SKU case.
+2. **Identify entry and exit points.** What is in the request? What is in the response? Is any data forbidden from client control?
+3. **Locate primary responsibilities.** Who validates, who prices, who supplies unit prices, who computes fees?
+4. **Draw structure first.** Include only necessary components and meaningful arrow labels.
+5. **Trace every important value.** `sku`, `quantity`, `unitPriceVnd`, `subtotalVnd`, `vip`, and `totalVnd`.
+6. **Add sequence and error branches.** Which steps must finish before others? Are there network calls, timeouts, or side effects?
+7. **Cross-check with code and tests.** Does every drawn path exist in implementation? Which assumptions remain unverified? State scope and update alongside changes.
 
-Bạn không cần vẽ đủ cả ba loại sơ đồ cho mọi chức năng. Nếu câu hỏi chỉ là “ai sở hữu chính sách giao hàng?”, sơ đồ cấu trúc đơn giản có thể đủ. Nếu đang điều tra lỗi “client nhận báo giá từ giá cũ”, luồng dữ liệu và nguồn bảng giá có thể quan trọng hơn một class diagram chi tiết.
+You do not need all three diagram types for every feature. If the question is simply "who owns the shipping policy?", a simple structure diagram may suffice. If investigating "clients receive quotes with stale prices", data flow and price-table sources matter far more than a detailed class diagram.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-**Câu 1.** Bạn cần biết module nào phụ thuộc trực tiếp vào `JdbcPriceCatalog`. Nên bắt đầu bằng sơ đồ gì?
+**Question 1.** You need to know which modules depend directly on `JdbcPriceCatalog`. Which diagram should you start with?
 
-*Gợi ý:* Sơ đồ cấu trúc hoặc dependency diagram. Nêu rõ hướng mũi tên là **phụ thuộc ở mức mã nguồn**, rồi đối chiếu import và nơi tạo/tiêm triển khai trong code.
+*Hint:* A structure or dependency diagram. Clarify that arrow direction denotes **source-code dependency**, then cross-check imports and where implementations are instantiated/injected in code.
 
-**Câu 2.** Người dùng được phép gửi `"unitPriceVnd"` trong JSON, và backend dùng thẳng trường đó để tính tiền. Sơ đồ nào giúp phát hiện vấn đề nhanh?
+**Question 2.** Users are allowed to send `"unitPriceVnd"` in JSON, and the backend uses that field directly to compute totals. Which diagram spots the issue quickly?
 
-*Gợi ý:* DFD gắn nhãn nguồn dữ liệu; nó cho thấy dữ liệu giá đang đi từ vùng client chưa đáng tin vào phép tính. Cần xác định nguồn giá có thẩm quyền ở server và kiểm tra ranh giới.
+*Hint:* A DFD labeling data sources; it reveals price data flowing from the untrusted client zone straight into calculations. Identify the authoritative server price source and check the boundary.
 
-**Câu 3.** `QuoteService` gọi `PriceCatalog` cho từng SKU. Chỉ nhìn sơ đồ trình tự có thể kết luận hệ thống chậm bao nhiêu mili giây không?
+**Question 3.** `QuoteService` calls `PriceCatalog` per SKU. Looking only at the sequence diagram, can you conclude how many milliseconds slower the system is?
 
-*Gợi ý:* Không. Sơ đồ gợi ý số lần gọi và một rủi ro I/O lặp, nhưng cần metrics/tracing hoặc benchmark trong điều kiện đại diện để đo hiệu năng.
+*Hint:* No. The diagram suggests call counts and a repeated I/O risk, but metrics/tracing or representative benchmarks are needed to measure performance.
 
-**Câu 4.** Sơ đồ có mũi tên từ `QuoteService` đến `PriceCatalog`. Có chứng minh controller sẽ gọi `QuoteService` trước khi khởi tạo catalog không?
+**Question 4.** A diagram has an arrow from `QuoteService` to `PriceCatalog`. Does that prove the controller calls `QuoteService` before initializing the catalog?
 
-*Gợi ý:* Không. Mũi tên cấu trúc không mô tả thứ tự tạo đối tượng hay luồng runtime. Nếu đó là câu hỏi, cần sơ đồ trình tự/khởi tạo hoặc xem mã composition root.
+*Hint:* No. Structural arrows do not describe object instantiation order or runtime flow. If that is the question, use a sequence/initialization diagram or inspect the composition root.
 
-**Câu 5.** Một API gửi sự kiện vào queue, rồi lập tức trả `200`. Có thể vẽ bước “đã gửi email” trước phản hồi `200` không?
+**Question 5.** An API pushes an event onto a queue, then immediately returns `200`. Can you draw an "email sent" step before the `200` response?
 
-*Gợi ý:* Chỉ khi hợp đồng thật sự bảo đảm email đã được gửi trước phản hồi. Nếu queue chỉ xác nhận tiếp nhận thông điệp, phải phân biệt **accepted/enqueued** với **consumer đã xử lý**.
+*Hint:* Only if the contract genuinely guarantees the email was sent before responding. If the queue only acknowledges receipt of the message, distinguish **accepted/enqueued** from **consumer processed**.
 
-**Câu 6.** Một class diagram không chứa nhánh lỗi SKU không tồn tại. Nó có nhất thiết là sơ đồ sai không?
+**Question 6.** A class diagram omits the missing-SKU error branch. Is the diagram necessarily wrong?
 
-*Gợi ý:* Không. Class diagram chủ yếu biểu diễn cấu trúc. Nhánh lỗi có thể thuộc sequence diagram hoặc hợp đồng API. Quan trọng là **phạm vi sơ đồ được nói rõ**, không làm người đọc hiểu nhầm rằng đã bao phủ mọi hành vi.
+*Hint:* No. Class diagrams primarily show structure. Error branches can belong in sequence diagrams or API contracts. What matters is **stating diagram scope clearly**, without misleading readers into thinking every behavior is covered.
 
-**Câu 7.** Sau khi refactor, `QuoteService` không gọi JDBC nữa mà dùng một API giá từ dịch vụ ngoài. Những sơ đồ nào nên rà soát?
+**Question 7.** After refactoring, `QuoteService` no longer calls JDBC and instead uses an external pricing API. Which diagrams should be reviewed?
 
-*Gợi ý:* Sơ đồ cấu trúc/dependency đổi adapter và phụ thuộc; DFD đổi nguồn giá; sequence diagram có thể cần bổ sung HTTP call, timeout và nhánh thất bại. Kiểm chứng với mã/test hiện tại.
+*Hint:* Structure/dependency diagram changes the adapter and dependencies; DFD changes the price source; sequence diagram may need HTTP calls, timeouts, and failure branches. Verify against current code/tests.
 
-**Câu 8.** Đội phát triển chỉ lưu sơ đồ PNG, không còn bản nguồn. Bất lợi bảo trì là gì?
+**Question 8.** A team saves only PNG diagrams and loses the editable sources. What is the maintenance drawback?
 
-*Gợi ý:* Khó review diff, chỉnh sửa, tái tạo hoặc tìm kiếm cấu trúc. Khi phù hợp, lưu nguồn Mermaid hoặc định dạng chỉnh sửa được trong repository.
+*Hint:* Hard to review diffs, edit, regenerate, or search structure. When appropriate, store Mermaid sources or editable formats in the repository.
 
-**Câu 9.** Một sơ đồ vẽ `CustomerContext.vip` do server cung cấp. Điều đó có chứng minh client không thể tự bật quyền VIP?
+**Question 9.** A diagram shows `CustomerContext.vip` provided by the server. Does that prove clients cannot spoof VIP status?
 
-*Gợi ý:* Không. Phải đối chiếu code xây dựng context từ security/pricing policy và kiểm thử đường request giả mạo quyền. Hình thể hiện **ý định thiết kế**, không tự thực thi điều kiện bảo mật.
+*Hint:* No. Cross-check code constructing the context from security/pricing policies and test requests attempting to forge privileges. Drawings represent **design intent**, not security enforcement.
 
-**Câu 10.** Khi nào không cần một sơ đồ mới?
+**Question 10.** When is a new diagram unnecessary?
 
-*Gợi ý:* Khi câu hỏi đã được trả lời rõ bằng tên, API, tài liệu hiện có hoặc một đoạn mã ngắn; thêm sơ đồ chỉ làm tăng nguồn thông tin phải cập nhật mà không giúp đọc hoặc ra quyết định tốt hơn.
+*Hint:* When the question is already clearly answered by names, APIs, existing documentation, or a short snippet; adding a diagram only creates another artifact to keep updated without improving comprehension or decisions.
 
-## Ghi nhớ
+## Takeaways
 
-**Sơ đồ cấu trúc** cho thấy thành phần và hướng phụ thuộc; **sơ đồ luồng dữ liệu** cho thấy nguồn, biến đổi và nơi tiêu thụ dữ liệu; **sơ đồ trình tự** cho thấy tương tác theo thời gian của một kịch bản. Mỗi loại có mục đích riêng, nên phải nói rõ ý nghĩa mũi tên, ranh giới và phạm vi không được mô tả.
+**Structure diagrams** show components and dependency directions; **data flow diagrams** show sources, transformations, and consumption points; **sequence diagrams** show time-ordered interactions of a scenario. Each type has a specific purpose, so clearly state arrow meanings, boundaries, and unmodeled scope.
 
-Một sơ đồ tốt giúp người đọc tìm đúng nơi chứa quy tắc, phát hiện dữ liệu vượt ranh giới tin cậy và hiểu ảnh hưởng của thay đổi. Nhưng nó chỉ hữu ích lâu dài khi **khớp với mã thực tế, có kiểm thử hoặc quan sát để xác minh các giả thiết quan trọng và được cập nhật cùng thay đổi**. Cách dùng sơ đồ như vậy góp phần làm mã nguồn **đáng tin cậy, dễ hiểu và dễ bảo trì**.
+A good diagram helps readers locate where rules live, spot data crossing trust boundaries, and assess change impact. Yet it remains useful long-term only when **it matches real code, has tests or observations verifying key assumptions, and is updated alongside changes**. Using diagrams this way helps keep source code **reliable, understandable, and maintainable**.

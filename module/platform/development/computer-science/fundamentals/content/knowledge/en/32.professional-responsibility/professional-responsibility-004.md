@@ -1,92 +1,92 @@
-# Khả năng giải thích, minh bạch và truy nguyên quyết định
+# Explainability, Transparency, and Decision Traceability
 
-Một chương trình không chỉ tính toán và trả về kết quả; nhiều chương trình còn đưa ra **quyết định**: chọn bài học tiếp theo, từ chối một yêu cầu đăng nhập, xếp thứ tự kết quả tìm kiếm, đánh dấu giao dịch bất thường hoặc cấp quyền truy cập. Khi quyết định ảnh hưởng đến con người, việc chương trình “chạy đúng” về mặt cú pháp hoặc vượt qua bộ kiểm thử chưa đủ để chứng minh quyết định đó phù hợp và có trách nhiệm.
+A program does not merely compute and return values; many programs also make **decisions**: selecting the next lesson, rejecting a login request, ranking search results, flagging anomalous transactions, or granting access permissions. When decisions affect people, passing syntax checks or unit tests is not enough to prove those decisions are appropriate and responsible.
 
-Trong học phần **COMPUTER_SCIENCE_FUNDAMENTALS**, chúng ta xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp, đồng thời kết nối với cách chương trình hoạt động trên hệ điều hành, mạng và cơ sở dữ liệu. Những kiến thức đó là nền tảng để trả lời ba câu hỏi quan trọng của **Trách nhiệm nghề nghiệp**:
+In **COMPUTER_SCIENCE_FUNDAMENTALS**, we build computer science foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity, while connecting them to how programs execute across operating systems, networks, and databases. That knowledge underpins three central questions of **Professional Responsibility**:
 
-1. **Giải thích:** Vì sao hệ thống đưa ra kết quả này?
-2. **Minh bạch:** Người sử dụng và người chịu trách nhiệm biết được gì về cách hệ thống hoạt động, dữ liệu được dùng và giới hạn của nó?
-3. **Truy nguyên:** Có thể lần ngược từ một quyết định cụ thể về dữ liệu đầu vào, quy tắc, phiên bản phần mềm và các bước xử lý đã tạo ra nó không?
+1. **Explainability:** Why did the system produce this outcome?
+2. **Transparency:** What do users and accountable owners know about how the system works, what data it uses, and its limitations?
+3. **Traceability:** Can a specific decision be traced back to the exact input data, rules, software version, and processing steps that generated it?
 
-Bài học trình bày khái niệm, kiến trúc và kỹ thuật cần thiết để xây dựng các quyết định **có thể hiểu, có thể kiểm chứng và có người chịu trách nhiệm**, từ thuật toán có quy tắc rõ ràng đến các hệ thống sử dụng mô hình thống kê hoặc trí tuệ nhân tạo.
+This lesson presents the concepts, architecture, and techniques needed to build decisions that are **understandable, verifiable, and accountable**, ranging from explicit rule-based algorithms to systems using statistical models or artificial intelligence.
 
-## 1. Quyết định của chương trình là gì?
+## 1. What Is a Program Decision?
 
-Một quyết định có thể xem như kết quả của hàm:
+A decision can be viewed as the output of a function:
 
 \[
 y = f(x, r, c, s)
 \]
 
-Trong đó:
+Where:
 
-- **x**: dữ liệu đầu vào, chẳng hạn kết quả bài kiểm tra hoặc yêu cầu truy cập.
-- **r**: quy tắc, thuật toán hoặc mô hình được dùng.
-- **c**: cấu hình, ngưỡng, danh mục điều kiện và chính sách.
-- **s**: trạng thái hệ thống và bối cảnh tại thời điểm ra quyết định, ví dụ thời gian, dữ liệu đã cập nhật, quyền của người dùng.
-- **y**: kết quả, chẳng hạn “đề xuất ôn tập đệ quy” hoặc “yêu cầu bị từ chối”.
+- **x**: input data, such as quiz scores or an access request.
+- **r**: rules, algorithms, or models applied.
+- **c**: configuration, thresholds, condition catalogs, and policies.
+- **s**: system state and context at decision time, such as timestamp, updated records, or user permissions.
+- **y**: output, such as "recommend reviewing recursion" or "request denied."
 
-Công thức trên là mô hình khái niệm. Hệ thống thực tế có thể còn sử dụng dịch vụ từ xa, dữ liệu ngẫu nhiên, xử lý bất đồng bộ và mô hình học máy. Vì vậy, muốn giải thích một quyết định cụ thể, phải biết **đầu vào và điều kiện thực sự đã được sử dụng tại thời điểm quyết định**, không chỉ đọc mã nguồn hiện tại.
+This formula is a conceptual model. Real systems may also rely on remote services, stochastic data, asynchronous processing, and machine learning models. Therefore, explaining a concrete decision requires knowing the **inputs and conditions actually used at decision time**, not just reading current source code.
 
-**Ví dụ:** Người học chưa được mở bài “Đồ thị” vì chưa hoàn thành “Cấu trúc dữ liệu cơ bản”. Một câu trả lời hữu ích phải nêu điều kiện tiên quyết nào chưa đạt và người học có thể làm gì tiếp theo. Một thông báo chung như “Lỗi hệ thống” không giúp hiểu hoặc sửa vấn đề.
+**Example:** A learner cannot unlock the "Graphs" lesson because they have not completed "Basic Data Structures." A helpful explanation states which prerequisite is unmet and what the learner can do next. A generic message like "System error" neither clarifies nor resolves the issue.
 
-### 1.1. Phân biệt các khái niệm gần nhau
+### 1.1. Distinguishing Related Concepts
 
-| Khái niệm | Câu hỏi trọng tâm | Sản phẩm hoặc bằng chứng |
-| --- | --- | --- |
-| **Khả năng giải thích (explainability)** | Vì sao kết quả này xuất hiện, yếu tố nào ảnh hưởng? | Lý do, quy tắc kích hoạt, mức đóng góp hoặc diễn giải dễ hiểu. |
-| **Khả năng diễn giải (interpretability)** | Con người có thể hiểu trực tiếp cơ chế hoặc cấu trúc đưa ra kết quả đến mức nào? | Quy tắc đơn giản, cây quyết định nhỏ, công thức và ý nghĩa tham số. |
-| **Minh bạch (transparency)** | Người liên quan được biết gì về mục đích, dữ liệu, cách vận hành và giới hạn? | Tài liệu, thông báo, phạm vi sử dụng, vai trò và quy trình giải quyết khiếu nại. |
-| **Truy nguyên (traceability)** | Quyết định cụ thể xuất phát từ đâu và đi qua những bước nào? | Mã quyết định, phiên bản, dấu thời gian, tham chiếu dữ liệu, vết xử lý. |
-| **Khả năng tái lập (reproducibility)** | Có thể tạo lại cùng kết quả trong điều kiện đã ghi nhận không? | Phiên bản mã, cấu hình, dữ liệu, thư viện, hạt giống ngẫu nhiên khi cần. |
-| **Khả năng kiểm toán (auditability)** | Người có thẩm quyền có thể kiểm tra quy trình và bằng chứng ra quyết định không? | Bản ghi đủ tin cậy, chính sách lưu giữ, phân quyền, kết quả kiểm tra. |
-| **Trách nhiệm giải trình (accountability)** | Ai chịu trách nhiệm khi quyết định sai hoặc gây hại; cách khắc phục là gì? | Người phụ trách, cơ chế phản hồi, đánh giá, sửa lỗi và giám sát. |
+| Concept | Core Question | Artifact or Evidence |
+|---|---|---|
+| **Explainability** | Why did this outcome occur, and what factors mattered? | Reasons, triggered rules, factor contributions, or comprehensible narratives. |
+| **Interpretability** | To what degree can humans directly grasp the mechanism or structure producing outputs? | Simple rules, small decision trees, formulas, and parameter meanings. |
+| **Transparency** | What do stakeholders know about purpose, data, operation, and limits? | Documentation, notices, intended scope, roles, and appeal procedures. |
+| **Traceability** | Where did a specific decision originate and which steps did it pass through? | Decision ID, versions, timestamps, data references, execution trace. |
+| **Reproducibility** | Can the same outcome be regenerated under recorded conditions? | Code version, configuration, data, libraries, random seed where needed. |
+| **Auditability** | Can authorized parties inspect the decision process and evidence? | Trustworthy records, retention policy, access controls, audit results. |
+| **Accountability** | Who bears responsibility when decisions err or cause harm; how is it fixed? | Designated owner, feedback mechanisms, evaluation, fixes, and oversight. |
 
-Các khái niệm hỗ trợ lẫn nhau nhưng không tương đương. Hệ thống có thể lưu đầy đủ lịch sử kỹ thuật nhưng thông báo cho người dùng một câu khó hiểu. Ngược lại, giao diện có thể đưa ra lời giải thích nghe hợp lý nhưng thiếu dấu vết để kiểm chứng lời giải thích đó có khớp với quyết định thực tế hay không.
+These concepts reinforce one another yet are not interchangeable. A system might retain full technical history while presenting an incomprehensible message to users. Conversely, an interface might display a plausible-sounding explanation without a trace to verify whether that explanation matches the actual decision.
 
-### 1.2. Một lời giải thích tốt cần những gì?
+### 1.2. What Makes a Good Explanation?
 
-Một lời giải thích có ích thường đáp ứng bốn tiêu chí:
+A useful explanation typically satisfies four criteria:
 
-- **Trung thực với cơ chế:** phản ánh dữ liệu, quy tắc hoặc mô hình thực sự tham gia vào quyết định; tránh sáng tác lý do hợp lý sau khi có kết quả.
-- **Đúng đối tượng:** dùng khái niệm người nhận hiểu được. Người học cần hướng dẫn hành động; kỹ sư cần phiên bản quy tắc và dấu vết.
-- **Đủ cụ thể:** nói được yếu tố liên quan đến **quyết định này**, thay vì chép nguyên chính sách chung.
-- **Có thể kiểm chứng và sửa sai:** khi có sai sót ở dữ liệu hoặc quy tắc, tồn tại con đường xác định và xử lý.
+- **Faithful to the mechanism:** reflects the actual data, rules, or model involved in the decision; avoids fabricating plausible reasons after the fact.
+- **Audience-appropriate:** uses concepts the recipient understands. Learners need actionable guidance; engineers need rule versions and traces.
+- **Sufficiently specific:** identifies factors tied to **this decision**, rather than copying a broad policy document.
+- **Verifiable and actionable for correction:** provides a defined path to locate and fix errors when data or rules are wrong.
 
-Ví dụ, “Bài Đồ thị hiện bị khóa vì chưa hoàn thành Bài Cấu trúc dữ liệu cơ bản” cụ thể và có thể hành động hơn “Bạn không đủ điều kiện”. Tuy nhiên, nếu bài tiên quyết thực tế đã hoàn thành mà hệ thống đồng bộ chậm, lời giải thích đó chỉ mô tả trạng thái hệ thống đang sử dụng; người học vẫn cần cách báo lỗi để sửa dữ liệu.
+For example, "The Graphs lesson is currently locked because Basic Data Structures is incomplete" is more specific and actionable than "You are ineligible." However, if the prerequisite was actually finished and synchronization lagged, that explanation only describes the state the system observed; the learner still needs an error-reporting path to correct the data.
 
-## 2. Ai cần lời giải thích và minh bạch đến mức nào?
+## 2. Who Needs Explanations and How Much Transparency?
 
-Không phải mọi người cần xem mã nguồn, trọng số mô hình hay thông tin nội bộ của hệ thống. Một phần của trách nhiệm nghề nghiệp là đưa thông tin **đúng mức, đúng ngữ cảnh và không làm lộ dữ liệu của người khác**.
+Not everyone needs to inspect source code, model weights, or internal system secrets. Part of professional responsibility is delivering information at the **right level, in the right context, without exposing others' data**.
 
-| Đối tượng | Cần biết | Hình thức phù hợp |
-| --- | --- | --- |
-| Người dùng cuối | Quyết định ảnh hưởng đến mình ra sao, lý do chính, cách sửa hoặc phản hồi | Thông báo ngắn, dễ hiểu; đường dẫn tới tiêu chí và kênh hỗ trợ |
-| Lập trình viên | Nhánh logic, đầu vào, cấu hình, phiên bản, lỗi tích hợp | Log có cấu trúc, mã quyết định, truy vết yêu cầu, bài kiểm thử |
-| Kiểm thử viên | Điều kiện nào tạo kết quả, trường hợp biên, khả năng lặp lại | Kịch bản kiểm thử, bảng quyết định, bản ghi đầu vào và đầu ra mẫu |
-| Nhóm vận hành | Hệ thống nào tác động, thời điểm lỗi, thay đổi cấu hình | Dấu thời gian, mã phiên bản, correlation ID, biểu đồ và cảnh báo |
-| Người phụ trách sản phẩm | Mục tiêu, phạm vi áp dụng, chất lượng và giới hạn của thuật toán | Tài liệu yêu cầu, tiêu chí đánh giá, thống kê sai sót và phản hồi |
-| Người kiểm toán hoặc giám sát được ủy quyền | Chính sách nào áp dụng, có bằng chứng đầy đủ và đáng tin không | Hồ sơ phiên bản, nguồn dữ liệu, lịch sử phê duyệt và kiểm tra |
+| Audience | What They Need to Know | Appropriate Format |
+|---|---|---|
+| End users | How the decision affects them, primary reasons, how to fix or appeal | Short, clear message; links to criteria and support channels |
+| Developers | Logic branches, inputs, config, versions, integration errors | Structured logs, decision IDs, request traces, test cases |
+| Testers | Conditions producing outputs, edge cases, repeatability | Test scenarios, decision tables, sample input/output logs |
+| Operations teams | Affected systems, error timestamps, configuration changes | Timestamps, version IDs, correlation IDs, charts, and alerts |
+| Product owners | Goals, applicability scope, algorithm quality and limits | Requirements docs, evaluation criteria, error stats, and feedback |
+| Authorized auditors or regulators | Which policies applied, whether evidence is complete and reliable | Version records, data lineage, approval history, and audit checks |
 
-**Tính minh bạch không đồng nghĩa công khai mọi dữ liệu.** Không nên tiết lộ token xác thực, dữ liệu cá nhân của người khác hoặc chi tiết có thể giúp vượt qua cơ chế an ninh. Tuy nhiên, việc bảo vệ bí mật kỹ thuật không phải lý do để che giấu những thông tin cần thiết cho người bị ảnh hưởng hiểu, kiểm tra và khiếu nại quyết định.
+**Transparency does not mean publishing all data.** Authentication tokens, other people's personal data, or details enabling security bypasses must never be exposed. Yet protecting technical secrets is no excuse for concealing information needed by affected individuals to understand, verify, and contest decisions.
 
-## 3. Giải thích quyết định bằng logic và thuật toán
+## 3. Explaining Decisions with Logic and Algorithms
 
-Với thuật toán dựa trên quy tắc, thường có thể tạo lời giải thích ngay trong lúc tính toán. Đây là cách đáng tin hơn việc chỉ xem đầu ra và đoán nguyên nhân.
+For rule-based algorithms, explanations can often be generated right during computation. This is far more reliable than inspecting only the output and guessing the cause.
 
-### 3.1. Bảng quyết định và điều kiện rõ ràng
+### 3.1. Decision Tables and Explicit Conditions
 
-Giả sử bài học có điều kiện mở khóa là **đã hoàn thành bài tiên quyết**. Một bảng quyết định đơn giản:
+Suppose a lesson unlocks only after **completing its prerequisite**. A simple decision table:
 
-| Đã hoàn thành tiên quyết? | Bài đang mở theo lịch? | Kết quả | Mã lý do |
+| Prerequisite Completed? | Lesson Scheduled Open? | Outcome | Reason Code |
 | --- | --- | --- | --- |
-| Không | Có hoặc không | Chưa mở khóa | PREREQUISITE_UNMET |
-| Có | Không | Chưa mở khóa | NOT_RELEASED |
-| Có | Có | Cho phép truy cập | ELIGIBLE |
+| No | Yes or No | Locked | PREREQUISITE_UNMET |
+| Yes | No | Locked | NOT_RELEASED |
+| Yes | Yes | Access granted | ELIGIBLE |
 
-Nếu có nhiều điều kiện không đạt, hệ thống phải quyết định sẽ hiển thị **một lý do ưu tiên** hay **danh sách đầy đủ các lý do**; thứ tự kiểm tra và quy tắc ưu tiên cần được ghi rõ. Không được nói rằng thiếu tiên quyết là lý do duy nhất nếu hệ thống đồng thời khóa bài vì chưa đến lịch công bố.
+When multiple conditions fail, the system must decide whether to display **one prioritized reason** or a **full list of reasons**; check order and priority rules must be explicit. It must not claim an unmet prerequisite is the sole reason if the lesson is simultaneously locked because its release date has not arrived.
 
-Việc tách **mã lý do** khỏi thông báo giúp vừa có tính ổn định kỹ thuật, vừa có thể dịch sang nhiều ngôn ngữ:
+Separating **reason codes** from user-facing messages ensures both technical stability and multi-language translation:
 
 ~~~json
 {
@@ -97,127 +97,127 @@ Việc tách **mã lý do** khỏi thông báo giúp vừa có tính ổn địn
 }
 ~~~
 
-Mã lý do là kết quả của logic quyết định, không phải câu giải thích được tự động bịa sau đó. Bản ghi này chỉ là ví dụ minh họa; một hệ thống thực tế phải giới hạn quyền xem và bảo vệ các trường định danh nếu có.
+Reason codes are outputs of decision logic, not fabricated post-hoc explanations. This record is strictly illustrative; production systems must restrict viewing rights and protect any identifying fields.
 
-### 3.2. Các loại câu hỏi giải thích
+### 3.2. Types of Explanation Questions
 
-| Câu hỏi | Minh họa | Kỹ thuật hỗ trợ |
+| Question | Illustration | Supporting Technique |
 | --- | --- | --- |
-| **Vì sao?** | Vì sao đề xuất bài Đệ quy? | Ghi quy tắc hoặc yếu tố ảnh hưởng và trọng số được áp dụng. |
-| **Vì sao không?** | Vì sao không đề xuất bài Đồ thị? | Lưu lý do loại trừ hoặc điều kiện tiên quyết chưa đạt. |
-| **Nếu thay đổi thì sao?** | Nếu hoàn thành bài tiên quyết, gợi ý có đổi không? | Chạy thử trên bản sao đầu vào với thay đổi được kiểm soát. |
-| **Điều gì đã xảy ra?** | Yêu cầu đã qua những dịch vụ nào? | Tracing phân tán và nhật ký sự kiện có liên kết. |
-| **Có ai can thiệp?** | Ai đã duyệt ngoại lệ mở bài? | Nhật ký phê duyệt, người chịu trách nhiệm và lý do can thiệp. |
+| **Why?** | Why recommend Recursion? | Record triggered rules or contributing factors and applied weights. |
+| **Why not?** | Why not recommend Graphs? | Store exclusion reasons or unmet prerequisites. |
+| **What if?** | If I finish the prerequisite, will recommendations change? | Re-run on a copied input under controlled changes. |
+| **What happened?** | Which services processed the request? | Distributed tracing and linked event logs. |
+| **Did anyone intervene?** | Who approved an unlock override? | Approval logs, accountable owner, and intervention reason. |
 
-Câu trả lời “nếu thay đổi thì sao” là **phân tích giả định** dựa trên mô hình hiện tại; nó không tự động chứng minh mối quan hệ nhân quả ngoài đời thực. Thay một đặc trưng trong dữ liệu có thể tạo ra tổ hợp không hợp lý hoặc không thể thực hiện.
+A "what if" answer is a **counterfactual analysis within the current model**; it does not automatically prove real-world causality. Altering one data feature might yield unrealistic or impossible combinations.
 
-### 3.3. Từ điều kiện logic đến cấu trúc dữ liệu
+### 3.3. From Logical Conditions to Data Structures
 
-Khả năng giải thích phụ thuộc vào cách biểu diễn quyết định. Một chuỗi điều kiện phức tạp với nhiều nhánh ẩn khó kiểm tra hơn cấu trúc quy tắc có tên, độ ưu tiên và mã lý do.
+Explainability depends on how decisions are represented. Deeply nested conditionals with hidden branches are harder to audit than named rule structures with explicit priorities and reason codes.
 
-Ví dụ, mỗi quy tắc có thể được biểu diễn bằng:
+For instance, each rule can be represented with:
 
-- **rule_id:** định danh ổn định của quy tắc.
-- **version:** phiên bản quy tắc đang áp dụng.
-- **condition:** điều kiện kiểm tra trên dữ liệu đã chuẩn hóa.
-- **outcome:** hành động hoặc trạng thái khi điều kiện đúng.
-- **reason_code:** lý do dùng cho truy nguyên và giải thích.
-- **priority:** mức ưu tiên khi nhiều quy tắc cùng khớp.
+- **rule_id:** stable rule identifier.
+- **version:** active rule version.
+- **condition:** predicate evaluated on normalized data.
+- **outcome:** action or state when the condition holds.
+- **reason_code:** reason used for traceability and explanation.
+- **priority:** precedence when multiple rules match.
 
-Không nhất thiết xây dựng một “rule engine” riêng cho chương trình nhỏ. Một hàm đơn giản vẫn có thể dễ giải thích nếu điều kiện, tham số, thứ tự xử lý và kết quả trung gian được đặt tên rõ ràng.
+Small programs do not necessarily need a separate rule engine. A straightforward function remains explainable when conditions, parameters, evaluation order, and intermediate results are clearly named.
 
-## 4. Thuật toán chấm điểm và mô hình học máy khó giải thích hơn ở đâu?
+## 4. Why Scoring Algorithms and ML Models Are Harder to Explain
 
-Với một hệ thống xếp hạng, người dùng thường nhìn thấy **kết quả cuối**, trong khi nhiều yếu tố đóng góp vào điểm số. Với mô hình học máy, quan hệ giữa đầu vào và đầu ra có thể được học từ dữ liệu, không nằm trong danh sách quy tắc bằng ngôn ngữ tự nhiên.
+In ranking systems, users typically see only the **final result**, while multiple factors feed the score. In machine learning models, input-output relationships are learned from data rather than written as natural-language rules.
 
-Cần phân biệt hai hướng tiếp cận:
+Distinguish two approaches:
 
-1. **Giải thích được ngay theo thiết kế (intrinsic interpretability):** dùng mô hình hoặc quy tắc mà cơ chế tương đối dễ hiểu, như công thức chấm điểm tuyến tính nhỏ, cây quyết định gọn hay danh sách quy tắc rõ ràng.
-2. **Giải thích sau quyết định (post-hoc explanation):** dùng một phương pháp bổ trợ để ước lượng hoặc mô tả hành vi của mô hình khó hiểu hơn, chẳng hạn độ quan trọng của đặc trưng, ví dụ tương tự hoặc phân tích giả định.
+1. **Intrinsic interpretability:** using models or rules whose mechanics are relatively transparent, such as small linear scoring formulas, shallow decision trees, or explicit rule lists.
+2. **Post-hoc explanation:** applying supplementary methods to approximate or describe more complex model behavior, such as feature importance, similar examples, or counterfactual analysis.
 
-| Cách tiếp cận | Có thể giúp trả lời | Giới hạn cần nói rõ |
+| Approach | Helps Answer | Limitations to Disclose |
 | --- | --- | --- |
-| Quy tắc và lý do được sinh trực tiếp | Nhánh logic nào quyết định kết quả | Dễ khó hiểu khi luật quá nhiều, chồng chéo hoặc phụ thuộc trạng thái. |
-| Công thức cộng điểm với thành phần rõ ràng | Thành phần nào cộng bao nhiêu điểm | Trọng số là lựa chọn thiết kế, không mặc nhiên phản ánh công bằng hoặc quan hệ nhân quả. |
-| Feature importance | Biến nào có liên hệ lớn với dự đoán theo phương pháp đo | Độ quan trọng tổng thể không nhất thiết giải thích chính xác một trường hợp. |
-| Phương pháp như SHAP hoặc LIME | Ước lượng đóng góp cục bộ quanh một dự đoán | Phụ thuộc giả định, dữ liệu nền và cách lấy mẫu; không chứng minh nguyên nhân thực tế. |
-| Counterfactual explanation | Trong mô hình, thay đổi đầu vào nào có thể đổi kết quả? | Thay đổi đề xuất có thể không khả thi hoặc không được phép, và không bảo đảm kết quả ngoài đời. |
-| Diễn giải bằng mô hình ngôn ngữ | Chuyển dữ liệu, lý do đã kiểm chứng thành ngôn ngữ dễ đọc | Mô hình ngôn ngữ có thể tạo lý do nghe hợp lý nhưng không đúng với thuật toán ra quyết định. |
+| Direct rule and reason generation | Which logic branch determined the output | Becomes hard to grasp when rules proliferate, overlap, or depend heavily on state. |
+| Explicit additive scoring formula | How many points each factor contributed | Weights are design choices, not automatic proof of fairness or causality. |
+| Feature importance | Which variables correlate strongly with predictions under the chosen method | Global importance does not necessarily explain an individual case accurately. |
+| Methods like SHAP or LIME | Local contribution estimates around one prediction | Depends on assumptions, background data, and sampling; does not prove real-world causes. |
+| Counterfactual explanation | Within the model, what input changes flip the outcome? | Suggested changes may be infeasible or impermissible, and real-world results are not guaranteed. |
+| Language-model narration | Translating verified data and reasons into readable prose | Language models can hallucinate plausible reasons misaligned with actual decision logic. |
 
-**Ví dụ:** một mô hình dự đoán nguy cơ bỏ học cho điểm rủi ro cao. Không thể suy ra từ đó rằng người học “không có động lực” nếu mô hình không đo trực tiếp yếu tố này. Đặc biệt, các đặc trưng tương quan với hoàn cảnh cá nhân có thể dẫn tới kết luận không công bằng khi bị hiểu nhầm thành nguyên nhân.
+**Example:** a dropout-risk model outputs a high risk score. One cannot conclude the learner "lacks motivation" if the model never directly measures motivation. In particular, features correlated with personal circumstances can produce unfair conclusions when mistaken for causal factors.
 
-Muốn trung thực, hệ thống phải nêu rõ **đâu là quy tắc thật, đâu là ước lượng giải thích, mức chắc chắn và giới hạn áp dụng**. Một bản tóm tắt do AI tạo cần được ràng buộc với bằng chứng thực tế của quyết định và được kiểm tra trước khi trình bày như lý do chính thức.
+To remain honest, systems must distinguish **actual rules, approximate explanations, uncertainty levels, and applicability limits**. Any AI-generated summary must be grounded in verified decision evidence and checked before presentation as an official reason.
 
-## 5. Truy nguyên quyết định qua toàn bộ hệ thống
+## 5. Tracing Decisions Across the Entire System
 
-Một kết quả đôi khi được tạo bởi chuỗi dịch vụ và bản dữ liệu khác nhau. Truy nguyên là khả năng nối các thành phần để trả lời: **“Với quyết định D, dữ liệu và quy tắc nào đã thực sự được dùng, ở phiên bản nào, do thành phần nào xử lý?”**
+An output is sometimes produced by a chain of services and data tables. Traceability is the ability to connect components to answer: **"For decision D, which data and rules were actually used, at which versions, and processed by which components?"**
 
 ~~~mermaid
 flowchart LR
-    A["Nguồn: kết quả học tập"] --> B["Chuẩn hóa / tạo đặc trưng"]
-    C["Nguồn: bài học và tiên quyết"] --> B
-    B --> S["Ảnh chụp đặc trưng có phiên bản"]
-    S --> E["Bộ quyết định"]
-    V["Phiên bản thuật toán và cấu hình"] --> E
-    E --> O["Kết quả và mã lý do"]
-    O --> UI["Thông báo cho người học"]
-    S --> T["Hồ sơ truy nguyên được bảo vệ"]
+    A["Source: learning results"] --> B["Normalization / feature generation"]
+    C["Source: lessons and prerequisites"] --> B
+    B --> S["Versioned feature snapshot"]
+    S --> E["Decision engine"]
+    V["Algorithm and configuration versions"] --> E
+    E --> O["Outcome and reason codes"]
+    O --> UI["Learner notification"]
+    S --> T["Protected traceability record"]
     V --> T
     O --> T
-    T --> R["Kiểm tra / xử lý phản hồi"]
+    T --> R["Audit / feedback resolution"]
 ~~~
 
-Một sơ đồ như trên giúp chia trách nhiệm theo nguồn dữ liệu, tính toán và cách sử dụng kết quả. Nếu có sự cố, kỹ sư cần biết lỗi xảy ra ở **đầu vào**, **biến đổi dữ liệu**, **quy tắc**, **cấu hình**, **dịch vụ gọi sang** hay **cách hiển thị thông báo**.
+Such diagrams partition accountability across data sources, computation, and output usage. When failures happen, engineers need to know whether the fault lies in **inputs**, **data transformations**, **rules**, **configuration**, **downstream calls**, or **notification display**.
 
-### 5.1. Dấu vết nên ghi nhận những gì?
+### 5.1. What Traces Should Record
 
-Một quyết định có thể cần các thành phần sau; mức độ chi tiết phải theo rủi ro và mục đích thực tế:
+A decision may require the following elements, with granularity scaled to risk and practical need:
 
-| Thành phần | Vai trò | Lưu ý |
+| Field | Role | Notes |
 | --- | --- | --- |
-| decision_id | Định danh duy nhất để tìm đúng quyết định | Không suy ra danh tính người dùng từ ID nếu không cần. |
-| occurred_at | Xác định thời điểm ra quyết định | Ghi thời gian có múi giờ hoặc chuẩn UTC; đồng bộ đồng hồ. |
-| correlation_id / trace_id | Liên kết nhiều sự kiện, dịch vụ, yêu cầu | Không dùng mã truy vết như bằng chứng duy nhất cho tính đúng. |
-| decision_type và outcome | Biết đã quyết định điều gì và kết quả là gì | Quy ước tên kết quả nhất quán. |
-| algorithm_version | Xác định mã hoặc mô hình xử lý | Tránh phiên bản mơ hồ như “latest”. |
-| ruleset / config_version | Xác định ngưỡng, quy tắc, cấu hình được áp dụng | Một thay đổi cấu hình có thể đổi kết quả dù mã nguồn giữ nguyên. |
-| feature_snapshot_ref | Tham chiếu tới giá trị đầu vào **đã sử dụng** | Chỉ lưu dữ liệu cần thiết và giới hạn thời hạn, quyền truy cập. |
-| reason_codes | Các lý do được sinh trong lúc quyết định | Cần có tài liệu ánh xạ mã sang diễn giải. |
-| reviewer / override, nếu có | Truy nguồn can thiệp hoặc quyết định thủ công | Ghi quyền hạn, lý do và kết quả điều chỉnh. |
+| decision_id | Unique ID to look up a specific decision | Avoid deriving user identity from the ID unless needed. |
+| occurred_at | Pinpoints decision timestamp | Store timezone-aware or UTC timestamps; synchronize clocks. |
+| correlation_id / trace_id | Links multiple events, services, and requests | Do not treat trace IDs as standalone proof of correctness. |
+| decision_type and outcome | Identifies what was decided and the resulting status | Enforce consistent outcome naming conventions. |
+| algorithm_version | Identifies processing code or model | Avoid vague versions like "latest." |
+| ruleset / config_version | Identifies thresholds, rules, and config applied | A config change can alter outputs even when source code is unchanged. |
+| feature_snapshot_ref | Reference to input values **actually used** | Store only needed data with strict retention and access limits. |
+| reason_codes | Reasons generated during the decision | Maintain documentation mapping codes to interpretations. |
+| reviewer / override, if any | Tracks manual interventions or overrides | Record authority, reason, and adjusted outcome. |
 
-Không nên ghi toàn bộ mật khẩu, token, dữ liệu cá nhân nhạy cảm, HTTP body hoặc mọi đặc trưng vào log chỉ vì “cần truy nguyên”. Có thể lưu **tham chiếu đến ảnh chụp đầu vào được kiểm soát**, mã phiên bản, mã lý do và dữ liệu tổng hợp đủ để phân tích. Nếu phải giữ dữ liệu đầu vào để xử lý khiếu nại, cần có mục đích, quyền truy cập và quy tắc lưu giữ rõ ràng.
+Do not dump passwords, tokens, sensitive personal data, raw HTTP bodies, or every feature into logs merely "for traceability." Store a **reference to a controlled input snapshot**, version identifiers, reason codes, and sufficient summary data for analysis. Retaining inputs for appeal handling requires explicit purpose, access controls, and retention rules.
 
-### 5.2. Dữ liệu có nguồn gốc và lịch sử biến đổi
+### 5.2. Data Provenance and Transformation History
 
-**Data lineage (dòng nguồn gốc dữ liệu)** mô tả thông tin được lấy từ nguồn nào và trải qua phép biến đổi nào. Ví dụ:
+**Data lineage** describes where information originated and which transformations it underwent. For example:
 
-- Bảng bài làm ghi điểm từng lần luyện tập.
-- Một tác vụ tổng hợp tính tỷ lệ trả lời đúng theo chủ đề.
-- Hàm gợi ý dùng tỷ lệ đó, trạng thái tiên quyết và mục tiêu học tập.
-- Giao diện hiển thị bài được đề xuất.
+- A submissions table records scores for individual practice attempts.
+- An aggregation job calculates accuracy rates by topic.
+- A recommendation function reads that rate, prerequisite state, and learning goals.
+- The UI displays the recommended lesson.
 
-Nếu tỷ lệ tổng hợp sai vì bỏ sót bài làm, lỗi không nhất thiết nằm ở hàm gợi ý. Dòng nguồn gốc giúp điều tra lỗi **ngược từ đầu ra đến nguồn**. Với hệ thống phân tán, có thể kết hợp correlation ID, tracing và phiên bản dữ liệu để theo dõi nhiều bước bất đồng bộ.
+If the aggregate rate is wrong due to missed submissions, the bug does not necessarily reside in the recommendation function. Lineage supports investigating errors **backward from output to source**. In distributed systems, correlation IDs, tracing, and data versioning help track asynchronous steps.
 
-Đừng đồng nhất **nhật ký** với **sự thật tuyệt đối**: log có thể thiếu sự kiện, bị ghi trễ, sai múi giờ, trùng sự kiện hoặc bị sửa bởi người có quyền. Các quyết định quan trọng cần cơ chế ghi nhận đáng tin cậy, phân quyền, giám sát thay đổi và kiểm tra nhất quán.
+Do not equate **logs** with **absolute truth**: logs can drop events, arrive late, carry wrong timezones, duplicate records, or be altered by privileged users. Critical decisions need tamper-evident logging, access control, change monitoring, and consistency checks.
 
-### 5.3. Truy nguyên, tái lập và kiểm toán khác nhau
+### 5.3. Traceability, Reproducibility, and Auditability Differ
 
-- **Truy nguyên:** tìm được đầu vào, phiên bản, đường đi và kết quả đã ghi nhận.
-- **Tái lập:** chạy lại với điều kiện tương ứng và nhận cùng đầu ra. Có thể cần dữ liệu tại thời điểm đó, phiên bản mô hình, thư viện, cấu hình, seed, cách sắp xếp, thời gian và trạng thái dịch vụ.
-- **Kiểm toán:** đối chiếu quyết định và quy trình với tiêu chí chính sách, yêu cầu kỹ thuật hoặc quy định áp dụng.
+- **Traceability:** locating recorded inputs, versions, execution path, and outcomes.
+- **Reproducibility:** re-running under matching conditions to obtain identical output. May require point-in-time data, model versions, libraries, config, random seeds, sorting order, timestamps, and dependency states.
+- **Auditability:** checking decisions and processes against policy criteria, technical specifications, or applicable regulations.
 
-Một quyết định dùng dữ liệu thời gian thực có thể truy nguyên được nhưng khó tái lập chính xác nếu nguồn bên ngoài đã thay đổi. Kết quả của mô hình ngẫu nhiên hoặc chạy trên phần cứng khác cũng có thể chênh lệch do tính không xác định. Vì vậy, cần ghi rõ **mức tái lập cam kết được** và điều kiện để đạt mức đó.
+A decision relying on real-time data may be traceable yet hard to reproduce exactly if external sources changed. Stochastic models or differing hardware can also cause non-deterministic variance. Therefore, clearly document the **promised reproducibility level** and the conditions required to achieve it.
 
-## 6. Ví dụ xuyên suốt: thuật toán đề xuất bài học có lý do
+## 6. Running Example: An Explainable Lesson Recommendation Algorithm
 
-Giả sử nền tảng học khoa học máy tính có ba chủ đề: **Mảng**, **Đệ quy** và **Đồ thị**. Bộ gợi ý muốn ưu tiên chủ đề người học còn cần luyện tập, có liên quan mục tiêu và đã đủ điều kiện tiên quyết.
+Suppose a computer science platform covers three topics: **Arrays**, **Recursion**, and **Graphs**. The recommender aims to prioritize topics the learner still needs to practice, aligned with their goal, and meeting prerequisites.
 
-Một thuật toán minh họa, dễ giải thích, dùng hai đại lượng:
+An illustrative, explainable algorithm uses two quantities:
 
-- **mastery**: mức thành thạo đã chuẩn hóa trong khoảng 0–100.
-- **aligns_with_goal**: bằng 1 khi chủ đề phù hợp mục tiêu người học đang chọn, ngược lại bằng 0.
+- **mastery**: normalized proficiency in the range 0–100.
+- **aligns_with_goal**: 1 if the topic matches the learner's selected goal, otherwise 0.
 
-Bài nào **chưa đạt tiên quyết** bị loại trước bước xếp hạng. Với bài đủ điều kiện, đặt:
+Any topic with **unmet prerequisites** is filtered out before ranking. For eligible topics, compute:
 
 \[
 \text{gap} = 100 - \text{mastery}
@@ -227,22 +227,22 @@ Bài nào **chưa đạt tiên quyết** bị loại trước bước xếp hạ
 \text{score} = \text{gap} + 15\times\text{aligns\_with\_goal}
 \]
 
-Hệ thống chọn bài có **score lớn nhất**; nếu bằng điểm thì so sánh mã bài theo thứ tự từ điển để có quy tắc hòa điểm xác định. Score là **điểm ưu tiên**, không phải xác suất thành công, xác suất bỏ học hay phán đoán về phẩm chất người học.
+The system selects the lesson with the **highest score**; ties break lexicographically by topic ID for deterministic tie-breaking. Score is a **priority index**, not a success probability, dropout likelihood, or judgment of learner character.
 
-Giả sử dữ liệu đầu vào là:
+Given input data:
 
-| Chủ đề | mastery | Hợp mục tiêu? | Đã đạt tiên quyết? | gap | score hoặc lý do |
+| Topic | mastery | Aligns with Goal? | Prerequisites Met? | gap | score or Reason |
 | --- | ---: | --- | --- | ---: | --- |
-| Mảng | 65 | Không | Có | 35 | 35 |
-| Đệ quy | 40 | Có | Có | 60 | 75 |
-| Đồ thị | 10 | Có | Không | — | Loại: PREREQUISITE_UNMET |
+| Arrays | 65 | No | Yes | 35 | 35 |
+| Recursion | 40 | Yes | Yes | 60 | 75 |
+| Graphs | 10 | Yes | No | — | Excluded: PREREQUISITE_UNMET |
 
-Kết quả: **đề xuất Đệ quy**. Lời giải thích hữu ích: “Đệ quy được ưu tiên vì mức thành thạo hiện tại là 40/100 và chủ đề khớp mục tiêu học; Đồ thị chưa được xét vì thiếu điều kiện tiên quyết”. Dữ liệu của người học có thể sai hoặc cũ, nên ứng dụng cần cho phép xem tiến độ, báo lỗi và cập nhật lại.
+Result: **recommend Recursion**. Useful explanation: "Recursion is prioritized because current mastery is 40/100 and the topic matches your learning goal; Graphs was not considered due to unmet prerequisites." Because learner data can be inaccurate or stale, the app should allow viewing progress, reporting errors, and refreshing records.
 
-### 6.1. Mã Python tạo đồng thời kết quả và bằng chứng lý do
+### 6.1. Python Code Generating Both Outcome and Reason Evidence
 
 ~~~python
-# Minh họa thuật toán dựa trên quy tắc, không phải mô hình dự đoán.
+# Illustrative rule-based algorithm, not a predictive model.
 ALGORITHM_VERSION = "recommendation-rules-v1.0"
 
 def recommend_topic(topic_rows):
@@ -250,7 +250,7 @@ def recommend_topic(topic_rows):
     eligible = []
 
     for row in topic_rows:
-        # Kiểm tra dữ liệu trước khi gọi hàm: mastery thuộc [0, 100].
+        # Validate data before calling: mastery in [0, 100].
         topic_id = row["topic_id"]
 
         if not row["prerequisites_met"]:
@@ -284,7 +284,7 @@ def recommend_topic(topic_rows):
             "evaluations": evaluations,
         }
 
-    # Điểm giảm dần; nếu bằng điểm, mã chủ đề tăng dần.
+    # Descending score; on ties, ascending topic ID.
     selected = sorted(eligible, key=lambda p: (-p[0], p[1]))[0][1]
 
     return {
@@ -307,13 +307,13 @@ result = recommend_topic(sample)
 assert result["selected_topic_id"] == "recursion"
 ~~~
 
-Trong ví dụ, **evaluations** là dữ liệu trung gian giúp xây dựng lời giải thích và kiểm thử. Không nhất thiết lưu vĩnh viễn toàn bộ danh sách này. Khi dùng thật, phải kiểm tra giá trị đầu vào, phân quyền đọc tiến độ, bảo vệ dữ liệu cá nhân, xác định thời gian giữ vết và làm rõ ai được phép xem lý do chi tiết.
+In this example, **evaluations** holds intermediate data supporting explanation rendering and testing. Storing the full list permanently is not mandatory. In production, input validation, progress read permissions, personal data protection, trace retention periods, and access rules for detailed reasons must all be enforced.
 
-Ưu điểm của cách viết này là **kết quả và lý do được sinh từ cùng một lần tính**, hạn chế tình trạng một hàm chọn bài rồi hàm khác đoán lý do. Tuy nhiên, phép cộng điểm vẫn là quy tắc thiết kế cần được đánh giá: trọng số 15 có hợp lý không, chỉ số mastery có đáng tin không, có làm bất lợi nhóm người học nào không?
+The strength of this approach is **generating outcomes and reasons in the same pass**, avoiding the anti-pattern where one function picks a lesson and another guesses why. Still, additive scoring remains a design rule requiring evaluation: is a weight of 15 reasonable, is the mastery metric reliable, and does it disadvantage any learner group?
 
-### 6.2. Từ kết quả kỹ thuật đến lời giải thích cho người học
+### 6.2. From Technical Output to Learner-Facing Explanation
 
-Ví dụ đối tượng kết quả rút gọn:
+Compact output object example:
 
 ~~~json
 {
@@ -339,32 +339,32 @@ Ví dụ đối tượng kết quả rút gọn:
 }
 ~~~
 
-Giao diện không cần hiển thị toàn bộ JSON. Có thể trình bày:
+The interface need not display raw JSON. It can present:
 
-> **Gợi ý: Ôn tập Đệ quy.** Mức thành thạo hiện tại là 40/100, chủ đề phù hợp mục tiêu học và đủ điều kiện tiên quyết. Đồ thị chưa được gợi ý vì còn bài tiên quyết chưa hoàn thành.
+> **Recommendation: Review Recursion.** Current mastery is 40/100, the topic fits your learning goal, and prerequisites are met. Graphs was not recommended because a prerequisite lesson remains incomplete.
 
-Khi người học chọn “Vì sao?”, có thể mở thông tin về cách tính, ngày cập nhật tiến độ và cách sửa dữ liệu sai. Lời giải thích phải bám đúng các trường **đã tạo ra kết quả**. Nếu công thức hoặc phiên bản thay đổi, nội dung giải thích cũng phải được cập nhật và gắn phiên bản tương ứng.
+When the learner clicks "Why?", the app can reveal calculation details, progress update timestamps, and error-correction options. Explanations must stick strictly to fields **that produced the outcome**. When formulas or versions change, explanation text must be updated and tagged with the matching version.
 
-### 6.3. Kiểm thử cả thuật toán lẫn lời giải thích
+### 6.3. Testing Both the Algorithm and Its Explanations
 
-Đối với ví dụ trên, kiểm thử có thể bao gồm:
+For the example above, test coverage can include:
 
-| Kịch bản | Kết quả mong đợi | Điều phải kiểm tra trong lý do |
+| Scenario | Expected Result | What to Verify in the Reason |
 | --- | --- | --- |
-| Đệ quy 75 điểm, Mảng 35 điểm | Chọn Đệ quy | Ghi đúng các thành phần 60 và 15. |
-| Đồ thị chưa đủ tiên quyết dù có điểm tiềm năng cao | Không chọn Đồ thị | Có mã PREREQUISITE_UNMET. |
-| Hai bài cùng điểm | Chọn bài có mã đứng trước theo quy tắc | Lý do không tự nhận có bài “điểm cao hơn”. |
-| Không bài nào đủ tiên quyết | Không có gợi ý | Có NO_ELIGIBLE_TOPIC; tránh trả về kết quả rỗng khó hiểu. |
-| mastery âm, lớn hơn 100 hoặc bị thiếu | Báo lỗi hoặc xử lý hợp lệ tại bước xác thực dữ liệu | Không giải thích dựa trên điểm không hợp lệ. |
-| Dữ liệu tiến độ cập nhật trong lúc tính | Có quy ước đọc ảnh chụp nhất quán hoặc xử lý đồng bộ | Có thể truy nguyên phiên bản dữ liệu đã dùng. |
+| Recursion 75 points, Arrays 35 points | Select Recursion | Accurately records components 60 and 15. |
+| Graphs missing prerequisites despite high potential score | Exclude Graphs | Includes reason code PREREQUISITE_UNMET. |
+| Two lessons tied in score | Select earlier topic ID per rule | Reason does not falsely claim one had a "higher score." |
+| No lesson meets prerequisites | No recommendation | Includes NO_ELIGIBLE_TOPIC; avoid confusing empty output. |
+| Negative mastery, over 100, or missing | Raise error or handle validly at validation | Do not explain using invalid scores. |
+| Progress updates mid-calculation | Consistent snapshot read or synchronization convention | Able to trace which data version was read. |
 
-Một bài kiểm thử chỉ so sánh **selected_topic_id** chưa đủ để chứng minh lời giải thích đúng. Nên kiểm tra các **reason_codes**, điểm thành phần, quy tắc loại trừ và sự nhất quán giữa thông báo với quyết định.
+A test asserting only **selected_topic_id** does not prove explanations are right. Tests should verify **reason_codes**, component scores, exclusion rules, and consistency between messages and decisions.
 
-## 7. Thiết kế hồ sơ truy nguyên và nhật ký kiểm toán
+## 7. Designing Traceability Records and Audit Logs
 
-Trong hệ thống thực, cần lưu đủ thông tin để điều tra khi người học phản hồi: “Hôm qua tôi thấy hệ thống gợi ý Đệ quy, hôm nay lại gợi ý Mảng, vì sao?”. Một bản ghi tối thiểu có thể giữ tham chiếu tới **ảnh chụp dữ liệu đặc trưng**, phiên bản thuật toán, đầu ra và mã lý do.
+Real systems must retain enough detail to investigate when learners ask: "Yesterday the system recommended Recursion, today it recommends Arrays—why?" A minimal record can store a reference to the **feature snapshot**, algorithm version, outcome, and reason codes.
 
-Ví dụ lược đồ PostgreSQL minh họa:
+Illustrative PostgreSQL schema:
 
 ~~~sql
 CREATE TABLE recommendation_decision_audit (
@@ -379,166 +379,166 @@ CREATE TABLE recommendation_decision_audit (
 );
 ~~~
 
-Lược đồ trên chỉ minh họa cấu trúc **truy nguyên**, chưa phải toàn bộ thiết kế bảo mật. Các trường learner_key, feature_snapshot_ref và correlation_id có thể liên kết với dữ liệu cá nhân. Cần xác định căn cứ xử lý, quyền truy cập, thời gian lưu, bảo vệ dữ liệu, quy trình xóa và kiểm soát truy vấn. Tham chiếu đến snapshot chỉ có ích khi snapshot được quản lý và có thể truy xuất **trong thời hạn cần thiết**.
+This schema illustrates only **traceability** structure, not a complete security design. Fields like learner_key, feature_snapshot_ref, and correlation_id can link to personal data. Processing basis, access control, retention periods, data protection, deletion workflows, and query controls must be established. Snapshot references are useful only when snapshots remain managed and retrievable **for the required duration**.
 
-Nếu yêu cầu tái lập chính xác cao hơn, có thể cần phiên bản mã nguồn/commit, quy tắc làm tròn số, phiên bản thư viện, trạng thái hoặc bản chụp cơ sở dữ liệu, seed ngẫu nhiên và kết quả gọi dịch vụ phụ thuộc. **Ghi một mã hash** có thể giúp đối chiếu tính toàn vẹn của dữ liệu đã biết, nhưng hash đơn lẻ không chứng minh dữ liệu đầu vào đúng, sự kiện đã thực sự xảy ra hoặc log không thể bị chỉnh sửa.
+Where stricter reproducibility is required, source commit hashes, rounding rules, library versions, database state or snapshots, random seeds, and external service responses may be needed. **Storing a hash** helps verify the integrity of known data, though a lone hash proves neither that inputs were truthful, nor that an event actually occurred, nor that logs are immutable.
 
-### 7.1. Quy trình ghi dấu vết an toàn
+### 7.1. Safe Tracing Workflow
 
-1. Khi bắt đầu xử lý, tạo **decision_id** và liên kết với yêu cầu qua **correlation_id** khi cần.
-2. Lấy dữ liệu từ các nguồn được phép, ghi nhận **phiên bản hoặc tham chiếu snapshot** theo chính sách.
-3. Chạy thuật toán với mã và cấu hình có phiên bản rõ ràng.
-4. Tạo **outcome** và **reason_codes** ngay tại các bước quyết định.
-5. Ghi bản ghi truy nguyên theo nguyên tắc **tối thiểu**, bảo đảm không log bí mật hoặc dữ liệu người khác một cách không cần thiết.
-6. Hiển thị lời giải thích phù hợp cho người dùng và cung cấp kênh phản hồi.
-7. Dùng dấu vết để điều tra, sửa dữ liệu hoặc quy tắc khi có lỗi; ghi lại việc can thiệp có thẩm quyền.
+1. At processing start, generate **decision_id** and attach **correlation_id** to the request where appropriate.
+2. Fetch data from authorized sources and record **versions or snapshot references** per policy.
+3. Execute the algorithm using explicitly versioned code and configuration.
+4. Emit **outcome** and **reason_codes** directly at decision points.
+5. Persist traceability records following **minimization**, ensuring secrets and unrelated user data are never unnecessarily logged.
+6. Display appropriate explanations to users and provide a feedback channel.
+7. Use traces to investigate and fix data or rule bugs; log authorized interventions.
 
-Khi nhiều dịch vụ tham gia, các sự kiện cần đủ thông tin để nối lại. Trong xử lý bất đồng bộ, thứ tự **nhận log** không nhất thiết trùng với thứ tự **xảy ra sự kiện**. Hệ thống phải cân nhắc dấu thời gian, định danh sự kiện, quan hệ nhân quả và cơ chế chống trùng, thay vì chỉ sắp xếp theo thời điểm bản ghi đến kho log.
+When multiple services participate, events need enough metadata to stitch together. Under asynchronous processing, **log arrival order** does not necessarily match **event occurrence order**. Systems must handle timestamps, event IDs, causal links, and deduplication rather than sorting solely by log ingestion time.
 
-### 7.2. Nguồn sự thật của một quyết định
+### 7.2. Sources of Truth for a Decision
 
-Một nguyên tắc thiết kế hữu ích là phân biệt:
+A helpful design principle separates:
 
-- **Dữ liệu nghiệp vụ:** tiến độ thực tế, bài học, điều kiện tiên quyết.
-- **Bản ghi quyết định:** kết quả đã được trả, lý do, phiên bản và tham chiếu điều kiện lúc đó.
-- **Log quan sát:** thông tin giúp vận hành và chẩn đoán lỗi.
-- **Hồ sơ phê duyệt hoặc khiếu nại:** can thiệp có thẩm quyền và kết quả khắc phục.
+- **Operational business data:** current progress, lessons, prerequisites.
+- **Decision records:** returned outcome, reasons, versions, and condition references at the time.
+- **Observability logs:** operational and diagnostic telemetry.
+- **Approval or appeal records:** authorized human interventions and fixes.
 
-Đọc log hiện tại **không thay thế** được bằng chứng về trạng thái nguồn ở thời điểm cũ. Nếu người học hoàn thành tiên quyết lúc 10:00 và quyết định tại 09:55, truy vấn trạng thái mới lúc 10:05 sẽ không tái hiện được lý do khóa bài ban đầu.
+Reading current operational state **cannot substitute** for evidence of past source state. If a learner completes a prerequisite at 10:00 after a decision at 09:55, querying current state at 10:05 will not reconstruct why access was initially locked.
 
-Không nên coi mọi log là hồ sơ kiểm toán. Log ứng dụng có thể bị tắt, lấy mẫu, mất do sự cố hoặc ghi thiếu. Hệ thống cần xác định rõ những sự kiện nào phải ghi tin cậy, cách phát hiện khoảng trống và phân quyền kiểm tra hoặc sửa dữ liệu.
+Not every log is an audit record. Application logs can be disabled, sampled, lost in crashes, or incomplete. Systems must clearly define which events require reliable recording, how gaps are detected, and who holds permission to inspect or modify records.
 
-## 8. Minh bạch về khả năng, giới hạn và thay đổi
+## 8. Transparency About Capabilities, Limits, and Changes
 
-Minh bạch có thể được triển khai theo nhiều lớp:
+Transparency can be implemented across multiple layers:
 
-**Minh bạch về chức năng:** người dùng được biết hệ thống đề xuất hoặc phân loại theo mục đích nào, có tự động quyết định hay không và tác động thực tế của kết quả.
+**Functional transparency:** users know why the system recommends or classifies, whether decisions are fully automated, and the practical impact of outputs.
 
-**Minh bạch về dữ liệu:** nguồn thông tin được dùng, mức cập nhật, khả năng sai lệch và cách người dùng xem hoặc chỉnh sửa dữ liệu của chính họ. Không nhất thiết lộ thông tin riêng của người khác.
+**Data transparency:** sources used, update freshness, potential inaccuracies, and how users view or edit their own data—without exposing others' private details.
 
-**Minh bạch về phương pháp:** quy tắc hoặc nhóm yếu tố chính, cách diễn giải kết quả, giới hạn và trường hợp thuật toán có thể không phù hợp. Với hệ thống điểm số, cần nêu score là chỉ số xếp hạng hay xác suất đã hiệu chỉnh; hai thứ khác nhau.
+**Methodological transparency:** main rules or factor groups, how outputs should be interpreted, limits, and scenarios where the algorithm may be unsuitable. For scoring systems, state whether scores are ranking indices or calibrated probabilities; the two are distinct.
 
-**Minh bạch về trách nhiệm:** ai chịu trách nhiệm thiết kế và giám sát; khi có kết quả sai, người dùng liên hệ ở đâu, ai có thể xem xét và sửa.
+**Accountability transparency:** who oversees design and monitoring; when errors happen, where users reach out and who can review and correct outputs.
 
-**Minh bạch về thay đổi:** khi ngưỡng, mô hình, tập dữ liệu hoặc chính sách cập nhật, cần quản lý phiên bản và đánh giá xem lời giải thích cũ có còn đúng không. Một quyết định lịch sử phải được giải thích dựa trên **quy tắc lịch sử**, không dùng công thức mới để diễn giải một cách tùy tiện.
+**Change transparency:** when thresholds, models, datasets, or policies change, maintain versioning and assess whether older explanations remain valid. Historical decisions must be explained using **historical rules**, never retroactively reinterpreted with a new formula.
 
-### 8.1. Giải thích phải nói được điều không chắc chắn
+### 8.1. Explanations Must Communicate Uncertainty
 
-Đối với dự đoán thống kê, “nguy cơ cao” có thể chỉ là phân loại theo ngưỡng đã chọn; không phải kết luận chắc chắn rằng sự kiện sẽ xảy ra. Cần phân biệt:
+For statistical predictions, "high risk" may merely reflect crossing a chosen threshold—not certainty that an event will occur. Distinguish:
 
-- **Điểm xếp hạng** dùng so sánh các lựa chọn.
-- **Xác suất dự đoán** nếu mô hình thực sự được xây dựng và hiệu chuẩn cho mục đích đó.
-- **Ngưỡng quyết định** do sản phẩm hoặc chính sách lựa chọn.
-- **Độ tin cậy của dữ liệu** và khả năng phân phối dữ liệu thực tế đã khác lúc xây dựng mô hình.
+- **Ranking scores** used to compare candidates.
+- **Predicted probabilities** if a model is genuinely built and calibrated for that purpose.
+- **Decision thresholds** chosen by product or policy.
+- **Data reliability** and whether live data distributions have drifted since model training.
 
-Người dùng nên được biết những giới hạn có ảnh hưởng đáng kể đến cách họ hiểu và sử dụng kết quả. Việc thêm nhiều chữ số thập phân vào một điểm số không tự động làm quyết định đáng tin hơn.
+Users should understand limitations that meaningfully affect how they interpret and act on outputs. Displaying extra decimal places on a score does not automatically make a decision more trustworthy.
 
-### 8.2. Minh bạch với quyết định có ảnh hưởng lớn
+### 8.2. Transparency for High-Impact Decisions
 
-Khi quyết định ảnh hưởng đáng kể đến việc học, công việc, cơ hội tài chính hoặc quyền lợi, cần xem xét chặt chẽ hơn về chất lượng dữ liệu, sai lệch giữa các nhóm, khả năng kiểm tra và cơ chế con người xem xét. Quyền cụ thể của cá nhân và nghĩa vụ của tổ chức phụ thuộc quy định pháp luật và bối cảnh triển khai.
+When decisions materially affect education, employment, financial opportunities, or rights, stricter scrutiny is required over data quality, cross-group error disparities, inspectability, and human review mechanisms. Specific individual rights and organizational duties depend on applicable law and deployment context.
 
-Ví dụ, nếu hệ thống dùng mô hình để đề xuất người học được tham gia một chương trình hỗ trợ giới hạn suất, đội ngũ xây dựng cần kiểm tra xem điểm số có bỏ sót người phù hợp vì dữ liệu thiếu, tiêu chí thiếu minh bạch hoặc đặc trưng gián tiếp liên quan đến hoàn cảnh cá nhân hay không. Một lời giải thích dễ đọc chỉ là **một phần**; vẫn cần cơ chế phát hiện và sửa sai thực tế.
+For instance, if a model nominates learners for a limited-seat assistance program, builders must verify whether scores overlook eligible candidates due to missing data, opaque criteria, or features indirectly tied to personal circumstances. A readable explanation is only **one part**; real mechanisms to detect and correct errors remain essential.
 
-## 9. Những lỗi thường gặp và hậu quả
+## 9. Common Design Mistakes and Consequences
 
-| Lỗi thiết kế | Hậu quả | Hướng khắc phục |
+| Design Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| Sinh câu giải thích từ đầu ra mà không tham chiếu logic thật | Lý do có thể nghe thuyết phục nhưng sai | Sinh reason code trong khi quyết định; đối chiếu với trace. |
-| Log chỉ ghi kết quả, thiếu phiên bản và cấu hình | Không biết vì sao hôm qua và hôm nay khác nhau | Phiên bản hóa thuật toán, quy tắc và các đầu vào quan trọng. |
-| Chỉ dùng dữ liệu mới nhất để giải thích quyết định cũ | Truy nguyên sai thời điểm | Lưu snapshot hoặc tham chiếu phiên bản có kiểm soát. |
-| Công bố công thức nhưng không giải thích dữ liệu vào hoặc ngưỡng | Người dùng vẫn không hiểu tình huống của mình | Cung cấp lý do cụ thể, trường hợp loại trừ và cách khắc phục. |
-| Diễn giải feature importance thành quan hệ nhân quả | Đổ lỗi sai cho một đặc điểm | Nêu phương pháp, giả định và mức giới hạn kết luận. |
-| Giữ mọi dữ liệu gốc vĩnh viễn “để kiểm toán” | Tăng rủi ro rò rỉ và vi phạm cam kết riêng tư | Lưu tối thiểu, phân quyền, có lịch xóa và cân nhắc ẩn danh hóa. |
-| Không ghi dấu vết can thiệp thủ công | Không biết ai thay đổi kết quả hoặc vì sao | Quản lý quyền phê duyệt, lý do và lịch sử thay đổi. |
-| Để quyết định bất đồng bộ sử dụng trạng thái không nhất quán | Cùng yêu cầu có thể cho kết quả khó giải thích | Thiết kế snapshot, kiểm soát phiên bản hoặc nhất quán đọc phù hợp. |
-| Đồng nhất “có giải thích” với “quyết định công bằng” | Bỏ qua lỗi dữ liệu hoặc tác động bất lợi | Đánh giá sai lệch, độ chính xác, phản hồi và cơ chế sửa sai. |
+| Generating explanations from output alone without consulting real logic | Plausible-sounding yet false reasons | Emit reason codes during decisions; verify against traces. |
+| Logging only outcomes without versions and config | Cannot tell why yesterday differed from today | Version algorithms, rules, and key inputs. |
+| Explaining past decisions using latest data | Incorrect point-in-time attribution | Store controlled snapshots or version references. |
+| Publishing formulas without explaining inputs or thresholds | Users still cannot grasp their own case | Supply concrete reasons, exclusions, and remediation steps. |
+| Interpreting feature importance as causality | Blaming the wrong attribute | State methods, assumptions, and inference boundaries. |
+| Keeping all raw data forever "for auditing" | Increases breach risks and breaks privacy promises | Store minimally, restrict access, schedule deletions, consider anonymization. |
+| Failing to trace manual overrides | Unknown who altered outcomes or why | Manage approval rights, reasons, and change history. |
+| Letting async decisions read inconsistent state | Identical requests produce baffling results | Use snapshots, version checks, or suitable read consistency. |
+| Equating "explainable" with "fair decision" | Overlooks data errors or adverse impacts | Audit bias, accuracy, user feedback, and redress mechanisms. |
 
-Đôi khi minh bạch quá chi tiết về cơ chế chống gian lận có thể khiến hệ thống dễ bị lách. Khi đó, cần cân nhắc cách giải thích **kết quả, tiêu chí chung, quy trình xem xét và kênh khiếu nại** mà không công bố những tín hiệu bảo mật có thể bị khai thác. Quyết định hạn chế chi tiết phải có lý do và người chịu trách nhiệm.
+Occasionally, overly granular transparency into anti-fraud rules helps attackers evade detection. In such cases, weigh how to explain **outcomes, general criteria, review workflows, and appeal channels** without exposing exploitable security signals. Decisions to withhold details must carry documented justification and an accountable owner.
 
-## 10. Đánh đổi khi thiết kế hệ thống có khả năng giải thích
+## 10. Trade-offs in Designing Explainable Systems
 
-**Đơn giản và độ chính xác.** Một công thức nhỏ dễ giải thích nhưng có thể bỏ qua tín hiệu quan trọng; mô hình phức tạp có thể dự đoán tốt hơn trong một số điều kiện nhưng khó diễn giải. Không có giải pháp mặc định đúng cho mọi hệ thống. Cần chọn theo mức rủi ro, hiệu quả thực tế và yêu cầu kiểm tra.
+**Simplicity vs. accuracy.** A small formula is easy to explain yet may miss important signals; complex models may predict better under certain conditions yet resist interpretation. No default suits every system. Choose according to risk, empirical performance, and inspection needs.
 
-**Quan sát đầy đủ và quyền riêng tư.** Ghi càng nhiều đầu vào, càng dễ tái lập nhưng càng tăng chi phí, rủi ro lộ lọt và thời hạn xử lý thông tin cá nhân. Thiết kế cần phân tầng: log vận hành tối thiểu, hồ sơ quyết định theo mục đích, quyền truy cập riêng cho điều tra hợp lệ và thời hạn lưu xác định.
+**Full observability vs. privacy.** Logging more inputs improves reproducibility yet increases storage costs, exposure risks, and personal data retention burden. Use tiered designs: minimal operational logs, purpose-bound decision records, gated investigation access, and defined retention limits.
 
-**Giải thích chi tiết và khả năng hiểu.** Đưa cho người học hàng trăm tham số khó giúp họ hành động. Có thể dùng nhiều lớp: một câu giải thích chính, phần “xem chi tiết”, sau đó là bản ghi kỹ thuật cho người có thẩm quyền.
+**Detailed explanations vs. comprehensibility.** Presenting hundreds of parameters overwhelms learners. Use progressive disclosure: one primary explanation sentence, a "view details" breakdown, and technical records reserved for authorized reviewers.
 
-**Ổn định và khả năng cập nhật.** Đổi phiên bản mô hình có thể cải thiện chất lượng nhưng gây khác biệt giữa các quyết định gần nhau. Giải pháp là ghi phiên bản, kiểm tra tác động khi triển khai, theo dõi hành vi và giữ cách giải thích quyết định lịch sử nhất quán.
+**Stability vs. iterability.** Updating model versions can boost quality while creating discrepancies between consecutive decisions. Version releases, assess rollout impacts, monitor behavior, and keep historical decision explanations consistent.
 
-**Tự động hóa và giám sát con người.** Thuật toán giúp xử lý nhanh và nhất quán, nhưng khó thay thế trách nhiệm xem xét ngoại lệ hoặc dữ liệu sai. Cần xác định khi nào người dùng được phản hồi, ai được phép quyết định lại và cách ghi nhận ngoại lệ.
+**Automation vs. human oversight.** Algorithms provide speed and consistency yet struggle to replace human judgment on exceptions or corrupted data. Define when users can appeal, who can override, and how exceptions are recorded.
 
-## 11. Tình huống thực hành: vì sao bị từ chối dù đã đủ điều kiện?
+## 11. Practice Scenario: Why Was Access Denied Despite Eligibility?
 
-Một người học báo rằng mình đã hoàn thành bài tiên quyết nhưng ứng dụng vẫn khóa bài “Đồ thị”. Log chỉ có dòng:
+A learner reports completing the prerequisite lesson, yet the app still locks "Graphs." Logs show only:
 
 ~~~text
 Access denied for lesson=graphs
 ~~~
 
-Thông báo này chưa đủ để giải thích hoặc truy nguyên.
+This message is insufficient for explanation or traceability.
 
-**Giả thiết điều tra:** máy chủ A đã cập nhật tiến độ thành “đã hoàn thành”, nhưng bộ nhớ đệm mà dịch vụ kiểm tra tiên quyết đọc vẫn giữ trạng thái cũ. Hãy xem đây là một **giả thuyết cần kiểm chứng**, không phải kết luận từ dòng log.
+**Investigative hypothesis:** Server A updated progress to "completed," but the cache read by the prerequisite-check service still holds stale state. Treat this as a **hypothesis to verify**, not a conclusion drawn from one log line.
 
-### Cách điều tra có trách nhiệm
+### Responsible Investigation Steps
 
-1. Tìm **decision_id**, thời điểm và yêu cầu cụ thể cần kiểm tra.
-2. Xác định điều kiện tiên quyết được áp dụng và **phiên bản quy tắc** tại thời điểm quyết định.
-3. Kiểm tra nguồn dữ liệu thực sự được đọc, phiên bản bản ghi hoặc thời điểm cập nhật của cache; đối chiếu với dữ liệu nguồn theo quyền được cấp.
-4. Xem mã lý do thực tế: PREREQUISITE_UNMET hay lỗi truy xuất dữ liệu? Không đoán lý do dựa vào thông báo chung.
-5. Tái hiện trên môi trường kiểm thử với trạng thái cũ và mới, kiểm tra tính nhất quán giữa các dịch vụ.
-6. Sửa cơ chế làm mới dữ liệu, đồng bộ hoặc quy tắc đọc; bổ sung kiểm thử và giám sát cần thiết.
-7. Cập nhật kết quả và giải thích cho người học theo mức độ phù hợp, ghi nhận việc sửa và tránh tiết lộ dữ liệu không liên quan.
+1. Locate the specific **decision_id**, timestamp, and request under review.
+2. Identify the applied prerequisite rule and **rule version** at decision time.
+3. Inspect the actual data source read, record version, or cache update timestamp; cross-check with source data under authorized access.
+4. Check the real reason code: PREREQUISITE_UNMET or a data-retrieval error? Never guess reasons from generic error text.
+5. Reproduce in a test environment with stale cache state and check cross-service consistency.
+6. Fix data refresh, synchronization, or read rules; add tests and monitoring as needed.
+7. Update the outcome and explain appropriately to the learner, log the correction, and avoid leaking unrelated data.
 
-**Yêu cầu nâng cấp thiết kế:** mỗi lần từ chối mở bài cần tạo mã lý do, phiên bản điều kiện và tham chiếu trạng thái đã kiểm tra. Các dữ liệu này giúp đội ngũ xác nhận liệu lỗi nằm ở dữ liệu nguồn, cache, thuật toán hay giao diện. Cần giữ chúng theo chính sách truy nguyên có thời hạn.
+**Design upgrade requirement:** every access denial must emit a reason code, rule version, and inspected state reference. These records let teams verify whether faults lie in source data, cache, algorithm, or UI. Retain them under a time-bounded traceability policy.
 
-### Bài tập mở rộng
+### Extended Exercise
 
-Hãy thiết kế chức năng truy nguyên cho một trong hai tình huống:
+Design a traceability feature for one of two scenarios:
 
-- Một bộ lọc thư rác đánh dấu email thông báo học tập là spam.
-- Một API từ chối thao tác do thiếu quyền truy cập tài nguyên.
+- A spam filter flagging a study-notification email as spam.
+- An API rejecting an action due to missing resource permissions.
 
-Yêu cầu trình bày: **đầu vào tối thiểu**, điều kiện quyết định, mã lý do, dấu vết cần giữ, thông báo cho người dùng, giới hạn thông tin không được tiết lộ và cách kiểm thử một quyết định lịch sử. Với bộ lọc thư rác, cần chỉ rõ lý do nào có thể giải thích bằng chứng trực tiếp và lý do nào là diễn giải xấp xỉ của mô hình.
+Required deliverables: **minimal inputs**, decision conditions, reason codes, traces to retain, user-facing notice, restricted details not to expose, and a way to test historical decisions. For the spam filter, clearly distinguish reasons backed by direct evidence from approximate model interpretations.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1.** Hệ thống lưu chính xác thời điểm và kết quả quyết định, vậy đã đủ khả năng truy nguyên chưa?
+**Question 1.** If a system accurately stores timestamps and decision outcomes, is it sufficiently traceable?
 
-**Đáp án:** Chưa chắc. Có thể còn thiếu dữ liệu đầu vào đã dùng, phiên bản thuật toán, cấu hình, bước xử lý và nguồn thông tin. Ghi thời gian và đầu ra là bước đầu, chưa đủ để giải thích nguyên nhân.
+**Answer:** Not necessarily. Used inputs, algorithm versions, configurations, intermediate steps, and data sources may still be missing. Recording timestamps and outputs is a start, not enough to explain root causes.
 
-**Câu 2.** Đã công bố toàn bộ mã nguồn thì quyết định tự động trở nên minh bạch và công bằng chưa?
+**Question 2.** Does open-sourcing all code make automated decisions transparent and fair?
 
-**Đáp án:** Không. Người dùng vẫn có thể không hiểu dữ liệu nào được dùng, kết quả ảnh hưởng gì hoặc khiếu nại ở đâu. Công bằng cần được đánh giá bằng chất lượng dữ liệu, tiêu chí và tác động thực tế, không chỉ việc công khai mã.
+**Answer:** No. Users may still not understand which data was used, how outputs affect them, or where to appeal. Fairness requires assessing data quality, criteria, and real-world impact—not merely publishing code.
 
-**Câu 3.** Một hệ thống AI viết “Vì bạn ít cố gắng nên được xếp hạng thấp”. Có thể coi đây là nguyên nhân đáng tin không?
+**Question 3.** An AI writes: "Because you made little effort, your rank is low." Can this be treated as a reliable cause?
 
-**Đáp án:** Không nếu không có bằng chứng từ cơ chế quyết định và dữ liệu phù hợp. Mô hình ngôn ngữ có thể diễn giải sai hoặc thêm nhận xét chủ quan; phải đối chiếu với quy tắc và dữ liệu thực sự tạo ra kết quả.
+**Answer:** Not without evidence from the actual decision mechanism and valid data. Language models can misinterpret or inject subjective remarks; outputs must be checked against the rules and data that genuinely drove the decision.
 
-**Câu 4.** Vì sao nên sinh mã lý do cùng lúc với kết quả?
+**Question 4.** Why should reason codes be generated simultaneously with outcomes?
 
-**Đáp án:** Để mã lý do phản ánh các điều kiện và nhánh logic thật sự đã chạy, giảm khả năng lời giải thích sau đó đoán sai. Dù vậy, vẫn cần kiểm thử tính khớp giữa mã lý do, dữ liệu và thông báo hiển thị.
+**Answer:** So reason codes reflect the exact conditions and logic branches executed, reducing post-hoc guesswork. Even so, tests must still verify alignment across reason codes, data, and displayed messages.
 
-**Câu 5.** Vì sao hệ thống lưu đủ log vẫn có thể không tái lập chính xác quyết định cũ?
+**Question 5.** Why might a system with extensive logs still fail to reproduce an old decision exactly?
 
-**Đáp án:** Log có thể không chứa trạng thái dữ liệu lúc đó, phiên bản môi trường, cấu hình, kết quả dịch vụ ngoài hoặc yếu tố ngẫu nhiên; thậm chí log có thể bị thiếu. Khả năng tái lập cần tập điều kiện cụ thể, không chỉ có bản ghi thời gian.
+**Answer:** Logs may omit point-in-time data states, environment versions, config, external service outputs, or randomness; logs might even drop events. Reproducibility requires specific captured conditions, not merely timestamps.
 
-**Câu 6.** Có nên giữ nguyên mọi dữ liệu đầu vào của tất cả quyết định mãi mãi để dễ kiểm toán?
+**Question 6.** Should all input data for every decision be kept forever to ease audits?
 
-**Đáp án:** Không. Phải cân đối nhu cầu truy nguyên với mục đích xử lý, quyền riêng tư, mức rủi ro, nghĩa vụ lưu giữ và thời hạn phù hợp. Ưu tiên tham chiếu có quản lý, dữ liệu tối thiểu và quyền truy cập chặt chẽ.
+**Answer:** No. Traceability needs must be balanced against processing purpose, privacy, risk levels, legal obligations, and appropriate retention limits. Prefer managed references, minimal data, and tight access controls.
 
-## 13. Checklist khi thiết kế hoặc review tính năng ra quyết định
+## 13. Checklist for Designing or Reviewing Decision Features
 
-- [ ] Có mô tả rõ đầu vào, đầu ra, mục đích và tác động của quyết định.
-- [ ] Mã nguồn, quy tắc, tham số hoặc mô hình có phiên bản truy xuất được.
-- [ ] Kết quả có **mã lý do** gắn với điều kiện thực sự đã chạy.
-- [ ] Lời giải thích cho người dùng nhất quán với kết quả, không tự suy đoán nguyên nhân.
-- [ ] Trường hợp “vì sao không”, kết quả rỗng, điều kiện hòa điểm và ngoại lệ được xử lý rõ.
-- [ ] Có **decision_id**, thời điểm và tham chiếu dữ liệu đầu vào đủ để điều tra trong phạm vi cần thiết.
-- [ ] Những dịch vụ và nguồn dữ liệu liên quan có thể liên kết bằng dấu vết phù hợp.
-- [ ] Bản ghi truy nguyên có phân quyền, giới hạn lưu giữ và bảo vệ dữ liệu cá nhân.
-- [ ] Có kiểm thử kết quả và **kiểm thử tính đúng của lời giải thích** trên các trường hợp biên.
-- [ ] Giới hạn mô hình, yếu tố không chắc chắn và mức tái lập được nêu rõ khi cần.
-- [ ] Có người chịu trách nhiệm, đường tiếp nhận phản hồi và cơ chế sửa dữ liệu hoặc kết quả sai.
-- [ ] Các thay đổi thuật toán, cấu hình, nguồn dữ liệu và can thiệp thủ công có dấu vết rõ.
+- [ ] Inputs, outputs, purpose, and impact of the decision are clearly documented.
+- [ ] Source code, rules, parameters, or models carry traceable versions.
+- [ ] Outputs include **reason codes** bound to conditions that actually executed.
+- [ ] User explanations align with outcomes without inventing speculative causes.
+- [ ] "Why not," empty results, tie-breaking, and exceptions are handled explicitly.
+- [ ] **decision_id**, timestamps, and input references suffice for bounded investigation.
+- [ ] Related services and data sources can be linked via appropriate traces.
+- [ ] Traceability records enforce access controls, retention limits, and personal data protection.
+- [ ] Both outcome accuracy and **explanation correctness** are tested across edge cases.
+- [ ] Model limits, uncertainty, and reproducibility levels are disclosed where needed.
+- [ ] Accountable owners, feedback channels, and mechanisms to fix wrong data or outputs exist.
+- [ ] Changes to algorithms, configuration, data sources, and manual overrides leave clear trails.
 
-**Ghi nhớ:** Khả năng giải thích giúp con người hiểu *vì sao*, minh bạch giúp họ biết *hệ thống đang làm gì và giới hạn ra sao*, còn truy nguyên giúp kiểm chứng *quyết định cụ thể được tạo ra bằng gì, ở thời điểm nào*. Ba năng lực này chỉ thực sự có giá trị khi được xây dựng vào dữ liệu, thuật toán, hệ thống vận hành và quy trình chịu trách nhiệm ngay từ thiết kế.
+**Remember:** Explainability helps people understand *why*, transparency lets them see *what the system does and its limits*, and traceability verifies *what created a specific decision and when*. These three capabilities deliver real value only when engineered into data, algorithms, operations, and accountability processes from the start.

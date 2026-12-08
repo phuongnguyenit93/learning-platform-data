@@ -1,13 +1,13 @@
-# Giới hạn hành vi theo chuỗi lời gọi thay vì vị trí mã đơn lẻ
+# Scoping Behavior by Call Chain Instead of Single Code Location
 
-## 1. Tư duy cốt lõi: cùng một method, hành vi AOP có thể khác theo đường đi
+## 1. Core Mindset: Same Method, Different AOP Behavior by Path
 
-Trong **lập trình hướng khía cạnh (Aspect-Oriented Programming — AOP)**, một **pointcut** chọn những *join point* mà cơ chế AOP có thể can thiệp; **advice** định nghĩa hành vi chạy ở các điểm được chọn. Nhiều quy tắc quen thuộc chỉ xét vị trí mã hoặc chữ ký, ví dụ “mọi execution của method `reserve()`”. Nhưng trong thực tế, cùng `reserve()` có thể cần chính sách khác khi được gọi từ một quy trình **checkout** so với lúc chạy từ tác vụ bảo trì hoặc một API kiểm tra riêng.
+In **Aspect-Oriented Programming (AOP)**, a **pointcut** selects *join points* where the AOP mechanism can intervene; **advice** defines the behavior running at selected points. Many familiar rules inspect only code location or signature, such as "every execution of method `reserve()`." In practice, however, the same `reserve()` may need a different policy when called from a **checkout** workflow compared to when run from a maintenance job or a separate inspection API.
 
-Ví dụ:
+For example:
 
 ~~~text
-Đường A: checkout(orderId)       Đường B: nightlyRepair()
+Path A: checkout(orderId)       Path B: nightlyRepair()
              |                            |
              v                            v
         validate()                     reserve()
@@ -19,125 +19,125 @@ Ví dụ:
           audit()
 ~~~
 
-Tại những lần `reserve()`, **vị trí implementation có thể giống hệt nhau**, nhưng **ngữ cảnh gọi động** khác:
+At those `reserve()` invocations, **the implementation location can be identical**, yet the **dynamic calling context** differs:
 
-- Khi `reserve` nằm trong chuỗi lời gọi đang hoạt động bắt đầu từ `checkout`, ta có thể muốn gắn một trace span đặc biệt hoặc kiểm tra invariant dành riêng cho workflow checkout.
-- Khi `reserve` chạy độc lập hoặc từ `nightlyRepair`, advice dành riêng cho checkout **không nên chạy**.
+- When `reserve` is inside an active call chain initiated by `checkout`, we may want to attach a special trace span or check invariants specific to the checkout workflow.
+- When `reserve` runs standalone or from `nightlyRepair`, checkout-specific advice **should not run**.
 
-Ý tưởng **giới hạn hành vi theo chuỗi lời gọi (dynamic control-flow scoping)** là:
+The idea of **scoping behavior by call chain (dynamic control-flow scoping)** is:
 
-> Chọn một join point mục tiêu `Q` **chỉ khi** trong chuỗi lời gọi đang hoạt động có một join point gốc `P` đã được chọn, thay vì chỉ xét vị trí mã của `Q`.
+> Select a target join point `Q` **only when** a selected root join point `P` is present in the active call chain, instead of looking solely at `Q`'s code location.
 
-Về mặt logic:
+Logically:
 
 ~~~text
 Q  AND  insideDynamicControlFlow(P)
 ~~~
 
-Ví dụ:
+For example:
 
 ~~~text
 Q = execution(reserve(..))
 P = execution(checkout(..))
 
-Chỉ quan sát reserve khi một checkout đang hoạt động ở chuỗi gọi hiện tại.
+Observe reserve only when a checkout is active on the current call chain.
 ~~~
 
-Đây là **mô hình khái niệm**, không phải cú pháp bắt buộc của mọi AOP engine. Một số ngôn ngữ pointcut gọi các phép chọn theo luồng động là `cflow(P)` và `cflowbelow(P)`; những công cụ khác có thể dùng tên/API hoặc cơ chế context propagation khác, hoặc không hỗ trợ tính năng này.
+This is a **conceptual model**, not mandatory syntax across every AOP engine. Some pointcut languages call dynamic flow selectors `cflow(P)` and `cflowbelow(P)`; other tools may use different names/APIs or context propagation mechanisms, or may not support this feature.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **bộ chọn theo vị trí mã** và **bộ chọn theo luồng điều khiển động**.
-2. Xác định chính xác lúc một luồng `P` bắt đầu/kết thúc và join point `Q` nào thuộc luồng ấy.
-3. Phân biệt logic bao gồm root (`cflow`) và loại trừ root hiện tại (`cflowbelow`).
-4. Hiểu tác động của recursion, nested root, exception, proxy bypass và các thread/async boundary.
-5. Mô phỏng cơ chế với Java 17, nhưng không nhầm simulation với một bytecode weaver thật.
-6. Thiết kế advice có state theo flow an toàn về hiệu năng, đồng thời và cleanup.
-7. Viết integration tests chứng minh điểm nào **được chọn** và điểm nào **không được chọn**.
+1. Distinguish **code-location selectors** from **dynamic control-flow selectors**.
+2. Determine accurately when a flow `P` starts/ends and which join point `Q` belongs to that flow.
+3. Distinguish logic that includes the root (`cflow`) from logic that excludes the current root (`cflowbelow`).
+4. Understand the impact of recursion, nested roots, exceptions, proxy bypasses, and thread/async boundaries.
+5. Simulate the mechanism in Java 17, without mistaking the simulation for a real bytecode weaver.
+6. Design flow-stateful advice that is safe regarding performance, concurrency, and cleanup.
+7. Write integration tests proving which points are **selected** and which are **not selected**.
 
-## 2. Vị trí mã tĩnh và chuỗi lời gọi động không cùng một câu hỏi
+## 2. Static Code Location and Dynamic Call Chain Are Different Questions
 
-Một pointcut theo vị trí hoặc cấu trúc thường quan tâm:
+A location- or structure-based pointcut typically cares about:
 
-- Loại join point: call hay execution, field get/set, constructor, v.v., nếu engine hỗ trợ.
-- Kiểu/owner của method, method name, return type, parameters, modifiers.
-- Annotation hoặc metadata được engine cung cấp.
-- Vị trí lexical, chẳng hạn mã nằm trong một kiểu/khối nhất định.
-- Quan hệ với caller được mô tả từ cấu trúc tĩnh trong những mô hình phù hợp.
+- Join point kind: call or execution, field get/set, constructor, etc., if supported by the engine.
+- Method owner/type, method name, return type, parameters, modifiers.
+- Annotations or metadata provided by the engine.
+- Lexical location, such as code residing in a given type/block.
+- Caller relationships described from static structure in applicable models.
 
-Một pointcut theo control flow hỏi thêm:
+A control-flow pointcut additionally asks:
 
-- **Tại thời điểm join point này thực thi**, một lời gọi/root `P` nào đang ở **dynamic call stack**?
-- Flow bắt đầu ở đâu và chưa kết thúc hay đã rời phạm vi?
-- Mục tiêu `Q` có xảy ra khi flow đang active không?
-- Nếu có nhiều root lồng nhau, `Q` thuộc root nào hoặc bao nhiêu root?
+- **At the moment this join point executes**, which call/root `P` is on the **dynamic call stack**?
+- Where did the flow start, and is it still open or has it left scope?
+- Does target `Q` occur while the flow is active?
+- If multiple nested roots exist, which root or how many roots does `Q` belong to?
 
-Bảng so sánh:
+Comparison table:
 
-| Tiêu chí | Chọn theo vị trí/chữ ký | Chọn theo luồng điều khiển động |
+| Criterion | Location/Signature Selection | Dynamic Control-Flow Selection |
 | --- | --- | --- |
-| Nguồn thông tin | Thường dựa trên join point tĩnh và metadata của nó | Dựa thêm vào lịch sử lời gọi **đang active** |
-| Cùng method `reserve` từ hai workflow | Thường cùng match nếu signature giống | Có thể match ở checkout, không match ở repair |
-| Cần biết root hiện tại đang nằm trên stack? | Không nhất thiết | Có |
-| Matching tại build-time | Có thể đánh giá phần tĩnh sớm | Điều kiện flow thường phải đánh giá lúc chạy |
-| Phạm vi bao phủ | Những join points được tool instrument/match | Giao của join points được instrument và điều kiện runtime |
-| Async/thread hop | Phụ thuộc join point gốc/tầng mã | Phải xét propagation của ngữ cảnh động |
-| Chi phí runtime | Có thể ít khi chỉ dùng matching tĩnh | Có thể phải duy trì depth/context hoặc kiểm stack |
-| Nguy cơ | Match quá rộng theo chữ ký | Scope leak, nhầm flow, overhead và propagation sai |
+| Information source | Usually based on static join point and its metadata | Additionally relies on **active** call history |
+| Same method `reserve` from two workflows | Usually matches equally if signature is identical | Can match in checkout, not match in repair |
+| Needs to know if current root is on stack? | Not necessarily | Yes |
+| Matching at build-time | Can evaluate static portion early | Flow condition usually must be evaluated at runtime |
+| Coverage scope | Join points instrumented/matched by the tool | Intersection of instrumented join points and runtime condition |
+| Async/thread hop | Depends on root join point/code layer | Must consider propagation of dynamic context |
+| Runtime cost | Can be low when using static matching only | May need to maintain depth/context or check stack |
+| Risks | Matching too broadly by signature | Scope leaks, flow confusion, overhead, and wrong propagation |
 
-**Luồng điều khiển động không bằng cây lời gọi tĩnh (static call graph).** Call graph mô tả những cạnh *có thể* xuất hiện; dynamic call stack chỉ phản ánh những khung lời gọi *đang thực thi*. Một path có trong source nhưng không đi qua ở request cụ thể thì không tự làm flow active.
+**Dynamic control flow is not the same as a static call graph.** A call graph describes edges that *can* appear; the dynamic call stack reflects only call frames *currently executing*. A path present in source code that is not taken on a particular request does not make the flow active.
 
-## 3. Ba sơ đồ để đọc flow scope
+## 3. Three Diagrams for Reading Flow Scope
 
-### 3.1. Target chạy ngoài mọi root
+### 3.1. Target Running Outside Any Root
 
 ~~~text
 main
-  └── reserve()           <- Q có, P=checkout không active
+  └── reserve()           <- Q present, P=checkout inactive
 ~~~
 
-`Q` theo tên method match, nhưng `Q AND cflow(P)` là false.
+`Q` matches by method name, but `Q AND cflow(P)` is false.
 
-### 3.2. Target chạy bên dưới root
+### 3.2. Target Running Below the Root
 
 ~~~text
 main
-  └── checkout()          <- P bắt đầu
+  └── checkout()          <- P begins
         ├── validate()
-        ├── reserve()     <- Q trong flow P
-        └── audit()       <- có thể là Q khác
-      checkout() returns  <- P kết thúc
+        ├── reserve()     <- Q in flow P
+        └── audit()       <- could be another Q
+      checkout() returns  <- P ends
 ~~~
 
-Khi `reserve()` chạy, `checkout()` vẫn còn ở dynamic call stack. Vì vậy điều kiện `cflow(P)` là true cho `reserve`; nếu target Q không trùng root, trường hợp này cũng là `cflowbelow(P)`.
+When `reserve()` runs, `checkout()` is still on the dynamic call stack. Therefore `cflow(P)` is true for `reserve`; if target Q does not coincide with the root, this case is also `cflowbelow(P)`.
 
-### 3.3. Root đã return, target chạy lại
+### 3.3. Root Has Returned, Target Runs Again
 
 ~~~text
 main
-  ├── checkout()          <- P đã kết thúc
-  └── reserve()           <- Q sau đó, P không còn active
+  ├── checkout()          <- P has ended
+  └── reserve()           <- Q afterward, P no longer active
 ~~~
 
-Một lời gọi `checkout` **đã từng** xảy ra không đủ để làm những lần `reserve` sau đó nằm trong flow checkout. Flow là phạm vi **động và có ranh giới thời gian**, không phải một cờ “đã gọi checkout một lần”.
+The fact that `checkout` **once** occurred is insufficient to put later `reserve` calls inside the checkout flow. Flow is a **dynamic, time-bounded scope**, not a "checkout was called once" flag.
 
-## 4. Kết hợp root `P` và target `Q`
+## 4. Combining Root `P` and Target `Q`
 
-Cách xây pointcut nên tách hai vai trò:
+Pointcut construction should separate two roles:
 
-- **P = root selector:** một loại join point mở phạm vi, ví dụ execution của `checkout(..)`.
-- **Q = target selector:** một loại join point được advice muốn can thiệp, ví dụ execution của `reserve(..)`.
-- **C = dynamic flow condition:** tại `Q`, có root `P` đang active không?
+- **P = root selector:** a join point kind opening the scope, e.g., execution of `checkout(..)`.
+- **Q = target selector:** a join point kind that advice wants to intercept, e.g., execution of `reserve(..)`.
+- **C = dynamic flow condition:** at `Q`, is an instance of root `P` active?
 
-Ta cần **giao**:
+We want the **intersection**:
 
 ~~~text
 SelectedJoinPoints = Match(Q) ∩ WithinActiveFlow(P)
 ~~~
 
-Một số phép logic hữu ích:
+Some useful logical operations:
 
 ~~~text
 Q AND cflow(P)
@@ -146,41 +146,41 @@ Q AND cflow(P1) AND NOT cflow(P2)
 (Q1 OR Q2) AND cflow(P)
 ~~~
 
-Đây là cú pháp **ý niệm**. Tính khả dụng của `AND`, `NOT`, `OR`, các biến/ngữ cảnh và sự ràng buộc tham số phụ thuộc ngôn ngữ pointcut thực tế. Tránh tự áp vào mọi engine.
+This is **conceptual** syntax. Availability of `AND`, `NOT`, `OR`, context variables, and parameter binding depends on the actual pointcut language. Avoid assuming it applies to every engine.
 
-### 4.1. Không nên đặt `P` quá rộng
+### 4.1. Do Not Make `P` Too Broad
 
-Nếu `P` chọn một wrapper chung bao mọi request, gần như mọi `Q` trong ứng dụng đều ở trong flow. Khi đó điều kiện động không còn thu hẹp hữu ích mà còn thêm chi phí kiểm tra.
+If `P` selects a generic wrapper enclosing every request, nearly every `Q` in the application is inside the flow. The dynamic condition then ceases to narrow usefully while still adding checking overhead.
 
-Nếu `P` quá hẹp hoặc bị proxy bypass, những flows thực tế cần được quan sát có thể không mở, làm advice không chạy.
+If `P` is too narrow or bypassed by a proxy, real flows that need observation may never open, preventing advice from running.
 
-### 4.2. Không nên đặt `Q` quá rộng
+### 4.2. Do Not Make `Q` Too Broad
 
-Một `Q` match **mọi method execution** bên trong checkout có thể tạo lượng event lớn, kể cả helper, logging, instrumentation và thư viện mà engine hỗ trợ. Điều này dễ tăng overhead và gây recursion của chính advice.
+A `Q` matching **every method execution** inside checkout can generate huge event volume, including helpers, logging, instrumentation, and libraries supported by the engine. This easily raises overhead and causes recursion of the advice itself.
 
-Hãy thu hẹp **cả P lẫn Q**, và có test âm (negative coverage) cho các loại join point không được phép.
+Narrow **both P and Q**, and include negative tests (negative coverage) for disallowed join point kinds.
 
-## 5. Giao giữa target Q và luồng động P
+## 5. Intersection Between Target Q and Dynamic Flow P
 
-Với một **root occurrence P duy nhất**, `cflow(P)` có thể chọn chính P và các join point bên trong; `cflowbelow(P)` chọn phần bên dưới, không chọn **chính occurrence bắt đầu phạm vi đó**. Khi có **P lồng trong P**, inner P lại là descendant của outer P, nên tại inner P điều kiện `cflowbelow(P)` có thể đúng. Không được rút gọn thành “loại mọi method có cùng tên P”.
+With a **single root occurrence P**, `cflow(P)` can select P itself and join points inside; `cflowbelow(P)` selects the part below, not **the occurrence itself that started that scope**. When there is **P nested inside P**, the inner P is a descendant of the outer P, so at inner P `cflowbelow(P)` can be true. Do not simplify this to "exclude every method with the same name as P."
 
 ~~~text
-P checkout(outer)            cflow: có; below: không (nếu không có ancestor P)
-  Q reserve()                cflow: có; below: có
-  P checkout(inner)          cflow: có; below: có (do outer)
-    Q reserve()              cflow: có; below: có
-outside Q reserve()          cflow: không; below: không
+P checkout(outer)            cflow: yes; below: no (if no ancestor P)
+  Q reserve()                cflow: yes; below: yes
+  P checkout(inner)          cflow: yes; below: yes (due to outer)
+    Q reserve()              cflow: yes; below: yes
+outside Q reserve()          cflow: no; below: no
 ~~~
 
-## 6. Áp dụng vào đường nghiệp vụ thay vì chỉ dựa trên tên mã
+## 6. Applying to Business Paths Rather Than Code Names Alone
 
-Mục tiêu bài này là **cùng Q nhưng chỉ chọn khi một P cụ thể còn nằm trên đường gọi thực tế**. Ghép `Q AND cflow(P)` hoặc `Q AND cflowbelow(P)` nếu engine có designator đó, rồi kiểm tra cả luồng checkout và lời gọi Q từ workflow khác. Kết hợp **pointcut Q đủ hẹp** để tránh áp dụng advice lên mọi join point bên trong P. Một root P quá rộng khiến flow condition mất ý nghĩa chọn lọc.
+The goal of this article is **the same Q, selected only when a specific P remains on the actual call path**. Combine `Q AND cflow(P)` or `Q AND cflowbelow(P)` if the engine provides those designators, then test both the checkout flow and calls to Q from other workflows. Pair with a **sufficiently narrow Q pointcut** to avoid applying advice to every join point inside P. Too broad a root P makes the flow condition lose its selectivity.
 
-Đây là mô tả ngữ nghĩa chung; call-vs-execution, nested roots, quyền binding và khả năng observe của proxy/weaving vẫn cần kiểm thử theo công nghệ. Trọng tâm tiếp theo là **thiết kế một chính sách theo đường đi thực**, không dạy lại bảng định nghĩa pointcut.
+This is a general semantic description; call-vs-execution, nested roots, binding capabilities, and proxy/weaving observability still require testing per technology. The focus ahead is **designing a policy based on actual paths**, not re-teaching a pointcut definition table.
 
-## 7. Ví dụ thực tế: bật audit riêng trong luồng checkout
+## 7. Practical Example: Enabling Dedicated Auditing in the Checkout Flow
 
-Giả sử `reserve(resourceId)` là một API được tái sử dụng:
+Suppose `reserve(resourceId)` is a reused API:
 
 ~~~text
 API A:
@@ -190,9 +190,9 @@ API B:
   performMaintenance() -> reserve() -> persist()
 ~~~
 
-Nhu cầu: ghi audit `RESERVATION_IN_CHECKOUT` chỉ khi `reserve` được gọi từ checkout, nhưng không ghi event này khi reserve nằm trong maintenance.
+Requirement: record audit `RESERVATION_IN_CHECKOUT` only when `reserve` is called from checkout, and do not record this event when reserve is inside maintenance.
 
-Thay vì sao chép hai implementations `reserveForCheckout()` và `reserveForMaintenance()`, có thể mô tả:
+Instead of duplicating two implementations `reserveForCheckout()` and `reserveForMaintenance()`, one can express:
 
 ~~~text
 Q = execution(reserve)
@@ -201,33 +201,33 @@ P = execution(checkout)
 observe(Q) only if cflow(P)
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Target `reserve` không phải biết mọi workflow caller.
-- Aspect có thể diễn đạt **ý định theo ngữ cảnh**, không theo package.
-- Audit được giới hạn theo scope của logical operation cụ thể.
-- Có thể quan sát nhiều join points Q bên trong cùng P.
+- Target `reserve` does not need to know every caller workflow.
+- The aspect can express **contextual intent**, rather than package-based intent.
+- Auditing is scoped to the specific logical operation.
+- Multiple Q join points inside the same P can be observed.
 
-Điều cần cân nhắc:
+Considerations:
 
-- Nếu yêu cầu audit mang tính bắt buộc về bảo mật, **không dựa duy nhất** vào flow có thể bị bỏ qua do proxy/raw target/cross-thread.
-- Nếu luồng checkout gọi một API async, điều kiện control flow theo stack có thể không đi qua thread worker.
-- Nếu `reserve` đồng thời được gọi ở một flow khác lồng trong checkout, dynamic scope vẫn có P trên stack; cần thêm điều kiện nếu đó không phải intent.
+- If the audit requirement is security-mandatory, **do not rely solely** on a flow that can be bypassed via proxy/raw target/cross-thread calls.
+- If the checkout flow calls an async API, stack-based control-flow conditions may not cross to worker threads.
+- If `reserve` is simultaneously called in another flow nested inside checkout, the dynamic scope still has P on the stack; add extra conditions if that is not the intent.
 
-## 8. Ví dụ Java 17 hoàn chỉnh: root lồng nhau, lời gọi ngoài flow và ngoại lệ
+## 8. Complete Java 17 Example: Nested Roots, Out-of-Flow Calls, and Exceptions
 
-Chương trình **CallFlowScopeDemo.java** dùng Java 17 và **JDK interface proxy** để mô phỏng hai lớp can thiệp:
+The **CallFlowScopeDemo.java** program uses Java 17 and **JDK interface proxies** to simulate two layers of interception:
 
-1. Proxy cho `Checkout.checkout()` mở một flow scope bằng `Flow.inRoot()`.
-2. Proxy cho `Steps.step()` kiểm tra có checkout root nào đang active ở **thread hiện tại** rồi in trạng thái pointcut điều kiện.
-3. `CheckoutCore("outer")` gọi thêm `checkout("inner")` **qua proxy đã lắp**, tạo hai root lồng nhau.
-4. `outer` cũng khởi tạo một thread mới gọi `Steps.step()`; thread mới không tự nhận context ThreadLocal của thread ngoài.
-5. `checkout("bad")` ném exception, nhưng `finally` vẫn pop root và loại bỏ ThreadLocal khi stack rỗng.
-6. Khi gọi `Steps.step()` bên ngoài checkout, condition flow là false.
+1. A proxy for `Checkout.checkout()` opens a flow scope using `Flow.inRoot()`.
+2. A proxy for `Steps.step()` checks whether any checkout root is active on the **current thread** and prints the conditional pointcut status.
+3. `CheckoutCore("outer")` additionally calls `checkout("inner")` **through the installed proxy**, creating two nested roots.
+4. `outer` also spawns a new thread calling `Steps.step()`; the new thread does not automatically inherit the outer thread's ThreadLocal context.
+5. `checkout("bad")` throws an exception, yet `finally` still pops the root and removes the ThreadLocal when the stack is empty.
+6. When calling `Steps.step()` outside checkout, the flow condition is false.
 
-**Lưu ý về ngữ nghĩa mô phỏng:** dòng `ROOT enter ... below=...` đo root hiện tại có **một root ancestor** hay không; còn `POINT step ... below=...` xem `step` là descendant không phải root, nên `below=true` khi có ít nhất một root active. Đây là phép minh họa các quan hệ `cflow`/`cflowbelow`, **không phải một implementation pointcut đầy đủ hay bytecode weaving**.
+**Note on simulation semantics:** the line `ROOT enter ... below=...` checks whether the current root has **a root ancestor**; whereas `POINT step ... below=...` treats `step` as a non-root descendant, so `below=true` whenever at least one root is active. This illustrates `cflow`/`cflowbelow` relationships, **not a complete pointcut implementation or bytecode weaving**.
 
-Tạo file `CallFlowScopeDemo.java`:
+Create the file `CallFlowScopeDemo.java`:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -370,14 +370,14 @@ public final class CallFlowScopeDemo {
 }
 ~~~
 
-Biên dịch/chạy trên JDK 17 trở lên:
+Compile/run on JDK 17 or higher:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 CallFlowScopeDemo.java
 java CallFlowScopeDemo
 ~~~
 
-**Đầu ra chính xác** đã được kiểm chứng bằng trình biên dịch và JVM:
+**Exact output** verified with the compiler and JVM:
 
 ~~~text
 POINT step outside cflow=false below=false depth=0
@@ -410,52 +410,52 @@ BODY step after-error
 ASSERT depth=0
 ~~~
 
-### 8.1. Vì sao `outside` không thuộc flow?
+### 8.1. Why Does `outside` Not Belong to the Flow?
 
-`steps.step("outside")` được gọi khi không có `checkout()` qua root proxy đang active. `Flow.report` thấy stack rỗng, in `cflow=false below=false depth=0`. Target `StepCore.step` vẫn chạy.
+`steps.step("outside")` is called when no `checkout()` through the root proxy is active. `Flow.report` sees an empty stack and prints `cflow=false below=false depth=0`. Target `StepCore.step` still runs.
 
-Điều này cho thấy **không match flow không nhất thiết là không thực thi method nghiệp vụ**. Trong chương trình, proxy `Steps` vẫn quan sát vị trí gọi và in trạng thái `false` để học; một pointcut `Q AND cflow(P)` thực sự có thể chọn **không chạy advice chuyên biệt** trên những lời gọi ấy.
+This shows that **not matching the flow does not necessarily mean not executing the business method**. In the program, the `Steps` proxy still observes the call site and prints `false` for learning; an actual `Q AND cflow(P)` pointcut can choose **not to run specialized advice** on those calls.
 
-### 8.2. Vì sao root `outer` có `below=false`?
+### 8.2. Why Does Root `outer` Have `below=false`?
 
-`Flow.inRoot("outer")` đẩy root đầu tiên vào stack, nên `depth=1`. Chính occurrence root đầu tiên thuộc `cflow(P)` nhưng **không nằm bên dưới một occurrence P khác**. Vì vậy `below=false` cho **root event**.
+`Flow.inRoot("outer")` pushes the first root onto the stack, so `depth=1`. That first root occurrence belongs to `cflow(P)` yet **does not lie below another occurrence of P**. Hence `below=false` for the **root event**.
 
-Sau đó `step("begin-outer")` là một join point Q khác root. Nó chạy **bên dưới checkout đang active**, vì vậy `below=true` dù chỉ có một root và `depth=1`.
+Afterward, `step("begin-outer")` is a join point Q distinct from the root. It runs **below the active checkout**, so `below=true` even though there is only one root and `depth=1`.
 
-### 8.3. Vì sao root `inner` có `below=true`?
+### 8.3. Why Does Root `inner` Have `below=true`?
 
-`CheckoutCore` gọi `nestedProxy.checkout("inner")` từ bên trong `checkout("outer")`. Proxy root được vào lần nữa, stack có `["inner","outer"]`, `depth=2`.
+`CheckoutCore` calls `nestedProxy.checkout("inner")` from inside `checkout("outer")`. The root proxy is entered again, the stack has `["inner","outer"]`, `depth=2`.
 
-`inner` vừa là root P của chính nó, vừa **nằm dưới root `outer`**, nên `cflowbelow(P)` có thể true ở inner-root. Đây là ca dễ làm lộ sai lầm `cflowbelow(P) = cflow(P) && !P`.
+`inner` is both its own root P and **lies below root `outer`**, so `cflowbelow(P)` can be true at the inner root. This case easily exposes the misconception `cflowbelow(P) = cflow(P) && !P`.
 
-### 8.4. Vì sao thread mới có `cflow=false` dù được tạo trong checkout?
+### 8.4. Why Does the New Thread Have `cflow=false` Even Though Created Inside Checkout?
 
-`outer` tạo một Java thread mới và gọi `steps.step("new-thread")` ở thread đó. `Flow` dùng `ThreadLocal` thông thường, nên thread con **không thừa hưởng root stack** của caller thread.
+`outer` creates a new Java thread and calls `steps.step("new-thread")` on that thread. `Flow` uses a regular `ThreadLocal`, so the child thread **does not inherit the root stack** of the caller thread.
 
-Nội dung `POINT step new-thread cflow=false...` là kết quả đúng với cơ chế mô phỏng này. Không nên suy rộng rằng **mọi** hệ AOP hoặc distributed tracing đều mất ngữ cảnh qua async: một số hệ thống có cơ chế explicit propagation hoặc mô hình flow khác. Phải biết chính xác hợp đồng của công nghệ đang dùng.
+The output `POINT step new-thread cflow=false...` is the expected result for this simulation mechanism. One should not generalize that **every** AOP system or distributed tracing loses context across async: some systems have explicit propagation mechanisms or different flow models. You must know the exact contract of the technology in use.
 
-### 8.5. Vì sao flow không bị rò khi target ném lỗi?
+### 8.5. Why Does the Flow Not Leak When the Target Throws an Error?
 
-`checkout("bad")` mở root, chạy một `step` rồi ném `IllegalArgumentException`. `Flow.inRoot()` dùng `finally` để pop root kể cả khi `action.run()` throw, và gọi `roots.remove()` khi stack rỗng.
+`checkout("bad")` opens a root, runs one `step`, and then throws `IllegalArgumentException`. `Flow.inRoot()` uses `finally` to pop the root even when `action.run()` throws, and calls `roots.remove()` when the stack is empty.
 
-Sau đó `steps.step("after-error")` lại có `cflow=false`; `ASSERT depth=0` xác nhận scope không còn active.
+Afterward, `steps.step("after-error")` has `cflow=false` again; `ASSERT depth=0` confirms the scope is no longer active.
 
-Nếu quên `finally/remove`, một thread pool worker được tái sử dụng có thể mang sai context từ request trước, gây **giới hạn hành vi sai** hoặc rò dữ liệu.
+Forgetting `finally/remove` can cause a reused thread pool worker to carry wrong context from a previous request, resulting in **incorrect behavior scoping** or data leaks.
 
-### 8.6. Proxy vs weaving trong ví dụ
+### 8.6. Proxy vs. Weaving in the Example
 
-- `scope(...)` là **JDK interface proxy**; root được mở vì caller thực sự gọi **`checkout` qua proxy**.
-- `observe(...)` cũng là proxy; `step` được quan sát vì `CheckoutCore` giữ `Steps` proxy.
-- Nếu caller giữ `CheckoutCore` raw hoặc tự tạo `StepCore` raw, lớp proxy tương ứng có thể bị bỏ qua.
-- `nestedProxy` được truyền vào core để nested checkout đi qua root wrapper; gọi `this.checkout(...)` trong target thường bypass wrapper bên ngoài.
-- Code mô phỏng này **không tự động nhận dạng join point bằng cú pháp pointcut và không biến đổi bytecode**.
-- Một AOP engine dệt được `execution(checkout)` có thể có hành vi khác với proxy trước self-invocation, nhưng vẫn phải kiểm capability và scope thực.
+- `scope(...)` is a **JDK interface proxy**; the root is opened because the caller actually invokes **`checkout` through the proxy**.
+- `observe(...)` is also a proxy; `step` is observed because `CheckoutCore` holds the `Steps` proxy.
+- If a caller holds a raw `CheckoutCore` or creates a raw `StepCore`, the corresponding proxy layer can be bypassed.
+- `nestedProxy` is passed into the core so nested checkout goes through the root wrapper; calling `this.checkout(...)` inside the target usually bypasses the outer wrapper.
+- This simulation code **does not automatically recognize join points via pointcut syntax and does not transform bytecode**.
+- An AOP engine weaving `execution(checkout)` may behave differently from a proxy regarding self-invocation, yet you must still verify capabilities and actual scope.
 
-**Bài học được kiểm chứng là điều kiện dynamic root stack và cleanup**, không phải bảo đảm mọi công cụ AOP có `ThreadLocal` implementation giống nhau.
+**The verified lesson is dynamic root stack conditions and cleanup**, not a guarantee that all AOP tools share the same `ThreadLocal` implementation.
 
-## 9. Tại sao `ThreadLocal` hữu ích nhưng chưa đủ?
+## 9. Why Is `ThreadLocal` Useful Yet Insufficient?
 
-`ThreadLocal` cho phép mỗi thread có stack trạng thái riêng. Một stack thay vì một `boolean` đơn lẻ giúp xử lý nested roots:
+`ThreadLocal` gives each thread its own state stack. Using a stack instead of a single `boolean` handles nested roots:
 
 ~~~text
 enter outer: [outer]
@@ -464,36 +464,36 @@ exit inner:  [outer]
 exit outer:  []
 ~~~
 
-Nếu chỉ dùng `boolean active = true/false`:
+If using only `boolean active = true/false`:
 
 ~~~text
 outer sets true
   inner sets true
-  inner finally sets false  <- SAI: outer vẫn active
-outer continues            <- bị hiểu là ngoài flow
+  inner finally sets false  <- WRONG: outer is still active
+outer continues            <- treated as outside flow
 ~~~
 
-Kỹ thuật có thể dùng:
+Techniques that can be used:
 
-- **Counter depth:** tăng tại root enter, giảm tại exit; đủ nếu chỉ cần biết có bao nhiêu roots cùng loại active.
-- **Stack:** lưu identity/context của từng root, dùng khi cần đúng request ID, parent scope và nested lifecycle.
-- **Immutable context token:** truyền rõ ràng qua các ranh giới async khi áp dụng.
-- **Scoped execution context:** runtime abstraction có lifecycle rõ, khả năng propagate tùy API.
-- **Instrumentation-provided state:** engine có thể tự quản lý flow, không cần ứng dụng viết ThreadLocal.
+- **Depth counter:** increment on root enter, decrement on exit; sufficient if only knowing how many roots of the same kind are active.
+- **Stack:** stores each root's identity/context, used when exact request ID, parent scope, and nested lifecycle are needed.
+- **Immutable context token:** passed explicitly across async boundaries where applicable.
+- **Scoped execution context:** a runtime abstraction with explicit lifecycle, whose propagation capability depends on the API.
+- **Instrumentation-provided state:** the engine manages flow itself without the application writing ThreadLocal.
 
-**Cleanup phải đối xứng**. Với `ThreadLocal` ở thread pool, `remove()`/restore previous value khi rời scope là quan trọng. Một value giữ payload, user info hoặc classloader lâu quá có thể tạo memory leak và lộ context giữa requests.
+**Cleanup must be symmetric**. With `ThreadLocal` in thread pools, `remove()`/restoring the previous value when leaving scope is critical. A value holding payloads, user info, or classloaders for too long can cause memory leaks and cross-request context exposure.
 
-### 9.1. Tại sao không dùng một biến `static boolean`?
+### 9.1. Why Not Use a `static boolean` Variable?
 
-Vì mọi threads có thể chia sẻ cùng cờ. Request A chạy checkout bật true, request B gọi reserve độc lập cũng có thể bị hiểu là trong checkout. `volatile` chỉ giúp visibility, không biến cờ global thành trạng thái theo chuỗi lời gọi riêng.
+Because all threads can share the same flag. Request A running checkout sets it true, and request B calling reserve independently could also be treated as inside checkout. `volatile` only provides visibility; it does not turn a global flag into per-call-chain state.
 
-### 9.2. Có nên dùng `InheritableThreadLocal`?
+### 9.2. Should `InheritableThreadLocal` Be Used?
 
-Không coi đó là giải pháp mặc định. `InheritableThreadLocal` có thể sao chép giá trị khi thread con được **tạo**, nhưng trong thread pools các threads được tạo từ trước và tái sử dụng, nên đó **không phải context propagation đáng tin** cho logical task boundaries. Nó còn có thể mang context quá lâu hoặc ngoài phạm vi dự kiến.
+Do not treat it as a default solution. `InheritableThreadLocal` can copy values when a child thread is **created**, yet in thread pools threads are pre-created and reused, so it **is not reliable context propagation** for logical task boundaries. It can also carry context for too long or outside intended scope.
 
-## 10. Đường điều khiển động khác đường liên hệ nghiệp vụ
+## 10. Dynamic Control Flow Differs from Business Relationships
 
-Một luồng gọi có thể bao nhiều bước:
+A call flow can span many steps:
 
 ~~~text
 checkout()
@@ -504,64 +504,64 @@ checkout()
   notify()
 ~~~
 
-Một root `checkout()` có thể bao tất cả chúng, kể cả code thư viện nếu pointcut Q chọn và engine có thể instrument. Tuy nhiên, **cùng nằm dưới root checkout không có nghĩa tất cả thao tác thuộc cùng transaction**.
+A root `checkout()` can encompass all of them, including library code if pointcut Q selects it and the engine can instrument it. However, **being below the checkout root does not mean all operations belong to the same transaction**.
 
-- Control-flow scope là **quan hệ lời gọi**.
-- Transaction scope là **quan hệ commit/rollback của tài nguyên**.
-- Trace scope là **quan hệ quan sát của logical operations**.
-- Security scope là **quan hệ quyền đáng tin cậy**.
-- Async operation scope có thể tồn tại sau khi method root return.
+- Control-flow scope is a **call relationship**.
+- Transaction scope is a **resource commit/rollback relationship**.
+- Trace scope is an **observation relationship of logical operations**.
+- Security scope is a **trusted authorization relationship**.
+- Async operation scope can outlive the root method return.
 
-Một flow pointcut không tự tạo database transaction, không bảo đảm identity được xác minh và không ngăn một caller khác bypass code bảo mật.
+A flow pointcut does not automatically create a database transaction, guarantee verified identity, or prevent another caller from bypassing security code.
 
-Nếu yêu cầu kiểm quyền tuyệt đối, nên đặt enforcement ở boundary đáng tin cậy, không phụ thuộc duy nhất vào việc một method có `checkout` trên stack trong mọi đường gọi.
+If strict authorization is required, place enforcement at a trustworthy boundary, without relying solely on whether a method has `checkout` on the stack across all call paths.
 
-## 11. Recursion, nested roots và per-flow state
+## 11. Recursion, Nested Roots, and Per-Flow State
 
-### 11.1. Recursion cùng root selector
+### 11.1. Recursion with the Same Root Selector
 
 ~~~text
 process(level=3)   <- P root #1
-  process(level=2) <- P root #2, dưới #1
-    process(1)     <- P root #3, dưới cả #1 và #2
+  process(level=2) <- P root #2, below #1
+    process(1)     <- P root #3, below both #1 and #2
 ~~~
 
-Nếu dùng `cflow(P)`, cả ba method executions có thể match. Với `cflowbelow(P)`, root #1 không ở dưới chính mình, nhưng root #2 và #3 nằm dưới những roots ngoài.
+If using `cflow(P)`, all three method executions can match. With `cflowbelow(P)`, root #1 is not below itself, whereas roots #2 and #3 lie below outer roots.
 
-Một counter `depth` cho biết số root occurrences đang active, nhưng không chỉ ra **root nào** nếu cần phân biệt actor/order/request context. Với logic per-flow, dùng stack hoặc context frames có định danh riêng.
+A `depth` counter indicates how many root occurrences are active, but does not identify **which root** when actor/order/request contexts must be distinguished. For per-flow logic, use a stack or context frames with distinct identifiers.
 
-### 11.2. Per-flow aspect instantiation khác per-invocation
+### 11.2. Per-Flow Aspect Instantiation Differs from Per-Invocation
 
-Một engine có thể cho một aspect instance tồn tại cho **một root control flow**, dùng chung cho các join points con, và cleanup khi root kết thúc. Đây không đồng nghĩa tạo instance mới ở **mọi** `reserve` invocation.
+An engine may provide an aspect instance existing for **one root control flow**, shared across child join points, and cleaned up when the root finishes. This does not mean creating a new instance on **every** `reserve` invocation.
 
-Ví dụ một trace context có `traceId` tạo ở `checkout` và được `reserve`, `persist` dùng chung. Nếu `checkout` lồng nhau, phải định nghĩa inner dùng trace của outer hay tạo span/context con.
+For example, a trace context with `traceId` created at `checkout` and shared by `reserve` and `persist`. If `checkout` is nested, you must define whether inner uses outer's trace or creates a child span/context.
 
-Không tự giả định mọi AOP engine cung cấp loại scope này. Có thể mô phỏng bằng explicit context object, nhưng cần ownership và propagation thật.
+Do not assume every AOP engine provides this scope kind. It can be simulated with an explicit context object, provided real ownership and propagation exist.
 
-### 11.3. Root có thể xuất hiện trong advice
+### 11.3. A Root Can Appear Inside Advice
 
-Nếu một advice quanh Q gọi một method cũng match P, flow mới có thể mở **bên trong code advice**. Nếu một advice quanh P tự gọi P và không có guard, recursion có thể xảy ra.
+If an around advice on Q calls a method that also matches P, a new flow can open **inside advice code**. If an around advice on P calls P itself without a guard, recursion can occur.
 
-Cần test những trường hợp:
-- advice tạo logging/metrics call lại đi vào pointcut;
-- nested root được mở trong exceptional path;
-- root được mở rồi target return sớm;
-- root mở nhưng `proceed` không được gọi (short-circuit);
-- outer root còn active sau khi inner root kết thúc.
+Cases to test:
+- advice makes a logging/metrics call that re-enters the pointcut;
+- nested root opened on an exceptional path;
+- root opened and target returns early;
+- root opened yet `proceed` is not called (short-circuit);
+- outer root remains active after inner root finishes.
 
-## 12. Ngoại lệ và các đường rút khỏi flow
+## 12. Exceptions and Flow Exit Paths
 
-Một root P có thể kết thúc bằng:
+A root P can terminate via:
 
-- Return bình thường.
-- Throw exception.
-- Advice quanh root catch exception và return fallback.
-- Advice short-circuit trước khi gọi target.
-- Target/inner advice ném lỗi trong cleanup.
+- Normal return.
+- Throwing an exception.
+- Around advice at root catching an exception and returning a fallback.
+- Advice short-circuiting before calling target.
+- Target/inner advice throwing an error during cleanup.
 
-**Nguyên tắc:** flow scope phải kết thúc theo **lifecycle của root mà engine thực sự định nghĩa**, không chỉ theo kết quả thành công. Với implementation tự viết, dùng `try/finally` và restore/remove context.
+**Principle:** flow scope must end according to the **root lifecycle actually defined by the engine**, not only on successful completion. With self-written implementations, use `try/finally` and restore/remove context.
 
-Mẫu Java khái niệm:
+Conceptual Java pattern:
 
 ~~~java
 Context previous = current.get();
@@ -574,25 +574,25 @@ try {
 }
 ~~~
 
-Đây là pseudocode không độc lập; `Context`, `current`, `next` và `proceed` phải được cung cấp. Nó minh họa **restore previous context** khi rời nested scope, không chỉ gán null một cách thô.
+This is non-standalone pseudocode; `Context`, `current`, `next`, and `proceed` must be supplied. It illustrates **restoring the previous context** when leaving a nested scope, rather than crudely assigning null.
 
-### 12.1. Lỗi do advice trước root
+### 12.1. Errors in Advice Before the Root
 
-Nếu advice định nghĩa root scope trước `proceed` nhưng phần khởi tạo context ném exception, phải biết liệu scope đã được cài vào ThreadLocal hay chưa và cần cleanup gì. Đừng làm `push` rồi gọi logic không tin cậy **trước khi vào vùng `try/finally`**.
+If advice defines a root scope before `proceed` but context initialization throws an exception, you must know whether the scope was already installed into ThreadLocal and what cleanup is needed. Do not `push` and then call untrusted logic **before entering the `try/finally` region**.
 
-### 12.2. Cleanup cũng có thể lỗi
+### 12.2. Cleanup Can Also Throw
 
-Nếu `close()` của resource trong flow ném lỗi, nó có thể che exception từ target. Cleanup tốt cần phân biệt lỗi chính và lỗi thứ cấp, sử dụng hợp đồng phù hợp (`try-with-resources` có hỗ trợ suppressed exception trong những trường hợp Java định nghĩa).
+If `close()` of a resource in the flow throws an error, it can mask the exception from the target. Good cleanup distinguishes primary errors from secondary errors, using appropriate contracts (`try-with-resources` supports suppressed exceptions in Java-defined cases).
 
-### 12.3. Flow nào còn active khi callback after chạy?
+### 12.3. Which Flow Is Active When After Callbacks Run?
 
-Nếu advice `around(P)` vẫn đang ở trong `try` trước khi pop, các hoạt động trong `afterReturning` hoặc `finally` của nó có thể **còn nằm trong flow P** tùy cách tổ chức. Nếu gọi Q từ chính cleanup logic, Q cũng có thể thỏa dynamic condition.
+If `around(P)` advice is still inside `try` before popping, operations in its `afterReturning` or `finally` may **still be inside flow P** depending on organization. If Q is called from cleanup logic itself, Q may also satisfy the dynamic condition.
 
-Muốn loại bỏ advice-internal logging khỏi Q, nên thiết kế pointcut loại trừ vùng instrumentation hoặc chuyển công việc ra sau khi đã restore context, tùy mục tiêu. Đừng giả định root kết thúc đúng lúc method target vừa return nếu outer advice vẫn giữ scope.
+To exclude advice-internal logging from Q, design the pointcut to exclude instrumentation regions or move work after context restoration, depending on the goal. Do not assume the root ends right when the target method returns if outer advice still holds the scope.
 
-## 13. Thread hop, async và distributed call: ranh giới khó nhất
+## 13. Thread Hops, Async, and Distributed Calls: The Hardest Boundary
 
-Call stack đồng bộ truyền thống:
+Traditional synchronous call stack:
 
 ~~~text
 Thread A:
@@ -602,7 +602,7 @@ Thread A:
   return
 ~~~
 
-Nếu có async handoff:
+With an async handoff:
 
 ~~~text
 Thread A: checkout()
@@ -613,256 +613,256 @@ Thread B:                   reserve()
                                persist()
 ~~~
 
-Tại lúc Thread B chạy `reserve`, stack của Thread B **không chứa khung `checkout()` của Thread A**. Thậm chí `checkout` có thể đã return. Với định nghĩa cflow theo call stack vật lý, `reserve` không thuộc flow đang hoạt động của P trên Thread B.
+At the moment Thread B runs `reserve`, Thread B's stack **does not contain Thread A's `checkout()` frame**. `checkout` may even have returned. Under the physical call-stack definition of cflow, `reserve` does not belong to P's active flow on Thread B.
 
-### 13.1. Muốn flow qua async thì phải định nghĩa lại scope
+### 13.1. To Flow Across Async, Scope Must Be Redefined
 
-Có thể dùng **logical operation context** để truyền `operationId`, security principal, trace IDs, deadline... tới task B. Nhưng đây là **một cơ chế propagation bổ sung**, không mặc nhiên cùng ngữ nghĩa với `cflow(P)`.
+**Logical operation context** can be used to carry `operationId`, security principal, trace IDs, deadlines, etc. to task B. However, this is **an additional propagation mechanism**, not automatically synonymous with `cflow(P)`.
 
-Cần trả lời:
+Questions to answer:
 
-1. Context được capture trước khi `submit` ở đâu?
-2. Task nhận context bằng tham số, wrapper, scheduler API hay abstraction nào?
-3. Nếu task chạy sau root method return, context còn hợp lệ bao lâu?
-4. Có thể dùng context đó để **mở một root logic mới** hay chỉ dùng làm dữ liệu tracing?
-5. Ai restore/remove context trong worker thread sau task?
-6. Khi cancellation/retry xảy ra, context nào kết thúc, resource nào được đóng?
-7. Context có chứa secrets hoặc thông tin cá nhân cần hạn chế propagation không?
+1. Where is context captured before `submit`?
+2. Does the task receive context via parameter, wrapper, scheduler API, or what abstraction?
+3. If the task runs after the root method returns, how long does the context remain valid?
+4. Can that context be used to **open a new logical root**, or only as tracing data?
+5. Who restores/removes context on the worker thread after the task?
+6. When cancellation/retry occurs, which context ends and which resources are closed?
+7. Does the context contain secrets or personal information whose propagation must be restricted?
 
-### 13.2. Async method return không bằng operation completion
+### 13.2. Async Method Return Does Not Equal Operation Completion
 
-Một method trả `CompletableFuture<T>` có thể kết thúc **ngay sau khi lập lịch tác vụ**. Around advice bao method có thể pop control-flow scope ở method return, trong khi công việc thực vẫn đang pending. Nếu audit cần theo dõi toàn operation, phải chọn một lifecycle khác, gắn vào Future completion/cancellation.
+A method returning `CompletableFuture<T>` can finish **right after scheduling the task**. Around advice wrapping the method can pop the control-flow scope on method return, while real work is still pending. If auditing must track the whole operation, pick another lifecycle attached to Future completion/cancellation.
 
-Không tự `join()` trong advice để kéo dài stack scope nếu điều đó làm biến API async thành blocking và có nguy cơ deadlock.
+Do not call `join()` in advice just to extend stack scope if doing so turns an async API into a blocking one and risks deadlock.
 
-### 13.3. Distributed tracing là mối liên hệ, không phải stack chung
+### 13.3. Distributed Tracing Is a Correlation Link, Not a Shared Stack
 
-Service A gọi Service B qua HTTP. B không có Java call stack của A. Một trace context có thể được gửi qua request headers và liên kết spans, nhưng điều đó không khiến một JVM-local `cflow(checkout)` pointcut ở B tự động true. Phải có policy rõ ở B dựa trên context được xác thực/cho phép.
+Service A calls Service B over HTTP. B does not have A's Java call stack. A trace context can be sent via request headers to link spans, yet that does not make a JVM-local `cflow(checkout)` pointcut in B automatically true. B must have an explicit policy based on authenticated/permitted context.
 
-## 14. Call join point và execution join point làm thay đổi ranh giới flow
+## 14. Call Join Points and Execution Join Points Change Flow Boundaries
 
-Trong một số mô hình AOP:
+In some AOP models:
 
-- **Call join point** nằm tại **vị trí caller thực hiện lời gọi**.
-- **Execution join point** nằm tại **thân thực thi của callee**.
+- A **call join point** sits at the **caller site making the call**.
+- An **execution join point** sits at the **execution body of the callee**.
 
-Với `P=call(checkout(..))` và `P=execution(checkout(..))`, flow root có thể bắt đầu ở các điểm logic hơi khác nhau. Tương tự, `Q=call(reserve(..))` khác `Q=execution(reserve(..))`.
+With `P=call(checkout(..))` and `P=execution(checkout(..))`, the flow root can begin at slightly different logical points. Likewise, `Q=call(reserve(..))` differs from `Q=execution(reserve(..))`.
 
-Các hệ quả:
+Consequences:
 
-- Nếu chỉ instrument **caller call sites**, những cuộc gọi không qua caller đã được dệt có thể không được chọn.
-- Nếu instrument **callee execution**, mọi lần thực sự vào callee đã dệt có thể được chọn, kể cả direct calls.
-- Với **proxy**, JDK `InvocationHandler` chỉ quan sát lời gọi qua proxy. Nó không tự tương đương mọi call/execution join point trong ngôn ngữ AOP.
-- Nếu `checkout()` gọi `this.checkout()`, proxy ngoài có thể bị bypass ở lần gọi nội bộ; một execution weaving có thể vẫn thấy nó nếu class đã dệt.
+- If only **caller call sites** are instrumented, calls not coming through woven callers may not be selected.
+- If **callee execution** is instrumented, every entry into the woven callee can be selected, including direct calls.
+- With **proxies**, JDK `InvocationHandler` observes only calls through the proxy. It does not automatically equate to all call/execution join points in an AOP language.
+- If `checkout()` calls `this.checkout()`, the outer proxy can be bypassed on the internal call; execution weaving may still see it if the class is woven.
 
-Do đó khi chọn P/Q cần xác định **join point kind**, không chỉ tên method.
+Therefore, when choosing P/Q, specify the **join point kind**, not just the method name.
 
-## 15. Độ phủ của weaver/proxy là điều kiện trước khi nói đến flow
+## 15. Weaver/Proxy Coverage Is a Prerequisite Before Speaking of Flow
 
-Dù flow concept đúng, nếu join point không được instrument thì advice không chạy:
+Even if the flow concept is right, if a join point is not instrumented then advice will not run:
 
-| Kịch bản | Câu hỏi cần kiểm |
+| Scenario | Question to check |
 | --- | --- |
-| JDK interface proxy | Caller có thật sự giữ proxy của P và Q không? |
-| Subclass proxy | Override/dispatch của method có hợp lệ? |
-| Compile-time weaving | Artifact cuối đã chứa các join points cần quan sát? |
-| Binary/post-compile weaving | Raw/woven output có bị trộn? |
-| Load-time weaving | Transformer được cài trước lúc class cần xử lý được định nghĩa? |
-| Classloader riêng | P/Q runtime classes có thuộc loader được chọn? |
-| Method `final`, `private`, `static` | Engine hỗ trợ những điểm đó hay chỉ method qua proxy? |
-| Constructor/field | Pointcut model có định nghĩa loại join point ấy? |
-| Native/JDK internals | Có được instrument hợp lệ trong runtime hiện tại? |
+| JDK interface proxy | Does the caller actually hold proxies for both P and Q? |
+| Subclass proxy | Are method overrides/dispatch valid? |
+| Compile-time weaving | Does the final artifact contain all join points to observe? |
+| Binary/post-compile weaving | Are raw and woven outputs mixed? |
+| Load-time weaving | Was the transformer installed before target classes were defined? |
+| Separate classloader | Do runtime P/Q classes belong to selected loaders? |
+| `final`, `private`, `static` methods | Does the engine support them or only proxied methods? |
+| Constructor/field | Does the pointcut model define those join point kinds? |
+| Native/JDK internals | Can they be validly instrumented in the current runtime? |
 
-Một proxy wrapper có thể can thiệp lời gọi `checkout` nhưng **không nhìn thấy `reserve` nếu reserve được gọi qua raw target**. Vì vậy test “`checkout` mở flow đúng” chưa chứng minh `Q AND cflow(P)` có độ phủ đúng.
+A proxy wrapper may intercept `checkout` calls yet **not see `reserve` if reserve is called via a raw target**. Hence testing "`checkout` opens flow correctly" does not prove `Q AND cflow(P)` has proper coverage.
 
-## 16. Tối ưu hiệu năng cho dynamic control-flow pointcut
+## 16. Performance Optimization for Dynamic Control-Flow Pointcuts
 
-Một pointcut thuần tĩnh có thể được engine tối ưu ở compile/load-time. Điều kiện dynamic flow có thể yêu cầu **kiểm runtime** hoặc duy trì context/counter.
+A purely static pointcut can be optimized by the engine at compile/load-time. A dynamic flow condition may require **runtime checks** or maintaining context/counters.
 
-Chi phí có thể đến từ:
+Costs can come from:
 
-- Nhiều Q join points được instrument và phải kiểm active flag/depth.
-- Root enter/exit phải push/pop context.
-- `ThreadLocal` lookup, allocations hoặc context object creation.
-- Stack inspection trong những implementation dùng kỹ thuật kiểm call stack.
-- Advice chạy nhiều lần ở nested flows.
+- Many Q join points being instrumented and having to check an active flag/depth.
+- Root enter/exit having to push/pop context.
+- `ThreadLocal` lookups, allocations, or context object creation.
+- Stack inspection in implementations using call-stack scanning.
+- Advice running multiple times in nested flows.
 - Async context capture/restore.
-- Logging/metrics/I/O bên trong advice, đôi khi đắt hơn phần matching.
+- Logging/metrics/I/O inside advice, sometimes more expensive than matching itself.
 
-Không nên tuyên bố `cflow` luôn tốn một độ phức tạp cố định cho mọi công cụ. Một engine có thể tối ưu bằng counter/marker; engine khác dùng chiến lược khác, cùng một expression có overhead khác nhau.
+Do not claim `cflow` always carries a fixed complexity across all tools. One engine may optimize with counters/markers; another uses a different strategy, giving the same expression different overhead.
 
-### 16.1. Thu hẹp `Q` trước
+### 16.1. Narrow `Q` First
 
-Thay vì match mọi method rồi hỏi “có trong checkout không?”, có thể chọn `Q` hẹp như những operations thật cần audit. Điều này giảm số join points có khả năng thực thi điều kiện dynamic.
+Instead of matching every method and asking "is it inside checkout?", select a narrow `Q` such as only operations genuinely needing auditing. This reduces the number of join points capable of executing the dynamic check.
 
-### 16.2. Giữ context nhẹ
+### 16.2. Keep Context Lightweight
 
-Một flow scope chỉ cần identifier, depth và vài thông tin immutable có thể rẻ hơn một object đầy tài nguyên. Tránh tạo HTTP clients/loggers mỗi Q invocation.
+A flow scope needing only an identifier, depth, and a few immutable properties can be cheaper than a resource-heavy object. Avoid creating HTTP clients/loggers on every Q invocation.
 
-### 16.3. Tránh ghi log vô hạn do self-interception
+### 16.3. Avoid Infinite Logging from Self-Interception
 
-Nếu advice gọi logger mà logger method cũng thuộc Q, có thể xảy ra recursion. Phân biệt advice implementation với domain join points, và test negative coverage.
+If advice calls a logger whose methods also match Q, recursion can occur. Separate advice implementation from domain join points, and write negative coverage tests.
 
-### 16.4. Đo chi phí trên workload thật
+### 16.4. Measure Cost on Realistic Workloads
 
-Đo `Q` hit frequency, flow active ratio, allocation rate, p95/p99 latency và throughput. So với baseline không instrument hoặc chỉ dùng static pointcut. Không dùng một microbenchmark đơn luồng rồi kết luận hiệu năng production dưới concurrency.
+Measure `Q` hit frequency, flow active ratio, allocation rate, p95/p99 latency, and throughput. Compare against an uninstrumented baseline or static-pointcut-only baseline. Do not use a single-threaded microbenchmark to conclude production performance under concurrency.
 
-## 17. Khi nào nên dùng dynamic flow và khi nào nên truyền context tường minh?
+## 17. When to Use Dynamic Flow vs. Explicit Context Passing?
 
-| Bài toán | Hướng có thể phù hợp |
+| Problem | Potentially suitable approach |
 | --- | --- |
-| Thêm tracing/logging cho các helper calls **đồng bộ** bên dưới một root | Dynamic control-flow pointcut nếu engine có |
-| Chọn Q khi method thuộc một workflow đồng bộ nhất định | `Q AND cflow(P)` hoặc tương đương |
-| Logic bắt buộc đúng qua async/thread/distributed boundaries | Explicit/context propagation với ownership rõ |
-| Authorization bắt buộc đối với mọi caller | Enforce tại trust boundary, không dựa duy nhất vào stack root |
-| Audit theo business commit | Gắn event vào commit/outbox boundary thay vì chỉ method flow |
-| Per-request timing | Per-invocation local state hoặc context propagation |
-| Theo dõi nested/recursive operations | Stack frames hoặc scoped context hỗ trợ nesting |
-| Mọi method trong một package cần same behavior | Static structural pointcut có thể đơn giản hơn |
-| Control flow quá rộng và hot path nhiều | Cân nhắc thu hẹp Q hoặc thiết kế lại |
+| Adding tracing/logging to **synchronous** helper calls below a root | Dynamic control-flow pointcut if engine supports it |
+| Selecting Q when method belongs to a specific synchronous workflow | `Q AND cflow(P)` or equivalent |
+| Logic required to hold across async/thread/distributed boundaries | Explicit/context propagation with clear ownership |
+| Mandatory authorization for all callers | Enforce at trust boundary, do not rely solely on stack root |
+| Auditing by business commit | Attach event to commit/outbox boundary instead of method flow alone |
+| Per-request timing | Per-invocation local state or context propagation |
+| Tracking nested/recursive operations | Stack frames or scoped context supporting nesting |
+| Every method in a package needs the same behavior | Static structural pointcut may be simpler |
+| Control flow too broad with heavy hot path | Consider narrowing Q or redesigning |
 
-**Không phải tính năng càng động càng tốt.** Nếu ý định là “mọi method của một type”, một pointcut static dễ hiểu và thường ít runtime work hơn. Flow condition chỉ có giá trị khi **ngữ cảnh runtime mới phân biệt đúng nhu cầu**.
+**More dynamic is not always better.** If the intent is "every method of a type," a static pointcut is easier to understand and usually incurs less runtime work. Flow conditions add value only when **runtime context is what distinguishes the requirement**.
 
-## 18. Kiểm thử: chứng minh cả positive và negative coverage
+## 18. Testing: Proving Both Positive and Negative Coverage
 
-Bảng test tối thiểu cho `P=checkout` và `Q=reserve/step`:
+Minimum test table for `P=checkout` and `Q=reserve/step`:
 
-| Ca | Flow P active? | Kỳ vọng với Q |
+| Case | Flow P active? | Expectation for Q |
 | --- | --- | --- |
-| `reserve` độc lập | Không | Không kích hoạt advice theo `cflow(P)` |
-| `checkout → reserve` | Có | Kích hoạt |
-| `checkout → helper → reserve` | Có | Kích hoạt dù không gọi trực tiếp |
-| `checkout` return rồi `reserve` | Không | Không kích hoạt |
-| Nested `checkout(inner)` | Có outer P ancestor | Inner root có thể được `cflowbelow(P)` chọn |
-| Recursion nhiều cấp | Có nhiều P frames | Scope/depth đúng, không leak |
-| Target throw | Có trước lúc thoát | Cleanup; lần gọi sau phải không còn flow |
-| Advice around root catch/recover | Tùy lifecycle root | Scope kết thúc đúng nơi |
-| `checkout` qua raw target bypass proxy | Không mở scope proxy | Test phát hiện thiếu coverage |
-| `reserve` qua raw target bypass Q proxy | Không thấy Q proxy | Không giả vờ Q advice đã chạy |
-| Child thread dùng ThreadLocal thường | Không tự có context | Không kích hoạt flow theo mô phỏng |
-| Explicit propagation được cấu hình | Tùy hợp đồng | Test capture/restore, timeout và cancellation |
-| Có hai requests đồng thời | Scope riêng mỗi thread/task | Không lẫn flow của request khác |
-| Một root call chạy `proceed` hai lần | Có thể 2 downstream flows | Đếm Q invocations rõ ràng |
-| Q có overload khác | Tùy signature pointcut | Không match nhầm |
+| Standalone `reserve` | No | Does not trigger `cflow(P)` advice |
+| `checkout → reserve` | Yes | Triggers |
+| `checkout → helper → reserve` | Yes | Triggers even without direct call |
+| `checkout` returns then `reserve` | No | Does not trigger |
+| Nested `checkout(inner)` | Has outer P ancestor | Inner root can be selected by `cflowbelow(P)` |
+| Multi-level recursion | Multiple P frames | Accurate scope/depth, no leaks |
+| Target throws | Yes before exit | Cleanup; next call must have no flow |
+| Around advice at root catches/recovers | Depends on root lifecycle | Scope ends at the right place |
+| `checkout` via raw target bypassing proxy | Does not open proxy scope | Test detects missing coverage |
+| `reserve` via raw target bypassing Q proxy | Invisible to Q proxy | Do not pretend Q advice ran |
+| Child thread using normal ThreadLocal | Does not automatically have context | Does not trigger flow per simulation |
+| Explicit propagation configured | Per contract | Test capture/restore, timeout, and cancellation |
+| Two concurrent requests | Separate scope per thread/task | No cross-request flow mixing |
+| One root call runs `proceed` twice | Can produce 2 downstream flows | Count Q invocations clearly |
+| Q has another overload | Per pointcut signature | Does not mis-match |
 
-### 18.1. Assertion nên có những gì?
+### 18.1. What Assertions Should Be Included?
 
-- **Outcome của caller:** result/exception gốc được bảo toàn nếu advice chỉ quan sát.
-- **Root depth/context:** thay đổi đúng khi P enter và exit.
-- **Advice event count:** Q trong flow chạy đúng số lần.
-- **Target execution count:** không dùng advice count thay business count nếu retry/cache.
-- **Negative coverage:** Q ngoài flow không ghi event flow-specific.
-- **Exception cleanup:** sau lỗi, ThreadLocal/stack sạch.
-- **Concurrency:** hai flows khác nhau không dùng nhầm root ID.
-- **Async propagation:** không suy từ logical relation rằng thread stack đã có P.
+- **Caller outcome:** original result/exception preserved if advice is observational only.
+- **Root depth/context:** changes properly on P enter and exit.
+- **Advice event count:** Q in flow runs the expected number of times.
+- **Target execution count:** do not use advice count as business count if retry/cache applies.
+- **Negative coverage:** Q outside flow records no flow-specific events.
+- **Exception cleanup:** after errors, ThreadLocal/stack is clean.
+- **Concurrency:** two different flows do not mix root IDs.
+- **Async propagation:** do not infer from logical relations that thread stack contains P.
 
-### 18.2. Tại sao chỉ test một Q call trong checkout chưa đủ?
+### 18.2. Why Is Testing Only One Q Call Inside Checkout Insufficient?
 
-Nó không chứng minh:
-- `reserve` độc lập sẽ không có advice.
-- Exception không làm scope bị giữ mãi.
-- Nested roots hoạt động đúng.
-- Một callback thread khác có/không có context theo thiết kế.
-- Code AOP thật được lắp qua đúng proxy hoặc woven artifact.
+It fails to prove:
+- Standalone `reserve` will not receive advice.
+- Exceptions do not keep scope active indefinitely.
+- Nested roots work properly.
+- A callback on another thread has/lacks context as designed.
+- Real AOP code is wired through the proper proxy or woven artifact.
 
-Tính đúng của flow-based AOP nằm ở **ranh giới**; cần test những lúc vào, ra và xuyên ranh giới.
+Correctness of flow-based AOP lies at the **boundaries**; you must test entering, exiting, and crossing boundaries.
 
-## 19. Những lỗi thường gặp
+## 19. Common Errors
 
-1. **“Cùng method thì advice phải luôn chạy giống nhau.”** Không với dynamic flow; context caller có thể khác.
-2. **“Static call graph đủ chứng minh P active.”** Không; dynamic stack chỉ chứa calls đang diễn ra.
-3. **“`cflow(P)` chỉ chọn các method con.”** Thường còn bao gồm root P.
-4. **“`cflowbelow(P)` chỉ là `cflow(P) && !P`.”** Sai ở nested/recursive P.
-5. **“Có P trong lịch sử request thì flow còn active mãi.”** Không; root kết thúc thì scope phải được đóng.
-6. **“Một `boolean active` đủ cho mọi nested roots.”** Sai nếu inner exit tắt outer flow.
-7. **“Một `static boolean` theo dõi đúng flow nhiều threads.”** Sai; context global lẫn requests.
-8. **“ThreadLocal tự đi theo mọi Future và executor.”** Không.
-9. **“Thread con luôn kế thừa đúng logical control-flow scope.”** Không; propagation cần hợp đồng cụ thể.
-10. **“Một cflow pointcut cũng là transaction.”** Không có atomic commit/rollback chỉ từ quan hệ stack.
-11. **“Pointcut khớp Q thì proxy nào cũng thấy self-invocation.”** Không đối với nhiều wrappers.
-12. **“Compile-time weaving không có điều kiện runtime.”** Một số điều kiện flow vẫn được đánh giá lúc chạy.
-13. **“Một root proxy mở flow thì mọi Q đều instrument.”** Q còn có coverage riêng.
-14. **“`cflowbelow` luôn loại mọi P occurrence.”** Không khi P lồng dưới P khác.
-15. **“Flow cleanup chỉ cần ở normal return.”** Sai; exceptional exit cũng phải pop/restore.
-16. **“Để ThreadLocal nguyên trong worker pool không sao.”** Dễ rò memory và context giữa requests.
-17. **“Các control-flow selectors có cùng cú pháp ở mọi engine.”** Không; capability/semantics khác nhau.
-18. **“Chỉ cần root method name, không cần call/execution kind.”** Không; kind ảnh hưởng coverage.
-19. **“Q càng rộng càng an toàn.”** Q quá rộng có thể instrument advice/logging chính nó.
-20. **“cflow luôn nhanh như static matching.”** Không có bảo đảm; có runtime checks.
-21. **“Đặt security hoàn toàn dựa trên checkout có mặt trong stack là đủ.”** Nguy hiểm khi có bypass/async và trust boundary khác.
-22. **“Method trả Future đồng nghĩa toàn operation đã kết thúc.”** Không; task có thể tiếp tục.
-23. **“ThreadMX/stack trace lúc bất kỳ đều luôn hiển thị context đúng.”** Instrumentation và async có thể thay ngữ cảnh.
-24. **“Mọi nested root phải tạo một aspect instance.”** Tùy scope/lifecycle của engine.
-25. **“Chỉ có direct child mới thuộc cflow.”** Không; cháu và các lời gọi sâu hơn cũng nằm dưới root nếu flow vẫn active.
-26. **“Một advice return fallback vẫn tự giữ P active cho các cuộc gọi sau.”** Không nếu root đã rời scope.
-27. **“Hễ Q ở cùng type với P là cflow(P).”** Không; quan hệ type không đủ chứng minh dynamic ancestry.
-28. **“Một log `cflow=true` là bằng chứng mọi method đều woven.”** Không; phải test Q coverage từng nhóm.
+1. **"Same method means advice must always run the same way."** Not with dynamic flow; caller context can differ.
+2. **"Static call graph suffices to prove P is active."** No; dynamic stack contains only calls currently underway.
+3. **"`cflow(P)` only selects child methods."** Usually also includes root P.
+4. **"`cflowbelow(P)` is just `cflow(P) && !P`."** Wrong for nested/recursive P.
+5. **"Having P in request history keeps the flow active forever."** No; once root exits, scope must close.
+6. **"A single `boolean active` suffices for all nested roots."** Wrong if inner exit turns off outer flow.
+7. **"A `static boolean` accurately tracks flow across multiple threads."** Wrong; global context mixes requests.
+8. **"ThreadLocal automatically follows every Future and executor."** No.
+9. **"Child threads always inherit the right logical control-flow scope."** No; propagation needs an explicit contract.
+10. **"A cflow pointcut is also a transaction."** There is no atomic commit/rollback from stack relations alone.
+11. **"If a pointcut matches Q, any proxy sees self-invocation."** Not for many wrappers.
+12. **"Compile-time weaving has no runtime conditions."** Flow conditions are still evaluated at runtime.
+13. **"Once a root proxy opens a flow, every Q is instrumented."** Q still has its own coverage.
+14. **"`cflowbelow` always excludes every P occurrence."** Not when P is nested below another P.
+15. **"Flow cleanup is needed only on normal return."** Wrong; exceptional exits must also pop/restore.
+16. **"Leaving ThreadLocal intact in a worker pool is harmless."** Easily leaks memory and context across requests.
+17. **"Control-flow selectors have identical syntax in all engines."** No; capabilities/semantics differ.
+18. **"Only root method name is needed, not call/execution kind."** No; kind affects coverage.
+19. **"Broader Q is safer."** Overly broad Q can instrument advice/logging itself.
+20. **"cflow is always as fast as static matching."** No guarantee; runtime checks exist.
+21. **"Basing security solely on checkout being on the stack is enough."** Dangerous with bypasses/async and other trust boundaries.
+22. **"Method returning a Future means the whole operation finished."** No; the task may continue.
+23. **"ThreadMX/stack trace at any instant always shows exact context."** Instrumentation and async can alter context.
+24. **"Every nested root must create an aspect instance."** Depends on engine scope/lifecycle.
+25. **"Only direct children belong to cflow."** No; grandchildren and deeper calls also lie below root while flow is active.
+26. **"Advice returning a fallback keeps P active for later calls."** Not once the root has left scope.
+27. **"Whenever Q is in the same type as P, it is in cflow(P)."** No; type relationship does not prove dynamic ancestry.
+28. **"A `cflow=true` log proves every method is woven."** No; Q coverage must be tested per group.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-**Câu 1.** `reserve()` được gọi một lần từ `checkout()` và một lần độc lập. Điểm code `reserve` có thay đổi không?  
-**Đáp án:** Không nhất thiết. Nhưng điều kiện dynamic control-flow có thể true ở lần trong checkout và false ở lần độc lập.
+**Question 1.** `reserve()` is called once from `checkout()` and once independently. Does the code point `reserve` change?  
+**Answer:** Not necessarily. However, the dynamic control-flow condition can be true in the checkout call and false in the independent call.
 
-**Câu 2.** `cflow(P)` có bao root P không?  
-**Đáp án:** Trong ngữ nghĩa thông dụng của mô hình này, có.
+**Question 2.** Does `cflow(P)` include root P?  
+**Answer:** In the common semantics of this model, yes.
 
-**Câu 3.** `cflowbelow(P)` có bao root P đầu tiên không?  
-**Đáp án:** Không nếu nó không nằm dưới occurrence P nào khác.
+**Question 3.** Does `cflowbelow(P)` include the first root P?  
+**Answer:** Not if it does not lie below any other P occurrence.
 
-**Câu 4.** Trong `checkout outer → checkout inner`, root inner có thể match `cflowbelow(P)` không?  
-**Đáp án:** Có, vì root inner nằm **bên dưới root outer**, dù tự nó cũng thuộc P.
+**Question 4.** In `checkout outer → checkout inner`, can the inner root match `cflowbelow(P)`?  
+**Answer:** Yes, because the inner root lies **below the outer root**, even though it also belongs to P.
 
-**Câu 5.** Tại sao `boolean active` gây lỗi với nested roots?  
-**Đáp án:** Inner exit có thể đặt false khi outer vẫn active; cần counter/stack hoặc restore previous context.
+**Question 5.** Why does `boolean active` fail with nested roots?  
+**Answer:** Inner exit can set false while outer is still active; a counter/stack or restoring previous context is needed.
 
-**Câu 6.** Nếu checkout throw, điều kiện flow trên lời gọi kế tiếp phải là gì?  
-**Đáp án:** False khi root đã thoát; scope phải cleanup trong `finally`.
+**Question 6.** If checkout throws, what must the flow condition be on the subsequent call?  
+**Answer:** False once the root has exited; scope must clean up in `finally`.
 
-**Câu 7.** Nếu một `reserve` chạy trong child thread được tạo từ checkout, ThreadLocal thường có tự thấy P không?  
-**Đáp án:** Không; thread mới có context riêng nếu không có propagation được thiết kế.
+**Question 7.** If a `reserve` runs in a child thread created from checkout, does ThreadLocal normally see P automatically?  
+**Answer:** No; a new thread has its own context unless designed propagation is present.
 
-**Câu 8.** Một distributed trace context sang service khác có làm `cflow(P)` ở remote tự true không?  
-**Đáp án:** Không. Tracing context là dữ liệu truyền qua network, không phải call stack chung của hai JVM.
+**Question 8.** Does a distributed trace context sent to another service make `cflow(P)` on the remote side automatically true?  
+**Answer:** No. Tracing context is data sent over the network, not a shared call stack across two JVMs.
 
-**Câu 9.** Vì sao Q cần được giới hạn riêng ngoài P?  
-**Đáp án:** Q quyết định loại join point có thể nhận advice; Q quá rộng gây overhead, recursion và event noise.
+**Question 9.** Why must Q be restricted separately from P?  
+**Answer:** Q decides which join point kinds can receive advice; overly broad Q causes overhead, recursion, and event noise.
 
-**Câu 10.** Phân biệt dynamic flow condition với lexical location bằng câu ngắn.  
-**Đáp án:** Lexical chọn dựa trên vị trí/cấu trúc mã; dynamic flow chọn dựa trên lời gọi **đang active** tại thời điểm thực thi.
+**Question 10.** Distinguish dynamic flow condition from lexical location in one short sentence.  
+**Answer:** Lexical selects based on code position/structure; dynamic flow selects based on calls **currently active** at execution time.
 
-**Câu 11.** Trong ví dụ `CallFlowScopeDemo`, vì sao `ROOT enter inner` có `below=true`?  
-**Đáp án:** Vì `inner` được gọi qua proxy khi `outer` root vẫn active, nên root inner là hậu duệ của root outer.
+**Question 11.** In the `CallFlowScopeDemo` example, why does `ROOT enter inner` have `below=true`?  
+**Answer:** Because `inner` is called through the proxy while the `outer` root is still active, making the inner root a descendant of the outer root.
 
-**Câu 12.** Tại sao `POINT step new-thread` có `cflow=false`?  
-**Đáp án:** Demo dùng ThreadLocal thông thường và không truyền stack sang thread mới.
+**Question 12.** Why does `POINT step new-thread` have `cflow=false`?  
+**Answer:** The demo uses a standard ThreadLocal and does not pass the stack to the new thread.
 
-**Câu 13.** Có thể dùng một `cflow` condition làm phương tiện duy nhất bảo vệ quyền không?  
-**Đáp án:** Không nên khi tồn tại proxy bypass, async boundary hoặc đường gọi không qua root; quyền phải được enforce ở ranh giới đáng tin.
+**Question 13.** Can a `cflow` condition be used as the sole means to protect permissions?  
+**Answer:** Not when proxy bypasses, async boundaries, or call paths not going through the root exist; permissions must be enforced at trustworthy boundaries.
 
-**Câu 14.** Một instrumented method Q được gọi sau checkout đã return. Nó có còn ở trong flow không?  
-**Đáp án:** Không, trừ khi có một root P khác đang active trong ngữ cảnh đang xét.
+**Question 14.** An instrumented method Q is called after checkout has returned. Is it still inside the flow?  
+**Answer:** No, unless another root P is active in the context under consideration.
 
-## 21. Quy trình áp dụng
+## 21. Application Process
 
-1. **Xác định P rõ ràng:** đâu là workflow root thực sự, call hay execution join point?
-2. **Xác định Q rõ ràng:** loại methods/operations nào chỉ cần advice khi nằm trong P?
-3. **Chọn inclusive/exclusive:** cần bao root hay chỉ các hậu duệ? Xem nested roots.
-4. **Xác định cơ chế can thiệp:** proxy, code weaving hoặc instrumentation khác có đủ coverage không?
-5. **Thiết kế context scope:** depth/stack/owner, khi nào push/pop, cách cleanup trên exception.
-6. **Phân tích recursion/nesting:** inner root có cần context riêng hay dùng chung outer?
-7. **Phân tích async/thread hop:** có cần explicit propagation hay chỉ hỗ trợ synchronous scope?
-8. **Không dùng flow làm bằng chứng security/transaction nếu chưa xác minh** các ranh giới thật.
-9. **Thu hẹp P và Q:** tránh match mọi thứ rồi lọc ở runtime.
-10. **Kiểm thử positive và negative paths:** cùng Q trong/ngoài P; root return/throw; nested P; multithreading.
-11. **Kiểm thử trên artifact/deployment cuối:** classloader, agent, proxy references và precedence.
-12. **Đo overhead:** instrumented joinpoint count, Q frequency, memory/context cleanup và latency.
-13. **Ghi tài liệu semantic:** flow lifetime theo stack hay logical task, ai propagate và ai dispose?
-14. **Theo dõi drift:** khi gọi từ workflow mới hoặc khi chuyển sang async, cập nhật test scope.
+1. **Define P clearly:** what is the real workflow root, call or execution join point?
+2. **Define Q clearly:** which methods/operations need advice only when inside P?
+3. **Choose inclusive/exclusive:** include the root or only descendants? Check nested roots.
+4. **Determine interception mechanism:** do proxies, code weaving, or other instrumentation have sufficient coverage?
+5. **Design context scope:** depth/stack/owner, when to push/pop, how to clean up on exceptions.
+6. **Analyze recursion/nesting:** does inner root need its own context or share outer's?
+7. **Analyze async/thread hops:** is explicit propagation needed or only synchronous scope supported?
+8. **Do not use flow as security/transaction proof without verifying** real boundaries.
+9. **Narrow P and Q:** avoid matching everything and filtering at runtime.
+10. **Test positive and negative paths:** same Q inside/outside P; root return/throw; nested P; multithreading.
+11. **Test on final artifact/deployment:** classloaders, agents, proxy references, and precedence.
+12. **Measure overhead:** instrumented join point count, Q frequency, memory/context cleanup, and latency.
+13. **Document semantics:** is flow lifetime stack-based or logical-task-based, who propagates and who disposes?
+14. **Monitor drift:** when called from new workflows or migrated to async, update scope tests.
 
-## 22. Tổng kết
+## 22. Summary
 
-**Giới hạn hành vi theo chuỗi lời gọi thay vì vị trí mã đơn lẻ** cho phép diễn đạt một ý định AOP mang tính ngữ cảnh: **chọn join point Q khi nó xảy ra bên trong dynamic control flow của root P đang active**. Các điều kiện theo `cflow(P)` thường bao root và hậu duệ; `cflowbelow(P)` thường loại chính root occurrence nhưng vẫn có thể chọn một P lồng dưới P khác.
+**Scoping behavior by call chain instead of single code location** lets you express a contextual AOP intent: **select join point Q when it occurs inside the dynamic control flow of an active root P**. Conditions using `cflow(P)` typically include the root and descendants; `cflowbelow(P)` typically excludes the root occurrence itself, yet can still select a P nested below another P.
 
-Điểm quyết định là **quan hệ thời gian và call stack**, không phải chỉ method signature hoặc sơ đồ call graph. Vì thế thiết kế phải xử lý đúng nested/recursive roots, exception cleanup, per-flow state, proxy/weaving coverage, thread/async boundaries và runtime overhead. Java `ThreadLocal` + stack có thể mô phỏng ý tưởng cho một luồng đồng bộ nhưng không tự trở thành pointcut engine hoặc context propagation xuyên hệ thống.
+The decisive factor is **time and call-stack relationship**, not merely method signature or a call graph diagram. Therefore the design must properly handle nested/recursive roots, exception cleanup, per-flow state, proxy/weaving coverage, thread/async boundaries, and runtime overhead. Java `ThreadLocal` + stack can simulate the idea for a synchronous flow, yet does not turn into a pointcut engine or cross-system context propagation by itself.
 
-Hãy kết hợp **root selector P, target selector Q và dynamic condition có phạm vi rõ**, sau đó test cả trường hợp Q nằm trong P lẫn những trường hợp nó phải ở ngoài. Khi cùng một method được tái sử dụng ở nhiều workflow, cách nhìn theo flow giúp định nghĩa chính xác **khi nào** một advice thực sự có ý nghĩa, thay vì áp một chính sách quá rộng lên mọi lời gọi.
+Combine **root selector P, target selector Q, and a clearly scoped dynamic condition**, then test both cases where Q lies inside P and cases where it must stay outside. When the same method is reused across multiple workflows, the flow-based perspective helps define accurately **when** advice truly makes sense, rather than applying an overly broad policy to every call.

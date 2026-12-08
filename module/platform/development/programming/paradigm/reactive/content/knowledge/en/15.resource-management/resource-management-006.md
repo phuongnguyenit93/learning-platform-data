@@ -1,21 +1,21 @@
-# Phần tử bị bỏ, bộ đệm chưa tiêu thụ và tài nguyên cần giải phóng
+# Discarded Elements, Unconsumed Buffers, and Resources Needing Release
 
-Trong **REACTIVE_PROGRAMMING**, `Mono` và `Flux` quản lý luồng dữ liệu bất đồng bộ theo hợp đồng `Publisher–Subscriber`. Một pipeline có thể lọc bỏ phần tử, bỏ dữ liệu khi downstream không theo kịp, giữ phần tử trong buffer hoặc bị hủy trước khi mọi phần tử được tiêu thụ. Nếu phần tử chỉ là giá trị bất biến trên heap, việc bỏ qua thường không cần xử lý đặc biệt. Nhưng nếu phần tử đang giữ tài nguyên như buffer có reference count, file handle, lease hoặc đối tượng native, việc bỏ phần tử mà không giải phóng có thể gây rò rỉ tài nguyên.
+In **REACTIVE_PROGRAMMING**, `Mono` and `Flux` manage asynchronous data streams under the `Publisher–Subscriber` contract. A pipeline may filter out elements, drop data when downstream cannot keep up, hold elements in a buffer, or be cancelled before all elements are consumed. If an element is simply an immutable value on the heap, dropping it usually requires no special handling. However, if the element holds a resource such as a reference-counted buffer, file handle, lease, or native object, discarding it without releasing it can cause resource leaks.
 
-Quản lý tài nguyên trong Reactor cần xem xét hai vòng đời khác nhau: **vòng đời của từng phần tử** và **vòng đời của tài nguyên được cấp phát cho một subscription**. `doOnDiscard` hỗ trợ dọn dẹp phần tử bị loại bỏ bởi các toán tử có hỗ trợ discard; `using` và `usingWhen` quản lý tài nguyên gắn với subscription; còn `doFinally` giúp quan sát tín hiệu kết thúc để thực hiện tác vụ đồng bộ phù hợp.
+Resource management in Reactor therefore requires considering two distinct lifecycles: **the lifecycle of individual elements** and **the lifecycle of resources allocated for a subscription**. `doOnDiscard` helps clean up elements discarded by operators that support discard; `using` and `usingWhen` manage resources bound to a subscription; and `doFinally` helps observe terminal signals to perform appropriate synchronous tasks.
 
-## 1. Phần tử có thể không bao giờ đến được downstream
+## 1. An Element May Never Reach Downstream
 
-Một phần tử được phát từ upstream không nhất thiết sẽ được xử lý bởi Subscriber cuối cùng. Trong quá trình đi qua pipeline, phần tử có thể bị loại bỏ ở nhiều vị trí:
+An element emitted from upstream will not necessarily be processed by the final Subscriber. Along the way through the pipeline, an element may be removed at multiple points:
 
-- `filter` loại bỏ phần tử không đạt điều kiện.
-- `take`, `takeWhile` hoặc `takeUntil` dừng nhận dữ liệu khi đã đạt giới hạn hoặc điều kiện.
-- `onBackpressureDrop` bỏ phần tử mới khi downstream chưa có demand.
-- `onBackpressureLatest` giữ giá trị mới nhất và loại bỏ giá trị cũ bị thay thế khi downstream chậm.
-- Buffer hữu hạn có thể loại bỏ phần tử theo chính sách overflow hoặc giải phóng phần tử còn chờ khi subscription bị hủy.
-- Một toán tử có thể loại bỏ dữ liệu đã giữ trong hàng đợi khi upstream lỗi hoặc downstream cancel.
+- `filter` discards elements that fail the predicate.
+- `take`, `takeWhile`, or `takeUntil` stop accepting data once the limit or condition is met.
+- `onBackpressureDrop` drops new elements when downstream has no demand.
+- `onBackpressureLatest` keeps the newest value and discards the older value being replaced when downstream is slow.
+- Bounded buffers may drop elements according to an overflow policy or release pending elements when the subscription is cancelled.
+- An operator may clear data held in its queue when upstream errors or downstream cancels.
 
-Ví dụ, một buffer có reference count được lọc trước khi giải mã:
+For example, a reference-counted buffer is filtered before decoding:
 
 ```java
 Flux<ByteBuf> frames = inboundFrames;
@@ -25,28 +25,28 @@ Flux<Message> messages = frames
     .map(this::decode);
 ```
 
-Nếu `filter` loại bỏ một `ByteBuf` không đọc được, callback `map` không chạy với buffer đó. Nếu quyền sở hữu buffer yêu cầu gọi `release()`, chỉ giải phóng trong `map` là chưa đủ. Tương tự, phần tử còn trong queue có thể chưa từng đến `map` khi subscription bị hủy.
+If `filter` discards an unreadable `ByteBuf`, the `map` callback does not run for that buffer. If buffer ownership requires calling `release()`, releasing only inside `map` is insufficient. Similarly, elements still sitting in a queue may never reach `map` when the subscription is cancelled.
 
-Đó là lý do phải xác định rõ ai chịu trách nhiệm giải phóng một phần tử ở từng nhánh: phần tử được tiêu thụ bình thường, phần tử bị lọc, phần tử bị drop, phần tử bị thay thế trong buffer và phần tử còn chờ lúc cancellation.
+That is why you must clearly define who is responsible for releasing an element on each branch: normally consumed elements, filtered elements, dropped elements, elements replaced in a buffer, and elements still pending at cancellation.
 
-## 2. Phân biệt drop, discard và buffer chưa tiêu thụ
+## 2. Distinguishing Drop, Discard, and Unconsumed Buffers
 
-Các khái niệm này liên quan nhưng không đồng nghĩa:
+These concepts are related but not synonymous:
 
-| Khái niệm | Điều xảy ra | Ví dụ |
+| Concept | What happens | Example |
 |---|---|---|
-| Drop | Một phần tử bị loại bỏ theo chính sách khi downstream không có đủ demand | `onBackpressureDrop` |
-| Discard | Một phần tử bị toán tử loại khỏi luồng và sẽ không được phát tiếp từ vị trí đó | `filter`, thay thế giá trị cũ trong `latest`, cleanup queue |
-| Buffer chưa tiêu thụ | Phần tử đã được nhận và giữ lại để chờ downstream yêu cầu hoặc xử lý | `onBackpressureBuffer`, queue của toán tử ghép |
-| Cancel | Downstream yêu cầu dừng subscription | `Subscription.cancel()`, `take(n)` sau khi đủ phần tử |
+| Drop | An element is dropped by policy when downstream lacks sufficient demand | `onBackpressureDrop` |
+| Discard | An element is removed from the stream by an operator and will not be emitted further from that point | `filter`, replacing an older value in `latest`, queue cleanup |
+| Unconsumed buffer | An element has been received and held while waiting for downstream demand or processing | `onBackpressureBuffer`, operator merge queues |
+| Cancel | Downstream requests stopping the subscription | `Subscription.cancel()`, `take(n)` after receiving enough elements |
 
-Buffer chưa tiêu thụ chưa phải là phần tử đã bị drop. Nó vẫn đang được giữ để có thể phát sau khi downstream có demand. Nhưng khi subscription kết thúc hoặc chính sách overflow loại bỏ nó, phần tử đó cần được xử lý theo vòng đời discard.
+An unconsumed buffer is not yet a dropped element. It is still being held so it can be emitted once downstream has demand. However, when the subscription terminates or an overflow policy removes it, that element must be handled under the discard lifecycle.
 
-Cancellation cũng không đồng nghĩa mọi tài nguyên tự động được giải phóng. Reactor truyền yêu cầu hủy qua chuỗi subscription và các toán tử quản lý queue nội bộ của chúng. Tuy nhiên, nếu một phần tử đang giữ tài nguyên bên ngoài heap hoặc có reference count, ứng dụng cần dùng cơ chế cleanup phù hợp với toán tử và kiểu tài nguyên đó.
+Cancellation also does not mean every resource is automatically released. Reactor propagates the cancellation request along the subscription chain and operators clean up their internal queues. Nevertheless, if an element holds an off-heap resource or is reference-counted, the application must use a cleanup mechanism matching that operator and resource type.
 
-## 3. Dùng doOnDiscard cho phần tử bị loại bỏ
+## 3. Using `doOnDiscard` for Discarded Elements
 
-Reactor cung cấp `doOnDiscard(Class, Consumer)` để đăng ký callback dọn dẹp các phần tử bị loại bỏ bởi những toán tử upstream có hỗ trợ discard. Callback nhận chính phần tử bị loại bỏ, cho phép giải phóng tài nguyên hoặc ghi nhận metrics.
+Reactor provides `doOnDiscard(Class, Consumer)` to register a cleanup callback for elements discarded by upstream operators that support discard. The callback receives the discarded element itself, allowing resource release or metric recording.
 
 ```java
 Flux<Message> messages = inboundFrames
@@ -61,17 +61,17 @@ Flux<Message> messages = inboundFrames
     });
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `filter` loại bỏ những buffer không có dữ liệu đọc được.
-- `doOnDiscard` được đặt phía downstream của `filter`, nên hook có thể được truyền ngược qua context để nhận các `ByteBuf` mà toán tử upstream hỗ trợ discard loại bỏ.
-- Với buffer được chuyển đến `map`, hàm giải mã tạo ra một `Message` độc lập; `finally` giải phóng buffer sau khi giải mã, kể cả khi giải mã ném lỗi.
+- `filter` discards buffers that have no readable data.
+- `doOnDiscard` is placed downstream of `filter`, so the hook can be propagated back through the context to receive `ByteBuf` instances discarded by discard-supporting upstream operators.
+- For buffers that pass through to `map`, the decoding function produces an independent `Message`; `finally` releases the buffer after decoding, even if decoding throws an error.
 
-`decodeCopy` trong ví dụ phải tạo dữ liệu đầu ra không còn phụ thuộc vào vùng nhớ của `ByteBuf`. Nếu kết quả giữ một view hoặc tham chiếu đến buffer gốc, không được release buffer ngay tại đây; cần chuyển quyền sở hữu hoặc retain theo quy tắc của thư viện buffer.
+`decodeCopy` in the example must produce output data that no longer depends on the `ByteBuf`'s memory region. If the result keeps a view or reference to the original buffer, do not release the buffer here; transfer ownership or retain it according to the buffer library's rules.
 
-### Vị trí đặt doOnDiscard
+### Where to Place `doOnDiscard`
 
-`doOnDiscard` là hook được đưa vào context cho các toán tử upstream hỗ trợ discard. Vì vậy, hãy đặt nó sau những toán tử có thể loại bỏ phần tử và gần cuối pipeline để bao phủ nhiều toán tử upstream nhất có thể:
+`doOnDiscard` is a hook placed into the context for upstream operators that support discard. Therefore, place it after operators that may discard elements and near the end of the pipeline to cover as many upstream operators as possible:
 
 ```java
 source
@@ -81,15 +81,15 @@ source
     .map(this::decode);
 ```
 
-Hook chỉ hoạt động với những toán tử có triển khai discard support. Nó không phải callback tổng quát cho mọi phần tử không đến được `doOnNext`, cũng không thay thế cleanup của tài nguyên được cấp phát độc lập bên ngoài luồng. Hãy kiểm tra tài liệu của operator và phiên bản Reactor đang dùng trước khi dựa vào hook cho một đường đi cụ thể.
+The hook works only with operators that implement discard support. It is not a universal callback for every element that fails to reach `doOnNext`, nor does it replace cleanup for resources allocated independently outside the stream. Check the operator documentation and the exact Reactor version in use before relying on the hook for a specific path.
 
-## 4. Chọn chính sách backpressure cũng là chọn cách xử lý phần tử
+## 4. Choosing a Backpressure Policy Also Means Choosing How to Handle Elements
 
-Khi nguồn có thể phát nhanh hơn downstream, ứng dụng phải quyết định giữ, bỏ hay từ chối dữ liệu. Với phần tử giữ tài nguyên, mỗi chính sách cần có cách xử lý vòng đời tương ứng.
+When a source can emit faster than downstream can consume, the application must decide whether to buffer, drop, or reject data. With elements holding resources, each policy requires corresponding lifecycle handling.
 
-### Bỏ phần tử mới khi downstream chưa sẵn sàng
+### Dropping New Elements When Downstream Is Not Ready
 
-`onBackpressureDrop` loại bỏ phần tử đến trong lúc downstream không có demand. Có thể cung cấp callback riêng cho phần tử bị drop:
+`onBackpressureDrop` discards elements arriving while downstream has no demand. You can provide a dedicated callback for dropped elements:
 
 ```java
 Flux<Event> events = hotEventSource()
@@ -99,11 +99,11 @@ Flux<Event> events = hotEventSource()
     });
 ```
 
-Callback này là nơi ứng dụng xử lý phần tử bị drop theo chính sách đã chọn, ví dụ tăng bộ đếm và giải phóng payload. Chiến lược này phù hợp với dữ liệu có thể mất như một số loại telemetry hoặc cập nhật không cần lưu mọi trạng thái trung gian.
+This callback is where the application handles dropped elements according to the chosen policy, such as incrementing a counter and releasing the payload. This strategy fits loss-tolerant data like certain telemetry or updates where not every intermediate state needs to be kept.
 
-### Chỉ giữ giá trị mới nhất
+### Keeping Only the Latest Value
 
-`onBackpressureLatest` giữ lại giá trị mới nhất khi downstream chậm; giá trị đang chờ có thể bị thay thế bởi giá trị mới hơn:
+`onBackpressureLatest` retains the most recent value when downstream is slow; a waiting value may be replaced by a newer one:
 
 ```java
 Flux<State> states = hotStateSource()
@@ -111,11 +111,11 @@ Flux<State> states = hotStateSource()
     .doOnDiscard(State.class, State::release);
 ```
 
-Chính sách này phù hợp khi trạng thái hiện tại quan trọng hơn mọi thay đổi trung gian, chẳng hạn vị trí hiện tại hoặc snapshot mới nhất. Không phù hợp với giao dịch, sự kiện kiểm toán hoặc dữ liệu cần xử lý đủ từng phần tử.
+This policy fits when the current state matters more than every intermediate change, such as current position or the latest snapshot. It is unsuitable for transactions, audit events, or data requiring every individual element to be processed.
 
-### Buffer có giới hạn
+### Bounded Buffers
 
-`onBackpressureBuffer(maxSize)` giữ phần tử chưa được tiêu thụ trong queue có giới hạn. Khi vượt giới hạn, toán tử báo lỗi overflow thay vì cho buffer tăng không giới hạn:
+`onBackpressureBuffer(maxSize)` holds unconsumed elements in a bounded queue. When the limit is exceeded, the operator signals an overflow error instead of letting the buffer grow unbounded:
 
 ```java
 Flux<Payload> buffered = payloadSource
@@ -123,28 +123,28 @@ Flux<Payload> buffered = payloadSource
     .doOnDiscard(Payload.class, Payload::release);
 ```
 
-Hook discard giúp dọn dẹp những payload bị các toán tử upstream hỗ trợ discard loại bỏ, chẳng hạn phần tử còn trong buffer khi queue được dọn lúc kết thúc hoặc hủy. Hãy xác minh discard support của operator trong phiên bản Reactor cụ thể và bảo đảm callback chỉ giải phóng một lần.
+The discard hook helps clean up payloads removed by discard-supporting upstream operators, such as elements remaining in the buffer when the queue is drained on termination or cancellation. Verify the operator's discard support in your specific Reactor version and ensure the callback releases only once.
 
-Buffer hấp thụ burst ngắn, không giải quyết tình trạng tốc độ đến trung bình luôn lớn hơn tốc độ xử lý. Với dữ liệu quan trọng, cần cân nhắc ghi bền vững vào broker hoặc log để consumer có thể đọc lại, thay vì dựa vào queue trong bộ nhớ.
+Buffers absorb short bursts; they do not solve a sustained situation where average arrival rate always exceeds processing rate. For critical data, consider persisting to a broker or log so consumers can replay, rather than relying on an in-memory queue.
 
-## 5. Tránh giải phóng hai lần cùng một phần tử
+## 5. Avoiding Double Release of the Same Element
 
-Tài nguyên có reference count như Netty `ByteBuf` thường yêu cầu cân bằng số lần retain và release. Giải phóng thiếu gây rò rỉ; giải phóng lặp có thể gây lỗi truy cập bộ nhớ hoặc lỗi reference count.
+Reference-counted resources like Netty `ByteBuf` typically require balanced retain and release counts. Under-releasing causes leaks; double-releasing can cause memory-access errors or reference-count errors.
 
-Một phần tử chỉ nên có một chủ thể chịu trách nhiệm cleanup tại mỗi đường đi:
+Each element should have only one owner responsible for cleanup along any given path:
 
-- Phần tử được xử lý: callback xử lý bình thường giải phóng sau khi hoàn thành hoặc chuyển quyền sở hữu rõ ràng.
-- Phần tử bị drop: callback drop chịu trách nhiệm cleanup.
-- Phần tử bị discard bởi toán tử: discard hook chịu trách nhiệm cleanup.
-- Tài nguyên gắn với subscription: `using` hoặc `usingWhen` quản lý cleanup khi kết thúc.
+- Processed elements: the normal processing callback releases after completion or clearly transfers ownership.
+- Dropped elements: the drop callback is responsible for cleanup.
+- Elements discarded by an operator: the discard hook is responsible for cleanup.
+- Subscription-bound resources: `using` or `usingWhen` manages cleanup on termination.
 
-Không gắn cùng một thao tác `release()` ở nhiều callback có thể được gọi cho cùng một lần discard. Ví dụ, nếu `onBackpressureDrop` đã nhận callback và giải phóng phần tử bị drop, không nên giả định có thể thêm một hook khác cũng giải phóng cùng phần tử mà không kiểm tra ngữ nghĩa cụ thể của operator. Hãy xác định đường cleanup nào thực sự được gọi và kiểm thử số lần release.
+Do not attach the same `release()` call across multiple callbacks that could be invoked for the same discard event. For instance, if `onBackpressureDrop` already takes a callback and releases dropped elements, do not assume you can add another hook that also releases the same element without checking the exact operator semantics. Determine which cleanup path is actually called and test the release count.
 
-Với object mutable hoặc tài nguyên có ownership phức tạp, nên viết hàm cleanup idempotent nếu thư viện cho phép. Tuy nhiên, idempotency không thay thế việc hiểu đúng ownership và reference counting.
+For mutable objects or resources with complex ownership, write an idempotent cleanup function if the library allows it. However, idempotency does not replace properly understanding ownership and reference counting.
 
-## 6. Quản lý tài nguyên theo vòng đời subscription với using
+## 6. Managing Subscription-Lifecycle Resources with `using`
 
-Một số tài nguyên được tạo riêng cho mỗi subscription, chẳng hạn stream đọc file, cursor hoặc session. `using` giúp liên kết việc tạo tài nguyên, sử dụng tài nguyên và cleanup với vòng đời Publisher.
+Some resources are created specifically for each subscription, such as file-reading streams, cursors, or sessions. `using` ties resource creation, resource usage, and cleanup to the Publisher's lifecycle.
 
 ```java
 Flux<String> lines = Flux.using(
@@ -154,13 +154,13 @@ Flux<String> lines = Flux.using(
 );
 ```
 
-Supplier tạo một `LineReader` khi subscribe. Hàm thứ hai tạo Publisher sử dụng reader. Hàm cleanup được gọi khi luồng kết thúc hoặc bị hủy theo quy tắc của `using`. Mỗi subscription có tài nguyên riêng thay vì chia sẻ một reader đã bị đóng với subscription khác.
+The supplier creates a `LineReader` on subscription. The second function creates a Publisher using the reader. The cleanup function is invoked when the stream terminates or is cancelled per `using` semantics. Each subscription gets its own resource rather than sharing an already-closed reader with another subscription.
 
-`using` phù hợp với cleanup đồng bộ. Nếu việc đóng tài nguyên cũng là thao tác bất đồng bộ và cần được chờ hoàn tất, hãy dùng `usingWhen`.
+`using` fits synchronous cleanup. If closing the resource is also an asynchronous operation that must be awaited to completion, use `usingWhen`.
 
-## 7. Dùng usingWhen cho cleanup bất đồng bộ
+## 7. Using `usingWhen` for Asynchronous Cleanup
 
-`usingWhen` quản lý tài nguyên được lấy từ một Publisher và cho phép định nghĩa cleanup riêng cho ba đường kết thúc: hoàn tất, lỗi và cancellation.
+`usingWhen` manages a resource acquired from a Publisher and allows defining separate cleanup for three termination paths: completion, error, and cancellation.
 
 ```java
 Mono<Result> result = Mono.usingWhen(
@@ -174,33 +174,33 @@ Mono<Result> result = Mono.usingWhen(
 );
 ```
 
-Trong ví dụ:
+In this example:
 
-- `connectionFactory.create()` cấp một connection cho subscription.
-- `query(connection)` thực hiện công việc và trả về Publisher kết quả.
-- Khi hoàn tất bình thường, `connection.close()` được chạy.
-- Khi lỗi, transaction được rollback rồi connection được đóng.
-- Khi cancellation, transaction cũng được rollback rồi connection được đóng.
+- `connectionFactory.create()` provides a connection for the subscription.
+- `query(connection)` executes the work and returns the result Publisher.
+- On normal completion, `connection.close()` runs.
+- On error, the transaction is rolled back and then the connection is closed.
+- On cancellation, the transaction is also rolled back and then the connection is closed.
 
-`usingWhen` chờ Publisher cleanup tương ứng hoàn tất trước khi phát tín hiệu kết thúc phù hợp xuống downstream. Lỗi trong quá trình cleanup cũng có thể ảnh hưởng đến tín hiệu cuối cùng; cần thiết kế và kiểm thử chính sách xử lý lỗi cleanup, đặc biệt khi nguồn chính đã lỗi.
+`usingWhen` waits for the corresponding cleanup Publisher to finish before emitting the appropriate terminal signal downstream. Errors during cleanup can also affect the final signal; design and test the cleanup error-handling policy, especially when the primary source has already failed.
 
-Không nên thay cleanup bất đồng bộ bằng một lời gọi blocking trong `doFinally`. Callback `doFinally` phù hợp với thao tác đồng bộ ngắn như dừng timer hoặc ghi metrics; nó không cung cấp Publisher để Reactor chờ một thao tác đóng tài nguyên bất đồng bộ.
+Do not replace asynchronous cleanup with a blocking call inside `doFinally`. The `doFinally` callback suits short synchronous operations like stopping a timer or recording metrics; it does not provide a Publisher for Reactor to await an asynchronous resource-closing operation.
 
-## 8. Phân biệt doFinally, doOnCancel và usingWhen
+## 8. Distinguishing `doFinally`, `doOnCancel`, and `usingWhen`
 
-| Cơ chế | Khi nào chạy? | Vai trò chính |
+| Mechanism | When it runs | Primary role |
 |---|---|---|
-| `doOnCancel` | Khi nhận yêu cầu cancellation | Quan sát hoặc phản ứng đồng bộ với cancel |
-| `doFinally` | Sau complete, error hoặc cancel | Ghi nhận loại tín hiệu cuối, dừng timer hoặc cleanup đồng bộ |
-| `using` | Khi resource scope kết thúc hoặc bị hủy | Tạo và cleanup tài nguyên đồng bộ theo subscription |
-| `usingWhen` | Theo complete, error hoặc cancel | Cleanup tài nguyên bằng Publisher bất đồng bộ và chờ kết quả |
-| `doOnDiscard` | Khi phần tử bị toán tử upstream hỗ trợ discard loại bỏ | Dọn dẹp tài nguyên gắn với phần tử bị bỏ |
+| `doOnCancel` | When a cancellation request is received | Observe or react synchronously to cancel |
+| `doFinally` | After complete, error, or cancel | Record final signal type, stop timers, or run synchronous cleanup |
+| `using` | When the resource scope ends or is cancelled | Create and synchronously clean up a resource per subscription |
+| `usingWhen` | On complete, error, or cancel | Clean up a resource via an async Publisher and await the outcome |
+| `doOnDiscard` | When an element is removed by a discard-supporting upstream operator | Clean up resources attached to discarded elements |
 
-Không dùng `doOnCancel` để thay cho cleanup khi complete hoặc error vì callback đó chỉ dành cho cancellation. Không dùng `doFinally` để giả định rằng một thao tác async đã hoàn tất; callback không có cơ chế trả Publisher cleanup cho Reactor chờ.
+Do not use `doOnCancel` in place of cleanup for complete or error, because that callback applies only to cancellation. Do not use `doFinally` assuming an async operation has completed; its callback has no mechanism to return a cleanup Publisher for Reactor to await.
 
-## 9. Kết hợp cleanup phần tử với cleanup tài nguyên subscription
+## 9. Combining Element Cleanup with Subscription Resource Cleanup
 
-Một pipeline có thể đồng thời sở hữu một tài nguyên ở cấp subscription và nhiều tài nguyên gắn với từng phần tử. Ví dụ, ứng dụng mở một session để đọc các frame, mỗi frame là buffer có reference count:
+A pipeline may simultaneously own a subscription-level resource and many per-element resources. For example, an application opens a session to read frames, where each frame is a reference-counted buffer:
 
 ```java
 Flux<Message> messages = Flux.usingWhen(
@@ -221,13 +221,13 @@ Flux<Message> messages = Flux.usingWhen(
 );
 ```
 
-Session được cleanup theo complete/error/cancel nhờ `usingWhen`. Frame được giải phóng khi bị filter loại bỏ nhờ `doOnDiscard`, hoặc sau khi được giải mã thành công/thất bại nhờ `finally`. Hai cơ chế quản lý hai loại ownership khác nhau.
+The session is cleaned up on complete/error/cancel thanks to `usingWhen`. Frames are released when filtered out thanks to `doOnDiscard`, or after succeeding/failing decoding thanks to `finally`. The two mechanisms manage two distinct kinds of ownership.
 
-Ví dụ giả định `decodeCopy` tạo một `Message` độc lập với vùng nhớ của frame. Nếu `Message` giữ tham chiếu đến buffer, cần chuyển ownership hoặc retain trước khi release. Cũng cần xác nhận `session.receiveFrames()` và các operator trung gian có hỗ trợ discard cho kiểu frame đang dùng.
+The example assumes `decodeCopy` creates a `Message` independent of the frame's memory region. If `Message` retains a reference to the buffer, transfer ownership or retain before releasing. Also verify that `session.receiveFrames()` and intermediate operators support discard for the frame type in use.
 
-## 10. Kiểm thử phần tử bị bỏ và cleanup
+## 10. Testing Discarded Elements and Cleanup
 
-Kiểm thử nên xác nhận cả kết quả downstream lẫn số lần cleanup. Với phần tử bị `filter` loại bỏ, có thể dùng bộ đếm:
+Tests should verify both downstream output and cleanup invocation counts. For elements discarded by `filter`, you can use a counter:
 
 ```java
 AtomicInteger released = new AtomicInteger();
@@ -243,9 +243,9 @@ StepVerifier.create(values)
 assertEquals(2, released.get());
 ```
 
-Trong ví dụ dùng `Integer`, bộ đếm chỉ minh họa discard hook. Với tài nguyên thật, callback sẽ giải phóng buffer hoặc đóng payload theo API tương ứng.
+In the example using `Integer`, the counter merely illustrates the discard hook. With real resources, the callback releases buffers or closes payloads via the corresponding API.
 
-Có thể kiểm tra cleanup khi cancellation với một tài nguyên được quản lý bằng `usingWhen`:
+You can test cleanup on cancellation with a resource managed by `usingWhen`:
 
 ```java
 AtomicInteger closed = new AtomicInteger();
@@ -276,33 +276,33 @@ StepVerifier.withVirtualTime(() -> source)
 assertEquals(1, closed.get());
 ```
 
-Test này xác nhận cleanup cancellation được chạy sau khi Subscriber hủy. `Resource` là kiểu tài nguyên minh họa có các phương thức `read()` và `close()`; trong ứng dụng, nên dùng loại tài nguyên và cleanup Publisher thực tế. Với cleanup bất đồng bộ, cần chờ hoặc xác minh Publisher cleanup hoàn tất trước khi kiểm tra trạng thái cuối.
+This test verifies that cancellation cleanup runs after the Subscriber cancels. `Resource` is an illustrative resource type with `read()` and `close()` methods; in an application, use the actual resource type and cleanup Publisher. For truly asynchronous cleanup, await or verify that the cleanup Publisher finishes before checking final state.
 
-Ngoài các test trên, hãy kiểm tra overflow, lỗi trong mapper, lỗi cleanup, nhiều subscription và trường hợp downstream chỉ nhận một phần dữ liệu rồi cancel. Với buffer có reference count, số lần retain/release phải cân bằng ở mọi đường kết thúc.
+Beyond these tests, test overflow, errors in the mapper, cleanup errors, multiple subscriptions, and cases where downstream consumes only part of the data before cancelling. For reference-counted buffers, retain and release counts must balance across every termination path.
 
-## 11. Những lỗi quản lý tài nguyên thường gặp
+## 11. Common Resource Management Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Chỉ release trong `doOnNext` | Phần tử bị filter hoặc nằm trong buffer lúc cancel không đi qua callback | Dùng discard hook cho operator hỗ trợ và cleanup rõ ràng cho phần tử được tiêu thụ |
-| Cho rằng cancel tự đóng mọi tài nguyên | File, session hoặc native buffer có thể còn mở | Quản lý resource scope bằng `using` hoặc `usingWhen` |
-| Dùng buffer không giới hạn | Backlog tăng có thể làm cạn heap | Dùng buffer hữu hạn và định nghĩa overflow policy |
-| Dùng drop nhưng không xử lý phần tử bị drop | Tài nguyên gắn với phần tử bị rò rỉ | Cung cấp drop callback hoặc discard hook đúng đường đi |
-| Đặt `doOnDiscard` trước operator loại bỏ | Hook không nằm ở downstream context phù hợp để bao phủ operator đó | Đặt hook sau các operator có thể discard |
-| Giải phóng cùng phần tử ở nhiều callback | Double release hoặc lỗi reference count | Xác định một chủ thể cleanup cho mỗi đường đi |
-| Đóng tài nguyên async trong `doFinally` bằng blocking | Chặn thread và không quản lý đúng thời gian cleanup | Dùng `usingWhen` với Publisher cleanup |
-| Không kiểm tra cleanup khi error | Tài nguyên hoặc transaction có thể bị bỏ lại | Định nghĩa error cleanup và kiểm thử riêng |
+| Releasing only inside `doOnNext` | Elements filtered out or sitting in a buffer at cancel time never hit the callback | Use discard hooks for supporting operators and explicit cleanup for consumed elements |
+| Assuming cancel automatically closes all resources | Files, sessions, or native buffers may remain open | Manage resource scope with `using` or `usingWhen` |
+| Using unbounded buffers | Growing backlogs can exhaust heap | Use bounded buffers and define an overflow policy |
+| Using drop without handling dropped elements | Resources attached to elements leak | Provide a drop callback or discard hook on the right path |
+| Placing `doOnDiscard` before discarding operators | The hook is not in the downstream context covering those operators | Place the hook after operators that may discard |
+| Releasing the same element in multiple callbacks | Double release or reference-count errors | Assign one cleanup owner per path |
+| Closing async resources inside `doFinally` by blocking | Blocks threads and fails to manage cleanup timing properly | Use `usingWhen` with a cleanup Publisher |
+| Not testing cleanup on error | Resources or transactions may be left behind | Define error cleanup and test it explicitly |
 
-## 12. Checklist trước khi đưa pipeline vào vận hành
+## 12. Pre-Production Pipeline Checklist
 
-1. Phần tử nào có tài nguyên cần release, close hoặc dispose?
-2. Phần tử có thể bị filter, drop, latest, overflow hoặc nằm trong queue khi cancel không?
-3. Những operator nào trong pipeline hỗ trợ discard và `doOnDiscard` đã được đặt đúng vị trí chưa?
-4. Phần tử được tiêu thụ bình thường được giải phóng ở đâu?
-5. Có nguy cơ cùng một phần tử bị cleanup hai lần không?
-6. Tài nguyên được tạo theo subscription có được quản lý bằng `using` hoặc `usingWhen` không?
-7. Cleanup có chính sách riêng cho complete, error và cancel không?
-8. Buffer có giới hạn và overflow policy rõ ràng không?
-9. Kiểm thử có xác nhận cleanup sau filter, drop, overflow, error và cancellation không?
+1. Which elements carry resources that require release, close, or dispose?
+2. Can elements be filtered, dropped, replaced by latest, overflowed, or sit in a queue at cancel time?
+3. Which operators in the pipeline support discard, and is `doOnDiscard` placed in the right position?
+4. Where are normally consumed elements released?
+5. Is there any risk of cleaning up the same element twice?
+6. Are per-subscription resources managed with `using` or `usingWhen`?
+7. Does cleanup have explicit policies for complete, error, and cancel?
+8. Are buffers bounded with an explicit overflow policy?
+9. Do tests verify cleanup after filter, drop, overflow, error, and cancellation?
 
-Quản lý tài nguyên trong pipeline reactive đòi hỏi xử lý cả phần tử không đến được downstream lẫn tài nguyên sống theo subscription. Dùng `doOnDiscard` cho phần tử bị loại bởi operator hỗ trợ, callback drop cho chính sách drop cụ thể và `using`/`usingWhen` cho tài nguyên được cấp phát theo subscription. Khi xác định rõ ownership, giới hạn buffer và kiểm thử mọi đường complete/error/cancel, pipeline có thể dừng đúng lúc mà không để lại tài nguyên chưa được giải phóng.
+Managing resources in a reactive pipeline requires handling both elements that never reach downstream and resources that live for the duration of a subscription. Use `doOnDiscard` for elements removed by supporting operators, drop callbacks for explicit drop policies, and `using`/`usingWhen` for per-subscription resources. With clear ownership, bounded buffers, and tests across every complete/error/cancel path, a pipeline can stop cleanly without leaving unreleased resources behind.

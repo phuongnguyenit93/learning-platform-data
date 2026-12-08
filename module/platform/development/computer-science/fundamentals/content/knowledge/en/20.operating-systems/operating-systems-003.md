@@ -1,33 +1,33 @@
-# Chương trình, tiến trình, luồng và vòng đời thực thi
+# Programs, Processes, Threads, and Execution Lifecycles
 
-Khi mở trình duyệt, bạn nhìn thấy một ứng dụng. Nhưng hệ điều hành có thể đang quản lý nhiều **tiến trình** của trình duyệt; trong từng tiến trình có thể có nhiều **luồng** đang thực thi, chờ mạng, xử lý giao diện hoặc làm việc khác. Một tab đứng im không đồng nghĩa toàn bộ CPU dừng; một luồng chờ đọc tệp không nhất thiết làm mọi luồng khác ngừng; và đóng cửa sổ chưa chắc một dịch vụ nền đã kết thúc.
+When you open a browser, you see one application. Yet the operating system may be managing multiple browser **processes**; inside each process, multiple **threads** may be executing, waiting on the network, updating the UI, or doing other work. One frozen tab does not mean the entire CPU stopped; one thread waiting to read a file does not halt all other threads; and closing a window does not guarantee a background service has terminated.
 
-Để hiểu những tình huống ấy, cần phân biệt ba lớp:
+To understand those situations, you must distinguish three layers:
 
-- **Chương trình (program):** tập chỉ dẫn, dữ liệu và tài nguyên cần thiết để mô tả công việc; thường được lưu thành tệp thực thi, script hoặc gói phần mềm.
-- **Tiến trình (process):** một **thực thể thực thi** được hệ điều hành quản lý, với ngữ cảnh, không gian địa chỉ và tài nguyên riêng theo mô hình của OS.
-- **Luồng (thread):** một **luồng điều khiển thực thi** trong tiến trình, có trạng thái CPU/stack riêng nhưng thường chia sẻ nhiều tài nguyên của tiến trình.
+- **Program:** a collection of instructions, data, and resources describing work to be done; typically stored as an executable file, script, or software package.
+- **Process:** an **execution entity** managed by the operating system, with its own context, address space, and resources according to the OS model.
+- **Thread:** an **execution control flow** inside a process, with its own CPU/stack state while normally sharing many of the process's resources.
 
-Sự phân biệt này không chỉ phục vụ môn kiến trúc hệ điều hành. Nó giải thích vì sao một máy chạy nhiều chương trình, vì sao chương trình có thể bị tạm dừng rồi tiếp tục, tại sao có lỗi **race condition**, tại sao phải đóng tài nguyên khi dừng dịch vụ và tại sao một lời gọi API **đã timeout** không chắc chưa được xử lý ở tiến trình phía server.
+This distinction is not merely for an operating systems course. It explains why one machine can run many programs, why programs can pause and resume, why **race conditions** occur, why resources must be closed on service shutdown, and why an API call that **timed out** may still have been processed by a server process.
 
-Trong chương **Hệ điều hành** của mô-đun **COMPUTER_SCIENCE_FUNDAMENTALS**, bài học kết nối khái niệm máy tính thực thi chương trình với **tư duy thuật toán, cấu trúc dữ liệu, độ phức tạp, bộ nhớ, cơ sở dữ liệu và mạng**. Python 3 được dùng cho những ví dụ dễ kiểm tra; các khái niệm OS được diễn giải ở mức **trừu tượng chung**, và khi nhắc đến POSIX/Linux, Windows hay CPython sẽ nêu rõ giới hạn áp dụng.
+Within the **Operating Systems** chapter of the **COMPUTER_SCIENCE_FUNDAMENTALS** module, this lesson connects how computers execute programs with **algorithmic thinking, data structures, complexity, memory, databases, and networking**. Python 3 is used for easily testable examples; OS concepts are explained at a **general abstraction level**, and where POSIX/Linux, Windows, or CPython specifics arise, their scope will be stated clearly.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. So sánh chính xác **file chương trình, instance của tiến trình, luồng và tác vụ bất đồng bộ**.
-2. Giải thích **tạo → sẵn sàng → chạy → chờ → kết thúc** và các bước chuyển trạng thái.
-3. Phân biệt **lập lịch, chuyển ngữ cảnh, song song và đồng thời**.
-4. Nhận diện các tài nguyên **riêng theo tiến trình**, **chia sẻ giữa luồng** và **tồn tại ngoài tiến trình**.
-5. Phân tích các cơ chế tạo, chờ, hủy và thu hồi tiến trình/luồng; sử dụng ví dụ Python an toàn.
-6. Phát hiện **data race, deadlock, starvation**, chọn khóa, hàng đợi, giao tiếp liên tiến trình và quy tắc shutdown thích hợp.
-7. Liên hệ vòng đời thực thi với **server, worker, mạng, CSDL, deadline, logging và kiểm thử**.
+1. Accurately compare a **program file, process instance, thread, and asynchronous task**.
+2. Explain **creation → ready → running → waiting → terminated** and state transitions.
+3. Distinguish **scheduling, context switching, parallelism, and concurrency**.
+4. Identify resources that are **per-process**, **shared across threads**, and **external to processes**.
+5. Analyze creation, waiting, cancellation, and reaping mechanisms for processes/threads; write safe Python examples.
+6. Detect **data races, deadlocks, and starvation**, and select suitable locks, queues, IPC mechanisms, and shutdown rules.
+7. Connect execution lifecycles to **servers, workers, networking, databases, deadlines, logging, and testing**.
 
-## 1. Chương trình không đồng nghĩa tiến trình
+## 1. A Program Is Not a Process
 
-Một tệp chương trình có thể nằm trên đĩa mà **không có tiến trình nào đang chạy nó**. Ngược lại, cùng một chương trình có thể được khởi động **nhiều lần**, tạo nhiều instance thực thi.
+A program file can sit on disk with **no process currently running it**. Conversely, the same program can be launched **multiple times**, creating multiple running instances.
 
 ~~~text
-Trên hệ thống tệp:
+On the filesystem:
 
     application.exe / app.py / binary
                   |
@@ -35,16 +35,16 @@ Trên hệ thống tệp:
          |                 |
          v                 v
     Process P1         Process P2
-    PID riêng         PID riêng
-    bộ nhớ riêng      bộ nhớ riêng
-    tài nguyên P1     tài nguyên P2
+    Own PID            Own PID
+    Own memory         Own memory
+    P1 resources       P2 resources
          |                 |
-    các thread P1     các thread P2
+    P1 threads         P2 threads
 ~~~
 
-### 1.1. Chương trình là mô tả, tiến trình là sự thực thi
+### 1.1. A Program Is a Description; a Process Is an Execution
 
-Ví dụ một script:
+Consider a script:
 
 ~~~python
 # greet.py
@@ -52,118 +52,118 @@ name = "Computer Science"
 print("Xin chào", name)
 ~~~
 
-Nội dung `greet.py` là **mã nguồn** của chương trình. Khi một trình thông dịch Python được khởi chạy để thực thi script, OS quản lý **tiến trình Python**, tiến trình có trạng thái runtime và thực hiện hành vi mà script mô tả.
+The contents of `greet.py` are the program's **source code**. When a Python interpreter is launched to execute the script, the OS manages a **Python process**, which holds runtime state and carries out the behavior the script describes.
 
-Nếu mở hai terminal và chạy script hai lần, thường có **hai tiến trình Python khác nhau**. Chúng có thể dùng chung byte của cùng một tệp chương trình trên đĩa, nhưng không mặc nhiên chia sẻ các biến trong RAM.
+If you open two terminals and run the script twice, there are normally **two distinct Python processes**. They may share bytes from the same program file on disk, yet do not by default share variables in RAM.
 
-### 1.2. Một tiến trình không nhất thiết có một tệp thực thi riêng biệt
+### 1.2. A Process Does Not Necessarily Map One-to-One to a Standalone Executable
 
-Một tiến trình có thể chạy trình thông dịch, máy ảo ngôn ngữ hoặc runtime; ứng dụng ở dạng script/bytecode được thực thi bởi runtime ấy. Trong một hệ thống, code của nhiều thư viện còn có thể được ánh xạ vào tiến trình.
+A process may run an interpreter, language VM, or runtime; the application as script/bytecode is executed by that runtime. In a system, code from many libraries can also be mapped into the process.
 
-Do đó, định nghĩa **“một process = một file exe”** quá hẹp. Tiến trình là **đơn vị do OS quản lý trong quá trình thực thi**, không chỉ là tên tệp.
+Hence the definition **"one process = one .exe file"** is far too narrow. A process is the **OS-managed unit during execution**, not simply a filename.
 
-### 1.3. Một chương trình có thể tạo nhiều tiến trình
+### 1.3. One Program Can Spawn Multiple Processes
 
-Trình duyệt hiện đại có thể tách các thành phần theo nhiều tiến trình để tăng cách ly lỗi và khả năng bảo vệ. Một server có thể khởi động nhiều worker process để xử lý yêu cầu. Một chương trình biên dịch có thể tạo tiến trình khác để thực hiện một công cụ con.
+Modern browsers often split components across multiple processes to improve fault isolation and security. A server may spawn multiple worker processes to handle requests. A compiler driver may invoke separate processes to run child tools.
 
-Không có bảo đảm **mỗi ứng dụng giao diện = đúng một process** hoặc **mỗi process = đúng một cửa sổ**.
+There is no guarantee that **one GUI app = one process** or **one process = one window**.
 
-### 1.4. Đơn vị sở hữu và đơn vị thực thi
+### 1.4. Unit of Ownership vs. Unit of Execution
 
-Một mô hình hữu ích:
+A helpful mental model:
 
-> **Process** thường là ranh giới quản lý tài nguyên và cách ly địa chỉ; **thread** thường là đơn vị có dòng điều khiển mà scheduler cho chạy.
+> A **process** is typically the boundary for resource ownership and address isolation; a **thread** is typically the execution flow dispatched by the scheduler.
 
-Hệ điều hành thực tế có thể có task, kernel thread, process group, job object, lightweight process và nhiều cách tổ chức khác. Mô hình trên là điểm xuất phát, không áp đặt một cấu trúc kernel duy nhất lên mọi OS.
+Real operating systems may define tasks, kernel threads, process groups, job objects, lightweight processes, and other structures. This model is a starting point, not an assertion that every OS shares one identical kernel structure.
 
-## 2. Một tiến trình cần giữ những thông tin nào?
+## 2. What Information Must a Process Maintain?
 
-Để chạy, dừng tạm thời rồi tiếp tục, hệ điều hành cần quản lý **ngữ cảnh (context)** của thực thể thực thi và các tài nguyên gắn với nó.
+To run, pause temporarily, and resume, the operating system must manage the **context** of an execution entity and the resources bound to it.
 
-| Nhóm thông tin | Ví dụ | Vai trò |
+| Information Group | Examples | Role |
 | --- | --- | --- |
-| Định danh | PID, thông tin quan hệ cha–con | Nhận diện và quản lý vòng đời |
-| Địa chỉ/bộ nhớ | Các vùng ánh xạ, code, data, stack, heap | Cho phép chạy mã và truy cập dữ liệu |
-| Ngữ cảnh CPU | Program counter, thanh ghi, trạng thái kiến trúc | Tiếp tục thực thi đúng chỗ |
-| Thông tin lập lịch | Trạng thái, ưu tiên, thống kê CPU | Chọn thực thể được chạy |
-| Tài nguyên I/O | File descriptor hoặc handle, socket, pipe | Truy cập tệp/thiết bị/giao tiếp |
-| Quyền và bảo vệ | Danh tính bảo mật, quyền, giới hạn | Kiểm soát truy cập tài nguyên |
-| Tín hiệu/sự kiện | Sự kiện chờ, tín hiệu, mã thoát | Đồng bộ và xử lý kết thúc |
-| Thông tin runtime | Đối số, môi trường, dữ liệu khởi tạo | Cung cấp ngữ cảnh cho chương trình |
+| Identity | PID, parent–child relationships | Identification and lifecycle management |
+| Addresses / memory | Mapped regions, code, data, stack, heap | Executing code and accessing data |
+| CPU context | Program counter, registers, architectural state | Resuming execution at the exact point |
+| Scheduling info | State, priority, CPU accounting | Selecting which entity runs next |
+| I/O resources | File descriptors or handles, sockets, pipes | File, device, and IPC access |
+| Permissions / protection | Security identity, privileges, limits | Access control over resources |
+| Signals / events | Wait conditions, signals, exit status | Synchronization and exit handling |
+| Runtime info | Arguments, environment, startup data | Supplying context to the program |
 
-Đây là **danh sách chức năng**, không phải khẳng định mọi OS có một cấu trúc với đúng các trường ấy.
+This is a **functional checklist**, not a claim that every OS uses a single struct with those exact fields.
 
 ### 2.1. Process Control Block (PCB)
 
-Giáo trình thường dùng thuật ngữ **PCB** để chỉ cấu trúc mà OS sử dụng lưu thông tin quản lý một tiến trình. PCB trong sơ đồ học tập có thể có:
+Textbooks commonly use the term **PCB** for the structure an OS uses to store management state for a process. A textbook PCB diagram may look like:
 
 ~~~text
 +----------------------------------------+
-| Process Control Block (minh họa)       |
+| Process Control Block (illustrative)   |
 |----------------------------------------|
-| PID / quan hệ tiến trình               |
-| Trạng thái lập lịch                    |
-| Thông tin không gian địa chỉ           |
-| Các tài nguyên đã mở                   |
-| Thông tin kế toán và quyền             |
-| Tham chiếu đến thread/CPU context      |
-| Trạng thái thoát / chờ                 |
+| PID / process relationships            |
+| Scheduling state                       |
+| Address space metadata                 |
+| Open resources                         |
+| Accounting and privileges              |
+| References to thread/CPU context       |
+| Exit / wait status                     |
 +----------------------------------------+
 ~~~
 
-Hệ thống thực có thể tách thông tin thành **nhiều cấu trúc và đối tượng kernel**. Không nên hiểu PCB là **một bản sao chứa mọi byte bộ nhớ của tiến trình**, hay rằng thread luôn được chứa nguyên vẹn trong PCB.
+Real systems often split this across **multiple kernel structures and objects**. Never treat a PCB as a **copy containing every byte of process memory**, nor assume threads are always embedded wholly inside the PCB.
 
-### 2.2. PID chỉ là một định danh trong phạm vi xác định
+### 2.2. A PID Is Only an Identifier Within a Defined Scope
 
-PID thường là số dùng để tham chiếu tiến trình trong một **không gian định danh**. Trên hệ điều hành và môi trường container khác nhau, cách cấp, thời gian sống và phạm vi hiển thị PID có thể khác.
+A PID is typically a number referencing a process within an **identifier namespace**. Across operating systems and container environments, PID assignment, lifetimes, and visibility scopes vary.
 
-Một PID có thể **được tái sử dụng** sau khi tiến trình cũ đã kết thúc. Vì vậy, không dùng chỉ một PID lưu lâu trong CSDL như danh tính bền vững của một phiên xử lý; nếu cần nhận diện an toàn qua thời gian, phải dùng cơ chế handle/ID phiên và kiểm tra vòng đời thích hợp.
+A PID can be **reused** after the previous process terminates. Therefore, never store only a raw PID long-term in a database as the durable identity of a processing session; to identify a live process safely over time, use handles/session IDs and lifecycle checks.
 
-### 2.3. Process không nhất thiết là “đang chiếm CPU”
+### 2.3. A Process Is Not Necessarily "Occupying the CPU"
 
-Một tiến trình có thể:
+A process may be:
 
-- Đang chạy.
-- Sẵn sàng chạy nhưng chưa được chọn.
-- Chờ I/O hoặc một sự kiện.
-- Đã kết thúc nhưng OS vẫn giữ thông tin trạng thái thoát để cha thu hồi theo cơ chế của hệ điều hành.
+- Running.
+- Ready to run, waiting to be chosen.
+- Waiting for I/O or an event.
+- Terminated, while the OS retains exit status for the parent to reap according to OS rules.
 
-**Tồn tại trong bảng quản lý của OS không đồng nghĩa đang thực thi lệnh CPU tại thời điểm đó.**
+**Existing in the OS process table does not mean executing CPU instructions at this exact instant.**
 
-## 3. Luồng là gì và khác gì với tiến trình?
+## 3. What Is a Thread and How Does It Differ from a Process?
 
-Một **thread** là một dòng thực thi chỉ dẫn với **điểm thực thi hiện tại** và **ngữ cảnh riêng**. Nhiều thread trong cùng process thường chia sẻ:
+A **thread** is an instruction execution stream with its own **current execution point** and **register/stack context**. Threads inside the same process typically share:
 
-- Không gian địa chỉ của tiến trình.
-- Các vùng code và dữ liệu có thể truy cập.
-- Nhiều tài nguyên đã mở theo mô hình OS.
-- Một số quyền và cấu hình gắn với process.
+- The process's address space.
+- Accessible code and data segments.
+- Many open resources per OS model.
+- Process-level permissions and configuration.
 
-Nhưng mỗi thread cần trạng thái riêng để biết **đang chạy ở lệnh nào**.
+Yet each thread needs private execution state to track **where it currently is executing**.
 
-### 3.1. Sơ đồ tiến trình có hai luồng
+### 3.1. Diagram of a Process with Two Threads
 
 ~~~text
 Process P:
 
  +--------------------------------------------------+
- | Không gian địa chỉ được chia sẻ                  |
- |  Code  Data  Heap  Object  Mappings ...         |
+ | Shared address space                             |
+ |  Code  Data  Heap  Objects  Mappings ...         |
  |                                                  |
- | Thread T1                     Thread T2           |
- | +--------------------+       +------------------+ |
- | | PC / registers     |       | PC / registers   | |
- | | Stack T1           |       | Stack T2         | |
- | | Trạng thái chờ     |       | Trạng thái chờ   | |
- | +--------------------+       +------------------+ |
+ | Thread T1                     Thread T2          |
+ | +--------------------+       +-----------------+ |
+ | | PC / registers     |       | PC / registers  | |
+ | | Stack T1           |       | Stack T2        | |
+ | | Wait state         |       | Wait state      | |
+ | +--------------------+       +-----------------+ |
  +--------------------------------------------------+
 ~~~
 
-Thông thường **stack của T1 và stack của T2 là các vùng riêng**, nhưng các vùng đó vẫn nằm trong không gian địa chỉ của process; mã không an toàn có thể truy cập vùng stack của thread khác nếu biết địa chỉ và được phép, chứ không có ranh giới bảo vệ tương đương hai process riêng.
+Normally **T1's stack and T2's stack occupy separate regions**, yet both still reside inside the same process address space; unsafe code can touch another thread's stack given its address and permissions, lacking the hardware isolation boundary separating two processes.
 
-### 3.2. Một thread có stack riêng để làm gì?
+### 3.2. Why Does Each Thread Have Its Own Stack?
 
-Hai thread có thể cùng gọi `calculate_score()` nhưng ở những thời điểm, lời gọi lồng nhau và dữ liệu cục bộ khác nhau.
+Two threads can call `calculate_score()` simultaneously at different points, nested depths, and local variable bindings.
 
 ~~~text
 Thread T1                       Thread T2
@@ -175,111 +175,111 @@ handle_request(A)               handle_request(B)
 PC/stack T1                     PC/stack T2
 ~~~
 
-Nếu chỉ có **một stack chung không được tổ chức phù hợp**, hai chuỗi lời gọi sẽ ghi đè lên ngữ cảnh quay về của nhau. Mỗi thread cần khả năng bảo toàn **ngăn xếp thực thi** độc lập.
+With only **one unmanaged shared stack**, two concurrent call chains would overwrite each other's return frames. Each thread needs an independent **call stack**.
 
-### 3.3. Chia sẻ mã không đồng nghĩa chia sẻ mọi biến
+### 3.3. Sharing Code Does Not Mean Sharing Every Variable
 
-Nhiều thread dùng chung **mã của hàm** nhưng có các **biến cục bộ ở những lần gọi khác nhau** theo ngữ nghĩa runtime. Tuy nhiên, các biến cục bộ có thể giữ **tham chiếu đến cùng một object trên heap**, dẫn tới trạng thái chia sẻ.
+Multiple threads share **function machine code** while holding distinct **local variables per call invocation** per runtime semantics. However, local variables can hold **references to the same heap object**, producing shared mutable state.
 
-Ví dụ một thread giữ `course` trong biến local, thread khác cũng giữ `course` trỏ đến cùng dictionary. Hai tên local riêng không khiến dictionary trở thành hai bản sao.
+For example, one thread binds a local `course` variable while another thread's local `course` points to the same dictionary. Two separate local variable names do not copy the underlying dictionary.
 
-### 3.4. Phân biệt biến local và thread-local storage
+### 3.4. Local Variables vs. Thread-Local Storage
 
-- **Biến local trong lời gọi hàm:** thuộc ngữ cảnh lời gọi cụ thể.
-- **Thread-local storage (TLS):** cơ chế cho một tên/khóa có **giá trị riêng với mỗi thread**, có thể truy cập xuyên nhiều lời gọi trong thread đó.
-- **Global mutable state:** có thể chia sẻ giữa nhiều thread cùng process.
+- **Local variable in a call:** bound to that specific call frame.
+- **Thread-local storage (TLS):** a mechanism giving a key/name a **per-thread value** accessible across calls on that thread.
+- **Global mutable state:** potentially shared across many threads in the same process.
 
-TLS không tự giải quyết mọi vấn đề: object mà TLS tham chiếu vẫn có thể được chuyển cho thread khác, và truy cập CSDL/đối tượng ngoài process vẫn cần quy tắc đồng bộ riêng.
+TLS does not solve everything automatically: objects stored in TLS can still be handed to other threads, and accessing databases or external resources still needs synchronization rules.
 
-### 3.5. Bảng so sánh khởi đầu
+### 3.5. Initial Comparison Table
 
-| Câu hỏi | Process khác nhau | Thread trong cùng process |
+| Question | Different Processes | Threads in the Same Process |
 | --- | --- | --- |
-| Không gian địa chỉ mặc định | Thường cách ly | Thường chia sẻ |
-| Program counter | Mỗi thread thực thi có PC riêng | Mỗi thread có PC riêng |
-| Stack thực thi | Tách theo các thread của mỗi process | Mỗi thread có stack riêng |
-| Truy cập object heap chung bằng pointer thường | Không trực tiếp qua địa chỉ riêng | Có thể qua tham chiếu chung |
-| Giao tiếp | IPC, mạng, vùng nhớ chia sẻ được cấu hình | Bộ nhớ chia sẻ, queue, lock... |
-| Hậu quả lỗi truy cập bộ nhớ nghiêm trọng | Thường bị giới hạn bởi ranh giới process | Có thể ảnh hưởng toàn process |
-| Chi phí tạo và chuyển | Tùy OS, thường có thêm tài nguyên/cách ly | Tùy OS, thường nhẹ hơn nhiều process |
+| Default address space | Typically isolated | Typically shared |
+| Program counter | Each thread of execution has its own PC | Each thread has its own PC |
+| Execution stack | Isolated per thread inside each process | Each thread has its own stack |
+| Accessing shared heap objects via regular pointers | Not directly via private addresses | Possible via shared references |
+| Communication | IPC, networking, configured shared memory | Shared memory, queues, locks... |
+| Impact of severe memory access bug | Typically bounded by process isolation | Can crash or corrupt the entire process |
+| Creation and switching cost | OS-dependent, typically heavier isolation | OS-dependent, typically lighter than processes |
 
-Không có quy luật tuyệt đối “thread luôn nhanh hơn process” hay “process luôn an toàn”: tùy **khối lượng công việc, cơ chế chia sẻ, tính cách ly và chi phí đồng bộ**.
+There is no absolute law that "threads are always faster than processes" or "processes are always safe": outcomes depend on **workload, sharing patterns, isolation needs, and synchronization costs**.
 
-## 4. Một chương trình được khởi chạy như thế nào?
+## 4. How Is a Program Launched?
 
-Chu trình khởi động **có nhiều tầng**:
+The launch flow spans **multiple layers**:
 
 ~~~text
-Người dùng / service manager / tiến trình cha
+User / service manager / parent process
                      |
                      v
-Yêu cầu OS tạo tiến trình hoặc khởi chạy chương trình
+Ask OS to create process or run program
                      |
                      v
-Chuẩn bị thông tin process / không gian địa chỉ
+Prepare process state / address space
                      |
                      v
-Nạp hoặc ánh xạ executable + thư viện cần thiết
+Load or map executable + required libraries
                      |
                      v
-Thiết lập stack, tham số, môi trường, entry point
+Set up stack, arguments, environment, entry point
                      |
                      v
-Luồng ban đầu ở trạng thái sẵn sàng
+Initial thread enters Ready state
                      |
                      v
-Scheduler cấp CPU khi thích hợp
+Scheduler allocates CPU when ready
                      |
                      v
-Runtime khởi tạo và chạy code ứng dụng
+Runtime initializes and runs application code
 ~~~
 
-Sơ đồ là một **quy trình khái niệm**. Thứ tự và cách OS tạo process, nạp thư viện động, tổ chức runtime khác nhau giữa POSIX, Windows, firmware và môi trường container.
+This is a **conceptual flow**. Exact steps and how the OS spawns processes, loads shared libraries, and initializes runtimes vary across POSIX, Windows, firmware, and containers.
 
-### 4.1. Mã trên đĩa, trạng thái khi chạy
+### 4.1. Code on Disk, State at Runtime
 
-Tệp chứa chỉ dẫn thực thi không phải toàn bộ trạng thái khi chương trình chạy. Khi khởi động, tiến trình còn cần:
+An executable file is not the complete state of a running program. At startup, a process also needs:
 
-- Ngữ cảnh các thanh ghi và vị trí bắt đầu.
-- Stack và dữ liệu khởi tạo.
-- Vùng heap/cấp phát động khi cần.
-- Các handle/descriptor được kế thừa hoặc mở mới.
-- Biến môi trường và đối số.
-- Quyền truy cập và thông tin phiên.
+- Register state and starting instruction address.
+- Stack and initialized writable data.
+- Heap / dynamic allocation regions as needed.
+- Inherited or newly opened handles/descriptors.
+- Environment variables and command-line arguments.
+- Permissions and session context.
 
-Một lần chạy mới có thể tạo trạng thái khác dù **tệp chương trình không đổi**.
+Two runs of the **exact same unchanged executable** can build completely different runtime states.
 
-### 4.2. Hệ điều hành không phải lúc nào nạp toàn bộ executable vào RAM ngay
+### 4.2. The OS Does Not Always Copy the Entire Executable into RAM Immediately
 
-Hệ thống có bộ nhớ ảo thường có thể **ánh xạ file vào không gian địa chỉ** và nạp trang theo nhu cầu. Mã và dữ liệu được truy cập khi CPU hoặc runtime cần; việc trang nào hiện đang nằm trong RAM vật lý là vấn đề quản lý bộ nhớ.
+Virtual-memory systems typically **map the file into the address space** and fault in pages on demand. Code and data are loaded as the CPU or runtime accesses them; which pages sit in physical RAM is governed by memory management.
 
-Không nên coi “process đã khởi động” là “mọi byte của executable chắc chắn đã được chép vào RAM”.
+Never equate "process started" with "every byte of the executable was eagerly copied into RAM."
 
-### 4.3. Entry point và hàm main
+### 4.3. Entry Point vs. `main` Function
 
-Ở nhiều ngôn ngữ biên dịch, `main` là hàm chính của ứng dụng nhưng **entry point cấp binary** có thể là mã khởi tạo runtime trước khi gọi `main`. Với Python, code script thường do **trình thông dịch** thực thi, chứ OS không trực tiếp nhảy tới dòng `print` trong tệp `.py` như một chỉ dẫn CPU.
+In many compiled languages, `main` is the application's entry function while the **binary-level entry point** executes runtime startup code first before calling `main`. With Python, script code is interpreted by the **Python interpreter**, rather than the CPU jumping straight to `print` in a `.py` file as native machine instructions.
 
-### 4.4. Khởi tạo cũng có thể thất bại
+### 4.4. Startup Can Fail Too
 
-Tạo process có thể thất bại do:
+Process creation can fail because:
 
-- Không tìm được executable hoặc phụ thuộc bắt buộc.
-- Không có quyền chạy/truy cập.
-- Hết tài nguyên hoặc vượt giới hạn số process/thread.
-- Cấu hình môi trường sai.
-- Không thể nạp thư viện hoặc runtime.
+- Executable or required dependencies cannot be found.
+- Missing execute/read permissions.
+- Resource exhaustion or exceeding process/thread limits.
+- Invalid environment configuration.
+- Failing to load shared libraries or runtime components.
 
-Thực hiện một lời gọi `start()` không tự đảm bảo chương trình con đã **khởi động thành công và sẵn sàng nhận yêu cầu**. Cần phân biệt **đã tạo**, **đã bắt đầu thực thi**, **đã khởi tạo ứng dụng** và **đã sẵn sàng phục vụ**.
+A `start()` call returning does not prove the child application **initialized cleanly and is ready for requests**. Distinguish **created**, **started executing**, **app initialized**, and **ready to serve**.
 
-## 5. Vòng đời tiến trình: mô hình năm trạng thái
+## 5. Process Lifecycle: Five-State Model
 
-Mô hình cổ điển dùng năm trạng thái:
+The classic model defines five states:
 
-- **New:** đang được tạo/khởi tạo.
-- **Ready:** sẵn sàng chạy nhưng chưa có CPU.
-- **Running:** đang được CPU thực thi.
-- **Waiting/Blocked:** phải chờ I/O hoặc sự kiện trước khi chạy tiếp.
-- **Terminated/Exit:** đã kết thúc theo ngữ nghĩa thực thi.
+- **New:** being created/initialized.
+- **Ready:** eligible to run, waiting for a CPU.
+- **Running:** currently executing on a CPU.
+- **Waiting/Blocked:** waiting for I/O or an event before proceeding.
+- **Terminated/Exit:** finished execution per execution semantics.
 
 ~~~text
                 +-------+
@@ -291,8 +291,8 @@ Mô hình cổ điển dùng năm trạng thái:
               +-----------+
          +--->|   READY   |<------------------+
          |    +-----+-----+                   |
-         |          | dispatch                | I/O hoặc sự kiện
-         |          v                         | hoàn tất
+         |          | dispatch                | I/O or event
+         |          v                         | completes
          |    +-----------+             +-----+------+
          +----|  RUNNING  |------------>|  WAITING   |
      preempt  +-----+-----+  wait/I/O   +------------+
@@ -306,306 +306,306 @@ Mô hình cổ điển dùng năm trạng thái:
 
 ### 5.1. New → Ready
 
-Sau khi OS và runtime tạo các phần cần thiết, thực thể thực thi có thể được đưa vào **hàng đợi sẵn sàng**. Nó chưa nhất thiết đã chạy, chỉ **đủ điều kiện được chọn**.
+After the OS and runtime initialize required structures, the execution entity enters the **ready queue**. It is not necessarily executing yet, just **eligible to be scheduled**.
 
 ### 5.2. Ready → Running
 
-**Scheduler** chọn một thực thể có thể chạy, rồi **dispatcher** thực hiện những thao tác cần thiết để đưa nó lên CPU. Trên máy nhiều lõi, nhiều thread có thể thực sự chạy cùng lúc.
+The **scheduler** picks a runnable entity, and the **dispatcher** loads its state onto a CPU. On multicore machines, multiple threads can run genuinely simultaneously.
 
 ### 5.3. Running → Ready
 
-Khi bị **preempted** (thu hồi CPU), ví dụ do hết time slice hoặc hệ thống chọn thực thể ưu tiên hơn, luồng trở về trạng thái sẵn sàng. Nó **không phải bị xóa** hay được khởi động lại từ đầu.
+When **preempted**—for example, exhausting its time slice or yielding to a higher-priority entity—the thread returns to Ready. It is **not destroyed** or restarted from the beginning.
 
 ### 5.4. Running → Waiting
 
-Nếu thread cần một dữ liệu chưa sẵn sàng — ví dụ đợi đọc tệp, nhận gói tin, chờ khóa hoặc điều kiện — nó có thể chuyển sang **blocked/waiting**. Trong nhiều mô hình, một thread đang blocked **không chiếm CPU để chạy các chỉ dẫn của chính nó** cho tới khi có sự kiện đánh thức.
+If a thread needs unavailable data—waiting on disk read, incoming packet, lock, or condition—it transitions to **blocked/waiting**. In typical models, a blocked thread **consumes no CPU executing its own instructions** until woken.
 
-Không phải mọi API “chờ” đều khiến OS blocked thread: **busy wait/polling** có thể liên tục thực thi mã kiểm tra, còn cơ chế async có thể nhường một nhiệm vụ mà không chặn thread OS.
+Not every "wait" API causes the OS to block the thread: **busy-waiting/polling** keeps executing check instructions on CPU, whereas async mechanisms yield a task without blocking an OS thread.
 
 ### 5.5. Waiting → Ready
 
-Khi I/O hoặc điều kiện chờ được đáp ứng, thực thể thường quay lại **Ready**, không nhảy thẳng thành Running trong mọi trường hợp. Scheduler vẫn phải cấp CPU.
+When I/O or the awaited event completes, the entity usually moves back to **Ready**, not straight to Running in every case. The scheduler still has to assign CPU time.
 
 ### 5.6. Running → Terminated
 
-Kết thúc có thể do:
+Termination can happen via:
 
-- Trả về từ điểm vào chính theo hợp đồng runtime.
-- Gọi cơ chế thoát.
-- Ngoại lệ/sự cố không được xử lý.
-- Tín hiệu hoặc yêu cầu hủy/terminate.
-- Hành động quản lý của hệ thống.
+- Returning from the entry point per runtime contract.
+- Invoking an exit API.
+- An unhandled exception or crash.
+- A signal or termination/cancel request.
+- System administrative action.
 
-**Terminated** ở mức thực thi không đồng nghĩa mọi metadata của process đã bị xóa ngay lập tức; trên POSIX, trạng thái thoát có thể còn tồn tại để process cha thu hồi.
+**Terminated** at execution level does not mean all process metadata vanishes instantly; on POSIX, exit status can remain until the parent reaps it.
 
-### 5.7. Các sơ đồ khác có thêm trạng thái
+### 5.7. Real Systems Define Additional States
 
-Hệ điều hành thực có thể phân biệt **sleeping interruptible/uninterruptible, stopped, suspended, zombie, idle** và những trạng thái cụ thể khác. Vì vậy năm trạng thái là **mô hình nhập môn**, không phải danh sách API hoặc mã trạng thái chính xác của Windows/Linux.
+Actual operating systems distinguish **interruptible/uninterruptible sleep, stopped, suspended, zombie, idle**, and OS-specific sub-states. Thus the five-state diagram is an **introductory model**, not an exact API state list for Windows or Linux.
 
-## 6. Lập vết vòng đời qua một yêu cầu đọc mạng
+## 6. Tracing a Lifecycle Through a Network Read Request
 
-Giả sử một server xử lý yêu cầu cần lấy dữ liệu từ một dịch vụ khác.
+Suppose a server handles a request requiring data from another service.
 
 ~~~text
-Thời điểm    Hành động của worker thread       Trạng thái khái niệm
+Time         Worker Thread Action               Conceptual State
 ---------    --------------------------------   ----------------------
-t0           Được đưa vào hàng chờ CPU         READY
-t1           CPU bắt đầu chạy handler          RUNNING
-t2           Gửi yêu cầu mạng                   RUNNING / vào kernel
-t3           Chờ phản hồi bằng API blocking    WAITING
-t4           Phản hồi tới, điều kiện sẵn sàng  READY
-t5           Được cấp CPU để parse JSON         RUNNING
-t6           Ghi kết quả, trả về                RUNNING / tiến tới kết thúc task
+t0           Placed in CPU ready queue          READY
+t1           CPU starts handler                 RUNNING
+t2           Sends network request              RUNNING / kernel entry
+t3           Waits via blocking network API     WAITING
+t4           Response arrives, socket ready     READY
+t5           Scheduled on CPU to parse JSON     RUNNING
+t6           Writes response, finishes          RUNNING / task completion
 ~~~
 
-### 6.1. Chờ mạng không tự động là sử dụng 100% CPU
+### 6.1. Network Waiting Does Not Automatically Mean 100% CPU
 
-Với một lời gọi blocking phù hợp, thread có thể được OS cho ngủ, nhường CPU cho công việc khác. **Thời gian trôi qua (wall-clock time)** vẫn tăng, nhưng **thời gian CPU thực chạy chỉ dẫn của thread** có thể nhỏ.
+With proper blocking calls, the thread sleeps and frees the CPU for other work. **Wall-clock time** keeps ticking, while **active CPU time spent running instructions for that thread** may remain tiny.
 
-### 6.2. Thực thể nào chờ?
+### 6.2. Which Entity Waits?
 
-Nếu một worker process có nhiều thread, **một thread blocked** không nhất thiết chặn toàn bộ process. Nếu worker chỉ có **một thread xử lý**, cả năng lực xử lý handler của worker đó có thể đang bị kẹt chờ.
+If a worker process has multiple threads, **one blocked thread** does not necessarily halt the whole process. If a worker has only **one handler thread**, that worker's entire request capacity stalls while waiting.
 
-Nếu dùng async runtime, một coroutine chờ socket có thể **nhường quyền cho event loop** để xử lý nhiệm vụ khác, không cần một OS thread riêng cho mỗi request.
+With an async runtime, a coroutine waiting on a socket **yields to the event loop** so other tasks run without dedicating an OS thread per request.
 
-### 6.3. Chờ xong chưa chắc chạy ngay
+### 6.3. Becoming Ready Does Not Guarantee Immediate Execution
 
-Một packet tới làm socket trở nên sẵn sàng có thể chỉ khiến thread trở lại **Ready**. Nếu CPU đang bận và scheduler chưa chọn nó, có thêm **độ trễ lập lịch**.
+An arriving packet making a socket readable only returns the thread to **Ready**. If CPUs are busy and the scheduler runs other tasks first, **scheduling latency** adds delay.
 
-### 6.4. Kết thúc request không đồng nghĩa process kết thúc
+### 6.4. Finishing a Request Does Not End the Process
 
-Trong một server chạy lâu, **handler của request** kết thúc nhưng **worker process** thường tiếp tục tồn tại để nhận request khác. Cần phân biệt vòng đời **task/request**, vòng đời **thread** và vòng đời **process**.
+In a long-running server, a **request handler** finishes while the **worker process** stays alive to accept more requests. Distinguish **task/request lifecycle**, **thread lifecycle**, and **process lifecycle**.
 
-## 7. Lập lịch CPU: ai được chạy, chạy bao lâu?
+## 7. CPU Scheduling: Who Runs and for How Long?
 
-Với nhiều tác vụ sẵn sàng nhưng số lõi hữu hạn, OS cần chọn thực thể thực thi. **CPU scheduling** ảnh hưởng:
+With many ready tasks and finite cores, the OS must pick what runs. **CPU scheduling** affects:
 
-- **Throughput:** số công việc hoàn thành trên đơn vị thời gian.
-- **Turnaround time:** thời gian từ lúc công việc được nộp tới khi hoàn thành.
-- **Waiting time:** thời gian ở trạng thái sẵn sàng nhưng chưa được cấp CPU, theo cách định nghĩa bài toán.
-- **Response time:** thời gian tới phản hồi đầu tiên hoặc bắt đầu xử lý, theo mô hình đo.
-- **Fairness:** mức độ các công việc được cấp cơ hội.
-- **Deadline/latency:** đáp ứng các giới hạn thời gian cụ thể.
+- **Throughput:** jobs completed per unit time.
+- **Turnaround time:** time from submission to completion.
+- **Waiting time:** time spent ready without CPU, as defined by the model.
+- **Response time:** time until first output or start of processing, per metric definition.
+- **Fairness:** how equitably competing work gets CPU opportunities.
+- **Deadline / latency:** meeting specific timing requirements.
 
 ### 7.1. FCFS — First Come, First Served
 
-Giả sử ba công việc CPU-bound đều đến lúc 0:
+Suppose three CPU-bound jobs arrive together at time 0:
 
-| Công việc | CPU burst giả định |
+| Job | Assumed CPU Burst |
 | --- | ---: |
 | A | 8 |
 | B | 3 |
 | C | 1 |
 
-Nếu chạy FCFS theo thứ tự A, B, C:
+Running FCFS in order A, B, C:
 
 ~~~text
-Thời gian   0           8     11    12
+Time        0           8     11    12
             |---- A ----|-- B --|- C -|
 ~~~
 
-Waiting time:
+Waiting times:
 
 - A: 0.
 - B: 8.
 - C: 11.
 
-Trung bình:
+Average:
 
 \[
 \overline{W}_{FCFS}=\frac{0+8+11}{3}=\frac{19}{3}.
 \]
 
-Một việc dài ở đầu có thể làm những việc ngắn sau **đợi lâu**; đây là một biểu hiện của **convoy effect**.
+One long job upfront delays short jobs behind it; this illustrates the **convoy effect**.
 
 ### 7.2. SJF — Shortest Job First
 
-Nếu **biết trước chính xác** burst và chọn C, B, A:
+If burst lengths are **known accurately upfront** and we run C, B, A:
 
 ~~~text
-Thời gian   0   1     4           12
+Time        0   1     4           12
             |-C-|-- B --|---- A ----|
 ~~~
 
-Waiting time tương ứng là 0, 1, 4; trung bình:
+Waiting times are 0, 1, 4; average:
 
 \[
 \overline{W}_{SJF}=\frac{0+1+4}{3}=\frac{5}{3}.
 \]
 
-Với giả thiết tất cả công việc có mặt ngay từ đầu và burst biết trước, chọn việc ngắn trước tối ưu **thời gian chờ trung bình** trong lớp chính sách phù hợp. Nhưng trong hệ thống thật, burst CPU tương lai thường **không biết chính xác**, và ưu tiên việc ngắn mãi có thể làm việc dài bị đói tài nguyên.
+Assuming all jobs arrive upfront with known bursts, running shortest jobs first minimizes **average waiting time** within that policy class. In real systems, future CPU bursts are rarely **known exactly**, and always favoring short jobs can starve long tasks.
 
 ### 7.3. Round Robin
 
-**Round Robin (RR)** chia thời gian CPU thành **quantum**, sau đó đưa việc chưa xong về hàng đợi để chờ lượt kế. Với quantum \(q=2\) và A=8, B=3, C=1:
+**Round Robin (RR)** divides CPU time into a **quantum**, returning unfinished tasks to the ready queue. With quantum \(q=2\) and A=8, B=3, C=1:
 
 ~~~text
-0-2   A     (còn 6)
-2-4   B     (còn 1)
-4-5   C     (xong)
-5-7   A     (còn 4)
-7-8   B     (xong)
-8-10  A     (còn 2)
-10-12 A     (xong)
+0-2   A     (6 left)
+2-4   B     (1 left)
+4-5   C     (done)
+5-7   A     (4 left)
+7-8   B     (done)
+8-10  A     (2 left)
+10-12 A     (done)
 ~~~
 
-Sơ đồ này bỏ qua overhead đổi ngữ cảnh và giả định công việc cùng sẵn sàng lúc 0. RR có thể cải thiện **khả năng phản hồi** của các tác vụ tương tác vì không để một việc CPU-bound chiếm CPU mãi.
+This timeline ignores context-switch overhead and assumes all three arrive at 0. RR improves **responsiveness** for interactive tasks because no single CPU-bound job hogs the CPU indefinitely.
 
-Quantum quá nhỏ tăng **chi phí chuyển ngữ cảnh**; quantum quá lớn có thể làm RR gần với FCFS. Không có quantum tối ưu cho mọi phần cứng và workload.
+Too small a quantum drives up **context-switch overhead**; too large a quantum degrades RR toward FCFS. No single quantum is optimal for all hardware and workloads.
 
-### 7.4. Priority scheduling
+### 7.4. Priority Scheduling
 
-OS có thể chọn công việc theo **ưu tiên**, kết hợp nhiều hàng đợi và chính sách động. Nếu chỉ ưu tiên việc mức cao mà không bảo đảm cơ hội cho việc mức thấp, tác vụ thấp có thể **starvation**.
+An OS can select jobs by **priority**, combining multiple queues and dynamic adjustments. Strictly favoring high-priority tasks without guaranteeing progress for lower priorities causes **starvation**.
 
-Các kỹ thuật giảm rủi ro có thể gồm **aging**, cấp hạn ngạch hoặc chính sách fair-share theo thiết kế.
+Mitigations include **aging**, quotas, or fair-share scheduling designs.
 
-### 7.5. Mục tiêu chính sách phụ thuộc workload
+### 7.5. Policy Goals Depend on Workload
 
-Một server giao diện cần response time tốt; một hệ thống batch có thể tối ưu throughput; một hệ thống điều khiển thời gian thực cần **deadline có ý nghĩa nghiêm ngặt**.
+An interactive UI server needs good response times; a batch pipeline maximizes throughput; a real-time control loop needs **strict deadlines**.
 
-Do vậy, “bộ lập lịch tốt nhất” chỉ xác định được sau khi nêu:
+Hence, "best scheduler" is only meaningful after specifying:
 
-1. Mô hình đầu vào và thời điểm đến.
-2. Số CPU/lõi.
-3. Có preemption hay không.
-4. Chi phí chuyển ngữ cảnh.
-5. Mục tiêu hiệu năng và công bằng.
+1. Input workload model and arrival pattern.
+2. CPU/core count.
+3. Preemptive vs. non-preemptive rules.
+4. Context-switch overhead.
+5. Latency, throughput, and fairness goals.
 
-## 8. Chuyển ngữ cảnh (context switch) thật sự thay đổi gì?
+## 8. What Does a Context Switch Actually Change?
 
-Khi một lõi ngừng chạy thread T1 và chạy T2, hệ thống phải bảo đảm **T1 có thể tiếp tục đúng** khi được cấp CPU lần sau, và **T2 nhận ngữ cảnh thích hợp**.
+When a core stops executing thread T1 and starts T2, the system must ensure **T1 can resume cleanly** next time it is scheduled, and **T2 receives the right execution state**.
 
 ~~~text
-Trước:
+Before:
  CPU core: T1
- PC = PC1, thanh ghi của T1
+ PC = PC1, T1's registers
 
-Lập lịch/chuyển ngữ cảnh:
- - bảo toàn trạng thái kiến trúc cần thiết của T1
- - chọn T2
- - khôi phục trạng thái cần thiết của T2
+Scheduling / context switch:
+ - save required architectural state of T1
+ - select T2
+ - restore required state of T2
 
-Sau:
+After:
  CPU core: T2
- PC = PC2, thanh ghi của T2
+ PC = PC2, T2's registers
 ~~~
 
-### 8.1. Phải lưu những gì?
+### 8.1. What Must Be Saved?
 
-Tùy ISA và OS, có thể cần lưu/khôi phục:
+Depending on ISA and OS, saving/restoring can include:
 
-- Instruction pointer/program counter.
+- Instruction pointer / program counter.
 - Stack pointer.
-- Các thanh ghi đa dụng.
-- Một số trạng thái đặc biệt, SIMD/FPU.
-- Tham chiếu tới không gian địa chỉ và cấu hình bảo vệ.
+- General-purpose registers.
+- Special flags, SIMD/FPU state.
+- Address space and protection references.
 
-Không nhất thiết OS sao chép **toàn bộ heap** của một process mỗi lần chuyển CPU. Phần lớn dữ liệu tiến trình **vẫn ở nơi lưu trữ được quản lý**, chỉ ngữ cảnh CPU và cấu hình cần thiết được chuyển.
+The OS does **not** copy a process's **entire heap** on every CPU switch. Most process memory **stays where it lives in managed memory**; only CPU context and needed mapping references switch.
 
-### 8.2. Chuyển thread khác process và cùng process
+### 8.2. Cross-Process vs. Same-Process Thread Switching
 
-Hai thread trong cùng process thường dùng cùng **không gian địa chỉ**, nên chuyển giữa chúng có thể tránh một số công việc liên quan đến thay đổi address space. Chuyển giữa hai process có thể cần thay đổi ánh xạ/bảo vệ và ảnh hưởng tới TLB/cache.
+Two threads in the same process share an **address space**, so switching between them can avoid address-space switch work. Switching between processes may update page-table mappings/protections and impact TLBs/caches.
 
-Nhưng **không có một con số cố định** rằng một loại context switch luôn nhanh hơn loại kia trên mọi hệ điều hành và phần cứng. Scheduler, CPU affinity, bộ nhớ đệm và workload đều ảnh hưởng.
+However, **there is no universal constant ratio** guaranteeing one switch type is always faster across all OSes and CPUs. Scheduler rules, CPU affinity, caches, and workloads all matter.
 
-### 8.3. Context switch và chuyển từ user mode sang kernel mode
+### 8.3. Context Switch vs. User-to-Kernel Mode Switch
 
-Một **system call** chuyển quyền điều khiển vào kernel, nhưng **không nhất thiết thay đổi thread đang chạy**. Ngược lại, chuyển giữa hai thread là context switch ngay cả khi sau đó cả hai cùng chạy user code.
+A **system call** switches privilege level into the kernel, yet **does not necessarily switch the running thread**. Conversely, switching between two threads is a context switch even when both threads run user code afterward.
 
-Hai khái niệm liên quan nhưng không đồng nhất:
+Two related yet distinct concepts:
 
 ~~~text
 System call / privilege transition:
     user mode -> kernel mode -> user mode
 
 Context switch:
-    thực thể thực thi T1 -> T2
+    execution entity T1 -> T2
 ~~~
 
-### 8.4. Tại sao quá nhiều thread có thể gây chậm?
+### 8.4. Why Can Too Many Threads Slow Things Down?
 
-Nếu nhiều thread CPU-bound hơn số lõi có thể chạy, chúng phải tranh CPU. Thêm thread có thể tăng:
+If there are more CPU-bound threads than available cores, they compete for CPU. Adding threads can increase:
 
-- Chi phí lập lịch và context switch.
-- Bộ nhớ stack và metadata.
-- Cạnh tranh cache/bộ nhớ.
-- Chi phí khóa và contention.
+- Scheduling and context-switch overhead.
+- Stack memory and kernel metadata.
+- CPU cache and memory contention.
+- Locking and synchronization contention.
 
-Vì vậy **nhiều thread không tự động tăng tốc**; mức song song phù hợp phải dựa vào số lõi, công việc và tài nguyên.
+Therefore **more threads does not automatically mean faster**; ideal concurrency depends on core count, work nature, and resources.
 
-## 9. Đồng thời và song song không giống nhau
+## 9. Concurrency and Parallelism Are Not the Same
 
-**Concurrency (đồng thời)** nghĩa là nhiều công việc có tiến triển xen kẽ hoặc cùng tồn tại trong một khoảng thời gian. **Parallelism (song song)** nghĩa là các thao tác thực sự được thực hiện cùng lúc trên những đơn vị thực thi khác nhau.
+**Concurrency** means multiple tasks overlap or interleave progress over a period of time. **Parallelism** means multiple operations genuinely execute at the exact same instant across distinct execution units.
 
-### 9.1. Một CPU đơn lõi, hai thread
+### 9.1. One Core, Two Threads
 
 ~~~text
-Thời gian --->
+Time --->
 CPU:  [T1][T2][T1][T2][T1][T2]
 ~~~
 
-Trong mô hình này, **không có hai thread chạy lệnh CPU đồng thời** tại một thời điểm; scheduler tạo cảm giác nhiều công việc cùng tiến triển.
+Here, **no two threads run CPU instructions simultaneously** at one instant; the scheduler gives the illusion of concurrent progress.
 
-### 9.2. Hai lõi, hai thread
+### 9.2. Two Cores, Two Threads
 
 ~~~text
-Thời gian --->
+Time --->
 Core 1: [T1][T1][T1][T1]
 Core 2: [T2][T2][T2][T2]
 ~~~
 
-Hai luồng có thể chạy **song song thực sự** nếu điều kiện hệ thống và runtime cho phép.
+Two threads can execute with **true parallelism** if the OS and runtime allow it.
 
-### 9.3. Thời gian chờ I/O có thể được che bằng đồng thời
+### 9.3. Hiding I/O Latency Through Concurrency
 
-Nếu T1 đang blocked khi đọc mạng, scheduler có thể cho T2 chạy. Một server có thể xử lý nhiều yêu cầu đang chờ I/O mà không cần mỗi yêu cầu độc chiếm CPU.
+If T1 blocks on a network read, the scheduler can run T2. A server can handle many concurrent I/O-bound requests without each request occupying a dedicated CPU.
 
-Nhưng khi mọi yêu cầu đều tạo truy vấn CSDL đắt, tăng mức đồng thời quá cao có thể làm CSDL **quá tải và tăng độ trễ**, chứ không tăng throughput mãi.
+Yet if every request runs an expensive DB query, raising concurrency too far **overloads the database and increases latency**, rather than endlessly increasing throughput.
 
-### 9.4. Async không đồng nghĩa song song CPU
+### 9.4. Async Does Not Equal Parallel CPU Execution
 
-Một event loop đơn luồng có thể điều phối hàng nghìn coroutine chờ I/O, nhưng những đoạn Python CPU-bound chạy trong event loop vẫn tranh **một thread thực thi** nếu không offload hoặc dùng một môi trường khác.
+A single-threaded event loop can multiplex thousands of I/O-waiting coroutines, yet CPU-bound Python work inside that loop still contends for **one execution thread** unless offloaded or run on a separate environment.
 
-Async phù hợp để **không lãng phí thread khi chờ**, không phải phép biến một CPU thành nhiều CPU.
+Async avoids **wasting OS threads while waiting**; it does not magically turn one CPU core into many.
 
-## 10. Tạo tiến trình: các mô hình POSIX và Windows
+## 10. Process Creation: POSIX and Windows Models
 
-Việc tạo process có cơ chế khác nhau tùy OS. Hai mô hình thường được nhắc:
+Process creation differs across OSes. Two widely referenced models:
 
 ### 10.1. POSIX: `fork`
 
-Trong môi trường POSIX có `fork()`, một process gọi `fork` để tạo process con. Sau khi gọi thành công:
+In POSIX environments providing `fork()`, a process calls `fork` to spawn a child. Upon success:
 
-- Cả **cha và con** có thể tiếp tục từ điểm thích hợp sau `fork`.
-- Giá trị trả về giúp phân biệt cha với con.
-- Chúng có PID khác nhau và ngữ nghĩa tài nguyên/kế thừa theo POSIX.
-- Con có **không gian địa chỉ logic riêng**; không nên coi mọi phép sửa biến trong con là sửa biến của cha.
+- Both **parent and child** resume from the point right after `fork`.
+- The return value tells parent and child apart.
+- They have distinct PIDs and POSIX resource/inheritance rules.
+- The child has its **own logical address space**; mutating variables in the child does not mutate the parent's variables.
 
-Trên nhiều hệ thống, **copy-on-write (COW)** giúp tránh sao chép ngay mọi trang vật lý. Đây là **tối ưu triển khai phổ biến**, không phải quy tắc phải tưởng tượng “toàn bộ RAM được copy byte-by-byte tức thì”.
+On many systems, **copy-on-write (COW)** avoids eagerly duplicating every physical page. That is a **common implementation optimization**, not a reason to imagine "all RAM is copied byte-by-byte instantly."
 
 ### 10.2. POSIX: `exec`
 
-Họ lời gọi `exec` thường **thay thế ảnh chương trình thực thi trong cùng process** khi thành công, không đơn thuần tạo một PID mới. Vì vậy mô hình kinh điển để chạy một chương trình khác là:
+The `exec` family **replaces the running program image inside the current process** upon success, rather than spawning a new PID. Thus the classic pattern to launch another program is:
 
 ~~~text
-Process cha
+Parent process
    |
-   +-- fork --> Process con
+   +-- fork --> Child process
                    |
-                   +-- exec --> chạy chương trình đích
+                   +-- exec --> runs target program
 ~~~
 
-`exec` thành công **không quay lại** luồng mã cũ như một lời gọi hàm bình thường. Tài nguyên nào còn tồn tại qua `exec` phụ thuộc các quy tắc kế thừa và cờ descriptor/handle.
+A successful `exec` **never returns** to the prior code like a normal function call. Which resources survive `exec` depends on inheritance rules and close-on-exec flags.
 
-### 10.3. Windows: tạo tiến trình theo cơ chế khác
+### 10.3. Windows: A Different Process Creation Model
 
-Trên Windows, các API như `CreateProcess` cung cấp cơ chế **tạo process mới và khởi chạy chương trình**, không có nghĩa Windows phải dùng đúng chuỗi `fork + exec` kiểu POSIX.
+On Windows, APIs such as `CreateProcess` **create a new process and start the target executable** directly, rather than following POSIX's `fork + exec` split.
 
-Các chi tiết như kế thừa handle, tham số và cách quản lý vòng đời phụ thuộc API.
+Handle inheritance, arguments, and lifecycle semantics depend on Windows APIs.
 
-### 10.4. Python: dùng `subprocess` để khởi chạy an toàn
+### 10.4. Python: Using `subprocess` Safely
 
-Python cung cấp `subprocess` để làm việc đa nền tảng ở mức phù hợp:
+Python provides `subprocess` for cross-platform process launching at an appropriate level:
 
 ~~~python
 import subprocess
@@ -623,43 +623,43 @@ assert completed.stdout.strip() == "5"
 assert completed.returncode == 0
 ~~~
 
-Ví dụ gọi **trình thông dịch Python hiện tại** chạy một đoạn mã ngắn, chờ nó kết thúc và lấy stdout; thời hạn `timeout=5` là **giới hạn đợi của API**, không phải một lời hứa chính xác đến từng mili-giây kể cả thời gian hệ điều hành tạo process.
+This invokes the **current Python interpreter** on a short snippet, waits for exit, and captures stdout; `timeout=5` is an **API wait bound**, not a millisecond-exact promise including OS process startup overhead.
 
-### 10.5. Không nối dữ liệu không đáng tin thành lệnh shell
+### 10.5. Never Concatenate Untrusted Strings into Shell Commands
 
-Với đối số là dữ liệu, truyền **danh sách đối số** và dùng API phù hợp thường giúp tránh nhiều lỗi phân tách/escape. Nếu dùng `shell=True`, đặc biệt với dữ liệu người dùng, phải hiểu **ngữ nghĩa shell injection** và quy tắc escaping của môi trường.
+Passing an **argument list** with appropriate APIs avoids many quoting and splitting bugs. If `shell=True` is ever used—especially near user input—you must understand **shell injection semantics** and platform escaping rules.
 
-Không nên lấy chuỗi người dùng ghép vào lệnh shell rồi coi đó là một cách khởi chạy process bình thường, an toàn.
+Never concatenate user strings into a shell command string and treat it as normal, safe process launching.
 
-### 10.6. Khởi chạy không phải khởi tạo thành công
+### 10.6. Starting Is Not Succeeding Initialization
 
-`Popen(...)` trả một đối tượng quản lý process con sau bước khởi chạy theo hợp đồng, nhưng ứng dụng con có thể:
+`Popen(...)` returns a process handle once spawned per contract, yet the child app may:
 
-- Thoát ngay do thiếu cấu hình.
-- Chưa mở socket lắng nghe.
-- Đang tải dữ liệu.
-- Đã bị lỗi trong phần khởi tạo.
+- Exit immediately due to missing configuration.
+- Not have opened its listening socket yet.
+- Still be loading data.
+- Have failed mid-initialization.
 
-Nếu cần biết một service **đã sẵn sàng**, phải có **readiness protocol/health check** hoặc dấu hiệu rõ hơn việc chỉ có PID.
+To know whether a service is **ready**, implement a **readiness protocol / health check** rather than relying solely on having a PID.
 
-## 11. Kết thúc, mã thoát và thu hồi tiến trình con
+## 11. Termination, Exit Status, and Reaping Children
 
-Khi chương trình kết thúc, OS phải quản lý trạng thái thoát và giải phóng tài nguyên theo quy tắc hệ thống.
+When a program exits, the OS manages its exit status and cleans up resources per system rules.
 
-### 11.1. Exit status
+### 11.1. Exit Status
 
-Thông thường một chương trình có thể trả **exit status** để process cha hoặc bộ điều phối biết kết quả.
+Typically a program returns an **exit status** telling its parent or supervisor the outcome.
 
-Một quy ước phổ biến:
+A common convention:
 
-- `0`: thành công.
-- Khác 0: một loại thất bại hoặc mã riêng.
+- `0`: success.
+- Non-zero: failure or application-defined status.
 
-Nhưng **ý nghĩa chi tiết của mã thoát do chương trình/giao thức quy định**, không có bản đồ mọi mã nonzero giống nhau trên mọi OS. Trên POSIX, status của tiến trình có thể còn mã hóa thông tin về **kết thúc do tín hiệu**; API cấp cao thường chuyển nó thành trường/giá trị phù hợp.
+However, **specific exit code meanings belong to each program/protocol**, with no universal table of non-zero codes across OSes. On POSIX, raw wait status also encodes **signal-induced termination**; high-level APIs expose fields or translated codes accordingly.
 
-### 11.2. `wait`, `join` và thời điểm nhận kết quả
+### 11.2. `wait`, `join`, and Collecting Results
 
-Nếu process cha cần chờ tiến trình con kết thúc, nó dùng cơ chế `wait` hoặc tương đương. Trong Python:
+When a parent waits for a child process, it uses `wait` or an equivalent API. In Python:
 
 ~~~python
 import subprocess
@@ -676,19 +676,19 @@ assert "child ready" in stdout
 assert proc.returncode == 0
 ~~~
 
-`communicate` xử lý trao đổi qua pipe và chờ kết thúc phù hợp hơn việc gọi `wait` trực tiếp trong một số trường hợp con đang ghi nhiều dữ liệu vào pipe.
+`communicate` drains pipes while waiting, avoiding pipe-buffer deadlocks common when calling raw `wait` on chatty children.
 
-Nếu có nguy cơ timeout, mã ứng dụng thật phải có chính sách **terminate/kill, cleanup và thu hồi con** theo hợp đồng; không để tiến trình con hoặc pipe bị bỏ quên.
+If timeouts can happen, production code needs clear **terminate/kill, cleanup, and reaping** policies so child processes and pipes never leak.
 
-### 11.3. Zombie process trên hệ POSIX
+### 11.3. Zombie Processes on POSIX
 
-Ở nhiều hệ POSIX, sau khi con **đã kết thúc** nhưng cha chưa lấy trạng thái thoát, OS có thể giữ một mục thông tin tối thiểu của con ở trạng thái thường gọi là **zombie**.
+On many POSIX systems, once a child **terminates** before the parent collects its exit status, the OS keeps a minimal process entry called a **zombie**.
 
 ~~~text
 Child: Running -> Exit
                    |
                    v
-         Status còn chờ cha thu hồi
+         Exit status awaits parent reaping
                    |
               parent wait()
                    |
@@ -696,43 +696,43 @@ Child: Running -> Exit
            Kernel reaps child
 ~~~
 
-Zombie **không còn chạy các lệnh của process con** và không giữ nguyên toàn bộ vùng nhớ hoạt động như trước khi exit; rủi ro là giữ mục trạng thái/định danh và tài nguyên quản lý tương ứng nếu không được thu hồi.
+A zombie **no longer executes child instructions** and does not hold its entire active memory footprint; the risk is leaking status table entries and PID slots if never reaped.
 
-### 11.4. Orphan process khác zombie
+### 11.4. Orphan Processes Differ from Zombies
 
-**Orphan** là một tiến trình **còn sống** mà process cha ban đầu đã kết thúc hoặc không còn quan hệ cha như trước; trên hệ POSIX, nó thường được reparent theo cơ chế OS và có thể tiếp tục chạy.
+An **orphan** is a **still-running** process whose original parent exited or detached; on POSIX, it is typically reparented per OS rules and keeps running.
 
-**Zombie** là tiến trình **đã kết thúc** nhưng trạng thái thoát chưa được thu hồi. Hai thuật ngữ **không đồng nghĩa**.
+A **zombie** is an **already terminated** process whose exit status has not been reaped. The two terms are **not synonyms**.
 
-### 11.5. Đóng cửa sổ và kết thúc tiến trình
+### 11.5. Closing a Window vs. Exiting Processes
 
-Một ứng dụng giao diện có thể tạo **nhiều process**, có service nền hoặc worker chưa kết thúc ngay khi cửa sổ chính đóng. Phải dựa vào **quy tắc vòng đời ứng dụng và quan sát OS**, không suy luận một-một từ giao diện.
+A GUI application can spawn **multiple processes**, including background services or workers that continue running after the main window closes. Rely on **application lifecycle rules and OS observation**, not 1-to-1 window assumptions.
 
-## 12. Vòng đời thread: bắt đầu, chờ, kết thúc
+## 12. Thread Lifecycle: Start, Wait, Exit
 
-Thread cũng có các thời điểm quan trọng:
+Threads also go through key milestones:
 
 ~~~text
-Tạo đối tượng quản lý thread
+Create thread management object
           |
           v
-Yêu cầu bắt đầu thread
+Request thread start
           |
           v
-Chờ được cấp CPU / chạy
+Wait for CPU / execute
           |
-          +----> Chờ khóa / I/O / condition
+          +----> Wait for lock / I/O / condition
           |                |
           |<---------------+
           |
           v
-Hàm mục tiêu return / lỗi không xử lý / cơ chế dừng
+Target function returns / unhandled error / stop signal
           |
           v
-Thread kết thúc, nơi khác có thể join
+Thread terminates; others may join
 ~~~
 
-### 12.1. Ví dụ Python `threading.Thread`
+### 12.1. Python `threading.Thread` Example
 
 ~~~python
 import threading
@@ -761,55 +761,55 @@ for t in threads:
 assert sorted(results) == [4, 9, 16]
 ~~~
 
-Các điểm quan trọng:
+Key observations:
 
-- `Thread(...)` tạo đối tượng quản lý thread; `start()` yêu cầu bắt đầu thực thi.
-- `join()` đợi **thread kết thúc**, không tự khởi động hay dừng nó.
-- Thứ tự hoàn thành ba thread **không được bảo đảm**; vì vậy kiểm tra bằng `sorted(results)` thay vì yêu cầu đúng thứ tự.
-- `Lock` bảo vệ danh sách kết quả theo hợp đồng đồng bộ được chọn.
+- `Thread(...)` creates the thread object; `start()` begins execution.
+- `join()` waits for the **thread to finish**; it neither starts nor kills it.
+- Completion order across three threads is **not guaranteed**, hence `sorted(results)`.
+- `Lock` protects the shared list per the chosen synchronization contract.
 
-### 12.2. `join` không phải “gộp bộ nhớ”
+### 12.2. `join` Is Not "Merging Memory"
 
-`join` chỉ chờ một thread hoàn thành. Vì các thread trong Python cùng process đã có thể chia sẻ object, không cần “merge” hai bản sao địa chỉ riêng như hai process.
+`join` simply waits for thread termination. Because Python threads in the same process already share objects, there is no separate address copy to "merge."
 
-Điều `join` giúp là đảm bảo **điểm sau khi đợi có thể dựa trên việc hàm mục tiêu đã kết thúc**, theo quy tắc đồng bộ của runtime.
+What `join` gives you is a **happens-before guarantee that the target function finished** per runtime synchronization rules.
 
-### 12.3. Thread kết thúc vì exception
+### 12.3. Threads Terminating via Exceptions
 
-Nếu một exception thoát khỏi hàm mục tiêu và không được xử lý, thread có thể kết thúc, nhưng **process chưa chắc kết thúc** và luồng gọi `join` không tự động nhận lại cùng exception như một return value.
+If an unhandled exception escapes a thread's target function, that thread terminates, yet the **process does not necessarily exit** and the caller of `join()` does not automatically receive the exception as a return value.
 
-Với `concurrent.futures.ThreadPoolExecutor`, đối tượng `Future` cung cấp cơ chế nhận **kết quả hoặc exception** thông qua `result()` theo hợp đồng.
+With `concurrent.futures.ThreadPoolExecutor`, a `Future` exposes **the result or raised exception** via `result()` per its contract.
 
-### 12.4. Daemon thread không phải chiến lược dọn dẹp dữ liệu
+### 12.4. Daemon Threads Are Not a Data Cleanup Strategy
 
-Python có thuộc tính daemon cho thread. Trong CPython, chương trình có thể kết thúc khi chỉ còn daemon threads; các thread ấy có thể bị dừng không theo quy trình cleanup của ứng dụng.
+Python supports daemon threads. In CPython, the process can exit once only daemon threads remain, terminating those threads abruptly without running application cleanup.
 
-Do đó, không nên dùng daemon thread cho **ghi dữ liệu quan trọng** rồi giả định nó luôn có cơ hội hoàn thành và đóng mọi tài nguyên. Nếu cần shutdown đáng tin, thiết kế **tín hiệu dừng, join và deadline**.
+Therefore never rely on daemon threads for **critical writes** assuming they will finish cleanly and flush/close everything. For reliable shutdown, design **stop signals, `join`, and deadlines**.
 
-## 13. CPU-bound, I/O-bound và chọn mô hình thực thi
+## 13. CPU-Bound, I/O-Bound, and Choosing an Execution Model
 
-Hai loại công việc:
+Two broad workload categories:
 
-- **CPU-bound:** phần lớn thời gian để tính toán trên CPU, ví dụ nén dữ liệu, phép toán lớn, xử lý ảnh.
-- **I/O-bound:** thường chờ thiết bị/mạng/CSDL, ví dụ tải tài liệu hoặc đọc nhiều API.
+- **CPU-bound:** spends most time computing on the CPU (compression, heavy math, image processing).
+- **I/O-bound:** waits predominantly on storage/network/DBs (fetching files, querying external APIs).
 
-| Mô hình | Có thể phù hợp | Điều cần lưu ý |
+| Model | Suitable For | Tradeoffs / Watchouts |
 | --- | --- | --- |
-| Một thread tuần tự | Script nhỏ, luồng xử lý tuyến tính | Công việc chờ có thể ngăn các tác vụ khác cùng thread tiến triển |
-| Nhiều OS thread | I/O blocking, thư viện cần thread, một số tác vụ native | Bộ nhớ stack, khóa, race, scheduler |
-| Nhiều process | Song song CPU, cách ly lỗi, nhiều runtime | IPC/serialize, tài nguyên và tạo process |
-| Event loop + coroutine | Nhiều I/O có hỗ trợ async | Phải tránh chặn event loop bằng CPU/blocking call |
-| Thread/process pool | Giới hạn số worker và tái sử dụng | Backpressure, shutdown, timeout, quota |
+| Single sequential thread | Small scripts, linear pipelines | Waiting blocks other tasks on that thread |
+| Multiple OS threads | Blocking I/O, thread-oriented libraries, native tasks | Stack RAM, locks, races, scheduler overhead |
+| Multiple processes | CPU parallelism, fault isolation, separate runtimes | IPC/serialization overhead, memory, spawn cost |
+| Event loop + coroutines | High-concurrency async I/O | Must avoid blocking the loop with CPU or sync calls |
+| Thread/process pools | Bounding and reusing workers | Backpressure, shutdown, timeouts, quotas |
 
-### 13.1. CPython và Global Interpreter Lock (GIL)
+### 13.1. CPython and the Global Interpreter Lock (GIL)
 
-Trong nhiều bản build CPython truyền thống, **GIL** giới hạn việc thực thi Python bytecode song song bởi nhiều thread trong cùng interpreter theo cơ chế của phiên bản đó. Nó không có nghĩa **thread không thể đồng thời chờ I/O**, cũng không có nghĩa mọi extension native đều không thể thực thi song song.
+In traditional CPython builds, the **GIL** constrains parallel execution of Python bytecode across multiple threads in one interpreter per version semantics. It does **not** prevent threads from **waiting concurrently on I/O**, nor does it stop native extensions from running in parallel when releasing the GIL.
 
-Một số phiên bản/bản build CPython hỗ trợ **free-threaded execution** với đặc điểm đồng bộ khác. Vì vậy, không nên khẳng định “Python thread **luôn** không thể dùng nhiều lõi” hoặc “GIL **bảo đảm** mọi thao tác trên dữ liệu của tôi an toàn”.
+Some CPython versions/builds support **free-threaded execution** with different synchronization characteristics. Never claim "Python threads can **never** use multiple cores" or "the GIL **automatically makes** all my shared data thread-safe."
 
-Để quyết định CPU parallelism cần xem **runtime/bản build, thư viện native và workload thực tế**.
+Evaluate CPU parallelism against your **actual runtime/build, native libraries, and workload**.
 
-### 13.2. Asyncio không phải một thread trên mỗi coroutine
+### 13.2. `asyncio` Is Not One Thread per Coroutine
 
 ~~~python
 import asyncio
@@ -831,124 +831,124 @@ if __name__ == "__main__":
     assert asyncio.run(main()) == ["done: A", "done: B"]
 ~~~
 
-Đây là ví dụ **đồng thời cooperative** trong một event loop, dùng `sleep` mô phỏng chờ I/O. Nó **không tạo hai process** và không chứng minh hai phép tính Python CPU-bound chạy song song.
+This shows **cooperative concurrency** inside one event loop, using `sleep` to simulate I/O waiting. It creates **zero child processes** and does not make two CPU-bound Python functions run in parallel.
 
-### 13.3. Vì sao `time.sleep` trong async function có thể gây lỗi hiệu năng?
+### 13.3. Why Blocking `time.sleep` Inside Async Functions Hurts Performance
 
-Trong một coroutine đang chạy trên event loop đơn luồng, gọi `time.sleep(...)` kiểu blocking sẽ chặn thread đó, khiến các coroutine khác của loop không tiến triển trong lúc chờ.
+Inside a coroutine running on a single-threaded event loop, calling blocking `time.sleep(...)` stalls that thread so no other coroutine on the loop can advance until sleep finishes.
 
-`await asyncio.sleep(...)` **nhường điều khiển cho event loop** theo cơ chế async. Đối với thư viện I/O không hỗ trợ async, có thể cần offload hoặc dùng phiên bản API async phù hợp.
+`await asyncio.sleep(...)` **yields control back to the event loop**. For blocking I/O libraries without async support, offload to a thread/executor or use an async-native driver.
 
-### 13.4. Process pool có overhead
+### 13.4. Process Pools Have Overhead
 
-Chia một phép cộng rất nhỏ thành 10.000 process/task có thể chậm vì:
+Splitting tiny additions across 10,000 processes/tasks slows execution due to:
 
-- Khởi tạo worker.
-- Serialize/deserialze đối số.
-- Giao tiếp giữa tiến trình.
-- Lập lịch.
-- Đồng bộ kết quả.
+- Worker startup.
+- Argument serialization/deserialization.
+- Inter-process communication.
+- Scheduling.
+- Result synchronization.
 
-**Parallel speedup** chỉ có ích khi lợi ích tính toán lớn hơn overhead và phù hợp giới hạn tài nguyên.
+**Parallel speedup** only pays off when compute gains exceed overhead within resource limits.
 
-## 14. Không gian địa chỉ và tài nguyên: riêng ở đâu, chung ở đâu?
+## 14. Address Spaces and Resources: What Is Private vs. Shared?
 
-Một trong những mục đích quan trọng của process là tạo **ranh giới bảo vệ và quản lý tài nguyên**. Nhiều thread cùng process lại có thể truy cập **cùng không gian địa chỉ**. Tuy nhiên, phạm vi chia sẻ tài nguyên có nhiều trường hợp cần phân biệt.
+A key purpose of processes is creating a **protection and resource-management boundary**. Threads inside one process share an **address space**. Still, sharing boundaries have nuances worth separating.
 
-### 14.1. Dữ liệu trong RAM của hai process
+### 14.1. In-Memory Data of Two Processes
 
-Giả sử có hai tiến trình độc lập cùng chạy:
+Suppose two independent processes run:
 
 ~~~python
 completed = 0
 completed += 1
 ~~~
 
-Mỗi tiến trình có thể có biến `completed` của **chính ngữ cảnh thực thi nó**. Cả hai cùng có kết quả 1 nhưng không có nghĩa một biến của process A là **ô nhớ cùng địa chỉ vật lý, cùng nội dung** với biến của B.
+Each process holds its own `completed` variable in **its own execution context**. Both end up with `1`, yet process A's variable is **not the same physical RAM byte** as process B's.
 
-Nếu muốn hai process cập nhật **cùng một bộ đếm**, cần sử dụng một cơ chế đồng bộ qua **shared memory, IPC, CSDL hoặc một dịch vụ có thẩm quyền**.
+If two processes must update **one shared counter**, they need explicit coordination via **shared memory, IPC, a database, or an authoritative service**.
 
-### 14.2. Code và thư viện có thể được chia sẻ vật lý
+### 14.2. Code and Libraries Can Be Physically Shared
 
-Hệ điều hành có thể ánh xạ các trang mã **chỉ đọc** của cùng executable hoặc thư viện vào nhiều process mà không phải giữ một bản sao vật lý hoàn toàn độc lập cho mỗi process.
+The OS can map **read-only** code pages of the same executable or shared library into multiple processes without duplicating physical RAM per process.
 
-Điều đó **không làm mất cách ly không gian địa chỉ logic**: mỗi process vẫn có ánh xạ và quyền riêng. Chia sẻ vật lý một số trang code không tương đương cho phép process A tùy ý sửa dữ liệu của B.
+This **preserves logical address-space isolation**: each process keeps separate mappings and protections. Physically sharing read-only code pages never lets Process A overwrite Process B's private data.
 
-### 14.3. Stack và heap có nghĩa gì ở cấp thread?
+### 14.3. What Stack and Heap Mean at Thread Level
 
-- **Stack**: thường chứa dữ liệu lời gọi và thông tin điều khiển theo cơ chế runtime.
-- **Heap**: thường là vùng/cơ chế cấp phát object động, có thể truy cập qua tham chiếu trong process.
+- **Stack:** typically holds call frames and control info per runtime conventions.
+- **Heap:** typically dynamic object allocation space accessible via references across the process.
 
-Hai thread thường có **stack riêng** nhưng dùng chung một hoặc nhiều cơ chế cấp phát heap của process. Tuy nhiên, không nên khẳng định **mọi biến local đều có một ô trên stack**: compiler có thể để giá trị trong thanh ghi hoặc tối ưu bỏ.
+Two threads normally have **private stacks** while sharing one or more process heap allocators. Never claim **every local variable lives on the stack**: compilers frequently place values in registers or optimize them out.
 
-### 14.4. File descriptor và handle chia sẻ
+### 14.4. Shared File Descriptors and Handles
 
-Trên POSIX, `fork` có thể khiến cha và con **kế thừa file descriptor** trỏ tới cùng *open file description*; một số trạng thái như **file offset** có thể được chia sẻ trong trường hợp này.
+On POSIX, `fork` lets parent and child **inherit file descriptors** pointing to the same *open file description*; state such as the **file offset** is shared in that case.
 
 ~~~text
-Cha: FD 3 -----+
-               +----> cùng open file description
-Con: FD 3 -----+      (ví dụ offset)
+Parent: FD 3 -----+
+                  +----> same open file description
+Child:  FD 3 -----+      (e.g., shared offset)
 ~~~
 
-Đây không phải quy tắc rằng “mọi con trỏ dữ liệu được chia sẻ sau fork”. Cần phân biệt **fd number**, **open file description**, **nội dung tệp**, **vùng RAM riêng** và quy tắc kế thừa descriptor.
+Do not mistake this for "every data pointer is shared after `fork`." Distinguish **fd numbers**, **open file descriptions**, **file contents**, **private RAM pages**, and descriptor inheritance rules.
 
-Trên Windows, khái niệm **handle** và cơ chế kế thừa/duplicate có hợp đồng riêng. Đừng áp dụng máy móc toàn bộ ngữ nghĩa `fork` của POSIX sang Windows.
+On Windows, **handles** and inheritance/duplication have separate contracts. Do not copy POSIX `fork` assumptions verbatim onto Windows.
 
-### 14.5. Thread có thể chia sẻ trạng thái I/O
+### 14.5. Threads Can Share I/O State
 
-Hai thread dùng chung một object file hoặc socket theo giao diện cho phép. Nếu cùng ghi vào một stream không có cơ chế sắp thứ tự, các phần ghi có thể **xen kẽ** hoặc gây kết quả không mong muốn, tùy API và buffering.
+Two threads can share an open file object or socket per API rules. Writing concurrently to the same stream without ordering can **interleave bytes** or break invariants depending on API buffering.
 
-Một chương trình đa luồng nên quy định rõ:
+A multithreaded design must specify clearly:
 
-1. Ai **sở hữu** tài nguyên.
-2. Ai được **đọc/ghi**.
-3. Thao tác nào cần **khóa hoặc tuần tự hóa**.
-4. Khi nào tài nguyên được **đóng**.
+1. Who **owns** each resource.
+2. Who may **read/write**.
+3. Which operations need **locks or serialization**.
+4. When the resource is **closed**.
 
-### 14.6. Bộ nhớ dùng chung không có nghĩa tính nhất quán tự động
+### 14.6. Shared Memory Does Not Automatically Imply Consistency
 
-Một vùng shared memory cho hai process cùng truy cập dữ liệu nhưng **không tự cung cấp transaction hoặc lock**. Nếu hai process cùng cập nhật một cấu trúc mutable, vẫn cần cơ chế đồng bộ giữa process và memory ordering phù hợp.
+Mapping shared memory lets two processes access the same bytes, yet **provides zero transactions or locks on its own**. Concurrent mutable updates across processes still require cross-process synchronization and proper memory ordering.
 
-## 15. Giao tiếp liên tiến trình (IPC)
+## 15. Inter-Process Communication (IPC)
 
-**Inter-Process Communication (IPC)** cung cấp cách các process truyền thông tin hoặc phối hợp hoạt động mà không giả định chúng cùng dùng một namespace biến.
+**Inter-Process Communication (IPC)** enables processes to exchange information or coordinate without assuming a shared variable namespace.
 
-| Cơ chế | Ý tưởng | Phù hợp | Điều phải xử lý |
+| Mechanism | Idea | Best For | What Must Be Handled |
 | --- | --- | --- | --- |
-| **Pipe** | Luồng byte/kênh truyền giữa đầu đọc và ghi | Kết nối các process, dòng dữ liệu một chiều theo cấu hình | Đóng đầu pipe, EOF, backpressure |
-| **Message queue** | Gửi/nhận các thông điệp | Phân phối công việc hoặc sự kiện | Thứ tự, kích thước, retry, tính bền vững |
-| **Shared memory** | Ánh xạ vùng dữ liệu chung | Dữ liệu lớn, truyền ít sao chép | Lock, cấu trúc, lifetime, đồng bộ |
-| **Socket** | Giao tiếp qua giao thức endpoint | Cùng máy hoặc qua mạng | Kết nối, framing, timeout, bảo mật |
-| **File / database** | Cùng truy cập dữ liệu bền vững | Chia sẻ trạng thái cần lưu | Khóa, transaction, nhất quán |
-| **Signal / event** | Thông báo sự kiện hoặc yêu cầu điều khiển | Dừng, đánh thức, báo sự kiện | Handler, trạng thái mất/trùng tín hiệu |
+| **Pipe** | Byte stream / channel between reader and writer | Connecting processes, unidirectional streams | Closing pipe ends, EOF, backpressure |
+| **Message queue** | Sending/receiving structured messages | Distributing work or events | Ordering, size limits, retries, durability |
+| **Shared memory** | Shared mapped memory region | Large data with minimal copying | Locks, layout, lifetimes, synchronization |
+| **Socket** | Protocol endpoint communication | Same-host or networked IPC | Connections, framing, timeouts, security |
+| **File / database** | Shared persistent storage access | Durable shared state | Locking, transactions, consistency |
+| **Signal / event** | Event notifications or control triggers | Shutdown, wakeups, signaling | Handler safety, lost/coalesced signals |
 
-### 15.1. Pipe không tự mô tả thông điệp nghiệp vụ
+### 15.1. Pipes Do Not Preserve Business Messages
 
-Đối với pipe kiểu **luồng byte**, process nhận chỉ thấy những byte. Nếu bên gửi truyền:
+For a **byte-stream** pipe, the reader receives raw bytes. If the sender writes:
 
 ~~~text
 42|CS-101|complete
 ~~~
 
-thì bên nhận phải biết **encoding, dấu phân cách, kích thước, cách xử lý ký tự đặc biệt và EOF**. Một lần `read` không có bảo đảm trả đúng **một “message logic”** theo mọi giao diện.
+the receiver must understand **encoding, delimiters, message lengths, escaping, and EOF**. A single `read` never guarantees returning **one "logical message"** across interfaces.
 
-### 15.2. IPC khác gọi hàm trong cùng process
+### 15.2. IPC Differs from Calling a Function in the Same Process
 
 ~~~text
-Gọi hàm:
+Function call:
     function(argument_object)
-    thường truyền tham chiếu/giá trị theo runtime
+    typically passes runtime references/values directly
 
 IPC:
-    serialize / copy / share buffer
-    qua kernel, queue, socket hoặc vùng memory mapping
-    rồi bên nhận parse/nhận diện dữ liệu
+    serialize / copy / share buffers
+    via kernel, queue, socket, or shared mapping
+    receiver parses / reconstructs data
 ~~~
 
-Với IPC, **object identity** và con trỏ trong process gửi thường không có ý nghĩa trực tiếp ở process nhận. Một địa chỉ như `0x1000` ở A không định danh cùng object ở B.
+Across IPC, **object identity** and pointers from the sender lose meaning in the receiver. Address `0x1000` in process A does not identify an object in process B.
 
-### 15.3. Ví dụ parent giao tiếp với child qua stdout
+### 15.3. Example: Parent Communicating with Child via `stdout`
 
 ~~~python
 import subprocess
@@ -966,35 +966,35 @@ result = subprocess.run(
 assert result.stdout.strip() == "lesson-ready"
 ~~~
 
-Ở đây stdout là kênh **dữ liệu do child tạo ra và parent đọc**. Nếu child thất bại, `check=True` yêu cầu Python báo `CalledProcessError` khi status không phải 0.
+Here `stdout` serves as a channel carrying **child output back to parent**. With `check=True`, Python raises `CalledProcessError` if the child exits non-zero.
 
 ### 15.4. Backpressure
 
-Một producer có thể phát thông điệp nhanh hơn consumer xử lý. Nếu queue không có giới hạn hoặc chính sách, lượng dữ liệu chờ có thể tăng quá lớn và **hết RAM/đĩa**.
+A producer can emit messages faster than a consumer processes them. Without bounded queues or flow control, queued data grows until **RAM or disk runs out**.
 
-Cần cân nhắc:
+Consider:
 
-- Hàng đợi có giới hạn.
-- Producer đợi khi queue đầy.
-- Từ chối/làm chậm yêu cầu mới.
-- Gộp/loại các thông điệp được phép bỏ theo hợp đồng.
-- Theo dõi **queue length, age và thời gian xử lý**.
+- Bounded queues.
+- Blocking producers when full.
+- Rejecting or throttling new requests.
+- Coalescing or shedding droppable work per contract.
+- Tracking **queue depth, item age, and processing time**.
 
-Backpressure không chỉ là tối ưu; nó là một phần thiết kế **vòng đời và khả năng phục hồi** của worker.
+Backpressure is not merely an optimization; it is core to worker **lifecycle and overload resilience**.
 
-### 15.5. Serialization an toàn
+### 15.5. Safe Serialization
 
-Khi nhận dữ liệu từ process khác hoặc mạng, không nên dùng cơ chế giải tuần tự hóa có thể thực thi mã tùy ý với **payload không đáng tin**.
+When receiving bytes from another process or the network, never feed **untrusted payloads** into deserializers capable of arbitrary code execution.
 
-Ví dụ trong Python, `pickle` không phù hợp để nạp dữ liệu từ nguồn không đáng tin; JSON hoặc định dạng có schema và giới hạn rõ thường thích hợp hơn trong nhiều API. Tuy nhiên, JSON cũng cần **kiểm tra kiểu, kích thước, độ sâu, quyền và nội dung** sau khi parse.
+For example, Python's `pickle` is unsafe for untrusted inputs; JSON or schema-validated formats with explicit limits suit most APIs better. Even with JSON, always validate **types, size, nesting depth, permissions, and semantics** after parsing.
 
-## 16. Đồng bộ thread: race condition, critical section và lock
+## 16. Thread Synchronization: Race Conditions, Critical Sections, and Locks
 
-Vì thread cùng process có thể chia sẻ object, tính đúng của một đoạn mã không chỉ phụ thuộc **những lệnh** được viết mà còn phụ thuộc **lịch xen kẽ thực thi**.
+Because threads share objects in memory, code correctness depends not only on **written instructions** but also on **interleaving execution schedules**.
 
-### 16.1. Lost update
+### 16.1. Lost Update
 
-Giả sử `count = 0`. Hai thread thực hiện logic:
+Suppose `count = 0`. Two threads run:
 
 ~~~text
 read count
@@ -1002,22 +1002,22 @@ compute count + 1
 write count
 ~~~
 
-Lịch thực thi có thể là:
+One possible schedule:
 
 ~~~text
-T1 đọc 0
-T2 đọc 0
-T1 tính 1
-T2 tính 1
-T1 ghi 1
-T2 ghi 1
+T1 reads 0
+T2 reads 0
+T1 computes 1
+T2 computes 1
+T1 writes 1
+T2 writes 1
 ~~~
 
-Kết quả cuối 1 thay vì 2. Đây là **lost update**.
+Final value is `1` instead of `2`. This is a **lost update**.
 
-### 16.2. Critical section
+### 16.2. Critical Section
 
-**Critical section** là vùng thao tác với tài nguyên chung cần thực thi theo một chính sách loại trừ/đồng bộ để bảo toàn bất biến.
+A **critical section** is code manipulating shared resources that requires mutual exclusion / synchronization to preserve invariants.
 
 ~~~python
 import threading
@@ -1042,35 +1042,35 @@ counter.increment()
 assert counter.read() == 1
 ~~~
 
-Trong phạm vi **các thread tuân thủ giao diện này trên cùng instance**, lock bảo vệ phép đọc–sửa–ghi. Không có lock Python cục bộ nào tự bảo vệ một bản ghi CSDL được nhiều process/máy cập nhật.
+For **threads respecting this lock on the same instance**, the lock protects read–modify–write. No local Python lock protects a database row updated across multiple processes or machines.
 
-### 16.3. Race condition không chỉ là lỗi bộ đếm
+### 16.3. Race Conditions Extend Beyond Counters
 
-Ví dụ:
+Example:
 
 ~~~text
-T1: kiểm tra seats > 0
-T2: kiểm tra seats > 0
-T1: tạo đăng ký
-T2: tạo đăng ký
+T1: checks seats > 0
+T2: checks seats > 0
+T1: inserts registration
+T2: inserts registration
 ~~~
 
-Hai request có thể cùng nhìn một chỗ cuối còn trống rồi cùng tạo đăng ký. Nếu dữ liệu có thẩm quyền ở CSDL, phải bảo vệ bằng **transaction, cập nhật có điều kiện, constraint và chính sách isolation** phù hợp; chỉ khóa object RAM ở một worker là chưa đủ.
+Two requests both observe the last available seat and both register. When authoritative state lives in a database, protect invariants with **transactions, conditional updates, constraints, and proper isolation**; locking in one worker's RAM is insufficient.
 
-### 16.4. Mutex, semaphore và condition variable
+### 16.4. Mutexes, Semaphores, and Condition Variables
 
-| Công cụ | Ý tưởng | Ví dụ |
+| Tool | Idea | Example |
 | --- | --- | --- |
-| **Mutex/Lock** | Loại trừ truy cập đồng thời vào vùng quan trọng | Bảo vệ cấu trúc chung |
-| **Semaphore** | Quản lý số lượng quyền/slot vào một khu vực | Giới hạn số request đang dùng tài nguyên |
-| **Condition variable** | Đợi điều kiện dữ liệu được bảo vệ thay đổi | Consumer chờ queue không rỗng |
-| **Event** | Thông báo một trạng thái/tín hiệu giữa các thread | Yêu cầu shutdown |
-| **Barrier** | Đồng bộ nhiều participant tại một pha | Chờ tất cả hoàn tất một bước |
-| **Thread-safe queue** | Trao đổi item với cơ chế đồng bộ tích hợp | Producer–consumer |
+| **Mutex / Lock** | Mutual exclusion on a critical region | Protecting shared in-memory structure |
+| **Semaphore** | Counting permits/slots into a region | Limiting concurrent resource users |
+| **Condition variable** | Waiting for protected state predicate to change | Consumer waiting for non-empty queue |
+| **Event** | Signaling a flag/state change across threads | Shutdown notification |
+| **Barrier** | Synchronizing participants at a phase boundary | Waiting for all workers to finish a step |
+| **Thread-safe queue** | Exchanging items with built-in sync | Producer–consumer pipelines |
 
-Một semaphore đếm cho phép tối đa \(k\) tác vụ cùng qua, **không đồng nghĩa nó bảo đảm các thao tác trên một object là nguyên tử** nếu nhiều tác vụ còn ghi đè trạng thái chung.
+A counting semaphore letting up to \(k\) tasks enter **does not make shared-object mutations atomic** if multiple permitted tasks modify the same state concurrently.
 
-### 16.5. Producer–consumer với queue
+### 16.5. Producer–Consumer with a Queue
 
 ~~~python
 import queue
@@ -1096,67 +1096,67 @@ t.start()
 
 for value in (2, 3, 4):
     jobs.put(value)
-jobs.put(None)             # Sentinel báo consumer kết thúc
+jobs.put(None)             # Sentinel telling consumer to stop
 
-jobs.join()               # Đợi mọi item đã được task_done()
-t.join()                  # Đợi thread thật sự kết thúc
+jobs.join()               # Wait until all items have task_done()
+t.join()                  # Wait for the thread to exit
 
 assert results == [4, 9, 16]
 ~~~
 
-Lưu ý:
+Notes:
 
-- `Queue` cung cấp cơ chế giao tiếp có đồng bộ giữa thread.
-- `maxsize=8` đặt giới hạn backlog trong ví dụ.
-- Sentinel `None` được dùng vì **giá trị công việc hợp lệ chỉ là int**, không phải `None`.
-- `jobs.join()` chờ số item **được đánh dấu xử lý xong** qua `task_done()`, không tự chứng minh kết quả đã lưu bền vững hay xử lý nghiệp vụ thành công.
-- Chỉ có **một consumer** nên việc thêm vào `results` ở đây có thứ tự theo item mà consumer nhận; nếu nhiều consumer, kết quả có thể hoàn thành khác thứ tự và cần đồng bộ thêm tùy hợp đồng.
+- `Queue` provides synchronized thread-safe communication.
+- `maxsize=8` caps backlog in this example.
+- Sentinel `None` works because **valid jobs are integers**, never `None`.
+- `jobs.join()` waits until queued items are marked done via `task_done()`, without proving durable persistence or external success.
+- Because there is **one consumer**, `results` appends in delivery order; with multiple consumers, outputs can reorder and need extra synchronization per contract.
 
-### 16.6. Vì sao không dùng vòng lặp kiểm tra liên tục?
+### 16.6. Why Avoid Busy-Waiting Loops?
 
 ~~~python
-# Ví dụ phản mẫu: busy wait
+# Anti-pattern example: busy wait
 while not ready:
     pass
 ~~~
 
-Đoạn này có thể **tiêu CPU** để kiểm tra cờ. Nếu cờ nằm trong trạng thái chia sẻ qua nhiều luồng, còn phải xét **memory visibility** và quy tắc đồng bộ; không được coi vòng lặp bận này là giải pháp di động, đúng.
+This loop can **burn CPU** polling a flag. Across threads, plain flags also raise **memory visibility** issues; never treat a raw busy-wait loop as portable or correct synchronization.
 
-Hãy dùng **event, condition, queue hoặc primitive đồng bộ** thích hợp.
+Use **events, condition variables, queues, or proper synchronization primitives**.
 
-## 17. Deadlock, livelock, starvation và priority inversion
+## 17. Deadlock, Livelock, Starvation, and Priority Inversion
 
-Các dạng “không tiến triển” khác nhau cần được nhận diện chính xác.
+Different "lack of progress" failures must be distinguished accurately.
 
-### 17.1. Deadlock: các tác vụ chờ nhau theo chu trình
+### 17.1. Deadlock: Circular Waiting
 
-Giả sử hai lock A, B:
+Suppose two locks A and B:
 
 ~~~text
 Thread T1                     Thread T2
 ---------                     ---------
-giữ Lock A                   giữ Lock B
-đợi Lock B                   đợi Lock A
+holds Lock A                  holds Lock B
+waits for Lock B              waits for Lock A
        |                          |
-       +------ không tiến triển --+
+       +------ no progress -------+
 ~~~
 
-Nếu không có cơ chế tự phá hoặc timeout, cả hai có thể **chờ vô thời hạn**.
+Without cycle breaking or timeouts, both **wait indefinitely**.
 
-### 17.2. Bốn điều kiện kinh điển
+### 17.2. Four Classic Conditions
 
-Một mô tả kinh điển về những điều kiện **cần cùng tồn tại** để có deadlock tài nguyên:
+A classic description of four conditions that **must hold simultaneously** for resource deadlock:
 
-1. **Mutual exclusion:** ít nhất một tài nguyên không thể chia sẻ tự do.
-2. **Hold and wait:** tác vụ giữ tài nguyên trong khi đợi tài nguyên khác.
-3. **No preemption:** không thể tùy ý cưỡng đoạt tài nguyên đã cấp.
-4. **Circular wait:** có chu trình chờ giữa các tác vụ.
+1. **Mutual exclusion:** at least one resource cannot be freely shared.
+2. **Hold and wait:** tasks hold resources while waiting for others.
+3. **No preemption:** held resources cannot be forcibly taken away.
+4. **Circular wait:** a cycle of tasks waiting on one another exists.
 
-Làm mất một điều kiện theo thiết kế có thể giúp ngăn deadlock trong phạm vi mô hình. Tuy nhiên, đây là một **khung lý thuyết**, không phải thuật toán tự động phát hiện mọi dạng nghẽn trong hệ thống phân tán.
+Breaking one condition by design helps prevent deadlocks within that model. Still, this is a **theoretical framework**, not an automatic detector for all stalls in distributed systems.
 
-### 17.3. Thứ tự lấy khóa toàn cục
+### 17.3. Global Lock Ordering
 
-Một quy tắc thường hữu ích: **mọi thread lấy các lock theo cùng thứ tự**.
+A widely effective rule: **acquire multiple locks in one consistent global order**.
 
 ~~~python
 import threading
@@ -1168,48 +1168,48 @@ lock_b = threading.Lock()
 def update_both() -> None:
     with lock_a:
         with lock_b:
-            # Thao tác cần cả A và B,
-            # ở đây không thay đổi dữ liệu thực.
+            # Operation needing both A and B;
+            # no real data mutated here.
             pass
 ~~~
 
-Nếu mọi đường code cần cả hai đều lấy `lock_a` trước `lock_b`, chu trình chờ kiểu **T1 giữ A đợi B / T2 giữ B đợi A** sẽ không xuất hiện do đảo thứ tự hai lock ấy.
+If every path needing both locks always acquires `lock_a` before `lock_b`, the cycle **T1 holds A waiting for B / T2 holds B waiting for A** cannot occur from inverted ordering.
 
 ### 17.4. Starvation
 
-Một tác vụ có thể vẫn sẵn sàng nhưng **không được cấp tài nguyên đủ lâu** vì các tác vụ khác luôn được ưu tiên. Ví dụ trong chính sách ưu tiên tuyệt đối, công việc ưu tiên thấp có thể chờ vô hạn.
+A task remains ready yet **never gets scheduled/resources long enough** because higher-priority or favored competitors keep winning—for example, strict priority scheduling starving low-priority jobs indefinitely.
 
-Điều này khác **deadlock**: trong starvation, **các tác vụ khác vẫn tiến triển**.
+This differs from **deadlock**: under starvation, **other tasks keep making progress**.
 
 ### 17.5. Livelock
 
-Hai tác vụ có thể liên tục **thay đổi hành động để né nhau** nhưng vẫn không hoàn thành công việc. Chúng vẫn chạy nhưng **không đạt tiến triển nghiệp vụ**.
+Two tasks continuously **change actions trying to yield to each other** yet still complete no useful work. They keep executing instructions without **business progress**.
 
-Livelock khác deadlock ở chỗ tác vụ **không nhất thiết bị blocked**; chúng có thể bận thực thi.
+Livelock differs from deadlock in that tasks **are not necessarily blocked**; they may be actively spinning on CPU.
 
-### 17.6. Priority inversion
+### 17.6. Priority Inversion
 
-Một tác vụ ưu tiên cao cần tài nguyên do tác vụ ưu tiên thấp đang giữ. Nếu nhiều tác vụ ưu tiên trung bình liên tục chiếm CPU, tác vụ thấp có thể không được chạy để **nhả tài nguyên**, làm tác vụ cao bị chờ lâu.
+A high-priority task needs a resource held by a low-priority task. If medium-priority tasks keep saturating the CPU, the low-priority task never runs to **release the resource**, stalling the high-priority task indefinitely.
 
-Một số hệ thống thời gian thực dùng **priority inheritance** hoặc **priority ceiling** trong các primitive đồng bộ để giảm tình huống này. Không nên nghĩ chỉ đặt ưu tiên cao là đủ bảo đảm deadline.
+Real-time systems may use **priority inheritance** or **priority ceiling** protocols in synchronization primitives to mitigate this. Never assume high priority alone guarantees deadlines.
 
-### 17.7. Timeout không đồng nghĩa không deadlock
+### 17.7. Timeouts Do Not Guarantee Freedom from Deadlock
 
-Timeout có thể cho phép một lời gọi **bỏ cuộc** thay vì đợi mãi, nhưng nếu hệ thống giữ khóa sai, không giải phóng tài nguyên hoặc tiếp tục retry quá nhanh, vấn đề có thể chuyển thành **livelock, starvation hoặc tải lặp**.
+Timeouts let a call **bail out** instead of hanging forever, yet if locks remain broken, resources leak, or retries fire immediately, the system degrades into **livelock, starvation, or retry storms**.
 
-Cần thiết kế:
+Design clearly:
 
-- Quy tắc lấy/trả khóa.
-- Chủ sở hữu tài nguyên.
-- Ranh giới transaction.
-- Timeout và cleanup.
-- Mã lỗi phản ánh trạng thái thực tế.
+- Lock acquisition/release rules.
+- Resource ownership.
+- Transaction boundaries.
+- Timeouts and cleanup.
+- Error codes reflecting actual state.
 
-## 18. Coroutine, task và thread: không nhầm các tầng điều phối
+## 18. Coroutines, Tasks, and Threads: Do Not Confuse Scheduling Layers
 
-Từ “task” có nhiều nghĩa theo hệ điều hành/framework. Trong Python `asyncio`, **Task** là đối tượng lập lịch cho một **coroutine** trên event loop; nó **không nhất thiết là OS thread hay process**.
+The word "task" carries different meanings across OSes and frameworks. In Python `asyncio`, a **Task** schedules a **coroutine** on an event loop; it is **not an OS thread or process**.
 
-### 18.1. Coroutine nhường quyền hợp tác
+### 18.1. Coroutines Yield Cooperatively
 
 ~~~python
 import asyncio
@@ -1234,9 +1234,9 @@ if __name__ == "__main__":
     ]
 ~~~
 
-Ở đây ba task có thể **tiến triển xen kẽ trên một event loop**. Một `await` phù hợp cho runtime cơ hội điều phối task khác.
+Here three tasks **interleave progress on one event loop**. A suitable `await` gives the runtime a chance to switch to another task.
 
-### 18.2. Một coroutine CPU-bound có thể chặn event loop
+### 18.2. A CPU-Bound Coroutine Stalls the Event Loop
 
 ~~~python
 async def bad_cpu_work() -> int:
@@ -1246,107 +1246,107 @@ async def bad_cpu_work() -> int:
     return total
 ~~~
 
-Không có `await` trong vòng lặp. Khi coroutine này chạy trên một event loop đơn luồng, nó chiếm quyền thực thi thread loop cho tới khi hoàn thành hoặc bị ngắt theo cơ chế runtime. Các task khác không thể tiến triển như mong muốn trong thời gian đó.
+There is no `await` inside the loop. Running on a single-threaded event loop, this coroutine monopolizes the loop thread until completion or runtime interruption, starving other tasks.
 
-Đổi chữ `def` thành `async def` **không làm tính toán CPU tự song song**.
+Replacing `def` with `async def` **never automatically parallelizes CPU work**.
 
-### 18.3. Cancellation là yêu cầu, không phải bảo đảm kết thúc tức thời
+### 18.3. Cancellation Is a Request, Not Instant Termination
 
-Một task async có thể được yêu cầu hủy. Runtime thường đưa tín hiệu hủy qua cơ chế exception/cancellation khi task tới điểm phù hợp. Nếu task không hợp tác hoặc có tác dụng phụ đang diễn ra ở dịch vụ ngoài, **yêu cầu hủy** không đồng nghĩa mọi hoạt động đã được đảo ngược.
+An async task can be requested to cancel. The runtime injects cancellation at suspension points. If the task ignores cancellation or already triggered work on an external service, a **cancel request** does not automatically undo remote side effects.
 
-### 18.4. So sánh bốn khái niệm
+### 18.4. Comparing Four Concepts
 
-| Khái niệm | Ai điều phối? | Bộ nhớ | Cách dừng/chờ |
+| Concept | Scheduled By | Memory | How Stopped / Awaited |
 | --- | --- | --- | --- |
-| Process | OS và runtime | Thường address space riêng | exit, wait, terminate theo OS |
-| OS thread | OS scheduler và runtime | Thường chung address space của process | return, join, cơ chế tín hiệu |
-| Async task/coroutine | Event loop/runtime | Trong process, theo ngữ nghĩa runtime | await, cancellation |
-| Job trong queue | Hệ thống điều phối công việc | Dữ liệu payload/trạng thái lưu tùy hệ thống | ack, retry, fail, cancel theo hợp đồng |
+| Process | OS and runtime | Typically private address space | `exit`, `wait`, `terminate` per OS |
+| OS thread | OS scheduler and runtime | Typically shared process address space | `return`, `join`, signal/event mechanisms |
+| Async task / coroutine | Event loop / runtime | Inside process per runtime semantics | `await`, cancellation |
+| Queue job | Work queue / orchestrator | Payload/state persisted per system | `ack`, retry, fail, cancel per contract |
 
-Một **job** có thể lần lượt được xử lý bởi nhiều process qua retry. Một **task async** có thể sống ngắn trong một process. Chúng không phải các tên thay thế cho cùng thực thể.
+One **job** may run sequentially across multiple processes on retries. One **async task** lives briefly inside one process. They are not interchangeable labels for the same entity.
 
-## 19. Server dài hạn: startup, readiness, running và shutdown
+## 19. Long-Running Servers: Startup, Readiness, Running, and Shutdown
 
-Một web server không chỉ “được tạo rồi chạy mãi”. Nó có **vòng đời vận hành** thường phức tạp hơn mô hình process năm trạng thái.
+A web server does not simply "get created and run forever." Its **operational lifecycle** is richer than the five-state OS process diagram.
 
 ~~~text
 STARTING
     |
-    | nạp cấu hình, thiết lập tài nguyên
+    | load config, initialize resources
     v
 INITIALIZING
     |
-    | kết nối phụ thuộc cần thiết / chuẩn bị
+    | connect dependencies / warm up
     v
 READY
     |
-    | nhận và xử lý yêu cầu
+    | accept and handle requests
     v
 SERVING
     |
-    | nhận yêu cầu dừng / thay phiên bản
+    | receive shutdown / deploy signal
     v
 DRAINING
     |
-    | ngừng nhận việc mới, chờ việc cũ
+    | stop accepting new work, wait for in-flight work
     v
 STOPPING
     |
-    | đóng tài nguyên, trả exit status
+    | close resources, return exit status
     v
 STOPPED
 ~~~
 
-Đây là các **trạng thái logic của ứng dụng**, không phải những trạng thái process kernel có tên giống hệt. Trong OS, thread của server có thể **Running, Ready hoặc Waiting** ở bất kỳ pha ứng dụng nào.
+These are **application logical states**, not identical kernel process state names. At the OS level, server threads cycle through **Running, Ready, or Waiting** during any of those phases.
 
-### 19.1. Readiness khác liveness
+### 19.1. Readiness Differs from Liveness
 
-- **Liveness**: tiến trình/dịch vụ còn hoạt động đến mức nào theo tiêu chí giám sát?
-- **Readiness**: dịch vụ **có nên nhận yêu cầu mới** ở thời điểm này không?
+- **Liveness**: is the process/service alive according to health criteria?
+- **Readiness**: should the service **accept new traffic** right now?
 
-Ví dụ, một process còn sống nhưng chưa hoàn thành nạp dữ liệu có thể **live nhưng chưa ready**. Một service đang **draining** có thể còn sống để hoàn tất request cũ nhưng không muốn nhận request mới.
+For instance, a live process still loading caches may be **live yet not ready**. A service **draining** may stay alive to finish active requests while rejecting new ones.
 
-### 19.2. Không báo ready quá sớm
+### 19.2. Never Report Ready Too Early
 
-Nếu service mở port trước khi tải cấu hình thiết yếu hoặc chạy migration bắt buộc, hệ thống điều phối có thể gửi request và nhận hàng loạt lỗi. Readiness nên dựa trên **điều kiện đủ để phục vụ theo hợp đồng**, không chỉ “PID tồn tại”.
+If a service opens traffic before loading mandatory config or running required migrations, orchestrators send requests into immediate failures. Readiness must verify **true serving prerequisites per contract**, not merely "PID exists."
 
 ### 19.3. Draining
 
-Trong **graceful shutdown**, một service thường:
+During **graceful shutdown**, a service typically:
 
-1. Ngừng nhận công việc mới hoặc báo **not ready**.
-2. Tiếp tục xử lý những việc đã nhận, tới deadline.
-3. Thực hiện bước lưu/trả kết quả cần thiết.
-4. Đóng kết nối/worker/tài nguyên.
-5. Kết thúc tiến trình.
+1. Stops accepting new work or marks itself **not ready**.
+2. Finishes in-flight work up to a deadline.
+3. Flushes/commits required outputs.
+4. Closes connections, workers, and resources.
+5. Exits the process.
 
-Không phải mọi request đều có thể được hoàn tất trước deadline. Hệ thống phải có chính sách cho **việc chưa hoàn tất** để client/queue có thể nhận biết hoặc thử lại an toàn.
+Not every request can finish before the shutdown deadline. Systems need a clean policy for **unfinished work** so clients or queues detect or retry safely.
 
-### 19.4. Worker pool và số lượng công việc
+### 19.4. Worker Pools and In-Flight Capacity
 
-Giả sử server có 8 worker thread, mỗi thread blocking chờ một yêu cầu mạng 2 giây. Chỉ riêng thread không quyết định throughput tối đa: còn độ trễ, CPU, giới hạn kết nối, database, queue và tài nguyên ngoài.
+Suppose a server runs 8 worker threads, each blocking 2 seconds on a network dependency. Thread count alone does not fix throughput: latency, CPU, connection caps, databases, queues, and external limits all interact.
 
-Nếu nhận việc quá nhanh mà không giới hạn, queue có thể dài ra dù process còn sống. Thiết kế vận hành phải xét **capacity, backpressure, timeout và số lượng việc đang chạy**.
+Accepting traffic faster than capacity grows queues indefinitely while the process still looks "alive." Operational design must balance **capacity, backpressure, timeouts, and active concurrency**.
 
-## 20. Yêu cầu dừng, graceful termination và forceful termination
+## 20. Stop Requests, Graceful Termination, and Forceful Termination
 
-Khi muốn dừng một chương trình, cần phân biệt:
+When stopping a program, distinguish:
 
-- **Yêu cầu dừng:** gửi tín hiệu hoặc đặt cờ để ứng dụng tự kết thúc.
-- **Kết thúc có kiểm soát:** ứng dụng có thời gian dọn dẹp.
-- **Cưỡng bức kết thúc:** OS hoặc quản trị viên ngừng process mà ứng dụng có thể không kịp cleanup.
+- **Stop request:** sending a signal or flag asking the app to shut itself down.
+- **Graceful termination:** giving the app time to drain and clean up.
+- **Forceful termination:** OS or operator kills the process before cleanup finishes.
 
-### 20.1. POSIX signals và giới hạn áp dụng
+### 20.1. POSIX Signals and Applicability Limits
 
-Trên nhiều hệ POSIX:
+On many POSIX systems:
 
-- `SIGTERM` thường được dùng để **yêu cầu chấm dứt** và ứng dụng có thể thiết lập handler phù hợp.
-- `SIGKILL` thường dẫn tới **kết thúc cưỡng bức không thể bắt/ignore** theo ngữ nghĩa POSIX.
-- `SIGINT` thường gắn với ngắt tương tác, ví dụ Ctrl+C trong terminal.
+- `SIGTERM` commonly **requests termination**, allowing handlers to run cleanup.
+- `SIGKILL` causes **unconditional termination that cannot be caught or ignored** per POSIX semantics.
+- `SIGINT` typically reflects interactive interrupt, e.g., Ctrl+C in a terminal.
 
-Từng process có thể có hành vi mặc định/handler phù hợp, quyền gửi signal cũng bị kiểm soát. **Không áp dụng nguyên xi quy tắc signal POSIX cho Windows.**
+Default actions, custom handlers, and signal permissions vary by process and privilege. **Never apply POSIX signal rules verbatim to Windows.**
 
-### 20.2. Không trông chờ `finally` chạy sau mọi kiểu dừng
+### 20.2. Do Not Rely on `finally` After Forceful Termination
 
 ~~~python
 resource = acquire_resource()
@@ -1356,11 +1356,11 @@ finally:
     resource.close()
 ~~~
 
-Đây là mẫu ý tưởng; hai hàm cần được định nghĩa trong chương trình thật. `finally` chạy khi chương trình **rời khối theo cơ chế ngôn ngữ thông thường**, nhưng không phải bảo đảm trong mọi trường hợp như **cưỡng bức giết process, mất điện hoặc crash nghiêm trọng**.
+This conceptual pattern assumes those functions are defined in real code. `finally` runs when execution **leaves the block normally under language control flow**, not upon **force kills, power loss, or hard native crashes**.
 
-Với tài nguyên bền vững, cần để **OS/CSDL/worker supervisor** có cách xử lý an toàn ngay cả khi không nhận được callback cleanup.
+For durable state, **the OS, database, and supervisor** must recover safely even when cleanup callbacks never run.
 
-### 20.3. Ví dụ stop event cho một thread
+### 20.3. Stop Event Example for a Thread
 
 ~~~python
 import threading
@@ -1368,10 +1368,10 @@ import threading
 
 def worker(stop_event: threading.Event) -> None:
     while not stop_event.is_set():
-        # Đợi tối đa 0.05 giây hoặc tới khi được báo dừng.
+        # Wait at most 0.05s or until signaled to stop.
         if stop_event.wait(0.05):
             break
-        # Nơi thực hiện một đơn vị công việc nhỏ.
+        # Perform one small unit of work here.
 
 
 stop = threading.Event()
@@ -1383,35 +1383,35 @@ t.join(timeout=2)
 assert not t.is_alive()
 ~~~
 
-Đây là ví dụ **cooperative cancellation**: thread thường xuyên kiểm tra tín hiệu và tự quay về. Một thread bị kẹt trong lời gọi I/O blocking không có deadline có thể không phản hồi nhanh với `Event`.
+This illustrates **cooperative cancellation**: the thread polls the signal and returns cleanly. A thread stuck in an unbounded blocking I/O call without a timeout will not respond promptly to an `Event`.
 
-### 20.4. `join(timeout)` không tự giết thread
+### 20.4. `join(timeout)` Does Not Kill the Thread
 
-Một thread vẫn có thể sống sau khi `join(timeout)` trả về. Muốn biết đã dừng, cần kiểm tra **`is_alive()`** và có chính sách tiếp theo. Không nên viết mã giả định “đợi 2 giây” nghĩa là thread đã chắc chắn thoát.
+A thread can remain alive after `join(timeout)` returns. Always check **`is_alive()`** and handle timeouts explicitly rather than assuming "waited 2 seconds" means "thread definitely stopped."
 
-### 20.5. Kết thúc process con có timeout
+### 20.5. Terminating Child Processes with Deadlines
 
-Đối với một child do ứng dụng tạo bằng `subprocess.Popen`, cơ chế `terminate`/`kill` có tác động khác nhau theo nền tảng. Ứng dụng phải:
+For children launched via `subprocess.Popen`, `terminate`/`kill` semantics depend on platform. Applications should:
 
-1. Đặt **deadline** rõ ràng.
-2. Gửi yêu cầu dừng phù hợp.
-3. Đợi tới hạn.
-4. Nếu chính sách cho phép, áp dụng biện pháp cưỡng bức.
-5. **Thu hồi process con** và đóng các stream/pipe.
+1. Define a clear **deadline**.
+2. Send a graceful stop request.
+3. Wait up to the deadline.
+4. Escalate to forceful termination if permitted.
+5. **Reap the child process** and close pipes/streams.
 
-Một lần hủy cục bộ cũng không tự hoàn tác **yêu cầu CSDL/mạng** mà child đã gửi.
+Local termination never automatically rolls back **database or network requests** already dispatched by the child.
 
-## 21. Cha–con, giám sát và vòng đời nhóm tiến trình
+## 21. Parent–Child, Supervision, and Process Group Lifecycles
 
-Trong hệ thống có nhiều child process, process cha hoặc supervisor cần theo dõi:
+In multi-process systems, a parent or supervisor must track:
 
-- Child nào còn sống?
-- Child nào thoát thành công/thất bại?
-- Có nên khởi động lại không?
-- Những task nào cần retry?
-- Khi shutdown, dừng **từng child**, **nhóm process** hay toàn bộ service?
+- Which children remain alive?
+- Which exited cleanly vs. failed?
+- Should failed workers restart?
+- Which in-flight tasks need retries?
+- On shutdown, should **individual children**, **process groups**, or the whole service stop?
 
-### 21.1. Cây tiến trình
+### 21.1. Process Tree
 
 ~~~text
 Service manager
@@ -1425,202 +1425,202 @@ Service manager
                +-- Worker P3
 ~~~
 
-Đây là quan hệ tổ chức phổ biến, không phải mọi hệ điều hành đều có API/chính sách quản lý nhóm giống nhau.
+This tree is a common organizational structure, though group-management APIs and policies vary across OSes.
 
-### 21.2. Parent chết trước child
+### 21.2. Parent Exiting Before Child
 
-Trên POSIX, khi một process cha kết thúc, child còn sống có thể **được nhận làm con** bởi process quản lý thích hợp theo cơ chế OS. Chúng không nhất thiết tự chết ngay cùng cha.
+On POSIX, when a parent exits, surviving children can be **reparented** to an appropriate supervisor process per OS rules. Children do not automatically die with the parent.
 
-Vì vậy, “đã hủy parent” **không tự bảo đảm mọi descendant đã bị dừng**. Với nhiều tiến trình con, cần cơ chế process group/job object/supervisor phù hợp và giới hạn quyền an toàn.
+Hence "killing the parent" **does not guarantee all descendants stopped**. Multi-process trees need process groups, job objects, or supervisors plus safe resource limits.
 
-### 21.3. Supervisor và restart policy
+### 21.3. Supervisors and Restart Policies
 
-Một supervisor có thể theo dõi worker và khởi động lại khi crash. Nhưng **restart vô hạn, không backoff** có thể tạo vòng lặp lỗi liên tục gây tải và che nguyên nhân.
+Supervisors watch workers and restart crashes. Yet **unbounded restarts with no backoff** create crash loops that waste resources and mask root causes.
 
-Chính sách khởi động lại nên xét:
+Restart policies should consider:
 
-- Lỗi tạm thời hay cấu hình sai vĩnh viễn?
-- Số lần thử và backoff.
-- Deadline và giám sát tiến triển.
-- Task đang chạy đã commit hay chưa?
-- Việc xử lý lại có idempotent không?
+- Transient failure vs. permanent misconfiguration?
+- Retry budgets and exponential backoff.
+- Startup deadlines and health progress checks.
+- Did in-progress tasks already commit?
+- Is reprocessing idempotent?
 
-### 21.4. Container không thay thế vòng đời process
+### 21.4. Containers Do Not Replace Process Lifecycles
 
-Container thường cung cấp **ranh giới đóng gói/cách ly** theo cơ chế OS, không biến tất cả process bên trong thành một process duy nhất. Một container có thể chạy nhiều process/luồng, dù thực hành vận hành thường khuyến khích quản lý **PID 1 và tín hiệu dừng** rõ ràng.
+Containers provide **packaging and isolation boundaries** via OS mechanisms, without collapsing all processes inside into one magical single process. A container can run multiple processes/threads, though operational best practices require clear **PID 1 signal forwarding and child reaping**.
 
-Nếu PID 1 của container không chuyển tiếp tín hiệu hoặc không thu hồi child theo cách cần thiết, shutdown có thể bị kẹt hoặc để lại trạng thái không mong muốn.
+If PID 1 inside a container ignores signals or fails to reap zombies, shutdowns hang or leak state.
 
-### 21.5. Dừng ứng dụng không đồng nghĩa xóa dữ liệu
+### 21.5. Stopping an App Does Not Erase Persistent Data
 
-Khi tất cả process server dừng, dữ liệu **đã commit trong CSDL** thường được kỳ vọng còn tồn tại. Ngược lại, những dữ liệu chỉ có trong **RAM hoặc queue nội bộ chưa bền vững** có thể mất.
+When all server processes exit, data **committed to a database** is expected to remain intact. In contrast, state kept only in **RAM or non-durable in-memory queues** is lost.
 
-Phân biệt vòng đời process với **lifetime và durability của dữ liệu** là điều tối quan trọng.
+Distinguishing process lifetime from **data lifetime and durability** is fundamental.
 
-## 22. Bảo vệ và quyền thực thi
+## 22. Protection and Execution Privileges
 
-Process được OS dùng như một ranh giới quan trọng của **cách ly, quyền và giới hạn tài nguyên**.
+OSes use processes as a primary boundary for **isolation, permissions, and resource limits**.
 
-### 22.1. Không gian địa chỉ ảo
+### 22.1. Virtual Address Spaces
 
-Trong nhiều OS hiện đại, tiến trình có **không gian địa chỉ ảo riêng**:
+In modern OSes, processes have **separate virtual address spaces**:
 
 ~~~text
 Process A: VA 0x1000 --> Physical page X
 Process B: VA 0x1000 --> Physical page Y
 ~~~
 
-Hai process có thể sử dụng **cùng giá trị địa chỉ ảo** mà không truy cập cùng trang vật lý. Nếu tạo shared memory theo cơ chế OS, có thể cho phép chúng chia sẻ những trang đã được ánh xạ, kèm quyền thích hợp.
+Two processes can hold the **exact same virtual address** while pointing to distinct physical frames. Explicit shared memory via OS mechanisms maps shared pages under explicit permissions.
 
-### 22.2. Quyền bộ nhớ
+### 22.2. Memory Permissions
 
-Trang/vùng có thể có quyền đọc, ghi và thực thi. Truy cập không hợp lệ có thể dẫn tới ngoại lệ phần cứng hoặc cơ chế xử lý của OS.
+Pages/regions carry read, write, and execute permissions. Invalid accesses trigger hardware exceptions handled by the OS.
 
-Điều này làm cho việc một process ghi sai vào vùng của process khác **khó xảy ra chỉ bằng một con trỏ thông thường**, khác với hai thread trong cùng process thường không có ranh giới bảo vệ bộ nhớ riêng.
+This makes it **unlikely for one process to overwrite another process's private memory via a plain pointer**, unlike threads inside one process sharing one address space without inter-thread hardware walls.
 
-Tuy nhiên, process isolation không bảo vệ trước mọi rủi ro: chia sẻ file, socket, database, quyền hệ thống sai hoặc lỗ hổng kernel vẫn có thể ảnh hưởng nhiều process.
+Still, process isolation never stops all failures: shared files, sockets, databases, misconfigured privileges, or kernel bugs can affect multiple processes.
 
-### 22.3. Privilege và sandbox
+### 22.3. Privileges and Sandboxes
 
-Một tiến trình được chạy với một **danh tính và quyền** nào đó. Nguyên tắc **least privilege** yêu cầu cấp đủ quyền để thực hiện công việc, tránh cấp khả năng đọc/ghi quá rộng.
+Each process runs with an **identity and set of permissions**. The **least privilege** principle grants only minimal required rights and avoids broad read/write authority.
 
-Tạo thêm một process không tự biến mã không đáng tin thành an toàn. Cần kiểm soát quyền hệ thống tệp, network, tài nguyên, syscall, IPC và dữ liệu đi vào/ra tùy môi trường.
+Merely spawning a separate process does not make untrusted code safe. Restrict filesystem access, networking, resource quotas, syscalls, IPC, and input validation per environment.
 
-### 22.4. Giới hạn tài nguyên
+### 22.4. Resource Limits
 
-OS, container hoặc service manager có thể giới hạn:
+The OS, container runtime, or service manager can cap:
 
 - CPU.
-- Bộ nhớ.
-- Số file descriptor/handle.
-- Số process/thread.
-- I/O hoặc tốc độ.
-- Thời gian CPU hoặc thời hạn tác vụ theo cơ chế quản lý.
+- Memory.
+- Open file descriptors/handles.
+- Process/thread counts.
+- I/O throughput or rates.
+- CPU time or task execution limits.
 
-Một process có thể bị dừng do **vượt giới hạn tài nguyên** mà không kịp chạy mã xử lý lỗi cao cấp của ứng dụng. Vì vậy hệ thống cần **theo dõi và có kế hoạch phục hồi** ngoài việc bắt exception.
+A process can be killed for **exceeding resource limits** without ever executing high-level application error handlers. Systems therefore need **monitoring and external recovery**, not just `try/except`.
 
-## 23. Độ trễ, hàng đợi và sức chứa của worker
+## 23. Latency, Queues, and Worker Capacity
 
-Tổ chức process/thread ảnh hưởng đến **throughput và latency**, nhưng cần mô hình đúng.
+Process/thread layout shapes **throughput and latency**, requiring sound analytical models.
 
-### 23.1. Thời gian CPU và thời gian chờ
+### 23.1. CPU Time vs. Wait Time
 
-Một request có thể gồm:
+A single request might break down as:
 
 ~~~text
 Parse input                  2 ms CPU
-Query DB                    80 ms chờ/I/O
+Query DB                    80 ms wait/I/O
 Validate result              3 ms CPU
-Write response               5 ms chờ/I/O
+Write response               5 ms wait/I/O
 ~~~
 
-Các số chỉ là **ví dụ giả định**, không phải benchmark của dịch vụ cụ thể.
+Numbers are **hypothetical illustrations**, not benchmarks of a real service.
 
-Tổng thời gian quan sát đơn giản xấp xỉ 90 ms, trong khi CPU tính toán ứng dụng trực tiếp chỉ ~5 ms (chưa tính những CPU khác và overhead). Dùng nhiều thread/coroutine có thể giúp che thời gian chờ, nhưng CSDL vẫn có thể là nút nghẽn.
+Simple observed latency totals ~90 ms while direct application CPU compute is only ~5 ms (excluding other CPUs and overhead). Adding threads or coroutines hides wait time, yet the DB itself may remain the bottleneck.
 
 ### 23.2. Little's Law
 
-Trong một hệ ổn định với cách đo phù hợp, một quan hệ hữu ích là:
+In a stable system under consistent measurement boundaries:
 
 \[
 L=\lambda W,
 \]
 
-với:
+where:
 
-- \(L\): số công việc trung bình đang ở trong hệ.
-- \(\lambda\): throughput trung bình (công việc/giây).
-- \(W\): thời gian một công việc ở trong hệ, bao gồm chờ theo phạm vi đo.
+- \(L\): average number of concurrent jobs in the system.
+- \(\lambda\): average throughput (jobs/second).
+- \(W\): average time a job spends in the system, including wait time in that scope.
 
-Ví dụ giả định: 100 yêu cầu/giây và thời gian ở hệ trung bình 0,2 giây, ta kỳ vọng:
+Hypothetical example: at 100 requests/second with 0.2 s average time in system:
 
 \[
 L=100\cdot0.2=20.
 \]
 
-Điều này **không khẳng định phải dùng đúng 20 OS thread**: request có thể được điều phối bởi async, nhiều process hoặc chia giai đoạn; số đang trong hệ khác số đang chiếm CPU.
+This **does not dictate running exactly 20 OS threads**: requests may be multiplexed via async, multiple processes, or staged queues; in-system count differs from actively executing CPU count.
 
-### 23.3. Vì sao tải quá cao làm thời gian chờ tăng?
+### 23.3. Why Overload Inflates Wait Times
 
-Khi tốc độ yêu cầu đến gần hoặc vượt khả năng phục vụ bền vững, **hàng đợi tăng**. Nếu không giới hạn backlog, thời gian chờ có thể phình to dù CPU/process vẫn còn chạy.
+As arrival rate approaches or exceeds sustainable service rate, **queues grow**. Without bounded backlogs, queue delays explode even while CPUs and processes stay busy.
 
-Thêm worker đôi khi cải thiện throughput; nhưng nếu tất cả cùng tranh **một bảng CSDL bị khóa hoặc một API rate-limited**, thêm worker có thể làm cạnh tranh trầm trọng hơn.
+Adding workers sometimes boosts throughput; yet if all workers contend on **one locked DB table or a rate-limited external API**, more workers worsen contention.
 
 ### 23.4. Amdahl's Law
 
-Nếu một phần chương trình phải thực hiện tuần tự, tốc độ tăng khi song song hóa có giới hạn. Trong mô hình đơn giản, với phần tuần tự \(s\) và \(p\) đơn vị xử lý:
+If a fraction of work must run sequentially, parallel speedup is bounded. In a simplified model with sequential fraction \(s\) and \(p\) processing units:
 
 \[
 \mathrm{Speedup}(p)\le
 \frac{1}{s+\frac{1-s}{p}}.
 \]
 
-Ví dụ nếu \(s=0.2\), khi \(p\to\infty\) thì speedup lý tưởng không vượt \(1/0.2=5\) theo mô hình này.
+For instance, if \(s=0.2\), as \(p\to\infty\), ideal speedup cannot exceed \(1/0.2=5\) under this model.
 
-Hệ thức không tính mọi overhead giao tiếp, đồng bộ, cache và I/O, nên tốc độ thực có thể thấp hơn.
+This excludes communication, synchronization, cache, and I/O overhead, so real speedup can be lower.
 
-### 23.5. Những chỉ số nên theo dõi
+### 23.5. Metrics Worth Tracking
 
-Một worker service có thể quan sát:
+A worker service should monitor:
 
-- Số worker đang chạy.
-- Số job chờ, đang chạy, lỗi và hoàn tất.
-- Độ trễ queue và thời gian xử lý.
-- CPU time, memory, số file descriptor/handle.
-- Tỷ lệ timeout/retry.
-- Số thread blocked, contention/lock wait nếu có công cụ.
-- Thời gian graceful shutdown và số job chưa xử lý.
+- Active worker counts.
+- Queued, in-flight, failed, and completed job counts.
+- Queue wait latency and processing duration.
+- CPU time, memory, and open descriptor/handle counts.
+- Timeout/retry rates.
+- Blocked threads and lock contention where tooling supports it.
+- Graceful shutdown duration and drained/unprocessed work.
 
-Đừng dựa vào một chỉ số **“CPU sử dụng thấp”** để kết luận hệ thống không có vấn đề; có thể nó đang **chờ CSDL, mạng, khóa hoặc queue**.
+Never look at **"low CPU utilization"** alone and declare the system healthy; workers may be **stalled on DB, network, locks, or queues**.
 
-## 24. Case study: hệ thống chấm bài có nhiều worker
+## 24. Case Study: Multi-Worker Grading System
 
-Một nền tảng học tập nhận bài làm từ học viên. Một bài chấm có thể cần:
+A learning platform accepts student submissions. Grading an attempt may require:
 
-1. Nhận yêu cầu và kiểm tra người nộp.
-2. Lưu **ID lượt làm bài (attempt ID)**.
-3. Đưa yêu cầu chấm vào hàng đợi.
-4. Worker đọc bài, tính điểm.
-5. Ghi kết quả vào CSDL.
-6. Thông báo/cho client tra cứu kết quả.
+1. Receiving the request and verifying the student.
+2. Recording an **attempt ID**.
+3. Enqueuing the grading job.
+4. A worker reading the submission and computing scores.
+5. Writing results to the database.
+6. Notifying / letting the client poll results.
 
-Những bước này có thể do **nhiều process/thread/task** thực hiện. Ví dụ một web server xử lý HTTP, một broker giữ hàng đợi và một số worker process tính điểm.
+These steps may span **multiple processes, threads, or async tasks**—for example, an API web server, a queue broker, and worker processes computing grades.
 
-### 24.1. Kiến trúc minh họa
+### 24.1. Illustrative Architecture
 
 ~~~text
-                  Người học
-                     |
-                     v
+                   Learner
+                      |
+                      v
                HTTP API server
-                     |
-          xác thực, tạo attempt_id
-                     |
-                     v
+                      |
+        authenticate, create attempt_id
+                      |
+                      v
              Database / outbox
-                     |
-                     v
-                 Job Queue
-                /    |     \
-               v     v      v
+                      |
+                      v
+                  Job Queue
+                /     |     \
+               v      v      v
           Worker 1 Worker 2 Worker 3
-               \     |      /
-                \    |     /
-                     v
+               \      |      /
+                \     |     /
+                      v
              Results Database
-                     |
-                     v
-                Status API
-                     |
-                     v
-                  Người học
+                      |
+                      v
+                 Status API
+                      |
+                      v
+                   Learner
 ~~~
 
-Đây là một kiến trúc khái niệm. Với ứng dụng nhỏ, việc chấm điểm có thể chạy trong cùng tiến trình API; chỉ nên thêm queue và worker process khi **quy mô, thời gian xử lý hoặc tính cách ly** tạo đủ lợi ích.
+This is a conceptual architecture. Small apps can grade inside the API process; add queues and separate worker processes only when **scale, duration, or fault isolation** justifies the complexity.
 
-### 24.2. Trạng thái của một job khác trạng thái OS
+### 24.2. Application Job States Differ from OS Process States
 
-Đối với ứng dụng chấm bài, ta có thể định nghĩa:
+For grading, we can define:
 
 ~~~text
 CREATED -> QUEUED -> PROCESSING -> COMPLETED
@@ -1632,41 +1632,41 @@ CREATED -> QUEUED -> PROCESSING -> COMPLETED
                        +-------> CANCELLATION_REQUESTED
 ~~~
 
-Đây là **state machine nghiệp vụ** của một job, không phải trạng thái process kernel.
+This is a **business state machine** for a job, not kernel process states.
 
-Một worker process có thể đang **Running trên CPU** trong lúc job ở `PROCESSING`; hoặc worker đang **Waiting I/O** trong khi job vẫn được ghi là `PROCESSING` trong CSDL.
+A worker process can be **Running on CPU** while the job is `PROCESSING`, or **Waiting on I/O** while the DB still records the job as `PROCESSING`.
 
-### 24.3. Trạng thái job phải có nguồn có thẩm quyền
+### 24.3. Job State Requires an Authoritative Store
 
-Nếu lưu `status = "PROCESSING"` chỉ trong dictionary RAM của một worker, khi worker crash trạng thái ấy có thể mất. Với job cần phục hồi, cần một nơi lưu phù hợp (CSDL hoặc queue bền vững) và quy tắc **lease, ack, retry hoặc reconciliation**.
+If `status = "PROCESSING"` lives only in one worker's RAM dictionary, crashing loses that state. Recoverable jobs need durable storage (DB or durable queue) and rules for **leases, acks, retries, or reconciliation**.
 
-Không thể dựa vào mỗi **PID đang sống** để suy ra job còn tiến triển đúng.
+Never assume **"worker PID is alive"** guarantees the job is healthy and progressing.
 
-### 24.4. Vì sao cần idempotency?
+### 24.4. Why Idempotency Matters
 
-Giả sử worker đã tính và **commit kết quả** nhưng bị dừng trước khi gửi xác nhận hoàn tất cho broker. Broker có thể phát lại job:
+Suppose a worker computes and **commits results** yet crashes before acking the broker. The broker redelivers the job:
 
 ~~~text
-Worker P1 tính điểm
+Worker P1 grades submission
        |
        v
-Commit result vào CSDL
+Commit result to DB
        |
-       X  process crash trước ack
+       X  process crashes before ack
 
-Broker giao lại job
+Broker redelivers job
        |
        v
-Worker P2 tính lại / đối soát
+Worker P2 re-grades / reconciles
 ~~~
 
-Nếu lần chạy lại **tự tạo một bản ghi kết quả thứ hai** hoặc tăng số lần nộp bài, hệ thống sai. Một thiết kế tốt có **attempt ID ổn định**, ràng buộc duy nhất và thao tác cập nhật theo điều kiện để xử lý job trùng an toàn.
+If re-running **inserts a duplicate result row** or increments attempt counts wrongly, the system breaks invariants. Solid designs use **stable attempt IDs**, uniqueness constraints, and conditional updates so duplicate delivery stays safe.
 
-Không nên chỉ kiểm tra “job chưa có trong RAM của worker” vì worker khác có RAM riêng.
+Never check only "has this worker seen the job in RAM," since a new worker has fresh RAM.
 
-### 24.5. Bảo vệ khóa nghiệp vụ
+### 24.5. Protecting Business Keys
 
-Ví dụ một bảng logic:
+Conceptual schema:
 
 ~~~sql
 CREATE TABLE grading_results (
@@ -1677,82 +1677,82 @@ CREATE TABLE grading_results (
 );
 ~~~
 
-Schema chỉ minh họa **khóa duy nhất theo attempt ID**. Trong hệ thống thật cần thêm các bảng/khóa ngoại, chính sách quyền, giới hạn điểm, transaction và quy tắc phiên bản kết quả.
+This schema illustrates **uniqueness keyed by `attempt_id`**. Real systems add foreign keys, authorization checks, score bounds, transactions, and result versioning.
 
-### 24.6. Khi shutdown worker giữa chừng
+### 24.6. Mid-Work Worker Shutdown
 
-Một chu trình dừng phù hợp có thể:
+A clean shutdown flow:
 
-1. Không nhận job mới.
-2. Cho job đang xử lý kết thúc tới deadline.
-3. Commit những kết quả đã hoàn thành.
-4. Ack/đánh dấu job đã hoàn tất **theo cơ chế queue**.
-5. Trả lại hoặc để job chưa hoàn tất được giao lại.
-6. Đóng kết nối và thoát.
+1. Stop pulling new jobs.
+2. Let the current job finish up to a deadline.
+3. Commit finished results.
+4. Ack/mark completion **per queue contract**.
+5. Release or allow unfinished jobs to be redelivered.
+6. Close connections and exit.
 
-Nếu worker bị **force kill**, không nên trông chờ bước cleanup nào cũng được chạy. Broker/CSDL phải đủ thông tin để **phát hiện lease hết hạn và tái giao việc**, nếu hợp đồng bảo đảm điều đó.
+If a worker is **force-killed**, cleanup handlers will not run. The broker/DB must detect **expired leases and reassign work** when supported by the contract.
 
-### 24.7. Phân biệt timeout API với trạng thái job
+### 24.7. Distinguishing API Timeout from Job State
 
-Người học gọi API chấm bài và chờ 3 giây. Nếu API trả timeout nhưng job còn chạy trong queue, không được báo **“bài làm chắc chắn chưa được nhận”**. Thiết kế có thể trả **attempt ID** ngay khi nhận hợp lệ, và endpoint:
+A learner invokes the grading endpoint and times out after 3 seconds. If the job actually remains queued/running, never tell the client **"submission definitely failed to register."** A robust design returns an **`attempt_id`** upon acceptance and exposes:
 
 ~~~text
 GET /attempts/{attempt_id}
 ~~~
 
-để client tra cứu trạng thái. Lựa chọn HTTP status cụ thể phụ thuộc hợp đồng API; điểm cốt lõi là không gộp **request timeout** với **job failed**.
+for polling status. Exact HTTP status codes depend on the API contract; the core principle is never conflating **request timeout** with **job failure**.
 
-### 24.8. Bất biến cần kiểm thử
+### 24.8. Invariants Worth Testing
 
-Ví dụ:
+Examples:
 
-- Mỗi `attempt_id` thuộc về đúng thực thể người học theo quy tắc.
-- Một attempt không tạo **hai kết quả cuối cùng mâu thuẫn**.
-- Worker chỉ chấm **đáp án đúng được lấy từ nguồn đáng tin**.
-- Job được gửi lại không làm tăng điểm, số lần làm hoặc phí ngoài ý muốn.
-- Khi đã báo `COMPLETED`, dữ liệu kết quả phải truy cập được theo hợp đồng.
-- Job `FAILED_FINAL` cần có lý do đủ để chẩn đoán, không chứa thông tin nhạy cảm lộ cho người học.
+- Every `attempt_id` belongs exclusively to the authorized learner per rules.
+- One attempt never produces **two conflicting final grades**.
+- Workers evaluate against **trusted answer keys**.
+- Duplicate job delivery never inflates scores, attempt counters, or charges.
+- Once marked `COMPLETED`, results are readable per API contract.
+- `FAILED_FINAL` records carry diagnostic reasons without leaking secrets to learners.
 
-### 24.9. Process lifecycle liên quan ở đâu?
+### 24.9. Where Does the OS Process Lifecycle Touch This?
 
-- **Create process:** service manager khởi động worker.
-- **Ready:** worker có thể chờ scheduler cấp CPU.
-- **Blocked:** worker chờ message broker hoặc CSDL.
-- **Running:** worker parse và tính điểm.
-- **Exit:** worker kết thúc theo yêu cầu hoặc crash.
-- **Supervisor:** theo dõi và quyết định restart.
+- **Create process:** service manager launches workers.
+- **Ready:** worker waits for scheduler CPU time.
+- **Blocked:** worker waits on message broker or DB.
+- **Running:** worker parses and computes scores.
+- **Exit:** worker stops gracefully or crashes.
+- **Supervisor:** monitors workers and applies restart policies.
 
-Nhiều khái niệm OS cùng ảnh hưởng đến **một yêu cầu nghiệp vụ đơn giản**.
+Many OS primitives interact directly inside **one everyday business workflow**.
 
-## 25. Quan sát và gỡ lỗi vòng đời thực thi
+## 25. Observing and Debugging Execution Lifecycles
 
-Khi một chương trình “treo”, điều đầu tiên là xác định **thực thể nào đang ở trạng thái nào**.
+When a program "hangs," the first job is identifying **which entity is in which state**.
 
-### 25.1. Những câu hỏi chẩn đoán
+### 25.1. Diagnostic Questions
 
-1. Process có tồn tại không? Đúng process hay một PID đã được tái sử dụng?
-2. Nó đã hoàn thành khởi tạo và **ready** chưa?
-3. Có bao nhiêu thread?
-4. Thread đang chạy CPU, chờ I/O, chờ lock hay chờ queue?
-5. CPU có bão hòa không?
-6. Bộ nhớ, descriptor/handle có vượt giới hạn không?
-7. Có nhiều child chưa được thu hồi, hoặc worker liên tục restart không?
-8. Có giao dịch CSDL, socket hoặc lock nào đang giữ/chờ quá lâu?
-9. Deadline đã hết, nhưng có thao tác bên ngoài nào **có thể đã commit** chưa?
+1. Does the process exist? Is it the original process or a reused PID?
+2. Did it finish initializing and become **ready**?
+3. How many threads exist?
+4. Are threads running on CPU, waiting on I/O, blocked on locks, or idle on a queue?
+5. Is CPU saturated or throttled?
+6. Have memory or descriptor/handle limits been hit?
+7. Are zombie children accumulating, or are workers crash-looping?
+8. Is a DB transaction, socket, or lock held/awaited abnormally long?
+9. Have deadlines expired while external side effects **may already have committed**?
 
-### 25.2. Công cụ thường dùng
+### 25.2. Common Tools
 
-Tùy hệ điều hành:
+Depending on OS:
 
-- Linux/Unix-like: các công cụ như `ps`, `top`, `htop`, `pidstat`, `strace`, `lsof`, debugger, profiler theo môi trường được hỗ trợ.
-- Windows: Task Manager, Resource Monitor, Process Explorer, Performance Monitor và các công cụ gỡ lỗi phù hợp.
-- Trong ứng dụng: thread dump, trace, log có request ID, metric queue, connection pool, trạng thái task.
+- Linux/Unix-like: `ps`, `top`, `htop`, `pidstat`, `strace`, `lsof`, debuggers, profilers where installed and permitted.
+- Windows: Task Manager, Resource Monitor, Process Explorer, Performance Monitor, and native debuggers.
+- In-application: thread dumps, distributed traces, structured logs with request IDs, queue metrics, connection-pool stats, task states.
 
-Không công cụ nào **tự động giải thích ý nghĩa nghiệp vụ**. CPU thấp có thể do đang chờ I/O; CPU cao có thể do vòng lặp busy wait; trạng thái thread trong OS có thể không đủ để biết **job nào bị mắc kẹt**.
+No single tool **automatically explains business semantics**. Low CPU can mean I/O wait; high CPU can mean busy-waiting; OS thread wait states rarely identify **which business job stalled**.
 
-### 25.3. Log có tương quan
+### 25.3. Correlated Logs
 
-Một log sự kiện có thể ghi:
+An event log entry might look like:
 
 ~~~json
 {
@@ -1764,40 +1764,40 @@ Một log sự kiện có thể ghi:
 }
 ~~~
 
-Các giá trị là ví dụ giả định. `attempt_id` là định danh nghiệp vụ có thể bền vững, còn PID là metadata **ngắn hạn** của môi trường thực thi.
+Values are illustrative. `attempt_id` is a durable business identifier, whereas PID is **ephemeral execution metadata**.
 
-Không nên log **mật khẩu, access token, toàn bộ bài làm riêng tư** hoặc bí mật để đổi lấy dễ chẩn đoán. Giới hạn thông tin theo nhu cầu vận hành và quyền truy cập.
+Never log **passwords, access tokens, private learner submissions**, or secrets for debugging convenience. Scope log fields to operational need and access controls.
 
-### 25.4. Thread dump và stack trace
+### 25.4. Thread Dumps and Stack Traces
 
-Một thread dump có thể cho thấy:
+A thread dump might show:
 
 ~~~text
-Thread-1: đang chờ Lock A
-Thread-2: đang chờ Lock B
-Thread-3: đang đọc socket
+Thread-1: waiting on Lock A
+Thread-2: waiting on Lock B
+Thread-3: reading socket
 ~~~
 
-Cần kết hợp với **chủ sở hữu lock**, chuỗi lời gọi và lịch sử trạng thái để xác định deadlock hay chờ có chủ đích. Một ảnh chụp tại một thời điểm không tự chứng minh một tác vụ **sẽ không bao giờ tiến triển**.
+Combine dumps with **lock ownership**, full call stacks, and state history to tell true deadlock apart from normal waiting. One instantaneous snapshot rarely proves a task **will never progress**.
 
-### 25.5. Dữ liệu đo cần gắn với thời gian
+### 25.5. Time-Series Data Over Snapshots
 
-Nếu cần phân tích hiện tượng tăng RAM, mở quá nhiều socket hoặc worker không kết thúc, hãy quan sát **chuỗi thời gian**:
+To diagnose rising RAM, leaked sockets, or hanging workers on exit, track metrics **over time**:
 
-- Mức cơ sở khi khởi động.
-- Số request/job.
-- Số thread/process đang sống.
-- Mức bộ nhớ/descriptor.
-- Khi nào bắt đầu shutdown.
-- Bao nhiêu giây sau shutdown còn tài nguyên.
+- Startup baseline.
+- Request/job rate.
+- Live process/thread counts.
+- Memory and open descriptor counts.
+- Shutdown start timestamp.
+- Remaining resources seconds after shutdown began.
 
-Một snapshot duy nhất có thể bỏ sót xu hướng tích lũy tài nguyên.
+Single snapshots miss gradual resource leaks.
 
-## 26. Kiểm thử vòng đời: không chỉ kiểm thử hàm tính toán
+## 26. Testing Lifecycles: Beyond Testing Pure Compute Functions
 
-Unit test của hàm tính điểm không đủ chứng minh một worker process có thể khởi động, hủy và khôi phục đúng.
+Unit-testing a scoring function does not prove a worker process starts, cancels, and recovers cleanly.
 
-### 26.1. Kiểm thử process con và mã thoát
+### 26.1. Testing Child Processes and Exit Status
 
 ~~~python
 import subprocess
@@ -1816,9 +1816,9 @@ def run_child_and_get_status() -> int:
 assert run_child_and_get_status() == 3
 ~~~
 
-Ca này xác minh parent có thể **nhận mã thoát** theo API. Nó không kiểm tra tất cả tín hiệu, crash hay giới hạn tài nguyên.
+This verifies the parent observes **child exit status** via the API. It does not cover signals, hard crashes, or resource quotas.
 
-### 26.2. Kiểm thử thread đã hoàn thành
+### 26.2. Testing Thread Completion
 
 ~~~python
 import threading
@@ -1838,330 +1838,330 @@ assert not thread.is_alive()
 assert flag.is_set()
 ~~~
 
-`join(timeout)` không có nghĩa chắc chắn thread đã xong; vì thế phải **kiểm tra trạng thái sau đợi**.
+`join(timeout)` does not guarantee the thread finished; always **verify live status after waiting**.
 
-### 26.3. Kiểm thử deadline
+### 26.3. Testing Deadlines
 
-Khi kiểm thử timeout:
+When testing timeouts:
 
-- Dùng deadline có giới hạn rõ.
-- Không tạo vòng chờ vô hạn trong test.
-- Dọn child/worker còn sống theo hợp đồng.
-- Tách **timeout của thao tác** khỏi **timeout của chính bộ kiểm thử**.
-- Tránh phụ thuộc tuyệt đối vào lịch CPU và các mốc mili-giây quá sát.
+- Use clear bounded deadlines.
+- Avoid infinite waits inside tests.
+- Reap/clean up surviving workers/children per contract.
+- Separate **operation timeout** from **test suite timeout**.
+- Avoid brittle tight millisecond assertions sensitive to OS scheduling jitter.
 
-Một test mong thread luôn hoàn thành trong đúng 1 ms có thể bị **flaky** do scheduling và tải hệ thống dù code đúng.
+A test expecting a thread to finish in 1 ms becomes **flaky** under scheduler load even when code is correct.
 
-### 26.4. Kiểm thử race condition
+### 26.4. Testing Race Conditions
 
-Chỉ chạy hai thread một lần chưa đủ xác nhận không có race. Cần:
+Running two threads once never proves code is race-free. You should:
 
-- Xác định bất biến dữ liệu.
-- Tạo nhiều lịch xen kẽ trong kiểm thử thích hợp.
-- Dùng stress test và công cụ phát hiện data race nếu môi trường hỗ trợ.
-- Có **đồng bộ/transaction đúng về mặt thiết kế** thay vì trông cậy vào xác suất thử trúng lỗi.
+- Specify data invariants explicitly.
+- Exercise varied interleavings in tests.
+- Use stress tests and race detectors where supported.
+- Guarantee **correct synchronization/transactions by design**, rather than hoping tests stumble onto bugs.
 
-Một stress test qua 10.000 lần **không chứng minh** tính đúng cho mọi lịch thực thi.
+Passing 10,000 stress iterations **still does not prove** correctness for every possible interleaving.
 
-### 26.5. Kiểm thử graceful shutdown
+### 26.5. Testing Graceful Shutdown
 
-Ví dụ một worker đang thực hiện job khi nhận yêu cầu dừng:
+Suppose a worker is processing a job when stop arrives:
 
 ~~~text
-T0: worker đang PROCESSING job A
-T1: yêu cầu shutdown
-T2: worker ngừng nhận job mới
-T3: job A hoàn thành và commit
-T4: worker ack và đóng kết nối
-T5: process exit
+T0: worker is PROCESSING job A
+T1: shutdown requested
+T2: worker stops pulling new jobs
+T3: job A completes and commits
+T4: worker acks and closes connections
+T5: process exits
 ~~~
 
-Phải kiểm tra **trạng thái job A và những job chờ** sau shutdown. Nếu worker chết tại T3 trước khi ack, **job A có thể được giao lại**, nên việc xử lý trùng cũng phải được kiểm thử.
+Verify **states of job A and pending jobs** after shutdown. If the worker dies right after T3 before acking, **job A can be redelivered**, so duplicate delivery must also be tested.
 
-### 26.6. Test phân lớp
+### 26.6. Layered Testing
 
-| Mức kiểm thử | Điều có thể kiểm tra | Điều không tự chứng minh |
+| Test Layer | What It Verifies | What It Does Not Prove Alone |
 | --- | --- | --- |
-| Unit test | Hàm tính điểm, chuyển trạng thái job | Process shutdown, I/O thực |
-| Integration test | Queue, CSDL, transaction, worker | Mọi sự cố hạ tầng có thể có |
-| Concurrency test | Race ở một tập lịch thử | Mọi lịch xen kẽ |
-| Fault injection | Crash, timeout, mất kết nối mô phỏng | Tất cả kiểu lỗi của thế giới thực |
-| End-to-end test | Từ API tới kết quả người học | Bảo đảm hình thức vô hạn đầu vào |
+| Unit tests | Scoring logic, job state transitions | Process shutdown, real I/O |
+| Integration tests | Queues, DB transactions, workers | All real infrastructure failures |
+| Concurrency tests | Races across sampled schedules | All possible interleavings |
+| Fault injection | Simulated crashes, timeouts, disconnects | Every real-world failure mode |
+| End-to-end tests | API to learner results | Infinite input domains formally |
 
-Mỗi mức đóng góp một loại bằng chứng về **tính đúng và khả năng phục hồi**.
+Each layer supplies distinct evidence of **correctness and resilience**.
 
-## 27. Những hiểu lầm phổ biến
+## 27. Common Misconceptions
 
-| Nhận định sai | Vì sao sai | Diễn giải đúng hơn |
+| Wrong Claim | Why It Is Wrong | Better Understanding |
 | --- | --- | --- |
-| “Chương trình và tiến trình là một.” | Một file có thể chạy nhiều lần hoặc chưa chạy. | Program là mô tả; process là thực thể đang được OS quản lý khi thực thi. |
-| “Một ứng dụng có đúng một PID.” | Ứng dụng có thể tạo nhiều process. | Định nghĩa ranh giới ứng dụng khác ranh giới process. |
-| “Có PID là đang chạy CPU.” | Process/thread có thể Ready, Waiting, Stopped... | Quan sát trạng thái lập lịch. |
-| “Waiting và Ready giống nhau.” | Ready đủ điều kiện chạy; Waiting còn đợi sự kiện. | Phân biệt nguyên nhân chưa được chạy. |
-| “I/O blocking làm mọi process trên máy dừng.” | Thường chỉ thread chờ bị blocked. | OS lập lịch công việc khác. |
-| “Context switch là chép toàn bộ RAM.” | Chủ yếu bảo toàn/khôi phục ngữ cảnh CPU và cấu hình cần thiết. | Bộ nhớ process không phải bị sao chép mỗi lần đổi CPU. |
-| “System call luôn là context switch.” | Chuyển user/kernel không nhất thiết đổi thread. | Phân biệt chuyển đặc quyền và đổi thực thể. |
-| “Thread luôn chạy song song.” | Trên một lõi có thể chỉ xen kẽ; runtime còn có giới hạn. | Concurrency khác parallelism. |
-| “Thread có biến local nên không thể có race.” | Các biến local có thể tham chiếu cùng object heap. | Xác định tài nguyên thực sự được chia sẻ. |
-| “GIL luôn đảm bảo dữ liệu Python thread-safe.” | GIL không thay thế hợp đồng đồng bộ; runtime có biến thể. | Dùng lock/queue/atomic theo yêu cầu. |
-| “Nhiều thread luôn nhanh hơn.” | Context switch, contention, bộ nhớ và GIL có thể giới hạn. | Đo theo CPU-bound/I/O-bound và workload. |
-| “`join(timeout)` sẽ dừng thread sau timeout.” | Nó chỉ đợi giới hạn, thread có thể vẫn chạy. | Kiểm tra trạng thái và dùng cooperative cancellation. |
-| “Thread daemon luôn được cleanup đúng.” | Có thể bị dừng đột ngột khi interpreter kết thúc. | Dùng shutdown và join có kế hoạch. |
-| “Async task là OS thread.” | Coroutine được runtime/event loop điều phối. | Phân biệt ba cấp task/thread/process. |
-| “`fork` luôn chép ngay toàn bộ RAM.” | Nhiều OS dùng COW. | Phân biệt bản sao logic với tối ưu vật lý. |
-| “`exec` luôn tạo process mới.” | POSIX `exec` thay ảnh chương trình trong process hiện tại khi thành công. | Phân biệt fork và exec. |
-| “Parent chết thì mọi child chết theo.” | Orphan có thể tiếp tục theo cơ chế OS. | Cần quản lý nhóm process/supervisor. |
-| “Orphan và zombie giống nhau.” | Orphan còn sống, zombie đã exit chưa được reaped. | Xét trạng thái và quan hệ cha–con. |
-| “Exit của child luôn tự xóa mọi thông tin.” | Trên POSIX có thể chờ parent lấy status. | Chờ/reap con theo API. |
-| “SIGTERM và SIGKILL đều dọn dẹp như nhau.” | SIGKILL không cho chương trình xử lý theo cách thông thường trên POSIX. | Phân biệt graceful và forceful termination. |
-| “Dừng process tự rollback mọi giao dịch mạng.” | Remote server có thể đã commit. | Idempotency và đối soát. |
-| “Một mutex trong web worker đủ bảo vệ CSDL.” | Các worker có thể là process/máy khác nhau. | Bảo vệ bất biến tại nguồn có thẩm quyền. |
-| “CPU thấp nghĩa là dịch vụ khỏe.” | Có thể blocked do DB, lock hoặc queue. | Theo dõi latency, backlog và tình trạng phụ thuộc. |
-| “Container là process.” | Container là cơ chế đóng gói/cách ly, có thể chứa nhiều process. | Phân biệt container lifecycle với process tree. |
+| "Programs and processes are the same." | One program file can run multiple times or not at all. | A program is a description; a process is a managed running instance. |
+| "An application always has one PID." | Apps can spawn multiple processes. | App boundaries differ from OS process boundaries. |
+| "Having a PID means running on CPU." | Processes/threads can be Ready, Waiting, Stopped... | Inspect scheduling states. |
+| "Waiting and Ready mean the same thing." | Ready is CPU-eligible; Waiting awaits an event. | Distinguish why a task is not currently executing. |
+| "Blocking I/O halts every process on the machine." | Usually only the calling thread blocks. | The OS schedules other ready work. |
+| "A context switch copies all RAM." | Saves/restores CPU context and mapping references. | Process memory is not copied on every CPU switch. |
+| "Every system call is a context switch." | User/kernel transitions do not always switch threads. | Distinguish privilege switch from entity switch. |
+| "Threads always run in parallel." | Single cores interleave; runtimes impose rules. | Concurrency differs from parallelism. |
+| "Threads use local variables so races are impossible." | Locals can point to shared heap objects. | Identify what underlying state is actually shared. |
+| "The GIL guarantees Python data is thread-safe." | GIL does not replace app invariants; builds also vary. | Use explicit locks/queues/atomics as needed. |
+| "More threads is always faster." | Switching, contention, RAM, and GIL create limits. | Measure by CPU-bound/I/O-bound traits and load. |
+| "`join(timeout)` kills the thread on timeout." | It only stops waiting; the thread may keep running. | Check `is_alive()` and use cooperative cancellation. |
+| "Daemon threads always finish cleanup." | Interpreter exit can cut them off abruptly. | Design explicit shutdown signals and joins. |
+| "Async tasks are OS threads." | Coroutines are scheduled by the runtime event loop. | Separate async task, OS thread, and process layers. |
+| "`fork` copies all RAM immediately." | Modern OSes typically use COW. | Distinguish logical isolation from physical optimization. |
+| "`exec` always creates a new process." | POSIX `exec` replaces the current process image on success. | Distinguish `fork` from `exec`. |
+| "When a parent dies, all children die." | Orphans can survive and reparent per OS rules. | Manage process groups/supervisors explicitly. |
+| "Orphans and zombies are identical." | Orphans are alive; zombies exited awaiting reaping. | Track state and parent–child relationships. |
+| "Child exit instantly wipes all metadata." | POSIX retains exit status until reaped. | Reap children via `wait`/API. |
+| "`SIGTERM` and `SIGKILL` clean up identically." | `SIGKILL` cannot be caught for cleanup on POSIX. | Separate graceful vs. forceful termination. |
+| "Killing a client rolls back remote calls." | Remote servers may already have committed. | Use idempotency and reconciliation. |
+| "One mutex in a web worker protects the DB." | Workers span processes or machines. | Enforce invariants at the authoritative DB/store. |
+| "Low CPU means the service is healthy." | Threads may be blocked on DB, locks, or queues. | Monitor latency, backlogs, and dependencies. |
+| "A container is a process." | Containers package/isolate environments holding 1+ processes. | Distinguish container lifecycle from process trees. |
 
-### 27.1. Phương pháp kiểm tra một khẳng định
+### 27.1. A Method for Auditing Claims
 
-Khi nghe “worker này đang chạy”, hãy hỏi:
+When told "this worker is running," ask:
 
-1. “Đang chạy” là **OS thread thực sự đang chiếm CPU** hay chỉ **job đã được gán**?
-2. Process đã **khởi tạo xong và ready** chưa?
-3. Task có đang **chờ I/O hoặc lock** không?
-4. Bất biến nào bảo đảm kết quả **không trùng** khi retry?
-5. Nếu tiến trình dừng ngay bây giờ, **tài nguyên và dữ liệu nào còn**?
+1. Does "running" mean an **OS thread actively on CPU** or just a **claimed job**?
+2. Has the process **finished initializing and become ready**?
+3. Is the task **waiting on I/O or a lock**?
+4. What invariant prevents **duplicate output** upon retry?
+5. If killed right now, **which resources and data persist**?
 
-Trả lời được các câu hỏi ấy thường quan trọng hơn việc chỉ nhớ tên năm trạng thái.
+Being able to answer those questions matters far more than reciting five state names from memory.
 
-## 28. Bài tập thực hành có hướng dẫn giải
+## 28. Practice Exercises with Guided Solutions
 
-### Bài 1 — Chương trình hay tiến trình?
+### Exercise 1 — Program or Process?
 
-**Đề:** Một file `grade.py` nằm trên đĩa. Hai terminal chạy file bằng Python ở hai thời điểm chồng lấn. Có bao nhiêu chương trình và bao nhiêu tiến trình?
+**Prompt:** One `grade.py` file sits on disk. Two terminals launch Python on it during overlapping windows. How many programs and how many processes exist?
 
-**Gợi ý giải:** có **một nội dung chương trình/script** được sử dụng, nhưng có thể có **hai tiến trình Python đang thực thi** script đó. Mỗi tiến trình có ngữ cảnh và PID riêng theo OS.
+**Guided solution:** There is **one program/script file** being executed, while **two distinct Python processes** run it simultaneously, each with its own context and PID per OS rules.
 
-### Bài 2 — Một tab và nhiều process
+### Exercise 2 — One Tab, Many Processes
 
-**Đề:** Một trình duyệt mở một cửa sổ nhưng hệ điều hành hiển thị nhiều PID có liên quan. Đây có phải lỗi?
+**Prompt:** A browser shows one open window while the OS lists several related PIDs. Is that a bug?
 
-**Gợi ý giải:** không nhất thiết. Ứng dụng có thể dùng nhiều process để cách ly chức năng, sandbox hoặc tổ chức công việc. Số cửa sổ không bắt buộc bằng số process.
+**Guided solution:** Not necessarily. Applications routinely split components across processes for fault isolation, sandboxing, or work separation. Window counts need not match process counts.
 
-### Bài 3 — Ready và Waiting
+### Exercise 3 — Ready vs. Waiting
 
-**Đề:** Thread T đã có tất cả dữ liệu nhưng đang chờ scheduler cấp CPU. T ở trạng thái nào của mô hình năm trạng thái? Nếu nó đang chờ socket có dữ liệu thì sao?
+**Prompt:** Thread T has all needed inputs yet awaits CPU scheduling. What five-state label applies? What if it is blocked waiting on a socket read?
 
-**Gợi ý giải:** trường hợp đầu là **Ready**, trường hợp sau là **Waiting/Blocked** nếu API blocking khiến thread thực sự chờ sự kiện.
+**Guided solution:** The first case is **Ready**; the second is **Waiting/Blocked** when blocking I/O suspends the thread awaiting the event.
 
-### Bài 4 — Thao tác I/O hoàn tất
+### Exercise 4 — I/O Completion
 
-**Đề:** Một thread đang Waiting do đọc tệp. Khi dữ liệu sẵn sàng, nó có lập tức Running không?
+**Prompt:** A thread was Waiting on a file read. When data becomes ready, does it instantly enter Running?
 
-**Gợi ý giải:** không bắt buộc. Trong mô hình năm trạng thái, nó trở về **Ready**, rồi scheduler cấp CPU trước khi thực thi tiếp.
+**Guided solution:** Not necessarily. In the five-state model it returns to **Ready**, waiting for the scheduler to assign a CPU core.
 
-### Bài 5 — Preemption
+### Exercise 5 — Preemption
 
-**Đề:** Thread đang chạy bị hết time slice và chưa hoàn tất. Nó chuyển trạng thái nào?
+**Prompt:** A running thread exhausts its time slice before finishing. What transition happens?
 
-**Gợi ý giải:** thông thường **Running → Ready**. Context CPU được giữ theo cơ chế OS để có thể tiếp tục từ chỗ thích hợp.
+**Guided solution:** Normally **Running → Ready**. CPU context is saved by the OS so it can resume cleanly later.
 
-### Bài 6 — FCFS
+### Exercise 6 — FCFS
 
-**Đề:** A, B, C cùng đến lúc 0, CPU burst lần lượt 8, 3, 1. FCFS chạy A–B–C có thời gian chờ trung bình bao nhiêu?
+**Prompt:** A, B, and C arrive at time 0 with CPU bursts 8, 3, and 1. Under FCFS in order A–B–C, what is the average waiting time?
 
-**Gợi ý giải:** waiting time là 0, 8, 11; trung bình \((0+8+11)/3=19/3\).
+**Guided solution:** Waiting times are 0, 8, and 11; average \((0+8+11)/3=19/3\).
 
-### Bài 7 — SJF
+### Exercise 7 — SJF
 
-**Đề:** Với ba công việc ở bài 6 và burst biết trước, nếu chạy C–B–A, waiting time trung bình là bao nhiêu?
+**Prompt:** Using the three jobs from Exercise 6 with known bursts run in order C–B–A, what is the average waiting time?
 
-**Gợi ý giải:** 0, 1, 4; trung bình \(5/3\). Lợi ích dựa trên giả thiết đã biết burst và các công việc cùng có mặt lúc đầu.
+**Guided solution:** 0, 1, 4; average \(5/3\). This assumes known bursts and simultaneous arrival at time 0.
 
-### Bài 8 — Round Robin
+### Exercise 8 — Round Robin
 
-**Đề:** Với A=8, B=3, C=1 và quantum 2, thứ tự bắt đầu là A–B–C. C kết thúc lúc nào?
+**Prompt:** With A=8, B=3, C=1, quantum 2, and initial order A–B–C, when does C finish?
 
-**Gợi ý giải:** A chạy 0–2, B chạy 2–4, C chạy 4–5 nên C kết thúc tại thời điểm 5, nếu bỏ qua overhead và không có I/O.
+**Guided solution:** A runs 0–2, B runs 2–4, C runs 4–5, so C finishes at time 5 ignoring switch overhead and I/O.
 
-### Bài 9 — Thread và process chia sẻ RAM
+### Exercise 9 — Thread vs. Process RAM Sharing
 
-**Đề:** Hai thread cùng giữ tham chiếu đến một dictionary. Một thread sửa `dict["count"]`. Thread kia có thể thấy thay đổi không? Hai process độc lập thì sao?
+**Prompt:** Two threads hold references to the same dictionary. One modifies `dict["count"]`. Can the other see it? What about two separate processes?
 
-**Gợi ý giải:** hai thread cùng process có thể quan sát thay đổi của object chung, với đồng bộ thích hợp để bảo đảm tính đúng; hai process độc lập không tự chia sẻ dictionary RAM chỉ vì cùng tên biến.
+**Guided solution:** Threads in the same process can observe updates to shared heap objects, requiring proper synchronization for correctness; two independent processes do not share a RAM dictionary merely by using the same variable name.
 
-### Bài 10 — Context switch
+### Exercise 10 — Context Switch
 
-**Đề:** Vì sao đổi từ T1 sang T2 không cần sao chép toàn bộ heap của T1 vào một bộ nhớ khác?
+**Prompt:** Why does switching from T1 to T2 not copy T1's entire heap elsewhere?
 
-**Gợi ý giải:** hệ thống bảo toàn/khôi phục **ngữ cảnh CPU và cấu hình** cần thiết; dữ liệu trong không gian địa chỉ của T1 vẫn được OS quản lý. Không có lý do sao chép toàn heap mỗi lần đổi thread.
+**Guided solution:** The system saves/restores necessary **CPU context and mapping state**; T1's memory stays managed in its address space without copying the heap per switch.
 
-### Bài 11 — System call khác context switch
+### Exercise 11 — System Call vs. Context Switch
 
-**Đề:** Thread gọi một system call rồi quay về user mode mà không chạy thread khác. Đã có chuyển đặc quyền chưa? Đã có context switch giữa thread chưa?
+**Prompt:** A thread calls a syscall and returns to user mode without running another thread. Did a privilege transition happen? Did a thread context switch happen?
 
-**Gợi ý giải:** có chuyển **user/kernel privilege context** theo cơ chế syscall; không nhất thiết có **thread context switch**.
+**Guided solution:** A **user/kernel privilege transition** happened per the syscall mechanism; a **thread context switch** did not necessarily occur.
 
-### Bài 12 — `fork` và `exec`
+### Exercise 12 — `fork` and `exec`
 
-**Đề:** Trong mô hình POSIX kinh điển, `fork` và `exec` có khác nhau thế nào?
+**Prompt:** In the classic POSIX model, how do `fork` and `exec` differ?
 
-**Gợi ý giải:** `fork` tạo process con; `exec` thay ảnh chương trình đang chạy trong process gọi khi thành công. Nhiều shell dùng mô hình tạo child rồi child exec chương trình đích.
+**Guided solution:** `fork` creates a child process; a successful `exec` replaces the running program image within the calling process. Shells classically spawn a child via `fork` and let the child `exec` the target binary.
 
-### Bài 13 — Zombie hay orphan?
+### Exercise 13 — Zombie or Orphan?
 
-**Đề:** Child đã exit nhưng parent chưa `wait`. Child thuộc dạng nào trong thuật ngữ POSIX thường gặp? Nếu parent exit trong khi child còn chạy thì sao?
+**Prompt:** A child exited before the parent called `wait`. What POSIX state describes the child? What if the parent exited while the child kept running?
 
-**Gợi ý giải:** child đã exit nhưng chưa được thu hồi status là **zombie**. Child còn chạy sau khi cha kết thúc là **orphan** theo cách gọi thông thường và có thể được reparent.
+**Guided solution:** An exited child awaiting status reaping is a **zombie**. A running child whose original parent terminated is commonly called an **orphan** and gets reparented.
 
-### Bài 14 — `join(timeout)`
+### Exercise 14 — `join(timeout)`
 
-**Đề:** `t.join(timeout=1)` trả về sau một giây. Có thể khẳng định `t` đã dừng không?
+**Prompt:** `t.join(timeout=1)` returns after one second. Can you assert `t` has stopped?
 
-**Gợi ý giải:** không. Cần kiểm tra `t.is_alive()` hoặc cơ chế nhận kết quả thích hợp; `join` với timeout không tự giết thread.
+**Guided solution:** No. Inspect `t.is_alive()` or result signals; `join` with a timeout never terminates the thread itself.
 
-### Bài 15 — Thread daemon
+### Exercise 15 — Daemon Threads
 
-**Đề:** Vì sao một thread nền có nhiệm vụ ghi kết quả CSDL không nên chỉ dựa vào thuộc tính daemon để bảo đảm hoàn tất?
+**Prompt:** Why shouldn't a background thread writing database records rely solely on `daemon=True` to ensure completion?
 
-**Gợi ý giải:** daemon thread có thể bị dừng mà không chạy đủ cleanup khi interpreter kết thúc. Cần hợp đồng shutdown, quản lý transaction và xác nhận commit/đối soát.
+**Guided solution:** Daemon threads can be terminated abruptly without running cleanup when the interpreter exits. Design explicit shutdown signals, transaction safety, and commit/reconciliation checks.
 
-### Bài 16 — Race condition
+### Exercise 16 — Race Condition
 
-**Đề:** T1 và T2 cùng đọc count=0, đều tính 1 rồi ghi 1. Đây là lỗi gì?
+**Prompt:** T1 and T2 both read `count=0`, compute `1`, and write `1`. What bug is this?
 
-**Gợi ý giải:** **lost update** do hai thao tác đọc–sửa–ghi xen kẽ không được đồng bộ. Dùng khóa hoặc phép cập nhật nguyên tử ở đúng ranh giới chia sẻ.
+**Guided solution:** A **lost update** from unsynchronized interleaved read–modify–write operations. Protect with locks or atomic updates at the true sharing boundary.
 
-### Bài 17 — Deadlock
+### Exercise 17 — Deadlock
 
-**Đề:** T1 giữ lock A đợi B; T2 giữ B đợi A. Đó là loại lỗi tiến triển nào?
+**Prompt:** T1 holds lock A waiting for B; T2 holds B waiting for A. What progress failure is this?
 
-**Gợi ý giải:** **deadlock** do chu trình chờ tài nguyên. Có thể ngăn trường hợp này bằng quy tắc **lấy A trước B** ở mọi code cần cả hai.
+**Guided solution:** **Deadlock** caused by a circular wait on resources. Prevent this cycle by requiring all code needing both to **acquire A before B**.
 
-### Bài 18 — Starvation và livelock
+### Exercise 18 — Starvation and Livelock
 
-**Đề:** Một thread ưu tiên thấp không bao giờ được chọn dù thread khác chạy liên tục. Một cặp thread khác liên tục nhường nhau nhưng không hoàn thành. Gọi hai tình huống là gì?
+**Prompt:** A low-priority thread is never picked while higher-priority threads run nonstop. Meanwhile, a pair of threads keep backing off for each other without finishing. Name both conditions.
 
-**Gợi ý giải:** trường hợp thứ nhất là **starvation**; thứ hai có thể là **livelock**. Cả hai khác với deadlock bị chờ chu trình không hoạt động.
+**Guided solution:** The first is **starvation**; the second is **livelock**. Both differ from deadlock's inactive circular waiting.
 
-### Bài 19 — Semaphore
+### Exercise 19 — Semaphore
 
-**Đề:** Một semaphore có 3 permit giúp tối đa bao nhiêu tác vụ cùng vào vùng được giới hạn, giả sử mỗi tác vụ phải lấy một permit và trả khi rời?
+**Prompt:** A semaphore initialized with 3 permits lets at most how many tasks enter a guarded section simultaneously if each acquires and releases one permit?
 
-**Gợi ý giải:** tối đa 3. Nó **không tự bảo đảm** ba tác vụ cùng sửa một bộ đếm sẽ không race; cần cơ chế đồng bộ dữ liệu riêng.
+**Guided solution:** At most 3. It **does not prevent data races** if all three tasks concurrently mutate the same shared counter without separate data synchronization.
 
-### Bài 20 — Async và CPU-bound
+### Exercise 20 — Async and CPU-Bound Code
 
-**Đề:** Một coroutine dùng `async def` nhưng vòng lặp tính toán kéo dài không có `await`. Nó có tự chạy song song với coroutine khác không?
+**Prompt:** An `async def` coroutine runs a long compute loop containing no `await`. Does it automatically execute in parallel with other coroutines?
 
-**Gợi ý giải:** không. Trong event loop đơn luồng, nó có thể chặn tiến triển của các coroutine khác. Cần nhường điều khiển hoặc offload công việc CPU-bound khi phù hợp.
+**Guided solution:** No. On a single-threaded event loop, it blocks other coroutines from progressing. Yield control periodically or offload CPU-bound work where appropriate.
 
-### Bài 21 — Readiness
+### Exercise 21 — Readiness
 
-**Đề:** Một web process đã khởi tạo PID nhưng chưa nạp cấu hình và chưa mở endpoint. Nên báo ready chưa?
+**Prompt:** A web process has a live PID yet has not loaded config or bound its endpoints. Should it report ready?
 
-**Gợi ý giải:** chưa, nếu nó chưa đáp ứng tiêu chí đủ để phục vụ yêu cầu. **Liveness** và **readiness** là hai khái niệm vận hành khác nhau.
+**Guided solution:** Not yet, because it cannot serve requests properly yet. **Liveness** and **readiness** are distinct operational signals.
 
-### Bài 22 — Shutdown có kiểm soát
+### Exercise 22 — Graceful Shutdown
 
-**Đề:** Khi nhận yêu cầu dừng, worker đang xử lý một job quan trọng nên làm những gì?
+**Prompt:** Upon receiving a stop request, what should a worker currently grading an important job do?
 
-**Gợi ý giải:** ngừng nhận việc mới, hoàn thành hoặc bàn giao việc đang xử lý theo deadline, commit/ack theo hợp đồng, dọn tài nguyên, rồi exit. Nếu bị cưỡng bức dừng phải có cơ chế **retry/idempotency** từ bên ngoài.
+**Guided solution:** Stop accepting new work, finish or hand off the active job within a deadline, commit/ack per contract, clean up resources, and exit. Combine with external **retries/idempotency** in case of forced kills.
 
-### Bài 23 — Process chết giữa commit và ack
+### Exercise 23 — Crash Between Commit and Ack
 
-**Đề:** Worker đã commit điểm nhưng chết trước khi ack queue. Broker giao lại job. Rủi ro nào xuất hiện?
+**Prompt:** A worker commits a grade yet crashes before acking the queue. The broker redelivers the job. What risk arises?
 
-**Gợi ý giải:** có thể ghi điểm hai lần hoặc tăng số lượt làm bài sai. Cần attempt ID và ràng buộc/đối soát **idempotent**; không chỉ kiểm tra RAM của worker mới.
+**Guided solution:** Double-recording scores or inflating attempt counts. Enforce `attempt_id` uniqueness constraints and **idempotent** reconciliation, rather than checking only in-memory worker state.
 
-### Bài 24 — Địa chỉ ảo
+### Exercise 24 — Virtual Addresses
 
-**Đề:** Process A và B cùng có địa chỉ ảo `0x1000`. Có chắc chúng dùng cùng trang RAM không?
+**Prompt:** Processes A and B both reference virtual address `0x1000`. Are they guaranteed to share the same physical RAM page?
 
-**Gợi ý giải:** không. Không gian địa chỉ ảo thường riêng; chỉ khi được cấu hình shared memory phù hợp mới có thể cùng ánh xạ một vùng.
+**Guided solution:** No. Virtual address spaces are typically isolated; only explicit shared-memory mappings map a shared physical page.
 
-### Bài 25 — Little's Law
+### Exercise 25 — Little's Law
 
-**Đề:** Một dịch vụ ổn định xử lý trung bình 50 request/giây; mỗi request có thời gian trong hệ trung bình 0,4 giây. Số request trung bình trong hệ là bao nhiêu?
+**Prompt:** A steady-state service handles 50 requests/second with an average 0.4 s residency time. What is the average number of concurrent requests in the system?
 
-**Gợi ý giải:** \(L=\lambda W=50\cdot0.4=20\). Không suy ra dịch vụ bắt buộc có 20 OS thread.
+**Guided solution:** \(L=\lambda W=50\cdot0.4=20\). Do not infer the service must use 20 OS threads.
 
-### Bài 26 — Amdahl
+### Exercise 26 — Amdahl's Law
 
-**Đề:** Nếu 10% workload không thể song song hóa, speedup lý tưởng tối đa khi số bộ xử lý tiến tới vô hạn là bao nhiêu?
+**Prompt:** If 10% of a workload cannot be parallelized, what is the maximum theoretical speedup as processor count approaches infinity?
 
-**Gợi ý giải:** với \(s=0.1\), giới hạn \(1/s=10\), theo mô hình Amdahl đơn giản, chưa tính overhead.
+**Guided solution:** With \(s=0.1\), the ceiling is \(1/s=10\) under simplified Amdahl's Law, ignoring overhead.
 
-### Bài 27 — Process đang chờ hay CPU bận?
+### Exercise 27 — Blocked vs. CPU Busy
 
-**Đề:** CPU của web server chỉ dùng 5% nhưng request mất vài giây. Có nên kết luận do thuật toán tính điểm chậm?
+**Prompt:** Web server CPU is only 5%, yet requests take seconds. Should you immediately blame slow scoring algorithms?
 
-**Gợi ý giải:** chưa. Có thể đang chờ CSDL, network, lock, queue hoặc giới hạn kết nối. Cần đo CPU time, wall time, trạng thái chờ và phụ thuộc ngoài.
+**Guided solution:** Not yet. It may be waiting on DB queries, network I/O, locks, queues, or connection caps. Measure CPU time, wall time, wait states, and external dependencies.
 
-### Bài 28 — Sự khác biệt giữa ba vòng đời
+### Exercise 28 — Distinguishing Three Lifecycles
 
-**Đề:** Một API request kết thúc, nhưng worker process còn chạy và thread phục vụ đã sẵn sàng nhận việc mới. Điều này có mâu thuẫn không?
+**Prompt:** An HTTP request completes, while the worker process remains running and the serving thread is ready for the next request. Is that contradictory?
 
-**Gợi ý giải:** không. **Vòng đời request** kết thúc trong khi **vòng đời process và thread** vẫn tiếp diễn. Mỗi lớp có trạng thái và điều kiện kết thúc khác nhau.
+**Guided solution:** No. The **request lifecycle** ended while **process and thread lifecycles** continue. Each layer has distinct states and termination rules.
 
-## 29. Quy trình suy luận về một lỗi vòng đời
+## 29. Reasoning Process for Debugging Lifecycle Failures
 
-Khi nhận báo cáo “ứng dụng bị treo”, “task chạy hai lần” hoặc “process không tắt”, có thể dùng các bước sau:
+When debugging reports like "the app hangs," "a task ran twice," or "a process won't shut down," walk through these steps:
 
-**Bước 1 — Xác định đúng thực thể.** Đây là file chương trình, process, thread, async task hay job trong queue?
+**Step 1 — Identify the entity.** Is it a program file, process, thread, async task, or queue job?
 
-**Bước 2 — Xác định trạng thái.** Nó đang Running, Ready, Waiting, đã Exit, hay chỉ mang trạng thái logic `PROCESSING` trong CSDL?
+**Step 2 — Check its state.** Is it Running, Ready, Waiting, Exited, or simply labeled `PROCESSING` in a DB?
 
-**Bước 3 — Xác định nguồn chờ.** CPU, I/O, lock, condition, network, database hay queue?
+**Step 3 — Identify the wait source.** CPU, I/O, lock, condition variable, network, database, or queue?
 
-**Bước 4 — Xác định quyền sở hữu.** Ai tạo thực thể, ai phải `join/wait/reap`, ai đóng resource?
+**Step 4 — Check ownership.** Who created the entity, who must `join`/`wait`/`reap` it, and who closes its resources?
 
-**Bước 5 — Vẽ các phụ thuộc.** Thread nào giữ khóa nào, job nào chờ response nào, service nào gọi service nào?
+**Step 5 — Map dependencies.** Which thread holds which lock, which job awaits which reply, which service calls which downstream dependency?
 
-**Bước 6 — Xem ranh giới chia sẻ.** Các thread có cùng RAM, các process có chung CSDL, có shared memory hoặc IPC không?
+**Step 6 — Inspect sharing boundaries.** Do threads share RAM, do processes share a DB, is shared memory or IPC involved?
 
-**Bước 7 — Phân biệt các mốc hoàn thành.** “Đã gửi”, “đã nhận”, “đã commit”, “đã ack” và “đã trả phản hồi” khác nhau thế nào?
+**Step 7 — Separate completion milestones.** How do "sent," "received," "committed," "acked," and "response returned" differ here?
 
-**Bước 8 — Xác định deadline và khả năng hủy.** Nếu hết hạn thì ai dừng, ai vẫn có thể đang thực hiện, cần đối soát gì?
+**Step 8 — Check deadlines and cancellation.** When timers expire, who stops, what might still be running remotely, and what needs reconciliation?
 
-**Bước 9 — Đo bằng công cụ phù hợp.** CPU, memory, process tree, thread dump, lock wait, queue backlog, trace ID.
+**Step 9 — Measure with appropriate tools.** Inspect CPU, memory, process tree, thread dumps, lock waits, queue backlogs, and trace IDs.
 
-**Bước 10 — Kiểm tra lại bất biến bằng test.** Thử restart, timeout, crash và concurrency; không chỉ kiểm thử kết quả khi mọi thứ thuận lợi.
+**Step 10 — Verify invariants with tests.** Test restarts, timeouts, crashes, and concurrency—never only the happy path.
 
-Quy trình này áp dụng với cả script chạy một lần lẫn service xử lý yêu cầu từ nhiều người học.
+This workflow fits both one-off scripts and multi-user backend services.
 
-## 30. Checklist chương trình – tiến trình – luồng
+## 30. Program – Process – Thread Checklist
 
 ~~~text
-[ ] Tôi phân biệt tệp chương trình với tiến trình đang thực thi.
-[ ] Tôi không giả định một ứng dụng là đúng một process.
-[ ] Tôi biết process nào sở hữu không gian địa chỉ và tài nguyên.
-[ ] Tôi biết thread nào có PC/stack riêng, dữ liệu nào được chia sẻ.
-[ ] Tôi phân biệt biến cục bộ với object mutable dùng chung.
-[ ] Tôi hiểu New, Ready, Running, Waiting, Terminated.
-[ ] Tôi không nhầm Waiting với Ready hay đang chiếm CPU.
-[ ] Tôi biết thế nào là preemption và context switch.
-[ ] Tôi phân biệt system call với context switch.
-[ ] Tôi hiểu scheduler có nhiều mục tiêu/tradeoff.
-[ ] Tôi phân biệt concurrency với parallelism.
-[ ] Tôi phân loại được việc CPU-bound và I/O-bound.
-[ ] Tôi không coi async task là OS thread.
-[ ] Tôi không giả định GIL giúp mọi dữ liệu an toàn đa luồng.
-[ ] Tôi có cơ chế khóa/queue/transaction ở đúng nơi chia sẻ.
-[ ] Tôi nhận diện deadlock, starvation, livelock và priority inversion.
-[ ] Tôi biết IPC nào thích hợp và hợp đồng dữ liệu qua IPC.
-[ ] Tôi có giới hạn queue, worker, timeout và backpressure.
-[ ] Tôi biết ai khởi tạo, ai chờ và thu hồi child process.
-[ ] Tôi phân biệt zombie, orphan và process đang chạy.
-[ ] Tôi kiểm tra mã thoát, không chỉ PID từng tồn tại.
-[ ] Tôi biết join(timeout) không tự giết thread.
-[ ] Tôi có tín hiệu dừng hợp tác và deadline shutdown.
-[ ] Tôi không trông chờ finally chạy sau mọi force kill.
-[ ] Tôi phân biệt liveness với readiness của dịch vụ.
-[ ] Tôi biết job được ack/commit theo hợp đồng như thế nào.
-[ ] Tôi có idempotency khi queue hoặc client có thể gửi lại.
-[ ] Tôi không dùng mutex cục bộ thay cho ràng buộc CSDL.
-[ ] Tôi theo dõi thread/process/queue và nguyên nhân chờ.
-[ ] Tôi kiểm thử cả restart, shutdown, crash và concurrency.
+[ ] I distinguish a program file from a running process instance.
+[ ] I do not assume one application equals exactly one process.
+[ ] I know which process owns which address space and resources.
+[ ] I know which thread owns its PC/stack and which data is shared.
+[ ] I distinguish local variables from shared mutable heap objects.
+[ ] I understand New, Ready, Running, Waiting, and Terminated.
+[ ] I do not confuse Waiting with Ready or actively burning CPU.
+[ ] I understand preemption and context switches.
+[ ] I distinguish system calls from context switches.
+[ ] I understand schedulers balance competing goals and tradeoffs.
+[ ] I distinguish concurrency from parallelism.
+[ ] I can classify CPU-bound vs. I/O-bound workloads.
+[ ] I do not confuse async tasks with OS threads.
+[ ] I do not assume the GIL automatically makes data thread-safe.
+[ ] I place locks/queues/transactions at true sharing boundaries.
+[ ] I recognize deadlock, starvation, livelock, and priority inversion.
+[ ] I know suitable IPC tools and wire/framing contracts.
+[ ] I enforce queue bounds, worker caps, timeouts, and backpressure.
+[ ] I track who spawns, waits on, and reaps child processes.
+[ ] I distinguish zombies, orphans, and live processes.
+[ ] I check exit statuses, not merely whether a PID once existed.
+[ ] I know join(timeout) does not kill a thread.
+[ ] I design cooperative stop signals and shutdown deadlines.
+[ ] I do not expect finally blocks to run after every force kill.
+[ ] I distinguish service liveness from readiness.
+[ ] I understand how jobs commit and ack per contract.
+[ ] I enforce idempotency wherever queues or clients can retry.
+[ ] I never use an in-process mutex as a substitute for DB constraints.
+[ ] I monitor threads, processes, queues, and wait causes.
+[ ] I test restarts, shutdowns, crashes, and concurrency.
 ~~~
 
-**Kết luận:** **Chương trình** mô tả công việc cần thực hiện; **tiến trình** cung cấp một thực thể được hệ điều hành quản lý cùng không gian địa chỉ và tài nguyên; **luồng** là dòng điều khiển thực thi với ngữ cảnh riêng, có thể chia sẻ dữ liệu và tài nguyên trong tiến trình. Hệ điều hành điều phối những thực thể ấy qua **tạo, sẵn sàng, chạy, chờ, đánh thức và kết thúc**, đồng thời bảo vệ bộ nhớ, cấp quyền và tổ chức giao tiếp giữa các phần mềm.
+**Conclusion:** A **program** describes work to be done; a **process** provides an OS-managed execution entity with an address space and resources; a **thread** is an execution flow with private register/stack context sharing process resources. The OS coordinates these entities through **creation, ready queues, running, waiting, wakeups, and termination**, while protecting memory, enforcing permissions, and supporting inter-process communication.
 
-Nhìn sâu hơn, một ứng dụng thật còn có **vòng đời yêu cầu, job, giao dịch và dịch vụ**, không trùng hoàn toàn với vòng đời process/thread. Khi nhiều công việc xen kẽ, tính đúng đòi hỏi **đồng bộ, quyền sở hữu tài nguyên, xử lý lỗi, hủy có giới hạn, thu hồi process con và bảo toàn trạng thái bền vững**. Hiểu đúng **thực thể nào đang tiến triển, trạng thái nào đang được chia sẻ và ai chịu trách nhiệm kết thúc công việc** là nền tảng để xây dựng chương trình vận hành ổn định trên hệ điều hành, mạng và cơ sở dữ liệu.
+Looking deeper, real applications also manage **request, job, transaction, and service lifecycles**, which do not align 1-to-1 with process or thread lifetimes. Under concurrency, correctness demands **synchronization, clear resource ownership, error handling, bounded cancellation, child reaping, and durable state management**. Knowing **which entity is making progress, which state is shared, and who owns cleanup** forms the bedrock of reliable software on top of operating systems, networks, and databases.

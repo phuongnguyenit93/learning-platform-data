@@ -1,12 +1,12 @@
-# Tham số macro với attribute và cú pháp `@{...}`
+# Macro Parameters with attribute and the `@{...}` Syntax
 
-Khi nhiều target trong build file cần thực hiện cùng một nhóm task nhưng khác đường dẫn, tên module hoặc chế độ xử lý, việc sao chép toàn bộ đoạn XML sẽ làm build file dài và khó bảo trì. Apache Ant cung cấp `<macrodef>` để định nghĩa một task tái sử dụng. Macro nhận tham số qua các phần tử `<attribute>`; bên trong thân macro, giá trị tham số được tham chiếu bằng cú pháp `@{tên-tham-số}`.
+When multiple targets in a build file need to execute the same group of tasks but with different paths, module names, or processing modes, copying the entire XML block makes the build file verbose and hard to maintain. Apache Ant provides `<macrodef>` to define a reusable task. A macro receives parameters through `<attribute>` elements; inside the macro body, parameter values are referenced using the `@{parameter-name}` syntax.
 
-Macro giúp gom một chuỗi task có cấu trúc giống nhau thành một định nghĩa duy nhất. Mỗi lần gọi macro, ta truyền các giá trị khác nhau để tạo ra hành động tương ứng. Cơ chế này hữu ích khi build nhiều module, nhiều thư mục source, nhiều bộ cấu hình hoặc nhiều artifact theo cùng một quy trình.
+Macros consolidate task sequences that share the same structure into a single definition. Each time the macro is invoked, you pass different values to produce the corresponding action. This mechanism is useful when building multiple modules, multiple source directories, multiple configuration sets, or multiple artifacts using the same workflow.
 
-## 1. Khai báo macro bằng `<macrodef>`
+## 1. Declaring a macro with `<macrodef>`
 
-Một macro cơ bản có tên, danh sách attribute và phần `<sequential>` chứa các task sẽ được thực hiện khi macro được gọi:
+A basic macro has a name, a list of attributes, and a `<sequential>` section containing the tasks to execute when the macro is called:
 
 ```xml
 <macrodef name="say-hello">
@@ -18,19 +18,19 @@ Một macro cơ bản có tên, danh sách attribute và phần `<sequential>` c
 </macrodef>
 ```
 
-`<macrodef>` đăng ký một task tên `say-hello`. Attribute `name` là tham số của task đó. Khi gọi:
+`<macrodef>` registers a task named `say-hello`. The `name` attribute is a parameter of that task. When called:
 
 ```xml
 <say-hello name="Ant developer"/>
 ```
 
-Ant thay `@{name}` trong thân macro bằng `Ant developer`, sau đó thực thi task `<echo>` tương ứng. Kết quả là:
+Ant replaces `@{name}` in the macro body with `Ant developer`, then executes the resulting `<echo>` task. The output is:
 
 ```text
 Hello, Ant developer!
 ```
 
-Một macro có thể chứa nhiều task. Các task trong `<sequential>` được thực thi theo thứ tự khi macro được gọi:
+A macro can contain multiple tasks. Tasks inside `<sequential>` are executed in order when the macro is invoked:
 
 ```xml
 <macrodef name="prepare-directory">
@@ -49,11 +49,11 @@ Một macro có thể chứa nhiều task. Các task trong `<sequential>` đư�
 </target>
 ```
 
-Hai lần gọi dùng cùng một quy trình nhưng tạo hai thư mục khác nhau. Macro không tự chạy khi được định nghĩa; nó chỉ thực hiện khi có task invocation như `<prepare-directory .../>` trong target hoặc trong một macro khác.
+Both invocations use the same procedure while creating two different directories. A macro does not run automatically when defined; it executes only when a task invocation such as `<prepare-directory .../>` appears inside a target or another macro.
 
-## 2. Attribute bắt buộc và attribute có giá trị mặc định
+## 2. Required attributes and attributes with default values
 
-Phần tử `<attribute>` khai báo một tham số mà macro nhận từ nơi gọi. Nếu không có `default`, tham số là bắt buộc. Nếu có `default`, người gọi có thể bỏ qua và macro dùng giá trị mặc định.
+An `<attribute>` element declares a parameter that the macro receives from the caller. Without `default`, the parameter is required. With `default`, the caller may omit it and the macro uses the default value.
 
 ```xml
 <macrodef name="compile-source">
@@ -71,29 +71,29 @@ Phần tử `<attribute>` khai báo một tham số mà macro nhận từ nơi g
 </macrodef>
 ```
 
-Trong định nghĩa này:
+In this definition:
 
-- `source` bắt buộc phải được truyền vào mỗi lần gọi.
-- `destination` mặc định là `build/classes`.
-- `debug` mặc định là `false`.
+- `source` must be passed on every invocation.
+- `destination` defaults to `build/classes`.
+- `debug` defaults to `false`.
 
-Có thể gọi macro theo hai cách:
+The macro can be invoked in two ways:
 
 ```xml
 <target name="compile">
-    <!-- Dùng destination và debug mặc định. -->
+    <!-- Uses default destination and debug. -->
     <compile-source source="src/main/java"/>
 
-    <!-- Ghi đè cả hai giá trị mặc định. -->
+    <!-- Overrides both default values. -->
     <compile-source source="src/generated/java"
                     destination="build/generated-classes"
                     debug="true"/>
 </target>
 ```
 
-Nếu macro được gọi mà thiếu attribute bắt buộc, Ant báo lỗi khi thực thi lời gọi macro. Giá trị mặc định giúp tránh lặp lại các tham số phổ biến, trong khi các thuộc tính quan trọng không có default buộc người gọi cung cấp rõ ràng.
+If a macro is invoked without a required attribute, Ant reports an error when executing the macro invocation. Default values avoid repeating common parameters, while critical attributes without defaults force the caller to supply them explicitly.
 
-`default` có thể là chuỗi rỗng nếu muốn tham số không bắt buộc nhưng mặc định không có nội dung:
+`default` can be an empty string if you want an optional parameter that defaults to having no content:
 
 ```xml
 <macrodef name="copy-optional-config">
@@ -107,11 +107,11 @@ Nếu macro được gọi mà thiếu attribute bắt buộc, Ant báo lỗi kh
 </macrodef>
 ```
 
-Trong ví dụ này, nếu không truyền `destination`, file được sao chép tới `build/config.properties`. Người gọi có thể truyền đường dẫn khác khi cần. Chọn default sao cho task bên trong luôn nhận được giá trị hợp lệ.
+In this example, if `destination` is omitted, the file is copied to `build/config.properties`. Callers can supply another path when needed. Choose defaults so that inner tasks always receive a valid value.
 
-## 3. Thay thế tham số bằng cú pháp `@{...}`
+## 3. Substituting parameters with the `@{...}` syntax
 
-`@{attribute-name}` là cú pháp tham chiếu attribute riêng của MacroDef. Khi Ant tạo một lần thực thi macro, nó thay placeholder này bằng giá trị được truyền vào hoặc giá trị default.
+`@{attribute-name}` is MacroDef's dedicated attribute reference syntax. When Ant instantiates a macro execution, it replaces this placeholder with the passed value or the default value.
 
 ```xml
 <macrodef name="package-module">
@@ -132,20 +132,20 @@ Trong ví dụ này, nếu không truyền `destination`, file được sao ché
 </target>
 ```
 
-Khi macro chạy cho `customer`, các placeholder được thay bằng `customer` và `2.1.0`. Lần gọi cho `invoice` tạo một JAR khác với version `3.0.0`. Cùng một định nghĩa có thể dùng nhiều lần mà không phải sao chép các task `<mkdir>` và `<jar>`.
+When the macro runs for `customer`, the placeholders are replaced with `customer` and `2.1.0`. The invocation for `invoice` creates another JAR with version `3.0.0`. The same definition can be reused multiple times without duplicating `<mkdir>` and `<jar>` tasks.
 
-Tên trong `@{...}` phải khớp với tên attribute đã khai báo trong macro. Nếu viết sai tên hoặc tham chiếu một attribute chưa được khai báo, macro không có giá trị tương ứng để thay thế và thường sẽ để lại chuỗi không mong muốn trong cấu hình task, dẫn tới lỗi ở task được tạo. Hãy giữ tên attribute ngắn, có nghĩa và nhất quán.
+The name inside `@{...}` must match an attribute declared in the macro. If misspelled or referencing an undeclared attribute, the macro has no matching value to substitute and usually leaves an unintended string in the task configuration, causing errors in the generated task. Keep attribute names short, meaningful, and consistent.
 
-### Không nhầm `@{...}` với `${...}`
+### Do not confuse `@{...}` with `${...}`
 
-Ant có hai cơ chế thay thế thường xuất hiện cạnh nhau:
+Ant has two substitution mechanisms that frequently appear side by side:
 
-| Cú pháp | Ý nghĩa | Nguồn giá trị |
+| Syntax | Meaning | Value source |
 |---|---|---|
-| `${property}` | Thay Ant property | Property đã được khai báo bằng `<property>`, command line `-D` hoặc cơ chế tương ứng |
-| `@{attribute}` | Thay tham số macro | Attribute được khai báo trong `<macrodef>` và truyền ở lần gọi macro |
+| `${property}` | Ant property expansion | Property declared via `<property>`, command-line `-D`, or equivalent mechanism |
+| `@{attribute}` | Macro parameter substitution | Attribute declared in `<macrodef>` and passed at macro invocation |
 
-Ví dụ:
+Example:
 
 ```xml
 <property name="build.dir" location="build"/>
@@ -165,13 +165,13 @@ Ví dụ:
 </target>
 ```
 
-`module` thay đổi theo mỗi lần gọi macro nên dùng `@{module}`. `build.dir` là cấu hình chung của build nên dùng `${build.dir}`. Có thể dùng cả hai cú pháp trong cùng một thuộc tính XML như `destdir` ở ví dụ trên.
+`module` changes per macro invocation so it uses `@{module}`. `build.dir` is a shared build configuration so it uses `${build.dir}`. Both syntaxes can appear in the same XML attribute, such as `destdir` above.
 
-Không thể thay `${build.dir}` bằng `@{build.dir}` trừ khi macro có khai báo attribute tên `build.dir`. Ngược lại, khai báo Ant property `module` không tự tạo attribute `@{module}` cho macro.
+You cannot replace `${build.dir}` with `@{build.dir}` unless the macro declares an attribute named `build.dir`. Conversely, declaring an Ant property `module` does not automatically create a macro attribute `@{module}`.
 
-## 4. Tái sử dụng macro với nhiều tham số
+## 4. Reusing macros with multiple parameters
 
-Macro thường nhận nhiều attribute để mô tả các phần khác nhau của cùng một quy trình. Ví dụ sau đóng gói một module với tên, thư mục class, thư mục output và main class:
+Macros often accept multiple attributes to describe different parts of the same workflow. The following example packages a module given its name, class directory, output directory, and main class:
 
 ```xml
 <property name="dist.dir" location="build/distribution"/>
@@ -208,17 +208,17 @@ Macro thường nhận nhiều attribute để mô tả các phần khác nhau c
 </target>
 ```
 
-Các attribute mô tả dữ liệu khác nhau; các task bên trong macro mô tả quy trình chung. Khi cần thay đổi cách tạo JAR, chỉ cần sửa định nghĩa `build-executable-jar` thay vì sửa từng nơi gọi.
+The attributes describe varying data; the tasks inside the macro describe the shared workflow. When you need to change how JARs are built, you only update the `build-executable-jar` definition instead of every call site.
 
-Nếu danh sách tham số tăng quá nhiều, hãy cân nhắc gom cấu hình chung thành Ant property hoặc dùng nested element để người gọi truyền một cấu trúc phức tạp hơn. Macro với quá nhiều attribute thường khó đọc và dễ bị gọi sai.
+If the parameter list grows too large, consider moving shared settings into Ant properties or using nested elements so callers can pass more complex structures. Macros with too many attributes become hard to read and error-prone to invoke.
 
-## 5. Kiểm soát mở rộng property bằng `doubleexpanding`
+## 5. Controlling property expansion with `doubleexpanding`
 
-Attribute của MacroDef có thuộc tính `doubleexpanding` (từ Ant 1.8.3) để kiểm soát việc mở rộng Ant property trong giá trị attribute. Mặc định là `true`: giá trị attribute có thể được mở rộng khi macro được gọi và một lần nữa khi nội dung macro được thực thi. Đặt `doubleexpanding="false"` để tắt lần mở rộng thứ hai.
+MacroDef attributes support a `doubleexpanding` attribute (since Ant 1.8.3) to control property expansion inside attribute values. The default is `true`: an attribute value can be expanded when the macro is invoked and again when the macro body executes. Set `doubleexpanding="false"` to disable the second expansion pass.
 
-Điểm này quan trọng khi giá trị macro có chứa biểu thức `${...}` cần được giữ lại cho một giai đoạn xử lý sau, hoặc khi macro được lồng trong một macro khác. Nếu không kiểm soát, biểu thức property có thể được thay thế sớm hơn thời điểm mong muốn.
+This matters when a macro value contains a `${...}` expression that must be preserved for a later processing stage, or when a macro is nested inside another macro. Without controlling it, a property expression may be substituted earlier than intended.
 
-Ví dụ khai báo attribute không mở rộng lần thứ hai:
+Example declaring an attribute without a second expansion pass:
 
 ```xml
 <macrodef name="write-template-reference">
@@ -230,15 +230,15 @@ Ví dụ khai báo attribute không mở rộng lần thứ hai:
 </macrodef>
 ```
 
-`doubleexpanding` không thay đổi vai trò của `@{expression}`: placeholder vẫn được thay bằng giá trị attribute. Nó chỉ điều khiển số lần Ant mở rộng property expression `${...}` nằm bên trong giá trị đó. Hãy giữ mặc định khi cần hành vi mở rộng thông thường; chỉ đặt `false` khi có yêu cầu giữ biểu thức để xử lý ở một giai đoạn khác.
+`doubleexpanding` does not change the role of `@{expression}`: the placeholder is still replaced by the attribute value. It only controls how many times Ant expands `${...}` property expressions embedded inside that value. Keep the default when normal expansion behavior is expected; only set `false` when you specifically need to preserve an expression for later processing.
 
-Khi làm việc với macro lồng nhau hoặc chuỗi có chứa `${...}` theo nghĩa đen, nên tạo một ví dụ nhỏ và quan sát output thực tế. Điều này giúp xác định biểu thức được thay ở thời điểm gọi macro hay trong lần thực thi tiếp theo.
+When working with nested macros or strings containing literal `${...}`, create a small test case and inspect the actual output. This helps verify whether an expression is substituted at macro invocation time or during subsequent execution.
 
-## 6. Attribute và nested element
+## 6. Attributes and nested elements
 
-Attribute phù hợp với giá trị đơn như tên module, version, đường dẫn hoặc cờ bật/tắt. Khi macro cần nhận một cấu trúc XML như classpath hoặc danh sách file, có thể khai báo nested element bằng `<element>` thay vì cố gắng truyền toàn bộ cấu trúc qua một chuỗi attribute.
+Attributes suit single values such as module names, versions, paths, or boolean flags. When a macro needs to accept an XML structure such as a classpath or file list, declare a nested element with `<element>` instead of trying to pack the whole structure into a string attribute.
 
-Ví dụ:
+Example:
 
 ```xml
 <macrodef name="compile-with-extra-classpath">
@@ -269,46 +269,46 @@ Ví dụ:
 </target>
 ```
 
-Macro nhận `source` và `destination` qua attribute, còn `extra-classpath` là một nested element có thể chứa nhiều phần tử `pathelement`. Từ khóa `optional="true"` cho phép không truyền nested element đó; nếu bỏ `optional`, phần tử là bắt buộc theo mặc định.
+The macro receives `source` and `destination` via attributes, while `extra-classpath` is a nested element that can contain multiple `pathelement` tags. `optional="true"` allows omitting that nested element; if `optional` is omitted, the element is required by default.
 
-Có thể khai báo `implicit="true"` cho element để các phần tử con trực tiếp của lời gọi macro được đưa vào vị trí element đó mà không cần bọc trong thẻ cùng tên. Cách này tiện nhưng làm cấu trúc invocation kém tường minh; chỉ dùng khi macro có một vùng nested content rõ ràng.
+You can set `implicit="true"` on an element so direct child elements of the macro call are placed at that element's position without a wrapper tag of the same name. This is convenient, though it makes invocation structure less explicit; use it only when the macro has one clear nested content area.
 
-## 7. Phạm vi và tổ chức macro
+## 7. Scope and organization of macros
 
-MacroDef là cách tạo task tùy chỉnh ở cấp build file. Nó không tạo target, không tự thêm dependency giữa các target và không tự quyết định khi nào chạy. Macro invocation chạy tại vị trí nó xuất hiện trong target hoặc trong nội dung build được thực thi.
+MacroDef is a way to create custom tasks at the build-file level. It does not create targets, does not add target dependencies, and does not decide on its own when to run. A macro invocation runs wherever it appears inside a target or executed build logic.
 
-Nên đặt các macro dùng chung ở gần đầu build file hoặc trong file build được import để người đọc tìm thấy định nghĩa trước khi xem nơi gọi. Tên macro nên mô tả hành động, ví dụ `compile-module`, `copy-config` hoặc `build-executable-jar`; tên attribute nên mô tả dữ liệu mà người gọi cần cung cấp.
+Place shared macros near the top of the build file or in an imported build file so readers see the definitions before their call sites. Macro names should describe actions, such as `compile-module`, `copy-config`, or `build-executable-jar`; attribute names should describe the data callers must supply.
 
-Khi một macro trở nên phức tạp, hãy tách quy trình thành những macro nhỏ hơn hoặc target có dependency rõ ràng. Macro phù hợp để tái sử dụng một nhóm task có cùng cấu trúc; target phù hợp hơn khi cần mô tả một giai đoạn build có tên, có thể được gọi độc lập và có quan hệ `depends` với các target khác.
+When a macro becomes complex, split the workflow into smaller macros or targets with clear dependencies. Macros are ideal for reusing a group of tasks with a uniform structure; targets are better suited for describing named build stages that can be invoked independently and participate in `depends` relationships.
 
-## 8. Lỗi thường gặp và cách xử lý
+## 8. Common errors and solutions
 
-1. **Dùng `${name}` thay cho `@{name}` trong macro.** `${name}` tìm Ant property; nó không tham chiếu attribute của macro. Dùng `@{name}` cho tham số khai báo bằng `<attribute>`.
-2. **Gọi macro thiếu attribute bắt buộc.** Thêm giá trị ở invocation hoặc khai báo `default` nếu có giá trị mặc định hợp lý.
-3. **Tên placeholder không khớp.** Đảm bảo `@{sourceDir}` khớp chính xác với `<attribute name="sourceDir"/>`.
-4. **Đặt default không phù hợp.** Giá trị mặc định rỗng có thể khiến task con nhận đường dẫn không hợp lệ. Chỉ đặt default khi macro có thể xử lý giá trị đó.
-5. **Sao chép XML thay vì truyền tham số.** Nếu chỉ khác tên module hoặc đường dẫn, hãy đưa phần khác biệt thành attribute để dùng chung quy trình.
-6. **Macro có quá nhiều attribute.** Khi tham số trở nên khó hiểu, gom cấu hình chung vào property hoặc dùng nested element cho dữ liệu có cấu trúc.
-7. **Property bị mở rộng sai thời điểm.** Kiểm tra `doubleexpanding`; đặt `false` nếu cần bỏ lần mở rộng thứ hai và giữ biểu thức cho giai đoạn sau.
-8. **Nhầm macro với target.** Macro là task tùy chỉnh được gọi tại vị trí xuất hiện; target là đơn vị thực thi có tên và có thể khai báo `depends`, `if`, `unless`.
-9. **Đưa nhiều nested element nhưng không khai báo `<element>`.** Nếu macro cần nhận XML lồng, khai báo element trong định nghĩa và dùng placeholder element tương ứng trong thân macro.
-10. **Dùng macro để che một quy trình quá lớn.** Giữ macro tập trung vào một thao tác có cấu trúc ổn định để invocation vẫn dễ đọc.
+1. **Using `${name}` instead of `@{name}` inside a macro.** `${name}` looks up an Ant property; it does not reference a macro attribute. Use `@{name}` for parameters declared with `<attribute>`.
+2. **Invoking a macro without a required attribute.** Supply the value at the call site or declare a `default` if a sensible default exists.
+3. **Mismatched placeholder names.** Ensure `@{sourceDir}` matches `<attribute name="sourceDir"/>` accurately.
+4. **Setting an unsuitable default.** An empty default value may cause child tasks to receive an invalid path. Only set a default when the macro can safely handle that value.
+5. **Duplicating XML instead of parameterizing.** If only module names or paths differ, turn those differences into attributes to share the workflow.
+6. **Macros with too many attributes.** When parameters become unwieldy, move shared configuration into properties or use nested elements for structured data.
+7. **Properties expanding at the wrong time.** Check `doubleexpanding`; set `false` if you need to skip the second expansion pass and preserve expressions for a later stage.
+8. **Confusing macros with targets.** A macro is a custom task invoked where it appears; a target is a named execution unit that can declare `depends`, `if`, and `unless`.
+9. **Passing nested elements without declaring `<element>`.** If a macro needs to accept nested XML, declare the element in the definition and place the corresponding placeholder element in the macro body.
+10. **Using a macro to hide an overly large workflow.** Keep macros focused on an operation with a stable structure so invocations remain easy to read.
 
-## 9. Quy trình thiết kế macro có tham số
+## 9. Process for designing parameterized macros
 
-Khi chuyển một đoạn XML lặp lại thành macro, có thể thực hiện theo trình tự:
+When converting a repeated XML block into a macro, you can follow these steps:
 
-1. Tìm các task có cấu trúc giống nhau và xác định phần nào thực sự thay đổi giữa các lần dùng.
-2. Đưa mỗi giá trị đơn cần thay đổi thành một `<attribute>` có tên dễ hiểu.
-3. Chọn attribute bắt buộc hay có `default` dựa trên yêu cầu của task.
-4. Thay các giá trị thay đổi trong `<sequential>` bằng `@{attribute-name}`.
-5. Giữ các cấu hình dùng chung dưới dạng Ant property `${property}`.
-6. Nếu cần nhận danh sách hoặc cấu trúc XML, khai báo `<element>` và dùng nested element placeholder.
-7. Gọi macro từ target với các giá trị cụ thể; kiểm tra mỗi lần gọi tạo đúng đường dẫn và artifact mong muốn.
-8. Chỉ điều chỉnh `doubleexpanding` khi có yêu cầu rõ ràng về thời điểm mở rộng property.
+1. Identify tasks with identical structure and determine which parts actually vary across uses.
+2. Turn each varying single value into an `<attribute>` with a clear name.
+3. Decide whether each attribute should be required or have a `default` based on task requirements.
+4. Replace varying values inside `<sequential>` with `@{attribute-name}`.
+5. Keep shared configuration as Ant properties `${property}`.
+6. If you need to accept lists or XML structures, declare `<element>` and use nested element placeholders.
+7. Invoke the macro from targets with concrete values; verify that each invocation produces the expected paths and artifacts.
+8. Only adjust `doubleexpanding` when there is a clear requirement regarding property expansion timing.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Ant Manual — MacroDef Task](https://ant.apache.org/manual/Tasks/macrodef.html): định nghĩa macro, attribute, default value, nested element và cú pháp `@{...}`.
-- [Apache Ant Manual — Property Task](https://ant.apache.org/manual/Tasks/property.html): khai báo và mở rộng Ant property bằng cú pháp `${...}`.
-- [Apache Ant Manual — Javac Task](https://ant.apache.org/manual/Tasks/javac.html): ví dụ task được tái sử dụng trong macro để biên dịch mã Java.
+- [Apache Ant Manual — MacroDef Task](https://ant.apache.org/manual/Tasks/macrodef.html): macro definitions, attributes, default values, nested elements, and `@{...}` syntax.
+- [Apache Ant Manual — Property Task](https://ant.apache.org/manual/Tasks/property.html): declaring and expanding Ant properties with `${...}` syntax.
+- [Apache Ant Manual — Javac Task](https://ant.apache.org/manual/Tasks/javac.html): example task reused inside macros for compiling Java code.

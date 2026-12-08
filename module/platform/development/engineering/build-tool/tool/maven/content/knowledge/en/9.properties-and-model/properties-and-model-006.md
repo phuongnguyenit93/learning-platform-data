@@ -1,95 +1,95 @@
-# Dùng `help:evaluate` để kiểm tra một giá trị thực tế trong Maven
+# Using `help:evaluate` to Inspect Actual Values in Maven
 
-## 1. Khi nhìn vào POM chưa đủ để biết Maven đang dùng giá trị nào
+## 1. When Looking at the POM Is Not Enough to Know What Value Maven Uses
 
-Một dự án Maven có thể nhận cấu hình từ `pom.xml` hiện tại, parent POM, thuộc tính trong `<properties>`, profile đang hoạt động, thông số `-D` trên dòng lệnh, thông tin Maven Settings và các giá trị mặc định. Vì vậy, **giá trị Maven thực sự nhìn thấy** có thể khác điều bạn đọc được ở một dòng trong file POM.
+A Maven project can draw configuration from the current `pom.xml`, parent POM, properties in `<properties>`, active profiles, `-D` options on the command line, Maven Settings, and default values. Therefore, **the value Maven actually sees** can differ from what you read on a single line in the POM file.
 
-Một số câu hỏi thực tế:
+Some practical questions:
 
-- Artifact đang có phiên bản nào sau khi kế thừa parent POM?
-- Maven nhận `groupId` và `artifactId` cuối cùng là gì?
-- Thư mục `target` của project nằm ở đâu?
-- Thuộc tính `maven.compiler.release` đang được tính ra là `17`, `21` hay một giá trị khác?
-- Khi chạy build cho một module con, biểu thức `project.version` phản ánh module nào?
-- Profile hoặc option dòng lệnh có làm thay đổi giá trị đang được dùng không?
+- What version does the artifact have after inheriting from the parent POM?
+- What final `groupId` and `artifactId` does Maven resolve?
+- Where is the project's `target` directory located?
+- Is the `maven.compiler.release` property evaluating to `17`, `21`, or something else?
+- When running a build for a child module, which module does `project.version` reflect?
+- Did a profile or command-line option alter the value being used?
 
-**Maven Help Plugin** cung cấp goal **`help:evaluate`** để đánh giá **một biểu thức Maven** trong ngữ cảnh project đã chọn. Đây là cách kiểm tra tập trung trước khi suy đoán lỗi cấu hình.
+The **Maven Help Plugin** provides the **`help:evaluate`** goal to evaluate **a single Maven expression** in the context of the selected project. This is a focused way to check before guessing configuration errors.
 
-Lệnh thường dùng nhất:
+Most common command:
 
 ```bash
 mvn help:evaluate -Dexpression=project.version
 ```
 
-Dạng gọn, thuận tiện cho script hoặc chỉ cần kết quả:
+Compact form, convenient for scripts or when you only want the result:
 
 ```bash
 mvn -q help:evaluate -Dexpression=project.version -DforceStdout
 ```
 
-Nếu POM có version `1.4.0-SNAPSHOT`, lệnh thứ hai có thể trả về đúng một giá trị:
+If the POM has version `1.4.0-SNAPSHOT`, the second command can return a single value:
 
 ```text
 1.4.0-SNAPSHOT
 ```
 
-Đó là dữ liệu do Maven đánh giá, **không phải** một dòng được sao chép thủ công từ POM.
+That is data evaluated by Maven, **not** a line manually copied from the POM.
 
-## 2. Hiểu đúng `help:evaluate` và cách truyền expression
+## 2. Understanding `help:evaluate` and Passing Expressions Correctly
 
-`help:evaluate` là **goal của Maven Help Plugin**, không phải phase trong lifecycle. Nó đánh giá expression trong ngữ cảnh Maven, có thể truy cập các thuộc tính project, một số thuộc tính Settings, system properties và user properties khi phù hợp.
+`help:evaluate` is a **goal of the Maven Help Plugin**, not a lifecycle phase. It evaluates an expression in Maven's context, capable of accessing project properties, certain Settings properties, system properties, and user properties where applicable.
 
-Mẫu cú pháp:
+Syntax pattern:
 
 ```text
-mvn [các-option-Maven] help:evaluate -Dexpression=<tên-biểu-thức>
+mvn [Maven-options] help:evaluate -Dexpression=<expression-name>
 ```
 
-Có bốn thành phần:
+There are four parts:
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 | --- | --- | --- |
-| `mvn` | `mvn` hoặc Maven Wrapper của dự án | Chạy Maven |
-| `help:evaluate` | `help:evaluate` | Goal của Maven Help Plugin |
-| `-Dexpression=...` | `-Dexpression=project.version` | Yêu cầu goal đánh giá biểu thức chỉ định |
-| `-q -DforceStdout` | `-q -DforceStdout` | Giảm log Maven và yêu cầu vẫn in giá trị ra stdout |
+| `mvn` | `mvn` or the project's Maven Wrapper | Runs Maven |
+| `help:evaluate` | `help:evaluate` | Goal of the Maven Help Plugin |
+| `-Dexpression=...` | `-Dexpression=project.version` | Asks the goal to evaluate the specified expression |
+| `-q -DforceStdout` | `-q -DforceStdout` | Reduces Maven logs and forces printing the value to stdout |
 
-**Cú pháp quan trọng:** khi dùng tham số `-Dexpression`, bạn truyền **tên biểu thức không bao gồm cặp ký tự `${...}`**.
+**Crucial syntax:** when using the `-Dexpression` parameter, pass the **expression name without the `${...}` wrapper**.
 
-Đúng:
+Correct:
 
 ```bash
 mvn help:evaluate -Dexpression=project.version
 mvn help:evaluate -Dexpression=project.build.directory
 ```
 
-Không nên truyền theo cách này:
+Do not pass it like this:
 
 ```bash
 mvn help:evaluate -Dexpression=${project.version}
 ```
 
-Ví dụ cuối không phù hợp với định dạng tham số `expression` và có thể bị shell diễn giải đặc biệt. Cú pháp `${project.version}` thường dùng **bên trong POM hoặc ở chế độ nhập expression tương tác**; còn tham số `-Dexpression` chỉ cần `project.version`.
+The last example does not match the `expression` parameter format and can be specially interpreted by the shell. The `${project.version}` syntax is normally used **inside a POM or in interactive expression entry mode**; the `-Dexpression` parameter just needs `project.version`.
 
-Nếu chạy:
+If you run:
 
 ```bash
 mvn help:evaluate
 ```
 
-Help Plugin có thể mở chế độ **tương tác**, yêu cầu bạn nhập biểu thức tại prompt. Ở đó người dùng có thể nhập `${project.version}` theo hướng dẫn của plugin. Với automation/CI, ưu tiên `-Dexpression=...` để tránh prompt chờ người dùng.
+the Help Plugin can open **interactive mode**, prompting you to enter an expression at the prompt. There, the user can enter `${project.version}` per the plugin's prompt instructions. For automation/CI, prefer `-Dexpression=...` to avoid waiting for user input.
 
-### `-q` và `-DforceStdout` giải quyết hai việc khác nhau
+### `-q` and `-DforceStdout` Solve Two Different Things
 
-- `-q` (quiet) là option **toàn cục của Maven**, giảm các log `[INFO]`.
-- `-DforceStdout` là **tham số của goal `help:evaluate`** (được hỗ trợ từ Maven Help Plugin 3.1.0), yêu cầu in kết quả dù Maven đang chạy quiet.
-- Dùng cả hai giúp dễ đưa kết quả sang script, nhưng kết quả vẫn phụ thuộc khả năng resolve expression, môi trường và phiên bản plugin.
+- `-q` (quiet) is a **global Maven option** that suppresses `[INFO]` logs.
+- `-DforceStdout` is a **parameter of the `help:evaluate` goal** (supported since Maven Help Plugin 3.1.0) that forces printing the result even when Maven runs in quiet mode.
+- Using both makes it easy to pipe results into scripts, though the output still depends on expression resolvability, environment, and plugin version.
 
-Không nên dùng riêng `-q` rồi thấy output trống mà kết luận thuộc tính bằng chuỗi rỗng: chính `-q` có thể đã ẩn output. Hãy dùng `-DforceStdout` cùng `-q` và kiểm tra exit code khi làm automation.
+Do not use `-q` alone and then conclude a property is an empty string upon seeing blank output: `-q` itself may have hidden the output. Use `-DforceStdout` alongside `-q` and check the exit code when automating.
 
-## 3. Ví dụ hoàn chỉnh: dự án Java 17 với các giá trị dễ đối chiếu
+## 3. Complete Example: Java 17 Project with Easy-to-Verify Values
 
-Tạo cấu trúc sau:
+Create the following structure:
 
 ```text
 model-check/
@@ -152,9 +152,9 @@ public final class App {
 }
 ```
 
-Dự án này dùng JDK 17+ và Maven tương thích (Maven Help Plugin 3.5.2 yêu cầu Maven 3.6.3+). Lần đầu chạy Help Plugin có thể cần tải plugin/phụ thuộc của nó từ repository. Bài tập không yêu cầu dependency ứng dụng bên ngoài.
+This project uses JDK 17+ and a compatible Maven version (Maven Help Plugin 3.5.2 requires Maven 3.6.3+). On the first run, the Help Plugin may need to download the plugin/its dependencies from a repository. The exercise requires no external application dependencies.
 
-Từ thư mục `model-check/`, chạy lần lượt:
+From the `model-check/` directory, run sequentially:
 
 ```bash
 mvn -version
@@ -164,7 +164,7 @@ mvn -q help:evaluate -Dexpression=project.version -DforceStdout
 mvn -q help:evaluate -Dexpression=project.packaging -DforceStdout
 ```
 
-Kết quả kỳ vọng cho **bốn lệnh `help:evaluate` tương ứng**, theo đúng thứ tự:
+Expected results for the **four corresponding `help:evaluate` commands**, in exact order:
 
 ```text
 dev.example
@@ -173,68 +173,68 @@ model-check
 jar
 ```
 
-Các dòng trên là **bốn lần chạy Maven độc lập**, không phải một lệnh tự động in bốn giá trị. Cách hiển thị dòng cuối và log tải plugin có thể khác tùy terminal; phần **giá trị** cần đối chiếu chính là nội dung được liệt kê.
+The lines above represent **four independent Maven runs**, not a single command automatically printing four values. Trailing newline behavior and plugin download logs may vary by terminal; the **values** to verify are the ones listed.
 
-Kiểm tra thuộc tính tự đặt:
+Check custom-defined properties:
 
 ```bash
 mvn -q help:evaluate -Dexpression=maven.compiler.release -DforceStdout
 mvn -q help:evaluate -Dexpression=app.channel -DforceStdout
 ```
 
-Với POM như trên, kết quả kỳ vọng lần lượt là:
+With the POM above, the expected results respectively are:
 
 ```text
 17
 local
 ```
 
-Lệnh đầu xác nhận **giá trị thuộc tính Maven** `maven.compiler.release`, chứ chưa chứng minh JDK đang chạy Maven đúng là 17. Muốn biết Maven thực sự chạy bằng JDK nào, dùng `mvn -version` và nếu cần kiểm tra riêng `java -version`. Phiên bản Java runtime và thuộc tính biên dịch là hai khái niệm khác nhau.
+The first command confirms the **Maven property value** `maven.compiler.release`, not that the JDK running Maven is actually 17. To find out which JDK Maven actually runs on, use `mvn -version` and, if needed, check `java -version` separately. The Java runtime version and the compilation property are two different concepts.
 
-### Xác minh ứng dụng thật sự build được
+### Verifying the Application Actually Builds
 
-Chạy:
+Run:
 
 ```bash
 mvn clean package
 java -cp target/model-check-1.4.0-SNAPSHOT.jar demo.App
 ```
 
-Nếu build thành công, stdout **của ứng dụng Java** chính xác là:
+If the build succeeds, the stdout **of the Java application** is exactly:
 
 ```text
 Model checked
 ```
 
-Lệnh `java -cp` dùng classpath và tên lớp vì JAR trong ví dụ chưa được cấu hình `Main-Class`. Không mặc định sử dụng `java -jar` với JAR này.
+The `java -cp` command uses the classpath and class name because the JAR in the example does not configure `Main-Class`. Do not assume `java -jar` works with this JAR.
 
-Điểm cần phân biệt:
+Points to distinguish:
 
-- `help:evaluate` chỉ **đọc và đánh giá expression**; không nhất thiết compile hay test.
-- `mvn clean package` gọi lifecycle build và tạo artifact theo cấu hình.
-- Xem `project.version` bằng Help Plugin không đồng nghĩa toàn bộ build sẽ thành công; vẫn có thể lỗi compile, test, plugin hoặc dependency.
+- `help:evaluate` only **reads and evaluates an expression**; it does not necessarily compile or test.
+- `mvn clean package` invokes the build lifecycle and produces the artifact per configuration.
+- Viewing `project.version` with the Help Plugin does not mean the entire build will succeed; compile, test, plugin, or dependency errors can still occur.
 
-## 4. Các expression hữu ích để kiểm tra một giá trị cụ thể
+## 4. Useful Expressions for Inspecting Specific Values
 
-| Expression | Nội dung thường nhận được | Dùng khi nào |
+| Expression | Typical Output | When to Use |
 | --- | --- | --- |
-| `project.groupId` | Group ID sau khi Maven tính project model | Nghi kế thừa từ parent, tọa độ dependency sai |
-| `project.artifactId` | Artifact ID của project đang chọn | Kiểm tra build nhầm module |
-| `project.version` | Version cuối cùng của project | Kiểm tra parent version, CI-friendly version, release |
-| `project.packaging` | `jar`, `war`, `pom`... | Muốn biết project đóng gói theo kiểu gì |
-| `project.name` | Tên hiển thị của project | Kiểm tra tên mô tả, không phải artifactId |
-| `project.basedir` | Đường dẫn gốc của project | Maven đang chọn POM tại thư mục nào |
-| `project.build.directory` | Thư mục output build | Tìm đúng `target` hoặc output đã tùy chỉnh |
-| `project.build.finalName` | Tên cơ sở của file output | Biết tên JAR/WAR mặc định hoặc đã tùy chỉnh |
-| `project.build.sourceDirectory` | Đường dẫn main source | Kiểm tra project đổi layout `src/main/java` |
-| `maven.compiler.release` | Thuộc tính do POM/profile/CLI khai | Kiểm tra cấu hình Java target |
-| `app.channel` | Thuộc tính tùy chọn trong ví dụ | Kiểm tra property của riêng ứng dụng |
-| `settings.localRepository` | Đường dẫn local repository khi biểu thức có giá trị trong settings được dùng | Tra cấu hình repository của môi trường |
-| `user.home` | Thư mục home trong Java system properties | Chẩn đoán nơi Maven tra file cấu hình người dùng |
+| `project.groupId` | Group ID after Maven computes the project model | Suspecting parent inheritance or wrong dependency coordinates |
+| `project.artifactId` | Artifact ID of the selected project | Checking whether the wrong module is being built |
+| `project.version` | Final version of the project | Checking parent version, CI-friendly version, release |
+| `project.packaging` | `jar`, `war`, `pom`, etc. | Wanting to know how the project is packaged |
+| `project.name` | Display name of the project | Checking the descriptive name, not `artifactId` |
+| `project.basedir` | Root path of the project | Which directory Maven picked the POM from |
+| `project.build.directory` | Build output directory | Finding the exact `target` or customized output |
+| `project.build.finalName` | Base name of the output file | Knowing the default or customized JAR/WAR name |
+| `project.build.sourceDirectory` | Main source path | Checking if the project changed the `src/main/java` layout |
+| `maven.compiler.release` | Property declared by POM/profile/CLI | Checking Java target configuration |
+| `app.channel` | Optional property in the example | Checking an application-specific property |
+| `settings.localRepository` | Local repository path when settings value applies | Inspecting the environment's repository configuration |
+| `user.home` | Home directory in Java system properties | Diagnosing where Maven looks for user config files |
 
-Các thuộc tính liên quan đến đường dẫn và môi trường sẽ **khác nhau giữa máy**. Với output path, bạn cần quan tâm xem đường dẫn có trỏ về đúng module hay thư mục tùy chỉnh thay vì đoán một chuỗi cố định.
+Properties involving paths and environments will **differ across machines**. For output paths, verify whether the path points to the right module or custom directory rather than expecting a fixed string.
 
-Ví dụ:
+Example:
 
 ```bash
 mvn -q help:evaluate -Dexpression=project.basedir -DforceStdout
@@ -242,62 +242,62 @@ mvn -q help:evaluate -Dexpression=project.build.directory -DforceStdout
 mvn -q help:evaluate -Dexpression=project.build.finalName -DforceStdout
 ```
 
-Nếu dự án không thay đổi `<build><directory>` hoặc `<finalName>`, kết quả thứ hai thường kết thúc bằng `model-check/target` (hoặc dấu phân cách Windows tương ứng), còn kết quả thứ ba là:
+If the project has not changed `<build><directory>` or `<finalName>`, the second result usually ends with `model-check/target` (or the corresponding Windows separator), and the third result is:
 
 ```text
 model-check-1.4.0-SNAPSHOT
 ```
 
-Đừng gán nhầm `finalName` với `artifactId`: tên file đầu ra có thể tùy chỉnh mà không đổi GAV của artifact. Khi cần biết chính xác file JAR cuối cùng, hãy đối chiếu cấu hình plugin đóng gói và output thực tế sau build.
+Do not conflate `finalName` with `artifactId`: the output filename can be customized without changing the artifact's GAV. When you need to know the exact final JAR file, cross-reference the packaging plugin configuration and actual post-build output.
 
-## 5. Khi project nằm ở một thư mục khác: kết hợp với `-f`
+## 5. When the Project Is in Another Directory: Combining with `-f`
 
-`help:evaluate` cần đánh giá giá trị trong **project đúng**. Nếu terminal đang ở bên ngoài `model-check/`, chỉ rõ POM:
+`help:evaluate` needs to evaluate values in the **right project**. If your terminal is outside `model-check/`, specify the POM explicitly:
 
 ```bash
 mvn -f model-check/pom.xml -q help:evaluate -Dexpression=project.version -DforceStdout
 ```
 
-Giả sử hiện tại bạn đứng trong thư mục cha chứa `model-check`, lệnh này trả về:
+Assuming you are currently in the parent directory containing `model-check`, this command returns:
 
 ```text
 1.4.0-SNAPSHOT
 ```
 
-Ở đây:
+Here:
 
-- `-f model-check/pom.xml` chọn đúng file POM.
-- `-Dexpression=project.version` chọn giá trị cần kiểm tra.
-- `-q -DforceStdout` giúp in giá trị gọn.
+- `-f model-check/pom.xml` selects the right POM file.
+- `-Dexpression=project.version` selects the value to inspect.
+- `-q -DforceStdout` prints the value cleanly.
 
-Nếu có nhiều POM trong repository, chỉ chạy `mvn help:evaluate ...` mà không để ý CWD dễ khiến bạn đọc giá trị **của project khác**. Đây là nguồn sai lệch nguy hiểm hơn cả lỗi cú pháp, vì lệnh vẫn có thể trả ra một giá trị hoàn toàn hợp lệ.
+If there are multiple POMs in a repository, running `mvn help:evaluate ...` without paying attention to the CWD can easily make you read a value **from the wrong project**. This is a more dangerous source of error than a syntax error, because the command still returns a completely valid-looking value.
 
-### Dự án Maven nhiều module
+### Multi-Module Maven Projects
 
-Giả sử cấu trúc:
+Suppose the structure is:
 
 ```text
 shop/
 ├── pom.xml              # parent/aggregator
-├── core/pom.xml          # module core
-└── app/pom.xml           # module app
+├── core/pom.xml          # core module
+└── app/pom.xml           # app module
 ```
 
-Muốn xem version của **module app**, cách rõ ràng là:
+To inspect the version of the **app module**, the explicit way is:
 
 ```bash
 mvn -f shop/app/pom.xml -q help:evaluate -Dexpression=project.version -DforceStdout
 ```
 
-Nếu module kế thừa version từ parent, Maven sẽ cố xây dựng effective model của module để đánh giá expression; parent cần resolve được theo cơ chế `relativePath`/repository. Vì vậy một lỗi khi parent không tìm thấy khác với việc thuộc tính `project.version` không tồn tại.
+If the module inherits its version from the parent, Maven will attempt to build the module's effective model to evaluate the expression; the parent must be resolvable via `relativePath`/repository. Thus, an error when the parent is not found differs from the `project.version` property not existing.
 
-Khi gọi goal ở root aggregator và build reactor nhiều module, Maven có thể thực thi goal cho nhiều project theo ngữ cảnh, khiến output không còn là một giá trị duy nhất. Khi viết script lấy một giá trị, hãy chọn POM/module mục tiêu bằng `-f` hoặc cấu hình reactor chính xác; không mặc nhiên coi dòng đầu tiên là version mong muốn.
+When invoking a goal at the root aggregator across a multi-module reactor build, Maven may execute the goal for multiple projects in context, causing the output to no longer be a single value. When scripting to extract one value, target the exact POM/module with `-f` or proper reactor options; do not blindly assume the first line is the desired version.
 
-## 6. Vì sao giá trị thực tế có thể khác dòng bạn đang đọc?
+## 6. Why Might the Actual Value Differ from the Line You Are Reading?
 
-### 6.1. Kế thừa từ parent POM
+### 6.1. Inheritance from a Parent POM
 
-POM con có thể không khai `<groupId>` hoặc `<version>` mà kế thừa từ parent:
+A child POM may omit `<groupId>` or `<version>` and inherit them from its parent:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0">
@@ -314,19 +314,19 @@ POM con có thể không khai `<groupId>` hoặc `<version>` mà kế thừa t�
 </project>
 ```
 
-Đây là **đoạn POM minh họa có parent tương ứng**, chưa thể build độc lập nếu parent `shop-parent:2.3.0` không tồn tại/không thể resolve. Nếu kế thừa hợp lệ, `project.groupId` của `shop-app` thường là `dev.example` và `project.version` là `2.3.0`. Tìm `<version>` ở phần top-level của POM con mà không thấy không có nghĩa project thiếu version.
+This is an **illustrative POM snippet with a matching parent**, which cannot build standalone if `shop-parent:2.3.0` does not exist/cannot be resolved. If inheritance is valid, `project.groupId` of `shop-app` is typically `dev.example` and `project.version` is `2.3.0`. Looking for `<version>` at the top level of the child POM and not finding it does not mean the project lacks a version.
 
-Dùng:
+Use:
 
 ```bash
 mvn -f shop/app/pom.xml -q help:evaluate -Dexpression=project.version -DforceStdout
 ```
 
-để lấy version sau kế thừa trong môi trường mà parent resolve thành công.
+to obtain the inherited version in an environment where the parent resolves successfully.
 
-### 6.2. Property và profile
+### 6.2. Properties and Profiles
 
-Ví dụ POM có giá trị mặc định:
+Example POM with a default value:
 
 ```xml
 <properties>
@@ -343,38 +343,38 @@ Ví dụ POM có giá trị mặc định:
 </profiles>
 ```
 
-Đây là **các đoạn cấu hình đặt trong `<project>`**, không phải một POM độc lập. Nếu profile `staging` được áp dụng đúng, Maven có thể đánh giá:
+These are **configuration snippets placed inside `<project>`**, not a standalone POM. If the `staging` profile is applied properly, Maven can evaluate:
 
 ```bash
 mvn -q help:evaluate -Dexpression=app.channel -DforceStdout
 mvn -Pstaging -q help:evaluate -Dexpression=app.channel -DforceStdout
 ```
 
-Thực tế mong đợi với hai trường hợp trên lần lượt là `local` và `staging`, **giả sử không có profile khác hay user property ghi đè**. Thứ tự ưu tiên và quá trình merge cấu hình cần được xét nếu nhiều nguồn cùng đặt tên property.
+Expected actual values in those two cases are `local` and `staging` respectively, **assuming no other profiles or user properties override them**. Precedence and configuration merging must be examined if multiple sources set the same property name.
 
-Một cách kiểm chứng profile là:
+One way to verify profiles is:
 
 ```bash
 mvn help:active-profiles
 ```
 
-Lệnh này cho biết profile nào đang hoạt động; sau đó chạy `help:evaluate` trong **cùng điều kiện option, environment và POM** để xem giá trị. Không so sánh hai lần chạy dùng profile khác nhau rồi kết luận Maven tính sai.
+This command tells you which profiles are active; then run `help:evaluate` under the **exact same options, environment, and POM** to check the value. Do not compare two runs using different profiles and conclude Maven miscalculated.
 
-### 6.3. User property dòng lệnh
+### 6.3. Command-Line User Properties
 
-Nhiều cấu hình build có thể được điều khiển bằng `-Dkey=value`. Ví dụ, nếu POM dùng property `app.channel`, câu lệnh:
+Many build settings can be controlled with `-Dkey=value`. For example, if the POM uses the `app.channel` property, the command:
 
 ```bash
 mvn -q help:evaluate -Dexpression=app.channel -DforceStdout -Dapp.channel=ci
 ```
 
-thường thể hiện giá trị `ci` trong ngữ cảnh user property ở invocation đó. **Tham số `-Dexpression` chỉ là tham số của Help Plugin**; nó không thay đổi giá trị `project.version` hay `app.channel`, còn `-Dapp.channel=ci` là một giá trị người dùng truyền thêm vào Maven.
+typically shows `ci` in the user-property context of that invocation. **The `-Dexpression` parameter is only a Help Plugin parameter**; it does not change `project.version` or `app.channel`, whereas `-Dapp.channel=ci` is an extra user-supplied value passed to Maven.
 
-Đối với quá trình resolve phức tạp, không suy ra chỉ từ một biểu thức rằng tất cả plugin đều dùng giá trị đó. Hãy kiểm tra phần plugin configuration thực sự nhận được, phiên bản plugin và những điều kiện kích hoạt.
+For complex resolution paths, do not conclude from a single expression alone that every plugin uses that value. Inspect the actual plugin configuration received, plugin version, and activation conditions.
 
-## 7. Script chỉ cần giá trị: quiet, stdout và exit code
+## 7. Scripts Needing Only the Value: Quiet, Stdout, and Exit Code
 
-Khi muốn xuất version để gắn nhãn artifact hoặc dùng trong bước CI, nên tránh phải lọc các dòng log `[INFO]`.
+When extracting a version to tag an artifact or feed a CI step, avoid having to grep out `[INFO]` log lines.
 
 **Bash / Linux / macOS:**
 
@@ -383,7 +383,7 @@ VERSION="$(mvn -q help:evaluate -Dexpression=project.version -DforceStdout)"
 printf '%s\n' "$VERSION"
 ```
 
-Nếu lệnh Maven trả mã lỗi, script thực tế cần dừng và xử lý lỗi thay vì coi biến rỗng là version hợp lệ. Khi build phụ thuộc repository qua network, lần chạy đầu có thể tải plugin; trong CI nên pin Maven Help Plugin version và kiểm soát repository.
+If the Maven command returns a non-zero exit code, a real script should stop and handle the failure rather than treating an empty variable as a valid version. When builds depend on networked repositories, the first run might download the plugin; in CI, pin the Maven Help Plugin version and control repository access.
 
 **PowerShell:**
 
@@ -392,33 +392,33 @@ $projectVersion = (& mvn -q help:evaluate '-Dexpression=project.version' '-Dforc
 $projectVersion
 ```
 
-Trong PowerShell, mã thoát của ứng dụng native có thể được kiểm tra qua `$LASTEXITCODE` sau invocation. Với automation nghiêm ngặt cần kiểm tra thành công trước khi dùng chuỗi `$projectVersion`. Khi có nhiều module/biểu thức không tồn tại, không ép lấy dòng đầu tiên cho xong.
+In PowerShell, the native executable's exit code can be checked via `$LASTEXITCODE` after invocation. Strict automation must check for success before using `$projectVersion`. When there are multiple modules or nonexistent expressions, do not force taking the first line as a workaround.
 
-Nếu một công cụ **chỉ** nhận path để lưu output, Help Plugin cũng có tham số `-Doutput=<file>`. Nhưng việc ghi file khi evaluate khác với việc in giá trị ra stdout; trong các script đơn giản, `-q -DforceStdout` thường đủ.
+If a tool **only** accepts a file path to store output, the Help Plugin also has `-Doutput=<file>`. However, writing a file during `evaluate` differs from printing the value to stdout; in simple scripts, `-q -DforceStdout` is usually enough.
 
-### Có nên gọi goal với tọa độ đầy đủ?
+### Should You Invoke the Goal Using Full Coordinates?
 
-Nếu muốn tránh phụ thuộc plugin prefix hoặc phiên bản resolve, bạn có thể gọi goal bằng tọa độ đầy đủ đã pin:
+If you want to avoid relying on plugin prefix resolution or implicit version resolution, you can invoke the goal with pinned full coordinates:
 
 ```bash
 mvn -q org.apache.maven.plugins:maven-help-plugin:3.5.2:evaluate -Dexpression=project.version -DforceStdout
 ```
 
-Cách này hữu ích trong môi trường tự động hóa vì chỉ rõ plugin và version. Trong POM minh họa phía trên, Help Plugin `3.5.2` đã được khai nên `mvn help:evaluate` cũng dùng version đã xác định trong project đó.
+This is useful in automated environments because it specifies the exact plugin and version. In the sample POM above, Help Plugin `3.5.2` is already declared, so `mvn help:evaluate` also uses the version specified in that project.
 
-## 8. `help:evaluate` khác gì `help:effective-pom` và `help:effective-settings`?
+## 8. How Does `help:evaluate` Differ from `help:effective-pom` and `help:effective-settings`?
 
-| Công cụ | Trả lời câu hỏi | Phạm vi |
+| Tool | Question Answered | Scope |
 | --- | --- | --- |
-| `help:evaluate` | “Biểu thức `project.version` hiện bằng bao nhiêu?” | Một giá trị cụ thể |
-| `help:effective-pom` | “Sau parent, profiles và quản lý plugin/dependency, mô hình POM trông thế nào?” | Bức tranh POM tổng thể |
-| `help:effective-settings` | “Maven dùng các settings hiệu lực nào?” | Mô hình settings từ các nguồn cấu hình |
-| `help:active-profiles` | “Profile nào đang hoạt động?” | Trạng thái profile |
-| `mvn -version` | “Maven và Java runtime đang chạy là bản nào?” | Môi trường công cụ |
+| `help:evaluate` | "What does the `project.version` expression currently evaluate to?" | One specific value |
+| `help:effective-pom` | "After parent, profiles, and plugin/dependency management, what does the POM model look like?" | Overall POM picture |
+| `help:effective-settings` | "What effective settings is Maven using?" | Settings model from config sources |
+| `help:active-profiles` | "Which profiles are currently active?" | Profile status |
+| `mvn -version` | "Which Maven and Java runtime versions are running?" | Tooling environment |
 
-Nếu chỉ cần xác nhận `project.artifactId`, `help:evaluate` gọn và dễ tự động hóa. Nếu giá trị bất ngờ, mở rộng sang `help:effective-pom` hoặc xem active profiles để tìm nguồn định nghĩa.
+If you only need to confirm `project.artifactId`, `help:evaluate` is concise and easy to automate. If the value is unexpected, broaden to `help:effective-pom` or inspect active profiles to find where it was defined.
 
-Ví dụ:
+Examples:
 
 ```bash
 mvn -q help:evaluate -Dexpression=project.version -DforceStdout
@@ -426,65 +426,65 @@ mvn help:effective-pom
 mvn help:active-profiles
 ```
 
-Một giá trị được evaluate thành công không đồng nghĩa POM đã đáp ứng toàn bộ quy tắc nghiệp vụ, hoặc mọi dependency/plugin đã tải và chạy đúng. `help:evaluate` là **công cụ quan sát mô hình/thuộc tính**, không thay thế `mvn test`, `mvn verify` hay `mvn dependency:tree`.
+An expression evaluating successfully does not mean the POM satisfies all business rules, or that every dependency/plugin downloaded and ran cleanly. `help:evaluate` is a **model/property inspection tool**, not a replacement for `mvn test`, `mvn verify`, or `mvn dependency:tree`.
 
-## 9. Khi expression bị lỗi hoặc kết quả không như mong muốn
+## 9. When an Expression Errors or Produces Unexpected Results
 
-### Trường hợp 1: biểu thức không tồn tại
+### Case 1: Expression Does Not Exist
 
-Ví dụ:
+Example:
 
 ```bash
 mvn help:evaluate -Dexpression=does.not.exist
 ```
 
-Plugin có thể trả về thông tin kiểu `null object or invalid expression` hoặc kết quả không đánh giá được tùy version/điều kiện. Điều này thường có nghĩa Maven không tìm thấy expression tương ứng trong ngữ cảnh hiện tại. Không nên tự gán giá trị mặc định “0” hoặc chuỗi rỗng khi chưa hiểu nguồn.
+The plugin may output something like `null object or invalid expression` or an unevaluated result depending on version/conditions. This usually means Maven could not find a matching expression in the current context. Do not assume a default of "0" or an empty string without understanding the source.
 
-Kiểm tra chính tả, POM được chọn, profile, parent và nguồn property. Đừng mặc định mọi key trong file XML đều có một expression với tên bạn tự đặt.
+Check spelling, selected POM, profiles, parent, and property sources. Do not assume every key in an XML file automatically exposes an expression with a name you invented.
 
-### Trường hợp 2: kết quả sai project
+### Case 2: Result Comes from the Wrong Project
 
-Bạn đứng ở monorepo root hoặc một module khác, nên `project.version` vẫn có giá trị nhưng thuộc **project khác**. Hãy đọc `project.artifactId` và `project.basedir`, sau đó chạy với `-f path/to/pom.xml`.
+You are standing at a monorepo root or in another module, so `project.version` has a value, but it belongs to a **different project**. Check `project.artifactId` and `project.basedir`, then run with `-f path/to/pom.xml`.
 
 ```bash
 mvn -q help:evaluate -Dexpression=project.artifactId -DforceStdout
 mvn -q help:evaluate -Dexpression=project.basedir -DforceStdout
 ```
 
-### Trường hợp 3: output rỗng vì `-q`
+### Case 3: Output Is Empty Because of `-q`
 
-Nếu dùng `-q` nhưng quên `-DforceStdout`, output có thể bị ẩn. Khắc phục bằng việc thêm `-DforceStdout` hoặc bỏ `-q` để xem thông báo đầy đủ.
+If you use `-q` but forget `-DforceStdout`, output may be suppressed. Fix it by adding `-DforceStdout` or removing `-q` to inspect full messages.
 
-### Trường hợp 4: lỗi tải Maven Help Plugin
+### Case 4: Error Downloading Maven Help Plugin
 
-Có thể do mạng, mirror, repository nội bộ, quyền truy cập, credentials hoặc phiên bản plugin. Đây là **lỗi môi trường/plugin resolution**, không phải dấu hiệu chắc chắn expression bị sai. Kiểm tra `mvn -version`, `settings.xml`, repository và log lỗi; không cần xóa toàn bộ `~/.m2/repository` khi một artifact/plugin có vấn đề.
+This may be due to network, mirrors, internal repositories, permissions, credentials, or plugin version. That is a **plugin resolution/environment error**, not definitive proof that the expression is wrong. Check `mvn -version`, `settings.xml`, repositories, and error logs; you do not need to wipe all of `~/.m2/repository` when a single artifact/plugin has an issue.
 
-### Trường hợp 5: giá trị không khớp POM đang xem
+### Case 5: Value Does Not Match the POM You Are Viewing
 
-Cần xét thứ tự và cơ chế hợp nhất từ parent, `<properties>`, profiles, user properties, settings và default value. Chạy `help:effective-pom` rồi đối chiếu POM gốc; thử tắt/bật profile có chủ đích thay vì sửa bừa.
+Examine the ordering and merging across parent, `<properties>`, profiles, user properties, settings, and defaults. Run `help:effective-pom` and compare against the source POM; intentionally toggle profiles rather than editing blindly.
 
-### Trường hợp 6: lệnh hoạt động khi chạy tương tác nhưng script kẹt
+### Case 6: Command Works Interactively but Script Hangs
 
-Nếu không truyền `-Dexpression`, goal có thể yêu cầu nhập từ bàn phím. Trong CI/script luôn truyền biểu thức cụ thể và xử lý exit code.
+If `-Dexpression` is omitted, the goal may wait for keyboard input. In CI/scripts, always pass a specific expression and handle the exit code.
 
-### Trường hợp 7: bạn cần xem một giá trị runtime của ứng dụng
+### Case 7: You Need to Inspect an Application Runtime Value
 
-`help:evaluate` biết các biểu thức của **Maven lúc build**. Nó **không** truy cập trạng thái runtime của Spring Boot bean, giá trị trả về của một API hay biến Java chỉ tồn tại sau khi app khởi động. Nếu bạn cần biết runtime config thực tế, dùng công cụ quan sát ứng dụng hoặc test đúng phạm vi.
+`help:evaluate` knows **Maven build-time** expressions. It does **not** access runtime state of a Spring Boot bean, an API return value, or Java variables that only exist after the app starts. If you need actual runtime config, use application observability tools or appropriately scoped tests.
 
-## 10. Quy trình kiểm chứng một giá trị thực tế
+## 10. Workflow for Verifying an Actual Value
 
-Khi gặp câu hỏi “Maven hiện đang dùng giá trị X nào?”, thực hiện theo thứ tự:
+When faced with the question "What value X is Maven currently using?", proceed in order:
 
-1. **Chọn đúng project:** đứng ở thư mục có `pom.xml` hoặc dùng `mvn -f path/to/pom.xml`.
-2. **Chọn một expression phù hợp:** ví dụ `project.version`, `project.build.directory` hoặc `maven.compiler.release`.
-3. **Chạy lệnh đánh giá:** `mvn -q help:evaluate -Dexpression=... -DforceStdout`.
-4. **So sánh với kỳ vọng và nguồn khai báo:** POM hiện tại, parent, profiles, `-D` và settings.
-5. **Nếu giá trị bất ngờ:** mở `help:effective-pom`, `help:active-profiles` hoặc xem cấu hình plugin liên quan.
-6. **Nếu cần chứng minh hành vi build:** chạy phase thực sự như `mvn test` hoặc `mvn clean verify`, rồi kiểm tra file output/test report. Giá trị đã đúng chưa bảo đảm mọi bước build sẽ đúng.
+1. **Select the right project:** be in the directory with `pom.xml` or pass `mvn -f path/to/pom.xml`.
+2. **Choose a suitable expression:** e.g., `project.version`, `project.build.directory`, or `maven.compiler.release`.
+3. **Run the evaluation command:** `mvn -q help:evaluate -Dexpression=... -DforceStdout`.
+4. **Compare with expectations and declaration sources:** current POM, parent, profiles, `-D`, and settings.
+5. **If the value is unexpected:** inspect `help:effective-pom`, `help:active-profiles`, or relevant plugin configuration.
+6. **If you need to prove build behavior:** run an actual phase like `mvn test` or `mvn clean verify`, and inspect output files/test reports. A right value alone does not guarantee all build steps succeed.
 
-### Bài tập tự kiểm tra
+### Self-Check Exercises
 
-Cho POM:
+Given the POM:
 
 ```xml
 <groupId>dev.example</groupId>
@@ -495,63 +495,63 @@ Cho POM:
 </properties>
 ```
 
-Đây là **đoạn trích** cần đặt trong POM hợp lệ (không thể chạy độc lập). Giả sử không có parent/profile/user property nào thay đổi các giá trị đó.
+This is an **excerpt** that must sit inside a valid POM (cannot run standalone). Assume no parent/profile/user property alters those values.
 
-**Câu 1:** expression nào giúp xem version của artifact?
+**Question 1:** Which expression lets you check the artifact's version?
 
 ```bash
 mvn -q help:evaluate -Dexpression=project.version -DforceStdout
 ```
 
-Giá trị dự kiến: `0.8.0-SNAPSHOT`.
+Expected value: `0.8.0-SNAPSHOT`.
 
-**Câu 2:** expression nào giúp xem Java release mà POM cấu hình?
+**Question 2:** Which expression lets you check the Java release configured in the POM?
 
 ```bash
 mvn -q help:evaluate -Dexpression=maven.compiler.release -DforceStdout
 ```
 
-Giá trị dự kiến: `17`. Đây là **giá trị property**, không phải bằng chứng `java -version` đang dùng JDK 17.
+Expected value: `17`. This is a **property value**, not proof that `java -version` uses JDK 17.
 
-**Câu 3:** làm sao biết đang đánh giá đúng module?
+**Question 3:** How do you know you are evaluating the right module?
 
 ```bash
 mvn -q help:evaluate -Dexpression=project.artifactId -DforceStdout
 mvn -q help:evaluate -Dexpression=project.basedir -DforceStdout
 ```
 
-Giá trị `project.artifactId` dự kiến là `catalog-service`; basedir là đường dẫn phụ thuộc nơi đặt module.
+Expected `project.artifactId` is `catalog-service`; `basedir` is the path where the module resides.
 
-## 11. Những sai lầm cần tránh
+## 11. Mistakes to Avoid
 
-**“Có thể truyền `-Dexpression=${project.version}` vì trong POM viết như vậy.”** Tham số `expression` của Help Plugin yêu cầu tên **`project.version`** không có cặp `${...}`.
+**"You can pass `-Dexpression=${project.version}` because that's how it's written in the POM."** The Help Plugin's `expression` parameter expects the name **`project.version`** without `${...}`.
 
-**“Chỉ cần `-q` là có stdout sạch.”** Khi quiet, kết quả có thể bị ẩn. Thêm `-DforceStdout` và kiểm tra exit code nếu dùng cho script.
+**"`-q` alone gives clean stdout."** In quiet mode, the result can be hidden. Add `-DforceStdout` and check the exit code when scripting.
 
-**“`help:evaluate` tự build project.”** Đây là plugin goal để đánh giá một expression; nó không tự đồng nghĩa chạy chuỗi compile/test/package.
+**"`help:evaluate` builds the project itself."** This is a plugin goal to evaluate an expression; it does not automatically run the compile/test/package sequence.
 
-**“Giá trị thấy trong POM con luôn là giá trị hiệu lực.”** Parent, profile và user properties có thể làm giá trị khác. Dùng Help Plugin để quan sát và effective POM để hiểu nguồn.
+**"The value visible in the child POM is always the effective value."** Parent, profiles, and user properties can produce a different value. Use Help Plugin to observe and effective POM to trace the source.
 
-**“`project.version` là phiên bản Maven/JDK.”** Đó là version của artifact/project. `mvn -version` cho biết Maven/JDK chạy Maven; `maven.compiler.release` cho biết Java target theo property.
+**"`project.version` is the Maven/JDK version."** It is the artifact/project version. `mvn -version` shows the Maven/JDK running Maven; `maven.compiler.release` specifies the Java compilation target via property.
 
-**“Giá trị không hiển thị thì cứ coi là null hợp lệ.”** Không. Kiểm tra expression, project, profile, log và phiên bản plugin trước khi sử dụng trong automation.
+**"If no value shows up, just treat it as a valid null."** No. Check the expression, project, profiles, logs, and plugin version before using it in automation.
 
-**“Gọi Help Plugin tại aggregator luôn chỉ in một giá trị.”** Không chắc; phụ thuộc phạm vi các project mà Maven thực thi goal. Khi cần một giá trị, chỉ định đúng POM/module.
+**"Invoking Help Plugin at the aggregator always prints only one value."** Not necessarily; it depends on the scope of projects Maven executes the goal against. When you need one value, specify the exact POM/module.
 
-## 12. Checklist sử dụng ngay
+## 12. Immediate-Use Checklist
 
-- [ ] Đang ở đúng project hoặc đã truyền `-f` chính xác.
-- [ ] Expression không có cặp `${...}` trong `-Dexpression`.
-- [ ] Nếu cần stdout sạch, sử dụng `-q -DforceStdout` với phiên bản Help Plugin hỗ trợ.
-- [ ] Biết expression thuộc `project.*`, Maven property, Settings hay system property.
-- [ ] Đã xét parent POM, active profile và những `-D` khác.
-- [ ] Với giá trị đường dẫn, đối chiếu project basedir và filesystem thật.
-- [ ] Với script/CI, kiểm tra exit code và dữ liệu hợp lệ trước khi dùng.
-- [ ] Khi một value đúng nhưng build vẫn lỗi, tiếp tục kiểm tra plugin execution, dependency và lifecycle thật.
+- [ ] Standing in the right project or passed `-f` accurately.
+- [ ] Expression has no `${...}` braces inside `-Dexpression`.
+- [ ] For clean stdout, using `-q -DforceStdout` with a Help Plugin version that supports it.
+- [ ] Know whether the expression belongs to `project.*`, Maven property, Settings, or system property.
+- [ ] Accounted for parent POM, active profiles, and other `-D` flags.
+- [ ] For path values, cross-checked project `basedir` and the actual filesystem.
+- [ ] For scripts/CI, checked exit code and valid data before use.
+- [ ] When a value is right yet the build still fails, continue inspecting plugin execution, dependencies, and the real lifecycle.
 
-**Ghi nhớ:** `help:evaluate` giúp hỏi Maven **“biểu thức này hiện được đánh giá bằng gì?”**. Truyền `-Dexpression=project.version` để chọn câu hỏi; dùng `-q -DforceStdout` để đọc kết quả gọn; dùng `-f` khi cần chọn đúng project. Đây là thao tác nhỏ nhưng đặc biệt hữu ích để xác minh cấu hình thực tế thay vì suy đoán từ một dòng trong POM.
+**Remember:** `help:evaluate` lets you ask Maven **"what does this expression currently evaluate to?"** Pass `-Dexpression=project.version` to pick the question; use `-q -DforceStdout` to read a clean answer; use `-f` when selecting the right project. This is a small step, yet especially valuable for verifying real configuration instead of guessing from a single line in the POM.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [Maven Help Plugin — help:evaluate (3.5.2)](https://maven.apache.org/components/plugins-archives/maven-help-plugin-3.5.2/evaluate-mojo.html)
 - [Maven Help Plugin — Usage](https://maven.apache.org/plugins/maven-help-plugin/usage.html)

@@ -1,198 +1,198 @@
-# Phân biệt hàng đợi thường với hàng đợi ưu tiên
+# Distinguishing an Ordinary Queue from a Priority Queue
 
-> **Học phần:** COMPUTER_SCIENCE_DATA_STRUCTURES  
-> **Phạm vi:** Xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị. Học bất biến, thao tác và độ phức tạp về thời gian, bộ nhớ để lựa chọn cấu trúc phù hợp với từng bài toán.  
-> **Chương:** Hàng đợi và deque
+> **Module:** COMPUTER_SCIENCE_DATA_STRUCTURES  
+> **Scope:** Build data structure foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs. Study invariants, operations, and time/space complexity to select the right structure for each problem.  
+> **Chapter:** Queues and Deques
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **hàng đợi thường (FIFO queue)** với **hàng đợi ưu tiên (priority queue)** dựa trên quy tắc chọn phần tử tiếp theo, không chỉ dựa trên tên phương thức.
-2. Mô tả hợp đồng của **enqueue/insert**, **dequeue/extract**, **peek**, **is_empty** và xác định điều gì xảy ra khi nhiều phần tử có cùng độ ưu tiên.
-3. Giải thích vì sao **deque** không tự động là priority queue và vì sao **heap** là một cách cài đặt priority queue chứ không phải bản thân hợp đồng ADT.
-4. Sử dụng **collections.deque** cho FIFO và **heapq** cho priority queue ổn định theo thứ tự đến trong cùng một mức ưu tiên.
-5. So sánh các phương án lưu trữ theo **bất biến**, **thời gian thao tác**, **bộ nhớ** và các yêu cầu thực tế như công bằng, thay đổi độ ưu tiên hay hủy tác vụ.
-6. Chọn cấu trúc phù hợp cho những tình huống như xử lý đơn hàng, điều phối công việc, BFS, Dijkstra và xử lý sự kiện.
+1. Distinguish an **ordinary queue (FIFO queue)** from a **priority queue** based on the rule selecting the next element, not just method names.
+2. Describe the contracts for **enqueue/insert**, **dequeue/extract**, **peek**, and **is_empty**, and specify what happens when multiple elements share the same priority.
+3. Explain why a **deque** is not automatically a priority queue and why a **heap** is an implementation of a priority queue rather than the ADT contract itself.
+4. Use **collections.deque** for FIFO and **heapq** for a priority queue stable by arrival order within the same priority level.
+5. Compare storage approaches by **invariants**, **operation time**, **memory**, and practical requirements such as fairness, priority updates, or task cancellation.
+6. Choose suitable structures for scenarios like order processing, job scheduling, BFS, Dijkstra's algorithm, and event simulation.
 
-## 1. Hai hàng đợi nhận cùng dữ liệu nhưng xử lý theo thứ tự khác nhau
+## 1. Two Queues Receive the Same Data Yet Process in Different Orders
 
-Một hệ thống tiếp nhận bốn yêu cầu theo đúng thứ tự thời gian:
+A system receives four requests in chronological order:
 
-| Thứ tự đến | Yêu cầu | Mức ưu tiên | Ý nghĩa |
+| Arrival order | Request | Priority level | Meaning |
 | ---: | --- | ---: | --- |
-| 1 | A | 3 | Bình thường |
-| 2 | B | 1 | Khẩn cấp |
-| 3 | C | 5 | Thấp |
-| 4 | D | 1 | Khẩn cấp |
+| 1 | A | 3 | Normal |
+| 2 | B | 1 | Urgent |
+| 3 | C | 5 | Low |
+| 4 | D | 1 | Urgent |
 
-Giả sử **số ưu tiên càng nhỏ thì càng khẩn cấp**. Đây là quy ước của ví dụ, không phải quy định chung cho mọi ứng dụng.
+Suppose **smaller priority numbers are more urgent**. This is a convention of this example, not a universal rule across all applications.
 
-**Nếu dùng hàng đợi FIFO:**
+**If using a FIFO queue:**
 
 ~~~text
-ĐẦU                                           CUỐI
+FRONT                                         REAR
  |                                              |
  v                                              v
 [ A, p=3 ] -> [ B, p=1 ] -> [ C, p=5 ] -> [ D, p=1 ]
 
-Thứ tự lấy ra: A -> B -> C -> D
+Retrieval order: A -> B -> C -> D
 ~~~
 
-FIFO chỉ quan tâm **thời điểm thêm vào**, không quan tâm số p gắn với phần tử.
+FIFO cares solely about **insertion time**, ignoring the number `p` attached to each item.
 
-**Nếu dùng hàng đợi ưu tiên với số nhỏ hơn được lấy trước:**
+**If using a priority queue where smaller numbers come out first:**
 
 ~~~text
-Các yêu cầu chờ: A(p=3), B(p=1), C(p=5), D(p=1)
+Waiting requests: A(p=3), B(p=1), C(p=5), D(p=1)
 
-Thứ tự lấy theo mức ưu tiên: B/D -> A -> C
+Retrieval order by priority: B/D -> A -> C
 ~~~
 
-B và D đều có ưu tiên 1. Nếu yêu cầu **FIFO trong cùng mức ưu tiên**, thứ tự cụ thể là:
+Both B and D have priority 1. If **FIFO within the same priority level** is required, the exact order is:
 
 ~~~text
 B -> D -> A -> C
 ~~~
 
-Nếu **không có quy tắc phá hòa** giữa các phần tử có cùng ưu tiên, kết quả có thể là **D -> B -> A -> C**. Đó vẫn có thể là một priority queue hợp lệ nếu hợp đồng chỉ quy định chọn **một phần tử có ưu tiên cao nhất**, chứ không cam kết ổn định.
+If **no tie-breaking rule** is specified for equal priorities, the output might be **D -> B -> A -> C**. That can still be a valid priority queue if the contract only promises returning **some highest-priority item** without guaranteeing stability.
 
-**Kết luận trung tâm:** Cả hai đều lưu các phần tử đang chờ, nhưng **FIFO chọn theo thứ tự đến**; **priority queue chọn theo mức ưu tiên**. Thứ tự nhận và thứ tự xử lý có thể khác nhau.
+**Central takeaway:** Both hold waiting items, yet **FIFO selects by arrival order**, whereas a **priority queue selects by priority level**. Arrival order and processing order can diverge.
 
-## 2. ADT mô tả hành vi, không quy định phải dùng mảng hay heap
+## 2. An ADT Describes Behavior, Not Arrays or Heaps
 
-**Kiểu dữ liệu trừu tượng (Abstract Data Type — ADT)** xác định những thao tác và kết quả có thể quan sát. Nó không bắt buộc sử dụng một cách lưu trữ cụ thể.
+An **Abstract Data Type (ADT)** specifies observable operations and outcomes. It does not mandate a specific underlying storage mechanism.
 
-### 2.1. Hợp đồng hàng đợi FIFO
+### 2.1. FIFO Queue Contract
 
-Mô hình hàng đợi thường là dãy:
+The standard queue model is a sequence:
 
 ~~~text
 Q = [q0, q1, ..., q(n-1)]
 
-q0       : phần tử vào sớm nhất còn nằm trong hàng đợi
-q(n-1)   : phần tử vào gần nhất
+q0       : earliest-inserted element remaining in the queue
+q(n-1)   : most recently inserted element
 ~~~
 
-Các phép toán:
+Operations:
 
-- **enqueue(x):** Thêm x vào cuối dãy.
-- **dequeue():** Khi không rỗng, trả và xóa **q0**, phần tử đầu tiên.
-- **peek()/front():** Khi không rỗng, trả q0 **không xóa**.
-- **is_empty(), size():** Kiểm tra trạng thái; không thay đổi thứ tự.
+- **enqueue(x):** Append x to the end of the sequence.
+- **dequeue():** When non-empty, return and remove **q0**, the first element.
+- **peek()/front():** When non-empty, return q0 **without removing**.
+- **is_empty(), size():** Check state without altering order.
 
-Hợp đồng FIFO là: **nếu x được enqueue trước y và cả hai vẫn đang chờ, x sẽ được dequeue trước y**.
+The FIFO contract is: **if x is enqueued before y and both remain waiting, x will be dequeued before y**.
 
-### 2.2. Hợp đồng hàng đợi ưu tiên
+### 2.2. Priority Queue Contract
 
-Mỗi phần tử được gắn một **khóa ưu tiên (priority key)**. Với chính sách **min-priority**, khóa nhỏ nhất sẽ được lấy trước:
+Each item carries a **priority key**. Under a **min-priority** policy, the smallest key is retrieved first:
 
 ~~~text
-P = tập hoặc đa tập các mục (priority, value)
+P = set or multiset of (priority, value) entries
 
 insert(value, priority)
-extract_min()  -> trả và xóa một mục có priority nhỏ nhất
-peek_min()     -> xem một mục có priority nhỏ nhất, không xóa
+extract_min()  -> return and remove an entry with minimum priority
+peek_min()     -> inspect an entry with minimum priority without removing
 ~~~
 
-Với **max-priority**, khóa lớn nhất được lấy trước (**extract_max**, **peek_max**).
+Under **max-priority**, the largest key is retrieved first (**extract_max**, **peek_max**).
 
-**Khái niệm “ưu tiên cao nhất” là quyết định của ứng dụng.** Khi dùng min-priority, số 1 thắng số 3; khi dùng max-priority, số 10 có thể thắng số 3. Phải định nghĩa chiều so sánh trước khi viết mã.
+**"Highest priority" is an application decision.** In min-priority, 1 beats 3; in max-priority, 10 beats 3. Define comparison direction before writing code.
 
-Priority queue có thể chứa các phần tử trùng giá trị hoặc trùng khóa. Khi bằng nhau, một hợp đồng cơ bản **không tự đảm bảo FIFO**; muốn có tính ổn định phải nêu rõ và cài đặt thêm.
+A priority queue can contain duplicate values or duplicate keys. On ties, a basic contract **does not guarantee FIFO**; stability must be explicitly specified and implemented if needed.
 
-### 2.3. Phép toán tên giống nhau, ngữ nghĩa không giống nhau
+### 2.3. Similar Operation Names, Different Semantics
 
-| Phép toán trừu tượng | FIFO queue | Priority queue |
+| Abstract operation | FIFO queue | Priority queue |
 | --- | --- | --- |
-| **Thêm x** | X vào **cuối thứ tự đến** | X được đăng ký với một **mức ưu tiên** |
-| **Lấy và xóa** | Lấy **phần tử đến sớm nhất** | Lấy **phần tử có khóa ưu tiên tốt nhất** |
-| **Xem phần tử kế tiếp** | Xem **đầu hàng FIFO** | Xem **phần tử đứng đầu theo ưu tiên** |
-| **Cùng ưu tiên** | Không liên quan đến thứ tự | Cần quy định cách phá hòa nếu muốn thứ tự ổn định |
-| **Có cần sắp xếp mọi phần tử?** | Không | Không bắt buộc; heap chỉ bảo đảm phần tử tốt nhất ở gốc |
-| **Có thể đổi thứ tự lấy khi thêm mục mới?** | Mục mới luôn đợi sau các mục đã có | Có; mục mới khẩn cấp hơn có thể được lấy ngay ở lần extract kế tiếp |
+| **Insert x** | Appends x at **end of arrival order** | Registers x with a **priority level** |
+| **Retrieve and remove** | Takes **earliest-arriving element** | Takes **element with best priority key** |
+| **Peek next element** | Inspects **FIFO front** | Inspects **top element by priority** |
+| **Equal priority** | Irrelevant to ordering | Requires tie-breaker if stable order is wanted |
+| **Need all elements sorted?** | No | Not required; a heap only keeps the best item at the root |
+| **Can new items change removal order?** | New items always wait behind earlier items | Yes; a more urgent new item can be extracted next |
 
-Ví dụ, sau khi enqueue A rồi B, FIFO sẽ lấy A trước dù B rất khẩn cấp. Priority queue có thể lấy B trước A nếu B có khóa ưu tiên tốt hơn.
+For instance, after enqueuing A then B, FIFO always serves A first no matter how urgent B is. A priority queue can serve B ahead of A if B has a better priority key.
 
-## 3. Đặt queue, deque, stack và priority queue cạnh nhau
+## 3. Queue, Deque, Stack, and Priority Queue Side by Side
 
-Các cấu trúc này gần nhau ở hình thức “lưu các phần tử chờ”, nhưng **bất biến thao tác** khác nhau:
+These structures appear similar as "containers for waiting elements," yet their **operation invariants** differ:
 
-| Cấu trúc | Quy tắc chính | Thao tác lấy thông dụng | Trường hợp sử dụng |
+| Structure | Primary rule | Typical removal | Use cases |
 | --- | --- | --- | --- |
-| **Queue** | FIFO, vào trước ra trước | dequeue ở đầu | Hàng đợi yêu cầu theo thứ tự đến |
-| **Stack** | LIFO, vào sau ra trước | pop ở đỉnh | Undo, kiểm tra ngoặc, backtracking |
-| **Deque** | Cho phép thêm/xóa **cả hai đầu** | pop trái hoặc phải theo lựa chọn | Sliding window, hai đầu công việc |
-| **Priority queue** | Theo khóa ưu tiên | extract-min/max | Lập lịch ưu tiên, Dijkstra |
+| **Queue** | FIFO, first in first out | `dequeue` at front | Arrival-ordered request queues |
+| **Stack** | LIFO, last in first out | `pop` at top | Undo, bracket matching, backtracking |
+| **Deque** | Allows add/remove at **both ends** | `pop` left or right by choice | Sliding windows, two-ended worklists |
+| **Priority queue** | By priority key | `extract-min/max` | Priority scheduling, Dijkstra |
 
-Một **deque** có thể được dùng **như queue** bằng cách thêm bên phải và lấy bên trái, hoặc **như stack** bằng cách thêm/lấy cùng một đầu. Nhưng deque **không tự đánh giá priority** của các phần tử.
+A **deque** can act **like a queue** (append right, pop left) or **like a stack** (push and pop at the same end). Yet a deque **does not evaluate item priorities automatically**.
 
-Tương tự, **heap** không phải định nghĩa của priority queue. Heap là **một biểu diễn** có tính chất thuận lợi cho tìm phần tử ưu tiên tốt nhất.
+Likewise, a **heap** is not the definition of a priority queue. A heap is **one representation** suited for finding the highest-priority item efficiently.
 
 ~~~text
-FIFO queue:      A -> B -> C          lấy A
-Stack:           A -> B -> C          lấy C (nếu C là đỉnh)
-Min-priority:    A(3), B(1), C(5)     lấy B
+FIFO queue:      A -> B -> C          removes A
+Stack:           A -> B -> C          removes C (if C is on top)
+Min-priority:    A(3), B(1), C(5)     removes B
 ~~~
 
-Nếu bài toán yêu cầu “mục đến sau nhưng khẩn cấp được xử lý trước”, FIFO hoặc deque thuần túy không đáp ứng yêu cầu ấy **nếu không bổ sung logic chọn ưu tiên**.
+If a problem requires "later-arriving urgent items get processed first," plain FIFO or deque cannot fulfill it **without adding priority-selection logic**.
 
-## 4. Thứ tự ưu tiên phải có quy tắc rõ ràng
+## 4. Priority Ordering Must Be Unambiguously Defined
 
-Một priority queue chỉ cho kết quả xác định theo nghĩa nghiệp vụ khi ta định nghĩa khóa và quy tắc so sánh:
+A priority queue produces deterministic business behavior only when keys and comparators are defined clearly:
 
-1. **Min hay max?** Khóa nhỏ nhất hay lớn nhất đứng trước?
-2. **Khóa có so sánh được không?** Số nguyên, thời hạn, hoặc tuple nhiều tiêu chí cần có thứ tự tổng/quy tắc phù hợp.
-3. **Nhiều phần tử cùng khóa thì sao?** Lấy bất kỳ, lấy theo thứ tự đến, hay phá hòa bằng ID?
-4. **Có thể thay đổi priority không?** Nếu có, làm sao cập nhật vị trí phần tử và giữ bất biến cấu trúc?
-5. **Có công việc đang chạy không?** Việc thêm tác vụ ưu tiên cao hơn thường chỉ quyết định **lần lấy tiếp theo**, không tự động ngắt tác vụ đang chạy.
+1. **Min or max?** Does the smallest or largest key come first?
+2. **Are keys comparable?** Integers, timestamps, or multi-field tuples need a consistent total order/rule.
+3. **What about equal keys?** Arbitrary tie-breaking, arrival order, or break ties by ID?
+4. **Can priorities change?** If so, how are positions updated while preserving invariants?
+5. **What about a running task?** Inserting a higher-priority task normally affects only **the next extraction**, without preempting a running task automatically.
 
-### 4.1. Tính ổn định khi bằng ưu tiên
+### 4.1. Stability on Priority Ties
 
-**Priority queue ổn định (stable priority queue)** giữ **FIFO giữa các mục có cùng mức ưu tiên**.
+A **stable priority queue** preserves **FIFO order among items with identical priority**.
 
-Ví dụ có bốn tác vụ theo thứ tự đến:
+Suppose four tasks arrive in order:
 
 ~~~text
 A(p=2), B(p=1), C(p=2), D(p=1)
 
-Min-priority ổn định:
+Stable min-priority order:
 B -> D -> A -> C
 ~~~
 
-Ta có thể đạt điều này bằng khóa tổng hợp:
+We achieve this with a composite key:
 
 ~~~text
 key = (priority, arrival_sequence)
 
-So sánh từ trái sang phải:
-  1) priority nhỏ hơn được chọn trước
-  2) nếu bằng nhau, arrival_sequence nhỏ hơn được chọn trước
+Compare left to right:
+  1) smaller priority wins first
+  2) if equal, smaller arrival_sequence wins
 ~~~
 
-Từng lần enqueue được cấp một **số thứ tự tăng dần**. Khi đó cùng ưu tiên, phần tử tới sớm hơn sẽ thắng.
+Each insertion receives a **monotonically increasing sequence number**. Among equal priorities, the earlier-arriving item always wins.
 
-**Lưu ý:** Một cấu trúc heap thông thường **không tự hứa hẹn** giữ thứ tự đến khi khóa ưu tiên bằng nhau. Stable là một yêu cầu bổ sung, không nên mặc định có sẵn.
+**Note:** A standard heap **does not automatically promise** arrival order on ties. Stability is an extra requirement, never assume it comes for free.
 
-### 4.2. Nhiều tiêu chí ưu tiên
+### 4.2. Multi-Criteria Priority
 
-Ví dụ hệ thống thông báo chọn:
+For example, a notification system picks:
 
 ~~~text
 priority_key = (severity, deadline, arrival_sequence)
 ~~~
 
-Khi đó thứ tự so sánh là **severity trước**, nếu bằng nhau xét deadline, sau đó mới xét thứ tự đến. Quy tắc này là một **thứ tự từ điển (lexicographic)**.
+Comparison checks **severity first**, then deadline on ties, then arrival sequence. This is **lexicographic ordering**.
 
-Việc chọn thứ tự các tiêu chí là một quyết định nghiệp vụ: nếu deadline cần quan trọng hơn severity, phải đổi thứ tự trường. Đừng chỉ vì tuple dễ lập trình mà chọn một thứ tự không đúng yêu cầu.
+Field ordering is a business decision: if deadline matters more than severity, swap those fields. Never rely on tuple ordering casually if it violates domain priority rules.
 
-## 5. Cài đặt FIFO bằng collections.deque
+## 5. Implementing FIFO with `collections.deque`
 
-Trong Python, **collections.deque** hỗ trợ thêm và lấy phần tử ở hai đầu hiệu quả. Để cài **FIFO queue**, ta quy ước:
+In Python, **collections.deque** supports efficient operations at both ends. To model a **FIFO queue**, standardize on:
 
-- **append(x)** tương đương enqueue ở cuối.
-- **popleft()** tương đương dequeue ở đầu.
-- **q[0]** là peek, sau khi kiểm tra không rỗng.
+- **append(x)** for enqueue at rear.
+- **popleft()** for dequeue at front.
+- **q[0]** for peek after checking non-empty.
 
 ~~~python
 from collections import deque
@@ -214,46 +214,46 @@ while fifo:
 assert order == ["A", "B", "C", "D"]
 ~~~
 
-Mức ưu tiên được lưu trong tuple, nhưng **không tham gia vào quy tắc lấy phần tử**. Trên FIFO queue, các mục luôn được lấy theo thứ tự đưa vào.
+Priority values sit inside the tuples, yet **do not influence removal order**. On a FIFO queue, items always emerge in insertion order.
 
-### Vì sao không nên dùng list.pop(0) cho queue lớn?
+### Why Avoid `list.pop(0)` for Large Queues?
 
 ~~~python
 items = []
 items.append("A")
 items.append("B")
 
-first = items.pop(0)  # Đúng thứ tự FIFO nhưng thường phải dịch chuyển phần tử.
+first = items.pop(0)  # Correct FIFO order, yet shifts trailing items.
 ~~~
 
-**list.pop(0)** của Python thường tốn **O(n)** thời gian vì cần dịch chuyển các phần tử phía sau. **deque.popleft()** hỗ trợ **O(1)** thời gian tại đầu theo đặc tính của deque. Một **danh sách liên kết đơn có head/tail** hoặc **mảng vòng** cũng có thể triển khai FIFO enqueue/dequeue trong **O(1)** thao tác theo mô hình thích hợp.
+Python's **`list.pop(0)`** typically takes **O(n)** time due to shifting subsequent elements. **`deque.popleft()`** runs in **O(1)** at the front per deque guarantees. A **singly linked list with head/tail** or a **circular array** can also implement FIFO enqueue/dequeue in **O(1)** steps under appropriate models.
 
-## 6. Priority queue không nhất thiết cần heap
+## 6. Priority Queues Do Not Strictly Require a Heap
 
-Có nhiều cách cài priority queue. Quan trọng là **hợp đồng lấy phần tử ưu tiên tốt nhất**, chứ không phải cấu trúc nội bộ bắt buộc.
+There are multiple ways to implement a priority queue. What matters is the **contract of retrieving the best-priority item**, not a mandatory internal structure.
 
-Giả sử có n phần tử và cần min-priority:
+Assume n items under min-priority:
 
-| Biểu diễn | Chèn (insert) | Xem min (peek) | Lấy min (extract) | Ghi chú |
+| Representation | Insert | Peek min | Extract min | Notes |
 | --- | --- | --- | --- | --- |
-| **Danh sách chưa sắp xếp** | O(1) khi thêm cuối | O(n) vì phải tìm | O(n) vì phải tìm (và có thể xóa) | Phù hợp nếu chèn rất nhiều, lấy rất ít |
-| **Danh sách/mảng giữ thứ tự** | O(n) khi cần tìm vị trí/dịch chuyển | O(1) nếu luôn giữ min ở một đầu | O(1) ở đầu thích hợp | Với mảng Python, nên đặt min tại **cuối** nếu muốn pop() O(1) |
-| **Binary heap** | **O(log n)** | **O(1)** | **O(log n)** | Lựa chọn tổng quát phổ biến |
-| **Các bucket theo mức ưu tiên** | Phụ thuộc số mức và cách quản lý | Phụ thuộc cách tìm bucket tốt nhất | Phụ thuộc số mức và cách quản lý | Hữu ích nếu các mức ưu tiên nhỏ, rời rạc, biết trước |
+| **Unsorted list** | O(1) at rear | O(n) to scan | O(n) to scan (and remove) | Fits write-heavy, rarely extracted workloads |
+| **Sorted list/array** | O(n) to locate/shift | O(1) if min kept at one end | O(1) at the right end | In Python arrays, keep min at the **end** so `pop()` is O(1) |
+| **Binary heap** | **O(log n)** | **O(1)** | **O(log n)** | Standard general-purpose choice |
+| **Priority buckets** | Depends on bucket count and management | Depends on finding best bucket | Depends on bucket count and management | Useful when priority levels are small, discrete, and known |
 
-Đối với danh sách **đã sắp xếp**, không thể tùy tiện vừa khẳng định **peek O(1), extract O(1)** vừa đặt min ở **đầu của Python list** rồi dùng **pop(0)**: việc dịch chuyển làm pop(0) là O(n). Nếu giữ thứ tự **giảm dần** và đặt min ở **cuối**, có thể peek bằng **items[-1]** và lấy bằng **items.pop()**, cả hai O(1), nhưng **chèn đúng vị trí** vẫn thường O(n).
+In a **sorted** list, do not carelessly claim **O(1) peek and O(1) extract** while placing min at the **front of a Python list** and calling **`pop(0)`**: shifting makes `pop(0)` O(n). Storing in **descending** order with min at the **end** gives O(1) peek via `items[-1]` and O(1) removal via `items.pop()`, though **inserting in sorted position** remains O(n).
 
-**Lưu ý về bucket:** Với P mức ưu tiên cố định, có thể giữ một FIFO queue cho từng mức. Chọn bucket tốt nhất bằng cách quét có thể tốn **O(P)**; nếu P là hằng số nhỏ, chi phí theo số phần tử n là hằng số, nhưng vẫn cần tính chi phí quản lý nhiều bucket.
+**Note on buckets:** With P fixed priority levels, you can keep one FIFO queue per level. Scanning for the best non-empty bucket costs **O(P)**; if P is a small constant, cost relative to n is constant, though multi-bucket management overhead still applies.
 
-## 7. Binary heap: cách lưu phổ biến của priority queue
+## 7. Binary Heap: The Common Representation for Priority Queues
 
-**Binary min-heap** là một cây nhị phân gần đầy hoàn toàn, thường lưu trong **mảng**, với bất biến:
+A **binary min-heap** is a nearly complete binary tree, typically stored in an **array**, obeying the invariant:
 
-> Khóa của mỗi nút cha **không lớn hơn** khóa của các nút con.
+> Every parent's key is **less than or equal to** its children's keys.
 
-Điều này bảo đảm **gốc chứa khóa nhỏ nhất**, nhưng **không yêu cầu mọi phần tử trong mảng được sắp xếp hoàn toàn**.
+This guarantees the **root holds the minimum key**, without requiring the **rest of the array to be fully sorted**.
 
-Ví dụ một min-heap hợp lệ:
+Example valid min-heap:
 
 ~~~text
             1
@@ -262,55 +262,55 @@ Ví dụ một min-heap hợp lệ:
         / \   /
        9   6 5
 
-Mảng biểu diễn theo thứ tự tầng:
+Level-order array representation:
        [1, 3, 2, 9, 6, 5]
 
-Mỗi cha <= các con của mình.
-Nhưng 3 ở trước 2 trong mảng: mảng KHÔNG tăng dần toàn bộ.
+Every parent <= its children.
+Yet 3 precedes 2 in the array: the array is NOT fully sorted.
 ~~~
 
-Với chỉ số mảng bắt đầu từ 0:
+With 0-based array indexing:
 
 ~~~text
-parent(i) = (i - 1) // 2      khi i > 0
+parent(i) = (i - 1) // 2      when i > 0
 left(i)   = 2*i + 1
 right(i)  = 2*i + 2
 ~~~
 
-Chỉ số con chỉ được truy cập nếu **< size** của heap.
+Child indices are accessed only if **`< size`** of the heap.
 
-### Chèn vào heap
+### Inserting into a Heap
 
-1. Đặt mục mới vào cuối mảng để giữ hình dạng cây.
-2. Nếu khóa mục mới tốt hơn khóa cha, **đổi chỗ lên trên (sift-up)**.
-3. Dừng khi bất biến cha–con thỏa hoặc đã tới gốc.
+1. Place the new entry at the end of the array to preserve tree shape.
+2. If its key beats its parent's key, **sift up (swap upward)**.
+3. Stop when the parent–child invariant holds or the root is reached.
 
-Chiều cao binary heap là O(log n), nên chèn tốn **O(log n)** thời gian trong trường hợp xấu nhất.
+A binary heap's height is O(log n), so insertion takes **O(log n)** worst-case time.
 
-### Lấy phần tử ưu tiên tốt nhất
+### Extracting the Best-Priority Item
 
-1. Lưu và trả mục ở **gốc** (min).
-2. Chuyển mục cuối mảng lên gốc, giảm size.
-3. **Đẩy xuống (sift-down)** với nút con có khóa tốt hơn đến khi khôi phục bất biến.
+1. Save and return the **root** (min).
+2. Move the last array element to the root and decrement size.
+3. **Sift down** with the better-keyed child until the invariant is restored.
 
-Chi phí là **O(log n)** trường hợp xấu nhất. Peek gốc là **O(1)**.
+Cost is **O(log n)** worst-case. Peeking the root is **O(1)**.
 
-### Heap không phải mảng đã sắp xếp
+### A Heap Is Not a Sorted Array
 
-Đọc từng phần tử liên tiếp từ mảng heap **không** cho ra thứ tự ưu tiên. Muốn xuất ra thứ tự từ tốt nhất tới kém nhất, cần liên tục **extract-min**, thay đổi heap, hoặc sao chép cấu trúc rồi extract trên bản sao.
+Reading the heap array sequentially **does not** yield priority order. Producing elements from best to worst requires repeatedly calling **extract-min**, mutating the heap or extracting from a copy.
 
-Việc xây một heap từ n phần tử bằng thuật toán **heapify bottom-up** có thể tốn **O(n)** thời gian, tốt hơn chèn lần lượt n mục O(n log n) nếu dữ liệu ban đầu đã sẵn có.
+Building a heap from n existing elements via **bottom-up `heapify`** takes **O(n)** time, beating n individual O(n log n) insertions when initial data is already available.
 
-## 8. Python heapq: priority queue theo min-heap
+## 8. Python `heapq`: Min-Heap Priority Queue
 
-**heapq** cung cấp các phép thao tác trên list biểu diễn **min-heap**:
+**heapq** operates on Python lists representing **min-heaps**:
 
-- **heapq.heappush(heap, item):** Chèn và duy trì bất biến heap, O(log n).
-- **heapq.heappop(heap):** Lấy mục nhỏ nhất, O(log n), phát sinh IndexError khi rỗng.
-- **heap[0]:** Xem mục nhỏ nhất, O(1) khi không rỗng.
-- **heapq.heapify(heap):** Biến list sẵn có thành heap, O(n).
+- **heapq.heappush(heap, item):** Insert and maintain heap invariant, O(log n).
+- **heapq.heappop(heap):** Remove and return smallest item, O(log n), raises `IndexError` when empty.
+- **heap[0]:** Peek smallest item, O(1) when non-empty.
+- **heapq.heapify(heap):** Convert an existing list into a heap in-place, O(n).
 
-Ví dụ đơn giản dùng tuple:
+Simple tuple example:
 
 ~~~python
 import heapq
@@ -331,21 +331,21 @@ while pending:
 assert order == ["B", "D", "A", "C"]
 ~~~
 
-Ở ví dụ này, B đứng trước D vì tuple Python so sánh trường thứ hai ("B" nhỏ hơn "D") khi hai priority bằng nhau. **Đó là thứ tự theo tên, không phải bảo đảm FIFO trong cùng mức ưu tiên.**
+Here B precedes D only because Python tuples compare the second field (`"B" < "D"`) on equal priorities. **That is alphabetical ordering, not an arrival-time FIFO guarantee.**
 
-Nếu dữ liệu có tên khác, hoặc payload là các đối tượng không hỗ trợ so sánh, cách dùng **(priority, payload)** có thể cho thứ tự phá hòa không mong muốn hoặc phát sinh TypeError.
+If items had different names, or payloads were non-comparable objects, `(priority, payload)` could produce unwanted tie-breaking or raise `TypeError`.
 
-Vì vậy, với tác vụ thực tế, nên tạo **khóa phá hòa chủ động**, thường bằng số thứ tự đến.
+Therefore, for real tasks, supply an **explicit tie-breaker**, typically an arrival sequence counter.
 
-## 9. Cài đặt priority queue ổn định theo thời gian đến
+## 9. Implementing a Priority Queue Stable by Arrival Time
 
-Ta dùng bộ ba:
+Use a 3-tuple:
 
 ~~~text
 (priority, sequence, payload)
 ~~~
 
-**sequence** là số nguyên tăng dần, khác nhau giữa các lần thêm. Khi hai mục cùng priority, mục có sequence nhỏ hơn được lấy trước. Vì sequence phân biệt các mục nên Python không cần so sánh payload để phá hòa.
+**sequence** is a strictly increasing integer, distinct per insertion. When two entries share a priority, the smaller sequence comes out first. Because sequence numbers are unique, Python never compares payloads to break ties.
 
 ~~~python
 import heapq
@@ -358,7 +358,7 @@ class StableMinPriorityQueue:
         self._sequence = count()
 
     def enqueue(self, value, priority):
-        # Tiền điều kiện: các priority phải so sánh được với nhau.
+        # Precondition: priorities must be mutually comparable.
         item = (priority, next(self._sequence), value)
         heapq.heappush(self._heap, item)
 
@@ -380,7 +380,7 @@ class StableMinPriorityQueue:
         return len(self._heap)
 ~~~
 
-### Sử dụng với cùng dữ liệu ở đầu bài
+### Using the Same Data from the Introduction
 
 ~~~python
 pq = StableMinPriorityQueue()
@@ -390,7 +390,7 @@ pq.enqueue("C", priority=5)
 pq.enqueue("D", priority=1)
 
 assert len(pq) == 4
-assert pq.peek() == "B"          # Xem, không xóa.
+assert pq.peek() == "B"          # Peek without removing.
 assert len(pq) == 4
 
 order = [pq.dequeue() for _ in range(4)]
@@ -398,9 +398,9 @@ assert order == ["B", "D", "A", "C"]
 assert pq.is_empty()
 ~~~
 
-### Vì sao vẫn FIFO khi priority bằng nhau?
+### Why Does FIFO Still Hold on Priority Ties?
 
-Các khóa tạo ra là:
+Generated keys are:
 
 ~~~text
 A -> (3, 0, "A")
@@ -408,155 +408,155 @@ B -> (1, 1, "B")
 C -> (5, 2, "C")
 D -> (1, 3, "D")
 
-So sánh trường priority:
-  B và D đều tốt nhất vì p=1.
+Compare priority field:
+  B and D both tie as best with p=1.
 
-So sánh tiếp trường sequence:
-  B có 1, D có 3 => B trước D.
+Compare sequence field next:
+  B has 1, D has 3 => B precedes D.
 ~~~
 
-**Bất biến logic:** Trong mọi thời điểm, **dequeue** chọn mục có cặp khóa **(priority, sequence)** nhỏ nhất. Điều đó kết hợp **ưu tiên trước** và **FIFO trong cùng mức ưu tiên**.
+**Logical invariant:** At any moment, **dequeue** chooses the entry with the lexicographically smallest **(priority, sequence)** pair. This combines **priority first** with **FIFO within equal priorities**.
 
-**Bất biến biểu diễn:** **_heap** thỏa quan hệ heap theo các khóa tuple; sequence của mỗi mục được tạo một lần và duy nhất. Mọi mục sống trong heap tương ứng với đúng một lần enqueue chưa bị dequeue.
+**Representation invariant:** **_heap** satisfies the heap property over tuple keys; each entry's sequence is generated once uniquely. Every live entry in the heap corresponds to one un-dequeued insertion.
 
-### Nếu hệ thống định nghĩa số lớn hơn là khẩn cấp hơn
+### When Larger Numbers Mean Higher Urgency
 
-Một lựa chọn đơn giản cho priority nguyên là đưa **-priority** vào min-heap, vẫn giữ sequence tăng dần:
+A simple approach for numeric priorities is storing **`-priority`** in a min-heap while keeping `sequence` ascending:
 
 ~~~python
 heapq.heappush(heap, (-priority, next(sequence), task))
 ~~~
 
-Khi đó priority lớn hơn sẽ có **-priority nhỏ hơn**, được ưu tiên trước. Nếu khóa không phải số có thể đổi dấu (chẳng hạn enum phức tạp), cần cung cấp khóa so sánh thích hợp thay vì áp dụng dấu âm máy móc.
+Larger priorities yield **smaller `-priority`**, getting served first. If keys aren't negatable numbers (such as complex enums), provide an explicit comparison key rather than blindly applying unary minus.
 
-## 10. So sánh độ phức tạp của hai cấu trúc
+## 10. Complexity Comparison of Both Structures
 
-Với **queue bằng deque** và **priority queue bằng binary heap**, gọi n là số phần tử đang chờ:
+Comparing a **deque-backed FIFO queue** and a **binary-heap priority queue** with n waiting elements:
 
-| Thao tác | FIFO queue (deque) | Min-priority queue (binary heap) |
+| Operation | FIFO queue (deque) | Min-priority queue (binary heap) |
 | --- | --- | --- |
-| **enqueue/insert** | **O(1)** ở cuối | **O(log n)** |
-| **dequeue/extract** | **O(1)** ở đầu | **O(log n)** |
+| **enqueue/insert** | **O(1)** at rear | **O(log n)** |
+| **dequeue/extract** | **O(1)** at front | **O(log n)** |
 | **peek** | **O(1)** | **O(1)** |
 | **is_empty** | **O(1)** | **O(1)** |
 | **size** | **O(1)** | **O(1)** |
-| **Tạo từ n phần tử có sẵn** | **O(n)** để đưa các phần tử vào deque | **O(n)** bằng heapify bottom-up |
-| **Bộ nhớ lưu n phần tử** | **O(n)** | **O(n)** |
-| **Thứ tự lấy** | Theo thứ tự đến | Theo khóa ưu tiên, với tie-break tùy hợp đồng |
+| **Build from n existing items** | **O(n)** to insert elements | **O(n)** via bottom-up heapify |
+| **Space for n items** | **O(n)** | **O(n)** |
+| **Retrieval order** | Insertion order | Priority key order, tie-broken per contract |
 
-Các phép toán trên giả định so sánh priority có chi phí O(1) và thao tác bộ nhớ/cấp phát theo mô hình thông thường. Nếu khóa là chuỗi rất dài hoặc hàm so sánh đắt, chi phí thực tế của việc sàng heap còn nhân với chi phí so sánh khóa.
+These bounds assume O(1) priority comparisons and standard memory/allocation models. If keys are huge strings or expensive comparators, sifting cost scales by comparison cost.
 
-**Không hiểu O(log n) là “luôn chậm”.** Với n lớn, log n tăng chậm; heap rất hữu ích vì không phải quét O(n) phần tử mỗi lần lấy mục ưu tiên nhất. Nhưng nếu bài toán thực sự chỉ cần FIFO, sử dụng heap thường thêm độ phức tạp và overhead không cần thiết.
+**Do not assume O(log n) means "always slow."** For large n, log n grows slowly; a heap beats scanning O(n) elements on every extraction. Still, if a problem strictly needs FIFO, using a heap adds unnecessary complexity and overhead.
 
-### Chi phí sau khi đưa vào hàng đợi
+### Cost Upon Entering the Queue
 
-Queue FIFO thường giữ thứ tự nhận; một mục mới đi vào cuối và không “vượt mặt” các mục trước. Priority queue phải tái tổ chức một phần heap khi có mục ưu tiên mới, nhưng chỉ dọc một đường cao O(log n), không cần sắp xếp lại toàn bộ các mục.
+A FIFO queue preserves arrival order; a new item enters at the back without "cutting ahead" of earlier items. A priority queue may partially reorganize the heap for an urgent item, yet only along one O(log n) root-to-leaf path without sorting all items.
 
-## 11. Bất biến và các tình huống biên
+## 11. Invariants and Edge Cases
 
-### FIFO queue
+### FIFO Queue
 
-- **Rỗng:** Không có phần tử đầu; dequeue/peek thất bại theo hợp đồng.
-- **Một phần tử:** enqueue thêm tiếp thì phần tử cũ vẫn ở đầu; dequeue phần tử duy nhất đưa queue về rỗng.
-- **Thứ tự:** Nếu A đến trước B và cả hai chưa bị lấy, dequeue sẽ trả A trước B.
+- **Empty:** no front element; dequeue/peek fail per contract.
+- **One element:** enqueuing more keeps the old element at the front; dequeuing the sole element returns to empty.
+- **Order:** if A arrives before B and neither is removed, dequeue returns A before B.
 
-### Priority queue
+### Priority Queue
 
-- **Rỗng:** Không có mục tốt nhất; extract/peek thất bại theo hợp đồng.
-- **Một phần tử:** Mục đó đương nhiên tốt nhất; sau extract queue rỗng.
-- **Trùng priority:** Nếu không nêu tie-break, thứ tự trả giữa các mục cùng ưu tiên không xác định theo FIFO.
-- **Trùng payload:** Hai lần enqueue cùng giá trị vẫn là **hai mục riêng biệt**, trừ khi API đặc biệt yêu cầu loại trùng.
-- **Tính hợp lệ của khóa:** Các priority cần được so sánh nhất quán. Trong Python, ví dụ trộn khóa không so sánh được như chuỗi và số có thể gây TypeError.
+- **Empty:** no best entry; extract/peek fail per contract.
+- **One element:** that entry is trivially best; extracting returns to empty.
+- **Duplicate priorities:** without a specified tie-breaker, order among equal priorities is not FIFO-guaranteed.
+- **Duplicate payloads:** two insertions of the same value remain **two distinct entries**, unless the API explicitly deduplicates.
+- **Key comparability:** priorities must compare consistently. In Python, mixing incomparable types like strings and integers raises `TypeError`.
 
-### Thứ tự hoàn toàn không phụ thuộc vị trí trong mảng heap
+### Order Does Not Depend on Raw Heap Array Layout
 
-Giả sử heap nội bộ là:
+Suppose the internal heap array is:
 
 ~~~text
 [(1,B), (3,A), (1,D), (5,C)]
 ~~~
 
-Thứ tự duyệt list từ trái sang phải **không phải thứ tự extract**. Chỉ **phần tử đầu heap[0]** được bảo đảm là một mục có khóa tốt nhất. Khi muốn lấy mục tiếp theo, phải pop và tái lập heap.
+Iterating the list left to right **is not the extraction order**. Only **the first slot `heap[0]`** is guaranteed to hold a best-keyed entry. Extracting subsequent items requires popping and re-heapifying.
 
-## 12. Thay đổi độ ưu tiên và hủy tác vụ không đơn giản như dequeue
+## 12. Changing Priorities and Canceling Tasks Are Not as Simple as Dequeue
 
-Trong thực tế, một tác vụ đang chờ có thể tăng độ khẩn cấp, bị hủy hoặc thay đổi hạn xử lý.
+In practice, waiting tasks may become more urgent, get canceled, or have deadlines updated.
 
-### 12.1. Vì sao không sửa priority tùy tiện trong heap?
+### 12.1. Why Not Mutate Priority Fields Directly Inside a Heap?
 
-Giả sử mục A đang trong heap với khóa 5, rồi độ ưu tiên thay đổi thành 1. Nếu thay trực tiếp trường khóa của một phần tử nằm sâu trong mảng heap mà **không chạy thuật toán sửa heap**, bất biến cha–con có thể sai. Lệnh **heapq.heappop** sau đó không còn bảo đảm lấy mục tốt nhất.
+Suppose item A sits in the heap with key 5, and its priority changes to 1. Mutating an interior heap element's key directly **without running heap repair** can violate the parent–child invariant. Subsequent **`heapq.heappop`** calls will no longer guarantee returning the best item.
 
-Muốn hỗ trợ thay đổi khóa có vài hướng:
+Options for supporting priority updates:
 
-- **Heap có handle và bảng ánh xạ ID → vị trí:** Sửa khóa rồi sift-up/sift-down; duy trì bảng vị trí trong mọi phép hoán đổi. Một lần cập nhật thường **O(log n)**.
-- **Lazy invalidation:** Đánh dấu bản ghi cũ là vô hiệu, đẩy bản ghi mới với priority mới; khi pop gặp mục cũ thì bỏ qua. Không sửa trực tiếp khóa trong heap.
-- **Cấu trúc khác:** Chọn ordered set/map, bucket hoặc cấu trúc chuyên dụng nếu tập thao tác có yêu cầu đặc biệt.
+- **Indexed heap with handles (ID → index map):** update key then sift-up/sift-down while updating the position map on every swap. Each update takes **O(log n)**.
+- **Lazy invalidation:** mark the old entry as removed, push a fresh entry with the new priority, and skip invalidated entries upon `pop`. Avoids mutating keys in place.
+- **Other structures:** choose an ordered set/map, buckets, or specialized structure if operation mix demands it.
 
-### 12.2. Cài đặt lazy invalidation cần lưu ý điều gì?
+### 12.2. Considerations for Lazy Invalidation
 
-Một cách phổ biến sử dụng:
+A common pattern uses:
 
 ~~~text
-entry_finder[task_id] -> mục đang hợp lệ
-heap chứa cả mục hợp lệ và mục bị vô hiệu
+entry_finder[task_id] -> currently valid entry
+heap holds both valid entries and invalidated entries
 
 update(task_id, new_priority):
-    đánh dấu mục cũ là REMOVED (nếu có)
-    tạo mục mới với sequence mới
-    cập nhật entry_finder
-    heappush(mục mới)
+    mark old entry as REMOVED (if present)
+    create new entry with a new sequence
+    update entry_finder
+    heappush(new entry)
 
 dequeue():
-    lặp heappop đến khi gặp mục còn hợp lệ
-    xóa mục đó khỏi entry_finder
-    trả mục
+    loop heappop until finding a valid entry
+    remove that entry from entry_finder
+    return entry
 ~~~
 
-**Hậu quả về độ phức tạp:**
+**Complexity consequences:**
 
-- Một **update** có thể mất O(log H) do heappush với H là số phần tử thực có trong heap.
-- Một lần **dequeue** có thể phải bỏ nhiều mục vô hiệu trước khi gặp mục thật, nên **không bảo đảm mỗi lần dequeue vẫn O(log n) theo số mục sống**.
-- Bộ nhớ heap có thể lớn hơn số tác vụ sống vì chứa các mục cũ; cần chiến lược dọn rác/tái dựng heap nếu cập nhật quá nhiều.
+- An **update** costs O(log H) for `heappush`, where H is total physical entries in the heap.
+- A single **dequeue** may discard many stale entries before finding a live one, so **each dequeue is no longer guaranteed O(log n) in live item count**.
+- Heap memory can exceed live task count due to tombstones; add compaction/rebuilding if updates are frequent.
 
-Nếu phải cập nhật thường xuyên, yêu cầu về **memory retention**, độ trễ và quy tắc ưu tiên trong cùng một mục cần được ghi rõ. Ví dụ, sau khi cập nhật priority, tác vụ có được xem là **mới đến** tại mức ưu tiên mới không? Việc cấp sequence mới là một lựa chọn chính sách, không phải đáp án duy nhất.
+When updates are common, specify **memory retention**, latency, and tie-breaking semantics for updated items. For instance, after updating priority, does the task count as **newly arrived** at the new level? Issuing a fresh sequence number is a policy choice, not the only answer.
 
-### 12.3. FIFO queue hủy phần tử giữa hàng cũng có chi phí
+### 12.3. Canceling Middle Items in a FIFO Queue Also Has Cost
 
-FIFO hỗ trợ lấy đầu O(1), nhưng nếu cần **hủy một yêu cầu cụ thể ở giữa**, deque hoặc danh sách đơn không tự cho xóa theo ID O(1). Có thể phải tìm O(n) hoặc bổ sung bảng đánh dấu và cơ chế bỏ qua mục bị hủy. Vì vậy, **chọn cấu trúc theo toàn bộ tập thao tác**, không chỉ enqueue/dequeue.
+FIFO gives O(1) front removal, yet **canceling a specific item in the middle** by ID is not O(1) on a deque or singly linked list. It requires O(n) scanning or an auxiliary tombstone set to skip canceled items. Therefore, **choose your structure for the full operation set**, not just enqueue/dequeue.
 
-## 13. Công bằng: priority queue có thể gây starvation
+## 13. Fairness: Priority Queues Can Cause Starvation
 
-Giả sử queue luôn nhận liên tục các tác vụ mức ưu tiên 1, trong khi tác vụ C có ưu tiên 5 đang chờ:
+Suppose a queue continuously receives priority-1 tasks while task C at priority 5 waits:
 
 ~~~text
-Thời điểm t0: C(p=5) vào hàng.
-t1: B1(p=1) vào, được xử lý.
-t2: B2(p=1) vào, được xử lý.
-t3: B3(p=1) vào, được xử lý.
+Time t0: C(p=5) enters queue.
+t1: B1(p=1) arrives and is processed.
+t2: B2(p=1) arrives and is processed.
+t3: B3(p=1) arrives and is processed.
 ...
-C vẫn chưa được chọn.
+C is still never picked.
 ~~~
 
-Trong **strict priority scheduling**, các tác vụ ưu tiên thấp có thể phải chờ rất lâu, thậm chí không bao giờ được phục vụ nếu nguồn công việc ưu tiên cao tiếp tục đến. Đây là **starvation**.
+Under **strict priority scheduling**, low-priority tasks can wait indefinitely—never getting served if high-priority traffic keeps arriving. This is **starvation**.
 
-FIFO thường đơn giản và công bằng theo **thứ tự đến**, nhưng có thể làm yêu cầu khẩn cấp chờ sau công việc dài. Priority queue giúp phục vụ yêu cầu quan trọng trước nhưng cần chính sách để hạn chế sự bất công.
+FIFO is simple and fair by **arrival order**, though urgent requests may get stuck behind long jobs. Priority queues serve critical jobs first yet need policies to prevent unfair starvation.
 
-### Các chiến lược giảm starvation
+### Strategies to Mitigate Starvation
 
-- **Aging:** Tăng mức ưu tiên hiệu lực của một tác vụ khi nó chờ lâu. Cần định nghĩa công thức theo thời gian và cách cập nhật cấu trúc.
-- **Nhiều queue theo mức:** Chia năng lực xử lý giữa các mức theo tỷ lệ hoặc vòng luân phiên, thay vì luôn chọn mức cao nhất.
-- **Giới hạn lượng việc khẩn cấp:** Chỉ cho một số nhóm được hưởng ưu tiên cao theo quy tắc minh bạch.
-- **Deadline hoặc quota:** Thay đổi khóa/chính sách để phản ánh thời hạn hoặc cam kết phục vụ, thay vì chỉ một độ khẩn cấp tĩnh.
+- **Aging:** boost an item's effective priority the longer it waits. Define the time formula and update mechanism carefully.
+- **Multi-level queues:** allocate processing shares across levels by weights or round-robin rather than always draining the highest tier exclusively.
+- **Cap urgent admissions:** restrict high-priority tiers by explicit rules or quotas.
+- **Deadlines or quotas:** choose keys reflecting service-level deadlines rather than purely static urgency.
 
-**Lưu ý về hệ thống thực:** Priority queue chỉ chọn **công việc kế tiếp trong hàng chờ**. Để ngắt một tác vụ đang chạy và chuyển ngay sang công việc có ưu tiên cao hơn, hệ thống còn cần cơ chế **preemption** và quản lý trạng thái thực thi. Một priority queue đơn thuần không tự làm việc đó.
+**Real-world system note:** A priority queue only picks **the next waiting job**. Interrupting an already-running task to switch immediately to a newly arrived urgent task requires **preemption** and execution-state management, which a standalone priority queue does not provide.
 
-## 14. Ứng dụng: BFS cần FIFO, Dijkstra cần ưu tiên theo khoảng cách
+## 14. Applications: BFS Needs FIFO, Dijkstra Needs Distance Priority
 
-Hai thuật toán trên đồ thị đều giữ các đỉnh cần xử lý, nhưng **thứ tự lấy đỉnh** tạo ra tính chất khác nhau.
+Both graph algorithms maintain pending vertices, yet **selection order** determines correctness.
 
-### 14.1. BFS với queue FIFO
+### 14.1. BFS with a FIFO Queue
 
-Trong đồ thị **không trọng số**, BFS (Breadth-First Search) mở rộng các đỉnh theo **số cạnh** từ nguồn. FIFO bảo đảm các đỉnh được khám phá ở lớp gần được xử lý trước các đỉnh ở lớp xa hơn.
+In an **unweighted** graph, BFS expands vertices by **hop count** from the source. FIFO ensures closer layers are processed before farther ones.
 
 ~~~python
 from collections import deque
@@ -585,13 +585,13 @@ graph = {
 assert bfs_hops(graph, "A") == {"A": 0, "B": 1, "C": 1, "D": 2}
 ~~~
 
-Với V đỉnh và E cạnh, danh sách kề và các phép tra cứu tập từ điển O(1) trung bình, BFS có thời gian **O(V + E)** và bộ nhớ phụ **O(V)**.
+With V vertices, E edges, an adjacency list, and average O(1) dictionary/set lookups, BFS runs in **O(V + E)** time and **O(V)** auxiliary space.
 
-### 14.2. Dijkstra với priority queue
+### 14.2. Dijkstra's Algorithm with a Priority Queue
 
-Trong đồ thị có **trọng số cạnh không âm**, Dijkstra liên tục lấy đỉnh có **khoảng cách tạm thời nhỏ nhất**. Đó là quy tắc **min-priority**, không phải FIFO.
+In a graph with **non-negative edge weights**, Dijkstra repeatedly extracts the vertex with the **smallest tentative distance**. That is **min-priority**, not FIFO.
 
-Xét:
+Consider:
 
 ~~~text
 A --(10)--> B
@@ -601,9 +601,9 @@ v
 C --(1)--> B
 ~~~
 
-Đường A → B có **1 cạnh** nhưng tổng trọng số 10. Đường A → C → B có **2 cạnh** nhưng tổng trọng số **2**, mới là đường ngắn hơn theo trọng số.
+Path A → B has **1 edge** with total weight 10. Path A → C → B has **2 edges** with total weight **2**, which is shorter by weight.
 
-BFS theo số cạnh không giải quyết đúng mục tiêu tối thiểu hóa tổng trọng số trong ví dụ. Dijkstra cần đưa các ứng viên theo **khoảng cách hiện biết** vào priority queue.
+Hop-based BFS fails to minimize total weight here. Dijkstra must enqueue candidates keyed by **best known distance** in a priority queue.
 
 ~~~python
 import heapq
@@ -611,12 +611,12 @@ import heapq
 
 def dijkstra(graph, start):
     distances = {start: 0}
-    pending = [(0, start)]  # (khoảng cách, đỉnh)
+    pending = [(0, start)]  # (distance, vertex)
 
     while pending:
         distance, u = heapq.heappop(pending)
 
-        # Bỏ mục cũ có khoảng cách không còn tốt nhất.
+        # Skip stale entries superseded by a shorter path.
         if distance != distances[u]:
             continue
 
@@ -640,26 +640,26 @@ weighted = {
 assert dijkstra(weighted, "A") == {"A": 0, "B": 2, "C": 1}
 ~~~
 
-Ví dụ trên dùng **lazy deletion**: một đỉnh có thể có nhiều mục trong heap; mục có khoảng cách cũ được bỏ qua khi pop. Các đỉnh là chuỗi nên tuple có thể so sánh nếu bằng khoảng cách. Trong API tổng quát với payload không so sánh được, thêm **sequence** để phá hòa như phần 9.
+This snippet uses **lazy deletion**: a vertex can have multiple entries in the heap, and stale distances are skipped upon `pop`. Vertices here are strings, so tuples compare cleanly on distance ties. For general non-comparable payloads, add **sequence** tie-breakers as in Section 9.
 
-Với biến thể lazy heap này, một cận phổ thông là **O((V + E) log(V + E))** trong trường hợp tổng quát, khi số mục heap có thể theo số lần cải thiện khoảng cách; bộ nhớ phụ có thể lên tới **O(V + E)**. Với cấu trúc hỗ trợ decrease-key phù hợp, các phân tích Dijkstra thường nêu **O((V + E) log V)**. Những cận này phụ thuộc cách cài đặt và giả định về đồ thị.
+With this lazy-heap variant, a standard general bound is **O((V + E) log(V + E))** as heap entries scale with distance relaxations, and auxiliary space can reach **O(V + E)**. With decrease-key support, textbook Dijkstra cites **O((V + E) log V)**. Exact bounds depend on implementation and graph assumptions.
 
-**Điều kiện quan trọng:** Dijkstra thông thường **không bảo đảm đúng** nếu có cạnh âm. Priority queue không thể tự sửa một thuật toán được áp dụng ngoài tiền điều kiện của nó.
+**Critical precondition:** Standard Dijkstra **is not guaranteed correct** with negative edge weights. A priority queue cannot rescue an algorithm applied outside its preconditions.
 
-## 15. Ứng dụng: xử lý sự kiện theo thời gian
+## 15. Application: Time-Ordered Event Simulation
 
-Một bộ mô phỏng sự kiện rời rạc có các sự kiện:
+A discrete-event simulator schedules events:
 
 ~~~text
-Sự kiện A xảy ra lúc t=12
-Sự kiện B xảy ra lúc t= 5
-Sự kiện C xảy ra lúc t= 9
+Event A occurs at t=12
+Event B occurs at t= 5
+Event C occurs at t= 9
 ~~~
 
-Nếu tất cả cùng nằm trong danh sách chờ nhưng được tạo theo thứ tự A, B, C:
+If all sit in the pending collection having been created in order A, B, C:
 
-- **FIFO:** xử lý A rồi B rồi C, **không đúng thứ tự thời gian**.
-- **Min-priority queue với priority = thời điểm:** xử lý B (t=5), C (t=9), A (t=12).
+- **FIFO:** processes A, then B, then C — **violates chronological order**.
+- **Min-priority queue keyed by timestamp:** processes B (t=5), C (t=9), A (t=12).
 
 ~~~python
 events = StableMinPriorityQueue()
@@ -670,55 +670,55 @@ events.enqueue("C", priority=9)
 assert [events.dequeue() for _ in range(3)] == ["B", "C", "A"]
 ~~~
 
-Nếu hai sự kiện có cùng thời điểm, quy tắc **sequence** giữ thứ tự đưa vào. Nhưng ứng dụng có thể yêu cầu quy tắc phá hòa khác, chẳng hạn sự kiện “hủy” trước sự kiện “thực hiện”; khi ấy phải thiết kế khóa rõ ràng, không dựa mù vào thứ tự đến.
+When two events share the same timestamp, **sequence** preserves submission order. If the application requires a different tie-breaker—such as processing "cancel" before "execute"—encode that explicitly in the priority key rather than relying blindly on insertion order.
 
-## 16. Khi nào nên chọn FIFO, khi nào chọn priority queue?
+## 16. When to Choose FIFO vs. Priority Queue
 
-### Chọn FIFO nếu:
+### Choose FIFO When:
 
-- Thứ tự đến là điều quan trọng nhất: yêu cầu đến trước được phục vụ trước.
-- Không có nhu cầu cho một phần tử mới “vượt hàng”.
-- Ưu tiên thiết kế đơn giản, chi phí enqueue/dequeue O(1) với cấu trúc thích hợp.
-- Bài toán cần mở rộng theo lớp như BFS trên đồ thị không trọng số.
+- Arrival order is paramount: first come, first served.
+- Newer items should never "cut in line" ahead of waiting ones.
+- Simple design and O(1) enqueue/dequeue with an appropriate backing structure are preferred.
+- The algorithm requires layer-by-layer expansion like unweighted BFS.
 
-### Chọn priority queue nếu:
+### Choose a Priority Queue When:
 
-- Mục có khóa tốt nhất phải được lấy trước, bất kể thời điểm đến.
-- Cần chọn công việc theo mức khẩn cấp, deadline, khoảng cách tạm thời hoặc thời điểm sự kiện.
-- Có thể chấp nhận O(log n) cho insert/extract với binary heap.
-- Đã xác định rõ tie-break, yêu cầu fairness, và cách xử lý thay đổi/hủy khóa ưu tiên.
+- Items with the best key must go first regardless of arrival time.
+- Scheduling depends on urgency, deadlines, tentative distances, or event timestamps.
+- O(log n) insert/extract with a binary heap is acceptable.
+- Tie-breaking, fairness, and priority-update/cancellation policies are well-defined.
 
-### Khi cả hai chưa đủ
+### When Neither Alone Suffices
 
-Một hệ thống có thể cần **nhiều FIFO queue, mỗi queue ứng với một priority**, hoặc chính sách round-robin có quota. Nếu cần thêm/xóa ở hai đầu theo ý người dùng, **deque** có thể là cấu trúc phù hợp hơn. Nếu cần tìm min và max đồng thời, có thể phải cân nhắc cấu trúc **double-ended priority queue** hoặc cấu trúc có hỗ trợ hai cực trị.
+Systems may combine **multiple FIFO queues, one per priority tier**, or round-robin scheduling with quotas. If operations at both ends are needed arbitrarily, a **deque** fits better. If both min and max must be extracted simultaneously, consider a **double-ended priority queue** or dual-extremum structure.
 
-**Câu hỏi quyết định:** “Phần tử nào phải được xử lý tiếp theo, theo **thời gian đến** hay theo **khóa ưu tiên**?” Trả lời được câu này trước khi chọn cách lưu trữ.
+**Deciding question:** "Which element must run next—by **arrival time** or by **priority key**?" Answer that before choosing storage.
 
-## 17. Những ngộ nhận và lỗi thường gặp
+## 17. Common Misconceptions and Mistakes
 
-1. **“Priority queue vẫn phải phục vụ theo thứ tự đến.”** Không. Nó chọn theo khóa ưu tiên; FIFO chỉ áp dụng cho các mức bằng nhau nếu hợp đồng yêu cầu stable.
-2. **“Heap là một list đã sắp xếp.”** Sai. Heap chỉ bảo đảm tính chất cha–con và phần tử tốt nhất ở gốc, không sắp xếp toàn bộ.
-3. **“Dùng deque là có priority queue.”** Sai. Deque chỉ cung cấp thao tác hai đầu; nó không tự chọn theo khóa.
-4. **“Số priority lớn hơn luôn được lấy trước.”** Không. Min-priority hoặc max-priority do ứng dụng quyết định.
-5. **“heapq tự giữ thứ tự đến khi cùng priority.”** Không. Với tuple (priority, name), việc phá hòa còn phụ thuộc name; với payload không so sánh được có thể báo lỗi.
-6. **“Chèn priority cao sẽ tự ngắt công việc đang chạy.”** Không. Điều đó cần cơ chế điều phối và preemption riêng.
-7. **“Lấy min trong heap là O(1) vì min ở heap[0].”** Chỉ **peek O(1)**; **pop** còn phải khôi phục heap nên thường O(log n).
-8. **“Có thể sửa trường priority trong mục heap mà không tái cấu trúc.”** Không an toàn đối với bất biến heap.
-9. **“Dijkstra chỉ là BFS dùng heap thay deque.”** Không đủ. Dijkstra dùng relax cạnh theo trọng số không âm; thay cấu trúc mà không đổi thuật toán và tiền điều kiện sẽ không đúng.
-10. **“Priority queue luôn công bằng hơn FIFO.”** Không. Ưu tiên nghiêm ngặt có thể khiến tác vụ ưu tiên thấp bị đói tài nguyên lâu dài.
-11. **“Các mục trùng payload là cùng một mục.”** Không nhất thiết. Một priority queue dạng đa tập có thể chứa nhiều lần enqueue cùng payload và phải lấy ra đủ số lần.
-12. **“O(1) dequeue đồng nghĩa việc xử lý tác vụ O(1).”** Không. Chi phí lấy mục ra khỏi queue tách biệt với chi phí **thực thi** tác vụ đó.
+1. **"A priority queue still serves in arrival order."** False. It selects by priority key; FIFO applies to ties only when stability is explicitly implemented.
+2. **"A heap is a sorted list."** Wrong. A heap enforces only the parent–child property with the extremum at the root, not full array sorting.
+3. **"Using a deque gives you a priority queue."** Wrong. A deque offers two-ended access; it never selects by priority keys.
+4. **"Higher priority numbers always go first."** False. Min-priority vs. max-priority is an application choice.
+5. **"`heapq` automatically preserves arrival order on equal priorities."** False. With `(priority, name)`, ties break by `name`; non-comparable payloads raise errors.
+6. **"Inserting a high-priority item preempts running work."** False. Preemption requires separate scheduler and execution control.
+7. **"Extracting min from a heap is O(1) because min is at `heap[0]`."** Only **peek is O(1)**; **`pop`** must restore the heap in O(log n).
+8. **"You can mutate an item's priority inside a heap without repairing it."** Unsafe; breaks the heap invariant.
+9. **"Dijkstra is just BFS with a heap instead of a deque."** Incomplete. Dijkstra relaxes weighted edges under non-negative weights; swapping structures without matching algorithm logic and preconditions fails.
+10. **"A priority queue is always fairer than FIFO."** False. Strict priority can starve low-priority tasks indefinitely.
+11. **"Identical payloads collapse into one item."** Not necessarily. A multiset-style priority queue keeps each enqueue distinct and extracts all copies.
+12. **"O(1) dequeue means O(1) task execution."** False. Retrieving an item from the queue is separate from **executing** that task.
 
-## 18. Bộ kiểm thử nhỏ để xác nhận hợp đồng
+## 18. Minimal Test Suite to Verify the Contract
 
-Các trường hợp biên hữu ích:
+Useful edge cases:
 
-- **Queue rỗng:** peek/dequeue phải báo lỗi hoặc trả kết quả thất bại rõ ràng; không được âm thầm trả dữ liệu không tồn tại.
-- **Một phần tử:** peek không giảm size; dequeue trả đúng mục và đưa queue về rỗng.
-- **Trùng priority:** Stable priority queue giữ thứ tự đến của các mục cùng priority.
-- **Mục khẩn cấp đến sau:** Priority queue có thể lấy trước; FIFO không được đảo hàng.
-- **Trùng payload:** Hai mục riêng vẫn có thể tồn tại và được lấy hai lần.
-- **Thứ tự và số phần tử:** Mỗi enqueue thành công tăng size một, mỗi dequeue thành công giảm một.
+- **Empty queue:** peek/dequeue must error or fail explicitly; never return non-existent data.
+- **Single item:** peek leaves size unchanged; dequeue returns that item and leaves empty.
+- **Duplicate priorities:** a stable priority queue preserves arrival order among equal priorities.
+- **Late urgent arrival:** a priority queue can promote it ahead; FIFO must not reorder.
+- **Duplicate payloads:** two distinct insertions survive and extract twice.
+- **Order and count:** every successful enqueue increments size by 1; every successful dequeue decrements by 1.
 
 ~~~python
 def verify_stable_priority_queue():
@@ -733,7 +733,7 @@ def verify_stable_priority_queue():
         else:
             raise AssertionError("Expected IndexError for empty queue")
 
-    payload = {"id": 1}  # dict không có thứ tự so sánh với dict khác.
+    payload = {"id": 1}  # dicts cannot be compared with < against other dicts.
     pq.enqueue(payload, 2)
     pq.enqueue({"id": 2}, 2)
     pq.enqueue({"id": 3}, 1)
@@ -750,63 +750,63 @@ def verify_stable_priority_queue():
 verify_stable_priority_queue()
 ~~~
 
-Ví dụ dùng **dict** làm payload để cho thấy trường **sequence** tránh phải so sánh các payload vốn không có thứ tự tự nhiên. Các bài kiểm thử này xác nhận hợp đồng của lớp minh họa; chúng **không thay thế** kiểm thử tải, lỗi cấp phát, khóa so sánh bất thường hoặc tính đồng thời trong hệ thống thật.
+Using **`dict`** payloads proves that the **`sequence`** field avoids comparing payloads lacking natural ordering. These tests verify the illustrative class's contract; they **do not replace** load testing, allocation failure tests, unusual key comparisons, or concurrency testing in production systems.
 
-## 19. Tự kiểm tra
+## 19. Self-Check
 
-**Câu 1.** Hàng đợi thường và hàng đợi ưu tiên khác nhau ở quy tắc chọn phần tử nào để dequeue?
+**Question 1.** How do an ordinary queue and a priority queue differ in selecting which element to dequeue?
 
-**Câu 2.** A(p=3), B(p=1), C(p=5), D(p=1) lần lượt đến. Hãy viết thứ tự lấy ra của FIFO và min-priority queue **ổn định**.
+**Question 2.** A(p=3), B(p=1), C(p=5), D(p=1) arrive in order. Write the removal order for FIFO and for a **stable** min-priority queue.
 
-**Câu 3.** Nếu B và D cùng priority nhưng priority queue không cam kết stable, có bắt buộc B luôn được lấy trước D không?
+**Question 3.** If B and D share the same priority in a priority queue without a stability guarantee, must B always precede D?
 
-**Câu 4.** Vì sao **deque** không tự động là priority queue, dù có thể thêm/lấy phần tử ở cả hai đầu?
+**Question 4.** Why isn't a **deque** automatically a priority queue, even though it can add/remove at both ends?
 
-**Câu 5.** Mô tả bất biến cha–con của **binary min-heap**. Mảng lưu heap có phải được sắp xếp tăng dần hoàn toàn không?
+**Question 5.** State the parent–child invariant of a **binary min-heap**. Must the heap array be fully sorted in ascending order?
 
-**Câu 6.** Với n mục, thời gian insert, peek và extract-min của binary heap là gì? Tại sao extract-min không chỉ O(1)?
+**Question 6.** With n items, what are insert, peek, and extract-min times for a binary heap? Why isn't extract-min O(1)?
 
-**Câu 7.** Trong Python, thêm trường **sequence** vào tuple (priority, sequence, payload) giải quyết hai vấn đề nào?
+**Question 7.** In Python, adding **`sequence`** to `(priority, sequence, payload)` solves which two issues?
 
-**Câu 8.** Một queue FIFO dùng Python list với **append(x)** và **pop(0)** có nhược điểm gì về độ phức tạp?
+**Question 8.** What is the complexity drawback of implementing a FIFO queue using a Python list with **`append(x)`** and **`pop(0)`**?
 
-**Câu 9.** Một priority queue có 1000 tác vụ và liên tục nhận tác vụ ưu tiên rất cao. Điều gì có thể xảy ra với tác vụ ưu tiên thấp và có thể giảm rủi ro bằng cách nào?
+**Question 9.** A priority queue holds 1,000 tasks while high-priority tasks keep arriving nonstop. What can happen to low-priority tasks, and how can this risk be reduced?
 
-**Câu 10.** Vì sao **BFS** dùng queue FIFO cho đường ngắn nhất theo số cạnh, còn **Dijkstra** dùng min-priority queue cho trọng số không âm?
+**Question 10.** Why does **BFS** use a FIFO queue for shortest hop distances, while **Dijkstra** uses a min-priority queue for non-negative weights?
 
-**Câu 11.** Một tác vụ đang chạy. Đưa tác vụ khẩn cấp hơn vào priority queue có tự động ngắt tác vụ đang chạy không?
+**Question 11.** A task is currently running. Does inserting a more urgent task into the priority queue automatically interrupt the running task?
 
-**Câu 12.** Nếu cập nhật priority của một mục đang nằm trong heap, vì sao không nên chỉ thay khóa tại vị trí cũ rồi gọi heappop?
+**Question 12.** When updating a heap item's priority, why shouldn't you overwrite its key in place and immediately call `heappop`?
 
-**Câu 13.** Với dữ liệu ưu tiên 4, 2, 8, 1, 3, một min-priority queue sẽ extract theo thứ tự ưu tiên nào? Một FIFO queue sẽ lấy theo thứ tự nào?
+**Question 13.** Given priorities 4, 2, 8, 1, 3, in what order does a min-priority queue extract them? A FIFO queue?
 
-**Câu 14.** Nêu một workload mà danh sách không sắp xếp có thể hợp lý hơn heap cho priority queue, và giải thích.
+**Question 14.** Name a workload where an unsorted list can beat a heap for a priority queue, and explain why.
 
-**Câu 15.** Trong mô phỏng sự kiện, sự kiện đến trước có thời gian dự kiến t=20, còn sự kiện đến sau có thời gian t=5. Nên chọn FIFO hay min-priority queue theo thời gian? Vì sao?
+**Question 15.** In an event simulator, an earlier-created event has timestamp t=20 while a later-created event has t=5. Should you pick FIFO or a time-keyed min-priority queue? Why?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer Hints</summary>
 
-1. FIFO chọn phần tử **đến sớm nhất** đang chờ; priority queue chọn phần tử có **khóa ưu tiên tốt nhất** theo chính sách min/max.
-2. FIFO: **A, B, C, D**. Min-priority stable: **B, D, A, C**.
-3. **Không**. Nếu không có quy định phá hòa theo thời gian, các mục cùng priority có thể được lấy theo thứ tự khác.
-4. Deque hỗ trợ thao tác ở hai đầu theo yêu cầu của mã gọi, không có hợp đồng tự chọn khóa tốt nhất trong toàn bộ tập mục.
-5. Khóa cha **≤ khóa các con**. Không cần toàn bộ mảng heap tăng dần; chỉ gốc bảo đảm có khóa nhỏ nhất.
-6. Insert **O(log n)**, peek **O(1)**, extract-min **O(log n)**. Sau bỏ gốc phải chuyển phần tử cuối và sift-down để khôi phục heap.
-7. Giữ **FIFO khi priority bằng nhau** và tránh việc Python phải so sánh **payload** không có thứ tự so sánh.
-8. **pop(0)** thường **O(n)** vì dịch chuyển các phần tử còn lại; deque.popleft() hỗ trợ O(1).
-9. Tác vụ ưu tiên thấp có thể **starvation**. Có thể dùng **aging**, quota, nhiều queue theo mức hoặc chính sách chia tài nguyên.
-10. BFS mở rộng theo lớp số cạnh; Dijkstra cần ưu tiên khoảng cách tạm thời nhỏ nhất để xử lý đúng trọng số không âm.
-11. **Không**. Priority queue chỉ ảnh hưởng lần chọn kế tiếp; ngắt công việc đang chạy cần cơ chế **preemption** riêng.
-12. Sửa trực tiếp có thể phá bất biến cha–con; cần sửa heap bằng sift-up/down, hoặc thay bằng bản ghi mới kèm đánh dấu mục cũ vô hiệu.
+1. FIFO picks the **earliest-arriving** waiting item; a priority queue picks the item with the **best priority key** under its min/max policy.
+2. FIFO: **A, B, C, D**. Stable min-priority: **B, D, A, C**.
+3. **No**. Without a chronological tie-breaking rule, equal-priority items can be extracted in another order.
+4. A deque supports operations at both ends as directed by the caller; it has no contract to pick the best key across the whole collection.
+5. Parent key **≤ child keys**. The whole heap array need not be ascending; only the root is guaranteed minimal.
+6. Insert **O(log n)**, peek **O(1)**, extract-min **O(log n)**. After removing the root, the last element moves to the root and sifts down to restore the heap.
+7. Preserves **FIFO on priority ties** and prevents Python from trying to compare non-orderable **payloads**.
+8. **`pop(0)`** is typically **O(n)** due to shifting remaining items; `deque.popleft()` is O(1).
+9. Low-priority tasks can suffer **starvation**. Mitigate with **aging**, quotas, multi-level queues, or fair scheduling shares.
+10. BFS expands by edge-count layers; Dijkstra selects the minimum tentative weighted distance to handle non-negative edge weights properly.
+11. **No**. A priority queue only governs the next selection; interrupting active execution requires separate **preemption** logic.
+12. Mutating in place can break the parent–child invariant; repair via sift-up/down, or push a fresh entry while tombstoning the old one.
 13. Min-priority: **1, 2, 3, 4, 8**. FIFO: **4, 2, 8, 1, 3**.
-14. Nếu thêm cực nhiều mục nhưng hầu như không bao giờ lấy mục tốt nhất, chèn vào list chưa sắp xếp **O(1)** có thể có lợi; trả giá O(n) lúc cần tìm/lấy min.
-15. **Min-priority queue** với khóa thời gian sự kiện, để xử lý t=5 trước t=20. FIFO theo thời gian đến không bảo đảm đúng thứ tự thời gian xảy ra.
+14. If insertions occur massively while min extractions almost never run, O(1) append to an unsorted list can pay off, paying O(n) only on rare extractions.
+15. **Min-priority queue** keyed by event timestamp, so t=5 runs before t=20. Arrival-time FIFO fails to preserve chronological event times.
 
 </details>
 
-## Ghi nhớ
+## Key Takeaways
 
-**Hàng đợi thường** tuân thủ **FIFO**, chọn phần tử đến trước. **Hàng đợi ưu tiên** chọn phần tử theo **khóa ưu tiên**; các phần tử bằng ưu tiên có được phục vụ theo thứ tự đến hay không phụ thuộc **hợp đồng ổn định**. **Deque** cung cấp thao tác hai đầu, còn **binary heap** là cách cài priority queue phổ biến, không phải đồng nghĩa với ADT này.
+An **ordinary queue** obeys **FIFO**, selecting the earliest-arriving element. A **priority queue** selects by **priority key**; whether equal-priority items follow arrival order depends on an explicit **stability contract**. A **deque** provides double-ended operations, while a **binary heap** is a common priority-queue implementation—not synonymous with the ADT itself.
 
-Với cấu trúc phù hợp, FIFO enqueue/dequeue có thể **O(1)**; binary heap insert/extract-min thường **O(log n)** và peek-min **O(1)**. Việc chọn cấu trúc phải xuất phát từ **thứ tự xử lý cần bảo đảm**, sau đó mới xét bất biến, chi phí bộ nhớ, độ trễ, xử lý trùng khóa, thay đổi priority và tính công bằng của hệ thống.
+With proper representations, FIFO enqueue/dequeue can run in **O(1)**; binary heap insert/extract-min typically run in **O(log n)** with **O(1)** peek-min. Choosing the right structure starts from the **required processing order**, followed by invariants, memory cost, latency, tie handling, priority updates, and system fairness.

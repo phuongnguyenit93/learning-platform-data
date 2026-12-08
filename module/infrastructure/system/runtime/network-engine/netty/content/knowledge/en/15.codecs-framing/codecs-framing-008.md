@@ -1,32 +1,32 @@
-# LengthFieldBasedFrameDecoder và các tham số trường độ dài
+# LengthFieldBasedFrameDecoder and Length Field Parameters
 
-Trong chương **Codec và định khung** của mô-đun **RUNTIME_NETWORK_ENGINE_NETTY**, TCP cung cấp một **dòng byte liên tục**, không giữ ranh giới giữa các lần ghi của sender. Một lần ghi có thể được chia thành nhiều lần đọc; nhiều lần ghi có thể được gom vào một lần đọc. Vì vậy, server Netty cần một cơ chế **framing** để biết một message ứng dụng bắt đầu và kết thúc ở đâu trước khi chuyển dữ liệu cho handler nghiệp vụ.
+In the **Codecs and Framing** chapter of the **RUNTIME_NETWORK_ENGINE_NETTY** module, TCP provides a **continuous byte stream** without preserving boundaries between sender writes. One write may be split across multiple reads; multiple writes may be coalesced into one read. Consequently, a Netty server needs a **framing** mechanism to know where an application message begins and ends before handing data to a business handler.
 
-Một giao thức phổ biến đặt **trường độ dài** (*length field*) ở header. Trường này mô tả số byte của payload hoặc kích thước frame theo quy ước của giao thức. Netty cung cấp `LengthFieldBasedFrameDecoder` để tích lũy byte, đọc trường độ dài, tính tổng frame, chờ đủ dữ liệu và phát từng frame hoàn chỉnh.
+A common protocol places a **length field** in the header. This field describes the payload byte count or frame size per protocol convention. Netty provides `LengthFieldBasedFrameDecoder` to cumulate bytes, read the length field, compute the total frame size, wait for complete data, and emit individual complete frames.
 
-Điểm dễ sai nhất không phải cú pháp constructor mà là **ý nghĩa của con số độ dài**. Trường có thể đếm payload, đếm cả chính nó, đếm phần còn lại sau một prefix, hoặc bỏ qua một trailer như checksum. Các tham số `lengthFieldOffset`, `lengthFieldLength`, `lengthAdjustment` và `initialBytesToStrip` phải khớp chính xác với định nghĩa wire protocol.
+The easiest mistake is not constructor syntax, but **the meaning of the length number**. The field may count only the payload, include itself, count the remainder after a prefix, or exclude a trailer such as a checksum. The parameters `lengthFieldOffset`, `lengthFieldLength`, `lengthAdjustment`, and `initialBytesToStrip` must match the wire protocol definition exactly.
 
-> **Công thức cần nhớ:** `frameLength = lengthFieldValue + lengthAdjustment + lengthFieldEndOffset`, trong đó `lengthFieldEndOffset = lengthFieldOffset + lengthFieldLength`. Đây là độ dài toàn bộ frame mà decoder cần chờ, trước khi bỏ các byte theo `initialBytesToStrip`.
+> **Formula to remember:** `frameLength = lengthFieldValue + lengthAdjustment + lengthFieldEndOffset`, where `lengthFieldEndOffset = lengthFieldOffset + lengthFieldLength`. This is the total frame length the decoder must wait for before stripping bytes per `initialBytesToStrip`.
 
-Bài viết sử dụng API Netty 4.1.x và Java NIO. Mục tiêu là xây client/server mạng bất đồng bộ với codec đúng, giới hạn frame không tin cậy, quản lý `ByteBuf` và tránh để một client gửi dữ liệu dở dang chiếm bộ nhớ vô hạn trên `EventLoop`.
+This article uses Netty 4.1.x APIs and Java NIO. The goal is to build asynchronous network clients/servers with correct codecs, bound untrusted frames, manage `ByteBuf`s, and prevent a client sending partial data from consuming unbounded memory on the `EventLoop`.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao TCP cần framing và vì sao một lần `channelRead` không tương đương một message.
-2. Tính `frameLength` từ trường độ dài và bốn tham số offset/length/adjustment/strip.
-3. Chọn đúng `lengthFieldOffset`, `lengthFieldLength`, `lengthAdjustment`, `initialBytesToStrip` và `maxFrameLength`.
-4. Nhận biết trường độ dài big-endian/little-endian và các kích thước trường Netty hỗ trợ.
-5. Phân biệt trường độ dài chỉ payload, độ dài tính cả header, độ dài tính từ sau prefix và frame có trailer.
-6. Hiểu cách decoder xử lý dữ liệu đến từng phần, frame quá dài và chế độ `failFast`.
-7. Đặt decoder trong `ChannelPipeline` đúng thứ tự với decoder/encoder khác.
-8. Xử lý ownership của frame `ByteBuf` được phát ra, kể cả khi downstream giữ hoặc offload.
-9. Kiểm thử frame chia nhỏ, nhiều frame trong một lần đọc, malformed length và oversized frame bằng `EmbeddedChannel`.
+1. Explain why TCP needs framing and why one `channelRead` is not equivalent to one message.
+2. Compute `frameLength` from the length field and the four parameters offset/length/adjustment/strip.
+3. Choose proper `lengthFieldOffset`, `lengthFieldLength`, `lengthAdjustment`, `initialBytesToStrip`, and `maxFrameLength`.
+4. Recognize big-endian/little-endian length fields and field widths supported by Netty.
+5. Distinguish payload-only lengths, header-inclusive lengths, post-prefix lengths, and frames with trailers.
+6. Understand how the decoder handles fragmented data, oversized frames, and `failFast` mode.
+7. Place the decoder in `ChannelPipeline` in the right order relative to other decoders/encoders.
+8. Handle ownership of emitted frame `ByteBuf`s, including when downstream retains or offloads them.
+9. Test fragmented frames, multiple frames in one read, malformed lengths, and oversized frames with `EmbeddedChannel`.
 
-## 2. Vì sao TCP cần định khung?
+## 2. Why Does TCP Need Framing?
 
-TCP là giao thức byte-stream. Giả sử client thực hiện ba lần ghi:
+TCP is a byte-stream protocol. Suppose a client makes three writes:
 
 ```text
 write("HELLO")
@@ -34,37 +34,37 @@ write("WORLD")
 write("BYE")
 ```
 
-Server có thể nhận dữ liệu qua những lần đọc như sau:
+The server may receive the data in reads like:
 
 ```text
-Lần đọc 1: "HE"
-Lần đọc 2: "LLOWOR"
-Lần đọc 3: "LD BYE"
+Read 1: "HE"
+Read 2: "LLOWOR"
+Read 3: "LD BYE"
 ```
 
-Hoặc tất cả byte có thể tới trong một lần đọc. TCP bảo đảm thứ tự byte trong cùng một kết nối, nhưng **không bảo toàn ranh giới message**. Vì vậy:
+Or all bytes might arrive in a single read. TCP guarantees byte order within a connection, yet **does not preserve message boundaries**. Therefore:
 
-- Không được giả định một lần `channelRead(ctx, msg)` tương ứng một lần `write` của client.
-- Không được tự parse header khi chưa đủ số byte cần thiết.
-- Không được gọi `readInt()` trên `ByteBuf` khi chưa xác nhận còn ít nhất 4 byte.
-- Không được coi `channelReadComplete()` là dấu kết thúc một message.
-- Phải xác định ranh giới frame bằng length-prefix, delimiter, fixed-size frame hoặc một giao thức framing khác.
+- Never assume one `channelRead(ctx, msg)` corresponds to one client `write`.
+- Never parse a header before confirming enough bytes are available.
+- Never call `readInt()` on a `ByteBuf` without verifying at least 4 bytes remain.
+- Never treat `channelReadComplete()` as the end of a message.
+- Frame boundaries must be defined using length-prefix, delimiter, fixed-size frames, or another framing protocol.
 
-### 2.1. Các cách framing phổ biến
+### 2.1. Common Framing Styles
 
-| Cách framing | Quy tắc | Ví dụ | Điểm cần lưu ý |
+| Framing Style | Rule | Example | Key Notes |
 | --- | --- | --- | --- |
-| Fixed length | Mỗi frame có kích thước cố định | Mỗi record đúng 64 byte | Đơn giản nhưng có thể lãng phí |
-| Delimiter based | Kết thúc bằng ký tự/chuỗi phân cách | Dòng kết thúc bằng `\n` | Phải xử lý delimiter bị chia qua nhiều lần đọc và giới hạn độ dài |
-| Length-prefixed | Header chứa độ dài | `[4-byte length][payload]` | Phải validate length trước khi giữ/cấp phát dữ liệu lớn |
-| Self-describing protocol | Parser xác định cấu trúc và điểm kết thúc | Một số binary protocol có marker/field lồng nhau | Decoder phức tạp, cần state machine rõ |
-| Datagram boundary | Mỗi UDP datagram có ranh giới riêng | `DatagramPacket` | Không dùng TCP stream decoder như thể UDP là byte stream |
+| Fixed length | Every frame has fixed size | Every record is exactly 64 bytes | Simple, yet can waste space |
+| Delimiter-based | Ends with separator char/sequence | Lines terminated by `\n` | Must handle split delimiters and cap length |
+| Length-prefixed | Header contains length | `[4-byte length][payload]` | Must validate length before holding/allocating huge data |
+| Self-describing protocol | Parser determines structure and end | Some binary protocols with markers/nested fields | Complex decoder, needs explicit state machine |
+| Datagram boundary | Each UDP datagram has its own boundary | `DatagramPacket` | Never use TCP stream decoders as if UDP were a byte stream |
 
-`LengthFieldBasedFrameDecoder` giải quyết trường hợp **length-prefixed frame**. Nó không tự xác thực nội dung nghiệp vụ, không giải mã toàn bộ message và không thay thế các bước kiểm tra magic/version/checksum nếu giao thức yêu cầu.
+`LengthFieldBasedFrameDecoder` solves **length-prefixed frames**. It does not validate business content, decode the full message, or replace magic/version/checksum checks if required by the protocol.
 
-### 2.2. Một frame length-prefixed điển hình
+### 2.2. A Typical Length-Prefixed Frame
 
-Giả sử giao thức có dạng:
+Suppose a protocol has the layout:
 
 ```text
 +----------------------+---------------------------+
@@ -73,37 +73,37 @@ Giả sử giao thức có dạng:
         big-endian
 ```
 
-Nếu trường length chỉ đếm payload:
+If the length field counts only the payload:
 
-- Header dài 4 byte.
-- Payload dài N byte.
-- Toàn frame dài `4 + N` byte.
-- Decoder cần chờ đủ `4 + N` byte.
-- Sau khi frame hoàn chỉnh, có thể bỏ 4 byte length để handler chỉ nhận payload.
+- Header is 4 bytes.
+- Payload is N bytes.
+- Total frame is `4 + N` bytes.
+- The decoder must wait for `4 + N` bytes.
+- Once the frame is complete, the 4 length bytes can be stripped so the downstream handler receives only the payload.
 
-Một ví dụ:
+Example:
 
 ```text
 00 00 00 05  48 45 4C 4C 4F
 | length = 5 |  H  E  L  L  O
 ```
 
-Frame trên có 9 byte. Giá trị length là 5, không phải 9. Nếu decoder nhầm trường length là tổng frame length, nó sẽ cắt frame sai.
+This frame is 9 bytes total. The length value is 5, not 9. If the decoder mistakenly treats length as total frame length, it will slice the frame incorrectly.
 
-## 3. Công thức tính frameLength
+## 3. Formula for Computing frameLength
 
-Đây là phần quan trọng nhất của `LengthFieldBasedFrameDecoder`.
+This is the most critical part of `LengthFieldBasedFrameDecoder`.
 
-Đặt:
+Let:
 
-- `lengthFieldOffset`: số byte tính từ đầu frame đến byte đầu tiên của trường length.
-- `lengthFieldLength`: số byte dùng để mã hóa trường length.
-- `lengthFieldEndOffset = lengthFieldOffset + lengthFieldLength`: vị trí ngay sau trường length, tính từ đầu frame.
-- `lengthFieldValue`: giá trị số đọc được từ trường length.
-- `lengthAdjustment`: số byte cần cộng/trừ để chuyển giá trị length trong wire protocol thành kích thước toàn frame.
-- `frameLength`: tổng số byte decoder phải thu thập cho một frame, tính từ byte đầu tiên của frame.
+- `lengthFieldOffset`: number of bytes from the start of the frame to the first byte of the length field.
+- `lengthFieldLength`: number of bytes encoding the length field.
+- `lengthFieldEndOffset = lengthFieldOffset + lengthFieldLength`: position immediately after the length field, measured from the start of the frame.
+- `lengthFieldValue`: numeric value read from the length field.
+- `lengthAdjustment`: byte offset added/subtracted to convert the wire length value into the total frame size.
+- `frameLength`: total bytes the decoder must gather for one frame, starting from the first byte of the frame.
 
-Netty tính:
+Netty computes:
 
 ```text
 frameLength =
@@ -112,7 +112,7 @@ frameLength =
     + lengthFieldEndOffset
 ```
 
-Có thể viết tương đương:
+Equivalently:
 
 ```text
 frameLength =
@@ -122,9 +122,9 @@ frameLength =
     + lengthFieldLength
 ```
 
-**`initialBytesToStrip` không tham gia công thức tính frameLength.** Nó chỉ quyết định sau khi đã có một frame hoàn chỉnh, decoder bỏ bao nhiêu byte ở đầu frame trước khi phát frame cho handler sau.
+**`initialBytesToStrip` does not participate in the frameLength formula.** It only specifies how many leading bytes are stripped from the already-complete frame before passing it downstream.
 
-### 3.1. Ví dụ 1 — Trường length chỉ đếm payload
+### 3.1. Example 1 — Length Field Counts Only Payload
 
 Wire format:
 
@@ -132,24 +132,24 @@ Wire format:
 [length: 4 bytes][payload: N bytes]
 ```
 
-Giá trị tham số:
+Parameters:
 
-| Tham số | Giá trị | Lý do |
+| Parameter | Value | Reason |
 | --- | ---: | --- |
-| `lengthFieldOffset` | 0 | Trường length bắt đầu ngay đầu frame |
-| `lengthFieldLength` | 4 | Trường length có 4 byte |
-| `lengthAdjustment` | 0 | Giá trị length chỉ là payload, không cần bù thêm |
-| `initialBytesToStrip` | 4 | Bỏ trường length trước khi chuyển payload |
-| `maxFrameLength` | Theo protocol | Tính cả 4 byte header và payload |
+| `lengthFieldOffset` | 0 | Length field starts at byte 0 of frame |
+| `lengthFieldLength` | 4 | Length field is 4 bytes |
+| `lengthAdjustment` | 0 | Length value covers only payload, no adjustment needed |
+| `initialBytesToStrip` | 4 | Strip length field before passing payload |
+| `maxFrameLength` | Per protocol | Covers both 4-byte header and payload |
 
-Ta có:
+We get:
 
 ```text
 lengthFieldEndOffset = 0 + 4 = 4
 frameLength = N + 0 + 4 = N + 4
 ```
 
-Cấu hình:
+Configuration:
 
 ```java
 new LengthFieldBasedFrameDecoder(
@@ -161,11 +161,11 @@ new LengthFieldBasedFrameDecoder(
 );
 ```
 
-Nếu payload dài 5 byte, decoder chờ 9 byte rồi phát 5 byte payload.
+If the payload is 5 bytes, the decoder waits for 9 bytes and emits the 5-byte payload.
 
-### 3.2. Ví dụ 2 — Trường length tính cả chính trường length
+### 3.2. Example 2 — Length Field Includes Itself
 
-Một số giao thức định nghĩa length là **tổng số byte từ đầu length field tới cuối payload**, nghĩa là giá trị length đã bao gồm 4 byte length nhưng không bao gồm prefix nào đứng trước nó.
+Some protocols define length as the **total bytes from the start of the length field to the end of the payload**, meaning the length value already includes the 4-byte length field itself, excluding any preceding prefix.
 
 Wire format:
 
@@ -173,22 +173,22 @@ Wire format:
 [length: 4 bytes][payload]
 ```
 
-Nếu trường length là `L = 4 + payloadLength` thì tổng frame cũng bằng L. Nhưng công thức mặc định cộng `lengthFieldEndOffset = 4`, nên cần trừ 4:
+If the length field is `L = 4 + payloadLength`, then the total frame is also L. Since the formula adds `lengthFieldEndOffset = 4`, we subtract 4:
 
-| Tham số | Giá trị |
+| Parameter | Value |
 | --- | ---: |
 | `lengthFieldOffset` | 0 |
 | `lengthFieldLength` | 4 |
 | `lengthAdjustment` | -4 |
 | `initialBytesToStrip` | 4 |
 
-Tính:
+Calculation:
 
 ```text
 frameLength = L + (-4) + 4 = L
 ```
 
-Cấu hình:
+Configuration:
 
 ```java
 new LengthFieldBasedFrameDecoder(
@@ -200,34 +200,34 @@ new LengthFieldBasedFrameDecoder(
 );
 ```
 
-Nếu payload có 5 byte thì trường length mang giá trị 9; decoder chờ tổng cộng 9 byte, sau đó bỏ 4 byte header và phát 5 byte payload.
+If the payload is 5 bytes, the length field carries 9; the decoder waits for 9 bytes total, strips the 4 header bytes, and emits the 5-byte payload.
 
-### 3.3. Ví dụ 3 — Có magic prefix và checksum trailer
+### 3.3. Example 3 — Magic Prefix and Checksum Trailer
 
-Giả sử frame:
+Suppose the frame is:
 
 ```text
 [magic: 2 B][payloadLength: 4 B][payload: N B][CRC: 4 B]
 ```
 
-Trường length chỉ đếm payload, còn CRC 4 byte nằm sau payload. Ta có:
+The length field counts only the payload, while a 4-byte CRC follows the payload. We have:
 
-| Tham số | Giá trị | Giải thích |
+| Parameter | Value | Explanation |
 | --- | ---: | --- |
-| `lengthFieldOffset` | 2 | Bỏ qua magic 2 byte để tới length |
-| `lengthFieldLength` | 4 | Trường length dài 4 byte |
-| `lengthAdjustment` | 4 | Bù thêm CRC trailer 4 byte |
-| `initialBytesToStrip` | 6 | Bỏ magic + length, chỉ phát payload + CRC |
-| `maxFrameLength` | Theo giới hạn toàn frame | Bao gồm magic, length, payload và CRC |
+| `lengthFieldOffset` | 2 | Skip 2-byte magic to reach length |
+| `lengthFieldLength` | 4 | Length field is 4 bytes |
+| `lengthAdjustment` | 4 | Add 4-byte CRC trailer |
+| `initialBytesToStrip` | 6 | Strip magic + length, emit payload + CRC |
+| `maxFrameLength` | Whole-frame limit | Includes magic, length, payload, and CRC |
 
-Tính:
+Calculation:
 
 ```text
 lengthFieldEndOffset = 2 + 4 = 6
 frameLength = N + 4 + 6 = N + 10
 ```
 
-Cấu hình:
+Configuration:
 
 ```java
 new LengthFieldBasedFrameDecoder(
@@ -241,9 +241,9 @@ new LengthFieldBasedFrameDecoder(
 );
 ```
 
-Decoder chỉ thực hiện framing; nó **không tự xác minh magic hoặc CRC**. Vì `initialBytesToStrip=6`, handler phía sau nhận payload cùng 4 byte CRC. Một handler/decoder tiếp theo phải kiểm tra magic/CRC theo đúng định dạng còn lại, hoặc dùng custom decoder nếu cần xác minh trước khi bỏ header.
+The decoder only handles framing; it **does not verify magic or CRC automatically**. Because `initialBytesToStrip=6`, downstream handlers receive payload plus the 4-byte CRC. A subsequent handler/decoder must verify magic/CRC on the remaining layout, or use a custom decoder if verification is required before stripping headers.
 
-### 3.4. Ví dụ 4 — Prefix đứng trước length và length tính cả length field
+### 3.4. Example 4 — Prefix Before Length, and Length Includes Length Field
 
 Wire format:
 
@@ -251,7 +251,7 @@ Wire format:
 [magic: 2 B][length: 4 B][payload: N B]
 ```
 
-Giả sử length đếm **4 byte length + payload**, không đếm magic. Khi đó:
+Suppose length counts **4-byte length + payload**, excluding magic. Then:
 
 ```text
 lengthFieldOffset = 2
@@ -263,7 +263,7 @@ frameLength = (4 + N) - 4 + 6
             = N + 6
 ```
 
-Cấu hình:
+Configuration:
 
 ```java
 new LengthFieldBasedFrameDecoder(
@@ -275,22 +275,22 @@ new LengthFieldBasedFrameDecoder(
 );
 ```
 
-Đây là trường hợp rất dễ nhầm: offset 2 làm `lengthFieldEndOffset` bằng 6, nhưng vì length value đã tính 4 byte trường length nên phải trừ 4 để ra kích thước frame tính từ magic.
+This is a very easy case to misconfigure: offset 2 makes `lengthFieldEndOffset` equal to 6, yet because the length value already includes the 4-byte length field, we subtract 4 to get total frame size starting from magic.
 
-### 3.5. Bảng tổng hợp bốn quy ước length
+### 3.5. Summary Table of Four Length Conventions
 
-| Wire format | Ý nghĩa length | Offset | Field length | Adjustment | Strip |
+| Wire Format | Meaning of Length | Offset | Field Length | Adjustment | Strip |
 | --- | --- | ---: | ---: | ---: | ---: |
-| `[L4][payload]` | Chỉ payload | 0 | 4 | 0 | 4 |
+| `[L4][payload]` | Payload only | 0 | 4 | 0 | 4 |
 | `[L4][payload]` | Length + payload | 0 | 4 | -4 | 4 |
-| `[magic2][L4][payload][CRC4]` | Chỉ payload | 2 | 4 | +4 | 6 |
-| `[magic2][L4][payload]` | Length + payload, không tính magic | 2 | 4 | -4 | 6 |
+| `[magic2][L4][payload][CRC4]` | Payload only | 2 | 4 | +4 | 6 |
+| `[magic2][L4][payload]` | Length + payload, excluding magic | 2 | 4 | -4 | 6 |
 
-**Đừng học thuộc các giá trị adjustment.** Hãy vẽ wire frame, ghi rõ length đang đếm vùng nào, rồi áp dụng công thức. Nếu protocol thay đổi thêm trailer, prefix hoặc cách tính length, phải tính lại tham số và sửa test tương ứng.
+**Do not memorize adjustment values.** Draw the wire frame, mark the exact bytes counted by length, and apply the formula. If the protocol changes to add trailers, prefixes, or alter length semantics, recalculate parameters and update tests accordingly.
 
-## 4. Ý nghĩa từng tham số của constructor
+## 4. Constructor Parameter Meanings
 
-Netty 4.1 có constructor tổng quát:
+Netty 4.1 provides the general constructor:
 
 ```java
 new LengthFieldBasedFrameDecoder(
@@ -304,36 +304,36 @@ new LengthFieldBasedFrameDecoder(
 );
 ```
 
-Ngoài ra có overload mặc định big-endian và overload bỏ `failFast`. Chọn constructor đầy đủ khi wire protocol có byte order hoặc chính sách lỗi cần chỉ rõ.
+There are also overloads defaulting to big-endian and omitting `failFast`. Use the full constructor when the wire protocol requires explicit byte order or error-reporting behavior.
 
 ### 4.1. `maxFrameLength`
 
-Đây là **giới hạn tổng frame length** theo công thức của decoder, không phải chỉ payload length và không phải giới hạn tổng memory của server.
+This is the **total frame length limit** as calculated by the decoder's formula, not just payload length and not total server memory limit.
 
-Ví dụ frame `[length:4][payload:N]`, nếu payload tối đa 64 KiB thì:
+For frame `[length:4][payload:N]`, if max payload is 64 KiB:
 
 ```text
 maxFrameLength = 4 + 64 KiB
 ```
 
-Nếu đặt `maxFrameLength=64 KiB` mà vẫn muốn payload đủ 64 KiB, decoder sẽ từ chối vì frame tổng có thêm 4 byte header.
+If you set `maxFrameLength=64 KiB` while expecting a full 64 KiB payload, the decoder will reject it because the total frame includes the 4-byte header.
 
-Chọn giá trị dựa trên:
+Choose the value based on:
 
-- Giới hạn protocol được công bố.
-- Header/trailer có tính vào tổng frame hay không.
-- Số frame đồng thời có thể tồn tại.
-- Inbound cumulation và buffer phụ.
-- Giới hạn aggregate byte theo Channel/toàn server.
-- TLS, business queue và outbound responses.
+- Published protocol limits.
+- Whether headers/trailers count toward total frame size.
+- How many concurrent frames may exist.
+- Inbound cumulation and auxiliary buffers.
+- Aggregate byte limits per Channel and server-wide.
+- TLS, business queues, and outbound responses.
 
-**Không đặt `maxFrameLength` thật lớn chỉ để tránh lỗi TooLongFrameException.** Trường length do peer gửi là dữ liệu không tin cậy. Một client có thể gửi header khai báo hàng GiB rồi giữ socket mở, khiến server chờ dữ liệu và giữ tài nguyên trong thời gian dài.
+**Never set `maxFrameLength` huge just to avoid TooLongFrameException.** Peer-supplied length fields are untrusted input. A client could send a header claiming gigabytes and hold the socket open, forcing the server to wait and retain resources for a long time.
 
 ### 4.2. `lengthFieldOffset`
 
-Là vị trí bắt đầu của trường length, tính từ **đầu frame**, không tính từ vị trí đọc hiện tại của một lần socket read.
+The starting position of the length field, measured from the **start of the frame**, not from the current read offset of a single socket read.
 
-Ví dụ:
+Example:
 
 ```text
 [magic:2][version:1][flags:1][length:4][payload]
@@ -342,84 +342,84 @@ Ví dụ:
                      lengthFieldOffset = 4
 ```
 
-Với format này, trường length bắt đầu ở byte offset 4, dài 4 byte; `lengthFieldEndOffset=8`. Nếu length chỉ đếm payload, adjustment bằng 0 và frame total là `8 + payloadLength`.
+In this format, the length field starts at byte offset 4 and is 4 bytes long; `lengthFieldEndOffset=8`. If length counts only payload, adjustment is 0 and total frame size is `8 + payloadLength`.
 
 ### 4.3. `lengthFieldLength`
 
-Là số byte của trường length. Netty 4.1 hỗ trợ các độ dài phổ biến:
+Number of bytes in the length field. Netty 4.1 supports standard widths:
 
-- 1 byte: giá trị unsigned 8-bit.
-- 2 byte: unsigned 16-bit.
-- 3 byte: unsigned 24-bit.
-- 4 byte: unsigned 32-bit theo cách đọc của decoder.
-- 8 byte: trường 64-bit.
+- 1 byte: unsigned 8-bit value.
+- 2 bytes: unsigned 16-bit.
+- 3 bytes: unsigned 24-bit.
+- 4 bytes: unsigned 32-bit as read by the decoder.
+- 8 bytes: 64-bit field.
 
-Các giá trị này là **độ dài trường**, không phải số byte tối đa của frame. Với ứng dụng thực tế, `maxFrameLength` vẫn là giới hạn chặt hơn để ngăn frame quá lớn.
+These are **field widths**, not maximum frame byte counts. In real applications, `maxFrameLength` remains the tighter bound preventing oversized frames.
 
 ### 4.4. `lengthAdjustment`
 
-Điều chỉnh giá trị đọc được thành tổng frame length. Có thể dương, âm hoặc bằng 0.
+Adjusts the read length value into the total frame length. Can be positive, negative, or zero.
 
-Các trường hợp:
+Cases:
 
-- **0:** length value đã là số byte nằm sau length field; cộng `lengthFieldEndOffset` là ra tổng frame.
-- **Âm:** length value đã tính một phần header (thường là chính length field), nên phải trừ phần đã được tính trùng.
-- **Dương:** có trailer hoặc byte bổ sung không được tính trong length value, cần cộng thêm.
+- **0:** length value equals the number of bytes following the length field; adding `lengthFieldEndOffset` yields total frame size.
+- **Negative:** length value already includes part of the header (typically the length field itself), so the double-counted portion must be subtracted.
+- **Positive:** there is a trailer or extra bytes not included in the length value that must be added.
 
-Đừng lấy `lengthAdjustment` bằng `-lengthFieldLength` theo thói quen. Chỉ đúng khi wire protocol quy định length đã bao gồm chính trường length nhưng không bao gồm prefix đứng trước nó.
+Do not set `lengthAdjustment` to `-lengthFieldLength` out of habit. That is only right when the protocol defines length as including the length field itself while excluding any preceding prefix.
 
 ### 4.5. `initialBytesToStrip`
 
-Số byte bỏ khỏi **đầu frame đã hoàn chỉnh** trước khi đưa ra pipeline tiếp theo.
+Number of bytes stripped from the **start of the complete frame** before emitting downstream.
 
-- `0`: phát toàn bộ frame, bao gồm magic và length.
-- `lengthFieldEndOffset`: thường bỏ prefix/header đến hết trường length.
-- Một giá trị nhỏ hơn: giữ lại một phần header cho handler sau.
-- Không thể dùng tham số này để xóa một trường nằm **giữa frame** mà vẫn giữ prefix đứng trước; nếu cần thao tác không liên tục, hãy viết custom decoder hoặc handler chuyển đổi.
+- `0`: emit entire frame, including magic and length.
+- `lengthFieldEndOffset`: commonly strips prefix/header through the end of the length field.
+- Smaller value: keeps part of the header for downstream handlers.
+- Cannot strip a field in the **middle of a frame** while keeping a preceding prefix; if non-contiguous removal is needed, write a custom decoder or transformation handler.
 
-Giá trị strip không được lớn hơn frame length thực tế. Decoder cần có đủ frame trước khi thực hiện strip.
+The strip count must not exceed actual frame length. The decoder waits for the full frame before stripping.
 
 ### 4.6. `byteOrder`
 
-Mặc định các constructor không truyền byte order sử dụng **big-endian**, phù hợp nhiều binary protocol/network protocol. Nếu wire format quy định little-endian, truyền `ByteOrder.LITTLE_ENDIAN`.
+Constructors without a byte order parameter default to **big-endian**, matching many binary/network protocols. If the wire format specifies little-endian, pass `ByteOrder.LITTLE_ENDIAN`.
 
-Không được suy ra byte order từ kiến trúc CPU của máy chạy server. Byte order là **hợp đồng trên wire** và phải giống nhau giữa client/server.
+Never infer byte order from the server CPU architecture. Byte order is a **wire contract** that must match between client and server.
 
 ### 4.7. `failFast`
 
-Tham số này quyết định **thời điểm decoder phát `TooLongFrameException`** khi phát hiện frame vượt `maxFrameLength`:
+Controls **when the decoder fires `TooLongFrameException`** upon detecting a frame exceeding `maxFrameLength`:
 
-- `true`: báo lỗi sớm ngay khi đã đọc được length và xác định frame quá dài.
-- `false`: tiếp tục discard phần frame quá dài, rồi mới báo lỗi sau khi đã bỏ hết frame đó.
+- `true`: fail early as soon as the length is read and determined to exceed max.
+- `false`: finish discarding the oversized frame first, then fire the error once the entire oversized frame has been skipped.
 
-Trong cả hai chế độ, decoder vẫn cần xử lý phần còn lại của frame oversized để tránh hiểu nhầm byte của frame đó là frame tiếp theo. `failFast` **không có nghĩa** một chế độ đóng kết nối và chế độ kia giữ kết nối; việc đóng/giữ là chính sách của ứng dụng trong pipeline.
+In both modes, the decoder must still handle the remainder of the oversized frame to avoid misinterpreting its bytes as the next frame. `failFast` **does not mean** one mode closes the connection and the other keeps it open; closing or keeping is the application's pipeline policy.
 
-Nếu handler error policy đóng Channel ngay sau lỗi `failFast=true`, việc discard phần còn lại không còn ý nghĩa thực tế cho kết nối đó. Nếu muốn giữ Channel sau oversized frame, phải kiểm chứng decoder resynchronization và protocol policy rất cẩn thận; mặc định an toàn thường là đóng.
+If the error policy closes the Channel immediately after a `failFast=true` error, discarding the rest has no practical effect on that connection. If keeping the Channel open after an oversized frame, rigorously verify decoder resynchronization and protocol policy; the safe default is usually closing.
 
-## 5. Chọn lengthFieldLength và byte order
+## 5. Choosing lengthFieldLength and Byte Order
 
-### 5.1. Trường 1, 2, 3, 4 hoặc 8 byte
+### 5.1. 1-, 2-, 3-, 4-, or 8-Byte Fields
 
-| Độ dài trường | Số bit | Giá trị biểu diễn tối đa về mặt định dạng | Tình huống |
+| Field Length | Bits | Max Wire-Representable Value | Scenario |
 | ---: | ---: | ---: | --- |
-| 1 byte | 8 | 255 | Frame rất nhỏ, tiết kiệm header |
-| 2 byte | 16 | 65.535 | Message nhỏ/vừa |
-| 3 byte | 24 | 16.777.215 | Protocol muốn header 3 byte |
-| 4 byte | 32 | 4.294.967.295 theo unsigned wire value | Protocol phổ biến; giới hạn thực tế thường thấp hơn |
-| 8 byte | 64 | 2^64 - 1 về mặt wire representation | Trường rất lớn; ứng dụng phải giới hạn thực tế |
+| 1 byte | 8 | 255 | Very small frames, save header space |
+| 2 bytes | 16 | 65,535 | Small/medium messages |
+| 3 bytes | 24 | 16,777,215 | Protocols specifying 3-byte headers |
+| 4 bytes | 32 | 4,294,967,295 unsigned wire value | Common protocols; practical limits are much lower |
+| 8 bytes | 64 | 2^64 - 1 wire representation | Very wide field; app must enforce practical caps |
 
-Decoder nhận `maxFrameLength` là số nguyên `int`, do đó không thể chấp nhận một frame lớn tùy ý chỉ vì wire length field có 8 byte. Hãy chọn độ rộng trường phù hợp với giới hạn sản phẩm; **trường càng rộng không làm ứng dụng an toàn hơn**.
+The decoder takes `maxFrameLength` as a Java `int`, so you cannot accept arbitrarily huge frames just because the wire length field is 8 bytes wide. Pick a field width matching product bounds; **a wider field does not make the application safer**.
 
-### 5.2. Ví dụ big-endian và little-endian
+### 5.2. Big-Endian and Little-Endian Example
 
-Payload dài 5 byte, length field 4 byte:
+Payload length 5 bytes, 4-byte length field:
 
 ```text
 Big-endian:    00 00 00 05
 Little-endian: 05 00 00 00
 ```
 
-Cấu hình big-endian:
+Big-endian setup:
 
 ```java
 new LengthFieldBasedFrameDecoder(
@@ -429,7 +429,7 @@ new LengthFieldBasedFrameDecoder(
 );
 ```
 
-Cấu hình little-endian:
+Little-endian setup:
 
 ```java
 new LengthFieldBasedFrameDecoder(
@@ -439,11 +439,11 @@ new LengthFieldBasedFrameDecoder(
 );
 ```
 
-Nếu client gửi little-endian nhưng server dùng big-endian, giá trị 5 có thể bị diễn giải thành một số rất lớn, dẫn tới oversized frame hoặc server chờ sai số byte. Hãy có test chứa **byte pattern cụ thể** thay vì chỉ test client/server cùng dùng một thư viện, vì hai phía có thể cùng mắc một lỗi.
+If a client sends little-endian while the server uses big-endian, 5 gets interpreted as a huge number, triggering oversized frame errors or waiting for the wrong byte count. Write tests with **explicit byte patterns** rather than only testing a client and server sharing the same library, since both sides could share the same bug.
 
-## 6. Đặt LengthFieldBasedFrameDecoder trong ChannelPipeline
+## 6. Placing LengthFieldBasedFrameDecoder in ChannelPipeline
 
-Một pipeline TCP phổ biến:
+A common TCP pipeline:
 
 ```text
 Inbound:
@@ -459,11 +459,11 @@ BusinessHandler
   → TCP socket
 ```
 
-Pipeline được khai báo theo một thứ tự. **Inbound đi từ head đến tail**, còn **outbound đi ngược từ context phát write về head**. Vì thế encoder thường được thêm trước handler tạo response để outbound write đi ngược qua encoder đó.
+Pipelines are declared in a specific order. **Inbound travels from head to tail**, while **outbound travels backward from the write-initiating context toward head**. Thus encoders are typically registered before response-producing handlers so outbound writes pass backward through those encoders.
 
-### 6.1. Ví dụ pipeline line-up cho binary length-prefixed text
+### 6.1. Pipeline Line-Up Example for Binary Length-Prefixed Text
 
-Giả sử request wire format là:
+Suppose the request wire format is:
 
 ```text
 [4-byte big-endian payload length][UTF-8 payload]
@@ -490,24 +490,24 @@ ch.pipeline()
     .addLast("business", new CommandHandler());
 ```
 
-- Inbound: frame decoder bỏ 4 byte length và phát payload `ByteBuf`; String decoder chuyển thành `String`; business handler nhận chuỗi.
-- Outbound: business handler gọi `ctx.writeAndFlush("PONG")`; traversal đi ngược qua String encoder để tạo ByteBuf, rồi qua LengthFieldPrepender để thêm 4 byte length, sau đó ra transport.
-- `LengthFieldPrepender(4)` mặc định thêm độ dài payload ở trước message; nó phải tương ứng với quy ước của decoder phía peer.
-- Nếu business handler được đặt trước encoder trong pipeline theo cách không phù hợp, outbound traversal có thể không đi qua encoder cần thiết.
+- Inbound: frame decoder strips the 4-byte length and emits a payload `ByteBuf`; String decoder converts it into `String`; business handler receives the string.
+- Outbound: business handler calls `ctx.writeAndFlush("PONG")`; traversal goes backward through String encoder to produce a ByteBuf, then through LengthFieldPrepender to add the 4-byte length, and finally to the transport.
+- `LengthFieldPrepender(4)` prepends payload length by default; it must match the peer decoder's convention.
+- If the business handler were improperly placed before the encoder in the pipeline, outbound traversal would bypass the necessary encoder.
 
-### 6.2. `initialBytesToStrip` quyết định handler sau nhìn thấy gì
+### 6.2. `initialBytesToStrip` Determines What Downstream Sees
 
-Với `[length:4][payload]`:
+For `[length:4][payload]`:
 
-- `initialBytesToStrip=4`: handler sau chỉ nhận payload.
-- `initialBytesToStrip=0`: handler sau nhận cả length field và payload; decoder tiếp theo phải tự xử lý header.
-- `initialBytesToStrip=2`: handler sau nhận 2 byte cuối của length field cùng payload, thường không phải protocol mong muốn.
+- `initialBytesToStrip=4`: downstream sees only the payload.
+- `initialBytesToStrip=0`: downstream sees both the length field and payload; the next decoder must handle the header itself.
+- `initialBytesToStrip=2`: downstream sees the last 2 bytes of the length field plus payload, usually not desired.
 
-Không chọn `strip` chỉ để code handler tiện hơn nếu làm mất dữ liệu cần cho xác thực hoặc tracing. Nếu cần giữ message ID/version nhưng bỏ length, hãy thiết kế frame format và decoder cho đúng.
+Do not strip bytes merely for handler convenience if it discards data needed for verification or tracing. If you need to keep a message ID/version while removing length, design the frame format and decoder accordingly.
 
-## 7. Ví dụ hoàn chỉnh: Netty TCP server và Java client
+## 7. Complete Example: Netty TCP Server and Java Client
 
-Ví dụ dưới đây triển khai một protocol đơn giản:
+The example below implements a simple protocol:
 
 ```text
 Request/response:
@@ -515,12 +515,12 @@ Request/response:
 
 PING   → PONG
 ECHO x → x
-Khác   → ERR unknown command
+Other  → ERR unknown command
 ```
 
-Server giới hạn payload tối đa 64 KiB. Vì tổng frame gồm 4 byte length và payload, `maxFrameLength` là `4 + 64 KiB`. Server không cần tự parse header trong business handler: decoder đã đảm nhận framing.
+The server caps max payload at 64 KiB. Since total frame size includes 4 length bytes plus payload, `maxFrameLength` is `4 + 64 KiB`. The server needs no manual header parsing inside the business handler: the decoder handles framing.
 
-### 7.1. Mã server
+### 7.1. Server Code
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -577,7 +577,7 @@ public final class LengthPrefixedTextServer {
                     }
                 })
                 .bind("127.0.0.1", 9101)
-                .sync() // Chờ ở main thread, không chặn EventLoop.
+                .sync() // Wait on main thread, never block EventLoop.
                 .channel();
 
             System.out.println("Listening on 127.0.0.1:9101");
@@ -618,13 +618,13 @@ public final class LengthPrefixedTextServer {
 }
 ```
 
-Trong ví dụ, `LengthFieldBasedFrameDecoder` được thêm trước `StringDecoder`, để mỗi lần decoder phát ra đúng một frame hoàn chỉnh. `StringEncoder` và `LengthFieldPrepender` được thêm trước business handler, nên outbound từ business đi qua String encoder trước rồi được prepend length field.
+In the example, `LengthFieldBasedFrameDecoder` is added before `StringDecoder`, so the decoder emits one complete frame each time. `StringEncoder` and `LengthFieldPrepender` are added before the business handler, so outbound writes from business pass through String encoder first and then have the length field prepended.
 
-`SimpleChannelInboundHandler<String>` tiêu thụ chuỗi đã decode; chuỗi không phải reference-counted. Nếu handler nhận trực tiếp `ByteBuf`, cần tuân theo auto-release/ownership của kiểu handler đã chọn.
+`SimpleChannelInboundHandler<String>` consumes decoded strings; strings are not reference-counted. If a handler receives `ByteBuf` directly, follow the auto-release/ownership rules of the chosen handler type.
 
-### 7.2. Java client gửi và nhận frame
+### 7.2. Java Client Sending and Receiving Frames
 
-Client dùng `DataOutputStream.writeInt` để ghi length big-endian và `DataInputStream.readInt` để đọc length response. Đây là client blocking đơn giản để minh họa wire protocol; trong ứng dụng bất đồng bộ, client Netty sẽ dùng pipeline tương ứng.
+The client uses `DataOutputStream.writeInt` to write big-endian length and `DataInputStream.readInt` to read response length. This is a simple blocking client illustrating the wire protocol; in an asynchronous app, a Netty client would use a matching pipeline.
 
 ```java
 import java.io.DataInputStream;
@@ -667,7 +667,7 @@ public final class LengthPrefixedTextClient {
 }
 ```
 
-Output dự kiến:
+Expected output:
 
 ```text
 PING -> PONG
@@ -675,97 +675,97 @@ ECHO hello -> hello
 UNKNOWN -> ERR unknown command
 ```
 
-Client phải kiểm tra length **trước khi cấp phát mảng**. Trong ví dụ, server đáng tin cậy trong môi trường loopback, nhưng client vẫn validate để minh họa nguyên tắc. `readInt()` có thể chặn cho đến khi đủ 4 byte; `readFully()` chặn cho đến khi đủ payload hoặc ném EOF/timeout. Đây không phải cách đọc phù hợp cho Netty EventLoop.
+The client must validate length **before allocating the array**. In the example, the server is trusted over loopback, yet the client still validates to demonstrate the principle. `readInt()` may block until 4 bytes arrive; `readFully()` blocks until the full payload arrives or throws EOF/timeout. This reading style is unsuitable for a Netty EventLoop.
 
-## 8. Decoder xử lý dữ liệu phân mảnh và nhiều frame như thế nào?
+## 8. How Does the Decoder Handle Fragmented Data and Multiple Frames?
 
-`LengthFieldBasedFrameDecoder` kế thừa cơ chế decoder byte-to-message của Netty. Khi một lần đọc chưa đủ header hoặc chưa đủ body, decoder **giữ lại cumulation** và chờ thêm byte. Khi có đủ frame, nó phát frame đó và tiếp tục kiểm tra xem cumulation còn frame kế tiếp hay không.
+`LengthFieldBasedFrameDecoder` builds on Netty's byte-to-message decoder mechanism. When a read lacks the full header or body, the decoder **retains cumulation** and waits for more bytes. Once a full frame arrives, it emits that frame and checks whether cumulation holds another frame.
 
-### 8.1. Header bị chia qua nhiều lần đọc
+### 8.1. Header Split Across Multiple Reads
 
-Giả sử frame là `[length:4][payload:5]`:
+Suppose the frame is `[length:4][payload:5]`:
 
 ```text
 TCP read #1: 00 00
 TCP read #2: 00 05 48 45
 TCP read #3: 4C 4C 4F
 
-Sau read #1:
-  Chưa đủ 4 byte header → chờ.
+After read #1:
+  Less than 4 header bytes → wait.
 
-Sau read #2:
-  Đã đọc được length = 5,
-  nhưng mới có 2/5 byte payload → chờ.
+After read #2:
+  Read length = 5,
+  but only 2/5 payload bytes present → wait.
 
-Sau read #3:
-  Đủ payload → phát frame "HELLO".
+After read #3:
+  Full payload present → emit frame "HELLO".
 ```
 
-Business handler chỉ nhận frame hoàn chỉnh, không cần tự ghép từng mảnh TCP. Đây là lý do framing decoder nên đứng trước business handler.
+The business handler receives only complete frames without needing to stitch TCP chunks. This is why framing decoders belong ahead of business handlers.
 
-### 8.2. Nhiều frame trong một lần đọc
+### 8.2. Multiple Frames in One Read
 
 ```text
-Một lần TCP read:
+One TCP read:
 [00 00 00 02][H I][00 00 00 03][B Y E]
 
-Decoder phát:
+Decoder emits:
   Frame 1: "HI"
   Frame 2: "BYE"
 ```
 
-Một lần đọc có thể tạo ra nhiều message. Không nên gom tất cả thành một request chỉ vì chúng cùng xuất hiện trong một `ByteBuf` inbound.
+One read can produce multiple messages. Never bundle them all into a single request merely because they arrived together in one inbound `ByteBuf`.
 
-### 8.3. Frame chưa hoàn chỉnh không phải lỗi ngay lập tức
+### 8.3. An Incomplete Frame Is Not an Immediate Error
 
-Một header mới tới 2/4 byte có thể chỉ là **TCP segmentation bình thường**. Decoder phải chờ; không phát `TooLongFrameException` hoặc đóng Channel chỉ vì một lần đọc chưa đủ dữ liệu.
+A header with only 2 of 4 bytes arrived can just be **normal TCP segmentation**. The decoder must wait; do not fire `TooLongFrameException` or close the Channel simply because one read had incomplete data.
 
-Tuy nhiên, nếu client gửi header hợp lệ khai báo một frame rất lớn rồi ngừng gửi, server có thể giữ cumulation và Channel lâu. Vì vậy cần kết hợp:
+However, if a client sends a valid header declaring a huge frame and stops sending, the server could hold cumulation and the Channel open for a long time. Therefore combine:
 
-- `maxFrameLength` để giới hạn một frame.
-- Read-idle timeout và **deadline tổng** để giới hạn thời gian gửi.
-- Giới hạn số connection và inflight bytes.
-- Backpressure để không tiếp tục nhận vô hạn khi downstream quá tải.
-- Chính sách đóng kết nối khi frame bị cắt cụt hoặc vượt giới hạn.
+- `maxFrameLength` to bound each frame.
+- Read-idle timeouts and an **overall deadline** to bound transmission time.
+- Connection count and in-flight byte limits.
+- Backpressure so you do not keep reading unboundedly when downstream is overloaded.
+- Policies to close connections when frames are truncated or exceed limits.
 
-## 9. Frame quá dài, failFast và discard
+## 9. Oversized Frames, failFast, and Discarding
 
-Khi trường length cho biết frame vượt `maxFrameLength`, decoder phát `TooLongFrameException`. Ví dụ:
+When the length field indicates a frame exceeds `maxFrameLength`, the decoder fires `TooLongFrameException`. For example:
 
 ```text
 maxFrameLength = 1024
-length field cho biết payload = 5000
+length field specifies payload = 5000
 frameLength = 4 + 5000 = 5004
 ```
 
-Netty không thể coi byte kế tiếp ngay sau header là đầu frame mới, vì 5.000 byte payload của frame oversized có thể vẫn đang tới. Decoder có cơ chế **discarding** để bỏ phần còn lại của frame vi phạm và giữ ranh giới cho những frame sau nếu ứng dụng chọn tiếp tục.
+Netty cannot treat the byte immediately following the header as the start of a new frame, because 5,000 payload bytes of the oversized frame may still be arriving. The decoder enters **discarding** mode to skip the remainder of the offending frame and preserve alignment for subsequent frames if the app chooses to continue.
 
 ### 9.1. `failFast=true`
 
-- Khi đã đọc được length và xác định frame vượt max, decoder phát lỗi sớm.
-- Phần byte còn lại của frame oversized vẫn được xử lý theo trạng thái discard của decoder.
-- Nếu error handler đóng Channel ngay, kết nối chấm dứt; decoder không cần khôi phục để đọc frame tiếp.
+- Once the length is read and determined to exceed max, the decoder fires the error early.
+- Remaining bytes of the oversized frame are still handled by the decoder's discard state.
+- If the error handler closes the Channel immediately, the connection ends; the decoder does not need to recover for a next frame.
 
 ### 9.2. `failFast=false`
 
-- Decoder tiếp tục discard phần còn lại của frame oversized.
-- Lỗi được phát sau khi frame vi phạm đã bị discard hoàn tất.
-- Điều này có thể hữu ích khi protocol và chính sách ứng dụng muốn resynchronize, nhưng client có thể giữ kết nối bận lâu bằng cách gửi phần còn lại rất chậm.
+- The decoder keeps discarding the rest of the oversized frame.
+- The error fires only after the offending frame has been completely discarded.
+- This can help when the protocol and app policy want to resynchronize, though a client can keep the connection busy for a long time by trickling the rest very slowly.
 
-**Không dùng `failFast=false` như một cách chống DoS.** Nó có thể trì hoãn việc báo lỗi cho tới khi decoder nhận hết lượng byte oversized. Cần timeout, rate limit và chính sách đóng phù hợp.
+**Never use `failFast=false` as DoS protection.** It can delay error reporting until all oversized bytes arrive. You need timeouts, rate limits, and proper closing policies.
 
-### 9.3. Đóng hay giữ kết nối sau TooLongFrameException?
+### 9.3. Close or Keep Connection Open After TooLongFrameException?
 
-Chính sách an toàn thường là **đóng Channel** khi peer gửi frame vượt giới hạn. Có thể giữ kết nối nếu protocol quy định rõ hành vi phục hồi, decoder đã discard đúng frame, và test chứng minh frame kế tiếp được parse đúng. Tuy nhiên, tiếp tục sau lỗi size thường cho client cơ hội tiêu tốn băng thông/CPU bằng payload lớn.
+The safe policy is usually to **close the Channel** when a peer sends an oversized frame. You may keep the connection if the protocol explicitly defines recovery, the decoder properly discards the frame, and tests prove subsequent frames parse correctly. However, continuing after size errors often gives clients another chance to burn bandwidth/CPU on huge payloads.
 
-Ví dụ error policy đơn giản:
+Simple error policy example:
 
 ```java
 @Override
 public void exceptionCaught(
         ChannelHandlerContext ctx, Throwable cause) {
     if (cause instanceof TooLongFrameException) {
-        // Vi phạm giới hạn frame: kết thúc kết nối.
+        // Frame limit violated: terminate connection.
         ctx.close();
         return;
     }
@@ -774,27 +774,27 @@ public void exceptionCaught(
 }
 ```
 
-Trong hệ thống thực tế, có thể phân loại exception và log metadata, nhưng không gửi stack trace hoặc payload không tin cậy về client.
+In production systems, classify exceptions and log metadata, while never sending stack traces or untrusted payloads back to clients.
 
-## 10. Length field không thay thế validation của protocol
+## 10. A Length Field Does Not Replace Protocol Validation
 
-Decoder biết cách tính kích thước frame; nó không biết nội dung frame có hợp lệ hay không. Sau khi framing, ứng dụng vẫn có thể cần xác minh:
+The decoder knows how to compute frame size; it does not know whether frame contents are valid. After framing, the application may still need to check:
 
-1. **Magic/preamble:** frame có đúng marker mở đầu không?
-2. **Version:** version protocol có được hỗ trợ không?
-3. **Flags/reserved bits:** các bit dành riêng có phải bằng 0 theo spec?
-4. **Message type:** mã loại message có hợp lệ không?
-5. **Payload schema:** protobuf/JSON/custom fields có hợp lệ không?
-6. **Checksum/MAC:** dữ liệu có bị hỏng hoặc giả mạo không?
-7. **Authorization:** client có quyền thực hiện operation không?
+1. **Magic/preamble:** does the frame start with the expected marker?
+2. **Version:** is the protocol version supported?
+3. **Flags/reserved bits:** are reserved bits zero per spec?
+4. **Message type:** is the message type code valid?
+5. **Payload schema:** are protobuf/JSON/custom fields valid?
+6. **Checksum/MAC:** is data corrupted or tampered with?
+7. **Authorization:** is the client permitted to perform the operation?
 
-Nếu header chứa magic trước length, `LengthFieldBasedFrameDecoder` có thể dùng offset để đọc length nhưng **không tự kiểm tra magic**. Thêm một decoder/handler riêng để xác minh. Nếu phải xác minh magic trước khi tin trường length, custom decoder có thể phù hợp hơn để kiểm tra prefix trước khi chấp nhận kích thước.
+If a header contains magic before length, `LengthFieldBasedFrameDecoder` can use offset to read length, yet **does not validate magic automatically**. Add a separate decoder/handler to verify it. If magic must be verified before trusting the length field, a custom decoder may be better suited to validate the prefix before accepting the size.
 
-### 10.1. Độ dài âm, overflow và dữ liệu không hợp lệ
+### 10.1. Negative Length, Overflow, and Invalid Data
 
-Một length field không được diễn giải thành frame length hợp lệ có thể là malformed input. Decoder kiểm tra các điều kiện như giá trị length âm hoặc vượt giới hạn; ứng dụng không nên tự cộng length bằng `int` mà bỏ qua overflow.
+A length field that cannot resolve to a valid frame length is malformed input. The decoder checks conditions such as negative or out-of-bounds lengths; applications must not sum lengths using `int` while ignoring overflow.
 
-Trong custom decoder, dùng phép tính có kiểm soát:
+In a custom decoder, use checked arithmetic:
 
 ```java
 long total = (long) lengthValue
@@ -807,45 +807,45 @@ if (total < lengthFieldEndOffset
 }
 ```
 
-Đây là **mẫu cho custom decoder**, không cần lặp lại phép tính nếu đang dùng `LengthFieldBasedFrameDecoder`. Ép sang `long` trước khi cộng giúp tránh overflow `int` trong code tự viết. Cần kiểm tra length field đủ byte trước khi đọc và không allocate theo giá trị chưa validate.
+This is a **pattern for custom decoders**; you do not need to repeat this calculation when using `LengthFieldBasedFrameDecoder`. Casting to `long` before adding avoids `int` overflow in custom code. Verify enough length-field bytes exist before reading and never allocate based on an unvalidated value.
 
-### 10.2. Không tin length field từ client
+### 10.2. Never Trust Client-Supplied Length Fields
 
-Một client độc hại có thể gửi:
+A malicious client may send:
 
-- Length bằng 0 dù protocol yêu cầu payload tối thiểu.
-- Length âm hoặc pattern bit cao bất thường.
-- Length rất lớn để ép server chờ.
-- Length nhỏ hơn header/trailer mà protocol yêu cầu.
-- Length hợp lệ nhưng payload không bao giờ hoàn tất.
-- Nhiều frame nhỏ liên tục để vượt quota tổng.
+- Length 0 even when the protocol requires a minimum payload.
+- Negative length or unusual high-bit patterns.
+- Huge length to force the server to wait.
+- Length smaller than required headers/trailers.
+- Valid length whose payload never completes.
+- Many rapid tiny frames to exhaust aggregate quotas.
 
-`maxFrameLength` chỉ giới hạn **một frame**. Cần giới hạn thêm tổng bytes inflight, số request, tốc độ request, thời gian nhận frame và số kết nối.
+`maxFrameLength` bounds only **one frame**. Also bound total in-flight bytes, request counts, request rates, frame-completion deadlines, and connection counts.
 
-## 11. Khi nào cần custom decoder thay vì LengthFieldBasedFrameDecoder?
+## 11. When Do You Need a Custom Decoder Instead of LengthFieldBasedFrameDecoder?
 
-`LengthFieldBasedFrameDecoder` phù hợp khi:
+`LengthFieldBasedFrameDecoder` fits when:
 
-- Trường length nằm tại offset cố định tính từ đầu frame.
-- Độ dài trường thuộc nhóm được hỗ trợ.
-- Kích thước frame có thể tính bằng công thức tuyến tính.
-- Không cần kiểm tra nội dung prefix trước khi đọc length.
-- Quy tắc strip là bỏ một số byte liên tiếp ở đầu frame.
+- The length field sits at a fixed offset from the start of the frame.
+- Field width is one of the supported sizes.
+- Frame size is computed by a linear formula.
+- Prefix validation is not needed before reading length.
+- Stripping means dropping contiguous leading bytes.
 
-Hãy cân nhắc `ByteToMessageDecoder` tùy biến nếu:
+Consider a custom `ByteToMessageDecoder` if:
 
-- Magic/version phải được xác minh **trước** khi tin length.
-- Length mã hóa kiểu varint hoặc nằm ở vị trí phụ thuộc field khác.
-- Frame có nhiều length field và kích thước cần tính theo quy tắc phức tạp.
-- Phải xác thực checksum trước khi phát message.
-- Cần giải mã nén hoặc mã hóa có state riêng.
-- Cần resynchronization theo marker sau dữ liệu hỏng.
-- Cần bỏ một trường ở giữa frame nhưng vẫn giữ prefix và suffix.
-- Length phụ thuộc một field khác hoặc thuật toán không biểu diễn được bằng một `lengthAdjustment`.
+- Magic/version must be verified **before** trusting length.
+- Length uses varint encoding or sits at an offset dependent on another field.
+- Frames contain multiple length fields with complex sizing rules.
+- Checksums must be verified before emitting messages.
+- Stateful decompression or decryption is required.
+- Marker-based resynchronization is needed after corrupted data.
+- A field in the middle of the frame must be stripped while keeping prefix and suffix.
+- Length depends on another field or an algorithm not expressible via a single `lengthAdjustment`.
 
-### 11.1. Khung custom decoder tối giản
+### 11.1. Minimal Custom Decoder Skeleton
 
-Ví dụ dưới đây chỉ minh họa việc chờ header 4 byte rồi đọc payload length; production phải bổ sung kiểm tra giới hạn, overflow, exception và chính sách malformed input:
+The snippet below only demonstrates waiting for a 4-byte header and reading payload length; production must add bounds checks, overflow checks, exception handling, and malformed-input policies:
 
 ```java
 public final class SimpleLengthDecoder extends ByteToMessageDecoder {
@@ -858,7 +858,7 @@ public final class SimpleLengthDecoder extends ByteToMessageDecoder {
             ByteBuf in,
             List<Object> out) {
         if (in.readableBytes() < HEADER_BYTES) {
-            return; // Chờ đủ header.
+            return; // Wait for full header.
         }
 
         in.markReaderIndex();
@@ -870,7 +870,7 @@ public final class SimpleLengthDecoder extends ByteToMessageDecoder {
         }
 
         if (in.readableBytes() < length) {
-            in.resetReaderIndex(); // Chưa đủ body; đọc lại header lần sau.
+            in.resetReaderIndex(); // Missing body; re-read header next time.
             return;
         }
 
@@ -879,15 +879,15 @@ public final class SimpleLengthDecoder extends ByteToMessageDecoder {
 }
 ```
 
-Các import cần có gồm `ByteBuf`, `ByteToMessageDecoder`, `ChannelHandlerContext`, `TooLongFrameException` và `List`. `readRetainedSlice` tạo một frame view có reference ownership riêng; downstream phải release frame theo hợp đồng. Không gọi thêm `release()` cho cùng reference sau khi đã chuyển vào `out`.
+Required imports include `ByteBuf`, `ByteToMessageDecoder`, `ChannelHandlerContext`, `TooLongFrameException`, and `List`. `readRetainedSlice` produces a frame view with its own reference ownership; downstream must release the frame per contract. Do not call `release()` again on that same reference after adding it to `out`.
 
-Đoạn code trên minh họa nguyên tắc, không thay thế decoder production: nó không xác minh zero length, magic/version, checksum, tổng quota, deadline hoặc các trường hợp EOF giữa frame. Trong decoder thật, cần kiểm tra mọi trạng thái và viết test cho fragment/oversized/truncated frames.
+The snippet illustrates the principle rather than replacing a production decoder: it omits checks for zero length, magic/version, checksums, aggregate quotas, deadlines, or mid-frame EOF cases. In a real decoder, handle every state and test fragmented/oversized/truncated frames.
 
-## 12. LengthFieldPrepender ở chiều outbound
+## 12. LengthFieldPrepender on the Outbound Path
 
-Nếu inbound dùng `LengthFieldBasedFrameDecoder` thì chiều outbound thường cần encoder thêm length prefix. `LengthFieldPrepender` làm nhiệm vụ này cho các quy ước đơn giản.
+If inbound uses `LengthFieldBasedFrameDecoder`, outbound usually needs an encoder to prepend the length prefix. `LengthFieldPrepender` does this for standard conventions.
 
-Ví dụ:
+Example:
 
 ```java
 pipeline.addLast("lengthOut", new LengthFieldPrepender(4));
@@ -896,69 +896,69 @@ pipeline.addLast("stringOut",
 pipeline.addLast("business", new CommandHandler());
 ```
 
-Khi business gọi `ctx.writeAndFlush("PONG")`, outbound traversal đi ngược:
+When business calls `ctx.writeAndFlush("PONG")`, outbound traversal runs backward:
 
 ```text
 CommandHandler
    ↓
-StringEncoder: String → ByteBuf payload
+StringEncoder: String → payload ByteBuf
    ↓
 LengthFieldPrepender: prepend 4-byte payload length
    ↓
 Transport
 ```
 
-Vì vậy, `LengthFieldPrepender` phải nhận được kiểu message mà nó hỗ trợ, thường là `ByteBuf` sau khi `StringEncoder` đã chuyển đổi. Thứ tự pipeline khai báo phải được hiểu cùng với hướng outbound.
+Thus, `LengthFieldPrepender` must receive a message type it supports—usually a `ByteBuf` produced by `StringEncoder`. Declared pipeline order must be understood alongside outbound direction.
 
-### 12.1. Đừng nhầm length của payload với length của frame
+### 12.1. Do Not Confuse Payload Length With Frame Length
 
-`new LengthFieldPrepender(4)` mặc định tạo prefix từ độ dài message được ghi. Khi kết hợp với decoder phía peer cho format `[length:4][payload]`, `lengthAdjustment=0` và `initialBytesToStrip=4`, hai chiều khớp nhau.
+`new LengthFieldPrepender(4)` defaults to prepending the length of the written message. When paired with a peer decoder for `[length:4][payload]` using `lengthAdjustment=0` and `initialBytesToStrip=4`, both directions match.
 
-Nếu protocol yêu cầu length bao gồm chính length field hoặc bao gồm trailer, hãy cấu hình overload phù hợp của `LengthFieldPrepender` hoặc viết encoder riêng. **Không giả định mọi protocol dùng cùng semantics**.
+If the protocol specifies length includes the length field itself or a trailer, configure the matching `LengthFieldPrepender` overload or write a custom encoder. **Never assume every protocol shares the same semantics.**
 
-### 12.2. Outbound frame cũng phải có giới hạn
+### 12.2. Outbound Frames Must Also Be Bounded
 
-Một encoder có thể prepend length đúng nhưng không tự bảo đảm response nhỏ hơn giới hạn của peer. Business handler cần kiểm soát kích thước response, tránh tạo một `ByteBuf` rất lớn rồi mới phát hiện không thể ghi. Kết hợp response size cap, write-buffer watermarks và backpressure.
+An encoder can prepend lengths accurately yet cannot prevent responses from exceeding the peer's limits. Business handlers must bound response sizes instead of allocating a huge `ByteBuf` only to fail writing later. Combine response size caps, write-buffer watermarks, and backpressure.
 
-## 13. UDP và ranh giới datagram
+## 13. UDP and Datagram Boundaries
 
-UDP khác TCP: mỗi lần nhận datagram cung cấp một packet có ranh giới riêng. Netty thường đưa message dưới dạng `DatagramPacket`. Vì vậy, không dùng `LengthFieldBasedFrameDecoder` trên UDP pipeline như thể datagram là một luồng byte TCP.
+UDP differs from TCP: each received datagram delivers one packet with its own boundary. Netty normally delivers messages as `DatagramPacket`. Therefore, never put `LengthFieldBasedFrameDecoder` on a UDP pipeline as if datagrams were a TCP byte stream.
 
-Tuy nhiên, ứng dụng vẫn có thể dùng **length field bên trong payload UDP** để xác thực cấu trúc message hoặc tương thích protocol chung. Khi đó, decoder phải xử lý một datagram hoàn chỉnh và kiểm tra rằng length field khớp chính xác số byte còn lại; không được chờ thêm datagram khác để hoàn thành frame.
+Still, an application may use a **length field inside a UDP payload** to validate message structure or share a common protocol format. In that case, the decoder must process one complete datagram and verify the length field matches the exact remaining bytes; it must never wait for another datagram to complete a frame.
 
-| Đặc điểm | TCP | UDP |
+| Characteristic | TCP | UDP |
 | --- | --- | --- |
-| Ranh giới message ở transport | Không có; byte stream | Có; từng datagram |
-| LengthFieldBasedFrameDecoder | Phù hợp để tách frame từ stream | Không dùng như stream cumulator mặc định |
-| Message bị chia | Có thể qua nhiều lần read | Một datagram không tự ghép thành message khác ở tầng UDP |
-| Message quá lớn | Có thể làm cumulation/connection giữ lâu | Có giới hạn datagram/IP path và nguy cơ fragmentation ở IP |
-| Thứ tự/độ tin cậy | TCP cung cấp byte stream có thứ tự | UDP không bảo đảm delivery/order |
+| Transport message boundaries | None; byte stream | Present; per datagram |
+| LengthFieldBasedFrameDecoder | Suitable for splitting frames from stream | Not used as default stream cumulator |
+| Split messages | Can span multiple reads | One datagram does not auto-merge into another at UDP layer |
+| Oversized messages | Can pin cumulation/connection | Hits datagram/IP path limits and IP fragmentation risks |
+| Order / reliability | TCP provides ordered byte stream | UDP does not guarantee delivery or order |
 
-Nếu protocol chạy trên cả TCP và UDP, hãy định nghĩa rõ cùng một wire format có length field nhưng triển khai **transport-specific framing** cho mỗi loại.
+If a protocol runs over both TCP and UDP, define the same length-prefixed wire format clearly while implementing **transport-specific framing** for each.
 
-## 14. Backpressure và memory khi frame chưa hoàn tất
+## 14. Backpressure and Memory When Frames Are Incomplete
 
-Một length field có thể báo payload 1 MiB. Decoder phải giữ những byte đã nhận cho đến khi đủ frame hoặc Channel đóng/lỗi. Một client có thể gửi header trước rồi mỗi vài giây gửi thêm một byte để giữ cumulation sống lâu.
+A length field may declare a 1 MiB payload. The decoder must hold received bytes until the frame finishes or the Channel closes/errors. A client might send the header first and trickle one byte every few seconds to keep cumulation alive for a long time.
 
-Biện pháp bảo vệ:
+Protections:
 
-- Giới hạn `maxFrameLength`.
-- Giới hạn thời gian hoàn thành frame (deadline), không chỉ read-idle timeout.
-- Giới hạn tổng bytes đang tích lũy và số request inflight theo Channel.
-- Dùng `setAutoRead(false)` có điều phối khi downstream quá tải; bật lại khi có capacity.
-- Dùng `isWritable()` và write watermarks cho outbound.
-- Đóng kết nối khi frame malformed/oversized theo policy.
-- Tránh giữ retained slice nhỏ từ cumulation lớn trong business task lâu hơn cần thiết.
+- Cap `maxFrameLength`.
+- Enforce a frame-completion deadline, not just a read-idle timeout.
+- Limit total cumulated bytes and in-flight requests per Channel.
+- Use `setAutoRead(false)` coordinated with capacity when downstream overloads; re-enable once capacity frees up.
+- Use `isWritable()` and write watermarks for outbound.
+- Close connections on malformed/oversized frames per policy.
+- Avoid holding small retained slices pinned to large cumulations in business tasks longer than necessary.
 
-**Một frame hợp lệ về kích thước vẫn có thể gây DoS qua thời gian gửi chậm.** Giới hạn size và giới hạn thời gian là hai lớp khác nhau.
+**A frame valid in size can still cause DoS via slow transmission.** Size limits and time limits are two distinct layers.
 
-## 15. Kiểm thử bằng EmbeddedChannel
+## 15. Testing With EmbeddedChannel
 
-`EmbeddedChannel` giúp test decoder không cần mở TCP socket. Nên kiểm tra ít nhất bốn hành vi: frame bị chia nhỏ, nhiều frame liền nhau, length không hợp lệ và frame vượt giới hạn.
+`EmbeddedChannel` lets you test decoders without opening TCP sockets. Test at least four behaviors: fragmented frames, multiple consecutive frames, invalid lengths, and oversized frames.
 
-### 15.1. Test frame bị chia nhỏ
+### 15.1. Testing a Fragmented Frame
 
-Với format `[4-byte payload length][payload]`:
+For format `[4-byte payload length][payload]`:
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -974,7 +974,7 @@ EmbeddedChannel ch = new EmbeddedChannel(
 );
 
 try {
-    // Chỉ có 2 byte đầu header: chưa phát frame.
+    // Only first 2 header bytes: no frame emitted yet.
     ch.writeInbound(Unpooled.wrappedBuffer(
         new byte[] {0, 0}));
 
@@ -982,7 +982,7 @@ try {
         throw new AssertionError("Frame emitted too early");
     }
 
-    // Phần còn lại header và 2/5 byte payload.
+    // Rest of header and 2/5 payload bytes.
     ch.writeInbound(Unpooled.wrappedBuffer(
         new byte[] {0, 5, 'H', 'E'}));
 
@@ -990,7 +990,7 @@ try {
         throw new AssertionError("Incomplete payload emitted");
     }
 
-    // Hoàn tất payload.
+    // Complete the payload.
     ch.writeInbound(Unpooled.wrappedBuffer(
         new byte[] {'L', 'L', 'O'}));
 
@@ -1011,11 +1011,11 @@ try {
 }
 ```
 
-Test thể hiện decoder không phát message khi mới nhận một phần header/body. Khi frame hoàn chỉnh, test sở hữu buffer trả về bởi `readInbound()` và phải release sau khi kiểm tra.
+This test shows the decoder emits no message when only part of the header or body has arrived. Once complete, the test owns the buffer returned by `readInbound()` and must release it after checking.
 
-### 15.2. Test nhiều frame trong cùng một buffer
+### 15.2. Testing Multiple Frames in One Buffer
 
-Tạo một buffer chứa hai frame liên tiếp:
+Build a buffer containing two consecutive frames:
 
 ```java
 ByteBuf combined = Unpooled.buffer();
@@ -1047,104 +1047,104 @@ try {
 }
 ```
 
-Trong code production, thêm null-check/exception handling cho cả hai frame trước khi đọc; ví dụ trên giả định hai frame đều hợp lệ. Khi `writeInbound` thành công, quyền sở hữu input được pipeline tiếp nhận theo API; không release lại `combined` ở caller sau khi đã bàn giao.
+In production test code, add null checks and exception handling for both frames before reading; this snippet assumes both frames are valid. Once `writeInbound` succeeds, the pipeline takes ownership of the input per API; do not release `combined` again in the caller after handing it off.
 
-### 15.3. Test frame quá dài
+### 15.3. Testing Oversized Frames
 
-Cấu hình `maxFrameLength` nhỏ, gửi header khai báo payload lớn hơn giới hạn và xác nhận decoder phát `TooLongFrameException` theo chế độ `failFast` đã chọn.
+Configure a small `maxFrameLength`, send a header declaring a payload beyond the limit, and verify the decoder emits `TooLongFrameException` per the chosen `failFast` mode.
 
-Các chi tiết exception có thể được `EmbeddedChannel` ném lại từ `writeInbound`, hoặc lưu lại rồi phát ra khi chạy task/kiểm tra exception tùy đường xử lý và phiên bản. Vì thế, test nên kiểm tra **cause chain/loại lỗi** theo harness cụ thể, không dựa vào một dòng output console cố định.
+Exception details may be rethrown by `EmbeddedChannel` from `writeInbound`, or stored and emitted when running tasks/checking exceptions depending on handling path and Netty version. Thus tests should assert the **cause chain/error type** appropriate for the harness rather than relying on fixed console output.
 
-### 15.4. Ma trận test framing
+### 15.4. Framing Test Matrix
 
-| Test | Input | Kết quả cần xác minh |
+| Test | Input | Verification Needed |
 | --- | --- | --- |
-| Header chia nhỏ | 2 byte rồi 2 byte còn lại | Không phát frame trước khi đủ header |
-| Body chia nhỏ | Header đầy đủ, body chưa đủ | Decoder giữ cumulation, chưa phát |
-| Nhiều frame | Hai frame trong một inbound buffer | Phát đúng hai message theo thứ tự |
-| Length bằng 0 | Header khai báo zero payload | Chấp nhận hay từ chối theo protocol |
-| Length vượt max | Header khai báo quá lớn | `TooLongFrameException`, policy đóng/giữ đúng |
-| Strip header | `initialBytesToStrip=4` | Downstream chỉ nhận payload |
-| Giữ header | `initialBytesToStrip=0` | Downstream nhận toàn bộ frame |
-| Adjustment âm | Length đã tính cả field | Tổng frame tính đúng, không cắt cụt |
-| Trailer | Length chỉ payload + CRC | Decoder chờ cả trailer theo adjustment |
-| Little-endian | Byte pattern little-endian | Đọc đúng length theo `ByteOrder` |
-| EOF giữa frame | Client đóng khi body còn thiếu | Không coi frame dở dang là request hợp lệ |
-| Slow sender | Gửi nhỏ giọt sau header | Deadline/read timeout giải phóng cumulation |
-| Reference count | Frame được downstream consume | Buffer release đúng một lần |
+| Fragmented header | 2 bytes then remaining 2 bytes | No frame emitted before full header |
+| Fragmented body | Complete header, incomplete body | Decoder retains cumulation, emits nothing |
+| Multiple frames | Two frames in one inbound buffer | Emits exact two messages in order |
+| Zero length | Header declares zero payload | Accepted or rejected per protocol |
+| Length above max | Header declares excessive size | `TooLongFrameException`, proper close/keep policy |
+| Strip header | `initialBytesToStrip=4` | Downstream sees payload only |
+| Keep header | `initialBytesToStrip=0` | Downstream sees full frame |
+| Negative adjustment | Length already includes field | Frame total computed right, not truncated |
+| Trailer | Length covers payload + CRC | Decoder waits for trailer per adjustment |
+| Little-endian | Little-endian byte pattern | Reads length accurately per `ByteOrder` |
+| Mid-frame EOF | Client closes with incomplete body | Partial frame never treated as valid request |
+| Slow sender | Trickles bytes after header | Deadline/read timeout frees cumulation |
+| Reference count | Frame consumed downstream | Buffer released exactly once |
 
-`EmbeddedChannel` phù hợp kiểm thử decoder logic và ownership. Để xác minh TCP segmentation, timeout thực, kernel socket buffers và slow sender, cần thêm integration test với socket loopback.
+`EmbeddedChannel` suits testing decoder logic and ownership. To verify real TCP segmentation, timeouts, kernel socket buffers, and slow senders, add integration tests with loopback sockets.
 
-## 16. Những lỗi thường gặp khi cấu hình
+## 16. Common Configuration Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nghĩ length field luôn đếm payload | Tổng frame bị tính sai | Đọc protocol spec, áp công thức |
-| Quên cộng `lengthFieldEndOffset` | Decoder chờ thiếu hoặc thừa byte | Tính `offset + fieldLength` |
-| Dùng `lengthAdjustment=-4` cho mọi field 4 byte | Sai khi length chỉ đếm payload hoặc có trailer | Chỉ trừ khi length đã bao gồm 4 byte đó |
-| Đặt `maxFrameLength` bằng payload max | Frame hợp lệ bị từ chối vì còn header/trailer | Đặt max theo tổng frame |
-| Nghĩ `initialBytesToStrip` tham gia frameLength | Strip sai hoặc parse sai | Tách bước tính frame và bước bỏ prefix |
-| Dùng little-endian một phía, big-endian phía kia | Length thành số rất lớn/nhỏ | Wire protocol phải quy định byte order |
-| Nghĩ một TCP read là một frame | Message bị cắt/ghép sai | Dùng framing decoder |
-| Dùng `channelReadComplete()` làm dấu kết thúc frame | Xử lý sớm khi frame chưa đủ | Đợi decoder phát frame |
-| Đặt decoder sau business handler | Business nhận byte chưa framing | Đặt decoder trước handler cần message |
-| Đặt outbound encoder sai thứ tự | Write không được encode/prepend đúng | Tính outbound traversal từ context về head |
-| `failFast=false` được hiểu là không báo lỗi | Lỗi bị trì hoãn đến khi discard xong | Hiểu đúng timing và đặt timeout |
-| Tin `maxFrameLength` là tổng memory limit | Nhiều frame/Channel vẫn có thể vượt memory | Thêm aggregate inflight quota |
-| Chờ frame lớn vô hạn | Slowloris giữ cumulation | Deadline tổng và read-idle policy |
-| Dùng length decoder cho UDP như TCP | Ghép sai ranh giới datagram | Xử lý datagram theo packet boundary |
-| Chỉ test client/server cùng một codec | Hai bên có thể cùng mắc một lỗi | Test byte pattern độc lập và golden frames |
-| Không release frame ByteBuf trong test | Leak test buffers | Release mọi message test đã lấy ra |
+| Assuming length field always counts payload | Total frame size miscalculated | Read protocol spec, apply formula |
+| Forgetting to add `lengthFieldEndOffset` | Decoder waits too few or too many bytes | Compute `offset + fieldLength` |
+| Setting `lengthAdjustment=-4` for every 4-byte field | Wrong when length counts only payload or has trailers | Subtract only when length already includes those 4 bytes |
+| Setting `maxFrameLength` equal to max payload | Valid max frames rejected due to headers/trailers | Set max to total frame size |
+| Thinking `initialBytesToStrip` affects frameLength | Wrong stripping or misparsing | Separate frame calculation from prefix stripping |
+| Using little-endian on one side, big-endian on the other | Length becomes huge or tiny | Wire protocol must enforce byte order |
+| Thinking one TCP read is one frame | Messages sliced or merged wrongly | Use a framing decoder |
+| Treating `channelReadComplete()` as end of frame | Processes early when frame is incomplete | Wait for decoder to emit frame |
+| Placing decoder after business handler | Business receives unframed bytes | Place decoder before handlers expecting messages |
+| Ordering outbound encoders backward | Writes not encoded/prepended properly | Trace outbound traversal from context toward head |
+| Thinking `failFast=false` ignores errors | Error delayed until discard completes | Understand timing and enforce timeouts |
+| Trusting `maxFrameLength` as total memory limit | Many frames/Channels can still exceed memory | Add aggregate in-flight quotas |
+| Waiting forever for huge frames | Slowloris pins cumulation | Total deadline and read-idle policy |
+| Using length decoder on UDP like TCP | Misaligns datagram boundaries | Handle datagrams per packet boundary |
+| Testing only client/server sharing one codec | Both sides can share the same bug | Test independent byte patterns and golden frames |
+| Forgetting to release frame ByteBufs in tests | Leaks test buffers | Release every retrieved test message |
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-**Bài 1 — Tính tham số cơ bản.** Giao thức `[length:2][payload:N]`, length chỉ đếm payload. Hãy chọn offset, field length, adjustment, strip và max frame nếu payload tối đa 8 KiB. Tính frameLength với N = 100.
+**Exercise 1 — Basic parameter calculation.** Protocol `[length:2][payload:N]`, length counts only payload. Choose offset, field length, adjustment, strip, and max frame for a max payload of 8 KiB. Compute `frameLength` for N = 100.
 
-**Bài 2 — Length bao gồm header.** Giao thức `[length:4][payload]`, giá trị length bao gồm cả 4 byte trường length. Tính adjustment và giải thích vì sao không dùng 0.
+**Exercise 2 — Header-inclusive length.** Protocol `[length:4][payload]`, length value includes the 4-byte length field. Compute adjustment and explain why 0 does not work.
 
-**Bài 3 — Magic và trailer.** Giao thức `[magic:2][version:1][length:4][payload:N][CRC:4]`, length chỉ đếm payload. Tính offset, end offset, adjustment và strip nếu handler sau cần version + payload + CRC nhưng không cần magic/length. Chú ý strip là một vùng liên tục ở đầu frame.
+**Exercise 3 — Magic and trailer.** Protocol `[magic:2][version:1][length:4][payload:N][CRC:4]`, length counts only payload. Compute offset, end offset, adjustment, and strip if downstream needs version + payload + CRC without magic/length. Note that stripping removes a contiguous leading slice.
 
-**Bài 4 — Little-endian.** Tạo golden bytes cho payload 5 byte. Test decoder với big-endian và little-endian; ghi nhận sự khác nhau của giá trị length.
+**Exercise 4 — Little-endian.** Construct golden bytes for a 5-byte payload. Test the decoder with big-endian and little-endian; observe the difference in interpreted length.
 
-**Bài 5 — Frame fragmentation.** Dùng EmbeddedChannel gửi header từng byte, body từng phần. Xác nhận không có message phát ra cho tới khi frame hoàn chỉnh.
+**Exercise 5 — Frame fragmentation.** With EmbeddedChannel, send the header byte-by-byte and the body in parts. Verify no message emits until the frame completes.
 
-**Bài 6 — Coalesced frames.** Gửi 100 frame nối tiếp trong một ByteBuf. Xác nhận decoder phát đủ 100 message, đúng thứ tự và không gộp thành một message.
+**Exercise 6 — Coalesced frames.** Send 100 concatenated frames in a single ByteBuf. Verify the decoder emits all 100 messages in order without merging them.
 
-**Bài 7 — failFast.** Thử cùng một oversized frame với `failFast=true` và `false`. Ghi thời điểm exception được phát và thời điểm discard hoàn tất. Giải thích vì sao `failFast` không quyết định trực tiếp việc đóng Channel.
+**Exercise 7 — failFast.** Test the same oversized frame with `failFast=true` and `false`. Record when the exception fires and when discarding completes. Explain why `failFast` does not directly decide whether to close the Channel.
 
-**Bài 8 — Trường length độc hại.** Gửi length cực lớn nhưng không gửi body. Thêm max frame, deadline tổng, quota connection và đo lượng cumulation bị giữ.
+**Exercise 8 — Malicious length field.** Send a huge length with no body. Add max frame, total deadline, and connection quotas, and measure cumulation held.
 
-**Bài 9 — Outbound symmetry.** Dùng `LengthFieldPrepender(4)` và `StringEncoder`, xác nhận byte wire đúng `[4-byte payload length][UTF-8 payload]`. Đảo thứ tự handler và giải thích outbound traversal.
+**Exercise 9 — Outbound symmetry.** With `LengthFieldPrepender(4)` and `StringEncoder`, verify wire bytes match `[4-byte payload length][UTF-8 payload]`. Reverse handler order and explain outbound traversal.
 
-**Bài 10 — Custom decoder.** Viết decoder có magic/version validation trước length. Khi magic sai, phát `CorruptedFrameException`; khi frame thiếu, chờ; khi length vượt giới hạn, đóng theo policy.
+**Exercise 10 — Custom decoder.** Write a decoder validating magic/version before reading length. Emit `CorruptedFrameException` on bad magic, wait on incomplete frames, and close per policy on oversized lengths.
 
-**Bài 11 — EOF giữa frame.** Client gửi đủ header và một nửa payload rồi đóng. Xác định ứng dụng phải cleanup cumulation và request state thế nào; không xử lý phần dở dang như frame hợp lệ.
+**Exercise 11 — Mid-frame EOF.** Client sends a full header and half the payload before closing. Specify how the app cleans up cumulation and request state without treating partial data as a valid frame.
 
-**Bài 12 — UDP.** Nhận một `DatagramPacket` chứa length field. Kiểm tra length khai báo khớp chính xác payload còn lại của datagram, không chờ datagram kế tiếp để hoàn tất frame.
+**Exercise 12 — UDP.** Receive a `DatagramPacket` containing a length field. Verify the declared length matches the exact remaining payload in that datagram without waiting for another datagram.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao TCP cần framing dù mỗi lần sender gọi `write()` đã có một message?
-2. Công thức `frameLength` của `LengthFieldBasedFrameDecoder` là gì?
-3. `lengthFieldEndOffset` được tính từ hai tham số nào?
-4. Khi length chỉ đếm payload, adjustment thường bằng bao nhiêu?
-5. Khi length đã bao gồm chính length field, vì sao adjustment thường âm?
-6. `initialBytesToStrip` ảnh hưởng tới frameLength hay nội dung output?
-7. `maxFrameLength` có bao gồm header và trailer không?
-8. `failFast=true` khác `false` ở thời điểm nào?
-9. Decoder có làm mất ranh giới frame nếu TCP chia header qua nhiều lần read không?
-10. Vì sao `channelReadComplete()` không phải frame boundary?
-11. Khi nào cần custom decoder thay vì `LengthFieldBasedFrameDecoder`?
-12. `LengthFieldPrepender` phải được đặt thế nào so với encoder và business handler?
-13. Vì sao max frame không thay thế aggregate memory quota?
-14. Tại sao slow sender vẫn có thể giữ cumulation dù length hợp lệ?
-15. Vì sao không dùng stream framing decoder như TCP cho UDP datagram?
-16. Ai chịu trách nhiệm release ByteBuf frame được phát ra và downstream consume?
-17. Test `EmbeddedChannel` chứng minh được gì và không chứng minh được gì?
+1. Why does TCP need framing even if each sender `write()` sends one message?
+2. What is the `frameLength` formula of `LengthFieldBasedFrameDecoder`?
+3. Which two parameters determine `lengthFieldEndOffset`?
+4. When length counts only payload, what is adjustment typically?
+5. When length already includes the length field itself, why is adjustment typically negative?
+6. Does `initialBytesToStrip` affect `frameLength` or only output content?
+7. Does `maxFrameLength` include headers and trailers?
+8. How do `failFast=true` and `false` differ in timing?
+9. Does the decoder lose frame boundaries if TCP splits the header across multiple reads?
+10. Why is `channelReadComplete()` not a frame boundary?
+11. When do you need a custom decoder instead of `LengthFieldBasedFrameDecoder`?
+12. How must `LengthFieldPrepender` be ordered relative to encoders and business handlers?
+13. Why does max frame not replace aggregate memory quotas?
+14. Why can a slow sender still pin cumulation even with a valid length?
+15. Why should you not use a TCP-style stream framing decoder for UDP datagrams?
+16. Who is responsible for releasing emitted frame ByteBufs consumed downstream?
+17. What can `EmbeddedChannel` tests prove, and what can they not prove?
 
-**Kết luận:** `LengthFieldBasedFrameDecoder` giúp biến TCP byte stream thành những frame hoàn chỉnh bằng cách đọc length field và áp dụng công thức `frameLength = lengthFieldValue + lengthAdjustment + lengthFieldEndOffset`. Để cấu hình đúng, phải hiểu length đếm vùng nào, header/trailer nằm ở đâu, byte order và phần header muốn strip. Để vận hành an toàn, luôn đặt `maxFrameLength`, deadline, quota inflight, backpressure và ownership của ByteBuf; framing đúng là nền tảng của codec, nhưng chưa thay thế validation và bảo vệ tài nguyên ở tầng ứng dụng.
+**Conclusion:** `LengthFieldBasedFrameDecoder` turns a TCP byte stream into complete frames by reading a length field and applying `frameLength = lengthFieldValue + lengthAdjustment + lengthFieldEndOffset`. Configuring it correctly requires knowing what the length counts, where headers/trailers sit, byte order, and leading bytes to strip. For safe operation, always enforce `maxFrameLength`, deadlines, in-flight quotas, backpressure, and ByteBuf ownership; proper framing is the foundation of codecs, yet does not replace application-layer validation and resource protection.
 
-## Tài liệu tham khảo
+## References
 
 - [Netty 4.x — User Guide](https://netty.io/wiki/user-guide-for-4.x.html)
 - [Netty 4.1 API — LengthFieldBasedFrameDecoder](https://netty.io/4.1/api/io/netty/handler/codec/LengthFieldBasedFrameDecoder.html)

@@ -1,14 +1,14 @@
-# Báo cáo độ bao phủ và giới hạn của một con số phần trăm
+# Coverage Reports and the Limits of a Single Percentage
 
-Độ bao phủ kiểm thử (test coverage) cho biết một phần mã nguồn đã được thực thi trong những lần chạy kiểm thử được đo hay chưa. Báo cáo coverage giúp nhóm tìm vùng mã chưa được kiểm tra, nhận diện nhánh điều kiện chưa đi qua và theo dõi thay đổi theo thời gian. Tuy nhiên, một con số như “85% coverage” không chứng minh ứng dụng đúng, test có assertion tốt hay mọi tình huống quan trọng đã được kiểm tra.
+Test coverage indicates whether a portion of source code was executed during the measured test runs. Coverage reports help teams find untested code regions, identify untraversed conditional branches, and track changes over time. However, a number like "85% coverage" does not prove the application is correct, that tests have strong assertions, or that all critical scenarios have been verified.
 
-Muốn sử dụng coverage đúng cách, cần biết công cụ đang đo loại coverage nào, mẫu số gồm những class/file nào, test nào đã chạy, dữ liệu thực thi được thu thập ra sao và ngưỡng phần trăm được áp dụng ở đâu. Với dự án Java dùng Gradle, JaCoCo là công cụ phổ biến để thu thập dữ liệu thực thi, tạo báo cáo HTML/XML và kiểm tra ngưỡng coverage trong build.
+To use coverage properly, you need to know which type of coverage the tool is measuring, which classes/files make up the denominator, which tests ran, how execution data was collected, and where percentage thresholds apply. For Java projects using Gradle, JaCoCo is a common tool for collecting execution data, generating HTML/XML reports, and enforcing coverage thresholds in the build.
 
-## 1. Độ bao phủ kiểm thử đo điều gì?
+## 1. What Does Test Coverage Measure?
 
-Coverage là phép đo mức độ mã được thực thi trong một lần hoặc một nhóm lần chạy. Công cụ coverage gắn bộ theo dõi vào bytecode hoặc dùng cơ chế instrumentation để ghi nhận những phần mã đã được thực thi. Sau khi test kết thúc, công cụ đối chiếu dữ liệu thực thi với các class được đưa vào báo cáo.
+Coverage measures the extent to which code is executed during one or a group of runs. Coverage tools instrument bytecode or attach an agent to record which parts of the code executed. After tests finish, the tool reconciles the execution data against the classes included in the report.
 
-Ví dụ, một phương thức có hai nhánh:
+For example, a method with two branches:
 
 ```java
 public String classify(int age) {
@@ -19,42 +19,42 @@ public String classify(int age) {
 }
 ```
 
-Nếu test chỉ gọi `classify(20)`, dòng kiểm tra điều kiện và nhánh `adult` được thực thi, nhưng nhánh `minor` chưa được đi qua. Báo cáo có thể cho biết dòng hoặc nhánh chưa được bao phủ. Điều đó gợi ý cần xem test cho trường hợp tuổi dưới 18, nhưng không tự chứng minh test hiện tại kiểm tra kết quả đúng.
+If a test only calls `classify(20)`, the condition check and the `"adult"` branch are executed, while the `"minor"` branch has not been traversed. The report can show which lines or branches remain uncovered. That suggests examining tests for the under-18 case, yet it does not by itself prove the existing test checks the right result.
 
-Coverage thường được biểu diễn bằng tỷ lệ:
+Coverage is typically expressed as a ratio:
 
 \[
-\text{Coverage} = \frac{\text{Số phần tử đã được bao phủ}}{\text{Tổng số phần tử được tính}} \times 100\%
+\text{Coverage} = \frac{\text{Number of covered elements}}{\text{Total number of counted elements}} \times 100\%
 \]
 
-“Phần tử” trong công thức phụ thuộc loại coverage: instruction, line, branch, method hoặc class. Do đó, trước khi so sánh hai tỷ lệ, cần xác nhận chúng đang dùng cùng một loại phép đo và cùng phạm vi mã.
+What counts as an "element" depends on the coverage type: instruction, line, branch, method, or class. Therefore, before comparing two percentages, confirm they use the same metric and the same code scope.
 
-## 2. Các loại coverage thường gặp
+## 2. Common Coverage Types
 
-Một báo cáo JaCoCo có thể hiển thị nhiều counter. Mỗi counter trả lời một câu hỏi khác nhau.
+A JaCoCo report can display several counters. Each counter answers a different question.
 
-| Loại coverage | Đo lường | Điều nó giúp phát hiện |
+| Coverage Type | What It Measures | What It Helps Detect |
 |---|---|---|
-| Instruction coverage | Số bytecode instruction đã thực thi. | Mức độ thực thi ở mức bytecode; chi tiết hơn line coverage. |
-| Line coverage | Số dòng mã nguồn có ít nhất một instruction được thực thi. | Dòng nào chưa được chạy trong test. |
-| Branch coverage | Số nhánh điều khiển đã đi qua, thường gồm nhánh `if` và `switch`. | Điều kiện hoặc hướng rẽ nào chưa được kiểm tra. |
-| Method coverage | Số method đã được thực thi ít nhất một lần. | Method nào chưa được gọi trong phạm vi đo. |
-| Class coverage | Số class đã được thực thi ít nhất một lần. | Class nào chưa được chạm tới. |
-| Complexity coverage | Mức độ bao phủ các nhánh độc lập liên quan đến cyclomatic complexity. | Gợi ý phần logic rẽ nhánh còn chưa được thực thi. |
+| Instruction coverage | Number of bytecode instructions executed. | Execution level at bytecode granularity; finer-grained than line coverage. |
+| Line coverage | Number of source lines with at least one executed instruction. | Which lines have not run during tests. |
+| Branch coverage | Number of control-flow branches traversed, typically including `if` and `switch` branches. | Which conditions or decision paths have not been tested. |
+| Method coverage | Number of methods executed at least once. | Which methods were never invoked within the measured scope. |
+| Class coverage | Number of classes executed at least once. | Which classes were never touched. |
+| Complexity coverage | Coverage of independent paths related to cyclomatic complexity. | Indicates remaining unexecuted branching logic. |
 
-Không nên gộp các counter thành một ý nghĩa chung. Một project có thể có 95% line coverage nhưng branch coverage thấp hơn nhiều nếu các test chỉ đi qua một hướng trong những điều kiện phức tạp.
+Do not conflate different counters into a single meaning. A project can have 95% line coverage yet much lower branch coverage if tests only take one direction through complex conditions.
 
-### 2.1. Instruction coverage
+### 2.1. Instruction Coverage
 
-Java compiler chuyển mã nguồn thành bytecode. Một dòng Java có thể tạo ra nhiều instruction, và nhiều dòng có thể được ánh xạ thành một nhóm instruction. JaCoCo theo dõi instruction ở mức bytecode để đo phần instruction đã thực thi.
+The Java compiler turns source code into bytecode. A single Java line can produce multiple instructions, and multiple lines can map to a group of instructions. JaCoCo tracks instructions at the bytecode level to measure executed instructions.
 
-Instruction coverage có thể phát hiện một phần mã chưa chạy ngay cả khi line coverage có vẻ cao. Tuy nhiên, instruction là đơn vị kỹ thuật của bytecode, không phải đơn vị hành vi nghiệp vụ. Một tỷ lệ instruction cao không nói test đã kiểm tra kết quả, ngoại lệ hoặc trạng thái sau thao tác.
+Instruction coverage can spot unexecuted code even when line coverage looks high. However, an instruction is a technical unit of bytecode, not a unit of business behavior. A high instruction percentage does not say tests verified return values, exceptions, or post-operation state.
 
-### 2.2. Line coverage
+### 2.2. Line Coverage
 
-Line coverage cho biết dòng mã nguồn có instruction được thực thi hay không. Dòng được tính là covered nếu ít nhất một instruction tương ứng đã chạy; nếu không instruction nào chạy, dòng đó là missed.
+Line coverage indicates whether a source line had any instructions executed. A line counts as covered if at least one corresponding instruction ran; if none ran, the line is missed.
 
-Ví dụ:
+Example:
 
 ```java
 public int discount(int amount) {
@@ -65,15 +65,15 @@ public int discount(int amount) {
 }
 ```
 
-Một test với `amount = 1500` có thể thực thi dòng `return 100`, nhưng chưa thực thi `return 0`. Line report làm lộ dòng chưa được chạy. Tuy nhiên, line coverage không thể hiện test có xác nhận giá trị trả về hay không.
+A test with `amount = 1500` executes `return 100`, without executing `return 0`. The line report exposes the unexecuted line. However, line coverage does not show whether the test actually verified the returned value.
 
-Line coverage phụ thuộc thông tin debug/source mapping được compiler ghi vào class file. Nếu thiếu thông tin dòng nguồn hoặc mã được sinh tự động, báo cáo có thể hiển thị khác với kỳ vọng.
+Line coverage relies on debug/source mapping information written by the compiler into class files. If line number info is stripped or code is auto-generated, reports may display differently from expectations.
 
-### 2.3. Branch coverage
+### 2.3. Branch Coverage
 
-Branch coverage tập trung vào các nhánh điều khiển. Với `if/else`, mỗi hướng có thể là một branch riêng. Với `switch`, các lựa chọn tạo ra các nhánh tương ứng. Một test suite có thể thực thi dòng điều kiện nhưng chỉ đi qua một hướng, nên line coverage cao trong khi branch coverage thấp.
+Branch coverage focuses on control-flow branches. With `if/else`, each direction can be a separate branch. With `switch`, cases create corresponding branches. A test suite can execute a conditional line while taking only one path, yielding high line coverage alongside low branch coverage.
 
-Ví dụ:
+Example:
 
 ```java
 public boolean canWithdraw(int balance, int amount) {
@@ -84,50 +84,50 @@ public boolean canWithdraw(int balance, int amount) {
 }
 ```
 
-Các tình huống cần xem xét gồm:
+Scenarios to consider include:
 
-- `amount` dương và không vượt số dư.
-- `amount` bằng 0 hoặc âm.
-- `amount` lớn hơn số dư.
-- `balance` ở giá trị biên.
+- `amount` positive and not exceeding balance.
+- `amount` equal to 0 or negative.
+- `amount` greater than balance.
+- `balance` at boundary values.
 
-Branch coverage giúp phát hiện hướng rẽ chưa được thực thi, nhưng không đồng nghĩa đã kiểm tra mọi tổ hợp của các toán hạng boolean. Nó cũng không phải phép đo MC/DC hay exhaustive condition coverage. Một điều kiện phức hợp có nhiều tổ hợp đầu vào hơn số branch mà công cụ báo cáo.
+Branch coverage helps spot untraversed decision directions, yet it does not mean every combination of boolean operands was tested. Nor is it MC/DC or exhaustive condition coverage. A compound condition has more input combinations than the branches the tool reports.
 
-### 2.4. Method và class coverage
+### 2.4. Method and Class Coverage
 
-Method coverage tính method đã được gọi ít nhất một lần; class coverage tính class đã được thực thi ít nhất một lần. Hai tỷ lệ này có ích để tìm code hoàn toàn chưa được chạm tới, nhưng ít chi tiết hơn line/branch coverage.
+Method coverage counts methods invoked at least once; class coverage counts classes executed at least once. Both metrics help locate completely untouched code, though they are less detailed than line or branch coverage.
 
-Một method có thể được gọi nhưng chỉ thực hiện một phần nhánh. Một class có thể được khởi tạo nhưng các method quan trọng chưa được gọi. Vì vậy, method/class coverage thường nên được đọc cùng line và branch coverage.
+A method can be invoked while executing only a subset of its branches. A class can be instantiated while important methods remain uncalled. Therefore, method and class coverage should usually be read alongside line and branch coverage.
 
-### 2.5. Complexity coverage
+### 2.5. Complexity Coverage
 
-JaCoCo tính cyclomatic complexity từ cấu trúc điều khiển của bytecode. Chỉ số này phản ánh số đường đi độc lập tối thiểu cần xem xét để bao phủ các nhánh theo mô hình tương ứng. Complexity coverage cho biết phần complexity đã được bao phủ so với tổng complexity được tính.
+JaCoCo calculates cyclomatic complexity from the control-flow structure of bytecode. This metric reflects the minimum number of independent paths to consider for covering branches under that model. Complexity coverage shows how much of the calculated complexity has been covered.
 
-Complexity không phải số test cần viết chính xác và cũng không đo độ khó nghiệp vụ. Một method có complexity thấp vẫn có thể cần nhiều test vì dữ liệu biên, trạng thái, lỗi phụ thuộc hoặc tương tác bên ngoài.
+Complexity is not the exact number of tests to write, nor does it measure business difficulty. A method with low complexity can still require many tests due to boundary inputs, state, dependency errors, or external interactions.
 
-## 3. Vì sao một tỷ lệ phần trăm có thể gây hiểu nhầm?
+## 3. Why Can a Single Percentage Be Misleading?
 
-Tỷ lệ coverage luôn có mẫu số. Nếu phạm vi được tính thay đổi, phần trăm có thể thay đổi dù chất lượng test không đổi.
+A coverage percentage always has a denominator. If the counted scope changes, the percentage can shift even though test quality did not change.
 
-Giả sử project có 100 dòng được tính và 80 dòng đã được thực thi. Line coverage là 80%. Nếu nhóm loại 20 dòng khỏi phạm vi báo cáo mà không thay đổi test, tỷ lệ có thể tăng lên 100% trên 80 dòng còn lại. Mã chưa được kiểm tra vẫn tồn tại; mẫu số đã thay đổi.
+Suppose a project has 100 counted lines and 80 were executed. Line coverage is 80%. If the team excludes 20 lines from the report scope without changing any tests, the percentage rises to 100% of the remaining 80 lines. Untested code still exists; only the denominator changed.
 
-Một số yếu tố làm tỷ lệ thay đổi:
+Factors that alter the ratio:
 
-- Thêm hoặc xóa class khỏi phạm vi báo cáo.
-- Loại generated code, DTO, cấu hình hoặc adapter khỏi báo cáo.
-- Thay đổi source set hoặc test suite được đưa vào lần chạy.
-- Chạy thêm integration test hoặc loại test khỏi CI.
-- Dùng class file khác với source revision đang được xem.
-- Dữ liệu execution cũ còn sót lại hoặc nhiều lần chạy được gộp với nhau.
-- Thay đổi cách công cụ ánh xạ bytecode về source line.
+- Adding or removing classes from the report scope.
+- Excluding generated code, DTOs, configuration, or adapters from the report.
+- Changing which source sets or test suites are included in a run.
+- Including integration tests or dropping tests from CI.
+- Using class files from a different revision than the viewed source.
+- Leftover stale execution data or multiple runs merged together.
+- Changes in how the tool maps bytecode back to source lines.
 
-Do đó, con số phần trăm chỉ có ý nghĩa khi đi kèm phạm vi mã, loại counter, tập test và commit/build tạo ra dữ liệu.
+Thus, a percentage only makes sense alongside the code scope, counter type, test set, and commit/build that produced the data.
 
-## 4. Coverage cao không đồng nghĩa test tốt
+## 4. High Coverage Does Not Mean Good Tests
 
-Coverage đo mã có được thực thi, không đo chất lượng assertion. Một test có thể gọi mọi method nhưng không xác nhận kết quả.
+Coverage measures whether code ran, not assertion quality. A test can invoke every method without verifying a single result.
 
-Ví dụ test sau có thể làm method được tính là covered:
+For example, the following test causes the method to count as covered:
 
 ```java
 @Test
@@ -137,7 +137,7 @@ void calculatesTotal() {
 }
 ```
 
-Test không có assertion nên vẫn có thể pass nếu phương thức trả về kết quả sai. Test tốt cần xác nhận hành vi:
+Because the test has no assertions, it still passes even if the method returns the wrong number. A good test verifies behavior:
 
 ```java
 @Test
@@ -148,23 +148,23 @@ void calculatesTotal() {
 }
 ```
 
-Ngay cả khi có assertion, test có thể chỉ xác nhận một trường hợp bình thường mà bỏ qua dữ liệu biên, lỗi đầu vào, trạng thái bất thường hoặc side effect. Coverage không đánh giá tính độc lập của test, độ rõ của assertion, độ ổn định, khả năng tái lập hay mức độ đại diện của dữ liệu.
+Even with assertions, a test might check only one happy path while missing boundary values, invalid inputs, abnormal states, or side effects. Coverage does not assess test independence, assertion clarity, stability, repeatability, or data representativeness.
 
-Một số cách làm tăng coverage mà không cải thiện đáng kể chất lượng:
+Ways coverage can rise without meaningfully improving quality:
 
-- Gọi method chỉ để dòng lệnh được đánh dấu covered nhưng không assert kết quả.
-- Viết test cho getter/setter đơn giản trong khi logic nghiệp vụ quan trọng chưa được kiểm tra.
-- Loại nhiều package khỏi báo cáo để tăng tỷ lệ.
-- Tạo test quá phụ thuộc implementation khiến thay đổi nội bộ nhỏ cũng làm test hỏng.
-- Chỉ chạy test dễ pass và bỏ qua test tích hợp quan trọng.
+- Calling methods just to mark lines covered without asserting outcomes.
+- Writing tests for trivial getters/setters while critical business logic goes untested.
+- Excluding many packages from reports to inflate percentages.
+- Writing overly implementation-coupled tests that break on minor internal refactors.
+- Running only easy-to-pass tests while skipping critical integration tests.
 
-Coverage nên được dùng để tìm câu hỏi cần đặt ra: “Vì sao đoạn mã này chưa được chạy?” và “Nếu chạy nhánh này, test sẽ xác nhận điều gì?”. Không nên dùng nó như mục tiêu tối đa hóa độc lập với hành vi sản phẩm.
+Use coverage to prompt questions: "Why has this code never executed?" and "If this branch runs, what should the test assert?" Never treat it as an independent maximization target divorced from product behavior.
 
-## 5. Thu thập coverage bằng JaCoCo trong Gradle
+## 5. Collecting Coverage with JaCoCo in Gradle
 
-JaCoCo là công cụ đo coverage cho Java. Gradle cung cấp plugin `jacoco` để gắn agent thu thập dữ liệu vào test task, lưu execution data và tạo report.
+JaCoCo is a coverage tool for Java. Gradle provides the `jacoco` plugin to attach the collection agent to test tasks, save execution data, and generate reports.
 
-Ví dụ `build.gradle` dùng Groovy DSL:
+Example `build.gradle` using Groovy DSL:
 
 ```groovy
 plugins {
@@ -192,22 +192,22 @@ tasks.jacocoTestReport {
 }
 ```
 
-Version JaCoCo trong ví dụ là một giá trị minh họa đã pin rõ ràng; dự án nên chọn bản phù hợp với JDK, Gradle và chính sách nâng cấp của mình. Không nên để version công cụ coverage thay đổi ngầm giữa các lần build.
+The JaCoCo version in this example is an explicitly pinned illustrative value; projects should choose a version matching their JDK, Gradle version, and upgrade policy. Never let the coverage tool version change silently between builds.
 
-Plugin tạo task `jacocoTestReport` để phân tích execution data của task test và tạo báo cáo. Với cấu hình mặc định, HTML report thường nằm dưới `build/reports/jacoco/test/html/`, còn XML report nằm dưới `build/reports/jacoco/test/jacocoTestReport.xml`. Đường dẫn có thể thay đổi nếu project tùy chỉnh report destination.
+The plugin creates the `jacocoTestReport` task to analyze execution data from the `test` task and produce reports. With default configuration, the HTML report typically sits under `build/reports/jacoco/test/html/`, and the XML report sits under `build/reports/jacoco/test/jacocoTestReport.xml`. Paths can vary if the project customizes report destinations.
 
-### 5.1. Ý nghĩa `finalizedBy` và `dependsOn`
+### 5.1. Meaning of `finalizedBy` and `dependsOn`
 
-Trong ví dụ:
+In the example:
 
-- `test.finalizedBy jacocoTestReport` đăng ký report task làm finalizer của test, để báo cáo được chạy sau test khi task test được thực thi.
-- `jacocoTestReport.dependsOn test` bảo đảm report task có dữ liệu test mới bằng cách yêu cầu test chạy trước.
+- `test.finalizedBy jacocoTestReport` registers the report task as a finalizer of `test`, so reports are generated after `test` whenever `test` executes.
+- `jacocoTestReport.dependsOn test` ensures the report task has fresh test data by requiring `test` to run first.
 
-Khai báo cả hai thường được dùng để người phát triển có thể gọi `test` và nhận report. Nếu chỉ gọi `jacocoTestReport`, dependency bảo đảm test chạy trước. Với các build có nhiều test task hoặc suite riêng, cần cấu hình report tương ứng cho từng execution data source.
+Declaring both is commonly used so developers can run `test` and receive reports. If someone invokes `jacocoTestReport` directly, the dependency ensures `test` runs beforehand. For builds with multiple test tasks or separate suites, configure corresponding reports for each execution data source.
 
 ### 5.2. Kotlin DSL
 
-Ví dụ `build.gradle.kts`:
+Example `build.gradle.kts`:
 
 ```kotlin
 plugins {
@@ -234,11 +234,11 @@ tasks.jacocoTestReport {
 }
 ```
 
-Tên task và API report được plugin JaCoCo cung cấp. Khi dùng Gradle version khác hoặc custom test suite, hãy kiểm tra API tương ứng của phiên bản Gradle trong dự án.
+Task names and report APIs are provided by the JaCoCo plugin. When using a different Gradle version or custom test suites, verify the matching API for your project's Gradle version.
 
-## 6. Đọc báo cáo JaCoCo
+## 6. Reading a JaCoCo Report
 
-Báo cáo HTML thường có cấu trúc phân cấp:
+The HTML report typically has a hierarchical structure:
 
 ```text
 build/reports/jacoco/test/html/
@@ -248,24 +248,24 @@ build/reports/jacoco/test/html/
     └── PriceCalculator.html
 ```
 
-Trang tổng quan cho biết tỷ lệ theo package và project. Có thể đi vào package, class và source view để xem dòng được bao phủ hoặc bị bỏ sót. JaCoCo thường tô màu để phân biệt dòng covered, partly covered và missed; màu sắc cụ thể phụ thuộc giao diện report.
+The overview page shows ratios by package and project. You can drill into packages, classes, and source views to inspect covered and missed lines. JaCoCo typically uses colors to distinguish covered, partly covered, and missed lines; exact colors depend on the report theme.
 
-Khi mở report, hãy đọc theo thứ tự:
+When opening a report, read in this order:
 
-1. Xác nhận report thuộc đúng build/commit và test run.
-2. Xem counter đang được quan tâm, chẳng hạn line hay branch.
-3. Xác định package/class đóng góp nhiều missed instructions hoặc branches.
-4. Mở source view để tìm nhánh chưa chạy.
-5. Đọc logic nghiệp vụ và xác định test nào cần bổ sung.
-6. Viết test có assertion về kết quả hoặc trạng thái quan trọng.
+1. Confirm the report belongs to the right build/commit and test run.
+2. Check the counter of interest, such as line or branch.
+3. Identify packages/classes contributing the most missed instructions or branches.
+4. Open the source view to locate unexecuted branches.
+5. Read the business logic and identify which tests need to be added.
+6. Write tests asserting important outcomes or states.
 
-Không nên chỉ chọn class có tỷ lệ thấp nhất. Một class tiện ích ít rủi ro có thể có coverage thấp hơn service xử lý thanh toán hoặc phân quyền. Ưu tiên dựa trên mức độ ảnh hưởng, độ phức tạp, khả năng gây thiệt hại và tần suất thay đổi.
+Do not simply pick the class with the lowest percentage. A low-risk utility class having lower coverage matters less than a payment or authorization service. Prioritize by impact, complexity, failure cost, and change frequency.
 
-## 7. Đặt ngưỡng coverage và làm build thất bại khi không đạt
+## 7. Setting Coverage Thresholds and Failing the Build
 
-Coverage report cho biết kết quả; coverage verification áp dụng quy tắc để build có thể dừng nếu tỷ lệ dưới ngưỡng. Với Gradle JaCoCo, task `jacocoTestCoverageVerification` thực hiện việc kiểm tra này.
+Coverage reports show results; coverage verification enforces rules so the build stops if ratios fall below thresholds. With Gradle JaCoCo, the `jacocoTestCoverageVerification` task performs this check.
 
-Ví dụ đặt ngưỡng line coverage tối thiểu 80%:
+Example setting a minimum 80% line coverage threshold:
 
 ```groovy
 tasks.jacocoTestCoverageVerification {
@@ -281,9 +281,9 @@ tasks.jacocoTestCoverageVerification {
 }
 ```
 
-`minimum = 0.80` có nghĩa tỷ lệ line covered phải đạt ít nhất 0.80, tức 80%. Đây là tỷ lệ dạng số thập phân, không phải số 80.
+`minimum = 0.80` means the covered line ratio must be at least 0.80, i.e., 80%. This is a decimal ratio, not the number 80.
 
-Task verification không tự động trở thành một phần của `check` trong cấu hình mặc định. Nếu muốn CI chạy kiểm tra coverage mỗi khi gọi `check`, hãy nối task rõ ràng:
+The verification task does not automatically become part of `check` by default. If you want CI to enforce coverage whenever `check` runs, wire the task explicitly:
 
 ```groovy
 tasks.check {
@@ -291,17 +291,17 @@ tasks.check {
 }
 ```
 
-Khi đó:
+Then:
 
 ```bash
 ./gradlew check
 ```
 
-sẽ chạy test và kiểm tra coverage theo dependency graph được cấu hình. Nếu ngưỡng không đạt, verification task thất bại và `check`/`build` cũng thất bại.
+runs tests and checks coverage according to the configured dependency graph. If a threshold is not met, the verification task fails and `check`/`build` fails as well.
 
-### 7.1. Kiểm tra nhiều loại counter
+### 7.1. Checking Multiple Counter Types
 
-Có thể đặt các ngưỡng riêng cho line và branch:
+You can set separate thresholds for lines and branches:
 
 ```groovy
 tasks.jacocoTestCoverageVerification {
@@ -322,11 +322,11 @@ tasks.jacocoTestCoverageVerification {
 }
 ```
 
-Các limit trong cùng rule đều phải thỏa mãn. Có thể đặt thêm rule riêng theo class hoặc package để kiểm soát phần code quan trọng.
+All limits within the same rule must be satisfied. Additional rules can be scoped per class or package to protect critical code.
 
-### 7.2. Giới hạn theo class/package
+### 7.2. Scoping by Class or Package
 
-Ví dụ chỉ áp dụng rule cho class thuộc package nghiệp vụ:
+Example applying a rule only to classes in a business package:
 
 ```groovy
 tasks.jacocoTestCoverageVerification {
@@ -345,28 +345,28 @@ tasks.jacocoTestCoverageVerification {
 }
 ```
 
-Rule này giới hạn class được xét theo pattern include. Cần xác nhận pattern khớp tên class mà JaCoCo báo cáo, đặc biệt với inner class và generated class. Nếu không class nào khớp, rule có thể không tạo ra kiểm tra như nhóm dự định.
+This rule scopes evaluated classes using the include pattern. Confirm the pattern matches the class names JaCoCo reports, especially for inner classes and generated classes. If no classes match, the rule may not enforce the intended check.
 
-## 8. Chọn ngưỡng có ý nghĩa
+## 8. Choosing Meaningful Thresholds
 
-Không có một tỷ lệ coverage phù hợp cho mọi dự án. Ngưỡng phụ thuộc vào loại sản phẩm, mức rủi ro, độ trưởng thành của test suite, khả năng kiểm soát hệ thống ngoài và chi phí bảo trì.
+No single coverage percentage fits every project. Thresholds depend on product type, risk level, test suite maturity, ability to control external systems, and maintenance cost.
 
-Một chính sách thực tế có thể:
+A practical policy might:
 
-- Đặt ngưỡng tối thiểu ở mức project để ngăn coverage giảm liên tục.
-- Đặt ngưỡng cao hơn cho package nghiệp vụ quan trọng như thanh toán, phân quyền hoặc tính giá.
-- Ưu tiên branch coverage cho logic có nhiều điều kiện và nhiều trường hợp biên.
-- Cho phép ngoại lệ có lý do với generated code, adapter hoặc mã phụ thuộc nền tảng.
-- Tăng ngưỡng dần khi nhóm cải thiện test suite, thay vì đặt mục tiêu cao đột ngột khiến mọi thay đổi bị chặn.
-- Xem xét coverage mới được thêm trong pull request bên cạnh tỷ lệ tổng thể của repository.
+- Set a project-wide minimum threshold to prevent continuous coverage erosion.
+- Set higher thresholds for critical business packages such as payments, authorization, or pricing.
+- Prioritize branch coverage for logic with heavy branching and many edge cases.
+- Allow justified exclusions for generated code, adapters, or platform glue.
+- Raise thresholds gradually as the team improves the test suite, rather than imposing a sudden high bar that blocks every change.
+- Review coverage on newly added code in pull requests alongside the repository's overall ratio.
 
-Một ngưỡng 100% line coverage có thể không thực tế hoặc không đáng chi phí với mọi hệ thống. Ngược lại, một ngưỡng thấp cũng không bảo đảm phần code rủi ro được kiểm tra. Tỷ lệ nên là tín hiệu kiểm soát, còn quyết định ưu tiên cần dựa trên rủi ro nghiệp vụ và cấu trúc code.
+A 100% line coverage threshold may be impractical or not worth the cost for every system. Conversely, a low threshold does not ensure risky code is tested. Percentages should serve as control signals, while prioritization relies on business risk and code structure.
 
-## 9. Loại trừ code khỏi báo cáo một cách có trách nhiệm
+## 9. Excluding Code Responsibly from Reports
 
-Một số class được sinh tự động hoặc không thuộc phạm vi test trực tiếp có thể làm tỷ lệ tổng thể khó diễn giải. JaCoCo cho phép giới hạn class directories được phân tích.
+Auto-generated classes or classes outside direct testing scope can make overall percentages harder to interpret. JaCoCo allows filtering the class directories analyzed.
 
-Ví dụ loại generated class khỏi report:
+Example excluding generated classes from the report:
 
 ```groovy
 tasks.jacocoTestReport {
@@ -379,15 +379,15 @@ tasks.jacocoTestReport {
 }
 ```
 
-Nếu loại class khỏi report nhưng không loại tương ứng khỏi verification, report và ngưỡng có thể đánh giá hai phạm vi khác nhau. Khi tùy chỉnh class directories, cần áp dụng cùng phạm vi cho `jacocoTestReport` và `jacocoTestCoverageVerification`.
+If classes are excluded from the report without also excluding them from verification, reports and thresholds will evaluate two different scopes. When customizing class directories, apply the same scope to both `jacocoTestReport` and `jacocoTestCoverageVerification`.
 
-Không nên loại code chỉ vì khó viết test hoặc tỷ lệ thấp. Mã generated, framework glue hoặc class được sinh bởi annotation processor có thể cần cách kiểm tra khác, nhưng logic nghiệp vụ được viết thủ công vẫn nên nằm trong phạm vi đo. Mỗi exclusion nên có lý do, owner và thời điểm xem xét lại.
+Never exclude code merely because it is hard to test or has a low score. Generated code, framework glue, or annotation-processor output may call for different testing strategies, yet handwritten business logic should stay inside the measured scope. Every exclusion should have a rationale, an owner, and a review schedule.
 
-## 10. Phân biệt unit test, integration test và dữ liệu coverage
+## 10. Distinguishing Unit Tests, Integration Tests, and Coverage Data
 
-Coverage phản ánh những test đã chạy với agent JaCoCo được gắn vào tiến trình. Nếu CI chỉ chạy unit test, report chỉ thể hiện phần code mà unit test thực thi. Integration test có thể đi qua những đường code khác, nhưng chỉ được tính nếu execution data của chúng được đưa vào report.
+Coverage reflects tests executed with the JaCoCo agent attached to the process. If CI runs only unit tests, the report shows only code executed by unit tests. Integration tests may traverse other code paths, yet those only count if their execution data is included in the report.
 
-Một dự án có thể tách task:
+A project might separate tasks:
 
 ```groovy
 tasks.register('integrationTest', Test) {
@@ -399,9 +399,9 @@ tasks.register('integrationTest', Test) {
 }
 ```
 
-Đây chỉ là khung minh họa cho task test riêng; project thực tế thường cần source set `integrationTest` riêng, dependency configuration và test filtering phù hợp. JaCoCo plugin có thể tạo execution data riêng cho mỗi `Test` task. Để gộp kết quả, report phải đọc các execution data file tương ứng.
+This is only an illustrative skeleton for a separate test task; real projects typically need a dedicated `integrationTest` source set, dependency configurations, and appropriate test filtering. The JaCoCo plugin can produce separate execution data per `Test` task. To combine results, the report must read the corresponding execution data files.
 
-Ví dụ cấu hình report nhận nhiều execution data:
+Example configuring a report taking multiple execution data sources:
 
 ```groovy
 tasks.register('combinedCoverageReport', JacocoReport) {
@@ -418,77 +418,77 @@ tasks.register('combinedCoverageReport', JacocoReport) {
 }
 ```
 
-Tên task và source set cần khớp cấu hình thật của project. Gộp execution data giúp thấy coverage từ cả hai loại test, nhưng report cần được tạo từ cùng phiên bản class/source. Nếu test chạy trên các binary khác nhau hoặc execution data cũ bị trộn vào, kết quả có thể không phản ánh chính xác revision hiện tại.
+Task names and source sets must match the project's actual configuration. Merging execution data reveals coverage across both test types, provided the report is generated from the same version of classes and sources. If tests ran against different binaries or stale execution data leaked in, results may not accurately reflect the current revision.
 
-Với multi-project build, Gradle có plugin `jacoco-report-aggregation` để tổng hợp coverage từ các project/test suite được khai báo. Nên dùng cơ chế aggregation phù hợp thay vì tự ghép file `.exec` bằng script không kiểm soát.
+For multi-project builds, Gradle provides the `jacoco-report-aggregation` plugin to aggregate coverage across declared projects and test suites. Prefer proper aggregation mechanisms over merging `.exec` files manually with ad-hoc scripts.
 
-## 11. Coverage trong CI và báo cáo XML
+## 11. Coverage in CI and XML Reports
 
-HTML report thuận tiện cho lập trình viên đọc chi tiết. XML report thường được CI, code quality platform hoặc công cụ phân tích pull request dùng để nhập kết quả.
+HTML reports are convenient for developers inspecting details. XML reports are commonly ingested by CI systems, code quality platforms, or pull request analysis tools.
 
-Trong pipeline, một quy trình thường gồm:
+In a pipeline, a typical workflow is:
 
-1. Checkout đúng commit.
-2. Chạy test suite cần đo.
-3. Tạo JaCoCo report.
-4. Chạy coverage verification theo ngưỡng.
-5. Lưu HTML report làm artifact để điều tra.
-6. Publish XML report cho công cụ CI/quality nếu có.
+1. Check out the right commit.
+2. Run the test suites to be measured.
+3. Generate the JaCoCo report.
+4. Run coverage verification against thresholds.
+5. Save the HTML report as an artifact for investigation.
+6. Publish the XML report to CI/quality tools if applicable.
 
-Nếu CI chỉ lưu log mà không giữ report, lập trình viên sẽ khó tìm class/branch chưa được bao phủ. Nếu pipeline chỉ upload XML nhưng không xác minh report thuộc đúng commit, dashboard có thể hiển thị dữ liệu cũ hoặc sai revision.
+If CI saves only logs and drops reports, developers struggle to find uncovered classes or branches. If the pipeline uploads XML without verifying it matches the commit, dashboards may display stale data or the wrong revision.
 
-Nên giữ tên và đường dẫn report ổn định để pipeline dễ thu thập. Khi chạy nhiều test task, cần quy ước report tổng hợp và report riêng để người đọc hiểu coverage đến từ unit test hay integration test.
+Keep report names and paths stable so pipelines collect them easily. When running multiple test tasks, establish conventions for aggregated and per-suite reports so readers understand whether coverage came from unit tests or integration tests.
 
-## 12. Những giới hạn quan trọng của coverage
+## 12. Key Limitations of Coverage
 
-Coverage là một phép đo thực thi có phạm vi hữu hạn. Nó không thay thế các phương pháp kiểm thử khác.
+Coverage is an execution measurement with finite scope. It does not replace other testing practices.
 
-**Không đo tính đúng đắn của assertion.** Dòng được chạy nhưng test không kiểm tra kết quả thì coverage vẫn có thể tăng.
+**Does not measure assertion correctness.** Executed lines without outcome verification still raise coverage.
 
-**Không đo chất lượng dữ liệu test.** Một nhánh có thể được chạy với dữ liệu quá đơn giản, không phản ánh biên hoặc trạng thái lỗi.
+**Does not measure test data quality.** A branch can be executed with overly simplistic data that misses boundaries or error states.
 
-**Không chứng minh mọi đường đi đã được kiểm tra.** Branch coverage chỉ xét các nhánh theo mô hình công cụ; tổ hợp điều kiện và path phức tạp có thể còn nhiều trường hợp chưa thử.
+**Does not prove all paths were tested.** Branch coverage only checks branches per the tool's model; complex condition combinations and paths can still have untested cases.
 
-**Không đo concurrency đầy đủ.** Test có thể chạy một luồng và tạo coverage cao, nhưng không phát hiện race condition, deadlock hoặc vấn đề thứ tự giữa các thread.
+**Does not measure concurrency adequately.** Single-threaded tests can achieve high coverage without catching race conditions, deadlocks, or thread-ordering bugs.
 
-**Không chứng minh tích hợp với hệ thống ngoài.** Mock có thể làm code adapter được thực thi mà không kiểm tra giao thức, cấu hình hoặc hành vi thật của database, broker hay dịch vụ mạng.
+**Does not prove integration with external systems.** Mocks can exercise adapter code without verifying real protocols, configurations, or behavior of databases, brokers, or network services.
 
-**Không đo độ ổn định của test.** Test flaky có thể tạo report khác nhau giữa các lần chạy; tỷ lệ trung bình không cho biết test có tái lập hay không.
+**Does not measure test stability.** Flaky tests can produce varying reports across runs; an average percentage reveals nothing about reproducibility.
 
-**Không đo security coverage.** Một đoạn code xác thực được chạy không chứng minh mọi đường tấn công, quyền truy cập hoặc dữ liệu độc hại đã được kiểm tra.
+**Does not measure security coverage.** Running authentication code does not prove every attack vector, access permission, or malicious input has been tested.
 
-**Không đánh giá code chưa được đưa vào phạm vi.** Class bị exclude, source set không được report hoặc module không được đưa vào aggregation không xuất hiện trong mẫu số.
+**Does not evaluate out-of-scope code.** Excluded classes, unreported source sets, or unaggregated modules do not appear in the denominator.
 
-**Không thể so sánh trực tiếp giữa công cụ/cấu hình khác nhau.** Khác counter, filter, compiler, test suite và source mapping có thể tạo ra tỷ lệ không cùng ý nghĩa.
+**Cannot be directly compared across different tools or configurations.** Different counters, filters, compilers, test suites, and source mappings produce percentages that do not share the same meaning.
 
-## 13. Kết hợp coverage với các kỹ thuật kiểm thử khác
+## 13. Combining Coverage with Other Testing Techniques
 
-Để đánh giá chất lượng tốt hơn, có thể kết hợp coverage với:
+To evaluate quality better, combine coverage with:
 
-- **Assertion review:** xác nhận mỗi test kiểm tra kết quả, trạng thái hoặc side effect quan trọng.
-- **Boundary testing:** thử giá trị biên, giá trị rỗng, cực đại/cực tiểu và dữ liệu không hợp lệ.
-- **Mutation testing:** cố ý thay đổi logic nhỏ để xem test có phát hiện được lỗi hay không. Mutation score bổ sung thông tin về khả năng phát hiện lỗi của test.
-- **Property-based testing:** sinh nhiều dữ liệu đầu vào theo thuộc tính cần giữ đúng, thay vì chỉ dựa vào vài ví dụ cố định.
-- **Integration/contract testing:** kiểm tra giao tiếp giữa module và hệ thống ngoài theo hợp đồng.
-- **Static analysis:** phát hiện một số lỗi và pattern nguy hiểm mà test runtime có thể chưa chạm tới.
-- **Code review theo rủi ro:** tập trung vào logic có ảnh hưởng lớn, thay đổi mới và các đường xử lý lỗi.
+- **Assertion reviews:** confirm each test verifies critical results, state, or side effects.
+- **Boundary testing:** test boundary values, empty/null inputs, extremes, and invalid data.
+- **Mutation testing:** intentionally introduce small logic mutations to see whether tests catch the defect. Mutation scores complement coverage with fault-detection insight.
+- **Property-based testing:** generate diverse inputs against invariants rather than relying solely on a few fixed examples.
+- **Integration/contract testing:** verify communication between modules and external systems against contracts.
+- **Static analysis:** catch certain bugs and risky patterns that runtime tests may not hit yet.
+- **Risk-based code review:** focus on high-impact logic, new changes, and error-handling paths.
 
-Coverage giúp tìm vùng chưa được thực thi; các kỹ thuật khác giúp đánh giá liệu test có phát hiện được hành vi sai hay không. Một test suite tốt thường kết hợp nhiều cách tiếp cận thay vì cố đạt một tỷ lệ duy nhất.
+Coverage helps locate unexecuted regions; other techniques evaluate whether tests detect faulty behavior. A strong test suite combines multiple approaches instead of chasing a single percentage.
 
-## 14. Điều tra khi report thiếu hoặc tỷ lệ bất thường
+## 14. Investigating Missing Reports or Unusual Percentages
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | What to Check |
 |---|---|---|
-| Không có HTML report | Report task chưa chạy, test thất bại trước khi tạo dữ liệu hoặc HTML report bị tắt. | Chạy `jacocoTestReport`, kiểm tra `reports.html.required` và task outcome. |
-| Report có nhưng không có class | Sai classDirectories/source set hoặc report không có execution data phù hợp. | Kiểm tra class output, source set và file `.exec`. |
-| Coverage bằng 0% | Agent không được gắn vào tiến trình test, không có test thực thi code đó hoặc report đọc sai execution data. | Xem test task, JaCoCo agent, execution data và class directories. |
-| Tỷ lệ tăng đột ngột | Phạm vi class bị loại, test suite mới được chạy hoặc dữ liệu cũ được gộp. | So sánh report configuration, execution data và commit. |
-| CI khác local | JDK, test filter, test suite, task graph hoặc môi trường khác nhau. | So sánh lệnh, JDK, configuration và report artifact. |
-| Verification không chạy khi gọi `check` | Task chưa được nối vào lifecycle task. | Kiểm tra `check.dependsOn jacocoTestCoverageVerification`. |
-| Verification thất bại nhưng report vẫn có | Report và verification là hai task riêng; report có thể tạo được trước khi threshold fail. | Đọc task outcome và counter vi phạm. |
-| Branch coverage thấp hơn line nhiều | Test chạm dòng điều kiện nhưng chưa đi qua đủ hướng rẽ. | Xem branch missed trong source view và bổ sung test cho logic quan trọng. |
+| No HTML report | Report task did not run, tests failed before generating data, or HTML report is disabled. | Run `jacocoTestReport`, check `reports.html.required`, and inspect task outcomes. |
+| Report exists, yet contains no classes | Wrong `classDirectories`/source set or missing matching execution data. | Check class outputs, source sets, and `.exec` files. |
+| Coverage is 0% | Agent not attached to the test process, no tests hit that code, or report read wrong execution data. | Inspect the `Test` task, JaCoCo agent, execution data, and `classDirectories`. |
+| Sudden jump in percentage | Classes were excluded, a new test suite ran, or stale data was merged. | Compare report config, execution data, and commits. |
+| CI differs from local | Differences in JDK, test filters, test suites, task graph, or environment. | Compare commands, JDKs, configurations, and report artifacts. |
+| Verification did not run on `check` | Task was not wired into the lifecycle task. | Check `check.dependsOn jacocoTestCoverageVerification`. |
+| Verification failed, yet report still exists | Report and verification are separate tasks; the report may generate before threshold failure. | Inspect task outcomes and violated counters. |
+| Branch coverage much lower than line coverage | Tests hit conditional lines without traversing enough decision paths. | Inspect missed branches in source view and add tests for critical logic. |
 
-Một số lệnh hữu ích:
+Useful commands:
 
 ```bash
 ./gradlew test jacocoTestReport --info
@@ -496,11 +496,11 @@ Một số lệnh hữu ích:
 ./gradlew check --stacktrace
 ```
 
-Sau khi thay đổi test hoặc cấu hình coverage, hãy xác nhận report đang đọc execution data mới. Khi cần loại bỏ dữ liệu build cũ để tái hiện, có thể chạy `clean` rồi chạy lại đúng test/report task; chỉ làm sau khi đã lưu report cũ nếu cần so sánh.
+After changing tests or coverage settings, confirm the report reads fresh execution data. When you need to clear old build data to reproduce an issue, run `clean` and then rerun the appropriate test/report tasks; do so only after saving old reports if you need to compare them.
 
-## 15. Ví dụ quy trình từ test đến quyết định
+## 15. Example Workflow from Test to Decision
 
-Giả sử JaCoCo report cho một package nghiệp vụ hiển thị:
+Suppose a JaCoCo report for a business package displays:
 
 | Counter | Covered | Missed | Coverage |
 |---|---:|---:|---:|
@@ -509,29 +509,29 @@ Giả sử JaCoCo report cho một package nghiệp vụ hiển thị:
 | Branches | 24 | 16 | 60% |
 | Methods | 18 | 2 | 90% |
 
-Các con số trên chỉ là ví dụ minh họa. Cách đọc hợp lý:
+These numbers are illustrative only. A reasonable interpretation:
 
-1. Method coverage 90% cho thấy phần lớn method đã được gọi ít nhất một lần.
-2. Line coverage 82% cho thấy vẫn còn dòng chưa được thực thi.
-3. Branch coverage 60% thấp hơn line đáng kể, gợi ý một số điều kiện mới chỉ được chạy theo một hướng.
-4. Nhóm mở source report để xác định nhánh missed nằm ở logic nào.
-5. Nhóm ưu tiên nhánh liên quan đến quyền truy cập hoặc tính toán tiền vì rủi ro nghiệp vụ cao.
-6. Test mới cần assert kết quả và trường hợp lỗi, không chỉ gọi method.
-7. Sau khi chạy lại, nhóm xem cả report và kết quả test để xác nhận thay đổi có ý nghĩa.
+1. 90% method coverage shows most methods were called at least once.
+2. 82% line coverage shows unexecuted lines remain.
+3. 60% branch coverage—notably lower than line coverage—suggests some conditionals only ran along one path.
+4. The team opens the source report to see which logic holds missed branches.
+5. They prioritize branches around authorization or monetary calculations due to high business risk.
+6. New tests must assert results and error cases rather than merely calling methods.
+7. After rerunning, the team inspects both the report and test outcomes to confirm the change was meaningful.
 
-Nếu tỷ lệ tăng từ 82% lên 88%, đó là tín hiệu tích cực về mức độ thực thi trong phạm vi đo. Nhưng quyết định merge vẫn cần dựa vào test pass, assertion, review logic và các yêu cầu chất lượng khác.
+If coverage rises from 82% to 88%, that is a positive execution signal within the measured scope. Still, merge decisions must depend on passing tests, assertions, logic review, and other quality requirements.
 
-## 16. Nguyên tắc sử dụng coverage bền vững
+## 16. Principles for Sustainable Coverage Usage
 
-- Chọn rõ counter phù hợp với câu hỏi cần trả lời; line và branch thường bổ sung cho nhau.
-- Công bố phạm vi mã được đo, test suite được chạy và commit tạo report.
-- Giữ cấu hình JaCoCo ổn định và pin version công cụ.
-- Dùng report HTML để điều tra chi tiết và XML cho CI/quality tooling.
-- Đặt threshold dựa trên rủi ro, có thể tăng dần và có quy trình ngoại lệ rõ ràng.
-- Nối `jacocoTestCoverageVerification` vào `check` nếu coverage là điều kiện bắt buộc của build.
-- Đồng bộ exclusions giữa report và verification; không loại code chỉ để tăng phần trăm.
-- Phân biệt dữ liệu unit test và integration test; chỉ gộp khi execution data và class/source cùng revision.
-- Xem coverage là tín hiệu tìm vùng thiếu test, không phải bằng chứng test tốt hay ứng dụng đúng.
-- Kết hợp assertion review, boundary testing, mutation testing, integration testing và code review theo rủi ro.
+- Clearly pick the counter matching the question you want to answer; line and branch counters complement each other.
+- State the measured code scope, executed test suites, and commit behind each report.
+- Keep JaCoCo configuration stable and pin tool versions.
+- Use HTML reports for detailed investigation and XML for CI/quality tooling.
+- Set risk-based thresholds, raise them gradually, and maintain a clear exception process.
+- Wire `jacocoTestCoverageVerification` into `check` when coverage is a mandatory build condition.
+- Keep exclusions synchronized between reporting and verification; never exclude code merely to inflate percentages.
+- Separate unit test and integration test data; merge only when execution data, classes, and sources belong to the same revision.
+- Treat coverage as a signal to locate gaps in testing, not proof that tests are good or the application is bug-free.
+- Combine assertion reviews, boundary testing, mutation testing, integration testing, and risk-based code reviews.
 
-Báo cáo coverage có giá trị khi người đọc hiểu được counter, mẫu số, phạm vi class và tập test tạo ra dữ liệu. JaCoCo giúp Gradle thu thập execution data, hiển thị vùng mã đã chạy và áp dụng ngưỡng trong CI. Nhưng phần trăm chỉ phản ánh mức độ thực thi theo một phép đo cụ thể. Chất lượng kiểm thử còn phụ thuộc vào assertion, dữ liệu biên, tính độc lập, khả năng phát hiện lỗi và mức độ bao phủ rủi ro nghiệp vụ. Dùng coverage như công cụ định hướng điều tra và cải thiện test sẽ hữu ích hơn việc xem một con số cao là mục tiêu tự thân.
+Coverage reports are valuable when readers understand the counters, denominators, class scope, and test sets behind the numbers. JaCoCo helps Gradle collect execution data, visualize exercised code, and enforce thresholds in CI. Yet a percentage only reflects execution under one specific measurement. Test quality also depends on assertions, boundary data, independence, defect detection capability, and coverage of business risks. Using coverage as a guide for investigation and test improvement is far more useful than treating a high percentage as an end in itself.

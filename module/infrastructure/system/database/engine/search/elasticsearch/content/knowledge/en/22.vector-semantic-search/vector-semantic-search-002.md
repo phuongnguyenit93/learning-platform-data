@@ -1,38 +1,38 @@
-# Embedding, mô hình suy luận và tính tương thích của vector
+# Embeddings, Inference Models, and Vector Compatibility
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Tìm kiếm từ khóa hoạt động tốt khi người dùng nhập những từ gần với nội dung được lưu. Nhưng trong thực tế, cùng một ý định có thể được diễn đạt bằng nhiều cách: “máy pha cà phê nhỏ gọn”, “máy pha espresso mini” hoặc “thiết bị pha cà phê cho căn bếp nhỏ”. Tìm kiếm lexical có thể bỏ lỡ kết quả nếu các từ khác nhau; semantic search dùng embedding để biểu diễn nội dung thành vector, sau đó tìm những vector gần nhau trong không gian số.
+Keyword search works well when users enter words close to the stored content. In practice, however, the same intent can be expressed in many ways: “compact coffee maker”, “mini espresso machine”, or “coffee brewing device for a small kitchen”. Lexical search can miss results when the words differ; semantic search uses embeddings to represent content as vectors, then finds vectors that are close in numeric space.
 
-Embedding chỉ hữu ích khi vector được tạo và so sánh theo một hợp đồng tương thích. Một vector 768 chiều từ mô hình A không thể tự động so sánh có ý nghĩa với vector 768 chiều từ mô hình B chỉ vì cùng số chiều. Mô hình, phiên bản, tokenizer, cách tiền xử lý, vai trò input, cách chunk và metric similarity đều có thể ảnh hưởng kết quả.
+Embeddings are only useful when vectors are generated and compared under a compatibility contract. A 768-dimensional vector from model A cannot automatically be meaningfully compared with a 768-dimensional vector from model B just because they have the same number of dimensions. The model, revision, tokenizer, preprocessing, input role, chunking method, and similarity metric can all affect the results.
 
-Bài học tập trung vào ba phần liên kết:
+This lesson focuses on three interconnected parts:
 
-- **Embedding:** văn bản hoặc nội dung được biến thành dãy số như thế nào, dense vector và sparse vector khác nhau ra sao.
-- **Mô hình suy luận (inference):** mô hình được triển khai ở đâu, endpoint nhận input và trả embedding thế nào, inference chạy ở ingest hay search time.
-- **Tính tương thích:** điều kiện để vector tài liệu và vector truy vấn nằm trong cùng không gian biểu diễn, cách quản lý phiên bản và di trú khi đổi mô hình.
+- **Embeddings:** how text or content is converted into a sequence of numbers, and how dense vectors and sparse vectors differ.
+- **Inference models:** where the model is deployed, how an endpoint receives input and returns embeddings, and whether inference runs at ingest or search time.
+- **Compatibility:** the conditions for document vectors and query vectors to reside in the same representation space, and how to manage versioning and migration when changing models.
 
-Bài thuộc chương **Vector và ngữ nghĩa** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn lập chỉ mục, tìm kiếm toàn văn và phân tích document, từ mapping, analyzer, Query DSL và relevance scoring đến aggregation, vector search; đồng thời thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và tích hợp Java/Spring Data Elasticsearch.
+This lesson belongs to the **Vector and Semantic Search** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module guides indexing, full-text search, and document analysis, from mapping, analyzers, Query DSL, and relevance scoring to aggregations and vector search; while practicing shard administration, query optimization, security, backup, and Java/Spring Data Elasticsearch integration.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích embedding, vector space, dimensions và similarity.
-2. Phân biệt dense embedding, sparse embedding và embedding đa phương thức.
-3. Mô tả các bước tokenizer, encoder, pooling và normalization ở mức khái niệm.
-4. Phân biệt mô hình, model deployment và inference endpoint.
-5. Chọn vị trí chạy inference ở ứng dụng, ingest pipeline hoặc query time.
-6. Xác định hợp đồng tương thích giữa document embedding và query embedding.
-7. Cấu hình dense_vector, semantic_text hoặc semantic theo khả năng của Elasticsearch và model.
-8. Lập kế hoạch nâng phiên bản model mà không trộn vector từ các không gian khác nhau.
-9. Đánh giá chất lượng semantic retrieval bằng tập truy vấn và metric phù hợp.
+1. Explain embeddings, vector space, dimensions, and similarity.
+2. Distinguish dense embeddings, sparse embeddings, and multimodal embeddings.
+3. Describe the tokenization, encoder, pooling, and normalization steps at a conceptual level.
+4. Distinguish between a model, a model deployment, and an inference endpoint.
+5. Choose where to run inference: in the application, in an ingest pipeline, or at query time.
+6. Define the compatibility contract between document embeddings and query embeddings.
+7. Configure dense_vector, semantic_text, or semantic fields according to Elasticsearch and model capabilities.
+8. Plan model version upgrades without mixing vectors from different spaces.
+9. Evaluate semantic retrieval quality using an appropriate query set and metrics.
 
-> **Phạm vi:** Các ví dụ dùng Elasticsearch REST API và Kibana Dev Tools Console. Endpoint và model cụ thể phụ thuộc phiên bản Elastic Stack, license, deployment và provider. Phần lab dùng một endpoint minh họa có điều kiện phiên bản; nếu môi trường không hỗ trợ model đó, thay bằng inference endpoint tương thích đã được quản trị viên cấu hình.
+> **Scope:** Examples use the Elasticsearch REST API and Kibana Dev Tools Console. Specific endpoints and models depend on the Elastic Stack version, license, deployment, and provider. The lab uses an illustrative endpoint with version conditions; if your environment does not support that model, substitute a compatible inference endpoint configured by your administrator.
 
-## 2. Embedding là gì?
+## 2. What Is an Embedding?
 
-### 2.1. Từ nội dung thành vector
+### 2.1. From Content to Vector
 
-Embedding model nhận đầu vào như câu, đoạn văn, hình ảnh hoặc nội dung đa phương thức và chuyển nó thành một vector số có số chiều cố định. Ví dụ minh họa:
+An embedding model takes an input such as a sentence, paragraph, image, or multimodal content and converts it into a numeric vector with a fixed number of dimensions. Illustrative example:
 
 ~~~json
 {
@@ -41,101 +41,101 @@ Embedding model nhận đầu vào như câu, đoạn văn, hình ảnh hoặc n
 }
 ~~~
 
-Vector 5 chiều trong ví dụ chỉ để minh họa cấu trúc. Mô hình thật thường tạo vector có hàng trăm hoặc hàng nghìn chiều. Mỗi chiều không phải một nhãn có thể đọc trực tiếp như “cà phê”, “kích thước” hay “giá”; ý nghĩa được phân bố trong toàn bộ vector đã học.
+The 5-dimensional vector in the example is solely to illustrate structure. Real models typically produce vectors with hundreds or thousands of dimensions. Each dimension is not a directly readable label such as “coffee”, “size”, or “price”; meaning is distributed across the entire learned vector.
 
-Hai nội dung gần nhau về ngữ nghĩa có xu hướng tạo vector gần nhau theo metric mà mô hình được huấn luyện để hỗ trợ. Ví dụ, câu hỏi “thiết bị pha espresso cỡ nhỏ” có thể gần với mô tả “máy pha cà phê mini” dù hai câu không dùng chính xác cùng từ.
+Two pieces of content that are semantically close tend to produce vectors that are close under the metric the model was trained to support. For instance, the query “small espresso brewer” might be close to the description “mini coffee maker” even though the two sentences do not use the exact same words.
 
-Embedding không phải phép dịch văn bản thành một mã định danh duy nhất. Nó là biểu diễn số phục vụ tác vụ cụ thể, chịu ảnh hưởng của dữ liệu huấn luyện, kiến trúc, tokenizer, hướng dẫn đầu vào và cách sử dụng model.
+An embedding is not a translation of text into a unique identifier. It is a numeric representation serving a specific task, influenced by training data, architecture, tokenizer, input instructions, and how the model is used.
 
-### 2.2. Vector space và dimensions
+### 2.2. Vector Space and Dimensions
 
-Một vector có dims = 5 là một điểm trong không gian 5 chiều. Mỗi document được biểu diễn bằng một điểm; query cũng được chuyển thành một điểm. Vector search xếp hạng document theo độ tương tự hoặc khoảng cách giữa hai điểm.
+A vector with dims = 5 is a point in a 5-dimensional space. Each document is represented as a point; the query is also converted into a point. Vector search ranks documents by similarity or distance between two points.
 
-Một số nguyên tắc:
+Several principles:
 
-- Tất cả vector trong cùng field dense_vector phải có cùng số chiều.
-- Query vector phải có số chiều phù hợp với field đang tìm.
-- Thứ tự tọa độ có ý nghĩa; không được hoán đổi hoặc cắt vector tùy tiện.
-- Không gian vector được xác định bởi model và cách model nhận input, không chỉ bởi số chiều.
-- Hai vector cùng chiều vẫn có thể thuộc hai không gian khác nhau và không thể so sánh ngữ nghĩa trực tiếp.
+- All vectors in the same dense_vector field must have the same number of dimensions.
+- The query vector must have dimensions matching the field being searched.
+- Coordinate order is meaningful; vectors must not be arbitrarily permuted or truncated.
+- A vector space is defined by the model and how the model receives input, not merely by the number of dimensions.
+- Two vectors with the same dimensions can still belong to two different spaces and cannot be directly compared semantically.
 
-Số chiều lớn hơn không tự động có nghĩa chất lượng tốt hơn. Nó có thể tăng dung lượng lưu trữ, chi phí inference, RAM, chi phí xây chỉ mục và độ trễ. Chọn model/dimension theo chất lượng retrieval đo được trên dữ liệu thật.
+A larger number of dimensions does not automatically mean better quality. It can increase storage size, inference cost, RAM, index build cost, and latency. Choose the model/dimensions based on retrieval quality measured on real data.
 
-### 2.3. Dense embedding và sparse embedding
+### 2.3. Dense Embeddings and Sparse Embeddings
 
-| Đặc điểm | Dense embedding | Sparse embedding |
+| Characteristic | Dense embedding | Sparse embedding |
 |---|---|---|
-| Biểu diễn | Mảng số có độ dài cố định | Tập cặp token/feature và trọng số, thường phần lớn vị trí bằng 0 |
-| Trọng tâm | Quan hệ ngữ nghĩa phân bố trong vector | Trọng số trên các token hoặc feature được kích hoạt |
-| Truy vấn | kNN, vector similarity | Sparse retrieval hoặc inverted-index style scoring |
-| Field thường gặp | dense_vector | sparse_vector hoặc field semantic tự quản lý |
-| Ví dụ model | Text embedding model dense | Learned sparse model như ELSER |
+| Representation | Fixed-length numeric array | Set of token/feature and weight pairs, usually most positions are 0 |
+| Focus | Semantic relationships distributed across the vector | Weights on activated tokens or features |
+| Querying | kNN, vector similarity | Sparse retrieval or inverted-index style scoring |
+| Common fields | dense_vector | sparse_vector or self-managed semantic field |
+| Example model | Dense text embedding model | Learned sparse model such as ELSER |
 
-Dense vector thường dùng nearest-neighbor search để lấy các điểm gần query. Sparse embedding tạo trọng số cho các token/feature, có thể khớp những biểu đạt liên quan ngay cả khi token khác nhau nhờ model đã học mở rộng ngữ nghĩa.
+Dense vectors typically use nearest-neighbor search to retrieve points close to the query. Sparse embeddings assign weights to tokens/features, allowing matching of related expressions even when tokens differ thanks to semantic expansion learned by the model.
 
-Không nên giả định mọi semantic model đều tạo dense vector. Endpoint inference quyết định loại biểu diễn và field phù hợp. Với semantic_text, Elasticsearch có thể chọn lưu trữ dense hoặc sparse vector tùy endpoint và cấu hình.
+Do not assume every semantic model produces dense vectors. The inference endpoint determines the representation type and appropriate field. With semantic_text, Elasticsearch can choose to store dense or sparse vectors depending on the endpoint and configuration.
 
-### 2.4. Embedding văn bản và embedding đa phương thức
+### 2.4. Text Embeddings and Multimodal Embeddings
 
-Text embedding biểu diễn văn bản. Multimodal embedding có thể đưa văn bản, hình ảnh, âm thanh, video hoặc tài liệu vào một không gian biểu diễn chung nếu model được huấn luyện hỗ trợ các modality đó.
+Text embeddings represent text. Multimodal embeddings can map text, images, audio, video, or documents into a shared representation space if the model is trained to support those modalities.
 
-Ví dụ:
+Examples:
 
-- Người dùng nhập mô tả “chiếc ghế màu xanh có chân gỗ”; hệ thống tìm ảnh sản phẩm tương ứng.
-- Người dùng đưa một hình ảnh; hệ thống tìm những hình ảnh hoặc đoạn mô tả tương tự.
-- Người dùng tìm trong tài liệu PDF đã được chuyển thành input mà model hỗ trợ.
+- A user enters the description “blue chair with wooden legs”; the system finds corresponding product images.
+- A user provides an image; the system finds similar images or descriptions.
+- A user searches inside a PDF document that has been converted into an input supported by the model.
 
-Một model chỉ hỗ trợ text không tự động hiểu ảnh hoặc audio. Cần xác nhận input modality được endpoint hỗ trợ và cách đóng gói dữ liệu trước khi gửi inference.
+A text-only model does not automatically understand images or audio. You must verify the input modalities supported by the endpoint and how data is packaged before sending inference requests.
 
-## 3. Mô hình tạo embedding và đường đi của input
+## 3. Embedding Models and the Input Path
 
-### 3.1. Các bước ở mức khái niệm
+### 3.1. Conceptual Steps
 
-Một text embedding model thường xử lý nội dung qua các bước:
+A text embedding model typically processes content through the following steps:
 
-1. **Chuẩn bị input:** làm sạch hoặc chuẩn hóa nội dung theo quy tắc đã chọn.
-2. **Tokenization:** chuyển chuỗi thành token ID mà model hiểu.
-3. **Encoder:** mạng neural, thường dựa trên Transformer, tạo hidden representation cho token.
-4. **Pooling hoặc projection:** kết hợp representation thành vector cấp câu/đoạn; cách làm phụ thuộc model.
-5. **Normalization hoặc quantization:** chuẩn hóa độ dài vector hoặc chuyển sang kiểu biểu diễn khác nếu model/pipeline yêu cầu.
-6. **Trả kết quả:** endpoint trả embedding cùng metadata hoặc lỗi inference.
+1. **Input preparation:** clean or normalize content according to chosen rules.
+2. **Tokenization:** convert the string into token IDs understood by the model.
+3. **Encoder:** a neural network, usually Transformer-based, produces hidden representations for tokens.
+4. **Pooling or projection:** combine representations into a sentence/passage-level vector; the method depends on the model.
+5. **Normalization or quantization:** normalize vector length or convert to another representation type if required by the model/pipeline.
+6. **Return result:** the endpoint returns the embedding along with metadata or an inference error.
 
-Đây là mô tả tổng quát. Không phải model nào cũng dùng cùng pooling, normalization hoặc định dạng đầu ra. Ứng dụng không nên tự áp dụng một bước xử lý bổ sung nếu model đã quy định cách đó.
+This is a general description. Not all models use the same pooling, normalization, or output format. Applications should not apply additional processing steps on their own if the model already specifies that behavior.
 
-### 3.2. Tokenizer, giới hạn input và truncation
+### 3.2. Tokenizer, Input Limits, and Truncation
 
-Mô hình thường giới hạn input theo token, không theo số ký tự. Hai đoạn có cùng số ký tự nhưng số token khác nhau, đặc biệt với mã nguồn, URL, tiếng Việt có dấu, từ ghép, ký hiệu hoặc nội dung đa ngôn ngữ.
+Models typically limit input by tokens, not character count. Two passages with the same number of characters can have different token counts, especially with source code, URLs, accented Vietnamese, compound words, symbols, or multilingual content.
 
-Khi input dài hơn giới hạn:
+When input exceeds the limit:
 
-- Provider có thể từ chối request.
-- Model hoặc endpoint có thể cắt phần vượt giới hạn (truncation).
-- Hệ thống có thể chia nội dung thành nhiều chunk rồi tạo embedding cho từng phần.
+- The provider may reject the request.
+- The model or endpoint may truncate the excess portion (truncation).
+- The system can split the content into multiple chunks and generate embeddings for each part.
 
-Truncation âm thầm có thể làm mất phần cuối tài liệu, nơi chứa kết luận hoặc thông tin quan trọng. Hãy kiểm tra giới hạn token, phản hồi của endpoint và chính sách truncation. Đối với tài liệu dài, thiết kế chunking có chủ đích và giữ liên kết về document gốc.
+Silent truncation can drop the end of a document, where conclusions or critical details reside. Check token limits, endpoint responses, and truncation policies. For long documents, design intentional chunking and maintain links back to the parent document.
 
-### 3.3. Pooling và một vector đại diện cho đoạn văn
+### 3.3. Pooling and a Single Vector Representing a Passage
 
-Encoder có thể trả representation cho từng token. Pooling biến chuỗi representation đó thành một vector đại diện cho câu hoặc đoạn. Một số model dùng token đặc biệt, một số dùng mean pooling hoặc projection head riêng.
+An encoder can return representations for each token. Pooling turns that sequence of representations into a single vector representing the sentence or passage. Some models use a special token, while others use mean pooling or a dedicated projection head.
 
-Vì vậy, không lấy hidden states tùy ý từ một language model rồi coi chúng tương đương với embedding chuyên cho retrieval. Hãy dùng đúng embedding model và cách tạo vector được model/provider công bố.
+Therefore, do not take arbitrary hidden states from a language model and treat them as equivalent to embeddings specialized for retrieval. Use the proper embedding model and vector generation method published by the model/provider.
 
-### 3.4. Normalization và metric
+### 3.4. Normalization and Metrics
 
-Một số model xuất vector đã được chuẩn hóa về độ dài 1; một số không. Cách tính similarity phải phù hợp với cách model tạo vector:
+Some models output vectors already normalized to length 1; others do not. The similarity calculation must align with how the model produces vectors:
 
-- **Cosine similarity:** so sánh góc giữa hai vector; ít phụ thuộc độ lớn vector. Elasticsearch chuẩn hóa vector khi index field dense vector với similarity cosine.
-- **Dot product:** nhân vô hướng. Với dense vector kiểu float, cấu hình này yêu cầu cả document vector và query vector đã được chuẩn hóa thành unit length.
-- **L2 norm:** dựa trên khoảng cách Euclidean; điểm gần nhau hơn có khoảng cách nhỏ hơn.
-- **Max inner product:** giữ ảnh hưởng của độ lớn vector; phù hợp khi model được thiết kế để dùng inner product.
+- **Cosine similarity:** compares the angle between two vectors; less dependent on vector magnitude. Elasticsearch normalizes vectors when indexing a dense vector field with cosine similarity.
+- **Dot product:** scalar product. For float dense vectors, this configuration requires both document vectors and query vectors to be normalized to unit length.
+- **L2 norm:** based on Euclidean distance; closer points have smaller distances.
+- **Max inner product:** preserves the influence of vector magnitude; suitable when the model is designed to use inner product.
 
-Không tự chuẩn hóa vector hoặc đổi similarity chỉ vì thấy ví dụ trên mạng. Hãy theo hướng dẫn của model và mapping. Đặc biệt, vector zero không có cosine similarity xác định.
+Do not normalize vectors or change similarity on your own just because you saw an example online. Follow the model's guidelines and the mapping. In particular, a zero vector has no defined cosine similarity.
 
-### 3.5. Asymmetric retrieval: query và document có thể khác vai trò
+### 3.5. Asymmetric Retrieval: Query and Document Can Have Different Roles
 
-Một số embedding model được huấn luyện cho truy hồi bất đối xứng: document và query có vai trò khác nhau. Model có thể hỗ trợ task-specific adapter, prefix hoặc input type riêng cho mỗi vai trò.
+Some embedding models are trained for asymmetric retrieval: document and query have different roles. The model may support task-specific adapters, prefixes, or distinct input types for each role.
 
-Ví dụ endpoint text embedding có thể nhận:
+For example, a text embedding endpoint may accept:
 
 ~~~http
 POST /_inference/text_embedding/my-text-embedding-endpoint
@@ -145,7 +145,7 @@ POST /_inference/text_embedding/my-text-embedding-endpoint
 }
 ~~~
 
-Khi tạo vector cho câu tìm kiếm, model có thể yêu cầu input_type SEARCH:
+When generating a vector for a search query, the model may require input_type SEARCH:
 
 ~~~http
 POST /_inference/text_embedding/my-text-embedding-endpoint
@@ -155,210 +155,208 @@ POST /_inference/text_embedding/my-text-embedding-endpoint
 }
 ~~~
 
-Hai input type này vẫn dùng cùng endpoint/model nhưng thể hiện hai vai trò được model hỗ trợ. Không phải service nào cũng hỗ trợ mọi input type; hãy xem tài liệu provider. Nếu model yêu cầu prefix như query: và passage:, phải áp dụng đúng, nhất quán với hướng dẫn của model.
+These two input types still use the same endpoint/model, yet represent two roles supported by the model. Not every service supports every input type; check the provider documentation. If the model requires prefixes such as query: and passage:, apply them accurately and consistently with the model's instructions.
 
-### 3.6. Tiếng Việt và dữ liệu đa ngôn ngữ
+### 3.6. Vietnamese and Multilingual Data
 
-Model đa ngôn ngữ không có nghĩa chất lượng ngang nhau ở mọi ngôn ngữ hoặc mọi miền nghiệp vụ. Cần kiểm thử trên truy vấn tiếng Việt có dấu, không dấu, viết tắt, tên riêng, mã sản phẩm và câu pha trộn tiếng Anh.
+A multilingual model does not imply equal quality across all languages or all business domains. You must test on Vietnamese queries with diacritics, without diacritics, abbreviations, proper names, product codes, and mixed Vietnamese-English sentences.
 
-Một bộ test tốt nên có các biến thể:
+A good test set should include variations:
 
-- Cùng ý nghĩa nhưng khác từ: “máy pha cà phê” và “máy pha espresso”.
-- Có/không dấu: “ca phe” và “cà phê”.
-- Câu hỏi ngắn và câu diễn đạt dài.
-- Tên sản phẩm, model number, mã SKU.
-- Từ phủ định hoặc ràng buộc: “không dùng viên nén”, “dưới 2 triệu”.
+- Same meaning with different words: “máy pha cà phê” and “máy pha espresso”.
+- With/without diacritics: “ca phe” and “cà phê”.
+- Short keyword queries and long phrasing.
+- Product names, model numbers, SKU codes.
+- Negation or constraints: “không dùng viên nén”, “dưới 2 triệu”.
 
-Embedding có thể mạnh về ngữ nghĩa nhưng kém với mã định danh chính xác. Thường nên kết hợp lexical search cho mã, tên riêng hoặc exact phrase với semantic retrieval cho ý định và diễn đạt tự nhiên.
+Embeddings may be strong on semantics yet weak on exact identifiers. It is often best to combine lexical search for codes, proper names, or exact phrases with semantic retrieval for intent and natural phrasing.
 
-## 4. Mô hình suy luận và inference endpoint
+## 4. Inference Models and Inference Endpoints
 
-### 4.1. Phân biệt model, deployment và endpoint
+### 4.1. Distinguishing Model, Deployment, and Endpoint
 
-Ba khái niệm này liên quan nhưng không đồng nhất:
+These three concepts are related but not identical:
 
-- **Model:** artifact và cấu hình đã được huấn luyện, gồm kiến trúc, weights, tokenizer, dimension, task và giới hạn input.
-- **Deployment/runtime:** tài nguyên tính toán đang chạy model, ví dụ ML node của Elasticsearch, GPU service của provider hoặc server tự vận hành.
-- **Inference endpoint:** giao diện có ID và task type để ứng dụng/Elasticsearch gửi input, nhận embedding hoặc kết quả suy luận.
+- **Model:** the trained artifact and configuration, including architecture, weights, tokenizer, dimensions, task, and input limits.
+- **Deployment/runtime:** the compute resources running the model, such as Elasticsearch ML nodes, a provider's GPU service, or a self-hosted server.
+- **Inference endpoint:** an interface with an ID and task type for the application/Elasticsearch to send input and receive embeddings or inference results.
 
-Endpoint không phải model weights. Nó định tuyến request đến model/runtime cụ thể và mang theo cấu hình như service, model ID, task settings và thông tin xác thực provider.
+An endpoint is not the model weights. It routes requests to a specific model/runtime and carries configurations such as service, model ID, task settings, and provider credentials.
 
-### 4.2. Các cách vận hành inference
+### 4.2. Ways to Operate Inference
 
-| Cách chạy | Nơi tạo embedding | Ưu điểm | Điều cần quản lý |
+| Approach | Where embeddings are generated | Advantages | What needs to be managed |
 |---|---|---|---|
-| Ứng dụng gọi model trực tiếp | Backend hoặc worker ứng dụng | Kiểm soát toàn bộ pipeline, dễ tích hợp nhiều hệ thống | SDK, batching, retry, version và đồng bộ model |
-| Elasticsearch Inference API với model trên ML node | ML deployment của cluster | Quản lý gần index, không cần tự gọi provider từ ứng dụng | ML node, model deployment, tài nguyên và quyền |
-| Elastic Inference Service hoặc endpoint managed | Hạ tầng inference được quản lý | Giảm công việc vận hành model | License, phiên bản, quota, chi phí và network |
-| External inference endpoint | Provider bên ngoài hoặc server riêng | Linh hoạt chọn model và hạ tầng | API key, latency mạng, dữ liệu gửi ra ngoài và SLA |
+| Application calls model directly | Application backend or worker | Full pipeline control, easy integration across multiple systems | SDK, batching, retries, versioning, and model synchronization |
+| Elasticsearch Inference API with model on ML node | Cluster's ML deployment | Managed close to the index, no need to call provider from the app | ML nodes, model deployment, resources, and permissions |
+| Elastic Inference Service or managed endpoint | Managed inference infrastructure | Reduces model operations work | License, version, quota, cost, and network |
+| External inference endpoint | External provider or dedicated server | Flexibility in choosing models and infrastructure | API keys, network latency, outbound data, and SLAs |
 
-Elasticsearch Inference API cung cấp endpoint thống nhất cho nhiều task như text_embedding, sparse_embedding, embedding, rerank hoặc completion tùy phiên bản và service. Endpoint task type phải khớp với field/query đang sử dụng.
+The Elasticsearch Inference API provides a unified endpoint for multiple tasks such as text_embedding, sparse_embedding, embedding, rerank, or completion depending on version and service. The endpoint task type must match the field/query being used.
 
-### 4.3. Ingest-time inference
+### 4.3. Ingest-Time Inference
 
-Ở ingest-time, hệ thống tạo embedding khi tài liệu được đưa vào index:
+At ingest time, the system generates embeddings when documents enter the index:
 
-1. Backend gửi document hoặc pipeline nhận document.
-2. Inference endpoint tạo embedding.
-3. Elasticsearch lưu văn bản cùng vector hoặc lưu qua field semantic.
-4. Search time chỉ cần tạo embedding cho query rồi tìm vector gần nhất.
+1. Backend sends a document or a pipeline receives a document.
+2. Inference endpoint generates the embedding.
+3. Elasticsearch stores the text along with the vector, or stores via a semantic field.
+4. Search time only needs to generate an embedding for the query and find nearest vectors.
 
-Ưu điểm là document chỉ cần embed khi tạo hoặc cập nhật, phù hợp với kho dữ liệu ít thay đổi và truy vấn nhiều. Chi phí inference chuyển sang ingestion, nên bulk indexing có thể chậm hơn và cần kiểm soát batch, concurrency, retry.
+The advantage is that a document only needs to be embedded upon creation or update, fitting datasets that change infrequently and are queried heavily. Inference cost shifts to ingestion, so bulk indexing can be slower and requires controlling batching, concurrency, and retries.
 
-### 4.4. Search-time inference
+### 4.4. Search-Time Inference
 
-Ở search-time, query được chuyển thành embedding ngay khi người dùng tìm kiếm. Vector này phải tương thích với vector document đã lưu. Nếu dùng semantic_text hoặc semantic field, semantic query có thể gọi inference endpoint được khai báo trong mapping.
+At search time, the query is converted into an embedding right when the user searches. This vector must be compatible with stored document vectors. If using semantic_text or a semantic field, a semantic query can invoke the inference endpoint declared in the mapping.
 
-Search-time inference giúp ứng dụng không cần tự tạo vector query, nhưng làm tăng latency và phụ thuộc endpoint. Nếu endpoint unavailable, semantic query có thể thất bại dù vector document đã được index.
+Search-time inference relieves the application from manually generating query vectors, but increases latency and introduces endpoint dependency. If the endpoint is unavailable, semantic queries may fail even though document vectors are already indexed.
 
-### 4.5. Dùng cùng endpoint hay tách endpoint ingest/search?
+### 4.5. Same Endpoint or Separate Ingest/Search Endpoints?
 
-Mặc định, một inference endpoint có thể được dùng cho cả ingest và search. Một số mô hình hoặc triển khai cần endpoint riêng cho hai vai trò, ví dụ để cấu hình input_type hoặc tài nguyên inference khác nhau.
+By default, one inference endpoint can be used for both ingest and search. Some models or deployments require separate endpoints for the two roles, for example to configure different input_types or inference resources.
 
-Nếu tách endpoint, hai endpoint phải tạo embedding tương thích với nhau. Chỉ giống số chiều là chưa đủ; cần cùng underlying model hoặc cặp model/task được nhà cung cấp thiết kế tương thích, cùng metric, normalization, element type và quy tắc tiền xử lý.
+If separating endpoints, the two endpoints must produce compatible embeddings. Matching dimensions alone is not enough; they need the same underlying model or a model/task pair designed by the vendor to be compatible, along with the same metric, normalization, element type, and preprocessing rules.
 
-### 4.6. Quyền truy cập và dữ liệu gửi tới inference provider
+### 4.6. Access Permissions and Data Sent to Inference Providers
 
-Inference endpoint có thể chạy trong cluster hoặc gửi nội dung tới dịch vụ bên ngoài. Trước khi chọn provider, xác nhận nơi xử lý dữ liệu, data residency, retention, mã hóa, SLA và điều khoản sử dụng. Không gửi trường chứa thông tin cá nhân hoặc bí mật nếu chưa có cơ sở và biện pháp bảo vệ phù hợp.
+An inference endpoint can run inside the cluster or send content to an external service. Before choosing a provider, confirm where data is processed, data residency, retention, encryption, SLAs, and terms of use. Do not send fields containing personal or confidential information without proper authorization and safeguards.
 
-- Giữ API key trong secure settings/secret manager hoặc cơ chế credential được Elasticsearch hỗ trợ.
-- Cấp quyền tạo/quản lý endpoint và gọi inference theo nguyên tắc least privilege.
-- Không đưa API key vào mapping, document, Git hoặc log.
-- Giới hạn field được gửi tới model; loại bỏ dữ liệu không cần cho retrieval.
-- Ghi log model ID, endpoint ID, latency và lỗi; tránh log raw text nhạy cảm.
-- Áp dụng tenant/ACL filter ở search layer. Embedding không thay thế authorization.
+- Store API keys in secure settings/secret managers or Elasticsearch-supported credential mechanisms.
+- Grant permissions to create/manage endpoints and invoke inference following least privilege.
+- Do not place API keys in mappings, documents, Git, or logs.
+- Restrict which fields are sent to the model; exclude data unnecessary for retrieval.
+- Log model ID, endpoint ID, latency, and errors; avoid logging sensitive raw text.
+- Apply tenant/ACL filters at the search layer. Embeddings do not replace authorization.
 
+## 5. Vector Compatibility Contract
 
-## 5. Hợp đồng tương thích của vector
+### 5.1. Same Dimensions Are Not Enough
 
-### 5.1. Cùng số chiều chưa đủ
+Suppose model A and model B both output 768-dimensional vectors. That only proves the two outputs have the same length. It does not prove:
 
-Giả sử model A và model B đều xuất vector 768 chiều. Điều đó chỉ chứng minh hai output có cùng độ dài. Nó không chứng minh:
+- That the same coordinates carry the same meaning.
+- The same tokenization and pooling.
+- The same training data or retrieval objective.
+- The same normalization or scale.
+- The same handling of queries and documents.
+- The same modality or content chunking method.
 
-- Cùng tọa độ mang cùng ý nghĩa.
-- Cùng cách tokenization và pooling.
-- Cùng dữ liệu huấn luyện hoặc objective retrieval.
-- Cùng normalization hoặc scale.
-- Cùng cách xử lý query và document.
-- Cùng modality hoặc cách chunk nội dung.
+A query vector from model B compared against a document vector from model A may produce mathematically valid scores, yet the ranking has no semantic meaning. Elasticsearch cannot automatically infer which model generated a manually indexed numeric array.
 
-Một vector query từ model B so với vector document từ model A có thể tạo ra điểm số hợp lệ về mặt toán học nhưng thứ hạng không có ý nghĩa ngữ nghĩa. Elasticsearch không thể tự suy ra model đã tạo một mảng số được index thủ công.
+### 5.2. Components of the Compatibility Contract
 
-### 5.2. Các thành phần của compatibility contract
-
-| Thành phần | Điều cần khớp hoặc tương thích | Hậu quả nếu lệch |
+| Component | What must match or be compatible | Consequence if mismatched |
 |---|---|---|
-| Underlying model | Cùng model hoặc cặp model được nhà cung cấp xác nhận tương thích | Vector thuộc các không gian khác nhau |
-| Model revision | Cùng phiên bản weights/tokenizer hoặc phiên bản có bảo đảm tương thích | Ranking thay đổi sau khi cập nhật |
-| Dimensions | Cùng số chiều | Query có thể bị từ chối hoặc không thể gán vào field |
-| Task/input type | Cùng quy tắc ingest/search mà model yêu cầu | Query và document được mã hóa theo mục tiêu khác nhau |
-| Tokenizer và preprocessing | Quy tắc chuẩn hóa, ngôn ngữ, prefix và ký tự nhất quán | Cùng nội dung có thể tạo biểu diễn khác |
-| Pooling và normalization | Theo cùng đặc tả model | Similarity score và ranking sai lệch |
-| Similarity metric | Metric phù hợp với model và vector encoding | Thứ hạng không phản ánh mục tiêu huấn luyện |
-| Element type/quantization | Cấu hình lưu trữ được hỗ trợ và có đánh giá chất lượng | Mất độ chính xác hoặc sai kiểu dữ liệu |
-| Chunking | Chiến lược, kích thước và overlap tương thích | Vector đại diện cho những đoạn nội dung khác nhau |
-| Modality | Cùng modality hoặc không gian đa phương thức được model thiết kế chung | Không thể so sánh text/image/audio tùy tiện |
+| Underlying model | Same model or vendor-verified compatible model pair | Vectors belong to different spaces |
+| Model revision | Same weights/tokenizer version or a version guaranteed compatible | Ranking shifts after an update |
+| Dimensions | Same number of dimensions | Queries may be rejected or cannot be assigned to the field |
+| Task/input type | Same ingest/search rules required by the model | Query and document are encoded for different objectives |
+| Tokenizer and preprocessing | Consistent normalization, language, prefix, and character rules | Same content may produce different representations |
+| Pooling and normalization | Follows the same model specification | Similarity scores and ranking are skewed |
+| Similarity metric | Metric suitable for the model and vector encoding | Ranking does not reflect training objective |
+| Element type/quantization | Supported storage configuration with evaluated quality | Precision loss or wrong data type |
+| Chunking | Compatible strategy, size, and overlap | Vectors represent different spans of content |
+| Modality | Same modality or shared multimodal space designed by the model | Text/image/audio cannot be arbitrarily compared |
 
-Hãy lưu contract này trong cấu hình triển khai hoặc tài liệu model registry. Tối thiểu cần biết model ID, revision, inference endpoint ID, task type, dimensions, similarity, element type, preprocessing/chunking version và thời điểm áp dụng.
+Record this contract in deployment configurations or a model registry document. At a minimum, track model ID, revision, inference endpoint ID, task type, dimensions, similarity, element type, preprocessing/chunking version, and effective date.
 
-### 5.3. Cùng model nhưng khác input role có thể vẫn tương thích
+### 5.3. Same Model with Different Input Roles Can Still Be Compatible
 
-Một số model retrieval được thiết kế để mã hóa query và passage theo hai nhánh hoặc task adapter khác nhau. Khi đó vector query và document không nhất thiết được tạo từ cùng một request setting; chúng tương thích vì model được huấn luyện để so sánh hai vai trò này.
+Some retrieval models are designed to encode queries and passages via two different branches or task adapters. In that case, query and document vectors do not necessarily come from identical request settings; they are compatible because the model was trained to compare these two roles.
 
-Không tự đổi SEARCH thành INGEST hoặc bỏ prefix chỉ để request chạy được. Hãy làm đúng quy ước của model. Nếu model yêu cầu một endpoint riêng cho query và document, cấu hình cả hai endpoint trong cùng một contract và kiểm tra chúng thuộc cùng bộ model tương thích.
+Do not arbitrarily switch SEARCH to INGEST or drop a prefix just to make a request run. Follow the model's convention. If the model requires separate endpoints for query and document, configure both endpoints within the same contract and verify they belong to the same compatible model set.
 
-### 5.4. Không trộn model khác nhau trong một field hoặc alias
+### 5.4. Do Not Mix Different Models in One Field or Alias
 
-Giả sử index cũ dùng model A, index mới dùng model B nhưng cả hai cùng 768 dimensions. Nếu alias trỏ đến cả hai index và query được embedding bằng model B, Elasticsearch có thể so sánh query vector với document vector A và B. Kết quả có thể bị lệch dù request không báo lỗi.
+Suppose an old index uses model A and a new index uses model B, yet both have 768 dimensions. If an alias points to both indexes and queries are embedded with model B, Elasticsearch can compare query vectors against document vectors from A and B. Results can be skewed without the request throwing an error.
 
-Vấn đề còn có thể xuất hiện khi:
+This issue can also occur when:
 
-- Data stream rollover tạo backing index mới sau một lần nâng version.
-- Alias trỏ đến index được tạo ở các thời điểm khác nhau.
-- Search nhiều index hoặc cross-cluster search.
-- Inference endpoint mặc định thay đổi theo phiên bản/deployment.
-- Endpoint query-time khác endpoint ingest-time mà không có bảo đảm tương thích.
+- Data stream rollover creates a new backing index after a version upgrade.
+- An alias points to indexes created at different times.
+- Multi-index search or cross-cluster search.
+- The default inference endpoint changes across versions/deployments.
+- The query-time endpoint differs from the ingest-time endpoint without compatibility guarantees.
 
-Cách phòng tránh là khai báo inference endpoint tường minh, theo dõi model settings của từng index và tránh gộp kết quả từ các embedding space không tương thích. Không coi tên field hoặc số dimensions là bằng chứng đủ.
+The prevention is to explicitly declare inference endpoints, track model settings per index, and avoid merging results from incompatible embedding spaces. Do not treat field names or dimension counts as sufficient proof.
 
-### 5.5. Thay model phải tạo lại document embedding
+### 5.5. Changing Models Requires Regenerating Document Embeddings
 
-Khi đổi model, thông thường cần tạo lại embedding cho toàn bộ tài liệu theo model mới. Không thể biến vector A thành vector B bằng cách đổi mapping hoặc thay tên endpoint.
+When changing models, you generally need to regenerate embeddings for all documents using the new model. You cannot turn vector A into vector B by changing the mapping or renaming an endpoint.
 
-Quy trình an toàn:
+Safe procedure:
 
-1. Tạo endpoint/model revision mới và ghi nhận contract.
-2. Tạo field hoặc index đích dành cho vector mới.
-3. Re-embed toàn bộ tài liệu bằng model mới, giữ source ID và metadata.
-4. Tạo query embedding bằng endpoint mới.
-5. Đánh giá retrieval trên tập test cố định và so sánh với model cũ.
-6. Chạy shadow query hoặc dual-read để kiểm tra kết quả thực tế.
-7. Chuyển alias hoặc traffic sang index mới khi đạt tiêu chí.
-8. Giữ phương án rollback trong thời gian quan sát; chỉ dọn index cũ theo quy trình vận hành.
+1. Create the new endpoint/model revision and record the contract.
+2. Create a target field or index dedicated to the new vectors.
+3. Re-embed all documents using the new model, preserving source IDs and metadata.
+4. Generate query embeddings using the new endpoint.
+5. Evaluate retrieval on a fixed test set and compare against the old model.
+6. Run shadow queries or dual-read to inspect real-world results.
+7. Switch the alias or traffic to the new index once criteria are met.
+8. Keep a rollback path during the observation period; only clean up the old index per operational procedures.
 
-Nếu model mới chỉ thay đổi cách lượng tử hóa hoặc kiểu lưu trữ nhưng underlying embedding vẫn tương thích, có thể có lựa chọn cập nhật mapping/đọc lại dữ liệu tùy field type và phiên bản. Tuy nhiên phải kiểm tra tài liệu chính thức, thử trên index staging và benchmark; đừng suy ra tương thích chỉ từ dimensions.
+If the new model only changes quantization or storage type while the underlying embeddings remain compatible, there may be options to update mappings/re-read data depending on field type and version. However, you must check official documentation, test on a staging index, and benchmark; never infer compatibility solely from dimensions.
 
+### 5.6. Chunking and Storing Embeddings
 
-### 5.6. Chunking và lưu trữ embedding
+### 5.6.1. Why Is Chunking Needed?
 
-### 5.6.1. Vì sao cần chunking?
+Embedding models have input limits, and a single vector for an overly long document can lose local details. For example, a product manual contains specifications, maintenance instructions, warranty, and usage conditions. A single representative vector can blur the specific piece of information the query is asking about.
 
-Embedding model có giới hạn input và một vector duy nhất cho tài liệu quá dài có thể làm mất những chi tiết cục bộ. Ví dụ một tài liệu sản phẩm chứa thông số, hướng dẫn bảo trì, bảo hành và điều kiện sử dụng. Một vector đại diện duy nhất có thể làm mờ phần thông tin mà query đang hỏi.
+Chunking splits a document into smaller passages, generates embeddings for each passage, and preserves links to the parent document. At search time, the system finds matching chunks and then displays the passage or parent document.
 
-Chunking chia tài liệu thành các đoạn nhỏ hơn, tạo embedding cho từng đoạn và giữ liên kết về document gốc. Khi tìm kiếm, hệ thống tìm các chunk phù hợp rồi hiển thị đoạn hoặc document cha.
+### 5.6.2. Chunk Size and Overlap
 
-### 5.6.2. Kích thước chunk và overlap
+Chunks that are too large may contain multiple unrelated topics; chunks that are too small may lose context. Overlap helps preserve sentences or ideas bridging two chunks, but increases vector count, storage, and inference cost.
 
-Chunk quá lớn có thể chứa nhiều chủ đề không liên quan; chunk quá nhỏ có thể mất ngữ cảnh. Overlap giúp giữ câu hoặc ý nối giữa hai chunk nhưng làm tăng số vector, storage và inference cost.
-
-| Quyết định | Nếu quá thấp/nhỏ | Nếu quá cao/lớn |
+| Decision | If too low/small | If too high/large |
 |---|---|---|
-| Chunk size | Thiếu ngữ cảnh, nhiều mảnh rời | Trộn nhiều chủ đề, tăng latency |
-| Overlap | Có thể cắt mất quan hệ giữa hai đoạn | Lặp nội dung và tăng số vector |
-| Số chunk/document | Không bao phủ đủ tài liệu | Tăng chi phí index và search |
-| Giới hạn token | Cắt mất phần nội dung quan trọng | Tốn tài nguyên và thời gian inference |
+| Chunk size | Lacks context, fragmented pieces | Mixes multiple topics, increases latency |
+| Overlap | May sever relationships between two passages | Duplicates content and increases vector count |
+| Chunks/document | Insufficient coverage of the document | Increases indexing and search cost |
+| Token limit | Truncates important content | Wastes resources and inference time |
 
-Đừng chọn chunk size chỉ theo số ký tự. Tokenization khác nhau giữa model; hãy kiểm tra giới hạn token và hướng dẫn chunking của endpoint. Với semantic_text, Elasticsearch có thể tự chunk theo cấu hình endpoint hoặc chunking_settings. Với dense_vector tự quản lý, ứng dụng phải tự chia chunk và lưu metadata.
+Do not choose chunk size solely by character count. Tokenization varies across models; check the endpoint's token limits and chunking guidelines. With semantic_text, Elasticsearch can automatically chunk according to endpoint configuration or chunking_settings. With self-managed dense_vector, the application must split chunks itself and store metadata.
 
-### 5.6.3. Metadata cần giữ cùng chunk
+### 5.6.3. Metadata to Keep with Chunks
 
-Mỗi chunk nên truy ngược được về tài liệu nguồn. Thường cần giữ:
+Each chunk should be traceable back to the source document. Commonly needed fields:
 
-- ID document cha và ID chunk.
-- Thứ tự chunk hoặc offset bắt đầu/kết thúc.
-- Tenant, quyền truy cập, nguồn và thời điểm cập nhật.
-- Phiên bản nội dung/preprocessing/chunking.
-- Inference model contract đã dùng để tạo embedding.
+- Parent document ID and chunk ID.
+- Chunk order or start/end offsets.
+- Tenant, access permissions, source, and update timestamp.
+- Content/preprocessing/chunking version.
+- Inference model contract used to generate the embedding.
 
-Khi document cha thay đổi, cần xác định chunk nào được tạo lại và xóa chunk cũ. Nếu chỉ index chunk mới mà không dọn chunk đã lỗi thời, kết quả search có thể chứa nội dung cũ.
+When the parent document changes, determine which chunks are regenerated and delete old chunks. If you only index new chunks without cleaning up stale ones, search results may contain outdated content.
 
-### 5.6.4. Chunking là một phần của model contract
+### 5.6.4. Chunking Is Part of the Model Contract
 
-Hai pipeline dùng cùng model nhưng chia nội dung khác nhau có thể tạo tập vector khác nhau. Một bên embed toàn bộ tài liệu; bên kia embed các đoạn 200 token với overlap 30 token. Kết quả search không còn tương đương.
+Two pipelines using the same model yet splitting content differently can produce different vector sets. One embeds the entire document; the other embeds 200-token passages with a 30-token overlap. Search results are no longer equivalent.
 
-Vì vậy hãy version hóa chunking strategy cùng model, tokenizer và preprocessing. Khi thay đổi chunking, nên đánh giá lại retrieval và có kế hoạch re-index tương tự khi đổi model.
+Therefore, version the chunking strategy alongside the model, tokenizer, and preprocessing. When changing chunking, re-evaluate retrieval and plan a re-index similar to changing models.
 
-### 5.7. Quản lý phiên bản và di trú model
+### 5.7. Model Versioning and Migration
 
-### 5.7.1. Vì sao model version là một phần của dữ liệu?
+### 5.7.1. Why Is Model Version Part of the Data?
 
-Vector là dữ liệu dẫn xuất từ source document. Khi model hoặc preprocessing thay đổi, vector cũ không tự cập nhật. Index có thể tiếp tục tìm kiếm bình thường nhưng ranking bị thay đổi khi query vector được tạo bằng model mới.
+Vectors are derived data from source documents. When the model or preprocessing changes, old vectors do not update automatically. The index can continue searching normally, yet ranking changes when query vectors are generated by a new model.
 
-Các thay đổi cần xem là migration:
+Changes that must be treated as migrations:
 
-- Đổi model ID hoặc revision.
-- Đổi tokenizer, pooling hoặc task adapter.
-- Đổi input_type/prefix cho query hoặc document.
-- Đổi normalization hoặc similarity metric.
-- Đổi dimensions hoặc element type.
-- Đổi chunking/preprocessing.
-- Đổi endpoint mặc định sau khi nâng Elastic Stack.
+- Changing model ID or revision.
+- Changing tokenizer, pooling, or task adapter.
+- Changing input_type/prefix for query or document.
+- Changing normalization or similarity metric.
+- Changing dimensions or element type.
+- Changing chunking/preprocessing.
+- Default endpoint changing after an Elastic Stack upgrade.
 
-Đặc biệt, endpoint mặc định của semantic_text có thể thay đổi theo phiên bản hoặc deployment. Khai báo inference_id tường minh giúp tránh việc index mới âm thầm dùng model khác index cũ.
+Specifically, the default endpoint of semantic_text can change by version or deployment. Declaring inference_id explicitly prevents a new index from silently using a different model than an old index.
 
-### 5.7.2. Blue-green re-embedding
+### 5.7.2. Blue-Green Re-Embedding
 
-Một chiến lược an toàn là tạo index mới cho model mới:
+A safe strategy is creating a new index for the new model:
 
 ~~~text
 products-v1  -- model A --> alias products-search
@@ -372,90 +370,90 @@ products-v2  -- model B --> validation
 alias products-search --> products-v2
 ~~~
 
-Các bước:
+Steps:
 
-1. Ghi nhận model contract hiện tại và snapshot dữ liệu nguồn.
-2. Tạo inference endpoint mới với model revision đã chọn.
-3. Tạo index mới với mapping và field semantic tương ứng.
-4. Re-index/re-embed toàn bộ source documents sang index mới.
-5. So sánh document count, số vector, missing rate và lỗi inference.
-6. Chạy tập query chuẩn trên cả hai index, đánh giá relevance và latency.
-7. Chuyển alias khi đạt tiêu chí; theo dõi lỗi và ranking sau chuyển đổi.
-8. Giữ index cũ để rollback trong khoảng thời gian đã định.
+1. Record the current model contract and snapshot source data.
+2. Create a new inference endpoint with the selected model revision.
+3. Create a new index with the corresponding mapping and semantic fields.
+4. Re-index/re-embed all source documents into the new index.
+5. Compare document count, vector count, missing rate, and inference errors.
+6. Run a standard query set on both indexes, evaluating relevance and latency.
+7. Switch the alias once criteria are met; monitor errors and ranking after cutover.
+8. Keep the old index for rollback for a defined period.
 
-Nếu dùng semantic_text, tạo index mới với inference_id tường minh để model mới được cố định. Nếu dùng dense_vector, đảm bảo ứng dụng tạo cả document và query vector bằng cùng contract.
+If using semantic_text, create the new index with an explicit inference_id so the new model is pinned. If using dense_vector, ensure the application generates both document and query vectors using the same contract.
 
-### 5.7.3. Không thay inference_id khi chưa kiểm tra compatibility
+### 5.7.3. Do Not Change inference_id Without Checking Compatibility
 
-Một số field semantic cho phép thay inference endpoint trong mapping khi field chưa có dữ liệu hoặc endpoint mới tạo output tương thích. Điều kiện tương thích thường gồm cùng underlying model, dimensions, similarity và element type. Với semantic_text, quy tắc update có thể phụ thuộc Stack version và field state.
+Some semantic fields allow changing the inference endpoint in the mapping when the field has no data yet or the new endpoint produces compatible outputs. Compatibility conditions typically include the same underlying model, dimensions, similarity, and element type. With semantic_text, update rules may depend on Stack version and field state.
 
-Nếu endpoint mới không tương thích, tạo index/field mới và re-embed. Không cố ghi vector mới vào field cũ chỉ vì mapping vẫn chấp nhận số chiều.
+If the new endpoint is incompatible, create a new index/field and re-embed. Do not force new vectors into an old field just because the mapping still accepts the dimensions.
 
-### 5.7.4. Nhiều index trong một alias
+### 5.7.4. Multiple Indexes Under One Alias
 
-Khi alias trỏ đến nhiều index, mọi index được query cùng lúc cần dùng embedding space tương thích cho semantic field đang search. Nếu index cũ và mới dùng model khác nhau:
+When an alias points to multiple indexes, all simultaneously queried indexes must use compatible embedding spaces for the semantic field being searched. If old and new indexes use different models:
 
-- Query có thể được inference nhiều lần theo từng endpoint.
-- Latency và chi phí inference tăng.
-- Ranking có thể không nhất quán giữa index.
-- Ngưỡng score hoặc alert dựa trên raw _score có thể không còn phù hợp.
+- The query may undergo inference multiple times per endpoint.
+- Latency and inference cost increase.
+- Ranking may become inconsistent across indexes.
+- Score thresholds or alerts based on raw _score may no longer be valid.
 
-Nếu cần giữ hai model song song để so sánh, hãy query riêng từng index/field, đánh giá độc lập hoặc dùng một lớp kết hợp kết quả có calibration rõ ràng. Không trộn raw score từ hai model rồi giả định chúng cùng thang đo.
+If you need to keep two models side by side for comparison, query each index/field separately, evaluate independently, or use a result combination layer with clear calibration. Do not mix raw scores from two models assuming they share the same scale.
 
-### 5.8. Đánh giá chất lượng embedding và semantic retrieval
+### 5.8. Evaluating Embedding and Semantic Retrieval Quality
 
-### 5.8.1. Tạo bộ query có ground truth
+### 5.8.1. Building a Query Set with Ground Truth
 
-Chọn một tập query đại diện cho người dùng thực tế. Với mỗi query, ghi lại document hoặc chunk được đánh giá là liên quan, có thể chia mức độ liên quan:
+Select a set of queries representative of real users. For each query, record the documents or chunks judged relevant, optionally using graded relevance levels:
 
-- 0: không liên quan.
-- 1: có liên quan một phần.
-- 2: phù hợp.
-- 3: rất phù hợp, trả lời đúng ý định.
+- 0: not relevant.
+- 1: partially relevant.
+- 2: relevant.
+- 3: highly relevant, directly answers intent.
 
-Bộ test nên bao gồm tiếng Việt có dấu/không dấu, từ đồng nghĩa, cách diễn đạt dài/ngắn, typo, tên riêng, SKU, query có phủ định và query đa ngôn ngữ nếu sản phẩm hỗ trợ.
+The test set should include Vietnamese with and without diacritics, synonyms, long/short phrasing, typos, proper names, SKUs, queries with negation, and multilingual queries if the product supports them.
 
-Không đánh giá model chỉ bằng vài ví dụ “trông có vẻ đúng”. Hãy giữ tập test cố định để so sánh model, chunking và preprocessing.
+Do not evaluate a model using only a few examples that “look right”. Keep a fixed test set to compare models, chunking, and preprocessing.
 
-### 5.8.2. Metric retrieval
+### 5.8.2. Retrieval Metrics
 
-| Metric | Câu hỏi | Diễn giải |
+| Metric | Question | Interpretation |
 |---|---|---|
-| Recall@k | Trong top k có bao nhiêu tài liệu liên quan? | Đo khả năng không bỏ sót |
-| Precision@k | Trong top k có bao nhiêu tài liệu liên quan? | Đo độ sạch của kết quả đầu |
-| MRR | Kết quả liên quan đầu tiên đứng ở vị trí nào? | Ưu tiên tìm thấy kết quả tốt sớm |
-| nDCG@k | Các kết quả liên quan được xếp đúng thứ tự mức độ không? | Đánh giá ranking có graded relevance |
-| Latency p50/p95 | Người dùng chờ bao lâu? | Đánh giá trải nghiệm và tail latency |
+| Recall@k | How many relevant documents are in the top k? | Measures ability not to miss results |
+| Precision@k | How many of the top k results are relevant? | Measures cleanliness of top results |
+| MRR | At what position does the first relevant result appear? | Prioritizes finding a good result early |
+| nDCG@k | Are relevant results ordered by relevance grade? | Evaluates ranking with graded relevance |
+| Latency p50/p95 | How long does the user wait? | Evaluates user experience and tail latency |
 
-Recall@k và precision@k dùng nhãn liên quan phù hợp. MRR quan tâm thứ hạng của kết quả liên quan đầu tiên. nDCG hữu ích khi relevance có nhiều mức thay vì chỉ relevant/not relevant.
+Recall@k and precision@k use appropriate relevance labels. MRR focuses on the rank of the first relevant result. nDCG is useful when relevance has multiple levels rather than just relevant/not relevant.
 
-### 5.8.3. So sánh model công bằng
+### 5.8.3. Fair Model Comparison
 
-Khi benchmark model A và B:
+When benchmarking models A and B:
 
-- Dùng cùng source snapshot và cùng tập query.
-- Áp dụng cùng ACL/filter và quy tắc loại document.
-- Dùng chunking tương đương hoặc ghi rõ khác biệt.
-- Đảm bảo query vector được tạo bởi model tương ứng với document vector.
-- Đo cả quality, indexing throughput, inference latency, search latency, storage và memory.
-- Chạy đủ query để giảm ảnh hưởng của một vài trường hợp ngẫu nhiên.
+- Use the same source snapshot and the same query set.
+- Apply the same ACL/filters and document exclusion rules.
+- Use equivalent chunking or explicitly note differences.
+- Ensure query vectors are generated by the model corresponding to the document vectors.
+- Measure quality, indexing throughput, inference latency, search latency, storage, and memory.
+- Run enough queries to reduce the impact of a few random cases.
 
-Nếu đổi đồng thời model, chunk size, similarity và query template, bạn sẽ khó biết yếu tố nào tạo ra thay đổi.
+If you change the model, chunk size, similarity, and query template simultaneously, it will be hard to tell which factor caused the change.
 
-### 5.8.4. Semantic và lexical search có thể bổ trợ nhau
+### 5.8.4. Semantic and Lexical Search Can Complement Each Other
 
-Semantic search mạnh về ý nghĩa và diễn đạt; lexical search hữu ích với exact phrase, mã SKU, tên riêng, số model và từ hiếm. Một hệ thống thực tế thường kết hợp hai nhánh:
+Semantic search excels at meaning and phrasing; lexical search is useful for exact phrases, SKUs, proper names, model numbers, and rare words. A practical system often combines both branches:
 
-1. Chạy lexical retrieval để lấy kết quả khớp term.
-2. Chạy semantic retrieval để lấy kết quả gần về ngữ nghĩa.
-3. Hợp nhất candidate bằng chiến lược phù hợp, ví dụ reciprocal rank fusion hoặc một ranking model đã hiệu chỉnh.
-4. Đánh giá top results bằng Recall@k, nDCG và đánh giá người dùng.
+1. Run lexical retrieval to capture term matches.
+2. Run semantic retrieval to capture semantically close results.
+3. Merge candidates with an appropriate strategy, such as reciprocal rank fusion or a calibrated ranking model.
+4. Evaluate top results using Recall@k, nDCG, and user evaluation.
 
-Không cộng trực tiếp BM25 score với cosine similarity nếu chưa chuẩn hóa/calibrate. Hai score có thang đo và semantics khác nhau.
+Do not directly add BM25 scores and cosine similarities without normalization/calibration. The two scores have different scales and semantics.
 
-### 5.9. Lưu metadata của model
+### 5.9. Storing Model Metadata
 
-Metadata giúp truy vết vì sao hai index có thể xếp hạng khác nhau. Có thể lưu trong index settings, mapping _meta, catalog triển khai hoặc model registry:
+Metadata helps trace why two indexes might rank differently. It can be stored in index settings, mapping _meta, deployment catalogs, or a model registry:
 
 ~~~json
 {
@@ -475,13 +473,13 @@ Metadata giúp truy vết vì sao hai index có thể xếp hạng khác nhau. C
 }
 ~~~
 
-Các giá trị trong ví dụ là metadata minh họa. Model revision và preprocessing version cần lấy từ deployment thực tế. Không lưu API key hoặc secret trong mapping metadata.
+The values in the example are illustrative metadata. Model revision and preprocessing version should come from the actual deployment. Do not store API keys or secrets in mapping metadata.
 
-## 6. Các field và API liên quan trong Elasticsearch
+## 6. Related Fields and APIs in Elasticsearch
 
-### 6.1. dense_vector: tự quản lý embedding
+### 6.1. dense_vector: Self-Managed Embeddings
 
-Field dense_vector lưu mảng số và có thể được lập chỉ mục cho kNN search:
+The dense_vector field stores a numeric array and can be indexed for kNN search:
 
 ~~~http
 PUT /products_dense_demo
@@ -502,7 +500,7 @@ PUT /products_dense_demo
 }
 ~~~
 
-Ví dụ này dùng 3 chiều để minh họa mapping; embedding thật phải có đúng dimensions của model. Khi index:
+This example uses 3 dimensions to illustrate mapping; real embeddings must have the exact dimensions of the model. When indexing:
 
 ~~~http
 POST /products_dense_demo/_doc/1
@@ -512,11 +510,11 @@ POST /products_dense_demo/_doc/1
 }
 ~~~
 
-Ứng dụng hoặc inference pipeline phải tạo vector trước khi ghi document. Khi query, ứng dụng cũng phải tạo query vector từ model tương thích rồi gửi vào kNN request.
+The application or an inference pipeline must generate the vector before writing the document. At query time, the application must also generate the query vector from a compatible model and pass it in the kNN request.
 
-### 6.2. semantic_text: Elasticsearch quản lý text embedding
+### 6.2. semantic_text: Elasticsearch-Managed Text Embeddings
 
-Với text semantic search, semantic_text có thể tự tạo embedding khi index và khi query. Field này tự cấu hình loại vector, dimensions, similarity và chunking dựa trên inference endpoint:
+For text semantic search, semantic_text can automatically generate embeddings at index and query time. This field automatically configures vector type, dimensions, similarity, and chunking based on the inference endpoint:
 
 ~~~http
 PUT /products_semantic_demo
@@ -536,13 +534,13 @@ PUT /products_semantic_demo
 }
 ~~~
 
-Khai báo inference_id tường minh giúp các index dùng cùng model endpoint theo chủ đích. search_inference_id cho phép chỉ định endpoint query-time riêng; endpoint đó phải tạo vector tương thích với vector đã index. Nếu không cần tách vai trò, có thể dùng cùng endpoint cho cả hai.
+Declaring inference_id explicitly ensures indexes use the intended model endpoint. search_inference_id allows specifying a separate query-time endpoint; that endpoint must produce vectors compatible with indexed vectors. If there is no need to separate roles, the same endpoint can be used for both.
 
-semantic_text chấp nhận text và có thể tự chunk nội dung dài. Nó giúp giảm phần code phải tự quản lý vector, nhưng vẫn cần endpoint hợp lệ, license phù hợp và contract model rõ ràng.
+semantic_text accepts text and can automatically chunk long content. It reduces the code needed to manage vectors manually, though it still requires a valid endpoint, appropriate license, and a clear model contract.
 
-### 6.3. semantic: field suy luận cho nội dung đa phương thức
+### 6.3. semantic: Inference Field for Multimodal Content
 
-Field semantic dành cho inference task embedding và có thể nhận những modality mà endpoint hỗ trợ. Khác với semantic_text, semantic yêu cầu inference_id rõ ràng và lưu dense vector:
+The semantic field is intended for the embedding inference task and can accept modalities supported by the endpoint. Unlike semantic_text, semantic requires an explicit inference_id and stores dense vectors:
 
 ~~~http
 PUT /catalog_multimodal_demo
@@ -558,11 +556,11 @@ PUT /catalog_multimodal_demo
 }
 ~~~
 
-Chỉ dùng input modality mà endpoint/model hỗ trợ. Không gửi image, audio hoặc PDF đến endpoint text-only rồi kỳ vọng Elasticsearch tự chuyển đổi. Cấu hình multimodal và hỗ trợ từng modality phụ thuộc Elastic Stack version, task type và provider.
+Only pass input modalities supported by the endpoint/model. Do not send images, audio, or PDFs to a text-only endpoint expecting Elasticsearch to convert them automatically. Multimodal configuration and support per modality depend on Elastic Stack version, task type, and provider.
 
-### 6.4. Inference API: kiểm tra embedding trước khi index
+### 6.4. Inference API: Testing Embeddings Before Indexing
 
-Text embedding inference endpoint có thể nhận một input hoặc mảng input. Ví dụ:
+A text embedding inference endpoint can accept a single input or an array of inputs. Example:
 
 ~~~http
 POST /_inference/text_embedding/products-text-v1
@@ -575,11 +573,11 @@ POST /_inference/text_embedding/products-text-v1
 }
 ~~~
 
-Response có thể chứa mảng text_embedding, mỗi phần tử có trường embedding. Hãy kiểm tra số chiều thực tế, kiểu phần tử và metadata model settings trước khi ánh xạ vào dense_vector. Cấu trúc response cụ thể phụ thuộc task type và service.
+The response may contain a text_embedding array where each item has an embedding field. Check the actual dimension count, element type, and model settings metadata before mapping to dense_vector. Exact response structure depends on task type and service.
 
-### 6.5. semantic query và kNN query
+### 6.5. semantic Query and kNN Query
 
-Với semantic_text hoặc semantic field, semantic query nhận văn bản và gọi inference theo mapping:
+With a semantic_text or semantic field, the semantic query accepts text and invokes inference per the mapping:
 
 ~~~http
 GET /products_semantic_demo/_search
@@ -594,7 +592,7 @@ GET /products_semantic_demo/_search
 }
 ~~~
 
-Với dense_vector tự quản lý, kNN query cần query vector đã được tạo bằng model tương thích:
+With self-managed dense_vector, a kNN query requires a query vector generated by a compatible model:
 
 ~~~http
 GET /products_dense_demo/_search
@@ -609,26 +607,25 @@ GET /products_dense_demo/_search
 }
 ~~~
 
-Vector ba chiều ở ví dụ chỉ minh họa cấu trúc, không phải embedding thật của câu tiếng Việt phía trên. Trong ứng dụng thực tế, lấy vector từ inference endpoint tương thích, không tự điền các số ngẫu nhiên.
+The three-dimensional vector in the example only illustrates structure, not a real embedding of the Vietnamese sentence above. In real applications, fetch the vector from a compatible inference endpoint rather than filling in random numbers.
 
-### 6.6. Chọn cách triển khai
+### 6.6. Choosing an Implementation Approach
 
-| Nhu cầu | Cách phù hợp để bắt đầu |
+| Need | Good starting approach |
 |---|---|
-| Muốn kiểm soát hoàn toàn vector và pipeline | dense_vector + inference ở ứng dụng/pipeline |
-| Tìm kiếm semantic trên văn bản, muốn Elasticsearch tự chunk và embed | semantic_text |
-| Dùng input text/image/audio/video/PDF với model đa phương thức | semantic field và endpoint embedding hỗ trợ modality |
-| Dùng learned sparse retrieval | semantic_text với sparse embedding endpoint hoặc cách tích hợp sparse_vector tương ứng |
-| Đang có vector do hệ thống khác tạo | dense_vector; ghi nhận đầy đủ model contract và tạo query vector từ cùng không gian |
+| Full control over vectors and pipeline | dense_vector + inference in app/pipeline |
+| Semantic search on text, letting Elasticsearch handle chunking and embedding | semantic_text |
+| Using text/image/audio/video/PDF inputs with multimodal models | semantic field and an embedding endpoint supporting the modality |
+| Using learned sparse retrieval | semantic_text with a sparse embedding endpoint or corresponding sparse_vector integration |
+| Already have vectors generated by another system | dense_vector; record full model contract and generate query vectors from the same space |
 
-Không có một field duy nhất phù hợp cho mọi hệ thống. Chọn theo loại model, mức độ tự động hóa mong muốn, khả năng của phiên bản Elasticsearch và quyền vận hành inference.
+There is no single field suited for every system. Choose based on model type, desired automation level, Elasticsearch version capabilities, and inference operational permissions.
 
+## 7. REST API Lab: Creating an Endpoint, Indexing semantic_text, and Searching
 
-## 7. Lab REST API: tạo endpoint, index semantic_text và tìm kiếm
+The lab uses an Elastic Inference Service (EIS) text embedding endpoint and a semantic_text field. The specific model in the example is Jina Embeddings v5 Text Small; Elastic documentation currently lists this model as Preview for Elastic Stack 9.4+ and Serverless. If your deployment does not support it, use a supported text embedding model/provider endpoint and substitute the inference ID consistently across steps. Do not assume all versions share the same default endpoint.
 
-Lab dùng một endpoint text embedding của Elastic Inference Service (EIS) và field semantic_text. Model cụ thể trong ví dụ là Jina Embeddings v5 Text Small; tài liệu Elastic hiện ghi model này ở trạng thái Preview cho Elastic Stack 9.4+ và Serverless. Nếu deployment của bạn không hỗ trợ, hãy dùng model/provider endpoint text embedding đang được hỗ trợ và thay inference ID nhất quán trong các bước. Không giả định mọi phiên bản có cùng default endpoint.
-
-### 7.1. Bước 1 — Tạo inference endpoint (nếu deployment hỗ trợ)
+### 7.1. Step 1 — Create an Inference Endpoint (if supported by deployment)
 
 ~~~http
 PUT /_inference/text_embedding/eis-jina-embeddings-v5-text-small
@@ -640,11 +637,11 @@ PUT /_inference/text_embedding/eis-jina-embeddings-v5-text-small
 }
 ~~~
 
-Endpoint có task type text_embedding. Tên inference ID là do người triển khai chọn. Với external provider, service settings sẽ khác và cần cấu hình thông tin xác thực theo tài liệu provider. Không đưa API key trực tiếp vào file bài học, source control hoặc mapping.
+The endpoint has task type text_embedding. The inference ID name is chosen by the deployer. For external providers, service settings will differ and require configuring authentication per provider documentation. Do not put API keys directly into lesson files, source control, or mappings.
 
-Nếu endpoint đã được quản trị viên tạo sẵn, dùng inference ID được cấp và bỏ qua bước tạo mới. Model/endpoint có thể yêu cầu subscription hoặc license phù hợp.
+If the endpoint has already been created by an administrator, use the provided inference ID and skip the creation step. The model/endpoint may require an appropriate subscription or license.
 
-### 7.2. Bước 2 — Gọi inference để xác nhận endpoint
+### 7.2. Step 2 — Invoke Inference to Verify the Endpoint
 
 ~~~http
 POST /_inference/text_embedding/eis-jina-embeddings-v5-text-small
@@ -657,17 +654,17 @@ POST /_inference/text_embedding/eis-jina-embeddings-v5-text-small
 }
 ~~~
 
-Response thành công có trường text_embedding chứa một embedding cho mỗi input. Kiểm tra:
+A successful response has a text_embedding field containing one embedding per input. Verify:
 
-- Request trả về thành công và số kết quả bằng số input.
-- Mỗi embedding có cùng số chiều.
-- Kiểm tra cấu hình endpoint để xác nhận đúng model/service; response inference phải trả đủ embedding.
-- Input type được service chấp nhận.
-- Không ghi log hoặc chia sẻ vector nếu nội dung nguồn chứa dữ liệu nhạy cảm.
+- The request succeeds and the result count matches the input count.
+- Each embedding has the same number of dimensions.
+- Check endpoint configuration to confirm the right model/service; the inference response must return all embeddings.
+- The input type is accepted by the service.
+- Do not log or share vectors if the source content contains sensitive data.
 
-Model Jina v5 Text Small trong ví dụ tạo vector 1024 chiều. Model khác có thể trả dimension khác; hãy lấy giá trị từ metadata/response thực tế, không hard-code dimensions dựa trên ví dụ này.
+The Jina v5 Text Small model in the example generates 1024-dimensional vectors. Other models may return different dimensions; obtain the value from actual metadata/responses rather than hard-coding dimensions based on this example.
 
-### 7.3. Bước 3 — Tạo index với semantic_text
+### 7.3. Step 3 — Create an Index with semantic_text
 
 ~~~http
 PUT /products_semantic_lab
@@ -693,9 +690,9 @@ PUT /products_semantic_lab
 }
 ~~~
 
-Mapping khai báo endpoint rõ ràng cho cả ingest và search. Nếu môi trường của bạn chưa hỗ trợ semantic_text hoặc endpoint tương ứng, dùng dense_vector và tự tạo vector ở ứng dụng theo contract đã mô tả.
+The mapping explicitly declares endpoints for both ingest and search. If your environment does not yet support semantic_text or the corresponding endpoint, use dense_vector and generate vectors in the application according to the contract described.
 
-### 7.4. Bước 4 — Index document nguồn
+### 7.4. Step 4 — Index Source Documents
 
 ~~~http
 POST /products_semantic_lab/_bulk?refresh=wait_for
@@ -711,19 +708,19 @@ POST /products_semantic_lab/_bulk?refresh=wait_for
 { "product_id": "P-205", "title": "Máy pha cà phê viên nén", "category": "coffee-machine", "content": "Máy pha đồ uống bằng viên nén, thao tác nhanh, thiết kế nhỏ gọn cho gia đình." }
 ~~~
 
-Với semantic_text, Elasticsearch gọi inference endpoint để tạo embedding khi index và lưu representation cần thiết. Bulk indexing có thể chậm hơn vì có thêm bước inference. Trong môi trường production, kiểm soát batch size, concurrency, retry và lỗi từng item trong Bulk response.
+With semantic_text, Elasticsearch invokes the inference endpoint to generate embeddings during indexing and stores the necessary representation. Bulk indexing may be slower due to the added inference step. In production, control batch size, concurrency, retries, and per-item errors in the Bulk response.
 
-### 7.5. Bước 5 — Kiểm tra mapping và model settings
+### 7.5. Step 5 — Check Mapping and Model Settings
 
 ~~~http
 GET /products_semantic_lab/_mapping
 ~~~
 
-Kiểm tra field content là semantic_text và inference_id trỏ đến endpoint mong muốn. Nếu response có model_settings, đối chiếu service, task type, dimensions, similarity và element type. Nếu field được tạo bởi default endpoint, xác minh endpoint thực tế thay vì giả định theo tên field.
+Verify that the content field is semantic_text and inference_id points to the intended endpoint. If the response includes model_settings, cross-check service, task type, dimensions, similarity, and element type. If the field was created with a default endpoint, verify the actual endpoint instead of assuming from the field name.
 
-Có thể kiểm tra endpoint đang tồn tại bằng API inference tương ứng hoặc giao diện Inference endpoints của Kibana. Không xóa endpoint đang được index tham chiếu.
+You can check existing endpoints via the corresponding inference API or Kibana's Inference endpoints UI. Do not delete an endpoint currently referenced by an index.
 
-### 7.6. Bước 6 — Chạy semantic query
+### 7.6. Step 6 — Run a Semantic Query
 
 ~~~http
 GET /products_semantic_lab/_search
@@ -744,15 +741,15 @@ GET /products_semantic_lab/_search
 }
 ~~~
 
-Quan sát các trường:
+Observe the fields:
 
-- hits.hits: document được xếp hạng.
-- _score: điểm relevance do semantic retrieval tạo ra.
-- _source: nội dung nguồn được trả về.
+- hits.hits: ranked documents.
+- _score: relevance score produced by semantic retrieval.
+- _source: returned source content.
 
-Không kỳ vọng một thứ tự cố định giữa các model hoặc version. Kiểm tra xem P-201, P-202 hoặc P-205 có được truy hồi theo ý định phù hợp không, sau đó thử các query khác nhau và ghi kết quả vào bộ test.
+Do not expect a fixed order across models or versions. Check whether P-201, P-202, or P-205 are retrieved according to the appropriate intent, then test different queries and record results in your test suite.
 
-### 7.7. Bước 7 — So sánh với lexical query
+### 7.7. Step 7 — Compare with a Lexical Query
 
 ~~~http
 GET /products_semantic_lab/_search
@@ -766,11 +763,11 @@ GET /products_semantic_lab/_search
 }
 ~~~
 
-So sánh kết quả lexical và semantic. Lexical có thể ưu tiên document chứa đúng từ trong title; semantic có thể tìm nội dung gần ý định dù cách diễn đạt khác. Một truy vấn thực tế có thể kết hợp hai nhánh và hợp nhất ranking sau khi đánh giá.
+Compare lexical and semantic results. Lexical may prioritize documents containing exact words in the title; semantic can find content close to the intent despite different wording. A real-world query can combine both branches and merge rankings after evaluation.
 
-### 7.8. Bước 8 — Kiểm tra tính nhất quán giữa ingest và search
+### 7.8. Step 8 — Check Consistency Between Ingest and Search
 
-Tạo một input có cùng ý nghĩa rồi gọi inference endpoint với input_type SEARCH:
+Create an input with the same meaning and invoke the inference endpoint with input_type SEARCH:
 
 ~~~http
 POST /_inference/text_embedding/eis-jina-embeddings-v5-text-small
@@ -780,11 +777,11 @@ POST /_inference/text_embedding/eis-jina-embeddings-v5-text-small
 }
 ~~~
 
-So sánh endpoint ID, model settings, dimensions và task input với endpoint/setting dùng ở ingest. Với model bất đối xứng, SEARCH và INGEST có thể dùng adapter khác nhau nhưng phải là cặp được model hỗ trợ. Với semantic_text, semantic query tự xử lý việc gọi inference theo mapping; bước gọi API trực tiếp giúp hiểu và chẩn đoán pipeline.
+Compare the endpoint ID, model settings, dimensions, and task input against the endpoint/settings used at ingest. With asymmetric models, SEARCH and INGEST may use different adapters yet must be a pair supported by the model. With semantic_text, the semantic query automatically handles calling inference per the mapping; calling the API directly helps understand and diagnose the pipeline.
 
-### 7.9. Bước 9 — Thử mapping dense_vector tự quản lý
+### 7.9. Step 9 — Try a Self-Managed dense_vector Mapping
 
-Nếu muốn ứng dụng tự gọi inference và ghi vector, tạo một index thử nghiệm với dimension đúng theo model:
+If you want the application to invoke inference itself and write vectors, create a test index with dimensions matching the model:
 
 ~~~http
 PUT /products_dense_lab
@@ -808,122 +805,121 @@ PUT /products_dense_lab
 }
 ~~~
 
-1024 chỉ đúng với model Jina v5 Text Small đang dùng trong ví dụ. Nếu inference endpoint trả số chiều khác, thay dims bằng giá trị thực tế trước khi tạo index. Khi ghi document, ứng dụng phải truyền mảng embedding đầy đủ từ response inference; không dùng vector ba chiều minh họa ở phần trước.
+1024 is only accurate for the Jina v5 Text Small model used in the example. If the inference endpoint returns a different dimension count, replace dims with the actual value before creating the index. When writing documents, the application must pass the full embedding array from the inference response; do not use the three-dimensional illustrative vectors from earlier sections.
 
-### 7.10. Bước 10 — Ghi nhận kết quả lab
+### 7.10. Step 10 — Record Lab Results
 
-Sau khi chạy lab, ghi lại:
+After running the lab, record:
 
-- Stack version và loại deployment.
-- Inference ID, model ID, revision và task type.
-- Dimensions, similarity, element type và chunking.
-- Số document index thành công và số lỗi inference.
-- Query test, thứ hạng top results và thời gian phản hồi.
-- Các trường hợp query tiếng Việt có dấu, không dấu và mã sản phẩm.
+- Stack version and deployment type.
+- Inference ID, model ID, revision, and task type.
+- Dimensions, similarity, element type, and chunking.
+- Count of successfully indexed documents and inference errors.
+- Test queries, top result rankings, and response times.
+- Cases with accented Vietnamese, unaccented Vietnamese, and product codes.
 
-Nếu endpoint không khả dụng hoặc model không nằm trong license/deployment, lab dừng ở bước chuẩn bị endpoint; dùng endpoint đã được cấp để tiếp tục, không tự thay model mà không cập nhật contract.
+If the endpoint is unavailable or the model is not included in your license/deployment, the lab stops at endpoint preparation; use an already provisioned endpoint to continue, and do not switch models without updating the contract.
 
+## 8. Common Errors and Troubleshooting
 
-## 8. Lỗi thường gặp và cách chẩn đoán
+### 8.1. Dimension Mismatch Error
 
-### 8.1. Lỗi dimension mismatch
+**Symptom:** index or kNN query request is rejected because vector dimensions do not match field mapping.
 
-**Biểu hiện:** request index hoặc kNN query bị từ chối vì số chiều vector không khớp field mapping.
+**Possible causes:**
 
-**Nguyên nhân có thể:**
+- New model returns different dimensions than the old model.
+- Query vector was generated from a different endpoint than the one generating document vectors.
+- Application truncated or appended elements to the vector.
+- Mapping dims were hard-coded from an example instead of taken from model settings.
 
-- Model mới trả dimension khác model cũ.
-- Query vector được tạo từ endpoint khác với endpoint tạo document vector.
-- Ứng dụng cắt bớt hoặc thêm phần tử vào vector.
-- Mapping dims được hard-code theo ví dụ thay vì lấy từ model settings.
+**Resolution:** read mapping and inference metadata; check document and query vector lengths. If dimensions have changed, create a new field/index and re-embed instead of forcing writes into the old field.
 
-**Cách xử lý:** đọc mapping và inference metadata; kiểm tra độ dài vector document và query. Nếu dimensions đã thay đổi, tạo field/index mới và re-embed thay vì cố ghi vào field cũ.
+### 8.2. Search Returns Results, but Ranking Is Unreasonable
 
-### 8.2. Search trả kết quả nhưng ranking không hợp lý
+**Possible causes:**
 
-**Nguyên nhân có thể:**
+- Query vectors and document vectors belong to different models or revisions.
+- Wrong input_type, prefix, or task adapter used.
+- Model is unsuitable for the language or domain.
+- Chunking breaks apart meaning or merges multiple topics.
+- Similarity metric does not match model requirements.
+- Query needs exact codes/SKUs while only semantic retrieval is used.
 
-- Query vector và document vector thuộc hai model hoặc revision khác nhau.
-- Dùng sai input_type, prefix hoặc task adapter.
-- Model không phù hợp ngôn ngữ hoặc domain.
-- Chunking làm tách rời ý nghĩa hoặc gộp nhiều chủ đề.
-- Similarity metric không khớp yêu cầu model.
-- Query cần exact code/SKU nhưng chỉ dùng semantic retrieval.
+**Resolution:** verify compatibility contract; run direct inference on a query/document pair; check the Vietnamese test set; add lexical retrieval for codes and exact phrases; evaluate Recall@k, MRR, or nDCG.
 
-**Cách xử lý:** xác nhận compatibility contract; chạy inference trực tiếp cho một cặp query/document; kiểm tra bộ test tiếng Việt; thêm lexical retrieval cho mã và cụm từ chính xác; đánh giá Recall@k, MRR hoặc nDCG.
+### 8.3. Inference Endpoint Unavailable
 
-### 8.3. Endpoint inference không khả dụng
+**Possible causes:** endpoint not yet created, model deployment not ready, provider rate limits, expired credentials, network error, or insufficient license.
 
-**Nguyên nhân có thể:** endpoint chưa được tạo, model deployment chưa sẵn sàng, provider rate limit, credential hết hạn, network lỗi hoặc license không đủ.
+**Resolution:** check endpoint status, cluster/Kibana privileges, deployment, and provider quota. With semantic fields, the endpoint referenced by the mapping must exist at both index and query time. Design bounded retries, timeouts, dead-letter queues, or queues to handle ingestion failures.
 
-**Cách xử lý:** kiểm tra endpoint status, quyền cluster/Kibana, deployment và provider quota. Với semantic field, endpoint được mapping tham chiếu phải tồn tại khi index và query. Thiết kế retry có giới hạn, timeout, dead-letter hoặc hàng đợi để xử lý ingestion lỗi.
+### 8.4. semantic_text Fails to Index Documents
 
-### 8.4. semantic_text không index được document
+**Possible causes:** invalid inference endpoint, insufficient license, model does not support input, input too long, or service error.
 
-**Nguyên nhân có thể:** inference endpoint không hợp lệ, license không đủ, model không hỗ trợ input, input quá dài hoặc service lỗi.
+**Resolution:** check per-item Bulk responses; invoke the inference endpoint directly with a short input; verify task type and model settings; test on one small document before running a large bulk job. Do not look only at the HTTP status of the Bulk request because individual items can have separate errors.
 
-**Cách xử lý:** kiểm tra Bulk response từng item; gọi inference endpoint trực tiếp với một input ngắn; xác minh task type và model settings; thử trên một document nhỏ trước khi chạy bulk lớn. Không chỉ nhìn HTTP status của Bulk request vì từng item có thể có lỗi riêng.
+### 8.5. Old Index and New Index Return Inconsistent Rankings
 
-### 8.5. Index cũ và index mới trả ranking không nhất quán
+**Cause:** two indexes were created using different default inference endpoints across Stack versions or deployments, or one index has not been re-embedded after a model change.
 
-**Nguyên nhân:** hai index được tạo bằng default inference endpoint khác nhau theo Stack version hoặc deployment, hoặc một index chưa được re-embed sau khi đổi model.
+**Resolution:** check inference_id and model settings on each index; avoid searching simultaneously across incompatible embedding spaces; re-embed into a new index and switch the alias after evaluation.
 
-**Cách xử lý:** kiểm tra inference_id và model settings ở từng index; tránh search cùng lúc trên embedding space không tương thích; re-embed vào index mới và chuyển alias sau khi đánh giá.
+### 8.6. Vector Search Consumes Excessive Resources
 
-### 8.6. Vector search tốn nhiều tài nguyên
+**Cause:** large dimensions, high vector/chunk counts, oversized inference batches, excessive concurrency, or unsuitable index_options/quantization.
 
-**Nguyên nhân:** dimensions lớn, số vector/chunk cao, batch inference quá lớn, concurrency quá cao hoặc index_options/quantization chưa phù hợp.
+**Resolution:** benchmark smaller dimensions/models, reasonable chunking, batch sizes, and concurrency; measure ingest throughput, heap, native memory, storage, p95 latency, and recall. Quantization can reduce memory, yet ranking impact must be evaluated on a test set.
 
-**Cách xử lý:** benchmark dimension/model nhỏ hơn, chunking hợp lý, batch size và concurrency; đo ingest throughput, heap, native memory, storage, p95 latency và recall. Quantization có thể giảm bộ nhớ nhưng cần đánh giá ảnh hưởng ranking trên tập test.
+### 8.7. Vietnamese Queries Return Poor Results
 
-### 8.7. Query tiếng Việt trả kết quả kém
+**Cause:** insufficient model quality for Vietnamese/domain, preprocessing strips diacritics or codes, wrong task adapter, or noisy indexed data.
 
-**Nguyên nhân:** model không đủ chất lượng tiếng Việt/domain, preprocessing làm mất dấu hoặc mã, task adapter không đúng, hoặc dữ liệu index có nhiều nội dung nhiễu.
+**Resolution:** build a representative Vietnamese query set; test accented/unaccented variants; check tokenizers and text normalization; compare multilingual models; combine BM25 and semantic retrieval; only change models after measuring on the test set.
 
-**Cách xử lý:** tạo tập query tiếng Việt đại diện; thử biến thể có dấu/không dấu; kiểm tra tokenizer và text normalization; so sánh model đa ngôn ngữ; kết hợp BM25 và semantic retrieval; chỉ thay model sau khi đo trên tập test.
+### 8.8. Unable to Change Mapping or Endpoint as Desired
 
-### 8.8. Không thể đổi mapping hoặc endpoint như mong muốn
+**Cause:** field already has indexed values, incompatible dimensions or vector type, or the Stack version does not support that mapping operation.
 
-**Nguyên nhân:** field đã có indexed values, dimensions hoặc vector type không tương thích, hay Stack version không hỗ trợ thao tác mapping đó.
+**Resolution:** read the API/mapping reference for the exact version. When a change alters the vector space, create a new field/index, re-embed, and switch the alias. Do not delete fields or endpoints currently used by applications/indexes without a migration plan.
 
-**Cách xử lý:** đọc API/mapping reference của đúng phiên bản. Khi thay đổi làm đổi vector space, tạo field/index mới, re-embed và chuyển alias. Không xóa field hoặc endpoint đang được ứng dụng/index sử dụng khi chưa có kế hoạch migration.
+## 9. Embedding and Inference Implementation Checklist
 
-## 9. Checklist triển khai embedding và inference
+- [ ] Retrieval goal and input types (text, image, audio, video, or PDF) are defined.
+- [ ] Model supports required languages, domain, and modalities.
+- [ ] Model ID, revision, provider, and inference endpoint ID are recorded.
+- [ ] Task type and input_type for documents/queries are defined.
+- [ ] Query embeddings and document embeddings belong to the same compatibility contract.
+- [ ] Dimensions are taken from model metadata, not inferred from examples.
+- [ ] Similarity metric matches model and normalization.
+- [ ] Element type/quantization is benchmarked for quality and resources.
+- [ ] Token limits, truncation, and chunking strategy have been tested.
+- [ ] Chunk metadata links back to parent document and tenant/ACL.
+- [ ] Inference endpoint has appropriate license, permissions, quota, and network access.
+- [ ] Inference errors are tracked per item in Bulk responses.
+- [ ] Vectors from incompatible models are never mixed in the same field or alias.
+- [ ] Re-embedding, backfill, shadow evaluation, and rollback processes exist for model changes.
+- [ ] Test set includes Vietnamese queries, with/without diacritics, synonyms, SKUs, and exact phrases.
+- [ ] Recall@k, Precision@k, MRR/nDCG, indexing throughput, and latency are measured.
+- [ ] Hybrid search is considered when lexical and semantic complement each other.
+- [ ] Secrets/provider API keys are managed securely, not stored in mappings or source control.
 
-- [ ] Đã xác định mục tiêu retrieval và loại input (text, image, audio, video hoặc PDF).
-- [ ] Model hỗ trợ ngôn ngữ, domain và modality cần dùng.
-- [ ] Đã ghi model ID, revision, provider và inference endpoint ID.
-- [ ] Đã xác định task type và input_type cho document/query.
-- [ ] Query embedding và document embedding thuộc cùng compatibility contract.
-- [ ] Dimensions lấy từ model metadata, không suy ra từ ví dụ.
-- [ ] Similarity metric phù hợp với model và normalization.
-- [ ] Element type/quantization được benchmark về chất lượng và tài nguyên.
-- [ ] Token limit, truncation và chunking strategy đã được kiểm thử.
-- [ ] Chunk metadata liên kết được về document cha và tenant/ACL.
-- [ ] Inference endpoint có license, quyền, quota và network phù hợp.
-- [ ] Inference errors được theo dõi riêng trong Bulk response.
-- [ ] Không trộn vector từ model không tương thích trong cùng field hoặc alias.
-- [ ] Có quy trình re-embed, backfill, shadow evaluation và rollback khi đổi model.
-- [ ] Bộ test có query tiếng Việt, có/không dấu, đồng nghĩa, SKU và exact phrase.
-- [ ] Đo Recall@k, Precision@k, MRR/nDCG cùng indexing throughput và latency.
-- [ ] Hybrid search được cân nhắc khi lexical và semantic bổ trợ nhau.
-- [ ] Secret/provider API key được quản lý an toàn, không lưu trong mapping hoặc source control.
+## 10. Key Takeaways
 
-## 10. Ghi nhớ trọng tâm
+Embeddings are numeric representations produced by a specific model and inference pipeline. Vectors can only be meaningfully compared when query and document reside in the same embedding space or use a model/task pair designed to be compatible. Having the same number of dimensions does not prove two vectors are compatible.
 
-Embedding là biểu diễn số do một model và một quy trình inference tạo ra. Vector chỉ so sánh có ý nghĩa khi query và document nằm trong cùng embedding space hoặc dùng cặp model/task được thiết kế tương thích. Số dimensions bằng nhau không chứng minh hai vector tương thích.
+An inference endpoint connects the application or Elasticsearch to the model runtime. Embeddings can be generated in the application, at ingest time, or at search time. Dense_vector allows self-managing vectors; semantic_text automates text embedding and chunking; the semantic field serves multimodal embedding endpoints when supported by version and model.
 
-Inference endpoint nối ứng dụng hoặc Elasticsearch với model runtime. Embedding có thể được tạo ở ứng dụng, ingest-time hoặc search-time. Dense_vector cho phép tự quản lý vector; semantic_text tự động hóa text embedding và chunking; semantic field phục vụ các endpoint embedding đa phương thức khi phiên bản và model hỗ trợ.
+Model revision, input_type, preprocessing, normalization, similarity, element type, and chunking are all part of the compatibility contract. When an incompatible change occurs, re-embed into a new index, evaluate on a fixed query set, and then switch the alias. Evaluate semantic retrieval with relevance ground truth, measure both quality and operational cost, and combine with lexical search when exact matching is needed.
 
-Model revision, input_type, preprocessing, normalization, similarity, element type và chunking đều thuộc compatibility contract. Khi thay đổi không tương thích, hãy re-embed vào index mới, đánh giá trên tập query cố định rồi chuyển alias. Đánh giá semantic retrieval bằng relevance ground truth, đo cả chất lượng lẫn chi phí vận hành, và kết hợp lexical search khi cần exact matching.
+## Official References
 
-## Tài liệu tham khảo chính thức
-
-- [Elasticsearch — Text embedding inference API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-inference-text-embedding): gửi input và nhận text embedding; input_type và response.
-- [Elasticsearch — Dense vector field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/dense-vector): dimensions, element_type, similarity và kNN indexing.
-- [Elasticsearch — Semantic text field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/semantic-text): semantic_text, inference, vector type và chunking.
-- [Elasticsearch — Set up and configure semantic_text](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/semantic-text-setup-configuration): inference endpoints, model configuration và dedicated ingest/search endpoints.
-- [Elasticsearch — Semantic field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/semantic-field): multimodal semantic field và inference_id.
-- [Elasticsearch — Semantic query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-semantic-query): truy vấn semantic_text hoặc semantic field bằng văn bản.
-- [Elastic — Jina models](https://www.elastic.co/docs/explore-analyze/machine-learning/nlp/ml-nlp-jina): text/multimodal embedding models, dimensions và deployment options.
-- [Elastic — Resolve missing or unexpected kNN search results](https://www.elastic.co/docs/solutions/search/vector/knn/troubleshoot-knn-search): kiểm tra mapping, model settings và vector compatibility.
+- [Elasticsearch — Text embedding inference API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-inference-text-embedding): sending inputs and receiving text embeddings; input_type and response.
+- [Elasticsearch — Dense vector field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/dense-vector): dimensions, element_type, similarity, and kNN indexing.
+- [Elasticsearch — Semantic text field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/semantic-text): semantic_text, inference, vector type, and chunking.
+- [Elasticsearch — Set up and configure semantic_text](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/semantic-text-setup-configuration): inference endpoints, model configuration, and dedicated ingest/search endpoints.
+- [Elasticsearch — Semantic field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/semantic-field): multimodal semantic field and inference_id.
+- [Elasticsearch — Semantic query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-semantic-query): querying semantic_text or semantic fields with text.
+- [Elastic — Jina models](https://www.elastic.co/docs/explore-analyze/machine-learning/nlp/ml-nlp-jina): text/multimodal embedding models, dimensions, and deployment options.
+- [Elastic — Resolve missing or unexpected kNN search results](https://www.elastic.co/docs/solutions/search/vector/knn/troubleshoot-knn-search): checking mappings, model settings, and vector compatibility.

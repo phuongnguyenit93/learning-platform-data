@@ -1,243 +1,243 @@
-# Đặc quyền tối thiểu, cách ly và giới hạn phạm vi ảnh hưởng
+# Least Privilege, Isolation, and Blast Radius Reduction
 
-## 1. Vì sao một quyền “cho tiện” có thể trở thành sự cố lớn?
+## 1. Why Can a Privilege Granted "for Convenience" Become a Major Incident?
 
-Một nền tảng học tập có thể có nhiều thành phần: API đăng nhập, dịch vụ xem bài học, worker chấm bài, hệ thống gửi email, cơ sở dữ liệu điểm số, kho lưu bài nộp và dịch vụ cấp chứng chỉ. Nếu **mọi thành phần** đều dùng một tài khoản quản trị chung, thì một lỗ hổng nhỏ ở một thành phần có thể mở đường tới toàn bộ dữ liệu.
+A learning platform can have multiple components: a login API, a lesson delivery service, a grading worker, an email dispatch system, a grades database, a submission repository, and a certificate issuance service. If **every component** shares one common administrator account, a minor flaw in any single component can open a path to the entire dataset.
 
-Giả sử worker gửi email chỉ cần nhận một địa chỉ email và mẫu thông báo. Nếu nó đồng thời có quyền:
+Suppose the email worker only needs to receive an email address and a notification template. If it simultaneously has permission to:
 
-- Đọc tất cả bảng điểm và hồ sơ người học.
-- Sửa/xóa các khóa học.
-- Quản trị tài khoản DB.
-- Đọc khóa ký chứng chỉ.
-- Truy cập bản sao lưu toàn hệ thống.
+- Read all grade tables and learner profiles.
+- Modify or delete courses.
+- Administer database accounts.
+- Read the certificate signing key.
+- Access system-wide backups.
 
-thì kẻ tấn công chiếm được worker email có thể không dừng ở việc làm gián đoạn email. **Phạm vi thiệt hại tiềm năng** tăng lên theo những quyền không cần thiết mà worker được cấp.
+then an attacker who compromises the email worker may not stop at disrupting email delivery. **Potential damage** expands in proportion to every unnecessary privilege granted to that worker.
 
-Ba ý tưởng của bài học giải quyết những mặt khác nhau:
+The three core ideas of this lesson address complementary dimensions:
 
-1. **Đặc quyền tối thiểu (principle of least privilege, PoLP):** chủ thể chỉ nhận những quyền cần thiết cho công việc được phép, đúng phạm vi và thời điểm.
-2. **Cách ly (isolation):** đặt các ranh giới kỹ thuật và tổ chức để một chủ thể/thành phần không dễ can thiệp hoặc quan sát trạng thái của thành phần khác ngoài hợp đồng.
-3. **Giới hạn phạm vi ảnh hưởng (blast radius reduction/containment):** thiết kế để khi một thành phần lỗi, bị chiếm quyền hoặc quá tải, hậu quả không lan rộng hơn mức cần thiết.
+1. **Principle of least privilege (PoLP):** a subject receives only the permissions required to perform authorized tasks, within the appropriate scope and timeframe.
+2. **Isolation:** establishing technical and organizational boundaries so one subject or component cannot easily interfere with or inspect another component's state outside its contract.
+3. **Blast radius reduction / containment:** designing the system so that when a component fails, is compromised, or gets overloaded, the impact does not spread further than necessary.
 
-**Ba nguyên tắc bổ sung nhau, không thay thế nhau.** Một worker bị giới hạn quyền DB nhưng có thể ăn hết CPU của cả máy vẫn gây sự cố. Một container được cách ly tốt nhưng giữ khóa giải mã tất cả dữ liệu vẫn có phạm vi thiệt hại lớn nếu chính container bị xâm nhập.
+**These three principles complement—rather than replace—one another.** A worker with tightly restricted DB permissions can still exhaust CPU for the entire machine and cause an outage. A well-isolated container holding decryption keys for all customer data still creates a massive blast radius if that container itself is breached.
 
-Bài thuộc chương **An toàn thông tin** của module **COMPUTER_SCIENCE_FUNDAMENTALS**. Nội dung nối tư duy tính toán, logic và biểu diễn quyền với cách chương trình vận hành qua process, hệ điều hành, mạng, cơ sở dữ liệu và dịch vụ phân tán.
+This lesson belongs to the **Information Security** chapter of the **COMPUTER_SCIENCE_FUNDAMENTALS** module. It connects computational thinking, logic, and permission representation to how software operates across processes, operating systems, networks, databases, and distributed services.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **đặc quyền tối thiểu**, nguyên tắc **mặc định từ chối**, tách biệt nhiệm vụ và giảm blast radius.
-- Phân biệt **danh tính, xác thực, phân quyền, quyền, vai trò, tài nguyên, hành động, phạm vi và thời hạn**.
-- Đọc và thiết kế **ma trận truy cập** cho nhiều service.
-- So sánh **DAC, MAC, RBAC, ABAC, ReBAC và capability-based access** ở mức nhập môn.
-- Nhận biết **trust boundary**, chuỗi phụ thuộc và đường leo thang đặc quyền.
-- Phân tích các lớp cách ly: người dùng/process, filesystem, container, VM, network, DB, tenant và KMS.
-- Biết vì sao container, TLS, mã hóa và service account **không tự bảo đảm** quyền tối thiểu.
-- Thiết kế mẫu quyền đọc/ghi cho API bài học, worker chấm bài và worker email.
-- Đề xuất **resource quota, rate limit, bulkhead và segmentation** để ngăn lỗi lan truyền.
-- Xây dựng phương án cấp quyền tạm thời, thu hồi, rotation, audit, rà soát và ứng phó sự cố.
-- Kiểm tra cả trường hợp **được phép** và **bị cấm** bằng các tình huống thử nghiệm.
+- Explain **least privilege**, **deny by default**, separation of duties, and blast radius reduction.
+- Distinguish **identity, authentication, authorization, privilege, role, resource, action, scope, and expiration**.
+- Read and design an **access control matrix** across multiple services.
+- Compare **DAC, MAC, RBAC, ABAC, ReBAC, and capability-based access** at an introductory level.
+- Identify **trust boundaries**, dependency chains, and privilege escalation paths.
+- Analyze isolation layers: users/processes, filesystems, containers, VMs, networks, DBs, tenants, and KMS.
+- Explain why containers, TLS, encryption, and service accounts **do not automatically guarantee** least privilege.
+- Design read/write permission patterns for a lesson API, grading worker, and email worker.
+- Propose **resource quotas, rate limits, bulkheads, and segmentation** to contain cascading failures.
+- Build workflows for temporary elevation, revocation, rotation, auditing, access review, and incident response.
+- Verify both **allowed** and **denied** cases through structured testing scenarios.
 
-### 1.2. Phạm vi và giới hạn
+### 1.2. Scope and Boundaries
 
-Ví dụ mã Linux, SQL/PostgreSQL, Kubernetes và pseudo-code trong bài mang tính **giáo dục và minh họa**, chưa được chạy thử ở môi trường cụ thể. Hành vi chính xác phụ thuộc hệ điều hành, phiên bản DBMS, cloud provider, runtime, cấu hình và chính sách tổ chức.
+The Linux, SQL/PostgreSQL, Kubernetes, and pseudo-code examples in this lesson are **educational and illustrative**, and have not been executed against a specific live environment. Exact behavior depends on the operating system, DBMS version, cloud provider, runtime, configuration, and organizational policy.
 
-Bài không trình bày những thao tác khai thác, vượt qua cách ly hoặc chiếm quyền. Trọng tâm là **thiết kế phòng vệ, phân quyền đúng, cô lập lỗi và xác minh**. Chưa thực hiện vòng kiểm định học thuật chuyên sâu; đó là một bước riêng của quy trình xuất bản.
+This lesson does not cover exploitation techniques, isolation escapes, or privilege takeover tactics. The focus stays on **defensive design, proper authorization, fault isolation, and verification**. No deep academic peer-review cycle has been conducted; that belongs to a separate publishing step.
 
-## 2. Ba trục bảo vệ: quyền, ranh giới và hậu quả
+## 2. Three Axes of Defense: Permissions, Boundaries, and Consequences
 
 ~~~text
-                         Yêu cầu công việc
+                         Work Request
                                 |
                                 v
-                     [Kiểm tra danh tính]
+                      [Verify Identity]
                                 |
                                 v
-                     [Quyết định được phép?]
+                    [Action Permitted?]
                                 |
                     +-----------+------------+
                     |                        |
                   DENY                     ALLOW
                                              |
                                              v
-                                [Ranh giới cách ly thực thi]
+                             [Execution Isolation Boundary]
                                              |
                                     +--------+--------+
                                     |                 |
-                             Tài nguyên cần     Các tài nguyên khác
-                             thiết/được phép    không được can thiệp
+                             Required/permitted    Other resources
+                             resources             cannot be touched
                                     |
                                     v
-                         [Giới hạn tải, thời gian,
-                          dữ liệu, vùng ảnh hưởng]
+                         [Limits on load, time,
+                          data, and blast zone]
 ~~~
 
-Ba câu hỏi khác nhau:
+Three distinct design questions:
 
-| Trục | Câu hỏi thiết kế | Ví dụ |
+| Axis | Design Question | Example |
 | --- | --- | --- |
-| Quyền (privilege) | **Ai được thực hiện hành động nào lên tài nguyên nào?** | Worker email chỉ gửi qua API email và đọc dữ liệu tối thiểu cần thiết |
-| Cách ly (isolation) | **Nếu code có lỗi, nó có thể chạm/ảnh hưởng gì?** | Process không có quyền đọc thư mục khóa ký, container bị giới hạn syscall |
-| Phạm vi ảnh hưởng (blast radius) | **Nếu một thành phần bị chiếm hoặc quá tải, bao nhiêu dữ liệu/chức năng bị tác động?** | Mỗi tenant có định danh/quota riêng; email pool không làm nghẽn progress API |
+| Privilege | **Who may perform which action on which resource?** | Email worker only sends via the email API and reads minimal data needed |
+| Isolation | **If code is buggy, what can it touch or affect?** | Process lacks read permission on signing-key directories; container syscalls restricted |
+| Blast radius | **If a component is compromised or overloaded, how much data or functionality is affected?** | Each tenant has isolated identity/quotas; email pool cannot starve the progress API |
 
-### 2.1. Ví dụ cùng một service dưới ba góc
+### 2.1. Same Service Viewed Through All Three Lenses
 
-Một worker chấm điểm cần chấm **bài được giao**.
+A grading worker needs to grade **assigned submissions**.
 
-- Theo PoLP: chỉ đọc bài nộp được giao và ghi kết quả vào endpoint/DB table cho phép.
-- Theo isolation: chạy bằng identity không phải root; chỉ mount những volume cần thiết; network egress tới những dịch vụ cần.
-- Theo blast radius: giới hạn số job đồng thời, số byte đọc, thời gian thực thi; tách pool tài nguyên và khóa theo phạm vi nếu phù hợp.
+- Under PoLP: reads only assigned submissions and writes scores strictly to the allowed endpoint/DB table.
+- Under isolation: runs under a non-root identity, mounts only necessary volumes, and limits network egress to required services.
+- Under blast radius: bounds concurrent jobs, bytes read, execution time, and isolates resource pools and locks by scope where appropriate.
 
-### 2.2. Phòng vệ theo chiều sâu
+### 2.2. Defense in Depth
 
-Một lớp có thể thất bại. Ví dụ một route API quên kiểm tra quyền, nhưng DB row-level policy vẫn có thể ngăn đọc sai tenant nếu được cấu hình và kiểm thử đúng. Hoặc DB role bị lộ nhưng network segmentation ngăn nguồn không đáng tin truy cập port DB.
+Any single layer can fail. For example, an API route might forget an authorization check, while a properly configured and tested DB row-level policy still prevents cross-tenant reads. Or a DB credential leaks, yet network segmentation blocks untrusted sources from reaching the DB port.
 
-Không có lớp nào là “bảo vệ tuyệt đối”; nên ưu tiên những lớp **độc lập về cơ chế và điểm lỗi** để một bug không đồng thời vô hiệu hóa toàn bộ phòng tuyến.
+No layer offers "absolute protection"; prioritize layers that are **independent in mechanism and failure modes** so one bug cannot collapse every line of defense at once.
 
-## 3. Mô hình quyền truy cập: chủ thể, đối tượng, hành động và ngữ cảnh
+## 3. Access Control Model: Subject, Object, Action, and Context
 
-Một quyết định quyền có thể được biểu diễn:
+An access decision can be modeled as:
 
 \[
 Allow(s,o,a,c)\in\{true,false\}.
 \]
 
-Trong đó:
+Where:
 
-- `s` — **subject/principal**: người dùng, service identity, process, workload hoặc vai trò được xác thực.
-- `o` — **object/resource**: bản ghi, file, API, bucket, khóa KMS, secret hoặc chức năng quản trị.
-- `a` — **action**: đọc, tạo, sửa, xóa, liệt kê, ký, giải mã, triển khai, cấp quyền...
-- `c` — **context**: tenant, owner, thời điểm, session, môi trường, trạng thái MFA, network boundary và những điều kiện đáng tin khác.
+- `s` — **subject / principal**: user, service identity, process, workload, or authenticated role.
+- `o` — **object / resource**: record, file, API, bucket, KMS key, secret, or admin operation.
+- `a` — **action**: read, create, update, delete, list, sign, decrypt, deploy, grant, etc.
+- `c` — **context**: tenant, owner, timestamp, session, environment, MFA status, network boundary, and other trustworthy conditions.
 
-Trong một hệ có nhiều chính sách, công thức này chỉ là **mô hình khái niệm**. Quy tắc đánh giá thực tế (thừa kế, explicit deny, priority, policy order, default) thay đổi theo engine/provider.
+In systems with layered policies, this formula is purely a **conceptual model**. Actual evaluation rules (inheritance, explicit deny, precedence, policy ordering, defaults) vary by engine and provider.
 
-### 3.1. Danh tính không phải quyền
+### 3.1. Identity Is Not Permission
 
-Một request có JWT được ký hợp lệ hoặc mTLS certificate hợp lệ có thể xác minh được **ai đang gọi**. Nó chưa chứng minh caller có quyền đổi điểm của học viên khác.
+A request carrying a validly signed JWT or mTLS certificate proves **who is calling**. It does not prove the caller is allowed to change another learner's grade.
 
-- **Authentication (AuthN):** chủ thể là ai?
-- **Authorization (AuthZ):** chủ thể ấy được làm gì lên tài nguyên cụ thể, trong ngữ cảnh nào?
-- **Accounting/Audit:** sự kiện đã xảy ra và được ghi nhận ra sao?
+- **Authentication (AuthN):** Who is the subject?
+- **Authorization (AuthZ):** What is that subject allowed to do on this specific resource, in this context?
+- **Accounting / Audit:** What event occurred and how was it recorded?
 
-### 3.2. Tài nguyên cần đủ chi tiết
+### 3.2. Resources Must Be Granular Enough
 
-`can_read_grades=true` có thể quá rộng. Câu hỏi chính xác là:
+`can_read_grades=true` may be far too broad. The precise question is:
 
-> Giáo viên X có được đọc **điểm của lớp L**, trong **tenant T**, tại **học kỳ H** không?
+> Is teacher X allowed to read **grades for class L**, inside **tenant T**, during **term H**?
 
-Cùng action `read` nhưng đối tượng/tenant/học kỳ khác có thể đổi kết quả.
+The same `read` action against a different object, tenant, or term can flip the decision.
 
-### 3.3. Phạm vi quyền (scope)
+### 3.3. Permission Scope
 
-Scope có thể giới hạn theo:
+Scope can be bounded by:
 
-- Một bản ghi: `submission_id=123`.
-- Một khóa học: `course_id=CS101`.
-- Một tenant: `school_id=A`.
-- Một collection/bucket prefix.
-- Một khoảng thời gian/phiên làm việc.
-- Một dịch vụ hoặc môi trường `staging` thay vì `production`.
+- A single record: `submission_id=123`.
+- A single course: `course_id=CS101`.
+- A single tenant: `school_id=A`.
+- A specific collection or bucket prefix.
+- A time window or session.
+- A single service or environment (`staging` rather than `production`).
 
-**Scope càng rộng, ảnh hưởng tiềm năng khi credential bị lộ thường càng lớn**. Nhưng scope quá hẹp mà không có cơ chế cấp mới hợp lý cũng có thể gây gián đoạn; cần cân bằng khả năng vận hành và rủi ro.
+**The wider the scope, the greater the potential fallout if credentials leak.** Conversely, overly narrow scopes without sensible renewal mechanisms can disrupt workflows; balance operability with risk.
 
-## 4. Đặc quyền tối thiểu: đủ để hoàn thành công việc, không dư thừa
+## 4. Least Privilege: Enough to Do the Job, Nothing Extra
 
-**Principle of least privilege (PoLP)** yêu cầu mỗi chủ thể có **tập quyền ít nhất đủ để thực thi những nhiệm vụ đã được phép**, với phạm vi tài nguyên và thời hạn thích hợp.
+The **principle of least privilege (PoLP)** requires every subject to hold **the minimal set of privileges needed to carry out authorized tasks**, scoped appropriately in resources and duration.
 
-### 4.1. Quyền tối thiểu không nhất thiết là “không có quyền”
+### 4.1. Least Privilege Does Not Mean "Zero Privileges"
 
-Một worker không đọc được bài nộp sẽ không chấm bài. Mục tiêu không phải chặn mọi thao tác, mà là **đúng những thao tác hợp lệ**.
+A worker unable to read submissions cannot grade work. The goal is not blocking all actions, but enabling **strictly the legitimate ones**.
 
-Ví dụ:
+Examples:
 
-| Vai trò | Quyền cần | Quyền không cần |
+| Role | Needed Privileges | Unneeded Privileges |
 | --- | --- | --- |
-| Người học | Xem bài được cấp; đọc tiến độ của mình | Xem bài nộp của người khác; sửa điểm |
-| Giáo viên | Xem/chấm bài trong lớp được phân công | Quản trị DB; đổi vai trò tổ chức |
-| Progress API | Ghi/đọc tiến độ theo policy | Ký chứng chỉ; đọc mật khẩu người dùng |
-| Grading worker | Đọc bài được giao và gửi kết quả chấm | Xóa khóa học; quản trị service account |
-| Notification worker | Lấy thông báo đã được chuẩn bị và gửi | `SELECT *` toàn bộ bảng điểm |
-| Certificate signer | Ký chứng chỉ đã được phê duyệt theo policy | Toàn quyền sửa bảng tiến độ; quản trị các secret khác |
-| Backup service | Ghi bản sao theo kế hoạch và retention | Tự thay dữ liệu nghiệp vụ live |
-| Auditor | Xem log/audit đã giới hạn | Tự sửa/xóa audit trail |
+| Learner | View enrolled lessons; read own progress | View others' submissions; alter grades |
+| Teacher | View/grade work in assigned classes | Administer DB; change org-wide roles |
+| Progress API | Read/write progress per policy | Sign certificates; read user passwords |
+| Grading worker | Read assigned submissions and post grading outputs | Delete courses; manage service accounts |
+| Notification worker | Fetch prepared notifications and dispatch | `SELECT *` on the entire grades table |
+| Certificate signer | Sign policy-approved certificates | Full write access to progress tables; manage unrelated secrets |
+| Backup service | Write scheduled backups per retention rules | Arbitrarily mutate live business records |
+| Auditor | Read scoped logs/audit trails | Edit or delete audit logs |
 
-### 4.2. Quyền tối thiểu có nhiều chiều
+### 4.2. Least Privilege Has Multiple Dimensions
 
-Một permission có thể hẹp theo hành động nhưng rộng theo dữ liệu. Ví dụ cho `SELECT` toàn bộ DB là **chỉ đọc** nhưng vẫn có thể lộ tất cả thông tin.
+A permission can be narrow by action yet broad by data scope. Granting `SELECT` across an entire DB is **read-only**, yet it can still expose every piece of data.
 
-Ngược lại, quyền `UPDATE` chỉ một cột trạng thái trên một số hàng có thể hẹp hơn trong một số khía cạnh, nhưng vẫn là quyền có **side effect** nên cần kiểm tra toàn vẹn.
+Conversely, `UPDATE` limited to one status column across selected rows may be narrower in data scope yet still carries **side effects** requiring integrity checks.
 
-Không nên xếp mọi quyền theo một trật tự “read luôn an toàn hơn write”; **tác hại phụ thuộc tài sản và nghiệp vụ**.
+Never rank every permission by a naive rule like "reads are always safer than writes"; **harm depends on the asset and business impact**.
 
-### 4.3. Cấp quyền theo nhiệm vụ, không theo sự tiện lợi
+### 4.3. Grant by Task, Never by Convenience
 
-Một cách sai phổ biến là thấy `permission denied` rồi cấp `admin` để chương trình “chạy nhanh”. Cách đúng:
+A common mistake upon hitting `permission denied` is granting `admin` just to make code "work quickly." The right approach:
 
-1. Xác định thao tác đã bị từ chối.
-2. Kiểm tra identity thực tế và tài nguyên đích.
-3. Xác minh đó là thao tác nghiệp vụ hợp lệ.
-4. Cấp permission nhỏ nhất đáp ứng thao tác.
-5. Thử ca được phép và ca phải bị cấm.
-6. Ghi nhận lý do, owner và vòng đời quyền.
+1. Identify the denied operation.
+2. Verify the actual caller identity and target resource.
+3. Confirm it is a legitimate business action.
+4. Grant the narrowest permission satisfying that operation.
+5. Test both allowed cases and cases that must fail.
+6. Document rationale, owner, and permission lifecycle.
 
-### 4.4. Quyền cần được giảm khi công việc kết thúc
+### 4.4. Shrink Privileges Once Tasks End
 
-Nếu một service chỉ cần quyền ghi trong bước import một lần, không nên giữ quyền ấy vĩnh viễn. Với con người, quyền quản trị production đặc biệt nên được xem xét **cấp tạm thời theo nhiệm vụ**, nếu hạ tầng hỗ trợ.
+If a service needs write permissions only during a one-time data import, do not leave those permissions attached permanently. For humans, production admin access should strongly consider **temporary task-scoped grants** where infrastructure permits.
 
-## 5. Mặc định từ chối, kiểm tra rõ ràng và fail closed
+## 5. Deny by Default, Explicit Checks, and Fail Closed
 
-Một nguyên tắc mạnh là **deny by default**: nếu không có quy tắc rõ ràng cho phép thao tác, hệ thống nên từ chối theo chính sách.
+A strong rule is **deny by default**: unless an explicit rule authorizes an action, the system denies it per policy.
 
 ~~~text
 request = (subject, resource, action, context)
 
-if không xác thực được subject:
+if subject cannot be authenticated:
     DENY
-else if thiếu bằng chứng cho phép resource + action + context:
+else if evidence permitting resource + action + context is missing:
     DENY
 else:
     ALLOW
 ~~~
 
-### 5.1. Allowlist khác blacklist
+### 5.1. Allowlist vs. Blocklist
 
-- **Allowlist:** chỉ cho những hành động/tài nguyên khớp danh sách/rule được cho phép.
-- **Blocklist:** mặc định cho phép, chỉ chặn những gì nằm trong danh sách bị cấm.
+- **Allowlist:** permit only actions/resources matching explicitly approved lists or rules.
+- **Blocklist:** allow by default and block only listed prohibited items.
 
-Trong nhiều điểm kiểm soát nhạy cảm, allowlist dễ suy luận hơn vì tài nguyên mới không tự “lọt” vào quyền của mọi chủ thể. Tuy nhiên mọi quyết định phải xét **cách engine kết hợp các policy** và các quyền mặc định thực tế.
+At sensitive control points, allowlists are easier to reason about because newly added resources do not accidentally leak to everyone. Always check **how the underlying policy engine combines rules** and actual defaults.
 
-### 5.2. Explicit deny có thắng allow không?
+### 5.2. Does Explicit Deny Always Override Allow?
 
-Nhiều nền tảng IAM có khái niệm explicit deny được ưu tiên hơn allow, nhưng **không có một quy tắc ưu tiên phổ quát cho mọi ACL/RBAC/ABAC/policy engine**. Khi thiết kế phải kiểm tra tài liệu của hệ thống cụ thể, không suy từ một cloud provider sang DBMS hoặc ứng dụng khác.
+Many IAM engines give explicit deny precedence over allow, yet **no universal rule governs all ACL, RBAC, ABAC, and policy engines**. Always check the documentation of the target engine rather than extrapolating from one cloud vendor to a DBMS or custom app.
 
-### 5.3. Fail closed không đồng nghĩa luôn trả lỗi vô hạn
+### 5.3. Fail Closed Does Not Mean Blind Infinite Errors
 
-Nếu không thể kiểm chứng quyền cấp chứng chỉ, thao tác ký nên bị từ chối hoặc giữ `PENDING` theo hợp đồng, không tự cho phép. Nhưng một số chức năng công khai, không nhạy cảm có thể phục vụ từ cache khi dependency phụ hỏng.
+If permissions to issue a certificate cannot be verified, signing must be denied or held `PENDING` per contract—never allowed automatically. By contrast, public non-sensitive pages might serve from cache when a secondary dependency degrades.
 
-**Hành vi khi thất bại cần được xác định theo mức rủi ro của thao tác**, không biến mọi lỗi mạng thành “mở toàn quyền” để tăng khả dụng.
+**Failure behavior must reflect operation risk**, never converting every dependency glitch into "open all permissions" in the name of availability.
 
-### 5.4. Tránh phụ thuộc vào UI để cấm
+### 5.4. Never Rely on UI Hiding to Enforce Denials
 
-Ẩn nút “Xóa khóa học” khỏi màn hình của học viên **không phải authorization**. Người dùng vẫn có thể gửi HTTP request tới API nếu endpoint tồn tại. Quyết định quyền cần được thực thi ở **server và/hoặc lớp bảo vệ dữ liệu** đáng tin.
+Hiding a "Delete Course" button in a learner's UI **is not authorization**. Users can still send HTTP requests directly to the endpoint if it exists. Authorization must be enforced at **trusted server and/or data protection layers**.
 
-## 6. Ma trận truy cập: biến lời nói thành chính sách có thể kiểm tra
+## 6. Access Matrix: Turning Prose into Testable Policy
 
-Xét ba vai trò và ba tài nguyên đơn giản:
+Consider simple roles and resources:
 
 | Subject | `lesson_content` | `submissions` | `grades` | `certificate_key` |
 | --- | --- | --- | --- | --- |
-| Student | Read theo enrollment | Create/read của mình | Read của mình | Không |
-| Teacher | Read theo lớp được giao | Read theo lớp | Write/Read theo lớp | Không |
-| Grading worker | Read nội dung cần chấm | Read job được giao | Write qua API/DB role giới hạn | Không |
-| Certificate worker | Read trạng thái đã xác nhận | Không | Chỉ đọc kết quả cần chứng nhận | Sign qua KMS theo policy |
-| Email worker | Read template công khai/đã chuẩn bị | Không | Không | Không |
-| Platform admin | Quản trị hệ thống theo nhiệm vụ | Không tự mặc định xem nội dung nhạy cảm | Không tự mặc định sửa điểm | Không tự mặc định export khóa |
+| Student | Read per enrollment | Create/read own | Read own | None |
+| Teacher | Read per assigned class | Read per assigned class | Write/read per assigned class | None |
+| Grading worker | Read content needed to grade | Read assigned job | Write via constrained API/DB role | None |
+| Certificate worker | Read verified completion status | None | Read only results needing certification | Sign via KMS per policy |
+| Email worker | Read public/prepared templates | None | None | None |
+| Platform admin | Administer system per task | No default view of sensitive payloads | No default arbitrary grade edits | No default key export |
 
-### 6.1. Mỗi ô nên có phạm vi
+### 6.1. Every Cell Needs Scope
 
-Ô “Teacher: Read grades” chưa đủ. Phải nêu **lớp/tenant/học kỳ** và điều kiện liên quan, ví dụ:
+"Teacher: Read grades" is underspecified. Include **class/tenant/term** and governing conditions, e.g.:
 
 ~~~text
 allow teacher.read_grade when
@@ -246,39 +246,39 @@ allow teacher.read_grade when
     AND teacher is assigned_to grade.course_offering
 ~~~
 
-Đây là pseudo-policy, không phải cú pháp thực thi của một policy engine.
+This is pseudo-policy, not executable syntax for any specific engine.
 
-### 6.2. Quyền còn phụ thuộc trạng thái nghiệp vụ
+### 6.2. Permissions Can Depend on Business State
 
-Giáo viên có thể cập nhật điểm trong thời gian chấm nhưng không sau khi bảng điểm đã khóa sổ; một admin có thể phê duyệt sửa điểm nhưng không tự sửa mà không tạo audit. Vì vậy access control có thể cần **thuộc tính tài nguyên và trạng thái workflow**, không chỉ role tĩnh.
+A teacher may update grades during the grading window, yet not after grades are locked; an admin may approve a grade change request without altering grades directly minus an audit entry. Access control may therefore require **resource attributes and workflow state**, not purely static roles.
 
-### 6.3. Đúng quyết định, đúng chỗ kiểm tra
+### 6.3. Right Decision, Right Enforcement Point
 
-Một hệ thống thường có:
+Systems commonly involve:
 
-- **PAP (Policy Administration Point):** nơi định nghĩa/quản lý chính sách.
-- **PDP (Policy Decision Point):** nơi đánh giá request có được phép không.
-- **PEP (Policy Enforcement Point):** nơi thực thi cho phép hoặc từ chối ở API, gateway, DB, storage...
+- **PAP (Policy Administration Point):** where policies are authored and managed.
+- **PDP (Policy Decision Point):** where access requests are evaluated.
+- **PEP (Policy Enforcement Point):** where allow/deny decisions are enforced at the API, gateway, DB, or storage layer.
 
-Tên này là mô hình kiến trúc. Không phải sản phẩm nào cũng tách thành ba service riêng. Điều quan trọng là **không có đường ghi/đọc lách qua PEP**.
+These are architectural concepts; not every product separates them into three distinct services. What matters is ensuring **no read or write path bypasses the PEP**.
 
-## 7. Các mô hình kiểm soát truy cập: DAC, MAC, RBAC, ABAC, ReBAC, capability
+## 7. Access Control Models: DAC, MAC, RBAC, ABAC, ReBAC, and Capabilities
 
 ### 7.1. DAC — Discretionary Access Control
 
-Ở **DAC**, chủ sở hữu tài nguyên hoặc chủ thể được trao quyền có thể quyết định cấp một số quyền trên tài nguyên, theo quy tắc của hệ điều hành/ứng dụng.
+Under **DAC**, a resource owner or delegated subject can grant certain permissions over that resource according to OS or application rules.
 
-Ví dụ owner của file có thể dùng quyền filesystem để chia sẻ file cho nhóm. DAC tiện cho hợp tác, nhưng cũng có rủi ro nếu một process bị chiếm có thể dùng quyền của owner để chia sẻ dữ liệu ngoài ý muốn.
+For instance, a file owner can use filesystem permissions to share a file with a group. DAC is convenient for collaboration, yet risks exposure if a compromised process abuses the owner's rights to share data unexpectedly.
 
 ### 7.2. MAC — Mandatory Access Control
 
-**MAC** áp đặt chính sách có tính hệ thống mà chủ thể thường không thể tự ý bỏ qua. Ví dụ các chính sách nhãn an ninh hoặc cơ chế như SELinux/AppArmor tùy nền tảng.
+**MAC** enforces system-wide policies that subjects generally cannot override at will—such as security labels or mechanisms like SELinux/AppArmor depending on the platform.
 
-MAC khác với **message authentication code** cũng được viết tắt là MAC trong mật mã học. Luôn nêu đúng ngữ cảnh.
+This differs from **message authentication code**, also abbreviated MAC in cryptography. Always keep context explicit.
 
 ### 7.3. RBAC — Role-Based Access Control
 
-Quyền gắn với **vai trò**, người dùng/workload được gán role:
+Permissions bind to **roles**, and users/workloads are assigned roles:
 
 ~~~text
 User A ------> teacher_role -----> grade:read (assigned courses)
@@ -286,11 +286,11 @@ User B ------> student_role -----> own_progress:read
 Worker X ----> grading_role -----> submission:read, grade:submit
 ~~~
 
-RBAC giúp quản trị nhiều danh tính theo nhóm nhiệm vụ, nhưng role quá rộng như `platform_admin_everything` làm hỏng nguyên tắc đặc quyền tối thiểu.
+RBAC simplifies managing many identities by functional group, though overly broad roles such as `platform_admin_everything` undermine least privilege.
 
 ### 7.4. ABAC — Attribute-Based Access Control
 
-Quyết định dựa vào thuộc tính của subject/resource/action/context:
+Decisions evaluate attributes of the subject, resource, action, and context:
 
 ~~~text
 allow read_grade if
@@ -300,136 +300,136 @@ allow read_grade if
     AND grade.published == true
 ~~~
 
-ABAC phù hợp khi có nhiều điều kiện động; đổi lại phải bảo đảm nguồn thuộc tính **đáng tin, cập nhật đúng, không bị client tự sửa**.
+ABAC fits dynamic conditions well, provided attribute sources are **trustworthy, synchronized accurately, and tamper-proof from clients**.
 
 ### 7.5. ReBAC — Relationship-Based Access Control
 
-**ReBAC** xét quan hệ: “A là giáo viên của lớp L”, “B thuộc tổ chức T”, “C được chia sẻ tài liệu D”. Nó hữu ích cho những hệ có đồ thị chia sẻ/quan hệ sâu, nhưng cần kiểm soát quan hệ vòng, quyền thừa kế và thu hồi.
+**ReBAC** evaluates graph relationships: "A teaches class L," "B belongs to organization T," "document D is shared with C." It excels for deep sharing/delegation graphs while requiring care around cycles, inheritance, and relationship revocation.
 
-### 7.6. Capability-based access
+### 7.6. Capability-Based Access
 
-Trong mô hình capability, quyền được biểu diễn bằng một **capability không thể tự giả mạo** (ví dụ handle/token) cho phép thao tác trên tài nguyên cụ thể. Ai nắm capability hợp lệ có thể sử dụng quyền theo điều kiện.
+In capability models, authority is packaged as an **unforgeable capability** (e.g., a handle or token) permitting specific operations on a resource. Whoever holds a valid capability exercises its granted authority subject to constraints.
 
-Một capability được ràng buộc tới object/action và thời hạn có thể hỗ trợ cấp quyền hẹp. Nhưng nếu capability là bearer token bị đánh cắp, attacker có thể dùng trong phạm vi quyền của token. Cần bảo vệ token, audience/scope, expiry, revocation và ngữ cảnh.
+A scoped, short-lived capability bound to an object and action enables narrow delegation. Yet if a capability works as a stolen bearer token, an attacker can abuse it within its granted scope. Protect tokens, audiences/scopes, expiration, revocation, and context checks.
 
-### 7.7. Chọn mô hình nào?
+### 7.7. Choosing a Model
 
-| Mô hình | Phù hợp khi | Rủi ro/câu hỏi |
+| Model | Fits Well When | Risks / Questions |
 | --- | --- | --- |
-| DAC | Chủ sở hữu cần chia sẻ tài nguyên | Chủ thể bị chiếm có thể chia sẻ ngoài mong muốn |
-| MAC | Chính sách bắt buộc cấp hệ thống | Độ phức tạp chính sách, tương thích ứng dụng |
-| RBAC | Nhiệm vụ/vai trò tương đối ổn định | Role explosion, role quá rộng |
-| ABAC | Quyền phụ thuộc thuộc tính và ngữ cảnh | Thuộc tính bị giả/không đồng bộ, khó debug |
-| ReBAC | Chia sẻ/ủy quyền dựa trên quan hệ | Cạnh quan hệ cũ, đồ thị và việc thu hồi |
-| Capability | Quyền giới hạn theo object/handle/token | Rò token, lifetime, khả năng thu hồi |
+| DAC | Owners need to share resources directly | Compromised owners can share overly broadly |
+| MAC | Mandatory system-enforced boundaries needed | Policy complexity and app compatibility |
+| RBAC | Duties and roles stay fairly stable | Role explosion or overly broad roles |
+| ABAC | Rules rely heavily on attributes and context | Forged/stale attributes, harder debugging |
+| ReBAC | Sharing/delegation follows social/org graphs | Stale edges, graph traversal, revocation |
+| Capability | Access scopes tightly to objects/handles/tokens | Token leakage, lifetimes, revocation paths |
 
-Hệ thống thực có thể **kết hợp** RBAC với ABAC, DB RLS, ACL và capability; không cần ép tất cả vấn đề vào một mô hình duy nhất.
+Real systems often **combine** RBAC with ABAC, DB RLS, ACLs, and capabilities; avoid forcing every problem into one rigid paradigm.
 
-## 8. Phân chia nhiệm vụ và tránh một chủ thể nắm toàn bộ chuỗi quyền
+## 8. Separation of Duties: Keep Any Single Subject from Owning the Full Chain
 
-**Separation of duties (SoD)** giới hạn việc một cá nhân/service có thể tự thực hiện trọn một quy trình nhạy cảm mà không có kiểm tra độc lập.
+**Separation of duties (SoD)** prevents one person or service from executing an entire sensitive workflow solo without independent oversight.
 
-Ví dụ sửa điểm:
-
-~~~text
-Teacher đề xuất sửa điểm
-          |
-          v
-Academic reviewer phê duyệt
-          |
-          v
-Grade service ghi thay đổi
-          |
-          v
-Audit log bất biến/giới hạn quyền xóa
-~~~
-
-### 8.1. SoD khác PoLP nhưng bổ sung nhau
-
-Một teacher có thể đúng là cần quyền **đề xuất** sửa điểm, nhưng không cần quyền **tự phê duyệt** yêu cầu của mình. PoLP giới hạn tập quyền; SoD còn kiểm soát **tổ hợp quyền có thể gây rủi ro**.
-
-### 8.2. Mâu thuẫn quyền
-
-Nếu cùng một principal có thể:
-
-1. Tạo chứng chỉ,
-2. Duyệt chứng chỉ,
-3. Sửa audit trail,
-4. Xuất private signing key,
-
-thì toàn bộ chuỗi xác nhận có thể bị giả mạo dễ hơn khi tài khoản ấy bị chiếm.
-
-### 8.3. Số role không phải thước đo an toàn
-
-Tạo hàng trăm role khác tên nhưng cùng được gán quyền quản trị toàn bộ không giúp giảm rủi ro. Cần kiểm tra **permissions hiệu lực (effective permissions)** sau các quan hệ thừa kế/nhóm, không chỉ danh sách role hiển thị.
-
-## 9. Quyền theo thời gian: Just-in-Time, cấp tạm và thu hồi
-
-PoLP không chỉ giới hạn **quyền nào**, mà còn **khi nào** quyền tồn tại.
-
-### 9.1. Standing privilege
-
-Một quyền quản trị production được cấp vĩnh viễn dù chỉ sử dụng mỗi tháng một lần tạo **cửa sổ rủi ro dài** khi credential bị lộ.
-
-### 9.2. Just-in-Time (JIT) access
-
-Một mô hình:
+Example—grade modification:
 
 ~~~text
-Nhân viên yêu cầu thực hiện bảo trì
-                 |
-         Phê duyệt/kiểm tra
-                 |
-      Cấp quyền phù hợp trong 30 phút
-                 |
-         Thực hiện nhiệm vụ
-                 |
-   Hết hạn hoặc bị thu hồi trước hạn
-                 |
-          Rà soát audit
+Teacher proposes grade change
+          |
+          v
+Academic reviewer approves
+          |
+          v
+Grade service records change
+          |
+          v
+Immutable/delete-restricted audit log
 ~~~
 
-Quyền chỉ được cấp trong khoảng cần thiết. Cần có kiểm tra vai trò, identity, lý do, thời hạn và phương án thu hồi.
+### 8.1. SoD Differs from PoLP Yet Complements It
+
+A teacher legitimately needs permission to **propose** a grade fix, yet must not hold permission to **self-approve** it. PoLP bounds individual permissions; SoD regulates **risky combinations of privileges**.
+
+### 8.2. Conflicting Privileges
+
+If one principal can:
+
+1. Issue a certificate,
+2. Approve that certificate,
+3. Alter the audit trail, and
+4. Export the private signing key,
+
+then compromising that account makes forging the entire attestation chain trivial.
+
+### 8.3. Role Count Is Not a Safety Metric
+
+Creating hundreds of differently named roles that all inherit full admin permissions lowers no risk. Inspect **effective permissions** resolved across inheritance and group memberships—not merely displayed role names.
+
+## 9. Time-Bounded Privilege: Just-in-Time, Temporary Grants, and Revocation
+
+PoLP governs not only **which privileges**, but also **when** they exist.
+
+### 9.1. Standing Privileges
+
+Permanent production admin privileges used once a month leave a **wide exposure window** whenever credentials leak.
+
+### 9.2. Just-in-Time (JIT) Access
+
+One workflow model:
+
+~~~text
+Engineer requests maintenance window
+                 |
+          Approval & checks
+                 |
+     Scoped privilege granted for 30 min
+                 |
+           Task executed
+                 |
+     Expires or revoked early
+                 |
+           Audit reviewed
+~~~
+
+Privileges exist only during the needed window, backed by role verification, identity checks, justification, expiration, and revocation.
 
 ### 9.3. Just-Enough Administration (JEA)
 
-Một nhân viên hỗ trợ chỉ cần **reset phiên đăng nhập** không cần toàn quyền thay email, xóa tài khoản và xuất lịch sử điểm. JEA giúp xác định đúng những thao tác quản trị cần thiết theo nhiệm vụ.
+A support agent who only needs to **reset a login session** does not need rights to change emails, delete accounts, or export full grade histories. JEA scopes admin capabilities strictly to required administrative commands.
 
-### 9.4. Break-glass và tình huống khẩn cấp
+### 9.4. Break-Glass and Emergencies
 
-Quyền khẩn cấp có thể cần để phục hồi hệ thống, nhưng nên:
+Emergency access may be vital for recovery, yet should enforce:
 
-- Có lý do và người được ủy quyền rõ.
-- Giới hạn phạm vi/thời hạn khi khả thi.
-- Bật MFA/strong authentication theo policy.
-- Ghi audit độc lập, thông báo và review sau sự cố.
-- Thu hồi/rotate credential sau khi sử dụng theo quy trình.
+- Explicit justification and authorized responders.
+- Scoped reach and time limits wherever feasible.
+- Mandatory MFA / strong authentication per policy.
+- Independent auditing, alerting, and post-incident review.
+- Credential revocation/rotation immediately afterward per procedure.
 
-Đừng thiết kế một tài khoản `root/root` dự phòng không giám sát rồi gọi đó là “khả năng phục hồi”.
+Never leave an unmonitored fallback `root/root` account around and label it "resilience."
 
-### 9.5. Thu hồi không phải lúc nào cũng tức thì
+### 9.5. Revocation Is Not Always Instantaneous
 
-Một access token còn hiệu lực có thể được cache ở nhiều service. Nếu thu hồi role trong DB nhưng access token chứa claim cũ còn sống, một số endpoint có thể tiếp tục chấp nhận tới khi token hết hạn hoặc có cơ chế revocation/introspection.
+An active access token may remain cached across services. If a role is removed from the DB while tokens containing old claims remain valid, endpoints may continue trusting them until expiration or until revocation/introspection fires.
 
-Khi định nghĩa SLA thu hồi quyền, cần xét **token lifetime, cache TTL, session invalidation và cách các PEP nhận chính sách mới**.
+When defining revocation SLAs, factor in **token lifetimes, cache TTLs, session invalidation, and how PEPs receive updated policies**.
 
-## 10. Đặc quyền ở hệ điều hành: tài khoản, process, file và syscall
+## 10. Operating System Privileges: Accounts, Processes, Files, and Syscalls
 
-Một hệ điều hành thường thực thi quyền dựa vào danh tính process và các chính sách liên quan. Trên Linux/Unix, process có các khái niệm như **UID/GID**, nhóm bổ sung, permission của filesystem và cơ chế tăng cường như Linux capabilities, seccomp, namespaces hoặc MAC policy.
+An OS enforces privileges using process identities and security policies. On Linux/Unix, processes carry **UID/GID**, supplementary groups, filesystem permissions, and optional hardening via Linux capabilities, seccomp, namespaces, or MAC policies.
 
-### 10.1. User và process không phải chỉ là nhãn
+### 10.1. Users and Processes Are Not Just Labels
 
-Một chương trình chạy bằng user `grading-worker` khác với chương trình chạy bằng `root`:
+Running as `grading-worker` differs fundamentally from running as `root`:
 
-- User không đặc quyền có thể bị hạn chế truy cập file và thao tác quản trị.
-- Process root hoặc process có capability nguy hiểm có thể thực hiện nhiều thao tác hơn trong phạm vi kernel/namespace liên quan.
-- Nếu kẻ tấn công chiếm code worker, các quyền **hiệu lực của process** là một phần khả năng mà họ có thể lạm dụng.
+- Unprivileged users face restrictions on file access and administrative calls.
+- A `root` process—or one with dangerous capabilities—can execute far more operations inside its kernel/namespace scope.
+- If an attacker hijacks worker code, the **process's effective OS privileges** become part of what they can wield.
 
-Không nên chạy một service thông thường bằng root chỉ để tránh sửa ownership/permission của thư mục dữ liệu.
+Never run an ordinary service as `root` just to avoid fixing directory ownership or permissions.
 
-### 10.2. Quyền file kiểu POSIX
+### 10.2. POSIX File Permissions
 
-Một mô hình đơn giản:
+A simple model:
 
 ~~~text
 -rw-r----- owner group other
@@ -437,100 +437,100 @@ Một mô hình đơn giản:
 
 owner: read + write
 group: read
-other: không có quyền
+other: no permissions
 ~~~
 
-Ví dụ lệnh minh họa (không thực thi trong bài):
+Illustrative commands (not executed here):
 
 ~~~bash
-# Minh họa, yêu cầu quyền quản trị và owner phù hợp.
+# Illustrative; requires appropriate admin/owner privileges.
 chmod 0640 /srv/learning/config.ini
 
-# Một file chứa khóa bí mật thường cần quyền hẹp hơn.
+# A file holding a secret key typically needs stricter permissions.
 chmod 0600 /srv/learning/private-key.pem
 ~~~
 
-Lưu ý:
+Notes:
 
-- Permission số dựa trên bit cho owner/group/other.
-- ACL, mount option, MAC policy, process capability và những quyền cao hơn có thể thay đổi khả năng truy cập thực tế.
-- `chmod 0600` không ngăn người dùng sở hữu file hoặc những chủ thể có quyền phù hợp xem file.
-- File chứa khóa vẫn có thể bị lộ qua **backup, log, crash dump hoặc code bị chiếm**.
+- Numeric modes represent permission bits for owner/group/other.
+- ACLs, mount options, MAC policies, process capabilities, and higher privileges can alter effective access.
+- `chmod 0600` does not block the file owner or suitably privileged principals from reading the file.
+- Key files can still leak via **backups, logs, crash dumps, or compromised application code**.
 
-### 10.3. Vì sao `chmod 777` là phản mẫu?
+### 10.3. Why `chmod 777` Is an Anti-Pattern
 
-`777` cấp quyền đọc/ghi/thực thi (theo vai trò của bit và loại đối tượng) rộng cho cả “other”. Với thư mục, bit execute liên quan khả năng duyệt đường dẫn. Dùng `777` chỉ để chữa “permission denied” có thể mở quyền sửa file hoặc đặt nội dung độc hại cho những process khác.
+Mode `777` opens read/write/execute bits (according to bit semantics and object type) broadly to "other." On directories, the execute bit governs path traversal. Slapping `777` on a directory just to silence "permission denied" can allow other processes to tamper with files or plant malicious content.
 
-Nên tìm owner/group cần thiết và cấp **permission chính xác**, không dùng mode mở rộng một cách vô điều kiện.
+Identify the rightful owner/group and grant **exact minimal permissions**, never blanket permissive modes.
 
-### 10.4. File permission không phải user authorization trong ứng dụng
+### 10.4. File Permissions Do Not Replace Application User Authorization
 
-Nếu web server chạy dưới một Unix user duy nhất, OS thấy mọi request đến API đều là cùng process identity. Quy tắc “học viên A không được đọc điểm của học viên B” vẫn phải được thực thi **trong ứng dụng/DB**, không thể chỉ dựa vào quyền file của process.
+If a web server runs under a single Unix user, the OS sees every incoming API request under the same process identity. Rules like "learner A cannot read learner B's grades" must still be enforced **in the application and database**, never solely via OS file permissions.
 
-### 10.5. System account riêng theo service
+### 10.5. Dedicated System Accounts per Service
 
-Một máy có nhiều daemon có thể cấp user riêng cho từng service:
+On a multi-daemon host, assign separate service users:
 
 ~~~text
-lesson-api        -> chỉ đọc config lesson, truy cập endpoint cần thiết
-grading-worker    -> chỉ đọc bài nộp được giao, gửi điểm qua API
-notification      -> chỉ đọc message template/queue gửi email
-certificate       -> chỉ dùng signing service theo policy
+lesson-api        -> reads only lesson config, reaches needed endpoints
+grading-worker    -> reads only assigned submissions, submits scores via API
+notification      -> reads only notification templates/mail queues
+certificate       -> calls signing service strictly per policy
 ~~~
 
-Nếu tất cả chạy dưới cùng một user có quyền đọc mọi secret, việc tách thành bốn process **không tạo ranh giới quyền file** hiệu quả.
+If all four run under one shared OS account able to read every secret, splitting them into four processes **establishes no real file-level boundary**.
 
-## 11. Linux capabilities, seccomp và MAC: giảm quyền ở mức kernel
+## 11. Linux Capabilities, `seccomp`, and MAC: Restricting Privilege at the Kernel Layer
 
-Trong mô hình Linux, “có phải root hay không” chưa phản ánh tất cả khả năng. Kernel hỗ trợ nhiều cơ chế kiểm soát khác nhau.
+In Linux, "root vs. non-root" no longer tells the full privilege story. The kernel exposes multiple distinct enforcement mechanisms.
 
-### 11.1. Linux capabilities
+### 11.1. Linux Capabilities
 
-**Capabilities** chia một số quyền truyền thống của superuser thành những quyền nhỏ hơn, như capability để bind cổng mạng đặc quyền trong trường hợp cần. Ý tưởng là cấp đúng khả năng hẹp thay vì trao toàn bộ quyền quản trị.
+**Capabilities** split traditional superuser powers into finer units—for example, binding privileged network ports when required. The goal is granting only the narrow power required rather than full administrative control.
 
-Nhưng cần phân biệt:
+Keep these distinctions clear:
 
-- Một capability không tự giới hạn quyền truy cập dữ liệu của API.
-- Một capability mạnh như `CAP_SYS_ADMIN` bao phủ nhiều thao tác nhạy cảm; không nên cấp chỉ để “ứng dụng chạy được”.
-- Quyền hiệu lực phụ thuộc user namespace, runtime, process credential và cấu hình container/host.
+- A capability does not automatically constrain application-level API data access.
+- Broad capabilities like `CAP_SYS_ADMIN` span many sensitive operations and should not be granted merely "to make it run."
+- Effective power depends on user namespaces, runtimes, process credentials, and host/container setup.
 
-### 11.2. seccomp
+### 11.2. `seccomp`
 
-**seccomp** hạn chế những system calls mà process có thể thực hiện theo policy. Ví dụ một process chỉ xử lý request web thường không cần mọi syscall quản trị hệ thống.
+**`seccomp`** filters which system calls a process may invoke under policy. A typical web-request worker rarely needs system-administration syscalls.
 
-seccomp giúp giảm **diện tích bề mặt kernel API** mà code bị chiếm có thể gọi, nhưng không quyết định một API có quyền đọc dữ liệu học viên nào.
+`seccomp` shrinks the **kernel API attack surface** exposed to compromised code, yet does not decide which learner's records an API may read.
 
-### 11.3. SELinux/AppArmor và chính sách bắt buộc
+### 11.3. SELinux/AppArmor and Mandatory Controls
 
-SELinux hoặc AppArmor có thể áp thêm ràng buộc truy cập dựa trên label/profile, ngay cả khi Unix permission thuần có vẻ cho phép.
+SELinux or AppArmor attach mandatory rules keyed by label or profile, constraining processes even where standard Unix permissions appear permissive.
 
-Ví dụ một process được phép ghi log ở thư mục được định nghĩa, nhưng chính sách bắt buộc có thể chặn nó truy cập một đường dẫn khác dù cùng user/group.
+For instance, a process allowed to write logs in a designated directory can still be blocked by MAC policy from opening another file owned by the same user/group.
 
-### 11.4. Không coi các cơ chế này là tương đương
+### 11.4. Do Not Treat These Mechanisms as Equivalent
 
-| Cơ chế | Thường giới hạn thứ gì? |
+| Mechanism | Primarily Restricts |
 | --- | --- |
-| User/group/ACL | Chủ thể nào truy cập file/đối tượng OS |
-| Capabilities | Một số đặc quyền kernel cụ thể |
-| seccomp | Những system call/process behavior được phép |
-| SELinux/AppArmor | Chính sách truy cập bắt buộc theo profile/label |
-| Namespaces | Những đối tượng hệ thống mà process có thể nhìn thấy |
-| cgroups | Mức tài nguyên CPU/memory/I/O... theo cấu hình |
-| App authorization | Những bản ghi/đối tượng nghiệp vụ người dùng được phép thao tác |
+| User / group / ACL | Which OS principal accesses a file or OS object |
+| Capabilities | Specific privileged kernel operations |
+| `seccomp` | Permitted system calls and process call behaviors |
+| SELinux / AppArmor | Mandatory profile/label-based access rules |
+| Namespaces | Which system objects a process can see |
+| `cgroups` | Configured CPU, memory, I/O, and resource consumption |
+| App authorization | Which business records/objects a user may act on |
 
-Một thiết kế an toàn thường kết hợp nhiều lớp. **Dùng cgroups không tự chống đọc file trái quyền**, và seccomp không tự giới hạn một câu `SELECT` rộng trong DB.
+Strong designs layer these mechanisms. **`cgroups` alone do not stop unauthorized file reads**, and `seccomp` does not stop an overly broad SQL `SELECT`.
 
-## 12. Process, container và máy ảo: các mức cách ly khác nhau
+## 12. Processes, Containers, and Virtual Machines: Distinct Isolation Tiers
 
-### 12.1. Process isolation
+### 12.1. Process Isolation
 
-Hai process thường có **không gian địa chỉ ảo riêng**; process A không tự đọc trực tiếp memory của B như đọc một biến cùng process. OS kiểm soát truy cập qua cơ chế memory protection và quyền hệ thống.
+Separate processes normally occupy **distinct virtual address spaces**; process A cannot directly read process B's memory like reading a local variable. The OS enforces isolation via hardware memory protection and system permissions.
 
-Nhưng chúng có thể chia sẻ filesystem, socket, user credentials, kernel và những tài nguyên chung. Một process bị chiếm vẫn có thể truy cập những tài nguyên mà OS/policy của nó cho phép.
+Still, processes may share filesystems, sockets, user credentials, the kernel, and host resources. A compromised process retains access to anything its OS identity and policies allow.
 
-### 12.2. Container isolation
+### 12.2. Container Isolation
 
-Một container Linux thường tận dụng **namespaces** (PID, mount, network, user... tùy cấu hình), **cgroups** và các cơ chế sandbox khác. Nó có thể thấy một filesystem/process namespace riêng, đồng thời **chia sẻ kernel host** trong nhiều mô hình triển khai.
+A Linux container leverages **namespaces** (PID, mount, network, user, etc. per config), **`cgroups`**, and runtime sandboxes. It gains an isolated view of processes/filesystems while commonly **sharing the host kernel** in standard deployments.
 
 ~~~text
                   Host Linux kernel
@@ -541,82 +541,82 @@ Một container Linux thường tận dụng **namespaces** (PID, mount, network
          cgroup limits     cgroup limits
 ~~~
 
-**Container không mặc định là một ranh giới bảo mật tương đương VM**. Nếu container được cấp `privileged`, mount host filesystem nhạy cảm hoặc socket quản trị container runtime, độ cách ly có thể bị giảm rất nhiều.
+**A container is not automatically equivalent to a VM security boundary.** Running containers with `privileged`, sensitive host filesystem mounts, or mounted container-runtime sockets severely erodes isolation.
 
-### 12.3. Máy ảo (VM)
+### 12.3. Virtual Machines (VMs)
 
-Một VM thường có guest OS/kernel riêng trên hypervisor và có lớp cách ly khác so với hai container chia sẻ kernel host. Nhưng VM vẫn phụ thuộc hypervisor, thiết bị ảo, network và quản trị cloud.
+A VM typically runs its own guest OS/kernel atop a hypervisor, providing a different isolation tier from containers sharing a host kernel. Nevertheless, VMs still rely on hypervisor integrity, virtual devices, networking, and cloud IAM governance.
 
-VM không làm biến mất mọi nguy cơ: cấu hình sai, secret lộ, IAM quá rộng hoặc lỗi hypervisor vẫn có thể gây thiệt hại.
+VMs do not erase all risk: misconfigurations, leaked secrets, overly broad IAM, or hypervisor bugs still cause damage.
 
-### 12.4. Chọn ranh giới theo mức tin cậy
+### 12.4. Matching Boundaries to Trust Levels
 
-| Workload | Cân nhắc cách ly |
+| Workload | Isolation Considerations |
 | --- | --- |
-| API tin cậy thuộc cùng sản phẩm | Process/container với sandbox, IAM, network policy phù hợp |
-| Worker thực thi mã do học viên nộp | Ranh giới mạnh hơn, ví dụ sandbox chuyên dụng/VM/microVM tùy rủi ro |
-| Dữ liệu nhiều tenant có yêu cầu cách ly cao | Kiến trúc tách dữ liệu/khóa/tài nguyên tương xứng |
-| Thành phần xử lý khóa ký nhạy cảm | KMS/HSM hoặc dịch vụ có quyền hẹp, audit và cô lập riêng |
-| Batch analytics nặng | Quota/cgroup/bulkhead để không làm nghẽn API thời gian thực |
+| Trusted first-party API | Process/container with hardened security context, IAM, network policies |
+| Worker executing learner-submitted code | Stronger boundary such as dedicated sandbox / VM / microVM based on risk |
+| Multi-tenant data with strict isolation mandates | Partitioned data, keys, and compute aligned to policy |
+| Component handling sensitive signing keys | KMS/HSM or dedicated tightly scoped, audited, isolated service |
+| Heavy batch analytics | Quotas / `cgroups` / bulkheads to protect real-time APIs |
 
-### 12.5. Chạy code không tin cậy là bài toán riêng
+### 12.5. Running Untrusted Code Is a Special Problem
 
-Nếu nền tảng cho phép học viên gửi code để chạy:
+If learners submit arbitrary code for grading:
 
-- Không chạy trực tiếp trên máy đang giữ database credentials.
-- Không cho truy cập metadata service/host sockets hoặc filesystem bí mật.
-- Giới hạn CPU, RAM, thời gian, process count, network egress và output bytes.
-- Sử dụng sandbox được thiết kế cho **untrusted code**, phù hợp threat model.
-- Làm sạch/mới môi trường thực thi để tránh dữ liệu còn lại giữa hai lượt chấm.
+- Never run it on hosts holding database credentials.
+- Block access to metadata services, host sockets, and sensitive filesystems.
+- Cap CPU, RAM, wall time, process count, network egress, and output bytes.
+- Run inside a sandbox purpose-built for **untrusted code**, aligned to your threat model.
+- Reset or recycle fresh environments per execution to prevent cross-submission leakage.
 
-Việc “chạy trong Docker” **chưa đủ** nếu chưa xác minh security context, network, mounts, kernel boundary và quyền workload.
+"It runs in Docker" **is insufficient** without verifying security context, network controls, mounts, kernel exposure, and workload credentials.
 
-## 13. Filesystem, volume và đường dẫn: quyền nhìn thấy chưa đủ để bảo vệ
+## 13. Filesystems, Volumes, and Paths: Visibility Must Be Minimized
 
-Một worker có thể được chạy với user không đặc quyền, nhưng nếu mount toàn bộ thư mục lưu secrets của host vào container, rủi ro vẫn tăng.
+Even an unprivileged worker faces higher risk if a host directory full of secrets is mounted into its container.
 
-### 13.1. Chỉ mount dữ liệu cần thiết
+### 13.1. Mount Only Necessary Data
 
 ~~~text
-Worker chấm bài
-  /app                    -> image ứng dụng
-  /work/submission-123    -> chỉ bài được giao
-  /tmp                    -> scratch giới hạn
-  /secrets                -> không mount nếu worker không cần
-  /host                   -> không mount
+Grading worker
+  /app                    -> application image
+  /work/submission-123    -> only the assigned submission
+  /tmp                    -> bounded scratch space
+  /secrets                -> do NOT mount if unneeded
+  /host                   -> do NOT mount
 ~~~
 
-Nếu một worker chỉ cần đọc đề bài và ghi kết quả ra API, không nên mount toàn bộ bảng điểm hoặc thư mục key của certificate signer.
+If a worker only needs a problem prompt and posts outputs over an API, never mount full grade tables or certificate signing keys.
 
-### 13.2. Read-only filesystem
+### 13.2. Read-Only Root Filesystem
 
-Một root filesystem chỉ đọc có thể làm giảm khả năng sửa binary/config trong container, nhưng service có thể vẫn cần thư mục tạm hoặc nơi ghi cache. Nếu cần, mount **scratch volume riêng có quota** thay vì bỏ toàn bộ bảo vệ.
+A read-only root filesystem hinders tampering with container binaries or configs, though services may still need scratch space or cache paths. Mount a **quota-bounded scratch volume** rather than dropping read-only protections altogether.
 
-Read-only filesystem **không** ngăn process gửi dữ liệu ra mạng hay ghi vào DB nếu nó có credential và đường mạng cho phép.
+A read-only root filesystem **never** blocks exfiltration over the network or database writes if credentials and connectivity exist.
 
-### 13.3. Volume chia sẻ tạo shared fate
+### 13.3. Shared Volumes Create Shared Fate
 
-Hai container có thể tách PID/network namespace nhưng cùng mount một volume đọc/ghi. Khi ấy một container bị chiếm có thể ảnh hưởng dữ liệu của container kia qua mount chung.
+Two containers with separated PID and network namespaces that mount the same read/write volume share fate: compromising one lets it tamper with the other's data.
 
-Quyền của volume cần xét:
+Audit every volume mount for:
 
-- Read-only hay read-write?
-- Owner/group/mode/ACL?
-- Có mount secret hoặc socket quản trị không?
-- Volume có chứa dữ liệu của nhiều tenant không?
-- Có quota và cơ chế xóa dữ liệu tạm an toàn không?
+- Read-only vs. read-write mode?
+- Owner, group, mode, and ACLs?
+- Any mounted secrets or admin sockets?
+- Multi-tenant data coexistence on one volume?
+- Quotas and secure temporary-file cleanup?
 
-### 13.4. Đường dẫn và symlink
+### 13.4. Paths and Symlinks
 
-Ứng dụng nhận filename từ người dùng cần kiểm tra chống **path traversal**, symlink và những chặng truy cập bất ngờ. Nếu chỉ ghép chuỗi `"/uploads/" + user_filename` rồi mở file, attacker có thể cố chọn đường dẫn vượt khỏi thư mục dự định.
+Applications accepting user-supplied filenames must defend against **path traversal**, symlinks, and unexpected resolution hops. Blindly concatenating `"/uploads/" + user_filename` lets attackers escape the target directory.
 
-Dùng API filesystem an toàn, xác minh đường dẫn theo ranh giới tin cậy và tránh race giữa kiểm tra–sử dụng theo nền tảng. **Chroot/path prefix đơn giản không phải sandbox tổng quát.**
+Use safe filesystem APIs, canonicalize and enforce trust boundaries cleanly, and prevent check-to-use races per OS behavior. **Simple `chroot` or string prefix checks are not a complete sandbox.**
 
-## 14. Cách ly mạng: segmentation và mặc định không mở mọi kết nối
+## 14. Network Isolation: Segmentation and No Default Open Paths
 
-Một service có quyền mạng tới mọi địa chỉ có thể tạo rủi ro **lateral movement**: kẻ tấn công chiếm service A dùng A làm điểm xuất phát để dò hoặc gọi service B, DB hay quản trị hệ thống.
+A service able to connect anywhere invites **lateral movement**: compromising service A gives an attacker a launchpad to probe or invoke service B, databases, or admin endpoints.
 
-### 14.1. Phân đoạn theo luồng cần thiết
+### 14.1. Segment Along Required Traffic Flows
 
 ~~~text
 Internet
@@ -632,16 +632,16 @@ Public Gateway
 
 Grading sandbox
    |
-   +---> Result ingress API (một endpoint đã giới hạn)
+   +---> Result ingress API (single constrained endpoint)
    |
-   X không được gọi DB, KMS, metadata service
+   X blocked from DB, KMS, metadata service
 ~~~
 
-Một topology tốt không chỉ giới hạn **inbound (ingress)** mà còn kiểm soát **outbound (egress)** theo nhu cầu và môi trường.
+Sound topologies constrain both **inbound (ingress)** and **outbound (egress)** traffic according to actual service needs.
 
-### 14.2. Network allowlist
+### 14.2. Network Allowlists
 
-Ví dụ chính sách khái niệm:
+Conceptual policy example:
 
 ~~~text
 allow: grade-api -> grade-db:5432
@@ -651,42 +651,42 @@ deny: grading-sandbox -> internal-admin-network
 default: deny unless explicitly allowed
 ~~~
 
-Port 5432 ở đây là cổng PostgreSQL thông dụng trong ví dụ, không phải chứng minh rằng mọi DB thực tế dùng đúng cổng này.
+Port `5432` illustrates a common PostgreSQL default here, not a guarantee that every real DB listens on that port.
 
-### 14.3. TLS/mTLS và network policy khác mục tiêu
+### 14.3. TLS/mTLS and Network Policies Serve Different Goals
 
-- **Network policy/firewall:** điều khiển đường kết nối nào được mở.
-- **TLS:** bảo vệ dữ liệu truyền và xác thực endpoint theo cấu hình.
-- **mTLS:** có thể xác thực hai peer ở tầng kênh.
-- **Application authorization:** quyết định peer đã xác thực được thao tác trên tài nguyên nghiệp vụ nào.
+- **Network policy / firewall:** controls which connection paths can open.
+- **TLS:** encrypts traffic in transit and authenticates endpoints per config.
+- **mTLS:** mutually authenticates both peers at the transport channel layer.
+- **Application authorization:** decides which business resources an authenticated peer may modify.
 
-Một service nội bộ có TLS hợp lệ vẫn phải bị từ chối nếu không có quyền `grade:update` cho lớp cần sửa.
+An internal service holding valid mTLS credentials must still be rejected if it lacks `grade:update` permission on that specific class.
 
-### 14.4. Zero Trust ở mức thực dụng
+### 14.4. Pragmatic Zero Trust
 
-“Zero Trust” không nên hiểu là “không tin ai và không dùng mạng”. Nó nhấn mạnh không cấp quyền chỉ vì **vị trí mạng**; xác minh identity, policy và ngữ cảnh cho những đường truy cập theo kiến trúc.
+"Zero Trust" does not mean "trust nothing and block all networking." It emphasizes never granting trust purely by **network location**—always verifying identity, policy, and context along architectural access paths.
 
-Hệ thống có thể dùng service identities ngắn hạn, policy hẹp, kiểm tra authorization và quan sát liên tục. Không có một sản phẩm gắn nhãn “Zero Trust” bảo đảm mọi vấn đề tự giải quyết.
+Combine short-lived service identities, narrow policies, explicit authorization checks, and continuous telemetry. No single product labeled "Zero Trust" solves everything automatically.
 
-### 14.5. SSRF và quyền mạng
+### 14.5. SSRF and Network Privileges
 
-Nếu API có chức năng tải URL do người dùng cung cấp, cần cân nhắc **Server-Side Request Forgery (SSRF)**. Một service có quyền mạng rộng có thể bị lợi dụng để gửi request tới endpoint nội bộ hoặc nguồn metadata nhạy cảm.
+If an API fetches user-supplied URLs, address **Server-Side Request Forgery (SSRF)**. Overly broad network egress allows attackers to hit internal admin endpoints or cloud metadata APIs.
 
-Các biện pháp phòng vệ liên quan:
+Defenses include:
 
-- Chỉ cho phép những destination cần thiết theo danh sách/logic chặt.
-- Kiểm soát DNS resolution, redirects và IP ranges theo nền tảng.
-- Chặn đường mạng tới metadata/admin services nếu không cần.
-- Giới hạn timeout, kích thước response và nội dung được đọc.
-- Không truyền credential có đặc quyền qua các request tới URL không đáng tin.
+- Strict allowlisting of permitted destinations by rule/logic.
+- Platform-aware checks on DNS resolution, redirects, and target IP ranges.
+- Blocking network paths to metadata/internal admin endpoints unless strictly needed.
+- Enforcing tight timeouts, response byte caps, and content constraints.
+- Never attaching privileged credentials to requests aimed at untrusted URLs.
 
-Việc chỉ kiểm tra chuỗi URL ban đầu **không đủ** nếu redirect/DNS thay đổi sau bước kiểm tra.
+Checking only the initial URL string **fails** if redirects or DNS changes alter where the connection actually lands.
 
-## 15. Workload identity và service account: đừng cho mọi service dùng một khóa chung
+## 15. Workload Identity and Service Accounts: Never Share One Key Across Services
 
-Một người dùng đăng nhập bằng tài khoản riêng; tương tự, mỗi service/workload nên có **identity riêng** để DB, broker và KMS phân biệt nó.
+Just as human users hold individual accounts, each service/workload should carry its own **distinct identity** so DBs, brokers, and KMS can tell them apart.
 
-### 15.1. Hai service, hai identity
+### 15.1. Separate Services, Separate Identities
 
 ~~~text
 lesson-api identity:
@@ -702,57 +702,57 @@ notification identity:
   can send email through approved provider
 ~~~
 
-Nếu cả ba dùng một API key quyền admin toàn nền tảng, không thể phân biệt hành động theo identity và rất khó thu hồi một service mà không làm hỏng các service khác.
+Sharing one platform-wide admin API key across all three eliminates per-service attribution and makes rotating/revoking one compromised component painful without breaking the rest.
 
-### 15.2. Long-lived secret và short-lived credentials
+### 15.2. Long-Lived Secrets vs. Short-Lived Credentials
 
-Một secret tĩnh tồn tại nhiều năm tạo rủi ro bị sao chép, khó rotate và khó biết bao nhiêu nơi đang dùng.
+Static secrets sitting around for years risk silent copying, difficult rotation, and untracked sprawl.
 
-Các nền tảng có thể cung cấp **workload identity federation/short-lived credentials** để workload chứng minh danh tính qua cơ chế nền tảng và nhận token ngắn hạn với audience/scope xác định. Không nên hard-code cloud access key vào image/container.
+Modern platforms provide **workload identity federation and short-lived credentials** so workloads prove identity via platform attestation and obtain short-TTL tokens scoped by audience and permissions. Never bake long-lived cloud access keys into container images.
 
-### 15.3. Service account không nhất thiết cần token của orchestrator
+### 15.3. Service Accounts Do Not Always Need an Orchestrator Token
 
-Một pod Kubernetes không gọi Kubernetes API có thể không cần mount service-account token tự động. Giảm dữ liệu xác thực trong container sẽ giảm những gì attacker lấy được nếu process bị chiếm.
+A Kubernetes pod that never calls the Kubernetes API does not need automatic service-account token mounting. Removing unneeded tokens shrinks what an attacker can steal if the process falls.
 
-Nhưng **không mount token** chỉ là một lớp; network, DB credentials và volume khác vẫn có thể tạo quyền rộng.
+Even so, **omitting that token is just one layer**; DB credentials, mounted secrets, and network reachability still govern total privilege.
 
-### 15.4. Audience, issuer và expiry của token
+### 15.4. Token Audience, Issuer, and Expiry
 
-Một token access chỉ có giá trị cho một resource server/ứng dụng trong phạm vi `audience` và quy tắc được định nghĩa. API nên xác minh issuer, audience, signature, expiry và các điều kiện liên quan. Không coi “JWT giải mã base64 thành công” là đã xác minh token.
+Access tokens are valid strictly for designated resource servers within their declared `audience` and claims. APIs must verify issuer, audience, cryptographic signature, expiration, and contextual rules. Never equate "base64-decoded a JWT successfully" with token verification.
 
-### 15.5. Secret rotation và kết nối cũ
+### 15.5. Secret Rotation and Existing Connections
 
-Thu hồi password/token có thể không tự đóng mọi connection đã xác thực hoặc invalidate mọi cache. Cần biết:
+Revoking a password or token does not automatically close already-authenticated connections or clear every cache. Account for:
 
-- Token/session expiry và revocation.
-- Cách thay credential không gián đoạn dịch vụ.
-- Connection pool và transaction đang mở.
-- Log/audit của việc sử dụng khóa.
-- Khả năng rollback khi rotation gặp sự cố.
+- Token/session expiration and active revocation.
+- Zero-downtime credential rotation workflows.
+- Connection pools and in-flight transactions.
+- Key-usage logging and auditing.
+- Safe rollback if a rotation misfires.
 
-## 16. Cấp quyền trong cơ sở dữ liệu: giới hạn schema, bảng, cột và hàng
+## 16. Database Privileges: Restrict Schemas, Tables, Columns, and Rows
 
-Một DB chứa thông tin nhạy cảm nên có **DB roles** riêng cho từng ứng dụng, thay vì mọi service đăng nhập bằng superuser.
+Databases holding sensitive data should assign **dedicated DB roles** per application rather than letting every service log in as superuser.
 
-### 16.1. Role chỉ đọc khác role ghi điểm
+### 16.1. Read-Only Role vs. Grade-Writing Role
 
-Một phương án tối thiểu:
+Minimal separation example:
 
-| DB role | Quyền cần | Quyền không cần |
+| DB Role | Needed Privileges | Unneeded Privileges |
 | --- | --- | --- |
-| `lesson_reader` | SELECT bài học đã công bố qua bảng/view phù hợp | DELETE và DDL |
-| `progress_writer` | Đọc/ghi tiến độ theo hàng và điều kiện được phép | Đọc mật khẩu/khóa KMS |
-| `grade_submitter` | Ghi điểm theo giao diện/transaction được kiểm soát | GRANT ROLE, DROP TABLE |
-| `analytics_reader` | Đọc view tổng hợp đã ẩn danh/giới hạn | Đọc toàn bộ thông tin cá nhân |
-| `migration_role` | DDL cần thiết trong cửa sổ migration | Sử dụng làm credential runtime |
+| `lesson_reader` | `SELECT` published lessons via curated tables/views | `DELETE` and DDL |
+| `progress_writer` | Read/write progress rows within allowed predicates | Read password hashes or KMS keys |
+| `grade_submitter` | Write grades via controlled interface/transactions | `GRANT ROLE`, `DROP TABLE` |
+| `analytics_reader` | Read anonymized/aggregated views | Read full personal records |
+| `migration_role` | Required DDL strictly inside migration windows | Long-lived runtime credentials |
 
-### 16.2. Ví dụ GRANT/REVOKE PostgreSQL
+### 16.2. PostgreSQL `GRANT/REVOKE` Example
 
-Giả sử có schema `learning` và bảng `learning.grade_reports` được thiết kế riêng:
+Suppose schema `learning` contains a purpose-built table `learning.grade_reports`:
 
 ~~~sql
--- Các lệnh chỉ minh họa việc cấp quyền; không chạy nguyên văn
--- lên production khi chưa kiểm tra quyền, owner và role thừa kế.
+-- Illustrative privilege statements only; do not run verbatim
+-- in production without checking permissions, ownership, and role inheritance.
 CREATE ROLE grade_report_reader NOLOGIN;
 
 GRANT USAGE ON SCHEMA learning TO grade_report_reader;
@@ -762,19 +762,19 @@ ON learning.grade_reports
 TO grade_report_reader;
 ~~~
 
-Role `grade_report_reader` là nhóm quyền không đăng nhập. Sau đó có thể gán role này cho principal runtime đã được cấp đúng danh tính, tùy chính sách PostgreSQL.
+`grade_report_reader` is a non-login privilege role that can be granted to properly authenticated runtime principals per PostgreSQL policy.
 
-**Giới hạn quan trọng:** `GRANT SELECT(column...)` chỉ kiểm soát quyền trên cột trong những trường hợp được hỗ trợ; nó **không tự lọc các hàng theo tenant**. Muốn kiểm soát từng hàng cần thêm RLS/view/policy/đường API thích hợp. Kiểm tra role memberships và các quyền khác: một role còn có thể nhận quyền rộng qua thừa kế hay `PUBLIC`.
+**Critical limitation:** `GRANT SELECT(column...)` controls column visibility where supported; it **does not filter rows by tenant**. Per-row boundaries require RLS, views, policies, or strict API layers. Check role memberships and grants—broad access can leak via inheritance or `PUBLIC`.
 
 ### 16.3. Row-Level Security (RLS)
 
-RLS của PostgreSQL có thể đặt chính sách lọc hàng theo role và biểu thức. Ví dụ **khái niệm** với schema đã có `tenant_id`:
+PostgreSQL RLS applies row-filtering predicates by role and expression. **Conceptual** example on a schema containing `tenant_id`:
 
 ~~~sql
 ALTER TABLE learning.grade_reports ENABLE ROW LEVEL SECURITY;
 
--- Giá trị app.tenant_id giả định được ứng dụng đáng tin
--- thiết lập trước khi chạy truy vấn trong transaction.
+-- Assumes app.tenant_id is set securely by a trusted application
+-- before running queries inside the transaction.
 CREATE POLICY grade_read_same_tenant
 ON learning.grade_reports
 FOR SELECT
@@ -786,39 +786,39 @@ USING (
 );
 ~~~
 
-**Cảnh báo quan trọng:** `current_setting('app.tenant_id')` là một **session setting có thể bị thao tác bởi code/SQL có đủ khả năng**. Nó **không phải** nguồn định danh chống lại attacker được phép chạy SQL tùy ý dưới cùng DB role. Muốn dùng mô hình này, ứng dụng phải xác minh tenant từ identity đáng tin, kiểm soát toàn bộ SQL có thể thực thi, đặt/reset session context đúng transaction/connection pool, dùng truy vấn tham số và thiết kế bảo vệ mạnh hơn khi threat model có SQL injection.
+**Important warning:** `current_setting('app.tenant_id')` is a **session variable changeable by SQL/code able to run arbitrary statements**. It is **not** a trust anchor against attackers capable of executing arbitrary SQL under that DB role. Using this pattern safely requires verifying tenant from trusted identity, preventing arbitrary SQL execution, resetting session settings cleanly per transaction/connection-pool checkout, parameterizing queries, and enforcing stronger defenses whenever SQL injection lies in scope.
 
-### 16.4. RLS cũng có quyền đặc biệt
+### 16.4. RLS Also Has Bypass Cases
 
-Trong PostgreSQL, **table owner** thường có thể bypass RLS, trừ khi bật `FORCE ROW LEVEL SECURITY` theo hành vi hệ; superuser và role có `BYPASSRLS` có thể bỏ qua policy. Ngoài ra view/security definer và role membership có thể làm kết quả khác kỳ vọng. Vì thế:
+In PostgreSQL, a **table owner** typically bypasses RLS unless `FORCE ROW LEVEL SECURITY` is enabled per DB behavior; superusers and roles with `BYPASSRLS` also skip policies. Views, `SECURITY DEFINER` functions, and inherited roles can likewise alter behavior. Always:
 
-- Runtime account không nên là owner của bảng nhạy cảm.
-- Không chạy ứng dụng bằng superuser/role bypass.
-- Kiểm thử dưới **identity runtime thật**, không chỉ bằng tài khoản quản trị.
-- Rà soát quyền và policy khi tạo view/function.
+- Avoid running runtime accounts as owners of sensitive tables.
+- Never run apps as superuser or `BYPASSRLS`.
+- Test policies under **actual runtime identities**, not admin accounts.
+- Audit grants and behavior whenever introducing views or `SECURITY DEFINER` routines.
 
-### 16.5. Data privilege khác migration privilege
+### 16.5. Data Privileges vs. Migration Privileges
 
-Ứng dụng đọc tiến độ không cần quyền `ALTER TABLE`. Migration cần quyền DDL nhưng nên được dùng theo pipeline/vòng đời riêng, không để API production giữ credential migration vĩnh viễn.
+An API reading learner progress does not need `ALTER TABLE`. Schema migrations need DDL privileges inside dedicated CI/CD windows—never leave migration credentials embedded in long-running production APIs.
 
-### 16.6. Tham số hóa truy vấn không thay authorization
+### 16.6. Parameterized Queries Do Not Replace Authorization
 
-Parameter binding giúp phòng một số SQL injection, nhưng một câu truy vấn đã tham số hóa vẫn có thể đọc nhầm tenant nếu không có điều kiện/policy đúng. Ngược lại, RLS không có nghĩa được phép bỏ mọi kiểm tra input hoặc quyền ở API.
+Parameter binding mitigates SQL injection, yet a parameterized query still reads another tenant's rows if tenant filtering or RLS is missing. Conversely, RLS never excuses skipping API input validation or object authorization.
 
-## 17. Quyền theo đối tượng trong ứng dụng: lỗi IDOR/BOLA và TOCTOU
+## 17. Object-Level Authorization in Apps: IDOR/BOLA and TOCTOU
 
-### 17.1. Đổi ID không được đổi quyền
+### 17.1. Changing an ID Must Never Change Permissions
 
-Xét API:
+Consider API endpoints:
 
 ~~~text
 GET /api/students/101/grades
 GET /api/students/102/grades
 ~~~
 
-Nếu học viên 101 đăng nhập rồi chỉ cần đổi URL thành 102 để đọc điểm người khác, đây là lỗi phân quyền theo đối tượng, thường được mô tả là **IDOR/BOLA**.
+If learner 101 authenticates and simply swaps `101` for `102` in the URL to read someone else's grades, that is broken object-level authorization, commonly known as **IDOR/BOLA**.
 
-Kiểm soát đúng phải bảo đảm:
+Proper enforcement ensures:
 
 ~~~text
 authenticate(request)
@@ -827,113 +827,113 @@ authorize(subject, "grade:read", target_grade)
 return only authorized data
 ~~~
 
-`grade_id` hay `student_id` nằm trong URL không phải bằng chứng người gọi sở hữu đối tượng đó.
+A `grade_id` or `student_id` in the URL never proves the caller owns or may access that object.
 
-### 17.2. Quyền nên áp ở tầng đủ gần dữ liệu
+### 17.2. Enforce Permissions Close to the Data
 
-Nếu API A kiểm tra tenant nhưng service B nhận `student_id` từ queue mà không có identity/context đáng tin, service B có thể vô tình xử lý tác vụ sai tenant. Thiết kế cần định nghĩa những claim nào được tin, cách truyền context và nơi **thực thi quyết định cuối**.
+If API A checks tenant identity yet service B pulls `student_id` from a queue without trustworthy identity/context metadata, service B might process the wrong tenant's data. Define which claims are trusted, how context propagates, and where the **final enforcement point** sits.
 
-### 17.3. TOCTOU — kiểm tra trước rồi trạng thái thay đổi
+### 17.3. TOCTOU — Checking Before State Changes
 
-**Time-of-check to time-of-use** xảy ra khi quyền hoặc trạng thái tài nguyên đổi giữa lúc kiểm tra và lúc thao tác.
-
-~~~text
-t1: API thấy teacher X được phân công lớp A.
-t2: Admin thu hồi phân công đó.
-t3: API dùng kết quả check cũ để sửa điểm lớp A.
-~~~
-
-Nếu nghiệp vụ cần chặn tuyệt đối sau khi thu hồi, phải thiết kế transaction/lock/version/revalidation phù hợp; chỉ cache kết quả authorization lâu dài có thể không đủ.
-
-### 17.4. Quan hệ nghiệp vụ có thể thay đổi
-
-Teacher chuyển lớp, student rời khóa, file được chuyển owner và certificate bị thu hồi đều làm quyền biến đổi. RLS/ABAC/ReBAC phải có cơ chế **đồng bộ trạng thái quan hệ** và chính sách thu hồi, không chỉ gắn role tĩnh.
-
-### 17.5. Permission theo hành động cụ thể
-
-“Có quyền đọc bài nộp” không đồng nghĩa:
-
-- Có quyền sửa bài nộp.
-- Có quyền chấm điểm.
-- Có quyền xuất hàng loạt.
-- Có quyền chia sẻ liên kết công khai.
-- Có quyền giải mã bản sao lưu.
-
-Tách action cụ thể giúp giảm quyền thừa và tăng khả năng audit.
-
-## 18. Khóa và secret: cách ly dữ liệu thôi chưa đủ nếu khóa quá rộng
-
-Một hệ thống mã hóa điểm bằng AEAD nhưng đưa **cùng key giải mã mọi tenant** cho mọi API instance vẫn có rủi ro blast radius cao nếu một instance bị chiếm.
-
-### 18.1. Key scope
-
-Có thể tách:
-
-- Khóa dữ liệu của mỗi tenant.
-- Khóa theo object/nhóm dữ liệu.
-- Khóa ký chứng chỉ riêng với khóa giải mã dữ liệu.
-- Khóa production khác staging/dev.
-- Khóa ngắn hạn cho session và key data-at-rest dài hạn.
-
-Cách chia phải theo threat model và chi phí vận hành; không nhất thiết mỗi hàng đều cần một key riêng.
-
-### 18.2. KMS/HSM: cấp quyền sử dụng, không xuất toàn bộ khóa
-
-Một dịch vụ chứng chỉ có thể được cấp quyền **Sign** đối với một signing key qua KMS/HSM, thay vì được cấp quyền export private key ra filesystem. Dịch vụ khác có thể chỉ được **Verify** bằng public key.
-
-Nhưng nếu certificate worker bị chiếm và có quyền gọi `Sign`, attacker vẫn có thể cố tạo chữ ký trong phạm vi permission. Cần thêm **giới hạn nghiệp vụ, approval, audit, quota và key-use policy**.
-
-### 18.3. Envelope encryption và quyền unwrap
-
-Mô hình:
+**Time-of-check to time-of-use** occurs when permissions or resource state change between validation and execution:
 
 ~~~text
-KMS giữ KEK
-    |
-    v
-Wrap/unwrap DEK theo quyền
-    |
-    v
-Ứng dụng AEAD encrypt/decrypt dữ liệu
+t1: API verifies teacher X is assigned to class A.
+t2: Admin revokes that assignment.
+t3: API uses stale check result to modify class A's grades.
 ~~~
 
-Nếu một service chỉ cần đọc bảng mô tả khóa học, nó không cần quyền `Decrypt` các DEK của điểm học viên. Nếu một worker chỉ cần xử lý school-A, không nên cấp quyền unwrap DEK của mọi trường.
+Where revocation must block writes strictly, design transactions, locks, version checks, or revalidation accordingly; relying solely on long-lived authorization caches falls short.
 
-### 18.4. Secret injection
+### 17.4. Business Relationships Change
 
-Secret có thể được cung cấp qua secret manager, volume hoặc một cơ chế identity đã xác thực. Những rủi ro thực tế:
+Teachers switch classes, students drop courses, files change owners, and certificates get revoked. RLS/ABAC/ReBAC must enforce **timely state synchronization** and revocation—not static role assignments alone.
 
-- Secret bị in ra logs/traces.
-- Environment variable bị chụp trong diagnostic process dump hoặc môi trường điều hành.
-- Secret volume có permission quá rộng.
-- Backup container/file chứa secret.
-- Credential cùng tồn tại trên nhiều môi trường.
-- Rotation không cập nhật kết nối đang giữ credential cũ.
+### 17.5. Action-Specific Granularity
 
-Tối thiểu hóa **ai có thể đọc secret**, **thời hạn sống** và **phạm vi sử dụng**, không chỉ chọn nơi cất.
+"Allowed to read a submission" does not mean:
 
-### 18.5. Key compromise không được “sửa” chỉ bằng đổi tên key
+- Allowed to edit that submission.
+- Allowed to assign a grade.
+- Allowed to bulk-export submissions.
+- Allowed to generate public share links.
+- Allowed to decrypt system backups.
 
-Đổi `key_id` trong metadata không thu hồi bí mật đã lộ. Cần rotation thực sự, revoke quyền, rewrap/re-encrypt nếu cần, phân tích dữ liệu nào đã có thể bị giải mã, và đối soát audit theo quy trình sự cố.
+Separating concrete actions cuts excess authority and sharpens audit logs.
 
-## 19. Multi-tenant isolation: không để một trường học xem dữ liệu trường khác
+## 18. Keys and Secrets: Data Isolation Fails If Key Scope Is Too Broad
 
-Một nền tảng có thể phục vụ nhiều **tenant**, mỗi tenant là một trường hoặc tổ chức có tập học viên, khóa học và nhân sự riêng.
+A system encrypting grades with AEAD yet handing **one decryption key covering all tenants** to every API instance still faces a massive blast radius if one instance falls.
 
-### 19.1. Những kiểu phân tách dữ liệu
+### 18.1. Key Scope
 
-| Thiết kế | Mô tả | Lợi ích và đánh đổi |
+Partition keys thoughtfully:
+
+- Per-tenant data encryption keys.
+- Per-object or data-group keys.
+- Separate certificate-signing keys from data-encryption keys.
+- Distinct keys for production vs. staging/dev.
+- Short-lived session keys vs. long-lived data-at-rest keys.
+
+Granularity must fit the threat model and operational burden—not every DB row demands its own independent key.
+
+### 18.2. KMS/HSM: Grant Usage Rights, Not Raw Key Export
+
+A certificate service can be granted **`Sign` permission** against a KMS/HSM key rather than permission to export private key bytes to disk. Verifiers may only hold the public key for **`Verify`**.
+
+Still, if a compromised certificate worker holds broad `Sign` permission, attackers can forge signatures within that scope. Add **business validation, approvals, auditing, quotas, and key-usage policies**.
+
+### 18.3. Envelope Encryption and Unwrap Permissions
+
+Pattern:
+
+~~~text
+KMS protects KEK
+    |
+    v
+Wrap / unwrap DEK per policy
+    |
+    v
+App performs AEAD encrypt / decrypt on data
+~~~
+
+A service reading public course catalogs needs no `Decrypt` access to learner grade DEKs. A worker dedicated to `school-A` must never hold permission to unwrap DEKs belonging to every school.
+
+### 18.4. Secret Injection Risks
+
+Secrets may arrive via secret managers, mounted volumes, or federated workload identity. Common pitfalls include:
+
+- Secrets printed in logs or error traces.
+- Environment variables captured in diagnostic crash dumps or process listings.
+- Secret volumes mounted with overly broad file permissions.
+- Container backups capturing secrets.
+- Same credentials reused across environments.
+- Rotations failing to refresh connections holding stale credentials.
+
+Minimize **who can read secrets, how long they live, and where they work**, not merely where they are stored.
+
+### 18.5. Key Compromise Cannot Be "Fixed" by Renaming a Key
+
+Changing a `key_id` metadata label does not revoke leaked secret material. Execute genuine rotation, revoke old access, rewrap/re-encrypt where warranted, audit what data could have been decrypted, and follow incident-response workflows.
+
+## 19. Multi-Tenant Isolation: Prevent One School from Viewing Another School's Data
+
+A single platform can serve multiple **tenants**, where each tenant is a school or organization with its own learners, courses, and staff.
+
+### 19.1. Data Partitioning Models
+
+| Design | Description | Benefits & Trade-Offs |
 | --- | --- | --- |
-| Shared DB, shared tables | Mọi tenant chung bảng, có `tenant_id` | Tiết kiệm tài nguyên; yêu cầu row policy rất chặt |
-| Shared DB, separate schema | Mỗi tenant có schema riêng | Ranh giới tên rõ hơn; vẫn dùng DB server chung |
-| Separate databases | Mỗi tenant có DB riêng | Cô lập quản trị/backup tốt hơn trong một số trường hợp; tăng vận hành |
-| Separate accounts/projects/clusters | Tách cả compute, IAM, mạng và storage | Ranh giới mạnh hơn nhưng chi phí/cấu hình phức tạp |
+| Shared DB, shared tables | All tenants share tables keyed by `tenant_id` | Resource-efficient; requires rock-solid row policies |
+| Shared DB, separate schemas | Dedicated schema per tenant | Clearer namespace separation; still shares DB server |
+| Separate databases | Dedicated DB per tenant | Stronger admin/backup isolation in some setups; higher ops load |
+| Separate accounts / projects / clusters | Splits compute, IAM, network, and storage | Strongest boundary at higher cost and config complexity |
 
-Không có lựa chọn luôn tối ưu. Đánh giá dữ liệu, quy định, tenant size, nhu cầu truy vấn liên tenant, khả năng scale, quyền admin và fault domain.
+No single pattern is universally optimal. Weigh data sensitivity, compliance rules, tenant size, cross-tenant reporting needs, scaling, admin access, and fault domains.
 
-### 19.2. Tenant ID phải được bảo vệ
+### 19.2. Protect Tenant IDs Against Client Tampering
 
-Một API nhận JSON:
+An API receiving JSON:
 
 ~~~json
 {
@@ -942,11 +942,11 @@ Một API nhận JSON:
 }
 ~~~
 
-không nên lấy `tenant_id` do client gửi làm bằng chứng quyền. API cần xác định tenant từ identity/context đã xác thực và đối chiếu với target resource. Tenant ID trong URL/body có thể là **tham số chọn đối tượng**, không phải bằng chứng sở hữu đối tượng.
+must never trust a client-supplied `tenant_id` as proof of permission. Derive the caller's authorized tenant from verified identity/context and check target-resource membership. Any tenant ID in the URL/body acts purely as an **object selector**, never proof of ownership.
 
-### 19.3. Lỗi “quên điều kiện tenant”
+### 19.3. The "Missing Tenant Filter" Bug
 
-Một truy vấn:
+A query:
 
 ~~~sql
 SELECT student_id, final_score
@@ -954,7 +954,7 @@ FROM grade_reports
 WHERE course_id = $1;
 ~~~
 
-có thể trả dữ liệu từ nhiều tenant nếu `course_id` không phải định danh toàn cục duy nhất. Phải có policy/điều kiện tin cậy như:
+can return rows across multiple tenants whenever `course_id` is not globally unique. Enforce a trustworthy tenant predicate:
 
 ~~~sql
 SELECT student_id, final_score
@@ -963,55 +963,55 @@ WHERE tenant_id = $1
   AND course_id = $2;
 ~~~
 
-`$1` phải đến từ context đã xác thực, không chỉ do client tự khai; và **RLS/DB role** có thể tăng cường lớp bảo vệ nếu được thiết kế đúng.
+`$1` must come from authenticated server context rather than raw client claims; **RLS and scoped DB roles** reinforce this boundary when properly built.
 
-### 19.4. Cách ly dữ liệu khác cách ly tài nguyên
+### 19.4. Data Isolation Differs from Resource Isolation
 
-Tenant A có thể không đọc được dữ liệu tenant B nhưng vẫn có thể gửi 100.000 request/giây, làm chung DB connection pool cạn và khiến B không dùng được sản phẩm.
+Tenant A might be blocked from reading tenant B's data yet still flood 100,000 requests/sec, draining the shared DB connection pool and locking tenant B out of the service.
 
-Do đó cần xem cả:
+Address all of:
 
-- Row/column/data access isolation.
-- CPU, memory, disk, queue và DB connection quotas.
-- Rate limit theo tenant và fairness.
-- Key/secret scope.
-- Backup/restore và khả năng xóa dữ liệu theo tenant.
-- Audit, logging và observability không làm lộ thông tin liên tenant.
+- Row, column, and object data isolation.
+- CPU, memory, disk, queue, and DB connection quotas.
+- Per-tenant rate limiting and fairness.
+- Key and secret scoping.
+- Per-tenant backups, restores, and data deletion.
+- Auditing, logging, and observability without cross-tenant data leakage.
 
-### 19.5. Nhân viên hỗ trợ có cần xem mọi tenant?
+### 19.5. Should Support Staff View Every Tenant?
 
-Một bộ phận support có thể cần khả năng hỗ trợ nhiều trường, nhưng không nên mặc định có quyền tải toàn bộ điểm số. Có thể dùng workflow:
+A support team may assist multiple schools yet rarely needs standing authority to dump all grades. A better workflow:
 
 ~~~text
-Support agent được phân công ticket cụ thể
+Support agent assigned to specific ticket
         |
         v
-Kiểm tra tenant/tài nguyên liên quan
+Verify associated tenant & resource
         |
         v
-Cấp quyền JIT chỉ đọc trong thời gian ticket
+Grant read-only JIT access for ticket duration
         |
         v
-Audit và tự thu hồi
+Audit and auto-revoke
 ~~~
 
-Tách quyền hỗ trợ thông thường khỏi quyền điều tra an ninh hoặc phục hồi cấp cao.
+Separate routine customer support privileges from security-investigation or break-glass recovery roles.
 
-## 20. Cloud IAM: tránh quyền wildcard và phạm vi tài nguyên không cần thiết
+## 20. Cloud IAM: Avoid Wildcards and Overly Broad Resource Scopes
 
-Hạ tầng cloud thường có cơ chế quản lý danh tính và quyền (IAM) ở mức API, tài nguyên, project/account hoặc tổ chức.
+Cloud infrastructure typically enforces Identity and Access Management (IAM) across APIs, resources, projects/accounts, and organizations.
 
-Một policy có thể chứa:
+Policies generally specify:
 
-- **Principal:** workload identity hoặc người dùng.
-- **Action:** đọc object, ghi object, tạo máy, chỉnh IAM...
-- **Resource:** bucket, object prefix, key, database hay namespace.
-- **Condition:** môi trường, tag, thời điểm hoặc ngữ cảnh được provider hỗ trợ.
-- **Effect:** cho phép hoặc từ chối theo cách policy engine đánh giá.
+- **Principal:** workload identity or user.
+- **Action:** read object, write object, launch VM, edit IAM, etc.
+- **Resource:** bucket, object prefix, key, database, or namespace.
+- **Condition:** environment, tags, timestamp, or provider-supported context.
+- **Effect:** allow or deny per policy evaluation rules.
 
-### 20.1. Wildcard là tín hiệu cần rà soát
+### 20.1. Wildcards Are a Red Flag Requiring Review
 
-Một policy tương đương ý tưởng:
+A conceptual policy like:
 
 ~~~text
 principal = notification-worker
@@ -1019,7 +1019,7 @@ actions = "*"
 resources = "*"
 ~~~
 
-sẽ rộng hơn nhiều so với:
+is drastically broader than:
 
 ~~~text
 principal = notification-worker
@@ -1028,35 +1028,35 @@ resources = ["school-notifications/queue", "approved-mail-provider"]
 conditions = ["production", "valid-workload-identity"]
 ~~~
 
-Các action/resource ở ví dụ trên là **ký hiệu khái niệm, không phải tên action chính thức của AWS, Azure hay GCP**.
+The action and resource identifiers above are **conceptual labels, not official AWS, Azure, or GCP action names**.
 
-### 20.2. Scope theo object/prefix cũng có giới hạn
+### 20.2. Prefix Scoping Has Limits Too
 
-Cho phép đọc mọi object trong một prefix có thể vẫn quá rộng nếu prefix ấy chứa file của nhiều tenant. Cần thiết kế data layout, resource tags và IAM policy sao cho phạm vi **quyền thực tế** khớp yêu cầu nghiệp vụ.
+Permitting reads across an entire bucket prefix remains overly broad if multiple tenants store files under that prefix. Align data layout, resource tags, and IAM policies so **effective access** matches business boundaries.
 
-### 20.3. Quyền quản trị IAM có thể kéo theo quyền gián tiếp
+### 20.3. IAM Admin Rights Create Indirect Access Paths
 
-Một principal không trực tiếp có quyền đọc DB nhưng có quyền **tạo service account có quyền đọc DB**, **thay policy** hoặc **triển khai code thay thế vào workload có quyền DB** có thể đạt quyền tương đương theo con đường gián tiếp.
+A principal lacking direct DB read rights yet able to **create a service account with DB read access**, **edit IAM policies**, or **deploy code into a DB-privileged workload** effectively possesses indirect DB access.
 
-Vì vậy cần xét **permission escalation paths**, không chỉ bảng action đang được gán trực tiếp.
+Always analyze **permission escalation paths**, not just directly attached read/write actions.
 
-### 20.4. Quy tắc hợp nhất policy phụ thuộc provider
+### 20.4. Policy Evaluation Order Depends on the Provider
 
-Một cloud provider có thể có nhiều lớp policy: identity policy, resource policy, organization guardrails, permission boundaries, deny policy, role assumption và điều kiện trust.
+Cloud vendors layer identity policies, resource policies, organization guardrails, permission boundaries, deny policies, role assumptions, and trust conditions.
 
-Đừng tuyên bố “deny luôn thắng” hoặc “allow ở một nơi là đủ” mà không kiểm tra **ngữ nghĩa kết hợp policy chính xác của nền tảng**.
+Never declare "deny always wins" or "one allow suffices" without checking **your specific cloud platform's exact evaluation semantics**.
 
-### 20.5. Ký danh và phân chia môi trường
+### 20.5. Credential and Environment Separation
 
-Khóa/role dành cho `development` không nên có quyền sửa `production`. Một pipeline build thử nghiệm không cần đọc secret production. Tách account/project/role và áp điều kiện môi trường giúp giảm hậu quả của lỗi hoặc rò credential ở môi trường ít tin cậy hơn.
+Keys and roles built for `development` must never modify `production`. Experimental CI builds must never read production secrets. Separating accounts, projects, roles, and environment conditions limits the blast radius of bugs or leaked test credentials.
 
-## 21. Kubernetes: security context và network policy chỉ là các lớp bổ sung
+## 21. Kubernetes: Security Contexts and NetworkPolicies Are Only Supporting Layers
 
-Nếu hệ thống triển khai bằng Kubernetes, có thể áp nhiều cơ chế ở cấp workload và cluster.
+Clusters running Kubernetes expose workload- and cluster-level controls.
 
-### 21.1. Ví dụ security context cho một API chỉ đọc
+### 21.1. Security Context Example for a Read-Only API
 
-Một đoạn manifest minh họa:
+Illustrative manifest:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -1099,21 +1099,21 @@ spec:
               memory: "256Mi"
 ~~~
 
-Giải thích:
+Explanation:
 
-- `runAsNonRoot` và `runAsUser` yêu cầu image/app tương thích với identity không đặc quyền.
-- `allowPrivilegeEscalation: false` giới hạn một số đường tăng đặc quyền theo cơ chế Linux/container runtime.
-- `readOnlyRootFilesystem` có thể đòi **mount scratch** cho file tạm khi ứng dụng cần.
-- `capabilities.drop: [ALL]` giảm capability Linux, nhưng có thể cần điều chỉnh nếu app hợp lệ yêu cầu một khả năng đặc biệt.
-- `seccompProfile: RuntimeDefault` yêu cầu runtime dùng profile mặc định phù hợp, **không phải lời hứa tuyệt đối về mọi syscall nguy hiểm**.
-- `requests/limits` hỗ trợ lập lịch và kiểm soát tài nguyên theo khả năng runtime, không thay quyền truy cập dữ liệu.
-- `automountServiceAccountToken: false` tránh tự cấp token Kubernetes API cho một pod không cần API ấy.
+- `runAsNonRoot` and `runAsUser` require the image and application to run cleanly without root privileges.
+- `allowPrivilegeEscalation: false` blocks certain kernel/runtime privilege-escalation mechanisms.
+- `readOnlyRootFilesystem` may require an explicit **scratch volume mount** for temporary files.
+- `capabilities.drop: [ALL]` strips Linux capabilities, though legitimate special needs might require explicitly adding a single capability back.
+- `seccompProfile: RuntimeDefault` applies the container runtime's default syscall filter—**not an absolute guarantee against every dangerous syscall**.
+- `requests/limits` guide scheduling and enforce resource ceilings, without substituting for data access controls.
+- `automountServiceAccountToken: false` prevents mounting a Kubernetes API token inside a pod that never calls the Kubernetes API.
 
-**Chú ý:** image tag `v1.2.3` ở đây chỉ minh họa; triển khai nghiêm ngặt có thể cần pin image digest và xác minh provenance. Manifest không bao gồm toàn bộ Pod Security Standards, probes, secret mounts hay network policy. Không chạy thẳng trên production mà chưa kiểm tra tương thích/version.
+**Note:** Image tag `v1.2.3` is illustrative only; strict deployments pin image digests and verify provenance. This snippet omits Pod Security Standards, probes, secret mounts, and network policies. Never apply directly to production without verifying compatibility and versions.
 
-### 21.2. Default-deny NetworkPolicy
+### 21.2. Default-Deny `NetworkPolicy`
 
-Ví dụ giới hạn tất cả pod trong namespace `learning` ở cả ingress và egress, trước khi tạo rule cho đường cần thiết:
+Restricting all ingress and egress inside namespace `learning` before punching explicit allow rules:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -1128,250 +1128,250 @@ spec:
     - Egress
 ~~~
 
-Ý nghĩa: các pod được policy chọn bị isolate cho hai hướng theo **NetworkPolicy semantics**. Cần bổ sung policy allow cho DNS, API, DB, metrics và những đường hợp lệ. Không phải tự có một policy deny là ứng dụng vẫn hoạt động.
+Meaning: selected pods are isolated in both directions under **NetworkPolicy semantics**. Explicit allow rules must follow for DNS, APIs, DBs, metrics, and required flows—deploying deny alone will block legitimate traffic.
 
-### 21.3. Cần CNI hỗ trợ thực thi
+### 21.3. Requires CNI Support for Enforcement
 
-Kubernetes NetworkPolicy chỉ được thực thi khi network plugin/CNI hỗ trợ. Nó cũng không có cùng hành vi đối với mọi loại traffic, node networking, `hostNetwork` hoặc phiên bản runtime. Phải **thử kết nối thật** dưới cấu hình cụ thể.
+Kubernetes `NetworkPolicy` is enforced only when the cluster's CNI plugin supports it, and behaviors vary across traffic types, node networking, `hostNetwork`, and runtime versions. Always **run live connectivity tests** against the actual configuration.
 
-### 21.4. RBAC của Kubernetes khác quyền trong ứng dụng
+### 21.4. Kubernetes RBAC Differs from Application Authorization
 
-Kubernetes RBAC điều khiển ai gọi **Kubernetes API** (đọc pod, sửa deployment, xem secret...). Nó không tự giới hạn học viên nào xem được điểm của ai trong API của sản phẩm.
+Kubernetes RBAC governs who calls the **Kubernetes API** (reading pods, editing deployments, viewing Secrets). It does not control which learner can view another learner's grades inside your web API.
 
-Một pod không có quyền đọc Kubernetes Secret **vẫn có thể** lấy database password từ biến môi trường hoặc secret mount được cấp sẵn. Cần rà soát cả RBAC lẫn dữ liệu/volume được đưa vào workload.
+A pod lacking RBAC permission to read Kubernetes `Secret` objects **can still read** database passwords injected as environment variables or mounted secret volumes. Audit both RBAC and injected credentials/volumes.
 
-### 21.5. Tránh privileged/host mounts khi không cần
+### 21.5. Avoid Privileged Containers and Host Mounts Unless Strictly Needed
 
-Các cấu hình cần đặc biệt xem xét:
+Scrutinize configurations such as:
 
 - `privileged: true`.
-- Mount `/var/run/docker.sock` hoặc socket quản trị runtime.
-- Mount thư mục nhạy cảm của host ở chế độ ghi.
-- `hostPID`, `hostNetwork` hoặc device access không cần thiết.
-- Chạy pod bằng identity cloud có quyền toàn cluster.
+- Mounting `/var/run/docker.sock` or container-runtime admin sockets.
+- Writable mounts of sensitive host directories.
+- Unneeded `hostPID`, `hostNetwork`, or host device access.
+- Running pods under cluster-wide cloud IAM roles.
 
-Một policy “worker chỉ đọc file nộp” không có tác dụng nếu container ấy đồng thời có socket quản trị host cho phép điều khiển các workload khác.
+A policy declaring "worker reads only submitted files" means little if its container mounts a host runtime socket capable of controlling sibling workloads.
 
-## 22. CI/CD và supply chain: tài khoản build không nên được toàn quyền production
+## 22. CI/CD and Supply Chain: Build Accounts Must Never Hold Full Production Power
 
-**Pipeline build/test/deploy** là một nguồn rủi ro lớn vì nó có thể tạo code chạy trong production.
+The **build/test/deploy pipeline** poses major risk because it produces and ships code directly into production.
 
-### 22.1. Các quyền cần tách
+### 22.1. Privileges to Separate
 
-| Thành phần | Quyền thường cần | Quyền nên tránh |
+| Component | Typically Needed Privileges | Privileges to Avoid |
 | --- | --- | --- |
-| Pull-request test job | Đọc code, chạy test ở sandbox | Đọc production secrets, deploy production |
-| Build job | Đọc source/registry, push artifact đã kiểm chứng | Thay policy IAM production |
-| Release manager/deployment job | Triển khai artifact được duyệt vào môi trường xác định | Đọc toàn bộ dữ liệu học viên |
-| Migration job | DDL cho schema xác định trong cửa sổ kiểm soát | Dùng làm credential runtime lâu dài |
-| Signing job | Yêu cầu ký artifact hợp lệ theo policy | Export signing private key |
-| Runtime service | Gọi API/DB theo nghiệp vụ | Tạo role cloud, sửa pipeline |
+| Pull-request test job | Read code, run sandboxed tests | Read production secrets, deploy to production |
+| Build job | Read source/registry, push verified artifacts | Alter production IAM policies |
+| Release / deployment job | Deploy approved artifacts to target environment | Read full learner datasets |
+| Migration job | Execute targeted schema DDL in controlled window | Serve as long-lived runtime credentials |
+| Signing job | Sign valid artifacts per policy | Export raw signing private keys |
+| Runtime service | Call business APIs and DBs | Create cloud roles, edit CI pipelines |
 
-### 22.2. Pull request không tin cậy
+### 22.2. Untrusted Pull Requests
 
-Một pipeline thực thi code từ pull request chưa được duyệt không nên được cấp secret production chỉ để kiểm tra test tích hợp. Những file/script trong PR có thể làm nhiều việc nếu pipeline cho phép thực thi.
+Pipelines executing unapproved pull-request code must never receive production secrets just to run integration checks. Arbitrary PR scripts can read whatever credentials are exposed in job execution.
 
-Tách luồng **untrusted code** khỏi luồng có credential mạnh; giới hạn trigger, người phê duyệt, môi trường và token scope.
+Separate **untrusted code** flows from high-privilege deployment pipelines; restrict triggers, approvers, environments, and token scopes.
 
-### 22.3. Artifact provenance
+### 22.3. Artifact Provenance
 
-Cần biết:
+Track and verify:
 
-- Code nào đã được build?
-- Job/identity nào tạo artifact?
-- Dependency/base image nào được sử dụng?
-- Artifact có bị sửa sau build không?
-- Ai/điều kiện nào cho phép triển khai?
+- Which commit/source produced the build?
+- Which job/identity built the artifact?
+- Which dependencies and base images were included?
+- Was the artifact tampered with post-build?
+- Who and what conditions approved deployment?
 
-Có thể dùng artifact signing, digest pinning, provenance/attestation, dependency review và policy kiểm chứng. Nhưng **artifact ký hợp lệ** không có nghĩa code không có lỗi; nó chỉ hỗ trợ bảo đảm nguồn/tính toàn vẹn trong phạm vi xác minh.
+Use artifact signing, digest pinning, provenance attestations, dependency review, and verification policies. Keep in mind that a **validly signed artifact** proves provenance/integrity within verification scope—not that its code is bug-free.
 
-### 22.4. Quyền deploy là quyền gián tiếp rất mạnh
+### 22.4. Deploy Permission Is Powerful Indirect Access
 
-Một principal chỉ có quyền `deploy:update` đối với progress API vẫn có thể tạo rủi ro lớn: nếu nó thay được container image và workload runtime có quyền DB, code mới có thể dùng **quyền runtime**.
+A principal holding only `deploy:update` on the progress API still poses major risk: swapping the container image lets new code wield the **progress API's runtime permissions** (including DB access).
 
-Vì vậy quyền sửa deployment/config, quyền đọc secret runtime và quyền phê duyệt release phải được phân tích như **đường dẫn leo thang đặc quyền**.
+Therefore treat deployment/config edits, runtime secret reads, and release approvals as **privilege escalation paths**.
 
-### 22.5. Test và production phải khác fault domain
+### 22.5. Separate Fault Domains Between Test and Production
 
-Không nên cho test job ghi trực tiếp vào production DB vì dễ phá dữ liệu. Tách environment, DB role, key, network, service identity và dữ liệu mẫu giúp một lỗi test không thành sự cố dữ liệu thật.
+Never let test jobs write to production databases. Isolating environments, DB roles, encryption keys, networks, service identities, and synthetic fixtures ensures test bugs cannot corrupt real customer data.
 
-## 23. Cách ly tài nguyên: CPU, RAM, hàng đợi, kết nối và quota
+## 23. Resource Isolation: CPU, RAM, Queues, Connections, and Quotas
 
-Quyền tối thiểu về dữ liệu không ngăn một service chiếm hết tài nguyên chung nếu thiếu giới hạn.
+Data least privilege alone cannot stop one service from starving shared infrastructure unless resource bounds exist.
 
-### 23.1. Một lỗi chậm có thể lan toàn cụm
+### 23.1. One Slow Dependency Can Cascade Cluster-Wide
 
 ~~~text
-Notification provider bắt đầu chậm
+Notification provider slows down
               |
               v
-Notification worker giữ 100 DB connections
+Notification worker holds 100 DB connections
               |
               v
-DB connection pool chung cạn
+Shared DB connection pool drains empty
               |
               v
-Progress API cũng timeout
+Progress API times out
               |
               v
-Người học không thể lưu tiến độ
+Learners cannot save progress
 ~~~
 
-Worker email có thể không có quyền đọc bảng điểm, nhưng vẫn gây **availability blast radius** thông qua tài nguyên chung.
+Even with zero access to grade tables, the email worker still creates an **availability blast radius** through shared resource exhaustion.
 
-### 23.2. Bounded queues
+### 23.2. Bounded Queues
 
-Một queue nên có giới hạn phù hợp về:
+Queues should enforce explicit caps on:
 
-- Số job chờ.
-- Số byte payload.
-- Thời hạn giữ job.
-- Số lần retry.
-- Số consumer/worker đồng thời.
-- Kích thước kết quả hoặc dead-letter queue.
+- Maximum queued jobs.
+- Maximum payload bytes.
+- Job TTL / retention limits.
+- Maximum retry counts.
+- Concurrent consumer/worker counts.
+- Dead-letter queue capacity.
 
-Nếu queue không bounded, producer có thể tạo backlog lớn hơn RAM/disk, kéo thời gian chờ của mọi job lên cao.
+Unbounded queues let producers build backlogs exceeding RAM or disk, driving latency up across every task.
 
-### 23.3. Bulkhead isolation
+### 23.3. Bulkhead Isolation
 
-**Bulkhead** chia capacity:
+**Bulkheads** partition capacity across workloads:
 
 ~~~text
 Global DB limit = 100 connections
    |
-   +-- Progress API: 50 (giới hạn riêng)
+   +-- Progress API: 50 (dedicated cap)
    +-- Grading jobs: 25
    +-- Notification: 10
-   +-- Headroom/ops/other: 15
+   +-- Headroom / ops / other: 15
 ~~~
 
-Các con số chỉ minh họa ngân sách tổng. Trên thực tế phải tính connection thực của **mọi instance**, pooler, DB overhead và nhu cầu burst; phân chia tĩnh có thể lãng phí capacity, còn dynamic fairness phức tạp hơn.
+These figures illustrate total budget allocation. Real designs must sum connections across **every instance**, poolers, DB overhead, and burst patterns; static partitions can leave idle capacity, while dynamic fairness adds complexity.
 
-### 23.4. Rate limit khác concurrency limit
+### 23.4. Rate Limits vs. Concurrency Limits
 
-- **Rate limit:** số yêu cầu tối đa trong một đơn vị thời gian, ví dụ 20 request/giây.
-- **Concurrency limit:** số yêu cầu đang thực thi đồng thời, ví dụ 5 request.
-- **Queue limit:** số yêu cầu được phép chờ, ví dụ 50 job.
+- **Rate limit:** maximum requests accepted per unit time (e.g., 20 req/sec).
+- **Concurrency limit:** maximum requests executing simultaneously (e.g., 5 in flight).
+- **Queue limit:** maximum buffered requests waiting to run (e.g., 50 jobs).
 
-Ba chỉ số phục vụ các mục đích khác nhau. Một rate limit không tự bảo đảm memory bounded nếu task mỗi lần kéo dài rất lâu.
+These three controls protect different dimensions. A rate limit alone cannot bound memory if each accepted task runs for minutes.
 
-### 23.5. Cgroups/quotas không tự bảo đảm latency
+### 23.5. `cgroups` and Quotas Do Not Guarantee Latency
 
-Một container có memory limit có thể bị kill khi vượt ngưỡng. CPU limit có thể throttle task. Đây là lớp ngăn nó chiếm hết tài nguyên nhưng **không phải bộ tăng tốc** và cũng không bảo đảm p99 dưới tải cao.
+A container hitting its memory limit may be killed; hitting CPU limits throttles execution. Quotas protect neighbors from runaway consumption—they are **not performance accelerators** and cannot guarantee tail latency under overload.
 
-### 23.6. Hạn mức theo tenant
+### 23.6. Per-Tenant Quotas
 
-Nếu school-A gửi lượng request gấp 100 lần bình thường, không nên mặc định school-B mất toàn bộ khả năng ghi tiến độ. Có thể dùng quota, fair queues, tenant-specific pools, phân vùng DB và overload policy theo mục tiêu sản phẩm.
+If `school-A` sends 100× normal traffic, `school-B` should not lose progress-saving availability by default. Enforce per-tenant quotas, fair queuing, tenant-scoped pools, DB partitioning, and explicit overload policies matching SLAs.
 
-## 24. Blast radius: định nghĩa phạm vi ảnh hưởng có thể bị tổn thất
+## 24. Blast Radius: Defining Potential Damage Scope
 
-**Blast radius** là tập những đối tượng, dữ liệu, hệ thống hoặc chức năng có thể bị ảnh hưởng bởi **một lỗi, lộ credential, triển khai sai hoặc hành động không được phép**.
+**Blast radius** is the set of objects, data, systems, or functions that can be harmed by **a bug, leaked credential, misdeployment, or unauthorized action**.
 
-### 24.1. Định nghĩa bằng tập hợp
+### 24.1. Set-Based Representation
 
-Gọi:
+Let:
 
-- `R(c)`: tập tài nguyên mà credential `c` có thể truy cập trực tiếp/gián tiếp theo policy.
-- `D(r)`: tập dữ liệu hoặc chức năng phụ thuộc vào tài nguyên `r`.
-- `B(c)`: phạm vi có thể bị ảnh hưởng khi `c` bị lạm dụng theo mô hình đã chọn.
+- `R(c)`: the set of resources credential `c` can reach directly or indirectly under policy.
+- `D(r)`: the data or capabilities depending on resource `r`.
+- `B(c)`: the potential blast radius if `c` is abused within the chosen model.
 
-Một mô hình trực giác:
+Intuitively:
 
 \[
 B(c)\subseteq\bigcup_{r\in R(c)} D(r)
 \]
 
-nếu ta chỉ xét những đường tác động đã liệt kê. Trong thực tế, lỗi mới, phụ thuộc ngoài mô hình hoặc đường leo thang có thể làm `R` lớn hơn dự đoán. Công thức **không phải bảo đảm mật mã hay xác suất**.
+accounting only for modeled impact paths. In reality, zero-day bugs, unmodeled dependencies, or escalation edges can expand `R` beyond predictions. This formula is **conceptual—never a cryptographic or probabilistic guarantee**.
 
-### 24.2. Ví dụ chia phạm vi 100.000 bản ghi
+### 24.2. Example Partitioning 100,000 Records
 
-Giả sử có 10 tenant, mỗi tenant có 10.000 bản ghi điểm:
+Consider 10 tenants with 10,000 grade records each:
 
-- Một service account có quyền đọc **mọi tenant** có phạm vi phơi lộ tiềm năng tới 100.000 bản ghi.
-- Nếu từng worker tenant chỉ có quyền đọc **một tenant** và không thể vượt ranh giới, phạm vi trực tiếp theo quyền có thể thu hẹp xuống 10.000 bản ghi.
+- A service account authorized across **all tenants** has a direct exposure ceiling of 100,000 records.
+- If dedicated per-tenant workers hold read rights to **one tenant** and boundaries hold, direct exposure drops to 10,000 records.
 
-**Đây chỉ là mô hình upper bound theo permissions**, không chứng minh số bản ghi thực đã lộ và không xét lỗi chéo tenant hay đường leo thang. Việc tách account chỉ có ích nếu identity, KMS, DB, network và policy thực sự thực thi ranh giới.
+**This reflects a permissions upper bound**, not proof of actual records exposed or immunity against cross-tenant bugs or escalation paths. Separating accounts helps only if identity, KMS, DB, network, and policies truly enforce the split.
 
-### 24.3. Blast radius không chỉ là số byte
+### 24.3. Blast Radius Is Not Measured Solely in Bytes
 
-Một key ký chứng chỉ có thể chỉ vài chục byte nhưng nếu bị lộ có thể làm kẻ tấn công **giả mạo số lượng lớn chứng chỉ**. Tác hại của một quyền còn nằm ở **mục đích và quyền lực đối với người khác**, không chỉ kích thước tài nguyên.
+A certificate signing key occupies mere dozens of bytes yet enables **forging unlimited trusted certificates** if exposed. Severity depends on **authority and downstream trust impact**, not byte size alone.
 
-### 24.4. Bốn chiều đánh giá
+### 24.4. Four Evaluation Dimensions
 
-| Chiều | Câu hỏi | Ví dụ |
+| Dimension | Core Question | Example |
 | --- | --- | --- |
-| Dữ liệu | Bao nhiêu bản ghi/tenant bị truy cập? | Mọi hồ sơ hay chỉ lớp được giao |
-| Quyền điều khiển | Có thể sửa/triển khai/cấp quyền cho ai? | Update điểm hay thay IAM role |
-| Sẵn sàng | Bao nhiêu chức năng chịu ảnh hưởng tải/lỗi? | Worker email làm nghẽn DB chung |
-| Thời gian | Quyền tồn tại/lỗi kéo dài bao lâu? | Token 5 phút hay key tĩnh 5 năm |
+| Data | How many records or tenants are exposed? | All profiles vs. assigned class only |
+| Control plane | Whose state, code, or permissions can be altered? | Update one score vs. modify IAM roles |
+| Availability | Which capabilities break under fault/overload? | Email worker exhausting shared DB pool |
+| Time | How long does exposure or failure persist? | 5-minute token vs. 5-year static key |
 
-### 24.5. Giảm rủi ro mà không giả tạo xác suất
+### 24.5. Reduce Risk Without Fabricating Probabilities
 
-Số replica nhiều hơn hoặc quyền nhỏ hơn có thể giảm tác hại trong một số kịch bản, nhưng không nên tự nhân xác suất độc lập nếu thực tế có common-mode failure.
+Adding replicas or shrinking privileges reduces impact in specific scenarios, yet never multiply probabilities as independent events when **common-mode failures** exist.
 
-Một đánh giá cần chỉ rõ **threat scenario, assumed controls, asset impact và uncertainty**. Đừng tuyên bố “giảm 90% rủi ro” chỉ vì số resource trong một role giảm 90%.
+Sound assessments document **threat scenario, assumed controls, asset impact, and uncertainty**. Never declare "90% risk reduction" solely because one role lists 90% fewer resources.
 
-## 25. Đường tấn công và leo thang đặc quyền: xem quyền gián tiếp
+## 25. Attack Paths and Privilege Escalation: Check Indirect Authority
 
-Một policy audit sơ sài có thể nhìn:
+A naive audit might inspect:
 
 ~~~text
 notification-worker: NO direct grade_db:SELECT
 ~~~
 
-rồi kết luận worker không thể đọc bảng điểm. Nhưng nếu nó có quyền **sửa deployment của grade-api**, nó có thể làm API có quyền đọc DB thực thi code khác, tùy hệ thống.
+and conclude the worker cannot read grades. Yet if that worker can **edit the deployment of `grade-api`**, it can swap in code running under `grade-api`'s DB-privileged identity depending on cluster policies.
 
-### 25.1. Phân tích như đồ thị
+### 25.1. Graph-Based Analysis
 
 ~~~text
-Attacker kiểm soát notification-worker
+Attacker controls notification-worker
           |
           v
-Có quyền sửa CI/deployment grade-api?
+Can modify grade-api CI / deployment?
           |
           v
-Code mới chạy dưới grade-api identity
+Modified code executes as grade-api identity
           |
           v
-grade-api đọc DB/KMS theo quyền runtime
+grade-api reads DB/KMS under runtime rights
           |
           v
-Dữ liệu có thể bị lộ
+Sensitive data may be exposed
 ~~~
 
-Đây là **đường quyền gián tiếp**; quyền deploy/write config/assume-role đôi khi có ảnh hưởng lớn hơn permission đọc trực tiếp.
+This illustrates an **indirect privilege path**: deploy rights, config edits, and role assumptions frequently wield greater effective power than direct read permissions.
 
-### 25.2. Một số loại đường cần rà soát
+### 25.2. Path Classes to Audit
 
-- Quyền cấp role/quyền policy cho chính mình hoặc workload khác.
-- Quyền thay code/image của service có secret mạnh.
-- Quyền đọc secret qua CI logs, diagnostics hoặc config store.
-- Quyền mount host socket/volume nhạy cảm.
-- Quyền chuyển queue job sang worker có đặc quyền cao hơn.
-- Quyền yêu cầu KMS ký/giải mã dữ liệu ngoài mục đích.
-- Quyền đặt token/claim tenant tùy ý cho một PEP không xác minh.
-- Quyền tắt audit hoặc sửa bản ghi kiểm toán.
-- Quyền tạo access key lâu hạn từ quyền tạm thời.
+- Authority to grant roles or edit policies for oneself or other workloads.
+- Authority to alter code or container images running with high-value secrets.
+- Access to secrets leaked via CI logs, diagnostics, or config stores.
+- Permission to mount sensitive host sockets or host paths.
+- Ability to enqueue work targeting higher-privilege workers without validation.
+- Broad KMS `Sign` or `Decrypt` rights lacking business constraints.
+- Ability to forge tenant claims trusted blindly by downstream PEPs.
+- Permission to disable or tamper with audit logs.
+- Ability to mint long-lived keys from short-lived credentials.
 
-### 25.3. Các ranh giới cần giữ
+### 25.3. Boundaries to Preserve
 
-Một chủ thể không nên tự hoàn tất chuỗi “tạo quyền → phê duyệt → sử dụng → xóa dấu vết” cho một thao tác nhạy cảm.
+No single subject should complete the entire chain **"grant privilege → approve → execute → erase audit"** on sensitive operations.
 
-Có thể dùng separation of duties, approval, short-lived credentials, immutable/audited logs, policy-as-code kiểm thử và role boundary.
+Enforce separation of duties, peer approvals, short-lived credentials, append-only/protected audit trails, policy-as-code tests, and permission boundaries.
 
-### 25.4. Tăng đặc quyền chỉ là một loại failure
+### 25.4. Escalation Is Only One Failure Mode
 
-Ngay cả khi không thể leo thang, attacker chiếm một principal có quyền hợp lệ vẫn có thể **lạm dụng quyền đã cấp** (ví dụ tải dữ liệu trong phạm vi). Đó là lý do PoLP, rate/quota và monitoring đều cần thiết, không chỉ chống privilege escalation.
+Even with zero escalation paths, compromising a principal holding legitimate privileges still permits **abuse of its granted authority** (e.g., exfiltrating records within scope). That is why PoLP, quotas/rate limits, and monitoring remain indispensable together.
 
-## 26. Defense in depth: các lớp phải có giả định độc lập
+## 26. Defense in Depth: Layers Must Have Independent Assumptions
 
-Một kiến trúc nhiều lớp:
+Layered architecture example:
 
 ~~~text
 Internet
    |
    v
-Gateway/WAF/Rate limit
+Gateway / WAF / Rate limit
    |
    v
 Authentication and authorization
@@ -1383,109 +1383,109 @@ Workload identity + NetworkPolicy
 Container/VM sandbox + OS permissions
    |
    v
-DB roles + RLS/constraints
+DB roles + RLS / constraints
    |
    v
-KMS/IAM/key policy + audit
+KMS / IAM / key policy + audit
    |
    v
 Backups/restore and incident response
 ~~~
 
-### 26.1. Một lớp hỏng thì điều gì còn?
+### 26.1. What Still Holds When One Layer Fails?
 
-- API quên tenant check → RLS có thể chặn nếu runtime role và session identity tin cậy.
-- DB credential bị lộ → network policy có thể hạn chế ai kết nối DB, nhưng cũng cần revoke.
-- Container bị chiếm → OS isolation, secret scope và KMS IAM có thể giảm hậu quả.
-- Worker email bị chậm → bulkhead/quota bảo vệ progress API.
-- Operator xóa dữ liệu hợp lệ nhưng sai → backup/restore và audit hỗ trợ phục hồi.
+- API skips tenant check → RLS can still block reads if runtime role and session identity remain trustworthy.
+- DB credential leaks → network policies limit which hosts can connect while revocation executes.
+- Container is compromised → OS isolation, narrow secret mounts, and KMS IAM constrain damage.
+- Email worker stalls → bulkheads and quotas shield the progress API.
+- Operator accidentally deletes valid rows → protected backups and audit trails support recovery.
 
-### 26.2. Lớp lặp lại không luôn là lớp độc lập
+### 26.2. Repeated Checks Are Not Always Independent Layers
 
-Nếu API và DB RLS đều tin cùng một `tenant_id` do client tự gửi, attacker đổi tenant ID có thể đi qua **cả hai lớp**. Muốn defense in depth hiệu quả, phải kiểm tra **nguồn tin và điểm lỗi chung**.
+If both the API and DB RLS rely blindly on the same client-supplied `tenant_id`, spoofing that field bypasses **both layers simultaneously**. True defense in depth examines **trust anchors and shared failure modes**.
 
-### 26.3. Mã hóa không thay cho least privilege
+### 26.3. Encryption Does Not Replace Least Privilege
 
-Một worker có quyền gọi KMS decrypt mọi dữ liệu có thể đọc plaintext dù DB lưu ciphertext. Đó vẫn là đặc quyền quá rộng, chỉ là được biểu diễn thành quyền dùng khóa thay vì quyền đọc cột.
+A worker authorized to call KMS decrypt across all rows can read every record in plaintext despite DB encryption at rest. Overbroad privilege merely shifted from column `SELECT` to key decryption.
 
-### 26.4. Không biến nhiều lớp thành không thể vận hành
+### 26.4. Never Make Layering Unusable
 
-Nếu không ai biết role nào cấp quyền gì, debug khó, người vận hành có thể mở rộng quyền bằng cách dùng root. Chính sách cần **dễ kiểm tra, có owner, có tests và quy trình thay đổi**. Security hiệu quả phải đủ vận hành để người dùng hợp lệ hoàn thành công việc.
+When nobody can tell which role grants what, debugging breaks down and operators fall back to broad `root`/admin workarounds. Keep policies **inspectable, owned, tested, and cleanly maintainable**. Effective security stays operable for legitimate users.
 
-## 27. Vòng đời danh tính: vào tổ chức, chuyển vai trò, rời tổ chức
+## 27. Identity Lifecycle: Joiners, Movers, and Leavers
 
-PoLP phải được duy trì theo thời gian; quyền từng đúng hôm qua có thể thừa hôm nay.
+PoLP requires continuous upkeep; privileges justified yesterday often turn excessive today.
 
 ### 27.1. Joiner
 
-Khi nhân viên/học viên mới tham gia:
+When onboarding a new staff member or learner:
 
-- Tạo identity riêng.
-- Gán vai trò mặc định hẹp theo nhiệm vụ.
-- Dùng MFA với các chức năng cần.
-- Cấp tài nguyên theo enrollment/assignment, không “xem toàn bộ cho tiện”.
-- Ghi nhận owner và hệ thống cấp quyền.
+- Provision a dedicated individual identity.
+- Assign minimal default roles aligned to initial duties.
+- Require MFA for sensitive actions.
+- Grant resources strictly by enrollment or assignment, never "grant everything for convenience."
+- Record owner, justification, and provisioning system.
 
 ### 27.2. Mover
 
-Khi giáo viên từ lớp A chuyển sang lớp B, hệ thống phải:
+When a teacher moves from class A to class B:
 
-1. Bổ sung quyền phù hợp cho lớp B.
-2. Thu hồi quyền lớp A nếu không còn nhiệm vụ.
-3. Xử lý sessions/tokens cũ theo SLA thu hồi.
-4. Kiểm tra dữ liệu đã tải xuống hoặc các quyền chia sẻ còn tồn tại.
+1. Add scoped access for class B.
+2. Revoke class A access if duties ended.
+3. Update or expire existing sessions/tokens per revocation SLA.
+4. Review prior downloads or explicit share grants.
 
-**Chỉ cấp quyền mới mà quên thu hồi quyền cũ** là một nguồn “privilege creep”.
+**Granting new roles while forgetting to revoke old ones** drives steady **privilege creep**.
 
 ### 27.3. Leaver
 
-Khi người dùng/nhân viên rời tổ chức:
+When a user or employee departs:
 
-- Vô hiệu hóa identity theo chính sách.
-- Thu hồi session, token, credential, service keys cá nhân liên quan.
-- Chuyển ownership những tài nguyên cần duy trì.
-- Giữ audit/retention theo yêu cầu.
-- Kiểm tra quyền gián tiếp, nhóm chia sẻ và public links đã cấp.
+- Disable the identity promptly per policy.
+- Revoke active sessions, tokens, credentials, and personal service keys.
+- Reassign ownership of operational resources.
+- Preserve audit logs and data per retention requirements.
+- Audit indirect access, shared groups, and public share links.
 
-### 27.4. Shared accounts khó quy trách nhiệm
+### 27.4. Shared Accounts Destroy Accountability
 
-Nếu nhiều người cùng dùng tài khoản `admin`, audit khó biết ai thực hiện hành động. Tốt hơn dùng identity cá nhân, elevation tạm thời và centralized audit. Nếu có tình huống break-glass phải được kiểm soát riêng.
+If multiple operators share one `admin` login, audits cannot attribute actions. Use individual identities, temporary elevation, and centralized auditing; isolate break-glass accounts under strict governance.
 
-### 27.5. Access review theo định kỳ
+### 27.5. Periodic Access Reviews
 
-Rà soát:
+Audit regularly:
 
-- Role nào không còn sử dụng?
-- Credential nào không hoạt động nhưng vẫn tồn tại?
-- Principal nào có quyền wildcard hoặc khả năng assume role rộng?
-- Có service account dùng trên nhiều môi trường không?
-- Quyền nào được cấp tạm nhưng chưa thu hồi?
-- Có policy mới khiến quyền thừa kế mở rộng không?
+- Which roles remain unused?
+- Which stale credentials still work?
+- Which principals retain wildcards or broad role assumptions?
+- Are any service accounts shared across staging and production?
+- Did temporary grants expire properly?
+- Did policy updates widen inherited effective permissions?
 
-Rà soát nên nhìn **effective permissions và usage logs**, không chỉ tên quyền.
+Audit **effective permissions and usage logs**, not solely role labels.
 
-## 28. Observability: phát hiện quyền bị lạm dụng trước khi quá muộn
+## 28. Observability: Detect Privilege Abuse Early
 
-Quyền hạn chế có ích khi bị lộ, nhưng cần thêm quan sát để nhận ra bất thường và ứng phó.
+Tightly scoped privileges help when breached, yet observability is vital to detect anomalies and respond fast.
 
-### 28.1. Những tín hiệu đáng quan sát
+### 28.1. Signals Worth Monitoring
 
-| Nhóm | Ví dụ |
+| Category | Examples |
 | --- | --- |
-| AuthN | Nhiều lần đăng nhập thất bại, token hết hạn, MFA challenges |
-| AuthZ | Số lần bị DENY theo action/resource/tenant |
-| Data access | Export nhiều dữ liệu bất thường, số hàng trả về |
-| IAM | Thay role, cấp quyền admin, tạo credential mới |
-| KMS | Unwrap/decrypt/sign tăng bất thường theo key/identity |
-| Network | Service gọi endpoint chưa từng được phép |
-| Deployment | Image/config thay đổi không qua pipeline được kiểm soát |
-| Workload | Container privileged, pod mới có host mount, runtime capability tăng |
-| Availability | Queue age, DB pool saturation, CPU/memory throttling |
-| Audit integrity | Log agent tắt, retention đổi, khoảng trống event |
+| AuthN | Repeated login failures, expired tokens, unexpected MFA prompts |
+| AuthZ | `DENY` spikes grouped by action, resource, or tenant |
+| Data access | Unusual bulk exports or high row-return counts |
+| IAM | Role changes, admin grants, newly minted credentials |
+| KMS | Unusual unwrap, decrypt, or sign volume per key/workload |
+| Network | Services calling endpoints outside baseline allowlists |
+| Deployment | Image or config changes outside approved CI pipelines |
+| Workload | Privileged containers, new host mounts, raised capabilities |
+| Availability | Queue backlog age, DB pool saturation, CPU/memory throttling |
+| Audit integrity | Disabled log agents, changed retention, event gaps |
 
-### 28.2. Audit log cần những trường nào?
+### 28.2. What Should Audit Logs Record?
 
-Một bản ghi quyết định quyền có thể gồm:
+An authorization decision record might log:
 
 ~~~json
 {
@@ -1501,83 +1501,83 @@ Một bản ghi quyết định quyền có thể gồm:
 }
 ~~~
 
-**Không log** token, password, private key hoặc dữ liệu bài nộp nguyên vẹn nếu không cần. Các trường định danh vẫn có thể là dữ liệu nhạy cảm, phải áp retention và quyền đọc audit phù hợp.
+**Never log** tokens, passwords, private keys, or full submission payloads unnecessarily. Even identifiers may carry privacy sensitivity, demanding strict log retention and read controls.
 
-### 28.3. Deny rate tăng chưa chắc là attack
+### 28.3. Rising Deny Rates Are Not Always Attacks
 
-Một rollout sai có thể khiến API mới thiếu role hợp lệ, tạo hàng nghìn DENY; kẻ tấn công cũng có thể dò resource ID. Cần kết hợp log, deploy events, traffic pattern và context trước khi kết luận.
+A bad rollout missing an expected role can generate thousands of `DENY` events just like resource-ID enumeration can. Correlate logs with deployment events, traffic patterns, and caller context before jumping to conclusions.
 
-### 28.4. Theo dõi cả quyền đã cấp mà ít dùng
+### 28.4. Audit Rarely Used High-Privilege Grants Too
 
-Một role hiếm khi dùng `DELETE ALL` không thể được coi an toàn chỉ vì hiện chưa có cảnh báo. Access review có thể tìm permission thừa **trước khi** bị lạm dụng.
+A role holding an unused `DELETE ALL` grant is not safe simply because zero alerts fired. Access reviews uncover excessive dormant privileges **before** attackers reach them.
 
-### 28.5. Audit phải khó sửa bởi chính chủ thể bị giám sát
+### 28.5. Audit Trails Must Resist Tampering by Monitored Subjects
 
-Nếu một admin/worker có thể tự sửa hoặc xóa log ghi hành vi của họ, điều tra trở nên khó tin cậy. Có thể tách pipeline audit, quyền ghi append-only theo cơ chế phù hợp và storage/retention độc lập.
+If an admin or worker can alter or delete logs recording its own activity, investigations lose trustworthiness. Isolate audit pipelines, enforce append-only storage policies, and separate administrative ownership.
 
-## 29. Ứng phó sự cố: cô lập, giảm quyền, khôi phục và đối soát
+## 29. Incident Response: Contain, Revoke, Recover, and Reconcile
 
-Xét tình huống credential của notification worker bị lộ.
+Consider an incident where the notification worker's credential leaks.
 
-### 29.1. Contain trước khi lan
+### 29.1. Contain Before Spread
 
-Những hành động có thể cần theo playbook:
+Playbook actions commonly include:
 
-1. Xác định credential/identity và phạm vi quyền.
-2. Tạm chặn/revoke credential liên quan.
-3. Cô lập workload hoặc chặn egress bất thường.
-4. Giữ bằng chứng/log theo quy trình điều tra.
-5. Kiểm tra những API/secret mà principal có thể đã dùng.
-6. Rotate/đổi credential liên quan và bảo đảm service hợp lệ có đường phục hồi.
+1. Identify the exposed credential/identity and its effective scope.
+2. Disable or revoke the affected credential.
+3. Isolate the workload or tighten egress controls.
+4. Preserve forensic logs and evidence per investigation procedures.
+5. Audit which APIs, secrets, and resources the principal accessed.
+6. Rotate impacted credentials and restore legitimate traffic safely.
 
-Việc cụ thể và trình tự phụ thuộc mức độ nghiêm trọng; không nên xóa hết log hoặc “restart mọi server” rồi mất dấu vết trước khi đánh giá.
+Exact steps depend on severity; never wipe logs or blindly "reboot all servers" before preserving evidence and assessing scope.
 
-### 29.2. Credential leakage khác exploit code
+### 29.2. Credential Leakage Differs from Running Exploits
 
-Một secret bị lộ có thể được dùng từ nhiều nguồn, không chỉ instance đang chạy. Restart một pod **không vô hiệu hóa secret** nếu secret vẫn còn hiệu lực ở DB/KMS/API.
+A leaked secret can be replayed from external hosts—not solely inside the running pod. Restarting a container **does not invalidate a valid secret** still accepted by DB, KMS, or external APIs.
 
-### 29.3. Phạm vi ảnh hưởng phải dựa trên quyền hiệu lực và bằng chứng
+### 29.3. Base Impact Assessment on Effective Rights and Evidence
 
-Đánh giá:
+Verify:
 
-- Credential có quyền đọc những object nào?
-- Có quyền tự cấp thêm role không?
-- Network paths nào đã khả dụng?
-- Có log những lần decrypt/export bất thường không?
-- Key có dùng chung nhiều tenant không?
-- Có bằng chứng dữ liệu bị đọc/đổi không?
+- Which objects could the credential read or modify?
+- Could it grant itself extra roles?
+- Which network targets were reachable?
+- Do logs show unusual exports or decrypts?
+- Was any key shared across tenants?
+- Is there evidence of unauthorized reads or writes?
 
-Không nói “chỉ một pod bị lỗi nên chỉ một bản ghi có thể lộ” nếu pod giữ credential rộng.
+Never assume "only one pod failed, so only one record leaked" if that pod held broad credentials.
 
-### 29.4. Khôi phục chức năng không được mở lại toàn quyền
+### 29.4. Restore Services Without Restoring Overbroad Privileges
 
-Sau khi rotate credential và sửa chính sách, service có thể được đưa trở lại với **identity/permissions mới đã kiểm tra**, không khôi phục wildcard admin chỉ để tránh downtime.
+After rotating keys and tightening policies, bring services back under **verified scoped identities and permissions**—never restore wildcard admin access merely to speed recovery.
 
-### 29.5. Bài học sau sự cố
+### 29.5. Post-Incident Lessons
 
-Rà soát:
+Review:
 
-- Tại sao quyền thừa tồn tại?
-- Vì sao đường lateral movement mở?
-- Có lớp cách ly nào không hiệu lực thực tế?
-- Có thể giảm ảnh hưởng bằng tenant-specific key/role/quota không?
-- Thời gian phát hiện/thu hồi/khôi phục là bao lâu?
-- Test nào có thể bắt lỗi này trước production?
+- Why did excess privileges exist?
+- Why were lateral movement paths open?
+- Which isolation layers failed in practice?
+- Could tenant-scoped keys, roles, or quotas further limit blast radius?
+- How fast were detection, revocation, and recovery?
+- What automated test would have caught this before production?
 
-## 30. Chính sách như mã nguồn: review, test và kiểm soát thay đổi
+## 30. Policy as Code: Review, Test, and Govern Changes
 
-**Policy as code** giúp biểu diễn quyền thành cấu hình có version, review và kiểm thử, thay vì chỉ thao tác thủ công qua giao diện.
+**Policy as code** turns permission rules into version-controlled, peer-reviewed, testable configuration rather than ad-hoc console clicks.
 
-### 30.1. Một quy trình
+### 30.1. Example Workflow
 
 ~~~text
 Business requirement
         |
         v
-Policy draft (review)
+Policy draft (peer review)
         |
         v
-Positive/negative tests
+Positive & negative tests
         |
         v
 Approved change
@@ -1586,61 +1586,61 @@ Approved change
 Controlled rollout
         |
         v
-Observe DENY/ALLOW and errors
+Observe DENY/ALLOW & error metrics
         |
         v
-Reconcile actual vs intended permissions
+Reconcile actual vs. intended permissions
 ~~~
 
-### 30.2. Có thể kiểm thử gì?
+### 30.2. What Should Be Tested?
 
-- Student A đọc tiến độ của A → ALLOW.
-- Student A đọc tiến độ của B → DENY.
-- Teacher T đọc điểm lớp được phân công → ALLOW.
-- Teacher T sửa điểm lớp khác → DENY.
-- Email worker gọi KMS sign → DENY.
-- Grading worker thực thi truy vấn DDL → DENY.
-- Token hết hạn → DENY.
-- Principal không có tenant context đáng tin → DENY.
-- Service version cũ không còn quyền → DENY.
-- Quá tải quota tenant → từ chối/chờ theo policy, không làm nghẽn tenant khác.
+- Student A reads own progress → `ALLOW`.
+- Student A reads Student B's progress → `DENY`.
+- Teacher T reads grades for assigned class → `ALLOW`.
+- Teacher T updates grades for unassigned class → `DENY`.
+- Email worker calls KMS sign → `DENY`.
+- Grading worker runs DDL queries → `DENY`.
+- Expired token → `DENY`.
+- Principal missing trustworthy tenant context → `DENY`.
+- Retired service version → `DENY`.
+- Tenant exceeding quota → throttled/rejected per policy without starving peer tenants.
 
-### 30.3. Không chỉ kiểm thử “happy path”
+### 30.3. Never Test Only the Happy Path
 
-Nhiều test suite chỉ chứng minh người dùng hợp lệ thao tác thành công; nhưng **PoLP đòi chứng minh người dùng không hợp lệ bị chặn**. Negative tests nên là phần bắt buộc của review quyền.
+Many suites verify only that authorized users succeed; **PoLP requires proving unauthorized actions fail**. Negative tests must be mandatory in authorization reviews.
 
-### 30.4. Effective permissions và drift
+### 30.4. Effective Permissions and Configuration Drift
 
-Một policy file đúng trong Git không có nghĩa quyền đang chạy đã khớp: có thể có role grants thủ công, secret cũ, resource policies hoặc inheritance khác.
+Clean policy files in Git do not guarantee production matches: manual role grants, stale secrets, resource policies, or group inheritance may introduce drift.
 
-Cần kiểm tra **deployed policy**, memberships, IAM trust relationships và quyền runtime thật. Drift detection nên cung cấp kết quả có thể xử lý.
+Continuously verify **deployed policies**, role memberships, IAM trust edges, and actual runtime access, turning drift alerts into actionable remediation.
 
-### 30.5. Test bằng danh tính runtime, không bằng superuser
+### 30.5. Test Under Runtime Identities, Never Superuser
 
-Nếu chạy integration test DB bằng superuser, RLS/column grants có thể bị bypass và test báo xanh sai. Test phải dùng principal/thông số thực như production, và cần test riêng cho owner/BYPASSRLS nếu chúng xuất hiện trong thiết kế.
+Running DB integration tests as superuser bypasses RLS and column grants, yielding false greens. Execute tests using **production-matching runtime roles**, alongside explicit verification for table-owner and `BYPASSRLS` edge cases.
 
-### 30.6. Đo quyền được dùng, nhưng không tối ưu mù
+### 30.6. Use Telemetry Carefully—Do Not Strip Necessary Safety Roles Blindly
 
-Có thể dùng access logs để đề xuất thu quyền không sử dụng. Tuy nhiên quyền backup/incident vốn hiếm dùng nhưng vẫn cần theo nhiệm vụ. Hãy xác minh **hợp đồng business, chu kỳ hoạt động và trường hợp khẩn cấp** trước khi xóa.
+Access logs help highlight unused permissions, yet emergency recovery or backup privileges intentionally run rarely. Verify **business continuity requirements, operational cycles, and emergency procedures** before deleting infrequent grants.
 
-## 31. Ca thiết kế xuyên suốt: nền tảng học tập có nhiều trường và worker chấm bài
+## 31. End-to-End Design Case Study: Multi-Tenant Learning Platform with Grading Workers
 
-Giả sử hệ thống phục vụ hai tenant `school-A` và `school-B`. Mỗi tenant có học viên, giáo viên, khóa học, bài nộp và điểm số riêng. Người học có thể gửi code để máy chấm. Hệ thống còn có worker email và dịch vụ ký chứng chỉ.
+Suppose a platform serves two tenants, `school-A` and `school-B`, each with independent learners, teachers, courses, submissions, and grades. Learners submit arbitrary code for automated grading, alongside email notifications and certificate signing.
 
-### 31.1. Những bất biến bảo mật
+### 31.1. Security Invariants
 
-1. Học viên chỉ đọc/ghi thông tin đúng quyền của mình.
-2. Giáo viên chỉ chấm và cập nhật điểm của lớp được phân công.
-3. Worker chấm bài chỉ nhận input của job được giao và trả kết quả qua API hẹp.
-4. Code do học viên nộp là **untrusted code**, không giữ DB/KMS credentials.
-5. Worker email không được đọc mọi bảng điểm hoặc ký chứng chỉ.
-6. Signing worker chỉ được yêu cầu ký dữ liệu đã hợp lệ theo policy.
-7. school-A không thể truy cập dữ liệu school-B.
-8. Tải đột biến một tenant không chiếm toàn bộ quota hệ thống.
-9. Thay điểm production và sử dụng khóa ký có audit/approval theo policy.
-10. Một worker bị chiếm không tự có quyền quản trị cluster.
+1. Learners read/write strictly their own authorized items.
+2. Teachers grade and update marks only in assigned classes.
+3. Grading workers receive only assigned job inputs and return scores via a narrow API.
+4. Learner-submitted code is **untrusted code** and holds zero DB/KMS credentials.
+5. Email workers cannot dump full grade tables or sign certificates.
+6. Signing workers only sign policy-validated records.
+7. `school-A` cannot access `school-B` data.
+8. Traffic spikes from one tenant cannot exhaust shared system quotas.
+9. Production grade modifications and signing operations require policy-governed audit/approvals.
+10. Compromising any single worker yields no cluster-admin control.
 
-### 31.2. Ranh giới kiến trúc
+### 31.2. Architectural Boundaries
 
 ~~~text
                            Internet
@@ -1673,74 +1673,74 @@ Giả sử hệ thống phục vụ hai tenant `school-A` và `school-B`. Mỗi 
         [Certificate Worker] -----------> [KMS signing key]
 ~~~
 
-Sơ đồ chỉ là mô hình: tính an toàn thực tế cần được xác nhận bằng policy, isolation, credential, network và kiểm thử. Một nhãn “sandbox” không tự làm code không tin cậy trở nên an toàn.
+This diagram is a conceptual blueprint: actual safety must be verified via policies, runtime isolation, credentials, network enforcement, and testing. Merely labeling a component "sandbox" never makes untrusted code safe.
 
-### 31.3. Phân tách runner và orchestrator
+### 31.3. Separating Runner and Orchestrator
 
-Một learner có thể nộp chương trình vòng lặp vô hạn, ghi file tạm quá lớn hoặc cố truy cập mạng ngoài phạm vi. Thiết kế nên tách:
+Learners may submit infinite loops, huge temporary files, or unauthorized network probes. Separate responsibilities:
 
-- **Trusted orchestrator:** xác thực job, lên lịch, áp thời hạn.
-- **Runner:** xử lý input được giới hạn, không có secret mạnh, được cách ly theo threat model.
-- **Result intake:** kiểm tra job ID, output schema, kích thước và kết quả.
-- **Grade service:** xác thực state transition và ghi điểm theo transaction/audit.
+- **Trusted orchestrator:** validates jobs, schedules runs, enforces wall-time limits.
+- **Runner:** executes bounded inputs inside threat-model-appropriate isolation with zero sensitive secrets.
+- **Result intake:** verifies job ID, schema, output size, and bounds.
+- **Grade service:** validates workflow transitions and commits scores transactionally with audit logs.
 
-Runner chỉ được xem **bài được giao** và những file cần để test. Nó không nên có host socket, DB password, secret khác tenant hay network egress không cần thiết.
+Give the runner strictly the **assigned submission** and needed test fixtures—never host sockets, DB passwords, cross-tenant data, or open network egress.
 
-### 31.4. Ma trận quyền áp dụng
+### 31.4. Applied Access Matrix
 
-| Principal | Cho phép đúng nhiệm vụ | Không cho |
+| Principal | Task-Scoped Allowed Actions | Explicitly Disallowed |
 | --- | --- | --- |
-| Student A | Đọc/nộp bài của mình ở school-A | Đọc school-B, sửa điểm |
-| Teacher A | Chấm lớp được phân công ở school-A | Sửa lớp khác |
-| Lesson API | Đọc nội dung đã công bố theo tenant | Đọc private key |
-| Grade API | Ghi điểm có validation, audit | Quản trị IAM |
-| Grader orchestrator | Nhận job và kiểm tra result | Tự sửa policy sản phẩm |
-| Runner | Chạy input trong sandbox có quota | DB/KMS/host socket |
-| Notification | Đọc message cần gửi, gọi mail API | Đọc bảng điểm |
-| Certificate worker | Ký chứng chỉ hợp lệ qua KMS | Export signing private key |
-| Migration job | DDL theo release đã duyệt | Login runtime dài hạn |
-| Auditor | Đọc audit theo policy | Xóa/sửa audit |
+| Student A | Read/submit own work in `school-A` | Read `school-B`, edit grades |
+| Teacher A | Grade assigned classes in `school-A` | Edit unassigned classes |
+| Lesson API | Read published tenant content | Read private signing keys |
+| Grade API | Update validated grades with audit | Administer IAM policies |
+| Grader orchestrator | Dispatch jobs and validate results | Alter platform access policies |
+| Runner | Run bounded code in isolated sandbox | DB, KMS, or host socket access |
+| Notification | Read mail queue items, call mail provider | Read grade tables |
+| Certificate worker | Request valid signatures via KMS | Export private signing key |
+| Migration job | Run approved release DDL | Serve as long-lived runtime login |
+| Auditor | Read scoped audit records | Edit or delete audit trails |
 
-### 31.5. Một lượt chấm bài
+### 31.5. Lifecycle of One Grading Job
 
-1. Client gửi bài qua TLS; API xác thực learner.
-2. API xác nhận quyền, lớp và thời hạn nộp.
-3. Submission được lưu dưới tenant ID và khóa nghiệp vụ.
-4. Orchestrator chỉ lấy job nó được phép xử lý.
-5. Runner tách khỏi DB/KMS và chỉ có thư mục/code input được giao.
-6. CPU/RAM/wall-time/process-count/output-byte/network được giới hạn.
-7. Result intake không tin mọi trường do runner trả; đối chiếu job/identity/tenant.
-8. Grade API xác minh trạng thái hợp lệ trước khi cập nhật điểm.
-9. DB role/RLS giới hạn hàng/cột và audit thay đổi.
-10. Notification chỉ nhận thông tin đủ để gửi, tránh mang plaintext không cần thiết.
+1. Client uploads over TLS; API authenticates learner.
+2. API checks authorization, class enrollment, and submission deadline.
+3. Submission saves keyed by verified tenant ID and business key.
+4. Orchestrator pulls only authorized queued jobs.
+5. Runner executes isolated from DB/KMS with solely its assigned working files.
+6. CPU, RAM, wall time, processes, output bytes, and network are tightly capped.
+7. Result intake never blindly trusts runner fields; verifies job/identity/tenant ownership.
+8. Grade API validates state transitions before committing marks.
+9. DB roles and RLS constrain rows/columns and record audit entries.
+10. Notification receives minimal payload needed for delivery, avoiding excess plaintext.
 
-### 31.6. Kịch bản: runner bị chiếm
+### 31.6. Scenario: Compromised Runner
 
-Mục tiêu của thiết kế là code độc hại **không** có sẵn DB/KMS secret, không thấy volume của người khác, không gọi được internal admin/DB và không giữ job vô hạn. Kết quả runner gửi lên vẫn phải được kiểm tra, vì sandbox bảo vệ hạ tầng **không chứng minh kết quả chấm là đúng**.
+Design goals ensure malicious code finds **zero** DB/KMS secrets, sees no sibling tenant volumes, cannot reach internal admin/DB ports, and hits resource ceilings. Reported scores still undergo strict intake validation—infrastructure sandboxing **never proves grading logic accuracy**.
 
-### 31.7. Kịch bản: token email bị lộ
+### 31.7. Scenario: Leaked Email Token
 
-Nếu notification token chỉ được đọc queue gửi mail và gọi mail provider, phạm vi ảnh hưởng có thể được giới hạn theo queue/tenant/quota. Thu hồi/rotate token, kiểm tra event và tiếp tục hoạt động các API không phụ thuộc token ấy.
+If the notification token can solely read the mail queue and invoke the mail provider, impact stays bounded by queue scope, tenant metadata, and rate quotas. Revoke/rotate the token, inspect dispatch logs, and keep unrelated APIs running.
 
-Tuy nhiên vẫn phải điều tra các email trong phạm vi worker có thể đã truy cập. Không được tuyên bố “không lộ gì” chỉ từ role hẹp.
+Still investigate which email payloads the worker might have accessed—never claim "zero impact" purely from a narrow role.
 
-### 31.8. Kịch bản: đổi tenant ID trong request
+### 31.8. Scenario: Tampered Tenant ID in Request
 
-Learner school-A gọi `GET /schools/school-B/students/101/grades`. API phải từ chối nếu không có quyền. RLS có thể là lớp bổ sung nếu tenant context là nguồn đáng tin; không dùng body/URL tenant ID do client tự đặt làm căn cứ ủy quyền.
+A `school-A` learner calls `GET /schools/school-B/students/101/grades`. The API rejects it as unauthorized. RLS adds backup enforcement using verified server-side tenant context—never client-supplied URL or JSON tenant IDs.
 
-### 31.9. Kịch bản: một tenant quá tải
+### 31.9. Scenario: Tenant Overload Spike
 
-Một trường gửi quá nhiều submission có thể làm runner queue tăng và ăn hết CPU/DB connections. Dùng quota/độ ưu tiên/queue limit theo tenant, bounded retries, per-service bulkheads và cơ chế reject/queue-later rõ ràng để giảm ảnh hưởng tới trường còn lại.
+If one school floods submissions, backlog queues and shared DB/CPU resources risk starvation. Enforce per-tenant quotas, priorities, queue caps, bounded retries, per-service bulkheads, and clear throttling/backoff responses to shield other schools.
 
-### 31.10. Kịch bản: sửa điểm production khẩn cấp
+### 31.10. Scenario: Emergency Production Grade Fix
 
-Một quy trình có thể gồm: tạo ticket, chỉ rõ bản ghi/lý do, hai người có vai trò phù hợp phê duyệt, cấp quyền JIT, cập nhật qua grade service có transaction, ghi audit, tự thu hồi quyền. Break-glass cần giám sát và review sau khi dùng.
+Workflow: open ticket detailing record and justification, require two authorized reviewers, grant JIT elevation, execute transactional update via the grade service with full audit logging, and auto-revoke access. Monitor and review every break-glass event afterward.
 
 ### 31.11. Metrics
 
-- `authz_denied_total` theo action/tenant.
+- `authz_denied_total` by action and tenant.
 - `privileged_role_grants_total`.
-- `kms_sign_calls_total` theo workload.
+- `kms_sign_calls_total` by workload.
 - `sandbox_limit_exceeded_total`.
 - `queue_oldest_age_seconds`.
 - `tenant_rate_limited_total`.
@@ -1748,593 +1748,593 @@ Một quy trình có thể gồm: tạo ticket, chỉ rõ bản ghi/lý do, hai 
 - `policy_drift_detected_total`.
 - `revocation_propagation_delay_seconds`.
 
-Không đưa private keys, access tokens, bài nộp hoặc toàn bộ điểm số vào nhãn metric/log; telemetry có thể là một kênh rò dữ liệu.
+Never place private keys, tokens, submissions, or raw grades into metric labels or logs; telemetry itself can leak data.
 
-### 31.12. Tiêu chí đánh giá thành công
+### 31.12. Success Criteria
 
-Thiết kế giảm blast radius khi **thử thực tế** thấy:
+Verification proves blast-radius controls work when **live tests demonstrate**:
 
-- Runner không gọi được DB hoặc host socket.
-- Worker email không đọc được điểm hoặc gọi được KMS signing key.
-- Request xuyên tenant bị từ chối ở mọi đường API.
-- RLS test bằng runtime role đúng, không bị owner/superuser bypass trong đường ứng dụng.
-- Email worker lỗi không làm cạn connection pool dành cho tiến độ.
-- Quyền khẩn cấp hết hạn và có audit độc lập.
+- Runner cannot connect to DB or host sockets.
+- Email worker cannot query grades or invoke KMS signing keys.
+- Cross-tenant API requests fail across every endpoint.
+- RLS runs and blocks cleanly under the real runtime DB role without owner/`BYPASSRLS` skips.
+- A stalled email worker cannot drain the progress API's DB pool.
+- Emergency grants expire promptly with independent audit records.
 
-## 32. Ma trận kiểm thử quyền, cách ly và lỗi từng phần
+## 32. Testing Matrix: Access, Isolation, and Partial Failure
 
-### 32.1. Positive và negative access cases
+### 32.1. Positive and Negative Access Cases
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expected |
 | --- | --- | --- |
-| A1 | Student A đọc tiến độ của mình | ALLOW |
-| A2 | Student A sửa điểm của mình | DENY |
-| A3 | Student A đọc tiến độ student B | DENY |
-| A4 | Teacher A đọc điểm lớp được phân công | ALLOW |
-| A5 | Teacher A sửa điểm lớp khác | DENY |
-| A6 | Notification worker đọc toàn bộ `grades` | DENY |
-| A7 | Notification worker gọi mail provider theo quota | ALLOW |
-| A8 | Certificate signer ký dữ liệu đã duyệt bằng key phù hợp | ALLOW |
-| A9 | Certificate signer export private key | DENY |
-| A10 | Runtime API chạy `DROP TABLE` | DENY |
-| A11 | Migration role thực hiện DDL trong cửa sổ hợp lệ | ALLOW |
-| A12 | Token hết hạn/sai audience | DENY |
-| A13 | Support JIT hết hạn vẫn sửa điểm | DENY |
-| A14 | Learner tự đặt tenant ID thành tenant khác | DENY |
+| A1 | Student A reads own progress | `ALLOW` |
+| A2 | Student A edits own grade | `DENY` |
+| A3 | Student A reads Student B's progress | `DENY` |
+| A4 | Teacher A reads assigned class grades | `ALLOW` |
+| A5 | Teacher A edits unassigned class grades | `DENY` |
+| A6 | Notification worker reads full `grades` table | `DENY` |
+| A7 | Notification worker calls mail provider within quota | `ALLOW` |
+| A8 | Certificate signer signs approved payload with scoped key | `ALLOW` |
+| A9 | Certificate signer exports private key | `DENY` |
+| A10 | Runtime API executes `DROP TABLE` | `DENY` |
+| A11 | Migration role executes DDL inside approved window | `ALLOW` |
+| A12 | Expired or wrong-audience token | `DENY` |
+| A13 | Expired Support JIT grant attempts grade edit | `DENY` |
+| A14 | Learner spoofs `tenant_id` of another school | `DENY` |
 
-### 32.2. Isolation và quota cases
+### 32.2. Isolation and Quota Cases
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expected |
 | --- | --- | --- |
-| I1 | Runner cố đọc secret không mount | Không truy cập được |
-| I2 | Runner kết nối DB nội bộ không cho phép | Network policy thực thi DENY |
-| I3 | Runner yêu cầu capability không được cấp | Không được runtime cấp |
-| I4 | Runner vượt memory limit | Runtime giới hạn theo policy |
-| I5 | Runner tạo output vô hạn | Output/deadline/quota áp dụng |
-| I6 | Email queue backlog kéo dài | Backpressure và giới hạn chờ hoạt động |
-| I7 | Tenant vượt quota liên tục | Không lấy hết capacity tenant khác theo policy |
-| I8 | Rotation secret khi service đang chạy | Credential cũ bị thu hồi đúng SLA |
-| I9 | Policy engine không phản hồi | Không fail-open cho thao tác nhạy cảm |
-| I10 | Audit storage lỗi | Hành vi đáp ứng yêu cầu audit, không bỏ qua âm thầm |
+| I1 | Runner tries reading unmounted secret | Access denied / absent |
+| I2 | Runner attempts unauthorized internal DB connection | Network policy enforces `DENY` |
+| I3 | Runner requests dropped capability | Denied by runtime |
+| I4 | Runner exceeds memory limit | Capped/killed per policy |
+| I5 | Runner generates unbounded output | Output/deadline quotas halt execution |
+| I6 | Persistent email queue backlog | Backpressure and queue caps hold |
+| I7 | Tenant sustains quota overrun | Other tenants preserve allocated capacity per policy |
+| I8 | Secret rotation during live traffic | Old credential revoked within SLA |
+| I9 | Policy engine unresponsive | Sensitive actions do not fail open |
+| I10 | Audit storage failure | Behavior satisfies audit policy without silent bypass |
 
-### 32.3. Ca quyền gián tiếp
+### 32.3. Indirect Privilege Paths
 
-Cần thử cả những đường **không có quyền đọc dữ liệu trực tiếp nhưng có quyền kiểm soát công cụ có quyền đọc**:
+Explicitly test paths that **lack direct data reads yet control tools that hold them**:
 
-- Service có thể sửa deployment của API quyền mạnh không?
-- Role có được quyền tự assume/assign sang role mạnh hơn không?
-- CI job chạy PR chưa tin cậy có nhận secret production không?
-- Pod có thể mount container runtime socket/host paths không?
-- Principal có thể xóa audit về chính hoạt động của nó không?
-- Một người có thể tạo, phê duyệt và thực thi cùng yêu cầu thay điểm không?
+- Can service A modify deployment specs of higher-privileged service B?
+- Can any role assume or assign itself a stronger role?
+- Can untrusted PR CI jobs read production secrets?
+- Can pods mount container-runtime sockets or host paths?
+- Can any principal delete audit records of its own actions?
+- Can one actor propose, approve, and execute the same grade override?
 
-### 32.4. Kiểm thử database
+### 32.4. Database Verification Steps
 
-1. Kết nối bằng role runtime, không dùng superuser để test RLS.
-2. SELECT bảng được phép, kiểm tra đúng hàng/cột.
-3. SELECT bảng không được phép, kiểm tra DENY.
-4. Truy vấn school-A và school-B; thử thay tenant ID.
-5. Kiểm tra session context không rò qua connection pool.
-6. Kiểm tra owner, `BYPASSRLS` và view/`SECURITY DEFINER` không làm policy mất tác dụng.
-7. Thử quyền ghi, DDL, transaction và query parameterization.
-8. Xem cả hành vi khi policy engine/context không có giá trị.
+1. Connect using the actual runtime role—never superuser—when testing RLS.
+2. Query allowed tables and confirm expected rows/columns.
+3. Query disallowed tables and verify `DENY`.
+4. Test across `school-A` and `school-B`, attempting tenant-ID tampering.
+5. Verify session tenant context does not leak across connection-pool reuses.
+6. Confirm table owners, `BYPASSRLS`, views, and `SECURITY DEFINER` routines do not defeat policies.
+7. Test writes, DDL restrictions, transactions, and parameterized queries.
+8. Verify behavior when session context or policy engine values are missing.
 
-### 32.5. Thu hồi và fault injection
+### 32.5. Revocation and Fault Injection
 
-- Thu hồi teacher assignment khi request đang chạy; đo hành vi/sai lệch trong phạm vi consistency của thiết kế.
-- Đổi role nhưng token cũ còn sống; kiểm tra hạn và cách revoke.
-- Lộ credential; rotate rồi kiểm tra kết nối cũ/mới.
-- KMS không khả dụng; service không tự viết plaintext vào nơi cần mã hóa.
-- Certificate hết hạn; client không tắt xác thực TLS.
-- Một tenant tạo burst lớn; DB pool/queue giới hạn.
-- Network partition; hệ thống không tự cấp quyền quản trị để “tự chữa”.
-- Khôi phục backup; kiểm tra key, quyền, data consistency và audit theo quy trình.
+- Revoke teacher assignment mid-request; observe consistency guarantees match design.
+- Change user role while an old JWT remains alive; test expiry and revocation propagation.
+- Simulate leaked credential; rotate and verify stale vs. fresh connections.
+- Take KMS offline; verify services never silently fall back to writing unencrypted plaintext.
+- Expire TLS certificates; verify clients fail closed instead of skipping verification.
+- Inject massive burst from one tenant; confirm DB pools and queues isolate impact.
+- Simulate network partition; verify systems do not auto-escalate privileges to "self-heal."
+- Execute backup restore; verify keys, permissions, consistency, and audits match procedure.
 
-### 32.6. Đọc kết quả kiểm thử cho đúng
+### 32.6. Interpreting Test Results Accurately
 
-Một HTTP 403 đúng **không chứng minh** hệ thống an toàn nếu cùng dữ liệu vẫn xuất hiện trong log hoặc backup không bảo vệ. Một NetworkPolicy chặn DB **không đủ** nếu container có volume chứa toàn bộ DB dump. Một service account thiếu quyền IAM trực tiếp **không đủ** nếu được sửa deployment của một service có quyền mạnh.
+Returning HTTP 403 **proves nothing** if the same sensitive payload leaks into logs or unprotected backups. A `NetworkPolicy` blocking DB ports **fails** if a container mounts a full DB dump volume. Missing direct IAM permissions **means little** if a role can overwrite the image of a DB-privileged workload.
 
-Test phải xét **mọi đường đến tài sản và các quyền hiệu lực**, không chỉ một endpoint hoặc một policy file.
+Test **all effective paths to sensitive assets**, not single endpoints or isolated YAML files.
 
-## 33. Bài tập thực hành có đáp án và giải thích
+## 33. Practice Exercises with Answers and Explanations
 
-Các bài tập giả định một nền tảng học tập có tenant, học viên, giáo viên, worker và DB như đã giới thiệu. Mỗi lời giải nêu **quy tắc phòng vệ**, không phải một lệnh chạy trực tiếp lên production.
+These exercises assume the multi-tenant learning platform described above. Each solution states the **defensive design principle**, not a command meant to run verbatim in production.
 
-### Bài 1. Đặc quyền tối thiểu là gì?
+### Exercise 1. What Is Least Privilege?
 
-**Đề:** Worker gửi email chỉ cần gọi API gửi mail. Nó có cần quyền đọc toàn bộ bảng điểm và ký chứng chỉ không?
+**Prompt:** An email worker only calls the mail-delivery API. Does it need read access to all grade tables and access to the certificate signing key?
 
-**Lời giải:** **Không.** PoLP yêu cầu quyền khớp nhiệm vụ. Worker chỉ nên có access tới message/template cần gửi và mail provider, không cần DB grade hoặc KMS signing key. Nếu bị chiếm, quyền dư có thể làm tăng blast radius.
+**Solution:** **No.** PoLP matches privileges to duties. The worker needs access only to queued notification templates/messages and the mail provider—never the grades DB or KMS signing key. Unneeded rights expand the blast radius if compromised.
 
-### Bài 2. Xác thực có thay phân quyền không?
+### Exercise 2. Does Authentication Replace Authorization?
 
-**Đề:** Học viên A đăng nhập thành công bằng MFA. A có tự được quyền đọc bài nộp của mọi học viên không?
+**Prompt:** Learner A logs in successfully with MFA. Does A automatically gain permission to read everyone's submissions?
 
-**Lời giải:** **Không.** MFA/AuthN xác thực A là ai; **AuthZ** kiểm tra A có quyền đọc đúng object hay không. Tăng độ mạnh đăng nhập không thay quyền trên tài nguyên.
+**Solution:** **No.** MFA/AuthN proves who A is; **AuthZ** checks whether A may read that specific object. Stronger login authentication never substitutes for resource authorization.
 
-### Bài 3. Bốn thành phần của quyết định quyền
+### Exercise 3. Four Elements of an Access Decision
 
-**Đề:** Xác định subject, object, action và context của yêu cầu “giáo viên T sửa điểm bài nộp S của lớp L ở school-A trong giai đoạn chấm”.
+**Prompt:** Identify subject, object, action, and context for "teacher T edits the grade of submission S in class L at `school-A` during the grading window."
 
-**Lời giải:** Subject = teacher T; object = submission/grade S; action = `grade:update`; context = tenant school-A, class L, assignment của T và trạng thái giai đoạn chấm. Thiếu context có thể cấp quyền quá rộng.
+**Solution:** Subject = teacher T; object = submission/grade S; action = `grade:update`; context = tenant `school-A`, class L, T's teaching assignment, and open grading-window state. Missing context grants overly broad access.
 
-### Bài 4. Quyền chỉ đọc có thể gây hậu quả lớn không?
+### Exercise 4. Can Read-Only Permissions Still Cause Severe Harm?
 
-**Đề:** Một role chỉ có `SELECT` trên toàn bộ DB điểm. Có thể xem là an toàn vì không sửa dữ liệu không?
+**Prompt:** A role holds `SELECT` across the entire grades DB. Can it be considered safe simply because it cannot modify records?
 
-**Lời giải:** Không. Nó có **read blast radius rất lớn** và có thể rò thông tin cá nhân. Read-only là đặc tính về action, không phải chứng minh scope đủ hẹp.
+**Solution:** No. It carries a **huge read blast radius** capable of leaking personal data. Read-only describes the action, not whether the data scope is suitably restricted.
 
-### Bài 5. Mặc định từ chối
+### Exercise 5. Deny by Default
 
-**Đề:** Một API mới ra đời, chưa có rule cho role `student`. Theo chính sách deny by default, API nên làm gì?
+**Prompt:** A new API launches without any explicit rules mentioning role `student`. Under deny by default, what should the API do?
 
-**Lời giải:** **Từ chối** cho tới khi có rule ALLOW hợp lệ. Tránh việc tài nguyên mới tự mở cho role rộng do bỏ sót policy.
+**Solution:** **Deny** requests until an explicit `ALLOW` rule authorizes them, ensuring new resources never open unintentionally due to omitted policies.
 
-### Bài 6. RBAC
+### Exercise 6. RBAC
 
-**Đề:** Ba mươi giáo viên có cùng nhiệm vụ đọc điểm của lớp được phân công. RBAC giúp quản lý gì?
+**Prompt:** Thirty teachers share the duty of viewing grades in their assigned classes. How does RBAC help manage this?
 
-**Lời giải:** Gắn quyền nền với một **teacher role** thay vì cấu hình 30 tập permission thủ công. Nhưng rule vẫn cần giới hạn **lớp/tenant** bằng thuộc tính/quan hệ để không cho mọi giáo viên đọc mọi lớp.
+**Solution:** Attach baseline permissions to one **`teacher` role** rather than maintaining 30 manual permission sets. Rules must still scope access by **assigned class and tenant** via attributes or relationships so teachers cannot read unrelated classes.
 
-### Bài 7. ABAC
+### Exercise 7. ABAC
 
-**Đề:** Quyết định quyền phụ thuộc `teacher.tenant_id == grade.tenant_id`, `is_assigned` và trạng thái `grading_open`. Đây gần với mô hình nào?
+**Prompt:** An access rule evaluates `teacher.tenant_id == grade.tenant_id`, `is_assigned`, and `grading_open`. Which model does this closely reflect?
 
-**Lời giải:** **ABAC** vì quyết định dùng thuộc tính subject, resource và context. Phải bảo vệ nguồn các thuộc tính để client không tự đặt giá trị tùy ý.
+**Solution:** **ABAC**, as decisions depend on subject, resource, and context attributes. Attribute sources must be protected so clients cannot forge attribute values.
 
-### Bài 8. ReBAC
+### Exercise 8. ReBAC
 
-**Đề:** Quyền đọc điểm phụ thuộc quan hệ “T là giáo viên của lớp L”, được biểu diễn như cạnh trong đồ thị. Đây là mô hình gì?
+**Prompt:** Reading grades depends on the graph edge "T teaches class L." Which model is this?
 
-**Lời giải:** **Relationship-Based Access Control (ReBAC)**. Quyền phát sinh từ một quan hệ; khi teacher ngừng phụ trách lớp, quan hệ/phép đánh giá phải được cập nhật.
+**Solution:** **Relationship-Based Access Control (ReBAC)**. Authority derives from explicit relationships; when T leaves class L, relationship updates and revocation must sync cleanly.
 
-### Bài 9. Capability
+### Exercise 9. Capabilities
 
-**Đề:** Một link có token không thể giả mạo cho phép tải đúng file `submission-123` trong 5 phút. Nó gần với khái niệm gì? Rủi ro nào vẫn còn?
+**Prompt:** An unforgeable token link allows downloading specifically `submission-123` for 5 minutes. What concept does this resemble, and what risk remains?
 
-**Lời giải:** Đây gần với **capability** có scope và lifetime hẹp. Nếu bearer token bị lộ trong 5 phút ấy, chủ thể khác có thể dùng trong phạm vi token; cần bảo vệ cách phân phối, expiry, audience và revocation.
+**Solution:** A scoped, time-bounded **capability**. If that bearer token leaks within those 5 minutes, anyone holding it can exercise its rights; protect delivery channels, expiry, audience, and revocation.
 
-### Bài 10. DAC và MAC
+### Exercise 10. DAC vs. MAC
 
-**Đề:** Một owner chia sẻ file cho nhóm theo ý mình; đồng thời hệ điều hành có policy bắt buộc chặn process mở một số đường dẫn. Phần nào là DAC, phần nào là MAC?
+**Prompt:** A file owner shares a file with colleagues at their discretion, while the OS enforces mandatory rules blocking processes from opening sensitive paths. Which part is DAC and which is MAC?
 
-**Lời giải:** Owner tự cấp quyền chia sẻ thường theo mô hình **DAC**; policy bắt buộc do hệ thống áp đặt là **Mandatory Access Control**. Đừng nhầm MAC này với message authentication code.
+**Solution:** Owner-initiated sharing reflects **DAC**; mandatory system-enforced access restrictions reflect **MAC**. Do not confuse this MAC with cryptographic message authentication codes.
 
-### Bài 11. Separation of duties
+### Exercise 11. Separation of Duties
 
-**Đề:** Một giáo viên được vừa đề xuất vừa tự phê duyệt việc đổi điểm và xóa audit. Vì sao nguy hiểm?
+**Prompt:** A teacher can propose, self-approve, apply grade changes, and delete audit entries. Why is this hazardous?
 
-**Lời giải:** Một chủ thể nắm trọn đường tạo–phê duyệt–thực thi–xóa dấu vết. Cần **tách nhiệm vụ**, hạn chế quyền sửa audit và ghi nhận lý do/người phê duyệt.
+**Solution:** One actor controls the entire chain: request, approval, execution, and log erasure. Enforce **separation of duties**, protect audit integrity, and require independent approval and attribution.
 
-### Bài 12. JIT
+### Exercise 12. JIT
 
-**Đề:** Nhân viên chỉ cần quyền admin 20 phút mỗi tháng. Quyền admin vĩnh viễn có cần thiết không?
+**Prompt:** An operator needs admin access only 20 minutes a month. Are permanent standing admin rights necessary?
 
-**Lời giải:** Thường **không**. Có thể dùng quyền **Just-in-Time** trong cửa sổ được duyệt, theo scope phù hợp và auto-expire; sau đó audit/review.
+**Solution:** Typically **no**. Grant scoped **Just-in-Time** elevation inside an approved window with automatic expiration, auditing, and post-use review.
 
-### Bài 13. Thu hồi role và token
+### Exercise 13. Role Revocation and Active Tokens
 
-**Đề:** Teacher T bị thu hồi quyền ở DB nhưng một JWT còn hiệu lực 1 giờ. Có chắc mọi API từ chối ngay không?
+**Prompt:** Teacher T's role is revoked in the DB while a signed JWT remains valid for 1 hour. Will every API immediately reject T?
 
-**Lời giải:** Không. Tùy PEP và cơ chế token, claim cũ có thể được chấp nhận tới expiry hoặc có introspection/revocation. Cần định nghĩa **SLA thu hồi**, short TTL/cache invalidation phù hợp.
+**Solution:** Not necessarily. Depending on PEPs and token validation, claims inside live tokens may stay trusted until expiry unless revocation lists or introspection run. Define a **revocation SLA**, short TTLs, and cache invalidation.
 
-### Bài 14. Quyền file `0600`
+### Exercise 14. File Mode `0600`
 
-**Đề:** Một file key được đặt mode `0600` theo mô hình POSIX thông thường. Ai có quyền theo ba nhóm owner/group/other?
+**Prompt:** A key file has POSIX permissions `0600`. Who receives access under owner/group/other bits?
 
-**Lời giải:** Owner có **read/write**; group và other không có quyền từ mode bits. Nhưng cần xét ACL, root/capability, mount, backup và quyền của process thực tế; mode này không bảo vệ trước mọi đường đọc.
+**Solution:** Owner gets **read/write**; group and other get none via mode bits. Remember to account for ACLs, root/capabilities, mounts, backups, and runtime process identities—`0600` alone cannot stop every read path.
 
-### Bài 15. `chmod 777`
+### Exercise 15. `chmod 777`
 
-**Đề:** Service báo permission denied khi ghi thư mục. Có nên mở `777` ngay để sửa lỗi?
+**Prompt:** A service fails with permission denied writing to a directory. Should you set `chmod 777` to resolve it quickly?
 
-**Lời giải:** Không nên. Cần xác định UID/GID, ownership, mount/ACL và quyền cần. `777` mở rộng khả năng đọc/ghi/thực thi cho nhiều chủ thể, làm tăng rủi ro sửa dữ liệu và cấy file.
+**Solution:** No. Diagnose UID/GID, ownership, mounts, and ACLs cleanly. `777` opens read/write/execute broadly to unrelated users/processes, risking tampering or planted files.
 
-### Bài 16. cgroups và seccomp
+### Exercise 16. `cgroups` and `seccomp`
 
-**Đề:** Một container có memory limit 256 MiB. Nó có tự bị cấm gọi syscall không phù hợp không?
+**Prompt:** A container enforces a 256 MiB memory limit. Does that automatically stop it from calling dangerous syscalls?
 
-**Lời giải:** **Không** chỉ vì memory limit. cgroups giới hạn tài nguyên; **seccomp**/security policy kiểm soát một số syscall. Hai lớp giải quyết mục tiêu khác nhau.
+**Solution:** **No.** `cgroups` constrain resource consumption; **`seccomp`** and security policies filter system calls. They solve distinct problems.
 
-### Bài 17. Container và VM
+### Exercise 17. Containers vs. VMs
 
-**Đề:** Hai container chạy trên cùng một Linux host có thường chia sẻ kernel không? Điều này có liên quan đến isolation không?
+**Prompt:** Do two containers on one Linux host typically share a kernel, and does that affect isolation?
 
-**Lời giải:** **Có** trong mô hình container Linux thông dụng. Container thường chia sẻ kernel host, còn VM thường có guest kernel riêng. Vì vậy cần đánh giá ranh giới phù hợp, nhất là khi xử lý code không tin cậy.
+**Solution:** **Yes**, standard Linux containers share the host kernel, whereas VMs typically isolate guest kernels atop a hypervisor. Choose isolation boundaries matching risk—especially when running untrusted code.
 
-### Bài 18. Untrusted code runner
+### Exercise 18. Untrusted Code Runners
 
-**Đề:** Worker chấm bài chạy code do học viên nộp. Nên mount toàn bộ thư mục chứa DB password để “dễ kết nối” không?
+**Prompt:** A grading worker executes learner code. Should it mount the directory containing DB passwords "for convenience"?
 
-**Lời giải:** Không. Runner không cần quyền DB/KMS; nên dùng sandbox mạnh theo threat model, input/output hẹp, giới hạn CPU/RAM/time/network/filesystem, và trusted result intake.
+**Solution:** No. Keep runners free of DB/KMS credentials; run inside a strong threat-appropriate sandbox with tight input/output contracts, CPU/RAM/time/network/filesystem caps, and a trusted intake service.
 
-### Bài 19. Read-only filesystem
+### Exercise 19. Read-Only Root Filesystem
 
-**Đề:** Một container có `readOnlyRootFilesystem: true` nhưng vẫn giữ một cloud credential đủ đọc mọi bucket. Đã đạt PoLP chưa?
+**Prompt:** A container sets `readOnlyRootFilesystem: true` while holding a cloud credential able to read every storage bucket. Does this satisfy PoLP?
 
-**Lời giải:** Chưa. Root FS read-only giảm một số rủi ro sửa file, nhưng credential quá rộng vẫn có thể bị dùng để đọc tài nguyên từ xa.
+**Solution:** No. Read-only root storage limits local file tampering yet does nothing to prevent remote data exfiltration using overbroad credentials.
 
-### Bài 20. Network egress
+### Exercise 20. Network Egress
 
-**Đề:** API chỉ cần gọi một DB, nhưng có quyền kết nối mọi IP trên Internet và mạng nội bộ. Vì sao nên giới hạn egress?
+**Prompt:** An API only queries one database yet has unrestricted outbound internet and internal network access. Why restrict egress?
 
-**Lời giải:** Một process bị chiếm có thể bị lợi dụng để giao tiếp với endpoint không cần thiết, kể cả dịch vụ quản trị hoặc nơi nhận dữ liệu. **Egress allowlist/segmentation** giảm khả năng lateral movement và exfiltration theo phạm vi thiết kế.
+**Solution:** Compromised code can reach unauthorized internal admin panels or exfiltrate data externally. **Egress allowlists and segmentation** curb lateral movement and exfiltration paths.
 
-### Bài 21. TLS và authorization
+### Exercise 21. TLS and Authorization
 
-**Đề:** Hai service gọi nhau qua mTLS hợp lệ. Có cần kiểm tra service A được phép truy cập dữ liệu tenant B không?
+**Prompt:** Two services communicate over valid mTLS. Must service A still be checked before reading tenant B's data?
 
-**Lời giải:** **Có.** mTLS xác thực peer ở tầng kênh, không tự cấp quyền thao tác mọi tài nguyên. Phải có application/IAM/DB authorization đúng.
+**Solution:** **Yes.** mTLS authenticates transport peers, not object-level rights. Enforce application, IAM, and DB authorization explicitly.
 
-### Bài 22. Workload identity
+### Exercise 22. Workload Identity
 
-**Đề:** Ba service dùng chung một API key admin. Nếu chỉ một service bị chiếm, phải thu hồi thế nào?
+**Prompt:** Three services share one admin API key. If one service gets compromised, what breaks during revocation?
 
-**Lời giải:** Shared key làm khó cách ly: revoke có thể làm cả ba hỏng; giữ key khiến attacker vẫn có quyền rộng. Nên dùng **identity/credential riêng theo service**, short-lived token và role có scope tương ứng.
+**Solution:** Shared keys defeat isolation: revoking breaks all three services, while keeping it active leaves attackers privileged. Assign **per-service identities**, short-lived tokens, and narrow roles.
 
-### Bài 23. Audience của token
+### Exercise 23. Token Audience
 
-**Đề:** Một access token được cấp cho API thông báo, nhưng được gửi tới grade API. Grade API có nên chấp nhận chỉ vì signature hợp lệ không?
+**Prompt:** An access token minted for the notification API is sent to the grades API. Should the grades API accept it just because its cryptographic signature verifies?
 
-**Lời giải:** **Không.** Cần kiểm tra `issuer`, `audience`, scope, expiry và các điều kiện của grade API. Một token ký đúng chưa đủ để dùng ở một resource server khác.
+**Solution:** **No.** Check `issuer`, `audience`, scopes, expiry, and domain checks at the grades API. Valid signature alone does not authorize cross-service token replay.
 
-### Bài 24. PostgreSQL GRANT
+### Exercise 24. PostgreSQL `GRANT`
 
-**Đề:** `GRANT SELECT (student_id, final_score) ON learning.grade_reports TO report_reader` có tự lọc chỉ những hàng thuộc school-A không?
+**Prompt:** Does `GRANT SELECT (student_id, final_score) ON learning.grade_reports TO report_reader` automatically filter rows belonging to `school-A`?
 
-**Lời giải:** **Không.** Đó là giới hạn **cột**; cần row-level policy/view/đường query phù hợp để giới hạn hàng/tenant.
+**Solution:** **No.** That controls **column** access; enforcing tenant row boundaries requires RLS, scoped views, or mandatory query predicates.
 
-### Bài 25. RLS và table owner
+### Exercise 25. RLS and Table Owners
 
-**Đề:** Test RLS bằng owner của bảng rồi thấy đọc mọi tenant. Có thể kết luận RLS không bảo vệ role runtime không?
+**Prompt:** You test an RLS policy while logged in as the table owner and observe rows from all tenants. Does that prove RLS fails for runtime roles?
 
-**Lời giải:** Chưa. Owner thường có thể bypass RLS theo mặc định ở PostgreSQL; cần kiểm tra `FORCE ROW LEVEL SECURITY` và các điều kiện khác. Quan trọng nhất là test **bằng role runtime thật**, không superuser/`BYPASSRLS`.
+**Solution:** Not automatically. Table owners in PostgreSQL normally bypass RLS unless `FORCE ROW LEVEL SECURITY` is active. Always test **with actual runtime roles**, never superuser or `BYPASSRLS`.
 
-### Bài 26. RLS dùng tenant ID tùy ý
+### Exercise 26. RLS Using Arbitrary Session Settings
 
-**Đề:** Một policy RLS đọc `current_setting('app.tenant_id')`, còn API chấp nhận SQL tùy ý do caller gửi. Đây có phải ranh giới tenant đủ an toàn không?
+**Prompt:** An RLS policy reads `current_setting('app.tenant_id')`, while the API executes arbitrary caller-supplied SQL under that connection role. Is this a trustworthy tenant boundary?
 
-**Lời giải:** **Không.** Caller có thể cố thay session setting nếu được thực thi SQL tùy ý dưới role ấy. Cần nguồn identity/context tin cậy, giới hạn SQL, DB role riêng và defense-in-depth; không coi một GUC tự do là trust anchor.
+**Solution:** **No.** Callers able to execute arbitrary SQL under that role can overwrite the session setting. Keep SQL strictly controlled/parameterized, derive tenant context from verified identities, isolate DB roles, and never use an unprotected GUC as a security anchor.
 
-### Bài 27. IDOR/BOLA
+### Exercise 27. IDOR/BOLA
 
-**Đề:** Student 101 đổi URL từ `/students/101/grades` thành `/students/102/grades` và xem được kết quả. Lỗi là gì?
+**Prompt:** Student 101 changes `/students/101/grades` to `/students/102/grades` and reads another student's marks. Name this flaw.
 
-**Lời giải:** **Broken Object-Level Authorization/IDOR**: server chỉ dựa vào ID đích mà không kiểm tra chủ thể có quyền đối với tài nguyên ấy. Phải kiểm tra theo object/tenant/relationship.
+**Solution:** **Broken Object-Level Authorization / IDOR**: the server checks route IDs without verifying subject ownership/authority over the target record. Enforce object, tenant, and relationship checks.
 
-### Bài 28. TOCTOU
+### Exercise 28. TOCTOU
 
-**Đề:** Teacher T được phân công lớp lúc API kiểm tra; trước khi API ghi, phân công đã bị thu hồi. Vì sao cần chú ý transaction/version?
+**Prompt:** Teacher T held class access when checked, yet had the assignment revoked before the write committed. Why do transactions and versioning matter?
 
-**Lời giải:** Quyền thay đổi giữa **time of check** và **time of use**. Tùy yêu cầu, cần revalidation, transaction/lock/version hoặc SLA thu hồi chấp nhận rõ để tránh ghi dựa trên quyền cũ.
+**Solution:** State shifted between **time of check** and **time of use**. Use transactions, locks, version checks, or revalidation aligned to revocation requirements so stale checks never authorize writes.
 
-### Bài 29. Quyền KMS
+### Exercise 29. KMS Permissions
 
-**Đề:** Certificate worker cần tạo chữ ký nhưng không cần private key ở dạng byte. Nên cấp quyền export private key hay `Sign` theo policy?
+**Prompt:** A certificate worker needs digital signatures without ever reading raw private key bytes. Should it get key-export rights or policy-scoped `Sign` rights?
 
-**Lời giải:** Thường chỉ cấp **quyền yêu cầu ký** trên key phù hợp qua KMS/HSM. Vẫn cần validation dữ liệu được ký, quota, audit và hạn chế phạm vi; quyền `Sign` có thể bị lạm dụng nếu quá rộng.
+**Solution:** Grant strictly **`Sign` permission** on the designated KMS/HSM key, paired with payload validation, quotas, auditing, and usage policies so compromised callers cannot abuse signing freely.
 
-### Bài 30. KEK và DEK
+### Exercise 30. KEK and DEK
 
-**Đề:** Một DEK dữ liệu của school-A bị lộ, nhưng DEK school-B khác và không thể truy cập từ A. Điều gì có thể kết luận?
+**Prompt:** `school-A`'s DEK leaks, while `school-B` uses a separate DEK unreachable from A. What can be concluded?
 
-**Lời giải:** Phạm vi giải mã **trực tiếp theo khóa bị lộ** có thể giới hạn ở dữ liệu dùng DEK ấy trong giả định. Không thể khẳng định tuyệt đối an toàn của B nếu attacker còn có đường leo thang, access khác hoặc KEK chung bị lộ.
+**Solution:** Direct decryption exposure under the leaked key stays scoped to data encrypted by `school-A`'s DEK under stated assumptions. Never claim absolute immunity for `school-B` without ruling out escalation, shared KEK compromise, or parallel flaws.
 
-### Bài 31. Multi-tenant
+### Exercise 31. Multi-Tenant Filtering
 
-**Đề:** Một bảng `grades` chung có cột `tenant_id` nhưng API lấy tenant ID trực tiếp từ body client và dùng để lọc. Có đủ an toàn không?
+**Prompt:** A shared `grades` table includes `tenant_id`, and the API filters using the `tenant_id` supplied in the client request body. Is this safe?
 
-**Lời giải:** Không. Client có thể đặt tenant ID của trường khác; server cần suy tenant từ identity/assignment tin cậy, kiểm tra target resource và bảo vệ bằng DB policy phù hợp.
+**Solution:** No. Clients can forge another school's `tenant_id`. Derive tenant context from verified authentication/assignments, verify resource ownership, and reinforce via DB policies.
 
-### Bài 32. Kubernetes token
+### Exercise 32. Kubernetes Tokens
 
-**Đề:** Một pod chỉ xử lý web không cần gọi Kubernetes API. Vì sao cân nhắc `automountServiceAccountToken: false`?
+**Prompt:** A web pod never calls the Kubernetes API. Why set `automountServiceAccountToken: false`?
 
-**Lời giải:** Giảm khả năng process bị chiếm lấy token Kubernetes API không cần thiết. Nhưng vẫn phải kiểm tra DB secrets, cloud identities, network và quyền khác trong pod.
+**Solution:** Eliminates unnecessary Kubernetes API credentials if the pod is compromised, though you must still secure DB secrets, cloud IAM, networks, and mounts.
 
-### Bài 33. Kubernetes NetworkPolicy
+### Exercise 33. Kubernetes `NetworkPolicy`
 
-**Đề:** Tạo NetworkPolicy default deny egress nhưng CNI không hỗ trợ NetworkPolicy. Có chắc traffic bị chặn không?
+**Prompt:** You apply a default-deny egress `NetworkPolicy`, yet the cluster CNI plugin does not implement `NetworkPolicy`. Is traffic guaranteed blocked?
 
-**Lời giải:** **Không.** Cần plugin/runtime thực thi policy, rồi test kết nối thực. NetworkPolicy YAML một mình không tạo bảo đảm nếu lớp thực thi vắng mặt hoặc traffic nằm ngoài phạm vi.
+**Solution:** **No.** Policy enforcement requires a supporting CNI plugin and runtime verification via live traffic tests. YAML alone gives zero runtime assurance without enforcement.
 
-### Bài 34. CI/CD privilege
+### Exercise 34. CI/CD Privileges
 
-**Đề:** PR chưa duyệt chạy unit tests. Job ấy có cần production DB password và quyền deploy production không?
+**Prompt:** An unapproved PR triggers unit tests. Should that job access production DB passwords or production deploy credentials?
 
-**Lời giải:** Không. Tách untrusted PR tests khỏi pipeline có credentials mạnh, bảo vệ artifact/deploy approval và chỉ cấp quyền theo từng giai đoạn.
+**Solution:** No. Keep untrusted PR workflows completely isolated from production secrets and deploy privileges, gating builds/deploys behind approvals and strict job scopes.
 
-### Bài 35. Quyền gián tiếp
+### Exercise 35. Indirect Privileges
 
-**Đề:** Notification role không có quyền DB `SELECT` nhưng có thể sửa image của grade API vốn có quyền `SELECT`. Có thể coi notification role không thể ảnh hưởng DB không?
+**Prompt:** The notification role lacks DB `SELECT` rights yet can update the container image of the grade API, which holds DB `SELECT` access. Can notification still jeopardize the DB?
 
-**Lời giải:** Không. Quyền deploy/update code là **đường leo thang gián tiếp**. Phải xét trust graph và effective permissions, không chỉ một action direct trên DB.
+**Solution:** Yes. Code/image deployment authority creates an **indirect escalation path**. Audit effective access graphs, not solely direct DB grants.
 
-### Bài 36. Rate và concurrency limit
+### Exercise 36. Rate vs. Concurrency Limits
 
-**Đề:** Giới hạn 30 request/giây có tự bảo đảm chỉ có tối đa 30 request đang chạy nếu một request mất 10 giây không?
+**Prompt:** Does a 30 req/sec rate limit cap simultaneous in-flight requests at 30 when each request takes 10 seconds?
 
-**Lời giải:** **Không.** Rate limit đếm request theo thời gian; in-flight concurrency có thể tích lũy. Cần concurrency limit, bounded queue/deadline và quản lý retry riêng.
+**Solution:** **No.** In 10 seconds at 30 req/sec, up to ~300 concurrent requests accumulate in flight. Enforce explicit concurrency limits, bounded queues, deadlines, and retry controls.
 
-### Bài 37. Blast radius theo số bản ghi
+### Exercise 37. Record-Count Blast Radius
 
-**Đề:** Có 10 tenant, mỗi tenant 10.000 bản ghi. Credential C được phép đọc tất cả; credential D chỉ school-A. Trong mô hình chỉ xét quyền trực tiếp, phạm vi đọc tối đa lần lượt bao nhiêu?
+**Prompt:** Across 10 tenants of 10,000 records each, credential C reads all tenants while D reads solely `school-A`. Under direct-permission modeling, what is each credential's upper bound?
 
-**Lời giải:** C: **100.000 bản ghi**; D: **10.000 bản ghi**. Đây là upper bound **giả định các ranh giới được thực thi**, không phải ước lượng số bản ghi thực bị lộ hay tỉ lệ giảm rủi ro tổng thể.
+**Solution:** C: **100,000 records**; D: **10,000 records**. This models direct permission ceilings assuming isolation holds—not actual breach counts or overall percentage risk drop.
 
-### Bài 38. Audit
+### Exercise 38. Auditing
 
-**Đề:** Một admin có thể sửa điểm và xóa audit log về chính hành động đó. Bảo đảm nào đang yếu?
+**Prompt:** An administrator can edit grades and delete audit logs of those edits. Which safeguards are broken?
 
-**Lời giải:** **Separation of duties và audit integrity**. Cần giới hạn quyền sửa/xóa log, phân tách audit storage/owner và quy trình kiểm tra độc lập.
+**Solution:** **Separation of duties and audit integrity**. Protect audit trails with append-only permissions, separate ownership/storage, and independent oversight.
 
-### Bài 39. Incident response
+### Exercise 39. Incident Response
 
-**Đề:** Cloud access key bị lộ nhưng bạn chỉ restart pod, không revoke key. Đã containment đủ chưa?
+**Prompt:** A cloud access key leaks, and responders only restart pods without revoking the key. Is containment complete?
 
-**Lời giải:** Không. Attacker có thể dùng key từ nơi khác khi nó còn hiệu lực. Cần revoke/rotate credential, điều tra phạm vi quyền và log, khôi phục service bằng identity mới theo playbook.
+**Solution:** No. Attackers can replay active keys externally. Immediately revoke/rotate leaked keys, review usage logs and scope, and redeploy with fresh identities per playbook.
 
-### Bài 40. Defense in depth
+### Exercise 40. Defense in Depth
 
-**Đề:** API có tenant check, nhưng DB runtime là superuser và network từ runner tới DB mở toàn bộ. Có thể tuyên bố đã có nhiều ranh giới độc lập không?
+**Prompt:** An API enforces tenant checks, yet its runtime DB user is superuser and network paths from grading runners to the DB remain wide open. Do you truly have multiple independent boundaries?
 
-**Lời giải:** Không. API check là một lớp, còn DB và mạng đang quá rộng. Nên giảm DB role, áp RLS nếu phù hợp, chặn network không cần, tách runner không tin cậy và kiểm thử các đường trực tiếp/gián tiếp. **Defense in depth đòi ranh giới thực thi**, không phải nhiều nhãn trong sơ đồ.
+**Solution:** No. Only the API enforces isolation; DB and network layers stand wide open. Restrict DB roles, add RLS where fitting, firewall off runner-to-DB paths, sandbox untrusted code, and verify both direct and indirect edges. **Defense in depth needs real enforcement, not diagram boxes.**
 
-## 34. Những ngộ nhận phổ biến
+## 34. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Đăng nhập được nghĩa là có quyền đọc mọi dữ liệu.” | Authentication khác authorization theo resource/action/context. |
-| “Có MFA là đủ, không cần phân quyền.” | MFA bảo vệ đăng nhập, không tự kiểm tra quyền dữ liệu. |
-| “Ẩn nút Xóa trên UI là chặn được API xóa.” | Server phải kiểm tra permission tại điểm thực thi. |
-| “Chỉ SELECT thì không thể gây thiệt hại.” | Đọc dữ liệu nhạy cảm có thể tạo rò rỉ lớn. |
-| “Cấp admin cho nhanh rồi thu hồi sau cũng là PoLP.” | Quyền phải đúng nhiệm vụ và thời điểm; quyền admin quá rộng tạo rủi ro trong cửa sổ ấy. |
-| “Tạo thật nhiều role là tự an toàn.” | Cần effective permissions, scope và inheritance; role quá rộng vẫn nguy hiểm. |
-| “RBAC tự giải quyết tenant scoping.” | RBAC cần kết hợp thuộc tính/quan hệ hoặc policy phù hợp để phân biệt tenant. |
-| “Role và principal là cùng khái niệm.” | Principal là danh tính; role là nhóm quyền/chức năng được gán. |
-| “Không có rule thì nên cho phép để tăng availability.” | Với thao tác nhạy cảm, nên deny by default/fail closed theo policy. |
-| “Explicit deny luôn thắng mọi allow ở mọi sản phẩm.” | Quy tắc đánh giá policy tùy engine/provider; phải kiểm tra tài liệu. |
-| “Một quyền có scope hẹp không cần kiểm tra lại.” | Scope có thể thay đổi theo tenant, owner, state, thời gian và assignment. |
-| “Quyền đã được kiểm tra một lần là hợp lệ mãi.” | Role/quan hệ có thể đổi; xét token expiry, TOCTOU và revocation. |
-| “Chỉ một người có role teacher là xem được mọi lớp.” | Phải giới hạn theo assignment và tenant. |
-| “Đưa role vào JWT nghĩa mọi API đều phải tin không cần xác minh.” | Cần signature/issuer/audience/expiry và policy tại resource server. |
-| “Một token bearer bị lộ vẫn an toàn vì không có password.” | Ai nắm bearer token hợp lệ có thể dùng quyền token trong phạm vi. |
-| “Một tài khoản admin chung giúp audit rõ hơn.” | Shared account làm khó quy trách nhiệm, nên dùng identity riêng và elevation. |
-| “Cấp quyền JIT thì không cần audit.” | JIT giảm thời gian quyền tồn tại, vẫn cần approval/log/review. |
-| “Thu hồi một role là mọi cached token ngay lập tức vô hiệu.” | Cần cơ chế và SLA thu hồi token/session/cache. |
-| “`chmod 777` là cách chuẩn sửa mọi permission denied.” | Nó cấp quyền rộng; sửa ownership/group/ACL đúng nguyên nhân. |
-| “Chạy process không-root nghĩa không thể làm gì nguy hiểm.” | Process vẫn có các quyền dữ liệu, network và secret được cấp. |
-| “seccomp là rate limit.” | seccomp giới hạn syscall; quota/cgroup quản lý tài nguyên. |
-| “Cgroups ngăn đọc file ngoài quyền.” | Cgroups chủ yếu quản lý tài nguyên, không thay filesystem access control. |
-| “Container là VM nên tuyệt đối không có shared-kernel risk.” | Container Linux thường chia sẻ kernel host; boundary tùy runtime/config. |
-| “Container `privileged` vẫn cách ly tương đương container hạn chế.” | Privileged và host mounts có thể làm yếu ranh giới rất nhiều. |
-| “Read-only root filesystem cấm mọi cách làm lộ dữ liệu.” | Nó không chặn network/API/DB khi process có quyền. |
-| “Chỉ cần chroot hoặc prefix path là sandbox hoàn chỉnh.” | Cần xử lý symlink, race và ranh giới OS/VM phù hợp. |
-| “Mở ingress ít cổng là đủ, không cần xét egress.” | Egress rộng có thể hỗ trợ lateral movement hoặc data exfiltration. |
-| “Chỉ service nội bộ mới gọi được nên không cần AuthZ.” | Vị trí mạng không thay quyền nghiệp vụ; internal service cũng có thể bị chiếm. |
-| “mTLS nghĩa service được đọc mọi bản ghi.” | mTLS xác thực kênh/peer, không quyết định quyền theo object. |
-| “Một service account cho toàn cụm giúp dễ vận hành và không thêm rủi ro.” | Shared credential mở blast radius, khó rotation và audit. |
-| “Short-lived credential không cần giới hạn scope.” | Trong thời hạn ngắn, token vẫn có thể gây hại lớn nếu quyền rộng. |
-| “Role trong Kubernetes giới hạn user API của sản phẩm.” | Kubernetes RBAC chỉ điều khiển Kubernetes API, không tự phân quyền học viên. |
-| “Tạo NetworkPolicy là chắc chắn mạng đã bị chặn.” | Cần CNI hỗ trợ và test dưới đường traffic cụ thể. |
-| “`automountServiceAccountToken: false` ngăn mọi quyền cloud.” | Nó chỉ giảm một loại token mount; secret/IAM/network vẫn cần đánh giá. |
-| “DB role có `SELECT` một số cột tự lọc đúng tenant.” | Column grant không tự là row-level authorization. |
-| “RLS test bằng superuser xanh nghĩa policy cho runtime đúng.” | Superuser/owner/BYPASSRLS có thể bypass; test runtime principal. |
-| “RLS dựa trên tenant setting do client tự điền là boundary đáng tin.” | Context có thể bị giả/thao tác; cần identity/policy tin cậy. |
-| “Tham số hóa SQL thay luôn kiểm tra quyền.” | Parameter binding giúp chống injection, không tự giới hạn tenant/object. |
-| “Một URL có ID bí mật là đủ bảo vệ điểm số.” | Resource ID không phải proof of authorization; cần object-level check. |
-| “Nếu kiểm tra quyền đúng rồi thì thay đổi trạng thái sau đó không sao.” | TOCTOU/revocation có thể làm kết quả check cũ không hợp lệ. |
-| “Chữ ký số và mã hóa giúp một service không cần IAM.” | Crypto bảo vệ các mục tiêu khác; quyền Sign/Decrypt vẫn phải giới hạn. |
-| “Rewrap DEK giải quyết mọi trường hợp key compromise.” | Nếu DEK đã lộ, dữ liệu mã hóa bởi DEK ấy vẫn có nguy cơ. |
-| “Dùng cùng key cho mọi tenant không ảnh hưởng blast radius.” | Một key bị lộ có thể ảnh hưởng nhiều tenant; key scope rất quan trọng. |
-| “Mã hóa DB nghĩa admin DB không thể truy cập dữ liệu đã giải mã.” | Tùy lớp at-rest/field-level và quyền khóa/DB, admin vẫn có thể thấy plaintext. |
-| “CI job chạy PR nào cũng cần prod credentials để kiểm thử sát thực.” | Untrusted PR code nên tách khỏi môi trường và secret production. |
-| “Không có quyền SELECT trực tiếp là không thể làm lộ DB.” | Quyền sửa code/role/secret của service mạnh có thể tạo đường gián tiếp. |
-| “Một tài khoản có quyền sửa policy của chính nó vẫn đạt PoLP.” | Quyền cấp lại đặc quyền có thể vượt ràng buộc trên action ban đầu. |
-| “Rate limit giải quyết hết overload.” | Còn concurrency, queue, bytes, DB pool và retry storm. |
-| “Nhiều replica nghĩa lỗi worker email không ảnh hưởng API khác.” | Có thể chung CPU, DB, queue, mạng hoặc dependency. |
-| “10 tenant mỗi tenant 10.000 record, giới hạn quyền từ 100.000 xuống 10.000 nghĩa tổng rủi ro giảm đúng 90%.” | Chỉ là thay đổi upper bound theo một mô hình; probability/impact khác cần đánh giá riêng. |
-| “Audit log ai cũng xóa được vẫn đáng tin.” | Audit integrity cần tách quyền và cơ chế bảo vệ. |
-| “Restart pod bị lộ credential là đã thu hồi khóa.” | Secret còn hiệu lực có thể bị dùng từ nơi khác. |
-| “Policy trong Git đúng thì production chắc chắn đúng.” | Cần kiểm tra drift, role inheritance và deployed effective permissions. |
-| “Chỉ test thao tác ALLOW là đủ kiểm thử authorization.” | Cần negative tests cho đối tượng, tenant, action và context bị cấm. |
-| “Nhiều lớp có cùng một nguồn tenant ID không tin cậy là defense in depth tốt.” | Cùng một sai lầm nguồn tin có thể xuyên qua tất cả lớp. |
-| “Cách ly mạnh nghĩa có thể bỏ backup và incident response.” | Cần phòng vệ, phát hiện, containment, khôi phục và kiểm tra phục hồi. |
+| "Successful login grants access to read all records." | Authentication differs from resource/action/context authorization. |
+| "MFA makes authorization unnecessary." | MFA secures login identity, not resource permissions. |
+| "Hiding the Delete button in the UI stops API deletion." | Servers must enforce permissions at backend enforcement points. |
+| "`SELECT`-only access cannot cause serious harm." | Reading sensitive data creates severe confidentiality leaks. |
+| "Granting admin temporarily to get things working and revoking later is PoLP." | Excess rights create wide exposure throughout that window. |
+| "Creating hundreds of roles automatically improves safety." | Inspect effective permissions, scopes, and inheritance—broad roles stay risky. |
+| "RBAC solves tenant scoping automatically." | Combine RBAC with attributes, relationships, or tenant policies. |
+| "Role and principal mean the same thing." | Principals are identities; roles bundle assignable privileges. |
+| "Without an explicit rule, allow access to protect availability." | Sensitive actions require deny-by-default / fail-closed rules. |
+| "Explicit deny overrides allow identically across every tool." | Policy precedence varies by engine; consult exact documentation. |
+| "Narrowly scoped tokens never need rechecking." | Tenant, ownership, workflow state, and assignments still change. |
+| "Permission checked once stays valid forever." | Account for token expiry, revocation, and TOCTOU. |
+| "Holding the `teacher` role lets someone view every class." | Scope access strictly by assigned offerings and tenant. |
+| "Claims inside a JWT must be trusted automatically by every API." | Validate signature, issuer, audience, expiry, and local resource policies. |
+| "A leaked bearer token is harmless without a password." | Anyone holding a valid bearer token wields its scoped authority. |
+| "One shared admin login clarifies auditing." | Shared logins ruin attribution; use individual identities and audited elevation. |
+| "JIT elevation needs no audit trail." | JIT shrinks duration yet still demands approvals, logs, and reviews. |
+| "Revoking a DB role invalidates cached tokens instantly." | Account for token TTLs, cache invalidation, and revocation SLAs. |
+| "`chmod 777` is the standard fix for permission denied." | Fix ownership, groups, and minimal modes cleanly instead of opening everything. |
+| "Non-root processes can do nothing dangerous." | Compromised processes still wield granted data, network, and secret access. |
+| "`seccomp` acts as a resource rate limit." | `seccomp` filters syscalls; `cgroups`/quotas govern resources. |
+| "`cgroups` prevent unauthorized file reads." | `cgroups` meter resources, never filesystem authorization. |
+| "Containers equal VMs with zero shared-kernel risk." | Standard Linux containers share the host kernel; configure boundaries accordingly. |
+| "`privileged` containers match standard container isolation." | `privileged` mode and host mounts practically dismantle containment. |
+| "Read-only root filesystems stop all data exfiltration." | Processes with network/API/DB access can still leak data remotely. |
+| "`chroot` or path prefix checks alone create a full sandbox." | Symlinks, races, and OS/VM boundaries still matter. |
+| "Tightening inbound ports removes any need for egress filtering." | Unrestricted egress fuels lateral movement and data exfiltration. |
+| "Internal-only services need no AuthZ." | Network location is not authorization; internal services get breached too. |
+| "mTLS grants access to every record." | mTLS authenticates transport peers, not business objects. |
+| "One cluster-wide service account simplifies ops without risk." | Shared identities widen blast radius and block safe rotation/auditing. |
+| "Short-lived credentials need no scope bounds." | Broad rights can still do heavy damage within short windows. |
+| "Kubernetes RBAC restricts end-user API permissions." | K8s RBAC controls the cluster API, not product-level tenant data. |
+| "Applying a `NetworkPolicy` guarantees blocked traffic." | Requires supporting CNI enforcement and live path testing. |
+| "`automountServiceAccountToken: false` removes all cloud permissions." | Only skips mounting the K8s token; examine secrets, IAM, and networks too. |
+| "Column-level DB `SELECT` grants filter rows by tenant." | Column grants do not provide row-level tenancy. |
+| "Passing RLS tests as superuser proves runtime safety." | Superusers, owners, and `BYPASSRLS` skip RLS; test under runtime roles. |
+| "RLS reading client-set session variables is tamper-proof." | Arbitrary SQL can alter GUCs; anchor tenant context on trusted state. |
+| "Parameterized SQL replaces authorization." | Parameters stop injection yet do not enforce tenant/object ownership. |
+| "Secret-looking URL IDs protect grades adequately." | Obscurity is not authorization; always verify object ownership. |
+| "Once permissions pass check time, subsequent changes cannot matter." | TOCTOU and revocations break stale authorization assumptions. |
+| "Crypto and signing remove the need for IAM." | Keys still demand tight scoping on who may `Sign` or `Decrypt`. |
+| "Rewrapping a DEK fixes key compromise completely." | Data encrypted under a leaked DEK remains at risk until re-encrypted. |
+| "Using one key across tenants does not affect blast radius." | Single leaked keys expose every tenant sharing them. |
+| "DB encryption prevents DB admins from seeing plaintext." | Depending on encryption layer and key rights, admins may still decrypt. |
+| "Untrusted PR CI jobs need real prod secrets for accuracy." | Isolate untrusted PR runs completely from production secrets and deploy paths. |
+| "Lacking direct DB `SELECT` means zero DB risk." | Rights to redeploy or edit policies of DB-privileged workloads create indirect paths. |
+| "An account able to edit its own policies still satisfies PoLP." | Self-escalation breaks direct permission constraints. |
+| "Rate limits alone stop overload outages." | Concurrency, queues, bytes, DB pools, and retry storms must be bounded too. |
+| "Extra replicas isolate the progress API from email worker bugs." | Shared CPUs, DB pools, queues, networks, and dependencies still couple availability. |
+| "Cutting direct scope from 100k to 10k rows means exactly 90% less risk." | It bounds one model's ceiling; likelihood and impact dimensions need separate analysis. |
+| "Audit logs modifiable by monitored users stay trustworthy." | Audit integrity requires separate write protection and ownership. |
+| "Restarting a pod revokes leaked credentials." | Active secrets remain valid externally until rotated or revoked. |
+| "Clean policies in Git guarantee accurate production access." | Audit runtime memberships, inheritance, and configuration drift. |
+| "Passing positive `ALLOW` tests suffices for authorization QA." | Negative `DENY` tests across unauthorized objects and tenants are essential. |
+| "Layering checks trusting one client-supplied `tenant_id` is good defense in depth." | Shared flawed trust anchors fail across every layer together. |
+| "Strong isolation eliminates the need for backups and incident response." | Maintain prevention, detection, containment, recovery, and restore drills. |
 
-## 35. Checklist review quyền và giới hạn phạm vi ảnh hưởng
+## 35. Privilege and Blast-Radius Review Checklist
 
-Checklist này phù hợp khi review một service, role hoặc thiết kế multi-tenant:
+Use this checklist when reviewing a service, IAM role, or multi-tenant architecture:
 
-1. **Tài sản nhạy cảm nào nằm trong phạm vi?** Dữ liệu, khóa, chứng chỉ, tài nguyên compute?
-2. **Principal được định danh cụ thể là ai?** Người dùng, process, service, CI job?
-3. **Quyền nào thật sự cần cho nhiệm vụ hiện tại?**
-4. **Action đã được tách nhỏ đủ chưa?** Read, write, export, sign, decrypt, grant, deploy?
-5. **Resource scope đã giới hạn theo tenant/object/prefix/môi trường chưa?**
-6. **Context và trạng thái nghiệp vụ ảnh hưởng quyết định thế nào?**
-7. **AuthN/AuthZ có được thực hiện ở server, không chỉ UI không?**
-8. **Có mặc định DENY khi thiếu quyền hoặc context không?**
-9. **Đã kiểm tra policy combination/explicit deny của engine thực chưa?**
-10. **Có ai đang giữ role admin/root/superuser khi không cần không?**
-11. **Có role thừa kế hoặc group membership tạo quyền không mong muốn không?**
-12. **Có SoD cho hành động nhạy cảm không?**
-13. **Quyền hỗ trợ/bảo trì có thể cấp theo JIT và tự hết hạn không?**
-14. **Break-glass có MFA, audit và quy trình review không?**
-15. **Có phương án thu hồi token/credential/session đủ nhanh không?**
-16. **Có tách user/service identities thay vì shared keys không?**
-17. **Có tránh long-lived credentials trong source, image và CI logs không?**
-18. **Token có issuer/audience/expiry/scope đúng không?**
-19. **Process có chạy bằng UID/GID không đặc quyền phù hợp không?**
-20. **Filesystem/volume có permission, mount mode và owner đúng không?**
-21. **Có host mount, runtime socket hoặc privileged container không cần thiết không?**
-22. **Linux capabilities có được giảm theo nhiệm vụ không?**
-23. **seccomp/MAC sandbox có được áp và thử đúng runtime không?**
-24. **Cgroups/quotas CPU, RAM, file, process count có phù hợp không?**
-25. **Code không tin cậy có chạy trong sandbox đủ mạnh theo threat model không?**
-26. **Runner có giữ DB/KMS credentials hoặc secret tenant khác không?**
-27. **Network ingress có chỉ mở từ nguồn cần thiết không?**
-28. **Network egress có chỉ cho tới destination cần thiết không?**
-29. **CNI/firewall/NetworkPolicy có thực thi thật không?**
-30. **Nội bộ có kiểm tra service identity và AuthZ, không chỉ tin vị trí mạng không?**
-31. **SSRF/redirect/DNS/metadata path có được đánh giá không?**
-32. **DB runtime role có tránh owner/superuser/DDL không?**
-33. **Column/table grants có đúng mục đích không?**
-34. **RLS hoặc logic tenant scoping có nguồn identity đáng tin không?**
-35. **Đã thử RLS bằng role runtime thật và các trường hợp owner/bypass chưa?**
-36. **Có kiểm tra quyền theo từng object để tránh IDOR/BOLA không?**
-37. **Có xem xét TOCTOU sau khi thay role/assignment không?**
-38. **Các API nhận tenant ID từ client có xác minh lại ownership không?**
-39. **KMS/HSM chỉ cấp Sign/Decrypt/Unwrap đúng key/purpose không?**
-40. **Có tách DEK/KEK và key scope nếu dữ liệu cần mã hóa không?**
-41. **Có tránh một key dùng cho mọi tenant khi blast radius không chấp nhận được không?**
-42. **Key rotation/backup/thu hồi/audit có kế hoạch không?**
-43. **Có quyền gián tiếp để assume role, sửa IAM, deploy code mạnh không?**
-44. **CI PR/untrusted code có bị tách khỏi production secrets/deploy không?**
-45. **Artifacts có provenance, quyền ký và approval phù hợp không?**
-46. **Queue, concurrency, rate, connection pool và retry có được giới hạn không?**
-47. **Có quota/fairness theo tenant hoặc workload ưu tiên không?**
-48. **Blast radius đã được phân tích theo dữ liệu, quyền, availability và thời gian chưa?**
-49. **Có điểm lỗi chung khiến nhiều lớp/replica cùng mất tác dụng không?**
-50. **Một lớp hỏng có lớp độc lập khác thật sự ngăn tác hại không?**
-51. **Audit records có đủ subject, action, resource, decision và policy version không?**
-52. **Có tránh log token, password, private key, plaintext nhạy cảm không?**
-53. **Log/audit có quyền độc lập, retention và khả năng điều tra không?**
-54. **Có metrics cho denied access, KMS calls, policy drift, quota và latency không?**
-55. **Có access review định kỳ dựa trên effective permissions không?**
-56. **Quy trình joiner–mover–leaver có thu hồi quyền cũ không?**
-57. **Có playbook cho sự cố lộ credential hoặc xâm nhập workload không?**
-58. **Restart có được phân biệt với revoke/rotate thật không?**
-59. **Có phương án backup/restore để khôi phục dữ liệu hợp lệ không?**
-60. **Có negative tests và fault injection xác nhận DENY/isolation đúng thực tế không?**
+1. **Which sensitive assets are in scope?** Data, keys, certificates, compute capacity?
+2. **Which exact principals are identified?** Users, processes, services, CI jobs?
+3. **Which permissions are genuinely needed for the active task?**
+4. **Are actions broken down granularly enough?** Read, write, export, sign, decrypt, grant, deploy?
+5. **Is resource scope bounded by tenant, object, prefix, and environment?**
+6. **How do context and workflow state constrain decisions?**
+7. **Are AuthN/AuthZ enforced server-side rather than solely in the UI?**
+8. **Does the system deny by default when rules or context are absent?**
+9. **Have actual policy-combining and explicit-deny semantics of the engine been verified?**
+10. **Does anyone retain unneeded admin, root, or superuser roles?**
+11. **Do inherited roles or group memberships leak unexpected privileges?**
+12. **Is separation of duties enforced on sensitive operations?**
+13. **Are support/maintenance rights issued JIT with automatic expiration?**
+14. **Do break-glass workflows enforce MFA, audit logging, and post-use reviews?**
+15. **Can tokens, credentials, and sessions be revoked promptly within SLA?**
+16. **Do services and humans have separate identities rather than shared keys?**
+17. **Are long-lived secrets kept out of source code, images, and CI logs?**
+18. **Do tokens validate issuer, audience, expiry, and scope?**
+19. **Do processes run under dedicated non-privileged UID/GID identities?**
+20. **Are filesystem and volume permissions, mount modes, and ownership accurate?**
+21. **Are unnecessary host mounts, runtime sockets, and privileged containers avoided?**
+22. **Are Linux capabilities dropped to match exact task requirements?**
+23. **Are `seccomp` and MAC sandboxes applied and tested on the target runtime?**
+24. **Are `cgroups`/quotas set sensibly for CPU, RAM, file descriptors, and processes?**
+25. **Does untrusted code execute inside isolation matching your threat model?**
+26. **Are grading/untrusted runners stripped of DB/KMS secrets and cross-tenant data?**
+27. **Is network ingress locked down strictly to required callers?**
+28. **Is network egress locked down strictly to required destinations?**
+29. **Are CNI, firewall, and `NetworkPolicy` rules verified to enforce at runtime?**
+30. **Do internal service calls still verify identity and AuthZ beyond network position?**
+31. **Have SSRF, HTTP redirects, DNS resolution, and metadata endpoints been guarded?**
+32. **Do DB runtime roles avoid table ownership, superuser, and DDL privileges?**
+33. **Are column and table grants scoped tightly?**
+34. **Do RLS and tenant filters anchor on trustworthy verified identities?**
+35. **Was RLS tested under real runtime roles plus owner/bypass edge cases?**
+36. **Are per-object permissions checked to prevent IDOR/BOLA?**
+37. **Are TOCTOU shifts handled when roles or assignments change?**
+38. **Do APIs accepting client tenant IDs re-verify ownership on the server?**
+39. **Do KMS/HSM policies restrict `Sign`/`Decrypt`/`Unwrap` to specific keys and uses?**
+40. **Are DEKs and KEKs partitioned cleanly where data encryption applies?**
+41. **Are shared cross-tenant keys avoided when blast radius is unacceptable?**
+42. **Are key rotation, backup, revocation, and auditing defined operationally?**
+43. **Have indirect escalation paths (assume role, IAM edits, code deploys) been checked?**
+44. **Are untrusted PR builds isolated from production secrets and deploy permissions?**
+45. **Do artifacts carry verified provenance, controlled signing, and approvals?**
+46. **Are queues, concurrency, request rates, DB pools, and retries bounded?**
+47. **Are per-tenant quotas and fairness rules protecting against noisy neighbors?**
+48. **Was blast radius evaluated across data, control plane, availability, and time?**
+49. **Have common-mode failure points spanning layers or replicas been identified?**
+50. **If one layer fails, does an independent layer genuinely stop propagation?**
+51. **Do audit records log subject, action, resource, decision, and policy version?**
+52. **Are tokens, passwords, private keys, and sensitive plaintext excluded from logs?**
+53. **Are audit logs protected by separate access controls, retention, and integrity?**
+54. **Are metrics tracking auth denials, KMS usage, drift, quotas, and latency?**
+55. **Do periodic access reviews inspect effective permissions and real usage?**
+56. **Does the joiner–mover–leaver process reliably revoke stale permissions?**
+57. **Are playbooks ready for leaked credentials or workload compromise?**
+58. **Do responders distinguish process restarts from real key revocation/rotation?**
+59. **Are tested backup/restore workflows ready for safe data recovery?**
+60. **Do negative tests and fault injection confirm denials and isolation actually work?**
 
-## 36. Bảng thuật ngữ
+## 36. Glossary
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **Principle of Least Privilege (PoLP)** | Chủ thể chỉ có quyền tối thiểu cần thiết cho công việc được phép |
-| **Privilege** | Khả năng thực hiện thao tác được hệ thống kiểm soát |
-| **Permission** | Quyền thao tác trên một tài nguyên/hành động được định nghĩa |
-| **Principal/Subject** | Danh tính người dùng, process hoặc service được đánh giá quyền |
-| **Resource/Object** | Dữ liệu, file, API, key, bucket hoặc tài nguyên được truy cập |
-| **Action** | Read, write, delete, execute, sign, decrypt, deploy... |
-| **Context** | Tenant, thời gian, owner, relationship, môi trường và điều kiện khác |
-| **Scope** | Phạm vi tài nguyên, hành động, đối tượng hoặc thời gian mà quyền áp dụng |
-| **AuthN/Authentication** | Xác minh danh tính chủ thể |
-| **AuthZ/Authorization** | Kiểm tra chủ thể được phép làm gì trên tài nguyên nào |
-| **Accounting/Audit** | Ghi nhận/đối soát hành động và quyết định quyền |
-| **Default deny** | Từ chối khi chưa có quyền cho phép phù hợp |
-| **Fail closed** | Không tự mở quyền khi không thể bảo đảm điều kiện an toàn |
-| **Effective permissions** | Tập quyền thực tế sau khi kết hợp role, policy, group, inheritance... |
-| **Role** | Nhóm nhiệm vụ/quyền có thể gán cho principal |
+| **Principle of Least Privilege (PoLP)** | Each subject receives only the minimum privileges needed for authorized work |
+| **Privilege** | Ability to carry out a system-governed operation |
+| **Permission** | Specific authorization to perform an action on a defined resource |
+| **Principal / Subject** | Authenticated user, process, or service identity evaluated for access |
+| **Resource / Object** | Data, file, API, key, bucket, or asset targeted by an operation |
+| **Action** | Read, write, delete, execute, sign, decrypt, deploy, etc. |
+| **Context** | Tenant, timestamp, owner, relationship, environment, and runtime conditions |
+| **Scope** | Bounded set of resources, actions, objects, or time covered by a grant |
+| **AuthN / Authentication** | Verifying a subject's identity |
+| **AuthZ / Authorization** | Determining what an authenticated subject may do on a resource |
+| **Accounting / Audit** | Recording and reconciling access events and policy decisions |
+| **Default deny** | Rejecting requests unless explicitly authorized |
+| **Fail closed** | Refusing sensitive operations rather than opening access on failure |
+| **Effective permissions** | Net permissions resolved across roles, policies, groups, and inheritance |
+| **Role** | Named collection of permissions assigned to principals |
 | **RBAC** | Role-Based Access Control |
 | **ABAC** | Attribute-Based Access Control |
 | **ReBAC** | Relationship-Based Access Control |
-| **DAC** | Discretionary Access Control: cấp quyền theo người sở hữu/thẩm quyền được trao |
-| **MAC (access control)** | Mandatory Access Control: chính sách bắt buộc của hệ thống |
-| **Capability** | Bằng chứng/handle/token cấp quyền truy cập theo object/operation |
-| **Bearer token** | Token người giữ có thể dùng theo phạm vi nếu đủ điều kiện |
-| **Policy** | Quy tắc đánh giá cho phép/từ chối theo ngữ cảnh |
-| **PAP** | Policy Administration Point, nơi quản lý chính sách |
-| **PDP** | Policy Decision Point, nơi đánh giá quyết định |
-| **PEP** | Policy Enforcement Point, nơi thực thi quyết định |
-| **Separation of Duties (SoD)** | Phân chia những nhiệm vụ/quyền nhạy cảm giữa các chủ thể |
-| **JIT access** | Cấp quyền tạm trong thời gian công việc cần |
-| **JEA** | Just-Enough Administration: chỉ đủ thao tác quản trị được giao |
-| **Standing privilege** | Quyền được cấp tồn tại thường xuyên |
-| **Break-glass** | Cơ chế truy cập khẩn cấp có điều kiện và giám sát |
-| **Privilege creep** | Quyền tích lũy theo thời gian khi đổi vai trò mà không thu hồi |
-| **Privilege escalation** | Tăng quyền vượt mức vốn có qua đường hợp lệ/bị lạm dụng/lỗ hổng |
-| **Lateral movement** | Di chuyển từ một thành phần đã xâm nhập sang thành phần khác |
-| **Trust boundary** | Ranh giới mà identity, policy hoặc quyền truy cập phải được đánh giá |
-| **Attack surface** | Tập điểm/hành vi có thể bị tương tác để gây tổn hại |
-| **Attack path** | Chuỗi các quyền/phụ thuộc có thể dẫn tới tài sản mục tiêu |
-| **Blast radius** | Phạm vi hậu quả tiềm năng của một lỗi/sự cố/xâm nhập |
-| **Containment** | Hạn chế sự cố không lan thêm, thu hẹp phạm vi ảnh hưởng |
-| **Defense in depth** | Nhiều lớp phòng vệ bổ sung để không phụ thuộc một điểm kiểm soát |
-| **Isolation** | Cách ly tài nguyên/trạng thái/hành vi giữa các chủ thể hoặc workload |
-| **Process** | Đơn vị thực thi có không gian địa chỉ và trạng thái OS riêng theo mô hình |
-| **UID/GID** | Định danh user/group trong hệ Unix-like |
-| **ACL** | Access Control List, danh sách/quy tắc quyền theo chủ thể |
-| **POSIX mode bits** | Các bit quyền file theo owner/group/other |
-| **Linux capability** | Một loại đặc quyền kernel được phân tách từ quyền superuser truyền thống |
-| **seccomp** | Cơ chế giới hạn syscalls được process phép sử dụng |
-| **SELinux/AppArmor** | Ví dụ cơ chế/chính sách MAC ở Linux |
-| **Namespace** | Phân tách một số góc nhìn đối tượng OS giữa process |
-| **cgroup** | Nhóm cơ chế kiểm soát và đo tài nguyên ở Linux |
-| **Container** | Môi trường workload thường dùng namespaces/cgroups và runtime isolation |
-| **Virtual Machine (VM)** | Môi trường ảo hóa thường có guest OS/kernel riêng trên hypervisor |
-| **Sandbox** | Môi trường thực thi bị giới hạn bởi policy phù hợp threat model |
-| **Host mount** | Gắn đường dẫn/tài nguyên host vào container/workload |
-| **Read-only root filesystem** | Không cho ghi lên phần root filesystem của container theo cơ chế |
-| **Network segmentation** | Phân tách/kiểm soát luồng kết nối giữa các vùng dịch vụ |
-| **Ingress** | Lưu lượng đi vào một workload/network boundary |
-| **Egress** | Lưu lượng đi ra khỏi workload/network boundary |
-| **SSRF** | Server-Side Request Forgery, lạm dụng server để gọi nguồn không chủ ý |
-| **Zero Trust** | Triết lý xác minh danh tính/quyền theo ranh giới, không chỉ dựa vị trí mạng |
-| **mTLS** | Mutual TLS, cơ chế xác thực các peer ở tầng TLS khi cấu hình phù hợp |
-| **Service account** | Danh tính được cấp cho workload/service để gọi hệ khác |
-| **Workload identity** | Cơ chế định danh workload và cấp quyền/credential tương ứng |
+| **DAC** | Discretionary Access Control: resource owners grant permissions at discretion |
+| **MAC (access control)** | Mandatory Access Control: system-enforced non-discretionary policies |
+| **Capability** | Unforgeable token/handle authorizing operations on a target object |
+| **Bearer token** | Credential usable by whoever possesses it within its valid scope |
+| **Policy** | Rules evaluating allow or deny decisions given context |
+| **PAP** | Policy Administration Point, where policies are authored and managed |
+| **PDP** | Policy Decision Point, where access requests are evaluated |
+| **PEP** | Policy Enforcement Point, where allow/deny decisions execute |
+| **Separation of Duties (SoD)** | Splitting sensitive tasks/privileges across independent subjects |
+| **JIT access** | Just-in-Time temporary privilege granted only during task execution |
+| **JEA** | Just-Enough Administration: scoping admin access to specific operations |
+| **Standing privilege** | Persistently active granted privilege |
+| **Break-glass** | Conditional, tightly audited emergency access procedure |
+| **Privilege creep** | Accumulation of stale privileges over time as roles change without revocation |
+| **Privilege escalation** | Gaining higher rights via flaws, abuse, or indirect permission chains |
+| **Lateral movement** | Pivoting from one breached component to compromise additional systems |
+| **Trust boundary** | Perimeter where identity, policy, and authorization must be verified |
+| **Attack surface** | Points and behaviors reachable by untrusted actors to cause harm |
+| **Attack path** | Chain of rights and dependencies leading to a target asset |
+| **Blast radius** | Scope of potential damage from a flaw, incident, or breach |
+| **Containment** | Stopping incident spread and shrinking affected scope |
+| **Defense in depth** | Layering independent controls so no single point of failure suffices |
+| **Isolation** | Separating state, resources, and execution across subjects or workloads |
+| **Process** | Execution unit holding separate OS state and virtual address space |
+| **UID / GID** | User and group identifiers on Unix-like systems |
+| **ACL** | Access Control List specifying subject-level rules |
+| **POSIX mode bits** | Owner/group/other file permission bits |
+| **Linux capability** | Fine-grained kernel privilege split from legacy root power |
+| **`seccomp`** | Linux mechanism filtering system calls permitted to a process |
+| **SELinux / AppArmor** | Examples of Linux MAC frameworks |
+| **Namespace** | Linux kernel isolation of OS object views per process group |
+| **`cgroup`** | Linux control group limiting and accounting resource usage |
+| **Container** | Isolated workload environment typically using namespaces, `cgroups`, and runtime sandboxing |
+| **Virtual Machine (VM)** | Virtualized guest running its own kernel atop a hypervisor |
+| **Sandbox** | Constrained execution environment governed by a threat-model policy |
+| **Host mount** | Exposing host filesystem paths or devices inside a workload |
+| **Read-only root filesystem** | Preventing writes to a container's base filesystem |
+| **Network segmentation** | Partitioning and governing network flows across service zones |
+| **Ingress** | Inbound traffic entering a workload or network zone |
+| **Egress** | Outbound traffic leaving a workload or network zone |
+| **SSRF** | Server-Side Request Forgery abusing servers to reach unintended destinations |
+| **Zero Trust** | Security model authenticating/authorizing across boundaries regardless of network location |
+| **mTLS** | Mutual TLS authenticating both peers at the transport layer |
+| **Service account** | Non-human identity assigned to a service or workload |
+| **Workload identity** | Platform mechanism authenticating workloads and issuing scoped credentials |
 | **IAM** | Identity and Access Management |
-| **Role assumption** | Một principal nhận quyền của role khác theo trust/policy |
-| **Kubernetes RBAC** | Quyền gọi Kubernetes API theo role/binding |
-| **SecurityContext** | Trường cấu hình những lựa chọn bảo mật process/container/pod Kubernetes |
-| **NetworkPolicy** | API Kubernetes định nghĩa ingress/egress được cho phép với pod theo selector |
-| **CNI** | Cơ chế/plugin mạng container; khả năng thực thi NetworkPolicy tùy triển khai |
-| **RLS** | Row-Level Security, policy giới hạn hàng truy cập trong DB |
-| **BYPASSRLS** | Thuộc tính role PostgreSQL có thể bỏ qua row-level security |
-| **IDOR/BOLA** | Lỗi kiểm tra quyền theo từng đối tượng/tài nguyên |
-| **TOCTOU** | Time-of-check to time-of-use, trạng thái đổi sau kiểm tra trước sử dụng |
-| **Multi-tenancy** | Một nền tảng phục vụ nhiều khách hàng/nhóm tenant |
-| **Tenant isolation** | Ranh giới quyền và tài nguyên giữa các tenant |
-| **KMS** | Key Management Service, quản lý/quy định sử dụng khóa |
-| **HSM** | Hardware Security Module, thiết bị/phạm vi bảo vệ thao tác khóa phù hợp |
-| **DEK** | Data Encryption Key, khóa mã hóa dữ liệu |
-| **KEK** | Key Encryption Key, khóa bảo vệ DEK |
-| **Secret** | Thông tin nhạy cảm như token/password/key cần bảo vệ |
-| **Credential rotation** | Thay thông tin xác thực/khóa và chuyển hệ dùng theo policy |
-| **Credential revocation** | Vô hiệu hóa credential/quyền theo phạm vi có thể |
-| **CI/CD** | Tích hợp và phân phối/triển khai liên tục theo pipeline |
-| **Supply-chain security** | Bảo vệ nguồn code, dependency, build, artifact và deployment |
-| **Artifact provenance** | Thông tin về nguồn/quá trình tạo artifact |
-| **Policy as code** | Biểu diễn chính sách thành cấu hình có version/review/test |
-| **Configuration drift** | Khác biệt giữa policy/cấu hình dự định và đang chạy |
-| **Resource quota** | Hạn mức tài nguyên cho workload/tenant |
-| **Rate limit** | Giới hạn request trên đơn vị thời gian |
-| **Concurrency limit** | Giới hạn số việc đang hoạt động đồng thời |
-| **Bounded queue** | Hàng đợi giới hạn backlog theo số lượng/byte/retention |
-| **Backpressure** | Điều hòa nguồn phát khi nơi xử lý không theo kịp |
-| **Bulkhead isolation** | Chia capacity để hạn chế lỗi một nhóm việc lan sang nhóm khác |
-| **Common-mode failure** | Một nguyên nhân chung làm nhiều thành phần bị ảnh hưởng |
-| **Audit integrity** | Đảm bảo bản ghi kiểm toán không bị tùy tiện sửa/xóa theo policy |
-| **Positive test** | Thử trường hợp được phép để xác nhận ALLOW đúng |
-| **Negative test** | Thử trường hợp không được phép để xác nhận DENY đúng |
-| **Fault injection** | Chủ động tạo lỗi có kiểm soát để kiểm thử hành vi hệ thống |
-| **Incident response** | Quy trình phát hiện, cô lập, điều tra, phục hồi và rút kinh nghiệm |
+| **Role assumption** | Temporarily taking on permissions of a target role per trust policy |
+| **Kubernetes RBAC** | Role/binding authorization governing Kubernetes API access |
+| **`SecurityContext`** | Kubernetes settings specifying pod/container OS privilege controls |
+| **`NetworkPolicy`** | Kubernetes API defining allowed ingress/egress for matched pods |
+| **CNI** | Container Network Interface plugin; `NetworkPolicy` enforcement depends on implementation |
+| **RLS** | Row-Level Security restricting visible/editable DB rows by policy |
+| **`BYPASSRLS`** | PostgreSQL role attribute permitting RLS policy bypass |
+| **IDOR / BOLA** | Broken Object-Level Authorization allowing unauthorized object access via ID changes |
+| **TOCTOU** | Time-of-check to time-of-use race where state shifts between check and execution |
+| **Multi-tenancy** | Shared platform serving isolated customer/school tenants |
+| **Tenant isolation** | Data, privilege, and resource separation across tenants |
+| **KMS** | Key Management Service governing cryptographic key access and policies |
+| **HSM** | Hardware Security Module safeguarding key operations in hardware |
+| **DEK** | Data Encryption Key encrypting application payloads |
+| **KEK** | Key Encryption Key wrapping/protecting DEKs |
+| **Secret** | Sensitive credential material (token, password, private key) requiring protection |
+| **Credential rotation** | Replacing active secrets/keys smoothly per schedule or incident |
+| **Credential revocation** | Invalidating compromised or obsolete credentials/grants |
+| **CI/CD** | Continuous Integration and Continuous Delivery/Deployment pipelines |
+| **Supply-chain security** | Securing source code, dependencies, builds, artifacts, and deployments |
+| **Artifact provenance** | Verifiable metadata tracing how and where an artifact was built |
+| **Policy as code** | Defining security policies as versioned, reviewable, testable code/config |
+| **Configuration drift** | Divergence between declared policies in Git and actual live configuration |
+| **Resource quota** | Upper limit on compute/storage resources per workload or tenant |
+| **Rate limit** | Cap on request throughput per unit time |
+| **Concurrency limit** | Cap on simultaneously active operations |
+| **Bounded queue** | Queue enforcing item count, byte size, and retention limits |
+| **Backpressure** | Signaling producers to slow down when consumers saturate |
+| **Bulkhead isolation** | Partitioning resource pools so failure in one group cannot sink others |
+| **Common-mode failure** | Single underlying fault degrading multiple components simultaneously |
+| **Audit integrity** | Protecting audit records from unauthorized edits or deletion |
+| **Positive test** | Confirming authorized requests yield `ALLOW` |
+| **Negative test** | Confirming unauthorized requests yield `DENY` |
+| **Fault injection** | Deliberately introducing failures to validate system defenses |
+| **Incident response** | Structured workflow to detect, contain, investigate, recover, and improve |
 
-## 37. Tổng kết: giới hạn quyền, tạo ranh giới, giảm thiệt hại
+## 37. Summary: Limit Privileges, Enforce Boundaries, Shrink Fallout
 
-Một hệ thống bảo mật tốt không chỉ dựa vào việc “không ai biết mật khẩu”. Nó thừa nhận **code có thể có lỗi, credential có thể bị lộ, một worker có thể bị chiếm và một thành phần có thể quá tải**.
+Well-secured systems never assume "nobody will find the password." They assume **code has bugs, credentials can leak, workers can be hijacked, and components can overload**.
 
-**Đặc quyền tối thiểu** đòi mỗi identity chỉ có quyền đúng chức năng, đúng resource, đúng tenant và thời điểm. Cấp một role `admin` rộng chỉ để tránh thông báo permission denied làm tăng những gì kẻ tấn công có thể làm nếu role ấy bị lộ.
+**Least privilege** ensures every identity holds only the rights required for its task, resource, tenant, and time window. Handing out broad `admin` roles just to silence permission errors multiplies what attackers gain upon breach.
 
-**Cách ly** dựng những ranh giới ở nhiều tầng: process/user, filesystem, seccomp/capabilities, container/VM, network, DB roles/RLS, service identities và quản lý khóa. Các tầng giải quyết những vấn đề khác nhau; container không thay DB authorization, TLS không thay object-level authorization, và cgroup không thay filesystem permission.
+**Isolation** erects boundaries across layers: OS users/processes, filesystems, `seccomp`/capabilities, containers/VMs, networks, DB roles/RLS, workload identities, and key management. Each solves distinct problems: containers do not replace DB authorization, TLS does not replace object checks, and `cgroups` do not replace filesystem permissions.
 
-**Giới hạn blast radius** nhìn cả ảnh hưởng về **dữ liệu, quyền điều khiển, khả năng phục vụ và thời gian**. Một worker email không cần biết khóa ký chứng chỉ; một runner chấm code không cần được mở mạng tới DB; một trường học không cần được cấp quyền đọc điểm của trường khác. Khi có sự cố, quyền hẹp, segmentation, quota, audit và khả năng thu hồi giúp cô lập rồi phục hồi.
+**Blast radius reduction** evaluates **data, control plane, availability, and time**. An email worker has no business reading certificate signing keys; a code-grading runner needs zero network paths to databases; one school should never read another's marks. When failures hit, narrow scopes, segmentation, quotas, audits, and fast revocation contain and resolve incidents cleanly.
 
-Các nguyên tắc vận hành then chốt:
+Core operating principles:
 
-- Mặc định **từ chối** khi không có quyền được xác nhận.
-- Cấp quyền theo **tài nguyên và nghiệp vụ**, không chỉ theo tên role.
-- Tách **đường trực tiếp** và **đường leo thang gián tiếp**, nhất là quyền deploy, assume role, đọc secret và thay policy.
-- Áp **defense in depth** bằng những lớp có giả định/nguồn tin thực sự độc lập.
-- Dùng **JIT, rotation, review, audit và kiểm thử phủ định** để quyền không tích lũy vĩnh viễn.
-- Giới hạn **tài nguyên và overload** cùng lúc với quyền đọc/ghi dữ liệu.
-- Khi incident xảy ra, **thu hồi credential và containment thật** quan trọng hơn chỉ restart process.
+- **Deny by default** unless explicit authorization exists.
+- Scope rights by **resource and business context**, not role names alone.
+- Audit both **direct paths** and **indirect escalation paths**—especially deploy rights, role assumptions, secret access, and policy edits.
+- Build **defense in depth** using genuinely independent layers and trust anchors.
+- Enforce **JIT, rotation, periodic reviews, audits, and negative testing** to stop permanent privilege creep.
+- Pair data permissions with **resource quotas and overload limits**.
+- During incidents, **credential revocation and real containment** matter far more than restarting processes.
 
-Bốn câu hỏi cuối cùng khi thiết kế một thành phần:
+Four closing questions when designing any component:
 
-1. **Thành phần này thật sự cần làm việc gì, lên dữ liệu nào và trong bao lâu?**
-2. **Nếu code/credential của nó bị chiếm, attacker có thể làm gì trực tiếp và gián tiếp?**
-3. **Ranh giới OS, network, DB, tenant và KMS nào vẫn ngăn được tác hại ấy?**
-4. **Khi lỗi đã xảy ra, có giới hạn ảnh hưởng, phát hiện, thu hồi và khôi phục được không?**
+1. **What does this component strictly need to do, on which data, and for how long?**
+2. **If its code or credentials are compromised, what can an attacker do directly and indirectly?**
+3. **Which OS, network, DB, tenant, and KMS boundaries still hold back that damage?**
+4. **Once failure occurs, can impact be contained, detected, revoked, and recovered cleanly?**
 
-**Nguyên tắc kết thúc:** “Chỉ cấp quyền cần thiết, thực thi trong ranh giới phù hợp và thiết kế sao cho một sự cố cục bộ không tự trở thành sự cố toàn hệ thống.”
+**Closing principle:** "Grant only required privileges, enforce them inside sound boundaries, and design so a localized failure never escalates into a platform-wide compromise."

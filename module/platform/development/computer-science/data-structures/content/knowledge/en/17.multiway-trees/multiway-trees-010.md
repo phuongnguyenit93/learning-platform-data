@@ -1,38 +1,38 @@
-# Truy vấn khoảng trên B+-tree
+# Range Queries on a B+ Tree
 
-Một hệ thống quản lý đơn hàng thường cần lấy tất cả đơn được tạo trong một khoảng thời gian; một chỉ mục giá cần trả các sản phẩm có giá từ 100.000 đến 300.000 đồng; một cơ sở dữ liệu cần tìm mọi bản ghi có khóa nằm giữa hai giá trị. Những truy vấn này không chỉ hỏi “khóa x có tồn tại không?” mà hỏi **tất cả khóa trong một đoạn có thứ tự**. Với **B+-tree**, ta có thể tìm vị trí bắt đầu bằng cách đi từ gốc xuống một lá, rồi quét tuần tự các lá liên kết cho tới khi vượt cận trên.
+An order management system often needs all orders created within a time window; a price index needs to return products priced from 100,000 to 300,000 VND; a database needs every record whose key falls between two values. These queries do not merely ask "does key x exist?"—they ask for **all keys inside an ordered interval**. With a **B+ tree**, we can locate the starting position by descending from root to a leaf, then sequentially scan linked leaves until exceeding the upper bound.
 
-B+-tree phù hợp với truy vấn khoảng vì dữ liệu được lưu có thứ tự ở các nút lá, các nút trong giữ khóa phân cách để định hướng tìm kiếm, và các lá thường được nối thành một danh sách liên kết. Sau khi tìm được lá đầu tiên có thể chứa cận dưới, việc lấy các bản ghi kế tiếp không cần quay lại gốc cho từng khóa. Đối với chỉ mục lưu trên đĩa, cách quét tuần tự các trang lá còn tận dụng locality và giảm số lần I/O ngẫu nhiên.
+B+ trees excel at range queries because data is stored in order at leaf nodes, internal nodes keep separator keys for routing searches, and leaves are usually connected as a linked list. After locating the first leaf that could hold the lower bound, retrieving subsequent records does not return to the root for each key. For disk-backed indexes, sequential leaf-page scanning also exploits locality and cuts random I/O.
 
-Bài thuộc chương **Cây nhiều nhánh** của mô-đun **COMPUTER_SCIENCE_DATA_STRUCTURES**. Mô-đun xây dựng nền tảng qua **mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị**, tập trung vào bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này tập trung vào cách định vị cận dưới, quét qua các lá, xử lý biên và khóa trùng, đồng thời phân biệt chi phí CPU với số lần đọc trang.
+This lesson belongs to the **Multiway Trees** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations across **arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs**, focusing on invariants, operations, and time/space complexity for selecting appropriate structures. This lesson focuses on locating the lower bound, scanning across leaves, handling boundaries and duplicate keys, and distinguishing CPU cost from page reads.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả cấu trúc B+-tree và vai trò khác nhau của nút trong, nút lá và liên kết giữa các lá.
-2. Giải thích vì sao truy vấn khoảng gồm hai pha: **tìm lá bắt đầu** và **quét tuần tự các lá**.
-3. Phân biệt cận dưới (lower bound), cận trên (upper bound), khoảng đóng, khoảng mở và khoảng nửa mở.
-4. Dùng khóa phân cách trong nút trong để định tuyến tới đúng cây con.
-5. Mô phỏng truy vấn khoảng bằng một ví dụ có nhiều trang lá.
-6. Phân tích độ phức tạp CPU O(log n + k) và I/O theo số mức cây cùng số trang lá được quét.
-7. Xử lý khóa trùng bằng quy tắc định danh hoặc composite key để bảo đảm ranh giới không bỏ sót bản ghi.
-8. Hiểu cách truy vấn khoảng hoạt động trên chỉ mục nhiều cột và quy tắc tiền tố trái.
-9. Nhận diện ảnh hưởng của cập nhật đồng thời, snapshot và con trỏ lá trong quá trình quét.
-10. Chọn B+-tree khi ứng dụng cần truy vấn theo thứ tự hoặc quét một đoạn khóa.
+1. Describe B+ tree structure and the distinct roles of internal nodes, leaf nodes, and links between leaves.
+2. Explain why a range query consists of two phases: **finding the starting leaf** and **scanning leaves sequentially**.
+3. Distinguish lower bound, upper bound, closed intervals, open intervals, and half-open intervals.
+4. Use separator keys in internal nodes to route to the proper subtree.
+5. Trace a range query using an example spanning multiple leaf pages.
+6. Analyze CPU complexity O(log n + k) and I/O in terms of tree levels and scanned leaf pages.
+7. Handle duplicate keys using unique identifiers or composite keys so boundaries do not drop records.
+8. Understand how range queries behave on multi-column indexes and the leftmost-prefix rule.
+9. Recognize the impact of concurrent updates, snapshots, and leaf pointers during a scan.
+10. Choose B+ trees when applications require ordered queries or scanning key intervals.
 
-## 2. B+-tree lưu dữ liệu như thế nào?
+## 2. How Does a B+ Tree Store Data?
 
-### 2.1. Nút trong định tuyến, lá giữ bản ghi
+### 2.1. Internal Nodes Route, Leaves Hold Records
 
-B+-tree là cây tìm kiếm nhiều nhánh có thứ tự. Một cách tổ chức phổ biến:
+A B+ tree is an ordered multiway search tree. A common organization:
 
-- **Nút trong (internal node):** lưu các khóa phân cách (separator keys) và con trỏ tới các cây con. Nó giúp quyết định phải đi xuống nhánh nào.
-- **Nút lá (leaf):** lưu các khóa dữ liệu theo thứ tự và giá trị hoặc con trỏ tới bản ghi tương ứng.
-- **Các lá cùng độ sâu:** mọi đường từ gốc xuống lá có cùng số mức, nhờ đó cây có chiều cao cân bằng.
-- **Liên kết lá:** các nút lá được nối theo thứ tự khóa, thường có con trỏ sang lá kế tiếp; một số triển khai còn có con trỏ ngược về lá trước.
+- **Internal nodes:** store separator keys and pointers to subtrees. They help decide which branch to descend into.
+- **Leaf nodes:** store data keys in order along with values or pointers to corresponding records.
+- **Leaves at the same depth:** every root-to-leaf path has the same number of levels, giving the tree balanced height.
+- **Leaf links:** leaf nodes are connected in key order, usually with a pointer to the next leaf; some implementations also include a backward pointer to the previous leaf.
 
-Một ví dụ đơn giản:
+A simple example:
 
 ~~~text
                     [20 | 40]
@@ -45,147 +45,147 @@ Một ví dụ đơn giản:
                     next-leaf links
 ~~~
 
-Trong sơ đồ, nút gốc giữ các khóa phân cách 20 và 40. Các bản ghi nằm trong lá. Liên kết ngang cho phép đi từ lá thứ nhất sang lá kế tiếp mà không cần quay lại gốc.
+In the diagram, the root node holds separator keys 20 and 40. Records reside inside leaves. Horizontal links allow moving from the first leaf to the next without returning to the root.
 
-### 2.2. Khóa phân cách và quy ước định tuyến
+### 2.2. Separator Keys and Routing Convention
 
-Để các ví dụ nhất quán, bài này dùng quy ước:
+To keep examples consistent, this lesson uses the convention:
 
-> Mỗi khóa phân cách trong nút trong là khóa nhỏ nhất của cây con nằm ngay bên phải nó.
+> Each separator key in an internal node is the smallest key of the subtree immediately to its right.
 
-Với gốc có separator [20, 40]:
+For a root with separators [20, 40]:
 
-- Con thứ nhất chứa khóa nhỏ hơn 20.
-- Con thứ hai chứa khóa từ 20 đến nhỏ hơn 40.
-- Con thứ ba chứa khóa từ 40 trở lên.
+- First child holds keys less than 20.
+- Second child holds keys from 20 to less than 40.
+- Third child holds keys from 40 upward.
 
-Khi tìm khóa x, ta chọn con theo số separator **nhỏ hơn hoặc bằng x**. Vì vậy nếu x = 20, phải đi sang con bên phải separator 20 để tới lá bắt đầu bằng 20. Một cách cài đặt là dùng phép tìm vị trí tương đương **upper_bound** trên mảng separator.
+When searching for key x, we pick the child according to the count of separators **less than or equal to x**. Thus if x = 20, we go to the child to the right of separator 20 to reach the leaf starting with 20. One way to implement this is an operation equivalent to **upper_bound** on the separator array.
 
-Một số triển khai B+-tree dùng quy ước separator khác, chẳng hạn khóa lớn nhất của con bên trái. Khi đó phép so sánh và cách chọn con cũng thay đổi. Điều quan trọng là **định nghĩa separator và quy tắc định tuyến phải khớp nhau**.
+Some B+ tree implementations use a different separator convention, such as the largest key of the left child. Then comparisons and child selection change accordingly. What matters is that **separator definition and routing rules match**.
 
-### 2.3. Vì sao các lá được nối với nhau?
+### 2.3. Why Are Leaves Linked Together?
 
-Giả sử một lá chứa các khóa [5, 10, 15], lá tiếp theo chứa [20, 25, 30, 35]. Khi đã đọc xong lá đầu, bản ghi kế tiếp trong thứ tự toàn cục nằm ở đầu lá thứ hai.
+Suppose one leaf contains keys [5, 10, 15], and the next contains [20, 25, 30, 35]. Once the first leaf is read, the next record in global order sits at the start of the second leaf.
 
-Nếu không có liên kết lá, thuật toán vẫn có thể tìm lá kế tiếp bằng cách quay ngược lên các nút cha rồi đi xuống nhánh tiếp theo. Nhưng thao tác đó phức tạp hơn và có thể cần nhiều bước điều hướng. Con trỏ next-leaf giúp quét khoảng thành chuỗi truy cập tuần tự.
+Without leaf links, an algorithm could still find the next leaf by climbing back up parent nodes and descending into the next branch. However, that operation is more complex and may require extra navigation steps. Next-leaf pointers turn range scanning into sequential accesses.
 
-Liên kết lá **không thay thế** các nút trong. Ta vẫn cần đi từ gốc xuống để định vị điểm bắt đầu; sau đó mới dùng liên kết lá để tiếp tục quét.
+Leaf links **do not replace** internal nodes. We still descend from root to locate the starting point; only then do we use leaf links to continue scanning.
 
-## 3. Truy vấn khoảng và các kiểu cận
+## 3. Range Queries and Bound Types
 
-Một truy vấn khoảng có hai đầu mút:
+A range query has two endpoints:
 
-- L: cận dưới.
-- U: cận trên.
+- L: lower bound.
+- U: upper bound.
 
-Tập kết quả phụ thuộc việc hai đầu mút có được bao gồm hay không.
+The result set depends on whether each endpoint is inclusive or exclusive.
 
-| Ký hiệu | Điều kiện lấy khóa k | Tên thường dùng |
+| Notation | Condition on key k | Common name |
 | --- | --- | --- |
-| [L, U] | L ≤ k ≤ U | Khoảng đóng |
-| (L, U) | L < k < U | Khoảng mở |
-| [L, U) | L ≤ k < U | Nửa mở, lấy cận dưới |
-| (L, U] | L < k ≤ U | Nửa mở, lấy cận trên |
+| [L, U] | L ≤ k ≤ U | Closed interval |
+| (L, U) | L < k < U | Open interval |
+| [L, U) | L ≤ k < U | Half-open, includes lower bound |
+| (L, U] | L < k ≤ U | Half-open, includes upper bound |
 
-Ví dụ với các khóa [10, 20, 30, 40, 50]:
+Example with keys [10, 20, 30, 40, 50]:
 
-- [20, 40] trả 20, 30, 40.
-- (20, 40) trả 30.
-- [20, 40) trả 20, 30.
-- (20, 40] trả 30, 40.
+- [20, 40] returns 20, 30, 40.
+- (20, 40) returns 30.
+- [20, 40) returns 20, 30.
+- (20, 40] returns 30, 40.
 
-Trong API, nên biểu diễn rõ hai cờ include_low và include_high, hoặc dùng tên hàm riêng. Đừng chỉ đặt tên range mà không xác định tính bao gồm của hai đầu mút.
+In APIs, explicitly expose two flags include_low and include_high, or provide distinct function names. Never just name a function range without defining endpoint inclusivity.
 
-### 3.1. Cận dưới là vị trí bắt đầu, không nhất thiết là khóa tồn tại
+### 3.1. Lower Bound Is a Starting Position, Not Necessarily an Existing Key
 
-Nếu L = 18 nhưng lá có các khóa 5, 10, 15, vị trí lower bound trong lá là ngay sau 15. Bản ghi đầu tiên thỏa điều kiện có thể nằm ở **lá kế tiếp**.
+If L = 18 while a leaf has keys 5, 10, 15, the lower-bound position inside the leaf is right after 15. The first matching record may sit in the **next leaf**.
 
-Vì thế, thuật toán phải:
+Therefore, the algorithm must:
 
-1. Tìm lá có thể chứa lower bound.
-2. Tìm vị trí đầu tiên thỏa L trong lá ấy.
-3. Nếu đã hết lá mà chưa có bản ghi phù hợp, chuyển sang lá kế tiếp.
-4. Tiếp tục cho đến khi vượt U.
+1. Find the leaf that can contain the lower bound.
+2. Find the first position satisfying L inside that leaf.
+3. If the leaf ends before any qualifying record is found, move to the next leaf.
+4. Continue until exceeding U.
 
-Không được giả định cận dưới luôn là khóa tồn tại.
+Never assume the lower bound is always an existing key.
 
-### 3.2. Trường hợp khoảng rỗng
+### 3.2. Empty Range Cases
 
-Nếu L > U, khoảng không có phần tử nào theo thứ tự toàn phần và hàm có thể trả danh sách rỗng ngay, không cần truy cập cây.
+If L > U, the interval has no elements under a total order and the function can return an empty list immediately without touching the tree.
 
-Nếu L = U:
+If L = U:
 
-- Khoảng [L, L] chỉ có thể trả bản ghi có khóa đúng L.
-- (L, L), [L, L) và (L, L] đều rỗng vì ít nhất một cận loại trừ giá trị bằng L.
+- Interval [L, L] can only return records with key equal to L.
+- (L, L), [L, L), and (L, L] are all empty because at least one endpoint excludes L.
 
-Với khóa có kiểu đặc biệt như số thực NaN hoặc comparator không tạo thứ tự toàn phần, cần chuẩn hóa/loại bỏ trước; không thể áp dụng trực tiếp các phép so sánh khoảng thông thường.
+For special key types such as floating-point NaN or comparators without a total order, normalize/reject beforehand; standard interval comparisons cannot be applied blindly.
 
-## 4. Thuật toán truy vấn khoảng: hai pha
+## 4. Range Query Algorithm: Two Phases
 
-### 4.1. Pha 1 — Đi từ gốc tới lá bắt đầu
+### 4.1. Phase 1 — Descend from Root to Starting Leaf
 
-Ta định vị lá có thể chứa khóa đầu tiên không nhỏ hơn L:
+Locate the leaf that can contain the first key not less than L:
 
-- Ở mỗi nút trong, tìm separator phù hợp và chọn con.
-- Lặp cho tới khi gặp nút lá.
-- Trong lá, tìm vị trí lower bound bằng tìm kiếm nhị phân.
+- At each internal node, inspect separators and pick the child.
+- Repeat until reaching a leaf node.
+- Inside the leaf, locate the lower-bound position via binary search.
 
-Nếu truy vấn dùng cận dưới mở (L, ...), cần lấy vị trí đầu tiên **lớn hơn L** thay vì lớn hơn hoặc bằng L.
+If the query has an open lower bound (L, ...), take the first position **strictly greater than L** instead of greater than or equal to L.
 
-### 4.2. Pha 2 — Quét lá theo thứ tự
+### 4.2. Phase 2 — Scan Leaves in Order
 
-Từ vị trí bắt đầu:
+From the starting position:
 
-- Đọc các bản ghi còn lại trong lá hiện tại theo thứ tự tăng.
-- Khi hết lá, đi theo con trỏ next-leaf.
-- Bắt đầu từ phần tử đầu của lá kế tiếp.
-- Dừng ngay khi khóa đầu tiên vi phạm cận trên.
-- Nếu không có khóa vượt cận trên, tiếp tục đến hết chuỗi lá.
+- Read remaining records in the current leaf in ascending order.
+- Upon reaching the end of the leaf, follow the next-leaf pointer.
+- Start from the first element of the next leaf.
+- Stop immediately when the first key violates the upper bound.
+- If no key exceeds the upper bound, continue to the end of the leaf chain.
 
-### 4.3. Giả mã
+### 4.3. Pseudocode
 
 ~~~text
 RANGE_QUERY(root, L, U, include_low, include_high):
-    nếu root rỗng hoặc L > U:
-        trả danh sách rỗng
+    if root is empty or L > U:
+        return empty list
 
     leaf = FIND_LEAF_FOR_LOWER_BOUND(root, L)
 
-    nếu include_low:
-        i = LOWER_BOUND(leaf.keys, L)  # vị trí đầu tiên key >= L
-    ngược lại:
-        i = UPPER_BOUND(leaf.keys, L)  # vị trí đầu tiên key > L
+    if include_low:
+        i = LOWER_BOUND(leaf.keys, L)  # first position key >= L
+    else:
+        i = UPPER_BOUND(leaf.keys, L)  # first position key > L
 
     result = []
 
-    trong khi leaf tồn tại:
-        trong khi i < số khóa trong leaf:
+    while leaf exists:
+        while i < key count in leaf:
             k = leaf.keys[i]
 
-            nếu include_high và k > U:
-                trả result
+            if include_high and k > U:
+                return result
 
-            nếu không include_high và k >= U:
-                trả result
+            if not include_high and k >= U:
+                return result
 
-            thêm bản ghi tại i vào result
+            append record at i to result
             i = i + 1
 
         leaf = leaf.next
         i = 0
 
-    trả result
+    return result
 ~~~
 
-Thuật toán không tìm từng khóa bằng cách quay lại gốc. Nó chỉ định vị một lần, sau đó đi qua các lá liên tiếp.
+The algorithm does not look up each key by returning to the root. It locates once, then walks consecutive leaves.
 
-### 4.4. Vì sao dừng khi gặp khóa vượt cận trên?
+### 4.4. Why Stop When Hitting a Key Exceeding the Upper Bound?
 
-Các khóa trong mỗi lá được sắp tăng dần; các lá cũng nối theo thứ tự toàn cục. Khi gặp khóa k > U trong khoảng đóng hoặc k ≥ U trong khoảng mở cận trên, mọi khóa phía sau đều không nhỏ hơn k. Do đó, không còn bản ghi nào có thể thuộc khoảng truy vấn. Dừng sớm là an toàn.
+Keys inside each leaf are sorted ascending; leaves are also linked in global order. When hitting k > U in a closed-upper interval or k ≥ U in an open-upper interval, every subsequent key is no smaller than k. Thus no remaining record can fall inside the query range. Early termination is safe.
 
-## 5. Ví dụ truy vấn từng bước
+## 5. Step-by-Step Query Example
 
-Xét B+-tree có ba lá:
+Consider a B+ tree with three leaves:
 
 ~~~text
                     [20 | 40]
@@ -196,51 +196,51 @@ Xét B+-tree có ba lá:
                   +--------->+-------------+
 ~~~
 
-Thực hiện truy vấn khoảng đóng [18, 47].
+Execute closed range query [18, 47].
 
-### 5.1. Tìm lá bắt đầu
+### 5.1. Finding the Starting Leaf
 
-- Từ gốc [20, 40], vì 18 < 20 nên đi con thứ nhất.
-- Lá đầu tiên là [5, 10, 15].
-- Tìm lower bound của 18 trong lá: vị trí chèn nằm sau 15, tức chỉ số 3.
-- Lá đã hết phần tử từ vị trí đó, nên đi theo next-leaf tới lá thứ hai.
+- From root [20, 40], since 18 < 20, take the first child.
+- First leaf is [5, 10, 15].
+- Lower bound of 18 in this leaf lands after 15, i.e., index 3.
+- The leaf has no elements from that index onward, so follow next-leaf to the second leaf.
 
-### 5.2. Quét các lá
+### 5.2. Scanning Leaves
 
-| Lá | Các khóa xét | Quyết định |
+| Leaf | Keys examined | Decision |
 | --- | --- | --- |
-| [5, 10, 15] | Không còn khóa từ vị trí lower bound | Sang lá kế |
-| [20, 25, 30, 35] | 20, 25, 30, 35 | Lấy tất cả |
-| [40, 45, 50, 60] | 40, 45 | Lấy; dừng khi gặp 50 > 47 |
+| [5, 10, 15] | No keys from lower bound onward | Move to next leaf |
+| [20, 25, 30, 35] | 20, 25, 30, 35 | Take all |
+| [40, 45, 50, 60] | 40, 45 | Take; stop when hitting 50 > 47 |
 
-Kết quả:
+Result:
 
 ~~~text
 [20, 25, 30, 35, 40, 45]
 ~~~
 
-Ta không cần tìm lại 20, 25, 30, 35, 40, 45 từ gốc. Chỉ một lần đi xuống cây và một lần quét liên kết lá là đủ.
+We do not need to re-search 20, 25, 30, 35, 40, 45 from the root. One tree descent and one leaf-link scan suffice.
 
-### 5.3. Thay đổi tính bao gồm
+### 5.3. Changing Inclusivity
 
-Với cùng dữ liệu:
+With the same data:
 
-| Truy vấn | Kết quả |
+| Query | Result |
 | --- | --- |
 | [20, 40] | 20, 25, 30, 35, 40 |
 | (20, 40] | 25, 30, 35, 40 |
 | [20, 40) | 20, 25, 30, 35 |
 | (20, 40) | 25, 30, 35 |
 | [18, 20] | 20 |
-| (18, 20) | Không có |
+| (18, 20) | None |
 
-Việc thay đổi cận mở/đóng chủ yếu ảnh hưởng vị trí bắt đầu trong lá và điều kiện dừng ở cận trên; cấu trúc hai pha vẫn giữ nguyên.
+Changing open/closed bounds mainly affects the starting index in the leaf and the stopping condition at the upper bound; the two-phase structure stays identical.
 
-## 6. Cài đặt minh họa trong Python
+## 6. Illustrative Implementation in Python
 
-Cài đặt B+-tree hoàn chỉnh có split, merge, redistribution, parent pointer và quản lý trang khá dài. Đoạn mã dưới đây tập trung vào **cơ chế range scan**, giả định cây đã được xây đúng và các lá được liên kết chính xác.
+A full B+ tree implementation with splits, merges, redistribution, parent pointers, and page management is quite long. The snippet below focuses on the **range-scan mechanism**, assuming the tree is already built properly and leaves are linked accurately.
 
-### 6.1. Cấu trúc nút tối giản
+### 6.1. Minimal Node Structures
 
 ~~~python
 from __future__ import annotations
@@ -258,37 +258,37 @@ class Leaf:
 
 @dataclass
 class Internal:
-    # Mỗi separator là khóa nhỏ nhất của child bên phải nó.
+    # Each separator is the smallest key of the child to its right.
     separators: list[int]
     children: list[Internal | Leaf]
 ~~~
 
-Các giả định của ví dụ:
+Assumptions of the example:
 
-- Khóa là số nguyên và duy nhất.
-- Mỗi lá có các khóa tăng nghiêm ngặt.
-- Các lá không chồng lấn khoảng khóa và cùng độ sâu.
-- Separator bằng khóa nhỏ nhất của con bên phải.
-- children có số phần tử bằng len(separators) + 1.
-- Liên kết next đi theo thứ tự khóa tăng dần.
+- Keys are unique integers.
+- Each leaf has strictly increasing keys.
+- Leaves have non-overlapping key ranges and share the same depth.
+- Separators equal the smallest key of the right child.
+- children has length len(separators) + 1.
+- next links follow ascending key order.
 
-### 6.2. Tìm lá chứa lower bound
+### 6.2. Finding the Leaf Containing Lower Bound
 
 ~~~python
 def find_leaf(root: Internal | Leaf, target: int) -> Leaf:
     node = root
 
     while isinstance(node, Internal):
-        # Separator bằng target thuộc về child bên phải.
+        # A separator equal to target belongs to the right child.
         child_index = bisect_right(node.separators, target)
         node = node.children[child_index]
 
     return node
 ~~~
 
-Với quy ước separator là khóa nhỏ nhất của con bên phải, bisect_right giúp khóa bằng separator đi sang con phải. Nếu hệ thống dùng quy ước separator khác, phải thay phép định tuyến tương ứng.
+Under the convention where a separator is the smallest key of the right child, bisect_right ensures keys equal to a separator go to the right child. If a system uses a different separator convention, change routing accordingly.
 
-### 6.3. Quét khoảng đóng/mở
+### 6.3. Scanning Closed/Open Ranges
 
 ~~~python
 def range_query(
@@ -331,9 +331,9 @@ def range_query(
     return result
 ~~~
 
-Ở đây, bisect_left tìm vị trí đầu tiên có khóa ≥ low; bisect_right tìm vị trí đầu tiên có khóa > low. Hai hàm giúp xử lý chính xác cận dưới đóng và mở.
+Here, bisect_left finds the first position with key ≥ low; bisect_right finds the first position with key > low. The two functions handle closed and open lower bounds cleanly.
 
-### 6.4. Tạo cây minh họa
+### 6.4. Building an Illustrative Tree
 
 ~~~python
 leaf1 = Leaf(
@@ -388,126 +388,126 @@ assert range_query(root, 100, 200) == []
 assert range_query(root, 40, 20) == []
 ~~~
 
-Đây là mô hình nhỏ trong bộ nhớ để thấy rõ thuật toán. Một B+-tree thực tế còn phải quản lý trang, split khi nút đầy, merge/redistribute khi xóa, lưu trữ bền vững và cập nhật con trỏ lá một cách nhất quán.
+This is a small in-memory model to make the algorithm clear. A real B+ tree must also manage pages, split full nodes, merge/redistribute on deletion, persist durably, and update leaf pointers consistently.
 
-## 7. Chứng minh tính đúng đắn
+## 7. Proof of Correctness
 
-Có thể tách lập luận thành ba phần.
+The argument splits into three parts.
 
-### 7.1. Lá bắt đầu không bỏ sót khóa hợp lệ
+### 7.1. Starting Leaf Does Not Miss Valid Keys
 
-Quy tắc separator bảo đảm khi đi từ gốc xuống, ta chọn cây con có miền khóa chứa vị trí lower bound. Nếu low nằm giữa hai khóa hiện có, cây vẫn đưa ta tới lá chứa vị trí chèn của low.
+Separator rules ensure descending from the root picks the subtree whose key domain contains the lower-bound insertion point. Even if low falls between two existing keys, the tree routes to the leaf holding low's insertion position.
 
-Trong lá, tìm kiếm nhị phân trả vị trí đầu tiên thỏa điều kiện cận dưới:
+Inside the leaf, binary search returns the first position matching the lower-bound condition:
 
-- Khoảng đóng: khóa đầu tiên ≥ low.
-- Khoảng mở: khóa đầu tiên > low.
+- Closed interval: first key ≥ low.
+- Open interval: first key > low.
 
-Vì vậy, mọi khóa đứng trước vị trí này đều nhỏ hơn hoặc bằng low theo trường hợp tương ứng và không thuộc khoảng.
+Thus every key preceding this position is smaller than or equal to low accordingly and does not belong to the interval.
 
-### 7.2. Quét lá liên kết giữ thứ tự toàn cục
+### 7.2. Scanning Linked Leaves Preserves Global Order
 
-Bất biến B+-tree bảo đảm:
+B+ tree invariants guarantee:
 
-- Khóa trong mỗi lá tăng dần.
-- Mọi khóa ở lá kế tiếp không nhỏ hơn khóa ở lá trước.
-- Liên kết next đi theo thứ tự khóa.
+- Keys inside each leaf are ascending.
+- Every key in the next leaf is no smaller than keys in the previous leaf.
+- Next links follow key order.
 
-Do đó, sau khi xử lý phần còn lại của lá bắt đầu, lần lượt đi qua next-leaf sẽ thăm mọi khóa tiếp theo trong thứ tự toàn cục, không bỏ qua trang trung gian.
+Therefore, after finishing the remainder of the starting leaf, stepping through next-leaf visits every subsequent key in global order without skipping intermediate pages.
 
-### 7.3. Dừng đúng tại cận trên
+### 7.3. Stopping Exactly at Upper Bound
 
-Khi gặp khóa đầu tiên vượt cận trên, mọi khóa phía sau đều lớn hơn hoặc bằng khóa ấy. Chúng cũng vượt cận trên, nên không thể thuộc kết quả. Thuật toán dừng mà không bỏ sót khóa hợp lệ.
+Upon encountering the first key exceeding the upper bound, all subsequent keys are greater than or equal to that key. They also exceed the upper bound and cannot belong to the result. Stopping does not miss any valid key.
 
-Kết hợp ba phần: định vị đúng vị trí đầu tiên, quét tuần tự mọi khóa kế tiếp, và dừng ở khóa đầu tiên ngoài khoảng. Suy ra thuật toán trả đúng và đủ các bản ghi thuộc khoảng, theo thứ tự tăng dần.
+Combining all three parts: locating the exact first position, scanning all subsequent keys sequentially, and stopping at the first out-of-range key. Hence the algorithm returns the exact, complete set of matching records in ascending order.
 
-## 8. Độ phức tạp: CPU và I/O là hai cách đo khác nhau
+## 8. Complexity: CPU and I/O Are Two Different Measures
 
-B+-tree thường được thiết kế cho trang đĩa hoặc block lưu trữ. Vì vậy, cần phân tích cả **số phép xử lý trong CPU** và **số lần đọc trang**.
+B+ trees are usually designed for disk pages or storage blocks. Therefore we must analyze both **CPU processing steps** and **page reads**.
 
-Gọi:
+Let:
 
-- n: tổng số khóa/bản ghi trong cây.
-- k: số bản ghi được trả về.
-- F: fanout tối đa, tức số con tối đa của một nút trong.
-- B: số bản ghi tối đa có thể chứa trong một trang lá.
-- h: số mức từ gốc tới lá.
+- n: total number of keys/records in the tree.
+- k: number of returned records.
+- F: maximum fanout, i.e., maximum children of an internal node.
+- B: maximum records a leaf page can hold.
+- h: number of levels from root to leaf.
 
-Với cây được lấp đầy ở mức hợp lý, h có bậc O(log_F n).
+For a reasonably filled tree, h is O(log_F n).
 
-### 8.1. Chi phí định vị lá
+### 8.1. Cost to Locate the Leaf
 
-Đi từ gốc tới lá cần đi qua h nút trong. Nếu tìm separator bằng binary search trong mỗi nút, số phép so sánh CPU là:
+Descending from root to leaf traverses h internal nodes. If separators are searched with binary search inside each node, CPU comparisons are:
 
 \[
 O(h\log F)=O(\log n).
 \]
 
-Về I/O, mỗi nút trong thường nằm trên một trang; nếu trang chưa có trong cache, đường đi cần khoảng:
+Regarding I/O, each internal node typically resides on one page; if pages are not cached, the descent needs roughly:
 
 \[
 O(\log_F n)
 \]
 
-lần đọc trang để tới lá.
+page reads to reach the leaf.
 
-### 8.2. Chi phí quét các lá
+### 8.2. Cost to Scan Leaves
 
-Nếu mỗi lá chứa tối đa B bản ghi và các lá không phải root được duy trì ở mức lấp đầy tối thiểu là một tỷ lệ hằng số của B, truy vấn trả k bản ghi liên tiếp sẽ cần số trang lá có bậc:
+If each leaf holds at most B records and non-root leaves stay filled to at least a constant fraction of B, a query returning k consecutive records touches leaf pages on the order of:
 
 \[
 O\left(1+\left\lceil\frac{k}{B}\right\rceil\right).
 \]
 
-Số 1 tính trang bắt đầu, kể cả khi khoảng không có kết quả hoặc lower bound nằm gần cuối trang. Nếu cấu trúc cho phép các lá rất thưa mà không có cận dưới occupancy, công thức theo k/B không còn đủ; khi đó phải tính trực tiếp số trang lá thực sự đi qua.
+The 1 accounts for the starting page, even when the interval has no results or the lower bound lies near the end of the page. If a structure allows very sparse leaves with no minimum occupancy bound, the k/B term no longer suffices; one must directly count the leaf pages actually traversed.
 
-### 8.3. Tổng chi phí
+### 8.3. Total Cost
 
-Theo số phép xử lý CPU, khi dùng binary search trong nút:
+In CPU processing steps, using binary search inside nodes:
 
 \[
 O(\log n+k).
 \]
 
-Theo số lần đọc trang đĩa:
+In disk page reads:
 
 \[
 O\left(\log_F n+1+\frac{k}{B}\right).
 \]
 
-Nếu k lớn, chi phí xuất bản ghi Ω(k) là không thể tránh vì chương trình phải trả k kết quả. Nếu kết quả được stream qua cursor thay vì gom thành list, bộ nhớ phụ có thể giữ ở mức một vài trang; nếu tạo danh sách đầy đủ, bộ nhớ output là O(k).
+If k is large, Ω(k) output cost is unavoidable since the program must emit k results. If results are streamed via a cursor rather than collected into a list, auxiliary memory can stay within a few pages; if materializing a full list, output memory is O(k).
 
-### 8.4. Vì sao quét lá tốt hơn tìm từng khóa từ gốc?
+### 8.4. Why Is Leaf Scanning Better Than Searching Each Key from Root?
 
-Nếu kết quả có k khóa, tìm từng khóa độc lập có thể lặp lại đường đi từ gốc k lần. Chi phí I/O có thể gần O(k log_F n) nếu không tận dụng cache.
+If the result has k keys, searching each key independently could repeat the root-to-leaf path k times. I/O cost could approach O(k log_F n) without cache hits.
 
-Range scan chỉ tìm đường đầu tiên rồi đọc các lá kế tiếp. Chi phí I/O giảm về cỡ:
+Range scan locates the initial path once and reads subsequent leaves sequentially. I/O cost drops to around:
 
 \[
 O(\log_F n+k/B).
 \]
 
-Đây là lý do B+-tree đặc biệt phù hợp với truy vấn khoảng và range scan trong cơ sở dữ liệu.
+This is why B+ trees are especially suited for range queries and range scans in databases.
 
-## 9. Khóa trùng: không để mất bản ghi ở ranh giới trang
+## 9. Duplicate Keys: Do Not Lose Records at Page Boundaries
 
-Các ví dụ trước giả định khóa duy nhất. Trong cơ sở dữ liệu, nhiều bản ghi có thể cùng giá trị khóa: nhiều đơn hàng cùng ngày, nhiều người có cùng điểm, nhiều sản phẩm cùng giá.
+Earlier examples assumed unique keys. In databases, multiple records can share the same key value: multiple orders on the same day, multiple students with the same score, or multiple products at the same price.
 
-### 9.1. Một giá trị có thể xuất hiện ở nhiều lá
+### 9.1. One Value Can Appear Across Multiple Leaves
 
-Khi một lá đầy và được tách, các bản ghi cùng khóa có thể nằm ở hai trang khác nhau nếu hệ thống cho phép duplicate key. Nếu thuật toán định vị lower bound chỉ đi tới một trang ở giữa nhóm trùng, nó có thể bỏ sót những bản ghi bằng low nằm ở lá trước.
+When a full leaf splits, records with the same key can end up on two different pages if duplicate keys are permitted. If a lower-bound lookup goes to a page in the middle of the duplicate group, it can miss records equal to low residing on an earlier leaf.
 
-Vì vậy, với khóa trùng, chỉ dùng giá trị nghiệp vụ làm separator và chọn một lá tùy ý là chưa đủ. Cần quy tắc xác định **vị trí đầu tiên của toàn bộ nhóm khóa bằng nhau**.
+Therefore, with duplicate keys, merely using the business value as a separator and picking an arbitrary leaf is insufficient. We need a rule to locate the **first position of the entire equal-key group**.
 
-### 9.2. Cách đơn giản: composite key
+### 9.2. Simple Solution: Composite Key
 
-Một cách phổ biến là mở rộng khóa thành cặp:
+A common approach extends the key into a pair:
 
 \[
 (index\_key,\ unique\_record\_id).
 \]
 
-Ví dụ các đơn cùng ngày:
+Example of orders on the same day:
 
 ~~~text
 (2026-11-30, order-001)
@@ -516,44 +516,44 @@ Ví dụ các đơn cùng ngày:
 (2026-12-01, order-004)
 ~~~
 
-Cặp khóa có thứ tự từ điển: so ngày trước, nếu ngày bằng nhau thì so ID. Nhờ ID duy nhất, mỗi bản ghi có vị trí riêng trong một thứ tự toàn phần.
+Key pairs follow lexicographical order: compare date first, and if tied, compare ID. Because ID is unique, every record gets a distinct position in a total order.
 
-Để truy vấn theo ngày trong đoạn [L, U], tạo hai khóa biên:
+To query dates within [L, U], construct two boundary keys:
 
-- Cận dưới: (L, giá trị ID nhỏ nhất theo quy ước).
-- Cận trên: (U, giá trị ID lớn nhất theo quy ước).
+- Lower bound: (L, smallest ID by convention).
+- Upper bound: (U, largest ID by convention).
 
-Trong triển khai thật, không nhất thiết dùng chuỗi sentinel tùy ý; hãy định nghĩa kiểu khóa biên hoặc so sánh tuple với một sentinel có thứ tự rõ ràng.
+In real implementations, avoid arbitrary string sentinels; define a proper boundary-key type or tuple comparison with a well-ordered sentinel.
 
-### 9.3. Cách khác: tìm lá đầu tiên của nhóm trùng
+### 9.3. Alternative: Locate the First Leaf of the Duplicate Group
 
-Một B+-tree có thể hỗ trợ duplicate key trực tiếp nếu thuật toán tìm lower bound bảo đảm đi tới **lá trái nhất có thể chứa khóa đó**, sau đó quét tất cả bản ghi bằng khóa trước khi dừng. Điều này cần separator, split policy và quy tắc định tuyến được thiết kế nhất quán.
+A B+ tree can support duplicate keys directly if the lower-bound search guarantees routing to the **leftmost leaf capable of containing that key**, then scanning all records matching the key before stopping. This requires separators, split policies, and routing rules designed consistently together.
 
-Composite key thường giúp đơn giản hóa định danh, phân trang và cursor vì mỗi bản ghi có thứ tự duy nhất.
+Composite keys often simplify identification, pagination, and cursors because each record has a unique order.
 
-## 10. Chỉ mục nhiều cột và quy tắc tiền tố trái
+## 10. Multi-Column Indexes and the Leftmost-Prefix Rule
 
-B+-tree thường được dùng để tạo index trên nhiều cột, ví dụ:
+B+ trees are frequently used to index multiple columns, for example:
 
 ~~~text
 (customer_id, created_at, order_id)
 ~~~
 
-Thứ tự từ điển của khóa composite có nghĩa:
+Lexicographical ordering of a composite key means:
 
-1. So sánh customer_id trước.
-2. Nếu bằng nhau, so created_at.
-3. Nếu tiếp tục bằng nhau, so order_id.
+1. Compare customer_id first.
+2. If tied, compare created_at.
+3. If still tied, compare order_id.
 
-Một chỉ mục như vậy hỗ trợ tốt truy vấn:
+Such an index well supports queries like:
 
-- Một customer cụ thể và khoảng thời gian: customer_id = X AND created_at BETWEEN L AND U.
-- Một tiền tố customer_id.
-- Một khoảng trên tuple composite khi các cột đầu đã được cố định phù hợp.
+- A specific customer and time range: customer_id = X AND created_at BETWEEN L AND U.
+- A prefix on customer_id.
+- A range on the composite tuple when leading columns are appropriately fixed.
 
-Nhưng nó không nhất thiết hỗ trợ hiệu quả truy vấn chỉ lọc created_at trên toàn bộ khách hàng, vì các khóa được nhóm theo customer_id trước. Đây là quy tắc thường gọi là **leftmost-prefix rule** trong thiết kế chỉ mục nhiều cột.
+However, it does not necessarily efficiently serve queries filtering solely on created_at across all customers, because keys are grouped by customer_id first. This rule is commonly known as the **leftmost-prefix rule** in multi-column index design.
 
-### 10.1. Ví dụ thứ tự khóa composite
+### 10.1. Composite Key Ordering Example
 
 ~~~text
 (customer_id, created_at)
@@ -565,44 +565,44 @@ Nhưng nó không nhất thiết hỗ trợ hiệu quả truy vấn chỉ lọc 
 (20, 2026-11-20)
 ~~~
 
-Truy vấn customer_id=10 và ngày từ 11-10 tới 11-30 là một đoạn liên tục trong thứ tự chỉ mục. Nhưng ngày 11-15 của customer 10 và ngày 11-02 của customer 20 không được sắp cạnh nhau theo ngày toàn cục.
+Querying customer_id=10 and dates from 11-10 to 11-30 is a contiguous segment in index order. Yet 11-15 for customer 10 and 11-02 for customer 20 are not placed next to each other in global date order.
 
-Vì vậy, muốn range query hiệu quả, cần chọn thứ tự cột theo mẫu lọc và sắp xếp thực tế của ứng dụng.
+Thus, for efficient range queries, choose column order according to actual filtering and sorting patterns of the application.
 
-## 11. Truy vấn khoảng ngược và các biến thể
+## 11. Reverse Range Queries and Variants
 
-### 11.1. Quét giảm dần
+### 11.1. Descending Scans
 
-Nếu các lá có liên kết hai chiều (prev và next), có thể tìm cận trên trước rồi quét ngược:
+If leaves are doubly linked (prev and next), we can locate the upper bound first and scan backward:
 
-1. Đi từ gốc tới lá có thể chứa U.
-2. Tìm vị trí cuối cùng thỏa cận trên.
-3. Quét ngược trong lá rồi theo prev sang lá trước.
-4. Dừng khi khóa nhỏ hơn cận dưới.
+1. Descend from root to the leaf that can contain U.
+2. Find the last position satisfying the upper bound.
+3. Scan backward in the leaf, then follow prev to the previous leaf.
+4. Stop when keys fall below the lower bound.
 
-Nếu chỉ có liên kết next, vẫn có thể trả kết quả tăng dần rồi đảo danh sách trong bộ nhớ, nhưng điều đó tốn O(k) bộ nhớ và không phù hợp khi cần stream kết quả lớn.
+If only next links exist, one could return ascending results and reverse the list in memory, but that takes O(k) memory and is unsuitable when streaming large results.
 
-### 11.2. Top-k trong một khoảng
+### 11.2. Top-k Within a Range
 
-Nếu cần lấy k bản ghi đầu tiên trong khoảng, thuật toán vẫn định vị lower bound rồi quét cho tới khi:
+To fetch the first k records in an interval, locate the lower bound and scan until:
 
-- Đã lấy đủ k bản ghi, hoặc
-- Vượt cận trên, hoặc
-- Hết lá.
+- k records have been collected, or
+- the upper bound is exceeded, or
+- leaves run out.
 
-Không cần quét toàn bộ khoảng nếu k nhỏ. Đây là nền tảng của nhiều truy vấn có ORDER BY key LIMIT k.
+There is no need to scan the whole range if k is small. This underpins many ORDER BY key LIMIT k queries.
 
-### 11.3. Truy vấn tiền tố chuỗi
+### 11.3. String Prefix Queries
 
-Với index trên chuỗi theo thứ tự từ điển, một số truy vấn prefix có thể chuyển thành khoảng khóa. Ví dụ, các chuỗi bắt đầu bằng một tiền tố P thường nằm trong một đoạn liên tục theo thứ tự từ điển nếu encoding và collation phù hợp.
+With lexicographically ordered string indexes, certain prefix queries convert into key intervals. For instance, strings starting with prefix P usually lie in a contiguous lexicographical range if encoding and collation align.
 
-Tuy nhiên, cận trên của prefix không phải lúc nào cũng đơn giản là nối thêm một ký tự tùy ý. Cần dùng quy tắc tính successor của prefix theo encoding/collation cụ thể, hoặc dùng range/prefix operator mà database hỗ trợ. Không được giả định thứ tự byte UTF-8 luôn trùng mọi quy tắc so sánh ngôn ngữ.
+However, the upper bound of a prefix is not always as simple as appending an arbitrary character. You must compute the prefix successor per the specific encoding/collation rules, or use a range/prefix operator supported by the database. Never assume UTF-8 byte order always matches every linguistic collation rule.
 
-## 12. Cursor và phân trang
+## 12. Cursors and Pagination
 
-### 12.1. Offset pagination
+### 12.1. Offset Pagination
 
-Một truy vấn kiểu:
+A query like:
 
 ~~~sql
 SELECT *
@@ -611,11 +611,11 @@ ORDER BY created_at, order_id
 LIMIT 50 OFFSET 100000;
 ~~~
 
-có thể buộc hệ thống phải đi qua hoặc bỏ qua rất nhiều bản ghi trước khi trả trang cần lấy. B+-tree giúp tìm điểm bắt đầu theo thứ tự, nhưng offset lớn vẫn có thể làm tăng công việc quét.
+can force the system to step through or skip very many records before returning the requested page. A B+ tree helps locate the ordered starting point, yet large offsets can still cause substantial scanning work.
 
-### 12.2. Keyset pagination
+### 12.2. Keyset Pagination
 
-Một cách khác là dùng khóa cuối trang trước làm cursor:
+An alternative uses the last key of the previous page as a cursor:
 
 ~~~sql
 SELECT *
@@ -625,90 +625,90 @@ ORDER BY created_at, order_id
 LIMIT 50;
 ~~~
 
-Nếu có index phù hợp trên (created_at, order_id), database có thể tìm vị trí bắt đầu ngay sau khóa cursor rồi quét 50 bản ghi tiếp theo. Composite key bảo đảm thứ tự ổn định khi nhiều bản ghi có cùng created_at.
+With a matching index on (created_at, order_id), the database can seek right past the cursor key and scan the next 50 records. The composite key guarantees a stable order when multiple records share the same created_at.
 
-Keyset pagination thường phù hợp với dữ liệu thay đổi liên tục và trang sâu, nhưng semantics khi bản ghi được thêm/xóa giữa các lần lấy trang vẫn phụ thuộc isolation level và snapshot mà database cung cấp.
+Keyset pagination typically suits rapidly changing data and deep pages, though semantics when records are inserted/deleted between page fetches still depend on the database's isolation level and snapshot.
 
-## 13. Cập nhật đồng thời và tính nhất quán của chuỗi lá
+## 13. Concurrent Updates and Leaf-Chain Consistency
 
-Range scan đi qua nhiều trang lá. Trong hệ thống có cập nhật đồng thời, một lá có thể bị split, merge hoặc di chuyển trong lúc truy vấn đang chạy.
+Range scans traverse multiple leaf pages. In a concurrent system, a leaf may split, merge, or move while a query is running.
 
-Một triển khai database cần phối hợp các cơ chế như:
+Database implementations coordinate mechanisms such as:
 
-- **Latch/lock ngắn hạn** để bảo vệ cấu trúc trang trong lúc đọc hoặc cập nhật con trỏ.
-- **MVCC/snapshot** để xác định phiên bản bản ghi mà truy vấn được phép nhìn thấy.
-- **B-link tree hoặc high-key/right-link** trong một số thiết kế để hỗ trợ tìm lại đúng trang khi split đồng thời.
-- Quy tắc xử lý cursor khi trang bị thay đổi, tránh bỏ sót hoặc trả trùng bản ghi.
+- **Short-term latches/locks** to protect page structure while reading or updating pointers.
+- **MVCC/snapshots** to determine which record versions a query is allowed to see.
+- **B-link trees or high-keys/right-links** in some designs to re-find the right page under concurrent splits.
+- Rules for handling cursors when pages change, avoiding skipped or duplicated records.
 
-Con trỏ next-leaf trong sơ đồ học tập thể hiện ý tưởng quét tuần tự. Nó không tự giải quyết mọi vấn đề concurrency. Một ứng dụng không nên tự đọc con trỏ trang nội bộ của database ngoài API transaction/cursor được hỗ trợ.
+The next-leaf pointer in educational diagrams conveys sequential scanning. It does not solve concurrency by itself. Applications should never read internal database page pointers outside supported transaction/cursor APIs.
 
-### 13.1. Snapshot ảnh hưởng kết quả ra sao?
+### 13.1. How Do Snapshots Affect Results?
 
-Giả sử truy vấn đang quét từ ngày 1 tới ngày 30:
+Suppose a query is scanning from day 1 to day 30:
 
-- Một transaction khác thêm bản ghi ngày 15.
-- Một transaction khác xóa bản ghi ngày 20.
-- Truy vấn hiện tại có thể thấy hoặc không thấy các thay đổi này tùy isolation level.
+- Another transaction inserts a record on day 15.
+- Another transaction deletes a record on day 20.
+- The current query may or may not see these changes depending on isolation level.
 
-Nếu cần kết quả nhất quán như một ảnh chụp tại một thời điểm, phải chạy truy vấn trong transaction/snapshot thích hợp. B+-tree đảm bảo cách tổ chức và tìm kiếm theo khóa; **transaction isolation** quyết định phiên bản dữ liệu nào được quan sát.
+If a point-in-time consistent view is required, run the query under an appropriate transaction/snapshot. The B+ tree provides ordered storage and search; **transaction isolation** determines which version of the data is observed.
 
-## 14. Khi nào B+-tree là lựa chọn phù hợp?
+## 14. When Is a B+ Tree the Right Choice?
 
-B+-tree phù hợp khi ứng dụng cần:
+A B+ tree fits when an application needs:
 
-- Tìm chính xác theo khóa và đồng thời duyệt các khóa lân cận.
-- Truy vấn khoảng trên ID, thời gian, giá, điểm hoặc các trường có thứ tự.
-- Duyệt dữ liệu theo ORDER BY.
-- Lấy min/max, predecessor/successor hoặc một trang bản ghi tiếp theo.
-- Lưu index lớn trên đĩa với fanout cao và số mức cây thấp.
-- Hỗ trợ range scan hiệu quả thay vì đọc ngẫu nhiên từng bản ghi.
+- Exact key lookups alongside browsing neighboring keys.
+- Range queries on IDs, timestamps, prices, scores, or other ordered fields.
+- Retrieving data in ORDER BY order.
+- Fetching min/max, predecessor/successor, or the next page of records.
+- Storing large on-disk indexes with high fanout and low tree height.
+- Supporting efficient range scans instead of random per-record reads.
 
-Ví dụ thực tế:
+Practical examples:
 
-| Bài toán | Index B+-tree có thể hỗ trợ |
+| Problem | How a B+ tree index helps |
 | --- | --- |
-| Đơn hàng theo thời gian | Lấy đơn trong một khoảng ngày |
-| Sản phẩm theo giá | Lấy sản phẩm từ giá thấp tới giá cao |
-| Log theo timestamp | Quét sự kiện trong một cửa sổ thời gian |
-| Sinh viên theo điểm | Tìm các điểm trong đoạn hoặc top-k |
-| Mã tài khoản | Tìm một khoảng ID theo thứ tự |
-| Bảng nhiều cột | Truy vấn theo tiền tố index và khoảng ở cột kế tiếp |
+| Orders by timestamp | Fetch orders within a date range |
+| Products by price | Fetch products from low price to high price |
+| Logs by timestamp | Scan events inside a time window |
+| Students by score | Find scores in a segment or top-k |
+| Account IDs | Find a range of IDs in order |
+| Multi-column tables | Query by index prefix and range on next column |
 
-Nếu chỉ cần tra cứu bằng khóa chính xác và không cần thứ tự, hash index có thể phù hợp hơn. Nếu dữ liệu tĩnh trong RAM, mảng đã sắp xếp và binary search có thể đơn giản hơn. Chọn theo **kiểu truy vấn và chi phí lưu trữ**, không chỉ theo tên cấu trúc.
+If only exact key lookups are needed without ordering, a hash index may fit better. If data is static in RAM, a sorted array and binary search can be simpler. Choose based on **query patterns and storage costs**, not merely the structure's name.
 
-## 15. Những lỗi thường gặp khi viết range query
+## 15. Common Mistakes When Writing Range Queries
 
-**Lỗi 1 — Tìm từng khóa từ gốc.** Lặp lại đường đi cho mọi kết quả làm tăng I/O; hãy tìm lá đầu tiên một lần rồi quét next-leaf.
+**Mistake 1 — Searching every key from the root.** Repeating the descent for each result inflates I/O; find the first leaf once and follow next-leaf.
 
-**Lỗi 2 — Giả định cận dưới luôn tồn tại.** Lower bound là vị trí chèn đầu tiên phù hợp, có thể nằm giữa hai khóa hoặc ở cuối lá.
+**Mistake 2 — Assuming the lower bound always exists.** Lower bound is the first valid insertion position, which may sit between keys or at the end of a leaf.
 
-**Lỗi 3 — Không chuyển sang lá kế khi vị trí bắt đầu ở cuối lá.** Có thể bỏ sót toàn bộ kết quả bắt đầu ở trang tiếp theo.
+**Mistake 3 — Failing to advance to the next leaf when starting position hits leaf end.** Can skip all results starting on the subsequent page.
 
-**Lỗi 4 — Nhầm lower bound và upper bound.** Khoảng đóng bắt đầu tại khóa đầu tiên ≥ L; khoảng mở bắt đầu tại khóa đầu tiên > L.
+**Mistake 4 — Confusing lower bound and upper bound.** Closed intervals start at first key ≥ L; open intervals start at first key > L.
 
-**Lỗi 5 — Dừng sai ở cận trên.** Với cận trên đóng, chỉ dừng khi k > U; với cận trên mở, dừng khi k ≥ U.
+**Mistake 5 — Stopping wrongly at the upper bound.** For closed upper bound, stop only when k > U; for open upper bound, stop when k ≥ U.
 
-**Lỗi 6 — Dùng sai quy ước separator.** Nếu separator là min của con phải, khóa bằng separator phải đi sang con phải; nếu quy ước khác, định tuyến phải đổi tương ứng.
+**Mistake 6 — Using the wrong separator convention.** Under min-of-right-child separators, keys equal to separator must branch right; under another convention, routing changes accordingly.
 
-**Lỗi 7 — Quên liên kết lá.** Có thể tìm lá kế tiếp bằng parent traversal, nhưng không thể giả định next tồn tại nếu implementation chưa duy trì nó.
+**Mistake 7 — Forgetting leaf links.** One can locate the next leaf via parent traversal, but cannot assume next exists unless the implementation maintains it.
 
-**Lỗi 8 — Bỏ sót duplicate keys ở ranh giới lá.** Cần định vị lá trái nhất của nhóm trùng hoặc dùng composite key có ID duy nhất.
+**Mistake 8 — Missing duplicate keys at leaf boundaries.** Route to the leftmost leaf of the duplicate group or use a composite key with a unique ID.
 
-**Lỗi 9 — Dùng index nhiều cột sai thứ tự.** Chỉ mục (a,b) không tự hỗ trợ hiệu quả mọi truy vấn chỉ theo b.
+**Mistake 9 — Using a multi-column index in the wrong column order.** An index on (a,b) does not automatically accelerate queries filtering only by b.
 
-**Lỗi 10 — Đồng nhất CPU complexity với disk I/O.** O(log n+k) phép xử lý CPU và O(log_F n+k/B) lần đọc trang mô tả hai loại chi phí khác nhau.
+**Mistake 10 — Equating CPU complexity with disk I/O.** O(log n+k) CPU steps and O(log_F n+k/B) page reads measure two different costs.
 
-**Lỗi 11 — Gom kết quả lớn vào list khi không cần.** Nếu caller có thể xử lý từng bản ghi, dùng cursor/iterator để giới hạn bộ nhớ.
+**Mistake 11 — Materializing large results into a list needlessly.** If the caller can process records one by one, use a cursor/iterator to bound memory.
 
-**Lỗi 12 — Giả định leaf links tự bảo đảm snapshot.** Cần transaction/isolation và cơ chế đồng bộ của database khi có cập nhật đồng thời.
+**Mistake 12 — Assuming leaf links automatically guarantee snapshots.** Transaction isolation and database synchronization are needed under concurrent updates.
 
-**Lỗi 13 — Không kiểm tra khoảng rỗng.** Nếu L > U, trả rỗng ngay. Nếu hai cận bằng nhau, semantics phụ thuộc cờ inclusive.
+**Mistake 13 — Failing to check empty intervals.** If L > U, return empty immediately. If bounds are equal, semantics depend on inclusivity flags.
 
-**Lỗi 14 — Tự tính prefix upper bound mà bỏ qua collation.** Thứ tự byte, Unicode normalization và quy tắc ngôn ngữ có thể khác nhau.
+**Mistake 14 — Computing prefix upper bounds while ignoring collation.** Byte order, Unicode normalization, and linguistic rules can differ.
 
-## 16. Bài tập vận dụng có đáp án
+## 16. Practice Exercises with Answers
 
-Dùng các lá sau, với separator là khóa nhỏ nhất của con bên phải:
+Use the following leaves, with separator = smallest key of right child:
 
 ~~~text
 Root separators: [20 | 40]
@@ -720,117 +720,117 @@ Leaf 3: [40, 45, 50, 60]
 Leaf 1 -> Leaf 2 -> Leaf 3
 ~~~
 
-### Bài 1 — Truy vấn khoảng đóng
+### Exercise 1 — Closed Range Query
 
-Truy vấn [18, 47] trả những khóa nào?
+Which keys does query [18, 47] return?
 
-**Đáp án:** 20, 25, 30, 35, 40, 45. Lower bound 18 nằm sau 15 ở lá đầu; tiếp tục quét hai lá sau và dừng tại 50.
+**Answer:** 20, 25, 30, 35, 40, 45. Lower bound 18 lands after 15 in the first leaf; scan continues across the next two leaves and stops at 50.
 
-### Bài 2 — Khoảng nửa mở
+### Exercise 2 — Half-Open Interval
 
-Truy vấn [20, 40) trả kết quả nào?
+Which keys does query [20, 40) return?
 
-**Đáp án:** 20, 25, 30, 35. Lấy khóa bằng 20, dừng trước khóa bằng 40.
+**Answer:** 20, 25, 30, 35. Includes key equal to 20, stops before key equal to 40.
 
-### Bài 3 — Cận dưới mở
+### Exercise 3 — Open Lower Bound
 
-Truy vấn (20, 40] trả kết quả nào?
+Which keys does query (20, 40] return?
 
-**Đáp án:** 25, 30, 35, 40. Dùng upper bound của 20 làm vị trí bắt đầu và giữ khóa 40 ở cận trên.
+**Answer:** 25, 30, 35, 40. Uses upper bound of 20 as starting position and includes key 40 at upper bound.
 
-### Bài 4 — Cận không tồn tại
+### Exercise 4 — Non-Existent Bounds
 
-Truy vấn [100, 200] có cần quét từ đầu cây không?
+Does query [100, 200] need to scan from the beginning of the tree?
 
-**Đáp án:** Không. Đi theo separator tới lá cuối, lower bound ở cuối lá, sau đó hết liên kết lá và trả rỗng. Tùy cây, có thể định vị thẳng tới vùng cuối.
+**Answer:** No. Follow separators to the last leaf, lower bound lands at the end of that leaf, leaf chain ends, and return empty. Depending on tree shape, it goes straight to the trailing region.
 
-### Bài 5 — Cận dưới nằm cuối lá
+### Exercise 5 — Lower Bound at Leaf End
 
-Nếu lower bound nằm sau khóa cuối cùng của Leaf 1, bước tiếp theo là gì?
+If lower bound lands after the last key of Leaf 1, what is the next step?
 
-**Đáp án:** Chuyển sang Leaf 1.next, đặt vị trí bắt đầu bằng 0 và tiếp tục quét. Không được kết luận truy vấn không có kết quả chỉ vì lá đầu đã hết.
+**Answer:** Advance to Leaf 1.next, reset starting index to 0, and continue scanning. Never conclude empty results just because the first leaf ended.
 
-### Bài 6 — Quy tắc separator
+### Exercise 6 — Separator Rule
 
-Separator 20 là khóa nhỏ nhất của con phải. Khi tìm khóa đúng 20, chọn con nào?
+Separator 20 is the smallest key of the right child. When searching for exact key 20, which child is chosen?
 
-**Đáp án:** Con bên phải separator 20. Quy tắc định tuyến dùng số separator nhỏ hơn hoặc bằng khóa, tương đương bisect_right.
+**Answer:** The child to the right of separator 20. Routing counts separators less than or equal to key, equivalent to bisect_right.
 
-### Bài 7 — Dừng ở cận trên
+### Exercise 7 — Stopping at Upper Bound
 
-Với khoảng [20, 40], gặp khóa 40 có dừng ngay không?
+For interval [20, 40], does hitting key 40 stop immediately?
 
-**Đáp án:** Không. 40 được bao gồm; chỉ dừng khi gặp khóa lớn hơn 40. Với [20,40), phải dừng khi gặp khóa lớn hơn hoặc bằng 40.
+**Answer:** No. 40 is included; stop only when hitting a key greater than 40. For [20,40), stop when hitting a key greater than or equal to 40.
 
-### Bài 8 — Chi phí I/O
+### Exercise 8 — I/O Cost
 
-Nếu mỗi lá chứa tối đa B bản ghi và truy vấn trả k bản ghi liên tiếp, số trang lá cần đọc có bậc nào?
+If each leaf holds at most B records and a query returns k consecutive records, what is the order of leaf pages read?
 
-**Đáp án:** O(1 + ceil(k/B)), cộng với O(log_F n) trang để định vị lá đầu tiên.
+**Answer:** O(1 + ceil(k/B)), plus O(log_F n) pages to locate the first leaf.
 
-### Bài 9 — CPU và I/O
+### Exercise 9 — CPU vs. I/O
 
-Vì sao có thể vừa nói CPU O(log n+k), vừa nói I/O O(log_F n+k/B)?
+Why can we state both CPU O(log n+k) and I/O O(log_F n+k/B)?
 
-**Đáp án:** CPU đếm so sánh khóa và xử lý từng kết quả; I/O đếm số trang đọc. Một trang chứa nhiều khóa nên số lần đọc trang nhỏ hơn số bản ghi được trả.
+**Answer:** CPU counts key comparisons and per-result work; I/O counts pages read. One page holds many keys, so page reads are smaller than returned record count.
 
-### Bài 10 — Khóa trùng
+### Exercise 10 — Duplicate Keys
 
-Nhiều đơn hàng cùng timestamp có thể nằm ở hai lá khác nhau. Làm thế nào để phân biệt từng đơn và không bỏ sót ở biên?
+Multiple orders sharing the same timestamp can span two different leaves. How do you distinguish each order and avoid dropping records at boundaries?
 
-**Đáp án:** Dùng composite key (timestamp, order_id) với order_id duy nhất, hoặc bảo đảm lower-bound search tìm lá trái nhất chứa timestamp trùng rồi quét toàn bộ nhóm.
+**Answer:** Use a composite key (timestamp, order_id) with unique order_id, or ensure lower-bound search locates the leftmost leaf containing that duplicate timestamp and scans the entire group.
 
-### Bài 11 — Chỉ mục nhiều cột
+### Exercise 11 — Multi-Column Index
 
-Index (customer_id, created_at) có phù hợp cho truy vấn một customer và khoảng ngày không? Có phù hợp như nhau cho truy vấn chỉ theo created_at trên mọi customer không?
+Is index (customer_id, created_at) suited for querying one customer and a date range? Is it equally suited for querying solely by created_at across all customers?
 
-**Đáp án:** Phù hợp với customer_id cố định và khoảng created_at. Không tối ưu tương tự cho chỉ truy vấn created_at toàn cục vì thứ tự được nhóm theo customer_id trước.
+**Answer:** Suited for fixed customer_id and a created_at range. Not similarly optimal for global created_at-only queries because ordering is grouped by customer_id first.
 
-### Bài 12 — Snapshot
+### Exercise 12 — Snapshot
 
-Trong lúc range scan, transaction khác thêm bản ghi thuộc khoảng. Truy vấn hiện tại có chắc chắn nhìn thấy bản ghi đó không?
+During a range scan, another transaction inserts a record inside the interval. Is the current query guaranteed to see that record?
 
-**Đáp án:** Không. Việc có nhìn thấy hay không phụ thuộc isolation level và snapshot của transaction; leaf links không tự quyết định visibility.
+**Answer:** No. Visibility depends on transaction isolation level and snapshot; leaf links do not decide visibility on their own.
 
-### Bài 13 — Offset và keyset
+### Exercise 13 — Offset vs. Keyset
 
-Vì sao keyset pagination theo (created_at, order_id) thường hiệu quả hơn offset rất lớn trên B+-tree?
+Why is keyset pagination on (created_at, order_id) usually more efficient than very large offsets on a B+ tree?
 
-**Đáp án:** Keyset định vị ngay sau khóa cuối trang trước rồi quét số bản ghi cần lấy; offset lớn có thể phải bỏ qua rất nhiều bản ghi trước vị trí đích.
+**Answer:** Keyset seeks directly past the last key of the previous page and scans the needed records; large offsets may skip past very many records before reaching the target position.
 
-### Bài 14 — Chọn cấu trúc
+### Exercise 14 — Choosing a Structure
 
-Một ứng dụng chỉ cần kiểm tra ID có tồn tại, không cần thứ tự hoặc khoảng. Có bắt buộc dùng B+-tree không?
+An application only checks whether an ID exists, needing neither order nor ranges. Is a B+ tree mandatory?
 
-**Đáp án:** Không. Hash map/index có thể phù hợp hơn cho exact lookup. B+-tree hữu ích khi cần thứ tự, predecessor/successor, range scan hoặc lưu index theo trang.
+**Answer:** No. A hash map/index may be better suited for exact lookups. B+ trees shine when ordering, predecessor/successor, range scans, or paged indexes are needed.
 
-## 17. Quy trình thiết kế truy vấn khoảng
+## 17. Range Query Design Workflow
 
-Khi thiết kế range query trên B+-tree, hãy xác định:
+When designing range queries on a B+ tree, specify:
 
-1. **Thứ tự khóa:** comparator, collation, encoding và thứ tự composite key.
-2. **Hai cận:** low/high và việc có bao gồm mỗi đầu mút hay không.
-3. **Quy ước separator:** khóa phân cách đại diện cho min của con phải hay max của con trái.
-4. **Vị trí bắt đầu:** lower bound hay upper bound tùy cận dưới đóng/mở.
-5. **Cơ chế quét:** next-leaf hoặc prev-leaf và cách xử lý trang rỗng/biên.
-6. **Khóa trùng:** unique key, composite key hoặc tìm lá trái nhất của nhóm duplicate.
-7. **Số lượng kết quả:** trả list, iterator hay cursor để quản lý bộ nhớ.
-8. **Tính nhất quán:** transaction snapshot và hành vi khi có split/merge đồng thời.
-9. **Hiệu năng:** đo số mức cây, số trang lá, số bản ghi trả, cache hit và I/O thực tế.
-10. **Kiểu workload:** exact lookup, range, ORDER BY, pagination hay prefix query.
+1. **Key ordering:** comparator, collation, encoding, and composite-key order.
+2. **Both bounds:** low/high and whether each endpoint is inclusive.
+3. **Separator convention:** whether separators represent min of right child or max of left child.
+4. **Starting position:** lower bound or upper bound depending on closed/open lower bound.
+5. **Scan mechanism:** next-leaf or prev-leaf and how empty pages/boundaries are handled.
+6. **Duplicate keys:** unique keys, composite keys, or locating the leftmost leaf of a duplicate group.
+7. **Result volume:** returning a list, iterator, or cursor to manage memory.
+8. **Consistency:** transaction snapshots and behavior under concurrent splits/merges.
+9. **Performance:** measure tree levels, leaf pages, returned records, cache hits, and actual I/O.
+10. **Workload shape:** exact lookups, ranges, ORDER BY, pagination, or prefix queries.
 
-Một range query đúng phải giữ đồng thời hai bất biến: **điểm bắt đầu không bỏ sót khóa hợp lệ đầu tiên** và **chuỗi lá được quét theo đúng thứ tự khóa toàn cục**. Khi hai điều này được bảo đảm, việc dừng tại cận trên cho kết quả đúng và đầy đủ.
+A correct range query must maintain two invariants simultaneously: **the starting point never misses the first valid key** and **the leaf chain is scanned in exact global key order**. When both hold, stopping at the upper bound produces complete, accurate results.
 
-## 18. Tổng kết
+## 18. Summary
 
-Truy vấn khoảng trên B+-tree tận dụng hai đặc điểm: **nút trong định tuyến theo separator** và **nút lá lưu dữ liệu theo thứ tự, được nối với nhau**.
+Range queries on a B+ tree leverage two features: **internal nodes route via separators** and **leaf nodes store data in order, linked together**.
 
-- Đầu tiên, đi từ gốc tới lá chứa vị trí lower bound của cận dưới.
-- Trong lá, dùng binary search để tìm phần tử đầu tiên thỏa cận đóng hoặc mở.
-- Sau đó, quét các bản ghi trong lá và đi theo next-leaf cho tới khi vượt cận trên.
-- Separator phải đi kèm một quy tắc định tuyến nhất quán; trong bài, separator là khóa nhỏ nhất của con phải và khóa bằng separator đi sang con phải.
-- Với khóa trùng, cần bảo đảm bắt đầu ở bản ghi đầu tiên của nhóm hoặc dùng composite key có ID duy nhất.
-- CPU thường có chi phí O(log n+k); số lần đọc trang có bậc O(log_F n+1+k/B).
-- Khi có cập nhật đồng thời, transaction snapshot và cơ chế đồng bộ trang quyết định kết quả quan sát; liên kết lá đơn thuần không giải quyết concurrency.
+- First, descend from root to the leaf holding the lower-bound position of the lower endpoint.
+- Inside the leaf, use binary search to locate the first element matching the closed or open bound.
+- Then scan records in the leaf and follow next-leaf until exceeding the upper bound.
+- Separators must follow a consistent routing rule; in this lesson, each separator is the smallest key of the right child and keys equal to a separator go right.
+- With duplicate keys, ensure starting at the first record of the group or use composite keys with unique IDs.
+- CPU typically costs O(log n+k); page reads are on the order of O(log_F n+1+k/B).
+- Under concurrent updates, transaction snapshots and page synchronization govern observed results; leaf links alone do not handle concurrency.
 
-B+-tree đặc biệt hữu ích khi dữ liệu cần được tìm kiếm và duyệt theo thứ tự, nhất là trong chỉ mục cơ sở dữ liệu. Khi thiết kế truy vấn, hãy xác định rõ cận, thứ tự khóa, duplicate policy và isolation semantics trước khi tối ưu số phép so sánh hoặc số lần đọc trang.
+B+ trees are especially valuable when data must be searched and traversed in order, particularly in database indexes. When designing queries, clarify bounds, key ordering, duplicate policies, and isolation semantics before optimizing comparisons or page reads.

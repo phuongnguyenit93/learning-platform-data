@@ -1,58 +1,58 @@
-# Xử lý dữ liệu tham chiếu và bản sao cục bộ của thông tin bên ngoài
+# Handling Reference Data and Local Copies of External Information
 
-Trong Domain-Driven Design (DDD), mỗi Bounded Context sở hữu mô hình và các quy tắc nghiệp vụ của chính nó. Một context có thể cần dùng thông tin do context hoặc hệ thống khác quản lý: tên và trạng thái khách hàng, mô tả sản phẩm, khu vực giao hàng, loại tiền, mã thuế hoặc trạng thái vận chuyển. Câu hỏi thiết kế không chỉ là lấy dữ liệu đó bằng cách nào, mà còn là **context nào có quyền quyết định, context nào chỉ tiêu thụ, và bản sao được dùng với mức độ tin cậy nào**.
+In Domain-Driven Design (DDD), each Bounded Context owns its own model and business rules. A context may need information managed by another context or external system: customer name and status, product descriptions, delivery zones, currencies, tax codes, or shipment statuses. The design question is not merely how to fetch that data, but also **which context holds decision authority, which context only consumes, and how reliably a copy may be used**.
 
-Một context có thể giữ dữ liệu tham chiếu hoặc bản sao cục bộ để phục vụ nhu cầu riêng. Bản sao giúp giảm phụ thuộc vào thời gian phản hồi và tính sẵn sàng của hệ thống bên ngoài, đồng thời cho phép mô hình hóa dữ liệu theo ngôn ngữ nội bộ. Tuy nhiên, bản sao không tự trở thành nguồn dữ liệu có thẩm quyền. Nếu một quy tắc nghiệp vụ cần quyết định trên dữ liệu mới nhất, context tiêu thụ phải hỏi context sở hữu hoặc gửi một command để context sở hữu thực hiện quyết định.
+A context can keep reference data or a local copy to serve its own needs. Copies reduce coupling to external response times and availability while letting the context model data in its own internal language. However, a copy does not automatically become an authoritative source of data. If a business rule must make a decision on the latest state, the consuming context must query the owning context or send a command so the owning context executes the decision.
 
-Bài học này tập trung vào quyền sở hữu dữ liệu giữa các Bounded Context, tham chiếu bằng identity, local replica/projection, snapshot lịch sử, các cách đồng bộ, freshness, xử lý event trùng hoặc sai thứ tự và chính sách khi dữ liệu bên ngoài không sẵn sàng.
+This lesson focuses on data ownership across Bounded Contexts, referencing by identity, local replicas/projections, historical snapshots, synchronization strategies, freshness, handling duplicate or out-of-order events, and policies when external data is unavailable.
 
-## 1. Vì sao một context cần dữ liệu từ bên ngoài?
+## 1. Why Does a Context Need External Data?
 
-Một Bounded Context có thể cần biết một phần thông tin do context khác sở hữu để hoàn thành use case của mình.
+A Bounded Context may need a subset of information owned by another context to complete its use cases.
 
-Ví dụ trong hệ thống thương mại điện tử:
+Example in an e-commerce system:
 
-- Sales cần tên hiển thị và trạng thái tài khoản của khách hàng.
-- Order cần mô tả sản phẩm và giá tại thời điểm đặt.
-- Shipping cần địa chỉ nhận hàng và khu vực phục vụ.
-- Billing cần mã số thuế và thông tin xuất hóa đơn.
-- Customer Management sở hữu hồ sơ và trạng thái khách hàng.
-- Product Catalog sở hữu thông tin danh mục sản phẩm.
-- Inventory sở hữu số lượng có thể giữ.
-- Shipping sở hữu tiến trình giao hàng.
+- Sales needs a customer's display name and account status.
+- Order needs product descriptions and prices at placement time.
+- Shipping needs the delivery address and service zone.
+- Billing needs tax IDs and invoicing details.
+- Customer Management owns customer profiles and statuses.
+- Product Catalog owns product catalog information.
+- Inventory owns reservable stock quantities.
+- Shipping owns delivery progress.
 
-Không phải mọi context đều cần tải toàn bộ mô hình của context khác. Shipping không cần biết toàn bộ lịch sử mua hàng của Customer; Order không cần biết cách Product Catalog tổ chức cây danh mục nội bộ.
+Not every context needs to load another context's full model. Shipping does not need Customer's full purchase history; Order does not need to know how Product Catalog organizes its internal category tree.
 
-Mỗi context chỉ nên nhận phần dữ liệu cần thiết cho quyết định hoặc trải nghiệm mà nó chịu trách nhiệm.
+Each context should receive only the data needed for the decisions or experiences it owns.
 
-### Ví dụ về ranh giới sở hữu
+### Example Ownership Boundaries
 
-| Dữ liệu | Context có thẩm quyền | Context có thể tiêu thụ |
+| Data | Authoritative Context | Contexts That May Consume |
 |---|---|---|
-| Hồ sơ khách hàng | Customer Management | Sales, Order, Support |
-| Mô tả và phân loại sản phẩm | Product Catalog | Sales, Order, Search |
-| Giá bán hiện hành | Pricing | Sales, Quotation |
-| Tồn kho và reservation | Inventory | Order, Fulfillment |
-| Địa chỉ và tiến trình giao | Shipping | Order, Customer Support |
-| Hóa đơn và nghĩa vụ thanh toán | Billing | Order, Finance |
+| Customer profile | Customer Management | Sales, Order, Support |
+| Product description and classification | Product Catalog | Sales, Order, Search |
+| Active selling price | Pricing | Sales, Quotation |
+| Stock levels and reservations | Inventory | Order, Fulfillment |
+| Address and delivery progress | Shipping | Order, Customer Support |
+| Invoices and payment obligations | Billing | Order, Finance |
 
-Bảng này là ví dụ. Trong một hệ thống khác, ownership có thể được phân chia khác nhau. Điều quan trọng là đội ngũ phải thống nhất ai có quyền thay đổi dữ liệu và ai chỉ sử dụng nó.
+This table is illustrative. In another system, ownership may be divided differently. What matters is that teams agree on who holds authority to mutate data and who merely uses it.
 
-## 2. Phân biệt nguồn có thẩm quyền, tham chiếu và bản sao cục bộ
+## 2. Distinguishing Authoritative Sources, References, and Local Copies
 
-Ba khái niệm thường bị trộn lẫn:
+Three concepts are often conflated:
 
-- **Authoritative source / System of Record:** nơi có quyền quyết định giá trị chính thức của dữ liệu.
-- **Reference:** identity hoặc mã được dùng để chỉ đến một khái niệm do context khác quản lý.
-- **Local copy / Replica / Projection:** một phần dữ liệu được sao chép sang context tiêu thụ để phục vụ truy vấn hoặc xử lý cục bộ.
+- **Authoritative source / System of Record:** the place with authority to decide the official value of data.
+- **Reference:** an identity or code pointing to a concept managed by another context.
+- **Local copy / Replica / Projection:** a subset of data copied to a consuming context to support local queries or processing.
 
-Ví dụ, Customer Management là nguồn có thẩm quyền cho trạng thái tài khoản. Order có thể giữ CustomerId để biết đơn thuộc về khách hàng nào. Sales có thể giữ một bản sao tên hiển thị và hạng thành viên để tìm kiếm nhanh.
+For example, Customer Management is the authoritative source for account status. Order can keep `CustomerId` to know which customer owns an order. Sales can keep a copy of display name and membership tier for fast search.
 
-Việc Sales giữ bản sao tên và hạng không trao cho Sales quyền đổi hạng thành viên. Khi khách hàng được nâng hạng, Customer Management vẫn là nơi quyết định; Sales nhận thay đổi và cập nhật projection của mình.
+Sales keeping a copy of name and tier does not grant Sales authority to change membership tiers. When a customer is upgraded, Customer Management still makes that decision; Sales receives the change and updates its projection.
 
-### Ownership không chuyển theo bản sao
+### Ownership Does Not Transfer with Copies
 
-Một lỗi thiết kế thường gặp là cho rằng context nào lưu dữ liệu thì context đó sở hữu dữ liệu. Thực tế, quyền sở hữu được xác định bởi ngữ nghĩa nghiệp vụ và trách nhiệm ra quyết định, không phải bởi vị trí vật lý của bản ghi.
+A common design mistake is assuming that whichever context stores data owns that data. In reality, ownership is determined by business semantics and decision-making responsibility, not by the physical location of a record.
 
     Customer Management
        owns Customer status
@@ -65,189 +65,189 @@ Một lỗi thiết kế thường gặp là cho rằng context nào lưu dữ l
        - membershipTier
        - sourceVersion
 
-Sales có thể đọc projection để hiển thị danh sách khách hàng. Nhưng nếu muốn khóa tài khoản, Sales phải gửi yêu cầu đến Customer Management. Sales không tự cập nhật cột status trong bản sao rồi coi đó là quyết định chính thức.
+Sales can read its projection to display customer lists. Yet to suspend an account, Sales must send a request to Customer Management. Sales must not update the status column in its local copy and treat that as the official decision.
 
-## 3. Bốn loại dữ liệu cần phân biệt
+## 3. Four Types of Data to Distinguish
 
-Không phải mọi dữ liệu bên ngoài đều có cùng yêu cầu về freshness và lịch sử. Có thể chia thành các nhóm sau.
+Not all external data shares the same requirements for freshness and history. It can be grouped as follows.
 
-| Loại dữ liệu | Ví dụ | Cách dùng thường gặp | Yêu cầu chính |
+| Data Type | Example | Typical Usage | Key Requirement |
 |---|---|---|---|
-| Reference data ít thay đổi | Quốc gia, đơn vị đo, mã tiền tệ | Tra cứu, validation cấu trúc | Tính ổn định, phiên bản |
-| External master/profile data | Tên khách hàng, mô tả sản phẩm | Hiển thị, tìm kiếm, lọc | Freshness phù hợp |
-| Decision-critical data | Hạn mức tín dụng, tồn kho có thể giữ | Quyết định giao dịch | Phải được xác nhận tại nơi có thẩm quyền |
-| Historical snapshot | Đơn giá lúc đặt, địa chỉ lúc giao | Tái hiện giao dịch quá khứ | Bất biến theo thời điểm ghi nhận |
+| Rarely changing reference data | Countries, units of measure, currency codes | Lookup, structural validation | Stability, versioning |
+| External master/profile data | Customer name, product description | Display, search, filtering | Appropriate freshness |
+| Decision-critical data | Credit limit, reservable stock | Transaction decisions | Must be confirmed by authoritative source |
+| Historical snapshot | Unit price at order time, shipping address at delivery | Reproducing past transactions | Immutable as of recording time |
 
-Một trường hợp có thể thuộc nhiều nhóm tùy ngữ nghĩa. Ví dụ địa chỉ hiện tại của khách hàng là profile data; địa chỉ được chốt trên đơn hàng là historical snapshot.
+One field can belong to multiple categories depending on semantics. For example, a customer's current address is profile data; the finalized address on an order is a historical snapshot.
 
-### Reference data
+### Reference Data
 
-Reference data thường có tập giá trị được quản lý tương đối ổn định, chẳng hạn mã quốc gia, loại tiền, đơn vị đo hoặc mã trạng thái chuẩn. Nó có thể được tải theo lịch hoặc đóng gói theo phiên bản.
+Reference data typically has a relatively stable curated value set, such as country codes, currencies, units of measure, or standard status codes. It can be loaded on a schedule or packaged by version.
 
-### External master/profile data
+### External Master/Profile Data
 
-Đây là dữ liệu thuộc quyền sở hữu của một context khác nhưng context hiện tại cần dùng một phần. Ví dụ Sales giữ tên hiển thị và membership tier của khách hàng.
+This is data owned by another context of which the current context needs a portion—for example, Sales keeping customer display name and membership tier.
 
-### Decision-critical data
+### Decision-Critical Data
 
-Đây là dữ liệu ảnh hưởng trực tiếp đến quyết định nghiệp vụ có rủi ro nếu bị cũ. Ví dụ số lượng hàng còn có thể giữ, hạn mức tín dụng còn lại hoặc trạng thái thanh toán. Bản sao có thể hỗ trợ hiển thị hoặc sàng lọc sơ bộ, nhưng không nên tự quyết định thay nguồn có thẩm quyền.
+This is data that directly affects business decisions carrying risk if stale—for example, reservable stock quantity, remaining credit limit, or payment status. Copies may support display or preliminary screening, yet should not decide on behalf of the authoritative source.
 
-### Historical snapshot
+### Historical Snapshot
 
-Snapshot lưu giá trị đã được chấp nhận tại thời điểm một nghiệp vụ xảy ra. Nó không phải cache để tự động refresh. Ví dụ, đơn hàng đã đặt cần giữ đơn giá và địa chỉ giao tại thời điểm đặt ngay cả khi giá sản phẩm hoặc địa chỉ hồ sơ thay đổi sau đó.
+A snapshot stores values accepted at the time a business action occurred. It is not a cache to be refreshed automatically. For example, a placed order must preserve unit price and shipping address from placement time even if catalog prices or profile addresses change later.
 
-## 4. Khi nào chỉ cần tham chiếu bằng ID?
+## 4. When Is Referencing by ID Enough?
 
-Nếu context chỉ cần biết một đối tượng liên quan là đối tượng nào, có thể lưu identity của Aggregate Root bên ngoài thay vì sao chép toàn bộ object.
+If a context only needs to know which related object is involved, it can store the external Aggregate Root's identity rather than copying the entire object.
 
-Ví dụ:
+Example:
 
     public final class Order {
         private final OrderId id;
         private final CustomerId customerId;
     }
 
-Order giữ CustomerId để xác định khách hàng sở hữu đơn. Nó không cần nhúng Customer entity đầy đủ vào Aggregate Order.
+`Order` holds `CustomerId` to identify the customer owning the order. It does not embed a full `Customer` entity inside the `Order` Aggregate.
 
-Ưu điểm:
+Advantages:
 
-- Giữ ranh giới Aggregate rõ.
-- Tránh sao chép dữ liệu không cần thiết.
-- Tránh giữ object graph mutable thuộc context khác.
-- Giảm phụ thuộc vào cấu trúc mô hình của context sở hữu.
-- Dễ phối hợp khi cần gọi API hoặc gửi command đến context sở hữu.
+- Keeps Aggregate boundaries clean.
+- Avoids unnecessary data duplication.
+- Avoids holding mutable object graphs owned by another context.
+- Reduces coupling to the owning context's internal model structure.
+- Simplifies coordination when calling APIs or sending commands to the owning context.
 
-Tuy nhiên, chỉ giữ ID có thể không đủ cho use case cần hiển thị hoặc ra quyết định khi context sở hữu đang tạm thời không sẵn sàng. Khi đó có thể cần một bản sao cục bộ tối thiểu.
+However, storing only an ID may fall short for use cases needing display or decision support while the owning context is temporarily unavailable. In such cases, a minimal local copy may be warranted.
 
-### Không dùng ID như một lời gọi truy cập tự động
+### Do Not Treat an ID as an Automatic Remote Access Trigger
 
-Một CustomerId không có nghĩa Order có thể tự tải Customer bằng cách gọi network từ bên trong Aggregate. Nếu cần dữ liệu, Application Service hoặc domain service được điều phối ở đúng tầng sẽ lấy dữ liệu qua port phù hợp rồi truyền vào hành vi domain.
+Having a `CustomerId` does not mean `Order` can fetch `Customer` by making network calls from inside the Aggregate. When data is needed, the Application Service or domain service coordinated at the appropriate layer fetches data via a suitable port and passes it into domain behavior.
 
-Domain Entity không nên tự phụ thuộc HTTP client, message broker hoặc repository của context khác.
+Domain Entities must not depend directly on HTTP clients, message brokers, or another context's repositories.
 
-## 5. Khi nào nên tạo bản sao cục bộ?
+## 5. When Should You Create a Local Copy?
 
-Local copy hữu ích khi context tiêu thụ cần dữ liệu bên ngoài cho một hoặc nhiều mục đích:
+A local copy is useful when the consuming context needs external data for one or more of these reasons:
 
-- Hiển thị và tìm kiếm mà không gọi hệ thống sở hữu trên từng request.
-- Tạo báo cáo hoặc projection có cấu trúc phù hợp với nhu cầu nội bộ.
-- Giảm độ trễ của màn hình hoặc truy vấn.
-- Tiếp tục phục vụ một số chức năng khi hệ thống nguồn tạm thời gián đoạn.
-- Giảm số lượng lời gọi đồng bộ giữa các bounded context.
-- Giữ một phần dữ liệu để xử lý bất đồng bộ.
+- Displaying and searching without calling the owning system on every request.
+- Building reports or projections structured for internal needs.
+- Reducing UI or query latency.
+- Continuing partial service when the source system experiences brief outages.
+- Reducing synchronous calls across bounded contexts.
+- Retaining a slice of data for asynchronous processing.
 
-Ví dụ, Sales có thể cần tìm khách hàng theo tên, email và hạng thành viên. Gọi Customer Management cho từng dòng trong kết quả tìm kiếm có thể gây N+1 network calls. Một projection cục bộ giúp truy vấn hiệu quả hơn.
+For instance, Sales may need to search customers by name, email, and membership tier. Calling Customer Management for every row in search results causes N+1 network calls. A local projection makes querying efficient.
 
-Nhưng local copy chỉ nên chứa các field thực sự cần thiết. Sao chép toàn bộ Customer aggregate sang Sales làm tăng coupling, rủi ro lộ dữ liệu và chi phí đồng bộ.
+However, a local copy should contain only genuinely needed fields. Copying the entire `Customer` aggregate into Sales increases coupling, data exposure risk, and sync cost.
 
-### Bản sao phục vụ đọc và bản sao phục vụ quyết định
+### Copies for Reading vs. Copies for Decisions
 
-Cần xác định bản sao được dùng cho mục đích gì:
+Clarify what the copy is used for:
 
-- **Read projection:** hiển thị, tìm kiếm, lọc, báo cáo.
-- **Decision support:** hỗ trợ đánh giá sơ bộ một điều kiện.
-- **Operational replica:** giúp xử lý cục bộ trong khi nguồn có thể tạm thời không sẵn sàng.
-- **Historical snapshot:** ghi nhận dữ liệu đã được chốt cho một giao dịch.
+- **Read projection:** display, search, filtering, reporting.
+- **Decision support:** preliminary evaluation of a condition.
+- **Operational replica:** enables local processing while the source may be temporarily unavailable.
+- **Historical snapshot:** records finalized data for a transaction.
 
-Không nên dùng read projection như bằng chứng cuối cùng cho một invariant mà context khác sở hữu.
+Do not use a read projection as final proof for an invariant owned by another context.
 
-## 6. Không sao chép dữ liệu chỉ vì có thể
+## 6. Do Not Copy Data Just Because You Can
 
-Mỗi field được sao chép đều tạo thêm trách nhiệm:
+Every copied field introduces ongoing responsibilities:
 
-- Ai cập nhật nó?
-- Bao lâu thì bản sao phải mới?
-- Điều gì xảy ra khi event đến trễ?
-- Có cần giữ lịch sử không?
-- Khi dữ liệu bị xóa ở nguồn, bản sao xử lý thế nào?
-- Có dữ liệu nhạy cảm nào không nên lưu?
-- Nếu đồng bộ thất bại, use case nào bị ảnh hưởng?
+- Who updates it?
+- How fresh must the copy stay?
+- What happens when events arrive late?
+- Is history needed?
+- When data is deleted at the source, how does the copy handle it?
+- Is sensitive data included that should not be stored?
+- If synchronization fails, which use cases are affected?
 
-Một bản sao không có chính sách đồng bộ và xử lý lỗi rõ ràng sẽ trở thành dữ liệu sai lệch theo thời gian.
+A copy lacking clear sync and error-handling policies turns into inaccurate data over time.
 
-Trước khi sao chép, hãy hỏi:
+Before copying, ask:
 
-1. Use case có thực sự cần giá trị này không?
-2. Có thể chỉ lưu ID và lấy dữ liệu khi cần không?
-3. Có cần dữ liệu mới nhất hay chỉ cần dữ liệu tại thời điểm giao dịch?
-4. Độ trễ đồng bộ tối đa chấp nhận được là bao lâu?
-5. Nếu nguồn không sẵn sàng, có thể tiếp tục không?
-6. Bản sao có thể được dùng để quyết định nghiệp vụ hay chỉ để đọc?
-7. Ai chịu trách nhiệm sửa sai lệch?
+1. Does the use case actually need this value?
+2. Can we store only the ID and fetch data when needed?
+3. Do we need the latest data or only the data at transaction time?
+4. What is the maximum acceptable sync lag?
+5. If the source is unavailable, can processing continue?
+6. Can the copy inform business decisions or only serve reads?
+7. Who is responsible for fixing discrepancies?
 
-## 7. Chọn cơ chế đồng bộ phù hợp
+## 7. Choosing an Appropriate Synchronization Mechanism
 
-Có nhiều cách đưa dữ liệu từ nguồn có thẩm quyền sang context tiêu thụ. Không có một cơ chế duy nhất phù hợp cho mọi dữ liệu.
+There are multiple ways to move data from an authoritative source to a consuming context. No single mechanism fits all data.
 
-| Cơ chế | Cách hoạt động | Ưu điểm | Đánh đổi |
+| Mechanism | How It Works | Advantages | Trade-offs |
 |---|---|---|---|
-| Synchronous API lookup | Gọi nguồn khi cần dữ liệu | Có thể nhận giá trị mới tại thời điểm gọi | Phụ thuộc latency và availability |
-| Asynchronous integration event | Nguồn phát event, consumer cập nhật bản sao | Giảm coupling thời gian, mở rộng tốt | Eventual consistency |
-| Scheduled batch sync | Tải thay đổi theo lịch | Đơn giản với dữ liệu ít thay đổi | Bản sao có thể cũ giữa hai lần chạy |
-| Change Data Capture (CDC) | Đọc thay đổi từ log database | Có thể bắt thay đổi gần thời gian thực | Dễ coupling vào schema/storage nếu không có contract |
-| Cache with TTL | Lưu kết quả đọc tạm thời | Giảm tải và latency | Phải chấp nhận hoặc xử lý dữ liệu cũ |
+| Synchronous API lookup | Calls source when data is needed | Can retrieve fresh value at call time | Latency and availability coupling |
+| Asynchronous integration event | Source emits events, consumer updates copy | Reduces temporal coupling, scales well | Eventual consistency |
+| Scheduled batch sync | Pulls changes on a schedule | Simple for slowly changing data | Copy may be stale between runs |
+| Change Data Capture (CDC) | Reads changes from database logs | Near real-time change capture | Easily couples to schema/storage without a contract |
+| Cache with TTL | Temporarily stores read results | Reduces load and latency | Must tolerate or manage stale data |
 
-### Synchronous API lookup
+### Synchronous API Lookup
 
-Phù hợp khi:
+Suitable when:
 
-- Dữ liệu ít được gọi.
-- Cần câu trả lời mới tại thời điểm xử lý.
-- Nguồn có SLA đủ tốt.
-- Use case có thể chấp nhận phụ thuộc thời gian phản hồi.
+- Data is queried infrequently.
+- Fresh answers are needed at processing time.
+- The source has an adequate SLA.
+- The use case tolerates response-time dependency.
 
-Ví dụ, trước khi phê duyệt một giao dịch tín dụng, Billing gọi Credit Management để yêu cầu quyết định hạn mức. Nếu không nhận được câu trả lời, Billing có thể phải dừng giao dịch theo chính sách.
+For example, before approving a credit transaction, Billing calls Credit Management to request a limit decision. If no answer arrives, Billing may halt the transaction per policy.
 
-Không nên gọi synchronous API cho mọi field của mọi màn hình nếu dữ liệu có thể được đồng bộ trước.
+Avoid calling synchronous APIs for every field on every screen when data can be pre-synchronized.
 
-### Asynchronous integration event
+### Asynchronous Integration Events
 
-Nguồn phát event khi dữ liệu thay đổi. Consumer nhận event, ánh xạ sang mô hình cục bộ và cập nhật projection.
+The source emits events when data changes. Consumers receive events, map them into local models, and update projections.
 
-Phù hợp khi:
+Suitable when:
 
-- Context tiêu thụ cần truy vấn dữ liệu thường xuyên.
-- Độ trễ vài giây hoặc vài phút được chấp nhận.
-- Có thể xử lý eventual consistency.
-- Muốn tránh gọi trực tiếp nguồn trên mọi request.
+- The consuming context queries data frequently.
+- Seconds or minutes of lag are acceptable.
+- Eventual consistency can be handled.
+- Direct calls to the source on every request should be avoided.
 
-### Scheduled batch sync
+### Scheduled Batch Sync
 
-Phù hợp với dữ liệu ít thay đổi, khối lượng lớn hoặc nguồn chỉ cung cấp file export theo lịch. Ví dụ, danh mục vùng địa lý có thể được đồng bộ mỗi đêm.
+Suitable for slowly changing data, high volumes, or sources offering only scheduled file exports. For instance, geographic region catalogs can sync nightly.
 
-Batch cần có checkpoint, version hoặc watermark để không bỏ sót thay đổi. Nếu một lần chạy thất bại, lần chạy sau cần tiếp tục hoặc đối soát lại được.
+Batches require checkpoints, versions, or watermarks so changes are not missed. If one run fails, the next run must resume or reconcile cleanly.
 
 ### CDC
 
-CDC có thể hữu ích khi cần bắt thay đổi gần thời gian thực từ hệ thống legacy. Tuy nhiên, đọc trực tiếp database log của context khác dễ khiến consumer phụ thuộc vào bảng, cột và schema nội bộ. Nếu dùng CDC, nên chuyển đổi thay đổi thành contract ổn định ở adapter thay vì để schema database lan sang domain tiêu thụ.
+CDC can help capture near-real-time changes from legacy systems. However, reading another context's database log directly easily couples consumers to internal tables, columns, and schemas. When using CDC, translate changes into a stable contract inside an adapter rather than letting database schemas bleed into the consuming domain.
 
 ### Cache
 
-Cache phù hợp để tối ưu truy cập, nhưng cache không tự giải quyết ownership hoặc consistency. Cần xác định TTL, invalidation, stale fallback và cách xử lý khi nguồn thay đổi.
+Caching optimizes reads, yet caching alone does not solve ownership or consistency. Define TTLs, invalidation, stale fallbacks, and behavior when the source changes.
 
-## 8. Synchronous lookup hay local replica?
+## 8. Synchronous Lookup or Local Replica?
 
-Có thể chọn bằng cách xét mức độ quan trọng của freshness và khả năng chấp nhận phụ thuộc nguồn.
+Choose by evaluating freshness criticality and tolerance for source dependency.
 
-| Câu hỏi | Nghiêng về lookup đồng bộ | Nghiêng về local replica |
+| Question | Favors Synchronous Lookup | Favors Local Replica |
 |---|---|---|
-| Có cần giá trị mới nhất ngay lúc quyết định? | Có | Không, chấp nhận độ trễ |
-| Tần suất đọc cao? | Thấp hoặc vừa | Cao |
-| Nguồn có SLA và latency tốt? | Có | Không bắt buộc |
-| Có cần tìm kiếm/lọc hàng loạt? | Không thuận lợi | Phù hợp |
-| Có thể tiếp tục khi nguồn gián đoạn? | Thường không | Có thể theo policy |
-| Dữ liệu có thay đổi thường xuyên? | Có thể phù hợp | Cần event và freshness SLA |
-| Quyết định có rủi ro cao? | Có thể yêu cầu xác nhận nguồn | Replica chỉ hỗ trợ, không tự quyết định |
+| Need the latest value right at decision time? | Yes | No, lag is acceptable |
+| High read frequency? | Low or moderate | High |
+| Does source have strong SLA and low latency? | Yes | Not strictly required |
+| Need bulk search or filtering? | Poor fit | Good fit |
+| Can continue during source outages? | Usually no | Possible per policy |
+| Does data change frequently? | Can fit | Needs events and freshness SLAs |
+| High-risk decision? | May require source confirmation | Replica supports only, never decides |
 
-Một kiến trúc có thể kết hợp cả hai. Ví dụ, Sales dùng local projection để hiển thị và lọc khách hàng, nhưng gửi command tới Customer Management khi cần thay đổi trạng thái tài khoản.
+An architecture can combine both. For example, Sales uses a local projection to display and filter customers, while sending commands to Customer Management when account status must change.
 
-## 9. Integration Event và local projection
+## 9. Integration Events and Local Projections
 
-Giả sử Customer Management sở hữu hồ sơ khách hàng. Khi tên hiển thị hoặc hạng thành viên thay đổi, context này phát integration event:
+Suppose Customer Management owns customer profiles. When display name or membership tier changes, it emits an integration event:
 
     CustomerProfileChanged
 
-Payload có thể gồm:
+Payload may include:
 
     eventId
     customerId
@@ -256,7 +256,7 @@ Payload có thể gồm:
     membershipTier
     occurredAt
 
-Sales nhận event và cập nhật projection:
+Sales receives the event and updates its projection:
 
     CustomerReference
       customerId
@@ -266,25 +266,25 @@ Sales nhận event và cập nhật projection:
       sourceUpdatedAt
       receivedAt
 
-Projection chỉ chứa dữ liệu Sales cần. Nó có thể dùng tên field hoặc enum riêng theo ngôn ngữ của Sales.
+The projection contains only data Sales needs. It can use Sales's own field names or enums in Sales's language.
 
-### Không phát tán domain object nội bộ
+### Do Not Broadcast Internal Domain Objects
 
-Không nên serialize trực tiếp JPA entity hoặc Aggregate Customer ra message broker. Điều đó làm contract bên ngoài phụ thuộc cấu trúc persistence và mô hình nội bộ của Customer Management.
+Do not serialize JPA entities or the `Customer` Aggregate directly onto a message broker. That couples external contracts to Customer Management's persistence layout and internal model.
 
-Thay vào đó, nguồn tạo integration event có schema ổn định, chỉ chứa dữ liệu cần chia sẻ. Consumer dùng Anti-Corruption Layer để chuyển event thành mô hình cục bộ.
+Instead, the source creates an integration event with a stable schema containing only shareable data. Consumers use an Anti-Corruption Layer to map events into local models.
 
-### Event phải có identity và version
+### Events Must Have Identity and Version
 
-Một event nên có metadata đủ để consumer:
+An event should carry sufficient metadata for consumers to:
 
-- Nhận diện event đã xử lý.
-- Biết aggregate hoặc entity nguồn.
-- Phân biệt phiên bản thay đổi.
-- Theo dõi thời điểm xảy ra.
-- Correlate với một workflow nếu cần.
+- Identify already-processed events.
+- Identify the source aggregate or entity.
+- Distinguish change versions.
+- Track occurrence timestamps.
+- Correlate with a workflow if needed.
 
-Ví dụ:
+Example:
 
     public record CustomerProfileChangedV1(
             UUID eventId,
@@ -295,19 +295,19 @@ Ví dụ:
             Instant occurredAt
     ) {}
 
-Version cần tăng đơn điệu theo từng entity nguồn nếu consumer dùng nó để loại bỏ update cũ. Event version không nhất thiết là global sequence cho toàn hệ thống.
+Versions must increase monotonically per source entity if consumers use them to discard stale updates. Event version does not need to be a global system-wide sequence.
 
-## 10. Xử lý event trùng lặp và đến sai thứ tự
+## 10. Handling Duplicate and Out-of-Order Events
 
-Message broker thường cung cấp delivery at-least-once trong nhiều cấu hình. Consumer có thể nhận cùng một event nhiều lần, hoặc event phiên bản mới đến trước event cũ.
+Message brokers provide at-least-once delivery in many configurations. Consumers may receive the same event multiple times, or a newer event version may arrive before an older one.
 
-Không nên giả định mỗi event chỉ được giao đúng một lần và theo đúng thứ tự.
+Never assume every event is delivered exactly once and strictly in order.
 
-### Idempotent consumer
+### Idempotent Consumers
 
-Consumer nên có thể xử lý cùng một event nhiều lần mà kết quả cuối không bị nhân đôi.
+Consumers should be able to process the same event multiple times without duplicating final outcomes.
 
-Một cách làm là lưu eventId đã xử lý trong inbox table, cùng transaction với việc cập nhật local projection.
+One approach is recording processed `eventId` values in an inbox table inside the same transaction that updates the local projection.
 
     @Transactional
     public void handle(CustomerProfileChangedV1 event) {
@@ -338,96 +338,96 @@ Một cách làm là lưu eventId đã xử lý trong inbox table, cùng transac
         inboxRepository.markProcessed(event.eventId());
     }
 
-Trong thực tế, inbox insert cần unique constraint để xử lý hai delivery đồng thời. Việc ghi inbox và projection phải nằm trong cùng local transaction. Nếu transaction rollback, cả hai thao tác cùng rollback để event có thể được thử lại.
+In practice, inbox inserts need a unique constraint to handle concurrent deliveries. Writing the inbox record and updating the projection must share the same local transaction. If the transaction rolls back, both roll back so the event can be retried.
 
-### Bỏ qua event cũ
+### Ignoring Stale Events
 
-Giả sử consumer nhận version 12 rồi mới nhận version 11. Nếu event chứa snapshot đầy đủ của entity, consumer có thể bỏ qua version 11 khi local projection đã có version 12.
+Suppose the consumer receives version 12 and later receives version 11. If the event carries a full entity snapshot, the consumer can ignore version 11 when the local projection already holds version 12.
 
     if (event.sourceVersion() <= current.sourceVersion()) {
         return;
     }
 
-Điều kiện này chỉ an toàn khi version có ý nghĩa so sánh trên cùng một entity và event biểu diễn đủ state cần cập nhật.
+This check is safe only when versions are comparable per entity and the event conveys the complete state needed for updates.
 
-### Event delta và event snapshot khác nhau
+### Delta Events Differ from Snapshot Events
 
-- **Snapshot event:** chứa trạng thái cần thiết tại version N. Có thể áp dụng version mới hơn và bỏ qua version cũ nếu contract cho phép.
-- **Delta event:** chỉ mô tả một thay đổi, ví dụ điểm thành viên tăng 100. Bỏ qua một event trung gian có thể làm mất dữ liệu. Consumer cần thứ tự, sequence hoặc cơ chế phát hiện gap và lấy lại state.
+- **Snapshot event:** carries complete required state at version N. Newer versions can be applied and older ones skipped if the contract allows.
+- **Delta event:** describes only a change, such as adding 100 loyalty points. Skipping an intermediate event loses data. Consumers need ordering, sequences, or gap-detection and state recovery.
 
-Ví dụ, event CustomerProfileChanged có thể mang displayName và membershipTier đầy đủ. Nhưng event LoyaltyPointsEarned chỉ mang delta điểm; nếu bỏ qua một event, tổng điểm sẽ sai.
+For example, `CustomerProfileChanged` may carry full `displayName` and `membershipTier`. Conversely, `LoyaltyPointsEarned` carries only the points delta; skipping one event makes total points wrong.
 
-Khi phát hiện gap với delta event, consumer nên tạm dừng xử lý entity đó, lấy snapshot mới từ nguồn hoặc yêu cầu replay từ offset phù hợp. Không được âm thầm tiếp tục như thể dữ liệu đã đầy đủ.
+When detecting a gap in delta events, the consumer should pause processing for that entity, fetch a fresh snapshot from the source, or request replay from an appropriate offset—never silently continue as though data were complete.
 
-## 11. Freshness: bản sao cũ đến mức nào là chấp nhận được?
+## 11. Freshness: How Stale Can a Copy Safely Be?
 
-Một local copy luôn có khả năng chậm hơn nguồn. Điều quan trọng là xác định độ trễ có thể chấp nhận theo từng use case.
+A local copy always lags behind its source. The key is defining acceptable lag per use case.
 
-Có thể theo dõi ít nhất ba thời điểm:
+At least three timestamps can be tracked:
 
-- sourceUpdatedAt: nguồn cho biết dữ liệu được cập nhật khi nào.
-- occurredAt: event nghiệp vụ xảy ra khi nào.
-- receivedAt: consumer nhận được event khi nào.
+- `sourceUpdatedAt`: when the source indicates the data was updated.
+- `occurredAt`: when the business event occurred.
+- `receivedAt`: when the consumer received the event.
 
-Từ đó có thể tính event lag hoặc age của bản sao. Không nên chỉ dùng thời điểm consumer nhận event làm bằng chứng dữ liệu mới, vì event có thể đã nằm trong queue lâu trước khi được nhận.
+From these, event lag or copy age can be computed. Never rely solely on consumer receipt time as proof of data freshness, since an event may have sat in a queue long before delivery.
 
 ### Freshness SLA
 
-Ví dụ:
+Examples:
 
-| Use case | Độ mới có thể chấp nhận | Hành vi khi vượt ngưỡng |
+| Use Case | Acceptable Freshness | Behavior When Exceeded |
 |---|---|---|
-| Tìm kiếm tên khách hàng | Vài phút | Hiển thị dữ liệu hiện có, có thể báo đang cập nhật |
-| Hiển thị mô tả sản phẩm | Vài phút | Dùng bản sao gần nhất |
-| Kiểm tra tồn kho để hiển thị | Vài giây | Hiển thị số liệu kèm thời điểm cập nhật |
-| Giữ tồn kho thực tế | Phải xác nhận tại Inventory | Gửi command reserve |
-| Kiểm tra hạn mức tín dụng | Theo chính sách rủi ro | Gọi nguồn có thẩm quyền hoặc từ chối tạm thời |
-| Đơn giá đã chốt trên đơn | Theo thời điểm đặt | Giữ snapshot, không refresh |
+| Searching customer names | A few minutes | Display current data, optionally indicate updating |
+| Displaying product descriptions | A few minutes | Use latest available copy |
+| Displaying stock levels | A few seconds | Show quantity with last-updated timestamp |
+| Reserving actual stock | Must confirm at Inventory | Send reserve command |
+| Checking credit limits | Per risk policy | Call authoritative source or temporarily reject |
+| Unit price locked on order | As of placement time | Preserve snapshot, never refresh |
 
-Không có một TTL hoặc freshness SLA chung cho toàn bộ dữ liệu. Mức chấp nhận phải xuất phát từ hậu quả nếu quyết định dùng dữ liệu cũ.
+There is no single TTL or freshness SLA for all data. Acceptable bounds stem from the consequences of deciding on stale data.
 
-### Stale data policy
+### Stale Data Policy
 
-Khi bản sao quá cũ, use case có thể:
+When a copy becomes too stale, a use case can:
 
-- Tiếp tục dùng bản sao và ghi rõ đây là dữ liệu tham khảo.
-- Gọi nguồn có thẩm quyền để xác minh.
-- Tạm dừng hành động nhạy cảm.
-- Từ chối yêu cầu và yêu cầu thử lại.
-- Chuyển sang quy trình xử lý thủ công.
+- Proceed with the copy while marking it as reference-only data.
+- Call the authoritative source to verify.
+- Pause sensitive actions.
+- Reject the request and ask to retry.
+- Route to a manual intervention workflow.
 
-Không nên tự động chọn fail-open hoặc fail-closed cho mọi trường hợp. Quyết định phụ thuộc mức độ rủi ro của nghiệp vụ.
+Never blindly default to fail-open or fail-closed everywhere. The decision depends on business risk.
 
-## 12. Không dùng bản sao để bảo vệ invariant thuộc context khác
+## 12. Do Not Use a Copy to Enforce Another Context's Invariants
 
-Giả sử Sales có bản sao tồn kho cho biết còn 5 sản phẩm. Hai khách hàng đồng thời đặt 4 sản phẩm.
+Suppose Sales has a stock copy showing 5 units available. Two customers simultaneously order 4 units each.
 
-Cả hai request có thể đọc cùng một bản sao và đều thấy đủ hàng. Nếu Sales tự trừ bản sao rồi xác nhận đơn, hệ thống có thể hứa 8 sản phẩm trong khi kho chỉ có 5.
+Both requests could read the same copy and see sufficient stock. If Sales deducts from its copy and confirms both orders, the system promises 8 units when the warehouse only has 5.
 
-Inventory mới là context sở hữu số lượng và reservation. Sales hoặc Order cần gửi command:
+Inventory owns stock counts and reservations. Sales or Order must send a command:
 
     ReserveStock(productId, quantity, reservationId)
 
-Inventory kiểm tra state hiện tại và quyết định reservation có hợp lệ không. Kết quả được trả về đồng bộ hoặc qua event tùy thiết kế.
+Inventory checks current state and decides whether the reservation is valid. Results return synchronously or via events depending on the design.
 
-Local stock projection vẫn hữu ích để hiển thị số lượng ước tính, sắp xếp sản phẩm hoặc cảnh báo. Nhưng nó không thay thế thao tác reserve có thẩm quyền.
+Local stock projections remain helpful for showing estimated availability, sorting products, or warnings. However, they cannot replace authoritative reservations.
 
-Nguyên tắc tương tự áp dụng cho:
+The same principle applies to:
 
-- Credit limit.
+- Credit limits.
 - Payment status.
 - Membership eligibility.
 - Shipping capacity.
-- Unique account name.
-- Quota hoặc tài nguyên có cạnh tranh.
+- Unique account names.
+- Contended quotas or resources.
 
-Nếu context khác sở hữu invariant, hãy để context đó thực thi quyết định.
+If another context owns the invariant, let that context enforce the decision.
 
-## 13. Historical snapshot khác với local replica
+## 13. Historical Snapshots Differ from Local Replicas
 
-Local replica được cập nhật khi nguồn thay đổi. Historical snapshot ghi nhận giá trị tại một thời điểm nghiệp vụ và thường không được cập nhật theo thay đổi sau này.
+A local replica updates whenever the source changes. A historical snapshot captures values at a business moment and generally does not update on subsequent changes.
 
-Ví dụ khi đặt hàng:
+Order placement example:
 
     OrderLine
       productId
@@ -440,105 +440,105 @@ Ví dụ khi đặt hàng:
       deliveryAddressAtConfirmation
       placedAt
 
-Product Catalog có thể đổi tên sản phẩm và Pricing có thể đổi giá vào ngày hôm sau. Đơn đã đặt vẫn cần hiển thị tên và giá đã chốt lúc khách mua.
+Product Catalog may rename the product and Pricing may change its price the next day. Placed orders still need to display the name and price locked at purchase time.
 
-Tương tự, Order có thể lưu địa chỉ giao hàng đã xác nhận. Nếu Customer cập nhật địa chỉ hồ sơ sau đó, địa chỉ của đơn cũ không tự đổi theo.
+Likewise, `Order` can store the confirmed delivery address. If `Customer` updates their profile address later, old orders do not automatically change.
 
-### Chọn dữ liệu nào là reference, dữ liệu nào là snapshot?
+### Choosing What Is a Reference, Replica, or Snapshot
 
-| Câu hỏi | Reference bằng ID | Local replica | Historical snapshot |
+| Question | Reference by ID | Local Replica | Historical Snapshot |
 |---|---|---|---|
-| Có cần nhận diện đối tượng nguồn? | Có | Thường có | Có thể có |
-| Có cần hiển thị thông tin hiện tại? | Phải tra cứu | Có | Không nhất thiết |
-| Có cập nhật khi nguồn đổi? | Không lưu giá trị | Có, theo sync policy | Không |
-| Mục tiêu | Liên kết identity | Tối ưu đọc và xử lý | Tái hiện quyết định lịch sử |
-| Ví dụ | CustomerId trên Order | Customer search projection | Customer name và address lúc đặt đơn |
+| Need to identify source object? | Yes | Usually yes | Possibly |
+| Need to display current info? | Must query | Yes | Not necessarily |
+| Updates when source changes? | Does not store values | Yes, per sync policy | No |
+| Purpose | Link identity | Optimize reads and processing | Reproduce historical decisions |
+| Example | `CustomerId` on Order | Customer search projection | Customer name and address at order placement |
 
-Một Aggregate có thể giữ cả CustomerId và snapshot các giá trị đã được chốt. ID cho biết nguồn gốc; snapshot bảo toàn ý nghĩa lịch sử.
+An Aggregate can keep both `CustomerId` and snapshots of finalized values. The ID indicates provenance; the snapshot preserves historical meaning.
 
-## 14. Đồng bộ dữ liệu theo batch và checkpoint
+## 14. Batch Synchronization and Checkpoints
 
-Với reference data hoặc hệ thống legacy, có thể không có event stream. Một job đồng bộ định kỳ sẽ tải các bản ghi thay đổi.
+For reference data or legacy systems, event streams may not exist. A scheduled sync job pulls changed records.
 
-Một quy trình batch nên có:
+A batch process should:
 
-1. Xác định phạm vi dữ liệu cần đồng bộ.
-2. Lấy watermark hoặc cursor của lần chạy trước.
-3. Tải các bản ghi thay đổi sau watermark.
-4. Chuẩn hóa dữ liệu qua adapter.
-5. Upsert vào local projection.
-6. Ghi checkpoint sau khi xử lý thành công.
-7. Ghi nhận lỗi và cho phép retry.
-8. Chạy reconciliation để phát hiện sai lệch.
+1. Define the data scope to sync.
+2. Read the watermark or cursor from the prior run.
+3. Fetch records changed after the watermark.
+4. Normalize data through an adapter.
+5. Upsert into the local projection.
+6. Persist the checkpoint after successful processing.
+7. Log failures and allow retries.
+8. Run reconciliation to detect discrepancies.
 
-Checkpoint chỉ nên tiến lên sau khi các bản ghi tương ứng đã được lưu thành công. Nếu checkpoint được cập nhật trước dữ liệu, job có thể bỏ qua các bản ghi khi chạy lại.
+Advance the checkpoint only after corresponding records are persisted successfully. Updating the checkpoint before saving data risks skipping records on reruns.
 
-### Full sync và incremental sync
+### Full Sync and Incremental Sync
 
-- **Full sync:** tải toàn bộ dataset và thay thế hoặc đối soát projection. Phù hợp với dataset nhỏ hoặc khi cần phục hồi.
-- **Incremental sync:** chỉ tải thay đổi kể từ watermark. Hiệu quả hơn với dataset lớn.
-- **Hybrid:** incremental hằng ngày và full reconciliation theo lịch dài hơn.
+- **Full sync:** loads the entire dataset and replaces or reconciles projections. Fits small datasets or recovery.
+- **Incremental sync:** loads only changes since the watermark. More efficient for large datasets.
+- **Hybrid:** daily incremental syncs paired with periodic full reconciliation.
 
-Cần xử lý trường hợp bản ghi bị xóa ở nguồn. Nếu nguồn chỉ trả danh sách hiện có, consumer không thể biết một bản ghi biến mất là bị xóa hay bị bỏ khỏi trang kết quả. Contract cần có tombstone, deleted flag hoặc cơ chế snapshot đầy đủ để đối soát.
+Handle records deleted at the source. If the source returns only active records, consumers cannot distinguish a deleted record from one missing due to pagination. Contracts need tombstones, deleted flags, or full-snapshot mechanisms for reconciliation.
 
-## 15. Xóa dữ liệu và tombstone
+## 15. Data Deletion and Tombstones
 
-Khi một dữ liệu nguồn bị xóa, bản sao cục bộ cần có chính sách rõ ràng.
+When source data is deleted, local copies need explicit policies.
 
-Có thể gặp các tình huống:
+Possible scenarios:
 
-- Entity bị xóa vật lý.
-- Entity bị vô hiệu hóa nhưng vẫn cần tham chiếu.
-- Dữ liệu cá nhân cần được xóa hoặc ẩn theo chính sách.
-- Entity được merge vào một identity khác.
-- Bản ghi bị xóa nhầm và cần phục hồi.
+- Entity is physically deleted.
+- Entity is deactivated yet still needs referencing.
+- Personal data must be erased or anonymized under policy.
+- Entity is merged into another identity.
+- Record was deleted by mistake and must be restored.
 
-Tombstone là một thông điệp hoặc marker cho biết identity đã bị xóa/vô hiệu hóa. Nó giúp consumer cập nhật bản sao mà không cần suy luận từ việc một bản ghi không còn xuất hiện trong batch.
+A tombstone is a message or marker indicating an identity was deleted/deactivated. It lets consumers update copies without guessing from absence in a batch feed.
 
-Ví dụ:
+Examples:
 
     CustomerDeactivated
     CustomerDeleted
     CustomerMerged
 
-Các event này không nhất thiết mang toàn bộ dữ liệu cá nhân. Consumer chỉ nhận thông tin cần thiết để xử lý projection và các tham chiếu liên quan.
+These events do not need to carry full personal data. Consumers receive only what they need to update projections and related references.
 
-Không nên xóa mọi bản sao ngay lập tức nếu dữ liệu đó phải được giữ vì nghĩa vụ lưu trữ hoặc audit. Ngược lại, cũng không nên giữ dữ liệu cá nhân vô thời hạn chỉ vì thuận tiện cho báo cáo. Cần có retention và deletion policy phù hợp với domain và quy định áp dụng.
+Do not delete every copy immediately if retention or audit obligations require keeping it. Conversely, never retain personal data indefinitely merely for reporting convenience. Establish retention and deletion policies suited to the domain and applicable regulations.
 
-## 16. Schema evolution và hợp đồng tích hợp
+## 16. Schema Evolution and Integration Contracts
 
-Integration event hoặc API contract là một phần của ranh giới giữa các context. Khi nguồn thay đổi schema, consumer cũ có thể không hiểu payload mới.
+Integration events or API contracts form part of context boundaries. When sources change schemas, older consumers may not understand new payloads.
 
-Một contract ổn định cần:
+A stable contract needs:
 
-- Event name hoặc type rõ ràng.
+- Clear event name or type.
 - Schema version.
 - Event ID.
-- Aggregate/entity source ID.
-- Source version hoặc sequence nếu cần.
-- Timestamp có ngữ nghĩa rõ.
-- Field bắt buộc và field tùy chọn được định nghĩa.
-- Chính sách cho enum hoặc giá trị chưa biết.
-- Quy tắc tương thích ngược.
+- Source aggregate/entity ID.
+- Source version or sequence if needed.
+- Timestamp with clear semantics.
+- Explicitly defined required and optional fields.
+- Policy for unknown enums or values.
+- Backward compatibility rules.
 
-### Không giả định enum luôn đóng
+### Never Assume Enums Are Closed Forever
 
-Nguồn có thể bổ sung membership tier mới như DIAMOND. Consumer cũ chỉ biết BASIC, SILVER, GOLD và PLATINUM.
+A source may add a new membership tier such as `DIAMOND`. Older consumers only know `BASIC`, `SILVER`, `GOLD`, and `PLATINUM`.
 
-Nếu mapper dùng enum parsing trực tiếp rồi ném exception, một event mới có thể làm consumer dừng liên tục.
+If a mapper parses enums directly and throws exceptions, one new event can repeatedly crash the consumer.
 
-Có thể:
+Options:
 
-- Dùng unknown value có chủ đích.
-- Lưu raw code ở integration layer rồi ánh xạ theo policy.
-- Đưa event không hỗ trợ vào dead-letter queue nếu không thể xử lý an toàn.
-- Cập nhật contract và consumer trước khi nguồn phát giá trị mới.
+- Use an explicit `UNKNOWN` value.
+- Store raw codes in the integration layer and map per policy.
+- Route unsupported events to a dead-letter queue if they cannot be handled safely.
+- Update contracts and consumers before the source emits new values.
 
-Không nên âm thầm ánh xạ một trạng thái không biết thành trạng thái có ý nghĩa khác. Nếu không thể hiểu semantics, cần từ chối hoặc quarantine event và báo vận hành.
+Do not silently map an unknown status to another meaningful status. If semantics cannot be understood, reject or quarantine the event and alert operations.
 
 ### Anti-Corruption Layer
 
-ACL chuyển mô hình bên ngoài thành ngôn ngữ nội bộ:
+The ACL translates external models into internal language:
 
     External Contract
           |
@@ -552,110 +552,110 @@ ACL chuyển mô hình bên ngoài thành ngôn ngữ nội bộ:
           v
     Local Application / Domain
 
-ACL có thể đổi tên field, chuẩn hóa mã, ánh xạ enum, xử lý version và loại bỏ dữ liệu không cần thiết. Nó giúp thay đổi từ hệ thống nguồn không lan sâu vào domain tiêu thụ.
+The ACL can rename fields, normalize codes, map enums, handle versions, and strip unnecessary data, preventing source changes from penetrating the consuming domain.
 
-## 17. Không chia sẻ database hoặc Entity class giữa các context
+## 17. Do Not Share Databases or Entity Classes Across Contexts
 
-Một shortcut thường gặp là cho hai bounded context cùng đọc/ghi một database table hoặc dùng chung một JPA Entity class.
+A common shortcut is letting two bounded contexts read/write the same database table or share a single JPA Entity class.
 
-Cách này tạo coupling:
+This creates coupling:
 
-- Một context đổi cột có thể làm context khác hỏng.
-- Quy tắc validation của context này ảnh hưởng context kia.
-- Hai context có thể cùng ghi một dữ liệu nhưng không thống nhất quyền sở hữu.
-- Migration trở nên khó phối hợp.
-- Mô hình domain của hai context bị ép giống nhau.
+- One context changing a column breaks another context.
+- Validation rules of one context affect the other.
+- Both contexts write the same data without agreed ownership.
+- Migrations become difficult to coordinate.
+- Both contexts' domain models are forced into alignment.
 
-Nếu cần chia sẻ dữ liệu, hãy chia sẻ contract hoặc integration event. Mỗi context map sang mô hình cục bộ phù hợp với ngôn ngữ và use case của nó.
+When data must be shared, share contracts or integration events. Each context maps them to a local model suited to its own language and use cases.
 
-Có thể dùng chung thư viện kỹ thuật như serializer, client hoặc schema tooling, nhưng không nên dùng một shared domain model để giả định hai context có cùng semantics.
+Technical libraries such as serializers, clients, or schema tooling can be shared, yet a shared domain model should not be used to assume two contexts share identical semantics.
 
-## 18. Xử lý khi nguồn dữ liệu không sẵn sàng
+## 18. Handling Unavailable Data Sources
 
-Một context phụ thuộc vào API hoặc event stream bên ngoài cần định nghĩa hành vi khi nguồn gặp sự cố.
+A context depending on external APIs or event streams must define behavior when the source fails.
 
-### Với synchronous lookup
+### For Synchronous Lookups
 
-Cần có:
+Include:
 
-- Timeout ngắn và phù hợp use case.
-- Retry có giới hạn cho lỗi transient.
-- Circuit breaker để tránh tạo tải dây chuyền.
-- Fallback nếu nghiệp vụ cho phép.
-- Telemetry và correlation ID.
-- Phân biệt timeout với business rejection.
+- Short timeouts matched to the use case.
+- Bounded retries for transient failures.
+- Circuit breakers to avoid cascading load.
+- Fallbacks when permitted by the business.
+- Telemetry and correlation IDs.
+- Distinguishing timeouts from business rejections.
 
-Không retry mọi lỗi. HTTP 400 hoặc business rejection thường không trở nên thành công chỉ bằng cách gửi lại. Timeout cũng có thể xảy ra sau khi nguồn đã xử lý command; với thao tác ghi cần idempotency key.
+Do not retry all errors. HTTP 400 or business rejections rarely succeed upon resending. Timeouts can also occur after the source processed a command; writes require idempotency keys.
 
-### Với asynchronous replica
+### For Asynchronous Replicas
 
-Cần có:
+Include:
 
-- Retry khi consumer gặp lỗi tạm thời.
-- Dead-letter queue hoặc quarantine cho message không xử lý được.
-- Cơ chế replay.
-- Idempotent consumer.
+- Retries on transient consumer failures.
+- Dead-letter queues or quarantine for unprocessable messages.
+- Replay mechanisms.
+- Idempotent consumers.
 - Version/gap detection.
-- Reconciliation định kỳ.
-- Alert khi consumer lag vượt SLA.
+- Periodic reconciliation.
+- Alerts when consumer lag exceeds SLA.
 
-### Quyết định fallback theo use case
+### Deciding Fallbacks Per Use Case
 
-Ví dụ:
+Examples:
 
-| Use case | Nguồn gián đoạn | Hành vi có thể chọn |
+| Use Case | Source Outage | Possible Behavior |
 |---|---|---|
-| Hiển thị tên khách hàng | Customer API không phản hồi | Dùng local copy gần nhất và đánh dấu dữ liệu cũ |
-| Đặt hàng | Pricing không xác nhận được giá | Tạm dừng hoặc yêu cầu thử lại |
-| Giữ hàng | Inventory không phản hồi | Không tự coi bản sao tồn kho là reservation thành công |
-| Tra cứu mã quốc gia | Reference dataset có sẵn | Tiếp tục dùng dataset đã version |
-| Phê duyệt tín dụng | Credit service không phản hồi | Từ chối tạm thời hoặc đưa vào quy trình chờ theo policy |
+| Display customer name | Customer API unresponsive | Use latest local copy and mark data stale |
+| Place order | Pricing cannot confirm price | Pause or ask to retry |
+| Reserve stock | Inventory unresponsive | Do not treat local stock copy as a successful reservation |
+| Look up country code | Reference dataset available | Continue using versioned dataset |
+| Approve credit | Credit service unresponsive | Temporarily reject or route to pending workflow per policy |
 
-Fallback phải được chuyên gia nghiệp vụ chấp nhận. Không nên để một catch-all exception âm thầm dùng dữ liệu cũ cho mọi quyết định.
+Fallbacks must be approved by domain experts. Never let a catch-all exception handler silently serve stale data for every decision.
 
-## 19. Reconciliation: phát hiện và sửa sai lệch
+## 19. Reconciliation: Detecting and Repairing Discrepancies
 
-Ngay cả khi dùng event, dữ liệu có thể lệch do lỗi consumer, bug mapping, mất message hoặc migration không đồng nhất. Reconciliation giúp so sánh bản sao với nguồn có thẩm quyền và phát hiện chênh lệch.
+Even with events, data can drift due to consumer bugs, mapping errors, lost messages, or inconsistent migrations. Reconciliation compares copies against authoritative sources and detects drift.
 
-Một quy trình reconciliation có thể:
+A reconciliation workflow can:
 
-1. Chọn một tập identity hoặc partition.
-2. Lấy snapshot từ nguồn.
-3. So sánh sourceVersion và localVersion.
-4. Phát hiện bản ghi thiếu, cũ hoặc đã bị xóa.
-5. Cập nhật bản sao theo quy tắc an toàn.
-6. Ghi audit và metric.
-7. Tạo danh sách trường hợp cần xử lý thủ công.
+1. Select a batch of identities or a partition.
+2. Fetch snapshots from the source.
+3. Compare `sourceVersion` and `localVersion`.
+4. Detect missing, stale, or deleted records.
+5. Update copies under safe rules.
+6. Record audit logs and metrics.
+7. Generate a list of cases needing manual handling.
 
-Reconciliation không nên ghi ngược dữ liệu từ bản sao về nguồn một cách tự động. Nếu bản sao khác nguồn, nguồn có thẩm quyền thường là nơi quyết định. Nếu phát hiện nguồn sai, cần một use case sửa dữ liệu ở context sở hữu.
+Reconciliation should never automatically overwrite the source from a copy. When a copy diverges from the source, the authoritative source typically governs. If the source itself is found wrong, execute a corrective use case in the owning context.
 
-## 20. Quan sát sức khỏe của quá trình đồng bộ
+## 20. Observing Synchronization Health
 
-Một local replica có thể tồn tại nhưng đã cũ hoặc thiếu dữ liệu. Vì vậy cần quan sát cả dữ liệu lẫn pipeline đồng bộ.
+A local replica may exist yet be stale or missing data. Observe both the data and the sync pipeline.
 
-Một số metric hữu ích:
+Useful metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Consumer lag | Message còn chờ xử lý |
-| Oldest event age | Tuổi của event cũ nhất chưa xử lý |
-| Last successful sync | Lần đồng bộ thành công gần nhất |
-| Source/local version gap | Chênh lệch version giữa nguồn và bản sao |
-| Duplicate event count | Số event bị nhận lại |
-| Out-of-order event count | Số event đến sai thứ tự |
-| Dead-letter count | Số message không xử lý được |
-| Reconciliation mismatch | Số bản ghi khác nguồn |
-| Projection update latency | Thời gian từ source change đến local update |
+| Consumer lag | Messages waiting to be processed |
+| Oldest event age | Age of the oldest unprocessed event |
+| Last successful sync | Most recent successful sync time |
+| Source/local version gap | Version difference between source and copy |
+| Duplicate event count | Number of events received more than once |
+| Out-of-order event count | Number of events arriving out of sequence |
+| Dead-letter count | Number of unprocessable messages |
+| Reconciliation mismatch | Number of records differing from source |
+| Projection update latency | Time from source change to local update |
 
-Log nên có source entity ID, event ID, source version, correlation ID và kết quả xử lý. Tránh ghi toàn bộ payload chứa dữ liệu cá nhân nếu không cần thiết.
+Logs should include source entity ID, event ID, source version, correlation ID, and processing outcome. Avoid logging full payloads containing personal data unnecessarily.
 
-Alert nên gắn với freshness SLA của use case. Consumer lag 5 phút có thể không đáng lo với danh mục quốc gia, nhưng không chấp nhận được với dữ liệu cần cập nhật gần thời gian thực.
+Alerts should align with each use case's freshness SLA. Five minutes of consumer lag may be harmless for country codes, yet unacceptable for near-real-time operational data.
 
-## 21. Ví dụ Java: cập nhật Customer reference projection
+## 21. Java Example: Updating a Customer Reference Projection
 
-Sales cần giữ một phần thông tin khách hàng để tìm kiếm. Customer Management phát event chứa snapshot profile cần chia sẻ.
+Sales needs a subset of customer info for search. Customer Management emits events carrying shareable profile snapshots.
 
-Model cục bộ:
+Local model:
 
     public record CustomerReference(
             CustomerId customerId,
@@ -708,15 +708,15 @@ Consumer:
         inboxRepository.markProcessed(event.eventId());
     }
 
-Ví dụ trên minh họa ý tưởng. Inbox cần unique constraint cho event ID. Phương thức upsertIfNewer phải thực hiện phép so sánh version và cập nhật trong một thao tác nguyên tử ở database, chẳng hạn conditional upsert với điều kiện sourceVersion hiện tại nhỏ hơn version nhận vào. Chỉ đọc version rồi ghi ở hai thao tác riêng vẫn có race condition nếu hai consumer cập nhật cùng customer đồng thời. Với event snapshot, version thấp hơn hoặc bằng bản sao hiện tại có thể được bỏ qua. Với event delta, consumer cần phát hiện gap và không được bỏ qua thay đổi trung gian.
+This example illustrates the concept. The inbox requires a unique constraint on event ID. `upsertIfNewer` must perform the version check and update atomically in the database, such as a conditional upsert requiring the stored `sourceVersion` to be less than the incoming version. Reading the version and writing in two separate operations still leaves a race condition if two consumers update the same customer concurrently. For snapshot events, versions lower than or equal to the current copy can be skipped. For delta events, consumers must detect gaps and never skip intermediate changes.
 
-Projection này chỉ phục vụ nhu cầu của Sales. Nếu Sales muốn thay đổi membership tier, nó phải gửi command đến Customer Management thay vì cập nhật CustomerReference như một nguồn chính thức.
+This projection serves only Sales's needs. If Sales wants to change membership tier, it must send a command to Customer Management rather than updating `CustomerReference` as an official source.
 
-## 22. Ví dụ: Order giữ snapshot từ các context khác
+## 22. Example: Order Storing Snapshots from Other Contexts
 
-Khi khách hàng đặt hàng, Order có thể cần thông tin từ Product Catalog, Pricing và Customer Management.
+When a customer places an order, Order may need information from Product Catalog, Pricing, and Customer Management.
 
-Trước khi tạo Order, Application có thể lấy dữ liệu cần thiết:
+Before creating the Order, the Application layer can gather required facts:
 
     productId
     productName
@@ -725,7 +725,7 @@ Trước khi tạo Order, Application có thể lấy dữ liệu cần thiết:
     customerId
     deliveryAddress
 
-Sau khi các thông tin được xác nhận, Order lưu snapshot:
+Once confirmed, Order stores snapshots:
 
     OrderLine
       productId
@@ -738,105 +738,105 @@ Sau khi các thông tin được xác nhận, Order lưu snapshot:
       deliveryAddressAtConfirmation
       placedAt
 
-Các snapshot này phục vụ lịch sử giao dịch. Nếu Product Catalog đổi tên sản phẩm hoặc khách hàng đổi địa chỉ sau khi đặt, Order cũ vẫn phản ánh đúng thông tin đã được chốt.
+These snapshots preserve transaction history. If Product Catalog renames a product or the customer updates their address after ordering, older Orders continue reflecting the facts locked at placement.
 
-Tuy nhiên, nếu giá cần được bảo đảm trong một khoảng thời gian hoặc phải xác nhận với Pricing tại thời điểm đặt, application cần dùng một quote hoặc pricing decision có version/expiry rõ ràng. Không nên chỉ đọc một local copy cũ rồi coi giá đó là giá đã được chấp thuận.
+However, if prices must be guaranteed for a window or confirmed with Pricing at checkout, the application needs a quote or pricing decision with an explicit version/expiry. Never read a stale local copy and treat that price as approved.
 
-## 23. Những sai lầm thường gặp
+## 23. Common Mistakes
 
-### Coi local copy là nguồn có thẩm quyền
+### Treating Local Copies as Authoritative Sources
 
-Context tiêu thụ tự sửa bản sao rồi dùng nó để quyết định dữ liệu mà context khác sở hữu. Điều này tạo ra nhiều nguồn sự thật.
+The consuming context edits its copy and uses it to govern data owned by another context, creating multiple conflicting sources of truth.
 
-### Sao chép toàn bộ Aggregate bên ngoài
+### Copying Entire External Aggregates
 
-Tăng coupling, lưu dư dữ liệu và khiến mô hình của context tiêu thụ phụ thuộc cấu trúc nội bộ của nguồn.
+Increases coupling, stores excessive data, and ties the consuming context's model to the source's internal structure.
 
-### Dùng bản sao cũ cho quyết định quan trọng
+### Using Stale Copies for Critical Decisions
 
-Tồn kho, hạn mức hoặc trạng thái thanh toán có thể thay đổi đồng thời. Cần xác nhận tại context sở hữu.
+Inventory, credit limits, or payment statuses change concurrently. Confirm at the owning context.
 
-### Không phân biệt snapshot với replica
+### Failing to Distinguish Snapshots from Replicas
 
-Snapshot lịch sử bị refresh theo dữ liệu hiện tại sẽ làm sai ý nghĩa giao dịch quá khứ.
+Historical snapshots refreshed with current data corrupt the meaning of past transactions.
 
-### Không xử lý event trùng
+### Not Handling Duplicate Events
 
-Consumer có thể cộng điểm, gửi thông báo hoặc tạo bản ghi nhiều lần.
+Consumers may add loyalty points, send notifications, or create records multiple times.
 
-### Không xử lý event sai thứ tự
+### Not Handling Out-of-Order Events
 
-Bản sao có thể bị ghi đè bởi một event cũ. Cần version hoặc sequence.
+Copies can be overwritten by stale events. Require versions or sequences.
 
-### Bỏ qua event delta bị thiếu
+### Skipping Missing Delta Events
 
-Một thay đổi trung gian bị bỏ qua có thể làm state sai vĩnh viễn. Phải phát hiện gap và replay/reconcile.
+A skipped intermediate delta can permanently corrupt state. Detect gaps and replay or reconcile.
 
-### Chia sẻ database hoặc JPA Entity
+### Sharing Databases or JPA Entities
 
-Một context thay đổi schema có thể làm context khác hỏng và quyền sở hữu không còn rõ.
+One context's schema change breaks another context, and data ownership blurs.
 
-### Không có freshness SLA
+### Lacking a Freshness SLA
 
-Không ai biết bản sao được phép cũ bao lâu và khi nào cần cảnh báo.
+No one knows how stale a copy is allowed to get or when to raise alerts.
 
-### Đồng bộ không có checkpoint hoặc tombstone
+### Syncing Without Checkpoints or Tombstones
 
-Batch có thể bỏ sót thay đổi hoặc không nhận ra bản ghi đã bị xóa.
+Batches may miss updates or fail to recognize deleted records.
 
-### Retry command ghi mà không có idempotency
+### Retrying Write Commands Without Idempotency
 
-Timeout có thể khiến cùng một yêu cầu được xử lý hai lần.
+Timeouts can cause the same request to execute twice.
 
-### Không có reconciliation
+### Skipping Reconciliation
 
-Một pipeline có vẻ hoạt động nhưng bản sao vẫn có thể thiếu hoặc sai dữ liệu trong thời gian dài.
+A pipeline may look healthy while copies silently miss or drift from source records for long periods.
 
-## 24. Quy trình thiết kế bản sao cục bộ
+## 24. Process for Designing Local Copies
 
-Khi một context cần dữ liệu từ bên ngoài, có thể đi theo các bước:
+When a context needs external data, follow these steps:
 
-1. **Xác định owner:** context nào có quyền quyết định và thay đổi dữ liệu?
-2. **Xác định use case tiêu thụ:** cần dữ liệu để hiển thị, tìm kiếm, quyết định hay lưu lịch sử?
-3. **Chọn hình thức:** ID reference, local replica, read projection hay historical snapshot?
-4. **Chọn field tối thiểu:** chỉ sao chép dữ liệu cần thiết cho use case.
-5. **Xác định freshness:** bản sao được phép cũ bao lâu?
-6. **Chọn cơ chế sync:** synchronous API, event, batch, CDC hoặc cache.
-7. **Định nghĩa contract:** identity, version, timestamp, schema evolution và unknown values.
-8. **Thiết kế consumer:** idempotency, ordering, gap detection, retry và dead-letter.
-9. **Xác định stale policy:** tiếp tục, gọi nguồn, tạm dừng hay yêu cầu xử lý thủ công.
-10. **Thiết kế xóa và retention:** tombstone, merge, deletion và dữ liệu nhạy cảm.
-11. **Thiết kế reconciliation:** phát hiện và sửa sai lệch theo nguồn có thẩm quyền.
-12. **Quan sát vận hành:** freshness, lag, lỗi, version gap và mismatch.
-13. **Kiểm thử:** duplicate, out-of-order, replay, source unavailable và schema compatibility.
+1. **Identify the owner:** which context holds authority to decide and mutate the data?
+2. **Identify the consuming use case:** is the data needed for display, search, decision-making, or historical recording?
+3. **Select the form:** ID reference, local replica, read projection, or historical snapshot?
+4. **Minimize fields:** copy only the data needed for the use case.
+5. **Define freshness:** how stale is the copy permitted to be?
+6. **Choose sync mechanism:** synchronous API, events, batch, CDC, or caching.
+7. **Define contracts:** identity, version, timestamp, schema evolution, and unknown values.
+8. **Design the consumer:** idempotency, ordering, gap detection, retries, and dead-lettering.
+9. **Define stale policies:** continue, query source, pause, or route to manual handling.
+10. **Design deletion and retention:** tombstones, merges, deletions, and sensitive data.
+11. **Design reconciliation:** detect and fix drift against the authoritative source.
+12. **Observe operations:** freshness, lag, errors, version gaps, and mismatches.
+13. **Test:** duplicates, out-of-order delivery, replay, source unavailability, and schema compatibility.
 
-## 25. Checklist tích hợp dữ liệu tham chiếu
+## 25. Reference Data Integration Checklist
 
-Trước khi đưa local copy vào một Bounded Context, hãy kiểm tra:
+Before introducing a local copy into a Bounded Context, verify:
 
-- Nguồn có thẩm quyền đã được xác định chưa?
-- Context tiêu thụ có biết mình chỉ là consumer không?
-- Có thể chỉ lưu ID thay vì sao chép dữ liệu không?
-- Dữ liệu cần dùng là reference, profile copy, decision input hay historical snapshot?
-- Chỉ những field cần thiết mới được sao chép chưa?
-- Local model có độc lập với Entity/schema nội bộ của nguồn không?
-- Cơ chế đồng bộ có phù hợp với freshness requirement không?
-- Source version và timestamp có đủ để nhận biết dữ liệu cũ không?
-- Consumer có idempotent không?
-- Event đến sai thứ tự hoặc bị thiếu có được phát hiện không?
-- Delta event có cơ chế sequence/gap recovery không?
-- Bản ghi bị xóa hoặc merge có tombstone không?
-- Stale data policy đã được định nghĩa cho từng use case chưa?
-- Quyết định quan trọng có được xác nhận tại context sở hữu không?
-- Có retry, dead-letter, replay và reconciliation không?
-- Có metric và alert cho freshness/consumer lag không?
-- Dữ liệu nhạy cảm có được tối thiểu hóa và có retention policy không?
-- Contract có versioning và kiểm thử tương thích không?
+- Has the authoritative source been identified?
+- Does the consuming context recognize it is only a consumer?
+- Can only an ID be stored instead of copying data?
+- Is the needed data reference data, a profile copy, decision input, or a historical snapshot?
+- Are only necessary fields copied?
+- Is the local model independent of the source's internal Entities/schemas?
+- Does the sync mechanism match freshness requirements?
+- Are `sourceVersion` and timestamps sufficient to detect stale data?
+- Is the consumer idempotent?
+- Are out-of-order or missing events detected?
+- Do delta events have sequence/gap recovery mechanisms?
+- Do deleted or merged records have tombstones?
+- Is a stale data policy defined for each use case?
+- Are critical decisions confirmed at the owning context?
+- Are retries, dead-lettering, replay, and reconciliation in place?
+- Are metrics and alerts configured for freshness and consumer lag?
+- Is sensitive data minimized and governed by a retention policy?
+- Does the contract have versioning and compatibility tests?
 
-## 26. Kết luận
+## 26. Conclusion
 
-Dữ liệu tham chiếu và bản sao cục bộ giúp một Bounded Context sử dụng thông tin bên ngoài mà không phải phụ thuộc vào mọi lời gọi trực tiếp. Nhưng bản sao chỉ là biểu diễn phục vụ nhu cầu của context tiêu thụ; quyền sở hữu và quyền quyết định vẫn thuộc context có thẩm quyền.
+Reference data and local copies allow a Bounded Context to use external information without depending on direct calls for everything. Yet a copy is merely a representation serving the consuming context's needs; ownership and decision authority stay with the authoritative context.
 
-Hãy chọn giữa tham chiếu bằng ID, local replica, read projection và historical snapshot theo mục tiêu của use case. Với dữ liệu thay đổi, xác định freshness SLA và cơ chế đồng bộ; với event, xử lý trùng lặp, sai thứ tự và gap; với quyết định quan trọng, xác nhận tại nguồn sở hữu; với giao dịch quá khứ, giữ snapshot theo thời điểm đã chốt.
+Choose among ID references, local replicas, read projections, and historical snapshots based on use-case goals. For changing data, define freshness SLAs and sync mechanisms; for events, handle duplicates, out-of-order delivery, and gaps; for critical decisions, confirm at the owning source; for past transactions, preserve snapshots as finalized at the time.
 
-Khi ranh giới ownership, contract và chính sách đồng bộ được làm rõ, các context có thể trao đổi dữ liệu mà không chia sẻ mô hình nội bộ, đồng thời giữ được tính độc lập và ý nghĩa nghiệp vụ của từng bounded context.
+When ownership boundaries, contracts, and sync policies are clarified, contexts can exchange data without sharing internal models while preserving each bounded context's autonomy and business meaning.

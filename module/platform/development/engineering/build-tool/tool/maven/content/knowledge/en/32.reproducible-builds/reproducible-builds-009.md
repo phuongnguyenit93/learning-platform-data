@@ -1,26 +1,26 @@
-# Truy vết đầu vào đến artifact bằng checksum và thông tin phiên bản trong Maven
+# Tracing Inputs to Artifacts Using Checksums and Version Info in Maven
 
-## 1. Mục tiêu: chứng minh một JAR được tạo từ những đầu vào nào
+## 1. Goal: Proving Which Inputs Produced a JAR
 
-Trong dự án Java sử dụng Maven, một bản build có thể tạo file `target/app-1.0.0.jar`, nhưng tên file đó **không trả lời đầy đủ** các câu hỏi quan trọng: mã nguồn ở commit nào, parent/BOM và dependencies nào được resolve, Maven/JDK/plugin versions nào đã chạy, profile nào được kích hoạt, file JAR cuối có đúng bytes như file đã kiểm thử và công bố hay không.
+In a Java project using Maven, a build can produce `target/app-1.0.0.jar`, yet that filename **does not fully answer** critical questions: which source commit was built, which parent/BOM and dependencies were resolved, which Maven/JDK/plugin versions ran, which profiles were active, and whether the final JAR bytes match the tested and published file.
 
-**Truy vết đầu vào đến artifact** (*build traceability*) nghĩa là có một tập bằng chứng liên kết:
+**Input-to-artifact traceability** (*build traceability*) means having a linked set of evidence:
 
-1. **Nguồn:** repository + Git commit SHA + trạng thái working tree + nguồn sinh code nếu có.
-2. **Cấu hình và công cụ:** POM/effective POM, plugins, parent/BOM, profiles, Maven distribution, JDK/toolchains và môi trường build quan trọng.
-3. **Dependencies:** những GAV/classifier/type thực sự được resolve, nguồn repository và phiên bản đã chọn.
-4. **Đầu ra:** artifact GAV, file bytes, SHA-256, attached artifacts, packaging, manifest và metadata version.
-5. **Xác minh:** tests/QA đã chạy trên đúng source và artifact nào; ai/phần mềm nào thực hiện; evidence có đáng tin và có thể kiểm chứng độc lập hay không.
+1. **Source:** repository + Git commit SHA + working tree state + code generation inputs if any.
+2. **Configuration and tools:** POM/effective POM, plugins, parent/BOM, profiles, Maven distribution, JDK/toolchains, and key build environment details.
+3. **Dependencies:** actual resolved GAV/classifier/type, repository origins, and selected versions.
+4. **Outputs:** artifact GAV, file bytes, SHA-256, attached artifacts, packaging, manifest, and version metadata.
+5. **Verification:** which tests/QA ran on which exact source and artifact; who/what software executed them; whether evidence is trustworthy and independently verifiable.
 
-Chủ đề này nằm trong **Build tái lập**. Vì vậy cần phân biệt ba khái niệm:
+This topic sits within **Reproducible Builds**. Thus, three concepts must be distinguished:
 
-- **Checksum:** dấu vân tay tính từ **bytes của một file**. Hai file có SHA-256 giống nhau (theo giả định hash an toàn) là bằng chứng mạnh rằng bytes giống nhau.
-- **Reproducible build:** từ cùng source, build instructions và các điều kiện môi trường được xác định, có thể tạo lại **artifact giống nhau từng byte**.
-- **Provenance/attestation:** bản mô tả có nguồn gốc đáng tin cho biết **ai/công cụ nào, ở đâu, từ input nào đã tạo ra digest nào**. Một checksum đứng riêng không xác thực người tạo hay source.
+- **Checksum:** a fingerprint computed from **a file's bytes**. Two files sharing the same SHA-256 (under standard hash security assumptions) are strong evidence of identical bytes.
+- **Reproducible build:** from the same source, build instructions, and defined environment conditions, one can recreate **byte-for-byte identical artifacts**.
+- **Provenance/attestation:** a trusted-origin description stating **who/which tool, where, and from which inputs produced which digest**. A standalone checksum does not authenticate the builder or source.
 
-**Kết luận ngay từ đầu:** **GAV không phải checksum; checksum không phải Git commit; và cùng checksum chưa tự chứng minh artifact đáng tin nếu người kiểm chứng không có một nguồn digest/reference đáng tin.**
+**Upfront takeaway:** **GAV is not a checksum; checksum is not a Git commit; and matching checksums do not themselves prove an artifact is trustworthy if the verifier lacks a trusted digest/reference source.**
 
-## 2. Bản đồ chuỗi bằng chứng từ source đến artifact
+## 2. Evidence Chain Map from Source to Artifact
 
 ~~~text
 Git repository + immutable commit SHA
@@ -52,50 +52,50 @@ Git repository + immutable commit SHA
          Artifact repository (read back and verify)
 ~~~
 
-Một bản release có thể dùng **Git tag** để gắn tên thân thiện cho commit. Tuy nhiên tag cần được xác minh nó **trỏ tới SHA nào**, không chỉ dựa vào tên `v1.0.0`.
+A release may use a **Git tag** to attach a friendly name to a commit. However, you must verify **which SHA** the tag points to rather than trusting the name `v1.0.0` alone.
 
-**Cùng một GAV có thể tồn tại những bytes khác nhau nếu repository cho overwrite hoặc publisher vi phạm immutable release policy.** Vì vậy sau publish phải so SHA-256 của file tải lại với digest đã được ghi từ artifact được kiểm thử.
+**The same GAV can hold different bytes if a repository permits overwrites or a publisher violates immutable release policy.** Therefore, after publishing, compare the SHA-256 of the re-downloaded file against the digest recorded from the tested artifact.
 
-## 3. Năm lớp định danh không nên trộn lẫn
+## 3. Five Identity Layers That Should Not Be Mixed Up
 
-| Thuộc tính | Ví dụ | Trả lời câu hỏi nào? | Không chứng minh điều gì? |
+| Attribute | Example | Question It Answers | What It Does Not Prove |
 | --- | --- | --- | --- |
-| **GAV** | `vn.example.trace:traceable-build-demo:1.0.0` | Artifact nào trong hệ sinh thái Maven? | Không bảo đảm đúng bytes/source. |
-| **Git SHA** | SHA đầy đủ của một commit được duyệt | Source revision nào được chọn? | Không tự mô tả toàn bộ dependencies/điều kiện build. |
-| **SHA-256 của JAR** | 64 ký tự hex tính từ file thực | Những bytes nào được tạo/tải? | Không tự chứng minh nguồn, người ký, tính an toàn. |
-| **Build environment/version record** | Maven, JDK, profiles, plugins, build runner | Với cấu hình/công cụ nào đã build? | Không thay kiểm chứng bytes. |
-| **Provenance có xác thực** | Attestation gắn source/input và artifact digest | Ai/công cụ nào tuyên bố đã build digest này từ đầu vào nào? | Chỉ đáng tin theo trust policy và cơ chế ký/xác minh. |
+| **GAV** | `vn.example.trace:traceable-build-demo:1.0.0` | Which artifact in the Maven ecosystem? | Does not guarantee exact bytes/source. |
+| **Git SHA** | Full SHA of an approved commit | Which source revision was selected? | Does not describe all dependencies/build conditions. |
+| **JAR SHA-256** | 64 hex chars computed from actual file | Which exact bytes were created/downloaded? | Does not prove origin, signer, or safety. |
+| **Build environment/version record** | Maven, JDK, profiles, plugins, build runner | With which config/tools was it built? | Does not replace byte verification. |
+| **Authenticated provenance** | Attestation binding source/inputs and artifact digest | Who/which tool claims to have built this digest from which inputs? | Trusted only per trust policy and signature/verification mechanism. |
 
-Ví dụ hai nhóm cùng đưa `traceable-build-demo-1.0.0.jar` lên một kho tự quản, nhưng một nhóm đổi bytecode và giữ nguyên filename. **Tên không phân biệt được**, SHA-256 phân biệt được. Tuy nhiên nếu bên tấn công có thể đổi **cả JAR lẫn file `.sha256`** trên một website không tin cậy, việc so hai giá trị này không đủ để xác thực nguồn.
+For example, two teams both upload `traceable-build-demo-1.0.0.jar` to a self-managed repo, yet one changes bytecode while keeping the filename. **Filename cannot distinguish them**; SHA-256 can. Still, if an attacker can replace **both the JAR and the `.sha256` file** on an untrusted site, comparing those two values is insufficient to verify origin.
 
-## 4. Những đầu vào cần chốt trước khi nói đến reproducibility
+## 4. Inputs to Lock Before Claiming Reproducibility
 
-Một sơ đồ input theo thứ tự từ dễ nhìn thấy đến dễ bị bỏ sót:
+An input map ordered from obvious to easily missed:
 
-| Nhóm đầu vào | Ví dụ | Có thể đổi bytes không? |
+| Input Group | Example | Can It Change Bytes? |
 | --- | --- | --- |
-| Source tracked | `src/main/java`, `src/main/resources`, `pom.xml` | Có. |
-| Generated sources | OpenAPI/protobuf/annotation processor output | Có, kể cả khi Git không đổi. |
-| Parent/BOM | `parent.version`, imported BOM version | Có, vì đổi plugin/dependency graph. |
-| Resolved dependencies | `groupId:artifactId:version:type:classifier`, repository | Có nếu classpath/metadata thay đổi. |
-| Plugin versions | Compiler, Resources, Jar, Shade, Assembly, Javadoc | Có. |
-| JDK/toolchains | JDK vendor/version, javac options, `release` level | Có. |
-| Maven/runtime | Maven version, plugins và extensions | Có trong một số trường hợp. |
-| Profiles/flags | `-Pprod`, `-DskipTests`, filtering properties | Có. |
-| Environment | Locale, timezone, OS, line endings, charset, filesystem | Có nếu plugin không chuẩn hóa. |
-| Thời điểm | `Instant.now()`, manifest timestamp, ZIP timestamps | Có nếu nhúng wall-clock. |
-| Repository state | Mutable SNAPSHOT hoặc release bị redeploy | Có, dù POM giữ nguyên. |
-| CI variables | Build number, branch name, credentials, secrets | Có nếu được nhúng vào artifact; secret leakage là rủi ro lớn. |
+| Tracked source | `src/main/java`, `src/main/resources`, `pom.xml` | Yes. |
+| Generated sources | OpenAPI/protobuf/annotation processor output | Yes, even when Git is unchanged. |
+| Parent/BOM | `parent.version`, imported BOM version | Yes, as it alters plugin/dependency graphs. |
+| Resolved dependencies | `groupId:artifactId:version:type:classifier`, repository | Yes if classpath/metadata change. |
+| Plugin versions | Compiler, Resources, Jar, Shade, Assembly, Javadoc | Yes. |
+| JDK/toolchains | JDK vendor/version, javac options, `release` level | Yes. |
+| Maven/runtime | Maven version, plugins, and extensions | Yes in some cases. |
+| Profiles/flags | `-Pprod`, `-DskipTests`, filtering properties | Yes. |
+| Environment | Locale, timezone, OS, line endings, charset, filesystem | Yes if plugins do not normalize. |
+| Time | `Instant.now()`, manifest timestamp, ZIP timestamps | Yes if wall-clock time is embedded. |
+| Repository state | Mutable SNAPSHOT or redeployed release | Yes, even with identical POM. |
+| CI variables | Build number, branch name, credentials, secrets | Yes if embedded in artifact; secret leakage is a major risk. |
 
-**Tập đầu vào phải mô tả thực tế**, không chỉ `pom.xml`. Maven không có một lockfile chuẩn tích hợp tự động khóa toàn bộ graph giống một số hệ sinh thái khác. Nếu muốn kiểm soát nghiêm ngặt, cần ghi resolved dependency tree hoặc SBOM, dùng repository policy chống overwrite và kiểm tra cả transitive dependencies.
+**The input set must reflect reality**, not only `pom.xml`. Maven lacks a built-in standard lockfile that automatically freezes the entire graph like some other ecosystems. For strict control, record the resolved dependency tree or SBOM, enforce overwrite-blocking repository policies, and inspect transitive dependencies too.
 
-Không ghi secrets trong provenance public; các environment variables có thể được mô tả bằng **tên, policy hoặc digest an toàn** thay vì giá trị bí mật.
+Do not record secrets in public provenance; environment variables can be documented by **name, policy, or safe digest** instead of raw secret values.
 
-## 5. Checksum: tính đúng từ file và biết giới hạn
+## 5. Checksums: Computing Properly from Files and Knowing Limits
 
-**SHA-256** là hàm băm mật mã tạo digest 256 bit, thường được hiển thị bằng **64 ký tự hex**. Nó không mã hóa nội dung và không cần private key.
+**SHA-256** is a cryptographic hash function producing a 256-bit digest, typically rendered as **64 hex characters**. It does not encrypt content and requires no private key.
 
-Với một file JAR đã tạo thật:
+For an actually built JAR file:
 
 **Linux/macOS:**
 
@@ -103,7 +103,7 @@ Với một file JAR đã tạo thật:
 shasum -a 256 target/traceable-build-demo-1.0.0.jar
 ~~~
 
-Hoặc trên môi trường Linux có `sha256sum`:
+Or on Linux environments with `sha256sum`:
 
 ~~~bash
 sha256sum target/traceable-build-demo-1.0.0.jar
@@ -115,27 +115,27 @@ sha256sum target/traceable-build-demo-1.0.0.jar
 Get-FileHash target\traceable-build-demo-1.0.0.jar -Algorithm SHA256
 ~~~
 
-Những lệnh trên **không có một chuỗi output hash cố định để chép từ tài liệu**: digest phải được tính trên file thật, sau build. Đừng dùng hash của source ZIP để thay hash của JAR, và đừng lấy hash thư mục thay cho hash artifact nếu công cụ không có một cách chuẩn hóa nội dung thư mục.
+These commands **do not have a fixed hash string to copy from documentation**: digests must be computed from actual post-build files. Do not substitute a source ZIP hash for a JAR hash, and do not hash a directory in place of an artifact unless the tool canonicalizes directory contents.
 
-### `sha256sum` và `shasum` có kết quả khác nhau không?
+### Do `sha256sum` and `shasum` Produce Different Results?
 
-Nếu cả hai dùng SHA-256 trên cùng file bytes, digest phải bằng nhau. **Cách trình bày output** có thể khác (tên file, chữ hoa/chữ thường, dấu `*`, dòng cuối), nhưng digest 256 bit tương ứng là cùng giá trị.
+When both compute SHA-256 on identical file bytes, the digest is identical. **Output formatting** can differ (filename, upper/lowercase, `*` marker, trailing line), yet the underlying 256-bit digest is the same value.
 
-### Hash phải tính vào lúc nào?
+### When Must Hashes Be Computed?
 
-1. **Sau** khi tất cả plugin đã hoàn tất packaging/transform/sign.
-2. Trên **đúng artifact** sẽ lưu/publish, không phải JAR cũ ở `target`.
-3. Trước khi upload, ghi digest vào evidence.
-4. Sau khi download lại từ kho, tính digest lần nữa rồi đối chiếu.
-5. Với nhiều classifiers (`sources`, `javadoc`, `all`, `dist`) hoặc POM artifacts, **mỗi file có digest riêng**.
+1. **After** all plugins finish packaging/transforming/signing.
+2. On the **exact artifact** to be stored/published, not a stale JAR in `target`.
+3. Before uploading, record the digest in evidence.
+4. After re-downloading from the repo, recompute the digest and compare.
+5. With multiple classifiers (`sources`, `javadoc`, `all`, `dist`) or POM artifacts, **each file has its own digest**.
 
-**Không tự nhúng SHA-256 cuối cùng của chính JAR vào bên trong JAR đó**: sẽ tạo **vòng phụ thuộc tự tham chiếu** vì thay digest được nhúng làm thay bytes, từ đó đổi digest. Lưu digest của artifact cuối **bên ngoài** file, ví dụ CI artifact manifest hoặc attestation.
+**Do not embed the JAR's own final SHA-256 inside that same JAR**: this creates a **self-referential dependency cycle**, since changing the embedded digest changes the bytes, which changes the digest. Store the final artifact's digest **externally**, such as in a CI artifact manifest or attestation.
 
-## 6. `project.build.outputTimestamp` và reproducible archives
+## 6. `project.build.outputTimestamp` and Reproducible Archives
 
-ZIP/JAR lưu metadata về archive entries, thường gồm timestamps. Nếu cùng class files nhưng mỗi lần đóng JAR sử dụng thời điểm hiện tại, **SHA-256 toàn JAR có thể khác**.
+ZIP/JAR files store archive entry metadata, usually including timestamps. If identical class files are packaged with the current wall-clock time on each run, **the whole-JAR SHA-256 can differ**.
 
-Maven hỗ trợ property:
+Maven supports the property:
 
 ~~~xml
 <properties>
@@ -143,22 +143,22 @@ Maven hỗ trợ property:
 </properties>
 ~~~
 
-Với Maven Jar Plugin và các archive plugins tương thích, property này được dùng làm **timestamp cố định cho entries**. Giá trị có thể là thời gian ISO-8601 có timezone hoặc giây epoch kiểu `SOURCE_DATE_EPOCH` theo tài liệu plugin.
+With Maven Jar Plugin and compatible archive plugins, this property acts as a **fixed timestamp for entries**. Values can be ISO-8601 timestamps with timezone or epoch seconds like `SOURCE_DATE_EPOCH` per plugin documentation.
 
-**Không coi đây là công tắc thần kỳ cho mọi plugin.** Nó không tự sửa nguồn chứa `new Date()`, class generator gắn timestamp, random UUID, map iteration nondeterminism, thông tin username/working directory hoặc dữ liệu mạng thay đổi theo thời gian.
+**Do not treat this as a magic switch for every plugin.** It does not automatically fix sources calling `new Date()`, class generators stamping time, random UUIDs, non-deterministic map iteration, username/working directory leaks, or changing network data.
 
-### Chọn timestamp nào?
+### Which Timestamp to Pick?
 
-- Có thể chọn **một giá trị ổn định được định nghĩa trong POM** để dạy cơ chế, như bài mẫu.
-- Với release thật, policy có thể chọn **thời điểm commit/release** dưới dạng value ổn định được truyền vào cùng bản build.
-- Không chọn `now()` mỗi lần build nếu mục tiêu là bit-for-bit reproducibility.
-- Nếu dùng `SOURCE_DATE_EPOCH`, đảm bảo toolchain/plugins thực sự sử dụng và truyền **cùng giá trị** ở các môi trường.
+- A **stable value defined in the POM** works well to teach the mechanism, as in the sample.
+- For real releases, policy may pick the **commit/release timestamp** passed consistently as a stable value into builds.
+- Do not pick `now()` on every build when bit-for-bit reproducibility is the goal.
+- If using `SOURCE_DATE_EPOCH`, ensure toolchains/plugins actually use it and receive **the same value** across environments.
 
-**Maven 3/4 và các plugin versions thay đổi theo thời gian**, nên kiểm tra effective configuration và khả năng hỗ trợ của đúng plugin version thay vì suy từ tên Maven.
+**Maven 3/4 and plugin versions evolve over time**, so inspect effective configuration and support for the exact plugin version rather than guessing from the Maven name.
 
-## 7. Dự án demo: Java 17, GAV bên trong artifact, JAR timestamp cố định
+## 7. Demo Project: Java 17, GAV Inside Artifact, Fixed JAR Timestamp
 
-Ta xây một dự án **một module**, không có dependency runtime ngoài JDK:
+We build a **single-module** project with no runtime dependencies beyond the JDK:
 
 ~~~text
 traceable-build-demo/
@@ -171,11 +171,11 @@ traceable-build-demo/
         └── java/vn/example/trace/TraceAppTest.java
 ~~~
 
-Bài học chốt Maven Compiler Plugin, Resources Plugin, Jar Plugin, Surefire và Artifact Plugin. Metadata phiên bản được filter từ POM vào `build-info.properties`; chương trình đọc chính file này từ classpath của JAR. **Source commit SHA không được nhúng trong JAR demo** — nó được gắn trong evidence bên ngoài để tránh dùng một giá trị biến động theo môi trường mà không kiểm soát.
+The lesson pins Maven Compiler Plugin, Resources Plugin, Jar Plugin, Surefire, and Artifact Plugin. Version metadata is filtered from the POM into `build-info.properties`; the program reads that file from the JAR's classpath. **The source commit SHA is not embedded in the demo JAR**—it is attached in external evidence to avoid embedding an uncontrolled environment-dependent value.
 
-Điều kiện thực hành: Maven 3.9+, JDK 17+, repository đáng tin truy cập được các plugin và JUnit đã chỉ định. Tài liệu mô tả expected output dựa trên mã; nó không khẳng định đã build trực tiếp trong workspace của người học.
+Practice prerequisites: Maven 3.9+, JDK 17+, a trusted repository providing the specified plugins and JUnit. Documentation describes expected outputs based on code; it does not claim to have executed builds directly inside the learner's workspace.
 
-### 7.1. `pom.xml` đầy đủ
+### 7.1. Complete `pom.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -264,19 +264,19 @@ Bài học chốt Maven Compiler Plugin, Resources Plugin, Jar Plugin, Surefire 
 </project>
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. GAV cố định là `vn.example.trace:traceable-build-demo:1.0.0`.
-2. `maven.compiler.release=17` quy định Java language/API target; Maven vẫn phải chạy bằng JDK thích hợp.
-3. `project.build.sourceEncoding=UTF-8` giúp compiler/resource handling không phụ thuộc default charset.
-4. `project.build.outputTimestamp` ổn định metadata của JAR entries nhờ plugin hỗ trợ.
-5. Resources Plugin chỉ filter **một file properties được định danh rõ** với delimiter `@`; không filter bừa file nhị phân.
-6. Jar Plugin cấu hình Main-Class để chạy bằng `java -jar`.
-7. JUnit Jupiter được dùng ở scope `test`, không thêm library runtime vào JAR.
-8. Artifact Plugin được pin nhưng **không bind goal compare vào lifecycle**; người học gọi nó có chủ đích sau khi đã có reference artifact.
-9. Ví dụ không cấu hình `distributionManagement`, nên các lệnh `verify` không có remote publish target; không cần và không được chạy `mvn deploy` để thử reproducibility.
+1. Fixed GAV is `vn.example.trace:traceable-build-demo:1.0.0`.
+2. `maven.compiler.release=17` specifies the Java language/API target; Maven must still run on a suitable JDK.
+3. `project.build.sourceEncoding=UTF-8` keeps compiler/resource handling independent of default charsets.
+4. `project.build.outputTimestamp` stabilizes JAR entry metadata via supporting plugins.
+5. Resources Plugin filters only **one explicitly named properties file** using `@` delimiters; never blindly filter binary files.
+6. Jar Plugin configures `Main-Class` so it runs via `java -jar`.
+7. JUnit Jupiter is used in `test` scope, adding no runtime library to the JAR.
+8. Artifact Plugin is pinned yet **does not bind `compare` to the lifecycle**; the learner invokes it intentionally once a reference artifact exists.
+9. The example configures no `distributionManagement`, so `verify` commands have no remote publish target; you do not need and should not run `mvn deploy` to test reproducibility.
 
-**Về version plugin:** các con số phục vụ một baseline có thể kiểm tra; chúng **không được tuyên bố là bản mới nhất**. Để áp dụng production phải kiểm tra plugin requirements và chính sách versions của tổ chức.
+**About plugin versions:** the numbers establish a verifiable baseline; they **are not claimed to be the latest versions**. For production adoption, verify plugin requirements and organizational version policies.
 
 ## 8. Resource `src/main/resources/build-info.properties`
 
@@ -286,7 +286,7 @@ artifactId=@project.artifactId@
 version=@project.version@
 ~~~
 
-Maven Resources Plugin thay ba tokens lấy từ effective project model. Với POM ví dụ, file được package vào JAR phải có:
+Maven Resources Plugin substitutes the three tokens from the effective project model. With the example POM, the file packaged into the JAR must contain:
 
 ~~~properties
 groupId=vn.example.trace
@@ -294,15 +294,15 @@ artifactId=traceable-build-demo
 version=1.0.0
 ~~~
 
-**Cần phân biệt đầu ra phiên bản với đầu vào nguồn:** metadata này nói JAR tự khai báo GAV nào, **không tự chứng minh Git SHA**. Một người có thể sửa POM và rebuild nhưng vẫn ghi version `1.0.0`. Đó là lý do còn cần digest và provenance độc lập.
+**Distinguish version output from source input:** this metadata tells which GAV the JAR claims to be, **not which Git SHA produced it**. Someone could edit the POM and rebuild while still keeping version `1.0.0`. That is why digests and independent provenance are also required.
 
-File properties dùng values ASCII trong demo, nên `Properties.load(InputStream)` tương thích mà không có khó khăn chuyển mã tiếng Việt. Nếu muốn lưu Unicode phức tạp, cần thiết kế encoding/loader nhất quán.
+The properties file uses ASCII values in the demo, so `Properties.load(InputStream)` works smoothly without non-ASCII transcoding issues. To store complex Unicode, design consistent encoding/loading.
 
-**Không thêm `build.time=@maven.build.timestamp@` hoặc timestamp hiện tại vào file này nếu muốn hai bản build tại các thời điểm khác nhau có cùng bytes.** Một giá trị động như CI run ID cũng làm thay toàn JAR khi được filter vào nội dung.
+**Do not add `build.time=@maven.build.timestamp@` or current timestamps to this file if builds at different times should share identical bytes.** A dynamic value like a CI run ID also changes the entire JAR when filtered into content.
 
-## 9. Java 17 đọc metadata ngay trong JAR
+## 9. Java 17 Reading Metadata Straight from the JAR
 
-Tạo `src/main/java/vn/example/trace/TraceApp.java`:
+Create `src/main/java/vn/example/trace/TraceApp.java`:
 
 ~~~java
 package vn.example.trace;
@@ -352,13 +352,13 @@ public final class TraceApp {
 }
 ~~~
 
-Class chỉ dùng Java standard library. `loadInfo()` giải phóng InputStream, kiểm tra resource tồn tại. Chuỗi GAV được dựng từ **bytes thực trong JAR/classpath**, không lấy version từ command-line parameter hay Git working directory.
+The class uses only the Java standard library. `loadInfo()` closes the `InputStream` and verifies the resource exists. The GAV string is constructed from **actual bytes inside the JAR/classpath**, not from command-line arguments or a Git working directory.
 
-**Giới hạn:** thông tin này vẫn là một tự khai báo từ producer. Khi cần attestation đáng tin, chính hệ thống CI phải đối chiếu GAV đó với POM đã build, Git SHA và digest của file cuối.
+**Limitation:** this info remains a self-declaration from the producer. For trustworthy attestation, the CI system itself must verify that GAV against the built POM, Git SHA, and final file digest.
 
-## 10. Unit test cho version metadata
+## 10. Unit Test for Version Metadata
 
-Tạo `src/test/java/vn/example/trace/TraceAppTest.java`:
+Create `src/test/java/vn/example/trace/TraceAppTest.java`:
 
 ~~~java
 package vn.example.trace;
@@ -384,20 +384,20 @@ class TraceAppTest {
 }
 ~~~
 
-Test đảm bảo:
+The test ensures:
 
-- Đúng group/artifact identity theo thiết kế demo.
-- Version là chuỗi semantic-like `x.y.z` hoặc bản SNAPSHOT đúng pattern.
-- Resource tokens đã được filter; không có ký hiệu `@` chưa resolve trong identity.
-- Dòng mô tả sử dụng đúng GAV metadata.
+- Correct group/artifact identity per demo design.
+- Version is a semantic-like string `x.y.z` or valid `SNAPSHOT` pattern.
+- Resource tokens were filtered; no unresolved `@` symbol remains in `identity`.
+- The description line uses the GAV metadata properly.
 
-**Không hardcode version `1.0.0` trong test nếu mục tiêu là tái sử dụng tests cho bản phát hành sau.** POM của ví dụ hiện tại chọn version đó để minh họa một GAV cụ thể, nhưng test vẫn chấp nhận version khác phù hợp policy.
+**Do not hardcode version `1.0.0` in the test if intending to reuse tests across future releases.** The example POM picks that version to illustrate a specific GAV, while the test accepts other policy-compliant versions.
 
-Đây là một **unit test metadata**, không chứng minh toàn bộ JAR reproducible. Kiểm chứng SHA-256 và independent rebuild là bước riêng.
+This is a **metadata unit test**, not proof the entire JAR is reproducible. SHA-256 verification and independent rebuilds are separate steps.
 
-## 11. Build lần đầu và stdout đáng tin
+## 11. First Build and Reliable Stdout
 
-Trong thư mục root `traceable-build-demo`:
+In the `traceable-build-demo` root directory:
 
 ~~~bash
 mvn --version
@@ -405,15 +405,15 @@ mvn -B -ntp clean verify
 java -jar target/traceable-build-demo-1.0.0.jar
 ~~~
 
-Khi POM, Java files và resource được tạo đúng, stdout **chính xác của riêng lệnh `java -jar` cuối cùng**:
+When the POM, Java files, and resource are created properly, the **exact stdout of that final `java -jar` command alone** is:
 
 ~~~text
 ARTIFACT: vn.example.trace:traceable-build-demo:1.0.0
 ~~~
 
-Maven output có thể khác nhau theo plugin version, cache và môi trường; không phải một transcript cố định. Với POM ví dụ, Surefire chạy một unit test method.
+Maven output can vary by plugin version, cache, and environment; it is not a fixed transcript. With the example POM, Surefire executes one unit test method.
 
-Các file chính thường gồm:
+Primary files typically include:
 
 ~~~text
 target/classes/vn/example/trace/TraceApp.class
@@ -422,17 +422,17 @@ target/traceable-build-demo-1.0.0.jar
 target/surefire-reports/...
 ~~~
 
-Dấu `...` ở đây nghĩa là tên các file báo cáo thay đổi theo plugin, không phải file literal cần tồn tại. **`mvn clean verify` không phải remote deploy**.
+The `...` indicates that report filenames vary by plugin, not a literal file that must exist. **`mvn clean verify` is not a remote deploy.**
 
-## 12. Xác nhận metadata bên trong JAR
+## 12. Confirming Metadata Inside the JAR
 
-Liệt kê nội dung JAR:
+List JAR contents:
 
 ~~~bash
 jar tf target/traceable-build-demo-1.0.0.jar
 ~~~
 
-Các entries cần tìm:
+Entries to look for:
 
 ~~~text
 META-INF/MANIFEST.MF
@@ -440,33 +440,33 @@ vn/example/trace/TraceApp.class
 build-info.properties
 ~~~
 
-Maven Jar Plugin có thể thêm những entries như `META-INF/maven/.../pom.xml` và `pom.properties`; hãy kiểm tra thực tế, đừng đoán từ một ví dụ cũ.
+Maven Jar Plugin may add entries such as `META-INF/maven/.../pom.xml` and `pom.properties`; check actual output rather than guessing from an old example.
 
-Chạy `java -jar` kiểm tra cả manifest `Main-Class` và resource lookup. Nếu chỉ chạy:
+Running `java -jar` verifies both manifest `Main-Class` and resource lookup. Running only:
 
 ~~~bash
 java -cp target/classes vn.example.trace.TraceApp
 ~~~
 
-thì mới kiểm tra compiled classes/resources **trước packaging**, chưa chứng minh JAR có đủ files hoặc manifest đúng.
+checks compiled classes/resources **before packaging**, without proving the JAR has all files or a valid manifest.
 
-### Kiểm tra phiên bản bằng Maven Help Plugin
+### Checking Version with Maven Help Plugin
 
 ~~~bash
 mvn -q help:evaluate -Dexpression=project.version -DforceStdout
 ~~~
 
-Với POM nguồn ví dụ, output mong đợi từ Help Plugin khi chạy thành công:
+With the example source POM, expected Help Plugin output on success:
 
 ~~~text
 1.0.0
 ~~~
 
-**Không lấy riêng output Help Plugin làm bằng chứng JAR tương ứng được build từ POM hiện tại**: file ở `target/` có thể là artifact cũ. Dùng `clean verify`, chạy JAR thực tế, rồi hash file vừa sinh.
+**Do not treat Help Plugin output alone as proof the JAR in `target/` was built from the current POM**: `target/` could hold a stale artifact. Run `clean verify`, execute the actual JAR, then hash the newly generated file.
 
-## 13. Thử hai build trong cùng working directory — Linux/macOS
+## 13. Testing Two Builds in the Same Working Directory — Linux/macOS
 
-Đây là **kiểm thử sơ bộ**, giúp phát hiện thay đổi bytes giữa hai lần build từ cùng source trong cùng điều kiện.
+This is a **preliminary check**, helping detect byte changes between two builds from the same source under identical conditions.
 
 ~~~bash
 mvn -B -ntp clean verify
@@ -476,7 +476,7 @@ mvn -B -ntp clean verify
 shasum -a 256 ../traceable-reference.jar target/traceable-build-demo-1.0.0.jar
 ~~~
 
-Hai dòng `shasum` phải in **cùng digest** nếu bytes giống nhau. Để kiểm chứng và in kết quả không phụ thuộc digest cụ thể:
+Both `shasum` lines must print the **same digest** if bytes match. To verify and print a digest-independent result:
 
 ~~~bash
 if cmp -s ../traceable-reference.jar target/traceable-build-demo-1.0.0.jar; then
@@ -486,23 +486,23 @@ else
 fi
 ~~~
 
-Nếu hai file giống từng byte, **stdout chính xác của `if` block** là:
+If the two files are byte-for-byte identical, the **exact stdout of the `if` block** is:
 
 ~~~text
 MATCH
 ~~~
 
-Nếu khác bytes, stdout là:
+If bytes differ, stdout is:
 
 ~~~text
 DIFFER
 ~~~
 
-**Lưu ý:** File reference được lưu ngoài `target/` vì `mvn clean` sẽ xóa `target/` trước build thứ hai. Tên reference cố định ở thư mục cha chỉ thích hợp cho một sandbox bài học; trên CI dùng artifact store/thư mục riêng được quản lý, không ghi đè dữ liệu người khác.
+**Note:** The reference file is saved outside `target/` because `mvn clean` deletes `target/` before the second build. Fixed reference names in the parent directory are suitable only for a lesson sandbox; in CI use a managed artifact store/dedicated directory without overwriting someone else's data.
 
-**Đừng copy file reference ngay sau lần build thứ hai** — điều đó so file với chính nó, cho `MATCH` giả.
+**Do not copy the reference file right after the second build**—that compares the file against itself, giving a false `MATCH`.
 
-## 14. Thử hai build trong PowerShell
+## 14. Testing Two Builds in PowerShell
 
 Windows PowerShell:
 
@@ -516,92 +516,92 @@ $current = (Get-FileHash target\traceable-build-demo-1.0.0.jar -Algorithm SHA256
 if ($reference -eq $current) { 'MATCH' } else { 'DIFFER' }
 ~~~
 
-Nếu cả hai SHA-256 giống nhau, output của lệnh cuối là `MATCH`. Phải **dừng nếu một lệnh Maven thất bại**; chạy các dòng PowerShell nối tiếp không mặc nhiên có shell `set -e` như Bash, nên trong automation hãy kiểm tra `$LASTEXITCODE` sau mỗi Maven invocation.
+If both SHA-256s match, output of the final line is `MATCH`. **Stop if any Maven command fails**; sequential PowerShell lines do not automatically enforce `set -e` like Bash, so in automation check `$LASTEXITCODE` after each Maven invocation.
 
-**Cần so SHA-256 của file thực, không phải chỉ so tên file hoặc số bytes.** Hai JAR có thể cùng size nhưng nội dung khác; SHA-256 sẽ phát hiện khác biệt với xác suất va chạm thực tế cực thấp trong điều kiện thông thường.
+**Compare SHA-256 of actual files, not just filenames or byte sizes.** Two JARs can have identical size yet differing contents; SHA-256 catches differences with negligible collision probability under normal conditions.
 
-## 15. Local repeatability khác independent reproducibility
+## 15. Local Repeatability Differs from Independent Reproducibility
 
-Hai lần build trong **cùng working directory**, sử dụng cùng `.m2` cache, JDK và environment có thể trùng bytes. Đó là dấu hiệu tốt nhưng **chưa đủ** để khẳng định người khác có thể tái tạo release.
+Two builds in the **same working directory**, using the same `.m2` cache, JDK, and environment, can match bytes. That is a good sign yet **not enough** to claim others can reproduce the release.
 
-Để thử độc lập nghiêm túc:
+For serious independent verification:
 
-1. Chốt **Git commit SHA** của source được duyệt.
-2. Hai builders tạo **checkout mới** từ cùng commit, không chia sẻ generated `target/`.
-3. Dùng Maven/JDK/plugin/toolchain versions theo policy (có thể chạy hai OS để kiểm tra tính portable nếu sản phẩm yêu cầu).
-4. Resolve dependencies từ repositories được kiểm soát; không dùng artifacts chưa publish chỉ có ở `.m2` cá nhân.
-5. Chạy cùng profiles/flags và cùng `project.build.outputTimestamp`.
-6. Build chính xác tập artifacts đã định, kể cả classifiers nếu được phát hành.
-7. Tính SHA-256 riêng ở mỗi environment.
-8. So digests và, nếu khác, điều tra *tại entry/file nào*.
-9. Ghi lại builder identity, môi trường, dependencies và kết quả vào provenance/evidence.
+1. Lock the approved source **Git commit SHA**.
+2. Two builders create **fresh checkouts** from the same commit without sharing `target/`.
+3. Use policy-compliant Maven/JDK/plugin/toolchain versions (potentially across two OSes if portability is required).
+4. Resolve dependencies from controlled repositories; do not use unpublished artifacts existing only in personal `.m2` caches.
+5. Run identical profiles/flags and identical `project.build.outputTimestamp`.
+6. Build the exact specified artifact set, including classifiers if published.
+7. Compute SHA-256 separately in each environment.
+8. Compare digests and, if they differ, investigate *which entry/file*.
+9. Record builder identity, environment, dependencies, and results in provenance/evidence.
 
-**Định nghĩa reproducible chỉ áp dụng cho những artifacts và điều kiện build được chỉ rõ.** Nếu project phát hành JAR và nguồn Javadoc JAR nhưng mới so hash của JAR chính, chưa được tuyên bố toàn release reproducible.
+**Reproducibility claims apply only to the specified artifacts and build conditions.** If a project publishes a JAR and a Javadoc JAR yet only hashed the main JAR, it cannot claim the entire release is reproducible.
 
-### Đừng bỏ qua môi trường
+### Do Not Ignore the Environment
 
-Cùng SHA Git nhưng JDK vendor/version, locale, timezone, line endings, file permissions hoặc Maven plugin behavior khác nhau vẫn có thể tạo bytes khác. Reproducibility engineering là **giảm hoặc cố định các đầu vào biến động**, không chỉ lặp lại một lệnh.
+Even with identical Git SHAs, differing JDK vendors/versions, locales, timezones, line endings, file permissions, or Maven plugin behaviors can produce different bytes. Reproducibility engineering is **reducing or pinning volatile inputs**, not merely repeating a command.
 
-## 16. Maven Artifact Plugin: `check-buildplan` và `compare`
+## 16. Maven Artifact Plugin: `check-buildplan` and `compare`
 
-Apache Maven có **Maven Artifact Plugin** hỗ trợ kiểm tra reproducible builds.
+Apache Maven provides **Maven Artifact Plugin** to help verify reproducible builds.
 
-### Kiểm tra plugin buildplan
+### Checking the Plugin Buildplan
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-artifact-plugin:3.6.1:check-buildplan
 ~~~
 
-Goal `artifact:check-buildplan` kiểm tra buildplan xem những plugins đang dùng có **vấn đề reproducible builds đã biết** không. Nó hữu ích để **phát hiện rủi ro sớm**, nhưng không tự chứng minh mọi output sẽ trùng byte.
+Goal `artifact:check-buildplan` inspects the buildplan to see whether active plugins have **known reproducible build issues**. It helps **catch risks early**, though it does not itself prove all outputs will match bytes.
 
-### So build mới với artifact tham chiếu đã install
+### Comparing a New Build Against an Installed Reference Artifact
 
-Trên **sandbox**, với cùng version `1.0.0`:
+In a **sandbox**, with the same version `1.0.0`:
 
 ~~~bash
 mvn -B -ntp clean install
 mvn -B -ntp clean verify org.apache.maven.plugins:maven-artifact-plugin:3.6.1:compare
 ~~~
 
-- Bước đầu tạo và **cài reference artifacts vào local Maven repository**; không deploy remote.
-- Bước hai tạo output mới và gọi `artifact:compare`, so với reference đã có thể resolve, thường từ local repository trước.
-- Plugin ghi thông tin so sánh vào file dạng `.buildcompare` và có thể trả BUILD FAILURE nếu có khác biệt, theo cấu hình `compare.fail`.
-- Nếu **không có reference artifact**, repository resolution, version hoặc packaging khác, kết quả có thể là lỗi tìm reference chứ không phải JAR nondeterministic.
+- Step 1 builds and **installs reference artifacts into the local Maven repository**; does not deploy remotely.
+- Step 2 builds fresh outputs and invokes `artifact:compare`, comparing against the resolvable reference, typically from the local repository first.
+- The plugin writes comparison details to a `.buildcompare` file and can return `BUILD FAILURE` on differences per `compare.fail` configuration.
+- If **no reference artifact exists**, or repository resolution, version, or packaging differs, failure may indicate a missing reference rather than a nondeterministic JAR.
 
-**Lưu ý:** goal `artifact:compare` có cơ chế dùng reference repo; để so một release đã publish, tham số `-Dreference.repo` có thể trỏ tới repository được cho phép, nhưng không dùng một URL production thiếu kiểm soát để thử. Không coi kết quả so sánh local là bằng chứng *independent* reproducibility.
+**Note:** `artifact:compare` supports reference repositories; to compare against a published release, `-Dreference.repo` can point to an authorized repository, never an uncontrolled production URL for testing. Do not treat local comparison results as proof of *independent* reproducibility.
 
-### Các goal khác
+### Other Goals
 
-- **`artifact:describe-build-output`** mô tả build output (experimental theo tài liệu plugin).
-- **`artifact:buildinfo`** ghi build metadata nhưng ở các bản mới được xem là định dạng nội bộ/không phải giải pháp attestation universal; cần đọc cảnh báo version plugin.
-- **`artifact:compare`** kiểm tra output khác biệt, không tự ký kết luận provenance hoặc upload artifact.
+- **`artifact:describe-build-output`** describes build outputs (experimental per plugin documentation).
+- **`artifact:buildinfo`** writes build metadata, though in newer versions it is considered an internal format/not a universal attestation solution; check plugin version warnings.
+- **`artifact:compare`** detects differing outputs; it does not certify provenance or upload artifacts.
 
-Đừng nhầm Maven Artifact Plugin với Maven Deploy Plugin, Dependency Plugin hoặc Maven Jar Plugin: mỗi plugin giải quyết một bước khác.
+Do not confuse Maven Artifact Plugin with Maven Deploy Plugin, Dependency Plugin, or Maven Jar Plugin: each solves a different step.
 
-## 17. Đối chiếu đầu vào hiệu lực với POM nguồn
+## 17. Reconciling Effective Inputs with the Source POM
 
-Một POM có thể kế thừa parent, import BOM, kích hoạt profile và dùng pluginManagement. Vì vậy danh sách `<dependency>` nhìn thấy ở root **không luôn là resolved graph cuối**.
+A POM can inherit a parent, import a BOM, activate profiles, and use `pluginManagement`. Thus, the `<dependency>` list visible at the root **is not always the final resolved graph**.
 
-Xem Maven/JDK:
+Inspect Maven/JDK:
 
 ~~~bash
 mvn --version
 java -version
 ~~~
 
-Xem effective POM của bản build:
+Inspect effective POM of the build:
 
 ~~~bash
 mvn -B -ntp help:effective-pom -Doutput=target/effective-pom.xml
 ~~~
 
-Xem dependency graph:
+Inspect dependency graph:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree
 ~~~
 
-Đọc:
+Read:
 
 ~~~text
 project/groupId
@@ -616,21 +616,21 @@ project/build/pluginManagement
 project/profiles
 ~~~
 
-**`dependencyManagement` không tự tạo dependency runtime.** Nếu chỉ ghi version trong managed catalog, nó chưa có nghĩa JAR cần runtime dependency đó. Ngược lại, một transitive dependency có thể thật sự ảnh hưởng compilation/runtime dù không hiện trực tiếp dưới `<dependencies>` của module nguồn.
+**`dependencyManagement` does not automatically create runtime dependencies.** Listing a version in a managed catalog does not mean the JAR needs that runtime dependency. Conversely, a transitive dependency can genuinely affect compilation/runtime even without appearing directly under `<dependencies>` in the source module.
 
-### Pin version và repository identity
+### Pinning Versions and Repository Identity
 
-- Pin direct dependency/plugin/BOM/parent versions phù hợp chính sách.
-- Với dependency có snapshot hoặc repository cho overwrite, cần xem **actual artifact checksums** được tải.
-- Một GAV với release version cố định không chống được một repository manager bị cấu hình cho phép ghi đè.
-- Maven settings mirrors có thể làm hai người resolve từ hai backend khác nhau dù POM giống nhau.
-- Đánh dấu repository URL/ID và policy trong build evidence; không lưu auth tokens.
+- Pin direct dependency/plugin/BOM/parent versions per policy.
+- With snapshot dependencies or repositories allowing overwrites, inspect **actual downloaded artifact checksums**.
+- A fixed release version GAV cannot defend against a repository manager misconfigured to allow overwrites.
+- Maven settings mirrors can cause two people to resolve from two different backends despite identical POMs.
+- Record repository URL/ID and policy in build evidence; never store auth tokens.
 
-Để kiểm tra source của một phụ thuộc đặc biệt, xem `dependency:tree`, effective POM và logs resolver ở mức phù hợp, tránh đăng debug logs có URLs/headers nhạy cảm.
+To trace the origin of a specific dependency, inspect `dependency:tree`, effective POM, and resolver logs at an appropriate level without exposing sensitive URLs/headers.
 
-## 18. Git commit và working tree: đầu vào có thực sự bất biến?
+## 18. Git Commit and Working Tree: Are Inputs Truly Immutable?
 
-Trong một Git checkout:
+In a Git checkout:
 
 ~~~bash
 git rev-parse --verify HEAD
@@ -638,190 +638,190 @@ git status --porcelain=v1 --untracked-files=all
 git remote -v
 ~~~
 
-- `git rev-parse HEAD` cho biết commit SHA mà HEAD trỏ tới.
-- `git status --porcelain...` trả rỗng khi không có thay đổi tracked/untracked thông thường; **ignored files** vẫn có thể tồn tại.
-- `git remote -v` giúp xem repository identity, nhưng URL có thể là mirror/fork nên cần so với repository đã được phê duyệt.
+- `git rev-parse HEAD` shows the commit SHA `HEAD` points to.
+- `git status --porcelain...` returns empty when there are no normal tracked/untracked changes; **ignored files** may still exist.
+- `git remote -v` shows repository identity, though URLs can point to mirrors/forks, so verify against approved repositories.
 
-**Một JAR build từ dirty working tree không được mô tả trung thực chỉ bằng `git rev-parse HEAD`** vì có những thay đổi source chưa commit chưa phản ánh trong SHA. Khi CI release yêu cầu provenance chính xác, nên dùng checkout sạch từ immutable commit và xác minh dirty status trước build.
+**A JAR built from a dirty working tree cannot be honestly described solely by `git rev-parse HEAD`** because uncommitted source edits are not reflected in the SHA. When release CI demands accurate provenance, use a clean checkout from an immutable commit and check dirty status before building.
 
-Trong một build có generated source, cần ghi rõ **generator version và input schema/files**. Nếu generated file không được commit, hãy xem nó là **derived input** của compiler và cần reproducibility của bước generate.
+In builds with generated sources, document **generator version and input schemas/files**. If generated files are uncommitted, treat them as **derived inputs** to the compiler and ensure reproducibility of the generation step.
 
-### Git tag
+### Git Tags
 
-Tag `v1.0.0` là tên trỏ tới một Git object/revision. Cần kiểm tra tag trỏ đến SHA nào:
+Tag `v1.0.0` is a name pointing to a Git object/revision. Verify which SHA the tag points to:
 
 ~~~bash
 git rev-list -n 1 v1.0.0
 ~~~
 
-Đừng suy source commit từ tag name, artifact file name hay changelog. Signed tag và protected tag policy giúp chống thay đổi không được phép; vẫn cần kiểm tra trust chain.
+Do not infer source commits from tag names, artifact filenames, or changelogs. Signed tags and protected tag policies help prevent unauthorized changes; still verify the trust chain.
 
-## 19. Gắn Git SHA vào JAR: lợi ích và rủi ro
+## 19. Embedding Git SHA in the JAR: Benefits and Risks
 
-Nhiều dự án muốn `java -jar app.jar --version` in commit SHA bên cạnh GAV. Điều này có ích cho vận hành **nếu Git SHA được cung cấp từ đúng source revision ổn định**.
+Many projects want `java -jar app.jar --version` to print the commit SHA alongside the GAV. This helps operations **if the Git SHA comes from a stable, verified source revision**.
 
-Tuy nhiên:
-- Nếu một plugin lấy `git describe --dirty` hoặc branch name, build từ dirty tree hoặc trên detached HEAD có thể nhúng giá trị khác.
-- Nếu lấy CI run ID hoặc **wall-clock timestamp**, hai bản build từ cùng commit có thể ra **hash JAR khác**.
-- Nếu plugin lấy short SHA, có rủi ro ambiguous khi repository phát triển lớn; bản ghi provenance ngoài nên dùng **full SHA**.
-- Nếu embedded revision bị thay bằng một giá trị do build user nhập mà không đối chiếu Git HEAD, nó chỉ là một **tự khai báo có thể giả**.
+However:
+- If a plugin pulls `git describe --dirty` or branch name, builds from dirty trees or detached HEADs can embed different values.
+- If taking a CI run ID or **wall-clock timestamp**, two builds of the same commit can yield **different JAR hashes**.
+- If a plugin embeds a short SHA, ambiguity risks grow as the repository expands; external provenance records should use the **full SHA**.
+- If the embedded revision is replaced by an arbitrary user-supplied value without verifying Git HEAD, it is merely a **forgeable self-declaration**.
 
-**Thiết kế khuyến nghị cho ví dụ:** JAR chứa GAV/version tĩnh; build CI ghi Git SHA + digest ở **external manifest/attestation**. Nếu sản phẩm cần in SHA từ runtime, có thể thêm `git-commit-id` plugin hoặc resource filtering dựa trên một revision xác thực, nhưng phải có tests bảo đảm cùng commit cho cùng bytes và kiểm tra dirty build policy.
+**Recommended design for the example:** the JAR contains static GAV/version; CI build records Git SHA + digest in an **external manifest/attestation**. If the product needs runtime SHA output, add `git-commit-id` plugin or resource filtering driven by a verified revision, backed by tests ensuring identical commits yield identical bytes and checking dirty-build policy.
 
-Không nên bỏ toàn bộ metadata version khỏi sản phẩm chỉ để hash trùng; hãy **đưa metadata cần thiết vào JAR theo cách ổn định** và đưa các dữ liệu động về build evidence bên ngoài.
+Do not strip all version metadata just to make hashes match; **embed necessary metadata into the JAR stably** and put dynamic build details into external build evidence.
 
-## 20. Mẫu bảng truy vết từ source tới artifact
+## 20. Source-to-Artifact Traceability Table Template
 
-Một bản ghi release evidence có thể chứa:
+A release evidence record can include:
 
-| Trường | Ý nghĩa | Nguồn |
+| Field | Meaning | Source |
 | --- | --- | --- |
-| Repository | Định danh source Git được phép | VCS/CI config. |
-| Source revision | Full Git commit SHA | Git checkout đã xác minh. |
-| Working tree state | Clean hoặc exceptions đã duyệt | `git status` trên checkout. |
+| Repository | Authorized Git source identifier | VCS/CI config. |
+| Source revision | Full Git commit SHA | Verified Git checkout. |
+| Working tree state | Clean or approved exceptions | `git status` on checkout. |
 | Artifact GAV | Group, artifact, version | Effective Maven project model. |
-| Main artifact path | JAR/WAR được build và test | Maven lifecycle output. |
-| SHA-256 | Digest file artifact cuối | Hash tính sau `verify/package`. |
-| Maven version | Version thực thi build | `mvn --version`. |
+| Main artifact path | Built and tested JAR/WAR | Maven lifecycle output. |
+| SHA-256 | Final artifact file digest | Hash computed after `verify/package`. |
+| Maven version | Version executing build | `mvn --version`. |
 | JDK/toolchain | Vendor/version/compiler target | CI image, Java/Maven diagnostics. |
 | Build invocation | Goals, profiles, approved flags | CI build record. |
 | Dependency inputs | Resolved graph/SBOM/lock evidence | Maven Dependency Plugin/SBOM generator. |
-| Plugin/parent/BOM inputs | Versions và active effective config | POM/effective POM. |
-| Tests/quality gates | Tên suite, số tests, pass/fail, artifact checks | Surefire/Failsafe/CI. |
+| Plugin/parent/BOM inputs | Versions and active effective config | POM/effective POM. |
+| Tests/quality gates | Suite names, test counts, pass/fail, artifact checks | Surefire/Failsafe/CI. |
 | Builder identity | Trusted CI workflow/runner | CI identity/attestation. |
 | Distribution location | Repository URL/coordinate | Release manifest/repository audit. |
 
-**Không phải trường nào cũng phải nhúng vào artifact.** Một file chứng cứ bên ngoài cho phép chứa nhiều thông tin biến động theo CI job (job ID, build time, reviewer) mà **không phá tính reproducible của JAR**.
+**Not every field must be embedded inside the artifact.** An external evidence file allows recording CI-job-specific variable data (job ID, build time, reviewer) **without breaking JAR reproducibility**.
 
-Với thông tin nhạy cảm như private repository URL, access token, đường dẫn máy cá nhân, phải phân loại quyền xem; provenance public nên loại bỏ các secrets/đường dẫn không được phép công khai.
+Classify viewing permissions for sensitive data like private repository URLs, access tokens, and personal machine paths; public provenance should strip secrets and non-public paths.
 
-## 21. Artifact manifest ngoại vi và chữ ký
+## 21. External Artifact Manifest and Signatures
 
-Một file release manifest **dạng tài liệu**, không phải POM/plugin config runnable, có thể theo schema:
+A **document-style** release manifest (not a runnable POM/plugin config) can follow this schema:
 
 ~~~text
-source.repository      = Git repository do tổ chức kiểm soát
-source.revision        = SHA đầy đủ của commit đã duyệt
+source.repository      = Organization-controlled Git repository
+source.revision        = Full SHA of approved commit
 source.clean           = true
-build.mavenVersion     = Version thực lấy từ Maven
-build.javaVersion      = Version thực lấy từ JDK
-build.profileSet       = Profile và flags của build
+build.mavenVersion     = Actual version from Maven
+build.javaVersion      = Actual version from JDK
+build.profileSet       = Build profiles and flags
 artifact.gav           = vn.example.trace:traceable-build-demo:1.0.0
 artifact.filename      = traceable-build-demo-1.0.0.jar
-artifact.sha256        = Digest SHA-256 được tính từ file thực
-verification           = Kết quả test và rebuild so sánh đã thực hiện
+artifact.sha256        = SHA-256 digest computed from actual file
+verification           = Test and rebuild comparison results performed
 ~~~
 
-Đây là **sơ đồ các trường cần thu thập**, không phải release manifest đã được ký. Khi xuất bản thật, công cụ CI sẽ ghi **giá trị có thực và kiểu dữ liệu/schema cố định**, rồi nếu cần tạo **attestation có chữ ký** theo hệ thống tin cậy của tổ chức.
+This is a **schema of fields to collect**, not a signed release manifest. When publishing for real, CI tooling writes **actual values with a fixed schema/data types**, and then generates a **signed attestation** under the organization's trust system if needed.
 
-### Checksum khác digital signature
+### Checksums vs. Digital Signatures
 
-- SHA-256 giúp kiểm tra bytes không đổi so với digest tham chiếu.
-- **Chữ ký số** giúp xác nhận một chủ thể nắm private key/identity đã ký đúng đối tượng, nếu cơ chế xác minh và trust policy đúng.
-- Một signed attestation có thể gắn subject digest với source revision, builder identity và build instructions.
-- Signature không tự đảm bảo code không có lỗ hổng; người ký tin cậy không đồng nghĩa dependency graph an toàn.
-- Nếu attacker đổi cả artifact và checksum trên cùng một host chưa được tin cậy, so checksum đơn thuần không chặn giả mạo.
+- SHA-256 verifies bytes have not changed relative to a reference digest.
+- **Digital signatures** verify that an entity holding a private key/identity signed the exact object, given valid verification and trust policy.
+- A signed attestation can bind a subject digest to source revision, builder identity, and build instructions.
+- Signatures do not guarantee bug-free code; a trusted signer does not mean a safe dependency graph.
+- If an attacker alters both an artifact and its checksum on an untrusted host, checksum comparison alone does not stop tampering.
 
-Khi cần supply-chain provenance mạnh hơn, xem **SLSA/in-toto/Sigstore hoặc framework attestation phù hợp**, nhưng phải áp dụng workflow/certificate/identity policy đúng; Maven không tự sinh một chứng thực đáng tin chỉ nhờ đặt `project.build.outputTimestamp`.
+For stronger supply-chain provenance, review **SLSA/in-toto/Sigstore or an appropriate attestation framework**, applying proper workflow/certificate/identity policies; Maven does not automatically produce trustworthy attestations simply from setting `project.build.outputTimestamp`.
 
-## 22. Kiểm chứng sau khi upload: đừng chỉ tin BUILD SUCCESS
+## 22. Post-Upload Verification: Do Not Trust `BUILD SUCCESS` Alone
 
-Một release có thể build, hash và upload thành công theo log nhưng vẫn ở **sai repository, sai GAV hoặc bị thay file**. Một bước xác minh cần:
+A release can build, hash, and upload cleanly per logs yet land in the **wrong repository, wrong GAV, or with swapped files**. Verification should:
 
-1. Lấy GAV và file digest từ **evidence của artifact đã kiểm thử**.
-2. Xác minh `<distributionManagement>` và repository ID/URL đã được phê duyệt.
-3. Kiểm tra artifact chính, POM và các attached artifacts cần phát hành.
-4. Download artifact lại bằng một consumer/test runner có quyền từ repository dự kiến.
-5. Tính SHA-256 của **file tải lại**, so với digest ban đầu.
-6. Kiểm tra embedded version, manifest hoặc smoke test artifact.
-7. Đối chiếu source tag/SHA, CI run ID và, nếu dùng, chữ ký provenance.
-8. Không publish lại cùng GAV immutable chỉ vì muốn sửa file bị lỗi; theo policy phát hành version mới hoặc quarantine.
+1. Take the GAV and file digest from **evidence of the tested artifact**.
+2. Verify `<distributionManagement>` and approved repository ID/URL.
+3. Check the main artifact, POM, and attached artifacts slated for release.
+4. Re-download the artifact using an authorized consumer/test runner from the target repository.
+5. Compute SHA-256 of the **re-downloaded file** and compare against the original digest.
+6. Check embedded version, manifest, or run an artifact smoke test.
+7. Cross-check source tag/SHA, CI run ID, and provenance signature if used.
+8. Never republish to the same immutable GAV to patch a broken file; per policy, cut a new version or quarantine.
 
-**`mvn install` không chứng minh remote repository nhận artifact** vì chỉ ghi local `.m2`. Và khi thử remote download, đừng để local Maven cache cũ che giấu một artifact thực tế không tồn tại ở remote. Có thể dùng local repository test riêng nếu policy cho phép.
+**`mvn install` does not prove a remote repository received the artifact** since it writes only to local `.m2`. And when testing remote downloads, do not let a stale local Maven cache mask an artifact missing remotely. Use an isolated test local repository where policy permits.
 
-### Chụp hash trước hay sau ký?
+### Hash Before or After Signing?
 
-Nếu ký được **gắn ngoài** dưới dạng file `.asc`/attestation, hash JAR đã build thường không đổi; file chữ ký có digest/định danh riêng. Nếu có plugin **sửa chính JAR sau khi ký/đóng gói** thì digest trước đó không còn là digest artifact cuối. Luôn tính checksum **sau plugin cuối cùng đã biến đổi bytes của file cần phát hành**.
+If signatures are **detached** as `.asc`/attestation files, the built JAR hash usually stays unchanged; the signature file has its own digest/identity. If a plugin **modifies the JAR itself after signing/packaging**, the earlier digest is no longer the final artifact digest. Always compute checksums **after the last plugin that modifies bytes of the published file**.
 
-## 23. Vì sao hai JAR khác SHA-256 dù source không đổi?
+## 23. Why Can Two JARs Differ in SHA-256 Even When Source Is Unchanged?
 
-Một số nguyên nhân hay gặp:
+Common causes:
 
-| Dấu hiệu | Nguyên nhân | Cách chẩn đoán |
+| Symptom | Cause | How to Diagnose |
 | --- | --- | --- |
-| Chỉ timestamps trong ZIP entries khác | Jar/Assembly plugin không cố định outputTimestamp. | Dùng `project.build.outputTimestamp`, kiểm tra plugin version hỗ trợ. |
-| `MANIFEST.MF` khác | Tool/JDK version, manifest entries động. | So manifests, bỏ build-clock fields không cần thiết. |
-| `.class` khác | JDK/compiler flags, annotation processors, source paths. | Pin JDK/toolchain/compiler plugin, xem class diff. |
-| `pom.properties` khác | Plugin behavior, encoding/newlines/version metadata. | So entry và plugin version; tránh sửa tay JAR. |
-| Generated sources khác | Codegen plugin timestamp/random IDs. | Pin generator, nhập cùng source schemas và seed. |
-| Service/resource order khác | Nondeterministic iteration hoặc merge order. | Xác định plugin tạo file, chuẩn hóa sort order. |
-| Shaded JAR khác | Archive input order, dependency contents, relocation plugin. | So extracted entries; cố định dependency graph và shade plugin. |
-| JavaDoc/sources JAR khác | Javadoc tool/version/time/footer. | Dùng plugin reproducible settings, kiểm tra đúng JDK. |
-| Resources khác | `@buildTime@`, CI run number, hostname. | Đưa metadata động ra external manifest. |
-| Thư mục path/username bị nhúng | Plugin log/metadata chứa absolute paths. | Khóa/chuẩn hóa path hoặc sửa plugin; build độc lập để phát hiện. |
-| SNAPSHOT đổi bytes | Repository artifact mutable hoặc resolution policy. | Chuyển sang stable releases, đối chiếu hashes. |
-| Zip bytes khác nhưng extracted files giống | Timestamps, entry order, permissions hoặc ZIP extra fields. | Dùng archive diff, `diffoscope`, plugin reproducibility support. |
+| Only ZIP entry timestamps differ | Jar/Assembly plugin lacked fixed `outputTimestamp`. | Use `project.build.outputTimestamp`, verify plugin version support. |
+| `MANIFEST.MF` differs | Tool/JDK version, dynamic manifest entries. | Diff manifests, remove unnecessary build-clock fields. |
+| `.class` differs | JDK/compiler flags, annotation processors, source paths. | Pin JDK/toolchain/compiler plugin, inspect class diffs. |
+| `pom.properties` differs | Plugin behavior, encoding/newlines/version metadata. | Inspect entry and plugin version; avoid hand-editing JARs. |
+| Generated sources differ | Codegen plugin timestamps/random IDs. | Pin generator, supply identical source schemas and seeds. |
+| Service/resource order differs | Non-deterministic iteration or merge order. | Locate generating plugin, normalize sort order. |
+| Shaded JAR differs | Archive input order, dependency contents, relocation plugin. | Compare extracted entries; lock dependency graph and shade plugin. |
+| JavaDoc/sources JAR differs | Javadoc tool/version/time/footer. | Use reproducible plugin settings, verify exact JDK. |
+| Resources differ | `@buildTime@`, CI run number, hostname. | Move dynamic metadata to external manifests. |
+| Directory path/username embedded | Plugin log/metadata includes absolute paths. | Lock/normalize paths or fix plugin; build independently to detect. |
+| SNAPSHOT bytes changed | Mutable repository artifact or resolution policy. | Switch to stable releases, compare hashes. |
+| ZIP bytes differ yet extracted files match | Timestamps, entry order, permissions, or ZIP extra fields. | Use archive diff, `diffoscope`, plugin reproducibility support. |
 
-**Không giải quyết bằng cách bỏ check hash.** Khi hash không khớp, trước hết tìm **thành phần nào khác nhau**. Mở hai JAR bằng công cụ so archive entries; khi cần dùng `diffoscope` để xác định chính xác biến thiên.
+**Do not resolve this by skipping hash checks.** When hashes mismatch, first identify **which component differs**. Open both JARs with an archive comparison tool; use `diffoscope` when needed to pinpoint exact variance.
 
-### Cẩn trọng với so file đã giải nén
+### Caution with Comparing Extracted Files
 
-Hai JAR có thể chứa những files cùng nội dung nhưng thứ tự entries/timestamps/ZIP metadata khác nhau, làm checksum toàn JAR khác. Nếu mục tiêu là **artifact bit-for-bit** tái lập, **hash toàn file phải khớp**; không được thay bằng “sau giải nén thì code trông giống”.
+Two JARs can hold files with identical contents yet differing entry order/timestamps/ZIP metadata, causing whole-JAR checksums to differ. If the goal is **bit-for-bit reproducible artifacts**, **whole-file hashes must match**; never substitute "looks the same after unzipping".
 
-## 24. Maven Artifact Plugin và `diffoscope`: quy trình điều tra
+## 24. Maven Artifact Plugin and `diffoscope`: Investigation Workflow
 
-Nếu chạy:
+If running:
 
 ~~~bash
 mvn -B -ntp clean install
 mvn -B -ntp clean verify org.apache.maven.plugins:maven-artifact-plugin:3.6.1:compare
 ~~~
 
-và plugin phát hiện khác biệt, hãy:
+and the plugin detects differences:
 
-1. Xác định reference artifact có đúng version, classifier và repository không.
-2. Xác nhận hai lần build dùng cùng source commit/working tree.
-3. So `project.build.outputTimestamp` và active Maven profiles.
-4. So Maven/JDK/toolchain/plugins và resolved dependencies.
-5. Dùng output `.buildcompare` để biết file nào khác.
-6. Với JAR/ZIP, so `MANIFEST.MF`, properties, class files, metadata.
-7. Dùng `diffoscope` nếu có môi trường phù hợp để thấy chỗ bytes khác.
-8. Sửa nguyên nhân trong plugin/input, **không chỉnh tay artifact đã build**.
-9. Lặp kiểm chứng trên checkout sạch; sau đó chạy independent rebuild.
+1. Verify the reference artifact has the right version, classifier, and repository.
+2. Confirm both builds used the same source commit/working tree.
+3. Compare `project.build.outputTimestamp` and active Maven profiles.
+4. Compare Maven/JDK/toolchain/plugins and resolved dependencies.
+5. Use `.buildcompare` output to identify which files differ.
+6. For JAR/ZIP, compare `MANIFEST.MF`, properties, class files, and metadata.
+7. Run `diffoscope` in an appropriate environment to locate byte differences.
+8. Fix the root cause in plugins/inputs; **do not hand-patch built artifacts**.
+9. Re-verify on a clean checkout; then run an independent rebuild.
 
-**Goal `artifact:compare` không phải bằng chứng release đã ký hoặc đã được phê duyệt**. Nó là một phép so sánh kỹ thuật.
+**Goal `artifact:compare` is not proof of a signed or approved release.** It is a technical comparison check.
 
-## 25. Version, SNAPSHOT và tính bất biến của repository
+## 25. Versions, SNAPSHOTs, and Repository Immutability
 
-Một artifact snapshot như:
+A snapshot artifact such as:
 
 ~~~text
 vn.example.trace:traceable-build-demo:1.1.0-SNAPSHOT
 ~~~
 
-có thể được publish lại nhiều lần theo timestamp/build number của snapshot repository. Hai lần resolve cùng logical SNAPSHOT version có thể nhận **hai file bytes khác nhau**. Điều đó không mặc nhiên là lỗi; nó là một thuộc tính của workflow snapshot.
+can be republished multiple times with snapshot repository timestamps/build numbers. Two resolutions of the same logical SNAPSHOT version can receive **two different byte files**. That is not inherently a bug; it is a property of snapshot workflows.
 
-Với release:
+For releases:
 
 ~~~text
 vn.example.trace:traceable-build-demo:1.0.0
 ~~~
 
-tổ chức thường cần **immutable GAV**: một version gắn với tập bytes xác định. Nếu phát hiện lỗi, phát hành `1.0.1`/version mới thay vì ghi đè `1.0.0`.
+organizations usually require **immutable GAVs**: one version bound to a specific byte set. If a bug is found, release `1.0.1`/a new version instead of overwriting `1.0.0`.
 
-### Reproducibility của release vs SNAPSHOT
+### Release vs. SNAPSHOT Reproducibility
 
-- Release version/commit/tag nên bất biến.
-- Plugin/dependency versions nên cố định và resolve từ repository đáng tin.
-- Snapshot dependencies làm khó việc tái tạo build nhiều ngày sau nếu metadata/snapshot bytes đã đổi.
-- Chỉ so SHA của JAR cuối không cho thấy một dependency snapshot đã bị thay nếu code không ảnh hưởng output trong lần đó.
-- Nếu dùng snapshot nội bộ cho development, lưu build input digest và không quảng cáo nó như bằng chứng reproducibility release lâu dài.
+- Release versions/commits/tags should be immutable.
+- Plugin/dependency versions should be pinned and resolved from trusted repositories.
+- Snapshot dependencies complicate reproducing builds days later once metadata/snapshot bytes change.
+- Checking only the final JAR SHA does not reveal a swapped snapshot dependency if code did not affect output in that run.
+- If using internal snapshots in development, save build input digests and do not advertise them as long-term release reproducibility proof.
 
-**Maven Central hoặc private repository URLs là nơi lưu artifact, không phải thứ tự động xác nhận provenance.** Cần chính sách publish, checksum, metadata, signatures và independent verification theo mức bảo đảm mong muốn.
+**Maven Central or private repository URLs are artifact storage, not automatic provenance validators.** Publishing policies, checksums, metadata, signatures, and independent verification are required per desired assurance level.
 
-## 26. Multi-module: không gom mọi artifact thành một hash vô danh
+## 26. Multi-Module: Do Not Collapse All Artifacts into One Anonymous Hash
 
-Với Maven Reactor:
+With a Maven Reactor:
 
 ~~~text
 parent/                    packaging pom
@@ -831,7 +831,7 @@ parent/                    packaging pom
 └── cli/pom.xml            jar, depends on service
 ~~~
 
-Một lần `mvn verify` có thể tạo:
+A `mvn verify` run may produce:
 
 ~~~text
 parent/pom.xml
@@ -840,27 +840,27 @@ parent/service/target/service-1.0.0.jar
 parent/cli/target/cli-1.0.0.jar
 ~~~
 
-Đây là **cây minh họa**, không phải file của demo runnable. Mỗi module cần ít nhất:
+This is an **illustrative tree**, not files of the runnable demo. Each module needs at least:
 
-- GAV riêng.
+- Its own GAV.
 - Artifact path/classifier/type.
-- SHA-256 của từng file thực tế.
-- Parent/BOM và selected dependency graph.
+- SHA-256 of each actual file.
+- Parent/BOM and selected dependency graph.
 - Build/test status.
-- Source commit chung hoặc riêng theo kiến trúc repository.
-- Quan hệ actual dependencies để hiểu propagation.
+- Shared or individual source commits depending on repository architecture.
+- Actual dependency relationships to trace propagation.
 
-`<modules>` chỉ xác định projects trong aggregator; nó **không tự khai báo dependency graph**. Một module chỉ có managed entry ở `dependencyManagement` chưa chắc cần dependency đó.
+`<modules>` only defines projects in the aggregator; it **does not itself declare a dependency graph**. A module holding a managed entry in `dependencyManagement` does not necessarily require that dependency.
 
-### Attached artifacts
+### Attached Artifacts
 
-Nếu Maven Source/Javadoc/Shade/Assembly Plugins tạo attached artifacts, checksum từng file **riêng biệt**. `service-1.0.0.jar`, `service-1.0.0-sources.jar`, `service-1.0.0-all.jar` và distribution ZIP là những bytes khác nhau, không thể dùng chung một checksum.
+If Maven Source/Javadoc/Shade/Assembly Plugins generate attached artifacts, checksum each file **individually**. `service-1.0.0.jar`, `service-1.0.0-sources.jar`, `service-1.0.0-all.jar`, and distribution ZIPs are distinct byte streams and cannot share one checksum.
 
-**Maven Deploy Plugin chỉ upload main/attached artifacts**, không tự đăng mọi file bất kỳ trong `target`. Bản release evidence phải khớp đúng tập file thật sự đã publish.
+**Maven Deploy Plugin uploads only main/attached artifacts**, not arbitrary files in `target`. Release evidence must match the exact set of files actually published.
 
-## 27. Provenance trong CI: hai lớp chứng minh
+## 27. Provenance in CI: Two Verification Layers
 
-Một pipeline đáng tin nên tách **kiểm chứng kỹ thuật** và **chứng thực nguồn**:
+A trustworthy pipeline should separate **technical verification** from **origin attestation**:
 
 ~~~text
 Checkout immutable Git SHA
@@ -896,102 +896,102 @@ Stage/promote or publish exact artifact bytes
 Download and compare SHA-256
 ~~~
 
-CI system cần bảo vệ **builder identity và secrets**. Không đưa credentials release vào untrusted pull request jobs, vì POM/plugin executions có thể thực thi code với quyền runner. Nên tách read-only build/test jobs khỏi publish/sign jobs và gắn approval với protected commit/tag.
+CI systems must protect **builder identity and secrets**. Never pass release credentials to untrusted pull request jobs, as POM/plugin executions can run code with runner permissions. Separate read-only build/test jobs from publish/sign jobs, gating approvals on protected commits/tags.
 
-### Gate nào nên làm fail pipeline?
+### Which Gates Should Fail the Pipeline?
 
-- Git HEAD không khớp approved SHA hoặc workspace dirty ngoài policy.
-- Maven/JDK/required profiles không đúng release policy.
-- Dependency/plugin source không được duyệt hoặc SNAPSHOT trái policy.
-- Unit/integration tests, static/security/license gates fail.
-- Artifact thiếu manifest/metadata hoặc embedded version khác GAV.
-- So checksum với reference đã duyệt không khớp mà không có giải thích.
-- Independent rebuild không tái tạo được artifact **khi tổ chức yêu cầu** bit-for-bit reproducibility.
-- Artifact tải về sau publish không trùng digest đã ký.
-- Không tạo/verify được attestation hoặc chữ ký theo release policy.
+- Git HEAD does not match approved SHA or workspace is dirty outside policy.
+- Maven/JDK/required profiles deviate from release policy.
+- Dependency/plugin sources are unapproved or SNAPSHOTs violate policy.
+- Unit/integration tests or static/security/license gates fail.
+- Artifact lacks manifest/metadata or embedded version differs from GAV.
+- Checksum mismatches the approved reference without explanation.
+- Independent rebuild fails to recreate the artifact **when the organization mandates** bit-for-bit reproducibility.
+- Re-downloaded artifact after publish mismatches the signed digest.
+- Attestation or signature cannot be generated/verified per release policy.
 
-**Không đánh dấu thành công chỉ vì build job có exit code 0** nếu nó bỏ qua tests, sai artifact path hoặc không được cấp quyền publish.
+**Never mark success simply because the build job exited 0** if tests were skipped, artifact paths were wrong, or publish authorization failed.
 
-## 28. Anti-pattern truy vết đầu vào
+## 28. Input Traceability Anti-Patterns
 
-**1. “JAR có tên đúng là artifact đúng.”** Filename/GAV không bảo đảm bytes; cần checksum.
+**1. "A JAR with the right name is the right artifact."** Filename/GAV does not guarantee bytes; checksums are required.
 
-**2. “SHA-256 tự chứng minh Git commit.”** Hash không thể tự nói source revision nào tạo ra file; cần provenance liên kết.
+**2. "SHA-256 itself proves the Git commit."** A hash cannot tell which source revision created a file; linked provenance is needed.
 
-**3. “Đưa timestamp build vào JAR để audit.”** Đưa wall-clock vào JAR làm hash thay đổi theo lần build. Nên lưu timestamp job trong evidence ngoài JAR, hoặc dùng giá trị ổn định được kiểm soát.
+**3. "Embed build timestamp inside the JAR for auditing."** Putting wall-clock time inside the JAR makes hashes vary per build. Store job timestamps in external evidence outside the JAR, or use a controlled stable value.
 
-**4. “Build lại trên cùng laptop trùng hash nên chắc chắn reproducible.”** Chỉ là local repeatability; phải thử môi trường độc lập để chứng minh mạnh hơn.
+**4. "Rebuilding on the same laptop gave matching hashes so it's definitely reproducible."** That is only local repeatability; test an independent environment for stronger proof.
 
-**5. “Chỉ cần `project.build.outputTimestamp`.”** Plugins/generators/resources khác vẫn có thể nondeterministic.
+**5. "`project.build.outputTimestamp` is all you need."** Other plugins/generators/resources can still be nondeterministic.
 
-**6. “Cùng Git SHA là đủ.”** Dirty working tree, generated files, mutable dependencies và khác JDK có thể làm bytes khác.
+**6. "Same Git SHA is enough."** Dirty working trees, generated files, mutable dependencies, and different JDKs can alter bytes.
 
-**7. “Ghi một hash cho cả release.”** Mỗi main/attached artifact có checksum riêng.
+**7. "Record one hash for the whole release."** Each main/attached artifact has its own checksum.
 
-**8. “So file tải bằng checksum tải từ cùng trang không tin cậy là an toàn tuyệt đối.”** Attacker có thể sửa cả hai; cần nguồn digest tin cậy/chữ ký.
+**8. "Verifying a download using a checksum fetched from the same untrusted page is completely safe."** Attackers can modify both; a trusted digest source/signature is required.
 
-**9. “Hash được tính trước Shade/Assembly/plugin cuối.”** Nếu bytes biến đổi sau đó thì hash cũ không còn đúng cho artifact cuối.
+**9. "Compute the hash before Shade/Assembly/final plugin."** If bytes change afterward, the earlier hash is invalid for the final artifact.
 
-**10. “`mvn install` đã xác minh remote.”** Install chỉ ghi local repo; cần download/so digest ở remote được duyệt.
+**10. "`mvn install` verified the remote."** `install` writes only to the local repo; download and verify digests from the authorized remote.
 
-**11. “Để `.m2`/target cache cũ là vô hại.”** Cache có thể che missing dependencies và artifact bytes đã đổi; độc lập build nên có cơ chế kiểm soát cache.
+**11. "Keeping stale `.m2`/target caches is harmless."** Caches can mask missing dependencies and modified artifact bytes; independent builds need cache control.
 
-**12. “Thêm Git SHA short bằng CLI tùy ý vào JAR.”** Nếu không đối chiếu actual HEAD, metadata có thể sai và làm mất reproducibility.
+**12. "Pass a short Git SHA via ad-hoc CLI into the JAR."** Without checking actual HEAD, metadata can be wrong and break reproducibility.
 
-## 29. Câu hỏi tự kiểm tra và bài thực hành
+## 29. Self-Check Questions and Practice Exercises
 
-**Bài 1 — phân biệt định danh.** Nêu khác nhau giữa GAV, Git SHA và checksum. Nếu JAR giữ GAV nhưng bytes thay đổi, thứ gì sẽ phát hiện thay đổi?
+**Exercise 1 — Distinguishing identifiers.** Explain the difference among GAV, Git SHA, and checksum. If a JAR keeps its GAV yet bytes change, what detects the change?
 
-**Bài 2 — tạo demo.** Tạo `pom.xml`, `build-info.properties`, `TraceApp.java`, `TraceAppTest.java`. Chạy `mvn -B -ntp clean verify`; xác nhận unit test pass và JAR có Main-Class.
+**Exercise 2 — Building the demo.** Create `pom.xml`, `build-info.properties`, `TraceApp.java`, `TraceAppTest.java`. Run `mvn -B -ntp clean verify`; verify unit tests pass and the JAR has `Main-Class`.
 
-**Bài 3 — phiên bản runtime.** Chạy `java -jar target/traceable-build-demo-1.0.0.jar`. Stdout cần là **ARTIFACT: vn.example.trace:traceable-build-demo:1.0.0**. Chứng minh dòng này lấy từ resource trong JAR, không từ Git directory.
+**Exercise 3 — Runtime version.** Run `java -jar target/traceable-build-demo-1.0.0.jar`. Stdout must be **ARTIFACT: vn.example.trace:traceable-build-demo:1.0.0**. Prove this line comes from the resource inside the JAR, not the Git directory.
 
-**Bài 4 — so checksum.** Hai lần `clean verify` trong sandbox, giữ reference ngoài `target`. So SHA-256; giải thích vì sao không được copy reference sau lần build cuối.
+**Exercise 4 — Comparing checksums.** Run `clean verify` twice in a sandbox, keeping the reference outside `target`. Compare SHA-256; explain why you must not copy the reference after the last build.
 
-**Bài 5 — tác động của timestamp.** Trong một bản sao bài tập, bỏ `project.build.outputTimestamp` rồi build hai lần. **Quan sát kết quả thực**; không khẳng định luôn khác vì Maven/plugin versions có thể có behavior reproducible mặc định.
+**Exercise 5 — Effect of timestamps.** In a copy of the project, remove `project.build.outputTimestamp` and build twice. **Observe actual results**; do not assert they always differ, as newer Maven/plugin versions may have default reproducible behavior.
 
-**Bài 6 — metadata động.** Thêm một resource chứa current wall-clock time, build hai lần và so SHA. Phân tích vì sao thay đổi không thuộc source commit vẫn đổi bytes.
+**Exercise 6 — Dynamic metadata.** Add a resource containing current wall-clock time, build twice, and compare SHAs. Analyze why a change outside the source commit alters bytes.
 
-**Bài 7 — artifact:compare.** Dùng `mvn clean install`, sau đó `mvn clean verify ...:compare`. Xác định reference được chọn và xem `.buildcompare` nếu có khác biệt.
+**Exercise 7 — `artifact:compare`.** Run `mvn clean install`, then `mvn clean verify ...:compare`. Identify the selected reference and inspect `.buildcompare` if differences occur.
 
-**Bài 8 — độc lập môi trường.** Dùng hai checkout sạch ở cùng Git SHA nhưng build directory khác; chạy cùng Maven/JDK/profiles và so digest. Ghi các môi trường chưa được kiểm soát.
+**Exercise 8 — Environment independence.** Use two clean checkouts at the same Git SHA with different build directories; run with identical Maven/JDK/profiles and compare digests. Note uncontrolled environmental factors.
 
-**Bài 9 — input inventory.** Dùng `help:effective-pom`, dependency tree, `mvn --version` và Git SHA để viết một build record. Phân biệt “input được khai báo” với “artifact bytes đã xác nhận”.
+**Exercise 9 — Input inventory.** Use `help:effective-pom`, dependency tree, `mvn --version`, and Git SHA to write a build record. Distinguish "declared inputs" from "verified artifact bytes".
 
-**Bài 10 — release verification.** Thiết kế CI lưu GAV/SHA256, ký attestation, upload artifact và download kiểm tra lại. Nếu hash không khớp, pipeline cần dừng ở gate nào?
+**Exercise 10 — Release verification.** Design CI to record GAV/SHA256, sign an attestation, upload the artifact, and re-download to verify. If hashes mismatch, at which gate must the pipeline halt?
 
-## 30. Checklist truy vết một bản Maven artifact
+## 30. Checklist for Tracing a Maven Artifact
 
-1. Source repository và full Git commit SHA đã được duyệt.
-2. Working tree sạch hoặc những sai khác được giải thích và ghi lại.
-3. POM root/parent/module versions khớp release plan.
-4. GAV/version metadata trong JAR khớp effective POM.
-5. Plugins, parent/BOM và resolved dependencies được ghi nhận.
-6. Maven/JDK/toolchain versions có thể tái tạo.
-7. Profiles/flags và generated source inputs được kiểm soát.
-8. Runtime dependencies và licenses/security risks được đánh giá.
-9. `project.build.outputTimestamp`/archive plugin behavior được kiểm chứng.
-10. Không nhúng wall-clock hoặc CI runtime secrets vào JAR.
-11. `mvn clean verify` từ checkout sạch thành công.
-12. Tests thực sự được khám phá/chạy, không có skip ngoài policy.
-13. JAR/WAR chính và attached artifacts đúng type/classifier.
-14. Manifest/resources/metadata hợp lệ và runtime smoke test pass.
-15. SHA-256 tính trên từng file sau bước cuối làm đổi bytes.
-16. Digest được lưu **bên ngoài** artifact và gắn với commit/build record.
-17. So rebuild trong cùng môi trường được thực hiện nếu cần.
-18. Independent rebuild được thực hiện khi release policy yêu cầu.
-19. Build evidence/provenance có access control và chữ ký theo trust model.
-20. File tải về từ repository trùng digest reference đã được duyệt.
-21. Không dùng một immutable GAV để publish bytes khác.
-22. Có audit trail để từ artifact digest tìm ngược commit, dependencies, toolchain và CI run.
+1. Source repository and full Git commit SHA approved.
+2. Working tree clean, or deviations explained and recorded.
+3. Root/parent/module POM versions match the release plan.
+4. Embedded GAV/version metadata inside JAR matches effective POM.
+5. Plugins, parent/BOM, and resolved dependencies recorded.
+6. Maven/JDK/toolchain versions reproducible.
+7. Profiles/flags and generated source inputs controlled.
+8. Runtime dependencies and license/security risks evaluated.
+9. `project.build.outputTimestamp`/archive plugin behavior verified.
+10. No wall-clock times or CI runtime secrets embedded in JAR.
+11. `mvn clean verify` succeeds from a clean checkout.
+12. Tests actually discovered and executed, with no out-of-policy skips.
+13. Main JAR/WAR and attached artifacts match required types/classifiers.
+14. Manifest/resources/metadata valid and runtime smoke test passes.
+15. SHA-256 computed on each file after the final byte-modifying step.
+16. Digests stored **outside** the artifact and bound to commit/build records.
+17. Same-environment rebuild comparison run where appropriate.
+18. Independent rebuild executed when required by release policy.
+19. Build evidence/provenance has access control and signatures per trust model.
+20. Re-downloaded file from repository matches approved reference digest.
+21. Immutable GAV never reused to publish different bytes.
+22. Audit trail links artifact digest back to commit, dependencies, toolchain, and CI run.
 
-### Tổng kết
+### Summary
 
-**Truy vết một Maven artifact cần kết hợp định danh, tính toàn vẹn và nguồn gốc.** GAV/metadata cho biết artifact tự nhận là phiên bản nào; Git SHA nhận diện source revision; SHA-256 nhận diện **bytes của artifact cuối**; effective POM, resolved dependencies, Maven/JDK và flags mô tả môi trường tạo ra; build record/attestation đáng tin gắn các thông tin này với nhau.
+**Tracing a Maven artifact requires combining identity, integrity, and provenance.** GAV/metadata state which version an artifact claims to be; Git SHA identifies the source revision; SHA-256 identifies **final artifact bytes**; effective POM, resolved dependencies, Maven/JDK, and flags describe the build environment; and a trustworthy build record/attestation binds these together.
 
-**Build tái lập** đòi cùng inputs được xác định có thể tạo **output bit-for-bit giống nhau**. `project.build.outputTimestamp` giúp kiểm soát archive timestamps, còn `artifact:check-buildplan`, `artifact:compare` và công cụ so khác biệt giúp phát hiện nondeterminism. So hash trong một workspace chỉ là bước đầu; independent rebuild và so download từ repository đáng tin mới cho bằng chứng mạnh hơn. **Checksum không phải chữ ký và không tự xác thực source** — bảo vệ supply chain cần provenance, signer identity và chính sách phát hành.
+**Reproducible builds** require defined inputs to recreate **bit-for-bit identical outputs**. `project.build.outputTimestamp` helps control archive timestamps, while `artifact:check-buildplan`, `artifact:compare`, and diff tools uncover nondeterminism. Comparing hashes in one workspace is only a first step; independent rebuilds and comparing downloads from a trusted repository provide stronger evidence. **Checksums are not signatures and do not self-verify source**—supply-chain protection requires provenance, signer identity, and release policies.
 
-### Tài liệu chính thức và định nghĩa
+### Official Documentation and Definitions
 
 - [Apache Maven — Configuring for Reproducible Builds](https://maven.apache.org/guides/mini/guide-reproducible-builds.html)
 - [Apache Maven Artifact Plugin — Plugin Goals](https://maven.apache.org/plugins/maven-artifact-plugin/plugin-info.html)

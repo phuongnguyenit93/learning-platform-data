@@ -1,43 +1,43 @@
-# StringEncoder, StringDecoder và chọn charset tường minh
+# StringEncoder, StringDecoder, and Explicit Charset Selection
 
-> **Chương: Codec và định khung**  
-> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — xây dựng client/server mạng bất đồng bộ với Netty, hiểu `EventLoop`, `ChannelPipeline`, handler, codec và transport TCP/UDP; thực hành quản lý `ByteBuf`, reference counting, backpressure, TLS và `EmbeddedChannel`.  
-> Bài này giải thích vai trò của `StringEncoder`/`StringDecoder`, cách chọn charset thành một phần của protocol, cách kết hợp chúng với framing và cách kiểm thử dữ liệu văn bản Unicode qua pipeline.
+> **Chapter: Codecs and Framing**  
+> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — building asynchronous network clients and servers with Netty, understanding `EventLoop`, `ChannelPipeline`, handlers, codecs, and TCP/UDP transports; practicing `ByteBuf` management, reference counting, backpressure, TLS, and `EmbeddedChannel`.  
+> This lesson explains the roles of `StringEncoder`/`StringDecoder`, making charset selection part of the protocol contract, combining them with framing, and testing Unicode text data through a pipeline.
 
-## 1. Vì sao cần chọn charset rõ ràng?
+## 1. Why Must You Choose a Charset Explicitly?
 
-Một `String` trong Java là chuỗi ký tự được biểu diễn bằng UTF-16 code units. Mạng lại truyền **bytes**. Khi gửi một chuỗi, ứng dụng phải mã hóa ký tự thành byte; khi nhận, ứng dụng phải giải mã byte thành ký tự theo **cùng một charset**.
+A Java `String` is a sequence of characters represented as UTF-16 code units. Networks transmit **bytes**. When sending a string, the application must encode characters into bytes; when receiving, it must decode bytes back into characters using the **exact same charset**.
 
-Ví dụ chuỗi:
+For example, the string:
 
 ~~~text
 Xin chào, tiếng Việt! 🙂
 ~~~
 
-có thể được mã hóa thành các dãy byte khác nhau tùy charset. Nếu client encode bằng UTF-8 nhưng server decode bằng một charset khác, chuỗi nhận được có thể bị sai dấu, xuất hiện ký tự thay thế hoặc trở thành mojibake.
+encodes to different byte sequences depending on the charset. If the client encodes in UTF-8 while the server decodes with another charset, the received string may suffer corrupted diacritics, replacement characters, or mojibake.
 
-Charset vì vậy là một phần của **hợp đồng giao thức**, không phải chi tiết tùy chọn của máy đang chạy.
+Charset is therefore part of the **protocol contract**, not an optional machine-local detail.
 
-Các nguyên tắc cần giữ:
+Principles to uphold:
 
-- Chọn charset cụ thể, thường là `StandardCharsets.UTF_8` cho protocol mới.
-- Dùng cùng charset ở cả chiều encode và decode.
-- Không dựa vào charset mặc định của máy/OS.
-- Định nghĩa framing riêng: charset chỉ chuyển bytes ↔ text, không tự tách message.
-- Xác định chính sách với byte sequence không hợp lệ nếu protocol yêu cầu kiểm tra nghiêm ngặt.
+- Pick an explicit charset, typically `StandardCharsets.UTF_8` for new protocols.
+- Use the same charset for both encoding and decoding.
+- Never rely on the host/OS default charset.
+- Define framing separately: a charset only converts bytes ↔ text and never splits messages on its own.
+- Define a policy for invalid byte sequences if the protocol requires strict validation.
 
-## 2. StringEncoder và StringDecoder làm gì?
+## 2. What Do StringEncoder and StringDecoder Do?
 
-Netty cung cấp hai codec trong package `io.netty.handler.codec.string`:
+Netty provides both codecs in package `io.netty.handler.codec.string`:
 
-| Codec | Hướng | Input | Output | Trách nhiệm |
+| Codec | Direction | Input | Output | Responsibility |
 |---|---|---|---|---|
-| `StringEncoder` | Outbound | `CharSequence` (ví dụ `String`) | `ByteBuf` | Encode ký tự thành bytes theo charset |
-| `StringDecoder` | Inbound | `ByteBuf` | `String` | Decode bytes thành ký tự theo charset |
+| `StringEncoder` | Outbound | `CharSequence` (e.g., `String`) | `ByteBuf` | Encodes characters into bytes per charset |
+| `StringDecoder` | Inbound | `ByteBuf` | `String` | Decodes bytes into characters per charset |
 
 ### 2.1. StringEncoder
 
-Ví dụ:
+Example:
 
 ~~~java
 import io.netty.handler.codec.string.StringEncoder;
@@ -49,14 +49,14 @@ pipeline.addLast(
 );
 ~~~
 
-Khi outbound pipeline nhận một `String`, `StringEncoder` mã hóa nội dung thành `ByteBuf` UTF-8. Nó **không tự thêm**:
+When the outbound pipeline receives a `String`, `StringEncoder` encodes its contents into a UTF-8 `ByteBuf`. It **does not automatically add**:
 
-- Header độ dài;
-- Delimiter như `\n` hoặc `\r\n`;
-- Magic bytes, version hay checksum;
-- Một TCP packet riêng cho chuỗi.
+- A length header;
+- Delimiters such as `\n` or `\r\n`;
+- Magic bytes, versions, or checksums;
+- A dedicated TCP packet for the string.
 
-Nếu protocol yêu cầu length-prefix, cần một framing encoder như `LengthFieldPrepender`. Nếu protocol là dòng, ứng dụng phải thêm delimiter hoặc dùng một encoder delimiter phù hợp.
+If the protocol requires a length prefix, add a framing encoder like `LengthFieldPrepender`. If the protocol is line-oriented, the application must append the delimiter or use a dedicated delimiter encoder.
 
 ### 2.2. StringDecoder
 
@@ -70,66 +70,66 @@ pipeline.addLast(
 );
 ~~~
 
-`StringDecoder` nhận một `ByteBuf` từ inbound pipeline và tạo một `String` bằng charset đã chọn.
+`StringDecoder` accepts a `ByteBuf` from the inbound pipeline and creates a `String` using the chosen charset.
 
-Nó **không phải framing decoder**. Nếu đưa một buffer chứa hai message text nối liền vào `StringDecoder`, kết quả thường là một `String` chứa toàn bộ bytes đó. Nếu đưa một phần đầu message vào, nó không biết phần còn lại sẽ đến trong lần read tiếp theo.
+It **is not a framing decoder**. Feeding a buffer containing two concatenated text messages into `StringDecoder` yields a single `String` containing all those bytes. Feeding half a message means it has no awareness that the rest will arrive on a later read.
 
-### 2.3. Dùng constructor có charset tường minh
+### 2.3. Always Use Constructors With an Explicit Charset
 
-Nên viết:
+Write:
 
 ~~~java
 new StringEncoder(StandardCharsets.UTF_8);
 new StringDecoder(StandardCharsets.UTF_8);
 ~~~
 
-Cách này làm rõ protocol ngay tại nơi cấu hình pipeline. Không nên dựa vào constructor mặc định dù một phiên bản Netty có thể cung cấp default charset; khai báo tường minh giúp code review dễ nhận ra charset client/server phải thống nhất.
+This makes the protocol obvious right at pipeline configuration. Never rely on no-arg constructors even if a Netty version provides a default charset; explicit declaration makes it clear during code review that client and server must agree on the charset.
 
-## 3. Charset phổ biến và cách chọn
+## 3. Common Charsets and How to Choose
 
-| Charset | Đặc điểm | Khuyến nghị |
+| Charset | Characteristics | Recommendation |
 |---|---|---|
-| `UTF-8` | Unicode, độ dài biến thiên từ 1 đến 4 byte cho mỗi code point | Lựa chọn mặc định tốt cho protocol mới |
-| `UTF-16BE` | Unicode, byte order big-endian, thường nhiều byte hơn UTF-8 với văn bản Latin | Chỉ dùng nếu protocol quy định rõ |
-| `UTF-16LE` | Unicode, little-endian | Chỉ dùng nếu protocol quy định rõ |
-| `ISO-8859-1` | Một byte cho mỗi ký tự trong tập Latin-1 | Chỉ dùng cho hệ thống legacy có hợp đồng rõ |
-| Charset mặc định của JVM | Phụ thuộc môi trường/runtime configuration | Không dùng làm wire format |
+| `UTF-8` | Unicode, variable length 1 to 4 bytes per code point | Strong default for new protocols |
+| `UTF-16BE` | Unicode, big-endian byte order, usually larger than UTF-8 for Latin text | Use only if explicitly mandated by protocol |
+| `UTF-16LE` | Unicode, little-endian | Use only if explicitly mandated by protocol |
+| `ISO-8859-1` | Single byte per character in Latin-1 set | Use only for legacy systems with explicit contracts |
+| JVM default charset | Depends on environment/runtime configuration | Never use as a wire format |
 
-### 3.1. UTF-8 phù hợp với protocol mới
+### 3.1. UTF-8 Fits New Protocols
 
-UTF-8 hỗ trợ tiếng Việt, tiếng Anh, emoji và nhiều hệ chữ. Nó tương thích với ASCII cho các ký tự ASCII thông thường: byte của `A` là `0x41` trong cả ASCII và UTF-8.
+UTF-8 supports Vietnamese, English, emojis, and numerous scripts. It is ASCII-compatible for standard ASCII characters: `A` is byte `0x41` in both ASCII and UTF-8.
 
-Nhưng không phải mọi ký tự đều chiếm một byte. Ví dụ, chữ tiếng Việt có dấu và emoji thường cần nhiều byte. Vì vậy, không được tính kích thước payload UTF-8 bằng `String.length()`.
+However, not every character takes one byte. Accented Vietnamese letters and emojis commonly require multiple bytes. Therefore, never measure UTF-8 payload sizes with `String.length()`.
 
-### 3.2. Đừng dùng Charset.defaultCharset()
+### 3.2. Never Use Charset.defaultCharset()
 
-Code không nên viết:
+Code to avoid:
 
 ~~~java
 byte[] bytes = text.getBytes();
 String decoded = new String(bytes);
 ~~~
 
-Hai lời gọi trên dùng charset mặc định của JVM. Hai máy chạy cấu hình khác nhau có thể tạo kết quả khác nhau dù cùng source code.
+Both calls use the JVM default charset. Two machines with different configurations can produce different outputs from the exact same source code.
 
-Hãy viết:
+Write instead:
 
 ~~~java
 byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
 String decoded = new String(bytes, StandardCharsets.UTF_8);
 ~~~
 
-Tương tự, với Netty hãy truyền cùng charset cho `StringEncoder` và `StringDecoder`.
+Similarly, pass the exact same charset to both Netty's `StringEncoder` and `StringDecoder`.
 
-### 3.3. Charset không tự chuẩn hóa Unicode
+### 3.3. Charsets Do Not Normalize Unicode Automatically
 
-Hai chuỗi có thể hiển thị giống nhau nhưng có biểu diễn Unicode khác nhau (ví dụ ký tự dựng sẵn so với ký tự gốc cộng dấu kết hợp). UTF-8 encode/decode không tự biến chúng thành cùng dạng chuẩn.
+Two strings can look identical yet have different Unicode representations (e.g., a precomposed character vs. a base character plus combining mark). UTF-8 encoding/decoding does not normalize them into the same canonical form.
 
-Nếu protocol yêu cầu so sánh hoặc ký số text theo một dạng canonical, hãy định nghĩa Unicode normalization (ví dụ NFC) riêng trong tầng ứng dụng. Không coi chọn UTF-8 là đã giải quyết normalization, case folding hay quy tắc so sánh.
+If the protocol requires comparing or signing text in a canonical form, define Unicode normalization (such as NFC) explicitly at the application layer. Never assume picking UTF-8 resolves normalization, case folding, or comparison rules.
 
-## 4. Độ dài String khác độ dài bytes
+## 4. String Length Differs From Byte Length
 
-Đây là lỗi thường gặp khi dùng length-prefix:
+This is a common bug with length-prefixing:
 
 ~~~java
 String text = "Tiếng Việt 🙂";
@@ -138,40 +138,40 @@ int wrongLength = text.length();
 int actualBytes = text.getBytes(StandardCharsets.UTF_8).length;
 ~~~
 
-`String.length()` đếm UTF-16 code units, không đếm số byte UTF-8. Một ký tự ngoài BMP như emoji có thể chiếm hai UTF-16 code units và bốn byte UTF-8. Ký tự có dấu tiếng Việt cũng có thể cần nhiều byte.
+`String.length()` counts UTF-16 code units, not UTF-8 bytes. A non-BMP character such as an emoji can take two UTF-16 code units and four UTF-8 bytes. Accented Vietnamese characters also take multiple bytes.
 
-Nếu protocol định nghĩa length theo **số byte payload**, hãy tính sau khi encode:
+When a protocol defines length as **payload byte count**, measure after encoding:
 
 ~~~java
 byte[] payload = text.getBytes(StandardCharsets.UTF_8);
 int payloadLength = payload.length;
 ~~~
 
-Trong pipeline Netty, đặt `StringEncoder` trước `LengthFieldPrepender` ở chiều outbound để prepender đo kích thước `ByteBuf` đã encode, tức là số byte thật.
+In a Netty pipeline, place `StringEncoder` ahead of `LengthFieldPrepender` on the outbound path so the prepender measures the encoded `ByteBuf`, which is the true byte count.
 
-### 4.1. Độ dài byte là điều wire protocol cần
+### 4.1. Byte Length Is What the Wire Protocol Needs
 
-| Đại lượng | Đơn vị | Dùng để |
+| Quantity | Unit | Purpose |
 |---|---|---|
-| `String.length()` | UTF-16 code units | Một số thao tác Java trên String |
-| `codePointCount(...)` | Unicode code points | Đếm code point |
-| `getBytes(UTF_8).length` | Bytes | Length field của wire protocol |
-| `ByteBuf.readableBytes()` | Bytes | Số byte payload hiện có |
+| `String.length()` | UTF-16 code units | Certain Java String operations |
+| `codePointCount(...)` | Unicode code points | Counting code points |
+| `getBytes(UTF_8).length` | Bytes | Wire protocol length field |
+| `ByteBuf.readableBytes()` | Bytes | Currently available payload byte count |
 
-Đừng ghi `String.length()` vào header nếu header quy định payload length tính bằng byte. Nếu server cấp phát/đọc theo số sai, frame tiếp theo có thể bị lệch.
+Never write `String.length()` into a header when the header specifies payload length in bytes. If the server allocates or reads using the wrong count, subsequent frames will lose alignment.
 
-## 5. String codec không thay thế framing
+## 5. String Codecs Do Not Replace Framing
 
-TCP là byte stream. Một `channelRead` có thể chứa:
+TCP is a byte stream. A single `channelRead` may contain:
 
-- Một phần UTF-8 sequence;
-- Một phần của message;
-- Nhiều message text ghép liền;
-- Một message đầy đủ và một phần message kế tiếp.
+- Part of a UTF-8 sequence;
+- Part of a message;
+- Multiple concatenated text messages;
+- One complete message plus part of the next message.
 
-`StringDecoder` chỉ giải mã **ByteBuf mà nó nhận**. Nó không biết đâu là ranh giới của message ứng dụng.
+`StringDecoder` simply decodes the **`ByteBuf` it receives**. It has no knowledge of application message boundaries.
 
-### 5.1. Pipeline sai: decode text trước khi tách frame
+### 5.1. Wrong Pipeline: Decoding Text Before Framing
 
 ~~~text
 TCP ByteBuf
@@ -181,25 +181,25 @@ StringDecoder(UTF_8)
 Business
 ~~~
 
-Giả sử protocol dùng `[4-byte length][UTF-8 payload]`. Nếu StringDecoder đứng ngay sau TCP, nó sẽ giải mã cả bốn byte header thành ký tự cùng payload; business nhận dữ liệu có header nhị phân lẫn text. Nếu TCP chia một ký tự UTF-8 qua hai lần nhận, giải mã từng chunk độc lập còn có thể tạo ký tự thay thế.
+Suppose the protocol uses `[4-byte length][UTF-8 payload]`. Putting StringDecoder straight after TCP makes it decode the 4 header bytes into characters alongside the payload; business receives mixed binary headers and text. If TCP splits a multi-byte UTF-8 character across two reads, decoding chunks independently can also produce replacement characters.
 
-### 5.2. Pipeline đúng: framing trước, StringDecoder sau
+### 5.2. Correct Pipeline: Framing First, StringDecoder Second
 
 ~~~text
 TCP bytes
    ↓
 LengthFieldBasedFrameDecoder
    ↓
-ByteBuf chỉ chứa một payload hoàn chỉnh
+ByteBuf holding exactly one complete payload
    ↓
 StringDecoder(UTF_8)
    ↓
-Một String cho mỗi frame
+One String per frame
    ↓
 Business
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 pipeline.addLast(
@@ -219,19 +219,19 @@ pipeline.addLast(
 pipeline.addLast("business", new TextHandler());
 ~~~
 
-`LengthFieldBasedFrameDecoder` chịu trách nhiệm tích lũy và tách frame. `StringDecoder` chỉ nhận payload đã đầy đủ.
+`LengthFieldBasedFrameDecoder` handles cumulation and frame extraction. `StringDecoder` receives only complete payloads.
 
-### 5.3. Tại sao đặc biệt quan trọng với UTF-8?
+### 5.3. Why Is This Especially Important for UTF-8?
 
-Một code point UTF-8 có thể trải trên nhiều byte. Nếu một lần đọc kết thúc giữa sequence, ví dụ mới có byte đầu của một ký tự nhiều byte, decoder text chạy trực tiếp trên từng chunk không có đủ dữ liệu để giải mã ký tự đó.
+A UTF-8 code point can span multiple bytes. If a read ends mid-sequence—for example, holding only the leading byte of a multi-byte character—a text decoder running directly on raw chunks lacks enough bytes to decode that character.
 
-Framing decoder giữ bytes cho tới khi payload frame đầy đủ. Sau đó StringDecoder nhận toàn bộ payload, nên ranh giới chunk của TCP không còn ảnh hưởng tới việc giải mã từng frame.
+The framing decoder retains bytes until the full payload frame arrives. Afterward `StringDecoder` receives the whole payload, so TCP chunk boundaries no longer interfere with per-frame decoding.
 
-Điều này giả định protocol quy định mỗi frame chứa một đơn vị text hợp lệ. Nếu protocol cho phép một text stream không có frame và cần duy trì decoder state qua chunks, hãy dùng một decoder streaming có state (ví dụ `CharsetDecoder` được quản lý xuyên các chunk), không tạo một String độc lập cho mỗi lần `channelRead`.
+This assumes the protocol specifies that each frame contains valid text. If a protocol uses an unframed text stream and must preserve decoder state across chunks, use a stateful streaming decoder (e.g., a `CharsetDecoder` retained across chunks), rather than calling `new String` independently per `channelRead`.
 
-## 6. Cấu hình pipeline hai chiều đúng thứ tự
+## 6. Correctly Ordering a Bidirectional Pipeline
 
-Ví dụ protocol:
+Example protocol:
 
 ~~~text
 Inbound:
@@ -267,8 +267,8 @@ static void configureTextProtocol(
         new StringDecoder(StandardCharsets.UTF_8)
     );
 
-    // Outbound đi từ business về head:
-    // StringEncoder trước, LengthFieldPrepender sau.
+    // Outbound goes from business toward head:
+    // StringEncoder first, LengthFieldPrepender second.
     pipeline.addLast(
         "frameOut",
         new LengthFieldPrepender(4)
@@ -281,9 +281,9 @@ static void configureTextProtocol(
 }
 ~~~
 
-Thứ tự đăng ký handler cần hiểu theo **hai chiều**.
+Handler registration order must be understood in **both directions**.
 
-### 6.1. Inbound đi từ head về tail
+### 6.1. Inbound Flows From Head to Tail
 
 ~~~text
 Socket
@@ -292,11 +292,11 @@ Socket
   → business
 ~~~
 
-- `frameIn` tách bytes thành frame.
-- `textIn` chuyển từng payload `ByteBuf` thành `String`.
-- Business nhận từng String.
+- `frameIn` extracts frames from bytes.
+- `textIn` converts each payload `ByteBuf` into a `String`.
+- Business receives each String.
 
-### 6.2. Outbound đi từ tail về head
+### 6.2. Outbound Flows From Tail Toward Head
 
 ~~~text
 Business
@@ -305,23 +305,23 @@ Business
   → Socket
 ~~~
 
-Khi business handler gọi `ctx.writeAndFlush("Xin chào")`, outbound event đi ngược pipeline:
+When the business handler calls `ctx.writeAndFlush("Xin chào")`, the outbound event travels backward up the pipeline:
 
-1. `StringEncoder` mã hóa String thành UTF-8 ByteBuf;
-2. `LengthFieldPrepender` thêm length field 4 byte dựa trên số byte payload;
-3. Transport ghi chuỗi bytes.
+1. `StringEncoder` encodes the String into a UTF-8 ByteBuf;
+2. `LengthFieldPrepender` prepends a 4-byte length field based on payload byte count;
+3. Transport writes the byte sequence.
 
-Vì outbound đi ngược, `frameOut` được thêm trước `textOut` trong danh sách pipeline. Nếu đảo hai handler, prepender có thể gặp `String` thay vì ByteBuf và không thực hiện đúng việc đóng khung.
+Because outbound runs backward, `frameOut` is registered before `textOut` in the pipeline list. Swapping them makes the prepender see a `String` instead of a ByteBuf and fail to frame properly.
 
-### 6.3. writeAndFlush từ handler context có phạm vi nào?
+### 6.3. Scope of writeAndFlush From a Handler Context
 
-`ctx.writeAndFlush(msg)` đi outbound từ context hiện tại về phía head; các outbound handler nằm **trước** context mới được đi qua. Vì vậy, encoder thường phải được thêm trước business handler. Nếu gọi `channel.writeAndFlush(msg)`, sự kiện bắt đầu từ tail và có đường đi khác; hãy thiết kế/test đúng cách gọi thực tế của ứng dụng.
+`ctx.writeAndFlush(msg)` travels outbound from the current context toward head; only outbound handlers **preceding** that context are traversed. Therefore, encoders generally must be added ahead of the business handler. Calling `channel.writeAndFlush(msg)` starts from tail and takes a different path; design and test according to how the app actually writes.
 
-## 7. StringEncoder không thêm delimiter
+## 7. StringEncoder Does Not Add Delimiters
 
-Nếu protocol là line-based, `StringEncoder` chỉ encode ký tự. Nó không tự nối `\n` hay `\r\n`.
+In a line-based protocol, `StringEncoder` only encodes characters. It does not append `\n` or `\r\n`.
 
-Ví dụ handler cần chủ động tạo delimiter:
+For example, the handler must explicitly supply the delimiter:
 
 ~~~java
 @Override
@@ -332,7 +332,7 @@ protected void channelRead0(
 }
 ~~~
 
-Pipeline inbound có thể dùng:
+Inbound pipeline can use:
 
 ~~~java
 pipeline.addLast(
@@ -350,15 +350,15 @@ pipeline.addLast(
 pipeline.addLast("business", new LineBusinessHandler());
 ~~~
 
-`LineBasedFrameDecoder` nhận các frame kết thúc bằng LF và theo cấu hình mặc định loại delimiter khỏi output; nó cũng xử lý CRLF. Outbound phải thêm delimiter đúng quy ước. Nếu delimiter có thể xuất hiện trong payload, cần escape hoặc chọn length-prefix/binary framing.
+`LineBasedFrameDecoder` accepts LF-terminated frames and strips delimiters by default; it also handles CRLF. Outbound must append delimiters matching the convention. If delimiters can appear in payloads, escape them or choose length-prefix/binary framing.
 
-### 7.1. Không trộn line protocol và length-prefix
+### 7.1. Never Mix Line Protocols and Length-Prefixing
 
-Một protocol nên định nghĩa rõ cách framing. Không gửi length-prefix nhưng lại dùng LineBasedFrameDecoder, hoặc vừa thêm newline vừa giả định newline là một phần của payload nếu peer không cùng quy ước.
+A protocol must clearly specify one framing method. Never send length prefixes to a `LineBasedFrameDecoder`, or append newlines while assuming newlines are payload contents unless both peers share that convention.
 
-## 8. Ví dụ Java: TCP server UTF-8 có length-prefix
+## 8. Java Example: UTF-8 Length-Prefixed TCP Server
 
-Ví dụ dùng Netty 4.1.x và Java 11+. Server bind loopback `127.0.0.1:9000`, nhận mỗi frame UTF-8 thành một String, phản hồi `"ACK:"` cộng nội dung. Cùng charset được dùng ở cả inbound và outbound.
+This example uses Netty 4.1.x and Java 11+. The server binds loopback `127.0.0.1:9000`, receives each UTF-8 frame as a String, and replies `"ACK:"` plus content. The same charset is used both inbound and outbound.
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -398,7 +398,7 @@ public final class Utf8TextServer {
         @Override
         public void exceptionCaught(
                 ChannelHandlerContext ctx, Throwable cause) {
-            // Production: metrics/log có kiểm soát, không log payload.
+            // Production: controlled metrics/logs, never log payloads.
             ctx.close();
         }
     }
@@ -442,35 +442,35 @@ public final class Utf8TextServer {
 }
 ~~~
 
-### 8.1. Luồng một request
+### 8.1. Flow of One Request
 
-Giả sử client gửi chuỗi `"Tiếng Việt 🙂"`:
+Suppose the client sends `"Tiếng Việt 🙂"`:
 
-1. Client encode chuỗi thành UTF-8 bytes.
-2. Client thêm header length bằng **số byte UTF-8**, không phải `String.length()`.
-3. TCP chuyển bytes; server có thể nhận một hoặc nhiều chunks.
-4. `LengthFieldBasedFrameDecoder` tích lũy đủ payload và bỏ header.
-5. `StringDecoder(UTF_8)` tạo String.
-6. `TextHandler` tạo response String.
-7. `StringEncoder(UTF_8)` tạo bytes UTF-8.
-8. `LengthFieldPrepender(4)` thêm length tính theo byte.
-9. Transport ghi outbound bytes.
+1. Client encodes the string into UTF-8 bytes.
+2. Client adds a length header equal to the **UTF-8 byte count**, not `String.length()`.
+3. TCP transfers bytes; the server may receive one or more chunks.
+4. `LengthFieldBasedFrameDecoder` cumulates the full payload and strips the header.
+5. `StringDecoder(UTF_8)` builds the String.
+6. `TextHandler` creates the response String.
+7. `StringEncoder(UTF_8)` builds UTF-8 bytes.
+8. `LengthFieldPrepender(4)` prepends the byte-counted length.
+9. Transport writes outbound bytes.
 
-### 8.2. Bảo vệ kích thước và EventLoop
+### 8.2. Protecting Size and the EventLoop
 
-`MAX_PAYLOAD_BYTES` là giới hạn byte của protocol. Một String có số ký tự nhỏ vẫn có thể chiếm nhiều byte sau UTF-8 encode. Không chỉ kiểm tra `request.length()` khi xác thực kích thước outbound; hãy kiểm tra số byte theo charset hoặc để framing layer giới hạn sau encode.
+`MAX_PAYLOAD_BYTES` is the protocol's byte limit. A String with few characters can still take many bytes after UTF-8 encoding. Do not check only `request.length()` when validating outbound sizes; check encoded byte count or let the framing layer enforce limits after encoding.
 
-`StringEncoder` thực hiện encoding trong outbound pipeline. Với chuỗi cực lớn hoặc công việc chuẩn bị payload nặng, hãy giới hạn kích thước và tránh thực hiện xử lý CPU/blocking kéo dài trên EventLoop. Không dùng `Thread.sleep` hoặc chờ Future đồng bộ trong handler.
+`StringEncoder` performs encoding on the outbound pipeline. For huge strings or heavy payload preparation, cap sizes and avoid prolonged CPU/blocking work on the EventLoop. Never use `Thread.sleep` or synchronous Future waits inside handlers.
 
-### 8.3. Charset ở client phải trùng server
+### 8.3. Client Charset Must Match Server Charset
 
-Client encode bằng UTF-8 nhưng server decode bằng ISO-8859-1 vẫn có thể tạo String mà không ném exception, song nội dung sai. Sai charset không nhất thiết tạo lỗi transport; nó có thể là lỗi **ngữ nghĩa giao thức**.
+A client encoding in UTF-8 while the server decodes in ISO-8859-1 can still produce a String without throwing exceptions, yet yield wrong contents. A charset mismatch does not always cause a transport error; it can be a **protocol semantic error**.
 
-## 9. Strict decoding khi cần từ chối byte sequence sai
+## 9. Strict Decoding When Invalid Byte Sequences Must Be Rejected
 
-`StringDecoder` thuận tiện cho các protocol text thông thường. Tuy nhiên, một số giao thức cần chính sách nghiêm ngặt: byte sequence không hợp lệ phải làm frame thất bại, không được thay bằng ký tự replacement.
+`StringDecoder` is convenient for ordinary text protocols. However, some protocols require a strict policy: invalid byte sequences must fail the frame rather than being replaced with replacement characters.
 
-Khi cần điều khiển `CodingErrorAction`, có thể viết decoder tùy chỉnh dùng `CharsetDecoder`:
+When you need to control `CodingErrorAction`, write a custom decoder using `CharsetDecoder`:
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -487,8 +487,8 @@ import java.util.List;
 public final class StrictUtf8Decoder
         extends MessageToMessageDecoder<ByteBuf> {
 
-    // CharsetDecoder có state và không thread-safe.
-    // Tạo handler riêng cho mỗi Channel; không @Sharable.
+    // CharsetDecoder is stateful and not thread-safe.
+    // Instantiate one handler per Channel; not @Sharable.
     private final java.nio.charset.CharsetDecoder decoder =
         StandardCharsets.UTF_8.newDecoder()
             .onMalformedInput(CodingErrorAction.REPORT)
@@ -513,52 +513,52 @@ public final class StrictUtf8Decoder
                 "Invalid UTF-8 payload", malformed
             );
         }
-        // MessageToMessageDecoder quản lý release input ByteBuf.
+        // MessageToMessageDecoder manages releasing input ByteBuf.
     }
 }
 ~~~
 
-Đây là ví dụ decoder cho một frame text hoàn chỉnh. `ByteBuf.nioBuffer(index,length)` cung cấp view NIO cho vùng dữ liệu; implementation có thể phải tạo view phù hợp với cấu trúc buffer. `CharsetDecoder` được reset cho từng frame nhưng vẫn không được chia sẻ đồng thời giữa các Channel.
+This is a decoder example for a complete text frame. `ByteBuf.nioBuffer(index,length)` returns an NIO view over the data region; implementations may construct a view matching buffer layout. `CharsetDecoder` is reset per frame and must still never be shared concurrently across Channels.
 
-### 9.1. Khi nào cần strict decoding?
+### 9.1. When Is Strict Decoding Needed?
 
-- Protocol yêu cầu từ chối text malformed thay vì thay ký tự;
-- Nội dung được dùng trong chữ ký, canonicalization hoặc định danh;
-- Dữ liệu có thể bị lợi dụng để vượt qua validation giữa các hệ thống;
-- Cần thống nhất hành vi giữa các ngôn ngữ/runtime khác nhau.
+- Protocol mandates rejecting malformed text instead of substituting characters;
+- Contents are used for signatures, canonicalization, or identifiers;
+- Data could be exploited to bypass validation across systems;
+- Consistent behavior across different languages/runtimes is needed.
 
-Không phải mọi protocol đều cần tự viết strict decoder. Với giao thức nội bộ thông thường, `StringDecoder(StandardCharsets.UTF_8)` thường đơn giản và đủ; hãy xác định rõ malformed input policy trong đặc tả.
+Not every protocol needs a custom strict decoder. For ordinary internal protocols, `StringDecoder(StandardCharsets.UTF_8)` is usually simple and sufficient; document the malformed-input policy explicitly in the spec.
 
-### 9.2. Validation charset không thay thế validation nghiệp vụ
+### 9.2. Charset Validation Does Not Replace Business Validation
 
-UTF-8 hợp lệ không đồng nghĩa chuỗi hợp lệ. Ứng dụng vẫn cần kiểm tra độ dài, format, ký tự điều khiển, schema, quyền truy cập và các quy tắc domain. Không dùng “decode thành String thành công” làm validation duy nhất.
+Valid UTF-8 does not mean a valid string. The application still must validate length, format, control characters, schema, authorization, and domain rules. Never treat "successfully decoded to String" as the sole validation.
 
-## 10. Byte order của length field và charset là hai việc khác nhau
+## 10. Length-Field Byte Order and Charset Are Two Separate Concerns
 
-Một frame có thể dùng:
+A frame may use:
 
 ~~~text
-[4 byte length, big-endian][UTF-8 payload]
+[4-byte length, big-endian][UTF-8 payload]
 ~~~
 
-Hai lựa chọn độc lập:
+Two independent choices:
 
-- **Byte order** quy định cách biểu diễn số length trong header;
-- **Charset** quy định cách biểu diễn ký tự trong payload.
+- **Byte order** defines how the numeric length in the header is encoded;
+- **Charset** defines how characters in the payload are encoded.
 
-`LengthFieldPrepender(4)` và cấu hình mặc định tương ứng của `LengthFieldBasedFrameDecoder` thường dùng big-endian. Charset UTF-8 không nói gì về byte order của header.
+`LengthFieldPrepender(4)` and matching defaults of `LengthFieldBasedFrameDecoder` typically use big-endian. UTF-8 charset says nothing about the header's byte order.
 
-Ví dụ length=5 trong big-endian:
+Example length=5 in big-endian:
 
 ~~~text
 00 00 00 05
 ~~~
 
-Nếu peer gửi little-endian `05 00 00 00` nhưng server đọc big-endian, length sẽ khác hoàn toàn. Đừng cố đổi charset để sửa lỗi header byte order.
+If a peer sends little-endian `05 00 00 00` while the server reads big-endian, length will be completely wrong. Never try changing charset to fix a header byte-order mismatch.
 
-### 10.1. Length phải đếm bytes đã encode
+### 10.1. Length Must Count Encoded Bytes
 
-Một cách thủ công rõ ràng:
+An explicit manual example:
 
 ~~~java
 byte[] payload = text.getBytes(StandardCharsets.UTF_8);
@@ -570,13 +570,13 @@ frame.writeBytes(payload);
 ctx.writeAndFlush(frame);
 ~~~
 
-Sau `writeAndFlush(frame)`, outbound pipeline nhận ownership của `frame`; caller không được release hoặc sửa frame sau đó. Trong pipeline dùng StringEncoder + LengthFieldPrepender, các handler thực hiện các bước này cho ứng dụng.
+After `writeAndFlush(frame)`, the outbound pipeline owns `frame`; the caller must not release or modify it afterward. In pipelines using StringEncoder + LengthFieldPrepender, those handlers perform these steps for the application.
 
-## 11. Kiểm thử StringEncoder và StringDecoder với EmbeddedChannel
+## 11. Testing StringEncoder and StringDecoder With EmbeddedChannel
 
-`EmbeddedChannel` giúp kiểm thử codec mà không mở socket thật. Các ví dụ dùng JUnit 5 và Netty 4.1.x.
+`EmbeddedChannel` tests codecs without opening real sockets. Examples use JUnit 5 and Netty 4.1.x.
 
-### 11.1. Test encode/decode UTF-8 riêng biệt
+### 11.1. Unit Testing UTF-8 Encode/Decode Separately
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -633,9 +633,9 @@ final class StringCodecTest {
 }
 ~~~
 
-Test xác minh nội dung Unicode và bytes thực tế theo UTF-8. `readOutbound()` trả `ByteBuf` cho test, vì vậy test release sau khi lấy bytes. `writeInbound()` chuyển ownership của buffer vào decoder pipeline.
+The test verifies Unicode contents and exact UTF-8 wire bytes. `readOutbound()` gives the `ByteBuf` to the test, so the test releases it after copying bytes. `writeInbound()` transfers buffer ownership into the decoder pipeline.
 
-### 11.2. Test pipeline có length-prefix
+### 11.2. Testing a Length-Prefixed Pipeline
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -688,12 +688,12 @@ final class Utf8LengthPrefixedCodecTest {
 
             assertEquals(payload.length, wire.getInt(0));
 
-            // Bàn giao bytes đã đóng khung cho inbound pipeline.
+            // Hand framed bytes over to the inbound pipeline.
             assertTrue(inbound.writeInbound(wire));
             assertEquals(expected, inbound.readInbound());
             assertNull(inbound.readInbound());
         } finally {
-            // wire đã được chuyển vào inbound pipeline; không release lại.
+            // wire was transferred into inbound pipeline; do not release again.
             outbound.finishAndReleaseAll();
             inbound.finishAndReleaseAll();
         }
@@ -701,9 +701,9 @@ final class Utf8LengthPrefixedCodecTest {
 }
 ~~~
 
-Test đọc length header bằng `getInt(0)` mà không thay đổi readerIndex, xác minh nó bằng số byte UTF-8. Header length được tính trên ByteBuf đã encode, không dựa vào số ký tự Java.
+The test peeks the length header with `getInt(0)` without altering readerIndex, confirming it equals the UTF-8 byte count. Header length is computed from the encoded ByteBuf, not Java character count.
 
-### 11.3. Test framing trước decoder khi UTF-8 sequence bị chia giữa TCP chunks
+### 11.3. Testing Framing Before Decoder When a UTF-8 Sequence Is Split Across Chunks
 
 ~~~java
 import io.netty.buffer.Unpooled;
@@ -730,7 +730,7 @@ final class Utf8FragmentedPayloadTest {
             byte[] payload =
                 "🙂".getBytes(StandardCharsets.UTF_8);
 
-            // Header length=4, mới có 2/4 bytes của UTF-8 sequence.
+            // Header length=4, only 2/4 bytes of UTF-8 sequence arrived.
             assertFalse(channel.writeInbound(
                 Unpooled.wrappedBuffer(new byte[] {
                     0, 0, 0, 4, payload[0], payload[1]
@@ -738,7 +738,7 @@ final class Utf8FragmentedPayloadTest {
             ));
             assertNull(channel.readInbound());
 
-            // Hai bytes còn lại hoàn tất payload.
+            // Remaining two bytes complete the payload.
             assertTrue(channel.writeInbound(
                 Unpooled.wrappedBuffer(
                     new byte[] {payload[2], payload[3]}
@@ -754,9 +754,9 @@ final class Utf8FragmentedPayloadTest {
 }
 ~~~
 
-Điểm quan trọng: StringDecoder chỉ chạy sau khi framing decoder đã có **đủ payload bytes**. TCP có thể chia giữa bất kỳ byte nào của ký tự UTF-8; cumulation giữ phần bytes chưa đủ.
+Crucial point: StringDecoder runs only after the framing decoder has **all payload bytes**. TCP can split between any two bytes of a UTF-8 character; cumulation retains the incomplete portion.
 
-### 11.4. Test StringDecoder không tự tách hai message
+### 11.4. Testing That StringDecoder Does Not Split Two Messages
 
 ~~~java
 import io.netty.buffer.Unpooled;
@@ -782,7 +782,7 @@ final class StringDecoderIsNotFramerTest {
                 )
             ));
 
-            // Không có framing decoder nên đây vẫn là một String.
+            // Without a framing decoder, this stays one String.
             assertEquals("firstsecond", channel.readInbound());
             assertNull(channel.readInbound());
         } finally {
@@ -792,57 +792,57 @@ final class StringDecoderIsNotFramerTest {
 }
 ~~~
 
-Test này cố ý không có frame decoder. Nó chứng minh `StringDecoder` không thể tự suy ra ranh giới message từ nội dung text.
+This test intentionally omits a frame decoder. It demonstrates that `StringDecoder` cannot infer message boundaries from text contents on its own.
 
-## 12. Charset mismatch và lỗi Unicode thường gặp
+## 12. Common Charset Mismatches and Unicode Bugs
 
-| Triệu chứng | Nguyên nhân | Cách sửa |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Tiếng Việt bị sai dấu | Encoder/decoder khác charset | Thống nhất UTF-8 hai đầu |
-| Dữ liệu đúng trên máy dev, sai trên server | Dùng charset mặc định JVM | Dùng `StandardCharsets.UTF_8` tường minh |
-| Length header quá ngắn | Dùng `String.length()` | Tính số byte sau encode |
-| Emoji thành dấu hỏi | Charset không biểu diễn được ký tự hoặc chuyển đổi đã thay thế | Dùng UTF-8 và kiểm tra dữ liệu gốc |
-| Một ký tự bị hỏng khi TCP chia chunk | Decode từng chunk trước framing | Cumulate/framing trước StringDecoder |
-| Hai message thành một String | Không có framing | Thêm length-prefix/delimiter/fixed-length |
-| String có ký tự header lạ | StringDecoder đứng trước frame decoder | Đổi thứ tự pipeline |
-| Thiếu newline ở response | Nghĩ StringEncoder tự thêm delimiter | Nối delimiter trong protocol encoder/handler |
-| Chữ nhìn giống nhau nhưng so sánh khác | Unicode normalization khác nhau | Định nghĩa normalization ở tầng nghiệp vụ |
-| Malformed UTF-8 được thay bằng ký tự lạ | Decoder policy không strict | Dùng CharsetDecoder với REPORT nếu protocol yêu cầu |
+| Corrupted Vietnamese diacritics | Encoder/decoder use different charsets | Standardize UTF-8 at both ends |
+| Works on dev machine, fails on server | Used JVM default charset | Use `StandardCharsets.UTF_8` explicitly |
+| Length header too short | Used `String.length()` | Measure byte count after encoding |
+| Emoji turns into question marks | Charset cannot represent character or substitution occurred | Use UTF-8 and inspect source data |
+| Character corrupted when TCP splits chunks | Decoded each chunk before framing | Cumulate/frame before StringDecoder |
+| Two messages merge into one String | Missing framing | Add length-prefix/delimiter/fixed-length |
+| String contains weird header chars | StringDecoder placed before frame decoder | Fix pipeline order |
+| Response missing newline | Assumed StringEncoder adds delimiters | Append delimiter in protocol encoder/handler |
+| Visually identical text fails comparison | Different Unicode normalization forms | Define normalization in business layer |
+| Malformed UTF-8 replaced by strange glyph | Non-strict decoder policy | Use CharsetDecoder with REPORT if protocol requires |
 
-### 12.1. Ký tự thay thế không phải lúc nào cũng báo exception
+### 12.1. Replacement Characters Do Not Always Throw Exceptions
 
-Một API giải mã text có thể dùng hành vi thay thế cho input malformed. Do đó, “decode không ném exception” không đồng nghĩa payload đúng UTF-8 theo quy tắc mà protocol mong đợi. Nếu validation strict là yêu cầu bảo mật/nghiệp vụ, hãy kiểm tra bằng decoder có `CodingErrorAction.REPORT`.
+A text decoding API may apply replacement behavior for malformed input. Therefore, "decoding did not throw" does not prove the payload was valid UTF-8 per your protocol's rules. When strict validation is a security/business requirement, validate using a decoder with `CodingErrorAction.REPORT`.
 
-### 12.2. Không normalize tùy tiện ở transport layer
+### 12.2. Do Not Arbitrarily Normalize at the Transport Layer
 
-Transport codec nên encode/decode theo charset. Quy tắc trim whitespace, lowercase, Unicode NFC/NFKC hoặc chuẩn hóa identifier thuộc tầng protocol/application và phải được quy định rõ. Thay đổi chuỗi âm thầm trong StringEncoder/StringDecoder có thể làm hỏng chữ ký, hash, so sánh hoặc dữ liệu gốc.
+Transport codecs should encode/decode per charset. Rules like trimming whitespace, lowercasing, Unicode NFC/NFKC, or normalizing identifiers belong to the protocol/application layer and must be specified explicitly. Silently altering strings inside StringEncoder/StringDecoder can break signatures, hashes, comparisons, or original data.
 
-## 13. Hiệu năng, bộ nhớ và an toàn trên EventLoop
+## 13. Performance, Memory, and EventLoop Safety
 
-`StringEncoder` thường phải tạo bytes cho chuỗi outbound; `StringDecoder` tạo String inbound. Điều này tiện lợi nhưng không phải zero-copy. Với payload lớn hoặc số lượng message rất cao, cần cân nhắc:
+`StringEncoder` allocates bytes for outbound strings; `StringDecoder` allocates inbound Strings. This is convenient, yet not zero-copy. For large payloads or high message rates, consider:
 
-- Giới hạn max frame bytes và kích thước String;
-- Không tạo nhiều bản copy không cần thiết;
-- Không giữ ByteBuf/retained slice lâu trong queue;
-- Offload công việc blocking/nặng sang executor có giới hạn;
-- Giữ callback trên EventLoop ngắn;
-- Áp dụng watermarks và kiểm soát producer khi Channel không writable.
+- Capping max frame bytes and String sizes;
+- Avoiding unnecessary extra copies;
+- Never holding ByteBufs/retained slices long-term in queues;
+- Offloading blocking/heavy work to a bounded executor;
+- Keeping EventLoop callbacks short;
+- Applying watermarks and throttling producers when Channel is not writable.
 
-### 13.1. Đừng tính byte length bằng cách encode nhiều lần
+### 13.1. Do Not Compute Byte Length by Encoding Repeatedly
 
-Nếu cần length và sau đó cần gửi cùng bytes, có thể encode một lần rồi dùng buffer đó để thêm header, hoặc dùng `LengthFieldPrepender` sau `StringEncoder`. Tránh gọi `text.getBytes(UTF_8)` nhiều lần chỉ để tính size rồi lại encode lần nữa nếu không cần.
+If you need length and then need to send those exact bytes, encode once and reuse that buffer to add the header, or place `LengthFieldPrepender` after `StringEncoder`. Avoid calling `text.getBytes(UTF_8)` repeatedly just to measure size and then encoding again unnecessarily.
 
-### 13.2. Giới hạn outbound cũng quan trọng
+### 13.2. Outbound Limits Matter Too
 
-Một String dài nhiều megabyte có thể khiến encoder tạo ByteBuf lớn. Max inbound frame không tự giới hạn outbound String. Validate payload theo byte length hoặc có giới hạn domain trước khi write; nếu Channel không writable, áp dụng queue có giới hạn hoặc từ chối/defer theo protocol.
+A multi-megabyte String can cause the encoder to allocate a huge ByteBuf. Max inbound frame limits do not automatically bound outbound Strings. Validate payloads by byte length or apply domain limits before writing; if the Channel is not writable, enforce bounded queues or reject/defer per protocol.
 
-### 13.3. String immutable nhưng ByteBuf không mặc nhiên immutable
+### 13.3. String Is Immutable, While ByteBuf Is Not Inherently Immutable
 
-Sau khi `StringEncoder` tạo ByteBuf và pipeline nhận ownership, caller không thao tác lên buffer đó. Ở tầng business, String là immutable; nếu chuyển String sang worker, không có reference-counted buffer inbound bị giữ lại. Tuy nhiên, queue chứa String lớn vẫn tiêu thụ heap và cần giới hạn.
+Once `StringEncoder` creates a ByteBuf and transfers ownership to the pipeline, the caller must not touch that buffer. At the business layer, Strings are immutable; passing a String to a worker holds no inbound reference-counted buffer. Still, queues of large Strings consume heap and must be bounded.
 
-## 14. TLS và thứ tự codec
+## 14. TLS and Codec Ordering
 
-Khi TLS được dùng, `SslHandler` giải mã dữ liệu trước khi application framing chạy. Một pipeline điển hình:
+When TLS is enabled, `SslHandler` decrypts data before application framing runs. A typical pipeline:
 
 ~~~text
 Inbound:
@@ -854,93 +854,93 @@ Business → StringEncoder(UTF-8) → LengthFieldPrepender
     → SslHandler → TCP
 ~~~
 
-Trong danh sách handler, `SslHandler` thường được thêm gần head, trước framing/text codecs. Outbound đi ngược pipeline nên bytes đã được encode và đóng khung sẽ qua `SslHandler` để mã hóa.
+In the handler list, `SslHandler` is normally added near head, before framing/text codecs. Outbound traverses backward, so encoded and framed bytes flow through `SslHandler` for encryption.
 
-TLS record boundary không phải application message boundary. Dù TLS handshake thành công, vẫn cần length-prefix hoặc delimiter để tách các String. Chỉ xử lý thông tin nhạy cảm sau khi handshake và xác thực peer hoàn tất theo chính sách ứng dụng.
+TLS record boundaries are not application message boundaries. Even after a successful TLS handshake, length-prefixing or delimiters are still needed to split Strings. Process sensitive data only after the handshake and peer verification complete per application policy.
 
-## 15. Những hiểu nhầm thường gặp
+## 15. Common Misconceptions
 
-| Hiểu nhầm | Thực tế |
+| Misconception | Reality |
 |---|---|
-| StringEncoder tự thêm length | Nó encode CharSequence thành ByteBuf; cần framing encoder riêng |
-| StringDecoder tự tách TCP messages | Nó decode một ByteBuf thành String; không định khung |
-| String.length() là payload byte length | Đếm UTF-16 code units |
-| UTF-8 mọi ký tự đều một byte | Ký tự Unicode có thể cần 1–4 bytes |
-| Cùng charset name là đủ cho toàn protocol | Còn framing, byte order, malformed policy, normalization |
-| Charset default giống nhau trên mọi máy | Không nên giả định |
-| Decode từng TCP chunk là an toàn | Chunk có thể cắt giữa UTF-8 sequence |
-| StringEncoder thêm newline | Delimiter phải do protocol/handler thêm |
-| LengthFieldPrepender đo String.length | Nó làm việc với outbound ByteBuf đã encode |
-| TLS record tương ứng một String | TLS và application framing là hai lớp |
-| StringDecoder không giải phóng ByteBuf input | Codec decoder quản lý input theo hợp đồng MessageToMessageDecoder |
-| UTF-8 hợp lệ đồng nghĩa nội dung hợp lệ | Vẫn cần validation nghiệp vụ |
+| StringEncoder adds length automatically | It encodes CharSequence into ByteBuf; needs separate framing encoder |
+| StringDecoder splits TCP messages automatically | It decodes one ByteBuf into String; does not frame |
+| String.length() is payload byte length | Counts UTF-16 code units |
+| Every UTF-8 character is one byte | Unicode characters can take 1–4 bytes |
+| Same charset name covers the whole protocol | Also need framing, byte order, malformed policy, normalization |
+| Default charset is identical across machines | Never assume this |
+| Decoding each TCP chunk independently is safe | Chunks can split mid-UTF-8 sequence |
+| StringEncoder adds newlines | Delimiters must be added by protocol/handler |
+| LengthFieldPrepender measures String.length | It operates on already-encoded outbound ByteBufs |
+| One TLS record equals one String | TLS and application framing are separate layers |
+| StringDecoder never releases input ByteBufs | Codec decoder manages inputs per MessageToMessageDecoder contract |
+| Valid UTF-8 means valid content | Business validation is still required |
 
-## 16. Bài tập vận dụng
+## 16. Practice Exercises
 
-### Bài tập 1 — Chọn charset cho protocol
+### Exercise 1 — Choose a Charset for a Protocol
 
-Thiết kế một protocol text mới. Chọn charset, quy định charset đó trong tài liệu wire format, và giải thích vì sao không dùng charset mặc định JVM. Nêu cách hai bên xác nhận cấu hình giống nhau.
+Design a new text protocol. Pick a charset, document it in the wire format spec, and explain why JVM default charset must not be used. State how both sides confirm identical configuration.
 
-### Bài tập 2 — Tính length đúng
+### Exercise 2 — Compute Exact Length
 
-Với các chuỗi `"A"`, `"Tiếng Việt"` và `"🙂"`, so sánh `String.length()`, `codePointCount` và số byte `getBytes(StandardCharsets.UTF_8).length`. Giải thích vì sao length-prefix phải đếm byte.
+For strings `"A"`, `"Tiếng Việt"`, and `"🙂"`, compare `String.length()`, `codePointCount`, and `getBytes(StandardCharsets.UTF_8).length`. Explain why length prefixes must count bytes.
 
-### Bài tập 3 — Sửa pipeline sai
+### Exercise 3 — Fix a Broken Pipeline
 
-Pipeline hiện tại:
+Current pipeline:
 
 ~~~java
 pipeline.addLast(new StringDecoder(StandardCharsets.UTF_8));
 pipeline.addLast(new LengthFieldBasedFrameDecoder(1028, 0, 4, 0, 4));
 ~~~
 
-Giải thích vì sao sai và sắp xếp lại theo inbound/outbound. Nêu chiều đi của event qua từng handler.
+Explain why it is wrong and reorder it for inbound/outbound. Trace event flow through each handler.
 
-### Bài tập 4 — StringDecoder không phải framer
+### Exercise 4 — StringDecoder Is Not a Framer
 
-Một client gửi `"one"` và `"two"` trong hai lần write. Server nhận `"onetwo"` trong một String. Hãy giải thích vì sao hợp lệ theo TCP và thêm framing length-prefix để server nhận hai String riêng.
+A client sends `"one"` and `"two"` in two writes. The server receives `"onetwo"` in one String. Explain why that is valid over TCP and add length-prefix framing so the server receives two separate Strings.
 
-### Bài tập 5 — UTF-8 bị chia giữa chunks
+### Exercise 5 — UTF-8 Split Across Chunks
 
-Payload chứa một emoji UTF-8 bốn byte. TCP đưa header + hai byte đầu trong lần read thứ nhất, hai byte còn lại trong lần thứ hai. Mô tả tại sao framing decoder phải đợi đủ payload trước StringDecoder và viết EmbeddedChannel test.
+A payload contains a four-byte UTF-8 emoji. TCP delivers header + first two bytes on read 1, and the remaining two bytes on read 2. Describe why the framing decoder must wait for the full payload before StringDecoder, and write an EmbeddedChannel test.
 
-### Bài tập 6 — Strict malformed input
+### Exercise 6 — Strict Malformed Input
 
-Viết một decoder dùng `CharsetDecoder` với `CodingErrorAction.REPORT`. Nêu cách xử lý `CharacterCodingException`, vì sao CharsetDecoder không nên được dùng đồng thời bởi nhiều Channel, và khi nào nên đóng kết nối.
+Write a decoder using `CharsetDecoder` with `CodingErrorAction.REPORT`. Explain how to handle `CharacterCodingException`, why CharsetDecoder must not be shared across Channels concurrently, and when to close the connection.
 
-### Bài tập 7 — Line protocol
+### Exercise 7 — Line Protocol
 
-Dùng `LineBasedFrameDecoder` và `StringDecoder` cho inbound. Viết response thêm `\r\n` trước `StringEncoder`. Nêu điều gì xảy ra nếu payload có newline và protocol chưa định nghĩa escaping.
+Use `LineBasedFrameDecoder` and `StringDecoder` inbound. Write responses appending `\r\n` before `StringEncoder`. Explain what happens if a payload contains a newline and the protocol defines no escaping.
 
-### Bài tập 8 — LengthFieldPrepender
+### Exercise 8 — LengthFieldPrepender
 
-Với chuỗi `"Tiếng Việt 🙂"`, tạo UTF-8 payload rồi kiểm tra header length bằng số byte. Viết test nối các outbound ByteBuf từ `EmbeddedChannel` và parse lại header/payload.
+For `"Tiếng Việt 🙂"`, produce the UTF-8 payload and verify the length header equals the byte count. Write a test merging outbound ByteBufs from `EmbeddedChannel` and re-parsing header/payload.
 
-### Bài tập 9 — TLS pipeline
+### Exercise 9 — TLS Pipeline
 
-Vẽ pipeline inbound/outbound khi có `SslHandler`, framing decoder, StringDecoder, StringEncoder và LengthFieldPrepender. Giải thích tại sao TLS records không thay application framing.
+Diagram the inbound/outbound pipeline with `SslHandler`, framing decoder, StringDecoder, StringEncoder, and LengthFieldPrepender. Explain why TLS records do not replace application framing.
 
-### Bài tập 10 — Bounded processing
+### Exercise 10 — Bounded Processing
 
-Một client gửi nhiều String dài, trong khi worker xử lý chậm và Channel outbound trở nên non-writable. Thiết kế giới hạn frame bytes, bounded queue, timeout, cách từ chối/defer request và metrics mà không block EventLoop.
+A client sends many long Strings while workers run slowly and the outbound Channel becomes non-writable. Design frame byte limits, bounded queues, timeouts, request rejection/deferral, and metrics without blocking the EventLoop.
 
-## 17. Checklist trước khi triển khai
+## 17. Pre-Deployment Checklist
 
-- [ ] Chọn charset cụ thể, ưu tiên UTF-8 cho protocol mới.
-- [ ] Cấu hình cùng charset ở StringEncoder và StringDecoder.
-- [ ] Không dựa vào `Charset.defaultCharset()` hoặc overload không nêu charset.
-- [ ] Tính length theo số byte sau encode, không theo `String.length()`.
-- [ ] Đặt framing decoder trước StringDecoder ở inbound.
-- [ ] Đặt StringEncoder trước LengthFieldPrepender theo chiều outbound.
-- [ ] Nhớ StringEncoder không tự thêm delimiter hoặc length field.
-- [ ] Không dùng StringDecoder như TCP message framer.
-- [ ] Giữ trọn UTF-8 payload trước khi decode; không decode tùy tiện từng TCP chunk.
-- [ ] Định nghĩa malformed input policy; dùng strict CharsetDecoder khi cần.
-- [ ] Phân biệt charset, byte order, framing và Unicode normalization.
-- [ ] Giới hạn payload bytes cả inbound và outbound.
-- [ ] Hiểu StringEncoder/StringDecoder có tạo dữ liệu mới, không zero-copy.
-- [ ] Không block EventLoop; giới hạn queue và áp dụng backpressure.
-- [ ] Test Unicode, multibyte split, frame concatenation, charset mismatch và wire bytes bằng EmbeddedChannel.
-- [ ] Bổ sung integration test TCP/TLS cho môi trường thật.
+- [ ] Choose an explicit charset, preferring UTF-8 for new protocols.
+- [ ] Configure the exact same charset in StringEncoder and StringDecoder.
+- [ ] Never rely on `Charset.defaultCharset()` or charset-less overloads.
+- [ ] Compute length by encoded byte count, not `String.length()`.
+- [ ] Place framing decoder before StringDecoder on inbound.
+- [ ] Place StringEncoder before LengthFieldPrepender on the outbound path.
+- [ ] Remember StringEncoder does not add delimiters or length fields.
+- [ ] Never use StringDecoder as a TCP message framer.
+- [ ] Retain complete UTF-8 payloads before decoding; never decode raw TCP chunks arbitrarily.
+- [ ] Define a malformed-input policy; use a strict CharsetDecoder when required.
+- [ ] Keep charset, byte order, framing, and Unicode normalization distinct.
+- [ ] Cap payload bytes both inbound and outbound.
+- [ ] Understand StringEncoder/StringDecoder allocate new data and are not zero-copy.
+- [ ] Never block the EventLoop; bound queues and apply backpressure.
+- [ ] Test Unicode, multi-byte splits, frame concatenation, charset mismatches, and wire bytes with EmbeddedChannel.
+- [ ] Add real TCP/TLS integration tests.
 
-**Kết luận:** `StringEncoder` và `StringDecoder` chỉ chuyển đổi giữa text và bytes theo charset; chúng không xác định ranh giới message của TCP. Chọn charset tường minh — thường là UTF-8 — và dùng cùng cấu hình ở hai đầu. Với protocol có length-prefix hoặc delimiter, hãy **framing trước rồi mới decode text** ở inbound; outbound thì encode String thành bytes trước khi thêm header. Luôn tính length theo số byte, kiểm thử ký tự nhiều byte và đặt giới hạn tài nguyên để codec văn bản hoạt động chính xác trong Netty bất đồng bộ.
+**Conclusion:** `StringEncoder` and `StringDecoder` solely convert between text and bytes per a charset; they do not establish TCP message boundaries. Choose an explicit charset—usually UTF-8—and configure both ends identically. For length-prefixed or delimiter-based protocols, **frame first then decode text** inbound; outbound, encode Strings into bytes before prepending headers. Always measure length in bytes, test multi-byte characters, and enforce resource bounds so text codecs run reliably in asynchronous Netty.

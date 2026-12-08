@@ -1,206 +1,206 @@
-# Partial read, partial write và trách nhiệm theo dõi trạng thái
+# Partial Read, Partial Write, and State Tracking Responsibility
 
-## 1. Vì sao một lần đọc hoặc ghi chưa chắc đã xong?
+## 1. Why Might a Single Read or Write Not Finish?
 
-Trong Java I/O, đặc biệt khi xây dựng server theo mô hình **Reactor** với `Selector` và `SocketChannel` ở chế độ non-blocking, thao tác đọc/ghi thường chỉ thực hiện **một phần** công việc đang mong muốn. Điều này đúng ngay cả khi hệ thống mạng hoàn toàn bình thường.
+In Java I/O, especially when building servers using the **Reactor** pattern with `Selector` and `SocketChannel` in non-blocking mode, read/write operations often complete only **part** of the desired work. This holds true even when the network is completely healthy.
 
-Ví dụ, ứng dụng cần gửi một frame có độ dài **12 byte** trên TCP. Một chuỗi kết quả có thể xảy ra:
+For example, an application needs to send a **12-byte** frame over TCP. One possible sequence of outcomes is:
 
 ```text
-Ứng dụng có 12 byte cần gửi
-  write(buffer) -> 5     còn 7 byte
-  write(buffer) -> 0     chưa gửi thêm byte nào
-  [socket sẵn sàng ghi ở thời điểm sau]
-  write(buffer) -> 7     hết byte chờ ghi phía ứng dụng
+Application has 12 bytes to send
+  write(buffer) -> 5     7 bytes remaining
+  write(buffer) -> 0     no additional bytes sent yet
+  [socket becomes writable at a later time]
+  write(buffer) -> 7     no application bytes left to write
 
-Phía nhận, cùng 12 byte ấy có thể xuất hiện:
+On the receiving side, those same 12 bytes may arrive as:
   read(buffer) -> 2
   read(buffer) -> 8
   read(buffer) -> 2
 ```
 
-Số byte một lần `write()` phía gửi hoàn tất **không buộc** phải bằng số byte một lần `read()` phía nhận lấy được. TCP cung cấp một **dòng byte có thứ tự**, không giữ ranh giới của lời gọi gửi hay ranh giới bản tin. Hệ điều hành có thể chỉ cho phép ghi một phần vì vùng đệm gửi còn ít chỗ; bên nhận có thể đọc khi mới có một phần dữ liệu.
+The number of bytes completed by one `write()` on the sender **does not have to** equal the number of bytes retrieved by one `read()` on the receiver. TCP provides an **ordered byte stream**, preserving neither send-call boundaries nor message boundaries. The operating system may allow only a partial write because little room remains in the send buffer; the receiver may read when only part of the data has arrived.
 
-Trong học phần `RUNTIME_NETWORK_ENGINE_NETTY`, hiểu hai loại tiến độ này giúp thiết kế client/server bất đồng bộ, dùng `EventLoop` và `Channel` đúng cách, tổ chức pipeline/codec trên TCP, quản lý `ByteBuf` và backpressure, tránh làm nghẽn event loop. Kiến thức này cũng giúp hiểu tại sao Netty phải quản lý các hàng đợi dữ liệu ghi và decoder phải tích lũy dữ liệu chưa đủ.
+In the `RUNTIME_NETWORK_ENGINE_NETTY` module, understanding both kinds of partial progress helps design asynchronous clients/servers, use `EventLoop` and `Channel` properly, organize pipelines/codecs over TCP, manage `ByteBuf` and backpressure, and avoid stalling the event loop. This knowledge also explains why Netty must manage outbound write queues and decoders must accumulate incomplete data.
 
-**Mục tiêu của bài:** phân biệt partial read và partial write; hiểu kết quả trả về của Java NIO; xác định trạng thái cần lưu qua nhiều sự kiện; xử lý `OP_READ`/`OP_WRITE` trong Reactor; nhận biết Netty làm giúp phần nào và ứng dụng vẫn phải chịu trách nhiệm gì.
+**Lesson objectives:** distinguish partial read and partial write; understand Java NIO return values; identify state that must be retained across multiple events; handle `OP_READ`/`OP_WRITE` in Reactor; recognize what Netty handles for you versus what the application remains responsible for.
 
-## 2. Bản chất của partial read
+## 2. The Nature of Partial Read
 
-### 2.1. Một lần đọc nhận được gì?
+### 2.1. What Does One Read Return?
 
-`SocketChannel.read(ByteBuffer dst)` đọc một lượng byte từ socket vào phần còn trống của buffer và trả về một số nguyên:
+`SocketChannel.read(ByteBuffer dst)` reads some bytes from the socket into the remaining space of the buffer and returns an integer:
 
-| Giá trị trả về | Ý nghĩa | Hướng xử lý |
+| Return value | Meaning | How to handle |
 | --- | --- | --- |
-| `n > 0` | Có đúng `n` byte được đặt vào buffer; vị trí `position` tăng tương ứng | Phân tích số byte đã nhận; giữ phần còn thiếu của frame |
-| `n == 0` | Lần gọi này không chuyển thêm byte nào | Với non-blocking channel, dừng vòng đọc hiện tại và chờ sự kiện mới; **không suy ra EOF** |
-| `n == -1` | Phía đối tác đã kết thúc luồng nhập của socket này (end-of-stream) | Thực hiện chính sách EOF/half-close, xử lý frame còn dở và dọn tài nguyên theo giao thức |
+| `n > 0` | Exactly `n` bytes were placed into the buffer; `position` advances accordingly | Parse the received bytes; retain any incomplete remainder of a frame |
+| `n == 0` | This call transferred no additional bytes | On a non-blocking channel, stop the current read loop and wait for a new event; **do not infer EOF** |
+| `n == -1` | The peer ended this socket's input stream (end-of-stream) | Execute EOF/half-close policy, handle truncated frames, and clean up resources per protocol |
 
-Kết quả đọc còn chịu giới hạn của `dst.remaining()`: nếu buffer chỉ còn chỗ cho 3 byte, một lần `read(dst)` không thể đặt vào đó 10 byte.
+The read result is also bounded by `dst.remaining()`: if the buffer only has room for 3 bytes, a single `read(dst)` cannot place 10 bytes into it.
 
-Giả sử giao thức quy định `[4 byte length][payload]`. Một lần đọc trả về đúng 2 byte đầu tiên của header. Việc trả kết quả này **không có nghĩa** bản tin dài 2 byte. Ứng dụng phải giữ 2 byte và chờ nhận đủ 4 byte header, rồi tiếp tục nhận đúng số byte payload.
+Suppose the protocol specifies `[4-byte length][payload]`. One read returns only the first 2 bytes of the header. Returning that result **does not mean** the message is 2 bytes long. The application must keep those 2 bytes, wait until all 4 header bytes arrive, and then continue receiving the exact number of payload bytes.
 
-### 2.2. Partial read có hai cấp độ
+### 2.2. Partial Read Has Two Levels
 
-- **Cấp socket/buffer:** một lần `read` không lấp đầy `ByteBuffer` mong muốn. Bộ nhớ đệm còn thiếu byte, dù có thể socket vẫn đang hoạt động tốt.
-- **Cấp giao thức:** dữ liệu đã đọc có thể chứa chưa trọn một frame, đúng một frame, hoặc nhiều frame cộng thêm đầu frame kế tiếp.
+- **Socket/buffer level:** a single `read` does not fill the desired `ByteBuffer`. The buffer still lacks bytes even though the socket may be working fine.
+- **Protocol level:** the bytes read may contain less than one complete frame, exactly one frame, or multiple frames plus the beginning of the next frame.
 
-Ví dụ `read() -> 50` không nói được có bao nhiêu message. Nếu ba message có độ dài 10, 20 và 20 byte, 50 byte có thể tạo đúng ba message; nếu message tiếp theo dài 100 byte, 50 byte chỉ là phần đầu.
+For instance, `read() -> 50` tells nothing about how many messages are present. If three messages have lengths 10, 20, and 20 bytes, 50 bytes could form three messages; if the next message is 100 bytes long, 50 bytes are just its beginning.
 
-**Nguyên tắc:** chỉ xử lý nghiệp vụ khi một frame được xác định là hoàn chỉnh theo **quy tắc framing**. Không sử dụng số lần `read()` hay thời điểm `channelReadComplete` làm dấu kết thúc thông điệp.
+**Rule:** execute business processing only when a frame is determined to be complete under the **framing rules**. Never use the count of `read()` calls or the `channelReadComplete` callback as a message boundary.
 
-### 2.3. ByteBuffer: vị trí đọc/ghi phải được chuyển đúng
+### 2.3. ByteBuffer: Read/Write Positions Must Be Transitioned Properly
 
-`ByteBuffer` sử dụng ba thuộc tính quan trọng: `capacity` (dung lượng), `limit` (giới hạn vùng được thao tác) và `position` (vị trí hiện tại). Vòng xử lý NIO điển hình:
+`ByteBuffer` uses three key properties: `capacity` (total capacity), `limit` (boundary of the accessible region), and `position` (current index). Typical NIO processing cycle:
 
 ```java
-int n = channel.read(buffer); // Ghi byte nhận vào vùng từ position tới limit
+int n = channel.read(buffer); // Write received bytes from position to limit
 if (n > 0) {
-    buffer.flip();             // Chuyển sang chế độ đọc byte vừa nhận
+    buffer.flip();             // Switch to reading newly received bytes
     parseAvailableBytes(buffer);
-    buffer.compact();          // Giữ byte chưa tiêu thụ, chuẩn bị nhận tiếp
+    buffer.compact();          // Keep unconsumed bytes, prepare to receive more
 } else if (n == -1) {
     handleEndOfStream(channel);
 }
-// n == 0: để Reactor chờ sự kiện đọc tiếp theo.
+// n == 0: let Reactor wait for the next read event.
 ```
 
-Đây là **khung minh họa**, phụ thuộc cách `parseAvailableBytes` quản lý phần chưa đủ:
+This is an **illustrative skeleton**, depending on how `parseAvailableBytes` manages incomplete parts:
 
-- `flip()` đặt `limit` tại vị trí vừa ghi và đưa `position` về 0.
-- Parser chỉ được tiêu thụ những byte thuộc message hoàn chỉnh; khi thiếu byte, phải giữ lại phần chưa hoàn chỉnh hoặc lưu trạng thái tương đương.
-- `compact()` dồn byte chưa đọc về đầu buffer, đưa buffer về chế độ ghi mà **không xóa phần byte còn thiếu**.
-- Gọi `clear()` ngay sau khi parse chưa xong sẽ làm mất dữ liệu còn dở. Không `flip()`/`compact()` đúng cách cũng dễ gây đọc rác hoặc bỏ qua byte.
+- `flip()` sets `limit` to the write position and resets `position` to 0.
+- The parser may only consume bytes belonging to complete messages; when bytes are missing, it must keep the incomplete portion or store equivalent state.
+- `compact()` shifts unread bytes to the start of the buffer and returns it to write mode **without erasing the incomplete bytes**.
+- Calling `clear()` right after incomplete parsing discards unfinished data. Failing to `flip()`/`compact()` properly also easily causes reading garbage or skipping bytes.
 
-Với frame có thể lớn hơn kích thước buffer cố định, ứng dụng cần bộ tích lũy hoặc state machine; không thể dựa vào một `ByteBuffer.allocate(1024)` để chứa mọi frame tùy ý.
+For frames that may exceed a fixed buffer size, the application needs an accumulator or state machine; it cannot rely on one `ByteBuffer.allocate(1024)` to hold arbitrary frames.
 
-## 3. Bản chất của partial write
+## 3. The Nature of Partial Write
 
-### 3.1. Một lần ghi có thể chuyển ít hơn số byte cần gửi
+### 3.1. One Write May Transfer Fewer Bytes Than Needed
 
-Đối với `SocketChannel.write(ByteBuffer src)`, số byte trả về cho biết **bao nhiêu byte đã được channel chấp nhận trong lần ghi đó**:
+For `SocketChannel.write(ByteBuffer src)`, the returned count indicates **how many bytes the channel accepted in that write call**:
 
-| Kết quả | Diễn giải | Trạng thái cần làm |
+| Result | Interpretation | Action needed |
 | --- | --- | --- |
-| `n > 0` nhưng `src.hasRemaining() == true` | Mới ghi được một phần buffer | **Giữ lại đúng buffer và vị trí của nó**, chờ ghi tiếp |
-| `n == 0` | Chưa thể ghi thêm trong lần này, thường do không sẵn chỗ ở đường gửi non-blocking | Giữ dữ liệu pending; đăng ký quan tâm `OP_WRITE` rồi trả quyền cho Reactor |
-| `src.hasRemaining() == false` | Mọi byte trong buffer này đã đi qua lời gọi ghi | Lấy buffer tiếp theo trong queue nếu có |
-| Phát sinh lỗi I/O | Kết nối hoặc tài nguyên gặp lỗi | Hủy/hoàn tất thao tác pending theo chính sách, đóng hoặc báo lỗi |
+| `n > 0` and `src.hasRemaining() == true` | Only part of the buffer was written | **Keep the exact same buffer and its position**, wait to write the rest |
+| `n == 0` | Cannot write more right now, usually due to lack of space in the non-blocking send path | Keep pending data; register `OP_WRITE` interest and yield control back to Reactor |
+| `src.hasRemaining() == false` | All bytes in this buffer have passed through the write call | Pop the next buffer from the queue if present |
+| I/O error occurs | Connection or resource encountered an error | Cancel/fail pending operations per policy, close or report error |
 
-Sau khi `channel.write(buffer)` ghi thành công một phần, `ByteBuffer.position()` **đã tiến lên**. Lần sau gọi lại với **cùng buffer** sẽ tiếp tục ở byte còn thiếu. Nếu ứng dụng tạo lại buffer từ đầu cho mỗi lần gọi, dữ liệu có thể bị gửi lặp. Nếu vội bỏ buffer khi `write()` trả về số dương nhưng chưa hết, dữ liệu bị mất.
+After `channel.write(buffer)` writes partially, `ByteBuffer.position()` **has already advanced**. Calling again later with **the same buffer** resumes at the remaining bytes. If the application recreates the buffer from scratch on each call, data may be sent twice. If it prematurely discards the buffer when `write()` returns positive but incomplete, data is lost.
 
-Ví dụ cụ thể:
+Concrete example:
 
 ```text
-ByteBuffer chứa ABCDEFGHI
+ByteBuffer contains ABCDEFGHI
 position = 0, limit = 9
 
 write -> 4
 position = 4, remaining = 5
-Các byte còn phải ghi: EFGHI
+Bytes left to write: EFGHI
 
 write -> 0
 position = 4, remaining = 5
-Không được bỏ buffer, không tạo lại "ABCDEFGHI".
+Do not discard the buffer, do not recreate "ABCDEFGHI".
 
 write -> 5
 position = 9, remaining = 0
-Có thể bỏ buffer khỏi hàng đợi ghi.
+May remove the buffer from the write queue.
 ```
 
-**Ghi xong phía local** chưa phải bằng chứng phía client đã giải mã hoặc xử lý dữ liệu. TCP có send buffer ở kernel, dữ liệu còn phải đi qua mạng. Nếu nghiệp vụ cần xác nhận, hãy định nghĩa ACK tại tầng ứng dụng.
+**Finishing local writes** is not proof that the client has decoded or processed the data. TCP has a kernel send buffer, and data must still travel across the network. If business logic requires confirmation, define an ACK at the application layer.
 
-### 3.2. Vì sao không nên ghi trong vòng lặp vô hạn?
+### 3.2. Why You Should Not Write in an Unbounded Loop
 
-Mã như sau là một lỗi thường gặp trong non-blocking mode:
+Code like the following is a common mistake in non-blocking mode:
 
 ```java
-// CÁCH LÀM SAI: có thể quay vòng CPU nếu write() luôn trả về 0.
+// WRONG: can spin the CPU if write() keeps returning 0.
 while (buffer.hasRemaining()) {
     socketChannel.write(buffer);
 }
 ```
 
-Nếu socket đang không chấp nhận thêm byte, `write()` có thể trả về 0 liên tục. Vòng lặp sẽ đốt CPU và chặn xử lý I/O của các kết nối khác trên cùng Reactor.
+If the socket is not currently accepting more bytes, `write()` may return 0 repeatedly. The loop will burn CPU and block I/O handling for other connections on the same Reactor.
 
-Cách đúng là **lưu tiến độ rồi trả quyền điều khiển**: queue giữ buffer còn byte, Selector được cấu hình theo dõi khả năng ghi, và handler tiếp tục khi sự kiện phù hợp xuất hiện.
+The right approach is **save progress and yield control**: the queue holds buffers with remaining bytes, the Selector is configured to watch writability, and the handler resumes when the appropriate event fires.
 
-## 4. Reactor quản lý tiến độ bằng state machine
+## 4. Reactor Manages Progress with a State Machine
 
-Mô hình Reactor thường dùng một `Selector` theo dõi nhiều `SelectableChannel`. Khi một channel báo sẵn sàng đọc, Reactor gọi handler tương ứng. Khi có dữ liệu cần gửi và socket sẵn sàng ghi, Reactor gọi handler ghi.
+The Reactor model typically uses one `Selector` watching multiple `SelectableChannel`s. When a channel reports readable, the Reactor invokes the corresponding handler. When outbound data exists and the socket is writable, the Reactor invokes the write handler.
 
 ```mermaid
 flowchart TB
     S["Selector.select()"]
     E{"Selected key"}
-    R["OP_READ<br/>đọc byte sẵn có"]
-    RA{"Frame đã đủ?"}
-    B["Giữ parser state<br/>chờ OP_READ tiếp"]
-    H["Xử lý frame hoàn chỉnh<br/>tạo response"]
-    Q["Đưa ByteBuffer response<br/>vào outbound queue"]
-    W["Bật OP_WRITE<br/>khi có byte pending"]
-    WR["OP_WRITE: ghi buffer đầu queue"]
-    WW{"Còn byte pending?"}
-    K["Giữ position/queue<br/>chờ OP_WRITE tiếp"]
-    X["Tắt OP_WRITE khi queue rỗng"]
+    R["OP_READ<br/>read available bytes"]
+    RA{"Frame complete?"}
+    B["Keep parser state<br/>wait for next OP_READ"]
+    H["Process complete frame<br/>create response"]
+    Q["Put response ByteBuffer<br/>into outbound queue"]
+    W["Enable OP_WRITE<br/>when bytes pending"]
+    WR["OP_WRITE: write head buffer"]
+    WW{"Pending bytes left?"}
+    K["Keep position/queue<br/>wait for next OP_WRITE"]
+    X["Clear OP_WRITE when queue empty"]
     S --> E
     E -->|readable| R
     R --> RA
-    RA -->|chưa đủ| B
-    RA -->|đủ| H
+    RA -->|not enough| B
+    RA -->|complete| H
     H --> Q
     Q --> W
     E -->|writable| WR
     WR --> WW
-    WW -->|có| K
-    WW -->|hết| X
+    WW -->|yes| K
+    WW -->|empty| X
     B --> S
     W --> S
     K --> S
     X --> S
 ```
 
-Một channel duy trì **trạng thái qua nhiều lần callback**. Không thể đặt toàn bộ state trong biến cục bộ của một lần xử lý `isReadable()` rồi kỳ vọng nó còn ở lần gọi tiếp theo.
+A channel maintains **state across multiple callbacks**. You cannot put all state into local variables of one `isReadable()` call and expect it to survive to the next invocation.
 
-### Bảng trạng thái của một kết nối
+### Connection State Table
 
-| Trạng thái cần giữ | Ý nghĩa | Khi thay đổi |
+| State to keep | Meaning | When it changes |
 | --- | --- | --- |
-| `headerBuffer` / chỉ số đọc header | Đã nhận bao nhiêu byte phần đầu frame | Mỗi lần đọc một phần header |
-| `payloadBuffer` / số byte payload còn thiếu | Đang nhận message nào, đã có bao nhiêu byte | Sau khi đủ header và khi nhận payload |
-| `outboundQueue` | Các buffer có byte chưa được channel ghi hết | Khi sinh response, ghi một phần hoặc ghi hết |
-| `ByteBuffer.position()/limit()` | Địa chỉ byte tiếp theo của thao tác đọc/ghi | Theo kết quả `read/write` và thao tác `flip/compact` |
-| `SelectionKey.interestOps()` | Reactor quan tâm đọc/ghi ở thời điểm nào | Khi queue ghi chuyển giữa rỗng và có dữ liệu |
-| Trạng thái đóng, EOF, timeout | Kết nối còn hợp lệ, có message dở hay không | Khi đối tác đóng, lỗi I/O, hết hạn hoặc chủ động đóng |
+| `headerBuffer` / header read index | How many frame-header bytes have arrived | On each partial header read |
+| `payloadBuffer` / remaining payload bytes | Which message is being received, how many bytes arrived | After header completes and during payload reads |
+| `outboundQueue` | Buffers containing bytes not yet fully written to the channel | When producing responses, partial writes, or complete writes |
+| `ByteBuffer.position()/limit()` | Address of the next byte for read/write | After `read/write` results and `flip/compact` |
+| `SelectionKey.interestOps()` | When the Reactor cares about read/write | When write queue transitions between empty and non-empty |
+| Close state, EOF, timeout | Whether connection is still valid or has a truncated message | On peer close, I/O error, expiry, or active close |
 
-Trạng thái có thể được gắn vào `SelectionKey.attach(connectionState)`, hoặc vào cấu trúc quản lý kết nối khác. Trên mô hình single-thread Reactor, handler đọc và handler ghi cùng một channel thường chạy tuần tự trên **một luồng selector**; nếu đưa state sang thread pool khác, cần đảm bảo đồng bộ hóa và thực hiện thay đổi `interestOps`/queue an toàn.
+State can be attached via `SelectionKey.attach(connectionState)`, or stored in another connection-management structure. In a single-threaded Reactor, read and write handlers for the same channel typically run sequentially on **one selector thread**; if state is passed to another thread pool, proper synchronization and thread-safe updates to `interestOps`/queues are required.
 
-## 5. Đúng cách với OP_READ và OP_WRITE
+## 5. Using OP_READ and OP_WRITE Properly
 
-### 5.1. `OP_READ`: một sự kiện không bảo đảm một message
+### 5.1. `OP_READ`: One Event Does Not Guarantee One Message
 
-Một `SelectionKey` có `isReadable() == true` báo channel có khả năng đọc hoặc có điều kiện cần xử lý, không báo một frame ứng dụng đã hoàn chỉnh. Handler nên đọc các byte hiện có và đưa chúng vào parser trạng thái. Nếu `read()` trả về 0, hoặc đã xử lý đủ lượng công việc cho lượt đó, hãy trả quyền cho Reactor.
+A `SelectionKey` with `isReadable() == true` indicates the channel is readable or has a condition to handle, not that an application frame is complete. The handler should read available bytes and feed them into the stateful parser. If `read()` returns 0, or enough work has been done for this turn, yield control back to the Reactor.
 
-### 5.2. `OP_WRITE`: chỉ đăng ký khi thật sự còn pending data
+### 5.2. `OP_WRITE`: Register Only When Pending Data Truly Exists
 
-Khả năng ghi của TCP socket thường sẵn có trong phần lớn thời gian. Nếu luôn giữ `SelectionKey.OP_WRITE` trong tập sự kiện quan tâm dù queue ghi rỗng, `Selector.select()` có thể thức dậy liên tục và gây vòng lặp CPU vô ích.
+A TCP socket's writability is usually available most of the time. Keeping `SelectionKey.OP_WRITE` in the interest set while the write queue is empty causes `Selector.select()` to wake up continuously and waste CPU in spin loops.
 
-Quy tắc quản lý đúng:
+Proper management rules:
 
-1. Ban đầu chủ yếu quan tâm `OP_READ`; không cần `OP_WRITE` khi không có dữ liệu chờ gửi.
-2. Khi thêm một buffer vào queue ghi, bật `OP_WRITE` để có cơ hội hoàn thành thao tác gửi.
-3. Trong `isWritable()`, ghi từ buffer **đầu queue**, giữ `position` sau partial write.
-4. Nếu còn byte pending thì giữ quan tâm `OP_WRITE`; nếu queue rỗng thì xóa `OP_WRITE` khỏi interest set.
-5. Nếu một callback xử lý quá nhiều dữ liệu, giới hạn số thao tác để các channel khác có cơ hội chạy.
+1. Initially watch mainly `OP_READ`; `OP_WRITE` is unnecessary when no data awaits sending.
+2. When adding a buffer to the write queue, enable `OP_WRITE` to get a chance to send.
+3. In `isWritable()`, write from the **head of the queue**, keeping `position` after partial writes.
+4. If pending bytes remain, keep `OP_WRITE` interest; if the queue is empty, clear `OP_WRITE` from the interest set.
+5. If one callback processes too much data, cap the number of operations so other channels get a chance to run.
 
-**Chú ý:** `OP_WRITE` là thông báo sẵn sàng, không phải thông báo “toàn bộ hàng đợi của ứng dụng đã gửi xong”. Handler vẫn phải kiểm tra kết quả `write()`.
+**Note:** `OP_WRITE` is a readiness notification, not a notification that "the entire application queue has finished sending." The handler must still inspect the `write()` result.
 
-## 6. Ví dụ Java NIO: một state cho cả đọc và ghi
+## 6. Java NIO Example: Single State for Both Read and Write
 
-Ví dụ dưới đây minh họa lõi xử lý I/O của một Reactor dùng `Selector`. Giao thức là TCP có frame `[4 byte length big-endian][payload]`, không cho payload rỗng và giới hạn payload tối đa 4096 byte. Server trả lại payload dưới dạng frame cùng định dạng.
+The example below illustrates the I/O core of a `Selector`-based Reactor. The protocol is TCP with `[4-byte big-endian length][payload]` frames, disallowing empty payloads and capping payload size at 4096 bytes. The server echoes the payload back in the same frame format.
 
-**Ý tưởng:** nhận header từng phần, nhận payload từng phần, chỉ phát response khi đủ frame; giữ queue chứa các `ByteBuffer` chờ ghi cho tới khi buffer nào cũng hết byte.
+**Idea:** receive headers incrementally, receive payloads incrementally, emit a response only on complete frames; maintain a queue of `ByteBuffer`s waiting to be written until every buffer has zero remaining bytes.
 
 ```java
 import java.io.IOException;
@@ -220,11 +220,11 @@ public final class FramedNioHandler {
 
     static final class ConnectionState {
         final ByteBuffer header = ByteBuffer.allocate(4);
-        ByteBuffer payload; // null nghĩa là đang nhận header.
+        ByteBuffer payload; // null means currently reading header.
         final Deque<ByteBuffer> pendingWrites = new ArrayDeque<>();
     }
 
-    // Sau khi accept: đảm bảo channel non-blocking, gắn state theo kết nối.
+    // After accept: ensure non-blocking channel, attach per-connection state.
     public static void registerClient(
             SocketChannel client, Selector selector) throws IOException {
         client.configureBlocking(false);
@@ -235,7 +235,7 @@ public final class FramedNioHandler {
         );
     }
 
-    // Chỉ gọi khi key.isReadable(), trong luồng Reactor quản lý key.
+    // Call only when key.isReadable(), on the Reactor thread managing the key.
     public static void onReadable(SelectionKey key) throws IOException {
         SocketChannel ch = (SocketChannel) key.channel();
         ConnectionState state = (ConnectionState) key.attachment();
@@ -248,16 +248,16 @@ public final class FramedNioHandler {
             int n = ch.read(target);
 
             if (n == -1) {
-                // Ví dụ này đóng cả kết nối khi nhận EOF.
+                // This example closes the whole connection on EOF.
                 close(key);
                 return;
             }
             if (n == 0) {
-                // Hết dữ liệu hiện có; chờ OP_READ tương lai.
+                // No more available data now; wait for future OP_READ.
                 return;
             }
             if (target.hasRemaining()) {
-                continue; // Còn thiếu header hoặc payload.
+                continue; // Header or payload still incomplete.
             }
 
             if (state.payload == null) {
@@ -266,7 +266,7 @@ public final class FramedNioHandler {
                 state.header.clear();
 
                 if (payloadLength <= 0 || payloadLength > MAX_PAYLOAD) {
-                    close(key); // Từ chối frame không hợp lệ.
+                    close(key); // Reject invalid frame.
                     return;
                 }
 
@@ -274,27 +274,27 @@ public final class FramedNioHandler {
                 continue;
             }
 
-            // Đã nhận trọn payload, có thể xử lý frame.
+            // Full payload received, ready to process frame.
             state.payload.flip();
             int length = state.payload.remaining();
             ByteBuffer response = ByteBuffer.allocate(4 + length);
             response.putInt(length);
             response.put(state.payload);
             response.flip();
-            state.payload = null; // Bắt đầu nhận header tiếp theo.
+            state.payload = null; // Start receiving next header.
 
             if (state.pendingWrites.size() >= MAX_PENDING_RESPONSES) {
-                close(key); // Chính sách minh họa: đóng client quá tải.
+                close(key); // Illustrative policy: close overloaded client.
                 return;
             }
             state.pendingWrites.addLast(response);
             key.interestOps(key.interestOps() | SelectionKey.OP_WRITE);
             frames++;
         }
-        // Giới hạn số frame mỗi lượt để tránh một client chiếm hết Reactor.
+        // Cap frames per tick so one client does not monopolize the Reactor.
     }
 
-    // Chỉ gọi khi key.isWritable(), trong cùng luồng Reactor.
+    // Call only when key.isWritable(), on the same Reactor thread.
     public static void onWritable(SelectionKey key) throws IOException {
         SocketChannel ch = (SocketChannel) key.channel();
         ConnectionState state = (ConnectionState) key.attachment();
@@ -303,10 +303,10 @@ public final class FramedNioHandler {
         while (!state.pendingWrites.isEmpty()
                 && completedBuffers < MAX_BUFFERS_PER_WRITE_EVENT) {
             ByteBuffer head = state.pendingWrites.peekFirst();
-            ch.write(head); // Có thể chỉ ghi một phần hoặc trả về 0.
+            ch.write(head); // May write partially or return 0.
 
             if (head.hasRemaining()) {
-                break; // Giữ ByteBuffer.position() cho lượt sau.
+                break; // Preserve ByteBuffer.position() for next pass.
             }
 
             state.pendingWrites.removeFirst();
@@ -314,7 +314,7 @@ public final class FramedNioHandler {
         }
 
         if (state.pendingWrites.isEmpty()) {
-            // Không để OP_WRITE bật liên tục khi không có dữ liệu chờ.
+            // Do not leave OP_WRITE enabled when no data is pending.
             key.interestOps(key.interestOps() & ~SelectionKey.OP_WRITE);
         }
     }
@@ -328,14 +328,14 @@ public final class FramedNioHandler {
 }
 ```
 
-Các hàm này là **thành phần của Reactor**, chưa phải chương trình server có vòng `accept/select` hoàn chỉnh. Một Reactor có thể tích hợp như sau:
+These methods are **Reactor building blocks**, not a complete server program with an `accept/select` loop. A Reactor can integrate them as follows:
 
 ```java
 selector.select();
 for (SelectionKey key : selector.selectedKeys()) {
     if (!key.isValid()) continue;
-    // Mã định tuyến sự kiện rút gọn; production cần xử lý ngoại lệ,
-    // đóng key lỗi và loại key đã xử lý khỏi selected-key set.
+    // Abbreviated event routing; production needs exception handling,
+    // closing failed keys, and removing processed keys from selected-key set.
     if (key.isReadable()) {
         FramedNioHandler.onReadable(key);
     }
@@ -343,64 +343,64 @@ for (SelectionKey key : selector.selectedKeys()) {
         FramedNioHandler.onWritable(key);
     }
 }
-// Trong vòng lặp thực tế, dùng Iterator.remove() khi duyệt
-// selectedKeys, và xử lý OP_ACCEPT trên server channel.
+// In a real loop, use Iterator.remove() when iterating
+// selectedKeys, and handle OP_ACCEPT on the server channel.
 ```
 
-Cần hiểu rõ phạm vi của ví dụ:
+Understand the example's scope clearly:
 
-- `ConnectionState` là trạng thái **riêng cho từng socket**, không dùng chung giữa nhiều client.
-- `header` và `payload` giữ `position` khi đọc thiếu, nên lần `read()` sau tiếp tục chính xác vị trí còn thiếu.
-- `pendingWrites` giữ các buffer response và vị trí ghi. Partial write không làm mất hay gửi lại byte đã ghi.
-- `MAX_PENDING_RESPONSES` là chính sách giới hạn hàng đợi tối thiểu, tránh giữ vô hạn response; ứng dụng thật nên tính thêm **số byte pending**, quota bộ nhớ và cách phản hồi quá tải.
-- `MAX_FRAMES_PER_READ_EVENT` và `MAX_BUFFERS_PER_WRITE_EVENT` giúp hạn chế lượng công việc ở một callback. Cần điều chỉnh theo tải thực tế và bảo đảm Reactor tiếp tục xử lý sự kiện khi còn việc.
-- Mẫu trên đóng kết nối khi `read() == -1` và **không cố gửi nốt các response còn pending**. Nếu giao thức yêu cầu hỗ trợ TCP half-close hoặc drain queue trước khi đóng, phải thiết kế trạng thái đóng phù hợp.
-- Đăng ký `interestOps` được giả định diễn ra trong **chính luồng Selector**. Nếu thread khác thêm dữ liệu vào queue, cần cơ chế giao việc an toàn cho luồng Reactor, `selector.wakeup()` khi thích hợp và quản lý đồng thời rõ ràng.
+- `ConnectionState` is **per-socket** state, not shared across multiple clients.
+- `header` and `payload` retain `position` on incomplete reads, so the next `read()` continues at the exact missing offset.
+- `pendingWrites` preserves response buffers and write positions. Partial writes neither drop nor resend already written bytes.
+- `MAX_PENDING_RESPONSES` is a minimal queue-bounding policy to avoid retaining unbounded responses; real applications should also account for **pending byte count**, memory quotas, and overload responses.
+- `MAX_FRAMES_PER_READ_EVENT` and `MAX_BUFFERS_PER_WRITE_EVENT` cap work per callback. Tune for real load and ensure the Reactor continues processing events when work remains.
+- This pattern closes the connection on `read() == -1` and **does not attempt to finish sending pending responses**. If the protocol requires TCP half-close support or queue draining before close, design a matching close state.
+- Updating `interestOps` is assumed to occur on **the Selector thread itself**. If another thread enqueues data, a safe handoff mechanism to the Reactor thread, `selector.wakeup()` when appropriate, and explicit concurrency control are required.
 
-### Phần nào dễ sai trong ví dụ?
+### What Is Most Error-Prone in the Example?
 
-Sai lầm lớn nhất thường là xóa `state.payload` khi chưa đủ dữ liệu, gọi `ByteBuffer.clear()` lên buffer đang ghi dở, hoặc bật `OP_WRITE` vô hạn. Nếu có các lỗi này, khi tải nhẹ hệ thống có thể vẫn hoạt động; khi có nhiều client, lượng byte đọc/ghi không đều khiến mất dữ liệu hoặc CPU tăng đột biến.
+The biggest mistakes are usually clearing `state.payload` before enough data arrives, calling `ByteBuffer.clear()` on a partially written buffer, or leaving `OP_WRITE` permanently enabled. Under light load, code with these bugs may still appear to work; with many clients, uneven read/write byte counts trigger data loss or CPU spikes.
 
-## 7. Netty quản lý partial read và partial write ra sao?
+## 7. How Does Netty Manage Partial Read and Partial Write?
 
-Java NIO yêu cầu lập trình viên tổ chức trực tiếp vòng `Selector`, tiến độ buffer và danh sách pending writes. Netty trừu tượng hóa phần lớn việc đó thành `Channel`, `EventLoop` và `ChannelPipeline`.
+Plain Java NIO requires developers to manually organize the `Selector` loop, buffer progress, and pending write lists. Netty abstracts much of that into `Channel`, `EventLoop`, and `ChannelPipeline`.
 
-| Vấn đề | Với Java NIO thuần | Với Netty |
+| Concern | Plain Java NIO | Netty |
 | --- | --- | --- |
-| Theo dõi sẵn sàng I/O | Tự quản lý `Selector` và `SelectionKey` | `EventLoop`/transport quản lý đăng ký và dispatch |
-| Dữ liệu vào chưa đủ frame | Tự giữ buffer và trạng thái parser | `ByteToMessageDecoder` và các framing decoder tích lũy byte |
-| Dữ liệu vào có nhiều frame | Tự lặp parser trên byte có sẵn | Decoder có thể phát nhiều message qua pipeline |
-| Ghi không hết | Tự giữ `ByteBuffer` và bật/tắt `OP_WRITE` | Netty quản lý pending outbound buffer và cơ chế hoàn tất ghi |
-| Quan sát ghi thành công/thất bại | Tự theo dõi queue và ngoại lệ I/O | `ChannelFuture`/`ChannelPromise` và listener |
-| Phía nhận chậm | Tự giới hạn queue và tốc độ tạo dữ liệu | `isWritable()`, write buffer watermarks và điều tiết ở tầng ứng dụng |
-| Sở hữu vùng nhớ | ByteBuffer/GC và native memory tùy kiểu | `ByteBuf`, allocator, reference counting theo quyền sở hữu |
+| Monitoring I/O readiness | Manually manage `Selector` and `SelectionKey` | `EventLoop`/transport manages registration and dispatch |
+| Inbound data less than one frame | Manually keep buffers and parser state | `ByteToMessageDecoder` and framing decoders accumulate bytes |
+| Inbound data with multiple frames | Manually loop parser over available bytes | Decoder can emit multiple messages down the pipeline |
+| Incomplete write | Manually retain `ByteBuffer` and toggle `OP_WRITE` | Netty manages pending outbound buffer and write completion |
+| Observing write success/failure | Manually track queue and I/O exceptions | `ChannelFuture`/`ChannelPromise` and listeners |
+| Slow receiver | Manually cap queue and generation rate | `isWritable()`, write buffer watermarks, and application throttling |
+| Memory ownership | ByteBuffer/GC and native memory depending on type | `ByteBuf`, allocator, ownership-based reference counting |
 
-**Lưu ý quan trọng:** Netty xử lý partial writes ở tầng transport nhưng **không tự áp đặt giới hạn nghiệp vụ**. Nếu ứng dụng cứ tạo response nhanh hơn khả năng bên nhận, hàng đợi vẫn có thể tăng; cần có chiến lược backpressure.
+**Important note:** Netty handles partial writes at the transport layer, but **does not enforce business limits automatically**. If the application keeps generating responses faster than the receiver can consume them, queues can still grow; a backpressure strategy is required.
 
-### 7.1. Netty inbound: decoder là state machine
+### 7.1. Netty Inbound: A Decoder Is a State Machine
 
-Ví dụ giao thức frame có 4 byte length và payload:
+Example of a framed protocol with 4-byte length and payload:
 
 ```java
 pipeline.addLast(
     new LengthFieldBasedFrameDecoder(
-        4100, // Max frame: 4 byte header + tối đa 4096 byte payload.
-        0,    // Offset của trường length.
-        4,    // Kích thước trường length.
-        0,    // Length là độ dài payload.
-        4     // Bỏ 4 byte header ở đầu frame chuyển lên handler.
+        4100, // Max frame: 4-byte header + up to 4096-byte payload.
+        0,    // Offset of length field.
+        4,    // Size of length field.
+        0,    // Length is the payload length.
+        4     // Strip 4-byte header before passing frame to next handler.
     ),
     new BusinessHandler()
 );
 ```
 
-Nếu header tới thành hai lần đọc `2 + 2` byte, decoder giữ phần đầu. Nếu payload 100 byte tới thành `30 + 70` byte, decoder chờ đủ 100 byte rồi mới phát frame. Nếu một lượt đọc chứa hai frame, decoder có thể phát cả hai. `BusinessHandler` nhận **đơn vị message đã hoàn chỉnh** theo giao thức, chứ không nhận “mỗi lần đọc là một message”.
+If the header arrives across two reads of `2 + 2` bytes, the decoder keeps the first part. If a 100-byte payload arrives as `30 + 70` bytes, the decoder waits until all 100 bytes arrive before emitting the frame. If one read contains two frames, the decoder can emit both. `BusinessHandler` receives **complete message units** per protocol, rather than treating "each read as a message."
 
-Khi tự viết `ByteToMessageDecoder`, phải đảm bảo đọc thiếu thì giữ đủ trạng thái, không ăn mất header, kiểm tra độ dài và không giữ buffer vô hạn. Decoder có trạng thái tích lũy thường là **mỗi channel một instance**, không đánh dấu dùng chung tuỳ tiện.
+When writing a custom `ByteToMessageDecoder`, ensure incomplete reads preserve full state, never consume the header prematurely, validate lengths, and never buffer unbounded data. Decoders holding accumulating state are normally **one instance per channel**, not arbitrarily marked shareable.
 
-### 7.2. Netty outbound: ghi là lời hứa hoàn tất trong tương lai
+### 7.2. Netty Outbound: Writing Is a Promise of Future Completion
 
-Ví dụ server nhận một payload rồi echo lại theo cùng định dạng. `LengthFieldPrepender` tự thêm trường length vào dữ liệu outbound:
+Example of a server receiving a payload and echoing it back in the same format. `LengthFieldPrepender` automatically prepends the length field to outbound data:
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -414,8 +414,8 @@ public final class EchoFrameHandler
         extends SimpleChannelInboundHandler<ByteBuf> {
     @Override
     protected void channelRead0(ChannelHandlerContext ctx, ByteBuf frame) {
-        // Inbound handler này tự release 'frame' khi callback kết thúc.
-        // Cần giữ một reference cho response bất đồng bộ.
+        // This inbound handler auto-releases 'frame' when callback exits.
+        // Need to hold a reference for the asynchronous response.
         ByteBuf response = frame.retainedDuplicate();
 
         ChannelFuture writeFuture = ctx.writeAndFlush(response);
@@ -423,7 +423,7 @@ public final class EchoFrameHandler
     }
 }
 
-// Khi lắp pipeline, LengthFieldPrepender đứng TRƯỚC EchoFrameHandler:
+// When assembling the pipeline, LengthFieldPrepender sits BEFORE EchoFrameHandler:
 // pipeline.addLast(
 //     new LengthFieldBasedFrameDecoder(4100, 0, 4, 0, 4),
 //     new LengthFieldPrepender(4),
@@ -431,40 +431,40 @@ public final class EchoFrameHandler
 // );
 ```
 
-Trong ví dụ này, handler không phải tự gọi `SocketChannel.write()` nhiều lần hoặc tự bật `OP_WRITE`. Netty giữ và ghi tiếp những byte chưa đi hết trong pending outbound buffer cho đến khi lời ghi hoàn tất hoặc thất bại. `ChannelFuture` cho phép theo dõi kết quả **ở phía channel local**.
+In this example, the handler does not repeatedly call `SocketChannel.write()` or manually toggle `OP_WRITE`. Netty retains and continues writing unsent bytes in its pending outbound buffer until the write succeeds or fails. `ChannelFuture` lets you observe the outcome **on the local channel side**.
 
-Việc dùng `retainedDuplicate()` là có chủ đích: `SimpleChannelInboundHandler<ByteBuf>` giải phóng message inbound sau callback. Response được retain để tiếp tục tồn tại trong lúc Netty ghi và sẽ được giải phóng khi hoàn tất theo quy ước ownership của đường outbound.
+Using `retainedDuplicate()` is deliberate: `SimpleChannelInboundHandler<ByteBuf>` releases the inbound message after the callback. The response is retained so it stays alive while Netty writes it, and will be released upon completion according to outbound ownership rules.
 
-**Phân biệt:**
-- `write(msg)` ghi dữ liệu vào đường outbound nhưng chưa yêu cầu đẩy ngay nếu chưa `flush()`.
-- `writeAndFlush(msg)` vừa gửi sự kiện ghi vừa yêu cầu flush.
-- Cả hai hoạt động theo mô hình bất đồng bộ; `ChannelFuture` **không phải** biên nhận rằng ứng dụng phía nhận đã xử lý dữ liệu.
-- Không gọi `future.sync()` hoặc `future.await()` ngay trong callback của event loop, vì có thể làm nghẽn hoặc gây deadlock.
+**Distinctions:**
+- `write(msg)` puts data into the outbound path without requesting an immediate flush unless `flush()` is called.
+- `writeAndFlush(msg)` sends a write event and requests a flush.
+- Both operate asynchronously; `ChannelFuture` is **not** a receipt that the receiving application has processed the data.
+- Never call `future.sync()` or `future.await()` inside an event-loop callback, as it can stall or deadlock the loop.
 
-## 8. Backpressure: quản lý lượng dữ liệu chưa gửi
+## 8. Backpressure: Managing Unsent Data Volume
 
-Partial write không chỉ liên quan đến tính đúng đắn từng byte. Nó còn chỉ ra một tình huống vận hành: **client đọc chậm hơn tốc độ server tạo dữ liệu**.
+Partial writes are not only about byte-level correctness. They also signal an operational condition: **the client is reading slower than the server is producing data**.
 
 ```text
-Nguồn tạo response -> Queue ứng dụng -> Pending outbound buffer Netty
+Response producer -> Application queue -> Netty pending outbound buffer
                                                  |
                                          isWritable / watermarks
                                                  |
                                             Socket send buffer
                                                  |
-                                             Mạng / client
+                                             Network / client
 ```
 
-Nếu không kiểm soát, byte pending có thể tăng dù code luôn gọi `writeAndFlush()` thành công về mặt lập lịch.
+Without control, pending bytes can grow even when every `writeAndFlush()` call succeeds in scheduling.
 
-Netty cung cấp `Channel.isWritable()` và sự kiện `channelWritabilityChanged()`. Tín hiệu writability chịu ảnh hưởng của các ngưỡng ghi chờ trong Netty (và có thể chịu thêm cấu hình phù hợp). Một chính sách ứng dụng thường là:
+Netty provides `Channel.isWritable()` and the `channelWritabilityChanged()` event. The writability signal is governed by Netty's pending write thresholds (and compatible configuration). A common application policy is:
 
-1. Khi `isWritable() == false`, **tạm dừng tạo thêm phản hồi**, hoặc đưa vào queue giới hạn với chính sách từ chối/quá tải rõ ràng.
-2. Khi có `channelWritabilityChanged()` và channel writable trở lại, tiếp tục sản xuất theo nhịp có kiểm soát.
-3. Đặt giới hạn về số message, số byte pending, thời gian tồn tại queue và số kết nối; không chỉ dựa trên một ngưỡng watermark.
-4. Với nguồn dữ liệu inbound tạo áp lực xuống downstream, có thể cân nhắc cơ chế điều khiển đọc như `AUTO_READ`, nhưng phải đánh giá tác động đến protocol và buffer phía kernel.
+1. When `isWritable() == false`, **pause generating additional responses**, or place them in a bounded queue with an explicit rejection/overload policy.
+2. When `channelWritabilityChanged()` fires and the channel becomes writable again, resume production at a controlled pace.
+3. Bound message counts, pending bytes, queue dwell time, and connection counts; do not rely solely on a single watermark threshold.
+4. For inbound sources driving downstream pressure, consider read-control mechanisms such as `AUTO_READ`, while evaluating impacts on protocol behavior and kernel buffers.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```java
 serverBootstrap.childOption(
@@ -473,66 +473,66 @@ serverBootstrap.childOption(
 );
 ```
 
-Khi byte ghi chờ vượt mốc cao, `isWritable()` có thể trở thành false; khi giảm xuống dưới mốc thấp, nó có thể trở lại true. **Watermark không tự làm nguồn nghiệp vụ dừng phát dữ liệu.** Đó là trách nhiệm của application handler hoặc hệ thống sản xuất dữ liệu.
+When pending write bytes exceed the high watermark, `isWritable()` can become false; when they drop below the low watermark, it can return to true. **Watermarks do not automatically stop a business producer from emitting data.** That remains the responsibility of the application handler or data-producing system.
 
-**Đừng nhầm** Netty outbound buffer với `SO_SNDBUF` của kernel TCP socket. Một tầng chứa byte phía thư viện, tầng kia do kernel quản lý; không có một con số duy nhất mô tả mọi byte đang chờ trên toàn tuyến.
+**Do not confuse** Netty's outbound buffer with the kernel TCP socket's `SO_SNDBUF`. One layer holds bytes on the library side, while the other is managed by the kernel; no single number describes every pending byte along the entire path.
 
-## 9. EOF, timeout và trạng thái đóng
+## 9. EOF, Timeouts, and Closing States
 
-Partial read/write dễ dẫn tới các trạng thái biên cần chủ động thiết kế:
+Partial read/write easily leads to edge states that must be explicitly designed:
 
-| Tình huống | Điều cần quyết định |
+| Situation | Decision required |
 | --- | --- |
-| EOF khi đang đọc dở header | Giao thức có cho phép frame thiếu không? Thường phải báo lỗi frame không hoàn chỉnh và đóng |
-| EOF khi payload mới đủ một phần | Có cần log số byte thiếu? Dọn tài nguyên và không gọi nghiệp vụ với frame sai |
-| Đối tác half-close luồng gửi nhưng vẫn nhận phản hồi | Có cần hỗ trợ drain response và half-close không, hay đóng toàn bộ socket? |
-| Đang ghi dở thì xảy ra lỗi | Báo thất bại cho request liên quan; xử lý retry/idempotency ở tầng nghiệp vụ |
-| Gửi frame quá lớn / length không hợp lệ | Từ chối sớm, không cấp phát dựa trên length không được kiểm tra |
-| Client gửi từng byte rất chậm | Áp dụng frame-read timeout, giới hạn bộ nhớ và chính sách ngắt kết nối |
-| Đóng channel khi còn pending writes | Xác định có cần flush/drain trước khi đóng; không mặc định dữ liệu chắc chắn đã được giao |
+| EOF while reading a partial header | Does the protocol allow truncated frames? Usually report incomplete frame error and close |
+| EOF when payload is only partially received | Should missing byte count be logged? Release resources and do not invoke business logic with an invalid frame |
+| Peer half-closes send stream while still receiving responses | Need to support response draining and half-close, or close the entire socket? |
+| Error occurs mid-write | Report failure for the associated request; handle retry/idempotency at the business layer |
+| Oversized frame / invalid length | Reject early, never allocate based on unvalidated length |
+| Client sends one byte very slowly | Apply frame-read timeout, memory bounds, and disconnect policy |
+| Channel closes with pending writes remaining | Decide whether to flush/drain before closing; never assume data was definitely delivered |
 
-TCP cho phép **half-close** tại mức giao thức: phía gửi có thể đóng chiều gửi mà vẫn nhận dữ liệu. Java NIO có API cho các hướng đóng tương ứng; Netty cần lựa chọn cấu hình và handler phù hợp nếu muốn hỗ trợ hành vi này. Trong các server đơn giản, chính sách đóng toàn bộ socket khi nhận EOF là một lựa chọn thực dụng; cần ghi rõ tác động với response đang chờ.
+TCP supports **half-close** at the protocol level: a sender can close its write direction while continuing to receive data. Java NIO has APIs for corresponding directional shutdowns; Netty requires choosing appropriate configuration and handlers if you want to support this behavior. In simple servers, closing the entire socket upon EOF is a pragmatic choice; clearly document its impact on pending responses.
 
-## 10. Ảnh hưởng của TLS, UDP và thread model
+## 10. Impact of TLS, UDP, and the Thread Model
 
-### TCP với TLS
+### TCP with TLS
 
-Khi bật TLS qua `SslHandler`, ciphertext nhận từ socket có thể đến thành nhiều phần; TLS engine phải lắp đủ TLS record mới giải mã được. Nhưng **TLS record không phải message ứng dụng**. Sau khi giải mã, tầng framing TCP vẫn cần xác định message nghiệp vụ.
+When TLS is enabled via `SslHandler`, ciphertext received from the socket may arrive in fragments; the TLS engine must assemble a full TLS record before decrypting. However, **a TLS record is not an application message**. After decryption, the TCP framing layer still needs to delineate business messages.
 
-Tương tự, một lần ghi ứng dụng có thể được TLS engine mã hóa thành các record khác nhau; cuối cùng Netty/socket vẫn phải xử lý partial writes nếu có. Không thể coi ranh giới giữa các `writeAndFlush()` là ranh giới byte server nhận được.
+Similarly, one application write may be encrypted by the TLS engine into different records; ultimately Netty/the socket still has to handle partial writes if they occur. Never treat boundaries between `writeAndFlush()` calls as byte boundaries received by the server.
 
 ### UDP
 
-UDP giữ ranh giới datagram, nên không có cùng loại partial read trên **byte stream** như TCP. Tuy nhiên, `DatagramPacket` có giới hạn kích thước; datagram có thể mất, trùng, sai thứ tự, hoặc bị cắt khi receiving buffer/API không đủ chỗ tùy hệ điều hành. Nghiệp vụ dùng UDP phải xử lý các ràng buộc đó theo thiết kế protocol.
+UDP preserves datagram boundaries, so it does not have the same kind of **byte-stream** partial read as TCP. However, `DatagramPacket` has size limits; datagrams can be lost, duplicated, reordered, or truncated when the receiving buffer/API lacks space depending on the OS. Business logic using UDP must handle those constraints per protocol design.
 
-### Event loop và thread pool
+### Event Loop and Thread Pool
 
-Một event loop có thể điều phối nhiều channel. Vì vậy, mã ứng dụng không được chờ vòng lặp `read/write` đến khi “đủ byte” trong callback, cũng không được dùng `Thread.sleep()` hay I/O blocking để đợi kết quả gửi.
+One event loop can coordinate many channels. Therefore, application code must never loop `read/write` waiting for "enough bytes" inside a callback, nor use `Thread.sleep()` or blocking I/O to wait for send completion.
 
-Nếu cần truy vấn database đồng bộ, xử lý nặng CPU hoặc gọi dịch vụ chậm, hãy chuyển sang executor phù hợp hoặc cơ chế bất đồng bộ; điều phối kết quả về pipeline đúng cách. Như vậy, khi một kết nối chờ phần còn lại của frame hoặc chờ socket sẵn sàng ghi, các kết nối khác vẫn có cơ hội tiến triển.
+If synchronous database queries, heavy CPU processing, or slow service calls are needed, offload them to an appropriate executor or asynchronous mechanism; dispatch results back to the pipeline properly. That way, while one connection waits for the rest of a frame or socket writability, other connections still have the opportunity to make progress.
 
-## 11. Kiểm thử tiến độ và các trạng thái biên
+## 11. Testing Progress and Edge Cases
 
-Khi kiểm thử, nên **cố ý** đưa hệ thống vào tình huống partial read/write. Trên loopback, `write()` thường chuyển hết byte rất nhanh, nên chỉ chạy thử thủ công có thể không bộc lộ lỗi.
+When testing, **intentionally** put the system through partial read/write scenarios. On loopback, `write()` often transfers all bytes very quickly, so manual test runs alone may fail to expose bugs.
 
-### Bảng kiểm thử
+### Test Matrix
 
-| Đầu vào/tình huống | Kết quả mong muốn |
+| Input / Scenario | Expected outcome |
 | --- | --- |
-| Header 4 byte đến qua hai lượt `1 + 3` | Chưa phát message ở lượt đầu; sau đủ header mới chờ/đọc payload |
-| Payload 100 byte đến qua `10 + 20 + 70` | Chỉ phát một message sau khi đủ 100 byte |
-| Hai frame trong cùng một lượt read | Phát hai message theo đúng thứ tự |
-| Frame hoàn chỉnh + header dở của frame tiếp theo | Phát frame đầu; giữ header dở |
-| Writer trả về 5 rồi 0 rồi 7 với buffer 12 byte | Gửi đúng 12 byte, không bỏ sót hay lặp |
-| Writer gửi xong một buffer rồi còn buffer thứ hai | Gửi theo thứ tự queue và giữ `OP_WRITE` nếu còn pending |
-| Queue rỗng nhưng `OP_WRITE` vẫn bật | Bài kiểm thử/giám sát phải phát hiện vòng lặp wakeup quá mức |
-| Read trả về 0 | Không đóng kết nối; không đánh dấu frame hoàn chỉnh |
-| Read trả về -1 giữa payload | Xử lý EOF theo chính sách; không phát frame thiếu |
-| Client không nhận phản hồi | Pending byte/queue không vượt quota hoặc bị điều tiết đúng chính sách |
+| 4-byte header arrives in two passes `1 + 3` | Do not emit message on first pass; after full header, wait/read payload |
+| 100-byte payload arrives as `10 + 20 + 70` | Emit single message only once all 100 bytes arrive |
+| Two frames in the same read pass | Emit two messages in order |
+| Complete frame + partial header of next frame | Emit first frame; retain partial header |
+| Writer returns 5, then 0, then 7 on a 12-byte buffer | Send exact 12 bytes, no omissions or duplicates |
+| Writer finishes one buffer with a second still queued | Send in queue order and keep `OP_WRITE` while pending |
+| Queue empty yet `OP_WRITE` stays enabled | Tests/monitoring must catch excessive wakeup loops |
+| Read returns 0 | Do not close connection; do not mark frame complete |
+| Read returns -1 mid-payload | Handle EOF per policy; do not emit incomplete frame |
+| Client stops reading responses | Pending bytes/queue do not exceed quota or are throttled per policy |
 
-### Ví dụ kiểm thử decoder Netty với EmbeddedChannel
+### Example Testing a Netty Decoder with EmbeddedChannel
 
-`EmbeddedChannel` đưa byte vào pipeline trực tiếp, không cần socket. Kiểm thử dưới đây tách header và payload của một frame theo hai lần gọi `writeInbound()`.
+`EmbeddedChannel` feeds bytes directly into the pipeline without sockets. The test below splits a frame's header and payload across two `writeInbound()` calls (and a third for the remaining bytes).
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -553,15 +553,15 @@ class PartialReadDecoderTest {
         );
 
         try {
-            // Header "length = 3" mới có 2 byte.
+            // Header "length = 3" has only 2 bytes so far.
             assertFalse(channel.writeInbound(
                 Unpooled.wrappedBuffer(new byte[] {0, 0})
             ));
-            // Header đã đủ và payload mới có byte 'c'.
+            // Header complete and payload has only byte 'c'.
             assertFalse(channel.writeInbound(
                 Unpooled.wrappedBuffer(new byte[] {0, 3, 0x63})
             ));
-            // Hoàn tất payload "cat".
+            // Complete payload "cat".
             assertTrue(channel.writeInbound(
                 Unpooled.wrappedBuffer(new byte[] {0x61, 0x74})
             ));
@@ -581,40 +581,40 @@ class PartialReadDecoderTest {
 }
 ```
 
-Test này xác minh hành vi **partial read + framing**; `EmbeddedChannel` không tạo kernel send buffer hay ép `SocketChannel.write()` trả về 0. Để xác minh partial write của một Reactor NIO tự viết, nên **tách một lớp writer có thể giả lập kết quả ghi** (5, 0, 7 byte) hoặc dùng socket tích hợp cùng các giới hạn queue; kiểm tra chính xác vị trí ByteBuffer, số byte gửi và trạng thái `OP_WRITE` sau mỗi lần.
+This test verifies **partial read + framing** behavior; `EmbeddedChannel` does not create kernel send buffers or force `SocketChannel.write()` to return 0. To verify partial writes of a custom NIO Reactor, **extract a writer interface that can simulate write counts** (5, 0, 7 bytes) or use integration sockets with queue bounds; assert exact `ByteBuffer` positions, bytes sent, and `OP_WRITE` state after each step.
 
-Với Netty, cần kiểm tra thêm `ChannelFuture` thành công/thất bại, đóng channel khi đang pending, `ByteBuf` retain/release và hành vi ứng dụng khi `isWritable()` đổi trạng thái. Vẫn cần kiểm thử tích hợp qua TCP thật và đo độ trễ event loop khi có tải.
+With Netty, also test `ChannelFuture` success/failure, closing a channel while pending, `ByteBuf` retain/release, and application behavior when `isWritable()` changes state. Integration tests over real TCP and measuring event-loop latency under load remain necessary.
 
-## 12. Các lỗi thực tế và cách chẩn đoán
+## 12. Real-World Bugs and How to Diagnose Them
 
-**Lỗi 1: Gửi thiếu dữ liệu.** Ứng dụng bỏ `ByteBuffer` ngay sau khi `write()` trả về một số dương. Hãy kiểm tra `remaining()` sau ghi, lưu buffer trong queue và tiếp tục đến khi hết.
+**Bug 1: Sending incomplete data.** The application discards `ByteBuffer` immediately after `write()` returns a positive number. Check `remaining()` after writing, keep the buffer in a queue, and continue until finished.
 
-**Lỗi 2: Gửi dữ liệu lặp.** Ứng dụng tạo lại cùng `ByteBuffer.wrap(payload)` sau mỗi lần partial write. Hãy giữ `position` đã tiến lên hoặc một offset tương đương.
+**Bug 2: Sending duplicate data.** The application recreates the same `ByteBuffer.wrap(payload)` after each partial write. Preserve the advanced `position` or an equivalent offset.
 
-**Lỗi 3: Mất phần đầu frame.** Parser đọc header nhưng khi payload chưa đủ lại `clear()` buffer mà không lưu state. Hãy dùng parser state machine hoặc framing decoder chuẩn.
+**Bug 3: Losing the start of a frame.** The parser reads the header, then calls `clear()` on the buffer when the payload is incomplete without saving state. Use a parser state machine or standard framing decoder.
 
-**Lỗi 4: CPU tăng, rất ít throughput.** Handler giữ `OP_WRITE` dù queue rỗng hoặc gọi `write()` liên tục khi trả về 0. Hãy tắt `OP_WRITE` khi hết pending và chờ tín hiệu readiness.
+**Bug 4: High CPU, very little throughput.** The handler keeps `OP_WRITE` enabled with an empty queue, or calls `write()` in a loop when it returns 0. Disable `OP_WRITE` when pending data is gone and wait for readiness signals.
 
-**Lỗi 5: OutOfMemory khi client chậm.** Message được sinh nhanh hơn khả năng ghi, `pendingWrites` hoặc Netty outbound queue tăng không giới hạn. Hãy giới hạn số byte/message, áp dụng backpressure và chính sách đóng/từ chối.
+**Bug 5: OutOfMemory with slow clients.** Messages are generated faster than they can be written; `pendingWrites` or Netty's outbound queue grows unbounded. Limit byte/message counts, apply backpressure, and enforce close/reject policies.
 
-**Lỗi 6: Handler Netty gặp `IllegalReferenceCountException`.** Ứng dụng giữ `ByteBuf` sau khi handler đã release mà không retain, hoặc release quá sớm. Hãy xác định rõ ownership của inbound và outbound buffer, cân bằng `retain()/release()`.
+**Bug 6: Netty handler throws `IllegalReferenceCountException`.** The application holds onto a `ByteBuf` after the handler released it without retaining, or releases too early. Clearly define ownership of inbound and outbound buffers and balance `retain()/release()`.
 
-**Lỗi 7: `ChannelFuture` ghi thành công nhưng nghiệp vụ vẫn thất bại.** Success của lời ghi local không đồng nghĩa đã xử lý bên kia. Nếu cần, bổ sung request ID, ACK ứng dụng, timeout và retry idempotent.
+**Bug 7: `ChannelFuture` write succeeds yet business operation still fails.** Local write success does not mean the peer processed it. Add request IDs, application ACKs, timeouts, and idempotent retries if required.
 
-Khi điều tra, log theo connection ID, số byte còn thiếu của frame, `ByteBuffer.position()/remaining()` hoặc `ByteBuf.readerIndex()/readableBytes()`, số byte outbound pending, trạng thái `isWritable()` và thời gian handler chiếm event loop. Tránh log payload nhạy cảm không cần thiết.
+When investigating, log with connection ID, remaining frame bytes needed, `ByteBuffer.position()/remaining()` or `ByteBuf.readerIndex()/readableBytes()`, pending outbound byte count, `isWritable()` state, and how long handlers occupy the event loop. Avoid logging sensitive payloads unnecessarily.
 
-## 13. Bài tập tư duy và thực hành
+## 13. Thought and Practice Exercises
 
-1. Một frame có 4 byte length và 500 byte payload. Lần đọc đầu có 3 byte, lần hai có 40 byte, lần ba có 461 byte. Decoder cần giữ trạng thái gì sau từng lần và khi nào được xử lý nghiệp vụ?
-2. `ByteBuffer` có `position=4`, `limit=12`. `write()` trả về 3 rồi 0. Position/remaining sau mỗi lần là bao nhiêu? Có được loại buffer khỏi queue chưa?
-3. Vì sao `SelectionKey.isWritable()` thường có thể là true khi ứng dụng không có dữ liệu cần ghi? Tại sao luôn bật `OP_WRITE` gây tốn CPU?
-4. Một kết nối bị EOF khi hàng đợi ghi còn hai response. Hãy đề xuất chính sách cho server chat và cho một RPC server yêu cầu response hoàn chỉnh.
-5. Với Netty, khác biệt giữa `ctx.write(msg)`, `ctx.flush()`, `ctx.writeAndFlush(msg)` và `ChannelFuture` là gì? Các lệnh nào chỉ xử lý local I/O?
-6. Vì sao `ByteToMessageDecoder` có thể cần giữ dữ liệu từ nhiều `channelRead()`, còn outbound transport của Netty cần giữ byte từ nhiều lần partial write?
-7. Giả sử `isWritable()` chuyển sang false do pending writes lớn; nếu producer vẫn sinh 10.000 message/giây thì hệ thống có thể gặp vấn đề gì và nên giới hạn ở tầng nào?
+1. A frame has a 4-byte length and a 500-byte payload. The first read gets 3 bytes, the second gets 40 bytes, and the third gets 461 bytes. What state must the decoder retain after each read, and when can business processing run?
+2. A `ByteBuffer` has `position=4`, `limit=12`. `write()` returns 3, then 0. What are `position/remaining` after each call? Can the buffer be removed from the queue yet?
+3. Why is `SelectionKey.isWritable()` often true when the application has no data to write? Why does keeping `OP_WRITE` enabled waste CPU?
+4. A connection hits EOF while its write queue still holds two responses. Propose policies for a chat server and for an RPC server requiring complete responses.
+5. In Netty, what are the differences among `ctx.write(msg)`, `ctx.flush()`, `ctx.writeAndFlush(msg)`, and `ChannelFuture`? Which operations only deal with local I/O?
+6. Why might `ByteToMessageDecoder` need to retain data from multiple `channelRead()` calls, while Netty's outbound transport needs to retain bytes from multiple partial writes?
+7. Suppose `isWritable()` switches to false due to large pending writes; if a producer keeps emitting 10,000 messages/second, what issues can the system hit and at which layers should limits be enforced?
 
-**Bài thực hành:** cài một Reactor NIO có `ConnectionState` như ví dụ, tự tạo một interface writer để điều khiển các lần ghi giả lập `5 → 0 → 7`, rồi kiểm tra dữ liệu đầu ra byte-for-byte và số lần bật/tắt `OP_WRITE`. Trong Netty, tạo `EmbeddedChannel` có decoder length-prefix và handler echo, gửi frame qua nhiều phần; thêm kiểm thử vượt giới hạn frame và rò rỉ `ByteBuf`.
+**Hands-on exercise:** implement an NIO Reactor with `ConnectionState` as in the example, create a writer interface to simulate scripted writes `5 → 0 → 7`, then verify output bytes byte-for-byte and count `OP_WRITE` toggles. In Netty, build an `EmbeddedChannel` with a length-prefix decoder and echo handler, feed a frame in fragments; add tests for oversized frames and `ByteBuf` leaks.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-**Partial read** yêu cầu giữ tiến độ giải mã qua nhiều lần nhận byte; **partial write** yêu cầu giữ tiến độ gửi qua nhiều lần socket chấp nhận byte. Trong Java NIO, ứng dụng tự quản lý buffer, per-connection state, pending write queue và `OP_WRITE`. Trong Netty, `EventLoop`, decoder, `ChannelOutboundBuffer` và `ChannelFuture` giảm công việc tầng thấp, nhưng ứng dụng vẫn chịu trách nhiệm về framing, giới hạn hàng đợi, ownership của `ByteBuf`, backpressure, timeout và tính đúng đắn của nghiệp vụ. Bất kỳ lúc nào chưa thể tiếp tục I/O, hãy **lưu trạng thái và trả quyền điều khiển cho Reactor**, thay vì chặn event loop để chờ.
+**Partial read** requires keeping decoding progress across multiple byte arrivals; **partial write** requires keeping sending progress across multiple socket acceptances. In Java NIO, the application manually manages buffers, per-connection state, pending write queues, and `OP_WRITE`. In Netty, `EventLoop`, decoders, `ChannelOutboundBuffer`, and `ChannelFuture` reduce low-level boilerplate, but the application remains responsible for framing, queue bounds, `ByteBuf` ownership, backpressure, timeouts, and business correctness. Whenever I/O cannot proceed immediately, **save state and return control to the Reactor** instead of blocking the event loop to wait.

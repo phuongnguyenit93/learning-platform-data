@@ -1,104 +1,104 @@
-# Xóa đối tượng theo ngữ nghĩa nghiệp vụ và quan hệ sở hữu
+# Deleting Objects by Business Semantics and Ownership Relationships
 
-Trong phần mềm, thao tác xóa thường được biểu diễn bằng một nút Delete, một lệnh SQL `DELETE` hoặc một endpoint HTTP `DELETE`. Tuy nhiên, trong Domain-Driven Design (DDD), xóa một đối tượng là quyết định liên quan đến ý nghĩa và vòng đời nghiệp vụ. Một đơn hàng có thể được hủy, một tài khoản có thể bị đóng, một hợp đồng có thể hết hiệu lực, một dòng hàng có thể bị loại khỏi đơn nháp và một hồ sơ có thể được lưu trữ. Những hành động này không nhất thiết có cùng ý nghĩa với việc xóa vĩnh viễn dữ liệu khỏi database.
+In software, deletion is often represented by a Delete button, a SQL `DELETE` statement, or an HTTP `DELETE` endpoint. However, in Domain-Driven Design (DDD), deleting an object is a decision tied to business meaning and lifecycle. An order may be cancelled, an account may be closed, a contract may expire, an order line may be removed from a draft order, and a record may be archived. These actions do not necessarily share the same meaning as permanently erasing data from the database.
 
-Trước khi xóa, nhóm cần hiểu đối tượng đang ở trạng thái nào, ai sở hữu vòng đời của nó, những đối tượng nào phụ thuộc vào nó, quy tắc nào phải được bảo vệ và lịch sử nào cần giữ lại. Đặc biệt, trong mô hình aggregate, đối tượng nội bộ thường chỉ được thêm hoặc loại bỏ thông qua aggregate root để bảo đảm các invariant. Với các aggregate hoặc bounded context độc lập, việc xóa cần được phối hợp qua hợp đồng và quy trình phù hợp.
+Before deleting, the team needs to understand what state the object is currently in, who owns its lifecycle, which objects depend on it, which rules must be protected, and what history must be retained. Specifically, in the aggregate model, internal objects are typically added or removed only through the aggregate root to preserve invariants. Across independent aggregates or bounded contexts, deletion must be coordinated through appropriate contracts and workflows.
 
-Bài học này trình bày cách lựa chọn ngữ nghĩa xóa, phân biệt xóa với các hành động kết thúc vòng đời khác, xử lý quan hệ sở hữu, áp dụng cascade một cách có kiểm soát và thiết kế việc xóa trong hệ thống phân tán.
+This lesson presents how to choose deletion semantics, distinguish deletion from other lifecycle-ending actions, handle ownership relationships, apply cascading in a controlled way, and design deletion in distributed systems.
 
-## 1. Xóa là một hành vi nghiệp vụ
+## 1. Deletion is a business behavior
 
-Một yêu cầu như “xóa khách hàng” chưa đủ để xác định phần mềm phải làm gì. Người yêu cầu có thể muốn:
+A request like "delete customer" is not enough to determine what the software should do. The requester might want to:
 
-- Ngăn khách hàng tiếp tục đăng nhập.
-- Ngừng quan hệ kinh doanh nhưng giữ lịch sử giao dịch.
-- Ẩn hồ sơ khỏi các màn hình vận hành thông thường.
-- Xóa một hồ sơ được tạo nhầm và chưa phát sinh giao dịch.
-- Xóa dữ liệu cá nhân theo một chính sách đã được xác nhận.
-- Xóa hoàn toàn một bản ghi kỹ thuật không còn được tham chiếu.
+- Prevent the customer from continuing to log in.
+- End the business relationship while retaining transaction history.
+- Hide the profile from standard operational screens.
+- Remove a profile created by mistake that has no transactions yet.
+- Erase personal data under an approved policy.
+- Completely delete an unreferenced technical record.
 
-Những mục tiêu này dẫn đến hành vi và hệ quả khác nhau. Nếu nhóm triển khai tất cả bằng một phương thức `deleteCustomer()`, mã nguồn có thể xóa nhầm dữ liệu cần giữ, không thu hồi đúng quyền truy cập hoặc làm mất lịch sử cần cho đối soát.
+These goals lead to different behaviors and consequences. If the team implements all of them with a single `deleteCustomer()` method, the code might accidentally delete data that must be kept, fail to revoke access rights properly, or lose history needed for reconciliation.
 
-Trong DDD, hãy bắt đầu bằng câu hỏi: **nghiệp vụ muốn điều gì xảy ra với đối tượng và các quan hệ của nó?** Sau đó mới quyết định trạng thái miền, sự kiện, thay đổi dữ liệu và cách lưu trữ tương ứng.
+In DDD, start with the question: **what does the business want to happen to the object and its relationships?** Only then decide on the domain state, events, data changes, and corresponding storage approach.
 
-### 1.1. Phân biệt hành động với thao tác lưu trữ
+### 1.1. Distinguishing behavior from storage operations
 
-Một thao tác lưu trữ có thể là `DELETE FROM customer`, nhưng hành vi nghiệp vụ có thể là `CloseCustomerAccount`, `DeactivateCustomer` hoặc `ErasePersonalData`. Tên hành vi nên thể hiện điều người dùng hoặc tổ chức thực sự yêu cầu.
+A storage operation might be `DELETE FROM customer`, while the business behavior could be `CloseCustomerAccount`, `DeactivateCustomer`, or `ErasePersonalData`. Behavior names should reflect what the user or organization actually requested.
 
-Ngược lại, không phải mọi hành vi kết thúc vòng đời đều phải xóa bản ghi. Đóng tài khoản có thể chuyển trạng thái sang `CLOSED`; hủy đơn có thể ghi nhận `CANCELLED`; lưu trữ hồ sơ có thể chuyển nó sang vùng lưu trữ riêng. Những bản ghi này vẫn tồn tại để bảo vệ lịch sử và quan hệ nghiệp vụ.
+Conversely, not every lifecycle-ending behavior has to delete a record. Closing an account may transition state to `CLOSED`; cancelling an order may record `CANCELLED`; archiving a file may move it to separate archive storage. These records remain to protect history and business relationships.
 
-## 2. Phân biệt delete, deactivate, close, cancel, archive và expire
+## 2. Distinguishing delete, deactivate, close, cancel, archive, and expire
 
-Các từ này thường bị dùng thay thế cho nhau trong giao tiếp, nhưng chúng biểu diễn những kết quả khác nhau. Nhóm cần thống nhất ý nghĩa trong bounded context tương ứng.
+These terms are often used interchangeably in conversation, yet they represent different outcomes. The team needs to agree on meanings within the corresponding bounded context.
 
-| Hành động | Ý nghĩa thường gặp | Dữ liệu có thể còn tồn tại? | Ví dụ |
+| Action | Common meaning | Can data still exist? | Example |
 | --- | --- | --- | --- |
-| Delete (xóa) | Loại bỏ một đối tượng hoặc dữ liệu theo chính sách | Có thể bị xóa vật lý hoặc đánh dấu xóa | Xóa một dòng nháp được tạo nhầm |
-| Deactivate (vô hiệu hóa) | Ngừng cho phép đối tượng được sử dụng | Thường còn tồn tại | Vô hiệu hóa người dùng đã nghỉ việc |
-| Close (đóng) | Kết thúc hoạt động hoặc quan hệ đang mở | Thường còn tồn tại để tra cứu lịch sử | Đóng tài khoản hoặc hồ sơ |
-| Cancel (hủy) | Hủy một cam kết hoặc quy trình chưa/đang thực hiện theo chính sách | Thường giữ lịch sử và lý do | Hủy đơn hàng |
-| Archive (lưu trữ) | Chuyển khỏi luồng vận hành thường ngày nhưng giữ để tra cứu | Có | Lưu trữ hợp đồng đã kết thúc |
-| Expire (hết hạn) | Đối tượng mất hiệu lực do thời hạn hoặc điều kiện | Thường còn tồn tại | Phiếu giảm giá hết hạn |
-| Revoke (thu hồi) | Rút lại quyền, giấy phép hoặc sự chấp thuận đã cấp | Thường giữ bằng chứng và thời điểm | Thu hồi quyền truy cập hoặc ủy quyền |
-| Erase (xóa dữ liệu) | Xóa dữ liệu cụ thể theo chính sách dữ liệu | Tùy phạm vi và yêu cầu | Xóa thông tin cá nhân được phép xóa |
+| Delete | Remove an object or data according to policy | May be physically deleted or marked deleted | Deleting a draft line created by mistake |
+| Deactivate | Stop allowing the object to be used | Usually still exists | Deactivating a user who left the company |
+| Close | End an open activity or relationship | Usually still exists for historical lookup | Closing an account or case |
+| Cancel | Abort a pending or ongoing commitment/workflow per policy | Usually keeps history and reason | Cancelling an order |
+| Archive | Move out of daily operational flows while keeping for lookup | Yes | Archiving a completed contract |
+| Expire | Object loses validity due to deadline or condition | Usually still exists | Expired discount coupon |
+| Revoke | Withdraw a granted permission, license, or consent | Usually keeps evidence and timestamp | Revoking access rights or authorization |
+| Erase | Delete specific data according to data policy | Depends on scope and requirements | Erasing permitted personal information |
 
-Đây là cách phân biệt khái quát. Mỗi tổ chức cần định nghĩa chính xác các thuật ngữ theo nghiệp vụ, hợp đồng và chính sách áp dụng. Chẳng hạn, “hủy hợp đồng” có thể khác “thu hồi hợp đồng” về thẩm quyền và hiệu lực pháp lý.
+This is a general distinction. Each organization must define exact terms based on its business, contracts, and applicable policies. For instance, "cancelling a contract" may differ from "revoking a contract" in authority and legal effect.
 
-### 2.1. Hủy đơn hàng không đồng nghĩa xóa đơn hàng
+### 2.1. Cancelling an order does not mean deleting the order
 
-Khi khách hàng hủy một đơn đã được xác nhận, doanh nghiệp có thể cần giữ lại:
+When a customer cancels a confirmed order, the business may need to keep:
 
-- Mã đơn và thông tin người đặt.
-- Thời điểm tạo, xác nhận và hủy.
-- Người hoặc quy trình yêu cầu hủy.
-- Lý do và kết quả phê duyệt.
-- Trạng thái thanh toán, hoàn tiền và giữ hàng.
-- Các sự kiện đã xảy ra trước khi hủy.
+- Order ID and buyer information.
+- Creation, confirmation, and cancellation timestamps.
+- The person or process requesting cancellation.
+- Reason and approval outcome.
+- Payment, refund, and inventory reservation status.
+- Events that occurred prior to cancellation.
 
-Nếu xóa vật lý đơn hàng, hệ thống có thể mất khả năng giải thích vì sao đã thu tiền, vì sao kho giải phóng hàng hoặc vì sao khách được hoàn tiền. Hành vi phù hợp thường là `cancel()` và chuyển trạng thái, kèm các bước phối hợp cần thiết.
+If the order is physically deleted, the system loses the ability to explain why money was collected, why warehouse stock was released, or why the customer received a refund. The appropriate behavior is usually `cancel()` and transitioning state, accompanied by necessary coordination steps.
 
-### 2.2. Vô hiệu hóa không giống xóa
+### 2.2. Deactivating is not the same as deleting
 
-Vô hiệu hóa một tài khoản đăng nhập có thể chặn xác thực nhưng vẫn giữ hồ sơ người dùng, lịch sử thao tác và quan hệ với dữ liệu khác. Nếu người dùng được phép quay lại, tài khoản có thể được kích hoạt lại theo chính sách. Xóa vật lý sẽ có hệ quả khác và có thể không thể đảo ngược.
+Deactivating a login account can block authentication while preserving the user profile, action history, and relationships to other data. If the user is permitted to return, the account can be reactivated per policy. Physical deletion carries different consequences and may be irreversible.
 
-### 2.3. Lưu trữ không phải là xóa
+### 2.3. Archiving is not deleting
 
-Archive thường thay đổi cách dữ liệu được truy cập hoặc lưu trữ, ví dụ đưa hợp đồng đã kết thúc khỏi danh sách mặc định. Dữ liệu vẫn có thể được truy xuất để kiểm toán, hỗ trợ hoặc đối soát. Việc lưu trữ có thể được thực hiện bằng trạng thái, partition hoặc kho lưu trữ riêng, tùy yêu cầu kỹ thuật.
+Archiving typically changes how data is accessed or stored, such as removing ended contracts from default lists. The data can still be retrieved for auditing, support, or reconciliation. Archiving can be implemented via state, partitioning, or separate archive storage, depending on technical requirements.
 
-## 3. Xác định quan hệ sở hữu trước khi xóa
+## 3. Identifying ownership relationships before deletion
 
-Một đối tượng có thể liên quan đến nhiều đối tượng khác, nhưng không phải mọi quan hệ đều là quan hệ sở hữu. Phân biệt đúng hai loại này là điều kiện quan trọng để quyết định có thể xóa dây chuyền hay không.
+An object can be related to many other objects, yet not every relationship is an ownership relationship. Properly distinguishing these two types is critical to deciding whether cascading deletion is permissible.
 
-### 3.1. Quan hệ sở hữu (ownership)
+### 3.1. Ownership relationship
 
-Một đối tượng sở hữu đối tượng khác khi vòng đời của đối tượng bên trong phụ thuộc vào đối tượng sở hữu theo quy tắc miền. Đối tượng bên trong thường không có ý nghĩa độc lập ngoài phạm vi chủ sở hữu.
+One object owns another when the inner object's lifecycle depends on the owning object according to domain rules. The inner object usually has no independent meaning outside the owner's scope.
 
-Ví dụ, `OrderLine` thường thuộc về một `Order`. Khi một đơn nháp bị loại bỏ theo chính sách, các dòng hàng nội bộ có thể bị loại bỏ cùng aggregate. Dòng hàng không phải là một đơn hàng độc lập và bên ngoài không nên tự ý thay đổi nó.
+For example, `OrderLine` typically belongs to an `Order`. When a draft order is discarded per policy, internal order lines can be discarded along with the aggregate. An order line is not an independent order and outsiders should not modify it directly.
 
-### 3.2. Quan hệ tham chiếu hoặc liên kết (reference/association)
+### 3.2. Reference or association relationship
 
-Một đối tượng có thể tham chiếu đối tượng khác nhưng không sở hữu vòng đời của nó. Ví dụ:
+An object can reference another object without owning its lifecycle. For example:
 
-- `Order` tham chiếu `CustomerId`, nhưng xóa một đơn không có nghĩa xóa khách hàng.
-- `Invoice` tham chiếu `OrderId`, nhưng vòng đời hóa đơn có thể độc lập và phải được giữ theo quy định kế toán.
-- `Shipment` tham chiếu `OrderId`, nhưng hủy đơn không thể tự động xóa lịch sử vận chuyển đã xảy ra.
-- `Payment` tham chiếu `OrderId`, nhưng giao dịch thanh toán cần được đối soát riêng.
+- `Order` references `CustomerId`, yet deleting an order does not mean deleting the customer.
+- `Invoice` references `OrderId`, yet the invoice lifecycle can be independent and must be kept under accounting regulations.
+- `Shipment` references `OrderId`, yet cancelling an order cannot automatically delete shipment history that already happened.
+- `Payment` references `OrderId`, yet payment transactions must be reconciled separately.
 
-Trong các trường hợp này, xóa đối tượng được tham chiếu có thể làm hỏng lịch sử hoặc phá vỡ ý nghĩa của đối tượng còn lại. Hệ thống cần chính sách xử lý quan hệ, chẳng hạn chặn xóa, giữ tham chiếu, thay bằng trạng thái ẩn danh hoặc thực hiện quy trình chuyển đổi.
+In these cases, deleting the referenced object can corrupt history or break the meaning of remaining objects. The system needs relationship-handling policies, such as preventing deletion, retaining references, replacing with an anonymized state, or executing a transition workflow.
 
-### 3.3. Quan hệ database không tự quyết định ownership nghiệp vụ
+### 3.3. Database relationships do not determine business ownership
 
-Foreign key, cascade option và quan hệ một-nhiều trong ORM mô tả cách lưu trữ hoặc ánh xạ dữ liệu. Chúng không tự chứng minh rằng một đối tượng sở hữu vòng đời của đối tượng khác.
+Foreign keys, cascade options, and one-to-many relationships in an ORM describe how data is stored or mapped. They do not by themselves prove that one object owns another object's lifecycle.
 
-Ví dụ, bảng `order_line` có foreign key đến `orders` và được cấu hình `ON DELETE CASCADE`. Cấu hình này có thể phù hợp nếu dòng hàng chỉ tồn tại như một phần của đơn nháp và chính sách cho phép xóa đơn. Nhưng nó có thể sai nếu dòng hàng cần được giữ để truy vết, hoặc nếu đơn đã phát sinh hóa đơn và giao dịch.
+For example, the `order_line` table has a foreign key to `orders` configured with `ON DELETE CASCADE`. This configuration may fit if lines exist only as part of a draft order and policy permits deleting the order. However, it can be wrong if lines must be kept for traceability, or if the order has already generated invoices and transactions.
 
-Quyết định ownership phải đến từ nghiệp vụ và mô hình aggregate; database constraint được thiết kế để thực thi quyết định đó.
+Ownership decisions must come from the business and the aggregate model; database constraints are designed to enforce those decisions.
 
-## 4. Xóa đối tượng nội bộ thông qua aggregate root
+## 4. Deleting internal objects through the aggregate root
 
-Trong DDD, aggregate root là cổng truy cập bên ngoài đến các đối tượng thuộc aggregate. Nếu một entity nội bộ cần được thêm, thay đổi hoặc loại bỏ, thao tác nên đi qua root để duy trì invariant.
+In DDD, the aggregate root is the external entry point to objects within the aggregate. If an internal entity needs to be added, modified, or removed, the operation should go through the root to maintain invariants.
 
-Ví dụ, một đơn hàng nháp có thể cho phép loại bỏ một dòng hàng. Nhưng đơn đã xác nhận có thể không cho phép xóa dòng trực tiếp; thay vào đó cần một quy trình điều chỉnh đơn, hủy một phần hoặc tạo yêu cầu trả hàng.
+For example, a draft order may allow removing an order line. However, a confirmed order may forbid deleting a line directly; instead it requires an order amendment workflow, partial cancellation, or return request.
 
 ```text
 Application Service
@@ -113,19 +113,19 @@ Order (Aggregate Root)
         +---- OrderLine B
         +---- OrderLine C
 
-Yêu cầu loại bỏ OrderLine B
+Request to remove OrderLine B
         |
         v
 Order.removeLine(lineId)
         |
-        +--> kiểm tra trạng thái đơn
-        +--> kiểm tra dòng hàng tồn tại
-        +--> kiểm tra invariant (ví dụ: đơn phải còn ít nhất một dòng)
-        +--> loại bỏ dòng nếu được phép
-        +--> tính lại tổng tiền và ghi nhận thay đổi
+        +--> check order status
+        +--> check line exists
+        +--> check invariants (e.g. order must still have at least one line)
+        +--> remove line if allowed
+        +--> recalculate total and record change
 ```
 
-### 4.1. Ví dụ: loại bỏ dòng hàng khỏi đơn nháp
+### 4.1. Example: removing an order line from a draft order
 
 ```java
 public final class Order {
@@ -141,8 +141,8 @@ public final class Order {
             throw new OrderLineNotFoundException(lineId);
         }
 
-        // Tổng tiền được tính từ các dòng còn lại.
-        // Có thể ghi nhận OrderLineRemoved nếu nghiệp vụ cần.
+        // Total is computed from remaining lines.
+        // Can record OrderLineRemoved if business requires.
     }
 
     private void ensureDraft() {
@@ -153,11 +153,11 @@ public final class Order {
 }
 ```
 
-Đây là ví dụ minh họa. Nếu nghiệp vụ yêu cầu đơn không được rỗng, root cần kiểm tra invariant đó trước khi loại bỏ dòng cuối cùng. Nếu đơn đã xác nhận, hành vi có thể bị từ chối hoặc được thay thế bằng một use case điều chỉnh riêng. Phương thức của root là nơi thực thi quy tắc, không phải một phép xóa collection tùy tiện.
+This is an illustrative example. If the business requires orders not to be empty, the root must check that invariant before removing the last line. If the order is already confirmed, the behavior may be rejected or replaced by a dedicated adjustment use case. The root's method is where rules are enforced, not an arbitrary collection removal.
 
-### 4.2. Repository lưu aggregate sau khi thay đổi
+### 4.2. Repository saves the aggregate after modification
 
-Application service tải root, gọi hành vi và lưu aggregate:
+The application service loads the root, invokes the behavior, and saves the aggregate:
 
 ```java
 public final class RemoveOrderLineService {
@@ -175,161 +175,161 @@ public final class RemoveOrderLineService {
 }
 ```
 
-Repository không cần cung cấp một `OrderLineRepository.deleteById()` để bên ngoài xóa entity nội bộ. API như vậy có thể phá vỡ ranh giới aggregate và bỏ qua invariant của `Order`.
+The repository does not need to expose an `OrderLineRepository.deleteById()` allowing external callers to delete internal entities. Such an API can break aggregate boundaries and bypass `Order` invariants.
 
-### 4.3. Khi nào xóa cả aggregate?
+### 4.3. When to delete the whole aggregate?
 
-Một aggregate có thể được xóa vật lý khi nghiệp vụ xác nhận rằng nó không còn cần tồn tại và các quan hệ phụ thuộc đã được xử lý. Ví dụ, một bản nháp được tạo nhầm, chưa phát sinh giao dịch hoặc lịch sử cần giữ, có thể được xóa theo chính sách.
+An aggregate can be physically deleted when the business confirms it no longer needs to exist and dependent relationships have been handled. For instance, a draft created by mistake, with no transactions or history to preserve, can be deleted per policy.
 
-Tuy nhiên, với một đơn đã xác nhận, thanh toán hoặc giao hàng, hành vi thường là hủy hoặc kết thúc vòng đời thay vì xóa aggregate. Nếu có yêu cầu xóa dữ liệu cá nhân, nhóm cần xác định chính xác dữ liệu nào được xóa, dữ liệu nào phải giữ và cách bảo toàn tính toàn vẹn của hồ sơ còn lại.
+However, for a confirmed, paid, or shipped order, the behavior is typically cancellation or ending the lifecycle rather than deleting the aggregate. If there is a personal data erasure request, the team must determine precisely which data is erased, which data must be retained, and how to preserve the integrity of remaining records.
 
-## 5. Xóa value object và thay đổi giá trị
+## 5. Deleting value objects and changing values
 
-Value object được xác định bằng giá trị, không có identity riêng trong mô hình. Vì vậy, “xóa value object” thường có nghĩa là loại bỏ một giá trị khỏi đối tượng sở hữu hoặc thay nó bằng một giá trị khác.
+Value objects are defined by their values and have no distinct identity in the model. Therefore, "deleting a value object" usually means removing a value from its owning object or replacing it with another value.
 
-Ví dụ:
+For example:
 
-- Xóa địa chỉ giao hàng phụ khỏi hồ sơ.
-- Bỏ mã khuyến mại khỏi đơn nháp.
-- Thay khoảng thời gian hiệu lực bằng một khoảng mới.
-- Loại bỏ một tag khỏi tập tag của bài viết.
+- Removing a secondary shipping address from a profile.
+- Removing a promo code from a draft order.
+- Replacing an effective date range with a new range.
+- Removing a tag from an article's tag set.
 
-Nếu value object thuộc aggregate, thao tác thay đổi vẫn nên đi qua root khi nó ảnh hưởng invariant. Một `ShippingAddress` có thể được thay thế bằng địa chỉ mới khi đơn còn ở trạng thái cho phép chỉnh sửa. Không cần tạo repository hoặc API xóa riêng cho value object nếu nó không có vòng đời độc lập.
+If the value object belongs to an aggregate, changing it should still go through the root whenever it affects invariants. A `ShippingAddress` can be replaced with a new address while the order is in an editable state. There is no need to create a separate repository or deletion API for a value object if it has no independent lifecycle.
 
-## 6. Xóa entity độc lập và chính sách vòng đời
+## 6. Deleting independent entities and lifecycle policies
 
-Một entity có identity và vòng đời riêng có thể cần một hành vi kết thúc rõ ràng. Nhưng cách kết thúc phụ thuộc vào ý nghĩa nghiệp vụ.
+An entity with its own identity and lifecycle may require an explicit termination behavior. Yet how it ends depends on business meaning.
 
-Ví dụ với tài khoản khách hàng:
+Example for a customer account:
 
-- `deactivate()` ngăn tài khoản được sử dụng.
-- `close()` kết thúc quan hệ hoặc tài khoản theo quy trình.
-- `archive()` chuyển hồ sơ ra khỏi luồng vận hành thường xuyên.
-- `erasePersonalData()` xóa hoặc ẩn danh những dữ liệu được xác định trong phạm vi chính sách.
+- `deactivate()` stops the account from being used.
+- `close()` ends the relationship or account according to workflow.
+- `archive()` moves the record out of regular operational flows.
+- `erasePersonalData()` removes or anonymizes data defined within policy scope.
 
-Không nên gom các hành vi này vào một `delete()` chỉ vì tất cả đều làm đối tượng không còn xuất hiện trong danh sách hoạt động.
+Do not lump these behaviors into a single `delete()` merely because all of them stop the object from appearing in active lists.
 
-### 6.1. Xác định trạng thái kết thúc
+### 6.1. Defining terminal states
 
-Một entity có thể có trạng thái `ACTIVE`, `INACTIVE`, `CLOSED`, `CANCELLED`, `EXPIRED` hoặc `ARCHIVED`. Những trạng thái này giúp mô hình diễn đạt điều đã xảy ra và những hành động còn được phép.
+An entity can have states `ACTIVE`, `INACTIVE`, `CLOSED`, `CANCELLED`, `EXPIRED`, or `ARCHIVED`. These states help the model express what happened and what actions remain allowed.
 
-Ví dụ, tài khoản đã đóng có thể không được phát sinh giao dịch mới nhưng vẫn cho phép truy vấn lịch sử. Một hợp đồng đã hết hạn có thể không còn hiệu lực nhưng vẫn cần được đọc để giải quyết tranh chấp. Trạng thái kết thúc không nhất thiết là trạng thái không thể truy cập.
+For example, a closed account may not initiate new transactions yet still allow querying history. An expired contract may no longer be in effect yet still need to be read to resolve disputes. A terminal state does not necessarily mean an inaccessible state.
 
-### 6.2. Ghi nhận lý do và chủ thể thực hiện
+### 6.2. Recording reason and actor
 
-Với các hành động như hủy, đóng, thu hồi hoặc xóa dữ liệu, có thể cần ghi nhận:
+For actions such as cancelling, closing, revoking, or erasing data, it may be necessary to record:
 
-- Thời điểm thực hiện.
-- Người hoặc quy trình yêu cầu.
-- Lý do hoặc căn cứ.
-- Trạng thái trước và sau.
-- Phạm vi dữ liệu bị tác động.
-- Kết quả của các bước liên quan.
+- Timestamp of execution.
+- Requesting person or process.
+- Reason or justification.
+- Before and after state.
+- Scope of affected data.
+- Outcomes of related steps.
 
-Không phải mọi thao tác xóa kỹ thuật đều cần toàn bộ thông tin này. Hãy dựa vào yêu cầu truy vết và ý nghĩa nghiệp vụ để xác định dữ liệu cần lưu.
+Not every technical deletion requires all of this information. Base the data to be persisted on traceability requirements and business meaning.
 
-## 7. Hard delete và soft delete
+## 7. Hard delete and soft delete
 
-Ở tầng lưu trữ, có hai cách thường được nhắc đến.
+At the storage layer, two approaches are commonly mentioned.
 
-**Hard delete (xóa vật lý)** loại bỏ bản ghi khỏi kho lưu trữ đang xét. Sau khi xóa, bản ghi có thể không còn truy vấn được và việc khôi phục phụ thuộc backup hoặc cơ chế lưu trữ khác.
+**Hard delete** removes the record from the storage under consideration. After deletion, the record may no longer be queryable, and recovery depends on backups or other storage mechanisms.
 
-**Soft delete (xóa mềm)** đánh dấu bản ghi là đã xóa hoặc không còn hoạt động, thường bằng cờ `deleted`, thời điểm `deletedAt` hoặc trạng thái tương ứng. Bản ghi vẫn tồn tại trong database và có thể được ẩn khỏi các truy vấn mặc định.
+**Soft delete** marks the record as deleted or inactive, usually with a `deleted` flag, a `deletedAt` timestamp, or a corresponding status. The record remains in the database and can be hidden from default queries.
 
-| Tiêu chí | Hard delete | Soft delete |
+| Criterion | Hard delete | Soft delete |
 | --- | --- | --- |
-| Bản ghi trong bảng chính | Bị loại bỏ | Vẫn tồn tại với dấu hiệu đã xóa |
-| Khôi phục | Thường cần backup hoặc bản lưu khác | Có thể khôi phục nếu chính sách cho phép |
-| Truy vấn | Không thấy bản ghi đã xóa | Mọi truy vấn cần lọc đúng trạng thái |
-| Ràng buộc duy nhất | Giá trị có thể được dùng lại sau khi xóa tùy constraint | Bản ghi cũ vẫn có thể chiếm unique key |
-| Lịch sử | Cần cơ chế audit riêng nếu phải giữ | Có thể giữ dữ liệu nhưng chưa chắc đủ audit |
-| Tác động lưu trữ | Giảm dữ liệu trong bảng đang xét | Tăng dữ liệu và độ phức tạp truy vấn |
+| Record in primary table | Removed | Remains present with a deleted marker |
+| Recovery | Usually requires backups or other copies | Recoverable if policy allows |
+| Querying | Deleted records are absent | Every query must filter status properly |
+| Unique constraints | Values can be reused after deletion depending on constraints | Old records may still occupy unique keys |
+| History | Needs a separate audit mechanism if required | Can keep data, though not necessarily sufficient for audit |
+| Storage impact | Reduces data in the table | Increases data volume and query complexity |
 
-Không có lựa chọn nào luôn đúng. Soft delete hữu ích khi cần khôi phục hoặc giữ dấu vết, nhưng nó không tự động đáp ứng mọi yêu cầu kiểm toán hoặc quyền riêng tư. Hard delete phù hợp khi dữ liệu thực sự được phép loại bỏ và các tham chiếu đã được xử lý.
+Neither option is always right. Soft delete is useful when recovery or trace retention is needed, yet it does not automatically satisfy all auditing or privacy requirements. Hard delete is suitable when data is genuinely permitted to be removed and references have been resolved.
 
-### 7.1. Soft delete cần quy tắc rõ ràng
+### 7.1. Soft delete needs clear rules
 
-Nếu dùng cờ `deletedAt`, cần xác định:
+If using a `deletedAt` flag, determine:
 
-- Truy vấn nào mặc định loại bỏ bản ghi đã xóa?
-- Quản trị viên có được xem bản ghi đã xóa không?
-- Các quan hệ có được phép tham chiếu bản ghi đã xóa không?
-- Có thể khôi phục không và ai có quyền?
-- Unique constraint xử lý dữ liệu đã xóa như thế nào?
-- Khi nào bản ghi được xóa vật lý hoặc ẩn danh?
+- Which queries exclude deleted records by default?
+- Are administrators allowed to view deleted records?
+- Are relationships allowed to reference deleted records?
+- Is recovery possible and who has permission?
+- How do unique constraints handle deleted data?
+- When is the record physically deleted or anonymized?
 
-Nếu không có quy ước thống nhất, một phần ứng dụng có thể ẩn bản ghi trong khi phần khác vẫn hiển thị hoặc xử lý nó như bình thường.
+Without consistent conventions, one part of the application might hide a record while another still displays or processes it normally.
 
-### 7.2. Soft delete không thay thế audit log
+### 7.2. Soft delete does not replace an audit log
 
-Một cột `deletedAt` chỉ cho biết thời điểm đánh dấu xóa. Nó không nhất thiết cho biết ai thực hiện, lý do, trạng thái trước đó hoặc những thay đổi nào đã xảy ra. Nếu cần lịch sử đầy đủ, hãy dùng audit log hoặc domain event phù hợp.
+A `deletedAt` column only indicates when deletion was marked. It does not necessarily tell who performed it, why, the previous state, or what changes occurred. If full history is needed, use an audit log or appropriate domain events.
 
-## 8. Cascade delete: xóa dây chuyền có kiểm soát
+## 8. Cascade delete: controlled cascading deletion
 
-**Cascade delete** là cơ chế khiến việc xóa một đối tượng kéo theo việc xóa những đối tượng liên quan. Nó có thể được thực hiện ở ORM, database hoặc trong logic ứng dụng.
+**Cascade delete** is a mechanism where deleting one object triggers deletion of related objects. It can be executed in the ORM, database, or application logic.
 
-Cascade phù hợp khi các đối tượng con thực sự phụ thuộc vòng đời vào đối tượng cha. Ví dụ, một dòng nháp hoặc một thành phần cấu hình riêng tư có thể được loại bỏ cùng aggregate sở hữu nó.
+Cascading fits when child objects truly depend on the parent object for their lifecycle. For example, a draft line or a private configuration component can be removed alongside its owning aggregate.
 
-Cascade nguy hiểm khi quan hệ chỉ là tham chiếu. Xóa một khách hàng không nên tự động xóa mọi đơn hàng, hóa đơn, giao dịch thanh toán và vận đơn nếu các hồ sơ này cần được giữ độc lập.
+Cascading is dangerous when the relationship is merely a reference. Deleting a customer should not automatically delete all orders, invoices, payment transactions, and shipments if those records must be kept independently.
 
-### 8.1. Phân biệt cascade trong ORM và cascade nghiệp vụ
+### 8.1. Distinguishing ORM cascade from business cascade
 
-Cascade trong ORM như `CascadeType.REMOVE` hoặc `orphanRemoval = true` điều khiển hành vi persistence. Nó không tự hiểu điều kiện hủy đơn, quyền xóa, nghĩa vụ tài chính hoặc lịch sử cần giữ.
+ORM cascading such as `CascadeType.REMOVE` or `orphanRemoval = true` controls persistence behavior. It does not inherently understand order cancellation conditions, deletion permissions, financial obligations, or history to be preserved.
 
-Cascade nghiệp vụ là một quy trình có chủ đích: khi một đối tượng kết thúc, hệ thống xác định những đối tượng nào cần đóng, hủy, thu hồi, ẩn danh hoặc xóa theo quy tắc. Quy trình đó có thể gồm nhiều aggregate và cần xử lý lỗi giữa chừng.
+Business cascade is an intentional workflow: when an object ends, the system determines which objects must be closed, cancelled, revoked, anonymized, or deleted per rules. That workflow may span multiple aggregates and must handle mid-process failures.
 
-Không nên bật cascade remove chỉ vì hai entity có quan hệ `@OneToMany`. Hãy xác nhận ownership và vòng đời trước.
+Do not enable cascade remove simply because two entities have a `@OneToMany` relationship. Confirm ownership and lifecycle first.
 
 ### 8.2. Orphan removal
 
-Orphan removal thường được dùng khi một entity con không còn thuộc collection của owner và cần được xóa khỏi database. Điều này có thể hợp lý với `OrderLine` trong đơn nháp nếu dòng hàng không có ý nghĩa ngoài đơn.
+Orphan removal is typically used when a child entity no longer belongs to the owner's collection and needs to be removed from the database. This can make sense for `OrderLine` in a draft order if the line has no meaning outside the order.
 
-Nhưng nếu entity con có lịch sử hoặc được tham chiếu độc lập, loại nó khỏi collection không nên tự động xóa bản ghi. Cần phân biệt “không còn thuộc tập hợp này” với “không còn tồn tại trong nghiệp vụ”.
+However, if a child entity has history or is independently referenced, removing it from the collection should not automatically delete the record. Distinguish "no longer belongs to this set" from "no longer exists in the business."
 
-### 8.3. Xóa database không thay thế quy trình miền
+### 8.3. Database deletion does not replace domain workflows
 
-Một lệnh SQL cascade có thể xóa nhanh nhiều hàng nhưng không tự phát domain event, hoàn tiền, giải phóng tồn kho, thu hồi quyền hoặc gửi thông báo. Nếu những hành động đó là yêu cầu nghiệp vụ, cần điều phối chúng trước hoặc trong quy trình kết thúc vòng đời.
+A SQL cascade command can quickly delete many rows, yet it will not emit domain events, issue refunds, release inventory, revoke permissions, or send notifications. If those actions are business requirements, coordinate them before or during the lifecycle-ending workflow.
 
-## 9. Quan hệ tham chiếu và cách xử lý khi đối tượng bị xóa
+## 9. Reference relationships and handling when an object is deleted
 
-Khi một entity được tham chiếu bởi các đối tượng khác, nhóm cần xác định chính sách để tránh dữ liệu mồ côi hoặc lịch sử mất ý nghĩa.
+When an entity is referenced by other objects, the team must define policies to prevent orphaned data or meaningless history.
 
-Một số lựa chọn phổ biến:
+Common options include:
 
-| Chính sách | Ý nghĩa | Khi có thể phù hợp |
+| Policy | Meaning | When it may be appropriate |
 | --- | --- | --- |
-| Restrict / Prevent delete | Từ chối xóa nếu còn tham chiếu quan trọng | Khách hàng còn hợp đồng hoặc hóa đơn đang mở |
-| Set null | Xóa tham chiếu nếu quan hệ là tùy chọn và việc mất liên kết được chấp nhận | Người phụ trách không còn làm việc, hồ sơ vẫn tồn tại |
-| Replace with another reference | Chuyển quyền sở hữu hoặc tham chiếu sang đối tượng khác | Chuyển hồ sơ cho nhân viên mới |
-| Keep snapshot | Lưu thông tin cần thiết tại thời điểm giao dịch | Hóa đơn giữ tên và địa chỉ người mua lúc phát hành |
-| Tombstone / redirect | Giữ dấu vết rằng ID cũ đã bị xóa hoặc thay thế | Đồng bộ nhiều hệ thống hoặc xử lý tham chiếu cũ |
-| Anonymize | Loại bỏ hoặc thay thế dữ liệu nhận diện nhưng giữ cấu trúc giao dịch cần thiết | Khi chính sách cho phép xóa định danh nhưng cần giữ số liệu tổng hợp |
+| Restrict / Prevent delete | Reject deletion if important references remain | Customer still has open contracts or invoices |
+| Set null | Clear reference if relationship is optional and losing the link is acceptable | Assignee no longer works here, record still exists |
+| Replace with another reference | Transfer ownership or reference to another object | Reassigning cases to a new staff member |
+| Keep snapshot | Store necessary info at transaction time | Invoice retains buyer name and address at issuance |
+| Tombstone / redirect | Keep a trace that an old ID was deleted or replaced | Synchronizing multiple systems or handling legacy references |
+| Anonymize | Remove or replace identifying data while preserving necessary transaction structure | When policy allows erasing identity yet requires aggregate metrics |
 
-Không nên tự động chọn `SET NULL` chỉ để tránh lỗi foreign key. Việc bỏ tham chiếu có thể khiến một hóa đơn không còn xác định được bên mua hoặc một giao dịch mất nguồn gốc. Cần xác nhận với nghiệp vụ và các yêu cầu lưu trữ liên quan.
+Do not automatically pick `SET NULL` just to avoid foreign key errors. Dropping a reference can leave an invoice without an identifiable buyer or a transaction without an origin. Confirm with the business and relevant retention requirements.
 
-### 9.1. Snapshot có thể bảo vệ ý nghĩa lịch sử
+### 9.1. Snapshots can protect historical meaning
 
-Một đơn hàng hoặc hóa đơn thường cần giữ lại thông tin tại thời điểm giao dịch. Nếu chỉ tham chiếu `CustomerId` và luôn lấy tên, địa chỉ hiện tại từ hồ sơ khách hàng, lịch sử có thể thay đổi theo hồ sơ hiện tại.
+An order or invoice often needs to retain information as of the transaction time. If it only references `CustomerId` and always pulls the current name and address from the customer profile, history can change along with the current profile.
 
-Trong một số mô hình, aggregate giao dịch giữ snapshot như tên người mua, địa chỉ xuất hóa đơn hoặc giá đã áp dụng tại thời điểm xác nhận. Snapshot không có nghĩa sao chép mọi dữ liệu khách hàng; nó lưu những giá trị cần thiết để giải thích giao dịch theo chính sách.
+In some models, transaction aggregates hold snapshots such as buyer name, billing address, or applied price at confirmation time. A snapshot does not mean copying all customer data; it stores the values needed to explain the transaction per policy.
 
-## 10. Xóa trong hệ thống phân tán và nhiều bounded context
+## 10. Deletion in distributed systems and across bounded contexts
 
-Một entity có thể được tham chiếu bởi nhiều bounded context hoặc hệ thống bên ngoài. Xóa bản ghi trong một database không làm các bản sao, cache, search index, message hoặc hệ thống đối tác tự biến mất.
+An entity can be referenced by multiple bounded contexts or external systems. Deleting a record in one database does not make replicas, caches, search indexes, messages, or partner systems automatically disappear.
 
-Ví dụ, khi một tài khoản người dùng bị vô hiệu hóa, hệ thống có thể cần:
+For example, when a user account is deactivated, the system may need to:
 
-1. Chặn đăng nhập trong context identity.
-2. Thu hồi session và token.
-3. Cập nhật quyền truy cập ở các dịch vụ liên quan.
-4. Ẩn hồ sơ khỏi các danh sách vận hành.
-5. Giữ các giao dịch và audit record theo chính sách.
+1. Block login in the identity context.
+2. Revoke sessions and tokens.
+3. Update access permissions in related services.
+4. Hide the profile from operational lists.
+5. Retain transactions and audit records per policy.
 
-Đây là một quy trình nhiều bước. Nó có thể được điều phối qua domain event, policy hoặc saga. Không nên giả định một lệnh `DELETE` trong một service có thể bảo đảm mọi hệ thống đã quên đối tượng.
+This is a multi-step process. It can be orchestrated via domain events, policies, or sagas. Do not assume a `DELETE` statement in one service guarantees every system has forgotten the object.
 
-### 10.1. Công bố sự kiện kết thúc vòng đời
+### 10.1. Publishing lifecycle-ending events
 
-Khi một hành vi nghiệp vụ xảy ra, context sở hữu có thể phát sự kiện như:
+When a business behavior occurs, the owning context can emit events such as:
 
 - `CustomerAccountDeactivated`.
 - `SubscriptionCancelled`.
@@ -337,166 +337,166 @@ Khi một hành vi nghiệp vụ xảy ra, context sở hữu có thể phát s�
 - `PersonalDataErasureRequested`.
 - `ProductDiscontinued`.
 
-Các context nhận sự kiện và thực hiện hành động thuộc trách nhiệm của mình. Tên event cần diễn đạt chính xác điều đã xảy ra hoặc yêu cầu đã được ghi nhận; không dùng một event chung `EntityDeleted` nếu các bên cần phân biệt lý do và ngữ nghĩa.
+Other contexts receive the events and perform actions within their responsibilities. Event names should express precisely what happened or what request was recorded; do not use a generic `EntityDeleted` event if parties need to distinguish reasons and semantics.
 
-### 10.2. Tombstone và đồng bộ xóa
+### 10.2. Tombstones and deletion synchronization
 
-Trong hệ thống đồng bộ dữ liệu, **tombstone** là dấu hiệu cho biết một ID đã bị xóa hoặc không còn hiệu lực. Nó giúp consumer nhận biết rằng bản ghi biến mất là một thay đổi có chủ đích, không phải dữ liệu chưa từng tồn tại.
+In data synchronization systems, a **tombstone** is a marker indicating that an ID has been deleted or is no longer valid. It helps consumers recognize that a record disappearing is an intentional change rather than data that never existed.
 
-Ví dụ, một search index cần nhận thông điệp xóa để loại tài liệu khỏi kết quả tìm kiếm. Nếu chỉ dừng gửi bản cập nhật, bản sao cũ có thể tồn tại vô thời hạn.
+For example, a search index needs to receive a deletion message to remove a document from search results. If updates simply stop arriving, stale copies can persist indefinitely.
 
-Tombstone cần có định danh, thời điểm hoặc phiên bản để consumer xử lý đúng thứ tự. Nếu một thông điệp cập nhật cũ đến sau tombstone, consumer cần tránh khôi phục nhầm dữ liệu đã bị xóa.
+Tombstones need an identifier, timestamp, or version so consumers process them in order. If an older update message arrives after a tombstone, the consumer must avoid mistakenly restoring deleted data.
 
-### 10.3. Xử lý lỗi giữa các bước
+### 10.3. Handling mid-process failures
 
-Một quy trình xóa nhiều hệ thống có thể thất bại giữa chừng. Ví dụ, tài khoản đã bị vô hiệu hóa nhưng một dịch vụ phụ chưa xóa cache. Cần xác định:
+A cross-system deletion workflow can fail halfway through. For example, an account has been deactivated, yet a secondary service has not cleared its cache. Determine:
 
-- Bước nào là điều kiện tiên quyết?
-- Có thể retry an toàn không?
-- Làm thế nào để phát hiện dịch vụ chưa xử lý?
-- Có trạng thái “đang xử lý xóa” hoặc “đã hoàn tất” không?
-- Khi nào cần hành động bù hoặc can thiệp vận hành?
-- Làm thế nào để bảo đảm yêu cầu xóa không bị bỏ quên?
+- Which steps are prerequisites?
+- Can retries be performed safely?
+- How do we detect a service that has not processed it yet?
+- Is there a "deletion in progress" or "completed" status?
+- When are compensating actions or operational intervention needed?
+- How do we ensure deletion requests are not dropped?
 
-Outbox/inbox, idempotent consumer và saga/process manager có thể hỗ trợ thực hiện quy trình này. Chúng không thay thế việc xác định ngữ nghĩa và quyền sở hữu của từng dữ liệu.
+Outbox/inbox, idempotent consumers, and sagas/process managers can help execute this workflow. They do not replace defining the semantics and ownership of each piece of data.
 
-## 11. Lưu trữ, kiểm toán và yêu cầu bảo vệ dữ liệu
+## 11. Retention, auditing, and data protection requirements
 
-Quyết định xóa có thể bị chi phối bởi hợp đồng, chính sách lưu trữ, nghĩa vụ kế toán, kiểm toán, tranh chấp hoặc yêu cầu bảo vệ dữ liệu. Nhóm phát triển không nên tự suy đoán thời hạn lưu trữ hay phạm vi được phép xóa.
+Deletion decisions can be governed by contracts, retention policies, accounting obligations, audits, disputes, or data protection requirements. The development team should not guess retention periods or permitted deletion scopes on their own.
 
-Một yêu cầu “xóa dữ liệu khách hàng” cần được phân tích thành các nhóm dữ liệu:
+A "delete customer data" request needs to be broken down into data groups:
 
-- Dữ liệu định danh trực tiếp như tên, email, số điện thoại.
-- Dữ liệu giao dịch có thể cần giữ theo nghĩa vụ riêng.
-- Dữ liệu xác thực, session và token.
-- Bản sao trong cache, search index, log, analytics hoặc backup.
-- Dữ liệu được chia sẻ với nhà cung cấp hoặc hệ thống khác.
+- Direct identifying data such as name, email, phone number.
+- Transaction data that may need retention under separate obligations.
+- Authentication, session, and token data.
+- Copies in caches, search indexes, logs, analytics, or backups.
+- Data shared with vendors or other systems.
 
-Nhóm cần làm rõ dữ liệu nào có thể xóa, dữ liệu nào phải giữ, dữ liệu nào có thể ẩn danh và dữ liệu nào chỉ cần hạn chế truy cập. Các quyết định về pháp lý và tuân thủ cần được xác nhận bởi người có thẩm quyền phù hợp.
+The team must clarify which data can be deleted, which must be retained, which can be anonymized, and which only needs restricted access. Legal and compliance decisions must be confirmed by appropriate authorities.
 
-### 11.1. Anonymization khác pseudonymization
+### 11.1. Anonymization differs from pseudonymization
 
-**Anonymization (ẩn danh hóa)** loại bỏ khả năng liên kết dữ liệu với một cá nhân theo tiêu chí áp dụng. **Pseudonymization (giả danh hóa)** thay thông tin nhận diện bằng mã hoặc bí danh nhưng vẫn có thể liên kết lại nếu có thông tin bổ sung.
+**Anonymization** eliminates the ability to link data to an individual according to applicable criteria. **Pseudonymization** replaces identifying details with a code or alias, yet can still be re-linked given additional information.
 
-Không nên gọi việc thay email bằng một ID ngẫu nhiên là ẩn danh hóa nếu một bảng ánh xạ vẫn cho phép xác định lại người đó. Mức độ và hiệu lực của biện pháp phải được đánh giá theo bối cảnh dữ liệu.
+Do not call replacing an email with a random ID anonymization if a mapping table still allows re-identifying that person. The degree and effectiveness of the measure must be evaluated in the context of the data.
 
-### 11.2. Backup và bản sao dữ liệu
+### 11.2. Backups and data copies
 
-Xóa bản ghi trong database chính không đồng nghĩa dữ liệu biến mất khỏi backup, log hoặc hệ thống phân tích. Nếu yêu cầu xóa bao gồm các bản sao, cần chính sách vòng đời backup, thời hạn lưu và cách ngăn dữ liệu đã xóa quay trở lại khi restore.
+Deleting a record in the primary database does not mean the data vanishes from backups, logs, or analytics systems. If deletion requirements cover copies, define backup lifecycle policies, retention durations, and how to prevent deleted data from reappearing upon restore.
 
-Một cách tiếp cận có thể là giữ danh sách tombstone hoặc yêu cầu xóa được áp dụng lại sau khi khôi phục backup. Thiết kế cụ thể phụ thuộc kiến trúc lưu trữ và yêu cầu được xác nhận.
+One approach may be maintaining a tombstone list or re-applying deletion requests after backup restoration. Specific design depends on storage architecture and confirmed requirements.
 
-## 12. API và mô hình hóa command xóa
+## 12. APIs and modeling deletion commands
 
-API có thể dùng HTTP `DELETE`, nhưng ý nghĩa nghiệp vụ vẫn cần được thể hiện trong use case và domain model. HTTP method mô tả thao tác trên resource ở tầng giao thức; nó không tự quyết định việc hủy, đóng hay xóa vật lý.
+An API may use HTTP `DELETE`, yet business meaning still needs to be expressed in use cases and the domain model. The HTTP method describes an operation on a resource at the protocol layer; it does not decide cancellation, closing, or physical deletion by itself.
 
-Ví dụ:
+Examples:
 
-| Endpoint hoặc command | Ý nghĩa cần thể hiện |
+| Endpoint or command | Meaning to express |
 | --- | --- |
-| `DELETE /draft-orders/{id}` | Xóa bản nháp nếu thỏa điều kiện |
-| `POST /orders/{id}/cancellation` | Yêu cầu hủy đơn theo chính sách |
-| `POST /accounts/{id}/deactivation` | Vô hiệu hóa tài khoản |
-| `POST /contracts/{id}/closure` | Đóng hợp đồng |
-| `POST /customers/{id}/erasure-requests` | Ghi nhận yêu cầu xóa dữ liệu cần thẩm định |
+| `DELETE /draft-orders/{id}` | Delete draft if conditions are met |
+| `POST /orders/{id}/cancellation` | Request order cancellation per policy |
+| `POST /accounts/{id}/deactivation` | Deactivate account |
+| `POST /contracts/{id}/closure` | Close contract |
+| `POST /customers/{id}/erasure-requests` | Record data erasure request requiring review |
 
-Đây là ví dụ về cách biểu đạt API, không phải quy ước bắt buộc. REST API có thể sử dụng `DELETE` cho một hành vi xóa mềm hoặc một resource có vòng đời riêng nếu semantics được định nghĩa rõ. Điều quan trọng là client biết kết quả và trạng thái của yêu cầu.
+These are examples of API expression, not mandatory conventions. A REST API can use `DELETE` for a soft-delete behavior or a resource with its own lifecycle if semantics are clearly defined. What matters is that clients know the outcome and status of the request.
 
-### 12.1. Idempotency và kết quả yêu cầu
+### 12.1. Idempotency and request outcomes
 
-Một client có thể gửi lại yêu cầu xóa do timeout. Hệ thống cần xác định gửi lại cùng yêu cầu có an toàn không và phản hồi thế nào nếu đối tượng đã ở trạng thái kết thúc.
+A client may resend a deletion request due to a timeout. The system must decide whether resending the same request is safe and how to respond if the object is already in a terminal state.
 
-Một số hành vi có thể được thiết kế idempotent: yêu cầu vô hiệu hóa tài khoản đã vô hiệu hóa có thể trả về trạng thái hiện tại. Nhưng nếu thao tác phát sinh phí, hoàn tiền hoặc gửi thông báo, cần bảo đảm tác dụng phụ không lặp lại.
+Some behaviors can be designed idempotently: requesting deactivation of an already deactivated account can return the current state. However, if the operation incurs fees, issues refunds, or sends notifications, ensure side effects do not repeat.
 
-### 12.2. Phân quyền và kiểm tra điều kiện
+### 12.2. Authorization and precondition checks
 
-Xóa thường là hành động có tác động lớn. Application layer cần xác thực actor, quyền hạn, tenant và phạm vi đối tượng. Domain model kiểm tra điều kiện nghiệp vụ như trạng thái hiện tại, nghĩa vụ chưa hoàn tất hoặc quan hệ chưa được giải quyết.
+Deletion is usually a high-impact action. The application layer must verify the actor, permissions, tenant, and object scope. The domain model checks business conditions such as current state, unfulfilled obligations, or unresolved relationships.
 
-Không nên coi việc ẩn nút Delete trên giao diện là cơ chế phân quyền. Quy tắc phải được kiểm tra ở phía server và trong các luồng kích hoạt khác như message consumer hoặc tác vụ nền.
+Do not treat hiding the Delete button in the UI as an authorization mechanism. Rules must be checked on the server side and in other triggering flows such as message consumers or background jobs.
 
-## 13. Quy trình thiết kế hành vi xóa
+## 13. Design process for deletion behaviors
 
-Khi nhận yêu cầu xóa một đối tượng, nhóm có thể làm theo các bước sau.
+When receiving a request to delete an object, the team can follow these steps.
 
-### Bước 1: Làm rõ mục tiêu nghiệp vụ
+### Step 1: Clarify the business goal
 
-Hỏi người yêu cầu muốn đối tượng ngừng hoạt động, bị ẩn, kết thúc vòng đời, bị hủy hay bị xóa dữ liệu. Xác định ai yêu cầu và kết quả mong muốn.
+Ask whether the requester wants the object deactivated, hidden, lifecycle-ended, cancelled, or data-erased. Identify who is requesting and the desired outcome.
 
-### Bước 2: Xác định bounded context sở hữu đối tượng
+### Step 2: Identify the bounded context owning the object
 
-Làm rõ context nào sở hữu identity, vòng đời và các quy tắc của entity. Context khác chỉ tham chiếu hay có quyền quyết định đối với đối tượng đó?
+Clarify which context owns the entity's identity, lifecycle, and rules. Do other contexts only reference it or hold decision authority over that object?
 
-### Bước 3: Xác định aggregate root và ownership
+### Step 3: Identify the aggregate root and ownership
 
-Đối tượng là aggregate root, entity nội bộ hay value object? Nó có đối tượng con nào phụ thuộc vòng đời? Những quan hệ nào chỉ là tham chiếu?
+Is the object an aggregate root, an internal entity, or a value object? Does it have child objects whose lifecycles depend on it? Which relationships are merely references?
 
-### Bước 4: Kiểm tra trạng thái và invariant
+### Step 4: Check state and invariants
 
-Đối tượng có được phép xóa ở trạng thái hiện tại không? Có đơn hàng, hóa đơn, thanh toán, hợp đồng hoặc quy trình đang mở nào cần xử lý trước không?
+Is the object permitted to be deleted in its current state? Are there open orders, invoices, payments, contracts, or workflows that must be handled first?
 
-### Bước 5: Chọn ngữ nghĩa kết thúc
+### Step 5: Choose the ending semantics
 
-Chọn delete, deactivate, close, cancel, archive, expire, revoke hoặc erase theo ý nghĩa đã thống nhất. Định nghĩa trạng thái trước/sau và khả năng khôi phục.
+Choose delete, deactivate, close, cancel, archive, expire, revoke, or erase according to agreed meanings. Define before/after states and recoverability.
 
-### Bước 6: Xác định tác động đến quan hệ
+### Step 6: Determine impact on relationships
 
-Với từng đối tượng liên quan, quyết định restrict, cascade, set null, chuyển tham chiếu, giữ snapshot, tombstone hoặc anonymize. Không áp dụng một chính sách chung cho mọi quan hệ.
+For each related object, decide between restrict, cascade, set null, transfer reference, keep snapshot, tombstone, or anonymize. Do not apply one blanket policy to all relationships.
 
-### Bước 7: Xác định sự kiện và quy trình liên context
+### Step 7: Define events and cross-context workflows
 
-Nếu các context khác cần phản ứng, định nghĩa domain event hoặc integration event phù hợp, owner của từng bước, retry, idempotency và trạng thái hoàn tất.
+If other contexts must react, define appropriate domain events or integration events, step owners, retries, idempotency, and completion states.
 
-### Bước 8: Xác định lưu trữ và truy vết
+### Step 8: Determine storage and traceability
 
-Quyết định hard delete, soft delete, archive, audit trail, retention và cách xử lý backup theo chính sách đã xác nhận.
+Decide on hard delete, soft delete, archive, audit trail, retention, and backup handling according to confirmed policies.
 
-### Bước 9: Kiểm tra quyền và kiểm thử
+### Step 9: Check permissions and test
 
-Kiểm tra quyền ở server, các trạng thái hợp lệ/không hợp lệ, tham chiếu còn tồn tại, lỗi giữa các bước, yêu cầu lặp và concurrency. Xác nhận rằng không mất dữ liệu hoặc quan hệ cần giữ.
+Verify server-side permissions, valid/invalid states, remaining references, mid-step failures, repeated requests, and concurrency. Confirm that required data or relationships are not lost.
 
-## 14. Những sai lầm thường gặp
+## 14. Common mistakes
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Dùng `delete()` cho mọi hành động kết thúc vòng đời | Hủy, đóng, lưu trữ và xóa dữ liệu bị nhập làm một | Dùng tên hành vi phản ánh chính sách nghiệp vụ |
-| Xóa đơn đã giao thay vì ghi nhận hủy/trả hàng | Mất lịch sử giao dịch và khả năng đối soát | Mô hình hóa trạng thái và quy trình sau giao hàng |
-| Xóa entity nội bộ trực tiếp từ repository riêng | Bỏ qua invariant của aggregate root | Thay đổi qua hành vi của root |
-| Bật cascade remove chỉ vì có quan hệ ORM | Xóa nhầm hóa đơn, thanh toán hoặc dữ liệu độc lập | Xác minh ownership và vòng đời trước khi cấu hình cascade |
-| Coi foreign key là bằng chứng ownership | Chính sách xóa bị quyết định bởi schema database | Phân biệt quan hệ nghiệp vụ với quan hệ lưu trữ |
-| Dùng soft delete nhưng quên lọc truy vấn | Bản ghi đã xóa vẫn xuất hiện hoặc được xử lý | Thống nhất query policy và kiểm thử các luồng |
-| Coi soft delete là audit đầy đủ | Không biết ai xóa và vì sao | Ghi audit hoặc domain event khi cần |
-| Xóa một entity được nhiều context tham chiếu mà không thông báo | Cache và hệ thống khác giữ dữ liệu cũ | Phát sự kiện, tombstone và điều phối xóa |
-| Cho rằng xóa database sẽ xóa cả backup và log | Dữ liệu vẫn tồn tại trong bản sao | Xây dựng chính sách vòng đời dữ liệu toàn hệ thống |
-| Retry yêu cầu xóa mà không kiểm soát tác dụng phụ | Gửi thông báo hoặc thực hiện quy trình nhiều lần | Dùng idempotency và trạng thái xử lý rõ ràng |
+| Using `delete()` for every lifecycle-ending action | Cancellation, closing, archiving, and erasing get lumped together | Use behavior names reflecting business policy |
+| Deleting shipped orders instead of recording cancellation/return | Loss of transaction history and reconciliation capability | Model post-delivery states and workflows |
+| Deleting internal entities directly from a separate repository | Bypasses aggregate root invariants | Modify through the root's behavior |
+| Enabling cascade remove just because of an ORM relationship | Accidentally deletes invoices, payments, or independent data | Verify ownership and lifecycle before configuring cascade |
+| Treating foreign keys as proof of ownership | Deletion policy gets dictated by database schema | Distinguish business relationships from storage relationships |
+| Using soft delete but forgetting to filter queries | Deleted records still appear or get processed | Standardize query policies and test flows |
+| Treating soft delete as complete auditing | Do not know who deleted or why | Record audit logs or domain events when needed |
+| Deleting an entity referenced by multiple contexts without notifying | Caches and other systems hold stale data | Emit events, tombstones, and coordinate deletion |
+| Assuming database deletion removes backups and logs | Data still exists in copies | Establish system-wide data lifecycle policies |
+| Retrying deletion requests without controlling side effects | Sends notifications or runs workflows multiple times | Use idempotency and clear processing states |
 
-## 15. Nguyên tắc thực hành
+## 15. Practical guidelines
 
-Khi thiết kế xóa đối tượng trong DDD, nhóm nên nhớ:
+When designing object deletion in DDD, the team should remember:
 
-- **Bắt đầu từ ý nghĩa nghiệp vụ.** Xác định điều người dùng muốn xảy ra trước khi chọn SQL hoặc HTTP method.
-- **Phân biệt kết thúc hoạt động với xóa dữ liệu.** Hủy, đóng, vô hiệu hóa, lưu trữ và xóa có hệ quả khác nhau.
-- **Tôn trọng ownership.** Đối tượng nội bộ được quản lý qua aggregate root; đối tượng chỉ được tham chiếu không bị xóa dây chuyền tùy tiện.
-- **Bảo vệ invariant.** Kiểm tra trạng thái, nghĩa vụ và quan hệ trước khi cho phép kết thúc vòng đời.
-- **Không để ORM quyết định nghiệp vụ.** Cascade và orphan removal phải phản ánh quyết định ownership đã được xác nhận.
-- **Chọn hard delete hoặc soft delete có chủ đích.** Mỗi cách có chi phí, khả năng truy vết và tác động truy vấn riêng.
-- **Phối hợp giữa các context.** Dùng event, tombstone và quy trình có retry khi cần đồng bộ việc xóa.
-- **Giữ lịch sử cần thiết.** Snapshot, audit và dữ liệu giao dịch phải được xử lý theo chính sách.
-- **Kiểm soát quyền và yêu cầu lặp.** Kiểm tra actor, phạm vi và idempotency ở phía server.
-- **Kiểm thử toàn bộ tác động.** Xác nhận cả dữ liệu chính, quan hệ, event, cache, index và các hệ thống liên quan.
+- **Start from business meaning.** Determine what the user wants to happen before choosing SQL or an HTTP method.
+- **Distinguish ending activity from deleting data.** Cancelling, closing, deactivating, archiving, and deleting have different consequences.
+- **Respect ownership.** Internal objects are managed via the aggregate root; merely referenced objects are not arbitrarily cascade-deleted.
+- **Protect invariants.** Check state, obligations, and relationships before allowing a lifecycle to end.
+- **Do not let the ORM dictate business rules.** Cascading and orphan removal must reflect confirmed ownership decisions.
+- **Choose hard delete or soft delete intentionally.** Each approach has its own cost, traceability, and query impact.
+- **Coordinate across contexts.** Use events, tombstones, and retryable workflows when deletion needs synchronization.
+- **Retain necessary history.** Snapshots, audits, and transaction data must be handled per policy.
+- **Control permissions and repeated requests.** Verify actor, scope, and idempotency on the server side.
+- **Test full impacts.** Verify primary data, relationships, events, caches, indexes, and related systems.
 
-Xóa một đối tượng đúng nghĩa trong DDD là thực hiện một hành vi phù hợp với vòng đời và quyền sở hữu của nó. Khi nhóm phân biệt được entity nội bộ với đối tượng được tham chiếu, để aggregate root kiểm soát thay đổi, lựa chọn rõ trạng thái kết thúc và phối hợp các context liên quan, hệ thống có thể loại bỏ dữ liệu cần thiết mà vẫn bảo vệ tính nhất quán và lịch sử nghiệp vụ.
+Properly deleting an object in DDD means executing a behavior aligned with its lifecycle and ownership. When the team distinguishes internal entities from referenced objects, lets the aggregate root control changes, explicitly selects terminal states, and coordinates related contexts, the system can remove needed data while protecting consistency and business history.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. Vì sao một yêu cầu “xóa khách hàng” chưa đủ để xác định hệ thống phải thực hiện thao tác gì?
-2. Phân biệt delete, deactivate, close, cancel, archive, expire và revoke bằng ví dụ.
-3. Vì sao hủy một đơn hàng đã xác nhận thường không đồng nghĩa xóa vật lý đơn hàng?
-4. Phân biệt quan hệ ownership với association/reference trong mô hình miền.
-5. Vì sao foreign key hoặc `CascadeType.REMOVE` không tự chứng minh quan hệ sở hữu nghiệp vụ?
-6. Tại sao việc loại bỏ `OrderLine` nên đi qua `Order` aggregate root?
-7. Khi nào một value object được xem là đã bị loại bỏ và vì sao thường không cần repository riêng cho nó?
-8. Phân biệt hard delete và soft delete; soft delete cần những quy tắc truy vấn và khôi phục nào?
-9. Orphan removal phù hợp với loại đối tượng nào và có thể gây rủi ro gì?
-10. Khi một entity được nhiều bounded context tham chiếu, tombstone và domain event hỗ trợ phối hợp xóa như thế nào?
-11. Phân biệt anonymization với pseudonymization và vì sao cần xem xét backup/log khi xử lý yêu cầu xóa dữ liệu?
-12. Hãy chọn một entity trong hệ thống của bạn, xác định ownership, các tham chiếu, hành vi kết thúc vòng đời và chính sách lưu trữ phù hợp.
+1. Why is a "delete customer" request insufficient to determine what operation the system must perform?
+2. Distinguish delete, deactivate, close, cancel, archive, expire, and revoke with examples.
+3. Why does cancelling a confirmed order usually not mean physically deleting the order?
+4. Distinguish ownership relationships from associations/references in a domain model.
+5. Why don't foreign keys or `CascadeType.REMOVE` by themselves prove business ownership?
+6. Why should removing an `OrderLine` go through the `Order` aggregate root?
+7. When is a value object considered removed and why doesn't it usually need its own repository?
+8. Distinguish hard delete and soft delete; what querying and recovery rules does soft delete require?
+9. What types of objects does orphan removal fit and what risks can it introduce?
+10. When an entity is referenced by multiple bounded contexts, how do tombstones and domain events support coordinated deletion?
+11. Distinguish anonymization from pseudonymization and why backups/logs must be considered when handling data erasure requests?
+12. Choose an entity in your system, identify its ownership, references, lifecycle-ending behaviors, and appropriate retention policies.

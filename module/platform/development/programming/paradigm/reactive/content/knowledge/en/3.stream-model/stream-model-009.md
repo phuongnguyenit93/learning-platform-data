@@ -1,18 +1,18 @@
-# Phân biệt luồng phản ứng với Java Stream và bộ sưu tập
+# Distinguishing Reactive Streams from Java Stream and Collections
 
-## Ba khái niệm giải quyết ba nhu cầu khác nhau
+## Three concepts solving three different needs
 
-Trong Java, `Collection`, `Stream` thuộc `java.util.stream` và luồng phản ứng (reactive stream) đều có thể xuất hiện trong một đoạn mã xử lý nhiều phần tử. Tuy nhiên, chúng không phải ba cách gọi cho cùng một thứ. Mỗi khái niệm tập trung vào một vấn đề riêng:
+In Java, `Collection`, `Stream` from `java.util.stream`, and reactive streams can all appear in code that processes multiple elements. However, they are not three names for the same thing. Each concept focuses on a distinct problem:
 
-- **Bộ sưu tập (collection)** là cấu trúc dữ liệu dùng để lưu giữ và quản lý các phần tử. Ví dụ: `List`, `Set` và `Queue`. `Map` cũng thuộc Java Collections Framework nhưng là một abstraction riêng, không triển khai interface `Collection`.
-- **Java Stream** là cách mô tả một phép tính xử lý dữ liệu từ một nguồn thông qua các bước như lọc, ánh xạ và tổng hợp. Stream API thuộc `java.util.stream`.
-- **Luồng phản ứng (reactive stream)** là mô hình xử lý chuỗi tín hiệu hoặc phần tử được phát theo thời gian, có hợp đồng đăng ký, truyền dữ liệu, kết thúc và điều tiết nhu cầu. Trong Java, Reactive Streams định nghĩa giao thức `Publisher`–`Subscriber`; Project Reactor cung cấp `Flux` và `Mono` để xây dựng pipeline theo mô hình này.
+- **Collection** is a data structure used to store and manage elements. Examples: `List`, `Set`, and `Queue`. `Map` also belongs to the Java Collections Framework, though it is a separate abstraction that does not implement the `Collection` interface.
+- **Java Stream** is a way to describe a computation processing data from a source through steps such as filtering, mapping, and aggregating. The Stream API belongs to `java.util.stream`.
+- **Reactive stream** is a model for processing a sequence of signals or elements emitted over time, with a contract for subscription, data delivery, termination, and demand throttling. In Java, Reactive Streams defines the `Publisher`–`Subscriber` protocol; Project Reactor provides `Flux` and `Mono` for building pipelines under this model.
 
-Điểm khác biệt quan trọng nằm ở cách dữ liệu tồn tại, cách pipeline được kích hoạt, cách bên nhận tiêu thụ dữ liệu và cách hệ thống phối hợp khi tốc độ phát nhanh hơn tốc độ xử lý. Hiểu rõ các khác biệt này giúp chọn đúng công cụ cho bài toán, thay vì chỉ dựa vào việc API nào có tên `Stream`.
+Key differences lie in how data exists, how pipelines are triggered, how the receiver consumes data, and how the system coordinates when emission rate outpaces processing rate. Understanding these differences helps pick the right tool for the problem rather than relying solely on which API has `Stream` in its name.
 
-## Bộ sưu tập: nơi lưu dữ liệu
+## Collection: where data is stored
 
-Một collection giữ các phần tử để chương trình có thể truy cập, thêm, xóa, tìm kiếm hoặc duyệt chúng. Ví dụ:
+A collection holds elements so a program can access, add, remove, search, or iterate over them. Example:
 
 ```java
 import java.util.ArrayList;
@@ -28,13 +28,13 @@ for (String name : names) {
 }
 ```
 
-Sau khi tạo danh sách, các phần tử vẫn được lưu trong `names` cho đến khi bị thay đổi hoặc collection không còn được tham chiếu. Chương trình có thể duyệt danh sách nhiều lần. Khả năng sửa đổi phụ thuộc vào loại collection: `ArrayList` có thể thêm và xóa phần tử, trong khi `List.of(...)` tạo danh sách không sửa đổi được.
+After creating the list, elements remain stored in `names` until modified or the collection is no longer referenced. The program can traverse the list multiple times. Mutability depends on the collection type: `ArrayList` allows adding and removing elements, while `List.of(...)` creates an unmodifiable list.
 
-Collection thường đại diện cho một tập dữ liệu đã được xác định tại một thời điểm. Nó không tự mô tả cách xử lý bất đồng bộ, lịch phát sự kiện hoặc nhu cầu tiêu thụ. Khi cần duyệt dữ liệu, chương trình có thể dùng vòng lặp hoặc tạo một Java Stream từ collection.
+A collection usually represents a dataset determined at a point in time. It does not inherently describe asynchronous processing, event emission schedules, or consumption demand. When data needs to be iterated, the program can use a loop or create a Java Stream from the collection.
 
-## Java Stream: mô tả phép tính trên một nguồn dữ liệu
+## Java Stream: describing a computation over a data source
 
-Java Stream API cung cấp các thao tác trung gian như `filter`, `map`, `sorted` và các thao tác kết thúc như `collect`, `count`, `reduce`, `forEach`. Các thao tác trung gian thường lazy: chúng xây dựng pipeline nhưng chưa duyệt dữ liệu. Pipeline được thực thi khi có thao tác kết thúc.
+The Java Stream API provides intermediate operations such as `filter`, `map`, `sorted` and terminal operations such as `collect`, `count`, `reduce`, `forEach`. Intermediate operations are typically lazy: they build the pipeline without traversing data yet. The pipeline executes when a terminal operation is invoked.
 
 ```java
 import java.util.List;
@@ -50,11 +50,11 @@ List<String> selected = names.stream()
 System.out.println(selected);
 ```
 
-`names.stream()` tạo một Stream mô tả cách duyệt dữ liệu. `filter` và `map` nối các bước xử lý; `collect` kích hoạt việc duyệt và thu kết quả vào một collection mới. Danh sách ban đầu vẫn tồn tại độc lập với danh sách kết quả.
+`names.stream()` creates a Stream describing how to traverse the data. `filter` and `map` chain processing steps; `collect` triggers traversal and collects results into a new collection. The original list continues to exist independently of the resulting list.
 
-Java Stream không phải cấu trúc lưu trữ. Sau khi một stream đã được tiêu thụ bởi thao tác kết thúc, không thể dùng lại stream đó cho một lần duyệt khác. Muốn xử lý lại dữ liệu, hãy tạo stream mới từ nguồn có thể duyệt lại, chẳng hạn gọi `names.stream()` lần nữa.
+A Java Stream is not a storage structure. Once a stream has been consumed by a terminal operation, that stream cannot be reused for another traversal. To process the data again, create a new stream from a re-traversable source, such as calling `names.stream()` again.
 
-Java Stream mặc định xử lý tuần tự trên luồng gọi. Có thể yêu cầu xử lý song song bằng `parallelStream()` hoặc `parallel()`, nhưng điều này chỉ thay đổi cách các phần tử được xử lý. Nó không tạo ra giao thức demand như Reactive Streams và không biến thao tác kết thúc thành một API trả kết quả bất đồng bộ. Thông thường, lời gọi `collect`, `count` hoặc `forEach` vẫn đợi phép tính hoàn tất để trả quyền điều khiển.
+A Java Stream processes sequentially on the calling thread by default. Parallel processing can be requested with `parallelStream()` or `parallel()`, though this only changes how elements are processed. It does not create a demand protocol like Reactive Streams and does not turn terminal operations into an API returning asynchronous results. Usually, calling `collect`, `count`, or `forEach` still waits for the computation to finish before returning control.
 
 ```java
 import java.util.List;
@@ -68,18 +68,18 @@ List<Integer> largeResults = numbers.parallelStream()
     .collect(Collectors.toList());
 ```
 
-Trong ví dụ, các phần tử có thể được xử lý song song bằng cơ chế thực thi của Java Stream, nhưng luồng gọi vẫn nhận `largeResults` sau khi thao tác kết thúc hoàn tất. Cần chú ý tính an toàn luồng của hàm xử lý, side effect, thứ tự kết quả và chi phí chia nhỏ công việc. Không nên giả định `parallelStream()` luôn nhanh hơn xử lý tuần tự.
+In the example, elements can be processed in parallel using Java Stream's execution mechanism, yet the calling thread still receives `largeResults` after the terminal operation finishes. Pay attention to thread safety of processing functions, side effects, result order, and task-splitting overhead. Do not assume `parallelStream()` is always faster than sequential processing.
 
-## Luồng phản ứng: xử lý dữ liệu và tín hiệu theo nhu cầu
+## Reactive stream: processing data and signals on demand
 
-Reactive Streams tập trung vào giao tiếp giữa bên phát và bên nhận. Giao thức chuẩn định nghĩa các vai trò:
+Reactive Streams focuses on communication between sender and receiver. The standard protocol defines these roles:
 
-- `Publisher<T>` phát các phần tử kiểu `T`.
-- `Subscriber<T>` nhận các tín hiệu từ publisher.
-- `Subscription` là mối liên kết cho phép subscriber yêu cầu thêm phần tử bằng `request(n)` hoặc hủy bằng `cancel()`.
-- `Processor<T, R>` vừa là subscriber của nguồn upstream, vừa là publisher cho downstream; các toán tử trong thư viện reactive thường đóng vai trò xử lý trung gian tương tự.
+- `Publisher<T>` emits elements of type `T`.
+- `Subscriber<T>` receives signals from the publisher.
+- `Subscription` is the link allowing the subscriber to request more elements via `request(n)` or cancel via `cancel()`.
+- `Processor<T, R>` is both a subscriber to an upstream source and a publisher to downstream; operators in reactive libraries play a similar intermediate processing role.
 
-Trong Reactor, `Flux<T>` biểu diễn từ không đến nhiều phần tử, còn `Mono<T>` biểu diễn từ không đến tối đa một phần tử. Chúng là các kiểu publisher có thể nối với toán tử để tạo thành pipeline:
+In Reactor, `Flux<T>` represents zero to many elements, while `Mono<T>` represents zero to at most one element. They are publisher types that can be chained with operators to form pipelines:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -89,39 +89,39 @@ Flux<String> names = Flux.just("An", "Bình", "Chi", "Dũng")
     .map(String::toUpperCase);
 
 names.subscribe(
-    value -> System.out.println("Nhận: " + value),
-    error -> System.err.println("Lỗi: " + error.getMessage()),
-    () -> System.out.println("Đã hoàn tất")
+    value -> System.out.println("Received: " + value),
+    error -> System.err.println("Error: " + error.getMessage()),
+    () -> System.out.println("Completed")
 );
 ```
 
-Pipeline trên có hình thức xử lý tương tự Java Stream: lọc rồi chuyển đổi từng tên. Tuy nhiên, kết quả được chuyển đến subscriber qua các tín hiệu `onNext`, sau đó là `onComplete` nếu thành công hoặc `onError` nếu thất bại. Subscriber có thể kiểm soát nhu cầu dữ liệu ở mức Reactive Streams. Với publisher đồng bộ như `Flux.just`, các tín hiệu có thể được phát ngay trong quá trình gọi `subscribe`; với nguồn hoặc scheduler bất đồng bộ, tín hiệu có thể đến sau đó trên luồng thực thi khác.
+The pipeline above looks similar in processing form to a Java Stream: filter then transform each name. However, results are delivered to the subscriber via `onNext` signals, followed by `onComplete` on success or `onError` on failure. The subscriber can control data demand at the Reactive Streams level. With a synchronous publisher like `Flux.just`, signals may be emitted right during the `subscribe` call; with an asynchronous source or scheduler, signals may arrive later on another execution thread.
 
-Reactive không có nghĩa là mọi nguồn đều tự động chạy bất đồng bộ. Một pipeline Reactor có thể phát dữ liệu đồng bộ trên luồng gọi. Muốn tạo ranh giới chuyển luồng, cần nguồn bất đồng bộ hoặc cấu hình scheduler phù hợp, ví dụ `subscribeOn` hay `publishOn`. Tương tự, gọi `block()` để lấy kết quả đồng bộ sẽ khiến luồng gọi chờ và làm mất lợi ích không chặn tại điểm đó.
+Reactive does not mean every source automatically runs asynchronously. A Reactor pipeline can emit data synchronously on the calling thread. To create a thread-switching boundary, an asynchronous source or appropriate scheduler configuration is needed, such as `subscribeOn` or `publishOn`. Similarly, calling `block()` to get a result synchronously causes the calling thread to wait and loses non-blocking benefits at that point.
 
-## So sánh trực tiếp
+## Direct comparison
 
-| Khía cạnh | Collection | Java Stream (`java.util.stream`) | Reactive stream (Reactive Streams / Reactor) |
+| Aspect | Collection | Java Stream (`java.util.stream`) | Reactive stream (Reactive Streams / Reactor) |
 |---|---|---|---|
-| Mục đích chính | Lưu và quản lý phần tử | Mô tả phép tính trên nguồn dữ liệu | Phối hợp bên phát và bên nhận dữ liệu theo tín hiệu |
-| Dữ liệu | Phần tử được giữ trong cấu trúc | Đọc từ một nguồn; pipeline không lưu kết quả trung gian như collection | Có thể phát dữ liệu theo thời gian, không cần giữ toàn bộ kết quả trong bộ nhớ |
-| Kích hoạt | Thao tác thêm, xóa, truy cập hoặc duyệt | Thao tác kết thúc kích hoạt pipeline | `subscribe` thiết lập subscription và khởi động nguồn lazy |
-| Tiêu thụ | Truy cập hoặc duyệt bằng iterator/vòng lặp | Thao tác kết thúc như `collect`, `count`, `reduce` | Subscriber nhận `onNext`, `onError`, `onComplete` |
-| Điều tiết nhu cầu | Không có giao thức demand chung | Không có `request(n)` theo Reactive Streams | Có `request(n)` và `cancel()` |
-| Bất đồng bộ | Không được cung cấp bởi collection | Stream tuần tự mặc định; parallel stream hỗ trợ xử lý song song nhưng thao tác kết thúc thường chờ | Hỗ trợ xử lý bất đồng bộ và ranh giới scheduler; hành vi cụ thể tùy nguồn và pipeline |
-| Số lần sử dụng | Có thể duyệt nhiều lần tùy collection | Mỗi Stream chỉ được tiêu thụ một lần | Có thể có nhiều subscription; hành vi chạy lại hay chia sẻ phụ thuộc nguồn cold/hot |
-| Dữ liệu vô hạn hoặc kéo dài | Không phù hợp để lưu toàn bộ một luồng vô hạn | Có thể mô tả nguồn vô hạn nhưng thao tác kết thúc phải có điều kiện dừng phù hợp | Phù hợp với luồng sự kiện dài hạn; subscriber có thể giới hạn nhu cầu hoặc hủy |
-| Lỗi | Thường xuất hiện trực tiếp từ thao tác hoặc khi duyệt | Ngoại lệ phát sinh trong quá trình thực thi pipeline | Được biểu diễn bằng tín hiệu `onError`, có thể phục hồi bằng toán tử |
+| Primary purpose | Store and manage elements | Describe a computation over a data source | Coordinate sender and receiver of data via signals |
+| Data | Elements held in the structure | Read from a source; pipeline does not store intermediate results like a collection | Can emit data over time without holding all results in memory |
+| Activation | Add, remove, access, or iterate operations | Terminal operation triggers the pipeline | `subscribe` establishes subscription and starts lazy sources |
+| Consumption | Access or iterate via iterator/loop | Terminal operations like `collect`, `count`, `reduce` | Subscriber receives `onNext`, `onError`, `onComplete` |
+| Demand throttling | No common demand protocol | No `request(n)` per Reactive Streams | Has `request(n)` and `cancel()` |
+| Asynchrony | Not provided by collections | Sequential by default; parallel stream supports parallel execution, though terminal ops usually wait | Supports asynchronous processing and scheduler boundaries; exact behavior depends on source and pipeline |
+| Reusability | Can be iterated multiple times depending on collection | Each Stream is consumed only once | Can have multiple subscriptions; re-running vs sharing depends on cold/hot source |
+| Infinite or long-lived data | Unsuitable for storing an entire infinite stream | Can describe infinite sources, though terminal ops must have a stopping condition | Suits long-lived event streams; subscriber can limit demand or cancel |
+| Errors | Usually raised directly from operations or iteration | Exceptions thrown during pipeline execution | Represented by `onError` signal, recoverable via operators |
 
-Không nên suy ra khả năng chỉ từ tên gọi. Collection có thể được dùng làm nguồn cho cả Java Stream lẫn reactive stream. Java Stream và reactive stream đều có các toán tử như `map` và `filter`, nhưng giao thức tiêu thụ và vòng đời của chúng khác nhau.
+Do not infer capabilities merely from naming. A collection can serve as a source for both Java Stream and reactive stream. Both Java Stream and reactive stream have operators like `map` and `filter`, but their consumption protocols and lifecycles differ.
 
-## Backpressure: khác biệt quan trọng của Reactive Streams
+## Backpressure: a key distinction of Reactive Streams
 
-Java Stream API không định nghĩa cơ chế demand giữa bên xử lý và nguồn dữ liệu. Khi một terminal operation duyệt nguồn, các phần tử được kéo qua pipeline theo cách triển khai của Stream. Có thể dùng `limit` để giới hạn số phần tử được xử lý, nhưng `limit` là một toán tử của pipeline, không phải giao thức để một subscriber báo cho publisher biết mình hiện có thể tiếp nhận bao nhiêu phần tử.
+The Java Stream API does not define a demand mechanism between the processor and the data source. When a terminal operation traverses a source, elements are pulled through the pipeline according to the Stream implementation. `limit` can be used to cap the number of processed elements, but `limit` is a pipeline operator, not a protocol for a subscriber to inform a publisher how many elements it can currently accept.
 
-Reactive Streams có cơ chế backpressure. Subscriber gọi `request(n)` để báo số phần tử mà mình sẵn sàng nhận. Publisher phải tôn trọng tổng nhu cầu đã được yêu cầu và không phát `onNext` vượt quá demand. Subscriber cũng có thể gọi `cancel()` để chấm dứt subscription. Các toán tử trung gian có thể điều chỉnh hoặc đệm demand, nên cần chú ý các giới hạn buffer và prefetch khi thiết kế pipeline.
+Reactive Streams has backpressure. The subscriber calls `request(n)` to indicate how many elements it is ready to receive. The publisher must honor the total requested demand and not emit `onNext` beyond demand. The subscriber can also call `cancel()` to terminate the subscription. Intermediate operators can adjust or buffer demand, so attention must be paid to buffer and prefetch limits when designing pipelines.
 
-Ví dụ Reactor sau cho thấy subscriber yêu cầu theo từng nhóm nhỏ:
+The following Reactor example shows a subscriber requesting in small batches:
 
 ```java
 import org.reactivestreams.Subscription;
@@ -131,26 +131,26 @@ import reactor.core.publisher.Flux;
 Flux.range(1, 20).subscribe(new BaseSubscriber<Integer>() {
     @Override
     protected void hookOnSubscribe(Subscription subscription) {
-        request(3); // Ban đầu chỉ yêu cầu ba phần tử.
+        request(3); // Initially request only three elements.
     }
 
     @Override
     protected void hookOnNext(Integer value) {
-        System.out.println("Đã xử lý: " + value);
-        request(3); // Yêu cầu thêm sau khi xử lý phần tử hiện tại.
+        System.out.println("Processed: " + value);
+        request(3); // Request more after processing the current element.
     }
 });
 ```
 
-Đoạn mã minh họa cách điều khiển demand; trong ứng dụng thực tế cần xác định kích thước nhóm và thời điểm yêu cầu dựa trên năng lực xử lý. Với `Long.MAX_VALUE`, subscriber thể hiện nhu cầu không giới hạn. Một yêu cầu không dương vi phạm hợp đồng và dẫn đến lỗi.
+The snippet illustrates demand control; in real applications, batch sizes and request timing must be determined based on processing capacity. With `Long.MAX_VALUE`, a subscriber signals unbounded demand. A non-positive request violates the contract and leads to an error.
 
-Backpressure đặc biệt hữu ích khi nguồn có thể phát nhanh hoặc liên tục, còn bên nhận có năng lực xử lý hữu hạn. Nó giúp phối hợp tốc độ và giới hạn lượng dữ liệu đang chờ xử lý. Backpressure không tự làm cho một hàm chặn trở thành không chặn; thao tác I/O blocking bên trong một toán tử vẫn có thể giữ luồng thực thi.
+Backpressure is especially useful when a source can emit rapidly or continuously while the receiver has finite processing capacity. It helps coordinate speeds and limit the amount of pending data. Backpressure does not automatically make a blocking function non-blocking; blocking I/O inside an operator can still hold the execution thread.
 
-## Thời gian và dữ liệu đến liên tục
+## Time and continuously arriving data
 
-Collection thường biểu diễn các phần tử đã có. Java Stream thường xử lý một lượt dữ liệu từ nguồn, dù nguồn có thể được tạo theo kiểu lazy hoặc vô hạn. Reactive stream phù hợp khi dữ liệu phát sinh theo thời gian: thông báo từ message broker, sự kiện người dùng, thay đổi trạng thái, dữ liệu cảm biến hoặc kết quả từ dịch vụ bất đồng bộ.
+Collections usually represent already-present elements. Java Streams usually process one pass of data from a source, even if the source can be generated lazily or infinitely. Reactive streams fit when data originates over time: messages from a message broker, user events, state changes, sensor data, or results from asynchronous services.
 
-Ví dụ, `Flux.interval` phát một số tăng dần theo chu kỳ. Pipeline có thể lấy một số phần tử đầu tiên rồi tiêu thụ:
+For example, `Flux.interval` emits an incrementing number periodically. A pipeline can take the first few elements and consume them:
 
 ```java
 import java.time.Duration;
@@ -161,17 +161,17 @@ Flux.interval(Duration.ofMillis(500))
     .subscribe(value -> System.out.println("Tick: " + value));
 ```
 
-Nguồn này phát theo thời gian trên scheduler timer của Reactor. `take(3)` giới hạn số phần tử; sau khi nhận đủ ba phần tử, subscription bị hủy và nguồn dừng phát cho subscriber đó. Đây là cách biểu diễn tự nhiên cho một chuỗi sự kiện có thời điểm phát, trong khi collection không mô tả thời điểm các phần tử xuất hiện.
+This source emits over time on Reactor's timer scheduler. `take(3)` limits the element count; after receiving three elements, the subscription is cancelled and the source stops emitting for that subscriber. This is a natural representation for a sequence of events with emission timestamps, whereas collections do not describe when elements appear.
 
-Java Stream cũng có thể tạo dữ liệu vô hạn bằng `Stream.generate` hoặc `Stream.iterate`, nhưng thao tác kết thúc phải có điều kiện dừng, chẳng hạn `limit`. Stream API không cung cấp hợp đồng subscriber để một bên nhận độc lập điều tiết demand hoặc hủy một nguồn sự kiện đang hoạt động.
+Java Streams can also generate infinite data with `Stream.generate` or `Stream.iterate`, yet the terminal operation must have a stopping condition such as `limit`. The Stream API does not provide a subscriber contract for a receiver to independently throttle demand or cancel an active event source.
 
-## Chuyển đổi giữa collection, Java Stream và reactive stream
+## Converting between collections, Java Streams, and reactive streams
 
-Các mô hình có thể kết hợp trong cùng một ứng dụng. Collection thường là nguồn dữ liệu ban đầu; Java Stream thích hợp cho phép tính cục bộ trên tập dữ liệu đã có; reactive stream thích hợp khi cần nối các nguồn bất đồng bộ, xử lý sự kiện hoặc kiểm soát demand.
+These models can be combined within the same application. Collections often serve as initial data sources; Java Streams suit local computations over an existing dataset; reactive streams suit chaining asynchronous sources, handling events, or controlling demand.
 
-### Từ collection sang reactive stream
+### From collection to reactive stream
 
-Reactor có thể tạo `Flux` từ một `Iterable`:
+Reactor can create a `Flux` from an `Iterable`:
 
 ```java
 List<String> cachedNames = List.of("An", "Bình", "Chi");
@@ -180,11 +180,11 @@ Flux<String> names = Flux.fromIterable(cachedNames)
     .filter(name -> name.length() > 2);
 ```
 
-Việc chuyển đổi này không tự biến collection thành nguồn sự kiện bất đồng bộ. `Flux.fromIterable` thường duyệt collection khi có subscription; nếu không thêm ranh giới scheduler hoặc nguồn bất đồng bộ, việc phát dữ liệu có thể diễn ra đồng bộ trên luồng thực thi subscription.
+This conversion does not automatically turn a collection into an asynchronous event source. `Flux.fromIterable` usually iterates the collection upon subscription; without adding a scheduler boundary or an asynchronous source, emission may run synchronously on the thread executing the subscription.
 
-### Từ Java Stream sang reactive stream
+### From Java Stream to reactive stream
 
-Có thể chuyển Java Stream sang `Flux`, nhưng cần lưu ý Java Stream chỉ được tiêu thụ một lần. Nếu publisher có thể được subscribe nhiều lần, hãy cung cấp một Stream mới cho mỗi lần đăng ký:
+A Java Stream can be converted into a `Flux`, noting that a Java Stream can only be consumed once. If the publisher may be subscribed to multiple times, supply a new Stream for each subscription:
 
 ```java
 List<String> cachedNames = List.of("An", "Bình", "Chi");
@@ -193,11 +193,11 @@ Flux<String> names = Flux.fromStream(cachedNames::stream)
     .map(String::toUpperCase);
 ```
 
-Dạng `Flux.fromStream(cachedNames.stream())` nhận một đối tượng Stream cụ thể, vốn chỉ dùng được một lần. Dùng supplier `cachedNames::stream` giúp Reactor lấy một Stream mới khi cần cho mỗi subscription. Cần bảo đảm nguồn có thể tạo stream mới và có vòng đời tài nguyên phù hợp.
+The form `Flux.fromStream(cachedNames.stream())` receives a single concrete Stream object, usable only once. Using the supplier `cachedNames::stream` allows Reactor to obtain a fresh Stream when needed for each subscription. Ensure the source can produce fresh streams and has proper resource lifecycle management.
 
-### Thu kết quả reactive về collection
+### Collecting reactive results back into a collection
 
-Khi thật sự cần một cấu trúc dữ liệu hoàn chỉnh, có thể thu các phần tử của `Flux` thành `List`:
+When a complete data structure is genuinely needed, elements of a `Flux` can be collected into a `List`:
 
 ```java
 Mono<List<String>> allNames = Flux.just("An", "Bình", "Chi")
@@ -205,28 +205,28 @@ Mono<List<String>> allNames = Flux.just("An", "Bình", "Chi")
     .collectList();
 ```
 
-`collectList()` tạo `Mono<List<String>>`; danh sách chỉ có khi nguồn hoàn tất. Cách này phù hợp với luồng hữu hạn và kết quả có kích thước có thể kiểm soát. Nếu nguồn kéo dài hoặc vô hạn, việc thu toàn bộ vào một collection sẽ không hoàn tất hoặc có thể tiêu tốn bộ nhớ không giới hạn. Khi đó nên xử lý từng phần tử hoặc theo nhóm thay vì gom toàn bộ.
+`collectList()` produces a `Mono<List<String>>`; the list is only available once the source completes. This works well for finite streams with controllable result sizes. If the source is long-lived or infinite, collecting everything into a collection will never complete or may consume unbounded memory. In those cases, process element by element or in batches instead of accumulating everything.
 
-## Chọn công cụ theo bài toán
+## Choosing the tool for the problem
 
-| Nhu cầu | Lựa chọn thường phù hợp | Lý do |
+| Need | Typically appropriate choice | Reason |
 |---|---|---|
-| Lưu danh sách đơn hàng để truy cập, cập nhật và duyệt nhiều lần | `List<Order>` hoặc collection phù hợp | Cần cấu trúc lưu trữ và thao tác dữ liệu |
-| Lọc, chuyển đổi và tổng hợp một tập dữ liệu hữu hạn trong bộ nhớ | Java Stream | Pipeline gọn, thao tác kết thúc tạo kết quả đồng bộ |
-| Xử lý phép tính CPU song song trên tập dữ liệu hữu hạn | Java parallel Stream hoặc executor phù hợp | Có thể chia nhỏ công việc; cần đo hiệu năng và kiểm soát side effect |
-| Kết hợp nhiều lời gọi I/O bất đồng bộ | `Mono` / `Flux` và client reactive | Có thể nối kết quả bất đồng bộ mà không phải chờ đồng bộ ở từng bước |
-| Tiếp nhận sự kiện liên tục với tốc độ phát và nhận khác nhau | Reactive Streams | Có demand, hủy subscription và tín hiệu kết thúc |
-| Cần cả dữ liệu lưu trữ lẫn xử lý reactive | Collection kết hợp `Flux.fromIterable` hoặc repository reactive | Mỗi thành phần đảm nhiệm đúng vai trò trong kiến trúc |
+| Store a list of orders to access, update, and iterate multiple times | `List<Order>` or suitable collection | Requires a data storage and manipulation structure |
+| Filter, transform, and aggregate a finite in-memory dataset | Java Stream | Concise pipeline; terminal operation produces synchronous result |
+| Process CPU computations in parallel over a finite dataset | Java parallel Stream or suitable executor | Work can be partitioned; measure performance and control side effects |
+| Combine multiple asynchronous I/O calls | `Mono` / `Flux` and reactive clients | Asynchronous results can be chained without blocking at each step |
+| Ingest continuous events with differing emission and consumption rates | Reactive Streams | Provides demand, subscription cancellation, and terminal signals |
+| Need both stored data and reactive processing | Collection combined with `Flux.fromIterable` or reactive repositories | Each component fulfills its proper role in the architecture |
 
-Khi chọn reactive stream, cần kiểm tra toàn bộ chuỗi từ nguồn đến subscriber. Một pipeline trả về `Flux` nhưng bên trong gọi JDBC đồng bộ hoặc `block()` vẫn có thể chiếm luồng trong thời gian chờ. Scheduler có thể cô lập một số tác vụ blocking, nhưng không thay đổi bản chất của API nguồn. Ưu tiên driver và client hỗ trợ I/O không chặn khi cần khả năng phục vụ đồng thời cao.
+When choosing reactive streams, inspect the entire chain from source to subscriber. A pipeline returning `Flux` that internally calls synchronous JDBC or `block()` can still occupy a thread while waiting. Schedulers can isolate some blocking tasks, but do not change the nature of the underlying API. Prefer drivers and clients supporting non-blocking I/O when high concurrency is required.
 
-## Những nhầm lẫn cần tránh
+## Common misconceptions to avoid
 
-- **Collection và Stream là một:** collection lưu phần tử; Java Stream mô tả phép tính duyệt nguồn. Stream không phải bản sao collection và không lưu kết quả trung gian như một danh sách.
-- **Java Stream và reactive stream giống nhau vì cùng có `map` và `filter`:** tên toán tử tương tự, nhưng cơ chế kích hoạt, giao thức tiêu thụ, demand và vòng đời khác nhau.
-- **Parallel Stream là reactive:** xử lý song song không đồng nghĩa với giao thức bất đồng bộ có backpressure. Terminal operation của parallel Stream vẫn thường trả kết quả sau khi phép tính hoàn tất.
-- **Reactive luôn chạy trên luồng khác:** nguồn reactive có thể phát đồng bộ. Cần xem nguồn và scheduler để xác định nơi thực thi.
-- **Chuyển collection thành `Flux` là đã có backpressure cho mọi tầng:** publisher tuân thủ demand ở giao thức, nhưng các toán tử có thể đệm hoặc prefetch. Cần cấu hình và quan sát các giới hạn của pipeline.
-- **Có thể thu mọi `Flux` thành `List`:** chỉ nên thu toàn bộ khi nguồn hữu hạn và kích thước kết quả được kiểm soát.
+- **Collections and Streams are the same:** collections store elements; Java Streams describe computations traversing a source. A Stream is not a copy of a collection and does not store intermediate results like a list.
+- **Java Streams and reactive streams are identical because both have `map` and `filter`:** operator names are similar, while activation mechanisms, consumption protocols, demand, and lifecycles differ.
+- **Parallel Stream is reactive:** parallel processing is not synonymous with an asynchronous protocol with backpressure. A parallel Stream's terminal operation still typically returns results after computation finishes.
+- **Reactive always runs on another thread:** reactive sources can emit synchronously. Check the source and scheduler to determine where execution occurs.
+- **Converting a collection to `Flux` provides backpressure across all layers:** the publisher honors demand at the protocol level, yet operators may buffer or prefetch. Configure and monitor pipeline limits.
+- **Every `Flux` can be collected into a `List`:** only collect all elements when the source is finite and result size is controlled.
 
-Khi thiết kế ứng dụng Java, hãy bắt đầu từ bản chất dữ liệu và cách nó được tiêu thụ. Dùng collection để lưu giữ dữ liệu, Java Stream để mô tả phép tính trên nguồn hữu hạn, và reactive stream khi cần phối hợp tín hiệu theo thời gian, xử lý bất đồng bộ hoặc điều tiết nhu cầu giữa bên phát và bên nhận. Việc phân biệt đúng ba vai trò này giúp pipeline rõ ràng, kiểm soát tài nguyên tốt hơn và tránh vô tình đưa điểm chặn vào luồng xử lý reactive.
+When designing Java applications, start from the nature of the data and how it is consumed. Use collections to store data, Java Streams to describe computations over finite sources, and reactive streams when coordinating signals over time, handling asynchronous operations, or throttling demand between producer and consumer. Clearly distinguishing these three roles keeps pipelines readable, improves resource control, and prevents accidentally introducing blocking points into reactive flows.

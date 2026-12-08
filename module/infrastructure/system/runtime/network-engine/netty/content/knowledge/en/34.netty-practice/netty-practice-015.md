@@ -1,114 +1,114 @@
-# Rà soát giao thức, tài nguyên và viết runbook vận hành
+# Reviewing Protocols, Resources, and Writing an Operations Runbook
 
-Một client/server Netty chạy được đường đi thành công vẫn có thể thất bại khi nhận frame sai, gặp khách đọc chậm, mất kết nối giữa request, hoặc dừng trong lúc reconnect. Bài thực hành này đưa thiết kế từ trạng thái “đã chạy thử” đến trạng thái có thể giải thích, kiểm chứng và vận hành: giao thức được mô tả rõ, tài nguyên có chủ sở hữu, lỗi có chính sách xử lý, và người trực có runbook để hành động dựa trên bằng chứng.
+A Netty client/server that works on the happy path can still fail when receiving malformed frames, hitting slow-reading clients, losing connections mid-request, or shutting down during reconnects. This practice elevates a design from "works in a test" to explainable, verifiable, and operable: the protocol is clearly specified, resources have explicit owners, failures have defined policies, and on-call engineers have a runbook for evidence-based action.
 
-Ba đầu ra cần tạo là:
+The three required deliverables are:
 
-1. **Hợp đồng giao thức:** hai phía thống nhất byte trên đường truyền, thứ tự trạng thái và ý nghĩa kết quả.
-2. **Bản kiểm kê tài nguyên:** xác định phạm vi, giới hạn, quyền sở hữu và đường cleanup của từng loại tài nguyên.
-3. **Runbook vận hành:** hướng dẫn phát hiện, khoanh vùng, giảm tác động và xác minh phục hồi cho những sự cố có khả năng xảy ra.
+1. **Protocol contract:** both sides agree on wire bytes, state ordering, and outcome semantics.
+2. **Resource inventory:** identifies scope, limits, ownership, and cleanup paths for every resource type.
+3. **Operations runbook:** guides detection, isolation, mitigation, and recovery verification for plausible incidents.
 
-Bài tập lấy một dịch vụ TCP bất đồng bộ có TLS tùy chọn làm ví dụ. Các nguyên tắc áp dụng cho hệ thống Netty khác, nhưng phần giao nhận và xử lý lỗi phải điều chỉnh nếu dùng UDP hoặc một giao thức có sẵn như HTTP. Không đưa tiền tố độ dài riêng vào một giao thức chuẩn trừ khi chính đặc tả của giao thức đó yêu cầu.
+The exercise uses an asynchronous TCP service with optional TLS as its example. The principles apply to other Netty systems, though delivery and error handling must adapt if using UDP or a standard protocol like HTTP. Never inject a custom length prefix into a standard protocol unless that protocol's specification itself calls for one.
 
-## 1. Xác định đối tượng sẽ được rà soát
+## 1. Defining the Scope Under Review
 
-Trước khi đọc từng handler, ghi lại bức tranh hệ thống ở mức đủ để một người khác hiểu request đi đâu:
+Before reading individual handlers, document the system picture clearly enough for another engineer to trace where requests travel:
 
 ```mermaid
 flowchart LR
-    C[Client và bảng request đang chờ] --> NET[Mạng TCP]
-    NET --> TLS[TLS nếu bật]
-    TLS --> FRAME[Giải mã frame có giới hạn]
-    FRAME --> PROTO[Kiểm tra và giải mã giao thức]
-    PROTO --> ADMIT[Giới hạn và nhận công việc]
-    ADMIT --> WORK[Thực thi nghiệp vụ]
-    WORK --> OUT[Mã hóa và điều tiết ghi]
+    C[Client and pending request table] --> NET[TCP network]
+    NET --> TLS[TLS if enabled]
+    TLS --> FRAME[Bounded frame decoder]
+    FRAME --> PROTO[Protocol validation and decoding]
+    PROTO --> ADMIT[Admission and bounding]
+    ADMIT --> WORK[Business execution]
+    WORK --> OUT[Encoding and write throttling]
     OUT --> NET
 ```
 
-Các câu hỏi phải có câu trả lời cụ thể:
+Questions that must have concrete answers:
 
-- Ai là client, ai là server, ai khởi tạo kết nối?
-- Có bao nhiêu kết nối và request đang xử lý được phép tồn tại cùng lúc?
-- Một kết nối có thể mang nhiều request đồng thời hay phải xử lý tuần tự?
-- TLS kết thúc ở Netty hay ở một thành phần phía trước?
-- Handler nào chạy trên event loop, handler nào chạy trên executor khác?
-- Dịch vụ bên ngoài nào có thể làm đường xử lý chậm hoặc thất bại?
-- Một instance dừng có ảnh hưởng đến event loop group hay executor dùng chung không?
+- Who is the client, who is the server, and who initiates connections?
+- How many concurrent connections and in-flight requests are permitted?
+- Can one connection carry multiple concurrent requests or must it process sequentially?
+- Does TLS terminate in Netty or in an upstream component?
+- Which handlers run on the event loop, and which run on separate executors?
+- Which external services can slow down or fail the processing path?
+- Does stopping one instance affect shared event loop groups or shared executors?
 
-Vẽ cả đường request thành công, đường lỗi và đường đóng kết nối. Sơ đồ chỉ có mũi tên chiều đi mà không có timeout, từ chối hoặc cleanup thường bỏ sót phần gây sự cố thực tế.
+Draw the happy path, error paths, and connection-closing paths. Diagrams containing only forward arrows without timeouts, rejections, or cleanup usually omit the exact paths causing real incidents.
 
-### Chốt phiên bản và cấu hình hiệu lực
+### Locking Down Versions and Effective Configuration
 
-Ghi phiên bản ứng dụng, JDK, Netty, transport, TLS provider và cấu hình triển khai. Phân biệt giá trị mặc định, giá trị mong muốn và giá trị thực sự được áp dụng.
+Record application version, JDK, Netty, transport, TLS provider, and deployment settings. Distinguish defaults, intended settings, and actually applied values.
 
-Ví dụ, tài liệu ghi giới hạn frame 1 MiB nhưng decoder khởi tạo với 8 MiB là một sai lệch cần giải quyết. Runbook không được giả định rằng người trực biết giá trị nào đang chạy chỉ từ một đoạn cấu hình trong kho mã.
+For instance, documentation stating a 1 MiB frame limit while the decoder initializes with 8 MiB is a discrepancy that must be resolved. A runbook must never assume on-call engineers know running values just by looking at one config snippet in the repository.
 
-## 2. Viết hợp đồng giao thức trước khi rà code
+## 2. Writing the Protocol Contract Before Auditing Code
 
-Giao thức là cam kết giữa hai phía. Tên lớp Java hoặc chữ ký handler không đủ mô tả cam kết đó.
+A protocol is a contract between two peers. Java class names or handler signatures are insufficient to describe that contract.
 
-Một bảng giao thức tối thiểu cần nêu:
+A minimal protocol table should specify:
 
-| Mục | Nội dung cần chốt |
+| Item | Details to Lock Down |
 |---|---|
-| Transport | TCP hoặc UDP; địa chỉ, cổng và cách thiết lập kết nối |
-| Framing | Cách xác định một thông điệp, byte order, giới hạn tối đa |
-| Phiên bản | Cách nhận biết và xử lý phiên bản chưa hỗ trợ |
-| Kiểu thông điệp | Request, response, error, heartbeat và các loại được phép |
-| Trường định danh | Kiểu, phạm vi duy nhất và thời gian được phép tái sử dụng request ID |
-| Mã hóa nội dung | Binary, UTF-8 hoặc định dạng cụ thể; quy tắc nội dung không hợp lệ |
-| Trạng thái kết nối | Trước/sau handshake, xác thực, trạng thái dừng |
-| Thứ tự | Phản hồi theo thứ tự hay có thể đảo thứ tự giữa các request |
-| Timeout | Mốc bắt đầu, deadline và ý nghĩa khi hết hạn |
-| Retry | Trường hợp được retry, giới hạn và yêu cầu idempotency |
-| Giới hạn | Kích thước, số request đang chờ, tốc độ và hàng đợi |
-| Lỗi | Error response hay đóng kết nối; có giữ được ranh giới frame hay không |
+| Transport | TCP or UDP; addresses, ports, and connection setup |
+| Framing | How one message is delimited, byte order, maximum size |
+| Versioning | How versions are identified and unsupported versions handled |
+| Message types | Request, response, error, heartbeat, and permitted types |
+| Identifier fields | Type, uniqueness scope, and when request IDs may be reused |
+| Body encoding | Binary, UTF-8, or specific format; rules for invalid content |
+| Connection states | Pre/post handshake, authentication, draining state |
+| Ordering | Ordered responses or out-of-order across requests |
+| Timeouts | Start point, deadline, and meaning upon expiry |
+| Retries | Eligible cases, limits, and idempotency requirements |
+| Limits | Size, in-flight requests, rates, and queues |
+| Errors | Error response vs closing connection; whether frame boundaries stay intact |
 
-### Ví dụ hợp đồng TCP cho bài tập
+### Example TCP Contract for the Exercise
 
-Dùng một giao thức nhị phân nhỏ, mỗi frame gồm:
+Use a small binary protocol where each frame consists of:
 
 ```text
-[length: uint32, big-endian][payload: length byte]
+[length: uint32, big-endian][payload: length bytes]
 
 payload:
 [version: uint8]
 [opcode: uint8]
 [flags: uint16, big-endian]
 [requestId: uint64, big-endian]
-[body: các byte còn lại]
+[body: remaining bytes]
 ```
 
-Quy ước cho ví dụ:
+Conventions for the example:
 
-- `length` chỉ tính payload, không tính bốn byte tiền tố.
-- Payload có tối thiểu 12 byte và tối đa 1.048.576 byte, tương đương 1 MiB.
-- Tổng frame lớn nhất trên tầng giao thức là 1.048.580 byte.
-- `version = 1` là phiên bản được hỗ trợ.
-- `opcode` có ba giá trị trong bài tập: `0x01` là request ECHO, `0x02` là response ECHO, `0x7F` là error response.
-- `flags = 0` trong phiên bản này; bit chưa định nghĩa không được tự diễn giải.
-- `requestId = 0` được dành riêng; request hợp lệ phải có ID khác 0 và không trùng với một request còn đang chờ trên cùng kết nối.
-- ECHO response giữ nguyên ID và body của request.
-- Phản hồi giữa các request có thể đảo thứ tự; client ghép bằng ID.
-- Body ECHO là byte tùy ý, không tự giải mã thành chuỗi.
-- Body error có định dạng riêng được hai phía thống nhất, chẳng hạn mã lỗi số cùng thông điệp UTF-8 có giới hạn; không trả stack trace nội bộ.
+- `length` counts only the payload, excluding the four prefix bytes.
+- Payload has a minimum of 12 bytes and a maximum of 1,048,576 bytes, equal to 1 MiB.
+- Maximum total frame size at the protocol layer is 1,048,580 bytes.
+- `version = 1` is the supported version.
+- `opcode` has three values in the exercise: `0x01` ECHO request, `0x02` ECHO response, `0x7F` error response.
+- `flags = 0` in this version; undefined bits must not be speculatively interpreted.
+- `requestId = 0` is reserved; valid requests must carry a non-zero ID that does not collide with another pending request on the same connection.
+- ECHO response preserves the request's ID and body.
+- Responses across requests may arrive out of order; clients pair by ID.
+- ECHO body is arbitrary bytes, not automatically decoded as a string.
+- Error body follows an agreed schema, e.g., numeric error code plus bounded UTF-8 message; never return internal stack traces.
 
-`uint64` là cách diễn giải trên đường truyền. Java dùng `long` có dấu để giữ cùng 64 bit; nếu cần hiển thị giá trị unsigned phải dùng cách biểu diễn phù hợp. Một lựa chọn đơn giản khác là giới hạn không gian ID của client trong miền số dương và quy định rõ điều đó trong đặc tả.
+`uint64` describes the wire representation. Java uses signed `long` to hold the same 64 bits; if displaying unsigned values is required, format accordingly. Another simple option is constraining client ID space to positive numbers and stating this explicitly in the specification.
 
-Không cần chọn giao thức này cho sản phẩm thật. Mục đích của bảng là làm cho những giả định ngầm trở thành điều có thể đối chiếu và kiểm thử.
+You do not need this exact protocol for real production products. The table's purpose is turning implicit assumptions into auditable, testable assertions.
 
-## 3. Rà framing, parser và trạng thái kết nối
+## 3. Auditing Framing, Parsers, and Connection State
 
-TCP bảo toàn thứ tự byte, không bảo toàn ranh giới mỗi lần `write()`. Một frame có thể đến qua nhiều lần đọc, và nhiều frame có thể đến trong cùng một lần đọc. Parser phải xử lý cả hai trường hợp.
+TCP preserves byte ordering, not per-`write()` boundaries. One frame may arrive across multiple reads, and multiple frames may arrive in a single read. Parsers must handle both cases.
 
-Với hợp đồng trên, phần tách frame có thể cấu hình như sau:
+With the contract above, frame splitting can be configured as:
 
 ```java
 static final int MAX_PAYLOAD = 1024 * 1024;
 static final int LENGTH_BYTES = 4;
 
-// length = số byte payload; đầu ra đã bỏ tiền tố 4 byte.
+// length = payload byte count; output strips the 4-byte prefix.
 new LengthFieldBasedFrameDecoder(
     MAX_PAYLOAD + LENGTH_BYTES,
     0,
@@ -119,236 +119,236 @@ new LengthFieldBasedFrameDecoder(
 );
 ```
 
-Ở cấu hình này, `maxFrameLength` tính toàn bộ frame theo phép tính của decoder, nên bao gồm bốn byte tiền tố. Tham số cuối chọn báo lỗi sớm khi phát hiện frame quá lớn. Tầng xử lý ngoại lệ vẫn phải có chính sách cụ thể, ví dụ ghi nhận metric rồi đóng kết nối khi nhận `TooLongFrameException`.
+In this configuration, `maxFrameLength` counts the whole frame per the decoder's math, so it includes the four prefix bytes. The final parameter enables failing fast when an oversized frame is detected. Exception handlers must still define an explicit policy, such as incrementing a metric and closing the connection on `TooLongFrameException`.
 
-Sau khi tách frame, parser giao thức còn phải kiểm tra tối thiểu 12 byte, phiên bản, opcode, flags, request ID và giới hạn body riêng nếu có. Decoder độ dài không biết body là JSON hợp lệ hay một thông điệp nghiệp vụ có ý nghĩa.
+After framing, the protocol parser must still check the 12-byte minimum, version, opcode, flags, request ID, and any body-specific bounds. A length decoder cannot tell whether a body is valid JSON or a meaningful business message.
 
-### Những trường hợp phải duyệt bằng byte cụ thể
+### Cases That Must Be Verified with Concrete Bytes
 
-| Đầu vào | Cần xác minh |
+| Input | What to Verify |
 |---|---|
-| Chưa đủ bốn byte length | Chờ thêm byte, không đọc vượt phần có sẵn |
-| Đủ length nhưng thiếu payload | Chưa phát thông điệp hoàn chỉnh |
-| Hai frame liền nhau | Phát đúng hai thông điệp và không lẫn request ID |
-| `length < 12` | Parser từ chối theo hợp đồng |
-| `length` vượt giới hạn | Không cấp phát một body khổng lồ theo dữ liệu không tin cậy |
-| Phiên bản/opcode không hỗ trợ | Xử lý lỗi nhất quán; không tiếp tục với giả định sai |
-| Flags có bit chưa định nghĩa | Áp dụng chính sách đã ghi trong đặc tả |
-| Kết nối đóng giữa frame | Dọn phần tích lũy và phân loại request bị ảnh hưởng |
+| Fewer than four length bytes | Waits for more bytes, does not over-read |
+| Valid length but incomplete payload | Does not emit a complete message yet |
+| Two adjacent frames | Emits two distinct messages without mixing request IDs |
+| `length < 12` | Parser rejects per contract |
+| `length` exceeds limit | Never allocates a huge body from untrusted input |
+| Unsupported version/opcode | Fails consistently; never proceeds under wrong assumptions |
+| Flags with undefined bits | Applies the policy documented in the specification |
+| Connection closes mid-frame | Cleans up accumulated bytes and classifies affected requests |
 
-Khi đã mất đồng bộ ranh giới frame, tiếp tục đọc như chưa có gì xảy ra thường không an toàn. Với giao thức ví dụ, có thể chọn đóng kết nối cho lỗi framing hoặc header không hợp lệ. Với lỗi nghiệp vụ trên một request hợp lệ, có thể trả error response và giữ kết nối. Chính sách phải được thống nhất, thay vì phụ thuộc handler nào bắt ngoại lệ trước.
+Once frame boundary synchronization is lost, continuing to read as if nothing happened is generally unsafe. For the example protocol, you may choose to close the connection on framing or invalid-header errors. For business errors on a valid frame, you may return an error response and keep the connection open. Policy must be unified rather than depending on which handler catches the exception first.
 
-### Trạng thái và thứ tự pipeline
+### State and Pipeline Ordering
 
-Một kết nối có thể chuyển qua các trạng thái:
+A connection may transition through the following states:
 
 ```text
 CONNECTING -> TLS_HANDSHAKE -> READY -> DRAINING -> CLOSED
                      \-> FAILED
 ```
 
-Nếu có xác thực ở tầng ứng dụng, thêm trạng thái xác thực trước `READY`. Chỉ nhận request nghiệp vụ ở những trạng thái được phép. `channelActive` phản ánh channel đã active; khi dùng TLS, nó không tự chứng minh TLS handshake và xác minh danh tính đã thành công.
+If application-layer authentication exists, add an authentication state before `READY`. Only admit business requests in permitted states. `channelActive` indicates the channel is active; when using TLS, it does not prove the TLS handshake and peer identity check succeeded.
 
-Pipeline cần có thứ tự hợp lý theo chiều dữ liệu:
+The pipeline must follow logical order by data direction:
 
 ```text
 inbound:  TLS -> frame decoder -> message decoder -> admission -> business
 outbound: business -> message encoder -> length encoder -> TLS
 ```
 
-Inbound và outbound duyệt pipeline theo hai chiều khác nhau. Ngoài thứ tự add handler, vị trí gọi `ctx.write()` hoặc `channel.write()` còn quyết định outbound event bắt đầu duyệt từ đâu. Rà đường đi thực tế để chắc rằng encoder độ dài và TLS không bị bỏ qua.
+Inbound and outbound traverse the pipeline in opposite directions. Beyond handler registration order, calling `ctx.write()` vs `channel.write()` determines where outbound traversal starts. Trace actual paths to verify neither length encoders nor TLS are bypassed.
 
-Handler có trạng thái tích lũy, trạng thái xác thực hoặc thông tin session cần được tạo riêng cho channel. `@Sharable` là hợp đồng thiết kế của handler, không phải cơ chế đồng bộ tự động.
+Handlers holding accumulation state, authentication state, or session metadata must be instantiated per channel. `@Sharable` is a design contract for the handler, not an automatic synchronization mechanism.
 
-## 4. Rà request, timeout và retry
+## 4. Auditing Requests, Timeouts, and Retries
 
-Một request gửi đi có thể kết thúc bằng thành công, error response, timeout, lỗi ghi, mất kết nối hoặc bị hủy. Mỗi request chỉ được có một kết quả kết thúc đối với API của client.
+An outgoing request can end in success, error response, timeout, write failure, disconnect, or cancellation. Every request must resolve to exactly one terminal outcome in the client API.
 
-### Bảng chuyển trạng thái tối thiểu
+### Minimal State Transition Table
 
-| Sự kiện | Hành động ở client |
+| Event | Client Action |
 |---|---|
-| Nhận response hợp lệ với ID đang chờ | Xóa khỏi bảng pending, hủy timeout, hoàn tất kết quả |
-| Nhận error response với ID đang chờ | Xóa pending, hủy timeout, hoàn tất bằng lỗi ứng dụng |
-| Deadline hết hạn | Xóa pending và báo timeout đúng một lần |
-| Ghi thất bại | Hoàn tất request liên quan bằng lỗi nếu nó còn pending |
-| Channel đóng | Thất bại hóa các request còn chờ của channel |
-| Response đến sau timeout | Ghi nhận phản hồi muộn, không hoàn tất thành công lần nữa |
-| ID không xác định hoặc response trùng | Áp dụng chính sách giao thức và metric đã quy định |
+| Valid response received for pending ID | Remove from pending table, cancel timeout, complete result |
+| Error response received for pending ID | Remove pending, cancel timeout, complete with application error |
+| Deadline expires | Remove pending and report timeout exactly once |
+| Write fails | Fail the associated request if still pending |
+| Channel closes | Fail all pending requests on that channel |
+| Response arrives after timeout | Record late response, do not complete successfully again |
+| Unknown ID or duplicate response | Apply defined protocol policy and metrics |
 
-Nếu timeout và response có thể được xử lý từ hai luồng, thao tác giành quyền kết thúc phải an toàn. Một cách đơn giản là điều phối trạng thái request trên event loop của channel. Nếu không thể làm vậy, cần cấu trúc đồng thời và một thao tác chuyển trạng thái kết thúc có tính nguyên tử.
+If timeouts and responses can be handled on two threads, contention for terminal completion must be thread-safe. A simple approach coordinates request state on the channel's event loop. If impossible, use concurrent structures and an atomic terminal-state transition.
 
-Bảng pending phải có giới hạn. Không có giới hạn đồng nghĩa một phía phản hồi chậm có thể giữ promise, timeout task và dữ liệu của ứng dụng vô hạn.
+The pending table must be bounded. No bound means a slow-responding peer can retain unbounded futures, timeout tasks, and application payloads.
 
-### Timeout không chứng minh request chưa được thực thi
+### Timeout Does Not Prove a Request Was Not Executed
 
-Nếu client hết hạn sau khi gửi, server có thể đã nhận và hoàn thành công việc nhưng response bị trễ hoặc bị mất do kết nối đóng. Retry mù một thao tác tạo giao dịch có thể thực hiện tác động hai lần.
+If a client expires after sending, the server may have already received and completed the work while the response was delayed or lost on close. Blindly retrying a transaction-creating operation can execute its side effects twice.
 
-Runbook cần phân biệt:
+The runbook must distinguish:
 
-- Request không được nhận vào xử lý tại client.
-- Ghi thất bại với thông tin hiện có.
-- Không biết server đã thực thi hay chưa.
-- Server trả lỗi xác định.
-- Server trả kết quả thành công.
+- Request was never admitted at the client.
+- Write failed with known local information.
+- Unknown whether the server executed it.
+- Server returned a deterministic error.
+- Server returned a successful outcome.
 
-Request ID dùng để ghép phản hồi trên kết nối không tự tạo ra idempotency xuyên reconnect. Nếu nghiệp vụ cần retry an toàn, thiết kế khóa idempotency, miền duy nhất, nơi lưu kết quả và thời gian lưu phù hợp. Nêu rõ hành vi khi hết thời gian lưu.
+Request IDs used for pairing responses on a connection do not provide idempotency across reconnects. When business logic needs safe retries, design an idempotency key, uniqueness scope, result store, and appropriate retention TTL. Document behavior when retention expires.
 
-### Định nghĩa timeout theo giai đoạn
+### Defining Timeouts by Stage
 
-Không dùng một timeout chung rồi gọi mọi lỗi là “mạng chậm”. Cần phân biệt connect, TLS handshake, xác thực, deadline request, idle và drain khi dừng. Với phép đo khoảng thời gian trong một JVM, dùng nguồn thời gian đơn điệu; không trừ mốc đơn điệu giữa hai máy.
+Never lump everything under one generic timeout and blame "slow network." Separate connect, TLS handshake, authentication, request deadline, idle, and shutdown drain timeouts. For elapsed durations inside one JVM, use a monotonic clock; never subtract monotonic timestamps across two machines.
 
-Heartbeat cũng cần định nghĩa. Không nhận được ứng dụng data trong một khoảng thời gian không luôn có nghĩa peer chết; có thể giao thức cho phép kết nối nhàn rỗi. Nếu gửi heartbeat, phải chốt thế nào là phản hồi hợp lệ và khi nào quyết định đóng/reconnect.
+Heartbeats also require clear rules. Receiving no application data for an interval does not always mean a peer is dead; the protocol may allow idle connections. If sending heartbeats, define what counts as a valid reply and when to close/reconnect.
 
-## 5. Kiểm kê tài nguyên và quyền sở hữu
+## 5. Inventorying Resources and Ownership
 
-Một bản kiểm kê hữu ích ghi cả tài nguyên “lớn” như thread pool và tài nguyên giữ gián tiếp như promise, timeout task, buffer trong queue.
+A useful inventory lists both "large" resources like thread pools and indirect resources like promises, timeout tasks, and queued buffers.
 
-| Tài nguyên | Chủ sở hữu ví dụ | Giới hạn hoặc chính sách | Cleanup |
+| Resource | Example Owner | Limit or Policy | Cleanup |
 |---|---|---|---|
-| Listener channel | Server instance | Số cổng và địa chỉ bind | Đóng khi ngừng nhận kết nối |
-| Accepted channel | Server instance hoặc session manager | Tổng kết nối và kết nối theo tenant | Đóng khi phiên kết thúc hoặc server dừng |
-| Client channel/connect attempt | Client instance | Số kết nối và số connect đồng thời | Đóng hoặc hủy theo trạng thái dừng |
-| `EventLoopGroup` | Application runtime | Ngân sách luồng và transport tương thích | Owner shutdown sau các bên mượn |
-| Executor nghiệp vụ | Application runtime hoặc miền cách ly | Worker, queue, chính sách từ chối | Dừng sau công việc phụ thuộc |
-| `ByteBuf` | Thành phần đang giữ reference | Kích thước, số buffer, thời gian giữ | Release theo từng reference |
-| Pending request | Client instance | Tổng số và deadline | Xóa, hủy timer, hoàn tất đúng một lần |
-| Reconnect/heartbeat task | Instance hoặc channel | Một lịch hợp lệ theo chính sách | Hủy và ngăn callback đặt lịch tiếp |
-| `SslContext` | TLS configuration owner | Theo chính sách chứng chỉ/trust | Theo API provider và vòng đời thực tế |
-| `SslHandler`/engine | Một kết nối | Một bộ trạng thái cho kết nối | Theo pipeline/kết nối |
-| Dữ liệu session/cache | Session hoặc cache owner | TTL, kích thước, eviction | Xóa và giải phóng tài nguyên bên trong |
+| Listener channel | Server instance | Port and bind address | Close when stopping acceptance |
+| Accepted channel | Server instance or session manager | Total and per-tenant connections | Close on session end or server stop |
+| Client channel/connect attempt | Client instance | Connection and concurrent connect caps | Close or cancel on stop |
+| `EventLoopGroup` | Application runtime | Thread budget and compatible transport | Owner shuts down after borrowers finish |
+| Business executor | Application runtime or isolation domain | Workers, queue, rejection policy | Stop after dependent work ends |
+| `ByteBuf` | Component holding reference | Size, buffer count, retention duration | Release per reference |
+| Pending request | Client instance | Total count and deadline | Remove, cancel timer, complete once |
+| Reconnect/heartbeat task | Instance or channel | At most one active schedule per policy | Cancel and block re-scheduling callbacks |
+| `SslContext` | TLS config owner | Certificate/trust policy | Per provider API and runtime lifecycle |
+| `SslHandler`/engine | One connection | One state instance per connection | Along pipeline/connection |
+| Session/cache data | Session or cache owner | TTL, size, eviction | Remove and release inner resources |
 
-Một object được truyền qua constructor có thể là tài nguyên mượn. Hãy ghi rõ hợp đồng. Một client được mượn group chung không được shutdown group khi riêng nó dừng hoặc kết nối lỗi.
+An object passed via a constructor may be a borrowed resource. Document that contract. A client borrowing a shared group must never shut down that group when the individual client stops or errors.
 
-### ByteBuf: duyệt từng nhánh của dòng dữ liệu
+### ByteBuf: Tracing Every Branch of Data Flow
 
-Vẽ đường đi của một buffer:
+Map a buffer's lifecycle:
 
 ```text
-allocate/read -> parse -> forward hoặc retain -> xử lý -> write/release
-                         \-> lỗi/từ chối/hủy -> cleanup
+allocate/read -> parse -> forward or retain -> process -> write/release
+                         \-> error/reject/cancel -> cleanup
 ```
 
-Với mỗi điểm giữ dữ liệu, trả lời:
+For each retention point, answer:
 
-1. Có giữ quá thời gian callback hiện tại không?
-2. Có tạo thêm một bên sở hữu reference không?
-3. Bên nhận có tự release theo hợp đồng handler/pipeline không?
-4. Nhánh executor từ chối, request timeout hoặc channel đóng giải phóng ở đâu?
-5. Có release trùng vì cả callback và `finally` cùng xử lý một reference không?
+1. Is it kept past the current callback?
+2. Is another reference owner created?
+3. Does the recipient auto-release per handler/pipeline contract?
+4. Where do executor rejection, request timeout, and channel close branches release it?
+5. Could double release occur because both callback and `finally` release the same reference?
 
-`SimpleChannelInboundHandler` mặc định auto-release thông điệp đã nhận xử lý. Nếu giữ buffer để làm việc sau callback, cần quyền sở hữu bổ sung hợp lệ. `ChannelInboundHandlerAdapter` không tự thực hiện cùng cơ chế auto-release; handler tiêu thụ một message phải quản lý nghĩa vụ của mình hoặc chuyển tiếp message đúng hợp đồng.
+`SimpleChannelInboundHandler` auto-releases handled inbound messages by default. If keeping a buffer past the callback, establish valid additional ownership. `ChannelInboundHandlerAdapter` does not auto-release; a consuming handler must manage its own release obligation or forward the message per contract.
 
-Khi chuyển một message outbound cho pipeline, không release thêm chính reference đã chuyển chỉ vì write future hoàn tất. Nếu cần giữ cho mục đích khác, bên giữ phải có quyền sở hữu riêng.
+When passing an outbound message to the pipeline, do not release that transferred reference again simply because the write future completed. If keeping it for another purpose, that holder must own a separate reference.
 
-`retain()` giải quyết số reference, không làm buffer an toàn cho nhiều luồng cùng sửa. Slice và duplicate có thể chia sẻ vùng nhớ; retained variant vẫn chia sẻ dữ liệu dù giữ thêm reference. Nếu thiết kế cần dữ liệu độc lập, cân nhắc copy và ghi nhận chi phí bộ nhớ/CPU tương ứng.
+`retain()` solves reference lifetime, not concurrent thread mutation. Slices and duplicates can share backing memory; retained variants still share data despite keeping an extra reference. When independent data is required, consider copying and account for memory/CPU cost.
 
-### Offload ra executor không kết thúc trách nhiệm vòng đời
+### Offloading to an Executor Does Not End Lifecycle Responsibility
 
-Đưa nghiệp vụ chặn ra khỏi event loop là cần thiết khi nghiệp vụ có thao tác chặn, nhưng phải thêm giới hạn và cleanup cho executor:
+Moving blocking logic off the event loop is required when operations block, yet executors require bounds and cleanup:
 
-- Task được nhận vào queue có còn hữu ích khi deadline đã hết không?
-- Queue đầy thì trả lỗi, đóng kết nối hay giảm tốc?
-- Task giữ buffer nào và ai release khi bị từ chối?
-- Khi task hoàn tất sau channel đóng, kết quả được hủy hoặc giải phóng ra sao?
-- Tác vụ trở về event loop bị từ chối lúc shutdown thì ai hoàn tất promise?
+- Is a queued task still useful once its deadline expires?
+- When the queue is full, return an error, close the connection, or throttle?
+- Which buffers does the task hold and who releases them on rejection?
+- When a task completes after the channel closed, how are results discarded or released?
+- If posting back to the event loop fails during shutdown, who completes the promise?
 
-Không đặt lời gọi database đồng bộ, `sleep`, chờ future hoặc ghi file chậm trên event loop. Một event loop thường phục vụ nhiều channel, nên một handler bị chặn có thể gây trễ trên nhiều kết nối.
+Never place synchronous database calls, `sleep`, future waits, or slow file writes on an event loop. One event loop usually serves multiple channels, so one blocked handler stalls many connections.
 
-## 6. Kiểm tra giới hạn và backpressure
+## 6. Checking Limits and Backpressure
 
-`WRITE_BUFFER_WATER_MARK` làm thay đổi trạng thái writable theo lượng ghi đang chờ. Nó không phải giới hạn cứng tự từ chối mọi lệnh ghi sau ngưỡng. Nếu producer bỏ qua tín hiệu và tiếp tục tạo message, bộ nhớ vẫn có thể tăng.
+`WRITE_BUFFER_WATER_MARK` toggles writable state based on pending write bytes. It is not a hard limit automatically rejecting writes past the threshold. If a producer ignores the signal and keeps creating messages, memory continues growing.
 
-Bản rà soát cần xác định một chính sách cho từng tầng:
+The review should establish a policy for every layer:
 
-| Tầng | Ví dụ giới hạn | Phản ứng khi chạm giới hạn |
+| Layer | Example Limit | Reaction When Reached |
 |---|---|---|
-| Kết nối | Tổng và theo nguồn/tenant | Từ chối nhận thêm theo chính sách |
-| Frame | Payload tối đa | Đóng hoặc lỗi theo giao thức |
-| Pending client | Số request đang chờ | Từ chối sớm hoặc queue có giới hạn |
-| Nghiệp vụ | Worker và số task xếp hàng | Trả lỗi quá tải, giảm nhận công việc |
-| Ghi outbound | Queue ứng dụng và trạng thái writable | Tạm ngừng producer, giảm tốc hoặc ngắt khách chậm |
-| Reconnect | Backoff, jitter, số lần đồng thời | Không tạo bão kết nối khi dịch vụ phục hồi |
-| Toàn tiến trình | Direct memory, heap, CPU, file descriptor | Cảnh báo, giảm nhận tải hoặc scale theo kế hoạch |
+| Connections | Global and per-source/tenant | Reject new connections per policy |
+| Frames | Max payload | Close or error per protocol |
+| Client pending | In-flight request count | Fail fast or bounded queue |
+| Business | Workers and queued tasks | Return overload error, reduce intake |
+| Outbound writes | App queue and writable state | Pause producer, throttle, or disconnect slow clients |
+| Reconnect | Backoff, jitter, concurrency caps | Avoid connection storms when service recovers |
+| Process-wide | Direct memory, heap, CPU, file descriptors | Alert, shed load, or scale per plan |
 
-`AUTO_READ = false` có thể là một phần của cơ chế điều tiết inbound. Nó không trực tiếp giới hạn outbound và không thu hồi dữ liệu đã nằm trong queue. Nếu dùng, phải xác định ai bật lại đọc và kiểm tra giao thức có bị kẹt vì đang chờ một thông điệp điều khiển hay không.
+`AUTO_READ = false` can be part of inbound throttling. It does not directly bound outbound writes and does not reclaim already-queued data. If used, identify who re-enables reading and verify the protocol cannot deadlock waiting on a control message.
 
-Giới hạn theo channel cũng chưa đủ. Nhiều channel mỗi cái giữ một lượng vừa phải vẫn có thể vượt ngân sách toàn tiến trình. Cần cả giới hạn cục bộ và tổng.
+Per-channel limits alone are insufficient. Many channels each holding a moderate amount can still exceed process-wide budgets. Both local and global limits are required.
 
-## 7. Rà TLS và dữ liệu vận hành
+## 7. Auditing TLS and Operational Data
 
-Nếu TLS kết thúc tại Netty, kiểm tra:
+If TLS terminates in Netty, check:
 
-- Ai cung cấp và cập nhật chứng chỉ, private key và trust material?
-- Client có kiểm tra danh tính peer theo yêu cầu, ngoài việc xác minh chuỗi chứng chỉ không?
-- Nếu có mTLS, quy tắc nhận diện và phân quyền client là gì?
-- Có handshake timeout và metric kết quả handshake không?
-- Mỗi channel có `SslHandler`/engine riêng không?
-- Cập nhật chứng chỉ ảnh hưởng đến kết nối mới và kết nối đang mở như thế nào?
-- Khi dùng tài nguyên TLS native có reference counting, ai giữ và giải phóng phần ownership tương ứng?
+- Who supplies and rotates certificates, private keys, and trust material?
+- Does the client verify peer identity as required, beyond checking the certificate chain?
+- If using mTLS, what are client identification and authorization rules?
+- Are handshake timeouts and handshake outcome metrics configured?
+- Does every channel get its own `SslHandler`/engine?
+- How do certificate updates affect new versus existing connections?
+- When using reference-counted native TLS resources, who owns and releases them?
 
-Không khắc phục lỗi TLS bằng cách tắt xác minh chứng chỉ hoặc hostname trong cấu hình chạy thật. Runbook cần dẫn tới chuỗi tin cậy, danh tính, thời gian hiệu lực, thời gian hệ thống và cấu hình đã triển khai.
+Never fix TLS failures by disabling certificate or hostname verification in production configs. Runbooks must point to trust chains, identities, validity windows, system clocks, and effective configs.
 
-Log không được chứa private key, token, mật khẩu hoặc body nhạy cảm. Với payload binary, ghi opcode, kích thước, request ID và mã lỗi thường hữu ích hơn dump toàn bộ dữ liệu. Request ID là công cụ tương quan; vẫn cần xem chính sách dữ liệu khi ID có thể gắn với người dùng hoặc giao dịch.
+Logs must never contain private keys, tokens, passwords, or sensitive bodies. For binary payloads, logging opcode, size, request ID, and error code is usually more useful than full dumps. Request IDs are correlation tools; still review data policies if IDs link to users or transactions.
 
-Giới hạn cả lượng log của một lỗi lặp nhanh. Nếu mỗi frame sai tạo một stack trace lớn, một kết nối lỗi có thể làm đầy ổ đĩa hoặc tăng chi phí I/O trong lúc hệ thống đang quá tải.
+Rate-limit logs for rapid repeating errors. If every malformed frame logs a huge stack trace, one broken connection can fill disks or spike I/O while the system is overloaded.
 
-## 8. Rà vòng đời khởi động và dừng
+## 8. Auditing Startup and Shutdown Lifecycle
 
-Một server “đã bind” chưa chắc đã sẵn sàng nhận nghiệp vụ. Readiness cần phản ánh những điều kiện tối thiểu đã xác định, chẳng hạn cấu hình hợp lệ, pipeline sẵn sàng và phụ thuộc bắt buộc có thể phục vụ.
+A "bound" server is not automatically ready to serve business logic. Readiness must reflect defined minimum conditions, such as valid configuration, ready pipeline, and healthy required dependencies.
 
-Phân biệt:
+Distinguish:
 
-- **Liveness:** tiến trình còn hoạt động theo định nghĩa của hệ thống giám sát.
-- **Readiness:** có nên đưa công việc mới đến instance này hay không.
-- **Drain:** instance ngừng nhận việc mới và xử lý công việc còn lại trong giới hạn thời gian.
-- **Termination:** channel, task và tài nguyên do instance sở hữu đã được cleanup theo hợp đồng.
+- **Liveness:** process is alive per monitoring definitions.
+- **Readiness:** whether new work should be routed to this instance.
+- **Drain:** instance stops admitting new work and finishes remaining work within a time limit.
+- **Termination:** channels, tasks, and instance-owned resources are cleaned up per contract.
 
-### Trình tự dừng có thể dùng làm cơ sở
+### Baseline Shutdown Sequence
 
-1. Chuyển trạng thái sang dừng để chặn connect/reconnect và request mới.
-2. Gỡ readiness hoặc ngừng điều phối tải mới theo cơ chế triển khai thực tế.
-3. Đóng listener và gửi thông báo dừng theo giao thức nếu giao thức hỗ trợ.
-4. Drain request trong thời hạn; khi hết hạn, hoàn tất các request còn lại bằng lỗi xác định ở phía ứng dụng.
-5. Đóng các channel thuộc instance, bao gồm channel đang connect.
-6. Hủy timer và task không còn hữu ích; release dữ liệu còn giữ.
-7. Dừng executor và group do đúng thành phần này sở hữu, theo thứ tự phụ thuộc.
-8. Chờ các future kết thúc trên luồng điều phối phù hợp và ghi kết quả shutdown.
+1. Transition state to stopping to block new connects/reconnects and requests.
+2. Drop readiness or stop routing new load per deployment mechanism.
+3. Close listeners and emit protocol stop notices if supported.
+4. Drain requests within the deadline; on expiry, fail remaining requests deterministically at the app layer.
+5. Close channels owned by the instance, including connecting channels.
+6. Cancel obsolete timers and tasks; release retained data.
+7. Stop executors and groups owned by this component in dependency order.
+8. Await completion futures on an appropriate coordinator thread and log shutdown outcome.
 
-Không gọi `sync()` hoặc chờ termination ngay trên event loop đang cần thực hiện cleanup. Dùng phối hợp bất đồng bộ trong callback, hoặc chờ trên luồng quản lý độc lập.
+Never call `sync()` or wait for termination directly on an event loop needed to perform cleanup. Use async callback coordination or wait on an independent management thread.
 
-`shutdownGracefully()` của event loop group không tự biết điều kiện hoàn tất nghiệp vụ và không thay thế việc dừng các bên sử dụng group. Nếu group dùng chung, shutdown nó chỉ sau khi tất cả instance mượn group đã dừng.
+`shutdownGracefully()` on an event loop group does not know business completion criteria and does not replace stopping group borrowers. If a group is shared, shut it down only after all borrowing instances have stopped.
 
-### Race cần kiểm tra
+### Races to Audit
 
-- Stop xảy ra giữa lúc tạo channel và ghi nhận channel vào tập quản lý.
-- Reconnect callback đã bắt đầu trước khi timer bị hủy.
-- Response đến cùng lúc deadline hết hạn.
-- Task nghiệp vụ hoàn tất sau khi channel đã đóng.
-- Khởi tạo tài nguyên thứ hai thất bại sau khi tài nguyên thứ nhất đã hoạt động.
+- Stop occurs between creating a channel and registering it in the tracking set.
+- Reconnect callback already started before its timer was cancelled.
+- Response arrives simultaneously with deadline expiry.
+- Business task finishes after the channel closed.
+- Initializing a second resource fails after the first resource already started.
 
-Chỉ kiểm tra `stopping` một lần rồi thực hiện nhiều thao tác không phối hợp có thể vẫn để lọt công việc mới. Chọn một cơ chế nhất quán, chẳng hạn điều phối vòng đời trên một executor hoặc đồng bộ hóa các bước tạo/ghi nhận/dừng cần tính nguyên tử.
+Checking `stopping` once and then performing uncoordinated steps can still admit new work. Pick one consistent mechanism, such as coordinating lifecycle on one executor or synchronizing atomic create/register/stop steps.
 
-## 9. Bộ kiểm chứng trước khi bàn giao
+## 9. Pre-Handoff Verification Suite
 
-Không cần viết nhiều kiểm thử giống nhau. Chọn các tình huống chứng minh những cam kết dễ bị phá vỡ.
+Do not write redundant tests covering the same case. Pick scenarios proving fragile guarantees:
 
-| Nhóm | Tình huống | Bằng chứng cần có |
+| Category | Scenario | Evidence Needed |
 |---|---|---|
-| Framing | Header/payload bị chia nhỏ; hai frame cùng lần đọc | Đúng số message, đúng nội dung, không đọc sớm |
-| Parser | Payload ngắn, version/opcode/flags sai | Mã lỗi hoặc đóng kết nối đúng hợp đồng |
-| Giới hạn | Frame quá lớn, queue đầy, quá nhiều pending | Không nhận công việc vô hạn; metric đúng |
-| Request | Timeout sát response, response muộn, ID trùng | Mỗi request kết thúc một lần; pending được xóa |
-| Buffer | Thành công, lỗi, hủy, executor từ chối | Reference được giải phóng theo ownership |
-| TLS | Danh tính đúng/sai, trust sai, handshake chậm | Chấp nhận/từ chối đúng và có phân loại lỗi |
-| Quá tải | Khách đọc chậm, nghiệp vụ chậm | Bộ nhớ có giới hạn và cơ chế phục hồi |
-| Vòng đời | Stop khi connect/reconnect, stop hai lần | Không còn tài nguyên bị bỏ sót |
-| Chia sẻ | Dừng A khi B mượn cùng group | B tiếp tục hoạt động |
-| Mạng thật | Ngắt kết nối, thay đổi độ trễ có kiểm soát | Phân loại request và reconnect đúng chính sách |
+| Framing | Split header/payload; two frames in one read | Exact message count, intact content, no premature reads |
+| Parser | Short payload, bad version/opcode/flags | Error code or connection close per contract |
+| Limits | Oversized frame, full queue, too many pending | Rejects unbounded work; metrics accurate |
+| Requests | Timeout racing response, late response, duplicate ID | Each request finishes once; pending cleaned up |
+| Buffers | Success, error, cancel, executor rejection | References released per ownership |
+| TLS | Valid/invalid identity, untrusted CA, slow handshake | Accepts/rejects properly with classified errors |
+| Overload | Slow-reading client, slow business path | Bounded memory and recovery mechanism |
+| Lifecycle | Stop during connect/reconnect, double stop | Zero leaked resources |
+| Sharing | Stop A while B borrows the same group | B keeps operating |
+| Real network | Disconnects, controlled latency variation | Request classification and reconnect follow policy |
 
-### Ví dụ EmbeddedChannel cho frame bị chia nhỏ
+### EmbeddedChannel Example for Fragmented Frames
 
-Ví dụ dùng JUnit 5 và Netty 4.1. Nó kiểm tra riêng framing: decoder chưa phát message khi thiếu payload, sau đó phát đúng payload khi đủ byte. Nó chưa kiểm tra parser của toàn bộ giao thức.
+Example uses JUnit 5 and Netty 4.1. It specifically tests framing: the decoder emits nothing while payload is missing, then emits the exact payload once enough bytes arrive. It does not test the full protocol parser.
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -368,7 +368,7 @@ final class FrameDecoderTest {
             new LengthFieldBasedFrameDecoder(
                 maxPayload + 4, 0, 4, 0, 4, true));
 
-        // 12 byte header của payload và 3 byte body ECHO.
+        // 12-byte payload header and 3-byte ECHO body.
         byte[] payload = new byte[] {
             1, 1, 0, 0,
             0, 0, 0, 0, 0, 0, 0, 1,
@@ -379,7 +379,7 @@ final class FrameDecoderTest {
         try {
             wire.writeInt(payload.length).writeBytes(payload);
 
-            // Chỉ chuyển 4 byte length và 1 byte payload trước.
+            // Feed only 4 length bytes and 1 payload byte first.
             assertFalse(channel.writeInbound(wire.readRetainedSlice(5)));
             assertNull(channel.readInbound());
 
@@ -400,269 +400,269 @@ final class FrameDecoderTest {
 }
 ```
 
-Các retained slice chuyển cho inbound pipeline có reference riêng. Buffer đọc ra khỏi inbound queue được kiểm thử sở hữu và release. Buffer gốc còn reference riêng nên cũng được release; những gì còn trong channel được dọn bằng `finishAndReleaseAll()`.
+Retained slices emitted to the inbound pipeline carry their own references. Buffers read out of the inbound queue are asserted and released. The original buffer still holds its own reference so it is released too; anything left inside the channel is cleaned up via `finishAndReleaseAll()`.
 
-`EmbeddedChannel` hữu ích cho handler/codec và nhiều đường lỗi, nhưng không mô phỏng đầy đủ kernel, NIC, TLS deployment hay lịch thực thi của event loop ngoài môi trường tích hợp. Không dùng kết quả này để kết luận ứng dụng chịu được tải hoặc đã dừng hết thread thật.
+`EmbeddedChannel` is great for handlers/codecs and many error paths, but does not fully simulate kernel, NIC, TLS deployments, or real event loop scheduling outside integration environments. Never use its results to claim an application handles real load or stops all real threads.
 
-Với trường hợp frame quá lớn hoặc parser lỗi, viết kiểm thử riêng theo hợp đồng ngoại lệ/đóng kết nối đã chọn. Khi một API nhận ownership của buffer, không thêm release vô điều kiện cho cùng reference trong `finally` của bên gửi.
+For oversized frames or parser errors, write dedicated tests matching your chosen exception/close contract. Whenever an API takes ownership of a buffer, never add an unconditional release of that same reference in the sender's `finally`.
 
-## 10. Chuẩn bị quan sát để runbook có thể thực hiện
+## 10. Preparing Observability So Runbooks Are Actionable
 
-Một hướng dẫn “kiểm tra bộ nhớ” quá chung để người trực hành động. Cần chỉ rõ tên dashboard hoặc truy vấn, phạm vi metric, đơn vị và khoảng thời gian. Trong bài tập, có thể dùng tên logic, sau đó thay bằng liên kết và tên thực tế của môi trường triển khai.
+An instruction saying "check memory" is too vague for on-call action. Specify exact dashboard names or queries, metric scopes, units, and time windows. During the exercise, logical names can be used and later swapped for actual deployment links and names.
 
-Bộ quan sát tối thiểu nên bao gồm:
+A minimum observability suite should cover:
 
-| Mảng | Chỉ số hoặc sự kiện |
+| Area | Metrics or Events |
 |---|---|
-| Lưu lượng | Kết nối active, connect/accept, request nhận và hoàn tất |
-| Kết quả | Thành công, timeout, từ chối, lỗi giao thức, đóng bất thường |
-| Độ trễ | Phân phối end-to-end và thời gian từng giai đoạn khi có |
-| Pending | Request đang chờ, task trong queue, tuổi của công việc |
-| Event loop | Độ trễ thực thi tác vụ nhẹ; quan sát thread khi cần |
-| Outbound | Số lần/thời gian không writable; queue ứng dụng nếu có |
-| Bộ nhớ | Heap, direct/allocator phù hợp, RSS, GC và xu hướng theo tải |
-| TLS | Handshake thành công/thất bại, thời gian và phân loại nguyên nhân |
-| Vòng đời | Trạng thái instance, reconnect, drain và thời gian shutdown |
-| Hệ thống | CPU/quota, mạng, lỗi socket, file descriptor theo nền tảng |
+| Traffic | Active connections, connects/accepts, admitted and completed requests |
+| Outcomes | Successes, timeouts, rejections, protocol errors, abnormal closes |
+| Latency | End-to-end distributions and stage timings where available |
+| Pending | In-flight requests, queued tasks, work age |
+| Event loop | Lightweight task execution lag; thread inspection when needed |
+| Outbound | Unwritable count/duration; app queue size if present |
+| Memory | Heap, direct/allocator per tool, RSS, GC, and load-correlated trends |
+| TLS | Handshake successes/failures, duration, and failure breakdown |
+| Lifecycle | Instance state, reconnects, drain, and shutdown duration |
+| System | CPU/quotas, network, socket errors, file descriptors per platform |
 
-Tên metric phụ thuộc triển khai. Không gọi một giá trị là “outbound bytes toàn hệ thống” nếu nó chỉ là bộ đếm của một channel. Không lấy trung bình p99 của nhiều instance rồi coi đó là p99 tổng; cần cách tổng hợp phân phối phù hợp.
+Metric names depend on deployment. Never call a value "system-wide outbound bytes" if it only counts one channel. Never average p99 values across multiple instances and treat it as overall p99; use proper distribution aggregation.
 
-### Tương quan và cardinality
+### Correlation and Cardinality
 
-Log sự kiện có thể chứa timestamp, mã instance, channel ID, request ID, peer đã được xử lý theo chính sách dữ liệu, opcode, mã lỗi và phiên bản cấu hình. Các trường này giúp nối đường đi của một sự cố.
+Event logs can carry timestamps, instance ID, channel ID, request ID, data-policy-sanitized peer, opcode, error code, and config version. These fields tie together an incident timeline.
 
-Không dùng request ID hoặc channel ID làm label metric có số lượng tổ hợp tăng không giới hạn. Dùng log/tracing hoặc cơ chế tương quan phù hợp cho định danh chi tiết; metric nên có số chiều được kiểm soát.
+Never use request ID or channel ID as metric labels whose combinations grow unbounded. Use logs/tracing or proper correlation tools for granular IDs; metrics should keep bounded dimensions.
 
-### Ngưỡng cảnh báo cần đi kèm tải và mục tiêu
+### Alert Thresholds Must Match Load and Targets
 
-Không chọn một ngưỡng p99 hoặc direct memory tùy ý rồi áp dụng cho mọi dịch vụ. Xác định ngưỡng từ yêu cầu và baseline đã đo. Runbook cần ghi giá trị của môi trường cụ thể, cửa sổ đánh giá, điều kiện kích hoạt và điều kiện kết thúc sự cố.
+Do not pick an arbitrary p99 or direct memory threshold for every service. Derive thresholds from SLOs and measured baselines. Runbooks must state environment-specific values, evaluation windows, trigger conditions, and resolution criteria.
 
-Nên kết hợp tác động tới người dùng với tín hiệu nguyên nhân. Ví dụ, timeout tăng cùng pending tăng và event-loop lag giúp khoanh vùng hơn một cảnh báo CPU đứng riêng.
+Combine user impact with causal signals. For example, rising timeouts paired with rising pending counts and event-loop lag isolate problems better than a standalone CPU alert.
 
-## 11. Cấu trúc một runbook có thể bàn giao
+## 11. Structure of an Operable Runbook
 
-Runbook cần ngắn đủ để dùng trong sự cố nhưng đủ cụ thể để không phải đoán. Mỗi mục xử lý nên có một điểm vào, bằng chứng phân nhánh, hành động và điều kiện dừng hành động.
+Runbooks must be concise enough for use during incidents yet specific enough to avoid guesswork. Every section should provide an entry point, branching evidence, actions, and stop conditions.
 
-Mẫu cơ sở:
+Base template:
 
 ```text
-Tên dịch vụ và phạm vi môi trường:
-Chủ sở hữu, người trực và kênh escalation:
-Phiên bản giao thức/cấu hình áp dụng:
-Dashboard, log và nơi xem cấu hình hiệu lực:
-Mục tiêu phục vụ và ngưỡng kích hoạt:
+Service name and environment scope:
+Owner, on-call rotation, and escalation channel:
+Applicable protocol/config version:
+Dashboards, logs, and where to inspect effective config:
+Service targets and trigger thresholds:
 
-Triệu chứng/tác động:
-Kiểm tra ban đầu theo thứ tự:
-Các nhánh nguyên nhân và bằng chứng tương ứng:
-Hành động giảm tác động, phạm vi ảnh hưởng:
-Cách hoàn tác từng thay đổi:
-Điều kiện xác minh đã phục hồi:
-Khi nào dừng thử và chuyển cấp xử lý:
-Thông tin cần lưu sau sự cố:
+Symptom/impact:
+Initial checks in order:
+Root-cause branches and matching evidence:
+Mitigation actions and blast radius:
+How to roll back each change:
+Verification criteria for recovery:
+When to stop trying and escalate:
+Information to preserve post-incident:
 ```
 
-Các mục như dashboard, nhóm chịu trách nhiệm và lệnh quản lý deployment phải trỏ đến thông tin thật trước khi bàn giao. Bài tập không thể suy ra chúng từ thư viện Netty.
+Items like dashboards, owning teams, and deployment commands must point to real infrastructure before handoff. An exercise cannot infer those from the Netty library.
 
-Một hành động thay đổi cấu hình phải có giá trị cũ, giá trị mới, instance áp dụng, thời điểm và người thực hiện. Đừng sửa nhiều biến cùng lúc nếu chưa có lý do khẩn cấp và khả năng theo dõi tác động.
+Any config change action must specify old value, new value, target instances, timestamp, and operator. Never change multiple variables simultaneously unless facing an emergency with clear impact tracking.
 
-## 12. Runbook: timeout hoặc độ trễ tăng
+## 12. Runbook: Rising Timeouts or Latency
 
-**Điểm vào:** tỷ lệ hoàn tất đúng hạn giảm hoặc độ trễ vượt ngưỡng đã chốt trong cửa sổ quan sát của dịch vụ.
+**Entry point:** on-time completion rate drops or latency exceeds established thresholds within the service observation window.
 
-### Kiểm tra ban đầu
+### Initial Checks
 
-1. Xác định phạm vi: mọi instance hay một instance, mọi client hay một nhóm, mọi opcode hay một nghiệp vụ.
-2. Đối chiếu thời điểm thay đổi phiên bản, cấu hình, chứng chỉ, topology hoặc tải.
-3. So tải đến, tải nhận xử lý, tải hoàn tất, pending và timeout. Nếu client cũng có queue, kiểm tra độ trễ trước khi gửi.
-4. Tách connect/TLS timeout khỏi request timeout; xác định mốc thời gian đang được báo.
-5. Kiểm tra máy phát tải hoặc phía client có tự bão hòa không.
+1. Scope the issue: all instances or one, all clients or a subset, all opcodes or one operation.
+2. Correlate timing with version, config, certificate, topology, or load changes.
+3. Compare arrival rate, admitted rate, completion rate, pending counts, and timeouts. If clients also queue, check pre-send queuing delay.
+4. Separate connect/TLS timeouts from request timeouts; confirm which timestamp boundary is reported.
+5. Check whether load generators or clients themselves are saturated.
 
-### Các nhánh xử lý
+### Resolution Branches
 
-| Bằng chứng | Giả thuyết cần kiểm tra | Hành động phù hợp theo kế hoạch đã chuẩn bị |
+| Evidence | Hypothesis to Test | Action per Prepared Plan |
 |---|---|---|
-| Event-loop lag tăng, nhiều channel cùng chậm | Handler chặn, CPU thiếu, GC hoặc scheduling | Thu thập bằng chứng thread/CPU/GC; giảm nhận tải hoặc rollback thay đổi liên quan |
-| Queue nghiệp vụ tăng, phụ thuộc chậm | Năng lực xử lý hoặc dịch vụ ngoài không theo kịp | Áp dụng giới hạn, timeout và từ chối sớm theo chính sách |
-| Không writable kéo dài, peer đọc chậm | Dữ liệu phản hồi tích lũy | Dừng producer, giới hạn queue, xử lý khách chậm |
-| Connect/TLS lỗi tăng nhưng handler ít tải | Vấn đề thiết lập hoặc danh tính kết nối | Chuyển sang runbook connect/TLS |
-| Một client chậm, server bình thường | Client, đường mạng hoặc workload riêng | Kiểm tra phía client và tuyến mạng tương ứng |
+| Event-loop lag climbs, many channels slow down together | Blocking handler, CPU starvation, GC, or scheduling | Capture thread/CPU/GC evidence; shed load or roll back related change |
+| Business queue climbs, dependencies slow | Processing capacity or external services lagging | Enforce bounds, timeouts, and fail-fast per policy |
+| Prolonged unwritable state, slow-reading peers | Response data piling up | Pause producers, bound queues, handle slow clients |
+| Connect/TLS errors climb while handlers stay idle | Connection setup or identity issue | Switch to connect/TLS runbook |
+| One client slow, server normal | Specific client, network path, or workload | Inspect corresponding client and network route |
 
-Một stack trace tại một thời điểm không đủ chứng minh event loop bị chặn kéo dài. So sánh các mẫu theo thời gian và đối chiếu tác động. Việc event loop chờ trong selector khi ít tải cũng có thể là bình thường.
+A single stack trace at one moment does not prove an event loop is blocked long-term. Compare samples over time and correlate with impact. Event loops waiting in a selector under low load is normal.
 
-Không tăng số worker hoặc kéo dài timeout như phản xạ đầu tiên. Worker thêm không sửa handler chặn một kết nối, còn timeout dài hơn có thể giữ thêm pending và bộ nhớ. Chỉ áp dụng thay đổi đã có cơ sở và kế hoạch hoàn tác.
+Never raise worker counts or extend timeouts as a knee-jerk reaction. Extra workers do not fix a handler blocking one connection, while longer timeouts retain more pending state and memory. Only apply changes backed by evidence and a rollback plan.
 
-**Xác minh phục hồi:** tỷ lệ hoàn tất, độ trễ, tuổi queue và pending trở lại vùng chấp nhận dưới tải đại diện; không còn backlog tiếp tục tăng. Một lần request thành công chưa đủ để kết thúc sự cố.
+**Recovery verification:** completion rates, latency, queue age, and pending counts return within acceptable bands under representative load; backlogs stop growing. A single successful request does not close an incident.
 
-## 13. Runbook: direct memory hoặc RSS tăng
+## 13. Runbook: Rising Direct Memory or RSS
 
-**Điểm vào:** sử dụng bộ nhớ vượt ngưỡng của môi trường, tăng qua nhiều chu kỳ tải hoặc xuất hiện lỗi cấp phát.
+**Entry point:** memory usage exceeds environment thresholds, climbs across multiple load cycles, or allocation errors appear.
 
-### Phân biệt ba tình huống
+### Distinguish Three Situations
 
-1. **Bộ nhớ đang phục vụ công việc:** nhiều kết nối, request hoặc outbound message còn chờ.
-2. **Pool giữ vùng nhớ để tái sử dụng:** sử dụng của tiến trình không giảm ngay sau khi tải giảm.
-3. **Tài nguyên bị giữ ngoài ý định hoặc rò rỉ reference:** buffer, queue, cache hoặc task không được cleanup.
+1. **Memory actively serving load:** high connection counts, requests, or pending outbound messages.
+2. **Pools retaining memory for reuse:** process memory does not drop immediately when load subsides.
+3. **Unintended retention or reference leaks:** uncleaned buffers, queues, caches, or tasks.
 
-RSS tăng một mình không xác nhận leak `ByteBuf`; heap ổn định cũng không loại trừ vấn đề ngoài heap. Đối chiếu allocator metric, direct memory theo công cụ, số kết nối, pending, outbound queue và task queue.
+Rising RSS alone does not confirm a `ByteBuf` leak; flat heap does not rule out off-heap issues. Correlate allocator metrics, direct memory per tooling, connection counts, pending requests, outbound queues, and task queues.
 
-### Các bước thực hiện
+### Action Steps
 
-1. Chụp trạng thái metric và phiên bản/cấu hình trước khi thay đổi.
-2. Kiểm tra bộ nhớ có tăng cùng tải rồi ổn định hay tiếp tục tăng khi tải đã giảm.
-3. Xác định instance, channel nhóm hoặc nghiệp vụ giữ backlog lớn.
-4. Rà đường giữ buffer qua executor, retry, cache, timeout và hủy tác vụ.
-5. Nếu cần bật leak detection/profiling, dùng phạm vi và thời gian phù hợp; ghi lại overhead và khôi phục cấu hình quan sát sau khi đủ dữ liệu.
-6. Giảm tác động bằng giới hạn đã thiết kế: giảm nhận tải, giới hạn pending/queue hoặc ngắt nhóm khách chậm theo chính sách.
+1. Snapshot current metrics and effective versions/configs before making changes.
+2. Check whether memory scales with load and plateaus, or keeps climbing after load drops.
+3. Identify instances, channel groups, or operations holding large backlogs.
+4. Audit buffer retention across executors, retries, caches, timeouts, and cancellations.
+5. If enabling leak detection/profiling, use bounded scope and duration; note overhead and revert instrumentation once data is collected.
+6. Mitigate with pre-designed limits: shed intake, tighten pending/queue caps, or disconnect slow clients per policy.
 
-Không gọi `release()` lên các buffer không rõ ownership để “giải phóng nhanh”. Việc này có thể chuyển sự cố bộ nhớ thành truy cập sau release hoặc giải phóng trùng.
+Never blindly call `release()` on buffers with unclear ownership for a "quick free." Doing so can turn a memory issue into use-after-free or double-release crashes.
 
-Nếu phải restart để khôi phục khả năng phục vụ, lưu bằng chứng cần thiết trước khi mất trạng thái khi điều kiện cho phép, và restart có kiểm soát từng phần theo kế hoạch triển khai. Restart là biện pháp giảm tác động, không tự chứng minh nguyên nhân đã được sửa.
+If restarting to restore service, save needed diagnostic evidence before state vanishes when feasible, and perform controlled rolling restarts per deployment plan. Restarts mitigate symptoms; they do not prove root cause is fixed.
 
-**Xác minh phục hồi:** bộ nhớ ổn định theo tải, pending và queue giảm có giới hạn, không có lỗi reference-count mới, và hệ thống duy trì trạng thái ổn định qua nhiều chu kỳ đại diện.
+**Recovery verification:** memory stabilizes with load, pending counts and queues shrink within bounds, zero new reference-count errors appear, and stability holds across multiple representative load cycles.
 
-## 14. Runbook: lỗi giao thức hoặc lỗi ByteBuf
+## 14. Runbook: Protocol Errors or ByteBuf Errors
 
-**Điểm vào:** tăng lỗi giải mã, frame quá lớn, phiên bản không hỗ trợ, `IllegalReferenceCountException` hoặc dữ liệu phản hồi sai.
+**Entry point:** rising decode errors, oversized frames, unsupported versions, `IllegalReferenceCountException`, or corrupted responses.
 
-### Lỗi giao thức
+### Protocol Errors
 
-1. Xác định bên gửi và phiên bản giao thức/config của hai phía.
-2. So framing, byte order, việc length có bao gồm header và giới hạn payload.
-3. Kiểm tra dữ liệu được ghi nhận có qua đúng TLS termination và đúng cổng dịch vụ không.
-4. Xem lỗi xảy ra từ đầu kết nối hay sau một số message; kiểm tra việc decoder có bị dùng chung sai phạm vi không.
-5. Dùng một mẫu tối thiểu đã loại bỏ dữ liệu nhạy cảm để tái hiện trong kiểm thử codec.
+1. Identify sender and protocol/config versions on both sides.
+2. Compare framing, byte order, whether length includes header, and payload limits.
+3. Verify recorded traffic went through the expected TLS termination and service port.
+4. Check if errors happen at connection start or after several messages; check whether decoders are accidentally shared across scopes.
+5. Reproduce in a codec test using a minimal sample stripped of sensitive data.
 
-Không tăng max frame chỉ để làm biến mất `TooLongFrameException`. Trước hết phải xác định đó là payload hợp lệ, sai giao thức, sai byte order hay dữ liệu không mong đợi. Nếu thực sự cần đổi giới hạn, đánh giá lại ngân sách bộ nhớ và tương thích của hai phía.
+Never raise max frame limits just to make `TooLongFrameException` disappear. First determine whether it is a valid payload, protocol mismatch, wrong byte order, or unexpected data. If limits truly must change, re-evaluate memory budgets and bidirectional compatibility.
 
-### Lỗi reference count
+### Reference Count Errors
 
-1. Xác định nơi nhận và nơi dùng buffer cuối cùng trong stack trace.
-2. Rà hợp đồng auto-release của handler và điểm chuyển ownership cho pipeline.
-3. Tìm phần xử lý bất đồng bộ dùng buffer sau callback.
-4. Đối chiếu nhánh exception, timeout, executor từ chối và hủy tác vụ.
-5. Tái hiện bằng đường đi nhỏ nhất; không thêm `retain()` rải rác chỉ để trì hoãn lỗi.
+1. Identify where the buffer was received and last used in the stack trace.
+2. Audit handler auto-release contracts and pipeline ownership transfer points.
+3. Locate async processing accessing the buffer past callback return.
+4. Check exception, timeout, executor rejection, and task cancellation branches.
+5. Reproduce with the minimal path; never scatter `retain()` calls merely to defer the crash.
 
-**Giảm tác động:** cô lập phiên bản client không tương thích, rollback phiên bản gây lỗi hoặc tạm ngừng đường xử lý bị ảnh hưởng theo cơ chế đã chuẩn bị.
+**Mitigation:** isolate incompatible client versions, roll back faulty releases, or temporarily disable affected paths using prepared controls.
 
-**Xác minh phục hồi:** mẫu gây lỗi được xử lý đúng hợp đồng; các trường hợp chia/gộp frame, lỗi và cleanup đều qua kiểm chứng; metric lỗi không tiếp tục tăng dưới tải đại diện.
+**Recovery verification:** problematic samples obey contract; fragmented/coalesced frames, errors, and cleanups pass verification; error metrics stay flat under representative load.
 
-## 15. Runbook: lỗi connect, TLS hoặc bão reconnect
+## 15. Runbook: Connect Errors, TLS Errors, or Reconnect Storms
 
-**Điểm vào:** số lần kết nối/handshake thất bại tăng, active channel dao động hoặc hệ thống tạo kết nối mới liên tục.
+**Entry point:** rising connection/handshake failures, fluctuating active channels, or continuous new connection churn.
 
-### Khoanh vùng theo giai đoạn
+### Isolate by Stage
 
-| Giai đoạn | Bằng chứng cần xem |
+| Stage | Evidence to Inspect |
 |---|---|
-| Tìm địa chỉ | Địa chỉ hiệu lực, DNS nếu dùng và thay đổi gần đây |
-| TCP connect | Refused, timeout, route, firewall, listener và giới hạn kết nối |
-| TLS handshake | Trust, danh tính, chứng chỉ, thời gian hiệu lực, giao thức/cipher tương thích |
-| Xác thực ứng dụng | Credential, quyền và quy tắc của giao thức |
-| Sau khi sẵn sàng | Idle/heartbeat, lỗi parser, deadline và chính sách server đóng |
+| Address resolution | Effective addresses, DNS if used, recent changes |
+| TCP connect | Refused, timeout, route, firewall, listener, connection limits |
+| TLS handshake | Trust, identity, certificates, validity dates, compatible protocol/cipher |
+| App authentication | Credentials, permissions, protocol rules |
+| Post-ready | Idle/heartbeat, parser errors, deadlines, server close policies |
 
-Không gộp mọi trường hợp vào “kết nối bị reset”. Cần thời điểm đóng, bên quan sát và sự kiện trước đó. Một lỗi phía client có thể là hệ quả của server chủ động từ chối theo giới hạn.
+Never lump all failures into "connection reset." Capture close timing, observing side, and preceding events. A client-side error may simply reflect the server proactively rejecting connections at capacity.
 
-### Khi reconnect tăng mạnh
+### When Reconnects Spike
 
-1. Kiểm tra có nhiều scheduler hoặc callback cùng lên lịch cho một instance không.
-2. Kiểm tra reconnect vẫn chạy sau stop không.
-3. Xem backoff, jitter, giới hạn connect đồng thời và việc reset backoff sau một kết nối rất ngắn.
-4. Giảm tốc độ reconnect theo cấu hình đã được thiết kế, tránh đồng loạt retry khi server vừa hồi phục.
-5. Kiểm tra pending request cũ đã được phân loại và dữ liệu giữ cho retry có giới hạn không.
+1. Check if multiple schedulers or callbacks are scheduling concurrently for one instance.
+2. Check if reconnect still fires after stop.
+3. Inspect backoff, jitter, concurrent connect caps, and whether backoff resets after very short-lived connections.
+4. Throttle reconnect rates per designed configuration to prevent synchronized retry waves when servers recover.
+5. Verify old pending requests are classified and retry-retained data is bounded.
 
-Không tắt TLS hoặc xác minh peer để khôi phục kết nối. Khi nghi cấu hình chứng chỉ mới gây lỗi, đối chiếu cấu hình hiệu lực và dùng phương án rollback hợp lệ của môi trường.
+Never disable TLS or peer verification to restore connectivity. When suspecting a new certificate deployment broke connections, verify effective config and execute a valid environment rollback.
 
-**Xác minh phục hồi:** các giai đoạn connect/handshake/ready thành công ổn định, số lần reconnect giảm, active channel ổn định và không xuất hiện đợt tăng tải mới do request retry tồn đọng.
+**Recovery verification:** connect/handshake/ready stages succeed steadily, reconnect counts drop, active channels stabilize, and no secondary load spike arises from queued retry traffic.
 
-## 16. Runbook: instance không dừng hoặc shutdown quá lâu
+## 16. Runbook: Instance Fails to Stop or Shutdown Hangs
 
-**Điểm vào:** instance đã nhận lệnh dừng nhưng vẫn còn channel/task, tiếp tục reconnect hoặc không terminate trong ngân sách đã đặt.
+**Entry point:** instance received stop command yet retains channels/tasks, keeps reconnecting, or fails to terminate within budget.
 
-### Kiểm tra theo thứ tự phụ thuộc
+### Check in Dependency Order
 
-1. Xác nhận trạng thái dừng đã được đặt và request mới không còn được nhận.
-2. Kiểm tra listener đã đóng và tập accepted/client channel đã được quản lý đầy đủ chưa.
-3. Xem request pending, tuổi request và điều kiện hết drain.
-4. Kiểm tra reconnect/heartbeat có bị hủy và callback có chặn tạo việc mới không.
-5. Xem task nghiệp vụ đang chặn, queue chưa dọn hoặc callback còn cần event loop.
-6. Xác định group/executor còn sống là tài nguyên do instance sở hữu hay tài nguyên chung phải tiếp tục sống.
-7. Kiểm tra có chờ `sync()`/termination từ chính event loop đang cần chạy cleanup không.
+1. Confirm stopping state is set and new requests are no longer admitted.
+2. Check whether listeners closed and accepted/client channels are fully tracked.
+3. Inspect pending requests, request age, and drain exit conditions.
+4. Check whether reconnect/heartbeat tasks were cancelled and callbacks prevented from scheduling new work.
+5. Inspect blocked business tasks, uncleaned queues, or callbacks still needing the event loop.
+6. Determine whether surviving groups/executors are instance-owned or shared resources that must stay alive.
+7. Check if anything calls `sync()` or awaits termination from the very event loop needed for cleanup.
 
-Với group dùng chung, việc group vẫn chạy sau khi một instance dừng có thể là đúng. Ngược lại, tiến trình đã thoát không chứng minh request được drain đúng; cần metric và kết quả của các request đang thực hiện.
+With shared groups, the group staying alive after one instance stops can be intentional. Conversely, process exit alone does not prove requests drained cleanly; check metrics and outcomes for in-flight requests.
 
-**Giảm tác động:** hết drain deadline thì áp dụng chính sách đã chốt để thất bại hóa công việc và đóng channel. Nếu cơ chế triển khai cần cưỡng bức kết thúc sau thời hạn, phải ghi rõ khả năng mất kết quả của request và cách hệ thống phía trên đối soát/retry an toàn.
+**Mitigation:** when the drain deadline expires, enforce the agreed policy to fail remaining work and close channels. If deployment tooling must force-kill after timeout, document possible lost request outcomes and safe upstream reconciliation/retry steps.
 
-**Xác minh phục hồi:** instance không tạo việc mới, channel và task riêng đã kết thúc, promise được hoàn tất; tài nguyên chung còn hoạt động cho những bên mượn khác, hoặc terminate khi toàn runtime dừng.
+**Recovery verification:** instance creates no new work, its own channels and tasks terminate, promises complete; shared resources remain healthy for other borrowers, or terminate when the full runtime stops.
 
-## 17. Thực hành diễn tập và hoàn thiện runbook
+## 17. Practicing Drills and Refining the Runbook
 
-Runbook chưa được diễn tập thường chứa những bước tưởng rõ nhưng không thực hiện được. Chọn môi trường kiểm thử phù hợp và tạo lỗi có kiểm soát, mỗi lần một nhóm nguyên nhân.
+Unrehearsed runbooks often contain steps that look clear on paper yet fail in practice. Choose an appropriate test environment and inject controlled faults, one root-cause group at a time.
 
-Các bài diễn tập gợi ý:
+Suggested drills:
 
-- Gửi frame hợp lệ bị chia nhỏ và frame vượt giới hạn.
-- Dùng client đọc chậm để quan sát outbound pressure và giới hạn queue.
-- Làm đường nghiệp vụ chậm để quan sát pending, deadline và từ chối.
-- Làm handshake thất bại bằng cấu hình kiểm thử không khớp trust/danh tính.
-- Đóng kết nối giữa request để xem timeout, cleanup và reconnect.
-- Dừng instance khi đang connect và khi callback reconnect chuẩn bị chạy.
-- Dừng một client mượn group chung trong khi client khác vẫn gửi/nhận.
+- Send valid fragmented frames and frames exceeding limits.
+- Use a slow-reading client to observe outbound pressure and queue limits.
+- Slow down the business path to observe pending counts, deadlines, and rejections.
+- Break handshakes using test configs with mismatched trust/identity.
+- Drop connections mid-request to observe timeouts, cleanup, and reconnects.
+- Stop an instance mid-connect and right as a reconnect callback is about to run.
+- Stop one client borrowing a shared group while another client continues sending/receiving.
 
-Với mỗi lần diễn tập, ghi:
+For each drill, record:
 
 ```text
-Giả thuyết và lỗi được tạo:
-Tác động dự kiến:
-Tín hiệu nào xuất hiện đầu tiên:
-Nhánh runbook đã đi qua:
-Thời gian phát hiện, khoanh vùng và phục hồi:
-Hành động đã làm và giá trị cấu hình trước/sau:
-Bằng chứng xác minh cleanup và phục hồi:
-Bước còn mơ hồ hoặc thiếu quyền/công cụ:
-Thay đổi cần đưa lại vào code, quan sát hoặc tài liệu:
+Hypothesis and injected fault:
+Expected impact:
+First signal to appear:
+Runbook branch followed:
+Time to detect, isolate, and recover:
+Actions taken and config values before/after:
+Evidence verifying cleanup and recovery:
+Ambiguous steps or missing permissions/tools:
+Changes to feed back into code, observability, or docs:
 ```
 
-Sau diễn tập, sửa các bước thiếu thông tin và xác định người chịu trách nhiệm cho việc còn lại. Một hướng dẫn yêu cầu dashboard chưa tồn tại hoặc lệnh chưa được thử trong môi trường liên quan chưa đủ điều kiện bàn giao.
+After each drill, fill in missing steps and assign owners for remaining gaps. Instructions referencing non-existent dashboards or untested environment commands are not ready for handoff.
 
-### Bài tập bàn giao cuối
+### Final Handoff Exercise
 
-Bộ hồ sơ hoàn thành cần có:
+The completed package must include:
 
-1. Đặc tả wire format và trạng thái kết nối, kèm ví dụ byte hoặc message dễ kiểm tra.
-2. Sơ đồ pipeline theo hai chiều và vị trí chuyển executor.
-3. Bảng lỗi cho request, kết nối và TLS, gồm chính sách retry/idempotency.
-4. Bản kiểm kê tài nguyên có owner, người mượn, giới hạn và cleanup.
-5. Bằng chứng kiểm chứng framing, lỗi, backpressure, ByteBuf và vòng đời.
-6. Dashboard/log đủ dùng cùng các ngưỡng của môi trường thực tế.
-7. Runbook có hành động, hoàn tác, điều kiện phục hồi và escalation cụ thể.
-8. Kết quả ít nhất một lần diễn tập đường lỗi và một lần dừng khi còn công việc.
+1. Wire format specification and connection state machine, with easily verifiable byte/message examples.
+2. Bidirectional pipeline diagram and executor handoff boundaries.
+3. Failure matrix for requests, connections, and TLS, including retry/idempotency policy.
+4. Resource inventory listing owners, borrowers, limits, and cleanup.
+5. Verification evidence for framing, errors, backpressure, ByteBuf, and lifecycle.
+6. Sufficient dashboards/logs with realistic environment thresholds.
+7. Runbooks with concrete actions, rollbacks, recovery criteria, and escalation paths.
+8. Results from at least one error-path drill and one shutdown-under-load drill.
 
-Người rà soát nên chọn ngẫu nhiên một tình huống, chẳng hạn “request timeout đúng lúc channel đóng”, rồi lần theo cả giao thức, trạng thái request, reference buffer và metric. Nếu có một đoạn không biết ai chịu trách nhiệm, đó là chỗ cần làm rõ trước khi vận hành.
+Reviewers should pick an arbitrary scenario, such as "request times out right as channel closes," and trace it end-to-end across protocol, request state, buffer references, and metrics. Any segment lacking clear ownership must be clarified before going into production.
 
-## 18. Điều chỉnh khi dùng UDP
+## 18. Adjustments When Using UDP
 
-UDP thay đổi những giả định quan trọng của runbook:
+UDP changes critical runbook assumptions:
 
-- Một datagram channel có thể phục vụ nhiều peer; đóng socket có thể ảnh hưởng toàn bộ peer đó.
-- Không có bảo đảm giao nhận, thứ tự hoặc chống trùng lặp do UDP tự cung cấp.
-- Timeout không tự phân biệt mất datagram, peer chậm hay response mất.
-- Nếu ứng dụng cần retry, chống trùng, sequence hoặc phiên logic, chính giao thức ứng dụng phải định nghĩa.
-- Kích thước datagram liên quan đến MTU và phân mảnh; không áp dụng nguyên framing TCP một cách máy móc.
+- One datagram channel can serve multiple peers; closing the socket affects all of them.
+- UDP provides no built-in delivery, ordering, or deduplication guarantees.
+- Timeouts cannot distinguish lost datagrams, slow peers, or lost responses.
+- If the app needs retries, deduplication, sequences, or logical sessions, the application protocol itself must define them.
+- Datagram sizes interact with MTU and fragmentation; never apply TCP framing mechanically.
 
-Bảng tài nguyên cần thêm phiên logic theo peer nếu có, kèm TTL và giới hạn để dữ liệu peer không tăng vô hạn. Quan sát cần phân biệt datagram phát, nhận, mất theo cách đo của ứng dụng, trùng lặp và sai thứ tự; không dùng metric retransmission TCP để suy ra hành vi UDP.
+The resource table must include per-peer logical sessions if used, along with TTLs and caps so peer state cannot grow unbounded. Observability must track sent, received, app-measured lost, duplicate, and out-of-order datagrams; never use TCP retransmission metrics to infer UDP behavior.
 
-Runbook TCP không được sao chép nguyên xi rồi chỉ thay tên channel. Cần rà lại điều kiện thành công, reconnect, ownership socket và chính sách quá tải theo transport thực tế.
+Never copy a TCP runbook verbatim and merely rename the channel. Re-audit success criteria, reconnect semantics, socket ownership, and overload policies for the actual transport.
 
-## Tự kiểm tra trước khi kết thúc
+## Self-Check Before Finishing
 
-- Hai đội triển khai độc lập có thể tạo cùng byte trên đường truyền chỉ từ đặc tả không?
-- Khi parser gặp dữ liệu sai, có biết chắc connection tiếp tục hay đóng không?
-- Mọi request có đường kết thúc khi timeout, write thất bại và channel đóng không?
-- Mọi buffer giữ sau callback có owner và đường release cho cả hủy/từ chối không?
-- Chạm watermark có làm producer giảm tốc thật hay chỉ đổi một metric?
-- Dừng một instance có vô tình tắt group hoặc executor của instance khác không?
-- Người trực có thể phân biệt lỗi connect, TLS, parser, nghiệp vụ và khách đọc chậm không?
-- Sau hành động giảm tác động, có bằng chứng cụ thể để biết hệ thống đã ổn định không?
+- Can two independent teams produce identical wire bytes solely from the specification?
+- When the parser hits malformed data, is it unambiguous whether the connection stays open or closes?
+- Does every request have a completion path on timeout, write failure, and channel close?
+- Does every buffer retained past a callback have an owner and release path for cancellation/rejection too?
+- Does hitting watermarks actually slow the producer rather than merely flipping a metric?
+- Does stopping one instance accidentally shut down another instance's group or executor?
+- Can on-call engineers distinguish connect, TLS, parser, business, and slow-reader failures?
+- After mitigation actions, is there concrete evidence confirming system stability?
 
-Một runbook đáng tin cậy bắt đầu từ giao thức và ownership được thiết kế rõ trong code. Tài liệu vận hành mô tả cách quan sát và điều khiển những cơ chế đó; những lỗ hổng về giới hạn, cleanup hoặc trạng thái cần được sửa trong hệ thống để hướng dẫn có thể thực hiện được.
+A trustworthy runbook starts from well-designed protocols and clear ownership in code. Operations documentation describes how to observe and control those mechanisms; gaps in limits, cleanup, or state must be fixed in the system itself so the instructions are actually executable.

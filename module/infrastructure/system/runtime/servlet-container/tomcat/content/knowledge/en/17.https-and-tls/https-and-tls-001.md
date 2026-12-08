@@ -1,27 +1,27 @@
-# TLS kết thúc tại Tomcat hoặc tại reverse proxy
+# TLS Termination at Tomcat or at the Reverse Proxy
 
-Ứng dụng Java web trên Apache Tomcat thường được công khai qua HTTPS. Nhưng **TLS handshake, chứng thư số và việc giải mã HTTPS** có thể được thực hiện ngay tại **Tomcat**, tại **reverse proxy** như Nginx/HAProxy, hoặc tại cả proxy và Tomcat trên hai kết nối TLS riêng. Việc chọn nơi kết thúc TLS (TLS termination) tác động đến bảo mật từng đoạn đường truyền, vị trí lưu private key, cấu hình Connector, cookie `JSESSIONID`, redirect, client IP và cách giám sát sản phẩm trong production.
+Java web applications on Apache Tomcat are commonly exposed over HTTPS. However, **the TLS handshake, digital certificates, and HTTPS decryption** can be performed directly at **Tomcat**, at a **reverse proxy** such as Nginx/HAProxy, or at both the proxy and Tomcat over two separate TLS connections. Choosing where TLS terminates (TLS termination) affects the security of each network hop, where private keys are stored, Connector configuration, the `JSESSIONID` cookie, redirects, client IP handling, and how the product is monitored in production.
 
-Không có một topology tốt nhất cho mọi hệ thống. TLS trực tiếp tại Tomcat hợp lý trong một số trường hợp đơn giản; TLS tại proxy giúp gom chứng thư, điều phối nhiều ứng dụng, xử lý routing và áp bảo vệ ở tầng edge; mô hình **re-encryption** cho phép vẫn mã hóa đường truyền proxy–Tomcat khi cần. Bài học này trình bày nguyên lý, những giới hạn, ví dụ cấu hình và tiêu chí lựa chọn cho hệ thống Tomcat thực tế.
+There is no single best topology for every system. Direct TLS at Tomcat makes sense in some simple setups; TLS at the proxy helps centralize certificates, orchestrate multiple applications, handle routing, and apply edge protection; and the **re-encryption** model keeps the proxy–Tomcat link encrypted when needed. This lesson covers the principles, limitations, configuration examples, and selection criteria for real-world Tomcat systems.
 
-## 1. TLS termination nghĩa là gì?
+## 1. What Does TLS Termination Mean?
 
-HTTPS là HTTP chạy qua một kết nối TLS. TLS bảo vệ dữ liệu về tính bí mật và toàn vẹn **trong phạm vi kết nối đó**. Trong TLS handshake, hai bên thương lượng giao thức và khóa, phía máy chủ xuất trình chứng thư; client xác minh danh tính theo hostname và chuỗi CA đáng tin cậy.
+HTTPS is HTTP running over a TLS connection. TLS protects data confidentiality and integrity **within the scope of that connection**. During the TLS handshake, the two parties negotiate the protocol and keys, and the server presents its certificate; the client verifies the identity against the hostname and a trusted CA chain.
 
-**TLS termination** là điểm mà kết nối TLS cụ thể kết thúc, dữ liệu HTTP được giải mã để thành phần nhận có thể xử lý. Nếu request tiếp tục được chuyển qua một hop khác, hop đó **không tự được bảo vệ** bởi TLS của hop trước.
+**TLS termination** is the point where a specific TLS connection ends and the HTTP data is decrypted so the receiving component can process it. If the request continues across another hop, that hop is **not automatically protected** by the previous hop's TLS.
 
-Ví dụ:
+For example:
 
 ```text
 Browser --HTTPS/TLS--> Nginx --HTTP--> Tomcat --Servlet--> App
-            (mã hóa)          (không TLS)
+           (encrypted)       (no TLS)
 ```
 
-Trình duyệt thấy biểu tượng khóa HTTPS nhưng Nginx → Tomcat là HTTP. Điều đó có thể chấp nhận được trong ranh giới mạng nội bộ được kiểm soát, nhưng không được coi là mã hóa end-to-end qua mọi hop.
+The browser shows the HTTPS padlock icon, yet Nginx → Tomcat is plain HTTP. That can be acceptable within a controlled internal network boundary, but it does not count as end-to-end encryption across every hop.
 
-## 2. Bốn mô hình triển khai chính
+## 2. Four Main Deployment Models
 
-### 2.1. TLS kết thúc trực tiếp tại Tomcat
+### 2.1. TLS Terminating Directly at Tomcat
 
 ```mermaid
 flowchart LR
@@ -29,9 +29,9 @@ flowchart LR
     T --> A[Servlet / Filter / WAR]
 ```
 
-Tomcat giữ certificate và private key cho hostname, trực tiếp bắt tay TLS, rồi phân phối HTTP request tới Context. Nếu không có proxy L7, việc nhận biết `request.isSecure()` thường đơn giản hơn. Phù hợp với môi trường ít thành phần hoặc khi muốn client certificate được Tomcat xác minh trực tiếp.
+Tomcat holds the certificate and private key for the hostname, performs the TLS handshake directly, and dispatches the HTTP request to the Context. Without an L7 proxy, determining `request.isSecure()` is typically simpler. This suits environments with few components or when you want Tomcat to verify client certificates directly.
 
-### 2.2. TLS tại reverse proxy, HTTP backend
+### 2.2. TLS at the Reverse Proxy, HTTP Backend
 
 ```mermaid
 flowchart LR
@@ -40,9 +40,9 @@ flowchart LR
     T --> A[WAR]
 ```
 
-Proxy giữ public certificate và giải mã HTTPS; Tomcat chỉ chạy HTTP trong mạng backend. Đây là kiểu **TLS offloading** thường gặp. Tomcat cần được cung cấp thông tin tin cậy về scheme, hostname, port và client IP của request bên ngoài.
+The proxy holds the public certificate and decrypts HTTPS; Tomcat only runs HTTP on the backend network. This is the common **TLS offloading** pattern. Tomcat must be supplied with trusted information about the external request's scheme, hostname, port, and client IP.
 
-### 2.3. TLS ở proxy và mã hóa lại tới Tomcat
+### 2.3. TLS at the Proxy and Re-encryption to Tomcat
 
 ```mermaid
 flowchart LR
@@ -51,39 +51,39 @@ flowchart LR
     T --> A[WAR]
 ```
 
-Có **hai kết nối TLS độc lập**. Proxy vẫn đọc HTTP và có thể áp WAF/routing, nhưng mở HTTPS tới Tomcat. Proxy cần **xác minh CA và hostname** của backend, không chỉ thiết lập kết nối mã hóa không xác thực.
+There are **two independent TLS connections**. The proxy still reads HTTP and can apply WAF/routing, while opening an HTTPS connection to Tomcat. The proxy must **verify the backend's CA and hostname**, not merely establish an unauthenticated encrypted connection.
 
-### 2.4. TLS passthrough
+### 2.4. TLS Passthrough
 
 ```mermaid
 flowchart LR
     B[Browser] -->|TLS bytes| LB[TCP/L4 Load Balancer]
-    LB -->|TLS bytes chưa giải mã| T[Tomcat TLS Connector]
+    LB -->|Undecrypted TLS bytes| T[Tomcat TLS Connector]
     T --> A[WAR]
 ```
 
-Load balancer tầng 4 không kết thúc TLS và không đọc được URL path, Cookie hay HTTP header để ra quyết định routing. Một số thiết bị có thể định tuyến theo metadata của handshake như SNI nếu được hỗ trợ. Tomcat giữ khóa riêng và xác minh TLS với client.
+A Layer 4 load balancer does not terminate TLS and cannot read URL paths, cookies, or HTTP headers to make routing decisions. Some devices can route using handshake metadata such as SNI if supported. Tomcat holds the private key and performs TLS verification with the client.
 
-## 3. So sánh nhanh
+## 3. Quick Comparison
 
-| Tiêu chí | TLS tại Tomcat | Proxy → HTTP | Proxy → HTTPS | TLS passthrough |
+| Criterion | TLS at Tomcat | Proxy → HTTP | Proxy → HTTPS | TLS Passthrough |
 |---|---|---|---|---|
-| Private key của chứng thư public | Tomcat | Proxy | Proxy | Tomcat |
-| Proxy đọc request HTTP | Không có proxy L7 | Có | Có | Không |
-| Client → điểm vào được mã hóa | Có | Có | Có | Có |
-| Proxy → Tomcat được mã hóa | Không có hop proxy | Không | Có | TLS không bị giải mã |
-| Proxy URL routing/WAF | Không áp dụng | Có | Có | Không tại L4 |
-| Quản lý TLS nhiều domain | Theo Tomcat/Connector | Tập trung ở edge | Edge + chứng thư backend | Theo backend |
-| Client mTLS | Tomcat có thể xác minh | Proxy xác minh | Proxy xác minh client; Tomcat xác minh peer backend riêng | Tomcat xác minh |
-| Độ phức tạp vận hành | Thấp với ít ứng dụng | Vừa | Cao hơn | Theo LB/SNI và backend |
+| Private key of public certificate | Tomcat | Proxy | Proxy | Tomcat |
+| Proxy reads HTTP request | No L7 proxy | Yes | Yes | No |
+| Client → entry point encrypted | Yes | Yes | Yes | Yes |
+| Proxy → Tomcat encrypted | No proxy hop | No | Yes | TLS is not decrypted |
+| Proxy URL routing/WAF | Not applicable | Yes | Yes | Not at L4 |
+| Multi-domain TLS management | Per Tomcat/Connector | Centralized at edge | Edge + backend certificate | Per backend |
+| Client mTLS | Tomcat can verify | Proxy verifies | Proxy verifies client; Tomcat verifies separate backend peer | Tomcat verifies |
+| Operational complexity | Low for few apps | Moderate | Higher | Depends on LB/SNI and backend |
 
-Chọn phương án dựa trên topology thực tế, chính sách bảo mật, yêu cầu giám sát, năng lực rotate certificate, hiệu năng và khả năng khôi phục sau lỗi.
+Choose an option based on the actual topology, security policy, monitoring requirements, certificate rotation capability, performance, and failure recovery.
 
-## 4. Tomcat tự kết thúc TLS với HTTPS Connector
+## 4. Tomcat Terminating TLS Directly with an HTTPS Connector
 
-Bật TLS trực tiếp tại Tomcat bằng HTTPS Connector có `SSLEnabled="true"` và cấu hình chứng thư. Chỉ khai báo `scheme="https"` hoặc `redirectPort="8443"` **không tự bật TLS** trên một HTTP Connector.
+Enable TLS directly on Tomcat using an HTTPS Connector with `SSLEnabled="true"` and certificate configuration. Merely declaring `scheme="https"` or `redirectPort="8443"` **does not automatically enable TLS** on an HTTP Connector.
 
-Ví dụ `server.xml` dùng certificate và private key PEM:
+Example `server.xml` using a PEM certificate and private key:
 
 ```xml
 <Connector port="8443"
@@ -100,21 +100,21 @@ Ví dụ `server.xml` dùng certificate và private key PEM:
 </Connector>
 ```
 
-Giải thích:
+Explanation:
 
-- `port=8443` là cổng Tomcat nhận TLS; public 443 có thể được ánh xạ vào 8443 qua LB/firewall.
-- `SSLEnabled=true` yêu cầu xử lý SSL/TLS thực sự ở Connector.
-- `SSLHostConfig` quy định thông số TLS/host; tính khả dụng của TLS 1.3 phụ thuộc phiên bản Tomcat và JDK/TLS provider.
-- `certificateFile` là certificate máy chủ; `certificateKeyFile` là private key; `certificateChainFile` mang intermediate CA theo định dạng được bản Tomcat hỗ trợ.
-- `scheme`/`secure` tương ứng với tính chất HTTPS của kết nối đang nhận.
+- `port=8443` is the port where Tomcat receives TLS; public port 443 can be mapped to 8443 through an LB/firewall.
+- `SSLEnabled=true` enables actual SSL/TLS handling on the Connector.
+- `SSLHostConfig` defines TLS/host settings; TLS 1.3 availability depends on the Tomcat version and JDK/TLS provider.
+- `certificateFile` is the server certificate; `certificateKeyFile` is the private key; `certificateChainFile` carries intermediate CAs in the format supported by the Tomcat version.
+- `scheme`/`secure` reflect the HTTPS nature of the incoming connection.
 
-Cấu hình certificate có thể dùng PEM hoặc keystore PKCS#12/JKS theo phương thức được Tomcat hỗ trợ. Nếu đã cung cấp full chain trong file certificate theo định dạng phù hợp thì cần tránh khai báo chain trùng/khác thứ tự. Luôn tra cứu schema của **đúng phiên bản Tomcat** trước khi áp dụng các thuộc tính `SSLHostConfig` và `Certificate`.
+Certificate configuration can use PEM or a PKCS#12/JKS keystore depending on the methods supported by Tomcat. If a full chain is already provided in the certificate file in an appropriate format, avoid declaring duplicate or misordered chains. Always check the schema of the **exact Tomcat version** before applying `SSLHostConfig` and `Certificate` attributes.
 
-## 5. Quản lý certificate, private key và PKCS#12
+## 5. Managing Certificates, Private Keys, and PKCS#12
 
-Quyền đọc private key nên giới hạn cho tài khoản chạy Tomcat hoặc nhóm được cấp quyền. Không commit private key, mật khẩu keystore hay secret trực tiếp vào repository. Với PEM key không mã hóa, hạn chế quyền file và bảo vệ host/container là đặc biệt quan trọng.
+Read permissions on the private key should be restricted to the account running Tomcat or an authorized group. Never commit private keys, keystore passwords, or secrets directly to a repository. With unencrypted PEM keys, restricting file permissions and protecting the host/container is especially critical.
 
-Nếu dùng PKCS#12:
+If using PKCS#12:
 
 ```bash
 openssl pkcs12 -export \
@@ -124,13 +124,13 @@ openssl pkcs12 -export \
   -out tomcat-https.p12
 ```
 
-Lệnh tương tác yêu cầu export password. Không đưa password vào shell history hoặc tham số dễ bị lộ qua danh sách tiến trình. Cấu hình mật khẩu trong Tomcat phải dùng cách quản lý secret/property source **thực sự được bật** ở môi trường triển khai; không mặc định rằng cú pháp biến môi trường bất kỳ tự được Tomcat resolve.
+The interactive command prompts for an export password. Do not put passwords in shell history or arguments that can be exposed through process listings. Password configuration in Tomcat must use a secret/property source mechanism **actually enabled** in the deployment environment; do not assume any arbitrary environment variable syntax will be resolved by Tomcat automatically.
 
-Trước khi triển khai, kiểm tra certificate SAN đúng hostname, chain tin cậy, thời hạn, định dạng key, owner/mode của file và cách Connector nạp lại certificate mới sau khi renew.
+Before deploying, verify that the certificate SAN matches the hostname, the trust chain, expiration, key format, file owner/mode, and how the Connector reloads new certificates after renewal.
 
-## 6. TLS termination tại Nginx, Tomcat dùng HTTP nội bộ
+## 6. TLS Termination at Nginx, Tomcat Using Internal HTTP
 
-Ví dụ dưới đây dành cho **Nginx và Tomcat cùng host**. Nginx xử lý HTTPS tại cổng 443; Tomcat chỉ mở HTTP ở loopback:
+The example below is for **Nginx and Tomcat on the same host**. Nginx handles HTTPS on port 443; Tomcat opens HTTP only on loopback:
 
 ```nginx
 server {
@@ -153,7 +153,7 @@ server {
 }
 ```
 
-Connector ở Tomcat:
+Connector on Tomcat:
 
 ```xml
 <Connector port="8080"
@@ -161,46 +161,46 @@ Connector ở Tomcat:
            protocol="org.apache.coyote.http11.Http11NioProtocol" />
 ```
 
-Các điểm đáng chú ý:
+Key points:
 
-1. `address="127.0.0.1"` giới hạn port HTTP ở loopback cho ví dụ cùng máy.
-2. Proxy dùng hostname public có chủ đích, không cho client tự quyết định backend Host header ngoài chính sách.
-3. Proxy ghi đè thông tin `X-Forwarded-Proto`, không giữ giá trị giả mạo từ client.
-4. `X-Forwarded-For: $remote_addr` phù hợp khi đây là edge nhận client trực tiếp. Nếu có CDN/LB phía trước, phải xác định lại chuỗi proxy tin cậy và IP client thực.
-5. Tomcat phải được cấu hình đọc metadata từ proxy **đúng cách**; việc proxy gửi header chưa đủ.
+1. `address="127.0.0.1"` restricts the HTTP port to loopback for this single-host example.
+2. The proxy sets the intended public hostname rather than letting clients arbitrarily dictate the backend `Host` header outside policy.
+3. The proxy overwrites `X-Forwarded-Proto` rather than preserving forged values from the client.
+4. `X-Forwarded-For: $remote_addr` fits when this is the edge receiving clients directly. If there is a CDN/LB in front, you must re-establish the trusted proxy chain and true client IP.
+5. Tomcat must be configured to read proxy metadata **correctly**; having the proxy send headers is not enough.
 
-Khi Tomcat chạy trên host/pod khác, `127.0.0.1` không còn chỉ đúng backend. Hãy dùng địa chỉ riêng phù hợp và hạn chế bằng firewall/Kubernetes NetworkPolicy; nếu mạng nội bộ nằm ngoài ranh giới tin cậy, cân nhắc TLS re-encryption.
+When Tomcat runs on a different host/pod, `127.0.0.1` no longer points to the backend. Use an appropriate private address and restrict it via firewall/Kubernetes NetworkPolicy; if the internal network falls outside the trust boundary, consider TLS re-encryption.
 
-Ví dụ Nginx chỉ minh họa TLS và forwarded headers. Hệ thống production còn cần các giới hạn request body/header, timeout, upstream keep-alive, WebSocket upgrade, logging và chính sách bảo vệ khác.
+This Nginx example only illustrates TLS and forwarded headers. Production systems also require request body/header limits, timeouts, upstream keep-alive, WebSocket upgrades, logging, and other protective policies.
 
-## 7. Vì sao Tomcat có thể tưởng request là HTTP?
+## 7. Why Might Tomcat Think the Request Is HTTP?
 
-Với proxy TLS → HTTP, Tomcat nhận kết nối TCP không mã hóa từ proxy nên nếu không có cấu hình bổ sung, Servlet có thể thấy:
+With proxy TLS → HTTP, Tomcat receives an unencrypted TCP connection from the proxy, so without additional configuration, the Servlet may see:
 
 ```text
 request.getScheme()      -> "http"
 request.isSecure()       -> false
 request.getServerPort()  -> 8080
-request.getRemoteAddr()  -> IP proxy
+request.getRemoteAddr()  -> Proxy IP
 ```
 
-Trong khi browser thật sự truy cập `https://app.example.com/orders` trên cổng 443.
+Meanwhile, the browser actually accessed `https://app.example.com/orders` on port 443.
 
-Hậu quả:
+Consequences:
 
-- `sendRedirect()` hoặc link tuyệt đối có thể tạo `http://` hoặc cổng 8080.
-- OAuth/OIDC/SAML callback URL có scheme, hostname hoặc port sai.
-- `JSESSIONID` có thể thiếu attribute `Secure` nếu logic cookie dựa vào `request.isSecure()`.
-- Access log, audit hoặc rate limit nhầm mọi client thành một IP proxy.
-- Kiểm tra transport guarantee có thể tạo redirect loop.
+- `sendRedirect()` or absolute links may generate `http://` or port 8080.
+- OAuth/OIDC/SAML callback URLs may have the wrong scheme, hostname, or port.
+- `JSESSIONID` may lack the `Secure` attribute if cookie logic relies on `request.isSecure()`.
+- Access logs, audits, or rate limiting mistake every client for a single proxy IP.
+- Transport guarantee checks can cause redirect loops.
 
-Phải tách bạch **kết nối nội bộ Tomcat nhìn thấy** và **giao thức HTTPS công khai phía browser**, đồng thời quyết định nguồn metadata nào được tin cậy.
+You must separate **the internal connection Tomcat sees** from **the public HTTPS protocol on the browser side**, and decide which metadata sources are trusted.
 
-## 8. `RemoteIpValve`: ánh xạ metadata proxy đáng tin cậy
+## 8. `RemoteIpValve`: Mapping Trusted Proxy Metadata
 
-Tomcat có `org.apache.catalina.valves.RemoteIpValve` để xử lý client IP và thông tin protocol từ các HTTP header do proxy được tin cậy gửi tới.
+Tomcat provides `org.apache.catalina.valves.RemoteIpValve` to process the client IP and protocol information from HTTP headers sent by a trusted proxy.
 
-Ví dụ cho proxy và Tomcat cùng host, chỉ tin địa chỉ loopback:
+Example for a proxy and Tomcat on the same host, trusting only loopback:
 
 ```xml
 <Valve className="org.apache.catalina.valves.RemoteIpValve"
@@ -210,15 +210,15 @@ Ví dụ cho proxy và Tomcat cùng host, chỉ tin địa chỉ loopback:
        internalProxies="127\.0\.0\.1" />
 ```
 
-Valve được đặt tại Engine hoặc Host thích hợp theo topology. Khi request đến từ peer đáng tin và forwarded headers được đặt đúng, Tomcat có thể trình bày `getScheme()=https`, `isSecure()=true`, public port và client IP đã được xác định phù hợp.
+The Valve is placed on the appropriate Engine or Host according to the topology. When a request arrives from a trusted peer and forwarded headers are set properly, Tomcat can expose `getScheme()=https`, `isSecure()=true`, the public port, and the resolved client IP.
 
-**Điểm bảo mật quan trọng:** không nên đặt `internalProxies` thành biểu thức quá rộng hoặc tin tất cả private addresses mà không xác định đường mạng thực tế. Nếu client có thể kết nối trực tiếp tới Connector hoặc Nginx không làm sạch forwarded headers, attacker có thể giả mạo scheme/IP. Với nhiều proxy hop, cần xem xét cả `trustedProxies`, `internalProxies` và cách proxy thêm/ghi đè danh sách IP.
+**Important security point:** do not set `internalProxies` to an overly broad expression or trust all private addresses without verifying the actual network path. If a client can connect directly to the Connector or Nginx does not sanitize forwarded headers, an attacker can spoof the scheme/IP. With multiple proxy hops, consider `trustedProxies`, `internalProxies`, and how proxies append/overwrite IP lists.
 
-Cú pháp regex/địa chỉ IPv6 và cách xử lý header có thể khác theo phiên bản. Hãy kiểm tra chính xác `RemoteIpValve` của Tomcat đang chạy thay vì copy nguyên một regex đơn giản sang nhiều môi trường.
+Regex/IPv6 address syntax and header-handling behavior can vary by version. Check the exact `RemoteIpValve` documentation for the Tomcat version you are running rather than copying a simple regex across environments.
 
-## 9. `proxyName`, `proxyPort`, `scheme` và `secure`
+## 9. `proxyName`, `proxyPort`, `scheme`, and `secure`
 
-Tomcat cũng cho phép gán metadata **cố định** trên Connector:
+Tomcat also allows setting **fixed** metadata on the Connector:
 
 ```xml
 <Connector port="8080"
@@ -229,15 +229,15 @@ Tomcat cũng cho phép gán metadata **cố định** trên Connector:
            secure="true" />
 ```
 
-Mô hình này chỉ hợp lý khi Connector **chỉ** nhận request đã đi qua proxy HTTPS cố định. Nếu cùng Connector nhận cả traffic HTTP trực tiếp hoặc nhiều hostname/scheme, giá trị cố định có thể sai và gây redirect/cookie không đúng.
+This model only makes sense when the Connector **exclusively** receives requests routed through a fixed HTTPS proxy. If the same Connector also accepts direct HTTP traffic or multiple hostnames/schemes, fixed values can be wrong and break redirects/cookies.
 
-Đừng nhầm `secure="true"` với mã hóa thật: Connector HTTP vẫn truyền byte HTTP thuần trên đoạn backend. Thuộc tính chỉ ảnh hưởng metadata mà container cung cấp cho ứng dụng.
+Do not confuse `secure="true"` with real encryption: an HTTP Connector still transmits plaintext HTTP bytes on the backend segment. The attribute only affects the metadata the container provides to the application.
 
-Khi cần xử lý đa hostname hoặc nhiều proxy, `RemoteIpValve` và chính sách proxy rõ ràng thường phù hợp hơn. Tránh cấu hình cả một số cơ chế proxy/framework rewrite mà không biết cơ chế nào có quyền ưu tiên.
+When handling multiple hostnames or multiple proxies, `RemoteIpValve` and explicit proxy policies are usually more appropriate. Avoid configuring multiple proxy or framework rewrite mechanisms without knowing which one takes precedence.
 
-## 10. Vì sao không được tin header do client tự gửi?
+## 10. Why Client-Supplied Headers Cannot Be Trusted
 
-Client có thể tự gắn:
+A client can attach its own headers:
 
 ```http
 GET /login HTTP/1.1
@@ -246,21 +246,21 @@ X-Forwarded-Proto: https
 X-Forwarded-For: 203.0.113.10
 ```
 
-Các header này **không chứng minh** kết nối client đã dùng TLS hay IP nguồn là giá trị được khai báo. Nếu ứng dụng tự tin `X-Forwarded-Proto` hoặc `X-Forwarded-For` từ Internet, attacker có thể đánh lừa redirect, rate limit hoặc logic audit.
+These headers **do not prove** that the client connection used TLS or that the source IP is the declared value. If an application blindly trusts `X-Forwarded-Proto` or `X-Forwarded-For` from the Internet, attackers can bypass redirects, rate limits, or audit logic.
 
-Quy trình đúng:
+Proper procedure:
 
-1. Chỉ cho proxy đáng tin truy cập Tomcat backend.
-2. Ở biên proxy, **xóa hoặc ghi đè** forwarded headers do client gửi; chỉ chuyển thông tin đã xác minh.
-3. Cấu hình danh sách trusted proxy tương ứng trong Tomcat.
-4. Với chuỗi nhiều hop, phân biệt proxy tin cậy và untrusted addresses.
-5. Cho Servlet sử dụng request metadata đã được container xử lý, tránh parse trực tiếp header một cách tùy tiện.
+1. Only allow trusted proxies to reach the Tomcat backend.
+2. At the proxy edge, **strip or overwrite** client-supplied forwarded headers; only forward verified information.
+3. Configure the matching trusted proxy list in Tomcat.
+4. For multi-hop chains, distinguish trusted proxies from untrusted addresses.
+5. Have Servlets use request metadata processed by the container, avoiding ad-hoc direct header parsing.
 
-Cần thử giả mạo forwarded headers trên staging để xác nhận client không thể kiểm soát giá trị mà ứng dụng sử dụng làm bằng chứng bảo mật.
+Test spoofing forwarded headers in staging to confirm clients cannot control the values the application relies on as security evidence.
 
-## 11. TLS re-encryption: mã hóa proxy → Tomcat
+## 11. TLS Re-encryption: Encrypting Proxy → Tomcat
 
-Nếu Nginx và Tomcat nằm trên các node khác nhau hoặc chính sách quy định mọi hop phải mã hóa, dùng HTTPS backend và **kiểm tra certificate của backend**.
+If Nginx and Tomcat are on separate nodes or policy mandates encryption on every hop, use an HTTPS backend and **verify the backend certificate**.
 
 ```nginx
 server {
@@ -285,39 +285,39 @@ server {
 }
 ```
 
-Tomcat cần HTTPS Connector phù hợp ở `8443`, chứng thư hợp lệ với hostname `tomcat.internal.example`, và proxy phải tin CA cấp chứng thư đó. Với chứng thư backend dùng private CA, thêm CA đó vào trust store của proxy, không tắt xác minh.
+Tomcat needs a matching HTTPS Connector on `8443`, a certificate valid for the hostname `tomcat.internal.example`, and the proxy must trust the CA that issued it. For backend certificates issued by a private CA, add that CA to the proxy's trust store rather than disabling verification.
 
-**Không dùng `proxy_ssl_verify off` trong production chỉ để vượt lỗi trust.** Kết nối vẫn mã hóa nhưng proxy không xác thực được đúng backend, làm suy yếu phòng chống man-in-the-middle.
+**Do not use `proxy_ssl_verify off` in production just to bypass trust errors.** The connection remains encrypted, but the proxy fails to authenticate the right backend, weakening protection against man-in-the-middle attacks.
 
-TLS #1 (browser → Nginx) và TLS #2 (Nginx → Tomcat) là hai phiên riêng: certificate, cipher và authentication policy của từng hop có thể khác nhau.
+TLS #1 (browser → Nginx) and TLS #2 (Nginx → Tomcat) are two separate sessions: each hop can have different certificates, ciphers, and authentication policies.
 
-## 12. Passthrough không phải re-encryption
+## 12. Passthrough Is Not Re-encryption
 
-Trong **TLS passthrough**, proxy tầng 4 chuyển TLS byte mà không giải mã HTTP. Tomcat thực hiện TLS handshake với client, có thể xác minh client certificate trực tiếp và giữ private key public.
+In **TLS passthrough**, a Layer 4 proxy forwards TLS bytes without decrypting HTTP. Tomcat performs the TLS handshake with the client, can verify client certificates directly, and holds the public private key.
 
-Trong **re-encryption**, proxy kết thúc TLS client rồi mở TLS mới tới Tomcat. Proxy nhìn thấy request HTTP để route theo path, đặt WAF hoặc giới hạn request.
+In **re-encryption**, the proxy terminates client TLS and opens a new TLS connection to Tomcat. The proxy sees the HTTP request to route by path, apply a WAF, or rate-limit requests.
 
-Các khác biệt thực tế:
+Practical differences:
 
-- Passthrough không thể đọc cookie `JSESSIONID` hay routing dựa trên HTTP path ở proxy L4.
-- Re-encryption cho phép proxy can thiệp HTTP, nhưng cần quản lý hai trust boundary.
-- Passthrough không mặc định giữ IP TCP gốc: Tomcat có thể chỉ thấy địa chỉ proxy. Một số LB có PROXY protocol nhưng cần Connector hỗ trợ và cấu hình đồng bộ.
-- Với nhiều domain/port, passthrough có thể dựa vào SNI khi LB hỗ trợ; không dùng điều này làm bằng chứng proxy đã giải mã HTTP.
+- Passthrough cannot read the `JSESSIONID` cookie or route based on HTTP paths at an L4 proxy.
+- Re-encryption lets the proxy inspect HTTP, but requires managing two trust boundaries.
+- Passthrough does not preserve the original TCP IP by default: Tomcat may only see the proxy address. Some LBs support PROXY protocol, which requires Connector support and synchronized configuration.
+- With multiple domains/ports, passthrough can rely on SNI when the LB supports it; do not treat this as proof that the proxy decrypted HTTP.
 
-## 13. Cookie `JSESSIONID` khi TLS kết thúc tại proxy
+## 13. The `JSESSIONID` Cookie When TLS Terminates at the Proxy
 
-`JSESSIONID` là định danh để Tomcat tìm `HttpSession`. Browser không gửi toàn bộ session data trong cookie. Cookie `Secure` chỉ được browser gửi trên kênh HTTPS phù hợp với chính sách user agent.
+`JSESSIONID` is the identifier Tomcat uses to look up an `HttpSession`. The browser does not send the entire session data in the cookie. A `Secure` cookie is only sent by the browser over an HTTPS channel in accordance with user-agent policy.
 
-Khi Nginx kết thúc TLS và chuyển HTTP tới Tomcat:
+When Nginx terminates TLS and forwards HTTP to Tomcat:
 
-- Browser có thể gửi `Secure` cookie trên kết nối HTTPS tới Nginx.
-- Nginx chuyển header `Cookie` tới Tomcat theo policy.
-- Tomcat phải hiểu đúng HTTPS phía ngoài để tạo redirect và cookie.
-- `HttpOnly` và `SameSite` vẫn cần được cấu hình và kiểm tra trên browser.
-- `Path`/`Domain` phải phù hợp với public URL, đặc biệt nếu proxy thay đổi prefix.
-- Logout cần vô hiệu hóa session ở server, không chỉ xóa cookie browser.
+- The browser can send the `Secure` cookie over the HTTPS connection to Nginx.
+- Nginx forwards the `Cookie` header to Tomcat according to policy.
+- Tomcat must properly recognize the external HTTPS scheme to generate redirects and cookies.
+- `HttpOnly` and `SameSite` still need to be configured and verified in the browser.
+- `Path`/`Domain` must match the public URL, especially if the proxy alters the prefix.
+- Logout must invalidate the session on the server, not merely delete the browser cookie.
 
-Ví dụ `WEB-INF/web.xml` cho ứng dụng chỉ được công khai qua HTTPS:
+Example `WEB-INF/web.xml` for an application exposed only over HTTPS:
 
 ```xml
 <session-config>
@@ -329,11 +329,11 @@ Ví dụ `WEB-INF/web.xml` cho ứng dụng chỉ được công khai qua HTTPS:
 </session-config>
 ```
 
-Cấu hình cookie bảo vệ việc browser gửi token; **nó không mã hóa backend HTTP**. Thuộc tính `SameSite` có thể được cấu hình qua `CookieProcessor` Tomcat hoặc API/framework tương ứng tùy phiên bản, không giả định có cùng một property ở mọi bản Tomcat.
+Cookie configuration protects how the browser transmits the token; **it does not encrypt the backend HTTP segment**. The `SameSite` attribute can be configured via Tomcat's `CookieProcessor` or corresponding API/framework depending on the version—do not assume the same property exists across all Tomcat versions.
 
-## 14. HTTP → HTTPS redirect và HSTS
+## 14. HTTP → HTTPS Redirects and HSTS
 
-Khi reverse proxy là public HTTPS endpoint, có thể chuyển hướng HTTP tại proxy:
+When a reverse proxy acts as the public HTTPS endpoint, HTTP redirects can be handled at the proxy:
 
 ```nginx
 server {
@@ -343,21 +343,21 @@ server {
 }
 ```
 
-Không để proxy và Tomcat redirect qua lại do hiểu scheme khác nhau; nếu request gốc HTTPS nhưng Tomcat thấy backend HTTP, ứng dụng có thể lặp `Location: http://...` và proxy lại chuyển sang HTTPS.
+Do not let the proxy and Tomcat bounce redirects back and forth due to mismatched scheme perception; if the original request was HTTPS but Tomcat sees an HTTP backend, the app might emit `Location: http://...` and the proxy redirects it back to HTTPS.
 
-**HSTS** yêu cầu browser ghi nhớ chỉ truy cập HTTPS sau khi nhận header trên một HTTPS response hợp lệ. Ví dụ:
+**HSTS** instructs browsers to remember to access the site only over HTTPS after receiving the header on a valid HTTPS response. Example:
 
 ```nginx
 add_header Strict-Transport-Security "max-age=31536000" always;
 ```
 
-Thận trọng trước khi bật `includeSubDomains` hoặc `preload` vì ảnh hưởng nhiều hostname và không thể xóa ngay policy đã được browser cache. HSTS không thay thế certificate đúng và không bảo vệ đường HTTP proxy–Tomcat.
+Be cautious before enabling `includeSubDomains` or `preload`, as it affects multiple hostnames and a cached browser policy cannot be cleared immediately. HSTS does not replace a valid certificate and does not protect the proxy–Tomcat HTTP link.
 
-Nếu Tomcat kết thúc TLS trực tiếp, HSTS có thể được đặt ở ứng dụng/Filter/Valve phù hợp. Tránh hai tầng gửi các HSTS header mâu thuẫn.
+If Tomcat terminates TLS directly, HSTS can be set by the application or an appropriate Filter/Valve. Avoid having two layers emit conflicting HSTS headers.
 
-## 15. IP client và log qua proxy
+## 15. Client IP and Logs Through a Proxy
 
-Trong kết nối backend, `request.getRemoteAddr()` có thể là IP proxy. Nếu ứng dụng dùng nó cho rate limit, audit hoặc quyền theo mạng, cần xác định liệu container đã áp `RemoteIpValve` chưa.
+On the backend connection, `request.getRemoteAddr()` may be the proxy IP. If the application uses it for rate limiting, auditing, or network-based authorization, check whether the container has `RemoteIpValve` applied.
 
 ```text
 Client 198.51.100.50
@@ -365,107 +365,107 @@ Client 198.51.100.50
   -> Nginx 10.0.0.10
   -> Tomcat 10.0.0.15
 
-TCP peer của Tomcat: 10.0.0.10
-Client IP mong muốn: 198.51.100.50
+Tomcat's TCP peer: 10.0.0.10
+Desired Client IP: 198.51.100.50
 ```
 
-Không tự lấy phần tử đầu của `X-Forwarded-For` nếu client có thể chèn header. Hãy thiết kế chuỗi proxy tin cậy và kiểm thử IP spoofing.
+Do not naively grab the first element of `X-Forwarded-For` if clients can inject headers. Design a trusted proxy chain and test for IP spoofing.
 
-Proxy access log và Tomcat AccessLogValve quan sát các giai đoạn khác nhau. Dùng correlation/request ID qua các hop, giữ log IP đã được xác minh và không log toàn bộ `Cookie`, token, password hay private key.
+Proxy access logs and Tomcat's `AccessLogValve` observe different stages. Use a correlation/request ID across hops, log the verified client IP, and never log full `Cookie` values, tokens, passwords, or private keys.
 
-## 16. mTLS: chứng thư client được kiểm tra ở đâu?
+## 16. mTLS: Where Is the Client Certificate Verified?
 
-**Mutual TLS** yêu cầu client có certificate hợp lệ được máy chủ xác minh. Cần xác định **máy chủ** nào kiểm tra certificate:
+**Mutual TLS** requires the client to hold a valid certificate verified by the server. Determine **which server** inspects the certificate:
 
-- **TLS/mTLS tại Tomcat:** Tomcat có thể trực tiếp xác thực certificate của TLS peer client và cung cấp thông tin certificate qua cơ chế Servlet/container phù hợp.
-- **TLS/mTLS tại proxy:** Nginx/LB xác thực certificate của browser. Tomcat trên kết nối HTTP backend không tự nhìn thấy certificate browser ở TLS layer.
-- **TLS re-encryption với mTLS backend:** Tomcat có thể xác minh client certificate của **proxy** trên TLS #2. Certificate này không mặc nhiên là certificate browser trên TLS #1.
+- **TLS/mTLS at Tomcat:** Tomcat can directly authenticate the TLS peer client's certificate and expose certificate details via the appropriate Servlet/container mechanism.
+- **TLS/mTLS at the proxy:** Nginx/LB authenticates the browser's certificate. Over an HTTP backend connection, Tomcat does not natively see the browser's certificate at the TLS layer.
+- **TLS re-encryption with backend mTLS:** Tomcat can verify the **proxy's** client certificate on TLS #2. That certificate is not automatically the browser's certificate from TLS #1.
 
-Nếu cần chuyển danh tính client mTLS từ proxy tới ứng dụng, phải có hợp đồng truyền identity an toàn, proxy xóa header giả mạo, backend mạng hạn chế và chính sách xác thực rõ ràng. **Không xem `X-Client-Cert` do client bất kỳ gửi là bằng chứng mTLS.**
+If mTLS client identity must be passed from the proxy to the application, there must be a secure identity-forwarding contract, with the proxy stripping forged headers, restricted backend networking, and a clear validation policy. **Never treat an `X-Client-Cert` header sent by an arbitrary client as proof of mTLS.**
 
-## 17. SNI, HTTP/2 và WebSocket
+## 17. SNI, HTTP/2, and WebSocket
 
-**SNI (Server Name Indication)** cho phép endpoint TLS chọn certificate theo hostname mà client thông báo trong handshake. Tomcat và reverse proxy đều hỗ trợ các hình thức cấu hình certificate theo host tùy phiên bản; phải xác minh chứng thư thực sự trả về cho từng hostname.
+**SNI (Server Name Indication)** allows a TLS endpoint to select a certificate based on the hostname the client announces during the handshake. Both Tomcat and reverse proxies support per-host certificate configuration depending on version; verify the actual certificate returned for each hostname.
 
-**HTTP/2** trên HTTPS thường dùng ALPN để thương lượng protocol. Khi TLS kết thúc tại Nginx, browser có thể dùng HTTP/2 đến Nginx, nhưng proxy dùng HTTP/1.1 tới Tomcat. Mỗi hop có thể dùng giao thức khác nhau mà Servlet không nhất thiết biết chi tiết của hop trước.
+**HTTP/2** over HTTPS typically uses ALPN to negotiate the protocol. When TLS terminates at Nginx, the browser can speak HTTP/2 to Nginx while the proxy speaks HTTP/1.1 to Tomcat. Each hop can use a different protocol without the Servlet necessarily knowing the prior hop's details.
 
-Nếu TLS kết thúc tại Tomcat và muốn HTTP/2, cần Connector/UpgradeProtocol và TLS/JDK phù hợp; không chỉ chỉnh `scheme`.
+If TLS terminates at Tomcat and you want HTTP/2, you need an appropriate Connector/`UpgradeProtocol` and TLS/JDK support—not just changing `scheme`.
 
-**WebSocket** thường cần proxy chuyển HTTP Upgrade/Connection headers và timeout hợp lý trong chế độ HTTP/1.1. TLS termination không tự cấu hình WebSocket hoặc mọi loại streaming. Kiểm tra `wss://`, SSE và các request lâu ở topology thật.
+**WebSocket** usually requires the proxy to forward `Upgrade`/`Connection` headers and set appropriate timeouts in HTTP/1.1 mode. TLS termination does not automatically configure WebSocket or all streaming types. Test `wss://`, SSE, and long-lived requests on the real topology.
 
-## 18. Bảo mật đoạn HTTP nội bộ khi proxy offload TLS
+## 18. Securing the Internal HTTP Segment When the Proxy Offloads TLS
 
-Nếu chọn HTTP backend, hãy giữ ranh giới tin cậy rõ ràng:
+If you choose an HTTP backend, maintain clear trust boundaries:
 
-1. Dùng loopback nếu proxy cùng host; nếu khác host, dùng private address và firewall/NetworkPolicy.
-2. Không mở port HTTP Tomcat ra Internet để client bypass proxy.
-3. Chỉ cho phép proxy được duyệt kết nối Connector backend.
-4. Proxy loại bỏ/ghi đè header forwarded của client.
-5. Cân nhắc mức độ nhạy cảm của cookie, credential và body vì chúng hiện diện ở dạng HTTP trên đoạn backend.
-6. Không coi “mạng nội bộ” luôn an toàn, đặc biệt ở môi trường multi-tenant hoặc qua nhiều vùng mạng.
-7. Nếu cần bảo mật dữ liệu qua toàn bộ hop, triển khai re-encryption hoặc passthrough theo threat model.
+1. Use loopback if the proxy is on the same host; if on separate hosts, use private addresses with firewalls/NetworkPolicies.
+2. Do not expose Tomcat's HTTP port to the Internet where clients could bypass the proxy.
+3. Only allow approved proxies to connect to the backend Connector.
+4. Have the proxy strip/overwrite client-supplied forwarded headers.
+5. Evaluate the sensitivity of cookies, credentials, and request bodies since they appear as plaintext HTTP on the backend segment.
+6. Never assume an "internal network" is always safe, especially in multi-tenant environments or across network zones.
+7. If data confidentiality is required across every hop, implement re-encryption or passthrough according to your threat model.
 
-URL HTTPS phía browser **không chứng minh** toàn bộ đường truyền nội bộ đã được mã hóa.
+An HTTPS URL in the browser **does not prove** the entire internal path is encrypted.
 
-## 19. Hiệu năng và chi phí vận hành
+## 19. Performance and Operational Cost
 
-| Yếu tố | TLS tại Tomcat | TLS tại reverse proxy |
+| Factor | TLS at Tomcat | TLS at Reverse Proxy |
 |---|---|---|
-| CPU TLS | JVM/TLS implementation của Tomcat xử lý | Tập trung tại proxy/LB |
-| Quản lý certificate | Mỗi Connector/instance | Tập trung edge; backend TLS nếu re-encrypt |
-| Connection reuse | Client kết nối trực tiếp Tomcat | Proxy có thể giữ pool kết nối backend |
-| Routing/WAF | Cần thêm tầng nếu muốn chính sách L7 ở edge | Có thể triển khai tại proxy |
-| HTTP/2 public | Tomcat hỗ trợ và được cấu hình phù hợp | Proxy xử lý HTTP/2 public |
-| Độ trễ | Ít hop hơn nếu không proxy | Có thể thêm hop, buffer hoặc queue |
-| Mã hóa backend | Không có hop proxy | Tùy HTTP backend hoặc HTTPS re-encryption |
+| TLS CPU | Handled by Tomcat's JVM/TLS implementation | Centralized at proxy/LB |
+| Certificate management | Per Connector/instance | Centralized at edge; backend TLS if re-encrypting |
+| Connection reuse | Clients connect directly to Tomcat | Proxy can maintain a backend connection pool |
+| Routing/WAF | Requires an extra layer for edge L7 policies | Can be deployed at the proxy |
+| Public HTTP/2 | Supported by Tomcat when configured properly | Proxy handles public HTTP/2 |
+| Latency | Fewer hops if no proxy | May add hops, buffering, or queuing |
+| Backend encryption | No proxy hop | Depends on HTTP backend vs HTTPS re-encryption |
 
-Không có quy luật “proxy TLS luôn nhanh hơn”. Kết quả phụ thuộc TLS handshake rate, session resumption, keep-alive, thuật toán mật mã, HTTP/2, kích thước request, proxy buffering và CPU/JVM tuning.
+There is no rule that "proxy TLS is always faster." Results depend on TLS handshake rate, session resumption, keep-alive, cryptographic algorithms, HTTP/2, request size, proxy buffering, and CPU/JVM tuning.
 
-Benchmark trên topology thật với p50/p95/p99 latency, throughput, CPU, handshake failure, TLS handshake rate, số kết nối, thời gian chờ, lỗi upstream và GC. Khi proxy là điểm nghẽn mới, giảm CPU Tomcat không đồng nghĩa toàn hệ thống nhanh hơn.
+Benchmark on the real topology measuring p50/p95/p99 latency, throughput, CPU, handshake failures, TLS handshake rate, connection count, wait time, upstream errors, and GC. When the proxy becomes the new bottleneck, reducing Tomcat CPU does not mean the overall system is faster.
 
-## 20. Quản lý chứng thư và rotate không gián đoạn
+## 20. Certificate Management and Zero-Downtime Rotation
 
-**TLS tại Tomcat:** mọi instance phục vụ HTTPS cần certificate/private key và quy trình thay thế được kiểm soát. Cần biết liệu phiên bản/Connector có hỗ trợ reload cert theo cơ chế đang sử dụng hay phải restart Connector/instance.
+**TLS at Tomcat:** every HTTPS-serving instance needs certificates/private keys and a controlled replacement process. Know whether your Tomcat version/Connector supports reloading certificates via the active mechanism or requires restarting the Connector/instance.
 
-**TLS tại reverse proxy:** public certificate nằm ở proxy; các Tomcat backend HTTP không cần public certificate. Nếu re-encrypt, certificate và backend CA cần quản lý riêng.
+**TLS at the reverse proxy:** public certificates reside on the proxy; HTTP Tomcat backends do not need public certificates. With re-encryption, backend certificates and CAs must be managed separately.
 
 Checklist:
 
-- Certificate còn hạn, SAN đúng hostname, chain đầy đủ.
-- Private key nằm trong secret store hoặc file có quyền tối thiểu.
-- Không commit key/password vào Git hoặc log.
-- Có cảnh báo trước ngày hết hạn và kiểm thử auto-renew.
-- Có cách phân phối cert lên mọi node và xác minh cert đang phục vụ trên **cổng thật**.
-- Có quy trình rollback và tránh tải lỗi cấu hình mới lên toàn bộ fleet cùng lúc.
+- Certificate is unexpired, SAN matches hostname, and chain is complete.
+- Private key resides in a secret store or least-privilege file.
+- Keys/passwords are never committed to Git or logged.
+- Expiration alerts are configured and auto-renewal is tested.
+- Distribution to all nodes is automated and the served certificate is verified on the **live port**.
+- Rollback procedure is ready and bad configuration updates are not pushed to the entire fleet at once.
 
-Chỉ thay file certificate trên disk không chắc chắn Connector đang sử dụng bản mới; hãy kiểm tra TLS handshake của từng endpoint.
+Replacing certificate files on disk does not guarantee the Connector is actively serving the new version; verify the TLS handshake on every endpoint.
 
-## 21. Kiểm tra bằng `curl` và `openssl`
+## 21. Verifying with `curl` and `openssl`
 
 ```bash
-# Kiểm tra TLS và HTTP header qua endpoint công khai.
+# Check TLS and HTTP headers via the public endpoint.
 curl -Iv https://app.example.com/
 
-# Xem certificate chain và SNI tại public endpoint.
+# Inspect the certificate chain and SNI at the public endpoint.
 openssl s_client \
   -connect app.example.com:443 \
   -servername app.example.com \
   -showcerts </dev/null
 
-# Nếu Tomcat trực tiếp lắng nghe TLS trên 8443.
+# If Tomcat listens directly for TLS on 8443.
 openssl s_client \
   -connect tomcat.internal.example:8443 \
   -servername tomcat.internal.example \
   -showcerts </dev/null
 ```
 
-Cần xem certificate SAN, issuer/chain, expiration, protocol, cipher và verification status. Lệnh `openssl s_client` cơ bản **không thay thế một phép thử hostname verification đầy đủ**; tùy bản OpenSSL cần thêm tùy chọn kiểm tra hostname và CA. `curl` không tắt verify là phép thử hữu ích từ phía client.
+Check certificate SANs, issuer/chain, expiration, protocol, cipher, and verification status. Basic `openssl s_client` **does not replace full hostname verification**; depending on the OpenSSL version, pass hostname and CA verification flags. `curl` without disabling verification is a useful client-side check.
 
-Không dùng `curl -k` như tiêu chí nghiệm thu TLS hoặc đặt `proxy_ssl_verify off` để né lỗi trust. Các cách ấy loại bỏ kiểm tra danh tính máy chủ.
+Never use `curl -k` as TLS acceptance criteria or set `proxy_ssl_verify off` to work around trust errors. Those approaches strip away server identity verification.
 
-## 22. Kiểm tra metadata request trong Servlet
+## 22. Checking Request Metadata in a Servlet
 
-Trong staging, có thể tạo một Servlet chỉ dùng để kiểm tra scheme và địa chỉ sau proxy:
+In staging, you can create a Servlet solely to inspect the scheme and address behind a proxy:
 
 ```java
 import jakarta.servlet.annotation.WebServlet;
@@ -489,113 +489,112 @@ public class RequestInfoServlet extends HttpServlet {
 }
 ```
 
-Nếu browser đi qua HTTPS proxy đúng cấu hình, giá trị mong đợi thường là `scheme=https`, `secure=true`, hostname public và cổng 443. Địa chỉ client phải là IP được chuỗi proxy tin cậy cung cấp, **không phải IP do client tùy ý tự khai báo**.
+When a browser goes through a properly configured HTTPS proxy, expected values are typically `scheme=https`, `secure=true`, the public hostname, and port 443. The client address must be the IP supplied by the trusted proxy chain, **not an arbitrary IP self-reported by the client**.
 
-Không expose endpoint này trong production hoặc gỡ nó sau khi kiểm thử; thông tin kết nối và địa chỉ hạ tầng có thể nhạy cảm. Với Tomcat 9/Servlet API cũ, namespace tương ứng là `javax.servlet.*` thay vì `jakarta.servlet.*`.
+Do not expose this endpoint in production or remove it after testing; connection details and infrastructure addresses can be sensitive. On Tomcat 9/older Servlet APIs, the corresponding namespace is `javax.servlet.*` instead of `jakarta.servlet.*`.
 
-## 23. Troubleshooting: sự cố thường gặp
+## 23. Troubleshooting: Common Issues
 
-| Triệu chứng | Nguyên nhân có thể | Cần kiểm tra |
+| Symptom | Possible Cause | What to Check |
 |---|---|---|
-| Browser báo certificate invalid | Cert hết hạn, SAN không khớp, thiếu intermediate CA | Certificate tại **điểm TLS public** và SNI |
-| Handshake HTTPS thất bại | Sai port/Connector/TLS version/cipher hoặc JDK | TLS log, listener và `openssl s_client` |
-| Tomcat thấy `http` sau HTTPS proxy | Proxy header thiếu hoặc `RemoteIpValve` chưa đúng | `X-Forwarded-Proto`, trusted proxies |
-| Redirect loop HTTP ↔ HTTPS | Proxy và ứng dụng hiểu scheme khác nhau | Header `Location` từng hop, `isSecure()` |
-| Redirect lộ `:8080`/hostname nội bộ | Host/port metadata sai | `proxyName`, forwarded headers, absolute URLs |
-| `JSESSIONID` không có `Secure` | Session cookie settings hoặc nhận thức TLS sai | `web.xml`, Servlet config, response thật |
-| Browser không gửi lại cookie | Cookie Path/Domain/SameSite/Secure sai | Browser DevTools và public URL |
-| Mọi client có cùng IP trong Tomcat log | `getRemoteAddr()` trả IP proxy | RemoteIpValve/AccessLogValve và proxy trust |
-| Rate limit bị vượt qua header | Tin `X-Forwarded-For` giả | Strip headers và giới hạn source IP |
-| Proxy trả 502 với upstream HTTPS | Certificate backend/CA/SAN/handshake sai | Proxy error log, `proxy_ssl_name` và upstream cert |
-| OAuth/OIDC callback mismatch | Scheme/host/port khác public URL | Forwarded metadata, redirect URI |
-| WebSocket không kết nối | Proxy thiếu Upgrade/timeout hoặc upstream policy | WebSocket config, log và thời gian chờ |
-| Cert file đã đổi nhưng client thấy cert cũ | Chưa reload hoặc nhiều endpoint/node | Kết nối từng node, kiểm tra cert thực đang phục vụ |
-| Security audit báo backend plaintext | TLS chỉ tại proxy, HTTP backend | Network topology và re-encryption |
+| Browser reports invalid certificate | Expired cert, SAN mismatch, missing intermediate CA | Certificate at the **public TLS endpoint** and SNI |
+| HTTPS handshake fails | Wrong port/Connector/TLS version/cipher or JDK | TLS logs, listener, and `openssl s_client` |
+| Tomcat sees `http` behind an HTTPS proxy | Missing proxy headers or misconfigured `RemoteIpValve` | `X-Forwarded-Proto`, trusted proxies |
+| HTTP ↔ HTTPS redirect loop | Proxy and app disagree on scheme | `Location` header per hop, `isSecure()` |
+| Redirect leaks `:8080`/internal hostname | Incorrect host/port metadata | `proxyName`, forwarded headers, absolute URLs |
+| `JSESSIONID` lacks `Secure` | Session cookie settings or wrong TLS awareness | `web.xml`, Servlet config, actual response |
+| Browser does not send cookie back | Wrong cookie Path/Domain/SameSite/Secure | Browser DevTools and public URL |
+| Every client has the same IP in Tomcat logs | `getRemoteAddr()` returns proxy IP | `RemoteIpValve`/`AccessLogValve` and proxy trust |
+| Rate limit bypassed via headers | Trusting forged `X-Forwarded-For` | Strip headers and restrict source IPs |
+| Proxy returns 502 with HTTPS upstream | Wrong backend cert/CA/SAN/handshake | Proxy error log, `proxy_ssl_name`, and upstream cert |
+| OAuth/OIDC callback mismatch | Scheme/host/port differs from public URL | Forwarded metadata, redirect URI |
+| WebSocket fails to connect | Proxy missing Upgrade/timeout or upstream policy | WebSocket config, logs, and timeouts |
+| Cert file updated but clients see old cert | Not reloaded or multiple endpoints/nodes | Connect to each node, inspect live served cert |
+| Security audit flags plaintext backend | TLS only at proxy, HTTP backend | Network topology and re-encryption |
 
-Vẽ chuỗi **client → edge → proxy/LB → Connector → Context**, đánh dấu đúng nơi TLS kết thúc, nguồn certificate và nơi header/port/IP được biến đổi. Không quy tất cả lỗi HTTPS cho Tomcat nếu certificate public đang ở proxy.
+Diagram the chain **client → edge → proxy/LB → Connector → Context**, marking exactly where TLS terminates, where certificates live, and where headers/ports/IPs are transformed. Do not blame Tomcat for every HTTPS error if the public certificate sits on the proxy.
 
-## 24. Quy trình chọn topology cho production
+## 24. Process for Selecting a Production Topology
 
-### Bước 1: Thu thập ràng buộc
+### Step 1: Gather Constraints
 
-- Có bao nhiêu domain, ứng dụng và Tomcat instance?
-- Có yêu cầu routing theo path/host, WAF, caching, rate limiting không?
-- Đường backend có nằm trong mạng nội bộ tin cậy hay vượt qua vùng mạng khác?
-- Có yêu cầu mTLS, end-to-end encryption hay compliance?
-- Ai quản lý certificate, private key và cảnh báo hết hạn?
-- Có WebSocket, HTTP/2, upload lớn, SSE hoặc OAuth callback không?
+- How many domains, applications, and Tomcat instances exist?
+- Is there a need for path/host routing, WAF, caching, or rate limiting?
+- Is the backend path inside a trusted internal network or crossing network zones?
+- Are there mTLS, end-to-end encryption, or compliance requirements?
+- Who manages certificates, private keys, and expiration alerts?
+- Are WebSocket, HTTP/2, large uploads, SSE, or OAuth callbacks used?
 
-### Bước 2: Chọn mô hình
+### Step 2: Choose the Model
 
-- **Tomcat direct TLS:** ít thành phần, chứng thư được quản lý ở Tomcat, client TLS cần đến container.
-- **Proxy TLS → HTTP:** muốn routing/tập trung chứng thư, backend nằm trong ranh giới tin cậy được chấp nhận.
-- **Proxy TLS → HTTPS:** muốn L7 ở edge đồng thời mã hóa và xác minh backend.
-- **Passthrough:** muốn TLS/mTLS trực tiếp tại Tomcat nhưng không cần proxy đọc HTTP.
+- **Tomcat direct TLS:** few components, certificates managed on Tomcat, client TLS must reach the container.
+- **Proxy TLS → HTTP:** want routing/centralized certificates, backend sits within an acceptable trust boundary.
+- **Proxy TLS → HTTPS:** want L7 features at the edge while also encrypting and authenticating the backend.
+- **Passthrough:** want direct TLS/mTLS at Tomcat without needing the proxy to read HTTP.
 
-### Bước 3: Đặt ranh giới bảo vệ
+### Step 3: Set Protective Boundaries
 
-Giới hạn Connector, cấu hình certificate/CA, làm sạch forwarded headers, danh sách proxy tin cậy và quyền private key. Không cho client bypass edge nếu mọi request phải qua chính sách edge.
+Restrict Connectors, configure certificates/CAs, sanitize forwarded headers, define trusted proxy lists, and lock down private key permissions. Prevent clients from bypassing the edge when all requests must traverse edge policies.
 
-### Bước 4: Kiểm tra end-to-end
+### Step 4: Test End-to-End
 
-Xác minh TLS handshake, chain, scheme, host, port, IP, `JSESSIONID`, redirect, OIDC callback, WebSocket và HTTP/2 nếu sử dụng. Kiểm thử request giả mạo `X-Forwarded-Proto`/`X-Forwarded-For`.
+Verify the TLS handshake, chain, scheme, host, port, IP, `JSESSIONID`, redirects, OIDC callbacks, WebSocket, and HTTP/2 if used. Test requests with spoofed `X-Forwarded-Proto`/`X-Forwarded-For`.
 
-### Bước 5: Theo dõi và chuẩn bị rollback
+### Step 5: Monitor and Prepare Rollback
 
-Thiết lập log/metric ở proxy và Tomcat, cảnh báo cert expiry, handshake errors, 502/503/504, latency, connection pool, TLS renew failure và session loss. Có quy trình rollback cả proxy config và Tomcat Connector.
+Set up logs/metrics at both the proxy and Tomcat, alert on certificate expiry, handshake errors, 502/503/504 responses, latency, connection pools, TLS renewal failures, and session loss. Maintain a rollback procedure for both proxy configs and Tomcat Connectors.
 
-## 25. Lab: so sánh Tomcat direct TLS và Nginx offloading
+## 25. Lab: Comparing Tomcat Direct TLS and Nginx Offloading
 
-1. Chuẩn bị Tomcat staging có một Servlet `/internal/request-info` như ví dụ, bảo vệ bằng mạng thử nghiệm.
-2. Cấu hình HTTPS Connector Tomcat `8443` với certificate test hợp lệ cho hostname lab.
-3. Gọi `curl -Iv` tới Tomcat; xác nhận chứng thư, `scheme=https` và `secure=true`.
-4. Bật Nginx HTTPS `443`, chuyển tới Tomcat HTTP `8080` qua loopback.
-5. Khi chưa xử lý forwarded metadata ở Tomcat, quan sát scheme/remoteAddr và ghi lại sự khác biệt với public URL.
-6. Đặt Nginx forwarded headers và `RemoteIpValve` giới hạn loopback; kiểm tra scheme/host/port/IP đã được chuẩn hóa.
-7. Thử giả mạo forwarded headers từ client; xác minh proxy không cho header client chi phối giá trị Tomcat tin.
-8. Cấu hình một endpoint test thật sự tạo session và kiểm tra `Set-Cookie` có `Secure`/`HttpOnly`/SameSite phù hợp.
-9. Nếu có lab HTTPS backend, bật Nginx `proxy_ssl_verify on`, cấu hình CA/hostname backend; xác nhận fail khi certificate backend sai.
-10. Thử redirect, request lâu, WebSocket nếu ứng dụng dùng; sau đó gỡ endpoint và chứng thư test không còn cần thiết.
+1. Prepare a staging Tomcat instance with an `/internal/request-info` Servlet as shown, protected by a test network.
+2. Configure a Tomcat HTTPS Connector on `8443` with a valid test certificate for the lab hostname.
+3. Run `curl -Iv` against Tomcat; confirm the certificate, `scheme=https`, and `secure=true`.
+4. Enable Nginx HTTPS on `443`, proxying to Tomcat HTTP `8080` over loopback.
+5. Before handling forwarded metadata in Tomcat, observe `scheme`/`remoteAddr` and note the difference from the public URL.
+6. Add Nginx forwarded headers and `RemoteIpValve` restricted to loopback; verify scheme/host/port/IP are normalized.
+7. Attempt to spoof forwarded headers from the client; verify the proxy prevents client headers from dictating what Tomcat trusts.
+8. Configure a test endpoint that actually creates a session and verify `Set-Cookie` has appropriate `Secure`/`HttpOnly`/SameSite attributes.
+9. If testing an HTTPS backend lab, enable Nginx `proxy_ssl_verify on` with the backend CA/hostname; confirm it fails when the backend certificate is invalid.
+10. Test redirects, long requests, and WebSocket if used by the app; then remove diagnostic endpoints and test certificates that are no longer needed.
 
-Không chạy bài lab trên production chứa dữ liệu người dùng thật, không dùng certificate/key production làm dữ liệu thử nghiệm và không public các endpoint chẩn đoán.
+Do not run this lab on production with real user data, do not use production certificates/keys as test material, and do not leave diagnostic endpoints publicly exposed.
 
-## 26. Checklist production
+## 26. Production Checklist
 
-- Sơ đồ thể hiện chính xác TLS kết thúc ở Tomcat, proxy, cả hai hop hay passthrough.
-- Không nhầm `scheme="https"`/`secure="true"` với mã hóa trên HTTP Connector.
-- Chứng thư và chain đúng hostname/SAN; private key được bảo vệ.
-- TLS version/cipher đáp ứng chính sách và tương thích JDK/SSL implementation.
-- Rotate certificate có kiểm tra endpoint/node đang thực sự dùng cert mới.
-- Connector HTTP backend chỉ cho mạng/proxy được duyệt truy cập.
-- Đoạn HTTP nội bộ được đánh giá theo threat model; cần bảo vệ thêm thì bật TLS backend.
-- Proxy HTTPS backend **xác minh CA/hostname**, không tắt verify.
-- Forwarded headers được strip/overwrite; `RemoteIpValve` chỉ tin đúng proxy.
-- `getScheme()`, `isSecure()`, serverName/serverPort và remote IP đúng public request.
-- Cookie `JSESSIONID` có `Secure`/`HttpOnly` và `SameSite`/Path/Domain phù hợp.
-- Redirect và HSTS không tạo loop, không lộ cổng/hostname nội bộ.
-- mTLS được xác thực ở đúng TLS endpoint, không tin header client giả mạo.
-- Log/trace phân biệt hop và không ghi nguyên cookie/token/secret.
-- Kiểm thử WebSocket, HTTP/2, request lớn, timeout và các kịch bản lỗi nếu liên quan.
-- Có quan sát hiệu năng/handshake failure và phương án rollback.
+- Architecture diagram accurately shows whether TLS terminates at Tomcat, the proxy, both hops, or uses passthrough.
+- `scheme="https"`/`secure="true"` is not confused with encryption on an HTTP Connector.
+- Certificates and chains match hostnames/SANs; private keys are protected.
+- TLS versions/ciphers meet policy and are compatible with the JDK/SSL implementation.
+- Certificate rotation checks every endpoint/node to verify it is actively serving the new cert.
+- Backend HTTP Connectors are reachable only from approved networks/proxies.
+- Internal HTTP segments are evaluated against the threat model; enable backend TLS if further protection is needed.
+- HTTPS backend proxies **verify CA/hostname**, without disabling verification.
+- Forwarded headers are stripped/overwritten; `RemoteIpValve` trusts only the intended proxies.
+- `getScheme()`, `isSecure()`, `serverName`/`serverPort`, and remote IP reflect the public request.
+- `JSESSIONID` cookies have `Secure`/`HttpOnly` and appropriate `SameSite`/Path/Domain settings.
+- Redirects and HSTS do not cause loops or leak internal ports/hostnames.
+- mTLS is authenticated at the proper TLS endpoint without trusting spoofed client headers.
+- Logs/traces distinguish hops and never record raw cookies/tokens/secrets.
+- WebSocket, HTTP/2, large requests, timeouts, and error scenarios are tested if applicable.
+- Performance/handshake failure monitoring and rollback plans are in place.
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-Check Questions
 
-1. TLS termination là gì và vì sao HTTPS tới proxy không mã hóa tự động đoạn proxy–Tomcat?
-2. Phân biệt TLS offloading, re-encryption và passthrough.
-3. Tomcat cần cấu hình những gì để trực tiếp kết thúc TLS?
-4. Vì sao chỉ đổi `scheme="https"` trên HTTP Connector không tạo HTTPS?
-5. Tại sao Servlet có thể thấy `getScheme()=http` khi browser đang dùng HTTPS?
-6. `RemoteIpValve` làm gì và tại sao `internalProxies` phải giới hạn?
-7. Vì sao không được tự tin `X-Forwarded-Proto` từ client?
-8. Trong re-encryption, tắt `proxy_ssl_verify` làm giảm bảo mật như thế nào?
-9. Client certificate xác thực ở proxy và mTLS backend khác nhau thế nào?
-10. Cookie `JSESSIONID` có `Secure` sẽ được browser gửi trong điều kiện gì?
-11. Tại sao redirect loop xảy ra khi scheme bị hiểu sai giữa proxy và Tomcat?
-12. HSTS có tác dụng gì và tại sao `includeSubDomains` cần thận trọng?
-13. Khi certificate file mới được chép vào disk nhưng client còn thấy cert cũ, kiểm tra gì?
-14. Khi nào bạn chọn Tomcat direct TLS thay vì TLS tại reverse proxy?
+1. What is TLS termination, and why does HTTPS to a proxy not automatically encrypt the proxy–Tomcat hop?
+2. Distinguish between TLS offloading, re-encryption, and passthrough.
+3. What does Tomcat need configured to terminate TLS directly?
+4. Why does changing only `scheme="https"` on an HTTP Connector not create HTTPS?
+5. Why can a Servlet see `getScheme()=http` when the browser is using HTTPS?
+6. What does `RemoteIpValve` do, and why must `internalProxies` be restricted?
+7. Why must `X-Forwarded-Proto` from clients never be trusted blindly?
+8. In re-encryption, how does turning `proxy_ssl_verify` off weaken security?
+9. How does verifying a client certificate at the proxy differ from backend mTLS?
+10. Under what conditions will a browser send a `JSESSIONID` cookie marked `Secure`?
+11. Why do redirect loops occur when the scheme is misinterpreted between proxy and Tomcat?
+12. What does HSTS do, and why does `includeSubDomains` require caution?
+13. When a new certificate file is copied to disk but clients still see the old cert, what should you check?
+14. When would you choose Tomcat direct TLS over TLS at a reverse proxy?
 
-## 28. Kết luận
+## 28. Conclusion
 
-TLS có thể kết thúc tại **Tomcat HTTPS Connector**, tại **reverse proxy** rồi chuyển HTTP tới Tomcat, tại proxy rồi thiết lập **TLS mới tới Tomcat**, hoặc xuyên qua proxy tầng 4 đến backend. Mỗi phương án có ranh giới bảo mật, vị trí chứng thư và trách nhiệm vận hành riêng. Khi dùng TLS offloading, phần khó không chỉ là cấu hình certificate trên proxy mà còn là bảo vệ backend, xử lý forwarded headers tin cậy, cung cấp đúng scheme/IP cho Servlet và bảo đảm cookie, redirect, đăng nhập hoạt động đúng. Khi cần mã hóa cả proxy–Tomcat, hãy dùng TLS backend **có xác minh certificate**. Chỉ khi kiểm tra toàn bộ đường đi request, quản trị chứng thư và giám sát từng hop thì HTTPS mới vận hành an toàn và ổn định trong production.
-
+TLS can terminate at the **Tomcat HTTPS Connector**, at a **reverse proxy** forwarding HTTP to Tomcat, at a proxy that establishes **new TLS to Tomcat**, or pass through a Layer 4 proxy to the backend. Each option carries its own security boundaries, certificate placement, and operational responsibilities. With TLS offloading, the hard part is not just configuring certificates on the proxy, but also protecting the backend, handling trusted forwarded headers, supplying accurate scheme/IP metadata to Servlets, and ensuring cookies, redirects, and logins behave properly. When encryption is required across proxy–Tomcat, use backend TLS **with certificate verification**. Only by verifying the entire request path, managing certificates rigorously, and monitoring every hop will HTTPS operate safely and reliably in production.

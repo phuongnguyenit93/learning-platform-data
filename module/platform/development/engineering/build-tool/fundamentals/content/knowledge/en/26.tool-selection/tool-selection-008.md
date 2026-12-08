@@ -1,29 +1,29 @@
-# Giữ nguyên hợp đồng đầu ra và kiểm chứng sau chuyển đổi
+# Preserving Output Contracts and Post-Migration Verification
 
-Khi chuyển một dự án Java từ Maven sang Gradle, từ Gradle sang Maven hoặc sang một hệ thống build khác, công việc không kết thúc ở chỗ lệnh build mới chạy thành công. Build tool là một phần của quy trình tạo và phân phối phần mềm. Nó quyết định artifact nào được tạo, tên và tọa độ của artifact, nội dung JAR, metadata dependency, cách chạy test, cách publish và nhiều thông tin mà consumer hoặc hệ thống vận hành đang dựa vào.
+When migrating a Java project from Maven to Gradle, from Gradle to Maven, or to another build system, the work does not end when the new build command succeeds. A build tool is part of the software creation and distribution pipeline. It determines which artifacts are built, their names and coordinates, JAR contents, dependency metadata, how tests run, how artifacts are published, and numerous details that consumers or operational systems rely on.
 
-Một dự án có thể biên dịch thành công sau chuyển đổi nhưng vẫn phá vỡ hợp đồng đầu ra: tên JAR đổi, classifier biến mất, resource bị lọc mất, manifest thiếu `Main-Class`, POM không còn dependency cần thiết, sources JAR không được publish hoặc task release bỏ qua integration test. Những thay đổi này có thể làm ứng dụng downstream không resolve được dependency, runtime không khởi động hoặc pipeline phát hành tạo ra artifact không còn tương thích.
+A project can compile cleanly after migration yet still break its output contract: the JAR filename changes, a classifier disappears, resources are filtered away, the manifest lacks `Main-Class`, the POM drops a required dependency, the sources JAR is no longer published, or the release task skips integration tests. Such changes can stop downstream applications from resolving dependencies, break runtime startup, or cause release pipelines to emit incompatible artifacts.
 
-Vì vậy, mục tiêu của chuyển đổi là **giữ nguyên những hành vi đầu ra mà consumer và quy trình phát hành cần**, đồng thời kiểm chứng chúng bằng bằng chứng có thể lặp lại. Bài học này trình bày cách xác định hợp đồng đầu ra, lập baseline trước chuyển đổi, ánh xạ cấu hình giữa build tool, so sánh artifact và kiểm tra hành vi sau chuyển đổi.
+Therefore, the goal of migration is to **preserve the output behaviors consumers and release workflows depend on**, while verifying them with repeatable evidence. This lesson explains how to define the output contract, capture a pre-migration baseline, map configuration across build tools, compare artifacts, and validate post-migration behavior.
 
-## 1. Hợp đồng đầu ra của build là gì?
+## 1. What is a build's output contract?
 
-Hợp đồng đầu ra (output contract) là tập hợp những đặc điểm của artifact và quy trình build mà consumer, developer, CI, hệ thống triển khai hoặc quy trình phát hành đang phụ thuộc vào.
+The output contract is the set of artifact and build-process characteristics that consumers, developers, CI, deployment systems, or release workflows depend upon.
 
-Hợp đồng này rộng hơn việc “tạo được một file JAR”. Nó có thể bao gồm:
+This contract covers far more than "producing a JAR file." It can include:
 
-- Tọa độ artifact: group, artifact/module name, version, packaging hoặc extension.
-- Tên file, classifier và tập artifact phụ được phát hành.
-- Nội dung archive: class, resource, manifest, service descriptor và metadata.
-- API/ABI mà consumer sử dụng.
-- Dependency metadata trong POM hoặc Gradle Module Metadata.
-- Cấu hình runtime, entry point và cách khởi chạy.
-- Test, verification, code analysis và các gate bắt buộc.
-- Repository đích, publication, checksum, chữ ký và provenance.
-- Quy tắc versioning, snapshot/release và tính bất biến của artifact.
-- Khả năng tái lập build và thông tin truy vết về source commit/CI.
+- Artifact coordinates: group, artifact/module name, version, packaging, or extension.
+- Filenames, classifiers, and the set of attached artifacts released.
+- Archive contents: classes, resources, manifests, service descriptors, and metadata.
+- Public API/ABI consumed by callers.
+- Dependency metadata in POMs or Gradle Module Metadata.
+- Runtime configuration, entry points, and launch mechanisms.
+- Mandatory tests, verification, code analysis, and quality gates.
+- Target repositories, publications, checksums, signatures, and provenance.
+- Versioning rules, snapshot/release behavior, and artifact immutability.
+- Build reproducibility and traceability back to source commits/CI.
 
-Ví dụ, một thư viện Java đang được consumer khai báo như sau:
+For example, suppose a Java library is declared by consumers as:
 
 ```groovy
 dependencies {
@@ -31,51 +31,51 @@ dependencies {
 }
 ```
 
-Consumer phụ thuộc vào tọa độ `com.example.orders:order-api:2.3.0` và metadata của module đó. Nếu build tool mới publish artifact với `artifactId` thành `orders-api-core`, dù JAR chứa cùng class, consumer cũ vẫn không resolve được tọa độ ban đầu.
+Consumers rely on the coordinates `com.example.orders:order-api:2.3.0` and that module's metadata. If the new build tool publishes the artifact with `artifactId` changed to `orders-api-core`, even if the JAR holds identical classes, existing consumers fail to resolve the original coordinates.
 
-Tương tự, một ứng dụng được triển khai bằng:
+Similarly, an application launched with:
 
 ```bash
 java -jar order-service-2.3.0.jar
 ```
 
-có thể phụ thuộc vào tên file, manifest `Main-Class` và dependency đã được đóng gói. Thay đổi bất kỳ thành phần nào trong hợp đồng này đều có thể làm hỏng deployment.
+may rely on the filename, `Main-Class` manifest attribute, and packaged dependencies. Changing any piece of this contract can break deployment.
 
-## 2. Phân biệt đầu ra nội bộ và hợp đồng công khai
+## 2. Distinguish internal outputs from public contracts
 
-Không phải mọi file trong thư mục build đều là hợp đồng công khai. Một số output chỉ là dữ liệu trung gian để task tiếp theo sử dụng; một số khác được publish hoặc chuyển sang hệ thống khác.
+Not every file inside a build directory is part of a public contract. Some outputs are merely intermediate data consumed by subsequent tasks; others are published or handed off to external systems.
 
-| Nhóm đầu ra | Ví dụ | Mức độ phụ thuộc thường gặp |
+| Output group | Examples | Typical level of dependency |
 |---|---|---|
-| Artifact công khai | JAR, WAR, POM, Gradle Module Metadata | Consumer, repository và deployment. |
-| Artifact bổ sung | Sources JAR, Javadoc JAR, test fixture JAR | Developer, IDE, consumer hoặc quy trình kiểm tra. |
-| Nội dung archive | Class, resource, manifest, `META-INF/services` | Runtime, framework và classloader. |
-| Dependency metadata | Transitive dependencies, scopes, variants, capabilities | Build của consumer. |
-| Verification result | Test report, coverage, static analysis report | CI gate và release approval. |
-| Release metadata | Checksum, signature, SBOM, provenance | Security, compliance và vận hành. |
-| Output trung gian | Generated source, compiled classes, task state | Các task trong cùng build. |
+| Public artifacts | JAR, WAR, POM, Gradle Module Metadata | Consumers, repositories, and deployment. |
+| Supplemental artifacts | Sources JAR, Javadoc JAR, test fixture JAR | Developers, IDEs, consumers, or verification workflows. |
+| Archive contents | Classes, resources, manifest, `META-INF/services` | Runtime, frameworks, and classloaders. |
+| Dependency metadata | Transitive dependencies, scopes, variants, capabilities | Consumer builds. |
+| Verification results | Test reports, coverage, static analysis reports | CI gates and release approvals. |
+| Release metadata | Checksums, signatures, SBOM, provenance | Security, compliance, and operations. |
+| Intermediate outputs | Generated sources, compiled classes, task state | Tasks within the same build. |
 
-Khi chuyển đổi, hãy xác định output nào là contract mà bên ngoài đang sử dụng. Có thể thay đổi thư mục output nội bộ nếu không ảnh hưởng consumer và task tích hợp, nhưng phải giữ hoặc chủ động version hóa những thay đổi đối với artifact công khai.
+When migrating, identify which outputs represent external contracts. Internal output directories may change if consumers and integration tasks are unaffected, whereas changes to public artifacts must be avoided or intentionally versioned.
 
-### 2.1. Consumer là ai?
+### 2.1. Who are the consumers?
 
-Một output có thể có nhiều consumer:
+A single output can have multiple consumers:
 
-- Module khác trong cùng multi-module build.
-- Dự án khác tải dependency từ artifact repository.
-- Ứng dụng runtime hoặc container image.
-- IDE dùng sources/Javadoc và metadata.
-- CI job downstream lấy artifact từ job upstream.
-- Hệ thống deployment, signing hoặc vulnerability scanning.
-- Nhóm vận hành cần biết version, commit và cách khởi chạy.
+- Other modules in the same multi-module build.
+- Other projects downloading dependencies from an artifact repository.
+- Runtime applications or container images.
+- IDEs consuming sources/Javadoc and metadata.
+- Downstream CI jobs fetching artifacts from upstream jobs.
+- Deployment, signing, or vulnerability scanning systems.
+- Operations teams needing version, commit, and startup details.
 
-Hãy xác định consumer thực tế trước khi quyết định một thay đổi có tương thích hay không. Một file có vẻ “chỉ là metadata” với build team có thể là đầu vào bắt buộc của công cụ khác.
+Identify real consumers before judging whether a change is compatible. A file that looks like "just metadata" to the build team may be a mandatory input to another tool.
 
-## 3. Những phần cần giữ ổn định khi đổi build tool
+## 3. What to keep stable when switching build tools
 
-### 3.1. Artifact coordinates và tên file
+### 3.1. Artifact coordinates and filenames
 
-Với Maven, cần giữ các trường GAV và packaging nếu consumer đang dùng chúng:
+In Maven, preserve GAV fields and packaging if consumers rely on them:
 
 ```xml
 <groupId>com.example.orders</groupId>
@@ -84,7 +84,7 @@ Với Maven, cần giữ các trường GAV và packaging nếu consumer đang d
 <packaging>jar</packaging>
 ```
 
-Với Gradle, các giá trị tương ứng được cấu hình qua `group`, `name`/`artifactId` của publication và `version`:
+In Gradle, the corresponding values are configured via `group`, publication `name`/`artifactId`, and `version`:
 
 ```groovy
 group = 'com.example.orders'
@@ -100,11 +100,11 @@ publishing {
 }
 ```
 
-Không nên dựa vào tên project hoặc tên thư mục để suy ra artifact ID. Hãy cấu hình rõ nếu tên module công khai cần khác tên project nội bộ.
+Do not rely implicitly on project or directory names to derive artifact IDs. Configure them explicitly whenever the public module name differs from the internal project name.
 
-### 3.2. Classifier và extension
+### 3.2. Classifiers and extensions
 
-Một module có thể publish nhiều artifact cùng tọa độ version nhưng khác classifier hoặc extension:
+One module can publish multiple artifacts under the same version coordinates with different classifiers or extensions:
 
 ```text
 order-api-2.3.0.jar
@@ -113,57 +113,57 @@ order-api-2.3.0-javadoc.jar
 order-api-2.3.0-tests.jar
 ```
 
-Nếu build tool mới chỉ publish JAR chính mà bỏ sources/Javadoc/test fixture artifact, consumer hoặc quy trình downstream có thể bị ảnh hưởng. Ghi nhận rõ classifier, extension và cách tạo từng artifact.
+If the new build tool publishes only the main JAR and drops sources/Javadoc/test fixture artifacts, consumers or downstream workflows can break. Explicitly inventory classifiers, extensions, and how each artifact is produced.
 
-### 3.3. Nội dung JAR/WAR
+### 3.3. JAR/WAR contents
 
-Giữ các thành phần cần thiết:
+Preserve required contents:
 
-- Class đã biên dịch và package path.
-- Resource của main/test theo đúng phạm vi.
-- `META-INF/services` và metadata framework.
-- Manifest attributes và main class.
-- License/NOTICE và metadata module khi cần.
-- Multi-release entries nếu artifact hỗ trợ nhiều Java runtime.
+- Compiled classes and package paths.
+- Main/test resources in their proper scopes.
+- `META-INF/services` and framework metadata.
+- Manifest attributes and main class.
+- License/NOTICE and module metadata where required.
+- Multi-release entries if the artifact supports multiple Java runtimes.
 
-Không chỉ so sánh kích thước file. Một JAR có kích thước gần như cũ vẫn có thể thiếu class hoặc resource quan trọng.
+Never compare only file sizes. A JAR with nearly the same byte size can still miss critical classes or resources.
 
 ### 3.4. Dependency metadata
 
-POM hoặc Gradle Module Metadata có thể mô tả dependency transitive, scope/configuration, variant, optional dependency, exclusions và capabilities. Nếu build tool mới publish metadata khác, consumer có thể resolve classpath khác dù JAR chính không thay đổi.
+POMs or Gradle Module Metadata describe transitive dependencies, scopes/configurations, variants, optional dependencies, exclusions, and capabilities. If the new build tool publishes altered metadata, consumers can resolve a different classpath even when the main JAR is unchanged.
 
-Đặc biệt cần xem:
+Pay special attention to:
 
-- Dependency `api` so với `implementation` trong Gradle.
-- Scope `compile`, `runtime`, `provided`, `test` trong Maven.
-- Optional dependency và exclusions.
-- Version constraints, BOM/platform và dependency management.
-- Gradle variants, attributes và capabilities.
-- Artifact classifiers và publication component.
+- `api` vs. `implementation` dependencies in Gradle.
+- `compile`, `runtime`, `provided`, and `test` scopes in Maven.
+- Optional dependencies and exclusions.
+- Version constraints, BOMs/platforms, and dependency management.
+- Gradle variants, attributes, and capabilities.
+- Artifact classifiers and publication components.
 
-## 4. Lập baseline trước khi chuyển đổi
+## 4. Establishing a baseline before migration
 
-Baseline là hồ sơ ghi lại hành vi hiện tại của build trước khi thay đổi. Không nên dựa vào trí nhớ hoặc chỉ đọc build script; cần ghi nhận đầu ra thực tế từ một revision xác định.
+A baseline records the build's current behavior before any changes. Never rely on memory or merely reading build scripts; capture actual outputs from a fixed revision.
 
-Một baseline hữu ích có thể gồm:
+A useful baseline includes:
 
-| Nhóm | Bằng chứng cần lưu |
+| Category | Evidence to retain |
 |---|---|
-| Source revision | Commit SHA, tag/ref và trạng thái working tree. |
-| Toolchain | JDK, Maven/Gradle version, plugin version và OS. |
-| Build commands | Các lệnh compile, test, package, verify và publish đang dùng. |
-| Artifact inventory | Tên file, tọa độ, classifier, extension và digest. |
-| Archive inventory | Danh sách class/resource, manifest và service descriptors. |
-| Dependency graph | Dependency trực tiếp/transitive và metadata được publish. |
-| Test behavior | Test suites, report, số lượng pass/fail/skip và profile. |
-| Release behavior | Repository, snapshot/release policy, signing và checksum. |
-| CI behavior | Workflow, required checks, artifact handoff và retention. |
+| Source revision | Commit SHA, tag/ref, and working tree status. |
+| Toolchain | JDK, Maven/Gradle versions, plugin versions, and OS. |
+| Build commands | Exact compile, test, package, verify, and publish commands in use. |
+| Artifact inventory | Filenames, coordinates, classifiers, extensions, and digests. |
+| Archive inventory | Lists of classes/resources, manifests, and service descriptors. |
+| Dependency graph | Direct/transitive dependencies and published metadata. |
+| Test behavior | Test suites, reports, pass/fail/skip counts, and profiles. |
+| Release behavior | Repositories, snapshot/release policies, signing, and checksums. |
+| CI behavior | Workflows, required checks, artifact handoffs, and retention. |
 
-Baseline nên được tạo từ build sạch và revision đã xác định. Nếu artifact hiện tại đã được publish, tải artifact từ repository về để so sánh với file local; đừng giả định file local chính là file consumer đang nhận.
+Generate the baseline from a clean build at a known revision. If artifacts are already published, download them from the repository to compare against local files; do not assume local files match what consumers actually receive.
 
-### 4.1. Ghi nhận các lệnh build thực tế
+### 4.1. Record actual build commands
 
-Ví dụ với Maven:
+Maven examples:
 
 ```bash
 ./mvnw clean verify
@@ -171,7 +171,7 @@ Ví dụ với Maven:
 ./mvnw deploy
 ```
 
-Ví dụ với Gradle:
+Gradle examples:
 
 ```bash
 ./gradlew clean build
@@ -179,11 +179,11 @@ Ví dụ với Gradle:
 ./gradlew publish
 ```
 
-Không phải dự án nào cũng dùng tất cả lệnh trên. Hãy ghi đúng lệnh CI và developer đang sử dụng, cùng profile, property, environment và task/goal bổ sung.
+Not every project uses all of these commands. Record the exact commands run by CI and developers, along with profiles, properties, environment variables, and extra tasks/goals.
 
-### 4.2. Lưu inventory artifact
+### 4.2. Save an artifact inventory
 
-Một inventory đơn giản có thể ghi:
+A simple inventory might record:
 
 ```text
 groupId:       com.example.orders
@@ -197,35 +197,35 @@ files:
   - order-api-2.3.0.pom
 ```
 
-Nếu project publish Gradle Module Metadata, hãy ghi cả `.module` file. Nếu có SBOM, signature hoặc provenance, ghi tên và vị trí của chúng.
+If the project publishes Gradle Module Metadata, include the `.module` file as well. If SBOMs, signatures, or provenance exist, record their names and locations.
 
-## 5. Chuyển đổi không có nghĩa là sao chép cú pháp
+## 5. Migration does not mean copying syntax
 
-Maven và Gradle có mô hình khác nhau. Khi chuyển đổi, cần ánh xạ **ý nghĩa và hành vi**, không chỉ chuyển từng đoạn XML sang Groovy/Kotlin hoặc ngược lại.
+Maven and Gradle use different models. Migration requires mapping **intent and behavior**, not translating XML snippets into Groovy/Kotlin line by line or vice versa.
 
-Ví dụ:
+Examples:
 
-| Mục tiêu | Maven | Gradle |
+| Goal | Maven | Gradle |
 |---|---|---|
-| Khai báo dependency | `<dependencies>` | `dependencies {}` |
-| Quản lý version tập trung | `dependencyManagement`/BOM | Platform/constraints/version catalog |
-| Java source roots | `<sourceDirectory>` và plugin | `sourceSets` |
-| Resource filtering | Maven Resources Plugin | `processResources` và `expand`/filter |
+| Declaring dependencies | `<dependencies>` | `dependencies {}` |
+| Centralized version management | `dependencyManagement`/BOM | Platforms/constraints/version catalogs |
+| Java source roots | `<sourceDirectory>` and plugins | `sourceSets` |
+| Resource filtering | Maven Resources Plugin | `processResources` and `expand`/filter |
 | Unit tests | Surefire | `Test` task |
-| Integration tests | Failsafe/profile/plugin | Source set và Test task riêng hoặc plugin |
-| Publish Maven artifact | `distributionManagement`/Deploy Plugin | `maven-publish` |
+| Integration tests | Failsafe/profiles/plugins | Separate source set and `Test` task or plugin |
+| Publishing Maven artifacts | `distributionManagement`/Deploy Plugin | `maven-publish` |
 | Java version | Compiler Plugin/toolchain | Java toolchain |
-| Multi-module | Aggregator/reactor | Multi-project build/composite build |
+| Multi-module | Aggregator/reactor | Multi-project/composite build |
 
-Hai hàng có tên gần nhau không nhất thiết có semantics giống nhau. Ví dụ, Maven lifecycle phase `verify` và Gradle task `check` không phải hai tên có thể thay thế máy móc. Hãy so sánh các task/goal thực sự được chạy và kết quả mà chúng tạo ra.
+Rows with similar names do not automatically share identical semantics. For example, Maven's `verify` lifecycle phase and Gradle's `check` task cannot be swapped mechanically. Compare which tasks/goals actually execute and what outputs they emit.
 
-## 6. Giữ hợp đồng dependency khi chuyển đổi
+## 6. Preserving the dependency contract during migration
 
-Dependency metadata là một phần của API dành cho build consumer. Một thư viện có thể compile thành công trong project của chính nó nhưng consumer bị lỗi vì metadata publish không còn khai báo dependency cần thiết.
+Dependency metadata is part of the API for downstream build consumers. A library may compile inside its own project while breaking consumers because published metadata omits a required dependency.
 
-### 6.1. Maven scope và Gradle configurations
+### 6.1. Maven scopes and Gradle configurations
 
-Ví dụ một thư viện Maven:
+Example Maven library:
 
 ```xml
 <dependencies>
@@ -245,7 +245,7 @@ Ví dụ một thư viện Maven:
 </dependencies>
 ```
 
-Gradle Java Library có thể diễn đạt dependency API và implementation:
+Gradle Java Library can express API and implementation dependencies:
 
 ```groovy
 plugins {
@@ -258,117 +258,117 @@ dependencies {
 }
 ```
 
-Đây là ánh xạ theo ý nghĩa ở mức khái quát. Scope/variant thực tế cần xem xét dựa trên API mà library expose, cách consumer sử dụng và metadata được publish.
+This is a high-level semantic mapping. Actual scopes/variants must be checked against which APIs the library exposes, how consumers use them, and what metadata is published.
 
-### 6.2. Kiểm tra consumer thực tế
+### 6.2. Verify with a real consumer
 
-Tạo một project consumer nhỏ chỉ khai báo artifact đã publish từ build mới. Không để consumer dùng project dependency trực tiếp hoặc source folder của producer, vì điều đó có thể che giấu metadata publish bị thiếu.
+Create a small consumer project that depends solely on the artifact published by the new build. Do not let the consumer use a direct project dependency or producer source folder, as that masks broken publication metadata.
 
-Consumer test nên kiểm tra:
+Consumer tests should verify:
 
-- Dependency có resolve từ repository không?
-- Compile có nhìn thấy các kiểu dữ liệu public cần thiết không?
-- Runtime có đủ implementation/resource không?
-- Exclusions và version constraints có hành vi như trước không?
-- Consumer dùng Maven và Gradle có cùng nhận được classpath mong đợi không?
+- Does the dependency resolve from the repository?
+- Does compilation see all required public types?
+- Does runtime have all required implementations/resources?
+- Do exclusions and version constraints behave as before?
+- Do both Maven and Gradle consumers receive the expected classpaths?
 
-## 7. Giữ source/resource và nội dung archive
+## 7. Preserving sources, resources, and archive contents
 
-Khi đổi build tool, hãy so sánh source roots, resource roots, include/exclude và filtering.
+When switching build tools, compare source roots, resource roots, includes/excludes, and filtering.
 
-Các điểm dễ sai:
+Common pitfalls:
 
-- Resource test bị đưa vào artifact production.
-- Resource chính bị bỏ vì include pattern quá hẹp.
-- File filtering thay placeholder khác nhau giữa hai công cụ.
-- Generated source không được tạo trước compile.
-- `META-INF/services` bị ghi đè khi tạo fat JAR.
-- Manifest mất main class hoặc custom attribute.
-- Multi-release JAR entries hoặc module descriptor bị loại.
+- Test resources leak into production artifacts.
+- Main resources get dropped by overly narrow include patterns.
+- File filtering substitutes placeholders differently between tools.
+- Generated sources are not produced before compilation.
+- `META-INF/services` gets overwritten when building fat JARs.
+- Manifests lose `Main-Class` or custom attributes.
+- Multi-release JAR entries or module descriptors are stripped.
 
-Ví dụ, Maven có thể lọc resource trong một thư mục được chỉ định, trong khi Gradle `processResources` áp dụng filtering trên một tập file khác. Nếu chỉ chuyển cú pháp mà không giữ cùng tập file và placeholder, artifact có thể khác.
+For instance, Maven may filter resources in a specified directory, while Gradle's `processResources` filters a different file set. Translating syntax without preserving the exact file set and placeholder handling produces altered artifacts.
 
-Hãy xác định đường dẫn classpath cuối cùng mà ứng dụng sử dụng. `src/main/resources/config/app.yml` thường trở thành `config/app.yml` trong JAR; kiểm tra cả đường dẫn lẫn nội dung.
+Verify the final classpath paths seen by the application. `src/main/resources/config/app.yml` typically becomes `config/app.yml` inside the JAR; verify both path and content.
 
-## 8. Giữ hợp đồng test và verification
+## 8. Preserving test and verification contracts
 
-Build mới cần thực hiện các gate tương đương với build cũ. So sánh theo hành vi, không chỉ theo tên task.
+The new build must enforce gates equivalent to the old build. Compare by behavior, not merely task names.
 
-| Kiểm tra | Câu hỏi cần trả lời |
+| Check | Question to answer |
 |---|---|
-| Compile | Có biên dịch cùng source roots, Java release và annotation processors không? |
-| Unit tests | Cùng test classes và test resources có được chạy không? |
-| Integration tests | Các test cần database/container/service có được chạy ở đúng phase/task không? |
-| Static analysis | Checkstyle, SpotBugs, PMD, lint hoặc công cụ nội bộ còn được gọi không? |
-| Coverage | Report có được tạo và CI có nhận đúng vị trí không? |
-| Packaging | Archive có được tạo sau các bước verification bắt buộc không? |
-| Security/license scan | Các gate có chạy trên đúng artifact/dependency graph không? |
-| Release validation | Version, metadata, signature và provenance có được kiểm tra không? |
+| Compile | Are the same source roots, Java release, and annotation processors compiled? |
+| Unit tests | Are the same test classes and test resources executed? |
+| Integration tests | Do tests requiring databases/containers/services run in the right phase/task? |
+| Static analysis | Are Checkstyle, SpotBugs, PMD, linters, or internal tools still invoked? |
+| Coverage | Are reports generated, and does CI pick them up from the expected paths? |
+| Packaging | Are archives built after mandatory verification steps? |
+| Security/license scans | Do gates run against the right artifact/dependency graph? |
+| Release validation | Are versions, metadata, signatures, and provenance verified? |
 
-Ví dụ, Maven `verify` thường đi qua các phase trước đó trong default lifecycle, nhưng plugin executions và profile quyết định công việc cụ thể. Gradle `build` thường phụ thuộc `check` và `assemble`, nhưng build script có thể tùy chỉnh. Không nên kết luận hai lệnh tương đương chỉ vì cả hai đều kết thúc với trạng thái thành công.
+For example, Maven `verify` walks through earlier default lifecycle phases, yet specific plugin executions and profiles decide actual work. Gradle `build` typically depends on `check` and `assemble`, yet build scripts can customize them. Never assume two commands are equivalent simply because both exit with success.
 
-### 8.1. Kiểm tra test bị skip
+### 8.1. Check for skipped tests
 
-Hãy ghi lại số test pass, fail, skipped và excluded. Một build có thể thành công vì test không được lên lịch hoặc bị bỏ qua bằng property. Nếu baseline chạy integration test nhưng build mới chỉ chạy unit test, output có thể không còn được kiểm chứng ở cùng mức.
+Record counts of passed, failed, skipped, and excluded tests. A build can appear green because tests were never scheduled or were bypassed via properties. If the baseline ran integration tests while the new build runs only unit tests, outputs are no longer verified to the same level.
 
-### 8.2. Kiểm tra test report và coverage report
+### 8.2. Check test and coverage reports
 
-CI có thể dựa vào vị trí và định dạng report. Nếu đường dẫn đổi, pipeline có thể không upload report hoặc coverage service không nhận dữ liệu dù test đã chạy.
+CI often depends on report file paths and formats. If paths change, pipelines may fail to upload reports or coverage services may miss data even though tests ran.
 
-Ghi lại:
+Record:
 
-- Đường dẫn XML/HTML test report.
-- Đường dẫn coverage report.
-- Tên suite/task/goal.
-- Cách CI thu thập report và xác định trạng thái.
+- XML/HTML test report paths.
+- Coverage report paths.
+- Suite/task/goal names.
+- How CI collects reports and evaluates status.
 
-## 9. Giữ hợp đồng publication và repository
+## 9. Preserving publication and repository contracts
 
-Chuyển build tool có thể làm thay đổi cách artifact được publish.
+Switching build tools can alter how artifacts are published.
 
-Với Maven, cần xem:
+For Maven, examine:
 
-- `distributionManagement` và server ID.
-- Release và snapshot repository.
-- POM được deploy và dependency metadata.
+- `distributionManagement` and server IDs.
+- Release and snapshot repositories.
+- Deployed POMs and dependency metadata.
 - Sources/Javadoc artifacts.
-- Checksum, signature và staging/release behavior.
+- Checksums, signatures, and staging/release behavior.
 
-Với Gradle, cần xem:
+For Gradle, examine:
 
-- `maven-publish` publications và components.
-- `artifactId`, `group`, `version`.
-- POM customization và Gradle Module Metadata.
-- Repository URL, credentials và publish tasks.
-- Sources/Javadoc variants và artifact classifiers.
-- Signing plugin/task nếu có.
+- `maven-publish` publications and components.
+- `artifactId`, `group`, and `version`.
+- POM customizations and Gradle Module Metadata.
+- Repository URLs, credentials, and publish tasks.
+- Sources/Javadoc variants and artifact classifiers.
+- Signing plugins/tasks if present.
 
-Một số repository có chính sách yêu cầu POM, checksum, signature hoặc staging promotion. Hãy kiểm tra hợp đồng với repository manager và pipeline hiện tại trước khi chuyển đổi.
+Some repositories enforce policies requiring POMs, checksums, signatures, or staging promotion. Check contracts with your repository manager and current pipeline before migrating.
 
-### 9.1. Không publish trực tiếp trong giai đoạn so sánh
+### 9.1. Never publish directly to production during comparison
 
-Trong giai đoạn migration, có thể publish vào repository thử nghiệm hoặc local staging riêng. Không dùng cùng tọa độ release trong repository production để thử nghiệm, vì release version nên bất biến.
+During migration, publish to a test repository or isolated local staging directory. Never use real release coordinates in a production repository for testing, because release versions must remain immutable.
 
-### 9.2. Giữ release bất biến
+### 9.2. Keep releases immutable
 
-Nếu build mới tạo artifact khác dưới cùng GAV/version, consumer có thể nhận nội dung khác nhau tùy cache và thời điểm tải. Dùng version thử nghiệm hoặc repository tạm; chỉ phát hành version chính thức khi đã hoàn tất so sánh và được duyệt.
+If the new build produces a different artifact under the same GAV/version, consumers can receive inconsistent contents depending on caches and fetch timing. Use test versions or temporary repositories; publish official versions only once comparisons pass and are approved.
 
-## 10. Kiểm chứng sau chuyển đổi theo nhiều lớp
+## 10. Multi-layered post-migration verification
 
-Không có một phép so sánh duy nhất đủ để chứng minh hợp đồng đầu ra được giữ nguyên. Nên kiểm chứng theo nhiều lớp:
+No single check proves the output contract is intact. Verify across multiple layers:
 
-1. **Metadata:** tọa độ, tên file, classifier, extension, manifest và publication metadata.
-2. **Archive structure:** danh sách class/resource, service descriptors, module entries và license files.
-3. **Dependency contract:** POM/Gradle metadata và classpath consumer thực tế.
-4. **API/ABI:** public API và binary compatibility.
-5. **Runtime behavior:** khởi động ứng dụng, đọc resource, load service và chạy luồng chính.
-6. **Verification behavior:** test, coverage, static analysis và security checks.
-7. **Release behavior:** publish, checksum, signature, provenance và repository retrieval.
-8. **Reproducibility:** build lặp lại và so sánh digest hoặc nội dung đã chuẩn hóa.
+1. **Metadata:** coordinates, filenames, classifiers, extensions, manifests, and publication metadata.
+2. **Archive structure:** class/resource lists, service descriptors, module entries, and license files.
+3. **Dependency contract:** POM/Gradle metadata and real consumer classpaths.
+4. **API/ABI:** public API and binary compatibility.
+5. **Runtime behavior:** application startup, resource loading, service loading, and core flows.
+6. **Verification behavior:** tests, coverage, static analysis, and security checks.
+7. **Release behavior:** publishing, checksums, signatures, provenance, and repository retrieval.
+8. **Reproducibility:** repeated builds comparing digests or normalized contents.
 
-## 11. So sánh artifact bằng công cụ JDK
+## 11. Comparing artifacts using JDK tools
 
-### 11.1. Liệt kê nội dung JAR
+### 11.1. Listing JAR contents
 
 ```bash
 jar tf build/libs/order-api-2.3.0.jar > new-jar-entries.txt
@@ -376,28 +376,28 @@ jar tf baseline/order-api-2.3.0.jar > old-jar-entries.txt
 diff -u old-jar-entries.txt new-jar-entries.txt
 ```
 
-Trên Windows PowerShell có thể dùng `Compare-Object` để so sánh hai danh sách. Hãy chú ý thứ tự entry: nếu mục tiêu chỉ là so sánh tập đường dẫn, có thể chuẩn hóa thứ tự trước khi diff.
+On Windows PowerShell, `Compare-Object` can compare the two lists. Mind entry ordering: if the goal is comparing only the set of paths, sort entries before diffing.
 
-### 11.2. Đọc manifest
+### 11.2. Inspecting the manifest
 
 ```bash
 unzip -p build/libs/order-api-2.3.0.jar META-INF/MANIFEST.MF
 ```
 
-So sánh các attribute quan trọng như `Main-Class`, `Implementation-Version`, `Automatic-Module-Name`, `Multi-Release` và custom build metadata.
+Compare critical attributes such as `Main-Class`, `Implementation-Version`, `Automatic-Module-Name`, `Multi-Release`, and custom build metadata.
 
-### 11.3. So sánh checksum
+### 11.3. Comparing checksums
 
 ```bash
 sha256sum baseline/order-api-2.3.0.jar
 sha256sum build/libs/order-api-2.3.0.jar
 ```
 
-Digest khác nhau cho biết byte khác nhau, nhưng không tự chứng minh artifact mới sai. Archive có thể chứa timestamp, thứ tự ZIP entry hoặc metadata build khác nhau dù class/resource tương đương. Cần kết hợp digest với structural/semantic comparison.
+Different digests indicate different bytes, but do not automatically prove the new artifact is broken. Archives can differ in timestamps, ZIP entry ordering, or build metadata while containing equivalent classes and resources. Combine digests with structural/semantic comparison.
 
-## 12. So sánh nội dung archive sau khi chuẩn hóa
+## 12. Comparing normalized archive contents
 
-Để so sánh sâu, có thể giải nén hai JAR vào thư mục tạm rồi so sánh nội dung từng entry:
+For deep comparison, extract both JARs into temporary directories and diff each entry:
 
 ```bash
 mkdir old-unpacked new-unpacked
@@ -406,38 +406,38 @@ mkdir old-unpacked new-unpacked
 diff -ru old-unpacked new-unpacked
 ```
 
-Trên Windows có thể dùng `jar xf` trong hai thư mục riêng và `Compare-Object`, hoặc công cụ diff directory.
+On Windows, extract with `jar xf` into two separate directories and use `Compare-Object` or a directory diff tool.
 
-Khi so sánh, phân loại khác biệt:
+When comparing, classify differences:
 
-- Khác biệt mong đợi do timestamp/manifest build metadata.
-- Khác biệt do compiler/JDK hoặc bytecode target.
-- Khác biệt không mong muốn ở class/resource.
-- Metadata bị thiếu hoặc thừa.
-- File phụ được tạo thêm/bỏ đi.
+- Expected differences from timestamps or manifest build metadata.
+- Differences caused by compiler/JDK or bytecode target.
+- Unexpected differences in classes or resources.
+- Missing or extra metadata.
+- Added or removed auxiliary files.
 
-Không nên xóa khác biệt khỏi báo cáo chỉ vì chúng làm digest không khớp. Hãy xác định nguyên nhân và quyết định khác biệt nào được chấp nhận.
+Do not exclude differences from reports just because they break digest matching. Identify root causes and decide which differences are acceptable.
 
-## 13. Kiểm tra API và binary compatibility
+## 13. Checking API and binary compatibility
 
-Một thư viện có thể có cùng tọa độ nhưng thay đổi public API. Consumer đã compile với bản cũ có thể gặp `NoSuchMethodError`, `NoClassDefFoundError` hoặc lỗi linkage khi chạy với artifact mới.
+A library can keep identical coordinates while altering its public API. Consumers compiled against the old release can hit `NoSuchMethodError`, `NoClassDefFoundError`, or linkage errors against the new artifact.
 
-Có thể dùng công cụ API comparison hoặc binary compatibility validator để so sánh public API giữa artifact baseline và artifact sau chuyển đổi. Những điều cần xem:
+Use API comparison or binary compatibility validation tools to compare public APIs between baseline and migrated artifacts. Check:
 
-- Public/protected class, method, field và constructor.
-- Generic signatures và annotations có ý nghĩa với consumer.
-- Superclass/interface hierarchy.
-- Checked exceptions và visibility.
-- Module exports và service declarations.
-- Java bytecode target và runtime compatibility.
+- Public/protected classes, methods, fields, and constructors.
+- Generic signatures and consumer-visible annotations.
+- Superclass/interface hierarchies.
+- Checked exceptions and visibility modifiers.
+- Module exports and service declarations.
+- Java bytecode target and runtime compatibility.
 
-Nếu mục tiêu migration chỉ là thay build tool, API không nên thay đổi ngoài dự kiến. Nếu API có thay đổi, hãy xử lý như một thay đổi sản phẩm/versioning riêng, không gộp âm thầm vào migration.
+If the migration's scope is strictly changing build tools, the API should not change unexpectedly. If API changes occur, treat them as a product/versioning change separately—never bundle them silently into the migration.
 
-## 14. Kiểm tra consumer bằng artifact đã publish
+## 14. Verifying consumers with published artifacts
 
-Một producer build pass chưa đủ. Hãy tạo một project consumer nhỏ, chỉ dùng artifact được publish từ build mới trong repository thử nghiệm.
+A passing producer build is not enough. Create a small consumer project consuming only the artifact published from the new build into a test repository.
 
-Ví dụ consumer Maven:
+Maven consumer example:
 
 ```xml
 <dependency>
@@ -447,7 +447,7 @@ Ví dụ consumer Maven:
 </dependency>
 ```
 
-Consumer Gradle:
+Gradle consumer example:
 
 ```groovy
 dependencies {
@@ -455,169 +455,169 @@ dependencies {
 }
 ```
 
-Kiểm tra consumer:
+Verify in the consumer:
 
-- Resolve artifact từ repository như người dùng thực tế.
-- Compile code sử dụng public API.
-- Chạy test cần dependency runtime.
-- Đọc resource và service provider.
-- Kiểm tra dependency graph và version mediation.
-- Xác nhận sources/Javadoc metadata nếu đó là một phần hợp đồng.
+- Artifact resolves from the repository like a real user.
+- Code compiles against the public API.
+- Tests requiring runtime dependencies pass.
+- Resources and service providers load properly.
+- Dependency graph and version mediation behave properly.
+- Sources/Javadoc metadata resolve if part of the contract.
 
-Không dùng `project(':order-api')` trong consumer test nếu mục tiêu là xác minh publication metadata. Project dependency có thể bỏ qua lỗi trong POM hoặc Gradle Module Metadata.
+Do not use `project(':order-api')` in consumer verification when the goal is validating publication metadata. Project dependencies bypass errors in POMs or Gradle Module Metadata.
 
-## 15. Kiểm chứng runtime và packaging
+## 15. Verifying runtime and packaging
 
-Với application, hãy chạy artifact sau chuyển đổi trong môi trường gần production.
+For applications, run the migrated artifact in a production-like environment.
 
-Ví dụ:
+Example:
 
 ```bash
 java -jar build/libs/order-service-2.3.0.jar
 ```
 
-Kiểm tra:
+Verify:
 
-- Manifest có main class đúng.
-- Dependency cần thiết có mặt trên runtime classpath hoặc được đóng gói đúng.
-- Resource cấu hình được tìm thấy.
-- SPI/framework metadata được merge đúng.
-- Native library hoặc file phụ được đóng gói/đặt đúng vị trí.
-- Shutdown hook, logging và startup behavior vẫn hoạt động.
+- Manifest specifies the right main class.
+- Required dependencies are present on the runtime classpath or packaged properly.
+- Configuration resources are found.
+- SPI/framework metadata is merged properly.
+- Native libraries or auxiliary files are packaged/placed correctly.
+- Shutdown hooks, logging, and startup behavior work properly.
 
-Với library, tạo integration test consumer. Với application, thực hiện smoke test hoặc deployment thử nghiệm bằng chính artifact đã tạo, không chỉ chạy class từ IDE.
+For libraries, build consumer integration tests. For applications, run smoke tests or trial deployments using the actual built artifact, not just running classes from an IDE.
 
-## 16. So sánh kết quả CI trước và sau chuyển đổi
+## 16. Comparing CI results before and after migration
 
-CI là nơi xác nhận build mới hoạt động trong môi trường sạch và tự động. Hãy chạy hai pipeline trên cùng commit hoặc cùng source snapshot để giảm khác biệt đầu vào.
+CI is where you verify the new build works in a clean, automated environment. Run both pipelines on the exact same commit or source snapshot to minimize input differences.
 
-Một bảng so sánh có thể gồm:
+A comparison table can cover:
 
-| Hạng mục | Build cũ | Build mới | Kết quả mong muốn |
+| Item | Old build | New build | Expected outcome |
 |---|---|---|---|
-| JDK/toolchain | Ghi nhận baseline | Ghi nhận cấu hình mới | Tương đương hoặc thay đổi có chủ đích. |
-| Compile | Thành công | Thành công | Cùng source/API và target phù hợp. |
-| Unit tests | Pass/fail/skip count | Pass/fail/skip count | Không bỏ sót test; khác biệt được giải thích. |
-| Integration tests | Các suite đã chạy | Các suite đã chạy | Cùng gate bắt buộc. |
-| Static analysis | Report/status | Report/status | Không mất gate hoặc report. |
-| Artifact set | Danh sách file | Danh sách file | Cùng contract hoặc thay đổi được duyệt. |
-| Coordinates | GAV/variant | GAV/variant | Giữ tương thích consumer. |
-| Archive contents | Inventory | Inventory | Khác biệt có giải thích. |
-| Dependency metadata | POM/Gradle metadata | Metadata mới | Consumer nhận classpath tương đương. |
-| Publish | Repository/credentials | Repository/credentials | Đúng đích và policy. |
-| Digest/provenance | Record cũ | Record mới | Đầy đủ, truy vết được. |
+| JDK/toolchain | Baseline record | New configuration | Equivalent or intentionally changed. |
+| Compile | Pass | Pass | Same sources/API and compatible target. |
+| Unit tests | Pass/fail/skip counts | Pass/fail/skip counts | No missing tests; differences explained. |
+| Integration tests | Executed suites | Executed suites | Same mandatory gates. |
+| Static analysis | Reports/status | Reports/status | No dropped gates or reports. |
+| Artifact set | File list | File list | Same contract or approved changes. |
+| Coordinates | GAV/variants | GAV/variants | Consumer compatibility preserved. |
+| Archive contents | Inventory | Inventory | Differences explained. |
+| Dependency metadata | POM/Gradle metadata | New metadata | Consumers receive equivalent classpaths. |
+| Publish | Repository/credentials | Repository/credentials | Correct targets and policies. |
+| Digest/provenance | Old record | New record | Complete and traceable. |
 
-Đừng so sánh hai build trên hai commit khác nhau nếu mục tiêu là cô lập ảnh hưởng của build tool. Nếu không thể dùng cùng commit do source migration cần thay đổi build files, hãy giữ phần mã ứng dụng giống nhau và ghi lại mọi thay đổi bắt buộc.
+Do not compare two builds across different commits if isolating the build tool's impact. If build files must change in the same repo, keep application code identical and document every necessary change.
 
-## 17. Chạy song song build cũ và build mới
+## 17. Running old and new builds in parallel
 
-Trong giai đoạn chuyển đổi, có thể chạy hai build trên cùng revision hoặc hai worktree riêng:
+During transition, both builds can run on the same revision or in separate worktrees:
 
 ```text
 Source revision / application code
           |
-          +--> Build tool cũ --> baseline artifacts/reports
+          +--> Old build tool --> baseline artifacts/reports
           |
-          +--> Build tool mới --> candidate artifacts/reports
+          +--> New build tool --> candidate artifacts/reports
                                   |
                                   +--> compare contracts
 ```
 
-Hai build nên dùng output directory riêng, repository thử nghiệm riêng và version thử nghiệm không xung đột. Không để hai build ghi đè cùng artifact hoặc cùng output folder.
+Both builds should use separate output directories, separate test repositories, and non-conflicting test versions. Never let two builds overwrite the same artifacts or output folders.
 
-### 17.1. Cùng source, khác build configuration
+### 17.1. Same source, different build configuration
 
-Nếu chuyển từ Maven sang Gradle, có thể giữ POM cũ trong một nhánh/worktree và thêm Gradle build ở nhánh khác. Chạy cả hai trên cùng commit của mã ứng dụng để so sánh artifact.
+When migrating from Maven to Gradle, you can keep the old POM on one branch/worktree and add Gradle build files on another. Run both on the same application commit to compare artifacts.
 
-Nếu chuyển dần theo module, cần ghi rõ module nào đã chuyển và module nào vẫn dùng build cũ. Không để hai hệ thống cùng publish cùng tọa độ release trong thời gian thử nghiệm.
+If migrating gradually module by module, clearly track which modules migrated and which still use the old build. Never allow both systems to publish the same release coordinates during testing.
 
-### 17.2. Không để hai build làm thay đổi source lẫn nhau
+### 17.2. Prevent builds from mutating shared sources
 
-Generated source, version file hoặc resource filtering có thể sửa workspace. Dùng worktree hoặc checkout riêng để hai build không ghi đè đầu vào của nhau. Nếu cùng workspace, hãy bảo đảm output directory và file sinh ra tách biệt.
+Generated sources, version files, or resource filtering can modify workspace state. Use separate worktrees or clean checkouts so the two builds never overwrite each other's inputs. If sharing a workspace, keep output directories and generated paths strictly separate.
 
-## 18. Kiểm tra reproducibility và tính xác định
+## 18. Checking reproducibility and determinism
 
-Nếu hai lần build cùng source và inputs tạo artifact khác nhau, cần xác định khác biệt có ý nghĩa hay chỉ là metadata không ổn định.
+If two builds from identical sources and inputs produce different artifacts, determine whether the difference is meaningful or merely unstable metadata.
 
-Các nguồn khác biệt thường gặp:
+Common sources of variance:
 
-- Timestamp trong ZIP entry hoặc manifest.
-- Thứ tự archive entries.
-- Absolute path trong debug information hoặc generated file.
-- JDK/compiler/plugin version.
-- Dependency version động hoặc snapshot thay đổi.
-- Locale, timezone và encoding.
-- Build number hoặc CI run ID được ghi vào resource.
-- Generated code phụ thuộc môi trường.
+- Timestamps in ZIP entries or manifests.
+- Archive entry ordering.
+- Absolute paths inside debug info or generated files.
+- JDK/compiler/plugin versions.
+- Dynamic dependency versions or shifting snapshots.
+- Locales, timezones, and encodings.
+- Build numbers or CI run IDs embedded into resources.
+- Environment-dependent generated code.
 
-Build reproducible không nhất thiết yêu cầu mọi file byte giống nhau nếu quy trình có metadata theo lần chạy. Tuy nhiên, phải biết rõ phần nào được phép thay đổi và phần nào cần ổn định. Với artifact release, hãy ưu tiên xác định inputs và kiểm soát nguồn tạo output.
+Reproducible builds do not always demand identical bytes if the workflow embeds per-run metadata. However, know clearly what is allowed to vary and what must stay deterministic. For release artifacts, prioritize pinning inputs and controlling output generation.
 
-### 18.1. Tách metadata truy vết khỏi nội dung cần tái lập
+### 18.1. Separate traceability metadata from reproducible content
 
-Nếu ghi CI run ID hoặc thời gian build vào JAR, hai lần build khác run có thể tạo digest khác nhau. Có thể vẫn đạt yêu cầu traceability nhưng không đạt byte-for-byte reproducibility.
+Embedding CI run IDs or build timestamps into a JAR causes different runs to produce different digests. This may satisfy traceability while breaking byte-for-byte reproducibility.
 
-Hãy quyết định:
+Decide:
 
-- Metadata nào phải nằm trong artifact?
-- Metadata nào có thể lưu trong provenance bên ngoài?
-- Có cần cùng source/inputs tạo đúng cùng digest không?
-- Nếu digest khác, cách xác định khác biệt hợp lệ là gì?
+- Which metadata must reside inside the artifact?
+- Which metadata can live in external provenance?
+- Must identical sources/inputs yield identical digests?
+- If digests differ, how are valid differences verified?
 
-Không nên bỏ metadata truy vết chỉ để digest giống nhau nếu quy trình release yêu cầu provenance. Có thể lưu build run metadata trong attestation gắn với digest thay vì nhúng tất cả vào archive.
+Do not strip traceability metadata solely to match digests if release policies require provenance. Build run metadata can be stored in an attestation bound to the digest rather than embedded inside the archive.
 
-## 19. Bảo toàn signing, checksum và provenance
+## 19. Preserving signing, checksums, and provenance
 
-Build tool mới phải giữ được bước xác minh nguồn gốc và tính toàn vẹn nếu quy trình cũ đang dùng.
+The new build tool must preserve origin and integrity verification steps used by the old workflow.
 
-Kiểm tra:
+Verify:
 
-- Artifact có được ký sau khi mọi biến đổi/đóng gói hoàn tất không?
-- Checksum được tính trên đúng file được publish không?
-- Signature có được upload cùng artifact và metadata không?
-- Provenance gắn đúng digest, commit và builder identity không?
-- SBOM mô tả đúng dependency graph của artifact cuối không?
-- Consumer có thể xác minh signature/attestation bằng trust policy hiện tại không?
+- Are artifacts signed after all transformations and repackaging complete?
+- Are checksums computed on the exact files published?
+- Are signatures uploaded alongside artifacts and metadata?
+- Does provenance bind to the correct digest, commit, and builder identity?
+- Does the SBOM accurately reflect the final artifact's dependency graph?
+- Can consumers verify signatures/attestations under current trust policies?
 
-Không chuyển nguyên một bước ký trước khi shading/repackaging nếu bước sau làm thay đổi bytes. Artifact cuối cùng phải được ký sau các biến đổi nội dung.
+Never leave a signing step before shading/repackaging if later steps modify bytes. The final artifact must be signed after all content transformations finish.
 
-## 20. Release migration theo từng giai đoạn
+## 20. Phased release migration
 
-Một lộ trình an toàn có thể chia thành các giai đoạn:
+A safe rollout can be broken into phases:
 
-1. **Inventory:** ghi lại artifact, metadata, task/goal, CI gate và consumer.
-2. **Baseline:** build sạch bằng hệ thống cũ và lưu artifact/report/digest.
-3. **Parallel implementation:** tạo cấu hình build mới mà không thay đổi contract công khai.
-4. **Local verification:** compile, test, package và so sánh archive.
-5. **Consumer verification:** publish thử vào repository cách ly và kiểm tra bằng project consumer.
-6. **CI comparison:** chạy build cũ và mới trên cùng source revision, so sánh report và output.
-7. **Release rehearsal:** kiểm tra version, tag, signing, checksum, provenance và quyền publish trên môi trường thử.
-8. **Cutover:** chuyển pipeline chính sang build mới sau khi các gate đạt yêu cầu.
-9. **Observation:** theo dõi consumer, deployment và lỗi runtime sau cutover.
-10. **Retirement:** chỉ gỡ build cũ sau khi xác nhận không còn consumer hoặc quy trình phụ thuộc.
+1. **Inventory:** document artifacts, metadata, tasks/goals, CI gates, and consumers.
+2. **Baseline:** run a clean build on the old system and archive artifacts/reports/digests.
+3. **Parallel implementation:** build the new configuration without altering public contracts.
+4. **Local verification:** compile, test, package, and compare archives.
+5. **Consumer verification:** test-publish to an isolated repository and verify with consumer projects.
+6. **CI comparison:** run old and new builds on the same source revision and compare reports and outputs.
+7. **Release rehearsal:** verify versioning, tagging, signing, checksums, provenance, and publish permissions in a staging environment.
+8. **Cutover:** switch the primary pipeline to the new build after all gates pass.
+9. **Observation:** monitor consumers, deployments, and runtime behavior post-cutover.
+10. **Retirement:** remove the old build only after confirming no consumers or workflows depend on it.
 
-Không nên xóa build cũ ngay khi build mới chạy được. Giữ một khoảng thời gian quan sát và có kế hoạch quay lại nếu contract bị phá vỡ.
+Do not delete the old build the instant the new build passes once. Keep an observation window and a rollback plan in case a contract breaks.
 
-## 21. Tiêu chí chấp nhận sau chuyển đổi
+## 21. Post-migration acceptance criteria
 
-Trước khi coi migration hoàn tất, nhóm có thể yêu cầu các điều kiện sau:
+Before declaring migration complete, teams can require:
 
-- Tất cả tọa độ artifact công khai giữ nguyên hoặc đã có kế hoạch version/breaking change được duyệt.
-- Tên file, classifier và extension cần thiết vẫn được tạo.
-- Nội dung archive có các class/resource/metadata cần thiết.
-- Manifest và runtime entry point hoạt động.
-- Dependency metadata được consumer Maven/Gradle resolve đúng.
-- Unit/integration/verification gates bắt buộc đều chạy và có report.
-- Publish vào đúng repository với release/snapshot policy phù hợp.
-- Checksum, signature, SBOM và provenance được tạo/xác minh theo yêu cầu.
-- Artifact sau publish có digest khớp với artifact đã kiểm tra.
-- CI có thể tái hiện build từ checkout sạch và wrapper/toolchain đã khóa.
-- Các khác biệt đã được ghi nhận, giải thích và chấp thuận.
+- All public artifact coordinates remain intact or follow an approved version/breaking-change plan.
+- Required filenames, classifiers, and extensions are still produced.
+- Archive contents contain all required classes, resources, and metadata.
+- Manifests and runtime entry points work.
+- Dependency metadata resolves cleanly for Maven and Gradle consumers.
+- Mandatory unit, integration, and verification gates run and emit reports.
+- Publishing targets the right repositories following release/snapshot policies.
+- Checksums, signatures, SBOMs, and provenance are generated/verified as required.
+- Published artifacts match the digests of verified builds.
+- CI reproduces builds from clean checkouts with locked wrappers and toolchains.
+- All differences are documented, explained, and approved.
 
-Tiêu chí cần được điều chỉnh theo loại project. Một library, application, plugin và platform/BOM có các hợp đồng đầu ra khác nhau.
+Tailor criteria to project type. Libraries, applications, plugins, and platforms/BOMs have distinct output contracts.
 
-## 22. Ví dụ: chuyển một library từ Maven sang Gradle
+## 22. Example: migrating a library from Maven to Gradle
 
-Giả sử library cũ có:
+Suppose the existing library has:
 
 ```text
 GAV: com.example.orders:order-api:2.3.0
@@ -628,9 +628,9 @@ Files:
   order-api-2.3.0.pom
 ```
 
-POM khai báo `logging-api` là dependency compile và `metrics-runtime` là runtime dependency. Project cũng tạo manifest có implementation version và publish sources/Javadoc.
+The POM declares `logging-api` as a `compile` dependency and `metrics-runtime` as a `runtime` dependency. The project also populates manifest implementation version attributes and publishes sources/Javadoc.
 
-Build Gradle mới có thể cấu hình:
+The new Gradle build can be configured as:
 
 ```groovy
 plugins {
@@ -670,23 +670,23 @@ publishing {
 }
 ```
 
-Đây là điểm bắt đầu, không phải bằng chứng migration hoàn tất. Cần publish vào repository thử nghiệm, tải POM/Gradle metadata và artifact về, kiểm tra sources/Javadoc JAR, so sánh dependency graph và chạy consumer test.
+This is a starting point, not proof of a complete migration. Publish to a test repository, fetch the POM/Gradle metadata and artifacts, inspect sources/Javadoc JARs, compare dependency graphs, and run consumer tests.
 
-Nếu consumer Maven cũ chỉ đọc POM còn consumer Gradle mới đọc Gradle Module Metadata, hai nhóm có thể nhìn thấy metadata khác nhau. Hãy kiểm tra cả hai loại consumer để đảm bảo hợp đồng được giữ theo yêu cầu.
+If older Maven consumers read only POMs while newer Gradle consumers read Gradle Module Metadata, the two groups may observe different metadata. Test both consumer types to ensure the contract holds as required.
 
-## 23. Ví dụ: chuyển một application từ Gradle sang Maven
+## 23. Example: migrating an application from Gradle to Maven
 
-Giả sử ứng dụng Gradle tạo fat JAR có:
+Suppose a Gradle application builds a fat JAR with:
 
-- Tên `order-service-2.3.0-all.jar`.
+- Filename `order-service-2.3.0-all.jar`.
 - Manifest `Main-Class: com.example.orders.Main`.
-- Service descriptors được merge.
-- Resource `application.yml` được đưa vào archive.
-- Unit và integration tests chạy trong CI.
+- Merged service descriptors.
+- Resource `application.yml` bundled in the archive.
+- Unit and integration tests running in CI.
 
-Khi chuyển sang Maven, cần cấu hình Shade Plugin với service transformer, manifest transformer, resource filtering phù hợp và các execution test tương đương. Chỉ khai báo `maven-jar-plugin` rồi chạy `package` có thể tạo JAR thường không chứa dependency, khác hẳn hợp đồng fat JAR ban đầu.
+When migrating to Maven, configure the Shade Plugin with service transformers, manifest transformers, proper resource filtering, and equivalent test executions. Configuring only `maven-jar-plugin` and running `package` produces a thin JAR without dependencies, breaking the original fat JAR contract.
 
-Sau chuyển đổi, kiểm tra:
+After migrating, inspect:
 
 ```bash
 jar tf target/order-service-2.3.0.jar
@@ -695,84 +695,84 @@ unzip -p target/order-service-2.3.0.jar META-INF/services/com.example.spi.OrderP
 java -jar target/order-service-2.3.0.jar
 ```
 
-Tên file thực tế phụ thuộc cấu hình Maven final name và Shade output. Hãy giữ tên artifact mà deployment pipeline đang mong đợi hoặc cập nhật consumer/deployment contract có chủ đích.
+Actual filenames depend on Maven final-name and Shade output settings. Preserve the filename expected by deployment pipelines, or intentionally update the consumer/deployment contract.
 
-## 24. Rollback và xử lý khác biệt
+## 24. Rollback and handling differences
 
-Trong migration, một khác biệt không nhất thiết là lỗi. Điều quan trọng là phân loại:
+During migration, a difference is not automatically a bug. Categorize it carefully:
 
-| Loại khác biệt | Cách quyết định |
+| Difference category | How to decide |
 |---|---|
-| Khác biệt không mong muốn | Sửa cấu hình mới để khôi phục contract. |
-| Khác biệt do metadata thời gian/build ID | Xác định có cần reproducibility byte-for-byte hay không; chuyển metadata phù hợp sang provenance nếu được chấp thuận. |
-| Khác biệt API/ABI | Đánh giá như breaking change, versioning và compatibility riêng. |
-| Khác biệt dependency graph | Kiểm tra consumer classpath và runtime; sửa scope/configuration. |
-| Khác biệt report/task | Xác nhận CI gate vẫn chạy và downstream nhận đúng report. |
-| Khác biệt publish/signature | Kiểm tra repository policy, signing order và artifact digest. |
+| Unintended difference | Fix the new configuration to restore the contract. |
+| Timestamp/build-ID metadata difference | Decide whether byte-for-byte reproducibility is required; move metadata to provenance if approved. |
+| API/ABI difference | Treat separately as a breaking change, versioning, and compatibility issue. |
+| Dependency graph difference | Inspect consumer classpaths and runtime; adjust scopes/configurations. |
+| Report/task difference | Ensure CI gates still run and downstream tools receive expected reports. |
+| Publish/signature difference | Check repository policies, signing order, and artifact digests. |
 
-Nếu migration làm hỏng contract sau cutover, rollback cần khôi phục pipeline/build configuration cũ và tiếp tục dùng artifact/version đã phát hành. Không overwrite release artifact đã publish để “sửa” migration; phát hành version mới theo chính sách nếu nội dung cần thay đổi.
+If migration breaks a contract after cutover, rollback should restore the old pipeline/build configuration and stick to already released artifacts/versions. Never overwrite a published release artifact to "patch" a migration; release a new version per policy if contents must change.
 
-## 25. Những hiểu nhầm thường gặp
+## 25. Common misconceptions
 
-### “Build mới thành công nghĩa là chuyển đổi hoàn tất”
+### "The new build succeeded, so migration is complete"
 
-Không. Build success chỉ cho biết các task/goal được gọi đã hoàn thành theo cấu hình mới. Nó không chứng minh consumer metadata, artifact inventory, runtime behavior hoặc release workflow tương đương.
+No. Build success only means the invoked tasks/goals completed under the new config. It does not prove consumer metadata, artifact inventories, runtime behavior, or release workflows are equivalent.
 
-### “JAR có cùng class là artifact tương đương”
+### "JARs with the same classes are equivalent artifacts"
 
-Không nhất thiết. Manifest, resource, service descriptors, dependency metadata, classifier, signature và cách khởi chạy cũng là một phần của hợp đồng.
+Not necessarily. Manifests, resources, service descriptors, dependency metadata, classifiers, signatures, and startup behavior are also part of the contract.
 
-### “Cùng tên file nghĩa là cùng artifact”
+### "Same filename means same artifact"
 
-Không. Nội dung byte có thể khác. Hãy dùng digest và kiểm tra nội dung archive.
+No. Byte contents can differ. Use digests and inspect archive contents.
 
-### “POM và Gradle Module Metadata luôn mô tả dependency giống nhau”
+### "POM and Gradle Module Metadata always describe identical dependencies"
 
-Không. Gradle có variant-aware metadata; Maven consumer chủ yếu dùng POM. Hãy kiểm tra từng loại consumer và metadata được publish.
+No. Gradle uses variant-aware metadata; Maven consumers primarily read POMs. Inspect each consumer type and published metadata.
 
-### “Có thể so sánh hai JAR chỉ bằng SHA-256”
+### "Two JARs can be compared using SHA-256 alone"
 
-Digest cho biết bytes có giống nhau hay không. Nếu khác, cần structural/semantic comparison để biết khác biệt có ý nghĩa gì. Nếu giống, đó là bằng chứng mạnh về cùng nội dung byte nhưng vẫn cần xác định provenance của file.
+Digests show whether bytes match. When they differ, structural/semantic comparison is needed to see what the difference means. Even when they match, file provenance still matters.
 
-### “Chỉ cần chạy unit test sau chuyển đổi”
+### "Only unit tests need to run after migration"
 
-Không. Cần chạy các verification gate mà release hiện tại yêu cầu, bao gồm integration test, static analysis, packaging và consumer/runtime checks nếu có.
+No. All verification gates required by current releases must run, including integration tests, static analysis, packaging, and consumer/runtime checks where applicable.
 
-### “Có thể publish thử cùng version release”
+### "You can test-publish using the same release version"
 
-Không nên. Release artifact cần bất biến. Hãy dùng version thử nghiệm và repository cách ly cho quá trình so sánh.
+Do not do this. Release artifacts must be immutable. Use test versions and isolated repositories for comparisons.
 
-## 26. Thực hành: giữ hợp đồng đầu ra khi đổi build tool
+## 26. Practice: preserving output contracts during a build tool switch
 
-Trong một project Java thử nghiệm, hãy mô phỏng chuyển đổi Maven sang Gradle hoặc ngược lại:
+In a test Java project, simulate migrating Maven to Gradle or vice versa:
 
-1. Chọn commit baseline và ghi lại JDK, build tool version, plugin và lệnh CI.
-2. Build sạch bằng hệ thống cũ; lưu artifact, test report, dependency metadata và digest.
-3. Lập inventory GAV, tên file, classifier, extension, manifest, resource và dependency graph.
-4. Tạo cấu hình build mới với cùng source code và version thử nghiệm.
-5. Chạy compile, unit test, integration test và các gate tương đương.
-6. Tạo artifact và so sánh danh sách archive entries, manifest và resource.
-7. So sánh API/ABI và dependency metadata.
-8. Publish vào repository thử nghiệm, sau đó tạo consumer Maven và Gradle để resolve artifact.
-9. Chạy smoke/integration test trên artifact đã publish.
-10. Kiểm tra checksum, signing, SBOM/provenance nếu dự án có yêu cầu.
-11. Chạy CI cũ và mới trên cùng source revision, ghi lại mọi khác biệt.
-12. Chỉ cutover khi các khác biệt được giải thích và các tiêu chí chấp nhận đã đạt.
+1. Pick a baseline commit and record JDK, build tool versions, plugins, and CI commands.
+2. Run a clean build on the old system; save artifacts, test reports, dependency metadata, and digests.
+3. Inventory GAV, filenames, classifiers, extensions, manifests, resources, and dependency graphs.
+4. Create the new build configuration using the exact same source code and a test version.
+5. Run compilation, unit tests, integration tests, and equivalent gates.
+6. Build artifacts and compare archive entry lists, manifests, and resources.
+7. Compare API/ABI and dependency metadata.
+8. Publish to a test repository, then build Maven and Gradle consumers to resolve the artifact.
+9. Run smoke/integration tests against the published artifact.
+10. Verify checksums, signing, and SBOM/provenance if required by the project.
+11. Run old and new CI pipelines on the same source revision and document any differences.
+12. Cut over only once differences are explained and acceptance criteria are met.
 
-Sau khi thực hành, hãy tự trả lời:
+After completing the exercise, answer for yourself:
 
-- Hợp đồng đầu ra bao gồm những gì ngoài file JAR?
-- Vì sao cần baseline trước khi thay build tool?
-- Maven scope và Gradle `api`/`implementation` cần được ánh xạ theo nguyên tắc nào?
-- Vì sao consumer test cần dùng artifact đã publish thay vì project dependency?
-- Digest khác nhau có luôn nghĩa là migration sai không?
-- Làm sao xác nhận integration test và static analysis vẫn chạy?
-- Vì sao không nên publish thử vào cùng tọa độ release?
-- Làm thế nào để bảo toàn signing, checksum và provenance?
-- Điều kiện nào cần đạt trước cutover và rollback?
+- What does the output contract include beyond the JAR file?
+- Why is a baseline required before changing build tools?
+- By what principles should Maven scopes and Gradle `api`/`implementation` be mapped?
+- Why must consumer tests use published artifacts instead of project dependencies?
+- Do differing digests always mean the migration is wrong?
+- How do you confirm integration tests and static analysis still execute?
+- Why should test publications never reuse release coordinates?
+- How are signing, checksums, and provenance preserved?
+- What conditions must hold before cutover and rollback?
 
-## 27. Kết luận
+## 27. Summary
 
-Chuyển đổi build tool cần giữ những cam kết mà consumer và quy trình phát hành đang dựa vào: artifact coordinates, tên file/classifier, nội dung archive, dependency metadata, API/ABI, test gates, publication, signature và provenance. Build mới chạy thành công chưa đủ để chứng minh các cam kết đó vẫn được giữ.
+Build tool migration must preserve the commitments consumers and release workflows rely on: artifact coordinates, filenames/classifiers, archive contents, dependency metadata, API/ABI, test gates, publications, signatures, and provenance. A passing build command on the new tool is not enough to prove those commitments hold.
 
-Hãy lập baseline từ một source revision xác định, mô tả output contract và consumer, ánh xạ ý nghĩa giữa hai build model, rồi kiểm chứng theo nhiều lớp: metadata, archive structure, dependency graph, API, runtime, CI và release. Dùng artifact thử nghiệm và consumer project thực tế, so sánh digest cùng nội dung đã chuẩn hóa, ghi nhận mọi khác biệt và chỉ cutover khi các tiêu chí chấp nhận đạt yêu cầu. Cách tiếp cận này giúp thay đổi công cụ build mà không làm mất khả năng tương thích, vận hành và truy vết của artifact.
+Capture a baseline from a fixed source revision, document output contracts and consumers, map semantics between the two build models, and verify across multiple layers: metadata, archive structure, dependency graphs, APIs, runtime, CI, and releases. Use test artifacts and real consumer projects, compare digests alongside normalized contents, record every difference, and cut over only when acceptance criteria are satisfied. This approach lets you change build tools without sacrificing artifact compatibility, operability, or traceability.

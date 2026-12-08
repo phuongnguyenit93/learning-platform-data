@@ -1,78 +1,78 @@
-# Tín hiệu, kết thúc mềm, kết thúc cưỡng bức và thu dọn tài nguyên
+# Signals, Graceful Shutdown, Forced Termination, and Resource Cleanup
 
-Trong mô-đun **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**, người học xây dựng kiến thức nền tảng về hệ thống máy tính từ biểu diễn nhị phân, logic số, CPU, bộ nhớ và biên dịch đến tiến trình, luồng và hệ điều hành. Người học kết nối cơ chế lưu trữ, mạng, ảo hóa, container và hệ phân tán để giải thích hiệu năng, đồng bộ và độ tin cậy. Trong chương **Tiến trình**, bài này giải thích cách một tiến trình nhận yêu cầu dừng, kết thúc có kiểm soát, bị buộc dừng và giải phóng tài nguyên.
+In the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module, learners build foundational knowledge of computer systems from binary representation, digital logic, CPU, memory, and compilation to processes, threads, and operating systems. Learners connect storage mechanisms, networking, virtualization, containers, and distributed systems to explain performance, synchronization, and reliability. In the **Processes** chapter, this lesson explains how a process receives a stop request, terminates in a controlled manner, is forcibly terminated, and releases resources.
 
-Một tiến trình thường quản lý nhiều loại tài nguyên cùng lúc: bộ nhớ, tệp, socket mạng, kết nối cơ sở dữ liệu, luồng công việc và tiến trình con. Khi tiến trình kết thúc, hệ điều hành có thể thu hồi nhiều tài nguyên ở cấp hệ thống, nhưng chỉ ứng dụng mới biết cách hoàn tất công việc đang dang dở và giữ dữ liệu ở trạng thái nhất quán. Vì vậy, cách dừng tiến trình ảnh hưởng trực tiếp đến độ tin cậy của chương trình.
+A process typically manages multiple kinds of resources simultaneously: memory, files, network sockets, database connections, worker threads, and child processes. When a process terminates, the operating system can reclaim many system-level resources, yet only the application knows how to finish in-flight work and keep data in a consistent state. Therefore, how a process is stopped directly affects program reliability.
 
-## 1. Tín hiệu là thông báo điều khiển tiến trình
+## 1. Signals Are Process Control Notifications
 
-**Tín hiệu (signal)** là một thông báo mà hệ điều hành hoặc một tiến trình khác gửi đến tiến trình đích để báo rằng một sự kiện cần được xử lý. Tín hiệu thường dùng để yêu cầu tiến trình dừng, thông báo người dùng đã nhấn Ctrl+C, báo lỗi khi thực thi hoặc thông báo trạng thái của tiến trình con.
+A **signal** is a notification sent by the operating system or another process to a target process to report that an event requires handling. Signals are commonly used to request that a process stop, notify it that the user pressed Ctrl+C, report execution faults, or report child process status changes.
 
-Trên các hệ điều hành kiểu Unix, tín hiệu có thể phát sinh từ nhiều nguồn:
+On Unix-style operating systems, signals can originate from several sources:
 
-- Người dùng nhấn tổ hợp phím như Ctrl+C trong terminal.
-- Một tiến trình khác gửi tín hiệu bằng lời gọi hệ thống hoặc lệnh như **kill**.
-- Hệ điều hành phát hiện tình huống đặc biệt, chẳng hạn tiến trình truy cập vùng nhớ không hợp lệ.
-- Trình quản lý dịch vụ hoặc bộ giám sát yêu cầu một tiến trình dừng.
+- A user pressing key combinations such as Ctrl+C in a terminal.
+- Another process sending a signal via a system call or command such as **kill**.
+- The operating system detecting a special condition, such as a process accessing an invalid memory region.
+- A service manager or supervisor requesting a process to stop.
 
-Tín hiệu là cơ chế thông báo và điều khiển, không phải kênh truyền dữ liệu tùy ý. Chương trình không nên dùng tín hiệu thông thường để gửi một lượng lớn thông tin. Trên POSIX, các tín hiệu thông thường đang chờ có thể được gộp lại: nếu cùng một tín hiệu xuất hiện nhiều lần trước khi tiến trình xử lý nó, chương trình có thể chỉ nhận biết một lần. Tín hiệu thời gian thực có quy tắc xếp hàng riêng.
+A signal is a notification and control mechanism, not an arbitrary data-transfer channel. Programs should not use standard signals to send large amounts of information. On POSIX, pending standard signals can coalesce: if the same signal occurs multiple times before the process handles it, the program may observe it only once. Real-time signals have separate queuing rules.
 
-### Cách tiến trình phản ứng với tín hiệu
+### How a Process Responds to a Signal
 
-Khi một tín hiệu được gửi đến, tiến trình có thể phản ứng theo một trong các cách sau:
+When a signal arrives, a process can respond in one of the following ways:
 
-1. **Hành động mặc định:** hệ điều hành áp dụng hành động được định nghĩa cho tín hiệu đó, chẳng hạn kết thúc tiến trình, tạm dừng hoặc bỏ qua tín hiệu.
-2. **Bỏ qua:** tiến trình yêu cầu hệ điều hành không thực hiện hành động đối với tín hiệu đó, nếu loại tín hiệu cho phép.
-3. **Bắt và xử lý:** chương trình đăng ký một hàm xử lý tín hiệu (signal handler) để nhận biết và phản ứng với sự kiện.
+1. **Default action:** the operating system applies the action defined for that signal, such as terminating the process, pausing it, or ignoring the signal.
+2. **Ignore:** the process asks the operating system to take no action for that signal, if the signal type allows it.
+3. **Catch and handle:** the program registers a signal handler function to recognize and react to the event.
 
-Một số tín hiệu đặc biệt không thể bị bắt, bỏ qua hoặc chặn. Trên POSIX, **SIGKILL** và **SIGSTOP** thuộc nhóm này. SIGKILL yêu cầu kết thúc tiến trình; SIGSTOP yêu cầu tạm dừng tiến trình. SIGSTOP không kết thúc tiến trình và SIGCONT có thể yêu cầu tiến trình tiếp tục chạy.
+Some special signals cannot be caught, ignored, or blocked. On POSIX, **SIGKILL** and **SIGSTOP** belong to this group. `SIGKILL` requests terminating the process; `SIGSTOP` requests pausing the process. `SIGSTOP` does not terminate the process, and `SIGCONT` can request the process to resume running.
 
-Một số tín hiệu POSIX thường gặp:
+Common POSIX signals:
 
-| Tín hiệu | Ý nghĩa thường gặp | Hành động mặc định hoặc lưu ý |
+| Signal | Common meaning | Default action or notes |
 |---|---|---|
-| SIGINT | Người dùng yêu cầu ngắt, thường qua Ctrl+C | Kết thúc tiến trình nếu không được xử lý |
-| SIGTERM | Yêu cầu tiến trình kết thúc | Kết thúc tiến trình nếu chương trình không xử lý tín hiệu |
-| SIGKILL | Buộc tiến trình kết thúc ngay | Không thể bắt, bỏ qua hoặc chặn |
-| SIGSTOP | Tạm dừng tiến trình | Không thể bắt, bỏ qua hoặc chặn |
-| SIGCONT | Tiếp tục tiến trình đang bị tạm dừng | Cho phép tiến trình chạy tiếp |
-| SIGHUP | Terminal hoặc phiên điều khiển bị ngắt | Hành động mặc định thường là kết thúc; một số dịch vụ dùng tín hiệu này cho mục đích riêng |
-| SIGCHLD | Tiến trình con thay đổi trạng thái | Thường dùng để cha biết cần kiểm tra hoặc thu nhận trạng thái của con |
+| SIGINT | User requests interrupt, typically via Ctrl+C | Terminates process if unhandled |
+| SIGTERM | Requests process termination | Terminates process if program does not handle the signal |
+| SIGKILL | Forces immediate process termination | Cannot be caught, ignored, or blocked |
+| SIGSTOP | Pauses process | Cannot be caught, ignored, or blocked |
+| SIGCONT | Resumes a paused process | Allows process to continue running |
+| SIGHUP | Terminal or controlling session disconnected | Default action is typically termination; some services use this signal for their own purposes |
+| SIGCHLD | Child process changed state | Commonly used to notify the parent to check or reap child status |
 
-Tên và một số chi tiết tín hiệu phụ thuộc hệ điều hành. Bảng trên mô tả quy ước phổ biến của POSIX; chương trình đa nền tảng cần dùng cơ chế điều khiển tiến trình phù hợp với từng hệ điều hành.
+Signal names and certain details depend on the operating system. The table above describes common POSIX conventions; cross-platform programs must use process-control mechanisms appropriate to each operating system.
 
-### Lệnh kill không đồng nghĩa với kết thúc cưỡng bức
+### The `kill` Command Does Not Mean Forced Termination
 
-Trên Unix/Linux, lệnh **kill** gửi một tín hiệu đến tiến trình. Nếu không chỉ định tín hiệu, lệnh thường gửi SIGTERM. Vì vậy, tên lệnh không có nghĩa là tiến trình chắc chắn bị chấm dứt ngay lập tức.
+On Unix/Linux, the **kill** command sends a signal to a process. If no signal is specified, the command typically sends `SIGTERM`. Therefore, the command's name does not mean the process is guaranteed to be terminated immediately.
 
-Ví dụ, yêu cầu tiến trình có PID 4242 dừng theo cách thông thường:
+For example, requesting a process with PID 4242 to stop normally:
 
 ~~~sh
 kill -TERM 4242
 ~~~
 
-Lệnh trên gửi SIGTERM. Tiến trình có thể bắt tín hiệu để thực hiện quy trình đóng an toàn. Nếu chương trình không đăng ký xử lý SIGTERM, hành động mặc định thường là kết thúc tiến trình.
+This command sends `SIGTERM`. The process can catch the signal to execute a safe shutdown procedure. If the program has not registered a handler for `SIGTERM`, the default action is typically to terminate the process.
 
-## 2. Kết thúc mềm: cho tiến trình thời gian hoàn tất công việc
+## 2. Graceful Shutdown: Giving the Process Time to Finish Work
 
-**Kết thúc mềm (graceful shutdown)** là quy trình dừng trong đó ứng dụng nhận yêu cầu kết thúc và chủ động hoàn tất những bước cần thiết trước khi thoát. Mục tiêu là hạn chế mất dữ liệu, tránh để công việc ở trạng thái dở dang và đóng các kết nối theo đúng giao thức.
+**Graceful shutdown** is a stopping procedure in which an application receives a termination request and proactively completes necessary steps before exiting. The goal is to minimize data loss, avoid leaving work in a half-finished state, and close connections according to protocol.
 
-Trong môi trường POSIX, SIGTERM thường được dùng để yêu cầu kết thúc mềm. Tuy nhiên, bản thân SIGTERM chỉ là tín hiệu yêu cầu. Việc dừng có trật tự phụ thuộc vào cách ứng dụng xử lý tín hiệu và thiết kế quy trình đóng của nó.
+In POSIX environments, `SIGTERM` is commonly used to request graceful shutdown. However, `SIGTERM` itself is only a request signal. Orderly shutdown depends on how the application handles the signal and designs its closing sequence.
 
-Một tiến trình dịch vụ có thể thực hiện các bước sau:
+A service process might perform these steps:
 
-1. **Ghi nhận yêu cầu dừng:** đánh dấu trạng thái shutdown đã được yêu cầu.
-2. **Ngừng nhận công việc mới:** đóng cổng tiếp nhận, ngừng lấy việc khỏi hàng đợi hoặc báo cho bộ cân bằng tải rằng tiến trình sắp ngừng phục vụ.
-3. **Xử lý công việc đang chạy:** hoàn tất các yêu cầu còn lại hoặc hủy chúng theo chính sách đã định. Bước này cần giới hạn thời gian để tiến trình không chờ vô hạn.
-4. **Lưu trạng thái cần thiết:** ghi checkpoint, lưu dữ liệu, hoàn tất hoặc rollback giao dịch theo quy tắc nghiệp vụ.
-5. **Đóng tài nguyên:** đóng tệp và socket, giải phóng khóa, kết thúc luồng và thông báo cho tiến trình con nếu cần.
-6. **Thoát:** trả về mã thoát phù hợp để tiến trình cha hoặc bộ giám sát biết kết quả.
+1. **Record the stop request:** mark that shutdown has been requested.
+2. **Stop accepting new work:** close listening ports, stop pulling work from queues, or notify load balancers that the process is going out of service.
+3. **Drain in-flight work:** finish remaining requests or cancel them according to defined policy. This step needs a time limit so the process does not wait forever.
+4. **Persist required state:** write checkpoints, flush data, and commit or roll back transactions per business rules.
+5. **Close resources:** close files and sockets, release locks, terminate threads, and notify child processes if needed.
+6. **Exit:** return an appropriate exit code so the parent process or supervisor knows the outcome.
 
-Ví dụ, khi một dịch vụ web nhận SIGTERM, nó có thể ngừng nhận yêu cầu HTTP mới, tiếp tục xử lý các yêu cầu đang thực hiện trong một khoảng thời gian, ghi log cuối phiên, đóng kết nối cơ sở dữ liệu rồi thoát. Nhờ vậy, người dùng ít gặp lỗi giữa chừng hơn và dịch vụ có cơ hội lưu trạng thái nhất quán.
+For example, when a web service receives `SIGTERM`, it can stop accepting new HTTP requests, finish processing in-flight requests within a timeout, write final session logs, close database connections, and then exit. As a result, users experience fewer mid-request failures and the service has an opportunity to save consistent state.
 
-### Xử lý tín hiệu an toàn trong chương trình
+### Safe Signal Handling in Programs
 
-Hàm xử lý tín hiệu có thể được gọi vào thời điểm chương trình không dự đoán trước. Vì vậy, hàm này nên làm rất ít việc. Với chương trình C trên POSIX, một cách phổ biến là chỉ đặt một cờ để vòng lặp chính nhận biết yêu cầu dừng; phần thu dọn thực sự diễn ra trong luồng thực thi bình thường.
+A signal handler can be invoked at an unpredictable moment in program execution. Therefore, the handler should do very little work. In C programs on POSIX, a common pattern is to only set a flag so the main loop recognizes the stop request; the actual cleanup runs in the normal execution thread.
 
 ~~~c
 #include <signal.h>
@@ -116,136 +116,136 @@ int main(void) {
     }
 
     /*
-     * Thực hiện trong luồng chính:
-     * 1. Ngừng nhận công việc mới.
-     * 2. Hoàn tất hoặc hủy công việc đang chạy.
-     * 3. Lưu trạng thái và đóng tài nguyên.
+     * Execute in the main thread:
+     * 1. Stop accepting new work.
+     * 2. Finish or cancel in-flight work.
+     * 3. Save state and close resources.
      */
     return EXIT_SUCCESS;
 }
 ~~~
 
-Trong ví dụ, **volatile sig_atomic_t** là kiểu cờ phù hợp cho việc chia sẻ giá trị đơn giản giữa hàm xử lý tín hiệu và luồng thực thi chính theo quy tắc POSIX/C. Ví dụ giả định chương trình đơn luồng: chương trình chặn SIGTERM trước khi kiểm tra cờ rồi dùng **sigsuspend** để tạm thời thay mặt nạ trong lúc chờ. Việc chờ và mở tín hiệu diễn ra nguyên tử, tránh bỏ lỡ tín hiệu ở khoảng giữa kiểm tra cờ và đi ngủ. Trong chương trình nhiều luồng, việc chọn luồng nhận tín hiệu và quản lý mặt nạ cần được thiết kế riêng; POSIX cung cấp **pthread_sigmask** để điều chỉnh mặt nạ theo luồng. Hàm xử lý chỉ cập nhật cờ. Không nên gọi các hàm có thể không an toàn trong ngữ cảnh xử lý tín hiệu như thao tác cấp phát bộ nhớ, ghi log bằng thư viện I/O thông thường hoặc khóa mutex bên trong signal handler. Những thao tác đó có thể gây deadlock hoặc làm hỏng trạng thái nội bộ của thư viện.
+In the example, **`volatile sig_atomic_t`** is an appropriate flag type for sharing a simple value between a signal handler and the main execution thread per POSIX/C rules. The example assumes a single-threaded program: it blocks `SIGTERM` before checking the flag and uses **`sigsuspend`** to temporarily swap the signal mask while waiting. Waiting and unblocking the signal occur atomically, avoiding missed signals in the window between checking the flag and going to sleep. In multithreaded programs, choosing which thread receives signals and managing signal masks must be designed separately; POSIX provides **`pthread_sigmask`** to adjust masks per thread. The handler only updates the flag. Do not call functions that may be unsafe in signal-handling context—such as memory allocation, logging via standard I/O libraries, or locking mutexes—inside a signal handler. Those operations can cause deadlocks or corrupt internal library state.
 
-Chương trình nhiều luồng cần thiết kế việc nhận và phân phối yêu cầu dừng một cách nhất quán. Chẳng hạn, luồng điều phối có thể nhận yêu cầu rồi thông báo cho các luồng công việc qua hàng đợi hoặc cơ chế đồng bộ của chương trình.
+Multithreaded programs must design the receipt and distribution of stop requests consistently. For instance, a coordinator thread can receive the request and notify worker threads via queues or the program's synchronization mechanisms.
 
-Kết thúc mềm cũng cần **thời hạn (deadline)**. Nếu ứng dụng chờ một yêu cầu mạng không bao giờ hoàn tất hoặc bị kẹt khi đóng tài nguyên, tiến trình có thể không thoát. Bộ giám sát thường cho tiến trình một khoảng thời gian để dừng; hết thời hạn, nó có thể chuyển sang kết thúc cưỡng bức.
+Graceful shutdown also requires a **deadline**. If the application waits on a network request that never completes or hangs while closing resources, the process might never exit. Supervisors typically give the process a bounded time to stop; once the deadline expires, they can escalate to forced termination.
 
-## 3. Kết thúc cưỡng bức: hệ điều hành chấm dứt tiến trình
+## 3. Forced Termination: The Operating System Terminates the Process
 
-**Kết thúc cưỡng bức (forced termination)** xảy ra khi tiến trình bị chấm dứt mà ứng dụng không có cơ hội chạy quy trình thu dọn thông thường. Cách này được dùng khi tiến trình bị treo, không phản hồi, vượt quá thời hạn dừng hoặc cần bị loại bỏ ngay để bảo vệ hệ thống.
+**Forced termination** occurs when a process is terminated without the application getting a chance to run its normal cleanup routine. This approach is used when a process is hung, unresponsive, exceeds its shutdown deadline, or must be removed immediately to protect the system.
 
-Trên POSIX, SIGKILL là tín hiệu kết thúc cưỡng bức. Chương trình không thể bắt, bỏ qua hoặc chặn SIGKILL, nên không thể dùng signal handler để lưu dữ liệu hay đóng kết nối trước khi bị chấm dứt.
+On POSIX, `SIGKILL` is the forced-termination signal. A program cannot catch, ignore, or block `SIGKILL`, so it cannot use a signal handler to flush data or close connections before being terminated.
 
 ~~~sh
 kill -KILL 4242
 ~~~
 
-Lệnh trên yêu cầu hệ điều hành chấm dứt tiến trình có PID 4242. Chỉ nên dùng sau khi tiến trình không dừng theo chính sách kết thúc mềm hoặc khi có lý do vận hành cần chấm dứt ngay.
+This command asks the operating system to terminate the process with PID 4242. Use it only after the process fails to stop under graceful shutdown policy or when operational needs require immediate termination.
 
-Trên Windows, các cơ chế tương đương về mục đích gồm thao tác kết thúc tiến trình từ công cụ quản trị hoặc API như **TerminateProcess**. Windows cũng có cơ chế điều khiển dịch vụ và sự kiện điều khiển console để ứng dụng nhận yêu cầu dừng có trật tự. Tên tín hiệu POSIX không áp dụng nguyên trạng cho Windows.
+On Windows, mechanisms equivalent in purpose include terminating a process from administrative tools or APIs such as **TerminateProcess**. Windows also has service-control mechanisms and console control events so applications can receive orderly stop requests. POSIX signal names do not apply directly to Windows.
 
-### Hệ điều hành vẫn thu hồi tài nguyên của tiến trình
+### The Operating System Still Reclaims Process Resources
 
-Khi tiến trình bị chấm dứt, hệ điều hành vẫn phải thu hồi các tài nguyên mà nó quản lý trực tiếp, chẳng hạn không gian địa chỉ ảo, trạng thái lập lịch và các mô tả tệp hoặc handle thuộc tiến trình. Điều này ngăn một tiến trình đã chết tiếp tục chiếm toàn bộ tài nguyên hệ thống của nó.
+When a process is terminated, the operating system still reclaims resources it manages directly, such as virtual address space, scheduling state, and file descriptors or handles belonging to the process. This prevents a dead process from continuing to hold its system resources.
 
-Tuy nhiên, thu hồi tài nguyên cấp hệ điều hành không đồng nghĩa với việc mọi công việc của ứng dụng đã được hoàn tất. Hệ điều hành không thể tự suy luận rằng một giao dịch nghiệp vụ cần được rollback, một tệp tạm cần xóa hay một máy chủ từ xa cần nhận thông báo kết thúc phiên.
+However, OS-level resource reclamation does not mean all application work was completed cleanly. The operating system cannot infer that a business transaction should be rolled back, a temporary file should be deleted, or a remote server should receive a session-end message.
 
-### So sánh hai cách kết thúc
+### Comparing the Two Termination Approaches
 
-| Khía cạnh | Kết thúc mềm | Kết thúc cưỡng bức |
+| Aspect | Graceful shutdown | Forced termination |
 |---|---|---|
-| Cách bắt đầu | Gửi yêu cầu dừng, thường là SIGTERM trên POSIX | Buộc hệ điều hành chấm dứt, thường là SIGKILL trên POSIX |
-| Quyền chủ động của ứng dụng | Có thể xử lý yêu cầu và chạy quy trình đóng | Không có cơ hội chạy quy trình thu dọn thông thường |
-| Công việc đang chạy | Có thể hoàn tất hoặc hủy theo chính sách | Có thể bị ngắt giữa chừng |
-| Dữ liệu trong bộ đệm của ứng dụng | Có cơ hội ghi ra nơi lưu trữ | Có thể mất nếu chưa được ghi |
-| Tài nguyên do hệ điều hành quản lý | Được thu hồi khi tiến trình thoát | Được thu hồi khi tiến trình bị chấm dứt |
-| Trạng thái bên ngoài tiến trình | Có thể được đóng hoặc cập nhật có trật tự | Có thể còn dở dang và cần cơ chế phục hồi |
+| How it starts | Sends a stop request, typically `SIGTERM` on POSIX | Forces OS termination, typically `SIGKILL` on POSIX |
+| Application control | Can handle the request and run shutdown procedure | Has no chance to run normal cleanup routine |
+| In-flight work | Can finish or cancel according to policy | May be interrupted mid-way |
+| Data in application buffers | Has a chance to be written to storage | May be lost if not yet written |
+| OS-managed resources | Reclaimed when the process exits | Reclaimed when the process is terminated |
+| State outside the process | Can be closed or updated in an orderly manner | May remain inconsistent and require recovery mechanisms |
 
-## 4. Thu dọn tài nguyên ở những lớp khác nhau
+## 4. Resource Cleanup Across Different Layers
 
-Để hiểu đúng tác động của việc kết thúc tiến trình, cần phân biệt tài nguyên do hệ điều hành quản lý với trạng thái do ứng dụng hoặc hệ thống bên ngoài quản lý.
+To understand the impact of process termination accurately, distinguish OS-managed resources from state managed by the application or external systems.
 
-| Tài nguyên hoặc trạng thái | Khi kết thúc mềm | Khi kết thúc cưỡng bức |
+| Resource or state | Upon graceful shutdown | Upon forced termination |
 |---|---|---|
-| Bộ nhớ heap, stack và không gian địa chỉ của tiến trình | Ứng dụng có thể giải phóng sớm; hệ điều hành thu hồi phần còn lại khi tiến trình thoát | Hệ điều hành thu hồi không gian địa chỉ khi chấm dứt |
-| File descriptor, handle và socket | Ứng dụng có thể đóng có trật tự, gửi thông điệp kết thúc giao thức và kiểm tra lỗi | Hệ điều hành đóng các tham chiếu thuộc tiến trình; ứng dụng không kịp gửi thông điệp kết thúc ở cấp giao thức |
-| Bộ đệm I/O trong thư viện | Có thể được flush khi chương trình thoát bình thường | Bộ đệm chỉ tồn tại trong bộ nhớ tiến trình có thể mất |
-| Dữ liệu đã ghi vào tệp | Ứng dụng có thể đồng bộ dữ liệu xuống thiết bị lưu trữ khi cần độ bền | Dữ liệu đã được chuyển cho hệ điều hành có thể còn trong cache; độ bền vẫn phụ thuộc cơ chế ghi và đồng bộ |
-| Tệp tạm và dữ liệu ứng dụng tạo ra | Có thể xóa hoặc hoàn tất việc đổi tên, cập nhật | Có thể còn lại trên đĩa và cần tác vụ phục hồi hoặc dọn dẹp |
-| Giao dịch cơ sở dữ liệu | Có thể commit hoặc rollback rõ ràng trước khi đóng kết nối | Cơ sở dữ liệu có thể rollback giao dịch chưa commit khi phát hiện kết nối mất, nhưng tác động đã commit hoặc tác động bên ngoài có thể vẫn tồn tại |
-| Tiến trình con | Ứng dụng có thể yêu cầu con dừng và chờ kết quả | Không thể giả định mọi tiến trình con tự động kết thúc cùng tiến trình cha; việc quản lý phụ thuộc hệ điều hành và bộ giám sát |
-| Khóa, lease và tài nguyên từ xa | Có thể giải phóng hoặc thông báo cho dịch vụ sở hữu | Có thể chỉ được giải phóng khi kết nối đóng, lease hết hạn hoặc bộ giám sát phát hiện tiến trình mất |
+| Heap, stack, and process address space | Application can free early; OS reclaims the rest on exit | OS reclaims address space upon termination |
+| File descriptors, handles, and sockets | Application can close cleanly, send protocol close messages, and check errors | OS closes process references; application cannot send protocol-level close messages |
+| Library I/O buffers | Can be flushed during normal program exit | Buffers existing only in process memory may be lost |
+| Data written to files | Application can sync data to storage device when durability is needed | Data already passed to OS may still sit in cache; durability depends on write and sync mechanisms |
+| Temporary files and app-generated data | Can delete or finalize renames/updates | May remain on disk and require recovery or cleanup tasks |
+| Database transactions | Can explicitly commit or roll back before closing connections | Database may roll back uncommitted transactions upon detecting connection loss, though committed or external side effects may persist |
+| Child processes | Application can ask children to stop and wait for results | Cannot assume all child processes automatically exit with parent; management depends on OS and supervisor |
+| Locks, leases, and remote resources | Can release or notify owning service | May only be released when connection closes, lease expires, or monitor detects process loss |
 
-Một vài điểm cần chú ý:
+Several points to note:
 
-- **Đóng tệp không luôn đồng nghĩa dữ liệu đã bền vững trên thiết bị.** Thư viện có thể giữ dữ liệu trong bộ đệm của tiến trình; hệ điều hành cũng có thể dùng cache. Ứng dụng cần dùng cơ chế đồng bộ phù hợp, chẳng hạn **fsync** trên POSIX khi yêu cầu độ bền của dữ liệu.
-- **Đóng socket không thay thế giao thức kết thúc phiên.** Ứng dụng có thể cần gửi thông điệp kết thúc, xác nhận hoặc giải phóng tài nguyên ở máy chủ đối tác. Nếu bị buộc dừng, đối tác có thể chỉ phát hiện sự cố qua lỗi kết nối hoặc timeout.
-- **Tiến trình con có vòng đời riêng.** Trên Unix, khi tiến trình cha kết thúc, tiến trình con có thể được nhận nuôi bởi một tiến trình quản lý khác. Nếu ứng dụng cần dừng toàn bộ nhóm công việc, nó phải phối hợp với cơ chế quản lý tiến trình hoặc bộ giám sát phù hợp.
-- **Khóa và giao dịch có quy tắc riêng.** Một số khóa cấp hệ điều hành được giải phóng khi tiến trình đóng tài nguyên hoặc thoát; trạng thái đồng bộ ở cấp ứng dụng vẫn có thể cần khôi phục. Cơ sở dữ liệu thường có khả năng rollback giao dịch chưa commit, nhưng không thể hoàn tác mọi tác động đã xảy ra ở hệ thống bên ngoài.
+- **Closing a file does not always mean data is durable on the device.** Libraries may buffer data in process memory; the OS may also use caches. Applications must use appropriate synchronization mechanisms, such as **fsync** on POSIX when data durability is required.
+- **Closing a socket does not replace a session-termination protocol.** An application may need to send a close message, acknowledgement, or release resources on a peer server. If forcibly terminated, the peer may detect the failure only via connection error or timeout.
+- **Child processes have independent lifecycles.** On Unix, when a parent exits, child processes can be adopted by another supervising process. If an application must stop an entire work group, it must coordinate with an appropriate process-management mechanism or supervisor.
+- **Locks and transactions have their own rules.** Certain OS-level locks are released when a process closes resources or exits; application-level synchronization state may still require recovery. Databases can normally roll back uncommitted transactions, yet cannot undo every side effect that has already occurred in external systems.
 
-Vì vậy, một hệ thống tin cậy thường kết hợp quy trình kết thúc mềm với cơ chế phục hồi khi tiến trình bị dừng bất ngờ. Ví dụ, cơ sở dữ liệu dùng log giao dịch để khôi phục sau sự cố; ứng dụng xử lý tác vụ dùng mã tác vụ và thao tác idempotent để có thể thử lại mà không tạo tác động trùng lặp.
+Therefore, reliable systems commonly combine graceful shutdown procedures with crash-recovery mechanisms when a process stops unexpectedly. For example, databases use transaction logs to recover after crashes; task-processing applications use task IDs and idempotent operations so retries do not create duplicate side effects.
 
-## 5. Vai trò của tiến trình cha và việc thu nhận trạng thái kết thúc
+## 5. Role of the Parent Process and Reaping Exit Status
 
-Khi một tiến trình con kết thúc, tiến trình cha thường cần biết kết quả để ghi nhận thành công, xử lý lỗi hoặc khởi động lại công việc. Trên POSIX, tiến trình cha dùng **wait** hoặc **waitpid** để thu nhận trạng thái kết thúc của tiến trình con.
+When a child process terminates, the parent process typically needs to know the outcome to record success, handle errors, or restart work. On POSIX, the parent uses **wait** or **waitpid** to collect the child's termination status.
 
-Nếu tiến trình con đã kết thúc nhưng cha chưa thu nhận trạng thái, hệ thống Unix có thể giữ lại một bản ghi tiến trình tối thiểu gọi là **zombie**. Zombie không còn thực thi và không giữ không gian địa chỉ của tiến trình như một tiến trình đang chạy; nó tồn tại để cha có thể đọc mã thoát hoặc thông tin kết thúc. Khi cha gọi wait/waitpid, bản ghi này được giải phóng.
+If the child has terminated yet the parent has not collected its status, Unix systems retain a minimal process record called a **zombie**. A zombie no longer executes and no longer holds a process address space like a running process; it exists so the parent can read the exit code or termination info. When the parent calls `wait`/`waitpid`, this record is freed.
 
-Một tiến trình con mất cha được gọi là tiến trình mồ côi (orphan). Hệ điều hành sẽ chuyển nó cho một tiến trình quản lý thích hợp để tiếp tục quản lý vòng đời. Điều này không có nghĩa tiến trình mồ côi tự động bị kết thúc.
+A child process that loses its parent is called an **orphan process**. The operating system transfers it to a suitable supervising process to continue lifecycle management. This does not mean the orphan process is automatically terminated.
 
-Cần phân biệt ba sự kiện:
+Distinguish three events:
 
-1. **Tiến trình đã dừng chạy:** CPU không còn lập lịch cho tiến trình đó.
-2. **Hệ điều hành đã thu hồi tài nguyên của tiến trình:** bộ nhớ và tài nguyên gắn với tiến trình được giải phóng theo quy tắc hệ điều hành.
-3. **Tiến trình cha đã thu nhận trạng thái kết thúc:** thông tin kết thúc được lấy ra và bản ghi chờ được giải phóng.
+1. **The process stopped running:** the CPU no longer schedules that process.
+2. **The operating system reclaimed process resources:** memory and resources attached to the process are freed per OS rules.
+3. **The parent process collected the termination status:** termination information is retrieved and the pending record is freed.
 
-Ba sự kiện này liên quan nhưng không nhất thiết xảy ra cùng một thời điểm.
+These three events are related but do not necessarily occur at the same instant.
 
-## 6. Luồng kết thúc trong một hệ thống thực tế
+## 6. Termination Flow in a Real System
 
-Một bộ quản lý dịch vụ thường phối hợp kết thúc mềm và kết thúc cưỡng bức theo thời hạn. Sơ đồ sau mô tả một tiến trình POSIX nhận yêu cầu dừng:
+A service manager typically coordinates graceful shutdown and forced termination using a deadline. The diagram below shows a POSIX process receiving a stop request:
 
 ~~~mermaid
 flowchart TD
-    A["Bộ giám sát gửi SIGTERM"] --> B["Tiến trình ghi nhận yêu cầu dừng"]
-    B --> C["Ngừng nhận công việc mới"]
-    C --> D["Hoàn tất hoặc hủy công việc đang chạy"]
-    D --> E["Lưu trạng thái và đóng tài nguyên"]
-    E --> F["Tiến trình thoát"]
-    F --> G["Hệ điều hành thu hồi tài nguyên"]
-    G --> H["Tiến trình cha thu nhận trạng thái"]
-    B --> I{"Đã hết thời hạn dừng?"}
+    A["Supervisor sends SIGTERM"] --> B["Process records stop request"]
+    B --> C["Stop accepting new work"]
+    C --> D["Finish or cancel in-flight work"]
+    D --> E["Save state and close resources"]
+    E --> F["Process exits"]
+    F --> G["OS reclaims resources"]
+    G --> H["Parent process collects status"]
+    B --> I{"Shutdown deadline expired?"}
     C --> I
     D --> I
     E --> I
-    I -->|Có| J["Bộ giám sát gửi SIGKILL"]
-    J --> K["Hệ điều hành chấm dứt tiến trình"]
+    I -->|Yes| J["Supervisor sends SIGKILL"]
+    J --> K["OS terminates process"]
     K --> G
-    I -->|Chưa| D
+    I -->|No| D
 ~~~
 
-Ví dụ, khi triển khai phiên bản mới của một dịch vụ:
+For example, when deploying a new version of a service:
 
-1. Bộ điều phối ngừng chuyển yêu cầu mới đến bản dịch vụ cũ.
-2. Bộ giám sát gửi SIGTERM để yêu cầu tiến trình dừng.
-3. Dịch vụ ngừng nhận kết nối mới, xử lý các yêu cầu còn lại trong thời hạn cho phép, lưu trạng thái cần thiết và đóng kết nối.
-4. Nếu tiến trình thoát đúng hạn, bộ giám sát ghi nhận kết quả và tiếp tục triển khai.
-5. Nếu tiến trình bị treo hoặc vượt thời hạn, bộ giám sát gửi tín hiệu cưỡng bức. Sau đó, hệ thống có thể cần kiểm tra giao dịch dở dang, tác vụ chưa hoàn tất hoặc tệp tạm khi khởi động lại.
+1. The orchestrator stops routing new requests to the old service instance.
+2. The supervisor sends `SIGTERM` to ask the process to stop.
+3. The service stops accepting new connections, processes remaining requests within the allowed deadline, saves necessary state, and closes connections.
+4. If the process exits on time, the supervisor records the outcome and proceeds with deployment.
+5. If the process hangs or exceeds the deadline, the supervisor sends a forced signal. Afterward, the system may need to inspect incomplete transactions, unfinished tasks, or temporary files upon restart.
 
-Trong container, lệnh dừng của runtime thường gửi tín hiệu dừng đã cấu hình (thường là SIGTERM trên Linux), chờ trong một khoảng thời gian rồi mới gửi SIGKILL nếu tiến trình vẫn còn chạy. Vì vậy, ứng dụng chạy trong container vẫn cần xử lý tín hiệu và có thời hạn đóng dịch vụ phù hợp. Nếu container chạy nhiều tiến trình, cần có tiến trình quản lý hoặc init phù hợp để chuyển tiếp tín hiệu và thu nhận trạng thái của tiến trình con.
+In containers, the runtime's stop command typically sends a configured stop signal (commonly `SIGTERM` on Linux), waits for a period, and then sends `SIGKILL` if the process is still running. Thus, applications running in containers still need signal handling and an appropriate service shutdown deadline. If a container runs multiple processes, a suitable supervising or init process is needed to forward signals and reap child process statuses.
 
-## 7. Nguyên tắc thiết kế quy trình dừng đáng tin cậy
+## 7. Design Principles for Reliable Shutdown Procedures
 
-Một ứng dụng có thể giảm rủi ro khi kết thúc bằng các nguyên tắc sau:
+An application can reduce termination risks with the following principles:
 
-- **Dừng nhận việc trước khi đóng tài nguyên:** tránh tạo thêm công việc mới trong lúc đang thu dọn.
-- **Giới hạn thời gian chờ:** mỗi bước chờ công việc, kết nối hoặc tiến trình con cần có timeout phù hợp.
-- **Làm cho thao tác thu dọn có thể lặp lại:** nếu một phần quy trình đóng đã chạy trước khi xảy ra lỗi, lần phục hồi tiếp theo không nên làm hỏng trạng thái.
-- **Lưu trạng thái theo cách có thể phục hồi:** dùng checkpoint, log giao dịch hoặc hàng đợi bền vững thay vì chỉ dựa vào bộ nhớ tiến trình.
-- **Không phụ thuộc hoàn toàn vào signal handler:** handler nên ngắn; quy trình đóng chính cần chạy trong ngữ cảnh thực thi bình thường.
-- **Quản lý tiến trình con rõ ràng:** gửi yêu cầu dừng, chờ trạng thái và xử lý trường hợp tiến trình con không phản hồi.
-- **Chuẩn bị cho việc bị dừng đột ngột:** khi khởi động, kiểm tra và phục hồi các giao dịch, tệp tạm hoặc tác vụ có thể còn dang dở.
-- **Ghi nhận nguyên nhân và kết quả:** log yêu cầu dừng, thời gian chờ, bước thu dọn và mã thoát để hỗ trợ chẩn đoán.
+- **Stop accepting work before closing resources:** avoid creating new work while cleaning up.
+- **Bound wait times:** every step waiting on work, connections, or child processes needs an appropriate timeout.
+- **Make cleanup operations repeatable:** if part of the shutdown sequence ran before a failure occurred, subsequent recovery should not corrupt state.
+- **Persist state in a recoverable way:** use checkpoints, transaction logs, or durable queues rather than relying solely on process memory.
+- **Do not rely solely on signal handlers:** handlers should stay short; main shutdown logic should run in normal execution context.
+- **Manage child processes explicitly:** send stop requests, wait for status, and handle unresponsive children.
+- **Prepare for sudden termination:** on startup, inspect and recover transactions, temporary files, or tasks that might have been left incomplete.
+- **Log causes and outcomes:** log stop requests, wait durations, cleanup steps, and exit codes to aid diagnostics.
 
-Kết thúc mềm giúp ứng dụng tự bảo vệ tính nhất quán của dữ liệu và tài nguyên. Kết thúc cưỡng bức giúp hệ thống xử lý tiến trình không còn đáp ứng. Một hệ điều hành có thể thu hồi tài nguyên thuộc quyền quản lý của nó trong cả hai trường hợp, nhưng độ tin cậy của toàn hệ thống còn phụ thuộc vào cách ứng dụng lưu trạng thái, đóng giao tiếp và phục hồi công việc sau khi tiến trình kết thúc.
+Graceful shutdown helps an application protect data and resource consistency on its own. Forced termination helps the system deal with unresponsive processes. An operating system can reclaim resources under its management in both cases, yet overall system reliability also depends on how the application persists state, closes communications, and recovers work after a process terminates.

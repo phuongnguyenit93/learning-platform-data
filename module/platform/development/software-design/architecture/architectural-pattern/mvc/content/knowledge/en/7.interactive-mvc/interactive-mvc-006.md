@@ -1,52 +1,52 @@
-# Phân biệt sự kiện giao diện và sự kiện nghiệp vụ
+# Distinguishing UI Events and Business Events
 
-Trong ứng dụng MVC tương tác, một thao tác của người dùng có thể tạo ra nhiều loại sự kiện ở những tầng khác nhau. Người dùng nhấn nút, nhập nội dung, chọn một mục hoặc gửi biểu mẫu sẽ làm trình duyệt phát sinh sự kiện giao diện. Máy chủ tiếp nhận request, kiểm tra quyền và quy tắc nghiệp vụ, rồi có thể ghi nhận một sự kiện nghiệp vụ như `OrderSubmitted` hoặc `PaymentAuthorized`.
+In an interactive MVC application, a single user action can produce multiple kinds of events across different layers. When a user clicks a button, enters text, selects an item, or submits a form, the browser emits a UI event. The server receives the request, checks permissions and business rules, and may record a business event such as `OrderSubmitted` or `PaymentAuthorized`.
 
-Hai loại sự kiện này có liên quan nhưng không đồng nghĩa. Sự kiện giao diện mô tả điều vừa xảy ra trong quá trình tương tác với màn hình. Sự kiện nghiệp vụ mô tả một sự việc có ý nghĩa đối với miền nghiệp vụ và đã được hệ thống xác nhận. Phân biệt chúng giúp tránh để giao diện quyết định trạng thái nghiệp vụ, đồng thời giúp ứng dụng xử lý thông báo, tích hợp và kiểm thử nhất quán.
+These two kinds of events are related, yet not synonymous. A UI event describes what just happened during screen interaction. A business event describes a fact meaningful to the business domain that has been confirmed by the system. Distinguishing them prevents the UI from deciding business state while keeping notifications, integrations, and testing consistent.
 
-## 1. Sự kiện giao diện là gì?
+## 1. What Is a UI Event?
 
-Sự kiện giao diện (UI event) được phát sinh bởi trình duyệt, thành phần giao diện hoặc thư viện phía client khi có tương tác hoặc thay đổi trong giao diện.
+A UI event is emitted by the browser, UI components, or client-side libraries when an interaction or change occurs in the interface.
 
-Một số ví dụ thường gặp:
+Common examples:
 
-- `click`: người dùng nhấn nút hoặc liên kết.
-- `input`: giá trị của trường nhập thay đổi.
-- `change`: giá trị được chọn hoặc nhập đã thay đổi theo quy tắc của phần tử.
-- `submit`: biểu mẫu được gửi.
-- `focus` và `blur`: một phần tử nhận hoặc mất focus.
-- `keydown`: người dùng nhấn phím.
-- `scroll`: vùng nội dung được cuộn.
-- Sự kiện tùy chỉnh do ứng dụng phía client phát ra, ví dụ `cart:item-selected`.
+- `click`: the user clicks a button or link.
+- `input`: the value of an input field changes.
+- `change`: a selected or entered value changed according to element rules.
+- `submit`: a form is submitted.
+- `focus` and `blur`: an element gains or loses focus.
+- `keydown`: the user presses a key.
+- `scroll`: a content region is scrolled.
+- Custom client-side application events, such as `cart:item-selected`.
 
-UI event thường có phạm vi và vòng đời gắn với trang hoặc thành phần giao diện. Nó có thể chỉ dùng để cập nhật trạng thái hiển thị, kiểm tra dữ liệu đầu vào ban đầu, mở hộp thoại, thay đổi bộ lọc hoặc gửi request đến máy chủ.
+UI events typically have a scope and lifecycle tied to the page or UI component. They may be used simply to update display state, perform initial input validation, open a dialog, change a filter, or send a request to the server.
 
-Ví dụ, khi người dùng nhấn nút “Gửi đơn”, trình duyệt phát sinh `click`. Nếu nút nằm trong biểu mẫu, trình duyệt có thể tiếp tục phát sinh `submit`. Hai sự kiện này chỉ cho biết tương tác đã xảy ra; chúng chưa chứng minh rằng đơn hàng hợp lệ hoặc đã được lưu thành công.
+For example, when a user clicks the “Submit Order” button, the browser emits `click`. If the button is inside a form, the browser may proceed to emit `submit`. These two events only indicate that an interaction occurred; they do not prove the order is valid or has been saved successfully.
 
-### 1.1. Đặc điểm của UI event
+### 1.1. Characteristics of a UI event
 
-| Đặc điểm | Mô tả |
+| Characteristic | Description |
 |---|---|
-| Nơi phát sinh | Trình duyệt, component hoặc mã phía client |
-| Ý nghĩa | Mô tả thao tác hoặc thay đổi trong giao diện |
-| Phạm vi | Trang, component, form hoặc phiên tương tác |
-| Vòng đời | Thường ngắn, có thể kết thúc khi trang bị tải lại |
-| Dữ liệu kèm theo | Phần tử nguồn, giá trị nhập, phím, vị trí chuột hoặc payload tùy chỉnh |
-| Độ tin cậy | Có thể bị sửa đổi hoặc giả lập bởi client |
-| Người tiêu thụ | Event handler, component khác hoặc mã gửi request |
+| Origin | Browser, component, or client-side code |
+| Meaning | Describes an action or change in the interface |
+| Scope | Page, component, form, or interaction session |
+| Lifecycle | Usually short; may end when the page reloads |
+| Attached data | Source element, input value, key, pointer coordinates, or custom payload |
+| Trustworthiness | Can be modified or forged by the client |
+| Consumers | Event handlers, other components, or request-sending code |
 
-UI event không phải bằng chứng về trạng thái đã được máy chủ chấp nhận. Một người dùng có thể tự gọi JavaScript, sửa request hoặc gửi request bằng công cụ khác mà không cần thao tác qua giao diện.
+A UI event is not proof of server-accepted state. A user can invoke JavaScript manually, tamper with requests, or send requests with another tool without interacting through the UI at all.
 
-### 1.2. Ví dụ sự kiện giao diện
+### 1.2. UI event example
 
 HTML:
 
 ```html
 <form id="order-form">
-  <label for="customer-note">Ghi chú</label>
+  <label for="customer-note">Note</label>
   <input id="customer-note" name="note" />
 
-  <button type="submit">Gửi đơn</button>
+  <button type="submit">Submit Order</button>
 </form>
 
 <p id="form-message" aria-live="polite"></p>
@@ -61,7 +61,7 @@ const message = document.querySelector("#form-message");
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
 
-  message.textContent = "Đang gửi đơn...";
+  message.textContent = "Submitting order...";
 
   const formData = new FormData(form);
 
@@ -71,64 +71,64 @@ form.addEventListener("submit", async (event) => {
   });
 
   if (response.ok) {
-    message.textContent = "Yêu cầu đã được tiếp nhận.";
+    message.textContent = "Request has been received.";
   } else {
-    message.textContent = "Không thể gửi đơn. Vui lòng kiểm tra lại.";
+    message.textContent = "Unable to submit order. Please check again.";
   }
 });
 ```
 
-Ở đây, `submit` là UI event. JavaScript ngăn trình duyệt gửi biểu mẫu theo cách mặc định và tạo HTTP POST. Chỉ khi máy chủ xử lý request thành công, giao diện mới nhận phản hồi thành công. Câu “Yêu cầu đã được tiếp nhận” trong ví dụ chỉ là thông báo phản hồi; nó không tự tạo ra sự kiện nghiệp vụ.
+Here, `submit` is a UI event. JavaScript prevents the browser's default form submission and issues an HTTP POST. Only after the server successfully processes the request does the UI receive a success response. The text “Request has been received.” in the example is merely feedback text; it does not create a business event by itself.
 
-Trong ứng dụng thực tế, cần xử lý cả lỗi mạng, phản hồi không phải JSON nếu có, trạng thái đang gửi và thao tác gửi lặp. Việc kiểm tra phía client chỉ hỗ trợ trải nghiệm; máy chủ vẫn phải xác thực và kiểm tra dữ liệu.
+In real applications, handle network errors, non-JSON responses if any, submitting state, and duplicate submissions. Client-side checks only assist UX; the server must still authenticate and validate data.
 
-## 2. Sự kiện nghiệp vụ là gì?
+## 2. What Is a Business Event?
 
-Sự kiện nghiệp vụ (business event hoặc domain event) biểu diễn một sự việc có ý nghĩa trong miền nghiệp vụ, đã xảy ra và được hệ thống xác nhận. Ví dụ:
+A business event (or domain event) represents a meaningful occurrence in the business domain that has happened and been confirmed by the system. Examples:
 
-- `OrderSubmitted`: đơn hàng đã được gửi hợp lệ.
-- `OrderConfirmed`: đơn hàng đã được xác nhận.
-- `PaymentAuthorized`: khoản thanh toán đã được cấp phép.
-- `LeaveRequestApproved`: yêu cầu nghỉ phép đã được duyệt.
-- `InventoryReserved`: lượng hàng đã được giữ cho một đơn.
-- `UserRegistered`: tài khoản người dùng đã được đăng ký thành công.
+- `OrderSubmitted`: an order has been validly submitted.
+- `OrderConfirmed`: an order has been confirmed.
+- `PaymentAuthorized`: a payment has been authorized.
+- `LeaveRequestApproved`: a leave request has been approved.
+- `InventoryReserved`: stock has been reserved for an order.
+- `UserRegistered`: a user account has been successfully registered.
 
-Sự kiện nghiệp vụ diễn đạt một sự thật trong miền nghiệp vụ, thường được đặt tên ở thì quá khứ hoặc theo dạng “đã xảy ra”. Nó không chỉ mô tả ý định của người dùng.
+A business event expresses a fact within the business domain, typically named in the past tense or as something that “has occurred.” It does not merely describe user intent.
 
-Ví dụ:
+For example:
 
-- “Người dùng nhấn nút Gửi đơn” là sự kiện giao diện.
-- “Người dùng yêu cầu gửi đơn” là ý định hoặc command.
-- “Đơn hàng đã được gửi” là sự kiện nghiệp vụ, chỉ được phát ra sau khi hệ thống xác nhận thao tác hợp lệ.
+- “User clicked the Submit Order button” is a UI event.
+- “User requested to submit an order” is an intent or command.
+- “Order has been submitted” is a business event, emitted only after the system confirms the operation is valid.
 
-### 2.1. Đặc điểm của domain event
+### 2.1. Characteristics of a domain event
 
-| Đặc điểm | Mô tả |
+| Characteristic | Description |
 |---|---|
-| Nơi phát sinh | Miền nghiệp vụ hoặc thành phần ứng dụng xác nhận kết quả nghiệp vụ |
-| Ý nghĩa | Một sự thật có ý nghĩa đối với nghiệp vụ đã xảy ra |
-| Phạm vi | Aggregate, bounded context hoặc quy trình nghiệp vụ |
-| Vòng đời | Có thể được xử lý ngay, sau commit hoặc lưu để xử lý về sau |
-| Dữ liệu kèm theo | Định danh sự kiện, đối tượng liên quan, thời điểm và dữ liệu cần cho consumer |
-| Độ tin cậy | Phải được tạo từ kết quả đã được xác nhận ở phía máy chủ |
-| Người tiêu thụ | Handler nghiệp vụ, thành phần ứng dụng hoặc hệ thống tích hợp |
+| Origin | Business domain or application component confirming a business outcome |
+| Meaning | A business-meaningful fact has occurred |
+| Scope | Aggregate, bounded context, or business workflow |
+| Lifecycle | Can be handled immediately, after commit, or stored for later processing |
+| Attached data | Event identifier, related entity, timestamp, and data needed by consumers |
+| Trustworthiness | Must be produced from server-confirmed outcomes |
+| Consumers | Business handlers, application components, or integration systems |
 
-Domain event có thể được dùng để thông báo cho các thành phần khác mà không buộc nơi phát sinh phải biết tất cả consumer. Ví dụ, sau khi đơn hàng được gửi thành công, hệ thống có thể ghi lịch sử, gửi thông báo, cập nhật chỉ số hoặc bắt đầu quy trình xử lý tiếp theo.
+Domain events can notify other components without forcing the emitter to know all consumers. For example, after an order is submitted successfully, the system can record history, send notifications, update metrics, or start the next workflow step.
 
-Không phải mọi thao tác giao diện đều cần tạo domain event. Việc mở tab, focus ô nhập hoặc rê chuột thường không mang ý nghĩa nghiệp vụ cần lưu lại.
+Not every UI interaction should create a domain event. Opening a tab, focusing an input field, or hovering the mouse usually carries no business meaning worth persisting.
 
-### 2.2. Một sự kiện nghiệp vụ nên mô tả điều gì?
+### 2.2. What should a business event describe?
 
-Một event thường có các thông tin:
+An event typically contains the following information:
 
-- **Event ID:** định danh duy nhất để truy vết và hỗ trợ chống xử lý trùng.
-- **Event type:** tên loại sự kiện, ví dụ `OrderSubmitted`.
-- **Aggregate ID:** đối tượng nghiệp vụ liên quan, ví dụ mã đơn hàng.
-- **Occurred at:** thời điểm sự kiện xảy ra.
-- **Version hoặc sequence:** thứ tự trong phạm vi đối tượng nếu nghiệp vụ cần.
-- **Payload:** dữ liệu cần thiết cho consumer để xử lý.
+- **Event ID:** unique identifier for tracing and deduplication support.
+- **Event type:** event type name, e.g., `OrderSubmitted`.
+- **Aggregate ID:** related business entity, e.g., order ID.
+- **Occurred at:** timestamp when the event occurred.
+- **Version or sequence:** ordering within the entity's scope if required by the business.
+- **Payload:** data needed by consumers to process the event.
 
-Ví dụ cấu trúc minh họa:
+Illustrative structure example:
 
 ```json
 {
@@ -140,104 +140,104 @@ Ví dụ cấu trúc minh họa:
 }
 ```
 
-Đây là hợp đồng minh họa, không phải định dạng bắt buộc. Payload nên chứa lượng thông tin tối thiểu cần thiết. Tránh đưa mật khẩu, token, dữ liệu thanh toán nhạy cảm hoặc toàn bộ đối tượng nội bộ vào event.
+This is an illustrative contract, not a mandatory format. Payloads should contain the minimal data required. Avoid putting passwords, tokens, sensitive payment data, or entire internal objects into events.
 
-## 3. Phân biệt UI event, command và business event
+## 3. Distinguishing UI Event, Command, and Business Event
 
-Một điểm dễ nhầm là coi mọi thứ được gọi là “event” đều cùng loại. Trong thiết kế ứng dụng, cần phân biệt ít nhất ba khái niệm:
+A common mistake is treating everything called an “event” as the same thing. In application design, distinguish at least three concepts:
 
-- **UI event:** điều đã xảy ra ở giao diện, ví dụ người dùng nhấn nút.
-- **Command:** yêu cầu hệ thống thực hiện một hành động, ví dụ `SubmitOrder`.
-- **Business/domain event:** sự việc đã xảy ra sau khi hệ thống xử lý thành công, ví dụ `OrderSubmitted`.
+- **UI event:** what happened in the UI, e.g., user clicked a button.
+- **Command:** a request for the system to perform an action, e.g., `SubmitOrder`.
+- **Business/domain event:** what happened after the system processed successfully, e.g., `OrderSubmitted`.
 
-Command thể hiện ý định và có thể bị từ chối. Domain event thể hiện kết quả đã được xác nhận. UI event có thể dẫn đến command, nhưng không phải lúc nào cũng vậy.
+A command expresses intent and can be rejected. A domain event expresses a confirmed outcome. A UI event can lead to a command, though not always.
 
-| Tình huống | Loại | Ý nghĩa |
+| Situation | Type | Meaning |
 |---|---|---|
-| Người dùng nhấn “Gửi đơn” | UI event: `click` | Một tương tác trên giao diện đã xảy ra |
-| Biểu mẫu được gửi | UI event: `submit` | Client bắt đầu gửi dữ liệu |
-| Client gửi yêu cầu tạo đơn | Command/request: `SubmitOrder` | Đề nghị máy chủ thực hiện nghiệp vụ |
-| Máy chủ kiểm tra đơn hợp lệ | Bước xử lý nghiệp vụ | Hệ thống xác minh điều kiện và quyền |
-| Đơn được lưu ở trạng thái đã gửi | Thay đổi trạng thái Model | Kết quả nghiệp vụ được ghi nhận |
-| Hệ thống phát `OrderSubmitted` | Domain event | Đơn hàng đã được gửi thành công |
-| Dịch vụ thông báo gửi email | Consumer/handler | Một thành phần phản ứng với sự kiện |
+| User clicks “Submit Order” | UI event: `click` | A UI interaction occurred |
+| Form is submitted | UI event: `submit` | Client starts sending data |
+| Client sends request to create/submit order | Command/request: `SubmitOrder` | Requests server to execute business logic |
+| Server checks order validity | Business processing step | System verifies conditions and permissions |
+| Order is saved in submitted state | Model state change | Business outcome is recorded |
+| System emits `OrderSubmitted` | Domain event | Order was successfully submitted |
+| Notification service sends email | Consumer/handler | A component reacts to the event |
 
-Một command có thể không thành công vì dữ liệu sai, người dùng không có quyền, hàng hóa hết tồn hoặc trạng thái hiện tại không cho phép. Trong những trường hợp đó, không được phát `OrderSubmitted` như thể đơn đã được gửi.
+A command can fail due to invalid data, unauthorized user, out-of-stock items, or disallowed current state. In those cases, `OrderSubmitted` must not be emitted as though the order had been submitted.
 
-## 4. Đặt hai loại sự kiện ở đâu trong MVC?
+## 4. Where Do Both Event Types Belong in MVC?
 
-MVC phân chia trách nhiệm tiếp nhận tương tác, xử lý dữ liệu/nghiệp vụ và trình bày. UI event thường bắt đầu ở View hoặc mã phía client; request được Controller tiếp nhận; Service điều phối ca sử dụng; Model bảo vệ quy tắc nghiệp vụ và có thể ghi nhận domain event; View phản hồi trạng thái mới.
+MVC separates receiving interactions, processing data/business rules, and presentation. UI events usually originate in the View or client-side code; requests are received by the Controller; Services coordinate use cases; Models enforce business rules and may record domain events; Views reflect the new state.
 
 ```mermaid
 flowchart TD
-    A["Người dùng tương tác"] --> B["UI event: click / submit"]
-    B --> C["Client gửi HTTP request"]
-    C --> D["Controller bind và kiểm tra đầu vào"]
-    D --> E["Service xử lý command"]
-    E --> F{"Điều kiện nghiệp vụ hợp lệ?"}
-    F -- "Không" --> G["Trả lỗi / validation result"]
-    G --> H["View hiển thị lỗi"]
-    F -- "Có" --> I["Model thay đổi trạng thái"]
-    I --> J["Lưu thay đổi"]
+    A["User interacts"] --> B["UI event: click / submit"]
+    B --> C["Client sends HTTP request"]
+    C --> D["Controller binds and validates input"]
+    D --> E["Service processes command"]
+    E --> F{"Business conditions valid?"}
+    F -- "No" --> G["Return error / validation result"]
+    G --> H["View displays error"]
+    F -- "Yes" --> I["Model changes state"]
+    I --> J["Persist changes"]
     J --> K["Domain event: OrderSubmitted"]
     K --> L["Handler / consumer"]
-    J --> M["Controller trả kết quả"]
-    M --> N["View cập nhật giao diện"]
+    J --> M["Controller returns result"]
+    M --> N["View updates UI"]
 ```
 
-### 4.1. View và JavaScript: nhận UI event
+### 4.1. View and JavaScript: receiving UI events
 
-View tạo phần tử giao diện và gắn hành vi tương tác. Event handler có thể:
+The View creates UI elements and attaches interaction behaviors. Event handlers can:
 
-- Cập nhật trạng thái hiển thị, ví dụ mở/đóng menu.
-- Kiểm tra dữ liệu sơ bộ, ví dụ trường bắt buộc.
-- Gửi request đến Controller.
-- Hiển thị trạng thái chờ hoặc lỗi phản hồi.
+- Update display state, e.g., open/close a menu.
+- Perform preliminary validation, e.g., required fields.
+- Send requests to the Controller.
+- Display pending state or response errors.
 
-View không nên tự tuyên bố một nghiệp vụ đã thành công chỉ vì người dùng nhấn nút. Nó cần đợi phản hồi từ máy chủ hoặc cập nhật từ luồng dữ liệu có thẩm quyền.
+The View should not declare a business operation succeeded merely because the user clicked a button. It must wait for the server response or updates from an authoritative data stream.
 
-### 4.2. Controller: chuyển tương tác thành request có cấu trúc
+### 4.2. Controller: translating interactions into structured requests
 
-Controller nhận HTTP request, kiểm tra dữ liệu đầu vào ở mức phù hợp và gọi Service. Controller không cần biết sự kiện DOM nào đã phát sinh trước đó. Từ góc nhìn máy chủ, nó xử lý một request có phương thức, đường dẫn, danh tính và payload cụ thể.
+The Controller receives the HTTP request, validates input at an appropriate level, and calls the Service. The Controller does not need to know which DOM event happened earlier. From the server's perspective, it handles a request with a concrete method, path, identity, and payload.
 
-Không nên gửi một chuỗi như `"OrderSubmitted"` từ JavaScript rồi để máy chủ tin rằng đơn đã được gửi. Client chỉ có thể yêu cầu `SubmitOrder`; máy chủ tự quyết định kết quả và phát sự kiện nghiệp vụ sau khi thành công.
+Never send a string like `"OrderSubmitted"` from JavaScript and let the server trust that the order has been submitted. The client can only request `SubmitOrder`; the server determines the outcome and emits the business event upon success.
 
-### 4.3. Service: điều phối command
+### 4.3. Service: coordinating commands
 
-Service kiểm tra quyền, tải dữ liệu mới nhất, áp dụng chính sách nghiệp vụ và điều phối việc thay đổi trạng thái. Nếu điều kiện không thỏa mãn, Service trả lỗi hoặc kết quả từ chối phù hợp.
+The Service verifies permissions, loads the latest data, applies business policies, and coordinates state changes. If conditions are not satisfied, the Service returns an appropriate error or rejection result.
 
-Service cũng là nơi thường kết nối domain event với transaction hoặc cơ chế phát sự kiện của ứng dụng. Tùy cách thiết kế, aggregate có thể ghi nhận event nội bộ trong quá trình thay đổi trạng thái; application layer thu thập và phát chúng sau khi lưu thành công.
+The Service is also where domain events are typically tied to transactions or the application's event-publishing mechanism. Depending on design, an aggregate can record events internally during state transition; the application layer collects and publishes them after saving successfully.
 
-### 4.4. Model/Domain Model: bảo vệ quy tắc và ghi nhận sự kiện
+### 4.4. Model/Domain Model: enforcing rules and recording events
 
-Model bảo vệ các bất biến và chuyển trạng thái hợp lệ. Ví dụ, một đơn hàng chỉ được gửi khi còn ở trạng thái nháp và có ít nhất một dòng hàng.
+The Model enforces invariants and valid state transitions. For example, an order can only be submitted while still in draft status and containing at least one line item.
 
-Khi chuyển trạng thái thành công, Model hoặc aggregate có thể ghi nhận `OrderSubmitted`. Event phải phản ánh điều đã xảy ra, không phải yêu cầu đang chờ xử lý.
+Upon a successful state transition, the Model or aggregate can record `OrderSubmitted`. Events must reflect what happened, not a pending request.
 
-### 4.5. Handler và consumer: phản ứng với sự kiện nghiệp vụ
+### 4.5. Handlers and consumers: reacting to business events
 
-Handler nhận domain event để thực hiện công việc liên quan. Có thể có nhiều consumer:
+Handlers receive domain events to perform related work. There can be multiple consumers:
 
-- Ghi lịch sử đơn hàng.
-- Gửi email xác nhận.
-- Cập nhật bộ đếm hoặc báo cáo.
-- Tạo yêu cầu chuẩn bị giao hàng.
-- Phát integration event cho hệ thống khác.
+- Recording order history.
+- Sending confirmation emails.
+- Updating counters or reports.
+- Creating fulfillment preparation requests.
+- Publishing integration events to external systems.
 
-Các handler cần có quy tắc lỗi và xử lý trùng phù hợp. Nếu consumer chạy bất đồng bộ, không nên giả định mọi tác vụ phụ đã hoàn tất trước khi Controller trả response.
+Handlers need proper error and deduplication rules. If consumers run asynchronously, do not assume all side tasks have finished before the Controller returns a response.
 
-## 5. Ví dụ hoàn chỉnh: gửi đơn hàng từ giao diện
+## 5. Complete Example: Submitting an Order from the UI
 
-Giả sử trang đặt hàng có nút “Gửi đơn”. Người dùng nhập địa chỉ giao hàng rồi nhấn nút.
+Suppose an order page has a “Submit Order” button. The user enters a shipping address and clicks the button.
 
-### 5.1. Ở phía giao diện
+### 5.1. On the UI side
 
 ```html
 <form id="checkout-form">
-  <label for="address">Địa chỉ giao hàng</label>
+  <label for="address">Shipping address</label>
   <input id="address" name="address" required />
 
-  <button type="submit">Gửi đơn</button>
+  <button type="submit">Submit Order</button>
   <p id="message" aria-live="polite"></p>
 </form>
 ```
@@ -249,7 +249,7 @@ const message = document.querySelector("#message");
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
 
-  message.textContent = "Đang gửi yêu cầu...";
+  message.textContent = "Submitting request...";
 
   const response = await fetch("/orders/1024/submit", {
     method: "POST",
@@ -260,18 +260,18 @@ form.addEventListener("submit", async (event) => {
   });
 
   if (response.ok) {
-    message.textContent = "Đơn hàng đã được gửi.";
+    message.textContent = "Order has been submitted.";
   } else {
-    message.textContent = "Không thể gửi đơn hàng.";
+    message.textContent = "Unable to submit order.";
   }
 });
 ```
 
-Sự kiện `submit` chỉ khởi đầu request. Client không tự phát ra sự kiện nghiệp vụ `OrderSubmitted`. Thông báo thành công chỉ được hiển thị sau khi máy chủ trả kết quả thành công.
+The `submit` event only initiates the request. The client does not emit the `OrderSubmitted` business event itself. The success message is displayed only after the server returns a successful response.
 
-Ví dụ thực tế cần xử lý lỗi mạng, timeout, phản hồi validation và việc người dùng nhấn gửi nhiều lần. Có thể vô hiệu hóa nút trong lúc chờ để cải thiện trải nghiệm, nhưng máy chủ vẫn cần cơ chế chống xử lý lặp khi nghiệp vụ yêu cầu.
+A production example needs to handle network errors, timeouts, validation responses, and repeated clicks. The button can be disabled while waiting to improve UX, yet the server still needs duplicate-submission protection where business rules require it.
 
-### 5.2. Controller tiếp nhận command
+### 5.2. Controller receiving the command
 
 ```java
 public record SubmitOrderRequest(String shippingAddress) {}
@@ -303,9 +303,9 @@ public class OrderController {
 }
 ```
 
-Controller ánh xạ POST thành thao tác command. Danh tính được lấy từ ngữ cảnh xác thực của máy chủ, không nhận `userId` tùy ý trong body làm nguồn sự thật.
+The Controller maps POST to a command operation. Identity is obtained from the server's authentication context, rather than accepting an arbitrary `userId` in the body as source of truth.
 
-### 5.3. Model bảo vệ chuyển trạng thái
+### 5.3. Model protecting state transitions
 
 ```java
 public class Order {
@@ -344,11 +344,11 @@ public class Order {
 }
 ```
 
-Đây là mã minh họa. Trong ứng dụng thật, có thể inject `Clock` để kiểm thử thời gian, dùng kiểu event cụ thể thay vì `Object`, và cung cấp phương thức thu hồi/xóa event sau khi đã chuyển giao thành công.
+This is illustrative code. In a real application, inject `Clock` for testing time, use concrete event types instead of `Object`, and provide a method to drain/clear events once dispatched.
 
-Điểm quan trọng là phương thức `submit` tự bảo vệ chuyển trạng thái. Event chỉ được ghi nhận sau khi các điều kiện nghiệp vụ được đáp ứng và Model chuyển sang trạng thái đã gửi.
+The key point is that `submit` protects the state transition itself. The event is recorded only after business conditions are met and the Model transitions to the submitted state.
 
-### 5.4. Service điều phối và lưu thay đổi
+### 5.4. Service coordinating and persisting changes
 
 ```java
 @Service
@@ -377,13 +377,13 @@ public class OrderApplicationService {
 }
 ```
 
-Ví dụ này giúp thấy vị trí điều phối, nhưng có một điểm cần chú ý: nếu publish event trong transaction trước khi transaction commit, listener có thể chạy trong khi thay đổi chưa được commit. Nếu listener thực hiện tác vụ bên ngoài hoặc đọc lại dữ liệu, cần chọn thời điểm xử lý phù hợp.
+This example shows the coordination point, though note one caveat: if events are published inside the transaction before it commits, listeners may execute while changes are not yet committed. If listeners perform external side effects or re-read data, choose the processing timing carefully.
 
-Với xử lý trong cùng ứng dụng, Spring cung cấp `@TransactionalEventListener(phase = AFTER_COMMIT)` để chạy listener sau khi transaction commit. Cơ chế này phù hợp với một số tác vụ phụ, nhưng event trong bộ nhớ có thể bị mất nếu tiến trình dừng ngay sau commit trước khi listener hoàn tất.
+For in-application handling, Spring provides `@TransactionalEventListener(phase = AFTER_COMMIT)` to run listeners after transaction commit. This works for some side tasks, though in-memory events can be lost if the process stops right after commit before the listener completes.
 
-Với sự kiện cần bảo đảm không mất khi hệ thống gặp sự cố, nên dùng Transactional Outbox: lưu thay đổi nghiệp vụ và bản ghi outbox trong cùng transaction; một tiến trình riêng đọc outbox và gửi message đến broker. Consumer cần hỗ trợ idempotency vì message có thể được gửi lại.
+For events that must not be lost on system failure, use a Transactional Outbox: save business changes and an outbox record in the same transaction; a separate process reads the outbox and sends messages to the broker. Consumers must support idempotency because messages may be redelivered.
 
-### 5.5. Handler xử lý domain event
+### 5.5. Handler processing the domain event
 
 ```java
 @Component
@@ -401,165 +401,164 @@ public class OrderSubmittedHandler {
 }
 ```
 
-Handler này minh họa việc ghi lịch sử sau commit. Nếu handler ghi thêm dữ liệu vào cơ sở dữ liệu, cần mở transaction riêng cho thao tác đó (ví dụ dùng `REQUIRES_NEW` khi phù hợp), vì transaction ban đầu đã commit. Nếu cần gửi email hoặc gọi dịch vụ bên ngoài, nên xem xét xử lý bất đồng bộ, retry và outbox tùy mức độ bảo đảm cần có.
+This handler illustrates recording history after commit. If the handler writes additional data to the database, open a separate transaction for that operation (e.g., using `REQUIRES_NEW` where appropriate), since the original transaction already committed. If sending emails or calling external services is needed, consider asynchronous processing, retries, and outbox depending on required delivery guarantees.
 
-## 6. Domain event, application event và integration event
+## 6. Domain Event, Application Event, and Integration Event
 
-Các thuật ngữ event thường được dùng gần nhau nhưng có phạm vi khác nhau:
+Event terms are often used closely together yet have different scopes:
 
-| Loại | Phạm vi | Ví dụ | Mục đích |
+| Type | Scope | Example | Purpose |
 |---|---|---|---|
-| UI event | Trình duyệt/thành phần giao diện | `submit`, `click` | Phản hồi tương tác |
-| Domain event | Miền nghiệp vụ | `OrderSubmitted` | Mô tả sự thật nghiệp vụ |
-| Application event | Trong một ứng dụng | Event được Spring publisher phát cho listener | Kết nối các thành phần trong tiến trình |
-| Integration event | Ranh giới giữa các hệ thống | `order.submitted.v1` gửi qua broker | Thông báo sự kiện cho hệ thống khác |
+| UI event | Browser/UI component | `submit`, `click` | React to interaction |
+| Domain event | Business domain | `OrderSubmitted` | Describe a business fact |
+| Application event | Within one application | Event published by Spring publisher to listeners | Connect components in-process |
+| Integration event | Boundary between systems | `order.submitted.v1` sent via broker | Notify other systems of events |
 
-Một domain event có thể được chuyển thành integration event, nhưng không nên mặc định gửi nguyên đối tượng nội bộ ra ngoài. Integration event là hợp đồng công khai hơn, cần có schema ổn định, phiên bản, quy tắc tương thích và kiểm soát dữ liệu.
+A domain event can be translated into an integration event, yet internal objects should not be sent externally by default. Integration events are more public contracts requiring stable schemas, versioning, compatibility rules, and data control.
 
-Application event là thuật ngữ rộng chỉ sự kiện được truyền giữa các thành phần ứng dụng. Nó có thể đại diện cho domain event, nhưng không phải application event nào cũng là sự thật nghiệp vụ.
+Application event is a broad term for events passed between application components. It may represent a domain event, yet not every application event is a business fact.
 
-## 7. Đồng bộ, bất đồng bộ và thứ tự xử lý
+## 7. Synchronous, Asynchronous, and Execution Order
 
-Không phải mọi domain event đều phải xử lý bất đồng bộ. Chọn cách xử lý dựa trên yêu cầu của nghiệp vụ.
+Not every domain event needs asynchronous processing. Choose the handling mode based on business requirements.
 
-### Xử lý đồng bộ
+### Synchronous processing
 
-Handler chạy ngay trong cùng luồng xử lý. Cách này phù hợp khi kết quả của handler cần thiết để hoàn tất ca sử dụng và thời gian xử lý ngắn.
+Handlers run immediately within the same processing flow. This fits when handler results are needed to complete the use case and processing time is short.
 
-Ưu điểm là luồng dễ hiểu và phản hồi lỗi ngay. Nhược điểm là request có thể chậm, các thành phần bị phụ thuộc chặt hơn và lỗi handler có thể ảnh hưởng thao tác chính.
+Advantages are straightforward flows and immediate error feedback. Drawbacks are slower requests, tighter component coupling, and handler failures affecting the primary operation.
 
-### Xử lý sau commit trong cùng tiến trình
+### Post-commit processing in the same process
 
-Handler được kích hoạt sau khi transaction commit. Cách này tránh thực hiện tác vụ phụ trước khi dữ liệu chính thức được lưu. Tuy nhiên, nếu tiến trình dừng trước khi handler chạy xong, event trong bộ nhớ có thể không còn.
+Handlers are triggered after transaction commit. This avoids running side tasks before data is officially saved. However, if the process stops before a handler finishes, in-memory events may be lost.
 
-### Xử lý bất đồng bộ qua message broker
+### Asynchronous processing via message broker
 
-Ứng dụng ghi event vào outbox hoặc cơ chế bền vững, sau đó publisher gửi message đến broker. Consumer xử lý độc lập, có thể retry và mở rộng riêng.
+The application writes events to an outbox or durable mechanism, and a publisher sends messages to a broker. Consumers process independently and can retry and scale separately.
 
-Cách này tăng độ bền và giảm phụ thuộc thời gian giữa các hệ thống, nhưng đòi hỏi quản lý message trùng, thứ tự, retry, dead-letter và giám sát.
+This increases durability and reduces temporal coupling between systems, yet requires managing duplicate messages, ordering, retries, dead-letter queues, and monitoring.
 
-### Thứ tự và tính nhất quán
+### Ordering and consistency
 
-Nếu hai event của cùng một đơn hàng phải xử lý theo thứ tự, ví dụ `OrderSubmitted` trước `OrderCancelled`, hệ thống cần có sequence/version hoặc khóa phân vùng theo aggregate ID. Không nên giả định message broker luôn bảo đảm thứ tự toàn cục.
+If two events for the same order must be processed in order—for example `OrderSubmitted` before `OrderCancelled`—the system needs sequence/version numbers or partitioning keys by aggregate ID. Do not assume a message broker guarantees global ordering.
 
-## 8. Chống xử lý trùng và thiết kế consumer an toàn
+## 8. Preventing Duplicate Processing and Designing Safe Consumers
 
-Trong môi trường bất đồng bộ, một message có thể được giao nhiều lần do retry hoặc mất xác nhận. Consumer cần có khả năng xử lý idempotent: nhận lại cùng một event không làm lặp hiệu ứng nghiệp vụ.
+In asynchronous environments, a message may be delivered multiple times due to retries or lost acknowledgments. Consumers must support idempotent processing: receiving the same event again does not repeat business effects.
 
-Một số cách phổ biến:
+Common approaches:
 
-- Lưu `eventId` đã xử lý và kiểm tra trước khi thực hiện.
-- Dùng unique constraint cho bản ghi xử lý hoặc tác vụ tạo ra.
-- Thiết kế thao tác cập nhật có điều kiện để không áp dụng hai lần.
-- Ghi nhận trạng thái xử lý và lỗi để có thể retry an toàn.
-- Tách việc gửi email/thanh toán/gọi dịch vụ ngoài thành thao tác có idempotency key nếu nhà cung cấp hỗ trợ.
+- Store processed `eventId` values and check before executing.
+- Use unique constraints on processing records or created tasks.
+- Design conditional updates so they cannot be applied twice.
+- Record processing status and errors so retries are safe.
+- Isolate sending emails/payments/external calls into operations with idempotency keys if providers support them.
 
-Ví dụ bảng inbox của consumer có thể lưu:
+Example consumer inbox table:
 
 | event_id | consumer_name | processed_at |
 |---|---|---|
 | evt-8f6c | order-history | 2026-11-19T10:31:00Z |
 
-Consumer chỉ thực hiện hiệu ứng khi chưa có bản ghi tương ứng. Việc kiểm tra và ghi dấu đã xử lý cần nằm trong transaction phù hợp để hai consumer đồng thời không xử lý trùng.
+The consumer executes side effects only when no matching record exists. Checking and recording completion must happen within an appropriate transaction so two concurrent consumers do not process duplicates.
 
-## 9. Bảo mật và độ tin cậy của event
+## 9. Event Security and Reliability
 
-Một số nguyên tắc cần tuân thủ:
+Principles to follow:
 
-- Không tin event name hoặc payload do trình duyệt tự gửi để khẳng định một nghiệp vụ đã xảy ra.
-- Xác thực và phân quyền request trước khi chạy command.
-- Chỉ phát domain event sau khi quy tắc nghiệp vụ cho phép và trạng thái được cập nhật.
-- Giới hạn payload theo nhu cầu consumer, tránh dữ liệu cá nhân hoặc bí mật không cần thiết.
-- Xác minh nguồn gửi integration event và kiểm tra schema.
-- Có event ID, correlation ID hoặc trace ID để truy vết chuỗi xử lý.
-- Thiết lập retry có giới hạn, dead-letter và cảnh báo cho lỗi không thể tự phục hồi.
-- Không ghi token, mật khẩu hoặc dữ liệu nhạy cảm vào log sự kiện.
+- Do not trust client-sent event names or payloads to assert that a business action occurred.
+- Authenticate and authorize requests before running commands.
+- Emit domain events only after business rules allow and state has updated.
+- Limit payloads to consumer needs, avoiding unnecessary personal data or secrets.
+- Verify the source of integration events and validate schemas.
+- Include event ID, correlation ID, or trace ID to trace execution chains.
+- Configure bounded retries, dead-letter handling, and alerts for unrecoverable errors.
+- Do not log tokens, passwords, or sensitive data into event logs.
 
-Client có thể gửi một command hợp lệ, nhưng máy chủ mới là nơi xác nhận kết quả. Nếu giao diện gửi payload `{"eventType":"PaymentAuthorized"}`, điều đó không có nghĩa thanh toán đã được cấp phép. Trạng thái thanh toán phải được xác nhận từ quy trình nghiệp vụ hoặc nhà cung cấp thanh toán đáng tin cậy.
+The client can send a valid command, yet only the server confirms the result. If the UI sends payload `{"eventType":"PaymentAuthorized"}`, that does not mean payment was authorized. Payment status must be confirmed by the business workflow or a trusted payment provider.
 
-## 10. Kiểm thử UI event và business event
+## 10. Testing UI Events and Business Events
 
-Hai loại sự kiện cần được kiểm thử ở các tầng khác nhau.
+The two kinds of events must be tested at different layers.
 
-### Kiểm thử UI event
+### Testing UI events
 
-Kiểm tra hành vi của giao diện:
+Verify UI behavior:
 
-- Nhấn nút gửi đơn có kích hoạt submit handler hay không.
-- Biểu mẫu có ngăn submit khi dữ liệu bắt buộc chưa hợp lệ không.
-- Khi request đang chạy, giao diện có thể hiện trạng thái chờ và hạn chế thao tác lặp không.
-- Khi server trả lỗi, thông báo có hiển thị đúng không.
-- Khi server trả thành công, giao diện có chuyển sang trạng thái phù hợp không.
+- Clicking the submit order button triggers the submit handler.
+- The form prevents submission when required fields are invalid.
+- While a request is running, the UI shows a pending state and restricts duplicate submissions.
+- When the server returns an error, the message displays properly.
+- When the server returns success, the UI transitions to the appropriate state.
 
-### Kiểm thử domain event
+### Testing domain events
 
-Kiểm tra quy tắc nghiệp vụ:
+Verify business rules:
 
-- Khi đơn hàng hợp lệ chuyển từ DRAFT sang SUBMITTED, có ghi nhận `OrderSubmitted`.
-- Khi đơn hàng không có dòng hàng, thao tác bị từ chối và không có event.
-- Khi người dùng không có quyền, trạng thái không đổi và không có event.
-- Event chứa đúng aggregate ID và thời điểm.
-- Event chỉ được consumer xử lý sau commit theo thiết kế.
-- Consumer nhận cùng event nhiều lần không tạo hiệu ứng lặp.
+- When a valid order transitions from `DRAFT` to `SUBMITTED`, `OrderSubmitted` is recorded.
+- When an order has no line items, the operation is rejected and no event is emitted.
+- When the user lacks permission, state remains unchanged and no event is emitted.
+- The event contains the right aggregate ID and timestamp.
+- Events are processed by consumers only after commit as designed.
+- Consumers receiving the same event multiple times do not produce duplicate effects.
 
-### Bảng ma trận kiểm thử
+### Test matrix table
 
-| Tình huống | UI event/request | Kết quả nghiệp vụ | Domain event |
+| Scenario | UI event/request | Business outcome | Domain event |
 |---|---|---|---|
-| Người dùng gửi đơn hợp lệ | Submit + POST | Đơn chuyển sang SUBMITTED | Có `OrderSubmitted` |
-| Thiếu địa chỉ giao hàng | Submit + POST | Validation thất bại | Không có |
-| Đơn không có dòng hàng | Submit + POST | Bị từ chối theo quy tắc | Không có |
-| Người dùng không có quyền | Submit + POST | Bị từ chối | Không có |
-| Request bị gửi lại | Hai POST cùng command | Chỉ một kết quả hợp lệ theo chính sách idempotency | Không phát hiệu ứng trùng |
-| Consumer nhận message hai lần | Không có UI event mới | Hiệu ứng được áp dụng một lần | Consumer xử lý idempotent |
+| User submits valid order | Submit + POST | Order transitions to `SUBMITTED` | `OrderSubmitted` emitted |
+| Missing shipping address | Submit + POST | Validation fails | None |
+| Order has no line items | Submit + POST | Rejected by rule | None |
+| User lacks permission | Submit + POST | Rejected | None |
+| Request resent | Two POSTs for same command | Only one valid outcome per idempotency policy | No duplicate effect |
+| Consumer receives message twice | No new UI event | Effect applied once | Consumer handles idempotently |
 
-Kiểm thử tích hợp cần xác nhận transaction rollback khi lưu thất bại và event không được phát như một sự kiện đã hoàn tất. Với outbox, cần kiểm thử cả trường hợp transaction lưu dữ liệu và outbox cùng thành công, publisher gửi lại message, consumer lỗi rồi retry.
+Integration tests must verify transaction rollback when persistence fails and confirm events are not published as completed facts. With an outbox, test both saving data and outbox together, message redelivery by publisher, and consumer failure followed by retry.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-### Gọi click là sự kiện nghiệp vụ
+### Calling click a business event
 
-Click chỉ chứng minh người dùng tương tác. Nó không chứng minh server đã chấp nhận nghiệp vụ. Hãy ánh xạ click/submit thành request hoặc command rồi để server xác nhận kết quả.
+A click only proves the user interacted. It does not prove the server accepted the business operation. Map click/submit into a request or command and let the server confirm the outcome.
 
-### Cho client tự phát domain event
+### Letting the client emit domain events
 
-Tên event và payload phía client có thể bị sửa. Client gửi ý định; server kiểm tra và phát domain event từ kết quả nghiệp vụ đã xác nhận.
+Client-side event names and payloads can be tampered with. The client sends intent; the server validates and emits domain events from confirmed business outcomes.
 
-### Phát event trước khi transaction commit
+### Publishing events before transaction commit
 
-Consumer có thể nhìn thấy trạng thái chưa được commit hoặc thực hiện tác vụ ngoài rồi transaction chính lại rollback. Dùng after-commit hoặc outbox tùy yêu cầu bảo đảm.
+Consumers may observe uncommitted state or perform external side effects while the main transaction rolls back. Use after-commit or outbox depending on durability requirements.
 
-### Dùng domain event như một lệnh
+### Using domain events as commands
 
-Event mô tả điều đã xảy ra. Nếu muốn yêu cầu hệ thống thực hiện điều gì, hãy dùng command với tên thể hiện ý định, ví dụ `SubmitOrder`, thay vì `OrderSubmitted`.
+An event describes what happened. To ask the system to do something, use a command named to express intent, such as `SubmitOrder`, instead of `OrderSubmitted`.
 
-### Gộp mọi sự kiện vào một loại chung
+### Merging all events into one generic type
 
-Sự kiện DOM, command, domain event và integration event có vòng đời, độ tin cậy và consumer khác nhau. Gộp chúng làm một khiến trách nhiệm và hợp đồng khó kiểm soát.
+DOM events, commands, domain events, and integration events have different lifecycles, trustworthiness, and consumers. Merging them makes responsibilities and contracts hard to control.
 
-### Không xử lý message trùng
+### Ignoring duplicate messages
 
-Retry là hành vi bình thường trong hệ thống phân tán. Consumer không idempotent có thể gửi email nhiều lần, cộng điểm hai lần hoặc tạo dữ liệu trùng.
+Retries are normal behavior in distributed systems. Non-idempotent consumers can send emails multiple times, double-credit points, or create duplicate data.
 
-### Đưa quá nhiều dữ liệu vào payload
+### Putting too much data into payloads
 
-Event có thể được lưu lâu hoặc truyền qua nhiều hệ thống. Payload quá lớn, chứa dữ liệu nhạy cảm hoặc phụ thuộc cấu trúc Entity nội bộ sẽ gây rủi ro bảo mật và khó nâng cấp schema.
+Events may be stored long-term or transmitted across many systems. Oversized payloads containing sensitive data or coupled to internal Entity structures create security risks and make schema upgrades difficult.
 
-## 12. Checklist khi thiết kế sự kiện trong MVC tương tác
+## 12. Checklist for Designing Events in Interactive MVC
 
-1. Xác định sự kiện phát sinh ở trình duyệt hay trong miền nghiệp vụ.
-2. Phân biệt UI event, command, domain event và integration event.
-3. UI event chỉ điều khiển tương tác hoặc khởi tạo request.
-4. Controller nhận command/request có cấu trúc và kiểm tra dữ liệu đầu vào.
-5. Service xác thực quyền và điều phối ca sử dụng.
-6. Model bảo vệ bất biến và chỉ ghi nhận domain event khi chuyển trạng thái hợp lệ.
-7. Event phản ánh sự thật đã xảy ra, có tên và payload rõ ràng.
-8. Xác định event được xử lý đồng bộ, after-commit hay qua outbox/broker.
-9. Consumer có idempotency, retry và quan sát lỗi phù hợp.
-10. Payload không chứa bí mật và chỉ có dữ liệu cần thiết.
-11. Có kiểm thử cho thành công, từ chối, rollback, gửi trùng và consumer lỗi.
+1. Identify whether the event originates in the browser or in the business domain.
+2. Distinguish UI events, commands, domain events, and integration events.
+3. UI events only drive interaction or initiate requests.
+4. Controllers receive structured commands/requests and validate input.
+5. Services verify permissions and coordinate use cases.
+6. Models enforce invariants and record domain events only on valid state transitions.
+7. Events reflect confirmed facts with clear names and payloads.
+8. Decide whether events are handled synchronously, after-commit, or via outbox/broker.
+9. Consumers implement idempotency, retries, and proper error observability.
+10. Payloads contain no secrets and include only necessary data.
+11. Tests cover success, rejection, rollback, duplicate delivery, and consumer failures.
 
-## Kết luận
+## Conclusion
 
-Sự kiện giao diện và sự kiện nghiệp vụ thuộc hai ranh giới khác nhau trong ứng dụng MVC. UI event phản ánh thao tác trên màn hình và thường dẫn đến một request hoặc command. Domain event phản ánh sự thật nghiệp vụ sau khi máy chủ xác nhận điều kiện và lưu thay đổi hợp lệ. Khi giữ rõ ranh giới này, View tập trung vào tương tác, Controller điều phối request, Service xử lý ca sử dụng, Model bảo vệ quy tắc, còn handler phản ứng với các sự kiện nghiệp vụ một cách có kiểm soát.
-
+UI events and business events belong to two distinct boundaries in an MVC application. UI events reflect screen interactions and typically lead to a request or command. Domain events reflect business facts after the server verifies conditions and saves valid changes. Keeping this boundary clear lets the View focus on interaction, the Controller coordinate requests, Services handle use cases, the Model enforce rules, and handlers react to business events in a controlled way.

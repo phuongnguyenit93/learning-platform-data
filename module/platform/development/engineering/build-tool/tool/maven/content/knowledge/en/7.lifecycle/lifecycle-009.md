@@ -1,8 +1,8 @@
-# Maven `verify` và các bước kiểm chứng trước khi xuất bản
+# Maven `verify` and Verification Steps Before Publishing
 
-## 1. Vai trò của `verify` trong Maven
+## 1. Role of `verify` in Maven
 
-Maven có ba lifecycle mặc định: `clean`, `default` và `site`. Trong **default lifecycle**, các pha chính đi theo thứ tự:
+Maven has three default lifecycles: `clean`, `default`, and `site`. In the **default lifecycle**, the main phases follow this order:
 
 ~~~text
 validate → compile → test → package
@@ -20,63 +20,63 @@ validate → compile → test → package
                           deploy
 ~~~
 
-Sơ đồ lược bỏ một số pha trung gian như `process-resources`, `test-compile` và `prepare-package`. Ý nghĩa quan trọng:
+The diagram omits some intermediate phases such as `process-resources`, `test-compile`, and `prepare-package`. Key meanings:
 
-- **`package`** đóng gói artifact (thường là JAR/WAR) sau các bước biên dịch và kiểm thử được bind trước đó.
-- **`verify`** là pha dùng để kiểm tra artifact và tiêu chí chất lượng, có thể đánh giá kết quả integration test và các rule được cấu hình.
-- **`install`** cài artifact và POM vào Maven local repository, thường là `~/.m2/repository`.
-- **`deploy`** chuyển artifact/POM tới remote **artifact repository** được cấu hình; đó không phải việc khởi động ứng dụng trên production server.
+- **`package`** packages the artifact (typically JAR/WAR) after the compilation and testing steps bound beforehand.
+- **`verify`** is the phase for checking the artifact and quality criteria, capable of evaluating integration test results and configured rules.
+- **`install`** installs the artifact and POM into the Maven local repository, usually `~/.m2/repository`.
+- **`deploy`** transfers the artifact/POM to a configured remote **artifact repository**; that is not starting the application on a production server.
 
-Khi chạy `mvn verify`, Maven tự chạy lần lượt các pha của default lifecycle **từ đầu đến `verify`**, bao gồm `package`, nếu cấu hình và plugin tương ứng yêu cầu. Không cần tự gõ `mvn compile test package verify`. Khi chạy `mvn clean verify`, Maven chạy pha `clean` của lifecycle riêng trước rồi chạy default lifecycle tới `verify`; cách này giảm nguy cơ dùng nhầm kết quả build cũ trong thư mục `target/`.
+When running `mvn verify`, Maven automatically runs the phases of the default lifecycle sequentially **from the beginning through `verify`**, including `package`, if required by the corresponding config and plugins. There is no need to type `mvn compile test package verify`. When running `mvn clean verify`, Maven runs the `clean` phase of its separate lifecycle first and then runs the default lifecycle up to `verify`; this reduces the risk of mistakenly using stale build outputs in `target/`.
 
-**Quan trọng:** pha `verify` không tự sinh ra integration test, code coverage gate hay vulnerability scanner. Maven chỉ thực thi các goal thực sự được bind vào các pha. `BUILD SUCCESS` cho biết các công việc **đã được cấu hình và thực thi** hoàn tất, không phải mọi tiêu chí chất lượng trên đời đều đã được kiểm tra.
+**Important:** the `verify` phase does not automatically generate integration tests, code coverage gates, or vulnerability scanners. Maven only executes goals actually bound to phases. `BUILD SUCCESS` indicates that tasks **configured and executed** finished, not that every quality criterion on earth was checked.
 
-## 2. So sánh `test`, `package`, `verify`, `install`, `deploy`
+## 2. Comparing `test`, `package`, `verify`, `install`, `deploy`
 
-| Lệnh | Điểm dừng | Kết quả chính | Chưa thể kết luận |
+| Command | Stopping Point | Main Result | Cannot Yet Conclude |
 | --- | --- | --- | --- |
-| `mvn test` | `test` | Thực hiện các goal tới pha test, thường có unit test Surefire | Không bảo đảm JAR mới đã đóng gói |
-| `mvn package` | `package` | Tạo artifact nếu goal đóng gói thành công | Chưa chạy các goal chỉ gắn ở integration-test/verify |
-| `mvn verify` | `verify` | Kiểm chứng theo các goal đã cấu hình, sau package và integration-test | Không bảo đảm có test/integration/scan nếu chúng không được thiết lập |
-| `mvn install` | `install` | Qua các bước trước đó rồi cài artifact vào local repository | Chưa chia sẻ lên remote repository |
-| `mvn deploy` | `deploy` | Qua các pha trước rồi đẩy artifact tới remote repository | Không có nghĩa ứng dụng đã được triển khai hoặc khởi động |
+| `mvn test` | `test` | Executes goals up to test phase, usually including Surefire unit tests | Does not guarantee a fresh JAR was packaged |
+| `mvn package` | `package` | Creates artifact if packaging goal succeeds | Has not run goals bound only at integration-test/verify |
+| `mvn verify` | `verify` | Verifies per configured goals, after package and integration-test | Does not guarantee tests/integration/scans exist if unconfigured |
+| `mvn install` | `install` | Passes prior steps then installs artifact into local repository | Not yet shared to a remote repository |
+| `mvn deploy` | `deploy` | Passes prior phases then pushes artifact to remote repository | Does not mean the application was deployed or started |
 
-Trong một dự án JAR mặc định, goal `surefire:test` thường được bind vào pha `test`, goal `jar:jar` vào `package`, còn `verify` **không tự có một goal đóng gói/kiểm thử chung**. Vì vậy, nếu chưa thêm plugin kiểm chứng, `mvn package` và `mvn verify` đôi khi cho kết quả gần giống nhau. Sự khác biệt xuất hiện rõ khi ta bind integration test, code-quality check hoặc một goal tùy biến vào các pha sau `package`.
+In a default JAR project, `surefire:test` is usually bound to the `test` phase and `jar:jar` to `package`, while `verify` **does not inherently carry a generic packaging/testing goal**. Consequently, without extra verification plugins, `mvn package` and `mvn verify` sometimes yield nearly identical outputs. The difference becomes clear when binding integration tests, code-quality checks, or custom goals to phases after `package`.
 
-Một artifact có thể đã xuất hiện trong `target/` rồi `verify` mới thất bại. **Sự tồn tại của file không phải bằng chứng đủ để xuất bản**. Điều kiện phát hành cần dựa vào trạng thái gate và artifact đúng từ lần build đã được chấp nhận.
+An artifact can already appear in `target/` before `verify` fails. **The existence of a file is not sufficient proof to publish**. Release conditions must rest on gate status and the exact artifact from an accepted build.
 
-## 3. Vì sao không chỉ gọi `integration-test`?
+## 3. Why Not Just Invoke `integration-test`?
 
-Maven hỗ trợ trình tự:
+Maven supports the sequence:
 
 ~~~text
 pre-integration-test  →  integration-test  →  post-integration-test  →  verify
-chuẩn bị môi trường       chạy test             dọn môi trường          xét kết quả
+prepare environment      run tests             clean up environment     evaluate results
 ~~~
 
-Ví dụ một dịch vụ có integration test với database:
+Example of a service with database integration tests:
 
-1. Công cụ của dự án khởi tạo database/container tại `pre-integration-test`.
-2. Test tương tác với database tại `integration-test`.
-3. Công cụ dọn dữ liệu/container tại `post-integration-test`.
-4. Plugin kiểm tra kết quả test tại `verify`.
+1. Project tooling starts a database/container at `pre-integration-test`.
+2. Tests interact with the database at `integration-test`.
+3. Tooling cleans up data/container at `post-integration-test`.
+4. Plugin checks test results at `verify`.
 
-**Maven không tự khởi động hoặc tắt database**: mỗi bước cần plugin/script/execution được cấu hình. Ý nghĩa của thứ tự pha là tạo chỗ cho quy trình đó.
+**Maven does not start or stop databases by itself**: each step needs configured plugins/scripts/executions. The significance of the phase order is providing slots for that workflow.
 
-Hai plugin phổ biến:
+Two common plugins:
 
-- **Maven Surefire Plugin**: thường chạy unit test tại `test`.
-- **Maven Failsafe Plugin**: chuyên cho integration test, có goal `failsafe:integration-test` và `failsafe:verify`.
+- **Maven Surefire Plugin**: normally runs unit tests at `test`.
+- **Maven Failsafe Plugin**: dedicated to integration tests, with goals `failsafe:integration-test` and `failsafe:verify`.
 
-Failsafe ghi nhận lỗi integration test trong `integration-test` và đánh giá làm fail build ở `verify`, cho phép `post-integration-test` chạy trước khi Maven chấm kết quả cuối. Vì vậy, tài liệu Maven khuyến nghị gọi **`mvn verify`** thay vì dừng trực tiếp ở **`mvn integration-test`**, đặc biệt khi có tài nguyên test cần dọn dẹp.
+Failsafe records integration test failures during `integration-test` and evaluates build failure at `verify`, allowing `post-integration-test` to run before Maven grades the final result. Hence Maven documentation recommends invoking **`mvn verify`** rather than stopping directly at **`mvn integration-test`**, especially when test resources need cleanup.
 
-`mvn verify` không thể bảo đảm mọi cleanup chạy trong trường hợp máy CI chết, tiến trình bị kill hoặc timeout cứng. Với hạ tầng thực tế, cần có cơ chế giải phóng tài nguyên trong pipeline ngoài các phase của Maven.
+`mvn verify` cannot guarantee all cleanup runs if a CI machine dies, the process is killed, or a hard timeout hits. For real infrastructure, pipeline-level resource release mechanisms outside Maven phases are needed.
 
-## 4. Dự án Java 17 để đối chiếu `package` và `verify`
+## 4. A Java 17 Project to Compare `package` and `verify`
 
-Ta tạo một dự án Maven tên `verify-lab` có unit test và một kiểm tra JAR sau đóng gói. Kiểm tra này là **artifact smoke test** chạy qua Failsafe, nhằm làm rõ vòng đời. Nó không phải ví dụ về integration test với external database/API; trong hệ thống thật, các integration test cần bao phủ tương tác thực.
+Let's create a Maven project named `verify-lab` with unit tests and a post-packaging JAR check. This check is an **artifact smoke test** run via Failsafe to clarify the lifecycle. It is not an example of integration testing against an external database/API; in real systems, integration tests should cover real interactions.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 verify-lab/
@@ -88,7 +88,7 @@ verify-lab/
         └── ArtifactIT.java
 ~~~
 
-`pom.xml` đầy đủ:
+Complete `pom.xml`:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -145,7 +145,7 @@ verify-lab/
 </project>
 ~~~
 
-Các phiên bản trên là **phiên bản ví dụ được chọn rõ ràng**, không phải lời khẳng định đây là bản mới nhất. `maven.compiler.release=17` yêu cầu compiler tạo mã cho Java 17; cần cài JDK phù hợp. Hai goal của Failsafe có default phase lần lượt là `integration-test` và `verify`; khai báo execution như trên gắn chúng vào lifecycle.
+The versions above are **explicitly chosen example versions**, not claiming to be the latest. `maven.compiler.release=17` tells the compiler to emit code for Java 17; a suitable JDK must be installed. Failsafe's two goals have default phases `integration-test` and `verify` respectively; declaring an execution as above binds them to the lifecycle.
 
 `src/main/java/example/Calculator.java`:
 
@@ -209,30 +209,30 @@ class ArtifactIT {
 }
 ~~~
 
-`CalculatorTest` khớp pattern unit test của Surefire (tên kết thúc bằng `Test`). `ArtifactIT` khớp pattern integration test của Failsafe (tên kết thúc bằng `IT`). Đường dẫn JAR trong ví dụ đúng với `artifactId`, `version` và cấu hình đóng gói mặc định; nếu đổi `finalName` hoặc project name, phải đổi đường dẫn trong smoke test tương ứng.
+`CalculatorTest` matches Surefire's unit test pattern (name ending with `Test`). `ArtifactIT` matches Failsafe's integration test pattern (name ending with `IT`). The JAR path in the example matches `artifactId`, `version`, and default packaging config; if changing `finalName` or project name, update the path in the smoke test accordingly.
 
-## 5. Chạy `package`, rồi `verify`
+## 5. Run `package`, Then `verify`
 
-Từ thư mục gốc `verify-lab`, chạy:
+From the `verify-lab` root directory, run:
 
 ~~~bash
 mvn -B -ntp clean package
 ~~~
 
-Với project trên:
+With the project above:
 
-1. Maven biên dịch `Calculator.java` và mã test.
-2. Surefire chạy `CalculatorTest` ở pha `test`.
-3. Maven đóng JAR ở `target/verify-lab-1.0-SNAPSHOT.jar`.
-4. Lệnh **dừng sau `package`**, do đó Failsafe chưa chạy `ArtifactIT`.
+1. Maven compiles `Calculator.java` and test code.
+2. Surefire runs `CalculatorTest` at the `test` phase.
+3. Maven packages the JAR at `target/verify-lab-1.0-SNAPSHOT.jar`.
+4. The command **stops after `package`**, so Failsafe has not run `ArtifactIT`.
 
-Tiếp tục:
+Continue:
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-Lần này Maven đi qua `package` đến `integration-test` và `verify`. Các mốc log tiêu biểu (trích đoạn minh họa, có thể khác giữa môi trường):
+This time Maven passes through `package` to `integration-test` and `verify`. Typical log milestones (illustrative excerpts, may vary across environments):
 
 ~~~text
 [INFO] --- surefire:3.2.5:test (default-test) @ verify-lab ---
@@ -246,46 +246,46 @@ Lần này Maven đi qua `package` đến `integration-test` và `verify`. Các 
 [INFO] BUILD SUCCESS
 ~~~
 
-Phiên bản Maven JAR Plugin không được khóa trong POM, vì vậy dòng `jar:...:jar` cố ý lược bỏ version. Đây không phải toàn bộ stdout nguyên bản.
+Maven JAR Plugin's version is not locked in the POM, so the `jar:...:jar` line intentionally omits the version. This is not verbatim full stdout.
 
-Để chạy riêng ứng dụng mẫu sau build:
+To run the sample application standalone after building:
 
 ~~~bash
 java -cp target/classes example.Calculator
 ~~~
 
-**Stdout chính xác của Java:**
+**Exact stdout from Java:**
 
 ~~~text
 5
 ~~~
 
-Maven `verify` **không tự chạy `main`** của `Calculator`. Để xem JAR có class không, dùng `jar tf target/verify-lab-1.0-SNAPSHOT.jar` của JDK; danh sách có entry `example/Calculator.class`.
+Maven `verify` **does not automatically run `main`** of `Calculator`. To see whether the JAR contains the class, use the JDK's `jar tf target/verify-lab-1.0-SNAPSHOT.jar`; the list includes the `example/Calculator.class` entry.
 
-## 6. Khi `package` SUCCESS nhưng `verify` FAILURE
+## 6. When `package` SUCCEEDS Yet `verify` FAILS
 
-Giữ nguyên mã nguồn và POM, thay đúng **một dòng trong `ArtifactIT.java`**:
+Keeping source code and POM unchanged, replace exactly **one line in `ArtifactIT.java`**:
 
 ~~~java
 assertNotNull(jar.getJarEntry("example/Calculator.class"));
 ~~~
 
-bằng:
+with:
 
 ~~~java
 assertNotNull(jar.getJarEntry("example/Missing.class"));
 ~~~
 
-Đây là dòng thay thế **bên trong method test**, không phải file Java độc lập. JAR của ví dụ không chứa `example/Missing.class`, do đó assertion fail.
+This is a replacement line **inside the test method**, not a standalone Java file. The example JAR does not contain `example/Missing.class`, so the assertion fails.
 
-Chạy lại lần lượt:
+Re-run sequentially:
 
 ~~~bash
 mvn -B -ntp clean package
 mvn -B -ntp clean verify
 ~~~
 
-Dự kiến `package` vẫn thành công: unit test và việc tạo JAR ổn. Nhưng `verify` chạy `ArtifactIT` qua Failsafe, phát hiện test fail và trả `BUILD FAILURE` ở bước `failsafe:verify`. Một trích đoạn log thường có dạng:
+Expectedly, `package` still succeeds: unit tests and JAR creation are fine. However, `verify` runs `ArtifactIT` via Failsafe, detects the failing test, and returns `BUILD FAILURE` at the `failsafe:verify` step. A typical log excerpt looks like:
 
 ~~~text
 [INFO] --- failsafe:3.2.5:integration-test (...) @ verify-lab ---
@@ -295,33 +295,33 @@ Dự kiến `package` vẫn thành công: unit test và việc tạo JAR ổn. N
 [ERROR] There are test failures.
 ~~~
 
-Không coi dấu `[ERROR]` hay nội dung tóm tắt ở trên là stdout cố định của mọi phiên bản. Hãy đọc chi tiết test fail trong `target/failsafe-reports/`. Với unit test chạy qua Surefire, báo cáo thường ở `target/surefire-reports/`.
+Do not treat the `[ERROR]` markers or summary text above as fixed stdout across all versions. Read test failure details in `target/failsafe-reports/`. For unit tests run via Surefire, reports are normally in `target/surefire-reports/`.
 
-**Điểm học cốt lõi:** file JAR có thể đã được Maven tạo trước khi một điều kiện chất lượng phát hiện lỗi. Khi `verify` fail, pipeline phát hành phải chặn upload artifact cho tới khi nguyên nhân được xử lý. Sửa lại tên entry `example/Calculator.class` rồi chạy `clean verify` để xác nhận PASS.
+**Core learning point:** the JAR file may already have been created by Maven before a quality check catches a flaw. When `verify` fails, the release pipeline must block uploading the artifact until the cause is resolved. Change the entry name back to `example/Calculator.class` and run `clean verify` to confirm PASS.
 
-## 7. Các nhóm kiểm chứng trước khi xuất bản
+## 7. Verification Categories Before Publishing
 
-Mỗi nhóm dưới đây cần được cấu hình cụ thể. `verify` chỉ cung cấp một điểm trong lifecycle để hệ thống build tích hợp các phép kiểm tra.
+Each category below must be explicitly configured. `verify` merely provides a point in the lifecycle for the build system to integrate checks.
 
-| Nhóm | Câu hỏi cần trả lời | Cách kiểm tra điển hình |
+| Category | Question to Answer | Typical Check |
 | --- | --- | --- |
-| Tính hợp lệ của cấu hình | POM, tọa độ, version, parent, plugin có hợp lệ? | POM validation, Enforcer, effective POM |
-| Java/toolchain | Đang dùng đúng JDK, compiler release và Maven? | `mvn -version`, compiler, Enforcer rules |
-| Biên dịch | Source/test source có biên dịch được? | Maven Compiler Plugin |
-| Unit test | Quy tắc nghiệp vụ và trường hợp biên có đạt? | Surefire tại `test` |
-| Đóng gói | JAR/WAR có đúng tên, class, resources và manifest? | Plugin đóng gói và smoke test artifact |
-| Integration test | Các thành phần phối hợp qua DB/API/network có đạt? | Failsafe và môi trường test đã cấu hình |
-| Code quality | Style, static analysis và coverage threshold có đạt? | Checkstyle, SpotBugs, JaCoCo với rule cụ thể |
-| Dependency | Dependency resolve đúng, phiên bản/bản quyền/vulnerability có phù hợp policy? | Dependency tooling, license/security scanner |
-| Sẵn sàng phát hành | Artifact được định danh, checksum/provenance và kênh phân phối đúng? | CI artifact checks, signing/staging nếu dự án yêu cầu |
+| Configuration validity | Are POM, coordinates, version, parent, plugins valid? | POM validation, Enforcer, effective POM |
+| Java/toolchain | Are the right JDK, compiler release, and Maven used? | `mvn -version`, compiler, Enforcer rules |
+| Compilation | Do main/test sources compile? | Maven Compiler Plugin |
+| Unit tests | Do business rules and edge cases pass? | Surefire at `test` |
+| Packaging | Does the JAR/WAR have the right name, classes, resources, and manifest? | Packaging plugins and artifact smoke tests |
+| Integration tests | Do components integrate across DB/API/network? | Failsafe and configured test environment |
+| Code quality | Do style, static analysis, and coverage thresholds pass? | Checkstyle, SpotBugs, JaCoCo with specific rules |
+| Dependencies | Do dependencies resolve cleanly, and do versions/licenses/vulnerabilities meet policy? | Dependency tooling, license/security scanners |
+| Release readiness | Are artifact identity, checksums/provenance, and distribution channel right? | CI artifact checks, signing/staging if required by project |
 
-Không được báo “đã chạy security scan” chỉ vì `mvn verify` SUCCESS nếu pipeline không cấu hình scanner. Tương tự, `BUILD SUCCESS` vẫn có thể xảy ra khi dự án không có test nào hoặc có cờ skip.
+Do not report “security scan passed” solely because `mvn verify` SUCCEEDED if the pipeline configures no scanner. Likewise, `BUILD SUCCESS` can still occur when a project has zero tests or skip flags.
 
-Với integration test cần hạ tầng (DB/container), đừng quên chi phí dọn môi trường, tài khoản dùng trong CI, thời gian chờ khởi động và phân biệt test môi trường với dữ liệu thật. Không dùng tài khoản production cho integration test trừ khi có quy trình được thiết kế và phê duyệt rõ ràng.
+For integration tests requiring infrastructure (DB/containers), do not overlook cleanup costs, CI accounts, startup wait times, and separating test environments from real data. Never use production accounts for integration tests unless there is an explicitly designed and approved procedure.
 
-## 8. Đặt quy tắc kiểm chứng vào một pha rõ ràng
+## 8. Placing Verification Rules in an Explicit Phase
 
-Maven không bắt buộc mọi kiểm chứng phải gắn đúng pha tên `verify`. Ví dụ **Enforcer Plugin** có goal `enforcer:enforce` thường gắn ở `validate`, để fail sớm nếu JDK không phù hợp. Đoạn dưới **chèn vào `<build><plugins>`** của POM, không phải XML độc lập:
+Maven does not force every check to bind specifically to the phase named `verify`. For example, **Enforcer Plugin** has the `enforcer:enforce` goal usually bound to `validate`, to fail early if the JDK is unsuitable. The snippet below **is inserted into `<build><plugins>`** of the POM, not standalone XML:
 
 ~~~xml
 <plugin>
@@ -346,91 +346,91 @@ Maven không bắt buộc mọi kiểm chứng phải gắn đúng pha tên `ver
 </plugin>
 ~~~
 
-Quy tắc `[17,)` yêu cầu Java 17 trở lên. `enforcer:enforce` được bind vào pha `validate` theo default phase, nên các lệnh đến `verify` cũng chạy rule đó **trước khi biên dịch**. Việc này hữu ích hơn chờ đến cuối mới phát hiện sai JDK.
+The rule `[17,)` requires Java 17 or higher. `enforcer:enforce` binds to the `validate` phase as its default phase, so commands reaching `verify` also run this rule **before compiling**. This is much more helpful than waiting until the end to discover the wrong JDK.
 
-Nếu muốn thêm coverage gate, có thể cấu hình `jacoco:check` với ngưỡng cụ thể; muốn kiểm tra style, cấu hình plugin thích hợp và bind goal vào lifecycle. Chỉ đặt phiên bản plugin trong `<pluginManagement>` có thể chưa làm goal tự chạy; cần execution/binding phù hợp. Luôn xem log có goal thực thi và báo cáo thực tế trước khi coi một kiểm tra là bắt buộc.
+To add a coverage gate, you can configure `jacoco:check` with specific thresholds; to check style, configure the appropriate plugin and bind its goal to the lifecycle. Simply putting a plugin version in `<pluginManagement>` may not make the goal run by itself; appropriate executions/bindings are needed. Always verify the goal executes in logs and inspect actual reports before treating a check as enforced.
 
-## 9. Thiết kế pipeline: verify trước, phát hành sau
+## 9. Pipeline Design: Verify First, Publish After
 
-Một bước CI tối thiểu có thể chạy:
+A minimal CI step can run:
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-Trong CI, điều kiện chuyển sang bước tiếp theo nên là **mã thoát thành công của tiến trình**, không phải tìm một dòng `BUILD SUCCESS` từ file log cũ. Khi bước verify thất bại, pipeline dừng trước publish/upload. Nếu dự án có nhiều module, xem **Reactor Summary** để kiểm tra các module thực sự đã chạy; `mvn -N verify` chỉ xử lý project gốc, không đi vào module con.
+In CI, the condition to advance to the next step should be **the process's successful exit code**, not grepping a `BUILD SUCCESS` line from an old log file. When the verify step fails, the pipeline stops before publish/upload. If the project has multiple modules, inspect the **Reactor Summary** to verify which modules actually ran; `mvn -N verify` only processes the root project without recursing into child modules.
 
-Khi đã đạt gate, `mvn deploy` là một cách Maven đưa artifact lên **remote Maven repository** nếu đã có `distributionManagement`, credential và quyền phù hợp. Tuy nhiên:
+Once gates pass, `mvn deploy` is one Maven way to push artifacts to a **remote Maven repository** provided `distributionManagement`, credentials, and permissions are properly set. However:
 
-- `deploy` là pha sau `verify` trong cùng default lifecycle, do đó khi chạy `mvn deploy`, Maven cũng chạy lại các pha trước nó. Nếu trước đó đã chạy một job `verify`, các test có thể chạy **thêm một lần**.
-- CI nên bảo đảm artifact đem upload có cùng source revision/cấu hình với artifact đã vượt kiểm chứng. Có thể dùng artifact bất biến, hash/checksum, provenance hoặc staging do hệ thống CI/repository cung cấp.
-- Không đưa password hoặc token trực tiếp vào `pom.xml`, commit lịch sử Git hay log công khai. Dùng cơ chế lưu secret của CI và cấu hình Maven settings/credential đúng phạm vi.
-- Maven `deploy` phát hành artifact, **không** tự triển khai ứng dụng tới Tomcat, Kubernetes hay production. Các bước triển khai runtime là workflow riêng.
-- `mvn verify` không tự sinh Git tag, release notes, chữ ký số hoặc SBOM; nếu có yêu cầu, phải cấu hình các công cụ tương ứng.
+- `deploy` is a phase after `verify` in the same default lifecycle, so when running `mvn deploy`, Maven also re-runs the phases preceding it. If a `verify` job already ran earlier, tests may run **a second time**.
+- CI should ensure the uploaded artifact comes from the exact same source revision/configuration as the artifact that passed verification. Immutable artifacts, hashes/checksums, provenance, or staging provided by CI/repository systems can be used.
+- Never put passwords or tokens directly into `pom.xml`, Git commit history, or public logs. Use CI secret storage and scoped Maven settings/credentials.
+- Maven `deploy` publishes artifacts; it **does not** automatically deploy applications to Tomcat, Kubernetes, or production. Runtime deployment steps are a separate workflow.
+- `mvn verify` does not automatically generate Git tags, release notes, digital signatures, or SBOMs; if required, configure corresponding tools.
 
-Ví dụ tổ chức các gate trong CI: (1) checkout source revision; (2) thiết lập JDK/Maven; (3) chạy `clean verify`; (4) đánh giá report unit/integration/security; (5) kiểm tra artifact checksum và version; (6) cho phép upload lên repository dùng chung nếu tất cả gate bắt buộc PASS. Nên tránh sửa mã hoặc thay profile giữa bước kiểm chứng và bước phát hành.
+Example of organizing gates in CI: (1) check out source revision; (2) set up JDK/Maven; (3) run `clean verify`; (4) evaluate unit/integration/security reports; (5) check artifact checksum and version; (6) allow upload to shared repository if all mandatory gates PASS. Avoid modifying code or switching profiles between verification and publishing steps.
 
-## 10. Các trường hợp `verify` SUCCESS nhưng mức kiểm chứng chưa đủ
+## 10. Cases Where `verify` SUCCEEDS Yet Verification Is Insufficient
 
-| Tình huống | Lý do | Cách xác nhận |
+| Situation | Reason | How to Confirm |
 | --- | --- | --- |
-| Không có integration test | Chưa khai báo Failsafe hoặc không có test khớp pattern | Tìm dòng `failsafe:integration-test`, test count và báo cáo |
-| Test bị bỏ qua | Cờ `-DskipTests`, `-Dmaven.test.skip=true`, profile hoặc plugin config | Đọc đầy đủ lệnh, effective POM và test reports |
-| Test không được tìm thấy | Surefire thường tìm tên `Test*`, `*Test`, `*Tests`, `*TestCase`; Failsafe tìm `IT*`, `*IT`, `*ITCase` | Đổi tên test hoặc cấu hình includes/excludes |
-| Không có coverage threshold | Chưa gắn goal `check` có ngưỡng | Xem log/report của plugin coverage |
-| Không có security/license scan | Maven core không tự chạy scanner | Kiểm tra job/plugin và báo cáo policy |
-| Chỉ build một phần | Có `-N`, `-pl`, profile hoặc module selection | Xem Reactor Summary và danh sách module |
-| Publish nhầm JAR cũ | File ngoài `target` hoặc từ build run khác được upload | Đối chiếu commit, version, timestamp, checksum |
-| Integration test dùng mock thay tất cả dependency ngoài | Test chưa kiểm chứng tương tác thực | Bổ sung test theo hợp đồng hạ tầng hoặc hệ thống |
-| Đổi settings/profile giữa build và publish | Kết quả phụ thuộc môi trường | Ghi nhận cấu hình và khóa điều kiện phát hành |
+| No integration tests | Failsafe not declared or no tests match pattern | Look for `failsafe:integration-test` line, test count, and reports |
+| Tests were skipped | `-DskipTests`, `-Dmaven.test.skip=true`, profile, or plugin config | Read full command, effective POM, and test reports |
+| Tests not discovered | Surefire usually looks for `Test*`, `*Test`, `*Tests`, `*TestCase`; Failsafe looks for `IT*`, `*IT`, `*ITCase` | Rename tests or configure includes/excludes |
+| No coverage threshold | No `check` goal with threshold bound | Check coverage plugin logs/reports |
+| No security/license scan | Maven core does not run scanners automatically | Check jobs/plugins and policy reports |
+| Only built partially | `-N`, `-pl`, profiles, or module selection present | Check Reactor Summary and module list |
+| Published wrong stale JAR | File outside `target` or from another build run was uploaded | Compare commit, version, timestamp, checksum |
+| Integration tests mock all external dependencies | Tests do not verify real interactions | Add contract or system-level integration tests |
+| Changed settings/profiles between build and publish | Output depends on environment | Record config and lock release conditions |
 
-`-DskipTests` thường bỏ bước **thực thi** test của các plugin thông dụng, còn `-Dmaven.test.skip=true` có thể bỏ cả **biên dịch** test. Chi tiết phụ thuộc plugin/cấu hình, nên không dựa vào tên cờ đơn lẻ; phải xác nhận log và test count. Với release pipeline, cờ skip chỉ nên được cho phép theo chính sách đã định.
+`-DskipTests` usually skips the test **execution** step of common plugins, whereas `-Dmaven.test.skip=true` can skip test **compilation** as well. Details depend on plugins/config, so do not rely solely on flag names; verify logs and test counts. In release pipelines, skip flags should only be permitted under defined policy.
 
-## 11. Đọc lỗi ở pha verify và báo cáo kiểm thử
+## 11. Reading Errors in the verify Phase and Test Reports
 
-Trong log, hãy đọc theo thứ tự: project/module nào thất bại → goal nào báo lỗi → thông điệp cụ thể đầu tiên → báo cáo/plugin tương ứng.
+In logs, read in order: which project/module failed → which goal reported an error → the first concrete message → the corresponding report/plugin.
 
-- **Compiler:** `cannot find symbol`, `release version 17 not supported`; kiểm tra tệp Java, dòng/cột, JDK và `maven.compiler.release`.
-- **Surefire:** `Tests run`, `Failures`, `Errors`; xem `target/surefire-reports/`, test bị trượt và assertion/stack trace.
-- **Failsafe:** `failsafe:verify` báo `There are test failures`; xem `target/failsafe-reports/`, tên `*IT` và sự cố môi trường.
-- **Quality rule:** plugin đưa ra mức coverage/style/rule không đạt; tìm rule, ngưỡng, báo cáo liên quan.
-- **Dependency resolution:** artifact, repository, mã HTTP, mirror, proxy; phân biệt sai tọa độ với mất quyền/kết nối.
+- **Compiler:** `cannot find symbol`, `release version 17 not supported`; check Java file, line/column, JDK, and `maven.compiler.release`.
+- **Surefire:** `Tests run`, `Failures`, `Errors`; inspect `target/surefire-reports/`, failing tests, and assertions/stack traces.
+- **Failsafe:** `failsafe:verify` reports `There are test failures`; inspect `target/failsafe-reports/`, `*IT` names, and environment issues.
+- **Quality rule:** plugin reports unmet coverage/style/rule metrics; locate the rule, threshold, and associated report.
+- **Dependency resolution:** artifact, repository, HTTP status, mirror, proxy; distinguish wrong coordinates from missing permissions/connectivity.
 
-Dùng `mvn -e verify` để xem stack trace khi thông báo lỗi Maven/plugin chưa rõ; dùng `mvn -X verify` khi cần phân tích thêm classpath, dependency resolution hoặc cấu hình. Log debug có thể chứa đường dẫn, repository nội bộ hoặc tham số nhạy cảm, phải rà soát và che thông tin trước khi chia sẻ.
+Use `mvn -e verify` to view stack traces when Maven/plugin error messages are unclear; use `mvn -X verify` when needing deeper analysis of classpaths, dependency resolution, or config. Debug logs can expose paths, internal repositories, or sensitive parameters; review and redact details before sharing.
 
-Một lỗi test không được chữa bằng cách tắt test để làm `verify` xanh nếu đó là gate bắt buộc. Xử lý nguyên nhân, chạy lại cùng điều kiện và xác nhận report mới thay vì dùng artifact hoặc log cũ.
+A failing test must not be fixed by disabling the test to turn `verify` green if it is a mandatory gate. Fix the root cause, re-run under the same conditions, and confirm fresh reports rather than reusing stale artifacts or logs.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-1. **`mvn package` tạo JAR nhưng `mvn verify` thất bại. Có nên phát hành JAR đó không?** Không; một gate sau đóng gói đã thất bại.
-2. **`verify` có tự tạo integration test từ code ứng dụng không?** Không; cần test và plugin/execution phù hợp.
-3. **Vì sao gọi `mvn verify` thay vì `mvn integration-test` trực tiếp?** Để có cơ hội chạy `post-integration-test` và kiểm tra kết quả ở `verify`.
-4. **`mvn verify` đã cài artifact vào local Maven repository chưa?** Không theo mặc định; việc đó thuộc pha `install`.
-5. **`mvn deploy` có khởi động production app không?** Không; Maven deploy đưa artifact lên remote repository.
-6. **Unit test PASS, ArtifactIT FAIL. Với POM ví dụ, lệnh nào thường bị chặn?** `verify`, do Failsafe kiểm tra thất bại.
-7. **`verify` SUCCESS nhưng mọi test đều bị skip. Có đạt tiêu chí đã test đủ không?** Không; phải đánh giá số lượng test thực chạy và policy.
-8. **`mvn -N verify` tại root aggregator có build mọi module không?** Không, vì `-N` tắt recursion.
-9. **`verify` có tự kiểm tra CVE/license không?** Không nếu chưa cấu hình công cụ.
-10. **Sau build thành công nên đối chiếu những gì trước publish?** Commit/source revision, profile/JDK, test report, artifact version, nội dung và checksum theo policy.
+1. **`mvn package` creates a JAR, yet `mvn verify` fails. Should that JAR be published?** No; a post-packaging gate failed.
+2. **Does `verify` automatically generate integration tests from application code?** No; appropriate tests and plugins/executions are needed.
+3. **Why invoke `mvn verify` instead of `mvn integration-test` directly?** So `post-integration-test` gets a chance to run and `verify` can check results.
+4. **Has `mvn verify` installed the artifact into the local Maven repository yet?** Not by default; that belongs to the `install` phase.
+5. **Does `mvn deploy` start the production app?** No; Maven deploy uploads artifacts to a remote repository.
+6. **Unit tests PASS, ArtifactIT FAILS. With the example POM, which command is normally blocked?** `verify`, because Failsafe checks the failure.
+7. **`verify` SUCCEEDS yet all tests were skipped. Does it meet the sufficient-testing criterion?** No; evaluate actual executed test counts and policy.
+8. **Does `mvn -N verify` at an aggregator root build all modules?** No, because `-N` disables recursion.
+9. **Does `verify` automatically check CVEs/licenses?** Not unless tools are configured.
+10. **After a successful build, what should be cross-checked before publishing?** Commit/source revision, profile/JDK, test reports, artifact version, contents, and checksums per policy.
 
-## 13. Checklist kiểm chứng trước khi xuất bản
+## 13. Pre-Release Verification Checklist
 
-- [ ] Xác nhận commit/tag, Maven/JDK và profile dành cho phát hành.
-- [ ] Chạy `mvn -B -ntp clean verify` thành công trên đúng tập module.
-- [ ] Kiểm tra Surefire/Failsafe có chạy đúng test và số lượng; không có skip ngoài ý muốn.
-- [ ] Kiểm tra những gate coverage, style, license và security đã được cấu hình trong quy trình.
-- [ ] Kiểm tra artifact thực sự mới: GAV/version, JAR/WAR, resource và manifest.
-- [ ] Gắn artifact với source/build đã vượt gate bằng định danh hoặc checksum.
-- [ ] Bảo vệ credential và không đưa log có secret lên nơi công khai.
-- [ ] Chỉ cho phép `install`/`deploy` hoặc upload riêng sau khi mọi gate bắt buộc đạt.
-- [ ] Xác nhận artifact đã xuất bản có đúng tọa độ/nội dung tại repository đích.
+- [ ] Confirm commit/tag, Maven/JDK, and profile intended for release.
+- [ ] Run `mvn -B -ntp clean verify` successfully on the exact module set.
+- [ ] Verify Surefire/Failsafe ran the expected tests and counts; no unintended skips.
+- [ ] Verify coverage, style, license, and security gates configured in the workflow.
+- [ ] Verify the artifact is genuinely fresh: GAV/version, JAR/WAR, resources, and manifest.
+- [ ] Tie the artifact to the verified source/build via identifier or checksum.
+- [ ] Protect credentials and do not expose logs containing secrets publicly.
+- [ ] Only permit `install`/`deploy` or separate upload after all mandatory gates pass.
+- [ ] Confirm the published artifact has exact coordinates/contents in the target repository.
 
-## Nguồn tham khảo chính thức
+## Official References
 
-- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): thứ tự pha và ý nghĩa `verify`, `install`, `deploy`.
-- [Apache Maven Failsafe Plugin — Introduction](https://maven.apache.org/surefire/maven-failsafe-plugin/): hai goal `integration-test`, `verify` và cơ chế xử lý test.
-- [Maven Surefire Plugin — Test Inclusion/Exclusion](https://maven.apache.org/surefire/maven-surefire-plugin/examples/inclusion-exclusion.html): cách Surefire tìm unit test.
-- [Maven Failsafe Plugin — Test Inclusion/Exclusion](https://maven.apache.org/surefire/maven-failsafe-plugin/examples/inclusion-exclusion.html): quy tắc tên integration test.
-- [Maven Enforcer Plugin — Usage](https://maven.apache.org/components/enforcer/maven-enforcer-plugin/usage.html): cách khai báo điều kiện và goal `enforcer:enforce`.
+- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): phase order and meanings of `verify`, `install`, `deploy`.
+- [Apache Maven Failsafe Plugin — Introduction](https://maven.apache.org/surefire/maven-failsafe-plugin/): the two goals `integration-test`, `verify`, and test handling mechanics.
+- [Maven Surefire Plugin — Test Inclusion/Exclusion](https://maven.apache.org/surefire/maven-surefire-plugin/examples/inclusion-exclusion.html): how Surefire discovers unit tests.
+- [Maven Failsafe Plugin — Test Inclusion/Exclusion](https://maven.apache.org/surefire/maven-failsafe-plugin/examples/inclusion-exclusion.html): integration test naming rules.
+- [Maven Enforcer Plugin — Usage](https://maven.apache.org/components/enforcer/maven-enforcer-plugin/usage.html): declaring conditions and the `enforcer:enforce` goal.
 
-Khi chuẩn bị phát hành, nhớ phân biệt: **`package` tạo sản phẩm; `verify` kiểm chứng theo các gate đã cấu hình; `install` đưa vào kho cục bộ; `deploy` đưa lên kho Maven từ xa**. Một pipeline đáng tin cần bảo đảm chính artifact được xuất bản đã vượt qua các phép kiểm chứng bắt buộc.
+When preparing a release, remember to distinguish: **`package` creates the artifact; `verify` checks it against configured gates; `install` places it into the local repository; `deploy` pushes it to a remote Maven repository**. A reliable pipeline must guarantee that the exact artifact being published is the one that passed mandatory verification checks.

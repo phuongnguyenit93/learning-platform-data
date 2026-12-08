@@ -1,75 +1,75 @@
-# N-gram, edge n-gram và đánh đổi kích thước chỉ mục
+# N-gram, Edge N-gram, and Index Size Trade-Offs
 
-Elasticsearch sử dụng Apache Lucene để xây dựng **inverted index** và tìm kiếm trên các trường `text`. Trước khi lưu vào inverted index, nội dung được **analyzer** biến thành các token. Hai kỹ thuật phân tích văn bản thường được nhắc đến khi xây dựng tìm kiếm gõ đến đâu gợi ý đến đó hoặc tìm theo một phần từ là **n-gram** và **edge n-gram**.
+Elasticsearch uses Apache Lucene to build **inverted indexes** and search `text` fields. Before data is stored in the inverted index, content is transformed into tokens by an **analyzer**. Two text analysis techniques frequently discussed when building search-as-you-type suggestions or partial-word matching are **n-gram** and **edge n-gram**.
 
-Chúng có điểm chung là tạo **nhiều token từ một từ ban đầu**, nhưng khác nhau về vị trí ký tự được lấy, kiểu truy vấn phù hợp và chi phí lưu trữ. Nếu cấu hình quá rộng, một trường văn bản ngắn cũng có thể sinh hàng chục token; với hàng triệu document và nhiều field, chỉ mục tăng đáng kể, việc ghi/merge chậm hơn và relevance scoring khó kiểm soát hơn.
+What they have in common is generating **multiple tokens from a single original word**, while differing in which character positions are extracted, which query patterns they fit, and their storage cost. If configured too broadly, even a short text field can emit dozens of tokens; across millions of documents and multiple fields, index size grows substantially, writes and merges slow down, and relevance scoring becomes harder to control.
 
-Bài học thuộc chương **Phân tích văn bản** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, gắn với hành trình học mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search, quản trị shard, tối ưu truy vấn và tích hợp Java/Spring Data Elasticsearch. Mục tiêu là **biết chọn n-gram, edge n-gram hay giải pháp khác theo nhu cầu**, tự cấu hình, thử nghiệm và đánh giá bằng số liệu.
+This lesson belongs to the **Text Analysis** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, connecting to mappings, analyzers, Query DSL, relevance scoring, aggregations, vector search, shard management, query optimization, and Java/Spring Data Elasticsearch integration. The goal is to **know when to choose n-gram, edge n-gram, or an alternative**, configure and test it yourself, and evaluate trade-offs with real metrics.
 
-## 1. Tóm tắt khác biệt
+## 1. Summary of Differences
 
-| Tiêu chí | N-gram | Edge n-gram |
+| Criterion | N-gram | Edge n-gram |
 | --- | --- | --- |
-| Cách tạo token | Các **đoạn con liên tiếp ở nhiều vị trí** trong từ | Các **đoạn tiền tố** bắt đầu từ một mép từ |
-| Ví dụ với `"search"`, gram 2–3 | `se`, `ea`, `ar`, `rc`, `ch`, `sea`, `ear`, `arc`, `rch` | `se`, `sea` |
-| Nhu cầu phù hợp | Tìm một đoạn **ở giữa từ** (*infix/substring*) | Tìm **tiền tố của từ**, autocomplete |
-| Số token khi từ dài | Thường nhiều hơn rõ rệt | Thường ít hơn |
-| Điểm yếu | Chỉ mục lớn, nhiễu kết quả, chấm điểm phức tạp | Không tự giải quyết tìm đoạn ở giữa từ; phụ thuộc `max_gram` |
-| Có phải fuzzy search? | **Không** | **Không** |
-| Có phải semantic/vector search? | **Không** | **Không** |
+| How tokens are generated | **Contiguous substrings at multiple positions** within a word | **Prefix slices** anchored at the start edge of a word |
+| Example with `"search"`, gram 2–3 | `se`, `ea`, `ar`, `rc`, `ch`, `sea`, `ear`, `arc`, `rch` | `se`, `sea` |
+| Suitable use case | Matching a substring **in the middle of a word** (*infix/substring*) | Matching **word prefixes**, autocomplete |
+| Token count on long words | Typically significantly higher | Typically much lower |
+| Weaknesses | Large index, noisy results, complex scoring | Does not match mid-word substrings; bounded by `max_gram` |
+| Is it fuzzy search? | **No** | **No** |
+| Is it semantic/vector search? | **No** | **No** |
 
-Ví dụ `"bluetooth"`:
+Example `"bluetooth"`:
 
-- Người dùng nhập `"blu"`: **edge n-gram** có thể giúp tìm `"bluetooth"` vì `blu` là tiền tố.
-- Người dùng nhập `"tooth"`: **n-gram** có thể giúp tìm `"bluetooth"` nếu gram có độ dài chứa `tooth` (5 ký tự).
-- Người dùng nhập sai `"blutooth"`: không nên giả định n-gram tự giải quyết đúng toàn bộ lỗi chính tả; **fuzzy query** là cơ chế khác.
-- Người dùng muốn tìm `"tai nghe không dây"` với ngữ nghĩa tương tự `"Bluetooth headset"`: cần nghiên cứu analyzer/ngôn ngữ, synonym hoặc semantic/vector search, không chỉ tăng gram.
+- User types `"blu"`: **edge n-gram** can help find `"bluetooth"` because `blu` is a prefix.
+- User types `"tooth"`: **n-gram** can help find `"bluetooth"` if the gram range covers `tooth` (5 characters).
+- User types `"blutooth"` (a typo): do not assume n-grams reliably solve spelling errors; **fuzzy queries** are a separate mechanism.
+- User wants `"tai nghe không dây"` to match semantically similar `"Bluetooth headset"`: explore language/domain analyzers, synonyms, or semantic/vector search rather than increasing gram sizes.
 
-## 2. N-gram nằm ở đâu trong quá trình text analysis?
+## 2. Where Do N-grams Fit in Text Analysis?
 
-Một **analyzer** thường gồm ba giai đoạn:
+An **analyzer** typically has three stages:
 
-1. **Character filters** (không bắt buộc): biến đổi chuỗi đầu vào trước khi token hóa, chẳng hạn xử lý ký tự hoặc markup.
-2. **Tokenizer** (bắt buộc): tách chuỗi thành các token ban đầu.
-3. **Token filters** (có thể nhiều): biến đổi, loại bỏ hoặc tạo thêm token, ví dụ `lowercase`, `asciifolding`, `ngram`, `edge_ngram`.
+1. **Character filters** (optional): transform the input string before tokenization, such as handling special characters or markup.
+2. **Tokenizer** (required): splits the string into initial tokens.
+3. **Token filters** (zero or more): modify, remove, or emit additional tokens, such as `lowercase`, `asciifolding`, `ngram`, and `edge_ngram`.
 
 ~~~mermaid
 flowchart LR
-    A["Văn bản: Tai nghe Bluetooth"] --> B["Character filters (tùy chọn)"]
+    A["Text: Tai nghe Bluetooth"] --> B["Character filters (optional)"]
     B --> C["Tokenizer: standard"]
     C --> D["Tai | nghe | Bluetooth"]
     D --> E["Token filter: lowercase"]
     E --> F["tai | nghe | bluetooth"]
-    F --> G{"Token filter cuối?"}
+    F --> G{"Final token filter?"}
     G -->|"edge_ngram"| H["ta, tai | ng, ngh, ... | bl, blu, ..."]
     G -->|"ngram"| I["ta, ai, tai | ng, gh, ... | bl, lu, ue, ..."]
     H --> J["Inverted index"]
     I --> J
 ~~~
 
-**Quan trọng:** Lucene lập chỉ mục **token**, không trực tiếp lưu “các chuỗi con của mọi document” dưới dạng một bảng tách rời. Token được đưa vào inverted index cùng metadata cần thiết cho truy vấn. Càng nhiều token và unique term, cấu trúc từ điển/postings/positions càng tốn tài nguyên.
+**Important:** Lucene indexes **tokens**, rather than storing "all substrings of every document" in a separate lookup table. Tokens enter the inverted index along with metadata required for querying. The more tokens and unique terms created, the more resources the term dictionary, postings, and positions consume.
 
-### 2.1. Tokenizer và token filter: hai cách cấu hình
+### 2.1. Tokenizer vs. Token Filter: Two Configuration Styles
 
-Elasticsearch hỗ trợ cả:
+Elasticsearch supports both:
 
-- **`ngram` tokenizer** và **`edge_ngram` tokenizer**: tự tách chuỗi thành các gram, với những lựa chọn như `token_chars` để xác định ký tự được coi là thành phần token.
-- **`ngram` token filter** và **`edge_ngram` token filter**: tạo gram trên những token đã được tokenizer trước đó sinh ra.
+- **`ngram` tokenizer** and **`edge_ngram` tokenizer**: split the string directly into grams, with options like `token_chars` to specify which characters belong inside tokens.
+- **`ngram` token filter** and **`edge_ngram` token filter**: generate grams from tokens already produced by an earlier tokenizer.
 
-Ví dụ, với `standard` tokenizer rồi mới dùng `edge_ngram` filter, mỗi **từ** như `"tai"`, `"nghe"`, `"bluetooth"` nhận một dãy tiền tố. Cấu hình này thường dễ giải thích khi giữ nguyên một trường `text` thông thường cho tìm kiếm đầy đủ.
+For example, using the `standard` tokenizer followed by an `edge_ngram` filter generates a prefix sequence for each **word** (`"tai"`, `"nghe"`, `"bluetooth"`). This setup is usually easier to reason about while keeping standard `text` field behavior for full-word search.
 
-Không được kết luận tokenizer và filter là tương đương trong mọi tình huống: **ranh giới token, vị trí, dấu câu và quy tắc ký tự** có thể khác. Hãy chọn theo dữ liệu và kiểm tra đầu ra thực tế bằng **Analyze API**.
+Do not assume the tokenizer and token filter are equivalent in all situations: **token boundaries, positions, punctuation, and character rules** can differ. Choose based on your data and verify actual output with the **Analyze API**.
 
-## 3. Cơ chế sinh token và công thức chi phí
+## 3. Token Generation Mechanics and Cost Formulas
 
-Giả sử một token có độ dài \(L\) và ta sinh các gram có độ dài từ \(m\) tới \(M\), với \(1 \le m \le M\).
+Suppose a token has length \(L\) and we generate grams of length from \(m\) to \(M\), where \(1 \le m \le M\).
 
-### 3.1. Edge n-gram
+### 3.1. Edge N-gram
 
-Edge n-gram sinh một tiền tố cho mỗi độ dài hợp lệ:
+Edge n-gram produces one prefix for each valid length:
 
 ~~~text
-Từ gốc:  search
+Original word:  search
 min_gram = 2, max_gram = 5
 
 se
@@ -78,66 +78,66 @@ sear
 searc
 ~~~
 
-Số tiền tố được tạo, nếu không dùng tùy chọn giữ thêm token gốc:
+Number of prefixes generated (without an option keeping the original token):
 
 \[
 E(L,m,M)=\max\left(0,\min(M,L)-m+1\right)
 \]
 
-Ví dụ một từ dài **10 ký tự**, `min_gram=2`, `max_gram=5`: sinh \(E=4\) gram cho từ đó.
+For a **10-character** word with `min_gram=2` and `max_gram=5`, this produces \(E=4\) grams.
 
 ### 3.2. N-gram
 
-N-gram lấy mọi đoạn liên tiếp có độ dài nằm trong khoảng:
+N-gram extracts every contiguous slice within the length range:
 
 ~~~text
-Từ gốc:  search
+Original word:  search
 min_gram = 2, max_gram = 3
 
-Độ dài 2: se  ea  ar  rc  ch
-Độ dài 3: sea ear arc rch
+Length 2: se  ea  ar  rc  ch
+Length 3: sea ear arc rch
 ~~~
 
-Số gram được tạo theo mô hình đơn giản (trước khi xét token trùng, vị trí và chi tiết implementation):
+Number of grams under a simple model (before considering duplicate tokens, positions, and implementation details):
 
 \[
 N(L,m,M)=\sum_{k=m}^{\min(M,L)}(L-k+1)
 \]
 
-Với một từ dài **10 ký tự**, `min_gram=2`, `max_gram=5`:
+For a **10-character** word with `min_gram=2` and `max_gram=5`:
 
 \[
 N=(10-2+1)+(10-3+1)+(10-4+1)+(10-5+1)
 =9+8+7+6=30
 \]
 
-**So sánh minh họa:** cùng token dài 10 ký tự, edge n-gram tạo **4** gram còn n-gram tạo **30** gram — **7,5 lần** về số gram ở ví dụ này.
+**Illustrative comparison:** for the same 10-character token, edge n-gram emits **4** grams while n-gram emits **30** grams — **7.5x** as many tokens in this example.
 
-| Độ dài token | `min_gram` | `max_gram` | Edge n-gram | N-gram |
+| Token Length | `min_gram` | `max_gram` | Edge n-gram | N-gram |
 | ---: | ---: | ---: | ---: | ---: |
 | 5 | 2 | 5 | 4 | 10 |
 | 10 | 2 | 5 | 4 | 30 |
 | 20 | 2 | 5 | 4 | 70 |
 | 10 | 3 | 5 | 3 | 21 |
 
-**Không suy ra trực tiếp chỉ mục lớn gấp 7,5 lần.** Dung lượng đĩa còn phụ thuộc việc các gram trùng nhau, nén postings, số document, phân bố từ, positions, doc values, `_source`, segment merge, số replica và metadata Lucene. Công thức chỉ cho thấy **xu hướng mở rộng token**, không phải mô hình dự báo số byte chính xác.
+**Do not conclude directly that the index becomes 7.5x larger.** Disk footprint also depends on duplicate grams, postings compression, document counts, term distribution, positions, doc values, `_source`, segment merges, replica counts, and Lucene metadata. The formula shows **token expansion growth**, not an exact byte-level predictor.
 
-### 3.3. Vì sao `min_gram=1` thường nhiều nhiễu?
+### 3.3. Why Is `min_gram=1` Often Too Noisy?
 
-N-gram một ký tự tạo các term như `a`, `b`, `c`. Các term này xuất hiện trong rất nhiều document, có độ phân biệt thấp và dễ khớp quá rộng. Trong ứng dụng autocomplete, thường nên bắt đầu với `min_gram=2` hoặc cao hơn **khi nghiệp vụ cho phép**; riêng ngôn ngữ, từ viết tắt, tên thương hiệu ngắn hoặc mã sản phẩm cần được đánh giá bằng dữ liệu thực.
+Single-character n-grams emit terms like `a`, `b`, and `c`. These terms appear across huge numbers of documents, carry very low discrimination, and match far too broadly. For autocomplete, it is usually better to start at `min_gram=2` or higher **when business requirements allow**; languages, abbreviations, short brand names, or product codes should be evaluated on real data.
 
-Tăng `max_gram` giúp hỗ trợ truy vấn dài hơn, nhưng làm tăng lượng token và công việc indexing. Với một từ rất dài và gram range rộng, chi phí có thể tăng đáng kể.
+Increasing `max_gram` supports longer queries, at the cost of more tokens and indexing work. With very long words and wide gram ranges, overhead can grow substantially.
 
-## 4. Index analyzer khác search analyzer
+## 4. Separating Index Analyzer and Search Analyzer
 
-Một thiết kế thường dùng là:
+A common design is:
 
-- **Lúc index:** tạo token tiền tố/đoạn con bằng n-gram hoặc edge n-gram.
-- **Lúc search:** phân tích đầu vào theo tokenizer và chuẩn hóa thông thường, **không** tiếp tục biến toàn bộ query thành hàng chục gram.
+- **At index time:** emit prefix/substring tokens using n-gram or edge n-gram.
+- **At search time:** analyze input with a standard tokenizer and normalization, **without** chopping the entire query into dozens of grams.
 
-Lý do: nếu cùng mở rộng cả tài liệu và query thành rất nhiều token, một truy vấn đơn giản có thể khớp một số gram rời rạc, làm nhiễu kết quả và khó kiểm soát Boolean logic, phrase semantics hoặc `_score`.
+Why: if both documents and queries expand into huge numbers of tokens, a simple query can match scattered grams, creating noisy results and making Boolean logic, phrase semantics, and `_score` hard to control.
 
-Elasticsearch cho phép chọn **`analyzer`** cho quá trình lập chỉ mục và **`search_analyzer`** cho quá trình tìm kiếm trên trường `text`.
+Elasticsearch allows specifying **`analyzer`** for indexing and **`search_analyzer`** for searching on a `text` field.
 
 ~~~json
 {
@@ -147,25 +147,25 @@ Elasticsearch cho phép chọn **`analyzer`** cho quá trình lập chỉ mục 
 }
 ~~~
 
-Thiết kế này **không bắt buộc** cho mọi hệ thống. Với tìm kiếm đoạn giữa từ dài hơn `max_gram`, đôi khi cần query analyzer n-gram, mô hình khác hoặc kết hợp nhiều trường; nhưng phải thử nghiệm tính đúng đắn và chi phí. Đừng cho rằng `search_analyzer` không n-gram sẽ tự tìm được một đoạn dài bất kỳ trong field n-gram.
+This pattern is **not mandatory** for every system. To match mid-word substrings longer than `max_gram`, you may sometimes need a query-time n-gram analyzer, another strategy, or multiple fields, tested carefully for accuracy and cost. Do not assume a non-n-gram `search_analyzer` will automatically match arbitrarily long substrings inside an n-gram field.
 
-### 4.1. Chuẩn hóa phải nhất quán
+### 4.1. Normalization Must Be Consistent
 
-Nếu index dùng `lowercase`, search cũng nên dùng `lowercase`. Nếu cần bỏ dấu tiếng Việt, việc dùng `asciifolding` phải được đánh giá trên cả hai hướng phân tích và dữ liệu nghiệp vụ. Bỏ dấu có thể làm tăng recall nhưng cũng hợp nhất những từ có ý nghĩa khác nhau; không phải mọi sản phẩm tìm kiếm tiếng Việt đều nên bỏ dấu hoàn toàn.
+If indexing uses `lowercase`, search must also use `lowercase`. If Vietnamese diacritic stripping is needed, evaluate `asciifolding` on both analysis paths and against business data. Stripping diacritics increases recall while merging words with distinct meanings; not every Vietnamese search product should strip diacritics across the board.
 
-Với Unicode tiếng Việt, ví dụ `"điện thoại"`, tokenization, dấu thanh, chuỗi ở dạng NFC/NFD và các quy tắc normalizer có thể ảnh hưởng kết quả. **Không dự đoán chính xác token chỉ bằng mắt**; dùng Analyze API với dữ liệu thực tế, kể cả dấu, số, dấu nối và từ viết tắt.
+For Vietnamese Unicode strings such as `"điện thoại"`, tokenization, tone marks, NFC/NFD normalization, and normalizer rules can all influence output. **Never predict exact tokens by eye**; inspect real inputs with the Analyze API, including diacritics, digits, hyphens, and abbreviations.
 
-## 5. Lab: tạo ba trường cho ba nhu cầu tìm kiếm
+## 5. Lab: Creating Three Fields for Three Search Needs
 
-Thực hành trên một index thử nghiệm tên `catalog-grams-lab`. Ta giữ:
+Practice on a test index named `catalog-grams-lab`. We maintain:
 
-1. `title`: văn bản thông thường cho tìm kiếm toàn văn và chấm điểm.
-2. `title.prefix`: multi-field dùng **edge n-gram** cho autocomplete theo tiền tố của từ.
-3. `title.contains`: multi-field dùng **n-gram** cho tìm đoạn nằm bên trong một từ.
+1. `title`: normal text for full-text search and scoring.
+2. `title.prefix`: multi-field using **edge n-gram** for word-prefix autocomplete.
+3. `title.contains`: multi-field using **n-gram** for matching substrings inside words.
 
-Như vậy ứng dụng có thể lựa chọn trường theo **ý định của người tìm kiếm** thay vì thay toàn bộ việc phân tích title bằng n-gram.
+This lets the application choose a field according to **the searcher's intent** rather than replacing all `title` analysis with n-grams.
 
-### Bước 1. Tạo index với custom analyzer
+### Step 1. Create the Index with Custom Analyzers
 
 ~~~http
 PUT /catalog-grams-lab
@@ -235,18 +235,18 @@ Content-Type: application/json
 }
 ~~~
 
-**Giải thích cấu hình:**
+**Configuration explanation:**
 
-- `title_edge_filter`: tạo các tiền tố từ 2 đến 10 ký tự cho **mỗi token đã được `standard` tokenizer tách ra**.
-- `title_middle_filter`: tạo các n-gram từ 3 đến 5 ký tự trên các token, có thể khớp đoạn bên trong một từ.
-- `title_search`: chuẩn hóa tìm kiếm ở mức từ thông thường và chuyển chữ về thường.
-- `title.prefix` và `title.contains`: là **hai multi-field của cùng dữ liệu `title`**, mỗi field có inverted index riêng; không phải hai trường JSON bắt buộc phải gửi trong document.
-- `number_of_replicas: 0`: chỉ phù hợp với lab một node, **không phải lựa chọn mặc định cho production**.
-- `index.max_ngram_diff: 8`: cho phép chênh lệch `10-2=8` của edge n-gram filter. Nếu bỏ qua và chênh lệch vượt giới hạn mặc định của phiên bản, cấu hình analyzer có thể bị từ chối khi tạo index.
+- `title_edge_filter`: generates 2-to-10-character prefixes for **each token split by the `standard` tokenizer**.
+- `title_middle_filter`: generates 3-to-5-character n-grams on tokens, enabling matches inside words.
+- `title_search`: normalizes search terms at whole-word level and lowercases.
+- `title.prefix` and `title.contains`: **two multi-fields of the same `title` value**, each with its own inverted index; they do not require separate JSON fields in the document.
+- `number_of_replicas: 0`: suitable only for a single-node lab, **not a production default**.
+- `index.max_ngram_diff: 8`: permits the `10 - 2 = 8` span on the edge n-gram filter. Omitting it when the span exceeds the version's default limit causes index creation to fail.
 
-Tránh tăng `max_ngram_diff` lên rất lớn chỉ để bỏ qua cảnh báo: phạm vi gram càng rộng thì lượng token và chi phí càng tăng. Trên hệ thống thực, nên thử với dữ liệu nhỏ trước khi tạo index lớn.
+Avoid cranking `max_ngram_diff` up very high just to silence validation errors: wider gram ranges drive up tokens and resource costs. In real systems, benchmark on small datasets before rolling out to large indexes.
 
-### Bước 2. Xem token thực tế bằng Analyze API
+### Step 2. Inspect Live Tokens with the Analyze API
 
 ~~~http
 POST /catalog-grams-lab/_analyze
@@ -258,7 +258,7 @@ Content-Type: application/json
 }
 ~~~
 
-Một số tiền tố dự kiến cho `Tai`, `nghe`, `Bluetooth`:
+Expected prefixes for `Tai`, `nghe`, and `Bluetooth`:
 
 ~~~text
 tai       -> ta, tai
@@ -266,7 +266,7 @@ nghe      -> ng, ngh, nghe
 bluetooth -> bl, blu, blue, bluet, blueto, ...
 ~~~
 
-Với n-gram:
+For n-gram:
 
 ~~~http
 POST /catalog-grams-lab/_analyze
@@ -278,9 +278,9 @@ Content-Type: application/json
 }
 ~~~
 
-Các đoạn có thể xuất hiện gồm `blu`, `lue`, `uet`, `eto`, `too`, `oot`, `oth`, `blue`, `toot`, `tooth`, v.v. Chúng không nhất thiết được trả về theo thứ tự mà mắt thường liệt kê; hãy xem `token`, `position`, `start_offset` và `end_offset` của API để hiểu chính xác.
+Generated slices include `blu`, `lue`, `uet`, `eto`, `too`, `oot`, `oth`, `blue`, `toot`, `tooth`, and more. They may not appear in the exact human-listed order; inspect `token`, `position`, `start_offset`, and `end_offset` from the API to understand them accurately.
 
-Kiểm tra analyzer dành cho tìm kiếm:
+Check the search analyzer:
 
 ~~~http
 POST /catalog-grams-lab/_analyze
@@ -292,9 +292,9 @@ Content-Type: application/json
 }
 ~~~
 
-Kết quả mong đợi gồm `tai` và `ng`, thay vì một tập nhiều gram của cả query. Đây là nguyên nhân truy vấn `match` có thể tìm các tiền tố đã được index.
+Expected output is `tai` and `ng`, rather than a full set of query grams. This is why a `match` query can look up the indexed prefixes directly.
 
-### Bước 3. Lập chỉ mục dữ liệu mẫu
+### Step 3. Index Sample Documents
 
 ~~~http
 PUT /catalog-grams-lab/_doc/p-1?refresh=wait_for
@@ -329,9 +329,9 @@ Content-Type: application/json
 }
 ~~~
 
-`refresh=wait_for` chỉ giúp lab có thể tìm ngay sau khi ghi. Với bulk indexing lớn, không nên chờ refresh trên từng document mà hãy điều chỉnh theo nhu cầu của workload.
+`refresh=wait_for` makes writes searchable immediately for the lab. For large bulk indexing, do not wait for refresh on each document; tune to your workload.
 
-### Bước 4. Autocomplete bằng edge n-gram
+### Step 4. Autocomplete with Edge N-gram
 
 ~~~http
 GET /catalog-grams-lab/_search
@@ -349,11 +349,11 @@ Content-Type: application/json
 }
 ~~~
 
-Ở dữ liệu mẫu, kết quả kỳ vọng chứa `p-1` vì analyzer tìm kiếm tạo `tai` và `ng`, đều có trong những token tiền tố đã index.
+On the sample data, the result is expected to include `p-1` because the search analyzer produces `tai` and `ng`, both present in the indexed prefix tokens.
 
-**Giới hạn cần biết:** `match` với `operator: "and"` chỉ yêu cầu các term cùng xuất hiện, **không bảo đảm thứ tự từ hoặc một cụm từ liên tục**. Nếu autocomplete phải bảo đảm phần đầu của toàn bộ câu, hoặc có ràng buộc thứ tự nhiều từ, cần thử `match_phrase_prefix`, `search_as_you_type` hoặc thiết kế truy vấn riêng.
+**Known limitation:** `match` with `operator: "and"` only requires all terms to appear; **it does not enforce word order or a contiguous phrase**. If autocomplete must match the start of the whole phrase or enforce multi-word order, test `match_phrase_prefix`, `search_as_you_type`, or a custom query design.
 
-### Bước 5. Tìm đoạn ở giữa từ bằng n-gram
+### Step 5. Mid-Word Substring Search with N-gram
 
 ~~~http
 GET /catalog-grams-lab/_search
@@ -370,15 +370,15 @@ Content-Type: application/json
 }
 ~~~
 
-Do `tooth` là đoạn dài 5 ký tự nằm trong `Bluetooth` và index đã tạo n-gram tối đa 5 ký tự, truy vấn trên có thể trả về `p-1` và `p-3`.
+Since `tooth` is a 5-character slice of `Bluetooth` and the index stores n-grams up to 5 characters, this query returns `p-1` and `p-3`.
 
-**Thử ngược lại:** query `"etooth"` dài 6 ký tự, trong khi `max_gram=5`. Với `search_analyzer: title_search`, term `etooth` không có trong inverted index do n-gram sinh ra, nên truy vấn `match` đơn giản trên `title.contains` **không tự tìm thấy** dù chuỗi gốc chứa đoạn đó.
+**Counter-example:** querying `"etooth"` (6 characters) while `max_gram=5`. With `search_analyzer: title_search`, the term `etooth` does not exist in the n-gram inverted index, so a simple `match` query on `title.contains` **cannot find it**, even though the original string contains that substring.
 
-Đó là một đánh đổi quan trọng: muốn hỗ trợ substring dài bất kỳ, cần thiết kế lại analyzer/query, dùng chiến lược khác hoặc kết hợp một trường tìm kiếm bổ sung. Tăng `max_gram` vô hạn không phải giải pháp hiệu năng tốt.
+This is a key trade-off: supporting arbitrary-length substrings requires rethinking the analyzer/query, using another strategy, or combining additional fields. Raising `max_gram` without limit is not a scalable performance solution.
 
-### Bước 6. Kết hợp full-text và autocomplete để kiểm soát score
+### Step 6. Combining Full-Text and Autocomplete to Control Scoring
 
-Thường nên ưu tiên những document khớp full-text/term trọn vẹn, rồi mới dùng prefix field để tăng recall:
+Usually, documents matching complete full-text terms should rank above partial prefix matches used for recall:
 
 ~~~http
 GET /catalog-grams-lab/_search
@@ -398,80 +398,80 @@ Content-Type: application/json
 }
 ~~~
 
-Đây chỉ là **mô hình boosting ban đầu**: `^4` là trọng số minh họa, không phải giá trị tối ưu chung. Vì n-gram/edge n-gram thay đổi thống kê term và độ dài field, BM25 score giữa các multi-field **không trực tiếp đồng nghĩa với độ liên quan nghiệp vụ**. Cần đánh giá bằng tập truy vấn, click/relevance labels, chất lượng top-k và độ trễ thực tế.
+This is only an **initial boosting pattern**: `^4` is an illustrative weight, not a universal optimum. Because n-grams and edge n-grams alter term statistics and field lengths, BM25 scores across multi-fields **do not map directly to business relevance**. Evaluate with query suites, click/relevance labels, top-k quality, and live latency.
 
-## 6. Tại sao nhiều gram làm tăng kích thước chỉ mục?
+## 6. Why Do Many Grams Increase Index Size?
 
-Mỗi gram có thể tạo thêm dữ liệu ở một hoặc nhiều cấu trúc:
+Each gram adds overhead to one or more structures:
 
-- **Term dictionary:** nhiều term phân biệt hơn cần được quản lý.
-- **Postings:** term xuất hiện trong document nào; có thể kèm frequency, positions và offsets theo cấu hình field.
-- **Segment files:** lượng dữ liệu để Lucene ghi, refresh, đọc và merge.
-- **Bộ nhớ/cache:** các truy vấn lớn, searcher, cấu trúc segment và thông tin liên quan có thể tăng áp lực heap/bộ nhớ hệ điều hành.
-- **Indexing CPU và I/O:** từ ít token đầu vào thành nhiều token đầu ra; tăng công việc phân tích và ghi inverted index.
+- **Term dictionary:** more distinct terms to track.
+- **Postings:** which documents contain each term, potentially along with frequencies, positions, and offsets depending on field settings.
+- **Segment files:** more data for Lucene to write, refresh, read, and merge.
+- **Memory/caches:** large queries, searchers, segment structures, and metadata can raise heap and OS page-cache pressure.
+- **Indexing CPU and I/O:** turning few input tokens into many output tokens multiplies analysis and inverted-index write work.
 
 ~~~mermaid
 flowchart TD
-    A["Nhiều document với title"] --> B["Analyzer ngram / edge_ngram"]
-    B --> C["Nhiều token trên mỗi title"]
-    C --> D["Term dictionary + postings lớn hơn"]
-    D --> E["Segment, disk, snapshot và merge tăng"]
-    C --> F["CPU indexing / refresh tăng"]
-    D --> G["Chi phí search / cache / relevance thay đổi"]
+    A["Many documents with title"] --> B["ngram / edge_ngram analyzer"]
+    B --> C["Many tokens per title"]
+    C --> D["Larger term dictionary + postings"]
+    D --> E["Larger segments, disk, snapshots, and merges"]
+    C --> F["Higher indexing / refresh CPU"]
+    D --> G["Changed search / cache / relevance costs"]
 ~~~
 
-Số byte cuối cùng không nhất thiết tăng theo tỷ lệ số token vì Lucene nén và chia sẻ thông tin giữa các term/posting. Mặt khác, n-gram của cùng một tên sản phẩm có thể tạo **nhiều vị trí xuất hiện, token giống nhau và trường phụ**, khiến mức tăng thực tế tùy phân bố dữ liệu. **Phải đo, không suy luận giá thành production chỉ từ một công thức token.**
+Final byte size does not grow strictly proportionally with token count because Lucene compresses and shares structures across terms and postings. On the other hand, n-grams of the same product name can add **many positions, duplicate tokens, and subfields**, so actual growth depends on data distribution. **Always measure rather than predicting production storage costs solely from a token formula.**
 
-### 6.1. Multi-field có chi phí thật
+### 6.1. Multi-Fields Carry Real Cost
 
-Trong lab, `title`, `title.prefix` và `title.contains` là ba **đường lập chỉ mục khác nhau** từ cùng một giá trị JSON. Dù document chỉ gửi `title` một lần, Elasticsearch có thể tạo ba tập token/index structures theo analyzer tương ứng.
+In the lab, `title`, `title.prefix`, and `title.contains` are three **distinct indexing paths** for the same JSON value. Even though documents send `title` once, Elasticsearch builds three separate token sets and index structures according to their respective analyzers.
 
-Multi-field là công cụ mạnh để hỗ trợ nhiều cách tìm kiếm, nhưng **không phải tính năng miễn phí về lưu trữ và CPU**. Nếu nghiệp vụ chỉ cần prefix autocomplete, đừng tự động thêm cả `title.contains` cho tất cả index.
+Multi-fields are powerful for supporting multiple search modes, but **they are not free in disk or CPU**. If the business only needs prefix autocomplete, do not blindly add `title.contains` to every index.
 
-### 6.2. Vì sao n-gram có thể làm kết quả nhiễu?
+### 6.2. Why Can N-grams Create Noisy Results?
 
-Ví dụ từ `"camera"` và `"camper"` có thể chia sẻ một số gram ngắn dù ý nghĩa khác nhau. Một query khớp một vài gram chưa chắc là kết quả đúng. Nếu search analyzer cũng sinh nhiều gram và truy vấn dùng chế độ OR, document có thể khớp một số đoạn nhỏ rời rạc, làm precision thấp.
+For instance, `"camera"` and `"camper"` share several short grams despite having completely different meanings. Matching a couple of grams does not guarantee a relevant result. If the search analyzer also emits many grams and the query uses OR semantics, documents can match scattered short slices, driving precision down.
 
-Các vấn đề ranking khác:
+Other ranking pitfalls:
 
-1. Gram phổ biến có **IDF thấp** và làm thay đổi độ phân biệt term.
-2. Một từ dài tạo nhiều token, ảnh hưởng field length/frequency và BM25 theo cách khác trường `text` bình thường.
-3. Các gram ở vị trí khác nhau có thể dẫn đến match không bảo đảm **substring liên tiếp** nếu query tạo nhiều token.
-4. Kết quả top-k có thể bị lấn bởi các document chứa nhiều đoạn trùng mà không thực sự phù hợp ý định người dùng.
+1. Common grams have **low IDF**, reducing term discrimination.
+2. Long words emit many tokens, distorting field length/frequency and BM25 compared to normal `text` fields.
+3. Grams at unrelated positions can match without guaranteeing a **contiguous substring** if the query generates multiple tokens.
+4. Top-k results can be crowded out by documents containing many overlapping slices that do not match user intent.
 
-Do đó nên tách **retrieval** (lấy candidate) và **ranking** (chọn kết quả có ích). Có thể dùng prefix/ngram field để tăng recall, kết hợp full-text field và các tín hiệu nghiệp vụ cho xếp hạng.
+Therefore, separate **retrieval** (candidate generation) from **ranking** (picking useful results). Use prefix/n-gram fields for recall, combined with standard full-text fields and business signals for ranking.
 
-## 7. Đo chi phí: so sánh index chuẩn, edge và n-gram
+## 7. Measuring Cost: Comparing Standard, Edge, and N-gram Indexes
 
-Muốn đánh giá đáng tin cậy, hãy chạy ba cấu hình trên **cùng bộ document và cùng tải truy vấn**:
+For reliable evaluation, run three configurations against **the exact same document set and query workload**:
 
-| Cấu hình A | Cấu hình B | Cấu hình C |
+| Config A | Config B | Config C |
 | --- | --- | --- |
-| `title` với analyzer bình thường | `title` + `title.prefix` edge n-gram | `title` + `title.contains` n-gram |
-| Baseline về index size, search latency và relevance | Đo chi phí thêm cho autocomplete | Đo chi phí thêm cho infix search |
+| `title` with normal analyzer | `title` + `title.prefix` edge n-gram | `title` + `title.contains` n-gram |
+| Baseline for index size, search latency, and relevance | Measures incremental cost of autocomplete | Measures incremental cost of infix search |
 
-Thử nghiệm nên cố định:
+Keep the experiment controlled:
 
-- Cùng phiên bản Elasticsearch/Lucene, hardware, số shard, replica, môi trường và dataset.
-- Cùng trường `_source` và những settings không liên quan; tránh trộn khác biệt compression/replica vào kết quả.
-- Cùng luồng Bulk API, batch size, refresh interval và thời điểm đo.
-- Cùng tập query đại diện: từ ngắn, tiền tố dài, giữa từ, tiếng Việt có dấu/không dấu, sản phẩm phổ biến và hiếm.
-- Cùng phương pháp đo p50, p95, p99 latency, indexing throughput, heap, CPU, disk và độ chính xác top-k.
+- Same Elasticsearch/Lucene version, hardware, shard count, replicas, environment, and dataset.
+- Same `_source` fields and unrelated settings; avoid mixing compression or replica differences into the comparison.
+- Same Bulk API pipeline, batch size, refresh interval, and measurement timing.
+- Same representative query set: short words, long prefixes, mid-word substrings, accented/unaccented Vietnamese, popular and rare products.
+- Same measurement methodology for p50, p95, p99 latency, indexing throughput, heap, CPU, disk, and top-k accuracy.
 
-### 7.1. API quan sát
+### 7.1. Inspection APIs
 
 ~~~http
-# Thông tin dung lượng primary store (không cộng replica)
+# Primary store size (excluding replicas)
 GET /_cat/indices/catalog-grams-lab?v&h=index,docs.count,pri.store.size,store.size
 
-# Thống kê segments, index và store
+# Segment, index, and store stats
 GET /catalog-grams-lab/_stats/store,segments,indexing,merge,refresh
 
-# Kiểm tra các field, analyzer được khai báo
+# Inspect declared fields and analyzers
 GET /catalog-grams-lab/_mapping
 GET /catalog-grams-lab/_settings?filter_path=*.settings.index.analysis,*.settings.index.max_ngram_diff
 
-# Phân tích các token của câu cụ thể
+# Analyze tokens for a sample phrase
 POST /catalog-grams-lab/_analyze
 Content-Type: application/json
 
@@ -481,87 +481,87 @@ Content-Type: application/json
 }
 ~~~
 
-`pri.store.size` hữu ích khi cần so sánh một bản dữ liệu primary; `store.size` tính cả bản sao nếu có. Trong lab đang để `number_of_replicas=0`, nhưng production thường có replica và mức lưu trữ khác. Các chỉ số có thể thay đổi khi segment merge diễn ra, nên đo sau khi việc nhập dữ liệu/merge nền đạt trạng thái ổn định tương đối.
+`pri.store.size` is useful when comparing one primary copy of the data; `store.size` includes replicas if configured. The lab sets `number_of_replicas=0`, whereas production typically has replicas and different storage footprints. Metrics shift while background segment merges run, so take measurements after bulk ingestion and merges settle into a relatively steady state.
 
-### 7.2. Đọc kết quả đo đúng cách
+### 7.2. Reading Measurements Properly
 
-Không chỉ nhìn một con số MB:
+Do not look at a single MB figure:
 
-1. **Dung lượng:** tính `primary_store_bytes / document`, so với baseline và các trường phụ.
-2. **Throughput ghi:** document/giây và CPU/đĩa trong quá trình nạp.
-3. **Độ trễ tìm kiếm:** p95/p99 cho prefix, substring và full-text query.
-4. **Chất lượng:** bao nhiêu query cho kết quả phù hợp trong top 5/top 10.
-5. **Hoạt động nền:** refresh, merge, shard recovery và thời gian snapshot.
-6. **Tính vận hành:** số shard, replica, retention và dữ liệu tăng trưởng theo tháng.
+1. **Storage:** calculate `primary_store_bytes / document`, comparing against the baseline and subfields.
+2. **Write throughput:** documents/second and CPU/disk load during ingestion.
+3. **Search latency:** p95/p99 for prefix, substring, and full-text queries.
+4. **Quality:** how many queries surface relevant results in top 5 / top 10.
+5. **Background operations:** refresh, merge, shard recovery, and snapshot duration.
+6. **Operations:** shard count, replicas, retention, and monthly data growth.
 
-Chỉ cần vài truy vấn chạy nhanh trên 10 document là **chưa đủ** để kết luận n-gram phù hợp với vài chục triệu document.
+Seeing a handful of queries respond quickly on 10 documents is **nowhere near enough** to conclude n-grams will scale to tens of millions of documents.
 
-## 8. Tối ưu cấu hình để giảm chi phí
+## 8. Tuning Configuration to Reduce Costs
 
-| Quyết định | Tác động tốt | Nguy cơ / đánh đổi |
+| Decision | Positive Effect | Risk / Trade-Off |
 | --- | --- | --- |
-| Dùng **edge n-gram** nếu chỉ cần tìm tiền tố | Ít gram hơn n-gram toàn bộ | Không tìm được infix tùy ý |
-| Tăng `min_gram` | Giảm token ngắn, giảm nhiễu | Bỏ lỡ query 1–2 ký tự |
-| Giảm `max_gram` | Giảm token dài và chi phí index | Query token dài hơn giới hạn có thể không khớp trên field gram |
-| Chỉ thêm gram ở field cần thiết | Giảm tổng dung lượng và CPU | Cần thiết kế đường query theo field |
-| Giữ trường `text` gốc | Giữ full-text/relevance bình thường | Có thêm chi phí multi-field |
-| Dùng search analyzer không sinh gram | Query ít token hơn, dễ kiểm soát | Không tự hỗ trợ đoạn dài bất kỳ trên field n-gram giới hạn |
-| Giới hạn query và input người dùng | Tránh tìm quá rộng/đắt | Phải cân bằng UX và yêu cầu tìm kiếm |
-| Đo trên dữ liệu thật | Ra quyết định dựa trên số liệu | Tốn công xây dựng benchmark |
+| Use **edge n-gram** when only prefix matching is needed | Far fewer grams than full n-grams | Cannot match arbitrary mid-word infixes |
+| Increase `min_gram` | Fewer short tokens, less noise | Misses 1–2 character queries |
+| Decrease `max_gram` | Fewer long tokens and lower indexing cost | Query tokens longer than `max_gram` may miss the gram field |
+| Add grams only to required fields | Reduces overall storage and CPU | Requires field-aware query routing |
+| Keep the original `text` field | Preserves standard full-text/relevance scoring | Adds multi-field storage cost |
+| Use a non-gram search analyzer | Fewer query tokens, easier to control | Does not automatically match arbitrary long slices on bounded n-gram fields |
+| Constrain queries and user input | Avoids overly broad/expensive queries | Must balance UX against search requirements |
+| Measure on real data | Data-driven decisions | Effort to build benchmarks |
 
-### 8.1. `max_gram` và truy vấn dài hơn giới hạn
+### 8.1. `max_gram` and Queries Longer Than the Limit
 
-Một bẫy phổ biến: index tạo gram dài tối đa 5 ký tự, nhưng search analyzer gửi token `"bluetooth"` dài 9 ký tự. Nếu field chỉ chứa các gram 3–5 và **không giữ term gốc**, truy vấn token dài 9 **không có term tương ứng** để khớp theo cách tìm `match` thông thường.
+A common trap: indexing emits grams up to 5 characters, while the search analyzer sends the 9-character token `"bluetooth"`. If the field stores only 3–5 grams and **does not retain the full original term**, a standard `match` query for the 9-character token **has no matching term** in the gram field.
 
-Các lựa chọn cần đánh giá:
+Options to evaluate:
 
-- Giữ **multi-field `text` chuẩn** để tìm đủ từ dài.
-- Tăng `max_gram` có giới hạn và đo lại dung lượng.
-- Cân nhắc một analyzer ở search có cơ chế cắt/ngữ nghĩa khác, nhưng phải tránh false positive và kiểm tra ranking.
-- Dùng truy vấn `prefix`, `match_phrase_prefix` hoặc kiểu field chuyên dụng nếu nhu cầu thực tế chỉ là tiền tố.
+- Retain a **standard `text` multi-field** to match complete long words.
+- Increase `max_gram` within bounds and re-measure storage.
+- Consider a search-side slicing/semantic mechanism, while avoiding false positives and validating ranking.
+- Use `prefix`, `match_phrase_prefix`, or specialized field types if only prefix matching is truly needed.
 
-**Đừng xem `max_gram` đơn thuần là “độ dài query lớn nhất” trong mọi trường hợp:** việc khớp còn phụ thuộc tokenizer, analyzer, loại query và những field khác có tham gia.
+**Do not treat `max_gram` simply as "the maximum query length" in all cases:** matching also depends on the tokenizer, analyzer, query type, and other participating fields.
 
-### 8.2. Normalization và dấu tiếng Việt
+### 8.2. Normalization and Vietnamese Diacritics
 
-Người dùng có thể nhập `"dien thoai"` nhưng dữ liệu index là `"điện thoại"`. Nếu cần tìm không dấu, có thể thử một multi-field phân tích với các bước chuẩn hóa nhất quán như `lowercase` và `asciifolding`. Tuy nhiên:
+Users may type `"dien thoai"` while indexed data has `"điện thoại"`. To support unaccented matching, you can test a multi-field analyzed with consistent steps such as `lowercase` and `asciifolding`. However:
 
-- Chuẩn hóa dấu có thể tạo **va chạm ngữ nghĩa**: những từ khác nhau chỉ bởi dấu trở thành cùng term.
-- Từ viết tắt, tên hãng, mã SKU, số phiên bản và dấu nối có quy tắc khác nhau.
-- N-gram được sinh **sau bước chuẩn hóa** sẽ khác n-gram trước chuẩn hóa; thứ tự filter cần được thiết kế chủ ý.
-- Bộ test phải có từ có dấu, không dấu, sai dấu, viết hoa, ký tự Unicode chuẩn hóa khác nhau và từ ghép nhiều âm tiết.
+- Diacritic folding can cause **semantic collisions**: words differing only by tone marks merge into the same term.
+- Abbreviations, brand names, SKUs, version numbers, and hyphens follow different rules.
+- N-grams generated **after normalization** differ from n-grams generated before it; filter order must be intentional.
+- Test suites must cover accented, unaccented, mis-accented, uppercase, distinct Unicode normal forms, and multi-syllable compound words.
 
-Nên kiểm tra `_analyze` cho từng trường hợp và cân nhắc giữ cả field phân tích chính xác lẫn field hỗ trợ recall.
+Inspect every case with `_analyze` and consider retaining both an exact-analysis field and a recall-oriented field.
 
-### 8.3. Thời điểm nào nên thêm n-gram cho một field?
+### 8.3. When Should N-grams Be Added to a Field?
 
-Chỉ thêm sau khi có câu trả lời rõ cho các câu hỏi:
+Add them only after clearly answering:
 
-1. Người dùng cần tìm **đầu từ**, **đầu cụm**, **đoạn giữa từ**, hay **gợi ý theo danh sách có sẵn**?
-2. Có thể dùng full-text/`match_phrase_prefix` hoặc `search_as_you_type` trước không?
-3. Có yêu cầu hỗ trợ query 1 ký tự? Có thể đặt độ dài tối thiểu trước khi gửi request không?
-4. Field nào phải được gram hóa? Có cần mọi field của mọi index không?
-5. Hệ thống chấp nhận bao nhiêu phần trăm tăng disk/indexing latency so với baseline?
+1. Do users need to match **word starts**, **phrase starts**, **mid-word substrings**, or **suggestions from a curated list**?
+2. Can standard full-text / `match_phrase_prefix` or `search_as_you_type` handle it first?
+3. Must 1-character queries be supported? Can the UI enforce a minimum input length before sending requests?
+4. Which exact fields must be grammed? Does every field of every index actually need it?
+5. What percentage increase in disk usage and indexing latency above baseline is acceptable?
 
-Quy tắc thực dụng: **dùng phương án ít tạo token nhất mà vẫn đáp ứng mục tiêu search**.
+Pragmatic rule: **choose the approach that generates the fewest tokens while still meeting search goals**.
 
-## 9. Những giải pháp thay thế
+## 9. Alternative Solutions
 
-N-gram và edge n-gram không phải hai công cụ duy nhất cho autocomplete hoặc substring retrieval.
+N-gram and edge n-gram are not the only tools for autocomplete or substring retrieval.
 
-| Nhu cầu | Cân nhắc trước hoặc cùng n-gram | Ghi chú |
+| Need | Consider Before or Alongside N-grams | Notes |
 | --- | --- | --- |
-| Gõ đầu từ / đầu cụm | `search_as_you_type`, `match_phrase_prefix`, edge n-gram | Khác nhau về cấu trúc index, thứ tự từ và chi phí |
-| Gợi ý danh sách cụm từ đã chuẩn bị | **Completion suggester** | Phù hợp suggestion có trọng số, không phải search substring chung |
-| Tìm tiền tố của một keyword ngắn | `prefix` query, `index_prefixes` khi phù hợp | Cần benchmark, không tự thay phân tích nhiều từ |
-| Truy vấn wildcard trên log/mã máy sinh | `wildcard` field hoặc truy vấn wildcard có giới hạn | Chi phí theo pattern, phân bố dữ liệu và mapping |
-| Sai chính tả một vài ký tự | **Fuzzy query** hoặc match có `fuzziness` | N-gram không tương đương khoảng cách chỉnh sửa |
-| Tìm đồng nghĩa/ngữ nghĩa | Synonym, semantic/vector search hoặc hybrid | Không phải tác vụ chính của n-gram |
-| Tìm chính xác mã SKU/ID | `keyword`, normalizer hoặc nhánh riêng | Tránh làm nát mã định danh thành gram khi không cần |
+| Typing start of word / phrase | `search_as_you_type`, `match_phrase_prefix`, edge n-gram | Differ in index structure, word order, and cost |
+| Suggesting curated phrases | **Completion suggester** | Suited for weighted suggestions, not general substring search |
+| Prefix match on a short keyword | `prefix` query, `index_prefixes` where appropriate | Requires benchmarking; does not handle multi-word analysis |
+| Wildcard queries on logs / machine codes | `wildcard` field or bounded wildcard queries | Cost varies by pattern, data distribution, and mapping |
+| Typos of a few characters | **Fuzzy query** or `match` with `fuzziness` | N-grams are not edit distance |
+| Synonyms / semantic matching | Synonyms, semantic/vector search, or hybrid | Not the primary job of n-grams |
+| Exact SKU / ID lookup | `keyword`, normalizer, or dedicated branch | Avoid shredding identifiers into grams unnecessarily |
 
-### 9.1. `search_as_you_type` cho nhiều từ
+### 9.1. `search_as_you_type` for Multi-Word Queries
 
-Kiểu mapping **`search_as_you_type`** có thể tự tạo các subfield hỗ trợ truy vấn theo kiểu gõ dở một cụm. Ví dụ:
+The **`search_as_you_type`** mapping type automatically creates subfields supporting partial-phrase typing. Example:
 
 ~~~http
 PUT /catalog-sayt-lab
@@ -578,7 +578,7 @@ Content-Type: application/json
 }
 ~~~
 
-Sau khi index document vào field `title`, có thể tìm bằng `bool_prefix`:
+After indexing documents into `title`, you can query using `bool_prefix`:
 
 ~~~http
 GET /catalog-sayt-lab/_search
@@ -599,11 +599,11 @@ Content-Type: application/json
 }
 ~~~
 
-Ở đây `_2gram` và `_3gram` là những subfield phục vụ **shingle** (cụm token), không giống trực tiếp với việc lấy mọi ký tự con 2/3 ký tự. `search_as_you_type` còn có cơ chế hỗ trợ index prefix cho truy vấn thích hợp. Cần thực hành với dữ liệu và yêu cầu về thứ tự từ thay vì suy ra nó tương đương một analyzer edge n-gram tự viết.
+Here `_2gram` and `_3gram` are subfields storing **word shingles** (token n-grams), not 2/3-character substrings. `search_as_you_type` also maintains an index-prefix structure for compatible queries. Test against real data and word-order requirements rather than assuming it behaves identically to a custom edge n-gram analyzer.
 
-### 9.2. `match_phrase_prefix` không cần tự tạo hàng loạt gram
+### 9.2. `match_phrase_prefix` Without Pre-Generating Lots of Grams
 
-Với title đã được phân tích bằng analyzer thông thường:
+With `title` analyzed by a normal analyzer:
 
 ~~~http
 GET /catalog-grams-lab/_search
@@ -620,48 +620,48 @@ Content-Type: application/json
 }
 ~~~
 
-Truy vấn này yêu cầu prefix ở token cuối của cụm tìm kiếm, dựa trên cấu trúc term của trường `title`. Nó có những đặc điểm riêng về thứ tự từ và mở rộng prefix lúc query time; **không mặc định** nhanh hơn edge n-gram với mọi tải, nhưng là baseline hữu ích trước khi chấp nhận chi phí index lớn.
+This query applies prefix matching to the last token in the phrase using `title`'s existing term dictionary. It enforces word order and expands prefixes at query time; it is **not automatically** faster than edge n-gram under every workload, but it is a useful baseline before paying high index-time storage costs.
 
-## 10. Vận hành, tuning và tích hợp Java/Spring Data
+## 10. Operations, Tuning, and Java/Spring Data Integration
 
-### 10.1. Analyzer là một phần của schema
+### 10.1. Analyzers Are Part of the Schema
 
-Mapping và analyzer là lựa chọn thiết kế cần quản lý theo phiên bản. Khi đã index dữ liệu, **đổi index analyzer của một field hiện hữu thường không thể tái tạo token cũ tại chỗ**. Nếu cần thay `min_gram`, `max_gram`, thứ tự filter hoặc cách chuẩn hóa, phương án an toàn thường là:
+Mappings and analyzers are versioned design choices. Once data is indexed, **changing the index analyzer of an existing field usually cannot rewrite old tokens in place**. Whenever changing `min_gram`, `max_gram`, filter order, or normalization, the safe approach is usually:
 
 ~~~mermaid
 flowchart LR
-    A["Index v1: analyzer cũ"] --> B["Tạo index v2 với analyzer mới"]
-    B --> C["Reindex dữ liệu và kiểm tra _analyze"]
-    C --> D["So sánh relevance, store size, latency"]
-    D --> E["Đồng bộ delta ghi trong lúc reindex"]
-    E --> F["Chuyển alias read/write có kiểm soát"]
+    A["Index v1: old analyzer"] --> B["Create index v2 with new analyzer"]
+    B --> C["Reindex data and verify _analyze"]
+    C --> D["Compare relevance, store size, latency"]
+    D --> E["Sync write deltas during reindex"]
+    E --> F["Controlled read/write alias cutover"]
 ~~~
 
-Lưu ý `_reindex` **không tự sao chép đầy đủ settings, mappings hoặc alias** của nguồn sang đích; tạo index mới với schema đúng trước. Alias giúp đổi đích logic một cách nguyên tử, nhưng **không tự đồng bộ các document thay đổi đồng thời**. Phải có chiến lược tạm dừng ghi ngắn, CDC/outbox hoặc dual-write có kiểm soát để tránh mất cập nhật.
+Remember that `_reindex` **does not automatically copy full settings, mappings, or aliases** from source to destination; create the new index with the right schema first. Aliases switch the logical target atomically, **but do not automatically synchronize concurrent document updates**. Plan a brief write pause, CDC/outbox replay, or controlled dual-writes to avoid lost updates.
 
-### 10.2. Tuning không chỉ là kích thước index
+### 10.2. Tuning Goes Beyond Index Size
 
-Khi đưa n-gram vào hệ thống, quan sát:
+When introducing n-grams, monitor:
 
-- **Indexing throughput** và độ trễ bulk request.
-- **Refresh/merge** time, số segments và áp lực I/O.
-- **Dung lượng primary/replica**, thời gian snapshot, thời gian shard recovery.
-- **Heap, CPU, filesystem cache**, tốc độ query và số request chờ.
-- **Truy vấn do người dùng tạo**: độ dài, query rate, p95/p99 latency, lỗi/timeout.
-- **Relevance**: precision/recall, click-through hoặc nhãn đánh giá chất lượng kết quả.
+- **Indexing throughput** and bulk request latency.
+- **Refresh/merge** duration, segment count, and I/O pressure.
+- **Primary/replica size**, snapshot duration, and shard recovery time.
+- **Heap, CPU, filesystem cache**, query speed, and queued requests.
+- **User query characteristics:** length, query rate, p95/p99 latency, errors/timeouts.
+- **Relevance:** precision/recall, click-through, or human relevance evaluations.
 
-Nếu lượng gram lớn khiến shard rất nặng, đừng chỉ tăng số shard mà bỏ qua vấn đề. Cần giải quyết nguyên nhân từ analyzer và field trước; thêm shard tạo thêm chi phí cluster metadata và phối hợp query.
+If heavy gram counts bloat shards, do not simply add more shards to mask the issue. Fix the root cause in analyzers and fields first; adding shards adds cluster metadata and query coordination overhead.
 
-### 10.3. Đặt ngữ nghĩa rõ trong ứng dụng Java/Spring
+### 10.3. Express Clear Semantics in Java/Spring Applications
 
-Ứng dụng Java hoặc Spring Data Elasticsearch nên tách API theo mục đích:
+Java or Spring Data Elasticsearch applications should separate APIs by intent:
 
-- **Full-text search:** gọi `title` với query phân tích văn bản thông thường.
-- **Autocomplete:** gọi `title.prefix` hoặc field `search_as_you_type` theo thiết kế.
-- **Substring search:** chỉ gọi `title.contains` khi thật sự cần và có giới hạn về độ dài/chất lượng.
-- **Filter/aggregation:** dùng các field kiểu `keyword`, numeric hoặc date thích hợp; không tự động aggregation trên trường n-gram.
+- **Full-text search:** target `title` with standard text-analyzed queries.
+- **Autocomplete:** target `title.prefix` or a `search_as_you_type` field as designed.
+- **Substring search:** target `title.contains` only when genuinely required and with length/quality guardrails.
+- **Filtering/aggregation:** use `keyword`, numeric, or date fields; never blindly aggregate on n-gram fields.
 
-Ví dụ dùng **Elasticsearch Java API Client** (giả sử `client` và DTO `ProductDoc` đã được tạo):
+Example using the **Elasticsearch Java API Client** (assuming `client` and DTO `ProductDoc` exist):
 
 ~~~java
 var result = client.search(s -> s
@@ -675,56 +675,56 @@ var result = client.search(s -> s
 );
 ~~~
 
-Đoạn code minh họa một truy vấn `match` trên multi-field; phụ thuộc version Java API Client và import tương ứng. Khi sử dụng Spring Data Elasticsearch, có thể xây dựng Query DSL qua API của phiên bản đang dùng rồi gửi qua `ElasticsearchOperations`/client. **Không đổi tên field trong mapping mà quên cập nhật các query, DTO hoặc báo cáo liên quan.**
+This snippet illustrates a `match` query on a multi-field; exact imports depend on your Java API Client version. With Spring Data Elasticsearch, build the equivalent Query DSL via your version's API and execute it through `ElasticsearchOperations` or the client. **Never rename a field in the mapping while forgetting to update dependent queries, DTOs, or reports.**
 
-Nhập liệu UI nên có giới hạn độ dài, debounce, hủy request cũ khi người dùng gõ tiếp và cache hợp lý. Đây là biện pháp giảm tải query, **không thay thế** việc chọn analyzer và index structure đúng.
+UI inputs should enforce minimum query length, debouncing, cancellation of stale in-flight requests as the user types, and sensible caching. These reduce query load, **not substitute** for proper analyzer and index structure choices.
 
-## 11. Các lỗi thường gặp
+## 11. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Hướng khắc phục |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Tạo index lỗi liên quan chênh lệch gram | `max_gram - min_gram` vượt `index.max_ngram_diff` | Điều chỉnh dải gram hoặc setting có kiểm soát |
-| Query một từ dài không match field edge/n-gram | Index chỉ có gram tối đa `max_gram`; query analyzer giữ token dài | Giữ full-text field hoặc thiết kế query/analyzer khác |
-| Gõ một ký tự trả quá nhiều kết quả | `min_gram=1`, term quá phổ biến | Tăng min length UI và `min_gram` nếu phù hợp |
-| Chỉ mục tăng mạnh sau khi thêm autocomplete | Tạo gram cho quá nhiều field hoặc dải gram rộng | Giới hạn field, giảm `max_gram`, đo lại |
-| Tìm đoạn giữa từ không khớp | Đang dùng `edge_ngram` thay cho `ngram` | Dùng field infix riêng hoặc chiến lược khác |
-| Query không dấu không tìm được từ có dấu | Chuẩn hóa index/search không thống nhất | Kiểm tra `_analyze`, thử folded field có kiểm soát |
-| Kết quả có nhiều document không liên quan | Gram ngắn, query phân tích thành nhiều term rời | Tuning query, tăng độ dài tối thiểu, boost full-text |
-| Autocomplete sai thứ tự từ | Dùng `match` với `operator: and` | Dùng phương án có semantics về thứ tự/cụm từ |
-| Search chậm dù số document không lớn | Nhiều multi-field/gram, merge hoặc query mở rộng | Quan sát segment stats, profile query và kích thước primary store |
-| Analyzer mới không áp dụng cho document cũ | Mapping/analyzer thay đổi nhưng chưa reindex | Tạo index mới, reindex và chuyển alias |
+| Index creation fails on gram range | `max_gram - min_gram` exceeds `index.max_ngram_diff` | Narrow the gram range or adjust the setting deliberately |
+| Long single-word query misses edge/n-gram field | Index only stores grams up to `max_gram`; query analyzer keeps full token | Retain a full-text field or redesign query/analyzer |
+| Typing one character returns too many hits | `min_gram=1`, overly frequent terms | Raise UI min length and `min_gram` if appropriate |
+| Index size explodes after adding autocomplete | Grams enabled on too many fields or overly wide gram range | Limit fields, lower `max_gram`, re-measure |
+| Mid-word substring query fails | Using `edge_ngram` instead of `ngram` | Use a dedicated infix field or another strategy |
+| Unaccented query misses accented words | Inconsistent index/search normalization | Check `_analyze`, test controlled folded field |
+| Many irrelevant documents returned | Short grams; query tokenized into unrelated loose terms | Tune query, raise min length, boost full-text field |
+| Autocomplete ignores word order | Using `match` with `operator: and` | Use an approach with phrase/order semantics |
+| Search slow despite modest document count | Many multi-fields/grams, merges, or expanded queries | Inspect segment stats, query profile, and primary store size |
+| New analyzer does not apply to old docs | Mapping/analyzer changed without reindexing | Create a new index, reindex, and switch alias |
 
-### 11.1. Quy trình debug ngắn
+### 11.1. Short Debugging Workflow
 
-1. **Kiểm tra mapping:** field đang có analyzer/search_analyzer nào?
-2. **Gọi `_analyze`:** token ở index time và search time thực sự là gì?
-3. **Kiểm tra truy vấn:** `match`, `term`, `prefix`, `bool_prefix` hay `match_phrase_prefix`?
-4. **Kiểm tra giới hạn gram:** token query có dài hơn `max_gram` không?
-5. **Quan sát hệ thống:** dung lượng, segments, index/search latency và tải CPU.
-6. **Đối chiếu relevance:** ví dụ thực tế nào trượt khỏi top-k, vì sao?
+1. **Check mapping:** which `analyzer` and `search_analyzer` are configured on the field?
+2. **Run `_analyze`:** what are the actual index-time and search-time tokens?
+3. **Check query type:** `match`, `term`, `prefix`, `bool_prefix`, or `match_phrase_prefix`?
+4. **Check gram limits:** is the query token longer than `max_gram`?
+5. **Inspect system metrics:** store size, segments, index/search latency, and CPU load.
+6. **Review relevance:** which real examples dropped out of top-k, and why?
 
-Tránh khắc phục bằng cách thêm gram mới khi chưa xác định lỗi nằm ở **index analysis**, **query analysis**, dữ liệu nguồn hay cách đánh giá độ liên quan.
+Avoid piling on new grams before pinpointing whether the bug lies in **index analysis**, **query analysis**, source data, or relevance evaluation.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-1. Với token `"search"`, `min_gram=2`, `max_gram=3`, hãy liệt kê tất cả n-gram và edge n-gram. Vì sao số lượng khác nhau?
-2. Tính số gram theo công thức khi token dài 12 ký tự, `min_gram=3`, `max_gram=6`. So sánh với edge n-gram cùng dải.
-3. Ứng dụng bán hàng chỉ cần gõ `"blu"` để tìm `"bluetooth"`. Nên bắt đầu bằng edge n-gram hay n-gram? Có giải pháp nào không cần tự cấu hình gram?
-4. Tại sao query `"tooth"` trên `title.contains` có thể match `"Bluetooth"`, nhưng `"etooth"` lại không match với `max_gram=5` và search analyzer thông thường?
-5. Dùng Analyze API với `"Điện thoại"`, `"dien thoai"`, `"USB-C"` và `"X100"`. Hãy nhận xét tokenization, dấu tiếng Việt và lựa chọn chuẩn hóa.
-6. Vì sao cấu hình n-gram cả lúc index và search có thể làm tăng false positives? Tìm ví dụ hai từ khác nhau cùng chia sẻ một số gram.
-7. Một index 20 triệu sản phẩm tăng dung lượng mạnh sau khi thêm ba multi-field n-gram. Đề xuất quy trình benchmark để phân tách tác động của `_source`, shard/replica, segment merge và inverted index.
-8. Khi đổi `min_gram/max_gram` trong production, vì sao chỉ sửa file settings và gọi refresh không đủ để viết lại các token cũ?
-9. So sánh `match_phrase_prefix`, `search_as_you_type`, edge n-gram và completion suggester theo ngữ nghĩa truy vấn, kích thước index và cách dùng thực tế.
-10. Một trang tìm kiếm cần đồng thời full-text, autocomplete và tìm SKU chính xác. Hãy thiết kế các field mapping và query riêng thay vì dùng n-gram cho mọi trường.
+1. For the token `"search"` with `min_gram=2` and `max_gram=3`, list all n-grams and edge n-grams. Why do their counts differ?
+2. Calculate the gram count using the formula for a 12-character token with `min_gram=3` and `max_gram=6`. Compare with edge n-gram over the same range.
+3. A store app only needs typing `"blu"` to find `"bluetooth"`. Should you start with edge n-gram or n-gram? What options require no custom gram config?
+4. Why can `"tooth"` on `title.contains` match `"Bluetooth"`, while `"etooth"` fails to match when `max_gram=5` and a normal search analyzer is used?
+5. Run the Analyze API on `"Điện thoại"`, `"dien thoai"`, `"USB-C"`, and `"X100"`. Comment on tokenization, Vietnamese diacritics, and normalization choices.
+6. Why can configuring n-grams at both index time and search time raise false positives? Find two unrelated words that share multiple grams.
+7. A 20-million-product index balloons in size after adding three n-gram multi-fields. Propose a benchmark plan isolating `_source`, shards/replicas, segment merges, and inverted index costs.
+8. When changing `min_gram`/`max_gram` in production, why aren't editing a settings file and calling refresh enough to rewrite old tokens?
+9. Compare `match_phrase_prefix`, `search_as_you_type`, edge n-gram, and completion suggester in terms of query semantics, index size, and practical usage.
+10. A search page needs full-text search, autocomplete, and exact SKU lookup simultaneously. Design separate field mappings and queries instead of applying n-grams everywhere.
 
-## 13. Tổng kết
+## 13. Summary
 
-**N-gram** tạo các đoạn ký tự liên tiếp ở nhiều vị trí, phù hợp cho một số bài toán tìm đoạn nằm **bên trong từ**, nhưng làm số token tăng nhanh. **Edge n-gram** chỉ tạo tiền tố của token nên thường hiệu quả hơn nếu mục tiêu là **autocomplete đầu từ**. Cả hai đều ảnh hưởng tới indexing, kích thước inverted index, merge, tìm kiếm và relevance scoring.
+**N-gram** generates contiguous character slices at multiple positions, fitting certain **mid-word substring** tasks while rapidly increasing token counts. **Edge n-gram** generates only token prefixes, making it usually far more efficient for **word-prefix autocomplete**. Both impact indexing throughput, inverted index size, merges, search performance, and relevance scoring.
 
-Thiết kế tốt cần tách **index analyzer** khỏi **search analyzer**, thử token bằng `_analyze`, đặt `min_gram`/`max_gram` có chủ đích, giữ trường full-text chuẩn khi cần, đồng thời so sánh với `search_as_you_type`, `match_phrase_prefix` hoặc completion suggester. Quyết định cuối cùng nên dựa trên **chất lượng kết quả, p95/p99 latency và mức tăng dung lượng thực tế**, không chỉ dựa trên việc một truy vấn lab có trả kết quả.
+Good design separates the **index analyzer** from the **search analyzer**, verifies tokens with `_analyze`, sets `min_gram`/`max_gram` deliberately, retains a standard full-text field when needed, and benchmarks against `search_as_you_type`, `match_phrase_prefix`, or completion suggesters. Base final decisions on **result quality, p95/p99 latency, and measured storage growth**, not merely whether a single lab query returns hits.
 
-### Tài liệu tham khảo
+### References
 
 - [Elasticsearch – N-gram tokenizer](https://www.elastic.co/docs/reference/text-analysis/analysis-ngram-tokenizer)
 - [Elasticsearch – Edge n-gram tokenizer](https://www.elastic.co/docs/reference/text-analysis/analysis-edgengram-tokenizer)

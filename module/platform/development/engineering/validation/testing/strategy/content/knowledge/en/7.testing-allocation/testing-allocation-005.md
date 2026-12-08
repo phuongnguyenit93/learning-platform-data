@@ -1,273 +1,273 @@
-# Sử dụng testing quadrants để nhìn các mục tiêu và hoạt động bổ sung
+# Using Testing Quadrants to View Complementary Objectives and Activities
 
-Trong chiến lược kiểm thử `VALIDATION_TESTING_STRATEGY`, nhóm cần phân bổ hoạt động sao cho vừa hỗ trợ phát triển đúng hướng, vừa đánh giá sản phẩm từ góc nhìn người dùng và các thuộc tính kỹ thuật. **Testing quadrants** (mô hình bốn góc phần tư kiểm thử), thường được gọi là *Agile Testing Quadrants*, là một bản đồ tư duy giúp nhóm nhìn các mục tiêu và nhóm hoạt động kiểm thử theo hai chiều: kiểm thử hướng nghiệp vụ hay hướng công nghệ, và kiểm thử nhằm hỗ trợ nhóm phát triển hay nhằm đánh giá, phản biện sản phẩm.
+In the `VALIDATION_TESTING_STRATEGY` testing strategy, the team needs to allocate activities so they both guide development in the right direction and evaluate the product from user perspectives and technical attributes. **Testing quadrants**, often known as *Agile Testing Quadrants*, provide a mental map helping teams view test objectives and activity groups along two dimensions: business-facing versus technology-facing, and supporting the development team versus critiquing the product.
 
-Mô hình này giúp nhận ra những khoảng trống thường gặp. Một nhóm có thể có rất nhiều test đơn vị và kiểm thử API nhưng ít khi quan sát người dùng thực hiện công việc. Nhóm khác có thể tổ chức nhiều buổi UAT nhưng thiếu kiểm tra hiệu năng, bảo mật hoặc khả năng phục hồi. Testing quadrants giúp đặt các hoạt động cạnh nhau để thảo luận xem bằng chứng nào còn thiếu và cần đầu tư vào đâu.
+This model helps reveal common gaps. One team might have abundant unit tests and API tests yet rarely observe users performing tasks. Another team might run numerous UAT sessions yet lack performance, security, or resilience checks. Testing quadrants place activities side by side to facilitate discussion on what evidence is missing and where to invest.
 
-## 1. Testing quadrants là gì?
+## 1. What Are Testing Quadrants?
 
-Testing quadrants chia hoạt động kiểm thử thành bốn nhóm theo hai trục:
+Testing quadrants divide testing activities into four groups along two axes:
 
-- **Trục hướng nghiệp vụ — hướng công nghệ:** hoạt động tập trung vào quy tắc, mục tiêu và công việc nghiệp vụ hay tập trung vào cấu trúc, hành vi và thuộc tính kỹ thuật của hệ thống.
-- **Trục hỗ trợ nhóm — đánh giá sản phẩm:** hoạt động giúp nhóm phát triển hiểu yêu cầu, phản hồi nhanh và xây dựng đúng hướng hay hoạt động tìm hiểu, đánh giá sản phẩm để phát hiện vấn đề và xác định mức phù hợp.
+- **Business-facing — Technology-facing axis:** whether activities focus on business rules, goals, and tasks, or on system structure, technical behavior, and technical attributes.
+- **Supporting the team — Critiquing the product axis:** whether activities help developers understand requirements, get fast feedback, and build in the right direction, or explore and evaluate the product to uncover issues and assess suitability.
 
-Có thể hình dung bản đồ như sau:
+The map can be visualized as follows:
 
 ```text
-                         HƯỚNG NGHIỆP VỤ
+                         BUSINESS-FACING
                                 ^
                                 |
           Q2                    |                    Q3
-   Ví dụ, tiêu chí chấp nhận,   |       Khám phá, khả năng sử dụng,
-   kiểm thử chức năng hỗ trợ    |       UAT, đánh giá trải nghiệm
-   nhóm phát triển              |       và kịch bản thực tế
+   Examples, acceptance         |       Exploratory, usability,
+   criteria, functional tests   |       UAT, experience evaluation,
+   supporting the dev team      |       and real-world scenarios
                                 |
- HỖ TRỢ NHÓM  ------------------+------------------> ĐÁNH GIÁ SẢN PHẨM
+ SUPPORTING TEAM ---------------+------------------> CRITIQUING PRODUCT
                                 |
           Q1                    |                    Q4
-   Đơn vị, component,           |       Hiệu năng, tải, bảo mật,
-   kiểm tra kỹ thuật sớm        |       độ tin cậy và khả năng phục hồi
+   Unit, component,             |       Performance, load, security,
+   early technical checks       |       reliability, and recoverability
                                 |
                                 v
-                         HƯỚNG CÔNG NGHỆ
+                        TECHNOLOGY-FACING
 ```
 
-Tên gọi Q1, Q2, Q3, Q4 là nhãn để trao đổi, không phải thứ tự bắt buộc phải thực hiện. Các góc phần tư cũng không đại diện cho bốn cấp độ kiểm thử hoặc bốn giai đoạn tuần tự. Một dự án có thể thực hiện hoạt động ở cả bốn nhóm song song và lặp lại theo từng thay đổi.
+The labels Q1, Q2, Q3, and Q4 are discussion tags, not a mandatory execution sequence. The quadrants also do not represent four test levels or four sequential phases. A project can perform activities across all four groups in parallel and iteratively with each change.
 
-## 2. Bốn góc phần tư và mục tiêu của từng nhóm
+## 2. The Four Quadrants and Each Group's Objectives
 
-### Q1 — Hướng công nghệ, hỗ trợ nhóm phát triển
+### Q1 — Technology-Facing, Supporting the Development Team
 
-Q1 tập trung vào các kiểm tra kỹ thuật ở mức gần với mã nguồn và thành phần, giúp nhóm nhận phản hồi nhanh khi xây dựng phần mềm. Mục tiêu là phát hiện sớm lỗi logic, lỗi cấu trúc và sai lệch trong các thành phần nhỏ.
+Q1 focuses on technical checks close to source code and components, giving the team rapid feedback while building software. The goal is early detection of logic errors, structural bugs, and deviations in small components.
 
-Hoạt động thường gặp:
+Common activities:
 
-- Kiểm thử đơn vị cho hàm, lớp và quy tắc nghiệp vụ cô lập.
-- Kiểm thử component hoặc module với các phụ thuộc được kiểm soát.
-- Kiểm thử cấu trúc dữ liệu, thuật toán và xử lý trạng thái.
-- Kiểm tra kỹ thuật tự động trong quá trình phát triển, chẳng hạn phân tích tĩnh, kiểm tra kiểu và một số kiểm tra cấu hình.
-- Phát triển hướng kiểm thử (TDD), trong đó test giúp làm rõ hành vi cần xây dựng.
+- Unit tests for isolated functions, classes, and business rules.
+- Component or module tests with controlled dependencies.
+- Data structure, algorithm, and state-handling tests.
+- Automated technical checks during development, such as static analysis, type checking, and certain configuration checks.
+- Test-Driven Development (TDD), where tests clarify behavior to build.
 
-Ví dụ, hàm tính tổng đơn hàng cần xử lý giá sản phẩm, mã giảm giá, thuế và làm tròn. Test đơn vị kiểm tra từng quy tắc, giá trị biên và tổ hợp dữ liệu để lập trình viên nhận biết lỗi ngay khi thay đổi logic.
+For example, an order total function must handle item prices, coupons, taxes, and rounding. Unit tests check each rule, boundary value, and data combination so developers spot bugs immediately when modifying logic.
 
-Q1 đặc biệt hữu ích khi nhóm cần phản hồi nhanh và muốn cô lập nguyên nhân lỗi. Tuy nhiên, kết quả Q1 không chứng minh các thành phần tích hợp đúng, quy trình người dùng phù hợp hoặc hệ thống hoạt động tốt dưới tải thực tế.
+Q1 is especially useful when the team needs fast feedback and wants to isolate defect root causes. However, Q1 results do not prove that components integrate properly, user workflows fit, or the system operates well under realistic load.
 
-### Q2 — Hướng nghiệp vụ, hỗ trợ nhóm phát triển
+### Q2 — Business-Facing, Supporting the Development Team
 
-Q2 tập trung vào ví dụ, quy tắc và tiêu chí nghiệp vụ giúp nhóm hiểu chính xác điều cần xây dựng. Những hoạt động này kết nối yêu cầu với hành vi mong đợi, thường được thực hiện trước hoặc trong khi phát triển để giảm hiểu nhầm.
+Q2 focuses on business examples, rules, and criteria that help the team understand exactly what needs to be built. These activities connect requirements to expected behavior, often performed before or during development to reduce misunderstandings.
 
-Hoạt động thường gặp:
+Common activities:
 
-- Ví dụ nghiệp vụ và kiểm thử theo ví dụ (example-based testing).
-- Kiểm thử chức năng dựa trên user story và tiêu chí chấp nhận.
-- Kiểm thử chấp nhận ở mức câu chuyện hoặc tính năng để làm rõ điều kiện hoàn thành.
-- Prototype, mô phỏng và ví dụ dữ liệu để thảo luận với người dùng hoặc chuyên gia nghiệp vụ.
-- Kiểm tra quy tắc, bảng quyết định và các tình huống nghiệp vụ điển hình.
+- Business examples and example-based testing.
+- Functional testing based on user stories and acceptance criteria.
+- Story-level or feature-level acceptance checks to clarify definitions of done.
+- Prototypes, simulations, and data examples for discussion with users or domain experts.
+- Rule checks, decision tables, and typical business scenarios.
 
-Ví dụ, một user story yêu cầu khách hàng được miễn phí giao hàng khi tổng tiền hàng sau giảm giá đạt một ngưỡng đã định. Nhóm cùng chủ sản phẩm làm rõ các ví dụ: đúng ngưỡng, thấp hơn một đơn vị tiền, cao hơn ngưỡng, mã giảm giá làm tổng tiền giảm xuống dưới ngưỡng và địa chỉ không được hỗ trợ. Các ví dụ này trở thành tiêu chí cụ thể để phát triển và kiểm tra.
+For example, a user story states customers get free shipping when the post-discount subtotal meets a set threshold. Together with the product owner, the team clarifies examples: at the threshold, one currency unit below, above the threshold, coupon reducing subtotal below threshold, and unsupported addresses. These examples become concrete criteria for development and testing.
 
-Q2 giúp nhóm xây dựng đúng điều nghiệp vụ mong đợi. Nhưng việc một chức năng đáp ứng các ví dụ đã thống nhất chưa đảm bảo người dùng có thể hoàn thành công việc thuận tiện, hoặc hệ thống đáp ứng hiệu năng và bảo mật.
+Q2 helps the team build what the business expects. Yet a feature meeting agreed examples still does not guarantee users can complete tasks conveniently, or that the system meets performance and security goals.
 
-### Q3 — Hướng nghiệp vụ, đánh giá sản phẩm
+### Q3 — Business-Facing, Critiquing the Product
 
-Q3 xem xét sản phẩm từ góc nhìn người dùng, khách hàng và bối cảnh vận hành. Mục tiêu là tìm hiểu sản phẩm có thực sự hỗ trợ công việc, dễ hiểu và phù hợp với kỳ vọng hay không; đồng thời phát hiện những vấn đề mà kịch bản định trước có thể bỏ sót.
+Q3 examines the product from the perspective of users, customers, and operational context. The goal is discovering whether the product genuinely supports work, is easy to understand, and fits expectations, while uncovering issues scripted tests may miss.
 
-Hoạt động thường gặp:
+Common activities:
 
-- Kiểm thử khám phá (exploratory testing) theo mục tiêu và phiên làm việc.
-- Kiểm thử khả năng sử dụng (usability testing) với người dùng đại diện.
-- Kiểm thử chấp nhận người dùng (UAT) trong quy trình gần thực tế.
-- Đánh giá luồng nghiệp vụ xuyên suốt và các tình huống sử dụng bất thường.
-- Thử nghiệm alpha, beta hoặc pilot với nhóm người dùng phù hợp.
-- Quan sát tác vụ, phỏng vấn và phân tích phản hồi sau khi sử dụng.
+- Goal-oriented, session-based exploratory testing.
+- Usability testing with representative users.
+- User acceptance testing (UAT) in near-real workflows.
+- End-to-end business flow evaluation and unusual usage situations.
+- Alpha, beta, or pilot trials with appropriate user groups.
+- Task observation, interviews, and post-usage feedback analysis.
 
-Ví dụ, người mua có thể hoàn tất thanh toán theo đúng các bước đã đặc tả, nhưng trong buổi thử nghiệm họ không nhận ra phí giao hàng chỉ xuất hiện ở bước cuối. Quan sát này cho thấy trải nghiệm chưa minh bạch dù các test chức năng vẫn đạt. Nhóm cần xem lại cách trình bày và có thể cả yêu cầu nghiệp vụ.
+For example, buyers might complete checkout following every specified step, yet during a trial session fail to realize shipping fees only appear on the final step. This observation shows the experience lacks transparency even though functional tests pass. The team needs to revisit presentation and potentially business requirements.
 
-Q3 thường cung cấp bằng chứng có ngữ cảnh về tính phù hợp và trải nghiệm. Chất lượng của bằng chứng phụ thuộc vào việc chọn đúng người tham gia, tác vụ đại diện và điều kiện thử nghiệm; một vài nhận xét rời rạc không đủ để đại diện cho mọi nhóm người dùng.
+Q3 typically yields contextual evidence about fitness and experience. Evidence quality depends on choosing the right participants, representative tasks, and trial conditions; a handful of scattered remarks is insufficient to represent all user groups.
 
-### Q4 — Hướng công nghệ, đánh giá sản phẩm
+### Q4 — Technology-Facing, Critiquing the Product
 
-Q4 đánh giá các thuộc tính kỹ thuật và khả năng vận hành của sản phẩm trong điều kiện sử dụng dự kiến hoặc điều kiện bất lợi. Mục tiêu là xác định hệ thống có đủ năng lực, an toàn và ổn định khi đối diện với tải, lỗi, môi trường và các mối đe dọa hay không.
+Q4 evaluates the product's technical attributes and operational capabilities under expected or adverse usage conditions. The goal is determining whether the system has sufficient capacity, security, and stability when facing load, failures, environments, and threats.
 
-Hoạt động thường gặp:
+Common activities:
 
-- Kiểm thử hiệu năng, tải, sức chịu đựng (stress) và tăng đột biến (spike).
-- Kiểm thử bảo mật, phân quyền, cấu hình và khả năng chống tấn công.
-- Kiểm thử độ tin cậy, khả năng chịu lỗi, phục hồi và tính sẵn sàng.
-- Kiểm thử tương thích với hệ điều hành, trình duyệt, thiết bị hoặc phiên bản tích hợp.
-- Kiểm thử khả năng mở rộng, dung lượng, sử dụng tài nguyên và khả năng vận hành.
-- Kiểm tra cài đặt, nâng cấp, sao lưu, khôi phục và các kịch bản vận hành quan trọng.
+- Performance, load, stress, and spike testing.
+- Security, authorization, configuration, and attack-resistance testing.
+- Reliability, fault-tolerance, recovery, and availability testing.
+- Compatibility testing across operating systems, browsers, devices, or integration versions.
+- Scalability, capacity, resource utilization, and operability testing.
+- Checking installation, upgrades, backups, restores, and critical operational scenarios.
 
-Ví dụ, API đặt hàng có thể trả kết quả đúng trong kiểm thử chức năng nhưng bị tăng độ trễ hoặc tạo lỗi khi có hàng nghìn yêu cầu đồng thời. Kiểm thử tải và theo dõi tài nguyên giúp xác định giới hạn của hệ thống, điểm nghẽn và cách nó suy giảm khi vượt tải.
+For example, an ordering API may return correct answers in functional tests yet suffer high latency or errors under thousands of concurrent requests. Load testing and resource monitoring identify system limits, bottlenecks, and degradation behavior under overload.
 
-Q4 thường cần môi trường, công cụ và chuyên môn phù hợp. Kết quả phải gắn với điều kiện đo cụ thể; một lần chạy tải trong môi trường nhỏ không thể tự động đại diện cho production.
+Q4 usually requires specialized environments, tools, and expertise. Results must be tied to specific measurement conditions; a load run in a small environment cannot automatically represent production.
 
-## 3. Bảng tổng hợp bốn góc phần tư
+## 3. Summary Table of the Four Quadrants
 
-| Góc phần tư | Hướng chính | Mục tiêu | Ví dụ hoạt động | Bằng chứng điển hình |
+| Quadrant | Primary focus | Objective | Activity examples | Typical evidence |
 |---|---|---|---|---|
-| Q1 | Công nghệ, hỗ trợ nhóm | Phản hồi kỹ thuật sớm, kiểm tra thành phần và logic | Unit test, component test, TDD, phân tích tĩnh | Kết quả test, báo cáo phân tích, độ bao phủ phù hợp |
-| Q2 | Nghiệp vụ, hỗ trợ nhóm | Làm rõ yêu cầu và ví dụ hành vi mong đợi | Story test, ví dụ chấp nhận, kiểm thử chức năng, prototype | Tiêu chí chấp nhận, ví dụ nghiệp vụ, kết quả kiểm tra chức năng |
-| Q3 | Nghiệp vụ, đánh giá sản phẩm | Đánh giá trải nghiệm và tính phù hợp trong sử dụng | Exploratory, usability, UAT, alpha/beta, pilot | Quan sát tác vụ, phản hồi, tỷ lệ hoàn thành và phát hiện khám phá |
-| Q4 | Công nghệ, đánh giá sản phẩm | Đánh giá thuộc tính kỹ thuật và rủi ro vận hành | Performance, load, security, reliability, recovery, compatibility | Độ trễ, thông lượng, lỗi, báo cáo bảo mật và kết quả phục hồi |
+| Q1 | Technology, supporting team | Early technical feedback, checking components and logic | Unit tests, component tests, TDD, static analysis | Test results, analysis reports, appropriate coverage |
+| Q2 | Business, supporting team | Clarifying requirements and expected behavior examples | Story tests, acceptance examples, functional tests, prototypes | Acceptance criteria, business examples, functional check results |
+| Q3 | Business, critiquing product | Evaluating experience and fitness for use | Exploratory, usability, UAT, alpha/beta, pilot | Task observations, feedback, completion rates, and exploratory findings |
+| Q4 | Technology, critiquing product | Evaluating technical attributes and operational risks | Performance, load, security, reliability, recovery, compatibility | Latency, throughput, errors, security reports, and recovery outcomes |
 
-Các ví dụ trong bảng là điển hình, không phải quy tắc phân loại tuyệt đối. Một hoạt động có thể phục vụ nhiều mục tiêu. Ví dụ, UAT có thể kiểm tra tiêu chí chấp nhận đã ghi (Q2) đồng thời đánh giá khả năng hoàn thành công việc thực tế (Q3). Kiểm thử API có thể hỗ trợ nhóm phát triển (Q1 hoặc Q2 tùy mục tiêu) hoặc đánh giá khả năng chịu tải của hệ thống (Q4). Hãy phân loại theo mục đích, góc nhìn và cách sử dụng kết quả.
+Examples in the table are typical, not rigid classification rules. One activity can serve multiple objectives. For instance, UAT can verify documented acceptance criteria (Q2) while also evaluating real task completion (Q3). API testing can support developers (Q1 or Q2 depending on objective) or evaluate system load tolerance (Q4). Classify by purpose, perspective, and how results are used.
 
-## 4. Cách sử dụng mô hình để phân bổ hoạt động kiểm thử
+## 4. How to Use the Model to Allocate Testing Activities
 
-Testing quadrants hữu ích nhất khi được dùng để thảo luận và cân bằng bằng chứng. Không nên đặt chỉ tiêu phải có cùng số lượng test ở mỗi góc phần tư. Một sản phẩm nhúng, một website thương mại điện tử và một ứng dụng quản lý nội bộ có hồ sơ rủi ro khác nhau; phân bổ phù hợp cũng khác nhau.
+Testing quadrants are most useful when applied to discuss and balance evidence. Do not set quotas requiring equal test counts in every quadrant. An embedded product, an e-commerce site, and an internal management app have different risk profiles; appropriate allocations differ accordingly.
 
-### Bước 1: Xác định mục tiêu và quyết định cần hỗ trợ
+### Step 1: Identify Objectives and Decisions to Support
 
-Làm rõ nhóm cần chứng minh điều gì: logic có đúng không, yêu cầu nghiệp vụ có rõ không, người dùng có hoàn thành tác vụ không, hay hệ thống có chịu được tải và lỗi không. Ghi nhận ai sẽ dùng bằng chứng để quyết định tiếp tục phát triển, nghiệm thu hoặc phát hành.
+Clarify what the team needs to prove: is logic right, are business requirements clear, can users complete tasks, or can the system handle load and failures? Record who will use the evidence to decide on continuing development, acceptance, or release.
 
-### Bước 2: Liệt kê yêu cầu và rủi ro quan trọng
+### Step 2: List Key Requirements and Risks
 
-Thu thập yêu cầu chức năng, mục tiêu chất lượng, quy định, lịch sử lỗi và các giả định về người dùng. Đánh giá khả năng xảy ra và mức độ tác động của từng rủi ro. Những rủi ro nghiêm trọng như giao dịch sai, lộ dữ liệu hoặc mất dữ liệu cần có bằng chứng tương ứng, thường ở nhiều góc phần tư.
+Gather functional requirements, quality goals, regulations, defect history, and user assumptions. Assess likelihood and impact of each risk. Severe risks such as wrong transactions, data leaks, or data loss need corresponding evidence, often across multiple quadrants.
 
-### Bước 3: Đặt hoạt động vào góc phần tư phù hợp
+### Step 3: Place Activities into Appropriate Quadrants
 
-Với từng yêu cầu hoặc rủi ro, hỏi:
+For each requirement or risk, ask:
 
-- Cần phản hồi cho nhóm phát triển để xây dựng đúng hơn, hay cần đánh giá sản phẩm đã hình thành?
-- Bằng chứng tập trung vào quy tắc và công việc nghiệp vụ, hay thuộc tính và hành vi kỹ thuật?
-- Có cần cả góc nhìn của nhóm phát triển và người dùng/vận hành không?
+- Is feedback needed for developers to build more accurately, or evaluation needed on the formed product?
+- Does evidence focus on business rules and tasks, or technical attributes and behavior?
+- Are perspectives from both the development team and users/operations needed?
 
-Một yêu cầu quan trọng có thể liên kết với nhiều hoạt động. Ví dụ, yêu cầu “một yêu cầu thanh toán chỉ được ghi nhận một lần” có thể cần test đơn vị cho logic idempotency (Q1), ví dụ chấp nhận cho retry và timeout (Q2), thử nghiệm luồng khi mạng chập chờn với người dùng (Q3) và kiểm tra đồng thời, độ tin cậy của dịch vụ (Q4).
+An important requirement may link to multiple activities. For instance, "a payment request is only recorded once" might need unit tests for idempotency logic (Q1), acceptance examples for retries and timeouts (Q2), user trials under flaky network conditions (Q3), and concurrency and reliability checks on the service (Q4).
 
-### Bước 4: Tìm khoảng trống và trùng lặp
+### Step 4: Spot Gaps and Overlap
 
-Quan sát xem có góc phần tư nào hầu như không có bằng chứng. Nếu nhóm chỉ có test tự động Q1 và Q2, cần hỏi liệu trải nghiệm người dùng và thuộc tính vận hành đã được đánh giá chưa. Nếu có nhiều kịch bản UAT nhưng thiếu test đơn vị cho logic quan trọng, lỗi có thể được phát hiện muộn và khó xác định nguyên nhân.
+Inspect whether any quadrant has virtually no evidence. If the team only has automated Q1 and Q2 tests, ask whether user experience and operational attributes have been assessed. If there are many UAT scripts yet no unit tests for core logic, defects may be caught late and prove hard to diagnose.
 
-Đồng thời, kiểm tra các test trùng lặp mà không tăng thêm bằng chứng. Nhiều test đầu cuối có thể cùng kiểm tra một quy tắc đơn giản, làm tăng thời gian chạy và chi phí bảo trì. Có thể chuyển kiểm tra logic xuống Q1 và giữ một số luồng đầu cuối đại diện cho rủi ro xuyên hệ thống.
+Simultaneously, check for overlapping tests that add no new evidence. Multiple end-to-end tests might repeatedly check a simple rule, increasing runtime and maintenance cost. Move logic checks down to Q1 and keep a few representative end-to-end flows for cross-system risks.
 
-### Bước 5: Phân bổ nguồn lực theo rủi ro và giá trị thông tin
+### Step 5: Allocate Resources by Risk and Information Value
 
-Ưu tiên các hoạt động giúp phát hiện sớm hoặc làm rõ rủi ro có tác động lớn. Cân nhắc thời gian, kỹ năng, môi trường, dữ liệu và công cụ. Q1 thường phù hợp với tự động hóa phản hồi nhanh; Q2 cần sự phối hợp giữa kỹ thuật và nghiệp vụ; Q3 cần người dùng đại diện hoặc tester có kỹ năng khám phá; Q4 có thể cần môi trường tải, công cụ chuyên biệt và chuyên gia bảo mật/vận hành.
+Prioritize activities that catch or clarify high-impact risks early. Consider time, skills, environments, data, and tools. Q1 usually suits fast-feedback automation; Q2 requires technical and business collaboration; Q3 needs representative users or skilled exploratory testers; Q4 may require load environments, specialized tools, and security/operations specialists.
 
-Nếu chưa thể thực hiện một hoạt động, ghi rõ giới hạn, rủi ro còn lại, biện pháp thay thế và người có thẩm quyền chấp nhận. Không được xem một góc phần tư không có hoạt động là bằng chứng rằng rủi ro tương ứng không tồn tại.
+If an activity cannot be performed yet, document limitations, residual risks, alternative measures, and the authorized risk acceptor. Never treat an empty quadrant as evidence that the corresponding risk does not exist.
 
-### Bước 6: Lặp lại khi sản phẩm và rủi ro thay đổi
+### Step 6: Iterate as Product and Risks Change
 
-Mỗi thay đổi lớn, sự cố, phản hồi người dùng hoặc thay đổi tải có thể làm thay đổi phân bổ. Cập nhật bản đồ quadrants khi có thông tin mới. Một tính năng mới có thể cần tăng Q2 và Q3 để làm rõ trải nghiệm; một sự cố hiệu năng có thể làm tăng Q4; lỗi logic lặp lại có thể khiến nhóm đầu tư thêm vào Q1.
+Every major change, incident, user feedback, or traffic shift can change allocation. Update the quadrant map whenever new information arrives. A new feature might call for more Q2 and Q3 to clarify experience; a performance incident might raise Q4; recurring logic defects might prompt more Q1 investment.
 
-## 5. Ví dụ xuyên suốt: quy trình đặt hàng trực tuyến
+## 5. End-to-End Example: Online Ordering Workflow
 
-Giả sử nhóm xây dựng quy trình cho khách hàng chọn sản phẩm, áp dụng mã giảm giá, thanh toán qua cổng bên ngoài và nhận xác nhận đơn hàng. Các rủi ro chính gồm tính tiền sai, tạo đơn trùng, người mua không hiểu trạng thái thanh toán và hệ thống chậm khi có chiến dịch lớn.
+Suppose a team builds a workflow for customers to select items, apply coupons, pay via an external gateway, and receive order confirmation. Key risks include wrong pricing, duplicate orders, buyers misunderstanding payment status, and system slowdowns during major campaigns.
 
-### Phân bổ hoạt động theo quadrants
+### Allocating Activities Across Quadrants
 
-| Góc phần tư | Hoạt động cụ thể | Câu hỏi cần trả lời |
+| Quadrant | Specific activities | Questions to answer |
 |---|---|---|
-| Q1 | Test đơn vị cho tính giá, thuế, giảm giá, làm tròn và khóa idempotency | Logic từng thành phần có xử lý đúng quy tắc và trường hợp biên không? |
-| Q2 | Ví dụ chấp nhận cho mã giảm giá, phí giao hàng, thanh toán thành công/thất bại và retry | Nhóm có hiểu thống nhất các quy tắc và kết quả nghiệp vụ mong đợi không? |
-| Q3 | Cho người mua đại diện thực hiện luồng mua hàng; khám phá khi thanh toán chậm, quay lại trang hoặc mất mạng | Người mua có hiểu tổng tiền, trạng thái và cách tiếp tục hoặc xử lý sự cố không? |
-| Q4 | Kiểm thử tải trong chiến dịch, kiểm tra bảo mật thanh toán, webhook lặp, lỗi phụ thuộc và phục hồi | Hệ thống có an toàn, ổn định và đáp ứng tải cũng như tình huống lỗi dự kiến không? |
+| Q1 | Unit tests for pricing, taxes, discounts, rounding, and idempotency keys | Does each component's logic handle rules and boundary cases accurately? |
+| Q2 | Acceptance examples for coupons, shipping fees, payment success/failure, and retries | Does the team share a common understanding of rules and expected business outcomes? |
+| Q3 | Have representative buyers complete checkout; explore slow payment, browser back-navigation, or network loss | Do buyers understand totals, statuses, and how to proceed or handle issues? |
+| Q4 | Campaign load testing, payment security checks, duplicate webhooks, dependency faults, and recovery | Is the system secure, stable, and able to meet expected load and failure scenarios? |
 
-### Theo dõi một yêu cầu qua bốn góc phần tư
+### Tracing One Requirement Through Four Quadrants
 
-Xét yêu cầu: “Khi cổng thanh toán gửi lại cùng một thông báo giao dịch, hệ thống không được ghi nhận thanh toán hoặc tạo đơn hàng lần thứ hai.”
+Consider the requirement: "When the payment gateway resends the same transaction notification, the system must not record payment or create an order a second time."
 
-1. **Q1:** kiểm tra hàm xử lý khóa giao dịch và logic loại bỏ sự kiện trùng với nhiều dữ liệu đầu vào.
-2. **Q2:** thống nhất ví dụ về webhook đến một lần, đến lặp, đến sai thứ tự, đến sau timeout và đến khi đơn đã bị hủy.
-3. **Q3:** mô phỏng cho người mua tình huống trang chờ lâu hoặc tải lại; quan sát họ có hiểu trạng thái đơn và tránh thao tác gây nhầm lẫn không.
-4. **Q4:** gửi nhiều webhook đồng thời, mô phỏng mất kết nối cơ sở dữ liệu, kiểm tra tính nhất quán và xác minh hệ thống phục hồi đúng.
+1. **Q1:** test transaction key handling functions and deduplication logic with varied inputs.
+2. **Q2:** agree on examples for webhooks arriving once, arriving repeatedly, arriving out of order, arriving after timeout, and arriving when the order is already canceled.
+3. **Q3:** simulate long page waits or reloads for buyers; observe whether they understand order status and avoid confusing actions.
+4. **Q4:** send concurrent duplicate webhooks, simulate database connection drops, verify consistency, and confirm proper system recovery.
 
-Các hoạt động trên bổ sung cho nhau. Test đơn vị có thể chứng minh logic loại bỏ sự kiện trùng trong điều kiện cô lập, nhưng không chứng minh được toàn bộ hệ thống xử lý đúng khi hai webhook đến đồng thời hoặc khi cơ sở dữ liệu gặp sự cố. Thử nghiệm với người mua giúp đánh giá cách hiển thị trạng thái, nhưng không thay thế kiểm tra tính toàn vẹn giao dịch.
+These activities complement each other. Unit tests prove deduplication logic in isolation, but do not prove the whole system behaves properly when two webhooks arrive concurrently or the database experiences an outage. Buyer trials evaluate status display, but do not replace transaction integrity checks.
 
-## 6. Quan hệ giữa quadrants với các loại và mức kiểm thử
+## 6. Relationship Between Quadrants and Test Types/Levels
 
-Không nên đồng nhất quadrants với các cấp độ như unit, integration, system và acceptance. Các cấp độ mô tả phạm vi thành phần được kiểm tra và mức tích hợp; quadrants mô tả mục tiêu, góc nhìn và cách sử dụng hoạt động kiểm thử.
+Quadrants should not be equated with levels like unit, integration, system, and acceptance. Levels describe the scope of tested components and integration degree; quadrants describe purpose, perspective, and how testing activities are used.
 
-Ví dụ:
+Examples:
 
-- Kiểm thử đơn vị thường thuộc Q1 khi nó hỗ trợ lập trình viên kiểm tra logic kỹ thuật.
-- Kiểm thử chức năng có thể thuộc Q2 khi dùng ví dụ nghiệp vụ để hỗ trợ nhóm xây dựng tính năng.
-- Kiểm thử hệ thống có thể thuộc Q3 nếu tập trung quan sát người dùng hoàn thành hành trình thực tế.
-- Kiểm thử hệ thống cũng có thể thuộc Q4 nếu đo tải, độ tin cậy hoặc bảo mật.
-- Kiểm thử chấp nhận có thể nằm ở Q2 hoặc Q3 tùy nó được dùng để làm rõ tiêu chí với nhóm hay đánh giá mức phù hợp của sản phẩm với người dùng.
+- Unit tests usually fall in Q1 when supporting developers checking technical logic.
+- Functional tests can fall in Q2 when using business examples to help the team build features.
+- System tests can fall in Q3 if focused on observing users complete realistic journeys.
+- System tests can also fall in Q4 if measuring load, reliability, or security.
+- Acceptance tests can sit in Q2 or Q3 depending on whether they clarify criteria with the team or assess product fitness with users.
 
-Tương tự, không thể kết luận Q1 và Q2 luôn tự động hóa, còn Q3 và Q4 luôn thủ công. Q4 thường được tự động hóa bằng công cụ tải, quét bảo mật và kiểm tra phục hồi. Một số hoạt động Q3 có thể dùng công cụ ghi nhận hoặc tự động hóa tác vụ, nhưng đánh giá trải nghiệm vẫn cần con người diễn giải trong ngữ cảnh.
+Similarly, one cannot conclude Q1 and Q2 are always automated while Q3 and Q4 are always manual. Q4 is frequently automated via load tools, security scanners, and recovery checks. Some Q3 activities may use recording or task automation tools, though experience evaluation still requires human interpretation in context.
 
-## 7. Dùng quadrants để xem xét mức độ bao phủ
+## 7. Using Quadrants to Review Coverage
 
-Một bản đồ quadrants tốt không chỉ ghi tên hoạt động mà cần liên kết với yêu cầu, rủi ro, bằng chứng và người chịu trách nhiệm. Có thể sử dụng bảng sau trong buổi lập kế hoạch:
+A good quadrant map does not just list activity names; it links to requirements, risks, evidence, and accountable parties. The following table can be used during planning:
 
-| Yêu cầu / rủi ro | Q1 — hỗ trợ kỹ thuật | Q2 — làm rõ nghiệp vụ | Q3 — đánh giá sử dụng | Q4 — đánh giá kỹ thuật |
+| Requirement / risk | Q1 — technical support | Q2 — business clarification | Q3 — usage evaluation | Q4 — technical evaluation |
 |---|---|---|---|---|
-| Tính tổng đơn hàng chính xác | Test đơn vị công thức và biên | Ví dụ giá, giảm giá, thuế và phí | Quan sát người mua hiểu phần phân rã tổng tiền | Kiểm tra sai lệch khi xử lý nhiều giao dịch đồng thời nếu có liên quan |
-| Không tạo đơn trùng | Test logic idempotency | Ví dụ retry, timeout và webhook lặp | Thử luồng mạng chập chờn và cách hiển thị trạng thái | Test đồng thời, lỗi cơ sở dữ liệu và phục hồi |
-| Bảo vệ thông tin thanh toán | Test kiểm tra quyền ở thành phần | Làm rõ vai trò và dữ liệu được phép hiển thị | Đánh giá người dùng có vô tình để lộ thông tin trên màn hình/chia sẻ hay không | Kiểm thử bảo mật, cấu hình, mã hóa và nhật ký |
-| Hoàn tất mua hàng thuận tiện | Test logic trạng thái và validation đầu vào | Ví dụ tiêu chí chấp nhận cho từng bước | Usability, exploratory và UAT | Đo độ trễ, khả năng sẵn sàng và hành vi khi phụ thuộc chậm |
+| Accurate order total | Unit tests on formulas and boundaries | Examples for pricing, discounts, taxes, and fees | Observe buyers understanding total breakdown | Check discrepancies under concurrent transactions if applicable |
+| Prevent duplicate orders | Idempotency logic tests | Examples for retries, timeouts, and duplicate webhooks | Test flaky network flow and status display | Concurrency, database fault, and recovery tests |
+| Protect payment info | Component authorization checks | Clarify roles and displayable data | Assess if users accidentally expose info on screen/sharing | Security, configuration, encryption, and log checks |
+| Smooth purchase completion | State logic and input validation tests | Acceptance criteria examples per step | Usability, exploratory, and UAT | Measure latency, availability, and behavior when dependencies slow |
 
-Không phải ô nào cũng bắt buộc có test riêng. Nếu một ô không phù hợp, có thể ghi “không áp dụng” kèm lý do. Nếu ô trống vì thiếu thời gian hoặc công cụ, hãy ghi thành khoảng trống và đánh giá rủi ro còn lại.
+Not every cell requires a dedicated test. If a cell does not apply, mark "N/A" with a reason. If a cell is empty due to lack of time or tools, record it as a gap and assess residual risk.
 
-### Những câu hỏi giúp kiểm tra sự cân bằng
+### Questions to Check Balance
 
-- Q1: Logic quan trọng có được kiểm tra sớm và đủ cô lập để dễ chẩn đoán không?
-- Q2: Các bên có cùng hiểu yêu cầu, ví dụ và tiêu chí chấp nhận không?
-- Q3: Có bằng chứng từ người dùng hoặc hoạt động khám phá về tính phù hợp của sản phẩm không?
-- Q4: Các thuộc tính kỹ thuật và tình huống vận hành có rủi ro cao đã được kiểm tra trong điều kiện đại diện chưa?
+- Q1: Is critical logic tested early and isolated enough for easy diagnosis?
+- Q2: Do stakeholders share the same understanding of requirements, examples, and acceptance criteria?
+- Q3: Is there evidence from users or exploratory activities regarding product fitness?
+- Q4: Have high-risk technical attributes and operational scenarios been tested under representative conditions?
 
-Không nên đánh giá sự cân bằng bằng số lượng test mỗi góc phần tư. Hãy xem rủi ro nào được bao phủ, bằng chứng có đủ tin cậy không và kết quả có hỗ trợ được quyết định cần thiết không.
+Do not evaluate balance by test counts per quadrant. Look at which risks are covered, whether evidence is reliable enough, and whether results support required decisions.
 
-## 8. Những hiểu lầm thường gặp
+## 8. Common Misconceptions
 
-**Coi bốn góc phần tư là bốn giai đoạn.** Mô hình không quy định phải hoàn thành Q1 rồi mới đến Q2, Q3 và Q4. Các hoạt động có thể diễn ra song song và lặp lại theo thay đổi.
+**Treating the four quadrants as four phases.** The model does not prescribe completing Q1 before Q2, Q3, and Q4. Activities can run in parallel and iterate with changes.
 
-**Coi quadrants là các cấp độ kiểm thử.** Q1 không đồng nghĩa unit test, Q2 không đồng nghĩa integration, Q3 không đồng nghĩa system và Q4 không đồng nghĩa acceptance. Cấp độ và góc phần tư trả lời hai câu hỏi khác nhau.
+**Treating quadrants as test levels.** Q1 does not mean unit testing, Q2 does not mean integration, Q3 does not mean system, and Q4 does not mean acceptance. Levels and quadrants answer two different questions.
 
-**Cho rằng mỗi test chỉ thuộc một góc phần tư.** Một bài UAT có thể vừa xác nhận tiêu chí nghiệp vụ vừa đánh giá trải nghiệm. Hãy phân loại theo mục đích chính và ghi nhận các mục tiêu phụ khi cần.
+**Assuming each test belongs to only one quadrant.** A UAT session can confirm business criteria while evaluating experience. Classify by primary purpose and note secondary goals when helpful.
 
-**Chỉ đầu tư vào Q1 vì test chạy nhanh.** Q1 giúp phát hiện lỗi sớm nhưng không đủ để đánh giá trải nghiệm, tích hợp thực tế, bảo mật hoặc hiệu năng toàn hệ thống.
+**Investing only in Q1 because tests run fast.** Q1 catches defects early but is insufficient to evaluate user experience, real integrations, security, or full-system performance.
 
-**Chỉ đầu tư vào Q3 vì người dùng là người quyết định.** Phản hồi người dùng không thể chứng minh logic tính toán, tính toàn vẹn dữ liệu, an toàn hoặc khả năng chịu tải. Cần kết hợp với kiểm tra kỹ thuật.
+**Investing only in Q3 because users decide.** User feedback cannot prove calculation logic, data integrity, safety, or load capacity. It must combine with technical checks.
 
-**Bỏ Q4 vì môi trường kiểm thử hạn chế.** Nếu chưa thể thực hiện kiểm thử hiệu năng hoặc bảo mật chuyên sâu, phải ghi rõ giới hạn, biện pháp thay thế và rủi ro còn lại. Không nên suy ra hệ thống an toàn hoặc chịu tải tốt khi chưa có bằng chứng.
+**Skipping Q4 due to limited test environments.** If in-depth performance or security testing cannot run yet, document limitations, alternative controls, and residual risks. Never infer the system is secure or scalable without evidence.
 
-**Coi mọi hoạt động Q3 là thủ công và mọi hoạt động Q1/Q2 là tự động.** Mức tự động hóa phụ thuộc vào tính lặp lại, độ ổn định, dữ liệu và mục tiêu của hoạt động, không phụ thuộc riêng vào vị trí trên bản đồ.
+**Assuming all Q3 activities are manual and all Q1/Q2 are automated.** Automation level depends on repeatability, stability, data, and activity goals, not position on the map.
 
-**Dùng số lượng test để tuyên bố cân bằng.** Nhiều test ở một góc phần tư có thể vẫn bỏ sót rủi ro quan trọng ở góc khác. Cần đánh giá độ bao phủ và giá trị của bằng chứng.
+**Using test counts to declare balance.** Many tests in one quadrant can still miss major risks in another. Assess coverage and evidence value.
 
-## 9. Checklist áp dụng testing quadrants
+## 9. Checklist for Applying Testing Quadrants
 
-Khi lập kế hoạch:
+During planning:
 
-- [ ] Mục tiêu kiểm thử và quyết định cần hỗ trợ đã được xác định.
-- [ ] Yêu cầu, rủi ro và bối cảnh sử dụng đã được xem xét.
-- [ ] Các hoạt động hiện có được đặt vào Q1, Q2, Q3 hoặc Q4 theo mục tiêu chính.
-- [ ] Các yêu cầu và rủi ro quan trọng có hoạt động bổ sung phù hợp ở nhiều góc phần tư khi cần.
+- [ ] Test objectives and supported decisions are defined.
+- [ ] Requirements, risks, and usage context are reviewed.
+- [ ] Existing activities are placed in Q1, Q2, Q3, or Q4 by primary objective.
+- [ ] Key requirements and risks have complementary activities across multiple quadrants when needed.
 
-Khi phân bổ nguồn lực:
+During resource allocation:
 
-- [ ] Q1 có kiểm tra kỹ thuật sớm cho logic và thành phần quan trọng.
-- [ ] Q2 có ví dụ và tiêu chí nghiệp vụ đủ rõ để hỗ trợ phát triển.
-- [ ] Q3 có cách thu thập phản hồi hoặc quan sát sử dụng trong bối cảnh đại diện.
-- [ ] Q4 có bằng chứng về thuộc tính kỹ thuật và rủi ro vận hành quan trọng.
-- [ ] Nguồn lực, công cụ, môi trường, dữ liệu và kỹ năng phù hợp với hoạt động đã chọn.
-- [ ] Khoảng trống hoặc hoạt động chưa thể thực hiện được ghi nhận cùng rủi ro tồn dư.
+- [ ] Q1 has early technical checks for critical logic and components.
+- [ ] Q2 has business examples and criteria clear enough to support development.
+- [ ] Q3 has ways to gather feedback or usage observation in representative contexts.
+- [ ] Q4 has evidence for critical technical attributes and operational risks.
+- [ ] Resources, tools, environments, data, and skills match selected activities.
+- [ ] Gaps or unexecutable activities are logged with residual risks.
 
-Khi đánh giá kết quả:
+During result evaluation:
 
-- [ ] Bằng chứng được liên kết với yêu cầu, rủi ro và người chịu trách nhiệm.
-- [ ] Kết quả được đánh giá theo chất lượng và mức tin cậy, không chỉ số lượng test.
-- [ ] Các phát hiện từ một góc phần tư được dùng để cập nhật hoạt động ở góc phần tư khác khi phù hợp.
-- [ ] Bản đồ được xem xét lại khi sản phẩm, kiến trúc, người dùng hoặc rủi ro thay đổi.
+- [ ] Evidence is linked to requirements, risks, and accountable owners.
+- [ ] Results are judged by quality and confidence level, not merely test counts.
+- [ ] Findings from one quadrant inform updates to activities in other quadrants when suitable.
+- [ ] Map is revisited when product, architecture, users, or risks change.
 
-## 10. Tự kiểm tra mức độ hiểu
+## 10. Self-Check of Understanding
 
-**Tình huống 1:** Nhóm viết test đơn vị cho công thức tính phí giao hàng để lập trình viên nhận phản hồi khi thay đổi logic. Đây là hoạt động Q1 vì tập trung vào kiểm tra kỹ thuật để hỗ trợ nhóm phát triển.
+**Scenario 1:** The team writes unit tests for a shipping fee formula so developers get feedback when changing logic. This is a Q1 activity because it focuses on technical checks supporting the development team.
 
-**Tình huống 2:** Chủ sản phẩm và tester thống nhất các ví dụ về đơn hàng được miễn phí vận chuyển, bao gồm đúng ngưỡng và thấp hơn ngưỡng. Đây là Q2 vì ví dụ nghiệp vụ giúp nhóm hiểu và xây dựng đúng hành vi mong đợi.
+**Scenario 2:** The product owner and tester agree on examples for orders qualifying for free shipping, including at and below the threshold. This is Q2 because business examples help the team understand and build expected behavior.
 
-**Tình huống 3:** Người mua đại diện được mời hoàn thành quy trình thanh toán trong khi tester quan sát điểm họ do dự hoặc hiểu nhầm trạng thái. Đây là Q3 vì hoạt động đánh giá sản phẩm từ góc nhìn sử dụng thực tế.
+**Scenario 3:** Representative buyers are invited to complete checkout while testers observe where they hesitate or misunderstand statuses. This is Q3 because the activity evaluates the product from a practical usage perspective.
 
-**Tình huống 4:** Nhóm tạo tải lớn, đo p95, thông lượng và tỷ lệ lỗi của API thanh toán. Đây là Q4 vì mục tiêu là đánh giá thuộc tính kỹ thuật của sản phẩm trong điều kiện tải.
+**Scenario 4:** The team generates heavy load and measures p95, throughput, and error rates of the payment API. This is Q4 because the goal is evaluating technical attributes of the product under load.
 
-**Tình huống 5:** UAT xác nhận nhân viên có thể hoàn tất quy trình nhập kho theo tiêu chí đã thống nhất, đồng thời quan sát thấy cách chọn kho gây nhầm lẫn. Phần đối chiếu tiêu chí có mục tiêu Q2; phần đánh giá trải nghiệm và phát hiện trở ngại là Q3. Một hoạt động có thể tạo ra bằng chứng cho cả hai mục tiêu.
+**Scenario 5:** UAT confirms staff can complete an inventory intake workflow per agreed criteria, while observing that warehouse selection causes confusion. Matching criteria has a Q2 goal; evaluating experience and discovering obstacles is Q3. One activity can generate evidence for both goals.
 
-Khi phân loại một hoạt động, hãy tự hỏi: **hoạt động này hướng đến nghiệp vụ hay công nghệ, và nó hỗ trợ nhóm phát triển hay đánh giá sản phẩm?** Sau đó xác định bằng chứng nó tạo ra, rủi ro nó giúp kiểm soát và những góc nhìn còn thiếu.
+When classifying an activity, ask yourself: **is this activity business-facing or technology-facing, and does it support the development team or critique the product?** Then determine what evidence it creates, what risk it helps control, and which perspectives are still missing.
 
-## Kết luận
+## Conclusion
 
-Testing quadrants là bản đồ giúp nhóm nhìn các hoạt động kiểm thử theo hai chiều: nghiệp vụ hay công nghệ, hỗ trợ nhóm phát triển hay đánh giá sản phẩm. Q1 hỗ trợ phản hồi kỹ thuật sớm; Q2 làm rõ ví dụ và yêu cầu nghiệp vụ; Q3 đánh giá trải nghiệm và tính phù hợp; Q4 đánh giá thuộc tính kỹ thuật và rủi ro vận hành. Sử dụng cả bốn góc phần tư như các nguồn bằng chứng bổ sung giúp nhóm phát hiện khoảng trống, phân bổ nguồn lực theo rủi ro và đưa ra quyết định chất lượng có cơ sở.
+Testing quadrants serve as a map helping teams view testing activities along two dimensions: business versus technology, and supporting development versus critiquing the product. Q1 supports early technical feedback; Q2 clarifies business examples and requirements; Q3 evaluates experience and fitness; Q4 evaluates technical attributes and operational risks. Using all four quadrants as complementary sources of evidence helps teams spot gaps, allocate resources by risk, and make grounded quality decisions.

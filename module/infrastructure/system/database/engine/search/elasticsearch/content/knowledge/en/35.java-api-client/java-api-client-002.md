@@ -1,44 +1,44 @@
-# Thiết lập transport, HTTPS, CA, API key và vòng đời kết nối
+# Configuring Transport, HTTPS, CA, API Key, and Connection Lifecycle
 
-Elasticsearch Java API Client cung cấp API Java có kiểu dữ liệu để ứng dụng gửi request và đọc response từ Elasticsearch. Client cần một lớp transport để thực hiện giao tiếp HTTP, chuyển đổi JSON và quản lý kết nối. Trong môi trường production, transport còn phải được cấu hình HTTPS, tin cậy Certificate Authority (CA), gửi API key, đặt timeout phù hợp và được đóng đúng lúc khi ứng dụng dừng.
+The Elasticsearch Java API Client provides typed Java APIs for applications to send requests and read responses from Elasticsearch. The client requires a transport layer to perform HTTP communication, JSON conversion, and connection management. In production environments, the transport must also be configured with HTTPS, trust the Certificate Authority (CA), send an API key, set appropriate timeouts, and be closed properly when the application stops.
 
-Thiết kế kết nối ảnh hưởng trực tiếp đến bảo mật và độ ổn định. Một ứng dụng nên tái sử dụng client trong suốt vòng đời process, xác minh certificate của server, lấy credential từ secret manager và giới hạn quyền API key. Không tạo một client mới cho mỗi request hoặc tắt xác minh TLS để né lỗi certificate.
+Connection design directly affects security and stability. An application should reuse a client throughout the process lifecycle, verify the server's certificate, retrieve credentials from a secret manager, and scope API key permissions. Do not create a new client for every request or disable TLS verification to bypass certificate errors.
 
-## 1. Kiến trúc Java API Client và transport
+## 1. Java API Client and Transport Architecture
 
-Java API Client gồm ba lớp chính:
+The Java API Client consists of three main layers:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `ElasticsearchClient` | API cấp cao, cung cấp các request/response có kiểu dữ liệu như search, index, bulk và cluster info |
-| `ElasticsearchTransport` | Kết nối API cấp cao với HTTP client, serialize request và deserialize response |
-| Low-level REST client | Quản lý HTTP connection, connection pool, TLS, header, timeout và gửi request đến Elasticsearch |
+| `ElasticsearchClient` | High-level API providing typed requests/responses such as search, index, bulk, and cluster info |
+| `ElasticsearchTransport` | Connects the high-level API with the HTTP client, serializes requests, and deserializes responses |
+| Low-level REST client | Manages HTTP connections, connection pooling, TLS, headers, timeouts, and sends requests to Elasticsearch |
 
-Luồng request:
+Request flow:
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng Java] --> B[ElasticsearchClient]
+    A[Java Application] --> B[ElasticsearchClient]
     B --> C[ElasticsearchTransport]
     C --> D[Low-level REST client]
     D --> E[HTTPS + CA verification + API key]
     E --> F[Elasticsearch HTTP endpoint]
-    F --> G[Response JSON]
+    F --> G[JSON Response]
     G --> D
     D --> C
     C --> B
     B --> A
 ```
 
-Trong ví dụ của bài này, transport dùng `RestClientTransport` kết hợp low-level `RestClient`. Đây là HTTP transport cho REST API. Nó không phải transport protocol nội bộ giữa các node Elasticsearch trên cổng mặc định `9300`. Ứng dụng Java thường kết nối đến HTTP endpoint, mặc định là `9200`.
+In the examples of this lesson, the transport uses `RestClientTransport` combined with the low-level `RestClient`. This is an HTTP transport for the REST API. It is not the internal transport protocol between Elasticsearch nodes on default port `9300`. Java applications typically connect to the HTTP endpoint, which defaults to `9200`.
 
-Với phiên bản client mới có thêm lựa chọn low-level REST 5 client, hãy dùng đúng transport adapter mà phiên bản thư viện cung cấp. Các ví dụ `RestClientTransport` bên dưới áp dụng cho dòng Java API Client tích hợp với `elasticsearch-rest-client` cổ điển; không trộn package hoặc dependency của hai loại low-level client trong cùng cấu hình.
+With newer client versions that include the low-level REST 5 client option, use the exact transport adapter provided by that library version. The `RestClientTransport` examples below apply to the Java API Client line integrated with the classic `elasticsearch-rest-client`; do not mix packages or dependencies of the two low-level client types in the same configuration.
 
-## 2. Chọn phiên bản và khai báo dependency
+## 2. Selecting Versions and Declaring Dependencies
 
-Nên dùng Java API Client cùng major version với Elasticsearch server và kiểm tra ma trận tương thích của phiên bản cụ thể. Giữ phiên bản `elasticsearch-java` và low-level REST client đồng bộ để tránh lệch API hoặc dependency HTTP.
+Use a Java API Client with the same major version as the Elasticsearch server and check the compatibility matrix for the specific version. Keep the `elasticsearch-java` and low-level REST client versions synchronized to avoid API or HTTP dependency mismatches.
 
-Ví dụ Maven:
+Maven example:
 
 ```xml
 <properties>
@@ -67,11 +67,11 @@ Ví dụ Maven:
 </dependencies>
 ```
 
-`8.17.4` chỉ là phiên bản minh họa. Khi triển khai, thay bằng phiên bản Java API Client/REST client tương thích với cluster và quản lý Jackson version qua dependency management của dự án. Nếu ứng dụng đã dùng một JSON-P mapper khác, có thể cấu hình mapper tương ứng thay cho Jackson.
+`8.17.4` is only an illustrative version. When deploying, replace it with a Java API Client/REST client version compatible with your cluster and manage the Jackson version through your project's dependency management. If the application already uses another JSON-P mapper, you can configure that mapper instead of Jackson.
 
-## 3. Kết nối HTTP cơ bản
+## 3. Basic HTTP Connection
 
-Trong môi trường development cô lập, có thể kết nối đến HTTP endpoint không bật TLS:
+In an isolated development environment, you can connect to an HTTP endpoint without TLS enabled:
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -93,9 +93,9 @@ ElasticsearchTransport transport = new RestClientTransport(
 ElasticsearchClient client = new ElasticsearchClient(transport);
 ```
 
-Không dùng HTTP không mã hóa cho traffic production đi qua mạng không tin cậy. Khi Elasticsearch bật security mặc định hoặc được triển khai theo chuẩn production, dùng HTTPS và xác minh CA.
+Do not use unencrypted HTTP for production traffic traversing untrusted networks. When Elasticsearch has default security enabled or is deployed to production standards, use HTTPS and verify the CA.
 
-Kiểm tra kết nối bằng API `info()`:
+Verify the connection using the `info()` API:
 
 ```java
 var info = client.info();
@@ -103,17 +103,17 @@ System.out.println("Cluster: " + info.clusterName());
 System.out.println("Version: " + info.version().number());
 ```
 
-Nếu lời gọi trả về thông tin cluster, ứng dụng đã kết nối và xác thực thành công cho endpoint này. Đây là smoke test đơn giản; vẫn cần kiểm tra quyền trên index mà ứng dụng thực sự sử dụng.
+If the call returns cluster information, the application has connected and authenticated successfully against this endpoint. This is a simple smoke test; you still need to verify permissions on the indices the application actually uses.
 
-## 4. HTTPS và CA certificate
+## 4. HTTPS and CA Certificate
 
-Khi Elasticsearch dùng HTTPS, server trình bày certificate trong TLS handshake. Java client phải tin cậy CA đã ký certificate đó và kiểm tra hostname của endpoint có khớp Subject Alternative Name (SAN) trong certificate hay không.
+When Elasticsearch uses HTTPS, the server presents a certificate during the TLS handshake. The Java client must trust the CA that signed that certificate and verify whether the endpoint's hostname matches the Subject Alternative Name (SAN) in the certificate.
 
-Trong môi trường tự quản lý, Elasticsearch thường cung cấp CA certificate riêng, ví dụ `http_ca.crt`. Ứng dụng nên nhận CA certificate từ kênh phân phối đáng tin cậy và đưa vào trust configuration. Không nên chỉ tin một certificate được tải từ endpoint đang bị nghi ngờ nếu chưa xác minh fingerprint hoặc nguồn phát hành.
+In self-managed environments, Elasticsearch typically provides its own CA certificate, such as `http_ca.crt`. Applications should obtain the CA certificate from a trusted distribution channel and add it to the trust configuration. Do not blindly trust a certificate downloaded from an untrusted endpoint without verifying its fingerprint or issuing source.
 
-### Tạo SSLContext từ CA certificate
+### Creating an SSLContext from a CA certificate
 
-Ví dụ dưới đây dùng `CertificateFactory` để đọc CA X.509, tạo trust store trong bộ nhớ và tạo `SSLContext`:
+The example below uses `CertificateFactory` to read an X.509 CA, create an in-memory trust store, and build an `SSLContext`:
 
 ```java
 import java.io.InputStream;
@@ -142,11 +142,11 @@ SSLContext sslContext = SSLContexts.custom()
     .build();
 ```
 
-Đây là trust store chỉ chứa CA được chỉ định. Nếu ứng dụng phải truy cập nhiều dịch vụ HTTPS với các CA khác nhau, cần kết hợp trust store phù hợp thay vì vô tình loại bỏ các CA mà ứng dụng đang cần. File CA không phải private key và không cần được giữ bí mật như API key, nhưng tính toàn vẹn và nguồn gốc của nó phải được bảo vệ.
+This is a trust store containing only the specified CA. If the application must access multiple HTTPS services with different CAs, combine trust stores appropriately instead of accidentally dropping CAs the application needs. A CA file is not a private key and does not need to be kept secret like an API key, but its integrity and provenance must be protected.
 
-### Tạo REST client dùng HTTPS
+### Creating a REST client using HTTPS
 
-Sau khi có `SSLContext`, cấu hình endpoint với scheme `https`:
+After obtaining the `SSLContext`, configure the endpoint with the `https` scheme:
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -170,13 +170,13 @@ ElasticsearchTransport transport = new RestClientTransport(
 ElasticsearchClient client = new ElasticsearchClient(transport);
 ```
 
-REST client giữ cơ chế hostname verification mặc định. Hostname trong `HttpHost` phải khớp SAN của certificate. Không thêm `NoopHostnameVerifier`, không tắt certificate validation và không dùng trust-all strategy trong production.
+The REST client keeps its default hostname verification mechanism. The hostname in `HttpHost` must match a SAN in the certificate. Do not add `NoopHostnameVerifier`, disable certificate validation, or use a trust-all strategy in production.
 
-Nếu certificate được ký bởi public CA đã nằm trong trust store mặc định của JVM, có thể không cần tạo SSLContext riêng. Tuy vậy, ứng dụng vẫn phải dùng `https` và giữ nguyên kiểm tra hostname.
+If the certificate is signed by a public CA already present in the JVM's default trust store, creating a custom `SSLContext` may not be necessary. Even so, the application must still use `https` and preserve hostname verification.
 
-## 5. Kết nối nhiều node hoặc qua load balancer
+## 5. Connecting to Multiple Nodes or Through a Load Balancer
 
-REST client có thể nhận nhiều HTTP endpoint để lựa chọn node khi một endpoint không khả dụng:
+The REST client can accept multiple HTTP endpoints to select another node when one endpoint is unavailable:
 
 ```java
 RestClient restClient = RestClient.builder(
@@ -188,13 +188,13 @@ RestClient restClient = RestClient.builder(
 ).build();
 ```
 
-Các endpoint cần có certificate phù hợp với hostname tương ứng và có thể truy cập từ runtime của ứng dụng. Nếu hạ tầng cung cấp một HTTPS load balancer ổn định, ứng dụng có thể kết nối đến endpoint đó thay vì liệt kê từng node. Khi dùng load balancer, cấu hình health check, timeout và TLS termination/upstream TLS phải phù hợp với Elasticsearch.
+The endpoints must have certificates matching their respective hostnames and be reachable from the application's runtime. If the infrastructure provides a stable HTTPS load balancer, the application can connect to that endpoint instead of listing individual nodes. When using a load balancer, health checks, timeouts, and TLS termination/upstream TLS must be configured appropriately for Elasticsearch.
 
-Không dùng địa chỉ transport `9300` trong `HttpHost` cho Java REST client. Không đưa địa chỉ node nội bộ mà ứng dụng không thể route đến vào danh sách endpoint.
+Do not use the `9300` transport address in `HttpHost` for the Java REST client. Do not include internal node addresses that the application cannot route to in the endpoint list.
 
-## 6. API key authentication
+## 6. API Key Authentication
 
-Đối với service-to-service, API key thường phù hợp hơn việc chia sẻ mật khẩu người dùng. Tạo API key trên Elasticsearch bằng tài khoản có quyền quản trị credential:
+For service-to-service communication, an API key is usually preferable to sharing user passwords. Create an API key on Elasticsearch using an account with credential management privileges:
 
 ```http
 POST _security/api_key
@@ -215,11 +215,11 @@ POST _security/api_key
 }
 ```
 
-Response tạo key có trường `encoded`. Lưu giá trị này ngay vào secret manager; không đưa nó vào source code, `application.yml`, Git, log hoặc command-line argument. API key chỉ có quyền hiệu lực trong phạm vi quyền của user tạo key và role descriptor được khai báo; hãy tạo key từ identity có quyền tối thiểu.
+The key creation response contains an `encoded` field. Store this value immediately in a secret manager; do not put it in source code, `application.yml`, Git, logs, or command-line arguments. An API key only holds effective permissions within the intersection of the creating user's privileges and the declared role descriptors; create keys from a least-privilege identity.
 
-### Gửi API key trong Authorization header
+### Sending the API key in the Authorization header
 
-Với low-level `RestClient`, có thể cấu hình default header:
+With the low-level `RestClient`, you can configure default headers:
 
 ```java
 import org.apache.http.Header;
@@ -246,35 +246,35 @@ ElasticsearchTransport transport = new RestClientTransport(
 ElasticsearchClient client = new ElasticsearchClient(transport);
 ```
 
-`encodedApiKey` là giá trị `encoded` do API tạo key trả về, không phải `id` hoặc `api_key` riêng lẻ. Header phải có tiền tố `ApiKey` và một dấu cách. Không log giá trị header trong interceptor hoặc HTTP wire logging.
+`encodedApiKey` is the `encoded` value returned by the create API key endpoint, not the `id` or raw `api_key` alone. The header must have the `ApiKey` prefix followed by a space. Do not log the header value in interceptors or HTTP wire logging.
 
-Nếu ứng dụng dùng Basic authentication, có thể cấu hình credentials provider trong HTTP client, nhưng không nên nhúng username/password vào mã nguồn. Với ứng dụng production, API key riêng theo service thường dễ giới hạn quyền, rotation và thu hồi hơn.
+If the application uses Basic authentication, you can configure a credentials provider in the HTTP client, but you should not embed usernames/passwords in source code. For production applications, per-service API keys are typically easier to scope, rotate, and revoke.
 
-## 7. Quản lý CA, API key và rotation
+## 7. Managing CA, API Keys, and Rotation
 
-CA certificate và API key có vòng đời khác nhau:
+CA certificates and API keys have different lifecycles:
 
-| Thành phần | Có phải bí mật? | Khi thay đổi | Việc ứng dụng cần làm |
+| Component | Is it a secret? | When it changes | What the application needs to do |
 |---|---|---|---|
-| CA certificate | Không phải private secret, nhưng cần bảo vệ tính toàn vẹn | Khi CA được thay hoặc trust chain thay đổi | Cập nhật trust store, xác minh chain và hostname |
-| Server certificate | Chứa public key; private key nằm ở server | Khi hết hạn hoặc rotation | Thường không cần đổi client nếu CA tin cậy vẫn giữ nguyên và SAN hợp lệ |
-| API key | Có, là credential xác thực | Khi rotation, hết hạn hoặc thu hồi | Nạp key mới vào secret manager và khởi tạo/cập nhật header cho client |
-| Client private key (nếu mTLS) | Có | Khi rotation hoặc thu hồi certificate | Cập nhật key/certificate và SSLContext phù hợp |
+| CA certificate | Not a private secret, but integrity must be protected | When the CA is replaced or the trust chain changes | Update trust store, verify chain and hostname |
+| Server certificate | Contains public key; private key stays on server | Upon expiration or rotation | Usually no client change needed if the trusted CA remains and SANs are valid |
+| API key | Yes, it is an authentication credential | Upon rotation, expiration, or revocation | Load new key into secret manager and initialize/update client header |
+| Client private key (if mTLS) | Yes | Upon certificate rotation or revocation | Update key/certificate and appropriate `SSLContext` |
 
-Quy trình rotation API key nên thực hiện theo thứ tự:
+The API key rotation process should follow this order:
 
-1. Tạo API key mới với quyền và thời hạn phù hợp.
-2. Lưu key mới trong secret manager.
-3. Cập nhật ứng dụng để dùng key mới; nếu header được tạo lúc khởi tạo client, cần thay client hoặc dùng cơ chế credential reload đã thiết kế.
-4. Gọi API kiểm tra danh tính và một thao tác nghiệp vụ đại diện.
-5. Xác nhận mọi instance đã dùng key mới.
-6. Invalidate key cũ sau khi chuyển đổi thành công.
+1. Create a new API key with appropriate permissions and expiration.
+2. Store the new key in the secret manager.
+3. Update the application to use the new key; if headers are built at client initialization, replace the client or use a designed credential reload mechanism.
+4. Call an API to verify identity and a representative business operation.
+5. Confirm all instances are using the new key.
+6. Invalidate the old key after the transition succeeds.
 
-Khi CA sắp được thay, có thể triển khai trust store chứa cả CA cũ và CA mới trước khi server chuyển certificate sang CA mới. Sau khi mọi endpoint đã dùng certificate mới và client xác minh thành công, mới loại CA cũ khỏi trust store. Cách chuyển tiếp này tránh khoảng thời gian client không tin cậy server.
+When a CA is about to be replaced, you can deploy a trust store containing both the old CA and the new CA before the server switches certificates to the new CA. Only after all endpoints use the new certificate and clients verify it successfully should you remove the old CA from the trust store. This transitional approach avoids a period where clients fail to trust the server.
 
-## 8. Timeout, connection pool và cấu hình HTTP client
+## 8. Timeouts, Connection Pool, and HTTP Client Configuration
 
-REST client quản lý connection pool và tái sử dụng kết nối. Cần đặt timeout theo đặc điểm workload thay vì để mọi request chờ vô hạn. Với low-level REST client cổ điển, có thể cấu hình timeout và pool như sau:
+The REST client manages a connection pool and reuses connections. Set timeouts according to workload characteristics rather than letting requests wait indefinitely. With the classic low-level REST client, you can configure timeouts and the pool as follows:
 
 ```java
 RestClient restClient = RestClient.builder(
@@ -292,22 +292,22 @@ RestClient restClient = RestClient.builder(
 ).build();
 ```
 
-Ý nghĩa các thông số:
+Meaning of the parameters:
 
-| Thông số | Ý nghĩa | Cách chọn |
+| Parameter | Meaning | How to choose |
 |---|---|---|
-| Connect timeout | Thời gian tối đa để mở kết nối đến endpoint | Đặt ngắn để phát hiện endpoint không thể kết nối |
-| Connection request timeout | Thời gian chờ lấy connection từ pool | Theo dõi nếu pool cạn hoặc concurrency quá cao |
-| Socket timeout | Thời gian chờ dữ liệu response trên socket | Chọn theo latency và loại request; bulk/report có thể cần dài hơn search thông thường |
-| Max connections | Số connection tối đa trong pool | Cân theo concurrency, số endpoint và giới hạn server |
+| Connect timeout | Maximum time to open a connection to the endpoint | Keep short to detect unreachable endpoints quickly |
+| Connection request timeout | Time waiting to acquire a connection from the pool | Monitor if the pool saturates or concurrency is too high |
+| Socket timeout | Time waiting for response data on the socket | Choose based on latency and request type; bulk/reports may need longer than regular search |
+| Max connections | Maximum number of connections in the pool | Balance against concurrency, number of endpoints, and server limits |
 
-Timeout không giống nhau: connect timeout xử lý việc thiết lập socket, connection request timeout xử lý chờ pool, còn socket timeout xử lý thời gian chờ response. Tăng tất cả timeout lên rất lớn có thể che giấu nghẽn và làm thread ứng dụng bị giữ lâu.
+Timeouts are not all the same: connect timeout governs socket establishment, connection request timeout governs waiting on the pool, and socket timeout governs waiting for the response. Increasing all timeouts to very large values can mask bottlenecks and hold application threads for long periods.
 
-Không đặt pool quá lớn mà không đo. Quá nhiều connection đồng thời có thể tăng áp lực lên Elasticsearch, proxy và hệ điều hành. Theo dõi pool utilization, request latency, thread pool rejection và số connection đang mở để điều chỉnh.
+Do not size the pool overly large without measuring. Too many concurrent connections can increase pressure on Elasticsearch, proxies, and the operating system. Monitor pool utilization, request latency, thread pool rejections, and open connection counts to tune.
 
-## 9. Gọi API bằng Java client
+## 9. Calling APIs with the Java Client
 
-Sau khi khởi tạo `ElasticsearchClient`, dùng API có kiểu dữ liệu để gọi Elasticsearch. Ví dụ lấy thông tin cluster:
+After initializing `ElasticsearchClient`, use the typed API to call Elasticsearch. Example fetching cluster information:
 
 ```java
 var info = client.info();
@@ -315,7 +315,7 @@ System.out.println(info.clusterName());
 System.out.println(info.version().number());
 ```
 
-Ví dụ search document:
+Example searching documents:
 
 ```java
 import co.elastic.clients.elasticsearch.core.SearchResponse;
@@ -339,41 +339,41 @@ for (Hit<OrderDocument> hit : response.hits().hits()) {
 }
 ```
 
-`OrderDocument` là POJO/record do ứng dụng định nghĩa và phải tương thích với cấu trúc document trong index. Nếu API trả lỗi xác thực, kiểm tra credential; nếu trả lỗi phân quyền, kiểm tra role descriptor và index privilege. Việc `client.info()` thành công không chứng minh key có quyền search trên `orders`.
+`OrderDocument` is a POJO/record defined by the application and must be compatible with the document structure in the index. If the API returns an authentication error, check credentials; if it returns an authorization error, check role descriptors and index privileges. `client.info()` succeeding does not prove the key has search permission on `orders`.
 
-## 10. Xử lý exception và retry
+## 10. Exception Handling and Retries
 
-Các lời gọi đồng bộ thường có thể ném `IOException` khi lỗi I/O/transport và `ElasticsearchException` khi server trả lỗi được client giải mã. Cần phân biệt lỗi kết nối, lỗi TLS, lỗi HTTP và lỗi nghiệp vụ:
+Synchronous calls can typically throw `IOException` on I/O/transport errors and `ElasticsearchException` when the server returns an error decoded by the client. Distinguish connection errors, TLS errors, HTTP errors, and business errors:
 
 ```java
 try {
     var info = client.info();
     System.out.println(info.clusterName());
 } catch (IOException e) {
-    // DNS, TCP, TLS, timeout hoặc lỗi I/O
+    // DNS, TCP, TLS, timeout, or I/O error
     logger.error("Cannot communicate with Elasticsearch", e);
 } catch (co.elastic.clients.elasticsearch._types.ElasticsearchException e) {
-    // Elasticsearch trả lỗi HTTP/API, ví dụ 401, 403 hoặc 4xx/5xx
+    // Elasticsearch returned an HTTP/API error, e.g., 401, 403, or 4xx/5xx
     logger.error("Elasticsearch API request failed", e);
 }
 ```
 
-Không retry mọi lỗi giống nhau:
+Do not retry all errors the same way:
 
-- `401`: dừng retry credential sai; kiểm tra API key/secret và rotation.
-- `403`: retry không giúp nếu quyền chưa thay đổi; sửa role/privilege.
-- `400`: thường là request/mapping/query sai; sửa payload.
-- `429`: có thể retry có giới hạn với exponential backoff và jitter, đồng thời giảm concurrency/backpressure.
-- `502`, `503`, `504` hoặc lỗi kết nối tạm thời: cân nhắc retry bounded nếu operation an toàn và request deadline còn đủ.
-- Timeout với thao tác ghi: không mặc định request chưa được thực hiện; kiểm tra idempotency hoặc đọc trạng thái trước khi gửi lại.
+- `401`: stop retrying bad credentials; check the API key/secret and rotation.
+- `403`: retrying will not help if permissions have not changed; fix roles/privileges.
+- `400`: usually an invalid request/mapping/query; fix the payload.
+- `429`: can be retried within limits using exponential backoff and jitter, while reducing concurrency/backpressure.
+- `502`, `503`, `504`, or transient connection errors: consider bounded retries if the operation is safe and the request deadline remains sufficient.
+- Timeouts on write operations: do not assume the request was not executed; check idempotency or read state before resending.
 
-Với thao tác ghi, dùng document ID ổn định hoặc idempotency strategy khi phù hợp để giảm nguy cơ tạo document trùng khi client không nhận được response nhưng server đã xử lý request. Không retry vô hạn vì có thể khuếch đại sự cố.
+For write operations, use stable document IDs or an idempotency strategy where appropriate to reduce the risk of creating duplicate documents when the client misses a response that the server already processed. Do not retry infinitely, as that can amplify an outage.
 
-## 11. Vòng đời kết nối và đóng tài nguyên
+## 11. Connection Lifecycle and Closing Resources
 
-`RestClient` sở hữu connection pool, socket và các tài nguyên HTTP nền. `RestClientTransport` bọc low-level client để Java API Client sử dụng. Khi ứng dụng dừng, cần đóng transport một lần để giải phóng tài nguyên của transport và low-level client.
+`RestClient` owns the connection pool, sockets, and underlying HTTP resources. `RestClientTransport` wraps the low-level client for use by the Java API Client. When the application stops, close the transport once to release both transport and low-level client resources.
 
-Ví dụ chương trình độc lập:
+Standalone program example:
 
 ```java
 RestClient restClient = RestClient.builder(
@@ -398,11 +398,11 @@ try {
 }
 ```
 
-Không tạo rồi đóng client trong từng request web. Với server application, khởi tạo một client dùng chung cho toàn process hoặc application context, sau đó đóng khi application shutdown. Không đóng transport trong khi request hoặc async operation còn đang sử dụng nó.
+Do not create and close the client per web request. For a server application, initialize a shared client for the entire process or application context, then close it on application shutdown. Do not close the transport while requests or async operations are still using it.
 
-### Dùng trong Spring Boot
+### Using in Spring Boot
 
-Trong Spring, có thể đăng ký transport như một singleton bean và để Spring gọi `close()` khi context dừng:
+In Spring, you can register the transport as a singleton bean and let Spring invoke `close()` when the context stops:
 
 ```java
 @Configuration
@@ -431,11 +431,11 @@ public class ElasticsearchClientConfiguration {
 }
 ```
 
-`loadApiKeyHeader()` và `loadSslContext()` đại diện cho thành phần cấu hình đọc secret/CA từ nguồn được bảo vệ. Không viết giá trị thật vào class. Chỉ một bean sở hữu vòng đời transport; không đăng ký thêm một bean khác cùng đóng low-level client nếu việc đó dẫn đến đóng tài nguyên hai lần.
+`loadApiKeyHeader()` and `loadSslContext()` represent configuration components that read secrets/CA from protected sources. Do not hardcode real values into the class. Only one bean should own the transport lifecycle; do not register another bean that also closes the low-level client if that would close resources twice.
 
 ### Async client
 
-Nếu dùng `ElasticsearchAsyncClient`, client async chia sẻ cùng transport và connection pool:
+If using `ElasticsearchAsyncClient`, the async client shares the same transport and connection pool:
 
 ```java
 ElasticsearchAsyncClient asyncClient = new ElasticsearchAsyncClient(transport);
@@ -455,56 +455,56 @@ future.whenComplete((response, error) -> {
 });
 ```
 
-Không đóng transport trước khi các future cần nó hoàn tất. Cần quản lý timeout, cancellation và backpressure của async workload giống như các tài nguyên bất đồng bộ khác trong ứng dụng.
+Do not close the transport before futures that depend on it complete. Manage timeouts, cancellation, and backpressure of async workloads just like other asynchronous resources in the application.
 
-## 12. Chẩn đoán lỗi kết nối thường gặp
+## 12. Diagnosing Common Connection Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common cause | What to check |
 |---|---|---|
-| `Connection refused` | Sai port, service chưa listen hoặc firewall reject | Kiểm tra host/port và HTTP listener |
-| `Connect timed out` | Route/firewall/security group hoặc endpoint không phản hồi | Kiểm tra DNS, TCP từ môi trường chạy ứng dụng |
-| `PKIX path building failed` | JVM không tin cậy CA chain | Nạp CA đúng vào SSLContext/trust store |
-| Hostname verification failed | SAN certificate không khớp hostname | Dùng DNS name hợp lệ hoặc cấp lại certificate có SAN phù hợp |
-| TLS handshake failure | Protocol, cipher, CA hoặc mTLS không tương thích | Kiểm tra server/client TLS config và certificate chain |
-| HTTP `401` | Thiếu hoặc sai API key/credential | Kiểm tra header `Authorization`, key còn hiệu lực và secret injection |
-| HTTP `403` | Identity không có privilege cần thiết | Kiểm tra role descriptor và quyền trên index/API |
-| HTTP `429` | Server quá tải hoặc request concurrency quá cao | Giảm concurrency, backoff và theo dõi thread pool |
-| HTTP `502/503/504` | Proxy/upstream hoặc node không sẵn sàng | Kiểm tra load balancer, upstream health và timeout |
-| Connection pool chờ lâu | Pool thiếu connection hoặc request giữ connection quá lâu | Kiểm tra timeout, concurrency và pool metrics |
+| `Connection refused` | Wrong port, service not listening, or firewall reject | Check host/port and HTTP listener |
+| `Connect timed out` | Route/firewall/security group issue or unresponsive endpoint | Check DNS and TCP from the application's runtime environment |
+| `PKIX path building failed` | JVM does not trust the CA chain | Load the correct CA into `SSLContext`/trust store |
+| Hostname verification failed | Certificate SAN does not match hostname | Use a valid DNS name or reissue a certificate with matching SANs |
+| TLS handshake failure | Incompatible protocol, cipher, CA, or mTLS | Check server/client TLS config and certificate chain |
+| HTTP `401` | Missing or invalid API key/credentials | Check `Authorization` header, key validity, and secret injection |
+| HTTP `403` | Identity lacks required privileges | Check role descriptors and index/API permissions |
+| HTTP `429` | Server overloaded or request concurrency too high | Reduce concurrency, backoff, and monitor thread pools |
+| HTTP `502/503/504` | Proxy/upstream or node not ready | Check load balancer, upstream health, and timeouts |
+| Long wait on connection pool | Pool lacks connections or requests hold connections too long | Check timeouts, concurrency, and pool metrics |
 
-Một chuỗi kiểm tra độc lập có thể thực hiện từ host/container của ứng dụng:
+An independent verification sequence can be run from the application's host/container:
 
 ```bash
-# Kiểm tra TCP
+# Check TCP
 nc -vz es-prod.internal 9200
 
-# Kiểm tra HTTPS với CA
+# Check HTTPS with CA
 curl --cacert /etc/app/certs/http_ca.crt \
   --connect-timeout 5 https://es-prod.internal:9200/
 
-# Kiểm tra API key và identity (lấy key từ secret manager)
+# Check API key and identity (retrieve key from secret manager)
 curl --cacert /etc/app/certs/http_ca.crt \
   -H "Authorization: ApiKey $ES_API_KEY" \
   https://es-prod.internal:9200/_security/_authenticate
 ```
 
-Response `401` ở phép thử đầu tiên có thể là bình thường nếu chưa gửi credential; nó chứng minh endpoint HTTPS đã trả lời. Phép thử cuối cần trả về identity hợp lệ để xác nhận API key.
+A `401` response on the first check can be normal if no credentials were sent; it proves the HTTPS endpoint answered. The final check must return a valid identity to confirm the API key.
 
-## 13. Checklist triển khai production
+## 13. Production Deployment Checklist
 
-- [ ] Chọn Java API Client cùng major version và kiểm tra tương thích với Elasticsearch server.
-- [ ] Khai báo đúng Java API Client, low-level REST client và JSON mapper dependency.
-- [ ] Dùng HTTPS endpoint và đúng HTTP port; không nhầm với transport port `9300`.
-- [ ] Nạp CA certificate từ nguồn tin cậy và giữ hostname verification mặc định.
-- [ ] Không dùng trust-all, `NoopHostnameVerifier` hoặc `--insecure` trong production.
-- [ ] Tạo API key riêng cho service với quyền index/cluster tối thiểu.
-- [ ] Lưu API key trong secret manager; không hard-code hoặc log Authorization header.
-- [ ] Cấu hình endpoint list hoặc load balancer phù hợp với topology.
-- [ ] Đặt connect, connection-request và socket timeout theo workload.
-- [ ] Cấu hình connection pool dựa trên concurrency và số liệu đo.
-- [ ] Tái sử dụng singleton client/transport trong application lifetime.
-- [ ] Đóng transport khi ứng dụng shutdown và chờ async operation hoàn tất.
-- [ ] Có quy trình rotation API key, CA/certificate và kiểm tra lại sau rotation.
-- [ ] Phân loại lỗi 401, 403, 429, timeout và 5xx để retry đúng cách.
+- [ ] Select a Java API Client with the same major version and verify compatibility with the Elasticsearch server.
+- [ ] Declare the correct Java API Client, low-level REST client, and JSON mapper dependencies.
+- [ ] Use an HTTPS endpoint and the correct HTTP port; do not confuse it with transport port `9300`.
+- [ ] Load the CA certificate from a trusted source and keep default hostname verification enabled.
+- [ ] Do not use trust-all, `NoopHostnameVerifier`, or `--insecure` in production.
+- [ ] Create a dedicated API key for the service with least-privilege index/cluster permissions.
+- [ ] Store the API key in a secret manager; do not hardcode or log the `Authorization` header.
+- [ ] Configure the endpoint list or load balancer to match the topology.
+- [ ] Set connect, connection-request, and socket timeouts according to the workload.
+- [ ] Configure the connection pool based on concurrency and measured metrics.
+- [ ] Reuse a singleton client/transport across the application lifetime.
+- [ ] Close the transport on application shutdown and wait for async operations to complete.
+- [ ] Have a rotation process for API keys and CAs/certificates, and re-verify after rotation.
+- [ ] Classify 401, 403, 429, timeout, and 5xx errors to retry appropriately.
 
-Java API Client hoạt động ổn định khi transport, HTTPS, CA, credential và connection pool được cấu hình như một phần của vòng đời ứng dụng. Hãy xác minh certificate và hostname, dùng API key quyền tối thiểu, tái sử dụng một client dùng chung và đóng transport khi process dừng. Cách tổ chức này giúp ứng dụng bảo vệ credential, tránh rò rỉ tài nguyên và xử lý lỗi kết nối có kiểm soát.
+The Java API Client operates reliably when transport, HTTPS, CA, credentials, and connection pools are configured as part of the application lifecycle. Verify certificates and hostnames, use least-privilege API keys, reuse a shared client, and close the transport when the process stops. This organization helps applications protect credentials, avoid resource leaks, and handle connection errors in a controlled manner.

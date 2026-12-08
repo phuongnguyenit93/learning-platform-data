@@ -1,10 +1,10 @@
-# Ngữ nghĩa động
+# Dynamic Semantics
 
-## 1. Ngữ nghĩa động là gì?
+## 1. What Is Dynamic Semantics?
 
-Trong một ngôn ngữ chuyên biệt miền (Domain-Specific Language — DSL), cú pháp cho biết người dùng được phép viết những cấu trúc nào. Ngữ nghĩa cho biết các cấu trúc đó có ý nghĩa gì. **Ngữ nghĩa động (dynamic semantics)** mô tả điều xảy ra khi một chương trình hoặc mô tả DSL được thực thi: giá trị được tính như thế nào, trạng thái thay đổi ra sao, thao tác nào được thực hiện và kết quả nào được tạo ra.
+In a Domain-Specific Language (DSL), syntax specifies which constructs users are permitted to write. Semantics specifies what those constructs mean. **Dynamic semantics** describes what happens when a DSL program or specification is executed: how values are computed, how state changes, which operations are performed, and what results are produced.
 
-Ví dụ, một DSL chính sách có thể cho phép viết:
+For example, a policy DSL might allow writing:
 
 ~~~text
 discount "Gold member"
@@ -13,58 +13,58 @@ discount "Gold member"
   then apply 10 percent
 ~~~
 
-Cú pháp cho biết một chính sách có tên, có điều kiện và có hành động. Ngữ nghĩa động cần trả lời những câu hỏi cụ thể:
+Syntax tells us that a policy has a name, a condition, and an action. Dynamic semantics must answer concrete questions:
 
-- Khi nào chính sách được đánh giá?
-- customer.tier và order.total lấy từ đâu?
-- Hai điều kiện được đánh giá theo thứ tự nào?
-- Nếu điều kiện đầu tiên sai, điều kiện thứ hai có được đánh giá không?
-- Nếu tổng đơn hàng không có giá trị hoặc dùng sai loại tiền thì sao?
-- Nếu cả hai điều kiện đúng, khoản giảm giá được tính và áp dụng như thế nào?
-- Việc áp dụng ưu đãi có thay đổi trạng thái đơn hàng không?
-- Nếu thao tác lưu kết quả thất bại, hệ thống xử lý ra sao?
+- When is the policy evaluated?
+- Where do `customer.tier` and `order.total` come from?
+- In what order are the two conditions evaluated?
+- If the first condition is false, is the second condition evaluated?
+- What happens if the order total is missing or uses the wrong currency?
+- If both conditions are true, how is the discount calculated and applied?
+- Does applying the discount mutate the order's state?
+- If persisting the result fails, how does the system handle it?
 
-Một DSL có thể parse thành công nhưng vẫn có ngữ nghĩa động chưa được định nghĩa hoặc được triển khai không nhất quán. Ví dụ, hai backend cùng nhận một biểu thức nhưng xử lý null, thời gian hoặc thứ tự đánh giá khác nhau có thể tạo kết quả khác nhau. Vì vậy, ngữ nghĩa động phải được mô tả rõ và kiểm chứng trong môi trường thực thi.
+A DSL can parse cleanly yet still have undefined or inconsistently implemented dynamic semantics. For instance, two backends receiving the same expression but handling `null`, time, or evaluation order differently can produce different results. Therefore, dynamic semantics must be clearly specified and verified in the execution environment.
 
-## 2. Phân biệt ngữ nghĩa động với cú pháp và ngữ nghĩa tĩnh
+## 2. Distinguishing Dynamic Semantics from Syntax and Static Semantics
 
-Ba lớp thường được xem xét riêng:
+These three layers are commonly considered separately:
 
-| Lớp | Câu hỏi chính | Ví dụ |
+| Layer | Key Question | Example |
 |---|---|---|
-| Cú pháp (syntax) | Cấu trúc này có được viết đúng grammar không? | Thiếu từ khóa then hoặc dấu ngoặc |
-| Ngữ nghĩa tĩnh (static semantics) | Cấu trúc có hợp lệ theo kiểu, tên, phạm vi và quy tắc trước khi chạy không? | So sánh Money với Duration |
-| Ngữ nghĩa động (dynamic semantics) | Khi chạy, cấu trúc thực hiện điều gì và tạo kết quả nào? | Đánh giá điều kiện rồi áp dụng mức giảm |
+| Syntax | Is this construct written according to the grammar? | Missing `then` keyword or parentheses |
+| Static semantics | Is the construct valid under types, names, scope, and pre-execution rules? | Comparing `Money` with `Duration` |
+| Dynamic semantics | At runtime, what does the construct do and what result does it produce? | Evaluating the condition and applying the discount |
 
-Xét biểu thức:
+Consider the expression:
 
 ~~~text
 order.total >= 2000000 VND
 ~~~
 
-- Parser kiểm tra biểu thức có đúng grammar.
-- Semantic analyzer kiểm tra order.total có kiểu tiền tệ và đơn vị có tương thích với VND.
-- Runtime lấy giá trị tổng đơn hàng trong context, thực hiện phép so sánh và trả về kết quả Boolean hoặc lỗi theo hợp đồng DSL.
+- The parser verifies that the expression conforms to the grammar.
+- The semantic analyzer checks that `order.total` has a currency type and that the unit is compatible with `VND`.
+- The runtime retrieves the order total from the context, performs the comparison, and returns a `Boolean` result or an error according to the DSL contract.
 
-Kiểm tra tĩnh có thể phát hiện nhiều lỗi trước khi chạy, nhưng không thể luôn biết giá trị dữ liệu thực tế. Một thuộc tính có thể có kiểu Money hợp lệ nhưng lúc chạy không có dữ liệu. Ngược lại, ngữ nghĩa động không nên phải đoán những điều có thể xác định chắc chắn ở giai đoạn tĩnh.
+Static checks catch many errors before execution, but they cannot always know actual runtime data values. A property may have a valid `Money` type yet have no value at runtime. Conversely, dynamic semantics should not have to guess things that can be determined with certainty during the static phase.
 
-## 3. Xác định đơn vị thực thi của DSL
+## 3. Identifying the DSL's Unit of Execution
 
-Trước khi mô tả quy tắc động, cần xác định runtime thực thi những gì. Tùy DSL, đơn vị đó có thể là:
+Before describing dynamic rules, it is necessary to determine what the runtime executes. Depending on the DSL, that unit may be:
 
-- Một biểu thức được đánh giá với context.
-- Một rule được kiểm tra trên một đối tượng.
-- Một policy gồm điều kiện và hành động.
-- Một workflow gồm nhiều bước và trạng thái.
-- Một file cấu hình được nạp rồi dùng để điều khiển ứng dụng.
-- Một truy vấn được thực thi trên nguồn dữ liệu.
-- Một khai báo tài nguyên được chuyển thành thao tác triển khai.
+- An expression evaluated against a context.
+- A rule checked against an object.
+- A policy consisting of a condition and an action.
+- A workflow consisting of steps and states.
+- A configuration file loaded to drive an application.
+- A query executed against a data source.
+- A resource declaration translated into deployment operations.
 
-Không phải DSL nào cũng là ngôn ngữ lập trình tổng quát. Một DSL khai báo chính sách có thể không có vòng lặp, biến hay hàm do người dùng định nghĩa. Tuy vậy, nó vẫn có ngữ nghĩa động: runtime cần xác định cách kiểm tra chính sách, kết hợp kết quả và tạo tác động tương ứng.
+Not every DSL is a general-purpose programming language. A declarative policy DSL might lack loops, variables, or user-defined functions. Nevertheless, it still has dynamic semantics: the runtime must determine how to evaluate policies, combine results, and produce the corresponding effects.
 
-### 3.1 Tách mô tả khỏi runtime
+### 3.1 Separating Specification from Runtime
 
-Một kiến trúc thường có các thành phần:
+A typical architecture comprises the following components:
 
 ~~~text
 DSL source
@@ -91,31 +91,31 @@ Runtime / Evaluator
 Result / State transition / Output
 ~~~
 
-AST hoặc IR mô tả ý định của người dùng. Runtime cung cấp dữ liệu và quy tắc để diễn giải ý định đó. Việc tách hai phần giúp một mô tả có thể được kiểm tra, lưu trữ, đánh giá hoặc chạy trên các context khác nhau.
+The AST or IR represents the user's intent. The runtime supplies the data and rules to interpret that intent. Separating these two parts allows a specification to be validated, stored, evaluated, or executed across different contexts.
 
-## 4. Environment và context khi thực thi
+## 4. Environment and Context at Execution Time
 
-Một biểu thức thường cần dữ liệu bên ngoài để tạo kết quả. **Environment** hoặc **evaluation context** là tập thông tin mà runtime cung cấp trong lúc đánh giá.
+An expression often needs external data to produce a result. The **environment** or **evaluation context** is the set of information the runtime provides during evaluation.
 
-Ví dụ:
+Example:
 
 ~~~text
 discount = order.total * 10 percent
 ~~~
 
-Biểu thức cần biết order.total. Nếu DSL có thể tham chiếu customer.tier, ngày hiện tại hoặc cấu hình cửa hàng, các giá trị đó cũng cần được cung cấp.
+The expression needs to know `order.total`. If the DSL can reference `customer.tier`, the current date, or store configuration, those values must also be supplied.
 
-Một context có thể gồm:
+A context may include:
 
-- Các giá trị đầu vào của giao dịch hoặc yêu cầu.
-- Các biến và tham số đã được liên kết.
-- Các đối tượng miền được phép truy cập.
-- Đồng hồ hoặc thời điểm đánh giá.
-- Cấu hình runtime và phiên bản chính sách.
-- Các dịch vụ được phép gọi.
-- Thông tin người dùng hoặc quyền thực thi.
+- Input values of the transaction or request.
+- Bound variables and parameters.
+- Accessible domain objects.
+- A clock or evaluation timestamp.
+- Runtime configuration and policy version.
+- Callable services.
+- User identity or execution permissions.
 
-Ví dụ mô hình Java:
+Java model example:
 
 ~~~java
 record EvaluationContext(
@@ -126,42 +126,42 @@ record EvaluationContext(
 ) {}
 ~~~
 
-Đây là mô hình minh họa. Một context thực tế nên chỉ chứa dữ liệu và năng lực mà DSL cần. Không nên truyền toàn bộ application container hoặc một object có thể truy cập tùy ý mọi dịch vụ nếu chính sách chỉ cần đọc một vài thuộc tính.
+This is an illustrative model. A real context should contain only the data and capabilities the DSL requires. You should not pass an entire application container or an object with arbitrary access to all services if a policy only needs to read a few properties.
 
-### 4.1 Tra cứu tên và giá trị
+### 4.1 Name and Value Lookup
 
-Khi runtime gặp identifier như order.total, nó cần xác định:
+When the runtime encounters an identifier such as `order.total`, it needs to determine:
 
-1. Tên đó đã được phân giải ở giai đoạn tĩnh hay chưa.
-2. Thuộc tính thuộc đối tượng nào.
-3. Context hiện tại có cung cấp đối tượng đó không.
-4. Giá trị có tồn tại và có kiểu phù hợp không.
-5. Quyền truy cập có cho phép đọc giá trị đó không.
+1. Whether the name was already resolved during the static phase.
+2. Which object the property belongs to.
+3. Whether the current context provides that object.
+4. Whether the value exists and has the appropriate type.
+5. Whether access permissions allow reading that value.
 
-Nếu name resolution đã tạo symbol reference, runtime có thể dùng định danh đã phân giải thay vì tra cứu chuỗi tên lặp lại. Cách này giảm lỗi do gõ tên và làm rõ phạm vi.
+If name resolution has produced symbol references, the runtime can use the resolved identifier instead of repeatedly looking up name strings. This reduces typo-related bugs and clarifies scoping.
 
-### 4.2 Giá trị thiếu và null
+### 4.2 Missing Values and Null
 
-Ngữ nghĩa động cần phân biệt:
+Dynamic semantics needs to distinguish:
 
-- Giá trị có mặt và hợp lệ.
-- Giá trị null.
-- Thuộc tính không được cung cấp.
-- Không tìm thấy đối tượng.
-- Giá trị không thể đọc do lỗi nguồn dữ liệu.
+- A present and valid value.
+- A `null` value.
+- An unprovided property.
+- An object not found.
+- A value unreadable due to a data source error.
 
-Các trạng thái này có thể có cách xử lý khác nhau. Ví dụ, customer.middleName có thể null hợp lệ, nhưng order.total bị thiếu có thể là lỗi dữ liệu. Không nên tự động biến tất cả trường hợp thành false hoặc zero.
+These states may require different handling. For example, `customer.middleName` may validly be `null`, whereas a missing `order.total` may be a data error. You should not automatically turn all such cases into `false` or `zero`.
 
-## 5. Môi trường, trạng thái và cấu hình
+## 5. Environment, State, and Configuration
 
-Trong ngôn ngữ có biến hoặc trạng thái thay đổi, runtime cần mô tả không chỉ giá trị hiện tại mà cả cách giá trị được lưu và cập nhật.
+In languages with mutable variables or changing state, the runtime must describe not only current values but also how values are stored and updated.
 
-Một mô hình khái quát:
+A general model:
 
-- **Environment** ánh xạ tên hoặc symbol đến vị trí lưu trữ.
-- **Store** ánh xạ vị trí lưu trữ đến giá trị hiện tại.
+- **Environment** maps names or symbols to storage locations.
+- **Store** maps storage locations to current values.
 
-Ký hiệu:
+Notation:
 
 \[
 \rho : Name \rightarrow Location
@@ -171,11 +171,11 @@ Ký hiệu:
 \sigma : Location \rightarrow Value
 \]
 
-Environment cho biết tên x tham chiếu vị trí nào; store cho biết vị trí đó đang chứa giá trị gì. Trong DSL khai báo bất biến, có thể chỉ cần environment ánh xạ tên đến giá trị mà không cần store mutable.
+The environment tells which location a name `x` refers to; the store tells what value that location currently holds. In an immutable declarative DSL, an environment mapping names directly to values may suffice without a mutable store.
 
-### 5.1 Ví dụ với biến
+### 5.1 Example with Variables
 
-Giả sử DSL cho phép:
+Suppose a DSL allows:
 
 ~~~text
 let base = 100
@@ -183,26 +183,26 @@ let tax = 10
 let total = base + tax
 ~~~
 
-Runtime có thể:
+The runtime can:
 
-1. Tính biểu thức 100 và gắn giá trị với base.
-2. Tính biểu thức 10 và gắn giá trị với tax.
-3. Tra cứu base và tax.
-4. Tính tổng.
-5. Gắn giá trị 110 với total.
+1. Evaluate expression `100` and bind the value to `base`.
+2. Evaluate expression `10` and bind the value to `tax`.
+3. Look up `base` and `tax`.
+4. Compute the sum.
+5. Bind the value `110` to `total`.
 
-Nếu DSL cho phép gán lại:
+If the DSL permits reassignment:
 
 ~~~text
 let count = 1
 count = count + 1
 ~~~
 
-runtime phải xác định việc gán cập nhật vị trí hiện có hay tạo binding mới, phạm vi của biến và cách xử lý biến chưa khai báo.
+the runtime must determine whether assignment updates an existing location or creates a new binding, the variable's scope, and how undeclared variables are handled.
 
-### 5.2 Scope lồng nhau
+### 5.2 Nested Scopes
 
-Với block lồng nhau:
+With nested blocks:
 
 ~~~text
 let rate = 5
@@ -213,32 +213,32 @@ scope {
 apply rate
 ~~~
 
-DSL cần xác định quy tắc shadowing. Nếu block bên trong tạo binding mới, lần apply trong block dùng 10; lần apply bên ngoài dùng 5. Nếu shadowing bị cấm, khai báo thứ hai phải tạo lỗi. Đây là quy tắc ngữ nghĩa tĩnh kết hợp với hành vi tra cứu lúc chạy.
+The DSL must define shadowing rules. If the inner block creates a new binding, the `apply` inside the block uses `10`; the `apply` outside uses `5`. If shadowing is forbidden, the second declaration must raise an error. This is a static semantics rule combined with runtime lookup behavior.
 
-### 5.3 Thời điểm đọc cấu hình
+### 5.3 When Configuration Is Read
 
-Một giá trị cấu hình có thể được đọc khi:
+A configuration value may be read when:
 
-- Nạp file DSL.
-- Khởi tạo runtime.
-- Bắt đầu một request.
-- Đánh giá từng biểu thức.
+- Loading the DSL file.
+- Initializing the runtime.
+- Starting a request.
+- Evaluating each expression.
 
-Thời điểm đọc ảnh hưởng đến việc thay đổi cấu hình có tác dụng ngay hay chỉ có tác dụng với lần thực thi tiếp theo. Cần ghi rõ chính sách snapshot hoặc live reload để kết quả có thể dự đoán.
+The read timing affects whether configuration changes take effect immediately or only on subsequent executions. Snapshot or live-reload policies should be documented so results are predictable.
 
-## 6. Quy tắc đánh giá biểu thức
+## 6. Expression Evaluation Rules
 
-Ngữ nghĩa động cần định nghĩa cách tính từng loại biểu thức. Ví dụ, với số học:
+Dynamic semantics must define how each kind of expression is evaluated. For example, with arithmetic:
 
 ~~~text
 1 + 2 * 3
 ~~~
 
-Nếu phép nhân có precedence cao hơn phép cộng, kết quả là 7. Nếu runtime thực hiện từ trái sang phải mà không xét precedence, kết quả có thể thành 9. Cú pháp parse được không đủ để xác định cách tính; ngữ nghĩa phải quy định thứ tự nhóm và đánh giá.
+If multiplication has higher precedence than addition, the result is `7`. If the runtime evaluates left-to-right without considering precedence, the result could become `9`. Being parseable is not enough to determine computation; semantics must define grouping and evaluation order.
 
-### 6.1 Literal
+### 6.1 Literals
 
-Literal thường tự đánh giá thành giá trị tương ứng:
+Literals typically evaluate to their corresponding values:
 
 ~~~text
 42
@@ -246,87 +246,87 @@ Literal thường tự đánh giá thành giá trị tương ứng:
 true
 ~~~
 
-Runtime tạo các giá trị có kiểu Integer, String hoặc Boolean theo định nghĩa DSL. Với literal tiền, ngày hoặc thời lượng, runtime cần tạo kiểu miền đã quy định.
+The runtime constructs values of type `Integer`, `String`, or `Boolean` as defined by the DSL. For money, date, or duration literals, the runtime must construct the specified domain types.
 
-### 6.2 Identifier
+### 6.2 Identifiers
 
-Identifier được đánh giá bằng cách tra cứu trong environment hoặc context:
+Identifiers are evaluated by looking them up in the environment or context:
 
 ~~~text
 order.total
 ~~~
 
-Kết quả phụ thuộc vào đối tượng order của lần thực thi hiện tại. Nếu không có binding hoặc quyền truy cập, runtime trả lỗi có cấu trúc theo hợp đồng.
+The result depends on the `order` object of the current execution. If there is no binding or no access permission, the runtime returns a structured error per the contract.
 
-### 6.3 Toán tử nhị phân
+### 6.3 Binary Operators
 
-Với biểu thức:
+For the expression:
 
 ~~~text
 left + right
 ~~~
 
-Ngữ nghĩa cần quy định:
+Semantics must define:
 
-- Thứ tự đánh giá hai toán hạng.
-- Kiểu nào được phép cộng.
-- Có chuyển đổi kiểu ngầm hay không.
-- Kết quả có kiểu gì.
-- Trường hợp tràn số hoặc giá trị không hợp lệ.
-- Có tác dụng phụ trong quá trình đánh giá hay không.
+- Evaluation order of the two operands.
+- Which types are permitted for addition.
+- Whether implicit type conversion occurs.
+- What type the result has.
+- Behavior on overflow or invalid values.
+- Whether evaluation produces side effects.
 
-### 6.4 Toán tử logic và short-circuit
+### 6.4 Logical Operators and Short-Circuiting
 
-Với AND:
+With `AND`:
 
 ~~~text
 conditionA and conditionB
 ~~~
 
-DSL có thể quy định short-circuit: nếu conditionA là false, conditionB không được đánh giá vì kết quả toàn biểu thức đã xác định là false.
+The DSL may specify short-circuiting: if `conditionA` is `false`, `conditionB` is not evaluated because the overall result is already determined to be `false`.
 
-Với OR, nếu conditionA là true, conditionB có thể không cần đánh giá.
+With `OR`, if `conditionA` is `true`, `conditionB` may be skipped.
 
-Short-circuit quan trọng khi biểu thức thứ hai có thể tốn chi phí, truy cập dữ liệu hoặc gây lỗi. Nếu DSL muốn biểu thức thuần và không tác dụng phụ, thứ tự vẫn nên được quy định để kết quả nhất quán.
+Short-circuiting matters when the second expression is expensive, accesses data, or can error. If the DSL wants pure, side-effect-free expressions, order should still be defined so results remain consistent.
 
-### 6.5 Hàm và lời gọi dịch vụ
+### 6.5 Function and Service Calls
 
-Một biểu thức gọi hàm:
+A function call expression:
 
 ~~~text
 is_eligible(customer)
 ~~~
 
-Runtime cần xác định hàm nào được gọi, tham số được đánh giá ra sao, quyền truy cập nào cần thiết và kết quả lỗi được truyền thế nào. Nếu DSL chỉ cho phép một tập hàm được đăng ký, tên hàm phải được phân giải và kiểm tra trước khi chạy.
+The runtime must determine which function is called, how arguments are evaluated, what permissions are required, and how error results propagate. If the DSL only allows a registered set of functions, the function name must be resolved and validated before execution.
 
-Không nên để identifier trong DSL tự động trở thành lời gọi method tùy ý trên object Java. Hãy dùng registry hoặc API được kiểm soát để xác định năng lực mà DSL được phép sử dụng.
+Identifiers in a DSL should not automatically become arbitrary method calls on Java objects. Use a registry or controlled API to define the capabilities the DSL is allowed to invoke.
 
-## 7. Thứ tự đánh giá
+## 7. Evaluation Order
 
-Thứ tự đánh giá có thể làm thay đổi kết quả khi biểu thức có tác dụng phụ, lỗi hoặc truy cập dữ liệu biến đổi.
+Evaluation order can alter results when expressions have side effects, errors, or access mutable data.
 
-Ví dụ:
+Example:
 
 ~~~text
 check_balance(account) and reserve_funds(account)
 ~~~
 
-Nếu DSL đánh giá từ trái sang phải và short-circuit, reserve_funds chỉ chạy khi check_balance trả true. Nếu thứ tự không được định nghĩa, hai runtime có thể thực hiện khác nhau.
+If the DSL evaluates left-to-right with short-circuiting, `reserve_funds` only runs when `check_balance` returns `true`. If the order is undefined, two runtimes may behave differently.
 
-Cần quyết định:
+Decisions to make:
 
-- Toán hạng được đánh giá từ trái sang phải hay có quy tắc khác?
-- Có short-circuit với AND/OR không?
-- Đối số hàm được đánh giá trước hay trong lúc gọi?
-- Một biểu thức có được đánh giá nhiều lần không?
-- Runtime có được phép reorder biểu thức để tối ưu không?
-- Các biểu thức có tác dụng phụ có bị cấm trong điều kiện không?
+- Are operands evaluated left-to-right or by another rule?
+- Do `AND`/`OR` short-circuit?
+- Are function arguments evaluated before or during the call?
+- Can an expression be evaluated multiple times?
+- Is the runtime allowed to reorder expressions for optimization?
+- Are expressions with side effects forbidden inside conditions?
 
-Với DSL khai báo, lựa chọn an toàn thường là biểu thức điều kiện thuần, có kết quả xác định từ context và không thay đổi trạng thái. Các hành động có tác dụng phụ nên được biểu diễn tách biệt.
+For declarative DSLs, a safe choice is pure condition expressions whose results are determined by the context without mutating state. Actions with side effects should be represented separately.
 
-## 8. Ngữ nghĩa của câu lệnh và cấu trúc điều khiển
+## 8. Semantics of Statements and Control Structures
 
-Nếu DSL có câu lệnh, cần định nghĩa cách thực hiện theo thứ tự.
+If the DSL has statements, sequential execution behavior must be defined.
 
 ### 8.1 Sequence
 
@@ -336,7 +336,7 @@ step B
 step C
 ~~~
 
-Ngữ nghĩa tuần tự thường là thực hiện A, sau đó B, rồi C. Cần quy định điều gì xảy ra khi A thất bại: dừng ngay, chuyển sang nhánh lỗi, thử lại hay tiếp tục B.
+Sequential semantics normally executes `A`, then `B`, then `C`. It is necessary to specify what happens if `A` fails: stop immediately, branch to an error handler, retry, or proceed to `B`.
 
 ### 8.2 Conditional
 
@@ -346,35 +346,35 @@ if condition
   else actionB
 ~~~
 
-Runtime đánh giá condition, sau đó thực hiện một nhánh theo kết quả. Nếu condition không xác định được hoặc phát sinh lỗi, DSL cần quy định đây là lỗi, nhánh mặc định hay một trạng thái riêng.
+The runtime evaluates `condition`, then executes one branch based on the result. If `condition` is indeterminate or raises an error, the DSL must specify whether that produces an error, takes a default branch, or enters a distinct state.
 
 ### 8.3 Repetition
 
-Nếu DSL hỗ trợ lặp:
+If the DSL supports loops:
 
 ~~~text
 repeat 3 times
   notify customer
 ~~~
 
-Cần định nghĩa số lần lặp, thứ tự, hành vi khi một lần lặp lỗi và giới hạn tài nguyên. Không nên cho phép số lần lặp vô hạn nếu runtime không có cơ chế giới hạn.
+You must define the iteration count, ordering, behavior when an iteration fails, and resource limits. Infinite loops should not be permitted unless the runtime enforces bounding mechanisms.
 
-### 8.4 Return, break và continue
+### 8.4 Return, Break, and Continue
 
-Nếu DSL có các lệnh điều khiển luồng, cần xác định phạm vi tác động:
+If the DSL includes flow-control statements, their scope of effect must be specified:
 
-- return thoát khỏi rule, function hay toàn bộ workflow?
-- break thoát khỏi vòng lặp gần nhất hay block được đặt tên?
-- continue chuyển sang vòng lặp tiếp theo như thế nào?
-- Lệnh có hợp lệ bên ngoài cấu trúc tương ứng không?
+- Does `return` exit a rule, a function, or the entire workflow?
+- Does `break` exit the nearest loop or a named block?
+- How does `continue` advance to the next iteration?
+- Is the statement valid outside its corresponding construct?
 
-Một số điều kiện phạm vi có thể được kiểm tra tĩnh; hành vi khi thực thi cần được định nghĩa trong ngữ nghĩa động.
+Some scoping conditions can be checked statically; runtime behavior must be defined in dynamic semantics.
 
-## 9. Ngữ nghĩa động của rule và policy
+## 9. Dynamic Semantics of Rules and Policies
 
-Nhiều DSL nghiệp vụ là ngôn ngữ khai báo rule hoặc policy. Chúng không nhất thiết có câu lệnh gán hay vòng lặp, nhưng vẫn cần quy tắc đánh giá.
+Many business DSLs are declarative rule or policy languages. They do not necessarily have assignment statements or loops, yet still need evaluation rules.
 
-Giả sử:
+Suppose:
 
 ~~~text
 rule "Gold discount"
@@ -383,24 +383,24 @@ rule "Gold discount"
   then discount 10 percent
 ~~~
 
-Ngữ nghĩa cần xác định:
+Semantics must define:
 
-1. Rule được đánh giá trên một customer/order hay một tập dữ liệu?
-2. Mỗi rule được đánh giá một lần hay nhiều lần?
-3. Nếu nhiều rule cùng khớp thì xử lý tất cả hay chọn một?
-4. Thứ tự ưu tiên được xác định bằng trường priority, thứ tự file hay một thuật toán khác?
-5. Hành động được thực thi ngay hay chỉ tạo một đề xuất?
-6. Nếu hành động thất bại, các hành động trước đó có được hoàn tác không?
-7. Kết quả có được lưu cùng phiên bản rule đã áp dụng không?
+1. Is the rule evaluated over a single customer/order or a dataset?
+2. Is each rule evaluated once or multiple times?
+3. If multiple rules match, are all executed or only one?
+4. Is priority determined by a `priority` field, file order, or another algorithm?
+5. Is the action executed immediately or does it only produce a proposal?
+6. If an action fails, are preceding actions rolled back?
+7. Is the result stored together with the version of the rule applied?
 
-### 9.1 Một rule trả kết quả hay gây tác động?
+### 9.1 Does a Rule Return a Result or Trigger an Effect?
 
-Có thể thiết kế rule theo hai hướng:
+Rules can be designed along two approaches:
 
-- **Evaluation thuần:** trả về kết quả như eligible, discount amount hoặc reason mà không thay đổi hệ thống bên ngoài.
-- **Execution có tác động:** gửi thông báo, cập nhật đơn hàng hoặc tạo giao dịch.
+- **Pure evaluation:** returns outcomes such as `eligible`, `discount amount`, or `reason` without modifying external systems.
+- **Effectful execution:** sends notifications, updates orders, or creates transactions.
 
-Tách hai bước thường giúp hệ thống dễ kiểm thử và kiểm soát:
+Separating the two steps often makes systems easier to test and control:
 
 ~~~text
 evaluate(policy, context)
@@ -415,25 +415,25 @@ authorize and execute
 new state / effects
 ~~~
 
-Kết quả đánh giá có thể được review hoặc kiểm tra quyền trước khi hành động thật được thực hiện.
+The evaluation outcome can be reviewed or checked for authorization before real actions are executed.
 
-### 9.2 Nhiều rule cùng khớp
+### 9.2 Multiple Matching Rules
 
-Nếu hai rule cùng áp dụng, DSL cần quy định:
+If two rules both apply, the DSL must specify:
 
-- Thực hiện cả hai hay chỉ một?
-- Có thứ tự ưu tiên không?
-- Có thể kết hợp kết quả không?
-- Một rule có thể loại trừ rule khác không?
-- Nếu hai hành động xung đột thì sao?
+- Execute both or only one?
+- Is there a priority order?
+- Can results be combined?
+- Can one rule exclude another?
+- What happens if two actions conflict?
 
-Ví dụ, một rule giảm giá 10% và một rule giảm 100.000 đồng cùng khớp. Runtime cần biết có cộng hai mức giảm, chọn mức lớn hơn hay áp dụng một chính sách ưu tiên. Không thể suy ra quyết định này chỉ từ grammar.
+For example, a 10% discount rule and a 100,000 VND discount rule match simultaneously. The runtime needs to know whether to stack both discounts, pick the larger one, or apply a precedence policy. This decision cannot be inferred from grammar alone.
 
-## 10. Ngữ nghĩa trạng thái và chuyển trạng thái
+## 10. State Semantics and State Transitions
 
-Một số DSL mô tả workflow, state machine hoặc quy trình nghiệp vụ. Trong trường hợp đó, ngữ nghĩa động tập trung vào cách hệ thống chuyển từ trạng thái này sang trạng thái khác.
+Some DSLs describe workflows, state machines, or business processes. In those cases, dynamic semantics centers on how the system transitions from one state to another.
 
-Ví dụ:
+Example:
 
 ~~~text
 workflow "Order approval"
@@ -452,27 +452,27 @@ workflow "Order approval"
     when manager_rejected
 ~~~
 
-Ngữ nghĩa cần xác định:
+Semantics must determine:
 
-- Trạng thái khởi đầu.
-- Sự kiện hoặc điều kiện kích hoạt transition.
-- Transition nào hợp lệ từ mỗi trạng thái.
-- Có thể có nhiều transition cùng thỏa điều kiện không.
-- Hành động nào xảy ra khi vào hoặc rời trạng thái.
-- Điều gì xảy ra khi sự kiện đến sai thứ tự.
-- Trạng thái có được lưu bền vững không?
+- The initial state.
+- Events or conditions that trigger transitions.
+- Which transitions are valid from each state.
+- Whether multiple transitions can be satisfied simultaneously.
+- What actions occur on entering or leaving a state.
+- What happens when events arrive out of order.
+- Whether state is persisted durably.
 
-### 10.1 Transition như một hàm
+### 10.1 Transition as a Function
 
-Có thể mô hình hóa chuyển trạng thái:
+State transitions can be modeled as:
 
 \[
 \delta : State \times Event \rightarrow State
 \]
 
-Trong đó \(\delta\) nhận trạng thái hiện tại và sự kiện, rồi trả về trạng thái tiếp theo. Nếu một sự kiện không hợp lệ, hàm có thể trả lỗi hoặc một kết quả từ chối rõ ràng.
+Here \(\delta\) takes the current state and an event, returning the next state. If an event is invalid, the function may return an error or an explicit rejection outcome.
 
-Ví dụ:
+Example:
 
 ~~~text
 delta(Draft, SubmitRequested) = Submitted
@@ -480,29 +480,29 @@ delta(Submitted, ManagerApproved) = Approved
 delta(Submitted, ManagerRejected) = Rejected
 ~~~
 
-Một workflow phức tạp có thể cần thêm context, guard condition và effects:
+A complex workflow may require adding context, guard conditions, and effects:
 
 \[
 \delta(State, Event, Context) \rightarrow (State', Effects)
 \]
 
-Điều này tách quyết định chuyển trạng thái khỏi thao tác thực hiện bên ngoài.
+This separates the transition decision from external side-effect execution.
 
-### 10.2 Bất biến trạng thái
+### 10.2 State Invariants
 
-Ngữ nghĩa cần giữ các invariant. Ví dụ:
+Semantics must preserve invariants. For example:
 
-- Đơn hàng đã hủy không thể được phê duyệt.
-- Giao dịch đã hoàn tất không thể bị ghi nhận hoàn tất lần thứ hai.
-- Workflow không thể chuyển đến trạng thái không được khai báo.
+- A cancelled order cannot be approved.
+- A completed transaction cannot be marked completed a second time.
+- A workflow cannot transition to an undeclared state.
 
-Invariant có thể được kiểm tra trước và sau mỗi transition. Nếu vi phạm, runtime phải từ chối thay đổi hoặc chuyển sang cơ chế xử lý lỗi đã định nghĩa.
+Invariants can be checked before and after each transition. If violated, the runtime must reject the change or transition to a defined error-handling mechanism.
 
-## 11. Tác dụng phụ và hiệu ứng
+## 11. Side Effects and Effects
 
-Một chương trình có thể đọc dữ liệu, ghi dữ liệu, gọi dịch vụ, gửi thông báo hoặc tạo tài nguyên. Các hành động này là **side effects** (tác dụng phụ).
+A program can read data, write data, call services, send notifications, or create resources. These actions are **side effects**.
 
-Ví dụ:
+Example:
 
 ~~~text
 then
@@ -511,34 +511,34 @@ then
   send confirmation
 ~~~
 
-Ngữ nghĩa động cần mô tả:
+Dynamic semantics must describe:
 
-- Thứ tự các hành động.
-- Điều kiện thực hiện từng hành động.
-- Cách truyền kết quả giữa các bước.
-- Hành động nào có thể thử lại.
-- Hành động nào không thể hoàn tác.
-- Cách xử lý khi một bước thất bại.
+- Order of actions.
+- Conditions for executing each action.
+- How results are passed between steps.
+- Which actions can be retried.
+- Which actions cannot be undone.
+- How failures at any step are handled.
 
-### 11.1 Tách biểu thức thuần và hành động
+### 11.1 Separating Pure Expressions and Actions
 
-Biểu thức thuần (pure expression) chỉ tạo kết quả từ đầu vào, không thay đổi trạng thái bên ngoài. Ví dụ:
+A pure expression only computes a result from its inputs without altering external state. Example:
 
 ~~~text
 order.total >= 2000000 VND
 ~~~
 
-Hành động có tác dụng phụ có thể là:
+An action with side effects might be:
 
 ~~~text
 send_email(customer.email)
 ~~~
 
-Tách hai loại giúp runtime dễ dự đoán và dễ kiểm thử. Điều kiện có thể được đánh giá nhiều lần mà không gây thêm tác động; hành động chỉ được gọi tại bước thực thi được xác định.
+Separating the two makes the runtime predictable and easy to test. Conditions can be evaluated multiple times without causing extra effects; actions are only invoked at the designated execution step.
 
-### 11.2 Mô hình effect
+### 11.2 Effect Model
 
-Một DSL có thể mô tả hành động như dữ liệu thay vì thực hiện ngay:
+A DSL can represent actions as data rather than executing them immediately:
 
 ~~~text
 Decision:
@@ -549,35 +549,35 @@ Decision:
   ]
 ~~~
 
-Ứng dụng nhận danh sách effect rồi kiểm tra quyền và thực thi. Cách này tạo ranh giới rõ giữa quyết định và tác động. Nó cũng giúp ghi log, review hoặc chạy mô phỏng trước khi áp dụng.
+The host application receives the list of effects, checks permissions, and executes them. This establishes a clear boundary between decision and impact. It also facilitates logging, reviewing, or running simulations before applying changes.
 
-### 11.3 Retry và idempotency
+### 11.3 Retry and Idempotency
 
-Nếu một hành động gọi dịch vụ ngoài, timeout không cho biết dịch vụ đã thực hiện hay chưa. Thử lại có thể gây tác động trùng.
+If an action calls an external service, a timeout does not reveal whether the service already performed the operation. Retrying can cause duplicate effects.
 
-Ngữ nghĩa phải xác định:
+Semantics must specify:
 
-- Hành động nào được phép retry.
-- Có giới hạn số lần thử và khoảng chờ không.
-- Có dùng idempotency key không.
-- Kết quả không rõ ràng được xử lý thế nào.
-- Có ghi nhận mã giao dịch để đối soát không.
+- Which actions are allowed to retry.
+- Whether there are retry limits and backoff intervals.
+- Whether idempotency keys are used.
+- How ambiguous outcomes are handled.
+- Whether transaction IDs are recorded for reconciliation.
 
-Không nên định nghĩa retry như một vòng lặp đơn giản mà không xét tác động của thao tác.
+Retry should not be defined as a naive loop without considering the impact of the operation.
 
-## 12. Ngữ nghĩa lỗi và ngoại lệ
+## 12. Error and Exception Semantics
 
-Một runtime cần phân biệt kết quả nghiệp vụ với lỗi thực thi.
+A runtime must distinguish business outcomes from execution errors.
 
-Ví dụ:
+Examples:
 
-- Không đủ điều kiện khuyến mãi: kết quả nghiệp vụ bình thường.
-- Không tìm thấy thuộc tính bắt buộc: lỗi dữ liệu hoặc context.
-- Chia cho zero: lỗi tính toán nếu DSL không định nghĩa kết quả khác.
-- Không kết nối được dịch vụ: lỗi hạ tầng.
-- Người dùng không có quyền: lỗi authorization hoặc kết quả từ chối theo hợp đồng.
+- Not eligible for promotion: normal business outcome.
+- Missing required property: data or context error.
+- Division by zero: computation error unless the DSL defines another result.
+- Service unreachable: infrastructure error.
+- User lacks permission: authorization error or rejection under the contract.
 
-Một mô hình kết quả có thể biểu diễn:
+A result model can be represented as:
 
 ~~~java
 sealed interface EvaluationResult {
@@ -587,30 +587,30 @@ sealed interface EvaluationResult {
 }
 ~~~
 
-Ví dụ trên là cách mô hình hóa minh họa. Cần quyết định lỗi nào được trả về, lỗi nào được ném exception và lỗi nào có thể phục hồi.
+The above is an illustrative modeling approach. One must decide which errors are returned, which throw exceptions, and which are recoverable.
 
-### 12.1 Fail-fast và tích lũy lỗi
+### 12.1 Fail-Fast and Error Accumulation
 
-Với một biểu thức cần giá trị để tiếp tục, runtime có thể dừng ngay khi gặp lỗi. Với validator kiểm tra nhiều trường độc lập, có thể thu thập nhiều lỗi rồi trả về cùng lúc.
+For an expression whose value is needed to continue, the runtime may stop immediately upon encountering an error. For a validator checking multiple independent fields, it may collect multiple errors and return them together.
 
-Không nên trộn hai chiến lược mà không có quy tắc. Người dùng cần biết liệu runtime sẽ tiếp tục đánh giá các điều kiện sau một lỗi hay dừng toàn bộ policy.
+The two strategies should not be mixed without explicit rules. Users need to know whether the runtime will continue evaluating conditions after an error or halt the entire policy.
 
-### 12.2 Error propagation
+### 12.2 Error Propagation
 
-Nếu một hàm con thất bại, lỗi có thể:
+If a child function fails, the error may:
 
-- Truyền lên biểu thức cha.
-- Được bắt và chuyển thành kết quả nghiệp vụ.
-- Được chuyển đến nhánh lỗi.
-- Được ghi nhận và workflow chuyển sang trạng thái Failed.
+- Propagate up to the parent expression.
+- Be caught and converted into a business outcome.
+- Branch to an error path.
+- Be recorded while the workflow transitions to a `Failed` state.
 
-Phạm vi catch và cách chuyển đổi lỗi là một phần của ngữ nghĩa động. Cần tránh nuốt lỗi rồi trả false vì điều đó có thể biến sự cố hệ thống thành quyết định nghiệp vụ sai.
+Catch scope and error transformation are part of dynamic semantics. Avoid swallowing errors and returning `false`, as doing so can turn a system failure into an incorrect business decision.
 
-## 13. Transaction và tính nguyên tử
+## 13. Transactions and Atomicity
 
-Một policy có thể thực hiện nhiều thay đổi cần được xem như một đơn vị giao dịch.
+A policy may perform multiple mutations that need to be treated as a single transactional unit.
 
-Ví dụ:
+Example:
 
 ~~~text
 transaction:
@@ -619,20 +619,20 @@ transaction:
   record payment
 ~~~
 
-Nếu record payment thất bại sau khi inventory đã được reserve và order đã tạo, hệ thống cần xác định:
+If `record payment` fails after inventory was reserved and the order was created, the system must specify whether to:
 
-- Rollback toàn bộ thay đổi có thể rollback.
-- Giữ lại trạng thái trung gian để xử lý tiếp.
-- Phát hành compensation action để hoàn tác về mặt nghiệp vụ.
-- Đánh dấu workflow cần người vận hành can thiệp.
+- Roll back all rollback-capable changes.
+- Retain intermediate state for further processing.
+- Issue compensating actions to undo the business effect.
+- Flag the workflow for operator intervention.
 
-### 13.1 Atomicity trong một transaction
+### 13.1 Atomicity Within a Transaction
 
-Trong một database transaction, các thao tác có thể được commit cùng nhau hoặc rollback nếu thất bại. Nhưng transaction không tự động bao phủ email, API thanh toán hoặc dịch vụ ngoài.
+Inside a database transaction, operations can commit together or roll back on failure. However, a transaction does not automatically cover emails, payment APIs, or external services.
 
-### 13.2 Saga và compensation
+### 13.2 Saga and Compensation
 
-Với workflow phân tán, có thể dùng saga: mỗi bước có hành động bù tương ứng nếu bước sau thất bại.
+For distributed workflows, a saga can be used: each step has a corresponding compensating action if a later step fails.
 
 ~~~text
 reserve inventory
@@ -649,11 +649,11 @@ charge payment
                    release inventory
 ~~~
 
-DSL workflow cần mô tả thứ tự, điều kiện và hành động bù nếu muốn runtime thực hiện theo mô hình này. Không nên giả định mọi tác dụng phụ đều có thể rollback như database.
+A workflow DSL must describe ordering, conditions, and compensating actions if the runtime is expected to execute this model. One must not assume every side effect can roll back like a database.
 
-## 14. Ngữ nghĩa thời gian
+## 14. Time Semantics
 
-Nhiều quy tắc nghiệp vụ phụ thuộc thời gian:
+Many business rules depend on time:
 
 ~~~text
 promotion is active when
@@ -661,19 +661,19 @@ promotion is active when
   and now < ends_at
 ~~~
 
-Ngữ nghĩa động cần xác định now lấy từ đâu và được cố định ở thời điểm nào.
+Dynamic semantics must define where `now` comes from and at what point it is fixed.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-- Dùng instant tuyệt đối hay local date-time?
-- Múi giờ nào áp dụng?
-- Khoảng thời gian có bao gồm thời điểm bắt đầu và kết thúc không?
-- Clock được đọc một lần cho toàn bộ policy hay mỗi lần gặp now?
-- Khi chạy lại một quyết định cũ, dùng thời gian hiện tại hay thời gian sự kiện?
+- Use absolute instants or local date-times?
+- Which time zone applies?
+- Does the interval include start and end boundaries?
+- Is the clock read once for the entire policy or each time `now` is encountered?
+- When replaying an old decision, use the current time or the event time?
 
-### 14.1 Inject clock
+### 14.1 Injecting the Clock
 
-Không nên gọi trực tiếp system clock ở nhiều nơi nếu cần kết quả tái lập. Có thể truyền Clock vào context:
+Do not call the system clock directly in multiple places if reproducible results are needed. Pass a `Clock` into the context:
 
 ~~~java
 Clock fixedClock = Clock.fixed(
@@ -682,54 +682,54 @@ Clock fixedClock = Clock.fixed(
 );
 ~~~
 
-Test có thể cố định clock để kiểm tra chính xác ngày bắt đầu, ngày kết thúc và thời điểm biên.
+Tests can freeze the clock to verify exact start dates, end dates, and boundary timestamps.
 
-### 14.2 Event time và processing time
+### 14.2 Event Time and Processing Time
 
-Trong hệ thống xử lý sự kiện:
+In event-processing systems:
 
-- **Event time** là thời điểm sự kiện thực sự xảy ra theo dữ liệu sự kiện.
-- **Processing time** là thời điểm runtime xử lý sự kiện.
+- **Event time** is when the event actually occurred according to the event data.
+- **Processing time** is when the runtime processes the event.
 
-Hai thời điểm có thể khác nhau do mạng chậm hoặc dữ liệu đến muộn. DSL cần quy định điều kiện thời gian dựa trên thời điểm nào, đặc biệt với hạn chót, hiệu lực chính sách và xử lý sự kiện đến trễ.
+The two times can differ due to network latency or late-arriving data. The DSL must specify which time governs time-based conditions, especially for deadlines, policy validity windows, and late-event handling.
 
-## 15. Ngữ nghĩa đồng thời và thứ tự sự kiện
+## 15. Concurrency Semantics and Event Ordering
 
-Nếu nhiều request hoặc event được xử lý cùng lúc, kết quả có thể phụ thuộc thứ tự cập nhật trạng thái.
+If multiple requests or events are processed concurrently, results can depend on the order of state updates.
 
-Ví dụ, hai yêu cầu cùng kiểm tra một mã khuyến mãi chỉ còn một lượt sử dụng. Nếu cả hai cùng đọc số lượt còn lại trước khi một yêu cầu ghi cập nhật, hệ thống có thể áp dụng vượt giới hạn.
+For instance, two requests simultaneously check a promo code with one remaining use. If both read the remaining count before either writes an update, the system may apply the promo beyond its limit.
 
-Ngữ nghĩa cần xác định:
+Semantics must determine:
 
-- Một policy được đánh giá trên snapshot hay trạng thái mới nhất?
-- Các transition có được tuần tự hóa không?
-- Khi hai event cùng cập nhật một đối tượng, event nào được ưu tiên?
-- Có kiểm soát phiên bản hoặc optimistic locking không?
-- Event trùng lặp có được nhận diện không?
-- Kết quả có bảo đảm thứ tự hay chỉ bảo đảm eventual consistency?
+- Is a policy evaluated against a snapshot or the latest state?
+- Are transitions serialized?
+- When two events update the same object simultaneously, which event takes precedence?
+- Is version control or optimistic locking enforced?
+- Are duplicate events detected?
+- Does the outcome guarantee ordering or only eventual consistency?
 
 ### 15.1 Determinism
 
-Một phép đánh giá có tính xác định nếu cùng chương trình, cùng context và cùng trạng thái liên quan tạo cùng kết quả.
+An evaluation is deterministic if the same program, same context, and same relevant state yield the same result.
 
-Tính xác định giúp:
+Determinism facilitates:
 
-- Kiểm thử dễ hơn.
-- Tái hiện lỗi từ log.
-- So sánh kết quả giữa các backend.
-- Audit quyết định đã đưa ra.
+- Easier testing.
+- Reproducing bugs from logs.
+- Comparing results across backends.
+- Auditing past decisions.
 
-Nếu runtime phụ thuộc random, clock, network hoặc trạng thái bên ngoài, những phụ thuộc đó cần được đưa vào context hoặc ghi lại để có thể tái hiện.
+If the runtime depends on randomness, clocks, networking, or external state, those dependencies should be passed via context or recorded so runs can be reproduced.
 
-### 15.2 Race condition
+### 15.2 Race Conditions
 
-Nếu một biểu thức đọc trạng thái rồi hành động dựa trên trạng thái đó, một request khác có thể thay đổi dữ liệu giữa hai bước. Cần dùng transaction, lock, version check hoặc một giao thức phù hợp để bảo vệ invariant.
+If an expression reads state and then acts based on that state, another request may modify the data between the two steps. Transactions, locks, version checks, or an appropriate protocol must be used to protect invariants.
 
-DSL có thể mô tả ý định, nhưng runtime và hệ thống lưu trữ phải thực hiện cơ chế đồng bộ tương ứng. Không thể giải quyết race condition chỉ bằng cú pháp.
+A DSL can express intent, but the runtime and storage system must enforce the corresponding synchronization mechanisms. Race conditions cannot be solved by syntax alone.
 
-## 16. Trace và khả năng giải thích kết quả
+## 16. Traces and Result Explainability
 
-Người dùng thường cần biết vì sao một rule được áp dụng hoặc bị từ chối. Runtime có thể tạo execution trace ghi lại các bước quan trọng:
+Users often need to know why a rule was applied or rejected. The runtime can generate an execution trace recording key steps:
 
 ~~~text
 Rule: Gold member discount
@@ -745,39 +745,39 @@ Rule: Gold member discount
   outcome: eligible
 ~~~
 
-Trace có thể chứa:
+A trace may include:
 
-- Rule hoặc policy được đánh giá.
-- Phiên bản mô tả.
-- Giá trị đầu vào đã được phép ghi nhận.
-- Điều kiện và kết quả từng bước.
-- Hành động được đề xuất hoặc thực thi.
-- Thời gian và mã tương quan.
-- Lỗi hoặc cảnh báo.
+- The evaluated rule or policy.
+- The specification version.
+- Permitted input values recorded.
+- Step-by-step conditions and results.
+- Proposed or executed actions.
+- Timestamp and correlation ID.
+- Errors or warnings.
 
-Không nên ghi mọi giá trị nhạy cảm vào log. Có thể chỉ ghi trạng thái, giá trị đã che hoặc lý do quyết định tùy yêu cầu audit và quyền riêng tư.
+Sensitive values should not all be logged unconditionally. Depending on audit and privacy requirements, logs may record only statuses, masked values, or decision reasons.
 
-### 16.1 Trace không phải ngữ nghĩa
+### 16.1 A Trace Is Not Semantics
 
-Trace giúp quan sát một lần thực thi; nó không thay thế định nghĩa ngữ nghĩa. Nếu thứ tự đánh giá hoặc cách xử lý lỗi không được quy định, log chỉ cho thấy implementation hiện tại đã làm gì.
+A trace helps observe a single execution; it does not replace a semantic definition. If evaluation order or error handling is unspecified, logs merely show what the current implementation happened to do.
 
-## 17. Các mô hình hình thức mô tả ngữ nghĩa động
+## 17. Formal Models for Describing Dynamic Semantics
 
-Có nhiều cách mô tả ngữ nghĩa. Ba hướng thường được nhắc đến là operational semantics, denotational semantics và axiomatic semantics.
+There are multiple ways to describe semantics. Three commonly cited approaches are operational semantics, denotational semantics, and axiomatic semantics.
 
-### 17.1 Operational semantics
+### 17.1 Operational Semantics
 
-Operational semantics mô tả cách chương trình tiến triển qua các bước thực thi. Nó gần với cách xây interpreter hoặc runtime.
+Operational semantics describes how a program progresses through execution steps. It closely mirrors how an interpreter or runtime is built.
 
-**Big-step semantics** mô tả quan hệ từ biểu thức ban đầu đến kết quả cuối:
+**Big-step semantics** describes the relation from an initial expression to its final result:
 
 \[
 \langle e, \sigma \rangle \Downarrow v
 \]
 
-Có thể đọc là: biểu thức \(e\), khi chạy trong trạng thái \(\sigma\), đánh giá thành giá trị \(v\).
+This reads: expression \(e\), when run in state \(\sigma\), evaluates to value \(v\).
 
-Ví dụ quy tắc cộng:
+Example addition rule:
 
 \[
 \frac{
@@ -789,15 +789,15 @@ Ví dụ quy tắc cộng:
 }
 \]
 
-Quy tắc nói rằng nếu hai toán hạng đánh giá thành \(v_1\) và \(v_2\), biểu thức cộng đánh giá thành tổng của chúng.
+The rule states that if the two operands evaluate to \(v_1\) and \(v_2\), the addition expression evaluates to their sum.
 
-**Small-step semantics** mô tả từng bước chuyển tiếp:
+**Small-step semantics** describes each individual transition step:
 
 \[
 e \rightarrow e'
 \]
 
-Ví dụ:
+Example:
 
 ~~~text
 (1 + 2) * 3
@@ -805,44 +805,44 @@ Ví dụ:
     -> 9
 ~~~
 
-Small-step hữu ích khi cần mô tả thứ tự đánh giá, trạng thái trung gian, vòng lặp hoặc lỗi tại một bước cụ thể.
+Small-step is useful when you need to describe evaluation order, intermediate states, loops, or errors at a specific step.
 
-### 17.2 Denotational semantics
+### 17.2 Denotational Semantics
 
-Denotational semantics ánh xạ một cấu trúc ngôn ngữ sang một đối tượng toán học biểu diễn ý nghĩa của nó.
+Denotational semantics maps a language construct to a mathematical object representing its meaning.
 
-Ví dụ:
+Example:
 
 \[
 \llbracket e \rrbracket : Environment \rightarrow Value
 \]
 
-Ký hiệu \(\llbracket e \rrbracket\) biểu diễn ý nghĩa của biểu thức \(e\). Với một environment, nó trả về giá trị tương ứng.
+The notation \(\llbracket e \rrbracket\) denotes the meaning of expression \(e\). Given an environment, it returns the corresponding value.
 
-Với biểu thức có trạng thái, kiểu ánh xạ có thể mở rộng để nhận store và trả về giá trị cùng store mới:
+For stateful expressions, the mapping type can be extended to accept a store and return both a value and a new store:
 
 \[
 \llbracket e \rrbracket : Environment \times Store
 \rightarrow Value \times Store
 \]
 
-Denotational semantics giúp mô tả ý nghĩa ở mức trừu tượng, ít phụ thuộc vào cách runtime cài đặt.
+Denotational semantics helps express meaning abstractly, with minimal coupling to how the runtime is implemented.
 
-### 17.3 Axiomatic semantics
+### 17.3 Axiomatic Semantics
 
-Axiomatic semantics mô tả tính đúng của chương trình bằng các mệnh đề trước và sau khi thực thi. Một ký hiệu quen thuộc là Hoare triple:
+Axiomatic semantics describes program correctness using assertions before and after execution. A familiar notation is the Hoare triple:
 
 \[
 \{P\}\ C\ \{Q\}
 \]
 
-Trong đó:
+Where:
 
-- \(P\) là precondition trước khi chạy.
-- \(C\) là câu lệnh hoặc chương trình.
-- \(Q\) là postcondition sau khi chạy nếu chương trình kết thúc đúng theo giả định.
+- \(P\) is the precondition before execution.
+- \(C\) is the statement or program.
+- \(Q\) is the postcondition after execution, assuming the program terminates as specified.
 
-Ví dụ:
+Example:
 
 ~~~text
 {balance >= 100}
@@ -850,15 +850,15 @@ withdraw(100)
 {balance = old(balance) - 100}
 ~~~
 
-Mô hình này hữu ích khi DSL mô tả thao tác cần bảo đảm invariant, quyền hạn hoặc điều kiện trước/sau.
+This model is useful when a DSL describes operations that must guarantee invariants, permissions, or pre/postconditions.
 
-### 17.4 Chọn mức hình thức phù hợp
+### 17.4 Choosing the Right Level of Formality
 
-Không phải mọi DSL đều cần đặc tả toán học đầy đủ. Với DSL nhỏ, bảng quy tắc và ví dụ có thể đủ để thống nhất hành vi. Với DSL điều khiển tài chính, workflow phân tán hoặc nhiều backend, đặc tả hình thức giúp tránh cách hiểu khác nhau và hỗ trợ chứng minh tính chất quan trọng.
+Not every DSL needs a complete mathematical specification. For a small DSL, rule tables and examples may suffice to align behavior. For DSLs governing finance, distributed workflows, or multiple backends, formal specifications prevent differing interpretations and support proving key properties.
 
-## 18. Ví dụ hoàn chỉnh: đánh giá và thực thi chính sách giảm giá
+## 18. Complete Example: Evaluating and Executing a Discount Policy
 
-Xét DSL:
+Consider the DSL:
 
 ~~~text
 policy "Gold discount"
@@ -867,7 +867,7 @@ policy "Gold discount"
   then discount 10 percent
 ~~~
 
-### 18.1 Đầu vào
+### 18.1 Inputs
 
 Context:
 
@@ -877,31 +877,31 @@ order.total = 2500000 VND
 evaluation_time = 2026-12-15T10:00:00Z
 ~~~
 
-### 18.2 Phân tích tĩnh
+### 18.2 Static Analysis
 
-Trước khi chạy, hệ thống xác nhận:
+Before execution, the system confirms:
 
-- customer.tier là thuộc tính hợp lệ.
-- GOLD thuộc kiểu CustomerTier.
-- order.total có kiểu Money.
-- Literal 2000000 VND có kiểu Money cùng đơn vị.
-- Phần trăm 10 nằm trong giới hạn chính sách.
-- Hành động discount hợp lệ trong context policy.
+- `customer.tier` is a valid property.
+- `GOLD` belongs to type `CustomerTier`.
+- `order.total` has type `Money`.
+- Literal `2000000 VND` has type `Money` with the same currency unit.
+- Percentage `10` is within policy bounds.
+- Action `discount` is valid in a policy context.
 
-### 18.3 Đánh giá động
+### 18.3 Dynamic Evaluation
 
-1. Runtime nhận context.
-2. Đánh giá customer.tier == GOLD, kết quả true.
-3. Vì vế đầu true, tiếp tục đánh giá order.total >= 2000000 VND.
-4. Giá trị thực tế là 2500000 VND, kết quả true.
-5. Toàn bộ điều kiện true.
-6. Runtime tạo đề xuất giảm 10%.
+1. Runtime receives the context.
+2. Evaluates `customer.tier == GOLD`, yielding `true`.
+3. Since the first operand is `true`, proceeds to evaluate `order.total >= 2000000 VND`.
+4. Actual value is `2500000 VND`, yielding `true`.
+5. Overall condition is `true`.
+6. Runtime generates a proposal for a 10% discount.
 
-Nếu cơ sở tính giảm giá là toàn bộ tổng đơn hàng, kết quả minh họa là 250000 VND. Nhưng quy tắc cơ sở tính phải được định nghĩa trong miền; không thể tự suy ra chỉ từ cú pháp.
+If the discount base is the entire order total, the illustrative result is `250000 VND`. However, the calculation base rule must be defined in the domain; it cannot be inferred from syntax alone.
 
-### 18.4 Thực thi tác động
+### 18.4 Executing Effects
 
-Ứng dụng có thể kiểm tra quyền và giới hạn trước khi áp dụng:
+The application can verify permissions and limits before applying:
 
 ~~~text
 Evaluation result:
@@ -915,143 +915,143 @@ Execution:
   append audit event
 ~~~
 
-Nếu bước ghi audit thất bại, runtime phải có chính sách rõ: rollback thay đổi, retry hoặc đánh dấu cần đối soát. Đây là một phần của ngữ nghĩa động của hành động, không phải chi tiết cú pháp.
+If writing the audit step fails, the runtime must have a clear policy: roll back the change, retry, or flag for reconciliation. This belongs to the dynamic semantics of the action, not syntactic detail.
 
-### 18.5 Trường hợp không đủ điều kiện
+### 18.5 Ineligible Case
 
-Nếu customer.tier là SILVER, điều kiện đầu false. Với AND short-circuit, runtime không cần đánh giá điều kiện tổng đơn hàng. Kết quả có thể là:
+If `customer.tier` is `SILVER`, the first condition is `false`. With short-circuit `AND`, the runtime does not need to evaluate the order total condition. The result might be:
 
 ~~~text
 eligible = false
 reason = "CUSTOMER_TIER_NOT_ELIGIBLE"
 ~~~
 
-Nếu DSL yêu cầu thu thập tất cả lý do không đạt, runtime có thể đánh giá cả hai điều kiện thay vì short-circuit. Hai chính sách này khác nhau và phải được chọn rõ.
+If the DSL requires collecting all unmet reasons, the runtime can evaluate both conditions instead of short-circuiting. These two policies differ and must be chosen explicitly.
 
-## 19. Kiểm thử ngữ nghĩa động
+## 19. Testing Dynamic Semantics
 
-Kiểm thử runtime nên dựa trên các quy tắc đã được xác nhận và context có thể tái lập.
+Runtime testing should be grounded in confirmed rules and reproducible contexts.
 
-### 19.1 Kiểm thử giá trị và điều kiện
+### 19.1 Testing Values and Conditions
 
-Với mỗi toán tử và rule, cần có:
+For each operator and rule, cover:
 
-- Trường hợp đúng.
-- Trường hợp sai.
-- Giá trị đúng bằng ngưỡng.
-- Giá trị thiếu hoặc null.
-- Kiểu dữ liệu không hợp lệ nếu có thể lọt qua static validation.
-- Giá trị biên theo giới hạn miền.
+- True cases.
+- False cases.
+- Exact boundary values.
+- Missing or `null` values.
+- Invalid data types if they can slip past static validation.
+- Boundary values against domain limits.
 
-### 19.2 Kiểm thử thứ tự đánh giá
+### 19.2 Testing Evaluation Order
 
-Dùng các biểu thức có thể quan sát số lần gọi hoặc tạo lỗi để xác nhận short-circuit:
+Use expressions with observable call counts or error side effects to confirm short-circuiting:
 
 ~~~text
 false and expensive_check()
 true or expensive_check()
 ~~~
 
-Nếu ngữ nghĩa quy định short-circuit, expensive_check không được gọi trong cả hai ví dụ trên.
+If semantics specifies short-circuiting, `expensive_check` must not be called in either example above.
 
-### 19.3 Kiểm thử trạng thái
+### 19.3 Testing State
 
-Với workflow hoặc DSL có gán:
+For workflows or DSLs with assignments:
 
-- Kiểm tra trạng thái đầu.
-- Kiểm tra transition hợp lệ.
-- Từ chối transition không hợp lệ.
-- Kiểm tra invariant trước và sau.
-- Kiểm tra hành vi khi hai event cạnh tranh.
+- Verify initial state.
+- Verify valid transitions.
+- Reject invalid transitions.
+- Verify invariants before and after.
+- Verify behavior when two events compete.
 
-### 19.4 Kiểm thử tác dụng phụ
+### 19.4 Testing Side Effects
 
-Dùng fake service hoặc transaction test để xác nhận:
+Use fake services or transaction tests to verify:
 
-- Hành động đúng được gọi.
-- Thứ tự hành động đúng.
-- Hành động không được gọi khi điều kiện sai.
-- Retry không tạo tác động trùng.
-- Lỗi được truyền hoặc bù theo chính sách.
+- The right actions are called.
+- Action ordering is correct.
+- Actions are not called when conditions are false.
+- Retries do not cause duplicate effects.
+- Errors propagate or compensate according to policy.
 
-### 19.5 Kiểm thử tính xác định
+### 19.5 Testing Determinism
 
-Chạy lại cùng chương trình với cùng context, clock và snapshot dữ liệu rồi so sánh kết quả. Nếu kết quả khác nhau, cần xác định phụ thuộc ẩn như random, trạng thái dùng chung hoặc thời gian hệ thống.
+Re-run the same program with the same context, clock, and data snapshot and compare outputs. If results differ, identify hidden dependencies such as randomness, shared state, or system time.
 
-## 20. Những sai lầm thường gặp
+## 20. Common Mistakes
 
-### Chỉ mô tả grammar mà không mô tả hành vi
+### Specifying Grammar Without Specifying Behavior
 
-Một câu DSL có thể parse được nhưng không rõ thứ tự đánh giá, nguồn dữ liệu hoặc kết quả.
+A DSL statement may parse while leaving evaluation order, data sources, or outcomes unclear.
 
-**Cách khắc phục:** với mỗi cấu trúc, viết ví dụ đầu vào, context, diễn biến và kết quả mong đợi.
+**Fix:** For each construct, write example inputs, context, execution trace, and expected outputs.
 
-### Để backend tự quyết định ngữ nghĩa
+### Letting Backends Decide Semantics
 
-Java, SQL và JavaScript có thể khác nhau về null, số và thời gian.
+Java, SQL, and JavaScript can differ on `null`, numbers, and time.
 
-**Cách khắc phục:** định nghĩa ngữ nghĩa chung ở cấp DSL hoặc IR, sau đó kiểm thử tương đương giữa các backend.
+**Fix:** Define shared semantics at the DSL or IR level, then run equivalence tests across backends.
 
-### Trộn điều kiện với tác dụng phụ
+### Mixing Conditions with Side Effects
 
-Một biểu thức điều kiện gọi dịch vụ hoặc thay đổi dữ liệu có thể tạo kết quả khó dự đoán khi được đánh giá nhiều lần.
+A condition expression that calls services or modifies data can produce unpredictable results when evaluated multiple times.
 
-**Cách khắc phục:** tách evaluation thuần khỏi execution effects.
+**Fix:** Separate pure evaluation from execution effects.
 
-### Coi mọi trường hợp không đạt là false
+### Treating Every Non-Match as False
 
-Dữ liệu thiếu, lỗi dịch vụ và không đủ điều kiện là những tình huống khác nhau.
+Missing data, service failures, and ineligibility are distinct situations.
 
-**Cách khắc phục:** dùng kết quả và diagnostic có cấu trúc.
+**Fix:** Use structured results and diagnostics.
 
-### Dựa vào thời gian hoặc trạng thái ẩn
+### Relying on Hidden Time or State
 
-Runtime đọc system clock hoặc dữ liệu thay đổi mà không ghi nhận có thể khiến quyết định không tái lập.
+A runtime reading the system clock or mutable data without recording it can make decisions non-reproducible.
 
-**Cách khắc phục:** đưa clock, snapshot và phụ thuộc vào context; ghi lại phiên bản dữ liệu cần thiết.
+**Fix:** Inject clock, snapshots, and dependencies into the context; record necessary data versions.
 
-### Không định nghĩa hành vi khi nhiều rule cùng khớp
+### Leaving Multiple-Rule Matches Undefined
 
-Kết quả có thể phụ thuộc thứ tự file hoặc thứ tự duyệt vô tình.
+Outcomes may accidentally depend on file order or arbitrary traversal order.
 
-**Cách khắc phục:** định nghĩa rõ priority, combine, exclusion và xử lý xung đột.
+**Fix:** Explicitly define priority, combination, exclusion, and conflict resolution.
 
-### Giả định tác dụng phụ có thể rollback
+### Assuming Side Effects Can Roll Back
 
-Email hoặc API bên ngoài không thể được hoàn tác giống thay đổi trong database transaction.
+External emails or APIs cannot be undone like changes inside a database transaction.
 
-**Cách khắc phục:** xác định transaction boundary, idempotency và compensation.
+**Fix:** Define transaction boundaries, idempotency, and compensation.
 
-## 21. Quy trình đặc tả ngữ nghĩa động
+## 21. Process for Specifying Dynamic Semantics
 
-Khi thiết kế một cấu trúc DSL mới, có thể đi theo các bước:
+When designing a new DSL construct, you can follow these steps:
 
-1. **Nêu mục đích:** cấu trúc dùng để tính toán, quyết định, chuyển trạng thái hay thực hiện hành động?
-2. **Xác định context:** dữ liệu, biến, thời gian và dịch vụ nào được phép truy cập?
-3. **Định nghĩa đánh giá:** giá trị đầu vào, thứ tự và kết quả của từng biểu thức.
-4. **Định nghĩa trạng thái:** có thay đổi biến, workflow hoặc dữ liệu miền không?
-5. **Định nghĩa effects:** thao tác bên ngoài nào được phép và theo thứ tự nào?
-6. **Định nghĩa lỗi:** phân biệt từ chối nghiệp vụ, dữ liệu không hợp lệ và lỗi hạ tầng.
-7. **Định nghĩa tính xác định:** phụ thuộc nào phải được cố định hoặc ghi lại?
-8. **Định nghĩa cạnh tranh:** xử lý đồng thời, sự kiện trùng và dữ liệu đến muộn ra sao?
-9. **Viết ví dụ thực thi:** cung cấp context, trace và kết quả mong đợi.
-10. **Kiểm thử runtime:** kiểm tra trường hợp bình thường, biên, lỗi và tác dụng phụ.
+1. **State the purpose:** is the construct for computing, deciding, transitioning state, or executing an action?
+2. **Define the context:** what data, variables, time, and services are accessible?
+3. **Define evaluation:** input values, order, and result of each expression.
+4. **Define state:** does it mutate variables, workflows, or domain data?
+5. **Define effects:** which external operations are allowed and in what order?
+6. **Define errors:** distinguish business rejections, invalid data, and infrastructure errors.
+7. **Define determinism:** which dependencies must be pinned or recorded?
+8. **Define contention:** how are concurrency, duplicate events, and late-arriving data handled?
+9. **Write execution examples:** provide context, trace, and expected outcomes.
+10. **Test the runtime:** verify normal, boundary, error, and side-effect cases.
 
-Một đặc tả tốt nên được người hiểu nghiệp vụ và người phát triển cùng xác nhận. Người nghiệp vụ xác nhận quyết định và tác động có đúng chính sách không; người phát triển xác nhận runtime có thể thực hiện nhất quán và kiểm thử được không.
+A good specification should be validated by both domain experts and developers. Domain experts confirm that decisions and effects match policy; developers confirm that the runtime can execute consistently and be tested.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-1. Phân biệt cú pháp, ngữ nghĩa tĩnh và ngữ nghĩa động.
-2. Environment hoặc evaluation context cung cấp những thông tin nào cho runtime?
-3. Phân biệt giá trị null, thuộc tính thiếu và lỗi khi đọc dữ liệu.
-4. Vì sao thứ tự đánh giá có thể ảnh hưởng đến kết quả?
-5. Short-circuit của AND và OR hoạt động như thế nào?
-6. Phân biệt evaluation thuần với execution có tác dụng phụ.
-7. Ngữ nghĩa của workflow cần định nghĩa những gì về state transition?
-8. Vì sao retry có thể gây tác động trùng và idempotency giúp ích ra sao?
-9. Phân biệt event time và processing time.
-10. Operational semantics, denotational semantics và axiomatic semantics mô tả hành vi theo các cách nào?
-11. Vì sao cần trace và phiên bản policy để giải thích quyết định?
-12. Nêu các test cần có để kiểm chứng ngữ nghĩa động của một DSL.
+1. Distinguish syntax, static semantics, and dynamic semantics.
+2. What information does an environment or evaluation context supply to the runtime?
+3. Distinguish a `null` value, a missing property, and a data-read error.
+4. Why can evaluation order affect results?
+5. How does short-circuiting work for `AND` and `OR`?
+6. Distinguish pure evaluation from execution with side effects.
+7. What must workflow semantics define regarding state transitions?
+8. Why can retries cause duplicate effects and how does idempotency help?
+9. Distinguish event time and processing time.
+10. How do operational semantics, denotational semantics, and axiomatic semantics describe behavior?
+11. Why are traces and policy versions needed to explain decisions?
+12. List the tests needed to verify the dynamic semantics of a DSL.
 
-Ngữ nghĩa động là hợp đồng về hành vi khi DSL chạy. Khi hợp đồng này xác định rõ context, thứ tự đánh giá, trạng thái, effects, lỗi và kết quả, runtime có thể triển khai nhất quán và người dùng có thể dự đoán điều gì sẽ xảy ra với mô tả của họ.
+Dynamic semantics is the behavioral contract when a DSL runs. When this contract clearly defines context, evaluation order, state, effects, errors, and results, the runtime can be implemented consistently and users can predict what will happen with their specifications.

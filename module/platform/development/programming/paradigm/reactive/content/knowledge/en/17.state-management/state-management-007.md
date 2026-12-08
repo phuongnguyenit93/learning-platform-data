@@ -1,31 +1,31 @@
-# Tính xác định khi kết quả phụ thuộc thứ tự hoặc thời điểm
+# Determinism When Outcomes Depend on Order or Timing
 
-Trong **REACTIVE_PROGRAMMING**, `Mono` và `Flux` xử lý dữ liệu bất đồng bộ qua hợp đồng `Publisher–Subscriber`. Một pipeline có thể nhận nhiều sự kiện, gọi nhiều dịch vụ cùng lúc, chuyển dữ liệu qua scheduler và cập nhật trạng thái từ các kết quả đó. Khi kết quả phụ thuộc vào thứ tự hoặc thời điểm các tín hiệu đến, cùng một đầu vào có thể tạo ra kết quả khác nhau giữa các lần chạy.
+In **REACTIVE_PROGRAMMING**, `Mono` and `Flux` process data asynchronously through the `Publisher–Subscriber` contract. A pipeline can receive multiple events, call multiple services concurrently, shift data across schedulers, and update state from those results. When outcomes depend on the order or timing of arriving signals, the same input can yield different outputs across runs.
 
-Tính xác định (determinism) là khả năng tạo cùng kết quả và cùng hành vi quan sát được khi đầu vào và điều kiện liên quan giống nhau. Muốn đạt được điều đó, cần làm rõ thứ tự nào có ý nghĩa nghiệp vụ, thời điểm nào được dùng để ra quyết định và trạng thái được sở hữu bởi subscription nào. Không phải pipeline bất đồng bộ nào cũng cần xử lý tuần tự; điều quan trọng là chọn rõ nơi cần giữ thứ tự và nơi có thể chạy song song.
+Determinism is the property of producing the same result and observable behavior when given the same inputs and relevant conditions. Achieving it requires clarifying which order is business-meaningful, which timestamp is used for decisions, and which subscription owns which state. Not every asynchronous pipeline must execute sequentially; the key is choosing deliberately where order must be preserved and where work can run in parallel.
 
-## 1. Vì sao cùng đầu vào có thể cho kết quả khác nhau?
+## 1. Why can the same input yield different results?
 
-Trong chương **Trạng thái**, ta quan tâm đến việc kết quả thay đổi như thế nào theo các sự kiện và trạng thái trước đó. Một pipeline có thể mất tính xác định khi:
+In the **State** chapter, we examine how outcomes evolve with prior events and state. A pipeline can lose determinism when:
 
-- Các Publisher con hoàn tất theo thứ tự khác với thứ tự đầu vào.
-- Nhiều tác vụ cùng cập nhật một trạng thái mutable.
-- Một quyết định phụ thuộc `Instant.now()`, timeout hoặc timer thực tế.
-- Một nguồn nóng phát sự kiện tùy theo thời điểm Subscriber đăng ký.
-- Retry hoặc nhiều subscription làm một tác dụng phụ được thực hiện lại.
-- Một kết quả được tính từ thứ tự phát sự kiện nhưng thứ tự đó không được đặc tả bởi nghiệp vụ.
+- Inner Publishers complete in a different order than the input order.
+- Multiple tasks update the same mutable state concurrently.
+- A decision depends on `Instant.now()`, wall-clock timeouts, or real timers.
+- A hot source emits events depending on when a Subscriber subscribes.
+- Retries or multiple subscriptions cause a side effect to execute again.
+- A result is computed from emission order when that order is not specified by the business domain.
 
-Ví dụ, một tài khoản nhận hai sự kiện: cộng 100 và trừ 30. Nếu chỉ tính số dư cuối bằng phép cộng/trừ, kết quả có thể giống nhau. Nhưng nếu sự kiện thứ nhất là “đóng tài khoản” và sự kiện thứ hai là “ghi nhận thanh toán”, thứ tự có thể quyết định thanh toán có được chấp nhận hay không. Các phép cập nhật trạng thái không giao hoán cần một thứ tự rõ ràng.
+For example, suppose an account receives two events: credit 100 and debit 30. If only computing the final balance via addition/subtraction, the result may be identical. However, if the first event is "close account" and the second is "record payment", order determines whether the payment is accepted. Non-commutative state updates require an explicit order.
 
-## 2. Phân biệt thứ tự đầu vào, thứ tự hoàn tất và thứ tự phát ra
+## 2. Distinguishing input order, completion order, and emission order
 
-Khi ghép Publisher bất đồng bộ, cần phân biệt ba thứ tự:
+When composing asynchronous Publishers, distinguish three orders:
 
-1. **Thứ tự đầu vào:** thứ tự phần tử mà outer Publisher phát đến toán tử ghép luồng.
-2. **Thứ tự hoàn tất:** thứ tự các Publisher con hoàn tất công việc của chúng.
-3. **Thứ tự phát ra:** thứ tự phần tử mà downstream thực sự nhận.
+1. **Input order:** the order of elements emitted by the outer Publisher into the flattening operator.
+2. **Completion order:** the order in which inner Publishers finish their work.
+3. **Emission order:** the order of elements actually received downstream.
 
-Với `flatMap`, các Publisher con có thể chạy đồng thời và kết quả thường được phát khi sẵn sàng. Do đó, thứ tự phát ra có thể khác thứ tự đầu vào:
+With `flatMap`, inner Publishers can run concurrently and results are typically emitted as soon as ready. Thus, emission order can differ from input order:
 
 ```java
 Flux<Integer> unordered = Flux.just(1, 2, 3)
@@ -39,16 +39,16 @@ Flux<Integer> unordered = Flux.just(1, 2, 3)
     }, 3);
 ```
 
-Ba Publisher con được subscribe đồng thời. Phần tử `2` hoàn tất trước, tiếp theo là `3`, rồi `1`; downstream có thể nhận `2, 3, 1`. Đây là hành vi phù hợp khi kết quả độc lập và thứ tự hoàn tất được chấp nhận.
+All three inner Publishers are subscribed concurrently. Element `2` completes first, followed by `3`, then `1`; downstream may receive `2, 3, 1`. This behavior is appropriate when results are independent and completion order is acceptable.
 
-Nếu nghiệp vụ yêu cầu giữ thứ tự đầu vào, có thể chọn một trong hai cách sau:
+If business logic requires preserving input order, choose one of two options:
 
-| Toán tử | Cách xử lý | Đánh đổi |
+| Operator | How it works | Trade-off |
 |---|---|---|
-| `flatMapSequential` | Subscribe nhiều Publisher con đồng thời nhưng phát kết quả theo thứ tự outer | Kết quả hoàn tất sớm có thể phải chờ trong buffer phía sau phần tử trước đó |
-| `concatMap` | Chỉ subscribe Publisher con tiếp theo sau khi Publisher hiện tại kết thúc | Giữ thứ tự và tránh chạy inner đồng thời, nhưng một inner chậm làm các phần tử sau phải chờ |
+| `flatMapSequential` | Subscribes to multiple inner Publishers concurrently but emits results in outer order | Early-completing results must wait buffered behind earlier elements |
+| `concatMap` | Subscribes to the next inner Publisher only after the current one terminates | Preserves order and avoids concurrent inners, but a slow inner stalls subsequent elements |
 
-Ví dụ giữ thứ tự trong khi vẫn cho phép công việc chạy đồng thời:
+Example preserving order while still letting work execute concurrently:
 
 ```java
 Flux<Integer> ordered = Flux.just(1, 2, 3)
@@ -60,13 +60,13 @@ Flux<Integer> ordered = Flux.just(1, 2, 3)
     }, 3);
 ```
 
-`flatMapSequential` giữ thứ tự phát kết quả, nhưng không tuần tự hóa các tác dụng phụ bên trong Publisher con. Nếu mỗi inner Publisher thực hiện ghi dữ liệu hoặc cập nhật trạng thái bên ngoài, các thao tác đó vẫn có thể chạy đồng thời. Khi bản thân tác dụng phụ phải diễn ra theo thứ tự, hãy dùng `concatMap` hoặc một cơ chế tuần tự hóa ở tầng lưu trữ.
+`flatMapSequential` preserves output emission order, but it does not serialize side effects inside inner Publishers. If each inner Publisher writes data or updates external state, those operations can still run concurrently. When the side effects themselves must occur sequentially, use `concatMap` or a serialization mechanism at the storage layer.
 
-## 3. Thứ tự tín hiệu không giống thứ tự xử lý nghiệp vụ
+## 3. Signal ordering is not business processing order
 
-Reactive Streams yêu cầu tín hiệu của một subscription được gửi tuần tự; `onNext` không chồng lấn và thứ tự phát của một Publisher được giữ. Điều đó không tự bảo đảm thứ tự hoàn tất của các công việc được khởi chạy bên trong từng phần tử.
+Reactive Streams requires signals of one subscription to be delivered sequentially; `onNext` calls do not overlap and a Publisher's emission order is preserved. That does not automatically guarantee completion order of asynchronous work launched per element.
 
-Ví dụ:
+For example:
 
 ```java
 Flux<Event> events = eventSource()
@@ -74,21 +74,21 @@ Flux<Event> events = eventSource()
     .map(this::normalize);
 ```
 
-`publishOn` chuyển việc xử lý phía downstream sang scheduler và dùng queue để chuyển tín hiệu. Bản thân nó không đảo thứ tự `onNext` của một subscription. Nhưng nếu sau đó dùng `flatMap` để gọi nhiều Publisher con, các kết quả bất đồng bộ có thể hoàn tất theo thứ tự khác.
+`publishOn` moves downstream processing onto a scheduler and uses a queue to transfer signals. By itself, it does not reorder `onNext` signals for a subscription. However, if `flatMap` is used afterward to invoke multiple inner Publishers, asynchronous results can complete out of order.
 
-Vì vậy, khi điều tra kết quả không ổn định, hãy tìm toán tử thực sự tạo concurrency. Không nên quy mọi khác biệt thứ tự cho scheduler. Scheduler quyết định nơi công việc chạy; toán tử ghép luồng quyết định cách các kết quả của nhiều công việc được hợp nhất.
+Therefore, when investigating unstable results, locate the operator that actually introduces concurrency. Do not blame every ordering discrepancy on the scheduler. The scheduler determines where work runs; the merging operator determines how results from multiple operations are combined.
 
-## 4. Trạng thái tích lũy phải có quy tắc chuyển trạng thái rõ ràng
+## 4. Accumulated state requires explicit state-transition rules
 
-Một trạng thái thường được tính từ trạng thái trước đó và sự kiện hiện tại:
+State is commonly computed from the previous state and the current event:
 
 \[
 S_{n+1} = f(S_n, E_n)
 \]
 
-Trong đó \(S_n\) là trạng thái hiện tại, \(E_n\) là sự kiện tiếp theo và \(f\) là hàm chuyển trạng thái. Nếu `f` phụ thuộc thứ tự sự kiện, thay đổi thứ tự đầu vào có thể làm thay đổi kết quả cuối.
+Where \(S_n\) is the current state, \(E_n\) is the next event, and \(f\) is the transition function. If `f` depends on event order, changing input order can change the final result.
 
-Reactor có `scan` và `scanWith` để biểu diễn trạng thái tích lũy theo từng phần tử:
+Reactor provides `scan` and `scanWith` to represent per-element state accumulation:
 
 ```java
 record AccountEvent(long sequence, long delta) {}
@@ -104,13 +104,13 @@ Flux<AccountState> history = accountEvents
     );
 ```
 
-`scanWith` tạo trạng thái khởi đầu riêng cho mỗi subscription. Mỗi sự kiện tạo một trạng thái bất biến mới, nên các subscriber không sửa chung một object accumulator. Downstream nhận các trạng thái trung gian theo thứ tự tín hiệu của `accountEvents`.
+`scanWith` creates a fresh initial state per subscription. Each event produces a new immutable state, so subscribers do not mutate a shared accumulator object. Downstream receives intermediate states in the signal order of `accountEvents`.
 
-Nếu `accountEvents` đã bị một bước `flatMap` làm thay đổi thứ tự phát, `scanWith` vẫn tính đúng theo thứ tự nó nhận được, nhưng kết quả có thể khác với thứ tự nghiệp vụ mong muốn. Hãy bảo đảm thứ tự trước bước tích lũy.
+If `accountEvents` already had its emission order altered by an upstream `flatMap`, `scanWith` still computes accurately for the order it receives, yet the result may differ from the intended business order. Guarantee ordering before the accumulation step.
 
-## 5. Sắp xếp sự kiện bằng sequence number khi thứ tự có ý nghĩa
+## 5. Sorting events by sequence number when order matters
 
-Nếu nguồn có thể phát sự kiện không theo thứ tự nghiệp vụ, mỗi sự kiện nên mang một khóa thứ tự đáng tin cậy, chẳng hạn sequence number do nguồn tạo ra:
+If a source can emit events out of business order, each event should carry a reliable ordering key, such as a source-generated sequence number:
 
 ```java
 Flux<AccountEvent> orderedEvents = finiteEvents
@@ -126,18 +126,18 @@ Flux<AccountState> states = orderedEvents
     );
 ```
 
-`sort` giữ toàn bộ phần tử trước khi phát kết quả đã sắp xếp. Vì vậy, cách này phù hợp với nguồn hữu hạn và có thể tiêu thụ bộ nhớ theo kích thước nguồn. Không dùng `sort` cho luồng vô hạn vì không có thời điểm toàn bộ nguồn hoàn tất để bắt đầu phát kết quả đã sắp xếp.
+`sort` buffers all elements before emitting sorted results. Thus, it fits finite sources and consumes memory proportional to source size. Never use `sort` on an infinite stream, because there is never a point when the full source completes so sorted emission can begin.
 
-Với luồng liên tục, cần một quy tắc thứ tự theo từng partition hoặc một khoảng chờ có giới hạn. Ví dụ, hệ thống có thể giữ sự kiện trong một cửa sổ reorder nhỏ, chờ sequence còn thiếu đến trong thời gian cho phép rồi mới phát. Sau watermark hoặc deadline, sự kiện đến muộn phải được xử lý theo chính sách rõ ràng: bỏ, ghi nhận riêng, cập nhật bù hoặc yêu cầu phát lại.
+For continuous streams, a per-partition ordering rule or a bounded waiting window is needed. For instance, the system can hold events in a small reorder window, wait for missing sequences within a time allowance, and then emit. Beyond a watermark or deadline, late events must follow an explicit policy: drop, record separately, issue compensating updates, or trigger a replay.
 
-Sequence number chỉ có ý nghĩa nếu nguồn định nghĩa cách cấp số và phạm vi duy nhất của nó. Nếu nhiều producer cấp số độc lập, cần partition key hoặc version theo aggregate để tránh so sánh các sequence không cùng miền.
+Sequence numbers are only meaningful if the source defines how numbers are assigned and their uniqueness scope. If multiple producers assign numbers independently, a partition key or per-aggregate version is needed to avoid comparing sequences from different domains.
 
-## 6. Tránh chia sẻ trạng thái mutable giữa nhiều subscription
+## 6. Avoiding shared mutable state across multiple subscriptions
 
-Một Publisher lạnh có thể được subscribe nhiều lần. Nếu accumulator mutable được tạo bên ngoài pipeline rồi dùng chung, các subscription có thể cùng sửa một object:
+A cold Publisher can be subscribed to multiple times. If a mutable accumulator is created outside the pipeline and shared, subscriptions can mutate the same object:
 
 ```java
-// Không nên: cùng một list bị nhiều subscription sử dụng.
+// Avoid: the same list is used by multiple subscriptions.
 List<String> shared = new ArrayList<>();
 
 Mono<List<String>> result = names
@@ -147,9 +147,9 @@ Mono<List<String>> result = names
     });
 ```
 
-Vấn đề không chỉ là thread safety. Kết quả của subscription thứ hai có thể chứa dữ liệu do subscription thứ nhất thêm vào; thứ tự và nội dung phụ thuộc lịch sử subscribe.
+The issue is not just thread safety. The second subscription's result can contain data inserted by the first subscription; ordering and contents depend on subscription history.
 
-Nếu cần accumulator mutable, tạo mới cho mỗi subscription bằng `reduceWith` hoặc `collect` với supplier phù hợp:
+If a mutable accumulator is needed, create a new one per subscription via `reduceWith` or `collect` with an appropriate supplier:
 
 ```java
 Mono<List<String>> isolated = names.reduceWith(
@@ -161,26 +161,26 @@ Mono<List<String>> isolated = names.reduceWith(
 );
 ```
 
-Nếu mục tiêu là gom tất cả phần tử thành danh sách, `collectList()` thường diễn đạt ý định rõ hơn. Với trạng thái tích lũy từng bước, ưu tiên `scanWith` cùng trạng thái bất biến.
+If the goal is collecting all elements into a list, `collectList()` expresses intent more clearly. For step-by-step accumulated state, prefer `scanWith` with immutable state.
 
-## 7. Atomic không tự tạo ra thứ tự nghiệp vụ
+## 7. Atomics do not create business ordering
 
-`AtomicLong`, `AtomicReference` hoặc cấu trúc concurrent giúp tránh một số race condition khi nhiều thread cập nhật cùng trạng thái. Nhưng atomic chỉ bảo đảm thao tác nguyên tử theo cơ chế của nó; nó không tự quyết định thứ tự nghiệp vụ mong muốn.
+`AtomicLong`, `AtomicReference`, or concurrent structures help prevent certain race conditions when multiple threads update shared state. However, atomics only guarantee atomic execution of their own mechanism; they do not enforce desired business order.
 
-Ví dụ, hai tác vụ đồng thời gọi `incrementAndGet()`. Bộ đếm không mất lần tăng, nhưng số thứ tự được cấp cho từng tác vụ phụ thuộc tác vụ nào đến trước tại thời điểm atomic update. Nếu tác vụ A bắt buộc có version trước B, chỉ dùng atomic là chưa đủ.
+For example, two concurrent tasks call `incrementAndGet()`. The counter loses no increments, yet which sequence number each task receives depends on which reaches the atomic update first. If task A must precede task B in version order, atomics alone are insufficient.
 
-Khi thứ tự cập nhật quan trọng, hãy chọn một cơ chế rõ ràng:
+When update order matters, pick an explicit mechanism:
 
-- Tuần tự hóa các cập nhật bằng `concatMap` trong một partition.
-- Dùng actor hoặc single-writer cho từng aggregate.
-- Dùng version và optimistic locking ở database để từ chối cập nhật dựa trên trạng thái cũ.
-- Dùng sequence number từ nguồn và xử lý sự kiện theo thứ tự đó.
+- Serialize updates with `concatMap` within a partition.
+- Use an actor or single-writer per aggregate.
+- Use versions and optimistic locking in the database to reject updates based on stale state.
+- Use sequence numbers from the source and process events in that order.
 
-Nếu các cập nhật độc lập và phép gộp có tính giao hoán, kết hợp, có thể xử lý song song rồi tổng hợp. Ví dụ, đếm số sự kiện hoặc cộng các giá trị độc lập có thể phù hợp. Nhưng cần kiểm tra overflow, tính chính xác số học và việc sự kiện có bị xử lý lặp hay không.
+If updates are independent and the merge operation is commutative and associative, they can run in parallel and then aggregate. For instance, counting events or summing independent amounts may fit. Still, check for overflow, arithmetic precision, and whether events can be processed more than once.
 
-## 8. Thời điểm cũng là một phần của trạng thái
+## 8. Time is also part of state
 
-Kết quả có thể khác nhau nếu logic đọc đồng hồ hệ thống ở nhiều vị trí. Ví dụ:
+Results can vary when logic reads the system clock in multiple places. For example:
 
 ```java
 Mono<AuditRecord> audit = Mono.fromSupplier(() ->
@@ -188,19 +188,19 @@ Mono<AuditRecord> audit = Mono.fromSupplier(() ->
 );
 ```
 
-Mỗi subscription có thể tạo timestamp khác nhau. Nếu timestamp được dùng để quyết định hết hạn, phân loại sự kiện hoặc tính thời lượng, kết quả có thể thay đổi giữa các lần chạy.
+Each subscription can produce a different timestamp. If timestamps decide expiration, event classification, or duration calculations, outcomes can change between runs.
 
-Hãy phân biệt:
+Distinguish between:
 
-- **Event time:** thời điểm sự kiện thực sự xảy ra theo nguồn phát, thường nằm trong dữ liệu sự kiện.
-- **Processing time:** thời điểm ứng dụng xử lý sự kiện.
-- **Ingestion time:** thời điểm hệ thống tiếp nhận sự kiện vào một ranh giới cụ thể.
+- **Event time:** when the event actually occurred at the source, typically carried in the event payload.
+- **Processing time:** when the application processes the event.
+- **Ingestion time:** when the system receives the event at a specific boundary.
 
-Không nên thay thế event time bằng `Instant.now()` nếu nghiệp vụ cần biết thời điểm sự kiện xảy ra. Một sự kiện có thể đến muộn nhưng vẫn mang event time cũ. Với xử lý cửa sổ, tổng hợp theo thời gian hoặc phát hiện sự kiện trễ, cần xác định loại thời gian được dùng.
+Do not substitute `Instant.now()` for event time if the business needs to know when the event happened. An event may arrive late while still carrying an older event time. For windowing, time-based aggregation, or late-event detection, define clearly which time semantics apply.
 
-## 9. Tiêm Clock để kiểm soát thời gian
+## 9. Injecting Clock to control time
 
-Thay vì gọi trực tiếp `Instant.now()` rải rác, có thể truyền `Clock` vào thành phần nghiệp vụ:
+Instead of scattering direct calls to `Instant.now()`, pass a `Clock` into the business component:
 
 ```java
 final class AuditService {
@@ -218,7 +218,7 @@ final class AuditService {
 }
 ```
 
-Trong ứng dụng, có thể dùng `Clock.systemUTC()`. Trong kiểm thử, dùng `Clock.fixed(...)` để mọi lần đọc thời gian trả về cùng một instant:
+In production, use `Clock.systemUTC()`. In tests, use `Clock.fixed(...)` so every time read returns the same instant:
 
 ```java
 Clock fixedClock = Clock.fixed(
@@ -229,26 +229,26 @@ Clock fixedClock = Clock.fixed(
 AuditService service = new AuditService(fixedClock);
 ```
 
-Với logic cần tiến thời gian, có thể dùng clock giả có thể điều khiển trong test. `StepVerifier.withVirtualTime` điều khiển scheduler thời gian của Reactor cho các toán tử như `delay`, `interval` và `timeout`; nó không tự thay thế `Instant.now()` hoặc clock hệ thống mà ứng dụng gọi trực tiếp. Vì vậy, hãy kiểm soát cả scheduler lẫn `Clock` khi kiểm thử hành vi phụ thuộc thời gian.
+For logic requiring time to advance, use a controllable mock clock in tests. `StepVerifier.withVirtualTime` controls Reactor's time scheduler for operators like `delay`, `interval`, and `timeout`; it does not automatically replace `Instant.now()` or system clock calls made directly by the application. Therefore, control both the scheduler and `Clock` when testing time-dependent behavior.
 
-## 10. Nguồn nóng, subscription và thời điểm bắt đầu nhận dữ liệu
+## 10. Hot sources, subscriptions, and when data reception starts
 
-Với nguồn lạnh, mỗi subscription thường bắt đầu một lần thực thi nguồn riêng. Với nguồn nóng, sự kiện có thể phát độc lập với subscriber. Một subscriber đăng ký muộn có thể bỏ lỡ các sự kiện đã phát trước đó, trừ khi nguồn có replay hoặc buffer.
+With cold sources, each subscription normally starts its own source execution. With hot sources, events can emit independently of subscribers. A late-subscribing consumer can miss earlier events unless the source supports replay or buffering.
 
-Ví dụ, một luồng sự kiện chia sẻ có thể phát dữ liệu trước khi một consumer bắt đầu subscribe. Nếu trạng thái khởi tạo của consumer giả định đã nhận đủ mọi sự kiện từ đầu, trạng thái đó sẽ không xác định.
+For example, a shared event stream can emit data before a consumer subscribes. If the consumer's initial state assumes it received every event from the beginning, its state becomes non-deterministic.
 
-Các cách giải quyết thường dùng:
+Common solutions:
 
-- Khởi tạo consumer từ snapshot có version rồi chỉ nhận sự kiện sau version đó.
-- Dùng nguồn có replay hoặc log bền vững khi cần phát lại lịch sử.
-- Xác định rõ semantics của `share`, `replay` hoặc `cache` và thời điểm kết nối nguồn.
-- Kết hợp snapshot và event stream bằng sequence number để không bỏ sót hoặc áp dụng trùng sự kiện tại ranh giới chuyển tiếp.
+- Initialize the consumer from a versioned snapshot and consume only events after that version.
+- Use a replaying source or durable log when history replay is needed.
+- Define the exact semantics of `share`, `replay`, or `cache` and when the source connects.
+- Bridge snapshot and event stream via sequence numbers so no events are missed or double-applied at the handoff boundary.
 
-Không nên giả định `share()` lưu lại mọi phần tử đã phát. Chia sẻ subscription và replay lịch sử là hai yêu cầu khác nhau.
+Never assume `share()` retains emitted items. Sharing a subscription and replaying history are two different requirements.
 
-## 11. Retry và repeat có thể làm thay đổi trạng thái
+## 11. Retry and repeat can alter state
 
-Retry đăng ký lại nguồn khi lỗi. Nếu nguồn là cold và đã phát một số phần tử trước khi lỗi, các phần tử đó có thể xuất hiện lại sau retry. Nếu downstream đã cập nhật trạng thái hoặc ghi dữ liệu từ prefix trước lỗi, việc phát lại có thể tạo tác dụng phụ trùng.
+Retry resubscribes to the source on error. If the source is cold and already emitted some elements before failing, those elements can reappear after retry. If downstream already updated state or wrote data from the pre-error prefix, replaying can cause duplicate side effects.
 
 ```java
 Flux<Event> applied = eventSource()
@@ -256,15 +256,15 @@ Flux<Event> applied = eventSource()
     .retry(1);
 ```
 
-Nếu một số `apply` đã thành công trước khi nguồn lỗi, retry có thể khiến các sự kiện tương ứng được áp dụng lần nữa. Để kết quả ổn định, thao tác cập nhật cần idempotent, có event ID/sequence để deduplicate hoặc dùng transaction/checkpoint ở ranh giới phù hợp.
+If several `apply` calls succeeded before the source errored, retry may apply those events a second time. For deterministic results, update operations must be idempotent, deduplicate by event ID/sequence, or use transactions/checkpoints at appropriate boundaries.
 
-`repeat` đăng ký lại sau khi nguồn hoàn tất bình thường. Nếu nó được dùng cho polling, cần xác định trạng thái nào được giữ giữa các chu kỳ và trạng thái nào được tạo mới cho từng subscription. Tránh đặt accumulator mutable dùng chung bên ngoài factory của nguồn lặp.
+`repeat` resubscribes after the source completes normally. When used for polling, determine which state persists across cycles and which state is created fresh per subscription. Avoid placing a shared mutable accumulator outside the repeating source's factory.
 
-## 12. Kiểm thử tính xác định bằng virtual time
+## 12. Testing determinism with virtual time
 
-Không nên dùng `Thread.sleep` để kiểm tra thứ tự hoàn tất. Dùng `StepVerifier.withVirtualTime` để mô phỏng thời gian và xác nhận kết quả theo từng toán tử.
+Do not use `Thread.sleep` to test completion order. Use `StepVerifier.withVirtualTime` to simulate time and verify operator behavior.
 
-Kiểm thử `flatMap` phát theo thời điểm hoàn tất:
+Testing `flatMap` emitting in completion order:
 
 ```java
 StepVerifier.withVirtualTime(() ->
@@ -283,7 +283,7 @@ StepVerifier.withVirtualTime(() ->
     .verifyComplete();
 ```
 
-Kiểm thử `flatMapSequential` giữ thứ tự đầu vào:
+Testing `flatMapSequential` preserving input order:
 
 ```java
 StepVerifier.withVirtualTime(() ->
@@ -302,21 +302,21 @@ StepVerifier.withVirtualTime(() ->
     .verifyComplete();
 ```
 
-Các kiểm thử này làm rõ semantics mà pipeline đang chọn. Khi thay đổi concurrency hoặc toán tử ghép luồng, hãy giữ các assertion thứ tự để phát hiện hành vi thay đổi ngoài ý muốn.
+These tests make the pipeline's chosen semantics explicit. When changing concurrency or flattening operators, keep ordering assertions to catch unintended behavioral changes.
 
-## 13. Kiểm thử trạng thái và thời gian độc lập với môi trường
+## 13. Testing state and time independently of the environment
 
-Một bài test trạng thái nên kiểm tra:
+A state test suite should check:
 
-1. Cùng một chuỗi sự kiện có sequence giống nhau luôn tạo cùng lịch sử trạng thái.
-2. Nhiều subscription không chia sẻ accumulator mutable ngoài ý muốn.
-3. Sự kiện đến sai thứ tự được sắp xếp, giữ lại hoặc xử lý theo chính sách đã định.
-4. Cập nhật trùng do retry không làm thay đổi trạng thái hai lần nếu nghiệp vụ yêu cầu idempotency.
-5. Timestamp được lấy từ event time hay processing time đúng với yêu cầu.
-6. Clock cố định hoặc clock giả giúp test không phụ thuộc thời điểm chạy.
-7. Virtual time kiểm soát các toán tử delay/timeout và test có cancellation rõ ràng.
+1. The same sequence of events with identical sequence numbers always produces the same state history.
+2. Multiple subscriptions do not unintentionally share mutable accumulators.
+3. Out-of-order events are sorted, held, or handled according to the defined policy.
+4. Duplicate updates caused by retries do not mutate state twice when business logic requires idempotency.
+5. Timestamps are taken from event time or processing time as required.
+6. A fixed or mock clock keeps tests independent of execution wall-clock time.
+7. Virtual time controls delay/timeout operators and tests explicitly cover cancellation.
 
-Ví dụ, với `Clock.fixed`, có thể xác minh timestamp chính xác thay vì chỉ kiểm tra nó nằm trong một khoảng thời gian gần đúng:
+For instance, with `Clock.fixed`, you can assert an exact timestamp instead of checking whether it falls inside an approximate range:
 
 ```java
 StepVerifier.create(service.record("req-42"))
@@ -327,34 +327,34 @@ StepVerifier.create(service.record("req-42"))
     .verifyComplete();
 ```
 
-Nếu dùng `Clock.systemUTC()` trong test, kết quả sẽ phụ thuộc thời điểm test thực sự chạy. Tiêm clock giúp kiểm thử tập trung vào logic nghiệp vụ.
+Using `Clock.systemUTC()` in tests makes results depend on when the test actually runs. Injecting `Clock` keeps tests focused on business logic.
 
-## 14. Chọn chiến lược theo yêu cầu nghiệp vụ
+## 14. Choosing a strategy by business requirement
 
-| Yêu cầu | Chiến lược phù hợp | Điều cần kiểm soát |
+| Requirement | Appropriate strategy | What to control |
 |---|---|---|
-| Kết quả độc lập, thứ tự không quan trọng | `flatMap` có concurrency hữu hạn | Giới hạn tải và xử lý lỗi từng inner |
-| Cần phát kết quả theo thứ tự nhưng muốn chạy song song | `flatMapSequential` | Buffer và head-of-line blocking |
-| Tác dụng phụ phải diễn ra tuần tự | `concatMap` hoặc single-writer | Độ trễ của phần tử chậm và cancellation |
-| Tính trạng thái từ chuỗi sự kiện | `scanWith` với trạng thái bất biến | Thứ tự sự kiện và sequence number |
-| Sự kiện có thể đến muộn hoặc sai thứ tự | Event time, watermark hoặc reorder window | Giới hạn chờ và chính sách late event |
-| Kết quả phụ thuộc thời gian hiện tại | Tiêm `Clock` | Phân biệt event time và processing time |
-| Nguồn có thể phát lại khi retry | Idempotency và deduplication | Event ID, version và checkpoint |
+| Independent results, order unimportant | `flatMap` with bounded concurrency | Load limits and per-inner error handling |
+| Must emit in order while running in parallel | `flatMapSequential` | Buffering and head-of-line blocking |
+| Side effects must execute sequentially | `concatMap` or single-writer | Slow-element latency and cancellation |
+| Compute state from event sequence | `scanWith` with immutable state | Event ordering and sequence numbers |
+| Events can arrive late or out of order | Event time, watermarks, or reorder window | Wait bounds and late-event policy |
+| Output depends on current time | Inject `Clock` | Distinguish event time and processing time |
+| Source may replay on retry | Idempotency and deduplication | Event ID, version, and checkpoints |
 
-Không cần tuần tự hóa toàn bộ pipeline để đạt tính xác định. Hãy giới hạn tuần tự hóa ở aggregate hoặc partition nơi thứ tự có ý nghĩa; các công việc độc lập vẫn có thể chạy song song. Cách này vừa giữ được tính đúng đắn của trạng thái, vừa tận dụng khả năng xử lý bất đồng bộ.
+You do not need to serialize an entire pipeline to achieve determinism. Confine serialization to the aggregate or partition where order matters; independent tasks can still execute in parallel. This preserves state correctness while still leveraging asynchronous processing.
 
-## 15. Checklist chẩn đoán kết quả không ổn định
+## 15. Checklist for diagnosing unstable results
 
-Khi cùng một đầu vào tạo kết quả khác nhau, hãy lần lượt kiểm tra:
+When the same input produces different outputs, check in order:
 
-1. Nguồn có phát cùng tập sự kiện và cùng sequence number không?
-2. Có `flatMap` hoặc operator nào cho phép kết quả hoàn tất không theo thứ tự không?
-3. Thứ tự cần giữ là thứ tự đầu vào, thứ tự event time hay thứ tự hoàn tất?
-4. Có trạng thái mutable được chia sẻ giữa nhiều subscription hoặc thread không?
-5. Có tác dụng phụ nào chạy đồng thời dù downstream phát kết quả theo thứ tự không?
-6. Logic có đọc clock hệ thống hoặc phụ thuộc timeout thực không?
-7. Retry/repeat có phát lại sự kiện hoặc thực hiện tác dụng phụ lần nữa không?
-8. Nguồn nóng có thể phát trước khi subscriber đăng ký hoặc bỏ lỡ lịch sử không?
-9. Kiểm thử có dùng virtual time, clock giả và dữ liệu đầu vào cố định không?
+1. Does the source emit the exact same set of events and sequence numbers?
+2. Does `flatMap` or another operator allow results to complete out of order?
+3. Should the preserved order be input order, event-time order, or completion order?
+4. Is mutable state shared across multiple subscriptions or threads?
+5. Are side effects running concurrently even though downstream emits results in order?
+6. Does the logic read the system clock or depend on real timeouts?
+7. Do `retry`/`repeat` replay events or re-execute side effects?
+8. Can a hot source emit before a subscriber registers or drop history?
+9. Do tests use virtual time, mock clocks, and fixed input data?
 
-Tính xác định đến từ việc quy định rõ thứ tự, thời gian và quyền sở hữu trạng thái. Dùng `flatMap` khi thứ tự không quan trọng, `flatMapSequential` khi chỉ cần giữ thứ tự phát kết quả, `concatMap` khi tác dụng phụ phải tuần tự, và trạng thái bất biến theo từng subscription để tránh chia sẻ ngoài ý muốn. Kết hợp sequence number, event time, clock có thể kiểm soát và kiểm thử virtual time giúp pipeline reactive tạo ra kết quả có thể dự đoán và tái lập.
+Determinism comes from specifying order, time, and state ownership explicitly. Use `flatMap` when order does not matter, `flatMapSequential` when only output emission order must hold, `concatMap` when side effects must be sequential, and per-subscription immutable state to prevent unintended sharing. Combining sequence numbers, event time, controllable clocks, and virtual-time testing enables reactive pipelines to produce predictable and reproducible results.

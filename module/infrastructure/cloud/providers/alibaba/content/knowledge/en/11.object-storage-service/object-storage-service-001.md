@@ -1,59 +1,59 @@
-# OSS bucket, object, key và endpoint truy cập trên Alibaba Cloud
+# OSS Bucket, Object, Key, and Access Endpoint on Alibaba Cloud
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng và vận hành ứng dụng Alibaba Cloud từ tài khoản, phân quyền, VPC, ECS, OSS và cơ sở dữ liệu tới container, serverless và tích hợp sự kiện. Bài thuộc chương **Object Storage Service** này xây dựng nền tảng quan trọng nhất khi dùng **Alibaba Cloud Object Storage Service (OSS)**: hiểu **bucket**, **object**, **object key** và **endpoint**, sau đó kết hợp chúng thành đúng địa chỉ truy cập một tệp.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners build and operate Alibaba Cloud applications spanning accounts, access control, VPC, ECS, OSS, and databases through containers, serverless, and event integration. This lesson in the **Object Storage Service** chapter establishes the most important foundation for using **Alibaba Cloud Object Storage Service (OSS)**: understanding **buckets**, **objects**, **object keys**, and **endpoints**, and combining them into the exact address used to access a file.
 
-Ví dụ một nền tảng học tập lưu video bài giảng, ảnh đại diện, tệp PDF và bản nộp bài của học viên. Hệ thống không cần thêm một ổ đĩa ECS cho mỗi tệp; thay vào đó, ứng dụng tải object lên OSS qua API. Mỗi object nằm trong một bucket có Region, quyền truy cập, chính sách bảo vệ và tên miền endpoint. Một tệp có thể được người dùng xem qua domain public/CDN, còn tài liệu riêng tư chỉ được tải bằng quyền RAM hoặc **signed URL có thời hạn**.
+Consider a learning platform that stores lecture videos, profile avatars, PDF files, and student submissions. The system does not need to attach an ECS disk for each file; instead, the application uploads objects to OSS via API. Each object resides in a bucket with a Region, access permissions, protection policies, and an endpoint domain name. A file can be viewed by users via a public/CDN domain, while private documents can only be downloaded with RAM permissions or a **time-limited signed URL**.
 
-> **Ý tưởng then chốt:** OSS không phải filesystem POSIX của ECS. Một object được xác định bởi **bucket + key** (và **version ID** nếu quản lý phiên bản). **Endpoint** cho biết đường mạng và địa chỉ dịch vụ để thực hiện API; **endpoint không phải thông tin xác thực** và **biết URL không có nghĩa có quyền tải object private**.
+> **Key idea:** OSS is not an ECS POSIX filesystem. An object is identified by **bucket + key** (and **version ID** when versioning is used). The **endpoint** specifies the network path and service address for API calls; **an endpoint is not an authentication credential**, and **knowing a URL does not mean having permission to download a private object**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **object storage** với **block storage** và **file storage**, chọn đúng loại lưu trữ cho ứng dụng.
-2. Giải thích các thuộc tính của **bucket**: tên, Region, storage class, access control, redundancy, versioning và lifecycle.
-3. Mô tả thành phần của **object**: key, data, metadata và version ID; biết key **phân biệt chữ hoa/chữ thường**.
-4. Giải thích tại sao các chuỗi như `courses/2026/lesson-01.mp4` là **object key phẳng** chứ không phải ba thư mục Linux thật.
-5. Phân biệt **Region ID**, **OSS service endpoint**, **bucket domain** và các kiểu endpoint **public, internal, transfer acceleration, dual-stack, custom domain**.
-6. Viết đúng URL **virtual-hosted style** và phân biệt URL HTTP với cú pháp `oss://bucket/key` của công cụ quản trị.
-7. Truy cập object theo nguyên tắc quyền tối thiểu: bucket private, RAM, bucket policy, STS, presigned URL, CORS và HTTPS.
-8. Dùng **ossutil 2.0** để tạo bucket thử nghiệm, upload, list, xem metadata, download và phát signed URL; đọc được mã lỗi thường gặp.
-9. Thiết kế cấu trúc key, tên bucket và endpoint phù hợp cho ứng dụng có nhiều môi trường, Region và mức bảo mật.
+1. Distinguish **object storage** from **block storage** and **file storage**, and choose the right storage type for an application.
+2. Explain **bucket** attributes: name, Region, storage class, access control, redundancy, versioning, and lifecycle.
+3. Describe **object** components: key, data, metadata, and version ID; know that keys are **case-sensitive**.
+4. Explain why strings like `courses/2026/lesson-01.mp4` are **flat object keys** rather than three real Linux directories.
+5. Distinguish **Region ID**, **OSS service endpoint**, **bucket domain**, and endpoint types: **public, internal, transfer acceleration, dual-stack, custom domain**.
+6. Write proper **virtual-hosted-style** URLs and distinguish HTTP URLs from the `oss://bucket/key` syntax used by management tools.
+7. Access objects following the principle of least privilege: private buckets, RAM, bucket policies, STS, presigned URLs, CORS, and HTTPS.
+8. Use **ossutil 2.0** to create a test bucket, upload, list, inspect metadata, download, and issue signed URLs; interpret common error codes.
+9. Design appropriate key structures, bucket names, and endpoints for applications with multiple environments, Regions, and security levels.
 
-## 2. OSS giải quyết bài toán gì?
+## 2. What Problem Does OSS Solve?
 
-**OSS** là dịch vụ **object storage** được quản lý. Ứng dụng làm việc với object qua API/SDK, không trực tiếp quản lý block, filesystem hoặc RAID của cụm lưu trữ bên dưới. OSS có thể lưu ảnh, tài liệu, video, file backup, log và artifact với dung lượng mở rộng theo nhu cầu.
+**OSS** is a managed **object storage** service. Applications interact with objects through APIs/SDKs without directly managing blocks, filesystems, or RAID of the underlying storage cluster. OSS can store images, documents, videos, backup files, logs, and artifacts with capacity scaling on demand.
 
-So sánh nhanh:
+Quick comparison:
 
-| Loại lưu trữ | Mô hình | Ví dụ Alibaba Cloud | Cách ứng dụng dùng | Kịch bản phù hợp |
+| Storage Type | Model | Alibaba Cloud Example | How Applications Use It | Suitable Scenarios |
 | --- | --- | --- | --- | --- |
-| **Object storage** | Bucket chứa object, đọc/ghi theo key | **OSS** | HTTP REST API, SDK, ossutil, presigned URL | Tệp tải lên, ảnh, media, backup, log, tài nguyên tĩnh |
-| **Block storage** | Ổ block gắn vào máy | **ECS cloud disk** | Format ext4/XFS, mount vào Linux | System disk, data disk, DB filesystem trên ECS |
-| **File storage** | Thư mục/tệp chia sẻ qua mạng | **Apsara File Storage NAS** | Mount qua NFS/SMB tùy dịch vụ | Nhiều ECS/container cần cùng namespace POSIX |
-| **Database storage** | Bản ghi và truy vấn | **RDS / PolarDB** | SQL, transaction, index | Trạng thái nghiệp vụ, quan hệ, giao dịch |
+| **Object storage** | Bucket holding objects, read/write by key | **OSS** | HTTP REST API, SDK, ossutil, presigned URL | Uploaded files, images, media, backups, logs, static assets |
+| **Block storage** | Block volume attached to a machine | **ECS cloud disk** | Format ext4/XFS, mount in Linux | System disk, data disk, DB filesystem on ECS |
+| **File storage** | Directories/files shared over network | **Apsara File Storage NAS** | Mount via NFS/SMB depending on service | Multiple ECS/containers needing the same POSIX namespace |
+| **Database storage** | Records and queries | **RDS / PolarDB** | SQL, transactions, indexes | Business state, relationships, transactions |
 
-**Không đặt cơ sở dữ liệu giao dịch trực tiếp lên một object OSS như một data disk ext4.** OSS không cung cấp các thao tác filesystem POSIX cần cho một số ứng dụng (ví dụ random write trực tiếp, locking và fsync cùng ngữ nghĩa như block disk). Những hệ thống cần sử dụng OSS như một đường dẫn mount phải đánh giá **ossfs/OSS Connector** và hạn chế của tầng mô phỏng, không đồng nhất với filesystem cục bộ.
+**Do not place a transactional database directly on an OSS object like an ext4 data disk.** OSS does not provide the POSIX filesystem operations required by some applications (for example, direct random writes, locking, and fsync with block-disk semantics). Systems that need to use OSS as a mount path must evaluate **ossfs/OSS Connector** and the limitations of the emulation layer, rather than treating it identically to a local filesystem.
 
-### 2.1. Vị trí của OSS trong kiến trúc ứng dụng
+### 2.1. Role of OSS in Application Architecture
 
 ~~~mermaid
 flowchart TB
-  B["Browser/Mobile client"] --> API["API / Spring Boot trên ECS hoặc ACK"]
-  API --> DB["RDS: thông tin tệp, owner, object key"]
-  API --> AUTH["RAM role / STS / ký URL"]
-  B -->|"Upload hoặc GET có quyền"| OSS["OSS Bucket trong Region"]
+  B["Browser/Mobile client"] --> API["API / Spring Boot on ECS or ACK"]
+  API --> DB["RDS: file metadata, owner, object key"]
+  API --> AUTH["RAM role / STS / URL signing"]
+  B -->|"Authorized upload or GET"| OSS["OSS Bucket in Region"]
   API -->|"PutObject / GetObject / ListObjects"| OSS
-  OSS --> CDN["Tùy chọn CDN và custom domain"]
+  OSS --> CDN["Optional CDN and custom domain"]
   CDN --> B
   OBS["ActionTrail, OSS logs, CloudMonitor, billing"] -.-> OSS
 ~~~
 
-Database thường lưu **ID tệp, người sở hữu, bucket, key, trạng thái kiểm duyệt, MIME và ngày tạo**, trong khi bytes thực của video/PDF nằm ở OSS. Backend xác thực người dùng, kiểm tra quyền và phát đường truy cập phù hợp. Việc tách **metadata** khỏi **nội dung object** giúp ứng dụng mở rộng mà không buộc ECS giữ hàng triệu file trên local disk.
+The database typically stores **file ID, owner, bucket, key, moderation status, MIME type, and creation timestamp**, while the actual bytes of videos/PDFs reside in OSS. The backend authenticates users, checks permissions, and issues appropriate access paths. Separating **metadata** from **object content** helps the application scale without forcing ECS to keep millions of files on local disks.
 
-## 3. Bucket: không gian chứa và ranh giới quản trị
+## 3. Bucket: Storage Container and Governance Boundary
 
-**Bucket** là container cơ bản chứa object của OSS. Tài nguyên này thuộc một tài khoản Alibaba Cloud và được tạo ở một **Region**. Các object đều thuộc một bucket; bucket có thể cấu hình ACL, storage class, versioning, lifecycle, mã hóa, logging và domain.
+A **bucket** is the fundamental container for OSS objects. This resource belongs to an Alibaba Cloud account and is created in a **Region**. Every object belongs to a bucket; a bucket can configure ACLs, storage class, versioning, lifecycle, encryption, logging, and domains.
 
 ~~~mermaid
 flowchart TD
@@ -67,91 +67,91 @@ flowchart TD
   O3 --> M3["Data + metadata + optional version ID"]
 ~~~
 
-### 3.1. Quy tắc đặt tên bucket
+### 3.1. Bucket Naming Rules
 
-Theo tài liệu OSS cập nhật năm 2026:
+According to OSS documentation updated in 2026:
 
-- Tên bucket phải **duy nhất trên toàn bộ OSS**, không chỉ trong tài khoản hoặc Region hiện tại.
-- Chỉ gồm **chữ thường `a-z`, chữ số `0-9` và dấu gạch ngang `-`**.
-- Phải **bắt đầu và kết thúc** bằng chữ thường hoặc số; không kết thúc bằng `-`.
-- Độ dài từ **3 đến 63 ký tự**.
-- **Không đổi tên bucket sau khi tạo**. Khi cần tên khác, phải tạo bucket mới và di chuyển/copy dữ liệu theo quy trình phù hợp.
+- A bucket name must be **globally unique across all of OSS**, not just within the current account or Region.
+- It may contain only **lowercase letters `a-z`, digits `0-9`, and hyphens `-`**.
+- It must **start and end** with a lowercase letter or digit; it cannot end with `-`.
+- Length must be **3 to 63 characters**.
+- **A bucket cannot be renamed after creation.** When a different name is needed, you must create a new bucket and move/copy the data following an appropriate procedure.
 
-| Tên ví dụ | Hợp lệ? | Lý do |
+| Example Name | Valid? | Reason |
 | --- | --- | --- |
-| `learning-lab-2026-01` | Có về cú pháp | Chữ thường/số/gạch ngang; vẫn cần kiểm tra tên chưa tồn tại |
-| `coursefiles01` | Có về cú pháp | Bắt đầu/kết thúc hợp lệ |
-| `Learning-Files` | Không | Có chữ hoa |
-| `learning_files` | Không | Dùng dấu gạch dưới |
-| `learning-files-` | Không | Kết thúc bằng dấu gạch ngang |
-| `ab` | Không | Ngắn hơn 3 ký tự |
+| `learning-lab-2026-01` | Syntactically valid | Lowercase/digits/hyphens; still need to verify availability |
+| `coursefiles01` | Syntactically valid | Valid start/end characters |
+| `Learning-Files` | No | Contains uppercase letters |
+| `learning_files` | No | Uses underscores |
+| `learning-files-` | No | Ends with a hyphen |
+| `ab` | No | Shorter than 3 characters |
 
-**Tên ví dụ không được bảo đảm còn trống.** Với lab, dùng hậu tố ngẫu nhiên/dự án để giảm khả năng trùng và tránh để lộ email, số điện thoại, mã bí mật hoặc thông tin cá nhân trong tên bucket. Alibaba Cloud có quota số bucket theo tài khoản/Region; kiểm tra hạn mức hiện hành trước khi tạo nhiều bucket tự động.
+**Example names are not guaranteed to be available.** For labs, use a random/project suffix to reduce collision likelihood and avoid exposing emails, phone numbers, secret codes, or personal information in bucket names. Alibaba Cloud enforces bucket count quotas per account/Region; check current limits before automating creation of many buckets.
 
-### 3.2. Region không thay đổi sau khi tạo
+### 3.2. Region Cannot Be Changed After Creation
 
-Chọn Region dựa trên:
+Choose a Region based on:
 
-1. **Vị trí dữ liệu và tuân thủ**: dữ liệu khách hàng phải được lưu tại khu vực được phép.
-2. **Độ trễ đến ứng dụng**: ECS và OSS cùng Region thường có thể dùng internal endpoint, giảm đường truyền công cộng.
-3. **Vị trí người dùng**: nội dung phân phối toàn cầu có thể cần CDN hoặc transfer acceleration.
-4. **Tính năng và quota**: storage class, redundancy, IPv6, service integration không nhất thiết có ở mọi Region.
-5. **Giá**: storage, request, retrieval và Internet egress có thể khác theo Region.
+1. **Data residency and compliance**: customer data must be stored in an authorized jurisdiction.
+2. **Latency to applications**: ECS and OSS in the same Region can usually use internal endpoints, reducing public network hops.
+3. **User location**: globally distributed content may need CDN or transfer acceleration.
+4. **Features and quotas**: storage classes, redundancy, IPv6, and service integrations are not necessarily available in every Region.
+5. **Pricing**: storage, requests, retrieval, and Internet egress can vary by Region.
 
-**Region của bucket là thuộc tính không sửa trực tiếp được sau khi tạo.** Nếu chuyển từ Singapore sang khu vực khác, phải tạo bucket mới ở Region đích, sao chép dữ liệu và metadata cần thiết, cấu hình lại quyền/domain, cập nhật endpoint trong ứng dụng rồi xác minh tính toàn vẹn.
+**A bucket's Region cannot be modified directly after creation.** To move from Singapore to another area, you must create a new bucket in the target Region, copy the required data and metadata, reconfigure permissions/domains, update endpoints in the application, and verify integrity.
 
-### 3.3. Những thiết lập quan trọng của bucket
+### 3.3. Key Bucket Settings
 
-| Thuộc tính | Mục đích | Quyết định cần cân nhắc |
+| Attribute | Purpose | Decisions to Consider |
 | --- | --- | --- |
-| **Region** | Vị trí lưu dữ liệu và endpoint | Chọn theo compliance, latency, ECS gần nhất |
-| **Storage class** | Cách lưu và cơ chế tính phí | Standard, Infrequent Access, Archive, Cold/Deep Cold tùy Region |
-| **Redundancy** | Mức sao chép dữ liệu | LRS hoặc ZRS theo loại bucket/Region; ZRS không tương đương backup độc lập |
-| **ACL** | Quyền đọc/ghi sơ cấp | **Private** là mặc định khuyến nghị |
-| **Block Public Access** | Chặn cấu hình/tác động công khai ngoài ý muốn | Bật với bucket lưu dữ liệu riêng |
-| **Versioning** | Giữ bản lịch sử khi overwrite/delete | Giảm rủi ro xóa nhầm; tăng storage billing |
-| **Lifecycle** | Chuyển class/xóa object theo thời gian | Dọn log, bản lịch sử và unfinished multipart uploads |
-| **Encryption** | Bảo vệ dữ liệu lưu trữ | SSE-OSS hoặc SSE-KMS theo yêu cầu, kiểm tra key permissions |
-| **Logging/audit** | Truy vết thao tác | OSS access logs, ActionTrail, CloudMonitor theo phạm vi |
-| **Custom domain** | Địa chỉ cho website/ảnh và HTTPS | CNAME, certificate, CDN, cache và quyền truy cập |
+| **Region** | Data storage location and endpoints | Choose based on compliance, latency, nearest ECS |
+| **Storage class** | Storage tier and billing mechanism | Standard, Infrequent Access, Archive, Cold/Deep Cold depending on Region |
+| **Redundancy** | Data replication level | LRS or ZRS depending on bucket type/Region; ZRS is not equivalent to an independent backup |
+| **ACL** | Primary read/write permissions | **Private** is the recommended default |
+| **Block Public Access** | Prevents unintended public configuration/exposure | Enable on buckets storing private data |
+| **Versioning** | Retains history on overwrite/delete | Reduces accidental deletion risk; increases storage billing |
+| **Lifecycle** | Transitions classes or deletes objects over time | Clean up logs, historical versions, and unfinished multipart uploads |
+| **Encryption** | Protects data at rest | SSE-OSS or SSE-KMS as required; check key permissions |
+| **Logging/audit** | Operation traceability | OSS access logs, ActionTrail, CloudMonitor as scoped |
+| **Custom domain** | Address for websites/images and HTTPS | CNAME, certificate, CDN, caching, and access control |
 
-Chọn **storage class** không chỉ dựa vào đơn giá lưu trữ. Loại truy cập không thường xuyên và archive có thể có phí retrieval, thời gian restore, thời gian lưu tối thiểu hoặc ràng buộc khác. Bucket nên có nhãn `owner`/`environment` và chính sách giữ/xóa rõ ràng.
+Choosing a **storage class** is not based solely on storage unit price. Infrequent access and archive tiers may incur retrieval fees, restore times, minimum storage durations, or other constraints. Buckets should have `owner`/`environment` tags and clear retention/deletion policies.
 
-## 4. Object: dữ liệu, key, metadata và phiên bản
+## 4. Object: Data, Key, Metadata, and Versions
 
-Một **object** gồm những phần chính:
+An **object** consists of these main parts:
 
-| Thành phần | Ví dụ | Tác dụng |
+| Component | Example | Purpose |
 | --- | --- | --- |
-| **Key** | `courses/17/intro.mp4` | Tên duy nhất của object **trong bucket** |
-| **Data** | Bytes file MP4 | Nội dung được lưu |
-| **Metadata hệ thống** | `Content-Type: video/mp4`, kích thước, Last-Modified | HTTP/client hiểu và quản lý object |
-| **Metadata người dùng** | `x-oss-meta-owner: course-17` | Nhãn tùy biến theo quy tắc OSS |
-| **Version ID (tùy chọn)** | Một ID OSS trả về khi versioning bật | Chỉ định bản lịch sử của cùng key |
-| **ETag** | Giá trị phản hồi từ OSS | Nhận diện phiên bản nội dung/đối chiếu theo điều kiện; **không luôn là MD5** |
+| **Key** | `courses/17/intro.mp4` | Unique name of the object **within the bucket** |
+| **Data** | MP4 file bytes | Stored content |
+| **System metadata** | `Content-Type: video/mp4`, size, Last-Modified | Helps HTTP/clients interpret and manage the object |
+| **User metadata** | `x-oss-meta-owner: course-17` | Custom labels following OSS rules |
+| **Version ID (optional)** | An ID returned by OSS when versioning is enabled | Identifies a historical version of the same key |
+| **ETag** | Value returned by OSS | Identifies content version / conditional matching; **not always an MD5** |
 
-Một object lưu bằng key `courses/17/intro.mp4` được phân biệt với object cùng key trong một bucket khác:
+An object stored under key `courses/17/intro.mp4` is distinct from an object with the same key in another bucket:
 
 ~~~text
 oss://learning-lab-a/courses/17/intro.mp4
 oss://learning-lab-b/courses/17/intro.mp4
 
-Hai object khác nhau vì bucket khác nhau.
-Nếu cùng bucket + key, hành vi overwrite phụ thuộc versioning.
+Two different objects because the buckets differ.
+With the same bucket + key, overwrite behavior depends on versioning.
 ~~~
 
-### 4.1. Quy tắc đặt tên object key
+### 4.1. Object Key Naming Rules
 
-Theo tài liệu OSS hiện hành:
+According to current OSS documentation:
 
-- Key phải được mã hóa **UTF-8**, độ dài **1–1.023 byte** (đếm **byte**, không phải số ký tự hiển thị).
-- Không bắt đầu bằng dấu **`/`** hoặc **`\`**.
-- **Phân biệt chữ hoa/thường**: `images/Avatar.PNG` khác `images/avatar.png`.
-- Key là tên **trong phạm vi một bucket**. Cùng key có thể được dùng ở bucket khác.
-- Dấu **`/`** trong key thường chỉ để **mô phỏng thư mục** và phân nhóm prefix.
-- Khi dùng key trong URL phải **percent-encode** những ký tự cần thiết; API/SDK thường cung cấp cơ chế encode đúng.
+- Keys must be **UTF-8** encoded, **1–1,023 bytes** long (measured in **bytes**, not display characters).
+- Cannot start with **`/`** or **`\`**.
+- **Case-sensitive**: `images/Avatar.PNG` differs from `images/avatar.png`.
+- Keys are scoped **within a single bucket**. The same key can be used in another bucket.
+- Slashes **`/`** in a key are normally used only to **simulate directories** and group prefixes.
+- When using a key in a URL, required characters must be **percent-encoded**; APIs/SDKs usually provide proper encoding mechanisms.
 
-Các key an toàn, dễ vận hành:
+Safe, operable keys:
 
 ~~~text
 avatars/user-5f2a/profile-v3.webp
@@ -161,17 +161,17 @@ logs/2026/11/29/service-a/part-0001.jsonl
 backups/db-cluster-1/2026-11-29/full.dump.gz
 ~~~
 
-**Khuyến nghị thiết kế:**
+**Design recommendations:**
 
-- Dùng ID bất biến/UUID để chống trùng tên tệp do người dùng tải lên; không tin tưởng original filename làm key duy nhất.
-- Tránh key chứa token, email, tên thật hoặc dữ liệu nhạy cảm vì key có thể xuất hiện trong URL, log, metrics và thông báo lỗi.
-- Tránh ký tự điều khiển, khoảng trắng đầu/cuối, chuỗi `../` hoặc dấu `?`/`#` dễ gây lỗi encode/routing.
-- Nếu đổi một file đã được cache, cân nhắc **key mới hoặc version trong key** thay vì ghi đè cùng URL rồi khó purge CDN.
-- Chuẩn hóa convention rõ trong hệ thống nhiều tenant, nhưng **prefix không tự tạo ranh giới quyền** nếu RAM/bucket policy chưa giới hạn tương ứng.
+- Use immutable IDs/UUIDs to prevent collisions from user-uploaded filenames; do not trust the original filename as a unique key.
+- Avoid keys containing tokens, emails, real names, or sensitive data because keys can appear in URLs, logs, metrics, and error messages.
+- Avoid control characters, leading/trailing spaces, `../` sequences, or `?`/`#` characters that easily cause encoding/routing bugs.
+- When updating a cached file, consider a **new key or version in the key** instead of overwriting the same URL and struggling to purge the CDN.
+- Standardize clear conventions in multi-tenant systems, but **a prefix does not create a permission boundary by itself** unless RAM/bucket policies enforce corresponding restrictions.
 
-### 4.2. “Thư mục” trong OSS không giống Linux
+### 4.2. "Folders" in OSS Are Not Like Linux
 
-Trong mô hình OSS object namespace thông thường, object được lưu trong **không gian key phẳng**. Ví dụ:
+In the standard OSS object namespace model, objects are stored in a **flat key space**. For example:
 
 ~~~text
 Bucket: learning-lab-a
@@ -181,7 +181,7 @@ Object key:  courses/18/intro.mp4
 Object key:  images/cover.png
 ~~~
 
-Giao diện Console sẽ hiển thị cây:
+The Console UI displays a tree:
 
 ~~~text
 courses/
@@ -194,116 +194,116 @@ images/
   cover.png
 ~~~
 
-Nhưng không cần tạo `courses` và `17` thành thư mục thật trước khi upload `courses/17/intro.mp4`. Khi liệt kê với **`prefix=courses/17/`**, OSS trả những object có key bắt đầu bằng chuỗi đó; tham số **delimiter=/** cho phép client nhóm kết quả thành **CommonPrefixes** như thư mục ảo. Một số công cụ như ossutil `mkdir` tạo object **0 byte có key kết thúc bằng `/`** để mô phỏng thư mục rỗng.
+However, you do not need to create `courses` and `17` as real directories before uploading `courses/17/intro.mp4`. When listing with **`prefix=courses/17/`**, OSS returns objects whose keys begin with that string; the **delimiter=/** parameter lets clients group results into **CommonPrefixes** like virtual folders. Some tools such as ossutil `mkdir` create a **0-byte object whose key ends with `/`** to simulate an empty folder.
 
-**Lưu ý phiên bản mới:** OSS có tính năng **hierarchical namespace (HNS)** ở những kiểu bucket/chế độ được hỗ trợ, với ngữ nghĩa quản lý thư mục riêng. Bài này mô tả **mô hình object key phẳng phổ biến**. Không áp dụng giả định rename/move folder là thao tác metadata rẻ tương đương trên mọi loại bucket; kiểm tra HNS và tài liệu API tương ứng.
+**New feature note:** OSS offers **hierarchical namespace (HNS)** in supported bucket types/modes with its own directory-management semantics. This lesson describes the **common flat object key model**. Do not assume folder rename/move is an equally cheap metadata operation across all bucket types; check HNS and the corresponding API documentation.
 
-### 4.3. Upload đè và versioning
+### 4.3. Overwrites and Versioning
 
-| Tình trạng bucket | Upload cùng key | Delete không chỉ định version |
+| Bucket State | Upload Same Key | Delete Without Specifying Version |
 | --- | --- | --- |
-| **Versioning disabled** (mặc định) | Object mới **ghi đè** object cũ | Xóa object, muốn phục hồi cần backup khác nếu có |
-| **Versioning enabled** | Tạo **version ID mới**, giữ các bản trước | Tạo **delete marker**, phiên bản cũ còn lưu |
-| **Versioning suspended** | Hành vi với version `null` theo quy định | Có thể thêm delete marker `null`; lịch sử đã có vẫn được giữ |
+| **Versioning disabled** (default) | New object **overwrites** old object | Deletes object; recovery requires an external backup if available |
+| **Versioning enabled** | Creates a **new version ID**, keeps previous versions | Creates a **delete marker**; old versions remain stored |
+| **Versioning suspended** | Behavior with version `null` per specification | May add a `null` delete marker; existing history is preserved |
 
-Nếu bucket bật versioning, `GET` thông thường trả **current version**, còn `GET` kèm `versionId` được phép có thể trả bản lịch sử. Nếu current version là **delete marker**, GET thông thường có thể trả **404**, dù bản cũ vẫn tồn tại.
+When versioning is enabled on a bucket, a standard `GET` returns the **current version**, while an authorized `GET` with `versionId` can retrieve historical versions. If the current version is a **delete marker**, a standard GET may return **404** even though older versions still exist.
 
-**Versioning không miễn phí về lưu trữ**: mỗi phiên bản cũ có thể bị tính phí. Xóa một key mà không xóa các version cũ cũng chưa chắc ngừng phí. Cần lifecycle và chính sách retention phù hợp; đối với backup quan trọng phải thêm kiểm tra khả năng restore.
+**Versioning is not free for storage**: every old version can incur storage charges. Deleting a key without removing older versions does not necessarily stop billing. You need appropriate lifecycle and retention policies; for critical backups, add restore verification.
 
-### 4.4. Metadata ảnh hưởng trực tiếp client
+### 4.4. Metadata Directly Affects Clients
 
-| Header/metadata | Tác dụng | Lỗi dễ gặp |
+| Header/Metadata | Effect | Common Pitfall |
 | --- | --- | --- |
-| `Content-Type` | MIME như `image/png`, `application/pdf`, `video/mp4` | Upload PDF với `application/octet-stream` khiến trình duyệt tải thay vì preview |
-| `Content-Disposition` | `inline` hoặc `attachment`, tên tệp gợi ý | File bị download không theo mong muốn |
-| `Cache-Control` | Chỉ dẫn cache browser/CDN | Nội dung thay đổi mà vẫn bị cache |
-| `Content-Encoding` | Nén/encoding trên wire | Sai gzip làm client không đọc đúng |
-| `x-oss-meta-*` | Metadata người dùng | Không nên chứa secret hoặc dữ liệu cá nhân |
-| `ETag` | ID phản hồi/conditional HTTP | Không luôn là MD5 cho Multipart/processing/encryption |
+| `Content-Type` | MIME type such as `image/png`, `application/pdf`, `video/mp4` | Uploading a PDF with `application/octet-stream` causes the browser to download instead of preview |
+| `Content-Disposition` | `inline` or `attachment`, suggested filename | File downloads unexpectedly |
+| `Cache-Control` | Browser/CDN caching directives | Content changes but stale version remains cached |
+| `Content-Encoding` | Wire compression/encoding | Wrong gzip setting prevents client from reading properly |
+| `x-oss-meta-*` | User-defined metadata | Should not contain secrets or personal data |
+| `ETag` | Response identifier / conditional HTTP | Not always MD5 for Multipart/processing/encryption |
 
-Với object có metadata sai, cần dùng API/công cụ hỗ trợ **thay đổi metadata** hoặc copy/replace theo quy trình; không thể sửa nội dung object theo từng byte như chỉnh file Linux. Trong OSS tồn tại các object type như Normal, Multipart, Appendable và Symlink, nhưng ứng dụng upload thông thường chủ yếu dùng **PutObject** hoặc **MultipartUpload**.
+For an object with incorrect metadata, use APIs/tools that support **modifying metadata** or copy/replace via an appropriate workflow; you cannot edit object contents byte-by-byte like modifying a Linux file. OSS supports object types such as Normal, Multipart, Appendable, and Symlink, though typical application uploads mainly use **PutObject** or **MultipartUpload**.
 
-## 5. Endpoint, Region ID và bucket domain: ba khái niệm khác nhau
+## 5. Endpoint, Region ID, and Bucket Domain: Three Distinct Concepts
 
-Để truy cập object qua HTTP, phải phân biệt:
+To access an object over HTTP, distinguish:
 
-| Khái niệm | Ví dụ Singapore | Nghĩa |
+| Concept | Singapore Example | Meaning |
 | --- | --- | --- |
-| **Region ID** | `ap-southeast-1` | Định danh vị trí Region, thường dùng cho cấu hình SDK và **Signature V4** |
-| **OSS dedicated Region ID** | `oss-ap-southeast-1` | Dạng định danh OSS dùng khi tạo endpoint |
-| **Public endpoint** | `oss-ap-southeast-1.aliyuncs.com` | Domain cấp **dịch vụ OSS của Region**, chưa chỉ bucket |
-| **Bucket domain** | `learning-lab-a.oss-ap-southeast-1.aliyuncs.com` | Domain chứa **bucket + endpoint** |
-| **Object key** | `courses/17/intro.mp4` | Phần đường dẫn phía sau domain, phải encode đúng |
-| **Object URL** | `https://learning-lab-a.oss-ap-southeast-1.aliyuncs.com/courses/17/intro.mp4` | Một URL hoàn chỉnh để GET object **nếu được ủy quyền** |
+| **Region ID** | `ap-southeast-1` | Region location identifier, commonly used in SDK config and **Signature V4** |
+| **OSS dedicated Region ID** | `oss-ap-southeast-1` | OSS-specific identifier used when forming endpoints |
+| **Public endpoint** | `oss-ap-southeast-1.aliyuncs.com` | **Regional OSS service-level** domain, without specifying a bucket |
+| **Bucket domain** | `learning-lab-a.oss-ap-southeast-1.aliyuncs.com` | Domain containing **bucket + endpoint** |
+| **Object key** | `courses/17/intro.mp4` | Path portion after the domain, must be properly encoded |
+| **Object URL** | `https://learning-lab-a.oss-ap-southeast-1.aliyuncs.com/courses/17/intro.mp4` | Complete URL to GET the object **if authorized** |
 
-**Cách truy cập chuẩn là virtual-hosted style**, tức bucket trong hostname:
+**The standard access style is virtual-hosted style**, with the bucket in the hostname:
 
 ~~~http
 GET /courses/17/intro.mp4 HTTP/1.1
 Host: learning-lab-a.oss-ap-southeast-1.aliyuncs.com
 ~~~
 
-Không tự ghép URL theo dạng path-style cũ `https://oss-ap-southeast-1.aliyuncs.com/learning-lab-a/courses/17/intro.mp4` rồi xem đây là cách gọi REST tương đương. Tài liệu REST API OSS hiện hành nêu **chỉ hỗ trợ virtual-hosted style** cho các yêu cầu OSS bucket/object thông thường. SDK/ossutil biết cách dùng endpoint và bucket; **đừng truyền bucket vào cả cấu hình endpoint lẫn bucket name** một cách máy móc.
+Do not manually assemble legacy path-style URLs like `https://oss-ap-southeast-1.aliyuncs.com/learning-lab-a/courses/17/intro.mp4` and assume it is an equivalent REST call. Current OSS REST API documentation states that **only virtual-hosted style is supported** for standard OSS bucket/object requests. SDKs/ossutil know how to combine endpoint and bucket; **do not mechanically pass the bucket name into both the endpoint configuration and the bucket name parameter**.
 
-### 5.1. Bảng kiểu endpoint
+### 5.1. Endpoint Types Table
 
-| Kiểu | Endpoint / bucket domain ví dụ | Khi sử dụng | Điều kiện và chi phí |
+| Type | Example Endpoint / Bucket Domain | When Used | Conditions and Cost |
 | --- | --- | --- | --- |
-| **Public network** | `oss-ap-southeast-1.aliyuncs.com` / `<bucket>.oss-ap-southeast-1.aliyuncs.com` | Browser/mobile, ứng dụng ngoài cloud, truy cập liên Region | Công khai đường mạng, có thể phát sinh **Internet outbound traffic** |
-| **Internal network** | `oss-ap-southeast-1-internal.aliyuncs.com` / `<bucket>.oss-ap-southeast-1-internal.aliyuncs.com` | ECS/ACK/Function Compute tương ứng ở **cùng Region** | Lưu lượng nội bộ OSS theo chính sách sản phẩm, không dùng như endpoint public Internet |
-| **Transfer acceleration** | `oss-accelerate.aliyuncs.com` / `<bucket>.oss-accelerate.aliyuncs.com` | Upload/download đường dài qua mạng tăng tốc | **Phải bật tính năng**; tính phí tăng tốc, giới hạn theo Region |
-| **Dual-stack IPv4/IPv6** | `ap-southeast-1.oss.aliyuncs.com` / `<bucket>.ap-southeast-1.oss.aliyuncs.com` | Client ở môi trường IPv6 khi Region hỗ trợ | Không có ở mọi Region; kiểm tra DNS/routing/giá |
-| **Custom domain (CNAME)** | `media.example.com` | Static assets, image preview, branding và HTTPS | Map domain với bucket, CNAME đúng, cấu hình TLS; có thể dùng CDN |
-| **PrivateLink** | Endpoint riêng được thiết lập trong VPC | Tăng mức cô lập đường truy cập private | Cần cấu hình endpoint, policy/quota/chi phí theo dịch vụ |
+| **Public network** | `oss-ap-southeast-1.aliyuncs.com` / `<bucket>.oss-ap-southeast-1.aliyuncs.com` | Browser/mobile, off-cloud apps, cross-Region access | Public network path, may incur **Internet outbound traffic** |
+| **Internal network** | `oss-ap-southeast-1-internal.aliyuncs.com` / `<bucket>.oss-ap-southeast-1-internal.aliyuncs.com` | ECS/ACK/Function Compute in the **same Region** | Internal OSS traffic per product policy; not usable as a public Internet endpoint |
+| **Transfer acceleration** | `oss-accelerate.aliyuncs.com` / `<bucket>.oss-accelerate.aliyuncs.com` | Long-distance upload/download over accelerated network | **Feature must be enabled**; acceleration fees apply, Region restrictions |
+| **Dual-stack IPv4/IPv6** | `ap-southeast-1.oss.aliyuncs.com` / `<bucket>.ap-southeast-1.oss.aliyuncs.com` | Clients in IPv6 environments where Region supports it | Not available in every Region; check DNS/routing/pricing |
+| **Custom domain (CNAME)** | `media.example.com` | Static assets, image preview, branding, and HTTPS | Map domain to bucket, configure CNAME and TLS; can use CDN |
+| **PrivateLink** | Private endpoint provisioned inside VPC | Stronger isolation for private access path | Requires endpoint setup, policies/quotas/service fees |
 
-**Chú ý Region:** nếu ECS nằm Singapore mà bucket ở Region khác, không được tự thêm `-internal` rồi cho rằng traffic đi qua một đường nội bộ miễn phí. Kết nối liên Region hoặc từ on-premises cần kiểm tra CEN/Peering, VIP CIDR và route; **internal endpoint không tự mở một kết nối từ bất kỳ VPC/Region nào**.
+**Region note:** if ECS is in Singapore and the bucket is in another Region, do not just append `-internal` and assume traffic takes a free internal path. Cross-Region or on-premises connectivity requires checking CEN/Peering, VIP CIDRs, and routes; **the internal endpoint does not automatically open a connection from any VPC/Region**.
 
-### 5.2. Public endpoint và internal endpoint
+### 5.2. Public Endpoint and Internal Endpoint
 
 ~~~mermaid
 flowchart LR
   EXT["Laptop/Internet"] -->|"Public endpoint + TLS"| PUB["OSS public service endpoint"]
-  ECS["ECS cùng Region với OSS"] -->|"Internal OSS endpoint"| INT["OSS internal service endpoint"]
+  ECS["ECS in same Region as OSS"] -->|"Internal OSS endpoint"| INT["OSS internal service endpoint"]
   PUB --> B["Bucket + object key"]
   INT --> B
-  CDN["CDN / custom domain"] -->|"Origin fetch, policy phù hợp"| PUB
+  CDN["CDN / custom domain"] -->|"Origin fetch, proper policy"| PUB
 ~~~
 
-Một ứng dụng chạy trên ECS **cùng Region** nên cân nhắc dùng **internal endpoint** khi gọi OSS để tránh chi phí public Internet traffic và giảm độ trễ. Tuy nhiên **internal endpoint không biến bucket private thành public**: vẫn cần RAM/STS/signature và quyền của object.
+An application running on ECS in the **same Region** should consider using the **internal endpoint** when calling OSS to avoid public Internet traffic fees and reduce latency. However, **the internal endpoint does not turn a private bucket into a public one**: RAM/STS/signatures and object permissions are still required.
 
-Ứng dụng ở máy người dùng ngoài Alibaba Cloud thường dùng public endpoint hoặc custom domain. Không đưa endpoint `-internal` vào frontend browser chạy ngoài cloud.
+Applications on user devices outside Alibaba Cloud typically use the public endpoint or a custom domain. Do not embed `-internal` endpoints in frontend browser code running outside the cloud.
 
-### 5.3. Transfer acceleration và dual-stack
+### 5.3. Transfer Acceleration and Dual-Stack
 
-**Transfer acceleration** định tuyến upload/download qua hệ thống tăng tốc của Alibaba Cloud; phù hợp client phân tán địa lý hoặc trao đổi dữ liệu liên vùng. Endpoint phổ biến là `oss-accelerate.aliyuncs.com`, khác endpoint vùng. Phải bật theo bucket trước khi sử dụng và đánh giá chi phí/băng thông thực tế.
+**Transfer acceleration** routes uploads/downloads through Alibaba Cloud's acceleration network; suitable for geographically distributed clients or cross-region data exchange. The common endpoint is `oss-accelerate.aliyuncs.com`, distinct from regional endpoints. It must be enabled per bucket before use, and actual cost/bandwidth should be evaluated.
 
-**Dual-stack** cung cấp địa chỉ hỗ trợ IPv4/IPv6 ở Region tương ứng. Cú pháp endpoint khác với dạng `oss-<region>.aliyuncs.com`. Không tự suy ra có hỗ trợ dual-stack nếu chỉ thấy VPC bật IPv6; phải tra danh sách Region và loại endpoint hiện có.
+**Dual-stack** provides IPv4/IPv6 addresses in supported Regions. The endpoint syntax differs from `oss-<region>.aliyuncs.com`. Do not assume dual-stack is supported merely because IPv6 is enabled on a VPC; check the list of currently supported Regions and endpoint types.
 
-### 5.4. Ngoại lệ chính sách endpoint công cộng tại Trung Quốc đại lục
+### 5.4. Mainland China Public Endpoint Policy Exception
 
-Từ **20/03/2025**, theo thông báo Alibaba Cloud, **người dùng OSS mới** thực hiện các **data API operations** được xác định trong chính sách trên bucket ở **Region Trung Quốc đại lục** có thể bị chặn khi dùng **default public endpoint**; cần dùng **custom domain (CNAME)**. Một lỗi đặc trưng là `PublicEndpointForbidden`.
+Starting **March 20, 2025**, per Alibaba Cloud's announcement, **new OSS users** performing specified **data API operations** on buckets in **Mainland China Regions** may be blocked when using the **default public endpoint**; a **custom domain (CNAME)** must be used instead. A typical error is `PublicEndpointForbidden`.
 
-Quy định này **không có nghĩa mọi public endpoint toàn cầu bị tắt**, cũng không có nghĩa phải mở public-read. Kiểm tra **Region, tài khoản thuộc nhóm bị áp dụng và loại API bị ảnh hưởng**, rồi dùng domain tùy chỉnh đúng hướng dẫn trước khi thiết kế hệ thống.
+This rule **does not mean all global public endpoints are disabled**, nor does it mean you must enable public-read. Verify the **Region, whether the account falls within the affected scope, and the affected API types**, then use a custom domain as documented before designing the system.
 
-## 6. Custom domain, CNAME, HTTPS và hành vi hiển thị của trình duyệt
+## 6. Custom Domain, CNAME, HTTPS, and Browser Display Behavior
 
-Khi cần phát hình ảnh hoặc PDF cho người dùng, hệ thống thường dùng tên miền do doanh nghiệp sở hữu, ví dụ `media.example.com`, thay vì đưa domain mặc định dài của OSS vào mọi trang.
+When serving images or PDFs to users, systems typically use an organization-owned domain, such as `media.example.com`, rather than exposing long default OSS domains on every page.
 
-### 6.1. Các bước cấu hình custom domain
+### 6.1. Steps to Configure a Custom Domain
 
-1. Tạo bucket ở Region thích hợp; xác định bucket này phục vụ **public assets** hay tài nguyên **private**.
-2. Sở hữu tên miền, ví dụ `media.example.com`. Nếu bucket đặt tại Trung Quốc đại lục, kiểm tra điều kiện **ICP filing** và quy định vùng tương ứng.
-3. Trong **OSS Console → Buckets → [bucket] → Bucket Settings → Domain Names**, **Map Custom Domain Name** với bucket đích.
-4. Tạo bản ghi **DNS CNAME** cho `media.example.com` trỏ đến **CNAME domain** do OSS cung cấp (được khuyến nghị), hoặc đích theo tài liệu tùy cấu hình.
-5. Cấu hình **TLS certificate** khớp tên miền. Nếu phân phối trực tiếp từ OSS, cấu hình trên OSS; nếu đi qua CDN, cấu hình HTTPS ở **CDN**.
-6. Thử lấy một object thật qua `https://media.example.com/<object-key>` và xác nhận DNS, TLS, ACL và response headers.
-7. Nếu dùng CDN, cấu hình origin, cache key, caching headers, access log và cơ chế bảo vệ dữ liệu private phù hợp.
+1. Create a bucket in an appropriate Region; determine whether this bucket serves **public assets** or **private** resources.
+2. Own a domain name, such as `media.example.com`. If the bucket is in Mainland China, verify **ICP filing** requirements and applicable regional regulations.
+3. In **OSS Console → Buckets → [bucket] → Bucket Settings → Domain Names**, **Map Custom Domain Name** to the target bucket.
+4. Create a **DNS CNAME** record for `media.example.com` pointing to the **CNAME domain** provided by OSS (recommended), or the documented target depending on configuration.
+5. Configure a **TLS certificate** matching the domain. If serving directly from OSS, configure it on OSS; if going through CDN, configure HTTPS on **CDN**.
+6. Fetch a real object via `https://media.example.com/<object-key>` and verify DNS, TLS, ACL, and response headers.
+7. If using CDN, configure origin, cache keys, caching headers, access logs, and appropriate protection for private data.
 
-**CNAME không cấp quyền đọc object.** Bucket vẫn có bucket/object ACL và policy. Một object private vẫn phải được ký URL hoặc được một tầng phân phối ủy quyền hợp lệ; việc gắn tên miền đẹp không tự công khai dữ liệu.
+**A CNAME does not grant read permission on objects.** The bucket still has bucket/object ACLs and policies. A private object must still use a signed URL or pass through a properly authorized distribution layer; attaching a friendly domain name does not make data public.
 
-### 6.2. Tại sao HTML/ảnh bị download thay vì preview?
+### 6.2. Why Are HTML/Images Downloaded Instead of Previewed?
 
-Alibaba Cloud áp dụng các chính sách **forced download** trên domain OSS mặc định và một số endpoint tăng tốc. Với một số loại file và điều kiện ngày kích hoạt/bucket/Region, response có thể có:
+Alibaba Cloud applies **forced download** policies on default OSS domains and certain accelerated endpoints. For specific file types and activation-date/bucket/Region conditions, the response may include:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -312,24 +312,24 @@ Content-Disposition: attachment
 x-oss-force-download: true
 ~~~
 
-Trình duyệt sẽ tải file xuống thay vì hiển thị inline. Đây không nhất thiết là lỗi upload hay `Content-Type`; đôi khi là **chính sách bảo vệ khi dùng tên miền OSS mặc định**. Muốn hiển thị ảnh/HTML, theo hướng dẫn OSS hãy **map custom domain đúng**, cấu hình HTTPS rồi thử từ custom domain.
+The browser will download the file instead of displaying it inline. This is not necessarily an upload or `Content-Type` error; sometimes it is a **protection policy when using the default OSS domain**. To display images/HTML inline, OSS documentation instructs you to **properly map a custom domain**, configure HTTPS, and test via the custom domain.
 
-Nếu response **không có** `x-oss-force-download` nhưng vẫn tải xuống, kiểm tra:
+If the response **does not include** `x-oss-force-download` yet still triggers a download, check:
 
-- Metadata `Content-Disposition` có phải `attachment` không.
-- `Content-Type` có đúng MIME của file không.
-- Trình duyệt hỗ trợ định dạng đó không, ví dụ PDF, SVG, AVIF và dữ liệu lạ.
-- CDN có cache header cũ không.
+- Whether `Content-Disposition` metadata is set to `attachment`.
+- Whether `Content-Type` matches the file's actual MIME type.
+- Whether the browser supports that format, e.g., PDF, SVG, AVIF, or unfamiliar data.
+- Whether CDN is serving stale cached headers.
 
-**Không tắt bảo mật bucket hoặc đặt public-read-write để “sửa lỗi preview”.** Vấn đề hiển thị và vấn đề phân quyền là hai lớp khác nhau.
+**Do not disable bucket security or set public-read-write to "fix preview issues."** Display behavior and access authorization are two separate layers.
 
-### 6.3. Custom domain không thay cho internal endpoint
+### 6.3. Custom Domains Do Not Replace Internal Endpoints
 
-Tên miền tùy chỉnh được map bằng DNS CNAME tới OSS chủ yếu phục vụ **đường truy cập công cộng** và CDN. Với ứng dụng ECS cần giao tiếp nội bộ cùng Region, dùng **internal endpoint** phù hợp để tránh đường Internet public. Đừng tạo DNS CNAME công cộng tới `oss-...-internal.aliyuncs.com` rồi mong thiết bị ngoài cloud kết nối được.
+Custom domains mapped via DNS CNAME to OSS primarily serve **public access paths** and CDNs. For ECS applications communicating internally within the same Region, use the appropriate **internal endpoint** to avoid the public Internet. Do not create a public DNS CNAME pointing to `oss-...-internal.aliyuncs.com` expecting off-cloud devices to reach it.
 
-## 7. Cấu trúc URL, object key encoding và cách xây đường dẫn an toàn
+## 7. URL Structure, Object Key Encoding, and Safe Path Construction
 
-### 7.1. Một URL hoàn chỉnh gồm những gì?
+### 7.1. What Makes Up a Complete URL?
 
 ~~~text
 https://learning-lab-a.oss-ap-southeast-1.aliyuncs.com/courses/17/intro.mp4
@@ -341,100 +341,100 @@ https://media.example.com/courses/17/intro.mp4
 scheme   custom domain        object key
 ~~~
 
-Cả hai URL chỉ cùng object **nếu** `media.example.com` đã map tới đúng bucket và endpoint. Một số tham số query như `versionId` hoặc `x-oss-process` có thể chọn phiên bản hoặc phép xử lý ảnh. Khi URL có chữ ký, **query parameters tham gia quy trình signature** và không được sửa tùy ý sau khi ký.
+Both URLs refer to the same object **only if** `media.example.com` is mapped to the right bucket and endpoint. Query parameters such as `versionId` or `x-oss-process` can select a version or image-processing operation. When a URL is signed, **query parameters participate in the signature process** and must not be altered arbitrarily after signing.
 
-**Cú pháp `oss://bucket/key` không phải URL trình duyệt.** Đây là URI ngắn gọn của OSS SDK/ossutil hoặc một số ứng dụng tích hợp. Không thể dán `oss://...` vào browser rồi kết luận đường public OSS lỗi.
+**The `oss://bucket/key` syntax is not a browser URL.** It is a shorthand URI for OSS SDKs/ossutil or integrated tools. You cannot paste `oss://...` into a browser and conclude that OSS public access is broken.
 
-### 7.2. Encode key trong URL
+### 7.2. Encoding Keys in URLs
 
-Giả sử object key thực được lưu là:
+Suppose the actual stored object key is:
 
 ~~~text
 courses/2026/Bài học 01.pdf
 ~~~
 
-Khi xây URL, đoạn Unicode và khoảng trắng phải được **UTF-8 percent-encode**. Không nên tự chuyển thành `courses/2026/B%C3%A0i...` bằng xử lý thủ công vì dễ double encode hoặc vô tình thay đổi dấu `/`.
+When building a URL, Unicode characters and spaces must be **UTF-8 percent-encoded**. Do not manually convert them into `courses/2026/B%C3%A0i...` by hand, as it easily causes double encoding or accidentally alters `/` characters.
 
-Ví dụ bằng Python **chỉ tạo chuỗi URL, không truy cập tài nguyên hay ký URL**:
+Python example **that only constructs the URL string without accessing resources or signing the URL**:
 
 ~~~python
 from urllib.parse import quote
 
-bucket = "learning-lab-a"  # Ví dụ, tên bucket có thể không tồn tại.
+bucket = "learning-lab-a"  # Example; the bucket name may not exist.
 region = "ap-southeast-1"
 key = "courses/2026/Bài học 01.pdf"
 
-# Encode từng segment, giữ / để mô phỏng prefix.
+# Encode each segment, keeping / to simulate prefixes.
 encoded_key = quote(key, safe="/")
 url = f"https://{bucket}.oss-{region}.aliyuncs.com/{encoded_key}"
 print(url)
 ~~~
 
-Dùng **OSS SDK hoặc hàm tạo presigned URL** để xây URL có chữ ký, thay vì lấy kết quả `quote` rồi tự nối `Signature`. SDK xử lý canonical request, region, credential và query encoding theo phiên bản ký (khuyến nghị **Signature V4**).
+Use the **OSS SDK or presigned URL generator** to build signed URLs instead of taking the output of `quote` and manually appending `Signature`. The SDK handles canonical requests, region, credentials, and query encoding according to the signing version (**Signature V4** recommended).
 
-### 7.3. Quy ước tránh lỗi đường dẫn
+### 7.3. Conventions to Avoid Path Bugs
 
-| Biến thể | Có cùng object không? | Giải thích |
+| Variant | Same Object? | Explanation |
 | --- | --- | --- |
-| `docs/Guide.pdf` vs `docs/guide.pdf` | **Không** | Key phân biệt hoa/thường |
-| `images/a.png` vs `/images/a.png` | **Không hợp lệ theo quy tắc key** | Key không bắt đầu bằng `/` |
-| `images/a.png` vs `images/a.png/` | **Không** | Ký tự `/` cuối cùng là một phần key |
-| `a//b.txt` vs `a/b.txt` | **Không nên xem là một** | Chuỗi key khác; tool/frontend có thể chuẩn hóa không nhất quán |
-| `reports/2026/a.pdf` vs `reports/2027/a.pdf` | **Không** | Key khác vì prefix khác |
-| `oss://bucket/docs/a.pdf` vs HTTPS URL cùng bucket/key | **Cùng đối tượng logic nếu mapping đúng** | URI công cụ và URL HTTP khác cách truy cập |
+| `docs/Guide.pdf` vs `docs/guide.pdf` | **No** | Keys are case-sensitive |
+| `images/a.png` vs `/images/a.png` | **Invalid per key rules** | Keys cannot start with `/` |
+| `images/a.png` vs `images/a.png/` | **No** | Trailing `/` is part of the key |
+| `a//b.txt` vs `a/b.txt` | **Should not be treated as identical** | Different key strings; tools/frontends may normalize inconsistently |
+| `reports/2026/a.pdf` vs `reports/2027/a.pdf` | **No** | Different keys due to different prefixes |
+| `oss://bucket/docs/a.pdf` vs HTTPS URL with same bucket/key | **Same logical object if mapped correctly** | Tool URI and HTTP URL are different access forms |
 
-Không dùng **string prefix match** lỏng lẻo để kiểm tra quyền nhiều tenant. Ví dụ chỉ kiểm tra key bắt đầu bằng `tenant-1` có thể vô tình bao gồm `tenant-10`. Hãy dùng prefix có ranh giới, ví dụ `tenants/tenant-1/` và chính sách RAM/bucket policy giới hạn tài nguyên tương ứng.
+Do not use loose **string prefix matching** to enforce multi-tenant permissions. For example, checking only that a key starts with `tenant-1` can accidentally include `tenant-10`. Use delimited prefixes such as `tenants/tenant-1/` and RAM/bucket policies restricting the corresponding resources.
 
-## 8. Truy cập OSS: endpoint, identity và permission là ba lớp
+## 8. Accessing OSS: Endpoint, Identity, and Permission Are Three Layers
 
-Để tải hoặc upload object, yêu cầu phải có cả:
+To download or upload an object, a request must satisfy all three:
 
-1. **Network path/endpoint đúng:** domain, Region, DNS, VPC routing và TLS cho phép kết nối.
-2. **Authentication hợp lệ:** RAM/STS, signature hoặc anonymous khi tài nguyên cho phép.
-3. **Authorization phù hợp:** ACL/policy không từ chối thao tác `GetObject`, `PutObject` hoặc `ListObjects`.
+1. **Correct network path/endpoint:** domain, Region, DNS, VPC routing, and TLS permit connectivity.
+2. **Valid authentication:** RAM/STS, signature, or anonymous when the resource permits.
+3. **Appropriate authorization:** ACL/policies do not deny `GetObject`, `PutObject`, or `ListObjects`.
 
 ~~~mermaid
 flowchart TD
-  REQ["Client yêu cầu object URL"] --> NET{"Endpoint + DNS + TLS hợp lệ?"}
-  NET -->|"Không"| NETERR["Lỗi DNS/network/TLS/Region"]
-  NET -->|"Có"| AUTH{"Có chứng thực hợp lệ hoặc public-read?"}
-  AUTH -->|"Không"| UNAUTH["AccessDenied / Signature lỗi"]
-  AUTH -->|"Có"| IAM{"RAM/bucket/object policy cho phép?"}
-  IAM -->|"Không"| DENY["403 hoặc lỗi quyền tương ứng"]
-  IAM -->|"Có"| KEY{"Key/version tồn tại và có thể đọc?"}
-  KEY -->|"Không"| NOTFOUND["NoSuchKey / Not Found / delete marker"]
-  KEY -->|"Có"| OK["Trả object + metadata"]
+  REQ["Client requests object URL"] --> NET{"Endpoint + DNS + TLS valid?"}
+  NET -->|"No"| NETERR["DNS/network/TLS/Region error"]
+  NET -->|"Yes"| AUTH{"Valid authentication or public-read?"}
+  AUTH -->|"No"| UNAUTH["AccessDenied / Signature error"]
+  AUTH -->|"Yes"| IAM{"RAM/bucket/object policy allows?"}
+  IAM -->|"No"| DENY["403 or corresponding permission error"]
+  IAM -->|"Yes"| KEY{"Key/version exists and readable?"}
+  KEY -->|"No"| NOTFOUND["NoSuchKey / Not Found / delete marker"]
+  KEY -->|"Yes"| OK["Return object + metadata"]
 ~~~
 
-### 8.1. Bucket ACL và object ACL
+### 8.1. Bucket ACL and Object ACL
 
-| ACL | Tác động | Khuyến nghị |
+| ACL | Effect | Recommendation |
 | --- | --- | --- |
-| **Private** | Chỉ owner và principal được ủy quyền mới đọc/ghi | **Mặc định nên chọn** |
-| **Public-read** | Anonymous có thể đọc; chỉ principal được ủy quyền mới ghi | Chỉ dùng khi dữ liệu **thực sự công khai** |
-| **Public-read-write** | Anonymous có thể đọc **và ghi** | **Không dùng** cho website/app thông thường |
-| **Default** (chỉ object ACL) | Object kế thừa ACL của bucket | Hợp lý nếu chính sách chung của bucket phù hợp |
+| **Private** | Only owner and authorized principals can read/write | **Recommended default** |
+| **Public-read** | Anonymous can read; only authorized principals can write | Use only when data is **truly public** |
+| **Public-read-write** | Anonymous can read **and write** | **Do not use** for normal websites/apps |
+| **Default** (object ACL only) | Object inherits bucket ACL | Reasonable when overall bucket policy is appropriate |
 
-Theo tài liệu hiện hành, **Block Public Access được bật mặc định khi tạo bucket**, và **bucket ACL mặc định là private**. Muốn công khai dữ liệu phải đánh giá và cấu hình chính sách một cách có chủ đích. Đừng tắt Block Public Access chỉ để khiến một lệnh `curl` không ký thành công.
+According to current documentation, **Block Public Access is enabled by default on bucket creation**, and **the default bucket ACL is private**. Making data public requires deliberate evaluation and policy configuration. Never disable Block Public Access just to make an unsigned `curl` command succeed.
 
-**RAM policy** kiểm soát danh tính trong tài khoản, còn **bucket policy** là resource-based policy có thể kiểm soát principal, action, resource và điều kiện. **Object ACL** áp dụng riêng từng object. Với hệ thống có dữ liệu riêng tư, ưu tiên **bucket private + policy tối thiểu + signed URLs khi cần**, hơn là công khai toàn bộ bucket.
+**RAM policies** control identities within an account, while a **bucket policy** is a resource-based policy that can govern principals, actions, resources, and conditions. **Object ACLs** apply per individual object. For systems with private data, prefer **private bucket + least-privilege policies + signed URLs when needed**, rather than making an entire bucket public.
 
-### 8.2. Quyền cho những thao tác cơ bản
+### 8.2. Permissions for Basic Operations
 
-| Thao tác | Ví dụ OSS action | Khi nào cần |
+| Operation | Example OSS Action | When Needed |
 | --- | --- | --- |
-| Tạo bucket | `oss:PutBucket` | Admin/provisioning |
-| Liệt kê bucket trong tài khoản | `oss:ListBuckets` | Console, inventory |
-| Liệt kê object trong bucket | `oss:ListObjects` | Browse theo prefix |
-| Tải nội dung object | `oss:GetObject` | Backend, người dùng được phép |
-| Upload/tạo object | `oss:PutObject` | Upload service, client có STS |
-| Xóa object | `oss:DeleteObject` | Dọn dữ liệu theo quyền và retention |
-| Đọc thông tin bucket | `oss:GetBucketInfo` | Troubleshooting/monitoring |
-| Chỉnh ACL/policy | Quyền quản trị OSS tương ứng | Chỉ admin có kiểm soát |
+| Create bucket | `oss:PutBucket` | Admin/provisioning |
+| List buckets in account | `oss:ListBuckets` | Console, inventory |
+| List objects in bucket | `oss:ListObjects` | Prefix browsing |
+| Download object content | `oss:GetObject` | Backend, authorized users |
+| Upload/create object | `oss:PutObject` | Upload service, STS-enabled clients |
+| Delete object | `oss:DeleteObject` | Authorized cleanup per retention |
+| Read bucket info | `oss:GetBucketInfo` | Troubleshooting/monitoring |
+| Modify ACL/policy | Corresponding OSS admin permissions | Controlled admins only |
 
-**Quyền đọc một object không luôn đồng nghĩa quyền liệt kê bucket.** Backend có `oss:GetObject` trên `acs:oss:*:*:bucket/prefix/*` có thể đọc một key đã biết nhưng không nhất thiết dùng được lệnh list nếu thiếu `oss:ListObjects` đối với bucket. Ngược lại, list được danh sách file không tự cấp quyền tải tất cả object.
+**Permission to read an object does not always imply permission to list the bucket.** A backend with `oss:GetObject` on `acs:oss:*:*:bucket/prefix/*` can read a known key without necessarily being able to run list commands if it lacks `oss:ListObjects` on the bucket. Conversely, listing filenames does not automatically grant permission to download all objects.
 
-Ví dụ **custom RAM policy chỉ đọc** một prefix cụ thể, dành cho dịch vụ có quyền đọc tài liệu bài giảng:
+Example **read-only custom RAM policy** for a specific prefix, intended for a service authorized to read lecture materials:
 
 ~~~json
 {
@@ -463,179 +463,179 @@ Ví dụ **custom RAM policy chỉ đọc** một prefix cụ thể, dành cho d
 }
 ~~~
 
-Policy trên chỉ là **mẫu minh họa**: đổi tên bucket, điều kiện prefix và danh tính gắn policy theo nhu cầu thực tế. Không áp dụng trực tiếp trong production nếu chưa kiểm thử cú pháp và đánh giá những API hỗ trợ khác. Nếu ứng dụng chỉ cần đọc key đã biết, có thể **không cấp `ListObjects`**, giảm khả năng liệt kê tên object.
+This policy is **illustrative only**: adjust bucket names, prefix conditions, and attached identities to actual needs. Do not deploy directly to production without testing syntax and evaluating other required APIs. If the application only needs to read known keys, you can **omit `ListObjects`**, reducing object-name enumeration exposure.
 
-### 8.3. Presigned URL cho bucket private
+### 8.3. Presigned URLs for Private Buckets
 
-Với ảnh hoặc PDF riêng tư, backend kiểm tra quyền ứng dụng trước rồi tạo **presigned GET URL** ngắn hạn. Người nhận URL có thể sử dụng nó trong thời gian hiệu lực theo quyền đã ký, nhưng **không được truyền AccessKey Secret** cho browser.
+For private images or PDFs, the backend checks application permissions first and then generates a short-lived **presigned GET URL**. The recipient can use it within the validity window under the signed permissions, without **ever passing an AccessKey Secret** to the browser.
 
 ~~~mermaid
 sequenceDiagram
-  participant U as "Browser học viên"
-  participant API as "Backend kiểm tra owner"
+  participant U as "Student browser"
+  participant API as "Backend checking owner"
   participant OSS as "OSS private bucket"
   U->>API: GET /api/files/123/download
-  API->>API: Xác minh auth, tenant, ACL ứng dụng
-  API-->>U: Presigned URL TTL 5 phút
+  API->>API: Verify auth, tenant, app ACL
+  API-->>U: Presigned URL TTL 5 min
   U->>OSS: GET bucket-domain/key + signed query
-  OSS-->>U: Dữ liệu object nếu signature/policy hợp lệ
+  OSS-->>U: Object data if signature/policy valid
 ~~~
 
-**Chữ ký URL là quyền truy cập tạm thời theo URL**, không phải một “login session” riêng của người dùng. Ai có URL trong thời hạn có thể tải, nên hạn chế log URL đầy đủ, không chèn nó vào analytics bên thứ ba và tránh chia sẻ ngoài phạm vi được phép. Khi cần thu hồi sớm, phải thiết kế biện pháp thích hợp (thời hạn ngắn, đổi key/quyền, CDN token control, quy trình revoke) thay vì giả định có thể thu lại mọi URL đã phát.
+**A signed URL is temporary URL-scoped access**, not a user-bound login session. Anyone holding the URL before expiration can download the object, so avoid logging full URLs, embedding them in third-party analytics, or sharing them outside authorized boundaries. When early revocation is required, design appropriate controls (short TTLs, rotating keys/permissions, CDN token controls, revocation workflows) rather than assuming every issued URL can be recalled.
 
-Dùng **RAM role/STS** cho ECS, ACK, Function Compute và hệ thống backend khi có thể. Không hardcode AccessKey của tài khoản gốc hoặc RAM user dài hạn vào frontend/source code.
+Use **RAM roles/STS** for ECS, ACK, Function Compute, and backend systems whenever possible. Never hardcode root account or long-lived RAM user AccessKeys in frontend or source code.
 
-### 8.4. CORS không phải cơ chế phân quyền
+### 8.4. CORS Is Not an Access Control Mechanism
 
-Nếu SPA ở `https://app.example.com` gọi `https://media.example.com` hoặc OSS domain, browser sẽ kiểm tra **CORS**. Backend cần thiết lập AllowedOrigin/AllowedMethod/AllowedHeader phù hợp trên bucket hoặc tầng CDN.
+If an SPA at `https://app.example.com` calls `https://media.example.com` or an OSS domain, the browser enforces **CORS**. The backend/admin must configure appropriate AllowedOrigin/AllowedMethod/AllowedHeader rules on the bucket or CDN layer.
 
-- CORS cho phép hay chặn **browser JavaScript đọc response cross-origin**; nó **không thay thế** OSS authorization.
-- `AllowedOrigin=*` không tự cho phép người ngoài tải object private nếu IAM/bucket policy vẫn yêu cầu chữ ký.
-- Không cấu hình `*` bừa bãi cho các yêu cầu có credential; cần khai báo origin cụ thể và test preflight `OPTIONS` khi upload trực tiếp.
-- Khi upload bằng signed POST/PUT hoặc STS, CORS, quyền `PutObject` và điều kiện trên object key phải **đồng thời** hợp lệ.
+- CORS allows or blocks **browser JavaScript from reading cross-origin responses**; it **does not replace** OSS authorization.
+- `AllowedOrigin=*` does not let outsiders download private objects if IAM/bucket policies still require signatures.
+- Do not blindly configure `*` for credentialed requests; declare specific origins and test `OPTIONS` preflights for direct uploads.
+- When uploading via signed POST/PUT or STS, CORS, `PutObject` permissions, and object key conditions must **all** be valid simultaneously.
 
-### 8.5. Bảo vệ transport và dữ liệu
+### 8.5. Protecting Transport and Data
 
-- Ưu tiên **HTTPS**. Domain OSS mặc định hỗ trợ HTTPS; custom domain phải có TLS certificate ở OSS hoặc CDN tùy đường đi.
-- Cân nhắc **bucket policy từ chối HTTP** nếu yêu cầu bảo mật cần ép HTTPS.
-- Bật **server-side encryption** theo nhu cầu dữ liệu; xem quyền KMS khi dùng customer-managed keys.
-- Theo dõi thay đổi bucket ACL, policy, KMS, domain và lifecycle qua ActionTrail/log.
-- Không dùng một bucket public cho dữ liệu riêng của học viên chỉ vì frontend khó lấy URL; tách **public media** và **private submissions** ngay từ thiết kế.
+- Prefer **HTTPS**. Default OSS domains support HTTPS; custom domains must have TLS certificates configured on OSS or CDN depending on the path.
+- Consider a **bucket policy denying HTTP** if security requirements mandate HTTPS.
+- Enable **server-side encryption** based on data sensitivity; verify KMS permissions when using customer-managed keys.
+- Track changes to bucket ACLs, policies, KMS, domains, and lifecycle via ActionTrail/logs.
+- Do not use a public bucket for private student data simply because the frontend struggles to fetch URLs; separate **public media** and **private submissions** by design from the start.
 
-## 9. Thực hành với OSS Console và ossutil 2.0
+## 9. Hands-On with OSS Console and ossutil 2.0
 
-### 9.1. Điều kiện và phạm vi
+### 9.1. Prerequisites and Scope
 
-Bài lab sử dụng:
+The lab uses:
 
-| Hạng mục | Giá trị minh họa |
+| Item | Illustrative Value |
 | --- | --- |
 | Region | `ap-southeast-1` (Singapore) |
-| Bucket | Một tên ngẫu nhiên hợp lệ như `learning-lab-oss-2026-a7f3` |
+| Bucket | A valid random name such as `learning-lab-oss-2026-a7f3` |
 | Object key | `courses/17/notes.txt` |
-| Nội dung | Tệp văn bản **không nhạy cảm** |
+| Content | **Non-sensitive** text file |
 | ACL | **private** |
-| Endpoint public | `oss-ap-southeast-1.aliyuncs.com` |
-| Endpoint internal | `oss-ap-southeast-1-internal.aliyuncs.com` |
-| Công cụ | **Alibaba Cloud CLI V3.0.304+ với `aliyun ossutil`**, hoặc ossutil 2.0 standalone |
+| Public endpoint | `oss-ap-southeast-1.aliyuncs.com` |
+| Internal endpoint | `oss-ap-southeast-1-internal.aliyuncs.com` |
+| Tool | **Alibaba Cloud CLI V3.0.304+ with `aliyun ossutil`**, or standalone ossutil 2.0 |
 
-Cần quyền RAM tạo bucket và thao tác object trong **tài khoản lab**. Chỉ tạo bucket trong môi trường được ủy quyền, theo dõi hóa đơn và không đưa dữ liệu khách hàng thật vào lab. **Không bật public-read chỉ để thử tải anonymous**.
+You need RAM permissions to create buckets and manipulate objects in a **lab account**. Only create buckets in authorized environments, monitor billing, and never place real customer data in labs. **Do not enable public-read just to test anonymous downloads.**
 
-### 9.2. Tạo bucket qua Console
+### 9.2. Creating a Bucket via Console
 
-1. Vào **OSS Console → Buckets → Create Bucket**.
-2. Đặt tên duy nhất toàn hệ thống, chọn Region. Lưu ý **Region không thể đổi** sau khi tạo.
-3. Dùng **Standard storage** cho lab; chọn redundancy theo Region và mục đích, tránh tự giả định mặc định LRS/ZRS của mọi trường hợp.
-4. Đặt **ACL = Private** và giữ **Block Public Access = Enabled**.
-5. Xem tính năng **Versioning**, lifecycle và encryption. Nếu không cần thử lịch sử object, để versioning theo thiết kế lab.
-6. Tạo bucket, kiểm tra **Bucket Name**, **Region ID**, **Internet Access Domain Name** và **Internal Access Domain Name** trên trang Overview.
-7. Ghi lại tên bucket thực sự đã được tạo; đừng sao chép bucket giả định vào lệnh khác.
+1. Go to **OSS Console → Buckets → Create Bucket**.
+2. Choose a globally unique name and select a Region. Remember **the Region cannot be changed** after creation.
+3. Use **Standard storage** for the lab; choose redundancy according to Region and purpose rather than assuming LRS/ZRS defaults for every case.
+4. Set **ACL = Private** and keep **Block Public Access = Enabled**.
+5. Review **Versioning**, lifecycle, and encryption options. If you do not need to test object history, configure versioning per lab design.
+6. Create the bucket, and inspect **Bucket Name**, **Region ID**, **Internet Access Domain Name**, and **Internal Access Domain Name** on the Overview page.
+7. Record the exact bucket name created; do not copy placeholder names into subsequent commands.
 
-### 9.3. Ví dụ CLI: upload, liệt kê, xem thông tin và download
+### 9.3. CLI Examples: Upload, List, Inspect Metadata, and Download
 
-Nếu dùng Alibaba Cloud CLI tích hợp ossutil 2.0, cần cấu hình profile/Region và credential hợp lệ theo hướng dẫn CLI. Trong hệ thống thực, ưu tiên RAM role hoặc STS; với lab chỉ dùng credential được ủy quyền và không in secret ra terminal/log.
+If using Alibaba Cloud CLI with integrated ossutil 2.0, configure a valid profile/Region and credentials following the CLI guide. In production systems, prefer RAM roles or STS; in labs, use only authorized credentials and never print secrets to terminals/logs.
 
-Các lệnh sau dành cho **Bash trên Linux/macOS**. Hãy thay `BUCKET` bằng **tên bucket vừa tạo**:
+The following commands are for **Bash on Linux/macOS**. Replace `BUCKET` with the **bucket name you just created**:
 
 ~~~bash
-# Ví dụ: sửa giá trị cho bucket THẬT trong môi trường được phép.
+# Example: change value to a REAL bucket in an authorized environment.
 BUCKET="learning-lab-oss-2026-a7f3"
 
-# Kiểm tra phiên bản CLI; lệnh sau yêu cầu CLI hỗ trợ 'aliyun ossutil'.
+# Check CLI version; the commands below require CLI support for 'aliyun ossutil'.
 aliyun version
 
-# Tạo file test cục bộ, không có dữ liệu cá nhân.
+# Create a local test file with no personal data.
 printf 'OSS bucket/object/key/endpoint lab\n' > oss-lab-note.txt
 
-# Tải file lên với object key có prefix.
+# Upload the file to an object key with a prefix.
 aliyun ossutil cp ./oss-lab-note.txt "oss://$BUCKET/courses/17/notes.txt"
 
-# Liệt kê object trong prefix.
+# List objects under the prefix.
 aliyun ossutil ls "oss://$BUCKET/courses/17/" --recursive
 
-# Đọc metadata và loại object.
+# Read object metadata and type.
 aliyun ossutil stat "oss://$BUCKET/courses/17/notes.txt"
 
-# Tải object về bản local khác để so byte.
+# Download the object to another local file for byte comparison.
 aliyun ossutil cp "oss://$BUCKET/courses/17/notes.txt" ./notes-from-oss.txt
 
-# So sánh bằng công cụ local; nếu giống nhau sẽ không có output.
+# Compare with local tool; identical files produce no output.
 cmp oss-lab-note.txt notes-from-oss.txt
 ~~~
 
-**Không chạy lại `cp` vào một object key đang dùng ở production** chỉ để thử: upload cùng key có thể **ghi đè current object** nếu versioning không bật. Đối với ứng dụng thực, tạo key bất biến hoặc kiểm soát overwrite và phiên bản theo yêu cầu.
+**Do not re-run `cp` onto an active production object key** just to test: uploading the same key can **overwrite the current object** if versioning is off. For real applications, generate immutable keys or control overwrites and versions intentionally.
 
-**Cú pháp khác nhau theo công cụ:** nếu cài ossutil standalone, dùng `ossutil cp ...` thay cho `aliyun ossutil cp ...`. Alibaba Cloud CLI đời cũ có `aliyun oss` (ossutil 1.0), một số tham số, default signature và lệnh khác; không trộn script giữa hai phiên bản mà không kiểm thử.
+**Syntax differs by tool:** if standalone ossutil is installed, use `ossutil cp ...` instead of `aliyun ossutil cp ...`. Older Alibaba Cloud CLI versions have `aliyun oss` (ossutil 1.0), where some flags, default signatures, and commands differ; do not mix scripts across versions without testing.
 
-### 9.4. Kiểm tra private URL và tạo signed URL
+### 9.4. Testing Private URLs and Generating Signed URLs
 
-Từ máy có thể kết nối Internet, kiểm tra URL **không ký**:
+From a machine with Internet connectivity, test an **unsigned** URL:
 
 ~~~bash
-# Thay bucket bằng bucket thực, object đã upload; KHÔNG đổi ACL.
+# Replace with real bucket and uploaded object; DO NOT change ACL.
 curl -I "https://$BUCKET.oss-ap-southeast-1.aliyuncs.com/courses/17/notes.txt"
 ~~~
 
-Với object **private**, request anonymous thường bị từ chối. Không coi `403 AccessDenied` là lỗi network nếu tên bucket và endpoint đã phân giải đúng; đây có thể là **kết quả bảo mật mong đợi**.
+For a **private** object, anonymous requests are normally denied. Do not treat `403 AccessDenied` as a network failure if the bucket name and endpoint resolved properly; this may be the **expected security behavior**.
 
-Tạo **presigned GET URL** với hiệu lực ngắn, bằng **ossutil 2.0**:
+Generate a short-lived **presigned GET URL** using **ossutil 2.0**:
 
 ~~~bash
-# Xuất URL có chữ ký; không công khai output trong log hoặc ticket.
+# Output signed URL; do not expose the output in logs or tickets.
 aliyun ossutil presign "oss://$BUCKET/courses/17/notes.txt" --expires-duration 5m
 ~~~
 
-Sao chép URL do công cụ trả về và thử tải trong giới hạn hợp lệ. Khi hết hạn, cùng URL có thể bị từ chối dù object vẫn tồn tại. **Không sửa key, Region, HTTP method hoặc tham số query sau khi ký**; những thay đổi đó có thể dẫn đến `SignatureDoesNotMatch` hoặc lỗi signature khác.
+Copy the returned URL and test downloading within the validity window. Once expired, the same URL may be rejected even though the object still exists. **Do not modify the key, Region, HTTP method, or query parameters after signing**; such edits can cause `SignatureDoesNotMatch` or other signature errors.
 
-Lưu ý khác biệt giữa `GET` và `HEAD`: URL được ký cho phương thức GET **không nhất thiết hợp lệ cho HEAD**. Đừng chỉ dùng `curl -I` (HEAD) để phán đoán một presigned **GET** URL hỏng; thử GET đúng method bằng công cụ phù hợp.
+Note the difference between `GET` and `HEAD`: a URL signed for GET **is not necessarily valid for HEAD**. Do not use `curl -I` (HEAD) alone to conclude a presigned **GET** URL is broken; test GET with the matching method using an appropriate tool.
 
-### 9.5. Kiểm thử internal endpoint từ ECS cùng Region
+### 9.5. Testing the Internal Endpoint from Same-Region ECS
 
-Chỉ khi có ECS trong Alibaba Cloud cùng Region và quyền hợp lệ:
+Only when you have an ECS instance in Alibaba Cloud in the same Region with valid permissions:
 
-1. Xác định **OSS internal endpoint** ở phần Overview của bucket.
-2. Cấu hình SDK/ossutil sử dụng endpoint `https://oss-ap-southeast-1-internal.aliyuncs.com` theo cách của phiên bản SDK/CLI đó.
-3. Đọc cùng key bằng SDK/ossutil với credential có quyền `GetObject`.
-4. Ghi nhận kết nối, thời gian và traffic, đối chiếu với public endpoint.
-5. Từ **laptop ngoài Alibaba Cloud**, không mong `-internal` truy cập công khai như public domain.
+1. Identify the **OSS internal endpoint** in the bucket's Overview section.
+2. Configure the SDK/ossutil to use `https://oss-ap-southeast-1-internal.aliyuncs.com` according to that SDK/CLI version's conventions.
+3. Read the same key using SDK/ossutil with credentials having `GetObject` permission.
+4. Observe connectivity, latency, and traffic, comparing against the public endpoint.
+5. From a **laptop outside Alibaba Cloud**, do not expect `-internal` to be publicly reachable like the public domain.
 
-Một endpoint private **không tự cho phép** máy on-premises đi đến OSS; muốn dùng qua CEN/peering phải xem yêu cầu route/VIP CIDR và DNS của sản phẩm.
+A private endpoint **does not automatically allow** on-premises machines to reach OSS; accessing it over CEN/peering requires checking routing/VIP CIDR and DNS requirements of the product.
 
-### 9.6. Khi kết thúc lab
+### 9.6. Cleaning Up After the Lab
 
-Dọn dữ liệu có kiểm soát; không xóa bucket dùng chung. Chỉ khi xác nhận đây là **bucket riêng của lab** và không có dependency:
+Clean up resources carefully; never delete shared buckets. Only after confirming this is a **lab-only bucket** with no dependencies:
 
 ~~~bash
-# THAO TÁC XÓA: chỉ áp dụng cho bucket lab do chính bạn tạo.
+# DELETE OPERATION: apply only to lab buckets you created yourself.
 aliyun ossutil rm "oss://$BUCKET/courses/17/notes.txt"
 
-# Xác minh bucket không còn object, incomplete multipart parts,
-# các version cũ/delete markers và tài nguyên phụ thuộc.
+# Verify the bucket has no objects, incomplete multipart parts,
+# old versions/delete markers, or dependent resources.
 aliyun ossutil ls "oss://$BUCKET" --recursive
 
-# Chỉ xóa bucket nếu thật sự rỗng và không còn người dùng khác.
+# Only remove the bucket if truly empty and unused by others.
 # aliyun ossutil rb "oss://$BUCKET"
 ~~~
 
-Việc xóa object trong bucket bật **versioning** có thể chỉ tạo delete marker; **các version lịch sử vẫn tiếp tục phát sinh phí**. Kiểm tra Billing, lifecycle, multipart parts và resource retention trước khi kết thúc. Không tự xóa bucket production theo hướng dẫn của một bài lab.
+Deleting an object in a **versioning-enabled** bucket may only create a delete marker; **historical versions still incur charges**. Check Billing, lifecycle rules, multipart parts, and resource retention before wrapping up. Never delete a production bucket based on a lab instruction.
 
-## 10. Thiết kế bucket, key và endpoint cho nền tảng học tập
+## 10. Designing Buckets, Keys, and Endpoints for a Learning Platform
 
-### 10.1. Tách phạm vi truy cập bằng bucket
+### 10.1. Separating Access Scopes with Buckets
 
-Một mô hình minh họa:
+Illustrative design:
 
-| Bucket | Dữ liệu | ACL | Cách truy cập |
+| Bucket | Data | ACL | Access Pattern |
 | --- | --- | --- | --- |
-| `learning-public-assets-prod` | Thumbnail, cover, CSS/JS công khai | Private hoặc public-read có kiểm soát theo kiến trúc CDN | Custom domain/CDN, policy phù hợp |
-| `learning-lesson-content-prod` | Video bài giảng có bản quyền, PDF khóa học | Private | Backend kiểm tra license; phát URL có chữ ký hoặc CDN token |
-| `learning-submissions-prod` | Bài tập và tệp riêng của học viên | **Private + Block Public Access** | Backend/worker có RAM role; signed GET/PUT theo quyền |
-| `learning-backups-prod` | Backup database và nội dung quan trọng | **Private + encryption + retention** | Chỉ automation/khôi phục được phê duyệt |
-| `learning-oss-lab-*` | File thử nghiệm | Private | Console/ossutil trong tài khoản lab |
+| `learning-public-assets-prod` | Thumbnails, covers, public CSS/JS | Private or controlled public-read per CDN architecture | Custom domain/CDN, appropriate policy |
+| `learning-lesson-content-prod` | Licensed lecture videos, course PDFs | Private | Backend verifies license; issues signed URLs or CDN tokens |
+| `learning-submissions-prod` | Student assignments and private files | **Private + Block Public Access** | Backend/workers with RAM role; authorized signed GET/PUT |
+| `learning-backups-prod` | Database backups and critical content | **Private + encryption + retention** | Approved automation/restore principals only |
+| `learning-oss-lab-*` | Experimental test files | Private | Console/ossutil in lab account |
 
-Không nhất thiết tạo bucket riêng cho từng người dùng; điều đó gây khó quản lý quota và policy. Thường dùng **một số bucket theo loại dữ liệu/Region/môi trường**, rồi chia bằng prefix/tenant ID và RAM/bucket policy. Khi yêu cầu cô lập pháp lý hoặc quản trị rất cao, có thể tách bucket hoặc tài khoản theo tenant.
+You do not need a separate bucket per user; that makes quota and policy management difficult. Typically use **a small set of buckets organized by data type/Region/environment**, then partition via prefixes/tenant IDs and RAM/bucket policies. When legal or governance isolation requirements are very strict, separate buckets or accounts per tenant may be appropriate.
 
-### 10.2. Mẫu quy ước key
+### 10.2. Key Naming Convention Template
 
 ~~~text
 courses/
@@ -655,166 +655,166 @@ system/
   audit/{yyyy}/{mm}/{dd}/{eventId}.jsonl
 ~~~
 
-Những dấu `{...}` là placeholder nghiệp vụ do ứng dụng sinh ra; không để người dùng gửi trực tiếp `tenantId` tùy ý mà không kiểm tra quyền. Nên lưu **bucket + key + owner + object version** vào bảng metadata thay vì chỉ lưu một URL có chữ ký rồi không thể sử dụng sau khi TTL hết.
+The `{...}` tokens are application-generated business placeholders; never allow users to supply arbitrary `tenantId` values without permission checks. Store **bucket + key + owner + object version** in a metadata table rather than storing only a signed URL that stops working once its TTL expires.
 
-Khi upload trực tiếp từ browser:
+For direct browser uploads:
 
-1. Browser đăng nhập vào backend và yêu cầu quyền upload.
-2. Backend xác minh tenant, loại file, giới hạn dung lượng và sinh **object key server-side**.
-3. Backend cấp STS hoặc signed upload request được giới hạn **bucket/key, TTL, content-type/size** theo cơ chế được chọn.
-4. Browser upload đến OSS; nếu cross-origin thì CORS phải đúng.
-5. Backend kiểm tra object đã upload, scan/validate theo chính sách, rồi chuyển trạng thái `PENDING → READY` và phát URL đọc phù hợp.
-6. Không dùng original filename làm khóa quyền, không tin Content-Type do client tự gửi.
+1. Browser logs into the backend and requests upload permission.
+2. Backend verifies tenant, file type, and size limit, and generates the **object key server-side**.
+3. Backend issues STS credentials or a signed upload request constrained by **bucket/key, TTL, and content-type/size** per the chosen mechanism.
+4. Browser uploads to OSS; if cross-origin, CORS must be configured properly.
+5. Backend verifies the uploaded object, scans/validates per policy, transitions status `PENDING → READY`, and issues appropriate read URLs.
+6. Never use original filenames as authorization keys, and never trust client-supplied `Content-Type` values blindly.
 
-### 10.3. Chọn endpoint theo tác vụ
+### 10.3. Choosing Endpoints by Workload
 
-| Luồng | Endpoint/đường phân phối nên cân nhắc | Ghi chú |
+| Flow | Endpoint / Delivery Path to Consider | Notes |
 | --- | --- | --- |
-| ECS Spring Boot cùng Region đọc/ghi object | **OSS internal endpoint** | IAM vẫn cần; không tự miễn phí mọi API và request |
-| Người dùng xem ảnh công khai | **Custom domain + CDN** | HTTPS, cache key, object visibility và forced-download policy |
-| Học viên tải tài liệu private | **Signed URL** trên OSS/custom domain hoặc token CDN phù hợp | Kiểm tra quyền trước, TTL ngắn, không log URL |
-| User upload trực tiếp | Public OSS endpoint/custom domain phù hợp, signed POST/PUT hoặc STS | CORS, policy key prefix, kiểm soát file |
-| Người dùng xa Region upload video lớn | **Transfer acceleration** nếu thực sự hiệu quả | Phải bật; có chi phí thêm, benchmark trước |
-| Ứng dụng có IPv6-only connectivity | **Dual-stack endpoint** nếu Region hỗ trợ | Kiểm tra DNS, route và SDK |
-| Hạ tầng cần private network isolation | **PrivateLink** theo hỗ trợ | Endpoint/policy và phí riêng |
+| Same-Region ECS Spring Boot reading/writing objects | **OSS internal endpoint** | IAM is still required; does not make all APIs/requests free |
+| Users viewing public images | **Custom domain + CDN** | HTTPS, cache keys, object visibility, and forced-download policy |
+| Students downloading private materials | **Signed URL** on OSS/custom domain or appropriate CDN token | Verify permissions first, short TTL, do not log URLs |
+| Direct user uploads | Public OSS endpoint/custom domain as suited, signed POST/PUT or STS | CORS, key prefix policies, file validation |
+| Distant users uploading large videos | **Transfer acceleration** if genuinely effective | Must be enabled; extra cost, benchmark first |
+| IPv6-only connectivity apps | **Dual-stack endpoint** if supported by Region | Verify DNS, routing, and SDK |
+| Infrastructure requiring private network isolation | **PrivateLink** where supported | Dedicated endpoint/policies and separate pricing |
 
-## 11. Các lỗi thường gặp và cách xử lý
+## 11. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách điều tra |
+| Symptom | Common Cause | How to Investigate |
 | --- | --- | --- |
-| Tạo bucket báo tên đã tồn tại | Tên trùng bucket của tài khoản khác trên OSS | Đổi tên thêm hậu tố duy nhất |
-| Tạo bucket báo invalid name | Dùng chữ hoa, dấu gạch dưới, ký tự đặc biệt, sai độ dài | Quy tắc `a-z`, số, `-`, 3–63 ký tự |
-| SDK gọi sai Region | Endpoint không khớp Region bucket hoặc V4 signing region | Xem Region ID và endpoint từ OSS Console, cấu hình lại client |
-| URL trả `NoSuchBucket` | Hostname gõ sai hoặc bucket không tồn tại | Kiểm tra bucket name, domain, Region |
-| URL trả `NoSuchKey` / 404 | Object key khác ký tự hoa/thường, prefix/key sai, current version là delete marker | List đúng prefix/versions với quyền phù hợp |
-| `AccessDenied` / 403 | Bucket private, Block Public Access, thiếu RAM/bucket policy, sai phương thức yêu cầu | Xác minh auth + policy, không bật public bừa bãi |
-| `SignatureDoesNotMatch` | Sai secret/region/canonical path, URL bị encode lại, thay query sau khi ký | Sinh lại bằng SDK/ossutil V4, giữ nguyên URL/method |
-| `PublicEndpointForbidden` | Chính sách default public endpoint trên bucket ở Region Trung Quốc đại lục đối với nhóm người dùng bị ảnh hưởng | Dùng custom domain/CNAME theo tài liệu |
-| Trình duyệt download ảnh thay vì hiển thị | `x-oss-force-download`, `Content-Disposition: attachment` hoặc MIME sai | Kiểm tra response headers, map custom domain cho preview |
-| DNS custom domain đã trỏ nhưng truy cập lỗi | Chưa map domain với bucket, sai CNAME target, TLS cert lỗi hoặc DNS TTL | Map trước, kiểm tra DNS, HTTPS và host |
-| HTTPS lỗi chứng chỉ | Custom domain không có cert hoặc cert không khớp | Cấu hình certificate tại OSS/CDN tương ứng |
-| ECS không kết nối `-internal` | ECS ở Region khác, DNS/route/VIP CIDR sai | Kiểm tra Region, private DNS, route, security group |
-| Browser báo CORS nhưng cURL/signed URL dùng được | CORS origin/method/header/preflight chưa đúng | Kiểm tra preflight OPTIONS, AllowedOrigin/Methods/Headers |
-| List thấy key nhưng không tải object | Có `ListObjects` nhưng thiếu `GetObject`, key riêng bị deny | Kiểm tra hành động, resource ARN và condition |
-| Upload làm file cũ biến mất | Ghi đè cùng key khi versioning disabled | Dùng key bất biến, bật versioning/backup phù hợp |
-| Đã xóa key nhưng phí storage còn | Bucket bật versioning, noncurrent versions hoặc multipart parts tồn tại | Kiểm tra versions/delete markers/lifecycle |
-| Thông số ETag không khớp MD5 local | Multipart upload, encryption hoặc xử lý ảnh | Dùng checksum thích hợp, không xem ETag luôn là MD5 |
-| CDN vẫn trả file cũ | URL không đổi, TTL cache chưa hết | Key/version mới hoặc purge theo kế hoạch |
-| Lỗi download object ở Archive/Cold Archive | Object cần restore và có latency/chi phí retrieval | Kiểm tra storage class, yêu cầu restore phù hợp |
-| AccessKey bị lộ qua frontend | Đưa AK/SK vào JavaScript hoặc signed URL vào log analytics | Thu hồi credential, dùng STS/signed URL ngắn hạn, audit |
+| Bucket creation fails: name exists | Name collides with another account's bucket on OSS | Rename with a unique suffix |
+| Bucket creation fails: invalid name | Uppercase, underscores, special characters, wrong length | Follow `a-z`, digits, `-`, 3–63 chars |
+| SDK calls wrong Region | Endpoint mismatches bucket Region or V4 signing region | Check Region ID and endpoint in OSS Console, reconfigure client |
+| URL returns `NoSuchBucket` | Misspelled hostname or bucket does not exist | Verify bucket name, domain, Region |
+| URL returns `NoSuchKey` / 404 | Key case mismatch, wrong prefix/key, current version is a delete marker | List exact prefix/versions with proper permissions |
+| `AccessDenied` / 403 | Private bucket, Block Public Access, missing RAM/bucket policy, wrong request method | Verify auth + policies; do not blindly enable public access |
+| `SignatureDoesNotMatch` | Wrong secret/region/canonical path, URL re-encoded, query altered after signing | Regenerate with SDK/ossutil V4; keep URL/method intact |
+| `PublicEndpointForbidden` | Default public endpoint restriction on Mainland China buckets for affected users | Use a custom domain/CNAME per documentation |
+| Browser downloads image instead of displaying | `x-oss-force-download`, `Content-Disposition: attachment`, or wrong MIME | Inspect response headers; map custom domain for preview |
+| Custom domain DNS points correctly but access fails | Domain not mapped to bucket, wrong CNAME target, TLS cert error, or DNS TTL | Map first, verify DNS, HTTPS, and host |
+| HTTPS certificate error | Custom domain lacks a cert or cert mismatches | Configure certificate on OSS or CDN accordingly |
+| ECS cannot reach `-internal` | ECS in different Region, DNS/route/VIP CIDR issue | Check Region, private DNS, routes, security groups |
+| Browser reports CORS error while cURL/signed URL works | CORS origin/method/header/preflight misconfigured | Inspect `OPTIONS` preflight, AllowedOrigin/Methods/Headers |
+| Key appears in list but object download fails | Has `ListObjects` without `GetObject`, or specific key denied | Check actions, resource ARNs, and conditions |
+| Upload makes old file disappear | Overwrote same key while versioning is disabled | Use immutable keys, enable appropriate versioning/backups |
+| Deleted key yet storage charges remain | Bucket has versioning enabled, noncurrent versions, or multipart parts | Inspect versions/delete markers/lifecycle |
+| ETag does not match local MD5 | Multipart upload, encryption, or image processing | Use appropriate checksums; do not assume ETag is always MD5 |
+| CDN still serves old file | URL unchanged, cache TTL not expired | New key/version or planned purge |
+| Download fails for Archive/Cold Archive object | Object needs restore and has retrieval latency/cost | Check storage class, issue appropriate restore request |
+| AccessKey leaked via frontend | Embedded AK/SK in JavaScript or signed URLs in analytics logs | Revoke credentials, use short-lived STS/signed URLs, audit |
 
-**Thứ tự chẩn đoán nên dùng:** **bucket tồn tại? → key và version đúng? → Region/endpoint đúng? → DNS/TLS kết nối được? → authentication và permissions? → storage class/restore? → CORS/browser headers? → CDN cache?**. Luôn ghi nhận **HTTP status, OSS error code và Request ID** khi có để tìm lỗi chính xác; không chỉ nhìn thông báo “file không mở được”.
+**Recommended diagnostic order:** **does the bucket exist? → are key and version correct? → are Region/endpoint correct? → do DNS/TLS connect? → authentication and permissions? → storage class/restore? → CORS/browser headers? → CDN cache?** Always capture **HTTP status, OSS error code, and Request ID** when available to pinpoint failures rather than just looking at "file won't open."
 
-## 12. Giám sát, chi phí và nguyên tắc vận hành
+## 12. Monitoring, Cost, and Operational Principles
 
-### 12.1. Chi phí OSS đến từ những đâu?
+### 12.1. Where Do OSS Costs Come From?
 
-Tùy loại bucket/storage class và Region, chi phí có thể bao gồm:
+Depending on bucket type/storage class and Region, costs may include:
 
-- **Storage capacity**: bytes lưu trữ theo thời gian, kể cả **historical versions**.
-- **Requests**: PUT, GET, LIST, multipart và các API liên quan theo chính sách.
-- **Data transfer**: outbound Internet/đường truyền liên Region/CDN theo luồng.
-- **Retrieval/restore**: với Infrequent Access/Archive/Cold Archive có thể có phí và thời gian xử lý khác Standard.
-- **Transfer acceleration/CDN**: chi phí riêng khi bật.
-- **Snapshots/logging/KMS/monitoring**: dịch vụ bổ sung theo cấu hình.
-- **Incomplete multipart uploads**: các part chưa complete có thể vẫn lưu và phát sinh phí.
+- **Storage capacity**: bytes stored over time, including **historical versions**.
+- **Requests**: PUT, GET, LIST, multipart, and related API calls per pricing policy.
+- **Data transfer**: outbound Internet, cross-Region transfer, or CDN traffic depending on the flow.
+- **Retrieval/restore**: Infrequent Access/Archive/Cold Archive may incur different fees and processing times than Standard.
+- **Transfer acceleration/CDN**: separate charges when enabled.
+- **Snapshots/logging/KMS/monitoring**: auxiliary services based on configuration.
+- **Incomplete multipart uploads**: uncompleted parts can stay stored and incur charges.
 
-**Internal OSS traffic** trong điều kiện hỗ trợ thường không tính phí outbound như Internet traffic, nhưng **không có nghĩa mọi thao tác OSS nội bộ miễn phí**: phí storage và request vẫn có thể áp dụng. Giá và quota phải kiểm tra trên Billing/OSS Console theo Region và loại tài nguyên đang dùng.
+**Internal OSS traffic** under supported conditions generally does not incur outbound fees like Internet traffic, but **that does not mean all internal OSS operations are free**: storage and request fees can still apply. Always verify pricing and quotas in Billing/OSS Console for the specific Region and resource types in use.
 
-### 12.2. Các metric/kiểm tra nên có
+### 12.2. Metrics and Checks to Have in Place
 
-| Nhóm | Câu hỏi cần theo dõi |
+| Group | Questions to Monitor |
 | --- | --- |
-| **Storage** | Tổng bytes, số object, loại storage class, tỷ lệ version cũ |
-| **Traffic** | Outbound Internet, CDN cache hit, cross-region transfer, download spikes |
-| **Request volume** | GET/PUT/LIST và tỷ lệ 4xx/5xx, retry storms |
-| **Security** | Bucket nào thay ACL/policy, Block Public Access có bị tắt không? |
-| **Domain/TLS** | Custom domain/CNAME hợp lệ, certificate sắp hết hạn? |
-| **Data integrity** | Checksum có đúng, restore kiểm thử có thành công? |
-| **Lifecycle** | Object cũ, noncurrent versions, incomplete multipart upload đã được dọn chưa? |
-| **Cost** | Storage/egress/request/acceleration/CDN tăng đột biến ở bucket nào? |
-| **Application** | Key mapping trong database, uploads đang PENDING lâu, signed URL lỗi? |
+| **Storage** | Total bytes, object count, storage class breakdown, ratio of old versions |
+| **Traffic** | Outbound Internet, CDN cache hit ratio, cross-region transfer, download spikes |
+| **Request volume** | GET/PUT/LIST rates and 4xx/5xx ratios, retry storms |
+| **Security** | Which buckets changed ACL/policy, was Block Public Access disabled? |
+| **Domain/TLS** | Are custom domains/CNAMEs valid, are certificates nearing expiration? |
+| **Data integrity** | Are checksums valid, do restore tests succeed? |
+| **Lifecycle** | Are old objects, noncurrent versions, and incomplete multipart uploads cleaned up? |
+| **Cost** | Which bucket is seeing spikes in storage/egress/requests/acceleration/CDN? |
+| **Application** | Database key mappings, uploads stuck in PENDING, signed URL failures? |
 
-Dùng **CloudMonitor/OSS logging/ActionTrail** và hệ thống application metrics phù hợp; đặt cảnh báo theo bucket/đường phân phối. Tránh ghi toàn bộ signed URL, AccessKey hoặc dữ liệu riêng tư vào log tập trung.
+Use **CloudMonitor/OSS logging/ActionTrail** alongside appropriate application metrics; configure alerts per bucket and delivery path. Avoid writing full signed URLs, AccessKeys, or private data to centralized logs.
 
-### 12.3. Checklist bảo mật khi bàn giao OSS
+### 12.3. Security Handover Checklist for OSS
 
-- Bucket có **owner, Region và purpose** rõ ràng.
-- Bucket private mặc định; public-read chỉ cho dữ liệu đã phân loại công khai.
-- Không dùng `public-read-write`; Block Public Access chỉ được chỉnh sau review.
-- RAM role/STS với quyền tối thiểu theo bucket/prefix và hành động.
-- HTTPS và custom domain certificate hợp lệ.
-- CORS chỉ mở origin/method cần thiết, không dùng nó làm cơ chế auth.
-- KMS/at-rest encryption, lifecycle/retention phù hợp.
-- Versioning/backup được chọn theo yêu cầu khôi phục, có thử restore.
-- Trước khi đổi tên bucket/Region, có kế hoạch **migrate**, DNS cutover và đối soát object.
-- Billing alert, log retention và quy trình thu hồi credential.
+- Bucket has a clear **owner, Region, and purpose**.
+- Bucket is private by default; public-read is used only for explicitly classified public data.
+- Never use `public-read-write`; Block Public Access is modified only after review.
+- RAM roles/STS enforce least privilege scoped by bucket/prefix and action.
+- HTTPS and custom domain certificates are valid.
+- CORS opens only required origins/methods and is never treated as auth.
+- KMS/at-rest encryption and lifecycle/retention match requirements.
+- Versioning/backups align with recovery objectives, with tested restores.
+- Before changing bucket names/Regions, establish a **migration**, DNS cutover, and object reconciliation plan.
+- Billing alerts, log retention, and credential revocation procedures are in place.
 
-## 13. Bài tập tình huống và câu hỏi tự kiểm tra
+## 13. Case Study Exercise and Self-Check Questions
 
-### Tình huống: hệ thống quản lý bài giảng và bài nộp
+### Scenario: Lecture and Submission Management System
 
-Một nền tảng giáo dục triển khai Spring Boot trên ECS Singapore. Hệ thống có:
+An educational platform deploys Spring Boot on ECS in Singapore. The system has:
 
-- **100.000 tệp ảnh/thumbnail** được phép hiển thị công khai trên web và mobile.
-- **20.000 video bài giảng** chỉ dành cho người đã mua khóa học.
-- **Bài nộp và hồ sơ học viên** tuyệt đối không được truy cập anonymous.
-- ECS và backend cùng Region với OSS; học viên ở nhiều quốc gia.
-- Yêu cầu: tối ưu hiệu năng, có CDN khi phù hợp, có audit và hạn chế chi phí.
+- **100,000 image/thumbnail files** permitted for public display on web and mobile.
+- **20,000 lecture videos** accessible only to users who purchased a course.
+- **Student submissions and records** strictly barred from anonymous access.
+- ECS and backend run in the same Region as OSS; learners reside in multiple countries.
+- Requirements: optimize performance, use CDN where appropriate, maintain auditability, and control costs.
 
-**Nhiệm vụ thực hiện:**
+**Tasks:**
 
-1. Đề xuất **số bucket** và mục đích mỗi bucket: public assets, paid content, private submissions, backup; giải thích vì sao không cần một bucket cho từng user.
-2. Chọn Region và lý do; nêu những việc cần làm nếu phải chuyển bucket sang Region khác.
-3. Thiết kế quy tắc tên bucket hợp lệ và ví dụ ba key: avatar, video bài học, bài nộp của tenant.
-4. Giải thích **`courses/2026/17/intro.mp4`** là key hay một cấu trúc thư mục vật lý.
-5. Viết **public endpoint, internal endpoint, bucket domain và URL object** cho bucket mẫu tại `ap-southeast-1`.
-6. Đề xuất luồng **ECS → OSS internal endpoint** và **mobile → CDN/custom domain**; trình bày cách kiểm tra chênh lệch băng thông và chi phí.
-7. Tạo sơ đồ xác thực cho video trả phí: backend kiểm tra quyền mua khóa học, phát signed URL hạn ngắn, client tải object private.
-8. Chọn policy/RAM scope chỉ cho phép backend đọc prefix `courses/paid/*`; phân biệt quyền `ListObjects` và `GetObject`.
-9. Nêu cách browser upload thẳng vào OSS mà không đưa AccessKey dài hạn vào JavaScript; cần CORS và kiểm tra file ra sao.
-10. Thử lỗi `403` khi GET object private không ký và chứng minh không cần đổi ACL để khắc phục.
-11. Phân tích sự khác biệt giữa **object metadata Content-Type**, **Content-Disposition** và **chính sách forced download của domain OSS mặc định**.
-12. Lập kế hoạch lifecycle/versioning để phòng xóa nhầm mà vẫn không để các bản cũ tích lũy chi phí vô hạn.
+1. Propose the **number of buckets** and purpose of each: public assets, paid content, private submissions, backups; explain why a bucket per user is unnecessary.
+2. Choose a Region and justify it; list the steps required if a bucket must move to another Region.
+3. Design valid bucket naming rules and three example keys: avatar, lesson video, tenant submission.
+4. Explain whether **`courses/2026/17/intro.mp4`** is a key or a physical directory structure.
+5. Write the **public endpoint, internal endpoint, bucket domain, and object URL** for a sample bucket in `ap-southeast-1`.
+6. Propose the **ECS → OSS internal endpoint** and **mobile → CDN/custom domain** flows; explain how to verify bandwidth and cost differences.
+7. Design an authorization flow for paid videos: backend verifies course purchase, issues short-lived signed URLs, client fetches the private object.
+8. Select a RAM/policy scope allowing the backend to read only the `courses/paid/*` prefix; distinguish `ListObjects` from `GetObject`.
+9. Explain how browsers can upload directly to OSS without embedding long-lived AccessKeys in JavaScript; describe required CORS and file checks.
+10. Test a `403` on an unsigned GET of a private object and demonstrate that changing the ACL is not the right fix.
+11. Analyze the difference between **object metadata `Content-Type`**, **`Content-Disposition`**, and the **forced-download policy of default OSS domains**.
+12. Plan lifecycle/versioning to protect against accidental deletion without letting old versions accumulate unbounded costs.
 
-### Tiêu chí đạt
+### Grading Criteria
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 | --- | --- |
-| **Kiến trúc đúng** | Phân biệt OSS object, ECS disk, NAS; dùng bucket cho đúng phạm vi |
-| **Key** | Chuỗi UTF-8 có phân biệt hoa/thường, không nhầm thư mục ảo với Linux folder |
-| **Endpoint** | Tách Region ID, public/internal service endpoint, bucket hostname và URL |
-| **Bảo mật** | Private bucket, RAM least privilege, signed URL ngắn hạn, không AK/SK ở browser |
-| **Tích hợp** | ossutil upload/list/stat/download, CORS, DNS/CNAME và HTTPS |
-| **Vận hành** | Có versioning, lifecycle, cost monitoring, handling 403/404, khôi phục |
-| **Tính đúng** | Không nhầm domain công cộng với quyền public; hiểu forced download |
+| **Sound architecture** | Distinguishes OSS objects, ECS disks, and NAS; scopes buckets properly |
+| **Keys** | Case-sensitive UTF-8 strings; does not confuse virtual folders with Linux folders |
+| **Endpoints** | Separates Region ID, public/internal service endpoints, bucket hostname, and URL |
+| **Security** | Private buckets, RAM least privilege, short-lived signed URLs, no AK/SK in browser |
+| **Integration** | ossutil upload/list/stat/download, CORS, DNS/CNAME, and HTTPS |
+| **Operations** | Versioning, lifecycle, cost monitoring, 403/404 handling, recovery |
+| **Accuracy** | Does not confuse public domains with public permissions; understands forced download |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Bucket có thể đổi tên và Region trực tiếp sau khi tạo không?
-2. Bucket name có phân biệt chữ hoa chữ thường không, và cho phép dấu `_` không?
-3. OSS có lưu object thực sự trong folder `courses/17/` như Linux không?
-4. `notes/Guide.pdf` có bằng `notes/guide.pdf` không?
-5. Một object được xác định bởi những phần nào?
-6. Điểm khác nhau giữa service endpoint và bucket domain là gì?
-7. Laptop ngoài Alibaba Cloud có nên gọi OSS `-internal` endpoint không?
-8. Public endpoint có nghĩa tất cả object đọc không cần auth không?
-9. Bật CORS có cấp quyền `GetObject` cho một RAM principal không?
-10. Vì sao không nên dùng presigned URL làm định danh tệp lâu dài trong database?
-11. Nếu cùng key được upload khi versioning disabled, chuyện gì xảy ra?
-12. Versioning enabled và xóa object không chỉ định version có luôn xóa bytes vĩnh viễn không?
-13. Vì sao ảnh có `Content-Type: image/jpeg` vẫn có thể bị tải về khi dùng domain OSS mặc định?
-14. Hệ thống cần phục vụ ảnh trực tiếp trên trình duyệt bằng domain riêng, những bước DNS/TLS nào phải có?
-15. Tại sao `oss://bucket/key` không phải URL web hợp lệ?
-16. Vì sao nên lưu byte checksum riêng nếu tải object qua multipart upload?
+1. Can a bucket's name and Region be changed directly after creation?
+2. Are bucket names case-sensitive, and do they allow underscores `_`?
+3. Does OSS physically store objects in folders like `courses/17/` as Linux does?
+4. Is `notes/Guide.pdf` equal to `notes/guide.pdf`?
+5. What parts identify an object?
+6. What is the difference between a service endpoint and a bucket domain?
+7. Should a laptop outside Alibaba Cloud call an OSS `-internal` endpoint?
+8. Does a public endpoint mean all objects can be read without authentication?
+9. Does enabling CORS grant `GetObject` permission to a RAM principal?
+10. Why shouldn't presigned URLs be stored as long-term file identifiers in a database?
+11. When the same key is uploaded with versioning disabled, what happens?
+12. With versioning enabled, does deleting an object without a version ID always permanently erase its bytes?
+13. Why can an image with `Content-Type: image/jpeg` still download as a file on the default OSS domain?
+14. If a system needs to serve images inline in browsers via a custom domain, what DNS/TLS steps are required?
+15. Why is `oss://bucket/key` not a valid web URL?
+16. Why should you store a separate byte checksum when uploading objects via multipart upload?
 
-**Định hướng đáp án:** (1) không, tạo bucket mới và migrate; (2) chỉ chữ thường/số/gạch ngang, không dùng `_`; (3) namespace object thường phẳng, slash là prefix; (4) không, key case-sensitive; (5) bucket + key, thêm version nếu cần; (6) endpoint định vị dịch vụ vùng, bucket domain thêm tên bucket; (7) không; (8) không; (9) không; (10) URL hết hạn và chứa chữ ký; (11) ghi đè; (12) thường tạo delete marker, lịch sử vẫn giữ; (13) policy forced download; (14) map domain, CNAME, certificate phù hợp; (15) là URI của SDK/tool; (16) ETag không phải lúc nào là MD5.
+**Answer guide:** (1) no, create a new bucket and migrate; (2) lowercase/digits/hyphens only, no `_`; (3) object namespaces are normally flat, slashes act as prefixes; (4) no, keys are case-sensitive; (5) bucket + key, plus version if needed; (6) endpoint locates the regional service, bucket domain includes the bucket name; (7) no; (8) no; (9) no; (10) URLs expire and contain signatures; (11) it overwrites; (12) usually creates a delete marker, history remains; (13) forced-download policy; (14) map domain, CNAME, appropriate certificate; (15) it is an SDK/tool URI; (16) ETag is not always MD5.
 
-## 14. Tổng kết và tài liệu tham khảo
+## 14. Summary and References
 
-**Bucket** là ranh giới lưu trữ/quản trị có tên và Region; **object** chứa bytes, key và metadata; **key** định danh object trong bucket và có thể dùng `/` để mô phỏng prefix; **endpoint** định tuyến request đến OSS qua mạng public, internal, tăng tốc hoặc domain tùy chỉnh. Một URL đúng vẫn cần quyền truy cập phù hợp. Trong ứng dụng thật, sử dụng bucket private, RAM/STS, signed URL có TTL hợp lý, CORS đúng, custom domain/CDN khi phát file công khai, và quản lý versioning/lifecycle để cân bằng an toàn, hiệu năng, chi phí.
+A **bucket** is a named storage and governance boundary tied to a Region; an **object** holds bytes, a key, and metadata; a **key** identifies the object within a bucket and can use `/` to simulate prefixes; an **endpoint** routes requests to OSS over public, internal, accelerated, or custom domains. A valid URL still requires appropriate access permissions. In production applications, use private buckets, RAM/STS, signed URLs with sensible TTLs, proper CORS, custom domains/CDNs for public delivery, and versioning/lifecycle policies to balance security, performance, and cost.
 
-### Tài liệu chính thức Alibaba Cloud (đối chiếu theo phiên bản hiện hành)
+### Official Alibaba Cloud Documentation (verify against current versions)
 
 - [OSS — What is OSS?](https://www.alibabacloud.com/help/en/oss/user-guide/what-is-oss)
 - [OSS — Bucket overview](https://www.alibabacloud.com/help/en/oss/user-guide/oss-bucket-overview)

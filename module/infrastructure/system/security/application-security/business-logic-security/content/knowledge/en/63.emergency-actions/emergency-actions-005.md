@@ -1,106 +1,106 @@
-# Emergency action expiry — Hết hạn thao tác và quyền khẩn cấp
+# Emergency action expiry — Expiration of emergency actions and grants
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong chương **Emergency Actions**, một emergency action là thao tác đặc biệt được phép thực hiện khi có sự cố: mở quyền vận hành tạm thời, cho phép bỏ qua một bước phê duyệt, nâng hạn mức xử lý hoặc bật một cơ chế khắc phục có phạm vi giới hạn. Cơ chế này thường được gọi là **break-glass** — sử dụng quyền ngoại lệ để giải quyết tình huống khẩn cấp.
+In the **Emergency Actions** chapter, an emergency action is a special operation permitted during an incident: temporarily opening operational permissions, allowing an approval step to be bypassed, raising processing limits, or enabling a scoped remediation mechanism. This mechanism is often called **break-glass** — using exception permissions to resolve an emergency situation.
 
-**Emergency action expiry** là thiết kế bảo đảm ngoại lệ chỉ có hiệu lực trong khoảng thời gian đã được cho phép. Khi khoảng thời gian kết thúc, các thao tác mới phải quay về quy tắc nghiệp vụ thông thường. Việc thu hồi không được phụ thuộc hoàn toàn vào một người nhớ đóng quyền hoặc một tác vụ nền chạy đúng giờ.
+**Emergency action expiry** is the design that ensures an exception remains effective only during the authorized time window. Once the window ends, new operations must return to normal business rules. Revocation must not depend entirely on someone remembering to close permissions or a background job running on time.
 
-Bài học thuộc phạm vi bảo vệ logic nghiệp vụ của module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`. Trọng tâm là giữ vững business invariants khi có ngoại lệ: trạng thái hợp lệ, quyền theo đối tượng, transaction, idempotency và khả năng chống lạm dụng luồng xử lý.
+This lesson falls within the business logic protection scope of module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`. The focus is preserving business invariants when exceptions apply: valid states, object-level authorization, transactions, idempotency, and resilience against workflow abuse.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt thời hạn sử dụng quyền ngoại lệ, hạn bắt đầu xử lý và hạn hoàn tất một công việc.
-- Biểu diễn thời hạn bằng dữ liệu có thể kiểm tra tại nơi phát sinh tác động nghiệp vụ.
-- Xử lý cạnh tranh giữa sử dụng, thu hồi, gia hạn và hết hạn.
-- Ngăn cache, hàng đợi, retry hoặc khóa idempotency làm sống lại quyền đã hết hiệu lực.
-- Xây dựng kiểm thử và quy trình vận hành khi cơ chế dọn dẹp hoặc nguồn thời gian gặp sự cố.
+- Distinguish exception grant usage lifetime, processing start deadline, and task completion deadline.
+- Represent time limits as data verifiable at the point where business effects arise.
+- Handle contention among usage, revocation, extension, and expiration.
+- Prevent caches, queues, retries, or idempotency keys from resurrecting expired grants.
+- Build tests and operational procedures for when cleanup mechanisms or time sources fail.
 
-## 2. Tình huống: quyền xử lý khẩn cấp tồn tại lâu hơn dự kiến
+## 2. Scenario: emergency permission lasts longer than intended
 
-Một hệ thống bán hàng có quy tắc hoàn tiền:
+An e-commerce system has refund rules:
 
-- Nhân viên chỉ được thao tác trên đơn thuộc tenant và phạm vi được phân công.
-- Khoản hoàn tiền lớn cần hai người phê duyệt độc lập.
-- Tổng tiền đã hoàn và đang giữ chỗ để hoàn không được vượt tổng tiền đã thanh toán.
+- Staff may operate only on orders within their assigned tenant and scope.
+- Large refunds require two independent approvers.
+- Total refunded amount plus reserved refund amount must not exceed total paid amount.
 
-Trong sự cố, nhóm vận hành mở một quyền ngoại lệ cho nhân viên A để tạm bỏ qua bước phê duyệt thứ hai. Quyền này chỉ áp dụng cho tenant T, nhóm đơn bị ảnh hưởng và khoảng thời gian từ `10:00` đến trước `10:15` UTC.
+During an incident, the operations team opens an exception grant for employee A to temporarily bypass the second approval step. This grant applies only to tenant T, the affected order set, and the time window from `10:00` to before `10:15` UTC.
 
-Thiết kế ban đầu lưu một cờ:
+The initial design stores a flag:
 
 ```text
 emergency_refund_enabled = true
 ```
 
-Một scheduler dự kiến đổi cờ thành `false` lúc `10:15`. Nhưng scheduler bị dừng, cache giữ giá trị cũ hoặc một worker đã nhận thông điệp trước khi quyền bị đóng. Đến `11:00`, nhân viên vẫn hoàn tiền theo luồng ngoại lệ.
+A scheduler is expected to flip the flag to `false` at `10:15`. However, the scheduler stops, a cache holds the stale value, or a worker already picked up a message before the grant closed. By `11:00`, the employee is still issuing refunds via the exception flow.
 
-Đây là lỗi logic nghiệp vụ dù mọi request đều dùng HTTPS và dữ liệu đầu vào đã được kiểm tra. Điều kiện cho phép bỏ qua phê duyệt không còn đúng, nhưng hệ thống vẫn áp dụng quyền ngoại lệ.
+This is a business logic flaw even though every request uses HTTPS and input data has been validated. The condition allowing approval bypass is no longer true, yet the system still applies the exception grant.
 
-Yêu cầu đúng phải là:
+The proper requirement must be:
 
-> Mỗi lần sử dụng ngoại lệ đều phải chứng minh quyền còn hiệu lực tại điểm kiểm tra được quy định, đúng chủ thể, đúng đối tượng, đúng hành động và đúng phạm vi ngoại lệ.
+> Every use of an exception must prove the grant is still valid at the specified checkpoint, for the right subject, right object, right action, and right exception scope.
 
-Ngoại lệ bỏ qua một bước phê duyệt không mặc nhiên cho phép sửa số tiền thanh toán, thao tác trên tenant khác hoặc bỏ qua giới hạn tổng tiền hoàn.
+An exception to skip one approval step does not implicitly allow altering payment amounts, acting on another tenant, or bypassing total refund caps.
 
-## 3. Phân biệt các loại thời hạn
+## 3. Distinguishing types of expiration
 
-Từ “hết hạn” dễ che giấu nhiều ý nghĩa khác nhau. Trước khi triển khai, cần đặt tên rõ cho từng mốc.
+The word “expiration” easily hides several distinct meanings. Before implementing, name each milestone explicitly.
 
-| Mốc hoặc khoảng thời gian | Ý nghĩa | Sau khi hết hạn |
+| Milestone or time window | Meaning | After expiration |
 | --- | --- | --- |
-| `request_expires_at` | Hạn xử lý một đề nghị mở quyền chưa được phê duyệt | Muốn tiếp tục phải gửi hoặc xét duyệt đề nghị mới theo chính sách |
-| `not_before` | Thời điểm sớm nhất được dùng quyền đã cấp | Trước mốc này, quyền chưa có hiệu lực |
-| `expires_at` | Thời điểm kết thúc quyền sử dụng ngoại lệ | Không được tiếp nhận thêm thao tác dựa vào quyền đó |
-| `start_deadline` | Hạn chót để bắt đầu một công việc đã được tạo | Worker không được bắt đầu công việc sau mốc này |
-| `completion_deadline` | Hạn hoàn tất một quy trình cụ thể | Thực hiện chính sách dừng, hủy hoặc đối soát đã định nghĩa |
-| Thời gian lưu audit | Thời gian giữ bằng chứng | Không quyết định quyền sử dụng ngoại lệ |
+| `request_expires_at` | Deadline to process an unapproved grant request | To proceed, a new request must be submitted or reviewed per policy |
+| `not_before` | Earliest time a granted permission may be used | Before this point, the grant is not yet effective |
+| `expires_at` | End time for using the exception grant | No further operations relying on this grant may be accepted |
+| `start_deadline` | Cutoff to begin an already-created task | Workers must not start the task after this milestone |
+| `completion_deadline` | Cutoff to complete a specific workflow | Execute the defined stop, cancel, or reconciliation policy |
+| Audit retention period | How long evidence is kept | Does not govern exception usage authority |
 
-Một đề nghị còn hạn không đồng nghĩa quyền đã được cấp. Một công việc được nhận trước khi quyền hết hạn cũng không tự động được phép chạy vô thời hạn.
+A non-expired proposal does not mean a grant has been issued. Nor is a task accepted before grant expiration automatically allowed to run indefinitely.
 
-### 3.1. Khoảng hiệu lực nửa mở
+### 3.1. Half-open validity interval
 
-Dùng quy ước:
+Use the convention:
 
 ```text
 not_before <= authority_now < expires_at
 ```
 
-`authority_now` là thời gian lấy từ nguồn có thẩm quyền do hệ thống quy định. Tại đúng `expires_at`, quyền đã hết hiệu lực. Quy ước này giúp tránh tranh luận về toán tử `<=` ở biên và tránh hai khoảng quyền cùng nhận một thời điểm biên do cách diễn giải khác nhau.
+`authority_now` is time obtained from the authoritative source specified by the system. At exact `expires_at`, the grant has already expired. This convention avoids ambiguity over `<=` at the boundary and prevents two adjacent intervals from both accepting the same boundary timestamp due to differing interpretations.
 
-Ví dụ:
+Example:
 
 ```text
 not_before = 2026-11-22T10:00:00Z
 expires_at = 2026-11-22T10:15:00Z
 
-10:14:59.999Z -> có thể còn hiệu lực nếu thỏa các điều kiện khác
-10:15:00.000Z -> đã hết hiệu lực
-10:15:00.001Z -> đã hết hiệu lực
+10:14:59.999Z -> may still be valid if other conditions hold
+10:15:00.000Z -> expired
+10:15:00.001Z -> expired
 ```
 
-Chỉ so sánh trên các thời điểm tuyệt đối. Giao diện có thể hiển thị giờ địa phương, nhưng không gửi một chuỗi giờ thiếu múi giờ để quyết định quyền.
+Compare only on absolute instants. The UI may render local time, but must never send a timezone-less time string to decide authority.
 
-### 3.2. Chọn điểm quyết định hiệu lực
+### 3.2. Choosing the validity decision point
 
-Câu “phải hoàn tiền trước `10:15`” có thể có ít nhất ba cách hiểu:
+“Must refund before `10:15`” can have at least three interpretations:
 
-1. Request đến API trước `10:15`.
-2. Quyền ngoại lệ được kiểm tra tại bước chấp nhận thao tác trong transaction trước `10:15`.
-3. Nhà cung cấp thanh toán thực sự thực hiện hoàn tiền trước `10:15`.
+1. The request reaches the API before `10:15`.
+2. The exception grant is checked at the operation acceptance step inside the transaction before `10:15`.
+3. The payment provider actually executes the refund before `10:15`.
 
-Ba điều kiện này không tương đương. Độ trễ mạng, chờ khóa và hàng đợi có thể kéo dài khoảng cách giữa chúng.
+These three conditions are not equivalent. Network latency, lock waits, and queues can widen the gap between them.
 
-Ví dụ xuyên suốt bài dùng chính sách thứ hai: **thời điểm cho phép là lần kiểm tra quyền cuối cùng tại bước chấp nhận thao tác, sau khi đã lấy các khóa cần thiết**. Quyết định chỉ trở thành bản ghi được chấp nhận nếu transaction commit thành công. Thao tác đã được chấp nhận có thể tiếp tục xử lý theo chính sách riêng của công việc; việc dùng lại quyền cho thao tác mới bị cấm sau hạn.
+The running example uses the second policy: **the authorization point is the final permission check at the operation acceptance step, after acquiring required locks**. A decision becomes an accepted record only if the transaction commits successfully. Accepted operations may proceed under the task's own policy; reusing the grant for new operations is forbidden after the cutoff.
 
-Chính sách này không cam kết transaction commit hoặc tác động bên ngoài xảy ra trước `expires_at`. Nếu nghiệp vụ cần hạn hoàn tất nghiêm ngặt, phải bổ sung deadline và cơ chế kiểm soát tại phía thực hiện tác động. Một transaction trong cơ sở dữ liệu không tạo được cam kết nguyên tử với một dịch vụ thanh toán độc lập.
+This policy does not guarantee transaction commit or external effects occur before `expires_at`. If the business requires a strict completion cutoff, add a deadline and enforcement mechanism on the effect-execution side. A database transaction cannot form an atomic commitment with an independent payment service.
 
-## 4. Business invariants cần giữ
+## 4. Business invariants to preserve
 
-Không bắt đầu từ scheduler. Hãy bắt đầu bằng các điều kiện luôn phải đúng.
+Do not start from the scheduler. Start from conditions that must always hold.
 
-### 4.1. Điều kiện dùng quyền ngoại lệ
+### 4.1. Conditions for using an exception grant
 
-Với grant `g`, actor `a`, tài nguyên `r`, hành động `x` và thời điểm quyết định `t`:
+For grant `g`, actor `a`, resource `r`, action `x`, and decision instant `t`:
 
 ```text
 canUseEmergency(g, a, r, x, t) =
@@ -110,42 +110,42 @@ canUseEmergency(g, a, r, x, t) =
     AND g.revoked_at IS NULL
     AND a.id == g.subject_id
     AND a.tenant_id == g.tenant_id == r.tenant_id
-    AND x thuộc g.allowed_actions
-    AND r nằm trong g.resource_scope
-    AND các điều kiện bắt buộc hiện tại của actor vẫn thỏa
-    AND giới hạn sử dụng của g chưa bị vượt
+    AND x in g.allowed_actions
+    AND r in g.resource_scope
+    AND current mandatory conditions for actor remain satisfied
+    AND usage limit of g has not been exceeded
 ```
 
-`subject_id` là chủ thể nhận quyền, không phải người phê duyệt. `resource_scope` có thể là một tập ID đã chốt hoặc một chính sách phạm vi được quản lý phiên bản. Nếu dùng bộ lọc động, cần xác định rõ đối tượng mới xuất hiện có được tự động lọt vào phạm vi hay không.
+`subject_id` is the subject receiving the grant, not the approver. `resource_scope` may be a fixed set of IDs or a versioned scope policy. If using dynamic filters, specify clearly whether newly created objects automatically fall into scope.
 
-### 4.2. Những invariant không bị ngoại lệ che khuất
+### 4.2. Invariants not masked by exceptions
 
-Với ví dụ hoàn tiền:
+For the refund example:
 
 ```text
 refunded_amount + reserved_refund_amount <= captured_amount
 refund_amount > 0
 refund_currency == payment_currency
 order.tenant_id == grant.tenant_id
-order.state cho phép hoàn tiền
+order.state permits refund
 ```
 
-Quyền “bỏ qua người phê duyệt thứ hai” chỉ thay thế đúng điều kiện đó. Mỗi điều kiện còn lại vẫn phải được kiểm tra ở backend trong cùng luồng ghi dữ liệu có bảo vệ cạnh tranh.
+The permission to “skip the second approver” replaces only that exact condition. Every remaining condition must still be checked server-side within the same concurrency-protected write flow.
 
-### 4.3. Invariant về thời hạn và cấp quyền
+### 4.3. Expiration and granting invariants
 
-- Mọi grant phải có `expires_at` hữu hạn; không chấp nhận `null` với ý nghĩa vô thời hạn.
-- `expires_at > not_before` và khoảng hiệu lực không vượt giới hạn do chính sách máy chủ quy định.
-- Thời hạn do máy chủ kiểm tra; client không thể tự chọn một TTL vượt chính sách.
-- Đề nghị cấp quyền phải gắn với phạm vi, người nhận và thời hạn cụ thể. Thay đổi các thông tin này sau phê duyệt phải tuân theo quy trình phê duyệt tương ứng.
-- Trạng thái đã thu hồi hoặc hết hạn không được tự chuyển lại thành `ACTIVE` chỉ vì một request cũ được gửi lại.
-- Khi có quota, kiểm tra và ghi nhận mức sử dụng phải nguyên tử với việc chấp nhận thao tác.
+- Every grant must have a finite `expires_at`; never accept `null` to mean indefinite.
+- `expires_at > not_before` and validity duration must not exceed the limit defined by server policy.
+- Duration is enforced by the server; the client cannot pick a TTL exceeding policy.
+- Grant proposals must bind to specific scope, recipient, and duration. Changing these details after approval must follow the corresponding approval process.
+- Revoked or expired states must never transition back to `ACTIVE` merely because an old request is replayed.
+- When quotas apply, checking and recording usage must be atomic with accepting the operation.
 
-Trong một thiết kế giả định, chính sách có thể cho mỗi grant tồn tại tối đa 15 phút và cả đợt sự cố tối đa 60 phút tính từ lần kích hoạt đầu tiên. Đây là ví dụ cấu hình, không phải giới hạn phổ quát. Mục tiêu của giới hạn tích lũy là ngăn chuỗi gia hạn ngắn biến ngoại lệ thành quyền thường trực.
+In a hypothetical design, policy might allow each grant to last at most 15 minutes and an entire incident window at most 60 minutes from first activation. This is a configuration example, not a universal limit. The goal of cumulative caps is to prevent chains of short extensions from turning an exception into permanent privilege.
 
-## 5. Mô hình dữ liệu và state machine
+## 5. Data model and state machine
 
-Một grant nên là bản ghi riêng, có danh tính và bằng chứng phê duyệt. Tránh gắn một cờ không có thời hạn trực tiếp vào tài khoản người dùng.
+A grant should be a dedicated record with its own identity and approval evidence. Avoid attaching an unexpiring flag directly to user accounts.
 
 ```text
 EmergencyGrant
@@ -167,16 +167,16 @@ EmergencyGrant
   created_at
 ```
 
-`version` hỗ trợ phát hiện cập nhật đồng thời và nhận diện phiên bản mà một quyết định đã sử dụng. Với giới hạn lượt dùng, số tiền hoặc loại tài nguyên, cần thêm dữ liệu giới hạn và bộ đếm được bảo vệ trong transaction; một cột `version` tự nó không bảo vệ quota.
+`version` supports detecting concurrent updates and identifying which version a decision used. For usage count, monetary amount, or resource-type caps, add limit data and counters protected inside the transaction; a `version` column alone does not protect quotas.
 
 ```mermaid
 stateDiagram-v2
     [*] --> REQUESTED
-    REQUESTED --> ACTIVE: Phê duyệt và kích hoạt
-    REQUESTED --> REJECTED: Từ chối
-    REQUESTED --> CANCELLED: Hủy đề nghị
-    REQUESTED --> REQUEST_EXPIRED: Quá hạn phê duyệt
-    ACTIVE --> REVOKED: Thu hồi trước hạn
+    REQUESTED --> ACTIVE: Approval and activation
+    REQUESTED --> REJECTED: Rejected
+    REQUESTED --> CANCELLED: Proposal cancelled
+    REQUESTED --> REQUEST_EXPIRED: Approval deadline elapsed
+    ACTIVE --> REVOKED: Revoked prior to expiration
     ACTIVE --> EXPIRED: authority_now >= expires_at
     REJECTED --> [*]
     CANCELLED --> [*]
@@ -185,107 +185,107 @@ stateDiagram-v2
     EXPIRED --> [*]
 ```
 
-`ACTIVE` ở đây biểu thị quyền đã được kích hoạt trong vòng đời, chưa phải kết luận rằng quyền đang dùng được tại mọi thời điểm. Nếu `not_before` nằm trong tương lai, predicate thời gian vẫn phải từ chối sử dụng.
+`ACTIVE` here indicates the grant has been activated in its lifecycle, not a conclusion that the grant is usable at every moment. If `not_before` lies in the future, the time predicate must still reject usage.
 
-### 5.1. Trạng thái lưu trữ và hiệu lực thực tế
+### 5.1. Stored state vs. effective validity
 
-Một bản ghi có thể vẫn lưu `lifecycle_state = ACTIVE` khi tác vụ nền chưa kịp đổi sang `EXPIRED`. Backend vẫn phải từ chối nếu `authority_now >= expires_at`.
+A record may still store `lifecycle_state = ACTIVE` before a background job transitions it to `EXPIRED`. The backend must still reject if `authority_now >= expires_at`.
 
 ```text
-Hiệu lực thực tế = trạng thái vòng đời + thời gian + phạm vi + quyền hiện tại
+Effective validity = lifecycle state + time + scope + current permissions
 ```
 
-Worker chuyển trạng thái hết hạn chỉ giúp dữ liệu và giao diện dễ theo dõi. Nó không phải ranh giới an ninh duy nhất.
+Workers transitioning expired state only make data and UI easier to monitor. They are not the sole security boundary.
 
-### 5.2. Thu hồi và hết hạn là hai sự kiện khác nhau
+### 5.2. Revocation and expiration are two distinct events
 
-- **Hết hạn:** khoảng thời gian đã được phê duyệt kết thúc.
-- **Thu hồi:** người hoặc hệ thống có thẩm quyền chủ động cắt quyền sớm.
+- **Expiration:** the approved time window ends.
+- **Revocation:** an authorized person or system actively cuts off the permission early.
 
-Lưu riêng `revoked_at` và lý do để phục vụ điều tra. Không sửa `expires_at` thành quá khứ rồi làm mất bằng chứng về thời hạn ban đầu và hành vi thu hồi.
+Store `revoked_at` and reason separately for investigation. Do not rewrite `expires_at` into the past and erase evidence of the original deadline and revocation action.
 
-### 5.3. Gia hạn là một quyết định quyền mới
+### 5.3. Extension is a new authority decision
 
-API gia hạn phải kiểm tra actor có quyền gia hạn, grant đúng tenant, lý do còn hợp lệ, yêu cầu phê duyệt và giới hạn tổng thời gian. Không cho chủ thể tự gia hạn chỉ vì họ đang có quyền sử dụng.
+An extension API must check that the actor has permission to extend, the grant matches the tenant, the reason remains valid, approval requirements are satisfied, and total cumulative duration limits are met. Do not let the subject self-extend merely because they currently hold usage permission.
 
-Có hai phương án thường dùng:
+Two common approaches exist:
 
-| Phương án | Cách quản lý | Điểm phải kiểm soát |
+| Approach | Management style | Points to control |
 | --- | --- | --- |
-| Grant mới kế tiếp | Cấp bản ghi mới tham chiếu grant trước | Không cho grant chồng lấn làm nhân đôi quota; giữ giới hạn toàn đợt |
-| Gia hạn grant còn hiệu lực | Cập nhật hạn và tăng `version` trong transaction | Kiểm tra hiệu lực hiện tại dưới khóa; lưu đầy đủ thời hạn cũ, mới và phê duyệt |
+| Successive new grant | Issue a new record referencing the prior grant | Prevent overlapping grants from doubling quotas; enforce whole-incident cap |
+| Extend active grant | Update deadline and increment `version` in transaction | Check current validity under lock; retain full old deadline, new deadline, and approval |
 
-Trong cả hai phương án, grant đã hết hạn hoặc đã thu hồi không được hồi sinh bằng endpoint gia hạn. Muốn cấp lại phải đi qua quy trình cấp quyền mới.
+In both approaches, expired or revoked grants must not be revived via the extension endpoint. Re-granting must go through a new granting workflow.
 
-## 6. Thiết kế điểm kiểm tra và transaction
+## 6. Checkpoints and transaction design
 
-### 6.1. Đặt kiểm tra ở nơi chấp nhận tác động
+### 6.1. Place checks where effects are accepted
 
-Giao diện đếm ngược chỉ hỗ trợ người dùng. API gateway cũng không có đủ thông tin để thay thế kiểm tra nghiệp vụ trên đơn hàng, quota và phiên bản grant.
+A UI countdown only assists users. Nor does an API gateway have enough information to replace business checks on orders, quotas, and grant versions.
 
 ```mermaid
 sequenceDiagram
-    actor Operator as Nhân viên
-    participant API as API nghiệp vụ
-    participant DB as Cơ sở dữ liệu
-    participant Worker as Worker tác động bên ngoài
+    actor Operator as Employee
+    participant API as Business API
+    participant DB as Database
+    participant Worker as External-Effect Worker
 
-    Operator->>API: Yêu cầu hoàn tiền + grantId + idempotencyKey
-    API->>DB: Bắt đầu transaction, khóa grant và đơn
-    API->>DB: Lấy thời gian sau khi lấy khóa
-    API->>DB: Kiểm tra hiệu lực, phạm vi và invariants
-    alt Quyền còn hiệu lực và yêu cầu hợp lệ
-        API->>DB: Giữ chỗ số tiền + ghi operation + audit + outbox
+    Operator->>API: Refund request + grantId + idempotencyKey
+    API->>DB: Begin transaction, lock grant and order
+    API->>DB: Sample time after acquiring locks
+    API->>DB: Check validity, scope, and invariants
+    alt Grant still valid and request valid
+        API->>DB: Reserve amount + record operation + audit + outbox
         API->>DB: Commit
-        API-->>Operator: Operation được chấp nhận
-        Worker->>DB: Đọc công việc và deadline riêng
-        Worker->>Worker: Thực hiện với khóa idempotency của operation
-    else Đã hết hạn hoặc vi phạm điều kiện
-        API->>DB: Rollback phần thay đổi nghiệp vụ
-        API-->>Operator: Từ chối và ghi nhận lý do phù hợp
+        API-->>Operator: Operation accepted
+        Worker->>DB: Read task and separate deadline
+        Worker->>Worker: Execute with operation's idempotency key
+    else Expired or conditions violated
+        API->>DB: Roll back business changes
+        API-->>Operator: Reject and record appropriate reason
     end
 ```
 
-Đường xử lý mặc định dùng quy trình phê duyệt bình thường khi không có grant. Nếu client chủ động gửi grant đã hết hạn, nên trả lỗi rõ ràng; không âm thầm hạ sang một luồng khác rồi báo thành công khiến người vận hành hiểu sai quyền đã dùng.
+The default path uses the normal approval workflow when no grant is present. If the client explicitly sends an expired grant, return a clear error; do not silently downgrade to another flow and report success, misleading operators about which authority was used.
 
-### 6.2. Ví dụ Java với ranh giới transaction rõ ràng
+### 6.2. Java example with clear transaction boundaries
 
-Đoạn mã sau minh họa service Java dùng transaction và các repository có hợp đồng khóa rõ ràng. Các lớp miền, repository và bộ kiểm tra là thành phần của ứng dụng giả định, không phải API có sẵn chỉ cần sao chép là chạy.
+The snippet below illustrates a Java service using transactions and repositories with explicit locking contracts. Domain classes, repositories, and validators are components of a hypothetical application, not a copy-pasteable library API.
 
 ```java
 @Transactional
 public AcceptedRefund acceptEmergencyRefund(
         Actor actor, EmergencyRefundCommand command) {
 
-    // Chỉ trả lại operation mà actor hiện tại được phép xem.
-    // Cùng key nhưng khác nội dung phải trả conflict.
+    // Only return an operation the current actor is permitted to view.
+    // Same key with different content must return conflict.
     var previous = operations.findAuthorizedReplay(
             actor, command.idempotencyKey(), command.fingerprint());
     if (previous.isPresent()) {
         return previous.get();
     }
 
-    // Các luồng sử dụng, thu hồi và gia hạn phải phối hợp
-    // bằng cùng cơ chế khóa hoặc kiểm soát cạnh tranh tương đương.
+    // Usage, revocation, and extension flows must coordinate
+    // using the same locking mechanism or equivalent concurrency control.
     EmergencyGrant grant = grants.lockByIdAndTenant(
             command.grantId(), actor.tenantId());
     Order order = orders.lockByIdAndTenant(
             command.orderId(), actor.tenantId());
 
-    // Có thể đã chờ khóa trong khi request trùng commit.
+    // May have waited on locks while a duplicate request committed.
     previous = operations.findAuthorizedReplay(
             actor, command.idempotencyKey(), command.fingerprint());
     if (previous.isPresent()) {
         return previous.get();
     }
 
-    // Thực hiện các kiểm tra có thể mất thời gian trước mốc quyết định.
+    // Perform checks that may take time before the decision point.
     authorization.requireCurrentActorEligibility(actor);
     authorization.requireGrantScope(grant, actor, order, "REFUND");
     refundRules.requireEmergencyRefundAllowed(order, command.amount());
 
-    // Lấy giờ sau khi chờ khóa, ngay trước bước chấp nhận thao tác.
-    // Không lấy giờ từ request hoặc từ thời điểm bắt đầu transaction.
+    // Sample clock after waiting on locks, right before accepting the operation.
+    // Do not take time from the request or from transaction start.
     Instant decisionAt = databaseTime.wallClockNow();
 
     if (grant.state() != GrantState.ACTIVE
@@ -295,8 +295,8 @@ public AcceptedRefund acceptEmergencyRefund(
         throw new EmergencyGrantNotEffectiveException();
     }
 
-    // Các thao tác từ đây chỉ ghi nội bộ; không gọi payment provider.
-    // Vi phạm quota hoặc unique constraint phải rollback toàn bộ.
+    // Operations from here write only internally; do not call payment provider.
+    // Quota or unique constraint violations must roll back everything.
     grants.consumeQuota(grant, command.amount());
     orders.reserveRefund(order, command.amount());
 
@@ -313,183 +313,183 @@ public AcceptedRefund acceptEmergencyRefund(
 }
 ```
 
-Những điều kiện đi kèm ví dụ:
+Conditions accompanying the example:
 
-- `lockByIdAndTenant` thực hiện khóa ghi trên bản ghi phù hợp; kiểm tra phạm vi không chỉ dựa vào `grantId` do client gửi.
-- Các request cùng sử dụng một grant bị tuần tự hóa qua khóa grant. Các luồng có nhiều khóa phải thống nhất thứ tự lấy khóa để giảm nguy cơ deadlock.
-- Việc đọc lại idempotency sau khi lấy khóa cần mức cô lập và cách đọc nhìn thấy transaction vừa commit; ví dụ phù hợp với cách đọc ở `READ COMMITTED` trong PostgreSQL. Không mặc định mọi mức cô lập có hành vi này.
-- Phải có unique constraint cho phạm vi khóa idempotency, chẳng hạn `(tenant_id, actor_id, operation_type, idempotency_key)`. Request cạnh tranh qua grant khác vẫn có thể gặp xung đột unique; transaction thua phải rollback và được xử lý như replay hoặc conflict sau đó.
-- `reserveRefund` cộng phần tiền đã giữ chỗ vào kiểm tra invariant, để hai worker không cùng dùng một số dư có thể hoàn.
-- Kiểm tra phạm vi và quy tắc miền chỉ miễn đúng bước phê duyệt được cấp ngoại lệ. Kiểm tra trạng thái đơn, tiền tệ và số tiền vẫn bắt buộc.
-- Audit quyết định thành công và outbox được ghi cùng transaction. Log từ chối cần đường ghi riêng phù hợp vì dữ liệu nằm trong transaction rollback sẽ không được lưu.
-- Nguồn xác định quyền hiện tại của actor phải có quy tắc nhất quán riêng. Khóa grant không tự đồng bộ hóa với mọi thay đổi vai trò ở một hệ thống định danh khác.
+- `lockByIdAndTenant` acquires a write lock on the appropriate record; scope checks do not rely solely on a client-supplied `grantId`.
+- Concurrent requests using the same grant are serialized via the grant lock. Multi-lock flows must enforce a consistent lock ordering to reduce deadlock risk.
+- Re-reading idempotency after acquiring locks requires an isolation level and read mode that sees newly committed transactions; for example, `READ COMMITTED` behavior in PostgreSQL. Do not assume every isolation level behaves this way.
+- A unique constraint is required for the idempotency key scope, such as `(tenant_id, actor_id, operation_type, idempotency_key)`. Requests racing via a different grant can still hit a unique conflict; the losing transaction must roll back and be handled as replay or conflict afterward.
+- `reserveRefund` includes reserved amounts in the invariant check, so two workers cannot consume the same refundable balance.
+- Scope and domain checks waive only the specific approval step granted an exception. Order state, currency, and amount checks remain mandatory.
+- Success decision audit and outbox are written in the same transaction. Denial logs require an appropriate separate write path because data inside a rolled-back transaction is not persisted.
+- The source determining the actor's current permissions requires its own consistency rules. Locking a grant does not automatically synchronize with role changes in an external identity system.
 
-### 6.3. Chọn nguồn thời gian có thẩm quyền
+### 6.3. Choosing an authoritative time source
 
-Nếu cơ sở dữ liệu là nơi tuần tự hóa sử dụng và thu hồi grant, có thể dùng thời gian cơ sở dữ liệu cho điểm quyết định. Với PostgreSQL, cần phân biệt thời gian đầu transaction, đầu statement và thời gian thực tại lúc lấy mẫu. Trong thiết kế cần kiểm tra sau khi chờ khóa, một adapter có thể lấy mẫu bằng:
+If the database serializes grant usage and revocation, database time can be used for the decision point. In PostgreSQL, distinguish transaction start time, statement start time, and actual wall-clock time at sampling. In a design requiring a check after lock wait, an adapter can sample via:
 
 ```sql
--- Chạy sau khi đã lấy các khóa cần thiết.
+-- Run after acquiring required locks.
 SELECT clock_timestamp() AS decision_at;
 ```
 
-Không thay bằng một giá trị đã lấy ở đầu request hoặc đầu transaction rồi chờ khóa vài phút. Khi dùng hệ quản trị khác, phải chọn cơ chế có ngữ nghĩa thời gian tương ứng.
+Do not substitute a value captured at request start or transaction start and then wait minutes for a lock. When using a different DBMS, choose a mechanism with matching time semantics.
 
-Thời gian tuyệt đối giữa các máy vẫn phụ thuộc đồng bộ đồng hồ. Cần theo dõi độ lệch, điều chỉnh nhảy lùi và lỗi nguồn giờ. Nếu độ tin cậy vượt ngưỡng chính sách, có thể tạm từ chối thao tác ngoại lệ mới và yêu cầu vận hành xử lý. Một bản ghi đã được đánh dấu `EXPIRED` không được tự quay lại `ACTIVE` khi đồng hồ lùi.
+Absolute time across machines still depends on clock synchronization. Monitor drift, backward clock jumps, and time source errors. If reliability falls outside policy thresholds, temporarily reject new exception operations and require operator intervention. A record already marked `EXPIRED` must never revert to `ACTIVE` if the clock steps backward.
 
-Đồng hồ monotonic phù hợp để đo thời lượng cục bộ, timeout hoặc thời gian chờ; nó không trực tiếp thay thế thời điểm UTC cần lưu và so sánh giữa nhiều tiến trình. Việc chọn cơ sở dữ liệu làm nguồn giờ cũng không tự giải quyết mọi tình huống đồng hồ nhảy lùi trước khi trạng thái hết hạn được lưu; đây là rủi ro cần kiểm soát bằng hạ tầng thời gian và chính sách vận hành.
+Monotonic clocks suit measuring local durations, timeouts, or wait intervals; they do not directly replace UTC timestamps stored and compared across multiple processes. Choosing the database as the time source also does not by itself resolve all scenarios where the clock jumps backward before expiration state is saved; that risk must be controlled via time infrastructure and operational policy.
 
-### 6.4. Cạnh tranh với thu hồi
+### 6.4. Contention with revocation
 
-Nếu request dùng grant đang giữ khóa trước, request thu hồi có thể phải chờ. Nếu thao tác được chấp nhận và commit trước khi thu hồi lấy được khóa, nó đã đứng trước thu hồi trong thứ tự quyết định của hệ thống.
+If a grant-usage request holds the lock first, a revocation request may wait. If the operation is accepted and commits before revocation acquires the lock, it precedes revocation in the system's decision order.
 
-Ngược lại, nếu thu hồi ghi trạng thái và commit trước, request sử dụng sau đó phải đọc trạng thái mới và bị từ chối. Không hứa “thu hồi ngăn ngay mọi tác động bên ngoài đang chạy” nếu kiến trúc chỉ ngăn các quyết định sử dụng tiếp theo.
+Conversely, if revocation writes state and commits first, the subsequent usage request must read the new state and be rejected. Never promise “revocation immediately stops all in-flight external effects” if the architecture only blocks subsequent usage decisions.
 
-Giữ transaction ngắn, đặt timeout chờ khóa và không gọi dịch vụ bên ngoài khi giữ khóa. Những biện pháp này giúp thời gian thu hồi không bị kéo dài bởi một request chậm.
+Keep transactions short, set lock timeouts, and never call external services while holding locks. These practices prevent revocation from being delayed by a slow request.
 
-## 7. Request đang chạy và hàng đợi
+## 7. In-flight requests and queues
 
-### 7.1. Nhận ở API chưa chắc đã là chấp nhận nghiệp vụ
+### 7.1. Intake at the API is not necessarily business acceptance
 
-Một API có thể chỉ đưa message vào queue. Khi đó việc API trả `202 Accepted` không chứng minh ngoại lệ đã được kiểm tra tại điểm phát sinh tác động.
+An API might merely enqueue a message. In that case, returning `202 Accepted` does not prove the exception was checked at the point of effect.
 
-Cần chọn rõ một trong hai hợp đồng:
+Choose explicitly between two contracts:
 
-| Hợp đồng | Điểm dùng quyền | Worker phải làm gì? |
+| Contract | Point where authority is consumed | What must the worker do? |
 | --- | --- | --- |
-| Chấp nhận nghiệp vụ tại API | API kiểm tra grant, giữ quota và tạo operation bền vững trong transaction | Xử lý đúng operation đã chấp nhận, theo deadline và chính sách hủy riêng |
-| Chấp nhận nghiệp vụ tại worker | API chỉ nhận lệnh chờ xử lý | Worker kiểm tra lại grant hiện tại, quyền, phạm vi, quota và thời gian trước khi chấp nhận |
+| Business acceptance at API | API checks grant, reserves quota, and creates durable operation in transaction | Process the exact accepted operation under separate deadlines and cancellation policy |
+| Business acceptance at worker | API only accepts a pending command | Worker re-checks current grant, permissions, scope, quota, and time before accepting |
 
-Không vừa coi API là nơi đã chấp nhận để bỏ kiểm tra ở worker, vừa không giữ chỗ hoặc ghi quyết định bền vững tại API.
+Never treat the API as having accepted—skipping worker checks—while failing to reserve quota or persist a durable decision at the API.
 
-### 7.2. Một timeline cụ thể
-
-```text
-10:14:50  API đưa yêu cầu vào queue
-10:15:00  Grant hết hạn
-10:15:20  Worker nhận được message
-```
-
-- Với hợp đồng chấp nhận tại worker: từ chối dùng grant đã hết hạn.
-- Với hợp đồng chấp nhận tại API: chỉ tiếp tục nếu có operation đã commit, quota đã giữ và chính sách cho phép hoàn tất công việc sau hạn quyền.
-
-Message nên tham chiếu `operation_id`; không để worker tin một trường client hoặc producer tự điền như `emergencyAuthorized: true`.
-
-### 7.3. Công việc dài và thao tác nhiều bước
-
-Với công việc nhiều bước, việc được phép bắt đầu không mặc nhiên cho phép mọi hành động tiếp theo. Cần xác định:
-
-1. Bước nào là một tác động nghiệp vụ mới cần dùng lại grant.
-2. Bước nào chỉ hoàn tất operation đã được chấp nhận.
-3. Khi dừng giữa chừng, dữ liệu và hệ thống bên ngoài ở trạng thái nào.
-4. Có deadline riêng, checkpoint, hủy hoặc bù trừ an toàn hay không.
-
-Ví dụ, gửi nốt một yêu cầu hoàn tiền đã được chấp nhận khác với mở thêm 1.000 lệnh hoàn tiền mới từ cùng một job. Nếu mỗi dòng trong batch là một quyết định mới, mỗi dòng phải được kiểm tra theo chính sách đã định nghĩa; không cho một lần bấm trước hạn “đóng băng” quyền cho cả batch kéo dài nhiều giờ.
-
-Nếu hệ thống yêu cầu chặn tác động bên ngoài sau một mốc cứng, phía nhận tác động phải hỗ trợ kiểm tra deadline hoặc cơ chế tương đương. Một lần kiểm tra ở producer không đủ để bảo đảm điều đó.
-
-## 8. Cache, token và nhiều instance
-
-### 8.1. TTL cache không phải thời hạn quyền
-
-Một cache có TTL 5 phút không được biến grant hết hạn sau 30 giây thành quyền dùng được thêm 5 phút.
-
-Nếu cache chỉ lưu dữ liệu grant, điểm kiểm tra vẫn phải so sánh `expires_at` với nguồn thời gian phù hợp. Có thể giới hạn TTL cache bởi thời gian còn lại của grant để giảm dữ liệu cũ, nhưng việc đó không giải quyết đầy đủ thu hồi trước hạn.
-
-Cache một kết quả `allow = true` đặc biệt nguy hiểm vì kết quả đó thường không còn chứa điều kiện thời gian và phiên bản chính sách. Với thao tác khẩn cấp có tác động lớn, ưu tiên đọc trạng thái có thẩm quyền tại bước chấp nhận. Nếu chấp nhận độ trễ thu hồi có giới hạn, phải quy định rõ giới hạn này và theo dõi nó.
-
-Không dùng một read replica có thể trễ để đưa ra cam kết thu hồi tức thời nếu thiết kế yêu cầu đọc trạng thái mới nhất từ nơi ghi.
-
-### 8.2. Token đã ký vẫn cần kiểm tra quyền nghiệp vụ
-
-Token có chữ ký hợp lệ chỉ chứng minh dữ liệu không bị sửa theo cơ chế ký tương ứng. Nó không chứng minh grant chưa bị thu hồi, actor còn đủ điều kiện hoặc đơn hàng vẫn nằm trong phạm vi cho phép.
-
-Nếu phát token ngoại lệ:
-
-- Thời hạn token không vượt `expires_at` của grant.
-- Gắn đúng chủ thể, tenant, audience, hành động và định danh grant.
-- Áp dụng quy tắc hết hạn của grant tại điểm quyết định; không âm thầm cộng khoảng dung sai xác thực token vào hạn quyền nghiệp vụ.
-- Dùng kiểm tra trực tuyến hoặc cơ chế thu hồi đáp ứng yêu cầu của nghiệp vụ khi cần cắt quyền trước hạn.
-- Giữ khóa idempotency của operation riêng với định danh token.
-
-Không cho trình duyệt tự tạo hoặc kéo dài deadline, dù giao diện có quyền gửi `expires_at` như một đề nghị.
-
-### 8.3. Khóa phân tán và fencing
-
-Nếu triển khai bằng lease hoặc khóa phân tán, việc lease hết hạn không bảo đảm tiến trình cũ đã ngừng chạy. Một tiến trình bị treo có thể tỉnh lại và tiếp tục dùng dữ liệu cũ.
-
-Fencing token chỉ có tác dụng khi phía thực hiện tác động lưu và so sánh token, rồi từ chối token cũ. Tăng một số `version` trong message nhưng để downstream bỏ qua không tạo ra bảo vệ. Nếu downstream không hỗ trợ, cần một điểm ghi có thẩm quyền hoặc thiết kế tác động khác để đạt cam kết mong muốn.
-
-## 9. Idempotency khi quyền đã hết hạn
-
-Hết hạn và retry thường gặp nhau trong tình huống phản hồi bị mất:
+### 7.2. A concrete timeline
 
 ```text
-10:14:58  Operation R được chấp nhận và commit
-10:14:59  Phản hồi tới client bị mất
-10:15:00  Grant hết hạn
-10:15:05  Client gửi lại cùng idempotency key
+10:14:50  API enqueues request
+10:15:00  Grant expires
+10:15:20  Worker receives message
 ```
 
-Nếu retry thực sự trùng operation R, hệ thống có thể trả lại trạng thái R sau khi xác minh actor hiện tại được phép đọc nó. Đây là trả lại kết quả của quyết định đã tồn tại, không phải dùng grant để tạo tác động mới.
+- Under worker-side acceptance: reject using the expired grant.
+- Under API-side acceptance: proceed only if a committed operation exists, quota was reserved, and policy allows completing work after grant expiration.
 
-| Trường hợp | Hành vi mong đợi |
+Messages should reference `operation_id`; never let workers trust a client- or producer-populated field like `emergencyAuthorized: true`.
+
+### 7.3. Long-running work and multi-step operations
+
+For multi-step jobs, permission to start does not implicitly permit every subsequent action. Determine:
+
+1. Which step is a new business effect requiring the grant again.
+2. Which step merely finishes an already-accepted operation.
+3. When stopping mid-way, what state data and external systems are left in.
+4. Whether separate deadlines, checkpoints, safe cancellation, or compensation exist.
+
+For instance, finishing sending one already-accepted refund differs from spawning 1,000 new refund commands from the same job. If each row in a batch is a new decision, each row must be checked against defined policy; do not let one pre-cutoff click “freeze” authority for an entire multi-hour batch.
+
+If the system requires blocking external effects after a hard cutoff, the receiving side must support deadline checks or an equivalent mechanism. A single check at the producer is insufficient to guarantee that.
+
+## 8. Caches, tokens, and multiple instances
+
+### 8.1. Cache TTL is not grant expiration
+
+A cache with a 5-minute TTL must not turn a grant expiring in 30 seconds into authority usable for 5 more minutes.
+
+If a cache stores only grant data, checkpoints must still compare `expires_at` against an appropriate time source. Cache TTL can be bounded by the grant's remaining lifetime to reduce stale data, though that does not fully solve early revocation.
+
+Caching an `allow = true` decision is especially dangerous because that result typically strips out time conditions and policy versions. For high-impact emergency operations, prefer reading authoritative state at the acceptance step. If a bounded revocation delay is accepted, specify that bound explicitly and monitor it.
+
+Never use a potentially lagging read replica to offer immediate revocation guarantees when the design requires reading latest state from the writer.
+
+### 8.2. Signed tokens still require business authorization checks
+
+A valid signature only proves data was not tampered with under that signing scheme. It does not prove the grant has not been revoked, the actor remains eligible, or the order still falls within allowed scope.
+
+If issuing exception tokens:
+
+- Token expiration must not exceed the grant's `expires_at`.
+- Bind exact subject, tenant, audience, action, and grant identifier.
+- Apply the grant's expiration rules at the decision point; never silently add token validation clock skew leeway onto business authority limits.
+- Use online checks or revocation mechanisms meeting business requirements when early cutoff is needed.
+- Keep the operation's idempotency key separate from the token identifier.
+
+Never allow the browser to generate or extend deadlines, even if the UI can submit `expires_at` as a proposal.
+
+### 8.3. Distributed locks and fencing
+
+If implementing via leases or distributed locks, lease expiration does not guarantee the old process stopped running. A paused process can wake up and continue using stale data.
+
+Fencing tokens work only when the effect-applying side stores and compares the token, rejecting older tokens. Incrementing a `version` number in a message that downstream ignores provides no protection. If downstream lacks support, an authoritative write point or alternative effect design is needed to achieve the desired guarantee.
+
+## 9. Idempotency when the grant has expired
+
+Expiration and retries commonly intersect when responses are lost:
+
+```text
+10:14:58  Operation R is accepted and committed
+10:14:59  Response to client is lost
+10:15:00  Grant expires
+10:15:05  Client resends same idempotency key
+```
+
+If the retry truly matches operation R, the system may return R's status after verifying the current actor is permitted to read it. This is returning the outcome of an existing decision, not using the grant to create a new effect.
+
+| Case | Expected behavior |
 | --- | --- |
-| Cùng key, cùng nội dung, operation đã commit | Trả operation cũ; không giữ quota hay hoàn tiền lần nữa |
-| Cùng key nhưng đổi số tiền, đơn hoặc grant | Trả conflict; không coi là retry hợp lệ |
-| Cùng key nhưng chưa có operation được chấp nhận | Xét như yêu cầu mới; grant đã hết hạn thì từ chối |
-| Operation đang xử lý | Trả trạng thái đang xử lý hoặc điểm truy vấn; không tạo bản thứ hai |
-| Actor không còn quyền xem operation | Không tiết lộ kết quả chỉ vì client biết key |
-| Provider trả lỗi không rõ đã hoàn tiền hay chưa | Đối soát theo operation và khóa idempotency của provider trước khi gửi lại |
+| Same key, same content, operation committed | Return old operation; do not reserve quota or refund again |
+| Same key but changed amount, order, or grant | Return conflict; do not treat as valid retry |
+| Same key but no accepted operation yet | Evaluate as new request; reject if grant expired |
+| Operation in progress | Return in-progress status or polling endpoint; do not create a second record |
+| Actor no longer permitted to view operation | Do not disclose outcome merely because client knows the key |
+| Provider returns error unclear whether refund ran | Reconcile by operation and provider idempotency key before resending |
 
-Fingerprint phải do server tính từ nội dung nghiệp vụ đã chuẩn hóa, bao gồm các trường có thể thay đổi ý nghĩa yêu cầu. Không tin một fingerprint do client tự khai là bằng chứng request trùng.
+Fingerprints must be computed server-side from canonicalized business content, covering fields capable of changing request meaning. Never trust a client-supplied fingerprint as proof of a duplicate request.
 
-Thời gian lưu bản ghi idempotency có thể cần dài hơn thời hạn grant vì retry, đối soát và phản hồi muộn vẫn xảy ra sau đó. Hết hạn grant không phải lý do xóa ngay bằng chứng chống trùng.
+Idempotency record retention may need to exceed grant lifetime because retries, reconciliation, and late responses still happen afterward. Grant expiration is not a reason to immediately delete deduplication evidence.
 
-Một lỗi từ chối trước khi tạo operation cũng không được biến thành tác động thành công chỉ bằng cách gọi lại. Nếu chính sách cho phép lưu kết quả từ chối theo key, hãy định nghĩa rõ client phải dùng key mới khi thay đổi yêu cầu hoặc được cấp grant mới.
+A denial error prior to creating an operation must also never turn into a successful effect simply by retrying. If policy permits caching denial outcomes by key, specify clearly that clients must use a new key when modifying the request or receiving a new grant.
 
-## 10. Hết hạn cấu hình và khôi phục chính sách thông thường
+## 10. Configuration expiration and restoring normal policy
 
-Không phải emergency action nào cũng là quyền trên tài khoản. Một số là cấu hình tạm thời, ví dụ nâng hạn mức hoặc mở một đường xử lý sự cố.
+Not every emergency action is an account grant. Some are temporary configuration changes, such as raising limits or enabling an incident handling route.
 
-Thiết kế tốt thường biểu diễn ngoại lệ như một lớp phủ có thời hạn:
+A sound design typically models exceptions as a time-bounded overlay:
 
 ```text
 effective_policy(resource, now) =
-    active_emergency_overlay(resource, now), nếu có và hợp lệ
-    current_baseline_policy(resource), trong các trường hợp còn lại
+    active_emergency_overlay(resource, now), if present and valid
+    current_baseline_policy(resource), in all remaining cases
 ```
 
-Khi hết hạn, hệ thống đọc chính sách thông thường hiện hành. Không cần dựa hoàn toàn vào một job “ghi ngược” giá trị cũ.
+Upon expiration, the system reads the current baseline policy. It does not need to rely solely on a job “writing back” an old value.
 
-Ví dụ:
+Example:
 
 ```text
-10:00  Hạn mức thông thường: 20 triệu
-10:05  Lớp phủ khẩn cấp: 50 triệu, hết hạn 10:20
-10:10  Chính sách thông thường được cập nhật hợp lệ: 30 triệu
-10:20  Lớp phủ hết hạn -> áp dụng 30 triệu
+10:00  Baseline limit: 20 million
+10:05  Emergency overlay: 50 million, expires 10:20
+10:10  Baseline policy validly updated: 30 million
+10:20  Overlay expires -> 30 million applies
 ```
 
-Nếu job khôi phục ghi cứng “20 triệu” lấy từ snapshot lúc `10:05`, nó có thể ghi đè cập nhật hợp lệ lúc `10:10`.
+If a recovery job hardcodes “20 million” captured from a `10:05` snapshot, it can overwrite the valid `10:10` update.
 
-Khi buộc phải sửa một hệ thống bên ngoài không hỗ trợ lớp phủ:
+When forced to mutate an external system that lacks overlay support:
 
-1. Lưu định danh thay đổi, phiên bản trước và phiên bản sau.
-2. Lúc khôi phục, kiểm tra đối tượng còn ở phiên bản do emergency action tạo ra.
-3. Dùng cập nhật có điều kiện, chẳng hạn compare-and-set hoặc ETag, nếu phía đích hỗ trợ.
-4. Nếu đã có thay đổi mới, đánh dấu xung đột và đưa vào quy trình xử lý có bằng chứng.
-5. Tiếp tục chặn sử dụng ngoại lệ theo deadline tại các điểm mình kiểm soát, ngay cả khi công việc dọn dẹp bên ngoài chưa xong.
+1. Store the change ID, before version, and after version.
+2. During recovery, verify the target is still at the version produced by the emergency action.
+3. Use conditional updates, such as compare-and-set or ETag, if the target supports them.
+4. If newer changes occurred, flag a conflict and route to a documented resolution workflow.
+5. Continue blocking exception usage past the deadline at points you control, even if external cleanup is unfinished.
 
-Hết hạn quyền cũng không tự hoàn tác tác động đã hoàn tất. Một khoản hoàn tiền đã thực hiện, một bản ghi đã xóa hoặc một thông báo đã gửi cần quy trình khắc phục riêng nếu nghiệp vụ yêu cầu; không được giả định đổi grant sang `EXPIRED` sẽ đảo ngược chúng.
+Grant expiration also does not undo completed effects. An executed refund, deleted record, or sent notification needs its own remediation workflow if business rules require it; never assume transitioning a grant to `EXPIRED` reverses them.
 
-Nếu thao tác khẩn cấp là đóng băng hoặc cô lập tài nguyên, phải định nghĩa trạng thái đích khi hết hạn. Có thể cần chuyển sang trạng thái “chờ đánh giá” thay vì tự mở lại. Thời hạn quyền ra lệnh và thời gian duy trì biện pháp bảo vệ là hai thuộc tính riêng.
+If the emergency action freezes or isolates a resource, define the target state upon expiration. Transitioning to a “pending review” state rather than auto-reopening may be needed. Command-issuance authority lifetime and protection-measure duration are two separate properties.
 
-## 11. Tác vụ hết hạn, audit và quan sát
+## 11. Expiration jobs, audit, and observability
 
-### 11.1. Tác vụ nền phải lặp lại an toàn
+### 11.1. Background jobs must be safely repeatable
 
-Một tác vụ nền có thể cập nhật trạng thái các grant đã quá hạn bằng câu lệnh có điều kiện:
+A background job can transition overdue grants via a conditional statement:
 
 ```sql
 UPDATE emergency_grant
@@ -500,115 +500,115 @@ WHERE lifecycle_state = 'ACTIVE'
 RETURNING id, expires_at, version;
 ```
 
-Đây là ví dụ PostgreSQL để minh họa chuyển trạng thái. Với bảng lớn, cần xử lý theo batch có giới hạn và phù hợp chiến lược khóa của hệ thống. Nếu phát audit hoặc notification từ các dòng trả về, ghi outbox cùng transaction và dùng định danh sự kiện ổn định để consumer xử lý trùng an toàn.
+This is a PostgreSQL example illustrating state transition. For large tables, process in bounded batches matching the system's locking strategy. If emitting audit or notifications from returned rows, write to an outbox in the same transaction and use stable event identifiers so consumers deduplicate safely.
 
-Tác vụ chạy lại không được phát lại tác động nghiệp vụ hoặc chuyển grant đã thu hồi thành hết hạn. Một thông báo “đã hết hạn” bị chậm không được làm backend tiếp tục cho phép sử dụng grant.
+Re-running the job must not replay business effects or turn a revoked grant into expired. A delayed “expired” notification must never cause the backend to keep allowing grant usage.
 
-### 11.2. Audit cần đủ để tái dựng quyết định
+### 11.2. Audit must suffice to reconstruct decisions
 
-Với một operation được chấp nhận, lưu tối thiểu:
+For an accepted operation, store at minimum:
 
-- `grant_id`, `grant_version`, `incident_id` và tham chiếu phê duyệt.
-- Actor thực hiện, tenant, hành động, đối tượng và phạm vi đã áp dụng.
-- `decision_at`, `not_before`, `expires_at` dùng trong quyết định.
-- `operation_id`, correlation ID và kết quả chấp nhận hoặc từ chối.
-- Phiên bản chính sách, thay đổi quota và bằng chứng bỏ qua đúng bước được cấp ngoại lệ.
+- `grant_id`, `grant_version`, `incident_id`, and approval reference.
+- Executing actor, tenant, action, target object, and applied scope.
+- `decision_at`, `not_before`, and `expires_at` used in the decision.
+- `operation_id`, correlation ID, and accept or deny outcome.
+- Policy version, quota changes, and evidence of bypassing only the granted exception step.
 
-Tách thời điểm sự kiện xảy ra khỏi thời điểm hệ thống quan sát hoặc tác vụ nền ghi nhận. Một event được xử lý lúc `10:15:30` có thể mô tả grant hết hiệu lực từ `10:15:00`.
+Separate when an event occurred from when the system observed it or a background job recorded it. An event processed at `10:15:30` may describe a grant that expired at `10:15:00`.
 
-Không ghi token thô, bí mật hoặc toàn bộ dữ liệu nhạy cảm vào log. Audit cũng cần quyền truy cập, thời gian lưu và khả năng phát hiện sửa đổi phù hợp với yêu cầu của hệ thống.
+Never log raw tokens, secrets, or full sensitive payloads. Audit also needs access control, retention, and tamper detection appropriate to system requirements.
 
-### 11.3. Chỉ số nên theo dõi
+### 11.3. Metrics to monitor
 
-| Chỉ số | Câu hỏi vận hành |
+| Metric | Operational question |
 | --- | --- |
-| Số grant có hiệu lực theo thời gian và trạng thái | Có ngoại lệ nào tồn tại ngoài dự kiến? |
-| Số request bị từ chối vì hết hạn | Có client cũ, queue trễ hoặc hành vi dò quyền? |
-| Độ trễ ghi trạng thái hết hạn | Tác vụ dọn dẹp có hoạt động? |
-| Số quyết định được chấp nhận khi `decision_at >= expires_at` đã lưu | Có vi phạm invariant hoặc lỗi dữ liệu thời gian? |
-| Độ tuổi operation đang chờ và số job vượt deadline | Ngoại lệ đã kết thúc nhưng công việc có bị treo? |
-| Số lần gia hạn và thời lượng ngoại lệ tích lũy | Có chuỗi gia hạn biến thành quyền thường trực? |
-| Độ lệch đồng hồ và thời gian chờ khóa | Nguồn giờ và cạnh tranh có làm yếu cam kết? |
+| Active grants by duration and state | Are any exceptions living longer than expected? |
+| Requests rejected due to expiration | Are there stale clients, delayed queues, or permission probing? |
+| Expiration state write latency | Is the cleanup job operating? |
+| Decisions accepted with `decision_at >= stored expires_at` | Are there invariant violations or time data bugs? |
+| Age of pending operations and jobs past deadline | Did exceptions end while tasks remain stuck? |
+| Extension count and cumulative exception duration | Is an extension chain turning into permanent privilege? |
+| Clock skew and lock wait times | Are time sources or contention weakening guarantees? |
 
-Chỉ số tác động thực hiện sau `expires_at` phải được đọc theo hợp đồng đã chọn. Với mô hình chấp nhận trước hạn và cho hoàn tất sau, đó có thể là hành vi hợp lệ. Chỉ số **quyết định mới được chấp nhận sau hạn** mới trực tiếp kiểm tra invariant trong mô hình của bài.
+Metrics of effects occurring after `expires_at` must be read against the chosen contract. Under accept-before-cutoff and complete-after, that can be valid behavior. The metric **new decisions accepted after expiration** directly tests this lesson's invariant.
 
-## 12. Ma trận kiểm thử tình huống tấn công logic
+## 12. Logic attack test matrix
 
-Kiểm thử không chỉ gọi endpoint vào một thời điểm bình thường. Cần điều khiển thời gian và thứ tự cạnh tranh để chạm đúng ranh giới.
+Testing must not only call endpoints at ordinary times. Control time and concurrency ordering to hit exact boundaries.
 
-| Tình huống | Cách tạo điều kiện | Kết quả cần chứng minh |
+| Scenario | How to set up | Result to prove |
 | --- | --- | --- |
-| Trước thời điểm bắt đầu | Cho `now < not_before` | Từ chối, không giữ quota, không phát outbox tác động |
-| Ngay trước hạn | Cho `now = expires_at - 1 ms` theo độ chính xác hệ thống | Có thể chấp nhận nếu mọi điều kiện khác đúng |
-| Đúng thời điểm hết hạn | Cho `now = expires_at` | Từ chối dùng ngoại lệ |
-| Scheduler ngừng hoạt động | Giữ trạng thái lưu là `ACTIVE`, cho giờ vượt hạn | API và worker vẫn từ chối thao tác mới |
-| Chờ khóa vượt hạn | Giữ khóa, gửi request trước hạn, nhả khóa sau hạn | Thời gian quyết định lấy sau chờ khóa; request bị từ chối |
-| Thu hồi và sử dụng đồng thời | Điều khiển transaction nào lấy khóa trước | Kết quả đúng thứ tự quyết định đã công bố |
-| Gia hạn và hết hạn đồng thời | Cố gia hạn grant đã hết hiệu lực dưới khóa | Không hồi sinh grant; giữ bằng chứng phê duyệt |
-| Tự sửa thời hạn | Gửi `expires_at` rất xa hoặc giờ client bị lùi | Server không tăng quyền theo dữ liệu client |
-| Dùng grant tenant khác | Giữ nguyên grant hợp lệ, đổi đối tượng sang tenant khác | Từ chối theo quyền đối tượng |
-| Dùng quá phạm vi | Giữ grant hoàn tiền, gọi hành động sửa giá | Từ chối hành động không được cấp |
-| Vượt tổng tiền hoàn | Hai request đồng thời cùng dùng số dư cuối | Tổng đã hoàn và giữ chỗ không vượt số tiền thanh toán |
-| Cache giữ quyền cũ | Làm chậm invalidation khi grant hết hạn hoặc bị thu hồi | Không vượt mức cũ đã công bố; mô hình kiểm tra trực tuyến phải từ chối |
-| Queue xử lý muộn | Nhận message sau hạn | Đúng hợp đồng chấp nhận tại API hoặc worker; không tự suy quyền từ message |
-| Retry sau hạn | Gửi lại key và fingerprint của operation đã commit | Trả operation cũ, không tạo tác động mới |
-| Key trùng nhưng payload khác | Đổi số tiền, đơn hoặc grant | Conflict, không lấy kết quả của yêu cầu khác |
-| Crash sau commit, trước phản hồi | Commit operation rồi ngắt kết nối | Retry tìm thấy operation cũ và không dùng quota lần hai |
-| Provider timeout | Giả lập phản hồi mất sau khi provider có thể đã xử lý | Đối soát bằng operation; không gửi một hoàn tiền mới tùy tiện |
-| Đồng hồ nhảy lùi | Giả lập nguồn giờ kém tin cậy | Không hồi sinh grant đã kết thúc; áp dụng chính sách nguồn giờ lỗi |
-| Khôi phục đè thay đổi mới | Cập nhật baseline hoặc hệ thống đích trong lúc ngoại lệ còn hiệu lực | Lớp phủ hết hạn dùng baseline mới; cập nhật có điều kiện phát hiện xung đột |
+| Before start time | Set `now < not_before` | Rejected, no quota reserved, no effect outbox emitted |
+| Immediately before expiration | Set `now = expires_at - 1 ms` per system precision | Accepted if all other conditions hold |
+| Exact expiration timestamp | Set `now = expires_at` | Exception usage rejected |
+| Scheduler stopped | Leave stored state `ACTIVE`, advance clock past deadline | API and worker still reject new operations |
+| Lock wait exceeds deadline | Hold lock, send request before deadline, release lock after deadline | Decision time sampled after lock wait; request rejected |
+| Concurrent revocation and usage | Control which transaction acquires lock first | Result matches published decision order |
+| Concurrent extension and expiration | Attempt extending expired grant under lock | Grant not revived; approval evidence preserved |
+| Self-modify expiration | Send far-future `expires_at` or backdated client clock | Server does not extend authority from client data |
+| Use grant across tenants | Keep valid grant, swap target to another tenant | Rejected by object-level authorization |
+| Exceed action scope | Keep refund grant, invoke price-edit action | Unapproved action rejected |
+| Exceed total refund cap | Two concurrent requests compete for final balance | Total refunded and reserved never exceeds paid amount |
+| Stale permission cache | Delay invalidation when grant expires or is revoked | Never exceeds published bound; online check model rejects |
+| Late queue processing | Deliver message after expiration | Matches API- or worker-acceptance contract; never infers permission from message |
+| Post-expiration retry | Resend key and fingerprint of committed operation | Returns old operation, creates no new effect |
+| Duplicate key with altered payload | Change amount, order, or grant | Conflict, never returns result of another request |
+| Crash after commit, before response | Commit operation then drop connection | Retry finds prior operation and does not consume quota twice |
+| Provider timeout | Simulate lost response after provider may have processed | Reconcile via operation; never arbitrarily send a new refund |
+| Backward clock jump | Simulate unreliable time source | Does not revive finished grants; applies faulty-clock policy |
+| Recovery overwrites newer change | Update baseline or target system while exception is active | Expired overlay uses new baseline; conditional update detects conflict |
 
-Để kiểm thử biên thời gian, có thể tiêm một nguồn giờ giả vào kiểm tra miền. Để kiểm thử khóa và transaction, cần kiểm thử tích hợp với hành vi cơ sở dữ liệu thực tế. Một unit test chỉ mock repository sẽ không chứng minh được thứ tự chờ khóa, isolation hoặc tính nguyên tử của unique constraint.
+For time boundary tests, inject a fake clock into domain checks. For lock and transaction tests, run integration tests against real database behavior. Unit tests that only mock repositories do not prove lock wait ordering, isolation, or unique constraint atomicity.
 
-Không dùng `sleep` dài để hy vọng một cuộc đua xảy ra. Dùng barrier, latch hoặc cơ chế phối hợp transaction để thiết lập thứ tự có thể lặp lại. Độ chính xác timestamp của cơ sở dữ liệu cũng cần được phản ánh trong test biên.
+Do not use long `sleep` calls hoping a race occurs. Use barriers, latches, or transaction coordination mechanisms to establish repeatable ordering. Database timestamp precision must also be reflected in boundary tests.
 
-## 13. Xử lý vận hành khi cơ chế hết hạn gặp sự cố
+## 13. Operational handling when expiration fails
 
-Nếu màn hình vẫn hiển thị grant hoạt động sau hạn, trước tiên xác định đây là dữ liệu hiển thị chậm hay backend thực sự còn cho phép sử dụng.
+If the UI still displays a grant as active past its deadline, first determine whether display data is merely lagging or the backend is actually still permitting usage.
 
-1. **Xác minh điểm thực thi.** Kiểm tra một yêu cầu sau hạn có bị từ chối tại backend không; đối chiếu `decision_at`, `expires_at` và nguồn giờ.
-2. **Khoanh vùng đường còn chấp nhận sai.** Xem API trực tiếp, worker, batch, cache, token và đường quản trị nội bộ. Không chỉ kiểm tra một endpoint.
-3. **Ngăn quyết định ngoại lệ mới nếu có vi phạm.** Dùng cơ chế thu hồi hoặc tạm khóa đường ngoại lệ đã chuẩn bị, giữ lại dấu vết điều tra.
-4. **Phân loại operation đang chạy.** Phân biệt đã được chấp nhận trước hạn, chưa được chấp nhận và trạng thái tác động bên ngoài chưa rõ.
-5. **Khôi phục đồng bộ dữ liệu và scheduler.** Chạy tác vụ hết hạn có điều kiện; không xóa grant, audit hoặc bản ghi idempotency.
-6. **Đối soát tác động.** Với operation có khả năng được chấp nhận sai sau hạn, xác định đối tượng, số tiền, người thực hiện và biện pháp khắc phục theo quy trình.
-7. **Sửa nguyên nhân và bổ sung kiểm thử tái hiện.** Chỉ mở lại đường ngoại lệ khi có bằng chứng ranh giới hiệu lực hoạt động đúng.
+1. **Verify enforcement points.** Check whether a post-expiration request is rejected at the backend; inspect `decision_at`, `expires_at`, and the time source.
+2. **Isolate misbehaving paths.** Inspect direct APIs, workers, batch jobs, caches, tokens, and internal admin paths. Do not check just one endpoint.
+3. **Stop new exception decisions if violated.** Use revocation or a prepared emergency kill switch for the exception path, preserving investigation trails.
+4. **Classify in-flight operations.** Distinguish those accepted before expiration, not yet accepted, and unknown external outcomes.
+5. **Restore data sync and scheduler.** Run conditional expiration jobs; never delete grants, audit logs, or idempotency records.
+6. **Reconcile impact.** For operations potentially accepted erroneously after expiration, identify targets, amounts, actors, and remediation steps per procedure.
+7. **Fix root cause and add regression test.** Reopen the exception path only with proof that validity boundaries enforce correctly.
 
-Nếu chỉ tác vụ ghi trạng thái bị chậm trong khi mọi điểm kiểm tra đều từ chối theo deadline, hệ thống vẫn giữ được ranh giới thời gian của quyền. Sự cố hiển thị và quan sát vẫn cần được xử lý để người vận hành không hiểu sai tình trạng.
+If only the status-updating job lagged while all checkpoints rejected past the deadline, the system preserved its authority time boundary. Display and observability issues still require resolution so operators do not misread status.
 
-## 14. Các lỗi thiết kế thường gặp
+## 14. Common design mistakes
 
-| Thiết kế | Vì sao sai | Hướng sửa |
+| Design | Why it is flawed | Fix |
 | --- | --- | --- |
-| Chỉ đặt timer trên trình duyệt | Client có thể bị sửa, đóng hoặc bỏ qua | Kiểm tra tại backend ở điểm chấp nhận nghiệp vụ |
-| Chỉ dựa vào cron đổi cờ | Cron trễ hoặc hỏng làm quyền kéo dài | Kiểm tra deadline trên mỗi lần sử dụng; cron đồng bộ trạng thái |
-| Kiểm tra trước khi chờ khóa | Đến lúc ghi tác động, thời gian có thể đã vượt hạn | Lấy mẫu giờ sau chờ khóa, theo đúng điểm quyết định |
-| Đọc `ACTIVE` rồi mặc định cho phép | Trạng thái lưu có thể chưa phản ánh hết hạn | Kết hợp trạng thái, thời gian, quyền và phạm vi |
-| Cho người nhận quyền tự gia hạn | Biến quyền tạm thời thành quyền lâu dài | Tách quyền sử dụng với quyền cấp hoặc gia hạn |
-| Bỏ toàn bộ validation khi emergency | Ngoại lệ phá cả các invariant không được miễn | Chỉ thay thế điều kiện đã được phê duyệt |
-| Worker tin cờ `authorized` trong message | Message cũ có thể tồn tại sau khi quyền hết hiệu lực | Dùng operation bền vững hoặc kiểm tra lại tại worker |
-| Hết hạn là xóa mọi dữ liệu | Mất bằng chứng và khả năng chống tác động trùng | Giữ audit, operation và idempotency theo chính sách lưu riêng |
-| Khôi phục bằng cách ghi giá trị snapshot | Có thể ghi đè cập nhật hợp lệ mới hơn | Lớp phủ thời hạn hoặc cập nhật theo phiên bản |
-| Gia hạn bằng retry endpoint kích hoạt | Request cũ có thể làm sống lại grant | Kích hoạt và gia hạn có state transition, version và idempotency riêng |
+| Browser timer only | Client can be modified, closed, or bypassed | Check at backend at business acceptance point |
+| Cron flag flip only | Delayed or broken cron prolongs privilege | Check deadline on every use; cron syncs status |
+| Check before lock wait | By write time, clock may have passed cutoff | Sample time after lock wait, at exact decision point |
+| Read `ACTIVE` and assume allowed | Stored state may not reflect expiration yet | Combine state, time, permissions, and scope |
+| Let recipient self-extend | Turns temporary grant into long-lived access | Separate usage permission from grant/extension authority |
+| Skip all validation in emergency | Exception breaks unwaived invariants | Substitute only the approved condition |
+| Worker trusts `authorized` flag in message | Old message can outlive grant validity | Use durable operation or re-check at worker |
+| Delete all data on expiry | Loses evidence and duplicate protection | Retain audit, operations, and idempotency per separate retention policy |
+| Restore by writing snapshot value | Can overwrite newer valid updates | Time-bounded overlay or versioned updates |
+| Extend by retrying activation endpoint | Old request can resurrect grant | Activation and extension have distinct state transitions, versions, and idempotency |
 
-## 15. Bài tập tự thực hành
+## 15. Self-practice exercise
 
-Thiết kế endpoint `POST /orders/{id}/emergency-refunds` cho tình huống hoàn tiền trong bài. Không cần tích hợp nhà cung cấp thanh toán thật; dùng một adapter giả lập có thể trả thành công, lỗi và timeout không rõ kết quả.
+Design the `POST /orders/{id}/emergency-refunds` endpoint for the refund scenario in this lesson. No real payment provider integration is required; use a simulated adapter capable of returning success, failure, and unknown-outcome timeouts.
 
-Yêu cầu:
+Requirements:
 
-1. Mỗi grant có actor, tenant, tập đối tượng, hành động, `not_before`, `expires_at` và giới hạn sử dụng rõ ràng.
-2. Grant chỉ miễn bước phê duyệt thứ hai; các invariant về quyền đối tượng, trạng thái và tổng tiền vẫn giữ nguyên.
-3. Chọn và mô tả điểm chấp nhận nghiệp vụ; chỉ ra điều gì được phép tiếp tục sau khi quyền hết hạn.
-4. Dùng transaction cho quyết định, giữ chỗ tiền, operation, audit thành công và outbox.
-5. Thu hồi và sử dụng đồng thời có thứ tự quyết định xác định.
-6. Retry sau hạn không tạo hoàn tiền thứ hai; cùng key khác nội dung bị từ chối.
-7. Tắt scheduler vẫn không tạo được thao tác ngoại lệ mới sau hạn.
+1. Every grant specifies clear actor, tenant, target set, action, `not_before`, `expires_at`, and usage limits.
+2. The grant waives only the second approval step; invariants on object-level authorization, state, and total amount remain intact.
+3. Choose and describe the business acceptance point; specify what is allowed to continue after the grant expires.
+4. Use transactions for decision, fund reservation, operation, success audit, and outbox.
+5. Concurrent revocation and usage have a deterministic decision order.
+6. Post-expiration retry does not create a second refund; same key with different content is rejected.
+7. Stopping the scheduler still prevents creating new exception operations after expiration.
 
-Tự đánh giá bằng ba câu hỏi:
+Self-evaluate with three questions:
 
-- Nếu worker dừng 20 phút rồi chạy lại, nó dựa vào bản ghi nào để quyết định được làm gì?
-- Nếu grant bị thu hồi trong khi một request chờ khóa, request sẽ quan sát trạng thái nào và vì sao?
-- Nếu khoản hoàn tiền đã được chấp nhận trước hạn nhưng provider trả lời sau hạn, bằng chứng nào cho biết đây là hoàn tất operation cũ hay là một quyết định mới trái phép?
+- If a worker stops for 20 minutes and restarts, which record does it rely on to decide what it may do?
+- If a grant is revoked while a request waits on locks, which state will the request observe and why?
+- If a refund was accepted before expiration but the provider replies after expiration, what evidence shows this completes an old operation rather than an unauthorized new decision?
 
-Một thiết kế đạt mục tiêu phải trả lời được các câu hỏi này bằng dữ liệu, điểm kiểm tra và ranh giới transaction cụ thể. Câu trả lời “scheduler sẽ đóng quyền” chưa đủ để bảo vệ quy tắc nghiệp vụ.
+A sound design answers these questions with concrete data, checkpoints, and transaction boundaries. Saying “the scheduler will close permissions” is insufficient to protect business rules.

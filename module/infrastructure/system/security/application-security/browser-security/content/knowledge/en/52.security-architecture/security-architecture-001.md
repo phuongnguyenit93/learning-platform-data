@@ -1,79 +1,79 @@
 # Browser security boundary
 
-Trình duyệt là một môi trường thực thi phức tạp, nơi nhiều website, iframe, script, worker và tiện ích có thể cùng hoạt động trong một phiên sử dụng. Mỗi thành phần có thể đến từ một nguồn khác nhau và mang mức độ tin cậy khác nhau. Browser security boundary là tập hợp các ranh giới mà trình duyệt và ứng dụng dùng để giới hạn việc đọc dữ liệu, thực thi mã, gửi thông tin, truy cập thiết bị và tương tác giữa các tài liệu.
+The browser is a complex execution environment where multiple websites, iframes, scripts, workers, and extensions can operate together within a single session. Each component can come from a different source and carry a different level of trust. The browser security boundary is the set of boundaries that the browser and the application use to restrict reading data, executing code, sending information, accessing devices, and interacting between documents.
 
-Hiểu đúng các ranh giới này giúp thiết kế ứng dụng web an toàn. Một origin có thể được bảo vệ bởi Same-Origin Policy (SOP), nhưng cookie lại có phạm vi domain và path riêng. CORS có thể cho phép JavaScript đọc response cross-origin, nhưng không thay thế xác thực, phân quyền hoặc phòng vệ CSRF. Iframe sandbox có thể tạo môi trường cách ly, nhưng quyền được cấp qua token và cấu hình origin vẫn quyết định khả năng tương tác. CSP giới hạn hành vi nội dung, còn process sandbox và site isolation bảo vệ ở các lớp kiến trúc khác.
+Understanding these boundaries properly helps design secure web applications. An origin can be protected by the Same-Origin Policy (SOP), yet cookies have their own domain and path scope. CORS can allow JavaScript to read cross-origin responses, yet it does not replace authentication, authorization, or CSRF defense. An iframe sandbox can create an isolated environment, yet permissions granted via tokens and origin configuration still determine the ability to interact. CSP restricts content behavior, while process sandboxing and site isolation protect at other architectural layers.
 
-Bài học thuộc module <code>SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY</code>, tập trung vào ranh giới giữa trình duyệt, origin, cookie và ứng dụng web; từ đó hiểu SOP, CORS, các cơ chế cách ly và cách phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types và security headers.
+This lesson belongs to the module <code>SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY</code>, focusing on the boundary between the browser, origin, cookies, and web application; from there, understanding SOP, CORS, isolation mechanisms, and how to defend against XSS, CSRF, and clickjacking using CSP, Trusted Types, and security headers.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt browser process, renderer process, site, origin, browsing context và storage boundary.
-- Giải thích vai trò của Same-Origin Policy, CORS và các kênh giao tiếp cross-origin.
-- Xác định phạm vi thực tế của cookie, storage, service worker và partitioning.
-- Đánh giá iframe sandbox, postMessage, COOP, COEP, CORP và Permissions Policy.
-- Phân tích cách XSS, CSRF và clickjacking tác động lên các ranh giới bảo mật.
-- Xây dựng threat model và ma trận kiểm thử cho ứng dụng có nhiều origin, iframe, API và nội dung bên thứ ba.
+- Distinguish between browser process, renderer process, site, origin, browsing context, and storage boundary.
+- Explain the role of the Same-Origin Policy, CORS, and cross-origin communication channels.
+- Determine the actual scope of cookies, storage, service workers, and partitioning.
+- Evaluate iframe sandbox, postMessage, COOP, COEP, CORP, and Permissions Policy.
+- Analyze how XSS, CSRF, and clickjacking affect security boundaries.
+- Build a threat model and test matrix for applications with multiple origins, iframes, APIs, and third-party content.
 
-## 1. Mô hình kiến trúc bảo mật của trình duyệt
+## 1. Browser security architecture model
 
-Trình duyệt vừa là ứng dụng hiển thị nội dung vừa là môi trường thực thi mã không đáng tin cậy. Một trang web có thể tải JavaScript, hình ảnh, font, iframe và dữ liệu từ nhiều server. Mỗi script có thể tác động tới DOM trong phạm vi quyền được cấp, gửi request và sử dụng một số API của browser.
+The browser is both an application for displaying content and an execution environment for untrusted code. A web page can load JavaScript, images, fonts, iframes, and data from multiple servers. Each script can affect the DOM within its granted permissions, send requests, and use certain browser APIs.
 
-Các trình duyệt hiện đại thường dùng kiến trúc đa tiến trình. Chi tiết phân chia tiến trình khác nhau giữa sản phẩm và phiên bản, nhưng có thể hình dung các thành phần phổ biến:
+Modern browsers typically use a multi-process architecture. Process separation details vary across products and versions, but common components can be conceptualized as follows:
 
-| Thành phần | Vai trò khái quát | Ranh giới cần hiểu |
+| Component | General role | Boundary to understand |
 |---|---|---|
-| Browser process | Quản lý cửa sổ, tab, điều hướng, quyền và điều phối các thành phần | Là lớp đặc quyền cao; lỗi ở đây có thể ảnh hưởng toàn browser |
-| Renderer process | Phân tích HTML/CSS, chạy JavaScript và dựng trang | Chạy nội dung web không đáng tin cậy; thường bị giới hạn bằng sandbox |
-| Network service/process | Xử lý kết nối, tải tài nguyên và các chính sách mạng liên quan | Kiểm soát request, response và nhiều quy tắc web security |
-| GPU process | Hỗ trợ kết xuất đồ họa | Có ranh giới tiến trình riêng tùy browser |
-| Utility processes | Xử lý tác vụ như giải mã media hoặc dịch vụ nền | Giới hạn tác động khi một thành phần gặp lỗi |
-| Extension processes/contexts | Chạy tiện ích và API mở rộng | Có thể có quyền cao hơn trang web thông thường |
+| Browser process | Manages windows, tabs, navigation, permissions, and coordinates components | High-privilege layer; vulnerabilities here can affect the entire browser |
+| Renderer process | Parses HTML/CSS, runs JavaScript, and renders pages | Runs untrusted web content; usually restricted by a sandbox |
+| Network service/process | Handles connections, resource loading, and related network policies | Controls requests, responses, and many web security rules |
+| GPU process | Assists with graphics rendering | Has its own process boundary depending on the browser |
+| Utility processes | Handles tasks such as media decoding or background services | Limits impact when a component encounters a bug |
+| Extension processes/contexts | Runs extensions and extension APIs | May have higher privileges than regular web pages |
 
-Đây là mô hình khái niệm. Không nên giả định mọi browser luôn có đúng số tiến trình hoặc phân chia công việc giống nhau. Một số browser có thể dùng chung renderer cho nhiều tài liệu cùng site, tách renderer theo site hoặc áp dụng chiến lược khác tùy tài nguyên và cấu hình.
+This is a conceptual model. You should not assume every browser always has the exact same number of processes or task division. Some browsers may share a renderer across multiple documents of the same site, separate renderers by site, or apply other strategies depending on resources and configuration.
 
-### Renderer không phải vùng tin cậy
+### The renderer is not a trust zone
 
-HTML và JavaScript từ website phải được xem là đầu vào không đáng tin cậy, kể cả khi website thuộc tổ chức của bạn. Renderer xử lý nội dung này trong phạm vi quyền được browser cấp. Sandbox của renderer giúp hạn chế truy cập hệ điều hành và tài nguyên đặc quyền nếu mã web bị khai thác.
+HTML and JavaScript from websites must be treated as untrusted input, even when the website belongs to your organization. The renderer processes this content within the permissions granted by the browser. The renderer sandbox helps restrict access to the operating system and privileged resources if web code is exploited.
 
-Process sandbox và Same-Origin Policy giải quyết hai lớp khác nhau:
+Process sandboxing and the Same-Origin Policy solve two different layers:
 
-- Process sandbox giới hạn khả năng của tiến trình đối với hệ điều hành và các tài nguyên bên ngoài.
-- SOP giới hạn việc một tài liệu hoặc script truy cập dữ liệu của origin khác.
-- Site isolation là chiến lược kiến trúc tách nội dung từ các site khác nhau vào những tiến trình riêng khi browser hỗ trợ và áp dụng.
-- CSP giới hạn hành vi mà nội dung trong một tài liệu được phép thực hiện.
+- Process sandboxing limits a process's capabilities toward the operating system and external resources.
+- SOP restricts a document or script from accessing data of another origin.
+- Site isolation is an architectural strategy that separates content from different sites into separate processes when supported and applied by the browser.
+- CSP restricts the behaviors that content within a document is allowed to perform.
 
-Một trang bị XSS vẫn có thể chạy mã trong origin của ứng dụng và đọc dữ liệu mà origin đó được phép truy cập. Renderer sandbox không tự ngăn script độc hại đọc DOM hoặc dữ liệu cùng origin. Do đó, cần kết hợp phòng vệ XSS với các ranh giới khác.
+A page with XSS can still execute code in the application's origin and read data that the origin is allowed to access. The renderer sandbox does not automatically prevent malicious scripts from reading the DOM or same-origin data. Therefore, XSS defenses must be combined with other boundaries.
 
 ### Site isolation
 
-Site isolation là cơ chế kiến trúc giúp giảm khả năng nội dung từ các site khác nhau cùng chia sẻ vùng thực thi có thể truy cập lẫn nhau. Trong các browser hỗ trợ, cross-site iframe hoặc tab có thể được đặt vào renderer process khác. Điều này giúp giảm tác động của một số lỗi renderer và hạn chế rò rỉ dữ liệu qua các kênh bộ nhớ.
+Site isolation is an architectural mechanism that reduces the ability of content from different sites to share an execution region where they could access each other. In supported browsers, a cross-site iframe or tab may be placed in a different renderer process. This helps mitigate the impact of certain renderer bugs and limits data leakage through memory channels.
 
-Site isolation là chi tiết triển khai của browser, không phải API mà ứng dụng có thể dùng thay SOP. Không dựa vào việc hai site đang nằm ở hai process để cấp quyền hoặc kết luận dữ liệu được cách ly đầy đủ. Ứng dụng vẫn phải dùng SOP, CORS, CSP, sandbox và xác thực phù hợp.
+Site isolation is a browser implementation detail, not an API that applications can use to replace SOP. Do not rely on two sites residing in two separate processes to grant permissions or conclude that data is fully isolated. Applications must still use SOP, CORS, CSP, sandboxing, and proper authentication.
 
-## 2. Origin, site và browsing context
+## 2. Origin, site, and browsing context
 
-### Origin là ranh giới của SOP
+### Origin is the boundary of SOP
 
-Với URL web thông thường, origin gồm ba thành phần:
+For a typical web URL, an origin consists of three components:
 
-1. Scheme, ví dụ <code>https</code>.
-2. Host, ví dụ <code>app.example.test</code>.
-3. Port hiệu lực, ví dụ <code>443</code> hoặc <code>8443</code>.
+1. Scheme, for example <code>https</code>.
+2. Host, for example <code>app.example.test</code>.
+3. Effective port, for example <code>443</code> or <code>8443</code>.
 
-Hai URL cùng origin khi scheme, host và port sau chuẩn hóa tương ứng. Path, query và fragment không tham gia phép so sánh.
+Two URLs share the same origin when their scheme, host, and port match after normalization. Path, query, and fragment do not participate in the comparison.
 
-| URL A | URL B | Quan hệ |
+| URL A | URL B | Relationship |
 |---|---|---|
-| <code>https://app.example.test/a</code> | <code>https://app.example.test/b</code> | Cùng origin |
-| <code>https://app.example.test</code> | <code>http://app.example.test</code> | Khác origin |
-| <code>https://app.example.test</code> | <code>https://admin.example.test</code> | Khác origin |
-| <code>https://app.example.test</code> | <code>https://app.example.test:8443</code> | Khác origin |
-| <code>https://app.example.test</code> | <code>https://app.example.test:443</code> | Cùng origin sau chuẩn hóa port mặc định |
+| <code>https://app.example.test/a</code> | <code>https://app.example.test/b</code> | Same origin |
+| <code>https://app.example.test</code> | <code>http://app.example.test</code> | Different origin |
+| <code>https://app.example.test</code> | <code>https://admin.example.test</code> | Different origin |
+| <code>https://app.example.test</code> | <code>https://app.example.test:8443</code> | Different origin |
+| <code>https://app.example.test</code> | <code>https://app.example.test:443</code> | Same origin after default port normalization |
 
-Dùng URL API để phân tích URL thay vì tách chuỗi bằng regex hoặc so sánh chuỗi con:
+Use the URL API to parse URLs instead of splitting strings with regex or comparing substrings:
 
 ~~~js
 const url = new URL("https://app.example.test:443/account?id=7");
@@ -81,59 +81,59 @@ const url = new URL("https://app.example.test:443/account?id=7");
 console.log(url.origin);   // https://app.example.test
 console.log(url.protocol); // https:
 console.log(url.hostname); // app.example.test
-console.log(url.port);     // rỗng vì là port mặc định
+console.log(url.port);     // empty because it is the default port
 ~~~
 
-Một số tài liệu có opaque origin, chẳng hạn tài liệu sandbox không có <code>allow-same-origin</code> hoặc tài liệu <code>data:</code>. Khi tuần tự hóa, opaque origin thường hiển thị là <code>null</code>. Không dùng chuỗi <code>null</code> làm một mục allowlist tin cậy vì nhiều opaque origin khác nhau có thể cùng được biểu diễn như vậy.
+Some documents have an opaque origin, such as a sandboxed document without <code>allow-same-origin</code> or a <code>data:</code> document. When serialized, an opaque origin typically appears as <code>null</code>. Do not use the string <code>null</code> as a trusted allowlist entry because many different opaque origins can be represented the same way.
 
-### Site và schemeful site
+### Site and schemeful site
 
-Site thường được browser dùng trong các chính sách như SameSite cookie và một số cơ chế chống theo dõi. Schemeful site xét scheme cùng registrable domain theo Public Suffix List. Vì vậy:
+Site is often used by browsers in policies such as SameSite cookies and certain anti-tracking mechanisms. A schemeful site considers the scheme together with the registrable domain according to the Public Suffix List. Therefore:
 
-- <code>https://app.example.test</code> và <code>https://admin.example.test</code> khác origin nhưng thường cùng site.
-- <code>https://app.example.test</code> và <code>http://app.example.test</code> khác origin và khác schemeful site.
-- <code>https://example.test</code> và <code>https://example.test.attacker.invalid</code> khác host và khác site.
+- <code>https://app.example.test</code> and <code>https://admin.example.test</code> have different origins but are usually the same site.
+- <code>https://app.example.test</code> and <code>http://app.example.test</code> have different origins and different schemeful sites.
+- <code>https://example.test</code> and <code>https://example.test.attacker.invalid</code> have different hosts and different sites.
 
-Không dùng từ “cùng domain” thay cho “cùng origin” hoặc “cùng site”. Ba khái niệm này phục vụ các mục đích khác nhau.
+Do not use the term "same domain" as a substitute for "same origin" or "same site". These three concepts serve different purposes.
 
-### Browsing context và quan hệ cửa sổ
+### Browsing context and window relationships
 
-Browsing context là môi trường chứa một tài liệu đang được hiển thị hoặc chạy, ví dụ tab, iframe hoặc popup. Một tài liệu có thể có quan hệ với tài liệu khác qua:
+A browsing context is an environment containing a document being displayed or executed, such as a tab, iframe, or popup. A document can have relationships with another document via:
 
-- Trang cha và iframe con.
-- Cửa sổ mở bằng <code>window.open()</code> và cửa sổ opener.
-- Các tab hoặc cửa sổ có cùng origin.
-- Worker được tạo bởi tài liệu.
-- Service worker điều khiển một tập URL trong scope của nó.
+- Parent page and child iframe.
+- A window opened with <code>window.open()</code> and the opener window.
+- Tabs or windows with the same origin.
+- Workers created by the document.
+- A service worker controlling a set of URLs within its scope.
 
-SOP kiểm soát các thao tác giữa các cửa sổ. Ví dụ, cửa sổ có thể giữ tham chiếu tới <code>window.opener</code>, nhưng việc đọc DOM của cửa sổ khác origin bị giới hạn. Một số thuộc tính điều hướng hoặc đóng cửa sổ có hành vi riêng; không suy luận rằng có tham chiếu Window nghĩa là có quyền đọc nội dung.
+SOP controls operations between windows. For example, a window may hold a reference to <code>window.opener</code>, yet reading the DOM of a cross-origin window is restricted. Certain navigation or window-closing properties have specific behaviors; do not infer that holding a Window reference means having permission to read content.
 
-## 3. Same-Origin Policy và CORS
+## 3. Same-Origin Policy and CORS
 
-### SOP bảo vệ dữ liệu như thế nào?
+### How does SOP protect data?
 
-SOP giới hạn việc một script từ origin này đọc hoặc thao tác dữ liệu của origin khác. Các vùng thường được bảo vệ gồm:
+SOP restricts a script from one origin from reading or manipulating data of another origin. Commonly protected areas include:
 
-- DOM của tài liệu khác origin.
-- <code>localStorage</code> và nhiều API lưu trữ gắn với origin.
-- Một số thuộc tính của Window và iframe.
-- Kết quả response mạng mà JavaScript muốn đọc.
-- Tài nguyên hoặc API có chính sách cross-origin riêng.
+- The DOM of a cross-origin document.
+- <code>localStorage</code> and many origin-bound storage APIs.
+- Certain Window and iframe properties.
+- Network response results that JavaScript wants to read.
+- Resources or APIs with dedicated cross-origin policies.
 
-SOP không chặn tất cả request cross-origin. Một trang có thể gửi form, tải image, điều hướng hoặc thực hiện một số request tới origin khác. Việc gửi request và việc đọc response là hai quyền khác nhau.
+SOP does not block all cross-origin requests. A page can submit forms, load images, navigate, or perform certain requests to another origin. Sending a request and reading a response are two different permissions.
 
-### CORS mở quyền đọc response có kiểm soát
+### CORS grants controlled response-reading permission
 
-CORS là cơ chế server dùng HTTP response header để cho browser biết origin nào được phép đọc response cross-origin từ JavaScript.
+CORS is a mechanism where a server uses HTTP response headers to tell the browser which origins are allowed to read cross-origin responses from JavaScript.
 
-Ví dụ:
+For example:
 
 ~~~http
 Access-Control-Allow-Origin: https://portal.example.test
 Vary: Origin
 ~~~
 
-Nếu request có credentials, server cần cấu hình cụ thể và đáp ứng quy tắc credentials:
+If the request includes credentials, the server needs specific configuration and must satisfy the credentials rules:
 
 ~~~http
 Access-Control-Allow-Origin: https://portal.example.test
@@ -141,109 +141,109 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ~~~
 
-Wildcard <code>*</code> không hợp lệ khi response cần được expose với credentials. CORS không xác thực người dùng, không phân quyền thao tác và không thay thế CSRF protection.
+Wildcard <code>*</code> is invalid when a response needs to be exposed with credentials. CORS does not authenticate the user, does not authorize operations, and does not replace CSRF protection.
 
-| Cơ chế | Vai trò | Điều không nên suy luận |
+| Mechanism | Role | What must not be inferred |
 |---|---|---|
-| SOP | Hạn chế script đọc dữ liệu cross-origin | Không có nghĩa mọi request cross-origin bị chặn |
-| CORS | Cho phép một origin đọc response theo header của server | Không chứng minh người dùng đã đăng nhập hoặc được phép thao tác |
-| CSRF token | Xác minh request nhạy cảm có bằng chứng chống giả mạo | Không thay thế authorization phía server |
-| SameSite cookie | Giới hạn một số cách cookie được gửi trong ngữ cảnh cross-site | Không phải cơ chế phân quyền đầy đủ |
+| SOP | Restricts scripts from reading cross-origin data | Does not mean all cross-origin requests are blocked |
+| CORS | Allows an origin to read responses per server headers | Does not prove the user is logged in or authorized to perform the action |
+| CSRF token | Verifies sensitive requests carry anti-forgery proof | Does not replace server-side authorization |
+| SameSite cookie | Restricts certain ways cookies are sent in cross-site contexts | Not a complete authorization mechanism |
 
-### Preflight và request đơn giản
+### Preflight and simple requests
 
-Với một số request cross-origin, browser gửi preflight <code>OPTIONS</code> để hỏi server có cho phép method và header dự kiến không. Nếu preflight thất bại, browser không gửi request chính theo luồng đó.
+For certain cross-origin requests, the browser sends a preflight <code>OPTIONS</code> request to ask the server whether the intended method and headers are allowed. If the preflight fails, the browser does not send the main request along that flow.
 
-Request đơn giản có thể được gửi mà không cần preflight. Dù JavaScript không đọc được response vì CORS, server vẫn có thể đã nhận request. Vì vậy, endpoint có tác dụng phụ vẫn cần xác thực, authorization, CSRF protection và kiểm tra dữ liệu ở server.
+Simple requests can be sent without a preflight. Even though JavaScript cannot read the response due to CORS, the server may still have received the request. Therefore, endpoints with side effects still require authentication, authorization, CSRF protection, and server-side data validation.
 
-## 4. Cookie có ranh giới riêng
+## 4. Cookies have their own boundaries
 
-Cookie không tuân theo cùng quy tắc với origin. Phạm vi cookie phụ thuộc domain/host, path, Secure, HttpOnly, SameSite, thời hạn và một số thuộc tính khác.
+Cookies do not follow the same rules as origins. Cookie scope depends on domain/host, path, Secure, HttpOnly, SameSite, expiration, and other attributes.
 
-### Host-only và Domain cookie
+### Host-only and Domain cookies
 
-Cookie không có thuộc tính Domain thường là host-only và chỉ được gửi tới host đã đặt cookie. Cookie có <code>Domain=example.test</code> có thể được gửi tới domain đó và các subdomain phù hợp.
+A cookie without a Domain attribute is typically host-only and is sent only to the host that set it. A cookie with <code>Domain=example.test</code> can be sent to that domain and matching subdomains.
 
-Cookie không bị cô lập theo port. Hai ứng dụng trên hai port khác nhau của cùng host có thể nhận cùng cookie nếu các thuộc tính domain/path và ngữ cảnh request phù hợp. Vì vậy, không dùng port khác nhau như một biện pháp cô lập cookie.
+Cookies are not isolated by port. Two applications on two different ports of the same host can receive the same cookie if the domain/path attributes and request context match. Therefore, do not use different ports as a cookie isolation measure.
 
-### Các thuộc tính quan trọng
+### Important attributes
 
-| Thuộc tính | Tác dụng | Giới hạn |
+| Attribute | Effect | Limitation |
 |---|---|---|
-| <code>Secure</code> | Chỉ gửi cookie qua kết nối an toàn theo quy tắc browser | Không tự ngăn XSS đọc cookie nếu cookie không có HttpOnly |
-| <code>HttpOnly</code> | Không cho JavaScript đọc cookie qua <code>document.cookie</code> | Browser vẫn có thể gửi cookie trong request |
-| <code>SameSite=Strict</code> | Giới hạn cookie trong ngữ cảnh same-site chặt hơn | Có thể ảnh hưởng luồng điều hướng từ site khác |
-| <code>SameSite=Lax</code> | Cho phép một số điều hướng top-level an toàn theo quy tắc browser | Không thay thế CSRF token cho mọi request |
-| <code>SameSite=None; Secure</code> | Cho phép cookie trong một số ngữ cảnh cross-site nếu các điều kiện khác đáp ứng | Chính sách chặn cookie bên thứ ba vẫn có thể ảnh hưởng |
-| <code>Domain</code> | Mở rộng phạm vi cookie tới domain/subdomain phù hợp | Tăng phạm vi host có thể nhận cookie |
-| <code>Path</code> | Giới hạn request path gửi cookie | Không phải ranh giới bảo mật đáng tin cậy giữa ứng dụng |
+| <code>Secure</code> | Sends the cookie only over secure connections per browser rules | Does not by itself prevent XSS from reading the cookie if it lacks HttpOnly |
+| <code>HttpOnly</code> | Prevents JavaScript from reading the cookie via <code>document.cookie</code> | The browser can still send the cookie in requests |
+| <code>SameSite=Strict</code> | Restricts cookies more strictly in same-site contexts | May affect navigation flows from other sites |
+| <code>SameSite=Lax</code> | Allows certain safe top-level navigations per browser rules | Does not replace CSRF tokens for all requests |
+| <code>SameSite=None; Secure</code> | Allows cookies in certain cross-site contexts if other conditions are met | Third-party cookie blocking policies may still apply |
+| <code>Domain</code> | Expands cookie scope to matching domain/subdomains | Increases the range of hosts that can receive the cookie |
+| <code>Path</code> | Restricts request paths that send the cookie | Not a reliable security boundary between applications |
 
-Ví dụ cookie phiên:
+Example session cookie:
 
 ~~~http
 Set-Cookie: __Host-session=opaque-value; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Prefix <code>__Host-</code> yêu cầu cookie phải có Secure, Path=/ và không có Domain theo quy tắc hỗ trợ của browser. Điều này giúp cookie gắn với host đặt cookie và tránh bị subdomain đặt cookie cùng tên theo cách thông thường. Prefix này không thay thế kiểm soát phiên ở server.
+The <code>__Host-</code> prefix requires the cookie to have Secure, Path=/, and no Domain according to browser support rules. This binds the cookie to the host that set it and prevents subdomains from setting a cookie with the same name in the usual way. This prefix does not replace server-side session controls.
 
-### SameSite và CSRF
+### SameSite and CSRF
 
-CSRF xảy ra khi browser tự gửi thông tin xác thực (thường là cookie) trong một request mà người dùng không chủ ý thực hiện. SameSite giúp giảm một số request cross-site mang cookie, nhưng ứng dụng vẫn cần bảo vệ các thao tác thay đổi trạng thái.
+CSRF occurs when the browser automatically sends authentication credentials (usually cookies) in a request the user did not intend to perform. SameSite helps reduce certain cross-site requests carrying cookies, yet applications still need to protect state-changing operations.
 
-Với endpoint nhạy cảm:
+For sensitive endpoints:
 
-- Dùng CSRF token phù hợp với kiến trúc ứng dụng.
-- Kiểm tra Origin hoặc Referer khi có thể và theo chính sách rõ ràng.
-- Không dùng GET để thực hiện thao tác thay đổi trạng thái.
-- Xác minh authorization trên server cho từng thao tác.
-- Cấu hình SameSite phù hợp với luồng đăng nhập, SSO và điều hướng.
+- Use CSRF tokens appropriate for the application architecture.
+- Check Origin or Referer when possible and according to a clear policy.
+- Do not use GET to perform state-changing operations.
+- Verify server-side authorization for each operation.
+- Configure SameSite appropriately for login, SSO, and navigation flows.
 
-Không coi CORS là biện pháp chống CSRF. Một form cross-site có thể gửi request dù script của trang gửi không đọc được response.
+Do not treat CORS as an anti-CSRF measure. A cross-site form can send a request even if the sending page's script cannot read the response.
 
-## 5. Storage và partitioning
+## 5. Storage and partitioning
 
-Storage trong browser có nhiều phạm vi khác nhau. Không phải mọi loại dữ liệu đều dùng chung một khóa hoặc một boundary.
+Browser storage has multiple different scopes. Not all data types share the same key or boundary.
 
-| Cơ chế | Phạm vi khái quát | Điểm cần lưu ý |
+| Mechanism | General scope | Points to note |
 |---|---|---|
-| <code>localStorage</code> | Origin | Khác scheme, host hoặc port tạo vùng riêng |
-| <code>sessionStorage</code> | Origin và top-level browsing context | Các tab có thể có session storage riêng |
-| IndexedDB | Origin, có thể chịu partitioning theo browser | Dữ liệu third-party có thể bị phân vùng hoặc hạn chế |
-| Cache Storage | Origin và storage context | Cần kiểm tra partitioning và lifecycle |
-| Service worker | Origin và scope path | Worker chỉ điều khiển URL phù hợp với scope và quyền |
-| Cookie | Host/domain, path và thuộc tính cookie | Không theo port; SameSite xét ngữ cảnh site |
-| HTTP cache | Theo cache key và chính sách browser | Có thể chịu cache partitioning và Vary |
+| <code>localStorage</code> | Origin | Different scheme, host, or port creates a separate storage area |
+| <code>sessionStorage</code> | Origin and top-level browsing context | Tabs may have separate session storage |
+| IndexedDB | Origin, may be subject to browser partitioning | Third-party data may be partitioned or restricted |
+| Cache Storage | Origin and storage context | Must check partitioning and lifecycle |
+| Service worker | Origin and scope path | Worker only controls URLs matching its scope and permissions |
+| Cookie | Host/domain, path, and cookie attributes | Not isolated by port; SameSite evaluates site context |
+| HTTP cache | By cache key and browser policy | Subject to cache partitioning and Vary |
 
 ### Third-party storage partitioning
 
-Khi một trang nhúng nội dung từ domain khác, browser có thể phân vùng storage của bên thứ ba theo top-level site hoặc áp dụng hạn chế riêng tư. Điều này giúp giảm khả năng theo dõi người dùng qua nhiều website.
+When a page embeds content from another domain, the browser may partition third-party storage by top-level site or apply privacy restrictions. This helps reduce the ability to track users across multiple websites.
 
-Ví dụ, cùng một widget ở <code>https://widget.example.test</code> được nhúng trong hai top-level site khác nhau có thể không nhìn thấy cùng một vùng storage. Hành vi cụ thể phụ thuộc browser, phiên bản và cơ chế lưu trữ.
+For example, the same widget at <code>https://widget.example.test</code> embedded in two different top-level sites might not see the same storage area. Exact behavior depends on the browser, version, and storage mechanism.
 
-Nếu ứng dụng dựa vào đăng nhập trong iframe hoặc chia sẻ trạng thái qua nhiều site, cần kiểm thử trên các browser thực tế. Thiết kế fallback an toàn như điều hướng top-level hoặc luồng đăng nhập do người dùng khởi tạo thay vì giả định third-party storage luôn có sẵn.
+If an application relies on logging in inside an iframe or sharing state across sites, test on real browsers. Design safe fallbacks such as top-level navigation or user-initiated login flows instead of assuming third-party storage is always available.
 
-### Service worker
+### Service workers
 
-Service worker là script nền gắn với origin và scope. Nó có thể nhận sự kiện fetch cho các URL nằm trong phạm vi điều khiển, quản lý cache và hỗ trợ offline. Nó không có quyền đọc tùy ý dữ liệu của origin khác.
+A service worker is a background script bound to an origin and scope. It can intercept fetch events for URLs within its controlled scope, manage caches, and support offline functionality. It does not have permission to arbitrarily read data of another origin.
 
-Các điểm cần kiểm tra:
+Points to verify:
 
-- Đăng ký service worker trong secure context.
-- Scope không vượt ngoài phạm vi được phép.
-- Cache không chứa response nhạy cảm sau logout hoặc thay đổi tài khoản.
-- Update và activation không giữ logic cũ ngoài dự kiến.
-- Không tin dữ liệu từ cache như bằng chứng rằng người dùng vẫn được authorization.
-- Xóa hoặc làm mới dữ liệu phù hợp khi logout và khi thay đổi quyền.
+- Register the service worker in a secure context.
+- Scope does not exceed the permitted range.
+- Cache does not retain sensitive responses after logout or account switching.
+- Updates and activation do not unexpectedly retain old logic.
+- Do not trust cached data as proof that the user is still authorized.
+- Clear or refresh data appropriately upon logout and permission changes.
 
-Service worker có thể phục vụ response từ cache; server vẫn phải kiểm tra authorization cho request cần bảo vệ khi có mạng. Không để dữ liệu tài khoản cũ bị lộ khi browser dùng chung profile.
+A service worker can serve responses from cache; the server must still check authorization for protected requests when online. Do not let previous account data leak when a browser profile is shared.
 
-## 6. Iframe, sandbox và giao tiếp giữa origin
+## 6. Iframes, sandboxing, and cross-origin communication
 
-Iframe tạo một browsing context riêng. Mặc định, tài liệu iframe vẫn có origin theo URL của nó. Nếu khác origin với trang cha, SOP hạn chế việc đọc DOM và dữ liệu.
+An iframe creates a separate browsing context. By default, the iframe document still has an origin based on its URL. If it is cross-origin with the parent page, SOP restricts reading the DOM and data.
 
 ### Sandbox
 
-Thuộc tính <code>sandbox</code> áp dụng các hạn chế cho nội dung iframe. Có thể cấp lại một số quyền bằng token:
+The <code>sandbox</code> attribute applies restrictions to iframe content. Certain permissions can be re-granted via tokens:
 
 ~~~html
 <iframe
@@ -253,22 +253,22 @@ Thuộc tính <code>sandbox</code> áp dụng các hạn chế cho nội dung if
 </iframe>
 ~~~
 
-Không có <code>allow-same-origin</code>, tài liệu sandbox thường nhận opaque origin. Một số token phổ biến:
+Without <code>allow-same-origin</code>, a sandboxed document typically receives an opaque origin. Some common tokens:
 
-| Token | Quyền được cấp |
+| Token | Permission granted |
 |---|---|
-| <code>allow-scripts</code> | Cho phép script trong iframe chạy |
-| <code>allow-same-origin</code> | Giữ origin thực của tài liệu thay vì chuyển thành opaque origin |
-| <code>allow-forms</code> | Cho phép submit form |
-| <code>allow-popups</code> | Cho phép mở popup |
-| <code>allow-downloads</code> | Cho phép một số thao tác download |
-| <code>allow-top-navigation</code> | Cho phép điều hướng top-level theo phạm vi token |
+| <code>allow-scripts</code> | Allows scripts inside the iframe to run |
+| <code>allow-same-origin</code> | Preserves the document's real origin instead of turning it into an opaque origin |
+| <code>allow-forms</code> | Allows form submission |
+| <code>allow-popups</code> | Allows opening popups |
+| <code>allow-downloads</code> | Allows certain download operations |
+| <code>allow-top-navigation</code> | Allows top-level navigation according to token scope |
 
-Cần cấp quyền tối thiểu. Kết hợp <code>allow-scripts</code> và <code>allow-same-origin</code> cho nội dung không tin cậy cùng origin với trang cha có thể làm giảm đáng kể tác dụng sandbox; nội dung có thể tìm cách bỏ thuộc tính sandbox trong một số cấu hình. Với preview file hoặc HTML do người dùng cung cấp, nên dùng origin riêng biệt và sandbox chặt.
+Grant minimal permissions. Combining <code>allow-scripts</code> and <code>allow-same-origin</code> for untrusted content that shares the parent page's origin can significantly reduce sandbox effectiveness; the content may find ways to remove the sandbox attribute in certain configurations. For file previews or user-supplied HTML, use a separate origin and strict sandboxing.
 
 ### postMessage
 
-Khi cần giao tiếp cross-origin, dùng <code>window.postMessage()</code> thay cho truy cập DOM trực tiếp. Bên gửi nên chỉ định target origin cụ thể:
+When cross-origin communication is needed, use <code>window.postMessage()</code> instead of direct DOM access. The sender should specify a concrete target origin:
 
 ~~~js
 const frame = document.querySelector("#trusted-frame");
@@ -279,7 +279,7 @@ frame.contentWindow.postMessage(
 );
 ~~~
 
-Bên nhận cần xác minh origin, source và schema:
+The receiver must verify origin, source, and schema:
 
 ~~~js
 const expectedOrigin = "https://app.example.test";
@@ -298,190 +298,190 @@ window.addEventListener("message", (event) => {
 });
 ~~~
 
-Không tin message chỉ vì origin hợp lệ. Một origin có thể chứa nhiều trang hoặc cửa sổ; cần xác minh source và dữ liệu. Không dùng message làm bằng chứng authorization cho thao tác nhạy cảm ở server.
+Do not trust a message solely because the origin is valid. One origin can host multiple pages or windows; verify both source and data. Do not use a message as proof of authorization for sensitive server-side operations.
 
-Với opaque origin, <code>event.origin</code> có thể là <code>null</code>. Không dùng riêng giá trị này làm allowlist. Nếu giao thức cần trao đổi với nội dung opaque origin, phải thiết kế kênh capability có phạm vi, vòng đời và dữ liệu tối thiểu rõ ràng.
+With an opaque origin, <code>event.origin</code> may be <code>null</code>. Do not use this value alone as an allowlist. If the protocol needs to exchange data with opaque-origin content, design a capability channel with clear scope, lifecycle, and minimal data.
 
-## 7. Các security header tạo boundary
+## 7. Security headers that create boundaries
 
-Security headers bổ sung quy tắc mà browser áp dụng khi tải và hiển thị nội dung. Chúng không thay thế xác thực hoặc phân quyền ở server.
+Security headers add rules that the browser enforces when loading and rendering content. They do not replace server-side authentication or authorization.
 
 ### Content-Security-Policy
 
-CSP giới hạn nguồn tài nguyên và hành động được phép:
+CSP restricts allowed resource sources and actions:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-random-per-response'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
 ~~~
 
-Các directive quan trọng:
+Important directives:
 
-- <code>default-src</code>: nguồn mặc định cho nhiều nhóm tài nguyên.
-- <code>script-src</code>, <code>style-src</code>: nguồn script và style.
-- <code>object-src 'none'</code>: chặn plugin object không cần thiết.
-- <code>base-uri</code>: giới hạn URL base.
-- <code>frame-ancestors</code>: giới hạn origin được phép nhúng tài liệu.
-- <code>connect-src</code>: giới hạn các kết nối do script khởi tạo.
+- <code>default-src</code>: default source for many resource categories.
+- <code>script-src</code>, <code>style-src</code>: sources for scripts and styles.
+- <code>object-src 'none'</code>: blocks unnecessary plugin objects.
+- <code>base-uri</code>: restricts the base URL.
+- <code>frame-ancestors</code>: restricts origins allowed to embed the document.
+- <code>connect-src</code>: restricts script-initiated connections.
 
-Nonce phải được sinh ngẫu nhiên cho mỗi response và gắn chính xác vào script/style được phép. Không tái sử dụng nonce tĩnh hoặc đưa nonce vào nơi có thể bị attacker đọc và sử dụng.
+Nonces must be randomly generated per response and attached precisely to allowed scripts/styles. Do not reuse static nonces or expose nonces where an attacker can read and use them.
 
-### X-Frame-Options và frame-ancestors
+### X-Frame-Options and frame-ancestors
 
-Clickjacking xảy ra khi kẻ tấn công nhúng trang hợp lệ vào một frame được bố trí để lừa người dùng thao tác. CSP <code>frame-ancestors</code> là cơ chế hiện đại để chỉ định ai được phép nhúng tài liệu. <code>X-Frame-Options</code> vẫn có ích cho một số browser cũ:
+Clickjacking occurs when an attacker embeds a legitimate page into a frame arranged to trick users into taking actions. CSP <code>frame-ancestors</code> is the modern mechanism to specify who is allowed to embed a document. <code>X-Frame-Options</code> remains useful for some older browsers:
 
 ~~~http
 Content-Security-Policy: frame-ancestors 'self'
 X-Frame-Options: SAMEORIGIN
 ~~~
 
-Không đặt header mâu thuẫn giữa các route. Nếu ứng dụng cần được nhúng bởi một đối tác, chỉ cho phép origin chính xác đã được xác minh.
+Do not set conflicting headers across routes. If the application needs to be embedded by a partner, allow only the exact verified origin.
 
-### COOP, COEP và CORP
+### COOP, COEP, and CORP
 
-Các header này kiểm soát quan hệ giữa browsing context và việc tải tài nguyên cross-origin:
+These headers control relationships between browsing contexts and cross-origin resource loading:
 
-| Header | Vai trò |
+| Header | Role |
 |---|---|
-| <code>Cross-Origin-Opener-Policy (COOP)</code> | Kiểm soát quan hệ opener và việc tài liệu có chia sẻ browsing context group với cửa sổ khác hay không |
-| <code>Cross-Origin-Embedder-Policy (COEP)</code> | Yêu cầu tài nguyên cross-origin được cấp phép theo cơ chế phù hợp trước khi nhúng |
-| <code>Cross-Origin-Resource-Policy (CORP)</code> | Cho phép hoặc hạn chế tài liệu khác origin/site tải tài nguyên trong một số ngữ cảnh no-cors |
+| <code>Cross-Origin-Opener-Policy (COOP)</code> | Controls opener relationships and whether a document shares a browsing context group with other windows |
+| <code>Cross-Origin-Embedder-Policy (COEP)</code> | Requires cross-origin resources to be explicitly permitted via appropriate mechanisms before embedding |
+| <code>Cross-Origin-Resource-Policy (CORP)</code> | Allows or restricts cross-origin/cross-site documents from loading a resource in certain no-cors contexts |
 
-Một cấu hình thường gặp để bật cross-origin isolation khi ứng dụng đáp ứng đủ yêu cầu:
+A common configuration to enable cross-origin isolation when the application meets all requirements:
 
 ~~~http
 Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: require-corp
 ~~~
 
-COEP có thể làm các tài nguyên cross-origin bị chặn nếu chúng không đáp ứng CORS hoặc CORP phù hợp. Cần kiểm tra CDN, font, image, worker và các thư viện bên thứ ba trước khi rollout.
+COEP can cause cross-origin resources to be blocked if they do not satisfy appropriate CORS or CORP headers. Check CDNs, fonts, images, workers, and third-party libraries before rollout.
 
-COOP/COEP có thể tạo môi trường cross-origin isolated trong browser hỗ trợ khi các điều kiện liên quan được đáp ứng. Không coi việc gửi hai header là bằng chứng đầy đủ; xác minh <code>window.crossOriginIsolated</code> và các tính năng mà ứng dụng cần.
+COOP/COEP can create a cross-origin isolated environment in supported browsers when relevant conditions are met. Do not treat sending the two headers as sufficient proof; verify <code>window.crossOriginIsolated</code> and the features the application needs.
 
 ### Permissions Policy
 
-Permissions Policy giới hạn việc tài liệu và iframe sử dụng một số tính năng mạnh như camera, microphone, geolocation hoặc fullscreen. Ví dụ:
+Permissions Policy restricts documents and iframes from using powerful features such as camera, microphone, geolocation, or fullscreen. For example:
 
 ~~~http
 Permissions-Policy: camera=(), microphone=(), geolocation=(self)
 ~~~
 
-Cấu hình header và thuộc tính <code>allow</code> của iframe cần nhất quán với yêu cầu sản phẩm. Permissions Policy giới hạn khả năng sử dụng API trong ngữ cảnh tài liệu; nó không thay thế hộp thoại xin quyền của browser hoặc quyết định của hệ điều hành.
+Header configuration and the iframe <code>allow</code> attribute must be consistent with product requirements. Permissions Policy limits API usage in the document context; it does not replace browser permission prompts or operating system decisions.
 
-### Referrer-Policy và X-Content-Type-Options
+### Referrer-Policy and X-Content-Type-Options
 
-<code>Referrer-Policy</code> giới hạn thông tin referrer được gửi khi điều hướng hoặc tải tài nguyên. <code>X-Content-Type-Options: nosniff</code> yêu cầu browser tuân theo MIME type trong các ngữ cảnh được quy định, giúp giảm rủi ro diễn giải nội dung sai loại.
+<code>Referrer-Policy</code> limits referrer information sent during navigation or resource loading. <code>X-Content-Type-Options: nosniff</code> instructs the browser to honor the MIME type in specified contexts, reducing content type misinterpretation risks.
 
 ~~~http
 Referrer-Policy: strict-origin-when-cross-origin
 X-Content-Type-Options: nosniff
 ~~~
 
-Các header này hỗ trợ bảo vệ dữ liệu và ngăn một số kiểu MIME confusion. Chúng không thay thế việc đặt Content-Type chính xác và xử lý upload an toàn.
+These headers help protect data and prevent certain types of MIME confusion. They do not replace setting accurate Content-Type headers and handling uploads safely.
 
-## 8. XSS, CSRF và clickjacking qua góc nhìn boundary
+## 8. XSS, CSRF, and clickjacking from a boundary perspective
 
-### XSS vượt qua ranh giới tin cậy trong origin
+### XSS crosses trust boundaries within an origin
 
-Khi XSS xảy ra, script độc hại có thể chạy trong origin của ứng dụng. Từ góc nhìn SOP, script đó có thể có quyền tương tự script hợp lệ của trang. Nó có thể đọc DOM, gọi API bằng phiên hiện tại, truy cập storage trong phạm vi được phép hoặc gửi dữ liệu ra ngoài nếu CSP cho phép.
+When XSS occurs, malicious script can execute within the application's origin. From SOP's perspective, that script can have permissions similar to the page's legitimate scripts. It can read the DOM, call APIs using the current session, access storage within permitted scope, or exfiltrate data if CSP allows.
 
-Các biện pháp giảm thiểu:
+Mitigation measures:
 
-- Encode output theo đúng HTML/attribute/URL/JavaScript context.
-- Tránh chèn chuỗi không tin cậy qua <code>innerHTML</code>.
-- Dùng DOM API an toàn và Trusted Types khi phù hợp.
-- Dùng CSP nonce/hash và loại bỏ inline script không cần thiết.
-- Đặt cookie phiên là HttpOnly, Secure và SameSite phù hợp.
-- Không lưu token dài hạn trong storage có thể bị JavaScript đọc nếu kiến trúc có lựa chọn an toàn hơn.
-- Kiểm tra authorization phía server cho mọi request.
+- Encode output according to the exact HTML/attribute/URL/JavaScript context.
+- Avoid inserting untrusted strings via <code>innerHTML</code>.
+- Use safe DOM APIs and Trusted Types when appropriate.
+- Use CSP nonces/hashes and remove unnecessary inline scripts.
+- Set session cookies with HttpOnly, Secure, and appropriate SameSite.
+- Do not store long-lived tokens in JavaScript-readable storage if the architecture offers a safer alternative.
+- Enforce server-side authorization for every request.
 
-HttpOnly có thể ngăn script đọc trực tiếp giá trị cookie nhưng không ngăn XSS gửi request bằng cookie đó hoặc thao tác UI trong phiên người dùng. Vì vậy, cookie an toàn là một lớp bảo vệ, không phải cách khắc phục XSS.
+HttpOnly can prevent scripts from directly reading cookie values, yet it does not prevent XSS from sending requests using that cookie or manipulating the UI within the user's session. Thus, secure cookies are a defense layer, not a fix for XSS.
 
-### CSRF khai thác cách browser gửi cookie
+### CSRF exploits how the browser sends cookies
 
-CSRF lợi dụng việc browser tự động đính kèm cookie phù hợp vào request. SOP có thể ngăn trang tấn công đọc response nhưng không nhất thiết ngăn request tới server. Phòng vệ cần thực hiện ở server và trong thiết kế request:
+CSRF takes advantage of the browser automatically attaching matching cookies to requests. SOP may prevent the attacking page from reading the response, yet it does not necessarily prevent the request from reaching the server. Defenses must be implemented on the server and in request design:
 
-- CSRF token cho thao tác thay đổi trạng thái.
-- Kiểm tra Origin/Referer theo chính sách.
-- SameSite cookie phù hợp.
-- Không dùng GET cho hành động thay đổi dữ liệu.
-- Xác thực và authorization ở server.
+- CSRF tokens for state-changing operations.
+- Origin/Referer checks per policy.
+- Appropriate SameSite cookies.
+- Do not use GET for data-modifying actions.
+- Server-side authentication and authorization.
 
-### Clickjacking khai thác giao diện được nhúng
+### Clickjacking exploits embedded interfaces
 
-Clickjacking sử dụng iframe để đặt giao diện thật dưới lớp nội dung đánh lừa. Cần giới hạn bên được phép nhúng bằng <code>frame-ancestors</code> hoặc X-Frame-Options tương thích. Với các luồng nhúng hợp lệ, xác minh origin cha và các thao tác nhạy cảm; không dựa vào một kiểm tra JavaScript phía client duy nhất để quyết định quyền.
+Clickjacking uses an iframe to place a real interface beneath a deceptive overlay. Restrict who can embed the page using <code>frame-ancestors</code> or compatible X-Frame-Options. For legitimate embedding flows, verify the parent origin and sensitive actions; do not rely solely on a client-side JavaScript check to make permission decisions.
 
-## 9. Secure context, TLS và nguồn gốc đáng tin cậy
+## 9. Secure context, TLS, and trusted origins
 
-Nhiều API web mạnh chỉ hoạt động trong secure context. HTTPS giúp bảo vệ tính bí mật và toàn vẹn của dữ liệu khi truyền, đồng thời tạo điều kiện cho browser cấp các quyền và API như service worker trong môi trường thông thường.
+Many powerful web APIs only work in a secure context. HTTPS helps protect confidentiality and integrity of data in transit, while enabling the browser to grant permissions and APIs such as service workers in normal environments.
 
-Secure context không có nghĩa website tự động đáng tin cậy. Một trang HTTPS vẫn có thể chứa XSS, cấu hình CSP sai hoặc gọi API trái phép. TLS xác minh kết nối tới host theo chứng chỉ; nó không chứng minh nội dung ứng dụng là an toàn.
+A secure context does not mean a website is automatically trustworthy. An HTTPS page can still contain XSS, misconfigured CSP, or unauthorized API calls. TLS verifies the connection to the host via certificates; it does not prove application content is safe.
 
-Các điểm cần kiểm tra:
+Points to check:
 
-- Chứng chỉ hợp lệ, hostname khớp và chuỗi tin cậy được xác minh.
-- HTTP được chuyển hướng sang HTTPS theo thiết kế.
-- HSTS được cấu hình phù hợp để giảm nguy cơ downgrade.
-- Không có mixed content chủ động hoặc request nhạy cảm qua HTTP.
-- Cookie phiên có Secure.
-- Redirect không đưa dữ liệu nhạy cảm sang origin ngoài dự kiến.
-- API chỉ chấp nhận giao thức và host hợp lệ.
+- Valid certificate, matching hostname, and verified trust chain.
+- HTTP redirected to HTTPS by design.
+- HSTS configured appropriately to reduce downgrade risks.
+- No active mixed content or sensitive requests over HTTP.
+- Session cookies have Secure.
+- Redirects do not carry sensitive data to unintended origins.
+- APIs only accept valid protocols and hosts.
 
-Không bỏ qua lỗi chứng chỉ trong production hoặc dùng tùy chọn ignore certificate error trong kiểm thử bảo mật thông thường. Nếu cần kiểm tra lỗi TLS, tạo ca riêng và ghi rõ mục tiêu.
+Do not ignore certificate errors in production or use ignore-certificate-error options in routine security testing. If TLS error testing is required, create a dedicated CA and document the objective clearly.
 
-## 10. Extension và nội dung bên thứ ba
+## 10. Extensions and third-party content
 
-Extension có thể có quyền đọc hoặc sửa trang, truy cập tab, request hoặc dữ liệu theo quyền người dùng cấp. Extension không cùng mô hình quyền với script website. Một trang web không nên tin extension chỉ vì nó chạy trong browser; extension độc hại hoặc bị xâm phạm có thể trở thành một phần của threat model.
+Extensions may have permissions to read or modify pages, access tabs, requests, or data according to user-granted permissions. Extensions do not share the same permission model as website scripts. A web page should not trust an extension merely because it runs in the browser; a malicious or compromised extension can become part of the threat model.
 
-Nội dung bên thứ ba như analytics, chat widget, payment iframe và tag manager cũng có thể thay đổi ranh giới tin cậy. Mỗi tích hợp cần được đánh giá:
+Third-party content such as analytics, chat widgets, payment iframes, and tag managers can also alter trust boundaries. Each integration must be evaluated:
 
-- Ai sở hữu script hoặc iframe?
-- Script chạy trong origin của ứng dụng hay origin riêng?
-- Dữ liệu nào được gửi cho nhà cung cấp?
-- Script có quyền truy cập DOM hoặc storage không?
-- Cần CORS, CSP, SRI, sandbox hoặc postMessage không?
-- Cách cập nhật và thu hồi tích hợp khi có sự cố?
+- Who owns the script or iframe?
+- Does the script run in the application's origin or a separate origin?
+- What data is sent to the vendor?
+- Does the script have access to the DOM or storage?
+- Are CORS, CSP, SRI, sandboxing, or postMessage required?
+- How is the integration updated and revoked during an incident?
 
-Ưu tiên nhúng nội dung không tin cậy qua origin riêng và sandbox khi phù hợp. Với script chạy trực tiếp trong origin ứng dụng, cần đánh giá kỹ vì script thường có quyền lớn trong tài liệu đó.
+Prefer embedding untrusted content via a separate origin and sandboxing when appropriate. For scripts running directly in the application origin, evaluate carefully because scripts typically hold broad permissions in that document.
 
-## 11. Xây dựng threat model cho browser boundary
+## 11. Building a threat model for browser boundaries
 
-Threat model cần xác định tài sản, chủ thể, ranh giới, luồng dữ liệu và tác động nếu một ranh giới bị vượt qua.
+A threat model needs to identify assets, actors, boundaries, data flows, and the impact if a boundary is bypassed.
 
-### Tài sản cần bảo vệ
+### Assets to protect
 
-- Cookie phiên và thông tin xác thực.
-- Dữ liệu tài khoản, hồ sơ và giao dịch.
-- DOM và state của ứng dụng.
-- Access token, CSRF token và dữ liệu API.
-- Nội dung người dùng tải lên hoặc nội dung preview.
-- Dữ liệu trong localStorage, IndexedDB và Cache Storage.
-- Quyền camera, microphone, clipboard và geolocation.
-- Thông tin nhạy cảm được gửi qua postMessage hoặc iframe.
+- Session cookies and authentication credentials.
+- Account, profile, and transaction data.
+- Application DOM and state.
+- Access tokens, CSRF tokens, and API data.
+- User-uploaded content or preview content.
+- Data in localStorage, IndexedDB, and Cache Storage.
+- Camera, microphone, clipboard, and geolocation permissions.
+- Sensitive information sent via postMessage or iframes.
 
-### Chủ thể và mức tin cậy
+### Actors and trust levels
 
-| Chủ thể | Mức tin cậy mặc định | Rủi ro |
+| Actor | Default trust level | Risk |
 |---|---|---|
-| Browser engine | Hạ tầng thực thi của người dùng | Lỗi browser, phiên bản cũ, cấu hình riêng tư |
-| Ứng dụng chính | Được tổ chức kiểm soát nhưng có thể có lỗi | XSS, logic authorization sai |
-| API backend | Thành phần tin cậy theo kiến trúc | Kiểm tra quyền và dữ liệu không đầy đủ |
-| Third-party script | Chỉ tin trong phạm vi đã duyệt | Supply-chain compromise, thu thập dữ liệu |
-| Iframe bên ngoài | Origin riêng, dữ liệu không tin cậy | Message giả mạo, navigation, clickjacking |
-| Extension | Quyền do người dùng hoặc tổ chức cấp | Can thiệp DOM và request |
-| Người dùng | Có thể bị lừa hoặc thao tác nhầm | CSRF, clickjacking, phishing |
+| Browser engine | User's execution infrastructure | Browser bugs, outdated versions, privacy settings |
+| Main application | Controlled by organization but may have bugs | XSS, flawed authorization logic |
+| Backend API | Trusted component by architecture | Incomplete permission and data validation |
+| Third-party script | Trusted only within approved scope | Supply-chain compromise, data collection |
+| External iframe | Separate origin, untrusted data | Forged messages, navigation, clickjacking |
+| Extension | Permissions granted by user or organization | DOM and request interference |
+| User | Can be deceived or act mistakenly | CSRF, clickjacking, phishing |
 
-### Sơ đồ ranh giới tham khảo
+### Reference boundary diagram
 
 ~~~mermaid
 flowchart TB
     subgraph Browser["Browser"]
-        subgraph Main["Ứng dụng chính - origin A"]
-            UI["DOM và JavaScript"]
+        subgraph Main["Main application - origin A"]
+            UI["DOM and JavaScript"]
             Store["Cookie / Storage"]
             SW["Service worker"]
         end
         subgraph Frame["Iframe - origin B"]
-            Widget["Nội dung bên thứ ba"]
+            Widget["Third-party content"]
         end
         Ext["Extension context"]
         Sandbox["Renderer sandbox / process boundary"]
@@ -490,109 +490,109 @@ flowchart TB
     Third["Third-party service"]
     UI --> Store
     UI -->|Fetch / CORS| API
-    UI -->|postMessage có kiểm tra| Widget
-    Widget -->|Message được xác minh| UI
-    UI -->|Request theo CSP| Third
-    Ext -. "Quyền extension" .-> UI
-    Main -. "Được browser cách ly" .-> Sandbox
+    UI -->|Validated postMessage| Widget
+    Widget -->|Verified message| UI
+    UI -->|Request per CSP| Third
+    Ext -. "Extension permissions" .-> UI
+    Main -. "Isolated by browser" .-> Sandbox
 ~~~
 
-Sơ đồ thể hiện các vùng logic để phân tích. Browser có thể tổ chức process và storage khác nhau; không suy luận từ sơ đồ rằng mỗi vùng luôn tương ứng một process riêng.
+The diagram illustrates logical zones for analysis. Browsers may organize processes and storage differently; do not infer from the diagram that each zone always corresponds to a separate process.
 
-### Câu hỏi khi lập threat model
+### Questions when building a threat model
 
-1. Dữ liệu nào có thể được đọc nếu script chạy trong origin chính?
-2. Origin nào có thể gửi request tới API và origin nào được đọc response?
-3. Cookie có được gửi trong iframe hoặc điều hướng cross-site không?
-4. Third-party script có chạy trong origin chính hay origin riêng?
-5. Iframe có token sandbox tối thiểu và giao thức postMessage được xác minh không?
-6. Nội dung upload/preview có thể thực thi script hoặc truy cập cookie không?
-7. CSRF token, Origin check và authorization được thực hiện ở đâu?
-8. Browser cũ hoặc browser chặn third-party storage sẽ ảnh hưởng luồng nào?
-9. Khi một boundary thất bại, dữ liệu và chức năng nào có thể bị ảnh hưởng?
+1. What data can be read if a script executes in the main origin?
+2. Which origins can send requests to the API and which origins can read responses?
+3. Are cookies sent in iframes or cross-site navigations?
+4. Do third-party scripts run in the main origin or a separate origin?
+5. Do iframes have minimal sandbox tokens and verified postMessage protocols?
+6. Can uploaded/preview content execute scripts or access cookies?
+7. Where are CSRF tokens, Origin checks, and authorization enforced?
+8. Which flows are affected by older browsers or browsers blocking third-party storage?
+9. When a boundary fails, what data and functionality can be impacted?
 
-## 12. Ma trận kiểm thử browser security boundary
+## 12. Browser security boundary test matrix
 
-Dùng ma trận dưới đây để kiểm tra các ranh giới trong một ứng dụng có frontend, API, iframe và nội dung bên thứ ba:
+Use the matrix below to test boundaries in an application with a frontend, APIs, iframes, and third-party content:
 
-| ID | Boundary | Tình huống | Kết quả mong đợi |
+| ID | Boundary | Scenario | Expected result |
 |---|---|---|---|
-| BSB-01 | Origin | Khác scheme, host hoặc port | SOP xem là origin khác |
-| BSB-02 | SOP | Trang khác origin đọc DOM riêng tư | Bị chặn |
-| BSB-03 | CORS | Origin được allowlist đọc API | Chỉ response được phép mới được expose |
-| BSB-04 | CORS | Origin lạ gọi API có tác dụng phụ | Server vẫn yêu cầu xác thực, authorization và CSRF protection |
-| BSB-05 | Cookie | Host-only cookie gửi tới subdomain khác | Không được gửi tới host khác |
-| BSB-06 | Cookie | Cookie Domain | Chỉ gửi tới domain/subdomain phù hợp |
-| BSB-07 | Cookie | Cookie HttpOnly | JavaScript không đọc được cookie |
-| BSB-08 | SameSite | Request cross-site | Cookie được gửi theo thuộc tính và chính sách browser |
-| BSB-09 | Storage | localStorage khác origin | Không đọc được vùng storage của origin kia |
-| BSB-10 | Storage | Third-party iframe | Kiểm tra partitioning và hạn chế của browser |
-| BSB-11 | Sandbox | Iframe opaque origin | Không truy cập DOM trực tiếp |
-| BSB-12 | postMessage | Origin hoặc source không tin cậy | Listener từ chối |
-| BSB-13 | CSP | Inline script không có nonce/hash | Bị chặn theo policy enforce |
-| BSB-14 | Clickjacking | Origin lạ nhúng trang | Bị chặn theo frame-ancestors |
-| BSB-15 | COOP/COEP | Bật cross-origin isolation | Tài nguyên và opener tuân theo policy |
-| BSB-16 | Permissions Policy | Iframe yêu cầu quyền không được cấp | API bị giới hạn |
-| BSB-17 | Service worker | Scope ngoài phạm vi dự kiến | Registration hoặc kiểm soát bị giới hạn |
-| BSB-18 | Secure context | HTTP gọi API chỉ dành cho secure context | Tính năng không được cấp như trên HTTPS |
-| BSB-19 | Extension | Extension can thiệp DOM | Phân biệt với script của ứng dụng |
-| BSB-20 | Process isolation | Nội dung cross-site | Không dựa vào process như authorization boundary |
+| BSB-01 | Origin | Different scheme, host, or port | SOP treats as a different origin |
+| BSB-02 | SOP | Cross-origin page reads private DOM | Blocked |
+| BSB-03 | CORS | Allowlisted origin reads API | Only permitted responses are exposed |
+| BSB-04 | CORS | Unknown origin calls API with side effects | Server still requires authentication, authorization, and CSRF protection |
+| BSB-05 | Cookie | Host-only cookie sent to another subdomain | Not sent to a different host |
+| BSB-06 | Cookie | Domain cookie | Sent only to matching domain/subdomains |
+| BSB-07 | Cookie | HttpOnly cookie | JavaScript cannot read cookie |
+| BSB-08 | SameSite | Cross-site request | Cookie is sent according to attributes and browser policy |
+| BSB-09 | Storage | Cross-origin localStorage | Cannot read the other origin's storage area |
+| BSB-10 | Storage | Third-party iframe | Verify browser partitioning and restrictions |
+| BSB-11 | Sandbox | Opaque-origin iframe | No direct DOM access |
+| BSB-12 | postMessage | Untrusted origin or source | Listener rejects |
+| BSB-13 | CSP | Inline script without nonce/hash | Blocked under enforced policy |
+| BSB-14 | Clickjacking | Unknown origin embeds page | Blocked per frame-ancestors |
+| BSB-15 | COOP/COEP | Cross-origin isolation enabled | Resources and opener obey policy |
+| BSB-16 | Permissions Policy | Iframe requests ungranted permission | API is restricted |
+| BSB-17 | Service worker | Scope outside intended range | Registration or control is restricted |
+| BSB-18 | Secure context | HTTP calls secure-context-only API | Feature is not granted as on HTTPS |
+| BSB-19 | Extension | Extension modifies DOM | Distinguished from application scripts |
+| BSB-20 | Process isolation | Cross-site content | Do not rely on processes as an authorization boundary |
 
-Với mỗi ca, ghi browser/engine/version, URL nguồn và đích, trạng thái cookie, policy header, thao tác, kết quả kỳ vọng, kết quả thực tế và bằng chứng. Chạy trên profile sạch và ghi nhận cấu hình quyền riêng tư khi test storage hoặc cookie bên thứ ba.
+For each case, record browser/engine/version, source and destination URLs, cookie state, policy headers, action, expected result, actual result, and evidence. Run on a clean profile and record privacy settings when testing third-party storage or cookies.
 
-## 13. Thực hành
+## 13. Hands-on lab
 
-Tạo lab với các origin do bạn kiểm soát:
+Create a lab with origins you control:
 
-- <code>https://app.example.test</code>: ứng dụng chính chứa marker riêng tư.
-- <code>https://api.example.test</code>: API có CORS allowlist.
-- <code>https://portal.example.test</code>: client được phép đọc một response.
-- <code>https://attacker.test</code>: trang kiểm thử không tin cậy.
-- <code>https://preview.example.test</code>: iframe sandbox chứa nội dung giả lập.
+- <code>https://app.example.test</code>: main application containing private markers.
+- <code>https://api.example.test</code>: API with a CORS allowlist.
+- <code>https://portal.example.test</code>: client permitted to read a response.
+- <code>https://attacker.test</code>: untrusted test page.
+- <code>https://preview.example.test</code>: sandboxed iframe containing mock content.
 
-Dùng dữ liệu tổng hợp. Không sử dụng cookie, token hoặc tài khoản production.
+Use synthetic data. Do not use production cookies, tokens, or accounts.
 
-### Phần A: Origin và SOP
+### Part A: Origin and SOP
 
-Đặt marker trong DOM và localStorage của ứng dụng chính. Từ <code>attacker.test</code>, mở ứng dụng trong iframe và thử đọc marker. Xác nhận thao tác bị browser chặn. Lặp lại từ cùng origin để xác nhận fixture hoạt động.
+Place markers in the DOM and localStorage of the main application. From <code>attacker.test</code>, open the application in an iframe and attempt to read the markers. Confirm the operation is blocked by the browser. Repeat from the same origin to confirm the fixture works.
 
-Thử đổi scheme hoặc port để quan sát origin thay đổi. Ghi lại URL đầy đủ và kết quả.
+Try changing the scheme or port to observe origin changes. Record the full URLs and results.
 
-### Phần B: CORS và CSRF
+### Part B: CORS and CSRF
 
-Cấu hình API chỉ cho <code>portal.example.test</code> đọc response. Xác nhận origin được allowlist đọc được response và origin không được allowlist không đọc được response.
+Configure the API so only <code>portal.example.test</code> can read responses. Confirm the allowlisted origin can read responses and non-allowlisted origins cannot.
 
-Tạo một endpoint thay đổi trạng thái giả lập. Gửi request từ trang khác site và quan sát server. Xác nhận server yêu cầu CSRF token hoặc kiểm tra Origin theo thiết kế. Không kết luận rằng CORS đã chặn request chỉ vì JavaScript không đọc được response.
+Create a mock state-changing endpoint. Send a request from a cross-site page and observe the server. Confirm the server requires a CSRF token or Origin check as designed. Do not conclude that CORS blocked the request merely because JavaScript could not read the response.
 
-### Phần C: Cookie và storage
+### Part C: Cookies and storage
 
-Đặt cookie host-only, cookie Domain và cookie HttpOnly trong lab. Quan sát request tới từng host. Thử đọc cookie qua <code>document.cookie</code> để xác nhận HttpOnly. Tạo marker localStorage ở origin chính và kiểm tra origin khác không đọc được.
+Set a host-only cookie, a Domain cookie, and an HttpOnly cookie in the lab. Observe requests to each host. Try reading cookies via <code>document.cookie</code> to verify HttpOnly. Create a localStorage marker on the main origin and verify another origin cannot read it.
 
-Lặp lại trong iframe cross-site và profile có chính sách chặn third-party cookie nếu browser hỗ trợ. Ghi rõ khác biệt.
+Repeat in a cross-site iframe and a profile with third-party cookie blocking policies if supported by the browser. Document differences clearly.
 
-### Phần D: Iframe, CSP và clickjacking
+### Part D: Iframe, CSP, and clickjacking
 
-Nhúng trang preview với sandbox chỉ cấp <code>allow-scripts</code>. Thử truy cập DOM từ trang cha và kiểm tra opaque origin. Gửi postMessage từ origin hợp lệ và origin không hợp lệ; listener chỉ xử lý đúng message.
+Embed the preview page with sandbox granting only <code>allow-scripts</code>. Attempt to access the DOM from the parent page and inspect the opaque origin. Send postMessage from a valid origin and an invalid origin; the listener handles only valid messages.
 
-Đặt <code>frame-ancestors 'self'</code> cho ứng dụng chính và thử nhúng từ <code>attacker.test</code>. Xác nhận nội dung bị chặn. Tạo một inline script không có nonce để xác minh CSP enforce.
+Set <code>frame-ancestors 'self'</code> for the main application and attempt to embed it from <code>attacker.test</code>. Confirm the content is blocked. Create an inline script without a nonce to verify CSP enforcement.
 
-### Phần E: Threat model
+### Part E: Threat model
 
-Vẽ sơ đồ các origin, cookie, storage, iframe và API. Đánh dấu nơi có thể đọc dữ liệu, nơi có thể gửi request và nơi cần authorization. Chọn ba rủi ro có tác động cao nhất và đề xuất biện pháp kiểm soát tương ứng.
+Draw a diagram of origins, cookies, storage, iframes, and APIs. Mark where data can be read, where requests can be sent, and where authorization is needed. Select the three highest-impact risks and propose corresponding controls.
 
-Hoàn thiện bảng kết quả với các cột: ID, browser, origin nguồn/đích, boundary, hành động, kỳ vọng, thực tế, bằng chứng và kết luận. Xóa dữ liệu giả lập sau khi hoàn tất.
+Complete a results table with columns: ID, browser, source/destination origin, boundary, action, expected, actual, evidence, and conclusion. Remove mock data after completion.
 
-## 14. Ghi nhớ
+## 14. Key takeaways
 
-- Browser security boundary gồm nhiều lớp: process sandbox, site isolation, origin, browsing context, cookie, storage và API permission.
-- Process isolation là cơ chế triển khai của browser; không thay thế SOP hoặc authorization.
-- Origin gồm scheme, host và port; site phục vụ các chính sách khác như SameSite.
-- SOP giới hạn đọc dữ liệu cross-origin nhưng không chặn mọi request.
-- CORS cho phép đọc response theo chính sách server; không thay thế xác thực, phân quyền hoặc CSRF protection.
-- Cookie không được cô lập theo port; Domain, Path, Secure, HttpOnly và SameSite có vai trò khác nhau.
-- Storage có thể được partition theo top-level site; cần kiểm thử browser và ngữ cảnh nhúng thực tế.
-- Iframe sandbox cần quyền tối thiểu; postMessage phải kiểm tra origin, source và schema.
-- CSP, Trusted Types, COOP, COEP, CORP, Permissions Policy và frame-ancestors kiểm soát các khía cạnh khác nhau của boundary.
-- XSS có thể chạy trong quyền của origin bị ảnh hưởng; CSRF khai thác cách browser gửi cookie; clickjacking khai thác việc nhúng giao diện.
-- HTTPS và secure context tạo điều kiện cho nhiều cơ chế bảo vệ nhưng không chứng minh ứng dụng an toàn.
-- Threat model phải xác định tài sản, chủ thể, luồng dữ liệu, boundary và tác động nếu boundary bị vượt qua.
+- The browser security boundary consists of multiple layers: process sandbox, site isolation, origin, browsing context, cookies, storage, and API permissions.
+- Process isolation is a browser implementation mechanism; it does not replace SOP or authorization.
+- An origin consists of scheme, host, and port; site serves other policies such as SameSite.
+- SOP restricts reading cross-origin data yet does not block all requests.
+- CORS allows reading responses per server policy; it does not replace authentication, authorization, or CSRF protection.
+- Cookies are not isolated by port; Domain, Path, Secure, HttpOnly, and SameSite serve different roles.
+- Storage may be partitioned by top-level site; real browsers and embedding contexts must be tested.
+- Iframe sandboxes need minimal permissions; postMessage must validate origin, source, and schema.
+- CSP, Trusted Types, COOP, COEP, CORP, Permissions Policy, and frame-ancestors control different aspects of boundaries.
+- XSS can run with the permissions of the affected origin; CSRF exploits how browsers send cookies; clickjacking exploits UI embedding.
+- HTTPS and secure contexts enable many protection mechanisms yet do not prove an application is secure.
+- Threat models must identify assets, actors, data flows, boundaries, and impact if a boundary is bypassed.

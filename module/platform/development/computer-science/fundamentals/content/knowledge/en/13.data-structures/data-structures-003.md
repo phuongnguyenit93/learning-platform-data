@@ -1,59 +1,59 @@
-# Danh sách liên kết và đánh đổi giữa truy cập với cập nhật
+# Linked Lists and the Trade-off Between Access and Updates
 
-> **Chương:** Cấu trúc dữ liệu  
-> **Trọng tâm:** Cách danh sách liên kết tổ chức các nút bằng tham chiếu, vì sao việc truy cập theo vị trí có thể chậm nhưng thao tác thay đổi liên kết tại vị trí **đã biết** có thể nhanh, và khi nào nên chọn hoặc tránh danh sách liên kết trong phần mềm thực tế.
+> **Chapter:** Data Structures  
+> **Focus:** How linked lists organize nodes via references, why positional access can be slow while updating links at a **known** position can be fast, and when to choose or avoid linked lists in real software.
 
-Hãy hình dung một danh sách các công việc đang chờ xử lý. Với một **mảng động**, bạn có thể đọc ngay phần tử ở vị trí thứ 500 bằng chỉ số. Nhưng nếu muốn chèn một công việc vào đầu, nhiều phần tử hiện có có thể phải dịch chỗ để dành vị trí. Với một **danh sách liên kết**, mỗi công việc nằm trong một nút và giữ thông tin về nút kế tiếp: chèn vào đầu có thể chỉ cần tạo nút mới và sửa một vài tham chiếu. Đổi lại, muốn tới công việc thứ 500, ta thường phải **đi qua 499 nút trước đó**.
+Imagine a list of pending tasks. With a **dynamic array**, you can immediately read the element at position 500 by index. However, to insert a task at the front, many existing elements may have to shift to make room. With a **linked list**, each task resides in a node holding information about the next node: inserting at the front may only require creating a new node and updating a few references. In return, to reach the 500th task, we typically must **traverse the preceding 499 nodes**.
 
-Đây là một đánh đổi điển hình của thiết kế cấu trúc dữ liệu:
+This is a classic trade-off in data structure design:
 
 \[
-\boxed{\text{Truy cập trực tiếp thuận tiện}\quad\longleftrightarrow\quad
-\text{thay đổi liên kết cục bộ thuận tiện}.}
+\boxed{\text{Convenient direct access}\quad\longleftrightarrow\quad
+\text{convenient local link modification}.}
 \]
 
-Tuy nhiên, không nên kết luận “danh sách liên kết chèn/xóa luôn \(O(1)\)” hoặc “mảng luôn chậm khi cập nhật”. **Chi phí tìm vị trí, kiểu cập nhật, mô hình bộ nhớ và môi trường thực thi** quyết định hiệu năng thực tế.
+However, do not conclude "linked list insertions/deletions are always \(O(1)\)" or "arrays are always slow to update." **The cost of locating the position, update pattern, memory model, and execution environment** determine actual performance.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **nút** (*node*), **tham chiếu/liên kết** (*link*), **đầu danh sách** (*head*), **đuôi danh sách** (*tail*) và **danh sách rỗng**.
-2. Phân biệt danh sách liên kết **đơn**, **đôi** và **vòng**; hiểu lợi ích và chi phí của mỗi dạng.
-3. Phân tích độ phức tạp của truy cập theo chỉ số, tìm kiếm, duyệt, chèn và xóa, trong đó nêu rõ điều kiện “**đã có tham chiếu tới nút/vị trí cần thao tác**”.
-4. Cài đặt và kiểm chứng các thao tác cơ bản của danh sách liên kết đơn bằng Python.
-5. So sánh danh sách liên kết với mảng động theo thời gian, bộ nhớ, tính cục bộ bộ nhớ và cập nhật ở đầu, giữa, cuối.
-6. Dùng **bất biến cấu trúc** để tránh mất nút, tạo vòng lặp ngoài ý muốn hoặc làm hỏng con trỏ đuôi.
-7. Nhận biết trường hợp danh sách đôi kết hợp bảng băm, chẳng hạn **LRU cache**, có thể giúp di chuyển/xóa nút nhanh.
-8. Chọn cấu trúc phù hợp với các hệ thống xử lý hàng đợi, lịch tác vụ, dữ liệu có liên kết và những tải truy vấn thực tế.
+1. Explain **node**, **reference/link**, **head**, **tail**, and an **empty list**.
+2. Distinguish **singly**, **doubly**, and **circular** linked lists; understand each form's benefits and costs.
+3. Analyze the complexity of indexed access, searching, traversal, insertion, and deletion, explicitly stating the condition "**already holding a reference to the target node/position**."
+4. Implement and verify basic singly linked list operations in Python.
+5. Compare linked lists against dynamic arrays in terms of time, memory, memory locality, and updates at the front, middle, and back.
+6. Use **structural invariants** to avoid losing nodes, introducing unintended cycles, or corrupting tail pointers.
+7. Recognize cases where a doubly linked list combined with a hash table, such as an **LRU cache**, enables fast node relocation/removal.
+8. Select suitable structures for queue processing, task schedules, linked data, and real-world query workloads.
 
-## 2. Từ mảng liên tiếp đến chuỗi các nút
+## 2. From Contiguous Arrays to Chains of Nodes
 
-Một **danh sách** ở mức khái niệm là dãy phần tử có thứ tự: phần tử đầu, phần tử tiếp theo, v.v. Nhưng có nhiều **cách biểu diễn** dãy này.
+Conceptually, a **list** is an ordered sequence of elements: first element, next element, and so on. Yet there are multiple **ways to represent** this sequence.
 
-### 2.1. Mảng động: vị trí được suy ra từ chỉ số
+### 2.1. Dynamic Arrays: Position Derived from Index
 
-Trong mô hình mảng thông thường, các ô lưu phần tử hoặc tham chiếu phần tử được bố trí liên tiếp theo chỉ số:
+In the standard array model, slots storing elements or element references are laid out contiguously by index:
 
 ```text
-Chỉ số:      0      1      2      3
+Index:      0      1      2      3
           +------+------+------+------+
-Mảng:     |  A   |  B   |  C   |  D   |
+Array:    |  A   |  B   |  C   |  D   |
           +------+------+------+------+
 ```
 
-Với một mảng hỗ trợ truy cập ngẫu nhiên, phần tử chỉ số \(i\) có thể được định vị bằng phép tính địa chỉ trong mô hình chi phí đơn vị, nên truy cập `a[i]` thường được xem là \(O(1)\).
+With an array supporting random access, the element at index \(i\) can be located by address arithmetic in the unit-cost model, so accessing `a[i]` is typically considered \(O(1)\).
 
-Trong Python, kiểu `list` là **mảng động lưu tham chiếu tới đối tượng**, không phải danh sách liên kết. Chi tiết này rất quan trọng: viết tên biến `linked_list` không biến một đối tượng Python `list` thành cấu trúc liên kết.
+In Python, `list` is a **dynamic array storing object references**, not a linked list. This detail is critical: naming a variable `linked_list` does not turn a Python `list` object into a linked structure.
 
-### 2.2. Danh sách liên kết: thứ tự được ghi bằng tham chiếu
+### 2.2. Linked Lists: Order Recorded via References
 
-Trong **danh sách liên kết đơn** (*singly linked list*), mỗi nút chứa:
+In a **singly linked list**, each node contains:
 
-- **Dữ liệu** (*value*): giá trị của phần tử.
-- **`next`**: tham chiếu tới nút kế tiếp hoặc giá trị đặc biệt chỉ rằng không có nút kế tiếp.
+- **Data** (*value*): the element's value.
+- **`next`**: a reference to the next node, or a special value indicating there is no next node.
 
-Ta chỉ cần giữ tham chiếu tới nút đầu:
+We only need to hold a reference to the first node:
 
 ```text
 head
@@ -64,33 +64,33 @@ head
 +-----------+     +-----------+     +-----------+     +-----------+
 ```
 
-Các nút **không bắt buộc** nằm ở những địa chỉ bộ nhớ liền nhau. Liên kết chỉ cho biết nút nào đứng tiếp theo trong **thứ tự logic**, không cam kết chúng nằm gần nhau trong bộ nhớ vật lý.
+Nodes are **not required** to occupy contiguous memory addresses. Links only indicate which node comes next in **logical order**, without guaranteeing physical proximity in memory.
 
-Để đọc nút thứ \(i\) tính từ đầu, chương trình phải lần theo chuỗi `next`:
+To read the \(i\)-th node from the front, the program must follow the `next` chain:
 
 \[
-\text{head}\to\text{next}\to\cdots\to\text{nút cần tìm}.
+\text{head}\to\text{next}\to\cdots\to\text{target node}.
 \]
 
-Vì vậy truy cập theo chỉ số thường mất \(O(i+1)\) bước trong danh sách liên kết đơn; ở cuối danh sách là \(O(n)\).
+Therefore, indexed access typically takes \(O(i+1)\) steps in a singly linked list; at the end of the list, \(O(n)\).
 
-### 2.3. Nút, danh sách và giá trị là ba khái niệm khác nhau
+### 2.3. Node, List, and Value Are Three Distinct Concepts
 
-Giả sử các nút chứa `[5, 8, 5]`:
+Suppose nodes contain `[5, 8, 5]`:
 
-- Có **ba nút**.
-- Chỉ có **hai giá trị phân biệt**.
-- Hai nút cùng chứa giá trị 5 vẫn có **danh tính nút** khác nhau.
+- There are **three nodes**.
+- There are only **two distinct values**.
+- Two nodes both holding value 5 still have distinct **node identities**.
 
-Nếu một thao tác yêu cầu xóa **nút thứ hai chứa 5**, không thể chỉ dùng giá trị 5 để xác định chính xác nút nếu không có quy ước vị trí hoặc tham chiếu tương ứng.
+If an operation asks to delete the **second node containing 5**, value 5 alone cannot uniquely identify the node without a positional convention or the corresponding node reference.
 
-Danh sách liên kết là **cấu trúc liên kết giữa những nút**; nó không phải tập hợp tự động loại bỏ giá trị trùng.
+A linked list is a **linked structure among nodes**; it is not a set that automatically deduplicates values.
 
-## 3. Các dạng danh sách liên kết
+## 3. Types of Linked Lists
 
-### 3.1. Danh sách liên kết đơn
+### 3.1. Singly Linked List
 
-Mỗi nút chỉ có một tham chiếu `next`:
+Each node has only a `next` reference:
 
 ```mermaid
 flowchart LR
@@ -100,21 +100,21 @@ flowchart LR
     C --> N["None"]
 ```
 
-Ưu điểm:
+Advantages:
 
-- Dễ cài đặt các thao tác cơ bản.
-- Khi **đã biết nút trước vị trí chèn/xóa**, chỉ cần sửa vài liên kết.
-- Nút lưu ít liên kết hơn danh sách đôi.
+- Simple to implement basic operations.
+- When **the node preceding the insert/delete point is already known**, only a few links need updating.
+- Nodes store fewer links than doubly linked lists.
 
-Giới hạn:
+Limitations:
 
-- Chỉ đi **thuận** một cách tự nhiên.
-- Muốn biết nút **đứng trước** một nút bất kỳ, thường phải duyệt từ đầu nếu chưa giữ tham chiếu đó.
-- Muốn xóa nút cuối, dù có `tail`, vẫn cần biết nút áp chót để sửa `next`.
+- Naturally traverses **forward only**.
+- To find the node **before** an arbitrary node, one must typically traverse from the front unless that reference was kept.
+- To delete the last node, even with `tail`, the second-to-last node is still needed to update `next`.
 
-### 3.2. Danh sách liên kết đôi
+### 3.2. Doubly Linked List
 
-Mỗi nút có cả `prev` (trước) và `next` (sau):
+Each node has both `prev` (previous) and `next` (next):
 
 ```text
 None <- [A] <-> [B] <-> [C] -> None
@@ -122,21 +122,21 @@ None <- [A] <-> [B] <-> [C] -> None
         head                  tail
 ```
 
-Ưu điểm:
+Advantages:
 
-- Có thể duyệt từ đầu hoặc từ cuối.
-- Nếu đã có tham chiếu tới **một nút thuộc đúng danh sách**, có thể xóa nút đó bằng cách nối hai hàng xóm với nhau trong \(O(1)\).
-- Thuận tiện khi cần di chuyển một nút đã biết từ vị trí hiện tại ra đầu hoặc cuối.
+- Can traverse from either the front or the back.
+- Given a reference to **a node belonging to the list**, that node can be deleted by linking its two neighbors in \(O(1)\).
+- Convenient when a known node must be moved from its current position to the front or back.
 
-Đánh đổi:
+Trade-offs:
 
-- Mỗi nút giữ thêm một liên kết `prev`, tăng chi phí bộ nhớ.
-- Mỗi thao tác phải duy trì **hai chiều liên kết**, dễ phát sinh lỗi hơn.
-- Nếu không có cấu trúc phụ, **tìm nút theo giá trị** vẫn thường \(O(n)\).
+- Each node stores an extra `prev` link, increasing memory cost.
+- Each operation must maintain **bidirectional links**, making bugs easier to introduce.
+- Without an auxiliary structure, **finding a node by value** is still typically \(O(n)\).
 
-### 3.3. Danh sách liên kết vòng
+### 3.3. Circular Linked List
 
-Trong **danh sách liên kết vòng** (*circular linked list*), nút cuối trỏ về nút đầu thay vì `None`:
+In a **circular linked list**, the last node points back to the first node instead of `None`:
 
 ```text
 head -> [A] -> [B] -> [C]
@@ -144,148 +144,148 @@ head -> [A] -> [B] -> [C]
          +-------------+
 ```
 
-Danh sách vòng có thể là liên kết đơn hoặc liên kết đôi. Nó phù hợp với một số bài toán cần lặp qua các phần tử theo vòng, như một vòng phân công công việc có cấu trúc.
+A circular list can be singly or doubly linked. It suits tasks requiring cyclic iteration over elements, such as a structured round-robin task loop.
 
-**Chú ý:** vì không có `None` để đánh dấu cuối, vòng duyệt phải xác định rõ **điều kiện kết thúc**, chẳng hạn dừng khi quay lại `head` sau khi xử lý đúng một vòng. Nếu dùng vòng lặp “đến khi `next is None`” trên danh sách vòng, chương trình có thể chạy mãi.
+**Note:** because there is no `None` marking the end, traversal loops must define an explicit **termination condition**, such as stopping upon returning to `head` after processing one full cycle. Using a "until `next is None`" loop on a circular list can run forever.
 
-### 3.4. Nút lính canh (*sentinel node*)
+### 3.4. Sentinel Nodes
 
-Một số cài đặt dùng **nút giả** ở đầu, cuối hoặc cả hai. Nút lính canh không đại diện cho phần tử dữ liệu thông thường; nó giúp thao tác chèn/xóa tránh nhiều trường hợp đặc biệt ở danh sách rỗng hoặc ở biên.
+Some implementations use **dummy nodes** at the front, back, or both. A sentinel node does not represent a regular data element; it helps insert/delete operations avoid special cases for empty lists or boundary positions.
 
-Ví dụ, với danh sách đôi:
+For example, with a doubly linked list:
 
 ```text
 [HEAD_SENTINEL] <-> [A] <-> [B] <-> [TAIL_SENTINEL]
 ```
 
-Khi xóa A hoặc B, ta luôn có hai nút láng giềng hợp lệ để cập nhật. Nhưng phải **không tính sentinel là dữ liệu người dùng** và luôn bảo vệ bất biến liên kết hai chiều.
+When deleting A or B, we always have two valid neighbor nodes to update. However, one must **exclude sentinels from user data** and always preserve bidirectional link invariants.
 
-## 4. Bảng độ phức tạp: truy cập không giống cập nhật
+## 4. Complexity Table: Access Is Not Like Updates
 
-Đặt \(n\) là số phần tử. Xét **mảng động** và danh sách liên kết cài đặt theo mô hình thông thường; chi phí chỉ xét thao tác liên kết/di chuyển tham chiếu, không tính chi phí sao chép hoặc hủy đối tượng dữ liệu rất lớn.
+Let \(n\) be the number of elements. Consider a **dynamic array** and linked lists implemented in the standard model; cost considers only link manipulation/reference movement, excluding copying or destroying very large data objects.
 
-| Thao tác | Mảng động | Liên kết đơn (head; có tail nếu nêu) | Liên kết đôi (head + tail) |
+| Operation | Dynamic array | Singly linked (head; tail where noted) | Doubly linked (head + tail) |
 | --- | --- | --- | --- |
-| Truy cập phần tử chỉ số \(i\) | \(O(1)\) | \(O(n)\) trường hợp xấu nhất | \(O(n)\) trường hợp xấu nhất |
-| Tìm phần tử theo giá trị | \(O(n)\) nếu chưa có chỉ mục | \(O(n)\) | \(O(n)\) |
-| Duyệt hết \(n\) phần tử | \(O(n)\) | \(O(n)\) | \(O(n)\) |
-| Thêm vào **đầu** | \(O(n)\) nếu phải dịch các phần tử | \(O(1)\) | \(O(1)\) |
-| Thêm vào **cuối** | \(O(1)\) **bình quân phân bổ** | \(O(n)\) nếu không giữ tail; \(O(1)\) nếu có tail | \(O(1)\) nếu có tail |
-| Chèn **sau một nút đã biết** | Không có nút tương ứng; chèn giữa mảng \(O(n)\) | \(O(1)\) | \(O(1)\) |
-| Xóa **nút đã biết** | Xóa phần tử giữa mảng thường \(O(n)\) | Cần biết **nút trước**; nếu có thì \(O(1)\) | \(O(1)\), nếu có nút và danh sách được quản lý đúng |
-| Xóa ở **đầu** | \(O(n)\) do dịch phần tử | \(O(1)\) | \(O(1)\) |
-| Xóa ở **cuối** | \(O(1)\) | \(O(n)\) để tìm nút áp chót | \(O(1)\) nhờ `prev` và tail |
-| Bộ nhớ cho liên kết / phần tử | Ít overhead điều khiển hơn trong mảng tham chiếu | Một liên kết `next` mỗi nút | Hai liên kết `prev`, `next` mỗi nút |
+| Access element at index \(i\) | \(O(1)\) | \(O(n)\) worst case | \(O(n)\) worst case |
+| Search by value | \(O(n)\) without index | \(O(n)\) | \(O(n)\) |
+| Traverse all \(n\) elements | \(O(n)\) | \(O(n)\) | \(O(n)\) |
+| Insert at **front** | \(O(n)\) if elements must shift | \(O(1)\) | \(O(1)\) |
+| Insert at **back** | \(O(1)\) **amortized** | \(O(n)\) without tail; \(O(1)\) with tail | \(O(1)\) with tail |
+| Insert **after a known node** | No corresponding node; middle array insert \(O(n)\) | \(O(1)\) | \(O(1)\) |
+| Delete a **known node** | Middle array deletion usually \(O(n)\) | Needs **previous node**; if known, \(O(1)\) | \(O(1)\), given node and proper list management |
+| Delete at **front** | \(O(n)\) due to shifting elements | \(O(1)\) | \(O(1)\) |
+| Delete at **back** | \(O(1)\) | \(O(n)\) to find penultimate node | \(O(1)\) via `prev` and tail |
+| Link overhead per element | Less control overhead in reference array | One `next` link per node | Two links `prev`, `next` per node |
 
-**Điểm then chốt:** hàng “chèn sau một nút đã biết” khác với “chèn ở vị trí thứ \(i\)”. Nếu đề bài chỉ cho chỉ số \(i\), danh sách liên kết phải **tìm nút trước**: tổng thời gian thường là \(O(n)\). Không thể chỉ lấy bước **sửa liên kết \(O(1)\)** rồi bỏ qua chi phí tìm vị trí.
+**Key takeaway:** "insert after a known node" differs from "insert at index \(i\)." If the problem only supplies index \(i\), a linked list must **find the preceding node**: total time is typically \(O(n)\). One cannot count only the **\(O(1)\) link update** step and ignore the search cost.
 
-Các bậc thời gian trong bảng là tính chất của những **cách cài đặt đã nêu**, không phải của mọi ngôn ngữ hoặc mọi cấu trúc gọi là “list”. Ví dụ, `collections.deque` trong Python được tối ưu cho thêm/xóa hai đầu bằng một cấu trúc các khối; nó không đồng nghĩa với danh sách liên kết đơn mỗi nút một phần tử.
+The time orders in the table are properties of the **stated implementations**, not of every language or every structure called "list." For example, `collections.deque` in Python is optimized for two-end additions/removals using a block structure; it is not synonymous with a single-element-per-node singly linked list.
 
-### 4.1. Chi phí “tìm vị trí + sửa liên kết”
+### 4.1. The "Find Position + Update Links" Cost
 
-Với danh sách liên kết, có thể tách:
+For linked lists, we can decompose:
 
 \[
-\boxed{T_{\text{thao tác}}=
-T_{\text{tìm vị trí}}+T_{\text{sửa liên kết}}.}
+\boxed{T_{\text{operation}}=
+T_{\text{find position}}+T_{\text{update links}}.}
 \]
 
-Nếu đã có nút đứng trước vị trí chèn, \(T_{\text{tìm vị trí}}=O(1)\) vì không cần tìm thêm và \(T_{\text{sửa liên kết}}=O(1)\).
+If we already hold the node preceding the insertion point, \(T_{\text{find position}}=O(1)\) since no search is needed and \(T_{\text{update links}}=O(1)\).
 
-Nếu chỉ có một chỉ số hoặc giá trị cần tìm, \(T_{\text{tìm vị trí}}\) có thể là \(O(n)\); tổng thời gian vẫn \(O(n)\), dù việc sửa liên kết chỉ mất hằng số bước.
+If we only have an index or a value to search for, \(T_{\text{find position}}\) can be \(O(n)\); total time remains \(O(n)\), even though updating links takes constant steps.
 
-### 4.2. Vì sao mảng động thêm cuối thường nhanh?
+### 4.2. Why Is Appending to a Dynamic Array Usually Fast?
 
-Mảng động thường **dành dư dung lượng** so với số phần tử hiện có. Khi còn chỗ, thêm một phần tử cuối mảng chỉ cần đặt vào ô trống và tăng độ dài. Khi hết chỗ, mảng có thể phải cấp phát vùng lớn hơn và sao chép các tham chiếu hiện có, khiến **một lần thêm cụ thể** mất \(O(n)\).
+A dynamic array typically **reserves extra capacity** beyond its current element count. When space remains, appending at the end simply writes into an empty slot and increments length. When full, the array may have to allocate a larger region and copy existing references, making **one specific append** take \(O(n)\).
 
-Nếu chính sách tăng dung lượng phù hợp, tổng chi phí của nhiều lần thêm có thể được phân bổ để đạt **\(O(1)\) bình quân phân bổ** (*amortized*). Điều đó khác với khẳng định mọi lần thêm đều \(O(1)\) trong trường hợp xấu nhất.
+With a suitable growth policy, the total cost over many appends can be spread out to achieve **\(O(1)\) amortized**. That differs from claiming every single append is \(O(1)\) worst case.
 
-## 5. Cách hoạt động của các thao tác trên danh sách đơn
+## 5. How Operations Work on a Singly Linked List
 
-Cho danh sách:
+Given the list:
 
 ```text
 head -> [A] -> [B] -> [D] -> None
 ```
 
-### 5.1. Chèn vào đầu: \(O(1)\)
+### 5.1. Insert at Front: \(O(1)\)
 
-Ta muốn thêm X vào đầu:
+We want to add X at the front:
 
 ```text
-Trước: head -> [A] -> [B] -> [D] -> None
+Before: head -> [A] -> [B] -> [D] -> None
 
-Bước 1: new.next = head
-Bước 2: head = new
+Step 1: new.next = head
+Step 2: head = new
 
-Sau:   head -> [X] -> [A] -> [B] -> [D] -> None
+After:  head -> [X] -> [A] -> [B] -> [D] -> None
 ```
 
-Ta chỉ thay đổi tham chiếu của nút mới và `head`; số nút cũ không ảnh hưởng tới số bước sửa liên kết.
+We only update the new node's reference and `head`; the number of existing nodes does not affect the number of link edits.
 
-**Danh sách rỗng:** nếu trước đó `head=None`, nút mới vừa là `head` vừa là `tail`. Quên cập nhật `tail` trong trường hợp này có thể làm hỏng thao tác thêm cuối sau đó.
+**Empty list:** if `head=None` beforehand, the new node is both `head` and `tail`. Forgetting to update `tail` in this case can break subsequent end-appends.
 
-### 5.2. Chèn sau nút đã biết: \(O(1)\)
+### 5.2. Insert After a Known Node: \(O(1)\)
 
-Ta đã có tham chiếu tới nút B và muốn thêm X sau B:
+We already have a reference to node B and want to add X after B:
 
 ```text
-Trước: [A] -> [B] -> [D]
+Before: [A] -> [B] -> [D]
 
 new.next = B.next
 B.next = new
 
-Sau:   [A] -> [B] -> [X] -> [D]
+After:  [A] -> [B] -> [X] -> [D]
 ```
 
-**Thứ tự gán quan trọng.** Nếu làm `B.next = new` trước rồi quên lưu liên kết cũ, có thể mất đường tới phần còn lại của danh sách. Cần gắn `new.next` tới nút sau B trước, sau đó mới đổi `B.next`.
+**Assignment order matters.** If `B.next = new` is done first without saving the old link, the path to the rest of the list can be lost. Attach `new.next` to the node after B first, then update `B.next`.
 
-Nếu B là nút cuối, phải cập nhật `tail = new`.
+If B was the last node, update `tail = new`.
 
-### 5.3. Xóa sau nút đã biết: \(O(1)\)
+### 5.3. Delete After a Known Node: \(O(1)\)
 
-Muốn bỏ C trong:
+To remove C in:
 
 ```text
 head -> [A] -> [B] -> [C] -> [D] -> None
 ```
 
-Khi **đã có tham chiếu tới B**, ta có thể:
+When **already holding a reference to B**, we can do:
 
 ```text
 removed = B.next       # C
-B.next = removed.next  # B nối thẳng tới D
+B.next = removed.next  # B links directly to D
 ```
 
-Không cần dịch D về một ô bộ nhớ khác. Nhưng nếu C là nút cuối, phải cập nhật `tail=B`. Trong ngôn ngữ quản lý bộ nhớ thủ công còn phải xử lý giải phóng C an toàn; trong ngôn ngữ thu gom rác cần tránh giữ tham chiếu không còn cần thiết.
+There is no need to shift D to another memory cell. However, if C was the last node, update `tail=B`. In manual memory management languages, also free C safely; in garbage-collected languages, avoid retaining unnecessary references.
 
-### 5.4. Xóa nút đã biết trên danh sách đơn
+### 5.4. Deleting a Known Node in a Singly Linked List
 
-**Không nên phát biểu chung** “có con trỏ tới C thì xóa C luôn \(O(1)\)” cho danh sách đơn. Để nối từ B sang D, ta cần biết **B**, nhưng C **không chứa liên kết tới B**.
+**Do not make the blanket statement** "given a pointer to C, deleting C is always \(O(1)\)" for a singly linked list. To link B to D, we need **B**, yet C **holds no link to B**.
 
-Có một mẹo đặc biệt sao chép dữ liệu của nút sau sang C rồi bỏ nút sau, nhưng mẹo này:
+There is a special trick that copies the next node's data into C and removes the next node, but this trick:
 
-- Không dùng được khi C là **nút cuối**.
-- Thay đổi **danh tính nút** và có thể gây sai nếu bên ngoài giữ tham chiếu tới các nút.
-- Không phù hợp khi việc sao chép giá trị hoặc thao tác trên đối tượng có ý nghĩa nghiệp vụ riêng.
+- Fails when C is the **last node**.
+- Changes **node identity** and can cause bugs if external code holds references to nodes.
+- Is unsuitable when copying values or operating on objects has domain-specific side effects.
 
-Trong bài học cơ bản, cách đúng và dễ kiểm chứng là **giữ nút trước** hoặc dùng danh sách đôi nếu yêu cầu xóa nút bất kỳ theo tham chiếu.
+In foundational lessons, the clean and verifiable way is to **keep the previous node** or use a doubly linked list when arbitrary node deletion by reference is required.
 
-### 5.5. Tìm theo chỉ số: \(O(n)\)
+### 5.5. Lookup by Index: \(O(n)\)
 
 ```text
 head -> node[0] -> node[1] -> node[2] -> ... -> node[i]
 ```
 
-Để tới `node[i]`, chương trình duyệt đúng \(i\) liên kết kể từ đầu nếu chỉ có `head`. Không thể tự tính vị trí bộ nhớ của nút thứ \(i\) theo công thức địa chỉ giống mảng, vì các nút có thể nằm rải rác.
+To reach `node[i]`, the program follows exactly \(i\) links from the front if only `head` exists. It cannot compute the memory address of the \(i\)-th node via an array address formula because nodes may be scattered.
 
-Danh sách đôi có `tail` có thể chọn duyệt từ đầu hoặc cuối, nên số bước tối đa có thể giảm về khoảng \(\min(i,n-1-i)\), nhưng trường hợp xấu nhất vẫn \(O(n)\).
+A doubly linked list with `tail` can choose to walk from the front or back, reducing max steps to roughly \(\min(i,n-1-i)\), though worst case remains \(O(n)\).
 
-## 6. Cài đặt danh sách liên kết đơn bằng Python
+## 6. Implementing a Singly Linked List in Python
 
-Ví dụ sau cố ý cài đặt **nút và liên kết** thay vì dùng `list` làm nơi lưu toàn bộ dữ liệu. `list` chỉ xuất hiện trong hàm `to_list` để **xuất kết quả phục vụ kiểm tra**, không phải cấu trúc bên trong danh sách liên kết.
+The following example intentionally implements **nodes and links** rather than using `list` to store all data. `list` appears only in `to_list` to **export results for verification**, not as the internal structure of the linked list.
 
-### 6.1. Định nghĩa nút và danh sách
+### 6.1. Defining Node and List
 
 ```python
 from __future__ import annotations
@@ -328,7 +328,7 @@ class SinglyLinkedList(Generic[T]):
 
     def pop_front(self) -> T:
         if self.head is None:
-            raise IndexError("Không thể lấy từ danh sách rỗng")
+            raise IndexError("Cannot pop from empty list")
 
         removed = self.head
         self.head = removed.next
@@ -365,18 +365,18 @@ assert ds.pop_front() == 10
 assert ds.to_list() == [20, 30]
 ```
 
-**Điểm thiết kế:** `Node` dùng `eq=False` để mỗi nút có **danh tính đối tượng** độc lập với giá trị của nó. Việc so sánh giá trị trong `find_first` vẫn hoạt động thông qua `cur.value == value`. Đối với dữ liệu biến đổi hoặc có quy tắc so sánh đặc biệt, phải định nghĩa rõ thế nào là bằng nhau.
+**Design note:** `Node` uses `eq=False` so each node has an **object identity** independent of its value. Value comparison in `find_first` still works via `cur.value == value`. For mutable data or special equality rules, define equality clearly.
 
-Đoạn mã là ví dụ **cho một luồng thao tác tuần tự**. Nó chưa khóa để bảo vệ cập nhật đồng thời, chưa có cơ chế kiểm tra nút thuộc danh sách và chưa triển khai mọi phương thức của một container sản xuất.
+This snippet is an example **for a sequential flow of operations**. It lacks locks for concurrent updates, membership checks verifying a node belongs to the list, and full methods of a production container.
 
-### 6.2. Chèn sau nút và xóa nút đầu tiên theo giá trị
+### 6.2. Inserting After a Node and Removing First Occurrence by Value
 
-Có thể bổ sung hai phương thức vào `SinglyLinkedList`:
+Two methods can be added to `SinglyLinkedList`:
 
 ```python
 def insert_after(self: SinglyLinkedList[T],
                  prev: Node[T], value: T) -> Node[T]:
-    """Giả định prev là nút hiện thuộc danh sách này."""
+    """Assumes prev is a node currently belonging to this list."""
     node = Node(value, prev.next)
     prev.next = node
     if self.tail is prev:
@@ -386,7 +386,7 @@ def insert_after(self: SinglyLinkedList[T],
 
 
 def remove_first(self: SinglyLinkedList[T], value: T) -> bool:
-    """Xóa nút đầu tiên có giá trị bằng value."""
+    """Remove the first node whose value equals value."""
     prev: Node[T] | None = None
     cur = self.head
 
@@ -410,7 +410,7 @@ def remove_first(self: SinglyLinkedList[T], value: T) -> bool:
     return False
 
 
-# Gắn hai phương thức vào lớp để tiện chạy ví dụ độc lập trong cùng file.
+# Attach both methods to the class to run standalone examples in the same file.
 SinglyLinkedList.insert_after = insert_after
 SinglyLinkedList.remove_first = remove_first
 
@@ -427,16 +427,16 @@ assert ds.remove_first(99) is False
 assert ds.size == 3
 ```
 
-Trong mã hoàn chỉnh, nên đặt `insert_after` và `remove_first` **bên trong định nghĩa lớp** thay vì gắn động như minh họa. Đoạn trên tách riêng phần thân thao tác để người học tập trung vào các bước sửa liên kết; cú pháp gắn phương thức động không phải khuyến nghị thiết kế API cho dự án thật.
+In complete code, place `insert_after` and `remove_first` **inside the class definition** rather than monkey-patching as illustrated. The snippet separates method bodies so learners focus on link-editing steps; dynamic method attachment is not an API design recommendation for real projects.
 
-**Tiền điều kiện đặc biệt của `insert_after`:** `prev` phải **thuộc đúng danh sách này**. Nếu truyền một nút của danh sách khác, phương thức có thể cập nhật liên kết ngoài danh sách và làm `size` sai. Một container sản xuất có thể dùng handle mang thông tin chủ sở hữu, kiểm tra tư cách thành viên hoặc không công khai API nhận nút tùy ý.
+**Special precondition of `insert_after`:** `prev` must **belong to this exact list**. Passing a node from another list can mutate links outside this list and corrupt `size`. A production container might use owner-tagged handles, membership checks, or avoid exposing raw-node APIs.
 
-### 6.3. Truy cập theo chỉ số
+### 6.3. Access by Index
 
 ```python
 def get_at(self: SinglyLinkedList[T], index: int) -> T:
     if not (0 <= index < self.size):
-        raise IndexError("Chỉ số ngoài phạm vi")
+        raise IndexError("Index out of bounds")
 
     cur = self.head
     for _ in range(index):
@@ -456,47 +456,47 @@ assert ds.get_at(0) == 4
 assert ds.get_at(3) == 12
 ```
 
-Vòng `for` di chuyển từ nút đầu qua `index` liên kết. Với `index=0` không phải di chuyển; với `index=n-1`, cần đi qua gần toàn bộ danh sách. Bởi vậy không nên dùng nhiều lần `get_at(i)` như cách duyệt mảng.
+The `for` loop steps from the head across `index` links. For `index=0`, zero steps are taken; for `index=n-1`, nearly the entire list is traversed. Hence do not repeatedly call `get_at(i)` as if iterating over an array.
 
-**Một lỗi độ phức tạp dễ mắc:** duyệt danh sách liên kết bằng `for i in range(n): get_at(i)` sẽ cần:
+**An easy complexity trap:** traversing a linked list via `for i in range(n): get_at(i)` requires:
 
 \[
 0+1+2+\cdots+(n-1)=\frac{n(n-1)}2
 \]
 
-bước đi theo liên kết, tức \(O(n^2)\). Trong khi đó duyệt trực tiếp với `cur = cur.next` chỉ mất \(O(n)\).
+link steps, i.e., \(O(n^2)\). In contrast, walking directly with `cur = cur.next` takes only \(O(n)\).
 
-### 6.4. Vì sao `head`, `tail`, `size` phải cùng đúng?
+### 6.4. Why Must `head`, `tail`, and `size` All Stay Consistent?
 
-Ta có thể nêu các **bất biến**:
+We can state the **invariants**:
 
-1. Nếu `size == 0` thì `head is None` và `tail is None`.
-2. Nếu `size > 0` thì `head` và `tail` đều là nút hợp lệ trong danh sách.
-3. Nếu `size > 0` thì `tail.next is None` đối với danh sách đơn **không vòng**.
-4. Đi theo `next` từ `head` tới `None` thăm đúng `size` nút và cuối cùng gặp `tail`.
-5. Không có chu trình ngoài ý muốn trong danh sách đơn tuyến tính.
+1. If `size == 0`, then `head is None` and `tail is None`.
+2. If `size > 0`, then both `head` and `tail` are valid nodes in the list.
+3. If `size > 0`, then `tail.next is None` for a **non-circular** singly linked list.
+4. Following `next` from `head` to `None` visits exactly `size` nodes and ends at `tail`.
+5. No unintended cycles exist in a linear singly linked list.
 
-Thêm/xóa một nút phải bảo toàn tất cả bất biến đó. Ví dụ, xóa phần tử cuối còn lại nhưng không đặt `tail=None` làm danh sách nhìn rỗng từ `head` trong khi `tail` vẫn trỏ tới nút cũ.
+Adding/removing a node must preserve all of these invariants. For instance, deleting the sole remaining element without setting `tail=None` makes the list appear empty from `head` while `tail` still points to the old node.
 
-## 7. Các trường hợp biên cần xử lý
+## 7. Edge Cases to Handle
 
-| Tình huống | Hành vi đúng và cập nhật cần chú ý |
+| Scenario | Correct behavior and updates to watch |
 | --- | --- |
-| Thêm vào danh sách rỗng | Nút mới vừa là `head` vừa là `tail`, `size=1`. |
-| Thêm vào đầu danh sách không rỗng | Nút mới trỏ tới `head` cũ, cập nhật `head`. |
-| Thêm vào cuối khi có tail | `tail.next` trỏ nút mới; `tail` đổi sang nút mới. |
-| Xóa phần tử đầu | `head` đổi thành `head.next`. |
-| Xóa phần tử duy nhất | Cả `head` và `tail` trở thành `None`. |
-| Xóa nút cuối | Cập nhật `tail` thành nút trước đó và `tail.next=None`. |
-| Xóa giá trị không tồn tại | Không đổi liên kết hoặc kích thước; báo không tìm thấy. |
-| Có giá trị trùng | Định nghĩa xóa **đầu tiên**, **cuối cùng** hay **tất cả**. |
-| Truy cập chỉ số âm hoặc bằng kích thước | Từ chối hoặc nêu quy ước riêng nếu hỗ trợ chỉ số âm. |
-| Truyền một nút không thuộc danh sách | Phải từ chối hoặc có cơ chế tiền điều kiện rõ. |
-| Nút bị chia sẻ giữa hai danh sách | Có thể phá cả hai cấu trúc khi một phía sửa liên kết. |
+| Insert into empty list | New node is both `head` and `tail`, `size=1`. |
+| Insert at front of non-empty list | New node points to old `head`, update `head`. |
+| Append at end with tail | `tail.next` points to new node; `tail` moves to new node. |
+| Delete front element | `head` becomes `head.next`. |
+| Delete sole element | Both `head` and `tail` become `None`. |
+| Delete last node | Update `tail` to previous node and set `tail.next=None`. |
+| Delete non-existent value | Do not change links or size; report not found. |
+| Duplicate values present | Define whether to delete **first**, **last**, or **all**. |
+| Access negative index or index ≥ size | Reject, or document custom convention if negative indices supported. |
+| Passing a node not in the list | Must reject or enforce clear precondition. |
+| Node shared between two lists | Can corrupt both structures when either modifies links. |
 
-### 7.1. Kiểm thử các thao tác cơ bản
+### 7.1. Testing Basic Operations
 
-Với mã `SinglyLinkedList` và hai phương thức bổ sung ở mục 6, ta có thể xây các ca kiểm tra:
+With `SinglyLinkedList` and the two added methods from Section 6, we can write test cases:
 
 ```python
 ds = SinglyLinkedList[int]()
@@ -525,9 +525,9 @@ assert ds.to_list() == [2]
 assert ds.tail is ds.head
 ```
 
-Đây là **mã kiểm thử minh họa**, không phải tuyên bố đã chạy test trong dự án. Trong thực tế nên kiểm tra cả bất biến sau nhiều chuỗi thao tác và khi phát hiện đầu vào không hợp lệ.
+This is **illustrative test code**, not a claim of tests executed in a project. In practice, also test invariants after long operation sequences and invalid inputs.
 
-### 7.2. Kiểm tra bất biến bằng một hàm xác minh
+### 7.2. Checking Invariants with a Verification Function
 
 ```python
 def kiem_tra_bat_bien(ds: SinglyLinkedList[T]) -> None:
@@ -545,7 +545,7 @@ def kiem_tra_bat_bien(ds: SinglyLinkedList[T]) -> None:
 
     while cur is not None:
         identity = id(cur)
-        assert identity not in da_tham, "Xuất hiện chu trình"
+        assert identity not in da_tham, "Cycle detected"
         da_tham.add(identity)
         dem += 1
         last = cur
@@ -555,27 +555,27 @@ def kiem_tra_bat_bien(ds: SinglyLinkedList[T]) -> None:
     assert last is ds.tail
 ```
 
-Trong Python, `id(cur)` giúp phân biệt **danh tính đối tượng** ở những lần kiểm tra khi các nút vẫn còn được giữ tham chiếu. Hàm trên có chi phí \(O(n)\) thời gian và \(O(n)\) bộ nhớ cho tập đã thăm, phù hợp với kiểm thử/debug, **không** nhất thiết phải chạy sau mọi thao tác trong môi trường sản xuất.
+In Python, `id(cur)` distinguishes **object identities** during checks while nodes remain alive via references. This function takes \(O(n)\) time and \(O(n)\) space for the visited set, suitable for testing/debugging, **not** necessarily to run after every operation in production.
 
-## 8. Đảo ngược danh sách: ví dụ thao tác con trỏ
+## 8. Reversing a List: A Pointer-Manipulation Example
 
-Với danh sách:
+Given list:
 
 ```text
 A -> B -> C -> None
 ```
 
-ta muốn:
+we want:
 
 ```text
 C -> B -> A -> None
 ```
 
-Ta dùng ba tham chiếu:
+We use three references:
 
-- `prev`: phần đã đảo.
-- `cur`: nút đang xử lý.
-- `next_node`: lưu nút kế tiếp **trước khi sửa `cur.next`**.
+- `prev`: the reversed portion so far.
+- `cur`: the current node being processed.
+- `next_node`: saves the next node **before modifying `cur.next`**.
 
 ```python
 def reverse(self: SinglyLinkedList[T]) -> None:
@@ -604,56 +604,56 @@ assert ds.tail is not None and ds.tail.value == 10
 kiem_tra_bat_bien(ds)
 ```
 
-### 8.1. Chứng minh ý tưởng đúng bằng bất biến
+### 8.1. Proving Correctness via Loop Invariant
 
-Tại đầu mỗi vòng:
+At the start of each iteration:
 
-1. Chuỗi bắt đầu từ `prev` gồm những nút đã xử lý, **được nối theo thứ tự ngược** so với thứ tự gốc.
-2. Chuỗi bắt đầu từ `cur` gồm những nút **chưa xử lý**, giữ nguyên thứ tự gốc.
-3. Hai chuỗi không có nút chung và hợp lại thành toàn bộ các nút ban đầu.
+1. The chain starting at `prev` contains the processed nodes, **linked in reverse order** relative to the original order.
+2. The chain starting at `cur` contains the **unprocessed** nodes, keeping their original order.
+3. The two chains share no nodes and together comprise all original nodes.
 
-Mỗi vòng lấy một nút từ đầu phần chưa xử lý, đổi liên kết của nó để đứng đầu phần đã đảo. Khi `cur is None`, không còn nút chưa xử lý; `prev` là đầu chuỗi đảo hoàn chỉnh.
+Each iteration takes one node from the front of the unprocessed part and redirects its link to stand at the front of the reversed part. When `cur is None`, no unprocessed nodes remain; `prev` is the head of the completely reversed chain.
 
-Mỗi nút được xử lý đúng một lần, nên thời gian \(O(n)\). Phương thức giữ số lượng **tham chiếu điều khiển** cố định, nên bộ nhớ phụ trợ \(O(1)\) trong mô hình thao tác liên kết. Nó không tạo một bản sao các nút.
+Each node is processed once, so time is \(O(n)\). The method keeps a fixed number of **control references**, so auxiliary space is \(O(1)\) in the link-manipulation model. It does not allocate copies of the nodes.
 
-### 8.2. Một thứ tự gán sai có thể làm mất danh sách
+### 8.2. A Wrong Assignment Order Can Lose the List
 
-Nếu viết:
+If we write:
 
 ```python
-# SAI nếu chưa lưu nút tiếp theo:
+# WRONG if next node is not saved first:
 # cur.next = prev
 # cur = cur.next
 ```
 
-sau khi đặt `cur.next = prev`, liên kết tới phần chưa duyệt có thể đã bị ghi đè. `cur = cur.next` lúc đó đi **ngược về phần đã xử lý**, không phải tới nút tiếp theo cũ. Vì vậy `next_node = cur.next` phải được lưu **trước khi đổi liên kết**.
+after setting `cur.next = prev`, the link to the unvisited part has been overwritten. `cur = cur.next` then moves **backward into the already-processed part**, not forward to the old next node. Hence `next_node = cur.next` must be saved **before changing the link**.
 
-Đây là ví dụ điển hình cho việc cấu trúc dữ liệu có thể đạt thời gian tốt nhưng **đòi hỏi kiểm soát bất biến cẩn thận**.
+This is a classic example of how a data structure can achieve good time complexity yet **requires careful invariant management**.
 
-## 9. Danh sách liên kết đôi: xóa nút đã biết trong \(O(1)\)
+## 9. Doubly Linked Lists: Deleting a Known Node in \(O(1)\)
 
-Với mỗi nút có hai liên kết:
+With two links per node:
 
 ```text
 prev <-> [node] <-> next
 ```
 
-Muốn loại bỏ `node`, ta nối hai hàng xóm lại:
+To remove `node`, connect its two neighbors together:
 
 ```text
 node.prev.next = node.next
 node.next.prev = node.prev
 ```
 
-Đoạn trên là **ý tưởng lõi** và cần xử lý riêng trường hợp không có hàng xóm nếu không dùng sentinel.
+This is the **core idea** and requires special handling when a neighbor is absent if sentinels are not used.
 
-### 9.1. Pseudocode với hai nút sentinel
+### 9.1. Pseudocode with Two Sentinel Nodes
 
-Giả sử danh sách đôi có `head_sentinel`, `tail_sentinel` và mọi nút dữ liệu luôn nằm giữa hai sentinel. Để loại bỏ một nút dữ liệu đã biết:
+Suppose a doubly linked list has `head_sentinel`, `tail_sentinel`, and all data nodes always lie between the two sentinels. To remove a known data node:
 
 ```text
 REMOVE(node):
-    yêu cầu node là một nút dữ liệu thuộc danh sách
+    require node is a data node belonging to the list
     left  = node.prev
     right = node.next
     left.next  = right
@@ -663,25 +663,25 @@ REMOVE(node):
     size -= 1
 ```
 
-Vì luôn có hai sentinel ở biên, `left` và `right` hợp lệ khi `node` là nút dữ liệu đang nằm trong danh sách. Số lần đọc/ghi liên kết là hằng số, nên thao tác xóa **sau khi đã có đúng nút** là \(O(1)\).
+Because both sentinels sit at the boundaries, `left` and `right` are valid whenever `node` is a data node currently in the list. The number of link reads/writes is constant, so deletion **once you hold the node** is \(O(1)\).
 
-Nhưng **tìm node theo giá trị** vẫn có thể mất \(O(n)\). Việc có `prev` không tự tạo một bảng tra cứu theo giá trị.
+However, **finding a node by value** still takes \(O(n)\). Having `prev` does not magically create a value lookup table.
 
-### 9.2. Giữ hai chiều liên kết nhất quán
+### 9.2. Keeping Bidirectional Links Consistent
 
-Với hai nút liên tiếp A và B:
+For two consecutive nodes A and B:
 
 \[
 A.next=B\quad\Longleftrightarrow\quad B.prev=A
 \]
 
-trong danh sách đôi bình thường, ngoài các quy tắc đặc biệt ở sentinel hoặc vòng.
+in a standard doubly linked list, aside from special rules at sentinels or circular boundaries.
 
-Nếu khi xóa B ta chỉ cập nhật `A.next` mà quên `C.prev`, duyệt thuận có thể đúng nhưng duyệt ngược sai. Vì vậy bất biến hai chiều phải được kiểm tra, không chỉ kết quả `to_list` khi đi từ đầu.
+If deleting B updates `A.next` while forgetting `C.prev`, forward traversal may look right while backward traversal breaks. Therefore bidirectional invariants must be verified, not only `to_list` walking from the front.
 
-### 9.3. Chèn trước nút đã biết
+### 9.3. Inserting Before a Known Node
 
-Với sentinel, chèn X trước B:
+With sentinels, inserting X before B:
 
 ```text
 left = B.prev
@@ -691,11 +691,11 @@ left.next = X
 B.prev = X
 ```
 
-Thao tác tốn \(O(1)\) vì đã có B. **Nếu chỉ biết vị trí thứ 1000**, việc tìm B vẫn thường \(O(n)\).
+This takes \(O(1)\) because B is already known. **If only the 1000th position index is known**, finding B still typically takes \(O(n)\).
 
-## 10. Phát hiện chu trình bằng hai con trỏ
+## 10. Cycle Detection with Two Pointers
 
-Trong danh sách đơn **không vòng**, nút cuối phải có `next=None`. Nhưng do lỗi cập nhật hoặc thao tác trộn các nút, danh sách có thể xuất hiện chu trình:
+In a **non-circular** singly linked list, the last node must have `next=None`. Yet due to update bugs or node-merging mistakes, a list can develop a cycle:
 
 ```text
 head -> [A] -> [B] -> [C] -> [D]
@@ -703,24 +703,24 @@ head -> [A] -> [B] -> [C] -> [D]
                 +-------------+
 ```
 
-Nếu duyệt bằng:
+If traversing with:
 
 ```python
-# Không an toàn khi danh sách có chu trình:
+# Unsafe when the list contains a cycle:
 # while cur is not None:
 #     cur = cur.next
 ```
 
-vòng lặp sẽ không dừng nếu đường đi từ `head` đi vào chu trình.
+the loop will never terminate if the path from `head` enters the cycle.
 
-### 10.1. Thuật toán “rùa và thỏ” của Floyd
+### 10.1. Floyd's "Tortoise and Hare" Algorithm
 
-Giữ hai tham chiếu:
+Maintain two references:
 
-- `slow` di chuyển **một liên kết** mỗi vòng.
-- `fast` di chuyển **hai liên kết** mỗi vòng.
+- `slow` advances **one link** per iteration.
+- `fast` advances **two links** per iteration.
 
-Nếu có chu trình, hai con trỏ cuối cùng gặp nhau. Nếu không có chu trình, `fast` sẽ tới cuối.
+If a cycle exists, the two pointers eventually meet. If no cycle exists, `fast` reaches the end.
 
 ```python
 def co_chu_trinh(head: Node[T] | None) -> bool:
@@ -747,57 +747,58 @@ b.next = c
 assert co_chu_trinh(a) is False
 c.next = b
 assert co_chu_trinh(a) is True
-c.next = None  # Khôi phục chuỗi tuyến tính.
+c.next = None  # Restore linear chain.
 ```
 
-### 10.2. Vì sao hai con trỏ sẽ gặp nhau?
+### 10.2. Why Do the Two Pointers Meet?
 
-Nếu cả hai đã vào cùng một chu trình có độ dài \(k\), sau mỗi vòng, `fast` tiến thêm **một vị trí tương đối** so với `slow` theo modulo \(k\). Chênh lệch vị trí sẽ lần lượt trải qua các giá trị modulo \(k\), nên sau hữu hạn vòng chúng trùng nhau.
+Once both have entered the same cycle of length \(k\), each iteration moves `fast` **one relative position** ahead of `slow` modulo \(k\). Their positional difference steps through values modulo \(k\), so after finitely many iterations they land on the same node.
 
-Nếu không có chu trình, `fast` không thể đi mãi qua hữu hạn nút mà không gặp `None`.
+If there is no cycle, `fast` cannot traverse finitely many nodes forever without hitting `None`.
 
-**Chi phí:** \(O(n)\) thời gian theo số nút có thể đi tới trước/ trong chu trình và \(O(1)\) bộ nhớ phụ trợ. Phương pháp không cần lưu tập `visited`, nên tiết kiệm bộ nhớ so với dùng bảng băm danh tính nút.
+**Cost:** \(O(n)\) time in the number of nodes reachable before/within the cycle and \(O(1)\) auxiliary space. The method needs no `visited` set, saving memory compared to using a hash table of node identities.
 
-**Chú ý:** danh sách liên kết **vòng có chủ đích** sẽ được báo có chu trình — đó không phải lỗi. Kết quả đúng/sai phụ thuộc **đặc tả cấu trúc cần kiểm tra**.
+**Note:** an **intentionally circular** linked list will be reported as having a cycle—that is not a bug. Whether it is valid depends on the **specification of the structure being checked**.
 
-## 11. LRU cache: vì sao cần danh sách đôi kết hợp bảng băm?
+## 11. LRU Cache: Why Combine a Doubly Linked List with a Hash Table?
 
-**LRU** (*Least Recently Used*) là chính sách loại bỏ mục **ít được sử dụng gần đây nhất** khi bộ nhớ đệm đạt dung lượng giới hạn.
+**LRU** (*Least Recently Used*) is an eviction policy that removes the **least recently accessed** item when a cache reaches its capacity limit.
 
-Một cache phải làm được:
+A cache must support:
 
-1. `get(key)`: tìm giá trị theo khóa; nếu tìm thấy, đánh dấu mục vừa được dùng.
-2. `put(key,value)`: thêm hoặc cập nhật mục; đánh dấu là mới được dùng.
-3. Khi đầy, loại bỏ mục **lâu nhất chưa được dùng**.
+1. `get(key)`: look up value by key; if found, mark the item as most recently used.
+2. `put(key,value)`: add or update an item; mark it as newly used.
+3. When full, evict the item **unused for the longest time**.
 
-Nếu chỉ dùng danh sách liên kết, **tìm theo khóa** mất \(O(n)\). Nếu chỉ dùng bảng băm, **xác định mục ít được dùng gần đây nhất** không tự có \(O(1)\) nếu không quản lý thêm thứ tự. Kết hợp hai cấu trúc giải quyết hai phần khác nhau của bài toán.
+With only a linked list, **lookup by key** costs \(O(n)\). With only a hash table, **identifying the least recently used item** does not happen in \(O(1)\) without also tracking recency order. Combining both structures solves the two halves of the problem.
 
-### 11.1. Mô hình hai cấu trúc bổ trợ
+### 11.1. Complementary Two-Structure Model
 
 ```text
-Bảng băm:
+Hash table:
   "A" -> node(A)
   "B" -> node(B)
   "C" -> node(C)
 
-Danh sách đôi từ ít dùng đến mới dùng:
+Doubly linked list from least recent to most recent:
   HEAD <-> [B] <-> [A] <-> [C] <-> TAIL
             ^                    ^
-         ít dùng nhất         mới dùng nhất
+       least recent         most recent
 ```
 
-- Bảng băm ánh xạ `key → node` cho tra cứu nút \(O(1)\) kỳ vọng.
-- Danh sách đôi cho phép **gỡ một nút đã biết** và **gắn vào cuối** trong \(O(1)\).
-- Nút ngay sau sentinel đầu là mục **ít được dùng gần đây nhất**.
+- The hash table maps `key → node` for expected \(O(1)\) node lookup.
+- The doubly linked list lets us **unlink a known node** and **attach it at the back** in \(O(1)\).
+- The node right after the head sentinel is the **least recently used** item.
 
-Khi truy cập A, chương trình gỡ A khỏi vị trí cũ và gắn nó gần sentinel cuối. Khi thêm D lúc đầy, gỡ B khỏi đầu và xóa khóa B khỏi bảng băm.
+When A is accessed, the program unlinks A from its old spot and attaches it next to the tail sentinel. When D is inserted at full capacity, B is unlinked from the front and key B is deleted from the hash table.
 
-### 11.2. Một cài đặt minh họa
+### 11.2. An Illustrative Implementation
 
-Ví dụ dùng khóa chuỗi và giá trị chuỗi; `None` chỉ biểu diễn **không có khóa**, nên ta không dùng `None` làm giá trị dữ liệu hợp lệ.
+The example uses string keys and string values; `None` only represents **key absent**, so we do not use `None` as a valid data value.
 
 ```python
 from __future__ import annotations
+
 from dataclasses import dataclass
 
 
@@ -812,12 +813,12 @@ class Entry:
 class LRUCache:
     def __init__(self, capacity: int) -> None:
         if capacity < 0:
-            raise ValueError("capacity phải không âm")
+            raise ValueError("capacity must be non-negative")
 
         self.capacity = capacity
         self.nodes: dict[str, Entry] = {}
-        self.left = Entry(None, None)   # Sentinel ít dùng.
-        self.right = Entry(None, None)  # Sentinel mới dùng.
+        self.left = Entry(None, None)   # Least-recent sentinel.
+        self.right = Entry(None, None)  # Most-recent sentinel.
         self.left.next = self.right
         self.right.prev = self.left
 
@@ -871,8 +872,8 @@ class LRUCache:
 cache = LRUCache(2)
 cache.put("A", "alpha")
 cache.put("B", "beta")
-assert cache.get("A") == "alpha"  # A là mục mới dùng gần nhất.
-cache.put("C", "gamma")           # Loại B.
+assert cache.get("A") == "alpha"  # A is now most recently used.
+cache.put("C", "gamma")           # Evict B.
 assert cache.get("B") is None
 assert cache.get("A") == "alpha"
 assert cache.get("C") == "gamma"
@@ -882,46 +883,46 @@ empty_cache.put("A", "alpha")
 assert empty_cache.get("A") is None
 ```
 
-### 11.3. Phân tích thời gian và bộ nhớ
+### 11.3. Time and Space Analysis
 
-Với các giả định thông thường về bảng băm:
+Under standard hash table assumptions:
 
-| Thao tác LRU | Tìm nút | Di chuyển/xóa liên kết | Tổng chi phí |
+| LRU operation | Node lookup | Link move/remove | Total cost |
 | --- | --- | --- | --- |
-| `get` khóa tồn tại | \(O(1)\) kỳ vọng | \(O(1)\) | \(O(1)\) kỳ vọng |
-| `get` khóa không tồn tại | \(O(1)\) kỳ vọng | Không cần | \(O(1)\) kỳ vọng |
-| `put` khóa đã có | \(O(1)\) kỳ vọng | \(O(1)\) | \(O(1)\) kỳ vọng |
-| `put` khóa mới khi đầy | \(O(1)\) kỳ vọng | \(O(1)\) | \(O(1)\) kỳ vọng |
+| `get` existing key | \(O(1)\) expected | \(O(1)\) | \(O(1)\) expected |
+| `get` missing key | \(O(1)\) expected | None needed | \(O(1)\) expected |
+| `put` existing key | \(O(1)\) expected | \(O(1)\) | \(O(1)\) expected |
+| `put` new key when full | \(O(1)\) expected | \(O(1)\) | \(O(1)\) expected |
 
-Với tối đa \(c\) mục, bảng băm và danh sách đôi cùng cần \(O(c)\) bộ nhớ cho metadata và tham chiếu, chưa tính kích thước thực của giá trị.
+With at most \(c\) entries, both the hash table and doubly linked list need \(O(c)\) memory for metadata and references, excluding actual value sizes.
 
-Đây là ví dụ cho thấy lợi ích của danh sách liên kết thường xuất hiện khi cấu trúc **được kết hợp** với một cách tìm nút nhanh. Nếu không có bảng băm, tìm khóa của LRU vẫn tốn \(O(n)\).
+This example shows that linked list benefits often emerge when the structure is **paired** with a fast way to locate nodes. Without the hash table, finding an LRU key still takes \(O(n)\).
 
-### 11.4. Giới hạn của ví dụ cache
+### 11.4. Limitations of the Cache Example
 
-Mã trên minh họa logic LRU **tuần tự** và dùng giá trị kiểu chuỗi. Trong hệ thống thật có thể cần:
+The code above illustrates **sequential** LRU logic using string values. Real systems may also need:
 
-- Bảo vệ thao tác đồng thời bằng cơ chế đồng bộ.
-- Chính sách hết hạn theo thời gian (*TTL*).
-- Giới hạn theo **dung lượng byte**, không chỉ số mục.
-- Xử lý lỗi khi tải dữ liệu và cập nhật cache.
-- Tránh lưu dữ liệu nhạy cảm lâu hơn chính sách cho phép.
-- Phân biệt cache miss với một giá trị hợp lệ bằng `None` nếu cho phép lưu `None`.
+- Concurrency protection via synchronization mechanisms.
+- Time-based expiration policies (*TTL*).
+- Limits by **byte size**, not just entry count.
+- Error handling when loading data and updating the cache.
+- Avoiding retaining sensitive data longer than policy permits.
+- Distinguishing a cache miss from a valid `None` value if storing `None` is allowed.
 
-Trong Python, `collections.OrderedDict` hoặc thư viện cache phù hợp thường thực tế hơn tự cài đặt danh sách đôi. Mục tiêu ở đây là giải thích **vì sao sự kết hợp các cấu trúc giúp đạt thao tác hiệu quả**, không phải đề xuất tự xây cache sản xuất từ ví dụ ngắn.
+In Python, `collections.OrderedDict` or a dedicated caching library is usually more practical than rolling a custom doubly linked list. The goal here is explaining **why combining structures yields efficient operations**, not recommending building a production cache from a short example.
 
-## 12. Ngăn xếp, hàng đợi và danh sách liên kết
+## 12. Stacks, Queues, and Linked Lists
 
-Danh sách liên kết có thể làm **cơ sở hiện thực** cho nhiều kiểu dữ liệu trừu tượng (*abstract data type — ADT*).
+Linked lists can serve as the **backing implementation** for multiple *abstract data types (ADT)*.
 
-### 12.1. Ngăn xếp (*stack*) — LIFO
+### 12.1. Stack — LIFO
 
-ADT ngăn xếp thường có:
+The stack ADT typically provides:
 
-- `push(x)`: đưa phần tử lên đỉnh.
-- `pop()`: lấy phần tử ở đỉnh.
+- `push(x)`: place an element on top.
+- `pop()`: remove and return the top element.
 
-Nếu dùng nút đầu làm đỉnh của danh sách đơn, cả `push_front` và `pop_front` đều \(O(1)\).
+Using the head node as the top of a singly linked list makes both `push_front` and `pop_front` \(O(1)\).
 
 ```text
 top/head -> [C] -> [B] -> [A] -> None
@@ -929,16 +930,16 @@ push(D)
 top/head -> [D] -> [C] -> [B] -> [A] -> None
 ```
 
-Tuy nhiên, **mảng động** cũng là một cách cài đặt stack hiệu quả: thêm/xóa ở cuối thường \(O(1)\) bình quân phân bổ và có tính cục bộ bộ nhớ tốt. Không có lý do bắt buộc phải dùng danh sách liên kết cho mọi stack.
+However, a **dynamic array** is also an efficient stack implementation: appending/popping at the end is typically \(O(1)\) amortized with good memory locality. There is no mandatory reason to use a linked list for every stack.
 
-### 12.2. Hàng đợi (*queue*) — FIFO
+### 12.2. Queue — FIFO
 
-ADT hàng đợi thường có:
+The queue ADT typically provides:
 
-- `enqueue(x)`: thêm vào cuối.
-- `dequeue()`: lấy phần tử ở đầu.
+- `enqueue(x)`: add to the back.
+- `dequeue()`: remove from the front.
 
-Với danh sách đơn giữ **cả `head` và `tail`**, hai thao tác đều \(O(1)\) trong mô hình thông thường.
+With a singly linked list maintaining **both `head` and `tail`**, both operations are \(O(1)\) in the standard model.
 
 ```text
 head -> [A] -> [B] -> [C] -> None
@@ -952,210 +953,210 @@ dequeue():
 head -> [B] -> [C] -> [D] -> None
 ```
 
-Nếu **không giữ tail**, `enqueue` có thể phải duyệt \(O(n)\) để tìm cuối. Nếu dùng Python `list.pop(0)`, chương trình thường phải dời các phần tử còn lại, nên không đạt cùng độ phức tạp của một hàng đợi cài đặt tốt.
+If **`tail` is not kept**, `enqueue` may have to traverse \(O(n)\) to find the end. If using Python `list.pop(0)`, the program typically shifts remaining elements, failing to match the complexity of a well-implemented queue.
 
-Trong mã Python thực tế, `collections.deque` thường là lựa chọn thích hợp cho FIFO vì hỗ trợ thêm/xóa hai đầu hiệu quả mà không cần tự quản lý các tham chiếu của nút.
+In real Python code, `collections.deque` is usually the right choice for FIFO because it supports efficient two-end additions/removals without manually managing node references.
 
-### 12.3. ADT khác với cách cài đặt
+### 12.3. ADT Differs from Implementation
 
-**Stack** và **queue** nói về **các phép toán và quy tắc thứ tự** được cung cấp, không bắt buộc một kiểu cấu trúc bộ nhớ cụ thể. Một queue có thể được cài đặt bằng danh sách liên kết, bộ đệm vòng trên mảng hoặc một cấu trúc tối ưu khác.
+**Stack** and **queue** specify the **operations and ordering rules** provided, without mandating a particular memory structure. A queue can be implemented with a linked list, an array-backed circular buffer, or another optimized structure.
 
-Đây là bài học thiết kế quan trọng: trước hết xác định **giao diện thao tác**, sau đó chọn biểu diễn có chi phí phù hợp.
+This is a key design lesson: first define the **operation interface**, then select a representation with matching cost characteristics.
 
-## 13. Đánh đổi bộ nhớ và hiệu năng thực tế
+## 13. Memory and Real-World Performance Trade-Offs
 
-Lập luận Big O nói nhiều về tốc độ tăng khi \(n\) lớn, nhưng không đủ để quyết định mọi trường hợp.
+Big-O reasoning tells us much about asymptotic growth as \(n\) becomes large, but is insufficient to decide every case.
 
-### 13.1. Overhead của mỗi nút
+### 13.1. Per-Node Overhead
 
-Trong mô hình lý tưởng, mỗi nút đơn giữ một giá trị và một liên kết; nút đôi có thêm liên kết `prev`. Trong môi trường thực, mỗi đối tượng nút có thể còn mang:
+In an idealized model, each singly linked node holds a value and one link; a doubly linked node adds `prev`. In real environments, each node object may also carry:
 
-- Metadata của đối tượng do runtime quản lý.
-- Yêu cầu căn chỉnh địa chỉ (*alignment*).
-- Chi phí cấp phát và thu hồi.
-- Bộ nhớ cho tham chiếu và cấu trúc băm nếu phối hợp.
+- Runtime-managed object metadata.
+- Address *alignment* requirements.
+- Allocation and deallocation costs.
+- Memory for references and hash structures when paired.
 
-Vì vậy với nhiều phần tử nhỏ, danh sách liên kết có thể dùng **nhiều bộ nhớ hơn** một mảng liên tiếp. Cũng không nên nói mỗi nút luôn tốn đúng “8 byte con trỏ” trong mọi môi trường: kích thước tham chiếu phụ thuộc kiến trúc và cách biểu diễn.
+Thus with many small elements, a linked list can consume **more memory than** a contiguous array. Nor should one claim every node always costs "8 pointer bytes" in every environment: reference size depends on architecture and representation.
 
-### 13.2. Tính cục bộ bộ nhớ (*cache locality*)
+### 13.2. Memory Locality (*Cache Locality*)
 
-Khi duyệt một mảng, các ô liên tiếp thường nằm gần nhau trong bộ nhớ. CPU có thể tận dụng cơ chế nạp dữ liệu theo khối và dự đoán việc truy cập.
+When traversing an array, consecutive slots lie close together in memory. The CPU can leverage block loading and access prediction.
 
-Với danh sách liên kết, nút kế tiếp có thể nằm ở vị trí bộ nhớ xa và **địa chỉ của nó chỉ được biết sau khi đọc nút hiện tại**. Hiện tượng này gọi là **pointer chasing** và có thể dẫn đến nhiều lần chờ truy cập bộ nhớ.
+With a linked list, the next node may sit far away in memory and **its address is only known after reading the current node**. This phenomenon is called **pointer chasing** and can incur frequent memory stalls.
 
-Do đó, dù cả hai cách duyệt mảng và duyệt danh sách liên kết đều có bậc \(O(n)\), **thời gian thực tế có thể khác đáng kể**.
-
-```text
-Mảng:
-  ô 0 | ô 1 | ô 2 | ô 3 | ô 4   (các vị trí gần nhau)
-
-Liên kết:
-  nút A (vùng 1) --> nút B (vùng 9) --> nút C (vùng 3)
-```
-
-Mô hình trên chỉ minh họa; các bộ cấp phát có thể cấp các nút gần nhau, và những cấu trúc có tính liên kết không phải lúc nào cũng rải rác hoàn toàn.
-
-### 13.3. Cấp phát và giải phóng
-
-Thêm một nút có thể cần một lần cấp phát đối tượng mới. Trong ngôn ngữ quản lý bộ nhớ thủ công, phải bảo đảm:
-
-- Không rò rỉ nút đã gỡ khỏi danh sách.
-- Không dùng con trỏ tới vùng nhớ đã giải phóng.
-- Không giải phóng cùng một nút hai lần.
-- Không làm hỏng liên kết khi thao tác bị lỗi giữa chừng.
-
-Trong ngôn ngữ thu gom rác như Python, nhiều lỗi an toàn bộ nhớ được runtime xử lý, nhưng **chu trình tham chiếu, giữ tham chiếu quá lâu và overhead bộ nhớ** vẫn có thể ảnh hưởng hệ thống.
-
-### 13.4. Mảng cũng có những cách cập nhật hiệu quả
-
-Nếu cần chèn nhiều phần tử vào cuối, mảng động rất phù hợp. Nếu cần xóa một phần tử trong danh sách **mà không cần giữ thứ tự**, có thể dùng kỹ thuật **đổi phần tử cần xóa với phần tử cuối rồi pop** để tránh dịch \(O(n)\) phần tử, miễn là đã biết vị trí cần xóa và có quyền thay đổi thứ tự.
-
-Nhưng cách ấy **không hợp lệ** khi thứ tự của các phần tử là một phần của đặc tả. Một lần nữa, **độ phức tạp phải gắn với hành vi nghiệp vụ bắt buộc bảo toàn**.
-
-## 14. Liên hệ với hệ điều hành, mạng và cơ sở dữ liệu
-
-### 14.1. Hệ điều hành: danh sách các tác vụ và liên kết cục bộ
-
-Trong hệ điều hành, có nhiều tập đối tượng cần thêm/xóa và duyệt: tác vụ, bộ đệm, tài nguyên đang chờ xử lý hoặc các phần tử trong chính sách bộ nhớ.
-
-Các cấu trúc dựa trên liên kết có thể phù hợp khi:
-
-- Nút đã có danh tính riêng và được tham chiếu trực tiếp.
-- Cần gỡ hoặc chuyển một nút giữa các danh sách thường xuyên.
-- Chi phí cập nhật cục bộ quan trọng hơn truy cập theo chỉ số.
-
-Một số thiết kế dùng **danh sách xâm nhập** (*intrusive linked list*): các trường liên kết nằm ngay trong đối tượng đang được quản lý thay vì cấp phát một vỏ nút riêng cho mỗi phần tử. Điều này có thể giảm một phần chi phí cấp phát và cải thiện bố trí dữ liệu, nhưng đòi hỏi quản lý vòng đời, tính thuộc về danh sách và con trỏ cẩn thận.
-
-Không nên khẳng định mọi hệ điều hành đều dùng một danh sách liên kết duy nhất cho bộ lập lịch: cấu trúc thực tế thay đổi theo chính sách lập lịch và phiên bản hệ thống, có thể dùng cây cân bằng, heap, queue hoặc tổ hợp nhiều cấu trúc.
-
-### 14.2. Mạng: chuỗi bộ đệm và dữ liệu gói
-
-Trong xử lý mạng, dữ liệu một thông điệp có thể nằm ở **nhiều vùng đệm**. Một chuỗi tham chiếu tới các vùng đó giúp thao tác trên từng khối mà không luôn phải sao chép tất cả byte vào một mảng lớn.
-
-Nhưng có sự khác biệt giữa:
-
-- **Chia nhỏ thành nhiều buffer có liên kết**.
-- **Danh sách liên kết từng byte**.
-
-Việc tạo một nút riêng cho **mỗi byte** thường có overhead rất lớn. Nhiều hệ thống chọn cấu trúc **khối dữ liệu** để giảm số nút và tận dụng tính cục bộ bộ nhớ.
-
-Khi truyền qua mạng, cách biểu diễn trong bộ nhớ cũng không tự quyết định thứ tự byte trên đường truyền. Giao thức phải quy định **định dạng tuần tự hóa** và giới hạn kích thước riêng.
-
-### 14.3. Cơ sở dữ liệu: lá B+ tree có thể liên kết với nhau
-
-Nhiều hệ quản trị dùng cấu trúc chỉ mục dạng **B-tree/B+ tree**. Một số hiện thực B+ tree cho phép các nút lá liên kết với lá tiếp theo để hỗ trợ quét theo khoảng sau khi đã tìm được điểm bắt đầu.
-
-Ở đây:
-
-- Tầng chỉ mục giúp **tìm khóa hoặc vị trí bắt đầu**.
-- Liên kết giữa các lá giúp **đi tiếp theo thứ tự**.
-
-Đây là một ví dụ kết hợp ý tưởng **truy cập có cấu trúc** và **duyệt theo liên kết**, không đồng nghĩa toàn bộ cơ sở dữ liệu lưu các hàng như một danh sách liên kết đơn.
-
-Truy vấn theo khoảng có thể hiệu quả vì các trang lá thường chứa **nhiều bản ghi**, không phải mỗi nút chỉ chứa một giá trị như ví dụ giáo khoa.
-
-### 14.4. Cache và bộ nhớ đệm
-
-LRU cache ở mục 11 cho thấy bảng băm chịu trách nhiệm **tra cứu nhanh**, còn danh sách đôi chịu trách nhiệm **duy trì thứ tự sử dụng**.
-
-Để cache đúng, ngoài các phép sửa liên kết còn cần chính sách nhất quán dữ liệu gốc, giới hạn dung lượng và cách xử lý khi nhiều luồng yêu cầu cùng khóa. Cấu trúc nhanh không tự bảo đảm kết quả được cache còn đúng với nguồn có thẩm quyền.
-
-## 15. Tính đúng đắn khi có nhiều luồng và thay đổi đồng thời
-
-Ví dụ liên kết đơn ở mục 6 giả định thao tác diễn ra tuần tự. Khi **hai luồng** cùng cập nhật danh sách, thứ tự thay đổi tham chiếu có thể khiến một nút bị mất hoặc dữ liệu rơi vào trạng thái trung gian.
-
-Giả sử hai luồng cùng `push_front(X)` và `push_front(Y)`, đều đọc `head=A` trước khi cập nhật:
+Consequently, even though traversing an array and traversing a linked list are both \(O(n)\), **actual runtime can differ substantially**.
 
 ```text
-Luồng X: X.next = A
-Luồng Y: Y.next = A
-Luồng X: head = X
-Luồng Y: head = Y
+Array:
+  slot 0 | slot 1 | slot 2 | slot 3 | slot 4   (nearby locations)
+
+Linked:
+  node A (region 1) --> node B (region 9) --> node C (region 3)
 ```
 
-Sau đó `head=Y`, nhưng X không còn đi tới được từ `head`. Một lần thêm đã bị **mất cập nhật**.
+This diagram is illustrative; allocators can sometimes place nodes nearby, and linked structures are not always completely scattered.
 
-Để an toàn, có thể cần:
+### 13.3. Allocation and Deallocation
 
-- **Khóa** bảo vệ toàn bộ cập nhật cấu trúc.
-- Cấu trúc dữ liệu đồng thời được thiết kế chuyên biệt.
-- Kiểm soát thứ tự bộ nhớ và thao tác nguyên tử nếu dùng kỹ thuật không khóa.
-- Quy tắc vòng đời, tránh nút bị giải phóng khi một luồng khác vẫn đang dùng.
+Adding a node may require a new object allocation. In manual memory management languages, ensure:
 
-Trong các thuật toán lock-free, những vấn đề như **ABA** và **thu hồi bộ nhớ an toàn** làm triển khai khó hơn rất nhiều so với mã lặp đơn thuần. Không nên chuyển ví dụ `push_front` giáo khoa thành cấu trúc đa luồng rồi cho rằng nó tự an toàn.
+- No leaks of unlinked nodes.
+- No use-after-free pointers.
+- No double-freeing the same node.
+- No corrupted links if an operation fails midway.
 
-### 15.1. Tham chiếu hoặc iterator sau khi xóa
+In garbage-collected languages like Python, many memory safety bugs are handled by the runtime, yet **reference cycles, retaining references too long, and object memory overhead** can still affect the system.
 
-Nếu mã bên ngoài đang giữ tham chiếu tới một nút, xóa nút đó khỏi danh sách **không nhất thiết khiến tham chiếu biến mất ngay**. Trong Python, đối tượng có thể vẫn tồn tại vì còn được giữ tham chiếu; nhưng nút ấy **không còn là thành viên của danh sách**.
+### 13.4. Arrays Also Have Efficient Update Patterns
 
-Một API như `insert_after(node, value)` phải nêu rõ hành vi khi nhận **nút đã bị gỡ**. Nếu không kiểm tra, nó có thể sửa liên kết trên một chuỗi tách rời trong khi tăng `size` của danh sách chính.
+If many elements are appended at the end, dynamic arrays fit well. If deleting an element from a list **without needing to preserve order**, the **swap-with-last-and-pop** trick avoids shifting \(O(n)\) elements, provided the target position is known and reordering is permitted.
 
-Các thư viện container trong những ngôn ngữ khác nhau có quy tắc riêng về **hiệu lực iterator**, không thể suy từ ví dụ Python sang mọi ngôn ngữ.
+However, that trick is **invalid** when element order is part of the specification. Once again, **complexity must be tied to the business invariants that must hold**.
 
-## 16. Một tình huống thiết kế: danh sách việc làm cần cập nhật liên tục
+## 14. Connections to Operating Systems, Networks, and Databases
 
-Giả sử một ứng dụng quản lý danh sách công việc:
+### 14.1. Operating Systems: Task Lists and Local Linking
 
-- Hiển thị 100.000 công việc theo thứ tự.
-- Cho phép chọn công việc thứ \(i\) trên màn hình.
-- Hỗ trợ thêm công việc vào đầu hoặc cuối.
-- Cho phép kéo thả một công việc đang chọn sang vị trí khác.
+In operating systems, many object collections require insertion/removal and traversal: tasks, buffers, waiting resources, or items in memory policies.
 
-Một người có thể đề xuất danh sách liên kết vì “kéo thả là thay đổi liên kết \(O(1)\)”. Hãy xem rõ các câu hỏi:
+Link-based structures can fit when:
 
-### 16.1. Nếu giao diện dựa trên chỉ số
+- Nodes already have distinct identities and are directly referenced.
+- Nodes must frequently be unlinked or moved between lists.
+- Local update cost matters more than indexed access.
 
-Người dùng chọn “hàng số 54.321”. Nếu cấu trúc chỉ có `head`, chương trình phải đi từ đầu tới hàng đó. Việc tìm vị trí cần kéo/đặt có thể là \(O(n)\).
+Some designs use an **intrusive linked list**: link fields live directly inside the managed object rather than allocating a separate wrapper node per element. This can reduce allocation overhead and improve data layout, though it demands careful management of lifetimes, list membership, and pointers.
 
-Nếu giao diện cần **cuộn và truy cập ngẫu nhiên liên tục**, mảng động hoặc cấu trúc hỗ trợ chỉ số có thể thuận tiện hơn.
+Do not claim every OS uses a single linked list for its scheduler: actual structures vary by scheduling policy and system version, using balanced trees, heaps, queues, or combinations of structures.
 
-### 16.2. Nếu giao diện giữ handle nút
+### 14.2. Networks: Buffer Chains and Packet Data
 
-Giả sử mỗi công việc có ID duy nhất và ứng dụng giữ bảng băm `task_id → node` của một danh sách đôi. Khi người dùng kéo một công việc **đã xác định** sau một công việc khác **đã xác định**, việc gỡ và gắn nút có thể tốn \(O(1)\) kỳ vọng cho toàn bộ thao tác tra handle và sửa liên kết.
+In networking, a single message's data may span **multiple buffers**. A chain of references to those buffers enables per-chunk manipulation without always copying all bytes into one large array.
 
-Nhưng cần:
+Yet there is a difference between:
 
-- Duy trì bảng băm khi thêm/xóa.
-- Không cho phép dùng handle đã hết hiệu lực.
-- Quy định thứ tự khi hai yêu cầu kéo thả diễn ra đồng thời.
-- Có cách hỗ trợ phân trang, tìm vị trí và hiển thị đủ nhanh.
+- **Splitting into multiple linked buffers.**
+- **A per-byte linked list.**
 
-Danh sách đôi **không tự cung cấp** truy cập “hàng thứ \(i\)” nhanh nếu không có cấu trúc phụ để quản lý thứ tự.
+Creating a separate node for **every byte** typically carries huge overhead. Many systems choose **block/chunk** structures to reduce node count and preserve memory locality.
 
-### 16.3. Kết luận cho tình huống
+When transmitting over a network, in-memory representation also does not dictate wire byte order. Protocols must define explicit **serialization formats** and size limits.
 
-Nếu tải chủ yếu là đọc theo chỉ số, danh sách liên kết thuần túy thường **không phải** lựa chọn đầu tiên. Nếu tải chủ yếu là di chuyển những nút đã có handle và cập nhật thứ tự với tần suất cao, danh sách đôi phối hợp bảng tra cứu có thể hấp dẫn.
+### 14.3. Databases: B+ Tree Leaves Can Link Together
 
-Quyết định cuối cùng phải dựa trên **mẫu truy cập và cập nhật thực tế**, giới hạn bộ nhớ và phép đo hiệu năng, không chỉ một dòng \(O(1)\) trên bảng lý thuyết.
+Many DBMSs use **B-tree/B+ tree** index structures. Many B+ tree implementations link leaf nodes to the next leaf to support range scans once a starting point is found.
 
-## 17. Sai lầm thường gặp
+Here:
 
-| Nhận định hoặc lỗi | Vì sao sai | Hướng khắc phục |
+- The index hierarchy **locates the starting key or position**.
+- Links between leaves enable **sequential forward traversal**.
+
+This is an example of combining **structured access** with **linked traversal**, rather than storing an entire database's rows as a singly linked list.
+
+Range queries perform well because leaf pages typically hold **multiple records**, not a single value per node as in textbook linked list examples.
+
+### 14.4. Caches and Buffer Pools
+
+The LRU cache in Section 11 shows that the hash table handles **fast lookup**, while the doubly linked list **maintains usage order**.
+
+For a cache to be correct, beyond link edits it also needs origin consistency policies, capacity limits, and concurrency handling when multiple threads request the same key. A fast structure does not guarantee cached results remain consistent with the authoritative source.
+
+## 15. Correctness Under Multiple Threads and Concurrent Mutations
+
+The singly linked list in Section 6 assumes sequential operations. When **two threads** update the list concurrently, interleaved reference updates can lose a node or leave intermediate broken state.
+
+Suppose two threads call `push_front(X)` and `push_front(Y)`, both reading `head=A` before updating:
+
+```text
+Thread X: X.next = A
+Thread Y: Y.next = A
+Thread X: head = X
+Thread Y: head = Y
+```
+
+Afterward `head=Y`, and X is no longer reachable from `head`. An insertion suffered a **lost update**.
+
+For safety, systems may need:
+
+- **Locks** protecting structural updates.
+- Purpose-built concurrent data structures.
+- Memory ordering and atomic operations if using lock-free techniques.
+- Lifetime management rules so a node is not freed while another thread uses it.
+
+In lock-free algorithms, issues like the **ABA problem** and **safe memory reclamation** make implementation far harder than single-threaded code. Never take a textbook `push_front` example into multi-threaded code assuming it is thread-safe.
+
+### 15.1. References or Iterators After Deletion
+
+If external code holds a reference to a node, deleting that node from the list **does not immediately make the reference vanish**. In Python, the object stays alive while referenced; yet it is **no longer a member of the list**.
+
+An API like `insert_after(node, value)` must specify behavior when given a **detached node**. Without checks, it could mutate links on a detached chain while incrementing the main list's `size`.
+
+Container libraries across languages have their own rules on **iterator validity**; do not extrapolate Python examples to all languages.
+
+## 16. A Design Case: A Task List Requiring Frequent Updates
+
+Suppose an application manages a task list:
+
+- Displays 100,000 tasks in order.
+- Allows selecting the \(i\)-th task on screen.
+- Supports adding tasks at the front or back.
+- Allows dragging and dropping a selected task to another position.
+
+Someone might propose a linked list because "drag-and-drop is an \(O(1)\) link change." Let's examine the questions carefully:
+
+### 16.1. If the UI Is Index-Based
+
+A user selects "row 54,321." If the structure only has `head`, the program must walk from the front to that row. Finding the source/target position can be \(O(n)\).
+
+If the UI requires **continuous scrolling and random access**, a dynamic array or indexed structure may be far more convenient.
+
+### 16.2. If the UI Holds Node Handles
+
+Suppose each task has a unique ID and the app maintains a hash table `task_id → node` into a doubly linked list. When a user drags an **already-identified** task after another **already-identified** task, unlinking and re-attaching the node can take \(O(1)\) expected time for handle lookup plus link edits.
+
+However, one must still:
+
+- Keep the hash table synchronized on additions/deletions.
+- Prevent use of stale handles.
+- Define ordering when two drag-and-drop requests occur concurrently.
+- Provide fast pagination, positional lookup, and rendering.
+
+A doubly linked list **does not automatically provide** fast "row \(i\)" lookup without an auxiliary order-statistic structure.
+
+### 16.3. Conclusion for the Case
+
+If the workload is dominated by index-based reads, a pure linked list is usually **not** the first choice. If the workload is dominated by relocating already-handled nodes and high-frequency order edits, a doubly linked list paired with a lookup table can be attractive.
+
+The final decision must rest on **actual access and update patterns**, memory limits, and benchmarks—not a single \(O(1)\) cell in a theory table.
+
+## 17. Common Mistakes
+
+| Claim or mistake | Why it is wrong | How to fix |
 | --- | --- | --- |
-| “Chèn giữa danh sách liên kết luôn \(O(1)\).” | Tìm nút ở giữa theo chỉ số/giá trị có thể \(O(n)\). | Tách chi phí **tìm** và **sửa liên kết**. |
-| “Danh sách đôi đọc phần tử thứ \(i\) trong \(O(1)\).” | Có `prev` chưa tạo truy cập ngẫu nhiên. | Duyệt từ đầu/cuối hoặc chọn cấu trúc có chỉ mục. |
-| “Có tail nên xóa cuối danh sách đơn \(O(1)\).” | Cần tìm nút **đứng trước tail**. | Dùng danh sách đôi hoặc giữ thêm thông tin thích hợp. |
-| “Chỉ cần đổi `prev.next` là xóa xong.” | Có thể quên `tail`, `size` hoặc liên kết ngược. | Viết bất biến và kiểm tra ca biên. |
-| “Python `list` là danh sách liên kết.” | Python list phổ biến là mảng động. | Chọn `list`, `deque` hay cấu trúc tự cài theo nhu cầu. |
-| “Mọi thao tác `append` vào mảng đều \(O(1)\) trường hợp xấu nhất.” | Một lần tăng dung lượng có thể phải sao chép. | Phân biệt trung bình phân bổ với trường hợp xấu nhất. |
-| “Hai cấu trúc cùng \(O(n)\) khi duyệt nên chạy ngang nhau.” | Khác tính cục bộ bộ nhớ và overhead cấp phát. | Đo với kích thước/tải thực tế. |
-| “Có tham chiếu nút là xóa an toàn trong mọi trường hợp.” | Nút có thể thuộc danh sách khác hoặc đã bị gỡ. | Kiểm tra quyền sở hữu và hiệu lực handle. |
-| “Chỉ cần dùng `next is None` để dừng.” | Danh sách vòng hoặc chu trình lỗi không có điểm `None`. | Đặc tả loại danh sách và điều kiện dừng. |
-| “Tự cài danh sách trong ứng dụng luôn nhanh hơn thư viện.” | Thư viện có thể tối ưu bộ nhớ, cấp phát và nhiều trường hợp biên. | Ưu tiên cấu trúc có sẵn và đo khi cần. |
-| “Cập nhật vài con trỏ là tự an toàn đa luồng.” | Thao tác có thể xen kẽ và mất nút. | Dùng khóa/cấu trúc đồng thời chuyên dụng. |
-| “Xóa khỏi danh sách đồng nghĩa mọi tham chiếu tới nút biến mất.” | Có thể còn handle ngoài danh sách. | Quản lý vòng đời, hiệu lực iterator và đối tượng. |
+| "Middle insertion in a linked list is always \(O(1)\)." | Finding the middle node by index/value can be \(O(n)\). | Separate **finding** cost from **link-editing** cost. |
+| "A doubly linked list reads the \(i\)-th element in \(O(1)\)." | Having `prev` does not grant random access. | Walk from front/back or pick an indexed structure. |
+| "Having `tail` makes deleting the end of a singly linked list \(O(1)\)." | The node **before `tail`** is still needed. | Use a doubly linked list or maintain extra state. |
+| "Just updating `prev.next` completes deletion." | Can forget `tail`, `size`, or reverse links. | Write invariants and test edge cases. |
+| "Python `list` is a linked list." | Standard Python `list` is a dynamic array. | Choose `list`, `deque`, or a custom structure per need. |
+| "Every `append` to an array is \(O(1)\) worst case." | Capacity expansion may copy elements. | Distinguish amortized average from worst case. |
+| "Two \(O(n)\) traversals run at the same speed." | Memory locality and allocation overhead differ. | Measure with realistic sizes and workloads. |
+| "Holding a node reference always makes deletion safe." | Node may belong to another list or already be detached. | Verify ownership and handle validity. |
+| "Checking `next is None` always terminates traversal." | Circular lists or buggy cycles have no `None`. | Specify list type and termination conditions. |
+| "Custom linked lists are always faster than library containers." | Libraries optimize memory, allocation, and edge cases. | Prefer standard containers and benchmark when needed. |
+| "Updating a few pointers is automatically thread-safe." | Interleaved updates can drop nodes. | Use locks or specialized concurrent structures. |
+| "Removing from a list means all references to the node disappear." | External handles may still exist. | Manage lifetimes, iterator validity, and object ownership. |
 
-## 18. Bài tập thực hành và gợi ý đáp án
+## 18. Practice Exercises and Suggested Answers
 
-### Bài 1 — Đếm số bước truy cập
+### Exercise 1 — Counting Access Steps
 
-Một danh sách đơn có 1.000 nút, chỉ giữ `head`. Hỏi để truy cập nút chỉ số 999 (đánh số từ 0), phải đi qua bao nhiêu liên kết `next`?
+A singly linked list has 1,000 nodes, keeping only `head`. To access the node at index 999 (0-based), how many `next` links must be traversed?
 
-**Đáp án:** 999 liên kết. Chi phí \(O(n)\) trong trường hợp xấu nhất. Nếu cần đọc tất cả phần tử, nên duyệt liên tục từ `head` một lần thay vì gọi truy cập theo chỉ số cho từng phần tử.
+**Answer:** 999 links. Cost is \(O(n)\) worst case. If all elements must be read, traverse once continuously from `head` rather than calling indexed lookup per element.
 
-### Bài 2 — Chèn vào đầu và cuối
+### Exercise 2 — Inserting at Front and Back
 
-Danh sách ban đầu rỗng. Thực hiện:
+Start with an empty list. Execute:
 
 ```text
 append(10)
@@ -1164,23 +1165,23 @@ append(20)
 pop_front()
 ```
 
-Hãy viết trạng thái `head`, `tail`, `size` sau mỗi thao tác.
+Write the state of `head`, `tail`, and `size` after each operation.
 
-**Gợi ý đáp án:**
+**Suggested answer:**
 
-| Thao tác | Dãy giá trị | head | tail | size |
+| Operation | Sequence of values | head | tail | size |
 | --- | --- | --- | --- | ---: |
-| Khởi tạo | `[]` | `None` | `None` | 0 |
+| Initial | `[]` | `None` | `None` | 0 |
 | `append(10)` | `[10]` | 10 | 10 | 1 |
 | `push_front(5)` | `[5,10]` | 5 | 10 | 2 |
 | `append(20)` | `[5,10,20]` | 5 | 20 | 3 |
 | `pop_front()` | `[10,20]` | 10 | 20 | 2 |
 
-Giá trị head/tail trong bảng là **giá trị của nút** để dễ quan sát, không phải thay thế cho tham chiếu nút.
+Values in the `head`/`tail` columns show **node values** for readability, not replacements for node references.
 
-### Bài 3 — Tìm lỗi trong thao tác chèn
+### Exercise 3 — Finding the Bug in Insertion
 
-Xét:
+Consider:
 
 ```python
 def chen_sai(prev, node):
@@ -1188,56 +1189,56 @@ def chen_sai(prev, node):
     node.next = prev.next
 ```
 
-Mục tiêu là chèn `node` sau `prev` nhưng vẫn giữ mọi nút cũ. Sai ở đâu?
+The goal is to insert `node` after `prev` while keeping all existing nodes. Where is the bug?
 
-**Đáp án:** sau `prev.next = node`, biểu thức `prev.next` đã là `node`. Lệnh kế tiếp đặt `node.next = node`, tạo chu trình tự trỏ và làm mất đường liên kết tới phần còn lại. Cách đúng:
+**Answer:** After `prev.next = node`, `prev.next` is already `node`. The next line sets `node.next = node`, creating a self-loop and losing the link to the rest of the list. Correct version:
 
 ```python
 node.next = prev.next
 prev.next = node
 ```
 
-Giả định `node` là nút mới chưa thuộc danh sách. Nếu nút đang tồn tại trong một danh sách khác hoặc cùng danh sách, cần thao tác gỡ và kiểm tra thêm.
+Assumes `node` is a fresh node not yet in any list. If it already resides in another or the same list, unlinking and extra checks are required.
 
-### Bài 4 — Xóa cuối danh sách đơn
+### Exercise 4 — Deleting the Tail of a Singly Linked List
 
-Danh sách: `A → B → C → None`, có `head=A` và `tail=C`.
+List: `A → B → C → None`, with `head=A` and `tail=C`.
 
-Hỏi vì sao không thể chỉ dùng `tail=C` để xóa C bằng một lần sửa `tail` mà vẫn giữ danh sách đúng?
+Why can we not just use `tail=C` to delete C by editing `tail` once while keeping the list valid?
 
-**Đáp án:** phải biết nút đứng trước C là B để đặt `B.next=None` và `tail=B`. Danh sách đơn không chứa liên kết `prev` trong C. Nếu không có tham chiếu tới B, cần đi từ đầu để tìm, tốn \(O(n)\).
+**Answer:** We need the node before C, which is B, to set `B.next=None` and `tail=B`. A singly linked list has no `prev` link in C. Without a reference to B, we must walk from the front, costing \(O(n)\).
 
-### Bài 5 — Chọn cấu trúc cho queue
+### Exercise 5 — Choosing a Structure for a Queue
 
-Hệ thống nhận và xử lý công việc theo FIFO, chỉ cần `enqueue` ở cuối và `dequeue` ở đầu. So sánh:
+A system ingests and processes jobs in FIFO order, needing only back `enqueue` and front `dequeue`. Compare:
 
-1. Mảng động với `pop(0)`.
-2. Danh sách đơn có head + tail.
-3. `collections.deque` trong Python.
+1. Dynamic array with `pop(0)`.
+2. Singly linked list with head + tail.
+3. `collections.deque` in Python.
 
-**Gợi ý:** (1) có thể dời \(O(n)\) phần tử mỗi lần lấy đầu. (2) có hai thao tác \(O(1)\) nếu cập nhật head/tail đúng. (3) thường là lựa chọn thực tế cho Python, tối ưu thêm/xóa ở hai đầu. Việc tự cài danh sách chỉ nên làm khi cần học, kiểm soát cấu trúc đặc biệt hoặc có yêu cầu hiệu năng được kiểm chứng.
+**Hint:** (1) may shift \(O(n)\) elements per front removal. (2) provides two \(O(1)\) operations if head/tail are updated properly. (3) is usually the practical Python choice, optimizing both-end additions/removals. Custom linked lists should only be written for learning, specialized structural control, or proven performance needs.
 
-### Bài 6 — Đảo danh sách
+### Exercise 6 — Reversing a List
 
-Cho `1 → 2 → 3 → 4 → None`. Hãy mô tả giá trị `prev`, `cur` sau hai vòng đầu của thuật toán đảo liên kết.
+Given `1 → 2 → 3 → 4 → None`. Describe `prev` and `cur` after the first two iterations of the link-reversal algorithm.
 
-**Đáp án:**
+**Answer:**
 
-- Trước vòng 1: `prev=None`, `cur=1`.
-- Sau vòng 1: `prev` bắt đầu chuỗi `1→None`, `cur=2`.
-- Sau vòng 2: `prev` bắt đầu chuỗi `2→1→None`, `cur=3`.
+- Before iteration 1: `prev=None`, `cur=1`.
+- After iteration 1: `prev` heads `1→None`, `cur=2`.
+- After iteration 2: `prev` heads `2→1→None`, `cur=3`.
 
-Nút kế tiếp cần được lưu trước khi sửa `cur.next`.
+The next node must be saved before modifying `cur.next`.
 
-### Bài 7 — Danh sách đôi và xóa nút đã biết
+### Exercise 7 — Doubly Linked List and Deleting a Known Node
 
-Với `A ↔ B ↔ C`, đang giữ tham chiếu tới B. Hãy liệt kê các liên kết cần sửa để bỏ B.
+Given `A ↔ B ↔ C`, holding a reference to B. List the links that must be updated to remove B.
 
-**Đáp án:** đặt `A.next=C` và `C.prev=A`; nếu dùng sentinel hoặc giao diện quản lý nút, cũng cập nhật trạng thái của B và `size`. Thao tác \(O(1)\) vì đã có B và các liên kết của nó.
+**Answer:** Set `A.next=C` and `C.prev=A`; if using sentinels or a node-managed interface, also update B's state and `size`. Cost is \(O(1)\) because B and its links are already held.
 
-### Bài 8 — LRU cache dung lượng 2
+### Exercise 8 — LRU Cache of Capacity 2
 
-Cache bắt đầu rỗng và thực hiện:
+An initially empty cache executes:
 
 ```text
 put(A,1)
@@ -1246,75 +1247,75 @@ get(A)
 put(C,3)
 ```
 
-Hỏi mục nào bị loại và vì sao?
+Which entry is evicted and why?
 
-**Đáp án:** B bị loại. Sau khi `get(A)`, A là mục mới được dùng gần nhất; B lâu nhất. Khi thêm C và vượt dung lượng, chính sách LRU loại B. Cần bảng băm để tìm mục và danh sách đôi để quản lý thứ tự sử dụng nhanh.
+**Answer:** B is evicted. After `get(A)`, A is the most recently used entry; B is the least recent. When C is added past capacity, the LRU policy evicts B. A hash table is needed to locate entries and a doubly linked list to manage recency order quickly.
 
-### Bài 9 — Chi phí tìm vị trí cộng chi phí chèn
+### Exercise 9 — Search Cost Plus Insertion Cost
 
-Cần chèn một phần tử sau vị trí thứ 500 trong danh sách đơn 10.000 nút. Chương trình chỉ có `head` và chỉ số vị trí, không giữ handle nút. Thời gian là \(O(1)\) hay \(O(n)\)?
+An element must be inserted after position 500 in a 10,000-node singly linked list. The program holds only `head` and the position index, not a node handle. Is the time \(O(1)\) or \(O(n)\)?
 
-**Đáp án:** tìm nút theo chỉ số cần đi qua nhiều liên kết, nên trường hợp tổng quát \(O(n)\) theo kích thước/vị trí được yêu cầu. **Riêng ở vị trí cố định 500** và nếu xem 500 là hằng số không phụ thuộc \(n\), số bước là hằng cho mọi danh sách đủ dài; nhưng khi phân tích thao tác chèn ở chỉ số **đầu vào có thể tăng theo \(n\)**, độ phức tạp trường hợp xấu nhất là \(O(n)\). Sửa hai liên kết sau khi đã có nút vẫn là \(O(1)\).
+**Answer:** Locating the node by index requires walking through many links, so in general it is \(O(n)\) in the list size/requested position. **At the fixed position 500 specifically**, treating 500 as a constant independent of \(n\), the step count is constant for all sufficiently large lists; however, when analyzing insertion at an **input index that can scale with \(n\)**, worst-case complexity is \(O(n)\). Editing two links once the node is found remains \(O(1)\).
 
-### Bài 10 — Nhận diện vòng liên kết
+### Exercise 10 — Detecting Link Cycles
 
-Một nút ở cuối danh sách vô tình trỏ về nút giữa. Hãy giải thích:
+A tail node accidentally points back to a middle node. Explain:
 
-1. Vì sao duyệt tới `None` có thể không kết thúc?
-2. Thuật toán rùa–thỏ giải quyết việc phát hiện ra sao?
-3. Phải làm gì nếu danh sách vòng là **thiết kế cố ý**?
+1. Why traversing until `None` may never terminate?
+2. How Floyd's tortoise-and-hare algorithm detects it?
+3. What to do if a circular list is **by intentional design**?
 
-**Gợi ý:** (1) Chuỗi không bao giờ gặp `None`. (2) Hai con trỏ đi một và hai bước sẽ gặp nhau trong chu trình. (3) Cần dùng quy tắc duyệt theo một vòng hoặc số nút, thay vì coi mọi chu trình là lỗi.
+**Hint:** (1) The chain never encounters `None`. (2) Two pointers stepping by 1 and 2 will meet inside the cycle. (3) Traverse using one full cycle or node count, rather than treating every cycle as an error.
 
-### Bài 11 — Lựa chọn cho bảng dữ liệu hiển thị
+### Exercise 11 — Choosing for a Display Data Table
 
-Ứng dụng cần hiển thị 100.000 dòng, cuộn tới chỉ số bất kỳ, hiếm khi chèn ở giữa nhưng thường thêm cuối. Có nên chọn danh sách liên kết chỉ vì thêm/xóa nút \(O(1)\) không?
+An app displays 100,000 rows, scrolls to arbitrary indices, rarely inserts in the middle, and frequently appends at the end. Should a linked list be chosen solely because node add/remove is \(O(1)\)?
 
-**Gợi ý:** không nhất thiết. Truy cập theo chỉ số và thêm cuối là các thao tác mà mảng động thường làm tốt: truy cập \(O(1)\), thêm cuối \(O(1)\) bình quân phân bổ, tính cục bộ bộ nhớ tốt. Chọn theo mẫu tải thực tế thay vì một thao tác thuận tiện của danh sách liên kết.
+**Hint:** Not necessarily. Indexed access and end appends are operations dynamic arrays excel at: \(O(1)\) access, \(O(1)\) amortized append, good memory locality. Choose by actual workload patterns rather than one convenient linked-list operation.
 
-### Bài 12 — Bất biến khi xóa phần tử duy nhất
+### Exercise 12 — Invariant When Deleting the Sole Element
 
-Danh sách có đúng một nút X: `head=tail=X`, `size=1`. Khi xóa đầu, những giá trị nào phải đổi?
+A list has exactly one node X: `head=tail=X`, `size=1`. When deleting the front, which fields must change?
 
-**Đáp án:** `head=None`, `tail=None`, `size=0`. Nếu chỉ đổi `head` mà giữ `tail=X`, cấu trúc không còn thỏa bất biến về danh sách rỗng.
+**Answer:** `head=None`, `tail=None`, `size=0`. Changing only `head` while leaving `tail=X` violates the empty-list invariant.
 
-## 19. Quy trình chọn danh sách liên kết hay mảng động
+## 19. Decision Process: Linked List or Dynamic Array?
 
-Khi chọn cấu trúc cho một bài toán, hãy trả lời:
+When choosing a structure for a problem, answer:
 
-1. **Thao tác chính là gì?** Truy cập theo chỉ số, duyệt, thêm/xóa hai đầu, tìm theo khóa, hay chèn sau nút đã biết?
-2. **Có tham chiếu tới đúng nút cần thao tác không?** Nếu không, chi phí tìm nút có thể là yếu tố lớn nhất.
-3. **Có cần giữ thứ tự tuyệt đối không?** Nếu không, một số cách xóa trên mảng có thể rất nhanh.
-4. **Có thể giữ thêm `tail` hoặc bảng băm không?** Cấu trúc phụ có thể cải thiện thao tác nhưng tăng chi phí duy trì.
-5. **Kích thước và kiểu dữ liệu ra sao?** Với dữ liệu nhỏ, overhead đối tượng và tính cục bộ bộ nhớ có thể quan trọng hơn bậc Big O.
-6. **Có thao tác đồng thời không?** Ví dụ nút cơ bản chưa tự an toàn khi nhiều luồng cập nhật.
-7. **Ngôn ngữ có cấu trúc chuẩn phù hợp không?** Ưu tiên thư viện đáng tin cậy khi không có lý do đặc biệt.
-8. **Đã kiểm chứng các bất biến và ca biên chưa?** Đặc biệt là danh sách rỗng, một nút, đầu/cuối, chu trình và nút không thuộc danh sách.
-9. **Đã đo trong điều kiện thực tế chưa?** So sánh thời gian, cấp phát, bộ nhớ và độ trễ thao tác chính.
+1. **What is the primary operation?** Indexed access, traversal, two-end add/remove, key lookup, or insert after a known node?
+2. **Do you already hold a reference to the target node?** If not, the cost of locating the node may dominate.
+3. **Must absolute order be preserved?** If not, certain array deletions can be very fast.
+4. **Can you maintain extra `tail` or hash tables?** Auxiliary structures speed operations but increase maintenance cost.
+5. **What are the data sizes and types?** For small data, object overhead and memory locality may matter more than Big-O order.
+6. **Are there concurrent operations?** Basic nodes are not automatically safe under multi-threaded updates.
+7. **Does the language provide a suitable standard structure?** Prefer reliable standard libraries unless there is a specific reason not to.
+8. **Have invariants and edge cases been verified?** Especially empty list, single node, front/back, cycles, and foreign nodes.
+9. **Has it been measured under realistic conditions?** Compare time, allocations, memory, and primary operation latency.
 
-### 19.1. Bảng lựa chọn nhanh
+### 19.1. Quick Selection Table
 
-| Nhu cầu nổi bật | Cấu trúc thường nên cân nhắc |
+| Prominent need | Structure usually worth considering |
 | --- | --- |
-| Truy cập ngẫu nhiên `a[i]` liên tục | Mảng hoặc mảng động. |
-| Duyệt tuần tự rất nhiều phần tử | Mảng thường có lợi thế tính cục bộ bộ nhớ. |
-| Thêm/xóa ở đầu và cuối theo FIFO | Deque hoặc danh sách đơn có head/tail. |
-| Chèn/xóa quanh một nút đã biết, giữ thứ tự | Danh sách đôi hoặc đơn tùy có cần nút trước hay không. |
-| Truy cập theo khóa và giữ thứ tự sử dụng | Bảng băm + danh sách đôi, ví dụ LRU. |
-| Nhiều truy vấn theo thứ tự khóa, theo khoảng | Cấu trúc có thứ tự, chẳng hạn cây cân bằng hoặc chỉ mục phù hợp. |
-| Lưu dữ liệu chủ yếu để phân tích theo cột | Cấu trúc/định dạng tối ưu cho quét và tính theo khối, không nhất thiết danh sách liên kết. |
+| Frequent random access `a[i]` | Array or dynamic array. |
+| Sequential traversal of very many elements | Arrays usually have memory locality advantages. |
+| FIFO add/remove at front and back | Deque or singly linked list with head/tail. |
+| Insert/delete around a known node preserving order | Doubly or singly linked list depending on whether predecessor is needed. |
+| Key access while maintaining usage order | Hash table + doubly linked list, e.g., LRU. |
+| Many key-order or range queries | Ordered structures, such as balanced trees or suitable indices. |
+| Storing data mainly for columnar analytics | Structures/formats optimized for scans and batching, not necessarily linked lists. |
 
-**Lưu ý:** bảng là định hướng thiết kế, không thay thế việc phân tích giao diện, điều kiện đúng và tài nguyên cụ thể của ứng dụng.
+**Note:** this table is a design guide, not a substitute for analyzing the interface, correctness constraints, and specific resources of the application.
 
-## 20. Tổng kết
+## 20. Summary
 
-Danh sách liên kết biểu diễn một dãy có thứ tự bằng **những nút chứa giá trị và tham chiếu**, thay vì dựa trên vị trí các ô trong mảng:
+A linked list represents an ordered sequence via **nodes holding values and references**, rather than relying on contiguous array slot positions:
 
-- **Danh sách đơn** giữ liên kết `next`, thuận tiện cho chèn/xóa ở đầu và chèn/xóa **sau nút đã biết**; tìm theo chỉ số hoặc tìm nút trước thường phải duyệt.
-- **Danh sách đôi** giữ thêm `prev`, cho phép di chuyển hoặc xóa **một nút đã biết** trong \(O(1)\), đổi lại tăng bộ nhớ và trách nhiệm cập nhật cả hai chiều.
-- **Danh sách vòng** hữu ích cho một số vòng xử lý nhưng cần điều kiện dừng riêng; một chu trình không mong muốn trong danh sách tuyến tính có thể được phát hiện bằng hai con trỏ Floyd.
-- **Mảng động** thường tốt cho truy cập theo chỉ số \(O(1)\), duyệt liên tiếp và thêm cuối \(O(1)\) bình quân phân bổ. Danh sách liên kết không mặc nhiên nhanh hơn vì chi phí cấp phát, metadata và truy cập bộ nhớ rải rác.
-- **Hiệu năng phụ thuộc thao tác và tiền điều kiện:** sửa liên kết \(O(1)\) **không có nghĩa** chèn ở một chỉ số tùy ý \(O(1)\) nếu việc tìm vị trí mất \(O(n)\).
-- **Phối hợp cấu trúc** thường quan trọng hơn chọn một cấu trúc đơn lẻ: bảng băm + danh sách đôi là ví dụ giúp LRU cache vừa tra cứu nhanh, vừa quản lý thứ tự sử dụng.
+- **Singly linked lists** keep a `next` link, convenient for front insert/delete and insert/delete **after a known node**; indexed lookup or finding predecessors typically requires traversal.
+- **Doubly linked lists** additionally keep `prev`, allowing relocation or deletion of **a known node** in \(O(1)\), at the cost of extra memory and maintaining both link directions.
+- **Circular lists** suit certain cyclic workflows but need explicit termination rules; unintended cycles in linear lists can be detected with Floyd's two-pointer algorithm.
+- **Dynamic arrays** generally excel at \(O(1)\) indexed access, sequential traversal, and \(O(1)\) amortized end-append. Linked lists are not automatically faster due to allocation overhead, metadata, and scattered memory access.
+- **Performance depends on operation and preconditions:** \(O(1)\) link editing **does not mean** inserting at an arbitrary index is \(O(1)\) if finding the position takes \(O(n)\).
+- **Combining structures** often matters more than picking a single structure: hash table + doubly linked list enables an LRU cache to achieve both fast lookup and fast recency management.
 
-Khi gặp bài toán cần thay đổi thứ tự phần tử, hãy đặt ba câu hỏi: **“Tôi có cần đọc ngay phần tử thứ \(i\) không?”, “Tôi đã biết chính xác nút cần thao tác hay còn phải tìm?”, và “Chi phí duy trì liên kết, bộ nhớ và tính nhất quán có đáng so với mảng động không?”**. Trả lời đúng ba câu này giúp chọn cấu trúc dữ liệu theo bản chất bài toán, thay vì dựa vào khẩu quyết “danh sách liên kết cập nhật nhanh”.
+Whenever facing a problem involving reordering elements, ask three questions: **"Do I need to immediately read the \(i\)-th element?", "Do I already know the exact target node or must I search for it?", and "Is the cost of maintaining links, memory, and consistency worthwhile compared to a dynamic array?"** Answering these three questions accurately lets you choose data structures based on the nature of the problem rather than a slogan that "linked lists update fast."

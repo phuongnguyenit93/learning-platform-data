@@ -1,13 +1,13 @@
-# Ép kiểu, dùng instanceof hoặc truy vấn tên lớp để chọn hành vi trong client
+# Casting, Using `instanceof`, or Querying Class Names to Select Behavior in the Client
 
-## 1. Dấu hiệu nhận biết lỗi
+## 1. Symptoms of the Pitfall
 
-Trong **Abstract Factory** — mẫu thiết kế thuộc nhóm *Creational Design Patterns* — client yêu cầu các loại sản phẩm liên quan thông qua một factory trừu tượng, rồi sử dụng chúng qua **interface sản phẩm**. Chẳng hạn, `GUIFactory` cung cấp `Button` và `Checkbox` của cùng một họ Windows hoặc macOS. Mục tiêu là mã client không phải biết các tên lớp `WindowsButton`, `MacOSButton`, `WindowsCheckbox` hay `MacOSCheckbox`.
+In **Abstract Factory** — a design pattern in the *Creational Design Patterns* group — the client requests related product types through an abstract factory and uses them through **product interfaces**. For instance, `GUIFactory` supplies `Button` and `Checkbox` from the same Windows or macOS family. The goal is for client code not to know class names like `WindowsButton`, `MacOSButton`, `WindowsCheckbox`, or `MacOSCheckbox`.
 
-Một lỗi thường gặp là chương trình đã dùng factory nhưng client vẫn **kiểm tra kiểu cụ thể để quyết định phải làm gì**:
+A common pitfall occurs when the program already uses a factory, yet the client still **inspects concrete types to decide what to do**:
 
 ```java
-// Ví dụ minh họa anti-pattern, chưa phải đoạn mã độc lập.
+// Illustrates the anti-pattern; not a standalone code snippet.
 Button button = factory.createButton();
 
 if (button instanceof WindowsButton) {
@@ -17,34 +17,34 @@ if (button instanceof WindowsButton) {
 }
 ```
 
-Hoặc một biến thể còn dễ hỏng hơn:
+Or an even more fragile variant:
 
 ```java
 String className = checkbox.getClass().getSimpleName();
 if ("WindowsCheckbox".equals(className)) {
-    // Xử lý Windows.
+    // Windows handling.
 } else if ("MacOSCheckbox".equals(className)) {
-    // Xử lý macOS.
+    // macOS handling.
 }
 ```
 
-Các nhánh này khiến client **biết cụ thể họ sản phẩm** dù nhận đối tượng qua interface. Khi thêm một họ Linux, client rất có thể phải sửa để thêm nhánh `LinuxButton` và `LinuxCheckbox`. Khi đó lợi ích thay thế họ sản phẩm của Abstract Factory gần như không còn.
+These branches force the client to **know specific product families** despite receiving objects through interfaces. When adding a Linux family, the client will very likely need edits to add `LinuxButton` and `LinuxCheckbox` branches. At that point, Abstract Factory's benefit of swapping product families largely vanishes.
 
-> **Nguyên tắc:** Client cần yêu cầu **hành vi** từ abstraction, thay vì hỏi đối tượng “anh thuộc lớp nào?” rồi tự quyết định hành vi. Những trường hợp kiểm tra kiểu có chủ đích vẫn tồn tại, nhưng phải có lý do rõ ràng và được đặt ở ranh giới phù hợp.
+> **Principle:** The client should ask an abstraction for **behavior**, rather than asking an object “which class are you?” and deciding the behavior itself. Intentional type checks still exist, but they must have a clear reason and sit at the appropriate boundary.
 
-## 2. Vì sao ba cách kiểm tra kiểu đều có vấn đề?
+## 2. Why Are All Three Type-Checking Techniques Problematic?
 
-| Kỹ thuật | Mục đích thường thấy | Rủi ro khi dùng để chọn hành vi trong client |
+| Technique | Common intent | Risk when used to pick behavior in the client |
 | --- | --- | --- |
-| Ép kiểu xuống (*downcast*): `(WindowsButton) button` | Truy cập phương thức chỉ có ở concrete class. | Gắn client với lớp cụ thể; ép sai kiểu gây `ClassCastException`. |
-| Kiểm tra `instanceof` | Phân nhánh trước khi ép kiểu hoặc chọn phương thức cho từng biến thể. | Client phải biết từng họ; thêm họ mới thường buộc thêm nhánh và có thể bỏ sót trường hợp. |
-| `getClass()`, `getSimpleName()` hoặc so sánh tên lớp | Dùng thông tin lớp runtime để điều khiển xử lý. | Phụ thuộc tên, chi tiết hiện thực và lớp wrapper/proxy; đổi tên hoặc thay cách tạo đối tượng có thể làm sai nhánh. |
+| Downcasting: `(WindowsButton) button` | Access methods existing only on the concrete class. | Couples client to concrete class; wrong cast throws `ClassCastException`. |
+| `instanceof` check | Branch before casting or pick a method per variant. | Client must know every family; adding a new family usually forces new branches and risks missed cases. |
+| `getClass()`, `getSimpleName()`, or class name comparison | Use runtime class info to drive control flow. | Depends on names, implementation details, and wrapper/proxy classes; renaming or changing creation breaks branches. |
 
-Ba cách có thể khác nhau về **độ an toàn khi chạy**, nhưng cùng có một điểm yếu nếu sử dụng cho mục đích trên: **chọn hành vi dựa vào danh tính implementation thay vì hợp đồng của product**.
+The three techniques may differ in **runtime safety**, yet share one weakness when used for this purpose: **selecting behavior based on implementation identity rather than the product's contract**.
 
-### 2.1. `instanceof` không tự bảo đảm một thiết kế tốt
+### 2.1. `instanceof` Does Not Automatically Guarantee Good Design
 
-`instanceof` có thể tránh ép kiểu nhầm ở một nhánh đơn giản, nhưng không tự bảo đảm client xử lý đủ mọi biến thể. Ví dụ:
+`instanceof` can avoid a bad cast in a simple branch, yet does not ensure the client handles all variants. For example:
 
 ```java
 if (button instanceof WindowsButton) {
@@ -52,54 +52,54 @@ if (button instanceof WindowsButton) {
 } else if (button instanceof MacOSButton) {
     // ...
 }
-// Nếu thêm LinuxButton mà quên nhánh, hành vi có thể bị bỏ qua.
+// If LinuxButton is added and this branch is missed, behavior can be skipped.
 ```
 
-Đặc biệt, một nhánh `else` mặc định coi tất cả product chưa biết là Windows hoặc macOS sẽ dễ **xử lý sai âm thầm**. Nếu buộc phải phân loại kiểu tại biên hệ thống, ít nhất phải quy định rõ cách xử lý trường hợp không hỗ trợ.
+In particular, a default `else` branch treating all unknown products as Windows or macOS will easily **do the wrong thing silently**. If type classification is unavoidable at a system boundary, at least define explicitly how unsupported cases are handled.
 
-### 2.2. Ép kiểu có thể làm hỏng tính thay thế
+### 2.2. Casting Can Break Substitutability
 
-Nếu API công bố kiểu `Button` nhưng client phải ép sang `WindowsButton` mới gọi được hành vi quan trọng, interface `Button` có thể đang thiếu hành vi mà client thực sự cần. Một implementation khác thỏa `Button` vẫn không đáp ứng được mã client vì client giả định lớp cụ thể.
+If an API exposes `Button` yet the client must cast to `WindowsButton` to invoke vital behavior, the `Button` interface may be missing behavior the client genuinely needs. Another implementation satisfying `Button` still fails to work with the client because the client assumes a concrete class.
 
-Điều này gây áp lực lên **Dependency Inversion Principle (DIP)** và **Open/Closed Principle (OCP)**: code sử dụng product phụ thuộc lại vào implementation và phải sửa khi thêm biến thể. Nó cũng khiến ý tưởng thay thế các implementation qua cùng một hợp đồng không phát huy tác dụng.
+This puts pressure on the **Dependency Inversion Principle (DIP)** and **Open/Closed Principle (OCP)**: product-consuming code depends back on implementations and must be modified when adding variants. It also prevents substituting implementations behind a single contract from working as intended.
 
-### 2.3. So sánh tên lớp còn mong manh hơn
+### 2.3. Comparing Class Names Is Even More Fragile
 
-`getClass().getSimpleName()` trả về **tên lớp runtime**, không phải mã nghiệp vụ hay một giao thức định danh ổn định. Kiểm tra chuỗi tên lớp có thể sai khi:
+`getClass().getSimpleName()` returns the **runtime class name**, not a business code or a stable identification protocol. Checking class name strings can break when:
 
-- Một lớp được đổi tên hoặc di chuyển sang implementation có tên khác.
-- Product được bọc bằng decorator/proxy hoặc cung cấp qua một lớp adapter.
-- Có lớp con hoặc một implementation mới cùng hành vi nhưng tên khác.
-- Code dùng `getClass() == WindowsButton.class`, chỉ khớp **chính xác lớp đó**, không chấp nhận lớp con.
+- A class is renamed or moved to an implementation with a different name.
+- A product is wrapped in a decorator/proxy or supplied via an adapter class.
+- A subclass or new implementation exists with the same behavior under a different name.
+- Code uses `getClass() == WindowsButton.class`, matching **only that exact class** and rejecting subclasses.
 
-Tương tự, dùng `getClass().getName()` hay tên package để rẽ nhánh không loại bỏ sự phụ thuộc vào chi tiết lớp. Có thể **ghi tên lớp vào log chẩn đoán** nhưng không nên biến chuỗi tên đó thành quy tắc chọn hành vi chính của client.
+Similarly, branching on `getClass().getName()` or package names does not remove coupling to class details. You can **log the class name for diagnostics**, but should not turn that name string into the client's primary behavior-selection rule.
 
-## 3. Bài toán thực tế: cùng màn hình, hai họ GUI
+## 3. Real-World Problem: One Screen, Two GUI Families
 
-Một ứng dụng có màn hình cài đặt với hai thành phần:
+An application has a settings screen with two components:
 
-- `Button` để lưu cài đặt.
-- `Checkbox` để bật nhận thông báo.
+- `Button` to save settings.
+- `Checkbox` to enable notifications.
 
-Windows và macOS có cách biểu diễn khác nhau:
+Windows and macOS have different representations:
 
-| Họ sản phẩm | Button | Checkbox |
+| Product Family | Button | Checkbox |
 | --- | --- | --- |
 | Windows | `WindowsButton` | `WindowsCheckbox` |
 | macOS | `MacOSButton` | `MacOSCheckbox` |
 
-Yêu cầu là **một màn hình dùng cùng một họ cho cả nút và ô chọn**. `GUIFactory` có hai phương thức `createButton()` và `createCheckbox()`; các concrete factory quyết định cặp product của từng nền tảng.
+The requirement is that **one screen uses the same family for both button and checkbox**. `GUIFactory` has two methods `createButton()` and `createCheckbox()`; concrete factories choose each platform's product pair.
 
-Lỗi xảy ra khi factory đã chọn đúng họ, nhưng code màn hình vẫn phải dò từng lớp concrete để thực hiện hai thao tác hiển thị. Trong tình huống này, vấn đề cần sửa nằm ở **hợp đồng product và client**, không nhất thiết nằm ở cách factory chọn product.
+The pitfall occurs when the factory already selects the right family, yet screen code still probes each concrete class to execute two display operations. In this situation, the issue to fix lies in **the product contract and client**, not necessarily in how the factory chooses products.
 
-## 4. Chương trình trước refactor: factory có, client vẫn dò kiểu
+## 4. Program Before Refactoring: Factory Exists, Client Still Probes Types
 
-Để thấy lỗi rõ ràng, lưu ví dụ sau vào **`Before.java`**. Mọi lớp phụ trợ được khai báo lồng trong `Before` nên có thể giữ nó cạnh tệp lời giải `Main.java` mà không trùng tên các lớp cùng package.
+To see the bug clearly, save the following example in **`Before.java`**. All helper classes are nested inside `Before` so it can sit alongside the solution file `Main.java` without class name collisions in the same package.
 
 ```java
 // Before.java
 public class Before {
-    // Hợp đồng quá nghèo: client không có hành vi chung để gọi.
+    // Contract is too thin: client has no common behavior to call.
     interface Button {}
     interface Checkbox {}
 
@@ -154,7 +154,7 @@ public class Before {
         }
     }
 
-    // Client có cả kiểm tra kiểu, ép kiểu và tra tên lớp.
+    // Client contains type checks, casts, and class name lookups.
     static final class SettingsScreen {
         private final Button button;
         private final Checkbox checkbox;
@@ -207,7 +207,7 @@ public class Before {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac Before.java
@@ -215,31 +215,31 @@ java Before windows
 java Before macos
 ```
 
-Đầu ra của Windows:
+Output for Windows:
 
 ```text
 Windows Button: [Save]
 Windows Checkbox: [x] Receive updates
 ```
 
-Đầu ra của macOS:
+Output for macOS:
 
 ```text
 macOS Button: (Save)
 macOS Checkbox: (x) Receive updates
 ```
 
-**Chương trình chạy đúng với hai họ hiện tại, nhưng thiết kế vẫn có lỗi.** Khi thêm `LinuxFactory` trả `LinuxButton` và `LinuxCheckbox` hợp lệ, `SettingsScreen.render()` sẽ rơi vào nhánh báo lỗi vì nó không biết các lớp Linux. Đặc biệt, nhánh so sánh tên `WindowsCheckbox`/`MacOSCheckbox` có thể hỏng khi thay bằng proxy hoặc adapter mà không cần thay đổi ý nghĩa của sản phẩm.
+**The program runs correctly for the two current families, yet the design is flawed.** When adding a `LinuxFactory` returning valid `LinuxButton` and `LinuxCheckbox`, `SettingsScreen.render()` will fall into the error branch because it does not know Linux classes. In particular, comparing `WindowsCheckbox`/`MacOSCheckbox` names can break when substituting a proxy or adapter without changing product semantics.
 
-Nhìn vào code, ba dấu hiệu cho biết client đang thiếu tính đa hình:
+Looking at the code, three signs show the client lacks polymorphism:
 
-1. `Button` và `Checkbox` là các interface rỗng, không công bố hành vi hiển thị mà client cần.
-2. Concrete products có phương thức khác tên (`drawWindows`/`drawMacOS`), buộc client phải biết lớp để gọi.
-3. `SettingsScreen` tự đóng vai trò bộ điều phối theo loại sản phẩm, mặc dù factory đã chọn họ sản phẩm ở bước khởi tạo.
+1. `Button` and `Checkbox` are empty interfaces that do not declare the display behavior the client needs.
+2. Concrete products have differently named methods (`drawWindows`/`drawMacOS`), forcing the client to know the class to call them.
+3. `SettingsScreen` acts as its own dispatcher by product type, even though the factory already selected the product family at initialization.
 
-## 5. Sửa tận gốc: đưa hành vi chung vào Abstract Product
+## 5. Root Fix: Move Common Behavior into Abstract Products
 
-Client thực sự muốn **render một Button** và **render một Checkbox**. Vì vậy, có thể mở rộng hợp đồng sản phẩm theo chức năng mà client cần:
+The client genuinely wants to **render a Button** and **render a Checkbox**. Therefore, extend the product contracts around the functionality the client needs:
 
 ```java
 interface Button {
@@ -251,7 +251,7 @@ interface Checkbox {
 }
 ```
 
-Mỗi concrete product tự hiện thực `render(...)` theo cách của mình:
+Each concrete product implements `render(...)` in its own way:
 
 ```java
 final class WindowsButton implements Button {
@@ -269,26 +269,26 @@ final class MacOSButton implements Button {
 }
 ```
 
-Client giờ chỉ cần gọi:
+Now the client simply calls:
 
 ```java
 String buttonLine = button.render("Save");
 String checkboxLine = checkbox.render("Receive updates", true);
 ```
 
-**Java tự thực hiện phân phối động** (*dynamic dispatch*): cùng lời gọi `render("Save")` trên một biến kiểu `Button` sẽ chạy phương thức của `WindowsButton` hoặc `MacOSButton` tùy đối tượng thực tế. Đó là cơ chế đa hình giúp client không cần `instanceof`.
+**Java performs dynamic dispatch automatically**: the exact same call `render("Save")` on a variable of type `Button` invokes `WindowsButton`'s or `MacOSButton`'s method depending on the actual object. That polymorphism eliminates the client's need for `instanceof`.
 
-Điều cần chú ý: **không chuyển nhánh kiểm tra lớp sang nơi khác mà không xét trách nhiệm**. Ví dụ viết một `ButtonRenderer` rồi tiếp tục `if (button instanceof WindowsButton)` chỉ có thể đang di chuyển anti-pattern. Nếu hành vi thật sự thuộc sản phẩm, hãy để product hiện thực. Nếu hành vi thuộc một chính sách nghiệp vụ độc lập, cân nhắc một `Strategy` hoặc service thích hợp thay vì nhồi mọi chính sách vào interface UI.
+Keep in mind: **do not relocate class-checking branches elsewhere without examining responsibility**. For example, writing a `ButtonRenderer` and still doing `if (button instanceof WindowsButton)` may merely move the anti-pattern. If the behavior truly belongs to the product, let the product implement it. If the behavior belongs to an independent business policy, consider an appropriate `Strategy` or service rather than stuffing every policy into UI interfaces.
 
-## 6. Lời giải Java hoàn chỉnh sau refactor
+## 6. Complete Java Solution After Refactoring
 
-Lưu toàn bộ chương trình dưới đây thành **`Main.java`**. Mã dùng Java 8+, không phụ thuộc framework. Các interface và lớp phụ trợ là kiểu top-level package-private; chỉ `Main` là `public`.
+Save the entire program below as **`Main.java`**. The code uses Java 8+ with no framework dependencies. Interfaces and helper classes are top-level package-private types; only `Main` is `public`.
 
 ```java
 // Main.java
 import java.util.Objects;
 
-// Abstract Products: hành vi chung mà client cần.
+// Abstract Products: common behavior the client needs.
 interface Button {
     String render(String caption);
 }
@@ -297,13 +297,13 @@ interface Checkbox {
     String render(String caption, boolean checked);
 }
 
-// Abstract Factory: mỗi factory cung cấp hai loại product cùng họ.
+// Abstract Factory: each factory supplies two product types of the same family.
 interface GUIFactory {
     Button createButton();
     Checkbox createCheckbox();
 }
 
-// Concrete Products của Windows.
+// Windows Concrete Products.
 final class WindowsButton implements Button {
     @Override
     public String render(String caption) {
@@ -319,7 +319,7 @@ final class WindowsCheckbox implements Checkbox {
     }
 }
 
-// Concrete Products của macOS.
+// macOS Concrete Products.
 final class MacOSButton implements Button {
     @Override
     public String render(String caption) {
@@ -335,7 +335,7 @@ final class MacOSCheckbox implements Checkbox {
     }
 }
 
-// Concrete Factories: chịu trách nhiệm giữ đúng họ.
+// Concrete Factories: responsible for keeping the family consistent.
 final class WindowsFactory implements GUIFactory {
     @Override
     public Button createButton() {
@@ -360,7 +360,7 @@ final class MacOSFactory implements GUIFactory {
     }
 }
 
-// Client: nhận factory và sử dụng đúng các abstract products.
+// Client: receives the factory and uses the abstract products properly.
 final class SettingsScreen {
     private final Button button;
     private final Checkbox checkbox;
@@ -377,7 +377,7 @@ final class SettingsScreen {
     }
 }
 
-// Composition root: chọn factory ở ranh giới ứng dụng.
+// Composition root: picks the factory at the application boundary.
 public class Main {
     public static void main(String[] args) {
         String platform = args.length == 0 ? "windows" : args[0];
@@ -397,7 +397,7 @@ public class Main {
 }
 ```
 
-### 6.1. Chạy và so sánh kết quả
+### 6.1. Running and Comparing Results
 
 ```bash
 javac Before.java Main.java
@@ -407,41 +407,41 @@ java Before macos
 java Main macos
 ```
 
-`java Main windows` trả về:
+`java Main windows` prints:
 
 ```text
 Windows Button: [Save]
 Windows Checkbox: [x] Receive updates
 ```
 
-`java Main macos` trả về:
+`java Main macos` prints:
 
 ```text
 macOS Button: (Save)
 macOS Checkbox: (x) Receive updates
 ```
 
-Đầu ra của hai trường hợp hợp lệ **giống chương trình trước refactor**, trong khi `SettingsScreen` không còn `instanceof`, ép kiểu cụ thể hoặc truy vấn tên lớp để chọn hành vi. Mục tiêu của refactor là **giữ hành vi bên ngoài và cải thiện chiều phụ thuộc trong mã**.
+Outputs for both valid cases **match the pre-refactor program**, while `SettingsScreen` no longer has `instanceof`, concrete casts, or class-name queries to pick behavior. The goal of refactoring is to **preserve external behavior while improving dependency direction in the code**.
 
-### 6.2. Vai trò nào thay đổi?
+### 6.2. Which Roles Changed?
 
-| Thành phần | Trước refactor | Sau refactor |
+| Component | Before refactoring | After refactoring |
 | --- | --- | --- |
-| `GUIFactory` | Đã quyết định họ, tạo product cụ thể. | Tiếp tục làm đúng trách nhiệm đó, không cần biết cách client hiển thị. |
-| `Button`, `Checkbox` | Interface rỗng, chưa diễn đạt hành vi. | Công bố `render(...)` mà client cần. |
-| Concrete Product | Có các phương thức riêng cho từng nền tảng. | Mỗi implementation cung cấp cùng một phương thức theo hợp đồng chung. |
-| `SettingsScreen` | Kiểm tra concrete type và ép kiểu để gọi hành vi. | Gọi trực tiếp `Button.render(...)` và `Checkbox.render(...)`. |
-| `Main` | Chọn một concrete factory theo cấu hình. | Vẫn chọn factory tại composition root. |
+| `GUIFactory` | Already chose family and created concrete products. | Continues doing that exact responsibility, unaware of how the client renders. |
+| `Button`, `Checkbox` | Empty interfaces, expressing no behavior. | Declare `render(...)` needed by the client. |
+| Concrete Products | Had separate platform-named methods. | Each implementation provides the same method per the shared contract. |
+| `SettingsScreen` | Checked concrete types and cast to invoke behavior. | Calls `Button.render(...)` and `Checkbox.render(...)` directly. |
+| `Main` | Picked a concrete factory from configuration. | Still picks the factory at the composition root. |
 
-Việc `Main` biết `WindowsFactory` và `MacOSFactory` là hợp lý: **nơi lắp ghép** cần chọn implementation. Điều gây lỗi là **client nghiệp vụ** biết cụ thể `WindowsButton`/`MacOSButton` và phải phân nhánh theo loại đối tượng trả về.
+Having `Main` know `WindowsFactory` and `MacOSFactory` is appropriate: **the assembly site** needs to choose implementations. What causes trouble is **the business client** knowing `WindowsButton`/`MacOSButton` explicitly and branching on returned object types.
 
-## 7. Quan hệ phụ thuộc trước và sau
+## 7. Dependencies Before and After
 
-### Trước: client biết trực tiếp các concrete product
+### Before: Client Knows Concrete Products Directly
 
 ```mermaid
 flowchart TD
-    Main["Main / Before"] -->|"chọn"| Factory["GUIFactory"]
+    Main["Main / Before"] -->|"picks"| Factory["GUIFactory"]
     Factory --> W["WindowsFactory"]
     Factory --> M["MacOSFactory"]
     Screen["SettingsScreen"] --> Factory
@@ -451,9 +451,9 @@ flowchart TD
     Screen -->|"getClass().getSimpleName()"| MC["MacOSCheckbox"]
 ```
 
-Sơ đồ rút gọn nhấn mạnh rằng `SettingsScreen` phụ thuộc đồng thời vào **factory abstraction** và **các concrete product**. Vì thế, chỉ việc tạo một `GUIFactory` là chưa đủ để có thiết kế theo đúng tinh thần Abstract Factory.
+The simplified diagram highlights that `SettingsScreen` depends simultaneously on **the factory abstraction** and **the concrete products**. Therefore, merely creating a `GUIFactory` is not enough to achieve a design true to Abstract Factory.
 
-### Sau: client chỉ phụ thuộc vào interface
+### After: Client Depends Only on Interfaces
 
 ```mermaid
 classDiagram
@@ -498,76 +498,76 @@ classDiagram
     Main ..> MacOSFactory : selects
 ```
 
-Với sơ đồ sau, khi thay bằng một concrete factory khác thực hiện `GUIFactory` và các concrete products khác thực hiện `Button`/`Checkbox`, client vẫn gọi `render(...)` theo hợp đồng đã có. **Không tồn tại mũi tên phụ thuộc tĩnh từ `SettingsScreen` tới các product Windows/macOS.**
+In the after diagram, when substituting another concrete factory implementing `GUIFactory` and other concrete products implementing `Button`/`Checkbox`, the client still calls `render(...)` under the existing contract. **No static dependency arrows exist from `SettingsScreen` to Windows/macOS products.**
 
-### 7.1. Tính nhất quán của họ và đa hình là hai yêu cầu khác nhau
+### 7.1. Family Consistency and Polymorphism Are Two Separate Requirements
 
-Sửa việc kiểm tra kiểu trong client **không tự bảo đảm** factory luôn cấp cùng một họ product. Ví dụ nếu `WindowsFactory.createCheckbox()` trả về `MacOSCheckbox`, cả hai product vẫn có thể gọi `render(...)` thành công, nhưng màn hình bị trộn phong cách.
+Fixing type checks in the client **does not automatically guarantee** the factory always supplies products of the same family. For instance, if `WindowsFactory.createCheckbox()` returns `MacOSCheckbox`, both products can still execute `render(...)` successfully, yet the screen mixes styles.
 
-Vì vậy cần hai kiểm tra riêng:
+Thus two separate checks are needed:
 
-1. **Tại client:** các lời gọi thuộc abstraction, không chứa nhánh chọn theo concrete product.
-2. **Tại concrete factory:** các phương thức cấp sản phẩm cùng họ đã cam kết.
+1. **In the client:** calls target abstractions, containing no branches on concrete products.
+2. **In concrete factories:** creation methods supply products of the promised same family.
 
-Hai điều kiện cùng cần thiết để đạt mục tiêu của Abstract Factory.
+Both conditions are necessary to achieve Abstract Factory's goal.
 
-## 8. Khi hành vi không thật sự thuộc interface sản phẩm
+## 8. When Behavior Does Not Truly Belong in the Product Interface
 
-Không nên áp dụng máy móc quy tắc “thấy `instanceof` là thêm ngay phương thức vào interface”. Cần xác định **ai chịu trách nhiệm với hành vi**.
+Do not mechanically apply “see `instanceof`, immediately add a method to the interface.” Determine **who owns the behavior**.
 
-### Tình huống A: hành vi chung của mọi product
+### Scenario A: Common Behavior of All Products
 
-Ví dụ tất cả nút bấm đều cần `render("Save")`. Đưa `render` vào `Button` và cho từng concrete product hiện thực là hợp lý.
+For example, all buttons need `render("Save")`. Putting `render` on `Button` and letting each concrete product implement it is reasonable.
 
-### Tình huống B: chính sách nghiệp vụ độc lập với biến thể UI
+### Scenario B: Business Policy Independent of UI Variants
 
-Giả sử chính sách “nút Save có được bật hay không?” phụ thuộc vào quyền người dùng, trạng thái đơn hàng hoặc dữ liệu form. Chính sách đó có thể đặt trong một service/`Strategy` riêng, sau đó client truyền trạng thái được tính cho `Button`. Không nên buộc từng `WindowsButton`, `MacOSButton` tự truy cập phân quyền hoặc gọi repository chỉ để loại bỏ một nhánh điều kiện.
+Suppose the rule “should the Save button be enabled?” depends on user permissions, order state, or form data. That policy can live in a separate service/`Strategy`, and the client passes the computed state to `Button`. Do not force `WindowsButton` and `MacOSButton` themselves to query authorization or call repositories just to remove one conditional branch.
 
 ```java
-// Ví dụ ý tưởng: chính sách độc lập với các lớp Windows/macOS.
+// Conceptual example: policy independent of Windows/macOS classes.
 interface SavePolicy {
     boolean canSave(UserContext user, FormState form);
 }
 
-// Client có thể hỏi SavePolicy và truyền kết quả cho product.
-// UserContext và FormState là kiểu miền nghiệp vụ minh họa;
-// đoạn này không thuộc chương trình Main.java ở mục 6.
+// The client can query SavePolicy and pass the result to the product.
+// UserContext and FormState are illustrative domain types;
+// this snippet is not part of the Main.java program in Section 6.
 ```
 
-### Tình huống C: chỉ một số product có năng lực đặc biệt
+### Scenario C: Only Some Products Have a Special Capability
 
-Ví dụ chỉ một số implementation hỗ trợ haptic feedback. Không nên thêm `vibrate()` vào `Button` nếu phần lớn product không có khả năng này. Có thể:
+For example, only certain implementations support haptic feedback. Do not add `vibrate()` to `Button` if most products lack this capability. Options include:
 
-- Tách interface năng lực riêng (`HapticFeedback`) và chỉ cung cấp năng lực ở biên phù hợp.
-- Dùng một adapter/service tương ứng với nền tảng, được chọn khi lắp ghép ứng dụng.
-- Xem lại xem hành vi đó thực sự thuộc product UI hay thuộc một service của hệ điều hành.
+- Extract a dedicated capability interface (`HapticFeedback`) and expose it only at the proper boundary.
+- Use a platform-matching adapter/service selected when wiring the application.
+- Re-examine whether that behavior truly belongs to a UI product or to an operating-system service.
 
-`instanceof HapticFeedback` tại một ranh giới tích hợp có thể là phép kiểm tra năng lực **có chủ đích**, nhưng việc rải nó vào mọi client vẫn khiến logic phụ thuộc vào loại implementation. Quan trọng là đưa quyết định về đúng nơi sở hữu quy tắc và công bố hợp đồng rõ ràng.
+`instanceof HapticFeedback` at an integration boundary can be an **intentional** capability check, whereas scattering it across every client still couples logic to implementation types. What matters is placing the decision where the rule is owned and publishing a clear contract.
 
-### Tình huống D: cần xử lý một tập biến thể đóng
+### Scenario D: Handling a Closed Set of Variants
 
-Trong một bài toán khác, các kiểu dữ liệu có thể tạo thành **một tập biến thể đóng** (ví dụ các trường hợp của một `sealed` hierarchy trong Java hiện đại) và tác vụ chủ yếu là phân tích chúng. Khi đó, phân nhánh theo kiểu bằng pattern matching hoặc `switch` tại một tầng xử lý chuyên trách có thể có lý do thiết kế. Đổi lại, thêm biến thể mới sẽ tác động đến tầng xử lý đó.
+In a different problem, data types may form **a closed set of variants** (such as cases of a `sealed` hierarchy in modern Java) where the primary task is analyzing them. In that case, branching by type with pattern matching or `switch` in a dedicated processing layer can have solid design rationale. In exchange, adding a new variant impacts that processing layer.
 
-Abstract Factory thường phù hợp với họ sản phẩm **có thể mở rộng**, nơi client mong muốn dùng các khả năng chung của product. Không nên lấy sự tồn tại của công cụ pattern matching làm lý do mặc định cho client phân nhánh theo concrete product.
+Abstract Factory usually fits **extensible** product families where clients want to consume shared product capabilities. Do not treat the existence of pattern matching as a default excuse for clients to branch on concrete products.
 
-## 9. Khi nào `instanceof` hoặc thông tin kiểu là hợp lý?
+## 9. When Are `instanceof` or Type Info Reasonable?
 
-Không phải mọi phép kiểm tra kiểu đều là lỗi. Cần xem **nó nằm ở đâu, nhằm mục đích gì và có gây phụ thuộc nghiệp vụ không**.
+Not every type check is a bug. Examine **where it sits, what its purpose is, and whether it causes business coupling**.
 
-| Tình huống | Có thể hợp lý? | Giải thích |
+| Situation | Can it be reasonable? | Explanation |
 | --- | --- | --- |
-| Unit test của `WindowsFactory` xác nhận trả `WindowsButton`. | Có. | Test implementation cụ thể được phép kiểm chứng hợp đồng họ sản phẩm. |
-| Ghi tên lớp vào log để chẩn đoán sự cố. | Có. | Thông tin tên lớp không điều khiển hành vi nghiệp vụ. |
-| Adapter nhận object từ thư viện cũ không có interface phù hợp. | Có điều kiện. | Phân loại kiểu một lần tại biên, chuyển sang mô hình interface nội bộ rồi để client dùng đa hình. |
-| Xử lý một cấu trúc dữ liệu có tập biến thể đóng, có yêu cầu xử lý riêng từng kiểu. | Có điều kiện. | Cần chấp nhận chi phí cập nhật khi thêm biến thể và đặt logic ở nơi chuyên trách. |
-| Mỗi màn hình `if (button instanceof WindowsButton)` để chọn cách hiển thị. | Thường không. | Client phụ thuộc trực tiếp vào concrete product, làm mất lợi ích thay thế họ. |
-| `getClass().getSimpleName()` để quyết định gửi thanh toán hay tạo giao diện. | Thường không. | Tên lớp không phải giao thức nghiệp vụ ổn định, dễ hỏng khi refactor/proxy. |
+| Unit test for `WindowsFactory` verifying it returns `WindowsButton`. | Yes. | Tests of a specific implementation are allowed to verify the product-family contract. |
+| Logging the class name for incident diagnostics. | Yes. | The class name does not drive business behavior. |
+| Adapter receiving objects from a legacy library lacking suitable interfaces. | Conditionally. | Classify types once at the boundary, convert to internal interface models, and let clients use polymorphism. |
+| Processing a data structure with a closed variant set needing type-specific handling. | Conditionally. | Accept the update cost when adding variants and isolate logic in a dedicated place. |
+| Every screen doing `if (button instanceof WindowsButton)` to choose rendering. | Usually no. | Client couples directly to concrete products, losing family-swapping benefits. |
+| `getClass().getSimpleName()` to decide sending payments or rendering UI. | Usually no. | Class names are not stable business protocols; fragile under refactoring/proxies. |
 
-Một phép ép kiểu ở **biên tích hợp** không đồng nghĩa toàn bộ thiết kế sai; câu hỏi là sau khi qua biên, client có còn phải biết các lớp cụ thể để thực hiện hành vi thông thường không.
+A cast at an **integration boundary** does not mean the whole design is broken; the question is whether, past the boundary, clients still have to know concrete classes to perform ordinary behavior.
 
-## 10. Kiểm tra hành vi và ràng buộc kiến trúc
+## 10. Verifying Behavior and Architectural Constraints
 
-Có thể tự kiểm tra factory và client bằng mã Java không cần JUnit. Hãy lưu đoạn sau trong **`RefactorCheck.java`** cạnh `Main.java`:
+You can verify both the factory and client using plain Java without JUnit. Save the following snippet in **`RefactorCheck.java`** beside `Main.java`:
 
 ```java
 // RefactorCheck.java
@@ -576,7 +576,7 @@ public class RefactorCheck {
         GUIFactory windows = new WindowsFactory();
         GUIFactory macos = new MacOSFactory();
 
-        // Kiểm tra ràng buộc họ sản phẩm.
+        // Verify product-family constraint.
         if (!(windows.createButton() instanceof WindowsButton)
                 || !(windows.createCheckbox() instanceof WindowsCheckbox)) {
             throw new AssertionError("Windows factory mixed families");
@@ -586,7 +586,7 @@ public class RefactorCheck {
             throw new AssertionError("macOS factory mixed families");
         }
 
-        // Kiểm tra client dùng được hai implementation khác nhau.
+        // Verify client works with two different implementations.
         assertEqual(
                 "Windows Button: [Save]\n"
                         + "Windows Checkbox: [x] Receive updates",
@@ -597,7 +597,7 @@ public class RefactorCheck {
                         + "macOS Checkbox: (x) Receive updates",
                 new SettingsScreen(macos).render());
 
-        // Fake factory: không cần biết lớp GUI thực tế.
+        // Fake factory: no need to know real GUI classes.
         GUIFactory fake = new GUIFactory() {
             public Button createButton() {
                 return caption -> "Fake button: " + caption;
@@ -624,60 +624,60 @@ public class RefactorCheck {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac Main.java RefactorCheck.java
 java RefactorCheck
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 Refactor checks: PASS
 ```
 
-Đoạn test **có dùng `instanceof` để kiểm tra concrete factory**. Điều này không mâu thuẫn với mục tiêu bài học vì test đang kiểm tra **họ sản phẩm cụ thể**, còn client nghiệp vụ `SettingsScreen` không có nhánh `instanceof` và dùng được cả một fake factory bất kỳ.
+The test **does use `instanceof` to verify concrete factories**. This does not contradict the lesson's goal because the test is verifying **specific product families**, whereas the business client `SettingsScreen` contains no `instanceof` branches and works even with an arbitrary fake factory.
 
-Muốn kiểm tra phụ thuộc kiến trúc, hãy đọc mã `SettingsScreen` để bảo đảm nó chỉ tham chiếu `GUIFactory`, `Button`, `Checkbox`. Kiểm tra đầu ra đúng là cần thiết nhưng **chưa đủ**: chương trình `Before` cũng cho ra kết quả đúng ở hai nền tảng mà vẫn bị phụ thuộc chặt vào lớp cụ thể.
+To verify architectural dependencies, inspect `SettingsScreen` code to confirm it references only `GUIFactory`, `Button`, and `Checkbox`. Verifying correct output is necessary yet **not sufficient**: the `Before` program also produced correct output on both platforms while remaining tightly coupled to concrete classes.
 
-## 11. Checklist cho code review
+## 11. Code Review Checklist
 
-Khi thấy client dùng ép kiểu hoặc truy vấn loại sản phẩm, hãy kiểm tra theo thứ tự:
+When you see a client casting or querying product types, check in order:
 
-1. **Client thực sự muốn làm gì?** Có một hành vi chung mà mỗi product đều có thể cung cấp, như `render(...)`, không?
-2. **Interface product đã mô tả đủ hành vi cần thiết chưa?** Client phải ép kiểu vì hợp đồng bị thiếu, hay vì tác vụ thật sự chỉ dành cho một năng lực đặc biệt?
-3. **Concrete factory đã chọn đúng họ chưa?** Đừng dùng client để bù cho việc factory tạo sai product.
-4. **Nhánh chọn kiểu có lặp lại ở nhiều client không?** Nếu có, rất có thể đang thiếu đa hình hoặc một abstraction phù hợp.
-5. **Tên lớp có đang được dùng như mã nghiệp vụ không?** Nếu cần định danh miền nghiệp vụ, hãy mô hình hóa thành dữ liệu/hợp đồng rõ ràng.
-6. **Nhánh có xử lý được implementation mới không?** Thêm họ Linux có buộc sửa `SettingsScreen` không?
-7. **Quyết định này thuộc product, policy hay tầng tích hợp?** Đặt hành vi ở nơi có trách nhiệm thay đổi phù hợp.
-8. **Test nào xác nhận thành công?** Có cả kiểm tra đầu ra, hợp đồng họ sản phẩm và khả năng dùng fake factory không?
+1. **What does the client actually want to do?** Is there common behavior every product can provide, such as `render(...)`?
+2. **Do product interfaces describe all needed behavior?** Is the client casting because the contract is incomplete, or because the task truly targets a special capability?
+3. **Did the concrete factory pick the right family?** Never use client code to compensate for a factory creating the wrong product.
+4. **Are type-checking branches duplicated across clients?** If so, polymorphism or an appropriate abstraction is likely missing.
+5. **Are class names being used as business codes?** If domain identification is needed, model it as explicit data/contracts.
+6. **Can the branches handle a new implementation?** Would adding a Linux family force edits to `SettingsScreen`?
+7. **Does this decision belong to the product, a policy, or the integration layer?** Place behavior where its axis of change belongs.
+8. **Which tests verify success?** Are there output checks, family-contract checks, and fake-factory substitutability checks?
 
-### Bài tập tự đánh giá
+### Self-Assessment Exercises
 
-**Bài 1 — Thêm họ Linux.** Viết `LinuxButton`, `LinuxCheckbox` và `LinuxFactory` thực hiện các interface đã có. Sửa điểm chọn factory trong `Main` để hỗ trợ `linux`. Mã `SettingsScreen` có cần thay đổi không?
+**Exercise 1 — Add the Linux family.** Write `LinuxButton`, `LinuxCheckbox`, and `LinuxFactory` implementing the existing interfaces. Update factory selection in `Main` to support `linux`. Does `SettingsScreen` code need to change?
 
-*Đáp án định hướng:* Không. `SettingsScreen` chỉ gọi `render(...)` của hai interface. Chỉ bổ sung các concrete product/factory và cấu hình lựa chọn tại composition root. Đây là một cách kiểm tra trực tiếp lợi ích đa hình.
+*Suggested answer:* No. `SettingsScreen` calls only `render(...)` on the two interfaces. Only add the concrete products/factory and register the choice at the composition root. This directly tests the benefit of polymorphism.
 
-**Bài 2 — Phân biệt test với client.** Tại sao `instanceof WindowsButton` có thể hợp lý trong `RefactorCheck` nhưng lại không phù hợp nếu xuất hiện trong `SettingsScreen.render()`?
+**Exercise 2 — Distinguish tests from clients.** Why can `instanceof WindowsButton` be reasonable inside `RefactorCheck` yet inappropriate inside `SettingsScreen.render()`?
 
-*Đáp án định hướng:* Test kiểm tra đúng hợp đồng của concrete factory; client thực hiện nghiệp vụ thường ngày và phải làm việc được với các implementation hợp lệ mà không biết lớp cụ thể.
+*Suggested answer:* The test verifies a concrete factory's exact contract; the client performs everyday business logic and must work with any valid implementation without knowing concrete classes.
 
-**Bài 3 — Tên lớp trong log.** Một đoạn code ghi `logger.info(button.getClass().getSimpleName())` nhưng vẫn gọi `button.render(...)` để hiển thị. Có nhất thiết phải sửa không?
+**Exercise 3 — Class names in logs.** A piece of code logs `logger.info(button.getClass().getSimpleName())` while still calling `button.render(...)` to display. Does it necessarily have to be rewritten?
 
-*Đáp án định hướng:* Không nhất thiết. Nếu tên lớp chỉ dùng để chẩn đoán và không quyết định hành vi, đó không phải lỗi phân nhánh theo concrete type. Cần lưu ý giới hạn của tên runtime khi dùng cho log hoặc telemetry.
+*Suggested answer:* Not necessarily. If the class name is used only for diagnostics and does not control behavior, it is not the concrete-type branching pitfall. Keep in mind runtime name limitations when used for logs or telemetry.
 
-**Bài 4 — Hành vi chỉ có ở một số product.** Giả sử chỉ một loại nút hỗ trợ hiệu ứng rung. Có nên thêm `vibrate()` bắt buộc vào `Button` của tất cả theme?
+**Exercise 4 — Behavior present on only some products.** Suppose only one button style supports haptic vibration. Should a mandatory `vibrate()` be added to `Button` across all themes?
 
-*Đáp án định hướng:* Chưa chắc. Hãy cân nhắc interface năng lực, adapter hoặc service chuyên trách. Một abstraction tốt không ép mọi product phải hỗ trợ một hành vi vô nghĩa với chúng.
+*Suggested answer:* Probably not. Consider a capability interface, adapter, or specialized service. A good abstraction does not force every product to support a behavior meaningless to it.
 
-**Bài 5 — Factory trộn họ.** Đổi `WindowsFactory.createCheckbox()` thành `new MacOSCheckbox()`. Chương trình sau refactor vẫn có thể chạy không? Vì sao vẫn sai?
+**Exercise 5 — Factory mixing families.** Change `WindowsFactory.createCheckbox()` to `new MacOSCheckbox()`. Can the refactored program still run? Why is it still wrong?
 
-*Đáp án định hướng:* Có thể chạy vì kiểu trả về là `Checkbox` hợp lệ. Nhưng factory phá vỡ cam kết cấp một bộ sản phẩm Windows đồng nhất. Cần kiểm tra hợp đồng factory riêng với việc client gọi đa hình đúng.
+*Suggested answer:* It can run because the return type is a valid `Checkbox`. Yet the factory breaks its promise to deliver a uniform Windows product set. Factory contracts must be tested separately from proper polymorphic calls in the client.
 
-## 12. Điều cần ghi nhớ
+## 12. Key Takeaways
 
-**Dùng Abstract Factory để tạo product mà client vẫn ép kiểu, dùng `instanceof` hoặc so sánh tên lớp để chọn cách xử lý là dấu hiệu thiết kế chưa đạt mục tiêu.** Factory chỉ giải quyết khâu tạo và lựa chọn **họ sản phẩm**; để client độc lập với implementation, các abstract product còn phải công bố **hành vi phù hợp** và concrete product phải tự hiện thực hành vi đó.
+**Using Abstract Factory to create products while the client still casts, uses `instanceof`, or compares class names to choose handling signals that the design has fallen short of its goal.** The factory solves only the creation and selection of **product families**; for the client to remain independent of implementations, abstract products must also declare **appropriate behaviors** and concrete products must implement them.
 
-Hãy dựa vào trách nhiệm để quyết định cách sửa: **đưa hành vi chung vào product interface**, **đưa chính sách độc lập vào một abstraction thích hợp** hoặc **giữ phân loại kiểu tại biên tích hợp nếu thật sự cần**. Sau refactor, client nên tiếp tục hoạt động khi thay một concrete factory hợp lệ, và test phải xác nhận cả tính nhất quán họ lẫn khả năng thay thế sản phẩm.
+Let responsibility guide the fix: **move common behavior into product interfaces**, **move independent policies into suitable abstractions**, or **keep type classification at integration boundaries when genuinely needed**. After refactoring, the client should keep working when any valid concrete factory is swapped in, and tests must verify both family consistency and product substitutability.

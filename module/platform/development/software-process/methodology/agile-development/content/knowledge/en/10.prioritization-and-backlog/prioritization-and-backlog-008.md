@@ -1,619 +1,619 @@
-# Ưu tiên và backlog: Kiểm soát yêu cầu cũ, trùng lặp và công việc ngoài luồng
+# Prioritization and Backlog: Controlling Aged Items, Duplicates, and Unplanned Work
 
-Một Product Backlog có thể phát triển rất nhanh: khách hàng gửi thêm tính năng, bộ phận vận hành phản ánh lỗi, đội kỹ thuật đề xuất giảm nợ kỹ thuật, người quản lý chuyển tiếp các yêu cầu từ nhiều kênh. Nếu không thường xuyên làm rõ và ra quyết định, danh sách sẽ lẫn những việc đã lỗi thời, nhiều mục mô tả cùng một vấn đề, và cả những việc đã được thực hiện mà chưa từng xuất hiện trên bảng công việc. Khi đó nhóm khó xác định **việc nào thực sự quan trọng, vì sao phải làm và khả năng giao sản phẩm đáng tin cậy đến đâu**.
+A Product Backlog can grow very quickly: customers submit feature requests, operations reports bugs, engineering proposes tech debt reduction, and managers forward requests from various channels. Without regular clarification and decision-making, the list becomes cluttered with outdated items, multiple cards describing the same issue, and even work already done that never appeared on the board. When that happens, teams struggle to determine **what truly matters, why it must be done, and how reliably they can deliver the product**.
 
-Trong mô-đun **AGILE_DEVELOPMENT**, Agile hướng đến phát triển phần mềm thích ứng thông qua phản hồi sớm, giao giá trị tăng dần và cải tiến liên tục. **Quản lý yêu cầu cũ, trùng lặp và công việc ngoài luồng** là một năng lực quan trọng để giữ sự minh bạch và ưu tiên của backlog. User story giúp nêu người dùng, nhu cầu và lợi ích; Scrum giúp kiểm tra, thích ứng với mục tiêu sản phẩm và mục tiêu Sprint; Kanban làm rõ dòng công việc, giới hạn WIP; kỹ thuật XP giúp giữ chất lượng khi cần đáp ứng các thay đổi mới.
+In the **AGILE_DEVELOPMENT** module, Agile aims for adaptive software development through early feedback, incremental value delivery, and continuous improvement. **Managing aged items, duplicates, and unplanned work** is an essential capability for maintaining backlog transparency and priority clarity. User stories articulate the user, need, and benefit; Scrum enables inspection and adaptation around Product Goals and Sprint Goals; Kanban clarifies workflow and WIP limits; XP engineering practices preserve quality when responding to new changes.
 
-Mục tiêu không phải giữ backlog “sạch” bằng cách đóng thật nhiều thẻ hoặc buộc mọi ý tưởng phải lập trình. Mục tiêu là có **một nơi quyết định ưu tiên đáng tin cậy**, giữ lại thông tin có ích, giảm trùng công việc và xử lý thay đổi khẩn cấp mà không che giấu tác động lên cam kết hiện tại.
+The goal is not keeping the backlog “clean” by closing lots of cards or forcing every idea into code. The goal is maintaining **one trustworthy place for priority decisions**, preserving useful context, preventing duplicated effort, and handling urgent shifts without hiding their impact on current commitments.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt yêu cầu **cũ**, **không còn phù hợp**, **bị trì hoãn có chủ đích**, **trùng lặp**, **liên quan nhưng khác phạm vi**, và **công việc ngoài luồng**.
-2. Đề xuất quy trình tiếp nhận, sàng lọc, xác nhận nhu cầu, liên kết và ra quyết định cho backlog mà không làm mất dấu phản hồi quan trọng.
-3. Dùng tiêu chí rõ để giữ, chia nhỏ, kết hợp, đóng hoặc xem lại các yêu cầu cũ.
-4. Xử lý yêu cầu khẩn, gián đoạn phát sinh và công việc kỹ thuật bắt buộc bằng chính sách minh bạch.
-5. Áp dụng nguyên tắc ưu tiên theo **giá trị, tác động của trì hoãn, rủi ro, công sức và độ chắc chắn của bằng chứng**.
-6. Theo dõi các chỉ số thể hiện sức khỏe backlog và tác động của công việc không được lên kế hoạch, đồng thời tránh tối ưu chỉ số hình thức.
-7. Thực hành một phiên refinement/triage dựa trên tình huống phát triển sản phẩm thực tế.
+1. Distinguish requests that are **aged**, **obsolete**, **intentionally deferred**, **duplicated**, **related but distinct in scope**, and **untracked/unplanned work**.
+2. Propose an intake, screening, need-validation, linking, and decision workflow that avoids losing valuable feedback.
+3. Apply clear criteria to keep, split, merge, close, or schedule reviews for aged requests.
+4. Handle urgent requests, emergent interruptions, and mandatory technical work via transparent policies.
+5. Apply prioritization principles grounded in **value, cost of delay, risk, effort, and evidence certainty**.
+6. Track metrics reflecting backlog health and unplanned-work impact while avoiding vanity metric gaming.
+7. Facilitate a practical refinement/triage session in a realistic product setting.
 
-## 2. Phân biệt những loại vấn đề thường bị gọi chung là “backlog rác”
+## 2. Separating problems often lumped together as “backlog clutter”
 
-Không phải thẻ lâu ngày đều vô ích, không phải hai thẻ giống tên đều là trùng, và không phải yêu cầu đến giữa Sprint đều phải từ chối.
+Not every old card is useless, not every two similarly named cards are duplicates, and not every mid-Sprint request must be rejected.
 
-| Tình huống | Dấu hiệu | Câu hỏi cần kiểm tra | Hành động thường phù hợp |
+| Situation | Symptoms | Questions to Check | Usually Appropriate Action |
 | --- | --- | --- | --- |
-| **Yêu cầu cũ (aged item)** | Được tạo từ lâu hoặc chưa được xem lại trong nhiều vòng | Nhu cầu, người yêu cầu và bối cảnh còn đúng không? | Xác nhận lại, giữ hoặc đóng có lý do |
-| **Yêu cầu không còn phù hợp (obsolete)** | Nhu cầu đã mất, giải pháp bị thay thế, quy định đã đổi | Có còn giá trị nếu làm ngay hôm nay? | Đóng/loại khỏi danh sách ưu tiên, giữ lịch sử |
-| **Cố ý trì hoãn (deferred)** | Có giá trị nhưng chưa đáng làm so với việc khác | Sự kiện hay tín hiệu nào sẽ khiến việc này cần xem lại? | Ghi điều kiện tái đánh giá, không hứa ngày hoàn tất vô căn cứ |
-| **Trùng lặp (duplicate)** | Nhiều yêu cầu mô tả cùng một vấn đề hoặc hành vi, cùng nhóm người dùng và điều kiện chấp nhận gần như tương đương | Có thể thỏa mãn các yêu cầu này bằng cùng một kết quả không? | Chọn mục đại diện và liên kết nguồn |
-| **Liên quan nhưng không trùng** | Cùng tính năng nhưng khác người dùng, quyền hoặc kịch bản | Có điều kiện chấp nhận hoặc lợi ích riêng không? | Giữ riêng hoặc gom dưới một hạng mục lớn, không xóa thông tin khác biệt |
-| **Công việc ngoài luồng (untracked/unplanned work)** | Được yêu cầu hoặc thực hiện qua chat, cuộc gọi, sự cố, giúp đồng nghiệp mà không hiện trên luồng chính | Ai đang làm, tác động đến mục tiêu và năng lực nhóm ra sao? | Ghi nhận ở mức hợp lý, phân loại, điều phối, xem lại |
-| **Khẩn cấp thực sự** | Sự cố sản xuất, lỗi an toàn, ràng buộc có hậu quả ngay nếu chậm | Mức tác động, giới hạn thời gian, phương án ứng phó là gì? | Kích hoạt chính sách khẩn, làm rõ việc bị thay thế và đánh giá hậu quả |
-| **Nợ kỹ thuật cần thiết** | Rủi ro hoặc chi phí thay đổi tích lũy; có ảnh hưởng đến chất lượng hay dòng giao hàng | Điều gì đang bị ảnh hưởng, làm đến đâu thì đủ? | Ghi rõ mục tiêu, điều kiện hoàn tất và ưu tiên cùng công việc sản phẩm |
+| **Aged item** | Created long ago or unreviewed across many cycles | Are the need, requester, and context still valid? | Re-verify, keep, or close with rationale |
+| **Obsolete request** | Need disappeared, solution superseded, regulation changed | Would it still create value if built today? | Close/remove from active priority list, keep history |
+| **Intentionally deferred** | Valuable, yet less urgent than other work | What event or signal triggers a re-evaluation? | Record re-evaluation condition; avoid baseless delivery dates |
+| **Duplicate** | Multiple requests describe the same problem or behavior, same user group, and nearly identical acceptance conditions | Can one outcome satisfy all of these requests? | Pick a canonical item and link sources |
+| **Related, not duplicate** | Same area yet different users, permissions, or scenarios | Are there distinct acceptance criteria or benefits? | Keep separate or group under a parent item without deleting distinctions |
+| **Untracked / unplanned work** | Requested or done via chat, calls, incidents, helping peers without appearing on main workflow | Who is doing it, and how does it affect goals and capacity? | Log proportionately, classify, coordinate, and review |
+| **True urgent issue** | Production incident, security flaw, constraint with immediate fallout if delayed | What is the impact, time boundary, and response plan? | Trigger urgent policy, clarify displaced work, assess fallout |
+| **Necessary technical debt** | Accumulated risk or change cost hurting quality or delivery flow | What is being impacted, and how much is enough? | State goal, completion criteria, and prioritize alongside product work |
 
-Một **nhãn trạng thái** trong công cụ không đủ để xác định bản chất của yêu cầu. Ví dụ, thẻ “Blocked” có thể chờ chuyên gia nghiệp vụ, chờ phụ thuộc kỹ thuật hoặc chờ một quyết định ưu tiên. Mỗi trường hợp cần hành động khác nhau.
+A **status label** in a tool is not enough to identify the nature of a request. For example, a card marked “Blocked” might be waiting on a business expert, a technical dependency, or a priority decision. Each case calls for a different action.
 
-### 2.1. “Cũ” là tín hiệu để hỏi, không phải lý do tự động xóa
+### 2.1. “Old” is a cue to ask, not an excuse to auto-delete
 
-Yêu cầu được tạo sáu tháng trước có thể còn quan trọng nếu liên quan tuân thủ hoặc hành vi cốt lõi. Ngược lại, một yêu cầu mới gửi hôm qua có thể đã lỗi thời vì sản phẩm vừa thay đổi. **Tuổi yêu cầu** chỉ cho biết nên kiểm tra lại mức độ phù hợp.
+A six-month-old request may still matter if tied to compliance or core user behavior. Conversely, a request submitted yesterday may already be obsolete because the product just changed. **Item age** only tells you to re-check relevance.
 
-### 2.2. Trùng thông tin khác với trùng công việc
+### 2.2. Duplicate feedback differs from duplicate work
 
-Hai khách hàng cùng phản ánh “không thấy trạng thái đơn hàng” có thể là **hai phản hồi độc lập cho cùng một vấn đề**. Nhóm có thể chỉ cần một backlog item để triển khai, nhưng nên giữ cả hai nguồn để biết mức độ phổ biến và các bối cảnh sử dụng.
+Two customers both reporting “can't see order status” may be **two independent feedback signals for the same problem**. The team may only need one backlog item to implement, yet should preserve both sources to see prevalence and usage contexts.
 
-Ngược lại, yêu cầu “học viên xem trạng thái đăng ký của mình” và “điều phối viên xem mọi đăng ký đang chờ” có thể cùng dùng dữ liệu trạng thái nhưng **khác vai trò, quyền truy cập và lợi ích**. Gộp bừa sẽ làm mất yêu cầu quan trọng.
+By contrast, “learner views their own registration status” and “coordinator views all pending registrations” share status data yet have **different roles, permissions, and benefits**. Blindly merging them loses essential requirements.
 
-## 3. Vì sao tồn đọng cũ và công việc ngoài luồng làm giảm khả năng thích ứng?
+## 3. Why aged clutter and untracked work erode adaptability
 
-Khi backlog không được chăm sóc, nhóm có thể gặp những hệ quả sau:
+When a backlog is neglected, teams face predictable consequences:
 
-- **Mất tín hiệu ưu tiên:** hạng mục không còn giá trị đứng lẫn với lỗi quan trọng, làm nhóm khó thấy nơi nên đầu tư.
-- **Lập kế hoạch thiếu căn cứ:** một hạng mục được chọn vì “đã nằm ở đây lâu” nhưng chưa làm rõ người dùng, lợi ích hoặc cách kiểm chứng.
-- **Làm trùng việc:** hai người triển khai hai giải pháp cho cùng vấn đề vì phản hồi được ghi ở hai nơi.
-- **WIP và thời gian chờ tăng:** công việc được kéo vào liên tục qua tin nhắn mà không có quyết định bỏ hoặc trì hoãn việc khác.
-- **Giảm niềm tin:** người yêu cầu không biết đề xuất được xem xét hay biến mất; người thực hiện không hiểu vì sao ưu tiên đổi liên tục.
-- **Che khuất nợ chất lượng:** việc sửa lỗi, xử lý sự cố và hỗ trợ phát sinh không hiện trong thống kê, khiến năng lực Sprint hoặc throughput bị hiểu sai.
+- **Lost priority signal:** zero-value items sit mixed among critical bugs, obscuring where to invest.
+- **Unfounded planning:** items get picked because “they've sat here forever” without clarifying user, benefit, or verification.
+- **Duplicated implementation:** two engineers build two fixes for one problem because feedback lived in separate places.
+- **Rising WIP and wait times:** work keeps entering via chat messages without explicitly dropping or delaying anything else.
+- **Eroding trust:** requesters don't know whether proposals were reviewed or vanished; builders don't see why priorities whip around.
+- **Hidden quality debt:** bug fixes, incidents, and ad-hoc support stay off metrics, distorting Sprint capacity or throughput data.
 
-Ví dụ: nhóm lên kế hoạch làm năm story trong một tuần nhưng dành ba ngày xử lý lỗi khẩn và yêu cầu hỗ trợ ngoài bảng. Nếu chỉ báo “không hoàn thành kế hoạch vì nhóm làm chậm”, phân tích bỏ qua một nguyên nhân hệ thống quan trọng. Cần nhìn thấy công việc phát sinh cùng những quyết định điều chỉnh.
+Example: a team plans five stories for a week yet spends three days handling urgent bugs and off-board help requests. Simply reporting “missed plan because the team moved slowly” misses a systemic cause. Emergent work and adjustment decisions must be visible.
 
-## 4. Thiết lập một điểm tiếp nhận và vết quyết định đáng tin cậy
+## 4. Establishing a reliable intake point and decision trail
 
-Một **single source of truth** ở đây nghĩa là mọi yêu cầu cần ưu tiên đều **có thể được tra cứu và liên kết với một quyết định chung**. Nó không nhất thiết có nghĩa mọi phản hồi chỉ được gửi qua một ứng dụng. Nhóm vẫn có thể nhận từ email, buổi dùng thử, họp khách hàng, công cụ hỗ trợ hay chat.
+A **single source of truth** here means every request needing prioritization **can be traced to and linked with one shared decision record**. It does not require all feedback to arrive through a single app. Teams can still receive input from emails, usability sessions, customer meetings, support desks, or chat.
 
-### 4.1. Dòng xử lý tham khảo
+### 4.1. Reference triage flow
 
 ~~~mermaid
 flowchart TD
-    A[Nhận yêu cầu từ các kênh] --> B[Ghi nguồn, vấn đề và tác động]
-    B --> C{Có sự cố cần phản ứng ngay?}
-    C -->|Có| D[Kích hoạt chính sách khẩn và ghi quyết định]
-    C -->|Không| E[Phân loại và tìm mục liên quan]
-    D --> H[Theo dõi việc khẩn trên bảng]
-    E --> F{Trùng cùng một kết quả?}
-    F -->|Có| G[Liên kết với mục đại diện, giữ phản hồi]
-    F -->|Không| I[Kiểm tra nhu cầu và lợi ích]
-    I --> J{Còn giá trị và đủ thông tin?}
-    J -->|Chưa rõ| K[Yêu cầu làm rõ hoặc đặt mốc xem lại]
-    J -->|Có| L[So sánh ưu tiên, chia nhỏ khi cần]
-    J -->|Không| M[Đóng có lý do và cách mở lại]
-    L --> N[Chọn vào luồng thực hiện theo năng lực]
-    H --> O[Kiểm tra kết quả, ghi phản hồi]
+    A[Receive requests across channels] --> B[Log source, problem, and impact]
+    B --> C{Incident requiring immediate action?}
+    C -->|Yes| D[Trigger urgent policy & record decision]
+    C -->|No| E[Classify and search related items]
+    D --> H[Track urgent work on board]
+    E --> F{Duplicate of same outcome?}
+    F -->|Yes| G[Link to canonical item, preserve feedback]
+    F -->|No| I[Verify need and benefit]
+    I --> J{Still valuable and clear enough?}
+    J -->|Unclear| K[Request clarification or set review point]
+    J -->|Yes| L[Compare priority, split if needed]
+    J -->|No| M[Close with reason & reopen path]
+    L --> N[Select into execution flow within capacity]
+    H --> O[Verify outcome, log feedback]
     N --> O
     G --> O
-    O --> P[Cập nhật quyết định và backlog]
+    O --> P[Update decisions and backlog]
 ~~~
 
-Đây là **quy trình minh họa**, không phải một workflow cố định do Scrum quy định. Nhóm có thể dùng ít trạng thái hơn miễn câu hỏi **ai đã quyết định, quyết định gì, vì sao, và khi nào cần kiểm tra lại** được trả lời.
+This is an **illustrative workflow**, not a fixed Scrum mandate. Teams can use fewer states as long as **who decided, what was decided, why, and when to re-check** remain clear.
 
-### 4.2. Thông tin tối thiểu cho một yêu cầu
+### 4.2. Minimum information for a request
 
-| Trường | Để làm gì? | Ví dụ |
+| Field | Purpose | Example |
 | --- | --- | --- |
-| Mã hoặc liên kết ổn định | Tra cứu, liên kết phản hồi và tránh tạo thẻ mới không cần thiết | WS-142 |
-| Người dùng/vấn đề | Hiểu nhu cầu thay vì chỉ tên tính năng | Học viên không phân biệt đăng ký đã nhận và đã xác nhận |
-| Kết quả mong muốn | Đánh giá giá trị và cách kiểm chứng | Giảm hỏi lại tình trạng đăng ký |
-| Nguồn và thời điểm | Truy vết hoàn cảnh, tôn trọng phản hồi | Buổi dùng thử ngày X, nhóm học viên Y |
-| Tác động và mức khẩn | Phân biệt cơ hội với sự cố | Nhiều người hỏi lại, chưa mất dữ liệu |
-| Trạng thái quyết định | Biết có làm, làm rõ, trì hoãn, đóng hay liên kết | Cần làm rõ |
-| Người chịu trách nhiệm quyết định | Tránh yêu cầu bị bỏ quên | Product Owner/người được phân công |
-| Liên kết liên quan | Tìm trùng, phụ thuộc và lịch sử | WS-121, phản hồi hỗ trợ số 87 |
-| Điều kiện xem lại | Tránh thẻ trì hoãn tồn tại vô hạn | Sau 2 đợt dùng thử hoặc khi nhu cầu tăng |
+| Stable ID or link | Trace, link feedback, avoid creating duplicate cards | WS-142 |
+| User / problem | Understand need rather than just feature name | Learners cannot tell received vs. confirmed registration apart |
+| Desired outcome | Evaluate value and verification method | Reduce status-inquiry tickets |
+| Source and timestamp | Trace context, respect feedback | Usability session day X, learner group Y |
+| Impact and urgency | Distinguish opportunities from incidents | Multiple inquiries, no data loss yet |
+| Decision status | Know whether to build, clarify, defer, close, or link | Needs clarification |
+| Decision owner | Prevent requests from being forgotten | Product Owner / assigned delegate |
+| Related links | Spot duplicates, dependencies, history | WS-121, support ticket #87 |
+| Review trigger | Prevent deferred cards lingering forever | After 2 pilot cohorts or if demand rises |
 
-Cần thu thập dữ liệu liên hệ của khách hàng theo quyền và mục đích cần thiết; không sao chép dữ liệu cá nhân vào nhiều thẻ để thuận tiện tìm kiếm.
+Collect customer contact details strictly according to permissions and necessity; do not copy sensitive personal data across multiple cards for search convenience.
 
-### 4.3. Vai trò ra quyết định
+### 4.3. Decision roles
 
-Trong **Scrum**, **Product Owner** chịu trách nhiệm tối đa hóa giá trị sản phẩm và quản lý hiệu quả Product Backlog. Công việc refinement có thể được phân chia, nhưng trách nhiệm về thứ tự ưu tiên không biến mất. **Developers** chịu trách nhiệm về Sprint Backlog và cách thực hiện công việc hướng tới Sprint Goal. **Scrum Master** hỗ trợ Scrum được hiểu và thực hiện hiệu quả, giúp nhận diện cản trở.
+In **Scrum**, the **Product Owner** is accountable for maximizing product value and effective Product Backlog management. Refinement tasks may be shared, yet priority accountability never vanishes. **Developers** own the Sprint Backlog and how work is performed toward the Sprint Goal. The **Scrum Master** supports effective understanding and execution of Scrum and helps surface impediments.
 
-Ngoài Scrum, nhóm cần chỉ rõ người hoặc nhóm **có thẩm quyền ưu tiên** trong mô hình vận hành của mình. Người báo lỗi hoặc quản lý gửi tin nhắn không mặc nhiên có quyền chen mọi yêu cầu vào công việc đang làm. Các sự cố thực sự khẩn cấp cần một chính sách ứng phó rõ để không phải tranh luận quyền hạn khi sự cố đang diễn ra.
+Outside Scrum, the team must clarify who holds **prioritization authority** in its operating model. A bug reporter or manager sending a message does not automatically hold authority to cut active work in line. True emergencies require a clear response policy so authority isn't debated mid-crisis.
 
-## 5. Kiểm soát yêu cầu cũ bằng tái xác nhận giá trị
+## 5. Controlling aged items by re-validating value
 
-### 5.1. Tạo lịch xem lại theo rủi ro, không theo một số ngày thần kỳ
+### 5.1. Schedule reviews by risk, not magic day counts
 
-Nhóm có thể xem những mục lâu chưa thay đổi hoặc chưa được xác nhận trong buổi refinement định kỳ. Chọn khoảng thời gian từ thực tế: luồng sản phẩm thay đổi nhanh cần xem thường xuyên hơn công việc hạ tầng dài hạn.
+Teams can inspect long-untouched or unconfirmed items during regular refinement. Base cadence on reality: fast-changing product areas need more frequent checks than long-term infrastructure.
 
-**Ví dụ chính sách khởi đầu:** mỗi hai tuần, xem các mục dự kiến đưa vào hai vòng tiếp theo; mỗi tháng, chọn một số mục trong vùng “đang chờ” có lần xác minh cuối cách đây hơn 60 ngày. Đây là ngưỡng **tự đặt để thử**, không phải chuẩn Agile bắt buộc.
+**Example starter policy:** every two weeks, review items slated for the next two cycles; monthly, sample waiting items last verified over 60 days ago. These thresholds are **self-set starting experiments**, not mandatory Agile rules.
 
-Hai dấu thời gian hữu ích:
-- **Ngày tạo:** yêu cầu bắt đầu xuất hiện khi nào.
-- **Ngày xác nhận giá trị gần nhất:** lần gần nhất có bằng chứng nhu cầu còn tồn tại và điều kiện chưa thay đổi.
+Two useful timestamps:
+- **Created date:** when the request first appeared.
+- **Last value-validation date:** last time evidence confirmed the need still exists and conditions haven't changed.
 
-Một yêu cầu được sửa dấu câu hôm qua **không đồng nghĩa** giá trị đã được kiểm tra hôm qua. Nếu chỉ dựa vào ngày cập nhật kỹ thuật, nhóm có thể bỏ sót một yêu cầu đã lỗi thời từ lâu.
+Editing punctuation on a card yesterday **does not mean** its value was verified yesterday. Relying solely on technical “last updated” timestamps lets long-obsolete requests slip by.
 
-### 5.2. Năm câu hỏi để xử lý một mục tồn đọng
+### 5.2. Five questions to process an aged backlog item
 
-1. **Người dùng còn gặp vấn đề này không?** Phản hồi nào gần đây nhất xác nhận?
-2. **Kết quả mong muốn có thay đổi không?** Có quy trình mới đã giải quyết phần lớn vấn đề?
-3. **Độ khẩn và tác động hiện tại thế nào?** Có rủi ro an toàn, hợp đồng, chất lượng hay vận hành?
-4. **Có mục khác đã xử lý hoặc sẽ xử lý cùng kết quả không?** Nếu có, liên kết thay vì triển khai hai lần.
-5. **Nếu chưa làm, phải chờ điều kiện nào và ai có thẩm quyền quyết định lại?**
+1. **Do users still face this problem?** What recent feedback confirms it?
+2. **Has the desired outcome changed?** Did a new process already solve most of it?
+3. **What are current urgency and impact?** Any safety, contractual, quality, or operational risks?
+4. **Does another item already handle or plan to handle the same outcome?** If so, link instead of building twice.
+5. **If not doing it now, what condition triggers revisiting and who decides?**
 
-### 5.3. Các quyết định hợp lệ
+### 5.3. Valid decisions
 
-| Quyết định | Khi dùng | Ghi nhận tối thiểu |
+| Decision | When Used | Minimum Record |
 | --- | --- | --- |
-| **Giữ và làm rõ** | Vẫn có giá trị nhưng thiếu ví dụ/ngữ cảnh | Câu hỏi mở, người cần trao đổi và mốc xem lại |
-| **Giữ, ưu tiên lại** | Giá trị được xác minh và cần so sánh với backlog hiện tại | Lý do thay đổi thứ tự, tác động lên các mục khác |
-| **Chia nhỏ** | Yêu cầu quá rộng, chứa nhiều hành vi hoặc khó kiểm chứng | Các lát cắt và liên kết mục gốc |
-| **Trì hoãn có điều kiện** | Có giá trị nhưng chưa cần ngay | Điều kiện kích hoạt, người theo dõi, thời điểm xem lại |
-| **Liên kết với mục đại diện** | Cùng một vấn đề/hành vi đã được ghi nhận | Mã canonical, nguồn phản hồi và chi tiết cần bảo toàn |
-| **Đóng là không còn phù hợp** | Vấn đề biến mất, không còn tạo giá trị, đã bị thay thế | Lý do, bằng chứng và cách mở lại nếu tình huống đổi |
-| **Đóng đã được xử lý** | Một chức năng hoặc sửa lỗi hiện tại đã đáp ứng nhu cầu | Liên kết phần bàn giao và cách kiểm chứng |
+| **Keep and clarify** | Still valuable yet lacks examples/context | Open questions, people to consult, review milestone |
+| **Keep, re-prioritize** | Value verified, compare against current backlog | Rationale for order shift, impact on other items |
+| **Split** | Request too broad, bundles multiple behaviors, hard to test | Resulting slices and link to parent |
+| **Conditionally defer** | Valuable yet not needed now | Activation trigger, watcher, review point |
+| **Link to canonical item** | Same problem/behavior already logged | Canonical ID, feedback source, details to preserve |
+| **Close as no longer relevant** | Problem vanished, zero value left, superseded | Rationale, evidence, how to reopen if things shift |
+| **Close as resolved** | An existing feature or fix already met the need | Link to delivered item and verification note |
 
-Đừng tự động xóa vĩnh viễn yêu cầu đã đóng khi chúng còn chứa bối cảnh và phản hồi hữu ích. Có thể **ẩn khỏi danh sách ưu tiên đang hoạt động** nhưng giữ lịch sử theo chính sách lưu trữ dữ liệu của tổ chức.
+Do not permanently purge closed requests that hold useful context and feedback. They can be **hidden from the active priority list** while retaining history per organizational data retention policies.
 
-### 5.4. Đóng yêu cầu cũ một cách có trách nhiệm
+### 5.4. Closing old requests responsibly
 
-Một phản hồi ví dụ:
+Example response:
 
-> “Yêu cầu báo cáo số người đăng ký theo tuần đã được ghi nhận trước đây. Hiện nhu cầu này chưa nằm trong các mục có giá trị ưu tiên cao sau khi nhóm kiểm tra lại với điều phối viên. Chúng tôi lưu lại bối cảnh và sẽ xem xét lại nếu xuất hiện nhu cầu báo cáo định kỳ được xác nhận. Bạn có thể bổ sung tình huống mới vào mục đã lưu.”
+> “Your earlier request for weekly registration count reports was recorded. After reviewing with coordinators, this need currently sits below higher-value priorities. We are keeping the context archived and will revisit if recurring reporting demand is confirmed. Feel free to add new scenarios to the saved record.”
 
-Nếu quy trình công ty quy định cần xác nhận với bên yêu cầu trước khi đóng, hãy làm theo. Tránh lời hứa “chắc chắn sẽ làm trong quý tới” khi chưa có cam kết nguồn lực hoặc quyết định ưu tiên thật.
+If company policy requires confirming with the requester before closing, follow it. Avoid hollow promises like “definitely next quarter” without real capacity or priority commitment.
 
-## 6. Nhận diện và xử lý trùng lặp mà không làm mất tín hiệu khách hàng
+## 6. Spotting and handling duplicates without losing customer signal
 
-### 6.1. Phân loại mức độ giống nhau
+### 6.1. Classifying degrees of similarity
 
-| Loại | Ví dụ | Cách xử lý |
+| Type | Example | How to Handle |
 | --- | --- | --- |
-| **Trùng hoàn toàn** | Hai thẻ cùng người dùng, hành vi, điều kiện và lỗi | Chọn một mục thực hiện; đóng mục trùng có liên kết hai chiều |
-| **Cùng vấn đề, khác lời mô tả** | “Không thấy đăng ký” và “không biết mình đã được nhận” đều do trạng thái không rõ | Xác minh nguyên nhân; nếu cùng nhu cầu thì gom về một vấn đề |
-| **Cùng chủ đề, khác đối tượng** | Học viên tra cứu đăng ký của mình; điều phối viên xem tất cả yêu cầu đang chờ | Giữ riêng hoặc tổ chức dưới nhóm lớn để bảo toàn quyền và lợi ích |
-| **Một mục là phạm vi con** | “Quản lý đăng ký” và “cho học viên hủy trước hạn” | Liên kết mục cha–con, tránh đếm cả hai như hai lần giao cùng giá trị |
-| **Phụ thuộc kỹ thuật** | “Đăng ký chống trùng” cần cơ chế ràng buộc dữ liệu | Liên kết phụ thuộc; chỉ gom nếu việc gom vẫn tạo lát cắt đủ nhỏ |
-| **Giải pháp khác cho cùng nhu cầu** | “Thêm SMS” và “thêm email xác nhận” nhằm giúp người dùng biết kết quả | Làm rõ nhu cầu và điều kiện, so sánh giải pháp trước khi tạo hai cam kết |
+| **Exact duplicate** | Two cards with identical user, behavior, conditions, and defect | Keep one to build; close duplicate with two-way links |
+| **Same problem, different wording** | “Can't see registration” and “don't know if I got in” both stem from unclear status | Verify root cause; consolidate around one problem if identical |
+| **Same topic, different users** | Learner checks own registration; coordinator views all pending requests | Keep separate or group under parent to protect permissions & distinct needs |
+| **Subset scope** | “Manage registrations” and “let learners cancel before deadline” | Link parent–child; avoid counting both as separate value deliveries |
+| **Technical dependency** | “Prevent double registration” needs data constraint logic | Link dependency; merge only if the combined slice stays small enough |
+| **Different solutions for one need** | “Add SMS” vs. “add confirmation email” so users know results | Clarify underlying need and constraints; compare options before dual commitments |
 
-Tìm trùng qua từ khóa, thành phần hệ thống, vai trò và hành vi là bước đầu. **Hai tiêu đề giống nhau chưa đủ để kết luận trùng**; hai tiêu đề khác nhau cũng chưa chứng minh khác mục tiêu.
+Searching by keywords, system components, roles, and behaviors is a starting point. **Identical titles do not prove duplication**; different titles do not prove distinct goals.
 
-### 6.2. Chọn mục đại diện (canonical item)
+### 6.2. Selecting a canonical item
 
-Một quy trình xử lý đơn giản:
+A straightforward handling sequence:
 
-1. Chọn mục thể hiện **vấn đề, người dùng và kết quả mong muốn** rõ nhất làm mục đại diện; không nhất thiết là mục có mã nhỏ nhất.
-2. Liên kết các yêu cầu trùng với mục đại diện và ghi nguồn, thời điểm, số người phản hồi cùng những tình huống khác nhau.
-3. Chuyển các tiêu chí chấp nhận hoặc điều kiện quan trọng chưa có sang mục đại diện.
-4. Đánh dấu các mục trùng là **đã liên kết/đóng trùng**, ghi quyết định để người gửi vẫn tra cứu được.
-5. Khi mục đại diện hoàn tất, kiểm tra xem các tình huống của nguồn trùng đã được đáp ứng thật chưa.
-6. Nếu sau đó một nguồn bộc lộ nhu cầu riêng chưa được giải quyết, tạo mục bổ sung có liên kết thay vì mặc định nó đã hoàn tất.
+1. Pick the item stating the **problem, user, and desired outcome** clearest as the canonical item—not necessarily the lowest ticket ID.
+2. Link duplicate requests to the canonical item, noting sources, timestamps, report count, and variant contexts.
+3. Migrate missing acceptance criteria or critical constraints onto the canonical item.
+4. Mark duplicates as **linked/closed as duplicate**, logging the decision so submitters can still trace it.
+5. Once the canonical item finishes, verify whether the scenarios from linked sources were genuinely satisfied.
+6. If a linked source later reveals an unaddressed distinct need, open a linked follow-up item rather than assuming it is done.
 
-Không nên ghép dữ liệu người dùng hoặc xóa các thẻ gốc mà không xem xét quyền truy cập và chính sách lưu trữ. **Gom công việc** không có nghĩa gom mọi dữ liệu riêng tư vào cùng một nơi.
+Never merge personal user data or wipe original tickets without checking access rights and retention rules. **Consolidating work** does not mean dumping private data into one shared bucket.
 
-### 6.3. Tránh ưu tiên bằng số phiếu thô
+### 6.3. Avoid prioritizing by raw vote count
 
-Một vấn đề được năm người gửi báo cáo có thể đáng chú ý hơn vấn đề một người gặp, nhưng:
-- Năm phản hồi có thể đến từ cùng một nhóm nhỏ.
-- Một lỗi ít người gặp nhưng có thể gây mất dữ liệu phải được ưu tiên theo rủi ro.
-- Những người ít nói hoặc không biết kênh góp ý có thể đang gặp vấn đề tương tự.
+An issue reported by five people may deserve attention over one reported once, yet:
+- Five reports may stem from one vocal subgroup.
+- A rare bug causing data loss must be prioritized by risk.
+- Quiet users or those lacking feedback channels may suffer the same issue silently.
 
-Vì vậy số nguồn trùng là **một tín hiệu về nhu cầu**, không phải công thức quyết định thứ tự ưu tiên. Kết hợp tần suất với tác động, mức nghiêm trọng, cơ hội kinh doanh và bằng chứng từ người dùng.
+Hence, duplicate count is **one demand signal**, not an ordering formula. Combine frequency with impact, severity, business opportunity, and user evidence.
 
-### 6.4. Ví dụ gom yêu cầu về trạng thái đăng ký
+### 6.4. Example consolidating registration-status requests
 
-Giả sử backlog có:
-- **WS-101:** “Thêm email xác nhận sau khi đăng ký”.
-- **WS-128:** “Học viên hỏi có chắc đã giữ chỗ không”.
-- **WS-149:** “Trang gửi yêu cầu phải ghi rõ đang chờ duyệt”.
-- **WS-152:** “Điều phối viên cần danh sách chờ để phê duyệt”.
+Suppose the backlog holds:
+- **WS-101:** “Send email right after registration.”
+- **WS-128:** “Learners ask whether their seat is reserved.”
+- **WS-149:** “Submission page must clearly show pending approval.”
+- **WS-152:** “Coordinators need a waitlist view to approve.”
 
-WS-128 và WS-149 có thể cùng phản ánh vấn đề **học viên không hiểu trạng thái**. WS-101 là một **giải pháp được đề xuất** cho cùng vấn đề, cần kiểm chứng liệu email có thực sự giải quyết. WS-152 là nhu cầu **vận hành khác vai trò** và có thể cần giữ riêng. Nhóm nên hỏi người dùng và điều phối viên trước khi kết luận quan hệ giữa các mục.
+WS-128 and WS-149 may both point to **learners not understanding status after submitting**. WS-101 is a **proposed solution** for the same issue that requires checking whether email actually fixes it. WS-152 is an **operational need for a different role** and likely stays separate. Ask learners and coordinators before finalizing links.
 
-## 7. Công việc ngoài luồng: đưa chi phí ẩn thành thông tin có thể ra quyết định
+## 7. Unplanned work: turning hidden costs into decision data
 
-Công việc ngoài luồng có thể đi vào nhóm qua:
-- Tin nhắn trực tiếp yêu cầu “sửa nhanh một chút”.
-- Quản lý đề nghị bổ sung báo cáo trong lúc Sprint đang thực hiện.
-- Lỗi production, cảnh báo bảo mật hoặc sự cố tích hợp.
-- Hỗ trợ khách hàng, giải đáp nghiệp vụ hoặc giúp một nhóm khác gỡ chặn.
-- Công việc kỹ thuật quan trọng mà nhóm tự làm nhưng không ghi vào luồng.
-- Cuộc họp, kiểm tra thủ công hoặc thao tác vận hành phát sinh lặp lại.
+Unplanned work enters teams via:
+- Direct messages asking for a “quick 5-minute fix.”
+- Management requesting an extra report mid-Sprint.
+- Production defects, security alerts, or integration failures.
+- Customer support, business questions, or unblocking another team.
+- Important engineering tasks done by the team without putting them on the board.
+- Repeated ad-hoc meetings, manual checks, or operational chores.
 
-Không phải mọi cuộc trao đổi ngắn đều cần một thẻ đầy đủ. Mục tiêu là **ghi nhận công việc có ảnh hưởng đáng kể đến năng lực, ưu tiên, chất lượng hoặc khả năng dự báo**. Nhóm có thể thống nhất ngưỡng thực hành, ví dụ công việc kéo dài trên 30 phút, ảnh hưởng Sprint Goal, chặn việc khác hoặc cần theo dõi qua nhiều người. Ngưỡng đó chỉ là chính sách vận hành được nhóm thử và điều chỉnh, không phải chuẩn chung.
+Not every brief chat needs a full ticket. The goal is **capturing work that meaningfully affects capacity, priorities, quality, or predictability**. Teams can agree on a practical threshold—such as work taking over 30 minutes, affecting the Sprint Goal, blocking other work, or requiring cross-person tracking. Such thresholds are team experiments, not universal rules.
 
-### 7.1. Cơ chế xử lý một yêu cầu chen ngang
+### 7.1. Mechanism for handling an interruption
 
 ~~~mermaid
 flowchart TD
-    A[Có yêu cầu mới giữa vòng làm việc] --> B{Nguy cơ nghiêm trọng cần xử lý ngay?}
-    B -->|Có| C[Kích hoạt ứng phó sự cố, ghi người điều phối]
-    B -->|Không| D[Đưa vào điểm tiếp nhận và đánh giá]
-    D --> E{Có đáng thay đổi ưu tiên hiện tại?}
-    E -->|Không| F[Ghi vào backlog, phản hồi thời điểm xem lại]
-    E -->|Có| G[Trao đổi người có thẩm quyền và nhóm thực hiện]
-    G --> H[Thống nhất việc nào dừng, giảm hoặc lùi]
-    C --> I[Hiển thị việc khẩn trên bảng và ảnh hưởng]
+    A[New request arrives mid-cycle] --> B{Severe risk needing immediate action?}
+    B -->|Yes| C[Trigger incident response, assign coordinator]
+    B -->|No| D[Route to intake and evaluate]
+    D --> E{Worth changing current priority?}
+    E -->|No| F[Log in backlog, reply with review timing]
+    E -->|Yes| G[Consult decision authority and delivery team]
+    G --> H[Agree what stops, shrinks, or defers]
+    C --> I[Show urgent work and impact on board]
     H --> I
-    I --> J[Thực hiện, kiểm tra, cập nhật kết quả]
-    J --> K[Đánh giá gián đoạn và cải thiện chính sách]
+    I --> J[Execute, verify, update outcomes]
+    J --> K[Review disruption and improve policies]
 ~~~
 
-Ba loại quyết định khác nhau cần được phân biệt:
+Distinguish three decision paths:
 
-**Thông thường:** đưa vào backlog, làm rõ người dùng và lợi ích, so sánh ưu tiên trong nhịp refinement kế tiếp.
+**Normal:** add to backlog, clarify user and benefit, compare priority at next refinement.
 
-**Gấp nhưng chưa phải sự cố:** ví dụ một chương trình ra mắt mới được xác nhận, cần thay đổi thứ tự ưu tiên. Người có thẩm quyền cùng nhóm điều chỉnh phạm vi, ghi rõ việc bị ảnh hưởng và thời điểm phản hồi.
+**Time-sensitive yet non-incident:** e.g., a newly confirmed launch requiring priority changes. Authorized owner and team adjust scope, recording displaced items and feedback timing.
 
-**Sự cố khẩn cấp:** lỗi mất dữ liệu, hệ thống ngừng hoạt động ở chức năng trọng yếu hoặc rủi ro bảo mật đang ảnh hưởng người dùng. Kích hoạt quy trình xử lý sự cố thích hợp và ghi lại quyết định; không chờ họp backlog định kỳ nếu sẽ gây hại vì trì hoãn.
+**Urgent incident:** data loss, outage in core flows, or active security threat hurting users. Trigger proper incident response and log the decision; never wait for a scheduled backlog meeting while damage continues.
 
-### 7.2. Quy định “khẩn” theo tác động, không theo người gửi
+### 7.2. Define “urgent” by impact, not requester
 
-Một chính sách có thể dựa vào:
-- **Mức độ tác động:** bao nhiêu người hoặc nghiệp vụ quan trọng bị ảnh hưởng?
-- **Tính liên tục của sự cố:** đang xảy ra và gia tăng hay chỉ là khả năng tương lai?
-- **Mốc thời gian không thể lùi:** có nghĩa vụ pháp lý, an toàn hoặc phụ thuộc thực tế nào?
-- **Khả năng giảm thiểu:** có cách tạm thời phục hồi dịch vụ hoặc giới hạn ảnh hưởng?
-- **Chi phí trì hoãn:** nếu xử lý muộn một ngày/tuần, hậu quả gì?
+A policy might weigh:
+- **Blast radius:** how many users or critical workflows are affected?
+- **Ongoing harm:** actively happening and worsening, or merely hypothetical?
+- **Immovable deadline:** legal, safety, or real external dependencies?
+- **Mitigation options:** can service be temporarily restored or impact contained?
+- **Cost of delay:** what happens if delayed a day or a week?
 
-Tránh coi “lãnh đạo vừa nhắn” hoặc “khách hàng lớn yêu cầu” tự động tương đương sự cố mức cao nhất. Những yêu cầu đó có thể quan trọng, nhưng vẫn cần xem tác động và đánh đổi với việc đang làm.
+Avoid treating “an executive just pinged” or “a big customer asked” as automatic top-severity incidents. Those requests may matter, yet still require impact checks and trade-offs against active work.
 
-### 7.3. Ảnh hưởng lên Scrum Sprint
+### 7.3. Impact on Scrum Sprints
 
-Trong Scrum, **Sprint Goal** cung cấp định hướng chung. **Sprint Backlog** là kế hoạch do Developers chịu trách nhiệm và được cập nhật khi học thêm. Nếu phát sinh yêu cầu mới, Product Owner và Developers có thể trao đổi để thương lượng phạm vi mà **không làm mất Sprint Goal**. Không đơn phương giao thêm nhiều việc và đồng thời giữ nguyên kỳ vọng ban đầu.
+In Scrum, the **Sprint Goal** provides shared direction. The **Sprint Backlog** is the plan owned by Developers and updated as more is learned. When new requests arise, the Product Owner and Developers can negotiate scope **without losing the Sprint Goal**. Never unilaterally pile on extra tasks while demanding original commitments stay unchanged.
 
-Nếu Sprint Goal không còn phù hợp vì tình hình thay đổi căn bản, **Product Owner có thẩm quyền hủy Sprint** theo Scrum. Đây là quyết định khác với việc thường xuyên bỏ dở Sprint mỗi khi có yêu cầu mới; cần cân nhắc thực tế và tác động tới việc đang làm.
+If circumstances shift so fundamentally that the Sprint Goal becomes obsolete, the **Product Owner has the authority to cancel the Sprint** in Scrum. That differs sharply from frequently aborting Sprints for every new idea; weigh real context and impact on active work.
 
-Trong thực hành, nhóm nên ghi:
-- Yêu cầu phát sinh và lý do mức khẩn.
-- Hạng mục nào bị hoãn, rút phạm vi hoặc đổi người thực hiện.
-- Tác động đối với Sprint Goal và cách nhóm điều chỉnh.
-- Kết quả xử lý, kiểm thử, phản hồi người dùng.
-- Bài học để ước lượng năng lực và chính sách tiếp nhận tốt hơn.
+In practice, teams should log:
+- The emergent request and urgency rationale.
+- Which item was deferred, trimmed, or reassigned.
+- Impact on the Sprint Goal and team adjustments.
+- Resolution outcome, testing, and user feedback.
+- Lessons for capacity forecasting and intake policies.
 
-### 7.4. Ảnh hưởng lên Kanban
+### 7.4. Impact on Kanban
 
-Kanban hỗ trợ làm lộ công việc qua bảng và **WIP limits**. Nhóm có thể dành một **class of service** cho việc thực sự khẩn hoặc chính sách expedite có điều kiện, nhưng nếu mọi yêu cầu đều được gắn expedite, hàng đợi thường ngày sẽ bị bỏ đói.
+Kanban exposes work via boards and **WIP limits**. Teams can define an expedite **class of service** with strict conditions, yet if every request gets tagged expedite, standard queues starve.
 
-Ví dụ chính sách thử:
-- Có tối đa **một hạng mục expedite tại một thời điểm**, trừ khi cần huy động khẩn cấp theo quy trình sự cố.
-- Mọi hạng mục expedite phải có lý do, người quyết định, giới hạn phạm vi và thời điểm xem lại.
-- Nếu WIP đã đầy, nhóm ưu tiên hoàn tất, gỡ chặn hoặc chủ động dừng công việc ít cấp thiết trước khi kéo thêm.
-- Sau mỗi sự cố hoặc mỗi chu kỳ, nhóm xem tác động của expedite lên cycle time, throughput, chất lượng và các yêu cầu bị chậm.
+Example trial policy:
+- At most **one expedite item at a time**, unless major incident procedures escalate.
+- Every expedite item requires rationale, decision owner, scope limits, and a review point.
+- If WIP is full, finish, unblock, or explicitly pause lower-priority work before pulling more.
+- After incidents or cycles, inspect expedite impact on cycle time, throughput, quality, and delayed items.
 
-Giới hạn một hạng mục chỉ là **ví dụ khởi đầu**, không phải định mức Kanban bắt buộc. Nhóm cần điều chỉnh bằng quan sát dòng công việc thật.
+A limit of one item is an **illustrative starter rule**, not a mandatory Kanban quota. Tune by observing real flow.
 
-## 8. Ưu tiên lại backlog theo giá trị và rủi ro
+## 8. Re-prioritizing the backlog by value and risk
 
-Một backlog được sắp thứ tự có nghĩa là nhóm phải **chọn**. Giữ tất cả hạng mục ở mức “cao” không phải ưu tiên.
+An ordered backlog forces **choices**. Marking every item “high” is not prioritization.
 
-### 8.1. Các yếu tố quan trọng
+### 8.1. Key factors
 
-| Yếu tố | Câu hỏi | Ví dụ |
+| Factor | Question | Example |
 | --- | --- | --- |
-| **Giá trị người dùng** | Ai được lợi, lợi ích lớn thế nào, có bằng chứng nào? | Học viên giảm nhầm lẫn về trạng thái |
-| **Rủi ro hoặc mức nghiêm trọng** | Nếu không làm, có mất dữ liệu, mất quyền riêng tư, lỗi nghiệp vụ không? | Hệ thống xác nhận vượt số chỗ |
-| **Chi phí trì hoãn** | Chờ thêm một khoảng thời gian sẽ mất gì? | Tính năng cần trước một đợt workshop đã công bố |
-| **Độ chắc chắn** | Nhu cầu và giải pháp đã được xác minh đến đâu? | Nhiều nguồn phản hồi và quan sát dùng thử |
-| **Công sức, phụ thuộc, năng lực** | Có thể giao giá trị nhỏ trước không, cần người/điều kiện nào? | Chia kiểm tra trạng thái khỏi báo cáo nâng cao |
-| **Tác động lên mục tiêu hiện tại** | Có đóng góp vào Product Goal/Sprint Goal không? | Hoàn thiện luồng đăng ký cốt lõi trước tính năng phụ |
+| **User value** | Who benefits, how big is the gain, what evidence exists? | Fewer learners confused over status |
+| **Risk or severity** | If skipped, could data loss, privacy breaches, or business errors occur? | Overbooking past seat capacity |
+| **Cost of delay** | What is lost by waiting another period? | Feature needed before an announced workshop |
+| **Certainty** | How verified are the need and solution? | Multiple feedback sources and usability observations |
+| **Effort, dependencies, capacity** | Can smaller value ship first; which people/prerequisites are needed? | Split status display from advanced reports |
+| **Impact on current goals** | Does it serve the Product Goal / Sprint Goal? | Finish core registration flow before secondary extras |
 
-Nhóm có thể tham khảo **MoSCoW**, **RICE** hoặc **WSJF** khi cần hỗ trợ thảo luận. Đây là **công cụ hỗ trợ quyết định**, không phải cơ chế thay thế Product Owner, phản hồi người dùng hoặc đánh giá rủi ro.
+Teams may reference **MoSCoW**, **RICE**, or **WSJF** to aid discussion. These are **decision-support aids**, not substitutes for the Product Owner, user feedback, or risk evaluation.
 
-**WSJF (Weighted Shortest Job First)** trong ngữ cảnh thích hợp so sánh ước lượng chi phí trì hoãn với quy mô công việc; các điểm số tương đối chỉ có ý nghĩa khi cách đánh giá được thống nhất. Nếu một lỗi đang gây sự cố nghiêm trọng, không nên dùng điểm số thiếu dữ liệu để trì hoãn ứng phó cần thiết.
+**WSJF (Weighted Shortest Job First)** compares estimated cost of delay against job size where appropriate; relative scores mean little unless rating rules are agreed. When a bug causes a severe incident, never let score numbers with missing data delay needed action.
 
-### 8.2. Ví dụ so sánh có giải thích
+### 8.2. Explained comparison example
 
-Giả sử sản phẩm workshop có bốn hạng mục chưa thuộc nhóm khẩn cấp:
+Suppose the workshop product has four non-urgent items:
 
-| Hạng mục | Tín hiệu giá trị | Rủi ro nếu chờ | Ước lượng phạm vi | Đề xuất |
+| Item | Value Signal | Risk if Waiting | Rough Scope | Recommendation |
 | --- | --- | --- | --- | --- |
-| Làm rõ thông báo đăng ký | Quan sát nhiều học viên hỏi lại trạng thái | Trải nghiệm kém, tăng hỏi hỗ trợ | Nhỏ | Ưu tiên kiểm chứng sớm |
-| Tìm kiếm workshop theo ngày | Một số người phải cuộn danh sách dài | Khó tìm buổi phù hợp | Vừa | Xem sau lát cắt xác nhận |
-| Báo cáo nâng cao cho ban tổ chức | Chưa có yêu cầu sử dụng rõ | Chi phí cơ hội chưa được chứng minh | Lớn | Xin thêm ví dụ nghiệp vụ, có thể trì hoãn |
-| Thêm nhiều mẫu giao diện trang chủ | Chủ yếu là ý tưởng nội bộ | Thấp tại thời điểm hiện tại | Vừa | Chưa ưu tiên |
+| Clarify registration status notice | Observed repeated learner status inquiries | Poor UX, rising support load | Small | Prioritize early validation |
+| Search workshops by date | Some users scroll long lists | Harder to find matching sessions | Medium | Evaluate after confirmation slice |
+| Organizer advanced reports | No clear usage demand yet | Unproven opportunity cost | Large | Ask for business examples, safe to defer |
+| Add homepage visual templates | Mostly internal ideas | Low currently | Medium | Do not prioritize yet |
 
-Nếu xuất hiện lỗi xác nhận vượt số chỗ, ưu tiên có thể đổi ngay do rủi ro nghiệp vụ. Đó là sự thích ứng có căn cứ, không phải dấu hiệu backlog “thiếu kỷ luật”.
+If a bug appears confirming bookings past capacity, priority shifts immediately due to business risk. That is justified adaptation, not “undisciplined” backlog churn.
 
-### 8.3. Quy tắc trao đổi đánh đổi
+### 8.3. Trade-off conversation rule
 
-Khi một việc mới cần được làm ngay, người ưu tiên nên trả lời: **“Điều gì được đưa lên, điều gì phải lùi xuống, vì sao, ai chịu ảnh hưởng và bằng chứng nào sẽ khiến chúng ta đổi quyết định?”**
+When new work demands immediate attention, the priority owner should answer: **“What moves up, what moves down, why, who is impacted, and what evidence would reverse this call?”**
 
-Không có sự đánh đổi nào được công bố thì rất dễ xảy ra tình trạng **cộng thêm nhiệm vụ mà không trừ năng lực**. Việc này tạo áp lực, tăng WIP và làm chất lượng giảm ngay cả khi dashboard vẫn hiển thị kế hoạch ban đầu.
+Without explicit trade-offs, teams fall into **adding tasks without subtracting capacity**. That drives stress, higher WIP, and quality erosion even while dashboards pretend the original plan still holds.
 
-## 9. Tình huống xuyên suốt: làm sạch backlog đăng ký workshop
+## 9. End-to-end scenario: cleaning a workshop registration backlog
 
-Một nhóm bốn người đang xây tính năng đăng ký workshop. Mục tiêu sản phẩm là giúp học viên chọn buổi còn chỗ, gửi yêu cầu và hiểu trạng thái mà không phải trao đổi thủ công.
+A four-person team is building workshop registration. The product goal is helping learners pick available sessions, submit requests, and understand status without manual back-and-forth.
 
-### 9.1. Danh sách ban đầu
+### 9.1. Initial list
 
-| Mã | Nội dung ban đầu | Nguồn/thời điểm giả định | Dấu hiệu cần kiểm tra |
+| ID | Initial Content | Hypothetical Source / Timing | Signal to Check |
 | --- | --- | --- | --- |
-| WS-011 | Gửi email ngay sau đăng ký | Ý tưởng nội bộ cách đây 5 tháng | Giải pháp cũ, chưa rõ người dùng cần gì |
-| WS-034 | Học viên không biết đã được xác nhận chưa | Phỏng vấn 3 tuần trước | Vấn đề thật cần làm rõ |
-| WS-041 | Hiển thị dòng “chờ xác nhận” dễ thấy | Học viên dùng thử tuần trước | Có thể cùng vấn đề với WS-034 |
-| WS-052 | Báo cáo doanh thu theo từng giảng viên | Yêu cầu 7 tháng trước | Bối cảnh, người dùng và lợi ích cần xác minh lại |
-| WS-063 | Xuất danh sách điểm danh | Điều phối viên yêu cầu 2 tuần trước | Nhu cầu vận hành riêng |
-| WS-078 | Tự động thêm người vào danh sách chờ khi hết chỗ | Gợi ý sau khi chạy thử | Chưa biết quy tắc nghiệp vụ |
-| WS-081 | Không cho hai người giữ cùng một suất cuối | Lỗi được tái hiện trong thử nghiệm | Rủi ro dữ liệu, cần ưu tiên |
-| WS-093 | Đổi màu nút đăng ký | Tin nhắn riêng hôm qua | Giải pháp thiếu bằng chứng người dùng |
+| WS-011 | Send email right after registration | Internal idea 5 months ago | Old solution, unclear user need |
+| WS-034 | Learners don't know if confirmed | Interviews 3 weeks ago | Real problem needing clarification |
+| WS-041 | Display clear “pending confirmation” line | Learner usability test last week | Likely same problem as WS-034 |
+| WS-052 | Revenue report by instructor | Request 7 months ago | Context, user, and benefit need re-verifying |
+| WS-063 | Export attendance roster | Coordinator asked 2 weeks ago | Distinct operational need |
+| WS-078 | Auto-add users to waitlist when full | Suggestion after pilot | Business rules unknown |
+| WS-081 | Prevent two users claiming the last seat | Bug reproduced in testing | Data risk, needs priority |
+| WS-093 | Change register button color | Private message yesterday | Solution lacking user evidence |
 
-Đây là **dữ liệu minh họa để thực hành triage**, không phải backlog của một sản phẩm thật.
+This is **illustrative triage data**, not a live product backlog.
 
-### 9.2. Phân loại và hành động đề xuất
+### 9.2. Classification and recommended actions
 
-**WS-034, WS-041 và WS-011:** ba mục có thể xoay quanh vấn đề **học viên không hiểu trạng thái sau khi gửi yêu cầu**. Chọn WS-034 làm mục đại diện mô tả nhu cầu, liên kết WS-041 là đề xuất thiết kế và WS-011 là phương án thông báo cần kiểm chứng. Không tự động triển khai cả email lẫn dòng thông báo nếu thử nghiệm cho thấy chỉ một cách đã đủ.
+**WS-034, WS-041, and WS-011:** all three revolve around **learners misunderstanding post-submit status**. Pick WS-034 as the canonical need item, link WS-041 as a UI proposal, and link WS-011 as a notification option to verify. Do not build both email and inline notice automatically if tests show one suffices.
 
-**WS-052:** đã tạo từ lâu, chưa có bằng chứng gần đây. Cần hỏi người phụ trách tài chính/ban tổ chức còn có tình huống sử dụng cụ thể hay không. Nếu đã có báo cáo ở hệ thống khác, đóng là không còn phù hợp. Nếu thực sự có nghĩa vụ đối soát, giữ lại và xác định rủi ro.
+**WS-052:** aged, lacking recent evidence. Ask finance/organizers whether a real use case still exists. If covered in another system, close as obsolete. If true reconciliation obligation exists, keep and note risks.
 
-**WS-063:** là nhu cầu có thể độc lập của điều phối viên; không gộp vào story dành cho học viên chỉ vì cùng dùng dữ liệu workshop.
+**WS-063:** likely an independent coordinator need; do not merge into learner stories simply because both touch workshop data.
 
-**WS-078:** cần làm rõ ai được vào danh sách chờ, thứ tự ưu tiên và khi một chỗ mở ra sẽ xử lý thế nào. Nếu chưa có cơ sở, ghi câu hỏi và tạm trì hoãn.
+**WS-078:** must clarify waitlist eligibility, priority order, and open-seat promotion rules. If unconfirmed, record questions and conditionally defer.
 
-**WS-081:** cần kiểm tra sớm vì có thể dẫn đến xác nhận sai. Cần xác minh quy tắc sức chứa, kiểm thử khi nhiều yêu cầu gửi đồng thời và bảo vệ dữ liệu.
+**WS-081:** inspect early because it risks false confirmations. Verify capacity rules, test concurrent requests, and protect data integrity.
 
-**WS-093:** chưa đủ cơ sở làm ngay. Hỏi người gửi vấn đề thực tế (không tìm thấy nút, nhầm trạng thái, khó dùng trên điện thoại?) rồi liên kết với hạng mục giải quyết vấn đề tương ứng nếu có.
+**WS-093:** lacks grounds for immediate action. Ask the sender about the actual problem (can't find button, confused status, mobile UX?) and link to a problem-focused item if valid.
 
-### 9.3. Công việc ngoài luồng xuất hiện
+### 9.3. Unplanned work arrives
 
-Đang trong Sprint, nhóm nhận ba thông tin:
+Mid-Sprint, three inputs surface:
 
-1. **Sự cố:** trong môi trường production, hệ thống có khả năng ghi hai đăng ký cho suất cuối cùng, đã xảy ra ở một buổi thật.
-2. **Yêu cầu quản lý:** tạo báo cáo slide trước cuộc họp ngày mai, chưa rõ có thuộc phạm vi nhóm sản phẩm.
-3. **Hỗ trợ đồng nghiệp:** một người cần giúp thiết lập môi trường thử trong khoảng một giờ.
+1. **Incident:** in production, the system allowed two bookings for the final seat in a real session.
+2. **Manager request:** build a slide-ready revenue chart before tomorrow's meeting, unclear if within product team scope.
+3. **Peer help:** someone needs ~1 hour of help fixing a test environment setup.
 
-Hành động hợp lý:
-- Với sự cố đầu tiên, kích hoạt ứng phó theo mức nghiêm trọng, bảo vệ người dùng/dữ liệu, phối hợp với người phụ trách và ghi nhận work item cùng ảnh hưởng lên mục tiêu hiện tại. Khi khắc phục cần kiểm thử trường hợp đồng thời và kiểm chứng kết quả trên môi trường phù hợp.
-- Với báo cáo, làm rõ người ra quyết định, mục đích, deadline thực và việc nào sẽ bị trì hoãn. Nếu không có cơ sở ưu tiên cao hơn, đưa vào backlog hoặc chuyển đúng nhóm phụ trách.
-- Với hỗ trợ môi trường thử, người trong nhóm có thể giúp theo chính sách cộng tác; nếu ảnh hưởng đáng kể đến năng lực hoặc lặp lại nhiều lần, ghi nhận thời gian/nguyên nhân và cân nhắc cải thiện tài liệu hoặc tự động hóa.
+Reasonable responses:
+- For the incident, trigger severity response, protect users/data, coordinate with owners, and log the work item plus impact on current goals. Fix must include concurrency tests and proper environment verification.
+- For the chart request, clarify decision-maker, goal, real deadline, and displaced work. Unless justified above current priorities, place in backlog or route to the right team.
+- For test environment help, assist under team collaboration norms; if it seriously hits capacity or recurs, log time/causes and consider improving docs or automation.
 
-Không có lý do để xếp ba việc vào cùng lớp “khẩn”. Mức độ cần phản ứng phụ thuộc hậu quả và quyền quyết định.
+There is no reason to dump all three into the same “urgent” bucket. Reaction depends on consequences and decision authority.
 
-### 9.4. Quyết định sau buổi triage
+### 9.4. Post-triage decisions
 
-Một bảng quyết định có thể là:
+A decision table could look like:
 
-| Hạng mục | Kết quả triage | Lý do |
+| Item | Triage Outcome | Rationale |
 | --- | --- | --- |
-| WS-081 | Ưu tiên xử lý theo sự cố và kiểm tra lại quy tắc | Dữ liệu thực tế có nguy cơ sai |
-| WS-034 | Giữ là nhu cầu chính cần kiểm chứng | Nhiều phản hồi về trạng thái khó hiểu |
-| WS-041 | Liên kết WS-034, giữ ví dụ dùng thử | Cùng nhu cầu, là một phương án trình bày |
-| WS-011 | Liên kết WS-034 và tạm chưa chốt giải pháp email | Cần xác minh kênh nào giải quyết vấn đề |
-| WS-052 | Chờ xác minh giá trị với người phụ trách | Thời điểm yêu cầu đã lâu; chưa rõ kết quả cần đạt |
-| WS-063 | Giữ riêng và so sánh thứ tự với mục tiêu hiện tại | Khác vai trò/lợi ích |
-| WS-078 | Cần làm rõ, có mốc xem lại | Quy tắc chưa được xác nhận |
-| WS-093 | Làm rõ vấn đề hoặc đóng ý tưởng giải pháp | Chưa có bằng chứng cần đổi màu |
+| WS-081 | Prioritize via incident handling and verify rules | Real data corruption risk |
+| WS-034 | Keep as primary need to validate | Multiple reports of confusing status |
+| WS-041 | Link to WS-034, keep test example | Same need, one presentation option |
+| WS-011 | Link to WS-034, hold on email solution | Need to verify which channel solves problem |
+| WS-052 | Await value confirmation with owner | Old request; unclear target outcome |
+| WS-063 | Keep separate and compare against current goal | Different role/benefit |
+| WS-078 | Needs clarification, set review milestone | Unconfirmed business rules |
+| WS-093 | Clarify underlying problem or close solution idea | No evidence supporting color change |
 
-Nhóm lưu liên kết và nguồn phản hồi; không xóa dấu vết yêu cầu. Sau khi xử lý sự cố, nhóm trao đổi về các hạng mục đã bị đẩy lùi, kiểm tra tính khả thi của Sprint Goal và cập nhật kế hoạch phù hợp.
+The team keeps links and feedback sources rather than wiping history. After handling the incident, the team discusses deferred items, checks Sprint Goal feasibility, and updates plans accordingly.
 
-## 10. Đo sức khỏe backlog và tác động của việc chen ngang
+## 10. Measuring backlog health and interruption impact
 
-Các chỉ số dưới đây **không phải KPI Agile bắt buộc**. Chúng giúp nhóm phát hiện nơi cần kiểm tra và đánh giá hiệu quả của chính sách quản lý yêu cầu.
+These metrics are **not mandatory Agile KPIs**. They help teams spot areas to inspect and evaluate intake/backlog policies.
 
-| Chỉ số | Cách định nghĩa minh họa | Câu hỏi cần trả lời |
+| Metric | Illustrative Definition | Question to Answer |
 | --- | --- | --- |
-| **Aged items** | Số mục chưa được xác nhận giá trị trong ngưỡng do nhóm chọn | Mục nào đang dùng thông tin cũ để lập kế hoạch? |
-| **Tỷ lệ yêu cầu trùng đã xác minh** | Số yêu cầu mới được liên kết là trùng / tổng yêu cầu mới được phân loại trong kỳ | Kênh tiếp nhận có tạo nhiều lần nhập một vấn đề không? |
-| **Thời gian đến quyết định triage** | Thời gian từ ghi nhận yêu cầu đến có quyết định ban đầu | Người gửi phải chờ bao lâu để biết yêu cầu được xem xét? |
-| **Tỷ lệ công việc phát sinh** | Số hạng mục/giờ công phát sinh sau khi chốt kế hoạch, với mẫu số nhất quán | Việc không dự kiến đang chiếm năng lực đến đâu? |
-| **Số gián đoạn ảnh hưởng mục tiêu** | Số lần phải dừng/thay phạm vi công việc đã chọn | Chính sách khẩn có quá dễ bị lạm dụng không? |
-| **WIP và work item age** | Số việc đang xử lý và tuổi các việc chưa hoàn tất | Việc chen ngang có khiến nhiều việc bị bỏ dở? |
-| **Cycle time và throughput** | Thời gian hoàn tất và số mục hoàn tất theo kỳ | Dòng công việc có trở nên dễ dự báo hơn? |
-| **Chất lượng và giá trị** | Lỗi sau phát hành, phàn nàn, tỷ lệ hoàn tất tác vụ người dùng | Nhóm có thật sự giao kết quả có ích, an toàn? |
+| **Aged items** | Items without value validation past a team-chosen threshold | Which items rely on stale info during planning? |
+| **Verified duplicate rate** | New requests linked as duplicates / total triaged new requests in period | Do intake channels cause repeated re-entry of one problem? |
+| **Time to triage decision** | Time from intake logging to initial decision | How long do submitters wait to know their request was reviewed? |
+| **Unplanned work ratio** | Unplanned items/hours added post-commitment, using consistent denominators | How much capacity goes to emergent work? |
+| **Goal-disrupting interruptions** | Times planned work stopped or re-scoped | Is the expedite policy being overused? |
+| **WIP and work item age** | Active items and age of unfinished work | Are interruptions causing work to stall unfinished? |
+| **Cycle time & throughput** | Completion duration and finished count per period | Is workflow becoming more predictable? |
+| **Quality & value** | Post-release bugs, complaints, user task completion rate | Is the team actually delivering useful, safe results? |
 
-Đếm số thẻ “đã đóng” không đo trực tiếp hiệu quả làm sạch backlog. Nếu nhóm đóng thẻ chỉ để báo tỷ lệ đẹp, những nhu cầu có thật có thể bị bỏ qua và người dùng mất niềm tin.
+Counting “closed cards” does not measure backlog hygiene. Closing cards just to look neat alienates users with real needs and destroys trust.
 
-### 10.1. Ví dụ tính chỉ số trong một tháng
+### 10.1. Monthly calculation example
 
-Giả sử nhóm có **20 yêu cầu mới đã được phân loại** trong tháng; trong đó **5 mục được xác nhận trùng** với nhu cầu đã có. Nhóm xác định:
-- **Tỷ lệ trùng:** 5 / 20 = **25%** trong tập yêu cầu đã phân loại.
-- **12 mục lâu chưa xác nhận giá trị**, nhưng sau xem lại chỉ 3 mục thực sự không còn phù hợp; 5 mục được trì hoãn có điều kiện và 4 mục vẫn có giá trị cần làm rõ.
-- Tổng **80 giờ công phát triển** được phân bổ và theo dõi trong một giai đoạn; **16 giờ** dùng cho việc chen ngang sau khi chốt kế hoạch, tức **16 / 80 = 20%** của thời gian được theo dõi.
-- Ba sự cố khẩn gây gián đoạn có thời gian, mức độ và tác động khác nhau; cần xem riêng từng trường hợp, tránh lấy một con số trung bình che sự cố nghiêm trọng.
+Suppose a team has **20 triaged new requests** in a month, of which **5 are confirmed duplicates** of existing needs:
+- **Duplicate rate:** 5 / 20 = **25%** of triaged requests.
+- **12 items lacked recent value validation**, yet after review only 3 were truly obsolete; 5 were conditionally deferred and 4 remained valuable needing clarification.
+- Of **80 tracked development hours** allocated in a period, **16 hours** went to mid-plan interruptions—i.e., **16 / 80 = 20%** of tracked time.
+- Three urgent interrupts varied in duration, severity, and impact; inspect each separately instead of letting an average mask a major incident.
 
-Đây là các **con số giả định**. Tỷ lệ trùng 25% không đủ để kết luận kênh tiếp nhận kém hiệu quả: một tính năng mới gây nhiều phản hồi giống nhau có thể là tín hiệu rất quan trọng. Tỷ lệ công việc chen ngang 20% cũng không nhất thiết xấu, đặc biệt với nhóm vận hành; điều cần hỏi là việc phát sinh có được phân loại, phản ánh đúng năng lực và xử lý theo giá trị hay không.
+These are **hypothetical figures**. A 25% duplicate rate does not automatically mean intake is broken: a new launch generating many similar complaints can be an important demand signal. A 20% unplanned ratio isn't automatically bad either, especially for ops-heavy teams; what matters is whether emergent work is classified, reflected in capacity, and handled by value.
 
-### 10.2. Không nhầm điều kiện đo
+### 10.2. Keep measurement definitions consistent
 
-Muốn so sánh các giai đoạn:
-- Thống nhất một **đơn vị đo**: số yêu cầu, số story hay thời gian; không cộng chúng lẫn nhau.
-- Giữ định nghĩa **trùng**, **khẩn**, **bắt đầu**, **hoàn tất** ổn định qua kỳ.
-- Phân biệt công việc sản phẩm và sự cố khi chúng có phân bố thời gian rất khác nhau.
-- Đối chiếu với sản lượng, độ ổn định và giá trị giao thực tế, tránh chỉ tối ưu “giảm số thẻ”.
+To compare periods:
+- Standardize **units**: request count, story count, or hours—never mix them.
+- Keep definitions of **duplicate**, **urgent**, **started**, and **done** consistent across periods.
+- Separate product work from incidents when time distributions differ wildly.
+- Pair flow metrics with output, stability, and actual delivered value instead of optimizing “fewer cards.”
 
-Nếu rút ngắn thời gian triage nhưng mọi yêu cầu chỉ được gắn trạng thái “đã đọc” mà không có quyết định, chỉ số sẽ đẹp hơn trong khi người gửi vẫn không biết phải chờ gì. Đo **chất lượng quyết định**, không chỉ tốc độ chuyển trạng thái.
+Shortening triage time by stamping every request “read” with no real decision makes metrics look great while submitters remain clueless. Measure **decision quality**, not just status-click speed.
 
-## 11. Kết nối với Scrum, Kanban và XP
+## 11. Connections to Scrum, Kanban, and XP
 
-### 11.1. Scrum: Product Backlog là danh sách có thứ tự, được cập nhật
+### 11.1. Scrum: Product Backlog as an ordered, updated list
 
-**Product Backlog** trong Scrum là danh sách được sắp thứ tự về những gì cần để cải thiện sản phẩm; nó phát triển theo điều nhóm học được. **Product Owner** chịu trách nhiệm quản lý hiệu quả backlog; nhóm có thể cộng tác refinement để chia nhỏ và làm rõ Product Backlog items.
+In Scrum, the **Product Backlog** is an ordered list of what is needed to improve the product; it evolves as the team learns. The **Product Owner** is accountable for effective backlog management; the team collaborates in refinement to split and clarify PBIs.
 
-Khi yêu cầu cũ không còn giá trị, Product Owner có thể điều chỉnh thứ tự hoặc loại khỏi backlog đang hoạt động. Khi yêu cầu trùng, nhóm thảo luận về một kết quả cần tạo, giữ nguồn phản hồi. Khi có việc mới giữa Sprint, các bên trao đổi tác động lên **Sprint Goal** và kế hoạch của Developers. **Sprint Review** là cơ hội kiểm tra Increment và điều chỉnh hướng phát triển; **Sprint Retrospective** là lúc kiểm tra chính sách làm việc, ví dụ vì sao công việc ngoài luồng lặp lại.
+When old requests lose value, the Product Owner can reorder or remove them from the active backlog. For duplicates, the team aligns on one target outcome while keeping feedback sources. When mid-Sprint items arrive, parties discuss impact on the **Sprint Goal** and Developers' plan. **Sprint Review** inspects the Increment and adjusts direction; **Sprint Retrospective** inspects working policies, such as why unplanned work keeps recurring.
 
-### 11.2. Kanban: hiển thị dòng việc và chính sách rõ ràng
+### 11.2. Kanban: visible flow and explicit policies
 
-Một bảng Kanban có thể dùng các cột như **Đầu vào → Cần làm rõ → Sẵn sàng → Đang làm → Kiểm tra → Hoàn tất**, kèm trạng thái quyết định **trì hoãn/trùng/đóng** phù hợp. Không cần bắt mọi mục đóng thành cột WIP; điều quan trọng là phân biệt **dòng nhận yêu cầu** với **dòng công việc đang thực hiện**.
+A Kanban board might use columns like **Intake → Clarifying → Ready → In Progress → Verify → Done**, paired with decision states for **deferred/duplicate/closed**. Closed items do not belong in active WIP columns; distinguish **request intake flow** from **active execution flow**.
 
-Giới hạn WIP và kiểm tra các hạng mục đang già đi hỗ trợ nhóm hoàn thành việc đã bắt đầu. Khi có expedite, chính sách phải làm rõ điều kiện, số việc khẩn có thể đang xử lý và cách tránh các mục khác chờ vô hạn.
+WIP limits and aging-item checks help teams finish started work. When expedite items occur, policies clarify criteria, allowed concurrent urgent items, and how to prevent other items from starving forever.
 
-### 11.3. XP: giảm công việc phát sinh do lỗi lặp lại
+### 11.3. XP: reducing unplanned work from recurring bugs
 
-Các thực hành XP như **test-driven development**, **pair programming**, **continuous integration** và **refactoring** giúp giảm lỗi tái diễn, hỗ trợ thay đổi an toàn. Nếu cứ mỗi Sprint có một lỗi đặt chỗ trùng khiến nhóm phải sửa ngoài luồng, cần hỏi vì sao kiểm thử và thiết kế chưa bảo vệ được bất biến nghiệp vụ.
+XP practices such as **test-driven development**, **pair programming**, **continuous integration**, and **refactoring** reduce recurring defects and enable safe changes. If double-booking bugs interrupt every Sprint, ask why tests and design are not protecting business invariants.
 
-Đưa bài học từ sự cố thành kiểm thử, thay đổi mã và quy trình có thể giảm số việc chen ngang trong tương lai. Nhưng kiểm thử tốt không thay thế việc xác minh nhu cầu người dùng hay ưu tiên sản phẩm.
+Turning incident lessons into automated tests, code fixes, and process improvements lowers future interruptions. Still, strong testing cannot substitute for validating user needs or product priorities.
 
-## 12. Quy ước cộng tác và lãnh đạo để duy trì minh bạch
+## 12. Collaboration norms and leadership for transparency
 
-Chính sách backlog thất bại nếu người trong nhóm sợ nói “không đủ năng lực”, người gửi yêu cầu không có phản hồi, hoặc người có chức danh cao luôn có thể bỏ qua quy trình.
+Backlog policies fail when team members fear saying “no capacity,” requesters receive no replies, or senior leaders routinely bypass process.
 
-### 12.1. Thống nhất quyền quyết định, cách giao tiếp và mốc phản hồi
+### 12.1. Agree on decision rights, communication, and response windows
 
-Một thỏa thuận nhóm có thể gồm:
-- Ai chịu trách nhiệm **đánh giá giá trị và thứ tự** của yêu cầu sản phẩm?
-- Ai điều phối **sự cố cần phản ứng ngay**?
-- Ai cập nhật kế hoạch công việc sau khi có thay đổi ưu tiên?
-- Người gửi cần cung cấp những thông tin tối thiểu nào?
-- Trong bao lâu nhóm sẽ **phản hồi quyết định tiếp nhận sơ bộ**? Đây không phải lời hứa hoàn thành tính năng.
-- Làm sao người gửi bổ sung bằng chứng, thách thức quyết định hoặc yêu cầu mở lại?
+A team agreement might specify:
+- Who is accountable for **evaluating value and order** of product requests?
+- Who coordinates **immediate-response incidents**?
+- Who updates work plans after priority shifts?
+- What minimum info must submitters provide?
+- Within what timeframe will the team **give an initial intake decision**? (Not a build-completion promise.)
+- How can submitters add evidence, challenge decisions, or request reopening?
 
-Mốc phản hồi cần phù hợp năng lực. Ví dụ “xem xét yêu cầu thông thường trong buổi triage mỗi tuần” là cam kết về **quy trình xem xét**, không có nghĩa mọi yêu cầu sẽ được xây trong tuần đó.
+Response windows must match capacity. “Review regular requests at weekly triage” commits to a **review cadence**, not building every request that week.
 
-### 12.2. Một số cách nói minh bạch
+### 12.2. Transparent phrasing examples
 
-Khi phát hiện trùng:
+When spotting a duplicate:
 
-> “Chúng tôi đã ghi nhận tình huống này trong WS-034. Tôi sẽ liên kết phản hồi của bạn và bổ sung trường hợp học viên không thấy trạng thái trên điện thoại để nhóm kiểm tra cùng, tránh làm hai thay đổi không nhất quán.”
+> “We already logged this scenario under WS-034. I'll link your feedback and add the mobile status detail so the team inspects them together and avoids conflicting fixes.”
 
-Khi không thể làm ngay:
+When unable to build right away:
 
-> “Vấn đề này có giá trị nhưng hiện xếp sau việc bảo vệ dữ liệu đăng ký khỏi bị trùng. Chúng tôi lưu yêu cầu cùng điều kiện xem lại; nếu ảnh hưởng tăng hoặc có bằng chứng mới, thứ tự có thể thay đổi.”
+> “This issue is valuable, yet currently ranks behind protecting registration data from duplicates. We saved it with a review trigger; if impact grows or new evidence arrives, order can shift.”
 
-Khi nhận việc chen ngang:
+When receiving an interruption:
 
-> “Việc này có thể cần ưu tiên. Để xử lý trong Sprint hiện tại, nhóm cần thống nhất story nào sẽ lùi hoặc giảm phạm vi, vì tổng năng lực không tăng. Tôi sẽ cùng người phụ trách backlog và Developers xác nhận tác động.”
+> “This may need priority. To tackle it in the current Sprint, we need to agree which story moves out or trims scope, since total capacity hasn't grown. I'll confirm impact with the backlog owner and Developers.”
 
-Khi gặp sự cố:
+During an incident:
 
-> “Chúng tôi đang xử lý lỗi ảnh hưởng đăng ký thật theo quy trình sự cố và ghi lại các việc bị gián đoạn. Sau khi hệ thống ổn định, nhóm sẽ xác minh kết quả, cập nhật kế hoạch và xem cách ngăn lỗi lặp lại.”
+> “We are handling the live registration bug under incident procedures and logging disrupted items. Once stable, we will verify the fix, update the plan, and prevent recurrence.”
 
-Những câu trao đổi như vậy giúp bảo vệ sự minh bạch, tránh tạo kỳ vọng mơ hồ và biến bất đồng ưu tiên thành thảo luận có căn cứ.
+Phrasing like this preserves transparency, avoids vague promises, and turns priority disagreements into evidence-based conversations.
 
-## 13. Bài thực hành: buổi triage backlog 45–60 phút
+## 13. Practice exercise: a 45–60 minute backlog triage session
 
-### 13.1. Bối cảnh và dữ liệu
+### 13.1. Context and data
 
-Nhóm có Sprint Goal: **“Học viên thử nghiệm có thể tự đăng ký một buổi còn chỗ và hiểu kết quả.”**
+Sprint Goal: **“Pilot learners can self-register for an open session and understand the result.”**
 
-Đầu Sprint, backlog đã chọn gồm: hiển thị buổi còn chỗ, gửi yêu cầu, thông báo trạng thái và kiểm thử trường hợp hết chỗ.
+Initial Sprint selections: show open sessions, submit request, show status message, test sold-out cases.
 
-Giữa tuần, xuất hiện các thông tin **giả định**:
+Mid-week, **hypothetical** inputs arrive:
 
-1. Học viên A báo “đăng ký rồi nhưng không rõ đã có chỗ”; thẻ WS-034 đã mô tả vấn đề tương tự.
-2. Học viên B muốn email xác nhận; thẻ WS-011 từ lâu đề xuất điều này.
-3. Một người quản lý yêu cầu tính năng xuất biểu đồ doanh thu để họp sáng mai.
-4. Nhóm hỗ trợ báo lỗi production: hai học viên có thể cùng được xác nhận một suất cuối.
-5. Một bug nhỏ ở màn hình quản trị vừa được báo và không ảnh hưởng luồng đăng ký.
-6. WS-052, yêu cầu báo cáo đã có từ bảy tháng trước, vẫn chưa ai xác minh lại.
-7. Một kỹ sư dành hai giờ giúp sửa cấu hình môi trường kiểm thử do hướng dẫn bị lỗi thời.
+1. Learner A reports “registered yet unsure if seat is reserved”; WS-034 already describes a similar issue.
+2. Learner B wants a confirmation email; old card WS-011 proposed this long ago.
+3. A manager demands a revenue-chart export for tomorrow morning's meeting.
+4. Support reports a production bug: two learners just got confirmed for the same final seat.
+5. A minor admin-screen UI glitch was reported, not affecting registration flows.
+6. WS-052, a seven-month-old reporting request, remains unverified.
+7. An engineer spent two hours fixing broken test-environment config caused by outdated docs.
 
-### 13.2. Nhiệm vụ A – Phân loại (10 phút)
+### 13.2. Task A – Classify (10 min)
 
-Với mỗi thông tin, xác định:
-- Mới, trùng, liên quan, cũ cần xác minh hay công việc ngoài luồng?
-- Có phải sự cố cần phản ứng ngay không? Căn cứ tác động nào?
-- Thông tin nào còn thiếu trước khi ra quyết định?
+For each input, determine:
+- New, duplicate, related, aged needing verification, or untracked work?
+- Immediate-response incident? Based on what impact?
+- What info is still missing before deciding?
 
-### 13.3. Nhiệm vụ B – Ra quyết định (15 phút)
+### 13.3. Task B – Decide (15 min)
 
-Lập bảng có các cột: **mã/nguồn – vấn đề và người dùng – mức tác động – quyết định – mục liên kết – người phụ trách – mốc xem lại**.
+Create a table with columns: **ID/source – problem & user – impact level – decision – linked item – owner – review milestone**.
 
-Cần chỉ rõ:
-- Mục nào cần xử lý khẩn và kiểm tra chất lượng.
-- Mục nào nên liên kết với WS-034 thay vì lập trình hai giải pháp cùng lúc.
-- Mục nào được giữ/hoãn/đóng sau xác minh, không tự động xóa vì cũ.
-- Việc nào phải ghi nhận là gián đoạn hoặc nhu cầu cải tiến môi trường.
+Specify clearly:
+- Which item requires urgent action and quality checks.
+- Which item links to WS-034 instead of coding two solutions simultaneously.
+- Which item gets kept/deferred/closed after check, rather than auto-deleted for age.
+- Which work must be logged as disruption or environment-improvement need.
 
-### 13.4. Nhiệm vụ C – Điều chỉnh kế hoạch (10 phút)
+### 13.4. Task C – Adjust plan (10 min)
 
-Nhóm đã lên lịch triển khai ba story nhỏ trong phần còn lại của Sprint. Sự cố xử lý trùng dự kiến cần phần lớn thời gian còn lại của một Developers.
+Three small stories remain scheduled for the rest of the Sprint. The duplicate-seat incident will likely occupy one Developer for most of the remaining time.
 
-Hãy thảo luận:
-1. Hạng mục nào sẽ tạm dừng hoặc giảm phạm vi?
-2. Sprint Goal còn có thể giữ được không? Vì sao?
-3. Product Owner và Developers cần thương lượng thay đổi nào?
-4. Bằng chứng nào cho thấy sự cố đã được khắc phục an toàn?
-5. Khi nào nhóm sẽ kiểm tra lại tác động và thông báo cho bên liên quan?
+Discuss:
+1. Which item pauses or trims scope?
+2. Can the Sprint Goal still hold? Why?
+3. What changes must the Product Owner and Developers negotiate?
+4. What evidence proves the incident is safely resolved?
+5. When will the team re-check impact and inform stakeholders?
 
-Đừng đáp “cả nhóm làm thêm giờ để giữ nguyên mọi việc” như một giải pháp mặc định. Kế hoạch thích ứng cần dựa trên năng lực và mức rủi ro có thật.
+Do not answer “everyone works overtime to keep everything” as a default fix. Adaptive plans rest on real capacity and real risk.
 
-### 13.5. Nhiệm vụ D – Đo lường (10 phút)
+### 13.5. Task D – Measure (10 min)
 
-Giả sử trong tháng vừa qua:
-- Nhóm nhận và phân loại 24 yêu cầu.
-- Sáu yêu cầu được xác minh là trùng với mục đã có.
-- Tám mục chưa được xem lại hơn 60 ngày; sau xác minh có ba mục vẫn cần giữ, hai mục trì hoãn có điều kiện, ba mục không còn phù hợp.
-- Tại thời điểm xem xét, nhóm có năm hạng mục đang làm, trong đó hai hạng mục bị chặn vì chờ làm rõ nghiệp vụ.
-- Hai lần xử lý sự cố làm dời lịch kiểm thử một tính năng.
+Suppose over the past month:
+- The team triaged 24 requests.
+- Six requests were verified duplicates of existing items.
+- Eight items went unreviewed for over 60 days; after verification, 3 stayed active, 2 were conditionally deferred, and 3 were obsolete.
+- At review time, 5 items are active, with 2 blocked waiting for business clarification.
+- Two incidents pushed back testing on a feature.
 
-Câu hỏi:
-1. Tỷ lệ trùng của tập yêu cầu đã phân loại là bao nhiêu?
-2. Có được kết luận cả tám mục cũ đều vô ích không?
-3. Những tín hiệu nào cho thấy cần giảm WIP hoặc làm rõ yêu cầu trước khi bắt đầu?
-4. Nếu tháng sau tỷ lệ trùng giảm nhưng số lỗi nghiêm trọng tăng, nhóm nên giải thích thế nào?
-5. Chọn hai chỉ số vận hành và một tín hiệu giá trị người dùng để kiểm tra tác dụng của chính sách mới.
+Questions:
+1. What is the duplicate rate among triaged requests?
+2. Can we conclude all eight aged items were useless?
+3. What signals suggest lowering WIP or clarifying requirements earlier?
+4. If next month duplicates drop while severe bugs rise, how should the team interpret it?
+5. Pick two operational metrics and one user-value signal to test whether the new policy works.
 
-**Gợi ý tự kiểm tra:** tỷ lệ trùng trong tập phân loại là **6 / 24 = 25%**. Trong tám mục cũ, chỉ ba mục được xác nhận không còn phù hợp; việc đánh dấu cả tám là “không cần làm” sẽ làm mất nhu cầu có giá trị. Hai hạng mục đang bị chặn cần được kiểm tra nguyên nhân, thay vì chỉ kéo thêm việc mới. Nếu lỗi nghiêm trọng tăng, hãy đánh giá chất lượng và mức rủi ro; giảm số yêu cầu trùng không chứng minh cải tiến toàn diện.
+**Self-check hint:** duplicate rate is **6 / 24 = 25%**. Among the eight aged items, only three were obsolete; purging all eight as “unneeded” would lose valid needs. Two blocked items call for root-cause inspection rather than pulling new work. If severe bugs rise, examine quality and risk; fewer duplicate requests do not prove overall improvement.
 
-### 13.6. Thang đánh giá
+### 13.6. Rubric
 
-| Tiêu chí | Chưa đạt | Đạt | Vững |
+| Criterion | Needs Work | Proficient | Strong |
 | --- | --- | --- | --- |
-| **Phân loại** | Coi tất cả yêu cầu cũ là vô ích, mọi yêu cầu mới là khẩn | Phân biệt cũ, trùng, liên quan và ngoài luồng | Có căn cứ và biết điểm cần xác minh thêm |
-| **Bảo toàn bối cảnh** | Xóa trùng không giữ phản hồi | Liên kết nguồn với mục đại diện | Giữ tình huống riêng, quyền và tiêu chí quan trọng |
-| **Ưu tiên** | Làm theo người gửi lớn tiếng nhất | Dùng giá trị, rủi ro và chi phí trì hoãn | Nêu rõ đánh đổi, điều kiện đổi quyết định |
-| **Cộng tác** | Âm thầm cộng thêm việc vào Sprint | Trao đổi tác động và cập nhật kế hoạch | Giữ minh bạch mục tiêu, phản hồi kịp thời |
-| **Kiểm chứng** | Chỉ đếm số thẻ đã đóng | Đo tình trạng backlog, WIP và lỗi | Kết hợp chất lượng, giá trị và xem lại chính sách |
+| **Classification** | Treats all old items as junk and all new ones as urgent | Separates aged, duplicate, related, and untracked work | Evidence-backed and knows what still needs verification |
+| **Context preservation** | Deletes duplicates without keeping feedback | Links sources to canonical item | Preserves distinct scenarios, permissions, and key criteria |
+| **Prioritization** | Follows loudest requester | Uses value, risk, and Cost of Delay | Makes trade-offs and reversal conditions explicit |
+| **Collaboration** | Quietly stuffs extra work into Sprint | Discusses impact and updates plans | Protects goal transparency and timely feedback |
+| **Verification** | Counts closed cards only | Measures backlog health, WIP, and bugs | Combines quality, value, and policy review |
 
-## 14. Mẫu có thể dùng ngay
+## 14. Ready-to-use templates
 
-### 14.1. Mẫu tiếp nhận yêu cầu
-
-~~~text
-MÃ/LIÊN KẾT:
-Ngày tiếp nhận:
-Nguồn phản hồi:
-Vai trò/người dùng chịu ảnh hưởng:
-Vấn đề quan sát được:
-Kết quả mong muốn:
-Tình huống minh họa / bằng chứng:
-Mức tác động và thời hạn thực (nếu có):
-Có sự cố đang xảy ra không? Dấu hiệu:
-Mục tương tự hoặc phụ thuộc:
-Điều cần làm rõ:
-Người phụ trách triage:
-Ngày phản hồi quyết định:
-~~~
-
-### 14.2. Mẫu quyết định cho mục cũ hoặc trùng
+### 14.1. Request intake template
 
 ~~~text
-Mục:
-Ngày xem lại:
-Bằng chứng giá trị gần nhất:
-Đối tượng còn gặp vấn đề:
-Có mục cùng kết quả? Mã:
-Chi tiết cần bảo toàn:
-Quyết định: giữ / ưu tiên lại / chia / trì hoãn / liên kết / đóng
-Lý do và tác động:
-Ai ra quyết định:
-Điều kiện mở lại / ngày xem lại:
-Cách phản hồi cho người gửi:
+ID / LINK:
+Date received:
+Feedback source:
+Affected role / user:
+Observed problem:
+Desired outcome:
+Illustrative scenario / evidence:
+Impact level & real deadline (if any):
+Active incident occurring? Symptoms:
+Similar items or dependencies:
+Open questions to clarify:
+Triage owner:
+Decision response date:
 ~~~
 
-### 14.3. Mẫu ghi nhận việc ngoài luồng
+### 14.2. Aged or duplicate item decision template
 
 ~~~text
-Ngày và nguồn:
-Mô tả việc phát sinh:
-Khẩn cấp? Theo tiêu chí nào:
-Người điều phối / người thực hiện:
-Thời điểm bắt đầu và kết thúc:
-Công việc hiện tại bị dừng hoặc thay đổi:
-Tác động Sprint Goal / WIP / người dùng:
-Kiểm tra chất lượng hoặc xác minh xử lý:
-Điều học được:
-Cách tránh lặp lại hoặc giảm chi phí lần sau:
+Item:
+Review date:
+Most recent value evidence:
+Users still affected:
+Item with identical outcome? ID:
+Details to preserve:
+Decision: keep / re-prioritize / split / defer / link / close
+Rationale & impact:
+Decision-maker:
+Reopen trigger / review date:
+How to reply to submitter:
 ~~~
 
-Các mẫu này chỉ cần đủ thông tin để ra quyết định; không nên biến chúng thành thủ tục mất nhiều công hơn bản thân một công việc nhỏ.
+### 14.3. Unplanned work log template
 
-## 15. Checklist duy trì backlog khỏe mạnh
+~~~text
+Date & source:
+Description of emergent work:
+Urgent? By which criterion:
+Coordinator / implementer:
+Start and end time:
+Active work paused or changed:
+Impact on Sprint Goal / WIP / users:
+Quality check or fix verification:
+Lesson learned:
+How to prevent recurrence or lower future cost:
+~~~
 
-- [ ] Có thể tra cứu và liên kết yêu cầu từ các kênh tiếp nhận về một nơi ra quyết định ưu tiên.
-- [ ] Mỗi yêu cầu quan trọng nêu rõ người dùng/vấn đề, kết quả mong muốn và nguồn phản hồi.
-- [ ] Thứ tự ưu tiên thể hiện lựa chọn thực tế, không phải mọi mục đều gắn “High”.
-- [ ] Những mục lâu chưa xác nhận giá trị có chính sách xem lại theo bối cảnh.
-- [ ] Không tự động xóa yêu cầu chỉ vì lâu ngày chưa làm.
-- [ ] Các yêu cầu trùng được liên kết với một mục đại diện và vẫn giữ tình huống/nguồn phản hồi.
-- [ ] Các yêu cầu chỉ giống chủ đề nhưng khác vai trò, quyền hoặc tiêu chí không bị gom bừa.
-- [ ] Công việc ngoài luồng có ảnh hưởng đáng kể được ghi nhận và đưa vào điều phối.
-- [ ] Có chính sách phân biệt yêu cầu thông thường, yêu cầu gấp và sự cố khẩn cấp.
-- [ ] Khi thêm việc gấp, nhóm nói rõ hạng mục nào phải dời, giảm phạm vi hoặc dừng.
-- [ ] Sprint Goal hoặc chính sách Kanban được kiểm tra lại khi có thay đổi ưu tiên.
-- [ ] Có người chịu trách nhiệm quyết định, phản hồi cho bên yêu cầu và điều kiện xem lại.
-- [ ] Chỉ số backlog được giải thích cùng WIP, thời gian chờ, chất lượng và giá trị người dùng.
-- [ ] Retrospective hoặc nhịp cải tiến định kỳ xem nguyên nhân việc ngoài luồng lặp lại.
-- [ ] Mọi thay đổi chính sách được thử trong phạm vi hợp lý và kiểm tra kết quả thực tế.
+These templates only need enough data to support decisions; never make paperwork heavier than a small task itself.
 
-**Kiểm soát yêu cầu cũ, trùng lặp và công việc ngoài luồng** là quá trình giữ backlog **đáng tin, có thể ra quyết định và thích ứng được**. Khi nhóm biết yêu cầu nào còn giá trị, nhu cầu nào thực chất là một, việc phát sinh nào thực sự khẩn và điều gì phải thay đổi trong kế hoạch, họ có thể tập trung năng lực vào phần mềm có ích, giao sản phẩm tăng dần và học từ phản hồi thay vì bị cuốn theo một danh sách công việc ngày càng dài.
+## 15. Healthy backlog maintenance checklist
+
+- [ ] Requests across intake channels can be traced and linked to one priority decision point.
+- [ ] Key requests state user/problem, desired outcome, and feedback source.
+- [ ] Priority ordering reflects real choices rather than marking everything “High.”
+- [ ] Items lacking recent value confirmation follow context-appropriate review policies.
+- [ ] Requests are never auto-deleted purely due to age.
+- [ ] Duplicates link to a canonical item while retaining scenarios and feedback sources.
+- [ ] Items sharing only a topic yet differing in role, permissions, or criteria are not blindly merged.
+- [ ] Significant unplanned work is recorded and brought into coordination.
+- [ ] Policies separate standard requests, time-sensitive needs, and urgent incidents.
+- [ ] Adding urgent work explicitly identifies what gets deferred, trimmed, or paused.
+- [ ] Sprint Goal or Kanban policies are revisited whenever priorities shift.
+- [ ] Clear decision owners, submitter feedback loops, and review triggers exist.
+- [ ] Backlog metrics are interpreted alongside WIP, wait times, quality, and user value.
+- [ ] Retrospectives or regular improvement cadences inspect why unplanned work recurs.
+- [ ] Policy changes are tested in reasonable scope and checked against real outcomes.
+
+**Controlling aged items, duplicates, and unplanned work** keeps a backlog **trustworthy, actionable, and adaptive**. When teams know which requests still hold value, which needs are truly the same, which interruptions are genuinely urgent, and what must shift in plans, they focus capacity on useful software, deliver incrementally, and learn from feedback instead of drowning in an endlessly growing task list.

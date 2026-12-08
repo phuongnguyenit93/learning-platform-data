@@ -1,30 +1,30 @@
-# Khi nào cần plugin riêng thay vì cấu hình plugin có sẵn trong Maven?
+# When Do You Need a Custom Plugin Instead of Configuring an Existing Plugin in Maven?
 
-## 1. Vấn đề cần quyết định
+## 1. The Decision to Make
 
-Maven chủ yếu thực hiện build thông qua **plugin goals**. Compiler Plugin biên dịch source; Surefire Plugin chạy tests; Resources Plugin xử lý tài nguyên; JAR Plugin tạo artifact. Các plugin này đã có tham số, goals và executions đủ đáp ứng phần lớn yêu cầu build Java.
+Maven primarily executes builds through **plugin goals**. The Compiler Plugin compiles source code; the Surefire Plugin runs tests; the Resources Plugin processes resources; the JAR Plugin creates artifacts. These plugins already provide parameters, goals, and executions sufficient for most Java build requirements.
 
-Khi phát sinh nghiệp vụ mới, nhóm phát triển có nhiều lựa chọn: cấu hình một plugin có sẵn, phối hợp các plugins, chia sẻ cấu hình bằng parent POM, gọi một CLI tool, viết một Enforcer rule, hoặc **phát triển Maven plugin riêng**. Chọn nhầm giải pháp thường khiến build quá phức tạp, khó debug và tăng chi phí bảo trì.
+When a new requirement arises, the development team has several options: configure an existing plugin, combine plugins, share configuration via a parent POM, invoke a CLI tool, write an Enforcer rule, or **develop a custom Maven plugin**. Choosing the wrong solution often makes the build overly complex, hard to debug, and expensive to maintain.
 
-**Nguyên tắc:** chỉ phát triển plugin riêng khi có **behavior mới có giá trị tái sử dụng** và lợi ích tích hợp sâu với Maven vượt quá chi phí bảo trì. Một POM dài hay một plugin option khó tìm **không tự là lý do đủ**.
+**Rule of thumb:** only develop a custom plugin when there is **reusable new behavior** and the benefit of deep Maven integration outweighs the maintenance cost. A long POM or a hard-to-find plugin option **is not by itself a sufficient reason**.
 
-Bài này cung cấp tiêu chí ra quyết định, cách tìm khả năng có sẵn, đánh đổi theo quy mô, cùng ví dụ đầy đủ Maven 3.9.x/Java 17. Ví dụ là một **release policy Maven plugin** kiểm tra quan hệ giữa Maven project version và metadata trong file cấu hình. Các file có thể copy thành dự án thực hành gồm POM plugin, Java Mojo, validation logic, JUnit tests, POM consumer, policy và Main Java.
+This article provides decision criteria, ways to discover existing capabilities, trade-offs by scale, along with a complete Maven 3.9.x / Java 17 example. The example is a **release policy Maven plugin** that checks the relationship between the Maven project version and metadata in a configuration file. The files that can be copied into a hands-on project include the plugin POM, Java Mojo, validation logic, JUnit tests, consumer POM, policy file, and Main Java class.
 
-## 2. Cần hiểu plugin, goal, phase và execution
+## 2. Understanding Plugin, Goal, Phase, and Execution
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 | --- | --- | --- |
-| Plugin | Artifact chứa một hay nhiều Maven goals | `maven-compiler-plugin` |
-| Mojo/goal | Một hành động plugin cung cấp | `compiler:compile` |
-| Lifecycle phase | Mốc điều phối build | `validate`, `compile`, `test`, `package`, `verify` |
-| Execution | Gắn một goal với phase và cấu hình | Chạy `enforcer:enforce` ở `validate` |
-| Parameter | Dữ liệu plugin cho phép tùy biến | `release=17` |
-| `build/plugins` | Plugin/goal project thực sự sử dụng | Compiler, Surefire |
-| `pluginManagement` | Quản lý version/default config, không tự sinh execution mới | Corporate parent |
-| `packaging=maven-plugin` | Loại Maven project dùng để xây một plugin JAR | Custom goal |
-| Core extension | Mở rộng Maven core/session, khác ordinary build plugin | Tracing/lifecycle extension |
+| Plugin | Artifact containing one or more Maven goals | `maven-compiler-plugin` |
+| Mojo/goal | An action provided by a plugin | `compiler:compile` |
+| Lifecycle phase | Build coordination milestone | `validate`, `compile`, `test`, `package`, `verify` |
+| Execution | Binds a goal to a phase and configuration | Running `enforcer:enforce` at `validate` |
+| Parameter | Data that a plugin allows customizing | `release=17` |
+| `build/plugins` | Plugins/goals actually used by the project | Compiler, Surefire |
+| `pluginManagement` | Manages versions/default config, does not automatically create new executions | Corporate parent |
+| `packaging=maven-plugin` | Maven project type used to build a plugin JAR | Custom goal |
+| Core extension | Extends Maven core/session, distinct from an ordinary build plugin | Tracing/lifecycle extension |
 
-Ví dụ khi chỉ muốn Java 17:
+Example when you only want Java 17:
 
 ```xml
 <plugin>
@@ -37,81 +37,81 @@ Ví dụ khi chỉ muốn Java 17:
 </plugin>
 ```
 
-Đây là **plugin configuration fragment**, không phải POM hoàn chỉnh. Không cần viết một plugin mới để gọi compiler với Java 17.
+This is a **plugin configuration fragment**, not a complete POM. There is no need to write a new plugin just to invoke the compiler with Java 17.
 
-### Phân biệt mục tiêu của parent POM
+### Distinguishing the Role of a Parent POM
 
-Nếu nhiều repository cần cùng Maven/JDK versions, Surefire options, plugin versions hay quality checks, tạo một **parent POM** có pluginManagement/executions thường dễ hơn xây plugin Java riêng. Parent chỉ chia sẻ **cấu hình**; viết Mojo chỉ hợp lý nếu cần thêm **logic thực thi mới**.
+If multiple repositories need the same Maven/JDK versions, Surefire options, plugin versions, or quality checks, creating a **parent POM** with `pluginManagement`/executions is usually easier than building a custom Java plugin. A parent POM only shares **configuration**; writing a Mojo only makes sense if you need to add **new execution logic**.
 
-`<pluginManagement>` khác `<build><plugins>`: quản lý version không tự làm goal chạy trong lifecycle trừ khi goal được default binding hoặc project instantiate/bind.
+`<pluginManagement>` differs from `<build><plugins>`: managing a version does not automatically cause a goal to run in the lifecycle unless the goal is bound by default or instantiated/bound by the project.
 
-## 3. Thứ tự các giải pháp nên xét
+## 3. Order of Solutions to Consider
 
-Khi gặp một yêu cầu build mới, thử theo thứ tự từ chi phí thấp tới cao:
+When facing a new build requirement, evaluate options in order from lowest to highest cost:
 
-1. **Tìm option/goal trong plugin đang dùng.** Xem documentation và `help:describe -Ddetail`. Một parameter có thể giải quyết ngay.
-2. **Thêm execution cho goal sẵn có.** Nếu đúng hành động nhưng chạy sai phase, dùng `<executions><execution><phase>...`.
-3. **Dùng parent POM/pluginManagement/profiles.** Khi mục tiêu là áp dụng nhất quán nhiều modules/repos.
-4. **Kết hợp plugins có sẵn.** Ví dụ Resources + Compiler, Build Helper + Source Plugin, JAR/Assembly/Shade, Enforcer + Dependency Plugin.
-5. **Tách một CLI/script có thể test.** Khi tác vụ không cần Maven model, chỉ dùng cục bộ hoặc phù hợp công cụ ngoài Maven.
-6. **Viết custom Enforcer rule.** Khi công việc chủ yếu là kiểm một policy và fail/pass.
-7. **Viết custom Maven plugin.** Khi cần nhiều goals, lifecycle integration, project/artifact context, reusable build behavior và parameter contract.
-8. **Viết core extension.** Chỉ khi ordinary Mojo không đủ vì phải can thiệp Maven core/session/event/resolution; độ phức tạp lớn hơn.
+1. **Look for an option/goal in the plugin already in use.** Check documentation and `help:describe -Ddetail`. A single parameter may solve it immediately.
+2. **Add an execution for an existing goal.** If the action is right but runs in the wrong phase, use `<executions><execution><phase>...`.
+3. **Use a parent POM/`pluginManagement`/profiles.** When the goal is consistent application across multiple modules/repos.
+4. **Combine existing plugins.** For example, Resources + Compiler, Build Helper + Source Plugin, JAR/Assembly/Shade, Enforcer + Dependency Plugin.
+5. **Extract a testable CLI/script.** When the task does not need the Maven model, is only used locally, or fits an external tool outside Maven.
+6. **Write a custom Enforcer rule.** When the job is primarily checking a policy and failing/passing.
+7. **Write a custom Maven plugin.** When you need multiple goals, lifecycle integration, project/artifact context, reusable build behavior, and a parameter contract.
+8. **Write a core extension.** Only when an ordinary Mojo is insufficient because you must intercept Maven core/session/events/resolution; complexity is significantly higher.
 
-**Lợi ích của cách tiếp cận này:** chọn công cụ ít quyền hạn nhất và đơn giản nhất mà vẫn đáp ứng requirement, thay vì bắt build team bảo trì một Maven API mới chỉ để chạy một script.
+**Benefit of this approach:** choose the simplest, least-privileged tool that still satisfies the requirement, rather than forcing the build team to maintain a new Maven API just to run a script.
 
-## 4. Ma trận chọn giải pháp
+## 4. Solution Selection Matrix
 
-| Yêu cầu thực tế | Giải pháp ưu tiên | Khi nào plugin riêng đáng xem |
+| Practical Requirement | Preferred Solution | When a Custom Plugin Is Worth Considering |
 | --- | --- | --- |
-| Chốt Java release, compiler flags | Maven Compiler Plugin | Khi cần code generation/integration không có sẵn |
-| Giới hạn Maven/JDK/dependency versions | Maven Enforcer Plugin | Nếu policy nhiều bước không thể diễn đạt bằng rules |
-| Chạy unit và integration tests | Surefire/Failsafe Plugin | Nếu test protocol mới không được hỗ trợ |
-| Copy/filter resource | Maven Resources Plugin | Nếu phải biến đổi dữ liệu domain-specific |
-| Thêm generated source directory | Build Helper Maven Plugin | Nếu phải tự sinh nội dung source |
-| Đóng JAR/WAR hoặc fat JAR | JAR/WAR/Shade/Assembly | Nếu output format thực sự mới |
-| Copy dependency artifacts | Maven Dependency Plugin | Khi cần xuất artifact domain-specific |
-| Chia sẻ 10 plugin versions | Parent POM và pluginManagement | Thường không cần custom plugin |
-| Chạy tool ngoài Maven | exec-maven-plugin/maven-antrun-plugin | Khi nhiều scripts rải rác thành workflow khó kiểm |
-| Cấm các release policy trái quy định | Built-in/custom Enforcer rule | Khi cần độc lập goal hoặc Maven model/artifact integration sâu |
-| Sinh report và attach artifact riêng | Tìm plugin tương ứng | Có thể hợp lý với custom Mojo |
-| Intercept Maven core/session | Core extension có sẵn | Đây là loại mở rộng khác, không phải plugin goal |
+| Pin Java release, compiler flags | Maven Compiler Plugin | When code generation/integration unavailable elsewhere is needed |
+| Restrict Maven/JDK/dependency versions | Maven Enforcer Plugin | If a multi-step policy cannot be expressed with rules |
+| Run unit and integration tests | Surefire/Failsafe Plugin | If a new test protocol is not supported |
+| Copy/filter resources | Maven Resources Plugin | If domain-specific data transformation is required |
+| Add a generated source directory | Build Helper Maven Plugin | If source content itself must be generated |
+| Package JAR/WAR or fat JAR | JAR/WAR/Shade/Assembly | If the output format is genuinely new |
+| Copy dependency artifacts | Maven Dependency Plugin | When domain-specific artifact export is needed |
+| Share 10 plugin versions | Parent POM and `pluginManagement` | Usually no custom plugin needed |
+| Run an external tool outside Maven | `exec-maven-plugin`/`maven-antrun-plugin` | When scattered scripts turn into a hard-to-verify workflow |
+| Prohibit non-compliant release policies | Built-in/custom Enforcer rule | When standalone goals or deep Maven model/artifact integration are needed |
+| Generate reports and attach custom artifacts | Find a corresponding plugin | May be justified with a custom Mojo |
+| Intercept Maven core/session | Existing core extension | This is a different extension type, not a plugin goal |
 
-**Cần xem actual plugin version và goal documentation.** Một chức năng có thể đã xuất hiện trong plugin mới; đừng tái lập logic vì đang đọc tài liệu của version cũ.
+**Check the actual plugin version and goal documentation.** A feature may already exist in a newer plugin version; do not reimplement logic just because you are reading documentation for an older version.
 
-## 5. Kiểm tra plugin hiện có trước khi tạo project mới
+## 5. Checking Existing Plugins Before Creating a New Project
 
-### 5.1. Đọc help:describe
+### 5.1. Reading `help:describe`
 
-Ví dụ xem tham số Compiler Plugin:
+Example viewing Compiler Plugin parameters:
 
 ```bash
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.2:describe -Dplugin=org.apache.maven.plugins:maven-compiler-plugin:3.14.1 -Dgoal=compile -Ddetail
 ```
 
-Maven Help Plugin cho biết goals, tham số, user properties và default values theo plugin descriptor.
+The Maven Help Plugin reports goals, parameters, user properties, and default values according to the plugin descriptor.
 
-Đọc thêm web documentation đúng version vì:
-- Parameter có thể đổi default;
-- Một goal có thể được bind sẵn bởi packaging;
-- Plugin version cũ có thể không hỗ trợ option mới;
-- Một parameter có thể áp dụng cho goal A nhưng không có ở goal B.
+Also check the web documentation for the exact version because:
+- A parameter's default may change;
+- A goal may already be bound by default by the packaging;
+- An older plugin version may not support a new option;
+- A parameter may apply to goal A but not exist on goal B.
 
-### 5.2. Xem effective POM
+### 5.2. Inspecting the Effective POM
 
 ```bash
 mvn -B -ntp help:effective-pom -Doutput=effective-pom.xml
 ```
 
-Dùng để xác minh inheritance và active profiles. Nó không tự chứng minh goal đã chạy. Xem thêm Maven build log để biết plugin executions thực tế.
+Use this to verify inheritance and active profiles. It does not by itself prove that a goal actually ran. Check the Maven build log as well to see actual plugin executions.
 
-### 5.3. Đánh giá plugin bên thứ ba
+### 5.3. Evaluating Third-Party Plugins
 
-Một community plugin đáng dùng khi có release hợp lệ, source/repository đáng tin, license rõ, compatibility Maven/JDK, issue tracker và security fixes. Không chọn một plugin bỏ hoang hoặc lấy từ repository lạ chỉ vì rút ngắn được vài dòng XML.
+A community plugin is worth using when it has valid releases, a trustworthy source/repository, a clear license, Maven/JDK compatibility, an issue tracker, and security fixes. Do not pick an abandoned plugin or one from an unknown repository just to save a few lines of XML.
 
-## 6. Ví dụ nên cấu hình Enforcer, không viết plugin mới
+## 6. Example Where You Should Configure Enforcer Instead of Writing a New Plugin
 
-Một tổ chức yêu cầu JDK từ 17 và Maven từ 3.9 trở lên. Maven Enforcer đã có built-in rules:
+An organization requires JDK 17+ and Maven 3.9+. Maven Enforcer already has built-in rules:
 
 ```xml
 <plugin>
@@ -140,53 +140,53 @@ Một tổ chức yêu cầu JDK từ 17 và Maven từ 3.9 trở lên. Maven En
 </plugin>
 ```
 
-Đây là fragment thêm vào `<build><plugins>` của một POM, không phải file POM độc lập. Không nên tạo `CheckJdkMojo` riêng chỉ để kiểm điều kiện trên.
+This is a fragment added to `<build><plugins>` of a POM, not a standalone POM file. Do not create a custom `CheckJdkMojo` just to check the conditions above.
 
-Những yêu cầu như giữ test coverage, chạy Checkstyle, build source JAR, tạo Javadoc JAR hoặc thêm source root cũng nên bắt đầu bằng các plugins hiện có.
+Requirements such as enforcing test coverage, running Checkstyle, building a source JAR, generating a Javadoc JAR, or adding a source root should also start with existing plugins.
 
-## 7. Khi nào custom plugin thật sự hợp lý?
+## 7. When Is a Custom Plugin Truly Justified?
 
-Một plugin mới có cơ sở khi nhiều yếu tố sau cùng đúng:
+A new plugin is justified when several of the following hold together:
 
-- **Logic doanh nghiệp mới:** Không có built-in plugin/goal diễn đạt trọn behavior cần thiết.
-- **Gắn chặt Maven:** Cần project version, project basedir, artifact metadata, lifecycle phase, attached outputs hoặc reactor context.
-- **Dùng nhiều repository:** Muốn policy/code dùng chung và upgrade theo một artifact version.
-- **Parameter API rõ:** Người dùng có thể cấu hình hoặc override một số option hợp lệ.
-- **Failure semantics rõ:** Maven fail khi vi phạm, có thông báo chỉ ra cách sửa.
-- **Output deterministic:** Không âm thầm ghi clock/user/path/random vào artifacts.
-- **Chi phí kiểm thử chấp nhận được:** Có unit và integration tests, kiểm Maven/JDK compatibility.
-- **Có ownership:** Có người phụ trách security, release, migration, versioning và hỗ trợ users.
+- **New domain logic:** No built-in plugin/goal expresses the full required behavior.
+- **Tightly coupled to Maven:** Needs project version, project basedir, artifact metadata, lifecycle phase, attached outputs, or reactor context.
+- **Used across many repositories:** Need to share policy/code and upgrade it via a single artifact version.
+- **Clear parameter API:** Users can configure or override a valid set of options.
+- **Clear failure semantics:** Maven fails on violation with a message indicating how to fix it.
+- **Deterministic output:** Does not silently write clock/user/path/random data into artifacts.
+- **Acceptable testing cost:** Has unit and integration tests, verifying Maven/JDK compatibility.
+- **Clear ownership:** Someone is responsible for security, releases, migration, versioning, and user support.
 
-### Những dấu hiệu KHÔNG nên viết plugin
+### Signs You Should NOT Write a Plugin
 
-Nếu chỉ một lệnh Linux ở một repo, chưa rõ requirement, không có owner, hoặc built-in Enforcer rule giải quyết sạch, plugin riêng có thể gây nhiều chi phí hơn giá trị.
+If it is just a single Linux command in one repo, requirements are unclear, there is no owner, or a built-in Enforcer rule solves it cleanly, a custom plugin will likely cost more than it is worth.
 
-**Câu hỏi quyết định:** Logic đang thiếu thuộc *Maven behavior* hay chỉ là *một script có thể chạy ở bất cứ đâu*?
+**Decision question:** Does the missing logic belong to *Maven behavior* or is it simply *a script that could run anywhere*?
 
-## 8. Bài thực hành: một policy đủ đặc thù để minh họa plugin
+## 8. Hands-on Lab: A Policy Specific Enough to Illustrate a Plugin
 
-Giả sử team quy định:
+Suppose a team mandates:
 
-- Mỗi project có file `config/release-policy.properties`.
-- `release.channel` chỉ nhận `stable` hoặc `preview`.
-- Version Maven kết thúc `-SNAPSHOT` phải dùng `preview`.
-- Version không kết thúc `-SNAPSHOT` phải dùng `stable`.
-- `release.owner` phải là ID đội hợp lệ, bắt đầu bằng chữ thường; phần còn lại cho phép chữ thường, số và dấu nối.
+- Every project has a `config/release-policy.properties` file.
+- `release.channel` only accepts `stable` or `preview`.
+- A Maven version ending in `-SNAPSHOT` must use `preview`.
+- A version not ending in `-SNAPSHOT` must use `stable`.
+- `release.owner` must be a valid team ID starting with a lowercase letter; the rest allows lowercase letters, digits, and hyphens.
 
-Đây là **policy ví dụ**, không phải quy định Maven. Nó phối hợp metadata project version, nội dung file và một business rule nhiều điều kiện. Vẫn có thể triển khai bằng **custom Enforcer rule**, nhưng ở đây ta cố ý tạo một Mojo độc lập để học Maven plugin packaging và lifecycle.
+This is an **example policy**, not a Maven standard rule. It combines project version metadata, file contents, and a multi-condition business rule. It could still be implemented as a **custom Enforcer rule**, but here we intentionally create a standalone Mojo to learn Maven plugin packaging and lifecycle.
 
-Ma trận kỳ vọng:
+Expected matrix:
 
-| Project version | Channel | Owner | Kết quả |
+| Project version | Channel | Owner | Result |
 | --- | --- | --- | --- |
 | `1.0.0` | `stable` | `platform` | PASS |
 | `1.1.0-SNAPSHOT` | `preview` | `platform` | PASS |
 | `1.0.0` | `preview` | `platform` | FAIL |
 | `1.1.0-SNAPSHOT` | `stable` | `platform` | FAIL |
-| `1.0.0` | `stable` | trống | FAIL |
-| `1.0.0` | file không tồn tại | — | FAIL |
+| `1.0.0` | `stable` | empty | FAIL |
+| `1.0.0` | missing file | — | FAIL |
 
-### 8.1. Cấu trúc workspace
+### 8.1. Workspace Structure
 
 ```text
 plugin-lab/
@@ -204,11 +204,11 @@ plugin-lab/
     └── src/main/java/com/example/app/Main.java
 ```
 
-Hai thư mục là **hai Maven projects độc lập**. Không có một root aggregator POM. Cần install hoặc publish plugin trước khi consumer resolve được goal.
+The two directories are **two independent Maven projects**. There is no root aggregator POM. You must install or publish the plugin before the consumer can resolve the goal.
 
-### 8.2. POM hoàn chỉnh của plugin
+### 8.2. Complete Plugin POM
 
-Tạo `release-policy-maven-plugin/pom.xml`:
+Create `release-policy-maven-plugin/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -270,19 +270,19 @@ Tạo `release-policy-maven-plugin/pom.xml`:
 </project>
 ```
 
-Đây là **POM đầy đủ**, có thể dùng với Maven 3.9.x và JDK 17 cùng repositories cho các artifacts đã ghim.
+This is a **complete POM**, usable with Maven 3.9.x and JDK 17 with repositories configured for the pinned artifacts.
 
-Điểm quan trọng:
-- Packaging `maven-plugin` khác `jar` thông thường.
-- `maven-plugin-api` cung cấp `AbstractMojo`, `MojoFailureException`, `MojoExecutionException`.
-- `maven-plugin-annotations` cung cấp `@Mojo`, `@Parameter`, `LifecyclePhase`.
-- Hai dependencies cho Maven Plugin API/annotations dùng `provided`, tránh đóng chúng như runtime dependencies của plugin.
-- Maven Plugin Plugin `3.16.0` sinh plugin descriptor trong `process-classes` theo Maven plugin lifecycle.
-- Maven Compiler Plugin ghim Java release 17, nghĩa là plugin **cần runtime JDK 17+** khi chạy trong Maven process.
-- Surefire chạy JUnit tests ở giai đoạn test.
-- Dù Maven Plugin API `3.9.16` là lựa chọn cho ví dụ, dự án production phải test mức Maven core tối thiểu và Maven 4 nếu tuyên bố support.
+Key points:
+- Packaging `maven-plugin` differs from standard `jar`.
+- `maven-plugin-api` provides `AbstractMojo`, `MojoFailureException`, and `MojoExecutionException`.
+- `maven-plugin-annotations` provides `@Mojo`, `@Parameter`, and `LifecyclePhase`.
+- Both dependencies for the Maven Plugin API/annotations use `provided`, avoiding bundling them as runtime dependencies of the plugin.
+- Maven Plugin Plugin `3.16.0` generates the plugin descriptor during `process-classes` per the Maven plugin lifecycle.
+- Maven Compiler Plugin pins Java release 17, meaning the plugin **requires a JDK 17+ runtime** when running inside the Maven process.
+- Surefire runs JUnit tests in the test phase.
+- Although Maven Plugin API `3.9.16` is chosen for the example, production projects must test the minimum supported Maven core version and Maven 4 if support is claimed.
 
-### 8.3. Tách business logic khỏi Maven: PolicyValidator.java
+### 8.3. Separating Business Logic from Maven: `PolicyValidator.java`
 
 File `release-policy-maven-plugin/src/main/java/com/example/build/policy/PolicyValidator.java`:
 
@@ -340,17 +340,17 @@ public final class PolicyValidator {
 }
 ```
 
-Đây là **Java 17 compilable**. Không cần Maven container để unit-test phần business rule, vì logic chỉ đọc một `Path`, `String projectVersion` và ném exceptions cho cases không hợp lệ.
+This is **compilable Java 17**. No Maven container is required to unit-test the business rule, because the logic only reads a `Path` and `String projectVersion` and throws exceptions for invalid cases.
 
-Các điểm kỹ thuật:
-- `Properties.load(Reader)` đọc từ `Reader` UTF-8 đã cấu hình.
-- So chuỗi bằng `"stable".equals(...)` để tránh NullPointerException.
-- `-SNAPSHOT` là suffix của ví dụ. Nếu tổ chức có qualifier khác, cần mở rộng policy rõ.
-- Không log toàn bộ file vì một policy file production có thể chứa dữ liệu nhạy cảm.
-- Không tạo output ngẫu nhiên nên kiểm tra này deterministic nếu đầu vào ổn định.
-- Nếu policy đòi reject duplicate properties, cần parser strict riêng; `Properties` mặc định có thể ghi đè key trùng. Đây là giới hạn đã biết của ví dụ.
+Technical notes:
+- `Properties.load(Reader)` reads from the configured UTF-8 `Reader`.
+- String comparison uses `"stable".equals(...)` to avoid `NullPointerException`.
+- `-SNAPSHOT` is the example suffix. If an organization uses other qualifiers, the policy must be extended explicitly.
+- Do not log the entire file because a production policy file might contain sensitive data.
+- Produces no random output, so this check is deterministic for stable inputs.
+- If the policy requires rejecting duplicate properties, a dedicated strict parser is needed; `Properties` by default silently overwrites duplicate keys. This is a known limitation of the example.
 
-### 8.4. Adapter cho Maven: CheckPolicyMojo.java
+### 8.4. Adapter for Maven: `CheckPolicyMojo.java`
 
 File `release-policy-maven-plugin/src/main/java/com/example/build/policy/CheckPolicyMojo.java`:
 
@@ -406,25 +406,25 @@ public final class CheckPolicyMojo extends AbstractMojo {
 }
 ```
 
-**Vai trò các annotations:**
+**Role of the annotations:**
 
-| Annotation/API | Tác dụng |
+| Annotation/API | Effect |
 | --- | --- |
-| `@Mojo(name="check-policy")` | Đăng ký một Maven goal |
-| `defaultPhase=LifecyclePhase.VALIDATE` | Chỉ ra phase mặc định của goal khi được bind |
-| `threadSafe=true` | Tuyên bố goal an toàn cho parallel Maven khi implementation thực sự không dùng shared mutable state |
-| `@Parameter(property="releasePolicy.file")` | Cho phép override file bằng Maven property |
-| `${project.basedir}` | Đường dẫn file tương đối consumer project |
-| `${project.version}` | Lấy version từ Maven project model |
-| `getLog().info(...)` | Log qua API Maven, không `System.out.println` |
-| `MojoFailureException` | Vi phạm policy, expected build failure |
-| `MojoExecutionException` | I/O unexpected, lỗi execution |
+| `@Mojo(name="check-policy")` | Registers a Maven goal |
+| `defaultPhase=LifecyclePhase.VALIDATE` | Indicates the default phase of the goal when bound |
+| `threadSafe=true` | Declares the goal safe for parallel Maven when the implementation genuinely uses no shared mutable state |
+| `@Parameter(property="releasePolicy.file")` | Allows overriding the file via a Maven property |
+| `${project.basedir}` | File path relative to the consumer project |
+| `${project.version}` | Retrieves the version from the Maven project model |
+| `getLog().info(...)` | Logs via the Maven API instead of `System.out.println` |
+| `MojoFailureException` | Policy violation, expected build failure |
+| `MojoExecutionException` | Unexpected I/O, execution error |
 
-**Quan trọng:** `@Mojo(defaultPhase=VALIDATE)` **không tự khiến mọi Maven project chạy goal đó**. Consumer cần khai báo plugin execution trong POM hoặc gọi full-coordinate goal trên command line.
+**Important:** `@Mojo(defaultPhase=VALIDATE)` **does not automatically cause every Maven project to run that goal**. The consumer must declare a plugin execution in its POM or invoke the full-coordinate goal on the command line.
 
-**Thread safety:** Implementation chỉ đọc file của chính project và không dùng static mutable state, nên `threadSafe=true` hợp lý cho ví dụ. Một plugin ghi cùng shared file từ nhiều module không được công bố thread-safe chỉ vì có annotation.
+**Thread safety:** The implementation only reads a file belonging to the current project and uses no static mutable state, so `threadSafe=true` is appropriate for the example. A plugin that writes to the same shared file from multiple modules must not be declared thread-safe merely by adding the annotation.
 
-### 8.5. Unit tests: PolicyValidatorTest.java
+### 8.5. Unit Tests: `PolicyValidatorTest.java`
 
 File `release-policy-maven-plugin/src/test/java/com/example/build/policy/PolicyValidatorTest.java`:
 
@@ -491,41 +491,41 @@ class PolicyValidatorTest {
 }
 ```
 
-**Năm tests** gồm hai success cases và ba expected failure cases. `@TempDir` giúp mỗi test thao tác trong folder riêng. Đây là logic unit tests; chúng chưa kiểm Maven plugin descriptor, parameter injection hoặc lifecycle binding — phải chạy thêm một consumer project.
+**Five tests** consisting of two success cases and three expected failure cases. `@TempDir` lets each test operate in its own folder. These are logic unit tests; they do not yet verify the Maven plugin descriptor, parameter injection, or lifecycle binding — you must also run a consumer project.
 
-### 8.6. Build, test và install plugin
+### 8.6. Building, Testing, and Installing the Plugin
 
-Đứng tại `plugin-lab`:
+From `plugin-lab`:
 
 ```bash
 mvn -B -ntp -f release-policy-maven-plugin/pom.xml clean install
 ```
 
-Khi môi trường/repositories phù hợp, kỳ vọng:
-- Compile hai classes plugin/validator.
-- Chạy **5 JUnit tests**, 0 failures/errors.
-- Tạo descriptor qua `maven-plugin-plugin`.
-- Đóng plugin JAR và install cùng POM vào **local Maven repository**.
+With a suitable environment and repositories, expected results:
+- Compiles the two plugin/validator classes.
+- Runs **5 JUnit tests**, 0 failures/errors.
+- Generates the descriptor via `maven-plugin-plugin`.
+- Packages the plugin JAR and installs it alongside the POM into the **local Maven repository**.
 
-Kiểm:
+Verify:
 
 ```bash
 jar tf release-policy-maven-plugin/target/release-policy-maven-plugin-1.0.0.jar
 ```
 
-Phải tìm entry:
+Look for the entry:
 
 ```text
 META-INF/maven/plugin.xml
 ```
 
-File này ánh xạ goals/parameters cho Maven. **Có class `CheckPolicyMojo.class` nhưng thiếu descriptor không đủ để Maven dùng nó như plugin goal.**
+This file maps goals/parameters for Maven. **Having `CheckPolicyMojo.class` without the descriptor is not enough for Maven to use it as a plugin goal.**
 
-Lệnh `mvn install` **không publish remote repository**. Nếu CI ở máy khác, phải publish/pluginRepositories hợp lệ hoặc install từ source trong pipeline.
+Running `mvn install` **does not publish to a remote repository**. If CI runs on another machine, you must publish to a valid repository/`pluginRepositories` or install from source inside the pipeline.
 
-## 9. POM consumer: dùng plugin như một quality gate
+## 9. Consumer POM: Using the Plugin as a Quality Gate
 
-Tạo `sample-app/pom.xml`:
+Create `sample-app/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -570,9 +570,9 @@ Tạo `sample-app/pom.xml`:
 </project>
 ```
 
-Đây là POM consumer **độc lập**, version plugin đã ghim. Plugin dùng ở `<build><plugins>`, **không đặt vào `<dependencies>`** như library JAR.
+This is a **standalone** consumer POM with a pinned plugin version. The plugin is declared under `<build><plugins>`, **not placed in `<dependencies>`** like a library JAR.
 
-Consumer bind goal vào phase `validate` để fail sớm trước compilation. Có thể override file bằng fragment **trong plugin**:
+The consumer binds the goal to the `validate` phase to fail early before compilation. You can override the file with a fragment **inside the plugin**:
 
 ```xml
 <configuration>
@@ -580,18 +580,18 @@ Consumer bind goal vào phase `validate` để fail sớm trước compilation. 
 </configuration>
 ```
 
-Hoặc user property `-DreleasePolicy.file=...`; hãy test precedence của các override quan trọng trong Maven version được hỗ trợ.
+Or via the user property `-DreleasePolicy.file=...`; test the precedence of important overrides in your supported Maven version.
 
-### 9.1. File sample-app/config/release-policy.properties
+### 9.1. File `sample-app/config/release-policy.properties`
 
 ```properties
 release.channel=stable
 release.owner=platform
 ```
 
-Với project version `1.0.0`, policy là hợp lệ.
+With project version `1.0.0`, the policy is valid.
 
-### 9.2. File sample-app/src/main/java/com/example/app/Main.java
+### 9.2. File `sample-app/src/main/java/com/example/app/Main.java`
 
 ```java
 package com.example.app;
@@ -607,23 +607,23 @@ public final class Main {
 }
 ```
 
-Maven plugin chỉ kiểm policy trước compile; nó không tác động vào Java main.
+The Maven plugin only checks the policy before compilation; it does not affect the Java main class.
 
-### 9.3. Chạy consumer
+### 9.3. Running the Consumer
 
-Đã install plugin trước:
+After installing the plugin beforehand:
 
 ```bash
 mvn -B -ntp -f sample-app/pom.xml validate
 ```
 
-Log Maven khi success sẽ chứa:
+The Maven log on success will contain:
 
 ```text
 [INFO] Release policy valid for version 1.0.0
 ```
 
-Đây **chỉ là một dòng log kỳ vọng**, không phải stdout toàn bộ Maven. Mức INFO và format prefix có thể thay đổi theo Maven version.
+This is **only one expected log line**, not the full Maven stdout. The INFO level and prefix format may vary by Maven version.
 
 Build/verify:
 
@@ -631,99 +631,99 @@ Build/verify:
 mvn -B -ntp -f sample-app/pom.xml clean verify
 ```
 
-Chạy Java từ root `plugin-lab`:
+Run Java from the `plugin-lab` root:
 
 ```bash
 java -cp sample-app/target/classes com.example.app.Main
 ```
 
-**Stdout chính xác của Java main:**
+**Exact stdout of Java main:**
 
 ```text
 Hello from sample-app
 ```
 
-Không dùng `java -jar` khi chưa có `Main-Class` manifest; POM này chỉ tạo library-style JAR.
+Do not use `java -jar` when there is no `Main-Class` manifest entry; this POM only produces a library-style JAR.
 
-### 9.4. Thử một policy invalid
+### 9.4. Testing an Invalid Policy
 
-Trong một bản sao thực hành, thay file `.properties` thành:
+In a practice copy, change the `.properties` file to:
 
 ```properties
 release.channel=preview
 release.owner=platform
 ```
 
-Giữ POM version `1.0.0`, chạy:
+Keeping POM version `1.0.0`, run:
 
 ```bash
 mvn -B -ntp -f sample-app/pom.xml validate
 ```
 
-**Kỳ vọng** Maven fail trong `validate` với phần thông báo:
+**Expectation:** Maven fails during `validate` with part of the message:
 
 ```text
 Project version 1.0.0 requires release.channel=stable
 ```
 
-Vì `PolicyValidator` ném `IllegalArgumentException`, Mojo chuyển sang `MojoFailureException`. Đó là **expected policy failure**, không phải Maven dependency-resolution error.
+Because `PolicyValidator` throws `IllegalArgumentException`, the Mojo converts it into `MojoFailureException`. That is an **expected policy failure**, not a Maven dependency-resolution error.
 
-Khôi phục `stable` sau khi test.
+Restore `stable` after testing.
 
-### 9.5. Thử SNAPSHOT hợp lệ
+### 9.5. Testing a Valid SNAPSHOT
 
-Đổi consumer version thành `1.1.0-SNAPSHOT`, policy:
+Change the consumer version to `1.1.0-SNAPSHOT`, policy:
 
 ```properties
 release.channel=preview
 release.owner=platform
 ```
 
-Goal `check-policy` phải PASS, vì `projectVersion.endsWith("-SNAPSHOT")` là true. Đổi lại cả version và channel trước khi làm release production.
+The `check-policy` goal should PASS, because `projectVersion.endsWith("-SNAPSHOT")` is true. Revert both version and channel before doing a production release.
 
-## 10. Kiểm thử plugin ở nhiều tầng
+## 10. Testing a Plugin at Multiple Layers
 
-### Unit tests
+### Unit Tests
 
-`PolicyValidatorTest` đã kiểm domain logic mà không cần Maven process. Lợi ích là tests nhanh, rõ input và expected result.
+`PolicyValidatorTest` tests domain logic without needing a Maven process. The advantage is fast tests with clear inputs and expected results.
 
-### Plugin descriptor và injection
+### Plugin Descriptor and Injection
 
-Sau `mvn package`, xem `META-INF/maven/plugin.xml`, goal `check-policy`, parameters `policyFile` và `projectVersion`. Nếu JAR không chứa descriptor, kiểm `<packaging>maven-plugin</packaging>`, `@Mojo` và Maven Plugin Plugin goal.
+After `mvn package`, inspect `META-INF/maven/plugin.xml`, goal `check-policy`, and parameters `policyFile` and `projectVersion`. If the JAR does not contain the descriptor, check `<packaging>maven-plugin</packaging>`, `@Mojo`, and the Maven Plugin Plugin goal.
 
-Có thể dùng Help Plugin để xem goal đã publish:
+You can use the Help Plugin to inspect the published goal:
 
 ```bash
 mvn -B -ntp -f sample-app/pom.xml org.apache.maven.plugins:maven-help-plugin:3.5.2:describe -Dplugin=com.example.build:release-policy-maven-plugin:1.0.0 -Dgoal=check-policy -Ddetail
 ```
 
-### Integration tests
+### Integration Tests
 
-Cần test trên project consumer thật:
+Test on a real consumer project:
 1. Release + stable: PASS.
 2. SNAPSHOT + preview: PASS.
 3. Release + preview: FAIL.
 4. Missing file: FAIL.
 5. Missing/invalid owner: FAIL.
-6. Custom file override: đúng file.
-7. Multi-module reactor: không lẫn project version/basedir.
-8. Maven/JDK versions mục tiêu: plugin load thành công.
-9. Parallel build nếu tuyên bố `threadSafe=true`.
-10. Không in sensitive file contents vào logs.
+6. Custom file override: correct file.
+7. Multi-module reactor: no cross-module contamination of project version/basedir.
+8. Target Maven/JDK versions: plugin loads successfully.
+9. Parallel build if `threadSafe=true` is declared.
+10. Does not print sensitive file contents to logs.
 
-**Apache Maven Plugin Testing Harness** giúp test Mojo/component injection; từ bản 3.4.0 dự án hỗ trợ JUnit 5 `MojoExtension` và `@MojoTest`. Với plugin production, thêm harness tests ngoài unit và CLI integration tests.
+The **Apache Maven Plugin Testing Harness** helps test Mojo/component injection; starting from 3.4.0 the project supports JUnit 5 `MojoExtension` and `@MojoTest`. For production plugins, add harness tests alongside unit and CLI integration tests.
 
-**Unit test thuần pass không đồng nghĩa Maven plugin chạy được.** Goal descriptor, Maven classloader, POM execution binding và repository lookup vẫn phải kiểm riêng.
+**Passing pure unit tests does not mean the Maven plugin works.** Goal descriptor, Maven classloader, POM execution binding, and repository lookup still must be verified separately.
 
-## 11. Chọn lifecycle phase và cách gọi goal
+## 11. Choosing a Lifecycle Phase and Invoking the Goal
 
-Gọi riêng bằng full coordinates:
+Invoke standalone via full coordinates:
 
 ```bash
 mvn -B -ntp -f sample-app/pom.xml com.example.build:release-policy-maven-plugin:1.0.0:check-policy
 ```
 
-Hoặc bind vào consumer lifecycle:
+Or bind into the consumer lifecycle:
 
 ```xml
 <executions>
@@ -737,238 +737,238 @@ Hoặc bind vào consumer lifecycle:
 </executions>
 ```
 
-Fragment này đã có trong consumer POM. Các phase thường chọn:
-- `validate`: check config/policy không cần classes.
-- `generate-sources`: tạo Java source trước compile.
-- `process-resources`: chuẩn bị resources cho artifact.
-- `package`: xử lý artifact sau packaging.
-- `verify`: kiểm hậu điều kiện sau tests/package.
-- `deploy`: publish; cần đảm bảo credentials, quyền và release semantics.
+This fragment is already in the consumer POM. Common phase choices:
+- `validate`: check config/policy without needing compiled classes.
+- `generate-sources`: generate Java source before compile.
+- `process-resources`: prepare resources for the artifact.
+- `package`: process the artifact after packaging.
+- `verify`: verify post-conditions after tests/packaging.
+- `deploy`: publish; must ensure credentials, permissions, and release semantics.
 
-**Không tạo một Mojo chạy lại `mvn clean verify` qua subprocess rồi tự bind vào `verify`**. Điều này có thể gây build đệ quy, double-execution, deadlock và diagnostics phức tạp. Fork lifecycle là kỹ thuật nâng cao, cần lý do chính đáng.
+**Do not create a Mojo that re-runs `mvn clean verify` via a subprocess and binds itself to `verify`**. This can cause recursive builds, double execution, deadlocks, and complex diagnostics. Forking a lifecycle is an advanced technique requiring strong justification.
 
-## 12. Plugin naming, prefix và distribution
+## 12. Plugin Naming, Prefix, and Distribution
 
-Plugin ngoài Apache Maven nên theo convention `your-prefix-maven-plugin`, ví dụ `release-policy-maven-plugin`.
+Plugins outside Apache Maven should follow the `your-prefix-maven-plugin` convention, e.g., `release-policy-maven-plugin`.
 
-Dạng `maven-your-prefix-plugin` thường được dành cho official Apache Maven plugins (`org.apache.maven.plugins`), không nên đặt như vậy cho custom plugin.
+The `maven-your-prefix-plugin` form is reserved for official Apache Maven plugins (`org.apache.maven.plugins`) and should not be used for custom plugins.
 
-Prefix `release-policy` có thể được suy từ artifactId và metadata của plugin group, nhưng short command:
+The prefix `release-policy` can be inferred from `artifactId` and plugin group metadata, but the short command:
 
 ```bash
 mvn release-policy:check-policy
 ```
 
-không phải lúc nào cũng resolve nếu Maven chưa biết plugin group, chưa có metadata hoặc settings thiếu `pluginGroups`.
+does not always resolve if Maven does not yet know the plugin group, lacks metadata, or settings omit `pluginGroups`.
 
-**Khuyến nghị cho hướng dẫn và CI:** dùng full-coordinate syntax khi chạy lần đầu:
+**Recommendation for guides and CI:** use full-coordinate syntax on initial runs:
 
 ```bash
 mvn com.example.build:release-policy-maven-plugin:1.0.0:check-policy
 ```
 
-### Repositories và pluginRepositories
+### Repositories and `pluginRepositories`
 
-- `<pluginRepositories>` hoặc Maven settings/mirror dùng để tìm **build plugins**.
-- `<repositories>` dùng cho **project dependencies**.
-- `mvn install` chỉ lưu plugin JAR/POM vào **local** repository.
-- `mvn deploy` mới publish plugin lên **remote**, nếu có distributionManagement/credentials và chính sách phát hành hợp lệ.
+- `<pluginRepositories>` or Maven settings/mirrors are used to locate **build plugins**.
+- `<repositories>` are used for **project dependencies**.
+- `mvn install` only saves the plugin JAR/POM into the **local** repository.
+- `mvn deploy` publishes the plugin to **remote**, given valid `distributionManagement`/credentials and release policy.
 
-Một plugin chỉ tồn tại trong local repository của developer sẽ làm CI hoặc máy đồng nghiệp gặp `PluginResolutionException`. Đừng thay credentials bằng việc commit token trong POM.
+A plugin that only exists in a developer's local repository will cause CI or teammates' machines to hit `PluginResolutionException`. Do not replace credentials by committing tokens in the POM.
 
-## 13. Khi nào nên viết custom Enforcer rule thay vì Mojo?
+## 13. When Should You Write a Custom Enforcer Rule Instead of a Mojo?
 
-**Enforcer rule** là lựa chọn gần nhất khi nhu cầu đơn giản là PASS/FAIL policy.
+An **Enforcer rule** is the closest alternative when the need is simply a PASS/FAIL policy.
 
-Chọn custom Enforcer rule nếu:
-- Có một invariant, không sinh file hay artifact.
-- Team đã dùng Maven Enforcer làm quality gate.
-- Muốn tận dụng `enforcer:enforce` hiện có.
-- Chỉ cần test policy, không cần độc lập plugin goals.
+Choose a custom Enforcer rule if:
+- There is a single invariant, generating no files or artifacts.
+- The team already uses Maven Enforcer as its quality gate.
+- You want to leverage existing `enforcer:enforce`.
+- You only need to test a policy, without needing standalone plugin goals.
 
-Chọn custom Maven plugin nếu:
-- Cần nhiều goals có trách nhiệm khác nhau.
-- Cần tích hợp project artifact, source roots hoặc output attachments.
-- Muốn lifecycle API và parameter contract riêng.
-- Có nhiều repo consumer, nhu cầu documentation/semantics chung.
-- Có owner/team bảo trì và release.
+Choose a custom Maven plugin if:
+- You need multiple goals with distinct responsibilities.
+- You need integration with project artifacts, source roots, or output attachments.
+- You want a dedicated lifecycle API and parameter contract.
+- There are many consumer repos needing shared documentation/semantics.
+- There is a dedicated owner/team for maintenance and releases.
 
-**Ví dụ `check-policy` trong bài có thể dùng custom Enforcer rule.** Việc chọn Mojo chỉ để minh họa khi một nhóm quyết định cần standalone plugin goal; không phải kết luận Enforcer không làm được.
+**The `check-policy` example in this article could use a custom Enforcer rule.** Choosing a Mojo here is solely to illustrate when a team decides it needs a standalone plugin goal; it does not imply Enforcer cannot do it.
 
-## 14. Script/CLI tool hay Maven plugin?
+## 14. Script/CLI Tool or Maven Plugin?
 
-Một tool CLI độc lập có thể được gọi qua `exec-maven-plugin` hoặc `maven-antrun-plugin`. Đây là giải pháp hợp lý khi:
-- Tool đã tồn tại và đã có tests;
-- Không phải đọc Maven internals;
-- Dùng trong một project hoặc workflow CI nhỏ;
-- Có thể kiểm soát exit code, environment, timeout và paths.
+An independent CLI tool can be invoked via `exec-maven-plugin` or `maven-antrun-plugin`. This is a reasonable solution when:
+- The tool already exists and already has tests;
+- It does not need to read Maven internals;
+- It is used in a single project or small CI workflow;
+- You can control exit codes, environment, timeouts, and paths.
 
-Nhược điểm khi áp dụng rộng:
-- Shell quoting khác Windows/Linux;
-- Requires external language/runtime/toolchain;
-- Script copies phân tán khó upgrade;
-- Không có Maven plugin descriptor/parameter documentation;
-- Logging, error classification, caching và lifecycle integration có thể kém rõ.
+Drawbacks when applied broadly:
+- Shell quoting differs between Windows and Linux;
+- Requires an external language/runtime/toolchain;
+- Scattered script copies are hard to upgrade;
+- No Maven plugin descriptor/parameter documentation;
+- Logging, error classification, caching, and lifecycle integration may be less clear.
 
-Nếu công việc phình thành nhiều shell commands lồng nhau, dùng lại trên nhiều repos, thì một plugin đúng nghĩa có thể giúp **đóng gói API và hạn chế sai lệch**. Nhưng không cần biến mọi CLI tool thành Maven plugin.
+If the job swells into multiple nested shell commands reused across many repos, a proper plugin can help **encapsulate the API and limit drift**. However, you do not need to turn every CLI tool into a Maven plugin.
 
-## 15. Plugin thường khác Maven core extension
+## 15. Ordinary Plugin vs. Maven Core Extension
 
-Ordinary Maven plugin thực hiện một goal trong lifecycle. Core extension có thể được nạp từ `.mvn/extensions.xml` và can thiệp Maven session, event spying, resolution hay lifecycle internals.
+An ordinary Maven plugin executes a goal during the lifecycle. A core extension can be loaded from `.mvn/extensions.xml` and intercept the Maven session, event spying, resolution, or lifecycle internals.
 
-**Không phát triển core extension** nếu chỉ muốn validate file, generate source, copy resource hoặc attach artifact bằng một Mojo. Core extension có compatibility/security impact lớn hơn, nên là lựa chọn hiếm khi các plugin goals không đáp ứng.
+**Do not develop a core extension** if you only want to validate files, generate source, copy resources, or attach an artifact with a Mojo. Core extensions carry larger compatibility/security impact, so they are a rare choice when plugin goals cannot suffice.
 
-## 16. Vấn đề hiệu năng, tính tái lập và thread safety
+## 16. Performance, Reproducibility, and Thread Safety
 
-### Thread safety
+### Thread Safety
 
-Nếu plugin được gắn ở nhiều modules, Maven có thể chạy các modules song song với `-T`. Một Mojo công bố `threadSafe=true` cần tránh:
-- Static mutable caches chia sẻ giữa goals;
-- Ghi cùng file global cho tất cả modules;
-- Ghi vào local repo mà không có cơ chế lock;
-- Dùng thư viện dependency vốn không thread-safe.
+If a plugin is attached across multiple modules, Maven may run modules in parallel with `-T`. A Mojo declaring `threadSafe=true` must avoid:
+- Static mutable caches shared across goals;
+- Writing to the same global file for all modules;
+- Writing to the local repo without locking;
+- Using dependency libraries that are not thread-safe.
 
-Ví dụ policy chỉ đọc file ở `project.basedir` và không có shared mutable state nên có cơ sở để threadSafe. Plugin tạo output phải ghi theo module path hoặc có synchronization rõ ràng.
+The policy example only reads a file in `project.basedir` and has no shared mutable state, so declaring `threadSafe` has a sound basis. Plugins that produce output must write under a per-module path or provide explicit synchronization.
 
-### Reproducible outputs
+### Reproducible Outputs
 
-Nếu plugin sinh code/artifacts:
-- Sắp thứ tự file/entries ổn định;
-- Dùng UTF-8, timezone/locale được kiểm soát;
-- Không nhúng `Instant.now()`, username, hostname, absolute checkout path;
-- Tôn trọng `project.build.outputTimestamp` khi dùng archive-aware tools;
-- Đặt output trong `project.build.directory` (thường `target`) và tránh tự sửa tracked source files;
-- Kiểm hai clean builds bằng hash/Artifact Plugin compare.
+If a plugin generates code/artifacts:
+- Sort files/entries deterministically;
+- Use UTF-8 and controlled timezone/locale;
+- Do not embed `Instant.now()`, username, hostname, or absolute checkout paths;
+- Honor `project.build.outputTimestamp` when using archive-aware tools;
+- Place output under `project.build.directory` (usually `target`) and avoid modifying tracked source files;
+- Verify two clean builds via hash/Artifact Plugin comparison.
 
-**Plugin chỉ đọc/validate** nên giữ logic deterministic; tránh network request không cache và dữ liệu thời gian hiện tại nếu policy không đòi.
+**Read/validate-only plugins** should keep logic deterministic; avoid uncached network requests and current-time data unless required by policy.
 
-### Logging, errors và bảo mật
+### Logging, Errors, and Security
 
-Phân biệt:
-- Policy violation có thể sửa → `MojoFailureException`.
-- Lỗi file I/O/exception ngoài dự kiến → `MojoExecutionException`.
-- Optional input có documented fallback → log rõ fallback.
-- Required input thiếu → fail sớm.
+Distinguish clearly:
+- Correctable policy violation -> `MojoFailureException`.
+- File I/O error / unexpected exception -> `MojoExecutionException`.
+- Optional input with documented fallback -> log the fallback clearly.
+- Missing required input -> fail early.
 
-Không catch `Exception` rồi coi là success. Không log secrets hoặc toàn bộ file properties. CI build plugins có quyền filesystem/network của runner, vì vậy plugin là **một rủi ro supply chain** cần security review.
+Do not catch `Exception` and treat it as success. Do not log secrets or entire properties files. CI build plugins run with the runner's filesystem/network privileges, so plugins represent **a supply-chain risk** requiring security review.
 
-## 17. Compatibility và versioning của plugin riêng
+## 17. Compatibility and Versioning of a Custom Plugin
 
-Khi plugin được dùng ở nhiều repos, những thứ sau là **API công khai của hệ thống build**:
-- Goal name và parameter names;
+When a plugin is used across multiple repos, the following become the **public API of the build system**:
+- Goal name and parameter names;
 - Defaults/user properties;
-- Lifecycle phases, failure behavior;
-- Maven/JDK runtime minimum;
+- Lifecycle phases and failure behavior;
+- Minimum Maven/JDK runtime;
 - Output paths/formats;
-- Plugin version và artifact location.
+- Plugin version and artifact coordinates.
 
-Một thay đổi tưởng nhỏ có thể phá consumers:
-- Đổi `check-policy` sang `validate` mà không giữ alias.
-- Đổi `policyFile` default directory.
-- Chuyển plugin bytecode target từ Java 17 lên Java 21.
-- Đổi warning thành failure mặc định.
-- Bỏ `release.channel=preview` mà không có migration.
+A seemingly small change can break consumers:
+- Renaming `check-policy` to `validate` without keeping an alias.
+- Changing the `policyFile` default directory.
+- Bumping the plugin bytecode target from Java 17 to Java 21.
+- Changing a warning into a failure by default.
+- Dropping `release.channel=preview` without a migration path.
 
-**Cần có:** changelog, compatibility matrix, release notes, deprecation window, migration docs và integration tests với các POM consumer thực tế.
+**Must have:** changelog, compatibility matrix, release notes, deprecation window, migration docs, and integration tests against real consumer POMs.
 
-### Cost/benefit trước khi release
+### Cost/Benefit Before Release
 
-| Phương án | Cost ban đầu | Cost lâu dài |
+| Approach | Initial Cost | Long-Term Cost |
 | --- | --- | --- |
-| Configure plugin có sẵn | Thấp | Theo dõi version/plugin changes |
-| Parent POM + Enforcer | Thấp–trung bình | Quản lý inheritance/profiles |
-| Script/CLI | Thấp–trung bình | Cross-platform, environment/toolchain |
-| Custom Enforcer rule | Trung bình | Rule API, tests, versioning |
-| Custom Maven plugin | Cao hơn | API/compatibility, publishing, security, user support |
-| Core extension | Rất cao | Maven core behavior/compatibility |
+| Configure existing plugin | Low | Tracking plugin version/changes |
+| Parent POM + Enforcer | Low–medium | Managing inheritance/profiles |
+| Script/CLI | Low–medium | Cross-platform, environment/toolchain |
+| Custom Enforcer rule | Medium | Rule API, tests, versioning |
+| Custom Maven plugin | Higher | API/compatibility, publishing, security, user support |
+| Core extension | Very high | Maven core behavior/compatibility |
 
-Không có con số tuyệt đối “trên 20 repos phải viết plugin”. Chọn dựa trên reuse, complexity, maintenance và rủi ro sai lệch giữa các dự án.
+There is no absolute threshold like "over 20 repos means write a plugin." Decide based on reuse, complexity, maintenance, and drift risk across projects.
 
-## 18. Lỗi thường gặp và cách xử lý
+## 18. Common Errors and How to Handle Them
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm |
+| Symptom | Possible Cause | What to Check |
 | --- | --- | --- |
-| Goal không được tìm thấy | Thiếu descriptor hoặc sai `@Mojo(name=...)` | Kiểm JAR và `plugin.xml` |
-| `No plugin descriptor found` | Dự án dùng `jar` thay vì `maven-plugin` hoặc descriptor goal lỗi | Kiểm packaging/Plugin Plugin |
-| `No plugin found for prefix` | Maven không tìm group/prefix metadata | Dùng full coordinates |
-| `PluginResolutionException` | Plugin chưa install/publish hoặc pluginRepositories sai | Kiểm local/remote repo |
-| Goal không chạy khi `mvn validate` | Consumer chưa bind execution | Kiểm `<executions><phase>validate` |
-| `policyFile` null | Parameter injection/descriptor sai | Help Plugin + integration test |
-| JDK quá cũ | Plugin compiled Java 17 | Kiểm `mvn -version` |
-| Business policy invalid | Validation chủ động fail | Sửa config/version |
-| File unreadable | I/O error | Kiểm permissions/path |
-| Test helper pass nhưng plugin fail | Chưa test descriptor/binding | Consumer integration |
-| Plugin dùng `System.out` | Log không theo Maven conventions | `getLog()` |
-| Logs có secrets | Log raw properties/user parameters | Redact, giới hạn log |
-| `-T` gây race | Shared mutable state/global output | Kiểm thread safety |
-| CI không resolve plugin | Chỉ install trên máy dev | Publish/CI install |
-| Maven 4 upgrade fail | Plugin API/core compatibility khác | Test matrix trước |
-| Plugin ở `<dependencies>` không chạy | Không được khai báo như build plugin | Đưa vào `<build><plugins>` |
-| `pluginManagement` không làm goal chạy | Chỉ quản lý version/config | Bind/instantiate plugin |
-| `BUILD SUCCESS` nhưng policy chưa chạy | Execution missing hoặc profile tắt | Kiểm build log |
-| Plugin không tạo output mong muốn | Sai phase/basedir/permissions | Kiểm goal contract |
-| File `target` ghi không ổn định | Timestamp/random/ordering | Reproducibility tests |
+| Goal not found | Missing descriptor or wrong `@Mojo(name=...)` | Check JAR and `plugin.xml` |
+| `No plugin descriptor found` | Project uses `jar` instead of `maven-plugin` or descriptor goal failed | Check packaging/Plugin Plugin |
+| `No plugin found for prefix` | Maven cannot find group/prefix metadata | Use full coordinates |
+| `PluginResolutionException` | Plugin not installed/published or wrong `pluginRepositories` | Check local/remote repo |
+| Goal does not run on `mvn validate` | Consumer did not bind execution | Check `<executions><phase>validate` |
+| `policyFile` null | Incorrect parameter injection/descriptor | Help Plugin + integration test |
+| JDK too old | Plugin compiled for Java 17 | Check `mvn -version` |
+| Invalid business policy | Validation intentionally failed | Fix config/version |
+| File unreadable | I/O error | Check permissions/path |
+| Helper test passes but plugin fails | Descriptor/binding not tested | Consumer integration |
+| Plugin uses `System.out` | Logging not following Maven conventions | Use `getLog()` |
+| Logs contain secrets | Logging raw properties/user parameters | Redact, restrict logging |
+| `-T` causes race | Shared mutable state/global output | Check thread safety |
+| CI fails to resolve plugin | Installed only on dev machine | Publish/install in CI |
+| Maven 4 upgrade fails | Different plugin API/core compatibility | Test matrix beforehand |
+| Plugin under `<dependencies>` does not run | Not declared as a build plugin | Move into `<build><plugins>` |
+| `pluginManagement` does not run goal | Only manages version/config | Bind/instantiate plugin |
+| `BUILD SUCCESS` but policy never ran | Missing execution or inactive profile | Check build log |
+| Plugin fails to write expected output | Wrong phase/basedir/permissions | Check goal contract |
+| `target` files written non-deterministically | Timestamp/random/ordering | Reproducibility tests |
 
-### Debug checklist
+### Debug Checklist
 
-1. Ghi Maven/JDK/plugin GAV.
-2. Đọc Maven plugin build log; kiểm 5 JUnit tests.
-3. Kiểm `META-INF/maven/plugin.xml` trong JAR.
-4. Dùng full coordinates gọi goal.
-5. Xem `help:describe -Ddetail`.
-6. Kiểm consumer execution binding.
-7. Kiểm `@Parameter` values, defaults và path.
-8. Phân biệt `MojoFailureException`/`MojoExecutionException`.
-9. Chạy valid/invalid consumer integration tests.
-10. Test các Maven/JDK versions được hỗ trợ.
-11. Kiểm parallel behavior nếu threadSafe.
-12. Rà soát security/logs trước khi publish.
+1. Record Maven/JDK/plugin GAV.
+2. Read the Maven plugin build log; verify 5 JUnit tests.
+3. Check `META-INF/maven/plugin.xml` inside the JAR.
+4. Invoke the goal using full coordinates.
+5. Run `help:describe -Ddetail`.
+6. Check consumer execution binding.
+7. Check `@Parameter` values, defaults, and paths.
+8. Distinguish `MojoFailureException` vs `MojoExecutionException`.
+9. Run valid/invalid consumer integration tests.
+10. Test supported Maven/JDK versions.
+11. Verify parallel behavior if `threadSafe`.
+12. Review security/logs before publishing.
 
-## 19. Bài tập áp dụng
+## 19. Practice Exercises
 
-1. Một project chỉ muốn Java 17 và Surefire 3.5.4: có cần custom plugin? **Không**, dùng Compiler/Surefire và parent POM.
-2. Cần fail build nếu Maven nhỏ hơn 3.9: nên dùng gì? **Enforcer requireMavenVersion**.
-3. Muốn tạo source root mới: xem plugin nào trước? **Build Helper Maven Plugin**.
-4. Có một CLI tool đã test, chỉ dùng một repo: lựa chọn nhẹ nhất? **exec/script** nếu phù hợp portability/security.
-5. Có policy dùng chung 35 repos và cần đọc `project.version`: giải pháp nào? **Xem custom Enforcer rule trước**, rồi cân nhắc Mojo nếu cần API goals riêng.
-6. Plugin có `@Mojo` nhưng JAR thiếu descriptor: Maven có biết goal không? **Không**.
-7. Vì sao `@Mojo(defaultPhase=VALIDATE)` chưa đủ để consumer tự chạy? **Cần execution/binding**.
-8. Consumer POM có plugin dưới `<dependencies>`: đúng không? **Không**, goals ở `<build><plugins>`.
-9. `1.2.0-SNAPSHOT` với channel `stable` ở demo ra sao? **FAIL**, cần `preview`.
-10. Plugin ghi một file toàn cục từ mọi module nhưng gắn `threadSafe=true`: đúng không? **Không**, cần sửa shared side effects.
-11. Unit tests của PolicyValidator đều pass nhưng consumer fails: xem đâu? **Descriptor, parameters, plugin resolution, lifecycle binding**.
-12. Khi Maven 3 chạy được nhưng Maven 4 fail, có thể tuyên bố support Maven 4 không? **Không**, phải test compatibility.
-13. Java `Main` của consumer in gì? **Hello from sample-app**.
-14. Khi policy file chứa secrets, có nên in `Properties` ra log? **Không**.
-15. Một requirement có sẵn trong Enforcer và cần dùng ở 20 repo: parent POM hay custom plugin? **Ưu tiên parent+Enforcer**, không phát triển Mojo thừa.
+1. A project only wants Java 17 and Surefire 3.5.4: is a custom plugin needed? **No**, use Compiler/Surefire and a parent POM.
+2. Need to fail the build if Maven is older than 3.9: what should you use? **Enforcer `requireMavenVersion`**.
+3. Want to add a new source root: which plugin should you check first? **Build Helper Maven Plugin**.
+4. Have a tested CLI tool used in only one repo: lightest option? **exec/script** if portability and security fit.
+5. Have a policy shared across 35 repos that needs to read `project.version`: what solution? **Check a custom Enforcer rule first**, then consider a Mojo if standalone goal APIs are needed.
+6. Plugin has `@Mojo` but the JAR lacks a descriptor: does Maven know the goal? **No**.
+7. Why is `@Mojo(defaultPhase=VALIDATE)` not enough for consumers to run automatically? **Execution/binding is required**.
+8. Consumer POM places the plugin under `<dependencies>`: is that right? **No**, goals belong under `<build><plugins>`.
+9. What happens for `1.2.0-SNAPSHOT` with channel `stable` in the demo? **FAIL**, requires `preview`.
+10. Plugin writes to a single global file from every module yet sets `threadSafe=true`: valid? **No**, shared side effects must be fixed.
+11. Unit tests for `PolicyValidator` pass but the consumer fails: where to look? **Descriptor, parameters, plugin resolution, lifecycle binding**.
+12. When Maven 3 passes but Maven 4 fails, can you claim Maven 4 support? **No**, compatibility must be tested.
+13. What does the consumer Java `Main` print? **Hello from sample-app**.
+14. When a policy file contains secrets, should you print `Properties` to the log? **No**.
+15. A requirement already exists in Enforcer and is needed across 20 repos: parent POM or custom plugin? **Prefer parent + Enforcer**, do not build an unnecessary Mojo.
 
-## 20. Checklist trước khi viết hoặc phát hành plugin
+## 20. Checklist Before Writing or Releasing a Plugin
 
-- [ ] Requirement là behavior mới, không chỉ cấu hình lặp lại.
-- [ ] Đã tìm docs/help:describe cho plugins hiện có.
-- [ ] Đã xem parent POM, pluginManagement và profiles.
-- [ ] Đã xem Enforcer built-in/custom rules.
-- [ ] Đã cân nhắc script/CLI và các vấn đề portability.
-- [ ] Có lợi ích reuse, lifecycle integration và owner rõ.
-- [ ] Plugin đặt tên theo convention `...-maven-plugin`.
-- [ ] Đã dùng `<packaging>maven-plugin</packaging>`.
-- [ ] Goals `@Mojo` và parameters `@Parameter` có contract rõ.
-- [ ] Maven Plugin Plugin tạo `META-INF/maven/plugin.xml`.
-- [ ] Plugin API/annotations/Compiler versions được ghim.
-- [ ] Có unit tests và integration tests trên consumer POM.
-- [ ] Goals được bind vào phase đúng.
-- [ ] Lỗi business và lỗi I/O được phân biệt.
-- [ ] Không log secrets; không ghi ra filesystem ngoài phạm vi.
-- [ ] Có test thread safety nếu tuyên bố parallel support.
-- [ ] Có reproducibility strategy nếu sinh artifacts.
-- [ ] Consumers có repository/pluginRepositories hợp lệ.
-- [ ] Maven/JDK runtime compatibility được kiểm chứng.
-- [ ] Có owner, changelog, migration plan và security review.
-- [ ] ROI tốt hơn giải pháp cấu hình/custom rule nhẹ hơn.
+- [ ] Requirement is genuinely new behavior, not just repeated configuration.
+- [ ] Checked docs/`help:describe` for existing plugins.
+- [ ] Evaluated parent POM, `pluginManagement`, and profiles.
+- [ ] Evaluated Enforcer built-in/custom rules.
+- [ ] Considered script/CLI and portability issues.
+- [ ] Clear reuse value, lifecycle integration, and owner.
+- [ ] Plugin named following the `...-maven-plugin` convention.
+- [ ] Uses `<packaging>maven-plugin</packaging>`.
+- [ ] `@Mojo` goals and `@Parameter` parameters have a clear contract.
+- [ ] Maven Plugin Plugin generates `META-INF/maven/plugin.xml`.
+- [ ] Plugin API/annotations/Compiler versions are pinned.
+- [ ] Has unit tests and integration tests on a consumer POM.
+- [ ] Goals are bound to the appropriate phase.
+- [ ] Business errors and I/O errors are distinguished.
+- [ ] Does not log secrets; does not write outside allowed filesystem scope.
+- [ ] Thread-safety tested if parallel support is claimed.
+- [ ] Reproducibility strategy in place if generating artifacts.
+- [ ] Consumers have valid repository/`pluginRepositories` configured.
+- [ ] Maven/JDK runtime compatibility verified.
+- [ ] Has owner, changelog, migration plan, and security review.
+- [ ] Better ROI than lighter configuration/custom rule solutions.
 
-**Kết luận:** Trước khi phát triển Maven plugin, hãy hỏi **plugin hiện có có goal/parameter đáp ứng không**, sau đó xem parent POM, Enforcer, build-helper và script/CLI. Khi thật sự cần domain-specific behavior được dùng lại qua nhiều builds, gắn sâu với Maven lifecycle/model và có testing/versioning/ownership, custom plugin có thể là lựa chọn đúng. Hãy thiết kế rõ `@Mojo`, `@Parameter`, descriptor, phases, exception semantics và consumer contract; đừng tạo một plugin mới chỉ để tránh học cấu hình Maven đã có.
+**Conclusion:** Before developing a Maven plugin, ask **whether an existing plugin already has a goal/parameter that meets the need**, then check parent POM, Enforcer, build-helper, and scripts/CLIs. When you truly need domain-specific behavior reused across builds, deeply integrated with the Maven lifecycle/model, and backed by testing, versioning, and ownership, a custom plugin can be the right choice. Clearly design `@Mojo`, `@Parameter`, the descriptor, phases, exception semantics, and consumer contract; do not build a new plugin merely to avoid learning existing Maven configuration.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Apache Maven — Guide to Developing Java Plugins](https://maven.apache.org/guides/plugin/guide-java-plugin-development.html)
 - [Apache Maven — Guide to Configuring Plug-ins](https://maven.apache.org/guides/mini/guide-configuring-plugins.html)

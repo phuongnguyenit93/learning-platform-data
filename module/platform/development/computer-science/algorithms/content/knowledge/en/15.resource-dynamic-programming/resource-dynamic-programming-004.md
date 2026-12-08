@@ -1,167 +1,167 @@
-# Đổi tiền với mục tiêu ít đồng nhất
+# Minimum Coin Change
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Bài toán **đổi tiền với mục tiêu ít đồng nhất** được hiểu là: tạo đúng một số tiền mục tiêu bằng **số đồng tiền ít nhất**, chứ không phải tìm cách có ít loại mệnh giá nhất hay dùng các đồng có mệnh giá đồng nhất. Đây là một bài toán điển hình của **quy hoạch động tài nguyên**: mỗi đồng được chọn tiêu thụ một phần số tiền còn lại và có “chi phí” là một lần sử dụng đồng.
+The **minimum coin change** problem is defined as: making an exact target amount using the **fewest total coins**, rather than using the fewest distinct denominations or coins of equal denomination. It is a classic **resource-based dynamic programming** problem: each chosen coin consumes part of the remaining amount and incurs a "cost" of one coin use.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Đặc tả bài toán **minimum coin change** chính xác: số tiền mục tiêu, danh sách mệnh giá, số lượng đồng không giới hạn hay có giới hạn, quy ước không thể đổi.
-2. Nhận diện vì sao thuật toán **tham lam lấy đồng lớn nhất trước** không luôn tối ưu; tự xây phản ví dụ và hiểu khi nào một hệ mệnh giá đặc biệt cho phép tham lam.
-3. Lập công thức quy hoạch động `dp[s]` cho **số đồng ít nhất để tạo đúng s**, chứng minh bằng **cấu trúc con tối ưu** và quy nạp theo số tiền.
-4. Cài đặt **bottom-up DP `O(mA)`** với `m` loại mệnh giá và số tiền mục tiêu `A`, kể cả **khôi phục một phương án đổi tiền**.
-5. Phân biệt đổi tiền **không giới hạn số đồng mỗi loại** và **giới hạn số lượng**; hiểu khi nào duyệt số tiền tăng hoặc giảm.
-6. Xử lý biên: `A=0`, không có đồng, mệnh giá trùng, mệnh giá không dương, không đạt đúng mục tiêu, tràn số và số tiền rất lớn.
-7. Phân biệt bài toán **ít đồng nhất** với **đếm số cách đổi tiền**, **chọn ít loại mệnh giá**, và các biến thể có phí/tài nguyên khác.
-8. Viết và kiểm thử chương trình **Java 17+** chạy được, có đầu ra minh bạch và trường hợp phản ví dụ của tham lam.
+1. Specify the **minimum coin change** problem precisely: target amount, list of denominations, unlimited vs. bounded coin supply, and convention for impossible targets.
+2. Recognize why the **greedy largest-coin-first** algorithm is not always optimal; construct counterexamples yourself and understand when special coin systems permit greedy.
+3. Formulate the DP state `dp[s]` for the **minimum number of coins to make exact sum s**, and prove it using **optimal substructure** and induction on the amount.
+4. Implement **bottom-up DP in `O(mA)`** for `m` denominations and target amount `A`, including **reconstructing an optimal change plan**.
+5. Distinguish **unlimited supply per denomination** from **bounded coin counts**; know when to iterate amount ascending vs. descending.
+6. Handle edge cases: `A=0`, no coins, duplicate denominations, nonpositive denominations, unreachable targets, overflow, and very large amounts.
+7. Distinguish **minimum coins** from **counting ways to make change**, **minimum distinct denominations**, and other fee/resource variants.
+8. Write and test a runnable **Java 17+** program with clear output and a greedy counterexample test case.
 
-## 1. Mô hình bài toán: “ít đồng nhất” nghĩa là gì?
+## 1. Problem Model: What Does "Minimum Coins" Mean?
 
-Cho danh sách các mệnh giá nguyên dương:
+Given a list of positive integer denominations:
 
 \[
 D=[d_1,d_2,\ldots,d_m],\qquad d_i>0,
 \]
 
-và một số tiền mục tiêu nguyên không âm `A`.
+and a nonnegative integer target amount `A`.
 
-Trong phiên bản cơ bản, ta có **không giới hạn số đồng** của từng mệnh giá. Đặt `x_i` là số lần dùng đồng mệnh giá `d_i`. Ta cần:
+In the basic version, we have an **unlimited supply** of each denomination. Let `x_i` be how many times denomination `d_i` is used. We require:
 
 \[
 \sum_{i=1}^{m}x_i d_i=A,\qquad x_i\in\mathbb{Z}_{\ge0},
 \]
 
-và muốn **tối thiểu hóa**:
+and want to **minimize**:
 
 \[
 \boxed{\sum_{i=1}^{m}x_i}.
 \]
 
-Mỗi đồng được sử dụng đóng góp **1** vào hàm mục tiêu, không phụ thuộc mệnh giá lớn hay nhỏ.
+Each coin used contributes **1** to the objective function, regardless of whether its face value is large or small.
 
-**Ví dụ:** với `D=[1,3,4]`, `A=6`:
+**Example:** with `D=[1,3,4]`, `A=6`:
 
-- `4+1+1=6`, dùng **3 đồng**.
-- `3+3=6`, dùng **2 đồng**.
-- `1+1+1+1+1+1=6`, dùng **6 đồng**.
+- `4+1+1=6`, uses **3 coins**.
+- `3+3=6`, uses **2 coins**.
+- `1+1+1+1+1+1=6`, uses **6 coins**.
 
-Đáp án tối ưu là **2 đồng**, phương án `[3,3]`.
+The optimal answer is **2 coins**, with selection `[3,3]`.
 
-### 1.1. Các điều kiện cần ghi rõ
+### 1.1. Conditions to Specify Clearly
 
-| Thành phần | Hợp đồng ở phiên bản cơ bản |
+| Component | Basic Version Contract |
 | --- | --- |
-| Mục tiêu | Đổi **đúng** số tiền `A` |
-| Mệnh giá | Các số nguyên **dương**; không dùng 0 hoặc âm |
-| Nguồn đồng | **Không giới hạn** số đồng mỗi loại, trừ khi đề nói khác |
-| Hàm mục tiêu | Tổng **số đồng** được dùng là nhỏ nhất |
-| Đáp án nếu không thể đổi đúng | Trả `-1` hoặc một trạng thái “không có nghiệm” được công bố |
-| Số tiền bằng 0 | Dùng **0 đồng**, nghiệm rỗng |
-| Mệnh giá bằng nhau | Trong bản không giới hạn, không làm thay đổi số đồng tối ưu |
-| Thứ tự chọn đồng | Không ảnh hưởng số đồng tối ưu; nếu cần thứ tự đầu ra cụ thể phải định nghĩa riêng |
+| Objective | Form **exact** amount `A` |
+| Denominations | **Positive** integers; no 0 or negative values |
+| Coin supply | **Unlimited** coins per type, unless specified otherwise |
+| Objective function | Minimum total **number of coins** used |
+| Answer when impossible | Return `-1` or a documented "no solution" state |
+| Target amount 0 | Use **0 coins**, empty selection |
+| Duplicate denominations | In the unlimited version, does not change optimal coin count |
+| Coin selection order | Does not affect optimal coin count; specify separately if output order matters |
 
-**Không nên nhầm “ít đồng nhất” với “ít mệnh giá khác nhau nhất”.** Với `D=[1,3,4]` và `A=6`, một phương án dùng một loại mệnh giá duy nhất là `1+1+1+1+1+1`; nó dùng **một loại mệnh giá** nhưng tới **sáu đồng**. Bài toán đang học quan tâm **số đồng**, nên chọn `3+3`.
+**Do not confuse "minimum total coins" with "fewest distinct denominations".** With `D=[1,3,4]` and `A=6`, a plan using only one denomination is `1+1+1+1+1+1`; it uses **one denomination** but **six coins**. This lesson optimizes **total coin count**, so `3+3` wins.
 
-### 1.2. Các cách đặt vấn đề gần giống nhưng khác
+### 1.2. Similar-Sounding but Different Problem Formulations
 
-- **Min coins, unlimited:** ít đồng nhất, dùng mỗi mệnh giá tùy ý nhiều lần.
-- **Min coins, bounded:** mỗi mệnh giá chỉ có một số lượng đồng nhất định.
-- **Count combinations:** đếm số bộ số lượng `(x_1,\ldots,x_m)` tạo ra `A`, không tối thiểu số đồng.
-- **Count ordered sequences:** đếm chuỗi chọn đồng, có thể coi `[1,3]` và `[3,1]` là hai cách khác nhau.
-- **Minimum distinct denominations:** giảm số **loại mệnh giá** xuất hiện, không phải giảm tổng số đồng.
-- **Minimum fee:** mỗi đồng hoặc giao dịch có một chi phí riêng; tối thiểu tổng phí có thể khác tối thiểu số đồng.
+- **Min coins, unlimited:** fewest coins, using each denomination arbitrarily many times.
+- **Min coins, bounded:** each denomination has only a fixed stock of coins.
+- **Count combinations:** count tuples `(x_1,\ldots,x_m)` summing to `A`, rather than minimizing coin count.
+- **Count ordered sequences:** count coin-selection sequences, where `[1,3]` and `[3,1]` may count as two ways.
+- **Minimum distinct denominations:** minimize the number of **distinct coin types** used, not total coins.
+- **Minimum fee:** each coin or transaction has its own fee; minimizing total fee can differ from minimizing coin count.
 
-Muốn thiết kế DP đúng, trước tiên cần viết rõ **biến quyết định** và **hàm mục tiêu**.
+To design the right DP, first write down the **decision variables** and **objective function**.
 
-## 2. Vì sao tham lam lấy đồng lớn nhất trước có thể sai?
+## 2. Why Can Greedy Largest-Coin-First Fail?
 
-Một ý tưởng quen thuộc là:
+A familiar idea is:
 
-> Luôn chọn đồng có mệnh giá lớn nhất nhưng không vượt quá số tiền còn lại, rồi lặp đến khi đủ tiền.
+> Always pick the largest denomination not exceeding the remaining amount, and repeat until the amount reaches zero.
 
-Cách này dễ hiểu và có thể đúng trong **một số hệ mệnh giá đặc biệt**. Nhưng nó **không đúng với mọi danh sách mệnh giá**.
+This is easy to understand and works for **some special coin systems**. However, it is **not correct for arbitrary denomination lists**.
 
-### 2.1. Phản ví dụ quan trọng
-
-```text
-Mệnh giá: [1, 3, 4]
-Số tiền:  6
-```
-
-Tham lam:
+### 2.1. Important Counterexample
 
 ```text
-Ban đầu còn 6
-Chọn 4 -> còn 2
-Chọn 1 -> còn 1
-Chọn 1 -> còn 0
-
-Phương án tham lam: [4, 1, 1]
-Tổng: 3 đồng
+Denominations: [1, 3, 4]
+Amount:        6
 ```
 
-Nhưng:
+Greedy:
+
+```text
+Start with 6 remaining
+Pick 4 -> 2 remaining
+Pick 1 -> 1 remaining
+Pick 1 -> 0 remaining
+
+Greedy plan: [4, 1, 1]
+Total: 3 coins
+```
+
+Yet:
 
 ```text
 3 + 3 = 6
-Phương án tối ưu: [3, 3]
-Tổng: 2 đồng
+Optimal plan: [3, 3]
+Total: 2 coins
 ```
 
-Một quyết định có vẻ tốt **tại thời điểm hiện tại** (lấy đồng 4 lớn nhất) lại làm phần dư 2 khó đổi ngắn gọn. Hai đồng 3 cho kết quả tốt hơn.
+A choice that looks best **at the moment** (taking the largest coin 4) leaves a remainder of 2 that cannot be formed compactly. Two coins of value 3 do better.
 
-### 2.2. Tham lam còn có thể báo “không đổi được” dù có nghiệm
+### 2.2. Greedy Can Even Report "Impossible" When a Solution Exists
 
-Xét:
+Consider:
 
 ```text
-Mệnh giá: [3, 4]
-Số tiền:  6
+Denominations: [3, 4]
+Amount:        6
 ```
 
-Tham lam chọn 4 trước, còn 2; không có đồng 1 hoặc 2 nên **bị kẹt**. Nhưng vẫn tồn tại cách đổi `3+3=6` bằng 2 đồng.
+Greedy picks 4 first, leaving 2; with no 1 or 2 coin, it **gets stuck**. Yet `3+3=6` exists using 2 coins.
 
-Vì vậy với hệ mệnh giá bất kỳ, tham lam không chỉ có thể **tốn nhiều đồng hơn** mà còn có thể **bỏ lỡ nghiệm hợp lệ**.
+Thus on arbitrary coin systems, greedy can not only **use more coins** but also **miss valid solutions completely**.
 
-### 2.3. Khi nào tham lam có thể đúng?
+### 2.3. When Can Greedy Be Correct?
 
-Có những **hệ mệnh giá chuẩn tắc** (*canonical coin systems*) mà quy tắc tham lam luôn tối ưu cho mọi số tiền có thể đổi. Ví dụ hệ các lũy thừa của 2:
+There exist **canonical coin systems** for which the greedy rule is always optimal for every makeable amount. One example is powers of 2:
 
 ```text
 [1, 2, 4, 8, 16, ...]
 ```
 
-Với các đồng lũy thừa 2, nếu một nghiệm có **hai đồng cùng mệnh giá `2^j`** trong khi đồng `2^{j+1}` tồn tại, thay hai đồng đó bằng một đồng lớn hơn vẫn giữ tổng tiền nhưng **giảm số đồng**. Lập luận đổi chỗ này giúp giải thích quy tắc tham lam cho hệ đặc biệt ấy.
+With powers-of-2 coins, if a solution contains **two coins of denomination `2^j`** while `2^{j+1}` exists, replacing those two coins with one larger coin keeps the sum unchanged while **reducing the coin count**. An exchange argument of this kind justifies the greedy rule for such special systems.
 
-Tuy nhiên:
+However:
 
-- Có đồng mệnh giá 1 **không có nghĩa** tham lam luôn tối ưu: `[1,3,4]` là phản ví dụ.
-- Mệnh giá “trông giống tiền thật” **không đủ** để chứng minh tham lam đúng.
-- Nếu đề bài **không bảo đảm** một cấu trúc đặc biệt, nên dùng DP hoặc một thuật toán có chứng minh phù hợp.
+- Having a denomination-1 coin **does not mean** greedy is always optimal: `[1,3,4]` is a counterexample.
+- Coins that "look like real-world currency" are **not enough** to prove greedy works.
+- Unless the problem **guarantees** a special structure, use DP or an algorithm with an appropriate proof.
 
-**Bài học về tư duy:** lựa chọn tham lam cần **greedy-choice property** được chứng minh riêng cho hệ mệnh giá, còn DP xây nghiệm tối ưu từ mọi lựa chọn hợp lệ.
+**Design lesson:** a greedy choice needs a **greedy-choice property** proved specifically for the coin system, whereas DP constructs the optimal solution over all valid choices.
 
-## 3. Trạng thái quy hoạch động cho số đồng ít nhất
+## 3. Dynamic Programming State for Minimum Coins
 
-Đặt:
+Define:
 
 \[
-dp[s]=\text{số đồng ít nhất để tạo đúng số tiền }s.
+dp[s]=\text{minimum number of coins needed to form exact amount }s.
 \]
 
-Nếu số tiền `s` không thể tạo, quy ước:
+If amount `s` cannot be formed, let:
 
 \[
 dp[s]=+\infty.
 \]
 
-Với không giới hạn số đồng:
+With unlimited coin supply:
 
 \[
 dp[0]=0.
 \]
 
-Với `s>0`:
+For `s>0`:
 
 \[
 \boxed{
@@ -169,47 +169,47 @@ dp[s]=1+\min_{\substack{d\in D\\d\le s\\dp[s-d]<+\infty}}dp[s-d]
 }
 \]
 
-Nếu không có mệnh giá nào tạo được trạng thái trước đó, `dp[s]=+\infty`.
+If no denomination yields a reachable predecessor state, `dp[s]=+\infty`.
 
-Có thể viết dưới dạng lựa chọn **đồng cuối cùng**: giả sử một cách đổi tối ưu cho s sử dụng đồng cuối cùng mệnh giá d. Bỏ đồng đó, phần còn lại tạo đúng `s-d` và phải tối ưu; nếu không, thay phần còn lại bằng một phương án tốt hơn sẽ giảm tổng số đồng, mâu thuẫn với tính tối ưu.
+This can be understood via choosing the **last coin**: suppose an optimal way to make s uses a last coin of denomination d. Removing that coin leaves a valid plan for `s-d` that must itself be optimal; otherwise, replacing that remainder with a better plan would reduce the total coin count, contradicting optimality.
 
-Vì thế, ta chỉ cần thử **tất cả mệnh giá d có thể làm đồng cuối**.
+Therefore, it suffices to try **every denomination d that can serve as the last coin**.
 
-### 3.1. Cơ sở và kết quả
+### 3.1. Base Case and Output
 
-- `dp[0]=0` vì đổi số tiền 0 không cần đồng nào.
-- Với `s>0` và không tìm được cách tạo, giữ `dp[s]=INF`.
-- Kết quả cho `A` là `dp[A]` nếu hữu hạn; nếu vẫn `INF`, trả `-1`.
+- `dp[0]=0` because making amount 0 requires zero coins.
+- For `s>0` with no valid transition, keep `dp[s]=INF`.
+- The answer for `A` is `dp[A]` if finite; if still `INF`, return `-1`.
 
-Đặc biệt, nếu `D=[]`:
+In particular, if `D=[]`:
 
-- Với `A=0`: kết quả 0.
-- Với `A>0`: không có nghiệm, trả -1.
+- For `A=0`: answer is 0.
+- For `A>0`: no solution, return -1.
 
-Không tự cho rằng `dp[s]` luôn hữu hạn nếu không có mệnh giá 1.
+Never assume `dp[s]` is always finite if denomination 1 is absent.
 
-### 3.2. Tại sao cần mệnh giá dương?
+### 3.2. Why Must Denominations Be Positive?
 
-Điều kiện `d>0` bảo đảm `s-d<s`. Khi tính `dp[s]`, mọi trạng thái phụ thuộc đã được tính ở các số tiền **nhỏ hơn**.
+The condition `d>0` guarantees `s-d<s`. When computing `dp[s]`, all dependent states have already been computed at **smaller amounts**.
 
-Nếu cho phép đồng mệnh giá 0, việc chọn đồng đó không giúp tiến tới mục tiêu nhưng vẫn tăng số đồng; nếu cho phép mệnh giá âm, phụ thuộc có thể đi tới số tiền lớn hơn và không còn khớp thứ tự xử lý `0..A`.
+If denomination 0 were allowed, picking it makes no progress toward the target while increasing coin count; if negative denominations were allowed, dependencies could jump to larger amounts and break the `0..A` computation order.
 
-Vì vậy bản DP này **yêu cầu mọi mệnh giá là số nguyên dương**. Nếu nghiệp vụ có khoản hoàn tiền hoặc giao dịch âm, đó là mô hình khác và cần thuật toán/giới hạn riêng.
+Hence this DP **requires all denominations to be positive integers**. If a domain includes refunds or negative transactions, that is a different model requiring separate bounds/algorithms.
 
-## 4. Quy hoạch động bottom-up
+## 4. Bottom-Up Dynamic Programming
 
-Ta tính `dp[0],dp[1],\ldots,dp[A]` theo thứ tự số tiền tăng dần.
+We compute `dp[0],dp[1],\ldots,dp[A]` in ascending order of amount.
 
 ```text
 MIN_COINS_UNLIMITED(denominations, A):
-    yêu cầu: A >= 0; mọi d thuộc denominations đều > 0
+    require: A >= 0; every d in denominations is > 0
 
-    tạo dp[0..A], ban đầu toàn INF
+    create dp[0..A], initialized to INF
     dp[0] = 0
 
-    for sum từ 1 đến A:
-        for mỗi coin trong denominations:
-            if coin <= sum và dp[sum-coin] != INF:
+    for sum from 1 to A:
+        for each coin in denominations:
+            if coin <= sum and dp[sum-coin] != INF:
                 dp[sum] = min(
                     dp[sum],
                     dp[sum-coin] + 1
@@ -221,13 +221,13 @@ MIN_COINS_UNLIMITED(denominations, A):
     return dp[A]
 ```
 
-**Tư duy:** tại số tiền `sum`, thử đặt mỗi đồng `coin` ở cuối nghiệm. Vì `coin>0`, bài toán nhỏ hơn là `sum-coin` đã được giải. Chọn số đồng ít nhất trong các ứng viên.
+**Core idea:** at amount `sum`, try placing each `coin` at the end of the solution. Because `coin>0`, the smaller subproblem `sum-coin` is already solved. Pick the minimum coin count among valid candidates.
 
-### 4.1. Ví dụ từng trạng thái cho [1,3,4], A=6
+### 4.1. State-by-State Example for [1,3,4], A=6
 
-| Số tiền s | Các cách tạo tốt nhất đã xét | `dp[s]` |
+| Amount s | Best ways considered | `dp[s]` |
 | ---: | --- | ---: |
-| 0 | Không chọn đồng | 0 |
+| 0 | No coins | 0 |
 | 1 | `1` | 1 |
 | 2 | `1+1` | 2 |
 | 3 | `3` | 1 |
@@ -235,24 +235,24 @@ MIN_COINS_UNLIMITED(denominations, A):
 | 5 | `4+1` | 2 |
 | 6 | `3+3` | **2** |
 
-Mảng kết quả:
+Resulting array:
 
 ```text
 s:     0  1  2  3  4  5  6
 dp[s]: 0  1  2  1  1  2  2
 ```
 
-Ở `s=6`:
+At `s=6`:
 
-- Nếu đồng cuối là 1: `dp[5]+1=2+1=3`.
-- Nếu đồng cuối là 3: `dp[3]+1=1+1=2`.
-- Nếu đồng cuối là 4: `dp[2]+1=2+1=3`.
+- If last coin is 1: `dp[5]+1=2+1=3`.
+- If last coin is 3: `dp[3]+1=1+1=2`.
+- If last coin is 4: `dp[2]+1=2+1=3`.
 
-Do đó `dp[6]=2`. Phản ví dụ tham lam được giải đúng bởi DP vì thuật toán **so sánh các lựa chọn đồng cuối**, thay vì cố định đồng lớn nhất trước.
+Thus `dp[6]=2`. The greedy counterexample is solved accurately by DP because the algorithm **compares all last-coin choices**, rather than locking into the largest coin upfront.
 
-### 4.2. Trạng thái không thể đạt
+### 4.2. Unreachable States
 
-Với mệnh giá `[4,6]` và mục tiêu `A=8`:
+With denominations `[4,6]` and target `A=8`:
 
 ```text
 dp[0] = 0
@@ -264,59 +264,59 @@ dp[7] = INF
 dp[8] = 2    (4+4)
 ```
 
-Nếu mục tiêu là `2` hoặc `7`, không có nghiệm. Không được suy rằng số đồng bằng 0 hay 1 chỉ vì vòng lặp không tìm được cách cập nhật; **0 chỉ là đáp án cho số tiền 0**.
+If the target is `2` or `7`, no solution exists. Never conclude the coin count is 0 or 1 just because a loop found no update; **0 is only the answer for amount 0**.
 
-## 5. Chứng minh DP tính số đồng tối ưu
+## 5. Proving DP Computes the Optimal Coin Count
 
-### 5.1. Bất biến khi tính theo số tiền
+### 5.1. Invariant by Amount
 
-Trước khi bắt đầu tính `dp[s]`, mọi `dp[t]` với `0≤t<s` đã bằng số đồng ít nhất để tạo đúng t, hoặc bằng `INF` nếu t không đạt được.
+Before computing `dp[s]`, every `dp[t]` for `0≤t<s` already equals the minimum number of coins to make exact amount t, or `INF` if t is unreachable.
 
-**Khởi tạo:** `dp[0]=0` đúng vì không chọn đồng là cách duy nhất cần xét để tạo số tiền 0 với số đồng ít nhất.
+**Initialization:** `dp[0]=0` is correct since picking no coins is the only way to make 0 with minimal coins.
 
-**Duy trì:** xét số tiền `s>0`.
+**Maintenance:** consider amount `s>0`.
 
-- Mọi nghiệm hợp lệ cho s phải có ít nhất một đồng cuối cùng d trong D.
-- Bỏ đồng cuối đó sẽ còn một nghiệm hợp lệ cho `s-d`, với `s-d<s` vì d dương.
-- Theo giả thiết quy nạp, số đồng ít nhất cho phần dư là `dp[s-d]`.
-- Vậy một nghiệm dùng đồng cuối d cần ít nhất `dp[s-d]+1` đồng; nếu trạng thái phần dư đạt được, ta xây được chính một nghiệm với số đồng ấy.
-- Lấy min trên mọi d là đủ để xét tất cả dạng đồng cuối có thể có.
+- Every valid solution for s must have at least one last coin d in D.
+- Removing that last coin leaves a valid solution for `s-d`, with `s-d<s` since d is positive.
+- By the inductive hypothesis, the minimum coins for the remainder is `dp[s-d]`.
+- Thus any solution ending in d uses at least `dp[s-d]+1` coins; if the remainder state is reachable, we can explicitly build a solution with that exact count.
+- Taking the min over all d suffices to cover every possible last coin.
 
-Nếu không có trạng thái `dp[s-d]` hữu hạn, sẽ không thể tạo s; giữ `INF` là đúng.
+If no `dp[s-d]` is finite, s cannot be formed; keeping `INF` is correct.
 
-Do đó sau bước s, `dp[s]` chính xác. Quy nạp đến `s=A` cho đáp án tối ưu.
+Hence after step s, `dp[s]` is exact. Induction up to `s=A` gives the optimal answer.
 
-### 5.2. Tính dừng
+### 5.2. Termination
 
-Có đúng `A` vòng lặp số tiền dương và mỗi vòng xét hữu hạn `m` loại đồng. Chỉ số `s` tăng tới `A` rồi dừng; điều kiện `d>0` khiến công thức không tham chiếu ngược vào cùng trạng thái hay trạng thái tương lai.
+There are exactly `A` positive-amount iterations, each scanning finitely many `m` coin types. Index `s` increases to `A` and stops; `d>0` ensures the recurrence never points back to the same state or future states.
 
-### 5.3. Vì sao không cần duyệt thứ tự các đồng?
+### 5.3. Why Don't We Need to Enumerate Coin Orders?
 
-Bài toán yêu cầu **tổng số đồng nhỏ nhất**, không quan tâm thứ tự lấy đồng. Một nghiệm `[3,1,3]` và `[1,3,3]` có cùng số tiền, cùng số đồng và tương đương về mục tiêu. Công thức xét đồng cuối không có nghĩa mọi hoán vị phải được liệt kê; nó chỉ cần lấy giá trị tối ưu của phần dư.
+The problem minimizes **total coin count**, regardless of selection order. Plans `[3,1,3]` and `[1,3,3]` have the same sum, same coin count, and are equivalent for the objective. Looking at the last coin does not mean every permutation must be enumerated; it only needs the optimal value of the remainder.
 
-Nếu bài toán đếm **chuỗi có thứ tự**, việc đếm hoán vị sẽ quan trọng. Nhưng đó là một mục tiêu khác, không phải công thức min ở đây.
+If a problem counts **ordered sequences**, permutation counting matters. That is a different objective, not the min recurrence here.
 
-## 6. Khôi phục một cách đổi tối ưu
+## 6. Reconstructing an Optimal Change Plan
 
-Nếu đề chỉ hỏi **số đồng**, mảng `dp` là đủ. Nhưng nếu cần biết **các đồng thực sự dùng**, ta lưu thêm:
+If the problem only asks for the **number of coins**, `dp` alone suffices. If the **actual coins used** are needed, store:
 
 ```text
-lastCoin[s] = một mệnh giá c được chọn làm đồng cuối
-              khi dp[s] đạt giá trị tốt nhất
+lastCoin[s] = a denomination c chosen as the last coin
+              when dp[s] achieves its best value
 ```
 
-Khi tìm thấy ứng viên làm giảm `dp[s]`:
+Whenever a candidate reduces `dp[s]`:
 
 ```text
 dp[s] = dp[s-c] + 1
 lastCoin[s] = c
 ```
 
-Sau khi tính xong:
+After computing the table:
 
 ```text
 if dp[A] == INF:
-    không có nghiệm
+    no solution
 else:
     remaining = A
     chosen = []
@@ -329,164 +329,164 @@ else:
     return chosen
 ```
 
-### 6.1. Bất biến truy vết
+### 6.1. Reconstruction Invariant
 
-Nếu `lastCoin[s]=c`, ta có:
+Whenever `lastCoin[s]=c`, we have:
 
 \[
 dp[s]=dp[s-c]+1,
 \]
 
-với `c>0`. Từ `s=A`, mỗi bước trừ một mệnh giá dương nên `remaining` giảm nghiêm ngặt và không thể lặp vô hạn.
+with `c>0`. Starting from `s=A`, each step subtracts a positive denomination, so `remaining` decreases strictly and cannot loop infinitely.
 
-Độ dài của mảng kết quả đúng bằng `dp[A]`, và tổng giá trị các đồng bằng A, vì bước truy vết cuối cùng kết thúc tại `remaining=0`.
+The resulting array has length equal to `dp[A]`, and the sum of its coins equals A because the final step terminates at `remaining=0`.
 
-### 6.2. Ví dụ
+### 6.2. Example
 
-Với `D=[1,3,4]`, `A=6`:
+With `D=[1,3,4]`, `A=6`:
 
 ```text
 dp[6] = 2
 lastCoin[6] = 3
 
-remaining 6 -> chọn 3 -> còn 3
-remaining 3 -> chọn 3 -> còn 0
+remaining 6 -> pick 3 -> 3 remaining
+remaining 3 -> pick 3 -> 0 remaining
 
 chosen = [3, 3]
 ```
 
-Nếu có **nhiều phương án tối ưu**, cách cập nhật mảng `lastCoin` khi bằng nhau sẽ quyết định phương án được khôi phục. Ví dụ nếu vòng lặp mệnh giá có thứ tự cố định và chỉ cập nhật khi số đồng **nhỏ hơn nghiêm ngặt** (`candidate < dp[s]`), phương án thắng đầu tiên được giữ.
+When **multiple optimal plans** exist, the tie-breaking behavior when updating `lastCoin` determines which plan is reconstructed. For example, if the denomination loop has a fixed order and updates only on **strictly fewer** coins (`candidate < dp[s]`), the first winning plan is preserved.
 
-**Không tự suy rằng đó là phương án từ điển nhỏ nhất, nhiều đồng lớn nhất, hoặc ổn định theo thứ tự input.** Những yêu cầu phụ ấy cần một quy tắc so sánh và chứng minh riêng.
+**Do not assume this automatically yields the lexicographically smallest plan, the most large coins, or stability with respect to input order.** Any such secondary requirement needs its own comparison rule and proof.
 
-## 7. Phân tích độ phức tạp
+## 7. Complexity Analysis
 
-Gọi:
+Let:
 
-- `A` là số tiền mục tiêu.
-- `m` là số loại mệnh giá trong input.
-- Mọi mệnh giá đều là số nguyên dương.
+- `A` be the target amount.
+- `m` be the number of denominations in the input.
+- Every denomination be a positive integer.
 
-Mỗi số tiền từ 1 đến A xét m đồng:
+Each amount from 1 to A checks m coins:
 
 \[
 T(A,m)=O(A\cdot m).
 \]
 
-Mảng `dp` có `A+1` ô, nên chi phí bộ nhớ:
+The `dp` array has `A+1` cells, so space complexity is:
 
 \[
 S(A)=O(A).
 \]
 
-Nếu lưu thêm `lastCoin` để khôi phục, bộ nhớ vẫn `O(A)`. Truy vết chọn ra k đồng mất `O(k)` thời gian và `O(k)` không gian kết quả; do mỗi đồng có mệnh giá ít nhất 1, với A>0 ta có `k≤A`.
+Adding `lastCoin` for reconstruction keeps space at `O(A)`. Backtracking k coins takes `O(k)` time and `O(k)` output space; since every coin is at least 1, for A>0 we have `k≤A`.
 
-### 7.1. Tại sao gọi là giả đa thức (pseudo-polynomial)?
+### 7.1. Why Is It Called Pseudo-Polynomial?
 
-Giả sử `A=1,000,000,000`. Số này chỉ cần khoảng 30 bit để biểu diễn dưới dạng nhị phân, nhưng DP trực tiếp cần tới **một tỷ trạng thái**. Thời gian `O(mA)` là đa thức theo **giá trị số A**, không phải đa thức theo **số bit biểu diễn A**.
+Suppose `A=1,000,000,000`. It takes only about 30 bits to represent in binary, yet direct DP requires **one billion states**. Time `O(mA)` is polynomial in the **numeric value A**, not polynomial in the **number of bits representing A**.
 
-Vì vậy thuật toán được gọi là **giả đa thức**, không phải một thuật toán đa thức mạnh theo kích thước đầu vào ở dạng nhị phân.
+Therefore the algorithm is **pseudo-polynomial**, not strongly polynomial in binary input size.
 
-Hậu quả thực tế:
+Practical consequences:
 
-- Dễ áp dụng khi A tương đối nhỏ và m vừa phải.
-- Rất tốn RAM/thời gian nếu A cực lớn, dù danh sách mệnh giá có ít phần tử.
-- Khi A lớn và có cấu trúc mệnh giá đặc biệt, nên khảo sát các thuật toán/biến đổi khác thay vì cấp phát mảng A+1 phần tử.
+- Easy to apply when A is modest and m is moderate.
+- Consumes excessive RAM/time when A is huge, even with very few denominations.
+- When A is huge with special coin structure, explore other algorithms/transformations instead of allocating an array of size A+1.
 
-### 7.2. Nếu số lượng mệnh giá rất lớn
+### 7.2. When There Are Many Denominations
 
-Trong bản không giới hạn, có thể **loại mệnh giá trùng** vì việc lặp cùng một loại không thay đổi tập nghiệm hoặc số đồng tối ưu. Có thể bỏ các mệnh giá `d>A` với bài toán mục tiêu cố định A vì chúng không thể xuất hiện trong nghiệm có tổng đúng A.
+In the unlimited variant, **duplicate denominations can be removed** because repeating a value changes neither the solution set nor the optimal coin count. Denominations `d>A` can also be discarded for a fixed target A because they cannot appear in a solution summing to A.
 
-Sắp xếp mệnh giá không phải điều kiện để DP đúng; nó chủ yếu phục vụ loại trùng, tối ưu nhỏ hoặc cố định chính sách hòa.
+Sorting denominations is not required for DP correctness; it mainly helps with deduplication, minor pruning, or fixing tie-breaking order.
 
-### 7.3. Giảm bài toán bằng ước chung lớn nhất
+### 7.3. Reducing the Problem via Greatest Common Divisor
 
-Gọi `g=gcd(d_1,\ldots,d_m)`. Mọi tổng tạo được từ các mệnh giá đều chia hết cho g. Vậy nếu `A` không chia hết cho g, chắc chắn **không có nghiệm**.
+Let `g=gcd(d_1,\ldots,d_m)`. Every sum formable from the coins is divisible by g. Thus if `A` is not divisible by g, **no solution exists**.
 
-Ví dụ `D=[4,6]` có `g=2`. Mục tiêu 7 lẻ nên không thể đổi.
+For instance, `D=[4,6]` has `g=2`. Odd target 7 cannot be made.
 
-Nếu `g` chia hết A, ta có thể chia **tất cả mệnh giá và A** cho g mà không thay đổi số đồng tối ưu. Ví dụ:
+If `g` divides A, we can divide **all denominations and A** by g without changing the optimal coin count. Example:
 
 ```text
 D = [4,6], A = 8
 g = 2
-Bài toán rút gọn: D' = [2,3], A' = 4
-Nghiệm: [2,2] trong đơn vị rút gọn
-Tương ứng: [4,4] trong đơn vị ban đầu
+Reduced problem: D' = [2,3], A' = 4
+Solution: [2,2] in reduced units
+Corresponding: [4,4] in original units
 ```
 
-**Nhưng điều kiện `g|A` chỉ là điều kiện cần, không đủ**. Với `D=[4,6]`, `A=2` cũng chia hết cho g=2 nhưng không tạo được 2. Không được trả “có nghiệm” chỉ dựa trên phép kiểm tra gcd.
+**However, `g|A` is only a necessary condition, not sufficient.** With `D=[4,6]`, `A=2` is divisible by g=2 yet 2 cannot be formed. Never return "solvable" based solely on a gcd check.
 
-Khi không có mệnh giá nào, không định nghĩa phép chia toàn bộ mệnh giá theo cách này; xử lý `A=0` hoặc không có nghiệm trực tiếp.
+When there are no denominations, dividing all coins is undefined; handle `A=0` or no-solution directly.
 
-## 8. Phân biệt “không giới hạn” với “có giới hạn số đồng”
+## 8. Distinguishing "Unlimited" from "Bounded Coin Count"
 
-Đây là một khác biệt rất quan trọng trong các bài DP tài nguyên.
+This is a critical distinction in resource DP problems.
 
-### 8.1. Không giới hạn (*unbounded coin change*)
+### 8.1. Unlimited (*Unbounded Coin Change*)
 
-Mỗi mệnh giá có thể dùng tùy ý nhiều lần. Công thức:
+Each denomination can be used arbitrarily many times. Recurrence:
 
 \[
 dp[s]=\min_{d\le s}(dp[s-d]+1).
 \]
 
-Khi duyệt số tiền `s` tăng dần, một trạng thái `dp[s-d]` có thể **đã dùng mệnh giá d trước đó**, nên việc tiếp tục thêm d là hợp lệ.
+When scanning `s` ascending, `dp[s-d]` may **already have used denomination d**, so adding another d is valid.
 
-Với `D=[1,3,4]`, `A=6`, chọn `3+3` là hợp lệ vì có thể dùng hai đồng mệnh giá 3.
+With `D=[1,3,4]`, `A=6`, picking `3+3` is valid because two coins of value 3 are allowed.
 
-### 8.2. Có giới hạn (*bounded coin change*)
+### 8.2. Bounded (*Bounded Coin Change*)
 
-Giả sử mỗi loại đồng `d_i` chỉ có `count_i` đồng. Khi đó phải thêm điều kiện:
+Suppose each coin type `d_i` has only `count_i` coins. Then we must add the constraint:
 
 \[
 0\le x_i\le count_i.
 \]
 
-Ví dụ:
+Example:
 
 ```text
-Mệnh giá: [1, 3, 4]
-Số lượng: [2, 1, 1]
-Số tiền:  6
+Denominations: [1, 3, 4]
+Counts:        [2, 1, 1]
+Amount:        6
 ```
 
-Ở bản không giới hạn, `3+3` dùng 2 đồng là tối ưu. Nhưng nếu chỉ có **một đồng 3**, phương án đó **không hợp lệ**. Với nguồn đồng đã cho, nghiệm tốt nhất là:
+In the unlimited version, `3+3` using 2 coins is optimal. But if only **one 3-coin** is available, that plan is **invalid**. Given the available stock, the best solution is:
 
 ```text
 4 + 1 + 1 = 6
-3 đồng
+3 coins
 ```
 
-Bài toán **giới hạn số đồng** có cùng mục tiêu “ít đồng nhất” nhưng **miền lựa chọn khác nhau**. Không thể chạy bản unbounded rồi kiểm tra số lượng đồng ở cuối mà mong vẫn tìm được nghiệm tối ưu trong mọi trường hợp.
+The **bounded coin** problem shares the "minimum coins" objective yet has a **different feasible domain**. You cannot run the unbounded solver and check coin counts afterward expecting to stay optimal in general.
 
-### 8.3. DP có giới hạn bằng các đồng vật lý riêng biệt
+### 8.3. Bounded DP Using Separate Physical Coins
 
-Một cách đơn giản là xem **mỗi đồng thực có** là một phần tử kiểu 0/1: mỗi đồng chỉ được chọn **một lần**.
+A straightforward approach treats **each physical coin** as a 0/1 item: each coin can be picked **at most once**.
 
-Với mỗi đồng trị giá c, cập nhật số tiền **giảm dần**:
+For each coin of value c, update amounts in **descending** order:
 
 ```text
-for mỗi đồng thực c:
-    for sum từ A giảm đến c:
-        if dp[sum-c] có thể đạt:
+for each physical coin c:
+    for sum from A down to c:
+        if dp[sum-c] is reachable:
             dp[sum] = min(dp[sum], dp[sum-c]+1)
 ```
 
-**Vì sao phải giảm dần?** Nếu cập nhật `sum` tăng dần trong cùng lần xử lý một đồng, trạng thái mới từ chính đồng ấy có thể được dùng lại ngay cho `sum+c`, khiến một đồng vật lý được tính **nhiều lần**. Duyệt giảm dần buộc mỗi đồng chỉ tham gia **tối đa một lần** trong một lượt.
+**Why descending?** If `sum` were updated ascending while processing one coin, a state newly created by that coin could immediately be reused for `sum+c`, counting a single physical coin **multiple times**. Descending order forces each coin to participate **at most once** per pass.
 
-Với `N=\sum_i count_i` đồng vật lý, cách này tốn `O(AN)` thời gian và `O(A)` bộ nhớ nếu chỉ cần số đồng ít nhất.
+With `N=\sum_i count_i` physical coins, this takes `O(AN)` time and `O(A)` space when only the minimum coin count is needed.
 
-### 8.4. Công thức theo từng loại mệnh giá
+### 8.4. Formulation by Denomination Type
 
-Một cách biểu diễn khác giúp thấy rõ giới hạn là:
+Another formulation making the cap explicit is:
 
 \[
 dp[i][s]
-=\text{số đồng ít nhất tạo s khi chỉ dùng các loại }1..i.
+=\text{minimum coins to make s using only types }1..i.
 \]
 
-Với loại thứ i có mệnh giá `d_i` và số lượng `count_i`:
+For type i with denomination `d_i` and quantity `count_i`:
 
 \[
 dp[i][s]
@@ -494,31 +494,31 @@ dp[i][s]
 \left(dp[i-1][s-td_i]+t\right).
 \]
 
-Công thức này xét tất cả số lượng t hợp lệ của loại i. Nó dễ khôi phục nghiệm khi lưu quyết định t tại mỗi trạng thái, nhưng có thể tốn nhiều thời gian/bộ nhớ hơn 1D DP.
+This recurrence checks every valid copy count t of type i. It makes reconstruction easy by storing the chosen t at each state, though it can require more time/space than 1D DP.
 
-**Cảnh báo truy vết 1D cho bounded DP:** nếu lưu một mảng `lastCoin[s]` đơn giản trong lúc cập nhật 0/1 theo số tiền giảm dần, những trạng thái cha có thể bị thay ở các lượt sau. Truy ngược các cha mà không giữ thông tin **giai đoạn** có thể tạo nghiệm không hợp lệ (ví dụ dùng lại một đồng). Muốn khôi phục bounded nghiệm an toàn, dùng bảng trạng thái theo giai đoạn, snapshot/con trỏ bất biến, hoặc thiết kế truy vết có chứng minh riêng.
+**Warning on 1D traceback for bounded DP:** saving a simple `lastCoin[s]` array during descending 0/1 updates lets parent states be overwritten in subsequent passes. Backtracking parents without **stage** metadata can produce invalid plans (e.g., reusing a single coin). To reconstruct bounded solutions safely, use staged tables, immutable snapshots/pointers, or a traceback scheme with a separate proof.
 
-### 8.5. Tối ưu cho số lượng đồng lớn: binary splitting
+### 8.5. Optimizing Large Coin Counts: Binary Splitting
 
-Nếu một loại mệnh giá có rất nhiều đồng, lặp từng đồng vật lý có thể quá chậm. Có thể chia `count_i` thành các bó số lượng `1,2,4,\ldots` và một bó dư, mỗi bó đại diện cho một **lựa chọn 0/1**:
+If a denomination has many coins, iterating over each physical coin can be too slow. We can split `count_i` into bundles of sizes `1,2,4,\ldots` plus a remainder bundle, each representing a **0/1 choice**:
 
-- Bó có q đồng mệnh giá d có **giá trị q·d**.
-- Nếu chọn bó ấy, **chi phí số đồng là q**, không phải 1.
-- Duyệt số tiền giảm dần theo mỗi bó, như 0/1 knapsack.
+- A bundle of q coins of denomination d has **total value q·d**.
+- If that bundle is selected, its **coin-count cost is q**, not 1.
+- Scan amounts descending for each bundle, just like 0/1 knapsack.
 
-Số bó mỗi loại là `O(log(count_i+1))`, giảm thời gian từ `O(A\sum_i count_i)` xuống khoảng `O(A\sum_i\log(count_i+1))` nếu cài đúng, chưa kể chi phí tạo bó. Phải dùng kiểu số đủ rộng cho tích `q·d` và kiểm soát bó vượt mục tiêu A.
+Each type produces `O(log(count_i+1))` bundles, reducing runtime from `O(A\sum_i count_i)` to roughly `O(A\sum_i\log(count_i+1))` when implemented properly, excluding bundle construction overhead. Use a wide enough numeric type for `q·d` and skip bundles exceeding target A.
 
-**Không nhầm:** gộp q đồng thành một bó không có nghĩa chỉ tính bó đó là **1 đồng**. Trong hàm mục tiêu, bó phải đóng góp **q đồng**.
+**Do not make this mistake:** grouping q coins into one bundle does not mean counting the bundle as **1 coin**. In the objective function, the bundle contributes **q coins**.
 
-## 9. Java 17+: chương trình hoàn chỉnh
+## 9. Java 17+: Complete Program
 
-Chương trình sau lưu vào tệp **`MinCoinsDemo.java`**. Nó minh họa:
+The program below is saved in **`MinCoinsDemo.java`**. It demonstrates:
 
-- Tham lam để thấy phản ví dụ, **không tuyên bố tham lam luôn tối ưu**.
-- DP không giới hạn với mảng `dp` và khôi phục danh sách đồng tối ưu.
-- DP có giới hạn số lượng bằng cách xử lý từng đồng vật lý 0/1.
-- Trường hợp không đổi được, số tiền 0 và danh sách mệnh giá rỗng.
-- Kiểm tra đầu vào để tránh mệnh giá 0/âm và số tiền không hợp lệ.
+- Greedy to exhibit the counterexample, **without claiming greedy is generally optimal**.
+- Unlimited DP with a `dp` array and reconstruction of an optimal coin list.
+- Bounded DP by processing each physical coin in 0/1 fashion.
+- Unreachable amounts, amount 0, and empty denomination lists.
+- Input validation preventing zero/negative coins and invalid amounts.
 
 ```java
 import java.util.Arrays;
@@ -692,14 +692,14 @@ public class MinCoinsDemo {
 }
 ```
 
-Chạy với JDK 17 hoặc mới hơn:
+Run with JDK 17 or newer:
 
 ```bash
 javac MinCoinsDemo.java
 java MinCoinsDemo
 ```
 
-**Đầu ra chuẩn chính xác:**
+**Exact standard output:**
 
 ```text
 Denominations: [1, 3, 4]
@@ -716,116 +716,116 @@ Zero target: 0
 Empty denominations, target 5: -1
 ```
 
-### 9.1. Giải thích những lựa chọn quan trọng
+### 9.1. Explaining Key Design Choices
 
-- `Change` là `record` Java, gom số đồng tối thiểu, một danh sách đồng được chọn và bảng DP minh họa. Record là tính năng chuẩn dùng được trên Java 17.
-- `validate` từ chối số tiền âm, mệnh giá không dương và mảng `null`. Mảng mệnh giá rỗng **được phép** để biểu diễn trường hợp không có đồng.
-- `amount == Integer.MAX_VALUE` bị từ chối vì không thể biểu diễn an toàn kích thước mảng `amount+1` bằng `int` hoặc sentinel `INF=amount+1`. **Dù A nhỏ hơn giá trị này**, mảng vẫn có thể không cấp phát được do giới hạn RAM; đây là giới hạn tài nguyên của DP theo số tiền.
-- `INF=amount+1` lớn hơn mọi số đồng của một nghiệm hợp lệ, vì mỗi đồng có mệnh giá ít nhất 1 nên với mục tiêu A không thể dùng quá A đồng trong một nghiệm có tổng đúng A.
-- `dp[0]=0`, còn các số tiền chưa biết cách tạo giữ giá trị `INF`.
-- Nếu `dp[sum-coin]==INF`, không cộng 1 vào trạng thái đó; đây là bước chặn cần thiết để không dùng một trạng thái **không thể đạt** như nghiệm hợp lệ.
-- Khi tìm được `candidate<dp[sum]`, ta cập nhật cả `dp` lẫn `lastCoin`. Nếu bằng nhau, mã giữ lựa chọn cũ; thứ tự liệt kê mệnh giá có thể ảnh hưởng **phương án xuất ra**, nhưng không làm sai **số đồng tối ưu**.
-- Sau khi tính, mảng `chosen` được xây bằng cách lần ngược `lastCoin`. Các phần tử có thể không được sắp tăng/giảm vì thứ tự chọn đồng không phải yêu cầu.
-- `greedyCount` sắp **bản sao** danh sách mệnh giá theo thứ tự tăng, sau đó duyệt giảm. Nó không thay đổi mảng đầu vào nhưng **không có bảo đảm tối ưu** cho mọi hệ mệnh giá.
-- `minBounded` nhận số lượng đồng của từng loại, chỉ xử lý tối đa `min(count, amount/coin)` đồng vì nhiều hơn không thể được dùng trong nghiệm không âm có tổng A.
-- Với mỗi **đồng vật lý**, vòng số tiền đi **giảm dần** để một đồng không thể bị sử dụng hai lần trong cùng lượt. Ở bản `minUnlimited`, vòng số tiền đi tăng vì được phép dùng lại mệnh giá.
-- Số đồng được đếm theo từng **lần xuất hiện**, không phải số loại mệnh giá.
+- `Change` is a Java `record` bundling the minimum coin count, a chosen coin list, and the illustrative DP table. Records are a standard feature in Java 17.
+- `validate` rejects negative amounts, nonpositive denominations, and `null` arrays. An empty denomination array **is allowed** to represent having no coins.
+- `amount == Integer.MAX_VALUE` is rejected because `amount+1` for array size or sentinel `INF=amount+1` cannot be safely represented in `int`. **Even for A smaller than this**, allocation can still fail due to RAM limits; that is an inherent resource limit of amount-indexed DP.
+- `INF=amount+1` exceeds the coin count of any valid solution, because every coin is at least 1, so summing to A cannot require more than A coins.
+- `dp[0]=0`, while unreached amounts keep `INF`.
+- When `dp[sum-coin]==INF`, do not add 1 to that state; this guard is essential so an **unreachable** state never becomes a valid candidate.
+- When `candidate<dp[sum]`, both `dp` and `lastCoin` are updated. On ties, the old choice is preserved; the iteration order of denominations can affect **which plan is output**, without affecting the **optimal coin count**.
+- Afterward, `chosen` is built by backtracking `lastCoin`. Its elements need not be sorted ascending/descending because coin order is not constrained.
+- `greedyCount` sorts a **clone** of the denominations ascending and iterates descending. It never mutates the caller's array, and **carries no optimality guarantee** for general coin systems.
+- `minBounded` accepts per-type counts and processes at most `min(count, amount/coin)` coins, since more cannot fit in a nonnegative sum totaling A.
+- For each **physical coin**, the amount loop goes **descending** so one coin cannot be used twice in the same pass. In `minUnlimited`, the amount loop goes ascending because denominations may be reused.
+- Coins are counted by **each coin used**, not by distinct denomination count.
 
-### 9.2. Những đảm bảo và giới hạn của ví dụ
+### 9.2. Guarantees and Limitations of the Example
 
-Chương trình minh họa làm việc với số tiền và mệnh giá `int`. Không có việc dùng số thực để biểu diễn tiền. Trong hệ thống tài chính, nên biểu diễn tiền dưới dạng số nguyên ở **đơn vị nhỏ nhất** (ví dụ đồng, xu) hoặc dùng kiểu chính xác phù hợp khi có phần thập phân, tránh làm tròn bất ngờ của `double`.
+The demo program works with `int` amounts and denominations. Floating-point numbers are never used for currency. In financial systems, represent money as integers in the **smallest unit** (e.g., cents) or use exact decimal types when fractional units exist, avoiding `double` rounding surprises.
 
-Khi số tiền A quá lớn, việc tạo mảng `A+1` phần tử có thể không khả thi. Việc từ chối giá trị `Integer.MAX_VALUE` chỉ phòng một kiểu lỗi **tràn chỉ số**; không thay thế kiểm tra giới hạn RAM của hệ thống thực tế.
+When A is huge, allocating an `A+1` array may be infeasible. Rejecting `Integer.MAX_VALUE` only prevents **index overflow**; it does not replace checking actual system RAM limits.
 
-Các phương thức trả `-1` khi không có nghiệm, và trả `0` khi `A=0`. Đó là hợp đồng có chủ đích, không phải kết luận rằng một số tiền dương không đổi được thì dùng 0 đồng.
+The methods return `-1` when no solution exists, and `0` when `A=0`. That is an intentional contract, not a claim that an unreachable positive amount uses 0 coins.
 
-## 10. Kiểm thử bằng các nhóm đầu vào
+## 10. Testing with Representative Input Groups
 
-Các trường hợp sau cần được xử lý rõ:
+The following cases should be tested explicitly:
 
-| Mệnh giá | Mục tiêu | Kết quả tối ưu (unlimited) | Giải thích |
+| Denominations | Target | Optimal Result (unlimited) | Explanation |
 | --- | ---: | ---: | --- |
-| `[1,3,4]` | 6 | 2 | `3+3`; tham lam dùng 3 đồng |
-| `[1]` | 7 | 7 | Bảy đồng 1 |
-| `[2,5]` | 3 | -1 | Không tạo đúng 3 |
+| `[1,3,4]` | 6 | 2 | `3+3`; greedy uses 3 coins |
+| `[1]` | 7 | 7 | Seven 1-coins |
+| `[2,5]` | 3 | -1 | Cannot make exact 3 |
 | `[4,6]` | 8 | 2 | `4+4` |
-| `[4,6]` | 2 | -1 | gcd chia hết nhưng vẫn không có nghiệm |
-| `[5,10]` | 0 | 0 | Nghiệm rỗng |
-| `[]` | 0 | 0 | Không cần đồng |
-| `[]` | 5 | -1 | Không có đồng nào |
-| `[7,7,1]` | 14 | 2 | Hai đồng 7; loại trùng không đổi tối ưu |
+| `[4,6]` | 2 | -1 | gcd divides target, yet impossible |
+| `[5,10]` | 0 | 0 | Empty selection |
+| `[]` | 0 | 0 | Zero coins needed |
+| `[]` | 5 | -1 | No coins available |
+| `[7,7,1]` | 14 | 2 | Two 7-coins; duplicates do not change optimum |
 | `[9,6,5,1]` | 11 | 2 | `6+5` |
 | `[1,4,6]` | 8 | 2 | `4+4` |
 | `[1,3,4]` | 2 | 2 | `1+1` |
-| `[2]` | 7 | -1 | Không thể tạo số lẻ |
+| `[2]` | 7 | -1 | Cannot form an odd sum |
 | `[2,3]` | 7 | 3 | `2+2+3` |
 
-### 10.1. Kiểm tra một phương án khôi phục
+### 10.1. Verifying a Reconstructed Plan
 
-Nếu hàm trả `minCoins=k` và danh sách `chosen`:
+If a function returns `minCoins=k` and `chosen`:
 
-1. Nếu `k=-1`, phải tuyên bố **không có nghiệm**, không đưa một phương án giả.
-2. Nếu `k≥0`, phải có `chosen.length==k`.
-3. Mọi giá trị trong `chosen` phải thuộc danh sách mệnh giá hợp lệ.
-4. Tổng các giá trị trong `chosen` phải bằng A; nên tính tổng bằng kiểu rộng để tránh tràn `int` trong kiểm thử.
-5. Với bản bounded, số lần xuất hiện của từng mệnh giá trong phương án không được vượt quá số lượng có sẵn.
-6. Giá trị k phải nhỏ nhất trong các cách đổi hợp lệ, không chỉ là một cách đổi đúng.
+1. If `k=-1`, it must report **no solution** without returning a bogus plan.
+2. If `k≥0`, we must have `chosen.length==k`.
+3. Every value in `chosen` must belong to the valid denomination list.
+4. The sum of values in `chosen` must equal A; compute the sum in a wider type during tests to avoid `int` overflow.
+5. In the bounded version, occurrences of each denomination must not exceed its available count.
+6. The value k must be minimum among all valid plans, not merely any valid plan.
 
-### 10.2. Oracle brute-force cho bài nhỏ
+### 10.2. Brute-Force / BFS Oracle for Small Inputs
 
-Với A và m nhỏ, có thể thử mọi lựa chọn số đồng hợp lệ hoặc dùng BFS trên các số tiền để kiểm chứng kết quả DP:
+For small A and m, you can try all valid coin-count combinations or run BFS over amounts to verify DP outputs:
 
-- Đồ thị có đỉnh `0,1,\ldots,A`.
-- Với mỗi mệnh giá d và số tiền s, có cạnh `s→s+d` nếu `s+d≤A`.
-- Mỗi cạnh có **chi phí bằng 1 đồng**.
-- Đường đi ngắn nhất từ 0 đến A có số cạnh đúng bằng số đồng ít nhất.
+- Graph has vertices `0,1,\ldots,A`.
+- For each denomination d and amount s, add edge `s→s+d` if `s+d≤A`.
+- Every edge has **cost 1 coin**.
+- The shortest path from 0 to A has edge count equal to the minimum coin count.
 
-BFS trên đồ thị này trả cùng số đồng tối ưu vì mọi cạnh có trọng số 1. Đây là cách kiểm thử độc lập và cũng là một cách nhìn hữu ích về DP.
+BFS on this graph returns the exact same optimal coin count because all edges have unit weight. This serves as an independent test oracle and a helpful perspective on the DP.
 
-Nếu đề có giới hạn số lượng đồng, chỉ có trạng thái `s` là chưa đủ để biểu diễn số đồng **còn lại của từng loại**; phải mở rộng trạng thái hoặc dùng cách giải bounded, không áp dụng BFS unlimited rồi gọi đó là bounded.
+If coin counts are bounded, state `s` alone cannot represent the **remaining coins per type**; you must expand the state or use a bounded solver, never run unlimited BFS and call it bounded.
 
-## 11. Nhìn bài toán như đường đi ngắn nhất
+## 11. Viewing the Problem as Shortest Path
 
-Ở phiên bản unlimited:
+In the unlimited version:
 
-- Mỗi đỉnh biểu diễn số tiền đã tạo `s`.
-- Mỗi cạnh ứng với việc thêm một đồng d, đi từ `s` đến `s+d`.
-- Mỗi cạnh có **độ dài/chi phí 1**.
-- Mục tiêu là đường đi ngắn nhất từ 0 tới A.
+- Each vertex represents an achieved amount `s`.
+- Each edge represents adding one coin d, moving from `s` to `s+d`.
+- Every edge has **length/cost 1**.
+- The goal is the shortest path from 0 to A.
 
-Vì `d>0`, mọi cạnh đều đi từ số tiền nhỏ hơn sang lớn hơn. Đồ thị có thứ tự tự nhiên `0,1,\ldots,A` và **không có chu trình có hướng**. Bottom-up DP thực chất là một phép tìm đường đi ngắn nhất trên đồ thị có thứ tự topo đó.
+Since `d>0`, every edge goes from a smaller amount to a larger one. The graph has natural topological order `0,1,\ldots,A` and **no directed cycles**. Bottom-up DP is literally computing shortest paths over this topologically ordered DAG.
 
-Có hai cách diễn giải tương đương:
+There are two equivalent perspectives:
 
 \[
 dp[s]=\min_{d\le s}(dp[s-d]+1)
 \]
 
-và:
+and:
 
 \[
 dp[s+d]=\min(dp[s+d],dp[s]+1).
 \]
 
-Cách thứ nhất “nhìn đồng cuối” và duyệt đích `s`. Cách thứ hai “thử thêm một đồng” từ một trạng thái đã đạt được. Vì mọi mệnh giá dương, thứ tự xử lý `s` tăng bảo đảm các cạnh tiến về phía trước.
+The first "looks at the last coin" and iterates over target `s`. The second "pushes forward by adding a coin" from an already reached state. Because all denominations are positive, processing `s` in ascending order ensures forward-only transitions.
 
-**Liên hệ quan trọng:** một bài toán quy hoạch động đôi khi có thể được nhìn như bài toán đồ thị. Nhưng điều này **không có nghĩa** mọi biến thể đổi tiền đều giải bằng BFS trên chỉ một biến `s`. Giới hạn số lượng, phí biến đổi theo từng loại hoặc điều kiện thứ tự có thể đòi hỏi trạng thái rộng hơn.
+**Important connection:** a DP problem can sometimes be viewed as a graph problem. However, this **does not mean** every coin-change variant reduces to BFS on a single variable `s`. Quantity caps, per-type fees, or ordering constraints can require richer states.
 
-### 11.1. BFS thay vì DP có tốt hơn không?
+### 11.1. Is BFS Better Than DP?
 
-Khi tất cả cạnh có chi phí 1, BFS tìm số bước ít nhất trên đồ thị trạng thái. Với `A+1` trạng thái và tối đa `m` cạnh đi ra từ mỗi trạng thái, chặn tổng quát là `O(mA)` thời gian và `O(A)` bộ nhớ.
+When all edges cost 1, BFS finds the fewest steps on the state graph. With `A+1` states and at most `m` outgoing edges per state, the general bound is `O(mA)` time and `O(A)` space.
 
-BFS có thể kết thúc sớm nếu gặp A ở một mức nhỏ, và dễ truy vết bằng parent của đỉnh số tiền. Bottom-up DP có ưu điểm thứ tự đơn giản, không cần hàng đợi, phù hợp khi cần tính nhiều số tiền từ 0 tới A.
+BFS can terminate early once A is reached at a small depth, and reconstructs easily via vertex parent pointers. Bottom-up DP offers a simple loop without a queue, well suited when computing answers for many amounts from 0 to A.
 
-Không nên kết luận BFS luôn nhanh hơn hoặc chậm hơn: hai cách giải cùng mô hình có thể khác nhau về số trạng thái thực tế phải duyệt và chi phí triển khai.
+Neither is universally faster: the two implementations of the same model can differ in visited states and constant-factor overhead.
 
-## 12. Phân biệt bài toán ít đồng với bài toán đếm số cách
+## 12. Distinguishing Minimum Coins from Counting Ways
 
-Một nhầm lẫn rất phổ biến trong quy hoạch động đổi tiền là thay phép **min** bằng phép **cộng số cách** mà không thay đổi ý nghĩa trạng thái.
+A very common mistake in coin-change DP is replacing **min** with **adding counts** without rethinking state semantics.
 
-### 12.1. Ít đồng nhất
+### 12.1. Minimum Coins
 
-Hàm mục tiêu:
+Objective:
 
 \[
 \min\sum_i x_i.
@@ -837,185 +837,185 @@ DP:
 dp[s]=\min_{d\le s}(dp[s-d]+1).
 \]
 
-Đáp án là **một số nguyên biểu thị số đồng tối thiểu**.
+The answer is **an integer representing the minimum number of coins**.
 
-### 12.2. Đếm số tổ hợp (không phân biệt thứ tự)
+### 12.2. Counting Combinations (Order Ignored)
 
-Nếu hỏi có bao nhiêu cách dùng các mệnh giá không giới hạn sao cho tổng bằng A, và `[1,3]` tương đương `[3,1]`, có thể dùng:
-
-```text
-ways[0] = 1
-
-for mỗi mệnh giá coin:
-    for sum từ coin đến A:
-        ways[sum] += ways[sum-coin]
-```
-
-Ở đây:
-
-- `ways[s]` là **số cách**, không phải số đồng.
-- Dùng phép **cộng**, không phải min.
-- Vòng ngoài là **mệnh giá**, vòng trong số tiền **tăng**, để mỗi tổ hợp được đếm theo một thứ tự quy ước và cho phép dùng nhiều đồng cùng loại.
-- Nếu mệnh giá trùng nhưng được xem là cùng một loại, phải loại trùng trước khi đếm; không được để lặp hai lần một mệnh giá và vô tình đếm lặp các tổ hợp.
-
-Với `[1,3,4]`, `A=6`, bài “ít đồng nhất” trả `2`; bài “đếm số cách” trả một số cách tổ hợp khác. Hai bài có trạng thái và phép toán khác nhau dù cùng tổng mục tiêu A.
-
-### 12.3. Đếm dãy có thứ tự
-
-Nếu `[1,3]` và `[3,1]` được coi là hai chuỗi khác nhau, một công thức khác có thể là:
+When asked how many ways unlimited denominations can sum to A, with `[1,3]` equivalent to `[3,1]`, one can use:
 
 ```text
 ways[0] = 1
 
-for sum từ 1 đến A:
-    for mỗi coin có coin <= sum:
+for each denomination coin:
+    for sum from coin to A:
         ways[sum] += ways[sum-coin]
 ```
 
-Thứ tự các vòng lặp quyết định **ý nghĩa đếm**. Không sao chép mã đếm số cách vào bài min coins mà bỏ qua khác biệt này.
+Here:
 
-### 12.4. Vấn đề tràn khi đếm
+- `ways[s]` is a **count of ways**, not a coin count.
+- **Addition** is used, not min.
+- The outer loop is **denominations** and the inner loop is **ascending** amount, counting each combination in a canonical order while allowing repeated coins.
+- If duplicate denominations in input represent the same type, deduplicate first; never process the same denomination twice and accidentally overcount combinations.
 
-Số cách đổi tiền có thể tăng rất nhanh, vượt `int` hoặc `long`, trong khi số đồng tối thiểu cho A với mệnh giá dương luôn không lớn hơn A nếu có nghiệm. Các bài đếm thường cần modulo hoặc `BigInteger` theo đề bài; không tự áp dụng kiểu số và sentinel của bản min coins cho bài đếm.
+With `[1,3,4]`, `A=6`, "minimum coins" returns `2`; "counting combinations" returns a different count. The two problems have different state meanings and operators despite sharing target A.
 
-## 13. Thay đổi mục tiêu: phí giao dịch, ít loại, trọng số
+### 12.3. Counting Ordered Sequences
 
-Giả sử một đồng mệnh giá d có **phí** `cost(d)` khác 1. Nếu mục tiêu là **tối thiểu tổng phí**, công thức đổi thành:
+If `[1,3]` and `[3,1]` count as two distinct sequences, the recurrence becomes:
+
+```text
+ways[0] = 1
+
+for sum from 1 to A:
+    for each coin with coin <= sum:
+        ways[sum] += ways[sum-coin]
+```
+
+Loop order determines **counting semantics**. Never copy way-counting code into a min-coins problem while overlooking this distinction.
+
+### 12.4. Overflow in Counting
+
+The number of change combinations grows rapidly and can exceed `int` or `long`, whereas the minimum coin count for A with positive coins is always at most A when reachable. Counting problems often require modulo arithmetic or `BigInteger`; never apply min-coins types and sentinels blindly to counting problems.
+
+## 13. Changing the Objective: Transaction Fees, Distinct Types, Weights
+
+Suppose a coin of denomination d has a **fee** `cost(d)` different from 1. If the goal is **minimizing total fee**, the recurrence becomes:
 
 \[
 dp[s]=\min_{d\le s}
 \left(dp[s-d]+cost(d)\right),
 \]
 
-với điều kiện và mô hình phí rõ ràng (ví dụ phí không âm và lựa chọn đồng không phụ thuộc lịch sử).
+under clear assumptions and fee rules (e.g., nonnegative fees and history-independent coin choices).
 
-Đó là một biến thể **minimum cost**, không nhất thiết trùng số đồng ít nhất. Nếu phí thay đổi theo số lần chọn, theo loại đồng đã sử dụng hoặc theo thứ tự giao dịch, phải bổ sung trạng thái tương ứng.
+This is a **minimum cost** variant, not necessarily matching minimum coin count. If fees vary with usage count, previously used denominations, or transaction order, extra state information is needed.
 
-Nếu mục tiêu là **ít loại mệnh giá khác nhau**, không thể đơn giản thay `+1` bằng một biến khác trong `dp[s]` vì việc cộng thêm một đồng loại d có thể có phí **0 hoặc 1** tùy loại d đã xuất hiện trước đó. Khi ấy cần mô hình hóa tập loại mệnh giá đã sử dụng, hoặc phát triển thuật toán khác theo cấu trúc ràng buộc.
+If the goal is **fewest distinct denominations**, you cannot simply replace `+1` in `dp[s]` because adding a coin of type d has cost **0 or 1** depending on whether d already appeared earlier. In that case, you must model the set of used denominations or design a different algorithm based on the constraints.
 
-Nếu đồng có thể sử dụng **tối đa một lần**, đó là bài 0/1; nếu mỗi loại có giới hạn, là bounded; nếu dùng lại tùy ý, là unbounded. Ba phiên bản này khác **miền nghiệm**, dù có thể cùng viết mục tiêu `min \sum_i x_i`.
+If each coin can be used **at most once**, it is 0/1; if each type has a cap, it is bounded; if unlimited, it is unbounded. These three variants have different **feasible domains**, even though all can write the objective `min \sum_i x_i`.
 
-## 14. Các cách tối ưu thêm khi A lớn
+## 14. Additional Optimizations When A Is Large
 
-Thuật toán `O(mA)` là điểm khởi đầu tin cậy nhưng không luôn phù hợp khi `A` rất lớn.
+The `O(mA)` algorithm is a reliable starting point, though not always suitable when `A` is huge.
 
-### 14.1. Loại mệnh giá không cần thiết
+### 14.1. Removing Unnecessary Denominations
 
-Với mục tiêu cố định A và chỉ có mệnh giá dương, đồng `d>A` không thể dùng. Có thể loại các mệnh giá ấy trước khi chạy DP. Loại trùng trong bản không giới hạn cũng không làm đổi nghiệm tối ưu.
+For fixed target A and positive denominations, coins `d>A` cannot be used and can be filtered out before DP. Deduplicating denominations in the unlimited version also leaves the optimum unchanged.
 
-Nếu cần in một cách đổi mang danh tính từng loại dù giá trị giống nhau, việc loại trùng có thể làm mất lựa chọn loại cụ thể; phải xét hợp đồng đầu ra trước khi loại.
+If output requires preserving per-type identities despite equal values, deduplicating can drop specific type choices; check output contracts before deduplicating.
 
-### 14.2. GCD và chia tỷ lệ
+### 14.2. GCD Scaling
 
-Nếu `g=gcd(D)` và `g|A`, thay bài toán bằng các mệnh giá `d/g` và mục tiêu `A/g`, làm số trạng thái giảm g lần. Nếu `g` không chia A, kết luận không có nghiệm ngay.
+If `g=gcd(D)` and `g|A`, replace denominations with `d/g` and target with `A/g`, shrinking the state table by a factor of g. If `g` does not divide A, report no solution immediately.
 
-Đây là tối ưu an toàn vì phép chia cùng một số dương g giữ nguyên các phương trình số đồng nguyên và số lượng đồng sử dụng.
+This is a safe optimization because dividing by a positive integer g preserves integer equations and coin counts.
 
-### 14.3. Chọn thuật toán theo cấu trúc hệ mệnh giá
+### 14.3. Choosing Algorithms Based on Coin-System Structure
 
-Với hệ mệnh giá được chứng minh **canonical**, tham lam có thể nhanh và dùng rất ít bộ nhớ. Với một tập mệnh giá tổng quát, không có chứng minh thì vẫn phải chọn thuật toán xử lý đầy đủ các khả năng phù hợp.
+For systems proven **canonical**, greedy can be fast with minimal memory. For an arbitrary coin set without such a proof, use an algorithm that covers all valid combinations.
 
-Với ràng buộc đặc biệt (số loại đồng nhỏ, số tiền rất lớn, giới hạn số lượng, nhiều truy vấn, một loại đồng lớn so với A), có thể xem xét tối ưu bằng lý thuyết số, trạng thái theo phần dư, min-plus hoặc cấu trúc dữ liệu riêng. Những phương pháp ấy cần chứng minh tùy bài; không có một mẹo chuyển mọi đầu vào thành `O(log A)`.
+Under special constraints (few coin types, huge amounts, quantity limits, multiple queries, one large denomination relative to A), number-theoretic optimizations, residue-class states, min-plus methods, or specialized data structures may apply. Each requires problem-specific proof; there is no universal trick turning every input into `O(log A)`.
 
-### 14.4. Đổi tiền nhiều lần cho cùng D
+### 14.4. Multiple Queries for the Same D
 
-Nếu có nhiều truy vấn số tiền `A_1,A_2,\ldots,A_q` với **cùng danh sách mệnh giá**, ta có thể tính DP một lần tới:
+If there are multiple amount queries `A_1,A_2,\ldots,A_q` with the **same denomination list**, compute DP once up to:
 
 \[
 A_{\max}=\max_i A_i,
 \]
 
-rồi trả từng truy vấn bằng `dp[A_i]` trong `O(1)` sau tiền xử lý. Tổng chi phí là `O(mA_{\max}+q)` thời gian và `O(A_{\max})` bộ nhớ.
+then answer each query via `dp[A_i]` in `O(1)` after preprocessing. Total cost is `O(mA_{\max}+q)` time and `O(A_{\max})` space.
 
-Đây là trường hợp tiền xử lý có thể được phân bổ cho nhiều truy vấn. Nếu mệnh giá hoặc giới hạn số lượng thay đổi giữa các truy vấn, bảng DP cũ không tự động còn đúng.
+Here preprocessing cost amortizes across queries. If denominations or quantity limits change between queries, the old DP table is no longer automatically valid.
 
-## 15. Những lỗi thường gặp
+## 15. Common Mistakes
 
-1. **Áp dụng tham lam cho mọi hệ mệnh giá**; `[1,3,4]` với `A=6` là phản ví dụ.
-2. **Nhầm số đồng với số loại đồng**; một nghiệm dùng một loại chưa chắc dùng ít đồng.
-3. **Khởi tạo `dp[s]=0` cho mọi s**; như vậy không phân biệt trạng thái chưa đạt được với số tiền 0.
-4. **Quên `dp[0]=0`**, khiến tất cả trạng thái phụ không có cơ sở.
-5. **Cộng 1 vào INF** mà không kiểm tra; với sentinel lớn có thể tràn số và tạo ra nghiệm giả.
-6. **Cho phép mệnh giá 0 hoặc âm** nhưng vẫn dùng DP một chiều theo số tiền dương, làm sai phụ thuộc.
-7. **Quên mệnh giá có thể dùng lặp** trong bản unlimited; không được xem mỗi loại là một đồng duy nhất.
-8. **Với bounded, duyệt số tiền tăng cho từng đồng vật lý**, khiến cùng một đồng bị dùng nhiều lần.
-9. **Với unlimited, dùng vòng cập nhật 0/1 giảm dần theo từng loại** rồi tưởng cho phép dùng vô hạn.
-10. **Không giữ `lastCoin` nhưng vẫn cố gắng khôi phục phương án** từ chỉ mỗi `dp[A]`.
-11. **Truy vết bounded chỉ từ parent 1D có thể bị ghi đè**, dẫn tới phương án dùng đồng vượt số lượng có sẵn.
-12. **Giả định mọi số tiền có thể tạo** khi không có đồng mệnh giá 1.
-13. **Cho rằng `gcd(D)|A` là đủ**; `D=[4,6],A=2` chứng minh sai.
-14. **Không phân biệt A=0 và A>0 không đạt được**; đáp án là 0 ở trường hợp đầu, -1 ở trường hợp sau.
-15. **Đếm số tổ hợp thay vì tìm min** chỉ vì cả hai đều có từ “đổi tiền” trong tên bài.
-16. **Nhầm thứ tự vòng lặp trong bài đếm cách**, thay đổi việc đếm tổ hợp hay hoán vị.
-17. **Không cân nhắc A rất lớn**, khiến mảng DP tiêu tốn tài nguyên vượt RAM.
-18. **Sắp đầu vào mệnh giá mà quên giữ liên kết với số lượng** trong bản bounded.
-19. **Dùng số thực để tính chính xác giá trị tiền nhỏ nhất**, dễ gặp sai số làm tròn khi so bằng.
-20. **Công bố một phương án duy nhất là “phương án tối ưu duy nhất”** trong khi có thể có nhiều cách dùng cùng số đồng.
+1. **Applying greedy to arbitrary coin systems**; `[1,3,4]` with `A=6` is a counterexample.
+2. **Confusing coin count with denomination count**; using one coin type does not imply using few coins.
+3. **Initializing `dp[s]=0` for all s**; fails to distinguish unreachable states from amount 0.
+4. **Forgetting `dp[0]=0`**, leaving all transitions without a valid base.
+5. **Adding 1 to INF** without checking; with large sentinels this can overflow and create bogus solutions.
+6. **Allowing 0 or negative denominations** in a 1D positive-amount DP, breaking dependency order.
+7. **Forgetting coins can repeat** in the unlimited variant; do not treat each type as a single coin.
+8. **Scanning amount ascending per physical coin in bounded DP**, allowing one coin to be reused multiple times.
+9. **Using descending 0/1 loops per type in unlimited DP** while expecting unlimited reuse.
+10. **Omitting `lastCoin` yet trying to reconstruct a plan** from `dp[A]` alone.
+11. **Backtracking bounded DP solely from overwritable 1D parents**, yielding plans exceeding available coin counts.
+12. **Assuming every amount is reachable** when denomination 1 is missing.
+13. **Thinking `gcd(D)|A` is sufficient**; `D=[4,6],A=2` disproves it.
+14. **Failing to distinguish A=0 from unreachable A>0**; answers are 0 in the first case and -1 in the second.
+15. **Counting combinations instead of finding min** simply because both are called "coin change".
+16. **Mixing up loop order in way-counting**, swapping combinations with permutations.
+17. **Overlooking huge A**, causing DP arrays to exceed available RAM.
+18. **Sorting input denominations while forgetting to keep counts paired** in bounded DP.
+19. **Using floating-point numbers for exact minimum change**, inviting rounding errors in equality checks.
+20. **Claiming a single reconstructed plan is "the unique optimal plan"** when multiple optimal plans with the same coin count may exist.
 
-## 16. Checklist thiết kế bài đổi tiền
+## 16. Coin Change Design Checklist
 
-Trước khi viết code, hãy trả lời:
+Before coding, answer:
 
-1. Mục tiêu là **ít số đồng nhất**, tổng phí thấp nhất, ít loại mệnh giá nhất hay đếm số cách?
-2. Phải tạo **đúng** A hay được phép trả phần dư?
-3. Mỗi mệnh giá dùng **vô hạn** hay có giới hạn số đồng cụ thể?
-4. Mệnh giá có nguyên dương và mục tiêu có không âm không?
-5. Có thể có mệnh giá trùng? Nếu có, các loại trùng được coi là tương đương hay có danh tính riêng?
-6. Đầu ra cần **số đồng**, **một phương án**, hay **tất cả phương án tối ưu**?
-7. Khi có nhiều đáp án cùng số đồng, có cần thứ tự ưu tiên nào không?
-8. Khi không thể tạo A, API trả `-1`, `Optional`, ngoại lệ hay một đối tượng báo trạng thái?
-9. A và số lượng truy vấn lớn cỡ nào? Có đủ RAM cho `O(A)`?
-10. Có cấu trúc mệnh giá nào đã được chứng minh cho phép dùng greedy không?
-11. Bộ kiểm thử có ca 0, mảng rỗng, không có nghiệm, trùng, mệnh giá lớn hơn A, nguồn đồng có giới hạn không?
-12. Nếu dùng cấu trúc 1D bounded DP, đã chứng minh hướng duyệt và cơ chế truy vết đúng chưa?
+1. Is the goal **fewest coins**, lowest total fee, fewest distinct denominations, or counting ways?
+2. Must we form **exact** A, or is returning change/remainder allowed?
+3. Is each denomination **unlimited** or capped by a specific stock count?
+4. Are denominations positive integers and the target nonnegative?
+5. Can duplicate denominations appear? If so, are duplicates equivalent or distinct identities?
+6. Must output return **coin count**, **one plan**, or **all optimal plans**?
+7. When multiple answers tie in coin count, is a specific tie-breaking order required?
+8. When A cannot be formed, should the API return `-1`, `Optional`, an exception, or a status object?
+9. How large are A and the query count? Is `O(A)` RAM available?
+10. Does the coin system have a proven structure permitting greedy?
+11. Do tests cover target 0, empty array, impossible targets, duplicates, coins > A, and bounded supplies?
+12. If using 1D bounded DP, are the scan direction and reconstruction mechanism proved correct?
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-**Bài 1 — Phản ví dụ tham lam.** Cho mệnh giá `[1,3,4]`, mục tiêu 6. Hãy chạy tham lam và DP; ghi số đồng, các đồng được chọn và giải thích vì sao tham lam sai.
+**Exercise 1 — Greedy counterexample.** Given denominations `[1,3,4]`, target 6. Trace greedy and DP; record coin counts, chosen coins, and explain why greedy fails.
 
-**Bài 2 — Bảng DP.** Với `D=[1,3,4]`, hãy tính `dp[0],dp[1],\ldots,dp[7]`. Với `s=6`, nêu tất cả ứng viên từ các đồng 1, 3, 4.
+**Exercise 2 — DP table.** With `D=[1,3,4]`, compute `dp[0],dp[1],\ldots,dp[7]`. At `s=6`, list all candidates from coins 1, 3, and 4.
 
-**Bài 3 — Không có nghiệm.** Với `D=[4,6]`, xác định kết quả cho `A=2`, `A=7`, `A=8`. Điều kiện gcd giúp loại trường hợp nào, và vì sao không phải điều kiện đủ?
+**Exercise 3 — Unreachable targets.** With `D=[4,6]`, determine results for `A=2`, `A=7`, `A=8`. Which case does gcd rule out, and why is it not sufficient?
 
-**Bài 4 — Khôi phục.** Nếu `dp[6]=2` và `lastCoin[6]=3`, `lastCoin[3]=3`, hãy truy ngược một phương án. Vì sao vòng truy vết dừng?
+**Exercise 4 — Reconstruction.** Given `dp[6]=2`, `lastCoin[6]=3`, `lastCoin[3]=3`, reconstruct a plan. Why does the traceback loop terminate?
 
-**Bài 5 — Bounded vs unlimited.** Với mệnh giá `[1,3,4]` và số lượng `[2,1,1]`, hãy tìm số đồng ít nhất cho A=6 và A=7. So sánh A=6 với bản unlimited.
+**Exercise 5 — Bounded vs. unlimited.** With denominations `[1,3,4]` and counts `[2,1,1]`, find the minimum coins for A=6 and A=7. Compare A=6 with the unlimited case.
 
-**Bài 6 — Hướng duyệt.** Vì sao trong DP 0/1 phải duyệt số tiền giảm dần khi xử lý một đồng vật lý? Nếu duyệt tăng, chuyện gì có thể xảy ra?
+**Exercise 6 — Scan direction.** Why must 0/1 DP scan amounts descending when processing a physical coin? What can go wrong if it scans ascending?
 
-**Bài 7 — Độ phức tạp.** Với `m=20` loại mệnh giá và `A=100000`, số lần xét cặp `(sum,coin)` ở bản DP cơ bản là bao nhiêu theo bậc? Bộ nhớ cần bao nhiêu ô? Vì sao `O(mA)` còn gọi là giả đa thức?
+**Exercise 7 — Complexity.** With `m=20` denominations and `A=100000`, roughly how many `(sum,coin)` checks does basic DP perform? How many array cells are needed? Why is `O(mA)` called pseudo-polynomial?
 
-**Bài 8 — Khác mục tiêu.** Một bài hỏi số cách đổi A mà không phân biệt thứ tự. Vì sao không được dùng `dp[s]=min(dp[s-c]+1)` để đếm? Hướng các vòng lặp trong công thức đếm tổ hợp là gì?
+**Exercise 8 — Different objective.** A problem asks for the number of order-independent ways to make A. Why can't we use `dp[s]=min(dp[s-c]+1)` to count? What loop order does combination counting use?
 
-**Bài 9 — Tối ưu GCD.** Cho `D=[6,10,14]` và `A=30`. Tính gcd, rút gọn mệnh giá/số tiền, và cho một cách đổi hợp lệ. Có thể chỉ dựa trên gcd để khẳng định số đồng tối ưu không?
+**Exercise 9 — GCD reduction.** Given `D=[6,10,14]` and `A=30`. Compute gcd, reduce denominations/amount, and give a valid change plan. Can gcd alone determine the optimal coin count?
 
-**Bài 10 — Nhiều truy vấn.** Cho một hệ mệnh giá cố định và 10000 câu hỏi số tiền không lớn hơn 50000. Có cần tính lại `dp` từ đầu cho từng câu hỏi không? Nêu chiến lược tiền xử lý và độ phức tạp.
+**Exercise 10 — Multiple queries.** Given a fixed coin system and 10,000 amount queries at most 50,000. Do we need to recompute `dp` from scratch for each query? Describe the preprocessing strategy and complexity.
 
-**Bài 11 — Kiểm thử.** Hãy thiết kế một kiểm thử ngẫu nhiên cho các mệnh giá dương nhỏ với A≤30 để so kết quả DP với BFS trên đồ thị các số tiền. Cần kiểm tra thêm điều gì nếu hàm trả danh sách đồng đã chọn?
+**Exercise 11 — Testing.** Design a randomized test for small positive denominations with A≤30 comparing DP against BFS on the amount graph. What extra checks are needed if the function returns the chosen coin list?
 
-**Bài 12 — Bó nhị phân.** Với 13 đồng cùng mệnh giá 5 trong bản bounded, có thể chia số lượng thành các bó 1, 2, 4, 6. Một bó chứa 4 đồng có giá trị số tiền và chi phí số đồng là bao nhiêu? Vì sao không được tính bó đó là một đồng?
+**Exercise 12 — Binary bundles.** With 13 coins of denomination 5 in bounded DP, counts can split into bundles 1, 2, 4, 6. What are the monetary value and coin-count cost of a 4-coin bundle? Why can't that bundle count as one coin?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. Tham lam `4+1+1` cần 3 đồng; DP `3+3` cần 2 đồng. Lấy đồng lớn nhất trước gây phần dư 2 tốn hai đồng 1.
-2. `dp[0..7]=[0,1,2,1,1,2,2,2]`; tại s=6, các ứng viên lần lượt là `dp[5]+1=3`, `dp[3]+1=2`, `dp[2]+1=3`.
-3. A=2: -1; A=7: -1; A=8: 2 đồng `4+4`. Với gcd=2, A lẻ 7 bị loại ngay; A=2 chia hết gcd nhưng vẫn không có nghiệm.
-4. Chọn 3 ở s=6 rồi 3 ở s=3, còn 0, nhận `[3,3]`. Mỗi bước trừ một đồng có mệnh giá dương, nên số tiền còn lại giảm.
-5. Bounded A=6 cần 3 đồng `4+1+1`; A=7 cần 2 đồng `3+4`. Unlimited A=6 chỉ cần 2 đồng `3+3`, nhưng bản bounded chỉ có một đồng 3.
-6. Duyệt giảm ngăn trạng thái vừa tạo ở số tiền thấp được dùng lại ngay khi xử lý **cùng một đồng**; duyệt tăng có thể dùng một đồng nhiều lần.
-7. Có khoảng `mA=2,000,000` lượt xem ứng viên; bảng DP có `A+1=100001` ô (và thêm mảng truy vết nếu cần). A được biểu diễn bằng `O(log A)` bit, trong khi số trạng thái tăng theo **giá trị A**.
-8. Công thức min cho một giá trị tối ưu, không đếm nghiệm. Đếm tổ hợp dùng `ways[0]=1`, vòng **mệnh giá ngoài**, vòng **số tiền tăng bên trong**, cộng số cách.
-9. `gcd(6,10,14)=2`; rút gọn `D'=[3,5,7]`, `A'=15`. Một cách đổi `10+10+10=30` dùng 3 đồng (hoặc `6+10+14=30`). gcd cho điều kiện cần về khả năng đổi, không cho số đồng tối ưu.
-10. Tính DP một lần đến `Amax=50000`, `O(mAmax)` tiền xử lý và `O(Amax)` bộ nhớ; sau đó trả mỗi câu hỏi `O(1)`, tổng thêm `O(q)`.
-11. Tạo mảng mệnh giá dương ngắn và mục tiêu nhỏ, chạy DP và BFS cùng tập dữ liệu; kiểm tra cùng số đồng, cùng trạng thái không đạt được. Với phương án khôi phục, kiểm tra số đồng, tổng giá trị, mệnh giá hợp lệ, và số lượng đồng giới hạn nếu là bounded.
-12. Bó bốn đồng mệnh giá 5 có **giá trị 20** và **chi phí 4 đồng**. Nếu tính chi phí bó là 1 sẽ thay đổi sai hàm mục tiêu.
+1. Greedy `4+1+1` needs 3 coins; DP `3+3` needs 2 coins. Picking the largest coin first leaves remainder 2 requiring two 1-coins.
+2. `dp[0..7]=[0,1,2,1,1,2,2,2]`; at s=6, candidates are `dp[5]+1=3`, `dp[3]+1=2`, `dp[2]+1=3`.
+3. A=2: -1; A=7: -1; A=8: 2 coins `4+4`. With gcd=2, odd A=7 is rejected immediately; A=2 is divisible by gcd yet still unreachable.
+4. Pick 3 at s=6, then 3 at s=3, reaching 0 and yielding `[3,3]`. Each step subtracts a positive coin, strictly reducing the remaining amount.
+5. Bounded A=6 needs 3 coins `4+1+1`; A=7 needs 2 coins `3+4`. Unlimited A=6 needs only 2 coins `3+3`, but bounded has only one 3-coin.
+6. Descending scans prevent states just created at lower amounts from being reused within the **same coin's** pass; ascending can reuse one coin multiple times.
+7. Roughly `mA=2,000,000` candidate checks; DP table has `A+1=100001` cells (plus reconstruction array if needed). A takes `O(log A)` bits to encode, while states scale linearly with the **numeric value A**.
+8. The min recurrence finds a single optimal value, not solution counts. Combination counting uses `ways[0]=1`, **denominations in the outer loop**, **ascending amount in the inner loop**, and sums counts.
+9. `gcd(6,10,14)=2`; reduced `D'=[3,5,7]`, `A'=15`. One plan `10+10+10=30` uses 3 coins (or `6+10+14=30`). gcd gives a necessary divisibility condition, not the optimal coin count.
+10. Compute DP once up to `Amax=50000` in `O(mAmax)` preprocessing time and `O(Amax)` space; then answer each query in `O(1)`, totaling `O(q)` extra time.
+11. Generate short positive denomination arrays and small targets, run DP and BFS on identical inputs; check matching coin counts and unreachable states. For reconstructed plans, verify length, total value, valid denominations, and per-type bounds if bounded.
+12. A bundle of four 5-coins has **value 20** and **coin cost 4**. Counting the bundle's cost as 1 corrupts the objective function.
 
-## Ghi nhớ
+## Takeaways
 
-Với các mệnh giá **nguyên dương** và **không giới hạn số đồng**, bài toán đổi tiền **ít đồng nhất** có trạng thái `dp[s]` là **số đồng ít nhất tạo đúng s**. Khởi tạo `dp[0]=0`, những số tiền không thể tạo là `INF`, rồi dùng:
+With **positive integer** denominations and **unlimited coin supply**, the **minimum coin change** problem defines `dp[s]` as the **fewest coins needed to form exact amount s**. Initialize `dp[0]=0`, mark unreached amounts as `INF`, and apply:
 
 \[
 dp[s]=\min_{d\le s,\ dp[s-d]\ne INF}(dp[s-d]+1).
 \]
 
-Tính theo số tiền tăng dần cho thời gian `O(mA)` và bộ nhớ `O(A)`; lưu `lastCoin` nếu cần khôi phục một phương án. **Tham lam không đúng tổng quát**, như `[1,3,4]` với A=6. Nếu mỗi mệnh giá chỉ có số đồng giới hạn, phải dùng DP bounded/0-1 với hướng duyệt thích hợp. Luôn phân biệt **ít đồng** với **đếm số cách**, xử lý A=0 và không có nghiệm, kiểm soát mệnh giá dương, giới hạn RAM và hiểu rằng DP theo A là **giả đa thức**.
+Computing in ascending amount order takes `O(mA)` time and `O(A)` space; store `lastCoin` if a plan must be reconstructed. **Greedy is not generally valid**, as shown by `[1,3,4]` with A=6. When denominations have bounded counts, use bounded/0/1 DP with the appropriate update order. Always distinguish **minimum coins** from **counting ways**, handle A=0 and unreachable targets, validate positive denominations and RAM limits, and remember that DP over A is **pseudo-polynomial**.

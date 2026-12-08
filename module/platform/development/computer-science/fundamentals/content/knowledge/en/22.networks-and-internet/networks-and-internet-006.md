@@ -1,220 +1,220 @@
-# TCP, UDP và sự khác nhau giữa luồng byte với datagram
+# TCP, UDP, and the Difference Between Byte Streams and Datagrams
 
-Một lập trình viên gửi hai chuỗi `"HELLO"` và `"WORLD"` qua kết nối TCP. Bên nhận gọi `recv()` hai lần và cho rằng lần thứ nhất chắc chắn trả `"HELLO"`, lần thứ hai trả `"WORLD"`. Chương trình chạy đúng trong vài bài thử, nhưng khi đưa lên mạng thật, lần đọc đầu có thể chỉ được `"HE"`, hoặc được cả `"HELLOWORLD"`. Đây không nhất thiết là lỗi của TCP: **TCP không truyền các thông điệp có ranh giới mà ứng dụng gửi; TCP cung cấp một luồng byte có thứ tự**.
+A developer sends two strings, `"HELLO"` and `"WORLD"`, over a TCP connection. The receiver calls `recv()` twice and assumes the first call is guaranteed to return `"HELLO"` and the second `"WORLD"`. The program passes a few local tests, yet in production the first read might return only `"HE"` or all of `"HELLOWORLD"`. This is not a TCP bug: **TCP does not deliver delimited application messages; TCP provides an ordered stream of bytes**.
 
-Ngược lại, khi gửi hai **UDP datagram**, mỗi lần gửi tạo một đơn vị thông điệp riêng ở tầng UDP. Bên nhận không thấy chúng bị nối thành một datagram, nhưng **một hoặc cả hai có thể không đến**, có thể đến ngược thứ tự hoặc bị lặp qua những cơ chế mạng/ứng dụng. Nếu bộ đệm nhận quá nhỏ, một datagram còn có thể bị cắt cụt theo API.
+Conversely, when sending two **UDP datagrams**, each send creates a distinct message unit at the UDP layer. The receiver will not see them merged into one datagram, yet **one or both may never arrive**, may arrive out of order, or may be duplicated by network or application mechanisms. If the receive buffer is too small, a datagram can also be truncated per API behavior.
 
-Hiểu đúng khác biệt **byte stream** và **datagram** là nền tảng để viết giao thức ứng dụng, chọn phương pháp đọc/ghi socket, xử lý lỗi, tối ưu độ trễ và thiết kế hệ thống mạng có thể mở rộng. Bài thuộc chương **Mạng và Internet** của **COMPUTER_SCIENCE_FUNDAMENTALS**, liên hệ với biểu diễn dữ liệu nhị phân, thuật toán xử lý buffer, hệ điều hành, lập trình đồng thời, cơ sở dữ liệu và những vấn đề trong dịch vụ thực tế.
+Understanding the distinction between a **byte stream** and a **datagram** is foundational for writing application protocols, reading and writing sockets properly, handling errors, optimizing latency, and designing scalable networked systems. This lesson belongs to the **Networks and the Internet** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**, tying together binary data representation, buffer-handling algorithms, operating systems, concurrent programming, databases, and production services.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt vai trò **IP**, **TCP**, **UDP** và giao thức ứng dụng.
-2. Mô tả TCP là **luồng byte hai chiều, có thứ tự**, không bảo tồn ranh giới từng lần gửi.
-3. Mô tả UDP là **dịch vụ datagram**, phân biệt ranh giới thông điệp với bảo đảm giao hàng.
-4. Giải thích tình huống một lần `send()` tương ứng **nhiều lần `recv()`**, hoặc nhiều lần gửi được đọc trong một lần.
-5. Phân biệt **TCP segment**, **UDP datagram**, **IP packet/datagram** và lần gọi API socket.
-6. Giải thích **3-way handshake**, sequence/acknowledgment, retransmission, flow control và congestion control của TCP ở mức khái niệm.
-7. Phân tích nguyên nhân **loss, duplication, reordering, truncation, fragmentation** và cách ứng dụng cần phản ứng.
-8. Thiết kế **message framing** trên TCP bằng độ dài, delimiter hoặc cấu trúc giao thức.
-9. Viết hàm `recv_exact` và đọc thông điệp length-prefix có kiểm tra EOF, kích thước và lỗi.
-10. Tạo ví dụ TCP/UDP socket Python và nêu rõ những giả định về timeout, encoding, ranh giới dữ liệu.
-11. Phân biệt tính tin cậy của **vận chuyển byte** với việc ứng dụng đã **xử lý giao dịch đúng một lần**.
-12. Đưa ra lựa chọn TCP/UDP dựa trên đặc điểm yêu cầu thay vì những khẩu hiệu như “UDP luôn nhanh hơn”.
+1. Distinguish the roles of **IP**, **TCP**, **UDP**, and application protocols.
+2. Describe TCP as a **bidirectional, ordered byte stream** that does not preserve send boundaries.
+3. Describe UDP as a **datagram service**, distinguishing message boundaries from delivery guarantees.
+4. Explain how a single `send()` can correspond to **multiple `recv()` calls**, or multiple sends be read in one `recv()`.
+5. Distinguish **TCP segment**, **UDP datagram**, **IP packet/datagram**, and socket API calls.
+6. Explain TCP's **3-way handshake**, sequence/acknowledgment numbers, retransmission, flow control, and congestion control conceptually.
+7. Analyze causes of **loss, duplication, reordering, truncation, and fragmentation**, and how applications must respond.
+8. Design **message framing** over TCP using length prefixes, delimiters, or structured grammars.
+9. Implement `recv_exact` and a length-prefixed reader with EOF, size-limit, and error checks.
+10. Write Python TCP/UDP socket examples while stating assumptions around timeouts, encoding, and data boundaries.
+11. Distinguish transport-level **reliable byte delivery** from application-level **exactly-once transaction processing**.
+12. Choose between TCP and UDP based on actual workload requirements rather than slogans like "UDP is always faster."
 
-## 1. TCP và UDP nằm ở đâu trong kiến trúc mạng?
+## 1. Where Do TCP and UDP Sit in Network Architecture?
 
-Một ứng dụng thường trao đổi dữ liệu qua nhiều lớp chức năng:
+Applications typically exchange data across multiple functional layers:
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng: HTTP, DNS, trò chơi, giao thức tự định nghĩa"] --> T["Transport: TCP hoặc UDP / QUIC trên UDP"]
-    T --> I["Internet: IP, định tuyến và địa chỉ IP"]
-    I --> L["Liên kết: Ethernet, Wi-Fi, ..."]
-    L --> P["Tín hiệu vật lý: cáp, sóng vô tuyến, ..."]
+    A["Application: HTTP, DNS, games, custom protocols"] --> T["Transport: TCP or UDP / QUIC over UDP"]
+    T --> I["Internet: IP, routing and IP addresses"]
+    I --> L["Link: Ethernet, Wi-Fi, ..."]
+    L --> P["Physical signals: cables, radio waves, ..."]
 ~~~
 
-Mô hình trên nhằm phân chia **trách nhiệm**, không khẳng định mọi giao thức thực đều khớp hoàn toàn với một sơ đồ năm tầng.
+This model separates **responsibilities** rather than asserting every real protocol fits neatly into one five-layer diagram.
 
-| Thành phần | Câu hỏi chính | Ví dụ |
+| Component | Core Question | Examples |
 | --- | --- | --- |
-| Ứng dụng | Những byte này có nghĩa gì? | HTTP request, bản ghi học viên, sự kiện trò chơi |
-| **TCP** | Làm sao cung cấp luồng byte có thứ tự giữa hai đầu kết nối? | Truyền một luồng dữ liệu của ứng dụng |
-| **UDP** | Làm sao gửi một datagram tới endpoint đích? | Truyền một thông điệp ngắn không có kết nối theo mô hình UDP |
-| **IP** | Làm sao địa chỉ hóa và chuyển packet giữa các mạng? | IPv4/IPv6, định tuyến qua router |
-| Liên kết | Làm sao chuyển frame trên một đoạn mạng? | Ethernet frame, Wi-Fi frame |
+| Application | What do these bytes mean? | HTTP requests, student records, game events |
+| **TCP** | How to provide an ordered byte stream between two endpoints? | Streaming application data |
+| **UDP** | How to send a datagram to a target endpoint? | Sending a short connectionless message under UDP semantics |
+| **IP** | How to address and forward packets across networks? | IPv4/IPv6, routing across routers |
+| Link | How to transmit frames across one link segment? | Ethernet frames, Wi-Fi frames |
 
-### 1.1. TCP và UDP không tự hiểu JSON hay văn bản
+### 1.1. TCP and UDP Do Not Understand JSON or Text
 
-TCP/UDP truyền **byte**, không kiểm tra một chuỗi có phải UTF-8, JSON, Protobuf hay cấu trúc nghiệp vụ hợp lệ. Nếu ứng dụng muốn gửi số nguyên, danh sách hoặc record, nó phải chọn **biểu diễn byte** và cách phân định thông điệp thích hợp.
+TCP and UDP carry raw **bytes**—they do not validate UTF-8, JSON, Protobuf, or business schemas. If an application wants to exchange integers, lists, or records, it must define a **byte representation** and a framing scheme.
 
-Ví dụ:
+Example:
 
 ~~~python
 message = "Xin chào"
 payload = message.encode("utf-8")
-print(len(message))  # Số ký tự theo phép len của Python.
-print(len(payload))  # Số byte UTF-8, có thể khác số ký tự.
+print(len(message))  # Character count via Python's len().
+print(len(payload))  # UTF-8 byte count, which can exceed character count.
 ~~~
 
-Độ dài tính bằng **byte** mới phù hợp nếu giao thức khai báo trường length theo byte.
+Length in **bytes** is what matters whenever a wire protocol specifies a byte-length field.
 
-### 1.2. Những tên viết tắt cần phân biệt
+### 1.2. Acronyms to Keep Distinct
 
-- **TCP**: *Transmission Control Protocol*.
-- **UDP**: *User Datagram Protocol*.
-- **IP**: *Internet Protocol*.
-- **MTU**: *Maximum Transmission Unit*, giới hạn kích thước gói trên một liên kết/đường đi theo ngữ cảnh.
-- **MSS**: *Maximum Segment Size*, tham số liên quan payload TCP có thể chứa trong một segment theo điều kiện.
-- **RTT**: *Round-Trip Time*, thời gian cho một trao đổi hai chiều theo phép đo.
+- **TCP:** *Transmission Control Protocol*.
+- **UDP:** *User Datagram Protocol*.
+- **IP:** *Internet Protocol*.
+- **MTU:** *Maximum Transmission Unit*, packet size ceiling on a link/path depending on context.
+- **MSS:** *Maximum Segment Size*, parameter limiting TCP payload inside one segment under path constraints.
+- **RTT:** *Round-Trip Time*, elapsed time for a bidirectional exchange per measurement definition.
 
-Không nên gộp **MTU**, **MSS** và **kích thước một lần `send`** thành một đại lượng.
+Never conflate **MTU**, **MSS**, and **the byte count passed to a single `send()`**.
 
-## 2. Trước khi chọn transport: “thông điệp” của ứng dụng là gì?
+## 2. Before Picking a Transport: What Is an Application "Message"?
 
-Giả sử một dịch vụ nhận yêu cầu:
+Suppose a service accepts requests like:
 
 ~~~json
 {"action":"enroll","course":"CS101","student":"SV001"}
 ~~~
 
-Đó là **một thông điệp logic** của ứng dụng, với một đối tượng JSON làm payload. Ứng dụng cần biết:
+That is **one logical application message** carrying a JSON payload. The application must decide:
 
-- Nó bắt đầu và kết thúc ở đâu?
-- Nó được mã hóa bằng charset/schema nào?
-- Tối đa bao nhiêu byte?
-- Nếu đọc một nửa rồi kết nối bị ngắt thì làm gì?
-- Nếu request bị gửi lại thì có tạo đăng ký trùng không?
+- Where does it start and end?
+- Which character encoding/schema defines it?
+- What is the maximum allowed byte size?
+- What happens if the connection drops halfway through?
+- If the request is resent, will it create duplicate enrollments?
 
-TCP và UDP cung cấp **những hợp đồng khác nhau** về việc vận chuyển byte, nhưng **không tự trả lời** tất cả câu hỏi nghiệp vụ đó.
+TCP and UDP offer **different contracts** for moving bytes, yet **neither answers** all of those application semantics automatically.
 
-### 2.1. Ba mức ranh giới cần tách
+### 2.1. Three Distinct Boundary Levels
 
-1. **Ranh giới record/message của ứng dụng:** ví dụ một JSON request.
-2. **Ranh giới ở transport:** TCP là stream, UDP có datagram.
-3. **Ranh giới ở mạng/liên kết:** IP packet, Ethernet/Wi-Fi frame, IP fragmentation nếu có.
+1. **Application record/message boundary:** e.g., one JSON request.
+2. **Transport boundary:** TCP is an unframed stream; UDP preserves datagrams.
+3. **Network/link boundary:** IP packets, Ethernet/Wi-Fi frames, and IP fragmentation if applicable.
 
-Chúng không phải ba cách gọi khác nhau cho cùng một đối tượng. Một bản ghi ứng dụng có thể cần **nhiều TCP segment** hoặc nhiều IP packet; một TCP segment cũng có thể chứa byte của **nhiều bản ghi ứng dụng**.
+These are not three names for the same thing. One application record may span **multiple TCP segments** or multiple IP packets; one TCP segment may carry bytes from **multiple application records**.
 
-### 2.2. Giới hạn của phép tương tự “TCP như gọi điện, UDP như bưu thiếp”
+### 2.2. Limits of the "TCP Is a Phone Call, UDP Is a Postcard" Analogy
 
-Phép ví von có thể giúp nhớ TCP cần thiết lập kết nối và UDP truyền datagram, nhưng dễ gây hiểu sai: TCP **không bảo đảm** đối tác ứng dụng đã xử lý mọi yêu cầu, UDP **không mặc nhiên** gửi được broadcast, và lựa chọn hiệu năng **không chỉ** do số bước handshake.
+That analogy helps recall that TCP uses connections while UDP sends datagrams, yet it can mislead: TCP **does not guarantee** the remote application finished processing every request, UDP **does not automatically** broadcast everywhere, and performance depends on **far more** than handshake round-trips.
 
-Khi thiết kế chương trình, hãy dựa vào **ngữ nghĩa cụ thể** ở phần sau.
+When writing software, rely on the **exact transport contracts** below.
 
-## 3. TCP: một luồng byte có thứ tự
+## 3. TCP: An Ordered Stream of Bytes
 
-Với một kết nối TCP hoạt động bình thường, ứng dụng ở mỗi đầu có thể **ghi byte** vào socket và **đọc chuỗi byte** do đầu kia gửi. TCP tổ chức thông tin để cung cấp một **luồng byte đáng tin cậy và có thứ tự trong giới hạn kết nối đang tồn tại**, theo quy tắc giao thức.
+Over an active TCP connection, each endpoint **writes bytes** into its socket and **reads a stream of bytes** sent by the peer. TCP manages sequencing and recovery to deliver a **reliable, ordered byte stream for the lifetime of the open connection** per protocol rules.
 
-Ví dụ bên A gọi:
+Suppose side A calls:
 
 ~~~text
 sendall(b"ABC")
 sendall(b"DEF")
 
-Luồng byte logic: A B C D E F
+Logical byte stream: A B C D E F
 ~~~
 
-Bên B **không được giả định** mỗi lần `recv` sẽ khớp một lần `sendall`.
+Side B **must never assume** each `recv` matches one `sendall`.
 
-### 3.1. Những kết quả đọc có thể hợp lệ
+### 3.1. Valid Receive Patterns
 
-Giả sử tất cả sáu byte đã được chuyển tới và ứng dụng đọc liên tục đến khi nhận đủ, một số cách chia kết quả:
+Assuming all six bytes arrive and the receiver loops until reading all six, any of these splits are valid:
 
 ~~~text
-Kịch bản 1:
+Scenario 1:
 recv -> b"ABC"
 recv -> b"DEF"
 
-Kịch bản 2:
+Scenario 2:
 recv -> b"A"
 recv -> b"BCDEF"
 
-Kịch bản 3:
+Scenario 3:
 recv -> b"ABCD"
 recv -> b"EF"
 
-Kịch bản 4:
+Scenario 4:
 recv -> b"ABCDEF"
 ~~~
 
-Các chuỗi trên đều tương ứng **cùng một luồng byte `ABCDEF`**. Lý do chia thành những phần khác nhau có thể liên quan tới thời điểm dữ liệu tới, buffer, số byte tối đa được yêu cầu và lịch thực thi.
+All four deliver the **exact same byte stream `ABCDEF`**. Chunking varies with arrival timing, OS buffers, requested buffer sizes, and thread scheduling.
 
-**Bảo đảm cốt lõi:** byte của luồng được cung cấp cho ứng dụng **theo thứ tự**; TCP **không giữ ranh giới** của từng lời gọi ghi ở tầng ứng dụng.
+**Core guarantee:** bytes are handed to the app **in order**; TCP **does not preserve** write call boundaries from the sender.
 
-### 3.2. “Reliable” ở đây không phải không bao giờ mất kết nối
+### 3.2. "Reliable" Does Not Mean Unbreakable
 
-TCP có cơ chế phát hiện mất segment, truyền lại, kiểm tra thứ tự và báo lỗi, nhưng:
+TCP detects dropped segments, retransmits, preserves order, and reports errors, yet:
 
-- Kết nối có thể bị reset, timeout hoặc đứt do mạng/hệ thống.
-- Ứng dụng có thể mới gửi **một phần** dữ liệu trước lỗi.
-- Khi một đầu không nhận được phản hồi, nó có thể **không biết chắc** đầu kia đã nhận/xử lý một yêu cầu hay chưa.
+- Connections can reset, time out, or break due to network/host failures.
+- The sender may have transmitted only **part** of a message before failure.
+- When no reply arrives, the client may **not know for sure** whether the peer received or processed a request.
 
-Vì vậy hãy hiểu TCP là **dịch vụ vận chuyển luồng byte với cơ chế tin cậy**, không phải cam kết rằng mọi lệnh kinh doanh sẽ được thực thi đúng một lần trong mọi sự cố.
+Think of TCP as a **byte-stream transport with reliability mechanisms**, not an end-to-end guarantee that every business command executes exactly once despite crashes.
 
-## 4. UDP: mỗi lần gửi mang một datagram
+## 4. UDP: Each Send Produces One Datagram
 
-UDP cung cấp dịch vụ **datagram**: một đơn vị gửi UDP có payload riêng, với các trường transport như source port, destination port, length và checksum theo ngữ cảnh giao thức.
+UDP provides a **datagram** service: a self-contained transmission unit with its own payload plus transport fields (source port, destination port, length, and checksum per protocol context).
 
-Ví dụ:
+Example:
 
 ~~~text
 sendto(b"ABC", destination)  -> Datagram 1
 sendto(b"DEF", destination)  -> Datagram 2
 ~~~
 
-Một lần nhận datagram thành công **không hợp nhất** hai datagram thành `ABCDEF` như một đơn vị UDP. Bên nhận có thể nhận:
+Successful receipt **does not merge** the two datagrams into `ABCDEF` as one UDP unit. The receiver might see:
 
 ~~~text
 recvfrom(...) -> b"ABC", peer  (Datagram 1)
 recvfrom(...) -> b"DEF", peer  (Datagram 2)
 ~~~
 
-Nhưng cũng có thể chỉ nhận một, không nhận cái nào, nhận theo thứ tự khác, hoặc trong một số môi trường quan sát trùng lặp. **UDP không cam kết delivery, ordering, deduplication hoặc tự retransmit**.
+However, it might also receive only one, neither, them in reverse order, or even duplicates in certain environments. **UDP does not guarantee delivery, ordering, deduplication, or automatic retransmission.**
 
-### 4.1. Ranh giới datagram khác bảo đảm giao hàng
+### 4.1. Datagram Boundaries vs. Delivery Guarantees
 
-| Thuộc tính | UDP cung cấp? | Ghi chú |
+| Property | Provided by UDP? | Notes |
 | --- | --- | --- |
-| **Ranh giới giữa các datagram** | Có | Mỗi datagram là một đơn vị nhận |
-| Đảm bảo mọi datagram đến | Không | Có thể bị drop trên đường đi hoặc ở host |
-| Đảm bảo thứ tự đến | Không | Có thể reorder |
-| Đảm bảo không trùng | Không | Ứng dụng cần xử lý nếu quan trọng |
-| Tự phát lại khi mất | Không | Logic ứng dụng/giao thức tầng trên có thể bổ sung |
-| Điều khiển tắc nghẽn kiểu TCP | Không có sẵn trong UDP cơ bản | Ứng dụng/giao thức dùng UDP phải tự có hành vi phù hợp |
-| Kiểm tra lỗi payload qua checksum | Có cơ chế checksum UDP | Không đồng nghĩa bảo mật hoặc giao hàng |
+| **Boundaries between datagrams** | Yes | Each received unit corresponds to one datagram |
+| Guaranteed delivery | No | Packets can drop in transit or at hosts |
+| Guaranteed arrival order | No | Packets can reorder |
+| Duplicate suppression | No | App must deduplicate if needed |
+| Automatic retransmission | No | Upper protocols/apps can implement it if desired |
+| TCP-style congestion control | Not built into raw UDP | Upper protocols/apps must pace responsibly |
+| Payload error check via checksum | UDP checksum exists | Does not provide security or guaranteed delivery |
 
-**Không được kết luận** “UDP luôn mất gói” hoặc “UDP không có bất kỳ khả năng kiểm tra lỗi nào”. Nó có thể hoạt động ổn định trên nhiều mạng, nhưng **không có bảo đảm delivery** giống TCP.
+**Never conclude** "UDP always loses packets" or "UDP has zero error checking." It runs reliably on healthy links, yet carries **no TCP-style delivery contract**.
 
-### 4.2. UDP cũng có socket dạng connected
+### 4.2. UDP Supports Connected Sockets Too
 
-Trong socket API, ta có thể gọi `connect()` trên UDP để gắn **peer mặc định**, dùng `send()`/`recv()` và trong nhiều hệ lọc nhận theo peer. Điều này **không biến UDP thành TCP**, không có TCP three-way handshake và không tạo luồng byte. “Connectionless” nói tới **ngữ nghĩa transport UDP**, không cấm API có thao tác `connect`.
+Socket APIs let you call `connect()` on a UDP socket to bind a **default peer**, enabling `send()`/`recv()` and peer filtering on many OSes. That **does not turn UDP into TCP**, performs no TCP three-way handshake, and creates no byte stream. "Connectionless" describes **UDP's transport semantics**, not a prohibition against a socket `connect()` helper.
 
-### 4.3. Datagram rỗng có thể hợp lệ
+### 4.3. Empty Datagrams Can Be Valid
 
-UDP có thể mang **payload dài 0 byte**. Với API thông dụng, một `recvfrom()` trả `b""` có thể là **datagram rỗng hợp lệ**, khác với `recv()` trả `b""` trên TCP biểu thị **EOF** khi phía bên kia đóng chiều gửi một cách có trật tự. Không được dùng chung một quy tắc “`b""` nghĩa kết nối UDP đóng”.
+UDP can carry a **0-byte payload**. In standard socket APIs, `recvfrom()` returning `b""` can signify a **valid empty datagram**, unlike TCP `recv()` returning `b""` to signal **EOF** when the peer gracefully closes its write half. Never apply TCP's "`b""` means connection closed" rule to UDP.
 
-## 5. So sánh TCP và UDP trên đúng hợp đồng
+## 5. Comparing TCP and UDP by Exact Contract
 
-| Tiêu chí | TCP | UDP |
+| Criterion | TCP | UDP |
 | --- | --- | --- |
-| Mô hình dữ liệu | **Byte stream** | **Datagram/message-oriented** |
-| Ranh giới lần gửi | **Không bảo tồn** ở mức `recv` | **Bảo tồn** đơn vị datagram nếu nhận đầy đủ |
-| Thiết lập transport | Có connection setup thông thường | Không có TCP-style handshake |
-| Đảm bảo thứ tự dữ liệu | Luồng byte đọc theo thứ tự | Không đảm bảo thứ tự datagram |
-| Phát hiện/khắc phục mất dữ liệu | ACK, retransmission và cơ chế kiểm soát | Không tự retransmit |
-| Điều khiển luồng (*flow control*) | Có, dựa trên khả năng tiếp nhận | Không có cơ chế tương đương TCP trong UDP cơ bản |
-| Điều khiển tắc nghẽn (*congestion control*) | Có thuật toán theo triển khai TCP | Do ứng dụng/giao thức bên trên chịu trách nhiệm nếu cần |
-| Đơn vị nhận | Số byte bất kỳ tối đa theo buffer/request | Một datagram (có thể bị cắt nếu buffer không đủ) |
-| Broadcast/multicast transport | TCP không cung cấp kiểu broadcast/multicast connection | UDP có thể dùng với multicast/broadcast khi mạng/OS cho phép |
-| Trường hợp sử dụng điển hình | Luồng dữ liệu, nhiều giao thức ứng dụng dựa trên stream | Truy vấn ngắn, media, game, QUIC và giao thức custom |
+| Data model | **Byte stream** | **Datagram / message-oriented** |
+| Send boundaries | **Not preserved** across `recv` | **Preserved** per datagram if intact |
+| Transport setup | Standard connection setup | No TCP-style handshake |
+| Ordering guarantee | Ordered byte stream | No datagram ordering guarantee |
+| Loss detection/recovery | ACKs, retransmissions, timers | No automatic retransmission |
+| Flow control | Yes, receiver-window driven | None built into raw UDP |
+| Congestion control | Built-in TCP congestion algorithms | App/upper protocol responsibility |
+| Read unit | Arbitrary bytes up to buffer limit | One datagram (truncated if buffer too small) |
+| Broadcast/multicast | No broadcast/multicast streams | Supports multicast/broadcast where OS/network permit |
+| Typical uses | Streams, most stream-based protocols | Short lookups, media, games, QUIC, custom protocols |
 
-**Không nên dùng bảng này để kết luận mọi ứng dụng truyền trên UDP nhanh hơn TCP**. Một giao thức chạy trên UDP nhưng tự bổ sung xác nhận, truyền lại, encryption và congestion control có thể phức tạp; hiệu năng còn phụ thuộc RTT, loss, kích thước payload, mạng và chất lượng triển khai.
+**Do not conclude from this table that every UDP-based app is faster than TCP.** A custom UDP protocol that adds acknowledgments, retransmissions, encryption, and congestion control gains complexity; real speed depends on RTT, loss, payload size, path behavior, and implementation quality.
 
-## 6. TCP segment không phải thông điệp ứng dụng
+## 6. A TCP Segment Is Not an Application Message
 
-Trên mạng, TCP có thể chia luồng byte thành **segment** để gửi qua IP. Nhưng ranh giới segment do stack mạng quyết định và có thể bị ảnh hưởng bởi MSS, trạng thái congestion, pacing hoặc offload.
+On the wire, TCP slices the byte stream into **segments** sent inside IP packets. Segment boundaries are chosen by the network stack based on MSS, congestion state, pacing, and NIC offloads.
 
 ~~~mermaid
 flowchart LR
@@ -224,92 +224,92 @@ flowchart LR
     S --> T2["TCP segment: CDEF"]
     T1 --> I["IP/network"]
     T2 --> I
-    I --> R["Receiver TCP: sắp thứ tự thành ABCDEF"]
-    R --> D["App: recv tùy số byte có sẵn"]
+    I --> R["Receiver TCP: reassembles ABCDEF"]
+    R --> D["App: recv reads available byte chunks"]
 ~~~
 
-Đây là **một cách chia minh họa**. Stack thực có thể dùng ranh giới segment khác, và các cơ chế offload có thể khiến packet capture ở host không khớp từng frame trên dây.
+This illustrates **one possible segmentation**. Real stacks choose different boundaries, and NIC offloads (TSO/GRO) mean host packet captures may not match exact wire frames.
 
-### 6.1. `send(1000 byte)` không đảm bảo một segment 1000 byte
+### 6.1. `send(1000 bytes)` Does Not Guarantee One 1000-Byte Segment
 
-Số byte truyền trong một segment còn chịu giới hạn MSS/MTU và trạng thái stack. Một lần gửi có thể trở thành **nhiều segment**, nhiều lần gửi có thể được **gộp** trong một segment. TCP receiver sẽ làm việc để cung cấp lại luồng byte theo thứ tự, không xuất “các segment gửi” như message của ứng dụng.
+Segment size is constrained by MSS/MTU and stack state. One `send` can split into **multiple segments**, or several `send` calls can **coalesce** into one segment. Receiver TCP reassembles an ordered byte stream without exposing original segment cuts as application message boundaries.
 
-### 6.2. `recv(4096)` không có nghĩa đợi đủ 4096 byte
+### 6.2. `recv(4096)` Does Not Wait for All 4096 Bytes
 
-Trong blocking TCP socket thông thường, `recv(4096)` yêu cầu nhận **tối đa 4096 byte**, có thể trả ít hơn khi có dữ liệu sẵn. Nó không phải lệnh “chỉ trả khi đã nhận chính xác 4096 byte”.
+On a standard blocking TCP socket, `recv(4096)` asks for **up to 4096 bytes** and returns as soon as any data is available (or EOF/error occurs). It does not mean "block until exactly 4096 bytes arrive."
 
-Nếu giao thức cần **chính xác N byte**, chương trình phải lặp và xử lý EOF, timeout, lỗi.
+When a protocol requires **exact byte counts**, you must loop and handle EOF, timeouts, and errors.
 
-### 6.3. Segment arrival không đồng nhất với event ứng dụng
+### 6.3. Segment Arrival Is Not an Application Event
 
-Một event “socket readable” có thể báo rằng **một phần** dữ liệu đã sẵn sàng. Nó không có nghĩa một JSON hoàn chỉnh đã đến. Với TCP, parser ứng dụng cần **buffer** dữ liệu và chỉ phát thông điệp khi đủ ranh giới frame.
+A "socket readable" event only means **some** bytes are ready to read—not that a complete JSON object has arrived. Over TCP, parsers must **buffer** incoming bytes and emit messages only once full frame boundaries appear.
 
-## 7. UDP datagram không đồng nghĩa IP packet duy nhất
+## 7. A UDP Datagram Is Not Guaranteed to Be a Single IP Packet
 
-Một UDP datagram thường được mang trong payload của IP. Nhưng nếu kích thước quá lớn so với đường đi:
+A UDP datagram normally rides inside an IP packet payload. If it exceeds the path's size limits:
 
-- Ở **IPv4**, có những tình huống IP fragmentation theo cơ chế và chính sách cho phép.
-- Ở **IPv6**, router trên đường đi không thực hiện fragmentation giống IPv4; sender có thể sử dụng cơ chế fragment phù hợp trong những trường hợp được hỗ trợ.
-- Mảnh bị mất có thể khiến toàn bộ datagram **không được tái lắp ráp đầy đủ**.
-- Nhiều môi trường mạng, firewall hoặc NAT xử lý fragment khó đoán hơn những packet nhỏ.
+- In **IPv4**, routers or senders may perform IP fragmentation per protocol rules and policies.
+- In **IPv6**, transit routers never fragment packets; senders must fragment at the source when permitted.
+- Losing any single fragment prevents the entire datagram from **reassembling**.
+- Many networks, firewalls, and NAT boxes handle IP fragments poorly.
 
-**Đừng suy** mỗi `sendto` UDP luôn tạo đúng một packet IP trên dây. Đơn vị giao cho **UDP socket receiver** vẫn là một datagram được tái lắp ráp đầy đủ hoặc **không có datagram hoàn chỉnh để giao**.
+**Never assume** every UDP `sendto` produces exactly one IP packet on the wire. What the **UDP receiving socket** delivers is still either one fully reassembled datagram or **nothing at all**.
 
-### 7.1. MTU không chỉ định kích thước datagram nên dùng
+### 7.1. MTU Does Not Directly Prescribe Safe App Payload Size
 
-MTU là giới hạn liên quan **packet trên đường truyền cụ thể**. Payload UDP cần trừ overhead IP, UDP và có thể overhead tunnel/VPN. Đường đi thực tế có thể có MTU nhỏ hơn Ethernet thông thường.
+MTU applies to **packets on a specific link/path**. Usable UDP payload must subtract IP headers, UDP headers, and any VPN/tunnel overhead. Real paths frequently have smaller MTUs than standard Ethernet.
 
-Vì vậy không có con số “mọi UDP datagram dưới X byte đều đi tốt trên toàn Internet” mà không kèm giả định. Nhiều ứng dụng chọn **payload nhỏ, có chính sách path MTU discovery** hoặc chunking ở tầng ứng dụng để giảm rủi ro.
+Thus, no magic number guarantees "every UDP datagram under X bytes works everywhere on the Internet" without assumptions. Apps typically stick to **conservative payload sizes, Path MTU Discovery**, or application-level chunking.
 
-### 7.2. Payload UDP tối đa và payload nên dùng
+### 7.2. Theoretical Max UDP Size vs. Practical Size
 
-Các trường độ dài của IPv4/UDP và giới hạn hệ điều hành đặt giới hạn kỹ thuật cho datagram. Tuy nhiên **giới hạn kỹ thuật tối đa** không phải kích thước thích hợp để gửi mỗi lần. Payload gần tối đa thường gây fragmentation hoặc lỗi đường đi ở nhiều môi trường.
+IPv4/UDP length fields and OS caps allow datagrams far larger than typical MTUs. Yet **maximum header limits** are poor targets for normal sends—near-max datagrams invite fragmentation and transit drops.
 
-### 7.3. TCP segmentation và IP fragmentation khác nhau
+### 7.3. TCP Segmentation vs. IP Fragmentation vs. App Chunking
 
-| Cơ chế | Tầng | Ý nghĩa |
+| Mechanism | Layer | Meaning |
 | --- | --- | --- |
-| **TCP segmentation** | Transport | Chia byte stream thành các segment TCP với sequence numbers |
-| **IP fragmentation** | IP | Chia packet IP thành các mảnh theo quy tắc IP |
-| **Application chunking** | Ứng dụng | Chia một record/file lớn thành các đơn vị logic có metadata riêng |
+| **TCP segmentation** | Transport | Splits byte stream into sequenced TCP segments |
+| **IP fragmentation** | IP | Splits an IP packet into IP fragments per IP rules |
+| **Application chunking** | Application | Splits a large record/file into logical pieces with metadata |
 
-Một chương trình tự chia file thành 100 chunk 1 KB **không đồng nghĩa** TCP sẽ gửi đúng 100 segment, và UDP cũng không tự làm việc **ghép lại các chunk ở mức file** thay ứng dụng.
+An app splitting a file into 1 KB chunks **does not force** TCP to emit 1 KB wire segments, nor will UDP **reassemble file chunks** automatically for the app.
 
-## 8. TCP bảo toàn thứ tự byte theo cách nào?
+## 8. How Does TCP Preserve Byte Order?
 
-Ở mức khái niệm, TCP dùng **sequence numbers** để đánh dấu vị trí dữ liệu trong luồng, **acknowledgment** để xác nhận tiến độ đã nhận và **retransmission** khi nhận định dữ liệu bị mất.
+Conceptually, TCP assigns **sequence numbers** to byte stream positions, sends **acknowledgments** confirming received progress, and runs **retransmissions** when data appears lost.
 
 ~~~text
 Sender logical stream:  A B C D E F
-Segment S1 chứa A B C
-Segment S2 chứa D E F
+Segment S1 carries A B C
+Segment S2 carries D E F
 
-S2 đến trước:
-Receiver có thể giữ S2 tạm thời
-Ứng dụng chưa được trao D E F trước A B C
+S2 arrives early:
+Receiver buffers S2 temporarily
+App does NOT receive D E F before A B C
 
-S1 đến sau:
-TCP sắp xếp luồng thành A B C D E F
-Ứng dụng đọc theo thứ tự.
+S1 arrives late:
+TCP reorders stream into A B C D E F
+App reads bytes in order.
 ~~~
 
-### 8.1. Vì sao không đơn giản “một ACK cho mỗi send”?
+### 8.1. Why Not "One ACK per `send`"?
 
-TCP ACK gắn với **vị trí trong luồng byte**, không gắn với từng lần ứng dụng gọi `send()`. Cơ chế ACK có thể cộng dồn hoặc sử dụng những tùy chọn mở rộng; cách chia segment và nhịp xác nhận không tương ứng một-một với API calls.
+TCP ACKs reference **byte positions in the stream**, not individual `send()` calls. ACKs can be cumulative or selective (SACK); segmentation and ACK cadence never correspond 1-to-1 with API calls.
 
-### 8.2. Dữ liệu có thể bị giữ lại để duy trì thứ tự
+### 8.2. Early Bytes Can Wait for Missing Earlier Bytes
 
-Nếu một segment trước bị mất nhưng segment sau đã đến, việc đảm bảo byte stream **in-order** có thể khiến dữ liệu sau phải đợi trước khi ứng dụng đọc được, dù dữ liệu sau đã đến host. Đây là một dạng **head-of-line blocking** ở tầng luồng TCP.
+If an earlier segment drops while later segments arrive intact, guaranteeing an **in-order** byte stream holds later bytes back from the application until the gap fills. This is TCP stream **head-of-line blocking**.
 
-Không phải mọi hệ thống trên UDP đều tránh được vấn đề tương tự: nếu giao thức tầng ứng dụng yêu cầu phát mọi dữ liệu đúng thứ tự, nó vẫn có thể phải đợi phần thiếu.
+UDP apps are not automatically immune either: if an application protocol demands strict in-order playback of all items, it must stall on missing gaps too.
 
-### 8.3. Retransmission không phải gửi yêu cầu ứng dụng lần thứ hai
+### 8.3. Retransmissions Do Not Duplicate Application Requests
 
-Nếu TCP retransmit một phần byte, receiver TCP nhận diện vị trí byte để tái lập luồng **không tự chuyển thành hai bản sao thông điệp cho ứng dụng** chỉ vì retransmission. Đây là vấn đề **khác với việc client HTTP tự retry một yêu cầu** sau timeout: retry ở tầng ứng dụng có thể tạo hai transaction nếu không có idempotency.
+When TCP retransmits missing bytes, the receiver uses sequence numbers to deduplicate and place bytes at their stream offsets—so TCP recovery **never turns into two copies of a message** for the application. Contrast this with an **HTTP client retrying a request** after a timeout: application-level retries can create duplicate transactions without idempotency.
 
-## 9. Luồng byte TCP là hai chiều nhưng không bắt buộc đồng thời hoạt động
+## 9. TCP Streams Are Bidirectional, Though Not Forced to Be Active Both Ways Simultaneously
 
-Một kết nối TCP thường cung cấp **hai hướng luồng byte** giữa hai endpoint. Ứng dụng có thể gửi và nhận theo những thời điểm khác nhau.
+A TCP connection provides **two independent byte streams** between endpoints. Each side can send and receive independently.
 
 ~~~mermaid
 flowchart LR
@@ -317,65 +317,65 @@ flowchart LR
     B -->|"Byte stream B → A"| A
 ~~~
 
-### 9.1. Half-close
+### 9.1. Half-Close
 
-Một ứng dụng có thể gọi `shutdown(socket.SHUT_WR)` theo API hỗ trợ để **đóng chiều gửi** sau khi đã gửi hết dữ liệu, nhưng vẫn tiếp tục **nhận phản hồi** ở chiều còn lại.
+An application can call `shutdown(socket.SHUT_WR)` to **close its outbound write stream** once done sending, while continuing to **read the peer's response** on the inbound stream.
 
 ~~~text
-Client: gửi request bytes
-Client: shutdown chiều ghi
-Server: đọc tới EOF chiều request
-Server: gửi response bytes
-Client: vẫn có thể đọc response
+Client: send request bytes
+Client: shut down write half
+Server: read until request EOF
+Server: send response bytes
+Client: still reads response cleanly
 ~~~
 
-Kiểu giao thức “EOF đánh dấu hết request” có thể hợp lý nếu mỗi kết nối chỉ mang một request và cấu trúc giao tiếp quy định rõ, nhưng nó **không phù hợp** với kết nối giữ lâu để gửi nhiều request xen kẽ.
+An "EOF marks end of request" protocol works nicely for one-request-per-connection flows, yet **fails** when reusing one long-lived connection across multiple pipelined requests.
 
-### 9.2. FIN, RST và các kiểu kết thúc
+### 9.2. FIN, RST, and Termination Modes
 
-- **FIN** thường dùng để biểu thị đầu gửi đã **hoàn tất có trật tự** chiều gửi.
-- **RST** có thể biểu thị kết nối bị reset/huỷ theo những điều kiện giao thức.
-- Timeout, lỗi mạng và tiến trình chết có thể khiến bên kia **không được thông báo ngay lập tức**.
+- **FIN** signals a peer has **gracefully finished** its write direction.
+- **RST** signals an abrupt reset/abort under protocol error conditions.
+- Timeouts, network drops, and crashed hosts may leave the other side **unnotified immediately**.
 
-Không được coi “đóng socket ở máy mình” là bằng chứng máy đối diện đã **xử lý nghiệp vụ thành công**.
+Never treat "my local socket closed cleanly" as proof the peer **completed business processing**.
 
-### 9.3. TCP `recv()` trả `b""` nói lên điều gì?
+### 9.3. What Does `recv()` Returning `b""` Mean on TCP?
 
-Trên một TCP stream socket thông thường với yêu cầu `recv` có kích thước dương, `b""` là dấu hiệu **EOF của chiều nhận**: peer đã đóng chiều gửi theo cách làm cho ứng dụng quan sát EOF. Điều này khác với **đọc thiếu dữ liệu** (`b"ABC"` khi mong 10 byte) và khác với **UDP datagram payload rỗng**.
+On a standard TCP stream socket with a positive buffer argument, `b""` signals **inbound EOF**: the peer closed its sending stream cleanly. Distinguish this from a **short read** (`b"ABC"` when asking for 10 bytes) and from a **0-byte UDP datagram**.
 
-## 10. `send`, `sendall`, `recv`: hiểu đúng hợp đồng API
+## 10. `send`, `sendall`, `recv`: Understanding the Exact API Contract
 
-Với Python socket stream ở chế độ blocking:
+For blocking Python stream sockets:
 
-- `sock.send(data)` có thể trả **số byte đã được chấp nhận**, ít hơn số byte đề nghị. Caller phải xử lý phần chưa gửi.
-- `sock.sendall(data)` cố gửi **toàn bộ** dữ liệu qua các lần gửi nếu không lỗi; khi lỗi xuất hiện, không có bảo đảm đơn giản về **bao nhiêu byte đã được phía peer xử lý**.
-- `sock.recv(n)` trả **tối đa n byte**, có thể ít hơn; trên TCP thường `b""` báo EOF.
-- Timeout và lỗi socket phải được xử lý theo hợp đồng của API.
+- `sock.send(data)` returns the **number of bytes accepted**, which may be fewer than `len(data)`. The caller must loop to send remaining bytes.
+- `sock.sendall(data)` loops until sending **all** bytes or raising an error; on failure, there is no simple guarantee how many bytes the peer processed.
+- `sock.recv(n)` returns **at most `n` bytes**, possibly fewer; on TCP, `b""` indicates EOF.
+- Timeouts and socket exceptions must be handled per API contract.
 
-### 10.1. Vì sao `sendall` không tạo message boundary?
+### 10.1. Why `sendall` Does Not Create Message Boundaries
 
 ~~~python
 sock.sendall(b"ONE")
 sock.sendall(b"TWO")
 ~~~
 
-`sendall` giúp caller không phải lặp một phần gửi ở chế độ blocking, nhưng vẫn chỉ ghi **sáu byte `ONETWO`** vào stream. Nó **không thêm** độ dài, dấu phân cách hoặc một record header mà receiver có thể dựa vào.
+`sendall` spares the caller from writing a manual write loop in blocking mode, yet still pushes the raw **six-byte sequence `ONETWO`** into the stream. It **adds no length prefix, delimiter, or header** for the receiver.
 
-### 10.2. Một đoạn đọc cố định vẫn có thể thiếu
+### 10.2. Even Fixed Reads Can Return Partial Frames
 
 ~~~python
 chunk = sock.recv(1024)
 ~~~
 
-Nếu đã tới một phần của frame, đoạn này chỉ nhận phần đó. Parser phải **giữ lại** phần chưa đủ và tiếp tục nhận, không được decode toàn bộ như một JSON hoàn chỉnh theo giả định.
+If only half a frame has arrived, `chunk` holds only that prefix. The parser must **buffer** incomplete bytes and continue reading—never decode every `recv` chunk assuming it contains a whole JSON object.
 
-### 10.3. Đọc quá ít rồi bỏ qua byte còn lại
+### 10.3. Reading Less Than Expected Leaves Remaining Bytes in the Stream
 
-Nếu lệnh `recv(10)` trả 3 byte, **bảy byte còn thiếu không bị TCP tự chuyển thành “message mới”**. Chúng vẫn thuộc cùng luồng logic; ứng dụng phải tiếp tục đọc tới khi đủ frame hoặc gặp điều kiện kết thúc.
+If `recv(10)` returns 3 bytes, **the missing 7 bytes do not turn into a separate "new message."** They remain in the byte stream; your code keeps reading until the frame completes or hits EOF/error.
 
-## 11. TCP không cung cấp ranh giới thông điệp cho ứng dụng
+## 11. TCP Provides No Application Message Boundaries
 
-Giả sử ứng dụng gửi ba JSON:
+Suppose a sender writes three JSON objects:
 
 ~~~text
 {"n":1}
@@ -383,59 +383,59 @@ Giả sử ứng dụng gửi ba JSON:
 {"n":3}
 ~~~
 
-Với TCP, receiver có thể nhận:
+On the receiving TCP socket, reads might observe:
 
 ~~~text
 recv #1 = b'{"n":1}{"n"'
 recv #2 = b':2}{"n":3}'
 ~~~
 
-**Mã JSON thứ hai bị cắt qua hai lần recv, mã thứ nhất và một phần mã thứ hai lại được gộp trong lần đầu.** Nếu parser cứ gọi `json.loads(recv(...))`, nó có thể báo lỗi dù byte stream đang hợp lệ.
+**The second JSON is split across two `recv` calls, while the first JSON and part of the second arrive coalesced in the first read.** Calling `json.loads(recv(...))` directly crashes even though the byte stream is 100% valid.
 
-### 11.1. Kết luận về cách parse
+### 11.1. Correct Parsing Workflow
 
-Một receiver TCP đúng phải:
+A proper TCP receiver must:
 
-1. Nhận byte vào buffer.
-2. **Tìm ranh giới thông điệp** theo protocol đã định.
-3. Chỉ parse khi đã nhận đủ một frame.
-4. Giữ phần byte dư để parse frame tiếp theo.
-5. Áp dụng giới hạn kích thước và timeout.
-6. Xử lý EOF giữa chừng hoặc frame sai.
+1. Append incoming bytes into a buffer.
+2. **Locate message boundaries** per protocol framing rules.
+3. Parse only once a complete frame is assembled.
+4. Retain trailing leftover bytes for subsequent frames.
+5. Enforce frame size limits and timeouts.
+6. Handle mid-frame EOF or malformed frames cleanly.
 
-Việc chọn framing là **trách nhiệm của giao thức ứng dụng hoặc thư viện tầng cao**, không phải công việc mặc định của TCP.
+Framing is the **application protocol's responsibility** (or a higher-level library's), never TCP's default job.
 
-### 11.2. Tại sao lỗi này thường chỉ xuất hiện sau triển khai?
+### 11.2. Why Framing Bugs Hide Until Deployment
 
-Trên loopback, những lần gửi/đọc có thể tình cờ rơi vào cách chia gần nhau, khiến `recv` trông như “một lần gửi = một lần nhận”. Khi có thay đổi RTT, congestion, kích thước dữ liệu, Nagle/delayed ACK, load hoặc scheduling, cách chia byte quan sát được thay đổi.
+On `localhost` loopback tests, writes and reads often line up neatly so one `send` appears to match one `recv`. Once real RTTs, congestion, larger payloads, Nagle/delayed ACK, CPU load, or scheduler delays enter the picture, chunking shifts unpredictably.
 
-**Một lần test khớp ranh giới không chứng minh chương trình đã thiết kế đúng framing.**
+**Passing loopback tests with matching read boundaries never proves your framing is correct.**
 
-## 12. Các chiến lược framing trên TCP
+## 12. Framing Strategies Over TCP
 
-| Cách framing | Quy tắc | Lợi ích | Cần lưu ý |
+| Framing Strategy | Rule | Benefits | Caveats |
 | --- | --- | --- | --- |
-| **Fixed length** | Mọi record dài đúng N byte | Dễ đọc theo số byte | Lãng phí hoặc không phù hợp dữ liệu biến độ dài |
-| **Delimiter-based** | Kết thúc bằng ký hiệu như newline | Thuận tiện cho text line protocol | Cần escape/encoding quy tắc, giới hạn độ dài |
-| **Length-prefix** | Header cho biết số byte payload | Hỗ trợ dữ liệu nhị phân, parse rõ | Phải kiểm tra length, endian, overflow và size cap |
-| **Self-describing parser** | Grammar cho biết frame hoàn chỉnh | Linh hoạt khi có format chuẩn | Parser phức tạp, cần chống đầu vào độc hại |
-| **Connection close/EOF** | Đọc tới EOF là hết nội dung | Đơn giản cho một dữ liệu/chiều | Không tiện multiplex nhiều message trên một stream |
+| **Fixed length** | Every record is exactly N bytes | Simple byte counting | Wastes padding or fails variable sizes |
+| **Delimiter-based** | Terminated by marker (e.g., newline) | Convenient for line text protocols | Needs escaping/encoding rules & length caps |
+| **Length-prefix** | Header specifies payload byte count | Handles arbitrary binary cleanly | Validate length, endianness, overflow & max size |
+| **Self-describing parser** | Grammar defines complete frame | Flexible for structured syntax | Complex incremental parser; harden against abuse |
+| **Connection close/EOF** | Read until EOF marks end | Trivial for one response per stream | Cannot multiplex multiple messages on one stream |
 
-### 12.1. Fixed-size frame
+### 12.1. Fixed-Size Frames
 
-Nếu mỗi record đúng 16 byte:
+If every record is exactly 16 bytes:
 
 ~~~text
-Record 1: 16 byte
-Record 2: 16 byte
-Record 3: 16 byte
+Record 1: 16 bytes
+Record 2: 16 bytes
+Record 3: 16 bytes
 ~~~
 
-Receiver vẫn phải lặp `recv` để lấy **đủ 16 byte mỗi record**. “Fixed-size” **không có nghĩa** `recv(16)` chắc chắn trả 16 byte trong một lần.
+The receiver still loops `recv` to collect **all 16 bytes per record**. "Fixed-size" **does not guarantee** `recv(16)` returns 16 bytes in one call.
 
-### 12.2. Delimiter: newline
+### 12.2. Delimiter Framing: Newline
 
-Ví dụ:
+Example:
 
 ~~~text
 LOGIN alice\n
@@ -443,20 +443,20 @@ PING\n
 QUIT\n
 ~~~
 
-Nếu payload có thể chứa newline, giao thức phải quy định **escape, quoting hoặc encode**. Khi sử dụng JSON Lines/NDJSON, mỗi dòng thường là một JSON value được biểu diễn **trên một dòng**, cần thống nhất encoding, giới hạn byte, quy tắc newline và điều kiện lỗi.
+If payloads may contain newlines, the protocol must specify **escaping, quoting, or base encoding**. With JSON Lines/NDJSON, each line holds one serialized JSON value on **a single line**, requiring agreed encoding, byte caps, newline rules, and error handling.
 
-### 12.3. Length-prefix
+### 12.3. Length-Prefixed Framing
 
-Một giao thức đơn giản:
+A simple binary framing protocol:
 
 ~~~text
 +-------------------+---------------------------+
-| 4-byte length     | length byte payload       |
+| 4-byte length     | length bytes payload      |
 | unsigned, big-end | application-defined bytes |
 +-------------------+---------------------------+
 ~~~
 
-Header luôn **4 byte**, mô tả độ dài **payload**, không tính chính header. Với payload `b"CAT"`, frame:
+The header is always **4 bytes**, giving the **payload** length (excluding the 4-byte header). For payload `b"CAT"`, the frame is:
 
 ~~~text
 Header length = 3 = 0x00000003
@@ -464,99 +464,99 @@ Payload = 43 41 54
 Frame = 00 00 00 03 43 41 54
 ~~~
 
-Receiver phải đọc **đủ 4 byte header**, rồi đọc **đúng length byte payload**. Sau đó các byte tiếp theo — nếu có — thuộc frame mới.
+The receiver reads **exactly 4 header bytes**, then **exactly `length` payload bytes**. Any following bytes belong to the next frame.
 
-## 13. Vấn đề byte order: hằng số và header
+## 13. Byte Order: Constants and Headers
 
-Giả sử length = 258 thập phân:
+Consider decimal length = 258:
 
 \[
 258 = \texttt{0x00000102}.
 \]
 
-Với **big-endian**, header bốn byte là:
+In **big-endian**, the four header bytes are:
 
 ~~~text
 00 00 01 02
 ~~~
 
-Với **little-endian**, bốn byte sẽ là:
+In **little-endian**, those four bytes are:
 
 ~~~text
 02 01 00 00
 ~~~
 
-Hai bên phải **đồng ý byte order**, vì TCP và UDP **không tự giải thích** số nguyên trong payload ứng dụng. Trong các giao thức Internet, big-endian thường được gọi là *network byte order*, nhưng một giao thức tự định nghĩa vẫn phải **ghi rõ**.
+Both endpoints must **agree on byte order**, since TCP and UDP **never interpret** integers inside app payloads. Internet standards conventionally refer to big-endian as *network byte order*, yet custom protocols must still **document it explicitly**.
 
-### 13.1. Byte count không phải character count
+### 13.1. Byte Count Is Not Character Count
 
 ~~~python
 text = "Việt Nam"
 payload = text.encode("utf-8")
 
-length = len(payload)  # Độ dài header phải tính bằng byte.
+length = len(payload)  # Header length must count bytes.
 header = length.to_bytes(4, byteorder="big")
 assert int.from_bytes(header, "big") == len(payload)
 ~~~
 
-Vì ký tự Unicode có thể cần nhiều byte UTF-8, không được dùng `len(text)` để xác định length của payload UTF-8 nếu wire format định nghĩa length theo byte.
+Because Unicode characters can span multiple UTF-8 bytes, never pass `len(text)` as a UTF-8 wire byte length.
 
-### 13.2. Kiểm tra input không tin cậy
+### 13.2. Guarding Against Untrusted Inputs
 
-Một client độc hại có thể gửi header yêu cầu payload dài 4 GiB rồi không gửi gì thêm. Receiver **không nên** cấp ngay buffer khổng lồ hoặc chờ vô hạn chỉ dựa vào length chưa được xác minh.
+A malicious client can send a header claiming a 4 GiB payload and then stall. Receivers **must never** allocate huge buffers upfront or wait forever on unvalidated lengths.
 
-Cần:
+Always enforce:
 
-- `MAX_FRAME_SIZE` rõ ràng.
-- Kiểm tra length **trước cấp phát**.
-- Timeout/điều kiện hủy phù hợp.
-- Đóng kết nối hoặc phản hồi lỗi khi length không hợp lệ.
-- Giới hạn số connection/frame đang chờ.
+- An explicit `MAX_FRAME_SIZE`.
+- Length validation **before allocation**.
+- Appropriate timeouts and cancellation bounds.
+- Immediate close or error reply on invalid lengths.
+- Caps on concurrent connections and pending frames.
 
-**Framing đúng là điều kiện cần của tính đúng và độ bền vững**, không chỉ mẹo decode.
+**Proper framing is essential for both correctness and robustness**, not merely decoding convenience.
 
-## 14. Phân biệt gửi thành công với đối tác đã xử lý
+## 14. Distinguishing Send Success from Peer Processing
 
-Giả sử client gửi yêu cầu tạo đơn hàng trên TCP:
+Suppose a client submits an order over TCP:
 
 ~~~text
-Client gửi request
-Server nhận request, commit DB
-Server gửi response
-Response bị mất hoặc client timeout trước khi nhận
+Client sends request
+Server receives request, commits to DB
+Server sends response
+Response drops or client times out before receiving it
 ~~~
 
-Client thấy **timeout**, nhưng server **có thể đã commit**. Nếu client gửi lại cùng request mà server không nhận diện trùng, có thể tạo **hai đơn hàng**.
+The client observes a **timeout**, even though the server **already committed**. If the client blindly retries without server deduplication, it can create **two orders**.
 
-### 14.1. Ba mức thành công
+### 14.1. Three Distinct Levels of Completion
 
-| Mức | Ví dụ trạng thái | Điều chưa thể suy ra |
+| Level | Status Example | What Cannot Be Inferred |
 | --- | --- | --- |
-| Buffer gửi local chấp nhận byte | `sendall` không báo lỗi | Peer đã parse hoặc xử lý |
-| Vận chuyển TCP tiến triển | TCP ACK cho byte | Ứng dụng peer đã commit DB |
-| Phản hồi nghiệp vụ xác nhận | Server trả ID đơn hàng | Nếu response thất lạc, client có thể chưa biết kết quả |
+| Local send buffer accepted bytes | `sendall` returns without error | Peer parsed or processed request |
+| TCP transport delivered bytes | TCP ACK received for bytes | Peer application committed to DB |
+| Business confirmation received | Server returns created order ID | If response drops, client still lacks outcome |
 
-Một **TCP acknowledgment** không phải “ACK nghiệp vụ”. Nó thường phản ánh tình trạng byte ở tầng TCP nhận, không xác nhận đã ghi dữ liệu vĩnh viễn.
+A **TCP ACK** is not a "business ACK." It confirms TCP reception at the peer stack, not durable persistence.
 
-### 14.2. Idempotency key
+### 14.2. Idempotency Keys
 
-Để xử lý retry:
+To make retries safe:
 
 ~~~text
 Request ID: 87b2...
 Operation: create_order(product, quantity)
 
 Server:
-  nếu ID đã có kết quả bền vững -> trả lại kết quả cũ
-  nếu chưa có -> xử lý dưới transaction/constraint phù hợp
-  lưu ID + kết quả theo cùng hợp đồng commit
+  if ID already has a durable result -> return stored result
+  else -> process inside transaction/constraints
+  persist ID + result atomically within same commit
 ~~~
 
-Không nên giải quyết vấn đề này bằng “chỉ bật TCP reliability” hoặc “gửi lại nếu timeout” mà không quy định idempotency.
+Never try to solve duplicate side effects merely by "using TCP" or "retrying on timeout" without idempotency.
 
-## 15. TCP connection setup và vòng đời
+## 15. TCP Connection Setup and Lifecycle
 
-TCP thường thiết lập một kết nối theo **three-way handshake**:
+TCP establishes connections via a **three-way handshake**:
 
 ~~~mermaid
 sequenceDiagram
@@ -565,86 +565,86 @@ sequenceDiagram
     C->>S: SYN
     S-->>C: SYN + ACK
     C->>S: ACK
-    Note over C,S: Luồng byte TCP sẵn sàng theo trạng thái kết nối
+    Note over C,S: TCP byte stream ready per connection state
 ~~~
 
-Hình minh họa quá trình cơ bản; các tính năng như **TCP Fast Open**, retransmission handshake hoặc cơ chế khác có thể thay đổi những quan sát chi tiết.
+This illustrates the baseline setup; extensions such as **TCP Fast Open**, handshake retries, or middleboxes alter trace details.
 
-### 15.1. Hai thành phần làm nên endpoint TCP
+### 15.1. What Identifies a TCP Endpoint Connection
 
-Một endpoint mạng có thể được mô tả bởi **địa chỉ IP và cổng (port)**. Một kết nối TCP thông thường được nhận diện trong stack bằng tổ hợp địa chỉ/cổng nguồn và đích cùng ngữ cảnh protocol (thường gọi *4-tuple*).
+A network endpoint uses an **IP address and port**. Inside the OS stack, a TCP connection is identified by source IP/port, destination IP/port, and protocol (the *4-tuple* given TCP).
 
-Ví dụ:
+Example:
 
 ~~~text
 Client endpoint: 192.0.2.10:53000
 Server endpoint: 198.51.100.20:443
-TCP connection: tổ hợp hai endpoint tương ứng
+TCP connection: pair of matching endpoints
 ~~~
 
-Hai địa chỉ trên thuộc những dải địa chỉ ví dụ dành cho tài liệu, không phải lời khẳng định về máy chủ thực.
+Both addresses above belong to documentation test ranges, not live servers.
 
-### 15.2. Server listening socket và accepted socket
+### 15.2. Server Listening Socket vs. Accepted Socket
 
-Với API TCP thông thường:
+In standard TCP socket programming:
 
-1. Server tạo socket `SOCK_STREAM`.
-2. `bind` vào địa chỉ/port phù hợp.
-3. `listen` để nhận yêu cầu kết nối.
-4. `accept` tạo **socket đại diện cho một kết nối đã được chấp nhận**, thường dùng riêng với từng client.
+1. Server creates a `SOCK_STREAM` socket.
+2. `bind` assigns its local IP/port.
+3. `listen` enables queueing inbound connection requests.
+4. `accept` returns a **new connected socket representing one client connection**.
 
-Listening socket **không phải** nơi server gọi `recv` byte dữ liệu nghiệp vụ từ mọi client. Server đọc/ghi qua socket kết nối được chấp nhận.
+The listening socket is **not** where the server calls `recv` for client payloads. All data exchange happens on the accepted connection socket.
 
-### 15.3. Kết nối TCP không giống session ứng dụng
+### 15.3. TCP Connections Are Not Application Sessions
 
-Một session đăng nhập có thể vượt qua nhiều kết nối TCP; một kết nối TCP có thể mang nhiều HTTP request theo giao thức áp dụng. Không được coi “TCP socket còn mở” là bằng chứng user còn đăng nhập hợp lệ.
+One user login session may span many short TCP connections; one long TCP connection may carry many HTTP requests. Never treat "TCP socket still open" as proof a user session remains authenticated.
 
-## 16. Cơ chế tin cậy TCP: ACK, retransmission, flow và congestion
+## 16. TCP Reliability Mechanisms: ACKs, Retransmission, Flow, and Congestion Control
 
-TCP còn làm nhiều việc hơn “chia byte thành segment”:
+TCP handles much more than splitting bytes into segments:
 
-| Cơ chế | Mục tiêu | Không nên nhầm với |
+| Mechanism | Purpose | Do Not Confuse With |
 | --- | --- | --- |
-| Sequence numbers | Theo dõi vị trí byte trong stream | ID message của ứng dụng |
-| ACK | Phản hồi tiến độ nhận byte theo cơ chế TCP | Xác nhận DB commit |
-| Retransmission | Gửi lại dữ liệu được xác định là thiếu | Retry nguyên request nghiệp vụ |
-| Receive window/flow control | Không đẩy dữ liệu vượt khả năng buffer nhận theo quy tắc | Giới hạn số đơn hàng trong DB |
-| Congestion control | Điều chỉnh tốc độ gửi theo trạng thái/tắc nghẽn mạng | Backpressure ứng dụng đầy đủ |
-| Checksum TCP | Phát hiện một số lỗi truyền dữ liệu | Bảo mật chống sửa thông điệp |
+| Sequence numbers | Track byte offsets within the stream | Application message IDs |
+| ACKs | Report byte reception progress to TCP | Database commit confirmation |
+| Retransmission | Resend missing segments | Retrying full business requests |
+| Receive window / flow control | Avoid overflowing peer receive buffer | Database concurrency limits |
+| Congestion control | Pace sending to match network capacity | Complete application backpressure |
+| TCP checksum | Detect certain random wire corruptions | Tamper-proof cryptographic authentication |
 
-### 16.1. Flow control và congestion control khác nhau
+### 16.1. Flow Control vs. Congestion Control
 
-**Flow control** quan tâm: “Peer có đủ khả năng nhận/giữ byte chưa?”  
-**Congestion control** quan tâm: “Đường mạng có dấu hiệu quá tải khiến cần giảm tốc độ gửi không?”
+**Flow control** asks: "Can the peer's receive buffer absorb more bytes?"  
+**Congestion control** asks: "Is the network path overloaded so sending must slow down?"
 
-Một server có thể đọc socket rất chậm làm receive window nhỏ, dù mạng không congested. Ngược lại, peer có buffer lớn nhưng đường mạng congested vẫn khiến bên gửi phải điều chỉnh tốc độ theo thuật toán.
+A slow server reading infrequently shrinks `rwnd` even on an uncongested gigabit LAN. Conversely, a receiver with a huge buffer still gets throttled by sender `cwnd` when network queues drop packets.
 
-### 16.2. Điều gì xảy ra khi peer đọc quá chậm?
+### 16.2. What Happens When the Peer Reads Too Slowly?
 
-Trong mô hình thông thường, dữ liệu nằm trong buffer TCP có giới hạn. Khi ứng dụng peer không đọc đủ nhanh, cơ chế flow control và bộ đệm có thể khiến `send`/`sendall` phía gửi **chặn, trả phần dữ liệu hoặc báo lỗi/timeout** tùy chế độ socket.
+TCP socket buffers have finite capacity. When the remote app stops draining data, flow control fills local send buffers so `send`/`sendall` **blocks, sends partial counts, or times out** depending on socket mode.
 
-Không được mặc định bộ đệm socket là vô hạn, cũng không được dùng `sendall` như một phép gửi không bao giờ block.
+Never assume socket buffers are infinite or that `sendall` never blocks.
 
-### 16.3. Retransmission vẫn có thể mất thời gian
+### 16.3. Retransmissions Still Cost Time
 
-Truyền lại và kiểm soát tắc nghẽn giúp TCP khôi phục khi có thể, nhưng có thể làm **latency tăng**. Với ứng dụng tương tác nhạy thời gian như trạng thái vị trí liên tục, đôi khi một mẫu dữ liệu cũ đã quá hạn sử dụng trước khi được truyền lại thành công.
+Retransmission and congestion control recover reliability at the cost of **higher latency**. For fast-expiring interactive telemetry such as live coordinates, an outdated sample may become useless before TCP finishes retransmitting it.
 
-Đó là một trong những lý do ứng dụng cân nhắc UDP hoặc giao thức chạy trên UDP với chính sách phù hợp cho từng loại dữ liệu.
+That is a major reason real-time systems consider UDP or UDP-based transports with tailored policies per message type.
 
-## 17. Cài đặt hàm `recv_exact`: đọc đúng N byte từ TCP
+## 17. Implementing `recv_exact`: Reading Exactly N Bytes from TCP
 
-Bài toán: sau khi đọc header, parser biết cần chính xác N byte. Nhưng mỗi lần `recv` có thể trả từ **một số byte dương tới N** khi có dữ liệu, hoặc trả EOF/lỗi. Vì vậy phải lặp:
+Problem: after decoding a length header, the parser needs exact `count` bytes. Since each `recv` may return anywhere from **1 byte up to `remaining`**, or EOF/error, we loop:
 
 ~~~python
 def recv_exact(sock, count: int, *, allow_eof: bool = False):
-    """Đọc đúng count byte từ TCP socket blocking.
+    """Read exactly `count` bytes from a blocking TCP socket.
 
-    Trả None khi EOF đến NGAY ĐẦU và allow_eof=True.
-    EOF sau khi đã đọc một phần là lỗi frame chưa hoàn chỉnh.
-    Timeout/lỗi socket được đưa cho caller xử lý.
+    Returns None on clean EOF right at the start when allow_eof=True.
+    EOF after partial bytes raises EOFError for an incomplete frame.
+    Socket timeouts/errors propagate to the caller.
     """
     if type(count) is not int or count < 0:
-        raise ValueError("count phải là số nguyên không âm")
+        raise ValueError("count must be a non-negative integer")
 
     chunks = []
     remaining = count
@@ -653,47 +653,47 @@ def recv_exact(sock, count: int, *, allow_eof: bool = False):
         if not part:
             if allow_eof and remaining == count:
                 return None
-            raise EOFError("TCP đóng trước khi đọc đủ số byte")
+            raise EOFError("TCP closed before reading requested bytes")
         chunks.append(part)
         remaining -= len(part)
     return b"".join(chunks)
 ~~~
 
-### 17.1. Những bảo đảm và giả định
+### 17.1. Guarantees and Assumptions
 
-- Hàm được thiết kế cho **socket TCP blocking thông thường** với `recv` trả bytes.
-- Khi `count=0`, trả `b""` ngay; **không gọi `recv(0)`** để tránh nhập nhằng.
-- Chỉ cho phép EOF sạch ở **đầu frame** khi `allow_eof=True`.
-- Nếu `recv` trả `b""` sau khi đã nhận một phần, báo **frame bị cắt**, không trả payload thiếu như thành công.
-- Không xử lý socket nonblocking với `BlockingIOError`; chương trình nonblocking phải dùng event loop hoặc cơ chế readiness thích hợp.
-- Timeout/exception khi đang đọc một phần phải khiến caller **hủy parser hoặc giữ chính xác trạng thái đã đọc**. Nếu không có cơ chế lưu trạng thái, cách đơn giản và an toàn là **đóng kết nối**, không đọc tiếp như bắt đầu frame mới.
+- Designed for **blocking TCP sockets** whose `recv` returns `bytes`.
+- When `count=0`, returns `b""` immediately without calling `recv(0)`.
+- Clean EOF returns `None` only at a **frame boundary** when `allow_eof=True`.
+- If `recv` returns `b""` mid-read, raises `EOFError` rather than silently returning truncated data.
+- Does not handle nonblocking `BlockingIOError`; nonblocking code should use an event loop and state buffers.
+- If a timeout or exception fires mid-read, the caller must **discard parser state or track partial progress**; without state tracking, **closing the socket** is the safe default rather than resuming as if starting a fresh frame.
 
-### 17.2. Vì sao không chỉ dùng `sock.recv(N)`?
+### 17.2. Why Not Just Call `sock.recv(N)`?
 
-Trong stream, một lần `recv(N)` **không có nghĩa** trả đủ N byte. Một parser không kiểm tra số byte nhận có thể:
+On a byte stream, `recv(N)` **does not wait** for all `N` bytes. Skipping the loop causes parsers to:
 
-- Giải mã sai số nguyên vì thiếu header.
-- Cắt payload hoặc đọc nhầm phần frame tiếp.
-- Báo lỗi JSON ngẫu nhiên theo tốc độ mạng.
-- Xử lý frame chưa đủ dữ liệu như request hợp lệ.
+- Decode corrupted integers from partial headers.
+- Truncate payloads or misread trailing frame bytes.
+- Fail JSON parsing unpredictably under real network jitter.
+- Accept half-written frames as complete commands.
 
-Hàm `recv_exact` làm rõ một **hợp đồng nội bộ**: thành công nghĩa là nhận **đúng số byte** được yêu cầu, trừ trường hợp EOF đầu frame được cho phép tường minh.
+`recv_exact` enforces a clear **internal contract**: success returns **exact bytes requested**, except explicit clean EOF at boundary start.
 
-### 17.3. Không được lặp vô hạn mà không có chính sách tài nguyên
+### 17.3. Never Loop Without Resource Limits
 
-Nếu peer gửi 2 byte của header rồi im lặng, một socket blocking không timeout có thể đợi rất lâu. Cần đặt **deadline/timeout**, chính sách hủy và giới hạn số kết nối chưa hoàn tất trong server.
+If a peer sends 2 header bytes and goes silent, a blocking socket without timeouts stalls indefinitely. Always enforce **deadlines/timeouts**, cancellation, and caps on half-open connections.
 
-## 18. Hoàn thiện giao thức TCP length-prefix có giới hạn
+## 18. Building a Bounded Length-Prefixed TCP Protocol
 
-Quy ước của một giao thức **tự định nghĩa chỉ để học**:
+Rules for a **learning-only custom protocol**:
 
-- Header gồm **4 byte unsigned big-endian**.
-- Length là số byte payload, **không tính header**.
-- Payload dài từ **0 đến 1 MiB** (\(2^{20}\) byte).
-- Trên một kết nối có thể có **nhiều frame liên tiếp**.
-- EOF tại đầu một header được xem là **hết stream có trật tự**.
-- EOF giữa header hoặc payload là **lỗi frame không hoàn chỉnh**.
-- Payload là byte tùy ý; encoding/schema được thỏa thuận riêng.
+- Header: **4-byte unsigned big-endian integer**.
+- Length counts payload bytes, **excluding the 4-byte header**.
+- Valid payload range: **0 to 1 MiB** (\(2^{20}\) bytes).
+- One connection can carry **multiple consecutive frames**.
+- EOF right before a header signals **clean end of stream**.
+- EOF inside a header or payload raises **incomplete frame error**.
+- Payload contains arbitrary bytes; encoding/schema are defined separately.
 
 ~~~python
 HEADER_SIZE = 4
@@ -702,9 +702,9 @@ MAX_FRAME_SIZE = 1024 * 1024
 
 def send_frame(sock, payload: bytes) -> None:
     if not isinstance(payload, bytes):
-        raise TypeError("payload phải là bytes")
+        raise TypeError("payload must be bytes")
     if len(payload) > MAX_FRAME_SIZE:
-        raise ValueError("Frame vượt giới hạn 1 MiB")
+        raise ValueError("Frame exceeds 1 MiB limit")
 
     header = len(payload).to_bytes(HEADER_SIZE, byteorder="big")
     sock.sendall(header + payload)
@@ -717,42 +717,42 @@ def receive_frame(sock):
 
     length = int.from_bytes(header, byteorder="big")
     if length > MAX_FRAME_SIZE:
-        raise ValueError(f"Frame quá lớn: {length} byte")
+        raise ValueError(f"Frame too large: {length} bytes")
     return recv_exact(sock, length)
 ~~~
 
-Hàm `receive_frame` phân biệt rõ:
+`receive_frame` distinguishes every outcome cleanly:
 
-| Tình huống | Kết quả |
+| Case | Outcome |
 | --- | --- |
-| Header đủ, length=0 | `b""` (**frame rỗng hợp lệ**) |
-| Header đủ, payload N byte đầy đủ | Trả đúng N byte |
-| EOF ngay đầu header | `None` (**hết stream**) |
-| EOF giữa header/payload | `EOFError` |
-| Length lớn hơn 1 MiB | `ValueError` |
-| Socket timeout / reset | Exception từ socket được chuyển tới caller |
+| Full header, `length=0` | `b""` (**valid empty frame**) |
+| Full header, all `N` payload bytes | Returns exact `N` bytes |
+| EOF right before header | `None` (**end of stream**) |
+| EOF mid-header or mid-payload | Raises `EOFError` |
+| `length` > 1 MiB | Raises `ValueError` |
+| Socket timeout / reset | Propagates socket exception |
 
-### 18.1. Vì sao trả `None` thay vì `b""` ở EOF?
+### 18.1. Why Return `None` Instead of `b""` on EOF?
 
-Do giao thức cho phép **payload rỗng**, nếu vừa dùng `b""` cho EOF vừa dùng `b""` cho frame length=0 thì caller không phân biệt được hai trạng thái. Dùng `None` cho EOF giải quyết nhập nhằng này.
+Because the protocol permits **empty payloads** (`length=0`), returning `b""` for EOF would collide with valid 0-byte frames. Returning `None` keeps EOF unambiguous.
 
-### 18.2. Đọc header trước khi cấp phát
+### 18.2. Validate Length Before Allocating Payload Memory
 
-Không thể cấp buffer 4 GiB chỉ vì header nói “payload dài 4 GiB”. Trong hàm trên, `length > MAX_FRAME_SIZE` được kiểm tra **trước khi đọc payload**.
+Never allocate a 4 GiB buffer just because an untrusted header asks for 4 GiB. `length > MAX_FRAME_SIZE` runs **before reading or allocating payload bytes**.
 
-Trong hệ sản xuất còn cần quản lý **tổng bộ nhớ của tất cả kết nối**. Nếu 10.000 kết nối đều hợp lệ và mỗi frame tới gần 1 MiB, giới hạn 1 MiB **cho từng frame** vẫn cho phép tiêu thụ tài nguyên lớn khi xử lý đồng thời.
+Production servers must also bound **aggregate memory across all active connections**: 10,000 valid connections each holding a 1 MiB frame still require careful concurrency budgets.
 
-### 18.3. `sendall` không báo peer xử lý xong
+### 18.3. `sendall` Returning Does Not Confirm Peer Processing
 
-Ngay cả khi `send_frame` trả về bình thường, server không thể kết luận client đã nhận đầy đủ hoặc parse thành công. Nếu cần xác nhận tầng ứng dụng, thiết kế **response message có request ID**, timeout và quy tắc retry riêng.
+Even when `send_frame` returns cleanly, the sender cannot assume the peer parsed or processed the frame. Application confirmations require explicit **response messages with request IDs**, timeouts, and retry rules.
 
-## 19. Ví dụ TCP server/client có framing đúng
+## 19. Framed TCP Server/Client Example
 
-Ví dụ dùng **loopback IPv4** `127.0.0.1`, một kết nối thử nghiệm và một frame request/response. Không cần phụ thuộc công cụ ngoài thư viện chuẩn Python.
+This loopback (`127.0.0.1`) demo handles one test connection and one request/response frame using Python's standard library only.
 
-### 19.1. TCP server
+### 19.1. TCP Server
 
-Mã sau **dùng lại** `recv_exact`, `receive_frame`, `send_frame` ở phần 17–18; khi thực hành, đặt các định nghĩa ấy trước mã server.
+This snippet **reuses** `recv_exact`, `receive_frame`, and `send_frame` from Sections 17–18; place those definitions above the server code when running locally.
 
 ~~~python
 import socket
@@ -766,18 +766,18 @@ def serve_once() -> None:
         server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         server.bind((HOST, TCP_PORT))
         server.listen(1)
-        print("TCP server đang lắng nghe...")
+        print("TCP server listening...")
 
         conn, peer = server.accept()
         with conn:
             conn.settimeout(10.0)
             payload = receive_frame(conn)
             if payload is None:
-                print("Peer đóng chiều gửi khi chưa có frame")
+                print("Peer closed write half before sending a frame")
                 return
 
             print("Peer:", peer, "payload:", payload)
-            # ACK echo có thêm 4 byte tiền tố, phải giữ trong giới hạn frame.
+            # Echo prefix adds 4 bytes; keep total reply within frame limit.
             if len(payload) <= MAX_FRAME_SIZE - len(b"ACK:"):
                 reply = b"ACK:" + payload
             else:
@@ -785,9 +785,9 @@ def serve_once() -> None:
             send_frame(conn, reply)
 ~~~
 
-Ví dụ này không chạy server ở thời điểm soạn bài. Khi thực hành, mở một terminal chạy server và một terminal chạy client, bảo đảm firewall/quyền cổng phù hợp.
+This snippet is not started automatically during reading. To test locally, run the server in one terminal and the client in another with local firewall access allowed.
 
-### 19.2. TCP client
+### 19.2. TCP Client
 
 ~~~python
 import socket
@@ -802,7 +802,7 @@ def tcp_roundtrip(payload: bytes) -> bytes:
         send_frame(sock, payload)
         reply = receive_frame(sock)
         if reply is None:
-            raise EOFError("Server đóng trước khi trả frame")
+            raise EOFError("Server closed before replying with a frame")
         return reply
 
 
@@ -812,37 +812,37 @@ if __name__ == "__main__":
     print(result)
 ~~~
 
-### 19.3. Chọn test có giá trị
+### 19.3. Meaningful Test Cases
 
-Trong cùng máy thử:
+On localhost:
 
-- Payload `b"HELLO"` → response `b"ACK:HELLO"`.
-- Payload `b""` → response `b"ACK:"`, **không nhầm với EOF**.
-- Payload chứa `b"\x00"` → transport vẫn xử lý byte 0, không coi là kết thúc chuỗi C.
-- Frame có header length lớn hơn giới hạn → receiver từ chối.
-- Chỉ gửi 2 byte header rồi đóng → `EOFError`.
-- Chỉ gửi đủ header nhưng thiếu payload rồi đóng → `EOFError`.
-- Gửi hai frame liên tiếp trên cùng kết nối, receiver gọi `receive_frame` hai lần → hai payload tách đúng dù `recv` chia thế nào.
+- Payload `b"HELLO"` -> returns `b"ACK:HELLO"`.
+- Payload `b""` -> returns `b"ACK:"`, **not confused with EOF**.
+- Payload containing `b"\x00"` -> binary-safe, never stops at null bytes like C strings.
+- Frame header declaring > 1 MiB -> rejected by receiver.
+- Sending 2 header bytes then closing -> `EOFError`.
+- Sending full header with missing payload bytes then closing -> `EOFError`.
+- Sending two back-to-back frames over one connection -> two `receive_frame` calls separate them cleanly regardless of `recv` splits.
 
-Ví dụ `serve_once` chỉ đọc **một frame** nên để thực sự thử hai frame trên một kết nối cần viết **vòng đọc frame** ở server. Không được coi bản demo một request là máy chủ sản xuất với xử lý đa kết nối, authentication, backpressure và shutdown hoàn chỉnh.
+Note `serve_once` handles **only one frame**, so testing multi-frame connections requires a **read loop** on the server. Never mistake a single-request toy demo for a production server with concurrency, auth, backpressure, and graceful shutdown.
 
-### 19.4. Điều gì xảy ra nếu client không đọc phản hồi?
+### 19.4. What If the Client Never Reads the Reply?
 
-Nếu peer không đọc, kernel buffer có giới hạn và `send_frame` có thể chặn hoặc lỗi. Server thực tế phải có timeout, giới hạn connection, xử lý cancel và khả năng ghi một phần khi dùng nonblocking I/O.
+If a peer stops reading, kernel buffers fill and `send_frame` blocks or raises a timeout. Production servers require deadlines, connection caps, cancellation, and nonblocking partial-write queues.
 
-## 20. Tại sao không dùng `recv(4096)` rồi `json.loads`?
+## 20. Why Not `recv(4096)` Straight Into `json.loads`?
 
-Đây là mẫu **sai trên TCP**:
+This pattern is **broken on TCP**:
 
 ~~~python
-# SAI: Một recv không tương ứng một JSON message.
+# WRONG: One recv does not correspond to one JSON message.
 # data = conn.recv(4096)
 # request = json.loads(data.decode("utf-8"))
 ~~~
 
-Nếu luồng chứa `{"x":1}{"x":2}`, `json.loads` trên cả hai JSON dính liền thường báo **extra data**. Nếu chỉ có `{"x":`, parser báo nội dung chưa đủ. Cả hai đều có thể xảy ra mà **TCP không làm sai thứ tự byte**.
+If the stream contains `{"x":1}{"x":2}`, `json.loads` fails with **extra data**. If only `{"x":` arrived, it fails with truncated JSON. Both failures happen even while **TCP delivers every byte cleanly in order**.
 
-Mẫu đúng theo length-prefix:
+Correct pattern using length-prefix framing:
 
 ~~~python
 import json
@@ -859,36 +859,35 @@ def receive_json(sock):
     frame = receive_frame(sock)
     if frame is None:
         return None
-    # Giao thức này không quy ước JSON null là EOF:
-    # hàm đang dùng None cho EOF; nếu JSON null được chấp nhận,
-    # phải dùng kiểu kết quả có tag riêng thay vì trả cùng None.
+    # This helper assumes top-level JSON null is not used as a valid message:
+    # None currently signals EOF; if JSON null is valid, return a tagged tuple.
     return json.loads(frame.decode("utf-8"))
 ~~~
 
-**Lưu ý về giao diện của `receive_json`:** đoạn mã phù hợp khi protocol ứng dụng **không sử dụng JSON `null` ở top-level**, hoặc caller có quy tắc nhận diện EOF tách biệt. Nếu muốn cho phép mọi giá trị JSON (kể cả `null`), hãy trả một tuple kiểu `(has_frame, value)` để tránh nhập nhằng, ví dụ `(False, None)` ở EOF và `(True, None)` cho JSON null.
+**Interface note for `receive_json`:** this works when the application protocol **disallows top-level JSON `null`**, or the caller distinguishes EOF separately. To support all JSON values (including `null`), return a tagged tuple `(has_frame, value)` such as `(False, None)` on EOF and `(True, None)` for JSON `null`.
 
-### 20.1. Tách transport, framing và validation
+### 20.1. Separating Transport, Framing, and Validation
 
-Pipeline xử lý:
+Processing pipeline:
 
 ~~~text
 TCP socket bytes
-    -> receive_frame: tìm ranh giới payload
-    -> UTF-8 decode: byte -> ký tự
-    -> JSON parser: ký tự -> giá trị JSON
-    -> Schema validation: cấu trúc -> yêu cầu nghiệp vụ hợp lệ
-    -> Authorization và xử lý
+    -> receive_frame: find payload boundary
+    -> UTF-8 decode: bytes -> string
+    -> JSON parser: string -> JSON value
+    -> Schema validation: structure -> valid command
+    -> Authorization and business logic
 ~~~
 
-Mỗi bước có loại lỗi riêng. Không nên coi “JSON parse thành công” đồng nghĩa người dùng có quyền tạo đơn hàng.
+Each stage catches distinct errors. Never assume "valid JSON" implies "user authorized to place an order."
 
-### 20.2. Vì sao chỉ dùng dấu `}` để tìm hết JSON là sai?
+### 20.2. Why Splitting on `}` to End JSON Is Wrong
 
-Một JSON object có thể chứa object lồng nhau hoặc ký tự `}` trong string được escape. Parser tự chia theo byte đầu tiên là `}` không tuân thủ grammar. Hãy dùng **framing rõ** hoặc JSON streaming parser thực sự hiểu cú pháp.
+JSON objects contain nested `{ ... }` blocks and escaped `}` characters inside strings. Stopping at the first `}` breaks JSON syntax. Use **explicit framing** or a genuine streaming JSON parser.
 
-## 21. UDP socket: gửi/nhận datagram bằng Python
+## 21. UDP Sockets: Sending/Receiving Datagrams in Python
 
-Khác với TCP, UDP socket thường dùng `SOCK_DGRAM` và thao tác **`sendto`/`recvfrom`**:
+Unlike TCP, UDP uses `SOCK_DGRAM` with **`sendto`/`recvfrom`**:
 
 ~~~python
 import socket
@@ -903,7 +902,7 @@ def udp_echo_once() -> None:
         sock.settimeout(10.0)
 
         data, peer = sock.recvfrom(2048)
-        print("Datagram từ:", peer, "payload:", data)
+        print("Datagram from:", peer, "payload:", data)
         sock.sendto(data, peer)
 ~~~
 
@@ -922,7 +921,7 @@ def udp_roundtrip(payload: bytes) -> bytes:
         sock.sendto(payload, (HOST, UDP_PORT))
         response, peer = sock.recvfrom(2048)
         if peer != (HOST, UDP_PORT):
-            raise RuntimeError("Response từ endpoint không mong đợi")
+            raise RuntimeError("Response from unexpected endpoint")
         return response
 
 
@@ -931,41 +930,41 @@ if __name__ == "__main__":
     assert result == b"HELLO"
 ~~~
 
-**Giới hạn demo:** không xác thực danh tính endpoint, không bảo đảm giao hàng, không phân biệt phản hồi cũ với phản hồi mới, không có retry, và `recvfrom(2048)` có thể **cắt cụt datagram lớn hơn buffer** theo API. Loopback không thể chứng minh kết quả trên Internet thực.
+**Demo limits:** no peer authentication, no delivery guarantees, no correlation distinguishing stale vs. current responses, no retries, and `recvfrom(2048)` **truncates larger datagrams** per API rules. Loopback success proves nothing about real Internet paths.
 
-### 21.1. UDP server có cần gọi `accept` không?
+### 21.1. Does a UDP Server Call `accept`?
 
-Không theo cách TCP server hoạt động. Socket UDP có thể nhận nhiều datagram từ nhiều địa chỉ nguồn qua **cùng một socket**, và `recvfrom` trả **payload cùng thông tin peer**. Nó không tạo một stream socket mới cho mỗi datagram như TCP `accept`.
+Not like TCP. A single UDP socket receives datagrams from many peers directly, with `recvfrom` returning **(payload, peer address)** per packet rather than spawning one socket per peer.
 
-### 21.2. Datagram rỗng trong ví dụ
+### 21.2. Empty Datagrams in Practice
 
-Nếu client gửi payload `b""`, receiver có thể nhận một **datagram không có payload**. Không dùng `if not data: break` trong UDP như quy tắc EOF TCP. Nếu protocol của bạn cần phân biệt heartbeat rỗng và payload không hợp lệ, phải định nghĩa rõ.
+Sending `b""` delivers a **zero-length datagram** to the receiver. Never write `if not data: break` in UDP assuming TCP EOF semantics. If empty heartbeats are allowed, handle them explicitly in your protocol.
 
-## 22. Truncation: datagram đến nhưng buffer không đủ
+## 22. Truncation: Datagram Arrives, Buffer Too Small
 
-Với nhiều socket API, mỗi lần `recvfrom(n)` nhận **một datagram** với tối đa n byte payload. Nếu datagram dài hơn n, phần dư có thể **bị bỏ**, không xuất hiện như “nửa còn lại của cùng datagram” ở lần `recvfrom` tiếp theo.
+In standard socket APIs, `recvfrom(n)` reads **one datagram** up to `n` bytes. If the incoming datagram exceeds `n` bytes, trailing bytes are **discarded**—they do not wait in the queue for the next `recvfrom`.
 
 ~~~text
-Sender gửi 1 datagram: ABCDEFGHIJ (10 byte)
-Receiver dùng recvfrom(4):
-    nhận ABCD
-    phần còn lại không nhất thiết được trả qua recvfrom tiếp
+Sender transmits 1 datagram: ABCDEFGHIJ (10 bytes)
+Receiver calls recvfrom(4):
+    reads ABCD
+    remaining 6 bytes are not preserved for the next recvfrom
 ~~~
 
-Đó là khác biệt bản chất:
+Contrast the two contracts:
 
-- **TCP:** đọc 4 byte của luồng 10 byte, sáu byte còn lại thuộc stream sẽ còn có thể đọc tiếp nếu kết nối hoạt động.
-- **UDP:** nhận với buffer 4 byte quá nhỏ có thể làm **mất phần dư của datagram đó**; `recvfrom` tiếp theo là một datagram mới.
+- **TCP:** reading 4 bytes of a 10-byte send leaves 6 bytes waiting in the stream.
+- **UDP:** reading with a tiny 4-byte buffer **discards the remainder of that datagram**; the next `recvfrom` reads the *next* arriving datagram.
 
-### 22.1. Một wire format UDP tự định nghĩa có kiểm tra độ dài
+### 22.1. Custom UDP Wire Format with Length Validation
 
-Vì UDP đã có ranh giới datagram, ta **không cần length-prefix để tìm ranh giới datagram**. Nhưng có thể thêm **header phiên bản và độ dài** để phát hiện payload bị cắt, sai định dạng hoặc không đúng schema ứng dụng.
+Because UDP preserves datagram boundaries, you **do not need length prefixes to separate consecutive datagrams**. Still, adding a **version + length header** detects truncation, corruption, and schema mismatches.
 
-Quy ước demo:
+Demo specification:
 
-- Byte đầu: `version = 1`.
-- Hai byte tiếp: độ dài payload **unsigned big-endian**.
-- Payload tối đa **1000 byte** trong demo, một lựa chọn ứng dụng, **không phải MTU bảo đảm**.
+- Byte 0: `version = 1`.
+- Bytes 1–2: **unsigned big-endian** payload length.
+- Maximum app payload: **1000 bytes** in this demo (an application choice, **not a universal Internet MTU guarantee**).
 
 ~~~python
 UDP_APP_MAX = 1000
@@ -974,23 +973,23 @@ UDP_HEADER = 3
 
 def make_udp_packet(payload: bytes) -> bytes:
     if not isinstance(payload, bytes):
-        raise TypeError("payload phải là bytes")
+        raise TypeError("payload must be bytes")
     if len(payload) > UDP_APP_MAX:
-        raise ValueError("Payload ứng dụng quá lớn")
+        raise ValueError("Application payload too large")
     return b"\x01" + len(payload).to_bytes(2, "big") + payload
 
 
 def parse_udp_packet(packet: bytes) -> bytes:
     if len(packet) < UDP_HEADER:
-        raise ValueError("Thiếu header")
+        raise ValueError("Missing header")
     if len(packet) > UDP_HEADER + UDP_APP_MAX:
-        raise ValueError("Datagram vượt giới hạn")
+        raise ValueError("Datagram exceeds limit")
     if packet[0] != 1:
-        raise ValueError("Sai phiên bản")
+        raise ValueError("Invalid version")
     expected = int.from_bytes(packet[1:3], "big")
     actual = len(packet) - UDP_HEADER
     if expected != actual or expected > UDP_APP_MAX:
-        raise ValueError("Độ dài không khớp / datagram bị cắt")
+        raise ValueError("Length mismatch / truncated datagram")
     return packet[3:]
 
 
@@ -999,24 +998,24 @@ assert parse_udp_packet(packet) == b"HELLO"
 assert parse_udp_packet(make_udp_packet(b"")) == b""
 ~~~
 
-### 22.2. Nhận thêm một byte để phát hiện oversize
+### 22.2. Reading One Extra Byte to Catch Oversized Datagrams
 
 ~~~python
 packet, peer = sock.recvfrom(UDP_HEADER + UDP_APP_MAX + 1)
 data = parse_udp_packet(packet)
 ~~~
 
-Khi datagram lớn hơn giới hạn ứng dụng, buffer `MAX + header + 1` giúp nhận **tối thiểu một byte ngoài giới hạn** trong nhiều tình huống để hàm parse bác bỏ. Nếu API hỗ trợ `recvmsg` và cờ **`MSG_TRUNC`**, có thể dùng cơ chế thích hợp để phát hiện truncation theo hệ điều hành.
+Allocating `MAX + header + 1` ensures oversized packets read at least one byte beyond the cap so validation rejects them cleanly. Where supported, `recvmsg` with **`MSG_TRUNC`** flags truncation at the OS level directly.
 
-**Giới hạn:** cơ chế phiên bản/length này **không xác thực** người gửi và **không bảo đảm** datagram đến. Đây là một ví dụ **kiểm tra định dạng**. Với ứng dụng thực còn cần authentication, replay protection và xử lý packet quá lớn theo OS.
+**Limits:** version/length headers **neither authenticate senders nor guarantee delivery**. Production protocols still require authentication, replay protection, and OS oversize handling.
 
-### 22.3. Vì sao không tự tái dựng “phần dư” bằng lần nhận sau?
+### 22.3. Why You Cannot Reassemble Truncated Remainder on the Next Read
 
-UDP không đưa phần dư của một datagram bị cắt thành message kế tiếp. Muốn truyền dữ liệu lớn, ứng dụng phải thiết kế **chunking có ID, index, tổng số byte, timeout và giới hạn bộ nhớ**, hoặc chọn transport/giao thức phù hợp đã cung cấp cơ chế cần thiết.
+UDP never turns discarded trailing bytes into a subsequent datagram. Large payloads over UDP require explicit **application chunking (transfer ID, chunk index, total size, timeouts, memory caps)** or a transport like QUIC that already provides stream reassembly.
 
-## 23. Lost, reordered, duplicated: ứng dụng UDP xử lý thế nào?
+## 23. Lost, Reordered, Duplicated: How UDP Apps Cope
 
-Giả sử client gửi vị trí người chơi:
+Suppose a game client emits player positions:
 
 ~~~text
 Datagram #100: x = 10
@@ -1024,82 +1023,82 @@ Datagram #101: x = 11
 Datagram #102: x = 12
 ~~~
 
-Receiver có thể thấy:
+The receiver sees:
 
 ~~~text
-#100 đến
-#102 đến
-#101 đến muộn
+#100 arrives
+#102 arrives
+#101 arrives late
 ~~~
 
-Nếu trạng thái cần **mới nhất**, áp dụng #101 sau #102 sẽ làm nhân vật **lùi về vị trí cũ**. Ứng dụng có thể dùng **sequence number hoặc timestamp có hợp đồng** để bỏ dữ liệu đã quá hạn.
+If the app only wants the **latest** state, applying #101 after #102 snaps the character **backward**. A **sequence number or agreed timestamp rule** lets the receiver discard stale updates.
 
-### 23.1. Sequence number không tự cho biết packet đã mất vĩnh viễn
+### 23.1. Sequence Gaps Do Not Prove Permanent Loss
 
-Nếu nhận #100 rồi #102, ứng dụng thấy khoảng trống #101. Nhưng #101 có thể **đến muộn** hoặc **không bao giờ đến**. Nếu công việc là cập nhật vị trí mới nhất, có thể bỏ qua #101; nếu là một lệnh chuyển tiền, không thể tùy ý bỏ mà không có giao thức tin cậy và idempotency.
+Receiving `#100` then `#102` shows `#101` missing at that moment—yet `#101` might arrive milliseconds later or never arrive at all. Latest-state updates can safely skip `#101`; payment commands cannot be skipped casually without reliability and idempotency.
 
-### 23.2. Mốc thời gian và đồng hồ
+### 23.2. Timestamps and Clock Skew
 
-Timestamp đến từ hai máy có thể bị **clock skew**, bị điều chỉnh hoặc dùng những mốc thời gian không đồng bộ. Nếu cần so thứ tự **trong một luồng phát**, sequence number do sender quản lý có thể đơn giản hơn. Tuy nhiên phải xử lý **wraparound**, restart và session ID.
+Timestamps generated on separate hosts suffer **clock skew** and NTP jumps. Ordering messages **within a single sender stream** is usually simpler using sender sequence numbers, provided you handle **wraparound**, restarts, and session IDs.
 
-### 23.3. Retry sinh ra duplicate ở đâu?
+### 23.3. How Retries Create Duplicates
 
-Ngay cả khi một datagram được mạng chuyển một lần, ứng dụng có thể gửi lại **cùng lệnh** vì không thấy ACK. Receiver có thể nhận lệnh lần đầu **và** lệnh retry. **Deduplication và idempotency** là trách nhiệm của giao thức ứng dụng khi cần tránh tác dụng trùng.
+Even when the network delivers every packet once, a client timing out on a slow ACK may **retransmit the command**. The server receives both the original and the retry. **Deduplication and idempotency** prevent double side effects.
 
-## 24. Thêm độ tin cậy cho UDP không chỉ là “gửi lại”
+## 24. Adding Reliability on Top of UDP Is More Than "Just Retry"
 
-Một giao thức yêu cầu nhận đủ message trên UDP có thể cần:
+A reliable message protocol over UDP typically needs:
 
-1. **Message ID/sequence number** để nhận diện dữ liệu.
-2. **ACK/NACK hoặc timeout** để phát hiện thiếu.
-3. **Retransmission** của các message chưa xác nhận.
-4. **Duplicate suppression** để không xử lý một yêu cầu nhiều lần.
-5. **Buffer và sắp thứ tự** nếu giao thức cần in-order.
-6. **Flow control** để không đẩy nhanh hơn khả năng receiver xử lý.
-7. **Congestion control** để không gây tắc nghẽn mạng.
-8. **Session management**, authentication, mã hóa khi cần.
-9. **Giới hạn retry, deadline, backoff** để tránh gửi mãi.
+1. **Message IDs / sequence numbers** to identify units.
+2. **ACK/NACK or timeouts** to detect missing messages.
+3. **Retransmissions** for unacknowledged items.
+4. **Duplicate suppression** to avoid double execution.
+5. **Reassembly buffers and ordering** if strict order is required.
+6. **Flow control** to avoid overwhelming slow receivers.
+7. **Congestion control** to avoid collapsing network queues.
+8. **Session management**, authentication, and encryption as needed.
+9. **Retry caps, deadlines, and backoff** to prevent infinite storms.
 
-### 24.1. Một ví dụ Stop-and-Wait ARQ ở mức khái niệm
+### 24.1. Conceptual Stop-and-Wait ARQ Example
 
 ~~~mermaid
 sequenceDiagram
     participant S as Sender
     participant R as Receiver
     S->>R: DATA(seq=10, payload=X)
-    Note over R: Nhận và ghi nhớ seq=10
-    R--xS: ACK(seq=10) bị mất
-    Note over S: Timeout, sender retry
-    S->>R: DATA(seq=10, payload=X) lần nữa
-    Note over R: Nhận duplicate, không áp dụng X lần hai
+    Note over R: Receive and record seq=10
+    R--xS: ACK(seq=10) dropped
+    Note over S: Timeout, sender retries
+    S->>R: DATA(seq=10, payload=X) again
+    Note over R: Duplicate received, do not apply X twice
     R-->>S: ACK(seq=10)
 ~~~
 
-**Đây chỉ là minh họa.** Một giao thức thực phải định nghĩa trạng thái session, thời gian timeout, chính sách resend, bộ đếm sequence, xử lý reset/restart và hệ thống nhận lưu kết quả tới khi nào.
+**Illustrative only.** Production protocols specify session lifetimes, timeout curves, retry limits, sequence wraparound, restart recovery, and duplicate-cache eviction.
 
-### 24.2. ACK không đồng nghĩa thành công nghiệp vụ
+### 24.2. Protocol ACK Is Not Business Commit
 
-ACK của giao thức tự thiết kế có thể mang nghĩa “datagram được nhận ở network handler” hoặc “đã commit yêu cầu vào DB”. Hai ý nghĩa rất khác. Phải đặt tên và tài liệu giao thức rõ ràng.
+A custom protocol ACK might mean "datagram parsed by network thread" or "transaction committed to DB." Those mean vastly different things—name and document ACK semantics clearly.
 
-### 24.3. Khi nào không cần retransmit?
+### 24.3. When Should You Skip Retransmitting?
 
-Với dữ liệu **hết hạn rất nhanh** (ví dụ trạng thái vị trí mới nhất), gửi lại bản cũ có thể kém giá trị hơn gửi snapshot mới. Nhưng với **lệnh đặt hàng**, dữ liệu không thể tự bỏ qua, nên phải có retry/idempotency hoặc dùng giao thức hỗ trợ độ tin cậy kết hợp giao dịch.
+For **rapidly expiring state** (like live player coordinates), sending a newer snapshot beats resending stale state. For **purchase commands**, data cannot be dropped—use retries with idempotency or a reliable transactional protocol.
 
-## 25. Độ trễ và thông lượng: TCP hay UDP nhanh hơn?
+## 25. Latency and Throughput: Is TCP or UDP Faster?
 
-Không có đáp án phổ quát. Cần nhìn cấu trúc dữ liệu và yêu cầu:
+There is no universal winner. Evaluate structure and workload requirements:
 
-- **Handshake/setup:** TCP thường có chi phí thiết lập ban đầu; UDP cơ bản không có TCP-style handshake.
-- **Tính tin cậy:** TCP retransmit, có thể tăng latency khi mất dữ liệu; ứng dụng UDP có thể chọn bỏ bản cũ.
-- **Giao thức chạy trên UDP:** QUIC lại có handshake, mã hóa, congestion và reliability riêng.
-- **Network path:** router, NAT, firewall có thể đối xử với transport khác nhau.
-- **Packet size:** UDP datagram quá lớn có thể chịu fragmentation; TCP segmentation được stack xử lý.
-- **CPU/memory:** TLS, encryption, serialization, copies, socket buffers và scheduling đều có chi phí.
-- **Load:** khi tắc nghẽn, việc không kiểm soát tốc độ gửi UDP có thể làm loss và chất lượng tổng thể tệ đi.
+- **Handshake/setup:** TCP incurs setup round-trips; raw UDP sends immediately without a TCP handshake.
+- **Reliability overhead:** TCP retransmits gaps, raising tail latency under loss; UDP apps can drop stale frames.
+- **Layered UDP protocols:** QUIC adds its own handshake, encryption, congestion control, and reliability.
+- **Network paths:** middleboxes, NATs, and firewalls treat TCP and UDP differently.
+- **Packet sizing:** oversized UDP datagrams risk fragmentation; TCP handles segmentation automatically.
+- **CPU/memory:** TLS, encryption, serialization, buffer copies, and scheduling all carry costs.
+- **Load behavior:** unthrottled UDP under congestion destroys throughput and spikes loss across flows.
 
-### 25.1. Phân rã thời gian theo yêu cầu
+### 25.1. Request Time Decomposition
 
-Một mô hình khái niệm:
+Conceptual breakdown:
 
 \[
 T_{\mathrm{response}}\approx
@@ -1110,360 +1109,358 @@ T_{\mathrm{processing}}+
 T_{\mathrm{retry}}.
 \]
 
-Các thành phần có thể **chồng lấp** khi pipeline, streaming hoặc multiplex, nên dấu cộng ở đây là mô hình định tính, không phải công thức vật lý chính xác cho mọi giao thức.
+Phases can **overlap** during pipelining, streaming, or multiplexing, so addition here is a qualitative mental model rather than a rigid formula.
 
-### 25.2. Một packet ngắn không nhất thiết trả lời nhanh nhất
+### 25.2. One Short Packet Is Not Automatically Fastest End to End
 
-UDP có thể gửi datagram nhỏ ngay nhưng server thiếu dữ liệu để xử lý, hoặc response bị loss và client timeout. TCP có thể cần setup nhưng kết nối được **tái sử dụng**, và thư viện cấp cao xử lý framing/reliability tốt hơn. So sánh phải đo **toàn request**, không chỉ thời gian `sendto` của một đoạn mã.
+A fast UDP `sendto` still stalls if the server needs more data or the reply drops and triggers timeouts. A reused HTTP/2 or persistent TCP connection avoids fresh handshakes and benefits from mature framing/congestion stacks. Benchmark **end-to-end request time**, not one `sendto` call.
 
-### 25.3. Nagle, delayed ACK và `TCP_NODELAY`
+### 25.3. Nagle, Delayed ACK, and `TCP_NODELAY`
 
-Trên TCP, cơ chế như **Nagle algorithm** và **delayed ACK** có thể ảnh hưởng latency của những lần ghi nhỏ trong một số trường hợp. `TCP_NODELAY` thường liên quan vô hiệu hóa Nagle trong stack hỗ trợ.
+Over TCP, **Nagle's algorithm** and **delayed ACKs** can interact to add latency to sequences of small writes. `TCP_NODELAY` disables Nagle's algorithm in supporting stacks.
 
-Nhưng **không phải cứ bật `TCP_NODELAY` thì mọi ứng dụng nhanh hơn**: nó có thể tăng số segment nhỏ, overhead và tác động congestion. Hãy kiểm tra vấn đề cụ thể, framing, buffer và đo trong môi trường mục tiêu.
+However, **enabling `TCP_NODELAY` does not speed up every app**: batching small writes properly at the application layer avoids flooding the wire with tiny high-overhead segments. Profile your workload before toggling socket flags.
 
-## 26. Head-of-line blocking ở những tầng khác nhau
+## 26. Head-of-Line Blocking Across Layers
 
-**Head-of-line (HOL) blocking** mô tả việc dữ liệu/công việc phía sau phải chờ một thành phần phía trước.
+**Head-of-line (HOL) blocking** occurs when later work/data stalls waiting on an earlier stalled item.
 
-### 26.1. TCP stream ordering
+### 26.1. TCP Stream Ordering
 
-Nếu byte ở vị trí sớm trong một luồng TCP chưa được tái lập, byte tới sau có thể bị giữ lại trước khi giao cho ứng dụng, dù phần sau đã đến host.
+When early stream bytes drop, later segments that arrived safely sit buffered in the kernel rather than surfacing to the application until the missing bytes arrive.
 
-### 26.2. Hàng đợi của ứng dụng
+### 26.2. Application Processing Queues
 
-Một web server có thể xử lý yêu cầu theo một hàng đợi tuần tự, khiến một request chậm làm những request sau đợi, **ngay cả khi transport khác đi**. Đổi TCP sang UDP không tự sửa được queue thiết kế kém.
+A web server handling jobs sequentially on one worker blocks later requests behind a slow query **regardless of transport**. Swapping TCP for UDP never fixes a serialized backend queue.
 
-### 26.3. Nhiều luồng logic trên một kết nối
+### 26.3. Multiplexed Logical Streams on One Connection
 
-Một protocol có thể **multiplex** nhiều stream logic trên cùng connection. Nếu toàn bộ dựa trên một TCP stream bên dưới, một sự cố mất byte ở TCP có thể tạm ảnh hưởng việc giao dữ liệu thuộc nhiều luồng logic theo cơ chế tương ứng.
+When one protocol multiplexes multiple logical streams onto **one TCP connection**, a single dropped TCP packet stalls delivery across all multiplexed streams until TCP recovers.
 
-QUIC cung cấp **các stream có thứ tự riêng**, giảm một dạng HOL blocking giữa các stream tại tầng transport, nhưng vẫn có các giới hạn chung như congestion, flow control, đường mạng và HOL ở tầng ứng dụng.
+QUIC provides **independent ordered streams**, eliminating cross-stream transport HOL blocking—while still sharing congestion control, flow control, network paths, and any app-level dependencies.
 
-### 26.4. “Không có HOL” tuyệt đối là tuyên bố sai
+### 26.4. "Zero HOL Blocking" Everywhere Is a Myth
 
-Bất kỳ hệ thống nào có phụ thuộc “phải xử lý A trước B” đều có thể phải chờ A. Thiết kế tốt cần phân biệt **HOL do transport** và **HOL do thứ tự nghiệp vụ thực sự bắt buộc**.
+Whenever business rules dictate "step A must commit before step B runs," waiting for A is inherent. Distinguish **transport-induced HOL** from **domain-required ordering**.
 
-## 27. TLS, DTLS và mã hóa không thay đổi bản chất byte/datagram
+## 27. TLS, DTLS, and Encryption Do Not Change Stream vs. Datagram Semantics
 
-Trên mạng không tin cậy, TCP/UDP cơ bản **không cung cấp sẵn xác thực danh tính và mã hóa toàn bộ dữ liệu ứng dụng**. Có những giao thức bảo mật phía trên hoặc tích hợp:
+Over untrusted networks, plain TCP and UDP provide **neither authentication nor confidentiality**. Security protocols layer atop or alongside them:
 
-| Tình huống | Ví dụ cơ chế | Lưu ý |
+| Scenario | Typical Mechanism | Key Note |
 | --- | --- | --- |
-| Dữ liệu ứng dụng trên TCP | **TLS** (ví dụ HTTPS qua HTTP/1.1 hoặc HTTP/2) | Bảo vệ kênh theo phiên TLS, nhưng API ứng dụng vẫn cần framing |
-| Bảo vệ giao thức kiểu datagram | **DTLS** | Được thiết kế cho transport datagram với những cơ chế khác TLS stream |
-| HTTP/3 | **QUIC trên UDP**, tích hợp TLS 1.3 theo thiết kế QUIC | Có reliable streams và cơ chế transport riêng |
-| UDP thuần | Có thể không có bảo vệ nội dung | Phải bổ sung authentication/encryption nếu dữ liệu nhạy cảm |
+| App data over TCP | **TLS** (e.g., HTTPS over HTTP/1.1 or HTTP/2) | Protects the byte stream per session; app still needs framing |
+| Datagram protocols | **DTLS** | Adapts TLS security for datagram transports |
+| HTTP/3 | **QUIC over UDP** with integrated TLS 1.3 | Provides independent reliable streams and encryption |
+| Raw UDP | No payload confidentiality/auth | Add encryption/auth explicitly for sensitive data |
 
-### 27.1. TLS record không phải thông điệp ứng dụng
+### 27.1. A TLS Record Is Not an Application Message
 
-TLS có cơ chế **record** bên trong để bảo vệ dữ liệu, nhưng khi ứng dụng đọc từ một **TLS stream API**, các lần đọc vẫn có thể nhận các phần byte không khớp từng `write` của peer. **Không được dùng ranh giới TLS record như message boundary của protocol ứng dụng**.
+Internally, TLS splits data into encrypted **records**, yet reading from a **TLS stream API** still yields arbitrary byte chunks misaligned with peer writes. **Never rely on TLS record boundaries as application framing.**
 
-### 27.2. Mã hóa không tự ngăn gửi trùng thao tác
+### 27.2. Encryption Does Not Prevent Duplicate Submissions
 
-TLS có thể bảo vệ nội dung và peer authentication trong cấu hình đúng, nhưng nếu client **gửi lại** cùng lệnh sau timeout, phía server vẫn cần **idempotency** để tránh tạo tác dụng nghiệp vụ hai lần.
+TLS encrypts channels and verifies peer identities, yet if a client **retries** a request after a timeout, the server still needs **idempotency** to avoid double execution.
 
-### 27.3. UDP có checksum nhưng không có authentication
+### 27.3. UDP Checksum Is Not Authentication
 
-Checksum TCP/UDP nhằm phát hiện một số lỗi dữ liệu ngẫu nhiên, **không chống được một đối thủ chủ động sửa/gửi packet**. Không dùng UDP checksum để thay MAC/AEAD hoặc xác thực tầng ứng dụng.
+TCP/UDP checksums catch accidental bit flips—they **never stop active attackers** from forging or modifying packets. Never substitute UDP checksums for AEAD/MAC cryptography.
 
-## 28. QUIC: UDP làm nền cho transport có stream đáng tin cậy
+## 28. QUIC: Using UDP as the Substrate for Reliable Multiplexed Streams
 
-**QUIC** là ví dụ quan trọng bác bỏ lập luận “UDP chỉ dùng cho dữ liệu không quan trọng”. QUIC dùng **UDP làm lớp mang**, sau đó tự cung cấp những tính năng transport như:
+**QUIC** decisively disproves "UDP is only for unreliable fire-and-forget traffic." Built atop **UDP datagrams**, QUIC implements:
 
-- Kết nối và handshake có bảo mật tích hợp.
-- Nhiều **stream logic**, mỗi stream có semantics đọc/ghi và thứ tự riêng theo QUIC.
-- Retransmission, flow control và congestion control.
-- Những cơ chế quản lý connection và migration theo giao thức.
+- Integrated encrypted handshake and authentication.
+- Multiple independent **logical streams**, each reliably ordered independently per QUIC rules.
+- Retransmissions, flow control, and congestion control.
+- Connection IDs and path migration mechanics.
 
 ~~~mermaid
 flowchart TD
-    H["HTTP/3"] --> QS["QUIC streams và control"]
+    H["HTTP/3"] --> QS["QUIC streams and control"]
     QS --> U["UDP datagrams"]
     U --> I["IP network"]
 ~~~
 
-### 28.1. QUIC không đồng nghĩa TCP over UDP
+### 28.1. QUIC Is Not "TCP Wrapped in UDP"
 
-QUIC có ngữ nghĩa và cơ chế khác TCP, dù có một số mục tiêu tương tự (ví dụ reliable ordered streams). Nó được thiết kế như **một transport riêng**, không phải bọc nguyên TCP segment vào UDP.
+QUIC differs fundamentally from TCP in header layout, loss recovery, stream multiplexing, and handshake design—it is its **own transport protocol** running over UDP, not TCP headers stuffed inside UDP.
 
-### 28.2. QUIC có mất dữ liệu không?
+### 28.2. Does QUIC Lose Data?
 
-Các UDP datagram mang QUIC packet có thể bị mất như datagram khác. QUIC có cơ chế **phát hiện mất và tái truyền nội dung phù hợp** cho dữ liệu đáng tin cậy. Không nên suy rằng “vì dùng UDP nên HTTP/3 không đáng tin cậy”.
+Underlying UDP datagrams carrying QUIC packets can still drop on the wire, and QUIC **detects losses and retransmits** reliable stream frames cleanly. Never claim "HTTP/3 is unreliable because it uses UDP."
 
-### 28.3. HTTP/3 không cung cấp quyền bỏ qua validation
+### 28.3. HTTP/3 Does Not Bypass App Validation
 
-HTTP/3 vẫn có tầng HTTP, headers, status, body, authentication và logic nghiệp vụ. Đổi HTTP/2/TCP sang HTTP/3/QUIC **không tự làm request tạo đơn hàng idempotent** và không miễn trừ giới hạn kích thước payload hoặc kiểm tra quyền.
+HTTP/3 still uses HTTP methods, headers, statuses, authentication, and business logic. Switching HTTP/2-over-TCP to HTTP/3-over-QUIC **does not make order creation idempotent** or bypass input validation and authorization.
 
-## 29. DNS, media, trò chơi và tải file: những lựa chọn thực tế
+## 29. DNS, Media, Games, and File Transfers: Real-World Choices
 
-| Trường hợp | Transport thường gặp | Vì sao / cảnh báo |
+| Use Case | Common Transport | Rationale / Caveats |
 | --- | --- | --- |
-| DNS truyền thống | Thường dùng UDP; cũng hỗ trợ TCP | Cần xử lý giới hạn payload, truncation và trường hợp cần TCP |
-| Web HTTP/1.1, HTTP/2 phổ biến | Thường TCP kết hợp TLS khi HTTPS | HTTP đã định nghĩa framing và request/response ở tầng trên |
-| HTTP/3 | QUIC trên UDP | Giao thức QUIC cung cấp stream/reliability/bảo mật |
-| Tải file qua giao thức dựa TCP | TCP hoặc transport có độ tin cậy tương đương | Cần dữ liệu nguyên vẹn, kiểm tra integrity ở tầng ứng dụng khi cần |
-| Gọi thoại/video tương tác | Thường dùng RTP/media trên UDP hoặc transport media phù hợp | Một số packet trễ có thể kém giá trị hơn dữ liệu mới |
-| Trò chơi cập nhật vị trí | Có thể dùng UDP/QUIC/datagram chuyên dụng | Cần sequence, snapshot và chính sách bỏ dữ liệu cũ |
-| Lệnh mua hàng/thanh toán | Thường dùng RPC/HTTP bảo mật; có thể trên các transport khác nhau | Tính đúng dựa vào transaction/idempotency, không chỉ transport |
-| Thiết bị nhúng ít tài nguyên | Tùy mạng, giao thức, độ tin cậy và nguồn lực | Không chọn UDP chỉ vì code ngắn hơn trong demo |
+| Traditional DNS | Usually UDP; also supports TCP | Must handle payload limits, truncation flags, and TCP fallback |
+| Web HTTP/1.1, HTTP/2 | Typically TCP + TLS for HTTPS | HTTP defines application framing and request/response semantics |
+| HTTP/3 | QUIC over UDP | QUIC supplies reliable streams and built-in encryption |
+| File downloads | TCP or equivalent reliable stream | Demands byte completeness plus app-level hash checks if needed |
+| Interactive voice/video | Often RTP/media on UDP or media transport | Stale frames may be less valuable than fresh frames |
+| Game state updates | UDP / QUIC / custom datagram protocols | Needs sequence numbers, snapshots, stale-drop rules |
+| Checkout/payment APIs | Secured RPC/HTTP over suitable transports | Correctness rests on DB transactions and idempotency |
+| Constrained IoT | Depends on network, reliability, power budget | Never pick UDP solely because demo scripts look shorter |
 
-### 29.1. DNS không phải “luôn UDP”
+### 29.1. DNS Is Not "Always UDP"
 
-DNS hỗ trợ những tình huống sử dụng TCP và nhiều biến thể bảo mật/giao thức hiện đại. Khi một response DNS không thể được truyền đầy đủ theo giới hạn hoặc chính sách UDP, client có thể phải dùng cơ chế khác theo tiêu chuẩn và môi trường.
+DNS uses TCP for large responses, zone transfers, and fallbacks alongside modern DoT/DoH transports. Whenever UDP response truncation occurs, clients retry over TCP or another configured transport.
 
-### 29.2. Media không đồng nghĩa chấp nhận mất mọi packet
+### 29.2. Media Apps Still Care About Loss
 
-Voice/video có thể dùng **jitter buffer**, forward error correction, packet loss concealment hoặc retransmission được giới hạn thời gian để cải thiện chất lượng. Việc ưu tiên dữ liệu mới **không có nghĩa bỏ qua toàn bộ loss, integrity hoặc thứ tự**.
+Voice and video pipelines combine **jitter buffers**, FEC, packet loss concealment, and bounded retransmissions. Prioritizing fresh packets **never means ignoring loss, corruption, or ordering completely**.
 
-### 29.3. Tải file lớn không có nghĩa một UDP datagram lớn
+### 29.3. Large Files Do Not Fit in One UDP Datagram
 
-Một file 2 GiB không phù hợp để nhét thành một UDP datagram. Cần giao thức truyền file có **chunking, ordering/reassembly, xác nhận và kiểm tra integrity**; TCP hoặc QUIC reliable streams thường đã cung cấp một phần công việc vận chuyển để ứng dụng không phải tự phát minh lại.
+A 2 GiB file cannot be shoved into one UDP datagram. Sending large files requires **chunking, sequencing/reassembly, ACKs, and integrity verification**—which TCP or QUIC reliable streams already handle cleanly so applications don't reinvent transport engineering.
 
-## 30. Nonblocking socket, event loop và backpressure
+## 30. Nonblocking Sockets, Event Loops, and Backpressure
 
-Các ví dụ Python trước dùng **blocking socket** cho dễ nhìn. Server thực tế phục vụ nhiều kết nối có thể dùng nonblocking I/O, event loop hoặc thread/process pool.
+Our earlier Python examples used **blocking sockets** for clarity. Scalable servers handling many concurrent connections rely on nonblocking I/O, event loops, or worker pools.
 
-### 30.1. Với nonblocking socket, `recv` có thể chưa có byte
+### 30.1. On Nonblocking Sockets, `recv` May Have Zero Bytes Ready Right Now
 
-Khi socket ở chế độ nonblocking, một thao tác đọc/ghi có thể báo **chưa thể thực hiện ngay** (ví dụ `BlockingIOError` tương ứng trạng thái `EAGAIN`/`EWOULDBLOCK` theo môi trường), chứ không chờ dữ liệu.
+In nonblocking mode, a read/write with nothing ready raises **`BlockingIOError`** (`EAGAIN`/`EWOULDBLOCK`) rather than blocking.
 
-Điều đó khác với:
+Contrast that carefully against:
 
-- `b""` từ một TCP `recv` kích thước dương khi có EOF.
-- `socket.timeout` khi một thao tác blocking có timeout hết hạn.
-- `ConnectionResetError` hoặc lỗi kết nối khác.
+- `b""` on a positive-size TCP `recv` indicating EOF.
+- `socket.timeout` on blocking timeouts.
+- `ConnectionResetError` and hard socket failures.
 
-**Không được coi EAGAIN là EOF**, và không dùng vòng `while True: recv()` quay liên tục không có cơ chế chờ readiness.
+**Never treat `EAGAIN` as EOF**, and never spin in a busy `while True: recv()` loop without readiness polling.
 
-### 30.2. Event loop xử lý dữ liệu theo trạng thái
+### 30.2. Event-Driven Stateful Parsing
 
-Một parser TCP bất đồng bộ thường có:
+An asynchronous TCP parser typically maintains state per connection:
 
 ~~~text
 CONNECTED
   |
   v
-NEED_HEADER: đã có 0..4 byte
+NEED_HEADER: accumulated 0..4 bytes
   |
-  | Header đủ, length được kiểm tra
+  | Header complete, length validated
   v
-NEED_PAYLOAD: đã có 0..length byte
+NEED_PAYLOAD: accumulated 0..length bytes
   |
-  | Payload đủ
+  | Payload complete
   v
-FRAME_READY -> chuyển cho handler -> NEED_HEADER
+FRAME_READY -> dispatch handler -> reset to NEED_HEADER
 ~~~
 
-Khi socket readable, ứng dụng chỉ **tiếp nhận thêm byte**; nó có thể vẫn thiếu header/payload. Khi đủ một frame, parser có thể xuất frame và tiếp tục đọc frame sau từ **byte còn dư**.
+Each readable wakeup **appends newly read bytes** to the connection buffer; once a full frame completes, the parser dispatches it and preserves leftover bytes for the next frame.
 
 ### 30.3. Backpressure
 
-Giả sử client đẩy 100.000 request/giây nhưng server chỉ xử lý được 20.000:
+Suppose clients send 100,000 requests/sec while the server only processes 20,000:
 
-- Nếu cứ nhận và xếp hàng vô hạn, RAM có thể tăng mãi.
-- Nếu nhiều worker tranh nhau xử lý, thread contention và DB load có thể tăng.
-- Nếu áp dụng quota, giới hạn queue, flow control và chính sách trả lỗi/quá tải, hệ thống có thể giữ độ trễ ổn định hơn.
+- Unbounded queues exhaust RAM quickly.
+- Unbounded workers create thread contention and database collapse.
+- Bounded queues, concurrency quotas, flow control, and explicit overload rejections keep latency stable.
 
-TCP có flow control ở tầng transport, nhưng một hệ thống vẫn cần **backpressure ở ứng dụng**: giới hạn số frame chưa xử lý, số job, kết nối DB và byte đang giữ.
+TCP flow control helps at the byte layer, yet apps still need **application-level backpressure**: capping queued frames, active jobs, DB pool waiters, and buffered bytes.
 
-### 30.4. Không gọi `sendall` từ event loop nếu nó có thể block
+### 30.4. Never Call Blocking `sendall` Inside an Event Loop
 
-Một lệnh blocking gửi payload lớn có thể khiến event loop không xử lý những connection khác. Với nonblocking socket, cần một **write buffer có giới hạn**, xử lý **partial write** và chờ socket writable khi cần.
+A blocking write on a slow peer freezes the entire event loop for every other client. Nonblocking servers maintain **bounded outbound write buffers**, handle **partial writes**, and subscribe to writable events when drained.
 
-Sử dụng thư viện async đã kiểm chứng thường an toàn hơn tự viết trình quản lý hàng nghìn socket từ đầu.
+Proven async frameworks handle most of this complexity far more safely than hand-rolling raw `select` loops from scratch.
 
-## 31. TCP connection timeout và phân biệt các lỗi
+## 31. Timeouts and Distinguishing Failure Modes
 
-| Hiện tượng | Điều quan sát | Cách suy luận đúng |
+| Observation | What Actually Happened | Correct Inference |
 | --- | --- | --- |
-| `recv` trả ít hơn yêu cầu | Có một phần byte | Tiếp tục đọc theo framing, chưa phải EOF |
-| `recv` trả `b""` trên TCP | Hết chiều byte theo cách quan sát của API | Không còn byte mới trên chiều đó; kiểm tra frame đang đọc dở |
-| Timeout | Chưa hoàn tất trước thời hạn | Không suy chắc peer chưa xử lý |
-| Connection reset | Kết nối bị reset | Có thể không biết trạng thái giao dịch bên kia |
-| `send` trả số byte nhỏ | Chỉ một phần dữ liệu được chấp nhận | Caller phải xử lý phần chưa gửi |
-| `sendall` ném lỗi | Không hoàn thành gửi theo API | Không được suy chắc bên kia chưa nhận gì |
-| UDP `recvfrom` trả `b""` | Có thể là datagram không payload | Không phải EOF kiểu TCP |
-| UDP timeout | Chưa nhận datagram phù hợp trong thời hạn | Có thể request hoặc response bị mất/trễ |
+| `recv` returns fewer bytes than asked | Partial chunk arrived | Keep reading per framing rules; not EOF |
+| `recv` returns `b""` on TCP | Write stream closed by peer | No more bytes arriving; flag error if mid-frame |
+| Timeout | Deadline elapsed before completion | Peer may still have processed the request |
+| Connection reset | Peer or middlebox reset stream | Remote transaction state may be unknown |
+| `send` returns smaller count | Partial buffer acceptance | Loop to send remaining bytes |
+| `sendall` raises exception | Write failed mid-call | Cannot assume zero bytes reached peer |
+| UDP `recvfrom` returns `b""` | Empty datagram arrived | Not TCP EOF |
+| UDP timeout | No matching datagram arrived in time | Request or reply may have dropped or lagged |
 
-### 31.1. Read deadline và total deadline khác nhau
+### 31.1. Per-Read Timeout vs. Total Frame Deadline
 
-Một timeout trên mỗi lần `recv` có thể không bảo vệ khỏi **peer gửi rất chậm từng byte**: nếu peer cứ gửi trước khi mỗi timeout hết hạn, tổng thời gian nhận một frame có thể kéo dài.
+A per-`recv` timeout still allows a **slow-drip peer** sending 1 byte just before each timeout expires to tie up a server socket indefinitely. Enforce a **total frame deadline**, payload caps, and minimum progress rates where needed.
 
-Khi cần chống kiểu gửi chậm, đặt **deadline tổng để hoàn thành frame**, giới hạn header/payload và tốc độ tối thiểu theo chính sách.
+### 31.2. Errors Mid-Frame
 
-### 31.2. Xử lý lỗi giữa frame
+If a TCP reader already consumed 10 of 100 payload bytes before timing out without saving parser state, **never interpret the remaining 90 bytes as the next frame's header**. Unless safely resumable, **close the connection/session** and let higher layers retry via request ID.
 
-Nếu parser TCP đã đọc 10/100 byte payload rồi gặp timeout nhưng không giữ trạng thái, **không được coi 90 byte tiếp theo là header mới**. Nếu không có cách resume an toàn, cần **đóng socket hoặc hủy session** và để tầng ứng dụng xử lý retry theo request ID.
+### 31.3. TCP Keepalive Is Not Instant Failure Detection
 
-### 31.3. TCP keepalive không phải thời hạn phát hiện lỗi tức thời
+OS **TCP keepalive** defaults are typically measured in minutes or hours and vary by platform. Protocols needing fast liveness detection use explicit application heartbeats and deadlines.
 
-TCP có thể có cơ chế **keepalive** được OS cấu hình, nhưng ngưỡng mặc định và thời gian phát hiện lỗi có thể dài hoặc khác theo hệ. Nhiều giao thức ứng dụng dùng heartbeat/deadline riêng khi cần phát hiện peer không còn hữu ích nhanh hơn.
+Never treat "open TCP socket without error" as proof the peer is healthy right now.
 
-Không coi một TCP connection “chưa báo lỗi” là chắc chắn peer đang hoạt động và có thể xử lý ngay.
+## 32. Defensive Design: Network Input Is Untrusted Input
 
-## 32. Thiết kế an toàn: đầu vào mạng là dữ liệu không tin cậy
+A hostile or buggy peer can send:
 
-Một client có thể cố ý gửi:
+- Huge bogus frame lengths.
+- Invalid UTF-8 or malformed JSON/schemas.
+- Floods of tiny frames.
+- Half a header followed by silence.
+- Truncated or mismatched-version UDP packets.
+- Duplicate request IDs.
+- Spoofed UDP source addresses where networks permit.
 
-- Header frame length rất lớn.
-- Byte không hợp lệ với UTF-8 hoặc schema.
-- Quá nhiều frame nhỏ.
-- Một phần frame rồi dừng.
-- Datagram có length sai hoặc sai version.
-- Request có ID trùng lặp.
-- Địa chỉ nguồn/peer giả mạo trong các tình huống mạng cho phép.
+### 32.1. Defense Layers
 
-### 32.1. Các lớp bảo vệ
-
-| Lớp | Kiểm tra gợi ý |
+| Layer | Recommended Checks |
 | --- | --- |
-| Transport | Timeout, reset, connection limits, socket errors |
-| Framing | Length hợp lệ, version, ranh giới, không quá tổng byte |
-| Serialization | UTF-8, JSON/schema, số nguyên, byte order |
-| Authentication | Danh tính peer, credential, chứng chỉ/token |
-| Authorization | Peer có quyền thực hiện thao tác không? |
-| Business logic | Bất biến dữ liệu, idempotency, transaction |
-| Resource control | Rate limit, max inflight, memory budget, backpressure |
-| Observability | Request ID, metrics, trace, logs không lộ dữ liệu nhạy cảm |
+| Transport | Timeouts, resets, connection caps, socket error handling |
+| Framing | Bounds checks, version checks, boundaries, buffer caps |
+| Serialization | UTF-8 validity, JSON/schema validation, integer bounds, byte order |
+| Authentication | Peer identity, credentials, TLS client certs / tokens |
+| Authorization | Is peer permitted to invoke this action? |
+| Business logic | Invariants, idempotency, ACID transactions |
+| Resource control | Rate limits, max in-flight work, memory budgets, backpressure |
+| Observability | Request IDs, metrics, traces, logs scrubbed of secrets |
 
-### 32.2. UDP spoofing và phản xạ khuếch đại
+### 32.2. UDP Spoofing and Amplification Attacks
 
-Trong một số mạng, UDP source IP có thể bị giả mạo; một dịch vụ nhận request nhỏ rồi trả response rất lớn tới địa chỉ khai báo có thể bị lợi dụng để **phản xạ/khuếch đại lưu lượng** tới nạn nhân.
+Because raw UDP allows spoofed source IPs on misconfigured networks, a public UDP server accepting tiny requests and returning huge responses can be abused for **reflection/amplification DDoS attacks** against third-party victims.
 
-Những biện pháp theo tình huống gồm **giới hạn kích thước phản hồi trước xác thực**, rate limit, xác minh khả năng nhận response của client, tránh mở rộng payload tùy ý và chính sách chống spoofing ở mạng.
+Mitigations include **strictly capping unauthenticated response size**, rate limiting, return-reachability validation (cookies/tokens), avoiding payload expansion, and network anti-spoofing filtering.
 
-**Không nên viết server UDP công khai trả nhiều KB dữ liệu cho mọi nguồn chỉ vì `recvfrom` có địa chỉ peer.**
+**Never build a public UDP endpoint that blindly blasts kilobytes back to unverified `recvfrom` peers.**
 
-### 32.3. TLS giúp nhưng không thay business validation
+### 32.3. TLS Does Not Replace Input Validation
 
-TLS/QUIC với bảo mật đúng cấu hình giúp bảo vệ kênh, nhưng peer đã xác thực vẫn có thể gửi input quá lớn hoặc yêu cầu không hợp lệ. Sau giải mã frame vẫn cần **schema validation, authorization và giới hạn tài nguyên**.
+Authenticated TLS/QUIC peers can still send oversized frames or invalid commands (compromised clients, bugs). Always run **schema validation, authorization, and resource caps** after decrypting frames.
 
-### 32.4. Đọc file qua path và gửi qua mạng
+### 32.4. Serving Local Files Safely
 
-Nếu ứng dụng nhận tên file từ peer rồi mở tệp để gửi qua TCP/UDP, cần kiểm tra quyền và tránh **path traversal**. Vấn đề này độc lập với byte stream hay datagram; đổi transport không tự sửa lỗ hổng đọc file trái phép.
+If a peer sends a filename over TCP or UDP for download, enforce strict path normalization and access checks against **path traversal**. Choice of byte stream vs. datagram does not protect against arbitrary file read bugs.
 
-## 33. NAT, firewall và khả năng kết nối
+## 33. NAT, Firewalls, and Connectivity
 
-**Network Address Translation (NAT)** có thể thay đổi thông tin địa chỉ/cổng nhìn thấy giữa các mạng. **Firewall** có thể cho phép hoặc chặn lưu lượng theo chính sách.
+**NAT** translates IP/port pairs across boundaries; **firewalls** filter flows per policy.
 
-### 33.1. Vì sao UDP cần chú ý idle timeout?
+### 33.1. Why UDP Must Account for Short Idle Timeouts
 
-Một số NAT/firewall quản lý trạng thái cho lưu lượng UDP theo **timeout khác TCP**. Sau thời gian không trao đổi, mapping có thể hết hạn; một datagram tới địa chỉ/cổng cũ có thể không đến đúng tiến trình đích.
+NAT gateways and stateful firewalls frequently expire idle UDP state **much faster than TCP**. After brief inactivity, incoming datagrams to an old mapped port may be dropped silently.
 
-Nếu thiết kế ứng dụng dùng UDP lâu dài qua Internet, cần xem xét **mapping lifetime, keepalive có kiểm soát, thay đổi địa chỉ và cơ chế kết nối phù hợp**.
+Long-lived UDP apps across the Internet must manage **NAT mapping lifetimes, paced keepalives, peer address rebinding, and reconnection flows**.
 
-### 33.2. TCP và kết nối qua NAT
+### 33.2. TCP Through NAT
 
-TCP có trạng thái kết nối nên middlebox có thể theo dõi theo cách khác, nhưng connection vẫn có thể bị đứt khi mạng đổi, router thay trạng thái hoặc thiết bị timeout. TCP **không bảo đảm connection sống mãi**.
+TCP connection flags give middleboxes explicit lifecycle cues, yet connections still break on NAT reboots, address shifts, Wi-Fi roams, or aggressive timeouts. TCP **never guarantees eternal sockets**.
 
-### 33.3. Multicast/broadcast không phải “sendto bất cứ IP nào cũng tới mọi máy”
+### 33.3. Multicast/Broadcast Never Means "Reaches the Whole Internet"
 
-UDP có thể được dùng với multicast/broadcast trong những mạng cho phép, nhưng delivery còn phụ thuộc:
+UDP multicast/broadcast delivery depends strictly on:
 
-- Địa chỉ group/broadcast hợp lệ.
-- Cấu hình socket và membership.
-- Router, TTL/hop limit và khả năng định tuyến.
-- Firewall và chính sách mạng.
+- Valid group/broadcast addresses.
+- Socket options and group membership.
+- Router multicast support and TTL/Hop Limit.
+- Firewalls and network policies.
 
-Trên Internet công cộng, **không thể mặc định multicast/broadcast UDP được chuyển tới mọi nơi**.
+Across the public Internet, **never assume UDP multicast or broadcast propagates globally**.
 
-## 34. Quan sát và đo TCP/UDP trong thực tế
+## 34. Observing and Troubleshooting TCP/UDP in Production
 
-Khi một ứng dụng mạng chậm hoặc mất dữ liệu, cần tách triệu chứng ở:
+When a networked app slows down or drops data, isolate symptoms across layers:
 
-- **Application layer**: thời gian parse, xử lý DB, chờ queue.
-- **Socket/transport**: số byte pending, retransmissions, RTT, connection resets, buffer pressure.
-- **IP/network path**: packet loss, MTU, latency, routing, NAT.
-- **Host runtime**: CPU, scheduler delay, memory, GC, số connection.
+- **Application layer:** parsing time, DB queries, worker queue waits.
+- **Socket/transport:** queued socket bytes, retransmissions, RTT, resets, buffer pressure.
+- **IP/network path:** packet loss, MTU, latency, routing, NAT expirations.
+- **Host runtime:** CPU saturation, scheduler stalls, RAM pressure, GC pauses, FD limits.
 
-### 34.1. Tìm lỗi framing TCP
+### 34.1. Checklist for TCP Framing Bugs
 
-Những câu hỏi nên đặt:
+Ask:
 
-1. Đầu nhận có **đọc theo frame** hay gọi một lần `recv` rồi parse?
-2. Độ dài trong header là byte hay ký tự?
-3. Mỗi lần gửi có thể bị chia/gộp theo stream mà parser vẫn đúng không?
-4. Có giới hạn max frame size và tổng buffer không?
-5. EOF giữa header/payload được phân biệt với EOF đầu frame không?
-6. Có timeout tổng cho frame không?
-7. Có giữ byte dư sau frame không?
+1. Does the receiver **loop per frame**, or parse a single raw `recv`?
+2. Does the length header count **bytes** rather than characters?
+3. Does the parser survive arbitrary splits and coalesced frames?
+4. Are `MAX_FRAME_SIZE` and total memory capped?
+5. Is clean EOF at header start separated from mid-frame EOF?
+6. Are total frame read deadlines enforced?
+7. Are trailing bytes after one frame preserved for the next?
 
-### 34.2. Tìm vấn đề datagram UDP
+### 34.2. Checklist for UDP Datagram Issues
 
-Những câu hỏi nên đặt:
+Ask:
 
-1. Payload có vượt giới hạn buffer nhận không?
-2. Có IP fragmentation/path MTU issue không?
-3. Datagram có bị loss/reorder/duplicate theo quan sát không?
-4. Có sequence number và quy tắc xử lý gói muộn không?
-5. Sender có gửi quá nhanh gây drop ở receiver hoặc mạng không?
-6. NAT/firewall có timeout/chặn UDP không?
-7. Có authentication/replay control không?
+1. Can payloads exceed the `recvfrom` buffer size?
+2. Are IP fragmentation or Path MTU drops occurring?
+3. Are datagrams dropping, reordering, or duplicating?
+4. Are sequence numbers and stale-packet policies enforced?
+5. Is the sender overwhelming receiver/network buffers?
+6. Are NAT or firewall idle timeouts dropping return packets?
+7. Are authentication and anti-replay protections active?
 
-### 34.3. Packet capture không tự cho thấy record ứng dụng
+### 34.3. Packet Captures Do Not Directly Display Application Records
 
-Packet capture có thể hiển thị TCP segment hoặc UDP datagram trên một điểm quan sát. Nhưng:
+Packet captures inspect wire/host segments and datagrams, subject to limits:
 
-- **TLS/QUIC mã hóa** khiến payload ứng dụng không đọc được nếu không có quyền và thông tin giải mã hợp lệ.
-- **TCP offload** có thể làm hình ảnh packet tại host khác với thực tế trên dây.
-- Ranh giới TCP segment không nhất thiết tương ứng `send` hoặc frame ứng dụng.
-- Capture từ một phía không tự chứng minh tất cả packet tới bên kia.
+- **TLS/QUIC encryption** hides app payloads without authorized session keys.
+- **NIC offloads** (TSO/LRO/GRO) alter segment sizes seen on host captures vs. the physical wire.
+- TCP segment cuts rarely match `send()` calls or app frames.
+- Single-sided captures cannot prove packets arrived at the far host.
 
-**Không kết luận “TCP đã gửi hai message” chỉ vì công cụ hiển thị hai TCP segment.** Hãy dựa vào framing ở tầng ứng dụng.
+**Never conclude "TCP sent two messages" because a capture shows two TCP segments.** Inspect application framing instead.
 
-### 34.4. Các đại lượng đo
+### 34.4. Core Transport Metrics
 
-| Metric | Vai trò |
+| Metric | Purpose |
 | --- | --- |
-| RTT | Thời gian round-trip theo phép đo |
-| Packet loss / retransmission | Gợi ý tình trạng mất dữ liệu hoặc cơ chế phục hồi |
-| Goodput | Byte payload hữu ích tới ứng dụng mỗi giây |
-| Throughput | Tổng dữ liệu theo tầng được đo mỗi giây |
-| p95/p99 request latency | Quan sát độ trễ phần đuôi |
-| Socket read/write wait | Phân biệt chờ transport với xử lý CPU |
-| Connection count / inflight bytes | Giám sát tài nguyên |
-| Frame parse failures | Phát hiện sai length, encoding, version |
-| UDP sequence gaps | Gợi ý datagram thiếu/trễ trong luồng ID đã định |
+| RTT | Measured round-trip latency |
+| Packet loss / retransmissions | Signals transit drops or recovery load |
+| Goodput | Useful application payload bytes/sec |
+| Throughput | Layer-specific bytes/sec |
+| P95/P99 request latency | Tracks tail delays |
+| Socket read/write wait | Separates transport blocking from CPU work |
+| Connection count / in-flight bytes | Tracks concurrency and memory usage |
+| Frame parse failures | Catches bad lengths, encodings, or versions |
+| UDP sequence gaps | Signals missing or delayed datagrams |
 
-Một khoảng trống sequence number **không tự chứng minh** packet bị mất mãi; nó có thể đến trễ. Với UDP, cần định nghĩa **cửa sổ quan sát và deadline** trước khi báo loss.
+Remember a sequence gap **does not prove permanent loss** right away—it could simply be out-of-order. Define explicit **observation windows and deadlines** before reporting UDP loss.
 
-## 35. Băng thông, RTT và lượng dữ liệu đang truyền
+## 35. Bandwidth, RTT, and In-Flight Data
 
-Trên đường mạng có băng thông R bit/giây và RTT tính bằng giây, **Bandwidth–Delay Product (BDP)** xấp xỉ:
+On a path of bandwidth \(R\) bit/s and \(RTT\) seconds, the **Bandwidth–Delay Product (BDP)** is:
 
 \[
 \text{BDP} = R \times RTT.
 \]
 
-Ví dụ lý tưởng:
+Ideal example:
 
 \[
-R=100\,\text{Mbit/s},\qquad RTT=0{,}1\,\text{s}.
+R=100\,\text{Mbit/s},\qquad RTT=0.1\,\text{s}.
 \]
 
 \[
-\text{BDP}=10\,\text{Mbit}\approx1{,}25\,\text{MB}.
+\text{BDP}=10\,\text{Mbit}\approx1.25\,\text{MB}.
 \]
 
-Ý nghĩa: để sử dụng hiệu quả đường có RTT như trên, hệ thống có thể cần đủ dữ liệu đang bay trên mạng (*in flight*) và đủ window/buffer theo điều kiện giao thức.
+Meaning: keeping a 100 Mbps pipe full across a 100 ms RTT requires roughly 1.25 MB of data **in flight** and adequately sized windows/buffers.
 
-### 35.1. Vì sao không đồng nhất BDP với kích thước một message?
+### 35.1. Why BDP Is Not a Single-Message Size
 
-BDP mô tả **khối lượng dữ liệu cần đang truyền** để phủ độ trễ đường đi trong một mô hình. Nó **không yêu cầu** gửi một UDP datagram 1,25 MB hoặc một TCP `send` đúng 1,25 MB.
+BDP measures total **concurrent data in flight** filling the pipe—it **never requires** sending a single 1.25 MB UDP datagram or calling `send()` once with 1.25 MB.
 
-Nhiều packet/segment có thể cùng in flight; TCP congestion window, receive window và tốc độ ứng dụng cùng điều tiết.
+Many segments/packets fly concurrently, paced by TCP congestion windows, receive windows, and app write loops.
 
-### 35.2. Throughput khác goodput
+### 35.2. Throughput vs. Goodput
 
-- **Throughput** có thể tính cả overhead protocol hoặc retransmission tùy tầng đo.
-- **Goodput** thường nhấn mạnh tốc độ **payload hữu ích** tới ứng dụng.
+- **Throughput** may include headers and retransmissions depending on measurement layer.
+- **Goodput** tracks **fresh application payload** reaching the consumer.
 
-Nếu mạng retransmit nhiều byte, lượng byte đi trên dây có thể cao nhưng goodput thấp hơn. Không lấy một con số “Mb/s” không rõ tầng đo để so sánh các protocol.
+Heavy TCP retransmissions inflate wire throughput while dragging goodput down. Never compare unlabeled "Mbps" figures across protocols without matching definitions.
 
-## 36. Case study A — Gửi nhiều lệnh JSON trên một TCP connection
+## 36. Case Study A — Sending Multiple JSON Commands Over One TCP Connection
 
-Một ứng dụng quản lý bài tập gửi:
+An assignment platform sends:
 
 ~~~text
 {"type":"submit","id":"A1"}
@@ -1471,10 +1468,10 @@ Một ứng dụng quản lý bài tập gửi:
 {"type":"status","id":"A1"}
 ~~~
 
-Nếu backend viết:
+If the backend writes:
 
 ~~~python
-# SAI: giả sử mỗi recv tương ứng một JSON request.
+# WRONG: assumes each recv matches one JSON request.
 # while True:
 #     packet = conn.recv(4096)
 #     if not packet:
@@ -1482,66 +1479,66 @@ Nếu backend viết:
 #     handle_json(packet)
 ~~~
 
-Chương trình có thể chỉ đúng ngẫu nhiên, nhất là lúc thử trên loopback.
+It passes only by luck during local loopback tests.
 
-### 36.1. Thiết kế đúng
+### 36.1. Proper Design
 
-1. Mã hóa mỗi request thành UTF-8 bytes.
-2. Tạo **frame** có length-prefix 4 byte.
-3. Server dùng `receive_frame` liên tục cho tới EOF hoặc lỗi.
-4. Parse và validate từng payload.
-5. Gắn **request ID** để phân biệt response trong trường hợp có pipelining/multiplex ở tầng ứng dụng.
-6. Giới hạn frame và số request in flight.
-7. Xử lý retry/idempotency của `submit` trong DB.
+1. Encode each JSON command to UTF-8 bytes.
+2. Wrap each payload in a 4-byte length-prefixed **frame**.
+3. Server loops `receive_frame` until clean EOF or error.
+4. Decode and validate each payload separately.
+5. Attach **request IDs** if responses can pipeline or multiplex.
+6. Bound frame sizes and concurrent in-flight requests.
+7. Handle `submit` retries idempotently in the database.
 
-### 36.2. Kiểm tra bằng một số lịch byte
+### 36.2. Testing Against Arbitrary Chunk Splits
 
-Hãy ép receiver được cung cấp dữ liệu theo các chunk:
+Feed the exact same stream bytes to the TCP parser under varied chunks:
 
 ~~~text
-Chia A: [4-byte header] [payload]
-Chia B: [1 byte header] [3 byte header + payload]
-Chia C: [header + 2 byte payload] [payload còn lại]
-Chia D: [frame1 + frame2 + một phần frame3] [frame3 còn lại]
+Split A: [4-byte header] [payload]
+Split B: [1 byte header] [3 bytes header + payload]
+Split C: [header + 2 payload bytes] [remaining payload]
+Split D: [frame1 + frame2 + partial frame3] [rest of frame3]
 ~~~
 
-Một parser stream đúng phải tạo **cùng chuỗi thông điệp** ở mọi cách chia byte, miễn tổng byte stream và điều kiện lỗi tương đương.
+A correct stream parser must emit the **exact same sequence of decoded messages** across every chunking pattern.
 
-Đây là một **thuộc tính kiểm thử quan trọng**: *framing invariant under arbitrary chunking*.
+This is a vital test property: **framing invariance under arbitrary chunking**.
 
-## 37. Case study B — Trạng thái vị trí trò chơi qua UDP
+## 37. Case Study B — Game Player Positions Over UDP
 
-Server cập nhật vị trí nhân vật 20 lần/giây. Mỗi datagram chứa:
+A server broadcasts character positions 20 times/sec. Each datagram carries:
 
 ~~~text
 session_id
 entity_id
 sequence_number
-timestamp hoặc tick logic
+timestamp or logic tick
 x, y, velocity
-authentication/integrity data khi cần
+authentication/integrity tag as needed
 ~~~
 
-### 37.1. Những quy tắc cần thiết
+### 37.1. Essential Rules
 
-- **Sequence number** để nhận diện thứ tự trong một session.
-- **Session ID** để phân biệt sau reconnect/restart.
-- **Giới hạn tuổi thông tin:** vị trí cũ có thể bị bỏ thay vì retransmit.
-- **Rate limit và size cap** để không gây quá tải.
-- **Authentication** để không cho người khác giả cập nhật vị trí.
-- **Validation** để không nhận tọa độ/velocity bất hợp lệ.
+- **Sequence numbers** track order per session.
+- **Session IDs** separate reconnects and restarts.
+- **Staleness policy:** discard outdated positions rather than retransmitting them.
+- **Rate limits and size caps** prevent flooding.
+- **Authentication** stops spoofed movement updates.
+- **Input validation** rejects impossible coordinates/velocities.
 
-### 37.2. Khi datagram #105 đến trước #104
+### 37.2. When Datagram `#105` Arrives Before `#104`
 
-Nếu cập nhật cần trạng thái mới nhất, receiver có thể áp dụng #105 rồi bỏ #104 đến muộn. Nếu #104 là lệnh “mua vật phẩm” thì **không được** bỏ như một snapshot vị trí; loại thông điệp khác nhau cần **ngữ nghĩa vận chuyển khác nhau**.
+For latest-position snapshots, apply `#105` and drop late `#104`. If `#104` were an "item purchase" command, dropping it would break game state—distinct message classes demand **distinct delivery semantics**.
 
-### 37.3. Vì sao không gửi một datagram khổng lồ chứa tất cả người chơi?
+### 37.3. Why Not Broadcast One Giant Datagram for Every Player?
 
-Payload lớn tăng nguy cơ fragmentation, drop, chi phí parse và độ trễ. Có thể dùng **interest management**, chia nhóm thông tin và **cập nhật delta** trong phạm vi ứng dụng, nhưng cần đánh giá kỹ tradeoff và consistency.
+Huge payloads risk fragmentation, full-packet loss, parsing spikes, and delay. Apps use **interest management**, entity grouping, and **delta snapshots** carefully balancing consistency against packet budget.
 
-## 38. Case study C — API đặt vé cần kết quả không trùng
+## 38. Case Study C — Ticket Reservation API Requiring Zero Duplicates
 
-Ứng dụng dùng HTTPS trên TCP hoặc HTTP/3 trên QUIC để gọi `POST /reservations`. Request có ID duy nhất:
+An app calls `POST /reservations` over HTTPS/TCP or HTTP/3/QUIC with a unique ID:
 
 ~~~json
 {
@@ -1551,262 +1548,259 @@ Payload lớn tăng nguy cơ fragmentation, drop, chi phí parse và độ trễ
 }
 ~~~
 
-### 38.1. Rủi ro không nằm riêng ở transport
+### 38.1. Transport Alone Cannot Prevent Duplicates
 
-Client có thể timeout sau khi server đã commit. Client retry request và, nếu không có bảo vệ, server có thể tạo hai bản ghi hoặc trả hai xác nhận.
+The client may time out *after* the server committed the reservation. When the client retries, unguarded servers create duplicate bookings.
 
-### 38.2. Cơ chế ở tầng dữ liệu
+### 38.2. Database-Layer Guarantees
 
-- Unique constraint trên **`request_id`** theo phạm vi phù hợp.
-- Constraint/transaction bảo vệ **một ghế không được bán hai lần**.
-- Ghi trạng thái nghiệp vụ và kết quả request **trong cùng giao thức bền vững**.
-- Khi retry cùng ID, trả **kết quả đã ghi** hoặc trạng thái idempotent được định nghĩa.
-- Nếu phản hồi đi qua gateway hoặc queue, bảo toàn ID để truy vết.
+- Enforce a unique constraint on **`request_id`** within scope.
+- Enforce transactions/constraints ensuring **one seat cannot be sold twice**.
+- Record the business change and request outcome **atomically in one transaction**.
+- On retry with the same ID, return the **stored prior outcome** cleanly.
+- Preserve IDs across gateways and internal queues.
 
-Đổi TCP sang UDP hoặc ngược lại **không tự tạo transaction và không sửa race trong cơ sở dữ liệu**.
+Switching between TCP and UDP **never creates ACID transactions or fixes database races**.
 
-## 39. Case study D — Gửi tệp lớn
+## 39. Case Study D — Transferring a Large File
 
-Một client cần gửi file 2 GiB. Bất kể transport, ứng dụng phải quan tâm:
+A client uploads a 2 GiB file. Regardless of transport, the design must handle:
 
-1. **Số byte đã gửi/nhận** và cách phát hiện thiếu.
-2. **Chunking/buffering**, tránh nạp toàn bộ file vào RAM.
-3. **Integrity check** của file sau chuyển (hash/checksum đủ cho yêu cầu).
-4. **Resume/restart** khi mạng ngắt.
-5. **Authentication và phân quyền** người gửi/tệp đích.
-6. **Giới hạn dung lượng**, đường dẫn và quota.
+1. **Exact byte progress** and partial-transfer detection.
+2. **Streaming chunks** rather than buffering 2 GiB in RAM.
+3. **Post-transfer integrity checks** (cryptographic hash/checksum per requirements).
+4. **Resumability** after network drops.
+5. **Authentication and path/permission checks**.
+6. **Size limits, path sanitization, and storage quotas**.
 
-### 39.1. Nếu dùng TCP
+### 39.1. Over TCP
 
-Có thể stream file qua socket trong các chunk ứng dụng; TCP tái lập luồng byte trong một kết nối. Ứng dụng cần header metadata và quy tắc framing cho **file length** hoặc cách đánh dấu EOF/record.
+Stream file chunks inside a framed protocol specifying **expected file length** or record structure alongside metadata headers.
 
-Nếu kết nối ngắt giữa file, không được mặc định file đã đầy đủ. **Phải kiểm tra byte count/hash hoặc giao thức xác nhận**.
+If the socket drops halfway, never assume the partial file on disk is complete—**verify byte count, hash, and explicit commit status**.
 
-### 39.2. Nếu dùng UDP
+### 39.2. Over UDP
 
-Cần tự định nghĩa chunk ID, sequence, ACK/retry, sắp thứ tự, duplicate filtering, congestion và MTU, hoặc dùng **giao thức đã có** trên UDP như QUIC reliable streams để tránh viết lại nhiều phần khó.
+You must build chunk IDs, sequence tracking, ACK/retry loops, reordering, deduplication, congestion control, and MTU bounds—or use an existing UDP transport like **QUIC reliable streams** rather than reinventing transport reliability poorly.
 
-### 39.3. Khi tối ưu throughput
+### 39.3. Optimizing File Throughput
 
-Hãy đo **goodput**, RTT, retransmission, window, I/O disk, CPU và bộ nhớ. Một ứng dụng có thể bị giới hạn bởi tốc độ đọc ổ cứng hoặc mã hóa TLS chứ không phải throughput transport.
+Measure **goodput**, RTT, retransmissions, windows, disk I/O, CPU, and memory. Slow disk writes or TLS encryption frequently bottleneck transfers ahead of wire speed.
 
-## 40. Những ngộ nhận thường gặp
+## 40. Common Misconceptions
 
-| Ngộ nhận | Vì sao sai? | Cách hiểu đúng |
+| Misconception | Why It Is False | Correct Understanding |
 | --- | --- | --- |
-| “Một `send` TCP ứng với một `recv`” | TCP không bảo tồn ranh giới gửi | Tự định nghĩa framing và đọc đủ byte |
-| “`recv(4096)` luôn đợi đủ 4096 byte” | Tham số thường là số byte tối đa | Xử lý short reads |
-| “`sendall` tạo một message TCP” | Nó chỉ cố ghi đủ byte của lần gọi | Header/delimiter thuộc application protocol |
-| “TCP luôn giao dữ liệu thành một segment” | Stack có quyền segment, coalesce, retransmit | Tách ranh giới segment với ranh giới message |
-| “TCP reliable nghĩa connection không bao giờ hỏng” | Mạng, host, timeout và reset vẫn xảy ra | Có error handling và chính sách retry |
-| “TCP ACK nghĩa server đã commit DB” | ACK thuộc tầng transport | Cần acknowledgment nghiệp vụ |
-| “TCP retransmission tự làm lệnh nghiệp vụ trùng” | Byte được tái lập theo vị trí stream | Phân biệt retransmission với app-level retry |
-| “TCP đã bảo đảm đúng-một-lần đặt hàng” | Không biết client retry và DB transaction | Dùng idempotency key và constraint |
-| “TCP `b""` là datagram rỗng” | TCP stream có ngữ nghĩa EOF | Phân biệt theo loại socket |
-| “UDP `b""` là EOF” | UDP có thể có datagram 0 byte | Không suy mất kết nối từ payload rỗng |
-| “UDP không có kiểm tra lỗi nào” | UDP có cơ chế checksum | Checksum không thay bảo mật/delivery |
-| “UDP luôn nhanh hơn TCP” | Độ trễ phụ thuộc mạng/giao thức/workload | Đo end-to-end, không chỉ một `sendto` |
-| “UDP giữ datagram nên đảm bảo mọi datagram tới” | Giữ ranh giới khác delivery | Cần xử lý loss/timeout |
-| “UDP đảm bảo thứ tự gửi” | Datagram có thể đến lệch thứ tự | Dùng sequence và chính sách xử lý |
-| “UDP không bao giờ bị duplicate” | Có thể có duplicate hoặc retry từ app | Dedup khi nghiệp vụ cần |
-| “`recvfrom(n)` ngắn thì đọc tiếp phần dư” | Datagram dư có thể bị bỏ | Buffer đủ và kiểm tra truncation |
-| “Một UDP datagram luôn một IP packet” | Có thể fragment | Tránh packet lớn, xét PMTU |
-| “Dùng length-prefix là đã bảo mật” | Length có thể do attacker khai gian | Áp size cap, auth, timeout và validation |
-| “JSON tự tạo message boundary trên TCP” | JSON có thể split/coalesce giữa `recv` | Cần framing/stream parser |
-| “Số ký tự UTF-8 bằng số byte” | Unicode mã hóa độ dài biến thiên | Length tính từ `bytes` |
-| “TLS record chính là application message” | TLS stream API vẫn là byte stream | Framing ở protocol ứng dụng |
-| “HTTP/3 dùng UDP nên không reliable” | QUIC cung cấp reliable streams | Xác định lớp transport thực |
-| “QUIC là TCP bọc UDP” | QUIC là transport khác | Hiểu ngữ nghĩa riêng |
-| “UDP có thể broadcast tới mọi host Internet” | Phụ thuộc routing, network và quyền | Không suy tính phổ quát của broadcast |
-| “Mỗi lần socket writable có thể gửi mọi byte ngay” | Buffer hữu hạn, nonblocking partial write | Có write queue và backpressure |
-| “Timeout chắc chắn request chưa được thực hiện” | Response có thể mất sau commit | Idempotency + truy vấn trạng thái |
-| “Tăng timeout sửa được lỗi framing” | Framing sai không phụ thuộc chỉ thời gian | Sửa parser theo ranh giới rõ |
-| “Packet capture thấy 2 TCP segment nghĩa 2 message” | Segment không phải message | Parse protocol ứng dụng |
-| “100% throughput nghĩa ứng dụng hoàn tất đủ yêu cầu” | Byte trên mạng khác giao dịch thành công | Đo goodput và kết quả nghiệp vụ |
+| "One TCP `send` equals one `recv`" | TCP drops send boundaries | Add explicit framing and read loops |
+| "`recv(4096)` always waits for 4096 bytes" | Argument is a maximum byte cap | Handle short reads via loops |
+| "`sendall` builds a TCP message" | It merely loops sending raw bytes | Framing headers/delimiters live in app protocol |
+| "TCP always sends one segment per write" | Stacks split, coalesce, and retransmit | Separate wire segments from app messages |
+| "TCP reliability means connections never drop" | Resets, timeouts, and network cuts happen | Handle socket errors and retry policies |
+| "TCP ACK means server committed DB" | ACK confirms transport receipt only | Require application-level commit responses |
+| "TCP retransmission duplicates commands" | Sequence offsets deduplicate stream bytes | Separate transport retries from app retries |
+| "TCP guarantees exactly-once orders" | Client timeouts + DB lack idempotency | Use idempotency keys and DB transactions |
+| "TCP `b""` is an empty message" | `b""` signals stream EOF on TCP | Distinguish stream vs. datagram contracts |
+| "UDP `b""` means EOF" | UDP allows 0-byte datagrams | Never break UDP loops on empty payloads |
+| "UDP has zero error checking" | UDP includes a checksum | Checksum detects errors, not attacks or loss |
+| "UDP is always faster than TCP" | Speed depends on protocol, RTT, workload | Measure full end-to-end request time |
+| "UDP datagram boundaries guarantee delivery" | Boundaries preserve unit shape, not arrival | Handle drops, timeouts, and reordering |
+| "UDP delivers in send order" | Datagrams can arrive out of order | Track sequence numbers and handle late arrivals |
+| "UDP never duplicates packets" | Networks and app retries duplicate packets | Deduplicate where semantics require |
+| "Short `recvfrom(n)` leaves rest for next call" | Excess bytes of that datagram drop | Size buffers properly and check `MSG_TRUNC` |
+| "One UDP datagram is always one IP packet" | Large datagrams fragment across IP | Stay comfortably below Path MTU |
+| "Length prefixing alone makes parsing secure" | Attackers can send fake huge lengths | Validate caps, auth, timeouts, and schemas |
+| "JSON creates message boundaries on TCP" | JSON splits or coalesces across reads | Frame payloads or use streaming parsers |
+| "UTF-8 string length equals byte length" | Multi-byte characters take 1–4 bytes | Compute header lengths from encoded `bytes` |
+| "TLS records act as app messages" | TLS stream APIs behave like byte streams | Keep explicit framing above TLS |
+| "HTTP/3 uses UDP so it's unreliable" | QUIC adds reliable streams above UDP | Look at actual transport capabilities |
+| "QUIC is just TCP stuffed inside UDP" | QUIC is a distinct transport design | Learn QUIC streams and recovery rules |
+| "UDP broadcasts reach the whole Internet" | Routers and policies scope broadcasts | Respect local/network routing boundaries |
+| "Socket writable means all bytes send at once" | Nonblocking writes may take partial slices | Buffer remaining bytes with backpressure |
+| "Timeout proves request never ran" | Reply may drop after DB commit | Use idempotency keys and status queries |
+| "Raising timeouts fixes framing bugs" | Misaligned reads stay broken regardless | Fix frame parsing logic properly |
+| "Capture shows 2 TCP segments = 2 messages" | Segments never mirror app framing | Parse application protocol payloads |
+| "100% link throughput means app succeeded" | Wire bytes differ from business commits | Measure goodput and transaction outcomes |
 
-## 41. Bài tập tự luyện
+## 41. Practice Exercises
 
-### Bài 1 — Luồng byte bị chia khác ranh giới gửi
+### Exercise 1 — Stream Chunks Splitting Across Sends
 
-Bên A gọi `sendall(b"AB")` rồi `sendall(b"CDE")`. Hãy nêu ba chuỗi kết quả `recv()` ở B có thể hợp lệ nếu tổng năm byte được chuyển đầy đủ. Có cách nào khiến TCP tự nhớ “AB là message đầu” không?
+Side A calls `sendall(b"AB")` then `sendall(b"CDE")`. List three valid sequences of `recv()` results at B assuming all five bytes arrive. Can TCP be configured to remember automatically that `"AB"` was the first message?
 
-*Gợi ý:* `[b"A", b"BCDE"]`, `[b"ABCD", b"E"]`, `[b"ABCDE"]` đều có thể hợp lệ. Muốn ranh giới message phải định nghĩa ở ứng dụng.
+*Hint:* `[b"A", b"BCDE"]`, `[b"ABCD", b"E"]`, and `[b"ABCDE"]` are all valid. Message boundaries must be defined in the application protocol.
 
-### Bài 2 — Datagram có thể đến lệch thứ tự
+### Exercise 2 — Out-of-Order Datagrams
 
-Client gửi datagram #1 `b"A"`, rồi #2 `b"B"`. Server nhận #2 trước #1. Điều này có vi phạm UDP không? Có vi phạm TCP nếu đó là hai phần liên tiếp của cùng TCP byte stream được ứng dụng đọc theo thứ tự không?
+A client sends UDP datagram #1 `b"A"` then #2 `b"B"`. The server receives #2 before #1. Does this violate UDP? Would receiving `"B"` before `"A"` violate TCP if they were consecutive pieces of one ordered TCP stream?
 
-### Bài 3 — Các tên gọi
+### Exercise 3 — Data Units
 
-Phân biệt: **application message**, **TCP segment**, **UDP datagram**, **IP packet**, **Ethernet frame**. Có phải một application message bắt buộc tương ứng đúng một trong các đơn vị ở tầng dưới?
+Distinguish **application message**, **TCP segment**, **UDP datagram**, **IP packet**, and **Ethernet frame**. Must one application message map 1-to-1 to lower-layer units?
 
-### Bài 4 — Byte và ký tự
+### Exercise 4 — Bytes vs. Characters
 
-Một chuỗi có dấu tiếng Việt được encode thành UTF-8. Header length-prefix cần chứa `len(text)` hay `len(text.encode("utf-8"))`? Vì sao?
+A Vietnamese string with diacritics is UTF-8 encoded. Should a byte-length header store `len(text)` or `len(text.encode("utf-8"))`? Why?
 
-### Bài 5 — Mã hóa header
+### Exercise 5 — Encoding a Header
 
-Giao thức có header unsigned 4 byte big-endian, length=258. Viết bốn byte hex và tính tổng số byte frame nếu payload thật dài 258 byte.
+A protocol uses a 4-byte unsigned big-endian header with length = 258. Write the four hex bytes and total frame size when the payload is 258 bytes.
 
-*Đáp án:* Header `00 00 01 02`; tổng frame là \(4+258=262\) byte.
+*Answer:* Header `00 00 01 02`; total frame size \(4+258=262\) bytes.
 
-### Bài 6 — Nhiều frame dính nhau
+### Exercise 6 — Coalesced Frames
 
-Payload frame 1 là `b"CAT"`, frame 2 là `b"OK"`. Viết byte hex của hai frame length-prefix nối liên tiếp. Nếu lần `recv` đầu trả 5 byte, parser phải làm gì tiếp?
+Frame 1 has payload `b"CAT"`, frame 2 has `b"OK"`. Write the contiguous hex bytes for both length-prefixed frames back-to-back. If the first `recv` returns 5 bytes, what must the parser do next?
 
-*Đáp án:* Frame 1: `00 00 00 03 43 41 54`; frame 2: `00 00 00 02 4F 4B`. Parser phải đọc đủ payload frame 1 rồi mới xử lý frame 2; không được suy từ số byte của một lần `recv`.
+*Answer:* Frame 1: `00 00 00 03 43 41 54`; frame 2: `00 00 00 02 4F 4B`. The parser must keep reading the rest of frame 1's payload before moving to frame 2—never judge messages by one `recv` return size.
 
-### Bài 7 — EOF sạch và EOF giữa frame
+### Exercise 7 — Clean EOF vs. Mid-Frame EOF
 
-Với `receive_frame`, phân biệt các tình huống: (a) EOF ngay trước header; (b) đã có 2/4 byte header rồi EOF; (c) header length=3, đã có 1/3 byte payload rồi EOF. Trường hợp nào trả `None`, trường hợp nào báo `EOFError`?
+Using `receive_frame`, distinguish: (a) EOF right before header; (b) 2 of 4 header bytes read then EOF; (c) header `length=3`, 1 of 3 payload bytes read then EOF. Which returns `None` and which raises `EOFError`?
 
-### Bài 8 — Frame rỗng
+### Exercise 8 — Empty Frames
 
-Header TCP `00 00 00 00` có nghĩa gì trong protocol của bài? Vì sao không thể dùng cùng `b""` để biểu diễn cả EOF và payload rỗng trong API wrapper?
+What does TCP header `00 00 00 00` mean in this lesson's protocol? Why can't an API return `b""` for both EOF and an empty frame?
 
-### Bài 9 — Buffer bị vượt giới hạn
+### Exercise 9 — Oversized Length Header
 
-Client gửi header length = 100 MiB trong khi server chỉ chấp nhận tối đa 1 MiB. Server nên phát hiện ở bước nào? Nếu chỉ kiểm tra sau khi đọc toàn payload, rủi ro gì?
+A client sends header length = 100 MiB while the server caps frames at 1 MiB. At which stage should the server catch this, and what risk arises if it checks only after reading the entire payload?
 
-### Bài 10 — TCP client gửi thiếu
+### Exercise 10 — Short `send` on TCP
 
-Một sender gọi `send(data)` với 10.000 byte nhưng trả 2.048. Caller phải làm gì? Vì sao `sendall` tiện hơn trong blocking code nhưng không đảm bảo peer đã parse?
+A sender calls `send(data)` with 10,000 bytes and gets back 2,048. What must the caller do? Why is `sendall` convenient in blocking code yet still no proof the peer parsed the message?
 
-### Bài 11 — TCP server nhiều kết nối
+### Exercise 11 — Multi-Client TCP Server
 
-Một server có listening socket và hai accepted sockets từ hai client. Socket nào dùng để đọc payload của từng client? `accept` có ý nghĩa gì so với `recvfrom` UDP?
+A server holds one listening socket and two accepted sockets for two clients. Which socket reads each client's payload? How does `accept` differ from UDP `recvfrom`?
 
-### Bài 12 — Half-close
+### Exercise 12 — Half-Close
 
-Client gửi request rồi `shutdown(SHUT_WR)`, sau đó vẫn muốn nhận response. Điều đó hợp lệ theo mô hình TCP không? Server dùng EOF làm dấu hết request được trong kiểu protocol nào?
+A client sends a request, calls `shutdown(SHUT_WR)`, and then reads the response. Is that valid in TCP? Which protocol style allows using EOF to mark end of request?
 
-### Bài 13 — TCP loss và ứng dụng
+### Exercise 13 — TCP Gap and App Reads
 
-TCP segment chứa các byte ở vị trí sớm bị mất, segment sau đến trước. Tại sao receiver có thể chưa cung cấp byte segment sau cho ứng dụng? Điều đó liên hệ thế nào với HOL blocking?
+An early TCP segment drops while a later segment arrives. Why does receiver TCP withhold the later bytes from the app? How does that connect to HOL blocking?
 
-### Bài 14 — TCP ACK và DB commit
+### Exercise 14 — TCP ACK vs. DB Commit
 
-Client gửi yêu cầu, server commit DB nhưng response không tới client. Client biết chắc request đã thất bại không? Hãy đề xuất idempotency key và endpoint tra cứu trạng thái.
+A client sends an order, the server commits to DB, and the reply drops before reaching the client. Can the client know for sure the order failed? Propose an idempotency key and status-lookup flow.
 
-### Bài 15 — Datagram quá dài
+### Exercise 15 — Truncated UDP Datagram
 
-Một UDP datagram chứa 1500 byte payload, `recvfrom(512)` trả 512 byte. Có được gọi `recvfrom(988)` tiếp để lấy phần còn lại của **cùng datagram** không? Cần giải pháp nào?
+A 1500-byte UDP datagram arrives, and `recvfrom(512)` returns 512 bytes. Can you call `recvfrom(988)` next to read the rest of **the same datagram**? What is the fix?
 
-### Bài 16 — UDP payload 0
+### Exercise 16 — Zero-Length UDP Payload
 
-Server `recvfrom(2048)` trả `b""` và địa chỉ client. Có thể kết luận client đã đóng kết nối TCP không? Hãy nêu ý nghĩa đúng trong UDP.
+A UDP server's `recvfrom(2048)` returns `(b"", client_addr)`. Does that mean the client closed a TCP connection? State its real meaning in UDP.
 
-### Bài 17 — MTU
+### Exercise 17 — MTU vs. MSS
 
-Phân biệt TCP MSS và IP MTU. Vì sao một `sendto` UDP lớn có thể gặp vấn đề khi IP fragmentation, đặc biệt nếu mất một mảnh?
+Distinguish TCP MSS and IP MTU. Why do huge UDP `sendto` calls risk failure under IP fragmentation, especially if a single fragment drops?
 
-### Bài 18 — UDP sequence
+### Exercise 18 — UDP Sequence Numbers
 
-Server nhận #100, #103, #101, #102 của một trò chơi. Nếu chỉ cần vị trí mới nhất, có nên áp #101 sau #103 không? Nếu thông điệp là lệnh chuyển tiền, xử lý khác ra sao?
+A game server receives `#100, #103, #101, #102`. If only latest player coordinates matter, should `#101` overwrite `#103`? How would handling differ if the packets were bank transfer commands?
 
-### Bài 19 — Stop-and-Wait
+### Exercise 19 — Stop-and-Wait
 
-Sender gửi DATA seq 10, receiver xử lý xong và gửi ACK, nhưng ACK bị mất. Sender retry seq 10. Receiver cần làm gì để không thực thi lại giao dịch?
+A sender sends `DATA seq=10`, the receiver processes it and sends `ACK`, and the ACK drops. The sender retries `seq=10`. What must the receiver do to avoid executing the transaction twice?
 
-### Bài 20 — Flow control và congestion control
+### Exercise 20 — Flow Control vs. Congestion Control
 
-Giải thích khác nhau giữa receiver đọc chậm và mạng đang congested. TCP có cơ chế tương ứng ở những phần nào? UDP cơ bản có cung cấp các bảo đảm tương đương không?
+Explain the difference between a slow-reading receiver and a congested network path. How does TCP respond to each? Does raw UDP provide equivalents automatically?
 
-### Bài 21 — Nonblocking
+### Exercise 21 — Nonblocking Sockets
 
-Một socket nonblocking báo `EAGAIN`. Nó có giống EOF không? Chương trình event loop cần chờ sự kiện gì trước khi thử lại? Nếu `send` chỉ viết một phần thì byte còn lại cần được quản lý ra sao?
+A nonblocking socket raises `BlockingIOError` (`EAGAIN`). Is that EOF? Which event must an event loop wait for before retrying? If nonblocking `send` sends only part of a buffer, how should remaining bytes be managed?
 
-### Bài 22 — TLS và message framing
+### Exercise 22 — TLS and Message Framing
 
-Vì sao dùng TLS trên TCP không làm một `recv` của ứng dụng tự tương ứng với một JSON? TLS record có phải application message không?
+Why does running TLS over TCP still not make one app `recv` match one JSON object? Are TLS records equivalent to application messages?
 
-### Bài 23 — QUIC và HTTP/3
+### Exercise 23 — QUIC and HTTP/3
 
-QUIC dùng giao thức transport nào ở dưới? Nó có cung cấp reliable streams không? Vì sao không nên gọi QUIC là “TCP nguyên dạng chạy trên UDP”?
+Which transport sits underneath QUIC? Does QUIC offer reliable streams? Why shouldn't you call QUIC "plain TCP inside UDP"?
 
-### Bài 24 — BDP
+### Exercise 24 — BDP Calculation
 
-Một đường truyền 100 Mbit/s có RTT 100 ms. Tính BDP xấp xỉ bằng megabit và megabyte thập phân. Có phải cần gửi một UDP datagram đúng kích thước BDP?
+A 100 Mbit/s path has 100 ms RTT. Compute approximate BDP in decimal megabits and megabytes. Must you send one UDP datagram equal to BDP?
 
-### Bài 25 — NAT và peer
+### Exercise 25 — NAT Idle Timeouts
 
-Một ứng dụng UDP gửi heartbeat theo chu kỳ qua NAT. Nếu mapping hết hạn, ứng dụng có thể quan sát gì? Việc “UDP connect” có làm NAT chắc chắn giữ mapping mãi không?
+A UDP app sends periodic heartbeats through NAT. If the NAT mapping expires, what symptoms occur? Does calling UDP `connect()` force the NAT box to keep its mapping forever?
 
-### Bài 26 — Chống lạm dụng UDP
+### Exercise 26 — Defending Against UDP Amplification
 
-Một server nhận datagram 20 byte và gửi ngay response 5.000 byte tới địa chỉ nguồn không xác thực. Vì sao thiết kế này có rủi ro reflection/amplification? Hãy đề xuất giới hạn và bước xác minh.
+A server accepts a 20-byte UDP packet and immediately replies with 5,000 bytes to an unauthenticated source IP. Why is this a reflection/amplification vulnerability? Propose limits and validation checks.
 
-### Bài 27 — Packet capture
+### Exercise 27 — Packet Captures
 
-Công cụ đo ở một host cho thấy 5 TCP segment cho một request. Có thể kết luận ứng dụng gửi đúng 5 message không? Cần đối chiếu dữ liệu nào để biết framing đúng?
+A packet capture on one host counts 5 TCP segments for one request. Can you conclude the app sent 5 separate messages? What must you inspect instead to verify message framing?
 
-### Bài 28 — Thiết kế upload file
+### Exercise 28 — Designing Large File Uploads
 
-Một client cần upload file lớn, có thể mất mạng giữa chừng. Nếu dùng TCP/QUIC stream, hãy thiết kế metadata, chunking, checksum/hash, resume token, giới hạn dung lượng và kết quả commit để không xem file bị cắt là đầy đủ.
+A client uploads large files that may lose connectivity midway. Over TCP or QUIC streams, design metadata headers, chunking, hashes, resume tokens, size caps, and commit markers so truncated uploads are never treated as complete.
 
-### Bài 29 — Thiết kế trạng thái trò chơi
+### Exercise 29 — Designing Game Traffic
 
-Chọn TCP hay UDP/QUIC cho: (a) cập nhật vị trí 20 lần/giây; (b) mua vật phẩm; (c) chat trong game. Với mỗi loại, hãy nói rõ những yêu cầu về thứ tự, độ trễ, idempotency, độ tin cậy và bảo mật.
+Choose TCP or UDP/QUIC for: (a) position updates 20 times/sec; (b) buying in-game items; (c) in-game text chat. For each, justify ordering, latency, idempotency, reliability, and security requirements.
 
-### Bài 30 — Kiểm thử framing bằng cách chia byte bất kỳ
+### Exercise 30 — Fuzzing Framing Splits
 
-Thiết kế một hàm test cung cấp cùng một byte stream cho parser TCP theo nhiều cách chia chunk: mỗi lần một byte, toàn bộ frame, nhiều frame dính nhau, EOF giữa payload. Những bất biến của parser phải giống nhau ở trường hợp nào?
+Write a test harness feeding one byte stream into a TCP parser across arbitrary chunks: 1 byte at a time, exact whole frames, coalesced multi-frames, and mid-payload EOF. Which parser invariants must stay identical across valid splits?
 
-### Bài 31 — Lỗi UTF-8 và JSON
+### Exercise 31 — Bad UTF-8 and JSON
 
-Frame đã nhận đúng số byte theo header nhưng payload không phải UTF-8 hợp lệ. Đây là lỗi transport, framing, encoding hay nghiệp vụ? Có nên xử lý payload như JSON thành công không?
+A frame arrives with exact header byte count, yet its payload is invalid UTF-8. Is this a transport, framing, encoding, or business failure? Should it be passed to the JSON parser?
 
-### Bài 32 — Quan sát thực tế
+### Exercise 32 — Production Latency Diagnosis
 
-Một API có p99 latency tăng và TCP retransmissions tăng. Có thể kết luận ngay nguyên nhân nằm ở TCP không? Hãy thiết kế phép đo phân tách network RTT/loss, socket wait, application queue, DB latency, CPU và quota.
+An API exhibits climbing P99 latency alongside elevated TCP retransmissions. Can you immediately conclude TCP is the sole root cause? Design measurements isolating network RTT/loss, socket waits, app queues, DB latency, CPU, and quotas.
 
-## 42. Checklist thiết kế TCP/UDP và parser
+## 42. TCP/UDP and Parser Design Checklist
 
-1. **Dữ liệu của ứng dụng là stream hay record?** Đã phân định message chưa?
-2. **Tầng transport là TCP, UDP hay QUIC/khác?** Không suy từ tên ứng dụng.
-3. **TCP có framing không?** Không được giả một `recv` bằng một lần `send`.
-4. **Nếu dùng length-prefix:** bao nhiêu byte header, signed/unsigned, byte order, length tính gì?
-5. **Có giới hạn frame size không?** Có giới hạn tổng byte in-flight/tổng số connection?
-6. **`recv` có thể trả ít hơn n không?** Có loop/state machine đọc đủ byte?
-7. **Nếu `send` gửi một phần:** có xử lý phần còn lại không?
-8. **EOF đầu frame và EOF giữa frame có phân biệt không?**
-9. **Frame length=0 có hợp lệ không?** Có trộn với EOF hoặc null không?
-10. **Timeout có bao gồm deadline toàn frame không?** Tránh peer gửi từng byte mãi.
-11. **UTF-8/JSON/schema có validate riêng không?** Không đọc nhầm ký tự với byte.
-12. **Có parse được nhiều frame dính nhau không?** Có giữ byte dư không?
-13. **Giao thức UDP có giữ ranh giới datagram không?** Không tự nối nhiều datagram.
-14. **UDP receive buffer đủ không?** Có phát hiện truncation/oversize?
-15. **Có xem xét MTU/fragmentation không?** Tránh datagram quá lớn không cần thiết.
-16. **Datagram rỗng có thể hợp lệ không?** Không suy là TCP EOF.
-17. **Loss/reorder/duplicate có được xử lý không?** Theo nhu cầu từng loại message.
-18. **Có sequence, session ID và policy cho packet muộn không?**
-19. **Nếu cần retry, timeout và duplicate suppression:** ngữ nghĩa ACK là gì?
-20. **Có điều khiển tốc độ gửi UDP/congestion phù hợp không?**
-21. **Nếu dùng TLS/QUIC, còn cần framing và business validation không?**
-22. **Có authentication, authorization và replay protection không?**
-23. **Có idempotency key cho các lệnh có side effect không?**
-24. **Có đo goodput, p99, RTT, retransmission và queueing không?**
-25. **Tài nguyên có giới hạn không?** Socket buffer, RAM, CPU, DB connection, queue.
-26. **Có backpressure khi consumer chậm không?** Không để queue vô hạn.
-27. **Có phù hợp NAT/firewall và đường mạng mục tiêu không?**
-28. **Có test split/coalesce của TCP stream không?** Không dựa vào loopback may mắn.
-29. **Có test UDP loss/reorder/truncation/oversize không?**
-30. **Có ghi rõ giả định về OS, runtime, IPv4/IPv6, security và workload không?**
+1. **Is app data a stream or discrete records?** Are message boundaries clearly defined?
+2. **Is transport TCP, UDP, or QUIC/other?** Never guess from app name alone.
+3. **Does TCP have framing?** Never assume one `recv` equals one `send`.
+4. **If length-prefixed:** how many header bytes, signed/unsigned, byte order, what does length measure?
+5. **Are max frame size, max in-flight bytes, and total connections capped?**
+6. **Handled short reads?** Does a loop or state machine read complete bytes?
+7. **Handled partial `send`?** Does code transmit remaining unsent slices?
+8. **Are boundary-start EOF and mid-frame EOF distinguished?**
+9. **Are 0-length frames valid?** Kept unambiguous from EOF and JSON `null`?
+10. **Do timeouts enforce total frame deadlines?** Guard against slow-drip peers.
+11. **Are UTF-8, JSON, and schemas validated separately?** Never confuse characters with bytes.
+12. **Handled coalesced frames?** Preserved trailing bytes for the next frame?
+13. **Are UDP datagram boundaries respected?** Never merge separate datagrams improperly.
+14. **Are UDP receive buffers large enough?** Detected truncation/oversize payloads?
+15. **Evaluated Path MTU and fragmentation?** Avoided needlessly large datagrams.
+16. **Handled empty UDP datagrams?** Never mistaken for TCP EOF.
+17. **Handled loss, reordering, and duplicates?** Tailored per message semantics.
+18. **Included sequence numbers, session IDs, and late-packet rules?**
+19. **For custom retries/timeouts/dedup:** are ACK meanings documented cleanly?
+20. **Enforced pacing/congestion control for UDP flows?**
+21. **Still enforced framing and validation above TLS/QUIC?**
+22. **Included authentication, authorization, and replay protection?**
+23. **Added idempotency keys for side-effecting commands?**
+24. **Instrumented goodput, P99, RTT, retransmissions, and queues?**
+25. **Capped resources?** Socket buffers, RAM, CPU, DB pools, queues.
+26. **Enforced backpressure when consumers lag?** Never queue infinitely.
+27. **Verified behavior across NATs, firewalls, and real paths?**
+28. **Tested arbitrary TCP chunk splitting and coalescing?** Never rely on lucky loopback runs.
+29. **Tested UDP loss, reordering, truncation, and oversize inputs?**
+30. **Documented OS, runtime, IPv4/IPv6, security, and workload assumptions?**
 
-## Ghi nhớ
+## Key Takeaways
 
-- **TCP là luồng byte**, không phải giao thức message. Byte đọc theo thứ tự của stream; mỗi lần `recv` có thể nhận ít hoặc nhiều byte so với cách ứng dụng đã gửi.
-- **UDP là datagram**, nghĩa là có đơn vị nhận riêng. Nhưng UDP cơ bản **không bảo đảm datagram đến, đúng thứ tự, không trùng hoặc được tự phát lại**.
-- **TCP segment, IP packet và application message khác nhau.** Một lần `send` không phải một segment, và một segment không phải một record JSON.
-- **Trên TCP, application phải framing** bằng length-prefix, delimiter, fixed-size hoặc grammar. Mọi parser phải xử lý short reads, frame dính nhau, frame cắt, EOF và giới hạn kích thước.
-- **Trên UDP, mỗi lần nhận tương ứng một datagram**, nhưng buffer nhỏ có thể cắt datagram; phần dư không được đọc như phần còn lại của stream.
-- **`b""` có nghĩa khác nhau**: trên TCP `recv` kích thước dương thường báo EOF; trên UDP `recvfrom` có thể là datagram payload rỗng hợp lệ.
-- **TCP retransmission giúp vận chuyển byte**, không chứng minh server đã commit dữ liệu; client retry vẫn có thể gây tác dụng nghiệp vụ trùng.
-- **QUIC chạy trên UDP** nhưng có transport semantics và reliable streams riêng; HTTP/3 không đồng nghĩa “gửi request không đáng tin cậy”.
-- **Bảo mật, flow control, congestion, backpressure, deadline và idempotency** nằm ở những tầng khác nhau và cần được phối hợp.
-- Chọn TCP/UDP theo **yêu cầu thực tế**: độ trễ, độ tin cậy, thứ tự, ranh giới thông điệp, khả năng chấp nhận dữ liệu cũ, mạng đích, vận hành và chi phí phát triển.
+- **TCP is a byte stream**, not a message protocol. Bytes arrive in order, while each `recv` can return fewer or more bytes than individual `send` calls.
+- **UDP is datagram-oriented**, preserving single receive boundaries, yet raw UDP **never guarantees arrival, ordering, uniqueness, or automatic retries**.
+- **TCP segments, IP packets, and application messages are distinct.** One `send` is not one segment, and one segment is not one JSON record.
+- **Over TCP, applications must implement framing** via length prefixes, delimiters, fixed sizes, or grammars, handling short reads, coalesced frames, truncated reads, EOF, and size caps.
+- **Over UDP, each read maps to one datagram**, yet small buffers silently truncate datagrams rather than leaving tails for subsequent reads.
+- **`b""` carries opposite meanings**: positive-count TCP `recv` returning `b""` marks EOF; UDP `recvfrom` returning `b""` can be a valid empty datagram.
+- **TCP retransmissions recover transport bytes**, never proving DB commits; client retries still cause duplicate transactions without idempotency.
+- **QUIC runs over UDP** while implementing its own transport semantics and reliable multiplexed streams; HTTP/3 is not "unreliable web requests."
+- **Security, flow control, congestion control, backpressure, deadlines, and idempotency** belong at distinct layers that must work together.
+- Pick TCP vs. UDP from **real requirements**: latency tolerance, reliability, ordering, framing, staleness rules, target networks, operations, and engineering cost.
 
-**Câu hỏi tự kiểm tra:** Một client gửi liên tiếp hai JSON dài 50 và 100 byte qua TCP; một client khác gửi hai UDP datagram mang chính những JSON đó. Hãy nêu mọi giả định cần tránh khi nhận dữ liệu, cách xác định **message boundary**, cách nhận diện **EOF/truncation**, cách xử lý **timeout/retry**, và vì sao phản hồi thành công ở tầng socket **không bảo đảm** giao dịch cơ sở dữ liệu đã hoàn tất đúng một lần.
-
-
-
+**Self-Check Question:** One client sends two back-to-back JSON strings of 50 and 100 bytes over TCP; another sends two UDP datagrams carrying those same JSON payloads. List every false assumption to avoid when receiving, how to identify **message boundaries**, how to detect **EOF vs. truncation**, how to handle **timeouts/retries**, and why socket-level success **does not guarantee** the database transaction completed exactly once.

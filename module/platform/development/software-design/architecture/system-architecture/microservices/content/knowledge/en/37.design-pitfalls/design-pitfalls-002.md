@@ -1,56 +1,56 @@
-# Chia dịch vụ theo bảng dữ liệu hoặc từng lớp kỹ thuật
+# Splitting Services by Database Table or Technical Layer
 
-Một hệ thống được gọi là microservices không chỉ vì nó có nhiều process, nhiều repository hoặc nhiều API. Giá trị của kiến trúc này đến từ những ranh giới năng lực có thể thay đổi, triển khai và vận hành tương đối độc lập. Một sai lầm thường gặp là chia ứng dụng theo **cấu trúc dữ liệu**: mỗi bảng database thành một service, hoặc chia theo **lớp kỹ thuật**: một service chỉ làm controller, một service chỉ làm business logic, một service chỉ truy cập database. Kết quả có thể là rất nhiều service nhỏ, nhưng một thay đổi nghiệp vụ đơn giản vẫn phải đi qua nhiều nhóm, nhiều network call và nhiều lần deploy.
+A system is not considered microservices simply because it has many processes, repositories, or APIs. The value of this architecture comes from capability boundaries that can change, deploy, and operate relatively independently. A common mistake is splitting an application by **data structure**—turning each database table into a service—or by **technical layer**—one service only handles controllers, one only handles business logic, and one only handles database access. The result may be a large number of small services, yet a simple business change still crosses multiple teams, multiple network calls, and multiple deployments.
 
-Ví dụ, một chức năng tạo đơn hàng có thể cần ghi Order, cập nhật Inventory, tạo Payment và phát Notification. Nếu kiến trúc được chia thành Table Service, Repository Service, Business Service và Controller Service, các thành phần không phản ánh quyền sở hữu nghiệp vụ. Một thay đổi về trạng thái đơn có thể buộc nhiều service cùng sửa; transaction bị phân tán; khi lỗi xảy ra, mỗi nhóm chỉ nhìn thấy một đoạn của hành trình. Nếu mỗi bảng là một service, ranh giới còn tệ hơn: OrderService có thể phải gọi CustomerTableService, OrderItemTableService, AddressTableService và PaymentTableService chỉ để hoàn thành một thao tác.
+For example, an order creation feature may need to write an Order, update Inventory, create a Payment, and emit a Notification. If the architecture is split into Table Service, Repository Service, Business Service, and Controller Service, the components do not reflect business ownership. A change to order status may force multiple services to change together; transactions become fragmented; when an error occurs, each team only sees one slice of the journey. When each table is a service, boundaries are even worse: `OrderService` may have to call `CustomerTableService`, `OrderItemTableService`, `AddressTableService`, and `PaymentTableService` just to complete a single operation.
 
-Bài này giải thích vì sao **chia theo bảng dữ liệu** và **chia theo lớp kỹ thuật** thường tạo ra distributed monolith, cách nhận diện ranh giới phù hợp theo bounded context và năng lực nghiệp vụ, và cách chuyển đổi từng bước mà không gây gián đoạn hoặc làm mất tính nhất quán dữ liệu.
+This lesson explains why **splitting by database table** and **splitting by technical layer** typically produce a distributed monolith, how to identify appropriate boundaries by bounded context and business capability, and how to transition step by step without downtime or loss of data consistency.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt phân rã theo bảng, theo lớp kỹ thuật, theo chức năng và theo năng lực nghiệp vụ.
-- Nhận diện dấu hiệu một hệ thống nhiều service nhưng vẫn phụ thuộc như monolith.
-- Giải thích vì sao database table, entity, controller, repository hoặc utility class không tự động là service boundary.
-- Xác định bounded context, aggregate, business capability và quyền sở hữu dữ liệu.
-- Đánh giá transaction boundary, consistency, latency, failure isolation và release independence khi tách service.
-- Thiết kế API/event contract dựa trên hành vi nghiệp vụ thay vì expose CRUD của bảng.
-- Quyết định khi nào giữ module trong modular monolith, khi nào tách service, khi nào hợp nhất các service nhỏ.
-- Lập kế hoạch refactor theo hướng strangler/expand-contract, có kiểm soát dữ liệu và khả năng rollback.
-- Đo coupling và coordination cost trước/sau khi thay đổi kiến trúc.
-- Tránh các anti-pattern như shared database writes, chatty APIs, generic CRUD services và layer services.
+- Distinguish decomposition by table, technical layer, technical function, and business capability.
+- Recognize the signs of a multi-service system that still behaves with monolithic coupling.
+- Explain why a database table, entity, controller, repository, or utility class is not automatically a service boundary.
+- Identify bounded contexts, aggregates, business capabilities, and data ownership.
+- Evaluate transaction boundaries, consistency, latency, failure isolation, and release independence when splitting services.
+- Design API/event contracts based on business behavior rather than exposing table CRUD.
+- Decide when to keep modules in a modular monolith, when to extract a service, and when to consolidate overly granular services.
+- Plan refactoring with strangler/expand-contract approaches while preserving data control and rollback capability.
+- Measure coupling and coordination cost before and after architectural changes.
+- Avoid anti-patterns such as shared database writes, chatty APIs, generic CRUD services, and layer services.
 
-## 2. Service boundary nên phản ánh điều gì?
+## 2. What Should a Service Boundary Reflect?
 
-Một service nên được tổ chức quanh một **năng lực nghiệp vụ có ý nghĩa**, với dữ liệu và các quy tắc mà nó chịu trách nhiệm. Người tiêu thụ nên gọi một contract biểu đạt mục đích nghiệp vụ, ví dụ CreateOrder, ReserveInventory, CapturePayment hoặc CalculateQuote, thay vì gọi các thao tác kỹ thuật rời rạc như InsertOrderRow, UpdateAddressTable và SaveOrderItem.
+A service should be organized around a **meaningful business capability**, together with the data and rules it is responsible for. Consumers should invoke a contract expressing business intent—such as `CreateOrder`, `ReserveInventory`, `CapturePayment`, or `CalculateQuote`—rather than fragmented technical operations like `InsertOrderRow`, `UpdateAddressTable`, and `SaveOrderItem`.
 
-Một ranh giới service hữu ích thường có những đặc điểm:
+A useful service boundary typically has these traits:
 
-- Có một nhóm nghiệp vụ hoặc owner hiểu và chịu trách nhiệm về hành vi.
-- Có dữ liệu và invariant thuộc quyền sở hữu rõ.
-- Có contract công khai đủ ổn định cho consumer.
-- Phần lớn thay đổi nội bộ không buộc consumer triển khai cùng lúc.
-- Có thể xác định SLO, dashboard, runbook và on-call.
-- Có failure behavior và cách phục hồi được mô tả.
-- Có quy mô đủ để lợi ích độc lập vượt chi phí network, deployment và vận hành.
+- A business team or owner understands and is accountable for its behavior.
+- Data and invariants have clear ownership.
+- Public contracts are stable enough for consumers.
+- Most internal changes do not force consumers to deploy simultaneously.
+- SLOs, dashboards, runbooks, and on-call ownership can be defined.
+- Failure behavior and recovery paths are clearly specified.
+- Its scope is large enough that the benefits of independence outweigh network, deployment, and operational costs.
 
-Service không cần sở hữu đúng một bảng, một entity hoặc một endpoint. Một bounded context có thể chứa nhiều bảng, nhiều aggregate và nhiều API. Ngược lại, một bảng có thể được đọc bởi nhiều hệ thống qua API hoặc read model, nhưng quyền ghi và định nghĩa ngữ nghĩa nên thuộc một owner.
+A service does not have to own exactly one table, one entity, or one endpoint. A bounded context can contain multiple tables, multiple aggregates, and multiple APIs. Conversely, a table may be read by multiple systems via APIs or read models, while write authority and semantic definition should belong to a single owner.
 
-## 3. Ba kiểu phân rã thường bị nhầm lẫn
+## 3. Three Commonly Confused Decomposition Styles
 
-| Kiểu phân rã | Cách chia | Ví dụ | Vấn đề thường gặp |
+| Decomposition style | How it splits | Example | Common issues |
 |---|---|---|---|
-| Theo bảng dữ liệu | Mỗi bảng hoặc nhóm bảng thành một service | CustomerTableService, OrderTableService | CRUD phân tán, transaction xuyên service, coupling theo schema |
-| Theo lớp kỹ thuật | Mỗi tầng ứng dụng thành service riêng | ControllerService, BusinessService, RepositoryService | Mọi request phải đi qua nhiều hop, thay đổi cùng nhau |
-| Theo năng lực nghiệp vụ | Mỗi service sở hữu một capability/bounded context | Order, Payment, Inventory | Cần thiết kế domain boundary và contract rõ |
-| Theo chức năng kỹ thuật chuyên biệt | Một subsystem có nhu cầu độc lập rõ | Search indexing, media processing | Có thể hợp lý nếu owner, contract và failure behavior rõ |
+| By database table | Each table or group of tables becomes a service | `CustomerTableService`, `OrderTableService` | Distributed CRUD, cross-service transactions, schema coupling |
+| By technical layer | Each application tier becomes a separate service | `ControllerService`, `BusinessService`, `RepositoryService` | Every request traverses many hops, components change together |
+| By business capability | Each service owns a capability/bounded context | Order, Payment, Inventory | Requires clear domain boundaries and contracts |
+| By specialized technical function | A subsystem with distinct operational needs | Search indexing, media processing | Can make sense if owner, contract, and failure behavior are clear |
 
-Không phải mọi service có tên theo một chức năng kỹ thuật đều sai. Search indexing, image processing, identity infrastructure hoặc notification delivery có thể là subsystem hợp lý nếu nó có workload, lifecycle và contract riêng. Vấn đề là **chọn ranh giới chỉ vì cấu trúc code hoặc database**, không xét hành vi và quyền sở hữu.
+Not every service named after a technical function is wrong. Search indexing, image processing, identity infrastructure, or notification delivery can be sensible subsystems if they have distinct workloads, lifecycles, and contracts. The problem is **choosing boundaries solely because of code or database structure**, without considering behavior and ownership.
 
-## 4. Anti-pattern 1: mỗi bảng database là một microservice
+## 4. Anti-Pattern 1: One Microservice per Database Table
 
-Giả sử database ban đầu có các bảng:
+Suppose the initial database has these tables:
 
 ~~~text
 customers
@@ -64,7 +64,7 @@ products
 shipments
 ~~~
 
-Một cách chia cơ học có thể tạo:
+A mechanical split might create:
 
 ~~~text
 CustomerTableService
@@ -78,23 +78,23 @@ ProductTableService
 ShipmentTableService
 ~~~
 
-Khi người dùng tạo đơn, OrderTableService phải gọi OrderItemTableService để lưu từng dòng, AddressTableService để xác minh địa chỉ, CustomerTableService để lấy khách hàng, PaymentTableService để tạo payment và InventoryTableService để giữ hàng. Những service này không đại diện cho một hành vi độc lập; chúng chỉ đóng gói thao tác CRUD trên từng bảng.
+When a user places an order, `OrderTableService` must call `OrderItemTableService` to save each line, `AddressTableService` to verify the address, `CustomerTableService` to fetch customer details, `PaymentTableService` to create a payment, and `InventoryTableService` to reserve stock. These services do not represent independent behaviors; they merely wrap CRUD operations on individual tables.
 
-### 4.1. Vì sao cách chia này gây vấn đề?
+### 4.1. Why does this split cause problems?
 
-**Một thao tác nghiệp vụ biến thành chuỗi network calls.** Một transaction SQL nội bộ có thể trở thành nhiều request qua mạng. Mỗi hop thêm latency, timeout, retry và khả năng lỗi riêng.
+**A business operation turns into a chain of network calls.** An internal SQL transaction becomes multiple network requests. Every hop adds latency, timeouts, retries, and distinct failure modes.
 
-**Transaction ACID bị chia cắt.** Trước đây Order và OrderItem có thể được ghi trong một transaction database. Sau khi tách, Order được tạo nhưng OrderItem call timeout; hệ thống có thể để lại order dở dang.
+**ACID transactions are fractured.** Previously, `Order` and `OrderItem` could be written in a single database transaction. After splitting, `Order` is created while the `OrderItem` call times out, leaving behind an incomplete order.
 
-**Schema trở thành API ngoài ý muốn.** Consumer phải hiểu cấu trúc bảng, tên cột, quan hệ và quy tắc cập nhật. Thay đổi schema nội bộ buộc nhiều service thay đổi.
+**The schema becomes an unintended API.** Consumers must understand table structures, column names, relationships, and update rules. Internal schema changes force multiple services to change.
 
-**Business rule bị phân tán.** Điều kiện “đơn phải có ít nhất một item hợp lệ” có thể nằm ở OrderTableService, OrderItemTableService hoặc cả hai. Không có một nơi chịu trách nhiệm invariant.
+**Business rules get scattered.** The rule "an order must have at least one valid item" may live in `OrderTableService`, `OrderItemTableService`, or both. No single place owns the invariant.
 
-**Khó xác định owner.** Ai chịu trách nhiệm khi đơn có header nhưng thiếu item? Owner của bảng orders hay order_items? Người dùng không quan tâm bảng nào lỗi; họ cần một đơn hoàn chỉnh.
+**Ownership becomes unclear.** Who is responsible when an order has a header but lacks items? The owner of the `orders` table or `order_items`? Users do not care which table failed; they need a complete order.
 
-### 4.2. CRUD service không phải domain service
+### 4.2. A CRUD service is not a domain service
 
-CRUD service thường cung cấp:
+A CRUD service typically exposes:
 
 ~~~text
 POST   /orders
@@ -103,7 +103,7 @@ PUT    /orders/{id}
 DELETE /orders/{id}
 ~~~
 
-Nếu API chỉ chuyển tiếp thao tác database và expose mọi field, nó thường là một lớp remote persistence. Domain service có thể cung cấp các thao tác đọc/ghi, nhưng API nên thể hiện business intent và bảo vệ invariant:
+If the API merely forwards database operations and exposes every field, it is usually a remote persistence layer. A domain service may offer read/write operations, but its API should express business intent and protect invariants:
 
 ~~~text
 POST /orders
@@ -112,11 +112,11 @@ POST /orders/{id}/cancel
 GET  /orders/{id}/summary
 ~~~
 
-Ví dụ, ConfirmOrder có thể kiểm tra trạng thái, inventory reservation, payment authorization và điều kiện nghiệp vụ. Consumer không được tự update status column để bỏ qua state machine.
+For instance, `ConfirmOrder` can verify order state, inventory reservation, payment authorization, and business conditions. Consumers cannot directly update a status column to bypass the state machine.
 
-## 5. Thiết kế tốt hơn: Order Service sở hữu aggregate Order
+## 5. Better Design: Order Service Owns the Order Aggregate
 
-Một Order Service có thể sở hữu nhiều bảng liên quan:
+An Order Service can own multiple related tables:
 
 ~~~text
 Order Service
@@ -127,7 +127,7 @@ Order Service
   - order_outbox
 ~~~
 
-Các bảng này cùng phục vụ một bounded context và được cập nhật theo invariant của Order. Service cung cấp API/event có ngữ nghĩa nghiệp vụ:
+These tables serve a single bounded context and are updated according to Order invariants. The service exposes APIs/events with business semantics:
 
 ~~~text
 CreateOrder(command)
@@ -139,15 +139,15 @@ OrderConfirmed(event)
 OrderCancelled(event)
 ~~~
 
-Các service khác không truy cập trực tiếp bảng nội bộ. Payment sở hữu payment attempts/ledger; Inventory sở hữu reservations/stock; Catalog sở hữu product information. Order có thể lưu snapshot các thuộc tính cần thiết tại thời điểm đặt hàng, ví dụ tên sản phẩm, giá được chấp nhận hoặc địa chỉ giao hàng, theo quy tắc dữ liệu của domain.
+Other services do not access internal tables directly. Payment owns payment attempts/ledgers; Inventory owns reservations/stock; Catalog owns product information. Order can store snapshots of required attributes at order placement time—such as product name, accepted price, or shipping address—according to the domain's data rules.
 
-### 5.1. Một service có thể có nhiều aggregate
+### 5.1. A service can contain multiple aggregates
 
-Không nên biến mỗi aggregate hoặc mỗi bảng thành một service. Nếu các aggregate cần thay đổi cùng nhau trong một transaction, có cùng owner và cùng lifecycle, chúng có thể nằm trong một service/bounded context. Chỉ tách khi có lý do về quyền sở hữu, consistency, scale, security hoặc tốc độ thay đổi độc lập.
+Do not turn every aggregate or every table into a separate service. If aggregates need to change together in one transaction, share an owner, and share a lifecycle, they can reside in the same service/bounded context. Split only when justified by ownership, consistency, scaling, security, or independent rate of change.
 
-## 6. Anti-pattern 2: chia service theo từng lớp kỹ thuật
+## 6. Anti-Pattern 2: Splitting Services by Technical Layer
 
-Một ứng dụng phân tầng truyền thống thường có:
+A traditional layered application typically has:
 
 ~~~text
 Presentation / Controller
@@ -159,7 +159,7 @@ Repository / Data Access
 Database
 ~~~
 
-Các tầng này là cách tổ chức code hợp lý **bên trong một ứng dụng**. Nhưng nếu biến từng tầng thành một microservice độc lập:
+These layers are a reasonable way to organize code **inside one application**. But turning each layer into an independent microservice:
 
 ~~~text
 Browser
@@ -173,22 +173,22 @@ Repository Service
 Database Service
 ~~~
 
-thì một request đơn giản phải đi qua nhiều process chỉ để thực hiện cùng một luồng. Đây là remote procedure chain được tạo ra từ cấu trúc nội bộ, không phải ranh giới năng lực.
+forces a simple request through multiple processes just to execute a single flow. This is a remote procedure chain built from internal structure, not capability boundaries.
 
-### 6.1. Hậu quả của layer services
+### 6.1. Consequences of layer services
 
-- **Network hop tăng:** mỗi lần gọi có latency, connection management và serialization.
-- **Failure propagation:** Repository Service lỗi khiến mọi business operation phía trên lỗi.
-- **Deployment coupling:** thay đổi method signature ở Business Service có thể buộc Controller Service và Repository Service nâng cùng.
-- **Ownership mờ:** Controller Team, Business Team và Repository Team đều cùng chịu trách nhiệm cho một hành vi.
-- **Debug phân tán:** trace phải nối qua nhiều service dù logic thuộc cùng một năng lực.
-- **Scale sai:** một tầng có thể bị scale độc lập nhưng không giải quyết bottleneck ở tầng khác.
-- **Security surface rộng:** mỗi lớp remote tạo thêm endpoint, identity, authorization và network policy.
-- **Test phức tạp:** unit/integration test phải khởi động hoặc giả lập nhiều process không tạo giá trị nghiệp vụ.
+- **Increased network hops:** every call incurs latency, connection management, and serialization.
+- **Failure propagation:** a `Repository Service` outage breaks all business operations above it.
+- **Deployment coupling:** changing a method signature in `Business Service` can force `Controller Service` and `Repository Service` to upgrade together.
+- **Blurred ownership:** Controller Team, Business Team, and Repository Team all share responsibility for a single behavior.
+- **Distributed debugging:** traces must span multiple services even though the logic belongs to one capability.
+- **Misaligned scaling:** one layer can scale independently without resolving bottlenecks in another layer.
+- **Expanded security surface:** each remote layer introduces extra endpoints, identities, authorization checks, and network policies.
+- **Complex testing:** unit/integration tests must boot or mock multiple processes that provide no independent business value.
 
-### 6.2. Giữ phân tầng bên trong service
+### 6.2. Keep layering inside the service
 
-Một service vẫn có thể dùng kiến trúc layered hoặc hexagonal:
+A service can still use a layered or hexagonal architecture internally:
 
 ~~~text
 Order Service
@@ -206,11 +206,11 @@ Order Service
     - Payment client
 ~~~
 
-Các tầng giao tiếp qua interface hoặc function call trong cùng deployable unit. Chúng có thể được test độc lập mà không cần tách thành network services. Khi một adapter có nhu cầu vận hành độc lập thực sự, có thể cân nhắc tách sau khi contract đã rõ.
+Layers communicate via interfaces or function calls within the same deployable unit. They can be tested independently without splitting into network services. When an adapter develops genuine independent operational needs, extracting it can be considered once the contract is clear.
 
-## 7. Modular monolith không phải kiến trúc thất bại
+## 7. A Modular Monolith Is Not a Failed Architecture
 
-Nếu domain boundary chưa ổn định, một modular monolith có thể là lựa chọn tốt:
+When domain boundaries are not yet stable, a modular monolith can be a solid choice:
 
 ~~~text
 Commerce Application
@@ -222,67 +222,67 @@ Commerce Application
        |
   Shared runtime / one deployment
        |
-  Database với schema/ownership boundaries
+  Database with schema/ownership boundaries
 ~~~
 
-Mỗi module có API nội bộ, dependency rules và quyền sở hữu dữ liệu logic. Module không được truy cập trực tiếp implementation nội bộ của module khác. Có thể dùng package/module boundary, architecture tests và module build để bảo vệ.
+Each module has internal APIs, dependency rules, and logical data ownership. Modules must not access another module's internal implementation directly. Package/module boundaries, architecture tests, and module builds can enforce this.
 
-Lợi ích:
+Benefits:
 
-- Function call nội bộ nhanh và dễ debug.
-- Transaction có thể đơn giản hơn khi business invariant thật sự cần.
-- Deployment/on-call overhead thấp hơn.
-- Team học domain boundary trước khi phân tán runtime.
-- Có thể tách module thành service sau khi hiểu rõ contract và nhu cầu độc lập.
+- Internal function calls are fast and easy to debug.
+- Transactions can be simpler when business invariants genuinely require them.
+- Lower deployment and on-call overhead.
+- Teams learn domain boundaries before distributing the runtime.
+- Modules can be extracted into services later once contracts and independence needs are well understood.
 
-Một modular monolith lộn xộn vẫn có coupling như monolith truyền thống. Giá trị đến từ module boundaries được thực thi, không chỉ từ việc đặt package name.
+A messy modular monolith still has the coupling of a traditional monolith. Value comes from enforced module boundaries, not merely from package naming.
 
-## 8. Bounded context là cơ sở tốt hơn cho service boundary
+## 8. Bounded Context Is a Better Basis for Service Boundaries
 
-Bounded context là phạm vi trong đó một mô hình domain và ngôn ngữ nghiệp vụ có ý nghĩa nhất quán.
+A bounded context is the scope within which a domain model and ubiquitous language have consistent meaning.
 
-Ví dụ thương mại điện tử:
+E-commerce example:
 
-| Context | Mô hình và trách nhiệm |
+| Context | Model and responsibilities |
 |---|---|
-| Catalog | Thông tin sản phẩm, thuộc tính, danh mục và trạng thái xuất bản |
-| Pricing/Promotion | Quote, giá, thuế/phí theo policy và khuyến mãi |
-| Cart | Lựa chọn tạm thời của người mua |
-| Order | Vòng đời đơn, item snapshot và trạng thái đơn |
-| Payment | Payment attempt, authorization, capture, refund và ledger |
-| Inventory | Tồn kho, allocation và reservation |
-| Shipping | Shipment, carrier và tracking |
-| Notification | Delivery của email/SMS/push theo consent và template |
+| Catalog | Product information, attributes, categories, and publication status |
+| Pricing/Promotion | Quotes, prices, policy-based taxes/fees, and promotions |
+| Cart | Buyer's temporary selections |
+| Order | Order lifecycle, item snapshots, and order status |
+| Payment | Payment attempts, authorization, capture, refunds, and ledger |
+| Inventory | Stock levels, allocation, and reservations |
+| Shipping | Shipments, carriers, and tracking |
+| Notification | Email/SMS/push delivery according to consent and templates |
 
-Tên gọi có thể khác theo doanh nghiệp. Một context có thể chứa nhiều service nếu có nhu cầu phân tách rõ, nhưng đừng tạo service boundary chỉ vì một entity có tên khác.
+Names can vary by business. A context may contain multiple services if there is a clear need to split, but do not create a service boundary just because an entity has a different name.
 
-### 8.1. Cùng một khái niệm có thể khác nhau giữa context
+### 8.1. The same term can differ across contexts
 
-“Customer” trong Order có thể là snapshot người mua và địa chỉ tại thời điểm đặt đơn. “Customer” trong Identity là principal đăng nhập. “Customer” trong Billing là đối tượng hóa đơn và công nợ. Ép tất cả dùng một CustomerEntity chung có thể kéo theo một schema và lifecycle không phù hợp.
+"Customer" in Order may be a buyer and address snapshot at order placement time. "Customer" in Identity is a login principal. "Customer" in Billing is an invoicing and accounts-receivable entity. Forcing everyone onto a shared `CustomerEntity` can impose an unsuitable schema and lifecycle.
 
-Dùng API/event hoặc read model để chia sẻ dữ liệu cần thiết; mỗi context giữ model nội bộ theo mục đích của mình.
+Use APIs/events or read models to share needed data; each context keeps an internal model tailored to its purpose.
 
-## 9. Aggregate và transaction boundary
+## 9. Aggregates and Transaction Boundaries
 
-Aggregate là một ranh giới nhất quán nghiệp vụ trong domain model. Nó giúp xác định những thay đổi nào cần được bảo vệ cùng nhau.
+An aggregate is a business consistency boundary within a domain model. It helps identify which changes must be protected together.
 
-Ví dụ Order aggregate có thể gồm Order và OrderItems. Invariant:
+For example, the Order aggregate may contain `Order` and `OrderItems`. Invariants:
 
-- Đơn phải có ít nhất một item.
-- Số lượng item phải dương.
-- Tổng tiền phải khớp với các line item theo snapshot giá.
-- Chỉ trạng thái hợp lệ mới được chuyển sang CONFIRMED.
-- Đơn đã SHIPPED không thể hủy theo cùng luồng hủy thông thường.
+- An order must have at least one item.
+- Item quantities must be positive.
+- Total amount must match line items based on price snapshots.
+- Only valid states can transition to `CONFIRMED`.
+- A `SHIPPED` order cannot be cancelled through the standard cancellation flow.
 
-Những invariant này có thể được kiểm tra trong một transaction của Order database. Không cần tạo OrderHeaderService và OrderItemService riêng chỉ vì có hai bảng.
+These invariants can be verified within a single Order database transaction. There is no need to create separate `OrderHeaderService` and `OrderItemService` just because there are two tables.
 
-Ngược lại, Payment và Inventory có thể là bounded contexts khác, với database và transaction riêng. Khi một workflow cần phối hợp, dùng saga/process manager, outbox/inbox, idempotency và compensation theo contract, thay vì giả vờ có một transaction phân tán ACID.
+Conversely, Payment and Inventory can be separate bounded contexts with their own databases and transactions. When a workflow requires coordination across them, use a saga/process manager, outbox/inbox, idempotency, and contract-defined compensation rather than pretending to have a distributed ACID transaction.
 
-## 10. Ranh giới theo dữ liệu: ai là owner của sự thật?
+## 10. Data Boundaries: Who Owns the Truth?
 
-Một nguyên tắc quan trọng là **service sở hữu dữ liệu có thẩm quyền của bounded context**. Consumer có thể đọc qua API hoặc nhận event để xây read model, nhưng không tự ghi vào bảng nội bộ của owner.
+A key principle is that **a service owns the authoritative data of its bounded context**. Consumers can read via APIs or subscribe to events to build read models, but they do not write directly to the owner's internal tables.
 
-Ví dụ:
+Example:
 
 ~~~text
 Order Service
@@ -298,13 +298,13 @@ Catalog Service
   owns product catalog and publication state
 ~~~
 
-Nếu Order cần hiển thị trạng thái thanh toán, có thể lưu projection/read model nhận PaymentStatusChanged event. Projection này phục vụ đọc và không biến Order thành owner của Payment ledger.
+If Order needs to display payment status, it can store a projection/read model fed by `PaymentStatusChanged` events. This projection serves reads and does not make Order the owner of the Payment ledger.
 
-### 10.1. Database vật lý và logical ownership
+### 10.1. Physical databases and logical ownership
 
-Nhiều service có thể dùng cùng một PostgreSQL cluster vật lý nhưng nên tách schema/role/quyền truy cập theo owner. Việc dùng chung hạ tầng database không tự nó là sai; **ghi xuyên schema hoặc chia sẻ quyền update bảng nghiệp vụ** mới tạo coupling nguy hiểm.
+Multiple services can share a single physical PostgreSQL cluster while separating schemas, roles, and access permissions by owner. Sharing database infrastructure is not inherently wrong; **writing across schemas or sharing update privileges on business tables** is what creates dangerous coupling.
 
-Mô hình:
+Model:
 
 ~~~text
 PostgreSQL cluster (platform operated)
@@ -313,11 +313,11 @@ PostgreSQL cluster (platform operated)
   +-- inventory_schema  -> Inventory Team owns logical schema
 ~~~
 
-Platform/DBA có thể sở hữu backup, patching, replication và capacity. Domain team sở hữu semantics, schema migration, query behavior và business invariants.
+Platform/DBA can own backups, patching, replication, and capacity. Domain teams own semantics, schema migrations, query behavior, and business invariants.
 
-## 11. API theo hành vi, không expose database CRUD
+## 11. Behavior-Oriented APIs Instead of Exposing Database CRUD
 
-Một API tốt phản ánh use case:
+A good API reflects a use case:
 
 ~~~http
 POST /orders
@@ -332,9 +332,9 @@ Content-Type: application/json
 }
 ~~~
 
-Order Service có thể kiểm tra command, lưu snapshot cần thiết, tạo order và outbox event trong transaction. Consumer không phải biết order có bao nhiêu bảng.
+Order Service can validate the command, store necessary snapshots, and create the order and outbox event in one transaction. Consumers do not need to know how many tables an order spans.
 
-API nên tránh:
+APIs to avoid:
 
 ~~~http
 POST /tables/orders
@@ -342,19 +342,19 @@ PATCH /tables/order_items/123
 GET /database/customer/100
 ~~~
 
-Tên endpoint tự nó không quyết định kiến trúc; điều quan trọng là contract không để consumer phụ thuộc schema persistence nội bộ và không cho phép bỏ qua domain invariants.
+Endpoint naming alone does not determine architecture; what matters is that contracts do not couple consumers to internal persistence schemas or allow bypassing domain invariants.
 
-### 11.1. Command và query có thể khác nhau
+### 11.1. Commands and queries can differ
 
-- Command biểu diễn ý định thay đổi trạng thái: ConfirmOrder, CancelOrder.
-- Query biểu diễn dữ liệu cần đọc: GetOrderSummary, SearchOrders.
-- Event biểu diễn sự kiện đã xảy ra: OrderConfirmed.
+- Commands express intent to change state: `ConfirmOrder`, `CancelOrder`.
+- Queries express data to read: `GetOrderSummary`, `SearchOrders`.
+- Events express facts that have occurred: `OrderConfirmed`.
 
-Không bắt buộc mọi hệ thống dùng CQRS đầy đủ. Nhưng phân biệt intent giúp API dễ hiểu và giảm việc consumer thao tác trực tiếp vào bảng.
+Not every system needs full CQRS. Yet distinguishing intent makes APIs clearer and reduces consumers manipulating tables directly.
 
-## 12. Anti-pattern 3: một service cho mỗi HTTP endpoint hoặc function
+## 12. Anti-Pattern 3: One Service per HTTP Endpoint or Function
 
-Chia service quá nhỏ cũng gây overhead:
+Splitting services too finely also creates overhead:
 
 ~~~text
 GetOrderIdService
@@ -364,13 +364,13 @@ ValidateQuantityService
 ConvertCurrencyService
 ~~~
 
-Một function nhỏ có thể là module, class hoặc library nội bộ. Tách thành service chỉ khi có lý do vận hành hoặc ownership đủ mạnh: workload riêng, security boundary, lifecycle độc lập, khả năng tái sử dụng qua contract ổn định hoặc cần isolation.
+A small function can live as a module, class, or internal library. Extract it into a service only when there is a strong operational or ownership rationale: a distinct workload, security boundary, independent lifecycle, reuse behind a stable contract, or isolation need.
 
-Một endpoint không đồng nghĩa một microservice. Một service có thể cung cấp nhiều endpoint cho cùng capability.
+One endpoint does not equal one microservice. A single service can expose multiple endpoints for the same capability.
 
-## 13. Chatty APIs và network call chains
+## 13. Chatty APIs and Network Call Chains
 
-Nếu một request cần gọi 12 service theo chuỗi, latency và failure probability tăng. Ví dụ:
+If one request must call 12 services in sequence, latency and failure probability climb. Example:
 
 ~~~text
 GET /order-summary
@@ -384,41 +384,41 @@ GET /order-summary
   -> ShipmentTableService
 ~~~
 
-Đây là dấu hiệu consumer phải ghép các bảng qua network. Một Order Summary API thuộc Order context có thể trả snapshot và trạng thái cần thiết; các thông tin live khác có thể được lấy từ read model hoặc một query composition layer có chủ đích.
+This is a sign that the consumer is joining tables over the network. An Order Summary API within the Order context can return the required snapshots and statuses; other live information can come from a read model or an intentional query composition layer.
 
-### 13.1. Khi nào API composition hợp lý?
+### 13.1. When does API composition make sense?
 
-Một BFF hoặc query composition service có thể gọi nhiều domain API để phục vụ màn hình cụ thể. Điều đó hợp lý nếu:
+A BFF or query composition service can call multiple domain APIs to serve a specific screen. This makes sense if:
 
-- Nó có owner và SLO rõ.
-- Nó chỉ tổng hợp dữ liệu theo nhu cầu read.
-- Không làm thay đổi business state của các domain.
-- Có timeout/degraded behavior và cache/freshness contract.
-- Không trở thành nơi chứa logic quyết định thay cho domain owner.
+- It has a clear owner and SLO.
+- It only aggregates data for read needs.
+- It does not mutate business state across domains.
+- It has timeout/degraded behavior and a cache/freshness contract.
+- It does not become a home for decision logic belonging to domain owners.
 
-Không nên biến BFF thành một lớp CRUD trung gian cho mọi bảng.
+Do not turn a BFF into an intermediary CRUD layer over all tables.
 
-## 14. Coupling qua release: distributed monolith
+## 14. Release Coupling: The Distributed Monolith
 
-Một hệ thống có thể có 15 service nhưng phải deploy đồng thời mọi lần thay đổi. Dấu hiệu:
+A system can have 15 services yet require deploying them all together on every change. Signs:
 
-- Shared DTO/Entity thay đổi buộc tất cả consumer build lại.
-- Consumer yêu cầu field mới ngay lập tức, producer không thể phát trước.
-- Mọi service dùng chung database schema và migration.
-- Một common library thay đổi behavior của mọi service.
-- Endpoint nội bộ không có version/compatibility contract.
-- Integration test chỉ chạy được khi toàn bộ hệ thống khởi động cùng lúc.
-- Rollback một service làm hỏng service khác.
+- Shared DTO/Entity changes force all consumers to rebuild.
+- Consumers demand new fields immediately; producers cannot publish ahead of time.
+- All services share a database schema and migrations.
+- A common library alters behavior across all services.
+- Internal endpoints lack versioning/compatibility contracts.
+- Integration tests can only run when the entire system boots together.
+- Rolling back one service breaks another.
 
-Đó là distributed monolith: nhiều process nhưng vẫn có một release boundary lớn. Muốn có độc lập, cần contract ổn định, additive changes, versioning, consumer compatibility tests, data ownership và deployment có thể tách.
+This is a distributed monolith: multiple processes with a single giant release boundary. Independence requires stable contracts, additive changes, versioning, consumer compatibility tests, data ownership, and separable deployments.
 
-## 15. Coupling qua transaction và consistency
+## 15. Transaction and Consistency Coupling
 
-Trong monolith, một transaction có thể cập nhật Order, Payment và Inventory cùng database. Khi tách thành service, không thể giữ transaction ACID xuyên các database theo cách đơn giản đó nếu không dùng distributed transaction, vốn có trade-off vận hành và availability.
+In a monolith, a single transaction can update Order, Payment, and Inventory in the same database. Once split into services, simple cross-database ACID transactions are no longer possible without distributed transactions, which carry operational and availability trade-offs.
 
-Thay vì chia theo bảng, cần quyết định **invariant nào thuộc một context** và **workflow nào có thể eventual consistency**.
+Instead of splitting by table, decide **which invariants belong inside one context** and **which workflows can use eventual consistency**.
 
-Ví dụ checkout:
+Checkout example:
 
 ~~~text
 Checkout workflow
@@ -432,40 +432,40 @@ Checkout workflow
    +--> Order: confirm
 ~~~
 
-Nếu Payment thất bại, cần release reservation hoặc giữ trạng thái pending theo policy. Nếu provider timeout nhưng đã capture, cần reconciliation. Các hành động này cần business owner và state machine; không thể giải quyết bằng cách tách mỗi bảng thành một CRUD service.
+If Payment fails, reservations must be released or kept pending according to policy. If the provider times out after capturing, reconciliation is needed. These actions require business owners and state machines; splitting each table into a CRUD service cannot solve them.
 
-### 15.1. Saga và compensation
+### 15.1. Sagas and compensation
 
-Saga chia workflow thành các local transactions với hành động bù trừ khi bước sau thất bại. Ví dụ:
+A saga breaks a workflow into local transactions with compensating actions if a later step fails. Example:
 
 - Create order.
 - Reserve inventory.
 - Authorize payment.
 - Confirm order.
-- Nếu authorize thất bại, release inventory và đánh dấu order không thể tiếp tục.
+- If authorization fails, release inventory and mark the order unable to proceed.
 
-Compensation không phải rollback vật lý hoàn hảo. Refund sau capture là một nghiệp vụ riêng, có thể bất đồng bộ và có phí. Thiết kế saga phải mô tả trạng thái trung gian, retry, timeout, idempotency và manual review.
+Compensation is not a perfect physical rollback. Refunding after capture is a separate business operation that can be asynchronous and incur fees. Saga design must specify intermediate states, retries, timeouts, idempotency, and manual review.
 
-## 16. Đánh giá service boundary bằng change scenarios
+## 16. Evaluating Service Boundaries with Change Scenarios
 
-Thay vì hỏi “bảng này có thể là service không?”, hãy hỏi:
+Instead of asking "can this table be a service?", ask:
 
-- Khi đổi quy tắc này, nhóm nào cần tham gia?
-- Thay đổi có cần transaction với dữ liệu nào?
-- Ai có thẩm quyền quyết định tính đúng?
-- Consumer cần dữ liệu hay cần một quyết định nghiệp vụ?
-- Nếu dependency unavailable, hành vi mong muốn là gì?
-- Service có thể triển khai phiên bản mới khi consumer cũ còn chạy không?
-- Dữ liệu có thể di chuyển hoặc sở hữu độc lập không?
-- Có thể kiểm tra contract tự động không?
-- Có owner đủ năng lực trực production không?
-- Chi phí network/observability có hợp lý so với lợi ích?
+- When this rule changes, which teams must be involved?
+- Which data must this change share a transaction with?
+- Who has authority to decide correctness?
+- Does the consumer need raw data or a business decision?
+- If the dependency is unavailable, what is the desired behavior?
+- Can the service deploy a new version while old consumers are still running?
+- Can the data be moved or owned independently?
+- Can contracts be tested automatically?
+- Is there an owner capable of on-call in production?
+- Is the network/observability cost justified by the benefits?
 
-Một ranh giới tốt thường gom những thay đổi thường xảy ra cùng nhau và tách những thay đổi có lý do độc lập.
+A good boundary groups things that typically change together and separates things with independent reasons to change.
 
-## 17. Một ví dụ so sánh: thiết kế Order
+## 17. Comparative Example: Order Design
 
-### Thiết kế theo bảng
+### Table-based design
 
 ~~~text
 OrderController
@@ -477,9 +477,9 @@ OrderController
   -> InventoryTableService
 ~~~
 
-Mỗi service expose CRUD và database. Một request tạo đơn cần nhiều lần gọi và không có một owner chịu trách nhiệm toàn bộ invariant của Order.
+Each service exposes CRUD and its database. Creating an order requires many calls, and no single owner is responsible for the entire Order invariant.
 
-### Thiết kế theo lớp
+### Layer-based design
 
 ~~~text
 OrderControllerService
@@ -488,9 +488,9 @@ OrderControllerService
   -> DatabaseService
 ~~~
 
-Mỗi lớp là một process riêng. Thay đổi logic Order kéo theo API và deploy nhiều lớp; các lớp kỹ thuật không có giá trị nghiệp vụ độc lập.
+Each layer is a separate process. Changing Order logic ripples across APIs and deploys of multiple layers; technical layers have no independent business value.
 
-### Thiết kế theo domain
+### Domain-based design
 
 ~~~text
 Order Service
@@ -506,74 +506,74 @@ Inventory Service
 Catalog/Pricing Services
 ~~~
 
-Order giữ các thay đổi nhất quán nội bộ; tương tác với Payment/Inventory qua contract nghiệp vụ. Các tầng kỹ thuật vẫn tồn tại bên trong service.
+Order keeps internal changes consistent; it interacts with Payment/Inventory via business contracts. Technical layers still exist inside the service.
 
-## 18. Chia service theo team và ownership
+## 18. Aligning Services with Teams and Ownership
 
-Ranh giới service phải phù hợp với tổ chức. Nếu mỗi bảng có một team, một feature có thể phải qua 5 nhóm. Nếu mỗi layer có một team, Controller Team không thể hoàn thành feature nếu Business Team chưa sửa và Repository Team chưa deploy.
+Service boundaries must fit the organization. If every table has a team, one feature may cross 5 teams. If every layer has a team, Controller Team cannot finish a feature until Business Team edits and Repository Team deploys.
 
-Tổ chức theo năng lực:
+Organize by capability:
 
-- Order Team sở hữu order lifecycle, schema, API/event, SLO và on-call.
-- Payment Team sở hữu payment lifecycle, ledger và provider integration.
-- Inventory Team sở hữu stock/reservation.
-- Platform Team cung cấp database/broker/runtime/observability như năng lực tự phục vụ.
+- Order Team owns order lifecycle, schema, APIs/events, SLOs, and on-call.
+- Payment Team owns payment lifecycle, ledger, and provider integration.
+- Inventory Team owns stock/reservations.
+- Platform Team provides databases/brokers/runtime/observability as self-service capabilities.
 
-Một team có thể sở hữu nhiều service thuộc cùng context; không cần 1:1 giữa service và team. Mục tiêu là giảm số phối hợp bắt buộc cho thay đổi thông thường và làm rõ trách nhiệm khi incident.
+One team can own multiple services within the same context; a 1:1 mapping between service and team is unnecessary. The goal is to minimize mandatory coordination for routine changes and clarify accountability during incidents.
 
-## 19. Khi nào chia theo lớp kỹ thuật vẫn hợp lý?
+## 19. When Does Splitting by Technical Function Make Sense?
 
-Một số subsystem kỹ thuật có thể là service độc lập:
+Some technical subsystems can be independent services:
 
-- Identity provider phục vụ nhiều sản phẩm và có security lifecycle riêng.
-- Centralized search/indexing có workload và data pipeline riêng.
-- Media processing cần GPU/worker scaling khác ứng dụng chính.
-- Notification delivery có tích hợp nhiều provider và retry policy riêng.
-- API gateway/edge routing có failure domain và operational ownership riêng.
-- Developer platform cung cấp provisioning, deployment và observability.
+- An identity provider serving multiple products with its own security lifecycle.
+- Centralized search/indexing with distinct workloads and data pipelines.
+- Media processing requiring GPU/worker scaling separate from the main application.
+- Notification delivery integrating multiple providers with dedicated retry policies.
+- API gateway/edge routing with its own failure domain and operational ownership.
+- A developer platform providing provisioning, deployment, and observability.
 
-Điều làm chúng hợp lý là **năng lực kỹ thuật hoàn chỉnh có người dùng, contract, owner và SLO**, không phải vì chúng tương ứng với một layer trong sơ đồ MVC.
+What makes them valid is being a **complete technical capability with users, contracts, owners, and SLOs**, not matching a box in an MVC diagram.
 
-Ví dụ một Authentication Service có thể là platform capability; nhưng rule “người dùng được hoàn tiền trong 30 ngày” vẫn thuộc domain Refund/Payment. Tách công cụ xác thực khỏi quyết định nghiệp vụ.
+For instance, an Authentication Service can be a platform capability; however, the rule "a user is eligible for a refund within 30 days" still belongs to the Refund/Payment domain. Separate authentication machinery from business decisions.
 
-## 20. Khi nào một bảng có thể xứng đáng thành service?
+## 20. When Might a Single Table Warrant Its Own Service?
 
-Một bảng riêng lẻ hiếm khi đủ lý do, nhưng có thể là dấu hiệu của một capability độc lập nếu:
+A single table is rarely enough reason on its own, but it can indicate an independent capability if:
 
-- Nó đại diện một aggregate/domain có lifecycle riêng.
-- Có owner và policy độc lập.
-- Có API/event contract riêng.
-- Có nhu cầu scale hoặc bảo mật khác.
-- Có dữ liệu và invariant riêng.
-- Consumer thực sự cần một năng lực, không chỉ CRUD.
-- Có thể vận hành/recover độc lập.
+- It represents an aggregate/domain with its own lifecycle.
+- It has an independent owner and policies.
+- It has its own API/event contracts.
+- It has distinct scaling or security needs.
+- It has dedicated data and invariants.
+- Consumers genuinely need a capability, not just CRUD.
+- It can be operated and recovered independently.
 
-Ví dụ Inventory stock có thể nằm trong Inventory Service vì tồn kho có reservation, allocation, reconciliation và concurrency rules phức tạp. Lý do không phải vì có bảng inventory; lý do là **năng lực quản lý tồn kho có mô hình và hành vi riêng**.
+For example, inventory stock may live inside Inventory Service because inventory involves complex reservation, allocation, reconciliation, and concurrency rules. The reason is not that an `inventory` table exists; the reason is **an inventory management capability with its own model and behavior**.
 
-## 21. Anti-pattern 4: database schema trở thành contract công khai
+## 21. Anti-Pattern 4: Database Schema Becomes a Public Contract
 
-Nếu consumer đọc trực tiếp bảng của service khác, các chi tiết nội bộ trở thành API:
+If consumers read another service's tables directly, internal details become an API:
 
-- Tên cột và nullability.
-- Join structure và foreign keys.
+- Column names and nullability.
+- Join structure and foreign keys.
 - Enum/status values.
-- Index và partition strategy.
-- Cách lưu JSON.
-- Thời điểm transaction commit.
-- Migration sequence.
+- Index and partition strategies.
+- JSON storage formats.
+- Transaction commit timing.
+- Migration sequences.
 
-Consumer có thể phụ thuộc vào một chi tiết không được công bố, khiến owner không thể thay đổi nội bộ. Cách giảm coupling:
+Consumers can come to rely on unpublished details, preventing the owner from making internal changes. Ways to reduce coupling:
 
-1. Chỉ cho owner ghi schema.
-2. Công bố API/event/read model với semantics rõ.
-3. Consumer không dựa vào bảng nội bộ.
-4. Data sharing dùng snapshot hoặc projection có freshness contract.
-5. Migration có expand-contract và compatibility window.
-6. Catalog ghi owner của schema và contract.
+1. Allow only the owner to write to the schema.
+2. Publish APIs/events/read models with clear semantics.
+3. Prevent consumers from relying on internal tables.
+4. Use snapshots or projections with freshness contracts for data sharing.
+5. Perform migrations using expand-contract and compatibility windows.
+6. Maintain a catalog recording schema and contract owners.
 
-## 22. Anti-pattern 5: tạo generic Data Service cho toàn hệ thống
+## 22. Anti-Pattern 5: Building a System-Wide Generic Data Service
 
-Một Data Service cung cấp endpoint kiểu:
+A Data Service exposing endpoints like:
 
 ~~~text
 GET /data/{table}/{id}
@@ -582,77 +582,77 @@ PATCH /data/{table}/{id}
 DELETE /data/{table}/{id}
 ~~~
 
-Nó có vẻ giảm số service, nhưng thường tạo một database facade khổng lồ:
+may appear to reduce the number of services, but it usually creates a giant database facade:
 
-- Bỏ qua domain validation.
-- Authorization khó gắn với từng hành động nghiệp vụ.
-- Mọi service phụ thuộc vào schema chung.
-- Data service trở thành bottleneck và blast radius lớn.
-- Business owner không còn kiểm soát dữ liệu của mình.
-- API thay đổi theo cấu trúc database.
+- Bypasses domain validation.
+- Makes authorization hard to bind to specific business actions.
+- Couples all services to a shared schema.
+- Turns the data service into a bottleneck with a huge blast radius.
+- Strips business owners of control over their data.
+- Causes the API to shift whenever database structure changes.
 
-Một data platform cho analytics, governance hoặc query federation có thể hợp lý, nhưng nó cần mục đích và access policy riêng. Không dùng nó làm đường ghi chung cho mọi transaction nghiệp vụ.
+A data platform for analytics, governance, or query federation can make sense, provided it has its own purpose and access policy. Do not use it as a shared write path for business transactions.
 
-## 23. Anti-pattern 6: service theo CRUD operation
+## 23. Anti-Pattern 6: Services Split by CRUD Operation
 
-Ví dụ CreateOrderService, UpdateOrderService, DeleteOrderService thành ba deployable services. Các thao tác này cùng thay đổi order lifecycle và dùng chung invariant; chia ra tạo coupling không cần thiết.
+For example, making `CreateOrderService`, `UpdateOrderService`, and `DeleteOrderService` three deployable services. These operations mutate the same order lifecycle and share invariants; splitting them creates unnecessary coupling.
 
-Giữ các use cases trong Order Service hoặc module Order. Chỉ tách khi một capability có owner, data và lifecycle độc lập thật sự, không vì mỗi method có thể đặt vào một class.
+Keep these use cases in Order Service or the Order module. Split only when a capability truly has an independent owner, data, and lifecycle—not because each method can be placed in its own class.
 
-## 24. Anti-pattern 7: shared library chứa domain model của mọi team
+## 24. Anti-Pattern 7: Shared Libraries Containing Every Team's Domain Model
 
-Một common.jar có OrderEntity, PaymentEntity, CustomerEntity, InventoryEntity và business rules dễ tạo compile-time coupling. Mỗi thay đổi domain phải phát hành library mới và consumer nâng version. Có thể tách:
+A `common.jar` containing `OrderEntity`, `PaymentEntity`, `CustomerEntity`, `InventoryEntity`, and business rules easily creates compile-time coupling. Every domain change requires releasing a new library version and upgrading consumers. Separate into:
 
-- Technical primitives ổn định: tracing context, serialization utility, error envelope.
-- Domain contracts: event schemas/API DTOs được version riêng.
-- Domain model: nằm trong owner service.
-- Mapping/anti-corruption layer: nằm ở consumer khi chuyển đổi mô hình.
+- Stable technical primitives: tracing context, serialization utilities, error envelopes.
+- Domain contracts: separately versioned event schemas/API DTOs.
+- Domain models: kept inside the owner service.
+- Mapping/anti-corruption layers: kept inside consumers to translate models.
 
-Không phải mọi DTO đều phải thành một shared Java class. OpenAPI/AsyncAPI/Avro/Protobuf schema có thể là contract artifact; consumer generate client/model theo phiên bản phù hợp.
+Not every DTO needs to be a shared Java class. OpenAPI/AsyncAPI/Avro/Protobuf schemas can serve as contract artifacts; consumers generate clients/models at appropriate versions.
 
-## 25. Refactor từ table services sang domain services
+## 25. Refactoring from Table Services to Domain Services
 
-Giả sử hệ thống đang có CustomerTableService, OrderTableService và OrderItemTableService. Chuyển đổi nên theo từng bước:
+Suppose the system currently has `CustomerTableService`, `OrderTableService`, and `OrderItemTableService`. Transition step by step:
 
-**Bước 1 — Inventory hành vi.** Liệt kê API, consumer, bảng, transaction, business rule và incident liên quan. Tìm những thao tác luôn được gọi cùng nhau.
+**Step 1 — Inventory behaviors.** List related APIs, consumers, tables, transactions, business rules, and incidents. Identify operations that are always called together.
 
-**Bước 2 — Xác định bounded context.** Gom các bảng và quy tắc cùng phục vụ một năng lực. Ví dụ orders, order_items và order_status_history thuộc Order context.
+**Step 2 — Define bounded contexts.** Group tables and rules serving a single capability. For example, `orders`, `order_items`, and `order_status_history` belong to the Order context.
 
-**Bước 3 — Chọn owner.** Giao một team chịu trách nhiệm API, schema, migration, SLO, runbook và release.
+**Step 3 — Assign an owner.** Give one team responsibility for APIs, schemas, migrations, SLOs, runbooks, and releases.
 
-**Bước 4 — Thiết kế contract nghiệp vụ.** Thay endpoint CRUD bằng command/query có semantics. Xác định lỗi, idempotency, versioning và data ownership.
+**Step 4 — Design business contracts.** Replace CRUD endpoints with commands/queries carrying clear semantics. Specify errors, idempotency, versioning, and data ownership.
 
-**Bước 5 — Xây service/module mới bên cạnh.** Đọc dữ liệu cũ theo một adapter, triển khai logic mới và test tương thích.
+**Step 5 — Build the new service/module alongside.** Read legacy data behind an adapter, implement the new logic, and test compatibility.
 
-**Bước 6 — Chuyển traffic từng phần.** Dùng routing/feature flag/cohort. Đối chiếu kết quả và metrics. Tránh dual-write không kiểm soát.
+**Step 6 — Shift traffic gradually.** Use routing, feature flags, or cohorts. Reconcile results and metrics. Avoid uncontrolled dual writes.
 
-**Bước 7 — Chuyển quyền ghi.** Xác định một nguồn authoritative. Chuyển consumer sang API/event mới. Chặn dần direct writes vào bảng cũ.
+**Step 7 — Transfer write authority.** Establish a single authoritative source. Migrate consumers to the new APIs/events. Progressively block direct writes to legacy tables.
 
-**Bước 8 — Reconcile dữ liệu.** So sánh record count, totals, status transitions, foreign keys và business invariants.
+**Step 8 — Reconcile data.** Compare record counts, totals, status transitions, foreign keys, and business invariants.
 
-**Bước 9 — Loại bỏ adapter cũ.** Chỉ sau khi không còn consumer, có backup/recovery và rollback window đã kết thúc.
+**Step 9 — Remove old adapters.** Only after zero consumers remain, backup/recovery is verified, and the rollback window has closed.
 
-## 26. Refactor từ layer services sang một deployable theo domain
+## 26. Refactoring from Layer Services to a Domain Deployable
 
-Giả sử ControllerService, BusinessService và RepositoryService luôn phải release cùng nhau.
+Suppose `ControllerService`, `BusinessService`, and `RepositoryService` always release together.
 
-Một cách chuyển:
+One transition approach:
 
-1. Xác định API nội bộ giữa các layer và các consumer thực sự bên ngoài.
-2. Chọn một capability nhỏ, ví dụ Order.
-3. Đưa controller, application service, domain logic và repository về cùng deployable Order Service.
-4. Giữ interface nội bộ để module vẫn tách trách nhiệm.
-5. Chuyển cấu hình, telemetry và health checks về một owner.
-6. Giữ contract public cho consumer bên ngoài.
-7. Canary/route một phần traffic tới deployable mới.
-8. So sánh response, DB writes và SLO.
-9. Dừng các layer service cũ khi đã chuyển hết consumer.
+1. Identify internal APIs between layers and true external consumers.
+2. Pick one small capability, such as Order.
+3. Bring the controller, application service, domain logic, and repository into the same deployable Order Service.
+4. Preserve internal interfaces so modules remain separated by responsibility.
+5. Consolidate configuration, telemetry, and health checks under one owner.
+6. Preserve public contracts for external consumers.
+7. Canary/route a portion of traffic to the new deployable.
+8. Compare responses, DB writes, and SLOs.
+9. Decommission the old layer services once all consumers have migrated.
 
-Có thể giữ controller và repository trong các module/package riêng. Refactor chỉ thay đổi network/deployment boundary, không nhất thiết làm code thành một lớp khổng lồ.
+Controllers and repositories can remain in separate modules/packages. Refactoring changes only network and deployment boundaries—it does not require collapsing code into one giant class.
 
-## 27. Strangler pattern và routing migration
+## 27. Strangler Pattern and Routing Migration
 
-Strangler pattern cho phép thay thế dần một phần hệ thống cũ:
+The strangler pattern allows gradually replacing part of a legacy system:
 
 ~~~text
                  API Gateway
@@ -666,90 +666,90 @@ Strangler pattern cho phép thay thế dần một phần hệ thống cũ:
                  migration
 ~~~
 
-Các điều kiện quan trọng:
+Key conditions:
 
-- Chỉ một nguồn authoritative cho mỗi write path tại một thời điểm.
-- Read/write routing nhất quán theo key hoặc cohort.
-- Có cách đối chiếu kết quả giữa cũ và mới.
-- Không dual-write tùy tiện; nếu cần, phải có outbox/reconciliation.
-- Có rollback route và schema compatibility.
-- Có telemetry để phát hiện sai lệch.
-- Xác định rõ khi nào legacy path được tắt.
+- Only one authoritative source for each write path at any given time.
+- Consistent read/write routing by key or cohort.
+- A mechanism to reconcile outcomes between old and new.
+- No ad-hoc dual writes; if needed, use outbox/reconciliation.
+- Rollback routing and schema compatibility.
+- Telemetry to detect discrepancies.
+- Clear criteria for turning off the legacy path.
 
-Một feature flag chỉ đổi endpoint chưa đủ nếu hai bên có state divergence. Migration phải có chiến lược dữ liệu.
+A feature flag that merely switches endpoints is insufficient if the two sides diverge in state. Migrations must include a data strategy.
 
-## 28. Expand-contract cho schema và API
+## 28. Expand-Contract for Schemas and APIs
 
-Một thay đổi field có thể làm consumer cũ fail nếu xóa ngay. Quy trình:
+A field change can break old consumers if removed immediately. Process:
 
 ~~~text
 Phase 1: Expand
-  Thêm field/schema mới, giữ cấu trúc cũ.
+  Add new field/schema, keep old structure.
 
 Phase 2: Migrate
-  Code mới đọc được cả cũ và mới.
-  Backfill dữ liệu, chuyển consumer.
+  New code reads both old and new.
+  Backfill data, migrate consumers.
 
 Phase 3: Verify
-  Đối chiếu traffic, dữ liệu, error rate và consumer usage.
+  Compare traffic, data, error rates, and consumer usage.
 
 Phase 4: Contract
-  Chỉ xóa field cũ sau deprecation window.
+  Remove old field only after the deprecation window.
 ~~~
 
-Đây là cách giảm synchronized releases. Với database, cần cân nhắc lock/downtime của DDL. Với event/API, cần compatibility policy và contract tests. Với business semantics, thêm field không tự động tương thích nếu ý nghĩa thay đổi.
+This reduces synchronized releases. For databases, consider DDL locks and downtime. For events/APIs, enforce compatibility policies and contract tests. For business semantics, adding a field is not automatically compatible if its meaning changes.
 
-## 29. Dual-read, dual-write và data migration
+## 29. Dual-Read, Dual-Write, and Data Migration
 
-**Dual-read** có thể dùng tạm để fallback giữa nguồn cũ và mới, nhưng cần quyết định nguồn nào có thẩm quyền và cách xử lý khác biệt.
+**Dual-read** can be used temporarily to fall back between old and new sources, provided you define which source is authoritative and how discrepancies are handled.
 
-**Dual-write** nguy hiểm hơn vì hai nguồn có thể diverge khi một write thành công và một write thất bại. Nếu bắt buộc, cần:
+**Dual-write** is riskier because two sources can diverge when one write succeeds and the other fails. If unavoidable, you need:
 
-- Một nguồn commit chính.
-- Outbox/change data capture để phát thay đổi.
-- Idempotency và retry có kiểm soát.
-- Reconciliation job.
-- Metric phát hiện write gap.
+- One primary commit source.
+- Outbox/change data capture to propagate changes.
+- Controlled idempotency and retries.
+- A reconciliation job.
+- Metrics detecting write gaps.
 - Cutover/rollback criteria.
-- Kế hoạch ngừng dual-write.
+- A plan to sunset dual-write.
 
-Không coi việc gọi hai API trong cùng request là transaction nguyên tử. Network timeout có thể làm một bên đã ghi, bên kia chưa ghi hoặc chưa biết kết quả.
+Do not treat calling two APIs in the same request as an atomic transaction. A network timeout can leave one side written while the other is unwritten or in an unknown state.
 
-## 30. Đánh giá kết quả sau refactor
+## 30. Evaluating Outcomes After Refactoring
 
-Đo trước và sau trên cùng loại workload:
+Measure before and after on the same workload type:
 
-| Khía cạnh | Trước | Kết quả mong đợi |
+| Aspect | Before | Expected outcome |
 |---|---|---|
-| Số hop cho use case | Nhiều CRUD service calls | Ít boundary calls có ý nghĩa |
-| Release coordination | Nhiều service deploy cùng lúc | Owner deploy độc lập khi contract tương thích |
-| Data ownership | Nhiều service ghi cùng bảng | Một logical owner cho write |
-| Transaction | Trạng thái dở dang khó xử lý | Invariant nội bộ rõ, workflow phân tán có saga |
-| Incident routing | Tìm nhiều team để hiểu bảng | Owner của capability nhận alert |
-| Change lead time | Nhiều chờ đợi | Giảm wait time/handoff |
-| Failure isolation | Lỗi lan qua nhiều hop | Failure behavior và timeout rõ |
-| Observability | Trace nhiều hop kỹ thuật vô nghĩa | Trace theo user journey và domain operation |
-| Cognitive load | Nhiều service nhỏ phải hiểu | Team sở hữu năng lực trọn vẹn |
-| Cost | Nhiều runtime/pipeline | Tổng chi phí vòng đời phù hợp hơn |
+| Hops per use case | Many CRUD service calls | Fewer meaningful boundary calls |
+| Release coordination | Many services deployed together | Owner deploys independently when contracts are compatible |
+| Data ownership | Multiple services write to the same table | One logical owner for writes |
+| Transactions | Partial states hard to handle | Clear internal invariants; distributed workflows use sagas |
+| Incident routing | Searching across teams to trace tables | Capability owner receives alerts |
+| Change lead time | Lots of waiting | Reduced wait time and handoffs |
+| Failure isolation | Failures cascade across many hops | Clear failure behavior and timeouts |
+| Observability | Traces cluttered with meaningless technical hops | Traces aligned with user journeys and domain operations |
+| Cognitive load | Many tiny services to understand | Team owns a complete capability |
+| Cost | Many runtimes/pipelines | More appropriate total lifecycle cost |
 
-Không kỳ vọng mọi metric đều tốt lên ngay. Khi chuyển sang service boundary đúng, có thể tăng công sức ban đầu cho data migration, contract và reconciliation. Đánh giá theo lợi ích dài hạn và độ an toàn của quá trình.
+Do not expect every metric to improve immediately. Moving to proper service boundaries can increase upfront effort for data migration, contracts, and reconciliation. Evaluate by long-term benefits and transition safety.
 
-## 31. Test kiến trúc để ngăn tái diễn
+## 31. Architecture Tests to Prevent Regression
 
-Có thể dùng architecture tests để bảo vệ module boundary:
+Architecture tests can protect module boundaries:
 
-- Order module không import Payment persistence entity.
-- Payment không truy cập Order repository.
-- Controller không gọi trực tiếp JDBC.
-- Repository chỉ nằm trong adapter/infrastructure package.
-- Domain model không phụ thuộc framework web.
-- Cross-context communication đi qua public API/event contract.
-- Service không dùng chung credentials ghi nhiều schema nếu không có lý do.
-- Không import common module chứa domain entity không thuộc owner.
+- The Order module must not import Payment persistence entities.
+- Payment must not access Order repositories.
+- Controllers must not call JDBC directly.
+- Repositories must reside only in adapter/infrastructure packages.
+- The domain model must not depend on web frameworks.
+- Cross-context communication goes through public API/event contracts.
+- Services must not share credentials with write access across multiple schemas without justification.
+- Modules must not import a common module containing unowned domain entities.
 
-Các công cụ như ArchUnit có thể kiểm tra dependency giữa package/class trong Java. Module system của Java hoặc Gradle multi-project có thể tăng cường boundary. Test chỉ hữu ích nếu phản ánh kiến trúc mong muốn và được chạy trong CI.
+Tools like ArchUnit can verify package/class dependencies in Java. Java's module system or Gradle multi-project builds can strengthen boundaries. Tests are only useful if they reflect the intended architecture and run in CI.
 
-Ví dụ ý tưởng ArchUnit:
+Conceptual ArchUnit example:
 
 ~~~java
 @AnalyzeClasses(packages = "com.example")
@@ -764,134 +764,134 @@ class ArchitectureRulesTest {
 }
 ~~~
 
-Cú pháp/import cần phù hợp phiên bản ArchUnit. Ví dụ chỉ minh họa một rule; không thể kiểm tra bounded context hoàn chỉnh chỉ bằng package name.
+Syntax and imports must match your ArchUnit version. The example illustrates a single rule; package names alone cannot verify an entire bounded context.
 
-## 32. Quan sát hệ thống sau khi thay đổi boundary
+## 32. Observing the System After Boundary Changes
 
-Khi hợp nhất nhiều layer service, số network hop giảm nhưng cần xác nhận:
+When consolidating layer services, network hops decrease, but you should verify:
 
-- Latency end-to-end có cải thiện?
-- Throughput/connection pool có thay đổi?
-- Một deployable lớn hơn có tăng blast radius?
-- Scale profile có còn phù hợp?
-- Database contention có tăng?
-- SLO của capability có phản ánh đúng hành trình?
-- Logs/traces có giữ correlation?
-- Rollback có tương thích schema và data không?
+- Did end-to-end latency improve?
+- Did throughput or connection pools change?
+- Does a larger deployable increase blast radius?
+- Does the scaling profile still fit?
+- Did database contention increase?
+- Do capability SLOs accurately reflect user journeys?
+- Do logs/traces preserve correlation?
+- Are rollbacks compatible with schemas and data?
 
-Khi tách một domain service, cần thêm:
+When extracting a domain service, you also need:
 
-- Service-level SLI/SLO và owner.
-- Timeout/deadline/retry/circuit breaker.
+- Service-level SLIs/SLOs and an owner.
+- Timeouts/deadlines/retries/circuit breakers.
 - API/event contract tests.
-- Capacity và dependency monitoring.
-- Backup/restore và disaster recovery.
-- On-call, runbook và escalation.
-- Cost của network, compute, telemetry và platform usage.
+- Capacity and dependency monitoring.
+- Backup/restore and disaster recovery.
+- On-call, runbooks, and escalation.
+- Accounting for network, compute, telemetry, and platform costs.
 
-Đừng coi việc chuyển code sang một repository mới là hoàn tất refactor. Ranh giới runtime cần có khả năng vận hành thực tế.
+Do not treat moving code into a new repository as finishing the refactor. Runtime boundaries must be genuinely operable.
 
-## 33. Incident do phân rã sai
+## 33. Incidents Caused by Poor Decomposition
 
-### 33.1. Order được tạo nhưng item bị thiếu
+### 33.1. Order created with missing items
 
-OrderTableService commit header; OrderItemTableService timeout. Không có transaction chung. Người dùng nhận orderId nhưng đơn không có item.
+`OrderTableService` commits the header; `OrderItemTableService` times out. There is no shared transaction. The user receives an `orderId`, yet the order has no items.
 
-Cải tiến: gom header/items vào Order transaction boundary; nếu có workflow phân tán, dùng trạng thái rõ và compensation. Alert nên đo order completeness, không chỉ HTTP 200.
+Improvement: group header and items into Order's transaction boundary; for distributed workflows, use explicit states and compensation. Alerts should measure order completeness, not just HTTP 200.
 
-### 33.2. Repository Service outage làm toàn hệ thống dừng
+### 33.2. Repository Service outage halts the entire system
 
-Mọi domain service gọi một RepositoryService tập trung. Một thay đổi connection pool gây outage cho tất cả.
+All domain services call a centralized `RepositoryService`. A connection pool change triggers an outage across everything.
 
-Cải tiến: giữ repository adapter bên trong owner service hoặc cung cấp database platform ở cấp hạ tầng. Không tạo một remote persistence hop cho mọi truy vấn.
+Improvement: keep repository adapters inside each owner service or provide database platforms at the infrastructure tier. Do not introduce a remote persistence hop for every query.
 
-### 33.3. Layer release không tương thích
+### 33.3. Incompatible layer release
 
-BusinessService phát response field mới, ControllerService cũ không parse. Release phải đồng bộ và rollback khó.
+`BusinessService` returns a new response field, and an older `ControllerService` fails to parse it. Releases must synchronize, and rollbacks are difficult.
 
-Cải tiến: nếu các layer không có lifecycle độc lập, hợp nhất deployable. Nếu có ranh giới thực sự, thiết kế contract versioned và compatibility window.
+Improvement: if layers lack independent lifecycles, merge the deployable. If a real boundary exists, design versioned contracts and compatibility windows.
 
-### 33.4. Direct database access phá ownership
+### 33.4. Direct database access breaks ownership
 
-Payment ghi Order status trực tiếp. Order đổi enum và migration, Payment bắt đầu lỗi âm thầm.
+Payment directly updates Order status. Order changes its enum and runs a migration, causing Payment to fail silently.
 
-Cải tiến: Payment phát PaymentCaptured; Order consumer cập nhật state qua domain handler. Consumer không phụ thuộc bảng nội bộ.
+Improvement: Payment emits `PaymentCaptured`; an Order consumer updates state via a domain handler. Consumers must not depend on internal tables.
 
-### 33.5. Một CRUD service trở thành bottleneck
+### 33.5. A CRUD service becomes a bottleneck
 
-Mọi service gọi GenericDataService, database pool cạn và latency tăng. Không ai biết query nào thuộc domain nào.
+All services call `GenericDataService`, exhausting database pools and spiking latency. Nobody knows which queries belong to which domain.
 
-Cải tiến: xác định owner và workload theo domain, tách quyền, query path và quota; không expose generic database API làm contract nghiệp vụ.
+Improvement: establish owners and workloads by domain, separate permissions, query paths, and quotas; never expose a generic database API as a business contract.
 
-## 34. Các trade-off cần cân nhắc
+## 34. Trade-offs to Consider
 
-| Quyết định | Lợi ích | Chi phí/rủi ro |
+| Decision | Benefit | Cost / risk |
 |---|---|---|
-| Một service cho mỗi bảng | Ranh giới code có vẻ đơn giản | Nhiều hop, transaction phân tán, CRUD coupling |
-| Một service cho mỗi layer | Tách trách nhiệm kỹ thuật | Deploy/network coupling, failure propagation |
-| Gom nhiều bảng theo bounded context | Giữ invariant và ownership | Service có thể lớn hơn, cần module discipline |
-| Modular monolith | Ít network overhead, dễ transaction | Deploy chung, cần quản lý module boundaries |
-| Domain microservices | Release/scale/ownership độc lập | Distributed systems, on-call và contract cost |
-| Shared database cluster | Tối ưu vận hành hạ tầng | Phải tách schema/role/owner để tránh shared writes |
-| Domain API | Một nguồn quyết định | Runtime dependency và latency |
-| Event-driven integration | Giảm temporal coupling | Eventual consistency, replay, duplicate và schema evolution |
+| One service per table | Code boundaries look simple | Many hops, distributed transactions, CRUD coupling |
+| One service per layer | Separates technical concerns | Deploy/network coupling, failure propagation |
+| Grouping tables by bounded context | Preserves invariants and ownership | Service may be larger; requires module discipline |
+| Modular monolith | Low network overhead, simpler transactions | Shared deploy; requires managing module boundaries |
+| Domain microservices | Independent release, scaling, and ownership | Distributed systems, on-call, and contract costs |
+| Shared database cluster | Optimizes infrastructure operations | Must separate schemas/roles/owners to prevent shared writes |
+| Domain API | Single source of decisions | Runtime dependency and latency |
+| Event-driven integration | Reduces temporal coupling | Eventual consistency, replay, duplicates, and schema evolution |
 
-Không có quy tắc “càng nhiều service càng tốt” hoặc “càng ít service càng tốt”. Cần tối ưu tổng chi phí delivery, runtime, reliability, coordination và cognitive load.
+There is no rule saying "more services is better" or "fewer services is better." Optimize total cost across delivery, runtime, reliability, coordination, and cognitive load.
 
-## 35. Quy trình review một đề xuất tách service
+## 35. Review Process for a Service Split Proposal
 
-Trước khi tạo service mới, hãy viết một proposal ngắn:
+Before creating a new service, write a short proposal:
 
-1. Capability hoặc bounded context mới là gì?
-2. Người dùng/consumer nào cần nó?
-3. Business invariants nào nằm trong ranh giới?
-4. Dữ liệu nào sẽ thuộc owner mới?
-5. Những thao tác nào cần transaction cùng nhau?
-6. API/event contract nào được công bố?
-7. Consumer có thể nâng độc lập không?
-8. Failure mode, timeout, retry và fallback ra sao?
-9. SLO, dashboard, runbook và on-call ai sở hữu?
-10. Có năng lực platform để deploy, secure, observe và recover không?
-11. Chi phí hạ tầng và cognitive load mới là bao nhiêu?
-12. Vì sao module nội bộ hoặc modular monolith chưa đủ?
-13. Migration và rollback dữ liệu thế nào?
-14. Tiêu chí thành công sau 30/60/90 ngày là gì?
+1. What is the new capability or bounded context?
+2. Which users/consumers need it?
+3. Which business invariants reside inside the boundary?
+4. What data will belong to the new owner?
+5. Which operations require sharing a transaction?
+6. What API/event contracts will be published?
+7. Can consumers upgrade independently?
+8. What are the failure modes, timeouts, retries, and fallbacks?
+9. Who owns SLOs, dashboards, runbooks, and on-call?
+10. Is there platform capacity to deploy, secure, observe, and recover it?
+11. What are the new infrastructure costs and cognitive load?
+12. Why are an internal module or modular monolith insufficient?
+13. How will data migration and rollback work?
+14. What are the 30/60/90-day success criteria?
 
-Nếu chưa trả lời được data owner, failure behavior và on-call, có thể cần làm rõ domain/module boundary trước khi tách runtime.
+If data ownership, failure behavior, and on-call cannot yet be answered, clarify domain/module boundaries before splitting the runtime.
 
-## 36. Bài thực hành: tái thiết kế ứng dụng bán hàng
+## 36. Practical Exercise: Redesigning an E-Commerce Application
 
-### Thiết kế ban đầu
+### Initial design
 
-Một ứng dụng có các service:
+An application has these services:
 
-- CustomerTableService
-- AddressTableService
-- ProductTableService
-- OrderHeaderService
-- OrderItemService
-- PaymentTableService
-- InventoryTableService
-- ControllerService
-- BusinessLogicService
-- RepositoryService
+- `CustomerTableService`
+- `AddressTableService`
+- `ProductTableService`
+- `OrderHeaderService`
+- `OrderItemService`
+- `PaymentTableService`
+- `InventoryTableService`
+- `ControllerService`
+- `BusinessLogicService`
+- `RepositoryService`
 
-Mỗi request đi qua ControllerService, BusinessLogicService, RepositoryService rồi gọi các table services.
+Every request passes through `ControllerService`, `BusinessLogicService`, and `RepositoryService`, then calls the table services.
 
-### Nhiệm vụ
+### Tasks
 
-1. Nhóm các bảng theo bounded context.
-2. Xác định aggregate và invariant của Order, Payment và Inventory.
-3. Đề xuất service boundary và owner team.
-4. Chọn API/event cho CreateOrder, ReserveInventory và CapturePayment.
-5. Xác định transaction nội bộ và saga workflow.
-6. Lập danh sách consumer đang ghi trực tiếp bảng.
-7. Đề xuất expand-contract và strangler migration.
-8. Thiết kế dashboard/SLO và incident routing.
-9. Chỉ ra những module nên giữ trong cùng deployable.
-10. Đưa ra tiêu chí khi nào migration hoàn tất.
+1. Group the tables by bounded context.
+2. Identify aggregates and invariants for Order, Payment, and Inventory.
+3. Propose service boundaries and owner teams.
+4. Choose APIs/events for `CreateOrder`, `ReserveInventory`, and `CapturePayment`.
+5. Identify internal transactions and saga workflows.
+6. List consumers currently writing directly to tables.
+7. Propose expand-contract and strangler migrations.
+8. Design dashboards/SLOs and incident routing.
+9. Identify modules that should remain in the same deployable.
+10. Define criteria for when the migration is complete.
 
-### Một hướng thiết kế tham khảo
+### Reference design direction
 
 ~~~text
                  API Gateway / BFF
@@ -911,99 +911,99 @@ Platform capabilities:
   database provisioning, message broker
 ~~~
 
-Sơ đồ chỉ là một điểm khởi đầu. Catalog/Pricing có thể tách hoặc kết hợp; Checkout có thể là orchestration module trong Order tùy domain và transaction requirements. Điều quan trọng là các team không ghi xuyên dữ liệu của nhau.
+This diagram is only a starting point. Catalog/Pricing may be split or combined; Checkout may be an orchestration module within Order depending on domain and transaction requirements. What matters is that teams do not write across each other's data.
 
-## 37. Bài tập tự luyện
+## 37. Practice Exercises
 
-### Bài A — Phân rã theo bảng
+### Exercise A — Table decomposition
 
-Một hệ thống có 20 bảng và nhóm đề xuất 20 microservices. Hãy nêu ít nhất năm vấn đề dự kiến, nhóm bảng theo domain và xác định dữ liệu authoritative.
+A system has 20 tables and the team proposes 20 microservices. List at least five expected problems, group the tables by domain, and identify authoritative data.
 
-### Bài B — Phân rã theo layer
+### Exercise B — Layer decomposition
 
-ControllerService, BusinessService và RepositoryService phải release cùng lúc. Hãy giải thích vì sao đó là distributed monolith và đưa phương án hợp nhất deployable nhưng vẫn giữ separation of concerns trong code.
+`ControllerService`, `BusinessService`, and `RepositoryService` must release together. Explain why this is a distributed monolith and propose a way to merge the deployable while retaining separation of concerns in code.
 
-### Bài C — Transaction boundary
+### Exercise C — Transaction boundaries
 
-Order header và items cần commit nguyên tử. Payment và Inventory có database riêng. Hãy xác định aggregate boundary, saga steps, compensation và trạng thái unknown outcome.
+Order header and items must commit atomically. Payment and Inventory have separate databases. Define aggregate boundaries, saga steps, compensations, and unknown-outcome states.
 
-### Bài D — Shared database
+### Exercise D — Shared database
 
-Payment, Order và Inventory cùng ghi một bảng transaction. Hãy đề xuất cách phân quyền, contract, migration và kế hoạch chặn direct writes.
+Payment, Order, and Inventory all write to one transactions table. Propose permissions, contracts, migrations, and a plan to block direct writes.
 
-### Bài E — API thiết kế theo intent
+### Exercise E — Intent-driven API design
 
-Thay API CRUD trên bảng orders bằng API biểu đạt CreateOrder, ConfirmOrder, CancelOrder và GetOrderSummary. Mô tả validation, idempotency và error semantics.
+Replace the CRUD API on the `orders` table with APIs expressing `CreateOrder`, `ConfirmOrder`, `CancelOrder`, and `GetOrderSummary`. Describe validation, idempotency, and error semantics.
 
-### Bài F — Service boundary decision
+### Exercise F — Service boundary decision
 
-Một bảng inventory có logic reservation, expiry, allocation và reconciliation. Hãy giải thích vì sao có thể xứng đáng là Inventory Service và những năng lực nào cần nằm cùng boundary.
+An `inventory` table involves reservation, expiry, allocation, and reconciliation logic. Explain why it may merit an `Inventory Service` and which capabilities belong inside that boundary.
 
-### Bài G — Modular monolith
+### Exercise G — Modular monolith
 
-Một nhóm 6 người quản lý 8 service nhỏ nhưng deploy cùng nhau. Hãy thiết kế modular monolith với package/module boundaries và architecture tests.
+A 6-person team maintains 8 small services that deploy together. Design a modular monolith with package/module boundaries and architecture tests.
 
-### Bài H — Strangler migration
+### Exercise H — Strangler migration
 
-Chuyển OrderTableService sang Order Service trong khi hệ thống cũ vẫn chạy. Thiết kế routing, data migration, source of truth, reconciliation và rollback.
+Migrate `OrderTableService` to `Order Service` while the legacy system remains running. Design routing, data migration, source of truth, reconciliation, and rollback.
 
-### Bài I — Chatty API
+### Exercise I — Chatty API
 
-Một màn hình gọi 12 service để hiển thị Order Summary. Hãy xác định dữ liệu snapshot, read model, API composition và freshness requirements.
+A screen calls 12 services to render an Order Summary. Identify snapshot data, read models, API composition, and freshness requirements.
 
-### Bài J — Incident
+### Exercise J — Incident
 
-Order header được tạo nhưng item thiếu do OrderItemService timeout. Hãy viết triage, mitigation, data repair, root cause và architecture action items.
+An order header is created without items because `OrderItemService` timed out. Write triage, mitigation, data repair, root cause, and architectural action items.
 
-### Bài K — Release coupling
+### Exercise K — Release coupling
 
-Một shared entity library khiến 15 service phải nâng cùng lúc. Hãy thiết kế contract/schema versioning và kế hoạch tách domain model khỏi shared library.
+A shared entity library forces 15 services to upgrade simultaneously. Design contract/schema versioning and a plan to decouple domain models from the shared library.
 
-### Bài L — Đo kết quả
+### Exercise L — Measuring results
 
-Đề xuất metric trước/sau refactor: number of hops, wait time, coordinated deploys, incident time to owner, data inconsistency và user journey SLI.
+Propose before/after refactoring metrics: number of hops, wait time, coordinated deploys, incident time-to-owner, data inconsistency, and user journey SLIs.
 
-## 38. Checklist nhận diện ranh giới sai
+## 38. Checklist for Spotting Wrong Boundaries
 
-Hãy xem xét lại kiến trúc nếu có nhiều dấu hiệu sau:
+Re-examine the architecture if many of these signs appear:
 
-- Service tương ứng trực tiếp với một bảng hoặc một CRUD operation.
-- Một user action cần gọi nhiều service chỉ để đọc/ghi các bảng liên quan.
-- Controller, business logic và repository chạy ở các process riêng nhưng luôn deploy cùng nhau.
-- Nhiều service cùng ghi một schema hoặc bảng.
-- Consumer biết cấu trúc persistence nội bộ của producer.
-- Thay đổi một field nội bộ buộc nhiều service sửa.
-- Một transaction nghiệp vụ thường xuyên bị chia thành nhiều request.
-- Business invariant không có một owner rõ.
-- Service nhỏ không có SLO/on-call/runbook độc lập.
-- API chủ yếu expose CRUD thay vì business intent.
-- Một shared data service trở thành bottleneck cho mọi domain.
-- Incident mất nhiều thời gian tìm owner hoặc tái dựng trạng thái.
-- Team phải hiểu quá nhiều service không cùng domain.
-- Tách service làm tăng deploy coordination thay vì giảm.
-- Hệ thống cần release train đồng bộ cho thay đổi thường xuyên.
+- Services map directly 1:1 to a table or a CRUD operation.
+- A single user action must call many services just to read/write related tables.
+- Controller, business logic, and repository run in separate processes yet always deploy together.
+- Multiple services write to the same schema or table.
+- Consumers know the producer's internal persistence structure.
+- Changing an internal field forces multiple services to change.
+- A business transaction is routinely split across multiple network requests.
+- Business invariants have no clear single owner.
+- Small services lack independent SLOs, on-call, or runbooks.
+- APIs primarily expose CRUD rather than business intent.
+- A shared data service becomes a bottleneck across all domains.
+- Incidents spend significant time finding an owner or reconstructing state.
+- Teams must understand too many services outside their domain.
+- Splitting services increases deployment coordination rather than reducing it.
+- The system requires a synchronized release train for routine changes.
 
-Một dấu hiệu riêng lẻ không chứng minh kiến trúc sai. Hãy xem tần suất, tác động, chi phí và khả năng sửa trong phạm vi hiện tại.
+No single sign proves the architecture is wrong. Assess frequency, impact, cost, and feasibility of fixing within the current scope.
 
-## 39. Nguyên tắc thiết kế để tránh tái diễn
+## 39. Design Principles to Prevent Recurrence
 
-1. Chia theo capability và bounded context, không theo bảng hoặc tầng code.
-2. Giữ các invariant cần transaction cùng nhau trong một owner boundary khi phù hợp.
-3. Mỗi logical data set có một owner authoritative cho writes.
-4. Expose business API/event, không expose schema nội bộ.
-5. Giữ controller/application/domain/repository layers bên trong service khi chúng không có lifecycle độc lập.
-6. Dùng contract/versioning và automated compatibility tests để giảm synchronized release.
-7. Chỉ tạo service mới khi có lý do về ownership, scale, security, release hoặc failure isolation.
-8. Thiết kế timeout, retry, idempotency và reconciliation trước khi phân tán workflow.
-9. Bảo đảm service có owner, SLO, dashboard, runbook và on-call.
-10. Dùng modular monolith khi domain boundary chưa ổn định hoặc team chưa cần phân tán runtime.
-11. Tách platform capabilities khỏi domain rules; platform không trở thành generic CRUD/business engine.
-12. Đo tổng chi phí thay đổi và vận hành, không đo trưởng thành bằng số microservice.
+1. Split by capability and bounded context, not by table or code layer.
+2. Keep invariants that require shared transactions inside one owner boundary where appropriate.
+3. Every logical data set has one authoritative owner for writes.
+4. Expose business APIs/events, not internal schemas.
+5. Keep controller/application/domain/repository layers inside a service when they lack independent lifecycles.
+6. Use contracts/versioning and automated compatibility tests to reduce synchronized releases.
+7. Create a new service only when justified by ownership, scaling, security, release, or failure isolation.
+8. Design timeouts, retries, idempotency, and reconciliation before distributing workflows.
+9. Ensure every service has an owner, SLOs, dashboards, runbooks, and on-call.
+10. Use a modular monolith when domain boundaries are unstable or the team does not yet need distributed runtimes.
+11. Separate platform capabilities from domain rules; the platform must not become a generic CRUD/business engine.
+12. Measure total cost of change and operations, not maturity by microservice count.
 
-## 40. Kết luận
+## 40. Conclusion
 
-Chia mỗi bảng database thành một service hoặc tách controller, business logic và repository thành các process riêng thường làm tăng số network hop, release dependencies và điểm có thể xảy ra lỗi. Cấu trúc đó phản ánh cách code được lưu hoặc cách tầng kỹ thuật được tổ chức, nhưng không nhất thiết phản ánh cách doanh nghiệp tạo giá trị và bảo vệ dữ liệu.
+Turning each database table into a service or splitting controller, business logic, and repository into separate processes typically increases network hops, release dependencies, and points of failure. Such a structure mirrors how code is stored or technical tiers are organized, rather than how the business creates value and protects data.
 
-Một service boundary tốt thường nằm quanh **bounded context hoặc business capability**: nhóm sở hữu hiểu hành vi, quản lý dữ liệu và invariant, công bố contract có phiên bản, vận hành SLO và có thể thay đổi nội bộ độc lập. Nhiều bảng có thể thuộc cùng một service; nhiều lớp kỹ thuật có thể cùng chạy trong một deployable; các context khác nhau giao tiếp qua API/event và xử lý consistency theo contract.
+A sound service boundary usually centers on a **bounded context or business capability**: an owning team understands its behavior, manages data and invariants, publishes versioned contracts, operates SLOs, and can change internals independently. Multiple tables can belong to the same service; multiple technical layers can run inside the same deployable; distinct contexts communicate via APIs/events and handle consistency according to contract.
 
-Khi refactor, hãy chuyển từng hành vi và quyền ghi có kiểm soát: xác định owner, thiết kế contract, giữ tương thích, chuyển traffic, đối chiếu dữ liệu và chỉ loại bỏ đường cũ sau khi đã chứng minh hệ thống mới đúng. Nếu lợi ích độc lập chưa vượt chi phí distributed operations, giữ một modular monolith có module boundary rõ cũng là quyết định kiến trúc tốt. Mục tiêu là giảm tổng chi phí thay đổi, giữ dữ liệu đúng và giúp đội chịu trách nhiệm trọn vẹn về năng lực mà người dùng thực sự cần.
+When refactoring, migrate behaviors and write authority in a controlled sequence: establish owners, design contracts, preserve compatibility, shift traffic, reconcile data, and remove legacy paths only after proving the new system is correct. When the benefits of independence do not yet outweigh distributed operations costs, keeping a modular monolith with clear module boundaries is also a sound architectural decision. The goal is to lower total cost of change, keep data accurate, and enable teams to own the full capabilities users actually need.

@@ -1,90 +1,90 @@
-# Phân quyền theo cluster, index, document và field trong Elasticsearch
+# Authorization by Cluster, Index, Document, and Field in Elasticsearch
 
-Một ứng dụng quản lý đơn hàng thường có nhiều loại người dùng: dịch vụ backend cần ghi đơn, dashboard chỉ đọc báo cáo, nhân viên hỗ trợ chỉ được xem đơn thuộc phạm vi phụ trách và nhóm vận hành cần theo dõi trạng thái cluster. Nếu mọi tài khoản đều dùng chung một user có quyền rộng, một lỗi cấu hình hoặc credential bị lộ có thể ảnh hưởng toàn bộ dữ liệu.
+An order management application typically has many user types: backend services needing to write orders, dashboards reading reports only, support staff permitted to view only orders within their assigned scope, and operations teams needing to monitor cluster status. If all accounts share a single user with broad privileges, a configuration error or leaked credential can impact all data.
 
-Elasticsearch Security cung cấp mô hình role-based access control (RBAC). Quyền được cấp qua **role**, role được gán cho user hoặc API key, và mỗi privilege xác định những hành động được phép ở một phạm vi cụ thể. Có thể phân quyền ở cấp cluster, index, document và field. Document-level security (DLS) giới hạn document mà một principal được đọc; field-level security (FLS) giới hạn field được trả về trong kết quả đọc.
+Elasticsearch Security provides a role-based access control (RBAC) model. Permissions are granted via **roles**, roles are assigned to users or API keys, and each privilege specifies permitted actions within a defined scope. Authorization can be applied at the cluster, index, document, and field levels. Document-level security (DLS) restricts which documents a principal can read; field-level security (FLS) restricts which fields are returned in read results.
 
-Bài học thuộc chương **Bảo mật** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng tới lập chỉ mục, tìm kiếm toàn văn và phân tích document, từ mapping, analyzer, Query DSL, relevance scoring đến aggregation và vector search; đồng thời thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java/Spring Data Elasticsearch. Nội dung tập trung vào thiết kế quyền theo nguyên tắc least privilege, phân biệt phạm vi cluster/index, và áp dụng DLS/FLS cho dữ liệu nhiều tenant.
+This lesson belongs to the **Security** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module covers indexing, full-text search, and document analysis—from mappings, analyzers, Query DSL, and relevance scoring to aggregations and vector search—alongside hands-on shard management, query optimization, security, backups, and Java/Spring Data Elasticsearch integration. The content focuses on designing permissions using the principle of least privilege, distinguishing cluster/index scopes, and applying DLS/FLS for multi-tenant data.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích RBAC và nguyên tắc least privilege.
-2. Phân biệt cluster privilege và index privilege.
-3. Thiết kế role theo trách nhiệm của ứng dụng và người dùng.
-4. Tạo, đọc và kiểm tra role bằng Security API.
-5. Hiểu quyền được cộng gộp khi user có nhiều role.
-6. Dùng document-level security để giới hạn document được đọc.
-7. Dùng field-level security để giới hạn field được trả về.
-8. Hiểu cách DLS/FLS kết hợp khi có nhiều role.
-9. Nhận biết giới hạn của DLS/FLS đối với thao tác ghi và metadata.
-10. Kiểm tra quyền hiệu lực và kiểm thử truy cập âm tính.
-11. Tách quyền của ứng dụng, dashboard và quản trị viên.
-12. Tích hợp credential và quyền Elasticsearch an toàn trong Java/Spring.
+1. Explain RBAC and the principle of least privilege.
+2. Distinguish cluster privileges from index privileges.
+3. Design roles aligned with application and user responsibilities.
+4. Create, read, and inspect roles using the Security API.
+5. Understand how permissions combine additively when a user has multiple roles.
+6. Use document-level security to restrict readable documents.
+7. Use field-level security to restrict returned fields.
+8. Understand how DLS/FLS combine across multiple roles.
+9. Recognize the limitations of DLS/FLS for write operations and metadata.
+10. Check effective privileges and run negative access tests.
+11. Separate permissions across applications, dashboards, and administrators.
+12. Safely integrate Elasticsearch credentials and permissions in Java/Spring.
 
-## 2. RBAC và nguyên tắc least privilege
+## 2. RBAC and the Principle of Least Privilege
 
-RBAC là mô hình cấp quyền thông qua role thay vì gán từng hành động trực tiếp cho từng user. Một role mô tả những hành động được phép; user hoặc API key nhận quyền thông qua role được gán.
+RBAC is a model that grants permissions through roles rather than assigning individual actions directly to each user. A role describes permitted actions; a user or API key receives permissions via assigned roles.
 
-Luồng phân quyền:
+Authorization flow:
 
 ~~~mermaid
 flowchart TD
-    U["User hoặc API key"] --> R["Một hoặc nhiều role"]
+    U["User or API key"] --> R["One or more roles"]
     R --> C["Cluster privileges"]
     R --> I["Index privileges"]
     I --> D["Document-level query"]
     I --> F["Field-level rules"]
-    C --> A["Các API cluster được phép"]
-    D --> S["Tập document được đọc"]
-    F --> O["Các field được trả về"]
-    I --> X["Các thao tác trên index"]
+    C --> A["Permitted cluster APIs"]
+    D --> S["Readable document set"]
+    F --> O["Returned fields"]
+    I --> X["Operations on indices"]
 ~~~
 
-Nguyên tắc least privilege yêu cầu chỉ cấp quyền cần thiết cho nhiệm vụ:
+The principle of least privilege requires granting only the permissions needed for the task:
 
-- Dịch vụ ghi đơn hàng không cần quyền quản trị user hoặc cluster settings.
-- Dashboard chỉ đọc không cần quyền index, update hoặc delete document.
-- Nhân viên hỗ trợ không cần quyền xem field thanh toán nội bộ.
-- Tài khoản vận hành cluster cần quyền quản trị phù hợp, nhưng không nên dùng làm credential cho ứng dụng.
+- Order-writing services do not need privileges to administer users or cluster settings.
+- Read-only dashboards do not need privileges to index, update, or delete documents.
+- Support staff do not need permission to view internal payment fields.
+- Cluster operations accounts need appropriate administrative privileges, but should not be used as application credentials.
 
-Không cấp quyền rộng như all hoặc manage cho ứng dụng chỉ vì muốn tránh lỗi authorization trong quá trình phát triển.
+Do not grant broad privileges such as all or manage to an application merely to avoid authorization errors during development.
 
-## 3. Các lớp phân quyền
+## 3. Authorization Layers
 
-Elasticsearch Security có nhiều phạm vi quyền:
+Elasticsearch Security has multiple permission scopes:
 
-| Phạm vi | Điều khiển | Ví dụ |
+| Scope | Controls | Example |
 |---|---|---|
-| Cluster | Hành động áp dụng ở cấp cluster | Xem health, quản lý template, quản lý security |
-| Index | Hành động trên index/data stream/alias được chỉ định | Search, index, update, delete |
-| Document | Document nào được đọc | Chỉ đọc order có tenant_id = tenant-a |
-| Field | Field nào được trả về | Đọc status và amount nhưng không đọc internal_notes |
+| Cluster | Cluster-wide actions | View health, manage templates, manage security |
+| Index | Actions on specified indices/data streams/aliases | Search, index, update, delete |
+| Document | Which documents are readable | Read only orders with tenant_id = tenant-a |
+| Field | Which fields are returned | Read status and amount, but not internal_notes |
 
-Cluster privilege và index privilege là hai nhóm riêng. Có quyền monitor cluster không tự động cho phép đọc document trong mọi index; có quyền read trên một index cũng không tự động cho phép thay đổi cluster settings.
+Cluster privileges and index privileges are separate groups. Having cluster monitor permission does not automatically allow reading documents in any index; having read on an index does not automatically allow changing cluster settings.
 
-DLS/FLS bổ sung điều kiện chi tiết bên trong quyền đọc index. Chúng không thay thế việc cấp index privilege cơ bản.
+DLS/FLS add granular conditions inside index read permissions. They do not replace granting basic index privileges.
 
-## 4. Cluster privileges
+## 4. Cluster Privileges
 
-Cluster privilege kiểm soát các API hoạt động trên cluster hoặc metadata toàn cluster. Một số privilege thường gặp:
+Cluster privileges control APIs operating at the cluster level or on cluster-wide metadata. Common privileges:
 
-| Privilege | Mục đích khái quát |
+| Privilege | General Purpose |
 |---|---|
-| monitor | Đọc thông tin giám sát cluster và trạng thái |
-| manage | Quản lý nhiều tài nguyên/cấu hình cluster |
-| manage_security | Quản lý user, role, API key và security settings |
-| manage_api_key | Quản lý API key theo phạm vi được phép |
-| monitor_enrich | Theo dõi tài nguyên enrich |
-| manage_ilm | Quản lý lifecycle policy |
-| manage_index_templates | Quản lý index template |
+| monitor | Read cluster monitoring information and status |
+| manage | Manage various cluster resources/settings |
+| manage_security | Manage users, roles, API keys, and security settings |
+| manage_api_key | Manage API keys within permitted scope |
+| monitor_enrich | Monitor enrich resources |
+| manage_ilm | Manage lifecycle policies |
+| manage_index_templates | Manage index templates |
 
-Danh sách privilege và API được bao phủ có thể thay đổi theo phiên bản Elasticsearch. Tra cứu privilege reference của đúng phiên bản đang chạy trước khi thiết kế role quản trị.
+The privilege list and covered APIs can vary by Elasticsearch version. Consult the privilege reference for your running version before designing administrative roles.
 
-### 4.1. Ví dụ role chỉ giám sát cluster
+### 4.1. Example: Cluster Monitoring-Only Role
 
-Role sau cho phép xem trạng thái cluster và đọc dữ liệu trong các index orders:
+The following role allows viewing cluster status and reading data in orders indices:
 
 ~~~http
 PUT /_security/role/orders_observer
@@ -106,36 +106,36 @@ PUT /_security/role/orders_observer
 }
 ~~~
 
-Role này không có manage hoặc manage_security. Tài khoản được gán role không thể dựa vào monitor để tạo user, thay đổi role hay cập nhật cluster settings.
+This role lacks manage or manage_security. An account assigned this role cannot use monitor to create users, alter roles, or update cluster settings.
 
-### 4.2. Quyền quản trị security
+### 4.2. Security Administration Privileges
 
-Privilege manage_security rất nhạy cảm vì có thể cho phép thay đổi danh tính và quyền truy cập. Chỉ cấp cho nhóm quản trị được ủy quyền, không cấp cho dashboard hoặc service ghi dữ liệu.
+The manage_security privilege is highly sensitive because it can allow modifying identities and access permissions. Grant it only to authorized administrators, not to dashboards or data-writing services.
 
-Không dùng cluster privilege để giải quyết một vấn đề chỉ liên quan đến index. Hãy cấp đúng index privilege trên đúng index pattern.
+Do not use cluster privileges to solve an index-only problem. Grant the exact index privilege on the exact index pattern.
 
-## 5. Index privileges
+## 5. Index Privileges
 
-Index privilege giới hạn hành động trên danh sách index, alias hoặc data stream trong role descriptor.
+Index privileges restrict actions on the list of indices, aliases, or data streams in a role descriptor.
 
-Một số privilege thường gặp:
+Common privileges:
 
-| Privilege | Mục đích |
+| Privilege | Purpose |
 |---|---|
-| read | Đọc/search document |
-| write | Thực hiện các thao tác ghi phổ biến |
-| index | Index document |
-| create_doc | Tạo document mới |
-| create_index | Tạo index |
-| delete | Xóa document |
-| delete_index | Xóa index |
-| view_index_metadata | Đọc metadata index và mapping |
-| manage | Quản lý index và nhiều thao tác quản trị liên quan |
-| monitor | Xem thống kê/trạng thái index |
+| read | Read/search documents |
+| write | Perform common write operations |
+| index | Index documents |
+| create_doc | Create new documents |
+| create_index | Create indices |
+| delete | Delete documents |
+| delete_index | Delete indices |
+| view_index_metadata | Read index metadata and mappings |
+| manage | Manage indices and various related administrative operations |
+| monitor | View index stats/status |
 
-Các privilege có thể bao hàm nhiều action cấp thấp. Ví dụ write rộng hơn một thao tác index đơn lẻ. Khi cần giới hạn chính xác, tham khảo privilege reference thay vì tự suy luận chỉ từ tên.
+Privileges can encompass multiple lower-level actions. For example, write is broader than a single index operation. When precise boundaries are needed, consult the privilege reference rather than inferring solely from the name.
 
-### 5.1. Role chỉ đọc orders
+### 5.1. Orders Read-Only Role
 
 ~~~http
 PUT /_security/role/orders_reader
@@ -155,9 +155,9 @@ PUT /_security/role/orders_reader
 }
 ~~~
 
-Role này cho phép đọc các index khớp orders-*. Nó không cấp write, delete hoặc manage.
+This role permits reading indices matching orders-*. It does not grant write, delete, or manage.
 
-### 5.2. Role ghi đơn hàng
+### 5.2. Order Writer Role
 
 ~~~http
 PUT /_security/role/orders_writer
@@ -176,11 +176,11 @@ PUT /_security/role/orders_writer
 }
 ~~~
 
-Ví dụ dùng alias orders-write làm đích ghi. Ứng dụng không cần quyền quản trị mọi index orders-* nếu chỉ được phép ghi qua alias đã thiết kế.
+This example uses the orders-write alias as the write target. The application does not need administrative privileges over all orders-* indices if it is only permitted to write through the designed alias.
 
-### 5.3. Role tạo index
+### 5.3. Index Creation Role
 
-Nếu một service thực sự cần tạo index, cấp create_index trên đúng pattern cần thiết:
+If a service truly needs to create indices, grant create_index on the exact required pattern:
 
 ~~~http
 PUT /_security/role/orders_index_creator
@@ -200,48 +200,48 @@ PUT /_security/role/orders_index_creator
 }
 ~~~
 
-Tách quyền tạo index khỏi quyền ghi document giúp kiểm soát schema và lifecycle. Trong nhiều hệ thống, migration/deployment job tạo index/template, còn ứng dụng runtime chỉ ghi vào index hoặc alias đã tồn tại.
+Separating index creation from document writing helps control schemas and lifecycles. In many systems, migration/deployment jobs create indices and templates, while runtime applications only write to existing indices or aliases.
 
-## 6. Role descriptor và gán role
+## 6. Role Descriptors and Role Assignment
 
-Role được tạo bằng Security API hoặc giao diện quản trị phù hợp. Một role descriptor thường có:
+Roles are created via the Security API or an appropriate management UI. A role descriptor typically includes:
 
-- cluster: danh sách cluster privileges.
-- indices: danh sách index patterns, privileges và tùy chọn DLS/FLS.
-- applications: quyền cho các ứng dụng tích hợp nếu dùng.
-- run_as: user mà principal được phép impersonate theo cơ chế run-as.
-- metadata: thông tin mô tả phục vụ quản trị.
+- cluster: list of cluster privileges.
+- indices: list of index patterns, privileges, and optional DLS/FLS.
+- applications: permissions for integrated applications if used.
+- run_as: users the principal is allowed to impersonate under run-as.
+- metadata: descriptive information for governance.
 
-Ví dụ đọc role:
+Example reading a role:
 
 ~~~http
 GET /_security/role/orders_reader
 ~~~
 
-User hoặc API key nhận quyền thông qua role được gán/cấu hình. Việc tạo user và quản lý password nên thực hiện bằng quy trình bảo mật của tổ chức; không ghi password thật vào lesson, source code hoặc log.
+Users or API keys receive permissions through assigned/configured roles. User creation and password management should follow your organization's security workflow; never include real passwords in lessons, source code, or logs.
 
-### 6.1. Quyền được cộng gộp
+### 6.1. Permissions Combine Additively
 
-Nếu user có nhiều role, quyền hiệu lực thường là hợp của các quyền được cấp. Role hạn chế không làm giảm quyền rộng đã được role khác cấp.
+If a user has multiple roles, effective permissions are typically the union of granted permissions. A restrictive role does not reduce broad permissions granted by another role.
 
-Ví dụ:
+For example:
 
-- Role A cho read trên orders-2026-*.
-- Role B cho write trên orders-*.
-- User có cả A và B sẽ có quyền đọc/ghi trên các index giao nhau theo privilege tương ứng.
+- Role A grants read on orders-2026-*.
+- Role B grants write on orders-*.
+- A user with both A and B will have read/write permissions on overlapping indices according to the respective privileges.
 
-Không thể tạo một role deny để thu hồi quyền mà role khác đã cấp. Muốn giảm quyền, phải loại bỏ hoặc thu hẹp role rộng.
+You cannot create a deny role to revoke permissions granted by another role. To reduce permissions, remove or narrow the broad role.
 
-## 7. Phân quyền theo index pattern, alias và data stream
+## 7. Authorizing by Index Pattern, Alias, and Data Stream
 
-Index pattern giúp gom quyền theo nhóm dữ liệu:
+Index patterns group permissions by dataset:
 
-- orders-read-* cho dữ liệu đọc.
-- orders-write cho alias ghi.
-- audit-* cho audit events.
-- app-logs-* cho log.
+- orders-read-* for readable data.
+- orders-write for the write alias.
+- audit-* for audit events.
+- app-logs-* for logs.
 
-Ví dụ:
+Example:
 
 ~~~http
 PUT /_security/role/audit_reader
@@ -261,17 +261,17 @@ PUT /_security/role/audit_reader
 }
 ~~~
 
-Role chỉ áp dụng cho các resource khớp names. Hãy kiểm tra alias/data stream thực tế mà ứng dụng sử dụng và không cấp pattern rộng hơn dự định.
+A role applies only to resources matching names. Verify the actual aliases/data streams used by the application and do not grant broader patterns than intended.
 
-Nếu ứng dụng ghi qua alias, quyền cần phù hợp với alias và index đích theo hành vi API. Với data stream, cần dùng privilege tương ứng cho thao tác ghi/create và quyền trên data stream/backing indices theo thiết kế. Kiểm thử bằng đúng endpoint mà ứng dụng sẽ gọi.
+If an application writes through an alias, permissions must match the alias and target index according to API behavior. For data streams, use the appropriate privilege for write/create operations and permissions on the data stream/backing indices as designed. Test against the exact endpoints the application will call.
 
-## 8. Document-level security (DLS)
+## 8. Document-Level Security (DLS)
 
-DLS giới hạn document mà user có thể đọc trên một index. DLS được cấu hình trong role descriptor bằng query dạng JSON được biểu diễn thành chuỗi.
+DLS restricts which documents a user can read in an index. DLS is configured inside a role descriptor using a JSON query represented as a string.
 
-Ví dụ dữ liệu orders có field tenant_id. Nhân viên tenant-a chỉ được đọc document của tenant-a.
+For example, orders data has a tenant_id field. Staff for tenant-a can only read documents belonging to tenant-a.
 
-### 8.1. Tạo role DLS theo tenant
+### 8.1. Creating a Tenant-Scoped DLS Role
 
 ~~~http
 PUT /_security/role/tenant_a_orders_reader
@@ -291,11 +291,11 @@ PUT /_security/role/tenant_a_orders_reader
 }
 ~~~
 
-Query DLS được áp dụng như một điều kiện lọc đối với document mà principal đọc được. Search của tenant-a chỉ nhìn thấy document có tenant_id là tenant-a.
+The DLS query acts as a filter over the documents the principal can read. Searches by tenant-a only see documents where tenant_id is tenant-a.
 
-### 8.2. DLS với nhiều điều kiện
+### 8.2. DLS with Multiple Conditions
 
-Có thể dùng bool query để kết hợp tenant, trạng thái và điều kiện khác:
+You can use a bool query to combine tenant, status, and other conditions:
 
 ~~~http
 PUT /_security/role/tenant_a_active_orders_reader
@@ -314,19 +314,19 @@ PUT /_security/role/tenant_a_active_orders_reader
 }
 ~~~
 
-DLS query dùng Query DSL. Hãy bảo đảm field được tham chiếu có mapping và dữ liệu nhất quán trên mọi index khớp pattern.
+DLS queries use Query DSL. Ensure referenced fields have consistent mappings and data across all indices matching the pattern.
 
-### 8.3. DLS áp dụng cho đọc
+### 8.3. DLS Applies to Reads
 
-DLS là cơ chế giới hạn document trong các hoạt động đọc/search được hỗ trợ. Không dùng DLS để giới hạn document mà một user có thể index, update hoặc delete. Nếu principal có write privilege, cần kiểm soát write ở privilege, alias, ứng dụng hoặc mô hình index riêng.
+DLS restricts documents in supported read/search operations. Do not use DLS to restrict which documents a user can index, update, or delete. If a principal has write privileges, control writes via privileges, aliases, the application, or separate index models.
 
-Ví dụ role chỉ có read giúp tránh nhầm lẫn: query DLS giới hạn tập document nhìn thấy, còn quyền write không được cấp.
+For example, a read-only role avoids confusion: the DLS query restricts visible documents, while write permissions are not granted at all.
 
-## 9. Field-level security (FLS)
+## 9. Field-Level Security (FLS)
 
-FLS giới hạn field mà user được phép đọc trong kết quả. Có thể dùng grant để chỉ định field được phép và except để loại field khỏi tập grant.
+FLS restricts which fields a user is allowed to read in results. You can use grant to specify permitted fields and except to exclude fields from the granted set.
 
-Ví dụ nhân viên hỗ trợ được xem order_id, tenant_id, status và amount, nhưng không được xem internal_notes:
+For example, support staff can view order_id, tenant_id, status, and amount, but cannot view internal_notes:
 
 ~~~http
 PUT /_security/role/orders_support_reader
@@ -356,11 +356,11 @@ PUT /_security/role/orders_support_reader
 }
 ~~~
 
-Với grant, chỉ field được liệt kê được trả về theo phạm vi FLS. Có thể dùng wildcard để mô tả nhóm field, nhưng cần kiểm tra kỹ vì field mới được thêm có thể vô tình khớp wildcard.
+With grant, only listed fields are returned within FLS scope. Wildcards can describe groups of fields, but check carefully because newly added fields might accidentally match a wildcard.
 
-### 9.1. Grant và except
+### 9.1. Grant and Except
 
-Ví dụ cho phép hầu hết field nhưng loại dữ liệu bí mật:
+Example permitting most fields while excluding confidential data:
 
 ~~~json
 {
@@ -375,17 +375,17 @@ Ví dụ cho phép hầu hết field nhưng loại dữ liệu bí mật:
 }
 ~~~
 
-Khi dùng except, hãy kiểm tra mapping nested/object và cách đặt tên field. Đừng giả định mọi field mới đều bị ẩn nếu quy tắc grant dùng wildcard.
+When using except, inspect nested/object mappings and field naming. Do not assume all new fields are hidden if the grant rule uses a wildcard.
 
-### 9.2. FLS không phải write validation
+### 9.2. FLS Is Not Write Validation
 
-FLS kiểm soát field được đọc theo các thao tác được hỗ trợ. Nó không thay thế mapping, validation hoặc quy tắc ghi dữ liệu. Không cấp write privilege cho một user rồi kỳ vọng FLS ngăn user ghi vào field nhạy cảm.
+FLS controls readable fields in supported operations. It does not replace mappings, validation, or write rules. Do not grant write privileges to a user and expect FLS to prevent writing to sensitive fields.
 
-Nếu cần giới hạn field được phép ghi, hãy thiết kế API nghiệp vụ chỉ nhận các field cho phép, dùng role/privilege thích hợp và kiểm tra payload ở tầng ứng dụng. Kiểm thử các API write cụ thể trên phiên bản Elasticsearch đang chạy.
+If writable fields must be restricted, design business APIs that accept only permitted fields, use appropriate roles/privileges, and validate payloads at the application layer. Test specific write APIs on your running Elasticsearch version.
 
-## 10. Kết hợp DLS và FLS
+## 10. Combining DLS and FLS
 
-DLS và FLS có thể khai báo trong cùng một index privilege entry:
+DLS and FLS can be declared in the same index privilege entry:
 
 ~~~http
 PUT /_security/role/tenant_a_support_reader
@@ -417,64 +417,64 @@ PUT /_security/role/tenant_a_support_reader
 }
 ~~~
 
-Role này giới hạn document theo tenant-a và giới hạn field được đọc. Nó phù hợp với một persona chỉ đọc như dashboard hỗ trợ.
+This role restricts documents to tenant-a and limits readable fields. It fits a read-only persona such as a support dashboard.
 
-### 10.1. DLS/FLS khi có nhiều role
+### 10.1. DLS/FLS with Multiple Roles
 
-Đây là điểm cần đặc biệt chú ý. Quyền từ nhiều role được kết hợp:
+This deserves special attention. Permissions from multiple roles combine:
 
-- DLS query của các role trên cùng index được kết hợp theo phép OR.
-- FLS grants từ các role được hợp lại; một role cấp quyền đọc rộng hơn có thể làm mất tác dụng của giới hạn field từ role khác.
-- Nếu một role cho phép đọc không có DLS restriction trên cùng index, user có thể có quyền đọc document rộng hơn dự kiến.
+- DLS queries from roles on the same index are combined with OR.
+- FLS grants from roles are unioned; a role granting broader read permissions can nullify field restrictions from another role.
+- If a role permits reading without a DLS restriction on the same index, the user may gain broader document read access than expected.
 
-Ví dụ user có:
+For example, a user has:
 
-- Role tenant-a: chỉ đọc tenant-a.
-- Role tenant-b: chỉ đọc tenant-b.
+- Role tenant-a: reads only tenant-a.
+- Role tenant-b: reads only tenant-b.
 
-Hai điều kiện DLS có thể cho phép đọc document của tenant-a hoặc tenant-b. Nếu user còn có role read rộng trên orders-*, điều kiện tenant có thể không còn giới hạn như mong muốn.
+The two DLS conditions allow reading documents from tenant-a or tenant-b. If the user also holds a broad read role on orders-*, tenant constraints may no longer restrict access as intended.
 
-Không gán nhiều role DLS/FLS cho một user mà không kiểm tra quyền hiệu lực tổng thể.
+Do not assign multiple DLS/FLS roles to a user without verifying overall effective permissions.
 
-### 10.2. Tránh role chồng lấn ngoài dự kiến
+### 10.2. Avoiding Unintended Role Overlaps
 
-Tách role theo persona rõ ràng:
+Separate roles by clear personas:
 
-- tenant-a-support: DLS tenant-a, FLS cho màn hình hỗ trợ.
-- tenant-b-support: DLS tenant-b, FLS cho màn hình hỗ trợ.
-- orders-admin-reader: đọc rộng có chủ đích.
+- tenant-a-support: tenant-a DLS, FLS for support screens.
+- tenant-b-support: tenant-b DLS, FLS for support screens.
+- orders-admin-reader: intentionally broad read access.
 
-Không gán role admin reader cho user tenant chỉ để họ xem thêm một field. Hãy tạo role hẹp đáp ứng đúng nhu cầu.
+Do not assign an admin reader role to a tenant user just to let them see one extra field. Create a narrow role matching the exact requirement.
 
-## 11. Các giới hạn và điểm cần kiểm thử của DLS/FLS
+## 11. Limitations and Testing Points for DLS/FLS
 
-DLS/FLS là lớp kiểm soát đọc mạnh, nhưng không nên xem là thay thế toàn bộ ranh giới bảo mật:
+DLS/FLS is a strong read-control layer, but should not be treated as a replacement for all security boundaries:
 
-1. DLS không hạn chế thao tác ghi, update hoặc delete.
-2. FLS không phải cơ chế validation cho payload ghi.
-3. Quyền được cộng gộp; role rộng có thể làm mất tác dụng của role hạn chế.
-4. DLS/FLS có thể ảnh hưởng hiệu năng của query, aggregation và cache; cần benchmark workload thật.
-5. Một số API hoặc tính năng có thể có giới hạn tương thích theo phiên bản, subscription và loại deployment.
-6. Các query DLS phụ thuộc mapping và field có mặt trên index khớp pattern.
-7. Metadata index, alias, field mapping hoặc thông tin thống kê có thể cần privilege riêng và không đồng nghĩa với document access.
+1. DLS does not restrict write, update, or delete operations.
+2. FLS is not a validation mechanism for write payloads.
+3. Permissions combine additively; broad roles can override restrictive roles.
+4. DLS/FLS can affect query, aggregation, and cache performance; benchmark realistic workloads.
+5. Some APIs or features may have compatibility limits depending on version, subscription, and deployment type.
+6. DLS queries depend on mappings and fields existing across indices matching the pattern.
+7. Index metadata, aliases, field mappings, or statistics may require separate privileges and do not equate to document access.
 
-FLS chủ yếu kiểm soát field được trả về. Không dùng việc ẩn field trong response làm bằng chứng rằng người dùng không thể suy luận thông tin từ query, aggregation, sort, error hoặc các API khác. Với dữ liệu nhạy cảm cao, kiểm thử các đường truy cập phụ và cân nhắc tách index hoặc dịch vụ theo ranh giới bảo mật.
+FLS primarily controls returned fields. Do not treat hiding a field in responses as proof that users cannot infer information from queries, aggregations, sorting, errors, or other APIs. For highly sensitive data, test side channels and consider separating indices or services along security boundaries.
 
-Tính năng DLS/FLS và các giới hạn cụ thể phụ thuộc phiên bản Elasticsearch và subscription/deployment. Xác nhận với tài liệu chính thức của phiên bản đang vận hành trước khi dùng làm ranh giới compliance.
+DLS/FLS availability and specific limits depend on Elasticsearch version and subscription/deployment. Confirm against official documentation for your running version before relying on it as a compliance boundary.
 
-## 12. Kiểm tra quyền hiệu lực
+## 12. Checking Effective Privileges
 
-Định nghĩa role đúng chưa đủ; cần kiểm tra quyền cuối cùng của principal sau khi mọi role được kết hợp.
+Defining a role correctly is not enough; check the final permissions of a principal after all roles are combined.
 
-### 12.1. Xem privileges của principal hiện tại
+### 12.1. Viewing the Current Principal's Privileges
 
 ~~~http
 GET /_security/user/_privileges
 ~~~
 
-API trả về quyền hiệu lực của user đang xác thực. Dùng để kiểm tra cluster, index và application privileges.
+The API returns effective privileges of the authenticated user. Use it to inspect cluster, index, and application privileges.
 
-### 12.2. Kiểm tra một hành động cụ thể
+### 12.2. Checking Specific Actions
 
 ~~~http
 POST /_security/user/_has_privileges
@@ -497,60 +497,60 @@ POST /_security/user/_has_privileges
 }
 ~~~
 
-Response cho biết principal có từng privilege được yêu cầu hay không. API này kiểm tra privilege, không thay thế việc kiểm thử kết quả DLS/FLS trên dữ liệu mẫu.
+The response indicates whether the principal holds each requested privilege. This API checks privileges and does not replace testing DLS/FLS results on sample data.
 
-### 12.3. Kiểm thử đọc và ghi
+### 12.3. Testing Reads and Writes
 
-Với mỗi persona, kiểm tra cả trường hợp được phép và bị từ chối:
+For each persona, test both allowed and denied cases:
 
-- Search index nằm trong pattern được cấp.
-- Search index ngoài pattern.
-- Đọc document thuộc tenant được phép.
-- Đọc document thuộc tenant khác.
-- Đọc field được grant.
-- Kiểm tra field bị ẩn.
-- Thử index/update/delete khi role chỉ có read.
-- Thử cluster API khi role không có cluster privilege.
+- Search an index within the granted pattern.
+- Search an index outside the pattern.
+- Read a document belonging to the allowed tenant.
+- Read a document belonging to another tenant.
+- Read granted fields.
+- Verify excluded fields are hidden.
+- Attempt index/update/delete when the role only has read.
+- Attempt a cluster API when the role has no cluster privileges.
 
-Một bài kiểm thử chỉ xác nhận request hợp lệ thành công là chưa đủ. Cần kiểm tra request trái phép thực sự bị từ chối hoặc không làm lộ dữ liệu.
+Tests that only verify valid requests succeed are insufficient. You must prove unauthorized requests are actually denied or do not leak data.
 
-## 13. Thiết kế role theo persona
+## 13. Designing Roles by Persona
 
-Ví dụ ma trận quyền cho một hệ thống orders:
+Example permission matrix for an orders system:
 
 | Persona | Cluster | Index | DLS/FLS |
 |---|---|---|---|
-| Order API | Không cần quyền cluster rộng | write trên alias orders-write | Không cần |
-| Dashboard | monitor nếu cần health; read trên orders-* | read | Có thể giới hạn theo dashboard |
-| Tenant support | Không cần | read trên orders-* | DLS theo tenant, FLS theo field |
-| Data migration job | Quyền cần cho migration cụ thể | read/write hoặc create_index trên pattern hẹp | Thường không |
-| Security administrator | manage_security theo trách nhiệm | Chỉ cấp thêm khi cần | Quản lý role/policy |
-| Cluster operator | monitor/manage theo nhiệm vụ | Index privileges theo tác vụ vận hành | Không dùng credential ứng dụng |
+| Order API | No broad cluster privileges needed | write on alias orders-write | Not needed |
+| Dashboard | monitor if health needed; read on orders-* | read | Can be scoped per dashboard |
+| Tenant support | Not needed | read on orders-* | DLS by tenant, FLS by field |
+| Data migration job | Permissions needed for specific migration | read/write or create_index on narrow pattern | Usually not needed |
+| Security administrator | manage_security per responsibility | Grant extra only when needed | Manages roles/policies |
+| Cluster operator | monitor/manage per task | Index privileges per operational task | Never use application credentials |
 
-### 13.1. Tách writer và reader
+### 13.1. Separating Writers and Readers
 
-Một service thường cần ghi document nhưng không cần search mọi dữ liệu. Dashboard thường cần đọc nhưng không cần ghi. Dùng hai role riêng giảm hậu quả nếu credential bị lộ.
+A service often needs to write documents without searching all data. A dashboard often needs to read without writing. Using two separate roles reduces impact if a credential leaks.
 
-### 13.2. Tách quyền deploy và runtime
+### 13.2. Separating Deploy and Runtime Permissions
 
-Quy trình deploy có thể cần tạo index template, ILM policy hoặc index. Runtime service thường chỉ cần ghi vào alias hoặc data stream đã tạo. Tách hai credential để tránh cấp quyền quản trị cho tiến trình phục vụ request.
+Deploy pipelines may need to create index templates, ILM policies, or indices. Runtime services usually only need to write to an already created alias or data stream. Separate the two credentials to avoid granting administrative permissions to request-serving processes.
 
-### 13.3. Tenant isolation
+### 13.3. Tenant Isolation
 
-DLS có thể hỗ trợ tenant isolation khi nhiều tenant dùng chung index. Tenant identifier phải được ghi đáng tin cậy và không cho client tự sửa thành tenant khác. Nếu tenant_id do client gửi trực tiếp mà không được xác thực ở backend, DLS không thể sửa lỗi trust boundary đó.
+DLS can support tenant isolation when multiple tenants share an index. The tenant identifier must be written reliably and clients must not be able to alter it to another tenant. If tenant_id is sent directly by the client without backend verification, DLS cannot fix that broken trust boundary.
 
-Với yêu cầu cách ly mạnh, cân nhắc index riêng, cluster riêng hoặc service boundary riêng. Chọn mô hình dựa trên mức độ nhạy cảm, chi phí và yêu cầu vận hành.
+For strict isolation requirements, consider separate indices, separate clusters, or separate service boundaries. Choose the model based on sensitivity, cost, and operational requirements.
 
-## 14. Quản lý role an toàn
+## 14. Managing Roles Safely
 
-Các thao tác quản lý role:
+Role management operations:
 
 ~~~http
 GET /_security/role
 GET /_security/role/orders_reader
 ~~~
 
-Tạo hoặc cập nhật role bằng PUT:
+Create or update a role with PUT:
 
 ~~~http
 PUT /_security/role/orders_reader
@@ -574,19 +574,19 @@ PUT /_security/role/orders_reader
 }
 ~~~
 
-Xóa role khi không còn được sử dụng:
+Delete a role when no longer used:
 
 ~~~http
 DELETE /_security/role/orders_reader
 ~~~
 
-Trước khi xóa hoặc sửa role, kiểm tra user/API key phụ thuộc và đánh giá tác động. Quản lý role bằng source-controlled configuration hoặc quy trình triển khai có review để tránh thay đổi thủ công không truy vết.
+Before deleting or editing a role, check dependent users/API keys and assess impact. Manage roles via source-controlled configuration or reviewed deployment pipelines to avoid untracked manual changes.
 
-## 15. API key và quyền tối thiểu cho ứng dụng
+## 15. API Keys and Least Privilege for Applications
 
-API key có thể được dùng làm credential cho service-to-service. Khi tạo API key, role descriptor giới hạn quyền mà key được cấp theo quy tắc API key; quyền hiệu lực bị giới hạn bởi quyền của principal tạo key và role descriptors được chỉ định.
+API keys can serve as service-to-service credentials. When creating an API key, role descriptors limit the permissions granted to the key under API key rules; effective permissions are bounded by the creating principal's permissions and the specified role descriptors.
 
-Ví dụ minh họa tạo key chỉ đọc:
+Illustrative example creating a read-only key:
 
 ~~~http
 POST /_security/api_key
@@ -610,15 +610,15 @@ POST /_security/api_key
 }
 ~~~
 
-Response chứa API key secret. Chỉ hiển thị/lưu secret theo cơ chế secret management an toàn; không đưa secret vào source control, log, ticket hoặc tài liệu học tập. Thu hồi key khi service không còn cần hoặc khi nghi ngờ bị lộ.
+The response contains the API key secret. Display/store the secret only via secure secret management; never put secrets into source control, logs, tickets, or learning materials. Revoke keys when services no longer need them or upon suspected compromise.
 
-API key không tự động là cách để mở rộng quyền vượt quá principal tạo key. Hãy xác nhận effective privileges và thử các API thực tế bằng key mới tạo.
+An API key is not a way to escalate permissions beyond the creating principal. Always verify effective privileges and test real APIs with the newly created key.
 
-## 16. Tích hợp Java API Client và Spring Data Elasticsearch
+## 16. Integrating Java API Client and Spring Data Elasticsearch
 
-Java API Client hỗ trợ xác thực bằng API key hoặc cơ chế authentication được triển khai trong cluster. Ví dụ tạo transport với API key:
+The Java API Client supports authenticating with API keys or other authentication mechanisms deployed in the cluster. Example creating a transport with an API key:
 
-Response tạo API key có trường encoded chứa giá trị đã mã hóa Base64 của cặp ID và secret. Nếu truyền trường encoded vào factory, không mã hóa Base64 lần thứ hai.
+The create API key response has an encoded field containing the Base64-encoded ID and secret pair. When passing the encoded field into the factory, do not Base64-encode it a second time.
 
 ~~~java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -652,163 +652,163 @@ public class ElasticsearchClientFactory {
 }
 ~~~
 
-Ví dụ minh họa header ApiKey và cần điều chỉnh theo phiên bản Java API Client/low-level REST client trong dự án. Trong production, lấy API key từ secret manager hoặc biến môi trường được quản lý an toàn; không hardcode key vào source.
+This example demonstrates the ApiKey header and should be adapted to the Java API Client/low-level REST client version in your project. In production, retrieve the API key from a secret manager or securely managed environment variable; never hardcode keys in source code.
 
-Với Spring Data Elasticsearch, cấu hình client dùng credential của service. Repository và ElasticsearchOperations thực hiện thao tác theo quyền của credential đó. Không dùng tài khoản admin trong application.yml. Tách credential theo service hoặc workload để mỗi thành phần chỉ có quyền cần thiết.
+With Spring Data Elasticsearch, configure the client using the service's credentials. Repositories and ElasticsearchOperations execute under the permissions of that credential. Never put an admin account in application.yml. Separate credentials per service or workload so each component holds only the permissions it needs.
 
-## 17. TLS, credential và quản lý bí mật
+## 17. TLS, Credentials, and Secret Management
 
-Phân quyền đúng không đủ nếu credential truyền qua mạng không được bảo vệ.
+Proper authorization is insufficient if credentials travel over an unprotected network.
 
-- Dùng HTTPS/TLS cho kết nối client tới Elasticsearch.
-- Xác minh certificate và hostname; không tắt kiểm tra TLS trong production.
-- Lưu password/API key trong secret manager hoặc cơ chế secret injection.
-- Luân chuyển credential và thu hồi credential không còn dùng.
-- Không ghi Authorization header hoặc API key vào log.
-- Dùng tài khoản riêng cho từng ứng dụng, job và dashboard.
-- Theo dõi audit/security logs theo chính sách của cluster.
+- Use HTTPS/TLS for client connections to Elasticsearch.
+- Verify certificates and hostnames; never disable TLS checks in production.
+- Store passwords/API keys in a secret manager or secret injection mechanism.
+- Rotate credentials and revoke unused ones.
+- Never log Authorization headers or API keys.
+- Use separate accounts for each application, job, and dashboard.
+- Monitor audit/security logs per cluster policy.
 
-Không chia sẻ một admin credential cho mọi service. Khi một service bị xâm nhập, quyền giới hạn giúp giảm phạm vi ảnh hưởng.
+Never share one admin credential across every service. If one service is compromised, scoped permissions limit the blast radius.
 
-## 18. Audit và theo dõi truy cập
+## 18. Auditing and Monitoring Access
 
-Tùy phiên bản, subscription và deployment, Elasticsearch có thể cung cấp audit logging cho sự kiện security. Audit log hỗ trợ điều tra:
+Depending on version, subscription, and deployment, Elasticsearch can provide audit logging for security events. Audit logs assist in investigating:
 
-- Ai đã xác thực.
-- Request bị từ chối vì quyền nào.
-- Thay đổi user/role/API key.
-- Truy cập tài nguyên nhạy cảm.
+- Who authenticated.
+- Which requests were denied and for what permission.
+- User/role/API key changes.
+- Access to sensitive resources.
 
-Audit logging có thể tạo thêm dữ liệu và chi phí vận hành. Chọn event phù hợp, bảo vệ log và xác định retention. Không lưu credential hoặc nội dung nhạy cảm không cần thiết trong audit pipeline.
+Audit logging can add data volume and operational overhead. Select appropriate events, protect the logs, and define retention. Do not store credentials or unnecessary sensitive contents in the audit pipeline.
 
-## 19. Quy trình thiết kế và kiểm thử quyền
+## 19. Workflow for Designing and Testing Permissions
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. Liệt kê persona: service writer, dashboard reader, support, operator và security admin.
-2. Liệt kê API mà từng persona cần gọi.
-3. Xác định index/alias/data stream đích.
-4. Chọn cluster và index privileges tối thiểu.
-5. Xác định có cần DLS/FLS không.
-6. Thiết kế DLS query dựa trên field tenant đáng tin cậy.
-7. Thiết kế FLS theo field thực sự cần hiển thị.
-8. Kiểm tra role chồng lấn và quyền được cộng gộp.
-9. Tạo role trên môi trường thử nghiệm.
-10. Gán role/API key cho principal thử nghiệm.
-11. Kiểm tra effective privileges.
-12. Chạy positive tests và negative tests.
-13. Kiểm tra query, aggregation, sort và API metadata liên quan.
-14. Benchmark DLS/FLS trên dữ liệu gần production.
-15. Đưa role definition vào quy trình version control/review.
-16. Theo dõi, rà soát và thu hồi quyền không còn cần thiết.
+1. List personas: writer service, reader dashboard, support, operator, and security admin.
+2. List the APIs each persona needs to call.
+3. Identify target indices/aliases/data streams.
+4. Select minimal cluster and index privileges.
+5. Determine whether DLS/FLS are needed.
+6. Design DLS queries based on trusted tenant fields.
+7. Design FLS around fields that truly need to be displayed.
+8. Check for overlapping roles and additive permissions.
+9. Create roles in a test environment.
+10. Assign roles/API keys to test principals.
+11. Check effective privileges.
+12. Run positive tests and negative tests.
+13. Test queries, aggregations, sorts, and related metadata APIs.
+14. Benchmark DLS/FLS on near-production data.
+15. Place role definitions under version control and review workflows.
+16. Monitor, review, and revoke permissions no longer needed.
 
-## 20. Những lỗi thường gặp
+## 20. Common Mistakes
 
-**Lỗi 1 — Dùng một admin user cho mọi ứng dụng.** Credential bị lộ có thể cho phép thay đổi security và cluster.
+**Mistake 1 — Using one admin user for every application.** A leaked credential can allow modifying security and cluster settings.
 
-**Lỗi 2 — Nghĩ role hẹp có thể phủ định role rộng.** Quyền thường được cộng gộp; phải loại role cấp quyền quá rộng.
+**Mistake 2 — Thinking a narrow role overrides a broad role.** Permissions are additive; you must remove the overly broad role.
 
-**Lỗi 3 — Chỉ giới hạn index nhưng quên document.** User có thể đọc mọi tenant trong index nếu không có DLS hoặc ranh giới dữ liệu khác.
+**Mistake 3 — Restricting indices but forgetting documents.** Users can read all tenants in an index without DLS or another data boundary.
 
-**Lỗi 4 — Nghĩ DLS chặn cả ghi.** DLS giới hạn document được đọc; write cần privilege và kiểm soát riêng.
+**Mistake 4 — Thinking DLS blocks writes too.** DLS restricts readable documents; writes require separate privileges and controls.
 
-**Lỗi 5 — Nghĩ FLS là validation cho field ghi.** FLS không thay thế kiểm tra payload và write authorization.
+**Mistake 5 — Thinking FLS is write-field validation.** FLS does not replace payload validation and write authorization.
 
-**Lỗi 6 — Gán thêm role read rộng cho user DLS.** Role rộng có thể làm DLS không còn giới hạn như dự kiến.
+**Mistake 6 — Assigning an extra broad read role to a DLS user.** A broad role can eliminate the intended DLS restriction.
 
-**Lỗi 7 — Dùng wildcard FLS thiếu kiểm tra.** Field mới có thể vô tình được grant.
+**Mistake 7 — Using FLS wildcards without checking.** Newly added fields may accidentally be granted.
 
-**Lỗi 8 — Tenant ID do client tự quyết định.** DLS chỉ đáng tin khi tenant identity được xác thực và gắn bởi thành phần tin cậy.
+**Mistake 8 — Letting the client decide the Tenant ID.** DLS is only trustworthy when tenant identity is authenticated and attached by a trusted component.
 
-**Lỗi 9 — Không kiểm thử negative cases.** Cần chứng minh user không đọc được index/document/field ngoài phạm vi.
+**Mistake 9 — Skipping negative test cases.** You must prove users cannot read out-of-scope indices, documents, or fields.
 
-**Lỗi 10 — Coi has_privileges là kiểm thử đầy đủ DLS/FLS.** API kiểm tra privilege; cần query thực tế để xác nhận document và field output.
+**Mistake 10 — Treating has_privileges as full DLS/FLS testing.** That API checks privileges; actual queries are required to verify document and field output.
 
-**Lỗi 11 — Cấp manage để ứng dụng tạo index cho tiện.** Tách deploy privilege khỏi runtime privilege.
+**Mistake 11 — Granting manage so the app can create indices conveniently.** Separate deploy privileges from runtime privileges.
 
-**Lỗi 12 — Hardcode API key.** Secret cần được quản lý, luân chuyển và thu hồi.
+**Mistake 12 — Hardcoding API keys.** Secrets must be managed, rotated, and revoked.
 
-## 21. Bài tập thực hành
+## 21. Practice Exercises
 
-### Bài 1 — Role chỉ đọc
+### Exercise 1 — Read-Only Role
 
-Tạo orders_reader với read và view_index_metadata trên orders-*.
+Create orders_reader with read and view_index_metadata on orders-*.
 
-**Kết quả mong đợi:** search thành công, index/update/delete bị từ chối.
+**Expected outcome:** search succeeds; index/update/delete are denied.
 
-### Bài 2 — Role writer
+### Exercise 2 — Writer Role
 
-Tạo orders_writer chỉ có write trên alias orders-write. Thử ghi qua alias và thử quản trị index ngoài phạm vi.
+Create orders_writer with only write on the orders-write alias. Attempt writing via the alias and attempting out-of-scope index administration.
 
-**Kết quả mong đợi:** service chỉ ghi được tài nguyên đã cấp.
+**Expected outcome:** the service can write only to the granted resource.
 
-### Bài 3 — Cluster monitor
+### Exercise 3 — Cluster Monitor
 
-Tạo role có monitor và đọc cluster health. Thử gọi Security API hoặc cluster settings để xác nhận không có quyền quản trị.
+Create a role with monitor and read cluster health. Attempt calling the Security API or cluster settings to confirm no administrative permissions exist.
 
-**Kết quả mong đợi:** phân biệt monitor với manage/manage_security.
+**Expected outcome:** distinguish monitor from manage/manage_security.
 
-### Bài 4 — DLS theo tenant
+### Exercise 4 — Tenant-Based DLS
 
-Tạo dữ liệu tenant-a và tenant-b. Gán DLS role cho tenant-a rồi chạy search.
+Create data for tenant-a and tenant-b. Assign the DLS role for tenant-a and run a search.
 
-**Kết quả mong đợi:** chỉ document tenant-a xuất hiện.
+**Expected outcome:** only tenant-a documents appear.
 
-### Bài 5 — FLS cho support
+### Exercise 5 — Support FLS
 
-Tạo role chỉ grant order_id, status, amount và loại internal_notes. Kiểm tra response document.
+Create a role granting only order_id, status, and amount while excluding internal_notes. Inspect the document response.
 
-**Kết quả mong đợi:** field ngoài phạm vi không được trả về.
+**Expected outcome:** out-of-scope fields are not returned.
 
-### Bài 6 — DLS và FLS kết hợp
+### Exercise 6 — Combining DLS and FLS
 
-Tạo role có cả query tenant và field_security. Kiểm tra document và field.
+Create a role with both a tenant query and field_security. Check documents and fields.
 
-**Kết quả mong đợi:** áp dụng đồng thời hai lớp giới hạn đọc.
+**Expected outcome:** both read restriction layers apply simultaneously.
 
-### Bài 7 — Role chồng lấn
+### Exercise 7 — Overlapping Roles
 
-Gán tenant-a role và một role read rộng cho cùng user. Kiểm tra lại kết quả.
+Assign both the tenant-a role and a broad read role to the same user. Re-check the results.
 
-**Kết quả mong đợi:** nhận biết quyền rộng có thể làm mất giới hạn DLS/FLS.
+**Expected outcome:** observe how broad permissions can nullify DLS/FLS restrictions.
 
-### Bài 8 — Kiểm tra quyền hiệu lực
+### Exercise 8 — Checking Effective Permissions
 
-Dùng _security/user/_privileges và _security/user/_has_privileges, sau đó thực hiện search/write thực tế.
+Use _security/user/_privileges and _security/user/_has_privileges, then perform actual search/write operations.
 
-**Kết quả mong đợi:** phân biệt kiểm tra privilege với kiểm tra kết quả DLS/FLS.
+**Expected outcome:** distinguish privilege checks from DLS/FLS output verification.
 
-### Bài 9 — API key
+### Exercise 9 — API Keys
 
-Tạo API key cho dashboard với role descriptor chỉ đọc. Dùng key để gọi search rồi thu hồi key trong lab.
+Create an API key for the dashboard with a read-only role descriptor. Use the key to run a search, then invalidate the key in the lab.
 
-**Kết quả mong đợi:** credential ứng dụng có quyền giới hạn và có thể thu hồi.
+**Expected outcome:** application credentials have scoped permissions and can be revoked.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-1. RBAC là gì?
-2. Least privilege giúp giảm rủi ro nào?
-3. Cluster privilege và index privilege khác nhau thế nào?
-4. monitor khác manage_security ra sao?
-5. read và write được dùng cho loại thao tác nào?
-6. Vì sao nên tách deploy credential và runtime credential?
-7. Quyền của nhiều role được kết hợp như thế nào?
-8. DLS giới hạn loại truy cập nào?
-9. Query DLS được khai báo ở đâu trong role descriptor?
-10. Vì sao tenant_id phải được gắn bởi thành phần tin cậy?
-11. FLS grant và except khác nhau thế nào?
-12. DLS và FLS có thể khai báo cùng nhau không?
-13. DLS của nhiều role trên cùng index được kết hợp ra sao?
-14. Một role read rộng có thể ảnh hưởng DLS/FLS thế nào?
-15. Vì sao DLS không thay thế write authorization?
-16. Vì sao FLS không phải write validation?
-17. _has_privileges kiểm tra điều gì?
-18. Vì sao cần negative tests?
-19. API key role descriptor bị giới hạn bởi quyền của ai?
-20. Vì sao không nên hardcode credential trong ứng dụng?
+1. What is RBAC?
+2. Which risks does least privilege help reduce?
+3. How do cluster privileges differ from index privileges?
+4. How does monitor differ from manage_security?
+5. What types of operations are read and write used for?
+6. Why should deploy credentials be separated from runtime credentials?
+7. How do permissions from multiple roles combine?
+8. What type of access does DLS restrict?
+9. Where is the DLS query declared in a role descriptor?
+10. Why must tenant_id be attached by a trusted component?
+11. How do FLS grant and except differ?
+12. Can DLS and FLS be declared together?
+13. How do DLS queries across multiple roles on the same index combine?
+14. How can a broad read role affect DLS/FLS?
+15. Why does DLS not replace write authorization?
+16. Why is FLS not write validation?
+17. What does _has_privileges check?
+18. Why are negative tests necessary?
+19. Whose permissions bound an API key role descriptor?
+20. Why should credentials never be hardcoded in applications?
 
-## 23. Ghi nhớ
+## 23. Key Takeaways
 
-Elasticsearch RBAC cấp quyền qua role. Cluster privileges điều khiển API cấp cluster; index privileges điều khiển thao tác trên index, alias hoặc data stream. Quyền từ nhiều role được cộng gộp, vì vậy một role rộng có thể làm mất tác dụng của role hạn chế.
+Elasticsearch RBAC grants permissions through roles. Cluster privileges control cluster-level APIs; index privileges control operations on indices, aliases, or data streams. Permissions from multiple roles are additive, so a broad role can negate the restrictions of a narrow role.
 
-DLS giới hạn document được đọc bằng Query DSL; FLS giới hạn field được trả về. Chúng không thay thế write authorization, validation hoặc ranh giới bảo mật ở tầng ứng dụng. Hãy thiết kế role theo persona, dùng index pattern hẹp, kiểm tra DLS/FLS khi nhiều role chồng lấn, xác minh quyền hiệu lực và luôn chạy cả positive lẫn negative tests. Bảo vệ credential bằng TLS và secret management, tách tài khoản ứng dụng khỏi tài khoản quản trị.
+DLS restricts readable documents via Query DSL; FLS restricts returned fields. They do not replace write authorization, validation, or application-layer security boundaries. Design roles by persona, use narrow index patterns, check DLS/FLS across overlapping roles, verify effective permissions, and always run both positive and negative tests. Protect credentials with TLS and secret management, and separate application accounts from administrative accounts.

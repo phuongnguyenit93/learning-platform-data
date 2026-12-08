@@ -1,33 +1,33 @@
-﻿# Kiểu nguyên thủy và kiểu miền
+﻿# Primitive Types and Domain Types
 
-Trong hệ kiểu của một ngôn ngữ miền chuyên biệt (Domain-Specific Language, DSL), kiểu dữ liệu cho biết một giá trị thuộc loại nào, có thể tham gia những phép toán nào và được dùng ở đâu. **Kiểu nguyên thủy (primitive type)** biểu diễn những giá trị cơ bản như số nguyên, số thực và giá trị đúng/sai. **Kiểu miền (domain type)** biểu diễn một khái niệm có ý nghĩa trong lĩnh vực mà DSL phục vụ, chẳng hạn mã khách hàng, tiền tệ, số lượng sản phẩm, địa chỉ email, trạng thái đơn hàng hoặc khoảng thời gian.
+In the type system of a Domain-Specific Language (DSL), a data type indicates what kind of value something is, which operations it can participate in, and where it can be used. **Primitive types** represent basic values such as integers, floating-point numbers, and boolean values. **Domain types** represent a meaningful concept in the domain that the DSL serves, such as customer ID, currency, product quantity, email address, order status, or time duration.
 
-Phân biệt hai nhóm kiểu giúp DSL vừa có nền tảng tính toán đơn giản, vừa diễn đạt được ý nghĩa của dữ liệu. Một trường `age: Integer` cho biết dữ liệu là số nguyên; một trường `CustomerId` cho biết giá trị đó là định danh khách hàng và không thể tùy tiện dùng thay cho mã đơn hàng. Khi mô hình hóa đúng, trình biên dịch hoặc bộ kiểm tra của DSL có thể phát hiện nhiều lỗi trước khi chương trình chạy, còn người đọc hiểu rõ dữ liệu đang đại diện cho điều gì.
+Distinguishing these two groups of types helps a DSL have both a simple computational foundation and the ability to express the meaning of data. A field `age: Integer` indicates the data is an integer; a field `CustomerId` indicates that the value is a customer identifier and cannot be arbitrarily used in place of an order ID. When modeled properly, the DSL compiler or checker can detect many errors before the program runs, and readers clearly understand what the data represents.
 
-## 1. Kiểu nguyên thủy là gì?
+## 1. What Is a Primitive Type?
 
-Kiểu nguyên thủy là các kiểu cơ bản do ngôn ngữ lập trình cung cấp. Trong Java, các kiểu nguyên thủy gồm:
+Primitive types are basic types provided by a programming language. In Java, primitive types include:
 
-| Kiểu | Ý nghĩa | Ví dụ |
+| Type | Meaning | Example |
 |---|---|---|
-| `byte` | Số nguyên 8 bit có dấu | `byte retryCount = 3;` |
-| `short` | Số nguyên 16 bit có dấu | `short portOffset = 12;` |
-| `int` | Số nguyên 32 bit có dấu | `int quantity = 5;` |
-| `long` | Số nguyên 64 bit có dấu | `long timestamp = 1730000000L;` |
-| `float` | Số thực dấu phẩy động 32 bit | `float ratio = 0.5f;` |
-| `double` | Số thực dấu phẩy động 64 bit | `double temperature = 36.5;` |
-| `char` | Một đơn vị mã UTF-16 16 bit | `char initial = 'A';` |
-| `boolean` | Giá trị đúng hoặc sai | `boolean enabled = true;` |
+| `byte` | 8-bit signed integer | `byte retryCount = 3;` |
+| `short` | 16-bit signed integer | `short portOffset = 12;` |
+| `int` | 32-bit signed integer | `int quantity = 5;` |
+| `long` | 64-bit signed integer | `long timestamp = 1730000000L;` |
+| `float` | 32-bit floating-point number | `float ratio = 0.5f;` |
+| `double` | 64-bit floating-point number | `double temperature = 36.5;` |
+| `char` | 16-bit UTF-16 code unit | `char initial = 'A';` |
+| `boolean` | True or false value | `boolean enabled = true;` |
 
-Các kiểu này phù hợp cho phép toán cơ bản và thường có biểu diễn gọn. Chúng là lựa chọn tự nhiên cho các giá trị như số lần thử, cờ bật/tắt hoặc một chỉ số đếm, nếu ý nghĩa miền không đòi hỏi thêm quy tắc.
+These types are suitable for basic operations and usually have a compact representation. They are a natural choice for values such as retry counts, enable/disable flags, or a loop counter, if domain semantics do not require additional rules.
 
-Tuy nhiên, kiểu nguyên thủy chủ yếu mô tả hình thức biểu diễn. `int` không cho biết số nguyên là tuổi, mã vùng, số lượng hàng hay số giây. Hai biến cùng kiểu `int` có thể mang ý nghĩa hoàn toàn khác nhau và trình biên dịch không tự phân biệt được.
+However, primitive types mainly describe the form of representation. `int` does not tell whether the integer is an age, an area code, a quantity of goods, or a number of seconds. Two variables of the same `int` type can carry completely different meanings and the compiler cannot distinguish them on its own.
 
-## 2. Kiểu tham chiếu và lớp bao trong Java
+## 2. Reference Types and Wrapper Classes in Java
 
-Java có các lớp bao (wrapper classes) tương ứng với phần lớn kiểu nguyên thủy:
+Java has wrapper classes corresponding to most primitive types:
 
-| Kiểu nguyên thủy | Lớp bao |
+| Primitive Type | Wrapper Class |
 |---|---|
 | `byte` | `Byte` |
 | `short` | `Short` |
@@ -38,7 +38,7 @@ Java có các lớp bao (wrapper classes) tương ứng với phần lớn kiể
 | `char` | `Character` |
 | `boolean` | `Boolean` |
 
-Lớp bao là kiểu tham chiếu, có thể được dùng trong generic và có thể nhận `null`. Java hỗ trợ boxing và unboxing để chuyển đổi tự động giữa giá trị nguyên thủy và lớp bao trong nhiều ngữ cảnh:
+Wrapper classes are reference types, can be used in generics, and can hold `null`. Java supports boxing and unboxing to automatically convert between primitive values and wrapper classes in many contexts:
 
 ```java
 int count = 3;
@@ -46,13 +46,13 @@ Integer boxedCount = count; // boxing
 int value = boxedCount;     // unboxing
 ```
 
-Sự tiện lợi này không có nghĩa hai loại kiểu giống nhau hoàn toàn. Unboxing một giá trị `null` gây `NullPointerException`; lớp bao cũng có thể tạo thêm chi phí đối tượng và cấp phát trong một số tình huống. Trong DSL, nên phân biệt rõ một trường bắt buộc có giá trị số với một trường có thể vắng mặt.
+This convenience does not mean the two kinds of types are identical. Unboxing a `null` value causes a `NullPointerException`; wrapper classes can also incur additional object and allocation overhead in some situations. In a DSL, a field that must always have a numeric value should be clearly distinguished from a field that can be absent.
 
-Ví dụ, `int retryCount` thường thể hiện một số nguyên luôn có giá trị, còn `Integer retryCount` có thể dùng `null` để biểu diễn trạng thái chưa khai báo nếu API cho phép. Tuy nhiên, dùng `null` làm nhiều ý nghĩa khác nhau dễ gây nhầm lẫn; nên quy định rõ khi nào giá trị bị thiếu, chưa biết hay không áp dụng.
+For example, `int retryCount` usually represents an integer that always has a value, whereas `Integer retryCount` might use `null` to represent an undeclared state if the API allows it. However, using `null` for multiple different meanings easily causes confusion; it should be clearly specified when a value is missing, unknown, or not applicable.
 
-## 3. Kiểu nguyên thủy trong DSL
+## 3. Primitive Types in a DSL
 
-Một DSL thường cần một tập kiểu cơ bản để mô tả literal và thuộc tính. Ví dụ:
+A DSL usually needs a set of basic types to describe literals and properties. For example:
 
 ```text
 service "catalog" {
@@ -63,42 +63,42 @@ service "catalog" {
 }
 ```
 
-Bộ kiểm tra kiểu có thể suy ra:
+The type checker can infer:
 
-- `replicas` là số nguyên.
-- `enabled` là boolean.
-- `timeoutSeconds` là số nguyên.
-- `displayName` là chuỗi.
+- `replicas` is an integer.
+- `enabled` is a boolean.
+- `timeoutSeconds` is an integer.
+- `displayName` is a string.
 
-Các kiểu nguyên thủy cung cấp nền tảng cho biểu thức và phép toán. DSL có thể hỗ trợ cộng, trừ, so sánh, logic, nối chuỗi hoặc các thao tác khác tùy mục đích. Tuy nhiên, việc hai trường cùng có kiểu số nguyên không đồng nghĩa chúng có thể thay thế cho nhau. `replicas` và `timeoutSeconds` đều có thể lưu bằng `int`, nhưng cộng thời gian chờ với số bản sao là thao tác vô nghĩa trong miền.
+Primitive types provide the foundation for expressions and operations. A DSL can support addition, subtraction, comparison, logic, string concatenation, or other operations depending on its purpose. However, the fact that two fields share the integer type does not mean they are interchangeable. `replicas` and `timeoutSeconds` may both be stored as `int`, yet adding a timeout duration to a replica count is a meaningless operation in the domain.
 
-Vì vậy, kiểu nguyên thủy nên được xem là lớp biểu diễn cơ bản. Khi một giá trị có ý nghĩa hoặc quy tắc riêng, kiểu miền giúp nâng cấp cách mô tả.
+Therefore, primitive types should be treated as the basic representation layer. When a value has its own meaning or rules, domain types help elevate how it is modeled.
 
-## 4. Kiểu miền là gì?
+## 4. What Is a Domain Type?
 
-Kiểu miền là kiểu được định nghĩa để biểu diễn một khái niệm trong lĩnh vực cụ thể. Nó có thể là:
+A domain type is a type defined to represent a concept in a specific domain. It can be:
 
-- **Value object:** giá trị được xác định bởi nội dung, chẳng hạn `Money`, `EmailAddress` hoặc `DateRange`.
-- **Entity:** đối tượng có định danh và vòng đời riêng, chẳng hạn `Customer`, `Order` hoặc `Product`.
-- **Enumeration:** tập giá trị hữu hạn, chẳng hạn `OrderStatus` hoặc `PaymentMethod`.
-- **Kiểu kết hợp:** cấu trúc gồm nhiều thành phần có quan hệ, chẳng hạn `Address` gồm đường, thành phố và mã bưu chính.
-- **Kiểu đại diện cho đơn vị:** `Duration`, `Distance`, `Temperature` hoặc `Quantity`.
+- **Value object:** a value defined by its content, such as `Money`, `EmailAddress`, or `DateRange`.
+- **Entity:** an object with its own identity and lifecycle, such as `Customer`, `Order`, or `Product`.
+- **Enumeration:** a finite set of values, such as `OrderStatus` or `PaymentMethod`.
+- **Composite type:** a structure consisting of multiple related components, such as `Address` containing street, city, and postal code.
+- **Unit-representing type:** `Duration`, `Distance`, `Temperature`, or `Quantity`.
 
-Kiểu miền bổ sung ý nghĩa mà kiểu nguyên thủy không thể hiện. Ví dụ, `CustomerId` và `OrderId` đều có thể chứa UUID, nhưng chúng đại diện cho hai loại định danh khác nhau. Một API được định kiểu tốt sẽ ngăn việc truyền nhầm mã đơn hàng vào nơi cần mã khách hàng.
+Domain types add meaning that primitive types cannot express. For example, `CustomerId` and `OrderId` may both hold a UUID, but they represent two different kinds of identifiers. A well-typed API will prevent accidentally passing an order ID where a customer ID is required.
 
-## 5. Vấn đề primitive obsession
+## 5. The Primitive Obsession Problem
 
-Primitive obsession là tình trạng sử dụng quá nhiều kiểu nguyên thủy hoặc chuỗi tổng quát để biểu diễn những khái niệm miền có ý nghĩa riêng. Ví dụ:
+Primitive obsession is the overuse of primitive types or general-purpose strings to represent domain concepts that have distinct meaning. For example:
 
 ```java
 void transfer(String fromAccount, String toAccount, double amount) {
-    // Thực hiện chuyển tiền
+    // Perform money transfer
 }
 ```
 
-Chữ ký này không cho biết chuỗi nào là tài khoản nguồn, chuỗi nào là tài khoản đích; `amount` dùng loại tiền nào; giá trị âm có hợp lệ không; hoặc độ chính xác tiền tệ được xử lý ra sao.
+This signature does not tell which string is the source account and which is the destination account; what currency `amount` uses; whether negative values are valid; or how monetary precision is handled.
 
-Có thể cải thiện bằng các kiểu miền:
+It can be improved with domain types:
 
 ```java
 void transfer(
@@ -106,19 +106,19 @@ void transfer(
     AccountId toAccount,
     Money amount
 ) {
-    // Thực hiện chuyển tiền
+    // Perform money transfer
 }
 ```
 
-Chữ ký mới diễn đạt ý nghĩa rõ hơn. `Money` có thể kiểm tra số tiền và loại tiền, còn `AccountId` giúp phân biệt định danh tài khoản với các chuỗi khác.
+The new signature expresses the meaning more clearly. `Money` can validate the amount and currency, while `AccountId` distinguishes account identifiers from other strings.
 
-Không phải mọi biến nguyên thủy đều cần được bọc trong một lớp riêng. Một biến đếm cục bộ chỉ dùng trong vòng lặp có thể cứ là `int`. Kiểu miền đặc biệt hữu ích khi giá trị đi qua ranh giới module, xuất hiện trong API, có quy tắc xác thực, đơn vị hoặc phép toán riêng, hoặc dễ bị nhầm với một giá trị khác cùng biểu diễn.
+Not every primitive variable needs to be wrapped in its own class. A local counter variable used only in a loop can simply remain `int`. Domain types are especially useful when a value crosses module boundaries, appears in an API, has validation rules, units, or specific operations, or is easily confused with another value sharing the same representation.
 
-## 6. Value object và quy tắc bất biến
+## 6. Value Objects and Invariant Rules
 
-Value object là đối tượng được xác định bởi giá trị của các thuộc tính, thường không có định danh vòng đời độc lập. Nó phù hợp để biểu diễn các khái niệm miền như tiền tệ, email, số lượng hoặc khoảng ngày.
+A value object is an object defined by the values of its attributes, usually without an independent lifecycle identity. It is suitable for representing domain concepts such as money, email, quantity, or date range.
 
-Ví dụ, một kiểu email có thể xác thực dữ liệu ngay khi tạo:
+For example, an email type can validate data upon creation:
 
 ```java
 import java.util.Objects;
@@ -133,22 +133,22 @@ public record EmailAddress(String value) {
 }
 ```
 
-Đây là kiểm tra đơn giản để minh họa việc bảo vệ bất biến. Một hệ thống thực tế có thể cần quy tắc xác thực email phù hợp hơn. Điểm quan trọng là sau khi một `EmailAddress` được tạo thành công, các thành phần khác có thể dựa vào hợp đồng rằng giá trị đã vượt qua kiểm tra cơ bản.
+This is a simple check to illustrate protecting invariants. A real system may need more appropriate email validation rules. The important point is that once an `EmailAddress` is successfully created, other components can rely on the contract that the value has passed basic checks.
 
-Với record, Java tự cung cấp `equals`, `hashCode` và các phương thức truy cập dựa trên thành phần. Điều này phù hợp với value object bất biến. Nếu cần thay đổi giá trị, thường tạo một value object mới thay vì sửa đối tượng hiện tại.
+With records, Java automatically provides `equals`, `hashCode`, and component-based accessors. This fits immutable value objects. If a value needs to change, a new value object is typically created rather than mutating the existing object.
 
-## 7. Kiểu miền cho định danh
+## 7. Domain Types for Identifiers
 
-Các định danh thường được lưu bằng `long`, `UUID` hoặc `String`. Nếu dùng trực tiếp cùng một kiểu cho mọi loại ID, rất dễ truyền nhầm:
+Identifiers are often stored as `long`, `UUID`, or `String`. If the same type is used directly for every kind of ID, it is easy to pass the wrong one:
 
 ```java
 void cancelOrder(long orderId) { }
 
 long customerId = 1001L;
-cancelOrder(customerId); // Vẫn biên dịch dù truyền nhầm loại ID
+cancelOrder(customerId); // Still compiles even though the wrong ID kind is passed
 ```
 
-Có thể tạo kiểu riêng:
+Dedicated types can be created:
 
 ```java
 import java.util.UUID;
@@ -172,17 +172,17 @@ public record CustomerId(UUID value) {
 void cancelOrder(OrderId orderId) { }
 ```
 
-Giờ đây, `CustomerId` không thể được truyền vào `cancelOrder` nếu không có chuyển đổi tường minh. Các kiểu ID riêng đặc biệt hữu ích trong DSL truy vấn, định nghĩa quan hệ, cấu hình và API nghiệp vụ.
+Now, a `CustomerId` cannot be passed to `cancelOrder` without an explicit conversion. Dedicated ID types are especially useful in query DSLs, relationship definitions, configurations, and business APIs.
 
-Một định danh miền không nhất thiết phải dùng UUID. Nó có thể bao bọc `long`, `String` hoặc một kiểu khác. Cách biểu diễn bên trong có thể thay đổi mà không làm lộ chi tiết đó ra toàn bộ chương trình.
+A domain identifier does not have to use UUID. It can wrap `long`, `String`, or another type. The internal representation can change without exposing that detail across the entire program.
 
-## 8. Kiểu miền cho tiền tệ và số đo
+## 8. Domain Types for Money and Measurements
 
-### 8.1. Tiền tệ
+### 8.1. Money
 
-Tiền tệ là ví dụ điển hình cho thấy một kiểu nguyên thủy không đủ để thể hiện ý nghĩa. Không nên dùng `double` để tính tiền theo cách tùy tiện vì số thực dấu phẩy động có thể không biểu diễn chính xác nhiều phân số thập phân.
+Money is a classic example showing that a primitive type is insufficient to express meaning. `double` should not be used arbitrarily for monetary calculations because floating-point numbers cannot accurately represent many decimal fractions.
 
-Java cung cấp `BigDecimal` để biểu diễn số thập phân chính xác theo cơ số 10. Có thể tạo kiểu `Money` chứa giá trị và loại tiền:
+Java provides `BigDecimal` to represent exact base-10 decimals. A `Money` type can be created to hold both amount and currency:
 
 ```java
 import java.math.BigDecimal;
@@ -204,20 +204,20 @@ public record Money(BigDecimal amount, Currency currency) {
 }
 ```
 
-Kiểu này ngăn cộng trực tiếp hai khoản tiền khác loại. Trong ứng dụng thực tế, còn cần xác định quy tắc làm tròn, số chữ số thập phân, thuế, tỷ giá và cách xử lý số âm theo nghiệp vụ. Những quy tắc đó nên thuộc hợp đồng của kiểu miền hoặc dịch vụ nghiệp vụ liên quan.
+This type prevents directly adding two monetary amounts of different currencies. In real applications, rounding rules, decimal scale, taxes, exchange rates, and handling of negative amounts according to business rules must also be defined. Those rules should belong to the contract of the domain type or the related business service.
 
-Khi tạo `BigDecimal`, nên dùng chuỗi thập phân như `new BigDecimal("0.1")` thay vì `new BigDecimal(0.1)`, vì giá trị `double` đầu vào có thể đã mang sai số nhị phân.
+When constructing `BigDecimal`, decimal strings such as `new BigDecimal("0.1")` should be used rather than `new BigDecimal(0.1)`, because the input `double` value may already carry binary rounding error.
 
-### 8.2. Số đo và đơn vị
+### 8.2. Measurements and Units
 
-Một giá trị `double distance = 5.0` không cho biết đơn vị là mét, kilomet hay dặm. Nếu DSL hỗ trợ tính toán số đo, cần biểu diễn đơn vị rõ ràng:
+A value `double distance = 5.0` does not tell whether the unit is meters, kilometers, or miles. If a DSL supports measurement calculations, units must be represented explicitly:
 
 ```text
 distance = 5 km
 elapsed = 30 s
 ```
 
-Một mô hình có thể lưu giá trị chuẩn hóa cùng đơn vị:
+A model can store a normalized value along with its unit:
 
 ```java
 public enum LengthUnit {
@@ -241,11 +241,11 @@ public record Length(double value, LengthUnit unit) {
 }
 ```
 
-Đây là mô hình đơn giản. Với các hệ thống khoa học hoặc tài chính yêu cầu độ chính xác cao, cần chọn kiểu số và quy tắc chuyển đổi phù hợp. Điều quan trọng là không so sánh hoặc cộng các giá trị khác đơn vị nếu chưa có chuyển đổi được định nghĩa.
+This is a simple model. For scientific or financial systems requiring high precision, appropriate numeric types and conversion rules must be chosen. The key point is not to compare or add values of different units unless a conversion has been defined.
 
-## 9. Enum và các tập giá trị miền
+## 9. Enums and Domain Value Sets
 
-Khi một thuộc tính chỉ nhận một tập giá trị hữu hạn, enum thường rõ ràng hơn chuỗi:
+When a property accepts only a finite set of values, an enum is usually clearer than a string:
 
 ```java
 public enum OrderStatus {
@@ -258,21 +258,21 @@ public enum OrderStatus {
 }
 ```
 
-Nếu dùng `String status`, các giá trị như `"PAID"`, `"paid"`, `"Payed"` hoặc `"DONE"` có thể xuất hiện ngoài ý muốn. Enum giới hạn lựa chọn và cho IDE khả năng gợi ý các giá trị hợp lệ.
+If `String status` is used, unintended values such as `"PAID"`, `"paid"`, `"Payed"`, or `"DONE"` can appear. An enum restricts choices and gives IDEs the ability to suggest valid values.
 
-Tuy nhiên, enum chỉ giới hạn tập giá trị, không tự bảo đảm mọi chuyển trạng thái đều hợp lệ. Ví dụ, đơn hàng không thể chuyển thẳng từ `DRAFT` sang `DELIVERED` nếu quy trình yêu cầu phải thanh toán và giao hàng trước. Quy tắc chuyển trạng thái cần được kiểm tra riêng.
+However, an enum only restricts the set of values; it does not automatically ensure every state transition is valid. For example, an order cannot transition directly from `DRAFT` to `DELIVERED` if the workflow requires payment and shipping first. State transition rules need to be checked separately.
 
-Trong DSL, enum có thể được biểu diễn bằng literal:
+In a DSL, an enum can be represented with a literal:
 
 ```text
 order.status = PAID
 ```
 
-Bộ phân giải tên xác nhận `PAID` thuộc `OrderStatus`. Nếu DSL cho phép giá trị enum viết dưới dạng chuỗi, cần quy định cách phân biệt chuỗi thông thường với tên hằng enum.
+The name resolver confirms `PAID` belongs to `OrderStatus`. If the DSL allows enum values to be written as strings, it must specify how to distinguish ordinary strings from enum constant names.
 
-## 10. Kiểu cấu trúc và kiểu miền tổng hợp
+## 10. Structured Types and Composite Domain Types
 
-Một khái niệm miền thường gồm nhiều thuộc tính. Ví dụ địa chỉ có thể gồm đường, thành phố, tỉnh và mã bưu chính:
+A domain concept often consists of multiple properties. For example, an address can consist of street, city, province, and postal code:
 
 ```java
 public record Address(
@@ -292,7 +292,7 @@ public record Address(
 }
 ```
 
-Trong DSL, thay vì khai báo bốn chuỗi rời rạc ở nhiều nơi, người dùng có thể viết:
+In a DSL, instead of declaring four separate strings in multiple places, users can write:
 
 ```text
 customer.address {
@@ -303,32 +303,32 @@ customer.address {
 }
 ```
 
-Mô hình `Address` gom các trường liên quan và có thể thực thi quy tắc chung. Kiểu cấu trúc giúp DSL biểu diễn dữ liệu lồng nhau và tránh trùng lặp cách xác thực.
+The `Address` model groups related fields and can enforce shared rules. Structured types help a DSL represent nested data and avoid duplicating validation logic.
 
-## 11. Kiểu miền và entity
+## 11. Domain Types and Entities
 
-Entity là đối tượng có định danh ổn định và vòng đời riêng. Hai entity có cùng thuộc tính vẫn có thể là hai đối tượng khác nhau vì ID của chúng khác nhau. Ví dụ, hai khách hàng cùng tên và địa chỉ vẫn là hai `Customer` khác nhau nếu mã khách hàng khác nhau.
+An entity is an object with a stable identity and its own lifecycle. Two entities with the same attributes can still be two different objects because their IDs differ. For example, two customers with the same name and address are still two different `Customer` instances if their customer IDs differ.
 
-Value object thường được so sánh theo giá trị; entity thường được nhận diện bằng ID. Phân biệt này ảnh hưởng đến cách DSL xử lý tham chiếu:
+Value objects are typically compared by value; entities are typically identified by ID. This distinction affects how a DSL handles references:
 
 ```text
 order.customer = CustomerId("C-104")
 ```
 
-Tham chiếu tới khách hàng nên được phân giải thành entity tương ứng hoặc một kiểu tham chiếu miền, thay vì sao chép toàn bộ dữ liệu khách hàng vào đơn hàng.
+A reference to a customer should be resolved to the corresponding entity or a domain reference type, rather than copying all customer data into the order.
 
-Trong thiết kế DSL, không phải mọi cấu trúc đều cần entity. Một `Money` hoặc `Address` thường có thể là value object; một `Order` có vòng đời và định danh riêng thường là entity.
+In DSL design, not every structure needs to be an entity. A `Money` or `Address` can usually be a value object; an `Order` with its own lifecycle and identity is typically an entity.
 
-## 12. Kiểu nguyên thủy, kiểu miền và hệ thống kiểu của DSL
+## 12. Primitive Types, Domain Types, and the DSL Type System
 
-Một DSL có thể định nghĩa một hệ thống kiểu nhiều tầng:
+A DSL can define a layered type system:
 
-1. **Kiểu nguyên thủy:** `Integer`, `Decimal`, `Boolean`, `String`, `Date`, `Instant`.
-2. **Kiểu miền:** `OrderId`, `Money`, `EmailAddress`, `Quantity`, `Address`.
-3. **Kiểu tổng hợp:** danh sách, tập hợp, bản đồ, bản ghi hoặc kiểu tùy chọn.
-4. **Kiểu tham chiếu:** tham chiếu đến đối tượng hoặc khai báo khác trong mô hình miền.
+1. **Primitive types:** `Integer`, `Decimal`, `Boolean`, `String`, `Date`, `Instant`.
+2. **Domain types:** `OrderId`, `Money`, `EmailAddress`, `Quantity`, `Address`.
+3. **Composite types:** lists, sets, maps, records, or optional types.
+4. **Reference types:** references to other objects or declarations in the domain model.
 
-Ví dụ khai báo kiểu giả định:
+Example hypothetical type declarations:
 
 ```text
 type OrderId = UUID
@@ -345,67 +345,67 @@ entity Order {
 }
 ```
 
-Ở đây, `UUID` và `Decimal` là kiểu nền; `OrderId` và `Money` là kiểu miền; `Order` là entity. Cú pháp thực tế tùy DSL, nhưng hệ thống kiểu cần quy định rõ quan hệ giữa kiểu nền và kiểu miền.
+Here, `UUID` and `Decimal` are underlying types; `OrderId` and `Money` are domain types; `Order` is an entity. Exact syntax depends on the DSL, but the type system must clearly specify the relationship between underlying types and domain types.
 
-## 13. Tương thích kiểu và chuyển đổi
+## 13. Type Compatibility and Conversion
 
-Hai kiểu có cùng cách lưu trữ không có nghĩa chúng tương thích. `OrderId` và `CustomerId` có thể đều chứa `UUID`, nhưng nên được xem là hai kiểu khác nhau. Tương tự, `Meters` và `Seconds` có thể cùng lưu số thực, nhưng không thể cộng trực tiếp.
+Two types having the same storage representation does not mean they are compatible. `OrderId` and `CustomerId` may both hold a `UUID`, but they should be treated as two distinct types. Similarly, `Meters` and `Seconds` may both store floating-point numbers, but they cannot be added directly.
 
-Hệ thống kiểu DSL cần quy định:
+A DSL type system needs to specify:
 
-- **Tương thích chính xác:** hai biểu thức cùng kiểu có thể được dùng ở vị trí yêu cầu kiểu đó.
-- **Tương thích theo quan hệ con:** một kiểu con có thể được dùng ở nơi cần kiểu cha nếu mô hình hỗ trợ subtype.
-- **Chuyển đổi ngầm định:** DSL có cho phép chuyển kiểu tự động trong những trường hợp an toàn hay không.
-- **Chuyển đổi tường minh:** người viết phải yêu cầu phép chuyển đổi khi có nguy cơ mất thông tin hoặc đổi ý nghĩa.
-- **Tính toán giữa kiểu miền:** phép cộng, so sánh hoặc kết hợp nào được phép cho từng kiểu.
+- **Exact compatibility:** two expressions of the same type can be used where that type is required.
+- **Subtype compatibility:** a subtype can be used where a supertype is needed if the model supports subtyping.
+- **Implicit conversion:** whether the DSL allows automatic type conversion in safe cases.
+- **Explicit conversion:** the writer must request a conversion when there is a risk of losing information or changing meaning.
+- **Operations between domain types:** which additions, comparisons, or combinations are allowed for each type.
 
-Ví dụ, chuyển `Integer` sang `Decimal` có thể được xem là an toàn trong một DSL nếu không mất thông tin theo quy ước số học của nó. Chuyển `Decimal` sang `Integer` có thể làm mất phần thập phân, vì vậy nên yêu cầu phép chuyển đổi tường minh hoặc từ chối.
+For example, converting `Integer` to `Decimal` may be considered safe in a DSL if no information is lost under its arithmetic conventions. Converting `Decimal` to `Integer` may lose the fractional part, so it should require an explicit conversion or be rejected.
 
-Với kiểu miền, phép chuyển đổi cần giữ ý nghĩa. Chuyển `Money` từ USD sang VND không đơn giản là đổi nhãn tiền tệ; cần tỷ giá và thời điểm áp dụng. Chuyển `Duration` từ phút sang giây có thể an toàn nếu quy tắc và độ chính xác được xác định.
+With domain types, conversions must preserve meaning. Converting `Money` from USD to VND is not simply changing the currency label; it requires an exchange rate and effective timestamp. Converting `Duration` from minutes to seconds can be safe if the rules and precision are defined.
 
-## 14. Giá trị thiếu, null và kiểu tùy chọn
+## 14. Missing Values, Null, and Optional Types
 
-Một trường không xuất hiện trong tài liệu DSL có thể mang nhiều ý nghĩa:
+A field missing from a DSL document can carry several meanings:
 
-- Người dùng muốn dùng giá trị mặc định.
-- Giá trị chưa biết tại thời điểm khai báo.
-- Thuộc tính không áp dụng cho đối tượng này.
-- Người dùng chủ động xóa giá trị.
+- The user wants to use a default value.
+- The value is unknown at the time of declaration.
+- The property does not apply to this object.
+- The user intentionally clears the value.
 
-Không nên gom mọi trường hợp thành `null` mà không có quy ước. DSL có thể hỗ trợ kiểu tùy chọn như `Optional<T>` hoặc cú pháp riêng:
+All cases should not be collapsed into `null` without a convention. A DSL can support optional types such as `Optional<T>` or dedicated syntax:
 
 ```text
 middleName: Optional<String>
 ```
 
-Trong Java, `Optional<T>` thường phù hợp cho giá trị trả về có thể vắng mặt; không nhất thiết nên dùng nó cho mọi trường và mọi thuộc tính. Với mô hình miền, có thể dùng một kiểu rõ nghĩa như `OptionalValue<T>`, `Unknown<T>` hoặc trạng thái riêng nếu cần phân biệt `missing`, `null`, `unknown` và `not applicable`.
+In Java, `Optional<T>` is usually suitable for return values that may be absent; it does not necessarily have to be used for every field and property. In a domain model, explicit types such as `OptionalValue<T>`, `Unknown<T>`, or dedicated states can be used if distinguishing `missing`, `null`, `unknown`, and `not applicable` is necessary.
 
-Nếu dùng `null`, cần xác định rõ bộ kiểm tra kiểu và runtime xử lý nó ra sao. Một phép toán trên giá trị có thể vắng mặt cần quy tắc như từ chối, lan truyền trạng thái thiếu, dùng giá trị mặc định hoặc yêu cầu kiểm tra trước.
+If `null` is used, it must be clearly defined how the type checker and runtime handle it. An operation on a potentially absent value needs rules such as rejecting it, propagating the missing state, using a default value, or requiring a prior check.
 
-## 15. Kiểu nguyên thủy trong generic và collection của Java
+## 15. Primitive Types in Java Generics and Collections
 
-Java generic không nhận trực tiếp kiểu nguyên thủy làm tham số kiểu. Ví dụ:
+Java generics do not directly accept primitive types as type arguments. For example:
 
 ```java
 List<Integer> quantities = new ArrayList<>();
 quantities.add(3);
 ```
 
-Ở đây dùng `Integer`, không phải `int`. Java tự boxing khi thêm giá trị nguyên thủy. Với mảng, có thể dùng trực tiếp kiểu nguyên thủy:
+Here `Integer` is used, not `int`. Java performs autoboxing when adding primitive values. With arrays, primitive types can be used directly:
 
 ```java
 int[] quantities = {3, 5, 8};
 ```
 
-Sự khác biệt này ảnh hưởng đến việc ánh xạ kiểu DSL sang Java. Một danh sách số nguyên có thể được biểu diễn bằng `List<Integer>`, còn mảng hiệu năng cao có thể dùng `int[]`. Với kiểu miền, có thể dùng `List<OrderId>` hoặc `List<Money>` để giữ ý nghĩa từng phần tử.
+This difference affects mapping DSL types to Java. A list of integers can be represented with `List<Integer>`, while high-performance arrays can use `int[]`. With domain types, `List<OrderId>` or `List<Money>` can be used to preserve the meaning of each element.
 
-Không nên dùng `List<Object>` cho mọi giá trị DSL nếu có thể định kiểu cụ thể. Kiểu cụ thể giúp compiler kiểm tra phần tử, IDE gợi ý đúng thao tác và giảm ép kiểu không an toàn.
+`List<Object>` should not be used for all DSL values if specific typing is possible. Specific types enable the compiler to check elements, IDEs to suggest appropriate operations, and unsafe casts to be reduced.
 
-## 16. Phân tích literal và ánh xạ kiểu từ cú pháp
+## 16. Parsing Literals and Mapping Types from Syntax
 
-Khi parser đọc literal, hệ thống cần chuyển token thành giá trị có kiểu phù hợp. Ví dụ:
+When the parser reads literals, the system must convert tokens into appropriately typed values. For example:
 
-| Cú pháp DSL | Kiểu trong mô hình | Ví dụ Java |
+| DSL Syntax | Model Type | Java Example |
 |---|---|---|
 | `42` | `Integer` | `Integer.valueOf(42)` |
 | `3.14` | `Decimal` | `new BigDecimal("3.14")` |
@@ -413,45 +413,45 @@ Khi parser đọc literal, hệ thống cần chuyển token thành giá trị c
 | `"hello"` | `String` | `"hello"` |
 | `2026-11-15` | `Date` | `LocalDate.parse(...)` |
 | `10 km` | `Length` | `new Length(10, KILOMETER)` |
-| `C-104` trong vị trí ID khách hàng | `CustomerId` | `new CustomerId(...)` |
+| `C-104` in a customer ID position | `CustomerId` | `new CustomerId(...)` |
 
-Parser có thể nhận diện cú pháp literal, còn bộ phân tích ngữ nghĩa xác định kiểu đích theo ngữ cảnh. Ví dụ, chuỗi `"C-104"` tự nó chỉ là `String`; khi được gán cho trường `customerId`, hệ thống có thể kiểm tra định dạng rồi chuyển thành `CustomerId`.
+The parser can recognize literal syntax, while the semantic analyzer determines the target type based on context. For example, the string `"C-104"` by itself is just a `String`; when assigned to the `customerId` field, the system can validate its format and convert it to `CustomerId`.
 
-Không nên tự động biến mọi chuỗi trông giống ID thành kiểu miền. Việc chuyển đổi cần dựa trên kiểu đích hoặc cú pháp rõ ràng để tránh suy đoán sai.
+Every string that looks like an ID should not be automatically turned into a domain type. Conversion should rely on the target type or explicit syntax to avoid incorrect guesses.
 
-## 17. Kiểu miền và kiểm tra tính hợp lệ
+## 17. Domain Types and Validation
 
-Kiểu dữ liệu và kiểm tra hợp lệ có liên quan nhưng không giống nhau. Một giá trị có thể đúng kiểu nhưng sai quy tắc miền.
+Data types and validity checks are related but not identical. A value can have the right type yet violate domain rules.
 
-| Giá trị | Kiểu | Có thể hợp lệ về kiểu? | Quy tắc miền có thể áp dụng |
+| Value | Type | Type-valid? | Applicable Domain Rule |
 |---|---|---|---|
-| `-3` | `Integer` | Có | Số lượng phải lớn hơn 0 |
-| `0` | `Money` | Có | Một giao dịch cụ thể không cho phép số tiền bằng 0 |
-| `"abc"` | `EmailAddress` sau khi tạo | Có thể bị từ chối khi khởi tạo | Phải đúng định dạng email theo chính sách |
-| `PAID` | `OrderStatus` | Có | Chỉ được chuyển sang `PAID` sau khi thanh toán xác nhận |
-| `5 km` | `Length` | Có | Khoảng cách giao hàng phải nằm trong giới hạn dịch vụ |
+| `-3` | `Integer` | Yes | Quantity must be greater than 0 |
+| `0` | `Money` | Yes | A specific transaction may not allow zero amount |
+| `"abc"` | `EmailAddress` upon creation | Can be rejected at instantiation | Must match email format policy |
+| `PAID` | `OrderStatus` | Yes | May only transition to `PAID` after payment confirmation |
+| `5 km` | `Length` | Yes | Delivery distance must be within service limits |
 
-Kiểm tra kiểu xác nhận giá trị được dùng ở đúng loại vị trí. Kiểm tra bất biến hoặc quy tắc nghiệp vụ xác nhận giá trị đó có được phép trong ngữ cảnh hiện tại hay không. Ví dụ, `-3` vẫn là số nguyên hợp lệ về mặt kiểu, nhưng không phải số lượng hàng hợp lệ.
+Type checking verifies that a value is used in the right kind of place. Invariant checking or business rule validation verifies whether that value is permitted in the current context. For example, `-3` is still a valid integer type-wise, but not a valid item quantity.
 
-Nên thực hiện kiểm tra tĩnh khi có thể, như kiểu trường và kiểu literal. Các điều kiện phụ thuộc dữ liệu runtime, quyền, trạng thái hiện tại hoặc dịch vụ bên ngoài cần được xác thực khi thực thi.
+Static checks should be performed whenever possible, such as field types and literal types. Conditions depending on runtime data, permissions, current state, or external services must be validated at execution time.
 
-## 18. Nguyên tắc lựa chọn giữa kiểu nguyên thủy và kiểu miền
+## 18. Guidelines for Choosing Between Primitive Types and Domain Types
 
-Không cần tạo một lớp riêng cho mọi biến. Hãy cân nhắc kiểu miền khi một hoặc nhiều điều sau đúng:
+It is not necessary to create a separate class for every variable. Consider a domain type when one or more of the following hold:
 
-- Giá trị có ý nghĩa nghiệp vụ rõ ràng và dễ bị nhầm với kiểu khác.
-- Giá trị có đơn vị, độ chính xác hoặc quy tắc chuyển đổi riêng.
-- Giá trị có bất biến cần bảo vệ ngay khi tạo.
-- Giá trị xuất hiện trong API công khai hoặc đi qua nhiều module.
-- Các thao tác hợp lệ trên giá trị khác với phép toán cơ bản.
-- Cần định danh ổn định hoặc tham chiếu đến đối tượng miền.
-- DSL cần hiển thị tên kiểu gần với ngôn ngữ của chuyên gia miền.
+- The value has clear business meaning and is easily confused with another type.
+- The value has specific units, precision, or conversion rules.
+- The value has invariants that must be protected upon creation.
+- The value appears in a public API or crosses multiple modules.
+- Valid operations on the value differ from basic operations.
+- A stable identifier or reference to a domain object is needed.
+- The DSL needs to display type names close to the language of domain experts.
 
-Giữ kiểu nguyên thủy khi giá trị chỉ phục vụ phép tính cục bộ đơn giản, không có ý nghĩa riêng cần bảo vệ và việc tạo wrapper chỉ làm API nặng nề hơn.
+Keep primitive types when the value only serves simple local calculations, has no distinct meaning to protect, and creating a wrapper would only make the API heavier.
 
-## 19. Ví dụ tổng hợp: mô hình đơn hàng
+## 19. Comprehensive Example: Order Model
 
-Một DSL bán hàng có thể khai báo:
+A sales DSL might declare:
 
 ```text
 entity Order {
@@ -464,7 +464,7 @@ entity Order {
 }
 ```
 
-Mô hình Java tương ứng có thể dùng record và enum:
+The corresponding Java model can use records and enums:
 
 ```java
 public record OrderId(String value) { }
@@ -496,30 +496,30 @@ public record Order(
 ) { }
 ```
 
-Ở đây:
+Here:
 
-- `OrderId` và `CustomerId` phân biệt hai loại định danh.
-- `Quantity` bảo vệ bất biến số lượng dương.
-- `Money` mang cả giá trị và loại tiền.
-- `OrderStatus` giới hạn trạng thái hợp lệ.
-- `Address` gom các trường địa chỉ thành một khái niệm miền.
-- `Order` là entity có định danh và vòng đời.
+- `OrderId` and `CustomerId` distinguish two kinds of identifiers.
+- `Quantity` protects the positive quantity invariant.
+- `Money` carries both amount and currency.
+- `OrderStatus` restricts valid statuses.
+- `Address` groups address fields into a single domain concept.
+- `Order` is an entity with an identity and lifecycle.
 
-Mô hình có thể được tạo từ tài liệu DSL sau khi parser phân tích cấu trúc, bộ phân giải tên liên kết ID và bộ kiểm tra ngữ nghĩa xác nhận kiểu cùng quy tắc miền. Runtime sau đó có thể dùng mô hình đã kiểm tra để thực hiện các thao tác đơn hàng.
+The model can be constructed from a DSL document after the parser analyzes the structure, the name resolver links IDs, and the semantic checker verifies types and domain rules. The runtime can then use the validated model to execute order operations.
 
-## 20. Nguyên tắc thiết kế hệ kiểu cho DSL
+## 20. Design Principles for a DSL Type System
 
-Một hệ kiểu kết hợp kiểu nguyên thủy và kiểu miền hiệu quả nên tuân theo các nguyên tắc:
+A type system that effectively combines primitive types and domain types should follow these principles:
 
-- **Dùng kiểu nguyên thủy cho dữ liệu cơ bản:** số đếm, cờ logic và phép tính cục bộ đơn giản.
-- **Đặt tên miền cho giá trị có ý nghĩa:** `OrderId` rõ hơn `String`, `Money` rõ hơn `double`.
-- **Bảo vệ bất biến:** kiểm tra giá trị ở constructor hoặc factory để đối tượng hợp lệ ngay khi được tạo.
-- **Tách định danh khỏi giá trị hiển thị:** tên và ID có vai trò khác nhau.
-- **Quy định đơn vị và độ chính xác:** tránh cộng hoặc so sánh các giá trị khác đơn vị mà không chuyển đổi.
-- **Giới hạn tập lựa chọn:** dùng enum hoặc kiểu biến thể khi miền có tập giá trị xác định.
-- **Thiết kế rõ trạng thái thiếu:** phân biệt mặc định, chưa biết, không áp dụng và giá trị rỗng khi nghiệp vụ cần.
-- **Kiểm tra tĩnh và runtime đúng chỗ:** compiler kiểm tra quan hệ kiểu; runtime kiểm tra dữ liệu và trạng thái thực tế.
-- **Giữ ánh xạ DSL nhất quán:** literal, trường, kiểu Java và serializer phải cùng hiểu một kiểu miền theo một hợp đồng.
-- **Tránh lạm dụng wrapper:** chỉ tạo kiểu miền khi nó mang ý nghĩa, quy tắc hoặc lợi ích kiểm soát thực sự.
+- **Use primitive types for basic data:** counts, boolean flags, and simple local calculations.
+- **Give domain names to meaningful values:** `OrderId` is clearer than `String`, `Money` is clearer than `double`.
+- **Protect invariants:** validate values in constructors or factories so objects are valid as soon as they are created.
+- **Separate identifiers from display values:** names and IDs serve different roles.
+- **Specify units and precision:** avoid adding or comparing values of different units without conversion.
+- **Restrict choice sets:** use enums or variant types when the domain has a defined set of values.
+- **Design missing states explicitly:** distinguish default, unknown, not applicable, and empty/null values when the business requires it.
+- **Apply static and runtime checks in the right places:** the compiler checks type relationships; the runtime checks actual data and state.
+- **Keep DSL mappings consistent:** literals, fields, Java types, and serializers must all interpret a domain type under a single contract.
+- **Avoid overusing wrappers:** create a domain type only when it brings real meaning, rules, or control benefits.
 
-Kiểu nguyên thủy cung cấp những khối xây dựng cơ bản cho tính toán; kiểu miền đặt những khối đó vào đúng ngữ cảnh nghiệp vụ. Một DSL sử dụng cả hai hợp lý có thể diễn đạt dữ liệu rõ ràng, kiểm soát phép toán, ngăn truyền nhầm giá trị và đưa các quy tắc quan trọng đến gần nơi dữ liệu được tạo. Nhờ vậy, hệ thống kiểu không chỉ giúp parser và compiler kiểm tra chương trình mà còn trở thành một phần của mô hình miền mà người dùng DSL có thể hiểu và tin cậy.
+Primitive types provide the basic building blocks for computation; domain types place those blocks into the proper business context. A DSL that uses both judiciously can express data clearly, control operations, prevent passing the wrong values, and bring important rules close to where data is created. As a result, the type system not only helps the parser and compiler verify programs, but also becomes part of the domain model that DSL users can understand and trust.

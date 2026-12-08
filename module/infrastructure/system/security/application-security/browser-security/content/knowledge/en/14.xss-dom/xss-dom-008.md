@@ -1,149 +1,149 @@
 # URL context
 
-**URL context** là vị trí trong ứng dụng mà dữ liệu không đáng tin cậy được dùng để tạo hoặc thay đổi một URL, ví dụ thuộc tính **href**, **src**, **action**, lời gọi **window.open()** hoặc điều hướng qua **location**. Đây là một ngữ cảnh quan trọng của **Cross-Site Scripting (XSS)** vì một URL có thể chứa scheme nguy hiểm như **javascript:**, trỏ tới website giả mạo hoặc làm trình duyệt tải nội dung không mong muốn.
+**URL context** is any location in an application where untrusted data is used to construct or modify a URL, such as **href**, **src**, **action**, calls to **window.open()**, or navigation via **location**. This is a critical **Cross-Site Scripting (XSS)** context because a URL can carry dangerous schemes like **javascript:**, point to a phishing website, or cause the browser to load unwanted content.
 
-Một chuỗi URL hợp lệ về cú pháp chưa chắc an toàn về ý nghĩa. Escape ký tự HTML giúp bảo vệ cú pháp thuộc tính, nhưng **không tự ngăn một URL dùng scheme nguy hiểm**. Ứng dụng cần parse URL bằng API chuẩn, kiểm tra scheme/host/port theo chính sách và encode đúng từng thành phần URL trước khi đưa dữ liệu vào sink.
+A syntactically valid URL string is not necessarily semantically safe. Escaping HTML characters protects attribute syntax, but **does not automatically prevent a URL from using a dangerous scheme**. Applications must parse URLs using standard APIs, validate scheme/host/port against policy, and properly encode each URL component before passing data into a sink.
 
-Bài học thuộc chương **XSS và DOM** trong module **Browser Security** (SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY). Nội dung phân tích cách dữ liệu đi qua URL parser, HTML attribute và DOM sink; liên hệ với origin, SOP, CORS, CSP, Trusted Types và kiểm chứng hành vi thực tế.
+This lesson belongs to the **XSS and DOM** chapter in the **Browser Security** module (SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY). It examines how data flows through the URL parser, HTML attributes, and DOM sinks, connecting to origins, SOP, CORS, CSP, Trusted Types, and practical verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Nhận diện các URL sink như href, src, action, formAction, location và window.open().
-2. Phân biệt URL context với HTML attribute context, JavaScript context và CSS context.
-3. Giải thích vì sao HTML escaping hoặc percent-encoding đơn thuần không đủ để xác thực một URL.
-4. Parse và canonicalize URL bằng new URL(), kiểm tra scheme, origin, hostname, port và userinfo.
-5. Dùng URLSearchParams và encode từng path segment thay vì encode toàn bộ URL.
-6. Phòng DOM-based XSS, open redirect và điều hướng tới URL không tin cậy.
-7. Hiểu vai trò và giới hạn của CSP, Trusted Types, template auto-escaping và DOMPurify.
-8. Thực hành kiểm tra URL an toàn bằng Node.js và browser DevTools.
+1. Identify URL sinks such as `href`, `src`, `action`, `formAction`, `location`, and `window.open()`.
+2. Distinguish URL context from HTML attribute context, JavaScript context, and CSS context.
+3. Explain why HTML escaping or percent-encoding alone is insufficient to validate a URL.
+4. Parse and canonicalize URLs using `new URL()`, validating scheme, origin, hostname, port, and userinfo.
+5. Use `URLSearchParams` and encode individual path segments rather than encoding an entire URL.
+6. Prevent DOM-based XSS, open redirects, and navigation to untrusted URLs.
+7. Understand the roles and limits of CSP, Trusted Types, template auto-escaping, and DOMPurify.
+8. Practice safe URL validation using Node.js and browser DevTools.
 
-## 2. URL context nằm ở đâu trong luồng dữ liệu?
+## 2. Where does URL context sit in the data flow?
 
-Một URL thường có nhiều thành phần:
+A URL typically has multiple components:
 
 ~~~text
 https://shop.example.com:443/products?id=42#reviews
 scheme / hostname / port / path / query / fragment
 ~~~
 
-Khi ứng dụng nhận dữ liệu từ người dùng, dữ liệu có thể đi vào:
+When an application accepts data from users, that data may flow into:
 
-- Link điều hướng: thẻ a với thuộc tính href.
-- Tài nguyên được tải: img src, script src, iframe src.
-- Form: form action, button.formAction.
-- Điều hướng JavaScript: location.href, window.location, window.open().
-- Fetch/XHR: fetch(url), XMLHttpRequest.open().
-- CSS URL: url(...) trong style hoặc stylesheet.
+- Navigation links: `a` tag with the `href` attribute.
+- Loaded resources: `img src`, `script src`, `iframe src`.
+- Forms: `form action`, `button.formAction`.
+- JavaScript navigation: `location.href`, `window.location`, `window.open()`.
+- Fetch/XHR: `fetch(url)`, `XMLHttpRequest.open()`.
+- CSS URLs: `url(...)` inside `style` or stylesheets.
 
-Các sink này không có cùng chính sách. Ví dụ, một URL có thể hợp lệ để mở bằng liên kết HTTPS nhưng không hợp lệ để dùng làm nguồn script. Vì thế, đừng xây một hàm “sanitize URL” chung chung rồi dùng cho mọi ngữ cảnh mà không định nghĩa chính sách cụ thể.
+These sinks do not share the same policy. For example, a URL may be valid to open via an HTTPS link yet invalid as a script source. Therefore, never build one generic "sanitize URL" function and reuse it across every context without defining specific policies.
 
-### Luồng xử lý và điểm cần kiểm soát
+### Processing flow and control points
 
 ~~~mermaid
 flowchart TD
-    A["Nguồn dữ liệu không tin cậy<br/>query, hash, form, API, postMessage"] --> B["Parse bằng URL API"]
-    B --> C["Canonicalize hostname và URL"]
-    C --> D{"Chính sách URL"}
-    D -->|Scheme/host/port không hợp lệ| E["Từ chối hoặc dùng URL an toàn mặc định"]
-    D -->|Hợp lệ| F["Dùng trong đúng URL sink"]
+    A["Untrusted data source<br/>query, hash, form, API, postMessage"] --> B["Parse with URL API"]
+    B --> C["Canonicalize hostname and URL"]
+    C --> D{"URL policy"}
+    D -->|Invalid scheme/host/port| E["Reject or fall back to safe default URL"]
+    D -->|Valid| F["Use in the right URL sink"]
     F --> G["HTML template: attribute escaping<br/>DOM: property API"]
-    G --> H["Browser áp dụng CSP, SOP,<br/>cookie và navigation policy"]
+    G --> H["Browser enforces CSP, SOP,<br/>cookie, and navigation policies"]
 ~~~
 
-Kiểm tra URL và encoding là hai công việc khác nhau. **Validation** quyết định URL có được phép dùng không; **encoding** bảo toàn cấu trúc của thành phần khi đưa dữ liệu vào URL hoặc HTML.
+Validating URLs and encoding are two separate tasks. **Validation** decides whether the URL is allowed; **encoding** preserves component structure when placing data into a URL or HTML.
 
-## 3. URL context không chỉ là HTML attribute context
+## 3. URL context is more than HTML attribute context
 
-Ví dụ một liên kết:
+Example link:
 
 ~~~html
-<a href="https://example.com/search?q=security">Tìm kiếm</a>
+<a href="https://example.com/search?q=security">Search</a>
 ~~~
 
-Giá trị href là một URL nằm bên trong một HTML attribute được đặt trong dấu ngoặc kép. Khi server render HTML, có ít nhất hai lớp cần xử lý:
+The `href` value is a URL sitting inside a double-quoted HTML attribute. When the server renders HTML, at least two layers must be handled:
 
-1. URL phải hợp lệ và được cho phép theo chính sách ứng dụng.
-2. Giá trị phải được escape đúng quy tắc HTML attribute để không phá cú pháp markup.
+1. The URL must be valid and permitted by application policy.
+2. The value must be escaped per HTML attribute rules so it does not break markup syntax.
 
-**HTML escaping không thay URL validation.** Nếu chuỗi đã được escape thành một attribute hợp lệ nhưng URL vẫn bắt đầu bằng javascript:, trình duyệt có thể xử lý nó như một URL JavaScript trong ngữ cảnh cho phép.
+**HTML escaping does not replace URL validation.** Even if a string is escaped into a valid attribute, if the URL still begins with `javascript:`, the browser can process it as a JavaScript URL in contexts where permitted.
 
-### Các ngữ cảnh cần phân biệt
+### Contexts to distinguish
 
-| Ngữ cảnh | Ví dụ sink | Phòng vệ chính |
+| Context | Example sink | Primary defense |
 | --- | --- | --- |
-| URL trong HTML attribute | a href | Validate scheme/host theo mục đích + HTML attribute escaping |
-| URL trong DOM property | anchor.href = value | Parse/validate URL trước khi gán; property API không tự lọc scheme nguy hiểm |
-| URL trong JavaScript | location.href = value | Validate URL và allowlist đích; tránh inline script sinh từ dữ liệu |
-| URL trong CSS | background-image: url(...) | Không nối dữ liệu tùy ý vào CSS; dùng giá trị đã kiểm tra theo chính sách tài nguyên |
-| URL nguồn script | script.src = value | Allowlist nguồn script cố định, CSP và Trusted Types khi phù hợp |
-| URL form đích | form.action = value | Chỉ cho phép đích nghiệp vụ dự kiến; CSP form-action là lớp bổ sung |
+| URL in HTML attribute | `a href` | Validate scheme/host for purpose + HTML attribute escaping |
+| URL in DOM property | `anchor.href = value` | Parse/validate URL before assigning; property APIs do not filter dangerous schemes automatically |
+| URL in JavaScript | `location.href = value` | Validate URL and allowlist targets; avoid inline scripts built from data |
+| URL in CSS | `background-image: url(...)` | Never concatenate arbitrary data into CSS; use values verified against resource policy |
+| Script source URL | `script.src = value` | Allowlist fixed script sources, CSP, and Trusted Types when applicable |
+| Form target URL | `form.action = value` | Allow only expected business endpoints; CSP `form-action` as a supplemental layer |
 
-### Ví dụ HTML escaping chưa đủ
+### Example where HTML escaping is insufficient
 
 ~~~html
-<!-- Dù value được escape để giữ đúng attribute syntax,
-     scheme nguy hiểm vẫn cần bị từ chối. -->
-<a href="javascript:...">Mở liên kết</a>
+<!-- Even when value is escaped to preserve attribute syntax,
+     dangerous schemes must still be rejected. -->
+<a href="javascript:...">Open link</a>
 ~~~
 
-Trong HTML, entity có thể được parser giải mã trước khi browser xử lý URL. Vì vậy lọc chuỗi theo một vài mẫu văn bản hoặc chỉ escape dấu nháy không đủ để xác định URL có an toàn hay không.
+In HTML, entities can be decoded by the parser before the browser handles the URL. Thus, filtering strings by a few text patterns or only escaping quotes is insufficient to determine whether a URL is safe.
 
-## 4. Scheme: thành phần đầu tiên cần kiểm tra
+## 4. Scheme: the first component to check
 
-Scheme cho biết browser sẽ xử lý URL theo loại giao thức nào. Các scheme phổ biến gồm:
+The scheme tells the browser which protocol type to use for the URL. Common schemes include:
 
-| Scheme | Mục đích | Chính sách thường gặp |
+| Scheme | Purpose | Typical policy |
 | --- | --- | --- |
-| https: | Tài nguyên qua HTTPS | Thường được cho phép, nhưng vẫn kiểm tra host/port |
-| http: | Tài nguyên HTTP không mã hóa | Thường từ chối trong ứng dụng HTTPS hoặc chỉ cho phép trong môi trường phát triển |
-| javascript: | Thực thi JavaScript trong một số navigation/script URL context | Từ chối với dữ liệu không tin cậy |
-| data: | URL chứa dữ liệu inline | Từ chối cho navigation/script; chỉ cho phép MIME cụ thể nếu sản phẩm thật sự cần |
-| blob: | URL trỏ tới Blob được tạo trong browser | Chỉ tin URL do ứng dụng tạo và quản lý; không nhận tùy ý từ user |
-| file: | Tài nguyên cục bộ | Từ chối trong ứng dụng web thông thường |
-| mailto: | Mở trình xử lý email | Chỉ cho phép ở link nếu chức năng cần |
-| tel: | Mở trình xử lý gọi điện | Chỉ cho phép ở link nếu chức năng cần |
+| `https:` | Resource over HTTPS | Commonly permitted, still validate host/port |
+| `http:` | Unencrypted HTTP resource | Usually rejected in HTTPS apps or allowed only in development |
+| `javascript:` | Executes JavaScript in certain navigation/script URL contexts | Reject for untrusted data |
+| `data:` | URL containing inline data | Reject for navigation/scripts; allow specific MIME types only if genuinely needed by the product |
+| `blob:` | URL pointing to a browser-created Blob | Trust only URLs created and managed by the app; never accept arbitrarily from users |
+| `file:` | Local resource | Reject in typical web applications |
+| `mailto:` | Opens email handler | Allow in links only if the feature requires it |
+| `tel:` | Opens phone call handler | Allow in links only if the feature requires it |
 
-Không nên chỉ tìm chuỗi javascript: bằng startsWith() trên input thô. URL parser có thể chuẩn hóa scheme, bỏ khoảng trắng ASCII ở vị trí nhất định và diễn giải URL tương đối theo base URL. Hãy parse trước, rồi kiểm tra url.protocol sau khi parse.
+Do not merely look for the string `javascript:` via `startsWith()` on raw input. A URL parser can normalize schemes, strip ASCII whitespace in specific positions, and resolve relative URLs against a base URL. Always parse first, then check `url.protocol` after parsing.
 
-### 4.1. Ví dụ URL scheme nguy hiểm
+### 4.1. Examples of dangerous URL schemes
 
-Trong ngữ cảnh link, các giá trị dạng sau cần bị từ chối nếu ứng dụng chỉ cho phép điều hướng tới website HTTPS:
+In a link context, values of the following forms must be rejected if the application only allows navigating to HTTPS websites:
 
 ~~~text
 javascript:...
 data:text/html,...
 ~~~
 
-Không cần và không nên thực thi các giá trị này để kiểm tra; có thể kiểm tra kết quả parse bằng URL API.
+You do not need to—and should not—execute these values to check them; you can inspect the parsed result using the URL API.
 
-### 4.2. Scheme hợp lệ vẫn có thể trỏ sai nơi
+### 4.2. A valid scheme can still point to the wrong place
 
-https://attacker.example dùng HTTPS nhưng vẫn có thể là website phishing. Vì vậy:
+`https://attacker.example` uses HTTPS yet can still be a phishing website. Therefore:
 
-- Allowlist scheme chỉ xác nhận giao thức.
-- Allowlist host/origin xác định đích được phép.
-- Authorization phía server quyết định người dùng được truy cập tài nguyên nào.
+- Scheme allowlisting verifies only the protocol.
+- Host/origin allowlisting determines permitted destinations.
+- Server-side authorization decides which resources a user may access.
 
-Không coi HTTPS là bằng chứng website thuộc thương hiệu hoặc đối tác mong muốn.
+Never treat HTTPS as proof that a website belongs to the intended brand or partner.
 
-## 5. Parse URL bằng API chuẩn
+## 5. Parse URLs using the standard API
 
-Không nên xử lý URL bằng cách nối chuỗi hoặc tách theo dấu /, ?, # bằng regex. Dùng URL:
+Do not process URLs via string concatenation or splitting on `/`, `?`, `#` with regex. Use `URL`:
 
 ~~~js
 const url = new URL('/products?id=42', 'https://shop.example.com');
 
 console.log(url.protocol); // https:
 console.log(url.hostname); // shop.example.com
-console.log(url.port);     // chuỗi rỗng vì port mặc định
+console.log(url.port);     // empty string because default port
 console.log(url.pathname); // /products
 console.log(url.search);   // ?id=42
 console.log(url.origin);   // https://shop.example.com
 ~~~
 
-Constructor new URL(input, base) xử lý URL tương đối dựa trên base:
+The `new URL(input, base)` constructor resolves relative URLs based on `base`:
 
 ~~~js
 new URL('/account', 'https://app.example.com');
@@ -154,11 +154,11 @@ new URL('//other.example/path', 'https://app.example.com');
 // https://other.example/path
 ~~~
 
-Do đó, chỉ kiểm tra chuỗi có bắt đầu bằng / không là chưa đủ để xác nhận cùng origin. URL bắt đầu bằng // là protocol-relative URL và có thể trỏ sang host khác.
+Consequently, checking only whether a string begins with `/` is not enough to confirm same-origin. A URL starting with `//` is a protocol-relative URL and can point to a different host.
 
-### 5.1. Kiểm tra same-origin
+### 5.1. Checking same-origin
 
-Nếu ứng dụng chỉ cho phép URL cùng origin:
+If the application only permits same-origin URLs:
 
 ~~~js
 function parseSameOriginUrl(input, baseUrl) {
@@ -185,11 +185,11 @@ if (safe) {
 }
 ~~~
 
-Trong môi trường production, base URL nên được lấy từ cấu hình tin cậy của ứng dụng hoặc từ origin đã được xác định bởi framework/server; không dùng một giá trị base tùy ý do người dùng cung cấp.
+In production environments, the base URL should come from trusted application configuration or from the origin established by the framework/server; never use an arbitrary user-supplied base value.
 
-### 5.2. Allowlist host cụ thể
+### 5.2. Specific host allowlist
 
-Nếu cần điều hướng tới một số website đối tác, kiểm tra hostname chính xác:
+If navigating to specific partner websites is needed, check the exact hostname:
 
 ~~~js
 const allowedHosts = new Set([
@@ -211,7 +211,7 @@ function parseAllowedHttpsUrl(input) {
 }
 ~~~
 
-URL parser chuẩn hóa hostname, gồm xử lý chữ hoa/thường và IDN theo quy tắc URL. So sánh chính xác hostname giúp tránh lỗi như:
+The URL parser canonicalizes hostnames, including case folding and IDN handling per URL rules. Exact hostname comparison prevents flaws like:
 
 ~~~text
 docs.example.com.attacker.net
@@ -219,103 +219,103 @@ attacker-docs.example.com
 docs.example.com@attacker.net
 ~~~
 
-Không dùng hostname.endsWith('example.com') nếu không kiểm tra ranh giới nhãn; attacker-example.com cũng có suffix là example.com. Nếu chủ đích cho phép subdomain, so sánh hostname === domain || hostname.endsWith('.' + domain) sau canonicalization và chỉ khi mọi subdomain đều thuộc phạm vi tin cậy.
+Do not use `hostname.endsWith('example.com')` without checking label boundaries; `attacker-example.com` also ends with `example.com`. If subdomains are intentionally allowed, compare `hostname === domain || hostname.endsWith('.' + domain)` after canonicalization, and only when all subdomains are within the trust boundary.
 
-### 5.3. Userinfo có thể đánh lừa người đọc
+### 5.3. Userinfo can mislead readers
 
-URL có thể chứa userinfo trước dấu @:
+URLs can contain userinfo before the `@` sign:
 
 ~~~text
 https://trusted.example@attacker.example/path
 ~~~
 
-Hostname thực là attacker.example; trusted.example là phần userinfo. Với các luồng xác nhận thanh toán, đăng nhập hoặc liên kết đối tác, nên từ chối URL có username hoặc password để tránh gây nhầm lẫn.
+The actual hostname is `attacker.example`; `trusted.example` is the userinfo portion. For payment confirmation, login, or partner-link flows, reject URLs containing a username or password to prevent confusion.
 
-## 6. Encode đúng thành phần URL
+## 6. Encode URL components properly
 
-URL encoding bảo toàn cấu trúc của URL khi dữ liệu được đưa vào một thành phần. Không encode cả URL như một chuỗi duy nhất.
+URL encoding preserves the structure of a URL when data is inserted into a component. Never encode an entire URL as a single string.
 
-### 6.1. Query string: dùng URLSearchParams
+### 6.1. Query string: use URLSearchParams
 
 ~~~js
 const url = new URL('https://shop.example.com/search');
-url.searchParams.set('q', 'áo sơ mi & phụ kiện');
+url.searchParams.set('q', 'shirt & accessories');
 url.searchParams.set('page', '2');
 
 console.log(url.href);
-// Query được serialize đúng theo quy tắc URL.
+// Query is properly serialized per URL rules.
 ~~~
 
-URLSearchParams xử lý dấu cách, dấu &, = và Unicode trong giá trị query. Tránh tự nối:
+`URLSearchParams` handles spaces, `&`, `=`, and Unicode in query values. Avoid manual concatenation:
 
 ~~~js
-// Sai: giá trị có & hoặc = có thể làm thay đổi cấu trúc query.
+// Wrong: values containing & or = can alter query structure.
 const url = '/search?q=' + userInput;
 ~~~
 
-### 6.2. Path segment: encode từng segment
+### 6.2. Path segment: encode each segment individually
 
-Nếu thật sự cần đưa một giá trị thành một path segment:
+If a value truly needs to be placed as a path segment:
 
 ~~~js
 const productId = 'model A/blue';
 const url = '/products/' + encodeURIComponent(productId);
 ~~~
 
-encodeURIComponent() mã hóa các ký tự phân cách như dấu / trong giá trị. Tuy nhiên, cần kiểm tra dữ liệu nghiệp vụ và quy tắc route trước khi sử dụng. Các segment đặc biệt như . hoặc .. có ý nghĩa điều hướng path; encode không tự thay thế kiểm tra path traversal.
+`encodeURIComponent()` encodes delimiter characters such as `/` inside the value. However, validate business data and routing rules before use. Special segments like `.` or `..` carry path navigation semantics; encoding alone does not replace path traversal validation.
 
-### 6.3. Không encode toàn bộ URL
+### 6.3. Do not encode an entire URL
 
 ~~~js
-// Sai: làm mất cấu trúc phân tách scheme, host, path, query.
+// Wrong: destroys delimiters for scheme, host, path, and query.
 encodeURIComponent('https://example.com/search?q=hello world');
 ~~~
 
-Hãy parse URL, set pathname hoặc searchParams phù hợp, rồi serialize qua url.href.
+Parse the URL, set `pathname` or `searchParams` appropriately, and serialize via `url.href`.
 
-### 6.4. Không decode lặp
+### 6.4. Do not decode repeatedly
 
-Một chuỗi có thể chứa percent-encoding nhiều lớp. Nếu proxy decode một lần, ứng dụng decode thêm lần nữa, hai lớp có thể hiểu dữ liệu khác nhau. Không chạy decodeURIComponent() lặp cho đến khi chuỗi “trông sạch”; parse và decode đúng một lần tại đúng ranh giới giao thức.
+A string can contain multiple layers of percent-encoding. If a proxy decodes once and the application decodes again, the two layers can interpret the data differently. Never run `decodeURIComponent()` in a loop until the string "looks clean"; parse and decode exactly once at the appropriate protocol boundary.
 
-## 7. Các URL sink thường gặp và cách dùng an toàn
+## 7. Common URL sinks and safe usage
 
-| Sink | Rủi ro | Hướng xử lý |
+| Sink | Risk | Mitigation |
 | --- | --- | --- |
-| a.href | Phishing, javascript:, điều hướng ngoài allowlist | Parse URL, allowlist scheme/host; đặt bằng property |
-| img.src | Tải tracker hoặc tài nguyên ngoài không mong muốn; data URL không phù hợp | Allowlist HTTPS host hoặc URL do ứng dụng tạo |
-| script.src | Thực thi mã bên thứ ba trong origin ứng dụng | Chỉ dùng nguồn script tin cậy, CSP, SRI/Trusted Types khi phù hợp |
-| iframe.src | Nhúng trang độc hại, clickjacking hoặc nội dung không tin cậy | Allowlist origin, sandbox iframe, CSP frame-src và frame-ancestors |
-| form.action | Gửi dữ liệu form tới website attacker | Chỉ cho phép endpoint dự kiến; CSP form-action |
-| button.formAction | Ghi đè đích form ngoài ý muốn | Validate đích và kiểm tra DOM logic |
-| location.href / assign() | Open redirect/phishing | Chỉ cho phép route hoặc origin tin cậy |
-| window.open() | Điều hướng tới URL attacker; tabnabbing | Validate URL, dùng noopener và noreferrer khi phù hợp |
-| fetch() / XHR | Gửi dữ liệu tới origin không tin cậy, rò rỉ token | Kiểm tra URL, CORS allowlist ở server, không gửi credential tùy tiện |
-| CSS url(...) | Tải tài nguyên ngoài, khai thác parser/context | Tránh nội suy chuỗi tùy ý vào CSS; dùng nguồn đã kiểm tra |
+| `a.href` | Phishing, `javascript:`, navigation outside allowlist | Parse URL, allowlist scheme/host; assign via property |
+| `img.src` | Loading trackers or unwanted external resources; inappropriate data URLs | Allowlist HTTPS hosts or app-generated URLs |
+| `script.src` | Executing third-party code in app origin | Use trusted script sources only, CSP, SRI/Trusted Types when applicable |
+| `iframe.src` | Embedding malicious pages, clickjacking, or untrusted content | Allowlist origins, sandbox iframe, CSP `frame-src` and `frame-ancestors` |
+| `form.action` | Submitting form data to attacker website | Allow only expected endpoints; CSP `form-action` |
+| `button.formAction` | Overriding form destination unexpectedly | Validate target and check DOM logic |
+| `location.href` / `assign()` | Open redirect/phishing | Allow only trusted routes or origins |
+| `window.open()` | Navigating to attacker URL; tabnabbing | Validate URL, use `noopener` and `noreferrer` when appropriate |
+| `fetch()` / XHR | Sending data to untrusted origin, token leakage | Validate URL, server-side CORS allowlist, never send credentials indiscriminately |
+| CSS `url(...)` | Loading external resources, parser/context exploits | Avoid interpolating arbitrary strings into CSS; use verified sources |
 
-### 7.1. Gán DOM property không tự validate URL
+### 7.1. DOM property assignment does not automatically validate URLs
 
-Đoạn này tránh HTML string parsing nhưng vẫn có thể nguy hiểm nếu userUrl không được kiểm tra:
+This avoids HTML string parsing, yet can still be dangerous if `userUrl` is not validated:
 
 ~~~js
 link.href = userUrl;
 ~~~
 
-Property assignment giúp tránh một số lỗi HTML injection do nối markup, nhưng browser vẫn parse URL và có thể chấp nhận scheme không mong muốn. Hãy validate trước:
+Property assignment avoids certain HTML injection bugs from markup concatenation, yet the browser still parses the URL and may accept unwanted schemes. Validate first:
 
 ~~~js
 const parsed = parseAllowedHttpsUrl(userUrl);
 if (parsed) {
   link.href = parsed.href;
-  link.textContent = 'Mở trang đối tác';
+  link.textContent = 'Open partner site';
 } else {
   link.removeAttribute('href');
-  link.textContent = 'Liên kết không hợp lệ';
+  link.textContent = 'Invalid link';
 }
 ~~~
 
-### 7.2. window.open và tabnabbing
+### 7.2. `window.open` and tabnabbing
 
-Khi mở tab mới:
+When opening a new tab:
 
 ~~~js
 const url = parseAllowedHttpsUrl(userProvidedUrl);
@@ -324,55 +324,55 @@ if (url) {
 }
 ~~~
 
-noopener ngăn trang mới truy cập window.opener của trang mở; noreferrer hạn chế gửi Referer và cũng hàm ý noopener trong các browser hiện đại. Nếu không cần giữ thông tin referrer, đây là lựa chọn tốt cho liên kết mở tab mới. Quan trọng nhất vẫn là kiểm tra đích URL trước khi mở.
+`noopener` prevents the newly opened page from accessing the opener page's `window.opener`; `noreferrer` restricts sending the `Referer` header and also implies `noopener` in modern browsers. When referrer details do not need to be retained, this is a solid choice for links opening new tabs. Most importantly, still validate the target URL before opening.
 
 ### 7.3. Form action
 
-Không cho dữ liệu người dùng quyết định tùy ý nơi browser gửi form chứa thông tin nhạy cảm. Dùng endpoint do ứng dụng kiểm soát và cấu hình CSP:
+Never let user data arbitrarily decide where the browser submits forms containing sensitive information. Use application-controlled endpoints and configure CSP:
 
 ~~~http
 Content-Security-Policy: form-action 'self'
 ~~~
 
-form-action giới hạn đích gửi form của tài liệu. Đây là lớp phòng vệ bổ sung; server vẫn phải xác minh Origin/CSRF token và quyền nghiệp vụ.
+`form-action` restricts the document's form submission targets. This is a supplemental defense layer; the server must still verify `Origin`/CSRF tokens and business authorization.
 
-## 8. DOM-based XSS qua URL
+## 8. DOM-based XSS via URLs
 
-URL thường là source của dữ liệu không đáng tin cậy:
+URLs are frequently a source of untrusted data:
 
-- location.search: query string.
-- location.hash: fragment.
-- location.pathname: path.
-- document.referrer: URL trang điều hướng tới.
-- postMessage: dữ liệu từ cửa sổ/iframe khác.
+- `location.search`: query string.
+- `location.hash`: fragment.
+- `location.pathname`: path.
+- `document.referrer`: URL of the referring page.
+- `postMessage`: data from another window/iframe.
 
-Nếu đưa trực tiếp các giá trị này vào sink nguy hiểm, có thể tạo DOM-based XSS hoặc open redirect.
+Passing these values directly into dangerous sinks can create DOM-based XSS or open redirects.
 
-### 8.1. Ví dụ DOM XSS
+### 8.1. DOM XSS example
 
 ~~~js
 const message = new URLSearchParams(location.search).get('message') || '';
 
-// Không an toàn: chuỗi từ URL đi vào HTML parser.
+// Unsafe: string from URL enters the HTML parser.
 document.querySelector('#message').innerHTML = message;
 
-// Phù hợp nếu chỉ hiển thị văn bản.
+// Appropriate when only displaying text.
 document.querySelector('#message').textContent = message;
 ~~~
 
-Đây là ví dụ HTML context, nhưng URL là nguồn dữ liệu. Việc query string đã percent-encoded không làm nội dung trở nên an toàn; URLSearchParams giải mã giá trị query trước khi trả về.
+This is an HTML context example where the URL is the data source. The fact that the query string was percent-encoded does not make the content safe; `URLSearchParams` decodes the query value before returning it.
 
-### 8.2. Ví dụ open redirect
+### 8.2. Open redirect example
 
 ~~~js
 const next = new URLSearchParams(location.search).get('next');
 if (next) {
-  // Không an toàn: người dùng có thể bị chuyển tới website giả.
+  // Unsafe: user can be redirected to a spoofed website.
   location.assign(next);
 }
 ~~~
 
-Sửa bằng allowlist route nội bộ:
+Fix using an internal route allowlist:
 
 ~~~js
 const allowedRoutes = new Set([
@@ -386,58 +386,58 @@ const safePath = allowedRoutes.has(requested) ? requested : '/';
 location.assign(safePath);
 ~~~
 
-Nếu cần hỗ trợ URL tương đối phức tạp, parse bằng new URL(requested, location.origin) rồi kiểm tra target.origin === location.origin, scheme và route. Không dùng regex đơn giản để loại bỏ chuỗi http hoặc //.
+If complex relative URLs must be supported, parse via `new URL(requested, location.origin)` and verify `target.origin === location.origin`, scheme, and route. Never use simple regexes to strip `http` or `//`.
 
-### 8.3. Referrer không phải dữ liệu tin cậy
+### 8.3. Referrer is not trusted data
 
-document.referrer có thể rỗng hoặc bị cắt theo Referrer-Policy. Không dùng nó làm bằng chứng xác thực, quyền truy cập hoặc nguồn gốc duy nhất của thao tác. Nếu cần xác minh request, server nên kiểm tra session, token và các header phù hợp theo threat model.
+`document.referrer` can be empty or truncated depending on `Referrer-Policy`. Never use it as proof of authentication, authorization, or the sole origin of an action. If request verification is needed, the server should validate sessions, tokens, and appropriate headers per the threat model.
 
-## 9. CSP và Trusted Types bảo vệ URL context như thế nào?
+## 9. How do CSP and Trusted Types protect URL contexts?
 
 ### 9.1. Content Security Policy
 
-CSP cho phép server đặt chính sách tài nguyên và hành vi mà browser thực thi. Ví dụ:
+CSP enables the server to set resource and behavior policies enforced by the browser. Example:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-YWJjMTIz'; img-src 'self' https://images.example.com; connect-src 'self' https://api.example.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'self' https://player.example.net; frame-ancestors 'none'
 ~~~
 
-Giá trị nonce trong ví dụ chỉ minh họa cú pháp; production phải sinh nonce ngẫu nhiên mới cho mỗi response và gắn đúng cùng giá trị đó vào các script hợp lệ của response. Chính sách mẫu cần được điều chỉnh theo ứng dụng, kiểm thử ở chế độ Content-Security-Policy-Report-Only trước khi áp dụng chặn.
+The nonce value in the example only illustrates syntax; production must generate a fresh random nonce for every response and attach the exact same value to that response's legitimate scripts. The sample policy should be tailored to the application and tested in `Content-Security-Policy-Report-Only` mode before enforcing blocking.
 
-Một số chỉ thị:
+Key directives:
 
-| Chỉ thị | Liên hệ với URL context |
+| Directive | Relation to URL context |
 | --- | --- |
-| script-src | Giới hạn nguồn script và ngăn nhiều dạng inline/script URL không được cho phép |
-| img-src | Giới hạn nơi ảnh được tải |
-| connect-src | Giới hạn endpoint cho fetch, XHR, WebSocket và một số API kết nối |
-| frame-src | Giới hạn nguồn iframe mà trang được nhúng |
-| form-action | Giới hạn đích gửi form |
-| base-uri | Giới hạn URL base của tài liệu, giúp giảm nguy cơ thẻ base độc hại làm đổi đích URL tương đối |
-| object-src | Hạn chế nội dung plugin/object cũ |
-| frame-ancestors | Kiểm soát website nào được nhúng chính tài liệu này |
+| `script-src` | Restricts script sources and blocks many disallowed inline/script URL forms |
+| `img-src` | Restricts where images can be loaded from |
+| `connect-src` | Restricts endpoints for `fetch`, XHR, WebSocket, and certain connection APIs |
+| `frame-src` | Restricts iframe sources the page may embed |
+| `form-action` | Restricts form submission targets |
+| `base-uri` | Restricts the document's base URL, reducing risk of malicious `base` tags altering relative URL targets |
+| `object-src` | Restricts legacy plugin/object content |
+| `frame-ancestors` | Controls which websites may embed this document itself |
 
-CSP là defense-in-depth. Nó không xác minh URL theo nghiệp vụ, không thay allowlist hostname và không thay authorization/CSRF. Ví dụ connect-src 'self' https://api.example.com giới hạn nơi browser được kết nối, nhưng server API vẫn phải xác thực và phân quyền.
+CSP is defense-in-depth. It does not validate URLs for business rules, does not replace hostname allowlists, and does not replace authorization/CSRF checks. For example, `connect-src 'self' https://api.example.com` limits where the browser may connect, yet the API server must still authenticate and authorize requests.
 
 ### 9.2. Trusted Types
 
-Trusted Types giúp hạn chế chuỗi tùy ý đi vào một số DOM sink nguy hiểm, chẳng hạn innerHTML và một số sink URL/script cụ thể ở browser hỗ trợ. Có thể bật enforcement bằng CSP:
+Trusted Types helps restrict arbitrary strings entering certain dangerous DOM sinks, such as `innerHTML` and specific URL/script sinks in supporting browsers. Enforcement can be enabled via CSP:
 
 ~~~http
 Content-Security-Policy: require-trusted-types-for 'script'; trusted-types app-html app-script-url
 ~~~
 
-Trusted Types **không phải bộ kiểm tra mọi URL**. Một anchor href hoặc navigation URL vẫn cần chính sách scheme/host/origin phù hợp. Với script.src hoặc sink yêu cầu TrustedScriptURL, policy phải được thiết kế chặt, không tạo policy kiểu “tin mọi chuỗi”.
+Trusted Types **is not a validator for every URL**. An anchor `href` or navigation URL still requires an appropriate scheme/host/origin policy. For `script.src` or sinks requiring `TrustedScriptURL`, the policy must be tightly designed—never create a "trust any string" policy.
 
-### 9.3. HTML sanitizer không thay URL policy
+### 9.3. HTML sanitizers do not replace URL policy
 
-Nếu cho phép rich HTML, dùng sanitizer được duy trì như DOMPurify với cấu hình phù hợp để loại bỏ script và thuộc tính nguy hiểm. Tuy nhiên, vẫn cần hiểu danh sách protocol được phép, URL trong thuộc tính và cấu hình ứng dụng. Sanitizer HTML không thay cho kiểm tra URL của một redirect hoặc API fetch.
+When rich HTML is allowed, use a maintained sanitizer such as DOMPurify with an appropriate configuration to strip scripts and dangerous attributes. However, you still need to understand permitted protocols, URLs in attributes, and application configuration. An HTML sanitizer does not replace URL validation for a redirect or `fetch` API call.
 
-## 10. Bài thực hành: kiểm tra URL bằng Node.js
+## 10. Hands-on lab: checking URLs with Node.js
 
-Bài thực hành dùng **Node.js 18 trở lên**, không cần package ngoài. Mục tiêu là parse nhiều URL, kiểm tra scheme/origin/host và phát hiện trường hợp URL nhìn có vẻ tin cậy nhưng thực tế trỏ sang host khác.
+This lab uses **Node.js 18 or later**, with no external packages required. The goal is to parse multiple URLs, check scheme/origin/host, and catch cases where a URL looks trustworthy on the surface yet actually points to a different host.
 
-### 10.1. Tạo file url-context-demo.mjs
+### 10.1. Create `url-context-demo.mjs`
 
 ~~~js
 const base = 'https://app.example.com';
@@ -484,21 +484,21 @@ function inspectUrl(input) {
 console.table(samples.map(inspectUrl));
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 node url-context-demo.mjs
 ~~~
 
-Quan sát:
+Observe:
 
-- /account được resolve về origin base.
-- //attacker.example/path dùng scheme HTTPS của base nhưng host khác.
-- javascript: và data: bị từ chối vì không phải HTTPS.
-- app.example.com.attacker.net và URL có userinfo trỏ sang host khác bị từ chối.
-- Chỉ hostname nằm trong allowlist và thỏa scheme/port mới được chấp nhận.
+- `/account` resolves to the base origin.
+- `//attacker.example/path` inherits the HTTPS scheme from `base` yet points to a different host.
+- `javascript:` and `data:` are rejected because they are not HTTPS.
+- `app.example.com.attacker.net` and URLs with userinfo pointing to another host are rejected.
+- Only hostnames on the allowlist satisfying scheme/port rules are accepted.
 
-### 10.2. Xây dựng query an toàn
+### 10.2. Construct queries safely
 
 ~~~js
 const searchUrl = new URL('/search', base);
@@ -507,16 +507,16 @@ searchUrl.searchParams.set('page', '1');
 console.log(searchUrl.href);
 ~~~
 
-Không tự nối query bằng chuỗi khi giá trị có thể chứa &, =, # hoặc Unicode. Quan sát searchUrl.search và thử đọc lại bằng searchParams.get('q').
+Avoid manually concatenating queries when values can contain `&`, `=`, `#`, or Unicode. Inspect `searchUrl.search` and try reading it back with `searchParams.get('q')`.
 
-### 10.3. Kiểm tra DOM sink trong browser
+### 10.3. Test DOM sinks in the browser
 
-Tạo một trang HTML thử nghiệm riêng, không dùng trên website thật:
+Create an isolated test HTML page; never test on a live website:
 
 ~~~html
-<label>URL thử nghiệm <input id="candidate" value="/account"></label>
-<button id="check">Kiểm tra</button>
-<a id="result">Liên kết kết quả</a>
+<label>Test URL <input id="candidate" value="/account"></label>
+<button id="check">Check</button>
+<a id="result">Result link</a>
 <pre id="status"></pre>
 <script type="module">
   const candidate = document.querySelector('#candidate');
@@ -527,13 +527,13 @@ Tạo một trang HTML thử nghiệm riêng, không dùng trên website thật:
     const parsed = parseSameOriginUrl(candidate.value, location.origin);
     if (!parsed) {
       result.removeAttribute('href');
-      result.textContent = 'URL bị từ chối';
-      status.textContent = 'Chỉ cho phép HTTPS cùng origin.';
+      result.textContent = 'URL rejected';
+      status.textContent = 'Only same-origin HTTPS is allowed.';
       return;
     }
     result.href = parsed.href;
     result.textContent = parsed.pathname + parsed.search;
-    status.textContent = 'URL hợp lệ: ' + parsed.origin;
+    status.textContent = 'Valid URL: ' + parsed.origin;
   });
 
   function parseSameOriginUrl(input, baseUrl) {
@@ -552,71 +552,71 @@ Tạo một trang HTML thử nghiệm riêng, không dùng trên website thật:
 </script>
 ~~~
 
-Thử nhập /account, //attacker.example, javascript:... và https://app.example.com.attacker.net. Kiểm tra rằng liên kết chỉ được gán khi URL cùng origin và HTTPS. Ví dụ này kiểm tra URL navigation; nó không thay thế CSP hoặc kiểm soát quyền truy cập route ở server.
+Try entering `/account`, `//attacker.example`, `javascript:...`, and `https://app.example.com.attacker.net`. Verify that the link is assigned only when the URL is same-origin and HTTPS. This example checks URL navigation; it does not replace CSP or server-side route authorization.
 
-## 11. Checklist review URL context trong code
+## 11. Code review checklist for URL context
 
-Khi review một thay đổi có dữ liệu đi vào URL:
+When reviewing a change where data flows into a URL:
 
-1. **Xác định source:** query, hash, form, API response, local storage, postMessage hay dữ liệu server?
-2. **Xác định sink:** href, src, action, formAction, script.src, iframe.src, location, window.open, fetch hay CSS url?
-3. **Parse đúng:** dùng URL API và base tin cậy; không nối/tách URL bằng regex.
-4. **Allowlist scheme:** thường chỉ HTTPS cho website; cho phép mailto/tel hoặc data/blob chỉ khi ngữ cảnh và nhu cầu rõ ràng.
-5. **Allowlist host/origin/port:** so sánh canonical hostname/origin; tránh suffix check sai và userinfo gây nhầm.
-6. **Encode đúng thành phần:** URLSearchParams cho query, encodeURIComponent cho một path segment; không encode cả URL.
-7. **Escape HTML attribute:** nếu server render URL vào markup, dùng template auto-escaping hoặc encoder đúng ngữ cảnh sau khi validate URL.
-8. **Không dùng sink nguy hiểm:** tránh innerHTML và nội suy URL vào JavaScript/CSS; dùng DOM property sau validation.
-9. **Chặn open redirect:** dùng route nội bộ allowlist hoặc kiểm tra origin sau URL parse.
-10. **Thêm CSP:** form-action, base-uri, script-src, img-src, connect-src, frame-src theo kiến trúc.
-11. **Xem xét Trusted Types:** bật enforcement cho sink hỗ trợ; không coi đây là URL validator tổng quát.
-12. **Kiểm thử canonicalization:** protocol-relative URL, IDN, userinfo, port, dấu chấm, backslash, percent-encoding và URL tương đối.
+1. **Identify the source:** query, hash, form, API response, local storage, `postMessage`, or server data?
+2. **Identify the sink:** `href`, `src`, `action`, `formAction`, `script.src`, `iframe.src`, `location`, `window.open`, `fetch`, or CSS `url`?
+3. **Parse properly:** use the `URL` API with a trusted base; do not concatenate or split URLs with regex.
+4. **Allowlist scheme:** typically HTTPS only for websites; allow `mailto`/`tel` or `data`/`blob` only when context and business need are explicit.
+5. **Allowlist host/origin/port:** compare canonical hostname/origin; avoid broken suffix checks and misleading userinfo.
+6. **Encode components properly:** `URLSearchParams` for queries, `encodeURIComponent` for a single path segment; never encode the entire URL.
+7. **Escape HTML attributes:** if the server renders a URL into markup, use template auto-escaping or context-appropriate encoders after validating the URL.
+8. **Avoid dangerous sinks:** avoid `innerHTML` and interpolating URLs into JavaScript/CSS; use DOM properties after validation.
+9. **Block open redirects:** use an internal route allowlist or verify origin after URL parsing.
+10. **Add CSP:** `form-action`, `base-uri`, `script-src`, `img-src`, `connect-src`, `frame-src` matching architecture.
+11. **Consider Trusted Types:** enable enforcement for supported sinks; do not treat this as a general URL validator.
+12. **Test canonicalization:** protocol-relative URLs, IDNs, userinfo, ports, dots, backslashes, percent-encoding, and relative URLs.
 
-## 12. Những nhầm lẫn cần tránh
+## 12. Misconceptions to avoid
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “Escape HTML là URL đã an toàn.” | HTML escaping bảo vệ cú pháp markup; scheme/host vẫn phải được validate. |
-| “Chỉ cần chặn chuỗi javascript.” | URL parser có thể chuẩn hóa input; cần parse và allowlist scheme sau parse. |
-| “URL bắt đầu bằng / luôn cùng origin.” | //host/path là protocol-relative và có thể đổi host. |
-| “HTTPS nghĩa là website đáng tin.” | HTTPS bảo vệ kết nối tới hostname; không xác minh thương hiệu hay ý định nghiệp vụ. |
-| “encodeURIComponent toàn bộ URL là an toàn.” | Nó phá cấu trúc URL; chỉ encode giá trị query hoặc path segment phù hợp. |
-| “Gán element.href tự động sanitize.” | DOM property tránh HTML string parsing nhưng vẫn chấp nhận URL scheme theo parser. |
-| “CSP thay allowlist URL.” | CSP giới hạn tải/kết nối; ứng dụng vẫn cần kiểm tra đích theo nghiệp vụ. |
-| “Trusted Types kiểm tra mọi URL.” | Trusted Types bảo vệ một số DOM sink; không thay URL validation tổng quát. |
-| “URL fragment không quan trọng vì không gửi lên server.” | Fragment vẫn có thể là source cho DOM-based XSS hoặc redirect phía client. |
-| “Cùng origin nghĩa là mọi URL đều được phép.” | Cùng origin không thay authorization, route policy hay kiểm tra dữ liệu. |
+| "Escaping HTML makes the URL safe." | HTML escaping protects markup syntax; scheme/host must still be validated. |
+| "Just blocking the string `javascript` is enough." | The URL parser can normalize input; parse and allowlist schemes after parsing. |
+| "A URL starting with `/` is always same-origin." | `//host/path` is protocol-relative and can switch hosts. |
+| "HTTPS means the website is trustworthy." | HTTPS protects the connection to the hostname; it does not verify brand or business intent. |
+| "`encodeURIComponent` on the entire URL is safe." | It breaks URL structure; encode only query values or appropriate path segments. |
+| "Assigning `element.href` automatically sanitizes." | DOM properties avoid HTML string parsing yet still accept URL schemes allowed by the parser. |
+| "CSP replaces URL allowlists." | CSP restricts loading/connections; the app must still validate destinations for business rules. |
+| "Trusted Types checks all URLs." | Trusted Types protects specific DOM sinks; it does not replace general URL validation. |
+| "URL fragments don't matter because they aren't sent to the server." | Fragments can still serve as sources for client-side DOM-based XSS or redirects. |
+| "Same-origin means every URL is permitted." | Same-origin does not replace authorization, route policy, or data validation. |
 
-## 13. Câu hỏi tự đánh giá
+## 13. Self-assessment questions
 
-**Câu 1.** Vì sao HTML attribute escaping không đủ để bảo vệ a href?
+**Question 1.** Why is HTML attribute escaping insufficient to protect `a href`?
 
-**Gợi ý trả lời:** Nó giữ đúng cú pháp attribute nhưng không quyết định scheme/host có được phép hay không. URL scheme nguy hiểm vẫn cần bị từ chối sau khi parse.
+**Suggested answer:** It preserves attribute syntax, yet does not decide whether the scheme/host is permitted. Dangerous URL schemes must still be rejected after parsing.
 
-**Câu 2.** //attacker.example/path được parse với base HTTPS có protocol nào và origin nào?
+**Question 2.** Which protocol and origin does `//attacker.example/path` have when parsed against an HTTPS base?
 
-**Gợi ý trả lời:** Nó kế thừa scheme HTTPS của base nhưng dùng host attacker.example, nên origin khác.
+**Suggested answer:** It inherits the HTTPS scheme from the base while using host `attacker.example`, resulting in a different origin.
 
-**Câu 3.** Vì sao không dùng hostname.endsWith('example.com') để allowlist?
+**Question 3.** Why should `hostname.endsWith('example.com')` not be used for allowlisting?
 
-**Gợi ý trả lời:** Hostname như attacker-example.com cũng có suffix đó. Cần so sánh chính xác hoặc suffix có ranh giới nhãn sau canonicalization.
+**Suggested answer:** A hostname such as `attacker-example.com` also has that suffix. Compare exact values or suffixes with label boundaries after canonicalization.
 
-**Câu 4.** URLSearchParams giúp tránh lỗi nào?
+**Question 4.** Which flaw does `URLSearchParams` help avoid?
 
-**Gợi ý trả lời:** Nó serialize giá trị query đúng quy tắc, tránh dữ liệu chứa & hoặc = làm thay đổi cấu trúc query.
+**Suggested answer:** It serializes query values properly, preventing data containing `&` or `=` from altering the query structure.
 
-**Câu 5.** CSP form-action 'self' có thay thế CSRF token không?
+**Question 5.** Does CSP `form-action 'self'` replace CSRF tokens?
 
-**Gợi ý trả lời:** Không. CSP giới hạn đích form do browser thực thi; server vẫn cần xác minh ý định request, session và quyền.
+**Suggested answer:** No. CSP restricts form targets enforced by the browser; the server must still verify request intent, session, and permissions.
 
-**Câu 6.** Trusted Types có tự chặn open redirect không?
+**Question 6.** Does Trusted Types automatically block open redirects?
 
-**Gợi ý trả lời:** Không. Open redirect cần URL parsing, allowlist origin/route và validation theo mục đích; Trusted Types chỉ bảo vệ một số DOM sink.
+**Suggested answer:** No. Open redirects require URL parsing, origin/route allowlists, and purpose-specific validation; Trusted Types only protects certain DOM sinks.
 
-**Câu 7.** Vì sao URL fragment vẫn cần được xem là dữ liệu không tin cậy?
+**Question 7.** Why must URL fragments still be treated as untrusted data?
 
-**Gợi ý trả lời:** Fragment không gửi trong HTTP request nhưng JavaScript có thể đọc location.hash và đưa vào DOM hoặc navigation sink, tạo DOM XSS/open redirect.
+**Suggested answer:** Fragments are not sent in HTTP requests, yet JavaScript can read `location.hash` and pass it into DOM or navigation sinks, causing DOM XSS or open redirects.
 
-## Tài liệu tham khảo
+## References
 
 - OWASP — [Cross Site Scripting Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html), [DOM based XSS Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/DOM_based_XSS_Prevention_Cheat_Sheet.html).
 - OWASP — [Unvalidated Redirects and Forwards Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html).

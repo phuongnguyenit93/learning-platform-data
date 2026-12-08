@@ -1,86 +1,86 @@
-# Quy ước tên index theo miền dữ liệu, môi trường và phiên bản trong Elasticsearch
+# Index Naming Conventions by Data Domain, Environment, and Version in Elasticsearch
 
-## 1. Vì sao quy ước đặt tên index là một quyết định kiến trúc?
+## 1. Why Is Index Naming Convention an Architectural Decision?
 
-Trong chương **Index và alias** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, chúng ta thiết kế tên index sao cho người phát triển và vận hành nhìn vào tên có thể hiểu **dữ liệu thuộc miền nào, chạy ở môi trường nào, đang dùng phiên bản schema nào**. Đây là nền tảng cho cách tổ chức mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search, quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối từ Java hoặc Spring Data Elasticsearch.
+In the **Indexes and Aliases** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, we design index names so developers and operators can tell at a glance **which domain owns the data, which environment it runs in, and which schema version it uses**. This underpins how mappings, analyzers, Query DSL, relevance scoring, aggregations, vector search, shard management, query optimization, security, backups, and Java or Spring Data Elasticsearch integration are organized.
 
-Ví dụ một sàn thương mại điện tử cần lưu sản phẩm, đơn hàng, bài đánh giá và log truy cập. Nếu đặt tên chung chung như `products`, `index1`, `new-products` hay `products-final-v2-new`, người dùng khó biết index nào thuộc production, index nào chỉ thử nghiệm và index nào đang được ứng dụng đọc hoặc ghi. Sai lầm khi tạo template, chạy `_reindex` hay xóa index có thể ảnh hưởng nhầm dữ liệu.
+Consider an e-commerce platform storing products, orders, reviews, and access logs. Generic names like `products`, `index1`, `new-products`, or `products-final-v2-new` make it hard to know which index is production, which is purely experimental, and which is actively read or written by applications. Mistakes when creating templates, running `_reindex`, or deleting indices can hit the wrong data.
 
-Ngược lại, tên có quy ước nhất quán giúp:
+Conversely, a consistent naming convention helps you:
 
-- Xác định **ngữ cảnh** của index nhanh trong CAT API, log và dashboard.
-- Hạn chế tạo nhầm index giữa `dev`, `stg` và `prod`.
-- Gắn template, quyền và chính sách vòng đời bằng pattern dễ kiểm soát.
-- Giữ tên **alias** ổn định cho ứng dụng khi thay đổi physical index hoặc mapping.
-- Theo dõi thế hệ dữ liệu khi dùng rollover hoặc reindex, tránh lẫn **schema version** với **generation**.
+- Identify an index's **context** quickly in CAT APIs, logs, and dashboards.
+- Reduce accidental index creation across `dev`, `stg`, and `prod`.
+- Attach templates, permissions, and lifecycle policies with predictable patterns.
+- Keep **alias** names stable for applications when replacing physical indices or mappings.
+- Track data generations during rollover or reindexing without mixing up **schema version** and **generation**.
 
-Điểm cần nắm: Elasticsearch có các **ràng buộc cú pháp tên** do hệ thống áp dụng, nhưng **không áp đặt một thứ tự bắt buộc của domain, environment và version** cho index nghiệp vụ. Quy ước ở bài này là **đề xuất thiết kế nội bộ**, có thể điều chỉnh theo nhu cầu tổ chức.
+Key point: Elasticsearch enforces system-level **name syntax constraints**, yet **does not dictate a mandatory ordering of domain, environment, and version** for business indices. The convention in this lesson is an **internal design proposal** that can be adapted to organizational needs.
 
-## 2. Ba tầng tên: index vật lý, alias logic và tên dữ liệu thời gian
+## 2. Three Naming Layers: Physical Index, Logical Alias, and Time-Series Name
 
-Một ứng dụng có thể tương tác với index thông qua tên index thật hoặc alias. Trong hệ thống lớn, nên tách **tên vật lý** khỏi **tên ổn định mà ứng dụng sử dụng**.
+Applications can interact with indices via concrete index names or aliases. In large systems, separate **physical names** from **the stable names applications use**.
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| **Physical index** | Nơi dữ liệu và shard được lưu thực tế; có mapping và settings cụ thể. | `catalog-products-prod-v001-000001` |
-| **Read alias** | Tên truy vấn ổn định, có thể chuyển đến index mới. | `catalog-products-prod-read` |
-| **Write alias** | Tên ghi ổn định, chỉ rõ đích ghi hợp lệ. | `catalog-products-prod-write` |
-| **Index template** | Áp dụng mapping/settings theo `index_patterns` khi tạo index. | `catalog-products-prod-v001-template` |
-| **Data stream** | Tên logic cho tập dữ liệu theo thời gian có backing indices được quản lý. | `logs-nginx.access-prod` |
+| **Physical index** | Where data and shards actually live; has concrete mappings and settings. | `catalog-products-prod-v001-000001` |
+| **Read alias** | Stable query name that can switch to a new index. | `catalog-products-prod-read` |
+| **Write alias** | Stable write name pointing unambiguously to a valid write target. | `catalog-products-prod-write` |
+| **Index template** | Applies mappings/settings by `index_patterns` on index creation. | `catalog-products-prod-v001-template` |
+| **Data stream** | Logical name for time-based datasets with managed backing indices. | `logs-nginx.access-prod` |
 
-Ví dụ luồng ứng dụng:
+Example application flow:
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng Java / Spring Data"] --> R["Alias: catalog-products-prod-read"]
+    A["Java / Spring Data Application"] --> R["Alias: catalog-products-prod-read"]
     A --> W["Alias: catalog-products-prod-write"]
     R --> P["Physical index: catalog-products-prod-v001-000001"]
     W --> P
     P --> S["Primary / replica shards"]
 ```
 
-Khi cần chuyển mapping sang phiên bản mới, có thể tạo `catalog-products-prod-v002-000001`, reindex dữ liệu rồi chuyển alias. Ứng dụng vẫn gọi các tên `-read` và `-write`.
+When migrating mappings to a new version, you can create `catalog-products-prod-v002-000001`, reindex data, and switch aliases. Applications continue calling the `-read` and `-write` names.
 
-**Alias không nhân bản document, không tự thay đổi mapping và không cấp quyền truy cập.** Nó chỉ là tên logic trỏ tới index hoặc data stream theo quy tắc của Elasticsearch.
+**Aliases do not duplicate documents, do not alter mappings automatically, and do not grant access rights.** They are logical pointers to indices or data streams under Elasticsearch rules.
 
-## 3. Ràng buộc tên index của Elasticsearch
+## 3. Elasticsearch Index Naming Constraints
 
-Trước khi đặt quy ước, cần phân biệt **quy định kỹ thuật bắt buộc** với **khuyến nghị nội bộ**.
+Before establishing conventions, distinguish **mandatory technical rules** from **internal team recommendations**.
 
-Theo Create Index API của Elasticsearch:
+Per the Elasticsearch Create Index API:
 
-| Quy tắc kỹ thuật | Ví dụ và hệ quả |
+| Technical Rule | Examples and Consequences |
 |---|---|
-| Tên index phải là **chữ thường**. | `Catalog-Products` không hợp lệ; dùng `catalog-products`. |
-| Không chứa dấu gạch chéo ngược (backslash), `/`, `*`, `?`, `"`, `<`, `>`, dấu gạch đứng (vertical bar), dấu cách, `,`, `#` hoặc `:`. | Không dùng `products/prod`, `products prod`, `products:prod`. |
-| Không bắt đầu bằng `-`, `_` hoặc `+`. | `_catalog-products` không hợp lệ. |
-| Không được là `.` hoặc `..`. | Không dùng tên là dấu chấm đơn/đôi. |
-| Tối đa **255 byte** theo UTF-8. | Ký tự nhiều byte làm giới hạn thực tế ngắn hơn 255 ký tự. |
-| Tên bắt đầu bằng dấu `.` dành cho mục đích đặc biệt/hidden/system, không nên sử dụng cho index nghiệp vụ thông thường. | Tránh đặt `.catalog-products-prod`. |
+| Index names must be **lowercase**. | `Catalog-Products` is invalid; use `catalog-products`. |
+| Cannot contain backslash, `/`, `*`, `?`, `"`, `<`, `>`, vertical bar (`\|`), space, `,`, `#`, or `:`. | Do not use `products/prod`, `products prod`, `products:prod`. |
+| Cannot start with `-`, `_`, or `+`. | `_catalog-products` is invalid. |
+| Cannot be `.` or `..`. | Do not name an index single or double dot. |
+| Maximum **255 bytes** in UTF-8. | Multi-byte characters reduce the character limit below 255. |
+| Names starting with `.` are reserved for special/hidden/system purposes and should not be used for normal business indices. | Avoid naming an index `.catalog-products-prod`. |
 
-Elasticsearch có thể bổ sung quy tắc hoặc giới hạn theo phiên bản/loại tài nguyên; khi triển khai phải kiểm tra Create Index API phù hợp với cluster thực tế. **Chữ thường và độ dài hợp lệ chưa đủ để bảo đảm quy ước dễ vận hành.**
+Elasticsearch may enforce additional rules or limits depending on version or resource type; validate against the Create Index API on your target cluster when deploying. **Lowercase and valid length alone do not guarantee an operationally clean convention.**
 
-Đề xuất tập ký tự nội bộ nghiêm ngặt hơn:
+Stricter internal character set recommendation:
 
 ```text
-Cho tên index nghiệp vụ:
-  - chỉ dùng a-z, 0-9 và dấu gạch ngang "-"
-  - token không rỗng, không chứa dấu cách hoặc dấu tiếng Việt
-  - không để liên tiếp "--"; không bắt đầu/kết thúc bằng "-"
-  - dùng tên ngắn có nghĩa, không dùng "new", "final", "tmp2" trong production
+For business index names:
+  - use only a-z, 0-9, and hyphen "-"
+  - non-empty tokens, no spaces or Vietnamese diacritics
+  - no consecutive "--"; do not start or end with "-"
+  - use short meaningful names; avoid "new", "final", "tmp2" in production
 ```
 
-Đây là **quy tắc tổ chức tự chọn**, không phải regex bắt buộc của Elasticsearch. Chẳng hạn Elasticsearch có thể cho phép một số dấu câu hợp lệ khác, nhưng hạn chế bảng chữ cái giúp tên dễ đọc trong API, file cấu hình và script.
+This is a **self-imposed organizational standard**, not an Elasticsearch-enforced regex. For instance, Elasticsearch permits certain other punctuation marks, yet restricting the alphabet keeps names clean in APIs, config files, and scripts.
 
-## 4. Quy ước vật lý đề xuất: domain, dataset, environment, schema version, generation
+## 4. Proposed Physical Convention: Domain, Dataset, Environment, Schema Version, Generation
 
-Đối với **regular index** chứa dữ liệu nghiệp vụ, bài học chọn quy ước:
+For **regular indices** holding business data, this lesson adopts the convention:
 
 ```text
 <domain>-<dataset>-<env>-v<schema_version>-<generation>
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 catalog-products-dev-v001-000001
@@ -91,36 +91,36 @@ orders-events-prod-v001-000001
 billing-invoices-prod-v003-000001
 ```
 
-Giải thích từng phần:
+Component breakdown:
 
-| Phần | Ý nghĩa | Giá trị minh họa | Quy ước nhóm đề xuất |
+| Part | Meaning | Sample Values | Recommended Team Rule |
 |---|---|---|---|
-| `domain` | Miền nghiệp vụ sở hữu dữ liệu. | `catalog`, `orders`, `billing` | Một tên nhất quán theo bounded context; tránh đồng nghĩa như `sale`/`sales`. |
-| `dataset` | Loại document hoặc tập dữ liệu có chung mục đích. | `products`, `events`, `invoices` | Không lấy tên class Java hay tên API làm nguồn chân lý. |
-| `env` | Môi trường vận hành. | `dev`, `stg`, `prod` | Dùng bộ mã cố định; không trộn `production`/`prd`/`prod`. |
-| `v<schema_version>` | Phiên bản **hợp đồng dữ liệu/mapping** được quản lý. | `v001`, `v002` | Tăng có chủ đích khi cần thay đổi hoặc triển khai schema song song. |
-| `generation` | Số thứ tự **physical index** trong cùng họ tên; hữu ích cho rollover. | `000001`, `000002` | Sử dụng chữ số, có zero-padding để dễ đọc và tương thích rollover. |
+| `domain` | Business domain owning the data. | `catalog`, `orders`, `billing` | One consistent name per bounded context; avoid synonyms like `sale`/`sales`. |
+| `dataset` | Document type or dataset sharing a purpose. | `products`, `events`, `invoices` | Do not treat Java class names or API endpoint names as the source of truth. |
+| `env` | Operating environment. | `dev`, `stg`, `prod` | Use a fixed code set; never mix `production`/`prd`/`prod`. |
+| `v<schema_version>` | Managed **data contract/mapping version**. | `v001`, `v002` | Increment deliberately when schema changes or parallel schemas are needed. |
+| `generation` | Sequential **physical index** number within the same family; useful for rollover. | `000001`, `000002` | Digits with zero-padding for readability and rollover compatibility. |
 
-Những token trên nên có một **bảng từ vựng chung** được đội ngũ sở hữu: không để hai nhóm cùng tạo `catalog-products-prod` với ngữ nghĩa khác nhau.
+These tokens should come from a **shared team vocabulary**: never let two teams both create `catalog-products-prod` with conflicting meanings.
 
-Trong quy ước cố định năm thành phần, nên dùng token `domain` và `dataset` không chứa dấu `-` để hệ thống đọc tên không bị mơ hồ. Nếu cần miền hoặc dataset đa từ, định nghĩa bảng ánh xạ một token đã thống nhất (ví dụ `payment`, `orderitems`) **hoặc** thiết kế dấu phân tách/cấu trúc tên khác có tài liệu rõ ràng. Không dùng một regex tự phát đoán vị trí trường trong chuỗi có nhiều dấu gạch ngang.
+In a fixed five-part convention, keep `domain` and `dataset` tokens free of `-` so parsers do not misread segments. If a domain or dataset is multi-word, define an agreed single-token mapping (e.g., `payment`, `orderitems`) **or** document a different delimiter/structure clearly. Never rely on ad-hoc regex guessing token boundaries across arbitrary hyphens.
 
-### 4.1. Vì sao domain đứng trước dataset?
+### 4.1. Why Does Domain Come Before Dataset?
 
-Domain thể hiện người sở hữu và ranh giới nghiệp vụ: `catalog-products` và `billing-invoices` thuộc những nhóm có dữ liệu, mapping và quyền khác nhau. Prefix theo domain giúp tìm index bằng pattern rõ ràng và giao trách nhiệm.
+Domain denotes ownership and business boundaries: `catalog-products` and `billing-invoices` belong to teams with distinct data, mappings, and permissions. Prefixing by domain makes pattern-based discovery and ownership assignment straightforward.
 
-Ví dụ:
+Example:
 
 ```http
 GET /_cat/indices/catalog-*-prod-*?v
 GET /_cat/indices/billing-*-prod-*?v
 ```
 
-Đây là **truy vấn quan sát**, không nên dùng wildcard rộng trong các yêu cầu xóa/cập nhật settings. Pattern tìm kiếm theo tên không tự tạo ra cơ chế bảo mật giữa các domain.
+These are **read-only inspection queries**; never use broad wildcards in delete or settings-update requests. Name-pattern matching does not create a security boundary between domains.
 
-### 4.2. Vì sao environment phải xuất hiện rõ?
+### 4.2. Why Must Environment Appear Explicitly?
 
-Cùng một tập sản phẩm nhưng môi trường dev có thể chứa dữ liệu giả lập, trong khi prod chứa dữ liệu thật. Nếu cluster dùng chung, suffix/prefix môi trường giúp giảm rủi ro ghi nhầm, giúp template và dashboard chọn đúng index.
+The same product schema might hold synthetic data in dev and live data in prod. On shared clusters, an environment token lowers the risk of writing to the wrong target and helps templates and dashboards select the right indices.
 
 ```text
 catalog-products-dev-v001-000001
@@ -128,27 +128,27 @@ catalog-products-stg-v001-000001
 catalog-products-prod-v001-000001
 ```
 
-Tuy nhiên, **tên có `prod` không bảo đảm dữ liệu được cô lập**. Với yêu cầu an toàn nghiêm ngặt, tách cluster/project phù hợp và áp dụng Elasticsearch security roles, index privileges, API key, network policy. Không xem tên index là hàng rào chống truy cập.
+However, **having `prod` in the name does not isolate data**. For strict security requirements, separate physical clusters/projects appropriately and enforce Elasticsearch security roles, index privileges, API keys, and network policies. Never treat index names as access barriers.
 
-Nếu mỗi môi trường dùng **cluster vật lý hoàn toàn riêng**, có thể cân nhắc lược bỏ `env` trong physical name. Phải quyết định nhất quán cho toàn tổ chức; không dùng nửa số index có env và nửa số index không có env trong cùng một chuẩn mà thiếu lý do.
+If each environment runs on a **completely isolated physical cluster**, you may consider omitting `env` from physical names. Decide consistently across the organization; never have half of your indices include `env` and half omit it without documented justification.
 
-### 4.3. Schema version khác Elasticsearch version
+### 4.3. Schema Version vs. Elasticsearch Version
 
-`v001` là **phiên bản logic của mapping/hợp đồng dữ liệu**, không phải Elasticsearch 8.x/9.x, phiên bản Maven, phiên bản ứng dụng hoặc số lần deploy.
+`v001` is the **logical version of the mapping/data contract**, not Elasticsearch 8.x/9.x, Maven artifact versions, application versions, or deploy counters.
 
-Ví dụ:
+Example:
 
-- `v001`: document có `name` kiểu `text`, `price_vnd` kiểu `long`.
-- `v002`: chuyển mô hình index cho tên đa ngôn ngữ hoặc thay analyzer/multi-fields theo yêu cầu tìm kiếm mới.
-- Cả `v001` và `v002` có thể đồng thời tồn tại trên **cùng cluster Elasticsearch**, để kiểm thử và chuyển đổi có kiểm soát.
+- `v001`: documents have `name` as `text` and `price_vnd` as `long`.
+- `v002`: moves to multilingual indexing or changes analyzers/multi-fields for new search requirements.
+- Both `v001` and `v002` can coexist on the **same Elasticsearch cluster** for testing and controlled cutover.
 
-Không cần tăng schema version mỗi khi thêm một document hoặc triển khai lại ứng dụng. Cần đánh giá tăng khi có **thay đổi không tương thích hoặc bắt buộc reindex**, chẳng hạn thay kiểu field đã tồn tại hay đổi cách phân tích dữ liệu cần xây lại inverted index. Một số cập nhật mapping/settings có thể thực hiện tại chỗ và không nhất thiết phải tăng tên phiên bản; quyết định dựa trên hợp đồng dữ liệu, khả năng tương thích và chiến lược triển khai.
+Do not bump the schema version every time a document is added or an app is redeployed. Bump it only for **breaking changes or changes requiring reindex**, such as changing an existing field's type or changing analysis requiring rebuilding the inverted index. Some mapping/settings additions can happen in place without bumping the version; decide based on data contracts, compatibility, and deployment strategy.
 
-### 4.4. Generation khác schema version
+### 4.4. Generation vs. Schema Version
 
-`000001` là số thứ tự index trong một họ tên. Khi dùng **alias-based rollover**, Elasticsearch có thể tạo `...-000002`, `...-000003` bằng cách tăng suffix số. Generation tăng do cần index mới theo kích thước/thời gian/điều kiện rollover; **không mặc nhiên có mapping mới**.
+`000001` is the sequential index number within a name family. With **alias-based rollover**, Elasticsearch can create `...-000002`, `...-000003` by incrementing the numeric suffix. Generation increments when a new index is needed due to size/time/rollover thresholds; **it does not imply a new mapping**.
 
-Ví dụ:
+Example:
 
 ```text
 catalog-products-prod-v001-000001   <- schema v001, generation 1
@@ -156,15 +156,15 @@ catalog-products-prod-v001-000002   <- schema v001, generation 2
 catalog-products-prod-v002-000001   <- schema v002, generation 1
 ```
 
-Ba tên này không biểu thị cùng một chuyển đổi:
+These three transitions do not mean the same thing:
 
-- `v001-000001 → v001-000002` thường là **rollover hoặc thay index vật lý trong cùng schema**.
-- `v001-000001 → v002-000001` là **thay phiên bản schema**, thường cần tạo mapping đích và chuyển dữ liệu.
-- `v002-000001 → v002-000002` là rollover ở **schema v002**, không phải `v003`.
+- `v001-000001 → v001-000002` is normally a **rollover or physical index rotation within the same schema**.
+- `v001-000001 → v002-000001` is a **schema version change**, usually requiring new target mappings and data migration.
+- `v002-000001 → v002-000002` is a rollover under **schema v002**, not `v003`.
 
-## 5. Tên alias: ổn định, trung lập với phiên bản
+## 5. Alias Names: Stable and Version-Neutral
 
-Nếu ứng dụng luôn gọi tên physical index, mỗi lần thay schema hoặc rollover phải sửa cấu hình và đồng bộ deployment. Alias giúp giữ hợp đồng truy cập ổn định:
+If applications reference physical index names directly, every schema change or rollover forces config updates and coordinated deployments. Aliases keep the access contract stable:
 
 ```text
 Physical index: catalog-products-prod-v001-000001
@@ -172,24 +172,24 @@ Read alias:     catalog-products-prod-read
 Write alias:    catalog-products-prod-write
 ```
 
-**Không đặt schema version trong alias ổn định** nếu mục tiêu là chuyển sang mapping mới mà ứng dụng không cần đổi tên API. Ví dụ `catalog-products-prod-read-v001` buộc client đổi theo schema; đó có thể là alias tương thích tạm thời nhưng không nên là điểm truy cập mặc định lâu dài.
+**Do not put schema versions in stable aliases** if the goal is migrating mappings without changing application API names. For example, `catalog-products-prod-read-v001` forces clients to switch names on schema upgrades; it may serve as a temporary compatibility alias, not a permanent default endpoint.
 
-Alias có thể trỏ đến **một hoặc nhiều index**. Với alias trỏ đến nhiều index, ghi cần một `is_write_index: true` hợp lệ; nếu không xác định write index, Elasticsearch từ chối request ghi. Nếu index alias chỉ trỏ một index, nó có thể là write index ngầm định, nhưng nên đặt tường minh trong hệ thống vận hành.
+An alias can point to **one or more indices**. When an alias points to multiple indices, writes require a valid `is_write_index: true`; if no write index is designated, Elasticsearch rejects writes. When an index alias points to a single index, it may act as an implicit write index, though declaring it explicitly is better operational practice.
 
-| Tình huống | Read alias | Write alias |
+| Scenario | Read Alias | Write Alias |
 |---|---|---|
-| Một index hiện hành | Trỏ một index. | Trỏ một index có `is_write_index: true`. |
-| Đang migration schema | Có thể giữ trên index cũ khi đối chiếu index mới. | Chỉ sang index cũ cho đến điểm cutover đã kiểm soát. |
-| Alias-based rollover | Có thể trỏ nhiều generation nếu muốn tìm toàn bộ dữ liệu lịch sử. | Trỏ generation mới nhất; phải chọn write index. |
-| Đã hoàn tất cutover | Trỏ index mới; kiểm tra kết quả và quyền. | Trỏ index mới; ghi tiếp từ đây. |
+| Single active index | Points to one index. | Points to one index with `is_write_index: true`. |
+| Schema migration in progress | Can stay on old index while validating new index. | Points to old index until controlled cutover. |
+| Alias-based rollover | Can span multiple generations if searching all historical data. | Points to latest generation; must designate write index. |
+| Cutover completed | Points to new index; verify results and permissions. | Points to new index; new writes continue here. |
 
-**Lưu ý:** alias không phải lớp cô lập bảo mật. Filter trên alias có thể hạn chế kết quả khi dùng Query DSL nhưng **không áp dụng khi lấy document trực tiếp bằng ID**, và không thay thế security roles/document-level security.
+**Note:** aliases are not a security isolation layer. Alias filters can constrain Query DSL results, yet **they do not apply when fetching a document directly by ID** and do not replace security roles or document-level security.
 
-## 6. Thực hành tạo index có tên chuẩn và gắn alias
+## 6. Hands-on: Creating a Standard-Named Index with Aliases
 
-Ví dụ dưới đây dùng **Kibana Dev Tools Console**, chỉ thực hành trên một cluster có quyền tạo index và quản lý alias. Tên `catalog-products-dev-v001-000001` dành cho lab, không đụng tới dữ liệu production. Nếu tên đã tồn tại, kiểm tra tài nguyên hiện có hoặc chọn một tên lab chưa sử dụng; không tự ý ghi đè/xóa.
+The example below uses **Kibana Dev Tools Console**; run only on a cluster where you have index creation and alias management privileges. `catalog-products-dev-v001-000001` is for lab use and does not touch production data. If that name already exists, inspect existing resources or pick an unused lab name; never overwrite or delete blindly.
 
-### Bước 1: Tạo physical index
+### Step 1: Create the Physical Index
 
 ```http
 PUT /catalog-products-dev-v001-000001
@@ -221,9 +221,9 @@ PUT /catalog-products-dev-v001-000001
 }
 ```
 
-Một primary và không replica phù hợp **chỉ để đơn giản hóa lab một data node**. Trong hệ thống production, số shard/replica phải theo tải và yêu cầu chịu lỗi. Kiểu `name` là `text` để tìm toàn văn; `name.raw`, `sku`, `category` là `keyword` cho lọc/aggregation chính xác.
+One primary and zero replicas are used **solely to keep a single-data-node lab simple**. In production, size shards and replicas for load and fault tolerance. `name` is `text` for full-text search; `name.raw`, `sku`, and `category` are `keyword` for exact filtering and aggregation.
 
-### Bước 2: Ghi qua write alias, đọc qua read alias
+### Step 2: Write via the Write Alias, Read via the Read Alias
 
 ```http
 PUT /catalog-products-dev-write/_doc/p001?refresh=wait_for
@@ -245,9 +245,9 @@ GET /catalog-products-dev-read/_search
 }
 ```
 
-Yêu cầu ghi gửi tới `catalog-products-dev-write`; phản hồi có `_index` là tên **index vật lý** `catalog-products-dev-v001-000001`. Yêu cầu tìm kiếm qua read alias trả về các hit từ index mà alias đang trỏ.
+The write request targets `catalog-products-dev-write`; the response shows `_index` as the **physical index** `catalog-products-dev-v001-000001`. Searching via the read alias returns hits from the underlying index it points to.
 
-### Bước 3: Kiểm tra alias và tên đích
+### Step 3: Verify Aliases and Target Names
 
 ```http
 GET /_alias/catalog-products-dev-read
@@ -256,13 +256,13 @@ GET /_cat/aliases/catalog-products-dev-*?v
 GET /_cat/indices/catalog-products-dev-*?v
 ```
 
-Nếu lệnh `GET /_alias/...` trả `404`, alias chưa tồn tại hoặc tên sai. Nếu write alias trỏ nhiều index mà không có một write index rõ ràng, thao tác ghi sẽ không được định tuyến như mong muốn.
+If `GET /_alias/...` returns `404`, the alias does not exist or the name is wrong. If a write alias points to multiple indices without one unambiguous write index, writes will not route as intended.
 
-## 7. Reindex và chuyển alias khi schema thay đổi
+## 7. Reindexing and Switching Aliases on Schema Changes
 
-Giả sử schema `v002` thêm `tags` và thay đổi cách tổ chức các field. Đây là ví dụ quy trình **tạo index mới, reindex và đổi alias** để giữ nguyên tên ứng dụng. Các lệnh dùng ở **môi trường dev của bài lab**, và giả định physical index cũ có tên `catalog-products-dev-v001-000001`.
+Suppose schema `v002` adds `tags` and revises field structure. Below is a workflow for **creating a new index, reindexing, and switching aliases** while keeping application names unchanged. Commands target the **lab dev environment** and assume the old physical index is `catalog-products-dev-v001-000001`.
 
-### Bước 1: Tạo physical index v002 với mapping mới
+### Step 1: Create Physical Index `v002` with the New Mapping
 
 ```http
 PUT /catalog-products-dev-v002-000001
@@ -289,9 +289,9 @@ PUT /catalog-products-dev-v002-000001
 }
 ```
 
-Trong ví dụ này, chỉ thêm `tags` thường **không bắt buộc** phải reindex hoặc tăng phiên bản. Ta chủ động tạo `v002` để minh họa cutover. Trong thực tế, nên gắn phiên bản mới với thay đổi schema/analyzer thực sự cần migration, tránh tạo index mới không cần thiết.
+In this example, simply adding `tags` does **not normally require** reindexing or bumping the version. We intentionally create `v002` to demonstrate cutover. In practice, reserve new schema versions for changes that genuinely require migration to avoid unnecessary index churn.
 
-### Bước 2: Copy dữ liệu qua Reindex API
+### Step 2: Copy Data via the Reindex API
 
 ```http
 POST /_reindex?refresh=true
@@ -305,7 +305,7 @@ POST /_reindex?refresh=true
 }
 ```
 
-**Reindex không tự sao chép mapping/settings của index nguồn**, vì vậy index đích phải được tạo với mapping và settings dự định trước. Reindex đọc document từ nguồn và ghi vào đích theo cấu hình; với nhiều dữ liệu có thể chạy bất đồng bộ bằng `wait_for_completion=false` và theo dõi task.
+**Reindex does not automatically copy the source index's mappings/settings**, so the destination index must be created beforehand with the intended mappings and settings. Reindex reads documents from the source and writes them to the destination per configuration; for large datasets, run asynchronously with `wait_for_completion=false` and monitor the task.
 
 ```http
 GET /catalog-products-dev-v001-000001/_count
@@ -316,13 +316,13 @@ GET /catalog-products-dev-v002-000001/_search
 }
 ```
 
-Số lượng document bằng nhau là điều kiện kiểm tra **cần thiết nhưng chưa đủ**. Cần kiểm tra document mẫu, mapping, kết quả search/aggregation, tính nhất quán ID và các trường nghiệp vụ trước cutover.
+Matching document counts are **necessary but not sufficient**. Inspect sample documents, mappings, search/aggregation outputs, ID consistency, and business fields before cutover.
 
-**Cảnh báo đồng bộ ghi:** nếu ứng dụng vẫn ghi/update/delete vào v001 khi quá trình reindex chạy, v002 có thể thiếu thay đổi đến sau thời điểm reindex đọc dữ liệu. Reindex **không tự đồng bộ liên tục** hai index. Trong production, cần một kế hoạch kiểm soát ghi: tạm dừng ghi trong cửa sổ chuyển đổi, hoặc dual-write/catch-up có kiểm chứng, rồi chốt đồng bộ trước khi đổi alias. Cũng cần chú ý các request ghi đang chạy dở vào index cũ.
+**Write synchronization warning:** if the application continues inserting/updating/deleting in v001 while reindex runs, v002 can miss changes arriving after reindex reads those records. Reindex **does not continuously sync** two indices. In production, establish a write-control plan: pause writes during a cutover window, or run verified dual-write/catch-up, then finalize synchronization before switching aliases. Also account for in-flight write requests targeting the old index.
 
-### Bước 3: Chuyển read/write alias trong một yêu cầu
+### Step 3: Switch Read/Write Aliases in One Request
 
-**Chỉ thực hiện sau khi** dữ liệu mới đã được đối chiếu và các ghi tới index cũ được xử lý theo kế hoạch. Để chuyển cả hai alias sang v002:
+**Proceed only after** the new data is reconciled and writes to the old index are handled per plan. To switch both aliases to v002:
 
 ```http
 POST /_aliases
@@ -357,7 +357,7 @@ POST /_aliases
 }
 ```
 
-Aliases API xử lý các thay đổi alias như một **cập nhật metadata nguyên tử**, giúp tránh trạng thái chuyển dở nếu hành động hợp lệ. Nhưng một yêu cầu nhiều action **có thể có lỗi ở một action và thành công ở action khác** trong một số tình huống; phải kiểm tra `acknowledged`, `errors`, `action_results` của phản hồi và đọc lại mapping alias, không chỉ dựa vào status HTTP.
+The Aliases API processes alias updates as an **atomic metadata update**, avoiding half-switched states when actions are valid. Yet a multi-action request **can still fail on one action and succeed on another** in certain situations; check `acknowledged`, `errors`, and `action_results` in the response and re-read alias mappings rather than trusting HTTP status alone.
 
 ```http
 GET /_alias/catalog-products-dev-read
@@ -368,25 +368,25 @@ GET /catalog-products-dev-read/_search
 }
 ```
 
-Sau cutover, `_index` của kết quả search là `catalog-products-dev-v002-000001`. Các tên alias do ứng dụng gọi giữ nguyên. Tạm giữ index v001 đủ lâu cho việc quan sát và phương án khôi phục đã được phê duyệt; không xóa index cũ ngay khi vừa chuyển.
+After cutover, `_index` in search hits is `catalog-products-dev-v002-000001`. Alias names called by applications stay the same. Retain v001 long enough for observation and an approved recovery plan; do not delete the old index immediately after switching.
 
-### 7.1. Nếu cần rollback thì sao?
+### 7.1. What If Rollback Is Needed?
 
-Chuyển alias **ngược** có thể được thực hiện bằng `POST /_aliases`, nhưng **dữ liệu ghi vào v002 sau cutover không tự quay về v001**. Rollback phải xử lý dữ liệu mới, thứ tự ghi, khả năng tương thích schema và việc đồng bộ ID. Nếu chỉ chuyển alias ngược mà không tính những thay đổi đó, ứng dụng có thể đọc/ghi vào dữ liệu đã cũ.
+Aliases can be switched **back** using `POST /_aliases`, yet **writes accepted by v002 after cutover do not automatically flow back to v001**. A rollback must handle new writes, ordering, schema compatibility, and ID synchronization. Simply flipping the alias back without handling those changes can leave applications reading/writing stale data.
 
-Vì thế alias mang lại khả năng đổi đích truy cập linh hoạt, **không phải cơ chế sao lưu hoặc đồng bộ dữ liệu hai chiều**.
+Thus, aliases provide flexible target switching—**not backups or bidirectional data sync**.
 
-## 8. Rollover: dùng generation `000001`, `000002`
+## 8. Rollover: Using Generations `000001`, `000002`
 
-Với một index đang lớn dần, nhiều hệ thống sử dụng **rollover** để chuyển ghi sang generation mới khi đáp ứng điều kiện kích thước, số document hoặc thời gian. Elasticsearch hỗ trợ rollover target là **alias** hoặc **data stream**.
+For a growing index, many systems use **rollover** to switch writes to a new generation once size, document count, or age conditions are met. Elasticsearch supports rollover targets that are **aliases** or **data streams**.
 
-Trong mô hình alias-based rollover, điều kiện phổ biến gồm:
+In alias-based rollover, common requirements include:
 
-1. Physical index ban đầu có hậu tố số, chẳng hạn `orders-events-prod-v001-000001`.
-2. Alias dùng cho rollover trỏ tới index hiện tại với `is_write_index: true`.
-3. Nếu tích hợp **ILM rollover action**, phải cấu hình `index.lifecycle.name` và `index.lifecycle.rollover_alias` phù hợp với policy; lệnh rollover thủ công không nhất thiết cần policy.
+1. The initial physical index ends with a numeric suffix, e.g., `orders-events-prod-v001-000001`.
+2. The rollover alias points to the current index with `is_write_index: true`.
+3. When integrating with an **ILM rollover action**, configure `index.lifecycle.name` and `index.lifecycle.rollover_alias` matching the policy; manual rollover commands do not strictly require an ILM policy.
 
-Ví dụ thực hành riêng cho **dev**, để tránh lẫn index products với index sự kiện:
+Dedicated **dev** example (keeping event indices separate from product indices):
 
 ```http
 PUT /orders-events-dev-v001-000001
@@ -417,17 +417,17 @@ POST /orders-events-dev-write/_rollover?dry_run=true
 }
 ```
 
-`dry_run=true` cho phép quan sát tên index dự kiến và điều kiện mà không thực hiện rollover. Khi chủ động rollover thật bằng `POST /orders-events-dev-write/_rollover` cùng conditions, Elasticsearch sẽ tạo index `orders-events-dev-v001-000002` khi điều kiện thỏa; index mới trở thành write index. Không suy ra rằng lệnh dry-run làm thay đổi dữ liệu hoặc tạo index.
+`dry_run=true` previews the projected index name and conditions without performing rollover. When executing an actual rollover via `POST /orders-events-dev-write/_rollover` with conditions, Elasticsearch creates `orders-events-dev-v001-000002` when conditions are satisfied, and the new index becomes the write index. Do not assume dry-run changes data or creates an index.
 
-Nếu read alias cần truy vấn **nhiều generation** thì cấu hình read alias phù hợp hoặc sử dụng mô hình data stream. Trong ví dụ này chưa tạo `orders-events-dev-read`; không mặc định rằng write alias luôn bao phủ mọi generation phục vụ truy vấn lịch sử.
+If a read alias must query **multiple generations**, configure a dedicated read alias or use a data stream. This example does not create `orders-events-dev-read`; do not assume the write alias always covers every generation for historical queries.
 
-**Rollover không phải migration schema.** Generation tăng không có nghĩa analyzer hoặc mapping đã đổi. Nếu chuyển `v001` sang `v002`, cần thiết kế mapping mới và cách di chuyển dữ liệu phù hợp.
+**Rollover is not a schema migration.** Incrementing the generation does not mean analyzers or mappings changed. Moving from `v001` to `v002` requires designing the new mapping and an appropriate data migration.
 
-## 9. Khi nào dùng data stream thay cho index và alias?
+## 9. When to Use a Data Stream Instead of Indices and Aliases
 
-Dữ liệu **append-only theo thời gian** như log, metrics, trace hoặc sự kiện thường hợp với **data stream**. Elasticsearch tự quản lý các backing index và rollover. Với loại dữ liệu này, ứng dụng nên nhắm tới tên data stream, không tự đặt tên backing index hoặc suy ra cấu trúc backing index từ tên.
+**Time-based append-only** data such as logs, metrics, traces, or events usually fits **data streams**. Elasticsearch manages backing indices and rollover automatically. For such datasets, applications should target the data stream name rather than naming backing indices manually or inferring structure from backing index names.
 
-Elastic Agent có quy ước thường dùng:
+Elastic Agent uses a common naming convention:
 
 ```text
 <type>-<dataset>-<namespace>
@@ -436,22 +436,22 @@ logs-nginx.access-prod
 metrics-system.cpu-prod
 ```
 
-Ở đây `type` phân loại như logs/metrics, `dataset` mô tả nguồn dữ liệu, `namespace` có thể mã hóa `dev`, `stg`, `prod` hoặc nhóm nghiệp vụ. Với quy ước Elastic Agent, `dataset` và `namespace` có những hạn chế riêng (chẳng hạn không chứa dấu `-`); phải kiểm tra tài liệu tương ứng trước khi chuẩn hóa.
+Here `type` categorizes logs/metrics, `dataset` describes the source, and `namespace` can encode `dev`, `stg`, `prod`, or business group. Under Elastic Agent conventions, `dataset` and `namespace` have specific restrictions (such as disallowing `-`); consult the corresponding documentation before standardizing.
 
-Một data stream cần index template phù hợp và mỗi document phải có `@timestamp` kiểu ngày; backing indices có tên nội bộ thường giống `.ds-<data-stream>-<yyyy.MM.dd>-<generation>`. **Mẫu tên backing index là chi tiết triển khai; không được tự tạo, đổi tên hoặc suy luận nghiệp vụ từ nó.**
+A data stream requires a matching index template and a `@timestamp` date field on every document; internal backing indices typically follow `.ds-<data-stream>-<yyyy.MM.dd>-<generation>`. **Backing index name formats are implementation details; never manually create, rename, or infer business logic from them.**
 
-| Loại dữ liệu | Lựa chọn thường phù hợp | Cách đặt tên cần ưu tiên |
+| Data Type | Typical Choice | Preferred Naming Approach |
 |---|---|---|
-| Danh mục sản phẩm, khách hàng, tồn kho thường xuyên update/delete | Regular index + read/write aliases. | Physical name chứa domain/env/schema/generation; alias ổn định. |
-| Log sự kiện, metrics append-only | Data stream và lifecycle. | Tên stream theo `type-dataset-namespace` khi dùng ecosystem Elastic Agent. |
-| Dữ liệu chu kỳ cần rollover nhưng có nhiều update theo ID | Có thể cân nhắc index alias và write index thay vì data stream. | Numeric suffix cho index nếu muốn rollover tự động. |
-| Kết quả reindex mapping mới | Index vật lý phiên bản mới, cùng alias sau migration. | `v002` thể hiện schema version, không đổi alias ứng dụng. |
+| Product catalog, customers, inventory with frequent updates/deletes | Regular index + read/write aliases. | Physical name includes domain/env/schema/generation; stable aliases. |
+| Append-only event logs, metrics | Data stream and lifecycle. | Stream named `<type>-<dataset>-<namespace>` when aligned with Elastic Agent ecosystem. |
+| Periodic data needing rollover but heavy ID-based updates | Consider index alias + write index instead of data stream. | Numeric suffix on indices if automatic rollover is desired. |
+| Result of reindexing to a new mapping | New versioned physical index, same alias post-migration. | `v002` indicates schema version; application aliases stay unchanged. |
 
-Không áp đặt `v001-000001` vào **tên data stream** chỉ vì dùng quy ước regular index. Một tổ chức có thể lưu metadata schema version ngoài tên stream, trong template hoặc hệ thống quản lý schema, để stream name ổn định.
+Do not force `v001-000001` onto a **data stream name** merely because you use that convention for regular indices. Organizations can store schema version metadata outside the stream name—in templates or schema registries—so the stream name stays stable.
 
-## 10. Index template, pattern và chính sách vòng đời
+## 10. Index Templates, Patterns, and Lifecycle Policies
 
-Tên index không chỉ để đọc. Các hệ thống thường dùng **index template** nhằm áp dụng mapping, settings và alias theo pattern. Ví dụ một template cho schema v001 của dataset products ở môi trường dev:
+Index names are not just for human readability. Systems commonly use **index templates** to apply mappings, settings, and aliases by pattern. Example template for schema v001 of the products dataset in dev:
 
 ```http
 PUT /_index_template/catalog-products-dev-v001-template
@@ -477,11 +477,11 @@ PUT /_index_template/catalog-products-dev-v001-template
 }
 ```
 
-Đây là **minh họa template riêng biệt**: nếu thực hành ở cluster đã chạy ví dụ mục 6, template này không làm thay đổi index đã tạo trước đó. Template thường được áp dụng **khi tạo index mới** và chỉ khớp pattern cấu hình. Cần kiểm tra thứ tự/priority khi có nhiều template và tránh xung đột với built-in templates.
+This is a **standalone template illustration**: if run on a cluster that already executed Section 6, this template does not alter the previously created index. Templates normally apply **at new index creation time** and only match configured patterns. Check ordering/priorities when multiple templates exist and avoid collisions with built-in templates.
 
-Nếu `v002` thay mapping, tạo template phù hợp với `catalog-products-dev-v002-*` hoặc chỉ định mapping rõ ràng khi tạo index mới. Không dùng pattern quá rộng như `catalog-*` để gắn một mapping không phù hợp cho tất cả dataset trong domain.
+If `v002` changes mappings, create a template matching `catalog-products-dev-v002-*` or specify mappings explicitly when creating the index. Never use an overly broad pattern like `catalog-*` that applies an incompatible mapping across every dataset in the domain.
 
-Một số lệnh kiểm tra:
+Useful verification commands:
 
 ```http
 GET /_index_template/catalog-products-dev-v001-template
@@ -489,115 +489,115 @@ POST /_index_template/_simulate_index/catalog-products-dev-v001-000002
 GET /catalog-products-dev-v001-000001/_mapping
 ```
 
-Sau khi quy ước tên ổn định, có thể gắn **ILM**, retention hoặc chiến lược snapshot dựa trên pattern. Tuy nhiên lifecycle policy, repository snapshot và quyền truy cập cần được cấu hình riêng; **tên index tự nó không thực thi retention, mã hóa hay sao lưu**.
+Once naming conventions are stable, **ILM**, retention, or snapshot policies can attach by pattern. However, lifecycle policies, snapshot repositories, and access privileges must be configured separately; **an index name alone does not enforce retention, encryption, or backups**.
 
-## 11. Thiết kế tên trong môi trường nhiều nhóm, khu vực hoặc tenant
+## 11. Designing Names Across Multiple Teams, Regions, or Tenants
 
-Không có một hệ thứ tự token áp dụng cho mọi tổ chức. Quy ước năm phần là điểm khởi đầu; bổ sung token chỉ khi nó thay đổi cách quản trị dữ liệu thực sự.
+No single token sequence fits every organization. The five-part convention is a starting point; add tokens only when they genuinely change how data is governed.
 
-| Nhu cầu | Ví dụ biến thể | Cân nhắc |
+| Need | Example Variant | Considerations |
 |---|---|---|
-| Một domain có nhiều dataset | `catalog-products-prod-v001-000001`, `catalog-reviews-prod-v001-000001` | Giữ cùng quy tắc dataset/domain. |
-| Khu vực pháp lý hoặc data residency | `catalog-products-eu-prod-v001-000001` | Chỉ thêm region nếu kiến trúc thực sự tách dữ liệu; tên không tự bảo đảm residency. |
-| Tenant độc lập và số tenant nhỏ | `catalog-products-tenant42-prod-v001-000001` | Cần đánh giá index-per-tenant, shard overhead và giới hạn quyền trước khi triển khai. |
-| Quá nhiều tenant nhỏ | Một index chia sẻ, tenant ID là field và routing phù hợp. | Tên index không nhất thiết chứa tenant; quyền truy cập phải bảo vệ dữ liệu độc lập. |
-| Dữ liệu theo kỳ ngày/tháng | `orders-audit-prod-2026.11.29-000001` | Chỉ thêm ngày khi có nhu cầu quản trị theo thời gian; không nhầm ngày với schema version. |
+| One domain with multiple datasets | `catalog-products-prod-v001-000001`, `catalog-reviews-prod-v001-000001` | Keep domain/dataset conventions uniform. |
+| Legal region or data residency | `catalog-products-eu-prod-v001-000001` | Add region only if architecture truly segregates data; names alone do not guarantee residency. |
+| Independent tenants and small tenant count | `catalog-products-tenant42-prod-v001-000001` | Evaluate index-per-tenant, shard overhead, and privilege limits before adopting. |
+| Large number of small tenants | Shared index with tenant ID field and proper routing. | Index name need not embed tenant; access control must independently protect data. |
+| Daily/monthly partitioned data | `orders-audit-prod-2026.11.29-000001` | Add dates only when time-based administration is needed; never confuse dates with schema versions. |
 
-Nếu thêm `region` hoặc `tenant`, hãy công bố **schema tên phiên bản mới cho quy ước**, cập nhật template/role/dashboard và migration script. Tránh bỏ tùy ý token ở giữa khiến hệ thống tự động phân tích tên không thể xác định đâu là `env`.
+If adding `region` or `tenant`, publish a **new naming convention spec version** and update templates/roles/dashboards and migration scripts. Avoid arbitrarily dropping tokens in the middle so automated parsers never misidentify `env`.
 
-### 11.1. Vì sao không nên dùng index riêng cho mỗi tenant theo mặc định?
+### 11.1. Why Should You Not Default to One Index per Tenant?
 
-Mỗi index có metadata, mapping, shard và chi phí quản lý cluster state. Hàng nghìn tenant nhỏ tạo hàng nghìn index có thể lãng phí tài nguyên và ảnh hưởng độ ổn định cluster. Chọn giữa index riêng và index chia sẻ phải dựa trên quy mô, tenancy, khả năng phân quyền, truy vấn, tải và chính sách dữ liệu.
+Every index adds metadata, mappings, shards, and cluster state overhead. Thousands of small tenants creating thousands of indices waste resources and can destabilize the cluster. Choosing between dedicated indices and shared indices must weigh scale, tenancy, authorization, query patterns, load, and data policies.
 
-**Tên index chỉ là một nhãn quản trị.** Nếu cần bảo mật tenant trong index chia sẻ, phải dùng security thích hợp và quy tắc truy cập ở ứng dụng; không coi `tenant42` trong tên là biện pháp kiểm soát truy cập.
+**An index name is merely an administrative label.** If tenant security is needed inside a shared index, use proper Elasticsearch security and application authorization; never treat `tenant42` in an index name as an access control.
 
-## 12. Quy trình phê duyệt tên mới và kiểm tra tự động
+## 12. New Name Approval Workflow and Automated Checks
 
-Một dự án có thể duy trì **naming contract** tối thiểu:
+A project can maintain a minimal **naming contract**:
 
 ```yaml
-# Ví dụ tài liệu quy ước trong đội ngũ, không phải elasticsearch.yml.
+# Team convention documentation example, not elasticsearch.yml.
 index_name_pattern: "<domain>-<dataset>-<env>-v<version>-<generation>"
 domains: [catalog, orders, billing]
 environments: [dev, stg, prod]
-version_format: "v + 3 chữ số"
-generation_format: "6 chữ số"
+version_format: "v + 3 digits"
+generation_format: "6 digits"
 read_alias_pattern: "<domain>-<dataset>-<env>-read"
 write_alias_pattern: "<domain>-<dataset>-<env>-write"
 ```
 
-Ví dụ một biểu thức kiểm tra **quy ước nội bộ cố định** (không phải toàn bộ grammar mà Elasticsearch chấp nhận):
+Example validation regex for **a fixed internal convention** (not the full grammar accepted by Elasticsearch):
 
 ```regex
 ^(catalog|orders|billing)-[a-z][a-z0-9]*-(dev|stg|prod)-v[0-9]{3}-[0-9]{6}$
 ```
 
-Regex này chỉ chấp nhận ba domain đã đăng ký và một token dataset. Nếu thêm domain/dataset mới phải cập nhật danh sách đã phê duyệt. Một ứng dụng cũng cần kiểm tra **độ dài UTF-8 theo byte**, tên có bị trùng với index/alias/data stream đang tồn tại, và pattern template có va chạm hay không.
+This regex accepts only the three registered domains and a single-token dataset. Adding a new domain/dataset requires updating the approved registry. Applications should also check **UTF-8 byte length**, collisions with existing indices/aliases/data streams, and template pattern overlaps.
 
-Checklist khi tạo tên:
+Checklist when creating a name:
 
-1. **Domain:** ai là đội sở hữu và dữ liệu thuộc bounded context nào?
-2. **Dataset:** có phản ánh tập document cùng mapping/mục đích không?
-3. **Environment:** có đúng cluster/project và `dev/stg/prod` không?
-4. **Schema version:** thay đổi nào cần phiên bản mới? Có kế hoạch migration/reindex không?
-5. **Generation:** dùng rollover hay chỉ giữ `000001` làm phiên bản vật lý đầu tiên?
-6. **Alias:** application đang dùng read/write alias ổn định hay physical index hard-coded?
-7. **Template và quyền:** index_patterns, ILM, mapping và role có áp dụng đúng phạm vi không?
-8. **Tính quan sát:** dashboard, logs, alert, snapshot và lệnh quản trị có tìm được theo domain/env không?
+1. **Domain:** which team owns it and which bounded context does the data belong to?
+2. **Dataset:** does it represent documents sharing the same mapping and purpose?
+3. **Environment:** does it match the cluster/project and `dev/stg/prod`?
+4. **Schema version:** what change warrants a new version? Is there a migration/reindex plan?
+5. **Generation:** is rollover used, or is `000001` simply the first physical version?
+6. **Aliases:** do applications use stable read/write aliases instead of hard-coded physical indices?
+7. **Templates and privileges:** do `index_patterns`, ILM, mappings, and roles scope accurately?
+8. **Observability:** can dashboards, logs, alerts, snapshots, and admin commands filter by domain/env?
 
-Ở CI hoặc script triển khai, có thể dùng một validator để chặn tên không đúng contract **trước khi gửi PUT index**. Validator nên kiểm tra token, cú pháp, UTF-8 byte limit, tình trạng tài nguyên và version schema được phép; không chỉ chạy regex rồi coi tài nguyên đã an toàn.
+In CI or deployment scripts, a validator can block non-conforming names **before sending PUT index**. The validator should verify tokens, syntax, UTF-8 byte limit, existing resource conflicts, and approved schema versions—rather than running a regex alone and assuming safety.
 
-## 13. Các lỗi thường gặp khi đặt tên index
+## 13. Common Index Naming Mistakes
 
-| Anti-pattern | Vấn đề | Cách cải thiện |
+| Anti-Pattern | Problem | Better Approach |
 |---|---|---|
-| `products` | Không biết domain, env, version hay vòng đời. | `catalog-products-prod-v001-000001` và alias `catalog-products-prod-read`. |
-| `Products-PROD-V1` | Chữ hoa không hợp lệ cho index name. | Dùng chữ thường và token được chuẩn hóa. |
-| `prod-products-v2-new-final` | Không rõ domain; hậu tố cảm tính, không tự động quản lý được. | Đặt schema version và generation theo quy tắc. |
-| `catalog-products-prod-v001-000002` chỉ vì deploy lại ứng dụng | Generation trở thành số deploy giả, sai ý nghĩa rollover. | Chỉ tăng generation khi tạo index vật lý mới có chủ đích. |
-| `catalog-products-prod-read-v001` làm alias duy nhất | Buộc app thay tên khi migration. | Dùng alias ổn định `catalog-products-prod-read`. |
-| Dùng `catalog-*` cho xóa index | Có thể khớp nhiều env/dataset ngoài dự định. | Xác nhận danh sách index cụ thể; thao tác phá hủy cần đích rõ. |
-| Dùng `v009` để biểu diễn Elasticsearch 9 | Lẫn engine version với schema version. | Lưu version engine ở inventory/deployment, index name chỉ phản ánh schema. |
-| Giữ mapping v001 trong template khớp cả v002 | Tạo index mới nhận nhầm mapping. | Template theo version/dataset, kiểm tra simulate_index. |
-| Dùng `logs-nginx.access-prod` như physical index tự đặt tên và quản lý `.ds-*` bằng tay | Nhầm data stream với backing index được Elasticsearch quản lý. | Truy cập data stream qua tên stream, dùng template/lifecycle phù hợp. |
-| Dùng alias filter như giải pháp phân quyền | Một số API, đặc biệt truy xuất document theo ID, không áp dụng alias filter. | Dùng quyền Elasticsearch và bảo vệ dữ liệu ở tầng phù hợp. |
+| `products` | Hides domain, env, version, and lifecycle. | `catalog-products-prod-v001-000001` and alias `catalog-products-prod-read`. |
+| `Products-PROD-V1` | Uppercase letters are invalid in index names. | Use lowercase and normalized tokens. |
+| `prod-products-v2-new-final` | Unclear domain; ad-hoc suffixes cannot be automated cleanly. | Use structured schema version and generation rules. |
+| `catalog-products-prod-v001-000002` just for an app redeploy | Generation becomes a fake deploy counter, breaking rollover semantics. | Increment generation only when intentionally creating a new physical index. |
+| `catalog-products-prod-read-v001` as the sole alias | Forces app changes during migrations. | Use stable alias `catalog-products-prod-read`. |
+| Using `catalog-*` for index deletion | Can match multiple environments or datasets unexpectedly. | Verify an explicit list of indices; destructive commands need concrete targets. |
+| Using `v009` to mean Elasticsearch 9 | Confuses engine version with schema version. | Track engine versions in inventory/deployment specs; index names reflect schema only. |
+| Keeping a `v001` mapping template matching `v002` too | New indices receive the wrong mapping. | Scope templates by version/dataset and check with `simulate_index`. |
+| Treating `logs-nginx.access-prod` as a manual index and editing `.ds-*` directly | Confuses data streams with Elasticsearch-managed backing indices. | Access data streams via the stream name and proper templates/lifecycle. |
+| Relying on alias filters for authorization | Some APIs, notably document retrieval by ID, bypass alias filters. | Use Elasticsearch security privileges and protect data at the proper layer. |
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-**Bài 1: Thiết kế tên theo domain và môi trường.** Chọn ba dataset `products`, `invoices`, `events`, thuộc các domain `catalog`, `billing`, `orders`. Tạo tên cho `dev`, `stg`, `prod` theo schema `v001`, generation `000001`.
+**Exercise 1: Design names by domain and environment.** Pick three datasets `products`, `invoices`, `events` under domains `catalog`, `billing`, `orders`. Generate names for `dev`, `stg`, `prod` with schema `v001` and generation `000001`.
 
-*Đáp án mẫu:* `catalog-products-prod-v001-000001`, `billing-invoices-stg-v001-000001`, `orders-events-dev-v001-000001`. Những tổ hợp còn lại áp dụng đúng quy tắc tương tự.
+*Sample answer:* `catalog-products-prod-v001-000001`, `billing-invoices-stg-v001-000001`, `orders-events-dev-v001-000001`. Remaining combinations follow the exact same pattern.
 
-**Bài 2: Chẩn đoán tên không hợp lệ.** Giải thích điều gì sai ở `Catalog-Products`, `/catalog-products`, `catalog products`, `_catalog-products` và `products:prod`.
+**Exercise 2: Diagnose invalid names.** Explain what is wrong with `Catalog-Products`, `/catalog-products`, `catalog products`, `_catalog-products`, and `products:prod`.
 
-*Đáp án:* lần lượt là chữ hoa; chứa hoặc bắt đầu bằng `/`; có dấu cách; bắt đầu bằng `_`; chứa dấu `:`. Tất cả vi phạm quy tắc Create Index API.
+*Answer:* uppercase letters; contains/starts with `/`; contains space; starts with `_`; contains `:`. All violate Create Index API naming rules.
 
-**Bài 3: Phân biệt schema version và generation.** Tại sao `catalog-products-prod-v001-000010` chưa chắc dùng mapping mới hơn `catalog-products-prod-v001-000002`?
+**Exercise 3: Distinguish schema version and generation.** Why might `catalog-products-prod-v001-000010` not have a newer mapping than `catalog-products-prod-v001-000002`?
 
-*Đáp án:* cả hai thuộc **v001**; `000010` chỉ là generation vật lý cao hơn, ví dụ do rollover.
+*Answer:* both belong to **v001**; `000010` is merely a higher physical generation, e.g., from rollover.
 
-**Bài 4: Viết alias cho migration.** Ứng dụng đang dùng `catalog-products-dev-read` và `catalog-products-dev-write` trên `v001-000001`. Hãy nêu cách tạo v002, reindex, kiểm tra kết quả rồi chuyển alias mà không đổi tên ứng dụng.
+**Exercise 4: Write aliases for migration.** An app currently uses `catalog-products-dev-read` and `catalog-products-dev-write` pointing to `v001-000001`. Outline how to create `v002`, reindex, verify, and switch aliases without changing application names.
 
-*Đáp án:* tạo đích `catalog-products-dev-v002-000001` với mapping phù hợp; reindex; xử lý những thay đổi phát sinh trong lúc reindex; dùng một `POST /_aliases` remove/add hai alias; kiểm tra phản hồi và đọc lại đích alias.
+*Answer:* create destination `catalog-products-dev-v002-000001` with the target mapping; reindex; handle changes arriving during reindexing; use one `POST /_aliases` request to remove/add both aliases; inspect the response and read back alias targets.
 
-**Bài 5: Chọn index hay data stream.** Một dataset chứa log không sửa lại theo ID, có `@timestamp` và cần retention; dataset khác chứa sản phẩm cập nhật tồn kho hằng phút. Hãy chọn mô hình và cách đặt tên.
+**Exercise 5: Choose index vs. data stream.** One dataset stores immutable logs without ID-based updates, has `@timestamp`, and requires retention; another stores products with stock updated every minute. Pick the model and naming for each.
 
-*Đáp án:* log thích hợp với **data stream** (ví dụ `logs-shop.access-prod`); sản phẩm phù hợp **regular index và alias** (ví dụ `catalog-products-prod-v001-000001` cùng alias `-read`/`-write`).
+*Answer:* logs fit a **data stream** (e.g., `logs-shop.access-prod`); products fit a **regular index with aliases** (e.g., `catalog-products-prod-v001-000001` with `-read`/`-write` aliases).
 
-**Bài 6: Giải thích giới hạn bảo mật.** Nếu `orders-events-prod-v001-000001` có chữ `prod`, liệu tài khoản dev sẽ tự động bị chặn không?
+**Exercise 6: Explain security boundaries.** If `orders-events-prod-v001-000001` contains `prod`, are dev accounts automatically blocked from it?
 
-*Đáp án:* không. Cần phân quyền, cơ chế cô lập cluster/project và kiểm soát credential phù hợp.
+*Answer:* no. Proper privileges, cluster/project isolation, and credential controls are required.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [Elastic — Create an index API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-create): các ràng buộc hợp lệ của tên index.
-- [Elastic — Index fundamentals](https://www.elastic.co/docs/manage-data/data-store/index-basics): thiết kế tên, alias, template, lifecycle và shard.
-- [Elastic — Aliases](https://www.elastic.co/docs/manage-data/data-store/aliases): alias, `is_write_index`, chuyển alias và giới hạn filter.
-- [Elastic — Update aliases API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-update-aliases): cập nhật các alias trong một request.
-- [Elastic — Reindex API examples](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/reindex-indices): sao chép dữ liệu vào physical index mới.
-- [Elastic — Index rollover](https://www.elastic.co/docs/manage-data/lifecycle/index-lifecycle-management/rollover): cách tạo generation mới và điều kiện alias rollover.
-- [Elastic — Data streams](https://www.elastic.co/docs/manage-data/data-store/data-streams): tên logic data stream và backing indices.
+- [Elastic — Create an index API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-create): validity constraints for index names.
+- [Elastic — Index fundamentals](https://www.elastic.co/docs/manage-data/data-store/index-basics): designing names, aliases, templates, lifecycle, and shards.
+- [Elastic — Aliases](https://www.elastic.co/docs/manage-data/data-store/aliases): aliases, `is_write_index`, alias switching, and filter limitations.
+- [Elastic — Update aliases API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-update-aliases): updating multiple aliases in one request.
+- [Elastic — Reindex API examples](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/reindex-indices): copying data into a new physical index.
+- [Elastic — Index rollover](https://www.elastic.co/docs/manage-data/lifecycle/index-lifecycle-management/rollover): creating new generations and alias rollover conditions.
+- [Elastic — Data streams](https://www.elastic.co/docs/manage-data/data-store/data-streams): logical data stream names and backing indices.
 - [Elastic — Elastic Agent data stream naming](https://www.elastic.co/docs/reference/fleet/data-streams): `type-dataset-namespace`.
-- [Elastic — Index templates](https://www.elastic.co/docs/manage-data/data-store/templates): template matching, priority và triển khai mapping nhất quán.
+- [Elastic — Index templates](https://www.elastic.co/docs/manage-data/data-store/templates): template matching, priority, and consistent mapping deployment.
 
-Quy ước cần đạt được hai mục tiêu song song: **tên index vật lý giải thích rõ dữ liệu thuộc miền, môi trường và phiên bản nào**, còn **alias cung cấp địa chỉ ổn định cho ứng dụng**. Khi kết hợp với template, lifecycle và quyền phù hợp, nhóm phát triển có thể mở rộng index, thay mapping và chuyển đổi dữ liệu có kiểm soát mà vẫn giữ hệ thống dễ quan sát, dễ vận hành.
+A naming convention should achieve two goals in parallel: **physical index names clearly describe the data's domain, environment, and version**, while **aliases give applications stable addresses**. Combined with templates, lifecycle policies, and proper privileges, teams can scale indices, evolve mappings, and migrate data safely while keeping systems observable and easy to operate.

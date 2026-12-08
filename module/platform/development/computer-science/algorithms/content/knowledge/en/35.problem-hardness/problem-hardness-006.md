@@ -1,45 +1,45 @@
-# P, NP, NP-hard và NP-complete ở mức lựa chọn lời giải
+# P, NP, NP-hard, and NP-complete at the Solution-Selection Level
 
-**Độ khó tính toán** (*computational complexity*) giúp trả lời một câu hỏi rất thực tế khi giải thuật: **với kích thước và cấu trúc dữ liệu đã cho, nên tìm thuật toán đa thức, quy hoạch động, tìm kiếm chính xác theo hàm mũ, xấp xỉ hay heuristic?** Không thể trả lời câu hỏi này chỉ bằng cách nhìn một bài toán có vẻ “khó”. Ta cần phân biệt *bài toán quyết định* với *bài toán tối ưu*, biết thế nào là có **thuật toán đa thức**, thế nào là **kiểm chứng lời giải trong thời gian đa thức**, và hiểu ý nghĩa chính xác của các lớp **P, NP, NP-hard, NP-complete**.
+**Computational complexity** helps answer a very practical algorithmic question: **given the input size and data structure, should we seek a polynomial-time algorithm, dynamic programming, exact exponential search, approximation, or a heuristic?** This question cannot be answered simply by looking at a problem that seems “hard.” We must distinguish *decision problems* from *optimization problems*, know what it means to have a **polynomial-time algorithm**, what it means to **verify a solution in polynomial time**, and understand the exact meaning of the classes **P, NP, NP-hard, and NP-complete**.
 
-Bài thuộc nhóm **Độ khó bài toán** trong **Computer Science Algorithms**, với đề bài **P, NP, NP-hard và NP-complete ở mức lựa chọn lời giải**. Trọng tâm là **dùng kiến thức độ phức tạp để chọn hướng giải phù hợp**, không chỉ thuộc một danh sách định nghĩa. Các khái niệm được giải thích trên bài toán quyết định, sau đó liên hệ lại những yêu cầu quen thuộc như tối ưu đường đi, lập lịch, chọn tập con hoặc tìm một cấu hình tốt nhất.
+This lesson belongs to the **Problem Hardness** group in **Computer Science Algorithms**, titled **P, NP, NP-hard, and NP-complete at the Solution-Selection Level**. The focus is **using complexity knowledge to choose an appropriate solution direction**, rather than merely memorizing a list of definitions. The concepts are explained on decision problems and then connected back to familiar requirements such as path optimization, scheduling, subset selection, or finding a best configuration.
 
-**Thông điệp quan trọng:** `P⊆NP`, còn việc **`P=NP?`** là một bài toán mở; **không ai đã chứng minh `P≠NP`**. Một bài toán NP-complete không có nghĩa “đã chứng minh không thể giải đa thức” mà có nghĩa: **nếu có thuật toán đa thức cho một bài toán NP-complete bất kỳ thì mọi bài toán trong NP cũng có thuật toán đa thức**. Đây là lý do người làm thuật toán không nên tùy tiện cam kết một lời giải chính xác, đa thức, chạy nhanh cho **mọi** input lớn của một bài toán NP-complete tổng quát.
+**Key takeaway:** `P⊆NP`, while **`P=NP?`** is an open problem; **nobody has proven `P≠NP`**. A problem being NP-complete does not mean “proven impossible to solve in polynomial time,” but rather: **if any NP-complete problem has a polynomial-time algorithm, then every problem in NP also has a polynomial-time algorithm**. This is why algorithm engineers should not casually promise a fast, exact, polynomial-time solution for **all** large inputs of a general NP-complete problem.
 
-Mục tiêu sau bài: hiểu và dùng đúng bốn thuật ngữ; không nhầm giảm đa thức với thuật toán tìm nghiệm; biết đọc chiều giảm `A≤ₚB`; phân biệt DP **giả đa thức** và đa thức theo **độ dài mã hóa đầu vào**; biết xây chiến lược theo `n`, giới hạn số, cấu trúc đặc biệt, yêu cầu chính xác và ngân sách thời gian; có thể giải thích vì sao một bài NP-complete vẫn có thể giải nhanh khi **tham số nhỏ**, **giá trị mục tiêu nhỏ** hoặc **dữ liệu thực tế dễ**.
+Learning goals after this lesson: understand and use the four terms accurately; avoid confusing polynomial reductions with solution-finding algorithms; read the reduction direction `A≤ₚB`; distinguish **pseudo-polynomial** DP from polynomial in **input encoding length**; build strategies based on `n`, numeric bounds, special structure, exactness requirements, and time budget; and explain why an NP-complete problem can still be solved quickly when **a parameter is small**, **the target value is small**, or **real-world data is benign**.
 
-## 1. Trước hết: “bài toán” và “một input” là hai chuyện khác nhau
+## 1. First: “a problem” and “a single input” are two different things
 
-Một **bài toán tính toán** là một họ vô hạn các trường hợp đầu vào (*instances*). Ví dụ:
+A **computational problem** is an infinite family of input cases (*instances*). For example:
 
-- **SUBSET SUM (quyết định):** cho các số nguyên không âm `a₁,...,aₙ` và mục tiêu `T`, có tồn tại một tập chỉ số sao cho tổng các số được chọn bằng T không?
-- **SAT:** cho công thức Boolean, có tồn tại phép gán true/false làm toàn bộ công thức đúng không?
-- **CLIQUE:** cho đồ thị G và số k, có tồn tại k đỉnh mà mọi cặp trong đó có cạnh nối không?
-- **TSP quyết định:** cho đồ thị/trọng số và ngưỡng L, có một chu trình Hamilton với tổng chi phí ≤L không?
+- **SUBSET SUM (decision):** given nonnegative integers `a₁,...,aₙ` and target `T`, does there exist a subset of indices such that the sum of selected numbers equals T?
+- **SAT:** given a Boolean formula, does there exist a true/false assignment making the entire formula true?
+- **CLIQUE:** given a graph G and number k, do there exist k vertices where every pair among them has an edge?
+- **Decision TSP:** given a graph/weights and threshold L, is there a Hamiltonian cycle with total cost ≤L?
 
-Cùng một bài toán có thể có **input nhỏ và rất dễ**, hoặc input lớn và khó. Ví dụ SUBSET SUM với `a=[3,5,8],T=8` có đáp án YES ngay; nhưng trên một họ input khác, việc tìm một tập con đúng mục tiêu có thể đòi hỏi tìm kiếm phức tạp.
+The same problem can have **small and very easy inputs**, or large and hard inputs. For example, SUBSET SUM with `a=[3,5,8], T=8` immediately has answer YES; yet on another family of inputs, finding a subset summing to the exact target can require complex search.
 
-**NP-complete là tính chất của bài toán tổng quát**, không phải một nhãn “input cụ thể này chắc chắn tốn rất nhiều thời gian”. Một trường hợp bất kỳ có thể có giải pháp tức thì, còn phát biểu NP-complete nói về khả năng giải **mọi trường hợp** của bài toán theo tiêu chuẩn độ phức tạp.
+**NP-completeness is a property of the general problem**, not a label saying “this specific input will definitely take a lot of time.” An arbitrary single case may have an instant solution, whereas the NP-completeness statement concerns solving **all cases** of the problem under complexity-theoretic standards.
 
-### Kích thước đầu vào phải là số bit của cách mã hóa
+### Input size must be the bit count of the encoding
 
-Nếu bài toán có một số nguyên T, cách lưu thông thường dưới dạng nhị phân cần **`Θ(log₂(T+1))` bit**, không phải T ký tự.
+If a problem includes an integer T, standard binary storage requires **`Θ(log₂(T+1))` bits**, not T characters.
 
-Ví dụ T=1.000.000.000 chỉ cần khoảng 30 bit, không cần một tỷ phần bộ nhớ tỷ lệ với một tỷ. Vì vậy một thuật toán `O(nT)` có thể cực nhanh khi T=100 nhưng cực chậm khi T=10⁹, dù độ dài nhị phân của T chỉ tăng từ khoảng 7 lên 30 bit.
+For example, T=1,000,000,000 needs only about 30 bits, not one billion memory units proportional to a billion. Thus an `O(nT)` algorithm can be super fast when T=100 yet super slow when T=10⁹, even though the binary length of T increased only from roughly 7 to 30 bits.
 
-Khi nói **“thuật toán đa thức”**, điều được hiểu là đa thức theo **độ dài mô tả input tính bằng bit** (hoặc kích thước mã hóa tương đương hợp lý), chứ không phải đa thức theo **giá trị số của một tham số được viết bằng nhị phân**.
+When saying **“polynomial-time algorithm”**, this means polynomial in **the length of the input description in bits** (or a reasonable equivalent encoding size), not polynomial in **the numeric value of a parameter written in binary**.
 
-### Mô hình tính toán và cách mã hóa
+### Model of computation and encoding
 
-Trong lý thuyết chuẩn, các lớp P/NP được xác định trên các **ngôn ngữ quyết định** và phép tính có độ phức tạp theo chiều dài chuỗi input. Có thể dùng máy Turing xác định/không xác định như một định nghĩa hình thức. Trong lập trình, ta thường nói gọn “đa thức theo n”, nhưng phải biết n đang là số đỉnh, số chữ số, độ dài chuỗi hay số bit của tất cả số nguyên.
+In standard theory, P/NP classes are defined over **decision languages** and computations whose complexity is measured in input string length. Deterministic/nondeterministic Turing machines can serve as the formal definition. In programming, we often say concisely “polynomial in n,” yet we must know whether n is vertex count, digit count, string length, or total bits of all integers.
 
-Không được tận dụng việc **thay biểu diễn nhị phân bằng unary** để gọi một thuật toán giả đa thức thành đa thức cho bài toán nguyên bản. Biểu diễn unary có thể làm độ dài input tăng rất lớn; đó là một **mô hình đầu vào khác**.
+One must not exploit **replacing binary representation with unary** to call a pseudo-polynomial algorithm polynomial for the original problem. Unary representation can blow up input length enormously; that is a **different input model**.
 
-## 2. Bài toán quyết định, tìm kiếm và tối ưu
+## 2. Decision, search, and optimization problems
 
-**Bài toán quyết định (decision problem)** có đầu ra **YES hoặc NO**.
+A **decision problem** has output **YES or NO**.
 
-Ví dụ SUBSET SUM:
+SUBSET SUM example:
 
 ~~~text
 Input:
@@ -53,170 +53,170 @@ Output:
 YES   // one witness: {4, 5}
 ~~~
 
-**Bài toán tìm kiếm (search problem)** yêu cầu **xuất một lời giải thỏa điều kiện** nếu có. Với ví dụ trên, cần trả chỉ số của hai phần tử 4 và 5, không chỉ YES.
+A **search problem** requires **outputting a solution satisfying the condition** if one exists. In the example above, it must return the indices of the two elements 4 and 5, not merely YES.
 
-**Bài toán tối ưu (optimization problem)** yêu cầu giá trị/lời giải **tốt nhất**, ví dụ:
-- Tìm chu trình du lịch có tổng độ dài **nhỏ nhất** (TSP tối ưu).
-- Chọn các đồ vật trong giới hạn trọng lượng để có **tổng lợi ích lớn nhất** (0/1 knapsack tối ưu).
-- Tìm tập đỉnh phủ mọi cạnh có **kích thước nhỏ nhất** (minimum vertex cover).
-- Tìm tập con có tổng không vượt T nhưng **gần T nhất**.
+An **optimization problem** asks for the **best** value/solution, for example:
+- Find a traveling salesperson tour of **minimum** total length (TSP optimization).
+- Select items within a weight limit to achieve **maximum total value** (0/1 knapsack optimization).
+- Find a vertex set covering all edges of **minimum size** (minimum vertex cover).
+- Find a subset whose sum does not exceed T and is **closest to T**.
 
-Các lớp P, NP và định nghĩa NP-complete **về hình thức áp dụng trực tiếp cho bài toán quyết định**. Khi nói “TSP tối ưu là NP-hard”, ta đang nói về **độ khó của bài tối ưu**, không phải tự động gọi phiên bản tối ưu là “NP-complete” mà không chuyển sang dạng YES/NO.
+Formally, the classes P, NP, and the definition of NP-complete **apply directly to decision problems**. When saying “optimization TSP is NP-hard,” we are describing the **hardness of the optimization problem**, not automatically calling the optimization version “NP-complete” without converting it to YES/NO form.
 
-### Chuyển tối ưu sang quyết định bằng ngưỡng
+### Converting optimization to decision via a threshold
 
-Nếu có thuật toán tìm chính xác giá trị tối ưu của TSP, ta có thể trả lời bài quyết định “có tour dài ≤L không?” chỉ bằng cách so tối ưu với L. Điều này giải thích tại sao phiên bản tối ưu **ít nhất không dễ hơn** phiên bản quyết định theo một nghĩa reduction phù hợp.
+If there is an algorithm finding the exact optimal value of TSP, we can answer the decision problem “is there a tour of length ≤L?” simply by comparing the optimum with L. This explains why the optimization version is **at least no easier than** the decision version in an appropriate reduction sense.
 
-Tương tự, nếu có thuật toán tìm **maximum clique** trong đa thức, có thể kiểm clique kích thước ≥k bằng cách so kích thước tối ưu với k.
+Similarly, if there is a polynomial-time algorithm finding the **maximum clique**, we can check for a clique of size ≥k by comparing the optimal size against k.
 
-Ngược lại, đi từ **oracle quyết định** sang việc **khôi phục lời giải tối ưu** thường cần thêm ý tưởng, số lần gọi hoặc điều kiện miền giá trị; không mặc định rằng bản YES/NO và bản tối ưu là *cùng một API*.
+Conversely, going from a **decision oracle** to **recovering an optimal solution** typically requires extra ideas, multiple calls, or value-domain conditions; do not assume the YES/NO version and optimization version share *the exact same API*.
 
-## 3. Lớp P: có thuật toán quyết định đa thức
+## 3. Class P: deterministic polynomial-time decision algorithm exists
 
-**P (Polynomial time)** là tập các bài toán quyết định mà một **máy tính xác định** có thể giải cho **mọi input** trong thời gian bị chặn trên bởi một đa thức của độ dài input.
+**P (Polynomial time)** is the set of decision problems that a **deterministic computer** can solve for **every input** in time upper-bounded by a polynomial in input length.
 
-Ví dụ thường gặp:
+Common examples:
 
-- Một đường đi từ s tới t có tồn tại trong đồ thị hay không? Dùng BFS/DFS `O(V+E)`.
-- Đồ thị có chu trình hay không? Dùng DFS/DSU tùy loại đồ thị.
-- Có đường đi s→t với số cạnh ≤k trong đồ thị không trọng số? Tính khoảng cách BFS và so k.
-- Kiểm một số nguyên có phải số nguyên tố? Có thuật toán xác định đa thức theo **số bit**.
-- Quyết định có một luồng s→t giá trị ít nhất K trong mạng dung lượng nguyên không âm? Có thuật toán maximum flow đa thức.
+- Does a path from s to t exist in a graph? Use BFS/DFS `O(V+E)`.
+- Does a graph contain a cycle? Use DFS/DSU depending on graph type.
+- Is there an s→t path with ≤k edges in an unweighted graph? Compute BFS distance and compare with k.
+- Is an integer prime? A deterministic algorithm polynomial in **bit count** exists.
+- Decide whether an s→t flow of value at least K exists in a network with nonnegative integer capacities? A polynomial maximum-flow algorithm exists.
 
-Đây là các **bài toán quyết định** có thuật toán đã biết, không có nghĩa bất kỳ biến thể nào tên nghe gần giống đều ở P.
+These are **decision problems** with known algorithms, which does not mean any similar-sounding variant is also in P.
 
-Ví dụ:
-- “Có đường đi từ s tới t?” ở P.
-- “Có đường đi **đơn** từ s tới t qua **tất cả đỉnh**?” liên quan Hamiltonian path, NP-complete trong mô hình tổng quát.
-- “Tìm đường đi ngắn nhất” với trọng số phù hợp có thuật toán đa thức; “Tìm đường đi đơn dài nhất” có thể NP-hard.
+For example:
+- “Is there a path from s to t?” is in P.
+- “Is there a **simple** path from s to t visiting **all vertices**?” relates to Hamiltonian path, NP-complete in the general model.
+- “Find the shortest path” under suitable weights has a polynomial algorithm; “Find the longest simple path” can be NP-hard.
 
-**Chỉ thêm một điều kiện trong yêu cầu có thể đổi lớp độ khó.**
+**Adding just one condition to the requirement can change the hardness class.**
 
-### P không có nghĩa lúc nào cũng chạy nhanh trong thực tế
+### P does not mean always fast in practice
 
-Đa thức `O(n¹⁰)` không được xem là thực dụng với n=10⁵. Một thuật toán `O(2^{n/2})` lại có thể thực dụng khi n≤40. P/NP là cách phân loại **khả năng tiệm cận** trên input tổng quát, còn khi chọn lời giải phải xem **hệ số, bộ nhớ, hằng số, phân bố input và thời gian cho phép**.
+Polynomial `O(n¹⁰)` is not considered practical for n=10⁵. An `O(2^{n/2})` algorithm can be practical when n≤40. P/NP classifies **asymptotic feasibility** on general inputs, whereas selecting a solution requires looking at **coefficients, memory, constants, input distribution, and time budgets**.
 
-## 4. Lớp NP: một đáp án YES có chứng nhận kiểm nhanh
+## 4. Class NP: a YES answer has a quickly verifiable certificate
 
-**NP (Nondeterministic Polynomial time)** có định nghĩa phổ biến qua **chứng nhận** (*certificate/witness*):
+**NP (Nondeterministic Polynomial time)** has a standard definition via **certificates** (*witnesses*):
 
-Một bài toán quyết định thuộc NP nếu, với mọi input có đáp án **YES**, tồn tại một chuỗi chứng nhận có **độ dài đa thức theo độ dài input** để một thuật toán xác định có thể **kiểm tra đúng/sai trong thời gian đa thức**.
+A decision problem belongs to NP if, for every input with answer **YES**, there exists a certificate string of **length polynomial in input length** such that a deterministic algorithm can **verify correctness in polynomial time**.
 
-Quan trọng:
-- **NP không viết tắt của “Non-Polynomial”.**
-- NP **không có nghĩa** mọi input đều khó hoặc không thể giải nhanh.
-- NP **không đòi** có thuật toán đa thức để **tìm chứng nhận**.
-- Chứng nhận chỉ cần tồn tại cho trường hợp **YES** và kiểm được nhanh.
-- Với input NO, người kiểm không thể chấp nhận một chứng nhận giả; định nghĩa NP không tự bảo đảm có **chứng nhận NO** dễ kiểm trong mọi bài.
+Crucial points:
+- **NP does not stand for “Non-Polynomial.”**
+- NP **does not mean** every input is hard or cannot be solved quickly.
+- NP **does not require** a polynomial-time algorithm to **find the certificate**.
+- A certificate only needs to exist for **YES** cases and be fast to check.
+- For a NO input, the verifier must never accept a forged certificate; the definition of NP does not automatically guarantee easily checkable **NO certificates** for every problem.
 
-### Ví dụ: chứng nhận cho CLIQUE
+### Example: certificate for CLIQUE
 
-Cho G và k, một chứng nhận YES là **danh sách k đỉnh**. Kiểm:
-1. Đủ k đỉnh phân biệt và đều thuộc G.
-2. Với mọi cặp đỉnh được chọn, có cạnh nối trong G.
+Given G and k, a YES certificate is a **list of k vertices**. Check:
+1. There are k distinct vertices, all in G.
+2. Every pair of chosen vertices has an edge in G.
 
-Có O(k²) cặp cần kiểm nếu có cấu trúc tra cạnh phù hợp. Việc **kiểm chứng** một clique được cung cấp là đa thức. Nhưng việc **tìm** clique kích thước k trong một đồ thị tùy ý là bài toán khó hơn.
+There are O(k²) pairs to check given a suitable edge-lookup structure. **Verifying** a supplied clique is polynomial. Yet **finding** a clique of size k in an arbitrary graph is the harder problem.
 
-### Ví dụ: chứng nhận cho SUBSET SUM
+### Example: certificate for SUBSET SUM
 
-Cho `a₁,...,aₙ,T`, chứng nhận là một **bitmask n bit** hoặc tập chỉ số được chọn. Kiểm:
-- Chỉ số hợp lệ, không lặp nếu dùng danh sách.
-- Tính tổng các giá trị đã chọn bằng số học đủ chính xác.
-- So sánh tổng với T.
+Given `a₁,...,aₙ, T`, a certificate is an **n-bit mask** or set of selected indices. Check:
+- Indices are valid, without duplicates if a list is used.
+- Compute the sum of selected values using sufficiently wide arithmetic.
+- Compare the sum with T.
 
-Số phép cộng ≤n, mỗi số có số bit phụ thuộc input nên quá trình kiểm vẫn đa thức theo độ dài input.
+There are ≤n additions, and each number's bit count depends on the input, so verification remains polynomial in input length.
 
-### Ví dụ: SAT
+### Example: SAT
 
-Chứng nhận là phép gán true/false cho các biến. Duyệt công thức và đánh giá mỗi mệnh đề để xác nhận toàn bộ đúng. Tìm ra phép gán có thể khó, nhưng **kiểm tra phép gán đưa sẵn** thì nhanh.
+A certificate is a true/false assignment to the variables. Scan the formula and evaluate each clause to confirm all are true. Finding an assignment can be hard, yet **checking a given assignment** is fast.
 
-### Vì sao P⊆NP?
+### Why is P⊆NP?
 
-Nếu một bài toán đã có thuật toán quyết định đa thức, người kiểm có thể **tự chạy thuật toán ấy** và không cần dùng chứng nhận nào. Vì vậy mọi bài trong P cũng thuộc NP:
+If a problem already has a polynomial-time decision algorithm, the verifier can **simply run that algorithm** without needing any certificate. Hence every problem in P also belongs to NP:
 
 **`P⊆NP`**.
 
-Việc bao hàm này có nghiêm ngặt hay không, tức **`P≠NP`**, hiện **chưa được chứng minh**. Không được viết “P là các bài dễ, NP là các bài khó” như hai tập không giao nhau.
+Whether this inclusion is strict, i.e., **`P≠NP`**, is currently **unproven**. Never write “P are the easy problems, NP are the hard problems” as two disjoint sets.
 
-## 5. NP-hard: khó ít nhất bằng mọi bài trong NP
+## 5. NP-hard: at least as hard as every problem in NP
 
-**NP-hard** là một tính chất được xác định qua **phép giảm** (*reduction*).
+**NP-hard** is a property defined via **reductions**.
 
-Nói một bài toán quyết định B là NP-hard theo **giảm many-one đa thức**, tức với **mọi bài A∈NP**, có một hàm tính được trong thời gian đa thức `f` biến input x của A thành input f(x) của B sao cho:
+Saying a decision problem B is NP-hard under **polynomial-time many-one reductions** means that for **every problem A∈NP**, there exists a polynomial-time computable function `f` transforming input x of A into input f(x) of B such that:
 
 **`x∈A ⇔ f(x)∈B`**.
 
-Viết gọn:
+Written compactly:
 
 **`A≤ₚB`**.
 
-Ý nghĩa: nếu B giải được nhanh, thì A cũng giải được nhanh bằng cách:
-1. Tính f(x) trong thời gian đa thức.
-2. Gọi thuật toán giải B trên f(x).
-3. Trả YES/NO tương ứng.
+Meaning: if B can be solved quickly, then A can also be solved quickly by:
+1. Computing f(x) in polynomial time.
+2. Calling B's solver on f(x).
+3. Returning YES/NO accordingly.
 
-Vì vậy **B ít nhất khó bằng A** theo kiểu phép giảm đã chỉ định.
+Thus **B is at least as hard as A** under the specified reduction type.
 
-### NP-hard không bắt buộc thuộc NP
+### NP-hard is not required to be in NP
 
-Một bài NP-hard có thể:
-- Thuộc NP, nếu bài quyết định có witness YES kiểm nhanh.
-- **Không** thuộc NP, hoặc thậm chí là bài toán không quyết định được, tùy định nghĩa và loại reduction được xét.
+An NP-hard problem can:
+- Belong to NP, if the decision problem has a quickly verifiable YES witness.
+- **Not** belong to NP, or even be undecidable, depending on the definition and reduction considered.
 
-Do đó, từ **“B NP-hard” không thể suy ngay “B NP-complete”**. Muốn kết luận NP-complete, bắt buộc chứng minh thêm **B∈NP**.
+Therefore, from **“B is NP-hard” one cannot immediately deduce “B is NP-complete.”** To conclude NP-complete, one must additionally prove **B∈NP**.
 
-Các bài **tối ưu** thường được gọi NP-hard vì nếu giải chính xác bài tối ưu, ta có thể trả lời một bài quyết định NP-hard liên quan. Điều này **không tự biến** bài tối ưu thành một bài toán quyết định thuộc NP.
+**Optimization** problems are often called NP-hard because solving the optimization problem exactly allows answering a related NP-hard decision problem. That **does not automatically turn** the optimization problem into a decision problem in NP.
 
-### Hướng mũi tên reduction rất dễ nhầm
+### Reduction arrow direction is very easy to get wrong
 
-Để chứng minh bài mới B **NP-hard**, ta chọn **một bài A đã biết NP-hard/NP-complete** và xây:
+To prove a new problem B is **NP-hard**, pick **a problem A already known to be NP-hard/NP-complete** and construct:
 
-**`A≤ₚB`**, không phải `B≤ₚA`.
+**`A≤ₚB`**, not `B≤ₚA`.
 
-Nếu chỉ có `B≤ₚA` với A là NP-complete, ta mới chứng minh B **không khó hơn** A theo kiểu giảm này; điều đó **không chứng minh B NP-hard**.
+If one only has `B≤ₚA` where A is NP-complete, one has only shown B is **no harder than** A under this reduction; that **does not prove B is NP-hard**.
 
-Ví dụ muốn chứng minh CLIQUE khó, ta giảm một bài đã biết khó như **3-SAT tới CLIQUE**. Không dùng một reduction CLIQUE→3-SAT để kết luận CLIQUE là NP-hard.
+For example, to prove CLIQUE is hard, reduce a known hard problem such as **3-SAT to CLIQUE**. Do not use a CLIQUE→3-SAT reduction to conclude CLIQUE is NP-hard.
 
-## 6. NP-complete: vừa thuộc NP, vừa NP-hard
+## 6. NP-complete: both in NP and NP-hard
 
-Một bài toán quyết định B là **NP-complete** khi **đồng thời**:
+A decision problem B is **NP-complete** when **both** hold:
 
-1. **`B∈NP`**: có witness YES dài đa thức và thuật toán kiểm chứng đa thức.
-2. **`B NP-hard`**: mọi bài thuộc NP có thể giảm nhiều-một đa thức về B.
+1. **`B∈NP`**: has polynomial-length YES witnesses and a polynomial-time verifier.
+2. **`B is NP-hard`**: every problem in NP can be polynomial-time many-one reduced to B.
 
-Viết:
+Written:
 
 **`NP-complete = NP ∩ NP-hard`**,
 
-khi hai thuật ngữ được hiểu trên cùng mô hình bài toán quyết định và reduction tiêu chuẩn.
+when both terms are understood over the same decision-problem model and standard reduction.
 
-Các ví dụ kinh điển:
-- **SAT**, **3-SAT** (trên công thức Boolean dạng phù hợp).
-- **CLIQUE** dạng quyết định “có clique kích thước ≥k?”.
-- **VERTEX COVER** dạng quyết định “có tập phủ đỉnh ≤k?”.
-- **HAMILTONIAN CYCLE** trong đồ thị tổng quát.
-- **SUBSET SUM** với các số nguyên được mã hóa nhị phân.
-- **0/1 KNAPSACK quyết định** với ràng buộc trọng lượng và ngưỡng giá trị.
-- **TSP quyết định** với định nghĩa đồ thị/chi phí/ngưỡng phù hợp.
+Classic examples:
+- **SAT**, **3-SAT** (on Boolean formulas in appropriate form).
+- **CLIQUE** decision: “does a clique of size ≥k exist?”.
+- **VERTEX COVER** decision: “does a vertex cover of size ≤k exist?”.
+- **HAMILTONIAN CYCLE** in general graphs.
+- **SUBSET SUM** with binary-encoded integers.
+- **Decision 0/1 KNAPSACK** with weight limit and value threshold.
+- **Decision TSP** with appropriate graph/cost/threshold definition.
 
-### Kết luận điều kiện quan trọng
+### Crucial conditional conclusion
 
-Nếu **một** bài NP-complete có thuật toán đa thức cho **mọi input**, thì mọi bài A∈NP giảm về nó và cũng có thuật toán đa thức. Khi ấy **`P=NP`**.
+If **one** NP-complete problem has a polynomial-time algorithm for **all inputs**, then every problem A∈NP reduces to it and also gets a polynomial-time algorithm. Then **`P=NP`**.
 
-Ngược lại, nếu **`P≠NP`** (một giả thuyết được tin rộng rãi nhưng **chưa được chứng minh**), thì không bài NP-complete nào thuộc P.
+Conversely, if **`P≠NP`** (a widely believed conjecture that remains **unproven**), then no NP-complete problem is in P.
 
-**Không** khẳng định “NP-complete đã được chứng minh không có thuật toán đa thức”. Đây là một lỗi kiến thức nghiêm trọng. Phát biểu đúng: **chưa biết thuật toán đa thức tổng quát cho các bài NP-complete; có thuật toán như vậy sẽ giải quyết P vs NP**.
+**Never** claim “NP-complete problems have been proven to have no polynomial-time algorithm.” That is a serious factual error. The accurate statement: **no general polynomial-time algorithm is known for NP-complete problems; having one would settle P vs NP**.
 
-### Bảng phân biệt bốn nhãn
+### Table distinguishing the four labels
 
-| Nhãn | Ý nghĩa chuẩn | Điều được phép kết luận |
+| Label | Standard meaning | Valid inferences |
 |---|---|---|
-| **P** | Có thuật toán quyết định đa thức | Thuộc NP; có thể chọn lời giải đa thức |
-| **NP** | YES có witness kiểm đa thức | Không có nghĩa bài không nằm trong P |
-| **NP-hard** | Mọi bài NP giảm đa thức về nó | Không bắt buộc là bài quyết định hay thuộc NP |
-| **NP-complete** | Vừa thuộc NP vừa NP-hard | Bài quyết định “khó nhất” trong NP theo reduction; chưa biết lời giải đa thức tổng quát |
+| **P** | Has a deterministic polynomial-time decision algorithm | In NP; a polynomial solution can be chosen |
+| **NP** | YES has a polynomial-time verifiable witness | Does not mean the problem is outside P |
+| **NP-hard** | Every NP problem polynomial-time reduces to it | Need not be a decision problem or in NP |
+| **NP-complete** | Both in NP and NP-hard | “Hardest” decision problems in NP under reductions; no general polynomial solution known |
 
-Một sơ đồ tư duy đúng:
+A sound mental diagram:
 
 ~~~text
                  Decision problems
@@ -233,192 +233,192 @@ NP-hard is NOT required to be inside NP.
 Optimization problems are discussed separately.
 ~~~
 
-Hình trên mang tính minh họa quan hệ logic; không vẽ P và NP-complete như hai vùng **được chứng minh không giao nhau**, vì điều ấy tương đương giải quyết một phần câu hỏi P vs NP.
+The diagram illustrates logical relationships; do not draw P and NP-complete as two regions **proven disjoint**, because that would amount to partially settling P vs NP.
 
-## 7. Giảm đa thức thật sự gồm những gì?
+## 7. What does a true polynomial reduction consist of?
 
-Muốn chứng minh `A≤ₚB`, cần đủ ba điều:
+To prove `A≤ₚB`, all three elements are needed:
 
-1. **Dựng được phép biến đổi f(x)** trong thời gian đa thức theo độ dài x.
-2. **Bảo toàn đáp án YES và NO:** x là YES của A **khi và chỉ khi** f(x) là YES của B.
-3. **Kích thước output của f** không phình lên siêu đa thức; điều này thường theo ngay thời gian dựng f vì không thể in nhiều hơn thời gian đã chạy.
+1. **Construct a transformation f(x)** computable in time polynomial in the length of x.
+2. **Preserve YES and NO answers:** x is YES for A **if and only if** f(x) is YES for B.
+3. **Output size of f** does not blow up super-polynomially; this usually follows directly from f's runtime since one cannot output more bits than steps executed.
 
-Không đủ nếu chỉ nói “hai bài trông giống nhau”, “có thể thử hết”, hay “đổi tên biến” mà không chỉ cách dựng input B. Cũng không đủ nếu chỉ chứng minh một chiều YES→YES, nhưng có input NO của A lại thành YES của B.
+It is insufficient to say “the two problems look similar,” “we can try everything,” or “rename variables” without specifying how to construct input B. It is also insufficient to prove only YES→YES while allowing a NO input of A to map to YES of B.
 
-### Quy trình chuẩn chứng minh một bài B NP-complete
+### Standard procedure to prove a problem B NP-complete
 
-- **Bước A — Chứng minh B∈NP:** mô tả witness YES và thuật toán kiểm nhanh.
-- **Bước B — Chọn A đã biết NP-complete:** chẳng hạn 3-SAT, CLIQUE, VERTEX COVER.
-- **Bước C — Xây A≤ₚB:** cho mỗi input của A tạo một input của B bằng thuật toán đa thức.
-- **Bước D — Chứng minh tương đương:** A YES ⇔ B YES.
-- **Bước E — Kiểm độ phức tạp tạo input:** thời gian và độ dài output đa thức.
+- **Step A — Prove B∈NP:** describe a YES witness and a fast verification algorithm.
+- **Step B — Pick A already known NP-complete:** e.g., 3-SAT, CLIQUE, VERTEX COVER.
+- **Step C — Construct A≤ₚB:** map every input of A to an input of B via a polynomial-time algorithm.
+- **Step D — Prove equivalence:** A YES ⇔ B YES.
+- **Step E — Check construction complexity:** polynomial runtime and output length.
 
-Khi xong mới được kết luận B NP-complete. Chỉ tìm một thuật toán quay lui rất chậm cho B **không phải bằng chứng** B NP-hard: có thể tồn tại thuật toán khác đa thức mà ta chưa biết.
+Only when all steps are done can B be concluded NP-complete. Finding a very slow backtracking algorithm for B **is not evidence** that B is NP-hard: another polynomial algorithm we do not yet know may exist.
 
-## 8. Ví dụ reduction: 3-SAT ≤ₚ CLIQUE
+## 8. Reduction example: 3-SAT ≤ₚ CLIQUE
 
-Đây là ví dụ điển hình giúp hiểu **hướng giảm và cách bảo toàn YES/NO**.
+This is a representative example clarifying **reduction direction and how YES/NO is preserved**.
 
-### Đầu vào 3-SAT
+### 3-SAT input
 
-Một công thức dạng hội các mệnh đề:
+A formula as a conjunction of clauses:
 
 **`F=C₁∧C₂∧...∧Cₘ`**,
 
-mỗi mệnh đề Cᵢ là tuyển của **không quá hoặc đúng ba literal** theo một quy ước 3-CNF thích hợp. Literal là biến x hoặc phủ định ¬x.
+each clause Cᵢ is a disjunction of **at most or exactly three literals** under an appropriate 3-CNF convention. A literal is a variable x or negation ¬x.
 
-Ví dụ:
+Example:
 
 **`F=(x∨y∨¬z)∧(¬x∨z∨y)∧(x∨¬y∨z)`**.
 
-Câu hỏi: có phép gán biến sao cho **mỗi mệnh đề** có ít nhất một literal true?
+Question: is there a variable assignment so that **every clause** has at least one true literal?
 
-### Xây đồ thị cho CLIQUE
+### Building the graph for CLIQUE
 
-- Với **mỗi lần xuất hiện của một literal trong một clause**, tạo một đỉnh mang cặp (clause, literal). Hai literal giống nhau ở hai clause vẫn là **hai đỉnh khác nhau**.
-- Nối hai đỉnh bằng cạnh nếu chúng đến từ **hai clause khác nhau** và **không mâu thuẫn**: literal tại đỉnh này không phải phủ định trực tiếp của literal tại đỉnh kia.
-- Đặt ngưỡng clique **`k=m`**, số clause.
+- For **each occurrence of a literal in a clause**, create a vertex labeled (clause, literal). Identical literals in two clauses are still **two distinct vertices**.
+- Connect two vertices with an edge if they come from **two different clauses** and **do not conflict**: the literal at one vertex is not the direct negation of the literal at the other.
+- Set the clique threshold **`k=m`**, the number of clauses.
 
-Cách dựng có O(m) hoặc O(3m) đỉnh nếu mỗi clause có tối đa ba literal; xét mọi cặp đỉnh cần tối đa O(m²) phép so sánh, nên là **đa thức**.
+The construction has O(m) or O(3m) vertices if each clause has at most three literals; checking all vertex pairs needs at most O(m²) comparisons, so it is **polynomial**.
 
-### Chứng minh nếu F thỏa được thì có clique m đỉnh
+### Proof that if F is satisfiable then an m-clique exists
 
-Nếu F có phép gán thỏa, với mỗi clause Cᵢ chọn một literal nhận true. Những literal đã chọn không thể gồm đồng thời x và ¬x vì cùng một phép gán không thể làm cả hai true. Chúng đến từ các clause khác nhau, nên mọi cặp đỉnh được nối cạnh. Chúng tạo thành một **clique kích thước m**.
+If F has a satisfying assignment, in each clause Cᵢ pick one literal evaluating to true. The chosen literals cannot include both x and ¬x because a single assignment cannot make both true. They come from different clauses, so every pair of chosen vertices has an edge. They form a **clique of size m**.
 
-### Chứng minh nếu có clique m đỉnh thì F thỏa được
+### Proof that if an m-clique exists then F is satisfiable
 
-Vì không có cạnh giữa hai đỉnh cùng clause, một clique kích thước m chứa **tối đa một đỉnh từ mỗi clause**; với m clause, nó phải chứa **đúng một đỉnh từ mỗi clause**. Mọi cặp được nối cạnh nên không có hai literal đã chọn mâu thuẫn nhau. Ta có thể gán các biến sao cho tất cả literal được chọn đều true, và gán tùy ý những biến còn lại. Mỗi clause có một literal true, nên F thỏa được.
+Because there are no edges between two vertices in the same clause, a clique of size m contains **at most one vertex from each clause**; with m clauses, it must contain **exactly one vertex from each clause**. Every pair is connected, so no two chosen literals conflict. We can assign variables so that all chosen literals are true, and assign remaining variables arbitrarily. Each clause has a true literal, so F is satisfied.
 
-Vậy:
+Thus:
 
 **`F satisfiable ⇔ graph has a clique of size m`**,
 
-và phép dựng đa thức. Kết hợp với `CLIQUE∈NP`, cùng nguồn 3-SAT đã biết NP-complete, ta suy **CLIQUE NP-complete**.
+and the construction is polynomial. Combined with `CLIQUE∈NP` and known NP-complete source 3-SAT, we deduce **CLIQUE is NP-complete**.
 
-### Phần dễ nhầm
+### Easy-to-miss points
 
-Reduction **không** chỉ tạo một đỉnh cho mỗi biến: phải dùng **literal occurrence per clause** để bảo đảm clique kích thước m chọn được một chứng nhận cho **mỗi clause**.
+The reduction does **not** create just one vertex per variable: it must use **literal occurrences per clause** to ensure an m-clique picks a witness for **every clause**.
 
-Một clique m đỉnh ở đồ thị dựng không cần đi qua mọi literal; nó chọn **đúng một đại diện tương thích** từ mỗi clause. Hai literal x và ¬x không được nối cạnh dù xuất hiện ở hai clause khác nhau.
+An m-clique in the constructed graph need not cover every literal; it selects **one compatible representative** from each clause. Two literals x and ¬x are not connected even when they appear in different clauses.
 
-Một mô hình kiểm thử logic độc lập có thể tạo công thức 3-CNF nhỏ, duyệt mọi phép gán rồi so với việc tồn tại clique ở đồ thị dựng. Trên **1.600 công thức nhỏ ngẫu nhiên**, cách dựng ở trên đã cho kết quả SAT và CLIQUE tương đương.
+An independent logic-checking model can generate small 3-CNF formulas, enumerate all assignments, and compare against clique existence in the constructed graph. Across **1,600 random small formulas**, the construction above matched SAT and CLIQUE results identically.
 
-## 9. Từ nhãn độ khó sang chiến lược giải bài
+## 9. From hardness label to solution strategy
 
-Biết “NP-complete” là **điểm bắt đầu của chiến lược**, không phải lý do bỏ cuộc. Hãy hỏi tuần tự:
+Knowing “NP-complete” is the **starting point of strategy**, not a reason to give up. Ask in order:
 
-1. Đề yêu cầu **YES/NO**, **một witness**, **giá trị tối ưu**, hay **nghiệm gần đúng**?
-2. Giới hạn thật của **n**, số bit trọng số/giá trị, số cạnh, số biến, cấu trúc đồ thị, số chiều, số thao tác truy vấn là bao nhiêu?
-3. Có **trường hợp đặc biệt** đã biết đa thức không? Ví dụ đồ thị là cây/DAG, kích thước phía nhỏ, các số nhỏ, hoặc ràng buộc sắp thứ tự.
-4. Cần **đúng tuyệt đối** với mọi input hay được phép **xấp xỉ/heuristic**?
-5. Có thể cho phép **thời gian hàm mũ theo tham số nhỏ k** không?
-6. Có **ngân sách thời gian/nhớ**, điểm dừng và cách báo UNKNOWN nếu chưa giải được không?
-7. Có thể chứng minh cận dưới/cận trên, tính khả thi của output, hoặc dùng solver đáng tin (SAT/ILP/CP-SAT) không?
+1. Does the problem ask for **YES/NO**, **a witness**, **an optimal value**, or an **approximate solution**?
+2. What are the real bounds on **n**, bit lengths of weights/values, edges, variables, graph structure, dimensions, or query operations?
+3. Are there known polynomial **special cases**? E.g., tree/DAG graph, small side size, small numbers, or ordering constraints.
+4. Is **absolute exactness** required on every input, or are **approximations/heuristics** allowed?
+5. Is **exponential time in a small parameter k** acceptable?
+6. Is there a **time/memory budget**, stopping criterion, and a way to report UNKNOWN if unsolved?
+7. Can we prove lower/upper bounds, output feasibility, or use a reliable solver (SAT/ILP/CP-SAT)?
 
-Từ câu trả lời, chọn phương án. Không dựa duy nhất vào “O(2^n) nghe lớn” hay “O(nT) trông đa thức”.
+Choose the approach from the answers. Do not rely solely on “O(2^n) sounds big” or “O(nT) looks polynomial.”
 
-### Hướng 1: thuật toán đa thức chuyên biệt
+### Direction 1: specialized polynomial algorithms
 
-Nếu input là một họ đặc biệt, bài NP-hard tổng quát có thể trở thành dễ hơn. Ví dụ nhiều bài tối ưu đồ thị khó trên đồ thị tổng quát có lời giải DP theo cây khi input là **cây**, hoặc DP theo **treewidth** nếu độ rộng nhỏ và có decomposition phù hợp.
+If inputs belong to a special family, a generally NP-hard problem can become tractable. For example, many graph optimization problems hard on general graphs have tree DP solutions when the input is a **tree**, or DP over **treewidth** when width is small and a suitable decomposition is available.
 
-Điều quan trọng là phải chứng minh điều kiện đặc biệt **thật sự luôn được thỏa** trong đề. Không thể nhận một graph bất kỳ rồi mặc định nó là DAG để dùng thuật toán đường đi dài nhất trên DAG.
+Critically, one must prove the special condition **always holds** in the problem. You cannot accept an arbitrary graph and assume it is a DAG just to run DAG longest path.
 
-### Hướng 2: vét cạn có cắt tỉa/nhánh cận
+### Direction 2: pruned brute force / branch-and-bound
 
-Với n nhỏ, thử tất cả tập con `2^n` hoặc hoán vị `n!` có thể đủ. Có thể thêm:
-- **Backtracking** và ràng buộc cắt nhánh.
-- **Branch-and-bound** với cận tối ưu hiện tại.
-- Bitmask và tiền xử lý.
-- Thứ tự xét biến giúp sớm tìm nghiệm/cắt nhánh tốt.
+For small n, trying all `2^n` subsets or `n!` permutations may suffice. Add:
+- **Backtracking** and pruning constraints.
+- **Branch-and-bound** with incumbent optimal bounds.
+- Bitmasks and preprocessing.
+- Variable/branch ordering to find good solutions and prune early.
 
-Cận xấu nhất có thể vẫn hàm mũ, nhưng nhiều trường hợp thực tế chạy nhanh. Nói “solver này hay nhanh trong benchmark” không tương đương “đã có thuật toán đa thức cho bài NP-complete”.
+Worst-case bounds may remain exponential, yet many practical inputs finish quickly. Saying “this solver is fast in benchmarks” is not equivalent to “a polynomial-time algorithm exists for the NP-complete problem.”
 
-### Hướng 3: meet-in-the-middle
+### Direction 3: meet-in-the-middle
 
-Chia n phần tử thành hai nửa, liệt kê tổng tập con của từng nửa. Số tổng ở mỗi phía khoảng **`2^{n/2}`** thay vì 2^n. Sau khi sort một phía, tìm cặp tổng có target bằng binary search.
+Split n elements into two halves and enumerate subset sums of each half. Each side has roughly **`2^{n/2}`** sums instead of 2^n. After sorting one side, look up complementary sums totaling target via binary search.
 
-Với n≈40, khoảng 2²⁰≈1,05 triệu tổng mỗi nửa thường có thể quản lý trong bộ nhớ cho một bài minh họa; 2^40≈1,10 nghìn tỷ tập con sẽ khó vét cạn trực tiếp.
+For n≈40, roughly 2²⁰≈1.05 million sums per half is often manageable in memory for a demo; 2^40≈1.10 trillion subsets would be impractical to brute-force directly.
 
-Meet-in-the-middle vẫn **hàm mũ theo n**, không mâu thuẫn với NP-complete. Nó chỉ hạ bậc mũ từ n xuống n/2 và đánh đổi bộ nhớ.
+Meet-in-the-middle is still **exponential in n**, so it does not contradict NP-completeness. It simply cuts the exponent from n to n/2 in exchange for memory.
 
-### Hướng 4: quy hoạch động giả đa thức
+### Direction 4: pseudo-polynomial dynamic programming
 
-Với SUBSET SUM có trọng số không âm và mục tiêu nguyên T, một DP theo tổng có thể đạt:
+For SUBSET SUM with nonnegative weights and integer target T, a sum-based DP can achieve:
 
-**`O(nT)` thời gian và `O(T)` bộ nhớ**.
+**`O(nT)` time and `O(T)` space**.
 
-Khi T nhỏ hoặc vừa, DP cực hữu dụng, ngay cả n lớn. Nhưng nếu T được mã hóa **nhị phân**, O(nT) **không phải đa thức theo độ dài input**. Đây là **pseudo-polynomial time**, không chứng minh SUBSET SUM thuộc P.
+When T is small or moderate, DP is very effective even for large n. Yet if T is **binary-encoded**, O(nT) is **not polynomial in input length**. This is **pseudo-polynomial time**, and does not prove SUBSET SUM is in P.
 
-### Hướng 5: tham số hóa (parameterized algorithms)
+### Direction 5: parameterized algorithms
 
-Một thuật toán **fixed-parameter tractable (FPT)** theo tham số k có dạng:
+A **fixed-parameter tractable (FPT)** algorithm in parameter k runs in time:
 
 **`f(k)·poly(|input|)`**.
 
-Nếu k nhỏ, f(k) có thể chấp nhận được dù hàm mũ hoặc lớn. Ví dụ một số bài trên graph có DP theo **treewidth k** với thời gian tăng mạnh theo k nhưng đa thức theo số đỉnh khi k cố định. Không suy mọi bài NP-hard đều FPT theo mọi tham số; phải tìm đúng tham số và thuật toán.
+If k is small, f(k) can be acceptable even if exponential or large. For instance, some graph problems have DP over **treewidth k** with runtime growing rapidly in k yet polynomial in vertex count for fixed k. Do not assume every NP-hard problem is FPT for every parameter; the right parameter and algorithm must be found.
 
-### Hướng 6: xấp xỉ có bảo đảm
+### Direction 6: provable approximation
 
-Với một bài **tối ưu**, nếu không cần nghiệm tốt nhất tuyệt đối, có thể dùng **approximation algorithm** và chứng minh tỷ số so với tối ưu trong các giả thiết cụ thể.
+For an **optimization** problem, when an absolute optimum is unnecessary, an **approximation algorithm** can be used with a proven ratio against the optimum under concrete assumptions.
 
-Ví dụ:
-- Minimum vertex cover có thuật toán **2-approximation** dựa trên matching cực đại.
-- Metric TSP (chi phí là metric, có bất đẳng thức tam giác) có thuật toán xấp xỉ dựa trên MST với tỷ số 2, và còn những thuật toán tốt hơn cho trường hợp phù hợp.
-- Set cover có thuật toán greedy với đảm bảo xấp xỉ logarithmic theo mô hình chuẩn.
+Examples:
+- Minimum vertex cover has a **2-approximation** algorithm based on maximal matching.
+- Metric TSP (costs form a metric satisfying the triangle inequality) has an MST-based 2-approximation algorithm, and better ones under suitable conditions.
+- Set cover has a greedy algorithm with a logarithmic approximation guarantee in the standard model.
 
-**Không** áp bảo đảm metric TSP cho TSP tổng quát với trọng số tùy ý không thỏa bất đẳng thức tam giác.
+**Never** apply a metric TSP guarantee to general TSP with arbitrary weights violating the triangle inequality.
 
-### Hướng 7: heuristic/metaheuristic và solver
+### Direction 7: heuristics/metaheuristics and solvers
 
-Greedy, local search, simulated annealing, genetic algorithms, SAT/SMT/ILP/CP-SAT solvers đều có chỗ đứng. Phải phân biệt:
+Greedy, local search, simulated annealing, genetic algorithms, and SAT/SMT/ILP/CP-SAT solvers all have their place. Distinguish:
 
-- **Heuristic:** có thể cho nghiệm tốt nhanh, **không bảo đảm tối ưu** trên mọi input.
-- **Exact solver:** có thể chứng minh tối ưu hoặc không khả thi khi kết thúc chứng minh; có thể phải chạy rất lâu.
-- **Anytime optimization:** báo nghiệm khả thi hiện tại, cận tối ưu và gap; kết thúc vì time limit chưa nhất thiết có nghiệm tối ưu.
-- **SAT solver:** khi trả SAT với phép gán, có thể kiểm witness; khi trả UNSAT cần dựa trên tính đúng của solver hoặc chứng minh/proof log phù hợp.
+- **Heuristic:** can give good solutions quickly, **no optimality guarantee** on all inputs.
+- **Exact solver:** can prove optimality or infeasibility when a proof finishes; may take very long.
+- **Anytime optimization:** reports current feasible solution, bound, and gap; stopping at a time limit does not necessarily yield an optimal solution.
+- **SAT solver:** when returning SAT with an assignment, the witness can be verified; when returning UNSAT, reliance rests on solver soundness or an appropriate proof log.
 
-**UNKNOWN/timeout không đồng nghĩa NO/UNSAT.** Một thuật toán do ngân sách tài nguyên chỉ giải được một số trường hợp phải biểu diễn trạng thái này tách biệt.
+**UNKNOWN/timeout does not mean NO/UNSAT.** An algorithm solving only some inputs under a resource budget must represent this state separately.
 
-## 10. Bảng lựa chọn theo tình huống
+## 10. Scenario-based selection table
 
-| Tình huống | Hướng thường cân nhắc | Cần kiểm |
+| Scenario | Approach to consider | Things to check |
 |---|---|---|
-| Bài chứng minh thuộc P, input lớn | BFS/DP/flow/sort/thuật toán đa thức đúng bài | Độ phức tạp thật, bộ nhớ |
-| SUBSET SUM n≤20, T rất lớn | Vét cạn/bitmask | O(2^n), tràn tổng |
-| SUBSET SUM n≈40, T lớn | **Meet-in-the-middle** | O(2^{n/2}) bộ nhớ và thời gian |
-| SUBSET SUM n lớn, **T nhỏ** | **DP theo tổng** | O(nT), T là giá trị, không phải số bit |
-| SUBSET SUM n lớn, T lớn, input tổng quát | Solver exact có giới hạn; tận dụng cấu trúc; heuristic khi được phép | Không cam kết luôn nhanh/chính xác nếu timeout |
-| Graph có treewidth nhỏ | DP tham số hóa theo treewidth | Có decomposition đúng |
-| 0/1 knapsack tối ưu, cần gần tối ưu | FPTAS/approximation phù hợp | Ý nghĩa ε và bảo đảm |
-| Vertex cover, được phép nghiệm gần tối ưu | 2-approximation | Đúng mô hình graph |
-| TSP metric | Metric approximation | Bất đẳng thức tam giác |
-| Bài SAT với số biến thực tế vừa phải | SAT solver, propagation, learning | SAT/UNSAT/UNKNOWN và chứng nhận |
-| Dữ liệu nhỏ nhưng deadline nghiêm | DP/branch-and-bound/hybrid | Time budget, early stopping |
+| Problem proven in P, large input | BFS/DP/flow/sort/proper polynomial algorithm | True complexity, memory |
+| SUBSET SUM n≤20, huge T | Brute force / bitmask | O(2^n), sum overflow |
+| SUBSET SUM n≈40, large T | **Meet-in-the-middle** | O(2^{n/2}) memory and time |
+| SUBSET SUM large n, **small T** | **DP by sum** | O(nT); T is value, not bit count |
+| SUBSET SUM large n, large T, general input | Bounded exact solver; exploit structure; heuristic if allowed | Do not promise always fast/exact on timeout |
+| Graph with small treewidth | Parameterized DP over treewidth | Valid decomposition available |
+| 0/1 knapsack optimization, near-optimal acceptable | Appropriate FPTAS/approximation | Meaning of ε and guarantees |
+| Vertex cover, near-optimal acceptable | 2-approximation | Proper graph model |
+| Metric TSP | Metric approximation | Triangle inequality |
+| SAT with practical moderate variable count | SAT solver, propagation, clause learning | SAT/UNSAT/UNKNOWN and verification |
+| Small data with strict deadline | DP/branch-and-bound/hybrid | Time budget, early stopping |
 
-Bảng là **gợi ý lựa chọn**, không phải công thức cứng: hai input cùng n và T có thể khác đáng kể về mật độ, cấu trúc, số phần tử trùng và giới hạn bộ nhớ. Cần ước lượng số phép toán và lượng cấp phát thật, sau đó benchmark trên dữ liệu đại diện.
+The table is a **selection guide**, not a rigid formula: two inputs with the same n and T can differ greatly in density, structure, duplicate counts, and memory constraints. Estimate actual operation counts and allocations, then benchmark on representative data.
 
-## 11. SUBSET SUM: ví dụ xuyên suốt cho lựa chọn lời giải
+## 11. SUBSET SUM: running example for solution selection
 
-SUBSET SUM quyết định:
+Decision SUBSET SUM:
 
 **`∃S⊆{1,...,n}: Σ_{i∈S}aᵢ=T?`**,
 
-với `aᵢ,T` là số nguyên không âm được mã hóa nhị phân. Bài này là **NP-complete theo nghĩa yếu (weakly NP-complete)**: có thuật toán DP **giả đa thức** nhưng vẫn chưa có thuật toán đa thức tổng quát theo độ dài bit của input.
+with `aᵢ, T` nonnegative binary-encoded integers. This problem is **weakly NP-complete**: it has a **pseudo-polynomial** DP algorithm yet no known general polynomial-time algorithm in input bit length.
 
-### Tại sao thuộc NP?
+### Why is it in NP?
 
-Chứng nhận là n bit chọn/không chọn. Cộng những số được chọn bằng số học đủ rộng rồi so T; kiểm trong thời gian đa thức theo tổng số bit input.
+The certificate is n select/skip bits. Sum the selected numbers using sufficiently wide arithmetic and compare with T; verification runs in time polynomial in total input bits.
 
-### Tại sao ví dụ này đáng học?
+### Why is this example worth studying?
 
-Nó minh họa rất rõ sự khác nhau giữa:
-- **Khó trong trường hợp tổng quát** (NP-complete).
-- **Có thuật toán exact chạy nhanh trên một miền tham số**: DP nếu T nhỏ.
-- **Có thuật toán exact khác nhanh hơn vét cạn**: meet-in-the-middle nếu n≤40 và T lớn.
-- **Greedy có thể cho kết luận sai**, dù nhìn hợp lý.
-- **Không thể đổi “không tìm được trong ngân sách” thành NO**.
+It clearly illustrates the difference between:
+- **Hard in general** (NP-complete).
+- **Fast exact algorithm in one parameter regime**: DP if T is small.
+- **Another exact algorithm faster than brute force**: meet-in-the-middle if n≤40 and T is large.
+- **Greedy can give wrong answers**, even when plausible.
+- **“Not found within budget” cannot be turned into NO**.
 
-### Một input YES
+### A YES input
 
 ~~~text
 numbers = [3,34,4,12,5,2]
@@ -428,11 +428,11 @@ A valid subset: 4 + 5 = 9
 Answer: YES
 ~~~
 
-### Một input NO
+### A NO input
 
-Cùng dãy trên, target=30. Giá trị 34 lớn hơn T và không thể chọn nếu các số đều không âm. Tổng các số còn lại `3+4+12+5+2=26<30`, nên đáp án **NO**.
+Same sequence, target=30. Value 34 exceeds T and cannot be chosen when all numbers are nonnegative. Remaining numbers sum to `3+4+12+5+2=26<30`, so the answer is **NO**.
 
-### Greedy sai
+### Greedy fails
 
 ~~~text
 numbers = [8,7,6]
@@ -446,27 +446,27 @@ Exact:
   7 + 6 = 13 -> YES
 ~~~
 
-Một thuật toán greedy tuy đơn giản nhưng **không chứng minh được** khi báo NO; mục tiêu của bài đòi hỏi exact, nên không thể dùng nó thay cho DP/MITM mà không có thêm điều kiện chứng minh.
+A simple greedy rule **proves nothing** when returning NO; the problem demands exactness, so it cannot replace DP/MITM without extra proving conditions.
 
-### Zero và empty subset
+### Zero and empty subset
 
-Nếu T=0 và cho phép tập con rỗng, câu trả lời **luôn YES** (chọn không phần tử), kể cả mảng số rỗng. Nếu input rỗng và T>0, câu trả lời NO. Các số 0 có thể được chọn hoặc bỏ mà không thay đổi tổng; chúng **không gây unbounded reuse**, vì mỗi phần tử vẫn được xét tối đa một lần.
+If T=0 and the empty subset is allowed, the answer is **always YES** (choose zero elements), even for an empty array. If the input is empty and T>0, the answer is NO. Zeros can be picked or skipped without changing the sum; they **do not cause unbounded reuse**, as each element is still considered at most once.
 
-## 12. DP 0/1 SUBSET SUM theo tổng mục tiêu
+## 12. 0/1 SUBSET SUM DP by target sum
 
-Dùng mảng Boolean:
+Use a Boolean array:
 
-**`reachable[s]`** có nghĩa: “đã có một tập con từ các phần tử **đã xét** với tổng đúng bằng s”.
+**`reachable[s]`** meaning: “a subset of the **processed** elements sums to exactly s.”
 
-Khởi tạo:
+Initialization:
 
-**`reachable[0]=true`**, các tổng dương khác false.
+**`reachable[0]=true`**, other positive sums false.
 
-Khi đọc một giá trị x≥0, công thức:
+Upon reading a value x≥0, recurrence:
 
 **`newReachable[s] = reachable[s] OR (s≥x AND reachable[s−x])`**.
 
-Để tiết kiệm bộ nhớ, cập nhật **trực tiếp từ phải sang trái**:
+To save memory, update **in place from right to left**:
 
 ~~~text
 reachable[0] = true
@@ -476,40 +476,40 @@ for each x in numbers:
 return reachable[target]
 ~~~
 
-### Vì sao phải duyệt s giảm dần?
+### Why must s iterate descending?
 
-Nếu cập nhật từ trái sang phải, một giá trị x vừa được dùng để tạo tổng s có thể lại được dùng trong **cùng lượt** để tạo tổng s+x, biến bài 0/1 thành **unbounded subset sum**.
+If updated left to right, a value x just used to form sum s could be used again in the **same pass** to form sum s+x, turning 0/1 into **unbounded subset sum**.
 
-Ví dụ chỉ có một phần tử 3, target=6:
-- Nếu duyệt tăng, đặt reachable[3]=true rồi có thể tiếp tục đặt reachable[6]=true dựa trên reachable[3] mới, sai vì chỉ có **một** số 3.
-- Duyệt giảm, khi xét s=6, reachable[3] vẫn là giá trị từ lượt trước, false. Kết quả NO đúng.
+Example with a single element 3, target=6:
+- Iterating ascending sets reachable[3]=true and then can set reachable[6]=true using the newly updated reachable[3], wrong because there is only **one** 3.
+- Iterating descending, at s=6, reachable[3] still holds the previous pass's value, false. Correct NO result.
 
-Với x=0, cập nhật không làm đổi tập tổng; có thể bỏ qua x để tiết kiệm thời gian. Nếu x>T và mọi số không âm, nó không thể là thành viên của một tập con có tổng đúng T, nên có thể bỏ qua x mà không mất nghiệm.
+For x=0, the update does not change reachable sums; x can be skipped to save time. If x>T and all numbers are nonnegative, it cannot participate in any subset summing to T, so x can be skipped without losing solutions.
 
-### Độ phức tạp
+### Complexity
 
-Với n phần tử, target T:
+With n elements and target T:
 
-**`O(nT)` thời gian, `O(T)` bộ nhớ.**
+**`O(nT)` time, `O(T)` space.**
 
-Khi T=100.000, có thể dùng mảng 100.001 ô Boolean (chưa tính overhead JVM), khá gọn. Khi T=2.000.000.000, tạo mảng theo T là không hợp lý hoặc không thể. Vì vậy code minh họa chỉ tự dùng DP khi **`T≤200.000`**, một **ngưỡng tài nguyên tùy chọn của chương trình**, không phải ranh giới lý thuyết.
+When T=100,000, a 100,001-element Boolean array (excluding JVM overhead) is compact. When T=2,000,000,000, creating an array of length T is unreasonable or impossible. Hence the demo code uses DP automatically only when **`T≤200,000`**, an **arbitrary demo resource threshold**, not a theoretical boundary.
 
-## 13. Meet-in-the-middle cho n vừa phải, T rất lớn
+## 13. Meet-in-the-middle for moderate n, huge T
 
-Giả sử n≤40. Chia dãy thành hai nửa A và B, mỗi nửa có tối đa 20 phần tử. Mọi tập con S của toàn bộ dãy có thể tách **duy nhất** thành `S_A` trong A và `S_B` trong B, nên:
+Suppose n≤40. Split the sequence into two halves A and B, each with at most 20 elements. Every subset S of the whole sequence splits **uniquely** into `S_A` in A and `S_B` in B, so:
 
 **`sum(S)=sum(S_A)+sum(S_B)`**.
 
-Tiến hành:
-1. Sinh tất cả `2^{|A|}` tổng tập con của A.
-2. Sinh tất cả `2^{|B|}` tổng tập con của B.
-3. Sort danh sách tổng phía B.
-4. Với mỗi tổng x của A, tìm bằng binary search tổng **T−x** trong danh sách B.
-5. Nếu thấy, trả YES; nếu hết, trả NO.
+Procedure:
+1. Generate all `2^{|A|}` subset sums of A.
+2. Generate all `2^{|B|}` subset sums of B.
+3. Sort B's sum list.
+4. For each sum x of A, binary search for sum **T−x** in B's list.
+5. If found, return YES; if exhausted, return NO.
 
-Vì input không âm, có thể bỏ qua x>T trong vòng tìm để giảm việc không cần thiết.
+Since inputs are nonnegative, skip x>T in the lookup loop to avoid unnecessary work.
 
-### Ví dụ
+### Example
 
 ~~~text
 numbers = [100000, 900000, 600000, 400000]
@@ -532,39 +532,39 @@ Right subset sum 600000+400000 = 1000000
 => YES
 ~~~
 
-Ở đây T=1.000.000 vượt ngưỡng DP minh họa 200.000, nhưng n=4 rất nhỏ, nên meet-in-the-middle thuận tiện. Nó không yêu cầu một mảng dài T ô.
+Here T=1,000,000 exceeds the demo DP cap of 200,000, yet n=4 is tiny, so meet-in-the-middle is convenient. It does not require a T-length array.
 
-### Cận độ phức tạp
+### Complexity bounds
 
-Số tổng mỗi nửa ≤`2^{⌈n/2⌉}`. Việc sinh tổng, sort và binary search cho:
+Number of sums per half ≤`2^{⌈n/2⌉}`. Generating sums, sorting, and binary searching give:
 
-- Thời gian **`O(n·2^{n/2})`** theo cận thông dụng, bỏ qua chênh lệch lẻ n.
-- Bộ nhớ **`O(2^{n/2})`** để giữ các tổng nửa.
+- Time **`O(n·2^{n/2})`** under standard bounds, ignoring odd-n rounding.
+- Space **`O(2^{n/2})`** to store half sums.
 
-Với n=40, mỗi phía có khoảng 1,05 triệu tổng; nếu mỗi tổng là `long` 8 byte, một danh sách thô chiếm khoảng 8 MiB chưa tính overhead; hai danh sách ~16 MiB. JVM cần thêm bộ nhớ sort và các đối tượng khác. Với n=60, mỗi nửa khoảng `2³⁰` tổng, thường **không khả thi** trong một bài thi thông thường.
+For n=40, each side has about 1.05 million sums; as 8-byte `long`s, one raw list takes ~8 MiB excluding overhead; two lists ~16 MiB. The JVM also needs sorting and object memory. For n=60, each half has about `2³⁰` sums, usually **infeasible** in a standard setting.
 
-### Tràn số khi cộng tổng tập con
+### Overflow when summing subsets
 
-Trong ví dụ Java, mỗi giá trị là **int không âm** và n≤40. Tổng lớn nhất không vượt `40·(2³¹−1) < 2⁶³−1`, nên tính tổng của mỗi nửa bằng `long` là **an toàn**.
+In the Java example, each value is a **nonnegative `int`** and n≤40. Maximum sum does not exceed `40·(2³¹−1) < 2⁶³−1`, so summing each half in `long` is **safe**.
 
-Nếu cho phép n lớn hơn, giá trị long tùy ý, hoặc số âm, cần chứng minh lại miền trung gian. Code không sử dụng `int` cho tổng các tập con, kể cả khi `target` là int.
+If larger n, arbitrary `long` values, or negative numbers are allowed, re-verify intermediate bounds. The code avoids using `int` for subset sums even when `target` is `int`.
 
-## 14. Java 17+ chạy được: chọn thuật toán theo giới hạn
+## 14. Runnable Java 17+: selecting an algorithm by constraints
 
-Đây là một chương trình **minh họa quyết định chọn lời giải**, không phải solver NP-complete có thể xử lý mọi input lớn. Nó thực hiện:
+This is a program **demonstrating solution-selection decisions**, not an NP-complete solver capable of handling arbitrary large inputs. It does:
 
-- Kiểm input: chỉ nhận mảng `int[]` có giá trị không âm và `target≥0`.
-- Nếu target=0: trả YES ngay vì tập con rỗng.
-- Nếu target≤200.000: chọn **DP 0/1** `O(nT)`.
-- Nếu target>200.000 nhưng n≤40: chọn **meet-in-the-middle** `O(n2^{n/2})`.
-- Nếu target>200.000 và n>40: **từ chối do chính sách tài nguyên**, không in NO/UNSAT.
-- Có phương pháp `bruteForce` dùng làm **oracle độc lập** trên test n nhỏ.
-- Có heuristic chọn số lớn trước để minh họa **phản ví dụ greedy**.
-- Không âm thầm đổi mục tiêu hoặc tính xấp xỉ khi người dùng yêu cầu exact.
+- Validate inputs: accepts only `int[]` with nonnegative values and `target≥0`.
+- If target=0: return YES immediately via the empty subset.
+- If target≤200,000: select **0/1 DP** `O(nT)`.
+- If target>200,000 yet n≤40: select **meet-in-the-middle** `O(n2^{n/2})`.
+- If target>200,000 and n>40: **reject due to resource policy**, do not print NO/UNSAT.
+- Include `bruteForce` as an **independent oracle** on small-n tests.
+- Include a largest-first heuristic to demonstrate the **greedy counterexample**.
+- Never silently alter the goal or approximate when exactness is requested.
 
-Đầu ra từ `solve` là một cặp **`(possible, strategy)`** khi thuật toán exact đã chạy và kết luận. Khi input thuộc vùng không được hỗ trợ, hàm ném **`UnsupportedOperationException`**. Đây là một lựa chọn API quan trọng: **“chưa giải trong giới hạn này” khác hoàn toàn “NO”**.
+The output from `solve` is a pair **`(possible, strategy)`** when an exact algorithm ran and decided. When the input falls in an unsupported region, the method throws **`UnsupportedOperationException`**. This is a deliberate API design choice: **“unsolved within these limits” is completely different from “NO.”**
 
-Lưu mã vào tệp **`ComplexityDecisionDemo.java`**:
+Save code to **`ComplexityDecisionDemo.java`**:
 
 ~~~java
 import java.util.Arrays;
@@ -791,14 +791,14 @@ public final class ComplexityDecisionDemo {
 }
 ~~~
 
-Biên dịch/chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 ComplexityDecisionDemo.java
 java ComplexityDecisionDemo
 ~~~
 
-**Stdout chính xác** của chương trình:
+**Exact stdout** of the program:
 
 ~~~text
 Small YES: true via DP
@@ -813,277 +813,277 @@ Negative input: rejected
 Random checks: 1500 PASS
 ~~~
 
-### Giải thích từng kết quả
+### Explanation of each output
 
-**Small YES:** tập `[3,34,4,12,5,2]` có tập con `4+5=9`, nên DP trả true.
+**Small YES:** `[3,34,4,12,5,2]` has subset `4+5=9`, so DP returns true.
 
-**Small NO:** mục tiêu 30 không đạt được. Số 34 lớn hơn T, các số còn lại có tổng 26, nên DP trả false.
+**Small NO:** target 30 is unreachable. 34 exceeds T, remaining numbers sum to 26, so DP returns false.
 
-**Greedy trap:** `[8,7,6],T=13` có nghiệm `7+6`; greedy largest-first chọn 8 rồi không thể bù 5, báo false. Đây là ví dụ cho thấy heuristic **không đủ để kết luận NO**.
+**Greedy trap:** `[8,7,6], T=13` has solution `7+6`; largest-first greedy picks 8 and cannot make up 5, reporting false. This shows a heuristic is **insufficient to conclude NO**.
 
-**Zero target:** theo hợp đồng cho phép tập con rỗng, `T=0` luôn true, kể cả input toàn 0 hoặc rỗng. Code trả `TRIVIAL` mà không cấp mảng DP.
+**Zero target:** under the contract allowing the empty subset, `T=0` is always true, even for all-zero or empty input. The code returns `TRIVIAL` without allocating a DP array.
 
-**Large target:** `T=1.000.000>200.000` nên code dùng MITM; `100.000+900.000=1.000.000`, hoặc `600.000+400.000=1.000.000`.
+**Large target:** `T=1,000,000>200,000` so the code uses MITM; `100,000+900,000=1,000,000`, or `600,000+400,000=1,000,000`.
 
-**Near int limit:** target=`Integer.MAX_VALUE`; một số riêng lẻ đã bằng target. Code dùng **long cho tổng các nửa**, tránh tràn khi cộng nhiều int trước khi so.
+**Near int limit:** target=`Integer.MAX_VALUE`; a single element already equals target. The code uses **`long` for half sums**, avoiding overflow when summing multiple ints before comparing.
 
-**Empty NO:** input rỗng và T=1, DP chỉ có reach[0] true, reach[1] false.
+**Empty NO:** empty input and T=1; DP only has reach[0] true, reach[1] false.
 
-**Unsupported exact:** n=41 và T=300.000 vượt hai giới hạn được cấu hình. **UNKNOWN** nghĩa chương trình không thực hiện bài toán trong tài nguyên đã định, **không phải** chứng minh input vô nghiệm. Thực tế mảng 41 số 1 và target 300.000 là NO, nhưng chương trình chủ ý không suy luận thêm; nó phản ánh **API giới hạn phạm vi**.
+**Unsupported exact:** n=41 and T=300,000 exceed both configured bounds. **UNKNOWN** means the program did not solve the instance within defined resources, **not** a proof that the input has no solution. In fact an array of 41 ones with target 300,000 is NO, yet the program intentionally refrains from extra deduction; it reflects a **scope-bounded API**.
 
-**Negative input:** phiên bản quyết định này chỉ chấp nhận số nguyên không âm; âm bị từ chối. SUBSET SUM với số âm là biến thể khác, có thể xử lý bằng kỹ thuật khác, nhưng DP từ 0..T ở đây **không** áp nguyên xi.
+**Negative input:** this decision version accepts only nonnegative integers; negatives are rejected. SUBSET SUM with negative numbers is a different variant solvable by other techniques, yet 0..T DP here does **not** apply directly.
 
-**Random checks:** 1500 bộ số nguyên không âm nhỏ, đối chiếu **DP, meet-in-the-middle, bộ chọn tự động** với **vét cạn đệ quy độc lập**. Nếu một phương pháp trả khác, chương trình ném AssertionError; chỉ in PASS khi tất cả cùng kết quả.
+**Random checks:** 1,500 small nonnegative integer sets cross-checking **DP, meet-in-the-middle, and auto-selector** against an **independent recursive brute-force oracle**. If any method differs, an AssertionError is thrown; PASS prints only when all agree.
 
-### Định nghĩa chiến lược trong code là một chính sách minh họa
+### Strategy thresholds in code are an illustrative policy
 
-Ngưỡng `DP_LIMIT=200.000` và `MITM_N_LIMIT=40` là **quyết định kỹ thuật** để đảm bảo chương trình demo chạy hợp lý, không phải kết quả của định lý NP-complete. Nếu máy có nhiều RAM/CPU, giá trị có thể thay đổi. Một production solver nên xem thêm:
-- `n·T` so với time budget, không chỉ T.
-- Số phép cộng/đọc bộ nhớ và cách cấp phát mảng.
-- Phân bố số lớn/nhỏ, khả năng giảm GCD.
-- Tổng nhỏ hơn T (chứng nhận NO nhanh).
-- Số phần tử có giá trị 0, trùng hoặc lớn hơn T.
-- Có cần xuất **witness subset** hay chỉ YES/NO.
-- Có cần kết quả UNKNOWN khi hết thời gian không.
+The limits `DP_LIMIT=200,000` and `MITM_N_LIMIT=40` are **engineering choices** to keep the demo running reasonably, not results of an NP-completeness theorem. On machines with different RAM/CPU, values can change. A production solver should also inspect:
+- `n·T` relative to time budget, not T alone.
+- Number of additions/memory accesses and array allocation strategy.
+- Distribution of large/small values, GCD reduction potential.
+- Total sum less than T (quick NO certificate).
+- Counts of 0s, duplicates, or elements > T.
+- Whether a **witness subset** must be returned or only YES/NO.
+- Whether UNKNOWN must be returned on timeout.
 
-## 15. Vì sao code này không “giải được NP-complete trong đa thức”?
+## 15. Why doesn't this code “solve NP-complete in polynomial time”?
 
-Thuật toán `solve` có hai nhánh:
+The `solve` method has two branches:
 
-- Với target nhỏ: **`O(nT)`**, giả đa thức; T có thể lên đến 2³¹−1 trong int và quá lớn để cấp mảng.
-- Với n nhỏ: **`O(n2^{n/2})`**, vẫn hàm mũ theo n.
-- Với cả hai lớn: **không có lời giải tổng quát** trong chính sách demo, nên ném lỗi thay vì bịa NO.
+- For small targets: **`O(nT)`**, pseudo-polynomial; T can reach 2³¹−1 in `int` and become far too big for array allocation.
+- For small n: **`O(n2^{n/2})`**, still exponential in n.
+- When both are large: **no general solution** under demo policy, so it throws rather than fabricating NO.
 
-Không hề có tuyên bố rằng `O(nT)` là đa thức theo số **bit** của T. Cũng không có tuyên bố `O(2^{n/2})` là đa thức theo n. Vì vậy đoạn code hoàn toàn tương thích với việc SUBSET SUM là NP-complete.
+There is zero claim that `O(nT)` is polynomial in the **bits** of T. Nor is there any claim that `O(2^{n/2})` is polynomial in n. Hence the code is completely consistent with SUBSET SUM being NP-complete.
 
-### “Giả đa thức” không có nghĩa “gần đa thức”
+### “Pseudo-polynomial” does not mean “nearly polynomial”
 
-Thuật toán pseudo-polynomial có thời gian đa thức theo **giá trị số của một hoặc nhiều tham số** được viết bằng nhị phân. Nếu T thay từ 10⁵ lên 10⁹, DP O(nT) tăng 10.000 lần dù số bit của T chỉ tăng rất ít. Đó là khác biệt bản chất.
+A pseudo-polynomial algorithm has runtime polynomial in the **numeric value of one or more parameters** written in binary. When T changes from 10⁵ to 10⁹, O(nT) DP grows 10,000-fold while T's bit count increases only slightly. That is a fundamental difference.
 
-### Weakly NP-complete và strongly NP-complete
+### Weakly NP-complete vs strongly NP-complete
 
-Một bài **weakly NP-complete** như SUBSET SUM (trên biểu diễn nhị phân chuẩn) có thể có thuật toán giả đa thức. Với các bài **strongly NP-complete** trong những điều kiện chuẩn, độ khó vẫn tồn tại ngay cả khi các giá trị số bị giới hạn theo đa thức của kích thước mô tả thích hợp, nên không kỳ vọng một thuật toán pseudo-polynomial tổng quát trừ khi P=NP.
+A **weakly NP-complete** problem like SUBSET SUM (under standard binary representation) can admit a pseudo-polynomial algorithm. For **strongly NP-complete** problems under standard conditions, hardness persists even when numeric values are polynomially bounded in the size of the appropriate description, so no general pseudo-polynomial algorithm is expected unless P=NP.
 
-Không áp phân loại weak/strong bừa bãi cho một bài **không có tham số số học tự nhiên** hoặc một biến thể khác chưa được định nghĩa chính xác. Đặc biệt, cùng tên bài nhưng khác ràng buộc (số không âm, số âm, encoded unary, cardinality, capacities) có thể đổi tính chất.
+Do not apply weak/strong labels loosely to a problem **lacking natural numeric parameters** or to an imprecisely defined variant. In particular, the same problem name under different constraints (nonnegative, signed, unary-encoded, cardinality, capacities) can change properties.
 
-## 16. Kiểm thử sự đúng đắn của thuật toán chọn
+## 16. Testing correctness of the selection algorithm
 
-### 16.1. Oracle độc lập bằng vét cạn
+### 16.1. Independent brute-force oracle
 
-Trong `bruteForce`, tại mỗi phần tử có hai lựa chọn:
-1. **Bỏ phần tử hiện tại**.
-2. **Lấy phần tử hiện tại** nếu nó không vượt tổng còn cần.
+In `bruteForce`, at each element there are two choices:
+1. **Skip the current element**.
+2. **Take the current element** if it does not exceed the remaining needed sum.
 
-Khi remaining=0, trả true. Khi hết phần tử mà remaining>0, trả false. Vì xét mọi tập con, thuật toán này **đúng tuyệt đối** cho số không âm, nhưng có cận xấu nhất O(2^n). Nên chỉ chạy trên n nhỏ trong unit test.
+When remaining=0, return true. When elements are exhausted with remaining>0, return false. Because it inspects all subsets, this algorithm is **100% exact** for nonnegative numbers, yet has worst-case bound O(2^n). Run it only on small n in unit tests.
 
-### 16.2. So ba hướng khác nhau
+### 16.2. Comparing three distinct approaches
 
-Cho mỗi input random nhỏ:
-- Kết quả DP.
-- Kết quả MITM.
-- Kết quả brute force.
-- Kết quả `solve` chọn tự động.
+For each small random input:
+- DP result.
+- MITM result.
+- Brute-force result.
+- `solve` auto-selected result.
 
-Tất cả phải giống nhau. Mỗi phương pháp có **cách thực hiện khác** nên có thể bắt lỗi ở cách duyệt DP, enumerate mask, binary search và quy tắc chọn phương pháp.
+All must agree. Each method uses a **different mechanism**, catching bugs in DP iteration order, mask enumeration, binary search, and strategy selection rules.
 
-Một mô hình kiểm thử độc lập đã chạy **17.000 bộ SUBSET SUM ngẫu nhiên**, mỗi bộ có 0..15 phần tử và target nhỏ, đối chiếu DP, MITM, brute và auto; mọi kết quả khớp. Các trường hợp target=0, input rỗng, zero-only, gần Integer.MAX_VALUE và phản ví dụ greedy cũng được kiểm. Đây là kiểm chứng triển khai, không phải bằng chứng các bài NP-complete có thuật toán đa thức.
+An independent test harness ran **17,000 random SUBSET SUM cases**, each with 0..15 elements and small targets, comparing DP, MITM, brute force, and auto; all matched. Target=0, empty inputs, zero-only arrays, values near Integer.MAX_VALUE, and greedy traps were also checked. This validates the implementation, not that NP-complete problems have polynomial algorithms.
 
-### 16.3. Kiểm chiều reduction độc lập
+### 16.3. Independent check of reduction direction
 
-Với 3-SAT→CLIQUE, có thể:
-- Duyệt mọi phép gán của công thức ít biến, đánh giá satisfiable.
-- Dựng graph theo từng literal occurrence và cạnh giữa hai literal không mâu thuẫn thuộc hai clause khác nhau.
-- Duyệt mọi tập k=m đỉnh trong đồ thị nhỏ để kiểm tồn tại clique.
-- So hai kết quả trên hàng nghìn công thức nhỏ.
+For 3-SAT→CLIQUE, one can:
+- Enumerate all assignments of a few-variable formula to evaluate satisfiability.
+- Build the graph from literal occurrences and edges between non-conflicting literals in different clauses.
+- Enumerate all k=m vertex subsets in the small graph to check clique existence.
+- Compare both results across thousands of small formulas.
 
-Kiểm logic dựng graph trên **1.600 công thức nhỏ** cho cùng kết quả YES/NO giữa SAT và CLIQUE. Những test này bắt được một số lỗi xây cạnh hoặc bỏ sót điều kiện “khác clause”, nhưng **không thay thế chứng minh hai chiều** của reduction.
+Checking graph construction logic on **1,600 small formulas** yielded matching YES/NO results between SAT and CLIQUE. Such tests catch edge-building bugs or missing “different clause” conditions, yet **do not replace the two-way proof** of the reduction.
 
-### 16.4. Kiểm witness độc lập với thuật toán tìm
+### 16.4. Checking a witness independently of the finder
 
-Nếu một solver trả tập con S:
-- Kiểm mỗi chỉ số thuộc [0,n), không trùng.
-- Cộng các giá trị với số học đủ rộng.
-- So tổng đúng bằng T.
+If a solver returns a subset S:
+- Check every index is in [0,n), with no duplicates.
+- Sum values using sufficiently wide arithmetic.
+- Compare sum equals T.
 
-Nếu solver trả YES mà không có witness, muốn phát hiện bug có thể dùng oracle trên input nhỏ, hoặc sửa solver để truy vết DP/MITM. Nếu solver trả NO trên input lớn, việc chứng minh NO có thể khó hơn kiểm chứng một lời giải YES; đừng hiểu nhầm “không tìm thấy witness trong thời gian đã cấp” là chứng nhận NO.
+If a solver returns YES without a witness, use an oracle on small inputs to catch bugs, or extend the solver to reconstruct DP/MITM paths. If a solver returns NO on a large input, proving NO can be harder than verifying a YES solution; do not mistake “no witness found within allotted time” for a NO certificate.
 
-## 17. Bài toán tối ưu: chính xác, cận và chất lượng
+## 17. Optimization problems: exactness, bounds, and quality
 
-Giả sử bài 0/1 knapsack tối ưu yêu cầu **tối đa hóa tổng giá trị** với ràng buộc trọng lượng. Một lời giải greedy có thể đưa ra tập đồ vật **hợp lệ** và một giá trị. Nhưng:
-- **Hợp lệ** khác **tối ưu**.
-- Nếu không có cận tối ưu hay chứng minh xấp xỉ, không thể nói “gần tối ưu” chỉ vì điểm số có vẻ cao.
-- Nếu solver branch-and-bound tìm được **upper bound U** và nghiệm khả thi **lower bound L** cho bài tối đa hóa, khoảng `U−L` giúp định lượng gap.
-- Nếu `U=L`, đã chứng minh tối ưu (với tất cả tính toán/cận đúng).
-- Nếu hết thời gian mà `U>L`, nên báo nghiệm tốt nhất được biết và gap, không báo đã tối ưu.
+Suppose optimization 0/1 knapsack asks to **maximize total value** under a weight constraint. A greedy solution can produce a **valid** set of items and a score. Yet:
+- **Valid** differs from **optimal**.
+- Without an optimality bound or approximation proof, one cannot say “near optimal” merely because the score looks high.
+- If a branch-and-bound solver finds an **upper bound U** and a feasible solution **lower bound L** for maximization, the gap `U−L` quantifies remaining uncertainty.
+- If `U=L`, optimality is proven (assuming all arithmetic/bounds are sound).
+- If time runs out with `U>L`, report the best known solution and the gap, not that it is optimal.
 
 ### Approximation ratio
 
-Với bài tối thiểu hóa có tối ưu OPT>0, thuật toán α-approx có thể bảo đảm:
+For a minimization problem with optimum OPT>0, an α-approximation algorithm can guarantee:
 
-**`cost(solution)≤α·OPT`**, với α≥1.
+**`cost(solution)≤α·OPT`**, with α≥1.
 
-Với bài tối đa hóa, dạng phát biểu bảo đảm thường là:
+For maximization, typical guarantee phrasing is:
 
 **`value(solution)≥OPT/α`**,
 
-hoặc dùng `(1−ε)OPT` tùy khái niệm scheme. Cần nêu rõ chiều bất đẳng thức, miền OPT>0 và giả thiết của bài.
+or `(1−ε)OPT` depending on the scheme definition. Always state inequality direction, OPT>0 domain, and problem assumptions.
 
-**FPTAS** (*fully polynomial-time approximation scheme*) có thời gian đa thức theo kích thước input **và 1/ε**, đạt sai số tương đối theo định nghĩa phù hợp. Một số biến thể của 0/1 knapsack có FPTAS, nhưng đây là kết quả về **bài tối ưu cụ thể**, không phải “mọi bài NP-hard đều có FPTAS”.
+An **FPTAS** (*fully polynomial-time approximation scheme*) runs in time polynomial in input size **and 1/ε**, achieving relative error per the appropriate definition. Some 0/1 knapsack variants have an FPTAS, yet that is a result for a **specific optimization problem**, not “every NP-hard problem has an FPTAS.”
 
-### Quy tắc nếu yêu cầu YES/NO chính xác
+### Rule when exact YES/NO is required
 
-Nếu bài quyết định yêu cầu chứng minh YES hay NO, một heuristic phát hiện witness YES hợp lệ có thể báo YES ngay. Nhưng nếu heuristic **không** tìm được witness, nó chỉ được báo **UNKNOWN** trừ khi có chứng minh NO. Đây là một khác biệt rất thực dụng trong thiết kế API và chấm bài tự động.
+If a decision problem requires proving YES or NO, a heuristic that discovers a valid YES witness can immediately report YES. Yet if the heuristic **fails** to find a witness, it may report only **UNKNOWN** unless a NO proof exists. This is a very practical distinction in API design and automated grading.
 
-## 18. Trường hợp đặc biệt và giảm kích thước trước khi chạy thuật toán khó
+## 18. Special cases and preprocessing reductions before hard search
 
-Trước khi chọn thuật toán exact cho bài khó, hãy tìm những **tiền xử lý bảo toàn nghiệm**:
+Before invoking an exact algorithm on a hard problem, look for **solution-preserving preprocessing**:
 
-### SUBSET SUM với số không âm
+### SUBSET SUM with nonnegative numbers
 
-- T=0 ⇒ YES do tập rỗng.
-- Nếu tổng tất cả số <T ⇒ NO, miễn là tổng được tính chính xác.
-- Nếu một số x=T ⇒ YES.
-- Nếu x>T ⇒ không thể chọn x trong một nghiệm tổng đúng T, có thể bỏ x.
-- Nếu x=0 ⇒ không ảnh hưởng khả năng đạt T (nhưng ảnh hưởng số lượng witness).
-- Nếu tất cả số và T có GCD g>1, có thể chia chính xác cho g. Nếu T không chia hết GCD của các số, có thể kết luận NO.
+- T=0 ⇒ YES via empty subset.
+- If sum of all numbers <T ⇒ NO, provided the sum is computed accurately.
+- If any number x=T ⇒ YES.
+- If x>T ⇒ x cannot appear in any solution summing to T; discard x.
+- If x=0 ⇒ does not affect reachability of T (though it affects witness count).
+- If all numbers and T share GCD g>1, divide all exactly by g. If T is not divisible by the GCD of the numbers, conclude NO.
 
-Các kiểm tra này **không đổi lớp độ phức tạp tổng quát**, nhưng có thể biến nhiều instance thực tế thành dễ.
+These checks **do not change the general complexity class**, yet can make many practical instances trivial.
 
-### Đồ thị
+### Graphs
 
-- Với nhiều bài, xét đồ thị **liên thông hay không**, DAG hay không, là cây hay không, bậc đỉnh/độ rộng cây có bị chặn không.
-- Một instance có thành phần nhỏ có thể giải theo từng thành phần rồi ghép, nếu bài toán cho phép phân rã như vậy.
-- Các quy tắc kernelization có thể giảm n theo tham số k trước khi chạy nhánh cận, nhưng cần chứng minh bảo toàn đáp án.
+- For many problems, check whether the graph is **connected**, a DAG, a tree, or has bounded vertex degree / treewidth.
+- An instance with small components may be solvable component-by-component and combined if the problem decomposes that way.
+- Kernelization rules can shrink n in terms of parameter k before branch-and-bound, provided answer preservation is proven.
 
-**Không** áp dụng quy tắc “bỏ đỉnh” hoặc “chia thành thành phần” cho mọi bài tùy tiện: với một số ràng buộc toàn cục, lựa chọn ở các thành phần có thể liên quan qua mục tiêu.
+**Do not** arbitrarily apply “drop vertices” or “split by components” to every problem: with global constraints, choices across components can interact through the objective.
 
-## 19. Phân biệt độ phức tạp tệ nhất và hiệu năng thực nghiệm
+## 19. Distinguishing worst-case complexity from empirical performance
 
-Một thuật toán exact cho NP-hard vẫn có thể chạy rất tốt trên nhiều trường hợp thực. Nhưng benchmark phải ghi:
-- Kích thước input, cách mã hóa số, mật độ cạnh, cấu trúc/khoảng giá trị.
-- Phân phối **dễ/khó**, không chỉ random đơn giản.
-- Trình biên dịch, CPU/RAM, thư viện hoặc solver version.
-- Thời gian xây dữ liệu/tiền xử lý so với thời gian giải.
-- Bộ nhớ cực đại và trường hợp out-of-memory.
-- Giới hạn thời gian, tỷ lệ SAT/UNSAT/UNKNOWN và tỷ lệ chứng minh tối ưu.
-- Với optimization: chất lượng nghiệm và gap chứng nhận.
+An exact algorithm for an NP-hard problem can still perform very well on many real-world inputs. However, benchmarks must report:
+- Input size, number encoding, edge density, structure/value range.
+- **Easy/hard** distributions, not merely simple random inputs.
+- Compiler, CPU/RAM, library or solver version.
+- Data construction / preprocessing time separately from solve time.
+- Peak memory and out-of-memory cases.
+- Time limits, SAT/UNSAT/UNKNOWN rates, and optimality-proof rates.
+- For optimization: solution quality and certified gap.
 
-**Không chứng minh P=NP bằng benchmark.** Dù một solver SAT xử lý hàng triệu công thức công nghiệp nhanh, điều đó không tạo thành **chặn đa thức cho mọi công thức SAT theo độ dài input**.
+**Benchmarks never prove P=NP.** Even if a SAT solver handles millions of industrial formulas quickly, that does not establish a **polynomial bound for all SAT formulas in input length**.
 
-### NP-hard không có nghĩa mọi giải pháp đều exponential
+### NP-hard does not mean every solution is exponential
 
-Phát biểu “bài NP-hard chắc chắn phải O(2^n)” là sai. Một thuật toán exact có thể dùng `1,5^n`, `2^{n/2}`, branch-and-bound, DP tham số hóa, hoặc có hành vi rất khác nhau theo input. Chưa có định lý chung xác định rằng mọi bài NP-hard đều đòi **đúng** một cận exponential cố định trong mọi mô hình.
+Saying “an NP-hard problem must be O(2^n)” is false. An exact algorithm may take `1.5^n`, `2^{n/2}`, branch-and-bound, parameterized DP, or behave very differently across inputs. No general theorem dictates that every NP-hard problem requires **exactly** one fixed exponential bound in every model.
 
-### P=NP chưa được giải quyết
+### P=NP remains unresolved
 
-Không phát biểu “không thể có thuật toán đa thức cho SAT” như một sự thật đã chứng minh. Những gì đã biết:
-- SAT/3-SAT/CLIQUE/SUBSET SUM là NP-complete dưới các định nghĩa chuẩn.
-- Một thuật toán đa thức cho **một bài NP-complete** sẽ kéo theo P=NP.
-- Hiện chưa có chứng minh P=NP hoặc P≠NP được cộng đồng toán học chấp nhận.
+Do not state “no polynomial algorithm can exist for SAT” as an established fact. What is known:
+- SAT/3-SAT/CLIQUE/SUBSET SUM are NP-complete under standard definitions.
+- A polynomial algorithm for **one NP-complete problem** would imply P=NP.
+- No proof of P=NP or P≠NP is currently accepted by the mathematical community.
 
-Từ đó suy ra thái độ đúng trong thiết kế: **đừng cam kết tồn tại lời giải đa thức tổng quát chưa có bằng chứng**, nhưng luôn tìm **cấu trúc đặc biệt, tham số nhỏ hoặc mức xấp xỉ đủ dùng**.
+Hence the proper engineering stance: **never promise an unproven general polynomial-time solution**, yet always look for **special structure, small parameters, or sufficient approximation**.
 
-## 20. Các lỗi tư duy thường gặp
+## 20. Common reasoning errors
 
-1. **Đọc NP thành “non-polynomial”** — sai tên và sai ý nghĩa.
-2. **Cho P và NP là hai tập rời nhau** — thực tế `P⊆NP`.
-3. **Khẳng định đã chứng minh P≠NP** — đây vẫn là bài toán mở.
-4. **Cho NP là lớp các bài “khó”** — NP bao gồm cả P.
-5. **Nhầm tìm witness với kiểm witness** — NP chỉ yêu cầu kiểm YES nhanh.
-6. **Cho NP nghĩa là chứng minh NO nhanh** — đây là chủ đề khác, không theo định nghĩa NP thông thường.
-7. **Gọi bài tối ưu NP-complete mà không nói phiên bản quyết định** — thuật ngữ dùng sai ngữ cảnh.
-8. **Nhầm NP-hard với NP-complete** — NP-hard không bắt buộc thuộc NP.
-9. **Chỉ chứng minh B∈NP rồi kết luận B NP-complete** — thiếu NP-hard.
-10. **Chỉ chứng minh B NP-hard rồi kết luận B NP-complete** — thiếu membership.
-11. **Giảm B về bài khó A rồi kết luận B khó** — sai hướng reduction.
-12. **Bảo toàn mỗi YES mà không chứng minh NO** — chưa có equivalence.
-13. **Xây reduction mất thời gian siêu đa thức** — không đủ để chứng minh giảm đa thức.
-14. **Dựng CLIQUE graph theo biến thay vì literal occurrence** — không đúng ví dụ 3-SAT.
-15. **Nối hai literal mâu thuẫn trong graph reduction** — có thể sinh clique giả.
-16. **Quên cấm cạnh trong cùng clause** — clique không buộc chọn đại diện từ các clause khác nhau.
-17. **Cho bài NP-complete đã chứng minh vô phương giải đa thức** — không đúng trạng thái P vs NP.
-18. **Cho NP-hard có nghĩa “mọi input đều khó”** — nhầm bài tổng quát với instance.
-19. **Đánh giá chỉ bằng n mà bỏ qua số bit/giới hạn T** — chọn sai thuật toán.
-20. **Gọi DP O(nT) là đa thức theo bit input** — đây là giả đa thức khi T nhị phân.
-21. **Cho T=10⁹ chỉ là khoảng 30 nên DP nhỏ** — nhầm bit length với giá trị T.
-22. **Duyệt DP 0/1 tăng dần tổng** — vô tình dùng phần tử nhiều lần.
-23. **Dùng int để cộng tổng nhiều số int** — có thể tràn.
-24. **Dùng MITM nhưng giữ tất cả 2^n tổng** — không đạt lợi ích chia đôi.
-25. **Nhầm MITM O(2^{n/2}) là đa thức** — vẫn exponential.
-26. **Cho greedy lớn trước giải chính xác subset sum** — phản ví dụ [8,7,6], T=13.
-27. **Heuristic không tìm thấy nghiệm rồi in NO** — chỉ có quyền báo UNKNOWN.
-28. **Time limit hết nhưng báo tối ưu** — chưa chứng minh gap=0.
-29. **Áp 2-approx metric TSP cho TSP không metric** — thiếu giả thiết tam giác.
-30. **Áp FPTAS cho mọi NP-hard optimization** — không có bảo đảm tổng quát.
-31. **Cho nghiệm khả thi là nghiệm tối ưu** — thiếu so với cận hoặc chứng minh.
-32. **Gọi n=40 “nhỏ” mà không tính 2^40** — vượt xa thực dụng nếu vét cạn trực tiếp.
-33. **Bỏ qua RAM của MITM** — 2^{n/2} phần tử vẫn tốn bộ nhớ.
-34. **Chọn DP vì T nhỏ mà không xét nT** — n có thể quá lớn.
-35. **Cho mọi NP-hard có thuật toán FPT với mọi tham số** — không đúng.
-36. **Áp DP theo cây cho đồ thị có chu trình không kiểm** — sai giả thiết cấu trúc.
-37. **Dùng nhiều test random rồi coi đã chứng minh thuật toán đúng** — test không thay chứng minh.
-38. **Chỉ test trường hợp YES** — bỏ qua bug báo YES sai trên trường hợp NO.
-39. **Chỉ test n dương, quên input rỗng và target=0** — sai các biên.
-40. **Dùng nguồn oracle cũng gọi DP nên lặp cùng bug** — nên brute độc lập cho n nhỏ.
-41. **Không xác định bài cần YES/NO hay xuất witness** — output thiếu yêu cầu.
-42. **Gọi bài có đáp án nhanh là thuộc P** — một instance không xác định lớp của cả bài.
-43. **Dùng unary encoding để “chứng minh” SUBSET SUM nhị phân thuộc P** — đã đổi đầu vào.
-44. **Tuyên bố SAT solver thực tế chạy tốt chứng minh P=NP** — benchmark không phải chặn tiệm cận.
-45. **Không báo UNKNOWN khi resource limit** — khiến người dùng hiểu nhầm trạng thái.
+1. **Reading NP as “non-polynomial”** — wrong name and wrong meaning.
+2. **Assuming P and NP are disjoint** — in fact `P⊆NP`.
+3. **Claiming P≠NP is proven** — it remains open.
+4. **Thinking NP is the class of “hard” problems** — NP contains all of P.
+5. **Confusing finding a witness with verifying a witness** — NP only requires fast YES verification.
+6. **Thinking NP implies fast NO proofs** — that is a different class, not the standard NP definition.
+7. **Calling an optimization problem NP-complete without specifying a decision version** — terminology misused out of context.
+8. **Confusing NP-hard with NP-complete** — NP-hard need not belong to NP.
+9. **Proving only B∈NP and concluding B is NP-complete** — missing NP-hardness.
+10. **Proving only B is NP-hard and concluding B is NP-complete** — missing membership.
+11. **Reducing B to a hard problem A and concluding B is hard** — wrong reduction direction.
+12. **Preserving only YES without proving NO** — lacks equivalence.
+13. **Using a super-polynomial transformation** — fails polynomial reduction.
+14. **Building the CLIQUE graph per variable instead of per literal occurrence** — breaks the 3-SAT example.
+15. **Connecting conflicting literals in graph reduction** — creates false cliques.
+16. **Forgetting to forbid edges inside the same clause** — cliques fail to pick representatives from distinct clauses.
+17. **Thinking NP-complete proves polynomial algorithms impossible** — misstates P vs NP.
+18. **Thinking NP-hard means “every input is hard”** — confuses general problem with single instance.
+19. **Judging only by n while ignoring bit length / bound T** — picks the wrong algorithm.
+20. **Calling O(nT) DP polynomial in input bits** — it is pseudo-polynomial for binary T.
+21. **Thinking T=10⁹ is only ~30 so DP is small** — confuses bit length with numeric value T.
+22. **Updating 0/1 DP sums upward** — accidentally reuses items multiple times.
+23. **Summing many `int`s in `int`** — risks overflow.
+24. **Using MITM yet keeping all 2^n sums** — loses the half-split benefit.
+25. **Mistaking MITM O(2^{n/2}) for polynomial** — still exponential.
+26. **Assuming largest-first greedy solves subset sum exactly** — counterexample [8,7,6], T=13.
+27. **Heuristic finds no solution and prints NO** — only permitted to report UNKNOWN.
+28. **Time limit expires yet reporting optimal** — gap=0 not proven.
+29. **Applying metric TSP 2-approx to non-metric TSP** — lacks triangle inequality.
+30. **Assuming every NP-hard optimization problem has an FPTAS** — no general guarantee.
+31. **Treating a feasible solution as optimal** — lacks bound comparison or proof.
+32. **Calling n=40 “small” without calculating 2^40** — far beyond direct brute force.
+33. **Ignoring MITM RAM** — 2^{n/2} items still cost memory.
+34. **Choosing DP because T is small without checking nT** — n can be too large.
+35. **Assuming every NP-hard problem is FPT for every parameter** — false.
+36. **Applying tree DP to cyclic graphs unchecked** — breaks structural assumption.
+37. **Running many random tests and treating the algorithm as proven** — tests never replace proofs.
+38. **Testing only YES cases** — misses false-YES bugs on NO cases.
+39. **Testing only positive n, forgetting empty input and target=0** — fails boundary cases.
+40. **Building an oracle that also calls DP and repeats the same bug** — use independent brute force on small n.
+41. **Unclear whether YES/NO or witness output is required** — missing output contract.
+42. **Calling a problem in P because one input solves quickly** — one instance does not define the class.
+43. **Using unary encoding to “prove” binary SUBSET SUM is in P** — changed the input representation.
+44. **Claiming practical SAT solver speed proves P=NP** — benchmarks are not asymptotic worst-case bounds.
+45. **Failing to report UNKNOWN on resource limits** — misleads callers on status.
 
-## 21. Bài tập tự luyện
+## 21. Practice exercises
 
-**Bài 1 — Nhận diện quyết định/tối ưu.** Với CLIQUE, VERTEX COVER, TSP và KNAPSACK, hãy viết mỗi bài theo dạng câu hỏi YES/NO có ngưỡng rồi viết lại dạng tối ưu tương ứng. Chỉ ra dạng nào được gán nhãn NP-complete theo định nghĩa.
+**Exercise 1 — Identifying decision/optimization.** For CLIQUE, VERTEX COVER, TSP, and KNAPSACK, write each as a threshold YES/NO decision question and write its corresponding optimization form. Indicate which form is labeled NP-complete by definition.
 
-**Bài 2 — Witness.** Cho đồ thị n đỉnh và k, mô tả chứng nhận cho CLIQUE cùng thuật toán kiểm O(k²) sau khi có phép tra cạnh. Giải thích vì sao điều ấy chưa cho thuật toán tìm clique đa thức.
+**Exercise 2 — Witness.** Given an n-vertex graph and k, describe a certificate for CLIQUE and an O(k²) verification algorithm given edge lookup. Explain why this does not yield a polynomial clique-finding algorithm.
 
-**Bài 3 — Hướng giảm.** Muốn chứng minh bài B NP-hard dựa trên 3-SAT đã NP-complete, hãy chọn hướng đúng trong hai phương án `3-SAT≤ₚB` và `B≤ₚ3-SAT`; giải thích bằng thuật toán giả sử giải B nhanh.
+**Exercise 3 — Reduction direction.** To prove problem B is NP-hard using NP-complete 3-SAT, choose the right direction between `3-SAT≤ₚB` and `B≤ₚ3-SAT`; explain using a hypothetical fast solver for B.
 
-**Bài 4 — Reduction 3-SAT→CLIQUE.** Với ba clause đã cho trong mục 8, tạo các đỉnh literal occurrence và cạnh giữa các literal ở hai clause khác nhau không mâu thuẫn. Tìm clique m=3 nếu công thức thỏa được.
+**Exercise 4 — 3-SAT→CLIQUE reduction.** For the three clauses given in section 8, create literal-occurrence vertices and edges between non-conflicting literals in different clauses. Find an m=3 clique if satisfiable.
 
-**Bài 5 — Pseudo-polynomial.** So `T=10^5` và `T=10^9` trong DP O(nT), rồi so số bit biểu diễn hai giá trị. Giải thích vì sao thuật toán không chứng minh bài nhị phân ở P.
+**Exercise 5 — Pseudo-polynomial.** Compare `T=10^5` and `T=10^9` in O(nT) DP, then compare the bit counts representing both values. Explain why the algorithm does not prove the binary problem is in P.
 
-**Bài 6 — Greedy thất bại.** Với [8,7,6], target13, chạy greedy từ lớn xuống rồi đưa witness [7,6]. Đề xuất hai test khác làm greedy sai.
+**Exercise 6 — Greedy fails.** With [8,7,6], target 13, trace largest-first greedy and provide the witness [7,6]. Propose two other tests where greedy fails.
 
-**Bài 7 — MITM.** Cho 10 số dương và target lớn, chia năm-năm, liệt kê tổng mỗi bên rồi tìm cặp đạt target. So với vét cạn 2¹⁰.
+**Exercise 7 — MITM.** Given 10 positive numbers and a large target, split five-and-five, enumerate sums on each side, and find a pair reaching target. Compare against 2¹⁰ brute force.
 
-**Bài 8 — DP 0/1.** Với [3] và target6, chạy cập nhật tăng và giảm; xác định chính xác vì sao cập nhật tăng trả sai.
+**Exercise 8 — 0/1 DP.** With [3] and target 6, trace ascending and descending updates; pinpoint why ascending returns the wrong answer.
 
-**Bài 9 — Lựa chọn chiến lược.** Đề cho n≤40 và mỗi số ≤10⁹; chọn giữa DP O(nT), vét cạn 2^n, MITM 2^{n/2}. Ước lượng bộ nhớ nếu dùng hai mảng long một triệu phần tử.
+**Exercise 9 — Strategy choice.** Given n≤40 and each number ≤10⁹; choose among O(nT) DP, 2^n brute force, and 2^{n/2} MITM. Estimate memory if using two one-million-element `long` arrays.
 
-**Bài 10 — Ngưỡng chọn.** Thiết kế thuật toán chọn DP nếu nT trong giới hạn thời gian thật, MITM nếu n≤40, còn lại trả UNKNOWN hoặc gọi solver khác. Vì sao không nên gắn cứng việc T≤200.000 với mọi máy?
+**Exercise 10 — Selection thresholds.** Design an algorithm picking DP if nT fits real time limits, MITM if n≤40, otherwise returning UNKNOWN or calling another solver. Why avoid hardcoding T≤200,000 for every machine?
 
-**Bài 11 — Chứng nhận tối ưu.** Trong bài tối đa hóa, một solver có nghiệm khả thi giá trị 95 và cận trên 100. Có chứng minh tối ưu chưa? Khi nào có thể báo đã tối ưu?
+**Exercise 11 — Optimality certificate.** In a maximization problem, a solver has a feasible solution of value 95 and an upper bound of 100. Is optimality proven? When can optimality be reported?
 
-**Bài 12 — Nhiều biến.** Một SAT solver cho 100 biến trả SAT cùng assignment. Viết hàm verifier, giải thích sự khác nhau giữa kiểm chứng và tìm assignment.
+**Exercise 12 — Many variables.** A 100-variable SAT solver returns SAT with an assignment. Write a verifier function and explain the difference between verifying and finding an assignment.
 
-**Bài 13 — Hạn chế cụ thể.** Chọn một bài NP-hard tổng quát và một trường hợp đặc biệt (ví dụ graph là cây hoặc T nhỏ). Tìm một thuật toán exact cho trường hợp đặc biệt và ghi rõ giả thiết.
+**Exercise 13 — Concrete restriction.** Pick one general NP-hard problem and one special case (e.g., tree graph or small T). Find an exact algorithm for the special case and state its assumptions.
 
-**Bài 14 — Tỉ số xấp xỉ.** Với bài minimization có OPT=20, thuật toán 2-approx bảo đảm tối đa bao nhiêu? Nếu thuật toán cho nghiệm 35, điều này có mâu thuẫn không? Phân biệt xấp xỉ có bảo đảm và heuristic.
+**Exercise 14 — Approximation ratio.** For a minimization problem with OPT=20, what is the worst value a 2-approximation guarantees? If the algorithm returns 35, is there a contradiction? Distinguish guaranteed approximation from heuristics.
 
-**Bài 15 — NP không phải non-polynomial.** Lấy một bài trong P như reachability, mô tả vì sao nó cũng nằm trong NP mặc dù đã có thuật toán giải đa thức.
+**Exercise 15 — NP is not non-polynomial.** Take a problem in P such as reachability, and explain why it also belongs to NP despite already having a polynomial solver.
 
-## 22. Checklist chọn lời giải trong bài lập trình
+## 22. Solution-selection checklist for programming problems
 
-- Đã phân biệt **decision**, **search** và **optimization**?
-- Đã xác định kích thước **mã hóa bit** của các tham số số học?
-- Đã biết nhãn P/NP-hard/NP-complete áp dụng cho **phiên bản chính xác nào** của bài?
-- Đã nhớ **P⊆NP** và P vs NP vẫn mở?
-- Nếu bài NP-complete, có ràng buộc đặc biệt nào làm bài dễ hơn?
-- Nếu dùng reduction, đã chọn đúng hướng **bài khó đã biết → bài cần chứng minh**?
-- Nếu nói NP-complete, đã có cả **membership in NP** lẫn **NP-hardness**?
-- Nếu dùng DP theo giá trị, đã nhận ra **pseudo-polynomial**?
-- Nếu dùng bitmask/vét cạn, đã tính đúng 2^n hoặc n! trên n tối đa?
-- Nếu dùng MITM, đã tính cả số phần tử và RAM ~2^{n/2}?
-- Nếu dùng parameterized DP, đã xác định tham số k và độ lớn f(k)?
-- Nếu dùng xấp xỉ, có bảo đảm và giả thiết chính xác hay chỉ heuristic?
-- Nếu dùng SAT/ILP solver, đã phân biệt SAT/UNSAT/UNKNOWN và giới hạn thời gian?
-- Nếu cần exact NO, có chứng minh hoặc thuật toán exact kết thúc, không chỉ heuristic fail?
-- Nếu cần nghiệm tối ưu, đã có chứng nhận tối ưu/gap phù hợp?
-- Nếu chỉ cần witness YES, đã có verifier độc lập?
-- Đã xử lý zero, negative values, overflow và empty input theo đúng contract?
-- Đã test các trường hợp YES/NO và phản ví dụ greedy?
-- Đã benchmark trên giới hạn và phân bố input thật, không chỉ vài mẫu nhỏ?
-- Khi thuật toán hết nguồn lực, API có báo **UNKNOWN/UNSUPPORTED**, không giả NO?
+- Distinguished **decision**, **search**, and **optimization**?
+- Identified the **bit encoding** size of numeric parameters?
+- Know which **exact version** of the problem the P/NP-hard/NP-complete label applies to?
+- Remembered **P⊆NP** and that P vs NP remains open?
+- If the problem is NP-complete, are there special constraints making it easier?
+- If using a reduction, picked the right direction **known hard problem → target problem**?
+- If claiming NP-complete, have both **membership in NP** and **NP-hardness**?
+- If using value-indexed DP, recognized **pseudo-polynomiality**?
+- If using bitmask/brute force, calculated 2^n or n! at maximum n?
+- If using MITM, accounted for element count and ~2^{n/2} RAM?
+- If using parameterized DP, identified parameter k and magnitude of f(k)?
+- If using approximation, are there proven bounds and exact assumptions, or just a heuristic?
+- If using a SAT/ILP solver, distinguished SAT/UNSAT/UNKNOWN and time limits?
+- If exact NO is needed, is there a proof or finished exact search, not just a failed heuristic?
+- If an optimal solution is needed, is there an appropriate optimality certificate / gap?
+- If only a YES witness is needed, is there an independent verifier?
+- Handled zeros, negative values, overflow, and empty input per contract?
+- Tested YES/NO cases and greedy counterexamples?
+- Benchmarked on real bounds and distributions, not just a few tiny samples?
+- When the algorithm exhausts resources, does the API report **UNKNOWN/UNSUPPORTED** instead of faking NO?
 
-**Kết luận:** **P** có thuật toán quyết định đa thức; **NP** có chứng nhận YES kiểm đa thức; **NP-hard** khó ít nhất bằng mọi bài NP theo giảm đa thức; **NP-complete** là các bài quyết định vừa thuộc NP vừa NP-hard. Điều này **không** chứng minh P≠NP. Khi chọn lời giải, cần nhìn đúng **phiên bản bài toán, độ dài input, giới hạn n, giá trị tham số, cấu trúc đặc biệt, yêu cầu chính xác và ngân sách tài nguyên**. Với SUBSET SUM, cùng một nhãn NP-complete nhưng T nhỏ gợi ý **DP giả đa thức**, n≈40 và T lớn gợi ý **meet-in-the-middle**, còn bài tổng quát quá lớn đòi thêm cấu trúc, solver có giới hạn hoặc thay đổi yêu cầu. Không biến “chưa tìm thấy” thành “không tồn tại”: đó là nguyên tắc kỹ thuật quan trọng nhất khi xử lý những bài toán khó.
+**Conclusion:** **P** has deterministic polynomial decision algorithms; **NP** has polynomial-time verifiable YES certificates; **NP-hard** is at least as hard as every NP problem under polynomial reductions; **NP-complete** are decision problems both in NP and NP-hard. None of this proves P≠NP. When choosing a solution, examine **the problem variant, input length, n limits, parameter magnitudes, special structure, exactness requirements, and resource budget**. For SUBSET SUM, under the same NP-complete label, small T points to **pseudo-polynomial DP**, n≈40 and large T points to **meet-in-the-middle**, while huge general instances demand extra structure, bounded solvers, or revised requirements. Never turn “not yet found” into “does not exist”: that is the paramount engineering discipline when tackling hard problems.

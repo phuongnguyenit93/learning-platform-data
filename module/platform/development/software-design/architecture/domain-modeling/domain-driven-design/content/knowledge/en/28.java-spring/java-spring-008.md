@@ -1,37 +1,37 @@
-# Kiểm soát cấu hình, thời gian và phụ thuộc bên ngoài khi khởi tạo mô hình
+# Controlling Configuration, Time, and External Dependencies When Initializing Models
 
-Trong ứng dụng DDD sử dụng Java và Spring, mô hình miền cần được khởi tạo với những dữ liệu và chính sách hợp lệ để bảo vệ invariant. Tuy nhiên, cấu hình môi trường, đồng hồ hệ thống, database, HTTP client và các dịch vụ bên ngoài thuộc về ranh giới ứng dụng hoặc hạ tầng. Nếu đưa những phụ thuộc này trực tiếp vào Entity/Aggregate, mô hình sẽ khó kiểm thử, khó tái sử dụng và dễ bị ràng buộc với framework.
+In a DDD application using Java and Spring, the domain model must be initialized with valid data and policies to protect invariants. However, environment configuration, the system clock, databases, HTTP clients, and external services belong to application or infrastructure boundaries. Placing these dependencies directly inside Entities or Aggregates makes the model hard to test, hard to reuse, and tightly coupled to frameworks.
 
-Spring cung cấp Dependency Injection (DI), configuration binding và cơ chế quản lý vòng đời bean để kết nối các thành phần. Thiết kế tốt cần xác định rõ nơi đọc cấu hình, nơi tạo đối tượng miền, cách truyền thời gian và cách gọi dịch vụ ngoài. **Composition root** của ứng dụng lắp ghép các adapter và use case; Application Service điều phối hành vi; Aggregate nhận dữ liệu nghiệp vụ tường minh và tự bảo vệ invariant.
+Spring provides Dependency Injection (DI), configuration binding, and bean lifecycle management to connect components. Good design clearly separates where configuration is read, where domain objects are created, how time is passed, and how external services are called. The application's **composition root** wires adapters and use cases; Application Services orchestrate behavior; Aggregates receive explicit business data and protect their own invariants.
 
-Bài học này trình bày cách quản lý cấu hình bằng Spring Boot, kiểm định cấu hình ngay khi khởi động, tiêm `Clock`, thiết kế port/adapter cho phụ thuộc bên ngoài, tạo Aggregate qua factory, xử lý persistence lifecycle và kiểm thử các ranh giới. Mục tiêu là để mô hình miền giữ được tính độc lập trong khi ứng dụng vẫn tận dụng được hệ sinh thái Spring.
+This lesson covers managing configuration with Spring Boot, validating configuration at startup, injecting `Clock`, designing ports/adapters for external dependencies, creating Aggregates through factories, handling persistence lifecycles, and testing boundaries. The goal is for the domain model to stay independent while the application leverages the Spring ecosystem.
 
-## 1. Phân biệt cấu hình ứng dụng, chính sách miền và dữ liệu của Aggregate
+## 1. Distinguishing Application Configuration, Domain Policies, and Aggregate Data
 
-Không phải mọi giá trị có thể cấu hình đều có cùng ý nghĩa. Trước khi chọn nơi lưu hoặc tiêm một giá trị, hãy xác định nó thuộc nhóm nào.
+Not every configurable value carries the same meaning. Before deciding where to store or inject a value, determine which category it belongs to.
 
-| Loại thông tin | Ví dụ | Nơi thường sở hữu |
+| Information Kind | Example | Typical Owner |
 |---|---|---|
-| Cấu hình triển khai | URL database, broker address, API endpoint, pool size | Infrastructure/configuration |
-| Cấu hình bảo mật | Secret, API key, certificate, credential | Secret manager/environment, adapter |
-| Chính sách nghiệp vụ | Thời hạn giữ hàng mặc định, ngưỡng phê duyệt, giới hạn số lần gia hạn | Domain policy hoặc application configuration được chuyển thành kiểu miền |
-| Dữ liệu của một đối tượng | `expiresAt`, giá đã chốt, hạn mức được cấp cho tài khoản | Aggregate/Entity/Value Object |
-| Thời điểm hiện tại | `Instant` lúc xử lý command | Application boundary lấy từ `Clock` |
-| Phụ thuộc bên ngoài | Payment provider, email gateway, hệ thống vận chuyển | Port ở phía application/domain cần dùng và adapter ở infrastructure |
+| Deployment configuration | Database URL, broker address, API endpoint, pool size | Infrastructure/configuration |
+| Security configuration | Secrets, API keys, certificates, credentials | Secret manager/environment, adapters |
+| Business policy | Default reservation hold duration, approval threshold, max extension limit | Domain policy or application config converted into a domain type |
+| Instance data | `expiresAt`, locked-in price, credit limit granted to an account | Aggregate/Entity/Value Object |
+| Current time | `Instant` when handling a command | Application boundary read from `Clock` |
+| External dependencies | Payment provider, email gateway, shipping system | Port defined on application/domain side and adapter in infrastructure |
 
-Ví dụ, `payment.api-url` là cấu hình hạ tầng. Thời hạn giữ hàng mặc định 15 phút là một chính sách nghiệp vụ có thể thay đổi theo sản phẩm hoặc kênh bán. `expiresAt` của một reservation cụ thể là dữ liệu đã được xác lập khi tạo reservation. Không nên dùng một property `reservation.ttl` để tính lại hạn hết hiệu lực mỗi lần đọc Aggregate.
+For example, `payment.api-url` is infrastructure configuration. A default 15-minute reservation hold is a business policy that might vary by product or sales channel. The `expiresAt` of a specific reservation is data established when that reservation was created. Do not use a `reservation.ttl` property to recompute expiration every time an Aggregate is read.
 
-### 1.1. Cấu hình không phải lúc nào cũng là một phần của domain model
+### 1.1. Configuration Is Not Always Part of the Domain Model
 
-Domain model không nên đọc trực tiếp environment variable, file YAML, Spring `Environment` hoặc `@Value`. Các nguồn đó mô tả môi trường triển khai. Application layer có thể đọc chúng, kiểm tra và chuyển thành kiểu dữ liệu phù hợp trước khi gọi domain behavior.
+The domain model should not read environment variables, YAML files, Spring `Environment`, or `@Value` directly. Those sources describe the deployment environment. The application layer can read, validate, and convert them into appropriate data types before calling domain behavior.
 
-Nếu một giá trị ảnh hưởng trực tiếp đến quyết định nghiệp vụ, hãy đặt tên và biểu diễn nó bằng một kiểu có ngữ nghĩa. Ví dụ `ReservationPolicy`, `ApprovalThreshold` hoặc `MaximumExtensionCount` dễ hiểu hơn một số `int` không có ý nghĩa.
+If a value directly governs a business decision, name and represent it with a semantic type. For example, `ReservationPolicy`, `ApprovalThreshold`, or `MaximumExtensionCount` is far clearer than an uncontextualized `int`.
 
-## 2. Composition Root: nơi lắp ghép ứng dụng
+## 2. Composition Root: Where the Application Is Wired
 
-Composition root là điểm mà ứng dụng tạo và kết nối các dependency cụ thể. Trong Spring Boot, container thường đóng vai trò này thông qua `@Configuration`, `@Bean`, component scanning và constructor injection.
+The composition root is where the application instantiates and connects concrete dependencies. In Spring Boot, the container typically fills this role via `@Configuration`, `@Bean`, component scanning, and constructor injection.
 
-Một sơ đồ trách nhiệm:
+A responsibility diagram:
 
 ```mermaid
 flowchart TD
@@ -46,9 +46,9 @@ flowchart TD
     APP --> TIME[Clock]
 ```
 
-Composition root biết implementation cụ thể như `JpaOrderRepository`, `HttpPaymentGateway` hoặc `Clock.systemUTC()`. Domain model không cần biết Spring đã tạo các đối tượng đó như thế nào.
+The composition root knows concrete implementations such as `JpaOrderRepository`, `HttpPaymentGateway`, or `Clock.systemUTC()`. The domain model does not need to know how Spring created those objects.
 
-### 2.1. Constructor Injection làm dependency hiển thị
+### 2.1. Constructor Injection Makes Dependencies Explicit
 
 ```java
 @Service
@@ -68,11 +68,11 @@ public class SubmitOrderHandler {
 }
 ```
 
-Người đọc biết use case cần repository, gateway và nguồn thời gian nào. Constructor injection cũng giúp test truyền fake hoặc fixed clock trực tiếp.
+Readers immediately see which repositories, gateways, and time source the use case requires. Constructor injection also lets tests pass fakes or a fixed clock directly.
 
-Với class chỉ có một constructor, Spring có thể tự dùng constructor đó mà không cần `@Autowired` trong các phiên bản Spring hiện đại. Nếu có nhiều constructor, cần chỉ rõ constructor mà container phải sử dụng.
+When a class has a single constructor, Spring automatically uses it without `@Autowired` in modern Spring versions. If there are multiple constructors, specify explicitly which constructor the container must use.
 
-### 2.2. Tránh Field Injection
+### 2.2. Avoid Field Injection
 
 ```java
 @Service
@@ -82,13 +82,13 @@ public class SubmitOrderHandler {
 }
 ```
 
-Field injection làm dependency ẩn khỏi constructor và khiến việc tạo object ngoài Spring khó hơn. Unit test phải dùng reflection hoặc khởi tạo Spring context chỉ để gán dependency. Constructor injection giúp object không thể được tạo ở trạng thái thiếu dependency bắt buộc.
+Field injection hides dependencies from constructors and makes instantiating objects outside Spring harder. Unit tests have to use reflection or spin up a Spring context just to populate dependencies. Constructor injection guarantees an object cannot be created missing required dependencies.
 
-## 3. Quản lý cấu hình bằng `@ConfigurationProperties`
+## 3. Managing Configuration with `@ConfigurationProperties`
 
-Spring Boot hỗ trợ bind một nhóm property vào một kiểu Java. Cách này thường rõ ràng và dễ kiểm định hơn việc rải nhiều `@Value` ở các class.
+Spring Boot supports binding a group of properties into a Java type. This is generally cleaner and easier to validate than scattering `@Value` across many classes.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```yaml
 sales:
@@ -98,7 +98,7 @@ sales:
     allow-extension: true
 ```
 
-Một kiểu cấu hình có thể dùng record:
+A configuration type can use a record:
 
 ```java
 import java.time.Duration;
@@ -116,7 +116,7 @@ public record ReservationProperties(
 ) {}
 ```
 
-Đăng ký kiểu cấu hình:
+Registering the configuration type:
 
 ```java
 @Configuration
@@ -125,11 +125,11 @@ public class ReservationConfiguration {
 }
 ```
 
-Hoặc ứng dụng có thể dùng `@ConfigurationPropertiesScan` ở class khởi động để quét các kiểu cấu hình trong phạm vi package phù hợp.
+Alternatively, the application can use `@ConfigurationPropertiesScan` on the startup class to scan configuration types within appropriate packages.
 
-### 3.1. Kiểm tra cấu hình ngay khi khởi động
+### 3.1. Validate Configuration at Startup
 
-Một cấu hình sai như TTL bằng 0 hoặc âm có thể làm use case hoạt động sai. Nên phát hiện lỗi khi ứng dụng khởi động thay vì chờ request đầu tiên.
+A bad configuration such as a zero or negative TTL can cause use cases to misbehave. Errors should be caught at startup rather than waiting for the first request.
 
 ```java
 @Validated
@@ -147,13 +147,13 @@ public record ReservationProperties(
 }
 ```
 
-Constructor validation bảo vệ cả khi kiểu properties được tạo trực tiếp trong test hoặc code cấu hình. Bean Validation annotation vẫn hữu ích để báo lỗi bind có cấu trúc; cần có dependency validation tương ứng để chúng được thực thi. Cách bind record và constructor binding phụ thuộc phiên bản Spring Boot đang dùng.
+Constructor validation protects even when the properties type is instantiated directly in tests or configuration code. Bean Validation annotations remain useful for structured binding errors; ensure the validation dependency is present so they execute. Exact record binding and constructor binding behavior depends on the Spring Boot version in use.
 
-### 3.2. Dùng kiểu dữ liệu có ý nghĩa
+### 3.2. Use Meaningful Data Types
 
-Ưu tiên `Duration` cho TTL, `URI` cho endpoint, `ZoneId` cho múi giờ và enum cho các chế độ được giới hạn. Các kiểu này giúp phát hiện cấu hình sai sớm hơn một chuỗi hoặc số nguyên tùy ý.
+Prefer `Duration` for TTLs, `URI` for endpoints, `ZoneId` for time zones, and enums for constrained modes. These types catch misconfigurations earlier than arbitrary strings or integers.
 
-Ví dụ:
+Example:
 
 ```java
 @ConfigurationProperties(prefix = "integration.payment")
@@ -164,11 +164,11 @@ public record PaymentProperties(
 ) {}
 ```
 
-Factory hoặc bean cấu hình có thể kiểm tra endpoint dùng scheme được phép và timeout dương trước khi tạo HTTP client.
+Factories or configuration beans can verify endpoints use permitted schemes and timeouts are positive before building HTTP clients.
 
-## 4. Chuyển cấu hình thành chính sách miền
+## 4. Converting Configuration into Domain Policies
 
-Không nên để Aggregate phụ thuộc trực tiếp vào `ReservationProperties`. Properties thuộc Spring Boot và có thể chứa tên field gắn với cách triển khai. Thay vào đó, chuyển các giá trị cần thiết thành một kiểu miền có ngữ nghĩa rõ.
+Do not make Aggregates depend directly on `ReservationProperties`. Properties belong to Spring Boot and may carry field names tied to deployment structure. Instead, convert required values into a domain type with clear semantics.
 
 ```java
 import java.time.Duration;
@@ -189,7 +189,7 @@ public record ReservationPolicy(
 }
 ```
 
-Chuyển đổi ở composition/configuration boundary:
+Convert at the composition/configuration boundary:
 
 ```java
 @Configuration
@@ -205,26 +205,26 @@ public class DomainPolicyConfiguration {
 }
 ```
 
-Application Service có thể nhận `ReservationPolicy` và truyền những giá trị cần thiết vào factory hoặc hành vi Aggregate. Domain model chỉ biết chính sách, không biết nguồn cấu hình là YAML, environment hay secret/configuration service.
+Application Services can receive `ReservationPolicy` and pass needed values into factories or Aggregate behavior. The domain model knows only the policy, not whether its source was YAML, environment variables, or a secret/configuration service.
 
-### 4.1. Cấu hình thay đổi theo thời gian
+### 4.1. Configuration Changing Over Time
 
-Nếu chính sách thay đổi trong lúc ứng dụng đang chạy, cần quyết định một Aggregate hiện có áp dụng chính sách lúc tạo hay chính sách mới nhất. Ví dụ reservation đã tạo với `expiresAt` cụ thể thường không nên tự đổi TTL chỉ vì property thay đổi. Một reservation mới có thể dùng policy mới.
+If a policy changes while the application is running, decide whether existing Aggregates follow the policy from creation time or the latest policy. For example, an already-created reservation with an explicit `expiresAt` normally should not change its TTL simply because a property changed. New reservations can use the updated policy.
 
-Nếu nghiệp vụ yêu cầu policy được version hóa, hãy lưu `policyVersion` hoặc snapshot những giá trị cần tái dựng quyết định. Không dựa vào cấu hình hiện tại để diễn giải lại lịch sử mà không có quy tắc rõ.
+If business requirements demand versioned policies, store `policyVersion` or snapshot the values needed to reconstruct decisions. Do not rely on current configuration to reinterpret history without explicit rules.
 
-## 5. Tách cấu hình kỹ thuật khỏi chính sách nghiệp vụ
+## 5. Separating Technical Configuration from Business Policies
 
-Ví dụ một hệ thống có:
+Suppose a system has:
 
-- `payment.base-url`: nơi gửi request.
-- `payment.read-timeout`: giới hạn chờ kỹ thuật.
+- `payment.base-url`: where requests are sent.
+- `payment.read-timeout`: technical wait limit.
 - `payment.api-key`: credential.
-- `payment.capture-window`: thời hạn nghiệp vụ được phép capture.
+- `payment.capture-window`: business window within which capture is allowed.
 
-Ba giá trị đầu thuộc hạ tầng. `capture-window` có thể là chính sách miền hoặc application policy tùy nơi sở hữu quyết định. Không nên gom tất cả vào một `AppConfig` rồi truyền object đó vào mọi class.
+The first three belong to infrastructure. `capture-window` may be a domain policy or application policy depending on decision ownership. Do not lump everything into a single `AppConfig` and pass that object to every class.
 
-Một cấu trúc dễ quản lý:
+A manageable structure:
 
 ```text
 configuration/
@@ -244,13 +244,13 @@ inventory/
   infrastructure/
 ```
 
-Đây là một cách tổ chức minh họa. Với hệ thống lớn, cấu hình của một integration có thể nằm gần adapter sở hữu nó; policy nghiệp vụ có thể nằm gần module domain tương ứng.
+This layout is illustrative. In large systems, integration configurations may live near their owning adapters, while business policies sit near their corresponding domain modules.
 
-## 6. Quản lý thời gian bằng `Clock`
+## 6. Managing Time with `Clock`
 
-Thời gian hiện tại là một phụ thuộc bên ngoài. Không nên để Entity/Aggregate tự gọi `Instant.now()` ở nhiều nơi vì điều đó làm test phụ thuộc vào đồng hồ máy và có thể tạo nhiều mốc thời gian khác nhau trong cùng một use case.
+Current time is an external dependency. Do not let Entities or Aggregates call `Instant.now()` across multiple places, as that ties tests to the machine clock and can produce inconsistent timestamps within the same use case.
 
-Đăng ký Clock:
+Register a `Clock`:
 
 ```java
 @Configuration
@@ -262,7 +262,7 @@ public class TimeConfiguration {
 }
 ```
 
-Application Service lấy một mốc thời gian:
+The Application Service captures a timestamp:
 
 ```java
 @Service
@@ -294,43 +294,43 @@ public class CreateReservationHandler {
 }
 ```
 
-Aggregate nhận `Instant now` và `Duration ttl` như dữ liệu tường minh. Nó có thể kiểm tra TTL dương, tính `expiresAt` và bảo vệ invariant mà không cần biết Spring.
+The Aggregate receives `Instant now` and `Duration ttl` as explicit data. It can validate positive TTL, compute `expiresAt`, and protect invariants without knowing Spring.
 
-### 6.1. Một mốc thời gian cho một quyết định
+### 6.1. One Timestamp for One Decision
 
-Nếu cùng một command kiểm tra deadline, đổi trạng thái và ghi Domain Event, hãy cân nhắc lấy Clock một lần rồi truyền cùng `Instant` vào các bước đó. Tránh gọi `clock.instant()` nhiều lần nếu ngữ nghĩa yêu cầu một mốc quyết định thống nhất.
+If the same command checks a deadline, updates state, and records a Domain Event, consider reading `Clock` once and passing that same `Instant` into each step. Avoid calling `clock.instant()` multiple times when semantics demand a single consistent decision point.
 
-### 6.2. Ngày nghiệp vụ và múi giờ
+### 6.2. Business Dates and Time Zones
 
-Với timestamp tuyệt đối, dùng `Instant`. Với ngày hiện tại tại chi nhánh, dùng `LocalDate.now(clock.withZone(branchZone))`. Không dựa vào timezone mặc định của máy chạy ứng dụng. Một ngày theo lịch không phải lúc nào cũng bằng 24 giờ; hãy phân biệt `Duration` và `Period`.
+For absolute timestamps, use `Instant`. For the current date at a branch location, use `LocalDate.now(clock.withZone(branchZone))`. Do not rely on the host server's default time zone. A calendar day is not always 24 hours; distinguish `Duration` from `Period`.
 
-## 7. Kiểm thử thời gian với `Clock.fixed`
+## 7. Testing Time with `Clock.fixed`
 
-`Clock.fixed` giúp kiểm tra chính xác các điều kiện thời gian mà không phải chờ đồng hồ thật:
+`Clock.fixed` enables testing exact time conditions without waiting on real wall-clock time:
 
 ```java
 Instant fixedNow = Instant.parse("2026-06-30T09:00:00Z");
 Clock testClock = Clock.fixed(fixedNow, ZoneOffset.UTC);
 ```
 
-Trong Spring integration test, có thể cung cấp bean Clock test trong test configuration. Với unit test cho Aggregate nhận `Instant`, không cần Clock hay Spring context; chỉ truyền trực tiếp giá trị cố định.
+In Spring integration tests, you can supply a test `Clock` bean in test configuration. In unit tests for Aggregates accepting `Instant`, neither `Clock` nor a Spring context is needed; pass fixed values directly.
 
-Các trường hợp nên kiểm tra:
+Cases worth testing:
 
-- Ngay trước deadline.
-- Đúng tại deadline.
-- Ngay sau deadline.
-- Reservation còn hạn và đã hết hạn.
-- Ngày chuyển tháng, năm nhuận và timezone nghiệp vụ.
-- Gia hạn chỉ thành công khi trạng thái cho phép.
+- Immediately before the deadline.
+- Exactly at the deadline.
+- Immediately after the deadline.
+- Valid and expired reservations.
+- Month boundaries, leap years, and business time zones.
+- Extensions succeeding only in permitted states.
 
-Không dùng `Thread.sleep()` để đợi thời gian trôi qua nếu có thể điều khiển Clock. Test dùng thời gian cố định nhanh hơn và ít flaky hơn.
+Never use `Thread.sleep()` to wait for time to pass when `Clock` can be controlled. Tests with fixed time are faster and far less flaky.
 
-## 8. Phụ thuộc bên ngoài nên đi qua Port/Adapter
+## 8. External Dependencies Should Go Through Ports/Adapters
 
-Domain model không nên trực tiếp tạo HTTP client, gọi SDK thanh toán, gửi email hoặc truy cập Spring `ApplicationContext`. Các tác động bên ngoài cần đi qua một contract mà application sử dụng; infrastructure cung cấp adapter cụ thể.
+The domain model should not instantiate HTTP clients directly, call payment SDKs, send emails, or access Spring's `ApplicationContext`. External interactions should pass through contracts used by the application; infrastructure supplies concrete adapters.
 
-Ví dụ:
+Example:
 
 ```java
 public interface PaymentGateway {
@@ -339,7 +339,7 @@ public interface PaymentGateway {
 }
 ```
 
-Adapter triển khai contract bằng HTTP client hoặc SDK:
+An adapter implements the contract using an HTTP client or SDK:
 
 ```java
 @Component
@@ -368,26 +368,26 @@ public class HttpPaymentGateway implements PaymentGateway {
 }
 ```
 
-Application Service phụ thuộc vào `PaymentGateway`. Domain Aggregate không cần biết HTTP status, JSON field hoặc loại SDK mà provider sử dụng.
+The Application Service depends on `PaymentGateway`. The Domain Aggregate does not need to know HTTP status codes, JSON fields, or which SDK the provider uses.
 
-### 8.1. Không gọi dịch vụ ngoài trong constructor Aggregate
+### 8.1. Do Not Call External Services in Aggregate Constructors
 
-Constructor hoặc factory của Aggregate nên thiết lập trạng thái hợp lệ từ dữ liệu đã có. Nếu constructor gọi Payment Provider hoặc tải dữ liệu qua mạng, việc tạo object trở thành một quy trình có side effect và có thể thất bại vì nguyên nhân hạ tầng.
+An Aggregate constructor or factory should establish valid state from already-available data. If a constructor calls a Payment Provider or loads data over the network, object creation becomes an operation with side effects that can fail due to infrastructure issues.
 
-Thay vào đó:
+Instead:
 
-1. Application Service gọi gateway khi use case cần dữ liệu/kết quả ngoài.
-2. Adapter chuyển đổi response sang kiểu dữ liệu phù hợp.
-3. Application Service gọi hành vi Aggregate với dữ liệu đã nhận.
-4. Aggregate kiểm tra invariant và thay đổi trạng thái.
+1. The Application Service calls the gateway when the use case needs external data or outcomes.
+2. The adapter converts responses into appropriate data types.
+3. The Application Service invokes Aggregate behavior with the received data.
+4. The Aggregate checks invariants and updates state.
 
-Nếu quy trình kéo dài, hãy mô hình hóa trạng thái `PENDING` và điều phối bất đồng bộ thay vì giữ constructor hoặc transaction mở để chờ provider.
+If the process takes significant time, model a `PENDING` state and coordinate asynchronously instead of holding constructors or transactions open waiting for providers.
 
-## 9. Chuyển đổi mô hình bên ngoài bằng Adapter/ACL
+## 9. Translating External Models with Adapters/ACLs
 
-Provider có thể dùng status, đơn vị hoặc thuật ngữ khác với domain nội bộ. Adapter hoặc Anti-Corruption Layer chuyển đổi contract đó.
+Providers may use statuses, units, or terminology different from your internal domain. An Adapter or Anti-Corruption Layer translates that contract.
 
-Ví dụ provider trả:
+For example, the provider returns:
 
 ```json
 {
@@ -396,7 +396,7 @@ Ví dụ provider trả:
 }
 ```
 
-Adapter chuyển thành:
+The adapter translates it into:
 
 ```java
 public enum PaymentStatus {
@@ -408,11 +408,11 @@ public enum PaymentStatus {
 }
 ```
 
-Không để `CAPTURED_OK` lan khắp domain model. Nếu provider đổi schema, mapping ở adapter là nơi thay đổi chủ yếu. Trường hợp không nhận diện được trạng thái cần xử lý rõ như `UNKNOWN` hoặc lỗi contract, không tự suy diễn thành thành công.
+Do not let `CAPTURED_OK` spread throughout the domain model. If the provider changes its schema, mapping inside the adapter is the primary place requiring updates. Unrecognized statuses must be handled explicitly as `UNKNOWN` or contract errors—never inferred as success.
 
-## 10. Cấu hình HTTP client và timeout
+## 10. Configuring HTTP Clients and Timeouts
 
-Timeout của kết nối và timeout đọc response là cấu hình kỹ thuật, không phải invariant của Aggregate. Có thể bind thành `Duration` rồi dùng khi tạo HTTP client.
+Connection timeouts and response read timeouts are technical configurations, not Aggregate invariants. They can be bound as `Duration` and applied when building the HTTP client.
 
 ```java
 @ConfigurationProperties(prefix = "integration.payment")
@@ -423,7 +423,7 @@ public record PaymentHttpProperties(
 ) {}
 ```
 
-Một cấu hình client có thể tạo adapter:
+A client configuration can build the bean:
 
 ```java
 @Configuration
@@ -440,24 +440,24 @@ public class PaymentHttpConfiguration {
 }
 ```
 
-Đoạn code trên chỉ minh họa việc cung cấp base URL. Timeout thực tế cần cấu hình tại connector/client implementation phù hợp (ví dụ Reactor Netty hoặc HTTP client được chọn); chỉ khai báo property không tự làm client áp dụng timeout.
+The snippet above illustrates supplying the base URL. Actual timeouts must be configured on the underlying connector/client implementation (such as Reactor Netty or the chosen HTTP client); merely declaring properties does not make the client enforce timeouts.
 
-### 10.1. Phân loại lỗi adapter
+### 10.1. Categorizing Adapter Errors
 
-Adapter nên chuyển lỗi kỹ thuật thành kết quả hoặc exception có ngữ nghĩa phù hợp:
+Adapters should translate technical failures into results or exceptions with clear semantics:
 
-- Provider từ chối nghiệp vụ.
-- Authentication/authorization lỗi.
-- Timeout hoặc mất kết nối.
-- Response sai schema.
-- Provider quá tải hoặc tạm thời không sẵn sàng.
-- Kết quả chưa xác định sau khi request có thể đã được thực hiện.
+- Business rejection by provider.
+- Authentication/authorization failure.
+- Timeout or connection loss.
+- Invalid response schema.
+- Provider overloaded or temporarily unavailable.
+- Undetermined outcome after the request may already have executed.
 
-Application Service quyết định retry, từ chối, chuyển trạng thái pending hoặc yêu cầu đối soát. Không nên để domain model phải bắt `WebClientResponseException` hay exception của SDK bên ngoài.
+The Application Service decides whether to retry, reject, transition to pending, or schedule reconciliation. Do not force the domain model to catch `WebClientResponseException` or external SDK exceptions.
 
-## 11. Idempotency khi gọi hệ thống ngoài
+## 11. Idempotency When Calling External Systems
 
-Một request có thể timeout sau khi provider đã thực hiện tác động. Với payment, việc retry không có bảo vệ có thể thu tiền hai lần. Application cần dùng idempotency key hoặc business reference ổn định nếu provider hỗ trợ.
+A request can time out after the provider has already applied the side effect. For payments, unprotected retries can charge twice. Applications must pass a stable idempotency key or business reference if supported by the provider.
 
 ```java
 public record AuthorizePayment(
@@ -467,15 +467,15 @@ public record AuthorizePayment(
 ) {}
 ```
 
-Key phải ổn định qua các lần retry của cùng một ý định. Không tạo key mới cho mỗi lần gọi lại. Nếu provider không hỗ trợ idempotency, cần cơ chế tra cứu theo merchant reference, đối soát hoặc trạng thái `UNKNOWN` trước khi gửi một lệnh mới.
+The key must stay stable across retries of the same intent. Do not generate a fresh key on each retry attempt. If the provider does not support idempotency, use a merchant-reference lookup, reconciliation, or an `UNKNOWN` status check before sending a new command.
 
-Không thể dùng một database transaction để rollback khoản tiền đã được provider thu. Với quy trình dài, nên dùng outbox/worker, lưu operation state và phối hợp bằng saga.
+A database transaction cannot roll back money already captured by an external provider. For multi-step processes, use outbox/workers, store operation state, and coordinate with sagas.
 
-## 12. Tạo Aggregate bằng Factory thay vì Spring Bean
+## 12. Creating Aggregates with Factories Instead of Spring Beans
 
-Aggregate thường là object có vòng đời theo use case hoặc được tải từ Repository. Nó không nên là singleton Spring bean. Spring quản lý các service stateless và adapter; Repository tạo/tải Aggregate theo dữ liệu persistence.
+Aggregates typically have per-use-case lifecycles or are loaded from Repositories. They should not be Spring singleton beans. Spring manages stateless services and adapters; Repositories create/load Aggregates from persistence state.
 
-Một factory miền có thể tạo Aggregate mới:
+A domain factory can construct new Aggregates:
 
 ```java
 import java.util.Objects;
@@ -522,28 +522,28 @@ public final class Reservation {
 }
 ```
 
-Factory nhận dữ liệu cần thiết và kiểm tra invariant. Application Service quyết định thời điểm và policy áp dụng, rồi gọi factory. Aggregate không cần `@Component`, `@Autowired` hoặc truy cập `Environment`.
+The factory accepts required data and enforces invariants. The Application Service decides timing and applicable policy, then calls the factory. The Aggregate does not need `@Component`, `@Autowired`, or access to `Environment`.
 
-### 12.1. Khi nào cần Domain Factory?
+### 12.1. When Is a Domain Factory Needed?
 
-Dùng factory khi việc tạo object có nhiều quy tắc, cần tạo nhiều đối tượng liên quan hoặc cần bảo đảm invariant ban đầu. Nếu constructor đơn giản và rõ, không cần thêm factory class chỉ vì một pattern.
+Use a factory when object creation involves complex rules, requires building multiple related objects, or must establish initial invariants. If a constructor is simple and clear, do not add a factory class solely for the sake of a pattern.
 
-### 12.2. Không đưa logic lấy dữ liệu bên ngoài vào factory
+### 12.2. Do Not Put External Data Fetching into Factories
 
-Factory miền không nên tự truy vấn Repository khác, gọi HTTP hoặc đọc file cấu hình. Nếu cần dữ liệu trước khi tạo Aggregate, Application Service thu thập dữ liệu qua port rồi truyền các giá trị cần thiết vào factory.
+Domain factories should not query other Repositories, make HTTP calls, or read config files. If data is needed before creating an Aggregate, the Application Service gathers that data through ports and passes the required values to the factory.
 
-## 13. Persistence lifecycle và JPA
+## 13. Persistence Lifecycle and JPA
 
-JPA có quy tắc khởi tạo Entity riêng. Tùy cách thiết kế, có thể dùng domain model tách biệt với persistence entity hoặc ánh xạ JPA trực tiếp lên một số class domain.
+JPA has its own Entity instantiation rules. Depending on design, you can separate the domain model from persistence entities or map JPA directly onto certain domain classes.
 
-Nếu tách riêng:
+If separated:
 
-- Domain Aggregate dùng constructor/factory để bảo vệ invariant.
-- Persistence Entity phục vụ ORM và có thể có constructor theo yêu cầu JPA.
-- Mapper chuyển đổi giữa persistence state và domain state.
-- Repository là nơi phối hợp tải, mapping và lưu.
+- Domain Aggregates use constructors/factories to enforce invariants.
+- Persistence Entities serve the ORM and can have constructors meeting JPA requirements.
+- Mappers translate between persistence state and domain state.
+- Repositories coordinate loading, mapping, and saving.
 
-Ví dụ cấu trúc:
+Example layout:
 
 ```text
 reservation/
@@ -559,35 +559,35 @@ reservation/
     ReservationMapper.java
 ```
 
-Không nên để Application Service sửa trực tiếp các field persistence rồi bỏ qua hành vi Aggregate. Khi tải dữ liệu cũ, mapper hoặc reconstitution path cần khôi phục trạng thái đã lưu mà không áp dụng lại các side effect của thao tác tạo mới.
+Do not let Application Services mutate persistence fields directly while bypassing Aggregate behavior. When loading existing data, mappers or reconstitution paths must restore saved state without re-triggering creation side effects.
 
-### 13.1. Constructor JPA không phải factory nghiệp vụ
+### 13.1. JPA Constructors Are Not Business Factories
 
-JPA thường cần constructor không tham số với visibility phù hợp cho provider. Constructor này phục vụ hydration, không nên là public API để application tạo Aggregate mới. Nếu dùng cùng class cho domain và JPA, hãy hiểu rõ lifecycle của provider và tránh để object có thể được sử dụng khi chưa khôi phục đầy đủ trạng thái.
+JPA typically requires a no-arg constructor with appropriate visibility for the provider. That constructor serves hydration and should not be a public API for applications to create new Aggregates. When sharing the same class between domain and JPA, understand the provider lifecycle and avoid letting objects be used before full state is restored.
 
-### 13.2. Không phát event hoặc gọi service ngoài khi ORM hydrate
+### 13.2. Do Not Emit Events or Call External Services During ORM Hydration
 
-Việc load Aggregate từ database không phải một hành động nghiệp vụ mới. Constructor hoặc callback ORM không nên gửi email, gọi provider hay phát `OrderCreated` như thể người dùng vừa tạo Order. Event cần được tạo bởi hành vi nghiệp vụ hoặc quy trình rehydration có chủ đích.
+Loading an Aggregate from the database is not a new business action. Constructors or ORM callbacks must not send emails, call providers, or emit `OrderCreated` as if a user just created the Order. Events must be raised by business behaviors or intentional rehydration processes.
 
-## 14. Bean lifecycle và side effect khi khởi động
+## 14. Bean Lifecycle and Startup Side Effects
 
-Spring tạo bean khi khởi động hoặc theo scope/lazy policy. Constructor và `@PostConstruct` nên tập trung vào việc thiết lập trạng thái và kiểm tra cấu hình cục bộ.
+Spring creates beans at startup or according to scope/lazy policies. Constructors and `@PostConstruct` should focus on setting up state and validating local configuration.
 
-Tránh:
+Avoid:
 
-- Constructor bean gọi API ngoài để thực hiện giao dịch nghiệp vụ.
-- `@PostConstruct` tạo dữ liệu nghiệp vụ không có idempotency.
-- Khởi động ứng dụng đồng nghĩa gửi email hoặc thu tiền.
-- Bean singleton giữ trạng thái của một request hoặc một Aggregate.
-- `ApplicationContext.getBean()` được gọi tùy tiện trong domain code để lấy dependency.
+- Bean constructors calling external APIs to perform business transactions.
+- `@PostConstruct` creating business records without idempotency.
+- Application startup sending emails or charging payments.
+- Singleton beans holding per-request or per-Aggregate state.
+- Calling `ApplicationContext.getBean()` arbitrarily inside domain code to obtain dependencies.
 
-Nếu cần kiểm tra kết nối khi startup, hãy tách rõ health check/readiness check và hiểu ảnh hưởng tới khả năng khởi động khi dependency tạm thời không sẵn sàng. Một health check không nên tạo side effect nghiệp vụ.
+If connectivity checks at startup are needed, separate health/readiness checks cleanly and account for startup behavior when dependencies are temporarily unavailable. Health checks must not trigger business side effects.
 
-## 15. Scope của Spring Bean và trạng thái nghiệp vụ
+## 15. Spring Bean Scopes and Business State
 
-Service và adapter thường là singleton vì chúng không giữ trạng thái nghiệp vụ riêng của từng request. Aggregate là object có trạng thái riêng, thường được tạo/tải trong use case.
+Services and adapters are usually singletons because they do not retain request-specific business state. Aggregates are stateful objects typically created or loaded within a use case.
 
-Không nên đánh dấu Aggregate là `@Component` singleton:
+Do not mark an Aggregate as a `@Component` singleton:
 
 ```java
 @Component
@@ -596,67 +596,67 @@ public class Order {
 }
 ```
 
-Spring sẽ quản lý vòng đời bean theo scope; nhiều request có thể dùng chung một instance và gây rò rỉ trạng thái hoặc race condition.
+Spring manages bean lifecycles by scope; multiple requests could share the same instance, causing state leaks or race conditions.
 
-Thay vào đó, tạo Aggregate qua factory hoặc Repository:
+Instead, create Aggregates via factories or Repositories:
 
 ```java
 Order order = Order.create(command, now, policy);
 ```
 
-Một bean prototype cũng không tự động là cách đúng để quản lý Aggregate persistence. Repository và transaction vẫn cần xác định rõ mỗi use case tải, thay đổi và lưu instance nào.
+Prototype beans are not automatically the right way to manage Aggregate persistence either. Repositories and transactions must still explicitly govern which instance each use case loads, mutates, and persists.
 
-## 16. Tránh Circular Dependency trong Spring
+## 16. Avoiding Circular Dependencies in Spring
 
-Phụ thuộc vòng như A cần B và B cần A thường là dấu hiệu trách nhiệm bị trộn hoặc orchestration đặt sai chỗ.
+Circular dependencies such as A needing B and B needing A are usually a sign of mixed responsibilities or misplaced orchestration.
 
-Ví dụ:
+Example:
 
 ```text
 OrderService -> PaymentService -> OrderService
 ```
 
-Không nên giải quyết mặc định bằng `@Lazy` hoặc field injection. Hãy xác định use case nào điều phối quy trình và tách trách nhiệm:
+Do not solve this by default with `@Lazy` or field injection. Identify which use case orchestrates the workflow and separate responsibilities:
 
-- Application Service điều phối bước.
-- Domain Service chứa quy tắc cần phối hợp nhiều đối tượng miền.
-- Event/Process Manager xử lý bước tiếp theo nếu có thể bất đồng bộ.
-- Port/Adapter đảo hướng phụ thuộc vào hợp đồng có ý nghĩa.
+- Application Services coordinate steps.
+- Domain Services hold rules spanning multiple domain objects.
+- Events/Process Managers drive subsequent steps asynchronously when feasible.
+- Ports/Adapters invert dependencies onto meaningful contracts.
 
-Nếu Order cần biết kết quả thanh toán, Payment có thể công bố event hoặc trả kết quả qua contract; Payment không cần gọi ngược vào `OrderService` để sửa trạng thái Order.
+If `Order` needs payment outcomes, Payment can publish an event or return a result through a contract; Payment does not need to call back into `OrderService` to mutate Order state.
 
-## 17. Quản lý secret và cấu hình theo môi trường
+## 17. Managing Secrets and Environment Configuration
 
-URL, timeout, feature flag và secret có vòng đời khác nhau. Không đưa credential vào domain object hoặc commit secret thật trong file cấu hình nguồn.
+URLs, timeouts, feature flags, and secrets have distinct lifecycles. Never place credentials in domain objects or commit real secrets into source config files.
 
-Nguyên tắc:
+Guidelines:
 
-- Dùng environment variable, secret manager hoặc cơ chế bảo mật của nền tảng để cấp credential.
-- Không log API key, password, token hoặc toàn bộ request nhạy cảm.
-- Tách cấu hình local, test, staging và production.
-- Dùng default an toàn; tránh default khiến production vô tình gọi sandbox hoặc ngược lại.
-- Validate endpoint, timeout, zone và các giá trị bắt buộc khi khởi động.
-- Không để domain model phụ thuộc vào Spring `Environment` hoặc profile.
+- Use environment variables, secret managers, or platform security mechanisms to supply credentials.
+- Never log API keys, passwords, tokens, or full sensitive requests.
+- Separate local, test, staging, and production configurations.
+- Use safe defaults; avoid defaults that could cause production to accidentally call sandboxes or vice versa.
+- Validate endpoints, timeouts, time zones, and required values at startup.
+- Never let the domain model depend on Spring `Environment` or profiles.
 
-Spring profiles hữu ích để chọn cấu hình triển khai, nhưng không nên dùng profile để thay đổi ngữ nghĩa nghiệp vụ âm thầm. Nếu hành vi nghiệp vụ khác theo tenant, sản phẩm hoặc hợp đồng, hãy mô hình hóa policy rõ ràng.
+Spring profiles are useful for selecting deployment configuration, yet should not silently alter business semantics. When business behavior differs by tenant, product, or contract, model policies explicitly.
 
-## 18. Dynamic Configuration và tính nhất quán của quyết định
+## 18. Dynamic Configuration and Decision Consistency
 
-Một số hệ thống cho phép cập nhật cấu hình khi ứng dụng đang chạy. Cần xác định:
+Some systems allow updating configuration while running. Determine:
 
-- Cấu hình mới áp dụng cho command bắt đầu sau thời điểm nào?
-- Một use case đang chạy có tiếp tục dùng snapshot cấu hình lúc bắt đầu không?
-- Aggregate đã tạo có bị thay đổi deadline/chính sách không?
-- Có cần audit phiên bản policy đã được dùng không?
-- Các application instance có thể nhận config mới lệch thời điểm không?
+- Which commands after the update time receive the new configuration?
+- Should an in-flight use case continue using the configuration snapshot from when it started?
+- Should existing Aggregates have their deadlines/policies altered?
+- Does the policy version applied need to be audited?
+- Can application instances pick up updated configs at slightly different times?
 
-Với quyết định quan trọng, có thể đọc một snapshot policy tại đầu use case và truyền xuyên suốt. Nếu chính sách phải được tái dựng về sau, lưu version hoặc giá trị đã áp dụng cùng kết quả nghiệp vụ.
+For important decisions, read a policy snapshot at the start of the use case and pass it through consistently. If policies must be reconstructible later, store the version or applied values alongside the business result.
 
-Không nên để một use case đọc property nhiều lần ở các bước khác nhau nếu cập nhật config giữa chừng có thể làm các bước áp dụng hai chính sách khác nhau.
+Avoid reading properties multiple times across steps of a single use case if a mid-flight config update could cause steps to apply two different policies.
 
-## 19. Kiểm thử các ranh giới cấu hình và dependency
+## 19. Testing Configuration and Dependency Boundaries
 
-### 19.1. Unit test domain model không cần Spring
+### 19.1. Domain Model Unit Tests Without Spring
 
 ```java
 @Test
@@ -673,21 +673,21 @@ void reservationUsesExplicitTtl() {
 }
 ```
 
-Domain test truyền dữ liệu và policy tường minh. Không cần `@SpringBootTest` để kiểm tra invariant của Aggregate.
+Domain tests pass data and policies explicitly. `@SpringBootTest` is not needed to verify Aggregate invariants.
 
-### 19.2. Test configuration binding
+### 19.2. Testing Configuration Binding
 
-Spring Boot hỗ trợ test bind properties và validation. Có thể dùng `ApplicationContextRunner` hoặc một test context nhỏ để xác minh cấu hình hợp lệ được bind và cấu hình sai làm context không khởi động theo contract mong muốn.
+Spring Boot supports testing property binding and validation. Use `ApplicationContextRunner` or a minimal test context to confirm valid configs bind properly and invalid configs prevent context startup per contract.
 
-Các trường hợp nên kiểm tra:
+Cases to check:
 
-- Thiếu property bắt buộc.
-- Duration bằng zero hoặc âm.
-- URI sai định dạng hoặc scheme không được phép.
-- Timeout quá lớn/nhỏ ngoài giới hạn chính sách vận hành.
-- Enum/config mode không được hỗ trợ.
+- Missing required properties.
+- Zero or negative `Duration`.
+- Malformed URIs or disallowed schemes.
+- Timeouts above/below operational policy limits.
+- Unsupported enum/config modes.
 
-### 19.3. Test Application Service với fake port và Clock.fixed
+### 19.3. Testing Application Services with Fake Ports and `Clock.fixed`
 
 ```java
 Clock clock = Clock.fixed(
@@ -697,86 +697,86 @@ Clock clock = Clock.fixed(
 PaymentGateway fakeGateway = new SuccessfulPaymentGateway();
 ```
 
-Test xác minh application gọi đúng port, truyền idempotency key, xử lý kết quả và ghi thay đổi Aggregate. Không cần gọi provider thật.
+Tests verify the application calls the right ports, passes idempotency keys, handles results, and persists Aggregate changes—without calling real providers.
 
-### 19.4. Adapter integration test
+### 19.4. Adapter Integration Tests
 
-Kiểm thử adapter riêng với mock server hoặc sandbox phù hợp để xác minh:
+Test adapters separately against mock servers or appropriate sandboxes to verify:
 
-- Mapping request/response.
-- Timeout và lỗi HTTP.
-- Authentication header.
-- Idempotency key được truyền đúng.
-- Response không hợp lệ được xử lý rõ.
-- Secret không xuất hiện trong log.
+- Request/response mapping.
+- Timeouts and HTTP errors.
+- Authentication headers.
+- Proper idempotency key transmission.
+- Explicit handling of invalid responses.
+- No secrets leaking into logs.
 
-### 19.5. Spring context test
+### 19.5. Spring Context Tests
 
-Một số test cần xác minh composition root:
+Some tests need to verify the composition root:
 
-- Bean cần thiết được đăng ký.
-- Không có circular dependency ngoài dự kiến.
-- Configuration validation hoạt động.
-- Profile test cung cấp Clock/adapter phù hợp.
-- Không khởi chạy side effect nghiệp vụ khi context được tạo.
+- Required beans are registered.
+- No unintended circular dependencies exist.
+- Configuration validation works.
+- Test profiles supply appropriate `Clock`/adapters.
+- Creating the context triggers no business side effects.
 
-## 20. Các lỗi thường gặp
+## 20. Common Mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | How to Improve |
 |---|---|---|
-| Domain đọc `Environment` hoặc `@Value` | Domain phụ thuộc Spring và môi trường triển khai | Bind ở configuration boundary, truyền policy/giá trị miền |
-| Rải `@Value` ở nhiều service | Cấu hình phân tán và khó kiểm định | Gom nhóm bằng `@ConfigurationProperties` |
-| Không validate config khi startup | Lỗi chỉ xuất hiện khi request chạy | Dùng validation và factory có invariant |
-| Aggregate là Spring singleton | Trạng thái bị chia sẻ giữa request | Tạo qua factory/Repository theo use case |
-| Aggregate constructor gọi HTTP | Tạo object có side effect và phụ thuộc mạng | Application gọi port trước, truyền kết quả vào domain |
-| Aggregate tự gọi `Instant.now()` | Test khó ổn định và thời điểm không nhất quán | Tiêm Clock ở boundary, truyền Instant |
-| Dùng cấu hình hiện tại để tính lại dữ liệu cũ | Lịch sử nghiệp vụ thay đổi ngoài ý muốn | Lưu giá trị đã áp dụng hoặc policy version |
-| Application phụ thuộc SDK provider | Coupling với vendor và schema ngoài | Dùng port và adapter/ACL |
-| Retry mọi lỗi ngoài hệ thống | Duplicate side effect hoặc tăng tải | Phân loại lỗi, idempotency, backoff và đối soát |
-| `@PostConstruct` thực hiện giao dịch nghiệp vụ | Startup/restart tạo tác động lặp | Dùng use case/job riêng có idempotency |
-| Dùng `@Lazy` để che circular dependency | Vòng phụ thuộc vẫn tồn tại | Tách orchestration và ownership |
-| Unit test luôn khởi động Spring | Test chậm và che giấu coupling | Test domain/application thuần; test Spring ở boundary |
+| Domain reads `Environment` or `@Value` | Domain couples to Spring and deployment environment | Bind at configuration boundary, pass domain policies/values |
+| Scattering `@Value` across services | Fragmented config and hard to validate | Group with `@ConfigurationProperties` |
+| Not validating config at startup | Errors surface only when requests execute | Use validation and factories with invariants |
+| Aggregate as a Spring singleton | State is shared across requests | Create via factories/Repositories per use case |
+| Aggregate constructor calls HTTP | Object creation has side effects and network coupling | Application calls ports first, passes results to domain |
+| Aggregate calls `Instant.now()` itself | Flaky tests and inconsistent timestamps | Inject `Clock` at boundary, pass `Instant` |
+| Using current config to recompute historical data | Business history mutates unexpectedly | Store applied values or policy version |
+| Application depends on provider SDK | Coupled to vendor and external schema | Use ports and adapters/ACL |
+| Retrying every external system failure | Duplicate side effects or amplified load | Categorize errors, use idempotency, backoff, and reconciliation |
+| `@PostConstruct` executing business transactions | Startups/restarts create duplicate side effects | Use dedicated idempotent use cases/jobs |
+| Using `@Lazy` to hide circular dependencies | Dependency cycle still exists | Separate orchestration and ownership |
+| Unit tests always booting Spring | Slow tests and hidden coupling | Test domain/application purely; test Spring at boundaries |
 
-## 21. Quy trình thiết kế một use case có cấu hình và phụ thuộc ngoài
+## 21. Workflow for Designing a Use Case with Config and External Dependencies
 
-1. **Xác định quyết định nghiệp vụ:** Aggregate cần bảo vệ invariant nào?
-2. **Phân loại dữ liệu đầu vào:** cấu hình triển khai, policy hay dữ liệu đã lưu?
-3. **Xác định owner:** context nào sở hữu chính sách và dữ liệu?
-4. **Bind và validate cấu hình:** dùng kiểu phù hợp, kiểm tra sớm.
-5. **Tạo port:** mô tả hành động bên ngoài bằng contract có ngữ nghĩa.
-6. **Tạo adapter:** hiện thực bằng Spring/HTTP/SDK ở infrastructure.
-7. **Tiêm dependency:** constructor injection tại application/composition root.
-8. **Capture thời gian:** lấy Clock một lần khi cần mốc nhất quán.
-9. **Tạo hoặc tải Aggregate:** dùng factory/Repository, không để Spring quản lý Aggregate như singleton.
-10. **Thực hiện hành vi:** truyền dữ liệu/policy/time tường minh để Aggregate kiểm tra invariant.
-11. **Lưu kết quả:** trong transaction phù hợp; dùng outbox nếu cần phát event.
-12. **Kiểm thử:** domain unit test, application test, configuration test và adapter integration test.
+1. **Identify business decisions:** which invariants must the Aggregate protect?
+2. **Classify inputs:** deployment config, policy, or persisted data?
+3. **Identify ownership:** which context owns policies and data?
+4. **Bind and validate configuration:** use proper types and validate early.
+5. **Define ports:** describe external actions with semantic contracts.
+6. **Build adapters:** implement using Spring/HTTP/SDK in infrastructure.
+7. **Inject dependencies:** use constructor injection at application/composition root.
+8. **Capture time:** read `Clock` once when a consistent decision timestamp is needed.
+9. **Create or load Aggregates:** use factories/Repositories; never let Spring manage Aggregates as singletons.
+10. **Execute behavior:** pass data/policies/time explicitly so Aggregates enforce invariants.
+11. **Persist results:** inside an appropriate transaction; use an outbox if events must be emitted.
+12. **Test:** domain unit tests, application tests, configuration tests, and adapter integration tests.
 
-## 22. Checklist trước khi đưa ứng dụng vào vận hành
+## 22. Pre-Production Checklist
 
-- [ ] Domain model không đọc Spring Environment, YAML hoặc system property trực tiếp.
-- [ ] Cấu hình được nhóm theo mục đích bằng `@ConfigurationProperties` khi phù hợp.
-- [ ] Property bắt buộc và giá trị biên được validate khi startup.
-- [ ] Cấu hình kỹ thuật được tách khỏi chính sách nghiệp vụ.
-- [ ] Policy được chuyển thành kiểu miền có invariant rõ.
-- [ ] Giá trị đã áp dụng cho Aggregate được lưu khi cần tái dựng lịch sử.
-- [ ] Clock được cung cấp qua DI và dùng UTC cho timestamp tuyệt đối khi phù hợp.
-- [ ] Một command dùng mốc thời gian nhất quán cho các quyết định liên quan.
-- [ ] Aggregate nhận thời gian/dữ liệu tường minh và không gọi đồng hồ hệ thống.
-- [ ] Phụ thuộc ngoài đi qua port và adapter/ACL.
-- [ ] Constructor/factory Aggregate không gọi mạng hoặc tạo side effect ngoài.
-- [ ] Aggregate không bị quản lý như singleton Spring bean.
-- [ ] Persistence hydration không phát event hoặc gọi dịch vụ ngoài ngoài ý muốn.
-- [ ] Timeout, retry, idempotency và unknown outcome được định nghĩa cho integration.
-- [ ] Secret được quản lý an toàn và không xuất hiện trong log.
-- [ ] Bean lifecycle không thực hiện giao dịch nghiệp vụ lặp khi startup.
-- [ ] Có unit test domain không cần Spring context.
-- [ ] Có test cấu hình, adapter và composition root tại đúng boundary.
+- [ ] Domain model does not read Spring `Environment`, YAML, or system properties directly.
+- [ ] Configuration is grouped by purpose with `@ConfigurationProperties` where appropriate.
+- [ ] Required properties and boundary values are validated at startup.
+- [ ] Technical configuration is separated from business policies.
+- [ ] Policies are converted into domain types with clear invariants.
+- [ ] Applied values on Aggregates are persisted when history reconstruction is required.
+- [ ] `Clock` is supplied via DI and uses UTC for absolute timestamps when appropriate.
+- [ ] A single command uses a consistent timestamp across related decisions.
+- [ ] Aggregates receive time/data explicitly and do not call the system clock.
+- [ ] External dependencies pass through ports and adapters/ACLs.
+- [ ] Aggregate constructors/factories do not make network calls or trigger external side effects.
+- [ ] Aggregates are not managed as Spring singleton beans.
+- [ ] Persistence hydration does not emit events or call external services unexpectedly.
+- [ ] Timeouts, retries, idempotency, and unknown outcomes are defined for integrations.
+- [ ] Secrets are managed securely and never appear in logs.
+- [ ] Bean lifecycles do not execute repeated business transactions on startup.
+- [ ] Domain unit tests run without a Spring context.
+- [ ] Configuration, adapter, and composition root tests exist at the right boundaries.
 
-## 23. Kết nối với các khái niệm DDD khác
+## 23. Connecting with Other DDD Concepts
 
-Aggregate và Value Object bảo vệ invariant; Application Service điều phối use case; Repository tải và lưu Aggregate; Domain Service chứa quy tắc không thuộc tự nhiên về một Entity; Domain Event ghi nhận điều đã xảy ra. Spring cung cấp cơ chế lắp ghép các thành phần thông qua DI, nhưng không nên trở thành một phần bắt buộc của domain model.
+Aggregates and Value Objects protect invariants; Application Services orchestrate use cases; Repositories load and save Aggregates; Domain Services hold rules that do not naturally belong to an Entity; Domain Events record what happened. Spring supplies the wiring mechanism for components via DI, yet should not become a mandatory part of the domain model.
 
-Configuration Properties cung cấp giá trị triển khai. Application boundary chuyển những giá trị có ý nghĩa nghiệp vụ thành policy hoặc Value Object. `Clock` cung cấp mốc thời gian có thể kiểm soát. Port/Adapter bảo vệ mô hình khỏi SDK, HTTP và các hệ thống ngoài. Factory tạo Aggregate từ dữ liệu hợp lệ, còn Repository khôi phục trạng thái đã lưu.
+Configuration Properties supply deployment values. Application boundaries convert business-meaningful values into policies or Value Objects. `Clock` supplies a controllable time source. Ports/Adapters shield the model from SDKs, HTTP, and external systems. Factories instantiate Aggregates from valid data, while Repositories restore saved state.
 
-Khi các trách nhiệm này được phân tách, Spring có thể thay đổi cách cấu hình bean, HTTP client hoặc persistence mà không buộc domain model thay đổi theo. Ngược lại, khi chính sách nghiệp vụ thay đổi, nhóm có thể sửa và kiểm thử ở đúng module sở hữu. Đó là cách kết hợp DDD với Spring để giữ mô hình miền rõ ràng, khởi tạo có kiểm soát và dễ tiến hóa.
+When these responsibilities are separated, Spring can change how beans, HTTP clients, or persistence are configured without forcing the domain model to change. Conversely, when business policies evolve, the team can edit and test right inside the owning module. That is how to combine DDD with Spring to keep the domain model clear, initialization controlled, and the system easy to evolve.

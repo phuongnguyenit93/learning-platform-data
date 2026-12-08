@@ -1,103 +1,103 @@
-# Cập nhật ngôn ngữ và mã nguồn đồng thời khi hiểu biết thay đổi
+# Updating Language and Source Code Together as Understanding Evolves
 
-Trong một dự án phát triển phần mềm, hiểu biết về nghiệp vụ hiếm khi hoàn chỉnh ngay từ đầu. Khi trao đổi với chuyên gia, quan sát quy trình thực tế và xử lý các trường hợp ngoại lệ, đội phát triển có thể nhận ra rằng một thuật ngữ đang dùng quá rộng, hai khái niệm tưởng giống nhau thực ra khác nhau, hoặc một quy tắc đã được hiểu sai. Khi điều đó xảy ra, ngôn ngữ chung (Ubiquitous Language) và mô hình trong mã nguồn cần được cập nhật cùng nhau.
+In a software development project, understanding of the business is rarely complete from the start. Through discussions with experts, observing real workflows, and handling edge cases, the development team may realize that a term currently in use is too broad, two seemingly similar concepts are actually different, or a rule was misunderstood. When that happens, the Ubiquitous Language and the model in source code need to be updated together.
 
-Trong Domain-Driven Design (DDD), ngôn ngữ chung là cách chuyên gia nghiệp vụ và đội phát triển diễn đạt các khái niệm, hành động, trạng thái và quy tắc trong một bounded context. Ngôn ngữ này xuất hiện trong cuộc trao đổi hằng ngày, ví dụ nghiệp vụ, tài liệu, tên lớp, phương thức, sự kiện và kiểm thử. Nó không phải một bảng thuật ngữ được lập một lần rồi xem là hoàn tất.
+In Domain-Driven Design (DDD), Ubiquitous Language is how domain experts and the development team express concepts, actions, states, and rules within a bounded context. This language appears in daily conversations, business examples, documentation, class names, methods, events, and tests. It is not a glossary drafted once and treated as finished.
 
-Khi hiểu biết thay đổi, đội cần xác nhận ý nghĩa mới với người hiểu nghiệp vụ, điều chỉnh mô hình, cập nhật mã nguồn và kiểm thử, rồi truyền đạt thay đổi đến những người và hệ thống liên quan. Làm đồng bộ như vậy giúp phần mềm tiếp tục phản ánh cách doanh nghiệp thực sự vận hành.
+When understanding changes, the team needs to confirm the new meaning with people who know the business, adjust the model, update source code and tests, and communicate changes to affected people and systems. Doing this in sync keeps the software reflecting how the business actually operates.
 
-## Sau bài học này
+## After This Lesson
 
-Bạn có thể:
+You will be able to:
 
-- Nhận biết những dấu hiệu cho thấy ngôn ngữ chung hiện tại đã mơ hồ hoặc không còn đúng.
-- Phân biệt việc đổi tên cho rõ nghĩa với việc thay đổi thực sự trong quy tắc nghiệp vụ.
-- Tổ chức trao đổi để xác nhận thuật ngữ, định nghĩa, ví dụ và ngoại lệ với chuyên gia nghiệp vụ.
-- Cập nhật mô hình, mã nguồn, kiểm thử và tài liệu theo cùng một thay đổi.
-- Quản lý thay đổi thuật ngữ qua ranh giới bounded context và hợp đồng tích hợp.
-- Thực hiện refactoring theo từng bước, có kiểm chứng và hạn chế làm gián đoạn hệ thống.
+- Recognize signs that the current ubiquitous language has become ambiguous or inaccurate.
+- Distinguish renaming for clarity from actual changes in business rules.
+- Organize discussions to confirm terms, definitions, examples, and exceptions with domain experts.
+- Update the model, source code, tests, and documentation as one coordinated change.
+- Manage terminology changes across bounded context boundaries and integration contracts.
+- Perform step-by-step, verified refactoring while minimizing system disruption.
 
-## 1. Vì sao ngôn ngữ chung phải thay đổi cùng hiểu biết?
+## 1. Why Must Ubiquitous Language Evolve with Understanding?
 
-Ở giai đoạn đầu, đội có thể gọi mọi yêu cầu mua hàng là `Order`. Sau khi tìm hiểu kỹ hơn, chuyên gia nghiệp vụ chỉ ra rằng quy trình có ba khái niệm khác nhau:
+Early on, a team might call every purchase request an `Order`. After digging deeper, domain experts point out that the workflow has three distinct concepts:
 
-- **Yêu cầu đặt hàng:** khách hàng gửi đề nghị mua sản phẩm.
-- **Đơn hàng được tiếp nhận:** doanh nghiệp chấp nhận xử lý yêu cầu sau khi kiểm tra các điều kiện ban đầu.
-- **Đơn hàng được xác nhận:** các điều kiện cần thiết đã thỏa mãn và đơn chuyển sang bước thực hiện tiếp theo.
+- **Order Request:** the customer submits a proposal to purchase products.
+- **Accepted Order:** the business agrees to process the request after checking initial conditions.
+- **Confirmed Order:** required conditions are satisfied and the order moves to the next fulfillment step.
 
-Nếu đội vẫn dùng một trạng thái `APPROVED` cho cả ba khái niệm, mã nguồn có thể chạy đúng với một số tình huống nhưng sẽ khó diễn đạt các quy tắc mới. Một người đọc `approveOrder()` không biết hành động đó chỉ tiếp nhận yêu cầu, xác nhận cam kết bán hàng hay phê duyệt tín dụng.
+If the team keeps using a single `APPROVED` state for all three concepts, the code may run fine for some scenarios yet struggle to express new rules. Someone reading `approveOrder()` cannot tell whether that action merely accepts a request, confirms a sales commitment, or approves credit.
 
-Ngược lại, nếu chuyên gia đã thống nhất nghĩa mới nhưng mã nguồn vẫn giữ tên và hành vi cũ, tài liệu và phần mềm sẽ kể hai câu chuyện khác nhau. Người phát triển mới có thể hiểu sai, kiểm thử có thể xác nhận nhầm quy tắc, và những thay đổi tiếp theo sẽ tiếp tục dựa trên mô hình lỗi thời.
+Conversely, if experts have agreed on a new meaning while source code keeps old names and behaviors, documentation and software will tell two different stories. New developers may misunderstand, tests may verify the wrong rules, and subsequent changes will continue building on an outdated model.
 
-Vì vậy, ngôn ngữ chung cần được xem là một phần của mô hình đang phát triển. Khi một khái niệm được làm rõ, các cách biểu đạt liên quan cần được rà soát: lời nói, ví dụ, sơ đồ, tài liệu, mã nguồn, kiểm thử và hợp đồng trao đổi.
+Therefore, Ubiquitous Language must be treated as part of an evolving model. When a concept is clarified, related expressions need reviewing: speech, examples, diagrams, documentation, source code, tests, and exchange contracts.
 
-### Ngôn ngữ chung không phải danh sách từ khóa
+### Ubiquitous Language Is Not a Keyword List
 
-Một danh sách thuật ngữ chỉ hữu ích khi mỗi thuật ngữ gắn với ý nghĩa và cách sử dụng cụ thể. Ví dụ, định nghĩa `Order = Đơn hàng` không cho biết:
+A list of terms is only useful when each term is tied to concrete meaning and usage. For example, defining `Order = Purchase order` does not tell you:
 
-- Đơn hàng được tạo ở thời điểm nào?
-- Ai có quyền xác nhận hoặc hủy?
-- Đơn hàng đã thanh toán có còn được chỉnh sửa không?
-- “Hoàn tất” là hoàn tất thanh toán, đóng gói hay giao hàng?
-- Một đơn hàng có thể được giao thành nhiều lần không?
+- At what point is an order created?
+- Who has authority to confirm or cancel?
+- Can a paid order still be edited?
+- Does "completed" mean payment completed, packing completed, or delivery completed?
+- Can a single order be delivered in multiple shipments?
 
-Đội cần thống nhất cả cách dùng từ lẫn các quy tắc mà từ đó đại diện. Trong DDD, ngôn ngữ chung được thể hiện qua những ví dụ cụ thể và hành vi của mô hình, không chỉ qua phần chú giải.
+The team needs to agree on both word usage and the rules those words represent. In DDD, Ubiquitous Language is expressed through concrete examples and model behaviors, not just through glosses.
 
-### Ngôn ngữ chung có phạm vi theo bounded context
+### Ubiquitous Language Is Scoped by Bounded Context
 
-Một từ có thể có nghĩa khác nhau ở các bounded context. Chẳng hạn, `Customer` trong Bán hàng có thể đại diện cho người mua và lịch sử giao dịch; trong Kế toán, `CustomerAccount` có thể đại diện cho chủ thể chịu trách nhiệm thanh toán; trong Vận chuyển, `Recipient` là người nhận kiện hàng.
+A word can mean different things in different bounded contexts. For example, `Customer` in Sales may represent a buyer and transaction history; in Accounting, `CustomerAccount` may represent the party responsible for payment; in Shipping, `Recipient` is the person receiving the parcel.
 
-Không nên ép tất cả ngữ cảnh sử dụng một lớp hoặc một định nghĩa duy nhất chỉ để có vẻ thống nhất. Điều cần thống nhất là ý nghĩa trong từng ranh giới và cách dịch nghĩa khi trao đổi giữa các ranh giới. Context map giúp đội nhận biết nơi nào chia sẻ ngôn ngữ, nơi nào cần hợp đồng và lớp chuyển đổi.
+Do not force all contexts to use a single class or single definition just to appear uniform. What must be aligned is meaning within each boundary and how meaning translates when communicating across boundaries. A context map helps the team see where language is shared and where contracts and translation layers are needed.
 
-## 2. Dấu hiệu cho thấy cần cập nhật ngôn ngữ và mô hình
+## 2. Signs That Language and Model Need Updating
 
-Những dấu hiệu sau thường xuất hiện trong trao đổi, mã nguồn hoặc vận hành:
+The following signs often surface in discussions, source code, or operations:
 
-| Dấu hiệu | Ví dụ | Việc cần làm rõ |
+| Sign | Example | What Needs Clarifying |
 | --- | --- | --- |
-| Một từ có nhiều nghĩa | “Đóng đơn” có lúc nghĩa là ngừng nhận chỉnh sửa, có lúc nghĩa là giao xong. | Xác định các trạng thái hoặc hành động riêng. |
-| Nhiều từ được dùng thay thế nhau | “Duyệt”, “xác nhận”, “chấp nhận” cùng xuất hiện trong tài liệu và mã nguồn. | Xác định chúng là từ đồng nghĩa hay các bước nghiệp vụ khác nhau. |
-| Tên trong mã không phản ánh nghiệp vụ | `process()`, `handleStatus()` hoặc `updateFlag()` che giấu hành động thực tế. | Đặt tên theo ý nghĩa và kết quả nghiệp vụ. |
-| Quy tắc liên tục nằm ngoài mô hình | Một trạng thái chỉ hợp lệ khi người đọc nhớ một ghi chú trong tài liệu. | Đưa quy tắc vào hành vi, bất biến và kiểm thử phù hợp. |
-| Chuyên gia và lập trình viên diễn giải khác nhau | Chuyên gia nói “đã giữ hàng”, lập trình viên hiểu là “đã xuất kho”. | Thống nhất định nghĩa và ví dụ trước khi sửa mã. |
-| Ngoại lệ làm lộ ra khái niệm bị thiếu | Một đơn giao nhiều đợt không thể biểu diễn bằng một trạng thái giao hàng duy nhất. | Bổ sung khái niệm hoặc phân biệt vòng đời liên quan. |
-| Tích hợp liên tục cần dịch thủ công | Mỗi lần nhận thông điệp từ hệ thống khác, đội phải hỏi trường `status=2` có nghĩa gì. | Làm rõ hợp đồng và ánh xạ thuật ngữ giữa các context. |
+| One word has multiple meanings | "Close order" sometimes means stop accepting edits, sometimes means finished delivery. | Identify distinct states or actions. |
+| Multiple words used interchangeably | "Approve", "confirm", "accept" appear together in docs and code. | Determine whether they are synonyms or distinct business steps. |
+| Names in code do not reflect the business | `process()`, `handleStatus()`, or `updateFlag()` hide actual actions. | Name after business meaning and outcomes. |
+| Rules continually live outside the model | A state is only valid when readers remember a note in a doc. | Move rules into appropriate behaviors, invariants, and tests. |
+| Experts and developers interpret differently | Experts say "stock reserved", developers understand "stock issued". | Align definitions and examples before editing code. |
+| Exceptions expose a missing concept | Multi-shipment orders cannot be represented by a single delivery state. | Add concepts or separate related lifecycles. |
+| Integrations constantly need manual translation | Every time a message arrives from another system, the team asks what `status=2` means. | Clarify contracts and term mappings across contexts. |
 
-Không phải mọi khác biệt về từ ngữ đều đòi hỏi refactor lớn. Có lúc chỉ cần chọn một tên nhất quán. Nhưng nếu từ mới biểu thị một khái niệm hoặc quy tắc mới, đội phải cập nhật mô hình và hành vi tương ứng, không chỉ thay chuỗi ký tự.
+Not every wording difference demands a major refactor. Sometimes picking one consistent name suffices. But if a new word signifies a new concept or rule, the team must update the model and corresponding behavior, not merely swap character strings.
 
-## 3. Phân biệt đổi tên với thay đổi ý nghĩa nghiệp vụ
+## 3. Distinguishing Renaming from Changes in Business Meaning
 
-Đây là bước quan trọng trước khi sửa mã nguồn. Một thay đổi từ ngữ có thể thuộc một trong ba trường hợp:
+This is an important step before editing source code. A wording change can fall into one of three cases:
 
-### Trường hợp A: Đổi tên, ý nghĩa không đổi
+### Case A: Renaming, Meaning Unchanged
 
-Đội đang dùng `approve()` nhưng chuyên gia và đội thống nhất rằng `confirm()` diễn đạt chính xác hơn. Hành vi, điều kiện và kết quả vẫn giữ nguyên. Đây chủ yếu là một đợt refactoring tên gọi.
+The team currently uses `approve()`, yet experts and the team agree `confirm()` expresses it more accurately. Behavior, conditions, and outcomes remain unchanged. This is primarily a naming refactor.
 
-Ví dụ:
+Example:
 
 ```java
-// Tên cũ: chưa nói rõ nghiệp vụ
+// Old name: does not clearly state the business meaning
 order.approve();
 
-// Tên mới: diễn đạt rõ hành động đã thống nhất
+// New name: clearly expresses the agreed action
 order.confirm();
 ```
 
-Đội cần tìm tất cả nơi sử dụng tên cũ, cập nhật mã, kiểm thử và tài liệu. Nếu tên cũ đã là API hoặc thông điệp công khai, cần có bước tương thích thay vì đổi ngay mà không thông báo.
+The team needs to find all usages of the old name, update code, tests, and documentation. If the old name is already a public API or message, a compatibility step is needed rather than changing immediately without notice.
 
-### Trường hợp B: Một thuật ngữ cũ được tách thành nhiều khái niệm
+### Case B: An Old Term Splits into Multiple Concepts
 
-Ban đầu, `OrderStatus.APPROVED` được dùng cho cả việc tiếp nhận đơn và xác nhận đơn. Sau khi làm rõ quy trình, đội nhận ra đây là hai quyết định riêng với điều kiện khác nhau.
+Initially, `OrderStatus.APPROVED` was used for both accepting an order and confirming an order. After clarifying the workflow, the team realizes these are two separate decisions with different conditions.
 
 ```java
-// Mô hình cũ: một trạng thái gánh hai ý nghĩa
+// Old model: one state carries two meanings
 enum OrderStatus {
     DRAFT,
     APPROVED,
     CANCELLED
 }
 
-// Mô hình mới: biểu diễn rõ hai bước nghiệp vụ
+// New model: clearly represents two business steps
 enum OrderStatus {
     DRAFT,
     ACCEPTED,
@@ -106,83 +106,83 @@ enum OrderStatus {
 }
 ```
 
-Đây là thay đổi mô hình, không chỉ là đổi tên. Đội cần xác định trạng thái cũ tương ứng với trạng thái mới nào trong từng trường hợp dữ liệu, quy tắc chuyển trạng thái nào được bổ sung và các quy trình đang phụ thuộc vào trạng thái cũ cần thay đổi ra sao.
+This is a model change, not just a rename. The team needs to determine which old status maps to which new status for existing data, what transition rules are added, and how workflows depending on the old status must change.
 
-### Trường hợp C: Một khái niệm được hợp nhất hoặc loại bỏ
+### Case C: A Concept Is Merged or Removed
 
-Đội có thể phát hiện `PendingReview` và `WaitingForApproval` thực chất chỉ là hai tên cho cùng một trạng thái trong cùng bounded context. Sau khi xác nhận, đội có thể thống nhất một thuật ngữ và chuyển dữ liệu cũ về cách biểu diễn mới.
+The team may discover `PendingReview` and `WaitingForApproval` are literally two names for the same state within the same bounded context. After confirmation, the team can agree on one term and migrate old data to the new representation.
 
-Không nên hợp nhất chỉ vì hai tên trông giống nhau. Nếu hai trạng thái có người chịu trách nhiệm, điều kiện chuyển tiếp hoặc hậu quả khác nhau, việc gộp chúng sẽ làm mất thông tin nghiệp vụ.
+Do not merge just because two names look similar. If two states have different owners, transition conditions, or consequences, merging them loses business information.
 
-Trước khi sửa, hãy trả lời ba câu hỏi:
+Before editing, answer three questions:
 
-1. Ý nghĩa nghiệp vụ có thay đổi không, hay chỉ cách diễn đạt thay đổi?
-2. Những quy tắc, trạng thái, quyền hạn hoặc kết quả nào bị ảnh hưởng?
-3. Thay đổi chỉ nằm trong một bounded context hay còn tác động đến API, sự kiện và hệ thống khác?
+1. Did the business meaning change, or did only the phrasing change?
+2. Which rules, states, permissions, or outcomes are affected?
+3. Is the change contained within one bounded context, or does it also impact APIs, events, and other systems?
 
-## 4. Quy trình cập nhật ngôn ngữ và mã nguồn đồng thời
+## 4. Process for Updating Language and Source Code Together
 
-Một vòng lặp thực hành có thể tổ chức như sau:
+A practical loop can be organized as follows:
 
 ```mermaid
 flowchart TD
-    A[Phát hiện thuật ngữ hoặc quy tắc chưa rõ]
-    B[Trao đổi với chuyên gia nghiệp vụ]
-    C[Thống nhất định nghĩa, ví dụ và ngoại lệ]
-    D[Xác định bounded context và phạm vi ảnh hưởng]
-    E[Cập nhật mô hình và ngôn ngữ]
-    F[Cập nhật mã nguồn, kiểm thử và tài liệu]
-    G[Kiểm chứng bằng tình huống nghiệp vụ]
-    H[Truyền đạt thay đổi cho nhóm liên quan]
+    A[Detect unclear term or rule]
+    B[Discuss with domain experts]
+    C[Agree on definition, examples, and exceptions]
+    D[Determine bounded context and impact scope]
+    E[Update model and language]
+    F[Update source code, tests, and docs]
+    G[Verify with business scenarios]
+    H[Communicate change to affected teams]
     A --> B --> C --> D --> E --> F --> G --> H
-    G -->|Chưa đúng| B
-    H -->|Phát hiện hiểu biết mới| A
+    G -->|Not yet right| B
+    H -->|New understanding discovered| A
 ```
 
-### Bước 1: Ghi nhận vấn đề bằng tình huống cụ thể
+### Step 1: Record the Issue Using a Concrete Scenario
 
-Tránh bắt đầu bằng yêu cầu chung chung như “đổi tên trạng thái cho dễ hiểu”. Hãy ghi lại một tình huống làm lộ ra sự mơ hồ:
+Avoid starting with a vague request like "rename status to be easier to understand". Record a scenario that exposes the ambiguity:
 
-> Nhân viên bán hàng nói đơn đã được tiếp nhận sau khi kiểm tra thông tin người mua. Nhóm phát triển lại hiểu trạng thái đó có nghĩa kho đã giữ hàng. Khi kho hết hàng, hai bên không thống nhất đơn có được xem là đã xác nhận hay chưa.
+> Sales staff say an order is accepted after checking buyer details. The development team understands that state to mean the warehouse already reserved stock. When the warehouse runs out of stock, the two sides disagree on whether the order is considered confirmed.
 
-Tình huống cụ thể giúp mọi người nhìn thấy hậu quả của cách hiểu hiện tại. Nên ghi nhận thêm ví dụ thành công, ví dụ thất bại và trường hợp biên để tránh chỉ giải quyết một tình huống đơn lẻ.
+A concrete scenario lets everyone see the consequences of the current interpretation. Also record success examples, failure examples, and edge cases to avoid solving only one isolated situation.
 
-### Bước 2: Làm rõ ý nghĩa với chuyên gia nghiệp vụ
+### Step 2: Clarify Meaning with Domain Experts
 
-Trao đổi bằng ngôn ngữ của nghiệp vụ, không bắt đầu từ cấu trúc lớp hoặc tên cột cơ sở dữ liệu. Có thể dùng các câu hỏi:
+Discuss in business language; do not start from class structures or database column names. Useful questions include:
 
-- Ai thực hiện hành động này và nhằm đạt kết quả gì?
-- Điều kiện nào phải đúng trước khi hành động được thực hiện?
-- Sau hành động, điều gì đã trở thành sự thật?
-- Trường hợp nào không được phép thực hiện?
-- Nếu một bước tiếp theo thất bại, trạng thái trước đó có được khôi phục không?
-- Có ví dụ thực tế nào mà thuật ngữ này không áp dụng được không?
+- Who performs this action and to achieve what outcome?
+- What conditions must hold true before the action is performed?
+- After the action, what has become a fact?
+- In what cases is performing it disallowed?
+- If a subsequent step fails, is the previous state restored?
+- Are there real-world examples where this term does not apply?
 
-Hãy ghi lại cả ví dụ và phản ví dụ. Nếu hai bên chưa thống nhất, ghi rõ điểm chưa chắc chắn và người có thể xác nhận. Không nên tự chọn một định nghĩa chỉ vì nó thuận tiện cho cách triển khai hiện tại.
+Record both examples and counter-examples. If the two sides do not yet agree, note what remains uncertain and who can confirm it. Do not pick a definition simply because it is convenient for the current implementation.
 
-### Bước 3: Xác định phạm vi của thuật ngữ
+### Step 3: Determine the Scope of the Term
 
-Xác định thuật ngữ thuộc bounded context nào, ai sở hữu mô hình và những ngữ cảnh nào đang phụ thuộc. Cùng một thay đổi có thể chỉ là refactor nội bộ ở Bán hàng, nhưng lại là thay đổi hợp đồng đối với Kế toán hoặc Vận chuyển.
+Determine which bounded context the term belongs to, who owns the model, and which contexts depend on it. The same change might be an internal refactor in Sales yet a contract change for Accounting or Shipping.
 
-Ví dụ, `OrderConfirmed` trong Bán hàng không nhất thiết đồng nghĩa với `ShipmentReady` trong Vận chuyển. Khi gửi thông tin giữa hai ngữ cảnh, cần diễn đạt sự kiện và điều kiện của từng bên thay vì dùng chung một trạng thái mơ hồ.
+For example, `OrderConfirmed` in Sales is not necessarily synonymous with `ShipmentReady` in Shipping. When sending information between two contexts, express each side's event and conditions rather than sharing one ambiguous status.
 
-### Bước 4: Cập nhật định nghĩa và mô hình
+### Step 4: Update Definitions and the Model
 
-Sau khi thống nhất, cập nhật những biểu diễn có liên quan:
+Once agreed, update related representations:
 
-- Thuật ngữ và định nghĩa trong glossary hoặc tài liệu ngôn ngữ chung.
-- Sơ đồ trạng thái, quy trình hoặc mô hình miền nếu quan hệ đã thay đổi.
-- Entity, value object, aggregate, domain service hoặc domain event có liên quan.
-- Quy tắc chuyển trạng thái và bất biến cần bảo vệ.
-- Ví dụ nghiệp vụ và tiêu chí chấp nhận.
+- Terms and definitions in the glossary or ubiquitous language documentation.
+- State diagrams, workflows, or domain models if relationships changed.
+- Related entities, value objects, aggregates, domain services, or domain events.
+- State transition rules and invariants to enforce.
+- Business examples and acceptance criteria.
 
-Không phải thay đổi nào cũng cần sửa tất cả các mục trên. Chỉ cập nhật những phần bị ảnh hưởng, nhưng phải rà soát có chủ đích để tránh bỏ sót một cách diễn đạt cũ.
+Not every change requires editing all items above. Update only affected parts, but review deliberately so old expressions are not overlooked.
 
-### Bước 5: Cập nhật mã nguồn theo ngôn ngữ mới
+### Step 5: Update Source Code to Match the New Language
 
-Đặt tên lớp, phương thức, biến, command và event theo ý nghĩa đã xác nhận. Ưu tiên tên mô tả hành động hoặc sự thật nghiệp vụ thay vì tên kỹ thuật chung chung.
+Name classes, methods, variables, commands, and events according to the confirmed meaning. Prefer names describing business actions or facts over generic technical names.
 
-Ví dụ, nếu nghiệp vụ xác định “tiếp nhận đơn” và “xác nhận đơn” là hai bước riêng, mô hình có thể biểu diễn thành hai hành vi:
+For instance, if the business determines "accepting an order" and "confirming an order" are two separate steps, the model can express them as two behaviors:
 
 ```java
 public final class Order {
@@ -204,11 +204,11 @@ public final class Order {
 }
 ```
 
-Đây là ví dụ minh họa. Trong một miền thực tế, điều kiện xác nhận có thể phụ thuộc vào kết quả thanh toán, giữ hàng, kiểm tra tín dụng hoặc chính sách khác. Những điều kiện đó phải được xác nhận với chuyên gia nghiệp vụ trước khi đưa vào mô hình.
+This is an illustrative example. In a real domain, confirmation conditions may depend on payment results, stock reservation, credit checks, or other policies. Those conditions must be verified with domain experts before being placed in the model.
 
-### Bước 6: Cập nhật kiểm thử và tài liệu cùng thay đổi
+### Step 6: Update Tests and Documentation Alongside the Change
 
-Kiểm thử là nơi kiểm tra xem ngôn ngữ mới có thực sự phản ánh quy tắc đã thống nhất hay không. Tên kịch bản kiểm thử nên dùng thuật ngữ nghiệp vụ:
+Tests verify whether the new language truly reflects agreed rules. Test scenario names should use business terms:
 
 ```java
 @Test
@@ -221,179 +221,179 @@ void acceptedOrderCanBeConfirmed() {
 }
 ```
 
-Đồng thời rà soát:
+At the same time, review:
 
-- Unit test cho hành vi và invariant của mô hình.
-- Acceptance test cho ví dụ nghiệp vụ và các trường hợp ngoại lệ.
-- Integration test cho API, message, repository hoặc adapter bị ảnh hưởng.
-- Fixture, dữ liệu mẫu và tên kịch bản kiểm thử.
-- Tài liệu hướng dẫn, sơ đồ và ví dụ trong code review.
+- Unit tests for model behaviors and invariants.
+- Acceptance tests for business examples and exception cases.
+- Integration tests for affected APIs, messages, repositories, or adapters.
+- Fixtures, sample data, and test scenario names.
+- User guides, diagrams, and examples in code reviews.
 
-Một kiểm thử có tên `shouldUpdateStatus()` ít nói lên ý nghĩa hơn `cannotConfirmOrderBeforeAcceptance()`. Tên kiểm thử rõ giúp đội phát hiện khi ngôn ngữ và hành vi bắt đầu lệch nhau.
+A test named `shouldUpdateStatus()` conveys less meaning than `cannotConfirmOrderBeforeAcceptance()`. Clear test names help the team spot when language and behavior start drifting apart.
 
-### Bước 7: Kiểm chứng lại với nghiệp vụ và truyền đạt thay đổi
+### Step 7: Re-verify with the Business and Communicate Changes
 
-Đưa ví dụ mới cho chuyên gia nghiệp vụ xem xét. Kiểm tra cả luồng bình thường và ngoại lệ: đơn bị từ chối, đơn bị hủy, thanh toán thất bại, kho không đủ hàng hoặc yêu cầu được gửi lặp lại.
+Present the new examples to domain experts for review. Check both normal flows and exceptions: rejected orders, cancelled orders, failed payments, insufficient stock, or duplicate requests.
 
-Khi kết quả đúng, thông báo cho những nhóm bị ảnh hưởng: người phát triển, kiểm thử, vận hành, phân tích nghiệp vụ và đội sở hữu bounded context liên quan. Nếu thay đổi ảnh hưởng đến hợp đồng tích hợp, cần thống nhất thời điểm chuyển đổi và cách tương thích.
+Once outcomes are right, notify affected teams: developers, testers, operations, business analysts, and owners of related bounded contexts. If the change impacts integration contracts, agree on transition timing and compatibility measures.
 
-## 5. Ví dụ xuyên suốt: làm rõ vòng đời đơn hàng
+## 5. End-to-End Example: Clarifying the Order Lifecycle
 
-Giả sử trong phiên bản đầu, hệ thống có phương thức `approveOrder()` và trạng thái `APPROVED`. Đội nghĩ rằng phương thức này xác nhận đơn sau khi khách hàng gửi yêu cầu.
+Suppose in the first version, the system has method `approveOrder()` and state `APPROVED`. The team thinks this method confirms an order after a customer submits a request.
 
-Trong buổi làm việc với chuyên gia nghiệp vụ, đội phát hiện quy trình thực tế như sau:
+In a session with domain experts, the team discovers the actual workflow is:
 
-1. Khách hàng gửi yêu cầu đặt hàng.
-2. Nhân viên kiểm tra thông tin và tiếp nhận yêu cầu.
-3. Hệ thống kiểm tra điều kiện bán, giá và các ràng buộc liên quan.
-4. Khi đủ điều kiện, doanh nghiệp xác nhận đơn.
-5. Kho tiếp nhận yêu cầu giữ hàng và xử lý theo quy trình tồn kho.
+1. Customer submits an order request.
+2. Staff checks details and accepts the request.
+3. System checks selling terms, pricing, and related constraints.
+4. When eligible, the business confirms the order.
+5. Warehouse receives a stock reservation request and processes it under inventory workflows.
 
-Đội nhận ra `APPROVED` đang gộp ít nhất hai khái niệm. Cách xử lý phù hợp là thống nhất định nghĩa và trạng thái trong bounded context Bán hàng, sau đó xác định phần nào thuộc Tồn kho. Ví dụ:
+The team realizes `APPROVED` merges at least two concepts. The right approach is agreeing on definitions and states within the Sales bounded context, then identifying what belongs to Inventory. For example:
 
-| Thuật ngữ | Ý nghĩa trong ví dụ | Chủ thể hoặc ngữ cảnh chịu trách nhiệm |
+| Term | Meaning in Example | Responsible Party or Context |
 | --- | --- | --- |
-| `OrderSubmitted` | Khách hàng đã gửi yêu cầu đặt hàng. | Bán hàng |
-| `OrderAccepted` | Yêu cầu đã qua bước tiếp nhận ban đầu. | Bán hàng |
-| `OrderConfirmed` | Doanh nghiệp đã xác nhận đơn theo chính sách bán hàng. | Bán hàng |
-| `StockReservationRequested` | Có yêu cầu giữ hàng cho đơn. | Tích hợp Bán hàng - Tồn kho |
-| `StockReserved` | Tồn kho đã giữ được số lượng theo yêu cầu. | Tồn kho |
+| `OrderSubmitted` | Customer has submitted a purchase request. | Sales |
+| `OrderAccepted` | Request has passed initial acceptance. | Sales |
+| `OrderConfirmed` | Business has confirmed the order per sales policy. | Sales |
+| `StockReservationRequested` | A request has been made to reserve stock for the order. | Sales – Inventory Integration |
+| `StockReserved` | Inventory has reserved the requested quantity. | Inventory |
 
-Các tên trên chỉ là ví dụ. Một doanh nghiệp có thể dùng thuật ngữ khác hoặc có trình tự khác. Điều quan trọng là mỗi thuật ngữ có một định nghĩa, chủ thể sở hữu và thời điểm phát sinh rõ ràng.
+These names are examples only. A business may use different terms or have a different sequence. What matters is that each term has a clear definition, owner, and point of emission.
 
-Sau khi thống nhất, đội cập nhật:
+After agreeing, the team updates:
 
-- Mô hình `Order` để phân biệt tiếp nhận và xác nhận.
-- Các hành vi `accept()` và `confirm()` cùng điều kiện chuyển trạng thái.
-- Domain event phản ánh sự kiện thực sự đã xảy ra.
-- Hợp đồng tích hợp với Tồn kho để yêu cầu giữ hàng và nhận kết quả.
-- Kiểm thử cho trường hợp không thể xác nhận đơn khi chưa được tiếp nhận, cũng như trường hợp tồn kho không thể giữ đủ hàng.
-- Tài liệu và ví dụ dùng chung trong nhóm.
+- The `Order` model to distinguish acceptance and confirmation.
+- Behaviors `accept()` and `confirm()` along with state transition conditions.
+- Domain events reflecting facts that actually occurred.
+- Integration contracts with Inventory to request reservations and receive results.
+- Tests for not being able to confirm an unaccepted order, as well as cases where inventory cannot reserve enough stock.
+- Shared team documentation and examples.
 
-Điểm cần chú ý: `OrderConfirmed` và `StockReserved` không phải hai cách nói của cùng một sự việc. Một sự kiện nói về quyết định bán hàng, sự kiện còn lại nói về kết quả xử lý tồn kho. Việc giữ hai ý nghĩa riêng giúp đội xác định chính xác trách nhiệm và cách xử lý khi quy trình liên hệ thống gặp lỗi.
+A key detail: `OrderConfirmed` and `StockReserved` are not two ways of saying the same thing. One event speaks about a sales decision, while the other speaks about an inventory processing outcome. Keeping the two meanings separate helps the team pinpoint responsibilities and handle failures in cross-system workflows accurately.
 
-## 6. Đồng bộ ngôn ngữ qua API, domain event và hệ thống bên ngoài
+## 6. Synchronizing Language Across APIs, Domain Events, and External Systems
 
-Ngôn ngữ chung chủ yếu phục vụ giao tiếp và mô hình bên trong một bounded context. Khi dữ liệu đi qua ranh giới, hai bên cần một hợp đồng tích hợp rõ ràng. Không nên giả định tên lớp nội bộ của bên gửi sẽ luôn phù hợp với bên nhận.
+Ubiquitous Language primarily serves communication and modeling inside a bounded context. When data crosses boundaries, both sides need a clear integration contract. Do not assume the sender's internal class names will always suit the receiver.
 
-### Phân biệt command, domain event và integration event
+### Distinguishing Command, Domain Event, and Integration Event
 
-- **Command:** diễn đạt yêu cầu thực hiện hành động, thường dùng động từ, ví dụ `ConfirmOrder` hoặc `ReserveStock`.
-- **Domain event:** diễn đạt sự thật đã xảy ra trong một bounded context, thường dùng thì quá khứ, ví dụ `OrderConfirmed` hoặc `StockReserved`.
-- **Integration event:** thông điệp được công bố qua ranh giới để ngữ cảnh hoặc hệ thống khác phản ứng. Nó là hợp đồng bên ngoài và cần được thiết kế ổn định.
+- **Command:** expresses a request to perform an action, usually using a verb, e.g., `ConfirmOrder` or `ReserveStock`.
+- **Domain event:** expresses a fact that occurred inside a bounded context, usually past tense, e.g., `OrderConfirmed` or `StockReserved`.
+- **Integration event:** a message published across boundaries for other contexts or systems to react to. It is an external contract and needs stable design.
 
-Một domain event nội bộ có thể được ánh xạ thành integration event với tên và cấu trúc phù hợp cho bên nhận. Việc ánh xạ giúp bảo vệ mô hình nội bộ khi ngôn ngữ hoặc cấu trúc của hệ thống tích hợp khác với miền hiện tại.
+An internal domain event can be mapped to an integration event with a name and structure suited to consumers. Mapping protects the internal model when the language or structure of integrating systems differs from the current domain.
 
-### Khi thuật ngữ của hệ thống ngoài khác ngôn ngữ nội bộ
+### When External System Terms Differ from Internal Language
 
-Giả sử đối tác thanh toán gửi trạng thái `CAPTURED`, trong khi bounded context Bán hàng sử dụng khái niệm “đã thu tiền”. Adapter hoặc Anti-Corruption Layer có thể chuyển đổi trạng thái từ hợp đồng bên ngoài sang khái niệm nội bộ. Mô hình bán hàng không cần mang nguyên tên hoặc cấu trúc của đối tác vào mọi nơi.
+Suppose a payment partner sends status `CAPTURED`, while the Sales bounded context uses the concept "payment collected". An Adapter or Anti-Corruption Layer can translate the status from the external contract into the internal concept. The sales model does not need to carry the partner's exact names or structures everywhere.
 
-Khi định nghĩa nội bộ thay đổi, đội cần kiểm tra ánh xạ ở lớp chuyển đổi và hợp đồng trao đổi. Điều đó giúp thay đổi mô hình không lan rộng ngoài ý muốn và giúp mỗi bên duy trì ngôn ngữ phù hợp với trách nhiệm của mình.
+When internal definitions change, the team must inspect mappings in the translation layer and exchange contracts. That prevents model changes from leaking unexpectedly and lets each side maintain language suited to its responsibilities.
 
-### Thay đổi hợp đồng cần có lộ trình
+### Contract Changes Need a Rollout Path
 
-Nếu một tên trường, giá trị enum hoặc cấu trúc sự kiện đã được consumer sử dụng, đổi tên ngay có thể làm hỏng tích hợp. Một lộ trình thường dùng là:
+If a field name, enum value, or event structure is already used by consumers, renaming immediately can break integrations. A common rollout path is:
 
-1. Thống nhất ý nghĩa mới và xác định consumer bị ảnh hưởng.
-2. Bổ sung trường hoặc phiên bản hợp đồng mới theo cách tương thích nếu có thể.
-3. Cho producer phát dữ liệu mới; consumer cập nhật để hiểu cả dạng cũ và dạng mới trong giai đoạn chuyển tiếp.
-4. Theo dõi việc sử dụng dạng cũ và xác nhận các consumer đã chuyển đổi.
-5. Ngừng phát dạng cũ, sau đó loại bỏ hỗ trợ cũ theo lịch đã thống nhất.
+1. Agree on the new meaning and identify affected consumers.
+2. Add the new field or contract version in a backward-compatible way if possible.
+3. Have the producer emit the new format; consumers update to understand both old and new formats during transition.
+4. Monitor usage of the old format and verify consumers have migrated.
+5. Stop emitting the old format, then remove legacy support on an agreed schedule.
 
-Với sự kiện đã lưu trong lịch sử, không nên viết lại quá khứ một cách tùy tiện. Cần phân biệt dữ liệu lịch sử, dữ liệu hiện tại và hợp đồng đang phát. Có thể giữ schema cũ để đọc dữ liệu cũ, dùng upcaster để chuyển đổi khi đọc hoặc tạo phiên bản mới tùy yêu cầu hệ thống.
+For events stored in history, do not rewrite the past arbitrarily. Distinguish historical data, current data, and actively published contracts. You can keep old schemas to read historical data, use upcasters to transform on read, or create new versions depending on system requirements.
 
-## 7. Quản lý thay đổi trong mã nguồn và dữ liệu
+## 7. Managing Changes in Source Code and Data
 
-### Refactoring có kiểm soát
+### Controlled Refactoring
 
-Với thay đổi chỉ là đổi tên nội bộ, công cụ refactoring của IDE thường giúp cập nhật symbol và tham chiếu an toàn. Sau đó, chạy các kiểm thử liên quan và tìm kiếm những chuỗi còn sót lại trong tài liệu, cấu hình hoặc dữ liệu mẫu.
+For changes that are purely internal renames, IDE refactoring tools usually update symbols and references safely. Afterward, run relevant tests and search for leftover strings in documentation, configs, or sample data.
 
-Với thay đổi ý nghĩa, không nên chỉ dùng chức năng rename. Hãy cập nhật hành vi và trạng thái theo từng bước nhỏ:
+For meaning changes, do not rely solely on rename features. Update behaviors and states in small steps:
 
-1. Thêm mô hình hoặc hành vi mới và kiểm thử cho quy tắc mới.
-2. Chuyển các luồng sử dụng sang mô hình mới.
-3. Chuyển đổi dữ liệu hiện có nếu cấu trúc lưu trữ thay đổi.
-4. Bảo đảm các luồng đọc, ghi và tích hợp hiểu cùng một định nghĩa trong giai đoạn chuyển tiếp.
-5. Xóa đường đi cũ khi không còn consumer hoặc dữ liệu cần hỗ trợ.
+1. Add the new model or behavior and tests for the new rules.
+2. Switch calling flows to the new model.
+3. Migrate existing data if storage structures change.
+4. Ensure read, write, and integration flows understand the same definition during transition.
+5. Remove the old path once no consumers or data require support.
 
-Không giữ hai cách biểu diễn lâu hơn mức cần thiết. Nếu cả `APPROVED` và `CONFIRMED` cùng tồn tại, cần có quy tắc chuyển đổi rõ ràng để tránh mỗi thành phần hiểu chúng theo một cách.
+Do not keep two representations longer than necessary. If both `APPROVED` and `CONFIRMED` coexist, establish clear conversion rules so components do not interpret them differently.
 
-### Cẩn trọng với tên lưu trong cơ sở dữ liệu
+### Be Careful with Names Stored in the Database
 
-Đổi tên một enum trong mã nguồn có thể ảnh hưởng đến dữ liệu nếu ứng dụng lưu trực tiếp tên enum, ví dụ chuỗi `APPROVED`. Trước khi thay đổi, cần xác định cách lưu thực tế:
+Renaming an enum in source code can affect data if the application stores enum names directly, such as the string `APPROVED`. Before changing, check actual storage:
 
-- Nếu lưu mã ổn định như `A1`, có thể chỉ cần cập nhật cách diễn giải ở tầng ứng dụng.
-- Nếu lưu tên enum, cần migration hoặc cơ chế đọc tương thích.
-- Nếu dữ liệu được chia sẻ qua bảng, view hoặc báo cáo, cần kiểm tra các consumer đó.
+- If stable codes like `A1` are stored, updating interpretation in the application layer may suffice.
+- If enum names are stored, a migration or compatible reader is needed.
+- If data is shared through tables, views, or reports, check those consumers.
 
-Đối với thay đổi ý nghĩa, migration cần ánh xạ dựa trên sự thật nghiệp vụ. Nếu dữ liệu cũ không đủ để phân biệt hai trạng thái mới, không được tự suy đoán. Có thể cần giữ trạng thái `UNKNOWN`, bổ sung bước rà soát hoặc dùng dữ liệu lịch sử để xác định chính xác.
+For meaning changes, migrations must map based on business truth. If old data lacks enough information to distinguish two new states, do not guess. You may need an `UNKNOWN` state, a manual review step, or historical logs to determine the state accurately.
 
-### Tách thay đổi nghiệp vụ khỏi thay đổi kỹ thuật
+### Separate Business Changes from Technical Changes
 
-Một đợt cập nhật ngôn ngữ có thể kéo theo thay đổi bảng dữ liệu, API, message hoặc giao diện. Hãy mô tả rõ thay đổi nào là:
+A language update may entail changes to database tables, APIs, messages, or UI. Clearly describe which changes are:
 
-- Thay đổi cách gọi nhưng giữ nguyên hành vi.
-- Thay đổi quy tắc hoặc vòng đời nghiệp vụ.
-- Thay đổi cấu trúc lưu trữ.
-- Thay đổi hợp đồng tích hợp.
+- Wording changes that preserve existing behavior.
+- Changes to business rules or lifecycles.
+- Storage structure changes.
+- Integration contract changes.
 
-Việc tách rõ các loại thay đổi giúp review, kiểm thử và triển khai đúng trọng tâm. Một đợt rename có thể kiểm tra chủ yếu bằng biên dịch, kiểm thử hồi quy và tìm tham chiếu cũ; một thay đổi vòng đời cần kiểm thử trạng thái, quyền hạn, giao dịch và quy trình liên quan.
+Separating change types helps keep reviews, testing, and deployment focused. A rename can be verified largely through compilation, regression tests, and reference searches; a lifecycle change requires testing states, permissions, transactions, and related workflows.
 
-## 8. Những thực hành giúp ngôn ngữ chung luôn sống
+## 8. Practices That Keep Ubiquitous Language Alive
 
-### Trao đổi bằng ví dụ và phản ví dụ
+### Discuss Using Examples and Counter-Examples
 
-Thay vì chỉ hỏi “Thuật ngữ này có nghĩa gì?”, hãy cùng chuyên gia mô tả một số tình huống cụ thể. Ví dụ giúp phát hiện khác biệt về điều kiện và kết quả mà định nghĩa ngắn có thể bỏ sót.
+Instead of only asking "What does this term mean?", describe concrete scenarios with experts. Examples uncover differences in conditions and outcomes that short definitions miss.
 
-### Đặt tên theo ý nghĩa miền
+### Name After Domain Meaning
 
-Tên như `confirmOrder()`, `reserveStock()` hoặc `calculateRefund()` cho biết ý định nghiệp vụ. Tên như `process()`, `executeStep()` hoặc `setFlag()` thường đẩy phần quan trọng sang bình luận hoặc tài liệu bên ngoài.
+Names like `confirmOrder()`, `reserveStock()`, or `calculateRefund()` state business intent. Names like `process()`, `executeStep()`, or `setFlag()` push critical meaning into comments or external documents.
 
-### Dùng cùng thuật ngữ trong hội thoại và kiểm thử
+### Use the Same Terms in Conversation and Tests
 
-Khi chuyên gia nói “đơn được xác nhận”, kịch bản kiểm thử và mã nguồn cũng nên thể hiện `OrderConfirmed` hoặc `confirm()`, nếu đó là thuật ngữ đã thống nhất. Sự nhất quán giúp phát hiện sớm khi mô hình và cách hiểu bắt đầu lệch nhau.
+When experts say "order confirmed", test scenarios and source code should likewise express `OrderConfirmed` or `confirm()`, if those are the agreed terms. Consistency helps detect early when the model and understanding begin diverging.
 
-### Ghi lại quyết định có ảnh hưởng lâu dài
+### Record Long-Lasting Decisions
 
-Một glossary gọn có thể ghi thuật ngữ, định nghĩa, bounded context, ví dụ và các từ không nên dùng thay thế. Với quyết định ảnh hưởng đến nhiều nhóm hoặc hợp đồng tích hợp, ghi lại lý do, lựa chọn và hệ quả trong một decision log hoặc tài liệu kiến trúc ngắn.
+A concise glossary can record the term, definition, bounded context, examples, and words not to use interchangeably. For decisions affecting multiple teams or integration contracts, record the rationale, options, and consequences in a decision log or short architecture document.
 
-Không cần ghi mọi cuộc trò chuyện thành tài liệu dài. Hãy lưu những quyết định giúp người khác hiểu tại sao mô hình có hình dạng hiện tại và cách dùng thuật ngữ chính xác.
+There is no need to turn every conversation into a lengthy document. Record decisions that help others understand why the model has its current shape and how to use terms accurately.
 
-### Đưa chuyên gia nghiệp vụ vào vòng phản hồi
+### Bring Domain Experts into the Feedback Loop
 
-Chuyên gia không chỉ tham gia ở giai đoạn thu thập yêu cầu. Họ cần xem ví dụ, kiểm thử chấp nhận hoặc bản trình diễn để xác nhận mô hình mới diễn đạt đúng nghiệp vụ. Khi không thể tham gia thường xuyên, đội cần thống nhất người có quyền xác nhận và cách xử lý điểm chưa rõ.
+Experts do not only participate during requirements gathering. They need to see examples, acceptance tests, or demos to confirm the new model accurately expresses the business. When they cannot join frequently, the team must agree on who has confirmation authority and how to handle open questions.
 
-### Thường xuyên rà soát từ ngữ trong code review
+### Regularly Review Wording in Code Reviews
 
-Code review nên xem tên lớp, phương thức, sự kiện và kiểm thử có phản ánh đúng thuật ngữ không. Nếu một tên mới xuất hiện, người review có thể hỏi: thuật ngữ này đã được chuyên gia xác nhận chưa, thuộc bounded context nào và có trùng nghĩa với khái niệm hiện tại không?
+Code reviews should check whether class, method, event, and test names reflect agreed terms. When a new name appears, reviewers can ask: has this term been confirmed by an expert, which bounded context does it belong to, and does it overlap in meaning with an existing concept?
 
-## 9. Những sai lầm thường gặp
+## 9. Common Mistakes
 
-- **Chỉ sửa glossary:** tài liệu dùng từ mới nhưng mã nguồn vẫn diễn đạt mô hình cũ. Người đọc phải tự dịch giữa hai hệ thống thuật ngữ.
-- **Chỉ rename trong IDE:** tên đã thay đổi nhưng đội chưa xác nhận ý nghĩa; một khái niệm nghiệp vụ phức tạp bị coi như thao tác thay chuỗi.
-- **Ép mọi bounded context dùng cùng một từ:** các ngữ cảnh có trách nhiệm khác nhau bị trộn mô hình, làm mất ranh giới và ngữ nghĩa riêng.
-- **Dùng tên kỹ thuật thay cho ngôn ngữ nghiệp vụ:** `status=3`, `processFlag` hoặc `handleEvent` không cho biết sự thật nghiệp vụ nào đang được biểu diễn.
-- **Đổi hợp đồng tích hợp mà không phối hợp consumer:** hệ thống nhận thông điệp có thể lỗi dù mô hình nội bộ đã đúng.
-- **Gộp các khái niệm chỉ vì tên gần nhau:** hai trạng thái có điều kiện hoặc hậu quả khác nhau bị nhập làm một và mất thông tin.
-- **Giữ thuật ngữ cũ và mới vô thời hạn:** đội không biết tên nào là chuẩn; dữ liệu và mã nguồn dần có nhiều cách diễn đạt cho cùng một ý nghĩa.
-- **Tự suy đoán dữ liệu lịch sử:** migration gán trạng thái mới dựa trên thông tin không đủ, khiến hệ thống lưu lại một sự thật nghiệp vụ sai.
+- **Editing only the glossary:** documentation uses new words while source code still expresses the old model. Readers have to translate between two terminologies themselves.
+- **Only renaming in the IDE:** names change without the team confirming meaning; a complex business concept is treated like a string-replacement task.
+- **Forcing every bounded context to use the same word:** contexts with different responsibilities get their models mixed, losing boundaries and distinct semantics.
+- **Using technical names instead of business language:** `status=3`, `processFlag`, or `handleEvent` fail to tell which business fact is being represented.
+- **Changing integration contracts without coordinating with consumers:** message-receiving systems can fail even if the internal model is right.
+- **Merging concepts solely because names are similar:** two states with different conditions or consequences are combined into one, losing information.
+- **Keeping old and new terms indefinitely:** the team does not know which name is canonical; data and source code gradually accumulate multiple ways of expressing one meaning.
+- **Guessing historical data:** migrations assign new states based on insufficient information, causing the system to record false business facts.
 
-## 10. Checklist cho một thay đổi ngôn ngữ
+## 10. Checklist for a Language Change
 
-Trước khi hoàn tất thay đổi, đội có thể rà soát:
+Before completing a change, the team can review:
 
-- [ ] Vấn đề được mô tả bằng tình huống nghiệp vụ cụ thể.
-- [ ] Thuật ngữ và định nghĩa đã được người có hiểu biết nghiệp vụ xác nhận.
-- [ ] Đã phân biệt đổi tên với thay đổi ý nghĩa, trạng thái hoặc quy tắc.
-- [ ] Bounded context sở hữu khái niệm đã được xác định.
-- [ ] Mô hình, hành vi và bất biến liên quan đã được cập nhật.
-- [ ] Mã nguồn, tên biến, command, event và API nội bộ đã được rà soát.
-- [ ] Kiểm thử và ví dụ nghiệp vụ dùng ngôn ngữ mới.
-- [ ] Tài liệu và glossary đã được cập nhật ở nơi cần thiết.
-- [ ] Dữ liệu lưu trữ và hợp đồng tích hợp đã được đánh giá.
-- [ ] Consumer và nhóm liên quan biết lộ trình chuyển đổi nếu có breaking change.
-- [ ] Kết quả đã được kiểm chứng lại với tình huống thực tế và chuyên gia nghiệp vụ.
+- [ ] The issue is described using a concrete business scenario.
+- [ ] Terms and definitions have been confirmed by someone knowledgeable about the business.
+- [ ] Renaming has been distinguished from changes in meaning, state, or rules.
+- [ ] The bounded context owning the concept has been identified.
+- [ ] Related model, behaviors, and invariants have been updated.
+- [ ] Source code, variable names, commands, events, and internal APIs have been reviewed.
+- [ ] Tests and business examples use the new language.
+- [ ] Documentation and glossary have been updated where needed.
+- [ ] Stored data and integration contracts have been evaluated.
+- [ ] Consumers and related teams know the migration timeline if there is a breaking change.
+- [ ] Results have been re-verified against real scenarios and domain experts.
 
-## Kết luận
+## Conclusion
 
-Ngôn ngữ chung trong DDD phát triển cùng hiểu biết của đội về miền nghiệp vụ. Khi một thuật ngữ được làm rõ, đội cần xác nhận ý nghĩa và phạm vi của nó, cập nhật mô hình và mã nguồn, điều chỉnh kiểm thử và tài liệu, rồi kiểm tra ảnh hưởng đến các bounded context và hợp đồng tích hợp. Quy trình này biến hiểu biết mới thành phần mềm có thể diễn đạt và bảo vệ đúng quy tắc nghiệp vụ, đồng thời giữ cho chuyên gia và đội phát triển tiếp tục nói về cùng một thực tế bằng những khái niệm nhất quán.
+Ubiquitous Language in DDD evolves alongside the team's understanding of the business domain. When a term is clarified, the team needs to confirm its meaning and scope, update the model and source code, adjust tests and documentation, and check impacts on bounded contexts and integration contracts. This process turns new understanding into software that can express and enforce business rules accurately, while keeping experts and developers talking about the same reality using consistent concepts.

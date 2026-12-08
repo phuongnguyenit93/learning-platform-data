@@ -1,171 +1,171 @@
-# HTTP API call: xử lý mixed content khi gọi API từ trang HTTPS
+# HTTP API call: handling mixed content when calling APIs from HTTPS pages
 
-## 1. HTTP API call trong trang HTTPS là gì?
+## 1. What is an HTTP API call in an HTTPS page?
 
-Một trang web được tải qua HTTPS có thể gọi API bằng Fetch API hoặc XMLHttpRequest. Nếu trang dùng HTTPS nhưng endpoint API lại dùng HTTP, browser có thể coi đây là **mixed content** (nội dung hỗn hợp) và chặn request.
+A web page loaded over HTTPS can call APIs using the Fetch API or XMLHttpRequest. If the page uses HTTPS yet the API endpoint uses HTTP, the browser can treat this as **mixed content** and block the request.
 
-Ví dụ trang ứng dụng:
+Example application page:
 
 ~~~text
 https://app.example.test
 ~~~
 
-gọi API:
+calls an API:
 
 ~~~js
 fetch("http://api.example.test/v1/profile");
 ~~~
 
-Trang được bảo vệ bằng TLS, nhưng request API lại đi qua HTTP không mã hóa. Người dùng có thể nhìn thấy giao diện HTTPS trong khi dữ liệu API có nguy cơ bị nghe lén hoặc sửa đổi nếu request được phép đi qua mạng. Vì Fetch/XHR là các request có thể trả dữ liệu chủ động cho script, browser phân loại chúng là blockable mixed content và chặn trong browser hiện đại.
+The page is protected by TLS, whereas the API request goes over unencrypted HTTP. Users may see an HTTPS UI while API data is at risk of eavesdropping or tampering if the request were allowed across the network. Because Fetch/XHR requests can return active data to scripts, browsers classify them as blockable mixed content and block them in modern browsers.
 
-Cách sửa đúng là cung cấp endpoint API qua HTTPS:
+The proper fix is to serve the API endpoint over HTTPS:
 
 ~~~js
 fetch("https://api.example.test/v1/profile");
 ~~~
 
-Hoặc dùng đường dẫn cùng origin nếu ứng dụng có reverse proxy:
+Or use a same-origin path if the application uses a reverse proxy:
 
 ~~~js
 fetch("/api/v1/profile");
 ~~~
 
-HTTP API call từ một trang HTTPS không chỉ là lỗi cấu hình URL. Nó có thể làm lộ thông tin đăng nhập, dữ liệu cá nhân, nội dung giao dịch và response mà JavaScript xử lý. Ngoài ra, request bị chặn có thể làm hỏng đăng nhập, dashboard, form, thanh toán hoặc các chức năng realtime.
+An HTTP API call from an HTTPS page is not just a URL configuration bug. It can expose login credentials, personal data, transaction details, and responses processed by JavaScript. Additionally, blocked requests can break login, dashboards, forms, payments, or real-time features.
 
-Bài học thuộc chương **Mixed content** của module **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY**. Module phân tích ranh giới bảo mật giữa browser, origin, cookie và ứng dụng web; bao gồm Same-Origin Policy, CORS, XSS, CSRF, CSP, Trusted Types, clickjacking và các security headers. Bài này tập trung vào request API do browser khởi tạo, cách nhận diện mixed content, phân biệt với CORS và triển khai HTTPS xuyên suốt.
+This lesson belongs to the **Mixed content** chapter of module **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY**. The module analyzes security boundaries between the browser, origin, cookies, and web applications, covering Same-Origin Policy, CORS, XSS, CSRF, CSP, Trusted Types, clickjacking, and security headers. This lesson focuses on browser-initiated API requests, detecting mixed content, distinguishing it from CORS, and deploying HTTPS end-to-end.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao Fetch API và XMLHttpRequest qua HTTP từ trang HTTPS bị chặn.
-2. Phân biệt mixed content với same-origin policy và CORS.
-3. Nhận diện URL HTTP bị hard-code trong frontend, cấu hình môi trường hoặc redirect.
-4. Hiểu vai trò của CSP connect-src, upgrade-insecure-requests và HSTS.
-5. Chuyển API sang HTTPS và cấu hình reverse proxy phù hợp.
-6. Xử lý CORS đúng sau khi API đã dùng HTTPS.
-7. Phân biệt request browser với request server-to-server.
-8. Debug mixed content bằng Console, Network và initiator.
-9. Xây dựng quy trình kiểm tra để không phát hành bundle hoặc cấu hình còn HTTP endpoint.
+1. Explain why Fetch API and XMLHttpRequest calls over HTTP from an HTTPS page are blocked.
+2. Distinguish mixed content from Same-Origin Policy and CORS.
+3. Identify HTTP URLs hardcoded in frontend code, environment configurations, or redirects.
+4. Understand the roles of CSP `connect-src`, `upgrade-insecure-requests`, and HSTS.
+5. Migrate APIs to HTTPS and configure reverse proxies appropriately.
+6. Handle CORS properly after the API uses HTTPS.
+7. Distinguish browser requests from server-to-server requests.
+8. Debug mixed content using Console, Network, and initiator.
+9. Build a verification process to avoid shipping bundles or configurations with remaining HTTP endpoints.
 
-## 2. Mixed content và secure context
+## 2. Mixed content and secure contexts
 
-Một document được tải qua HTTPS thường được xem là secure context. Khi document đó tham chiếu hoặc gọi tài nguyên qua HTTP, browser đánh giá request có làm suy yếu bảo vệ của trang hay không.
+A document loaded over HTTPS is typically treated as a secure context. When that document references or calls resources over HTTP, the browser evaluates whether the request weakens the page's protections.
 
-Mixed content được chia thành những nhóm có cách xử lý khác nhau. Một số loại tài nguyên có thể được tự động nâng cấp từ HTTP lên HTTPS theo quy tắc browser; những loại có khả năng thực thi hoặc trao đổi dữ liệu nhạy cảm sẽ bị chặn.
+Mixed content is divided into groups with different handling. Some resource types can be auto-upgraded from HTTP to HTTPS under browser rules; types capable of execution or exchanging sensitive data are blocked.
 
-Với chủ đề HTTP API call, cần nhớ:
+For HTTP API calls, remember:
 
-- `fetch("http://...")` từ trang HTTPS là request mixed content.
-- `XMLHttpRequest` tới endpoint HTTP cũng là mixed content.
-- Các request API thường được xem là blockable mixed content.
-- Browser hiện đại chặn loại request này; ứng dụng không nên dựa vào browser tự nâng cấp API call.
-- Dùng HTTPS cho endpoint API và cho mọi redirect trong chuỗi request.
+- `fetch("http://...")` from an HTTPS page is a mixed content request.
+- `XMLHttpRequest` to an HTTP endpoint is also mixed content.
+- API requests are typically treated as blockable mixed content.
+- Modern browsers block this kind of request; applications should not rely on browsers auto-upgrading API calls.
+- Use HTTPS for API endpoints and for every redirect in the request chain.
 
-### 2.1. Vì sao API call có rủi ro cao?
+### 2.1. Why are API calls high risk?
 
-API thường chứa dữ liệu có giá trị hơn một ảnh trang trí:
+APIs typically carry higher-value data than decorative images:
 
-- Session-related data hoặc thông tin user.
-- Hồ sơ, địa chỉ, số điện thoại và dữ liệu cá nhân.
-- Số dư, đơn hàng, thanh toán và trạng thái giao dịch.
-- Access token hoặc dữ liệu cấp quyền.
-- Nội dung quản trị và dữ liệu nội bộ.
-- Request thay đổi trạng thái như cập nhật email, tạo đơn hoặc xóa tài nguyên.
+- Session-related data or user information.
+- Profiles, addresses, phone numbers, and personal data.
+- Balances, orders, payments, and transaction states.
+- Access tokens or authorization data.
+- Administrative content and internal data.
+- State-changing requests such as updating email, placing orders, or deleting resources.
 
-Nếu một API request đi qua HTTP, bên trung gian trên mạng có thể quan sát hoặc sửa nội dung trong những điều kiện mạng tương ứng. TLS bảo vệ cả request lẫn response trên đường truyền; chỉ mã hóa trang HTML mà để API dùng HTTP sẽ không tạo được bảo vệ xuyên suốt.
+If an API request travels over HTTP, an on-path network intermediary can observe or alter the contents under corresponding network conditions. TLS protects both request and response in transit; encrypting only the HTML page while leaving APIs on HTTP fails to provide end-to-end protection.
 
-### 2.2. Browser chặn ở phía client
+### 2.2. Browsers block on the client side
 
-Khi browser chặn mixed content, request có thể không tới được API server. Backend có thể không thấy access log cho request đó. Vì vậy, chỉ kiểm tra server log không đủ để tìm nguyên nhân; cần mở browser DevTools và xem Console/Network.
+When a browser blocks mixed content, the request may never reach the API server. The backend may see no access log entry for that request. Therefore, checking server logs alone is insufficient to find the root cause; open browser DevTools and inspect Console/Network.
 
-Một request bị browser chặn không có nghĩa server trả 403 hay CORS error. Đây có thể là lỗi security policy xảy ra trước khi response API tồn tại.
+A request blocked by the browser does not mean the server returned 403 or a CORS error. It can be a security policy failure occurring before an API response ever exists.
 
-## 3. Luồng một API request từ trang HTTPS
+## 3. Flow of an API request from an HTTPS page
 
-Ví dụ trang:
+Suppose a page:
 
 ~~~text
 https://app.example.test
 ~~~
 
-thực hiện:
+executes:
 
 ~~~js
 const response = await fetch("http://api.example.test/v1/orders");
 ~~~
 
-Browser xử lý request qua nhiều bước bảo mật và mạng. Ở mức khái quát:
+The browser processes the request through multiple security and network steps. At a high level:
 
 ~~~mermaid
 flowchart TD
-    A["Trang HTTPS gọi Fetch/XHR"] --> B["Browser phân tích URL request"]
-    B --> C{"HSTS hoặc upgrade-insecure-requests áp dụng?"}
-    C -->| "Có" | D["Nâng URL lên HTTPS"]
-    C -->| "Không" | E["Giữ URL ban đầu"]
-    D --> F{"URL hiệu lực còn dùng HTTP?"}
+    A["HTTPS page calls Fetch/XHR"] --> B["Browser parses request URL"]
+    B --> C{"Does HSTS or upgrade-insecure-requests apply?"}
+    C -->| "Yes" | D["Upgrade URL to HTTPS"]
+    C -->| "No" | E["Keep initial URL"]
+    D --> F{"Is effective URL still HTTP?"}
     E --> F
-    F -->| "Có" | G["Mixed content block"]
-    F -->| "Không" | H["Kiểm tra CSP connect-src"]
-    H --> I{"Policy cho phép?"}
-    I -->| "Không" | J["Chặn theo CSP"]
-    I -->| "Có" | K["Fetch/network/TLS"]
+    F -->| "Yes" | G["Mixed content block"]
+    F -->| "No" | H["Check CSP connect-src"]
+    H --> I{"Policy allows?"}
+    I -->| "No" | J["Blocked by CSP"]
+    I -->| "Yes" | K["Fetch/network/TLS"]
     K --> L{"Cross-origin?"}
-    L -->| "Có" | M["Áp dụng CORS khi cần"]
-    L -->| "Không" | N["Tiếp tục xử lý response"]
+    L -->| "Yes" | M["Apply CORS when needed"]
+    L -->| "No" | N["Continue processing response"]
     M --> O["CORS response check"]
     O --> N
 ~~~
 
-Sơ đồ là mô hình khái quát để định vị các lớp kiểm soát. Thứ tự chi tiết và thông báo có thể khác theo loại request, browser và redirect. Điều cần nhớ là CORS không cấp quyền vượt qua mixed content: endpoint HTTP vẫn không an toàn chỉ vì server gửi Access-Control-Allow-Origin.
+This diagram is a conceptual model to locate the control layers. Exact ordering and messages may vary by request type, browser, and redirects. Keep in mind that CORS does not grant permission to bypass mixed content: an HTTP endpoint does not become secure simply because the server sends `Access-Control-Allow-Origin`.
 
-### 3.1. HTTPS page gọi HTTP API
+### 3.1. HTTPS page calling an HTTP API
 
 ~~~js
 fetch("http://api.example.test/v1/profile");
 ~~~
 
-Browser hiện đại chặn request này như blockable mixed content. Không nên kỳ vọng API server nhận được request hoặc trả CORS header để giải quyết.
+Modern browsers block this request as blockable mixed content. Do not expect the API server to receive the request or return CORS headers to resolve it.
 
-### 3.2. HTTPS page gọi HTTPS API khác origin
+### 3.2. HTTPS page calling a cross-origin HTTPS API
 
 ~~~js
 fetch("https://api.example.test/v1/profile");
 ~~~
 
-Đây không phải mixed content vì request cũng dùng HTTPS. Nếu app và API khác origin, browser có thể áp dụng CORS. Server API cần trả các CORS headers phù hợp với origin của app và loại request.
+This is not mixed content because the request also uses HTTPS. If the app and API have different origins, the browser may apply CORS. The API server must return CORS headers matching the app's origin and request type.
 
-### 3.3. HTTPS page gọi HTTPS API cùng origin
+### 3.3. HTTPS page calling a same-origin HTTPS API
 
 ~~~js
 fetch("/api/v1/profile");
 ~~~
 
-URL tương đối được resolve theo origin của trang. Nếu trang ở https://app.example.test, request sẽ tới https://app.example.test/api/v1/profile. Đây thường là cách đơn giản nếu reverse proxy định tuyến /api tới backend nội bộ.
+Relative URLs are resolved against the page's origin. If the page is at `https://app.example.test`, the request goes to `https://app.example.test/api/v1/profile`. This is often the simplest approach if a reverse proxy routes `/api` to an internal backend.
 
-## 4. Mixed content khác CORS như thế nào?
+## 4. How does mixed content differ from CORS?
 
-Cả hai cơ chế đều có thể khiến JavaScript không đọc được dữ liệu từ API, nhưng chúng giải quyết các vấn đề khác nhau.
+Both mechanisms can prevent JavaScript from reading data from an API, yet they solve different problems.
 
-| Cơ chế | Câu hỏi | Ví dụ |
+| Mechanism | Question | Example |
 | --- | --- | --- |
-| Mixed content | Trang HTTPS có đang yêu cầu tài nguyên qua HTTP không an toàn? | HTTPS app gọi HTTP API. |
-| CORS | JavaScript origin này có được phép đọc response cross-origin không? | HTTPS app gọi HTTPS API khác origin. |
-| Same-Origin Policy | Script có được truy cập dữ liệu cross-origin theo mặc định không? | app.example.test đọc response của api.example.test. |
-| CSP connect-src | Trang được phép kết nối tới những endpoint nào? | Policy chỉ cho phép API host đã duyệt. |
-| TLS certificate validation | Kết nối HTTPS có xác minh được danh tính server không? | SAN không khớp hostname hoặc chain không tin cậy. |
+| Mixed content | Is an HTTPS page requesting a resource over insecure HTTP? | HTTPS app calls HTTP API. |
+| CORS | Is JavaScript from this origin permitted to read a cross-origin response? | HTTPS app calls a cross-origin HTTPS API. |
+| Same-Origin Policy | Is a script allowed to access cross-origin data by default? | `app.example.test` reading `api.example.test` response. |
+| CSP `connect-src` | Which endpoints is the page allowed to connect to? | Policy allows only approved API hosts. |
+| TLS certificate validation | Does the HTTPS connection verify the server's identity? | SAN mismatch or untrusted chain. |
 
-### 4.1. CORS không thể cho phép HTTP mixed content
+### 4.1. CORS cannot permit HTTP mixed content
 
-Một server HTTP có thể trả:
+An HTTP server might return:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.test
 ~~~
 
-Nhưng header này không biến kết nối HTTP thành HTTPS. Browser vẫn áp dụng mixed content policy và có thể chặn request trước khi JavaScript nhận response.
+However, this header does not turn an HTTP connection into HTTPS. The browser still applies mixed content policy and can block the request before JavaScript receives a response.
 
-Tương tự, thêm:
+Similarly, adding:
 
 ~~~js
 fetch("http://api.example.test/data", {
@@ -173,11 +173,11 @@ fetch("http://api.example.test/data", {
 });
 ~~~
 
-không thay đổi scheme và không bỏ qua mixed content protection.
+does not change the scheme and does not bypass mixed content protection.
 
-### 4.2. mode: no-cors không phải cách sửa
+### 4.2. mode: no-cors is not a fix
 
-Không dùng:
+Do not use:
 
 ~~~js
 fetch("http://api.example.test/data", {
@@ -185,62 +185,62 @@ fetch("http://api.example.test/data", {
 });
 ~~~
 
-để né lỗi. no-cors không biến request thành HTTPS và không vượt qua mixed content blocking. Trong các trường hợp request được phép, response còn có thể là opaque response mà JavaScript không đọc được nội dung.
+to evade the error. `no-cors` does not turn the request into HTTPS and does not bypass mixed content blocking. Moreover, in cases where a request is permitted, the response can be an opaque response whose contents JavaScript cannot read.
 
-### 4.3. JSONP cũng không phải giải pháp
+### 4.3. JSONP is not a solution either
 
-JSONP dùng script loading để trao đổi dữ liệu trong các ứng dụng cũ. Nó không phải cách an toàn để thay thế API HTTPS/CORS hiện đại, đặc biệt vì response được thực thi như JavaScript. Không chuyển API nhạy cảm sang JSONP để tránh lỗi mixed content.
+JSONP used script loading to exchange data in legacy applications. It is not a safe substitute for modern HTTPS/CORS APIs, especially because responses are executed as JavaScript. Do not convert sensitive APIs to JSONP to avoid mixed content errors.
 
-## 5. HTTP và HTTPS là hai origin khác nhau
+## 5. HTTP and HTTPS are two different origins
 
-Origin được xác định bởi scheme, host và port. Do đó:
+An origin is defined by scheme, host, and port. Therefore:
 
 ~~~text
 http://api.example.test
 https://api.example.test
 ~~~
 
-là hai origin khác nhau vì scheme khác nhau, dù hostname giống nhau.
+are two distinct origins because their schemes differ, even though the hostname is identical.
 
-Điều này có hai hệ quả:
+This has two consequences:
 
-1. Request từ HTTPS tới HTTP là mixed content.
-2. Nếu gọi từ HTTP sang HTTPS hoặc giữa các hostname HTTPS khác nhau, same-origin policy/CORS vẫn có thể liên quan tùy origin.
+1. Requests from HTTPS to HTTP are mixed content.
+2. When calling from HTTP to HTTPS or between different HTTPS hostnames, Same-Origin Policy/CORS may still apply depending on origin.
 
-Không cho rằng chỉ cần hostname giống là request cùng origin. Scheme và port đều là thành phần của origin.
+Do not assume that matching hostnames means same-origin requests. Scheme and port are both components of an origin.
 
-### 5.1. Port khác nhau cũng tạo origin khác
+### 5.1. Different ports also create different origins
 
 ~~~text
 https://app.example.test
 https://app.example.test:8443
 ~~~
 
-là hai origin khác nhau. Cả hai dùng HTTPS nên không phải mixed content chỉ vì port khác, nhưng browser có thể áp dụng CORS khi JavaScript gọi giữa chúng.
+are two different origins. Both use HTTPS so it is not mixed content solely due to different ports, yet the browser may apply CORS when JavaScript calls between them.
 
-### 5.2. URL tương đối và URL tuyệt đối
+### 5.2. Relative URLs and absolute URLs
 
-URL tương đối:
+Relative URLs:
 
 ~~~js
 fetch("/api/v1/orders");
 ~~~
 
-được resolve theo base URL của document. Với trang HTTPS, URL tương đối thông thường tiếp tục dùng scheme HTTPS của trang.
+are resolved against the document's base URL. On an HTTPS page, relative URLs normally continue using the page's HTTPS scheme.
 
-URL tuyệt đối hard-code HTTP:
+Hardcoded HTTP absolute URLs:
 
 ~~~js
 fetch("http://api.example.test/v1/orders");
 ~~~
 
-giữ scheme HTTP và có thể bị chặn.
+retain the HTTP scheme and may be blocked.
 
-Một lỗi phổ biến là backend render API base URL từ biến môi trường sai hoặc bundle frontend chứa URL HTTP cũ. Cần kiểm tra URL thực tế trong browser, không chỉ xem source code hoặc file cấu hình.
+A common mistake is the backend rendering a wrong API base URL from an environment variable or a frontend bundle containing an old HTTP URL. Inspect the actual URLs in the browser, not only source code or config files.
 
-## 6. Vì sao không nên downgrade API về HTTP?
+## 6. Why shouldn't an API downgrade to HTTP?
 
-Một số ứng dụng xử lý lỗi HTTPS bằng cách thử lại qua HTTP:
+Some applications handle HTTPS failures by retrying over HTTP:
 
 ~~~js
 try {
@@ -250,160 +250,160 @@ try {
 }
 ~~~
 
-Đây là downgrade nguy hiểm. Nếu HTTPS lỗi do certificate mismatch, TLS interception hoặc cấu hình server, fallback HTTP có thể che giấu lỗi bảo mật và đưa dữ liệu ra kết nối không được mã hóa.
+This is a dangerous downgrade. If HTTPS fails due to certificate mismatch, TLS interception, or server misconfiguration, an HTTP fallback can mask a security failure and send data over an unencrypted connection.
 
-Nguyên tắc:
+Principles:
 
-- Không tự động fallback từ HTTPS sang HTTP.
-- Không cho người dùng “tiếp tục không bảo mật” để gọi API nhạy cảm.
-- Sửa certificate, DNS, proxy hoặc endpoint HTTPS.
-- Giữ lỗi hiển thị rõ và ghi nhận telemetry không chứa secret.
-- Nếu endpoint HTTPS tạm thời không khả dụng, xử lý như lỗi kết nối và retry qua HTTPS theo backoff.
+- Do not automatically fall back from HTTPS to HTTP.
+- Do not let users "continue insecurely" to call sensitive APIs.
+- Fix certificates, DNS, proxies, or HTTPS endpoints.
+- Keep errors clearly visible and log telemetry without secrets.
+- If the HTTPS endpoint is temporarily unavailable, treat it as a connection failure and retry over HTTPS with backoff.
 
-Mixed content blocking là cơ chế bảo vệ. Đừng vô hiệu hóa hoặc né nó để giữ ứng dụng chạy bằng mọi giá.
+Mixed content blocking is a protective mechanism. Do not disable or circumvent it just to keep the application running at all costs.
 
-## 7. CSP connect-src kiểm soát API endpoint
+## 7. CSP connect-src controls API endpoints
 
-Content Security Policy directive **connect-src** giới hạn những nguồn mà document có thể kết nối bằng các API như fetch, XMLHttpRequest, WebSocket, EventSource và Beacon.
+The Content Security Policy directive **connect-src** restricts the sources a document can connect to using APIs such as `fetch`, `XMLHttpRequest`, WebSocket, `EventSource`, and Beacon.
 
-Ví dụ:
+Example:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; connect-src 'self' https://api.example.test; object-src 'none'; base-uri 'none'
 ~~~
 
-Policy cho phép kết nối same-origin và API host đã nêu. Các endpoint không nằm trong source list có thể bị browser chặn theo CSP.
+The policy allows same-origin connections and the stated API host. Endpoints not in the source list can be blocked by the browser under CSP.
 
-### 7.1. connect-src không tự mã hóa request
+### 7.1. connect-src does not encrypt requests
 
-connect-src chỉ là allowlist đích kết nối. Nó không nâng HTTP lên HTTPS, không xác minh certificate thay TLS và không cấp quyền CORS.
+`connect-src` is only a connection destination allowlist. It does not upgrade HTTP to HTTPS, verify certificates on behalf of TLS, or grant CORS permissions.
 
-Ví dụ policy rộng:
+For example, a broad policy:
 
 ~~~http
 Content-Security-Policy: connect-src *
 ~~~
 
-không phải giải pháp an toàn cho API HTTP. Hãy dùng HTTPS endpoint và allowlist nguồn cụ thể.
+is not a secure fix for an HTTP API. Use HTTPS endpoints and specific source allowlists.
 
-### 7.2. Khai báo API host đúng scheme
+### 7.2. Declare API hosts with the proper scheme
 
 ~~~http
 Content-Security-Policy: connect-src 'self' https://api.example.test
 ~~~
 
-Nếu ứng dụng còn gọi websocket bảo mật, khai báo endpoint WSS tương ứng theo nhu cầu:
+If the application also calls secure WebSockets, declare the corresponding WSS endpoint as needed:
 
 ~~~http
 Content-Security-Policy: connect-src 'self' https://api.example.test wss://realtime.example.test
 ~~~
 
-Không thêm ws: hoặc http: chỉ để làm một kết nối legacy hoạt động. Chuyển endpoint realtime sang WSS và kiểm tra redirect/handshake phù hợp.
+Do not add `ws:` or `http:` just to make a legacy connection work. Migrate the real-time endpoint to WSS and verify the redirect/handshake appropriately.
 
-### 7.3. connect-src 'self' không phải lúc nào cũng bao gồm WebSocket cùng host
+### 7.3. connect-src 'self' does not always include same-host WebSockets
 
-Theo cách xử lý CSP của browser, self trong connect-src không phải lúc nào cũng bao phủ scheme WebSocket như nhà phát triển kỳ vọng. Nếu dùng WebSocket, khai báo wss: host phù hợp tường minh và kiểm thử trên browser mục tiêu.
+Depending on how browsers process CSP, `'self'` in `connect-src` may not cover the WebSocket scheme as developers expect. If using WebSockets, declare the appropriate `wss:` host explicitly and test on target browsers.
 
 ## 8. upgrade-insecure-requests
 
-CSP directive **upgrade-insecure-requests** yêu cầu browser nâng các URL insecure được tham chiếu trong document lên scheme bảo mật tương ứng trước khi tải.
+The CSP directive **upgrade-insecure-requests** instructs the browser to upgrade insecure URLs referenced in the document to the corresponding secure scheme before loading.
 
-Ví dụ response header:
+Response header example:
 
 ~~~http
 Content-Security-Policy: upgrade-insecure-requests
 ~~~
 
-Một URL:
+A URL:
 
 ~~~js
 fetch("http://api.example.test/v1/profile");
 ~~~
 
-có thể được browser nâng thành HTTPS URL tương ứng trong các trường hợp directive áp dụng.
+can be upgraded by the browser to the corresponding HTTPS URL in cases where the directive applies.
 
-### 8.1. Đây là lớp hỗ trợ migration, không thay code
+### 8.1. This is a migration aid, not a replacement for code fixes
 
-upgrade-insecure-requests có ích khi một website còn URL HTTP cũ trong HTML, CSS hoặc JavaScript. Tuy nhiên, ứng dụng vẫn nên sửa URL nguồn thành HTTPS hoặc URL tương đối.
+`upgrade-insecure-requests` is helpful when a website still has legacy HTTP URLs in HTML, CSS, or JavaScript. However, the application should still fix source URLs to HTTPS or relative URLs.
 
-Lý do:
+Reasons:
 
-- Nếu host không phục vụ HTTPS, request sau nâng cấp sẽ thất bại.
-- URL trong code vẫn gây nhầm lẫn khi review và debug.
-- Không phải mọi loại request/protocol đều được xử lý giống nhau.
-- Hành vi redirect và các browser cũ có thể khác nhau.
-- Nó không thay việc cấu hình endpoint, certificate và CSP allowlist.
+- If the host does not serve HTTPS, the upgraded request will fail.
+- URLs in code remain confusing during reviews and debugging.
+- Not every request/protocol type is treated identically.
+- Redirect behavior and older browsers may differ.
+- It does not replace configuring endpoints, certificates, and CSP allowlists.
 
-### 8.2. Không có fallback về HTTP
+### 8.2. No fallback to HTTP
 
-Khi browser nâng một request HTTP thành HTTPS theo directive, nếu HTTPS endpoint không hoạt động thì request thất bại. Browser không được yêu cầu quay lại HTTP chỉ để hoàn tất request.
+When the browser upgrades an HTTP request to HTTPS per the directive, if the HTTPS endpoint does not work, the request fails. The browser must not revert to HTTP just to complete the request.
 
-Đây là hành vi mong muốn: không âm thầm hạ cấp bảo vệ truyền tải.
+This is the intended behavior: never silently downgrade transport protection.
 
-### 8.3. Không nhầm với HSTS
+### 8.3. Do not confuse with HSTS
 
-| Cơ chế | Phạm vi |
+| Mechanism | Scope |
 | --- | --- |
-| upgrade-insecure-requests | Nâng các URL insecure được tham chiếu trong document hiện tại theo policy CSP. |
-| HSTS | Ghi nhớ rằng một host phải được truy cập qua HTTPS trong thời hạn policy. |
-| HTTPS URL trong code | Chỉ định trực tiếp endpoint secure ở tầng ứng dụng. |
+| `upgrade-insecure-requests` | Upgrades insecure URLs referenced in the current document per CSP policy. |
+| HSTS | Remembers that a host must be accessed over HTTPS for the policy duration. |
+| HTTPS URLs in code | Explicitly specifies secure endpoints at the application layer. |
 
-HSTS áp dụng theo hostname và policy đã lưu; upgrade-insecure-requests áp dụng theo document. Hai cơ chế có thể bổ trợ nhưng không thay thế nhau.
+HSTS applies by hostname and stored policy; `upgrade-insecure-requests` applies by document. The two mechanisms can complement each other, but do not replace one another.
 
-## 9. HSTS và HTTP API
+## 9. HSTS and HTTP APIs
 
-HTTP Strict Transport Security (HSTS) cho browser biết chỉ được truy cập host qua HTTPS trong thời hạn policy.
+HTTP Strict Transport Security (HSTS) tells the browser to access a host only over HTTPS for the policy duration.
 
-Ví dụ:
+Example:
 
 ~~~http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ~~~
 
-Nếu api.example.test tự gửi HSTS qua HTTPS hợp lệ, browser có thể ghi nhớ policy cho host đó. Với includeSubDomains, phạm vi có thể bao phủ các subdomain theo quy tắc HSTS.
+If `api.example.test` itself sends HSTS over valid HTTPS, the browser can remember the policy for that host. With `includeSubDomains`, the scope can cover subdomains under HSTS rules.
 
-### 9.1. HSTS chỉ hoạt động sau khi browser biết policy
+### 9.1. HSTS only works after the browser knows the policy
 
-Trước lần đầu nhận HSTS hoặc khi host chưa nằm trong preload list, có thể có khoảng trống first-visit. Không dựa vào HSTS để thay URL HTTP trong code. API endpoint vẫn nên được cấu hình HTTPS rõ ràng.
+Before the first HSTS receipt, or when the host is not on the preload list, a first-visit gap may exist. Do not rely on HSTS to replace HTTP URLs in code. API endpoints should still be explicitly configured with HTTPS.
 
-### 9.2. HSTS không sửa certificate hoặc endpoint
+### 9.2. HSTS does not fix certificates or endpoints
 
-Nếu API HTTPS có certificate hết hạn, sai hostname hoặc chain không tin cậy, HSTS không làm request thành công. Sửa TLS certificate và chain ở server.
+If an HTTPS API has an expired certificate, wrong hostname, or untrusted chain, HSTS will not make requests succeed. Fix the TLS certificate and chain on the server.
 
-### 9.3. Cẩn trọng với includeSubDomains
+### 9.3. Be cautious with includeSubDomains
 
-Chỉ bật includeSubDomains khi mọi subdomain trong phạm vi có thể phục vụ HTTPS hợp lệ. Nếu api.example.test là subdomain cần HTTPS nhưng legacy.example.test chưa hỗ trợ, policy trên example.test với includeSubDomains có thể ảnh hưởng legacy endpoint.
+Only enable `includeSubDomains` when every subdomain within scope can serve valid HTTPS. If `api.example.test` needs HTTPS while `legacy.example.test` lacks support yet, a policy on `example.test` with `includeSubDomains` can affect the legacy endpoint.
 
-HSTS cần được triển khai theo inventory hostname và quy trình rollout.
+HSTS should be rolled out using a hostname inventory and deployment plan.
 
-## 10. Redirect từ HTTPS API sang HTTP
+## 10. Redirects from HTTPS APIs to HTTP
 
-Một trường hợp khó tìm là code gọi HTTPS endpoint nhưng server/proxy redirect sang HTTP:
+A hard-to-spot case occurs when code calls an HTTPS endpoint, yet the server/proxy redirects to HTTP:
 
 ~~~text
 https://api.example.test/v1/profile
     -> 302 Location: http://legacy-api.example.test/v1/profile
 ~~~
 
-Browser kiểm tra các URL trong quá trình fetch và có thể chặn redirect tới HTTP như mixed content. Request ban đầu dùng HTTPS không bảo đảm toàn bộ redirect chain an toàn.
+The browser inspects URLs during fetch and can block redirects to HTTP as mixed content. An initial request using HTTPS does not guarantee the entire redirect chain is safe.
 
-Cần:
+You should:
 
-1. Kiểm tra redirect chain trong Network.
-2. Sửa Location header để đích cuối dùng HTTPS.
-3. Cập nhật cấu hình base URL hoặc gateway.
-4. Loại bỏ redirect HTTP trong backend/proxy.
-5. Kiểm tra cả 301, 302, 303, 307 và 308 theo luồng ứng dụng.
+1. Inspect the redirect chain in Network.
+2. Fix the `Location` header so the final destination uses HTTPS.
+3. Update base URL or gateway configurations.
+4. Remove HTTP redirects in the backend/proxy.
+5. Check `301`, `302`, `303`, `307`, and `308` across application flows.
 
-Không dùng `redirect: "manual"` hoặc `no-cors` như cách né mixed content; chúng không làm HTTP endpoint trở nên an toàn.
+Do not use `redirect: "manual"` or `no-cors` as workarounds for mixed content; they do not make HTTP endpoints secure.
 
-### 10.1. Redirect sau authentication
+### 10.1. Redirects after authentication
 
-Một API có thể redirect tới trang đăng nhập hoặc SSO khi session hết hạn. Nếu một bước trong redirect chain dùng HTTP, browser có thể chặn. Đảm bảo login endpoint, callback và API gateway đều HTTPS, đồng thời thiết kế response API (ví dụ 401 JSON) phù hợp thay vì redirect bất ngờ sang trang HTTP.
+An API may redirect to a login or SSO page when a session expires. If any step in the redirect chain uses HTTP, the browser can block it. Ensure login endpoints, callbacks, and API gateways all use HTTPS, and design API responses appropriately (such as 401 JSON) instead of unexpectedly redirecting to an HTTP page.
 
-## 11. HTTPS frontend và backend HTTP nội bộ
+## 11. HTTPS frontend and internal HTTP backend
 
-Không phải mọi hop trong hạ tầng đều cần browser trực tiếp kết nối. Một kiến trúc phổ biến:
+Not every hop in infrastructure needs direct browser connections. A common architecture:
 
 ~~~text
 Browser
@@ -413,55 +413,55 @@ Reverse proxy / API gateway
 Internal service
 ~~~
 
-Browser chỉ thấy HTTPS endpoint công khai. Reverse proxy chuyển request tới backend nội bộ bằng HTTP trong một mạng riêng được kiểm soát, hoặc dùng TLS/mTLS giữa các service theo yêu cầu threat model.
+The browser only sees the public HTTPS endpoint. The reverse proxy forwards requests to internal backends over HTTP inside a controlled private network, or uses TLS/mTLS between services as required by the threat model.
 
-Ví dụ frontend gọi:
+For example, the frontend calls:
 
 ~~~js
 fetch("/api/v1/orders");
 ~~~
 
-Reverse proxy định tuyến:
+The reverse proxy routes:
 
 ~~~text
 /api/v1/orders -> http://orders-service.internal:8080/v1/orders
 ~~~
 
-Browser không trực tiếp gọi HTTP backend nội bộ, nên không tạo mixed content trong request của trang. Tuy nhiên, HTTP nội bộ vẫn có rủi ro nếu mạng không tin cậy hoặc có thể bị xâm nhập; dùng TLS/mTLS giữa service khi cần bảo vệ hop nội bộ.
+The browser does not directly call the internal HTTP backend, so no mixed content occurs in page requests. However, internal HTTP still carries risks if the network is untrusted or could be compromised; use TLS/mTLS between services when internal hops require protection.
 
-### 11.1. Forwarded headers và scheme detection
+### 11.1. Forwarded headers and scheme detection
 
-Reverse proxy thường truyền thông tin scheme gốc qua header như `Forwarded` hoặc `X-Forwarded-Proto`. Backend cần chỉ tin các forwarded headers từ proxy đáng tin cậy; không tin giá trị do client bất kỳ tự gửi.
+Reverse proxies commonly pass original scheme information via headers such as `Forwarded` or `X-Forwarded-Proto`. The backend must trust forwarded headers only from trusted proxies; never trust values sent directly by arbitrary clients.
 
-Nếu backend nghĩ request gốc là HTTP, nó có thể sinh absolute URL hoặc redirect dùng HTTP dù browser đã gọi HTTPS. Cấu hình proxy trust và public base URL chính xác để tránh downgrade trong Location/API links.
+If the backend thinks the original request was HTTP, it may generate absolute URLs or redirects using HTTP even though the browser called HTTPS. Configure proxy trust and public base URLs accurately to prevent downgrades in `Location`/API links.
 
-### 11.2. Không đưa hostname nội bộ vào frontend bundle
+### 11.2. Do not expose internal hostnames in frontend bundles
 
-Đừng để frontend gọi:
+Do not have the frontend call:
 
 ~~~js
 fetch("http://orders-service.internal:8080/v1/orders");
 ~~~
 
-Hostname nội bộ không nên xuất hiện trong browser code và HTTP request từ HTTPS page sẽ bị mixed content block. Dùng API gateway hoặc reverse proxy công khai qua HTTPS.
+Internal hostnames should not appear in browser code, and HTTP requests from an HTTPS page will trigger mixed content blocking. Use a public API gateway or reverse proxy over HTTPS.
 
-## 12. CORS sau khi chuyển API sang HTTPS
+## 12. CORS after migrating APIs to HTTPS
 
-Khi API đã dùng HTTPS nhưng khác origin với frontend, CORS có thể vẫn cần.
+Once an API uses HTTPS yet has a different origin from the frontend, CORS may still be required.
 
-Ví dụ:
+Example:
 
 - Frontend: `https://app.example.test`
 - API: `https://api.example.test`
 
-Server API có thể trả:
+The API server can return:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.test
 Vary: Origin
 ~~~
 
-Nếu cần cookie credentials:
+If cookie credentials are needed:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.test
@@ -477,38 +477,38 @@ const response = await fetch("https://api.example.test/v1/profile", {
 });
 ~~~
 
-Khi credentials được dùng, Access-Control-Allow-Origin không được là wildcard `*`. Cookie còn chịu Domain, Path, Secure, SameSite và browser third-party cookie policy.
+When credentials are used, `Access-Control-Allow-Origin` must not be the wildcard `*`. Cookies are also subject to `Domain`, `Path`, `Secure`, `SameSite`, and browser third-party cookie policies.
 
-### 12.1. Preflight và HTTPS
+### 12.1. Preflight and HTTPS
 
-Request CORS có thể cần preflight OPTIONS nếu dùng method/header không simple. Preflight cũng cần đi tới endpoint HTTPS và được server xử lý đúng.
+CORS requests may require an `OPTIONS` preflight if non-simple methods/headers are used. Preflights must also go to the HTTPS endpoint and be handled properly by the server.
 
-Đừng nhầm lỗi preflight với mixed content:
+Do not confuse preflight errors with mixed content:
 
-- Mixed content: URL request là HTTP từ secure page hoặc có redirect tới HTTP.
-- CORS/preflight: request HTTPS cross-origin nhưng response không đáp ứng CORS policy.
+- Mixed content: the request URL is HTTP from a secure page or redirects to HTTP.
+- CORS/preflight: the HTTPS cross-origin request fails because the response does not satisfy CORS policy.
 
-### 12.2. CORS không phải authorization
+### 12.2. CORS is not authorization
 
-CORS điều khiển browser JavaScript có được đọc response cross-origin hay không. Nó không thay authentication/authorization ở API. Client ngoài browser có thể gọi endpoint trực tiếp; server phải xác minh user và quyền trên mỗi request.
+CORS controls whether browser JavaScript can read cross-origin responses. It does not replace authentication/authorization in the API. Non-browser clients can call endpoints directly; the server must authenticate users and verify permissions on every request.
 
-## 13. Fetch API: pattern gọi HTTPS an toàn
+## 13. Fetch API: safe HTTPS calling pattern
 
-Một helper có thể kiểm tra API base URL ngay khi khởi tạo:
+A helper can validate the API base URL right at initialization:
 
 ~~~js
 function createApiClient(baseUrl) {
   const base = new URL(baseUrl);
 
   if (base.protocol !== "https:") {
-    throw new TypeError("API phải dùng HTTPS");
+    throw new TypeError("API must use HTTPS");
   }
 
   return async function apiFetch(path, options = {}) {
     const url = new URL(path, base);
 
     if (url.protocol !== "https:" || url.origin !== base.origin) {
-      throw new TypeError("API URL phải dùng HTTPS và cùng origin đã cấu hình");
+      throw new TypeError("API URL must use HTTPS and match the configured origin");
     }
 
     const response = await fetch(url, {
@@ -517,7 +517,7 @@ function createApiClient(baseUrl) {
     });
 
     if (!response.ok) {
-      throw new Error("API request thất bại: " + response.status);
+      throw new Error("API request failed: " + response.status);
     }
 
     return response;
@@ -527,25 +527,25 @@ function createApiClient(baseUrl) {
 const apiFetch = createApiClient("https://api.example.test/");
 ~~~
 
-Ví dụ này yêu cầu HTTPS và khóa request vào đúng origin API đã cấu hình. redirect: "error" giúp ứng dụng phát hiện endpoint API có redirect thay vì âm thầm đi theo đích khác. Nếu nghiệp vụ cần redirect, hãy xác minh redirect ở gateway/server và kiểm thử destination. Với local development, ưu tiên HTTPS local bằng certificate dev được trust có kiểm soát thay vì thêm ngoại lệ HTTP vào helper production.
+This example enforces HTTPS and locks requests to the configured API origin. `redirect: "error"` helps the application detect unexpected API endpoint redirects rather than silently following them to another destination. If business logic requires redirects, validate redirects at the gateway/server and test the destination. For local development, prefer local HTTPS with a controlled, trusted dev certificate rather than adding HTTP exceptions to production helpers.
 
-### 13.1. Không để user input chọn API origin tùy ý
+### 13.1. Do not let user input choose arbitrary API origins
 
-Nếu API base URL lấy từ query string, localStorage hoặc message cross-origin, người dùng có thể làm ứng dụng gửi dữ liệu tới endpoint ngoài dự kiến. Chỉ cho phép API origin từ cấu hình build/server được kiểm soát hoặc allowlist cố định.
+If the API base URL is taken from a query string, `localStorage`, or cross-origin messages, a user could cause the application to send data to an unintended endpoint. Permit API origins only from controlled build/server config or a fixed allowlist.
 
-### 13.2. Không gửi credential khi không cần
+### 13.2. Do not send credentials unnecessarily
 
-Chọn credentials mode phù hợp:
+Choose the appropriate credentials mode:
 
-- same-origin là mặc định cho Fetch API.
-- include gửi credential theo quy tắc cookie/CORS và browser policy.
-- omit không gửi credential.
+- `same-origin` is the default for the Fetch API.
+- `include` sends credentials per cookie/CORS rules and browser policy.
+- `omit` sends no credentials.
 
-Không thêm credentials: "include" cho mọi API chỉ để “sửa CORS”. Cookie session cần Secure, HttpOnly nếu phù hợp, SameSite và server-side CSRF defense.
+Do not add `credentials: "include"` to every API call just to "fix CORS." Session cookies need `Secure`, `HttpOnly` where appropriate, `SameSite`, and server-side CSRF defenses.
 
-## 14. XMLHttpRequest và thư viện HTTP cũ
+## 14. XMLHttpRequest and legacy HTTP libraries
 
-Một số ứng dụng legacy dùng XMLHttpRequest:
+Some legacy applications use `XMLHttpRequest`:
 
 ~~~js
 const xhr = new XMLHttpRequest();
@@ -556,136 +556,136 @@ xhr.onload = () => {
 xhr.send();
 ~~~
 
-Từ trang HTTPS, đây vẫn là request mixed content và browser hiện đại chặn. Chuyển URL sang HTTPS:
+From an HTTPS page, this is still a mixed content request and modern browsers block it. Switch the URL to HTTPS:
 
 ~~~js
 xhr.open("GET", "https://api.example.test/v1/profile");
 ~~~
 
-Các thư viện như Axios hoặc wrapper nội bộ cuối cùng vẫn dùng browser network APIs. Việc dùng thư viện không tránh mixed content. Tìm URL trong cấu hình, interceptor, generated client và runtime environment.
+Libraries such as Axios or internal wrappers ultimately use browser network APIs. Using a library does not avoid mixed content. Search for URLs in configs, interceptors, generated clients, and runtime environments.
 
-## 15. WebSocket và realtime API
+## 15. WebSocket and real-time APIs
 
-Một trang HTTPS kết nối WebSocket bằng ws: tạo ra kênh không mã hóa. Dùng WSS:
+An HTTPS page connecting to a WebSocket using `ws:` creates an unencrypted channel. Use WSS:
 
 ~~~js
 const socket = new WebSocket("wss://realtime.example.test/events");
 ~~~
 
-CSP connect-src cần cho phép endpoint WSS tương ứng. Server cần TLS certificate hợp lệ và xác minh Origin/authorization theo threat model của WebSocket.
+CSP `connect-src` must allow the corresponding WSS endpoint. The server needs a valid TLS certificate and must verify `Origin`/authorization according to the WebSocket threat model.
 
-Không dùng ws: từ trang HTTPS hoặc fallback ws: khi wss: thất bại. Cần kiểm tra redirect/upgrade handshake và policy của reverse proxy.
+Do not use `ws:` from an HTTPS page or fall back to `ws:` when `wss:` fails. Check redirect/upgrade handshakes and reverse proxy policies.
 
-## 16. Local development và localhost
+## 16. Local development and localhost
 
-Trong môi trường phát triển, có thể thấy frontend HTTPS gọi API HTTP trên localhost. Browser có một số quy tắc đặc biệt cho loopback/localhost và secure context; hành vi cụ thể phụ thuộc URL và browser. Không lấy ngoại lệ localhost làm quy tắc cho hostname private LAN hoặc production.
+In development environments, an HTTPS frontend may sometimes call an HTTP API on `localhost`. Browsers have special rules for loopback/localhost and secure contexts; exact behavior depends on the URL and browser. Do not treat the localhost exception as a rule for private LAN hostnames or production.
 
-Khuyến nghị:
+Recommendations:
 
-- Dùng HTTPS local cho frontend và API nếu cần mô phỏng production.
-- Dùng certificate dev được trust có kiểm soát, ví dụ local CA của công cụ phát triển.
-- Không tắt certificate validation toàn browser.
-- Không dùng HTTP endpoint nội bộ trong production bundle.
-- Tách config development/staging/production và kiểm tra build artifact.
-- Kiểm tra cả IPv4/IPv6 loopback nếu môi trường dùng localhost/127.0.0.1/::1.
+- Use local HTTPS for frontend and API when simulating production is needed.
+- Use controlled trusted dev certificates, such as a dev tool's local CA.
+- Do not disable certificate validation browser-wide.
+- Do not include internal HTTP endpoints in production bundles.
+- Separate development/staging/production configs and inspect build artifacts.
+- Check both IPv4/IPv6 loopback if the environment uses `localhost`/`127.0.0.1`/`::1`.
 
-### 16.1. Private LAN không đồng nghĩa localhost
+### 16.1. Private LAN is not synonymous with localhost
 
-Các địa chỉ như 192.168.x.x hoặc hostname máy trong LAN không tự động có ngoại lệ giống loopback. HTTPS page gọi HTTP API trên thiết bị LAN vẫn có thể bị mixed content block. Dùng HTTPS và certificate phù hợp cho endpoint LAN nếu browser phải truy cập trực tiếp.
+Addresses like `192.168.x.x` or machine hostnames on a LAN do not automatically receive the same exceptions as loopback. An HTTPS page calling an HTTP API on a LAN device can still be blocked by mixed content. Use HTTPS and appropriate certificates for LAN endpoints if browsers must access them directly.
 
-## 17. Mixed content và cookie/session
+## 17. Mixed content and cookies/sessions
 
-Nếu browser chặn HTTP API request, ứng dụng không thể dựa vào cookie hoặc CORS để làm request thành công. Ngoài ra, cookie có thuộc tính Secure chỉ được gửi qua secure transport theo quy tắc cookie; cookie session cần được cấu hình đúng trên HTTPS.
+If the browser blocks an HTTP API request, the application cannot rely on cookies or CORS to make the request succeed. In addition, cookies with the `Secure` attribute are only sent over secure transport per cookie rules; session cookies must be configured properly over HTTPS.
 
-Các thuộc tính liên quan:
+Relevant attributes:
 
-- Secure: cookie chỉ được gửi qua kênh an toàn theo quy tắc browser.
-- HttpOnly: JavaScript không đọc trực tiếp cookie qua document.cookie.
-- SameSite: kiểm soát một số trường hợp cookie được gửi trong cross-site context.
-- Domain/Path: xác định phạm vi cookie.
+- `Secure`: cookie is only sent over secure channels per browser rules.
+- `HttpOnly`: JavaScript cannot read the cookie directly via `document.cookie`.
+- `SameSite`: controls certain cases of cookies being sent in cross-site contexts.
+- `Domain`/`Path`: defines cookie scope.
 
-Các thuộc tính này không thay HTTPS cho API. Cũng không cho rằng SameSite thay CSRF token trong mọi ứng dụng; kiểm soát CSRF cần dựa trên kiến trúc authentication và request state-changing.
+These attributes do not replace HTTPS for APIs. Also do not assume `SameSite` replaces CSRF tokens in all applications; CSRF defenses should be based on authentication architecture and state-changing request design.
 
-## 18. Phân biệt browser API call và server-to-server request
+## 18. Distinguishing browser API calls from server-to-server requests
 
-Mixed content là chính sách của browser khi document secure yêu cầu tài nguyên không an toàn. Nó không áp dụng theo cùng cách cho một backend server tự gọi HTTP service khác.
+Mixed content is a browser policy applied when a secure document requests an insecure resource. It does not apply in the same way to a backend server calling another HTTP service.
 
-Ví dụ:
+Example:
 
 ~~~text
 Browser HTTPS -> HTTP API
 ~~~
 
-có thể bị browser chặn như mixed content.
+can be blocked by the browser as mixed content.
 
-Trong khi:
+Whereas:
 
 ~~~text
 Backend service -> HTTP internal service
 ~~~
 
-không phải browser mixed content. Nhưng request server-to-server vẫn có thể cần TLS/mTLS để bảo vệ mạng, xác thực service và tránh nghe lén/sửa đổi.
+is not browser mixed content. However, server-to-server requests may still require TLS/mTLS to protect the network, authenticate services, and prevent eavesdropping/tampering.
 
-Không dùng việc backend gọi HTTP thành công để kết luận browser cũng được phép gọi HTTP.
+Do not use successful backend HTTP calls to conclude that browsers are also permitted to call HTTP.
 
-## 19. Kiểm tra URL API và redirect trong dự án
+## 19. Auditing API URLs and redirects in a project
 
-Các nguồn gây ra HTTP API call không mong muốn:
+Sources of unintended HTTP API calls:
 
-- API base URL hard-code trong source.
-- Biến môi trường build có giá trị http://.
-- Config runtime được tải từ endpoint cũ.
-- Generated OpenAPI/GraphQL client.
-- Axios baseURL hoặc interceptor.
-- URL được ghép từ window.location nhưng làm mất scheme.
-- Redirect response từ HTTPS endpoint sang HTTP.
-- WebSocket URL ws://.
-- Service worker cache hoặc config cũ.
-- CDN còn phục vụ bundle JavaScript cũ.
+- Hardcoded API base URLs in source code.
+- Build environment variables set to `http://`.
+- Runtime config fetched from legacy endpoints.
+- Generated OpenAPI/GraphQL clients.
+- Axios `baseURL` or interceptors.
+- URLs built from `window.location` that drop the scheme.
+- Redirect responses from HTTPS endpoints to HTTP.
+- `ws://` WebSocket URLs.
+- Stale service worker caches or configs.
+- CDNs still serving old JavaScript bundles.
 
-Quy trình kiểm tra:
+Audit procedure:
 
-1. Tìm các chuỗi `http://` và `ws://` trong source/config.
-2. Phân loại URL chỉ dùng ở test/documentation với URL chạy trong browser.
-3. Kiểm tra build output để tìm endpoint còn sót.
-4. Mở Network và xem request thực tế, initiator và redirect chain.
-5. Xác nhận HTTPS endpoint có certificate hợp lệ.
-6. Kiểm tra CSP connect-src có cho phép đúng endpoint không.
-7. Nếu cross-origin, kiểm tra CORS response/preflight sau khi mixed content đã được xử lý.
-8. Kiểm tra service worker/cache và CDN nếu browser vẫn dùng URL cũ.
+1. Search for `http://` and `ws://` strings in source/configs.
+2. Separate URLs used solely in tests/docs from URLs executed in the browser.
+3. Inspect build output for leftover endpoints.
+4. Open Network and check actual requests, initiators, and redirect chains.
+5. Confirm HTTPS endpoints have valid certificates.
+6. Verify CSP `connect-src` allows the exact endpoints.
+7. If cross-origin, check CORS responses/preflights once mixed content is resolved.
+8. Check service workers/caches and CDNs if the browser still uses old URLs.
 
-Không thay hàng loạt mọi chuỗi HTTP trong repository một cách mù quáng; có thể có URL trong fixture, tài liệu, test negative hoặc backend-only config. Sửa đúng cấu hình browser-facing.
+Do not blindly bulk-replace every HTTP string in the repository; URLs may exist in fixtures, docs, negative tests, or backend-only configs. Fix the browser-facing configuration accurately.
 
-## 20. Debug bằng DevTools
+## 20. Debugging with DevTools
 
-Khi API không hoạt động từ trang HTTPS:
+When an API fails from an HTTPS page:
 
-1. Mở DevTools → Console và tìm thông báo Mixed Content.
-2. Mở Network, lọc Fetch/XHR.
-3. Xác định Request URL có dùng http:// hay không.
-4. Xem cột Status và lý do blocked nếu browser hiển thị.
-5. Kiểm tra Initiator để tìm file/script đã tạo request.
-6. Xem redirect chain nếu request bắt đầu HTTPS.
-7. Mở Security panel để kiểm tra TLS certificate của endpoint HTTPS.
-8. Nếu request đã là HTTPS và cross-origin, kiểm tra CORS headers/preflight.
-9. Kiểm tra CSP violation xem connect-src có chặn endpoint không.
-10. Sửa API base URL hoặc redirect và tải lại trang với cache phù hợp.
+1. Open DevTools → Console and look for Mixed Content messages.
+2. Open Network and filter by Fetch/XHR.
+3. Check whether the Request URL uses `http://`.
+4. Inspect the Status column and blocked reason if shown by the browser.
+5. Inspect Initiator to locate the file/script that created the request.
+6. Inspect the redirect chain if the request began with HTTPS.
+7. Open the Security panel to inspect the HTTPS endpoint's TLS certificate.
+8. If the request is already HTTPS and cross-origin, inspect CORS headers/preflights.
+9. Check CSP violations to see if `connect-src` blocked the endpoint.
+10. Fix the API base URL or redirect and reload with appropriate cache settings.
 
-### 20.1. Thông báo lỗi có thể khác nhau
+### 20.1. Error messages can vary
 
-Browser có thể hiển thị thông báo như “Mixed Content”, “blocked:mixed-content”, “blocked by Content Security Policy” hoặc lỗi CORS/network tùy tình huống. Không kết luận chỉ từ dòng lỗi JavaScript “Failed to fetch”; xem Console và Network để tìm lớp policy thực sự chặn.
+Browsers may show messages such as "Mixed Content", "blocked:mixed-content", "blocked by Content Security Policy", or CORS/network errors depending on the scenario. Do not conclude purely from the JavaScript error "Failed to fetch"; inspect Console and Network to find which policy layer actually blocked it.
 
-### 20.2. Vì sao curl không tái hiện mixed content?
+### 20.2. Why doesn't curl reproduce mixed content?
 
-curl là HTTP client độc lập, không chạy trong document HTTPS và không áp dụng browser mixed content policy theo cùng cách. curl có thể gọi HTTP API thành công trong khi browser chặn request đó.
+`curl` is a standalone HTTP client; it does not run inside an HTTPS document and does not enforce browser mixed content policy in the same way. `curl` can call an HTTP API successfully while the browser blocks that exact request.
 
-Dùng curl để kiểm tra TLS, redirect và response server; dùng browser thật để xác minh mixed content, CORS, CSP và cookie behavior.
+Use `curl` to inspect TLS, redirects, and server responses; use real browsers to verify mixed content, CORS, CSP, and cookie behavior.
 
-## 21. Thực hành A — Tái hiện mixed content trong lab
+## 21. Practice A — Reproducing mixed content in a lab
 
-Tạo một trang test phục vụ qua HTTPS và một API test chỉ phục vụ HTTP trên môi trường local/staging do bạn kiểm soát.
+Create a test page served over HTTPS and a test API served only over HTTP in a local/staging environment you control.
 
-Trong Console của trang HTTPS:
+In the Console of the HTTPS page:
 
 ~~~js
 fetch("http://api-lab.example.test/data")
@@ -694,13 +694,13 @@ fetch("http://api-lab.example.test/data")
   .catch(console.error);
 ~~~
 
-Quan sát Console và Network. Browser hiện đại có thể chặn request dưới dạng mixed content trước khi API trả response.
+Observe Console and Network. Modern browsers can block the request as mixed content before the API returns a response.
 
-Không dùng domain hoặc API của bên thứ ba để thử. Không gửi dữ liệu thật.
+Do not use third-party domains or APIs for testing. Do not send real data.
 
-## 22. Thực hành B — Chuyển API sang HTTPS
+## 22. Practice B — Migrating the API to HTTPS
 
-Cấu hình API lab có certificate hợp lệ cho hostname API. Sau đó gọi:
+Configure the lab API with a valid certificate for the API hostname. Then call:
 
 ~~~js
 fetch("https://api-lab.example.test/data")
@@ -709,95 +709,95 @@ fetch("https://api-lab.example.test/data")
   .catch(console.error);
 ~~~
 
-Nếu frontend và API khác origin, kiểm tra CORS. Nếu cùng origin hoặc đi qua reverse proxy, thử URL tương đối:
+If the frontend and API have different origins, test CORS. If same-origin or routed through a reverse proxy, test a relative URL:
 
 ~~~js
 fetch("/api/data");
 ~~~
 
-Xác minh request dùng HTTPS trong Network và certificate được browser tin cậy.
+Verify in Network that the request uses HTTPS and the certificate is trusted by the browser.
 
-## 23. Thực hành C — Kiểm tra CSP connect-src
+## 23. Practice C — Testing CSP connect-src
 
-Trên response trang test, đặt:
+On the test page response, set:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; connect-src 'self' https://api-lab.example.test
 ~~~
 
-Thử gọi một API HTTPS host được allowlist và một host khác không được phép. Quan sát Console.
+Try calling an allowlisted HTTPS API host and another unpermitted host. Observe the Console.
 
-Sau đó thử thêm endpoint đúng vào connect-src trong môi trường lab và xác nhận request chỉ được phép khi URL khớp policy. Không dùng connect-src * như cách xử lý nhanh.
+Then try adding the proper endpoint to `connect-src` in the lab environment and confirm the request is only allowed when the URL matches the policy. Do not use `connect-src *` as a quick fix.
 
-## 24. Thực hành D — Tìm redirect downgrade
+## 24. Practice D — Detecting redirect downgrades
 
-Cấu hình một HTTPS endpoint test trả redirect tới một URL HTTP do bạn kiểm soát:
+Configure a test HTTPS endpoint to return a redirect to an HTTP URL you control:
 
 ~~~http
 HTTP/1.1 302 Found
 Location: http://api-lab.example.test/final
 ~~~
 
-Từ trang HTTPS, gọi endpoint đầu tiên:
+From the HTTPS page, call the first endpoint:
 
 ~~~js
 fetch("https://api-lab.example.test/redirect");
 ~~~
 
-Quan sát Network redirect chain và Console. Browser có thể chặn bước đi tới HTTP như mixed content. Sửa Location thành HTTPS, kiểm tra certificate và chạy lại.
+Observe the Network redirect chain and Console. The browser can block the step going to HTTP as mixed content. Fix `Location` to HTTPS, check the certificate, and re-run.
 
-## 25. Checklist review HTTP API call
+## 25. HTTP API call review checklist
 
-- [ ] Mọi API endpoint được browser gọi từ trang HTTPS đều dùng HTTPS hoặc URL tương đối resolve thành HTTPS.
-- [ ] Không có fetch/XHR tới http:// trong production bundle.
-- [ ] Không có fallback tự động từ HTTPS xuống HTTP.
-- [ ] Redirect chain không đưa request sang HTTP.
-- [ ] API base URL được lấy từ config build/runtime được kiểm soát.
-- [ ] Frontend không gọi hostname service nội bộ.
-- [ ] Nếu có reverse proxy, browser chỉ gọi public HTTPS endpoint.
-- [ ] Backend chỉ tin forwarded scheme headers từ proxy đáng tin cậy.
-- [ ] CSP connect-src allowlist đúng API host và WSS endpoint.
-- [ ] Không dùng connect-src * để né policy.
-- [ ] Không dùng mode: no-cors hoặc JSONP để né mixed content/CORS.
-- [ ] CORS được cấu hình riêng sau khi endpoint đã dùng HTTPS.
-- [ ] Access-Control-Allow-Origin khớp origin frontend; credentials không dùng wildcard.
-- [ ] Certificate API có SAN đúng, chain tin cậy và thời hạn hợp lệ.
-- [ ] WebSocket dùng wss: và không fallback về ws:.
-- [ ] Localhost exception không bị áp dụng nhầm cho private LAN hoặc production.
-- [ ] Cookie session có Secure, HttpOnly và SameSite phù hợp.
-- [ ] API server vẫn xác thực, phân quyền và bảo vệ CSRF cho thao tác thay đổi trạng thái.
-- [ ] Kiểm tra bundle, generated client, service worker và CDN cache.
-- [ ] Dùng browser DevTools để xác minh request thực tế, không chỉ dựa vào curl.
-- [ ] Theo dõi lỗi Mixed Content và endpoint HTTP còn sót sau release.
+- [ ] Every API endpoint called by the browser from an HTTPS page uses HTTPS or a relative URL resolving to HTTPS.
+- [ ] No `fetch`/`XHR` to `http://` exists in production bundles.
+- [ ] No automatic fallback from HTTPS down to HTTP exists.
+- [ ] Redirect chains do not route requests to HTTP.
+- [ ] API base URLs come from controlled build/runtime configurations.
+- [ ] Frontend does not call internal service hostnames.
+- [ ] When using a reverse proxy, the browser calls only the public HTTPS endpoint.
+- [ ] Backend trusts forwarded scheme headers only from trusted proxies.
+- [ ] CSP `connect-src` allowlists the exact API hosts and WSS endpoints.
+- [ ] Not using `connect-src *` to bypass policy.
+- [ ] Not using `mode: no-cors` or JSONP to evade mixed content/CORS.
+- [ ] CORS is configured separately after endpoints use HTTPS.
+- [ ] `Access-Control-Allow-Origin` matches the frontend origin; credentials do not use wildcard.
+- [ ] API certificates have accurate SANs, trusted chains, and valid dates.
+- [ ] WebSockets use `wss:` and do not fall back to `ws:`.
+- [ ] Localhost exceptions are not misapplied to private LANs or production.
+- [ ] Session cookies have appropriate `Secure`, `HttpOnly`, and `SameSite`.
+- [ ] API servers still enforce authentication, authorization, and CSRF protection for state-changing operations.
+- [ ] Checked bundles, generated clients, service workers, and CDN caches.
+- [ ] Used browser DevTools to verify actual requests, not relying solely on `curl`.
+- [ ] Monitored Mixed Content errors and leftover HTTP endpoints after release.
 
-## 26. Những ngộ nhận thường gặp
+## 26. Common misconceptions
 
-| Nhận định | Đánh giá | Giải thích |
+| Claim | Assessment | Explanation |
 | --- | --- | --- |
-| “Trang HTTPS có thể gọi API HTTP nếu API có CORS.” | **Sai** | CORS không vượt mixed content blocking. |
-| “mode: no-cors cho phép HTTP API.” | **Sai** | Không bỏ qua mixed content; response opaque cũng không đọc được. |
-| “Cùng hostname thì HTTP và HTTPS là cùng origin.” | **Sai** | Scheme là thành phần của origin. |
-| “Browser tự nâng mọi Fetch/XHR HTTP lên HTTPS.” | **Sai** | Không dựa vào cơ chế auto-upgrade của các loại tài nguyên khác cho API call. |
-| “upgrade-insecure-requests sửa được server không có HTTPS.” | **Sai** | Request sau nâng cấp thất bại nếu endpoint HTTPS không phục vụ được. |
-| “HSTS cấp certificate cho API.” | **Sai** | HSTS buộc HTTPS; certificate vẫn phải hợp lệ. |
-| “HTTPS endpoint ban đầu bảo đảm redirect chain an toàn.” | **Sai** | Redirect cuối sang HTTP vẫn có thể bị chặn. |
-| “connect-src thay mixed content.” | **Sai** | connect-src allowlist endpoint; không biến HTTP thành TLS. |
-| “CORS và mixed content là cùng một lỗi.” | **Sai** | Một cơ chế chặn tải insecure resource; cơ chế kia kiểm soát đọc response cross-origin. |
-| “curl gọi được API thì browser cũng gọi được.” | **Sai** | curl không áp dụng browser mixed content policy. |
-| “Backend gọi HTTP nội bộ thành công nghĩa browser cũng được.” | **Sai** | Server-to-server không phải browser mixed content. |
-| “localhost exception áp dụng cho mọi IP private.” | **Sai** | Loopback/localhost có quy tắc riêng; private LAN không tự động tương đương. |
-| “Cookie Secure thay HTTPS cho API.” | **Sai** | Secure cookie không mã hóa toàn bộ request/response hay thay TLS endpoint. |
-| “Thêm wildcard vào connect-src là cách sửa an toàn.” | **Sai** | Nó mở rộng phạm vi kết nối và không sửa scheme HTTP. |
-| “Nếu JavaScript chỉ báo Failed to fetch thì chắc chắn là CORS.” | **Sai** | Mixed content, CSP, TLS, DNS và network đều có thể tạo lỗi này. |
+| "An HTTPS page can call an HTTP API if the API has CORS." | **False** | CORS does not bypass mixed content blocking. |
+| "`mode: no-cors` allows HTTP APIs." | **False** | It does not bypass mixed content; opaque responses cannot be read either. |
+| "Same hostname means HTTP and HTTPS are same-origin." | **False** | Scheme is part of the origin. |
+| "Browsers auto-upgrade all HTTP Fetch/XHR to HTTPS." | **False** | Do not rely on other resource types' auto-upgrade behavior for API calls. |
+| "`upgrade-insecure-requests` fixes servers without HTTPS." | **False** | Upgraded requests fail if the HTTPS endpoint cannot serve them. |
+| "HSTS issues certificates for APIs." | **False** | HSTS enforces HTTPS; certificates must still be valid. |
+| "An initial HTTPS endpoint guarantees a safe redirect chain." | **False** | A final redirect to HTTP can still be blocked. |
+| "`connect-src` replaces mixed content." | **False** | `connect-src` allowlists endpoints; it does not convert HTTP to TLS. |
+| "CORS and mixed content are the same error." | **False** | One blocks loading insecure resources; the other controls reading cross-origin responses. |
+| "If `curl` can call the API, the browser can too." | **False** | `curl` does not enforce browser mixed content policies. |
+| "If backend internal HTTP calls work, browsers can use HTTP too." | **False** | Server-to-server is not browser mixed content. |
+| "The `localhost` exception applies to all private IPs." | **False** | Loopback/localhost has special rules; private LANs are not automatically equivalent. |
+| "`Secure` cookies replace HTTPS for APIs." | **False** | `Secure` cookies do not encrypt entire requests/responses or replace TLS endpoints. |
+| "Adding a wildcard to `connect-src` is a safe fix." | **False** | It broadens connection scope and does not fix the HTTP scheme. |
+| "If JavaScript only throws `Failed to fetch`, it must be CORS." | **False** | Mixed content, CSP, TLS, DNS, and network failures can all produce this error. |
 
-## 27. Tổng kết
+## 27. Summary
 
-HTTP API call từ một trang HTTPS là trường hợp mixed content quan trọng vì Fetch/XHR có thể mang dữ liệu nhạy cảm và thay đổi trạng thái ứng dụng. Browser hiện đại chặn request HTTP này. CORS, no-cors hoặc cookie settings không thể biến một endpoint HTTP thành kết nối bảo mật.
+An HTTP API call from an HTTPS page is a critical mixed content case because Fetch/XHR can carry sensitive data and mutate application state. Modern browsers block these HTTP requests. CORS, `no-cors`, or cookie settings cannot turn an HTTP endpoint into a secure connection.
 
-Ba nguyên tắc cần nhớ:
+Three principles to remember:
 
-1. **HTTPS xuyên suốt phía browser:** frontend gọi HTTPS API hoặc URL tương đối qua same-origin reverse proxy; không downgrade và không để redirect chain quay về HTTP.
-2. **Tách đúng các lớp policy:** mixed content kiểm soát tải không an toàn, CSP connect-src giới hạn đích kết nối, CORS kiểm soát đọc response cross-origin, TLS xác minh và mã hóa kết nối.
-3. **Kiểm chứng request thực tế:** rà soát build config, bundle, redirect, certificate, proxy và service worker; dùng DevTools để xác định lớp nào chặn request.
+1. **End-to-end HTTPS on the browser side:** the frontend calls HTTPS APIs or relative URLs through a same-origin reverse proxy; do not downgrade and do not let redirect chains revert to HTTP.
+2. **Keep policy layers distinct:** mixed content controls insecure loading, CSP `connect-src` restricts connection targets, CORS controls reading cross-origin responses, and TLS authenticates and encrypts connections.
+3. **Verify actual requests:** audit build configs, bundles, redirects, certificates, proxies, and service workers; use DevTools to determine which layer blocked a request.
 
-Khi API không hoạt động từ trang HTTPS, hãy hỏi: **Request URL thực tế có dùng HTTP không, có redirect downgrade không, CSP connect-src cho phép endpoint không, HTTPS certificate có hợp lệ, và nếu khác origin thì CORS đã cấu hình đúng chưa?** Trả lời lần lượt giúp sửa đúng nguyên nhân mà vẫn giữ bảo vệ truyền tải cho dữ liệu ứng dụng.
+When an API stops working from an HTTPS page, ask: **Does the actual Request URL use HTTP, is there a redirect downgrade, does CSP `connect-src` allow the endpoint, is the HTTPS certificate valid, and if cross-origin, is CORS configured properly?** Answering these in sequence helps fix the exact root cause while preserving transport protection for application data.

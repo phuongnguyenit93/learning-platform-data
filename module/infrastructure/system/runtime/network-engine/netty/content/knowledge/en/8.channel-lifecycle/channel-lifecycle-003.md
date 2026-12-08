@@ -1,136 +1,136 @@
-# channelRegistered và channelUnregistered
+# channelRegistered and channelUnregistered
 
-> **Chương:** Channel và vòng đời  
-> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — xây dựng client/server mạng bất đồng bộ với Netty, sử dụng EventLoop, Channel, pipeline handler, codec và các transport TCP/UDP; quản lý ByteBuf, reference counting, backpressure, TLS, kiểm thử EmbeddedChannel và tránh chặn EventLoop.
+> **Chapter:** Channel and Lifecycle  
+> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — building asynchronous network clients/servers with Netty, using EventLoop, Channel, pipeline handlers, codecs, and TCP/UDP transports; managing ByteBuf, reference counting, backpressure, TLS, EmbeddedChannel testing, and avoiding EventLoop blocking.
 
-Trong Netty, việc một `Channel` được **đăng ký với EventLoop** khác với việc kết nối TCP đã được thiết lập hoặc socket đã đóng. Hai callback `channelRegistered(ChannelHandlerContext)` và `channelUnregistered(ChannelHandlerContext)` đánh dấu **thay đổi quan hệ giữa Channel và EventLoop**. Nếu nhầm chúng với `channelActive` và `channelInactive`, ứng dụng có thể gửi dữ liệu trước khi kết nối sẵn sàng, giải phóng tài nguyên quá sớm, hoặc bỏ sót việc hủy các tác vụ gắn với một lần đăng ký.
+In Netty, a `Channel` being **registered with an EventLoop** is different from a TCP connection being established or a socket being closed. The two callbacks `channelRegistered(ChannelHandlerContext)` and `channelUnregistered(ChannelHandlerContext)` mark **changes in the relationship between the Channel and the EventLoop**. Confusing them with `channelActive` and `channelInactive` can cause an application to send data before the connection is ready, release resources too early, or miss canceling tasks tied to a single registration.
 
-Bài này tập trung vào chính hai callback đăng ký/hủy đăng ký. Các ví dụ áp dụng cho Netty 4.2 với Java NIO, đồng thời giải thích ý nghĩa tương tự trên các transport TCP/UDP khác.
+This lesson focuses specifically on these two registration/deregistration callbacks. The examples apply to Netty 4.2 with Java NIO, while also explaining equivalent meanings across other TCP/UDP transports.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Nêu chính xác điều kiện phát sinh `channelRegistered` và `channelUnregistered`.
-2. Phân biệt các trạng thái `isRegistered()`, `isActive()` và `isOpen()`.
-3. Đọc đúng diễn tiến lifecycle của TCP client, TCP server listener, accepted child Channel và UDP Channel.
-4. Chuyển tiếp hai sự kiện inbound bằng `ctx.fireChannelRegistered()` và `ctx.fireChannelUnregistered()`.
-5. Phân biệt `register`, `deregister`, `close`, `disconnect` và shutdown `EventLoopGroup`; hiểu ý nghĩa của `ChannelFuture`.
-6. Đặt công việc khởi tạo, theo dõi, cleanup và xử lý lỗi vào callback phù hợp, tránh chặn EventLoop hoặc làm hỏng reference counting của `ByteBuf`.
-7. Viết test bằng `EmbeddedChannel` để kiểm chứng hai sự kiện và thứ tự tối thiểu của vòng đời.
+1. State precisely the conditions that trigger `channelRegistered` and `channelUnregistered`.
+2. Distinguish the states `isRegistered()`, `isActive()`, and `isOpen()`.
+3. Read the lifecycle progression of a TCP client, TCP server listener, accepted child Channel, and UDP Channel.
+4. Forward both inbound events using `ctx.fireChannelRegistered()` and `ctx.fireChannelUnregistered()`.
+5. Distinguish `register`, `deregister`, `close`, `disconnect`, and `EventLoopGroup` shutdown; understand the meaning of `ChannelFuture`.
+6. Place initialization, monitoring, cleanup, and error-handling work in the appropriate callbacks, avoiding EventLoop blocking or corrupting `ByteBuf` reference counting.
+7. Write tests with `EmbeddedChannel` to verify both events and the minimal lifecycle order.
 
-## 2. Hai callback thực sự báo điều gì?
+## 2. What Do the Two Callbacks Actually Report?
 
-`ChannelInboundHandler` định nghĩa:
+`ChannelInboundHandler` defines:
 
 ~~~java
 void channelRegistered(ChannelHandlerContext ctx) throws Exception;
 void channelUnregistered(ChannelHandlerContext ctx) throws Exception;
 ~~~
 
-| Callback | Ý nghĩa chính xác | Sự kiện **không** được bảo đảm |
+| Callback | Exact meaning | What is **not** guaranteed |
 | --- | --- | --- |
-| `channelRegistered(ctx)` | Channel đã đăng ký với một `EventLoop` và có thể được EventLoop quản lý I/O/tác vụ phù hợp. | TCP đã connect, listener đã bind, đã hoàn tất TLS handshake hoặc đã sẵn sàng xử lý request. |
-| `channelUnregistered(ctx)` | Channel đã bị hủy đăng ký khỏi `EventLoop`. | Socket chắc chắn đã đóng, mọi ByteBuf đều đã release, ứng dụng đã flush hết dữ liệu hoặc group đã shutdown. |
+| `channelRegistered(ctx)` | The Channel has registered with an `EventLoop` and can have appropriate I/O/tasks managed by that EventLoop. | TCP has connected, listener has bound, TLS handshake finished, or ready to handle requests. |
+| `channelUnregistered(ctx)` | The Channel has been deregistered from the `EventLoop`. | The socket is definitely closed, all ByteBufs are released, the app flushed all data, or the group has shut down. |
 
-Netty gọi các callback này qua **đường sự kiện inbound** của `ChannelPipeline`. `ChannelHandlerContext` cung cấp `ctx.channel()` để lấy Channel, `ctx.executor()` để lấy executor dành cho context và các phương thức `fire...` để chuyển tiếp sự kiện.
+Netty invokes these callbacks along the **inbound event path** of the `ChannelPipeline`. `ChannelHandlerContext` provides `ctx.channel()` to retrieve the Channel, `ctx.executor()` to retrieve the context's executor, and `fire...` methods to forward events.
 
 ~~~mermaid
 flowchart LR
-    A["Channel được tạo"] --> B["Đăng ký vào EventLoop"]
+    A["Channel created"] --> B["Registered onto EventLoop"]
     B --> C["channelRegistered"]
-    C --> D["Có thể bind/connect và hoạt động I/O"]
-    D --> E["Hủy đăng ký EventLoop"]
+    C --> D["Can bind/connect and perform I/O"]
+    D --> E["Deregistered from EventLoop"]
     E --> F["channelUnregistered"]
-    F -. "Có thể đăng ký lại nếu Channel/transport cho phép" .-> B
+    F -. "May re-register if Channel/transport allows" .-> B
 ~~~
 
-Sơ đồ trình bày **vòng đời đăng ký**. Trong trường hợp đóng kết nối thông thường, bước `channelInactive` có thể xuất hiện trước `channelUnregistered`. Tuy nhiên, không nên coi mọi Channel hoặc đường lỗi đều đi qua một chuỗi callback cố định.
+The diagram presents the **registration lifecycle**. During normal connection closing, `channelInactive` may appear before `channelUnregistered`. However, you should not assume every Channel or error path traverses a fixed sequence of callbacks.
 
-## 3. isRegistered, isActive và isOpen là ba trạng thái khác nhau
+## 3. isRegistered, isActive, and isOpen Are Three Different States
 
-Ba phương thức trên `Channel` trả lời ba câu hỏi độc lập:
+Three methods on `Channel` answer three independent questions:
 
-- `isRegistered()`: Channel **đang được đăng ký** với một EventLoop?
-- `isActive()`: Channel đang **active** theo transport của nó? Ví dụ TCP client thường active khi đã connect; TCP listener/UDP socket thường active sau khi bind.
-- `isOpen()`: Channel còn **mở** và có khả năng hoạt động sau này? Đây không phải cờ xác nhận kết nối đã sẵn sàng.
+- `isRegistered()`: Is the Channel **currently registered** with an EventLoop?
+- `isActive()`: Is the Channel **active** according to its transport? For example, a TCP client is usually active once connected; a TCP listener/UDP socket is usually active after binding.
+- `isOpen()`: Is the Channel still **open** and capable of future operation? This is not a flag confirming the connection is ready.
 
-| Tình huống phổ biến | `isOpen()` | `isRegistered()` | `isActive()` |
+| Common scenario | `isOpen()` | `isRegistered()` | `isActive()` |
 | --- | --- | --- | --- |
-| Socket TCP mới tạo, chưa đăng ký/chưa connect | `true` | `false` | `false` |
-| TCP client đã đăng ký EventLoop nhưng chưa connect | `true` | `true` | `false` |
-| TCP client đã connect và còn đăng ký | `true` | `true` | `true` |
-| TCP listener đã bind, còn đăng ký | `true` | `true` | `true` |
-| Channel đang active nhưng được **deregister** riêng, transport vẫn cho phép giữ socket mở | Có thể `true` | `false` | Có thể `true` |
-| Channel đã đóng hoàn toàn và hoàn tất deregistration | `false` | `false` | `false` |
+| Newly created TCP socket, unregistered/unconnected | `true` | `false` | `false` |
+| TCP client registered with EventLoop, not yet connected | `true` | `true` | `false` |
+| TCP client connected and still registered | `true` | `true` | `true` |
+| TCP listener bound and still registered | `true` | `true` | `true` |
+| Active Channel **deregistered** separately, transport allows keeping socket open | Possibly `true` | `false` | Possibly `true` |
+| Channel fully closed and deregistration finished | `false` | `false` | `false` |
 
-Các hàng là **ảnh chụp trạng thái điển hình**, không phải toàn bộ tổ hợp hợp lệ. Chẳng hạn, khi đóng bất đồng bộ, trong một khoảng ngắn có thể thấy trạng thái trung gian; transport native hoặc local Channel cũng có thể có quy tắc active khác TCP.
+The rows show **typical state snapshots**, not every valid combination. For instance, during asynchronous closing, intermediate states may briefly appear; native transports or local Channels may also have active rules different from TCP.
 
-**Ví dụ quan trọng:** Một TCP client có thể nhận `channelRegistered` khi socket đã được Netty gán cho EventLoop nhưng lời gọi `connect(...)` chưa hoàn tất. Nếu gửi request ứng dụng ngay trong callback này, có thể gặp `NotYetConnectedException`, thao tác ghi bị trì hoãn hoặc lỗi tùy đường thực thi. Hãy đợi `channelActive`, future của `Bootstrap.connect(...)` thành công và, nếu dùng TLS, đợi cả kết quả handshake trước khi gửi dữ liệu yêu cầu bảo mật.
+**Important example:** A TCP client can receive `channelRegistered` once Netty has assigned the socket to an EventLoop while the `connect(...)` call has not yet completed. Sending an application request directly inside this callback can lead to `NotYetConnectedException`, delayed writes, or errors depending on the execution path. Wait for `channelActive`, a successful `Bootstrap.connect(...)` future, and—if using TLS—the handshake result before sending data requiring security.
 
-## 4. Thứ tự lifecycle thường gặp
+## 4. Common Lifecycle Sequences
 
-### TCP client kết nối thành công và đóng bình thường
+### Successful TCP Client Connection and Normal Close
 
 ~~~text
-Tạo Channel và pipeline
+Create Channel and pipeline
     |
     v
-handlerAdded(...)                 (handler được đưa vào pipeline)
+handlerAdded(...)                 (handler added to pipeline)
     |
     v
-channelRegistered(...)           (đã đăng ký EventLoop)
+channelRegistered(...)           (registered with EventLoop)
     |
     v
-channelActive(...)               (TCP connect thành công)
+channelActive(...)               (TCP connect succeeded)
     |
     v
-channelRead(...) / write(...)    (truyền dữ liệu)
+channelRead(...) / write(...)    (data transfer)
     |
     v
-channelInactive(...)             (kết nối không còn active)
+channelInactive(...)             (connection no longer active)
     |
     v
-channelUnregistered(...)         (không còn đăng ký EventLoop)
+channelUnregistered(...)         (no longer registered with EventLoop)
     |
     v
-handlerRemoved(...)              (nếu handler được gỡ khỏi pipeline)
+handlerRemoved(...)              (if handler is removed from pipeline)
 ~~~
 
-Đây là **thứ tự minh họa phổ biến**. `handlerAdded`/`handlerRemoved` mô tả vòng đời **handler trong pipeline**, không phải vòng đời socket. Một handler có thể được thêm sau khi Channel đã active hoặc bị gỡ trong lúc Channel vẫn hoạt động; callback của nó không nhất thiết hiện diện ở mọi thời điểm trong sơ đồ.
+This is a **common illustrative sequence**. `handlerAdded`/`handlerRemoved` describe the **handler's lifecycle in the pipeline**, not the socket's lifecycle. A handler can be added after a Channel is already active or removed while the Channel is still running; its callbacks do not necessarily appear at every point in the diagram.
 
-### Kết nối TCP thất bại
+### Failed TCP Connection
 
-Khi Netty đăng ký socket vào EventLoop rồi thao tác `connect` thất bại, callback `channelRegistered` **có thể đã xảy ra** dù `channelActive` chưa bao giờ xảy ra. Tùy đường xử lý lỗi, Channel có thể bị đóng, phát `channelUnregistered` và `exceptionCaught` liên quan. Không bắt ứng dụng đếm đủ một cặp `channelActive/channelInactive` mới cho phép cleanup một lần đăng ký.
+When Netty registers a socket with an EventLoop and the `connect` operation fails, `channelRegistered` **may have already fired** even though `channelActive` never occurs. Depending on the error path, the Channel may close and emit `channelUnregistered` and a related `exceptionCaught`. Do not require the application to count a matching `channelActive/channelInactive` pair before allowing cleanup of a registration.
 
-### TCP server: parent và child có vòng đời riêng
+### TCP Server: Parent and Child Have Separate Lifecycles
 
 ~~~mermaid
 flowchart TB
     SB["ServerBootstrap"] --> P["Parent listener<br/>NioServerSocketChannel"]
     P --> PR["parent: channelRegistered"]
-    PR --> PA["parent: channelActive sau bind"]
-    PA --> AC["accept kết nối"]
+    PR --> PA["parent: channelActive after bind"]
+    PA --> AC["accept connections"]
     AC --> CH["Child TCP Channel"]
     CH --> CR["child: channelRegistered"]
     CR --> CA["child: channelActive"]
-    CA --> CI["child: channelInactive khi đóng kết nối"]
+    CA --> CI["child: channelInactive on connection close"]
     CI --> CU["child: channelUnregistered"]
-    PA --> PI["parent: channelInactive khi listener đóng"]
+    PA --> PI["parent: channelInactive when listener closes"]
     PI --> PU["parent: channelUnregistered"]
 ~~~
 
-Parent listener thường được đăng ký vào **boss EventLoopGroup**, trong khi accepted child Channel được đăng ký vào **worker EventLoopGroup**. Một sự kiện `channelUnregistered` của một child **không có nghĩa** listener hoặc các child khác đã ngừng hoạt động.
+The parent listener is normally registered with the **boss EventLoopGroup**, whereas accepted child Channels are registered with the **worker EventLoopGroup**. A `channelUnregistered` event on one child **does not mean** the listener or other children have stopped operating.
 
 ### UDP Channel
 
-UDP không có TCP handshake và không có child Channel sau mỗi datagram. `NioDatagramChannel` có thể được đăng ký vào EventLoop trước khi bind; sau khi bind nó thường active, rồi nhận nhiều `DatagramPacket` qua cùng Channel. Một peer ngừng gửi UDP **không** tự động tạo `channelUnregistered`. Hủy đăng ký liên quan đến Channel UDP và EventLoop, không đại diện việc một peer logic bị timeout.
+UDP has no TCP handshake and no child Channel per datagram. `NioDatagramChannel` can be registered with an EventLoop before binding; after binding it is typically active and then receives multiple `DatagramPacket` instances over the same Channel. A peer stopping UDP transmissions **does not** automatically trigger `channelUnregistered`. Deregistration pertains to the UDP Channel and EventLoop, not to a logical peer timing out.
 
-## 5. Đăng ký không đồng nghĩa kết nối: Bootstrap.register()
+## 5. Registration Does Not Mean Connection: Bootstrap.register()
 
-`Bootstrap.register()` là cách minh họa trực tiếp nhất. Nó tạo và **đăng ký** một Channel theo cấu hình của Bootstrap nhưng **không tự connect** đến server nào.
+`Bootstrap.register()` is the most direct illustration. It creates and **registers** a Channel according to the Bootstrap configuration, yet **does not connect** to any server.
 
-Ví dụ Netty 4.2, Java 17:
+Netty 4.2, Java 17 example:
 
 ~~~java
 import io.netty.bootstrap.Bootstrap;
@@ -161,7 +161,7 @@ public final class RegistrationOnlyDemo {
         @Override
         public void channelRegistered(ChannelHandlerContext ctx) {
             log("channelRegistered", ctx);
-            ctx.fireChannelRegistered(); // Chuyển tiếp inbound event.
+            ctx.fireChannelRegistered(); // Forward inbound event.
         }
 
         @Override
@@ -179,7 +179,7 @@ public final class RegistrationOnlyDemo {
         @Override
         public void channelUnregistered(ChannelHandlerContext ctx) {
             log("channelUnregistered", ctx);
-            ctx.fireChannelUnregistered(); // Không được nuốt event.
+            ctx.fireChannelUnregistered(); // Do not swallow the event.
         }
     }
 
@@ -192,14 +192,14 @@ public final class RegistrationOnlyDemo {
                 .channel(NioSocketChannel.class)
                 .handler(new TraceHandler());
 
-            // Chờ ở main thread, không phải trong handler/EventLoop.
+            // Wait on main thread, not inside a handler/EventLoop.
             ChannelFuture registered = client.register().syncUninterruptibly();
             Channel ch = registered.channel();
 
-            System.out.println("Đã đăng ký: " + ch.isRegistered());
-            System.out.println("Đã kết nối: " + ch.isActive());
+            System.out.println("Registered: " + ch.isRegistered());
+            System.out.println("Connected: " + ch.isActive());
 
-            // Chưa hề gọi connect(...); Channel vẫn chưa active.
+            // connect(...) was never called; Channel is still inactive.
             ch.close().syncUninterruptibly();
         } finally {
             group.shutdownGracefully().syncUninterruptibly();
@@ -208,13 +208,13 @@ public final class RegistrationOnlyDemo {
 }
 ~~~
 
-Điểm quan sát kỳ vọng: `channelRegistered` xảy ra, `isRegistered()==true` trong callback; `channelActive` không xảy ra vì ví dụ **không connect**. Khi đóng Channel, `channelUnregistered` được phát với `isRegistered()==false`. Một Channel chưa từng active không cần phải phát `channelInactive` như một kết nối TCP từng hoạt động.
+Expected observations: `channelRegistered` occurs, `isRegistered()==true` inside the callback; `channelActive` does not occur because the example **never connects**. Upon closing the Channel, `channelUnregistered` is emitted with `isRegistered()==false`. A Channel that was never active does not need to emit `channelInactive` like a previously active TCP connection.
 
-Đây là ví dụ về **vòng đời đăng ký**, không phải TCP client đầy đủ; không cần server chạy hay cổng mạng được mở. Với client thực tế, gọi `Bootstrap.connect(host, port)` và dùng `ChannelFuture` để biết kết quả connect.
+This is an example of the **registration lifecycle**, not a complete TCP client; no running server or open network port is needed. For a real client, call `Bootstrap.connect(host, port)` and use `ChannelFuture` to learn the connect result.
 
-## 6. Truyền sự kiện đúng trong ChannelPipeline
+## 6. Propagating Events Properly in ChannelPipeline
 
-Hai sự kiện thuộc **inbound direction**, lan từ đầu pipeline về cuối. Khi override `ChannelInboundHandlerAdapter`, nếu không có lý do chặn có chủ đích, hãy forward:
+Both events belong to the **inbound direction**, propagating from head to tail of the pipeline. When overriding `ChannelInboundHandlerAdapter`, unless there is an intentional reason to block, forward them:
 
 ~~~java
 final class RegistrationObserver extends ChannelInboundHandlerAdapter {
@@ -232,7 +232,7 @@ final class RegistrationObserver extends ChannelInboundHandlerAdapter {
 }
 ~~~
 
-Giả sử pipeline có ba inbound handler:
+Suppose the pipeline has three inbound handlers:
 
 ~~~text
 HEAD → [A: metrics] → [B: authentication] → [C: business] → TAIL
@@ -241,68 +241,68 @@ channelRegistered:   HEAD → A → B → C → TAIL
 channelUnregistered: HEAD → A → B → C → TAIL
 ~~~
 
-Nếu A override `channelRegistered` nhưng quên `ctx.fireChannelRegistered()`, B và C sẽ không nhận event đó. Điều này có thể gây thiếu bước khởi tạo, sai metrics hoặc task nền không được đánh dấu trạng thái đúng.
+If A overrides `channelRegistered` and forgets `ctx.fireChannelRegistered()`, B and C will not receive that event. This can cause missing initialization steps, inaccurate metrics, or background tasks not getting properly flagged.
 
-`ChannelInboundHandlerAdapter` mặc định **đã forward** `channelRegistered` và `channelUnregistered`; chỉ cần override khi thực sự có logic bổ sung. Không gọi đồng thời `super.channelRegistered(ctx)` **và** `ctx.fireChannelRegistered()`, bởi adapter mặc định đã gọi fire: làm như vậy có thể phát **trùng** sự kiện tới handler phía sau.
+`ChannelInboundHandlerAdapter` **forwards** `channelRegistered` and `channelUnregistered` by default; override only when you actually have additional logic. Do not call both `super.channelRegistered(ctx)` **and** `ctx.fireChannelRegistered()`, because the default adapter already calls fire: doing so can emit **duplicate** events to downstream handlers.
 
-**Đừng gọi `ctx.pipeline().fireChannelRegistered()` từ giữa một handler** để chuyển tiếp thông thường. Lời gọi ở cấp pipeline bắt đầu từ head và có nguy cơ chạy lại handler A, tạo vòng lặp hoặc đếm sự kiện nhiều lần. Dùng `ctx.fireChannelRegistered()` để đi tiếp từ context hiện tại. Nguyên tắc tương tự áp dụng cho `channelUnregistered`.
+**Do not call `ctx.pipeline().fireChannelRegistered()` from the middle of a handler** for normal forwarding. Calling at the pipeline level starts from the head and risks running handler A again, creating loops or counting events multiple times. Use `ctx.fireChannelRegistered()` to continue from the current context. The same rule applies to `channelUnregistered`.
 
-### Sự khác biệt giữa event và outbound operation
+### Difference Between Events and Outbound Operations
 
-| API | Hướng / tác dụng | Lưu ý |
+| API | Direction / effect | Notes |
 | --- | --- | --- |
-| `ctx.fireChannelRegistered()` | Tiếp tục sự kiện đăng ký **inbound** đến handler sau. | Gọi khi đang xử lý `channelRegistered` và muốn cho downstream biết. |
-| `ctx.fireChannelUnregistered()` | Tiếp tục sự kiện hủy đăng ký **inbound**. | Không làm Channel được deregister; chỉ **lan truyền event**. |
-| `channel.deregister()` hoặc `ctx.deregister()` | Yêu cầu hủy đăng ký Channel khỏi EventLoop theo **đường outbound**. | Trả về `ChannelFuture`; là thao tác khác với việc fire event. |
-| `channel.close()` hoặc `ctx.close()` | Yêu cầu đóng Channel. | Sau khi đóng sẽ không thể tái sử dụng Channel; thường dẫn tới hủy đăng ký. |
-| `EventLoopGroup.shutdownGracefully()` | Yêu cầu dừng **cả group**. | Ảnh hưởng nhiều Channel và task; không phải thao tác đóng một client. |
+| `ctx.fireChannelRegistered()` | Continues the **inbound** registration event to downstream handlers. | Call while handling `channelRegistered` to inform downstream handlers. |
+| `ctx.fireChannelUnregistered()` | Continues the **inbound** deregistration event. | Does not deregister the Channel; only **propagates the event**. |
+| `channel.deregister()` or `ctx.deregister()` | Requests deregistering the Channel from its EventLoop via the **outbound path**. | Returns a `ChannelFuture`; a different operation from firing an event. |
+| `channel.close()` or `ctx.close()` | Requests closing the Channel. | Once closed, the Channel cannot be reused; typically leads to deregistration. |
+| `EventLoopGroup.shutdownGracefully()` | Requests stopping **the entire group**. | Affects multiple Channels and tasks; not an operation to close a single client. |
 
-## 7. Deregister khác close và disconnect
+## 7. Deregister Differs from Close and Disconnect
 
-`Channel.deregister()` yêu cầu hủy liên kết giữa Channel và EventLoop hiện tại. `Channel.close()` yêu cầu đóng Channel. `Channel.disconnect()` chỉ phù hợp với những transport hỗ trợ ngắt kết nối riêng; với một số transport, disconnect có thể tương đương close.
+`Channel.deregister()` requests removing the association between the Channel and its current EventLoop. `Channel.close()` requests closing the Channel. `Channel.disconnect()` only makes sense for transports supporting separate disconnection; on some transports, disconnect may be equivalent to close.
 
 ~~~java
-// Ví dụ quan sát thao tác bất đồng bộ:
+// Example observing the asynchronous operation:
 channel.deregister().addListener(future -> {
     if (future.isSuccess()) {
         System.out.println(
-            "Deregister xong, registered=" + future.channel().isRegistered());
+            "Deregistered, registered=" + future.channel().isRegistered());
     } else {
-        System.err.println("Deregister lỗi: " + future.cause());
+        System.err.println("Deregister error: " + future.cause());
     }
 });
 ~~~
 
-Một Channel **có thể vẫn mở hoặc active** sau khi deregister trong transport cho phép. Trong Netty 4.2, khi Channel được deregister rồi đăng ký lại hợp lệ, `channelRegistered` có thể xảy ra **nhiều lần** cho cùng Channel, còn `channelActive` không nhất thiết phát lại nếu Channel vốn đã active. Vì vậy:
+A Channel **can remain open or active** after deregistering on transports that permit it. In Netty 4.2, when a Channel is deregistered and then validly re-registered, `channelRegistered` can occur **multiple times** for the same Channel, while `channelActive` does not necessarily re-fire if the Channel was already active. Therefore:
 
-- Không dùng số lần `channelRegistered` làm **số kết nối TCP mới**.
-- Không dựa vào `channelUnregistered` để kết luận peer đã rời mạng.
-- Không dùng `deregister()` làm cơ chế backpressure thông thường. Hãy dùng `AUTO_READ`, `ctx.read()` hoặc chính sách giới hạn lượng công việc đang chờ nếu cần tạm ngừng nhận dữ liệu.
-- Không tự đăng ký lại Channel trên EventLoop khác trong code ứng dụng nếu chưa xác minh transport hỗ trợ chuyển đổi, thứ tự tác vụ và quy tắc an toàn luồng.
+- Do not use the count of `channelRegistered` events as the **number of new TCP connections**.
+- Do not rely on `channelUnregistered` to conclude that a peer left the network.
+- Do not use `deregister()` as a normal backpressure mechanism. Use `AUTO_READ`, `ctx.read()`, or a pending-work limit policy if you need to pause receiving data.
+- Do not re-register a Channel onto another EventLoop in application code unless you have verified transport support for switching, task ordering, and thread-safety rules.
 
-Để biết Channel đã **đóng thật sự**, theo dõi `closeFuture()`; để biết thao tác deregister thành công, theo dõi future của `deregister()`. Hai future phản ánh **hai hợp đồng khác nhau**.
+To know when a Channel is **truly closed**, monitor `closeFuture()`; to know whether a deregister operation succeeded, monitor the future from `deregister()`. The two futures reflect **two different contracts**.
 
-## 8. Nên làm gì trong channelRegistered?
+## 8. What Should Be Done in channelRegistered?
 
-`channelRegistered` là nơi hợp lý để thực hiện việc **phụ thuộc vào sự tồn tại của EventLoop registration**, ví dụ:
+`channelRegistered` is a reasonable place for work that **depends on the existence of an EventLoop registration**, such as:
 
-1. Ghi metrics số Channel đang được đăng ký, log ID và transport.
-2. Tạo hoặc kích hoạt một tác vụ theo dõi **phạm vi đăng ký**, có thể hủy khi `channelUnregistered`.
-3. Thiết lập state ghi nhận EventLoop/Channel registration, nếu state này có thể khởi tạo nhiều lần hoặc reset khi đăng ký lại.
-4. Phát tiếp event để các handler khác quan sát cùng thay đổi vòng đời.
+1. Recording metrics of registered Channels, logging ID and transport.
+2. Creating or activating a **registration-scoped** monitoring task that can be canceled on `channelUnregistered`.
+3. Setting up state tracking EventLoop/Channel registration, if that state can be re-initialized or reset upon re-registration.
+4. Forwarding the event so other handlers observe the same lifecycle change.
 
-Các công việc **không nên tự động khởi chạy chỉ vì đã registered**:
+Tasks that **should not automatically start just because it is registered**:
 
-- Gửi TCP request nghiệp vụ khi kết nối chưa active.
-- Ghi dữ liệu đòi hỏi TLS trong lúc handshake chưa hoàn tất.
-- Đánh dấu client đã xác thực, subscribe topic hoặc tham gia cluster khi giao thức chưa thương lượng xong.
-- Thực hiện JDBC, HTTP blocking, đọc file lớn, `Thread.sleep` hoặc đợi `ChannelFuture.sync()` trong callback.
+- Sending business TCP requests when the connection is not yet active.
+- Writing data requiring TLS while the handshake is incomplete.
+- Marking a client authenticated, subscribing to topics, or joining a cluster before protocol negotiation completes.
+- Executing JDBC, blocking HTTP, reading large files, `Thread.sleep`, or waiting on `ChannelFuture.sync()` inside the callback.
 
-Với những thao tác cần kết nối thật, dùng `channelActive` hoặc future connect tương ứng. Với TLS, dùng `SslHandshakeCompletionEvent`/`SslHandler.handshakeFuture()` và kiểm tra thành công trước khi gửi dữ liệu nhạy cảm.
+For operations requiring a real connection, use `channelActive` or the corresponding connect future. For TLS, use `SslHandshakeCompletionEvent`/`SslHandler.handshakeFuture()` and verify success before sending sensitive data.
 
-### Tác vụ gắn với một lần đăng ký
+### Task Tied to a Single Registration
 
-Ví dụ một handler theo dõi định kỳ **chỉ khi Channel đã được đăng ký**, và hủy đúng lúc hủy đăng ký:
+Example of a handler that runs periodic monitoring **only while the Channel is registered**, canceling cleanly on deregistration:
 
 ~~~java
 import io.netty.channel.ChannelHandlerContext;
@@ -312,7 +312,7 @@ import io.netty.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
 final class RegistrationHeartbeat extends ChannelInboundHandlerAdapter {
-    // Handler này phải được tạo mới cho mỗi Channel.
+    // This handler must be instantiated per Channel.
     private ScheduledFuture<?> observationTask;
 
     @Override
@@ -346,42 +346,42 @@ final class RegistrationHeartbeat extends ChannelInboundHandlerAdapter {
 }
 ~~~
 
-Đây là **minh họa quản lý lifecycle của scheduled task**, không phải TCP heartbeat thực sự. Một heartbeat ở tầng giao thức chỉ nên chạy khi kết nối active và, nếu cần, TLS đã bắt tay xong. Trong ứng dụng lớn, không nên đặt mỗi Channel một task log định kỳ nếu số kết nối rất lớn; cân nhắc metrics aggregator và kiểm soát chi phí scheduling.
+This is an **illustration of scheduled task lifecycle management**, not a real TCP heartbeat. A protocol-level heartbeat should only run when the connection is active and, if required, TLS has completed its handshake. In large applications, avoid scheduling a periodic logging task per Channel when connection counts are very high; consider metrics aggregators and control scheduling overhead.
 
-Handler trên giữ state trong field, nên **không** thêm cùng một instance vào nhiều Channel. Nếu muốn dùng `@Sharable`, state theo mỗi kết nối phải được tách sang `Channel.attr(AttributeKey)` hoặc cấu trúc an toàn tương đương.
+The handler above keeps state in a field, so **do not** add the same instance to multiple Channels. If you want to use `@Sharable`, per-connection state must be moved to `Channel.attr(AttributeKey)` or an equivalent safe structure.
 
-## 9. Nên làm gì trong channelUnregistered?
+## 9. What Should Be Done in channelUnregistered?
 
-Đây là điểm thích hợp để **kết thúc mọi công việc chỉ hợp lệ khi còn registration**:
+This is the proper point to **terminate all work valid only while registered**:
 
-- Hủy `ScheduledFuture`, polling/retry task và subscription gắn với lần đăng ký.
-- Ngừng thu thập thông tin I/O của registration cũ; cập nhật metrics/tracing.
-- Đánh dấu lại state để đăng ký lần sau (nếu transport cho phép) không bị dùng trạng thái cũ.
-- Forward event bằng `ctx.fireChannelUnregistered()` để handler phía sau cũng cleanup phần việc của mình.
+- Cancel `ScheduledFuture` instances, polling/retry tasks, and subscriptions tied to that registration.
+- Stop collecting I/O info for the old registration; update metrics/tracing.
+- Reset state so a subsequent registration (if the transport permits) does not use stale state.
+- Forward the event with `ctx.fireChannelUnregistered()` so downstream handlers can also clean up their work.
 
-Không nên giả định luôn có thể ghi response cuối trong callback này; Channel đã không còn gắn với EventLoop như trước, thao tác I/O có thể không còn được scheduling theo cách bình thường. Nếu ứng dụng cần flush trả lời, hãy làm điều đó khi Channel còn active và trước bước close/deregister theo **quy trình drain** đã thiết kế.
+Do not assume you can always write a final response inside this callback; the Channel is no longer bound to the EventLoop as before, and I/O operations may no longer be scheduled normally. If the application needs to flush a reply, do so while the Channel is still active and prior to close/deregister under a designed **drain procedure**.
 
-### Cleanup nên đặt ở callback nào?
+### Which Callback Should Cleanup Go Into?
 
-| Việc cần làm | Callback/future phù hợp | Vì sao |
+| Work needed | Appropriate callback/future | Why |
 | --- | --- | --- |
-| Khởi tạo state phụ thuộc **một lần registration** | `channelRegistered` | Chưa cần TCP connect. |
-| Khởi tạo tác vụ nghiệp vụ cần kết nối TCP | `channelActive`, connect future thành công | Channel mới có thể dùng cho protocol tương ứng. |
-| Bắt đầu trao đổi dữ liệu bắt buộc dùng TLS | `SslHandshakeCompletionEvent`/handshake future thành công | TCP active chưa đủ để bảo đảm TLS đã sẵn sàng. |
-| Giải phóng state khi kết nối **không còn active** | `channelInactive` | Thể hiện thay đổi trạng thái kết nối/transport. |
-| Hủy task chỉ có ý nghĩa khi **đang registered** | `channelUnregistered` | Cho phép đăng ký lại sạch sẽ, không để task cũ tiếp tục. |
-| Dọn state gắn với **instance handler** bị tháo | `handlerRemoved` | Handler có thể bị remove trong khi Channel vẫn hoạt động. |
-| Xác nhận đóng socket hoàn tất | `Channel.closeFuture()` | Đây là future dành cho thao tác đóng Channel. |
-| Dừng thread/event loop dùng chung | Owner gọi `EventLoopGroup.shutdownGracefully()` | Tránh một handler đóng group đang phục vụ Channel khác. |
+| Initialize state depending on **one registration** | `channelRegistered` | Does not require TCP connect yet. |
+| Initialize business tasks needing a TCP connection | `channelActive`, successful connect future | Only now can the Channel be used for that protocol. |
+| Start exchanging data requiring TLS | `SslHandshakeCompletionEvent` / successful handshake future | TCP active is not enough to guarantee TLS is ready. |
+| Release state when connection is **no longer active** | `channelInactive` | Reflects connection/transport state change. |
+| Cancel tasks meaningful only while **registered** | `channelUnregistered` | Allows clean re-registration without leaving old tasks running. |
+| Clean up state tied to a removed **handler instance** | `handlerRemoved` | A handler can be removed while the Channel remains active. |
+| Confirm socket closing completed | `Channel.closeFuture()` | This is the future dedicated to closing the Channel. |
+| Stop shared threads/event loops | Owner calls `EventLoopGroup.shutdownGracefully()` | Prevents a single handler from shutting down a group serving other Channels. |
 
-Các đường lỗi có thể không đi qua toàn bộ callback như luồng thành công. Dọn tài nguyên cần **idempotent**: hủy nhiều lần vẫn an toàn; không release cùng `ByteBuf` hai lần. Nếu một tài nguyên có thể được giải phóng ở `channelInactive`, `channelUnregistered` và `handlerRemoved`, hãy có một phương thức cleanup thống nhất kèm trạng thái bảo vệ.
+Error paths may not traverse all callbacks like the success path. Resource cleanup must be **idempotent**: calling cancel multiple times remains safe; never release the same `ByteBuf` twice. If a resource might be freed across `channelInactive`, `channelUnregistered`, and `handlerRemoved`, use one unified cleanup method guarded by state.
 
-## 10. ChannelInitializer có liên quan gì?
+## 10. How Does ChannelInitializer Relate?
 
-`ChannelInitializer<C>` thường được dùng trong `Bootstrap.handler(...)` hoặc `ServerBootstrap.childHandler(...)` để thêm codec, TLS handler và business handler cho Channel mới. Nó có logic đặc biệt để cài pipeline đúng lúc đăng ký, và thường **tự gỡ khỏi pipeline sau khi khởi tạo**.
+`ChannelInitializer<C>` is typically used in `Bootstrap.handler(...)` or `ServerBootstrap.childHandler(...)` to add codecs, TLS handlers, and business handlers for a new Channel. It has special logic to install the pipeline right at registration time, and normally **removes itself from the pipeline after initialization**.
 
 ~~~java
-// Minh họa cài handler riêng cho mỗi accepted TCP Channel.
+// Illustrating installing dedicated handlers for each accepted TCP Channel.
 new ChannelInitializer<SocketChannel>() {
     @Override
     protected void initChannel(SocketChannel ch) {
@@ -392,9 +392,9 @@ new ChannelInitializer<SocketChannel>() {
 }
 ~~~
 
-`BusinessHandler` ở đây là lớp do ứng dụng viết. `ChannelInitializer` có thể đã bị gỡ khỏi pipeline sau khi hoàn tất cài đặt handler, nên không dùng sự kiện `handlerRemoved` của initializer để suy ra Channel đã đóng hoặc deregister. Các handler được cài đúng thời điểm sẽ nhận lifecycle events phù hợp khi Channel được đăng ký và hoạt động.
+`BusinessHandler` here is an application-written class. `ChannelInitializer` may already have been removed from the pipeline after finishing handler setup, so do not use the initializer's `handlerRemoved` event to infer that the Channel closed or deregistered. Handlers installed in time will receive the appropriate lifecycle events as the Channel is registered and operates.
 
-Khi cần quan sát cả listener và child của TCP server, đặt handler thích hợp ở **hai vị trí**:
+When you need to observe both listener and children on a TCP server, place appropriate handlers in **both positions**:
 
 ~~~java
 ServerBootstrap server = new ServerBootstrap()
@@ -410,11 +410,11 @@ ServerBootstrap server = new ServerBootstrap()
     });
 ~~~
 
-`bossGroup`, `workerGroup` và `LifecycleTrace` cần được tạo bởi ứng dụng; đoạn này minh họa vị trí đặt handler trong bootstrap. Nếu chỉ đặt handler ở `childHandler`, bạn sẽ **không** quan sát callback của parent listener. Nếu chỉ dùng `handler`, bạn sẽ thiếu callback riêng của accepted child Channel.
+`bossGroup`, `workerGroup`, and `LifecycleTrace` must be created by the application; this snippet shows handler placement in the bootstrap. If you only put a handler in `childHandler`, you will **not** observe parent listener callbacks. If you only use `handler`, you will miss callbacks specific to accepted child Channels.
 
-## 11. Sự kiện theo EventLoop, an toàn luồng và backpressure
+## 11. EventLoop-Scoped Events, Thread Safety, and Backpressure
 
-Đa số handler Netty chạy trên EventLoop của Channel. Khi `channelRegistered`/`channelUnregistered` được dispatch qua pipeline, handler nên xử lý ngắn và trả về nhanh để EventLoop còn phục vụ các Channel khác. Với handler được thêm qua `EventExecutorGroup` riêng, `ctx.executor()` có thể **khác** `ctx.channel().eventLoop()`, nên chọn executor theo đúng state cần bảo vệ.
+Most Netty handlers run on the Channel's EventLoop. When `channelRegistered`/`channelUnregistered` are dispatched through the pipeline, handlers should execute briefly and return quickly so the EventLoop can serve other Channels. For handlers added with a separate `EventExecutorGroup`, `ctx.executor()` may **differ** from `ctx.channel().eventLoop()`, so choose the executor according to the state being protected.
 
 ~~~java
 @Override
@@ -424,15 +424,15 @@ public void channelRegistered(ChannelHandlerContext ctx) {
 }
 ~~~
 
-Không dùng callback này để làm công việc CPU nặng, khởi tạo chứng chỉ bằng I/O chặn hoặc đọc cấu hình từ cơ sở dữ liệu đồng bộ. Có thể chuẩn bị cấu hình trước khi tạo Channel hoặc offload công việc có giới hạn sang executor riêng, rồi phản hồi về context khi cần. Task được nộp đúng lúc Channel đang deregister/shutdown có thể bị từ chối; xử lý trường hợp lifecycle thay đổi thay vì mặc định sẽ luôn chạy.
+Do not use this callback for heavy CPU work, loading certificates with blocking I/O, or reading configuration synchronously from a database. Prepare configuration before creating Channels or offload bounded work to a dedicated executor, then reply back to the context when needed. Tasks submitted right as a Channel is deregistering/shutting down may be rejected; handle lifecycle changes instead of assuming tasks will always run.
 
-**Backpressure không đồng nghĩa deregister.** Để giảm đọc vào khi outbound buffer đầy, ứng dụng có thể dùng `Channel.config().setAutoRead(false)`, `ctx.read()` và `channelWritabilityChanged` phù hợp. Dùng `deregister` để tạm dừng nhận dữ liệu có thể làm thay đổi lifecycle, task scheduling và khả năng vận chuyển, dẫn tới lỗi khó khôi phục.
+**Backpressure does not mean deregister.** To reduce inbound reads when the outbound buffer fills up, the application can use `Channel.config().setAutoRead(false)`, `ctx.read()`, and `channelWritabilityChanged` appropriately. Using `deregister` to pause receiving data alters lifecycle, task scheduling, and transport handling, leading to hard-to-recover failures.
 
-**Reference counting cũng độc lập với registration.** `ByteBuf` được sở hữu theo đường pipeline; nếu handler đã forward buffer thì không được release thêm, nếu tự tiêu thụ thì release theo hợp đồng, nếu chuyển sang tác vụ bất đồng bộ thì copy/retain và release đúng lúc. `channelUnregistered` **không** tự chứng minh mọi buffer của ứng dụng đã giải phóng.
+**Reference counting is also independent of registration.** `ByteBuf` is owned along the pipeline path; if a handler forwarded a buffer it must not release it again, if it consumed it directly it releases per contract, and if handing off to an async task it copies/retains and releases at the right time. `channelUnregistered` **does not** by itself prove all application-held buffers have been released.
 
-## 12. Kiểm thử bằng EmbeddedChannel
+## 12. Testing with EmbeddedChannel
 
-`EmbeddedChannel` cho phép kiểm tra callback lifecycle trong bộ nhớ. Constructor có tham số `register` cho phép **không đăng ký ngay**, sau đó gọi `register()` thủ công để quan sát chính xác thời điểm phát `channelRegistered`.
+`EmbeddedChannel` lets you verify lifecycle callbacks in memory. The constructor accepting a `register` parameter allows **not registering immediately**, then calling `register()` manually to observe the exact moment `channelRegistered` fires.
 
 ~~~java
 import io.netty.channel.ChannelHandlerContext;
@@ -470,20 +470,20 @@ public final class RegistrationLifecycleTest {
             false, false, new Collector(events));
 
         if (ch.isRegistered()) {
-            throw new AssertionError("Chưa được register");
+            throw new AssertionError("Not yet registered");
         }
 
         try {
-            ch.register(); // Chủ động phát quá trình đăng ký.
+            ch.register(); // Explicitly trigger the registration process.
             ch.runPendingTasks();
             if (!ch.isRegistered()) {
-                throw new AssertionError("Register không thành công");
+                throw new AssertionError("Registration failed");
             }
             if (!events.contains("registered")) {
-                throw new AssertionError("Không thấy channelRegistered");
+                throw new AssertionError("Did not see channelRegistered");
             }
         } finally {
-            // Đóng Channel và giải phóng message còn trong test.
+            // Close Channel and release messages remaining in test.
             ch.finishAndReleaseAll();
             ch.runPendingTasks();
         }
@@ -491,92 +491,92 @@ public final class RegistrationLifecycleTest {
         int first = events.indexOf("registered");
         int last = events.indexOf("unregistered");
         if (first < 0 || last <= first) {
-            throw new AssertionError("Sai vòng đời: " + events);
+            throw new AssertionError("Invalid lifecycle: " + events);
         }
         if (ch.isRegistered()) {
-            throw new AssertionError("Channel vẫn đang registered");
+            throw new AssertionError("Channel still registered");
         }
         System.out.println(events);
     }
 }
 ~~~
 
-Test xác nhận các điều kiện **quan trọng và ổn định**: trước `register()` chưa registered; sau khi đăng ký có `channelRegistered`; khi hoàn tất đóng, có `channelUnregistered` sau đó. Nó không cần giả định số lần `channelActive` hay sự xuất hiện của các message TCP. Dùng `finishAndReleaseAll()` để không giữ message `ByteBuf` test còn nằm trong inbound/outbound queues.
+The test verifies **important and stable** conditions: unregistered before `register()`; `channelRegistered` present after registration; once closed, `channelUnregistered` follows afterward. It does not need to assume the number of `channelActive` events or the presence of TCP messages. Use `finishAndReleaseAll()` so no test `ByteBuf` messages remain in inbound/outbound queues.
 
-**Giới hạn:** `EmbeddedChannel` mô phỏng pipeline và EventLoop trong bộ nhớ, **không kiểm tra** Java NIO Selector thực, epoll/kqueue/io_uring, TCP handshake, TLS handshake hoặc lỗi kernel. Với integration test, nên bind/connect socket thật rồi kiểm tra callback ở cả listener và child, đồng thời xác nhận close/deregister future.
+**Limitation:** `EmbeddedChannel` simulates the pipeline and EventLoop in memory and **does not test** real Java NIO Selectors, epoll/kqueue/io_uring, TCP handshakes, TLS handshakes, or kernel errors. For integration tests, bind/connect real sockets and check callbacks on both listener and children, while also checking close/deregister futures.
 
-### Những ca test nên bổ sung
+### Additional Test Cases to Add
 
-1. Hai handler inbound nối tiếp: mỗi handler ghi lại `registered/unregistered`; kiểm tra sự kiện được forward đến cả hai.
-2. Cố tình bỏ `ctx.fireChannelRegistered()` ở handler đầu: chứng minh handler sau không nhận event; sau đó sửa và chạy lại.
-3. Khởi tạo một Channel chưa connect bằng `Bootstrap.register()`: xác nhận đã registered nhưng chưa active.
-4. Đóng một child TCP Channel: listener vẫn registered và các child khác không bị ảnh hưởng.
-5. Đăng ký/hủy đăng ký theo API/transport hỗ trợ: đo số callback và kiểm tra tài nguyên theo registration được hủy đúng; không yêu cầu `channelActive` phải phát lại.
-6. Hủy một scheduled task khi `channelUnregistered` và xác nhận nó không tiếp tục tạo công việc nền.
+1. Two consecutive inbound handlers: each logs `registered/unregistered`; verify events forward to both.
+2. Intentionally omit `ctx.fireChannelRegistered()` in the first handler: prove the next handler receives no event; then fix and rerun.
+3. Initialize an unconnected Channel with `Bootstrap.register()`: verify it is registered but not yet active.
+4. Close one child TCP Channel: listener stays registered and other children are unaffected.
+5. Register/deregister per API/transport support: measure callbacks and verify registration-scoped resources cancel properly; do not require `channelActive` to fire again.
+6. Cancel a scheduled task on `channelUnregistered` and confirm it does not continue producing background work.
 
-## 13. Bảng chẩn đoán lỗi thường gặp
+## 13. Common Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách điều tra / xử lý |
+| Symptom | Possible cause | Investigation / fix |
 | --- | --- | --- |
-| `channelRegistered` có log nhưng client vẫn chưa gửi được request | Channel đã đăng ký nhưng TCP chưa active, hoặc TLS chưa handshake. | Theo dõi `channelActive`, connect future và TLS handshake future. |
-| Handler cuối không nhận `channelRegistered` | Handler trước không forward `ctx.fireChannelRegistered()`. | Kiểm tra thứ tự pipeline, override của inbound handler và lệnh fire. |
-| Một lần đăng ký bị đếm nhiều lần | Gọi cả `super.channelRegistered(ctx)` và `ctx.fireChannelRegistered()`, hoặc bắn lại event từ `pipeline`. | Chỉ forward **một** lần từ context đang xử lý. |
-| Counters tăng khi Channel deregister/register lại | Đếm registrations như kết nối TCP mới. | Theo dõi Channel ID và chuyển trạng thái; tách số registration khỏi số connection active. |
-| Dừng một client làm hàng loạt client lỗi | Handler gọi shutdown `EventLoopGroup` dùng chung. | Chỉ đóng Channel của client; owner cấp ứng dụng mới dừng group. |
-| Leak task sau khi Channel không còn registered | `ScheduledFuture` không được cancel ở `channelUnregistered`/`handlerRemoved`. | Quản lý task theo registration và cleanup idempotent. |
-| `RejectedExecutionException` sau khi đóng group | Task vẫn được nộp sau shutdown hoặc code cố re-register trên group đã dừng. | Ngừng nguồn task trước shutdown, theo dõi lifecycle và dùng group còn sống. |
-| `channelUnregistered` xảy ra nhưng socket còn mở | Có thao tác `deregister` độc lập với `close` hoặc transport giữ Channel mở. | Kiểm tra `isOpen`, `isActive` và `closeFuture` trước khi kết luận kết nối kết thúc. |
-| Xử lý TCP business ngay trong `channelRegistered` thất bại | Chưa có TCP connect, state/codec hoặc TLS chưa sẵn sàng. | Chuyển sang `channelActive` hoặc sau TLS handshake. |
-| `IllegalReferenceCountException` trong lúc cleanup | Release cùng `ByteBuf` ở nhiều callback hoặc task khác. | Xác định ownership, dùng flag cleanup idempotent, kiểm thử leak. |
-| Handler bị remove nhưng không thấy `channelUnregistered` | Gỡ handler khỏi pipeline là vòng đời **handler**, Channel vẫn registered. | Dọn state của handler ở `handlerRemoved` và theo dõi registration riêng. |
-| Test `EmbeddedChannel` khác thứ tự một vài callback của socket thật | Transport hoặc thời điểm đăng ký/đóng khác nhau; callback không bao phủ cùng điều kiện. | Chỉ assert các invariant đã công bố, thêm integration test trên transport đích. |
+| `channelRegistered` logs appear yet client cannot send requests | Channel is registered but TCP is not active yet, or TLS handshake has not run. | Track `channelActive`, connect future, and TLS handshake future. |
+| Last handler does not receive `channelRegistered` | Upstream handler did not forward `ctx.fireChannelRegistered()`. | Check pipeline ordering, inbound handler overrides, and fire calls. |
+| A single registration is counted multiple times | Called both `super.channelRegistered(ctx)` and `ctx.fireChannelRegistered()`, or re-fired from `pipeline`. | Forward only **once** from the handling context. |
+| Counters increase when a Channel deregisters/re-registers | Counting registrations as new TCP connections. | Track Channel ID and state transitions; separate registration counts from active connections. |
+| Stopping one client breaks many clients | Handler shut down the shared `EventLoopGroup`. | Close only the client's Channel; only the application-level owner shuts down the group. |
+| Task leaks after Channel is no longer registered | `ScheduledFuture` was not canceled in `channelUnregistered`/`handlerRemoved`. | Scope tasks to registration and use idempotent cleanup. |
+| `RejectedExecutionException` after closing group | Tasks still submitted after shutdown or code tries re-registering on a stopped group. | Stop task sources before shutdown, track lifecycle, and use a live group. |
+| `channelUnregistered` fires while socket stays open | `deregister` ran independently of `close` or transport keeps Channel open. | Check `isOpen`, `isActive`, and `closeFuture` before concluding the connection ended. |
+| Running TCP business logic directly inside `channelRegistered` fails | No TCP connection yet, or state/codec/TLS is not ready. | Move to `channelActive` or after TLS handshake. |
+| `IllegalReferenceCountException` during cleanup | Releasing the same `ByteBuf` across multiple callbacks or tasks. | Define ownership, use an idempotent cleanup flag, and test for leaks. |
+| Handler removed yet `channelUnregistered` not seen | Removing a handler from a pipeline is a **handler** lifecycle event; Channel remains registered. | Clean up handler state in `handlerRemoved` and track registration separately. |
+| `EmbeddedChannel` test callback order differs slightly from real socket | Transport or registration/close timing differs; callbacks do not cover identical conditions. | Assert only published invariants and add integration tests on the target transport. |
 
-## 14. Tình huống áp dụng thực tế
+## 14. Practical Application Scenarios
 
-**Tình huống A — TCP client pool:** Một pool có nhiều Channel đăng ký vào chung `EventLoopGroup`. Khi một client Channel đóng, callback `channelUnregistered` của nó sẽ giúp hủy task theo registration, nhưng không được shutdown cả group. Pool có thể mở Channel mới cho lần reconnect; đó là **Channel khác** với ID/vòng đời riêng.
+**Scenario A — TCP client pool:** A pool has many Channels registered onto a shared `EventLoopGroup`. When a client Channel closes, its `channelUnregistered` callback helps cancel registration-scoped tasks, but must never shut down the whole group. The pool can open a new Channel for reconnection; that is a **different Channel** with its own ID/lifecycle.
 
-**Tình huống B — proxy TCP có TLS:** Channel có thể registered trước khi active, và active trước khi TLS handshake thành công. Chỉ đưa Channel vào danh sách backend **sẵn sàng bảo mật** sau khi handshake hoàn tất; dùng `channelUnregistered` để ngừng các task giám sát registration và `channelInactive` để cleanup state kết nối.
+**Scenario B — TCP proxy with TLS:** A Channel can be registered before becoming active, and active before the TLS handshake succeeds. Only add the Channel to the **security-ready** backend list after the handshake finishes; use `channelUnregistered` to stop registration-monitoring tasks and `channelInactive` to clean up connection state.
 
-**Tình huống C — UDP telemetry:** UDP socket đã bind và active vẫn có thể không nhận datagram nào trong nhiều phút; không có nghĩa cần deregister. Kiểm tra idleness và giới hạn queue bằng logic ứng dụng. Khi shutdown, đóng socket, chờ future và dừng group theo quyền sở hữu.
+**Scenario C — UDP telemetry:** A bound and active UDP socket may receive no datagrams for minutes; that does not mean it needs to be deregistered. Monitor idleness and queue limits with application logic. On shutdown, close the socket, await futures, and shut down groups according to ownership.
 
-**Tình huống D — triển khai lại listener:** Có thể đóng listening Channel trong khi các accepted child Channel còn xử lý kết nối trên worker group. `channelUnregistered` của listener **không** đồng nghĩa tất cả child đã hoàn tất; ứng dụng phải theo dõi và drain chúng riêng.
+**Scenario D — Re-deploying a listener:** You can close a listening Channel while accepted child Channels continue serving connections on the worker group. The listener's `channelUnregistered` **does not** mean all children are done; the application must track and drain them separately.
 
-**Tình huống E — chuyển Channel giữa EventLoop:** Một hệ thống đặc biệt muốn deregister rồi register lại Channel trên executor khác. Trước khi thử, phải xác minh chính transport hỗ trợ và hiểu khả năng `channelRegistered` phát lại khi `channelActive` không phát lại. Xử lý state, scheduled tasks và ownership; không dùng cách này chỉ để tạm ngưng đọc.
+**Scenario E — Moving a Channel between EventLoops:** A specialized system wants to deregister and re-register a Channel onto a different executor. Before trying, verify the transport itself supports it and understand that `channelRegistered` may fire again while `channelActive` may not. Handle state, scheduled tasks, and ownership; never use this merely to pause reading.
 
-## 15. Bài tập và câu hỏi tự kiểm tra
+## 15. Exercises and Self-Check Questions
 
-**Bài tập thực hành:**
+**Practice Exercises:**
 
-1. Chạy `RegistrationOnlyDemo`, viết lại thứ tự log, giải thích vì sao không có `channelActive` dù đã có `channelRegistered`.
-2. Viết một `ChannelInboundHandlerAdapter` in ID, `isRegistered`, `isActive`, `isOpen` ở cả bốn callback `channelRegistered`, `channelActive`, `channelInactive`, `channelUnregistered`. Thử TCP client kết nối thành công, lỗi connect và đóng chủ động.
-3. Thêm cùng kiểu trace handler cho `ServerBootstrap.handler(...)` và `childHandler(...)`; minh họa việc đóng child A không ảnh hưởng parent listener và child B.
-4. Bổ sung `RegistrationHeartbeat`, kiểm tra scheduled task bị hủy sau `channelUnregistered`; thử tháo handler khi Channel vẫn active và xác nhận `handlerRemoved` cleanup riêng.
-5. Dùng `EmbeddedChannel` tạo chuỗi hai handler. Thử bỏ forward ở handler đầu, rồi sửa; giải thích vì sao handler cuối nhận/không nhận event.
-6. Thiết kế phương án drain khi dừng dịch vụ TCP/TLS: phân biệt thời điểm dừng nhận request, flush outbound, đóng Channel, hủy đăng ký và shutdown EventLoopGroup.
+1. Run `RegistrationOnlyDemo`, write down the log sequence, and explain why `channelActive` does not appear despite `channelRegistered` firing.
+2. Write a `ChannelInboundHandlerAdapter` printing ID, `isRegistered`, `isActive`, `isOpen` across all four callbacks `channelRegistered`, `channelActive`, `channelInactive`, `channelUnregistered`. Test a successful TCP client connection, a connect failure, and an active close.
+3. Add the same trace handler style to `ServerBootstrap.handler(...)` and `childHandler(...)`; demonstrate that closing child A does not affect the parent listener or child B.
+4. Add `RegistrationHeartbeat` and verify the scheduled task cancels after `channelUnregistered`; test removing the handler while the Channel stays active and confirm `handlerRemoved` cleans up independently.
+5. Use `EmbeddedChannel` to build a chain of two handlers. Try omitting the forward in the first handler, then fix it; explain why the final handler receives or misses the event.
+6. Design a drain plan when stopping a TCP/TLS service: distinguish when to stop accepting requests, flush outbound, close Channels, deregister, and shut down EventLoopGroups.
 
-**Câu hỏi kiểm tra nhanh:**
+**Quick Check Questions:**
 
-1. **`channelRegistered` có bảo đảm TCP đã connect không?** Không; nó chỉ báo Channel đã đăng ký EventLoop.
-2. **`channelUnregistered` có đồng nghĩa socket đã đóng không?** Không; deregister riêng có thể xảy ra khi socket còn mở.
-3. **`channelUnregistered` là event inbound hay outbound?** Callback là **inbound**; thao tác yêu cầu `deregister()` đi theo đường **outbound**.
-4. **Tại sao dùng `ctx.fireChannelRegistered()` thay cho `pipeline.fireChannelRegistered()` trong handler?** Vì cần tiếp tục từ context hiện tại, không khởi động lại từ đầu pipeline.
-5. **Tại sao gọi cả `super.channelUnregistered(ctx)` và `ctx.fireChannelUnregistered()` lại sai?** Adapter mặc định đã forward; gọi thêm sẽ tạo sự kiện trùng.
-6. **Một Channel có thể nhận `channelRegistered` nhiều lần không?** Có, nếu nó được deregister rồi đăng ký lại theo transport cho phép.
-7. **Đăng ký lại Channel có buộc `channelActive` phải được phát lại không?** Không; registration và active là hai trạng thái riêng.
-8. **Khi nào bắt đầu request sau TLS?** Sau kết nối active **và** handshake TLS thành công.
-9. **Một accepted child Channel unregistered có làm boss group dừng không?** Không; EventLoopGroup là tài nguyên dùng chung có owner riêng.
-10. **`EmbeddedChannel` chứng minh điều gì?** Lifecycle và propagation của pipeline trong bộ nhớ; không thay thế kiểm thử socket và kernel thật.
+1. **Does `channelRegistered` guarantee TCP is connected?** No; it only reports that the Channel registered with an EventLoop.
+2. **Does `channelUnregistered` mean the socket is closed?** No; standalone deregistration can happen while the socket stays open.
+3. **Is `channelUnregistered` an inbound or outbound event?** The callback is **inbound**; the `deregister()` request operation travels along the **outbound** path.
+4. **Why use `ctx.fireChannelRegistered()` instead of `pipeline.fireChannelRegistered()` inside a handler?** Because it continues from the current context rather than restarting from the beginning of the pipeline.
+5. **Why is calling both `super.channelUnregistered(ctx)` and `ctx.fireChannelUnregistered()` wrong?** The default adapter already forwards; calling it again creates duplicate events.
+6. **Can a Channel receive `channelRegistered` multiple times?** Yes, if it is deregistered and re-registered as permitted by the transport.
+7. **Does re-registering a Channel force `channelActive` to fire again?** No; registration and active are two separate states.
+8. **When should requests start after TLS?** After the connection is active **and** the TLS handshake succeeds.
+9. **Does an accepted child Channel becoming unregistered stop the boss group?** No; EventLoopGroups are shared resources with separate owners.
+10. **What does `EmbeddedChannel` prove?** Pipeline lifecycle and propagation in memory; it does not replace testing real sockets and kernel behavior.
 
-**Tiêu chí hoàn thành:** Bạn giải thích chính xác hai callback mà không nhầm với connect/close, đọc được ba trạng thái Channel, phân biệt listener và accepted child, viết handler forward sự kiện một lần, quản lý task theo registration và chứng minh diễn tiến bằng `EmbeddedChannel`.
+**Completion Criteria:** You explain both callbacks accurately without confusing them with connect/close, read all three Channel states, distinguish listeners from accepted children, write handlers that forward events once, manage registration-scoped tasks, and demonstrate the progression with `EmbeddedChannel`.
 
-## 16. Tài liệu tham khảo chính thức
+## 16. Official References
 
-- [Netty 4.2 — `ChannelInboundHandler`](https://netty.io/4.2/api/io/netty/channel/ChannelInboundHandler.html): định nghĩa `channelRegistered` và `channelUnregistered`.
-- [Netty 4.2 — `ChannelInboundHandlerAdapter`](https://netty.io/4.2/api/io/netty/channel/ChannelInboundHandlerAdapter.html): callback mặc định và quy tắc forward event.
-- [Netty 4.2 — `Channel`](https://netty.io/4.2/api/io/netty/channel/Channel.html): `isRegistered`, `isOpen`, `isActive`, `deregister` và `closeFuture`.
-- [Netty 4.2 — `ChannelHandlerContext`](https://netty.io/4.2/api/io/netty/channel/ChannelHandlerContext.html) và [`ChannelPipeline`](https://netty.io/4.2/api/io/netty/channel/ChannelPipeline.html): hướng lan truyền sự kiện và vòng đời handler.
-- [Netty 4.2 — `ChannelInitializer`](https://netty.io/4.2/api/io/netty/channel/ChannelInitializer.html): thời điểm cài các handler vào pipeline.
-- [Netty 4.2 — `EmbeddedChannel`](https://netty.io/4.2/api/io/netty/channel/embedded/EmbeddedChannel.html): kiểm thử đăng ký và đóng Channel trong bộ nhớ.
-- [Netty 4.2 — `AbstractChannel` source](https://netty.io/4.2/xref/io/netty/channel/AbstractChannel.html): logic thực thi đăng ký, hủy đăng ký và phát các sự kiện vòng đời.
+- [Netty 4.2 — `ChannelInboundHandler`](https://netty.io/4.2/api/io/netty/channel/ChannelInboundHandler.html): definitions of `channelRegistered` and `channelUnregistered`.
+- [Netty 4.2 — `ChannelInboundHandlerAdapter`](https://netty.io/4.2/api/io/netty/channel/ChannelInboundHandlerAdapter.html): default callbacks and event-forwarding rules.
+- [Netty 4.2 — `Channel`](https://netty.io/4.2/api/io/netty/channel/Channel.html): `isRegistered`, `isOpen`, `isActive`, `deregister`, and `closeFuture`.
+- [Netty 4.2 — `ChannelHandlerContext`](https://netty.io/4.2/api/io/netty/channel/ChannelHandlerContext.html) and [`ChannelPipeline`](https://netty.io/4.2/api/io/netty/channel/ChannelPipeline.html): event propagation direction and handler lifecycle.
+- [Netty 4.2 — `ChannelInitializer`](https://netty.io/4.2/api/io/netty/channel/ChannelInitializer.html): timing of installing handlers into the pipeline.
+- [Netty 4.2 — `EmbeddedChannel`](https://netty.io/4.2/api/io/netty/channel/embedded/EmbeddedChannel.html): in-memory testing of Channel registration and closing.
+- [Netty 4.2 — `AbstractChannel` source](https://netty.io/4.2/xref/io/netty/channel/AbstractChannel.html): execution logic for registration, deregistration, and emitting lifecycle events.
 
-> **Điểm cần nhớ:** `channelRegistered`/`channelUnregistered` nói về **đăng ký EventLoop**, còn `channelActive`/`channelInactive` nói về **trạng thái hoạt động**. Mỗi callback có nhiệm vụ riêng; chuyển tiếp event chính xác và phân chia ownership là chìa khóa để client/server Netty ổn định khi reconnect, scale và shutdown.
+> **Key Takeaway:** `channelRegistered`/`channelUnregistered` describe **EventLoop registration**, whereas `channelActive`/`channelInactive` describe **active status**. Each callback has a distinct responsibility; accurate event forwarding and clear ownership separation are key to keeping Netty clients/servers stable during reconnect, scaling, and shutdown.

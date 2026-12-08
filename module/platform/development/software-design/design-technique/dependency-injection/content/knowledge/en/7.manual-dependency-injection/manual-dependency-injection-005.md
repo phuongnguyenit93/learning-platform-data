@@ -1,42 +1,42 @@
-# Tách lớp nghiệp vụ khỏi lớp cấu hình lắp ghép
+# Separating Business Classes from Assembly Configuration Classes
 
-Một ứng dụng Java phải làm hai việc khác nhau: **thực hiện nghiệp vụ** (đăng ký, tính tiền, xuất hóa đơn...) và **quyết định các đối tượng cụ thể nào sẽ được tạo, kết nối và sử dụng**. Nếu một lớp nghiệp vụ vừa xử lý quy tắc tính tiền vừa tự tạo kết nối lưu trữ, đọc biến môi trường và chọn dịch vụ gửi email, lớp đó gắn chặt với cách triển khai ứng dụng. Thay đổi hạ tầng dễ kéo theo thay đổi nghiệp vụ; kiểm thử một quy tắc nhỏ cũng phải dựng phần còn lại của hệ thống.
+A Java application has two different jobs: **executing business logic** (registering, calculating prices, issuing invoices...) and **deciding which concrete objects will be created, connected, and used**. If a business class both processes pricing rules and creates storage connections, reads environment variables, and selects an email service itself, that class becomes tightly coupled to how the application is deployed. Infrastructure changes easily drag business logic along; testing a small rule forces setting up the rest of the system.
 
-Trong **Dependency Injection (DI) thủ công**, ta đưa các phụ thuộc cần thiết vào constructor của lớp sử dụng và tập trung việc tạo, chọn, nối đối tượng ở **composition root**. Đây là cách thực hành **Inversion of Control (IoC)** trong Java thuần: lớp nghiệp vụ được cung cấp cộng tác viên, thay vì tự điều khiển quá trình tìm kiếm và khởi tạo chúng.
+In **manual Dependency Injection (DI)**, we pass required dependencies into the consuming class's constructor and centralize creating, choosing, and wiring objects at the **composition root**. This is how **Inversion of Control (IoC)** is practiced in plain Java: business classes are supplied with collaborators instead of controlling how they are looked up and instantiated.
 
-Bài học thuộc chương **DI thủ công** của module **DEPENDENCY_INJECTION**. Trọng tâm là **tách lớp nghiệp vụ khỏi lớp cấu hình lắp ghép**, đồng thời thiết lập nền tảng cho constructor injection, object graph, quản lý scope/vòng đời và kiểm thử trước khi dùng DI container.
+This lesson belongs to the **Manual DI** chapter of the **DEPENDENCY_INJECTION** module. The focus is **separating business classes from assembly configuration classes**, while establishing the foundation for constructor injection, object graphs, scope/lifecycle management, and testing prior to using a DI container.
 
-## 1. Kết quả cần đạt
+## 1. Learning outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chỉ ra phần nào là **quy tắc nghiệp vụ**, phần nào là **quyết định cấu hình/lắp ghép** trong một đoạn mã Java.
-- Giải thích tác hại khi service tự chọn adapter, truy cập cấu hình môi trường hoặc tra cứu dependency từ container toàn cục.
-- Thiết kế các **hợp đồng (port)** theo nhu cầu của lớp sử dụng, tiêm chúng qua constructor và lắp ghép các triển khai tại composition root.
-- Tạo một object graph bằng Java thuần, chủ động quyết định instance nào được chia sẻ, instance nào phải tạo mới và ai đóng tài nguyên.
-- Kiểm thử service mà không khởi động ứng dụng, mở kết nối thật hoặc sử dụng DI container.
-- Biết ranh giới của việc tách lớp: DI làm rõ cấu trúc, nhưng không tự đảm bảo tính đúng đắn nghiệp vụ, transaction hay vòng đời.
+- Point out which parts are **business rules** and which parts are **configuration/assembly decisions** in a Java codebase.
+- Explain the harm when a service picks adapters itself, accesses environment configuration, or looks up dependencies from a global container.
+- Design **contracts (ports)** around the consumer's needs, inject them via constructors, and wire implementations at the composition root.
+- Build an object graph in plain Java, deliberately deciding which instances are shared, which must be created fresh, and who closes resources.
+- Test services without booting the application, opening real connections, or using a DI container.
+- Know the limits of layer separation: DI clarifies structure, though it does not by itself guarantee business correctness, transactions, or lifecycles.
 
-## 2. Hai loại quyết định cần phân biệt
+## 2. Two kinds of decisions to distinguish
 
-Hãy hình dung một ca sử dụng phát hành hóa đơn sau khi nhận giá trị hàng hóa:
+Imagine an invoice-issuing use case given a goods subtotal:
 
-| Quyết định | Ví dụ | Nơi thường nên chịu trách nhiệm |
+| Decision | Example | Where responsibility usually belongs |
 | --- | --- | --- |
-| **Quy tắc nghiệp vụ** | Không chấp nhận giá trị hàng hóa âm; tính thuế; xác định tổng phải thu | Lớp nghiệp vụ và chính sách nghiệp vụ |
-| **Cộng tác cần thiết** | Cần một nơi lưu hóa đơn và một cách gửi thông báo | Lớp nghiệp vụ tuyên bố qua hợp đồng và constructor |
-| **Chọn triển khai** | Dùng kho dữ liệu trong bộ nhớ hay adapter cơ sở dữ liệu; gửi thông báo ra console hay qua dịch vụ bên ngoài | Composition root / lớp cấu hình lắp ghép |
-| **Thông số vận hành** | Endpoint, credential, timeout, chế độ chạy thử | Tầng cấu hình và khởi tạo adapter |
-| **Vòng đời đối tượng** | Dùng chung repository giữa các service hay tạo client riêng cho mỗi công việc | Nơi sở hữu object graph, factory và cơ chế scope |
-| **Điều phối use case** | Tính tiền, lưu hóa đơn, sau đó thông báo | Lớp nghiệp vụ/application service theo hợp đồng đã chọn |
+| **Business rules** | Reject negative subtotals; compute tax; determine total due | Business classes and business policies |
+| **Required collaborations** | Need a place to save invoices and a way to send notifications | Declared by business classes via contracts and constructors |
+| **Implementation selection** | Use an in-memory store or a database adapter; send notifications to console or an external service | Composition root / assembly configuration class |
+| **Operational parameters** | Endpoints, credentials, timeouts, test mode | Configuration layer and adapter initialization |
+| **Object lifecycle** | Share a repository across services or create a dedicated client per job | Object graph owner, factories, and scope mechanisms |
+| **Use case orchestration** | Compute totals, save the invoice, then notify | Business class / application service using selected contracts |
 
-**Phân biệt tinh tế:** lớp nghiệp vụ *được phép* quyết định **khi nào gọi** `InvoiceRepository.save(...)` và **khi nào gửi** `ReceiptSender.send(...)`. Điều cần tách ra là quyết định **repository nào, sender nào, tạo bằng cách nào, kết nối đến đâu**.
+**Subtle distinction:** a business class *is allowed* to decide **when to call** `InvoiceRepository.save(...)` and **when to send** `ReceiptSender.send(...)`. What needs to be separated is the decision of **which repository, which sender, how to create them, and where they connect**.
 
-Composition root cũng không nên trở thành nơi chứa toàn bộ quy tắc thuế, chính sách giảm giá hay điều kiện phát hành hóa đơn. Nó **chọn và nối những thành phần** thực hiện các quy tắc đó, còn nội dung quy tắc thuộc về nghiệp vụ.
+Nor should the composition root become the place holding all tax rules, discount policies, or invoice-issuing conditions. It **selects and connects the components** that enforce those rules, while the content of the rules belongs to business logic.
 
-## 3. Trước khi tách: nghiệp vụ tự lắp ghép chính mình
+## 3. Before separation: business logic assembling itself
 
-Xét mã minh họa sau; các lớp `JdbcInvoiceRepository` và `SmtpReceiptSender` đại diện adapter hạ tầng giả định:
+Consider the following illustrative code; `JdbcInvoiceRepository` and `SmtpReceiptSender` represent hypothetical infrastructure adapters:
 
 ```java
 final class InvoiceService {
@@ -44,7 +44,7 @@ final class InvoiceService {
     private final ReceiptSender sender;
 
     InvoiceService() {
-        // Service tự đọc cấu hình và chọn triển khai.
+        // Service reads configuration and picks implementations itself.
         String dbUrl = System.getenv("INVOICE_DB_URL");
         String smtpHost = System.getenv("SMTP_HOST");
         this.repository = new JdbcInvoiceRepository(dbUrl);
@@ -52,32 +52,32 @@ final class InvoiceService {
     }
 
     Invoice issue(String id, long subtotalCents, String email) {
-        // Quy tắc nghiệp vụ phát hành hóa đơn...
+        // Business rules for issuing an invoice...
         // repository.save(invoice);
         // sender.send(email, invoice);
-        throw new UnsupportedOperationException("minh họa thiết kế");
+        throw new UnsupportedOperationException("design illustration");
     }
 }
 ```
 
-Đây là **mã phác họa để phân tích kiến trúc**, không phải ví dụ biên dịch độc lập. Vấn đề không nằm ở việc gọi `new` nói chung, mà ở **loại đối tượng được tạo và nơi quyết định được đưa ra**:
+This is **sketch code for architectural analysis**, not a standalone compilable example. The problem is not calling `new` in general, but **the kind of objects created and where the decision is made**:
 
-1. `InvoiceService` phải biết tên adapter JDBC và SMTP. Đổi cách lưu hay gửi có thể buộc sửa lớp nghiệp vụ.
-2. Service đọc trực tiếp biến môi trường, khiến chính sách khởi tạo phụ thuộc môi trường thực thi. Một unit test có thể phải cấu hình biến môi trường hoặc đưa cơ sở dữ liệu và SMTP giả vào hệ thống.
-3. Tạo `new InvoiceService()` không cho người gọi lựa chọn dependency; trách nhiệm xử lý nghiệp vụ và trách nhiệm dựng hạ tầng bị trộn lẫn.
-4. Mỗi lần tạo service có thể mở tài nguyên mới mà không rõ ai quản lý và đóng, đặc biệt nếu adapter khởi tạo kết nối lâu sống.
+1. `InvoiceService` must know the JDBC and SMTP adapter names. Changing storage or delivery can force editing the business class.
+2. The service reads environment variables directly, tying initialization policy to the execution environment. A unit test may have to configure environment variables or stand up a fake database and SMTP server.
+3. Calling `new InvoiceService()` gives callers no choice of dependencies; business processing responsibility and infrastructure setup responsibility are mixed together.
+4. Each service creation may open new resources with no clear owner managing and closing them, especially if adapters initialize long-lived connections.
 
-Hãy đưa phần **sử dụng** trở lại service, và chuyển phần **tạo, chọn, lắp ghép** ra một điểm khởi động của ứng dụng.
+Let's bring **usage** back to the service, and move **creation, selection, and assembly** out to an application startup point.
 
-## 4. Thiết kế sau khi tách: hợp đồng ở phía nghiệp vụ
+## 4. Design after separation: contracts on the business side
 
-Giả sử ca sử dụng cần ba khả năng:
+Suppose the use case requires three capabilities:
 
-- `TaxPolicy` tính thuế theo một quy tắc được định nghĩa rõ.
-- `InvoiceRepository` lưu và tra cứu hóa đơn.
-- `ReceiptSender` yêu cầu gửi thông báo cho người nhận.
+- `TaxPolicy` calculates tax according to a well-defined rule.
+- `InvoiceRepository` saves and looks up invoices.
+- `ReceiptSender` requests sending a notification to a recipient.
 
-Service nhận ba hợp đồng ấy qua constructor:
+The service accepts those three contracts via its constructor:
 
 ```java
 final class InvoiceService {
@@ -94,18 +94,18 @@ final class InvoiceService {
         this.sender = java.util.Objects.requireNonNull(sender);
     }
 
-    // issue(...) dùng hợp đồng được cung cấp.
+    // issue(...) uses the supplied contracts.
 }
 ```
 
-Mọi dependency **bắt buộc** được khai báo ngay ở constructor. Không cần annotation hay container để tiêm một đối tượng; một lời gọi `new InvoiceService(policy, repository, sender)` đã là **constructor injection**.
+Every **required** dependency is declared right in the constructor. No annotations or container are needed to inject an object; a call like `new InvoiceService(policy, repository, sender)` is already **constructor injection**.
 
-Sơ đồ phân biệt hai hướng:
+Diagram distinguishing the two directions:
 
 ```mermaid
 flowchart TB
     Root["Composition root: Main / Bootstrap"]
-    Service["InvoiceService (nghiệp vụ)"]
+    Service["InvoiceService (business)"]
     Policy["TaxPolicy"]
     Repo["InvoiceRepository"]
     Sender["ReceiptSender"]
@@ -113,27 +113,27 @@ flowchart TB
     RepoImpl["InMemoryInvoiceRepository"]
     SenderImpl["ConsoleReceiptSender"]
 
-    Root -->|"tạo và tiêm"| Service
-    Root -->|"tạo"| TaxImpl
-    Root -->|"tạo"| RepoImpl
-    Root -->|"tạo"| SenderImpl
-    Service -->|"phụ thuộc vào hợp đồng"| Policy
-    Service -->|"phụ thuộc vào hợp đồng"| Repo
-    Service -->|"phụ thuộc vào hợp đồng"| Sender
+    Root -->|"creates and injects"| Service
+    Root -->|"creates"| TaxImpl
+    Root -->|"creates"| RepoImpl
+    Root -->|"creates"| SenderImpl
+    Service -->|"depends on contract"| Policy
+    Service -->|"depends on contract"| Repo
+    Service -->|"depends on contract"| Sender
     TaxImpl -.->|"implements"| Policy
     RepoImpl -.->|"implements"| Repo
     SenderImpl -.->|"implements"| Sender
 ```
 
-Các mũi tên từ `InvoiceService` đến hợp đồng mô tả **phụ thuộc mã nguồn**. Composition root biết cả contract lẫn implementation để quyết định **đối tượng thực tế** chạy trong ứng dụng. Việc sử dụng interface giúp tách chi tiết, nhưng chỉ có ích khi hợp đồng thực sự mô tả nhu cầu và bảo đảm hành vi của service.
+The arrows from `InvoiceService` to the contracts describe **source-code dependencies**. The composition root knows both contracts and implementations to decide the **actual objects** running in the application. Using interfaces helps decouple details, though it is only helpful when the contract truly describes the service's needs and behavioral guarantees.
 
-## 5. Ví dụ Java thuần hoàn chỉnh
+## 5. Complete plain Java example
 
-Ví dụ này phát hành hóa đơn bằng chính sách thuế 10% để minh họa. Nó lưu hóa đơn **trong bộ nhớ** và có hai cách thông báo: in ra console hoặc không xuất thông báo. **Không sử dụng database, không gửi email thật và không cần DI container.**
+This example issues invoices using an illustrative 10% tax policy. It saves invoices **in memory** and offers two notification options: printing to console or producing no notification. **No database, no real emails, and no DI container are used.**
 
-Toàn bộ mã nằm trong một tệp `Main.java`. Các lớp lồng nhau chỉ giúp giữ bài thực hành tự chứa; phần sau sẽ mô tả cách tách tệp và package trong ứng dụng thực tế.
+All code resides in a single file `Main.java`. Nested classes simply keep the practice example self-contained; a later section explains how to split files and packages in a real application.
 
-### 5.1. Hợp đồng, logic nghiệp vụ và adapter
+### 5.1. Contracts, business logic, and adapters
 
 ```java
 import java.util.ArrayList;
@@ -144,7 +144,7 @@ import java.util.Objects;
 import java.util.Optional;
 
 public class Main {
-    // HỢP ĐỒNG MÀ NGHIỆP VỤ CẦN
+    // CONTRACTS REQUIRED BY BUSINESS LOGIC
     interface TaxPolicy {
         long taxCents(long subtotalCents);
     }
@@ -158,7 +158,7 @@ public class Main {
         void send(String email, Invoice invoice);
     }
 
-    // GIÁ TRỊ NGHIỆP VỤ: trạng thái hóa đơn bất biến.
+    // BUSINESS VALUE: immutable invoice state.
     static final class Invoice {
         final String id;
         final long subtotalCents;
@@ -176,7 +176,7 @@ public class Main {
         }
     }
 
-    // CHÍNH SÁCH NGHIỆP VỤ: ví dụ thuế 10%, làm tròn xuống cent.
+    // BUSINESS POLICY: 10% tax example, rounded down to cents.
     static final class StandardTaxPolicy implements TaxPolicy {
         @Override
         public long taxCents(long subtotalCents) {
@@ -187,7 +187,7 @@ public class Main {
         }
     }
 
-    // SERVICE NGHIỆP VỤ: chỉ sử dụng các hợp đồng đã được tiêm.
+    // BUSINESS SERVICE: only uses injected contracts.
     static final class InvoiceService {
         private final TaxPolicy taxPolicy;
         private final InvoiceRepository repository;
@@ -219,7 +219,7 @@ public class Main {
         }
     }
 
-    // Một service khác dùng CÙNG repository đã được lắp ghép.
+    // Another service using the SAME wired repository.
     static final class InvoiceQueryService {
         private final InvoiceRepository repository;
 
@@ -232,7 +232,7 @@ public class Main {
         }
     }
 
-    // ADAPTER HẠ TẦNG: kho trong bộ nhớ để minh họa.
+    // INFRASTRUCTURE ADAPTERS: in-memory store for demonstration.
     static final class InMemoryInvoiceRepository implements InvoiceRepository {
         private final Map<String, Invoice> invoices = new LinkedHashMap<>();
 
@@ -260,11 +260,11 @@ public class Main {
     static final class SilentReceiptSender implements ReceiptSender {
         @Override
         public void send(String email, Invoice invoice) {
-            // Bài thực hành: cố ý không tạo hiệu ứng phụ bên ngoài.
+            // Practice example: intentionally causes no external side effects.
         }
     }
 
-    // Test double ghi nhận lời gọi, tách khỏi nơi gửi thực tế.
+    // Test double recording calls, decoupled from real delivery.
     static final class RecordingReceiptSender implements ReceiptSender {
         final List<String> calls = new ArrayList<>();
 
@@ -274,7 +274,7 @@ public class Main {
         }
     }
 
-    // KẾT QUẢ LẮP GHÉP: nhóm các điểm vào cần dùng cùng object graph.
+    // ASSEMBLY RESULT: groups entry points sharing the same object graph.
     static final class Application {
         final InvoiceService invoices;
         final InvoiceQueryService queries;
@@ -285,7 +285,7 @@ public class Main {
         }
     }
 
-    // COMPOSITION ROOT: duy nhất nơi chọn adapter theo chế độ khởi động.
+    // COMPOSITION ROOT: single place choosing adapters from startup mode.
     static Application compose(String[] args) {
         if (args.length > 1 ||
                 (args.length == 1 && !"--silent".equals(args[0]))) {
@@ -299,7 +299,7 @@ public class Main {
                 ? new SilentReceiptSender()
                 : new ConsoleReceiptSender();
 
-        // Chia sẻ chính instance repository giữa hai service.
+        // Share the exact same repository instance between both services.
         InvoiceService invoices = new InvoiceService(
                 taxPolicy, repository, sender);
         InvoiceQueryService queries = new InvoiceQueryService(repository);
@@ -316,7 +316,7 @@ public class Main {
                 + ", total=" + issued.totalCents + " cents");
         System.out.println("Shared repository works: " + stored);
 
-        // Kiểm thử service với dependency thay thế, không khởi động app.
+        // Test the service with replacement dependencies, without booting the app.
         InMemoryInvoiceRepository testRepository =
                 new InMemoryInvoiceRepository();
         RecordingReceiptSender recorder = new RecordingReceiptSender();
@@ -335,14 +335,14 @@ public class Main {
 }
 ```
 
-Ví dụ dùng các tính năng của **JDK 11 trở lên**, như `String.isBlank()` và `Optional.isEmpty()`. Đặt mã vào `Main.java` rồi chạy:
+The example uses features from **JDK 11 or later**, such as `String.isBlank()` and `Optional.isEmpty()`. Put the code in `Main.java` and run:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả dự kiến ở chế độ mặc định:
+Expected output in default mode:
 
 ```text
 Receipt requested for lan@example.com
@@ -351,13 +351,13 @@ Shared repository works: true
 Plain Java verification: PASS
 ```
 
-Muốn thay adapter thông báo mà không sửa `InvoiceService`:
+To swap the notification adapter without editing `InvoiceService`:
 
 ```bash
 java Main --silent
 ```
 
-Kết quả:
+Output:
 
 ```text
 Invoice: INV-001, total=13200 cents
@@ -365,19 +365,19 @@ Shared repository works: true
 Plain Java verification: PASS
 ```
 
-**Điều cần quan sát:**
+**What to observe:**
 
-1. `InvoiceService` không có `new InMemoryInvoiceRepository()`, `new ConsoleReceiptSender()` hoặc đọc `args`; nó biết ba hợp đồng, tạo đối tượng giá trị `Invoice` để phục vụ nghiệp vụ và thực hiện chuỗi thao tác phát hành.
-2. `compose(args)` là nơi **đọc lựa chọn vận hành**, chọn adapter, tạo service và liên kết các phụ thuộc. Chỉ đổi `ConsoleReceiptSender` thành `SilentReceiptSender` ở đây đã thay đổi hiệu ứng thông báo.
-3. Hai service nhận **cùng một instance** `repository`. Vì thế dữ liệu được `InvoiceService` lưu có thể được `InvoiceQueryService` tra cứu. Nếu mỗi service tự tạo repository trong bộ nhớ riêng, dữ liệu sẽ nằm ở hai kho khác nhau.
-4. Unit test tạo service trực tiếp với `RecordingReceiptSender`; không cần thực thi `compose`, thiết lập biến môi trường hay khởi động framework.
-5. `StandardTaxPolicy` định nghĩa phép tính thuế như một **quy tắc nghiệp vụ minh họa**. Composition root chọn instance của chính sách ấy, không chứa công thức tính thuế.
+1. `InvoiceService` has no `new InMemoryInvoiceRepository()`, no `new ConsoleReceiptSender()`, and does not read `args`; it knows three contracts, creates the `Invoice` value object for business purposes, and runs the issuing sequence.
+2. `compose(args)` is where **operational choices are read**, adapters are selected, services are created, and dependencies are linked. Simply changing `ConsoleReceiptSender` to `SilentReceiptSender` here changes the notification effect.
+3. Both services receive the **exact same `repository` instance**. As a result, data saved by `InvoiceService` can be queried by `InvoiceQueryService`. If each service created its own in-memory repository, data would end up in two separate stores.
+4. The unit test instantiates the service directly with `RecordingReceiptSender`; it does not need to run `compose`, set environment variables, or start a framework.
+5. `StandardTaxPolicy` defines tax calculation as an **illustrative business rule**. The composition root selects an instance of that policy; it does not contain the tax formula.
 
-Ví dụ cố tình nhỏ: `ConsoleReceiptSender` chỉ in dòng thông báo, `SilentReceiptSender` không gửi gì, `InMemoryInvoiceRepository` dùng `LinkedHashMap` và **không được thiết kế cho truy cập đồng thời**. Không nên mặc định dùng các adapter này trong môi trường production. Chúng chỉ phục vụ quan sát ranh giới giữa nghiệp vụ và lắp ghép.
+The example is deliberately small: `ConsoleReceiptSender` only prints a line, `SilentReceiptSender` sends nothing, and `InMemoryInvoiceRepository` uses `LinkedHashMap` and **is not designed for concurrent access**. Do not assume these adapters are suitable for production. They exist solely to show the boundary between business logic and wiring.
 
-## 6. Nên tách các tệp và package như thế nào?
+## 6. How should files and packages be separated?
 
-Trong dự án thực tế, có thể tổ chức các khái niệm của ví dụ thành:
+In a real project, the concepts from the example can be organized into:
 
 ```text
 src/main/java/example/invoicing/
@@ -402,34 +402,34 @@ src/main/java/example/invoicing/
     Application.java
 ```
 
-Đây là **một cách sắp xếp tham khảo**, không phải cấu trúc Java bắt buộc. Hợp đồng được đặt gần **bên cần sử dụng khả năng** đó; trong ví dụ, `InvoiceRepository` là nhu cầu của application service, còn adapter nằm tại hạ tầng. Một hệ thống nhỏ có thể dùng ít package hơn; một hệ thống lớn có thể có module Java riêng cho các ranh giới.
+This is **one reference arrangement**, not a mandatory Java structure. Contracts are placed near **whoever needs that capability**; in the example, `InvoiceRepository` is a need of the application service, while adapters sit in infrastructure. A small system might use fewer packages; a large system might have separate Java modules for boundaries.
 
-Nguyên tắc về hướng phụ thuộc:
+Rules on dependency direction:
 
-- `InvoiceService` có thể import `InvoiceRepository`, `ReceiptSender`, `Invoice` và `TaxPolicy`.
-- Adapter `JdbcInvoiceRepository` có thể implement `InvoiceRepository` và dùng JDBC/SDK.
-- `Main` biết cả service và adapter để nối chúng.
-- **Lớp nghiệp vụ không cần import `JdbcInvoiceRepository`, `SmtpReceiptSender` hoặc container API** chỉ để phát hành một hóa đơn.
+- `InvoiceService` may import `InvoiceRepository`, `ReceiptSender`, `Invoice`, and `TaxPolicy`.
+- The adapter `JdbcInvoiceRepository` may implement `InvoiceRepository` and use JDBC/SDKs.
+- `Main` knows both services and adapters in order to connect them.
+- **Business classes do not need to import `JdbcInvoiceRepository`, `SmtpReceiptSender`, or container APIs** just to issue an invoice.
 
-Lưu ý rằng ranh giới không chỉ nằm ở vị trí thư mục. Nếu `InvoiceRepository` trả về kiểu riêng của một JDBC driver, lớp nghiệp vụ vẫn bị phụ thuộc vào hạ tầng dù interface nằm trong package `application`. Hợp đồng cần mô tả dữ liệu và hành vi phù hợp với người sử dụng.
+Note that boundaries are not just about folder placement. If `InvoiceRepository` returns a type specific to a JDBC driver, the business class remains coupled to infrastructure even if the interface sits in the `application` package. Contracts must describe data and behavior suited to the consumer.
 
-## 7. Composition root là gì, nằm ở đâu?
+## 7. What is a composition root and where does it live?
 
-**Composition root** là điểm gần đầu vào ứng dụng nơi phần lớn object graph được **tạo và lắp ghép**. Trong chương trình console thuần Java, nó thường nằm trong `main` hoặc một hàm được `main` gọi, như `compose(args)`. Trong ứng dụng web, composition root có thể nằm tại mã bootstrap/configuration mà framework dùng khi khởi động.
+The **composition root** is the point near application entry where most of the object graph is **created and wired**. In a plain Java console program, it usually lives in `main` or a function called by `main`, like `compose(args)`. In a web application, the composition root may live in bootstrap/configuration code that the framework runs at startup.
 
-Nó có nhiệm vụ:
+Its jobs are to:
 
-- Đọc và kiểm tra **cấu hình vận hành** cần cho việc khởi động.
-- Chọn implementation phù hợp, tạo dependency và truyền qua constructor.
-- Tái sử dụng hoặc tạo mới đối tượng theo **vòng đời mong muốn**.
-- Tập trung việc quản lý tài nguyên cần đóng hoặc đăng ký cơ chế shutdown khi có yêu cầu.
-- Trả về các **điểm vào của ứng dụng** (use case handler, controller hoặc application facade) đã được lắp ghép hợp lệ.
+- Read and validate **operational configuration** needed for startup.
+- Pick suitable implementations, create dependencies, and pass them via constructors.
+- Reuse or create fresh objects according to the **desired lifecycle**.
+- Centralize closing resources that need cleanup or register shutdown mechanisms when required.
+- Return properly assembled **application entry points** (use case handlers, controllers, or application facades).
 
-### 7.1. Tại sao root được phép biết các lớp cụ thể?
+### 7.1. Why is the root allowed to know concrete classes?
 
-Một ứng dụng rốt cuộc phải chọn **ít nhất một triển khai thực** cho các hợp đồng cần dùng. Nếu đặt trách nhiệm này trong từng service, cùng một quyết định sẽ nằm rải rác khắp hệ thống. Composition root tập trung chúng ở một nơi, để service có thể giữ các hợp đồng ổn định.
+An application must ultimately choose **at least one real implementation** for each contract it uses. If you place this responsibility inside each service, the same decision gets scattered across the system. The composition root centralizes them in one place so services can keep stable contracts.
 
-Root *không cần* tránh `new`. Ngược lại, khởi tạo trực tiếp là công việc bình thường của root:
+The root *does not* need to avoid `new`. On the contrary, direct instantiation is the root's normal job:
 
 ```java
 InvoiceRepository repository = new InMemoryInvoiceRepository();
@@ -438,21 +438,21 @@ InvoiceService service = new InvoiceService(
         new StandardTaxPolicy(), repository, sender);
 ```
 
-Các đối tượng **giá trị miền** như `Invoice` có thể vẫn được tạo bên trong logic nghiệp vụ. Nguyên tắc cần giữ là *nơi sử dụng một dependency không tự quyết định và sở hữu cách tạo dependency hạ tầng đó*; không có lệnh cấm mọi từ khóa `new` trong nghiệp vụ.
+**Domain value** objects like `Invoice` can still be instantiated inside business logic. The principle to preserve is that *the consumer of a dependency does not decide and own how that infrastructure dependency is created*; there is no ban on every `new` keyword in business code.
 
-### 7.2. Lựa chọn cấu hình không đồng nghĩa với lựa chọn chính sách nghiệp vụ
+### 7.2. Configuration selection is not the same as business policy selection
 
-Trong ví dụ, tham số `--silent` chỉ chọn adapter thông báo; `InvoiceService` không biết cờ ấy. Nếu doanh nghiệp có chính sách thuế thay đổi theo quốc gia, loại hàng hoặc thời điểm, cách chọn quy tắc có thể là **một chính sách nghiệp vụ lúc chạy**. Không nên đưa toàn bộ logic ấy vào điều kiện `if` ở `Main` chỉ vì tên gọi “configuration”.
+In the example, the `--silent` flag only picks the notification adapter; `InvoiceService` knows nothing about that flag. If a business has tax policies that vary by country, product category, or date, selecting the rule can be a **runtime business policy**. Do not shove all that logic into an `if` statement in `Main` simply because it is labeled “configuration.”
 
-Composition root có thể cung cấp `TaxPolicy` cho service; bản thân chính sách có thể dùng dữ liệu của hóa đơn và quy tắc miền để tính thuế. Phân biệt **chọn đối tượng lúc khởi động** với **ra quyết định nghiệp vụ cho từng request** giúp giữ ranh giới chính xác.
+The composition root can supply `TaxPolicy` to the service; the policy itself can use invoice data and domain rules to compute tax. Distinguishing **choosing objects at startup** from **making business decisions per request** keeps the boundary accurate.
 
-### 7.3. Có nhất thiết một root vật lý cho mọi chương trình?
+### 7.3. Must there be a single physical root for every program?
 
-Một ứng dụng có thể có nhiều entry point: web server, batch job, command-line tool hoặc worker. Mỗi **đường khởi động** có thể có composition root riêng hoặc gọi chung một hàm bootstrap. Điều quan trọng là **mỗi đường khởi động có một nơi chịu trách nhiệm tạo graph**, chứ không yêu cầu toàn bộ hệ sinh thái nằm trong một tệp `Main.java`.
+An application can have multiple entry points: a web server, a batch job, a command-line tool, or a worker. Each **startup path** can have its own composition root or call a shared bootstrap function. What matters is that **each startup path has one place responsible for building the graph**, not forcing the entire ecosystem into one `Main.java` file.
 
-## 8. Vòng đời, scope và quyền sở hữu tài nguyên khi lắp ghép thủ công
+## 8. Lifecycle, scope, and resource ownership in manual wiring
 
-DI thủ công khiến quyết định chia sẻ đối tượng **lộ rõ bằng câu lệnh tạo và truyền instance**. Ví dụ:
+Manual DI makes object-sharing decisions **explicit through the creation and passing statements**. For example:
 
 ```java
 InvoiceRepository shared = new InMemoryInvoiceRepository();
@@ -460,32 +460,32 @@ InvoiceService invoices = new InvoiceService(policy, shared, sender);
 InvoiceQueryService queries = new InvoiceQueryService(shared);
 ```
 
-Hai service dùng cùng một `shared`. Nếu ứng dụng muốn một repository mới cho từng yêu cầu, nơi lắp ghép hoặc factory phải cố ý tạo instance mới. Không có phép màu nào tự quyết định **singleton**, **per-request**, **transient** hoặc vòng đời của đối tượng.
+Both services use the same `shared`. If the application wants a new repository per request, the wiring point or a factory must intentionally create a new instance. No magic automatically decides **singleton**, **per-request**, **transient**, or object lifecycles.
 
-| Cách dùng | Hành vi trong Java thuần | Cần chú ý |
+| Usage | Plain Java behavior | What to watch out for |
 | --- | --- | --- |
-| Chia sẻ một instance | Root tạo một lần, truyền cho nhiều nơi | Thread-safety, mutable state, thời gian tồn tại |
-| Tạo mỗi lần thao tác | Factory tạo dependency theo từng lượt gọi | Chi phí khởi tạo, ai đóng và quản lý lỗi |
-| Giữ tài nguyên sống lâu | Root tạo client/pool rồi dùng chung | Shutdown, timeout, kết nối rò rỉ |
-| Phụ thuộc có vòng đời ngắn hơn consumer | Sử dụng factory/provider hoặc thiết kế lại luồng cung cấp | Không giữ tham chiếu đã hết hạn, không trộn dữ liệu giữa request |
+| Share one instance | Root creates once, passes to many places | Thread-safety, mutable state, lifetime |
+| Create per operation | Factory creates dependency on each call | Creation cost, who closes and handles errors |
+| Hold long-lived resource | Root creates client/pool and shares it | Shutdown, timeouts, leaked connections |
+| Dependency shorter-lived than consumer | Use a factory/provider or redesign supply flow | Do not retain expired references, do not mix data across requests |
 
-**Ví dụ quyền sở hữu tài nguyên:** nếu root tạo một adapter implement `AutoCloseable` (chẳng hạn client tự quản lý socket), root cần có cơ chế đóng nó khi ứng dụng dừng. Không phải mọi adapter hay `DataSource` đều mặc nhiên có cùng API đóng; hãy dùng đúng hợp đồng vòng đời của thư viện cụ thể. Với `try-with-resources`, tài nguyên sẽ được đóng khi thoát khối:
+**Resource ownership example:** if the root creates an adapter implementing `AutoCloseable` (for example, a client managing its own sockets), the root needs a mechanism to close it when the application stops. Not every adapter or `DataSource` shares the same closing API by default; use the specific library's lifecycle contract. With `try-with-resources`, the resource is closed on exiting the block:
 
 ```java
-// Mã khái niệm: MyCloseableClient là loại AutoCloseable do ta chọn.
+// Conceptual code: MyCloseableClient is an AutoCloseable type of our choice.
 try (MyCloseableClient client = new MyCloseableClient(config)) {
-    // Root lắp adapter dựa vào client và chạy công việc.
+    // Root wires adapters built on client and runs the work.
 }
 ```
 
-Trong ứng dụng dài hạn, scope phải khớp với thời điểm shutdown thực tế, không thể kết thúc ngay sau khi tạo graph. DI container sau này có thể hỗ trợ scope và lifecycle hook, nhưng **chính sách chia sẻ và quyền sở hữu** vẫn là quyết định kiến trúc cần xem xét.
+In a long-running application, the scope must match actual shutdown timing, rather than ending immediately after creating the graph. Later on, a DI container can help with scopes and lifecycle hooks, yet **sharing policy and ownership** remain architectural decisions to examine.
 
-## 9. Testability: kiểm tra nghiệp vụ mà không khởi động hệ thống
+## 9. Testability: testing business logic without booting the system
 
-Vì service chỉ cần các hợp đồng qua constructor, có thể kiểm thử độc lập với mã bootstrap:
+Because the service only needs contracts via its constructor, it can be tested independently of bootstrap code:
 
 ```java
-// Các lớp dưới đây lấy từ ví dụ Main.java ở mục 5.
+// Classes below come from the Main.java example in section 5.
 Main.RecordingReceiptSender recorder = new Main.RecordingReceiptSender();
 Main.InMemoryInvoiceRepository repository =
         new Main.InMemoryInvoiceRepository();
@@ -504,92 +504,92 @@ if (!recorder.calls.equals(java.util.List.of(
 }
 ```
 
-Ở đây, ta kiểm tra phép tính và tương tác gửi biên nhận **không cần** SMTP, cơ sở dữ liệu hay container. Nếu muốn kiểm tra riêng `InvoiceService` mà không phụ thuộc behavior của in-memory adapter, ta còn có thể dùng một fake repository chỉ ghi nhận đối tượng đã lưu.
+Here, we test calculations and receipt-sending interactions **without** SMTP, a database, or a container. If you want to test `InvoiceService` without relying on the in-memory adapter's behavior, you can also use a fake repository that merely records saved objects.
 
-Nhưng một fake có thể không giữ mọi đặc tính của adapter thật (transaction, cạnh tranh dữ liệu, lỗi mạng...). Vì vậy:
+However, a fake may not preserve every property of a real adapter (transactions, data contention, network errors...). Therefore:
 
-- **Unit test** tập trung kiểm tra quy tắc và tương tác của lớp nghiệp vụ.
-- **Contract test** (khi có nhiều adapter) kiểm tra mỗi adapter tuân cùng quy tắc, chẳng hạn `saveNew` phải báo lỗi khi ID đã tồn tại.
-- **Integration test** xác nhận kết nối, mapping, giao dịch và điều kiện vận hành của adapter thật khi cần.
+- **Unit tests** focus on verifying rules and interactions of the business class.
+- **Contract tests** (when there are multiple adapters) verify each adapter follows the same rules, e.g., `saveNew` throws on duplicate IDs.
+- **Integration tests** confirm connections, mappings, transactions, and operational behavior of real adapters when needed.
 
-Cần đặc biệt lưu ý đường lỗi: `issue` lưu hóa đơn **trước** khi gọi `sender.send`. Nếu sender ném exception, hóa đơn có thể đã tồn tại dù caller nhận lỗi. DI giúp tách trách nhiệm, **không tự tạo transaction xuyên qua database và hệ thống thông báo**. Trong ứng dụng thật cần quyết định trạng thái, retry, outbox hoặc chiến lược xử lý phù hợp theo yêu cầu.
+Pay special attention to the failure path: `issue` saves the invoice **before** calling `sender.send`. If the sender throws an exception, the invoice may already exist even though the caller receives an error. DI separates responsibilities; it **does not automatically create a transaction across a database and a notification system**. Real applications need to decide state, retries, outbox, or an appropriate handling strategy per requirements.
 
-## 10. Những cách lắp ghép dễ làm mất ranh giới
+## 10. Wiring practices that easily erode boundaries
 
-| Cách làm | Vì sao gây vấn đề | Hướng thiết kế |
+| Practice | Why it causes problems | Design direction |
 | --- | --- | --- |
-| Service gọi `new JdbcInvoiceRepository(...)` | Nghiệp vụ phải biết adapter và cấu hình | Root tạo adapter và tiêm `InvoiceRepository` |
-| Service gọi `System.getenv(...)` để chọn SMTP hay console | Logic môi trường lọt vào use case | Root đọc cấu hình, tạo sender phù hợp |
-| Service gọi `GlobalContainer.get(ReceiptSender.class)` | Phụ thuộc thực bị ẩn; test phải cấu hình trạng thái toàn cục | Khai báo sender ở constructor |
-| Dồn toàn bộ dependency vào `AppDependencies` chỉ để constructor còn một tham số | Service vẫn có quyền truy cập rộng; ranh giới trách nhiệm không đổi | Tiêm đúng những hợp đồng cần thiết |
-| Root chứa logic tính thuế/giảm giá theo từng đơn hàng | Chính sách nghiệp vụ bị chuyển nhầm vào bootstrap | Root chọn `TaxPolicy`, còn policy xử lý quy tắc |
-| Tạo repository riêng biệt cho hai service cần chia sẻ trạng thái | Dữ liệu tách thành hai kho ngoài ý muốn | Root chia sẻ instance đúng nhu cầu |
-| Giữ dữ liệu của request trong singleton mutable | Request khác có thể đọc/ghi nhầm trạng thái | Truyền dữ liệu theo lần gọi hoặc chọn scope hợp lý |
-| Dùng test double không có trong graph production nhưng coi như kiểm thử đầy đủ | Bỏ sót lỗi adapter thật và wiring thực | Bổ sung kiểm thử khởi tạo/cấu hình và tích hợp khi cần |
+| Service calls `new JdbcInvoiceRepository(...)` | Business logic must know adapters and config | Root creates adapter and injects `InvoiceRepository` |
+| Service calls `System.getenv(...)` to choose SMTP or console | Environment logic leaks into use case | Root reads config and creates appropriate sender |
+| Service calls `GlobalContainer.get(ReceiptSender.class)` | Real dependencies are hidden; tests must configure global state | Declare sender in the constructor |
+| Cramming all dependencies into `AppDependencies` just to keep one constructor parameter | Service still has broad access; responsibility boundaries unchanged | Inject only the contracts actually needed |
+| Root contains per-order tax/discount calculation logic | Business policies mistakenly moved into bootstrap | Root selects `TaxPolicy`, while the policy handles the rules |
+| Creating separate repositories for two services that must share state | Data is unintentionally split into two stores | Root shares the instance as required |
+| Holding per-request data in a mutable singleton | Different requests can read/write each other's state | Pass data per call or pick an appropriate scope |
+| Using test doubles absent from the production graph yet treating them as complete testing | Misses bugs in real adapters and real wiring | Add startup/configuration tests and integration tests where needed |
 
-### Service locator khác gì một composition root?
+### How does a service locator differ from a composition root?
 
-Cả hai đều có thể biết cách tìm hoặc tạo đối tượng, nhưng **vị trí sử dụng** khác nhau. Composition root cung cấp toàn bộ dependency khi tạo service. Service locator được gọi **từ bên trong code nghiệp vụ** khi service đang làm việc, khiến chữ ký constructor không còn phản ánh đầy đủ những gì nó cần.
+Both may know how to find or create objects, yet **where they are used** differs. A composition root supplies all dependencies when constructing the service. A service locator is called **from inside business code** while the service is executing, so the constructor signature no longer reflects everything the service needs.
 
 ```java
-// Minh họa anti-pattern; GlobalContainer không thuộc thư viện Java chuẩn.
+// Anti-pattern illustration; GlobalContainer is not part of the standard Java library.
 void issue(...) {
     ReceiptSender sender = GlobalContainer.get(ReceiptSender.class);
     // ...
 }
 ```
 
-Việc có một registry phục vụ bootstrap không tự động gây vấn đề; vấn đề nảy sinh khi **lớp nghiệp vụ phụ thuộc vào cơ chế tra cứu toàn cục** thay vì được cung cấp collaborator rõ ràng.
+Having a registry to serve bootstrap does not automatically cause trouble; the problem arises when **business classes depend on a global lookup mechanism** instead of being explicitly given collaborators.
 
-### Có nên đưa annotation của framework vào service?
+### Should framework annotations be placed on services?
 
-Một số framework nhận biết `@Inject`, `@Autowired` hoặc tương đương để tạo graph. Chúng là **metadata/cơ chế runtime**, không phải điều kiện để có DI tốt. Khi dùng container, ta vẫn cần quyết định contract, adapter, scope và điểm cấu hình. Constructor injection không annotation trong Java thuần là nền tảng giúp hiểu rõ những quyết định ấy trước khi giao việc lắp ghép cho framework.
+Some frameworks recognize `@Inject`, `@Autowired`, or equivalents to build the graph. Those are **metadata/runtime mechanisms**, not a prerequisite for good DI. When using a container, you still must decide contracts, adapters, scopes, and configuration points. Annotation-free constructor injection in plain Java is the foundation for understanding those decisions before handing assembly off to a framework.
 
-## 11. Chuyển một ứng dụng đang tự tạo dependency sang DI thủ công
+## 11. Migrating an application that creates its own dependencies to manual DI
 
-Có thể thực hiện dần từng ca sử dụng:
+You can migrate incrementally, one use case at a time:
 
-1. **Khoanh vùng một lớp nghiệp vụ đang gắn với hạ tầng.** Đánh dấu các lệnh `new` adapter, truy cập biến môi trường, đọc file cấu hình và gọi service locator.
-2. **Xác định nhu cầu của bên sử dụng.** Thay vì sao chép mọi phương thức SDK, định nghĩa hợp đồng vừa đủ cho logic nghiệp vụ, với đầu vào, đầu ra và quy tắc lỗi rõ ràng.
-3. **Di chuyển việc chọn triển khai ra ngoài.** Tạo một composition root cho đường khởi động hiện tại. Root đọc cấu hình và khởi tạo adapter.
-4. **Thay khởi tạo nội bộ bằng constructor injection.** Service nhận các dependency bắt buộc và kiểm tra giá trị `null`/bất biến khi tạo.
-5. **Lắp graph bằng thứ tự từ dependency lên consumer.** Tạo repository/sender/policy trước, sau đó tạo service và handler sử dụng chúng. Tránh đối tượng vừa khởi tạo đã bị đưa ra ngoài khi chưa hợp lệ.
-6. **Xác định rõ sharing và vòng đời.** Instance nào được dùng chung, instance nào theo request, tài nguyên nào cần đóng? Ghi quyết định vào bootstrap hoặc factory phù hợp.
-7. **Kiểm thử lại logic nghiệp vụ với fake.** Chạy riêng các tình huống thành công, từ chối dữ liệu không hợp lệ và lỗi từ dependency.
-8. **Kiểm tra đường khởi động thực.** Xác nhận bootstrap cung cấp đủ dependency, chọn đúng adapter theo môi trường và cấu hình lỗi gây thất bại sớm, dễ chẩn đoán.
-9. **Chuyển tiếp sang DI container nếu thật sự cần.** Khi graph lớn, container có thể giảm mã lắp ghép lặp lại. Cấu trúc hợp đồng và ranh giới đã thiết kế vẫn giữ nguyên giá trị.
+1. **Isolate a business class coupled to infrastructure.** Mark adapter `new` calls, environment variable reads, config file reads, and service locator calls.
+2. **Identify the consumer's needs.** Instead of copying every SDK method, define contracts tailored to business logic, with clear inputs, outputs, and error rules.
+3. **Move implementation selection outward.** Create a composition root for the current startup path. The root reads config and instantiates adapters.
+4. **Replace internal creation with constructor injection.** The service accepts required dependencies and checks `null`/invariants on creation.
+5. **Wire the graph from dependencies up to consumers.** Create repositories/senders/policies first, then create services and handlers using them. Avoid exposing partially constructed objects externally before they are valid.
+6. **Clarify sharing and lifecycle.** Which instances are shared, which are per-request, which resources need closing? Record the decisions in bootstrap or an appropriate factory.
+7. **Retest business logic with fakes.** Exercise success paths, invalid data rejection, and dependency failure cases separately.
+8. **Verify the real startup path.** Confirm bootstrap supplies all dependencies, picks the right adapter per environment, and fails fast with clear diagnostics on bad config.
+9. **Migrate to a DI container only if truly needed.** When the graph is large, a container can cut repetitive wiring code. The contracts and boundaries you designed retain their value.
 
-Trong quá trình chuyển đổi, **không cần cấm mọi lời gọi `new` trong nghiệp vụ**: tạo entity hoặc value object là bình thường. Nên ưu tiên tách các dependency kết nối hạ tầng, có trạng thái sống lâu hoặc cần thay thế để kiểm thử.
+During migration, **you do not need to ban every `new` call in business code**: creating entities or value objects is normal. Prioritize extracting dependencies that connect to infrastructure, hold long-lived state, or need swapping for tests.
 
-## 12. Tự kiểm tra
+## 12. Self-check
 
-**Tình huống A.** `OrderService` nhận `OrderRepository` qua constructor, nhưng trong `placeOrder` nó gọi `new SmtpNotifier(System.getenv("SMTP_HOST"))`. Lớp này đã tách hoàn toàn phần lắp ghép chưa?
+**Scenario A.** `OrderService` accepts `OrderRepository` via its constructor, yet inside `placeOrder` it calls `new SmtpNotifier(System.getenv("SMTP_HOST"))`. Has this class completely separated assembly?
 
-**Gợi ý:** Chưa. Repository đã được tiêm, còn notifier vẫn được chọn và tạo bên trong service. Nên định nghĩa một hợp đồng thông báo thích hợp, tiêm qua constructor và khởi tạo SMTP adapter ở root.
+**Hint:** No. The repository is injected, while the notifier is still selected and created inside the service. Define an appropriate notification contract, inject it via the constructor, and instantiate the SMTP adapter at the root.
 
-**Tình huống B.** `InvoiceService` và `InvoiceQueryService` đều nhận `InvoiceRepository`. Root tạo **hai** `InMemoryInvoiceRepository` khác nhau rồi truyền lần lượt. Một hóa đơn vừa tạo không tìm thấy ở service truy vấn. Lỗi nằm ở đâu?
+**Scenario B.** Both `InvoiceService` and `InvoiceQueryService` accept `InvoiceRepository`. The root creates **two** different `InMemoryInvoiceRepository` instances and passes one to each. A newly issued invoice cannot be found via the query service. Where is the bug?
 
-**Gợi ý:** Mỗi repository có bản đồ dữ liệu riêng. Nếu hai service phải dùng chung trạng thái, root cần tạo một instance và truyền cùng instance ấy cho cả hai. Cần phân biệt với các repository trỏ đến **cùng cơ sở dữ liệu thật**, nơi việc dùng hai đối tượng adapter khác nhau không nhất thiết tạo hai nguồn dữ liệu khác nhau.
+**Hint:** Each repository has its own internal data map. If both services must share state, the root needs to create one instance and pass that exact instance to both. Contrast this with repositories pointing to the **same real database**, where using two different adapter objects does not necessarily create two separate data sources.
 
-**Tình huống C.** Nhóm chuyển công thức tính thuế vào `Main` để `InvoiceService` chỉ còn gọi repository. Đây có phải cách tách nghiệp vụ khỏi cấu hình đúng không?
+**Scenario C.** A team moves the tax calculation formula into `Main` so `InvoiceService` only has to call the repository. Is this the right way to separate business logic from configuration?
 
-**Gợi ý:** Không. Công thức và chính sách thuế là quyết định nghiệp vụ. Root có thể chọn hoặc tạo `TaxPolicy` theo cấu hình hợp lệ, nhưng nội dung quy tắc cần ở thành phần nghiệp vụ thích hợp.
+**Hint:** No. Tax formulas and policies are business decisions. The root can choose or create a `TaxPolicy` from valid configuration, while the content of the rule belongs in the appropriate business component.
 
-**Tình huống D.** Một component không có annotation nhưng nhận tất cả collaborator qua constructor; `Main` lắp chúng bằng `new`. Có phải là DI không?
+**Scenario D.** A component has no annotations, receives all collaborators through its constructor, and `Main` wires them with `new`. Is this DI?
 
-**Gợi ý:** Có. Đây là **DI thủ công**, không cần container. Có thể đánh giá qua cách hợp đồng được thiết kế, nơi chọn implementation và việc dependency có hiện rõ hay không.
+**Hint:** Yes. This is **manual DI**, with no container needed. You can evaluate it by how contracts are designed, where implementations are chosen, and whether dependencies are made explicit.
 
-**Tình huống E.** `issue` lưu hóa đơn rồi gửi biên nhận; gửi biên nhận thất bại. Chỉ cần đưa sender ra composition root thì có hết bất nhất không?
+**Scenario E.** `issue` saves the invoice and then sends a receipt; sending the receipt fails. Does moving the sender to the composition root eliminate inconsistencies?
 
-**Gợi ý:** Không. Đó là bài toán nhất quán của quy trình nhiều hiệu ứng phụ. Cần chính sách lỗi, trạng thái và cơ chế giao nhận phù hợp; DI không tự thực hiện rollback hoặc retry.
+**Hint:** No. That is a consistency problem for a process with multiple side effects. You need an appropriate error policy, state tracking, and delivery mechanism; DI does not automatically perform rollback or retries.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- **Lớp nghiệp vụ quyết định phải làm gì và theo quy tắc nào; composition root quyết định dùng đối tượng nào và tạo/lắp ghép chúng ra sao.**
-- **Constructor injection** bộc lộ cộng tác viên bắt buộc, cho phép thay adapter mà không phải sửa code nghiệp vụ và hỗ trợ kiểm thử bằng Java thuần.
-- **Hợp đồng tốt** mô tả nhu cầu và quy tắc hành vi của bên sử dụng; interface chỉ là công cụ biểu diễn nó trong Java.
-- **Composition root được phép biết lớp cụ thể và gọi `new`.** Điểm quan trọng là quyết định chọn hạ tầng không bị phân tán vào service.
-- **Đối tượng được tạo và chia sẻ như thế nào là quyết định về vòng đời.** Scope, thread-safety, trạng thái theo request và quyền sở hữu tài nguyên phải được xác định rõ.
-- **DI container tự động hóa lắp ghép, không thay thế thiết kế.** Nắm vững DI thủ công giúp hiểu và chẩn đoán container về sau.
+- **Business classes decide what to do and by which rules; the composition root decides which objects to use and how to create/wire them.**
+- **Constructor injection** reveals required collaborators, allows swapping adapters without modifying business code, and supports testing in plain Java.
+- **Good contracts** describe the consumer's needs and behavioral rules; interfaces are merely the Java tool to express them.
+- **The composition root is allowed to know concrete classes and call `new`.** What matters is that infrastructure selection decisions are not scattered across services.
+- **How objects are created and shared is a lifecycle decision.** Scope, thread-safety, per-request state, and resource ownership must be explicitly defined.
+- **A DI container automates assembly; it does not replace design.** Mastering manual DI helps you understand and diagnose containers later.
 
-Khi thêm một dependency mới, hãy tự hỏi: **“Đây là khả năng lớp nghiệp vụ cần sử dụng, hay là một quyết định về cách ứng dụng khởi tạo và cung cấp khả năng đó?”** Trả lời được câu hỏi này là bước đầu để giữ ranh giới giữa nghiệp vụ và cấu hình lắp ghép rõ ràng.
+Whenever you add a new dependency, ask yourself: **“Is this a capability the business class needs to use, or a decision about how the application initializes and provides that capability?”** Being able to answer that question is the first step toward keeping the boundary between business logic and assembly configuration clear.

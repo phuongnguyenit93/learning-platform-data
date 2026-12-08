@@ -1,75 +1,75 @@
-# Luồng là gì: ngăn xếp riêng và không gian địa chỉ dùng chung
+# What Is a Thread: Private Stack and Shared Address Space
 
-Một **luồng (thread)** là một dòng thực thi bên trong một **tiến trình (process)**. Một tiến trình có thể chỉ có một luồng hoặc có nhiều luồng cùng thực hiện công việc. Các luồng trong cùng tiến trình dùng chung không gian địa chỉ ảo và nhiều tài nguyên của tiến trình, nhưng mỗi luồng có ngữ cảnh CPU và ngăn xếp riêng.
+A **thread** is a stream of execution inside a **process**. A process can have a single thread or multiple threads performing work concurrently. Threads within the same process share the virtual address space and many process resources, but each thread has its own CPU context and private stack.
 
-Hai đặc điểm này giải thích vì sao các luồng có thể trao đổi dữ liệu nhanh qua bộ nhớ, đồng thời cũng giải thích vì sao chương trình đa luồng cần cơ chế đồng bộ. Để hiểu cách hệ điều hành lập lịch, quản lý bộ nhớ và xử lý tranh chấp, trước hết cần phân biệt phần trạng thái thuộc về từng luồng với phần tài nguyên được cả tiến trình chia sẻ.
+These two characteristics explain why threads can exchange data quickly through memory, while also explaining why multithreaded programs need synchronization mechanisms. To understand how the operating system schedules threads, manages memory, and handles contention, we first need to distinguish the state belonging to each individual thread from the resources shared by the entire process.
 
-## 1. Phân biệt tiến trình và luồng
+## 1. Distinguishing Processes and Threads
 
-Tiến trình là môi trường thực thi mà hệ điều hành quản lý. Nó có không gian địa chỉ ảo, mã chương trình, dữ liệu, vùng nhớ cấp phát động và các tài nguyên như tệp đang mở. Luồng là một đường thực thi trong môi trường đó: nó có thể chạy các lệnh của chương trình, gọi hàm, tạm dừng và tiếp tục độc lập với các luồng khác.
+A process is the execution environment managed by the operating system. It has a virtual address space, program code, data, dynamically allocated memory regions, and resources such as open files. A thread is an execution path inside that environment: it can execute program instructions, call functions, pause, and resume independently of other threads.
 
-| Khía cạnh | Tiến trình | Luồng |
+| Aspect | Process | Thread |
 | --- | --- | --- |
-| Vai trò | Môi trường thực thi và sở hữu tài nguyên | Đơn vị thực thi bên trong tiến trình |
-| Không gian địa chỉ | Có không gian địa chỉ ảo riêng | Dùng chung không gian địa chỉ của tiến trình |
-| Ngữ cảnh CPU | Chứa một hoặc nhiều luồng thực thi | Có bộ đếm chương trình và tập thanh ghi riêng khi được hệ điều hành quản lý như một luồng |
-| Ngăn xếp | Mỗi luồng trong tiến trình có ngăn xếp riêng | Có ngăn xếp riêng để lưu trạng thái lời gọi hàm |
-| Trao đổi dữ liệu | Thường cần cơ chế giao tiếp giữa tiến trình | Có thể đọc và ghi trực tiếp vùng nhớ chung |
+| Role | Execution environment and resource owner | Unit of execution inside a process |
+| Address space | Has its own virtual address space | Shares the process's address space |
+| CPU context | Contains one or more execution threads | Has its own program counter and register set when managed by the OS as a thread |
+| Stack | Each thread in the process has its own stack | Has a private stack to store function call state |
+| Data exchange | Usually requires inter-process communication mechanisms | Can read and write shared memory directly |
 
-Hai tiến trình thông thường bị cô lập bởi không gian địa chỉ riêng. Một tiến trình không thể tùy ý đọc vùng nhớ của tiến trình khác; muốn trao đổi dữ liệu, chúng cần cơ chế như pipe, socket hoặc vùng nhớ chia sẻ được thiết lập rõ ràng.
+Two ordinary processes are isolated by their separate virtual address spaces. One process cannot arbitrarily read another process's memory; to exchange data, they need mechanisms such as pipes, sockets, or explicitly configured shared memory.
 
-Các luồng trong cùng tiến trình có thể truy cập những vùng nhớ chung mà tiến trình sở hữu. Vì vậy, chúng thường trao đổi dữ liệu thuận tiện hơn và tránh được một số chi phí giao tiếp giữa tiến trình. Đổi lại, một luồng ghi dữ liệu trong khi luồng khác đang đọc hoặc ghi cùng dữ liệu có thể tạo ra lỗi đồng bộ.
+Threads in the same process can access the shared memory regions owned by the process. Therefore, they typically exchange data more conveniently and avoid some inter-process communication overhead. In return, one thread writing data while another thread is reading or writing the same data can cause synchronization bugs.
 
-## 2. Trạng thái riêng của mỗi luồng
+## 2. Private State of Each Thread
 
-Để có thể tạm dừng rồi tiếp tục đúng vị trí, mỗi luồng cần một **ngữ cảnh thực thi** riêng. Với luồng do hệ điều hành lập lịch, ngữ cảnh này thường bao gồm:
+To be able to pause and later resume at the exact right spot, each thread needs its own **execution context**. For an OS-scheduled thread, this context typically includes:
 
-- **Bộ đếm chương trình (program counter):** xác định lệnh tiếp theo cần thực hiện.
-- **Các thanh ghi CPU:** lưu toán hạng, kết quả trung gian, con trỏ và trạng thái xử lý của luồng.
-- **Con trỏ ngăn xếp (stack pointer):** trỏ đến vị trí hiện tại trong ngăn xếp của luồng.
-- **Ngăn xếp riêng:** lưu thông tin phục vụ các lời gọi hàm và những biến tự động cần có vùng lưu trữ.
-- **Trạng thái và thông tin quản lý luồng:** chẳng hạn trạng thái sẵn sàng, đang chạy hoặc chờ; cách biểu diễn cụ thể tùy hệ điều hành.
+- **Program counter:** identifies the next instruction to execute.
+- **CPU registers:** hold operands, intermediate results, pointers, and the thread's processing state.
+- **Stack pointer:** points to the current position in the thread's stack.
+- **Private stack:** stores information for function calls and automatic variables that require storage.
+- **Thread state and management metadata:** such as ready, running, or waiting state; the exact representation depends on the operating system.
 
-Khi một luồng gọi hàm, chương trình cần lưu thông tin để có thể quay lại nơi gọi sau khi hàm kết thúc. Thông tin đó cùng các dữ liệu phục vụ lời gọi thường được tổ chức thành **khung ngăn xếp (stack frame)**. Một khung có thể chứa địa chỉ quay về, tham số, biến cục bộ và dữ liệu tạm. Trình biên dịch có thể giữ một số biến trong thanh ghi, loại bỏ biến không cần thiết hoặc tối ưu khung ngăn xếp; do đó không nên hiểu rằng mọi biến cục bộ trong mã nguồn luôn tương ứng với một ô nhớ trên stack.
+When a thread calls a function, the program must save information so it can return to the call site after the function finishes. That information, along with call-related data, is usually organized into a **stack frame**. A frame can contain the return address, parameters, local variables, and temporary data. The compiler may keep some variables in registers, eliminate unnecessary variables, or optimize the stack frame; therefore, you should not assume that every local variable in source code always corresponds to a memory slot on the stack.
 
-Mỗi luồng có ngăn xếp riêng để các lời gọi hàm của luồng này không ghi đè khung ngăn xếp của luồng kia. Ví dụ, nếu hai luồng cùng chạy hàm `calculate`, mỗi lần gọi hàm có các biến tự động và trạng thái lời gọi riêng.
+Each thread has its own stack so that function calls in one thread do not overwrite the stack frames of another thread. For example, if two threads both run the `calculate` function, each function call has its own automatic variables and call state.
 
-Ngăn xếp của các luồng thường là những vùng địa chỉ ảo riêng biệt nằm trong cùng không gian địa chỉ của tiến trình. Hướng tăng hoặc giảm địa chỉ của stack phụ thuộc kiến trúc và quy ước hệ thống; chương trình không nên dựa vào một hướng cố định.
+Thread stacks are typically separate virtual address ranges located within the same process address space. Whether the stack grows upward or downward in addresses depends on the architecture and system conventions; programs should not rely on a fixed growth direction.
 
-## 3. Không gian địa chỉ dùng chung
+## 3. Shared Address Space
 
-Không gian địa chỉ ảo mô tả các địa chỉ mà mã chương trình có thể sử dụng. Hệ điều hành và phần cứng bộ nhớ ánh xạ các vùng địa chỉ này tới bộ nhớ vật lý hoặc tới nội dung được nạp từ tệp khi cần.
+The virtual address space describes the addresses that program code can use. The operating system and memory hardware map these address regions to physical memory or to contents loaded from files when needed.
 
-Trong cùng một tiến trình, các luồng thường cùng nhìn thấy những vùng như:
+Within the same process, threads typically see the same regions such as:
 
-- **Mã chương trình và thư viện được ánh xạ:** các luồng có thể thực thi cùng mã lệnh.
-- **Dữ liệu toàn cục và biến `static`:** một vị trí lưu trữ được nhiều luồng truy cập.
-- **Heap:** vùng cấp phát động, thường được dùng để tạo đối tượng có thể được nhiều luồng tham chiếu.
-- **Các vùng nhớ ánh xạ:** ví dụ tệp được ánh xạ vào bộ nhớ hoặc vùng nhớ chia sẻ mà tiến trình đã thiết lập.
+- **Program code and mapped libraries:** threads can execute the same machine instructions.
+- **Global data and `static` variables:** a single storage location accessed by multiple threads.
+- **Heap:** dynamically allocated region, often used to create objects that can be referenced by multiple threads.
+- **Mapped memory regions:** for example, memory-mapped files or shared memory regions established by the process.
 
-Mỗi luồng vẫn sử dụng ngăn xếp riêng và có trạng thái thanh ghi riêng. Ngoài ra, một số hệ thống cung cấp **lưu trữ cục bộ theo luồng (thread-local storage)**: biến có tên dùng chung trong mã nguồn nhưng mỗi luồng có một bản lưu trữ độc lập.
+Each thread still uses its own private stack and has its own register state. In addition, some systems provide **thread-local storage**: a variable with a shared name in source code, where each thread has an independent storage instance.
 
-Sơ đồ dưới đây minh họa quan hệ khái niệm. Các vùng được vẽ cạnh nhau để dễ phân biệt, không thể hiện kích thước, thứ tự địa chỉ hay cách bố trí cụ thể của một hệ điều hành.
+The diagram below illustrates the conceptual relationship. Regions are drawn side by side for clarity and do not represent sizes, address ordering, or the specific layout of any particular operating system.
 
 ```mermaid
 flowchart TB
-    P[Tiến trình P<br/>Một không gian địa chỉ ảo]
-    P --> CODE[Mã chương trình và thư viện<br/>Dùng chung]
-    P --> GLOBAL[Dữ liệu toàn cục và static<br/>Dùng chung]
-    P --> HEAP[Heap và vùng nhớ ánh xạ<br/>Dùng chung]
-    P --> TA[Luồng A]
-    P --> TB[Luồng B]
-    TA --> CA[PC và thanh ghi A<br/>Riêng]
-    TA --> SA[Ngăn xếp A<br/>Riêng]
-    TB --> CB[PC và thanh ghi B<br/>Riêng]
-    TB --> SB[Ngăn xếp B<br/>Riêng]
+    P[Process P<br/>Single virtual address space]
+    P --> CODE[Program code and libraries<br/>Shared]
+    P --> GLOBAL[Global and static data<br/>Shared]
+    P --> HEAP[Heap and mapped memory<br/>Shared]
+    P --> TA[Thread A]
+    P --> TB[Thread B]
+    TA --> CA[PC and registers A<br/>Private]
+    TA --> SA[Stack A<br/>Private]
+    TB --> CB[PC and registers B<br/>Private]
+    TB --> SB[Stack B<br/>Private]
 ```
 
-Điểm cần nhớ là **dùng chung không gian địa chỉ không có nghĩa là dùng chung mọi trạng thái**. Hai luồng có thể cùng đọc một biến toàn cục, nhưng mỗi luồng vẫn có vị trí thực thi và ngăn xếp riêng để theo dõi lời gọi hàm của chính nó.
+The key takeaway is that **sharing an address space does not mean sharing all state**. Two threads can read the same global variable, yet each thread still has its own execution position and private stack to track its own function calls.
 
-## 4. Ví dụ: hai luồng, hai ngăn xếp và một biến chung
+## 4. Example: Two Threads, Two Stacks, and One Shared Variable
 
-Ví dụ C dưới đây tạo hai luồng POSIX. Mỗi luồng tăng biến `local_count` của riêng nó và cùng tăng biến toàn cục `shared_counter`.
+The C example below creates two POSIX threads. Each thread increments its own `local_count` variable and both increment the global `shared_counter` variable.
 
 ```c
 #include <pthread.h>
@@ -96,7 +96,7 @@ static void *worker(void *opaque) {
         pthread_mutex_unlock(&counter_mutex);
     }
 
-    printf("Luồng %d: local_count = %d\n", arg->id, local_count);
+    printf("Thread %d: local_count = %d\n", arg->id, local_count);
     return NULL;
 }
 
@@ -107,7 +107,7 @@ int main(void) {
 
     for (int i = 0; i < 2; ++i) {
         if (pthread_create(&threads[i], NULL, worker, &args[i]) != 0) {
-            fprintf(stderr, "Khong tao duoc luong %d\n", i + 1);
+            fprintf(stderr, "Failed to create thread %d\n", i + 1);
             break;
         }
         ++created;
@@ -126,61 +126,61 @@ int main(void) {
 }
 ```
 
-Có thể biên dịch trên hệ thống hỗ trợ POSIX Threads bằng lệnh:
+On a system supporting POSIX Threads, this can be compiled and run with:
 
 ```bash
 cc -std=c11 -Wall -Wextra -pthread threads.c -o threads
 ./threads
 ```
 
-Kết quả có thể in hai dòng `local_count` theo thứ tự khác nhau vì lịch chạy không cố định. Mỗi dòng sẽ có giá trị `100000`; sau khi cả hai luồng kết thúc, `shared_counter` có giá trị `200000`.
+The output may print the two `local_count` lines in different orders because the execution schedule is not fixed. Each line will have the value `100000`; after both threads finish, `shared_counter` will equal `200000`.
 
-Trong ví dụ:
+In this example:
 
-- `local_count` là biến tự động trong hàm `worker`. Mỗi lần gọi `worker` có khung ngăn xếp riêng, nên hai luồng không tăng cùng một biến `local_count`.
-- `shared_counter` là biến toàn cục. Cả hai luồng truy cập cùng một vị trí trong không gian địa chỉ của tiến trình.
-- `counter_mutex` cũng là trạng thái dùng chung. Mutex bảo đảm mỗi lần chỉ có một luồng thực hiện thao tác tăng biến chung trong vùng được bảo vệ.
-- `args` là mảng cục bộ trong `main`. Chương trình truyền địa chỉ từng phần tử cho luồng tương ứng và chỉ kết thúc `main` sau khi đã `pthread_join` các luồng được tạo thành công. Vì vậy, vùng nhớ chứa đối số còn tồn tại trong suốt thời gian luồng sử dụng nó.
+- `local_count` is an automatic variable in `worker`. Each invocation of `worker` has its own stack frame, so the two threads do not increment the same `local_count` variable.
+- `shared_counter` is a global variable. Both threads access the same location in the process's address space.
+- `counter_mutex` is also shared state. The mutex ensures that only one thread at a time increments the shared variable inside the protected region.
+- `args` is a local array in `main`. The program passes the address of each element to the corresponding thread and does not exit `main` until it has called `pthread_join` on all successfully created threads. Thus, the memory holding the arguments remains valid for the entire time the threads use it.
 
-Nếu bỏ hai thao tác khóa và mở khóa mutex, hai luồng có thể cùng đọc rồi ghi `shared_counter` mà không có đồng bộ. Trong C, truy cập xung đột như vậy tạo ra **data race** và hành vi của chương trình không được bảo đảm; kết quả có thể khác `200000`. Việc biến nằm trong vùng nhớ dùng chung không tự làm cho thao tác tăng trở thành nguyên tử.
+If you remove the mutex lock and unlock operations, the two threads can concurrently read and write `shared_counter` without synchronization. In C, such conflicting accesses create a **data race** and the program's behavior is undefined; the result may differ from `200000`. Being in shared memory does not automatically make an increment operation atomic.
 
-## 5. Dùng chung bộ nhớ cần đồng bộ
+## 5. Sharing Memory Requires Synchronization
 
-Khi nhiều luồng đọc và ghi cùng một dữ liệu, chương trình phải xác định cách phối hợp. Một số cơ chế thường gặp là:
+When multiple threads read and write the same data, the program must define how they coordinate. Common mechanisms include:
 
-- **Mutex:** bảo vệ một vùng tới hạn để các luồng không đồng thời thực hiện phần cập nhật cần loại trừ lẫn nhau.
-- **Biến nguyên tử (atomic):** hỗ trợ những thao tác đọc, ghi hoặc cập nhật có tính nguyên tử theo mô hình bộ nhớ của ngôn ngữ.
-- **Condition variable:** cho phép luồng chờ đến khi một điều kiện liên quan đến dữ liệu chung được thỏa mãn.
-- **Join hoặc cơ chế hoàn tất tương đương:** giúp một luồng chờ luồng khác kết thúc trước khi sử dụng kết quả hoặc giải phóng dữ liệu mà luồng đó cần.
+- **Mutex:** protects a critical section so threads do not simultaneously perform updates that require mutual exclusion.
+- **Atomic variables:** support read, write, or update operations that are atomic according to the language's memory model.
+- **Condition variable:** allows a thread to wait until a condition involving shared data is satisfied.
+- **Join or equivalent completion mechanism:** allows one thread to wait for another thread to finish before using its results or freeing data it needed.
 
-Chọn cơ chế dựa trên quan hệ giữa các thao tác, không chỉ dựa trên việc một biến có được khai báo là toàn cục hay không. Một biến heap được chia sẻ qua con trỏ cũng cần đồng bộ như biến toàn cục. Ngược lại, một đối tượng được nhiều luồng đọc nhưng không ai thay đổi có thể không cần khóa, nếu vòng đời và cách công bố đối tượng được quản lý đúng.
+Choose a mechanism based on the relationship between operations, not merely on whether a variable is declared global. A heap variable shared via a pointer needs synchronization just as much as a global variable. Conversely, an object read by multiple threads but modified by none may not need a lock, provided its lifetime and publication are properly managed.
 
-Từ khóa `volatile` không thay thế mutex hoặc atomic trong lập trình đa luồng C/C++. Nó không tự bảo đảm thao tác nguyên tử và không thiết lập quan hệ đồng bộ giữa các luồng.
+The `volatile` keyword does not replace a mutex or atomics in multithreaded C/C++ programming. It does not guarantee atomic operations by itself and does not establish synchronization relationships between threads.
 
-## 6. Những hiểu nhầm thường gặp
+## 6. Common Misconceptions
 
-**“Mỗi luồng có stack riêng nên không thể truy cập dữ liệu của luồng khác.”** Không đúng. Các stack nằm trong cùng không gian địa chỉ tiến trình. Nếu một luồng có con trỏ hợp lệ tới vùng stack của luồng khác, về mặt địa chỉ nó có thể truy cập vùng đó. Tuy nhiên, việc truy cập còn phụ thuộc quyền bảo vệ bộ nhớ và quan trọng hơn là vòng đời của dữ liệu. Stack riêng không phải ranh giới bảo mật giữa các luồng.
+**"Each thread has its own stack, so it cannot access another thread's data."** Incorrect. All stacks reside in the same process address space. If one thread holds a valid pointer to another thread's stack region, it can access that region by address. However, access still depends on memory protection permissions and, more importantly, the lifetime of the data. A private stack is not a security boundary between threads.
 
-**“Biến cục bộ luôn riêng tư.”** Biến tự động trong một lần gọi hàm thường có vùng lưu trữ riêng cho lần gọi đó. Nhưng biến cục bộ khai báo `static` có thời gian lưu trữ suốt chương trình và được các lần gọi hàm chia sẻ. Một biến cục bộ cũng có thể chứa con trỏ trỏ tới đối tượng heap dùng chung.
+**"Local variables are always private."** An automatic variable in a single function invocation typically has storage private to that invocation. However, a local variable declared `static` has static storage duration for the lifetime of the program and is shared across function calls. A local variable can also hold a pointer to a shared heap object.
 
-**“Truyền con trỏ là chuyển dữ liệu sang stack của luồng nhận.”** Không đúng. Truyền con trỏ chỉ chuyển địa chỉ. Đối tượng mà con trỏ trỏ tới vẫn nằm ở vùng nhớ ban đầu. Nhiều luồng có thể cùng giữ con trỏ tới một đối tượng heap, hoặc một luồng có thể nhận con trỏ tới biến trên stack của luồng khác.
+**"Passing a pointer transfers the data to the receiving thread's stack."** Incorrect. Passing a pointer only passes an address. The object the pointer refers to remains in its original memory location. Multiple threads can hold pointers to the same heap object, or a thread can receive a pointer to a variable on another thread's stack.
 
-**“Có thể trả về địa chỉ biến cục bộ để luồng khác dùng.”** Không an toàn. Khi hàm kết thúc, thời gian sống của biến tự động trong khung ngăn xếp đó kết thúc. Con trỏ còn lại không làm vùng nhớ tiếp tục hợp lệ. Hãy dùng vùng nhớ có vòng đời đủ dài, chẳng hạn đối tượng được cấp phát động hoặc vùng kết quả do bên gọi sở hữu; đồng thời quy định rõ luồng nào chịu trách nhiệm giải phóng.
+**"It is safe to return the address of a local variable for another thread to use."** Unsafe. When a function returns, the lifetime of automatic variables in that stack frame ends. The remaining pointer does not keep that memory valid. Use memory with a sufficiently long lifetime, such as a dynamically allocated object or a result buffer owned by the caller, while clearly defining which thread is responsible for freeing it.
 
-**“Tạo thêm luồng không tốn nhiều bộ nhớ vì chúng dùng chung địa chỉ.”** Mỗi luồng vẫn cần stack và thông tin quản lý riêng. Nếu tạo nhiều luồng, tổng bộ nhớ dành cho stack có thể đáng kể. Stack quá nhỏ có thể gây tràn stack; stack quá lớn hoặc quá nhiều luồng cũng làm tăng mức tiêu thụ tài nguyên.
+**"Creating more threads does not use much memory because they share an address space."** Each thread still needs its own stack and management structures. If many threads are created, the total memory reserved for stacks can be significant. A stack that is too small can cause stack overflow; stacks that are too large or too many threads also increase resource consumption.
 
-## 7. Liên hệ với lập lịch của hệ điều hành
+## 7. Connection to Operating System Scheduling
 
-Với mô hình luồng nhân, hệ điều hành có thể đưa từng luồng vào hàng đợi sẵn sàng và chọn luồng để chạy trên CPU. Khi chuyển từ luồng này sang luồng khác, hệ điều hành lưu ngữ cảnh CPU của luồng đang chạy và khôi phục ngữ cảnh của luồng tiếp theo. Nhờ có bộ đếm chương trình, thanh ghi và stack pointer riêng, mỗi luồng có thể tiếp tục từ trạng thái trước đó.
+In a kernel-level thread model, the operating system can place individual threads on a ready queue and select threads to run on a CPU. When switching from one thread to another, the operating system saves the CPU context of the currently running thread and restores the context of the next thread. Because each thread has its own program counter, registers, and stack pointer, it can resume from its previous state.
 
-Các luồng trong cùng tiến trình chia sẻ không gian địa chỉ, nên khi chuyển luồng, hệ điều hành thường không cần tạo một không gian địa chỉ tiến trình mới. Tuy vậy, chuyển ngữ cảnh vẫn có chi phí quản lý và có thể ảnh hưởng cache, bộ nhớ và hiệu năng. Ngoài ra, nhiều luồng cùng sẵn sàng chạy chỉ có thể thực sự chạy đồng thời trên nhiều lõi CPU; trên một lõi, chúng luân phiên sử dụng CPU theo quyết định lập lịch.
+Threads in the same process share an address space, so when switching between them, the operating system generally does not need to switch to a new process address space. Even so, context switching still incurs management overhead and can affect caches, memory, and performance. Moreover, multiple ready threads can only truly run simultaneously across multiple CPU cores; on a single core, they take turns using the CPU according to scheduling decisions.
 
-Một số môi trường chạy còn có luồng người dùng do runtime quản lý và ánh xạ chúng lên một hoặc nhiều luồng hệ điều hành. Cách ánh xạ ảnh hưởng đến việc luồng nào được hệ điều hành trực tiếp lập lịch, nhưng nguyên tắc về dữ liệu dùng chung và đồng bộ vẫn cần được xem xét trong phạm vi các luồng có thể truy cập cùng vùng nhớ.
+Some runtime environments also provide user-level threads managed by the runtime and mapped onto one or more OS threads. The mapping affects which threads the OS schedules directly, yet the principles regarding shared data and synchronization still apply within the scope of threads that can access the same memory.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Tiến trình cung cấp môi trường và tài nguyên; luồng là một dòng thực thi bên trong tiến trình.
-- Mỗi luồng có ngữ cảnh CPU và ngăn xếp riêng để theo dõi vị trí thực thi, lời gọi hàm và dữ liệu cục bộ.
-- Các luồng cùng tiến trình dùng chung không gian địa chỉ, bao gồm mã chương trình, dữ liệu toàn cục, heap và những vùng nhớ được ánh xạ.
-- Ngăn xếp riêng không tạo ra sự cô lập bộ nhớ giữa các luồng. Con trỏ có thể cho phép một luồng truy cập dữ liệu do luồng khác sở hữu, miễn là địa chỉ và vòng đời còn hợp lệ.
-- Dữ liệu có thể được nhiều luồng thay đổi cần một quy tắc đồng bộ rõ ràng để tránh data race và lỗi thứ tự thực thi.
+- A process provides the environment and resources; a thread is an execution stream inside a process.
+- Each thread has its own CPU context and private stack to track execution position, function calls, and local data.
+- Threads in the same process share an address space, including program code, global data, the heap, and mapped memory regions.
+- A private stack does not create memory isolation between threads. Pointers can allow one thread to access data owned by another thread, as long as the address and lifetime remain valid.
+- Data that can be modified by multiple threads requires a clear synchronization rule to avoid data races and ordering bugs.

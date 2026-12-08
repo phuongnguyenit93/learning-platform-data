@@ -1,59 +1,59 @@
-# Thiết kế tài khoản cho môi trường phát triển, kiểm thử và sản xuất
+# Account Design for Development, Testing, and Production Environments
 
-## 1. Vì sao cấu trúc tài khoản là quyết định kiến trúc?
+## 1. Why Is Account Structure an Architectural Decision?
 
-Trên Alibaba Cloud, tài khoản không chỉ là nơi đăng nhập để tạo máy ảo. Tài khoản còn là một **ranh giới quản trị** liên quan đến quyền truy cập, tài nguyên, quota, hóa đơn, nhật ký hoạt động và phạm vi ảnh hưởng khi xảy ra lỗi. Nếu để ứng dụng thử nghiệm, kiểm thử và sản xuất dùng chung một tài khoản mà không có thiết kế chặt chẽ, một thao tác sai có thể ảnh hưởng đến dữ liệu hoặc hệ thống phục vụ khách hàng.
+On Alibaba Cloud, an account is not merely a place to log in and create virtual machines. An account is also a **governance boundary** tied to access permissions, resources, quotas, billing, activity logs, and the blast radius when failures occur. If development, testing, and production applications share a single account without strict design, a single mistake can affect customer-facing data or systems.
 
-Ví dụ: lập trình viên chạy script dọn tài nguyên đã hết hạn. Nếu cùng credential có quyền xóa database ở mọi môi trường và script chọn nhầm region, sự cố có thể ảnh hưởng trực tiếp đến production. Tổ chức tài khoản hợp lý giúp hạn chế **blast radius** (phạm vi ảnh hưởng), làm rõ ai được làm gì, dễ phân bổ chi phí và giảm khả năng nhầm lẫn giữa môi trường.
+For example, a developer runs a cleanup script for expired resources. If the same credentials have permission to delete databases across all environments and the script targets the wrong region, the incident can directly impact production. Proper account organization limits the **blast radius**, clarifies who can do what, simplifies cost allocation, and reduces the chance of mixing up environments.
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng và vận hành ứng dụng trên Alibaba Cloud qua các dịch vụ tài khoản, phân quyền, VPC, ECS, OSS, cơ sở dữ liệu, container, serverless và tích hợp sự kiện. Bài thuộc chương **Tài khoản và quản trị tài nguyên** này tập trung vào cách phân chia tài khoản để hỗ trợ hạ tầng **an toàn, mở rộng được, quan sát được và kiểm soát chi phí được** trong cả chu kỳ phát triển phần mềm.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners build and operate applications on Alibaba Cloud across account, authorization, VPC, ECS, OSS, database, container, serverless, and event integration services. This lesson in the **Accounts and Resource Governance** chapter focuses on how to partition accounts to support infrastructure that is **secure, scalable, observable, and cost-controlled** throughout the software development lifecycle.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **Alibaba Cloud account**, **RAM identity**, **Resource Directory**, **resource group** và **tag**.
-- Đề xuất mô hình account cho development (dev), testing/staging (test) và production (prod), lý giải các đánh đổi.
-- Thiết kế đường truy cập của con người và CI/CD vào đúng môi trường theo nguyên tắc ít quyền nhất.
-- Tách mạng, dữ liệu, secret, nhật ký và hóa đơn theo ranh giới phù hợp.
-- Mô tả quy trình mở tài khoản, đưa vào vận hành, rà soát và thu hồi tài nguyên.
+- Distinguish **Alibaba Cloud account**, **RAM identity**, **Resource Directory**, **resource group**, and **tag**.
+- Propose account models for development (dev), testing/staging (test), and production (prod), and explain the trade-offs.
+- Design human and CI/CD access paths into the right environment following least privilege.
+- Isolate networking, data, secrets, logs, and billing across appropriate boundaries.
+- Describe procedures for provisioning accounts, onboarding to operations, reviewing, and decommissioning resources.
 
-## 2. Hiểu đúng các đơn vị quản trị
+## 2. Understanding Governance Units Correctly
 
-Các khái niệm dưới đây khác nhau về phạm vi. Không thể thay một ranh giới tài khoản bằng tag hoặc resource group rồi mặc định đạt mức cô lập tương đương.
+The concepts below differ in scope. You cannot replace an account boundary with tags or resource groups and assume equivalent isolation.
 
-| Khái niệm | Vai trò chính | Có tạo ranh giới tài khoản độc lập? | Ví dụ |
+| Concept | Primary role | Creates an independent account boundary? | Example |
 |---|---|---|---|
-| **Alibaba Cloud account** | Chủ thể sở hữu/quản lý tài nguyên, cấu hình và quyền trong phạm vi account | **Có** | `app-prod` |
-| **RAM user / RAM role / RAM policy** | Danh tính, ủy quyền và chính sách truy cập | Không; nằm trong cơ chế truy cập account | Role cho pipeline deploy production |
-| **Resource Directory (RD)** | Tổ chức nhiều tài khoản theo cây quản trị, hỗ trợ kiểm soát tập trung | Quản lý các account độc lập, không gộp chúng thành một | Folder `Workloads/Production` |
-| **Resource group** | Gom tài nguyên được hỗ trợ trong **một** account để quản lý, lọc, phân quyền hoặc phân bổ | Không | Nhóm `shop-payments` trong account prod |
-| **Tag** | Gắn metadata dạng key/value vào tài nguyên hỗ trợ tag | Không | `environment=prod`, `owner=commerce` |
-| **Region / zone** | Phạm vi địa lý và vị trí hạ tầng | Không thay thế ranh giới account | Chọn region gần người dùng, nhiều zone cho HA |
-| **VPC / vSwitch** | Phân tách mạng, subnet và đường kết nối | Là ranh giới mạng, không tự tạo account mới | VPC riêng của production |
+| **Alibaba Cloud account** | Entity owning/managing resources, configurations, and permissions within the account scope | **Yes** | `app-prod` |
+| **RAM user / RAM role / RAM policy** | Identities, delegation, and access policies | No; operates within account access control | Role for production deploy pipeline |
+| **Resource Directory (RD)** | Organizes multiple accounts into a governance tree supporting centralized controls | Manages independent accounts, does not merge them into one | Folder `Workloads/Production` |
+| **Resource group** | Groups supported resources inside **one** account for management, filtering, authorization, or allocation | No | Group `shop-payments` in prod account |
+| **Tag** | Attaches key/value metadata to tag-supported resources | No | `environment=prod`, `owner=commerce` |
+| **Region / zone** | Geographic scope and infrastructure location | Does not replace an account boundary | Choose region near users, multi-zone for HA |
+| **VPC / vSwitch** | Network segmentation, subnets, and routing paths | Is a network boundary, does not create a new account | Dedicated production VPC |
 
-**RAM user** là danh tính được tạo bên trong account, không phải một Alibaba Cloud account độc lập. **RAM role** thường được dùng để nhận quyền tạm thời khi được assume bởi một chủ thể hợp lệ, chẳng hạn workload, nhân sự hoặc pipeline. Việc dùng role và token ngắn hạn có thể giảm nguy cơ lộ khóa truy cập cố định.
+A **RAM user** is an identity created inside an account, not an independent Alibaba Cloud account. A **RAM role** is typically used to obtain temporary permissions when assumed by an eligible principal, such as a workload, person, or pipeline. Using roles and short-lived tokens reduces the risk of exposing static access keys.
 
-**Resource Directory** có vai trò tổ chức và quản lý nhiều account, thường có management account, các folder và member account. Một số năng lực quản trị tập trung như control policy, phân quyền truy cập tập trung, tài chính tập trung hay tổng hợp nhật ký phụ thuộc khả năng hỗ trợ, cấu hình, quyền và điều kiện sử dụng của tổ chức. **Control policy không tự cấp quyền truy cập**: một hành động vẫn cần được RAM cho phép và phải qua các lớp kiểm soát liên quan.
+**Resource Directory** organizes and manages multiple accounts, typically comprising a management account, folders, and member accounts. Centralized governance capabilities such as control policies, centralized access assignment, consolidated finance, or log aggregation depend on service support, configuration, permissions, and organizational prerequisites. **A control policy does not grant access on its own**: an action still must be allowed by RAM and pass relevant control layers.
 
-## 3. Phân biệt môi trường dev, test và prod
+## 3. Distinguishing Dev, Test, and Prod Environments
 
-Mỗi môi trường phục vụ mục đích khác nhau; điều này phải thể hiện ở tài khoản, quyền, dữ liệu, ngân sách và quy trình thay đổi.
+Each environment serves a different purpose; this must be reflected in accounts, permissions, data, budgets, and change processes.
 
-| Tiêu chí | Development (dev) | Testing/Staging (test) | Production (prod) |
+| Criterion | Development (dev) | Testing/Staging (test) | Production (prod) |
 |---|---|---|---|
-| Mục tiêu | Phát triển tính năng, thử nghiệm nhanh | Kiểm thử tích hợp, hồi quy, hiệu năng và phát hành | Phục vụ người dùng và dữ liệu nghiệp vụ thật |
-| Độ ổn định | Có thể reset theo kế hoạch | Cần ổn định trong đợt test | SLO và khả năng phục hồi rõ ràng |
-| Dữ liệu | Giả lập hoặc dữ liệu đã loại thông tin nhạy cảm | Bộ dữ liệu kiểm thử đại diện, đã khử định danh khi lấy từ nguồn thật | Dữ liệu thật, chính sách bảo vệ và lưu giữ nghiêm ngặt |
-| Quyền thao tác | Lập trình viên tương đối linh hoạt trong phạm vi dự án | Nhóm QA và pipeline theo vai trò | Deploy qua pipeline được kiểm soát; truy cập tay rất hạn chế |
-| Thay đổi hạ tầng | Thường xuyên, tự động, có hạn mức | Theo kế hoạch test/release | Review, phê duyệt và có phương án rollback |
-| Sao lưu, khôi phục | Theo giá trị dữ liệu thử nghiệm | Theo yêu cầu tái hiện lỗi và phép thử | RPO/RTO, backup, thử phục hồi và trách nhiệm trực vận hành |
-| Chi phí | Giới hạn thấp, dọn tài nguyên ngắn hạn | Giới hạn theo chiến dịch test | Ngân sách, dự báo công suất, tối ưu có xét SLO |
-| Quan sát | Lỗi ứng dụng và tiến độ phát triển | Tính đúng đắn, kết quả test, test performance | SLO, cảnh báo 24/7 theo mức độ cam kết và audit |
+| Goal | Feature development, rapid experimentation | Integration, regression, performance, and release testing | Serving real users and business data |
+| Stability | Can be reset on schedule | Must remain stable during test cycles | Clear SLOs and recoverability |
+| Data | Synthetic or scrubbed of sensitive info | Representative test datasets, anonymized if sourced from prod | Real data with strict protection and retention policies |
+| Operational permissions | Developers relatively flexible within project scope | QA team and pipelines by role | Deploy via controlled pipelines; manual access heavily restricted |
+| Infrastructure changes | Frequent, automated, capped by quotas | Aligned with test/release schedule | Reviewed, approved, with rollback plan |
+| Backup, recovery | Based on test data value | Based on bug reproduction and test needs | RPO/RTO, backups, restore drills, and on-call accountability |
+| Cost | Low cap, short-lived resource cleanup | Capped per test campaign | Budgeted, capacity-forecasted, optimized considering SLOs |
+| Observability | Application errors and development progress | Correctness, test results, performance tests | SLOs, 24/7 alerting per SLA, and auditing |
 
-**Staging** có thể là một môi trường riêng với testing tổng hợp nếu sản phẩm đủ lớn. Với đội ngũ nhỏ, có thể dùng cùng account `test` nhưng chia VPC/resource group, dữ liệu và quy trình rõ ràng. Khi test tải lớn có khả năng ảnh hưởng đến kiểm thử chấp nhận, nên cân nhắc thêm account chuyên biệt.
+**Staging** can be a separate environment from general testing if the product is large enough. Smaller teams may share the `test` account while clearly separating VPCs/resource groups, data, and workflows. When heavy load testing risks interfering with acceptance testing, consider adding a dedicated account.
 
-## 4. Ba mô hình phân chia tài khoản
+## 4. Three Account Partitioning Models
 
-### 4.1. Một account cho tất cả môi trường
+### 4.1. One Account for All Environments
 
 ```text
 alibaba-cloud-account
@@ -62,9 +62,9 @@ alibaba-cloud-account
   └── resource-group: prod
 ```
 
-Mô hình này đơn giản khi thử nghiệm, dạy học hoặc làm POC ngắn hạn. Tuy nhiên, quota của nhiều dịch vụ, bối cảnh IAM, người quản trị, cách tra cứu tài nguyên và rủi ro cấu hình bị gom trong cùng account. Resource group và tag hỗ trợ tổ chức, nhưng **không ngăn một principal có quyền rộng thao tác xuyên các môi trường**. Nếu có dữ liệu người dùng hoặc workload sản xuất có yêu cầu độ tin cậy, tránh xem đây là cấu trúc mặc định.
+This model is simple for experiments, classroom labs, or short-lived POCs. However, many service quotas, IAM context, administrators, resource lookups, and configuration risks are concentrated in the same account. Resource groups and tags help with organization, but **do not prevent a broadly privileged principal from operating across environments**. If user data or production workloads have reliability requirements, avoid treating this as the default structure.
 
-### 4.2. Một account cho mỗi môi trường
+### 4.2. One Account per Environment
 
 ```text
 org-management-account
@@ -73,22 +73,22 @@ org-management-account
   └── app-prod-account
 ```
 
-Đây là **điểm khởi đầu đề xuất cho một ứng dụng kinh doanh**:
+This is the **recommended starting point for a business application**:
 
-- Cách ly tài nguyên, IAM, cấu hình và chi phí tương đối rõ ràng.
-- Tách credential và pipeline deploy theo từng account; giảm nguy cơ script trên dev sửa production.
-- Có thể thiết lập bảo mật, quota, ngân sách và chính sách thay đổi khác nhau.
-- Dễ theo dõi account nào đang chịu một lỗi hoặc phát sinh chi phí.
+- Relatively clear isolation of resources, IAM, configurations, and costs.
+- Credentials and deployment pipelines are separated per account, reducing the risk of a dev script modifying production.
+- Different security baselines, quotas, budgets, and change policies can be enforced.
+- Easy to identify which account is experiencing an error or incurring costs.
 
-Đổi lại, cần quản trị nhiều account, thiết lập mạng/dịch vụ lặp lại có kiểm soát và tổ chức cơ chế truy cập tập trung. Account độc lập không bảo đảm cách ly tuyệt đối nếu vẫn cấp role rộng cho cùng một danh tính hoặc chủ động nối mạng giữa các môi trường.
+In return, you must manage multiple accounts, replicate network/service setups in a controlled manner, and organize centralized access mechanisms. Independent accounts do not guarantee absolute isolation if broad roles are still granted to the same identity or environments are needlessly interconnected over the network.
 
-### 4.3. Mô hình nhiều account theo chức năng và môi trường
+### 4.3. Multi-Account Model by Function and Environment
 
-Với hệ thống lớn hơn, bổ sung account chuyên dụng cho bảo mật, log và tài nguyên chia sẻ:
+For larger systems, add dedicated accounts for security, logging, and shared resources:
 
 ```text
 Resource Directory
-  ├── Management account  (quản trị tổ chức, quyền kiểm soát cao)
+  ├── Management account  (org governance, high control)
   ├── Security folder
   │   ├── security-operations-account
   │   └── audit-logs-account
@@ -102,66 +102,66 @@ Resource Directory
           └── shop-prod-account
 ```
 
-Không nhất thiết phải mở đủ số account như ví dụ. Chỉ bổ sung account khi có lý do cụ thể: đội bảo mật cần độc lập với đội ứng dụng, nhiều team cần dùng chung hệ thống build, hoặc cần tách chi phí và quyền theo sản phẩm. Mỗi account tăng công sức quản trị, kết nối, báo cáo và xử lý sự cố.
+You do not need to open as many accounts as in the example right away. Add accounts only for concrete reasons: the security team needs independence from application teams, multiple teams share a build system, or costs and permissions must be separated by product. Each account adds administrative, connectivity, reporting, and incident-handling overhead.
 
-### 4.4. Quy tắc chọn mô hình
+### 4.4. Rules for Selecting a Model
 
-| Điều kiện | Gợi ý | Lý do |
+| Condition | Suggestion | Reason |
 |---|---|---|
-Lớp học/POC không dùng dữ liệu thật | Có thể dùng một account sandbox có quota, ngân sách và thời hạn xóa | Đơn giản, rẻ, dễ dọn |
-Sản phẩm thật, một team | Ít nhất tách account dev, test, prod | Ranh giới vận hành rõ hơn với độ phức tạp vừa phải |
-Nhiều ứng dụng và nhiều nhóm phát triển | Account theo workload + môi trường; tổ chức bằng RD | Quyền sở hữu, cost center và blast radius minh bạch |
-Cần quản lý log/an ninh độc lập | Bổ sung account bảo mật/audit | Hạn chế khả năng người vận hành workload xóa dấu vết |
-Có nhiều region hoặc yêu cầu DR | Xem xét account, network và dữ liệu ở cấp region và kịch bản sự cố | Tách account không tự tạo phương án disaster recovery |
+| Classroom/POC without real data | A single sandbox account with quotas, budget, and deletion deadline may suffice | Simple, inexpensive, easy to clean up |
+| Real product, single team | At least separate dev, test, and prod accounts | Clearer operational boundaries with moderate complexity |
+| Multiple applications and dev teams | Accounts by workload + environment; organized via RD | Transparent ownership, cost centers, and blast radius |
+| Independent security/log management needed | Add security/audit account | Limits ability of workload operators to erase audit trails |
+| Multiple regions or DR requirements | Evaluate accounts, networks, and data at regional and incident-scenario levels | Separating accounts does not automatically create disaster recovery |
 
-## 5. Thiết kế cây Resource Directory và quyền sở hữu
+## 5. Designing the Resource Directory Tree and Ownership
 
-Một cấu trúc Resource Directory tốt phản ánh **ai chịu trách nhiệm, chính sách nào áp dụng và rủi ro nào cần tách**. Tên account nên ngắn, phân biệt được sản phẩm, môi trường và mục đích. Ví dụ: `commerce-dev`, `commerce-test`, `commerce-prod`, `platform-logging`.
+A good Resource Directory structure reflects **who is accountable, which policies apply, and which risks need isolation**. Account names should be short and distinguish product, environment, and purpose—for example: `commerce-dev`, `commerce-test`, `commerce-prod`, `platform-logging`.
 
-Đối với mỗi account, cần có hồ sơ tối thiểu:
+For each account, maintain a minimum profile:
 
-| Trường | Ví dụ minh họa | Ý nghĩa |
+| Field | Illustrative example | Meaning |
 |---|---|---|
-Account alias/ID | `commerce-prod` / ID lưu trong kho cấu hình được kiểm soát | Định danh đích của pipeline và báo cáo |
-Business owner | Chủ sản phẩm Commerce | Người chấp nhận chi phí và mức rủi ro |
-Technical owner | Nhóm Platform | Quản trị hạ tầng và xử lý sự cố |
-Environment | `prod` | Quy tắc change/review và bảo vệ dữ liệu |
-Cost center | `CC-COMMERCE` | Phân bổ chi phí |
-Allowed regions | Danh sách region đã phê duyệt | Dữ liệu, latency và chi phí |
-Recovery target | RPO/RTO đã thống nhất | Điều kiện lựa chọn dịch vụ/backup |
-Logging destination | Account và nơi lưu log được kiểm soát | Điều tra sự cố và audit |
-Escalation | Kênh trực ứng cứu có owner | Không bỏ sót cảnh báo |
+| Account alias/ID | `commerce-prod` / ID stored in controlled config repo | Target identifier for pipelines and reports |
+| Business owner | Commerce product owner | Accepts costs and risk levels |
+| Technical owner | Platform team | Administers infrastructure and handles incidents |
+| Environment | `prod` | Change/review rules and data protection level |
+| Cost center | `CC-COMMERCE` | Cost allocation |
+| Allowed regions | Approved region list | Data residency, latency, and cost |
+| Recovery target | Agreed RPO/RTO | Criteria for selecting services/backups |
+| Logging destination | Controlled log account and storage location | Incident investigation and auditing |
+| Escalation | On-call response channel with owner | Ensures alerts are not missed |
 
-Management account nên hạn chế chạy workload thường ngày. Người điều hành Resource Directory không cần đồng thời là người có quyền quản trị cơ sở dữ liệu production. Thiết lập phân công trách nhiệm trước khi cấp role, vì sửa quyền sau khi nhiều ứng dụng đã phụ thuộc sẽ khó hơn.
+The management account should avoid running routine workloads. The person operating Resource Directory does not need to also hold administrative rights over the production database. Establish role assignments before provisioning permissions, because refactoring permissions after many applications depend on them is much harder.
 
-## 6. Mô hình truy cập: con người và máy
+## 6. Access Model: Humans and Machines
 
-### 6.1. Xây dựng ma trận quyền
+### 6.1. Building a Permission Matrix
 
-Một ví dụ phân quyền khởi đầu:
+An initial authorization example:
 
-| Vai trò | Account dev | Account test | Account prod |
+| Role | Dev account | Test account | Prod account |
 |---|---|---|---|
-Developer | Deploy/đọc log trong phạm vi dự án | Đọc, hỗ trợ kiểm tra khi được cấp quyền | Read-only có giới hạn khi cần điều tra |
-QA | Đọc log, dữ liệu test phù hợp | Chạy test, triển khai bản test theo quy trình | Không truy cập dữ liệu người dùng mặc định |
-CI/CD role | Tạo/cập nhật resource được phép ở dev | Triển khai bản build qua pipeline test | Deploy theo đường phê duyệt, quyền giới hạn |
-Platform SRE | Quản trị theo phạm vi được giao | Quản trị theo phạm vi được giao | Vận hành, khắc phục với kiểm toán; phân tách nhiệm vụ |
-Security/Audit | Đọc cấu hình và log cần thiết | Đọc cấu hình và log cần thiết | Đọc sự kiện và audit; thay đổi chính sách theo quy trình |
-Emergency role | Theo quy định | Theo quy định | Quyền khẩn cấp có kiểm soát, ghi log và rà soát sau sử dụng |
+| Developer | Deploy/read logs within project scope | Read, assist testing when granted access | Limited read-only when investigating issues |
+| QA | Read logs and appropriate test data | Run tests, deploy test builds per workflow | No default access to user data |
+| CI/CD role | Create/update allowed resources in dev | Deploy builds via test pipeline | Deploy via approval gate with scoped permissions |
+| Platform SRE | Administer within assigned scope | Administer within assigned scope | Operate and remediate with audit trail; separation of duties |
+| Security/Audit | Read required configurations and logs | Read required configurations and logs | Read events and audit logs; alter policies via change process |
+| Emergency role | As defined | As defined | Controlled emergency access, logged and reviewed post-use |
 
-Quyền quản trị tài khoản gốc (root) rất nhạy cảm: bảo vệ thông tin đăng nhập, bật MFA và hạn chế dùng cho thao tác hàng ngày. Nhân sự nên truy cập qua định danh được quản lý, ví dụ cơ chế đăng nhập liên kết/CloudSSO khi tổ chức hỗ trợ, sau đó nhận role tới member account. Máy và pipeline nên nhận quyền ngắn hạn khi có thể; không dùng AccessKey của root hay gắn khóa bí mật vào source code.
+Root account privileges are highly sensitive: protect credentials, enable MFA, and avoid using root for daily operations. Personnel should access accounts through managed identities, such as federated sign-in / CloudSSO where supported, and then assume roles into member accounts. Machines and pipelines should receive short-lived credentials whenever possible; never use root AccessKeys or embed secret keys in source code.
 
-### 6.2. Luồng truy cập liên account
+### 6.2. Cross-Account Access Flow
 
 ```mermaid
 flowchart LR
     DEV["Developer / QA"]
-    ID["IdP / CloudSSO hoặc cơ chế đăng nhập tập trung"]
+    ID["IdP / CloudSSO or centralized login"]
     CI["CI/CD pipeline"]
-    DROLE["RAM role trong dev"]
-    TROLE["RAM role trong test"]
-    PROLE["RAM role trong prod"]
-    GATE["Kiểm thử + phê duyệt release"]
+    DROLE["RAM role in dev"]
+    TROLE["RAM role in test"]
+    PROLE["RAM role in prod"]
+    GATE["Tests + release approval"]
     DEV --> ID
     ID --> DROLE
     ID --> TROLE
@@ -170,9 +170,9 @@ flowchart LR
     CI --> GATE --> PROLE
 ```
 
-Sơ đồ biểu diễn **ý định thiết kế**, không phải tự động tạo trust relationship hoặc xác nhận mọi môi trường hỗ trợ cùng cách liên kết định danh. Khi dùng RAM role xuyên account, phải cấu hình rõ principal được tin cậy, điều kiện assume role, chính sách quyền trong account đích, thời hạn credential và đường audit.
+This diagram illustrates **design intent**; it does not automatically establish trust relationships or imply every environment supports the exact same identity federation setup. When using cross-account RAM roles, explicitly configure trusted principals, assume-role conditions, permission policies in the target account, credential lifetimes, and audit trails.
 
-Ví dụ một **RAM policy đọc thông tin ECS** (nguyên tắc; cần đối chiếu API và danh sách hành động của dịch vụ thực tế):
+Example of a **RAM policy for reading ECS information** (illustrative; verify actual service APIs and action lists):
 
 ```json
 {
@@ -187,82 +187,82 @@ Ví dụ một **RAM policy đọc thông tin ECS** (nguyên tắc; cần đối
 }
 ```
 
-Hành động `DescribeInstances` mang tính đọc; ký tự `*` trong ví dụ thể hiện phạm vi tài nguyên của quyền đọc này, **không phải quyền quản trị toàn account**. Với thao tác thay đổi hoặc xóa tài nguyên, phải giới hạn action, resource/condition được dịch vụ hỗ trợ và kiểm thử policy bằng role cụ thể. Không sao chép policy minh họa thành role deploy production.
+The `DescribeInstances` action is read-only; the `*` wildcard here indicates the resource scope of this read permission, **not full account admin privileges**. For operations that modify or delete resources, restrict actions and service-supported resources/conditions, and test the policy with a specific role. Never copy an illustrative policy directly into a production deployment role.
 
-### 6.3. Quy tắc cấp quyền tối thiểu
+### 6.3. Least-Privilege Rules
 
-1. Cấp quyền cho **role theo chức năng** thay vì giao trực tiếp quyền rộng cho từng nhân viên.
-2. Tách quyền đọc log, quyền triển khai ứng dụng, quyền sửa hạ tầng và quyền quản trị danh tính.
-3. Pipeline production chỉ truy cập tài khoản đích qua role/credential được xác minh, với bước phê duyệt khi thích hợp.
-4. Kiểm tra cả **trust policy** (ai được assume role) và **permission policy** (role được làm gì).
-5. Ưu tiên token ngắn hạn và cơ chế rotation; không đưa key vào repository, log hoặc artifact.
-6. Rà soát định kỳ ai có quyền vào prod; thu hồi quyền khi thay đổi team hoặc nghỉ việc.
-7. Dùng MFA và lưu vết cho thao tác đặc quyền; có quy trình truy cập khẩn cấp rõ chủ sở hữu.
+1. Grant permissions to **functional roles** rather than assigning broad permissions directly to individual employees.
+2. Separate log reading, application deployment, infrastructure modification, and identity administration permissions.
+3. Production pipelines must access target accounts only through verified roles/credentials, with an approval gate where appropriate.
+4. Inspect both the **trust policy** (who can assume the role) and the **permission policy** (what the role can do).
+5. Prefer short-lived tokens and rotation mechanisms; never place keys in repositories, logs, or artifacts.
+6. Periodically review who has access to prod; revoke access when personnel change teams or leave.
+7. Require MFA and audit logging for privileged operations; maintain an emergency access process with clear ownership.
 
-## 7. Thiết kế tài nguyên và mạng giữa các môi trường
+## 7. Network and Resource Design Across Environments
 
-Mỗi account thường cần một **VPC riêng** cho workload tương ứng. Ranh giới account không có nghĩa các VPC tự thông nhau. Nếu ứng dụng cần đi từ account này sang account khác, phải có thiết kế kết nối (chẳng hạn các tùy chọn liên kết mạng được Alibaba Cloud hỗ trợ), routing, security group, ACL và quyền dịch vụ phù hợp.
+Each account typically needs its own **dedicated VPC** for its workloads. An account boundary does not mean VPCs automatically connect to each other. If an application must communicate across accounts, design explicit connectivity (such as Alibaba Cloud-supported networking options), routing, security groups, ACLs, and appropriate service permissions.
 
 ```mermaid
 flowchart TB
     subgraph DEV["Account: commerce-dev"]
         DVPC["VPC dev"]
         DAPP["API dev"]
-        DDB[("RDS dev - dữ liệu giả lập")]
+        DDB[("RDS dev - synthetic data")]
         DVPC --- DAPP --> DDB
     end
     subgraph TEST["Account: commerce-test"]
         TVPC["VPC test"]
         TAPP["API test"]
-        TDB[("RDS test - dữ liệu kiểm thử")]
+        TDB[("RDS test - test data")]
         TVPC --- TAPP --> TDB
     end
     subgraph PROD["Account: commerce-prod"]
         PVPC["VPC prod"]
         PAPP["API prod"]
-        PDB[("RDS prod - dữ liệu thật")]
+        PDB[("RDS prod - real data")]
         PVPC --- PAPP --> PDB
     end
-    BUILD["Build artifact đã kiểm thử"]
-    BUILD -. "promote qua pipeline" .-> DAPP
-    BUILD -. "promote qua pipeline" .-> TAPP
-    BUILD -. "release được phê duyệt" .-> PAPP
+    BUILD["Tested build artifact"]
+    BUILD -. "promote via pipeline" .-> DAPP
+    BUILD -. "promote via pipeline" .-> TAPP
+    BUILD -. "approved release" .-> PAPP
 ```
 
-Đường nét chấm từ artifact tới ứng dụng là **đường phát hành phần mềm**; không biểu thị kết nối mạng trực tiếp. Kiến trúc mặc định tránh kết nối mạng dev/test tới production và không cho môi trường thấp hơn đọc trực tiếp database production.
+The dotted lines from the artifact to the applications represent the **software release path**; they do not represent direct network connectivity. The default architecture avoids network connections from dev/test to production and prevents lower environments from reading the production database directly.
 
-Thiết kế tài nguyên theo nguyên tắc:
+Design resources according to these principles:
 
-- **VPC, vSwitch, security group**: định nghĩa riêng, gắn nhãn environment và giới hạn ingress/egress; database không cần public IP.
-- **ECS/ACK/SAE/Function Compute**: chạy bằng role và cấu hình dành cho chính account đó. Workload ở dev không mặc nhiên nhận quyền ở prod.
-- **OSS bucket**: tách dữ liệu theo account/environment; chính sách bucket và URL ký phải phù hợp. Không dùng bucket prod làm nơi test upload/xóa object.
-- **RDS, cache, message queue, sự kiện**: endpoint, instance và credential riêng cho từng môi trường; tránh dùng chung để “tiết kiệm” rồi phát sinh rủi ro thao tác nhầm.
-- **DNS/tên miền**: host riêng cho từng môi trường, ví dụ `api-dev.example.invalid`, `api-test.example.invalid`, `api.example.invalid`. Đây là tên **minh họa**, cần sử dụng tên miền thực tế đã được cấp quyền.
-- **KMS/secret**: tách quyền và vòng đời khóa; không tái sử dụng secret sản xuất trong test. Chọn cơ chế mã hóa và quản lý bí mật dựa trên dịch vụ đang dùng.
+- **VPC, vSwitch, security groups:** Define separately, tag with environment, and restrict ingress/egress; databases do not need public IPs.
+- **ECS/ACK/SAE/Function Compute:** Run with roles and configurations scoped to that specific account. Workloads in dev do not inherently receive permissions in prod.
+- **OSS buckets:** Separate data by account/environment; bucket policies and signed URLs must be scoped properly. Never use a prod bucket to test object uploads or deletions.
+- **RDS, caches, message queues, events:** Use dedicated endpoints, instances, and credentials per environment; avoid sharing them to "save money," which introduces accidental-modification risks.
+- **DNS/domains:** Dedicated hosts per environment, e.g., `api-dev.example.invalid`, `api-test.example.invalid`, `api.example.invalid`. These are **illustrative** names; use actual authorized domains.
+- **KMS/secrets:** Separate permissions and key lifecycles; do not reuse production secrets in test. Select encryption and secret management mechanisms based on the services in use.
 
-Trường hợp cần dùng chung artifact registry, monitoring hoặc CI/CD, nên xem chúng là **shared service có hợp đồng truy cập rõ ràng**, cho phép các account pull hoặc gửi dữ liệu tối thiểu, thay vì mở quyền quản trị chéo.
+If an artifact registry, monitoring stack, or CI/CD system must be shared, treat it as a **shared service with an explicit access contract**, allowing accounts only minimal pull or push permissions rather than opening cross-account admin privileges.
 
-## 8. Dữ liệu thật và dữ liệu kiểm thử
+## 8. Real Data vs. Test Data
 
-Cách thiết kế account phải gắn với chính sách dữ liệu. Ví dụ hệ thống thương mại điện tử có thông tin khách hàng, đơn hàng, thanh toán và ảnh sản phẩm:
+Account design must align with data policy. For instance, an e-commerce system holds customer profiles, orders, payments, and product images:
 
-| Dữ liệu | Dev | Test/Staging | Prod |
+| Data | Dev | Test/Staging | Prod |
 |---|---|---|---|
-Thông tin khách hàng | Dữ liệu tổng hợp hoặc giả lập | Dataset khử định danh/giả lập | Dữ liệu thật với quyền chặt chẽ |
-Đơn hàng | Factory/seed dữ liệu | Bộ kịch bản bao phủ trạng thái đặc biệt | Ghi nhận giao dịch thực tế |
-Ảnh và file upload | Bucket riêng, vòng đời ngắn | Bucket riêng, dữ liệu an toàn để test | Bucket riêng, retention và kiểm soát truy cập |
-Credentials | Secret dev | Secret test | Secret prod, xoay vòng và hạn chế truy cập |
-Backup | Theo nhu cầu tái tạo dev | Backup để tái hiện test nếu cần | Lịch backup, restore drill, RPO/RTO |
+| Customer information | Synthetic or mocked data | Anonymized/mocked datasets | Real data with strict access controls |
+| Orders | Data factories/seeds | Scenario suites covering edge cases | Live transaction records |
+| Images and uploaded files | Dedicated bucket, short lifecycle | Dedicated bucket, safe test data | Dedicated bucket, retention and access controls |
+| Credentials | Dev secrets | Test secrets | Prod secrets, rotated and restricted |
+| Backups | Per dev rebuild needs | Backups for test reproducibility if needed | Backup schedule, restore drills, RPO/RTO |
 
-Nếu phải lấy bản sao dữ liệu production để điều tra lỗi trong test, cần một quy trình được phê duyệt: xác định mục đích → sao chép an toàn qua kênh kiểm soát → **khử định danh/ẩn trường nhạy cảm trước khi cấp quyền truy cập thử nghiệm** → giới hạn người xem và thời gian lưu → xóa bản sao sau khi dùng. Không coi quyền truy cập account test là căn cứ để xem dữ liệu người dùng thật.
+If a copy of production data must be used to debug an issue in test, follow an approved procedure: define purpose → copy securely via a controlled channel → **anonymize/mask sensitive fields before granting test access** → restrict viewers and retention period → delete the copy after use. Never treat test account access as justification to view real user data.
 
-Một môi trường staging “giống production” nghĩa là **tương đồng hành vi và cấu hình quan trọng**, không có nghĩa sao chép toàn bộ danh tính, khóa, customer data hoặc quyền vận hành production.
+A "production-like" staging environment means **similarity in behavior and key configurations**, not copying all identities, keys, customer data, or production operational privileges.
 
-## 9. Infrastructure as Code và cấu hình theo môi trường
+## 9. Infrastructure as Code and Per-Environment Configuration
 
-Tài khoản được phân tách chỉ có ích khi nhóm triển khai đúng tài nguyên vào đúng đích. Thực hành tốt là mô tả hạ tầng bằng Terraform hoặc công cụ IaC phù hợp; review thay đổi trong Git và triển khai bằng identity dành cho từng account.
+Separated accounts only help if teams deploy the right resources to the right targets. Best practice is defining infrastructure with Terraform or an appropriate IaC tool, reviewing changes in Git, and deploying via account-specific identities.
 
-Ví dụ cấu trúc dự án **minh họa**:
+An **illustrative** project layout:
 
 ```text
 infrastructure/
@@ -286,10 +286,10 @@ infrastructure/
       terraform.tfvars.example
 ```
 
-Các module hạ tầng tái sử dụng giúp giảm khác biệt vô ý giữa môi trường; nhưng **state, credential, tham số cấu hình và quyền triển khai phải tách riêng**. Ví dụ:
+Reusable infrastructure modules reduce unintended drift across environments; however, **state, credentials, configuration parameters, and deployment permissions must remain separate**. For example:
 
 ```hcl
-# Ví dụ ý tưởng cấu hình theo environment; không phải file Terraform chạy độc lập.
+# Conceptual per-environment config example; not a standalone runnable Terraform file.
 module "app_network" {
   source      = "../../modules/app-network"
   environment = "prod"
@@ -298,20 +298,20 @@ module "app_network" {
 }
 ```
 
-Các quy tắc triển khai an toàn:
+Safe deployment rules:
 
-- Tạo **state backend và quyền truy cập state độc lập** cho dev/test/prod, có locking/versioning/encryption tùy backend. Terraform state có thể chứa dữ liệu nhạy cảm.
-- Xác minh account ID, region và environment ở bước preflight của pipeline; fail sớm nếu provider/context đang trỏ sai đích.
-- Không lưu AccessKey hoặc mật khẩu RDS trong `tfvars` được commit. Dùng secret store và credential được cấp trong runtime.
-- Production cần bước review `plan`, phê duyệt và lưu bằng chứng deploy. Không cấp pipeline khả năng xóa vượt phạm vi đã phê duyệt.
-- Dùng chính sách kiểm soát xóa tài nguyên quan trọng phù hợp công cụ và dịch vụ, cùng backup/restore; **không chỉ dựa vào flag bảo vệ**.
-- Chạy drift detection có kế hoạch để phát hiện thay đổi tay; rà soát trước khi tự động ghi đè các thay đổi bất thường.
+- Create **independent state backends and state access controls** for dev/test/prod, with locking/versioning/encryption depending on the backend. Terraform state can contain sensitive data.
+- Verify account ID, region, and environment during the pipeline preflight check; fail early if the provider/context points to the wrong target.
+- Never store AccessKeys or RDS passwords in committed `tfvars` files. Use a secret store and runtime-issued credentials.
+- Production requires reviewing the `plan`, formal approval, and storing deployment evidence. Do not grant pipelines deletion privileges beyond the approved scope.
+- Use deletion-protection controls appropriate to the tooling and service alongside backups/restores; **do not rely solely on a protection flag**.
+- Run scheduled drift detection to spot manual changes; inspect before automatically overwriting unexpected edits.
 
-**Phân biệt cấu hình và bí mật:** endpoint, giới hạn tài nguyên, feature flag có thể được quản lý theo môi trường; password/token/private key phải đi qua kênh quản lý secret với quyền và log truy cập thích hợp.
+**Distinguish configuration from secrets:** Endpoints, resource limits, and feature flags can be managed per environment; passwords/tokens/private keys must go through a secret management channel with proper access controls and audit logging.
 
-## 10. Luồng CI/CD qua dev → test → prod
+## 10. CI/CD Flow Across Dev → Test → Prod
 
-Để giảm sai lệch giữa môi trường, nên build **một artifact không đổi** từ một commit, kiểm thử và promote cùng artifact qua các môi trường. Tránh build lại với dependency không cố định giữa staging và production.
+To minimize cross-environment discrepancies, build **one immutable artifact** from a commit, test it, and promote that exact artifact across environments. Avoid rebuilding with unpinned dependencies between staging and production.
 
 ```mermaid
 flowchart LR
@@ -322,178 +322,178 @@ flowchart LR
     INT["Integration test"]
     TEST["Deploy test"]
     E2E["E2E / performance / smoke test"]
-    APP{"Phê duyệt release"}
+    APP{"Release approval"}
     PROD["Deploy prod"]
-    OBS["Giám sát + rollback nếu lỗi"]
+    OBS["Monitor + rollback on error"]
     SRC --> CI --> AR --> DEV --> INT --> TEST --> E2E --> APP
-    APP -- "Đạt" --> PROD --> OBS
-    APP -- "Chưa đạt" --> SRC
+    APP -- "Pass" --> PROD --> OBS
+    APP -- "Fail" --> SRC
 ```
 
-Trong từng bước deploy, pipeline sử dụng **role của account đích**:
+At each deployment stage, the pipeline uses the **target account's role**:
 
-1. Xác định commit/tag và digest artifact được phép phát hành.
-2. Xác thực đích triển khai bằng account ID, region, application/environment identifier.
-3. Nhận quyền thời hạn ngắn đủ để deploy, không cần quyền thay đổi RAM hoặc xóa database.
-4. Áp dụng IaC/application deployment sau khi review, lưu change record và phiên bản.
-5. Chạy smoke test và theo dõi metric; rollback theo runbook nếu không đạt.
+1. Identify the commit/tag and artifact digest approved for release.
+2. Verify the deployment target via account ID, region, and application/environment identifier.
+3. Obtain short-lived permissions sufficient to deploy, without permissions to modify RAM or drop databases.
+4. Apply the IaC/application deployment after review, recording the change record and version.
+5. Run smoke tests and monitor metrics; roll back per the runbook if checks fail.
 
-Rollback code không phải rollback dữ liệu. Thay đổi schema phải tương thích ngược hoặc có kế hoạch migration rõ ràng; tuyệt đối không mặc định có thể hoàn tác transaction khách hàng bằng cách redeploy phiên bản cũ.
+Rolling back code is not rolling back data. Schema changes must be backward-compatible or have an explicit migration plan; never assume customer transactions can be undone by redeploying an older version.
 
-## 11. Governance: hàng rào bảo vệ, audit và tuân thủ
+## 11. Governance: Guardrails, Auditing, and Compliance
 
-Trong Alibaba Cloud, quản trị đa tài khoản có thể kết hợp Resource Directory, RAM, ActionTrail, Cloud Config, CloudMonitor, SLS và các dịch vụ bảo mật thích hợp. Dịch vụ nào dùng để tập trung log, đánh giá cấu hình hoặc ủy quyền cần kiểm tra điều kiện hỗ trợ và cách cấu hình trong từng region/account.
+On Alibaba Cloud, multi-account governance can combine Resource Directory, RAM, ActionTrail, Cloud Config, CloudMonitor, SLS, and appropriate security services. Which services are used to centralize logs, evaluate configurations, or delegate administration must be checked for availability and setup requirements in each region/account.
 
-| Mục tiêu quản trị | Cơ chế gợi ý | Điều cần kiểm chứng |
+| Governance objective | Suggested mechanism | What to verify |
 |---|---|---|
-Ngăn thao tác vượt quyền | RAM policy tối thiểu; control policy theo folder khi khả dụng | Quyền thực tế sau mọi policy; thử bằng role đích |
-Phát hiện thay đổi tài nguyên | ActionTrail và công cụ đánh giá cấu hình | Log nguồn nào đã bật, ai được xóa/sửa, thời gian lưu |
-Quan sát vận hành | CloudMonitor, SLS, ARMS tùy workload | Account/region nào gửi metric/log và có cảnh báo |
-Quản lý cấu hình | IaC, review, phát hiện drift | Resource ngoài IaC, exception được chấp thuận |
-Đánh giá bảo mật | Security Center hoặc dịch vụ liên quan | Dịch vụ, nguồn dữ liệu, license, mức bao phủ |
-Kiểm soát chi phí | Tag, resource group, báo cáo billing/budget | Độ phủ tag và chi phí chưa gắn tag |
-Quản trị dữ liệu | Encryption, backup, retention, hạn chế export | Kiểm thử khôi phục, nơi lưu bản sao và quyền đọc |
+| Prevent over-privileged actions | Least-privilege RAM policies; folder-level control policies where available | Effective permissions across all policies; test with target role |
+| Detect resource changes | ActionTrail and configuration evaluation tools | Which log sources are enabled, who can delete/modify, retention period |
+| Operational observability | CloudMonitor, SLS, ARMS depending on workload | Which accounts/regions send metrics/logs and have alerts |
+| Configuration management | IaC, peer review, drift detection | Resources outside IaC, approved exceptions |
+| Security posture assessment | Security Center or related services | Services, data sources, licensing, coverage |
+| Cost control | Tags, resource groups, billing/budget reports | Tag coverage and untagged spend |
+| Data governance | Encryption, backups, retention, export restrictions | Restore testing, backup locations, and read permissions |
 
-**Tập trung log:** nếu có account riêng cho audit, thiết kế luồng xuất/gom log từ member accounts sang nơi lưu được bảo vệ. Tránh cấp cho đội vận hành workload quyền xóa hoặc sửa dấu vết kiểm toán ở đích. Bảo đảm audit account cũng có owner, chính sách lưu giữ, quản lý khóa và cảnh báo khi luồng log bị ngắt.
+**Centralizing logs:** If there is a dedicated audit account, design export/collection flows from member accounts to protected storage. Avoid giving workload operators permission to delete or modify audit trails at the destination. Ensure the audit account also has an owner, retention policy, key management, and alerts if log delivery stops.
 
-**Hàng rào bảo vệ cấp tổ chức:** có thể dùng tính năng chính sách quản trị của Resource Directory khi khả dụng để giới hạn tập hành động hoặc account/folder áp dụng. Kiểm tra kỹ tương tác với RAM, quyền đặc quyền và ngoại lệ. Không dùng control policy làm lý do bỏ nguyên tắc least privilege ở member account.
+**Organization-level guardrails:** Resource Directory policy features can be used where available to restrict allowed actions or target accounts/folders. Carefully check interactions with RAM, privileged roles, and exceptions. Never use control policies as an excuse to neglect least privilege inside member accounts.
 
-**Kiểm chứng hiệu lực:** tạo tài nguyên sandbox trong dev, thử các thao tác được cho phép/bị từ chối bằng role thử nghiệm và xác nhận sự kiện được ghi đúng. Chỉ đưa chính sách sang production sau khi hiểu tác động và có cách phục hồi cấu hình.
+**Verify effectiveness:** Create sandbox resources in dev, test allowed/denied operations using a test role, and confirm events are logged accurately. Promote policies to production only after understanding their impact and preparing a configuration recovery path.
 
-## 12. Quản lý ngân sách và phân bổ chi phí
+## 12. Budget Management and Cost Allocation
 
-Tách account theo môi trường tạo điều kiện nhìn thấy chi phí dev, test và prod. Tuy nhiên, một số hóa đơn, dịch vụ chia sẻ, mức chiết khấu hoặc cơ chế thanh toán có thể phụ thuộc cấu hình tài chính doanh nghiệp; không giả định mọi chi phí được tự động gộp hoặc phân bổ đúng team.
+Separating accounts by environment makes dev, test, and prod costs visible. However, certain invoices, shared services, discount tiers, or settlement mechanisms may depend on enterprise finance setup; do not assume all charges automatically aggregate or allocate to the exact team.
 
-Gợi ý bộ tag tối thiểu cho các dịch vụ hỗ trợ:
+Suggested minimum tag set for supported services:
 
-| Key | Ví dụ | Mục đích |
+| Key | Example | Purpose |
 |---|---|---|
-`environment` | `dev`, `test`, `prod` | Phân biệt môi trường |
-`application` | `commerce-api` | Nhóm theo sản phẩm |
-`owner` | `team-commerce` | Trách nhiệm vận hành |
-`cost-center` | `CC-042` | Phân bổ ngân sách |
-`managed-by` | `terraform` | Theo dõi cơ chế cấu hình |
-`data-classification` | `internal`, `restricted` | Gợi ý mức kiểm soát, không thay thế IAM |
-`expiry` | `2027-01-15` | Dọn sandbox theo kế hoạch |
+| `environment` | `dev`, `test`, `prod` | Distinguish environments |
+| `application` | `commerce-api` | Group by product |
+| `owner` | `team-commerce` | Operational accountability |
+| `cost-center` | `CC-042` | Budget allocation |
+| `managed-by` | `terraform` | Track provisioning mechanism |
+| `data-classification` | `internal`, `restricted` | Indicate control level; does not replace IAM |
+| `expiry` | `2027-01-15` | Scheduled sandbox cleanup |
 
-Không phải dịch vụ nào cũng hỗ trợ tag giống nhau. Cần báo cáo **tỷ lệ chi phí được gắn nhãn** và xử lý khoản chi phí không tag, thay vì xem tag là phương thức bảo đảm mọi dòng hóa đơn được phân loại.
+Not all services support tags identically. Report on **tagged cost coverage** and address untagged spend rather than treating tags as a guarantee that every billing line item is categorized.
 
-Một chính sách thực dụng:
+A pragmatic policy:
 
-- Dev có ngân sách thấp và cảnh báo sớm; môi trường ephemeral tự dọn sau thời hạn đã khai báo.
-- Test có khung ngân sách theo kỳ kiểm thử hiệu năng; lịch chạy rõ ràng để tránh hạ tầng tải lớn chạy 24/7.
-- Prod theo dõi chi phí cùng SLO, doanh thu hoặc lượng giao dịch; không giảm tài nguyên tới mức làm mất khả năng đáp ứng.
-- Shared services có cơ chế chargeback/showback rõ ràng (ví dụ phân bổ theo số lượng request hoặc mức sử dụng đo được).
-- Báo cáo định kỳ các chi phí ECS/compute, RDS, OSS request/storage, outbound traffic, NAT, log ingestion, backup và dịch vụ dự phòng.
+- Dev has a low budget and early alerts; ephemeral environments self-clean after their declared expiration.
+- Test has budget envelopes aligned with performance-testing cycles; explicit schedules prevent large load-testing infrastructure from running 24/7.
+- Prod monitors cost alongside SLOs, revenue, or transaction volume; do not downsize resources to the point of breaking responsiveness.
+- Shared services have clear chargeback/showback mechanisms (e.g., allocated by request volume or measured usage).
+- Periodically report costs across ECS/compute, RDS, OSS requests/storage, outbound traffic, NAT, log ingestion, backups, and standby services.
 
-Ngân sách và cảnh báo **không mặc định khóa hóa đơn** khi vượt ngưỡng. Nếu muốn tự động dừng resource sandbox, phải xác định rõ tài nguyên được phép dừng, người sở hữu và hậu quả mất dữ liệu.
+Budgets and alerts **do not automatically cap or freeze billing** when thresholds are exceeded. If you want to stop sandbox resources automatically, explicitly define which resources may be stopped, who owns them, and the data-loss consequences.
 
-## 13. Thiết kế độ tin cậy và phản ứng sự cố theo account
+## 13. Designing Reliability and Incident Response per Account
 
-Account tách biệt giúp giới hạn lỗi cấu hình nhưng không tự tạo HA. Trong prod, cần xác định các yêu cầu như nhiều zone cho backend, HA database, backup và restore, cảnh báo, dependency ngoài account và thứ tự phục hồi.
+Account separation limits configuration errors, but does not create HA by itself. In prod, define requirements such as multi-zone backends, database HA, backups and restores, alerting, external account dependencies, and recovery order.
 
-Ví dụ **mục tiêu giả định**, cần xác thực bằng kiểm thử:
+Examples of **hypothetical targets** that must be validated through testing:
 
-| Hạng mục | Dev | Test | Prod |
+| Item | Dev | Test | Prod |
 |---|---|---|---|
-Khôi phục ứng dụng sau lỗi instance | Có thể tái tạo qua IaC | Theo thời gian test | Đo theo SLO/RTO |
-Mất dữ liệu tối đa | Có thể chấp nhận mất dataset giả lập | Theo bộ test cần giữ | Ví dụ RPO ≤ 15 phút, phải chứng minh |
-Thời gian khôi phục | Theo ưu tiên team | Trước lịch test quan trọng | Ví dụ RTO ≤ 2 giờ, phải diễn tập |
-Giám sát | Theo giờ làm việc | Theo lịch test | Trực và escalation theo cam kết |
-Phân quyền khẩn cấp | Team owner | Team owner | Break-glass role, log, phê duyệt và hậu kiểm |
+| Application recovery after instance failure | Rebuildable via IaC | Aligned with test window | Measured against SLO/RTO |
+| Maximum data loss | Synthetic dataset loss acceptable | Aligned with test suite retention | e.g., RPO ≤ 15 minutes, must be proven |
+| Recovery time | Per team priority | Before key test schedules | e.g., RTO ≤ 2 hours, must be rehearsed |
+| Monitoring | Business hours | Test schedule | On-call and escalation per SLA |
+| Emergency authorization | Team owner | Team owner | Break-glass role, logging, approval, and post-audit |
 
-Giả sử production bị lỗi quyền do một thay đổi RAM:
+Suppose production suffers a permission outage due to a RAM change:
 
-1. Cảnh báo lỗi ứng dụng hoặc số lượt từ chối quyền đột tăng.
-2. Dùng ActionTrail và log ứng dụng để xác định thay đổi, thời điểm, principal liên quan.
-3. Nhóm có quyền khôi phục sử dụng quy trình emergency access được theo dõi.
-4. Áp dụng rollback cấu hình theo bản đã review; đo lại tỷ lệ lỗi và quy trình nghiệp vụ.
-5. Rà soát sau sự cố và bổ sung kiểm tra policy trong test để ngăn lặp lại.
+1. Alerts fire for application errors or a spike in permission denials.
+2. Use ActionTrail and application logs to identify the change, timestamp, and principal involved.
+3. Authorized recovery personnel use the monitored emergency access procedure.
+4. Roll back the configuration to the reviewed version; re-measure error rates and business flows.
+5. Conduct a post-incident review and add policy checks in test to prevent recurrence.
 
-Không thực hành sửa IAM của production bằng khóa root được chia sẻ hoặc bật quyền admin vĩnh viễn để “cho tiện”.
+Do not practice fixing production IAM using shared root keys or enabling permanent admin rights "for convenience."
 
-## 14. Bài tập tình huống: công ty bán hàng trực tuyến
+## 14. Case Study: Online Retail Company
 
-Một nhóm 8 người phát triển hệ thống Spring Boot phục vụ catalog, giỏ hàng và đặt hàng. Hạ tầng dự kiến gồm API trên ECS hoặc SAE, dữ liệu giao dịch trong RDS, ảnh trong OSS, worker gửi thông báo thông qua queue/event service và dashboard giám sát. Công ty muốn thử nghiệm tính năng mỗi ngày, chạy test tích hợp trước release và bảo vệ dữ liệu khách hàng thật.
+An 8-person team develops a Spring Boot system serving catalog, shopping cart, and ordering. Planned infrastructure includes APIs on ECS or SAE, transactional data in RDS, images in OSS, notification workers via queue/event services, and monitoring dashboards. The company wants to test features daily, run integration tests before releases, and protect real customer data.
 
-### 14.1. Thiết kế đề xuất
+### 14.1. Proposed Design
 
-| Account | Tài nguyên chính | Quyền và quy trình |
+| Account | Core resources | Permissions and processes |
 |---|---|---|
-`org-management` | Quản trị Resource Directory, policy và hệ thống cấp quyền tổ chức | Rất ít người vận hành; MFA, audit |
-`commerce-dev` | VPC dev, API dev, DB dev, OSS dev, log dev | Developer tự deploy trong phạm vi đã cấp; ngân sách thấp |
-`commerce-test` | VPC test, API test, DB test, OSS test, bộ test automation | QA/pipeline kiểm soát bản phát hành; dữ liệu giả lập/khử định danh |
-`commerce-prod` | VPC prod, bản sao API, RDS HA phù hợp, OSS, monitoring | Pipeline deploy đã phê duyệt; tối thiểu quyền truy cập tay |
-`security-audit` *(mở khi có nhu cầu)* | Nơi lưu các dấu vết tập trung, báo cáo cấu hình | Đội bảo mật đọc, hạn chế sửa/xóa log |
+| `org-management` | Resource Directory admin, policies, and org permission system | Very few operators; MFA, audit |
+| `commerce-dev` | Dev VPC, dev API, dev DB, dev OSS, dev logs | Developers self-deploy within granted scope; low budget |
+| `commerce-test` | Test VPC, test API, test DB, test OSS, automation test suite | QA/pipeline controls release candidates; synthetic/anonymized data |
+| `commerce-prod` | Prod VPC, API replicas, appropriate HA RDS, OSS, monitoring | Approved pipeline deployments; minimal manual access |
+| `security-audit` *(created as needed)* | Centralized audit trail storage, configuration reports | Security team reads; restricted log modification/deletion |
 
-Một skeleton thiết kế **đủ để triển khai bước đầu**:
+A design skeleton **sufficient for initial rollout**:
 
 ```text
 identity/organization
   -> Resource Directory + account ownership
-  -> role/permission model theo environment
+  -> role/permission model per environment
 
 environment account
   -> VPC + private network segmentation
-  -> compute + DB + OSS + event/queue (khi cần)
+  -> compute + DB + OSS + event/queue (when needed)
   -> logging + monitoring + backup
   -> budget + tags + owner
 
 release pipeline
-  -> build một artifact
-  -> role dev -> kiểm thử
-  -> role test -> xác nhận release
-  -> approval -> role prod -> smoke test / theo dõi
+  -> build single artifact
+  -> dev role -> testing
+  -> test role -> release validation
+  -> approval -> prod role -> smoke test / monitoring
 ```
 
-### 14.2. Danh sách kiểm tra trước go-live
+### 14.2. Pre-Go-Live Checklist
 
-- [ ] Xác nhận account IDs, alias, owner, allowed regions, cost center cho dev/test/prod.
-- [ ] Production tách account và credential khỏi dev/test; kiểm tra không có role liên account vượt quyền.
-- [ ] Bật MFA và cơ chế truy cập được quản lý; không có AccessKey gốc trong hệ thống build.
-- [ ] Cấu hình VPC/security group, dữ liệu RDS/OSS và secret riêng cho từng môi trường.
-- [ ] CI/CD kiểm tra account ID và chỉ promote artifact đã kiểm thử; production có bước kiểm soát release.
-- [ ] Backup, restore drill, cảnh báo và audit của production đã có người phụ trách.
-- [ ] Các tài nguyên có tag/owner; ngân sách có ngưỡng cảnh báo và quy trình xử lý.
-- [ ] Dữ liệu thật không được sao chép sang môi trường thấp hơn khi chưa có kiểm soát và khử định danh.
-- [ ] Có quy trình thu hồi quyền, dọn tài nguyên thử nghiệm và xử lý sự cố quyền truy cập.
+- [ ] Confirm account IDs, aliases, owners, allowed regions, and cost centers for dev/test/prod.
+- [ ] Production accounts and credentials are isolated from dev/test; verify no cross-account roles have excessive permissions.
+- [ ] MFA and managed access mechanisms are enabled; no root AccessKeys exist in build systems.
+- [ ] Separate VPC/security groups, RDS/OSS data, and secrets exist for each environment.
+- [ ] CI/CD checks the target account ID and promotes only tested artifacts; production has a release control gate.
+- [ ] Backups, restore drills, alerts, and auditing in production have assigned owners.
+- [ ] Resources have tags/owners; budgets have alert thresholds and response procedures.
+- [ ] Real data is not copied to lower environments without controls and anonymization.
+- [ ] Procedures exist for access revocation, test resource cleanup, and permission-incident handling.
 
-### 14.3. Bài thực hành cá nhân hoặc nhóm
+### 14.3. Individual or Group Practice Exercise
 
-**Yêu cầu:** thiết kế mô hình cho một ứng dụng có bốn thành phần: frontend, backend Java, cơ sở dữ liệu giao dịch và lưu ảnh. Team cần hai dòng phát hành mỗi tuần, có một đợt load test lớn mỗi tháng và quy định chỉ người trực được truy cập dữ liệu production khi điều tra sự cố.
+**Requirement:** Design a model for an application with four components: frontend, Java backend, transactional database, and image storage. The team needs two release streams per week, one major load test per month, and a policy that only on-call staff may access production data during incident investigations.
 
-**Sản phẩm cần nộp:**
+**Deliverables:**
 
-1. Sơ đồ Resource Directory với account/folder và lý do chọn số lượng account.
-2. Ma trận quyền giữa developer, QA, CI/CD, SRE và security/audit cho từng account.
-3. Sơ đồ mạng, data flow và giải thích không có đường đọc trực tiếp database prod từ dev/test.
-4. Danh sách IaC state, phương án xác minh đích triển khai, quy trình promotion và rollback.
-5. Kế hoạch log, ngân sách, tagging, sao lưu, thử restore và đóng tài khoản khi không còn dùng.
+1. Resource Directory diagram showing accounts/folders and rationale for the number of accounts chosen.
+2. Permission matrix across developers, QA, CI/CD, SRE, and security/audit for each account.
+3. Network and data-flow diagram explaining why there is no direct read path to the prod database from dev/test.
+4. Inventory of IaC states, target verification method, promotion workflow, and rollback plan.
+5. Plan for logging, budgets, tagging, backups, restore testing, and closing accounts when no longer used.
 
-**Tiêu chí đánh giá:** giảm khả năng thao tác nhầm production; quyền truy cập có thể truy vết; tài nguyên và chi phí có owner; môi trường test tái tạo được hành vi quan trọng; đường phát hành có điểm kiểm soát; khôi phục được đo lường.
+**Evaluation criteria:** Reduces accidental production changes; access is traceable; resources and costs have owners; test environment reproduces key behaviors; release path has control gates; recovery is measurable.
 
-## 15. Sai lầm phổ biến và câu hỏi ôn tập
+## 15. Common Mistakes and Review Questions
 
-| Sai lầm | Hậu quả và hướng sửa |
+| Mistake | Consequences and fix |
 |---|---|
-Tách dev/test/prod bằng tag nhưng vẫn dùng tài khoản admin chung | Tag không phải hàng rào an ninh; tách account, cấp role theo phạm vi |
-Mở mọi tài nguyên bằng root credential | Khó audit, hậu quả lớn khi lộ key; dùng RAM/đăng nhập liên kết và quyền ngắn hạn |
-Tái dùng một DB hoặc OSS bucket cho nhiều môi trường | Rò dữ liệu, xóa nhầm; tách database/bucket/credential và cấu hình |
-Cấp role CI/CD quyền quản trị toàn bộ production | Pipeline bị xâm phạm có thể thay đổi mọi thứ; giới hạn quyền và kiểm soát phê duyệt |
-Sao chép dữ liệu khách hàng thật sang staging vô điều kiện | Lộ dữ liệu; xây dựng dataset test và quy trình khử định danh |
-Gộp log kiểm toán trong account mà đội workload có thể xóa | Khó điều tra; thiết kế lưu trữ và quyền audit độc lập |
-Cho rằng Resource Directory tự động áp tất cả policy, billing, logging | Phải cấu hình và kiểm chứng từng tính năng theo account/region |
-Không kiểm tra đích triển khai trước khi apply IaC | Rủi ro deploy/xóa nhầm môi trường; kiểm tra account ID, region và state |
-Cho rằng tách account đủ để có disaster recovery | DR còn cần backup, failover, network và restore drill |
+| Separating dev/test/prod by tags while sharing an admin account | Tags are not a security boundary; separate accounts and assign scoped roles |
+| Provisioning all resources using root credentials | Hard to audit, severe impact if keys leak; use RAM/federated login and short-lived permissions |
+| Reusing a single DB or OSS bucket across environments | Data leakage, accidental deletion; isolate databases/buckets/credentials and configurations |
+| Granting CI/CD roles full admin permissions in production | Compromised pipeline can alter anything; restrict permissions and enforce approval controls |
+| Unconditionally copying real customer data to staging | Data exposure; build synthetic test datasets and anonymization pipelines |
+| Storing audit logs inside accounts where workload teams can delete them | Hard to investigate; design independent log storage and audit permissions |
+| Assuming Resource Directory automatically applies all policies, billing, and logging | Each feature must be configured and verified per account/region |
+| Skipping deployment target verification before IaC apply | Risk of deploying to or deleting the wrong environment; verify account ID, region, and state |
+| Assuming separating accounts automatically provides disaster recovery | DR still requires backups, failover, networking, and restore drills |
 
-**Tự trả lời:**
+**Self-test questions:**
 
-1. Vì sao resource group và tag không thể thay thế ranh giới account giữa dev và prod?
-2. Khi nào mô hình ba account là đủ và khi nào nên bổ sung security/audit hoặc shared services account?
-3. Resource Directory, RAM role và control policy giải quyết các bài toán khác nhau ra sao?
-4. Vì sao pipeline cần xác thực account ID và sử dụng credential riêng cho từng môi trường?
-5. Test gần production cần giống ở những điểm nào nhưng vẫn bảo vệ dữ liệu cá nhân như thế nào?
-6. Nếu thay đổi RAM gây lỗi production, cần log, quyền khẩn cấp và bước khôi phục nào?
-7. Hãy đề xuất tag, ngân sách và cách phân bổ chi phí của một account dùng chung cho nhiều team.
+1. Why can resource groups and tags not replace account boundaries between dev and prod?
+2. When is a three-account model sufficient, and when should security/audit or shared-services accounts be added?
+3. How do Resource Directory, RAM roles, and control policies solve different problems?
+4. Why must pipelines verify the account ID and use separate credentials for each environment?
+5. In what ways should a production-like test environment match production, while still protecting personal data?
+6. If a RAM change causes a production outage, what logs, emergency permissions, and recovery steps are required?
+7. Propose tags, budgets, and a cost allocation approach for an account shared by multiple teams.
 
-Thiết kế tài khoản là nền tảng của quản trị cloud. Với một ứng dụng Alibaba Cloud có người dùng thật, phân tách **dev/test/prod thành các account có chủ sở hữu, quyền, mạng, dữ liệu, nhật ký và quy trình phát hành riêng** là xuất phát điểm hợp lý. Từ cấu trúc đó, nhóm có thể mở rộng số account và chính sách quản trị khi sản phẩm, đội ngũ và yêu cầu vận hành phát triển.
+Account design is the foundation of cloud governance. For an Alibaba Cloud application with real users, separating **dev/test/prod into accounts with dedicated owners, permissions, networks, data, logs, and release pipelines** is a sound starting point. From that foundation, the team can scale accounts and governance policies as the product, organization, and operational requirements evolve.

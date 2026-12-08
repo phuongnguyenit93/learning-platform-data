@@ -1,172 +1,172 @@
-# Idempotency expiration
+# Idempotency Expiration
 
-## 1. Khóa hết hạn có thể làm nghiệp vụ chạy lại như thế nào?
+## 1. How Can Key Expiration Cause Business Logic to Re-Execute?
 
-Idempotency cho phép client gửi lại cùng một thao tác mà không tạo thêm tác động nghiệp vụ ngoài ý muốn. Nhưng hệ thống thường không lưu khóa chống trùng và toàn bộ phản hồi mãi mãi. **Idempotency expiration** là chính sách xác định một bản ghi chống trùng được giữ bao lâu và hệ thống xử lý yêu cầu đến sau thời hạn đó như thế nào.
+Idempotency allows clients to resend the same operation without creating unintended additional business effects. However, systems typically cannot retain deduplication keys and full responses forever. **Idempotency expiration** is the policy defining how long a deduplication record is retained and how the system handles requests arriving after that window.
 
-Đây là một quyết định về tính đúng đắn và bảo mật logic nghiệp vụ. Nếu bản ghi bị xóa nhưng thao tác gốc vẫn có tác động, hệ thống có thể nhầm một lần retry thành yêu cầu mới. Kẻ tấn công không cần sửa nội dung: chỉ cần giữ lại yêu cầu cũ và gửi lại sau khi cơ chế chống trùng hết hiệu lực.
+This is both a correctness and a business logic security decision. If a record is deleted while the original operation's effects still hold, the system can mistake a retry for a new request. An attacker does not even need to alter the payload: they only need to hold onto an old request and resend it after the deduplication mechanism expires.
 
-Ví dụ xuyên suốt: người dùng đổi 1.000 điểm thưởng lấy một phiếu ưu đãi. Máy chủ đã trừ điểm và cấp phiếu, nhưng phản hồi bị mất. Ứng dụng lưu yêu cầu để gửi lại sau. Nếu bản ghi idempotency đã bị dọn và API không có định danh đổi thưởng bền vững, yêu cầu cũ có thể tiếp tục trừ điểm và cấp thêm phiếu.
+Running example: a user redeems 1,000 loyalty points for a voucher. The server deducts the points and issues the voucher, but the response is lost. The app saves the request to retry later. If the idempotency record has already been purged and the API lacks a durable redemption identifier, the old request could deduct points and issue another voucher again.
 
-Mục tiêu của bài là thiết kế thời hạn lưu để tiết kiệm tài nguyên mà vẫn giữ các invariant: không thực hiện trùng một ý định nghiệp vụ, không vượt quyền khi phát lại kết quả, không lấy việc hết hạn làm bằng chứng một thao tác chưa từng xảy ra.
+The goal of this lesson is to design retention windows that conserve resources while upholding key invariants: never execute the same business intent twice, never bypass authorization when replaying results, and never treat expiration as proof an operation never happened.
 
-## 2. Phân biệt các loại thời hạn
+## 2. Distinguishing Different Types of Timeouts and Expirations
 
-Một hệ thống có thể có nhiều đồng hồ cùng tồn tại. Chúng phục vụ các mục đích khác nhau và không nên dùng chung một trường `expires_at` không rõ nghĩa.
+Multiple clocks can coexist in one system. They serve distinct purposes and should not share a single ambiguous `expires_at` field.
 
-| Thời hạn | Câu hỏi được trả lời | Khi hết hạn không được tự suy ra điều gì? |
+| Duration / Expiration | Question Answered | What Must Not Be Assumed Upon Expiration? |
 |---|---|---|
-| Thời hạn tiếp nhận thao tác | Đến khi nào một ý định chưa thực hiện còn được phép bắt đầu? | Không có nghĩa một thao tác đã hoàn tất bị hủy |
-| Thời gian lưu bản ghi chống trùng | Hệ thống còn nhận diện và xử lý retry dựa trên bản ghi này đến khi nào? | Không chứng minh nghiệp vụ gốc chưa diễn ra |
-| Thời gian lưu toàn bộ phản hồi | Đến khi nào có thể phát lại nguyên phản hồi đã lưu? | Không bắt buộc xóa bằng chứng về thao tác |
-| Lease của worker | Worker nào được quyền tiếp tục xử lý ở thời điểm hiện tại? | Không chứng minh worker cũ đã dừng hoặc chưa gây tác động |
-| Thời hạn nghiệp vụ | Ưu đãi, báo giá hoặc phê duyệt còn hợp lệ đến khi nào? | Không cho phép xóa kết quả của nghiệp vụ đã commit |
-| Thời gian lưu dấu vết nghiệp vụ | Đến khi nào còn tra cứu được ý định, kết quả và bằng chứng thực hiện? | Không mặc nhiên là cùng TTL với cache phản hồi |
-| Thời hạn chống trùng của hệ thống nhận | Dịch vụ bên ngoài còn bảo vệ định danh đã gửi đến khi nào? | Không kéo dài chỉ vì hệ thống cục bộ còn giữ bản ghi |
+| Operation acceptance deadline | Until when may an unexecuted intent still be started? | Does not mean a completed operation is canceled |
+| Deduplication record retention | Until when does the system recognize and handle retries using this record? | Does not prove the original business operation never happened |
+| Full response retention | Until when can the full stored response be replayed verbatim? | Does not require deleting evidence of the operation |
+| Worker lease | Which worker currently owns processing rights? | Does not prove the old worker stopped or produced no effect |
+| Business validity period | Until when is an offer, quote, or approval valid? | Does not permit deleting committed business outcomes |
+| Business audit trail retention | Until when can intent, outcome, and execution proof be queried? | Not necessarily the same TTL as the response cache |
+| Receiver deduplication window | Until when does an external service protect the submitted identifier? | Does not extend just because the local system still holds its record |
 
-Một bản ghi phản hồi có thể được xóa sớm vì chứa dữ liệu cá nhân hoặc chiếm nhiều dung lượng, trong khi bằng chứng tối thiểu về định danh thao tác vẫn cần được giữ lâu hơn. Ngược lại, giữ cache phản hồi lâu không tự bảo vệ được tác động bên ngoài nếu dịch vụ nhận đã quên định danh chống trùng của nó.
+A response body may be purged early due to personal data sensitivity or storage size, while minimal evidence of the operation identifier must be kept longer. Conversely, caching a response longer does not protect external effects if the receiving service has already forgotten its deduplication identifier.
 
-Không lấy TTL của cache hoặc thời gian lease làm chính sách hoàn tất nghiệp vụ. Cache bị loại bỏ sớm do áp lực bộ nhớ cũng phải được xem xét: nếu cache là nơi duy nhất lưu bằng chứng chống trùng, thời hạn bảo đảm thực tế có thể ngắn hơn TTL cấu hình.
+Never use cache TTL or lease duration as a business completion policy. Early cache eviction under memory pressure must also be accounted for: if a cache is the sole store of deduplication evidence, the actual guarantee window may be shorter than the configured TTL.
 
-## 3. Invariants, phạm vi khóa và định danh nghiệp vụ
+## 3. Invariants, Key Scope, and Business Identifiers
 
-### 3.1. Những quy tắc phải tồn tại độc lập với cache
+### 3.1. Rules That Must Exist Independently of Cache
 
-Với chức năng đổi thưởng, có thể đặt ra các invariant sau:
+For the redemption feature, we can establish the following invariants:
 
-1. Một ý định đổi thưởng chỉ có tối đa một kết quả thực hiện có hiệu lực theo mô hình nghiệp vụ.
-2. Tổng điểm bị trừ phải khớp với các bút toán đổi thưởng hợp lệ; retry không được tạo thêm bút toán.
-3. Một khóa đã gắn với nội dung A không được dùng để lén thực hiện nội dung B trong khoảng bảo đảm của khóa.
-4. Người gọi chỉ được đọc kết quả hoặc tiếp tục thao tác thuộc phạm vi họ được phép truy cập.
-5. Trạng thái chưa rõ kết quả phải được đối soát, không được coi như chưa thực hiện.
-6. Dọn dữ liệu tạm không được xóa rào chắn cuối cùng đang bảo vệ một thao tác còn có thể bị phát lại.
+1. One redemption intent has at most one valid execution outcome under the business model.
+2. Total points deducted must match valid redemption ledger entries; retries must not create extra entries.
+3. A key bound to payload A must not be used to stealthily execute payload B within the key's guarantee window.
+4. Callers may only read outcomes or continue operations within their authorized scope.
+5. Indeterminate states must be reconciled, never assumed unexecuted.
+6. Purging temporary data must never remove the final guardrail protecting an operation that could still be replayed.
 
-### 3.2. Khóa HTTP không thay thế định danh ý định nghiệp vụ
+### 3.2. HTTP Keys Do Not Replace Business Intent Identifiers
 
-Có thể phân biệt:
+We can distinguish:
 
-- `idempotency_key`: định danh một lần gửi thao tác có thể được retry qua API.
-- `redemption_intent_id`: định danh ý định đổi thưởng đã được máy chủ cấp hoặc xác lập theo quy trình tin cậy.
-- `operation_id`: định danh thao tác xử lý nội bộ gắn với ý định đó.
-- `effect_id`: định danh tác động như bút toán trừ điểm hoặc lần cấp phiếu.
+- `idempotency_key`: identifies an operation submission that may be retried over the API.
+- `redemption_intent_id`: identifies a redemption intent issued by the server or established through a trusted flow.
+- `operation_id`: identifies the internal processing operation bound to that intent.
+- `effect_id`: identifies an effect such as a points-deduction ledger entry or voucher issuance.
 
-Khóa idempotency giúp nhận diện các request lặp. Định danh ý định và các ràng buộc nghiệp vụ giúp bảo vệ ngay cả khi request dùng khóa mới hoặc bản ghi khóa đã hết hạn.
+Idempotency keys detect repeated requests. Intent identifiers and business constraints protect the system even when a request uses a new key or the key record has expired.
 
-Ví dụ ràng buộc logic có thể là một thao tác hoàn tất cho mỗi `(tenant_id, redemption_intent_id, operation_type)`. Từng bút toán cũng có định danh duy nhất tương ứng với vai trò của nó trong thao tác. Cách hiện thực cụ thể phải cho phép đối soát hoặc tiếp tục thao tác dở dang, thay vì cấm mọi lần thử bằng cách tạo một bản ghi rồi bỏ mặc nó.
+For example, a logical constraint might allow one completed operation per `(tenant_id, redemption_intent_id, operation_type)`. Each ledger entry also carries a unique identifier corresponding to its role in the operation. Concrete implementations must allow reconciliation or resuming unfinished operations rather than permanently blocking all attempts by inserting a record and abandoning it.
 
-Không đặt duy nhất theo `(user_id, reward_id)` nếu nghiệp vụ cho phép một người đổi cùng phần thưởng nhiều lần. Ranh giới duy nhất phải biểu diễn **một ý định**, không vô tình cấm những ý định mới hợp lệ. Đồng thời, nếu client được tùy ý tạo ý định mới, cần các quy tắc riêng về điểm còn lại, hạn mức và điều kiện đổi thưởng; idempotency không ngăn việc gửi nhiều yêu cầu mới có chủ ý.
+Do not enforce uniqueness on `(user_id, reward_id)` if business rules allow one user to redeem the same reward multiple times. The uniqueness boundary must represent **one intent**, not accidentally block valid new intents. At the same time, if clients can freely create new intents, enforce separate rules on remaining points, quotas, and redemption eligibility; idempotency does not prevent intentionally submitting multiple new requests.
 
-### 3.3. Phạm vi khóa và fingerprint
+### 3.3. Key Scope and Fingerprint
 
-Một phạm vi khóa thường bao gồm tenant, loại thao tác và khóa do client cung cấp. Nếu khóa chỉ có ý nghĩa trong phạm vi một người dùng hoặc một đối tượng, thiết kế phải thể hiện phạm vi đó rõ ràng và áp dụng thống nhất.
+A key scope typically includes tenant, operation type, and client-supplied key. If a key is only meaningful within a single user or object scope, the design must express that scope explicitly and apply it consistently.
 
-Fingerprint là dấu vết của nội dung có ý nghĩa đối với thao tác: định danh ý định, phần thưởng, số lượng và các tham số ảnh hưởng đến kết quả. Cần chuẩn hóa dữ liệu để những khác biệt định dạng không làm sai nhận diện. Không đưa thời điểm gửi lại hoặc thông tin theo từng lần truyền vào fingerprint nếu chúng không làm thay đổi ý nghĩa yêu cầu.
+The fingerprint captures content meaningful to the operation: intent ID, reward, quantity, and parameters affecting the outcome. Normalize data so formatting differences do not skew matching. Exclude retry timestamps or per-transmission metadata from the fingerprint if they do not alter request semantics.
 
-Hash nội dung không phải bằng chứng quyền truy cập và không thay thế chữ ký xác thực. Người có khóa hoặc biết hash vẫn phải được kiểm tra quyền. Không lưu nguyên token, thông tin bí mật hoặc toàn bộ dữ liệu nhạy cảm trong khóa; giới hạn độ dài và định dạng khóa để tránh lạm dụng tài nguyên lưu trữ.
+A content hash is neither proof of access authorization nor an authentication signature. Anyone holding a key or knowing a hash must still undergo authorization checks. Do not place raw tokens, secrets, or full sensitive data inside keys; cap key length and format to prevent storage abuse.
 
-## 4. Phân tích một lần retry đến sau thời hạn
+## 4. Analyzing a Retry Arriving After Expiration
 
-Giả sử một hệ thống minh họa giữ phản hồi và bản ghi khóa trong 24 giờ. Đây là giả định để phân tích, không phải thời hạn khuyến nghị cho mọi API.
+Suppose an illustrative system retains responses and key records for 24 hours. This is an analytical assumption, not a universal recommendation for every API.
 
 ```text
-Ngày 1, 09:00  Nhận khóa K cho ý định đổi thưởng R.
-Ngày 1, 09:01  Commit trừ điểm, cấp phiếu, ghi kết quả.
-Ngày 1, 09:01  Phản hồi đến client bị mất.
-Ngày 2, 09:00  Bản ghi khóa K đủ điều kiện dọn theo TTL.
-Ngày 2, 10:30  Client hoặc kẻ tấn công gửi lại K và cùng nội dung.
+Day 1, 09:00  Receive key K for redemption intent R.
+Day 1, 09:01  Commit points deduction, voucher issuance, record outcome.
+Day 1, 09:01  Response to client is lost.
+Day 2, 09:00  Record for key K becomes eligible for TTL cleanup.
+Day 2, 10:30  Client or attacker resends K with the same content.
 ```
 
-Nếu máy chủ chỉ kiểm tra “không tìm thấy K thì chạy”, yêu cầu cuối có thể thực hiện lại nghiệp vụ. Việc hệ thống từng bảo vệ chống trùng trong 24 giờ không giữ được invariant của ý định R sau thời hạn đó.
+If the server merely checks "if K is not found, execute", the final request may execute the business logic again. Having deduplicated for 24 hours does not preserve the invariant of intent R past that deadline.
 
-Một luồng an toàn hơn cần tra cứu bằng chứng nghiệp vụ hoặc kiểm tra một ranh giới tiếp nhận tin cậy:
+A safer flow consults business evidence or checks a trusted acceptance boundary:
 
-| Bằng chứng còn lại | Cách xử lý có thể áp dụng |
+| Remaining Evidence | Applicable Handling |
 |---|---|
-| Bản ghi khóa và phản hồi còn hiệu lực | Kiểm tra quyền, đối chiếu fingerprint, phát lại kết quả |
-| Phản hồi đã dọn nhưng sổ thao tác xác nhận R hoàn tất | Trả trạng thái hoặc dựng lại phần kết quả được phép từ bằng chứng đã lưu |
-| Còn bản ghi tối thiểu xác nhận K đã dùng | Không coi K là khóa mới; trả kết quả tra cứu được hoặc thông báo không còn phản hồi chi tiết |
-| Thao tác R đang xử lý hoặc chưa rõ kết quả | Trả định danh thao tác, yêu cầu tra cứu hoặc đưa vào đối soát theo hợp đồng |
-| Không còn bằng chứng nhưng hạn tiếp nhận tin cậy của R đã qua | Từ chối bắt đầu lại; hướng dẫn tra cứu hoặc tạo ý định mới theo quy trình |
-| Không còn bằng chứng và không có ranh giới tiếp nhận đáng tin | Không thể chỉ từ chuỗi khóa phân biệt một khóa mới với khóa cũ đã bị quên |
+| Key record and response still valid | Verify authorization, compare fingerprint, replay result |
+| Response purged, but operation ledger confirms R completed | Return status or reconstruct authorized parts of outcome from stored evidence |
+| Minimal record confirms K was already used | Do not treat K as a new key; return lookup result or report detailed response unavailable |
+| Operation R in progress or outcome unknown | Return operation ID, direct to lookup, or trigger reconciliation per contract |
+| No evidence left, but R's trusted acceptance deadline passed | Reject starting anew; guide to lookup or creating a new intent per workflow |
+| No evidence left and no trusted acceptance boundary | Impossible from the key string alone to distinguish a new key from a forgotten old key |
 
-Dòng cuối là giới hạn thông tin của thiết kế. Nếu xóa mọi bằng chứng rồi chấp nhận một chuỗi bất kỳ làm khóa mới, hệ thống không thể đồng thời cam kết rằng chuỗi đó chưa từng được sử dụng.
+The last row highlights an information-theoretic limit of the design. If you delete all evidence and accept any arbitrary string as a new key, the system cannot simultaneously guarantee that the string was never used before.
 
-## 5. Xác định thời gian lưu từ đường đi của retry
+## 5. Sizing Retention from Retry Paths
 
-Không chọn thời hạn chỉ bằng câu hỏi “cache đủ lớn để giữ bao lâu”. Cần liệt kê những đường có thể đưa một yêu cầu cũ quay lại:
+Do not pick retention merely by asking "how long is the cache big enough to hold". Enumerate every path capable of bringing an old request back:
 
-- Retry đồng bộ sau timeout và backoff của SDK.
-- Ứng dụng di động hoặc thiết bị có hàng đợi khi mất mạng.
-- Proxy, cổng tích hợp hoặc đối tác có chính sách retry riêng.
-- Message broker, retry topic và dead-letter queue được phát lại.
-- Người vận hành chạy lại một lô xử lý hoặc phục hồi từ sự cố.
-- Callback bên ngoài đến muộn và các bước đối soát tự động.
+- Synchronous SDK retries after timeouts and backoff.
+- Mobile apps or devices with offline queues.
+- Proxies, integration gateways, or partners with their own retry policies.
+- Message brokers, retry topics, and replayed dead-letter queues.
+- Operators rerunning a batch or recovering from an incident.
+- Delayed external callbacks and automated reconciliation jobs.
 
-Có thể dùng mô hình định tính:
+A qualitative model can be used:
 
 ```text
-Thời gian nhận diện retry cần thiết
-    >= thời điểm yêu cầu cũ có thể được chấp nhận muộn nhất
-       tính từ mốc bắt đầu được định nghĩa rõ
-       + biên cho sai lệch thời gian và vận hành
+Required retry recognition window
+    >= latest time an old request may be accepted
+       measured from a clearly defined start point
+       + margin for clock skew and operations
 ```
 
-Với các đường độc lập, lấy đường có thời điểm đến muộn nhất. Với các giai đoạn nối tiếp, phải tính cả chuỗi độ trễ; lấy giá trị lớn nhất của từng TTL riêng lẻ có thể bị thiếu.
+For independent paths, take the latest arrival bound. For sequential stages, sum the chain of delays; taking only the maximum of individual TTLs can fall short.
 
-Ví dụ giả định: ứng dụng gửi lại trong 18 giờ từ lần tiếp nhận đầu. Một nhánh khác đưa công việc vào hàng đợi ở giờ thứ 6, rồi cho phép phát lại từ đó thêm 30 giờ. Nhánh sau có thể quay lại ở giờ thứ 36 tính từ mốc đầu, nên giữ 24 giờ là không bao phủ được đường đi này. Nếu chọn một thời hạn dài hơn để có biên vận hành, vẫn phải kiểm tra tất cả đường phát lại và giới hạn thực tế; phép tính này không tạo ra một con số mặc định cho mọi hệ thống.
+Hypothetical example: an app retries for 18 hours from initial receipt. Another branch enqueues work at hour 6 and allows redelivery for another 30 hours from there. The latter branch can arrive at hour 36 from initial receipt, so keeping records for 24 hours misses that path. Even when picking a longer retention for operational margin, check all replay paths and practical limits; this calculation does not yield one universal default.
 
-Nếu người vận hành có thể phát lại dead-letter queue bất kỳ lúc nào hoặc client có thể gửi lại không giới hạn, không TTL hữu hạn nào tự bao phủ được mọi retry. Cần hạn tiếp nhận, định danh nghiệp vụ bền vững hoặc quy trình phát lại phải tra cứu thao tác gốc trước khi thực thi.
+If operators can replay a dead-letter queue at any time or clients can retry indefinitely, no finite TTL alone covers all retries. Acceptance deadlines, durable business identifiers, or replay procedures must look up the original operation before executing.
 
-Mỗi chính sách cần ghi rõ mốc tính: lần tiếp nhận đầu tiên, lúc thao tác hoàn tất hay lúc client truy cập gần nhất. Bảo đảm “giữ ít nhất một khoảng sau khi hoàn tất” có thể cần thiết với công việc chạy lâu; không xóa rào chắn chỉ vì TTL tính từ lúc tạo đã trôi qua trong khi công việc vẫn chạy.
+Every policy must state its baseline timestamp: initial receipt, operation completion, or last client access. Guaranteeing "retain at least a window after completion" may be necessary for long-running jobs; never drop guardrails merely because a creation-time TTL elapsed while work is still running.
 
-## 6. TTL cố định, TTL gia hạn và giới hạn tài nguyên
+## 6. Fixed TTL, Sliding TTL, and Resource Limits
 
-### 6.1. TTL cố định
+### 6.1. Fixed TTL
 
-Với TTL cố định, thời điểm hết hạn được tính từ một mốc đã chọn và không thay đổi sau mỗi lần đọc. Ưu điểm là thời gian giữ dữ liệu có giới hạn dự đoán được. Hạn chế là một request đến sát cuối thời hạn không tự được thêm một khoảng chống trùng mới.
+With a fixed TTL, expiration is calculated from a chosen anchor timestamp and does not change on reads. The advantage is a predictable upper bound on storage retention. The drawback is that a request arriving right before expiration does not automatically get another deduplication window.
 
-Hợp đồng API phải nói rõ hệ thống còn bảo vệ đến thời điểm nào. Nếu yêu cầu đến trước hạn nhưng xử lý tiếp qua thời điểm hết hạn, việc dọn dữ liệu không được tước quyền sở hữu thao tác hoặc cho phép một worker khác thực hiện đồng thời.
+The API contract must state clearly until when the system protects the key. If a request arrives before the deadline and continues running past expiration, cleanup must not strip execution ownership or let another worker execute concurrently.
 
-### 6.2. TTL gia hạn khi truy cập
+### 6.2. Sliding TTL on Access
 
-TTL gia hạn có thể giữ kết quả lâu hơn khi client tiếp tục retry, nhưng cũng mở ra cách lạm dụng: gửi lặp định kỳ để giữ hàng triệu bản ghi không bao giờ được dọn. Nếu mỗi request đều ghi lại thời điểm hết hạn, một khóa bị gọi dồn dập còn tạo tranh chấp ghi.
+A sliding TTL can keep outcomes around longer while clients keep retrying, yet it opens an abuse vector: periodic pinging to keep millions of records from ever expiring. If every read updates the expiration timestamp, a heavily polled key also creates write contention.
 
-Nếu dùng cách này, có thể cần:
+If using sliding TTLs, consider requiring:
 
-- Một giới hạn lưu tuyệt đối không bị kéo dài vô hạn bởi lượt đọc.
-- Chính sách gia hạn riêng cho trạng thái đang chạy và trạng thái đã kết thúc.
-- Giới hạn tần suất, quota số thao tác mới và ngân sách dung lượng theo tenant.
-- Cơ chế giữ bằng chứng nghiệp vụ độc lập với việc cache được gia hạn hay bị dọn.
+- An absolute retention cap that cannot be extended indefinitely by reads.
+- Separate extension policies for in-progress versus terminal states.
+- Rate limits, quotas on new operations, and per-tenant storage budgets.
+- Business evidence retention independent of whether the cache is extended or evicted.
 
-TTL do client gửi không được tự quyết định thời hạn bảo vệ. Đặc biệt, không cho client đặt TTL bằng 0 để loại bỏ rào chắn của thao tác đang xử lý, hoặc đặt TTL vô hạn để chiếm dụng tài nguyên. Các giá trị cấu hình phải thuộc chính sách phía máy chủ.
+Client-supplied TTLs must never dictate protection duration. In particular, never let a client set TTL to 0 to strip guardrails from an active operation, or set infinite TTL to exhaust storage. Configuration values belong to server-side policy.
 
-### 6.3. Hết hạn logic khác với đã xóa vật lý
+### 6.3. Logical Expiration Differs from Physical Deletion
 
-Một job dọn nền có thể chạy chậm. Dòng có `expires_at` đã qua vẫn có thể còn tồn tại. Ngược lại, cache có thể mất dòng sớm do eviction hoặc sự cố.
+A background cleanup job may lag. Rows with a past `expires_at` may still exist. Conversely, caches may drop rows early due to eviction or failure.
 
-Do đó phải định nghĩa rõ:
+Therefore, explicitly define:
 
-- Máy chủ xử lý một dòng đã hết hạn nhưng còn hiện diện như thế nào.
-- Việc dọn có phải chỉ xóa phản hồi hay xóa cả dấu vết chống trùng.
-- Ràng buộc nghiệp vụ nào vẫn tồn tại khi dòng khóa biến mất.
-- Chính sách có thay đổi khi truy cập qua các nút máy chủ hoặc vùng triển khai khác nhau không.
+- How the server treats an expired row that is still physically present.
+- Whether cleanup deletes only the response or also deduplication markers.
+- Which business constraints remain active once the key row disappears.
+- Whether behavior differs across server nodes or deployment regions.
 
-Không để hành vi sau thời hạn phụ thuộc ngẫu nhiên vào việc job dọn đã chạy hay chưa. Nếu API cho phép dùng lại khóa sau một khoảng nhất định, giao thức phải thực thi chính sách đó nhất quán và vẫn bảo vệ định danh nghiệp vụ tương ứng.
+Do not let post-expiration behavior depend randomly on whether a cleanup job has run yet. If the API permits key reuse after a defined period, enforce that policy consistently while still protecting the corresponding business intent.
 
-## 7. Mô hình lưu trữ theo nhiều lớp
+## 7. Multi-Layer Storage Model
 
-Một cách thiết kế là chia dữ liệu theo vai trò thay vì gắn toàn bộ vào một bản ghi cache.
+One design approach separates data by role rather than bundling everything into a single cache entry.
 
-| Lớp dữ liệu | Nội dung điển hình | Mục đích |
+| Data Layer | Typical Contents | Purpose |
 |---|---|---|
-| Cache phản hồi | Mã phản hồi, phần thân có thể phát lại, định danh thao tác | Tăng tốc retry và giữ hợp đồng phản hồi trong một khoảng xác định |
-| Bản ghi khóa tối thiểu | Phạm vi khóa, fingerprint, `operation_id`, trạng thái hoặc mốc đã sử dụng | Nhận diện khóa đã dùng khi phản hồi chi tiết đã dọn |
-| Sổ thao tác nghiệp vụ | Ý định, trạng thái, định danh tác động, kết quả cần đối soát | Giữ invariant và hỗ trợ phục hồi sau sự cố |
-| Dấu vết kiểm toán | Người thực hiện, tenant, thời điểm, chuyển trạng thái | Điều tra và chứng minh diễn biến thao tác |
+| Response cache | Status code, replayable body, operation ID | Speed up retries and honor response contract for a defined window |
+| Minimal key marker | Key scope, fingerprint, `operation_id`, state or used timestamp | Recognize used keys after detailed responses are purged |
+| Business operation ledger | Intent, state, effect identifiers, reconciliation outcome | Uphold invariants and support post-incident recovery |
+| Audit trail | Actor, tenant, timestamps, state transitions | Investigate and prove operation history |
 
-Bản ghi khóa tối thiểu thường được gọi là **tombstone**: phản hồi lớn đã xóa nhưng vẫn còn dấu vết cho biết khóa hoặc thao tác đã tồn tại. Tombstone không nhất thiết phải được lưu trong một bảng riêng; đây là vai trò của dữ liệu, không phải bắt buộc về sơ đồ cơ sở dữ liệu.
+The minimal key marker is commonly called a **tombstone**: the large response has been removed, while a trace remains showing the key or operation existed. A tombstone does not require a separate table; it is a data role, not a mandatory database schema layout.
 
-Các trường minh họa:
+Illustrative fields:
 
 ```text
 request_dedup
@@ -190,257 +190,257 @@ business_operation
     result_reference
 ```
 
-`response_expires_at` điều khiển việc phát lại phản hồi đã lưu. `dedup_retain_until` thể hiện thời hạn giữ dấu vết khóa theo hợp đồng. `lease_until` điều khiển quyền xử lý tạm thời. Không dùng một cột thay cả ba.
+`response_expires_at` governs replaying the stored response. `dedup_retain_until` reflects the contracted key-marker retention. `lease_until` governs temporary processing ownership. Never overload one column for all three.
 
-Có thể giữ digest của khóa thay vì khóa thô để giảm dữ liệu lộ ra khi tra cứu hoặc ghi log. Tuy nhiên, digest không tự làm dữ liệu vô danh nếu vẫn liên kết được với người dùng, và vẫn cần xử lý rủi ro va chạm theo thiết kế đã chọn.
+Storing a key digest instead of the raw key can reduce exposure during lookups or logging. However, a digest does not anonymize data if still linked to a user, and collision risk must still be addressed per design.
 
-Khi xóa tombstone, phải xác nhận còn một cơ chế khác đủ để bảo vệ yêu cầu muộn: sổ thao tác với định danh tin cậy, hạn tiếp nhận không thể bị client sửa hoặc một giới hạn rõ trong hợp đồng đối với nghiệp vụ cho phép làm lại. Nếu mọi bằng chứng đều bị xóa, bảo đảm nhận diện khóa cũ cũng chấm dứt.
+Before deleting a tombstone, verify another mechanism suffices to protect late requests: an operation ledger with trusted identifiers, a tamper-proof acceptance deadline, or an explicit contract boundary for repeatable operations. Once all evidence is gone, old-key recognition also ends.
 
-Không nhất thiết lưu mọi chi tiết mãi mãi. Có thể giảm dữ liệu từng lớp, giữ tham chiếu và bằng chứng tối thiểu theo thời hạn phù hợp, đồng thời từ chối thực thi những thao tác quá cũ mà không còn đủ dữ liệu để xác minh.
+Not every detail needs to be kept forever. Data can be tiered down—retaining references and minimal proof over longer windows—while safely rejecting overly stale operations lacking enough data to verify.
 
-## 8. State machine: không biến hết hạn thành quyền chạy lại
+## 8. State Machine: Never Turn Expiration into Execution Permission
 
-Vòng đời thực thi và vòng đời dữ liệu lưu có thể được mô hình hóa riêng.
+Execution lifecycle and stored-data lifecycle can be modeled separately.
 
 ```mermaid
 stateDiagram-v2
     [*] --> ACCEPTED
-    ACCEPTED --> PROCESSING: Giành quyền xử lý
-    PROCESSING --> SUCCEEDED: Xác nhận tác động thành công
-    PROCESSING --> FAILED_NO_EFFECT: Xác nhận không có tác động
-    PROCESSING --> UNKNOWN: Chưa xác định được kết quả
-    UNKNOWN --> SUCCEEDED: Đối soát xác nhận thành công
-    UNKNOWN --> FAILED_NO_EFFECT: Đối soát xác nhận không có tác động
+    ACCEPTED --> PROCESSING: Claim ownership
+    PROCESSING --> SUCCEEDED: Confirm effect succeeded
+    PROCESSING --> FAILED_NO_EFFECT: Confirm no effect
+    PROCESSING --> UNKNOWN: Outcome indeterminate
+    UNKNOWN --> SUCCEEDED: Reconciliation confirms success
+    UNKNOWN --> FAILED_NO_EFFECT: Reconciliation confirms no effect
 ```
 
-Sơ đồ trên chỉ minh họa trạng thái thực thi. Hết thời gian lưu phản hồi không phải một cạnh từ `SUCCEEDED` trở lại `ACCEPTED`. Hết lease cũng không phải một cạnh từ `UNKNOWN` sang `FAILED_NO_EFFECT`.
+This diagram illustrates execution states only. Response retention expiring is not a transition from `SUCCEEDED` back to `ACCEPTED`. Lease expiration is not a transition from `UNKNOWN` to `FAILED_NO_EFFECT`.
 
-Trong từng trạng thái:
+Within each state:
 
-- `ACCEPTED`: đã xác lập thao tác nhưng chưa bắt đầu tác động; nếu hủy cần phối hợp với việc worker giành quyền.
-- `PROCESSING`: không dọn rào chắn chỉ vì thao tác chạy lâu hơn TTL dự kiến.
-- `SUCCEEDED`: phản hồi có thể được dọn, nhưng kết quả nghiệp vụ vẫn tồn tại.
-- `FAILED_NO_EFFECT`: chỉ dùng khi có bằng chứng không còn tác động theo phạm vi thao tác. Chính sách retry có thể giữ nguyên kết quả hoặc cho phép một lần thử mới được kiểm soát; cần quy định rõ.
-- `UNKNOWN`: cần đối soát hoặc phục hồi có điều kiện; không được chạy lại mù quáng.
+- `ACCEPTED`: operation established, effect not yet started; cancellation must coordinate with worker ownership claiming.
+- `PROCESSING`: never purge guardrails merely because the operation ran longer than expected TTL.
+- `SUCCEEDED`: the response may be purged, yet the business effect remains in force.
+- `FAILED_NO_EFFECT`: use only with proof that no effect remains within the operation scope. Retry policy may preserve the outcome or permit a controlled new attempt; define this explicitly.
+- `UNKNOWN`: requires reconciliation or conditional recovery; never rerun blindly.
 
-Nếu dữ liệu được lưu trữ dài hạn hoặc chuyển sang kho lưu trữ khác, việc tra cứu retry phải hiểu cách tìm kết quả đó hoặc từ chối theo chính sách. “Không thấy ở bảng nóng” không đủ để kết luận chưa từng thực hiện.
+If data is archived or moved to cold storage, retry lookups must know how to query it or reject per policy. "Not found in the hot table" is insufficient to conclude never executed.
 
-### 8.1. Lease hết hạn và worker cũ còn sống
+### 8.1. Expired Lease with Live Old Worker
 
-Giả sử worker A gọi dịch vụ cấp phiếu rồi bị ngắt mạng. Lease hết hạn, worker B nhận lại việc. Worker A vẫn có thể đang chạy hoặc dịch vụ nhận đã cấp phiếu.
+Suppose worker A calls the voucher-issuance service and loses network connectivity. The lease expires, and worker B takes over. Worker A may still be running or the receiving service may have already issued the voucher.
 
-Một số thứ tự quyền xử lý tăng dần, chẳng hạn `owner_epoch`, có thể ngăn worker A ghi kết quả cục bộ sau khi đã mất quyền, nếu mọi điểm ghi cần thiết kiểm tra số thứ tự đó. Nó không tự thu hồi một lời gọi bên ngoài đã gửi. Muốn bảo vệ tác động bên ngoài, cần định danh thao tác bền vững, khả năng chống trùng của bên nhận và quy trình đối soát phù hợp.
+A monotonically increasing ownership sequence, such as `owner_epoch`, can prevent worker A from committing local state after losing ownership, provided every required write checks that sequence. It does not recall an outbound call already sent. Protecting external effects requires durable operation IDs, receiver-side deduplication, and proper reconciliation.
 
-### 8.2. Retry của lỗi không rõ kết quả
+### 8.2. Retrying Indeterminate Failures
 
-Timeout, mất kết nối hoặc lỗi sau commit có thể làm client không biết thao tác đã hoàn tất hay chưa. Không phân loại mọi lỗi máy chủ thành “không có tác động”. Nếu tác động không được bao trùm trong một transaction cục bộ đã xác nhận rollback, hệ thống phải xem xét kết quả chưa xác định và các tác động đã xảy ra ở nơi khác.
+Timeouts, connection drops, or post-commit errors can leave clients unsure whether an operation completed. Never classify all server errors as "no effect". Unless an effect is enclosed in a local transaction confirmed rolled back, the system must account for indeterminate outcomes and effects occurring elsewhere.
 
-## 9. Luồng tiếp nhận và xử lý hết hạn
+## 9. Acceptance and Expiration Handling Flow
 
-Đoạn sau là mã giả mô tả quyết định, không phải một triển khai hoàn chỉnh cho mọi loại cơ sở dữ liệu:
+The following is decision pseudocode, not a complete implementation for every database engine:
 
 ```text
 handle(request, authenticatedContext):
-    kiểm tra xác thực và quyền hiện tại
-    xác định tenant, loại thao tác, ý định nghiệp vụ
-    chuẩn hóa nội dung và tính fingerprint
+    verify authentication and current authorization
+    resolve tenant, operation type, business intent
+    canonicalize payload and compute fingerprint
 
     transaction:
-        đọc hoặc tạo bản ghi theo phạm vi khóa bằng giao thức đồng thời an toàn
+        read or create record in key scope via safe concurrency protocol
 
-        nếu khóa đã có:
-            kiểm tra quyền trên thao tác được tham chiếu
-            nếu fingerprint không khớp:
-                trả xung đột; không thực hiện nội dung mới
-            nếu phản hồi còn được phép phát lại:
-                trả phản hồi thuộc thao tác cũ
-            nếu có bằng chứng hoặc định danh thao tác:
-                trả trạng thái/kết quả tra cứu được của thao tác cũ
-                hoặc yêu cầu đối soát; không tự thực hiện lại
+        if key exists:
+            verify permission on referenced operation
+            if fingerprint mismatch:
+                return conflict; do not execute new content
+            if response is still eligible for replay:
+                return response from old operation
+            if operation evidence or ID exists:
+                return lookup status/result of old operation
+                or require reconciliation; do not re-execute
 
-        nếu không còn bản ghi khóa:
-            kiểm tra hạn tiếp nhận từ nguồn tin cậy
-            tra cứu hoặc tạo thao tác theo định danh ý định nghiệp vụ
-            nếu ý định đã có thao tác:
-                gắn request với thao tác đó nếu chính sách cho phép
-                trả kết quả hoặc tiến độ; không tạo tác động lần hai
-            nếu quá hạn tiếp nhận hoặc không đủ bằng chứng cần thiết:
-                từ chối bắt đầu lại
-            kiểm tra invariant hiện tại và xác lập thao tác mới
+        if key record is absent:
+            check acceptance deadline from trusted source
+            look up or create operation by business intent ID
+            if intent already has an operation:
+                link request to that operation if policy allows
+                return result or progress; do not create second effect
+            if acceptance deadline passed or required evidence missing:
+                reject starting anew
+            check current invariants and establish new operation
 
-        lưu liên kết khóa, fingerprint và thao tác theo chính sách
+        persist key, fingerprint, and operation linkage per policy
     commit
 
-    worker tiếp tục thao tác theo giao thức thực thi của hệ thống
+    worker continues operation per system execution protocol
 ```
 
-“Đọc rồi tạo” trong mã giả phải được hiện thực bằng ràng buộc duy nhất, transaction và cơ chế đồng bộ phù hợp. Hai request đồng thời có thể đều không thấy bản ghi; một câu kiểm tra tồn tại trong mã Java không đủ phân xử.
+"Read or create" in the pseudocode must be implemented via unique constraints, transactions, and proper synchronization. Two concurrent requests can both observe an absent record; an existence check in Java code alone cannot arbitrate.
 
-Ví dụ một ràng buộc duy nhất cho ý định có thể là:
+An example unique constraint for intent:
 
 ```sql
 UNIQUE (tenant_id, operation_type, business_intent_id)
 ```
 
-Ràng buộc này ngăn hai bản ghi thao tác cho cùng ý định, nhưng chưa tự ngăn cùng một bản ghi thao tác gây tác động hai lần. Còn cần quyền sở hữu xử lý, định danh tác động, ràng buộc duy nhất tương ứng và transaction cho thay đổi cục bộ. Với tác động bên ngoài, cần cơ chế riêng ở ranh giới đó.
+This constraint prevents two operation records for the same intent, yet does not by itself prevent one operation record from producing duplicate effects. Processing ownership, effect IDs, corresponding unique constraints, and transactions for local mutations are still required. External effects need dedicated safeguards at that boundary.
 
-Trong Java, có thể truyền một `Clock` được kiểm soát để tính thời hạn trong logic ứng dụng và kiểm thử. Tuy nhiên, điều đó không làm các nút tự có cùng thời gian. Cần chọn nguồn thời gian có thẩm quyền cho quyết định hết hạn và điều kiện ghi, tránh một nút coi bản ghi còn hiệu lực trong khi nút khác đã tái sử dụng nó.
+In Java, a controlled `Clock` can be injected to compute expirations in application logic and tests. However, that does not synchronize clocks across cluster nodes. Choose an authoritative time source for expiration decisions and conditional writes, avoiding one node treating a record as valid while another reuses it.
 
-## 10. Dọn dữ liệu mà không mở cửa cho request cũ
+## 10. Cleaning Up Data Without Reopening Old Requests
 
-### 10.1. Dọn phản hồi trước, giữ bằng chứng đủ lâu
+### 10.1. Purge Responses First, Retain Evidence Longer
 
-Một quy trình dọn theo giai đoạn có thể là:
+A staged cleanup pipeline might look like:
 
-1. Chọn các phản hồi đã đến hạn dọn theo chính sách và trạng thái phù hợp.
-2. Xóa hoặc rút gọn phần thân phản hồi, giữ liên kết tới thao tác và fingerprint cần thiết.
-3. Sau thời gian giữ dấu vết khóa, đánh giá điều kiện dọn tombstone.
-4. Chỉ dọn bằng chứng sâu hơn khi còn ranh giới tiếp nhận hoặc cơ chế lưu trữ khác đáp ứng cam kết.
+1. Select responses due for deletion per policy and terminal state.
+2. Delete or redact response bodies while preserving linkage to the operation and needed fingerprint.
+3. After key-marker retention expires, evaluate tombstone cleanup conditions.
+4. Purge deeper evidence only when an acceptance boundary or another store satisfies the guarantee.
 
-Không xóa các thao tác `PROCESSING` hoặc `UNKNOWN` chỉ vì chúng đã tồn tại quá lâu. Tuổi cao có thể là tín hiệu cần đối soát, không phải bằng chứng được phép bắt đầu lại.
+Never delete `PROCESSING` or `UNKNOWN` operations merely because they have existed for a long time. High age is a signal for reconciliation, not permission to start over.
 
-### 10.2. Race giữa cleanup và request retry
+### 10.2. Races Between Cleanup and Retry Requests
 
-Ví dụ lịch chạy nguy hiểm:
+Dangerous schedule:
 
 ```text
-Cleanup đọc thấy K đủ điều kiện xóa.
-Request retry đọc K và bắt đầu gia hạn hoặc chuyển trạng thái.
-Cleanup xóa K dựa trên dữ liệu đã đọc cũ.
-Request khác không thấy K và tạo thao tác mới.
+Cleanup reads that K is eligible for deletion.
+Retry request reads K and begins extending or transitioning state.
+Cleanup deletes K based on stale read.
+Another request misses K and creates a new operation.
 ```
 
-Cleanup phải dùng điều kiện cập nhật/xóa kiểm tra lại phiên bản, thời hạn và trạng thái trong cùng giao thức đồng bộ với request. Việc đọc danh sách ứng viên trước không cho phép xóa vô điều kiện sau đó. Nếu có nhiều bảng, cần giữ tính nhất quán của các liên kết và bằng chứng dùng để chống trùng.
+Cleanup must use conditional updates/deletes that re-verify revision, expiration, and state under the same concurrency protocol as requests. Reading a candidate list beforehand does not authorize unconditional deletion afterward. Across multiple tables, preserve consistency of links and deduplication evidence.
 
-Có thể dùng cập nhật có điều kiện dựa trên revision hoặc khóa bản ghi theo mô hình cơ sở dữ liệu. Nhưng ngay cả khi việc xóa một dòng đã được đồng bộ đúng, request mới xuất hiện sau khi xóa vẫn cần được bảo vệ bằng định danh nghiệp vụ hoặc chính sách tiếp nhận. Khóa dòng không thay thế việc thiết kế hành vi sau hết hạn.
+Conditional deletes based on revision or row locking can match the database model. Yet even when deleting a row is cleanly synchronized, a new request arriving after deletion still requires protection from business identifiers or acceptance policies. Row locking does not replace post-expiration behavior design.
 
-### 10.3. Backup, phục hồi và triển khai nhiều vùng
+### 10.3. Backups, Restores, and Multi-Region Deployments
 
-Phục hồi một bản sao cũ có thể làm mất bản ghi idempotency trong khi tác động ở hệ thống khác vẫn tồn tại. Di chuyển dữ liệu hoặc chuyển vùng cũng có thể tạo tình huống tương tự nếu chỉ sao chép dữ liệu nghiệp vụ mà bỏ sổ thao tác.
+Restoring an older backup can wipe idempotency records while effects in external systems remain. Data migrations or region failovers can create the same gap if business data is copied without the operation ledger.
 
-Kế hoạch phục hồi cần giữ hoặc đối soát được định danh thao tác, tác động và các hàng đợi liên quan. Sau phục hồi, không phát lại mọi yêu cầu chỉ vì bảng chống trùng đang trống. Với nhiều vùng nhận ghi, nếu hai vùng đều có thể chấp nhận cùng ý định trước khi thấy dữ liệu của nhau, TTL không giải quyết được xung đột đó; cần cơ chế phân xử phù hợp với cam kết của hệ thống.
+Recovery plans must preserve or reconcile operation identifiers, effects, and related queues. After a restore, never blindly replay requests merely because the deduplication table is empty. In multi-region active-write setups, if two regions can accept the same intent before seeing each other's writes, TTLs cannot resolve that conflict; appropriate arbitration matching system guarantees is required.
 
-## 11. Hết hạn ở hệ thống bên ngoài và hàng đợi
+## 11. Expiration in External Systems and Queues
 
-Giả sử dịch vụ đổi thưởng còn lưu thao tác trong nhiều ngày, nhưng dịch vụ cấp phiếu chỉ giữ khóa chống trùng trong một khoảng ngắn hơn. Một lần retry muộn qua ranh giới đó có thể tạo thêm phiếu, dù cùng khóa nội bộ vẫn tồn tại.
+Suppose the redemption service retains operations for several days, while the voucher service keeps deduplication keys for a shorter window. A late retry crossing that boundary could issue an extra voucher even though the internal key still exists.
 
-Mỗi ranh giới cần trả lời:
+Every boundary must answer:
 
-- Định danh nào được truyền cho bên nhận, và có ổn định qua mọi lần thử không?
-- Bên nhận còn bảo vệ định danh đó đến khi nào, tính từ mốc nào?
-- Nếu kết quả chưa rõ và thời hạn của bên nhận đã qua, có API tra cứu bằng tham chiếu nghiệp vụ không?
-- Có thể đối soát trước khi gửi lại hay phải chuyển xử lý thủ công?
-- Tác động nào không thể đảo ngược hoặc phải bù trừ bằng một nghiệp vụ mới?
+- Which identifier is passed to the receiver, and is it stable across all attempts?
+- Until when does the receiver protect that identifier, and from what baseline?
+- If the outcome is unknown and the receiver's window has passed, is there a lookup API by business reference?
+- Can we reconcile before resending, or must it route to manual handling?
+- Which effects are irreversible or require a separate compensating business operation?
 
-Khi không còn bằng chứng đủ tin cậy về kết quả bên ngoài, không tự tạo khóa mới để né một khóa đã hết hạn. Khóa mới có thể khiến bên nhận thực hiện một tác động mới. Nếu bên nhận không hỗ trợ tra cứu hoặc định danh bền vững cần thiết, hệ thống phải thừa nhận giới hạn đó trong quy trình đối soát, thay vì hứa một bảo đảm không thể thực hiện.
+When reliable evidence of the external outcome is missing, never generate a new key to bypass an expired key. A new key may cause the receiver to execute a fresh effect. If the receiver lacks necessary lookup or durable identity support, acknowledge that limitation in reconciliation workflows rather than promising an unachievable guarantee.
 
-Transactional outbox giúp lưu ý định gửi cùng transaction với dữ liệu cục bộ. Nó không kéo dài thời hạn chống trùng của consumer và không biến việc gửi thành đúng một lần. Consumer vẫn cần chính sách nhận diện sự kiện trùng phù hợp với cửa sổ phát lại thực tế.
+A transactional outbox persists the intent to publish within the local data transaction. It does not extend the consumer's deduplication window and does not turn delivery into exactly-once. Consumers still need duplicate detection aligned with the real redelivery window.
 
-Việc chuyển thông điệp từ retry topic sang dead-letter queue rồi phát lại có thể làm cửa sổ đến muộn kéo dài hơn dự kiến. Nếu quy trình phát lại tạo `message_id` mới, cần vẫn giữ `operation_id` hoặc định danh nghiệp vụ gốc. Định danh lần truyền và định danh tác động có mục đích khác nhau.
+Moving messages from retry topics to dead-letter queues and replaying them can stretch arrival windows beyond expectations. If a replay tool assigns a new `message_id`, retain the original `operation_id` or business identifier. Transport delivery IDs and effect IDs serve different purposes.
 
-Một thao tác bù trừ cũng cần định danh và chính sách chống trùng riêng. Không dùng việc khóa gốc hết hạn làm lý do tự hoàn điểm hoặc hủy phiếu; các hành động đó phải đi qua state machine và quyền nghiệp vụ tương ứng.
+Compensating operations also need their own identifiers and deduplication policies. Never use key expiration as a reason to automatically refund points or void vouchers; those actions must pass through the corresponding state machine and business permissions.
 
-## 12. Hạn tiếp nhận tin cậy và quyền theo đối tượng
+## 12. Trusted Acceptance Deadlines and Object-Level Authorization
 
-### 12.1. Không tin thời điểm do client tự khai
+### 12.1. Never Trust Client-Supplied Timestamps
 
-Nếu client được tự gửi `created_at` để xác định khóa còn mới, kẻ tấn công có thể thay trường đó bằng thời gian hiện tại rồi phát lại yêu cầu cũ. Cách này không tạo một ranh giới tiếp nhận đáng tin cậy.
+If a client can send `created_at` to prove a key is fresh, an attacker can overwrite that field with the current time and replay an old request. This does not establish a trusted acceptance boundary.
 
-Một lựa chọn là máy chủ tạo ý định trước khi cho phép xác nhận đổi thưởng. Ý định gắn với tenant, chủ thể, loại thao tác, dữ liệu cần thiết và `accept_until`. Đến bước xác nhận, máy chủ kiểm tra ý định đó qua bản ghi được bảo vệ hoặc thông tin được xác thực bằng mật mã theo thiết kế của hệ thống.
+One option is for the server to create an intent prior to redemption confirmation. The intent binds tenant, subject, operation type, required payload, and `accept_until`. At confirmation, the server validates that intent via a protected record or cryptographically authenticated data per system design.
 
-Nếu dùng thông tin có chữ ký, cần kiểm tra chữ ký, phạm vi, nội dung được ràng buộc và thời hạn bằng nguồn thời gian có thẩm quyền. Client không được sửa định danh ý định hoặc thời hạn rồi vẫn được chấp nhận. Chữ ký bảo vệ nội dung, nhưng tự nó không ghi nhớ rằng một ý định đã được dùng; trong cửa sổ còn được chấp nhận vẫn cần rào chắn chống thực hiện trùng.
+When using signed tokens, verify signature, scope, bound content, and expiration against an authoritative clock. Clients must not modify intent IDs or deadlines and remain accepted. Signatures protect integrity, yet they do not remember whether an intent was already used; within the acceptance window, deduplication guardrails are still needed.
 
-Định danh được trả về sau khi tác động đã xảy ra có thể bị mất cùng phản hồi. Vì vậy, nếu quy trình dựa vào một ý định do máy chủ cấp, client cần nhận định danh đó trước bước gây tác động hoặc có một cách truy xuất đáng tin cậy khác. Không thiết kế khả năng phục hồi chỉ dựa vào dữ liệu mà client có thể chưa từng nhận được.
+An identifier returned only after an effect occurs can be lost alongside the response. Therefore, if recovery depends on a server-issued intent, the client must receive that ID before the effect-producing step or have another reliable lookup path. Never hinge recovery solely on data the client may never have received.
 
-Khi `now >= accept_until`, hệ thống có thể từ chối bắt đầu một thao tác mới theo hợp đồng đã chọn. Nếu ý định đã được thực hiện, vẫn có thể cho phép tra cứu kết quả theo quyền và chính sách lưu trữ. Hạn tiếp nhận không phải hạn tồn tại của kết quả.
+When `now >= accept_until`, the system can reject starting a new operation per the chosen contract. If the intent already executed, result lookup may still be allowed according to permissions and retention policies. Acceptance deadlines are not result-existence deadlines.
 
-Cũng cần nói rõ hạn tiếp nhận chỉ giới hạn lúc chấp nhận yêu cầu hay cả lúc worker bắt đầu thực thi. Nếu điều kiện ưu đãi có thể hết hiệu lực trong hàng đợi, cần kiểm tra lại tại ranh giới nghiệp vụ hoặc có cơ chế giữ chỗ được định nghĩa rõ; idempotency không tự giữ giá hay kéo dài phê duyệt.
+Also clarify whether the acceptance deadline applies only at request ingestion or also when a worker starts executing. If offer eligibility can expire while sitting in a queue, re-check at the business boundary or define an explicit reservation mechanism; idempotency does not lock prices or extend approvals on its own.
 
-### 12.2. Phát lại kết quả vẫn cần kiểm tra quyền
+### 12.2. Replaying Results Still Requires Authorization
 
-Một khóa khó đoán không phải quyền đọc dữ liệu. Nếu người dùng đã mất quyền đối với tenant hoặc đối tượng, máy chủ không được phát lại một phản hồi nhạy cảm chỉ vì tìm thấy cache.
+An unpredictable key is not read permission. If a user loses access to a tenant or target object, the server must not replay a sensitive response merely because of a cache hit.
 
-Việc kiểm tra quyền cần xảy ra trước khi trả chi tiết của thao tác cũ. Một khóa cùng tên trong tenant khác không được dẫn tới kết quả của tenant ban đầu. Sau khi quyền được thu hồi, hành vi trả lỗi hoặc che giấu sự tồn tại phải phù hợp chính sách truy cập của ứng dụng.
+Authorization checks must occur before returning details of an old operation. An identical key in another tenant must never lead to the original tenant's outcome. After permissions are revoked, error or existence-hiding behavior must follow the application's access policy.
 
-Phát lại kết quả đã hoàn tất khác với thực hiện nghiệp vụ mới. Với một đổi thưởng đã thành công, ưu đãi hiện đã hết hạn không có nghĩa phải đổi thưởng lần nữa để “tạo phản hồi mới”. Ngược lại, nếu sau hết hạn hệ thống cho phép tạo ý định mới, yêu cầu đó phải qua đầy đủ kiểm tra số dư, hạn mức, quyền, điều kiện ưu đãi và phê duyệt hiện tại.
+Replaying a completed outcome differs from executing a new business operation. For a succeeded redemption, an expired promotion does not mean redeeming again to "build a fresh response". Conversely, if creating a new intent is permitted post-expiration, that request must pass full current checks on balance, limits, permissions, offer eligibility, and approvals.
 
-## 13. Hợp đồng API sau thời hạn
+## 13. Post-Expiration API Contract
 
-Hợp đồng nên mô tả rõ các trường hợp sau thay vì chỉ ghi “khóa có TTL”.
+Contracts should explicitly specify the following cases instead of merely stating "keys have a TTL":
 
-| Trường hợp | Hành vi cần quy định |
+| Case | Behavior to Specify |
 |---|---|
-| Retry trong cửa sổ bảo đảm | Phát lại kết quả, trả tiến độ hoặc phản ánh trạng thái thao tác theo thiết kế |
-| Cùng khóa nhưng nội dung khác | Từ chối trong khoảng khóa còn bị ràng buộc với nội dung cũ |
-| Phản hồi đã dọn nhưng thao tác còn được lưu | Trả tham chiếu, trạng thái hoặc dữ liệu có thể dựng lại đúng nghĩa |
-| Khóa đã hết hạn nhưng ý định đã hoàn tất | Không gây tác động lần hai; tra cứu hoặc từ chối theo hợp đồng |
-| Ý định chưa thực hiện nhưng quá hạn tiếp nhận | Từ chối bắt đầu; tạo ý định mới phải theo quy trình bình thường |
-| Chưa xác định kết quả thao tác gốc | Trả trạng thái chờ đối soát; không hướng dẫn client đổi khóa để thử lại mù quáng |
-| Không còn khả năng xác minh | Thông báo giới hạn phục hồi và quy trình hỗ trợ, không báo chắc rằng thao tác chưa từng xảy ra |
+| Retry within guarantee window | Replay outcome, return progress, or reflect operation status per design |
+| Same key, different content | Reject while the key remains bound to old content |
+| Response purged, operation still retained | Return reference, state, or semantically faithful reconstructed data |
+| Key expired, intent already completed | Never cause a second effect; look up or reject per contract |
+| Intent unexecuted, acceptance deadline passed | Reject starting; creating a new intent must follow normal workflow |
+| Original operation outcome indeterminate | Return reconciliation-pending status; never instruct clients to swap keys and blindly retry |
+| No longer verifiable | Report recovery limitations and support channels; never claim the operation definitely did not run |
 
-Có thể dùng các mã HTTP như `202` cho thao tác đang xử lý, `409` cho xung đột hoặc `410` cho một tài nguyên/tham chiếu đã hết thời hạn sử dụng nếu phù hợp với hợp đồng API. Đây là lựa chọn thiết kế cho từng trường hợp, không phải một bộ mã bắt buộc của mọi API idempotency. Quan trọng hơn là mã lỗi có cấu trúc, định danh thao tác và chỉ dẫn retry không gây lặp tác động.
+HTTP codes such as `202` for in-progress operations, `409` for conflicts, or `410` for expired resources/references may be used if they fit the API contract. These are design choices per case, not a mandatory status code set for all idempotency APIs. More importantly, provide structured error codes, operation identifiers, and retry guidance that avoids duplicate effects.
 
-Nếu trước đây cam kết phát lại nguyên phản hồi, việc dựng lại từ dữ liệu hiện tại có thể làm sai cam kết: tên phần thưởng, trạng thái phiếu hoặc quyền hiển thị đã thay đổi. Cần phân biệt phản hồi gốc được lưu với trạng thái tài nguyên hiện tại và nói rõ khoảng thời gian mỗi loại được hỗ trợ.
+If verbatim response replay was promised earlier, rebuilding from current state can break the promise: reward names, voucher status, or visibility permissions may have changed. Distinguish stored original responses from current resource state and document the support window for each.
 
-Dùng lại cùng khóa sau hết hạn chỉ phù hợp khi hợp đồng công khai cho phép và invariant nghiệp vụ vẫn được bảo vệ. Với thao tác có tác động đáng kể, thường dễ hiểu hơn khi ý định mới dùng định danh và khóa mới, còn ý định cũ được tra cứu riêng. Không coi “TTL đã qua” là sự đồng ý của người dùng cho một lần đổi thưởng mới.
+Reusing the same key after expiration is only suitable when the public contract permits it and business invariants remain protected. For high-impact operations, it is usually clearer for new intents to use new intent IDs and keys while old intents are queried separately. Never treat "TTL elapsed" as user consent for a second redemption.
 
-## 14. Những cách lạm dụng cần phòng ngừa
+## 14. Abuse Patterns to Prevent
 
-| Cách làm hoặc giả định sai | Tình huống lạm dụng | Biện pháp bảo vệ |
+| Flawed Practice or Assumption | Abuse Scenario | Protection |
 |---|---|---|
-| Cache miss đồng nghĩa chưa từng thực hiện | Chờ hết TTL rồi phát lại yêu cầu đổi thưởng | Dùng sổ thao tác, định danh ý định hoặc hạn tiếp nhận tin cậy |
-| Lease hết hạn đồng nghĩa worker cũ không còn tác động | Hai worker cùng tiếp tục sau gián đoạn | Phân xử quyền ghi và bảo vệ tác động ở từng ranh giới |
-| Mỗi lần retry gia hạn vô hạn | Gửi định kỳ để giữ lượng lớn dữ liệu | Giới hạn lưu tuyệt đối, quota và chính sách gia hạn có kiểm soát |
-| Client chọn TTL hoặc thời gian tạo | Đặt TTL ngắn để chạy lại, sửa thời gian để làm yêu cầu cũ thành mới | Chính sách và mốc thời gian do phía máy chủ xác định |
-| Khóa là đủ để đọc kết quả | Dùng khóa rò rỉ sau khi mất quyền truy cập | Kiểm tra quyền theo tenant và đối tượng trước khi phát lại |
-| Tạo khóa mới khi chưa biết kết quả | Một ý định gây nhiều tác động với các khóa khác nhau | Định danh nghiệp vụ bền vững và đối soát trước khi thử lại |
-| Cleanup xóa theo danh sách đọc cũ | Dòng đã được gia hạn hoặc nhận xử lý vẫn bị xóa | Xóa có điều kiện theo phiên bản, trạng thái và thời hạn |
-| Mọi lỗi đều được coi là không có tác động | Retry một yêu cầu đã commit nhưng mất phản hồi | Giữ trạng thái chưa xác định và tra cứu bằng chứng |
-| Xóa dấu vết cục bộ khi dịch vụ ngoài vẫn giữ tác động | Phục hồi backup rồi phát lại hàng loạt | Đối soát sổ thao tác và tham chiếu bên ngoài trước khi thực thi |
-| Dùng lại phê duyệt sau khi TTL hết | Biến retry thành thao tác mới với quyền hoặc ưu đãi cũ | Kiểm tra điều kiện hiện tại nếu thực sự tạo thao tác mới |
+| Cache miss means never executed | Wait for TTL expiration, then replay redemption request | Use operation ledger, intent IDs, or trusted acceptance deadlines |
+| Lease expired means old worker stopped | Two workers resume after a stall | Arbitrate write ownership and guard effects at every boundary |
+| Every retry extends TTL infinitely | Send periodic pings to pin massive volumes of records | Absolute retention caps, quotas, and controlled extension policies |
+| Client chooses TTL or creation timestamp | Set tiny TTL to re-run, forge timestamps to refresh stale requests | Server-determined policies and authoritative timestamps |
+| Key suffices to read outcomes | Use leaked key after losing access rights | Verify tenant and object authorization before replay |
+| Generate new key when outcome unknown | One intent produces multiple effects under different keys | Durable business identifiers and reconciliation before retry |
+| Cleanup deletes from stale read list | Rows recently extended or claimed get deleted | Conditional delete checking revision, state, and expiration |
+| All errors treated as no effect | Retry a committed request whose response was lost | Retain indeterminate state and check evidence |
+| Clear local traces while external service retains effects | Restore backup and replay requests in bulk | Reconcile operation ledger and external references before execution |
+| Reuse approvals after TTL expires | Turn retry into a new operation with stale rights or offers | Verify current conditions if genuinely creating a new operation |
 
-Idempotency cũng không thay thế giới hạn tần suất. Kẻ tấn công có thể gửi rất nhiều khóa mới hợp lệ về định dạng để làm đầy bảng lưu. Cần quota và kiểm tra quyền tạo thao tác trước khi cấp phát tài nguyên tốn kém, đồng thời giữ khả năng tra cứu hợp lý cho các retry hợp lệ.
+Idempotency also does not replace rate limiting. Attackers can send vast numbers of syntactically valid new keys to fill storage tables. Enforce quotas and authorization checks before allocating costly records while preserving fair lookup paths for legitimate retries.
 
-## 15. Kiểm thử expiration và các lịch chạy cạnh tranh
+## 15. Testing Expiration and Competing Schedules
 
-Nên kiểm thử bằng nguồn thời gian điều khiển được, thay vì chờ thực tế nhiều giờ. Với mã Java dùng `Clock`, có thể thay đổi thời gian trong kiểm thử logic. Những phần phụ thuộc thời gian của cơ sở dữ liệu hoặc cache cần được kiểm tra theo cơ chế tương ứng, không giả định chúng tự tuân theo `Clock` của ứng dụng.
+Test using a controllable time source instead of waiting real hours. In Java code using `Clock`, time can be shifted in logic tests. Time-dependent behavior in databases or caches must be tested against their own mechanisms rather than assuming they follow the application's `Clock`.
 
-Quy ước ranh giới phải được chọn rõ: ví dụ một ý định mới chỉ được tiếp nhận khi `now < accept_until`; tại đúng thời điểm bằng nhau thì hết hạn. Việc tra cứu kết quả của ý định đã có có thể theo một chính sách lưu khác.
+Boundary conventions must be explicit: for example, a new intent is accepted only when `now < accept_until`; at exact equality it is expired. Result lookup for existing intents may follow a separate retention policy.
 
-| Kịch bản | Cách tạo tình huống | Invariant cần xác nhận |
+| Scenario | Setup | Invariant to Assert |
 |---|---|---|
-| Retry ngay trước hạn | Dịch thời gian đến sát mốc hết hạn | Không tạo tác động mới; hành vi đúng hợp đồng thời gian |
-| Yêu cầu đúng tại hạn | Đặt `now` bằng mốc tiếp nhận hoặc mốc lưu tương ứng | Áp dụng quy ước ranh giới nhất quán, không phụ thuộc nút xử lý |
-| Retry sau khi đã dọn phản hồi | Xóa phần thân, giữ thao tác và dấu vết khóa | Không đổi thưởng lần hai; trả trạng thái hoặc tham chiếu phù hợp |
-| Retry sau khi dọn khóa | Giữ ý định và sổ thao tác, xóa bản ghi khóa | Ràng buộc nghiệp vụ vẫn ngăn tác động trùng |
-| Cùng khóa, khác nội dung | Thay phần thưởng hoặc số lượng | Không dùng kết quả cũ cho nội dung mới hoặc thực hiện lén nội dung mới |
-| Khác khóa, cùng ý định | Gửi đồng thời hai khóa cho một ý định | Chỉ một thao tác/tập tác động hợp lệ theo mô hình |
-| Thao tác chạy qua TTL | Dừng worker trong lúc xử lý rồi tăng thời gian | Cleanup không mở đường tạo tác động lần hai |
-| Lease hết hạn nhưng worker cũ còn chạy | Cho worker mới giành quyền trước khi worker cũ ghi | Worker cũ không ghi trái quyền; tác động bên ngoài được xử lý theo giao thức |
-| Mất phản hồi sau commit | Commit rồi ngắt kết nối, sau đó retry qua mốc hết hạn | Tra cứu được bằng chứng hoặc chuyển đối soát; không thực hiện lại mù quáng |
-| Cleanup cạnh tranh retry | Chèn điểm dừng giữa đọc ứng viên và xóa | Không xóa dựa trên phiên bản cũ sau khi điều kiện đã thay đổi |
-| TTL gia hạn bị lạm dụng | Gửi retry liên tục vào một tập khóa lớn | Giới hạn lưu và quota có hiệu lực, không phá retry hợp lệ |
-| Đồng hồ các nút lệch nhau | Cho hai nút nhận định khác nhau về mốc thời gian | Nguồn quyết định có thẩm quyền giữ hành vi nhất quán |
-| Hàng đợi phát lại rất muộn | Phát lại dead-letter message sau thời hạn cache | Giữ định danh nghiệp vụ và không lặp tác động |
-| Bên nhận đã quên khóa | Cho thời hạn của dịch vụ ngoài hết trước retry | Tra cứu/đối soát hoặc dừng, không tự gửi lại bằng khóa mới |
-| Quyền bị thu hồi | Hoàn tất thao tác, thu hồi quyền rồi retry | Không lộ phản hồi cũ cho người không còn quyền |
-| Thay thời điểm do client gửi | Sửa `created_at` hoặc thời hạn trong request | Không kéo dài hạn tiếp nhận tin cậy |
-| Phục hồi từ bản sao cũ | Khôi phục nơi lưu khóa về trước thời điểm tác động | Phát hiện nhu cầu đối soát, không coi dữ liệu thiếu là chưa thực hiện |
-| Ý định hợp lệ mới sau lần đổi trước | Tạo ý định mới đúng quy trình, đủ điều kiện | Không bị chặn nhầm chỉ vì cùng người dùng và phần thưởng |
+| Retry just before expiration | Advance time right up to expiration boundary | No new effect; behavior obeys time contract |
+| Request exactly at boundary | Set `now` equal to acceptance or retention deadline | Boundary rule applied consistently regardless of handling node |
+| Retry after response purged | Delete body, retain operation and key marker | No second redemption; returns appropriate status or reference |
+| Retry after key record purged | Keep intent and operation ledger, delete key row | Business constraints still block duplicate effects |
+| Same key, different content | Change reward or quantity | Neither uses old result for new content nor executes stealthily |
+| Different keys, same intent | Submit two keys concurrently for one intent | At most one valid operation/effect set per model |
+| Operation outlives TTL | Pause worker during processing and advance clock | Cleanup does not open path for a second effect |
+| Lease expires while old worker still runs | Let new worker claim before old worker writes | Old worker cannot write unlawfully; external effects follow protocol |
+| Lost response after commit | Commit, drop connection, retry past expiration | Retrieves evidence or triggers reconciliation; never reruns blindly |
+| Cleanup races with retry | Pause between candidate scan and deletion | Never deletes based on stale revision after state changed |
+| Sliding TTL abuse | Continuously retry a large set of keys | Storage caps and quotas hold without breaking valid retries |
+| Clock skew across nodes | Give two nodes differing clock views | Authoritative decision source maintains consistent behavior |
+| Very late queue redelivery | Replay dead-letter message past cache expiration | Preserves business identifier and avoids duplicate effects |
+| Receiver forgot key | Let external service's window expire before retry | Looks up/reconciles or halts; never resends with a new key |
+| Permission revoked | Complete operation, revoke access, then retry | Does not leak old response to unauthorized caller |
+| Client-supplied timestamp tampered | Alter `created_at` or deadline in request | Does not extend trusted acceptance window |
+| Restore from old backup | Restore key store prior to effect timestamp | Detects need for reconciliation; does not treat missing data as unexecuted |
+| Valid new intent after prior redemption | Create new intent properly while eligible | Not wrongly blocked solely for same user and reward |
 
-Kiểm tra số bút toán trừ điểm, số phiếu được cấp, liên kết đến ý định, trạng thái thao tác và bằng chứng đối soát. Chỉ kiểm tra rằng hai request trả cùng mã HTTP không chứng minh được chống trùng.
+Check points-deduction ledger counts, issued voucher counts, intent links, operation states, and reconciliation evidence. Checking only that two requests return the same HTTP status code cannot prove deduplication.
 
-## 16. Câu hỏi thiết kế cần trả lời rõ
+## 16. Design Questions to Answer Explicitly
 
-- TTL áp dụng cho phản hồi, dấu vết khóa hay cả bằng chứng nghiệp vụ?
-- Thời hạn tính từ mốc nào và có gia hạn theo retry không?
-- Yêu cầu cũ có thể quay lại muộn nhất qua những đường nào?
-- Khi mọi bằng chứng về một khóa đã dọn, cơ chế nào còn ngăn phát lại ý định cũ?
-- Thao tác đang xử lý hoặc chưa rõ kết quả được giữ và đối soát ra sao?
-- Điều gì ngăn một worker đã mất lease tiếp tục gây tác động?
-- Dịch vụ bên ngoài và consumer giữ định danh chống trùng trong khoảng nào?
-- Người mất quyền có còn đọc được phản hồi cache không?
-- Cleanup có phối hợp với retry, gia hạn và chuyển trạng thái không?
-- Khi hết dữ liệu để xác minh, API có từ chối an toàn và nêu đúng giới hạn phục hồi không?
+- Does TTL apply to the response, the key marker, or business evidence as well?
+- From which baseline is retention measured, and do retries extend it?
+- Through which paths can an old request arrive at the latest?
+- Once all evidence of a key is purged, what still blocks replaying old intents?
+- How are in-progress or indeterminate operations retained and reconciled?
+- What stops a worker that lost its lease from still producing effects?
+- How long do external services and consumers retain deduplication identifiers?
+- Can a user who lost permissions still read a cached response?
+- Does cleanup coordinate properly with retries, extensions, and state transitions?
+- When verification data is gone, does the API safely reject and accurately state recovery limits?
 
-Thiết kế expiration cần chỉ rõ khi nào hệ thống còn nhận diện retry, khi nào không tiếp nhận ý định cũ và bằng chứng nào bảo vệ tác động đã xảy ra. Hết hạn dữ liệu lưu tạm chỉ được thay đổi cách tra cứu hoặc lưu trữ; quyền thực hiện một nghiệp vụ mới phải đến từ quy trình và invariant nghiệp vụ tương ứng.
+Expiration design must specify when the system still recognizes retries, when old intents are no longer accepted, and what evidence protects effects that already occurred. Expiring temporary data may only change how lookups or storage work; permission to execute a new business operation must come from the corresponding business workflow and invariants.

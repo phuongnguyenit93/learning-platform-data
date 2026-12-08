@@ -1,46 +1,46 @@
-# Phân biệt giao thức truyền tải với giao thức ứng dụng
+# Distinguishing Transport Protocols from Application Protocols
 
-## 1. Vì sao cần phân biệt hai tầng giao thức?
+## 1. Why Distinguish Between the Two Protocol Layers?
 
-Khi viết một TCP server bằng Netty, lập trình viên thường gặp những khái niệm như **TCP**, **UDP**, **HTTP**, **WebSocket**, **DNS** và **giao thức nhị phân tự định nghĩa**. Chúng đều tham gia trao đổi dữ liệu qua mạng, nhưng giải quyết những câu hỏi khác nhau:
+When writing a TCP server in Netty, developers frequently encounter terms such as **TCP**, **UDP**, **HTTP**, **WebSocket**, **DNS**, and **custom binary protocols**. All participate in exchanging data over a network, yet they answer different questions:
 
-- **Giao thức truyền tải (transport protocol)** trả lời: *Dữ liệu được chuyển giữa các tiến trình trên hai máy như thế nào?* Có thiết lập kết nối không? Có bảo đảm thứ tự, truyền lại dữ liệu bị mất, kiểm soát lưu lượng hay bảo toàn ranh giới datagram không?
-- **Giao thức ứng dụng (application protocol)** trả lời: *Các byte đó có ý nghĩa gì đối với hai bên?* Đâu là một yêu cầu hoàn chỉnh, nó có loại lệnh nào, cấu trúc thông điệp ra sao, phản hồi và mã lỗi có ý nghĩa gì?
+- **Transport protocol** answers: *How is data moved between processes on two machines?* Does it establish a connection? Does it guarantee ordering, retransmit lost data, control flow, or preserve datagram boundaries?
+- **Application protocol** answers: *What do those bytes mean to both sides?* What constitutes a complete request, what command types exist, what is the message layout, and what do replies and error codes mean?
 
-Trong module **RUNTIME_NETWORK_ENGINE_NETTY**, việc phân biệt hai tầng này quyết định cách lựa chọn `Channel`, transport TCP/UDP, codec, pipeline handler, cách sử dụng `ByteBuf` và cơ chế backpressure. **Netty cung cấp công cụ xử lý dữ liệu trên mạng; ứng dụng vẫn phải định nghĩa hoặc triển khai đúng giao thức mà hai bên đã thỏa thuận.**
+In the **RUNTIME_NETWORK_ENGINE_NETTY** module, distinguishing these two layers dictates how you choose `Channel`s, TCP/UDP transports, codecs, pipeline handlers, `ByteBuf` usage, and backpressure mechanisms. **Netty provides tools to move and process bytes over the network; the application must still define or properly implement the protocol agreed upon by both sides.**
 
-Ví dụ: TCP có thể giao đủ byte theo đúng thứ tự, nhưng TCP không biết chuỗi `LOGIN alice` là yêu cầu đăng nhập, không thể kiểm tra mật khẩu và cũng không biết lúc nào một thông điệp nghiệp vụ hoàn thành.
+For example, TCP can deliver all bytes in the exact right order, yet TCP has no idea that `LOGIN alice` is a login request, cannot verify a password, and does not know when a business message ends.
 
-## 2. Đặt hai tầng vào mô hình mạng
+## 2. Placing Both Layers in the Network Model
 
-Một cách nhìn đơn giản theo kiến trúc TCP/IP:
+A simplified view following the TCP/IP architecture:
 
 ~~~text
-Ứng dụng                         HTTP, DNS, MQTT, WebSocket,
-                                giao thức nhị phân riêng, ...
+Application                      HTTP, DNS, MQTT, WebSocket,
+                                custom binary protocols, ...
              |
              v
-Giao thức truyền tải             TCP hoặc UDP
+Transport protocol               TCP or UDP
              |
              v
-Mạng                             IP (địa chỉ và định tuyến gói)
+Network                          IP (addressing and packet routing)
              |
              v
-Liên kết mạng / vật lý            Ethernet, Wi-Fi, ...
+Link / Physical                  Ethernet, Wi-Fi, ...
 ~~~
 
-Trong mô hình này:
+In this model:
 
-1. **IP** hỗ trợ chuyển gói đến địa chỉ IP đích qua các mạng; IP tự nó không định nghĩa lệnh nghiệp vụ hay socket port.
-2. **TCP/UDP** sử dụng **port** để phân biệt các endpoint ứng dụng trên host. Một TCP connection thường được xác định bằng bộ bốn địa chỉ IP nguồn, port nguồn, IP đích và port đích.
-3. **Giao thức ứng dụng** sử dụng dữ liệu được truyền để trao đổi những thông điệp mà cả client và server hiểu.
+1. **IP** delivers packets toward a destination IP address across networks; IP itself defines neither business commands nor socket ports.
+2. **TCP/UDP** uses **ports** to distinguish application endpoints on a host. A TCP connection is commonly identified by the 4-tuple of source IP, source port, destination IP, and destination port.
+3. **Application protocol** uses the transported data to exchange messages understood by both client and server.
 
-Đường đi điển hình của một HTTP request với HTTP/1.1 hoặc HTTP/2:
+Typical path of an HTTP request under HTTP/1.1 or HTTP/2:
 
 ~~~text
 HTTP request (method, path, headers, body)
                |
-          [TLS nếu HTTPS]
+          [TLS if HTTPS]
                |
         TCP byte stream
                |
@@ -49,91 +49,91 @@ HTTP request (method, path, headers, body)
      Ethernet / Wi-Fi / ...
 ~~~
 
-Phía nhận xử lý ngược lại: nhận gói mạng, tái tạo byte stream TCP, giải mã TLS nếu có, rồi mới phân tích cú pháp HTTP. Không có tầng nào “biết” thay tầng còn lại về tất cả các quy tắc.
+The receiver works in reverse: receives network packets, reconstructs the TCP byte stream, decrypts TLS if present, and then parses HTTP syntax. No layer "knows" all the rules on behalf of another layer.
 
-**Giới hạn của sơ đồ:** đây là một cách mô tả thông dụng, không phải quy tắc tất cả giao thức ứng dụng đều chạy trực tiếp trên TCP/UDP. Chẳng hạn, HTTP/3 chạy trên **QUIC**, còn QUIC chạy trên UDP và tự cung cấp nhiều khả năng thường thấy ở tầng truyền tải. QUIC vì thế là trường hợp cần mô tả cụ thể hơn bằng sơ đồ nhiều tầng.
+**Scope limitation of the diagram:** this is a common illustration, not a rule that every application protocol runs directly over TCP/UDP. For example, HTTP/3 runs over **QUIC**, while QUIC runs over UDP and provides many capabilities typically associated with a transport layer. QUIC therefore needs a more detailed multi-layer diagram.
 
-## 3. Giao thức truyền tải làm gì?
+## 3. What Does the Transport Protocol Do?
 
-### 3.1. TCP: byte stream có thứ tự và độ tin cậy
+### 3.1. TCP: Ordered, Reliable Byte Stream
 
-TCP (Transmission Control Protocol) là giao thức truyền tải **hướng kết nối**. Những đặc tính quan trọng:
+TCP (Transmission Control Protocol) is a **connection-oriented** transport protocol. Key traits:
 
-- Thiết lập kết nối trước khi trao đổi dữ liệu ứng dụng, thông thường qua quá trình bắt tay TCP.
-- Cung cấp **luồng byte liên tục có thứ tự**: ở chiều nhận, ứng dụng đọc các byte đã được TCP sắp xếp theo thứ tự.
-- Sử dụng cơ chế xác nhận, truyền lại và điều khiển nghẽn để hỗ trợ truyền dữ liệu đáng tin cậy trong khi kết nối còn hoạt động. Nếu xảy ra lỗi không thể phục hồi, kết nối có thể bị đóng hoặc báo lỗi; TCP **không bảo đảm mọi lần gửi đều thành công mãi mãi**.
-- Có **flow control** để bên gửi không làm tràn bộ đệm nhận ở TCP và **congestion control** để điều tiết lượng dữ liệu đưa vào mạng.
+- Establishes a connection before exchanging application data, typically via a TCP handshake.
+- Provides a **continuous, ordered byte stream**: on the receiving side, the application reads bytes ordered by TCP.
+- Uses acknowledgments, retransmissions, and congestion control to provide reliable delivery while the connection remains active. If unrecoverable errors occur, the connection can close or error out; TCP **does not guarantee every send succeeds forever**.
+- Provides **flow control** so the sender does not overflow TCP's receive buffer, and **congestion control** to pace data injected into the network.
 
-TCP **không bảo đảm ranh giới thông điệp ứng dụng**. Giả sử client gọi ghi dữ liệu hai lần:
+TCP **does not guarantee application message boundaries**. Suppose a client writes data twice:
 
 ~~~text
 write("HELLO")
 write("WORLD")
 ~~~
 
-Server có thể nhận kết quả dưới nhiều cách chia khác nhau:
+The server may receive the result split in many ways:
 
 ~~~text
 read() -> "HELLOWORLD"
-hoặc
+or
 read() -> "HEL"
 read() -> "LOWO"
 read() -> "RLD"
-hoặc một cách chia khác, miễn là thứ tự byte được giữ nguyên
+or another split, as long as byte order is preserved
 ~~~
 
-Bởi vậy, ứng dụng phải tự biết một thông điệp kết thúc ở đâu: ký tự phân cách (ví dụ `\n`), kích thước cố định, tiền tố độ dài hoặc một định dạng tự mô tả.
+Therefore, the application must determine where each message ends: a delimiter (e.g., `\n`), fixed size, length prefix, or self-describing format.
 
-> **Phân biệt quan trọng:** TCP ACK xác nhận việc TCP ở phía nhận đã nhận dữ liệu theo cơ chế giao thức. Nó không chứng minh rằng server đã giải mã, lưu vào database, xử lý thanh toán hay trả phản hồi nghiệp vụ thành công.
+> **Important distinction:** A TCP ACK confirms that the receiver's TCP stack received bytes per protocol mechanics. It does not prove the server decoded them, saved to a database, processed a payment, or succeeded at returning a business reply.
 
-### 3.2. UDP: chuyển datagram với ít bảo đảm hơn
+### 3.2. UDP: Sending Datagrams with Fewer Guarantees
 
-UDP (User Datagram Protocol) là giao thức truyền tải **không thiết lập kết nối kiểu TCP**. Đặc tính:
+UDP (User Datagram Protocol) is a transport protocol **without TCP-style connection setup**. Traits:
 
-- Ứng dụng gửi từng **datagram** đến địa chỉ và port đích.
-- UDP bảo toàn **ranh giới datagram** ở giao diện gửi/nhận: một datagram là một đơn vị, không trở thành byte stream liên tục như TCP.
-- UDP tự nó **không bảo đảm** datagram đến đích, không bảo đảm thứ tự, không tự truyền lại dữ liệu bị mất và không tự loại bỏ trùng lặp.
-- UDP không có các cơ chế kiểm soát nghẽn và độ tin cậy tổng quát như TCP; ứng dụng hoặc giao thức đặt trên UDP phải bổ sung khi cần.
+- Applications send individual **datagrams** to a destination IP and port.
+- UDP preserves **datagram boundaries** at the send/receive interface: one datagram is one unit, never merged into a continuous byte stream like TCP.
+- UDP by itself **does not guarantee** datagrams reach the destination, arrive in order, retransmit when lost, or deduplicate.
+- UDP lacks general-purpose congestion control and reliability mechanisms like TCP; the application or a protocol layered atop UDP must add them when needed.
 
-Ví dụ client gửi ba datagram độc lập:
+For example, a client sends three independent datagrams:
 
 ~~~text
 send("A")   send("B")   send("C")
 ~~~
 
-Server có thể nhận `A, B, C`; hoặc chỉ `A, C`; hoặc `B, A, C`; thậm chí có trùng lặp do các yếu tố của mạng hoặc tầng hệ thống khác. Không nên suy diễn “đã gọi send thì bên kia chắc chắn nhận”.
+The server might receive `A, B, C`; or only `A, C`; or `B, A, C`; or even duplicates due to network or system factors. Never assume "calling send means the other side definitely received it."
 
-Khi gửi UDP, cần đặc biệt chú ý kích thước datagram, MTU, IP fragmentation và khả năng bị cắt ngắn nếu bộ đệm nhận quá nhỏ. UDP không mặc nhiên phù hợp cho “mọi gói dữ liệu lớn”. Trong Java NIO, `DatagramChannel` là một API để gửi/nhận datagram; trong Netty, có thể sử dụng `NioDatagramChannel` và `DatagramPacket`.
+When sending UDP, pay special attention to datagram size, MTU, IP fragmentation, and truncation if the receive buffer is too small. UDP is not automatically suited for "arbitrarily large packets." In Java NIO, `DatagramChannel` is an API for sending/receiving datagrams; in Netty, you can use `NioDatagramChannel` and `DatagramPacket`.
 
-**Không có kết nối TCP** không có nghĩa API không có thao tác `connect()` cho UDP: thao tác này có thể cấu hình địa chỉ peer mặc định và lọc gói nhận theo peer, nhưng không tạo ra cơ chế bắt tay, độ tin cậy và byte stream của TCP.
+**No TCP connection** does not mean APIs lack a `connect()` operation for UDP: that call can configure a default peer address and filter incoming packets by peer, yet it does not create TCP's handshake, reliability, or byte stream.
 
-### 3.3. So sánh nhanh TCP và UDP
+### 3.3. Quick Comparison: TCP vs. UDP
 
-| Đặc tính | TCP | UDP |
+| Property | TCP | UDP |
 | --- | --- | --- |
-| Mô hình dữ liệu | Luồng byte | Datagram |
-| Thiết lập kết nối | Có | Không có bắt tay kết nối kiểu TCP |
-| Thứ tự dữ liệu được giao | Theo thứ tự byte | Không bảo đảm thứ tự datagram |
-| Truyền lại khi mất | Có cơ chế truyền lại | Không do UDP tự thực hiện |
-| Ranh giới message | Không giữ ranh giới từ các lần `write()` | Giữ ranh giới datagram |
-| Flow / congestion control | Có cơ chế tích hợp | Không có cơ chế tương ứng trong bản thân UDP |
-| Đối tượng thường thấy trong Netty | `NioSocketChannel`, `NioServerSocketChannel` | `NioDatagramChannel`, `DatagramPacket` |
-| Ví dụ sử dụng | HTTP/1.1, HTTP/2, SSH, giao thức TCP tự thiết kế | DNS truyền thống, telemetry UDP, thành phần truyền tải của QUIC |
+| Data model | Byte stream | Datagram |
+| Connection setup | Yes | No TCP-style connection handshake |
+| Delivered data order | Ordered by byte | Datagram order not guaranteed |
+| Retransmission on loss | Built-in retransmission | Not performed by UDP itself |
+| Message boundaries | Does not preserve `write()` boundaries | Preserves datagram boundaries |
+| Flow / congestion control | Built-in mechanisms | No equivalent inside UDP itself |
+| Typical Netty classes | `NioSocketChannel`, `NioServerSocketChannel` | `NioDatagramChannel`, `DatagramPacket` |
+| Example uses | HTTP/1.1, HTTP/2, SSH, custom TCP protocols | Classic DNS, UDP telemetry, transport substrate for QUIC |
 
-Các đặc điểm trên không có nghĩa TCP luôn tốt hơn UDP. Chẳng hạn, một giao thức thời gian thực có thể chọn cơ chế xử lý mất gói riêng thay vì chờ TCP truyền lại byte cũ. Ngược lại, dịch vụ cần byte đầy đủ và có thứ tự thường phù hợp với TCP hoặc một giao thức truyền tải đáng tin cậy khác.
+These traits do not mean TCP is always better than UDP. For instance, a real-time protocol may prefer custom loss handling over waiting for TCP to retransmit stale bytes. Conversely, services needing complete, ordered bytes usually fit TCP or another reliable transport.
 
-## 4. Giao thức ứng dụng làm gì?
+## 4. What Does the Application Protocol Do?
 
-**Giao thức ứng dụng** xác định cách hai bên biểu diễn và hiểu thông điệp. Tùy bài toán, nó mô tả một hoặc nhiều nội dung:
+The **application protocol** defines how two sides represent and interpret messages. Depending on the problem, it specifies one or more of:
 
-- **Cú pháp và cấu trúc:** message bắt đầu ở đâu, gồm các trường gì, kiểu dữ liệu, encoding, version và giới hạn độ dài.
-- **Ngữ nghĩa:** lệnh `PING` khác `LOGIN` thế nào; `GET /orders/42` có ý nghĩa gì; mã `404` hoặc `401` nói lên điều gì.
-- **Thứ tự tương tác:** client gửi yêu cầu nào trước; server có được gửi thông báo chủ động không; cơ chế bắt tay ở mức ứng dụng ra sao.
-- **Lỗi nghiệp vụ:** request không hợp lệ, tài khoản không được phép, tài nguyên không tồn tại hoặc thao tác trùng lặp.
-- **Định danh và tương quan:** request ID, correlation ID, session token, cơ chế xác nhận ở mức ứng dụng nếu cần.
-- **Tương thích:** cách bổ sung field, thay đổi version và thương lượng khả năng hỗ trợ.
+- **Syntax and structure:** where a message begins, its fields, data types, encoding, version, and length limits.
+- **Semantics:** how `PING` differs from `LOGIN`; what `GET /orders/42` means; what status `404` or `401` signifies.
+- **Interaction order:** which request the client sends first; whether the server can push proactive notifications; how application-level handshakes work.
+- **Business errors:** malformed requests, unauthorized accounts, missing resources, or duplicate operations.
+- **Identity and correlation:** request IDs, correlation IDs, session tokens, application-level confirmation mechanisms if needed.
+- **Compatibility:** how fields are added, versions evolve, and capabilities are negotiated.
 
-Ví dụ HTTP/1.1 định nghĩa phương thức, đường dẫn, header, status code và cách tổ chức thông điệp. TCP không biết gì về các khái niệm ấy.
+For example, HTTP/1.1 defines methods, paths, headers, status codes, and message formatting. TCP knows nothing about those concepts.
 
 ~~~http
 GET /products/42 HTTP/1.1
@@ -142,98 +142,98 @@ Accept: application/json
 
 ~~~
 
-Đoạn trên chỉ minh họa **nội dung request ở tầng ứng dụng**. Khi truyền thật, dữ liệu HTTP được mã hóa thành byte, sau đó các tầng bên dưới vận chuyển. Với HTTP/1.1, request kết thúc header bằng CRLF trống; body và quy tắc xác định độ dài tuân theo định dạng HTTP tương ứng. TCP không tự hiểu dấu xuống dòng, status hay JSON.
+This illustrates **application-layer request content**. On the wire, HTTP data is encoded as bytes and transported by lower layers. In HTTP/1.1, request headers end with an empty CRLF; body and length rules follow HTTP's format spec. TCP has no awareness of line breaks, statuses, or JSON.
 
-Một giao thức ứng dụng có thể **tự thiết kế**. Ví dụ, hệ thống thiết bị định nghĩa:
+An application protocol can also be **custom-designed**. For example, a device system defines:
 
 ~~~text
-[4 byte payloadLength][1 byte messageType][payloadLength byte payload]
+[4-byte payloadLength][1-byte messageType][payloadLength bytes payload]
 ~~~
 
-Định dạng trên là **quy ước của ứng dụng**, cho dù nó được truyền qua TCP. Nếu muốn dùng tiền tố độ dài biểu diễn tổng số byte chứa `messageType + payload`, cần nói rõ vì cách đếm khác nhau dẫn đến sai lệch codec.
+That layout is an **application convention**, even when carried over TCP. If the length prefix were meant to cover `messageType + payload`, that must be stated explicitly because differing counts break codecs.
 
-### Không nên nhầm “giao thức ứng dụng” với “ứng dụng cụ thể”
+### Do Not Confuse "Application Protocol" with "Specific Application"
 
-HTTP là giao thức ứng dụng; website bán hàng là **ứng dụng sử dụng HTTP**. DNS là giao thức ứng dụng; chương trình DNS resolver là **phần mềm triển khai DNS**. Giao thức quy định cách trao đổi; thư viện, framework hay server là các **implementation** cụ thể.
+HTTP is an application protocol; an e-commerce website is an **application using HTTP**. DNS is an application protocol; a DNS resolver program is **software implementing DNS**. A protocol specifies the rules of exchange; libraries, frameworks, or servers are concrete **implementations**.
 
-## 5. Đối chiếu trách nhiệm: truyền tải và ứng dụng
+## 5. Comparing Responsibilities: Transport vs. Application
 
-| Câu hỏi | Giao thức truyền tải | Giao thức ứng dụng |
+| Question | Transport protocol | Application protocol |
 | --- | --- | --- |
-| “Dữ liệu đi đến tiến trình nào?” | Dùng port và endpoint | Thường xác định dịch vụ, tài nguyên hoặc hành động trong endpoint đó |
-| “Một message bắt đầu/kết thúc khi nào?” | TCP không biết; UDP giữ datagram | Quy định framing, parser và schema theo giao thức |
-| “Dữ liệu mất phải làm gì?” | TCP có cơ chế truyền lại, UDP không | Có thể cần request retry, response timeout, idempotency, app-level ACK |
-| “Lệnh này có hợp lệ không?” | Không biết lệnh | Kiểm tra syntax, version, field bắt buộc |
-| “Người gửi có được làm việc này không?” | Không xác định quyền nghiệp vụ | Xác thực, phân quyền theo ứng dụng |
-| “Đã thanh toán thành công chưa?” | Không biết | Phản hồi trạng thái nghiệp vụ và cơ chế bảo đảm tương ứng |
-| “Người nhận chậm thì sao?” | TCP flow control; UDP không có cơ chế tương tự | Áp dụng giới hạn hàng đợi, rate limit, backpressure phù hợp |
-| “Có mã hóa hay không?” | TCP/UDP cơ bản không tự mã hóa nội dung | Thường phối hợp TLS/DTLS/QUIC hoặc cơ chế mã hóa khác tùy thiết kế |
+| "Which process receives the data?" | Uses ports and endpoints | Often identifies a service, resource, or action within that endpoint |
+| "Where does one message begin/end?" | TCP does not know; UDP preserves datagrams | Defines framing, parsers, and schemas per protocol |
+| "What if data is lost?" | TCP has retransmission; UDP does not | May need request retries, response timeouts, idempotency, app-level ACKs |
+| "Is this command valid?" | Unaware of commands | Validates syntax, version, required fields |
+| "Is the sender allowed to do this?" | Does not determine business permissions | Application authentication and authorization |
+| "Did the payment succeed?" | Unaware | Business status replies and corresponding guarantees |
+| "What if the receiver is slow?" | TCP flow control; UDP lacks a built-in equivalent | Applies bounded queues, rate limits, appropriate backpressure |
+| "Is it encrypted?" | Plain TCP/UDP does not encrypt content | Typically pairs with TLS/DTLS/QUIC or another security layer per design |
 
-Như vậy, khi gặp câu “TCP đã bảo đảm tin cậy thì ứng dụng không cần retry”, phải hỏi rõ **tin cậy ở mức nào**. TCP có thể truyền dữ liệu tới TCP stack của peer nhưng ứng dụng ở peer có thể crash sau khi nhận byte và trước khi commit. Retry ở tầng ứng dụng đôi khi vẫn cần, đi kèm request ID và quy tắc idempotency để tránh thực hiện thao tác hai lần.
+So when encountering the claim "TCP already guarantees reliability, so the app doesn't need retries," always ask **reliability at which level**. TCP can deliver bytes to the peer's TCP stack, yet the peer application might crash after reading bytes and before committing. Application-layer retries are sometimes still necessary, paired with request IDs and idempotency rules to avoid running operations twice.
 
-## 6. Quan hệ không nhất thiết là một-một
+## 6. The Relationship Is Not Always One-to-One
 
-Một giao thức ứng dụng có thể chạy qua các phương thức truyền tải khác nhau, và một transport có thể phục vụ nhiều giao thức ứng dụng.
+One application protocol can run over different transports, and one transport can carry many application protocols.
 
-| Giao thức hoặc hệ sinh thái | Nền truyền tải thường gặp | Điều cần nhớ |
+| Protocol or ecosystem | Common transport substrate | Key takeaway |
 | --- | --- | --- |
-| HTTP/1.1 | TCP (thường qua TLS nếu HTTPS) | HTTP quy định request/response; TCP chuyển byte |
-| HTTP/2 | TCP (thường qua TLS trên Internet công cộng) | HTTP/2 có stream và frame ở tầng ứng dụng; vẫn phụ thuộc byte stream TCP |
-| HTTP/3 | QUIC chạy trên UDP | QUIC cung cấp stream và độ tin cậy ở tầng riêng phía trên UDP |
-| DNS truyền thống | UDP **và** TCP | Không thể kết luận “DNS chỉ dùng UDP”; còn có DoT, DoH theo cách triển khai khác |
-| SSH | TCP | SSH bổ sung xác thực, mã hóa và kênh logic trên kết nối TCP |
-| WebSocket | Thường chạy qua kết nối HTTP được nâng cấp trên TCP/TLS; có các cơ chế mở rộng với HTTP/2/3 | WebSocket định nghĩa message framing và tương tác hai chiều |
-| gRPC Java thông dụng | HTTP/2 trên transport tương ứng (phổ biến là TCP/TLS) | Stub/RPC là API cấp cao; có thể dùng Netty làm nền |
-| Giao thức nhị phân riêng | TCP hoặc UDP tùy thiết kế | Ứng dụng tự định nghĩa framing, message type và độ tin cậy cần thiết |
+| HTTP/1.1 | TCP (usually over TLS if HTTPS) | HTTP defines request/response; TCP carries bytes |
+| HTTP/2 | TCP (usually over TLS on public Internet) | HTTP/2 adds app-layer streams and frames; still relies on TCP byte stream |
+| HTTP/3 | QUIC over UDP | QUIC provides streams and reliability in its own layer atop UDP |
+| Classic DNS | UDP **and** TCP | Cannot assume "DNS only uses UDP"; also DoT, DoH depending on deployment |
+| SSH | TCP | SSH adds authentication, encryption, and logical channels over TCP |
+| WebSocket | Usually runs over an upgraded HTTP connection on TCP/TLS; extensions exist for HTTP/2/3 | WebSocket defines message framing and bidirectional interaction |
+| Standard Java gRPC | HTTP/2 over an appropriate transport (commonly TCP/TLS) | Stubs/RPC are high-level APIs; can use Netty underneath |
+| Custom binary protocols | TCP or UDP per design | Application defines framing, message types, and needed reliability |
 
-### TLS và QUIC nằm ở đâu?
+### Where Do TLS and QUIC Fit?
 
-Đây là hai nguồn nhầm lẫn phổ biến:
+These are two common sources of confusion:
 
-- **TLS** bảo vệ dữ liệu bằng mã hóa và xác thực các bên theo cấu hình. Ở mô hình HTTPS chạy trên TCP, TLS nằm **giữa HTTP và TCP**. TCP tự nó không cung cấp TLS, còn bật TLS không thay đổi việc HTTP là giao thức ứng dụng.
-- **QUIC** chạy trên UDP nhưng cung cấp những khả năng của transport như kết nối bảo mật, stream, truyền lại, kiểm soát luồng và điều khiển nghẽn. QUIC tích hợp TLS 1.3 trong cơ chế bắt tay và bảo vệ dữ liệu của chính QUIC; không nên hình dung HTTP/3 như “HTTP/2 + TLS thông thường + TCP”. HTTP/3 sử dụng QUIC.
+- **TLS** protects data with encryption and peer authentication per configuration. In HTTPS over TCP, TLS sits **between HTTP and TCP**. TCP itself does not provide TLS, and enabling TLS does not change the fact that HTTP is an application protocol.
+- **QUIC** runs over UDP while providing transport capabilities such as secure connections, streams, retransmissions, flow control, and congestion control. QUIC integrates TLS 1.3 directly into its handshake and packet protection; do not think of HTTP/3 as "HTTP/2 + standard TLS + TCP." HTTP/3 uses QUIC.
 
-Có thể biểu diễn hai đường đi:
+Both stacks can be drawn as:
 
 ~~~text
 HTTP/2  -> TLS (HTTPS) -> TCP -> IP
-HTTP/3  -> QUIC (tích hợp TLS 1.3) -> UDP -> IP
+HTTP/3  -> QUIC (integrated TLS 1.3) -> UDP -> IP
 ~~~
 
-Vì có nhiều giao thức và công nghệ triển khai ở vị trí trung gian, mục tiêu của mô hình phân tầng là **hiểu trách nhiệm**, không gán cứng mọi sản phẩm vào duy nhất một ô.
+Because intermediate protocols and technologies vary, the goal of a layered model is **understanding responsibilities**, not forcing every product into a single rigid box.
 
-## 7. Liên hệ trực tiếp khi lập trình Netty
+## 7. Direct Mapping to Netty Programming
 
-Netty là framework mạng hướng sự kiện. Khi dùng Netty để viết client/server bất đồng bộ, ta thường tách hai phần:
+Netty is an event-driven networking framework. When using Netty to write asynchronous clients/servers, we typically split two parts:
 
-- **Transport và event loop:** loại `Channel` (TCP/UDP), kết nối, đăng ký I/O, đọc/ghi, vòng đời và backpressure.
-- **Pipeline và protocol handler:** biến bytes/datagrams thành message ứng dụng, xác thực cấu trúc và thực hiện logic nghiệp vụ.
+- **Transport and event loop:** `Channel` type (TCP/UDP), connections, I/O registration, reads/writes, lifecycle, and backpressure.
+- **Pipeline and protocol handlers:** turning bytes/datagrams into application messages, validating structure, and running business logic.
 
-### 7.1. TCP channel cung cấp byte stream, decoder cung cấp message
+### 7.1. TCP Channels Deliver a Byte Stream; Decoders Deliver Messages
 
-Với Netty 4.x, hai lớp thường gặp:
+In Netty 4.x, two common classes:
 
-- `NioServerSocketChannel`: nhận các kết nối TCP cho server.
-- `NioSocketChannel`: channel cho một kết nối TCP đã được nhận hoặc mở từ client.
+- `NioServerSocketChannel`: accepts incoming TCP connections for a server.
+- `NioSocketChannel`: channel for an accepted TCP connection or a client-initiated connection.
 
-Khi channel đọc dữ liệu, ta thường nhận `ByteBuf`. Một lần `channelRead` **không tương đương** với một message ứng dụng; cần decoder phân khung trước khi xử lý.
+When a channel reads data, we typically receive a `ByteBuf`. One `channelRead` **does not equal** one application message; a framing decoder is needed before processing.
 
-Ví dụ giao thức tự thiết kế:
+Custom protocol example:
 
 ~~~text
 Message:
-[4 byte big-endian length = 4][4 byte UTF-8 "PING"]
+[4-byte big-endian length = 4][4-byte UTF-8 "PING"]
 
-Truyền qua TCP:
-Lần đọc 1: [00 00 00 04 50 49]    (length + "PI")
-Lần đọc 2: [4E 47]                ("NG")
+Over TCP:
+Read 1: [00 00 00 04 50 49]    (length + "PI")
+Read 2: [4E 47]                ("NG")
 ~~~
 
-Bộ giải mã cần chờ đủ bốn byte của nội dung rồi mới phát một message `PING`. Đối với Netty, `LengthFieldBasedFrameDecoder` có thể làm phần việc này.
+The decoder must wait for all four payload bytes before emitting one `PING` message. In Netty, `LengthFieldBasedFrameDecoder` handles this job.
 
-### 7.2. Ví dụ Netty: nhận một message bị chia qua nhiều lần đọc
+### 7.2. Netty Example: Receiving a Message Split Across Multiple Reads
 
-Đoạn sau minh họa bằng `EmbeddedChannel` để kiểm thử pipeline mà không tạo socket thật. Ví dụ sử dụng API Netty 4.x; các module Netty cần có mặt trong classpath.
+The snippet below uses `EmbeddedChannel` to test a pipeline without opening real sockets. It uses Netty 4.x APIs; Netty modules must be on the classpath.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -254,12 +254,12 @@ public final class TcpFrameExample {
 
         try {
             ByteBuf first = Unpooled.buffer();
-            first.writeInt(4); // Nội dung dài 4 byte.
+            first.writeInt(4); // Payload is 4 bytes long.
             first.writeBytes(new byte[] {'P', 'I'});
             channel.writeInbound(first);
 
             String premature = channel.readInbound();
-            System.out.println(premature); // null: chưa có frame hoàn chỉnh.
+            System.out.println(premature); // null: no complete frame yet.
 
             channel.writeInbound(
                 Unpooled.wrappedBuffer(new byte[] {'N', 'G'})
@@ -274,19 +274,19 @@ public final class TcpFrameExample {
 }
 ~~~
 
-Trong cấu hình trên:
+In this configuration:
 
-1. Tiền tố dài 4 byte ở offset 0; giá trị tiền tố là độ dài **payload**, không bao gồm chính tiền tố.
-2. `initialBytesToStrip = 4` loại bỏ 4 byte độ dài trước khi chuyển frame cho `StringDecoder`.
-3. Decoder ghép các mảnh đến từ các lần nhận khác nhau. Ứng dụng thấy `PING` **chỉ khi** đủ frame.
-4. `EmbeddedChannel` xác minh hành vi codec/pipeline, **không mô phỏng đầy đủ cơ chế truyền lại hay điều khiển nghẽn của TCP**.
-5. `ByteBuf` có thể dùng reference counting; ví dụ để decoder và `EmbeddedChannel` quản lý ownership của đầu vào theo chuỗi handler, sau cùng dọn các thông điệp tồn đọng bằng `finishAndReleaseAll()`.
+1. A 4-byte prefix sits at offset 0; its value is the **payload** length, excluding the prefix itself.
+2. `initialBytesToStrip = 4` removes the 4 length bytes before passing the frame to `StringDecoder`.
+3. The decoder stitches chunks arriving from separate reads. The application sees `PING` **only when** a full frame arrives.
+4. `EmbeddedChannel` verifies codec/pipeline behavior, **not TCP retransmission or congestion control**.
+5. `ByteBuf` can use reference counting; the example lets the decoder and `EmbeddedChannel` manage input ownership down the handler chain, cleaning up leftover messages via `finishAndReleaseAll()`.
 
-Nếu dùng raw `SocketChannel` của Java NIO, nhóm phải tự lưu dữ liệu dở dang, đọc tiền tố, kiểm tra chiều dài, ghép payload và kiểm soát bộ nhớ của mỗi kết nối. Netty giúp tổ chức phần việc này qua decoder và pipeline; giao thức tiền tố độ dài vẫn do ứng dụng lựa chọn.
+With raw Java NIO `SocketChannel`, your team would have to store partial reads manually, parse prefixes, validate lengths, reassemble payloads, and manage per-connection buffers. Netty organizes that via decoders and pipelines; the length-prefix protocol itself remains an application choice.
 
-### 7.3. UDP channel giao nhận datagram, parser hiểu nội dung
+### 7.3. UDP Channels Deliver Datagrams; Parsers Interpret Content
 
-Với Netty UDP, có thể dùng `Bootstrap` kết hợp `NioDatagramChannel`. Trong pipeline, handler có thể xử lý từng `DatagramPacket`:
+With Netty UDP, use `Bootstrap` paired with `NioDatagramChannel`. In the pipeline, handlers process individual `DatagramPacket`s:
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -302,7 +302,7 @@ public final class UdpAckHandler
     @Override
     protected void channelRead0(
             ChannelHandlerContext ctx, DatagramPacket packet) {
-        // Giải mã nội dung theo quy ước ứng dụng tự đặt.
+        // Decode content per custom application convention.
         String request =
             packet.content().toString(StandardCharsets.UTF_8);
 
@@ -317,96 +317,96 @@ public final class UdpAckHandler
 }
 ~~~
 
-Đây là **handler minh họa**, cần gắn vào pipeline của UDP channel thích hợp mới hoạt động. Nó trả lại một datagram có nội dung `ACK:...` cho địa chỉ gửi, nhưng **không** tạo ra độ tin cậy tự động: response có thể bị mất, lặp hoặc đến sai thứ tự. Nếu đây là giao thức thật, ứng dụng cần giới hạn kích thước dữ liệu, kiểm tra nguồn gửi, chống lạm dụng, xác định request ID và quy tắc retry nếu cần.
+This is an **illustrative handler** that must be attached to an active UDP channel pipeline to run. It sends back a datagram with `ACK:...` to the sender address, yet **creates no automatic reliability**: responses can be lost, duplicated, or reordered. In a real protocol, enforce payload limits, validate senders, guard against abuse, and define request IDs and retry rules if needed.
 
-Ở đây `SimpleChannelInboundHandler<DatagramPacket>` mặc định tự giải phóng message inbound sau khi `channelRead0()` hoàn tất. Handler chỉ đọc nội dung trong thời gian xử lý; buffer phản hồi là đối tượng mới được trao cho pipeline khi gọi `writeAndFlush()`.
+Here `SimpleChannelInboundHandler<DatagramPacket>` auto-releases the inbound message once `channelRead0()` returns. The handler only reads content during the callback; the response buffer is a new instance handed to the pipeline on `writeAndFlush()`.
 
-### 7.4. Netty có thể triển khai cả giao thức chuẩn lẫn giao thức riêng
+### 7.4. Netty Can Implement Both Standard and Custom Protocols
 
-Nếu server sử dụng HTTP trên Netty, pipeline có thể có HTTP codec như `HttpServerCodec` và các handler tương ứng. Khi đó:
+If a server runs HTTP over Netty, the pipeline may contain an HTTP codec like `HttpServerCodec` and matching handlers:
 
 ~~~text
-NioServerSocketChannel (server TCP)
+NioServerSocketChannel (TCP server)
    |
-NioSocketChannel (mỗi kết nối TCP)
+NioSocketChannel (per TCP connection)
    |
-[SslHandler nếu HTTPS]
+[SslHandler if HTTPS]
    |
-HttpServerCodec / xử lý aggregation, framing theo HTTP
+HttpServerCodec / aggregation, HTTP framing
    |
-HTTP handler nghiệp vụ (request -> response)
+HTTP business handler (request -> response)
 ~~~
 
-Trong pipeline này, **TCP** chuyển byte, **TLS** bảo vệ phiên trao đổi khi được bật, **HTTP codec** parse thông điệp HTTP và handler nghiệp vụ xử lý request. Việc chọn `NioSocketChannel` không tự động biến byte thành `HttpRequest`: cần thêm codec và cấu hình phù hợp.
+In this pipeline, **TCP** moves bytes, **TLS** protects the session when enabled, the **HTTP codec** parses HTTP messages, and the business handler processes requests. Picking `NioSocketChannel` alone does not turn bytes into `HttpRequest`: you must add the proper codec and configuration.
 
-Không nên sao chép cấu hình TCP/HTTP sang UDP channel và kỳ vọng vận hành được. Kiểu channel, kiểu message inbound/outbound, đặc tính message framing và cách xử lý lỗi đều khác nhau.
+Never copy a TCP/HTTP configuration onto a UDP channel expecting it to work. Channel types, inbound/outbound message types, framing traits, and error handling all differ.
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common Misconceptions
 
-### Nhầm lẫn 1: “Dùng TCP thì không cần thiết kế cấu trúc message”
+### Misconception 1: "Using TCP means I don't need to design message structure"
 
-Sai. TCP không giữ ranh giới giữa các lần ghi. Một protocol TCP tự thiết kế vẫn cần framing, encoding, version và kiểm tra giới hạn. Nếu dùng `LengthFieldBasedFrameDecoder`, phải kiểm tra kích thước frame tối đa và cách tính trường độ dài để tránh đọc/giữ dữ liệu quá mức.
+False. TCP does not preserve write boundaries. A custom TCP protocol still requires framing, encoding, versioning, and bounds checks. When using `LengthFieldBasedFrameDecoder`, enforce maximum frame size and length-field semantics to avoid reading/buffering excessive data.
 
-### Nhầm lẫn 2: “UDP không có kết nối nên mọi ứng dụng UDP đều không có session”
+### Misconception 2: "UDP is connectionless, so no UDP application can have sessions"
 
-Sai. UDP không có kết nối theo mô hình TCP, nhưng giao thức ứng dụng vẫn có thể tự xây **session**, token, sequence number, timer, cơ chế chống trùng lặp hay trạng thái theo peer.
+False. UDP has no TCP-style connection, yet an application protocol can still build **sessions**, tokens, sequence numbers, timers, deduplication, and per-peer state.
 
-### Nhầm lẫn 3: “HTTP là giao thức truyền tải vì nó truyền dữ liệu”
+### Misconception 3: "HTTP is a transport protocol because it transfers data"
 
-Sai. HTTP là giao thức ứng dụng. Nó định nghĩa method, path, header, status và nội dung trao đổi; phần vận chuyển có thể là TCP (HTTP/1.1, HTTP/2) hoặc QUIC trên UDP (HTTP/3).
+False. HTTP is an application protocol. It defines methods, paths, headers, statuses, and message content; the underlying transport can be TCP (HTTP/1.1, HTTP/2) or QUIC over UDP (HTTP/3).
 
-### Nhầm lẫn 4: “Chỉ cần TCP ACK là đủ xác nhận nghiệp vụ”
+### Misconception 4: "TCP ACK alone is enough business confirmation"
 
-Sai. TCP ACK và response `200 OK` hoặc message `ORDER_COMMITTED` chứng minh những điều khác nhau. Với nghiệp vụ cần tránh trùng lặp, cần thiết kế idempotency key, mã giao dịch, retry timeout và trạng thái commit phù hợp.
+False. A TCP ACK and a `200 OK` response or `ORDER_COMMITTED` message prove different things. When avoiding duplicates matters, design idempotency keys, transaction IDs, retry timeouts, and commit states accordingly.
 
-### Nhầm lẫn 5: “Netty tự xử lý backpressure cho mọi bài toán”
+### Misconception 5: "Netty handles backpressure automatically for every case"
 
-Chưa đủ. TCP có flow control ở tầng truyền tải; Netty có `Channel.isWritable()`, `channelWritabilityChanged()` và write-buffer watermarks để ứng dụng biết channel đang chịu áp lực ghi. Ứng dụng vẫn phải quyết định giảm tốc đầu vào, giới hạn queue, phân luồng việc nặng và chính sách xử lý khi quá tải. Ở UDP, bản thân UDP không cung cấp flow control như TCP.
+Insufficient. TCP has transport flow control; Netty offers `Channel.isWritable()`, `channelWritabilityChanged()`, and write-buffer watermarks to signal outbound write pressure. The application must still throttle inputs, cap queues, offload heavy work, and enforce overload policies. With UDP, UDP itself provides no TCP-like flow control.
 
-### Nhầm lẫn 6: “Giao thức ứng dụng quyết định socket có chặn hay không”
+### Misconception 6: "The application protocol dictates whether sockets block"
 
-Sai. HTTP hay giao thức riêng mô tả ngữ nghĩa message; socket blocking, non-blocking hay mô hình `EventLoop` là lựa chọn triển khai I/O. Netty cho phép lập trình bất đồng bộ trên các transport và codec phù hợp. Handler không được vô tình chặn event loop bằng I/O đồng bộ lâu hoặc công việc nặng.
+False. HTTP or a custom protocol describes message semantics; blocking sockets, non-blocking sockets, or the `EventLoop` model are I/O implementation choices. Netty enables asynchronous programming across suitable transports and codecs. Handlers must never inadvertently block the event loop with slow synchronous I/O or heavy computation.
 
-### Nhầm lẫn 7: “Có TCP hoặc UDP thì dữ liệu mặc nhiên được mã hóa”
+### Misconception 7: "Having TCP or UDP means data is encrypted by default"
 
-Sai. TCP và UDP cơ bản không mã hóa nội dung payload. Khi cần bảo mật, thiết kế thêm lớp bảo vệ phù hợp, chẳng hạn TLS cho TCP, DTLS cho các tình huống UDP tương ứng hoặc QUIC có tích hợp cơ chế bảo mật của nó. Việc cấu hình trust, certificate, xác thực và phân quyền vẫn phải được kiểm tra riêng.
+False. Base TCP and UDP do not encrypt payload contents. When confidentiality is needed, add an appropriate protection layer—such as TLS for TCP, DTLS for applicable UDP cases, or QUIC with its integrated security. Trust, certificates, authentication, and authorization must still be configured and verified separately.
 
-## 9. Chọn transport và thiết kế giao thức thế nào?
+## 9. How to Choose a Transport and Design a Protocol
 
-Xét hai yêu cầu khác nhau:
+Consider two different requirements:
 
-**Tình huống A — Gateway thiết bị gửi dữ liệu nhị phân có thứ tự.** Thiết bị mở TCP connection và gửi message theo mẫu `[length][type][payload]`. Có thể dùng Netty `NioServerSocketChannel`, frame decoder, codec, handler nghiệp vụ và cơ chế quản lý `ByteBuf`. Nếu message cần được xử lý đúng một lần ở nghiệp vụ, việc có TCP chưa đủ: cần request ID, kết quả xử lý, idempotency và cơ chế khôi phục.
+**Scenario A — Device gateway sending ordered binary telemetry.** Devices open TCP connections and send `[length][type][payload]` messages. You can use Netty `NioServerSocketChannel`, frame decoders, codecs, business handlers, and `ByteBuf` management. If each message must take business effect exactly once, TCP alone is not enough: add request IDs, processing outcomes, idempotency, and recovery mechanisms.
 
-**Tình huống B — Thiết bị gửi bản tin vị trí độc lập mỗi giây.** Nếu mất một bản tin cũ là chấp nhận được và điều kiện mạng cho phép, UDP có thể phù hợp. Có thể dùng `NioDatagramChannel` và parser datagram; ứng dụng tự xử lý timestamp, sequence number, nguồn gửi, giới hạn kích thước và chính sách bỏ gói cũ. Nếu phải nhận đủ tất cả bản tin, cần bổ sung độ tin cậy ở tầng trên hoặc chọn cơ chế truyền tải phù hợp hơn.
+**Scenario B — Devices sending independent location pings every second.** If losing an older ping is acceptable and network conditions allow, UDP may fit. You can use `NioDatagramChannel` and a datagram parser; the application handles timestamps, sequence numbers, sender addresses, size caps, and stale-packet discard rules. If every message must arrive, add upper-layer reliability or pick a more suitable transport.
 
-Trước khi thiết kế, nên trả lời theo thứ tự:
+Before designing, answer in order:
 
-1. **Dữ liệu là byte stream hay các datagram độc lập?** Có cần bảo đảm thứ tự và độ tin cậy không?
-2. **Một thông điệp ứng dụng gồm những gì?** Framing, schema, mã lệnh, version, encoding và giới hạn kích thước ra sao?
-3. **Thành công được định nghĩa ở tầng nào?** Đã gửi vào socket, peer đã nhận byte, hay server đã xử lý và commit?
-4. **Ai quản lý timeout và retry?** Chỉ transport, hay có retry nghiệp vụ, idempotency và chống trùng lặp?
-5. **Phải xử lý bảo mật và tải như thế nào?** TLS/QUIC, xác thực, giới hạn tài nguyên, backpressure và tránh chặn event loop?
+1. **Is the data a byte stream or independent datagrams?** Do you require ordering and delivery guarantees?
+2. **What makes up an application message?** What are the framing, schema, command codes, version, encoding, and size limits?
+3. **At which layer is success defined?** Queued to socket, bytes received by peer, or processed and committed by server?
+4. **Who manages timeouts and retries?** Only the transport, or also business retries, idempotency, and deduplication?
+5. **How are security and load handled?** TLS/QUIC, authentication, resource limits, backpressure, and avoiding event loop blocking?
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-**Câu 1.** Client ghi hai message 100 byte qua TCP; server có chắc nhận đúng hai lần `read()`, mỗi lần 100 byte?
+**Question 1.** A client writes two 100-byte messages over TCP; is the server guaranteed to get exactly two `read()` calls of 100 bytes each?
 
-**Không.** TCP cung cấp luồng byte, không giữ ranh giới ghi của ứng dụng. Cần decoder/framing.
+**No.** TCP provides a byte stream and does not preserve application write boundaries. You need a decoder/framing.
 
-**Câu 2.** Một ứng dụng dùng UDP nhưng có sequence number, retry và ACK do ứng dụng định nghĩa. Nó có còn dùng UDP không?
+**Question 2.** An application uses UDP, yet implements sequence numbers, retries, and application-defined ACKs. Is it still using UDP?
 
-**Có.** UDP vẫn là transport bên dưới. Những khả năng bổ sung thuộc logic của giao thức đặt trên UDP.
+**Yes.** UDP remains the underlying transport. The added capabilities belong to the protocol layered on top of UDP.
 
-**Câu 3.** Truy cập HTTPS bằng HTTP/2 có phải HTTP là giao thức truyền tải không?
+**Question 3.** Accessing HTTPS over HTTP/2—does that make HTTP a transport protocol?
 
-**Không.** HTTP/2 là giao thức ứng dụng, thường chạy trên TLS rồi TCP. TLS bảo vệ trao đổi; TCP vận chuyển byte.
+**No.** HTTP/2 is an application protocol, typically running over TLS and then TCP. TLS secures the exchange; TCP carries the bytes.
 
-**Câu 4.** Khi viết Netty TCP server, dùng `NioSocketChannel` đã đủ để nhận `HttpRequest` chưa?
+**Question 4.** When writing a Netty TCP server, is using `NioSocketChannel` enough to receive `HttpRequest` objects?
 
-**Chưa.** Cần HTTP decoder/codec phù hợp trong pipeline. Channel cung cấp kết nối và sự kiện I/O, codec cung cấp thông điệp HTTP.
+**Not yet.** You need an appropriate HTTP decoder/codec in the pipeline. The Channel provides the connection and I/O events; the codec produces HTTP messages.
 
-**Câu 5.** TCP đã báo ghi thành công, có thể kết luận đơn hàng đã được lưu vào database ở server?
+**Question 5.** TCP reports a write succeeded—can you conclude the order was saved to the server's database?
 
-**Không.** Trạng thái ghi ở tầng I/O không tương đương xác nhận xử lý nghiệp vụ. Cần phản hồi ứng dụng và thiết kế retry/idempotency đúng yêu cầu.
+**No.** I/O-layer write status is not equivalent to business processing confirmation. You need an application reply and retry/idempotency design matching requirements.
 
-**Ghi nhớ:** **Giao thức truyền tải quy định cách dữ liệu đi giữa các endpoint; giao thức ứng dụng quy định cách hai bên hiểu và xử lý dữ liệu đó.** Trong Netty, channel/event loop và transport giải quyết đường đi của dữ liệu, còn decoder/encoder và handler triển khai quy tắc message cùng nghiệp vụ. Phân biệt rõ hai tầng giúp tránh lỗi framing TCP, hiểu đúng tính chất UDP và thiết kế hệ thống bất đồng bộ đáng tin cậy, an toàn hơn.
+**Key takeaway:** **The transport protocol defines how data moves between endpoints; the application protocol defines how both sides understand and process that data.** In Netty, channels/event loops and transports handle data movement, while decoders/encoders and handlers implement message rules and business logic. Separating the two layers prevents TCP framing bugs, clarifies UDP's properties, and leads to more reliable, secure asynchronous systems.

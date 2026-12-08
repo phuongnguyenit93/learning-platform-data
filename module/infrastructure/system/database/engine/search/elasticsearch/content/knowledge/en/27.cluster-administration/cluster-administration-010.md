@@ -1,34 +1,34 @@
-# Phân tách vai trò node theo tải ingest, search và lưu trữ
+# Separating Node Roles by Ingest, Search, and Storage Workloads
 
-Một cluster Elasticsearch có thể phải tiếp nhận hàng triệu event mỗi ngày, phục vụ truy vấn tương tác và giữ dữ liệu trong nhiều tháng hoặc nhiều năm. Ba loại tải này có đặc điểm khác nhau: ingest tiêu thụ CPU để parse và chuẩn hóa dữ liệu, search cần CPU và bộ nhớ để chạy truy vấn cũng như tổng hợp kết quả, còn lưu trữ cần dung lượng đĩa, I/O và chính sách giữ dữ liệu phù hợp. Nếu mọi tải cùng cạnh tranh trên một nhóm node, một đợt bulk ingest lớn hoặc một truy vấn aggregation nặng có thể ảnh hưởng đến các luồng còn lại.
+An Elasticsearch cluster may ingest millions of events per day, serve interactive queries, and retain data for months or years. These three workload types have distinct characteristics: ingest consumes CPU to parse and normalize data, search needs CPU and memory to execute queries and aggregate results, and storage requires disk capacity, I/O, and appropriate retention policies. If all workloads compete on the same group of nodes, a large bulk ingest burst or a heavy aggregation query can impact the remaining streams.
 
-Elasticsearch cho phép gán role cho node để phân tách trách nhiệm. Có thể dành node cho ingest pipeline, dùng coordinating-only node làm điểm tiếp nhận và điều phối truy vấn, đồng thời phân tầng data node theo đặc tính lưu trữ như hot, warm, cold và frozen. Master-eligible node nên có tài nguyên ổn định để quản lý cluster state. Thiết kế tốt giúp mở rộng từng loại tải độc lập, nhưng cần giữ kiến trúc đủ đơn giản để vận hành và giám sát.
+Elasticsearch lets you assign roles to nodes to separate responsibilities. You can dedicate nodes for ingest pipelines, use coordinating-only nodes as query entrypoints and coordinators, and tier data nodes by storage profile such as hot, warm, cold, and frozen. Master-eligible nodes should have steady resources to manage cluster state. Good design lets each workload type scale independently while keeping the architecture simple enough to operate and monitor.
 
-## 1. Phân biệt role của node và loại workload
+## 1. Distinguishing Node Roles and Workload Types
 
-Node role xác định node có thể đảm nhiệm những chức năng nào. Một số role quan trọng:
+Node roles define which functions a node can take on. Key roles include:
 
-| Role | Trách nhiệm | Tải thường gặp |
+| Role | Responsibility | Typical workload |
 |---|---|---|
-| `master` | Tham gia bầu master và quản lý cluster state | Điều phối cluster, metadata, allocation |
-| `ingest` | Thực thi ingest pipeline processor | Parse, enrich, chuẩn hóa và biến đổi event trước khi lập chỉ mục |
-| `data_hot` | Lưu dữ liệu đang được ghi thường xuyên và truy vấn nhiều | Ingest/indexing, search nóng, I/O cao |
-| `data_warm` | Lưu dữ liệu ít thay đổi hơn nhưng vẫn cần truy cập thường xuyên | Search lịch sử, dung lượng lớn hơn và chi phí thấp hơn hot |
-| `data_cold` | Lưu dữ liệu ít được truy vấn, vẫn cần khả năng tìm kiếm | Search không thường xuyên, ưu tiên chi phí lưu trữ |
-| `data_frozen` | Phục vụ dữ liệu frozen, thường dựa trên searchable snapshots | Dung lượng lớn, truy vấn thưa và có độ trễ cao hơn |
-| `data_content` | Lưu dữ liệu không theo mô hình time series | Dữ liệu nội dung, catalog, hồ sơ hoặc dữ liệu ứng dụng |
+| `master` | Participates in master election and manages cluster state | Cluster coordination, metadata, allocation |
+| `ingest` | Executes ingest pipeline processors | Parsing, enriching, normalizing, and transforming events before indexing |
+| `data_hot` | Stores frequently written and heavily queried data | Ingest/indexing, hot search, high I/O |
+| `data_warm` | Stores less frequently modified data still queried regularly | Historical search, larger capacity and lower cost than hot |
+| `data_cold` | Stores infrequently queried data that still needs searchability | Infrequent search, optimizing storage cost |
+| `data_frozen` | Serves frozen data, typically backed by searchable snapshots | Large capacity, sparse queries, higher latency |
+| `data_content` | Stores non-time-series data | Content data, catalogs, profiles, or application data |
 
-Elasticsearch không có một node role độc lập tên `search`. Tác vụ search thường được phân chia giữa coordinating node và data node: coordinating node nhận request, phân phối truy vấn đến các shard phù hợp, thu thập và reduce kết quả; data node thực hiện phần truy vấn trên shard mà nó lưu. Vì vậy, khi nói đến “tách node search”, kiến trúc thường dùng coordinating-only node chuyên nhận search traffic, kết hợp với data node có tài nguyên phù hợp cho query execution.
+Elasticsearch does not have a standalone node role named `search`. Search work is split between coordinating nodes and data nodes: the coordinating node receives the request, distributes the query to relevant shards, gathers, and reduces results; data nodes execute the query portion on the shards they hold. Thus, when referring to "separating search nodes," architectures commonly use coordinating-only nodes dedicated to search traffic paired with data nodes sized for query execution.
 
-Một node có thể mang nhiều role. Trong cluster nhỏ, cách này giúp giảm số máy và chi phí. Trong cluster lớn, tách role chuyên dụng giúp cô lập tài nguyên và mở rộng theo workload. Role chỉ định khả năng của node; nó không tự động bảo đảm traffic được gửi đúng nơi. Load balancer, client endpoint, allocation policy và ILM phải được cấu hình đồng bộ.
+A single node can hold multiple roles. In small clusters, this reduces machine count and cost. In large clusters, dedicating specialized roles isolates resources and allows scaling per workload. A role defines a node's capability; it does not automatically ensure traffic goes to the right place. Load balancers, client endpoints, allocation policies, and ILM must be configured in alignment.
 
-## 2. Kiến trúc phân tách ingest, search và storage
+## 2. Reference Architecture Separating Ingest, Search, and Storage
 
-Một kiến trúc tham chiếu có thể tổ chức như sau:
+A reference architecture can be organized as follows:
 
 ```mermaid
 flowchart TB
-    P[Ứng dụng, Agent, Beats, Logstash] --> ILB[Ingest Load Balancer]
+    P[Applications, Agents, Beats, Logstash] --> ILB[Ingest Load Balancer]
     ILB --> IN[Dedicated ingest nodes]
     IN --> HOT[Hot data tier]
     C[Search clients] --> SLB[Search Load Balancer]
@@ -37,21 +37,21 @@ flowchart TB
     CO --> WARM[Warm data tier]
     CO --> COLD[Cold data tier]
     CO --> FROZEN[Frozen tier / searchable snapshots]
-    M[Admin và cluster coordination] --> MASTER[Dedicated master-eligible nodes]
+    M[Admin and cluster coordination] --> MASTER[Dedicated master-eligible nodes]
     HOT --> WARM
     WARM --> COLD
     COLD --> FROZEN
 ```
 
-Luồng ingest đi qua ingest node để thực thi pipeline, sau đó document được index vào primary shard trên data node thích hợp, thường là hot tier đối với dữ liệu mới. Luồng search đi qua coordinating-only node để phân phối truy vấn đến shard trên các data tier và tổng hợp kết quả. Master-eligible node quản lý cluster state và không nên bị kéo vào các workload dữ liệu nặng.
+Ingest traffic passes through ingest nodes to run pipelines, then documents are indexed into primary shards on eligible data nodes, typically the hot tier for new data. Search traffic passes through coordinating-only nodes to distribute queries to shards across data tiers and aggregate results. Master-eligible nodes manage cluster state and should not be pulled into heavy data workloads.
 
-Sơ đồ chỉ là mô hình tham khảo. Một số hệ thống không cần cold/frozen tier; một số khác không cần dedicated ingest node vì pipeline đơn giản và lưu lượng thấp. Nên bắt đầu từ số liệu tải thực tế, xác định điểm tranh chấp tài nguyên rồi mới tách role.
+This diagram is a reference model. Some systems do not need cold/frozen tiers; others do not need dedicated ingest nodes because pipelines are simple and traffic is low. Start from real load metrics, identify points of resource contention, and only then split roles.
 
-## 3. Dedicated ingest node
+## 3. Dedicated Ingest Nodes
 
-Ingest node thực thi các processor trong Elasticsearch ingest pipeline trước khi document được lập chỉ mục. Những processor như `grok`, `date`, `geoip`, `rename`, `set`, `script` hoặc `enrich` có thể tiêu thụ CPU và bộ nhớ, đặc biệt khi xử lý log có cấu trúc phức tạp hoặc enrichment lớn.
+Ingest nodes run processors in an Elasticsearch ingest pipeline before documents are indexed. Processors like `grok`, `date`, `geoip`, `rename`, `set`, `script`, or `enrich` can consume CPU and memory, especially when parsing complex logs or performing large enrichments.
 
-Khi pipeline trở thành nút thắt, có thể tách ingest node để phần tiền xử lý không cạnh tranh trực tiếp với workload search và lưu trữ. Ví dụ cấu hình node chỉ có ingest role:
+When pipelines become a bottleneck, you can separate ingest nodes so preprocessing does not compete directly with search and storage workloads. Example configuration for an ingest-only node:
 
 ```yaml
 cluster.name: production-search
@@ -64,7 +64,7 @@ discovery.seed_hosts:
   - es-master-03.internal:9300
 ```
 
-Đưa ingest traffic qua một endpoint riêng hoặc load balancer trỏ đến các ingest node. Ví dụ Logstash có thể gửi dữ liệu đến ingest endpoint và chọn pipeline khi ghi:
+Route ingest traffic through a separate endpoint or load balancer pointing to the ingest nodes. For example, Logstash can send data to the ingest endpoint and specify a pipeline on write:
 
 ```ruby
 output {
@@ -79,24 +79,24 @@ output {
 }
 ```
 
-Khi ứng dụng hoặc Agent ghi trực tiếp, cấu hình output tương tự cần trỏ đến ingest endpoint. Nếu request yêu cầu chạy ingest pipeline, phải bảo đảm request được gửi qua node có ingest role. Với pipeline mặc định của index hoặc pipeline chỉ định ở request, hãy kiểm tra luồng request và cấu hình node role để tránh lỗi khi không có ingest node phù hợp.
+When applications or Agents write directly, similar output configurations must target the ingest endpoint. If a request requires running an ingest pipeline, ensure it goes through a node with the `ingest` role. With index default pipelines or request-specified pipelines, check request flow and node role configuration to avoid errors when no eligible ingest node exists.
 
-Dedicated ingest node chỉ giảm tải phần xử lý pipeline. Sau khi pipeline hoàn tất, document vẫn cần được chuyển đến primary shard trên data node; hot data node vẫn chịu chi phí indexing, translog, refresh, merge và lưu trữ. Vì vậy, thêm ingest node không thay thế việc mở rộng hot tier nếu bottleneck nằm ở indexing hoặc disk I/O của data node.
+Dedicated ingest nodes offload only pipeline processing. Once the pipeline finishes, documents must still be routed to primary shards on data nodes; hot data nodes still bear the cost of indexing, translog, refresh, merge, and storage. Adding ingest nodes therefore does not replace scaling the hot tier if the bottleneck lies in data node indexing or disk I/O.
 
-### Khi nào nên tách ingest?
+### When Should Ingest Be Separated?
 
-- Pipeline có nhiều `grok`, script, enrich hoặc bước parse tốn CPU.
-- Bulk request lớn làm CPU data node tăng mạnh trước khi thao tác đến shard.
-- Ingest traffic có thể tăng đột biến và cần scale độc lập.
-- Cần giới hạn tài nguyên của bước tiền xử lý để bảo vệ search latency.
+- Pipelines contain heavy `grok`, scripts, `enrich`, or CPU-intensive parsing steps.
+- Large bulk requests spike data node CPU before operations even reach shards.
+- Ingest traffic can spike suddenly and needs independent scaling.
+- Preprocessing resources must be bounded to protect search latency.
 
-Nếu pipeline chỉ gồm vài processor nhẹ và ingest rate thấp, dùng ingest role trên các node hiện có có thể đơn giản hơn. Theo dõi ingest count, current, failed và time để quyết định có cần tách.
+If pipelines use only a few lightweight processors and ingest rates are low, keeping the `ingest` role on existing nodes can be simpler. Monitor ingest count, current, failed, and time to decide whether separation is warranted.
 
-## 4. Coordinating-only node cho search traffic
+## 4. Coordinating-Only Nodes for Search Traffic
 
-Mọi node trong Elasticsearch đều có khả năng đảm nhiệm vai trò coordinating ở mức cơ bản. Một coordinating-only node là node không mang các role chuyên biệt khác; nó nhận request từ client, phân phối request đến shard, thu thập kết quả và thực hiện reduce/final aggregation trước khi trả response.
+Every node in Elasticsearch can perform basic coordinating duties. A coordinating-only node is a node without other specialized roles; it receives client requests, scatters requests to shards, gathers results, and performs reduce/final aggregations before returning responses.
 
-Ví dụ cấu hình coordinating-only node:
+Example coordinating-only node configuration:
 
 ```yaml
 cluster.name: production-search
@@ -109,46 +109,46 @@ discovery.seed_hosts:
   - es-master-03.internal:9300
 ```
 
-`node.roles: []` có nghĩa node không nhận các role chuyên biệt như master, data hay ingest. Node vẫn tham gia cluster và làm coordinating node. Nếu môi trường cần remote cluster client hoặc một role khác, phải khai báo role tương ứng thay vì dùng mảng rỗng.
+`node.roles: []` means the node takes no specialized roles such as master, data, or ingest. It still joins the cluster and serves as a coordinating node. If the environment needs `remote_cluster_client` or another role, declare that role explicitly instead of an empty array.
 
-Đưa search clients qua search load balancer trỏ đến các coordinating-only node. Khi nhận search request, coordinating node xác định shard cần truy vấn, gửi request đến các shard copy phù hợp, thu thập top hits hoặc aggregation result rồi reduce kết quả. Phần truy vấn trên từng shard vẫn chạy ở data node.
+Route search clients through a search load balancer pointing to coordinating-only nodes. Upon receiving a search request, the coordinating node determines which shards to query, sends requests to eligible shard copies, collects top hits or aggregation buckets, and reduces results. Per-shard query execution still runs on data nodes.
 
-Coordinating-only node hữu ích khi:
+Coordinating-only nodes are useful when:
 
-- Có nhiều client và cần một tầng endpoint riêng cho search.
-- Truy vấn có nhiều shard, nhiều aggregation hoặc response lớn khiến bước reduce tiêu tốn CPU và heap.
-- Cần tách connection handling và request coordination khỏi ingest endpoint.
-- Muốn scale số lượng request coordinator độc lập với dung lượng shard.
+- Many clients exist and a dedicated endpoint tier for search is needed.
+- Queries span many shards, heavy aggregations, or large responses where the reduce phase consumes significant CPU and heap.
+- Connection handling and request coordination need isolation from the ingest endpoint.
+- Request coordinators need to scale independently from shard storage capacity.
 
-Không nên xem coordinating-only node là nơi thực thi toàn bộ search. Nếu data node thiếu CPU, heap, cache hoặc I/O, thêm coordinator sẽ không giải quyết được nút thắt ở shard. Với truy vấn aggregation lớn, coordinator cũng có thể cần nhiều heap và network bandwidth; không nên cấp cấu hình quá nhỏ.
+Do not assume coordinating-only nodes execute the full search. If data nodes lack CPU, heap, cache, or I/O, adding coordinators will not solve shard-level bottlenecks. For large aggregations, coordinators also need adequate heap and network bandwidth; do not undersize them.
 
-### Phân tách endpoint theo loại traffic
+### Separating Endpoints by Traffic Type
 
-Một hệ thống có thể công bố ba endpoint nội bộ:
+A system can expose three internal endpoints:
 
-| Endpoint | Node pool | Client điển hình | Mục đích |
+| Endpoint | Node pool | Typical clients | Purpose |
 |---|---|---|---|
-| `es-ingest.internal` | Ingest nodes | Elastic Agent, Beats, Logstash, producer | Thực thi ingest pipeline và chuyển document đến data tier |
-| `es-search.internal` | Coordinating-only nodes | API backend, dashboard, analytics client | Điều phối search và reduce kết quả |
-| `es-admin.internal` | Master-eligible hoặc endpoint quản trị được kiểm soát | Công cụ quản trị, automation | Cluster management và thao tác vận hành có quyền cao |
+| `es-ingest.internal` | Ingest nodes | Elastic Agent, Beats, Logstash, producers | Execute ingest pipelines and route documents to data tiers |
+| `es-search.internal` | Coordinating-only nodes | Backend APIs, dashboards, analytics clients | Coordinate searches and reduce results |
+| `es-admin.internal` | Master-eligible or controlled admin endpoint | Admin tools, automation | Cluster management and privileged operations |
 
-Không nhất thiết phải mở endpoint quản trị trực tiếp đến master node; có thể dùng coordinating endpoint riêng với quyền hạn chế. Điểm quan trọng là tách luồng và quyền truy cập, đồng thời bảo đảm client có thể retry khi một node trong pool tạm thời không sẵn sàng.
+Admin endpoints do not strictly need to expose master nodes directly; a separate coordinating endpoint with restricted privileges can be used. What matters is separating traffic flows and permissions while ensuring clients can retry when one node in a pool is temporarily unavailable.
 
-## 5. Phân tầng data node theo đặc tính lưu trữ
+## 5. Tiering Data Nodes by Storage Characteristics
 
-Data tier cho phép đặt dữ liệu theo vòng đời và tần suất truy cập. Thay vì buộc mọi index ở cùng nhóm node, có thể đưa dữ liệu mới vào hot tier rồi chuyển dần sang warm hoặc cold khi ít thay đổi và ít được truy vấn.
+Data tiers allow placing data according to lifecycle and access frequency. Instead of keeping every index on the same node group, new data lands on the hot tier and transitions gradually to warm or cold as updates stop and queries decline.
 
-| Data tier | Đặc tính dữ liệu | Phần cứng thường cân nhắc | Workload phù hợp |
+| Data tier | Data profile | Typical hardware considerations | Suitable workloads |
 |---|---|---|---|
-| Hot (`data_hot`) | Dữ liệu mới, đang ingest và được truy vấn thường xuyên | SSD nhanh, CPU và IOPS cao | Indexing liên tục, dashboard realtime, truy vấn gần thời gian thực |
-| Warm (`data_warm`) | Dữ liệu ít thay đổi, vẫn được truy vấn tương đối thường xuyên | SSD dung lượng lớn hoặc storage cân bằng | Log vài ngày/tuần, báo cáo lịch sử |
-| Cold (`data_cold`) | Dữ liệu ít truy vấn, vẫn cần tìm kiếm | Storage dung lượng lớn, chi phí thấp hơn | Audit/log lưu giữ dài hạn có truy vấn không thường xuyên |
-| Frozen (`data_frozen`) | Dữ liệu rất ít truy vấn, thường dùng searchable snapshots | Cache và storage cho searchable snapshots; độ trễ có thể cao | Điều tra hiếm gặp, tuân thủ lưu trữ dài hạn |
-| Content (`data_content`) | Dữ liệu không theo vòng đời time series | Cân bằng giữa dung lượng và hiệu năng | Catalog, sản phẩm, hồ sơ và nội dung ứng dụng |
+| Hot (`data_hot`) | New data actively ingested and heavily queried | Fast SSDs, high CPU and IOPS | Continuous indexing, real-time dashboards, near-real-time queries |
+| Warm (`data_warm`) | Rarely modified data, still queried fairly often | Large-capacity SSDs or balanced storage | Logs from days/weeks ago, historical reports |
+| Cold (`data_cold`) | Infrequently queried data still requiring searchability | High-capacity, lower-cost storage | Long-term audit/log retention with infrequent queries |
+| Frozen (`data_frozen`) | Very rarely queried data, usually via searchable snapshots | Cache and storage for searchable snapshots; latency may be higher | Rare investigations, long-term compliance retention |
+| Content (`data_content`) | Data not following a time-series lifecycle | Balanced capacity and performance | Catalogs, products, profiles, and application content |
 
-Các tier là chính sách phân bổ và đặc tính node; chúng không tự động biến storage chậm thành storage có hiệu năng như SSD. Cold và frozen có các trade-off riêng. Frozen tier thường dựa trên searchable snapshots và repository snapshot đã cấu hình; cần tính đến độ trễ cache, chi phí truy cập repository và khả năng phục hồi.
+Tiers are allocation policies and node profiles; they do not magically make slow storage perform like SSDs. Cold and frozen carry distinct trade-offs. Frozen typically relies on searchable snapshots and configured snapshot repositories; factor in cache latency, repository access costs, and recovery capabilities.
 
-Ví dụ cấu hình hot và warm node:
+Example hot and warm node configuration:
 
 ```yaml
 # Hot data node
@@ -162,13 +162,13 @@ node.name: es-warm-01
 node.roles: [ data_warm ]
 ```
 
-Node tier có thể được triển khai trên các nhóm máy khác nhau. Cần bảo đảm cluster có đủ node trong từng tier để đáp ứng replica, shard allocation awareness và mức chịu lỗi. Một tier chỉ có một node có thể khiến replica không thể được phân bổ trong cùng tier hoặc làm mất dự phòng khi node đó gặp sự cố.
+Tier nodes can be deployed across distinct machine pools. Ensure the cluster has enough nodes in each tier to meet replica counts, shard allocation awareness, and fault-tolerance goals. A tier with only one node prevents allocating replicas within that tier and eliminates redundancy if that node fails.
 
-## 6. Đưa index vào đúng data tier bằng ILM
+## 6. Routing Indices to the Right Data Tier Using ILM
 
-Với dữ liệu time series, Index Lifecycle Management (ILM) thường là cơ chế phù hợp để chuyển index qua các phase theo tuổi hoặc ngưỡng dung lượng. Ví dụ: dữ liệu mới được ghi ở hot tier, sau rollover chuyển sang warm để giảm shard count và tối ưu segment, rồi được xóa khi hết thời hạn lưu giữ.
+For time-series data, Index Lifecycle Management (ILM) is typically the right mechanism to move indices across phases by age or size thresholds. For instance, new data is written on the hot tier, transitions after rollover to warm to shrink shard count and optimize segments, and is deleted upon expiration.
 
-Ví dụ policy đơn giản:
+Simple policy example:
 
 ```http
 PUT _ilm/policy/orders-logs-policy
@@ -205,7 +205,7 @@ PUT _ilm/policy/orders-logs-policy
 }
 ```
 
-Gắn policy vào data stream template bằng setting `index.lifecycle.name`:
+Attach the policy to a data stream template via `index.lifecycle.name`:
 
 ```http
 PUT _index_template/orders-logs-template
@@ -220,49 +220,49 @@ PUT _index_template/orders-logs-template
 }
 ```
 
-Trong các cấu hình data tier hiện đại, ILM có thể tự điều phối việc migrate index sang tier phù hợp ở warm/cold phase nếu không bị thay thế bởi allocation action tùy chỉnh. Hãy kiểm tra `index.routing.allocation.include._tier_preference` và trạng thái ILM để xác nhận index đang được đặt đúng tier.
+In modern data-tier setups, ILM automatically coordinates migrating indices to matching tiers in warm/cold phases unless overridden by custom allocation actions. Check `index.routing.allocation.include._tier_preference` and ILM status to confirm indices sit in the intended tier.
 
-Ví dụ kiểm tra index và tier preference:
+Example checking index settings and tier preference:
 
 ```http
 GET orders-logs-*/_settings?flat_settings=true&filter_path=*.settings.index.lifecycle.*,*.settings.index.routing.allocation.*
 GET orders-logs-*/_ilm/explain
 ```
 
-Không nên đặt allocation filter thủ công xung đột với tier preference hoặc policy ILM. Nếu một index bị ép vào tier không tồn tại hoặc không đủ node, shard có thể unassigned và health chuyển yellow/red. Với data stream, rollover tạo backing index mới; các backing index cũ có thể đi qua warm/cold theo policy trong khi write index tiếp tục ở hot tier.
+Avoid setting manual allocation filters that conflict with tier preferences or ILM policies. Forcing an index onto a non-existent tier or one lacking nodes leaves shards unassigned and turns health yellow/red. With data streams, rollover creates a new backing index; older backing indices can move through warm/cold per policy while the write index stays on the hot tier.
 
-## 7. Kết hợp role trong cluster nhỏ và cluster production
+## 7. Combining Roles in Small and Production Clusters
 
-Không phải cluster nào cũng cần năm nhóm node tách biệt. Số role và cách tách cần dựa trên tải, SLA, dung lượng và fault domain.
+Not every cluster needs five separate node pools. Role count and separation should be based on load, SLA, capacity, and failure domains.
 
-| Quy mô | Kiến trúc có thể cân nhắc | Ghi chú |
+| Scale | Architecture to consider | Notes |
 |---|---|---|
-| Development một node | Một node có các role mặc định | Đơn giản để học; không có khả năng chịu lỗi và thường đặt replica bằng 0 |
-| Cluster nhỏ ba node | Ba node vừa master/data/ingest theo nhu cầu | Giảm chi phí, nhưng ingest/search/storage cạnh tranh tài nguyên |
-| Production tải vừa | Ba master chuyên dụng; data hot/warm; ingest role trên data hoặc node riêng; coordinating pool khi cần | Tách master trước, sau đó tách ingest/coordinator khi có số liệu chứng minh |
-| Production tải lớn | Master riêng; ingest pool; coordinating pool; hot/warm/cold/frozen data tiers | Scale từng pool theo CPU, I/O, query, ingest rate và retention |
+| Single-node development | One node with default roles | Simple for learning; no fault tolerance and typically replicas set to 0 |
+| Small 3-node cluster | Three nodes combining master/data/ingest as needed | Reduces cost, though ingest/search/storage contend for resources |
+| Medium-load production | Three dedicated masters; hot/warm data; ingest role on data or dedicated nodes; coordinating pool when needed | Separate masters first, then separate ingest/coordinators when metrics justify |
+| Heavy-load production | Dedicated masters; ingest pool; coordinating pool; hot/warm/cold/frozen data tiers | Scale each pool independently by CPU, I/O, queries, ingest rate, and retention |
 
-Một cấu hình production tham khảo có thể gồm ba master-eligible node, hai ingest node, hai coordinating-only node, ba hot data node và một nhóm warm/cold node. Số lượng này chỉ là ví dụ topology; cần tính shard count, replica, dung lượng tăng trưởng và số node tối thiểu cho mỗi tier trước khi triển khai.
+A reference production setup might consist of three master-eligible nodes, two ingest nodes, two coordinating-only nodes, three hot data nodes, and a pool of warm/cold nodes. These counts are an example topology; compute shard counts, replicas, growth volume, and minimum nodes per tier before deploying.
 
-Tránh tạo quá nhiều pool nhỏ. Mỗi pool thêm chi phí triển khai, TLS, giám sát, nâng cấp và xử lý sự cố. Một node chuyên dụng nhưng không có đủ tải vẫn tiêu tốn tài nguyên và làm tăng độ phức tạp.
+Avoid creating too many small pools. Each pool adds deployment, TLS, monitoring, upgrade, and troubleshooting overhead. Dedicated nodes without enough workload still consume resources and raise operational complexity.
 
-## 8. Lập kế hoạch capacity theo từng loại tải
+## 8. Capacity Planning by Workload Type
 
-Khi tách role, cần đo tải của từng tầng thay vì chỉ nhìn CPU tổng thể:
+When separating roles, measure load per layer instead of looking solely at aggregate CPU:
 
-**Ingest:** theo dõi event/second, bulk size, thời gian pipeline, số event failed, processor tốn CPU và queue/rejection. Pipeline `grok` phức tạp hoặc enrich lookup lớn có thể cần nhiều CPU và heap. Kiểm tra ingest stats:
+**Ingest:** track events/second, bulk size, pipeline time, failed event count, CPU-heavy processors, and queues/rejections. Complex `grok` pipelines or large `enrich` lookups can require substantial CPU and heap. Check ingest stats:
 
 ```http
 GET _nodes/stats/ingest?filter_path=nodes.*.name,nodes.*.ingest
 ```
 
-**Search coordination:** theo dõi request/second, latency p95/p99, số shard tham gia mỗi query, kích thước response, aggregation reduce time, heap và circuit breaker. Coordinator cần network throughput và heap đủ cho kết quả từ nhiều shard.
+**Search coordination:** track requests/second, p95/p99 latency, shards hit per query, response size, aggregation reduce time, heap, and circuit breakers. Coordinators need network throughput and enough heap for results gathered from many shards.
 
-**Data tier:** theo dõi dung lượng disk, disk watermark, IOPS, indexing/search thread pool, merge, refresh, translog, shard size và recovery. Hot tier thường cần tốc độ ghi cao; warm/cold cần cân đối dung lượng và khả năng phục vụ truy vấn lịch sử.
+**Data tiers:** track disk usage, disk watermarks, IOPS, indexing/search thread pools, merges, refreshes, translogs, shard sizes, and recovery. The hot tier usually needs high write speed; warm/cold balance capacity and historical query serving.
 
-**Master:** theo dõi heap, CPU, pending cluster tasks, thời gian publish cluster state và log election. Master không nên chạy pipeline nặng hoặc nhận search traffic trực tiếp nếu mục tiêu là cô lập điều phối.
+**Master:** track heap, CPU, pending cluster tasks, cluster state publish times, and election logs. Masters should not run heavy pipelines or take direct search traffic if coordination isolation is the goal.
 
-Một số API tổng quan:
+Overview APIs:
 
 ```http
 GET _nodes/stats/ingest,indices,thread_pool,jvm,fs,process
@@ -271,67 +271,67 @@ GET _cat/allocation?v
 GET _cluster/health?level=indices
 ```
 
-Scale ingest node khi pipeline processing là bottleneck; scale coordinator khi request coordination/reduce là bottleneck; scale data tier khi shard-level query, indexing hoặc disk là bottleneck. Không scale một tầng chỉ vì CPU của tầng khác cao.
+Scale ingest nodes when pipeline processing is the bottleneck; scale coordinators when request coordination/reduce is the bottleneck; scale data tiers when shard-level queries, indexing, or disk are the bottleneck. Never scale one layer just because another layer's CPU is high.
 
-## 9. Bảo mật và định tuyến traffic
+## 9. Security and Traffic Routing
 
-Khi có nhiều endpoint, cần bảo vệ từng pool bằng TLS và xác thực. Dùng API key hoặc user role với quyền tối thiểu cho producer, search service và automation. Ví dụ producer chỉ cần quyền ghi vào một data stream; search service chỉ cần quyền đọc index liên quan. Không cấp quyền cluster admin cho client ingest hoặc client search thông thường.
+With multiple endpoints, protect each pool with TLS and authentication. Use API keys or user roles with least privilege for producers, search services, and automation. For instance, producers need only write access to a data stream; search services need only read access to relevant indices. Never grant cluster admin privileges to ordinary ingest or search clients.
 
-Một số nguyên tắc:
+Key principles:
 
-- Dùng DNS hoặc load balancer riêng cho ingest và search, health check theo node pool.
-- Cấu hình timeout và retry hợp lý; tránh retry vô hạn khiến tải tăng gấp bội khi cluster đang quá tải.
-- Với Bulk API, xử lý lỗi từng item và chỉ retry lỗi tạm thời.
-- Không để client bên ngoài truy cập trực tiếp node master.
-- Giữ transport TLS cho giao tiếp node-to-node và HTTP TLS cho client.
-- Khi thay đổi node role, bảo đảm discovery seed, firewall và security configuration cho phép node tham gia cluster đúng cách.
+- Use separate DNS or load balancers for ingest and search, with health checks per node pool.
+- Configure sensible timeouts and retries; avoid infinite retries that amplify load when the cluster is overloaded.
+- With the Bulk API, handle per-item errors and retry only transient errors.
+- Do not expose master nodes directly to external client access.
+- Maintain transport TLS for node-to-node communication and HTTP TLS for clients.
+- When changing node roles, ensure discovery seeds, firewalls, and security configurations permit the node to join the cluster properly.
 
-## 10. Triển khai thay đổi role an toàn
+## 10. Deploying Role Changes Safely
 
-Node role là cấu hình tĩnh của node và thay đổi thường yêu cầu restart. Không nên thay role đồng loạt trên nhiều node, đặc biệt với master-eligible node hoặc data node đang giữ shard quan trọng.
+Node roles are static node settings, and changes typically require a restart. Do not change roles across multiple nodes simultaneously, especially on master-eligible nodes or data nodes holding critical shards.
 
-Quy trình thay đổi có kiểm soát:
+Controlled change procedure:
 
-1. Ghi nhận role hiện tại, node ID, shard allocation, cluster health và tải của node.
-2. Xác định role mới và kiểm tra node đó có đáp ứng yêu cầu disk, CPU, heap, network và fault domain không.
-3. Với node data, kiểm tra replica và khả năng di chuyển shard trước khi dừng node. Với master-eligible node, kiểm tra quorum và voting configuration.
-4. Cập nhật `node.roles` trong cấu hình, giữ nguyên cluster name, transport TLS và discovery settings phù hợp.
-5. Restart từng node theo rolling procedure; chờ node join lại, role xuất hiện đúng và shard recovery ổn định trước khi tiếp tục.
-6. Cập nhật load balancer hoặc client endpoint để traffic đi đến pool mới.
-7. Theo dõi ingest latency, search p95/p99, indexing rejection, disk watermark, cluster health và pending tasks.
+1. Record current roles, node ID, shard allocation, cluster health, and node load.
+2. Determine new roles and verify the node meets disk, CPU, heap, network, and failure-domain requirements.
+3. For data nodes, verify replicas and shard evacuation capability before stopping the node. For master-eligible nodes, check quorum and voting configuration.
+4. Update `node.roles` in configuration while keeping matching cluster name, transport TLS, and discovery settings.
+5. Restart nodes one by one using a rolling procedure; wait for the node to rejoin, show the right roles, and finish shard recovery before continuing.
+6. Update load balancers or client endpoints so traffic reaches the new pool.
+7. Monitor ingest latency, search p95/p99, indexing rejections, disk watermarks, cluster health, and pending tasks.
 
-Kiểm tra role sau khi node tham gia:
+Verify roles after the node joins:
 
 ```http
 GET _cat/nodes?v&h=name,ip,node.role,master
 GET _nodes?filter_path=nodes.*.name,nodes.*.roles
 ```
 
-Nếu node mới không join, không xóa data path hoặc bootstrap cluster mới để khắc phục. Kiểm tra cluster name, transport TLS, discovery, version compatibility và log node trước khi thử lại.
+If a new node fails to join, do not delete its data path or bootstrap a new cluster as a fix. Check cluster name, transport TLS, discovery, version compatibility, and node logs before retrying.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-| Lỗi | Tác động | Cách khắc phục |
+| Mistake | Impact | Fix |
 |---|---|---|
-| Gửi pipeline-heavy ingest đến coordinating-only node không có ingest role | Pipeline không có node phù hợp để thực thi | Định tuyến request qua ingest node hoặc giữ ingest role trên node nhận request |
-| Thêm ingest node nhưng hot data tier vẫn quá tải | Pipeline nhẹ hơn nhưng indexing vẫn nghẽn tại data node | Đo indexing pressure, merge, disk I/O và mở rộng hot tier nếu cần |
-| Nghĩ coordinating-only node thực hiện query trên shard | Scale coordinator nhưng data node vẫn là bottleneck | Theo dõi query execution và shard-level load trên data node |
-| Dùng một node cho cả master, ingest, search và storage trong production lớn | Các loại tải tranh chấp CPU, heap và I/O | Tách role theo bottleneck và SLA |
-| Chuyển index sang warm/cold bằng allocation filter xung đột ILM | Shard unassigned, health yellow/red | Dùng tier preference/ILM nhất quán và kiểm tra Explain API |
-| Cold/frozen tier không có đủ node hoặc snapshot repository | Không thể cấp phát hoặc phục vụ searchable snapshot | Kiểm tra topology, repository, cache và cấu hình tier trước khi chuyển dữ liệu |
-| Tách quá nhiều node pool nhỏ | Tăng chi phí và độ phức tạp vận hành | Chỉ tách khi số liệu cho thấy lợi ích rõ ràng |
+| Sending pipeline-heavy ingest to coordinating-only nodes without `ingest` role | Pipeline has no eligible node to execute | Route requests through ingest nodes or keep `ingest` role on receiving nodes |
+| Adding ingest nodes while hot data tier stays overloaded | Pipelines are lighter, but indexing still bottlenecks on data nodes | Measure indexing pressure, merges, disk I/O, and expand hot tier if needed |
+| Assuming coordinating-only nodes run shard queries | Scaling coordinators while data nodes remain the bottleneck | Monitor query execution and shard-level load on data nodes |
+| Using one node for master, ingest, search, and storage in large production | Workload types contend for CPU, heap, and I/O | Split roles based on bottlenecks and SLAs |
+| Moving indices to warm/cold with allocation filters conflicting with ILM | Unassigned shards, yellow/red health | Use consistent tier preferences/ILM and check Explain API |
+| Cold/frozen tier lacks nodes or snapshot repository | Unable to allocate or serve searchable snapshots | Verify topology, repository, cache, and tier settings before transitioning data |
+| Splitting too many tiny node pools | Increases operational cost and complexity | Split only when metrics prove clear benefit |
 
-## 12. Checklist chọn kiến trúc
+## 12. Architecture Selection Checklist
 
-- [ ] Đã phân loại workload: ingest pipeline, search coordination, shard-level query và storage.
-- [ ] Đã xác định role cần thiết: master, ingest, coordinating-only và data tiers.
-- [ ] Đã chọn endpoint/load balancer riêng cho ingest và search nếu cần cô lập traffic.
-- [ ] Đã xác định hot/warm/cold/frozen theo tần suất ghi, truy vấn, retention và chi phí.
-- [ ] Đã kiểm tra replica, số node tối thiểu, fault domain và allocation awareness của từng tier.
-- [ ] Đã gắn ILM/data stream policy và xác minh tier preference.
-- [ ] Đã đo CPU, heap, I/O, latency, queue, ingest stats và disk trước khi scale.
-- [ ] Đã lập rolling procedure và kiểm tra quorum trước khi thay đổi master role.
-- [ ] Đã cấu hình TLS, API key và quyền tối thiểu cho từng client pool.
-- [ ] Đã kiểm tra health, truy vấn, ingest và khả năng phục hồi sau khi chuyển traffic.
+- [ ] Classified workloads: ingest pipelines, search coordination, shard-level queries, and storage.
+- [ ] Identified required roles: master, ingest, coordinating-only, and data tiers.
+- [ ] Selected separate endpoints/load balancers for ingest and search if traffic isolation is needed.
+- [ ] Defined hot/warm/cold/frozen tiers based on write frequency, query pattern, retention, and cost.
+- [ ] Verified replicas, minimum nodes, failure domains, and allocation awareness per tier.
+- [ ] Attached ILM/data stream policies and verified tier preferences.
+- [ ] Measured CPU, heap, I/O, latency, queues, ingest stats, and disk before scaling.
+- [ ] Prepared a rolling procedure and verified quorum before modifying master roles.
+- [ ] Configured TLS, API keys, and least-privilege access per client pool.
+- [ ] Verified health, queries, ingest, and recovery capability after shifting traffic.
 
-Phân tách node role hiệu quả khi nó gắn với một loại tải có thể đo được. Ingest node xử lý tiền xử lý, coordinating-only node điều phối request và tổng hợp kết quả, data tier lưu shard theo vòng đời, còn master node giữ vai trò điều phối cluster. Khi phân vai rõ ràng, định tuyến đúng endpoint và theo dõi từng tầng, Elasticsearch có thể mở rộng ingest, search và storage độc lập mà vẫn giữ được khả năng vận hành ổn định.
+Separating node roles is effective when tied to measurable workload profiles. Ingest nodes handle preprocessing, coordinating-only nodes route requests and reduce results, data tiers store shards across their lifecycle, and master nodes handle cluster coordination. With clear role division, accurate endpoint routing, and per-tier monitoring, Elasticsearch can scale ingest, search, and storage independently while maintaining stable operations.

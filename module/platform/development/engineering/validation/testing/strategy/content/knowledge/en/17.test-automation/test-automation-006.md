@@ -1,168 +1,168 @@
-# Thử nghiệm nhỏ trước khi mở rộng phạm vi
+# Running Small Experiments Before Scaling Scope
 
-## 1. Vì sao cần thử nghiệm nhỏ trước khi mở rộng tự động hóa?
+## 1. Why Run Small Experiments Before Scaling Automation?
 
-Tự động hóa kiểm thử có thể rút ngắn thời gian phản hồi, tăng khả năng lặp lại và hỗ trợ nhóm phát hiện lỗi sớm. Tuy nhiên, xây dựng một bộ kiểm thử lớn ngay từ đầu cũng có thể tạo ra chi phí đáng kể: lựa chọn sai công cụ, kiến trúc khó bảo trì, kiểm thử chập chờn, dữ liệu không ổn định, pipeline quá chậm hoặc các kịch bản không phản ánh rủi ro thực tế.
+Test automation can shorten feedback time, increase repeatability, and help teams catch defects early. However, building a large test suite upfront can also create substantial costs: wrong tool choices, hard-to-maintain architectures, flaky checks, unstable data, overly slow pipelines, or scenarios that fail to reflect real risks.
 
-Một thử nghiệm nhỏ giúp nhóm kiểm tra giả định quan trọng bằng phạm vi giới hạn trước khi đầu tư rộng. Thử nghiệm cần đủ đại diện để bộc lộ vấn đề kỹ thuật và vận hành, nhưng đủ nhỏ để có thể hoàn thành, đánh giá và điều chỉnh nhanh. Kết quả của nó giúp quyết định nên mở rộng, thay đổi cách làm, thử phương án khác hay dừng đầu tư.
+A small experiment lets teams validate critical assumptions within a bounded scope before investing broadly. The experiment must be representative enough to expose technical and operational issues, yet small enough to complete, evaluate, and adjust quickly. Its results guide whether to scale, adjust the approach, try an alternative, or stop investing.
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, thử nghiệm nhỏ không chỉ là viết vài script để chứng minh công cụ chạy được. Cần kiểm tra toàn bộ lát cắt của quy trình tự động hóa: chọn mục tiêu có giá trị, chuẩn bị dữ liệu và môi trường, thiết kế kiểm thử, chạy trong pipeline, thu thập bằng chứng, xử lý lỗi, duy trì và đánh giá chi phí. Một thử nghiệm thành công phải cho thấy nhóm có thể vận hành giải pháp một cách đáng tin cậy trong điều kiện gần với công việc thực tế.
+Within **VALIDATION_TESTING_STRATEGY**, a small experiment is more than writing a few scripts to prove a tool runs. It must test an end-to-end slice of the automation workflow: picking a valuable target, preparing data and environments, designing checks, running in pipelines, collecting evidence, handling failures, maintaining, and assessing cost. A successful experiment must show the team can operate the solution reliably under conditions close to real work.
 
-Ví dụ, trước khi tự động hóa hàng trăm luồng giao diện, nhóm có thể chọn một hành trình đăng nhập quan trọng, tạo dữ liệu riêng, chạy trên trình duyệt được hỗ trợ trong CI, thu thập ảnh và log khi thất bại, rồi đo thời gian chạy và tỷ lệ chập chờn qua nhiều lần thực thi. Kết quả cho biết vấn đề nằm ở công cụ, ứng dụng, dữ liệu, môi trường hay cách thiết kế test.
+For example, before automating hundreds of UI flows, a team can pick one critical login journey, create isolated data, run on a supported browser in CI, capture screenshots and logs on failure, and measure runtime and flakiness across multiple executions. Results reveal whether issues lie in the tool, application, data, environment, or test design.
 
-## 2. Phân biệt thử nghiệm nhỏ, proof of concept và pilot
+## 2. Distinguishing Small Experiments, Proofs of Concept, and Pilots
 
-Các nhóm có thể dùng thuật ngữ khác nhau, nhưng nên thống nhất mục đích của từng hoạt động:
+Teams may use different terminology, yet should align on each activity's purpose:
 
-| Hoạt động | Câu hỏi chính | Phạm vi và đầu ra |
+| Activity | Primary Question | Scope and Output |
 |---|---|---|
-| Proof of concept (PoC) | Giải pháp hoặc kỹ thuật có khả thi về mặt nguyên lý không? | Thử một năng lực hoặc rủi ro kỹ thuật cụ thể; đầu ra là kết luận khả thi và giới hạn |
-| Thử nghiệm nhỏ (small experiment) | Giả định quan trọng có đúng trong bối cảnh sản phẩm và nhóm này không? | Một lát cắt đại diện từ thiết kế đến thực thi; đầu ra là dữ liệu để ra quyết định |
-| Pilot | Nhóm có thể vận hành giải pháp trong công việc thực tế với phạm vi được kiểm soát không? | Một nhóm, dịch vụ hoặc tập hành trình giới hạn; đầu ra là quy trình đã được kiểm chứng và kế hoạch mở rộng |
-| Mở rộng (scale-out) | Có thể nhân rộng mà vẫn giữ chất lượng và chi phí trong giới hạn không? | Tăng dần phạm vi, số nhóm, hệ thống hoặc loại kiểm thử với các cổng đánh giá |
+| Proof of concept (PoC) | Is the solution or technique feasible in principle? | Tests a specific capability or technical risk; output is feasibility conclusions and limits |
+| Small experiment | Do critical assumptions hold in this product and team context? | A representative slice from design to execution; output is decision-making data |
+| Pilot | Can the team operate the solution in real work within a controlled scope? | One team, service, or limited journey set; output is validated workflow and rollout plan |
+| Scale-out | Can it be replicated while keeping quality and cost within bounds? | Gradually expanding scope, teams, systems, or test types with review gates |
 
-PoC có thể chỉ xác minh rằng một thư viện điều khiển trình duyệt hoạt động. Thử nghiệm nhỏ cần chứng minh thêm rằng thư viện đó có thể kiểm tra một hành trình thực tế, xử lý dữ liệu, chạy ổn định và tạo kết quả dễ chẩn đoán. Pilot đi xa hơn khi đưa cách làm vào lịch phát triển hoặc pipeline của một nhóm trong thời gian đủ để quan sát công sức bảo trì.
+A PoC might only confirm a browser automation library works. A small experiment must further prove that the library can test a real journey, handle data, run stably, and generate diagnosable results. A pilot goes further by embedding the practice into a team's development cadence or pipeline long enough to observe maintenance effort.
 
-Không nên gọi một demo chạy một lần là pilot thành công. Một lần chạy xanh chỉ cho thấy một trường hợp đã chạy thành công tại một thời điểm. Độ tin cậy cần được đánh giá qua nhiều lần chạy, nhiều trạng thái dữ liệu và các tình huống thất bại có kiểm soát.
+Never call a single green demo run a successful pilot. One green pass only shows a case passed once at one moment. Reliability must be assessed across multiple runs, data states, and controlled failure scenarios.
 
-## 3. Xác định vấn đề và giả thuyết trước khi chọn công cụ
+## 3. Defining Problems and Hypotheses Before Selecting Tools
 
-### 3.1. Bắt đầu từ vấn đề kiểm thử
+### 3.1. Starting from Testing Problems
 
-Trước khi chọn framework hoặc nền tảng, hãy xác định vấn đề hiện tại. Có thể nhóm đang gặp:
+Before picking a framework or platform, identify the current problem. The team may face:
 
-- Hồi quy thủ công mất nhiều thời gian sau mỗi thay đổi.
-- Lỗi ở API hoặc hợp đồng được phát hiện muộn.
-- Một hành trình nghiệp vụ quan trọng thường bị lỗi nhưng ít được kiểm tra.
-- Kiểm thử chạy trên máy cá nhân nhưng không tái lập được trong CI.
-- Nhiều nhóm tạo script trùng lặp và không có chuẩn dữ liệu chung.
-- Kết quả kiểm thử khó hiểu, thiếu log hoặc không chỉ ra nguyên nhân thất bại.
-- Bộ kiểm thử hiện có chậm, chập chờn hoặc tốn nhiều công sức duy trì.
+- Manual regression takes too long after every change.
+- API or contract bugs are caught late.
+- A critical business journey breaks often yet is rarely checked.
+- Tests pass locally yet cannot be reproduced in CI.
+- Multiple teams write duplicate scripts without shared data standards.
+- Test results are hard to read, lack logs, or hide failure causes.
+- Existing suites are slow, flaky, or costly to maintain.
 
-Mô tả vấn đề bằng dữ liệu khi có thể. Ví dụ: “Hồi quy thanh toán mất khoảng ba giờ cho mỗi đợt phát hành, thực hiện thủ công bởi hai người và thường chỉ kiểm tra luồng thành công.” Câu mô tả này tạo cơ sở so sánh với thử nghiệm tự động sau đó.
+Describe the problem with data when possible. Example: "Checkout regression takes about three hours per release, executed manually by two people, and usually covers only happy paths." That description forms a comparison baseline for the automated experiment later.
 
-### 3.2. Viết giả thuyết có thể kiểm chứng
+### 3.2. Writing Testable Hypotheses
 
-Một giả thuyết tốt nêu thay đổi dự kiến, kết quả mong đợi và cách đo. Có thể dùng mẫu:
+A good hypothesis states the planned change, expected outcome, and measurement method. A template can be used:
 
-> Nếu **[nhóm/phạm vi]** áp dụng **[cách tự động hóa]** cho **[hành vi hoặc rủi ro]**, thì **[kết quả có thể đo]** sẽ cải thiện mà **[giới hạn chất lượng/chi phí]** vẫn được đáp ứng, vì **[lý do]**.
+> If **[team/scope]** applies **[automation approach]** to **[behavior or risk]**, then **[measurable outcome]** will improve while **[quality/cost bounds]** remain met, because **[rationale]**.
 
-Ví dụ:
+Example:
 
-> Nếu tự động hóa một tập nhỏ API trọng yếu trong pipeline pull request, nhóm có thể phát hiện lỗi hợp đồng trước khi tích hợp, giữ thời gian phản hồi dưới mục tiêu của pipeline và duy trì tỷ lệ kiểm thử chập chờn ở mức chấp nhận được.
+> If we automate a small set of critical APIs in the pull request pipeline, the team will catch contract bugs before integration, keep feedback time below the pipeline target, and maintain test flakiness at an acceptable level.
 
-Giả thuyết không nên chỉ là “dùng công cụ X sẽ tốt hơn”. Cần nêu “tốt hơn” nghĩa là gì: phát hiện lỗi sớm hơn, giảm thời gian thực thi, giảm thao tác lặp, tăng khả năng bao phủ rủi ro hay cải thiện khả năng tái lập.
+A hypothesis should not simply say "using tool X will be better." State what "better" means: earlier bug detection, lower runtime, fewer repetitive steps, stronger risk coverage, or better reproducibility.
 
-### 3.3. Tách giả định và điều đã biết
+### 3.3. Separating Assumptions from Known Facts
 
-Ghi riêng những điều đã được xác nhận và những điều đang giả định. Ví dụ, nhóm có thể biết API có môi trường sandbox nhưng chưa biết sandbox có cho phép tạo lỗi timeout ổn định hay không. Có thể biết pipeline hỗ trợ container nhưng chưa biết thời gian khởi tạo có phù hợp với ngưỡng phản hồi.
+Record verified facts separately from assumptions. For example, the team may know an API has a sandbox environment yet not know if the sandbox reliably simulates timeout errors. You may know the pipeline supports containers yet not know if startup overhead fits feedback thresholds.
 
-Ưu tiên thử nghiệm các giả định có ảnh hưởng lớn đến quyết định đầu tư. Nếu một giả định sai sẽ khiến giải pháp không thể triển khai hoặc chi phí tăng mạnh, cần kiểm tra nó sớm.
+Prioritize testing assumptions that heavily impact investment decisions. If a false assumption makes the solution unviable or spikes costs, test it early.
 
-## 4. Chọn phạm vi nhỏ nhưng đủ đại diện
+## 4. Choosing a Small Yet Representative Scope
 
-### 4.1. Chọn một lát cắt có giá trị
+### 4.1. Picking a Valuable Slice
 
-Phạm vi thử nghiệm nên nhỏ nhưng có ý nghĩa với sản phẩm. Có thể chọn:
+The experiment scope should be small yet meaningful to the product. You can pick:
 
-- Một hành trình người dùng quan trọng.
-- Một API có nhiều consumer hoặc thay đổi thường xuyên.
-- Một quy tắc nghiệp vụ có rủi ro cao.
-- Một luồng hồi quy được thực hiện lặp lại nhiều lần.
-- Một nhóm kiểm thử có môi trường và dữ liệu tương đối ổn định.
-- Một thành phần đang gây thời gian chờ hoặc lỗi tích hợp.
+- A critical user journey.
+- An API with many consumers or frequent changes.
+- A high-risk business rule.
+- A regression flow repeated frequently.
+- A test group with relatively stable environments and data.
+- A component currently causing wait times or integration bugs.
 
-Không nhất thiết chọn chức năng dễ nhất. Nếu chỉ chọn trường hợp đơn giản, thử nghiệm có thể thành công nhưng không cung cấp thông tin về khả năng xử lý các vấn đề thực tế. Cũng không nên chọn toàn bộ hệ thống phức tạp ngay từ đầu vì khó xác định nguyên nhân khi thất bại.
+Do not necessarily pick the easiest feature. Picking only trivial cases yields an experiment that passes yet reveals nothing about handling real challenges. Nor should you pick an entire complex system upfront, which obscures failure causes.
 
-### 4.2. Tiêu chí chọn phạm vi
+### 4.2. Scope Selection Criteria
 
-| Tiêu chí | Câu hỏi | Lý do |
+| Criterion | Question | Rationale |
 |---|---|---|
-| Giá trị/rủi ro | Nếu có lỗi, tác động đến người dùng hoặc nghiệp vụ thế nào? | Ưu tiên hành vi đáng được kiểm tra thường xuyên |
-| Tần suất lặp | Kịch bản có được chạy thường xuyên không? | Tự động hóa có cơ hội giảm thao tác lặp và tạo giá trị tích lũy |
-| Độ ổn định | Quy tắc và giao diện đã đủ ổn định chưa? | Tránh đo chi phí bảo trì quá lớn do yêu cầu thay đổi liên tục |
-| Khả năng kiểm thử | Có thể chuẩn bị dữ liệu, trạng thái và môi trường không? | Bảo đảm thử nghiệm có thể tái lập |
-| Tính đại diện | Kịch bản có phản ánh công nghệ, phụ thuộc và khó khăn thực tế không? | Kết quả có giá trị khi mở rộng |
-| Khả năng đo | Có thể đo thời gian, độ ổn định, chất lượng và công sức không? | Tạo căn cứ ra quyết định |
-| Phạm vi ảnh hưởng | Nếu test lỗi hoặc chạy sai, có gây tác động không mong muốn không? | Giữ thử nghiệm an toàn và dễ khôi phục |
+| Value/risk | If defective, what is the user or business impact? | Prioritizes behavior worth checking regularly |
+| Repetition frequency | Is the scenario executed frequently? | Automation has the chance to save repetition and compound value |
+| Stability | Are rules and interfaces stable enough? | Avoids measuring excessive maintenance from volatile requirements |
+| Testability | Can data, state, and environments be provisioned? | Ensures the experiment is reproducible |
+| Representativeness | Does the scenario reflect real tech, dependencies, and hurdles? | Results remain valid when scaling |
+| Measurability | Can time, stability, quality, and effort be measured? | Creates a basis for decisions |
+| Blast radius | If tests fail or misbehave, could they cause unwanted effects? | Keeps the experiment safe and easy to recover |
 
-### 4.3. Giới hạn phạm vi và tiêu chí loại trừ
+### 4.3. Scope Boundaries and Exclusions
 
-Ghi rõ điều gì nằm trong và ngoài thử nghiệm. Ví dụ, thử nghiệm tự động hóa API đặt hàng có thể bao gồm tạo đơn, xác thực và kiểm tra trạng thái; chưa bao gồm tải cực đại, hệ thống thanh toán thật hoặc dữ liệu khách hàng thật.
+Explicitly state what is inside and outside the experiment. For example, an order API automation experiment might include order creation, validation, and status checks, while excluding peak load, live payment systems, or real customer data.
 
-Nêu lý do loại trừ và cách kiểm soát rủi ro liên quan. Không để người đọc suy ra rằng những phần chưa thử đã được xác nhận. Nếu một phụ thuộc thật không sẵn sàng, có thể dùng simulator để kiểm tra một phần hành vi nhưng phải ghi rõ giới hạn và lên kế hoạch kiểm tra tích hợp thật khi phù hợp.
+State reasons for exclusions and how related risks are controlled. Never let readers infer untested areas were verified. If a real dependency is unavailable, simulators can test partial behavior while documenting limits and planning real integration checks when appropriate.
 
-## 5. Thiết kế thử nghiệm từ đầu đến cuối
+## 5. Designing the Experiment End-to-End
 
-Một thử nghiệm nhỏ nên bao gồm toàn bộ những thành phần cần thiết để vận hành kiểm thử tự động:
+A small experiment should include every component needed to operate automated testing:
 
-1. Xác định yêu cầu, rủi ro và tiêu chí chấp nhận.
-2. Chọn một tập kịch bản đại diện và dữ liệu cần thiết.
-3. Chọn tầng kiểm thử, công cụ và cấu trúc mã phù hợp.
-4. Chuẩn bị môi trường có thể tái lập.
-5. Tích hợp chạy tự động vào pipeline hoặc lịch chạy.
-6. Thu thập kết quả và bằng chứng khi đạt hoặc thất bại.
-7. Đo độ ổn định, tốc độ, chi phí và công sức bảo trì.
-8. Đánh giá kết quả so với giả thuyết và quyết định bước tiếp theo.
+1. Define requirements, risks, and acceptance criteria.
+2. Pick a representative scenario set and needed data.
+3. Choose suitable testing layers, tools, and code structure.
+4. Prepare a reproducible environment.
+5. Integrate automated execution into pipelines or schedules.
+6. Collect results and evidence on pass and fail.
+7. Measure stability, speed, cost, and maintenance effort.
+8. Evaluate results against the hypothesis and decide next steps.
 
-### 5.1. Chọn loại kiểm thử
+### 5.1. Selecting Test Types
 
-| Loại kiểm thử | Phù hợp khi | Rủi ro cần lưu ý |
+| Test Type | Suitable When | Risks to Watch |
 |---|---|---|
-| Unit test | Logic nhỏ, quy tắc tính toán hoặc chuyển trạng thái | Có thể phụ thuộc quá nhiều vào chi tiết nội bộ và bỏ qua tích hợp |
-| Component/repository test | Cần xác nhận thành phần với database hoặc phụ thuộc cụ thể | Cần quản lý môi trường, schema và dữ liệu |
-| API test | Giao diện có hợp đồng rõ, cần phản hồi nhanh | Cần kiểm tra cả ngữ nghĩa, quyền, lỗi và tác dụng phụ |
-| Contract test | Nhiều dịch vụ phát hành độc lập và cần bảo vệ tương thích | Hợp đồng có thể không bao phủ toàn bộ hành vi đầu cuối |
-| UI/end-to-end test | Cần xác nhận một số hành trình người dùng trọng yếu | Dễ chậm và chập chờn nếu phụ thuộc môi trường hoặc selector không ổn định |
-| Performance test | Có mục tiêu tải, độ trễ hoặc tài nguyên cần xác nhận | Kết quả không có ý nghĩa nếu môi trường và mô hình tải không đại diện |
+| Unit test | Small logic, calculation rules, or state transitions | Can over-couple to internal details and miss integration |
+| Component/repository test | Need to verify component with database or specific dependencies | Must manage environments, schemas, and data |
+| API test | Interface has clear contracts and needs fast feedback | Must check semantics, permissions, errors, and side effects |
+| Contract test | Multiple services release independently needing compatibility protection | Contracts may not cover full end-to-end behavior |
+| UI/end-to-end test | Need to confirm key user journeys | Easily slow and flaky if reliant on unstable environments or selectors |
+| Performance test | Load, latency, or resource targets need confirmation | Results lack meaning if environment and load models are unrepresentative |
 
-Chọn tầng có phản hồi nhanh và ổn định nhất có thể cho rủi ro cần kiểm tra. Không tự động hóa giao diện chỉ vì người dùng tương tác qua giao diện; nhiều quy tắc có thể được xác nhận đáng tin cậy hơn ở tầng API hoặc thành phần.
+Choose the fastest and most stable layer possible for the risk under test. Do not automate UI merely because users interact via UI; many rules verify more reliably at the API or component layer.
 
-### 5.2. Chọn số lượng kịch bản
+### 5.2. Choosing Scenario Counts
 
-Một thử nghiệm ban đầu thường chỉ cần một tập nhỏ kịch bản, nhưng cần có cả đường thành công và một số tình huống quan trọng như dữ liệu biên, quyền, lỗi phụ thuộc hoặc trạng thái không hợp lệ. Số lượng cụ thể tùy độ phức tạp; mục tiêu là kiểm tra giả thuyết chứ không đạt một con số test tùy ý.
+An initial experiment typically needs only a small scenario set, yet must include both happy paths and critical cases like boundary data, permissions, dependency errors, or invalid states. Exact counts depend on complexity; the goal is testing the hypothesis rather than hitting an arbitrary test number.
 
-Nên ưu tiên kịch bản có kết quả mong đợi rõ ràng và có thể tái lập. Nếu kịch bản cần phán đoán của con người hoặc yêu cầu còn thay đổi, có thể giữ hoạt động đó ở dạng thủ công trong thử nghiệm đầu tiên.
+Prioritize scenarios with clear expected results that are reproducible. If scenarios require human judgment or volatile requirements, keep those manual during the first experiment.
 
-### 5.3. Xác định kết quả mong đợi
+### 5.3. Defining Expected Outcomes
 
-Mỗi test cần kiểm tra kết quả có ý nghĩa với yêu cầu. Tránh chỉ xác nhận trang tải được hoặc API trả mã thành công. Ví dụ, với thanh toán, cần kiểm tra trạng thái giao dịch, số lượng giao dịch, số tiền và khả năng đối soát theo hợp đồng.
+Every test must verify outcomes meaningful to requirements. Avoid merely checking that a page loaded or an API returned a success code. For payments, check transaction state, transaction count, amounts, and contract reconciliation.
 
-Assertion quá yếu khiến test xanh giả; assertion quá chặt vào chi tiết không được cam kết khiến test dễ vỡ khi implementation thay đổi mà hành vi vẫn đúng. Cần cân bằng giữa tính chính xác và khả năng bảo trì.
+Overly weak assertions cause false greens; overly strict assertions coupled to non-contract details make tests brittle when implementations change while behavior stays right. Balance accuracy and maintainability.
 
-## 6. Chọn công cụ và kiến trúc vừa đủ
+## 6. Choosing Just-Enough Tools and Architecture
 
-Thử nghiệm nhỏ là cơ hội kiểm tra công cụ trong bối cảnh thực tế. Tiêu chí chọn có thể gồm:
+Small experiments are an opportunity to validate tools in a real context. Selection criteria may include:
 
-- Hỗ trợ ngôn ngữ, giao thức, nền tảng và loại kiểm thử cần thiết.
-- Khả năng tích hợp với hệ thống build, CI/CD và quản lý mã nguồn.
-- Cách tạo, quản lý và dọn dữ liệu kiểm thử.
-- Khả năng chạy song song, báo cáo, lưu artifact và chẩn đoán lỗi.
-- Độ ổn định, tốc độ, khả năng mở rộng và tính tương thích.
-- Kỹ năng hiện có của nhóm và chi phí đào tạo.
-- Chi phí giấy phép, hạ tầng, bảo trì và hỗ trợ.
-- Khả năng thay thế hoặc di chuyển nếu công cụ không còn phù hợp.
+- Support for required languages, protocols, platforms, and test types.
+- Integration with build systems, CI/CD, and source control.
+- How test data is created, managed, and cleaned up.
+- Parallelism, reporting, artifact storage, and failure diagnostics.
+- Stability, speed, scalability, and compatibility.
+- Existing team skills and training costs.
+- License, infrastructure, maintenance, and support costs.
+- Replaceability or portability if the tool ceases to fit.
 
-Không nên chọn chỉ vì công cụ phổ biến hoặc có nhiều tính năng. Một công cụ phù hợp là công cụ giải quyết được vấn đề cần thử, có thể vận hành bởi nhóm và không tạo chi phí ẩn vượt quá giá trị.
+Do not pick solely because a tool is popular or feature-packed. A suitable tool solves the experiment's problem, can be operated by the team, and avoids hidden costs exceeding its value.
 
-### 6.1. Giữ kiến trúc thử nghiệm đơn giản
+### 6.1. Keeping Experiment Architecture Simple
 
-Trong giai đoạn đầu, chỉ tạo những lớp dùng chung khi đã có nhu cầu lặp lại rõ ràng. Có thể bắt đầu với:
+Early on, build shared layers only when clear repetition emerges. Start with:
 
-- Cấu hình môi trường được tách khỏi mã kiểm thử.
-- Hàm hoặc fixture tạo dữ liệu và dọn dữ liệu.
-- Một cách thống nhất để gọi API hoặc thao tác giao diện.
-- Assertion diễn đạt kết quả nghiệp vụ.
-- Cơ chế chụp log, ảnh hoặc trace khi thất bại.
-- Lệnh chạy cục bộ và cấu hình pipeline có thể lặp lại.
+- Environment configuration separated from test code.
+- Functions or fixtures to create and clean up data.
+- A consistent way to invoke APIs or drive UI.
+- Assertions expressing business outcomes.
+- Mechanisms capturing logs, screenshots, or traces on failure.
+- Repeatable local run commands and pipeline configurations.
 
-Tránh xây dựng một framework lớn với nhiều lớp trừu tượng trước khi biết nhóm cần gì. Abstraction quá sớm có thể che giấu hành vi, làm khó debug và tăng chi phí thay đổi.
+Avoid building a large multi-layered framework before knowing what the team needs. Premature abstraction obscures behavior, hinders debugging, and raises change costs.
 
-### 6.2. Quản lý mã nguồn và cấu trúc
+### 6.2. Source Control and Structure
 
-Đặt test gần thành phần hoặc trong repository kiểm thử theo quy ước nhóm. Mã test cần được review như mã sản phẩm: có tên rõ, dữ liệu xác định, assertion có ý nghĩa và không phụ thuộc thứ tự chạy. Thay đổi test cần gắn với yêu cầu hoặc lý do cụ thể.
+Place tests near components or in a test repository per team conventions. Test code must be reviewed like production code: clear names, deterministic data, meaningful assertions, and order independence. Test changes should link to specific requirements or reasons.
 
-Ví dụ cấu trúc tối giản:
+Minimal structure example:
 
 ```text
 tests/
@@ -177,300 +177,300 @@ tests/
   reports/
 ```
 
-Đây chỉ là ví dụ. Chọn cấu trúc phù hợp ngôn ngữ và framework hiện có, tránh tạo thư mục hoặc lớp không cần thiết cho phạm vi thử nghiệm.
+This is just an example. Pick a structure matching existing languages and frameworks, avoiding unneeded folders or layers for the experiment scope.
 
-## 7. Chuẩn bị môi trường và dữ liệu có thể tái lập
+## 7. Preparing Reproducible Environments and Data
 
-### 7.1. Môi trường
+### 7.1. Environment
 
-Môi trường thử nghiệm cần ghi rõ phiên bản ứng dụng, dịch vụ phụ thuộc, cấu hình, feature flag và giới hạn tài nguyên. Có thể dùng container, môi trường tạm thời hoặc sandbox nếu phù hợp. Không mặc định môi trường cục bộ giống CI hoặc sản xuất.
+Experiment environments should specify application versions, dependent services, configs, feature flags, and resource limits. Containers, ephemeral environments, or sandboxes may be used if appropriate. Never assume local machines match CI or production.
 
-Nên có health check và cơ chế chờ dịch vụ sẵn sàng thay vì dùng sleep cố định. Khi test thất bại, cần biết môi trường có khỏe không để phân biệt lỗi sản phẩm với lỗi hạ tầng.
+Include health checks and readiness waits instead of fixed sleeps. When a test fails, you must know whether the environment is healthy to distinguish product bugs from infrastructure failures.
 
-### 7.2. Dữ liệu
+### 7.2. Data
 
-Dữ liệu nên được tạo theo từng test hoặc test run, có định danh riêng và có thể dọn dẹp. Tránh phụ thuộc vào một bản ghi dùng chung có trạng thái thay đổi. Test cần có thể chạy nhiều lần và chạy song song mà không ảnh hưởng nhau.
+Data should be created per test or test run, carry unique identifiers, and support cleanup. Avoid relying on shared records with mutable state. Tests must run repeatedly and in parallel without interfering with each other.
 
-Không dùng dữ liệu cá nhân hoặc dữ liệu sản xuất chưa được phê duyệt. Secret và credential phải lấy từ cơ chế quản lý phù hợp, không ghi cứng trong repository hoặc log.
+Do not use unapproved personal or production data. Secrets and credentials must come from proper secret management mechanisms, never hardcoded in repositories or logs.
 
-### 7.3. Phụ thuộc ngoài
+### 7.3. External Dependencies
 
-Với phụ thuộc không ổn định hoặc tốn phí, có thể dùng mock, fake hoặc simulator trong một số test. Tuy nhiên, cần duy trì ít nhất một số kiểm tra tích hợp thật khi rủi ro yêu cầu. Ghi rõ phần nào được mô phỏng và phần nào đã được xác nhận với dịch vụ thật.
+For unstable or costly dependencies, mocks, fakes, or simulators may be used in some tests. Still, retain at least some real integration checks where risk warrants. Clearly document which parts are simulated and which are verified against real services.
 
-## 8. Đưa thử nghiệm vào pipeline một cách có kiểm soát
+## 8. Bringing the Experiment into Pipelines Controlledly
 
-### 8.1. Chọn điểm chạy phù hợp
+### 8.1. Selecting Execution Checkpoints
 
-Có thể bắt đầu bằng lệnh chạy thủ công trong CI hoặc pipeline riêng trước khi đưa vào cổng bắt buộc. Khi đã đủ ổn định, chọn điểm chạy:
+Start with manual CI triggers or a dedicated pipeline before adding mandatory gates. Once stable enough, choose execution points:
 
-- Pull request: test nhanh, ổn định, phản hồi sớm.
-- Sau khi tích hợp: kiểm thử API, hợp đồng hoặc thành phần có phụ thuộc.
-- Theo lịch: bộ kiểm thử dài, kiểm thử tải hoặc kiểm tra môi trường chuyên biệt.
-- Trước phát hành: tập hồi quy trọng yếu và các kiểm tra bắt buộc.
-- Sau triển khai: smoke test và kiểm tra hành trình quan trọng.
+- Pull request: fast, stable checks for early feedback.
+- Post-integration: API, contract, or dependency-backed component tests.
+- Scheduled: long suites, load tests, or specialized environment checks.
+- Pre-release: critical regressions and mandatory checks.
+- Post-deployment: smoke tests and critical journey checks.
 
-Không đưa một bộ test chậm hoặc chưa ổn định vào cổng chặn pull request ngay từ đầu. Trước hết cần đo thời gian, xác định nguyên nhân thất bại và thiết lập cách xử lý.
+Do not put a slow or unstable suite into pull-request blocking gates initially. First measure runtime, identify failure causes, and establish handling workflows.
 
-### 8.2. Làm cho kết quả dễ chẩn đoán
+### 8.2. Making Results Easy to Diagnose
 
-Khi test thất bại, pipeline nên cung cấp:
+When tests fail, pipelines should provide:
 
-- Tên test và bước assertion thất bại.
-- Phiên bản commit/build và môi trường.
-- Log đã làm sạch, ảnh hoặc trace cần thiết.
-- Dữ liệu thử nghiệm hoặc định danh để tái hiện.
-- Thời gian chạy và trạng thái phụ thuộc.
-- Liên kết tới yêu cầu, lỗi hoặc hồ sơ kiểm thử liên quan.
+- Test name and failed assertion step.
+- Commit/build version and environment.
+- Sanitized logs, screenshots, or traces as needed.
+- Test data or identifiers for reproduction.
+- Execution duration and dependency statuses.
+- Links to relevant requirements, defects, or test records.
 
-Một pipeline chỉ báo “test failed” mà không có bằng chứng sẽ khiến nhóm mất thời gian tái hiện. Tuy nhiên, không lưu toàn bộ dữ liệu nhạy cảm chỉ để debug; cần lọc và giới hạn quyền truy cập artifact.
+A pipeline reporting only "test failed" without evidence wastes team time reproducing issues. Still, avoid dumping sensitive data solely for debug; filter and restrict artifact access.
 
-### 8.3. Chính sách retry và flaky test
+### 8.3. Retry and Flaky Test Policies
 
-Không dùng retry vô hạn để làm cho pipeline xanh. Nếu cần retry nhằm xác định lỗi chập chờn, ghi lại cả lần thất bại ban đầu và kết quả retry. Theo dõi tỷ lệ flaky, phân loại nguyên nhân và đặt thời hạn xử lý.
+Do not use infinite retries to turn pipelines green. If retries are needed to identify intermittent bugs, record both the initial failure and retry outcomes. Track flaky rates, categorize causes, and set resolution deadlines.
 
-Nếu tạm cách ly test không ổn định, ghi rõ rủi ro mất bao phủ, người phụ trách và thời điểm đưa lại vào pipeline. Không âm thầm bỏ qua kiểm thử quan trọng.
+If temporarily quarantining unstable tests, record lost-coverage risks, owners, and criteria for pipeline reinstatement. Never silently ignore critical checks.
 
-## 9. Đo lường kết quả thử nghiệm
+## 9. Measuring Experiment Results
 
-Đánh giá thử nghiệm dựa trên nhiều chiều, không chỉ số lượng test đã viết.
+Evaluate the experiment across multiple dimensions, not just written test counts.
 
-| Nhóm đo | Chỉ số hoặc bằng chứng | Câu hỏi cần trả lời |
+| Measurement Group | Metrics or Evidence | Questions to Answer |
 |---|---|---|
-| Giá trị kiểm thử | Lỗi được phát hiện, rủi ro được xác nhận, yêu cầu có bằng chứng | Test có kiểm tra điều quan trọng không? |
-| Độ ổn định | Tỷ lệ pass/fail lặp lại, tỷ lệ flaky, lỗi môi trường | Kết quả có đáng tin và tái lập được không? |
-| Tốc độ | Thời gian khởi tạo, thời gian chạy, thời gian phản hồi pipeline | Nhóm nhận phản hồi có đủ nhanh không? |
-| Khả năng chẩn đoán | Thời gian xác định nguyên nhân, chất lượng artifact | Khi thất bại, nhóm có biết cần làm gì không? |
-| Chi phí | Thời gian viết, review, bảo trì, xử lý flaky và hạ tầng | Tổng chi phí có phù hợp với giá trị không? |
-| Khả năng duy trì | Số người có thể sửa, tài liệu, độ phức tạp, phụ thuộc công cụ | Giải pháp có phụ thuộc vào một cá nhân không? |
-| Tác động quy trình | Thời gian hồi quy, lỗi lọt ra, mức sử dụng của nhóm | Cách làm có cải thiện quy trình thực tế không? |
+| Test value | Defects caught, risks confirmed, requirements with evidence | Do tests verify what matters? |
+| Stability | Repeated pass/fail rate, flaky rate, environment failures | Are results trustworthy and reproducible? |
+| Speed | Setup time, run time, pipeline feedback time | Does the team get feedback fast enough? |
+| Diagnosability | Time to identify root cause, artifact quality | On failure, does the team know what to do? |
+| Cost | Writing, review, maintenance, flakiness handling, and infra time | Does total cost align with value? |
+| Maintainability | Number of people able to fix, docs, complexity, tool lock-in | Does the solution rely on one individual? |
+| Process impact | Regression time, escaped defects, team adoption | Does the approach improve real workflows? |
 
-### 9.1. Đo đường cơ sở trước thử nghiệm
+### 9.1. Measuring Pre-Experiment Baseline
 
-Nếu muốn đánh giá cải thiện, cần ghi mức nền trước khi áp dụng. Ví dụ: thời gian thực hiện hồi quy thủ công, số người tham gia, số lỗi thường phát hiện, thời gian chờ kết quả và tỷ lệ bỏ qua do thiếu thời gian.
+To evaluate improvement, capture baseline state before adoption: manual regression duration, participants, typical defects caught, result wait time, and skipped-check rates due to time pressure.
 
-Nếu không có dữ liệu lịch sử, có thể đo trong một khoảng thời gian đại diện trước thử nghiệm. Ghi rõ cách đo và giới hạn. Không so sánh một lần chạy tự động với một ước lượng thủ công không có căn cứ.
+Without historical data, measure over a representative pre-experiment window. Document measurement methods and limits. Never compare an automated run against an unsubstantiated manual guess.
 
-### 9.2. Đo độ ổn định qua nhiều lần chạy
+### 9.2. Measuring Stability Across Multiple Runs
 
-Chạy thử nghiệm qua nhiều commit, thời điểm hoặc trạng thái dữ liệu phù hợp. Một test chạy xanh một lần không chứng minh nó ổn định. Cần theo dõi:
+Run the experiment across multiple commits, timestamps, or data states. A test passing once does not prove stability. Track:
 
-- Số lần chạy và số lần thành công/thất bại.
-- Số lần thất bại do sản phẩm, môi trường, dữ liệu hoặc test.
-- Tỷ lệ flaky và cách phân loại.
-- Thời gian chạy trung vị và các lần chạy chậm bất thường.
-- Số lần cần can thiệp thủ công.
+- Run counts and pass/fail counts.
+- Failures caused by product, test, data, or environment.
+- Flaky rate and root cause categorization.
+- Median runtime and anomalous slow runs.
+- Counts of required manual interventions.
 
-Không nên đặt một ngưỡng pass rate chung áp dụng cho mọi thử nghiệm. Ngưỡng chấp nhận cần dựa trên rủi ro, loại test, môi trường và mục tiêu của pipeline. Với kiểm thử cổng phát hành, một lần thất bại thực sự có thể cần chặn dù tỷ lệ tổng thể rất cao.
+Do not apply one universal pass-rate threshold to every experiment. Acceptance thresholds must reflect risk, test type, environment, and pipeline goals. For release-gating tests, a single real failure may need to block despite a high overall rate.
 
-### 9.3. Đánh giá chi phí vòng đời
+### 9.3. Assessing Lifecycle Cost
 
-Tổng chi phí không chỉ là thời gian viết test ban đầu. Cần tính cả:
+Total cost exceeds initial authoring time. Include:
 
-- Thiết kế và review kịch bản.
-- Chuẩn bị môi trường, dữ liệu và tài khoản.
-- Bảo trì khi yêu cầu hoặc giao diện thay đổi.
-- Điều tra flaky test và lỗi môi trường.
-- Nâng cấp framework, runtime và dependency.
-- Lưu trữ artifact, hạ tầng CI và giấy phép.
-- Đào tạo và hỗ trợ các nhóm sử dụng.
+- Scenario design and review.
+- Preparing environments, data, and accounts.
+- Maintenance when requirements or UI change.
+- Investigating flaky tests and environment errors.
+- Upgrading frameworks, runtimes, and dependencies.
+- Artifact storage, CI infra, and licenses.
+- Training and supporting adopting teams.
 
-So sánh chi phí này với giá trị giảm thao tác lặp, phát hiện lỗi sớm, giảm rủi ro và tăng khả năng phát hành. Không kỳ vọng mọi test đều hoàn vốn nhanh; ưu tiên những test chạy thường xuyên và bảo vệ hành vi có giá trị cao.
+Compare this cost against reduced repetition, earlier bug detection, lower risk, and release agility. Do not expect every test to pay back rapidly; prioritize frequently executed tests protecting high-value behaviors.
 
-## 10. Tiêu chí quyết định sau thử nghiệm
+## 10. Post-Experiment Decision Criteria
 
-Trước khi bắt đầu, thống nhất cách nhóm sẽ ra quyết định. Có thể dùng bốn kết quả:
+Before starting, agree on how the team will decide. Four outcomes can be used:
 
-| Quyết định | Khi phù hợp | Hành động tiếp theo |
+| Decision | When Appropriate | Next Action |
 |---|---|---|
-| Mở rộng | Giả thuyết được hỗ trợ, kết quả ổn định, giá trị rõ và chi phí duy trì chấp nhận được | Tăng phạm vi từng bước, giữ các chỉ số và cổng đánh giá |
-| Điều chỉnh rồi thử lại | Ý tưởng có giá trị nhưng công cụ, dữ liệu, kiến trúc hoặc quy trình còn điểm yếu có thể sửa | Xác định vấn đề, người phụ trách, phạm vi thử lại và tiêu chí mới |
-| Thử phương án khác | Một giả định nền tảng không đúng hoặc giải pháp hiện tại không đáp ứng yêu cầu | So sánh công cụ/tầng kiểm thử/kiến trúc khác với cùng mục tiêu đo |
-| Dừng | Giá trị thấp, rủi ro không kiểm soát được hoặc chi phí vượt lợi ích | Ghi lý do, giữ bài học và lựa chọn cách xác nhận khác |
+| Expand | Hypothesis supported, results stable, clear value, acceptable maintenance cost | Increase scope incrementally while keeping metrics and review gates |
+| Adjust and retry | Idea is valuable, yet tools, data, architecture, or processes have fixable gaps | Identify issues, owners, retry scope, and updated criteria |
+| Try alternative | A foundational assumption failed or current solution cannot meet requirements | Compare alternative tools/layers/architectures with same measurement goals |
+| Stop | Low value, uncontrollable risks, or costs exceed benefits | Document rationale, retain lessons, choose alternative verification |
 
-Không coi dừng thử nghiệm là thất bại. Nếu thử nghiệm cho thấy một framework không phù hợp trước khi nhóm đầu tư hàng trăm test, đó là thông tin có giá trị.
+Never view stopping an experiment as failure. If an experiment proves a framework unsuitable before investing hundreds of tests, that is valuable insight.
 
-### 10.1. Cổng mở rộng
+### 10.1. Expansion Gates
 
-Chỉ mở rộng khi các điều kiện quan trọng đã được đáp ứng. Ví dụ:
+Expand only once critical conditions are met. Examples:
 
-- Test bao phủ hành vi hoặc rủi ro đã chọn và có assertion có ý nghĩa.
-- Môi trường và dữ liệu có thể tái lập, không gây ảnh hưởng ngoài phạm vi.
-- Kết quả ổn định qua số lần chạy đủ đại diện.
-- Thời gian phản hồi phù hợp với vị trí chạy trong pipeline.
-- Khi thất bại, nhóm có thể xác định nguyên nhân với bằng chứng.
-- Có người sở hữu và quy trình bảo trì.
-- Chi phí hạ tầng và công sức nằm trong giới hạn đã thống nhất.
-- Rủi ro còn lại và phần chưa bao phủ được ghi rõ.
+- Tests cover chosen behaviors or risks with meaningful assertions.
+- Environments and data are reproducible without external side effects.
+- Results stay stable across a representative run count.
+- Feedback times fit the pipeline placement.
+- On failure, the team can pinpoint root causes using evidence.
+- Owners and maintenance workflows exist.
+- Infrastructure costs and effort stay within agreed bounds.
+- Residual risks and uncovered areas are explicitly documented.
 
-Các ngưỡng định lượng cần được xác định trước theo bối cảnh. Không tự đặt một con số đẹp sau khi đã thấy kết quả để hợp thức hóa quyết định mở rộng.
+Quantitative thresholds must be set contextually beforehand. Never invent convenient numbers after seeing results to justify scaling.
 
-## 11. Mở rộng theo từng giai đoạn
+## 11. Scaling in Phases
 
-Sau khi thử nghiệm ban đầu đạt, mở rộng từng bước để kiểm soát rủi ro và học từ mỗi giai đoạn.
+Once the initial experiment succeeds, scale stepwise to control risk and learn from each stage.
 
-### Giai đoạn 1: Một lát cắt đại diện
+### Phase 1: A Representative Slice
 
-Chọn một hành trình hoặc API quan trọng, xây dựng test, môi trường, dữ liệu và pipeline cơ bản. Mục tiêu là chứng minh cách làm có thể chạy và tạo bằng chứng.
+Select one key journey or API; build basic tests, environment, data, and pipeline. Goal is proving the approach runs and yields evidence.
 
-### Giai đoạn 2: Mở rộng trong cùng thành phần
+### Phase 2: Expanding Within the Same Component
 
-Thêm các trường hợp biên, lỗi, quyền và trạng thái liên quan. Kiểm tra liệu kiến trúc test có tái sử dụng được mà không tạo abstraction quá phức tạp. Đo tác động đến thời gian chạy và bảo trì.
+Add boundary, error, permission, and related state cases. Check whether test architecture reuses cleanly without overly complex abstractions. Measure impacts on runtime and maintenance.
 
-### Giai đoạn 3: Thêm một thành phần hoặc nhóm khác
+### Phase 3: Adding Another Component or Team
 
-Kiểm tra khả năng dùng lại quy ước, fixture, báo cáo và pipeline ở một bối cảnh hơi khác. Đây là bước quan trọng để biết giải pháp có thể mở rộng ngoài nhóm ban đầu hay không.
+Test reusing conventions, fixtures, reporting, and pipelines in a slightly different context. This step is crucial to verify scalability beyond the originating team.
 
-### Giai đoạn 4: Chuẩn hóa và quản trị
+### Phase 4: Standardizing and Governing
 
-Khi đã có đủ bằng chứng, chuẩn hóa hướng dẫn, quy ước đặt tên, quản lý dữ liệu, cách xử lý flaky test, review mã và trách nhiệm sở hữu. Đầu tư framework dùng chung chỉ khi có nhu cầu lặp lại thực tế.
+With sufficient evidence, standardize guides, naming conventions, data management, flaky test handling, code reviews, and ownership. Invest in shared frameworks only when real repetition demands it.
 
-### Giai đoạn 5: Tối ưu và rà soát định kỳ
+### Phase 5: Optimizing and Periodic Reviews
 
-Theo dõi giá trị, độ ổn định, tốc độ và chi phí. Loại bỏ test lỗi thời, sửa test chập chờn, điều chỉnh tầng kiểm thử và cập nhật theo rủi ro mới. Mở rộng không phải là tăng số lượng test vô hạn; mục tiêu là duy trì tập kiểm thử có giá trị.
+Monitor value, stability, speed, and cost. Retire obsolete tests, fix flaky ones, adjust test layers, and update for new risks. Scaling does not mean infinitely growing test counts; the goal is sustaining a high-value suite.
 
-## 12. Ví dụ thực tế
+## 12. Practical Examples
 
-### Ví dụ A: Thử nghiệm tự động hóa API đặt hàng
+### Example A: Order API Automation Experiment
 
-Một nhóm thường kiểm tra thủ công API tạo đơn hàng trước mỗi lần phát hành. Nhóm chọn ba kịch bản: tạo đơn hợp lệ, từ chối khi thiếu tồn kho và gửi lại cùng idempotency key. Họ tạo dữ liệu riêng, chạy trên môi trường tích hợp và đưa test vào pipeline pull request.
+A team manually checked the create-order API before every release. They picked three scenarios: valid order creation, rejection on low inventory, and retry with the same idempotency key. They built isolated data, ran against the integration environment, and placed tests in the pull request pipeline.
 
-Nhóm đo thời gian chạy, tỷ lệ flaky, số lỗi được phát hiện và thời gian điều tra khi thất bại. Sau nhiều lần chạy, test ổn định và phát hiện một lỗi trạng thái trước khi tích hợp. Nhóm quyết định mở rộng thêm kiểm tra mã giảm giá và quyền người dùng. Kiểm thử thanh toán thật vẫn được giữ ở sandbox theo kế hoạch riêng.
+They measured runtime, flaky rate, bugs caught, and investigation time on failure. Across multiple runs, tests proved stable and caught a state bug pre-integration. The team decided to expand to coupon and permission checks, while keeping live payment checks in sandbox under a separate plan.
 
-### Ví dụ B: Thử nghiệm tự động hóa giao diện
+### Example B: UI Automation Experiment
 
-Một nhóm muốn giảm hồi quy thủ công cho luồng đăng nhập. Thay vì tự động hóa toàn bộ ứng dụng, nhóm chọn một luồng đăng nhập và một luồng đăng xuất trên trình duyệt được hỗ trợ. Họ dùng selector dựa trên vai trò/nhãn, tài khoản riêng theo test run và dọn session sau mỗi lần chạy.
+A team wanted to cut manual login regression. Instead of automating the whole app, they picked one login and one logout flow on a supported browser. They used role/label-based locators, per-run dedicated accounts, and post-run session cleanup.
 
-Test chạy trong CI với ảnh chụp và log khi thất bại. Trong tuần đầu, một số lần chạy lỗi do dữ liệu tài khoản dùng chung và thời gian chờ cố định. Nhóm sửa việc cô lập tài khoản và thay sleep bằng chờ trạng thái cụ thể. Chỉ sau khi kết quả ổn định, nhóm mới thêm trường hợp khóa tài khoản và hết hạn phiên.
+Tests ran in CI capturing screenshots and logs on failure. During week one, several runs failed due to shared accounts and fixed waits. The team isolated accounts and replaced sleeps with condition waits. Only after results stabilized did they add account lockout and session expiry cases.
 
-### Ví dụ C: Thử nghiệm kiểm thử hợp đồng giữa hai dịch vụ
+### Example C: Contract Testing Experiment Between Two Services
 
-Provider đơn hàng và consumer thanh toán được phát triển bởi hai nhóm độc lập. Nhóm chọn một tương tác quan trọng gồm request tạo giao dịch và response chứa mã giao dịch, trạng thái và số tiền. Consumer tạo contract test; provider xác minh hợp đồng trong pipeline.
+An order provider and payment consumer were developed by independent teams. They chose one key interaction: transaction creation request and response containing transaction ID, status, and amount. The consumer authored contract tests; the provider verified the contract in its pipeline.
 
-Thử nghiệm phát hiện provider định đổi kiểu trường số tiền mà không cập nhật consumer. Nhờ có bằng chứng contract, hai nhóm thống nhất giữ kiểu cũ trong giai đoạn chuyển tiếp và lập kế hoạch phiên bản mới. Sau khi mở rộng, nhóm bổ sung các tương tác lỗi và webhook.
+The experiment caught the provider intending to change the amount field type without updating the consumer. Backed by contract evidence, both teams agreed to keep the legacy type during transition and schedule a new version. Upon scaling, they added error interactions and webhooks.
 
-### Ví dụ D: Thử nghiệm kiểm thử hồi quy trên dữ liệu di trú
+### Example D: Regression Experiment on Data Migration
 
-Một nhóm cần xác nhận chuyển đổi hồ sơ khách hàng. Thử nghiệm nhỏ chọn một tập dữ liệu tổng hợp có bản ghi chuẩn, trường rỗng, ký tự đặc biệt và định dạng cũ. Script tự động chạy chuyển đổi, đối chiếu số lượng và kiểm tra các trường trọng yếu.
+A team needed to validate customer profile migration. A small experiment picked a synthetic dataset containing standard records, nulls, special characters, and legacy formats. An automated script ran migration, reconciled counts, and checked critical fields.
 
-Kết quả ban đầu cho thấy một quy tắc chuẩn hóa làm mất số 0 đầu của mã bưu chính. Nhóm sửa quy tắc và bổ sung assertion. Trước khi mở rộng sang dữ liệu lớn, nhóm kiểm tra thời gian chạy, khả năng khôi phục, log sai lệch và cách xử lý bản ghi lỗi. Dữ liệu thật chỉ được sử dụng khi có phê duyệt và kiểm soát phù hợp.
+Initial results revealed a normalization rule stripped leading zeros from postal codes. The team fixed the rule and added assertions. Before scaling to large datasets, they verified runtime, recovery ability, discrepancy logs, and error-record handling. Real data was used only with proper approvals and controls.
 
-## 13. Mẫu kế hoạch thử nghiệm nhỏ
+## 13. Small Experiment Plan Template
 
-Có thể dùng mẫu sau để thống nhất mục tiêu, cách đo và quyết định:
+Use the template below to align on objectives, metrics, and decisions:
 
 ```yaml
 experiment:
   id: AUTO-EXP-004
-  title: "Tự động hóa kiểm thử API tạo đơn hàng"
+  title: "Automate create-order API tests"
   owner: "Order team test lead"
-  duration: "2 tuần"
+  duration: "2 weeks"
 
 problem:
-  statement: "Hồi quy API đặt hàng đang được thực hiện thủ công và thường bị rút gọn khi thời gian phát hành gấp."
-  baseline: "Ghi thời gian, người tham gia và số kịch bản thực hiện trong các đợt gần nhất."
+  statement: "Order API regression is manual and often cut short under tight release deadlines."
+  baseline: "Record duration, participants, and scenario counts from recent cycles."
 
 hypothesis:
-  statement: "Một tập API test nhỏ trong CI sẽ phát hiện lỗi luồng đặt hàng sớm hơn mà vẫn giữ phản hồi nhanh và ổn định."
+  statement: "A small API test set in CI will catch order-flow defects earlier while keeping feedback fast and stable."
 
 scope:
   included:
-    - "Tạo đơn hợp lệ"
-    - "Thiếu tồn kho"
-    - "Retry cùng idempotency key"
+    - "Valid order creation"
+    - "Insufficient inventory"
+    - "Retry with same idempotency key"
   excluded:
-    - "Tải cực đại"
-    - "Thanh toán trên hệ thống thật"
+    - "Peak load"
+    - "Live production payments"
 
 measures:
-  - "Thời gian chạy và thời gian phản hồi pipeline"
-  - "Số lần chạy, tỷ lệ flaky và nguyên nhân thất bại"
-  - "Lỗi/rủi ro được phát hiện"
-  - "Thời gian bảo trì và điều tra"
+  - "Execution duration and pipeline feedback time"
+  - "Run count, flaky rate, and failure causes"
+  - "Defects/risks detected"
+  - "Maintenance and investigation time"
 
 success_criteria:
-  - "Các kịch bản trọng yếu có assertion nghiệp vụ rõ ràng"
-  - "Kết quả tái lập qua số lần chạy đã thống nhất"
-  - "Artifact đủ để điều tra thất bại"
-  - "Chi phí duy trì nằm trong giới hạn nhóm chấp nhận"
+  - "Key scenarios have clear business assertions"
+  - "Results reproduce across agreed run count"
+  - "Artifacts suffice for failure investigation"
+  - "Maintenance cost stays within team-accepted limits"
 
 risks:
-  - "Dữ liệu dùng chung gây ảnh hưởng giữa các test"
-  - "Môi trường tích hợp không ổn định"
+  - "Shared data causing cross-test interference"
+  - "Unstable integration environment"
 
 decision:
   options: [expand, adjust_and_retry, try_alternative, stop]
   review_date: "2027-02-15"
 ```
 
-Đây là mẫu minh họa, không phải cấu hình mặc định. Mục tiêu, thời lượng, ngưỡng và người sở hữu phải được xác định theo lịch phát hành và điều kiện thực tế. Nếu tiêu chí định lượng chưa có cơ sở, ghi rõ cách thu thập baseline trước khi đặt ngưỡng.
+This is an illustrative template, not a default config. Objectives, durations, thresholds, and owners must reflect actual release schedules and conditions. If quantitative criteria lack a baseline, record how baselines will be collected before setting thresholds.
 
-## 14. Quản lý rủi ro trong quá trình thử nghiệm
+## 14. Managing Risks During Experiments
 
-Thử nghiệm nhỏ vẫn có thể gây tác động nếu script sửa dữ liệu, gọi dịch vụ thật hoặc chạy trong pipeline dùng chung. Cần đánh giá rủi ro trước khi thực hiện:
+Even small experiments can cause impacts if scripts alter data, call live services, or run in shared pipelines. Assess risks beforehand:
 
-- **Tác dụng phụ:** test có tạo đơn, gửi email, thanh toán hoặc thay đổi dữ liệu dùng chung không?
-- **Phạm vi chạy:** pipeline có thể chạy trên nhánh hoặc môi trường không phù hợp không?
-- **Bí mật:** credential và token được cấp, lưu và thu hồi như thế nào?
-- **Tài nguyên:** test có gây tải hoặc chiếm dụng tài nguyên vượt mức không?
-- **Dữ liệu:** dữ liệu có nhạy cảm, có thể nhận diện người dùng hoặc cần xóa sau thử nghiệm không?
-- **Thất bại giữa chừng:** nếu script dừng, trạng thái dữ liệu và tài nguyên có được dọn dẹp không?
-- **Rollback:** có thể hoàn nguyên thay đổi hoặc tắt pipeline nhanh không?
+- **Side effects:** do tests create orders, send emails, trigger payments, or alter shared data?
+- **Execution scope:** could pipelines run on unintended branches or environments?
+- **Secrets:** how are credentials and tokens issued, stored, and revoked?
+- **Resources:** could tests generate load or consume excessive resources?
+- **Data:** is data sensitive, user-identifiable, or needing post-experiment deletion?
+- **Mid-run failure:** if scripts abort, are data states and resources cleaned up?
+- **Rollback:** can changes be reverted or pipelines disabled quickly?
 
-Giới hạn thử nghiệm bằng tài khoản, namespace, môi trường và dữ liệu riêng. Dùng feature flag hoặc sandbox cho hành động có tác dụng phụ. Đặt timeout, giới hạn tốc độ và bước cleanup. Có cơ chế dừng nếu test bắt đầu tác động ngoài phạm vi.
+Bound experiments using dedicated accounts, namespaces, environments, and data. Use feature flags or sandboxes for side-effecting actions. Set timeouts, rate limits, and cleanup steps. Have a kill switch if tests impact outside scope.
 
-Nếu thử nghiệm thất bại, không tự động chạy lại các thao tác không idempotent. Trước tiên xác định lần chạy trước đã tạo tác dụng phụ nào và trạng thái dữ liệu hiện tại.
+If an experiment fails, do not blindly retry non-idempotent operations. First verify what side effects the prior run created and inspect current data state.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Pitfalls
 
-- **Chọn công cụ trước khi xác định vấn đề:** thử nghiệm chứng minh công cụ có thể chạy nhưng không chứng minh giải quyết nhu cầu.
-- **Chọn phạm vi quá dễ:** kết quả tốt nhưng không đại diện cho kiến trúc, dữ liệu hoặc rủi ro thực tế.
-- **Chọn phạm vi quá lớn:** khó cô lập nguyên nhân và khó đánh giá chi phí.
-- **Đo số lượng test thay vì giá trị:** nhiều script không đồng nghĩa nhiều rủi ro được kiểm soát.
-- **Chỉ chạy một lần:** không có bằng chứng về độ ổn định và khả năng tái lập.
-- **Không có baseline:** không thể kết luận quy trình đã nhanh hơn hoặc tiết kiệm hơn.
-- **Assertion yếu:** test xanh dù hành vi nghiệp vụ sai.
-- **Xây framework quá sớm:** abstraction và cấu hình tăng trước khi có nhu cầu dùng lại.
-- **Không tính chi phí bảo trì:** chỉ đo thời gian viết ban đầu và bỏ qua flaky test, nâng cấp, dữ liệu và hạ tầng.
-- **Đưa test chưa ổn định vào cổng bắt buộc:** làm chậm nhóm và tạo động lực bỏ qua kiểm tra.
-- **Không ghi giới hạn:** người khác hiểu nhầm thử nghiệm đã xác nhận những phần nằm ngoài phạm vi.
-- **Mở rộng tất cả cùng lúc:** khó biết yếu tố nào làm chất lượng hoặc chi phí thay đổi.
-- **Không có người sở hữu:** test trở thành tài sản không ai sửa khi thất bại.
-- **Không dừng khi giả thuyết bị bác bỏ:** tiếp tục đầu tư vì đã bỏ công ban đầu thay vì dựa vào bằng chứng.
+- **Choosing tools before defining problems:** experiment proves the tool runs without proving it solves the need.
+- **Choosing an overly easy scope:** green results fail to represent real architecture, data, or risks.
+- **Choosing an overly broad scope:** hard to isolate root causes and evaluate costs.
+- **Measuring test count instead of value:** many scripts do not equate to controlled risk.
+- **Running only once:** provides no evidence of stability or reproducibility.
+- **Lacking a baseline:** cannot conclude whether workflows grew faster or cheaper.
+- **Weak assertions:** tests stay green despite broken business behavior.
+- **Building frameworks too early:** abstraction and configuration bloat before reuse needs arise.
+- **Omitting maintenance cost:** measuring only upfront coding while ignoring flakiness, upgrades, data, and infrastructure.
+- **Putting unstable tests into blocking gates:** slows the team and incentivizes bypassing checks.
+- **Omitting documented limits:** others mistakenly assume out-of-scope parts were verified.
+- **Scaling everything at once:** hard to tell which factor shifted quality or cost.
+- **Lacking an owner:** tests turn into unmaintained assets when failing.
+- **Not stopping when hypotheses fail:** continuing investment due to sunk cost rather than evidence.
 
-## 16. Checklist trước khi mở rộng tự động hóa
+## 16. Pre-Scaling Automation Checklist
 
-### Trước thử nghiệm
+### Before the Experiment
 
-- [ ] Vấn đề và baseline hiện tại được mô tả.
-- [ ] Giả thuyết có kết quả đo được.
-- [ ] Phạm vi đủ đại diện nhưng có giới hạn rõ.
-- [ ] Yêu cầu, rủi ro và tiêu chí chấp nhận được xác định.
-- [ ] Loại kiểm thử và công cụ được chọn theo nhu cầu.
-- [ ] Môi trường, dữ liệu, credential và phụ thuộc được chuẩn bị.
-- [ ] Người sở hữu và thời gian đánh giá được thống nhất.
-- [ ] Rủi ro tác dụng phụ và phương án dừng/cleanup được xem xét.
+- [ ] Current problem and baseline are described.
+- [ ] Hypothesis carries measurable outcomes.
+- [ ] Scope is representative yet clearly bounded.
+- [ ] Requirements, risks, and acceptance criteria are defined.
+- [ ] Test types and tools are chosen to match needs.
+- [ ] Environments, data, credentials, and dependencies are prepared.
+- [ ] Owner and evaluation timeframe are agreed upon.
+- [ ] Side-effect risks and stop/cleanup plans are reviewed.
 
-### Trong thử nghiệm
+### During the Experiment
 
-- [ ] Test chạy được cục bộ và trong môi trường CI mục tiêu.
-- [ ] Kết quả mong đợi phản ánh yêu cầu nghiệp vụ.
-- [ ] Có bằng chứng khi đạt và khi thất bại.
-- [ ] Đã chạy đủ lần để đánh giá độ ổn định theo kế hoạch.
-- [ ] Flaky test và lỗi môi trường được phân loại, không che bằng retry vô hạn.
-- [ ] Thời gian chạy, thời gian chờ và công sức bảo trì được ghi nhận.
-- [ ] Dữ liệu và tài nguyên được cô lập, dọn dẹp đúng cách.
+- [ ] Tests run locally and in the target CI environment.
+- [ ] Expected outcomes reflect business requirements.
+- [ ] Evidence exists for both passes and failures.
+- [ ] Executed enough times to evaluate planned stability.
+- [ ] Flaky tests and environment errors are categorized, not hidden via infinite retries.
+- [ ] Run times, wait times, and maintenance effort are logged.
+- [ ] Data and resources are properly isolated and cleaned up.
 
-### Trước quyết định mở rộng
+### Before Deciding to Scale
 
-- [ ] Kết quả được so sánh với giả thuyết và baseline.
-- [ ] Giá trị kiểm thử và rủi ro được kiểm soát có bằng chứng.
-- [ ] Độ ổn định, tốc độ và khả năng chẩn đoán đáp ứng mục tiêu.
-- [ ] Chi phí vòng đời và năng lực duy trì được đánh giá.
-- [ ] Giới hạn và phần chưa bao phủ được ghi rõ.
-- [ ] Có người sở hữu, hướng dẫn và quy trình xử lý thất bại.
-- [ ] Quyết định mở rộng, điều chỉnh, thử phương án khác hoặc dừng có căn cứ.
-- [ ] Nếu mở rộng, phạm vi tiếp theo và cổng đánh giá đã được xác định.
+- [ ] Results are compared against the hypothesis and baseline.
+- [ ] Test value and controlled risks have supporting evidence.
+- [ ] Stability, speed, and diagnosability meet targets.
+- [ ] Lifecycle costs and maintenance capacity are assessed.
+- [ ] Limitations and uncovered areas are explicitly documented.
+- [ ] Owners, guides, and failure-handling processes exist.
+- [ ] Decision to expand, adjust, try alternatives, or stop is evidence-based.
+- [ ] If expanding, next scope and review gates are defined.
 
-## Kết luận
+## Conclusion
 
-Thử nghiệm nhỏ trước khi mở rộng giúp nhóm kiểm tra giá trị và rủi ro của tự động hóa bằng dữ liệu thực tế. Bắt đầu từ vấn đề, giả thuyết và phạm vi đại diện; xây dựng một lát cắt từ môi trường, dữ liệu, test đến pipeline và bằng chứng; đo chất lượng, tốc độ, độ ổn định cùng chi phí; sau đó quyết định mở rộng, điều chỉnh, thử phương án khác hoặc dừng. Mở rộng từng bước với người sở hữu và tiêu chí đánh giá rõ ràng giúp tự động hóa trở thành năng lực bền vững thay vì một tập script khó duy trì.
+Running small experiments before scaling helps teams validate automation value and risk using real data. Start from problems, hypotheses, and a representative scope; build a slice covering environment, data, tests, pipelines, and evidence; measure quality, speed, stability, and cost; then decide to expand, adjust, try alternatives, or stop. Scaling stepwise with clear ownership and evaluation criteria turns automation into a sustainable capability rather than a hard-to-maintain pile of scripts.

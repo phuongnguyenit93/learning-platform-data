@@ -1,142 +1,142 @@
-# Schedule cancellation — Hủy lịch thực thi an toàn
+# Schedule cancellation — Safely cancelling execution schedules
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong chương **Schedulers**, schedule cancellation là cơ chế chấm dứt một lịch thực thi theo hợp đồng nghiệp vụ rõ ràng. Hủy lịch không chỉ là xóa một dòng cron hoặc gỡ một message khỏi queue. Hệ thống phải xác định những lần chạy nào bị ngăn, những công việc nào có thể tiếp tục và từ thời điểm nào quyết định hủy có hiệu lực.
+In the **Schedulers** chapter, schedule cancellation is the mechanism for terminating an execution schedule under an explicit business contract. Cancelling a schedule is not merely deleting a cron row or removing a message from a queue. The system must define which runs are prevented, which in-flight work may continue, and from what point the cancellation decision takes effect.
 
-Bài học thuộc module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, tập trung bảo vệ quy tắc nghiệp vụ khỏi thao tác sai quyền, vượt bước kiểm soát và tác động trùng. Chủ đề kết nối business invariants, state machine, quyền theo đối tượng, transaction, idempotency và kiểm thử tình huống tấn công logic trong luồng lập lịch.
+This lesson belongs to the `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY` module, focusing on protecting business rules against unauthorized operations, bypassed controls, and duplicate effects. The topic connects business invariants, state machines, object-level authorization, transactions, idempotency, and logic-attack testing in scheduling flows.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt hủy lịch, hủy một lần chạy, hủy job và hủy operation nghiệp vụ.
-- Định nghĩa ranh giới giữa yêu cầu hủy, hủy có hiệu lực và dọn dẹp hoàn tất.
-- Ngăn message cũ hoặc scheduler giữ cache tiếp tục tạo quyết định nghiệp vụ sau khi lịch đã hủy.
-- Phối hợp hủy với thực thi bằng transaction và cơ chế kiểm soát cạnh tranh.
-- Thiết kế retry, audit, giao diện và kiểm thử phản ánh đúng phạm vi hủy.
+- Distinguish cancelling a schedule, cancelling a single run, cancelling a job, and cancelling a business operation.
+- Define boundaries between cancel requested, cancellation effective, and cleanup completed.
+- Prevent stale messages or cache-holding schedulers from continuing to make business decisions after a schedule is cancelled.
+- Coordinate cancellation with execution using transactions and concurrency control mechanisms.
+- Design retries, audits, UIs, and tests that accurately reflect cancellation scope.
 
-## 2. Tình huống: đã báo hủy nhưng tác vụ vẫn chạy
+## 2. Scenario: reported cancelled while tasks keep running
 
-Một hệ thống cho phép tenant tạo lịch thu phí định kỳ. Scheduler tìm lịch đến hạn, tạo một lần chạy rồi gửi job vào queue. Worker xử lý job và gọi nhà cung cấp thanh toán.
+A system lets tenants create recurring billing schedules. The scheduler finds due schedules, creates a run, and pushes a job into a queue. Workers process the job and call a payment provider.
 
 ```text
-10:00:00  Scheduler đưa lần chạy R vào queue
-10:00:02  Người dùng hủy lịch S; giao diện báo đã hủy
-10:00:03  Worker nhận R và tạo lệnh thu phí
+10:00:00  Scheduler pushes run R into queue
+10:00:02  User cancels schedule S; UI reports cancelled
+10:00:03  Worker picks up R and creates a charge command
 ```
 
-Nếu API hủy chỉ xóa cấu hình cron còn worker tin message đã được tạo, lệnh thu phí vẫn được tạo sau khi người dùng nhận xác nhận hủy. Một scheduler khác giữ cache cũ còn có thể tiếp tục phát thêm job.
+If the cancel API only deletes the cron configuration while the worker trusts that a queued message was already authorized, a charge command is still created after the user received cancellation confirmation. Another scheduler holding stale cache could also continue emitting jobs.
 
-Ngược lại, nếu một operation đã được chấp nhận trước khi hủy, hệ thống có thể cần hoàn tất hoặc đối soát nó. Gắn nhãn mọi tác động sau thời điểm hủy là lỗi cũng không chính xác nếu hợp đồng cho phép hoàn tất operation cũ.
+Conversely, if an operation was already accepted before cancellation, the system may need to complete or reconcile it. Labeling every effect occurring after cancellation timestamp as a bug is also inaccurate if the contract permits completing prior operations.
 
-Vấn đề cốt lõi là **điểm chấp nhận nghiệp vụ**, không chỉ thời điểm phát message hay thời điểm tác động bên ngoài hoàn thành.
+The core issue is the **business acceptance point**, not solely when a message is emitted or when an external effect finishes.
 
-## 3. Hủy đối tượng nào?
+## 3. Which object is being cancelled?
 
-### 3.1. Bốn cấp cần tách biệt
+### 3.1. Four levels to keep separate
 
-| Đối tượng | Ý nghĩa | Hủy thường ảnh hưởng tới |
+| Object | Meaning | Cancellation typically affects |
 | --- | --- | --- |
-| Schedule | Quy tắc tạo các lần chạy theo thời gian | Những lần chạy hoặc quyết định mới phát sinh từ lịch |
-| Occurrence | Một lần chạy cụ thể của lịch | Một mốc thực thi, ví dụ kỳ xử lý ngày 22 |
-| Job hoặc attempt | Công việc được giao cho worker hoặc một lần thử | Tiến trình xử lý, checkpoint và quyền sở hữu lần chạy |
-| Operation | Quyết định nghiệp vụ cụ thể đã được chấp nhận | Tác động như thu phí, hoàn tiền hoặc gửi thông báo |
+| Schedule | Rule generating runs over time | Future runs or new decisions originating from the schedule |
+| Occurrence | A specific scheduled run | One execution slot, e.g., the day-22 processing period |
+| Job or attempt | Work assigned to a worker or one retry try | Processing progress, checkpoints, and run ownership |
+| Operation | Specific business decision already accepted | Effects such as charging, refunding, or sending notifications |
 
-Một schedule có thể sinh nhiều occurrence; một occurrence có thể có nhiều attempt; một job batch có thể tạo nhiều operation. Hủy schedule không tự động đảo ngược mọi operation đã phát sinh.
+One schedule can spawn many occurrences; one occurrence can have many attempts; one batch job can create many operations. Cancelling a schedule does not automatically reverse every operation already spawned.
 
-Ví dụ, hủy lịch xuất báo cáo ngăn những lần xuất mới, nhưng chính sách lưu và quyền tải file đã tạo là vấn đề riêng. Hủy lịch thu phí không mặc nhiên hoàn lại tiền đã thu hoặc chấm dứt một hợp đồng dịch vụ. Những thay đổi đó cần luồng nghiệp vụ và quyền riêng.
+For example, cancelling a report-export schedule prevents new exports, but retention policy and download permissions for already-generated files are separate concerns. Cancelling a billing schedule does not inherently refund collected money or terminate a service contract. Those changes require dedicated workflows and permissions.
 
-### 3.2. Hủy, tạm dừng và bỏ qua một lần
+### 3.2. Cancelling, pausing, and skipping once
 
-- **Hủy lịch:** kết thúc lịch; trong mô hình của bài, trạng thái này là trạng thái cuối.
-- **Tạm dừng:** ngừng tạo hoặc tiếp nhận công việc theo chính sách, có thể tiếp tục sau đó.
-- **Bỏ qua một occurrence:** không thực hiện một kỳ cụ thể, giữ các kỳ khác.
-- **Hủy operation:** cố dừng một tác động cụ thể theo khả năng và trạng thái của operation.
+- **Cancel schedule:** terminates the schedule; in this lesson's model, this state is terminal.
+- **Pause:** stops creating or accepting work per policy, and may resume later.
+- **Skip one occurrence:** does not execute one specific period while keeping others.
+- **Cancel operation:** attempts to stop a specific effect according to the operation's capabilities and state.
 
-Không dùng một cờ `enabled = false` để che tất cả các ý nghĩa này nếu sản phẩm cần phân biệt chúng. Một endpoint “bật lại” cho lịch đã hủy có thể vô tình phục hồi những message hoặc kỳ cũ không còn được phép.
+Do not use a single `enabled = false` flag to overload all of these meanings if the product needs to distinguish them. A "re-enable" endpoint on a cancelled schedule could accidentally revive stale messages or periods that are no longer permitted.
 
-## 4. Định nghĩa hợp đồng hủy trước khi triển khai
+## 4. Define the cancellation contract before implementation
 
-### 4.1. Các mức cam kết khác nhau
+### 4.1. Different commitment levels
 
-| Hợp đồng | Điều được bảo đảm | Điều cần xử lý riêng |
+| Contract | What is guaranteed | What requires separate handling |
 | --- | --- | --- |
-| Ngừng tạo occurrence mới | Scheduler không vật chất hóa thêm các lần chạy sau điểm hủy | Job đã tạo trước đó có thể còn chạy |
-| Ngừng chấp nhận operation mới | Worker không chấp nhận quyết định nghiệp vụ mới sau điểm hủy | Operation đã được chấp nhận có thể tiếp tục |
-| Cố dừng cả công việc đang chạy | Gửi và xử lý yêu cầu dừng tại checkpoint hoặc downstream | Có thể có phần đã hoàn tất hoặc kết quả chưa rõ |
-| Ngăn mọi tác động bên ngoài sau một mốc | Phía thực hiện tác động cũng tham gia kiểm soát thời hạn hoặc hủy | Không thể đạt chỉ bằng xóa cron trong ứng dụng |
+| Stop creating new occurrences | Scheduler stops materializing new runs after the cancel point | Previously created jobs may still run |
+| Stop accepting new operations | Workers stop accepting new business decisions after the cancel point | Previously accepted operations may continue |
+| Attempt to stop in-flight work too | Send and handle stop requests at checkpoints or downstream | Partial completion or unknown outcomes may exist |
+| Prevent all external effects past a point | Effect-executing parties also participate in expiration or cancel checks | Cannot be achieved by deleting cron in the app alone |
 
-Bài này dùng hợp đồng **ngừng chấp nhận operation mới**: sau khi transaction hủy commit, không được chấp nhận thêm operation dựa trên lịch đó. Operation đã được chấp nhận trước đó được xử lý theo chính sách riêng, có thể tiếp tục, bị hủy hoặc cần đối soát.
+This lesson uses the **stop accepting new operations** contract: once the cancel transaction commits, no additional operations may be accepted based on that schedule. Previously accepted operations are handled under separate policies—they may continue, be cancelled, or require reconciliation.
 
-Hợp đồng này mạnh hơn chỉ ngừng tạo occurrence, nhưng không hứa có thể thu hồi một yêu cầu mạng đã tới provider.
+This contract is stronger than merely stopping new occurrences, without promising to recall an in-flight network request that already reached a provider.
 
-### 4.2. Điểm hiệu lực và phản hồi API
+### 4.2. Effective point and API response
 
-Phân biệt ba mốc:
-
-```text
-cancel_requested_at = thời điểm hệ thống nhận hoặc ghi yêu cầu hủy
-cancellation_effective = quyết định hủy đã commit tại nguồn có thẩm quyền
-cleanup_completed_at = hoàn tất các bước dọn dẹp trong phạm vi đã định nghĩa
-```
-
-Trong thiết kế transaction của bài, việc hủy có hiệu lực khi thay đổi trạng thái lịch commit thành công. Một timestamp được lấy bên trong transaction dùng để ghi nhận quyết định; nó không tự là đồng hồ chính xác của thời điểm commit.
-
-Thứ tự giữa hủy và chấp nhận operation được xác định bằng cơ chế khóa hoặc giao thức nhất quán, không bằng cách so hai timestamp từ hai máy.
-
-API có thể phản hồi ngay sau commit rằng lịch đã hủy và công việc cũ đang được xử lý. Nếu API chỉ đưa yêu cầu hủy vào queue rồi trả về, cần thể hiện đó là **đã nhận yêu cầu**, chưa phải **hủy đã có hiệu lực**.
-
-### 4.3. Những câu hỏi phải trả lời trong hợp đồng
-
-1. Message đã vào queue nhưng chưa tạo operation có bị chặn không?
-2. Operation đã được chấp nhận nhưng chưa gọi provider có tiếp tục không?
-3. Batch đang chạy được dừng trước mỗi item hay chỉ giữa các chunk?
-4. Thất bại hoặc timeout bên ngoài được hủy, đối soát hay tiếp tục như thế nào?
-5. Ai được hủy và ai được xem các operation còn đang xử lý?
-6. Nếu tạo lịch thay thế, các kỳ cũ có được chạy bù không?
-
-Không để các câu trả lời phụ thuộc vào worker nào tình cờ nhận message.
-
-## 5. Business invariants cho hủy lịch
-
-### 5.1. Quyền theo đối tượng
+Distinguish three milestones:
 
 ```text
-actor được phép hủy schedule S
-AND actor có quan hệ truy cập hợp lệ với S.tenant_id
-AND lý do và điều kiện bổ sung của loại lịch được đáp ứng
+cancel_requested_at    = time the system receives or records the cancel request
+cancellation_effective = cancel decision committed at the authoritative source
+cleanup_completed_at   = cleanup steps completed within defined scope
 ```
 
-Quyền tạo lịch không luôn đồng nghĩa quyền hủy mọi lịch cùng loại. Có thể cần vai trò riêng, phê duyệt hoặc quyền vận hành theo phạm vi. Backend phải kiểm tra trên schedule thực tế, không chỉ tin `tenantId`, `ownerId` hoặc `scheduleId` trong request.
+In this lesson's transactional design, cancellation takes effect when the schedule state change commits successfully. A timestamp captured inside the transaction records the decision; it is not itself a precise wall-clock measurement of the commit instant.
 
-Một schedule ID khó đoán không phải cơ chế phân quyền. Các endpoint xem trạng thái hủy, xem job còn chạy, hủy occurrence và retry cũng cần kiểm tra quyền riêng.
+Ordering between cancellation and operation acceptance is established via locks or a consistent protocol, not by comparing two timestamps from two machines.
 
-### 5.2. Không chấp nhận operation mới sau hủy
+The API can respond immediately after commit that the schedule is cancelled and older work is being handled. If the API merely queues the cancel request and returns, it must report **request received**, not **cancellation effective**.
 
-Với schedule S và operation O:
+### 4.3. Questions the contract must answer
+
+1. Are messages already in the queue that have not yet created an operation blocked?
+2. Do operations already accepted but not yet sent to the provider continue?
+3. Are running batches stopped before each item or only between chunks?
+4. How are external failures or timeouts cancelled, reconciled, or continued?
+5. Who may cancel and who may view operations still in progress?
+6. If a replacement schedule is created, are old periods eligible for catch-up?
+
+Never let the answers depend on which worker happens to pick up a message.
+
+## 5. Business invariants for schedule cancellation
+
+### 5.1. Object-level authorization
 
 ```text
-Nếu cancellation(S) đứng trước acceptance(O)
-trong thứ tự quyết định có thẩm quyền,
-thì O không được chấp nhận dựa trên S.
+actor is permitted to cancel schedule S
+AND actor has valid access relationship with S.tenant_id
+AND reason and extra conditions for the schedule type are met
 ```
 
-Mọi đường tạo operation từ lịch phải đi qua cùng cổng kiểm tra: scheduler, worker, chạy bù, retry thủ công, replay từ dead-letter queue và công cụ quản trị.
+Permission to create a schedule does not always imply permission to cancel all schedules of that type. A distinct role, approval, or scoped operational permission may be required. The backend must check against the actual schedule rather than trusting `tenantId`, `ownerId`, or `scheduleId` from the request.
 
-### 5.3. Không hồi sinh lịch và không nhân đôi tác động
+An unguessable schedule ID is not an authorization mechanism. Endpoints for viewing cancellation status, viewing remaining jobs, cancelling occurrences, and retrying also need their own authorization checks.
 
-- `CANCELLED` không tự trở lại `ACTIVE` do một message cũ hoặc endpoint retry.
-- Retry yêu cầu hủy không tạo một vòng đời mới hoặc làm mất lần hủy đầu tiên.
-- Mỗi occurrence và operation có định danh chống trùng ổn định theo ý nghĩa nghiệp vụ.
-- Tăng generation của worker hoặc epoch điều khiển không được tự tạo một khóa thu phí mới cho cùng operation.
-- Các invariant gốc vẫn giữ nguyên: hạn mức, quyền đối tượng, trạng thái hợp lệ và tổng tiền được phép xử lý.
+### 5.2. Never accept new operations after cancellation
 
-### 5.4. Tác động đã chấp nhận phải còn truy vết được
+For schedule S and operation O:
 
-Không xóa lịch, job, operation hoặc audit chỉ để đạt trạng thái giao diện “không còn việc gì”. Việc dừng phát sinh mới và việc xử lý phần đã phát sinh là hai trách nhiệm cần bằng chứng riêng.
+```text
+If cancellation(S) precedes acceptance(O)
+in the authoritative decision order,
+then O must not be accepted based on S.
+```
 
-## 6. Mô hình dữ liệu và state machine
+Every path creating operations from a schedule must pass through the same check gate: scheduler, worker, catch-up, manual retry, dead-letter queue replay, and administrative tools.
 
-### 6.1. Dữ liệu điều khiển lịch
+### 5.3. Never resurrect a schedule or double effects
+
+- `CANCELLED` must not revert to `ACTIVE` due to a stale message or endpoint retry.
+- Retrying a cancel request must not start a new lifecycle or overwrite the first cancellation.
+- Each occurrence and operation has a business-meaningful stable deduplication identifier.
+- Incrementing worker generation or control epoch must not automatically generate a new charge key for the same operation.
+- Baseline invariants still hold: limits, object permissions, valid state, and total authorized monetary amounts.
+
+### 5.4. Accepted effects must remain traceable
+
+Do not delete schedules, jobs, operations, or audit records merely to achieve a clean UI state saying "nothing left running." Stopping new spawns and handling already-spawned work are two responsibilities needing separate evidence.
+
+## 6. Data model and state machine
+
+### 6.1. Schedule control data
 
 ```text
 Schedule
@@ -174,33 +174,33 @@ Operation
   external_effect_ref
 ```
 
-`version` hỗ trợ kiểm soát cập nhật đồng thời. `control_epoch` nhận diện thế hệ điều khiển để phát hiện job sinh từ trạng thái cũ. `rule_version` mô tả phiên bản quy tắc thời gian hoặc tham số lịch. Không mặc định ba trường này thay thế cho nhau.
+`version` supports optimistic/concurrent update control. `control_epoch` identifies the control generation to detect jobs spawned from stale states. `rule_version` describes the timing rule or schedule parameter version. Do not assume these three fields substitute for one another.
 
-`schedule_control_epoch` là điều kiện thực thi mà occurrence đã được cấp. Nếu epoch hiện tại khác, worker phải áp dụng chính sách rõ ràng, thường là chặn công việc cũ chưa được chấp nhận. Chỉ mang số epoch trong message mà không kiểm tra tại nơi tạo tác động sẽ không tạo bảo vệ.
+`schedule_control_epoch` is the execution condition granted to the occurrence. If the current epoch differs, the worker must apply an explicit policy, typically blocking stale unaccepted work. Carrying the epoch in the message without checking it at the effect-creation point provides no protection.
 
-### 6.2. Vòng đời lịch
+### 6.2. Schedule lifecycle
 
 ```mermaid
 stateDiagram-v2
     [*] --> ACTIVE
-    ACTIVE --> PAUSED: Tạm dừng
-    PAUSED --> ACTIVE: Tiếp tục theo chính sách
-    ACTIVE --> CANCELLED: Hủy có hiệu lực
-    PAUSED --> CANCELLED: Hủy có hiệu lực
-    ACTIVE --> COMPLETED: Kết thúc số kỳ đã định
+    ACTIVE --> PAUSED: Pause
+    PAUSED --> ACTIVE: Resume per policy
+    ACTIVE --> CANCELLED: Cancellation effective
+    PAUSED --> CANCELLED: Cancellation effective
+    ACTIVE --> COMPLETED: Defined period count finished
     CANCELLED --> [*]
     COMPLETED --> [*]
 ```
 
-Muốn lập lại sau `CANCELLED`, tạo lịch mới theo quyền và phê duyệt hiện tại, có tham chiếu lịch cũ nếu cần truy vết. Không khôi phục bản ghi cũ bằng một request lặp.
+To recreate after `CANCELLED`, create a new schedule under current permissions and approvals, referencing the old schedule if needed for traceability. Never revive the old record via a repeated request.
 
-Nếu pause và resume thay đổi `control_epoch`, phải định nghĩa cách xử lý occurrence thuộc epoch trước. Không tự chạy bù các kỳ cũ chỉ vì lịch quay lại `ACTIVE`.
+If pausing and resuming change `control_epoch`, define how occurrences from the prior epoch are handled. Do not automatically catch up old periods merely because the schedule returned to `ACTIVE`.
 
-### 6.3. Trạng thái lịch không phải trạng thái mọi operation
+### 6.3. Schedule state is not the state of every operation
 
-Một lịch `CANCELLED` vẫn có thể liên kết operation `PROCESSING` hoặc `UNKNOWN`. Đây không nhất thiết là mâu thuẫn nếu chúng đã được chấp nhận trước điểm hủy.
+A `CANCELLED` schedule may still link to `PROCESSING` or `UNKNOWN` operations. This is not necessarily a contradiction if they were accepted before the cancellation point.
 
-Nên biểu diễn riêng:
+Represent them separately:
 
 ```text
 schedule_state = CANCELLED
@@ -209,61 +209,61 @@ accepted_operations_remaining = 2
 cleanup_state = IN_PROGRESS
 ```
 
-Trạng thái dọn dẹp chỉ mô tả phạm vi công việc đã định nghĩa, không nên tự được hiểu là mọi tác động lịch sử đã bị hoàn tác.
+Cleanup state describes only the defined work scope and must not implicitly mean all historical effects were undone.
 
-## 7. Đặt cổng kiểm tra tại nơi chấp nhận nghiệp vụ
+## 7. Placing the verification gate at the business acceptance point
 
-### 7.1. Xóa timer hoặc message chỉ là dọn dẹp
+### 7.1. Deleting timers or messages is only cleanup
 
-Một timer đã được kích hoạt có thể đang chạy trên node khác. Message có thể đang ở queue, trong bộ nhớ worker hoặc đã được giao lại sau timeout. Broker có thể không hỗ trợ xóa chính xác một message đã giao.
+An already-fired timer may be running on another node. Messages may sit in queues, worker memory, or be redelivered after timeouts. Brokers may not support exact deletion of already-delivered messages.
 
-Vì vậy, hủy timer, gỡ delayed message và xóa cache có thể giảm công việc thừa, nhưng không phải bằng chứng duy nhất rằng lịch đã ngừng tạo tác động.
+Therefore, cancelling timers, removing delayed messages, and purging caches can reduce wasted work, but they are not sole proof that the schedule stopped creating effects.
 
-Điểm bảo vệ bắt buộc là nơi worker chấp nhận operation mới. Điểm này đọc trạng thái có thẩm quyền của lịch và phối hợp với transaction hủy.
+The mandatory safeguard is where workers accept new operations. This point reads the schedule's authoritative state and coordinates with the cancel transaction.
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant API as API hủy
-    participant DB as Nguồn trạng thái có thẩm quyền
+    actor User as User
+    participant API as Cancel API
+    participant DB as Authoritative State Store
     participant Queue as Queue
     participant Worker as Worker
 
-    Queue->>Worker: Message của occurrence đã tạo trước đó
-    User->>API: Yêu cầu hủy lịch
-    API->>DB: Khóa lịch, kiểm tra quyền
-    API->>DB: Đổi CANCELLED, tăng epoch, ghi audit và outbox
+    Queue->>Worker: Message for previously created occurrence
+    User->>API: Request to cancel schedule
+    API->>DB: Lock schedule, verify permissions
+    API->>DB: Set CANCELLED, increment epoch, write audit & outbox
     API->>DB: Commit
-    API-->>User: Lịch đã hủy trong phạm vi cam kết
-    Worker->>DB: Khóa lịch trước khi chấp nhận operation
-    DB-->>Worker: CANCELLED hoặc epoch không còn phù hợp
-    Worker->>DB: Ghi occurrence bị chặn, không tạo operation mới
+    API-->>User: Schedule cancelled within committed scope
+    Worker->>DB: Lock schedule before accepting operation
+    DB-->>Worker: CANCELLED or mismatched epoch
+    Worker->>DB: Record suppressed occurrence, create no new operation
 ```
 
-### 7.2. Quy ước khóa cho ví dụ
+### 7.2. Locking convention for the example
 
-Giả sử schedule, occurrence và operation cùng ở một cơ sở dữ liệu. Mọi đường chấp nhận operation và đường hủy đều khóa cùng bản ghi schedule. Thứ tự khóa được thống nhất:
+Assume schedule, occurrence, and operation reside in the same database. Every operation-acceptance path and cancel path locks the same schedule record. Lock ordering is unified:
 
 ```text
-schedule -> occurrence -> đối tượng nghiệp vụ cần thay đổi
+schedule -> occurrence -> business target object to modify
 ```
 
-Transaction hủy chỉ cần khóa schedule và các dữ liệu điều khiển liên quan. Không giữ khóa trong lúc chờ provider hoặc quét toàn bộ hàng triệu job để dọn dẹp.
+The cancel transaction only needs to lock the schedule and related control data. Never hold locks while waiting on providers or scanning millions of jobs for cleanup.
 
-Quyền hủy và quyền thực thi cũng cần cơ chế nhất quán của chúng. Khóa schedule chỉ tuần tự hóa quyết định về lịch; nó không tự đồng bộ với mọi thay đổi vai trò ở một dịch vụ định danh độc lập.
+Cancel permissions and execution permissions also need their own consistency mechanisms. Locking the schedule serializes decisions about the schedule; it does not automatically synchronize with role changes in an independent identity service.
 
-Nếu lịch và operation nằm ở hai miền dữ liệu không có transaction chung, một lần đọc `ACTIVE` từ xa rồi ghi operation cục bộ không giữ được cam kết nghiêm ngặt. Khi đó cần một cổng chấp nhận có thẩm quyền, giao thức phiên bản được phía ghi kiểm tra hoặc hợp đồng yếu hơn được công bố rõ ràng.
+If schedules and operations live in two data domains without a shared transaction, a remote read of `ACTIVE` followed by a local operation write cannot uphold a strict commitment. In that case, an authoritative acceptance gate, a write-side verified version protocol, or an explicitly published weaker contract is required.
 
-## 8. Ví dụ Java: API hủy có transaction và idempotency
+## 8. Java example: cancel API with transaction and idempotency
 
-Đoạn mã sau mô tả kiến trúc ứng dụng Java. Repository, domain object và event là thành phần giả định. Không coi đây là một thư viện có sẵn chỉ cần sao chép để chạy.
+The code below illustrates a Java application architecture. Repositories, domain objects, and events are hypothetical components. Do not treat this as a ready-to-run library to copy verbatim.
 
 ```java
 @Transactional
 public CancellationReceipt cancelSchedule(
         Actor actor, CancelScheduleCommand command) {
 
-    // Tenant lấy từ ngữ cảnh đã kiểm tra quyền truy cập.
+    // Tenant comes from an access-verified context.
     Schedule schedule = schedules.lockByIdAndTenant(
             command.scheduleId(), actor.currentTenantId());
 
@@ -280,7 +280,7 @@ public CancellationReceipt cancelSchedule(
     }
 
     if (schedule.isCancelled()) {
-        // Không thay người hủy, lý do hoặc epoch của lần hủy đầu tiên.
+        // Preserve original canceller, reason, and epoch of the first cancellation.
         CancellationReceipt existing = receipts.fromCancelled(schedule);
         cancellationCommands.recordResult(actor, command, existing);
         return existing;
@@ -293,7 +293,7 @@ public CancellationReceipt cancelSchedule(
             actor.id(),
             command.reason(),
             command.requestId(),
-            decisionAt); // Đặt CANCELLED và tăng control_epoch.
+            decisionAt); // Set CANCELLED and increment control_epoch.
 
     schedules.save(schedule);
     audit.appendScheduleCancelled(schedule, actor, command, decisionAt);
@@ -306,29 +306,29 @@ public CancellationReceipt cancelSchedule(
 }
 ```
 
-Các điều kiện quan trọng:
+Key requirements:
 
-- Kiểm tra quyền xảy ra trước khi trả kết quả lặp, để idempotency key không trở thành cách đọc lịch mà actor không được truy cập.
-- Dữ liệu `reason` được kiểm tra độ dài và xử lý hiển thị an toàn. Nó là lý do do actor cung cấp, không phải kết luận độc lập của hệ thống.
-- Có unique constraint cho phạm vi key đã chọn, ví dụ `(tenant_id, actor_id, command_type, idempotency_key)`. Một key dùng lại với payload khác phải conflict.
-- Nếu gặp xung đột unique do request cạnh tranh, transaction thua rollback rồi xử lý replay hoặc conflict; không bỏ qua lỗi và commit một phần.
-- `schedule.cancel` chỉ cho phép `ACTIVE` hoặc `PAUSED` chuyển sang `CANCELLED`, không tái mở một trạng thái cuối.
-- Audit, outbox, trạng thái lịch và kết quả lệnh được ghi cùng transaction. Không trả xác nhận hủy có hiệu lực trước khi transaction thực sự commit.
-- Timestamp trong receipt mô tả thời điểm ghi nhận quyết định theo hợp đồng, không giả làm bằng chứng thứ tự giữa hai transaction cạnh tranh.
-- Không thực hiện việc gỡ toàn bộ message hoặc gọi provider trong transaction này. Dọn dẹp được xử lý riêng và có thể retry.
+- Authorization checks occur before returning replayed results, so an idempotency key never becomes a way to read schedules the actor cannot access.
+- `reason` input is length-validated and rendered safely. It is an actor-supplied reason, not an independent system finding.
+- There is a unique constraint for the chosen key scope, such as `(tenant_id, actor_id, command_type, idempotency_key)`. Reusing a key with a different payload must conflict.
+- On unique conflicts from competing requests, the losing transaction rolls back and then handles replay or conflict; never swallow errors and partially commit.
+- `schedule.cancel` only permits transitioning `ACTIVE` or `PAUSED` to `CANCELLED`, never reopening a terminal state.
+- Audit, outbox, schedule state, and command result are written in the same transaction. Never return effective cancellation confirmation before the transaction actually commits.
+- The timestamp in the receipt describes when the decision was recorded per contract, not proof of ordering between two competing transactions.
+- Do not purge all messages or call providers inside this transaction. Cleanup is handled separately and can be retried.
 
-Nếu sản phẩm dùng optimistic concurrency với `If-Match` hoặc version, phải định nghĩa rõ cách phản hồi khi lịch đã đổi. Không để một request hủy cũ vô tình hủy lịch thay thế bằng cách chỉ khớp một tên hiển thị có thể tái sử dụng.
+If the product uses optimistic concurrency with `If-Match` or versions, clearly define how to respond when the schedule has changed. Never let an old cancel request accidentally cancel a replacement schedule by matching only a reusable display name.
 
-## 9. Ví dụ Java: worker chặn occurrence sau hủy
+## 9. Java example: worker blocking occurrences after cancellation
 
-Worker không nhận `isCancelled = false` trong message như một sự thật. Message chỉ đánh thức xử lý; dữ liệu lịch và occurrence được tải từ kho tin cậy.
+Workers do not accept `isCancelled = false` in a message as truth. Messages only wake up processing; schedule and occurrence data are loaded from the trusted store.
 
 ```java
 @Transactional
 public AcceptanceOutcome acceptScheduledOperation(
         WorkerIdentity worker, OccurrenceRef reference) {
 
-    // Quan hệ occurrence -> schedule phải bất biến.
+    // The occurrence -> schedule relationship must be immutable.
     var header = occurrences.loadImmutableHeader(reference.occurrenceId());
     Schedule schedule = schedules.lockById(header.scheduleId());
     Occurrence occurrence = occurrences.lockByIdAndSchedule(
@@ -337,8 +337,8 @@ public AcceptanceOutcome acceptScheduledOperation(
     workerPolicy.requireScheduleType(worker, schedule.type());
 
     if (occurrence.acceptedOperationId() != null) {
-        // Chỉ trả operation cũ để luồng riêng hoàn tất hoặc đối soát.
-        // Không tạo operation mới dù message được giao lại.
+        // Return only the existing operation for separate completion or reconciliation.
+        // Do not create a new operation even if the message is redelivered.
         return AcceptanceOutcome.alreadyAccepted(
                 occurrence.acceptedOperationId());
     }
@@ -359,7 +359,7 @@ public AcceptanceOutcome acceptScheduledOperation(
     duePolicy.requireEligibleNow(occurrence, decisionAt);
     authorization.requireCurrentExecutionBasis(schedule, occurrence);
 
-    // Khóa đối tượng theo thứ tự đã quy định, không gọi dịch vụ ngoài.
+    // Lock target objects in defined order; do not call external services.
     var target = resources.lockWithinScope(
             schedule.tenantId(), schedule.resourceScope(), occurrence);
     businessRules.requireOperationAllowed(target, occurrence);
@@ -375,132 +375,132 @@ public AcceptanceOutcome acceptScheduledOperation(
 }
 ```
 
-Những điều kiện phải đi cùng mã:
+Requirements that must accompany this code:
 
-- Schedule vẫn được khóa đến khi commit. Transaction hủy không thể chen vào giữa kiểm tra trạng thái và chấp nhận operation.
-- `decisionAt` là mốc kiểm tra điều kiện đến hạn trong ví dụ. Thứ tự hủy và chấp nhận được bảo vệ bằng khóa; không dựa vào timestamp này để phân xử cạnh tranh.
-- `requireCurrentExecutionBasis` kiểm tra căn cứ thực thi phù hợp loại lịch: chính sách hệ thống còn hiệu lực, quyền ủy quyền hoặc phê duyệt. Lịch `ACTIVE` chưa đủ để miễn mọi kiểm tra nghiệp vụ.
-- `suppressIfUnaccepted` không được đổi operation đã được chấp nhận thành chưa từng tồn tại. Đường trả `alreadyAccepted` chỉ cho phép tham chiếu operation cũ.
-- Cần unique constraint cho occurrence và khóa yêu cầu nghiệp vụ. Việc chèn operation, giữ chỗ, liên kết occurrence, audit và outbox phải nguyên tử.
-- Các đường tạo operation khác, kể cả thao tác quản trị hoặc chạy bù, phải dùng cùng ranh giới chấp nhận. Một đường ghi bỏ khóa schedule sẽ phá cam kết.
-- Nếu một công việc đã được chấp nhận có trạng thái hủy riêng, luồng hoàn tất phải đọc và tuân theo trạng thái đó. Không coi `alreadyAccepted` là quyền bỏ qua việc hủy operation.
+- The schedule remains locked until commit. A cancel transaction cannot slip between the status check and operation acceptance.
+- `decisionAt` is the due-eligibility check timestamp in this example. Ordering of cancellation and acceptance is protected by locking; never rely on this timestamp to arbitrate contention.
+- `requireCurrentExecutionBasis` verifies the execution basis suitable for the schedule type: valid system policy, delegation permissions, or approvals. An `ACTIVE` schedule alone is insufficient to skip business checks.
+- `suppressIfUnaccepted` must never erase an already-accepted operation as if it never existed. The `alreadyAccepted` branch must only reference the existing operation.
+- Unique constraints are needed for occurrences and business request keys. Inserting the operation, reserving resources, linking the occurrence, auditing, and writing outbox must be atomic.
+- Other operation-creation paths, including admin actions or catch-up, must use the same acceptance boundary. Any write path bypassing the schedule lock breaks the commitment.
+- If an accepted job has its own cancellation state, completion flows must read and obey that state. Never treat `alreadyAccepted` as permission to ignore operation cancellation.
 
-### 9.1. Hai thứ tự cạnh tranh hợp lệ
-
-```text
-Trường hợp A — Hủy thắng:
-  C lấy khóa schedule
-  C chuyển CANCELLED và commit
-  W lấy khóa schedule
-  W chặn occurrence chưa được chấp nhận
-
-Trường hợp B — Chấp nhận operation thắng:
-  W lấy khóa schedule
-  W kiểm tra, tạo operation O và commit
-  C lấy khóa schedule
-  C chuyển CANCELLED và commit
-  O tiếp tục theo chính sách operation đã chấp nhận
-```
-
-Thời điểm người dùng bấm nút hoặc request đến gateway không tự quyết định bên thắng. Nếu request hủy phải chờ khóa, giao diện có thể đang ở trạng thái chờ xác nhận. Giữ transaction ngắn và đặt timeout phù hợp để không kéo dài độ trễ hủy.
-
-### 9.2. Vì sao chỉ kiểm tra rồi ghi là chưa đủ?
-
-Luồng sau có khoảng trống kiểm tra–sử dụng:
+### 9.1. Two valid contention orderings
 
 ```text
-Worker đọc ACTIVE
-API hủy lịch và commit
-Worker tạo operation mới từ kết quả đọc cũ
+Case A — Cancel wins:
+  C acquires schedule lock
+  C transitions to CANCELLED and commits
+  W acquires schedule lock
+  W suppresses the unaccepted occurrence
+
+Case B — Operation acceptance wins:
+  W acquires schedule lock
+  W verifies, creates operation O, and commits
+  C acquires schedule lock
+  C transitions to CANCELLED and commits
+  O proceeds per accepted-operation policy
 ```
 
-Cập nhật có điều kiện hoặc kiểm tra version có thể thay khóa tường minh nếu toàn bộ thay đổi cần thiết được phối hợp nguyên tử. Tuy nhiên, một câu `UPDATE schedule ... WHERE version = ?` chạy sau khi đã gọi provider không thể thu hồi tác động đã xảy ra.
+The moment a user clicks a button or a request hits the gateway does not determine the winner. If a cancel request waits on a lock, the UI may remain in a pending confirmation state. Keep transactions short and set appropriate timeouts so cancellation latency is not prolonged.
 
-## 10. Cache, scheduler nhiều node và lịch đến hạn
+### 9.2. Why check-then-write is insufficient
 
-### 10.1. Cache dùng để tìm ứng viên
+The following flow has a check-then-use gap:
 
-Scheduler có thể dùng cache hoặc read replica để tìm các lịch có vẻ đến hạn, nhưng bước vật chất hóa occurrence nên xác nhận lại trạng thái có thẩm quyền nếu cần tránh tạo công việc thừa. Dù bước đó có sai lệch, cổng chấp nhận operation vẫn phải bảo vệ hợp đồng hủy.
+```text
+Worker reads ACTIVE
+API cancels schedule and commits
+Worker creates a new operation from the stale read
+```
 
-Không dùng TTL cache như thời gian tối đa mà lịch đã hủy còn được phép tạo operation, trừ khi sản phẩm chủ động chọn một hợp đồng có độ trễ như vậy. Hợp đồng nghiêm ngặt trong bài không chấp nhận cache `ACTIVE` cũ để vượt qua cổng chấp nhận.
+Conditional updates or version checks can replace explicit locks if all necessary mutations are coordinated atomically. However, an `UPDATE schedule ... WHERE version = ?` running after calling a provider cannot recall effects that already happened.
 
-Event hủy có thể dùng để xóa cache, gỡ timer hoặc đánh dấu job chờ, nhưng event trễ không được làm vô hiệu trạng thái `CANCELLED` đã commit.
+## 10. Caches, multi-node schedulers, and due schedules
 
-### 10.2. Leader election không thay thế kiểm tra hủy
+### 10.1. Caches are for finding candidates
 
-Một node tưởng mình là leader cũ có thể tỉnh lại sau khi mất lease. Nó vẫn có thể gửi message nếu downstream không kiểm tra điều kiện thực thi.
+Schedulers can use caches or read replicas to find schedules that appear due, but materializing occurrences should re-verify authoritative state if avoiding wasted work matters. Even if that step is slightly stale, the operation acceptance gate must still uphold the cancellation contract.
 
-`control_epoch` của lịch giúp phát hiện occurrence cũ; generation của lần chạy giúp phát hiện worker cũ. Hai cơ chế có mục đích khác nhau và đều cần được kiểm tra tại nơi chấp nhận tác động.
+Never use cache TTL as the maximum window during which a cancelled schedule is still allowed to create operations, unless the product intentionally adopts such a delayed contract. The strict contract in this lesson never accepts stale `ACTIVE` caches to bypass the acceptance gate.
 
-Nếu dùng fencing token để bảo vệ một hệ thống bên ngoài, phía nhận phải lưu và từ chối token cũ. Chỉ thêm số token vào log hoặc header mà downstream bỏ qua không tạo ra bảo đảm hủy.
+Cancel events can purge caches, remove timers, or mark pending jobs, but delayed events must never invalidate a committed `CANCELLED` state.
 
-### 10.3. Chạy bù và thay đổi lịch
+### 10.2. Leader election does not replace cancellation checks
 
-Sau downtime, scheduler có thể tìm các kỳ bị lỡ để chạy bù. Cơ chế này phải kiểm tra trạng thái lịch hiện tại và không tạo operation mới từ lịch đã hủy.
+A node believing it is still the old leader can wake up after losing its lease. It can still emit messages if downstream does not check execution conditions.
 
-Khi người dùng tạo lịch thay thế, không mặc định mọi kỳ chưa chạy của lịch cũ được chuyển sang lịch mới. Nếu hai lịch cùng phục vụ một nghĩa vụ nghiệp vụ, như cùng kỳ thanh toán, khóa chống trùng có thể cần gắn với nghĩa vụ đó thay vì chỉ `schedule_id`.
+The schedule's `control_epoch` detects stale occurrences; the run's generation detects stale workers. Both mechanisms serve different purposes and both must be verified at the effect-acceptance point.
 
-Ví dụ, tạo lịch mới cho cùng một kỳ đã được thu phí không nên tạo quyền thu phí lần hai chỉ vì ID lịch đã thay đổi. Giới hạn này thuộc business invariant và phải được kiểm tra ở tầng nghiệp vụ.
+If fencing tokens protect an external system, the receiver must store and reject stale tokens. Merely adding a token number to logs or headers that downstream ignores provides no cancellation guarantee.
 
-## 11. Operation đã được chấp nhận và tác động không thể thu hồi ngay
+### 10.3. Catch-up and schedule replacement
 
-### 11.1. Không gộp hủy lịch với hủy operation
+After downtime, a scheduler may look for missed periods to catch up. That mechanism must check current schedule state and never create new operations from a cancelled schedule.
 
-Sau khi lịch bị hủy, một operation đã được chấp nhận có thể đang ở các trạng thái khác nhau:
+When users create a replacement schedule, do not automatically transfer all unexecuted periods from the old schedule to the new one. If both schedules serve the same business obligation, such as the same billing period, deduplication keys may need to bind to that obligation rather than solely `schedule_id`.
 
-| Trạng thái operation | Cách xử lý cần xem xét |
+For example, creating a new schedule for an already-charged period must not grant permission to charge a second time merely because the schedule ID changed. This limit is a business invariant and must be enforced at the business layer.
+
+## 11. Accepted operations and effects that cannot be revoked immediately
+
+### 11.1. Do not conflate schedule cancellation with operation cancellation
+
+After a schedule is cancelled, an already-accepted operation may be in various states:
+
+| Operation state | Handling to consider |
 | --- | --- |
-| Đã giữ chỗ nhưng chưa gửi ra ngoài | Tiếp tục hoặc hủy theo chính sách operation, giải phóng tài nguyên có điều kiện |
-| Đang gọi provider | Có thể đã vượt điểm có thể dừng; không kết luận chỉ từ trạng thái lịch |
-| Timeout, chưa rõ kết quả | Đối soát với khóa operation ổn định; tránh tạo tác động mới |
-| Thành công | Giữ bằng chứng; bù trừ hoặc hoàn trả là một quy trình riêng nếu được phép |
-| Thất bại xác định | Cập nhật trạng thái và giải phóng tài nguyên theo invariant |
+| Reserved but not yet sent externally | Continue or cancel per operation policy; conditionally release resources |
+| Provider call in flight | May have passed the point of no return; do not conclude from schedule state alone |
+| Timed out, outcome unknown | Reconcile with stable operation key; avoid creating new effects |
+| Succeeded | Preserve evidence; compensation or refund is a separate workflow if permitted |
+| Confirmed failed | Update state and release resources per invariants |
 
-Nếu sản phẩm có tùy chọn “cố dừng phần đang chạy”, phải kiểm tra quyền hủy operation riêng và ghi yêu cầu dừng bền vững. Việc đó có thể không hoàn tất cùng transaction hủy lịch.
+If the product offers an "attempt to stop in-flight work" option, check operation-cancellation permissions separately and persist the stop request durably. That may not finish inside the schedule-cancellation transaction.
 
-Không giải phóng khoản tiền giữ chỗ chỉ vì lịch đã `CANCELLED` trong khi provider có thể đã xử lý. Nếu giải phóng sớm rồi cho operation mới dùng lại hạn mức, hệ thống có thể vượt tổng tiền được phép.
+Never release reserved funds merely because the schedule is `CANCELLED` while the provider may still have processed the call. Releasing early and letting a new operation reuse the limit can exceed the total permitted amount.
 
-### 11.2. Điểm không thể đảo ngược
+### 11.2. Points of no return
 
-Với một thao tác ghi hoàn toàn trong cơ sở dữ liệu, hệ thống có thể kiểm tra trạng thái hủy trong cùng transaction với thay đổi. Với gửi email, chuyển tiền hoặc gọi một hệ thống khác, cần xác định khả năng phía nhận hỗ trợ:
+For a write wholly within the database, the system can check cancellation state in the same transaction as the change. For sending email, transferring money, or calling another system, determine what the receiver supports:
 
-- Hủy theo operation ID trước khi thực hiện.
-- Deadline được kiểm tra tại nơi thực hiện.
-- Khóa idempotency và API tra trạng thái.
-- Thao tác bù trừ riêng sau khi tác động đã hoàn tất.
+- Cancelling by operation ID before execution.
+- Deadlines verified at the execution point.
+- Idempotency keys and status-query APIs.
+- Separate compensating operations after effects complete.
 
-Nếu phía nhận không hỗ trợ hủy và đã nhận yêu cầu, ứng dụng không thể bảo đảm tác động sẽ không xảy ra chỉ bằng cách đổi trạng thái lịch.
+If the receiver does not support cancellation and has accepted the request, the application cannot guarantee the effect will not occur merely by changing schedule state.
 
-Không dùng kiểm tra “lịch còn hoạt động” ngay trước cuộc gọi mạng để hứa không có tác động sau hủy. Transaction hủy vẫn có thể commit sau kiểm tra nhưng trước khi phía nhận thực hiện. Muốn cam kết mạnh hơn cần giao thức phía nhận tham gia kiểm soát.
+Never rely on checking "schedule still active" right before a network call to promise no post-cancel effects. The cancel transaction can still commit after the check and before the receiver executes. Stronger guarantees require the receiver to participate in the control protocol.
 
-### 11.3. Batch dài phải có đơn vị chấp nhận rõ ràng
+### 11.3. Long batches must have clear acceptance units
 
-Một job sinh 1.000 thao tác có thể dùng hai mô hình:
+A job spawning 1,000 operations can use two models:
 
-1. Chấp nhận từng item trong transaction riêng; hủy lịch chặn các item chưa được chấp nhận.
-2. Chấp nhận một batch cụ thể như một operation tổng có phạm vi đã chốt; phần hoàn tất batch tuân theo hợp đồng riêng.
+1. Accept each item in its own transaction; schedule cancellation blocks unaccepted items.
+2. Accept a concrete batch as one aggregate operation with fixed scope; completing the batch follows a separate contract.
 
-Không nhận một job rỗng trước điểm hủy rồi dùng nó như quyền tạo tùy ý 1.000 operation mới sau đó. Nếu mỗi item là một quyết định nghiệp vụ mới, mỗi item phải đi qua cổng chấp nhận.
+Do not accept an empty job before cancellation and then use it as authority to arbitrarily spawn 1,000 new operations afterward. If each item is a new business decision, each item must pass through the acceptance gate.
 
-Giới hạn kích thước batch và thời gian transaction giúp hủy có hiệu lực trong độ trễ vận hành hợp lý. Không giữ khóa schedule trong nhiều giờ để hoàn tất toàn bộ batch.
+Bounding batch sizes and transaction durations helps cancellation take effect within reasonable operational latency. Never hold a schedule lock for hours to finish an entire batch.
 
-## 12. Idempotency và phản hồi cho người dùng
+## 12. Idempotency and user feedback
 
-### 12.1. Gọi hủy nhiều lần
+### 12.1. Calling cancel multiple times
 
-Một request hủy có thể commit nhưng phản hồi bị mất. Client gửi lại không được làm lịch chuyển trạng thái thêm lần nữa hoặc ghi đè người hủy ban đầu.
+A cancel request may commit while the response is lost. Client retries must not transition the schedule again or overwrite the original canceller.
 
 ```text
-Cùng key, cùng nội dung -> trả kết quả lệnh đã có trong phạm vi được phép
-Cùng key, khác lịch hoặc khác nội dung quan trọng -> conflict
-Lịch đã CANCELLED, key mới -> phản hồi phù hợp, không hồi sinh hoặc hủy lần nữa
+Same key, same content -> return existing command result within permitted scope
+Same key, different schedule or different critical content -> conflict
+Schedule already CANCELLED, new key -> appropriate response; never revive or re-cancel
 ```
 
-Fingerprint do server tính từ dữ liệu đã chuẩn hóa. Tenant, schedule ID, phạm vi hủy và tham số ảnh hưởng ý nghĩa phải được đưa vào đối chiếu theo thiết kế. Idempotency không cho phép bỏ qua kiểm tra quyền hiện tại để xem kết quả.
+Fingerprints are computed server-side from canonicalized data. Tenant, schedule ID, cancellation scope, and meaning-affecting parameters must be included in comparisons per design. Idempotency never permits bypassing current permission checks to view results.
 
-### 12.2. Một phản hồi trạng thái rõ phạm vi
+### 12.2. A scope-accurate status response
 
-Sau khi hủy có hiệu lực, endpoint đọc trạng thái có thể trả:
+After cancellation takes effect, a status-reading endpoint might return:
 
 ```json
 {
@@ -517,144 +517,144 @@ Sau khi hủy có hiệu lực, endpoint đọc trạng thái có thể trả:
 }
 ```
 
-Đây là dữ liệu minh họa cho truy vấn trạng thái, không phải mọi trường đều bắt buộc trong receipt của lệnh hủy. Kết quả lệnh idempotent mô tả quyết định ban đầu; endpoint trạng thái cung cấp tiến triển mới nhất theo khả năng nhất quán của hệ thống.
+This is illustrative data for a status query; not every field is required in the cancel command's receipt. Idempotent command results describe the initial decision; the status endpoint provides the latest progress within the system's consistency capabilities.
 
-Thông báo phù hợp với ví dụ có thể là: “Lịch đã hủy. Hệ thống sẽ không chấp nhận thao tác mới từ lịch này. Một thao tác đã được chấp nhận trước đó đang được xử lý.”
+An accurate message for this example would be: "Schedule cancelled. The system will not accept new operations from this schedule. One previously accepted operation is still processing."
 
-Không báo “mọi công việc đã dừng” chỉ vì scheduler không còn hiển thị lịch. Nếu số đếm là projection có độ trễ, cần thể hiện mốc quan sát hoặc giới hạn tương ứng thay vì coi nó là ảnh chụp tức thời tuyệt đối.
+Never report "all work stopped" merely because the scheduler no longer displays the schedule. If counts come from an eventually consistent projection, show the observation timestamp or corresponding caveat instead of presenting it as an absolute real-time snapshot.
 
-### 12.3. Retry và resume không được tái mở quyền
+### 12.3. Retries and resumes must not reopen permissions
 
-Các đường thường bị bỏ quên gồm:
+Commonly overlooked paths include:
 
-- Retry job lỗi trong trang vận hành.
-- Resume từ checkpoint.
-- Replay message từ dead-letter queue.
-- Chạy bù kỳ bị lỡ sau downtime.
-- Clone hoặc tạo lịch thay thế.
+- Retrying failed jobs on an operations dashboard.
+- Resuming from a checkpoint.
+- Replaying messages from a dead-letter queue.
+- Catching up missed periods after downtime.
+- Cloning or creating a replacement schedule.
 
-Một retry của operation đã tồn tại chỉ xử lý operation đó theo trạng thái hiện tại. Một yêu cầu tạo operation mới từ lịch đã hủy phải bị chặn. Nhân viên vận hành không được vô tình chạy bằng toàn quyền hệ thống chỉ vì bấm nút retry.
+Retrying an existing operation only processes that operation according to its current state. A request to create a new operation from a cancelled schedule must be blocked. Operations staff must never accidentally run with full system privileges merely by clicking a retry button.
 
-### 12.4. Hủy hàng loạt có phạm vi riêng
+### 12.4. Bulk cancellation has its own scope
 
-Nếu sản phẩm cho phép “hủy mọi lịch của tài khoản”, việc liệt kê rồi hủy từng lịch có thể tạo khoảng thời gian chỉ một phần đã bị hủy. Cần báo rõ tiến độ hoặc dùng một cổng điều khiển chung mà mọi bước chấp nhận đều kiểm tra nếu cần cam kết tức thời cho cả phạm vi.
+If the product allows "cancel all schedules for an account," listing and cancelling schedules one by one can create a window where only part is cancelled. Report progress clearly or use a shared control gate checked by every acceptance step if immediate scope-wide guarantees are needed.
 
-Không tuyên bố tất cả lịch đã dừng khi chỉ mới enqueue một batch hủy. Quyền hủy hàng loạt và quyền xem kết quả cũng cần giới hạn tenant, đối tượng và audit phù hợp.
+Never claim all schedules stopped when only a cancel batch was enqueued. Bulk cancellation permissions and result viewing also require tenant, object, and audit controls.
 
-## 13. Dọn dẹp, audit và quan sát
+## 13. Cleanup, auditing, and observability
 
-### 13.1. Dọn dẹp phải lặp lại an toàn
+### 13.1. Cleanup must be safely repeatable
 
-Outbox từ transaction hủy có thể kích hoạt:
+The outbox from the cancel transaction can trigger:
 
-1. Xóa cache và gỡ timer còn đăng ký.
-2. Đánh dấu occurrence chưa được chấp nhận là bị chặn.
-3. Cố gỡ delayed message nếu nền tảng hỗ trợ.
-4. Gửi yêu cầu dừng job theo phạm vi đã chọn.
-5. Thông báo cho người được phép xem kết quả hủy.
+1. Purging caches and deregistering timers.
+2. Marking unaccepted occurrences as suppressed.
+3. Attempting to remove delayed messages if supported by the platform.
+4. Sending job-stop requests per selected scope.
+5. Notifying users permitted to view cancellation results.
 
-Mỗi tác vụ cần định danh chống trùng phù hợp, chẳng hạn lịch, epoch hủy và loại tác vụ. Chạy lại không được đổi lịch sang `ACTIVE`, hủy nhầm operation mới không liên quan hoặc giải phóng tài nguyên hai lần.
+Each task needs a suitable deduplication identifier, such as schedule, cancellation epoch, and task type. Re-running must never flip the schedule back to `ACTIVE`, mistakenly cancel new unrelated operations, or release resources twice.
 
-Tác vụ đối soát có thể tìm lịch đã hủy nhưng dọn dẹp chưa hoàn tất để thử lại. Mọi cập nhật hàng loạt phải phân biệt occurrence chưa được chấp nhận với operation đã được chấp nhận; không ghi đè cả hai thành một trạng thái “đã hủy”.
+Reconciliation tasks can find cancelled schedules with incomplete cleanup to retry. Bulk updates must distinguish unaccepted occurrences from accepted operations; never overwrite both into a single "cancelled" state.
 
-Nếu việc gỡ timer thất bại, worker vẫn phải chặn operation mới. Nếu cổng chấp nhận không đọc được trạng thái có thẩm quyền, không được dùng một bản cache `ACTIVE` cũ để tiếp tục theo hợp đồng nghiêm ngặt của bài. Có thể chờ xác minh và retry trong giới hạn.
+If timer removal fails, workers must still block new operations. If the acceptance gate cannot read authoritative state, never fall back to a stale `ACTIVE` cache to proceed under this lesson's strict contract. Wait for verification and retry within bounds.
 
-### 13.2. Audit cần đủ để phân xử tranh chấp
+### 13.2. Audit logs must be sufficient to arbitrate disputes
 
-Ghi tối thiểu:
+Record at minimum:
 
-- Schedule ID, tenant, loại lịch và phạm vi nghiệp vụ.
-- Người yêu cầu hủy thực tế, căn cứ quyền và mã lý do an toàn.
-- Trạng thái trước và sau, version, epoch trước và sau.
-- Request ID, tham chiếu idempotency và thời điểm ghi nhận quyết định.
-- Occurrence, job, operation bị ảnh hưởng và kết quả xử lý tương ứng.
-- Các lần từ chối do lịch đã hủy, epoch cũ hoặc quyền không hợp lệ.
-- Tiến triển dọn dẹp, hủy operation, kết quả chưa rõ và bù trừ nếu có.
+- Schedule ID, tenant, schedule type, and business scope.
+- Actual cancellation requester, authorization basis, and safe reason code.
+- Before/after states, versions, and before/after epochs.
+- Request ID, idempotency reference, and decision-recording timestamp.
+- Affected occurrences, jobs, operations, and their handling outcomes.
+- Rejections due to cancelled schedule, stale epoch, or invalid permissions.
+- Cleanup progress, operation cancellations, unknown outcomes, and compensations if any.
 
-Audit hủy thành công phải gắn với transaction commit của thay đổi lịch. Một dòng log “cancel requested” trước commit không đủ chứng minh hủy đã có hiệu lực.
+Successful cancellation audit must bind to the schedule change's commit transaction. A "cancel requested" log line written before commit is insufficient proof that cancellation took effect.
 
-Không dùng timestamp từ nhiều máy làm bằng chứng duy nhất cho câu “operation được chấp nhận trước hủy”. Có thể lưu version hoặc epoch lịch đã được kiểm tra trong transaction chấp nhận, cùng liên kết tới operation và sự kiện hủy.
+Never use timestamps from multiple machines as sole proof for "the operation was accepted before cancellation." Store the schedule version or epoch verified inside the acceptance transaction, along with links to the operation and cancellation event.
 
-### 13.3. Chỉ số vận hành
+### 13.3. Operational metrics
 
-| Chỉ số | Điều cần theo dõi |
+| Metric | What to watch |
 | --- | --- |
-| Độ trễ từ nhận yêu cầu đến commit hủy | Khóa, transaction dài hoặc dịch vụ quyền có làm hủy chậm? |
-| Số occurrence bị chặn do CANCELLED hoặc epoch cũ | Có message tồn đọng, cache cũ hoặc scheduler cũ? |
-| Operation được chấp nhận qua một trạng thái lịch không hợp lệ | Có đường ghi bỏ qua cổng kiểm tra? |
-| Tuổi tác vụ dọn dẹp chưa hoàn tất | Gỡ timer, đồng bộ job hoặc thông báo có bị kẹt? |
-| Operation cũ đang xử lý hoặc chưa rõ kết quả | Còn tác động nào phải theo dõi sau hủy? |
-| Số retry tạo operation mới từ lịch đã hủy | Có lỗi công cụ vận hành hoặc hành vi lạm dụng? |
-| Số yêu cầu hủy bị từ chối quyền theo tenant | Có truy cập sai phạm vi hoặc cấu hình role lỗi? |
+| Latency from request receipt to cancel commit | Are locks, long transactions, or auth services slowing cancellation? |
+| Occurrences blocked by CANCELLED or stale epoch | Are there backlogged messages, stale caches, or stale schedulers? |
+| Operations accepted under an invalid schedule state | Is a write path bypassing the verification gate? |
+| Age of incomplete cleanup tasks | Are timer removal, job sync, or notifications stuck? |
+| Old operations processing or outcome unknown | Which effects still require tracking post-cancellation? |
+| Attempts to create new operations from cancelled schedules | Are there ops tool bugs or abuse attempts? |
+| Cancel requests rejected by tenant authorization | Are there out-of-scope access attempts or role misconfigurations? |
 
-Tác động bên ngoài hoàn tất sau thời điểm hủy không tự chứng minh vi phạm. Cần xác định operation đó được chấp nhận trước hay sau quyết định hủy theo thứ tự có thẩm quyền.
+An external effect completing after cancellation timestamp does not by itself prove a violation. Determine whether that operation was accepted before or after the cancellation decision in the authoritative order.
 
-## 14. Ma trận kiểm thử tấn công logic và sự cố
+## 14. Logic-attack and failure testing matrix
 
-| Tình huống | Cách tái hiện | Kết quả cần chứng minh |
+| Scenario | How to reproduce | Result to prove |
 | --- | --- | --- |
-| Hủy lịch tenant khác | Actor T1 gửi schedule ID của T2 | Bị từ chối, không thay trạng thái hoặc lộ chi tiết nhạy cảm |
-| Thiếu quyền hủy | Actor chỉ có quyền xem hoặc tạo phạm vi khác | Không hủy được chỉ vì biết ID |
-| Hủy khi chưa đến hạn | Hủy rồi cho thời gian tiến qua mốc chạy | Không chấp nhận operation mới |
-| Message đã vào queue | Hủy sau dispatch, trước acceptance | Worker chặn message cũ bằng trạng thái nguồn |
-| Cache ACTIVE cũ | Giữ cache cũ sau commit hủy | Không tạo được operation mới qua cổng chấp nhận |
-| Hủy thắng khóa | Khóa và commit hủy trước worker | Occurrence chưa được chấp nhận bị chặn |
-| Worker thắng khóa | Chấp nhận operation trước khi hủy lấy khóa | Chỉ operation cũ được tiếp tục theo chính sách |
-| Transaction hủy rollback | Gây lỗi trước commit | Không trả xác nhận hủy có hiệu lực; audit không báo thành công giả |
-| Mất phản hồi sau commit | Commit hủy rồi ngắt kết nối | Retry trả kết quả phù hợp, không đổi lần hủy đầu |
-| Cùng key khác payload | Đổi schedule ID hoặc phạm vi hủy | Conflict, không áp dụng kết quả của yêu cầu khác |
-| Hai request hủy đồng thời | Cùng lịch, hai actor hợp lệ | Một chuyển trạng thái, giữ bằng chứng rõ ràng và không tăng epoch tùy tiện |
-| Scheduler cũ tỉnh lại | Mất lease rồi tiếp tục phát công việc | Message không vượt qua trạng thái hoặc epoch hiện tại |
-| Replay dead-letter | Phát lại occurrence cũ sau hủy | Không hồi sinh lịch hoặc tạo operation mới |
-| Retry operation cũ | Giao lại job có operation đã chấp nhận | Dùng operation cũ, không tạo tác động trùng |
-| Batch đang chạy | Hủy sau item đầu, trước item tiếp theo | Các item chưa được chấp nhận bị chặn theo đơn vị đã cam kết |
-| Provider timeout | Provider có thể đã xử lý trước lúc hủy | Không tự giải phóng giữ chỗ; chuyển đối soát phù hợp |
-| Dọn dẹp thất bại | Không gỡ được timer hoặc delayed message | Hủy vẫn ngăn acceptance mới; cleanup có thể retry |
-| Nguồn trạng thái lỗi | Không đọc được lịch tại cổng chấp nhận | Không dựa vào ACTIVE cũ để tạo quyết định mới |
-| Tạm dừng rồi tiếp tục | Thử dùng occurrence thuộc epoch trước | Xử lý theo chính sách đã chốt, không chạy bù ngoài ý muốn |
-| Tạo lịch thay thế | Cùng nghĩa vụ đã được xử lý trước đó | Business key hoặc invariant ngăn tác động trùng |
-| Chạy bù sau downtime | Lịch bị hủy trong thời gian hệ thống ngừng | Không tạo operation mới cho kỳ bị lỡ của lịch đã hủy |
-| Hủy hàng loạt chưa xong | Dừng batch hủy giữa chừng | Trạng thái phản ánh phần đã có hiệu lực, không tuyên bố toàn bộ đã dừng |
+| Cancel another tenant's schedule | Actor T1 sends T2's schedule ID | Rejected; no state change or sensitive detail leak |
+| Missing cancel permission | Actor only has view or creation rights in another scope | Cannot cancel merely by knowing the ID |
+| Cancel before due time | Cancel then advance time past the run point | No new operations accepted |
+| Message already in queue | Cancel after dispatch, before acceptance | Worker blocks stale message via source state |
+| Stale ACTIVE cache | Retain stale cache after cancel commit | Cannot create new operations through acceptance gate |
+| Cancel wins lock | Lock and commit cancel before worker | Unaccepted occurrence is blocked |
+| Worker wins lock | Accept operation before cancel acquires lock | Only old operation proceeds per policy |
+| Cancel transaction rolls back | Induce error before commit | No effective cancellation confirmation returned; audit does not fake success |
+| Lost response after commit | Commit cancel then drop connection | Retry returns matching result; does not alter first cancellation |
+| Same key, different payload | Change schedule ID or cancel scope | Conflict; does not apply another request's outcome |
+| Two concurrent cancel requests | Same schedule, two valid actors | One state transition; clear evidence preserved; no arbitrary epoch bumps |
+| Stale scheduler wakes up | Loses lease then resumes emitting work | Messages fail current state or epoch checks |
+| Dead-letter replay | Replay old occurrence after cancellation | Does not revive schedule or create new operations |
+| Retry old operation | Redeliver job with already-accepted operation | Reuses old operation; no duplicate effects |
+| Batch running | Cancel after first item, before next item | Unaccepted items blocked per committed unit |
+| Provider timeout | Provider may have processed before cancel | Does not release reservation prematurely; routes to proper reconciliation |
+| Cleanup fails | Cannot remove timer or delayed message | Cancellation still blocks new acceptance; cleanup can retry |
+| State store error | Cannot read schedule at acceptance gate | Does not rely on stale ACTIVE state to make new decisions |
+| Pause then resume | Try using occurrence from prior epoch | Handled per agreed policy; no unintended catch-up |
+| Create replacement schedule | Same obligation already processed earlier | Business key or invariant prevents duplicate effects |
+| Catch-up after downtime | Schedule cancelled during system outage | No new operations created for missed periods of the cancelled schedule |
+| Incomplete bulk cancel | Stop cancel batch mid-way | Status reflects committed subset; never claims all stopped |
 
-Kiểm thử biên cạnh tranh cần điều khiển thứ tự lấy khóa bằng barrier, latch hoặc cơ chế phối hợp transaction, thay vì dùng `sleep` dài để hy vọng tạo được cuộc đua.
+Concurrency boundary tests must control lock acquisition ordering using barriers, latches, or transaction coordination mechanisms, rather than long `sleep` calls hoping to trigger a race.
 
-Unit test phù hợp cho state transition và quyết định quyền. Kiểm thử tích hợp cần chứng minh hành vi khóa, unique constraint, rollback, audit và outbox trên kho dữ liệu thực tế. Kiểm thử từ API tới worker phải bao phủ message giao lại và các endpoint retry hoặc chạy bù.
+Unit tests suit state transitions and permission decisions. Integration tests must prove locking behavior, unique constraints, rollbacks, audits, and outbox on a real data store. End-to-end API-to-worker tests must cover redelivered messages and retry or catch-up endpoints.
 
-Đừng chỉ kiểm tra response của API hủy. Cần kiểm tra **không tồn tại operation mới trái phép**, không có giữ chỗ hoặc tác động trùng, và operation cũ vẫn được theo dõi chính xác.
+Do not check only the cancel API response. Verify **no unauthorized new operations exist**, no duplicate reservations or effects exist, and older operations continue to be tracked accurately.
 
-## 15. Xử lý vận hành khi vẫn có công việc sau hủy
+## 15. Operational handling when work still appears after cancellation
 
-1. **Xác minh hợp đồng.** Người dùng được cam kết ngừng tạo occurrence, ngừng acceptance hay cố dừng cả operation đang chạy?
-2. **Xác minh quyết định hủy.** Kiểm tra transaction đã commit chưa, lịch và epoch tại nguồn là gì; đừng chỉ xem cache hoặc màn hình scheduler.
-3. **Phân loại công việc.** Tách message cũ chưa được chấp nhận, operation đã được chấp nhận, tác động đã hoàn tất và kết quả chưa rõ.
-4. **Tìm đường vượt cổng kiểm tra.** Xem worker, batch, retry, chạy bù, công cụ quản trị và scheduler cũ. Khoanh vùng đường ghi sai nếu có.
-5. **Bảo toàn bằng chứng.** Giữ audit, operation, idempotency và dữ liệu đối soát. Không xóa job để che việc còn xử lý.
-6. **Dọn dẹp và đối soát an toàn.** Retry tác vụ có điều kiện, kiểm tra provider và xử lý bù trừ bằng luồng có quyền nếu cần.
-7. **Sửa nguyên nhân và tái hiện bằng kiểm thử.** Chứng minh đường tạo operation mới không thể bỏ qua quyết định hủy trước khi khôi phục đầy đủ.
+1. **Verify the contract.** Was the user promised stopped occurrence creation, stopped acceptance, or attempting to stop in-flight operations too?
+2. **Verify the cancel decision.** Check whether the transaction committed and what state and epoch exist at the authoritative source; never inspect only caches or scheduler dashboards.
+3. **Classify the work.** Separate stale unaccepted messages, already-accepted operations, completed effects, and unknown outcomes.
+4. **Find paths bypassing the gate.** Check workers, batches, retries, catch-up, admin tools, and stale schedulers. Isolate any flawed write path.
+5. **Preserve evidence.** Keep audit, operation, idempotency, and reconciliation data. Do not delete jobs to hide remaining work.
+6. **Safe cleanup and reconciliation.** Conditionally retry cleanup tasks, check the provider, and run authorized compensation workflows if needed.
+7. **Fix root cause and reproduce in tests.** Prove the operation-creation path cannot bypass cancellation decisions before full restoration.
 
-Nếu chỉ còn message cũ bị worker từ chối, ranh giới hủy vẫn có thể hoạt động đúng dù dọn dẹp chậm. Nếu có operation mới được chấp nhận sau khi hủy đã đứng trước nó trong thứ tự quyết định, đó là vi phạm invariant cần xử lý.
+If only stale messages remain and get rejected by workers, the cancellation boundary may still be working properly despite slow cleanup. If a new operation was accepted after cancellation preceded it in the decision order, that is an invariant violation needing remediation.
 
-## 16. Bài tập thực hành
+## 16. Practical exercise
 
-Thiết kế lịch thu phí định kỳ hoặc lịch gửi thông báo có API tạo lịch, API hủy, scheduler, queue và worker. Dùng adapter bên ngoài giả lập để tạo độ trễ, timeout và phản hồi trùng.
+Design a recurring billing or notification schedule featuring a create-schedule API, cancel API, scheduler, queue, and workers. Use an emulated external adapter to inject latency, timeouts, and duplicate responses.
 
-Yêu cầu:
+Requirements:
 
-1. Chọn rõ phạm vi hủy; dùng hợp đồng ngừng acceptance mới làm phiên bản cơ sở.
-2. Tách schedule, occurrence, attempt và operation; định nghĩa khóa chống trùng theo ý nghĩa nghiệp vụ.
-3. Kiểm tra quyền hủy theo tenant và đối tượng; trạng thái `CANCELLED` là trạng thái cuối trong mô hình.
-4. Hủy và acceptance dùng cùng cơ chế tuần tự hóa; không có cuộc gọi ngoài kéo dài trong transaction giữ khóa lịch.
-5. Message cũ, cache cũ, retry và chạy bù không tạo được operation mới từ lịch đã hủy.
-6. Operation đã được chấp nhận được theo dõi riêng, kể cả kết quả chưa rõ; không hoàn tác hoặc giải phóng tài nguyên tùy tiện.
-7. API phân biệt yêu cầu hủy đã nhận, hủy có hiệu lực và dọn dẹp hoàn tất.
-8. Audit và kiểm thử đủ để giải thích thứ tự giữa một request hủy và một operation cạnh tranh.
+1. Clearly select cancellation scope; use the stop-new-acceptance contract as the baseline version.
+2. Separate schedule, occurrence, attempt, and operation; define business-meaningful deduplication keys.
+3. Enforce cancellation permissions by tenant and object; `CANCELLED` is terminal in the model.
+4. Cancellation and acceptance use the same serialization mechanism; no long external calls inside transactions holding the schedule lock.
+5. Stale messages, stale caches, retries, and catch-up cannot create new operations from a cancelled schedule.
+6. Accepted operations are tracked separately, including unknown outcomes; never undo or release resources arbitrarily.
+7. APIs distinguish cancel request received, cancellation effective, and cleanup completed.
+8. Audit logs and tests suffice to explain the ordering between a cancel request and a competing operation.
 
-Tự đánh giá bằng các câu hỏi:
+Self-evaluate with these questions:
 
-- Nếu API hủy commit nhưng mọi timer cũ vẫn tiếp tục phát message, điều kiện nào thực sự ngăn tác động mới?
-- Nếu worker đã đọc `ACTIVE` trước khi người dùng hủy, vì sao nó có hoặc không có quyền tạo operation sau đó?
-- Nếu provider báo thành công sau thời điểm hủy, bằng chứng nào xác định đây là hoàn tất operation cũ hay một quyết định mới trái phép?
-- Nếu tạo lịch thay thế cho cùng một kỳ nghiệp vụ, điều gì ngăn xử lý kỳ đó hai lần?
-- Nếu request hủy bị mất phản hồi, lần gửi lại có thể làm thay đổi lịch, người hủy hoặc epoch như thế nào?
+- If the cancel API commits while all old timers keep emitting messages, what condition actually prevents new effects?
+- If a worker read `ACTIVE` before the user cancelled, why does it or doesn't it have authority to create an operation afterward?
+- If the provider reports success after cancellation time, what evidence proves this was completing an old operation versus an unauthorized new decision?
+- If a replacement schedule is created for the same business period, what prevents processing that period twice?
+- If a cancel request loses its response, how could a retry avoid altering the schedule, canceller, or epoch?
 
-Một thiết kế đạt mục tiêu phải trả lời bằng trạng thái có thẩm quyền, cổng chấp nhận và ranh giới transaction cụ thể. Xóa lịch khỏi màn hình hoặc gỡ một timer chưa đủ chứng minh đã hủy thực thi an toàn.
+A design meeting the goal answers with authoritative state, an acceptance gate, and concrete transaction boundaries. Deleting a schedule from the screen or removing a timer is insufficient proof that execution was safely cancelled.

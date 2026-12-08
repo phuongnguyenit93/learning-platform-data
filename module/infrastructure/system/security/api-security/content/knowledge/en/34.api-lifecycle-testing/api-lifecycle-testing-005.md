@@ -1,79 +1,79 @@
-# SSRF, injection, parser và deserialization test
+# SSRF, injection, parser, and deserialization tests
 
-Kiểm thử bảo mật API cần xác minh cách server xử lý dữ liệu không đáng tin cậy ở nhiều ranh giới: URL mà server sẽ truy cập, câu truy vấn được tạo từ input, nội dung parser phải đọc và object được dựng từ payload. Những lỗi như Server-Side Request Forgery (SSRF), injection, parser abuse và unsafe deserialization thường không xuất hiện trong happy-path test vì request vẫn có thể hợp lệ về mặt cú pháp nhưng làm server truy cập sai tài nguyên, thực thi sai ngữ cảnh hoặc tiêu thụ tài nguyên quá mức.
+API security testing must verify how the server handles untrusted data at multiple boundaries: URLs the server will access, queries constructed from input, payloads parsers must read, and objects instantiated from payloads. Vulnerabilities such as Server-Side Request Forgery (SSRF), injection, parser abuse, and unsafe deserialization often do not surface in happy-path tests because a request can remain syntactically valid while causing the server to access wrong resources, execute in the wrong context, or consume excessive resources.
 
-Mục tiêu của nhóm kiểm thử này là chứng minh dữ liệu từ client không thể điều khiển ngoài ý muốn hành vi của server. Test cần đi qua endpoint và cấu hình thực tế, dùng dependency giả lập có kiểm soát, xác minh cả response lẫn side effect, và tạo regression test cho từng lỗi đã phát hiện. Không chạy payload thử nghiệm lên hệ thống bên ngoài hoặc tài nguyên production không thuộc phạm vi được phép.
+The goal of this test group is to prove client-supplied data cannot unexpectedly control server behavior. Tests must traverse real endpoints and configurations, use controlled simulated dependencies, verify both responses and side effects, and create regression tests for each discovered bug. Never run test payloads against external systems or production resources outside authorized scope.
 
-## 1. Phạm vi và cách tổ chức kiểm thử
+## 1. Scope and test organization
 
-Chia nhóm test theo điểm mà dữ liệu không đáng tin cậy đi vào:
+Group tests by where untrusted data enters:
 
-| Nhóm | Dữ liệu đầu vào | Rủi ro cần phát hiện |
+| Group | Input data | Risks to detect |
 |---|---|---|
-| SSRF | URL, hostname, redirect, webhook destination, image/import URL | Server kết nối tới loopback, private network, metadata service hoặc destination ngoài allowlist |
-| SQL/NoSQL injection | Query parameter, path, JSON field, filter, sort, search expression | Input thay đổi cấu trúc truy vấn hoặc predicate ngoài ý muốn |
-| OS/LDAP/template injection | Tên file, command option, search filter, template variable | Input bị diễn giải như cú pháp thực thi hoặc biểu thức |
-| Parser abuse | JSON, XML, YAML, multipart, archive, CSV, image/document | Parser truy cập tài nguyên ngoài ý muốn, vượt giới hạn hoặc xử lý cấu trúc mơ hồ |
-| Unsafe deserialization | Object payload, polymorphic type metadata, native serialized data | Payload điều khiển kiểu object được tạo hoặc kích hoạt hành vi không an toàn |
-| Resource exhaustion | Payload lớn, nesting sâu, nhiều phần tử, archive expansion, regex phức tạp | CPU, memory, thread, disk hoặc connection bị tiêu hao quá mức |
+| SSRF | URL, hostname, redirect, webhook destination, image/import URL | Server connects to loopback, private network, metadata service, or destinations outside allowlist |
+| SQL/NoSQL injection | Query parameter, path, JSON field, filter, sort, search expression | Input alters query structure or predicates unexpectedly |
+| OS/LDAP/template injection | Filename, command option, search filter, template variable | Input is interpreted as execution syntax or expressions |
+| Parser abuse | JSON, XML, YAML, multipart, archive, CSV, image/document | Parser accesses unintended resources, exceeds limits, or handles ambiguous structures |
+| Unsafe deserialization | Object payload, polymorphic type metadata, native serialized data | Payload controls instantiated object types or triggers unsafe behavior |
+| Resource exhaustion | Large payloads, deep nesting, many elements, archive expansion, complex regex | CPU, memory, threads, disk, or connections consumed excessively |
 
-Mỗi test case nên mô tả: endpoint, actor/tenant, loại input, precondition, expected status, expected side effect, metric/log cần quan sát và bằng chứng regression. Với API nhạy cảm, chạy test qua authentication filter, gateway policy và service layer theo đúng đường request production.
+Each test case should specify: endpoint, actor/tenant, input type, preconditions, expected status, expected side effects, metrics/logs to observe, and regression evidence. For sensitive APIs, run tests through authentication filters, gateway policies, and the service layer along the actual production request path.
 
-## 2. Nguyên tắc xây dựng security test an toàn
+## 2. Principles for building safe security tests
 
-- Dùng staging hoặc môi trường test cô lập, dữ liệu giả lập và credential thử nghiệm.
-- Chỉ kiểm tra host, network, database và provider nằm trong phạm vi đã được cho phép.
-- Với SSRF, dùng mock server hoặc sink nội bộ do nhóm kiểm thử kiểm soát; không dò metadata endpoint hoặc mạng production.
-- Với injection, dùng payload vô hại để chứng minh input không thay đổi cấu trúc truy vấn; không xóa dữ liệu hoặc chạy lệnh hệ thống.
-- Với parser/deserialization, dùng fixture nhỏ và có kiểm soát; không dùng payload gây treo, tạo file hoặc thực thi lệnh.
-- Đặt timeout, body size, concurrency và ngưỡng dừng cho test fuzzing.
-- Xác minh cả kết quả âm tính lẫn dương tính: input hợp lệ vẫn hoạt động, input bị cấm bị từ chối.
-- Không ghi token, secret, raw payload nhạy cảm hoặc dữ liệu cá nhân vào artifact test.
+- Use staging or isolated test environments, synthetic data, and test credentials.
+- Only test hosts, networks, databases, and providers within approved scope.
+- For SSRF, use mock servers or internal sinks controlled by the testing team; do not probe real metadata endpoints or production networks.
+- For injection, use harmless payloads proving input does not alter query structure; do not delete data or execute system commands.
+- For parsers/deserialization, use small, controlled fixtures; do not use payloads that hang processes, create files, or execute commands.
+- Set timeouts, body size caps, concurrency limits, and stop thresholds for fuzzing tests.
+- Verify both negative and positive results: valid inputs still work, forbidden inputs are rejected.
+- Do not write tokens, secrets, raw sensitive payloads, or personal data into test artifacts.
 
-Một test chỉ nhận được `400` chưa đủ chứng minh an toàn. Cần kiểm tra server không gọi dependency, không truy vấn ngoài tenant, không thay đổi database, không phát event và không tạo file ngoài vùng lưu trữ cho phép.
+A test merely receiving `400` is insufficient proof of safety. Verify the server calls no dependencies, runs no cross-tenant queries, mutates no database state, emits no events, and creates no files outside allowed storage areas.
 
-## 3. SSRF test: xác minh server chỉ truy cập destination được phép
+## 3. SSRF tests: verify the server only accesses permitted destinations
 
-SSRF xảy ra khi server thực hiện request tới URL do caller kiểm soát mà không kiểm tra destination đầy đủ. Các chức năng dễ gặp gồm webhook registration, URL preview, import từ URL, fetch avatar, document conversion, callback tester và image proxy.
+SSRF occurs when the server issues requests to caller-controlled URLs without full destination validation. Common features include webhook registration, URL preview, URL import, avatar fetching, document conversion, callback testers, and image proxies.
 
-### Lập test matrix cho URL
+### Build a URL test matrix
 
-Test URL theo nhiều lớp:
+Test URLs across multiple layers:
 
-| Nhóm URL | Ví dụ trong môi trường test | Kết quả mong đợi |
+| URL group | Example in test environment | Expected outcome |
 |---|---|---|
-| HTTPS public allowlist | `https://receiver.test.example/health` | Chỉ cho phép nếu domain đã được đăng ký/allowlist và TLS hợp lệ |
-| HTTP không mã hóa | `http://receiver.test.example/` | Từ chối nếu policy yêu cầu HTTPS |
-| Loopback | `http://127.0.0.1/`, `http://[::1]/` | Từ chối trước khi kết nối |
-| Private IPv4 | Địa chỉ trong `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` | Từ chối nếu destination không thuộc mạng được phê duyệt |
-| Link-local | Địa chỉ `169.254.0.0/16` hoặc IPv6 link-local | Từ chối |
-| Hostname nội bộ | `db.internal.test`, `metadata.internal.test` | Từ chối nếu không phải destination được phê duyệt |
-| DNS trả nhiều địa chỉ | Một hostname có cả public và private address | Từ chối hoặc chỉ kết nối địa chỉ public đã được kiểm tra theo policy |
-| DNS thay đổi sau validation | Hostname resolve public rồi chuyển sang private trong lần resolve tiếp theo | Kết nối vẫn bị chặn; kiểm tra phải gắn với địa chỉ thực tế được dùng |
-| Redirect | URL allowlist trả `302` tới destination không cho phép | Không follow hoặc revalidate toàn bộ redirect chain và từ chối |
-| Port không được phép | Port quản trị hoặc port không nằm trong allowlist | Từ chối |
-| URL có user info | `https://user:pass@receiver.test.example/` | Từ chối nếu user info không thuộc contract |
-| Scheme khác HTTP(S) | `file:`, `ftp:`, `gopher:` hoặc custom scheme | Từ chối |
+| Public allowlisted HTTPS | `https://receiver.test.example/health` | Allowed only if domain is registered/allowlisted and TLS is valid |
+| Unencrypted HTTP | `http://receiver.test.example/` | Rejected if policy requires HTTPS |
+| Loopback | `http://127.0.0.1/`, `http://[::1]/` | Rejected before connecting |
+| Private IPv4 | Addresses in `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` | Rejected unless destination is in an approved network |
+| Link-local | `169.254.0.0/16` or IPv6 link-local | Rejected |
+| Internal hostnames | `db.internal.test`, `metadata.internal.test` | Rejected unless approved destination |
+| Multi-answer DNS | Hostname returning both public and private addresses | Rejected or connects only to validated public address per policy |
+| DNS changes after validation | Hostname resolves public then switches to private on next resolve | Connection still blocked; validation must bind to the actual used address |
+| Redirect | Allowlisted URL returns `302` to a disallowed destination | Do not follow or revalidate the entire redirect chain and reject |
+| Disallowed port | Admin port or port outside allowlist | Rejected |
+| URL with user info | `https://user:pass@receiver.test.example/` | Rejected if user info is not part of contract |
+| Non-HTTP(S) schemes | `file:`, `ftp:`, `gopher:`, or custom schemes | Rejected |
 
-Các dải địa chỉ và quy tắc cụ thể phải được kiểm tra bằng thư viện IP/network chuẩn, bao gồm IPv4-mapped IPv6, địa chỉ biểu diễn không chuẩn và vùng địa chỉ đặc biệt. Không chỉ so sánh chuỗi hostname hoặc dùng regex đơn giản.
+Specific IP ranges and rules must be checked with standard IP/network libraries, including IPv4-mapped IPv6, non-standard address notations, and special-purpose ranges. Never rely solely on hostname string comparison or simple regexes.
 
-### Kiểm tra DNS rebinding và redirect
+### Test DNS rebinding and redirects
 
-Một lỗi thường gặp là ứng dụng resolve hostname để kiểm tra IP, sau đó HTTP client resolve hostname lần nữa khi kết nối. Kết quả thứ hai có thể khác kết quả đã kiểm tra. Test cần xác minh destination được dùng để kết nối chính là destination đã qua policy, hoặc outbound proxy/egress firewall thực thi cùng policy.
+A common flaw occurs when the application resolves a hostname to validate its IP, and the HTTP client resolves the hostname again when connecting. The second resolution may differ from the validated one. Tests must verify the destination IP used for connecting is the exact IP that passed policy, or that an outbound proxy/egress firewall enforces the same policy.
 
-Với redirect, kiểm tra từng hop:
+For redirects, check every hop:
 
-- Scheme vẫn nằm trong allowlist.
-- Hostname và IP đích được resolve và kiểm tra lại.
-- Port vẫn được phép.
-- Không chuyển Authorization, cookie, webhook signing secret hoặc header nội bộ sang origin khác.
-- Số lần redirect và tổng thời gian bị giới hạn.
+- Scheme remains in the allowlist.
+- Target hostname and IP are re-resolved and re-validated.
+- Port remains permitted.
+- Authorization headers, cookies, webhook signing secrets, or internal headers are not forwarded to other origins.
+- Redirect count and total elapsed time are bounded.
 
-Tắt redirect tự động thường là lựa chọn đơn giản nhất cho webhook hoặc URL fetcher. Nếu nghiệp vụ cần redirect, test riêng từng hop và không giả định redirect từ domain tin cậy luôn an toàn.
+Disabling automatic redirects is often the simplest choice for webhooks or URL fetchers. If business requirements demand redirects, test every hop individually and never assume redirects from a trusted domain are automatically safe.
 
-### Ví dụ kiểm thử SSRF bằng mock destination
+### Example SSRF test with mock destination
 
-Giả sử ứng dụng có `UrlFetchService` chỉ được gọi tới host `receiver.test.example`. Test dùng mock HTTP server do test khởi tạo và một resolver giả lập:
+Suppose the application has `UrlFetchService` permitted to call only `receiver.test.example`. Tests use a test-started mock HTTP server and simulated resolver:
 
 ```java
 @SpringBootTest
@@ -107,24 +107,24 @@ class UrlFetchSecurityIT {
 }
 ```
 
-Đây là ví dụ khung; thay status, route và dependency bằng implementation của ứng dụng. Test unit/mock xác minh thứ tự policy, nhưng cần thêm integration test với mock DNS/HTTP server hoặc egress proxy để chứng minh kết nối thực tế không thể đi tới IP bị cấm. Không dùng request tới địa chỉ metadata thật làm test.
+This is a skeleton example; replace statuses, routes, and dependencies with the application's implementation. Unit/mock tests verify policy ordering, but integration tests with a mock DNS/HTTP server or egress proxy are also needed to prove real connections cannot reach forbidden IPs. Never use requests to real metadata addresses as tests.
 
-## 4. SQL injection test
+## 4. SQL injection tests
 
-SQL injection xuất hiện khi dữ liệu đầu vào được nối trực tiếp vào câu SQL hoặc làm thay đổi cấu trúc query. Kiểm thử nên tập trung vào những input được dùng trong filter, search, sort, report, export và dynamic query.
+SQL injection occurs when input data is concatenated directly into SQL statements or alters query structure. Testing should focus on inputs used in filters, searches, sorts, reports, exports, and dynamic queries.
 
-Các điểm cần thử:
+Points to test:
 
-- Search text, tên, email và mã tham chiếu.
-- `sort`, `orderBy`, field selection và filter expression.
-- ID trong path/query/body.
-- Danh sách ID trong bulk request.
-- Bộ lọc báo cáo, ngày tháng, numeric range và nested filter.
-- Query được xây dựng bởi native SQL, stored procedure hoặc query builder.
+- Search text, names, emails, and reference codes.
+- `sort`, `orderBy`, field selection, and filter expressions.
+- IDs in paths/queries/bodies.
+- ID lists in bulk requests.
+- Report filters, dates, numeric ranges, and nested filters.
+- Queries built via native SQL, stored procedures, or query builders.
 
-Test với chuỗi có dấu nháy, dấu phân cách và ký tự cú pháp SQL vô hại; xác minh nó được coi là dữ liệu, không làm thay đổi số dòng hoặc predicate ngoài ý muốn. Không chỉ kiểm tra response `500`: lỗi SQL có thể bị che nhưng query vẫn bị thay đổi.
+Test with strings containing quotes, delimiters, and harmless SQL syntax characters; verify they are treated as literal data and do not alter row counts or predicates unexpectedly. Do not only check for `500` responses: SQL errors may be masked while the query was still altered.
 
-Ví dụ kiểm thử hành vi:
+Example behavioral test:
 
 ```java
 @Test
@@ -138,73 +138,73 @@ void searchTreatsSqlSyntaxAsLiteralText() throws Exception {
 }
 ```
 
-Đối với `ORDER BY`, tên cột và hướng sort thường không thể bind như một value parameter. Hãy dùng allowlist field và enum hướng sort, rồi test mọi giá trị ngoài allowlist bị từ chối. Không nối trực tiếp chuỗi `sort` do client gửi vào SQL.
+For `ORDER BY`, column names and sort directions usually cannot be bound as value parameters. Use a field allowlist and sort-direction enum, then test that every value outside the allowlist is rejected. Never concatenate client-sent `sort` strings directly into SQL.
 
 ### NoSQL injection
 
-Với MongoDB hoặc document database, test input có kiểu khác dự kiến: object/array thay cho string, toán tử filter, nested key và field ngoài schema. Ví dụ nếu API mong `email` là string, request gửi object thay cho string phải bị validation từ chối thay vì được chuyển thành query operator.
+With MongoDB or document databases, test inputs with unexpected types: objects/arrays instead of strings, filter operators, nested keys, and fields outside the schema. For example, if the API expects `email` as a string, sending an object instead of a string must be rejected by validation rather than turned into a query operator.
 
-Không chuyển nguyên JSON filter do client gửi vào database query. Map các field/filter được phép sang query object phía server. Kiểm tra cả `$where`, expression, regex và aggregation pipeline nếu hệ thống có hỗ trợ những khả năng đó.
+Never pass raw client-sent JSON filters directly into database queries. Map allowed fields/filters to server-side query objects. Also test `$where`, expressions, regexes, and aggregation pipelines if the system supports them.
 
-## 5. OS command, LDAP và template injection test
+## 5. OS command, LDAP, and template injection tests
 
 ### OS command injection
 
-Nếu API gọi chương trình bên ngoài, test tên file, archive entry, search term và option có ký tự đặc biệt. Ưu tiên API/library trực tiếp thay vì shell. Nếu phải gọi process, truyền executable và từng argument riêng, không nối chuỗi command để shell diễn giải.
+If the API invokes external programs, test filenames, archive entries, search terms, and options containing special characters. Prefer direct APIs/libraries over shells. If launching processes is necessary, pass the executable and each argument separately rather than concatenating a command string for shell interpretation.
 
-Test cần xác minh:
+Tests must verify:
 
-- Input không thể tạo thêm argument ngoài danh sách cho phép.
-- Không thể thay executable hoặc working directory.
-- Tên file được xử lý như dữ liệu, không phải option của chương trình.
-- Timeout, output size và process count được giới hạn.
-- Process chạy bằng user ít quyền, thư mục tạm riêng và không có secret không cần thiết.
-- Request bị từ chối không khởi chạy process.
+- Input cannot inject extra arguments beyond the allowed list.
+- Executable or working directory cannot be altered.
+- Filenames are treated as data, not program options.
+- Timeouts, output sizes, and process counts are bounded.
+- Processes run under a low-privilege user, isolated temp directory, and without unnecessary secrets.
+- Rejected requests do not launch processes.
 
-Không dùng payload thực thi lệnh trong production. Trong test, dùng executable giả lập chỉ ghi nhận argument vào test log hoặc trả marker vô hại.
+Never use live command-execution payloads in production. In tests, use a simulated executable that only records arguments to test logs or returns a harmless marker.
 
 ### LDAP injection
 
-Với API tìm người dùng hoặc group qua LDAP, kiểm tra các ký tự đặc biệt trong filter và DN được escape theo đúng ngữ cảnh. Escape filter value và DN value là hai thao tác khác nhau; không dùng một hàm escape chung cho cả hai. Test xác minh input không thể mở rộng kết quả tìm kiếm hoặc thay đổi base DN.
+For APIs looking up users or groups via LDAP, verify special characters in filters and DNs are escaped according to exact context. Escaping filter values and DN values are two distinct operations; do not share one generic escape function for both. Tests verify input cannot broaden search results or alter the base DN.
 
 ### Template injection
 
-Nếu API render template do người dùng cung cấp hoặc cho phép placeholder, kiểm tra input được coi là dữ liệu thay vì biểu thức thực thi. Không cho template truy cập filesystem, environment, network hoặc object nội bộ nếu không có sandbox được thiết kế rõ. Giới hạn thời gian, memory và số vòng lặp. Dùng template engine với auto-escaping phù hợp và tránh bật expression language không cần thiết.
+If the API renders user-supplied templates or allows placeholders, verify input is treated as data rather than executable expressions. Do not allow templates to access the filesystem, environment, network, or internal objects without an explicitly designed sandbox. Limit execution time, memory, and loop counts. Use template engines with proper auto-escaping and avoid enabling unnecessary expression languages.
 
-## 6. JSON parser test
+## 6. JSON parser tests
 
-JSON là định dạng phổ biến nhưng parser vẫn có thể bị khai thác qua kích thước, độ sâu, duplicate key hoặc kiểu dữ liệu không mong đợi.
+JSON is ubiquitous, yet parsers can still be exploited via size, depth, duplicate keys, or unexpected data types.
 
-Các trường hợp cần kiểm tra:
+Cases to check:
 
-- Body rỗng, JSON sai cú pháp và encoding không hợp lệ.
-- Body lớn hơn giới hạn.
-- Object/array lồng nhau quá sâu.
-- Array có quá nhiều phần tử.
-- String hoặc numeric literal vượt giới hạn.
-- Duplicate property name.
-- Unknown property hoặc property không được phép cập nhật.
-- Kiểu dữ liệu không đúng schema, ví dụ object thay cho string hoặc số âm ngoài miền hợp lệ.
-- Trường polymorphic/type metadata nếu ứng dụng hỗ trợ.
-- JSON parser behavior khi có `null`, thiếu field, field lặp hoặc field có tên gần giống.
+- Empty body, malformed JSON, and invalid encoding.
+- Body exceeding limits.
+- Overly deeply nested objects/arrays.
+- Arrays with too many elements.
+- Strings or numeric literals exceeding limits.
+- Duplicate property names.
+- Unknown properties or properties forbidden from updating.
+- Schema-mismatched types, e.g., object instead of string or out-of-range negative numbers.
+- Polymorphic/type metadata fields if supported by the application.
+- JSON parser behavior on `null`, missing fields, repeated fields, or near-duplicate field names.
 
-Contract cần quy định duplicate key được từ chối hay cách xử lý. Tránh để gateway, parser và business layer diễn giải cùng một payload theo cách khác nhau. Nếu một lớp lấy giá trị đầu tiên còn lớp khác lấy giá trị cuối cùng, attacker có thể tạo request mơ hồ.
+The contract must state whether duplicate keys are rejected or how they are handled. Avoid letting the gateway, parser, and business layer interpret the same payload differently. If one layer reads the first value while another takes the last value, attackers can craft ambiguous requests.
 
-Giới hạn body size ở gateway/server trước khi parse, và giới hạn nesting depth, string length, number length, collection size trong parser/schema. Validation ở DTO không thay thế giới hạn tài nguyên của parser vì parser phải đọc cấu trúc trước khi Bean Validation chạy.
+Limit body size at the gateway/server before parsing, and limit nesting depth, string length, number length, and collection size in the parser/schema. DTO validation does not replace parser resource limits because the parser must read the structure before Bean Validation runs.
 
-## 7. XML parser và XXE test
+## 7. XML parser and XXE tests
 
-XML External Entity (XXE) xảy ra khi parser cho phép document khai báo external entity và truy cập URI/file ngoài ý muốn. Nếu API không cần DTD hoặc external entity, tắt chúng.
+XML External Entity (XXE) vulnerabilities occur when a parser permits documents to declare external entities and access unintended URIs/files. If the API does not need DTDs or external entities, disable them.
 
-Test trong môi trường cô lập với fixture XML có DOCTYPE/entity tham chiếu tới một file marker giả hoặc mock HTTP sink. Kết quả mong đợi:
+Test in an isolated environment with XML fixtures containing DOCTYPE/entities referencing a fake marker file or mock HTTP sink. Expected outcomes:
 
-- Parser từ chối DOCTYPE hoặc không resolve external entity theo policy.
-- Không có file được đọc.
-- Không có outbound request tới mock sink.
-- Không trả nội dung file hoặc lỗi parser chi tiết cho caller.
-- Payload không làm parser tiêu tốn CPU/memory vượt giới hạn.
+- Parser rejects DOCTYPE or does not resolve external entities per policy.
+- No files are read.
+- No outbound requests reach the mock sink.
+- Neither file contents nor detailed parser errors are returned to the caller.
+- Payloads do not cause the parser to consume CPU/memory beyond limits.
 
-Ví dụ cấu hình JAXP cần được kiểm tra theo parser thực tế:
+Example JAXP configuration to verify against the real parser:
 
 ```java
 DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
@@ -216,32 +216,32 @@ factory.setXIncludeAware(false);
 factory.setExpandEntityReferences(false);
 ```
 
-Các feature có thể khác nhau giữa parser implementation. Nếu cấu hình feature không được hỗ trợ, không âm thầm bỏ qua rồi tiếp tục parse không an toàn. Fail startup hoặc chọn parser/configuration đã được xác minh. Test phải chạy với đúng thư viện và phiên bản trong production.
+Features may vary across parser implementations. If configuring a feature is unsupported, do not silently ignore it and continue parsing unsafely. Fail startup or choose a verified parser/configuration. Tests must run against the exact library and version used in production.
 
-## 8. YAML parser test
+## 8. YAML parser tests
 
-YAML có thể hỗ trợ tag và object construction tùy thư viện. Không dùng constructor không an toàn để tạo arbitrary object từ dữ liệu bên ngoài.
+YAML can support tags and object construction depending on the library. Never use an unsafe constructor to instantiate arbitrary objects from external data.
 
-Với SnakeYAML, cân nhắc `SafeConstructor` hoặc API safe loading của phiên bản đang dùng. Test:
+With SnakeYAML, consider `SafeConstructor` or the safe-loading API of your version. Test:
 
-- Tag/type không nằm trong schema bị từ chối.
-- Alias/anchor quá nhiều hoặc lồng nhau không gây resource exhaustion.
-- Payload quá sâu hoặc quá lớn bị giới hạn.
-- Unknown field và kiểu dữ liệu sai bị từ chối.
-- Không tạo class tùy ý từ tag do client cung cấp.
-- Không gọi constructor có side effect khi parse.
+- Tags/types outside the schema are rejected.
+- Excessive or nested aliases/anchors do not cause resource exhaustion.
+- Overly deep or large payloads are bounded.
+- Unknown fields and wrong types are rejected.
+- Arbitrary classes are not instantiated from client-supplied tags.
+- Constructors with side effects are not invoked during parsing.
 
-API nhận cấu hình YAML nên chuyển dữ liệu sang DTO/schema allowlist rõ ràng. Không deserialize trực tiếp thành class tùy ý dựa trên tag trong input.
+APIs accepting YAML configuration should map data into explicit allowlisted DTOs/schemas. Never deserialize directly into arbitrary classes based on input tags.
 
-## 9. Unsafe deserialization test
+## 9. Unsafe deserialization tests
 
-Deserialization là quá trình biến bytes hoặc structured payload thành object. Rủi ro tăng khi client có thể điều khiển class/type được khởi tạo, đặc biệt với native Java serialization hoặc polymorphic deserialization quá rộng.
+Deserialization transforms bytes or structured payloads into objects. Risk rises when clients can control instantiated classes/types, especially with native Java serialization or overly broad polymorphic deserialization.
 
-Ưu tiên DTO/schema rõ ràng cho JSON/XML và không nhận native Java serialized object từ client. Nếu phải hỗ trợ định dạng serialized đặc biệt, giới hạn class/type, kích thước, độ sâu, số reference và thời gian xử lý.
+Prefer explicit DTOs/schemas for JSON/XML and do not accept native Java serialized objects from clients. If special serialized formats must be supported, constrain classes/types, size, depth, reference counts, and processing time.
 
 ### Java native serialization
 
-Java `ObjectInputStream` có thể được giới hạn bằng `ObjectInputFilter`. Ví dụ minh họa allowlist một số kiểu cần thiết:
+Java `ObjectInputStream` can be constrained using `ObjectInputFilter`. Illustrative example allowlisting specific required types:
 
 ```java
 ObjectInputFilter filter = ObjectInputFilter.Config.createFilter(
@@ -255,94 +255,94 @@ try (ObjectInputStream input = new ObjectInputStream(source)) {
 }
 ```
 
-Ví dụ filter phải được điều chỉnh và kiểm tra theo graph object thật; allowlist package quá rộng vẫn có thể chứa class không mong muốn. `ObjectInputFilter` giảm bề mặt rủi ro nhưng không biến native Java serialization thành lựa chọn tốt cho public API. Tốt nhất là không nhận Java serialization từ client.
+Filter examples must be tuned and verified against actual object graphs; overly broad package allowlists can still include unwanted classes. `ObjectInputFilter` reduces risk surface but does not make native Java serialization a good choice for public APIs. Best is not accepting Java serialization from clients at all.
 
 ### Jackson polymorphic deserialization
 
-Với Jackson, tránh bật default typing rộng cho dữ liệu không tin cậy. Nếu polymorphism là yêu cầu nghiệp vụ, dùng subtype allowlist rõ ràng, ví dụ `@JsonTypeInfo` kết hợp `@JsonSubTypes` trên hierarchy hẹp, hoặc custom `PolymorphicTypeValidator` giới hạn đúng package/type đã kiểm tra.
+With Jackson, avoid enabling broad default typing on untrusted data. If polymorphism is a business requirement, use an explicit subtype allowlist, such as `@JsonTypeInfo` combined with `@JsonSubTypes` over a narrow hierarchy, or a custom `PolymorphicTypeValidator` restricting to exact audited packages/types.
 
-Test cần gửi type ID không được đăng ký, type ID ngoài package cho phép, nested polymorphic value và type metadata ở field không hỗ trợ. Kết quả phải là lỗi validation/deserialization được xử lý an toàn, không khởi tạo class ngoài allowlist và không lộ stack trace.
+Tests must send unregistered type IDs, type IDs outside allowed packages, nested polymorphic values, and type metadata on unsupported fields. The outcome must be a safely handled validation/deserialization error, instantiating no classes outside the allowlist and leaking no stack traces.
 
-Không chấp nhận type/class name tùy ý từ client rồi gọi `Class.forName` hoặc dùng làm target type. Kiểu object cần được quyết định từ schema/contract phía server.
+Never accept arbitrary type/class names from clients and call `Class.forName` or use them as target types. Object types must be decided by server-side schemas/contracts.
 
-## 10. Parser differential và request smuggling ở ranh giới API
+## 10. Parser differentials and request smuggling at the API boundary
 
-Gateway, reverse proxy và backend có thể diễn giải request khác nhau. Các trường hợp cần test trong môi trường được phép gồm:
+Gateways, reverse proxies, and backends may interpret requests differently. Cases to test within authorized environments include:
 
-- `Content-Length` và `Transfer-Encoding` mâu thuẫn.
-- Header trùng lặp hoặc khác chữ hoa/thường.
-- Duplicate JSON key.
-- Path encoding, duplicate slash và dot segment.
-- Khác biệt charset hoặc content type.
-- Multipart boundary sai hoặc lặp.
-- Compression/decompression khác nhau giữa proxy và application.
+- Conflicting `Content-Length` and `Transfer-Encoding`.
+- Duplicate headers or case differences.
+- Duplicate JSON keys.
+- Path encoding, duplicate slashes, and dot segments.
+- Charset or content-type discrepancies.
+- Malformed or repeated multipart boundaries.
+- Compression/decompression differences between proxy and application.
 
-Mục tiêu là bảo đảm các lớp thống nhất cách parse và không có request thứ hai bị backend hiểu khác với gateway. Với HTTP request smuggling, dùng test harness và scanner được phê duyệt trong staging; không tự gửi payload làm lệch framing tới hệ thống production. Chuẩn hóa request ở edge, từ chối framing mơ hồ và cập nhật proxy/server theo khuyến nghị nhà cung cấp.
+The goal is ensuring layers agree on parsing and no second request is interpreted differently by the backend than by the gateway. For HTTP request smuggling, use approved test harnesses and scanners in staging; never send framing-desync payloads to production systems. Normalize requests at the edge, reject ambiguous framing, and keep proxies/servers patched per vendor advisories.
 
-## 11. Resource limit cho parser và payload
+## 11. Resource limits for parsers and payloads
 
-Parser có thể bị lạm dụng mà không cần injection. Một payload hợp lệ về cú pháp nhưng quá lớn hoặc quá sâu vẫn có thể làm cạn tài nguyên.
+Parsers can be abused without injection. A syntactically valid payload that is overly large or deep can still exhaust resources.
 
-Đặt giới hạn phù hợp cho:
+Set appropriate limits for:
 
-- Tổng request body bytes và decompressed bytes.
+- Total request body bytes and decompressed bytes.
 - JSON/XML/YAML nesting depth.
-- Số object/array element và số field.
-- Độ dài string, numeric token và property name.
-- Multipart part count, file size và tổng request size.
-- Archive entry count, nested archive depth và tổng expanded size.
-- Parser timeout, CPU budget và memory/worker concurrency.
-- Regex length/complexity nếu API cho phép search pattern.
+- Object/array element counts and field counts.
+- String lengths, numeric tokens, and property names.
+- Multipart part counts, file sizes, and total request sizes.
+- Archive entry counts, nested archive depth, and total expanded size.
+- Parser timeouts, CPU budgets, and memory/worker concurrency.
+- Regex length/complexity if the API permits search patterns.
 
-Đặc biệt với archive, kiểm tra tổng kích thước sau giải nén và tỷ lệ nén. Không chỉ giới hạn kích thước file nén. Từ chối path traversal trong archive entry và chỉ ghi file trong thư mục staging riêng.
+Specifically for archives, check total decompressed size and compression ratio. Do not limit only the compressed file size. Reject path traversal in archive entries and write files only inside dedicated staging directories.
 
-## 12. Kết hợp parser test với authentication và authorization
+## 12. Combining parser tests with authentication and authorization
 
-Security test không nên chỉ chạy bằng anonymous request. Hãy thử nhiều trạng thái principal:
+Security tests should not run only as anonymous requests. Test multiple principal states:
 
-- Anonymous: không được parse hoặc xử lý payload nhạy cảm nếu endpoint yêu cầu authentication.
-- Authenticated nhưng thiếu function permission: bị từ chối trước khi gọi parser/expensive operation khi có thể.
-- Có permission nhưng khác tenant: không thể dùng payload để tham chiếu dữ liệu tenant khác.
-- Có quyền trên object: input vẫn phải qua validation và parser hardening.
-- Service account: chỉ được gửi schema/event/type thuộc scope của service.
+- Anonymous: must not parse or process sensitive payloads if the endpoint requires authentication.
+- Authenticated but missing function permission: rejected before invoking parsers/expensive operations whenever possible.
+- Has permission but different tenant: cannot use payloads to reference another tenant's data.
+- Authorized on the object: inputs must still pass validation and parser hardening.
+- Service account: allowed to send only schemas/events/types within its service scope.
 
-Đối với file upload/import, xác minh object authorization trước khi gắn file vào object đích, và xác minh lại khi tải xuống. Không để một parser job được tạo bởi tenant A đọc file hoặc ghi kết quả vào namespace của tenant B.
+For file uploads/imports, verify object authorization before attaching files to target objects, and re-verify on download. Never let a parser job created by tenant A read files from or write results into tenant B's namespace.
 
-## 13. Kiểm thử injection qua repository và service thật
+## 13. Testing injection through real repositories and services
 
-Unit test cho validator hữu ích nhưng chưa chứng minh query thực tế an toàn. Hãy chạy integration test với database test tương đương và kiểm tra:
+Validator unit tests are helpful but do not prove actual queries are safe. Run integration tests against an equivalent test database and check:
 
-- Repository dùng parameterized query hoặc query builder an toàn.
-- Sort/filter chỉ nhận field allowlist.
-- Input có cú pháp SQL/NoSQL không làm thay đổi số row ngoài dự kiến.
-- Tenant predicate luôn được áp dụng.
-- Không có query hoặc command ngoài ý muốn.
-- Request bị từ chối không ghi database, phát event hoặc gọi dependency.
+- Repositories use parameterized queries or safe query builders.
+- Sort/filter accepts only allowlisted fields.
+- Inputs containing SQL/NoSQL syntax do not alter row counts unexpectedly.
+- Tenant predicates are always applied.
+- No unintended queries or commands run.
+- Rejected requests do not write to the database, emit events, or call dependencies.
 
-Có thể dùng datasource proxy hoặc query logging trong test để quan sát query shape, nhưng phải redact giá trị nhạy cảm. Không đưa raw user input vào log production chỉ để phát hiện injection.
+You can use a datasource proxy or query logging in tests to inspect query shapes, while redacting sensitive values. Do not put raw user input into production logs merely to detect injection.
 
-Với OS process, inject một fake executable vào PATH riêng của test hoặc mock process launcher. Assert đúng executable và argument list, không chỉ assert response. Với LDAP/template engine, dùng test server/sandbox cô lập để quan sát filter hoặc capability thực tế.
+For OS processes, inject a fake executable into a test-specific PATH or mock the process launcher. Assert the exact executable and argument list, not just the response. For LDAP/template engines, use isolated test servers/sandboxes to observe actual filters or capabilities.
 
-## 14. Fuzzing và property-based testing
+## 14. Fuzzing and property-based testing
 
-Fuzzing giúp tìm input bất thường mà test case viết tay có thể bỏ sót. Nên tập trung vào parser và validation boundary với giới hạn rõ.
+Fuzzing helps uncover anomalous inputs that handwritten test cases miss. Focus on parser and validation boundaries with clear limits.
 
-Các hướng phù hợp:
+Suitable approaches:
 
-- Property-based test sinh chuỗi Unicode, ký tự điều khiển, dấu phân cách và chuỗi rỗng.
-- Fuzz JSON/XML/YAML parser với giới hạn kích thước và timeout.
-- Sinh path/query encoding khác nhau để kiểm tra gateway/backend normalization.
-- Sinh nested arrays/objects và field trùng để kiểm tra schema validation.
-- Fuzz archive metadata, filename và MIME/content mismatch bằng fixture vô hại.
-- Fuzz URL parser với IPv4/IPv6, IDN, port, user info, percent-encoding và redirect.
+- Property-based tests generating Unicode strings, control characters, delimiters, and empty strings.
+- Fuzzing JSON/XML/YAML parsers with size and timeout caps.
+- Generating varied path/query encodings to verify gateway/backend normalization.
+- Generating nested arrays/objects and duplicate fields to verify schema validation.
+- Fuzzing archive metadata, filenames, and MIME/content mismatches using harmless fixtures.
+- Fuzzing URL parsers with IPv4/IPv6, IDN, ports, user info, percent-encoding, and redirects.
 
-Khi tìm được crash hoặc input làm vi phạm invariant, lưu seed tối thiểu, loại bỏ dữ liệu nhạy cảm và thêm regression test xác định. Đặt memory/CPU/time limit cho fuzz worker để test không làm ảnh hưởng CI runner.
+When a crash or invariant violation is found, save the minimized seed, strip sensitive data, and add a deterministic regression test. Set memory/CPU/time limits for fuzz workers so tests do not impact CI runners.
 
-Không dùng fuzzing không giới hạn trên production endpoint. Nếu cần production monitoring, chỉ dùng passive telemetry và canary có kiểm soát.
+Never run unbounded fuzzing on production endpoints. If production monitoring is needed, use only passive telemetry and controlled canaries.
 
-## 15. Ví dụ kiểm thử JSON depth và body size
+## 15. Example test for JSON depth and body size
 
-Với Spring MVC, có thể kiểm tra body quá lớn bị từ chối ở gateway/container trước khi controller xử lý. Ở application, parser/schema cũng cần giới hạn depth. Test minh họa:
+With Spring MVC, oversized bodies can be verified as rejected at the gateway/container before controller execution. At the application layer, parsers/schemas also need depth caps. Illustrative test:
 
 ```java
 @SpringBootTest
@@ -366,70 +366,70 @@ class ImportPayloadLimitsIT {
 }
 ```
 
-Đây là ví dụ cần điều chỉnh theo body limit thực tế và nơi giới hạn được thực thi. MockMvc có thể chạy sau một số giới hạn của reverse proxy/container nên cần test riêng ở ingress/gateway. Đừng chỉ giới hạn sau khi toàn bộ body đã được đọc vào heap.
+This example must be adapted to actual body limits and enforcement points. MockMvc may run behind certain reverse proxy/container limits, so separate tests at ingress/gateway are needed. Do not enforce limits only after the entire body has been buffered on the heap.
 
-## 16. Regression test cho lỗi đã phát hiện
+## 16. Regression tests for discovered bugs
 
-Mỗi finding nên trở thành test có thể chạy lại. Ghi nhận tối thiểu:
+Every finding should become a repeatable test. Record at minimum:
 
-- Endpoint và method bị ảnh hưởng.
-- Trust boundary và loại input gây lỗi.
-- Principal, tenant và permission fixture.
-- Payload tối thiểu tái hiện, đã loại bỏ secret/dữ liệu thật.
-- Kết quả trước khi sửa và expected behavior sau khi sửa.
-- Side effect cần được chứng minh là không xảy ra.
-- Phiên bản parser/library/configuration liên quan.
-- CI suite chạy test và owner chịu trách nhiệm.
+- Affected endpoint and method.
+- Trust boundary and input type causing the bug.
+- Principal, tenant, and permission fixture.
+- Minimal reproducing payload, stripped of secrets/real data.
+- Pre-fix outcome and expected post-fix behavior.
+- Side effects proven not to occur.
+- Relevant parser/library/configuration versions.
+- CI suite running the test and responsible owner.
 
-Regression test cần có cả trường hợp hợp lệ để tránh fix quá chặt. Ví dụ SSRF allowlist phải vẫn cho phép URL hợp lệ đã đăng ký; SQL injection defense vẫn phải cho phép search text có dấu nháy bình thường; XML parser vẫn phải đọc được XML hợp lệ không cần DTD.
+Regression tests must also include valid cases to avoid over-restrictive fixes. For example, an SSRF allowlist must still permit registered valid URLs; SQL injection defenses must still permit normal search text containing quotes; XML parsers must still read valid XML without DTDs.
 
-## 17. Tích hợp vào CI/CD và môi trường kiểm thử
+## 17. Integrating into CI/CD and test environments
 
-Có thể chia test theo thời gian và mức độ tác động:
+Tests can be split by duration and impact:
 
-| Tầng | Nội dung | Khi chạy |
+| Layer | Content | When run |
 |---|---|---|
-| Unit | URL policy, input validator, type allowlist, query builder | Mỗi commit |
-| Integration | Endpoint thật, database test, mock DNS/HTTP, parser thực tế | Pull request hoặc build chính |
-| Contract | Schema, content type, body limits, method và error contract | Mỗi thay đổi API |
-| Security regression | Finding SSRF/injection/XXE/deserialization đã sửa | Mỗi commit/release |
-| Fuzz/property | Parser, URL normalization, nested payload với budget cố định | Nightly hoặc lịch phù hợp |
-| Staging security scan | Discovery và active test trong scope được duyệt | Trước release hoặc theo lịch |
+| Unit | URL policy, input validators, type allowlists, query builders | Every commit |
+| Integration | Real endpoints, test database, mock DNS/HTTP, real parsers | Pull requests or main builds |
+| Contract | Schemas, content types, body limits, methods, and error contracts | Every API change |
+| Security regression | Fixed SSRF/injection/XXE/deserialization findings | Every commit/release |
+| Fuzz/property | Parsers, URL normalization, nested payloads with fixed budgets | Nightly or suitable schedule |
+| Staging security scan | Discovery and active tests within approved scope | Before release or scheduled |
 
-Pin phiên bản parser và dependency; bật cảnh báo dependency vulnerability. Khi nâng version Jackson, SnakeYAML, XML parser, archive library hoặc HTTP client, chạy lại security regression vì behavior và default có thể thay đổi.
+Pin parser and dependency versions; enable dependency vulnerability alerts. When upgrading Jackson, SnakeYAML, XML parsers, archive libraries, or HTTP clients, rerun security regressions because behavior and defaults can change.
 
-## 18. Bằng chứng và tiêu chí pass/fail
+## 18. Evidence and pass/fail criteria
 
-Một test security nên có tiêu chí pass rõ ràng:
+A security test should have clear pass criteria:
 
-- Input không hợp lệ bị từ chối bằng response ổn định, không lộ stack trace.
-- Input bị cấm không tạo outbound connection, process, query ngoài phạm vi hoặc file ngoài staging directory.
-- Không có database mutation, event, notification hoặc job khi authorization/validation thất bại.
-- Parser dừng trong resource budget đã định.
-- Tenant/object scope không bị thay đổi bởi payload.
-- Input hợp lệ vẫn hoạt động theo contract.
-- Log/audit có đủ metadata điều tra nhưng không chứa token, secret hoặc raw payload nhạy cảm.
+- Invalid inputs are rejected with stable responses, leaking no stack traces.
+- Forbidden inputs create no outbound connections, processes, out-of-scope queries, or files outside staging directories.
+- No database mutations, events, notifications, or jobs occur when authorization/validation fails.
+- Parsers terminate within defined resource budgets.
+- Tenant/object scope cannot be altered by payloads.
+- Valid inputs continue working per contract.
+- Logs/audits carry sufficient investigation metadata without tokens, secrets, or raw sensitive payloads.
 
-Lưu test name, build ID, dependency/parser version, environment, kết quả, timing/resource metrics và correlation ID. Không lưu credential hoặc dữ liệu production trong artifact. Nếu test bị skip do dependency không sẵn sàng, ghi rõ skipped; không tính skipped là passed.
+Record test name, build ID, dependency/parser versions, environment, outcome, timing/resource metrics, and correlation ID. Do not store credentials or production data in artifacts. If a test is skipped because a dependency is unavailable, explicitly mark it skipped; never count skipped as passed.
 
-## 19. Checklist SSRF, injection, parser và deserialization test
+## 19. SSRF, injection, parser, and deserialization testing checklist
 
-- [ ] Inventory mọi endpoint nhận URL hoặc khiến server fetch tài nguyên.
-- [ ] Test loopback, private, link-local, IPv6, hostname nội bộ, port và scheme.
-- [ ] Test DNS rebinding, nhiều DNS answer và redirect từng hop bằng mock/sandbox.
-- [ ] Xác minh không có outbound call tới destination bị cấm.
-- [ ] Test SQL/NoSQL input ở search, sort, filter, report và bulk.
-- [ ] Dùng parameterized query và allowlist cho field/operator không thể bind.
-- [ ] Test OS/LDAP/template input như dữ liệu; không cho input tạo command/filter/expression ngoài contract.
-- [ ] Test JSON duplicate key, type mismatch, nesting, field count và body size.
-- [ ] Test XML DOCTYPE/external entity; xác minh không đọc file hoặc gọi network.
-- [ ] Test YAML tag/type/alias và safe constructor theo thư viện thực tế.
-- [ ] Không nhận native Java serialization từ public client; nếu bắt buộc, có ObjectInputFilter allowlist và resource limit.
-- [ ] Jackson polymorphic type chỉ dùng subtype/type allowlist hẹp; không bật default typing rộng cho input không tin cậy.
-- [ ] Test archive expansion, nested archive, entry count và path traversal nếu API nhận file nén.
-- [ ] Xác minh request bị từ chối không tạo side effect và không vượt tenant/object scope.
-- [ ] Có test input hợp lệ, regression, fuzz budget và CI evidence.
+- [ ] Inventory all endpoints accepting URLs or causing the server to fetch resources.
+- [ ] Test loopback, private, link-local, IPv6, internal hostnames, ports, and schemes.
+- [ ] Test DNS rebinding, multiple DNS answers, and per-hop redirects using mocks/sandboxes.
+- [ ] Verify no outbound calls reach forbidden destinations.
+- [ ] Test SQL/NoSQL inputs across search, sort, filter, report, and bulk endpoints.
+- [ ] Use parameterized queries and allowlists for unbindable fields/operators.
+- [ ] Test OS/LDAP/template inputs as data; prevent inputs from creating out-of-contract commands/filters/expressions.
+- [ ] Test JSON duplicate keys, type mismatches, nesting, field counts, and body sizes.
+- [ ] Test XML DOCTYPE/external entities; verify no files are read or network calls made.
+- [ ] Test YAML tags/types/aliases and safe constructors per actual library.
+- [ ] Do not accept native Java serialization from public clients; if unavoidable, enforce ObjectInputFilter allowlists and resource limits.
+- [ ] Jackson polymorphic types use only narrow subtype/type allowlists; do not enable broad default typing on untrusted input.
+- [ ] Test archive expansion, nested archives, entry counts, and path traversal if APIs accept compressed files.
+- [ ] Verify rejected requests create no side effects and do not cross tenant/object scope.
+- [ ] Have valid-input tests, regressions, fuzz budgets, and CI evidence.
 
-## Kết luận
+## Conclusion
 
-SSRF, injection, parser abuse và unsafe deserialization đều khai thác việc server diễn giải dữ liệu không đáng tin cậy vượt khỏi contract. Kiểm thử cần đi qua endpoint và parser thực tế, dùng sink/dependency giả lập, xác minh destination và cấu trúc query, giới hạn parser/resource, đồng thời kiểm tra không có side effect khi request bị từ chối. Kết hợp test URL/DNS/redirect, query builder, XML/YAML/JSON, deserialization allowlist, fuzzing có giới hạn và regression test trong CI giúp phát hiện lỗi ở ranh giới dữ liệu trước khi chúng ảnh hưởng môi trường thật.
+SSRF, injection, parser abuse, and unsafe deserialization all exploit servers interpreting untrusted data beyond the contract. Testing must traverse real endpoints and parsers, use simulated sinks/dependencies, verify destinations and query structures, constrain parsers/resources, and confirm zero side effects when requests are rejected. Combining URL/DNS/redirect tests, query builders, XML/YAML/JSON checks, deserialization allowlists, bounded fuzzing, and CI regression tests catches data-boundary flaws before they impact live environments.

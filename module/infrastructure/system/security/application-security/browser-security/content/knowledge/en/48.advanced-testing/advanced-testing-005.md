@@ -1,39 +1,39 @@
 # Service worker test
 
-Kiểm thử service worker là quá trình xác minh worker được đăng ký đúng origin và scope, chuyển trạng thái đúng, chỉ xử lý request và message theo thiết kế, đồng thời không làm rò rỉ dữ liệu qua cache hoặc các tác vụ nền. Service worker chạy trong một ngữ cảnh riêng, không có DOM, có thể được browser đánh thức khi có event ngay cả lúc không có page đang mở và có quyền can thiệp vào các request thuộc phạm vi kiểm soát. Vì vậy, một lỗi trong worker có thể ảnh hưởng đến nhiều trang hoặc nhiều lần truy cập sau đó.
+Service worker testing is the process of verifying that a worker is registered under the proper origin and scope, transitions states properly, handles requests and messages strictly as designed, and does not leak data through caching or background tasks. A service worker runs in a separate context without a DOM, can be woken up by the browser when events arrive even while no page is open, and has authority to intercept requests within its scope of control. Consequently, a bug in a worker can affect multiple pages or subsequent visits.
 
-Trong bảo mật trình duyệt, service worker thường được dùng cho offline support, cache tài nguyên, push notification và đồng bộ nền. Những chức năng này mở thêm các đường xử lý dữ liệu: request đi qua `fetch` handler, response được lưu trong Cache Storage, message đến từ page hoặc worker khác, và phiên bản mới có thể thay thế worker cũ khi nhiều tab vẫn đang mở.
+In browser security, service workers are commonly used for offline support, resource caching, push notifications, and background synchronization. These features introduce additional data-processing paths: requests pass through `fetch` handlers, responses are stored in Cache Storage, messages arrive from pages or other workers, and new versions can replace older workers while multiple tabs remain open.
 
-Mục tiêu của service worker test là chứng minh các ranh giới này được giữ đúng. Kiểm thử cần bao gồm cả hành vi thông thường, tình huống lỗi, cập nhật phiên bản và các đầu vào không tin cậy. Một service worker hoạt động tốt ở lần cài đầu tiên vẫn có thể gây lỗi bảo mật khi cache dữ liệu cá nhân, xử lý URL do trang cung cấp hoặc kích hoạt phiên bản mới trong lúc client cũ còn chạy.
+The goal of service worker testing is to prove that these boundaries are properly enforced. Testing must cover normal behavior, error conditions, version updates, and untrusted inputs. A service worker that works properly on first install can still introduce security vulnerabilities when caching personal data, processing page-supplied URLs, or activating a new version while older clients are still running.
 
-## Service worker chạy trong ranh giới nào?
+## Within what boundaries does a service worker run?
 
-Service worker là script chạy trong môi trường worker do browser quản lý. Nó không thể truy cập trực tiếp `window`, DOM hoặc `localStorage`; thay vào đó, nó giao tiếp với các page client qua message và dùng các API phù hợp như `fetch`, Cache Storage và IndexedDB. Service worker gắn với một origin và một scope cụ thể.
+A service worker is a script running in a browser-managed worker environment. It cannot directly access `window`, the DOM, or `localStorage`; instead, it communicates with page clients via messaging and uses appropriate APIs such as `fetch`, Cache Storage, and IndexedDB. A service worker is bound to a specific origin and scope.
 
 ~~~mermaid
 flowchart TD
-    Page[Page trong origin] -->|register và postMessage| Reg[ServiceWorkerRegistration]
+    Page[Page in origin] -->|register and postMessage| Reg[ServiceWorkerRegistration]
     Reg --> SW[Service worker]
     SW -->|fetch event| Net[Network]
     SW -->|Cache API| Cache[Cache Storage]
     SW -->|IndexedDB| DB[IndexedDB]
-    SW <-->|Client message| Other[Page hoặc client khác trong scope]
-    SW -->|push / sync event nếu hỗ trợ| BG[Tác vụ nền]
+    SW <-->|Client message| Other[Other pages or clients in scope]
+    SW -->|push / sync event if supported| BG[Background tasks]
 ~~~
 
-Các điểm ranh giới cần ghi nhận:
+Boundary points to note:
 
-- **Origin:** worker chỉ kiểm soát tài nguyên và client trong origin của nó. Trang ở origin khác không thể đăng ký worker để chiếm quyền nội dung của origin này.
-- **Scope:** scope xác định những URL nào có thể được worker kiểm soát. Mặc định, scope là thư mục chứa file script worker; response header `Service-Worker-Allowed` có thể cho phép scope rộng hơn.
-- **Secure context:** đăng ký service worker yêu cầu secure context. HTTPS là cách triển khai thông thường; `localhost` và loopback được browser coi là môi trường đáng tin cậy cho phát triển.
-- **Lifecycle:** worker có thể bị dừng khi không hoạt động và được khởi động lại khi có event. Không dựa vào biến toàn cục để giữ trạng thái lâu dài.
-- **Client:** page chỉ có `navigator.serviceWorker.controller` khi đang được một worker kiểm soát. Trang tải đầu tiên sau khi đăng ký có thể chưa được kiểm soát cho đến lần điều hướng sau, trừ khi worker chủ động gọi `clients.claim()`.
+- **Origin:** a worker controls only resources and clients within its own origin. A page on another origin cannot register a worker to hijack content on this origin.
+- **Scope:** scope determines which URLs the worker can control. By default, scope is the directory containing the worker script file; the `Service-Worker-Allowed` response header can allow a broader scope.
+- **Secure context:** registering a service worker requires a secure context. HTTPS is the standard deployment approach; `localhost` and loopback are treated by browsers as trustworthy environments for development.
+- **Lifecycle:** a worker can be terminated when idle and restarted on events. Do not rely on global variables to maintain long-lived state.
+- **Client:** a page has `navigator.serviceWorker.controller` only when controlled by a worker. The first page load after registration may not yet be controlled until the next navigation, unless the worker explicitly calls `clients.claim()`.
 
-Service worker không bỏ qua Same-Origin Policy hoặc CORS. Request cross-origin do worker thực hiện vẫn chịu các quy tắc fetch và CORS tương ứng. Một response `opaque` từ request `no-cors` không cho worker đọc status hoặc header; cần cân nhắc kỹ trước khi đưa response đó vào cache.
+Service workers do not bypass the Same-Origin Policy or CORS. Cross-origin requests made by a worker remain subject to standard fetch and CORS rules. An `opaque` response from a `no-cors` request does not allow the worker to read status or headers; think carefully before placing such responses into a cache.
 
-## Kiểm tra đăng ký và scope
+## Checking registration and scope
 
-Đăng ký worker thường được thực hiện từ page:
+Worker registration is typically performed from a page:
 
 ~~~javascript
 if ('serviceWorker' in navigator) {
@@ -48,64 +48,64 @@ if ('serviceWorker' in navigator) {
         active: registration.active?.state ?? null
       });
     } catch (error) {
-      // Không ghi token hoặc URL có dữ liệu nhạy cảm vào log.
+      // Do not write tokens or URLs with sensitive data to logs.
       console.error('Service worker registration failed', error.name);
     }
   });
 }
 ~~~
 
-Khi review, xác minh:
+During review, verify:
 
-1. Worker script được tải từ origin dự kiến và qua HTTPS trong môi trường triển khai.
-2. URL script, scope và response header `Service-Worker-Allowed` không mở rộng quyền ngoài ý muốn.
-3. File worker được trả về với JavaScript MIME type phù hợp; không trả nhầm HTML trang đăng nhập hoặc trang lỗi có status thành công.
-4. Route đăng ký không redirect sang origin khác và không phụ thuộc vào một đường dẫn do người dùng điều khiển.
-5. Một trang ngoài scope không bị worker kiểm soát; một trang trong scope được kiểm soát theo thiết kế sau khi lifecycle hoàn tất.
+1. The worker script is loaded from the expected origin and over HTTPS in deployed environments.
+2. The script URL, scope, and `Service-Worker-Allowed` response header do not expand privileges unintentionally.
+3. The worker file is served with an appropriate JavaScript MIME type; a login HTML page or error page must not be mistakenly served with a success status.
+4. The registration route does not redirect to another origin and does not depend on a user-controlled path.
+5. Pages outside the scope are not controlled by the worker; pages inside the scope are controlled as designed once the lifecycle completes.
 
-Ví dụ, worker ở `/app/sw.js` mặc định chỉ có thể kiểm soát URL dưới `/app/`. Nếu muốn worker đó kiểm soát `/`, server phải cho phép scope rộng hơn bằng `Service-Worker-Allowed: /`. Review cần xác nhận việc mở rộng này là chủ ý, vì nó làm tăng số route có thể bị fetch handler tác động.
+For example, a worker at `/app/sw.js` can by default control only URLs under `/app/`. To allow that worker to control `/`, the server must permit the broader scope with `Service-Worker-Allowed: /`. Review must confirm this expansion is intentional, because it increases the number of routes a fetch handler can affect.
 
-Không nhầm `registration.scope` với URL của file script. Script xác định mã được chạy; scope xác định các client có thể bị worker kiểm soát. Hai giá trị có thể khác nhau và cần được kiểm tra riêng.
+Do not confuse `registration.scope` with the script file URL. The script determines which code runs; the scope determines which clients the worker can control. The two values can differ and must be verified separately.
 
-## Kiểm tra lifecycle và cập nhật
+## Testing lifecycle and updates
 
-Lifecycle tiêu chuẩn của một worker mới gồm các trạng thái chính:
+The standard lifecycle of a new worker comprises these main states:
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> parsed: Script được tải và phân tích
+    [*] --> parsed: Script loaded and parsed
     parsed --> installing: install event
-    installing --> installed: Cài đặt thành công
-    installed --> activating: Không còn worker cũ chặn hoặc skipWaiting
-    activating --> activated: activate hoàn tất
-    parsed --> redundant: Script lỗi
-    installing --> redundant: install thất bại
-    activating --> redundant: activate thất bại
-    activated --> redundant: Worker bị thay thế hoặc unregister
+    installing --> installed: Installation succeeded
+    installed --> activating: No old worker blocking or skipWaiting
+    activating --> activated: activate completed
+    parsed --> redundant: Script error
+    installing --> redundant: install failed
+    activating --> redundant: activate failed
+    activated --> redundant: Worker replaced or unregistered
 ~~~
 
-Trong `install`, worker thường chuẩn bị cache ban đầu. Trong `activate`, worker có thể dọn cache phiên bản cũ và thực hiện migration. Một worker mới có thể ở trạng thái `waiting` trong khi worker cũ vẫn kiểm soát các tab đang mở.
+During `install`, the worker typically prepares initial caches. During `activate`, the worker may clean up previous-version caches and perform migrations. A new worker may remain in the `waiting` state while an older worker still controls open tabs.
 
-Các thuộc tính cần quan sát trên `ServiceWorkerRegistration` gồm `installing`, `waiting`, `active`, `scope`, `updateViaCache` và sự kiện `updatefound`. Trên đối tượng `ServiceWorker`, các trạng thái thường gặp là `installing`, `installed`, `activating`, `activated` và `redundant`.
+Properties to observe on `ServiceWorkerRegistration` include `installing`, `waiting`, `active`, `scope`, `updateViaCache`, and the `updatefound` event. On the `ServiceWorker` object, common states are `installing`, `installed`, `activating`, `activated`, and `redundant`.
 
-Kiểm thử các tình huống:
+Test the following scenarios:
 
-- Cài lần đầu: worker install và activate thành công; cache cần thiết được tạo đủ.
-- Install thất bại: ví dụ một URL trong `cache.addAll()` trả lỗi. Worker mới phải bị loại bỏ và worker cũ tiếp tục hoạt động nếu có.
-- Activate thất bại: worker không được đánh dấu hoạt động thành công khi migration hoặc dọn cache thất bại.
-- Có tab cũ đang mở: worker mới có thể ở `waiting`; ứng dụng cần xử lý thông báo cập nhật và thời điểm chuyển phiên bản rõ ràng.
-- Cập nhật worker: thay đổi nội dung script, import hoặc tài nguyên liên quan để xác minh browser phát hiện bản mới.
-- Unregister: đăng ký bị xóa, nhưng Cache Storage và IndexedDB không tự động bị xóa. Kiểm thử phải xác minh chính sách dọn dữ liệu riêng.
+- First install: the worker installs and activates successfully; required caches are fully populated.
+- Install failure: for example, a URL in `cache.addAll()` returns an error. The new worker must be discarded and the old worker must continue operating if present.
+- Activate failure: the worker must not be marked active successfully if migration or cache cleanup fails.
+- Existing tabs open: the new worker may remain `waiting`; the application must handle update notifications and version-switch timing cleanly.
+- Worker update: modify script contents, imports, or related resources to verify the browser detects the new version.
+- Unregister: registration is removed, but Cache Storage and IndexedDB are not deleted automatically. Testing must verify a separate data cleanup policy.
 
-`skipWaiting()` cho phép worker đang chờ chuyển sang giai đoạn activate sớm hơn. `clients.claim()` cho phép worker active nhận quyền kiểm soát các client phù hợp đang mở. Hai API này hữu ích khi cập nhật nhanh, nhưng có thể khiến page đang chạy mã cũ bị điều khiển bởi worker mới với cache hoặc giao thức message khác. Hãy kiểm thử tương thích giữa phiên bản page và worker, đặc biệt khi thay đổi schema cache, API message hoặc đường dẫn asset.
+`skipWaiting()` allows a waiting worker to transition to activation sooner. `clients.claim()` allows an active worker to take control of matching open clients. Both APIs are useful for rapid updates, but they can cause pages running older code to be controlled by a new worker with a different cache or messaging protocol. Test compatibility between page and worker versions, especially when changing cache schemas, message APIs, or asset paths.
 
-Đừng giả định `registration.update()` đồng nghĩa worker mới đã active và kiểm soát page. Cần quan sát `updatefound`, trạng thái `installing`/`waiting`/`active`, `controllerchange` và thực hiện điều hướng hoặc reload theo đúng thiết kế.
+Do not assume `registration.update()` means the new worker is already active and controlling the page. Observe `updatefound`, `installing`/`waiting`/`active` states, `controllerchange`, and perform navigation or reload as designed.
 
-## Kiểm tra fetch handler và phạm vi request
+## Testing fetch handlers and request scope
 
-Fetch handler là một trong những bề mặt bảo mật quan trọng nhất. Worker có thể trả response từ cache, gọi network, chuyển hướng hoặc tạo offline fallback. Một handler tổng quát có thể vô tình cache response cá nhân, phục vụ dữ liệu sai người dùng hoặc biến một URL do người dùng kiểm soát thành request nền.
+The fetch handler is one of the most critical security surfaces. A worker can return responses from cache, hit the network, redirect, or serve offline fallbacks. An overly broad handler can accidentally cache personal responses, serve data to the wrong user, or turn a user-controlled URL into a background request.
 
-Ví dụ worker cache-first giới hạn rõ ràng vào một số tài nguyên tĩnh cùng origin:
+Example of a cache-first worker explicitly restricted to specific same-origin static resources:
 
 ~~~javascript
 const CACHE_NAME = 'site-static-v3';
@@ -151,46 +151,46 @@ self.addEventListener('fetch', (event) => {
 });
 ~~~
 
-Ví dụ này cố ý chỉ cache một danh sách đường dẫn tĩnh đã biết. Nó bỏ qua request không phải GET, request cross-origin, request `no-store` và request có header Authorization. Nó cũng không lưu response có `Cache-Control: private` hoặc `no-store`, và chỉ cache response cùng origin có type `basic`.
+This example intentionally caches only a known list of static paths. It ignores non-GET requests, cross-origin requests, `no-store` requests, and requests with an `Authorization` header. It also skips storing responses with `Cache-Control: private` or `no-store`, and caches only same-origin responses of type `basic`.
 
-Đây là mẫu minh họa, không phải policy cache phù hợp cho mọi ứng dụng. Nếu ứng dụng dùng cookie để xác thực, request không nhất thiết có header Authorization; vì vậy allowlist đường dẫn vẫn phải loại trừ API, trang tài khoản, response cá nhân và mọi route có dữ liệu theo người dùng. Không dùng một điều kiện đơn giản để suy ra response là công khai.
+This is an illustrative pattern, not a caching policy suited to every application. If an application uses cookies for authentication, requests will not necessarily carry an `Authorization` header; therefore, the path allowlist must still exclude APIs, account pages, personalized responses, and any routes containing per-user data. Do not rely on a single simple condition to infer that a response is public.
 
-### Các phép thử fetch cần có
+### Essential fetch tests
 
-| Đầu vào | Kết quả mong đợi |
+| Input | Expected result |
 |---|---|
-| GET đến asset tĩnh trong allowlist | Worker có thể trả từ cache hoặc network theo chiến lược đã chọn |
-| POST, PUT, DELETE | Không bị đưa vào cache tĩnh; được xử lý theo request gốc hoặc handler riêng |
-| Request đến `/api/profile` | Không được cache nếu chứa dữ liệu cá nhân hoặc phụ thuộc phiên |
-| Request cross-origin | Không bị cache theo quy tắc same-origin ở ví dụ; CORS vẫn do browser thực thi |
-| Response `Cache-Control: private` hoặc `no-store` | Không ghi vào Cache Storage |
-| URL có query string bất thường | Không được mở rộng allowlist do chỉ kiểm tra prefix; phải so khớp route đã chuẩn hóa |
-| Response lỗi hoặc redirect ngoài dự kiến | Không ghi cache theo chính sách; xử lý lỗi không làm lộ dữ liệu |
+| GET to an allowlisted static asset | Worker may serve from cache or network per chosen strategy |
+| POST, PUT, DELETE | Not placed into static cache; handled via original request or dedicated handler |
+| Request to `/api/profile` | Not cached if it contains personal data or depends on a session |
+| Cross-origin request | Not cached per the example's same-origin rule; CORS still enforced by the browser |
+| `Cache-Control: private` or `no-store` response | Not written to Cache Storage |
+| URL with unusual query string | Must not expand allowlist via prefix-only checks; must match normalized route |
+| Error response or unexpected redirect | Not cached per policy; error handling must not leak data |
 
-Không dùng `url.pathname.startsWith('/assets')` làm allowlist duy nhất nếu có các route gần giống hoặc đường dẫn được chuẩn hóa khác nhau. Hãy so khớp đường dẫn chính xác hoặc dùng quy tắc route đã kiểm thử. Với các cache key có query string, mặc định Cache API xem query là một phần của request; tùy chọn bỏ qua query có thể làm các biến thể khác nhau dùng chung response và gây lẫn dữ liệu.
+Do not use `url.pathname.startsWith('/assets')` as the sole allowlist if similar-looking routes or differing path normalizations exist. Match exact paths or use tested routing rules. For cache keys containing query strings, the Cache API treats queries as part of the request by default; options that ignore queries can cause different variants to share a response and mix data.
 
-## Kiểm thử Cache Storage và cache poisoning
+## Testing Cache Storage and cache poisoning
 
-Cache Storage khác HTTP cache của browser. Nó được service worker thao tác trực tiếp và có thể tồn tại qua nhiều lần đóng/mở tab. Một response đã được cache có thể tiếp tục được phục vụ ngay cả khi server đã thay đổi nếu chiến lược update và invalidation không đúng.
+Cache Storage differs from the browser's HTTP cache. It is manipulated directly by the service worker and can persist across tab close/reopen cycles. A cached response can continue being served even after the server has changed if update and invalidation strategies are flawed.
 
-Kiểm tra các điểm sau:
+Check the following points:
 
-- Cache chỉ chứa tài nguyên đã được cho phép và không chứa trang cá nhân, API nhạy cảm, response có token hoặc dữ liệu theo session.
-- Cache name có phiên bản rõ ràng; activate chỉ xóa cache thuộc namespace của ứng dụng, không xóa cache của ứng dụng khác trên cùng origin.
-- Không cache response lỗi, response ngoài origin hoặc response chưa kiểm tra theo policy.
-- Không dùng dữ liệu query, header hoặc message không tin cậy để chọn cache key hay ghi đè response cho người dùng khác.
-- Cache cũ được dọn sau cập nhật; cache mới được tạo đầy đủ trước khi worker mới được kích hoạt.
-- Đăng xuất, đổi tài khoản hoặc thu hồi quyền có chính sách xóa dữ liệu nhạy cảm phù hợp.
+- Caches contain only authorized resources and never store personal pages, sensitive APIs, tokenized responses, or session-dependent data.
+- Cache names are explicitly versioned; `activate` deletes only caches in the application's namespace and does not delete caches of other applications on the same origin.
+- Error responses, cross-origin responses, or responses unverified against policy are not cached.
+- Untrusted queries, headers, or messages are not used to select cache keys or overwrite responses for other users.
+- Old caches are cleaned up after updates; new caches are fully populated before the new worker activates.
+- Logout, account switching, or privilege revocation enforces an appropriate sensitive-data cleanup policy.
 
-Cache poisoning có thể xảy ra khi worker lưu một response được tạo từ đầu vào không tin cậy hoặc khi cache key không phân biệt đúng các biến thể. Ví dụ, một handler dùng `ignoreSearch: true` cho `/api/profile` có thể bỏ qua query phân biệt tài khoản hoặc ngôn ngữ. Một handler cache mọi response GET có thể lưu trang HTML cá nhân hóa rồi phục vụ lại cho người dùng khác trên cùng browser profile.
+Cache poisoning can happen when a worker stores a response constructed from untrusted input or when cache keys fail to distinguish variants properly. For example, a handler using `ignoreSearch: true` on `/api/profile` may ignore query parameters distinguishing accounts or languages. A handler that caches every GET response may store a personalized HTML page and serve it later to another user on the same browser profile.
 
-Không dựa vào Cache Storage như kho bí mật. Các script cùng origin có thể có khả năng đọc dữ liệu cache; XSS trong ứng dụng có thể khai thác quyền cùng origin để đọc hoặc thay đổi dữ liệu lưu trữ. Dữ liệu nhạy cảm nên được hạn chế lưu offline; nếu bắt buộc, cần thiết kế mã hóa, vòng đời và quản lý khóa phù hợp, đồng thời đánh giá khả năng XSS truy cập dữ liệu khi ứng dụng đang chạy.
+Do not treat Cache Storage as a secret vault. Same-origin scripts can potentially read cached data; XSS within the application can leverage same-origin access to read or tamper with stored data. Sensitive data should be kept out of offline storage whenever possible; if unavoidable, design proper encryption, lifecycle, and key management, while assessing the risk of XSS reading data while the application runs.
 
-## Kiểm tra message giữa page và worker
+## Testing messages between pages and workers
 
-Page và service worker thường dùng `navigator.serviceWorker.controller.postMessage()` để trao đổi. Message event không tự động đáng tin chỉ vì đến từ một page cùng origin. Nếu trang có XSS hoặc nội dung không tin cậy điều khiển được, nó có thể gửi message giả để yêu cầu worker thực hiện hành động.
+Pages and service workers commonly use `navigator.serviceWorker.controller.postMessage()` to communicate. A message event is not automatically trustworthy merely because it originates from a same-origin page. If the page suffers from XSS or hosts untrusted controllable content, it can send forged messages instructing the worker to perform actions.
 
-Ví dụ handler chỉ hỗ trợ một yêu cầu đọc phiên bản không nhạy cảm:
+Example of a handler supporting only a non-sensitive build version query:
 
 ~~~javascript
 const BUILD_VERSION = '3.2.0';
@@ -223,78 +223,78 @@ self.addEventListener('message', (event) => {
 });
 ~~~
 
-Trong production, cần bắt lỗi khi phân tích URL của `event.source.url`, kiểm tra schema đầy đủ và xác định rõ loại source được hỗ trợ. Ví dụ trên chỉ minh họa cách giới hạn origin và loại message. Kiểm tra origin không đủ để chứng minh message an toàn: page cùng origin vẫn có thể bị XSS. Không tạo các lệnh tổng quát như `EXECUTE`, `FETCH_URL`, `READ_COOKIE` hoặc `DELETE_ALL_DATA` mà không có quyền và điều kiện nghiệp vụ được kiểm soát chặt chẽ.
+In production, catch errors when parsing `event.source.url`, validate the full schema, and explicitly verify supported source types. The example above only demonstrates restricting origin and message type. Origin checking alone is insufficient to prove a message is safe: a same-origin page may still suffer from XSS. Do not expose generic commands like `EXECUTE`, `FETCH_URL`, `READ_COOKIE`, or `DELETE_ALL_DATA` without tightly controlled permissions and business conditions.
 
-Các phép thử message:
+Message test cases:
 
-1. Message đúng schema từ page được phép phải nhận response đúng định dạng.
-2. Message thiếu trường, sai kiểu, quá dài hoặc có object lồng bất thường phải bị từ chối an toàn.
-3. Message có type không được hỗ trợ không được kích hoạt hành động đặc quyền.
-4. Message từ client ngoài scope hoặc nguồn không hợp lệ không được xử lý như yêu cầu tin cậy.
-5. Worker không trả token, dữ liệu cá nhân hoặc dữ liệu cache cho mọi client cùng origin nếu không có kiểm tra quyền riêng.
-6. Nhiều tab gửi message đồng thời không được nhận nhầm response hoặc trạng thái của tab khác.
+1. A schema-compliant message from an authorized page receives a properly formatted response.
+2. Messages with missing fields, wrong types, excessive lengths, or abnormally deep nesting are rejected safely.
+3. Messages with unsupported types do not trigger privileged actions.
+4. Messages from out-of-scope clients or invalid sources are not processed as trusted requests.
+5. The worker does not return tokens, personal data, or cached data to arbitrary same-origin clients without separate authorization checks.
+6. Multiple tabs sending messages concurrently do not receive another tab's response or state.
 
-Nếu dùng `MessageChannel`, kiểm tra worker chỉ trả response qua port tương ứng và đóng port khi hoàn tất. Không dùng một biến toàn cục duy nhất để ghép request-response của nhiều tab.
+When using `MessageChannel`, verify that the worker responds only over the corresponding port and closes the port when finished. Never use a single global variable to pair requests and responses across multiple tabs.
 
-## Kiểm thử offline và navigation fallback
+## Testing offline mode and navigation fallbacks
 
-Offline support cần kiểm thử riêng cho navigation và subresource. Một trang fallback có thể hữu ích khi người dùng mất mạng, nhưng không nên trả HTML fallback cho mọi request vì API hoặc request POST có thể bị hiểu nhầm là thành công.
+Offline support must be tested separately for navigations and subresources. A fallback page is useful when the user loses connectivity, but an HTML fallback should never be returned for all requests because APIs or POST requests might misinterpret it as success.
 
-Kiểm tra:
+Verify:
 
-- Navigation GET khi online tải đúng document từ server.
-- Navigation GET khi offline trả fallback dành cho người dùng, không chứa dữ liệu cá nhân cũ.
-- API request khi offline trả lỗi phù hợp theo hợp đồng API; không trả HTML offline page với status 200 nếu client đang mong JSON.
-- POST hoặc các method thay đổi dữ liệu không được phát lại tự động trừ khi thiết kế có idempotency key và cơ chế retry an toàn.
-- Request có query hoặc header ảnh hưởng nội dung không bị dùng chung cache với request khác.
-- Fallback không làm lộ thông tin route riêng tư, tên tài khoản hoặc dữ liệu đã lưu của session trước.
+- Online GET navigations load the live document from the server.
+- Offline GET navigations serve a user-facing fallback containing no stale personal data.
+- Offline API requests return errors conforming to the API contract; never return an offline HTML page with status 200 when the client expects JSON.
+- POST or state-changing methods are not replayed automatically unless the design uses idempotency keys and a safe retry mechanism.
+- Requests with queries or headers affecting content do not share a cache with other requests.
+- Fallbacks do not disclose private route details, account names, or data saved from previous sessions.
 
-Nếu worker dùng navigation preload, kiểm thử cả trường hợp preload thành công, timeout và response lỗi. Navigation preload có thể giảm độ trễ bằng cách bắt đầu network request song song với việc khởi động worker; handler phải chọn đúng response và không tạo hai lần ghi dữ liệu ngoài ý muốn.
+If the worker uses navigation preload, test preload success, timeout, and error responses. Navigation preload can reduce latency by starting the network request in parallel with worker boot; the handler must pick the right response and avoid triggering duplicate unintended writes.
 
-## Kiểm thử push notification và tác vụ nền
+## Testing push notifications and background tasks
 
-Nếu ứng dụng dùng Push API, push event được chuyển đến service worker kể cả khi page không mở. Review payload như dữ liệu đầu vào cần kiểm tra: parse JSON an toàn, giới hạn kích thước và không hiển thị nội dung tùy ý dưới dạng HTML.
+If the application uses the Push API, push events are delivered to the service worker even when no page is open. Review the payload as untrusted input: parse JSON safely, enforce size limits, and never render arbitrary content as HTML.
 
-Với `notificationclick`, kiểm tra URL đích được chuẩn hóa và giới hạn về origin/route được phép. Không để payload push điều khiển worker mở một URL tùy ý hoặc điều hướng người dùng đến trang lừa đảo. Nếu dùng Background Sync, kiểm tra retry có giới hạn, thao tác có idempotent và dữ liệu được lưu hàng đợi có thời hạn phù hợp.
+For `notificationclick`, verify that the target URL is normalized and restricted to allowed origins/routes. Never let a push payload direct the worker to open an arbitrary URL or navigate the user to a phishing site. If using Background Sync, verify bounded retries, idempotency of operations, and appropriate expiration for queued data.
 
-Push subscription chứa endpoint và khóa cần bảo vệ. Không ghi subscription, endpoint push hoặc payload nhạy cảm vào log công khai. Khi người dùng đăng xuất hoặc thu hồi quyền, xác minh ứng dụng xử lý subscription và dữ liệu hàng đợi theo chính sách đã công bố.
+Push subscriptions contain endpoints and keys that must be protected. Do not write subscriptions, push endpoints, or sensitive payloads to public logs. When a user logs out or revokes permissions, verify the application handles subscriptions and queued data according to documented policy.
 
-## Kiểm thử cập nhật và tính nhất quán phiên bản
+## Testing updates and version consistency
 
-Một rủi ro đặc trưng của service worker là page và worker có thể chạy hai phiên bản khác nhau. Ví dụ, page cũ gửi message schema v1 nhưng worker mới chỉ chấp nhận schema v2; hoặc worker mới xóa cache cũ trong khi tab cũ vẫn cần asset cũ.
+A characteristic risk of service workers is that the page and the worker can run two different versions simultaneously. For example, an older page sends a v1 message schema while the new worker accepts only v2; or the new worker deletes old caches while an older tab still needs old assets.
 
-Hãy kiểm thử các kịch bản:
+Test these scenarios:
 
-- Tab A đang mở bằng worker v1; tab B kích hoạt cập nhật v2.
-- Worker v2 cài đặt nhưng bị chờ vì v1 vẫn kiểm soát client.
-- Người dùng chọn cập nhật ngay và v2 gọi `skipWaiting()`/`clients.claim()`.
-- Tab cũ gửi message, request hoặc tham chiếu asset theo giao thức v1 sau khi v2 active.
-- Cache v1 được giữ hoặc xóa theo chính sách tương thích; không xóa sớm tài nguyên mà client cũ còn cần.
-- Cập nhật thất bại giữa chừng và browser tiếp tục dùng worker cũ.
+- Tab A is open using worker v1; Tab B triggers an update to v2.
+- Worker v2 installs but waits because v1 still controls clients.
+- The user chooses to update immediately and v2 calls `skipWaiting()`/`clients.claim()`.
+- The older tab sends messages, requests, or asset references using the v1 protocol after v2 becomes active.
+- Cache v1 is retained or deleted per compatibility policy; resources still needed by older clients are not deleted prematurely.
+- An update fails midway and the browser continues running the old worker.
 
-Thiết kế an toàn thường giữ tương thích trong một khoảng chuyển đổi: worker mới hiểu message cũ trong thời gian cần thiết, cache được version hóa và việc xóa cache cũ chỉ diễn ra khi không còn client phụ thuộc. Nếu cần chuyển đổi tức thời, phải có cơ chế buộc reload và thông báo rõ ràng cho người dùng.
+A safe design typically maintains a transition compatibility window: the new worker understands older messages for as long as needed, caches are versioned, and old caches are removed only when no dependent clients remain. If immediate cutover is required, enforce a reload mechanism and clearly notify the user.
 
-Thuộc tính `updateViaCache` của registration ảnh hưởng cách browser dùng HTTP cache khi kiểm tra script worker và các script import. Giá trị thường gặp là `imports` (mặc định), `all` và `none`. Kiểm thử quy trình deploy cần xác minh browser phát hiện script mới theo cấu hình thực tế, CDN không phục vụ worker cũ ngoài dự kiến và các file import không bị lệch phiên bản.
+The registration's `updateViaCache` property affects how the browser uses HTTP caching when checking the worker script and imported scripts. Common values are `imports` (default), `all`, and `none`. Deployment testing must verify that the browser detects new scripts under actual settings, CDNs do not serve stale workers unexpectedly, and imported files do not drift out of version sync.
 
-## Kiểm thử bằng DevTools
+## Testing with DevTools
 
-Trong Chrome DevTools, mở tab Application rồi chọn Service Workers. Tại đây có thể quan sát script URL, scope, trạng thái, thời điểm update, worker đang chạy và các thao tác như Update, Skip waiting hoặc Unregister.
+In Chrome DevTools, open the Application tab and select Service Workers. There you can observe script URL, scope, state, update time, running worker, and actions such as Update, Skip waiting, or Unregister.
 
-Chọn Cache Storage để xem cache name, request key và response đã lưu. Chọn Storage để kiểm tra dữ liệu liên quan trong origin. Dùng Network để xác định request nào được worker xử lý, request nào đi thẳng network và response có đến từ service worker hay không. Khi kiểm tra offline, bật chế độ Offline trong DevTools hoặc dùng chức năng mô phỏng offline của automation.
+Select Cache Storage to inspect cache names, request keys, and stored responses. Select Storage to check related data in the origin. Use Network to determine which requests were handled by the worker, which went straight to the network, and whether responses originated from the service worker. When testing offline behavior, enable Offline mode in DevTools or use automation's offline emulation.
 
-Một số thao tác hữu ích:
+Useful actions:
 
-- **Update:** yêu cầu browser kiểm tra bản script mới.
-- **Unregister:** xóa registration; thao tác này không tự xóa Cache Storage hoặc IndexedDB.
-- **Skip waiting:** yêu cầu worker waiting chuyển sang activate sớm; chỉ dùng khi đang kiểm thử hành vi cập nhật.
-- **Offline:** xác minh fallback và cache hoạt động khi network bị ngắt.
-- **Update on reload:** tiện ích phát triển giúp kiểm tra worker mới trong lần reload; không nên coi đây là hành vi production.
+- **Update:** instructs the browser to check for a new script version.
+- **Unregister:** deletes the registration; this action does not automatically delete Cache Storage or IndexedDB.
+- **Skip waiting:** instructs a waiting worker to transition to `activate` early; use only while testing update behavior.
+- **Offline:** verifies fallbacks and caches work when network connectivity is cut.
+- **Update on reload:** development convenience that checks for new workers on every reload; should not be treated as production behavior.
 
-Sau khi kiểm thử, khôi phục trạng thái browser và xóa profile thử nghiệm nếu nó chứa dữ liệu test cần loại bỏ. Không dùng Unregister như cách duy nhất để xác nhận dữ liệu đã được xóa.
+After testing, restore browser state and clear test profiles if they contain test data that should be removed. Do not use Unregister as the sole verification that data has been wiped.
 
-## Tự động hóa kiểm thử bằng Playwright
+## Automating tests with Playwright
 
-Playwright có thể kiểm tra đăng ký, scope, controller và hành vi offline. Ví dụ sau giả định ứng dụng tự đăng ký `/sw.js` khi mở trang `/sw-test/` và worker kiểm soát scope `/`:
+Playwright can test registration, scope, controller state, and offline behavior. The following example assumes the application self-registers `/sw.js` upon visiting `/sw-test/` and the worker controls scope `/`:
 
 ~~~javascript
 import { test, expect } from '@playwright/test';
@@ -348,62 +348,62 @@ test('serves an allowlisted static asset while offline', async ({ page, context 
 });
 ~~~
 
-Đây là ví dụ khung cần điều chỉnh theo origin và fixture của dự án. `navigator.serviceWorker.ready` chờ registration có active worker, nhưng không đảm bảo page hiện tại đã được điều khiển; vì vậy ví dụ reload rồi mới kiểm tra `controller`. Nếu worker gọi `clients.claim()`, thời điểm được kiểm soát có thể khác, nên test cần chờ sự kiện hoặc điều kiện thực tế thay vì dựa vào sleep cố định.
+This is a skeleton example to adapt to your project's origin and fixtures. `navigator.serviceWorker.ready` waits until a registration has an active worker, but does not guarantee the current page is already controlled; hence the example reloads before checking `controller`. If the worker calls `clients.claim()`, the timing of control changes, so tests should wait on actual events or conditions rather than fixed sleeps.
 
-Khi dùng Playwright, mặc định browser context cho phép service worker. Nếu cấu hình `serviceWorkers: 'block'`, các test service worker sẽ không hoạt động như production. Không dùng route interception như bằng chứng duy nhất về fetch handler, vì service worker có thể ảnh hưởng cách Playwright quan sát request. Kết hợp kiểm tra từ page, browser context và DevTools protocol theo nhu cầu.
+In Playwright, browser contexts allow service workers by default. If `serviceWorkers: 'block'` is configured, service worker tests will not behave like production. Do not rely on route interception as sole proof of fetch handler behavior, because service workers can alter how Playwright observes requests. Combine checks from the page, browser context, and DevTools protocol as needed.
 
-## Các lỗi thường gặp trong service worker test
+## Common mistakes in service worker testing
 
-| Lỗi | Hệ quả | Cách kiểm tra hoặc sửa |
+| Mistake | Consequence | How to check or fix |
 |---|---|---|
-| Chỉ kiểm tra `register()` không kiểm tra controller | Page hiện tại có thể chưa được worker kiểm soát | Chờ active worker và kiểm tra sau navigation hoặc `clients.claim()` |
-| Scope rộng ngoài nhu cầu | Worker có thể can thiệp nhiều route hơn dự kiến | Kiểm tra scope và `Service-Worker-Allowed` |
-| Cache mọi GET response | Có thể lưu dữ liệu cá nhân hoặc response theo session | Chỉ cache asset công khai trong allowlist rõ ràng |
-| Dùng `ignoreSearch: true` tùy tiện | Các URL có query khác nhau có thể dùng chung cache entry | Xác định cache key và query có ý nghĩa |
-| Xóa mọi cache trong activate | Làm mất cache của ứng dụng khác trên cùng origin hoặc phá client cũ | Dùng namespace và version cache riêng |
-| Gọi `skipWaiting()` không kiểm tra tương thích | Worker mới có thể điều khiển page cũ | Test phiên bản page/worker và quy trình reload |
-| Tin message từ page cùng origin | XSS có thể gửi message độc hại | Kiểm tra schema, source, quyền và allowlist hành động |
-| Unregister nhưng cho rằng dữ liệu đã xóa | Cache Storage và IndexedDB vẫn có thể tồn tại | Kiểm tra và xóa từng kho theo chính sách |
-| Dùng service worker để vượt CORS | Request cross-origin vẫn bị áp dụng quy tắc fetch/CORS | Kiểm thử preflight, credentials và response type |
-| Test offline chỉ trên trang chủ | API hoặc route khác có thể trả fallback sai | Test navigation, asset, API và method riêng biệt |
+| Checking only `register()` without checking `controller` | Current page may not yet be controlled by the worker | Wait for the active worker and verify after navigation or `clients.claim()` |
+| Overly broad scope | Worker can intercept more routes than intended | Check scope and `Service-Worker-Allowed` |
+| Caching all GET responses | May store personal data or session-scoped responses | Cache only public assets in an explicit allowlist |
+| Arbitrarily setting `ignoreSearch: true` | URLs with different queries share cache entries | Define cache keys and meaningful query parameters |
+| Deleting all caches during `activate` | Wipes caches of other apps on the same origin or breaks old clients | Use dedicated cache namespaces and versioning |
+| Calling `skipWaiting()` without compatibility testing | New worker may control an older page | Test page/worker versions and reload flows |
+| Trusting messages from same-origin pages | XSS can send malicious messages | Check schema, source, permissions, and action allowlists |
+| Assuming `unregister()` clears all data | Cache Storage and IndexedDB may still remain | Inspect and clear each store per policy |
+| Using a service worker to bypass CORS | Cross-origin requests remain subject to fetch/CORS rules | Test preflight, credentials, and response types |
+| Testing offline only on the home page | APIs or other routes may return incorrect fallbacks | Test navigations, assets, APIs, and methods separately |
 
-## Quy trình kiểm thử trước khi phát hành
+## Pre-release testing procedure
 
-1. Xác định origin, script URL, scope và các route được worker kiểm soát.
-2. Kiểm tra secure context, MIME type, redirect, CSP `worker-src` và header `Service-Worker-Allowed`.
-3. Kiểm thử install, activate, waiting, update, lỗi cài đặt và unregister.
-4. Kiểm tra fetch handler với method, origin, path, query, header, redirect và response khác nhau.
-5. Xác minh Cache Storage chỉ giữ dữ liệu được phép; kiểm tra cache poisoning, cache key và invalidation.
-6. Kiểm thử message từ page, nhiều tab, schema sai và nguồn không hợp lệ.
-7. Kiểm tra offline fallback, navigation preload, push hoặc sync nếu ứng dụng sử dụng.
-8. Kiểm thử cập nhật khi tab cũ còn mở và xác minh tính tương thích page/worker/cache.
-9. Chạy test tự động trên browser mục tiêu và lưu lại kết quả, phiên bản worker, scope và trạng thái cache.
-10. Xóa profile thử nghiệm và dữ liệu test theo quy trình, rồi xác minh môi trường sạch.
+1. Identify origin, script URL, scope, and worker-controlled routes.
+2. Check secure context, MIME type, redirects, CSP `worker-src`, and `Service-Worker-Allowed` header.
+3. Test `install`, `activate`, `waiting`, updates, installation failures, and `unregister`.
+4. Test the fetch handler across different methods, origins, paths, queries, headers, redirects, and responses.
+5. Verify Cache Storage retains only allowed data; test cache poisoning, cache keys, and invalidation.
+6. Test messages from pages, multiple tabs, malformed schemas, and invalid sources.
+7. Check offline fallbacks, navigation preload, push, or sync if used by the application.
+8. Test updates while old tabs remain open and verify page/worker/cache compatibility.
+9. Run automated tests on target browsers and record results, worker version, scope, and cache state.
+10. Clean up test profiles and test data per procedure, then verify a clean environment.
 
-## Checklist service worker test
+## Service worker testing checklist
 
-- [ ] Registration chỉ chạy trên secure context và đúng origin.
-- [ ] Script URL, scope và `Service-Worker-Allowed` nằm trong phạm vi dự kiến.
-- [ ] Response script có MIME type phù hợp và không redirect ngoài ý muốn.
-- [ ] Lifecycle install, activate, waiting, update và lỗi đã được kiểm tra.
-- [ ] Page hiện tại chỉ được coi là controlled khi `navigator.serviceWorker.controller` xác nhận.
-- [ ] Fetch handler giới hạn method, origin và allowlist đường dẫn.
-- [ ] API, response cá nhân, `private` và `no-store` không bị cache.
-- [ ] Cache key, query string, versioning và dọn cache không gây lẫn dữ liệu.
-- [ ] Message handler kiểm tra source, schema và loại hành động được phép.
-- [ ] Offline fallback không làm sai hợp đồng API hoặc phát lại thao tác ghi dữ liệu.
-- [ ] Push, notification click và background sync được kiểm tra nếu có sử dụng.
-- [ ] Cập nhật worker không phá page cũ hoặc cache đang được client sử dụng.
-- [ ] Unregister, logout và xóa dữ liệu được kiểm tra riêng.
-- [ ] Đã kiểm thử bằng browser thực tế và automation với service worker được bật.
+- [ ] Registration runs only in a secure context and on the expected origin.
+- [ ] Script URL, scope, and `Service-Worker-Allowed` are within expected bounds.
+- [ ] Script response has an appropriate MIME type and no unexpected redirects.
+- [ ] Lifecycle states `install`, `activate`, `waiting`, update, and errors have been tested.
+- [ ] The current page is considered controlled only when confirmed by `navigator.serviceWorker.controller`.
+- [ ] Fetch handler restricts methods, origins, and path allowlists.
+- [ ] APIs, personal responses, `private`, and `no-store` are not cached.
+- [ ] Cache keys, query strings, versioning, and cache cleanup do not mix data.
+- [ ] Message handler validates source, schema, and allowed action types.
+- [ ] Offline fallback does not violate API contracts or replay write operations.
+- [ ] Push, notification clicks, and background sync are tested if used.
+- [ ] Worker updates do not break older pages or caches in use by clients.
+- [ ] Unregister, logout, and data deletion are tested separately.
+- [ ] Tested with real browsers and automation with service workers enabled.
 
-## Câu hỏi tự kiểm tra
+## Self-check questions
 
-1. Vì sao page có thể đăng ký service worker thành công nhưng `navigator.serviceWorker.controller` vẫn là `null`?
-2. `scope` và URL của worker script có vai trò khác nhau như thế nào?
-3. Vì sao cache mọi response GET có thể làm lộ dữ liệu giữa các phiên hoặc tài khoản?
-4. `skipWaiting()` và `clients.claim()` có thể gây lỗi tương thích nào khi nhiều tab đang mở?
-5. Vì sao message từ page cùng origin vẫn phải được kiểm tra schema và quyền?
-6. Vì sao `unregister()` không đủ để xác nhận toàn bộ dữ liệu offline đã bị xóa?
+1. Why can a page register a service worker successfully yet still have `navigator.serviceWorker.controller` equal to `null`?
+2. How do `scope` and the worker script URL differ in role?
+3. Why can caching all GET responses leak data across sessions or accounts?
+4. What compatibility issues can `skipWaiting()` and `clients.claim()` introduce when multiple tabs are open?
+5. Why must messages from a same-origin page still undergo schema and permission checks?
+6. Why is `unregister()` insufficient to confirm all offline data has been deleted?
 
-Service worker là một thành phần có vòng đời độc lập và có thể tác động đến nhiều lần truy cập sau khi page ban đầu đã đóng. Một bài kiểm thử đầy đủ phải quan sát cả registration, lifecycle, scope, fetch, cache, message và update. Hãy dùng dữ liệu thử nghiệm, kiểm tra browser thực tế và lưu bằng chứng cho từng ranh giới để phát hiện sớm lỗi có thể làm lộ dữ liệu hoặc trao quyền ngoài dự kiến.
+A service worker is an independently lifecycled component capable of affecting many subsequent visits long after the initial page has closed. Comprehensive testing must observe registration, lifecycle, scope, fetch, cache, messaging, and updates. Use test data, verify in real browsers, and record evidence for each boundary to catch flaws early that could expose data or grant unintended privileges.

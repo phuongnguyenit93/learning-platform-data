@@ -1,114 +1,114 @@
-# OpenAPI hoặc schema là nguồn mô tả contract
+# OpenAPI or schema as the contract source
 
-## 1. Contract là cam kết kỹ thuật giữa các bên
+## 1. A contract is a technical commitment between parties
 
-Một API contract mô tả cách một bên được phép giao tiếp với bên còn lại: endpoint nào tồn tại, dùng HTTP method nào, gửi dữ liệu gì, nhận kết quả gì, lỗi được biểu diễn ra sao và những điều kiện kỹ thuật nào phải được đáp ứng. Contract là căn cứ chung cho nhóm xây dựng API, nhóm tích hợp, người kiểm thử, vận hành và các bên tiêu thụ dịch vụ.
+An API contract describes how one party is allowed to communicate with the other: which endpoints exist, which HTTP methods are used, what data is sent, what results are returned, how errors are represented, and which technical conditions must be satisfied. The contract serves as a shared baseline for the API development team, integration teams, testers, operations, and service consumers.
 
-Trong phạm vi **SECURITY_API_SECURITY**, contract còn là một phần của thiết kế bảo mật. Khi mô tả rõ request, response, kiểu dữ liệu, giới hạn, cơ chế xác thực và hành vi lỗi, nhóm phát triển có thể phát hiện sớm những điểm như:
+Within the scope of **SECURITY_API_SECURITY**, a contract is also part of security design. By clearly describing requests, responses, data types, limits, authentication mechanisms, and error behavior, the development team can detect issues early, such as:
 
-- Endpoint nhận thêm thuộc tính đặc quyền mà client không nên điều khiển.
-- Response trả về trường nội bộ hoặc dữ liệu nhạy cảm ngoài nhu cầu.
-- Tham số phân trang, kích thước payload hoặc bộ lọc không có giới hạn.
-- Một thao tác nhạy cảm thiếu yêu cầu xác thực hoặc mô tả quyền cần có.
-- Schema chấp nhận dữ liệu không hợp lệ về kiểu, phạm vi hoặc cấu trúc.
-- Các nhóm triển khai hiểu khác nhau về trạng thái, lỗi hoặc quy tắc tương thích.
+- An endpoint accepting additional privileged properties that the client should not control.
+- A response returning internal fields or sensitive data beyond what is needed.
+- Pagination parameters, payload sizes, or filters lacking limits.
+- A sensitive operation missing an authentication requirement or a description of required permissions.
+- A schema accepting data that is invalid in type, range, or structure.
+- Implementation teams having different understandings of statuses, errors, or compatibility rules.
 
-**OpenAPI** là một định dạng đặc tả phổ biến để mô tả API HTTP. Một tài liệu OpenAPI có thể chứa đường dẫn, operation, parameter, request body, response, security scheme và schema của dữ liệu. Với API dùng JSON, các schema thường được biểu diễn bằng Schema Object trong OpenAPI và có quan hệ chặt chẽ với JSON Schema.
+**OpenAPI** is a widely used specification format for describing HTTP APIs. An OpenAPI document can contain paths, operations, parameters, request bodies, responses, security schemes, and data schemas. For JSON-based APIs, schemas are typically represented using the Schema Object in OpenAPI and are closely related to JSON Schema.
 
-Cụm từ “OpenAPI hoặc schema là nguồn mô tả contract” nhấn mạnh một nguyên tắc: contract cần có một nguồn chuẩn được quản lý rõ ràng. Nếu mỗi nhóm tự duy trì một bản mô tả riêng, tài liệu, mã nguồn, SDK và hành vi chạy thật dễ lệch nhau. Tuy nhiên, schema chỉ mô tả cấu trúc và một phần ràng buộc dữ liệu; nó không tự mô tả đầy đủ mọi quy tắc nghiệp vụ hay thực thi phân quyền.
+The phrase "OpenAPI or schema as the contract source" emphasizes one principle: a contract needs a clearly managed single source of truth. If each team maintains its own separate description, documentation, source code, SDKs, and runtime behavior easily drift apart. However, a schema only describes structure and part of the data constraints; it does not by itself fully describe all business rules or enforce authorization.
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vai trò của OpenAPI và schema trong việc định nghĩa API contract.
-2. Xác định tài liệu nào là nguồn chuẩn và cách các thành phần khác được tạo hoặc kiểm chứng từ nguồn đó.
-3. Mô tả endpoint, request, response, lỗi và cơ chế xác thực một cách nhất quán.
-4. Thiết kế schema hạn chế dữ liệu ngoài dự kiến và tránh phơi bày thuộc tính nhạy cảm.
-5. Phân biệt validation cấu trúc với phân quyền và validation nghiệp vụ.
-6. Kiểm soát thay đổi contract, kiểm thử tương thích và đưa contract vào quy trình phát triển.
+1. Explain the role of OpenAPI and schemas in defining an API contract.
+2. Identify which document is the source of truth and how other artifacts are generated or verified from that source.
+3. Describe endpoints, requests, responses, errors, and authentication mechanisms consistently.
+4. Design schemas that restrict unexpected data and avoid exposing sensitive properties.
+5. Distinguish structural validation from authorization and business validation.
+6. Control contract changes, run compatibility testing, and integrate contracts into the development workflow.
 
-## 2. Chọn nguồn chuẩn và xác định ranh giới của contract
+## 2. Choosing the source of truth and defining contract boundaries
 
-### 2.1. Một nguồn chuẩn có chủ sở hữu
+### 2.1. A single source of truth with an owner
 
-Một dự án có thể lưu contract dưới dạng:
+A project may store its contract in the form of:
 
-- Tài liệu OpenAPI YAML hoặc JSON.
-- Các schema độc lập, chẳng hạn JSON Schema, được tham chiếu từ tài liệu API.
-- Đặc tả giao thức khác phù hợp với hệ thống, nhưng phải xác định rõ cách quản lý và kiểm tra.
+- An OpenAPI YAML or JSON document.
+- Standalone schemas, such as JSON Schema, referenced from API documentation.
+- Another protocol specification suited to the system, provided its management and verification processes are clearly defined.
 
-Với REST API qua HTTP, OpenAPI thường phù hợp vì nó mô tả được cả giao thức HTTP lẫn cấu trúc dữ liệu. Nếu tổ chức chọn các schema độc lập, cần có tài liệu cấp API liên kết chúng với method, path, status code, content type và security requirement.
+For REST APIs over HTTP, OpenAPI is usually suitable because it describes both the HTTP protocol and data structures. If an organization chooses standalone schemas, an API-level document is needed to link them with methods, paths, status codes, content types, and security requirements.
 
-Nguồn chuẩn nên có:
+The source of truth should have:
 
-- **Owner:** nhóm hoặc cá nhân chịu trách nhiệm về contract.
-- **Version:** phiên bản đặc tả và phiên bản API được mô tả.
-- **Location:** vị trí có kiểm soát phiên bản, quyền sửa và lịch sử thay đổi.
-- **Review:** quy trình xem xét thay đổi ảnh hưởng tới consumer, bảo mật và vận hành.
-- **Validation:** công cụ kiểm tra cú pháp, quy tắc thiết kế và tương thích.
-- **Release mapping:** cách xác định contract nào tương ứng với bản API đang triển khai.
+- **Owner:** the team or individual responsible for the contract.
+- **Version:** the specification version and the API version being described.
+- **Location:** a location with version control, edit permissions, and change history.
+- **Review:** a process for reviewing changes that affect consumers, security, and operations.
+- **Validation:** tools to check syntax, design rules, and compatibility.
+- **Release mapping:** a way to determine which contract corresponds to the deployed API release.
 
-Không nên để tài liệu API, mã nguồn controller, DTO, ví dụ trong README và schema của gateway trở thành những nguồn sự thật độc lập mà không có cơ chế đồng bộ. Nếu có nhiều nguồn kỹ thuật cần tồn tại, phải chỉ rõ nguồn nào là chuẩn và nguồn nào được sinh ra hoặc kiểm chứng từ nguồn chuẩn đó.
+API documentation, controller source code, DTOs, README examples, and gateway schemas should not become independent sources of truth without a synchronization mechanism. If multiple technical artifacts must exist, it must be made clear which one is the source of truth and which ones are generated or verified from it.
 
-### 2.2. Contract mô tả điều gì?
+### 2.2. What does a contract describe?
 
-Một API contract tốt thường mô tả:
+A good API contract typically describes:
 
-| Nhóm | Nội dung |
+| Category | Contents |
 |---|---|
-| Nhận diện API | Tên, phiên bản, mô tả, server hoặc môi trường |
-| Operation | Path, HTTP method, operationId, tags và mô tả |
-| Input | Path/query/header/cookie parameter, request body và content type |
-| Output | Status code, response header, body và content type |
-| Schema | Kiểu dữ liệu, thuộc tính, required, giới hạn, enum và cấu trúc lồng nhau |
-| Security | Cơ chế xác thực và security requirement ở cấp API hoặc operation |
-| Lỗi | Mã lỗi, cấu trúc lỗi và điều kiện có thể phát sinh |
-| Ví dụ | Request/response mẫu, tình huống thành công và thất bại |
-| Vận hành | Phân trang, giới hạn kích thước, timeout hoặc cơ chế retry khi phù hợp |
-| Tiến hóa | Phiên bản, quy tắc tương thích và chính sách ngừng hỗ trợ |
+| API Identification | Name, version, description, servers, or environments |
+| Operation | Path, HTTP method, operationId, tags, and description |
+| Input | Path/query/header/cookie parameters, request body, and content types |
+| Output | Status codes, response headers, body, and content types |
+| Schema | Data types, properties, required fields, limits, enums, and nested structures |
+| Security | Authentication mechanisms and security requirements at the API or operation level |
+| Errors | Error codes, error structure, and conditions under which errors can occur |
+| Examples | Sample requests/responses, success and failure scenarios |
+| Operations | Pagination, size limits, timeouts, or retry mechanisms where appropriate |
+| Evolution | Versioning, compatibility rules, and deprecation policies |
 
-Không phải mọi quy tắc đều biểu diễn được trực tiếp bằng OpenAPI. Ví dụ, “chỉ chủ sở hữu đơn hàng hoặc nhân viên được phân công mới được xem đơn hàng” cần mô tả trong phần mô tả nghiệp vụ, extension hoặc tài liệu liên quan; quan trọng hơn, quy tắc đó phải được thực thi ở server và có kiểm thử. Một mô tả trong YAML không tự tạo ra kiểm soát truy cập.
+Not every rule can be expressed directly in OpenAPI. For example, "only the order owner or an assigned staff member may view the order" needs to be described in the business description, an extension, or related documentation; more importantly, that rule must be enforced on the server and backed by tests. A description in YAML does not automatically create access control.
 
-### 2.3. Phân biệt ba lớp
+### 2.3. Distinguishing three layers
 
-Cần tách ba lớp để tránh đặt quá nhiều kỳ vọng vào schema:
+Three layers must be separated to avoid placing unrealistic expectations on schemas:
 
-1. **Protocol contract:** HTTP method, path, parameter, header, status code, content type, request và response.
-2. **Data contract:** cấu trúc dữ liệu, kiểu, giới hạn, quan hệ trường và cách biểu diễn giá trị.
-3. **Business/security contract:** ai được làm gì trên object nào, trạng thái nào hợp lệ, điều kiện phê duyệt, giới hạn nghiệp vụ và tác động phụ.
+1. **Protocol contract:** HTTP methods, paths, parameters, headers, status codes, content types, requests, and responses.
+2. **Data contract:** data structures, types, limits, field relationships, and value representations.
+3. **Business/security contract:** who can do what on which objects, which states are valid, approval conditions, business limits, and side effects.
 
-OpenAPI có thể mô tả phần lớn protocol contract, nhiều phần của data contract và một số thông tin bảo mật ở mức khai báo. Business/security contract thường cần mô tả bổ sung và luôn cần kiểm soát thực thi ở phía server.
+OpenAPI can describe most of the protocol contract, many parts of the data contract, and some security information at a declarative level. The business/security contract usually requires supplementary documentation and always requires server-side enforcement.
 
-## 3. Cấu trúc cơ bản của tài liệu OpenAPI
+## 3. Basic structure of an OpenAPI document
 
-Một tài liệu OpenAPI thường có các thành phần chính:
+An OpenAPI document typically contains the following main components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `openapi` | Phiên bản đặc tả OpenAPI dùng để đọc tài liệu |
-| `info` | Tên, mô tả và phiên bản của tài liệu API |
-| `servers` | Các địa chỉ server được mô tả |
-| `paths` | Các path và operation HTTP |
-| `components` | Schema, parameter, response, request body và security scheme dùng lại |
-| `security` | Yêu cầu xác thực mặc định ở cấp tài liệu |
-| `tags` | Nhóm operation để tổ chức tài liệu |
-| `externalDocs` | Liên kết đến tài liệu bổ sung |
-| `webhooks` | Mô tả webhook do API gửi đi, nếu sử dụng phiên bản hỗ trợ |
+| `openapi` | OpenAPI specification version used to interpret the document |
+| `info` | Title, description, and version of the API document |
+| `servers` | Server addresses being described |
+| `paths` | HTTP paths and operations |
+| `components` | Reusable schemas, parameters, responses, request bodies, and security schemes |
+| `security` | Default authentication requirements at the document level |
+| `tags` | Operation groups used to organize documentation |
+| `externalDocs` | Links to supplementary documentation |
+| `webhooks` | Description of webhooks sent by the API, if using a supported version |
 
-Một cấu trúc rút gọn:
+An abbreviated structure:
 
 ```yaml
 openapi: 3.1.0
 info:
   title: Order API
   version: 1.0.0
-  description: API quản lý đơn hàng
+  description: Order management API
 servers:
   - url: https://api.example.com
 paths:
   /v1/orders/{orderId}:
     get:
       operationId: getOrder
-      summary: Lấy thông tin đơn hàng
+      summary: Get order information
       parameters:
         - name: orderId
           in: path
@@ -118,97 +118,97 @@ paths:
             format: uuid
       responses:
         "200":
-          description: Tìm thấy đơn hàng
+          description: Order found
         "404":
-          description: Không tìm thấy đơn hàng
+          description: Order not found
 components:
   schemas: {}
 ```
 
-Đây chỉ là ví dụ cấu trúc. Trong tài liệu thực tế, response cần mô tả schema và content type; operation nhạy cảm cần khai báo security requirement; các tham số cần mô tả chính xác cách serialize và giới hạn.
+This is only a structural example. In a real document, responses need to describe schemas and content types; sensitive operations need to declare security requirements; and parameters need to accurately describe serialization and limits.
 
-### 3.1. Path và operation
+### 3.1. Paths and operations
 
-Mỗi cặp path và HTTP method tạo thành một operation. Ví dụ:
+Each path and HTTP method pair forms an operation. For example:
 
-- `GET /v1/orders/{orderId}`: đọc một đơn hàng.
-- `POST /v1/orders`: tạo đơn hàng.
-- `PATCH /v1/orders/{orderId}`: cập nhật một phần thông tin.
-- `POST /v1/orders/{orderId}/refund`: yêu cầu hoàn tiền.
+- `GET /v1/orders/{orderId}`: read a single order.
+- `POST /v1/orders`: create an order.
+- `PATCH /v1/orders/{orderId}`: partially update order information.
+- `POST /v1/orders/{orderId}/refund`: request a refund.
 
-Không nên dùng một endpoint chung với payload tùy ý để thực hiện nhiều hành động nhạy cảm nếu điều đó làm mờ quyền, trạng thái và audit. Các thao tác khác nhau thường có điều kiện và hậu quả khác nhau, do đó nên có operation rõ ràng.
+Avoid using a single generic endpoint with an arbitrary payload to perform multiple sensitive actions if doing so blurs permissions, states, and auditing. Different operations usually have different conditions and consequences, so they should have distinct operations.
 
-Mỗi operation nên có `operationId` ổn định và duy nhất trong tài liệu. Tên này hỗ trợ sinh SDK, liên kết test và tra cứu log. Tránh đổi tên tùy tiện vì consumer có thể phụ thuộc vào tên operation được sinh trong client.
+Each operation should have a stable and unique `operationId` within the document. This name supports SDK generation, test linking, and log lookup. Avoid renaming it arbitrarily because consumers may depend on the operation name generated in client code.
 
-### 3.2. Parameter và request body
+### 3.2. Parameters and request body
 
-OpenAPI phân biệt parameter theo vị trí:
+OpenAPI distinguishes parameters by location:
 
-- `path`: một phần của đường dẫn, thường định danh object.
-- `query`: lọc, sắp xếp, phân trang hoặc tùy chọn truy vấn.
-- `header`: thông tin điều khiển hoặc metadata của request.
-- `cookie`: giá trị được truyền qua cookie khi API có sử dụng.
+- `path`: part of the URL path, usually identifying an object.
+- `query`: filtering, sorting, pagination, or query options.
+- `header`: control information or request metadata.
+- `cookie`: values passed via cookies when used by the API.
 
-Parameter cần mô tả `name`, `in`, `required`, `description`, `schema` và cách serialize khi cần. Path parameter luôn phải có `required: true`.
+A parameter needs to describe `name`, `in`, `required`, `description`, `schema`, and serialization style when needed. Path parameters must always have `required: true`.
 
-Request body mô tả nội dung gửi trong body, thường theo từng media type như `application/json` hoặc `multipart/form-data`. Không nên mô tả body chỉ bằng một câu chung chung; schema phải chỉ rõ trường nào bắt buộc, trường nào tùy chọn và giá trị được chấp nhận.
+The request body describes the content sent in the body, usually per media type such as `application/json` or `multipart/form-data`. Do not describe the body with only a generic sentence; the schema must specify which fields are required, which are optional, and which values are accepted.
 
-### 3.3. Response và status code
+### 3.3. Responses and status codes
 
-Mỗi operation nên mô tả các status code có ý nghĩa:
+Each operation should describe meaningful status codes:
 
-- `2xx`: xử lý thành công.
-- `3xx`: chuyển hướng nếu API thực sự sử dụng.
-- `4xx`: request không hợp lệ, chưa xác thực, không đủ quyền, không tìm thấy object, xung đột hoặc vượt giới hạn.
-- `5xx`: lỗi phía server hoặc phụ thuộc.
+- `2xx`: processing succeeded.
+- `3xx`: redirect if the API actually uses redirects.
+- `4xx`: invalid request, unauthenticated, insufficient permissions, object not found, conflict, or limit exceeded.
+- `5xx`: server or dependency error.
 
-Không nên dùng `200` cho mọi kết quả rồi nhét mã lỗi nghiệp vụ vào body mà không có quy ước rõ ràng. Status code giúp client, gateway, monitoring và người vận hành phân biệt loại kết quả. Cũng cần tránh tiết lộ chi tiết nội bộ qua response lỗi.
+Do not use `200` for every outcome and embed business error codes in the body without a clear convention. Status codes help clients, gateways, monitoring, and operators distinguish outcome types. Also avoid leaking internal details through error responses.
 
-Với mỗi response, hãy mô tả:
+For each response, describe:
 
 - Status code.
-- Ý nghĩa và điều kiện phát sinh.
-- Header quan trọng như `Location`, `ETag`, `Retry-After` hoặc correlation ID khi có.
+- Meaning and conditions under which it occurs.
+- Important headers such as `Location`, `ETag`, `Retry-After`, or a correlation ID when present.
 - Media type.
-- Schema body nếu có.
-- Những trường nào được trả về và có nhạy cảm hay không.
+- Body schema if present.
+- Which fields are returned and whether any are sensitive.
 
-## 4. Thiết kế schema dữ liệu có ràng buộc rõ ràng
+## 4. Designing data schemas with clear constraints
 
-Schema là mô tả có cấu trúc về dữ liệu. Schema tốt giúp các bên thống nhất kiểu dữ liệu, trường bắt buộc, giá trị hợp lệ và hình dạng của object.
+A schema is a structured description of data. A good schema helps parties agree on data types, required fields, valid values, and object shapes.
 
-### 4.1. Các từ khóa thường dùng
+### 4.1. Common keywords
 
-| Từ khóa | Ý nghĩa |
+| Keyword | Meaning |
 |---|---|
-| `type` | Kiểu dữ liệu như `object`, `array`, `string`, `integer`, `number`, `boolean` |
-| `properties` | Các trường của object |
-| `required` | Danh sách thuộc tính bắt buộc |
-| `additionalProperties` | Có cho phép thuộc tính ngoài danh sách khai báo hay không |
-| `enum` | Tập giá trị cho phép |
-| `const` | Một giá trị duy nhất được phép trong JSON Schema dialect hỗ trợ |
-| `format` | Gợi ý hoặc ràng buộc định dạng như `date-time`, `email`, `uuid` |
-| `minimum`, `maximum` | Giới hạn số |
-| `minLength`, `maxLength` | Giới hạn độ dài chuỗi |
-| `pattern` | Biểu thức chính quy mô tả chuỗi |
-| `minItems`, `maxItems` | Giới hạn số phần tử của mảng |
-| `items` | Schema của từng phần tử trong mảng |
-| `minProperties`, `maxProperties` | Giới hạn số thuộc tính của object |
-| `oneOf`, `anyOf`, `allOf`, `not` | Kết hợp hoặc loại trừ schema |
+| `type` | Data types such as `object`, `array`, `string`, `integer`, `number`, `boolean` |
+| `properties` | Fields of an object |
+| `required` | List of required properties |
+| `additionalProperties` | Whether properties outside the declared list are allowed |
+| `enum` | Set of allowed values |
+| `const` | A single allowed value in supported JSON Schema dialects |
+| `format` | Format hint or constraint such as `date-time`, `email`, `uuid` |
+| `minimum`, `maximum` | Numeric bounds |
+| `minLength`, `maxLength` | String length bounds |
+| `pattern` | Regular expression describing a string |
+| `minItems`, `maxItems` | Array item count bounds |
+| `items` | Schema for each element in an array |
+| `minProperties`, `maxProperties` | Object property count bounds |
+| `oneOf`, `anyOf`, `allOf`, `not` | Combining or excluding schemas |
 
-Các từ khóa chỉ có tác dụng theo dialect và phiên bản đặc tả mà tài liệu sử dụng. Cần cấu hình validator đúng phiên bản; không nên giả định mọi công cụ đều hiểu mọi từ khóa giống nhau.
+Keywords only take effect according to the dialect and specification version used by the document. Configure validators for the exact version; do not assume all tools interpret every keyword identically.
 
-### 4.2. Required không đồng nghĩa với non-null
+### 4.2. Required does not mean non-null
 
-Một thuộc tính có thể:
+A property can be:
 
-- Bắt buộc phải xuất hiện.
-- Có thể vắng mặt.
-- Có thể xuất hiện với giá trị `null`.
-- Chỉ được trả về từ server.
-- Chỉ được client gửi lên server.
+- Required to be present.
+- Allowed to be absent.
+- Allowed to be present with a `null` value.
+- Only returned by the server.
+- Only sent by the client to the server.
 
-Đây là những khái niệm khác nhau. Ví dụ trong OpenAPI 3.1:
+These are distinct concepts. For example, in OpenAPI 3.1:
 
 ```yaml
 CustomerInput:
@@ -225,13 +225,13 @@ CustomerInput:
       maxLength: 120
 ```
 
-Trong ví dụ này, `email` phải có mặt và không nhận `null` vì kiểu chỉ là string. `displayName` có thể bị bỏ qua; nếu có thì có thể là string hoặc null. `required` điều khiển sự hiện diện của thuộc tính, còn danh sách `type` quyết định giá trị null có được chấp nhận không.
+In this example, `email` must be present and does not accept `null` because its type is only string. `displayName` may be omitted; if present, it may be a string or null. `required` controls the presence of a property, while the `type` list determines whether a null value is accepted.
 
-Với OpenAPI 3.0, cách khai báo nullable khác, thường dùng `nullable: true` cùng một type đơn. Không sao chép cú pháp nullable giữa 3.0 và 3.1 mà không kiểm tra phiên bản và công cụ.
+In OpenAPI 3.0, nullable is declared differently, typically using `nullable: true` alongside a single type. Do not copy nullable syntax between 3.0 and 3.1 without checking the version and tooling.
 
-### 4.3. Giới hạn đầu vào
+### 4.3. Input limits
 
-Schema nên khai báo giới hạn phù hợp với nghiệp vụ:
+Schemas should declare limits aligned with business requirements:
 
 ```yaml
 pageSize:
@@ -253,25 +253,25 @@ items:
     format: uuid
 ```
 
-Giới hạn trong schema hỗ trợ client và validator, nhưng server vẫn phải thực thi. Nếu server nhận pageSize không giới hạn dù OpenAPI ghi maximum 100, contract và triển khai đang lệch nhau.
+Limits in the schema assist clients and validators, but the server must still enforce them. If the server accepts an unbounded `pageSize` even though OpenAPI specifies a maximum of 100, the contract and implementation have drifted apart.
 
-Cần cân nhắc giới hạn cho:
+Consider limits for:
 
-- Kích thước request body và từng trường văn bản.
-- Số phần tử trong danh sách.
-- Độ sâu object lồng nhau.
-- Số lượng bộ lọc, sort key và giá trị query.
-- Kích thước tệp và số lượng tệp upload.
-- Số lượng kết quả export hoặc batch.
-- Giá trị số, độ chính xác và quy tắc làm tròn.
+- Request body size and individual text fields.
+- Number of elements in lists.
+- Nesting depth of objects.
+- Number of filters, sort keys, and query values.
+- File size and number of uploaded files.
+- Number of exported or batch results.
+- Numeric values, precision, and rounding rules.
 
-Không nên đặt giới hạn quá rộng chỉ để “dễ dùng”. Giới hạn cần phản ánh năng lực xử lý và yêu cầu nghiệp vụ, sau đó được kiểm thử ở server và gateway.
+Do not set overly permissive limits just for "ease of use". Limits must reflect processing capacity and business requirements, and then be tested at both the server and gateway.
 
-### 4.4. additionalProperties và dữ liệu ngoài dự kiến
+### 4.4. additionalProperties and unexpected data
 
-Với object nhận từ client, `additionalProperties: false` có thể giúp từ chối trường không được khai báo. Điều này hữu ích để phát hiện typo, ngăn client gửi thuộc tính đặc quyền và giảm rủi ro mass assignment.
+For objects received from clients, `additionalProperties: false` can help reject undeclared fields. This is useful for catching typos, preventing clients from sending privileged properties, and reducing mass assignment risk.
 
-Ví dụ:
+Example:
 
 ```yaml
 ProfileUpdate:
@@ -286,9 +286,9 @@ ProfileUpdate:
       maxLength: 30
 ```
 
-Payload có `role`, `tenantId` hoặc `isAdmin` sẽ không phù hợp với schema trên. Tuy nhiên, hiệu quả chỉ có khi validator thực sự được gọi và hành vi khi có trường lạ được xác định. Nếu ứng dụng bỏ qua thuộc tính không biết đến thay vì từ chối, điều đó cần được ghi nhận và kiểm thử nhất quán.
+A payload containing `role`, `tenantId`, or `isAdmin` will not match the schema above. However, this is only effective if the validator is actually invoked and the behavior for unknown fields is defined. If the application ignores unknown properties instead of rejecting them, that behavior must be documented and tested consistently.
 
-Không phải mọi object đều nên đóng hoàn toàn. Một số API cần metadata mở rộng hoặc map key-value. Trong trường hợp đó, hãy giới hạn kiểu và phạm vi của giá trị:
+Not every object should be completely closed. Some APIs need extensible metadata or key-value maps. In those cases, restrict the value type and bounds:
 
 ```yaml
 labels:
@@ -299,16 +299,16 @@ labels:
     maxLength: 100
 ```
 
-Đừng dùng `additionalProperties: true` cho payload nhạy cảm chỉ vì thuận tiện. Nếu cần mở rộng, hãy xác định rõ namespace, kiểu dữ liệu và quyền sở hữu từng thuộc tính.
+Do not use `additionalProperties: true` for sensitive payloads purely for convenience. If extensibility is needed, clearly define the namespace, data types, and ownership of each property.
 
-### 4.5. readOnly và writeOnly
+### 4.5. readOnly and writeOnly
 
-`readOnly` và `writeOnly` biểu diễn hướng sử dụng của thuộc tính:
+`readOnly` and `writeOnly` express the direction of property usage:
 
-- `readOnly: true`: thuộc tính chỉ có ý nghĩa trong response.
-- `writeOnly: true`: thuộc tính chỉ có ý nghĩa trong request, ví dụ mật khẩu khi tạo tài khoản.
+- `readOnly: true`: the property is only meaningful in responses.
+- `writeOnly: true`: the property is only meaningful in requests, such as a password during account creation.
 
-Ví dụ:
+Example:
 
 ```yaml
 Account:
@@ -326,17 +326,17 @@ Account:
       writeOnly: true
 ```
 
-Đây là metadata của contract, không tự động bảo vệ dữ liệu ở runtime. Server phải tránh trả password, hash, secret hoặc trường nội bộ trong response. Nếu cùng một object được dùng cho cả request và response, hãy kiểm tra cách validator, generator và framework diễn giải các thuộc tính này. Với API có khác biệt lớn giữa input và output, nên định nghĩa schema riêng như `AccountCreateRequest`, `AccountUpdateRequest` và `AccountResponse`.
+These are contract metadata and do not automatically protect data at runtime. The server must avoid returning passwords, hashes, secrets, or internal fields in responses. If the same object is used for both requests and responses, check how validators, generators, and frameworks interpret these properties. For APIs with significant differences between input and output, define separate schemas such as `AccountCreateRequest`, `AccountUpdateRequest`, and `AccountResponse`.
 
-### 4.6. Composition: allOf, oneOf và anyOf
+### 4.6. Composition: allOf, oneOf, and anyOf
 
-Các từ khóa composition giúp tái sử dụng và biểu diễn biến thể:
+Composition keywords support reuse and representing variants:
 
-- `allOf`: dữ liệu phải thỏa tất cả schema được ghép.
-- `oneOf`: dữ liệu phải thỏa đúng một schema.
-- `anyOf`: dữ liệu phải thỏa ít nhất một schema.
+- `allOf`: data must satisfy all combined schemas.
+- `oneOf`: data must satisfy exactly one schema.
+- `anyOf`: data must satisfy at least one schema.
 
-Ví dụ một payment method có thể là thẻ hoặc chuyển khoản:
+For example, a payment method can be either a card or a bank transfer:
 
 ```yaml
 PaymentMethod:
@@ -350,19 +350,19 @@ PaymentMethod:
       bank_transfer: "#/components/schemas/BankTransfer"
 ```
 
-Schema của từng biến thể nên có `methodType` với giá trị cố định tương ứng và giới hạn thuộc tính phù hợp. Nếu dùng `oneOf` mà các nhánh chồng lấn, dữ liệu có thể khớp nhiều schema và bị từ chối. Discriminator hỗ trợ lựa chọn biến thể trong một số công cụ, nhưng không thay thế việc kiểm tra tính hợp lệ của payload.
+Each variant's schema should have `methodType` with its corresponding fixed value and appropriate property restrictions. If `oneOf` has overlapping branches, data may match multiple schemas and be rejected. A discriminator helps some tools select the variant, but it does not replace payload validation.
 
-Cần thử composition bằng chính validator được dùng trong CI và runtime. Một số generator xử lý `allOf`, `oneOf`, discriminator hoặc schema lồng nhau khác nhau; không nên giả định mã sinh ra luôn tương đương với ý nghĩa của tài liệu.
+Test composition using the exact validator used in CI and runtime. Different generators handle `allOf`, `oneOf`, discriminators, or nested schemas differently; do not assume generated code always matches the intended meaning of the document.
 
-## 5. Phân biệt phiên bản OpenAPI và JSON Schema
+## 5. Distinguishing OpenAPI and JSON Schema versions
 
-OpenAPI và JSON Schema có liên quan nhưng không phải mọi phiên bản đều dùng cùng một dialect.
+OpenAPI and JSON Schema are related, but not every version uses the same dialect.
 
-- **OpenAPI 3.0.x:** Schema Object dựa trên một tập con và các mở rộng riêng so với JSON Schema. Một số từ khóa JSON Schema hiện đại không được hỗ trợ như trong 3.1; cú pháp nullable thường dùng `nullable: true`.
-- **OpenAPI 3.1.x:** Schema Object được điều chỉnh để tương thích với JSON Schema 2020-12 và có khai báo dialect. Cú pháp union type, ví dụ `type: ["string", "null"]`, có thể được sử dụng theo JSON Schema.
-- **JSON Schema độc lập:** tài liệu cần khai báo hoặc xác định dialect phù hợp, chẳng hạn thông qua `$schema`. Không nên đưa schema độc lập vào OpenAPI rồi giả định mọi tool sẽ diễn giải giống nhau.
+- **OpenAPI 3.0.x:** the Schema Object is based on a subset and custom extensions relative to JSON Schema. Some modern JSON Schema keywords are not supported as in 3.1; nullable syntax typically uses `nullable: true`.
+- **OpenAPI 3.1.x:** the Schema Object is aligned with JSON Schema 2020-12 and declares a dialect. Union type syntax, such as `type: ["string", "null"]`, can be used per JSON Schema.
+- **Standalone JSON Schema:** the document should declare or identify the appropriate dialect, for example via `$schema`. Do not drop a standalone schema into OpenAPI and assume every tool will interpret it identically.
 
-Ví dụ hai cách nullable:
+Examples of the two nullable styles:
 
 ```yaml
 # OpenAPI 3.0.x
@@ -379,31 +379,31 @@ displayName:
     - "null"
 ```
 
-Không trộn các cách viết chỉ vì chúng trông gần giống nhau. Trước khi nâng phiên bản OpenAPI, cần kiểm tra parser, linter, code generator, validator, gateway và tài liệu API đang sử dụng có hỗ trợ phiên bản mới hay không.
+Do not mix syntaxes just because they look similar. Before upgrading the OpenAPI version, verify that the parsers, linters, code generators, validators, gateways, and API documentation tools in use support the new version.
 
-### 5.1. Format không phải lúc nào cũng là kiểm tra bắt buộc
+### 5.1. Format is not always an enforced check
 
-`format: email`, `format: uuid` hoặc `format: date-time` mô tả ý nghĩa định dạng. Tùy validator và cấu hình, format có thể chỉ được xem là annotation hoặc được kiểm tra như assertion. Do đó:
+`format: email`, `format: uuid`, or `format: date-time` describes formatting semantics. Depending on the validator and its configuration, `format` may be treated only as an annotation or checked as an assertion. Therefore:
 
-- Không giả định ghi `format: email` đồng nghĩa server đã xác minh email.
-- Kiểm tra cấu hình validator để biết format có được thực thi không.
-- Thực hiện kiểm tra nghiệp vụ bổ sung, ví dụ email đã được xác minh hoặc thuộc miền được phép.
-- Tránh dùng format thay cho kiểm tra giới hạn độ dài, quyền sở hữu hoặc trạng thái.
+- Do not assume writing `format: email` means the server has verified the email.
+- Check the validator configuration to see whether format is enforced.
+- Perform additional business checks, such as whether the email is verified or belongs to an allowed domain.
+- Avoid using `format` as a substitute for length limits, ownership checks, or state validation.
 
-Schema có thể xác nhận một chuỗi trông giống UUID; nó không xác nhận UUID đó thuộc về người đang gọi API.
+A schema can verify that a string looks like a UUID; it cannot verify that the UUID belongs to the caller of the API.
 
-## 6. Mô tả security trong OpenAPI
+## 6. Describing security in OpenAPI
 
-OpenAPI có thể khai báo cách client xác thực với API thông qua `components.securitySchemes` và `security`.
+OpenAPI can declare how clients authenticate with an API through `components.securitySchemes` and `security`.
 
-Các loại thường gặp gồm:
+Common types include:
 
-- HTTP authentication, ví dụ `bearer`.
-- API key truyền qua header, query hoặc cookie.
-- OAuth 2.0 với các flow phù hợp.
+- HTTP authentication, such as `bearer`.
+- API keys passed via header, query, or cookie.
+- OAuth 2.0 with appropriate flows.
 - OpenID Connect discovery.
 
-Ví dụ khai báo bearer token:
+Example bearer token declaration:
 
 ```yaml
 components:
@@ -417,94 +417,94 @@ security:
   - bearerAuth: []
 ```
 
-Khai báo này mô tả client cần gửi bearer token. `bearerFormat: JWT` là gợi ý định dạng; nó không định nghĩa đầy đủ cách xác minh chữ ký, issuer, audience, thời hạn, thuật toán hoặc trạng thái thu hồi. Các bước xác minh token phải được thực hiện trong hệ thống xác thực.
+This declaration states that the client needs to send a bearer token. `bearerFormat: JWT` is a format hint; it does not fully define how to verify the signature, issuer, audience, expiration, algorithm, or revocation status. Token verification steps must be implemented in the authentication system.
 
-Có thể đặt `security` ở cấp tài liệu để áp dụng mặc định cho các operation. Operation có thể ghi đè yêu cầu đó. Ví dụ `security: []` ở một operation có nghĩa operation đó không yêu cầu security scheme được kế thừa từ cấp tài liệu. Cần review cẩn thận các ngoại lệ như health check hoặc endpoint công khai để tránh vô tình bỏ xác thực.
+`security` can be placed at the document level to apply by default across operations. An operation can override that requirement. For example, `security: []` on an operation means that operation does not require the security scheme inherited from the document level. Carefully review exceptions such as health checks or public endpoints to avoid accidentally dropping authentication.
 
-Với OAuth 2.0, OpenAPI có thể mô tả flow và scope. Scope cho biết phạm vi quyền được cấp trong token, nhưng không thay thế phân quyền theo object hoặc kiểm tra quy tắc nghiệp vụ. Một token có scope `orders:read` không có nghĩa chủ thể được xem mọi đơn hàng.
+With OAuth 2.0, OpenAPI can describe flows and scopes. Scopes indicate the permission range granted in the token, but they do not replace object-level authorization or business rule checks. A token with scope `orders:read` does not mean the subject can view every order.
 
-### 6.1. Security scheme không phải authorization policy đầy đủ
+### 6.1. A security scheme is not a complete authorization policy
 
-Cần phân biệt:
+Distinguish between:
 
-- **Authentication:** xác định danh tính hoặc thông tin xác thực của caller.
-- **Function-level authorization:** caller có được gọi chức năng này không?
-- **Object-level authorization:** caller có quyền trên object cụ thể không?
-- **Property-level authorization:** caller được đọc hoặc sửa trường nào?
-- **Workflow authorization:** hành động có hợp lệ ở trạng thái hiện tại và đúng thứ tự không?
+- **Authentication:** verifying the identity or credentials of the caller.
+- **Function-level authorization:** is the caller allowed to invoke this function?
+- **Object-level authorization:** does the caller have permission on the specific object?
+- **Property-level authorization:** which fields is the caller allowed to read or modify?
+- **Workflow authorization:** is the action valid in the current state and in the proper sequence?
 
-OpenAPI có thể mô tả security scheme và một số scope. Nhưng kiểm tra owner, tenant, trạng thái, hạn mức, quan hệ giữa các object và phân tách nhiệm vụ thường cần logic nghiệp vụ phía server.
+OpenAPI can describe security schemes and some scopes. However, checking owner, tenant, state, limits, relationships between objects, and separation of duties generally requires server-side business logic.
 
-Có thể dùng mô tả operation hoặc vendor extension để ghi chú quyền cần có:
+Operation descriptions or vendor extensions can be used to document required permissions:
 
 ```yaml
 paths:
   /v1/orders/{orderId}/refund:
     post:
-      summary: Yêu cầu hoàn tiền cho đơn hàng
+      summary: Request an order refund
       description: |
-        Caller phải có quyền hoàn tiền trong phạm vi được giao.
-        Server kiểm tra quyền trên orderId, trạng thái thanh toán,
-        số tiền còn đủ điều kiện và yêu cầu phê duyệt.
+        The caller must have refund permission within the assigned scope.
+        The server checks permission on orderId, payment status,
+        eligible remaining amount, and approval requirements.
       x-required-permissions:
         - orders:refund
 ```
 
-`x-required-permissions` là extension do tổ chức tự định nghĩa. Tool OpenAPI chung có thể không hiểu nó và nó không tự thi hành quyền. Cần có quy ước, validator hoặc tài liệu nội bộ cho extension này, đồng thời kiểm tra logic tương ứng trong ứng dụng.
+`x-required-permissions` is an organization-defined extension. Generic OpenAPI tools may not understand it, and it does not enforce permissions by itself. Conventions, validators, or internal documentation are needed for this extension, along with tests verifying the corresponding logic in the application.
 
-## 7. Contract an toàn theo endpoint, object và thuộc tính
+## 7. Secure contracts by endpoint, object, and property
 
-Một contract chỉ ghi “endpoint yêu cầu bearer token” là chưa đủ cho một API nghiệp vụ. Mỗi operation cần được xem xét theo dữ liệu đầu vào, dữ liệu đầu ra, actor và object.
+A contract that only states "the endpoint requires a bearer token" is insufficient for a business API. Every operation must be reviewed in terms of input data, output data, actors, and objects.
 
-### 7.1. Request schema phải thể hiện quyền sở hữu dữ liệu
+### 7.1. Request schemas must reflect data ownership
 
-Không nên cho client điều khiển những trường server phải tự xác định, chẳng hạn:
+Do not allow clients to control fields that the server must determine itself, such as:
 
 - `ownerId`, `tenantId`, `createdBy`.
 - `role`, `isAdmin`, `approvedBy`.
 - `balance`, `creditLimit`, `internalStatus`.
 - `paymentStatus`, `refundStatus`, `riskScore`.
 
-Các trường này thường thuộc quyền kiểm soát của server hoặc quy trình phê duyệt. Nếu client cần chỉ định một tham chiếu, server phải kiểm tra caller có quyền sử dụng tham chiếu đó.
+These fields are typically controlled by the server or an approval workflow. If the client needs to specify a reference, the server must verify that the caller is authorized to use that reference.
 
-Thay vì nhận một object database đầy đủ, nên thiết kế request DTO theo đúng hành động. Ví dụ `OrderCreateRequest` chỉ chứa sản phẩm, địa chỉ giao hàng và thông tin cần thiết; server tự xác định owner, tenant, giá được áp dụng và trạng thái ban đầu.
+Instead of accepting a full database object, design request DTOs tailored to the specific action. For example, `OrderCreateRequest` only contains products, shipping address, and necessary information; the server determines the owner, tenant, applied price, and initial status.
 
-### 7.2. Response schema phải giới hạn dữ liệu trả ra
+### 7.2. Response schemas must restrict returned data
 
-Không trả trực tiếp entity hoặc bản ghi cơ sở dữ liệu nếu chúng chứa trường nội bộ. Hãy xác định response DTO rõ ràng:
+Do not directly return database entities or records if they contain internal fields. Define clear response DTOs:
 
-- Chỉ chứa trường consumer cần.
-- Không chứa secret, hash mật khẩu, token hoặc ghi chú nội bộ.
-- Phân biệt response của khách hàng với response dành cho nhân viên nếu quyền và nhu cầu dữ liệu khác nhau.
-- Xác định rõ dữ liệu có thể null, bị ẩn hoặc không có trong một trạng thái.
-- Không để schema chung vô tình mở rộng response khi entity được thêm cột mới.
+- Include only fields the consumer needs.
+- Exclude secrets, password hashes, tokens, or internal notes.
+- Separate customer responses from staff responses if permissions and data needs differ.
+- Clearly define which data may be null, hidden, or absent in a given state.
+- Do not let a shared schema inadvertently expand responses when new columns are added to an entity.
 
-Schema response đóng giúp phát hiện thay đổi không chủ ý. Tuy nhiên, response filtering và authorization vẫn phải được thực hiện ở server; tài liệu không ngăn framework serialize thêm trường nếu code trả sai object.
+Closed response schemas help detect unintended changes. However, response filtering and authorization must still be performed on the server; documentation does not prevent a framework from serializing extra fields if the code returns the wrong object.
 
-### 7.3. Schema không thể thay thế kiểm tra quan hệ object
+### 7.3. Schemas cannot replace object relationship checks
 
-Ví dụ `orderId` có định dạng UUID không chứng minh caller sở hữu đơn hàng. Tương tự, `customerId` đúng kiểu không chứng minh caller được tạo đơn cho khách hàng đó.
+For example, `orderId` having a valid UUID format does not prove the caller owns the order. Similarly, `customerId` having the right type does not prove the caller is allowed to create an order for that customer.
 
-Server cần kiểm tra:
+The server needs to check:
 
-1. Danh tính và tenant context của caller.
-2. Object có tồn tại và thuộc phạm vi được phép không.
-3. Caller có quyền thực hiện đúng hành động trên object không.
-4. Quan hệ giữa các object có hợp lệ không.
-5. Trạng thái hiện tại có cho phép hành động không.
+1. Caller identity and tenant context.
+2. Whether the object exists and falls within the allowed scope.
+3. Whether the caller has permission to perform the specific action on the object.
+4. Whether relationships between objects are valid.
+5. Whether the current state permits the action.
 
-Đây là cách giảm BOLA/IDOR và các lỗi phân quyền nghiệp vụ.
+This is how BOLA/IDOR and business authorization flaws are reduced.
 
-## 8. Ví dụ contract cho API đơn hàng
+## 8. Contract example for an orders API
 
-Ví dụ dưới đây dùng OpenAPI 3.1.0 để mô tả hai operation: đọc đơn hàng và yêu cầu hoàn tiền. Các schema request/response tách biệt, trường ngoài dự kiến bị giới hạn và security scheme được khai báo ở cấp tài liệu.
+The example below uses OpenAPI 3.1.0 to describe two operations: reading an order and requesting a refund. Request and response schemas are separated, unexpected fields are restricted, and the security scheme is declared at the document level.
 
 ```yaml
 openapi: 3.1.0
 info:
   title: Order API
   version: 1.0.0
-  description: API đọc đơn hàng và yêu cầu hoàn tiền.
+  description: API for reading orders and requesting refunds.
 servers:
   - url: https://api.example.com
 security:
@@ -513,18 +513,18 @@ paths:
   /v1/orders/{orderId}:
     get:
       operationId: getOrder
-      summary: Lấy thông tin đơn hàng
+      summary: Get order information
       parameters:
         - name: orderId
           in: path
           required: true
-          description: ID của đơn hàng cần đọc.
+          description: ID of the order to read.
           schema:
             type: string
             format: uuid
       responses:
         "200":
-          description: Đơn hàng được trả về.
+          description: Order returned.
           content:
             application/json:
               schema:
@@ -541,12 +541,12 @@ paths:
   /v1/orders/{orderId}/refund:
     post:
       operationId: requestOrderRefund
-      summary: Yêu cầu hoàn tiền
+      summary: Request a refund
       description: |
-        Server kiểm tra quyền của caller trên đơn hàng, trạng thái
-        thanh toán, số tiền còn đủ điều kiện và yêu cầu phê duyệt.
-        orderId hợp lệ về định dạng không đồng nghĩa caller có quyền
-        hoàn tiền cho đơn hàng đó.
+        The server checks the caller's permission on the order, payment
+        status, eligible remaining amount, and approval requirements.
+        A format-valid orderId does not mean the caller has permission
+        to refund that order.
       x-required-permissions:
         - orders:refund
       parameters:
@@ -559,7 +559,7 @@ paths:
         - name: Idempotency-Key
           in: header
           required: true
-          description: Khóa duy nhất cho một yêu cầu hoàn tiền logic.
+          description: Unique key for a logical refund request.
           schema:
             type: string
             minLength: 16
@@ -572,7 +572,7 @@ paths:
               $ref: "#/components/schemas/RefundRequest"
       responses:
         "202":
-          description: Yêu cầu hoàn tiền đã được tiếp nhận.
+          description: Refund request accepted.
           content:
             application/json:
               schema:
@@ -586,13 +586,13 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: Trạng thái đơn hàng không cho phép hoàn tiền hoặc khóa idempotency xung đột.
+          description: Order state does not allow refunding or idempotency key conflict.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "422":
-          description: Dữ liệu hợp lệ về cấu trúc nhưng không thỏa quy tắc nghiệp vụ.
+          description: Structurally valid data that fails business rules.
           content:
             application/json:
               schema:
@@ -644,7 +644,7 @@ components:
         amount:
           type: number
           exclusiveMinimum: 0
-          description: Số tiền yêu cầu hoàn; server xác minh phần còn đủ điều kiện.
+          description: Requested refund amount; server verifies the eligible remaining balance.
         reason:
           type: string
           enum: [duplicate, customer_request, damaged, other]
@@ -685,31 +685,31 @@ components:
 
   responses:
     BadRequest:
-      description: Request không hợp lệ.
+      description: Invalid request.
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/ApiError"
     Unauthorized:
-      description: Thiếu hoặc không có thông tin xác thực hợp lệ.
+      description: Missing or invalid authentication credentials.
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/ApiError"
     Forbidden:
-      description: Caller không được phép thực hiện hành động.
+      description: Caller is not permitted to perform the action.
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/ApiError"
     NotFound:
-      description: Không tìm thấy tài nguyên hoặc tài nguyên không hiển thị trong phạm vi caller.
+      description: Resource not found or not visible within the caller's scope.
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/ApiError"
     TooManyRequests:
-      description: Vượt giới hạn request.
+      description: Request limit exceeded.
       headers:
         Retry-After:
           schema:
@@ -720,292 +720,291 @@ components:
             $ref: "#/components/schemas/ApiError"
 ```
 
-Ví dụ cho thấy một số điểm thiết kế:
+The example illustrates several design points:
 
-- `RefundRequest` chỉ nhận `amount`, `reason` và `note`; không nhận `approvedBy`, `status`, `tenantId` hoặc `ownerId`.
-- `additionalProperties: false` làm rõ các trường ngoài contract không được chấp nhận theo schema này.
-- `OrderResponse` chỉ trả các trường đã chọn; không dùng entity nội bộ làm response.
-- `Idempotency-Key` được mô tả thành header bắt buộc cho operation hoàn tiền.
-- Security scheme mô tả bearer token, còn quyền hoàn tiền theo object và trạng thái phải được server kiểm tra.
-- `202` thể hiện yêu cầu được tiếp nhận để xử lý; nó không khẳng định giao dịch hoàn tiền bên ngoài đã hoàn tất.
-- `404` có thể được dùng để tránh tiết lộ sự tồn tại của object ngoài phạm vi caller nếu chính sách bảo mật chọn cách phản hồi đó. Hành vi này phải nhất quán và được kiểm thử.
+- `RefundRequest` only accepts `amount`, `reason`, and `note`; it does not accept `approvedBy`, `status`, `tenantId`, or `ownerId`.
+- `additionalProperties: false` makes clear that fields outside the contract are not accepted under this schema.
+- `OrderResponse` returns only selected fields; it does not use an internal entity as the response.
+- `Idempotency-Key` is described as a required header for the refund operation.
+- The security scheme describes a bearer token, while refund permissions per object and state must be checked by the server.
+- `202` indicates the request has been accepted for processing; it does not assert that the external refund transaction has completed.
+- `404` can be used to avoid disclosing the existence of objects outside the caller's scope if the security policy chooses that response behavior. This behavior must be consistent and tested.
 
-Đây là ví dụ thiết kế để học tập. Contract triển khai thực tế cần được hiệu chỉnh theo nghiệp vụ, quy tắc tiền tệ, cách xử lý idempotency, quy ước lỗi và chính sách tiết lộ tài nguyên của hệ thống.
+This is a design example for learning purposes. An actual production contract needs to be adjusted for the system's business logic, currency rules, idempotency handling, error conventions, and resource disclosure policy.
 
-## 9. Từ contract đến implementation
+## 9. From contract to implementation
 
-Có hai cách tiếp cận thường gặp:
+There are two common approaches:
 
 ### 9.1. Contract-first
 
-Nhóm định nghĩa hoặc cập nhật contract trước khi triển khai. Các bên review path, schema, quyền, lỗi và tính tương thích; sau khi thống nhất, nhóm triển khai server và client theo contract.
+The team defines or updates the contract before implementing. Parties review paths, schemas, permissions, errors, and compatibility; once agreed, the server and client teams implement against the contract.
 
-Quy trình tham khảo:
+Reference workflow:
 
-1. Thu thập yêu cầu nghiệp vụ và xác định consumer.
-2. Xác định operation, actor, object và trạng thái.
-3. Viết OpenAPI hoặc schema.
-4. Review thiết kế API, dữ liệu, bảo mật và khả năng vận hành.
-5. Lint và validate tài liệu.
-6. Sinh stub, DTO, SDK hoặc tài liệu nếu phù hợp.
-7. Triển khai server theo contract.
-8. Kiểm thử implementation với contract.
-9. So sánh contract mới với phiên bản đã phát hành.
-10. Phát hành tài liệu cùng phiên bản API và lưu lại bằng chứng.
+1. Gather business requirements and identify consumers.
+2. Identify operations, actors, objects, and states.
+3. Write the OpenAPI document or schemas.
+4. Review API design, data, security, and operability.
+5. Lint and validate the document.
+6. Generate stubs, DTOs, SDKs, or documentation if appropriate.
+7. Implement the server according to the contract.
+8. Test the implementation against the contract.
+9. Compare the new contract against the previously released version.
+10. Release the documentation alongside the API version and store evidence.
 
-Ưu điểm của contract-first là các bên có thể phát hiện bất đồng trước khi viết nhiều code. Consumer có thể xem trước API và tạo mock server hoặc test client trong lúc backend đang phát triển.
+The advantage of contract-first is that parties can spot disagreements before writing extensive code. Consumers can preview the API and create mock servers or test clients while the backend is under development.
 
 ### 9.2. Code-first
 
-Nhóm viết controller, DTO hoặc annotation trước rồi sinh OpenAPI từ code. Cách này phù hợp khi framework có khả năng sinh tài liệu tốt và nhóm có quy tắc review contract rõ ràng.
+The team writes controllers, DTOs, or annotations first and then generates OpenAPI from code. This approach works when the framework has strong specification generation capabilities and the team follows clear contract review rules.
 
-Rủi ro xuất hiện khi tài liệu sinh ra chỉ phản ánh type của code nhưng thiếu mô tả nghiệp vụ, quyền, giới hạn hoặc response thực tế. Annotation cũng có thể không diễn đạt đầy đủ quy tắc kiểm tra ở service layer.
+Risks arise when the generated document reflects code types but lacks business descriptions, permissions, limits, or actual responses. Annotations may also fail to express validation rules enforced in the service layer.
 
-Dù chọn code-first, OpenAPI phát hành vẫn cần được review và kiểm tra như một artifact có phiên bản. Không nên coi output từ generator là chính xác tuyệt đối nếu chưa xác minh.
+Even with code-first, the published OpenAPI document must still be reviewed and checked as a versioned artifact. Do not treat generator output as completely accurate without verification.
 
-### 9.3. Không duy trì hai nguồn độc lập
+### 9.3. Do not maintain two independent sources
 
-Một vấn đề phổ biến là nhóm vừa sửa OpenAPI vừa sửa DTO hoặc tài liệu thủ công mà không có kiểm tra chéo. Kết quả là:
+A common problem occurs when a team edits OpenAPI and manually edits DTOs or documentation without cross-checking. The results are:
 
-- OpenAPI nói trường `status` chỉ đọc nhưng server cho phép client sửa.
-- Schema ghi `maxLength: 100` nhưng server chấp nhận 10.000 ký tự.
-- Response thực tế chứa thêm trường nhạy cảm không có trong schema.
-- Một operation mới được triển khai nhưng chưa được mô tả.
-- SDK sinh ra từ contract cũ gửi payload không còn hợp lệ.
+- OpenAPI states `status` is read-only, but the server allows clients to modify it.
+- The schema specifies `maxLength: 100`, but the server accepts 10,000 characters.
+- Actual responses contain extra sensitive fields absent from the schema.
+- A new operation is implemented without being documented.
+- SDKs generated from an older contract send payloads that are no longer valid.
 
-Hãy xác định rõ nguồn chuẩn, hướng sinh artifact và kiểm tra drift. Nếu code-first, OpenAPI được sinh ra cần được kiểm tra và phát hành như contract chuẩn. Nếu contract-first, implementation cần có contract test hoặc schema validation để phát hiện sai lệch.
+Clearly define the source of truth, the direction of artifact generation, and drift detection. If using code-first, the generated OpenAPI document must be inspected and published as the canonical contract. If using contract-first, the implementation needs contract tests or schema validation to detect divergence.
 
-## 10. Validation contract và validation runtime
+## 10. Contract validation and runtime validation
 
-### 10.1. Validation tài liệu
+### 10.1. Document validation
 
-Validation tài liệu kiểm tra OpenAPI hoặc schema có hợp lệ theo đặc tả và quy tắc của dự án không. Có thể bao gồm:
+Document validation checks whether the OpenAPI or schema document is valid against the specification and project rules. This can include:
 
-- Cú pháp YAML/JSON.
-- Phiên bản OpenAPI và dialect schema.
-- Tham chiếu `$ref` có phân giải được không.
-- `operationId` có duy nhất không.
-- Path parameter có khai báo đúng không.
-- Response có mô tả phù hợp không.
-- Security scheme có được tham chiếu đúng không.
-- Schema có từ khóa không tương thích hoặc cấu trúc mơ hồ không.
-- Quy tắc đặt tên, mô tả, example và tag của tổ chức.
+- YAML/JSON syntax.
+- OpenAPI version and schema dialect.
+- Whether `$ref` references resolve properly.
+- Whether `operationId` values are unique.
+- Whether path parameters are declared properly.
+- Whether responses have appropriate descriptions.
+- Whether security schemes are referenced properly.
+- Whether schemas contain incompatible keywords or ambiguous structures.
+- Organizational rules for naming, descriptions, examples, and tags.
 
-Linter có thể phát hiện contract thiếu response lỗi, không có mô tả operation hoặc dùng schema quá rộng. Đây là kiểm tra chất lượng đặc tả, chưa chứng minh server tuân thủ contract.
+Linters can catch contracts missing error responses, lacking operation descriptions, or using overly broad schemas. This checks specification quality; it does not prove the server complies with the contract.
 
-### 10.2. Validation request ở runtime
+### 10.2. Runtime request validation
 
-Server cần xác minh request thực tế:
+The server must verify actual requests:
 
-- Content-Type và kích thước body.
-- Kiểu, cấu trúc và trường bắt buộc.
-- Giá trị trong enum, phạm vi số và độ dài.
-- Số phần tử, page size và các giới hạn tài nguyên.
-- Trường ngoài dự kiến theo chính sách.
-- Định dạng và tính nhất quán giữa các trường.
+- `Content-Type` and body size.
+- Types, structure, and required fields.
+- Enum values, numeric ranges, and string lengths.
+- Item counts, `pageSize`, and resource limits.
+- Unexpected fields according to policy.
+- Formatting and consistency across fields.
 
-Validation nên xảy ra trước khi dữ liệu đi vào tầng xử lý nhạy cảm. Dữ liệu không hợp lệ cần được từ chối với phản hồi ổn định và không làm lộ stack trace hoặc chi tiết nội bộ.
+Validation should occur before data enters sensitive processing layers. Invalid data should be rejected with a consistent response that does not expose stack traces or internal details.
 
-Không phải mọi validation đều phù hợp để thực hiện ở gateway. Gateway có thể kiểm tra một số điều kiện chung như kích thước body, content type hoặc rate limit; quy tắc phụ thuộc dữ liệu và trạng thái thường cần thực hiện ở service sở hữu nghiệp vụ.
+Not all validation is suitable for the gateway. The gateway can check general conditions such as body size, content type, or rate limits; rules that depend on data and state usually need to run in the service that owns the business logic.
 
-### 10.3. Validation nghiệp vụ và authorization
+### 10.3. Business validation and authorization
 
-Schema có thể xác nhận `amount` là số dương. Nó không thể xác nhận:
+A schema can verify that `amount` is a positive number. It cannot verify:
 
-- Số tiền đó không vượt số tiền đã thanh toán còn đủ điều kiện hoàn.
-- Đơn hàng thuộc tenant mà caller được phép xử lý.
-- Người yêu cầu có vai trò hoàn tiền.
-- Người tạo giao dịch không tự phê duyệt nếu chính sách cấm.
-- Đơn hàng đang ở trạng thái cho phép hoàn tiền.
-- Giao dịch chưa được xử lý bởi request trước đó.
+- That the amount does not exceed the paid amount still eligible for a refund.
+- That the order belongs to a tenant the caller is permitted to handle.
+- That the requester has the refund role.
+- That the transaction creator is not self-approving if policy forbids it.
+- That the order is in a state that permits refunding.
+- That the transaction has not already been processed by a prior request.
 
-Các điều kiện này phải được kiểm tra trong logic nghiệp vụ và phân quyền phía server. Không dựa vào validation phía client, mô tả OpenAPI hoặc việc token hợp lệ để bỏ qua các kiểm tra đó.
+These conditions must be checked in server-side business logic and authorization. Do not rely on client-side validation, OpenAPI descriptions, or a valid token to skip those checks.
 
 ### 10.4. Response validation
 
-Kiểm tra response giúp phát hiện server trả sai schema hoặc lộ trường không dự kiến. Trong môi trường kiểm thử, có thể xác thực response theo OpenAPI và kiểm tra:
+Checking responses helps detect when the server returns an invalid schema or leaks unexpected fields. In test environments, responses can be validated against OpenAPI to check:
 
-- Status code đúng với tình huống.
-- Content-Type đúng.
-- Body tuân theo schema.
-- Không có thuộc tính nhạy cảm ngoài contract.
-- Response không tiết lộ tài nguyên ngoài phạm vi caller.
-- Các header quan trọng được trả đúng.
+- Status code matches the scenario.
+- `Content-Type` is correct.
+- Body conforms to the schema.
+- No sensitive properties outside the contract are present.
+- Response does not disclose resources outside the caller's scope.
+- Important headers are returned properly.
 
-Response validation có thể tốn chi phí nếu bật cho mọi request trong production. Cần chọn chiến lược phù hợp: chạy đầy đủ trong CI/test, bật có chọn lọc hoặc dùng sampling và monitoring trong môi trường thật.
+Response validation can incur overhead if enabled for every request in production. Choose an appropriate strategy: run it fully in CI/testing, enable it selectively, or use sampling and monitoring in production.
 
 ## 11. Contract testing
 
-Contract testing kiểm tra sự phù hợp giữa contract và implementation hoặc giữa provider và consumer.
+Contract testing checks alignment between a contract and an implementation, or between a provider and a consumer.
 
-### 11.1. Provider contract test
+### 11.1. Provider contract tests
 
-Provider test xác nhận API thực tế đáp ứng tài liệu:
+Provider tests verify that the actual API matches the documentation:
 
-- Mỗi operation được triển khai.
-- Request hợp lệ được chấp nhận.
-- Request sai schema bị từ chối đúng quy ước.
-- Response có status, header, media type và body đúng.
-- Error response có cấu trúc ổn định.
-- Security scheme được áp dụng đúng.
-- Giới hạn được thực thi ở server.
+- Every operation is implemented.
+- Valid requests are accepted.
+- Schema-invalid requests are rejected per convention.
+- Responses have the right status, headers, media type, and body.
+- Error responses have a stable structure.
+- Security schemes are properly enforced.
+- Limits are enforced on the server.
 
-### 11.2. Consumer contract test
+### 11.2. Consumer contract tests
 
-Consumer test xác nhận client chỉ dựa vào phần contract mà nó cần và provider đáp ứng kỳ vọng đã thống nhất. Với nhiều consumer, cần xác định rõ phần nào là cam kết chung và phần nào là hành vi riêng.
+Consumer tests verify that the client only relies on the part of the contract it needs and that the provider meets agreed expectations. With multiple consumers, clearly distinguish shared commitments from consumer-specific behavior.
 
-Không nên để consumer dựa vào trường nội bộ hoặc hành vi chưa được mô tả. Nếu client đang phụ thuộc vào response ngoài contract, thay đổi server có thể gây lỗi dù contract vẫn hợp lệ.
+Do not let consumers rely on internal fields or undocumented behavior. If a client depends on an out-of-contract response field, a server change can break it even while the contract remains valid.
 
 ### 11.3. Security negative tests
 
-Với API bảo mật, test thành công là chưa đủ. Cần kiểm tra các trường hợp bị từ chối:
+For secure APIs, testing only happy paths is insufficient. Failure cases must be tested:
 
-| Nhóm | Trường hợp kiểm thử |
+| Category | Test cases |
 |---|---|
-| Authentication | Không token, token hết hạn, token sai issuer hoặc audience |
-| Function authorization | Vai trò không được phép gọi operation |
-| Object authorization | ID của user hoặc tenant khác |
-| Property authorization | Gửi thêm `role`, `ownerId`, `tenantId`, `status` hoặc trường nội bộ |
-| Workflow | Chuyển trạng thái sai, bỏ qua phê duyệt, thao tác lặp |
-| Validation | Thiếu trường, kiểu sai, giá trị ngoài enum, vượt giới hạn |
-| Resource abuse | Page size lớn, batch quá nhiều, body lớn, gọi liên tục |
-| Response leakage | Kiểm tra trường nhạy cảm, metadata, error và log |
-| Compatibility | Consumer cũ với contract mới và consumer mới với provider hiện tại |
+| Authentication | Missing token, expired token, wrong issuer or audience |
+| Function authorization | Role not permitted to call the operation |
+| Object authorization | ID belonging to another user or tenant |
+| Property authorization | Sending extra `role`, `ownerId`, `tenantId`, `status`, or internal fields |
+| Workflow | Invalid state transitions, bypassing approval, duplicate operations |
+| Validation | Missing fields, wrong types, out-of-enum values, out-of-bounds values |
+| Resource abuse | Large `pageSize`, oversized batch, huge body, rapid repeated requests |
+| Response leakage | Checking sensitive fields, metadata, errors, and logs |
+| Compatibility | Old consumers with new contract and new consumers with current provider |
 
-Các test này cần dùng danh tính, object và tenant thử nghiệm riêng biệt để phát hiện lỗi phân quyền chéo. Một test chỉ dùng một tài khoản và một object sẽ khó phát hiện BOLA.
+These tests must use distinct test identities, objects, and tenants to detect cross-tenant or cross-user authorization flaws. A test using only a single account and a single object will rarely catch BOLA.
 
-## 12. Quản lý thay đổi và tương thích contract
+## 12. Managing contract changes and compatibility
 
-API contract thường được consumer sử dụng lâu hơn một lần triển khai backend. Vì vậy, thay đổi cần được đánh giá về khả năng tương thích.
+API contracts are often used by consumers across multiple backend deployments. Therefore, changes must be evaluated for compatibility.
 
-### 12.1. Thay đổi thường có nguy cơ breaking
+### 12.1. Changes that typically risk breaking clients
 
-Các thay đổi sau thường có thể làm client hiện tại lỗi:
+The following changes often break existing clients:
 
-- Xóa path hoặc operation.
-- Đổi HTTP method hoặc kiểu parameter.
-- Đổi tên trường hoặc thay đổi kiểu dữ liệu.
-- Thêm trường bắt buộc vào request.
-- Thu hẹp enum hoặc giới hạn giá trị mà client đang gửi.
-- Thay đổi ý nghĩa status code hoặc cấu trúc lỗi.
-- Xóa response field mà client đang sử dụng.
-- Thay đổi security requirement khiến consumer không còn đủ quyền.
-- Thay đổi pagination hoặc serialization.
+- Removing a path or operation.
+- Changing an HTTP method or parameter type.
+- Renaming a field or changing a data type.
+- Adding a required field to a request.
+- Narrowing an enum or value limits that clients currently send.
+- Changing the meaning of a status code or error structure.
+- Removing a response field that clients use.
+- Changing security requirements such that existing consumers lose permission.
+- Changing pagination or serialization behavior.
 
-Thêm trường response thường được xem là thay đổi tương thích với nhiều client, nhưng không phải lúc nào cũng an toàn. Client sinh code có thể từ chối trường lạ; schema đóng có thể làm response validator cũ thất bại. Vì vậy, cần kiểm tra cách consumer và công cụ xử lý `additionalProperties`.
+Adding a response field is generally considered compatible for many clients, but it is not always safe. Generated clients may reject unknown fields; closed schemas may cause older response validators to fail. Therefore, check how consumers and tooling handle `additionalProperties`.
 
-### 12.2. Phân loại thay đổi
+### 12.2. Classifying changes
 
-| Loại thay đổi | Ví dụ | Việc cần làm |
+| Change type | Example | Required actions |
 |---|---|---|
-| Thêm operation độc lập | Thêm endpoint đọc metadata | Review quyền và kiểm tra tài liệu |
-| Thêm optional request field | Thêm `note` tùy chọn | Xem default, validation và consumer |
-| Thêm required request field | Bắt buộc `reason` | Có nguy cơ breaking; cần versioning hoặc lộ trình chuyển đổi |
-| Xóa response field | Bỏ `legacyCode` | Kiểm tra consumer và thời gian deprecation |
-| Thay kiểu hoặc enum | String thành number | Thường breaking; cần kế hoạch migration |
-| Thay security requirement | Thêm scope hoặc yêu cầu xác thực | Kiểm tra token và quyền của mọi consumer |
-| Siết giới hạn | Page size tối đa giảm từ 500 xuống 100 | Kiểm tra hành vi client, tải và thông báo lỗi |
+| Add standalone operation | Add metadata read endpoint | Review permissions and verify documentation |
+| Add optional request field | Add optional `note` | Check defaults, validation, and consumers |
+| Add required request field | Require `reason` | Potentially breaking; requires versioning or migration path |
+| Remove response field | Drop `legacyCode` | Check consumers and deprecation window |
+| Change type or enum | String to number | Usually breaking; requires migration plan |
+| Change security requirement | Add scope or require auth | Check tokens and permissions across all consumers |
+| Tighten limits | Reduce max page size from 500 to 100 | Check client behavior, load, and error messages |
 
-### 12.3. Versioning và deprecation
+### 12.3. Versioning and deprecation
 
-Có thể version API trong path, header hoặc cơ chế khác do tổ chức quy định. Điều quan trọng là:
+APIs can be versioned in the path, header, or another mechanism defined by the organization. What matters is that:
 
-- Consumer biết đang sử dụng contract nào.
-- Provider có thể hỗ trợ thời gian chuyển đổi cần thiết.
-- Tài liệu ghi rõ thời điểm deprecation và ngừng hỗ trợ.
-- Log hoặc metric giúp xác định consumer còn dùng phiên bản cũ.
-- Thay đổi bảo mật khẩn cấp có quy trình xử lý riêng.
+- Consumers know which contract they are using.
+- The provider can support the necessary transition period.
+- Documentation states deprecation and sunset dates clearly.
+- Logs or metrics identify consumers still using older versions.
+- Emergency security changes have a dedicated handling process.
 
-Không nên tăng version chỉ vì mọi thay đổi nhỏ, cũng không nên cố giữ tương thích bằng cách duy trì hành vi không an toàn. Khi cần thay đổi breaking để khắc phục lỗ hổng, hãy đánh giá tác động và phối hợp lộ trình migration có kiểm soát.
+Do not bump versions for every minor change, and do not preserve compatibility by keeping insecure behavior alive. When a breaking change is needed to fix a vulnerability, assess the impact and coordinate a controlled migration path.
 
-## 13. Tự động hóa contract trong CI/CD
+## 13. Automating contracts in CI/CD
 
-Contract chỉ có giá trị khi được kiểm tra liên tục. Một pipeline tham khảo:
+A contract is only valuable when verified continuously. A reference pipeline:
 
 ```mermaid
 flowchart TD
-    A["Sửa OpenAPI / schema"] --> B["Parse và validate"]
-    B --> C["Lint quy tắc thiết kế"]
-    C --> D["Review security và business"]
-    D --> E["So sánh tương thích"]
-    E --> F["Sinh mock, DTO hoặc SDK nếu cần"]
-    F --> G["Build và contract tests"]
-    G --> H["Kiểm tra implementation drift"]
-    H --> I["Publish contract cùng release"]
+    A["Edit OpenAPI / schema"] --> B["Parse and validate"]
+    B --> C["Lint design rules"]
+    C --> D["Security and business review"]
+    D --> E["Compatibility diff"]
+    E --> F["Generate mocks, DTOs, or SDKs if needed"]
+    F --> G["Build and contract tests"]
+    G --> H["Check implementation drift"]
+    H --> I["Publish contract with release"]
 ```
 
-Các bước có thể gồm:
+Steps can include:
 
-1. **Parse:** tài liệu YAML/JSON có đọc được không?
-2. **Spec validation:** cấu trúc có hợp lệ theo đúng phiên bản OpenAPI không?
-3. **Lint:** có vi phạm quy ước thiết kế, thiếu mô tả hoặc schema quá rộng không?
-4. **Security review:** operation có security requirement phù hợp? Có endpoint nhạy cảm hoặc trường đặc quyền không?
-5. **Compatibility diff:** thay đổi có breaking với consumer đã phát hành không?
-6. **Generation:** sinh mock server, SDK, DTO hoặc tài liệu khi quy trình sử dụng.
-7. **Contract tests:** implementation có khớp request/response và lỗi không?
-8. **Negative security tests:** có kiểm tra sai quyền, object khác tenant, trường lạ và giới hạn không?
-9. **Drift check:** tài liệu được phát hành có tương ứng với code và API đang chạy không?
-10. **Publish:** gắn contract với artifact, version và release tương ứng.
+1. **Parse:** can the YAML/JSON document be parsed?
+2. **Spec validation:** is the structure valid for the target OpenAPI version?
+3. **Lint:** are there design convention violations, missing descriptions, or overly broad schemas?
+4. **Security review:** do operations have appropriate security requirements? Are there sensitive endpoints or privileged fields?
+5. **Compatibility diff:** is the change breaking for released consumers?
+6. **Generation:** generate mock servers, SDKs, DTOs, or documentation when used by the workflow.
+7. **Contract tests:** does the implementation match requests, responses, and errors?
+8. **Negative security tests:** are wrong permissions, cross-tenant objects, unknown fields, and limits tested?
+9. **Drift check:** does the published documentation match the code and running API?
+10. **Publish:** associate the contract with the corresponding artifact, version, and release.
 
-Không nên để pipeline chỉ kiểm tra YAML parse thành công rồi kết luận contract an toàn. Lint, compatibility, security review và runtime test giải quyết các loại vấn đề khác nhau.
+Do not let a pipeline merely check that YAML parses successfully and conclude the contract is safe. Linting, compatibility checks, security reviews, and runtime tests address distinct classes of issues.
 
-### 13.1. Quản lý artifact và môi trường
+### 13.1. Managing artifacts and environments
 
-Contract cần được lưu cùng lịch sử thay đổi và có thể truy xuất theo release. Nếu môi trường development, staging và production dùng server URL khác nhau, cần quản lý cấu hình môi trường rõ ràng. Tránh đưa secret thật vào `servers`, example, default hoặc tài liệu.
+Contracts should be stored alongside change history and be traceable to releases. If development, staging, and production environments use different server URLs, manage environment configurations cleanly. Avoid placing real secrets in `servers`, examples, defaults, or documentation.
 
-Một bản contract được publish nên cho biết:
+A published contract should indicate:
 
-- Phiên bản OpenAPI và phiên bản API.
-- Commit hoặc artifact release tương ứng.
-- Ngày phát hành và owner.
-- Trạng thái hỗ trợ/deprecation.
-- Cách consumer lấy đúng phiên bản.
-- Kết quả validation và compatibility check.
+- OpenAPI version and API version.
+- Corresponding commit or release artifact.
+- Release date and owner.
+- Support/deprecation status.
+- How consumers obtain the exact version.
+- Validation and compatibility check results.
 
-## 14. Các lỗi thiết kế thường gặp
+## 14. Common design mistakes
 
-1. **Nhiều nguồn sự thật.** OpenAPI, DTO, tài liệu và gateway schema được sửa độc lập nên dần lệch nhau.
-2. **Schema quá rộng.** Object nhận mọi thuộc tính hoặc dùng kiểu `object` chung mà không giới hạn nội dung.
-3. **Dùng entity làm request/response.** Trường nội bộ hoặc đặc quyền vô tình trở thành một phần contract công khai.
-4. **Nhầm required với non-null.** Thuộc tính bắt buộc nhưng cho phép null, hoặc tùy chọn nhưng lại bị client hiểu là luôn có.
-5. **Dùng sai dialect.** Tài liệu OpenAPI 3.0 chứa từ khóa chỉ được hỗ trợ theo JSON Schema mới hoặc ngược lại.
-6. **Tin format đã được validate.** `format: email` hoặc `uuid` có thể chỉ là annotation trong cấu hình validator.
-7. **Chỉ khai báo bearer token.** Không kiểm tra function, object, property và workflow authorization.
-8. **Dùng scope thay cho quyền trên object.** Token có scope đọc đơn hàng không đồng nghĩa được đọc mọi đơn hàng.
-9. **Mô tả giới hạn nhưng server không thực thi.** Schema ghi max page size nhưng backend vẫn nhận giá trị lớn hơn.
-10. **Thiếu response lỗi.** Consumer không biết cách xử lý 401, 403, 404, 409, 422 hoặc 429.
-11. **Dùng `additionalProperties: false` mà không kiểm tra toolchain.** Gateway, validator và generator có thể xử lý schema composition khác nhau.
-12. **Không kiểm tra response.** Server trả thêm dữ liệu nhạy cảm mà contract không mô tả.
-13. **Không kiểm tra tương thích.** Một thay đổi nhỏ trong schema làm client cũ không hoạt động.
-14. **Coi tài liệu là kiểm soát runtime.** OpenAPI không tự xác thực token, kiểm tra owner, khóa giao dịch hoặc giới hạn tài nguyên.
-15. **Không quản lý phiên bản.** Không biết contract nào đang chạy ở môi trường nào và consumer đang dùng bản nào.
+1. **Multiple sources of truth.** OpenAPI, DTOs, documentation, and gateway schemas are edited independently and gradually diverge.
+2. **Overly broad schemas.** Objects accept any property or use a generic `object` type without constraining contents.
+3. **Using entities as requests/responses.** Internal or privileged fields accidentally become part of the public contract.
+4. **Confusing required with non-null.** A required property allows null, or an optional property is assumed by clients to always be present.
+5. **Using the wrong dialect.** An OpenAPI 3.0 document contains keywords only supported in newer JSON Schema versions or vice versa.
+6. **Assuming format implies validation.** `format: email` or `uuid` may only be an annotation in the validator configuration.
+7. **Only declaring a bearer token.** Failing to verify function, object, property, and workflow authorization.
+8. **Using scopes in place of object permissions.** A token with an order-read scope does not grant access to read every order.
+9. **Describing limits without server enforcement.** The schema states a max page size, yet the backend accepts larger values.
+10. **Missing error responses.** Consumers do not know how to handle 401, 403, 404, 409, 422, or 429.
+11. **Using `additionalProperties: false` without checking the toolchain.** Gateways, validators, and generators may handle schema composition differently.
+12. **Not validating responses.** The server returns additional sensitive data not described in the contract.
+13. **Not checking compatibility.** A small schema change breaks older clients.
+14. **Treating documentation as runtime control.** OpenAPI does not verify tokens, check ownership, lock transactions, or enforce resource limits by itself.
+15. **Not managing versions.** Nobody knows which contract is running in which environment or which version consumers use.
 
-## 15. Checklist review OpenAPI hoặc schema
+## 15. OpenAPI or schema review checklist
 
-Trước khi chấp nhận một thay đổi contract, hãy kiểm tra:
+Before accepting a contract change, check:
 
-- [ ] Có xác định nguồn chuẩn, owner, phiên bản OpenAPI và phiên bản API không?
-- [ ] Mọi operation có path, method, operationId và mô tả rõ ràng không?
-- [ ] Parameter có khai báo vị trí, kiểu, required và serialization phù hợp không?
-- [ ] Request body có media type, schema, required và giới hạn không?
-- [ ] Schema có phân biệt trường bắt buộc, nullable, readOnly và writeOnly không?
-- [ ] Các object nhận từ client có giới hạn thuộc tính ngoài dự kiến không?
-- [ ] Trường owner, tenant, role, status và approval có được kiểm soát đúng không?
-- [ ] Response chỉ chứa dữ liệu consumer cần và không lộ trường nội bộ không?
-- [ ] Có mô tả status code, response header và error schema không?
-- [ ] Security scheme và security requirement có áp dụng đúng operation không?
-- [ ] Có ghi chú rõ authorization theo chức năng, object, thuộc tính và workflow không?
-- [ ] Giới hạn payload, page size, batch và số phần tử có hợp lý không?
-- [ ] Validator, linter và generator có hỗ trợ đúng phiên bản/dialect không?
-- [ ] Có provider test, consumer test và negative security test không?
-- [ ] Có compatibility diff và kế hoạch deprecation/versioning không?
-- [ ] Contract phát hành có thể truy ngược về commit và release không?
+- [ ] Are the source of truth, owner, OpenAPI version, and API version defined?
+- [ ] Does every operation have a clear path, method, operationId, and description?
+- [ ] Do parameters declare appropriate location, type, required flag, and serialization?
+- [ ] Do request bodies have media types, schemas, required flags, and limits?
+- [ ] Do schemas distinguish required, nullable, readOnly, and writeOnly fields?
+- [ ] Do client-supplied objects restrict unexpected properties?
+- [ ] Are owner, tenant, role, status, and approval fields properly controlled?
+- [ ] Do responses contain only data consumers need without leaking internal fields?
+- [ ] Are status codes, response headers, and error schemas described?
+- [ ] Are security schemes and security requirements applied to the right operations?
+- [ ] Are function, object, property, and workflow authorization rules clearly documented?
+- [ ] Are payload, page size, batch, and item count limits reasonable?
+- [ ] Do validators, linters, and generators support the exact version/dialect?
+- [ ] Are provider tests, consumer tests, and negative security tests in place?
+- [ ] Are compatibility diffs and a deprecation/versioning plan in place?
+- [ ] Can the published contract be traced back to a commit and release?
 
-## 16. Kết luận
+## 16. Conclusion
 
-OpenAPI hoặc schema là nền tảng để mô tả API contract bằng một cấu trúc có thể đọc, review, kiểm tra và tự động hóa. Khi được quản lý như nguồn chuẩn, contract giúp các nhóm thống nhất endpoint, parameter, request, response, lỗi, kiểu dữ liệu và cơ chế xác thực. Nó cũng tạo đầu vào cho tài liệu, SDK, mock, validation và contract test.
+OpenAPI or schemas provide the foundation for describing an API contract in a structure that can be read, reviewed, verified, and automated. When managed as the source of truth, the contract aligns teams on endpoints, parameters, requests, responses, errors, data types, and authentication mechanisms. It also serves as input for documentation, SDKs, mocks, validation, and contract tests.
 
-Trong bảo mật API, giá trị của contract nằm ở việc làm rõ dữ liệu nào được gửi và trả, giới hạn nào được chấp nhận, operation nào yêu cầu xác thực và những điều kiện nào cần được kiểm tra. Tuy nhiên, schema không chứng minh quyền sở hữu object, không thực hiện authorization, không xác nhận trạng thái nghiệp vụ và không tự bảo vệ tài nguyên. Các điều kiện đó phải được thực thi ở server và kiểm chứng bằng test.
+In API security, the value of a contract lies in clarifying what data is sent and returned, which limits are accepted, which operations require authentication, and which conditions must be verified. However, a schema does not prove object ownership, enforce authorization, validate business state, or protect resources by itself. Those conditions must be enforced on the server and verified with tests.
 
-Một contract đáng tin cậy có một nguồn chuẩn, đúng phiên bản, có chủ sở hữu, có quy trình review, được kiểm tra trong CI/CD và được đối chiếu với implementation. Khi thay đổi contract, nhóm cần đánh giá tác động tới consumer, bảo mật và vận hành trước khi phát hành. Nhờ vậy, contract trở thành một phần thực tế của quy trình thiết kế và bảo vệ API thay vì chỉ là tài liệu tham khảo.
-
+A trustworthy contract has a single source of truth, the right version, an owner, a review process, CI/CD checks, and verification against the implementation. When changing a contract, the team must assess impacts on consumers, security, and operations before release. In doing so, the contract becomes a practical part of API design and protection rather than just reference documentation.

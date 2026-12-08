@@ -1,60 +1,60 @@
-# `provided` và trách nhiệm cung cấp thư viện của môi trường chạy trong Maven
+# `provided` and the runtime environment's responsibility to supply libraries in Maven
 
-## 1. Mục tiêu và ý tưởng quan trọng nhất
+## 1. Objective and key idea
 
-Khi khai báo một thư viện trong `pom.xml`, Maven cần biết **thư viện đó được dùng ở giai đoạn nào**. Từ khóa `<scope>provided</scope>` nói với Maven rằng **dự án cần thư viện để biên dịch và kiểm thử, nhưng môi trường thực thi dự kiến sẽ tự cung cấp thư viện ấy**.
+When declaring a library in `pom.xml`, Maven needs to know **which stage the library is used at**. The `<scope>provided</scope>` tag tells Maven that **the project needs the library to compile and test, but the execution environment is expected to supply that library itself**.
 
-Ví dụ kinh điển là ứng dụng web dùng Servlet API:
+The classic example is a web application using the Servlet API:
 
-- Bạn cần các class `jakarta.servlet.*` để biên dịch servlet.
-- Khi triển khai WAR lên một **Servlet container tương thích**, container cung cấp Servlet API và phần triển khai xử lý HTTP.
-- WAR thông thường không cần đóng gói thêm bản Servlet API của riêng ứng dụng vào `WEB-INF/lib`.
-- Nếu chạy servlet trong môi trường **không có Servlet container tương thích**, việc khai báo `provided` **không làm API tự xuất hiện**.
+- You need `jakarta.servlet.*` classes to compile servlets.
+- When deploying the WAR onto a **compatible Servlet container**, the container provides the Servlet API and the HTTP handling implementation.
+- A regular WAR does not need to package its own copy of the Servlet API inside `WEB-INF/lib`.
+- If you run the servlet in an environment **without a compatible Servlet container**, declaring `provided` **does not make the API appear on its own**.
 
-Đây là một **hợp đồng về classpath và deployment**, không phải lệnh Maven tự cài thư viện lên server. Người đóng gói và người vận hành phải kiểm tra xem môi trường thực tế có cung cấp đúng API, phiên bản và khả năng triển khai hay không.
+This is a **classpath and deployment contract**, not a command for Maven to install libraries onto the server automatically. The packager and operator must verify that the actual environment supplies the right API, version, and deployment support.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will:
 
-1. Hiểu sự khác nhau giữa `compile`, `provided`, `runtime` và `test`.
-2. Biết lúc nào một dependency `provided` có mặt trên compile/test classpath nhưng không nằm trong runtime dependency classpath do Maven tính.
-3. Phân biệt việc **Maven loại dependency khỏi runtime graph** với chuyện **JAR thông thường vốn không đóng gói dependency**.
-4. Build được ví dụ Java 17 dùng một thư viện `provided` và tự bổ sung thư viện trên classpath khi chạy.
-5. Viết một WAR dùng `jakarta.servlet-api` theo scope `provided` và hiểu hợp đồng với Servlet container.
-6. Chẩn đoán `ClassNotFoundException`, `NoClassDefFoundError`, `NoSuchMethodError` và các lỗi sai phiên bản/classloader thường gặp.
-7. Biết khi nào **không nên** dùng `provided`.
+1. Understand the difference between `compile`, `provided`, `runtime`, and `test`.
+2. Know when a `provided` dependency is present on compile/test classpaths but absent from the runtime dependency classpath computed by Maven.
+3. Distinguish between **Maven excluding a dependency from the runtime graph** and **a regular JAR not bundling dependencies in the first place**.
+4. Build a Java 17 example using a `provided` library and manually supply the library on the classpath when running.
+5. Write a WAR using `jakarta.servlet-api` in `provided` scope and understand the contract with the Servlet container.
+6. Diagnose `ClassNotFoundException`, `NoClassDefFoundError`, `NoSuchMethodError`, and common version/classloader mismatches.
+7. Know when **not** to use `provided`.
 
-Các phiên bản dependency/plugin phía dưới được ghim để ví dụ dễ theo dõi, không mang ý nghĩa phiên bản mới nhất. Phạm vi hướng dẫn là Java 17, Maven 3.x và project POM 4.0.0.
+Dependency/plugin versions below are pinned for reproducibility, not to claim they are the latest. The guide targets Java 17, Maven 3.x, and POM model 4.0.0.
 
-## 2. Hiểu scope bằng ba classpath
+## 2. Understanding scope through three classpaths
 
-Maven xử lý dependency theo những ngữ cảnh khác nhau:
+Maven processes dependencies in different contexts:
 
-- **Compile classpath:** tập class và JAR dùng để biên dịch mã nguồn trong `src/main/java`.
-- **Test classpath:** tập class và JAR dùng cho việc biên dịch và chạy test.
-- **Runtime classpath:** tập thư viện Maven coi là cần thiết cho ứng dụng khi chạy, không tính những API mà môi trường được kỳ vọng cung cấp.
+- **Compile classpath:** the set of classes and JARs used to compile source code in `src/main/java`.
+- **Test classpath:** the set of classes and JARs used for compiling and running tests.
+- **Runtime classpath:** the set of libraries Maven considers necessary for the application when running, excluding APIs expected to be supplied by the environment.
 
-Với **dependency được khai báo trực tiếp**, có thể ghi nhớ bảng sau:
+For **directly declared dependencies**, you can remember the following table:
 
-| Scope | Compile | Test | Runtime theo Maven | Trường hợp tiêu biểu |
+| Scope | Compile | Test | Runtime per Maven | Typical scenario |
 | --- | :---: | :---: | :---: | --- |
-| `compile` (mặc định) | Có | Có | Có | Thư viện mà mã nguồn cần cả khi build và chạy. |
-| `provided` | Có | Có | **Không** | Servlet API do container cung cấp. |
-| `runtime` | Không | Có | Có | Driver hoặc implementation chỉ cần khi chạy, mã chính không tham chiếu trực tiếp ở compile time. |
-| `test` | Không | Có | Không | JUnit và công cụ chỉ dùng cho test. |
+| `compile` (default) | Yes | Yes | Yes | Libraries required by source code at both build time and runtime. |
+| `provided` | Yes | Yes | **No** | Servlet API supplied by the container. |
+| `runtime` | No | Yes | Yes | Drivers or implementations needed only at runtime; main code does not reference them directly at compile time. |
+| `test` | No | Yes | No | JUnit and test-only tools. |
 
-Bảng là mô hình cho **scope trực tiếp**; Maven còn có quy tắc về dependency graph, tính bắc cầu và mediation. Nó không khẳng định mỗi công cụ chạy Java đều tự nhận Maven runtime classpath.
+This table models **direct scopes**; Maven also has rules for the dependency graph, transitivity, and mediation. It does not claim every Java execution tool automatically receives Maven's runtime classpath.
 
-### Vì sao `provided` vẫn có mặt khi test?
+### Why is `provided` still present during tests?
 
-Khi viết code tham chiếu tới một API do server cung cấp, trình biên dịch Java vẫn phải kiểm tra kiểu, phương thức và chữ ký của API đó. Test của bạn cũng thường cần biên dịch, thậm chí giả lập API. Vì vậy Maven cho dependency `provided` tham gia **compile và test classpath**.
+When writing code that references a server-provided API, the Java compiler still must check the types, methods, and signatures of that API. Your tests also typically need to compile against or even mock/stub the API. Therefore Maven includes `provided` dependencies on both the **compile and test classpaths**.
 
-Nhưng đến lúc ứng dụng chạy trong môi trường mục tiêu, Maven **không đưa dependency `provided` vào tập runtime dependencies**. Nếu môi trường không cung cấp nó, chương trình có thể lỗi khi nạp class hoặc gọi phương thức cần thư viện.
+However, when the application runs in the target environment, Maven **does not put `provided` dependencies into the runtime dependencies set**. If the environment fails to supply it, the program may fail when loading classes or invoking methods needing that library.
 
-**Lưu ý:** `provided` nghĩa là **“tôi kỳ vọng có thư viện này ở runtime”**, không phải **“Maven bảo đảm thư viện có sẵn ở runtime”**.
+**Note:** `provided` means **"I expect this library to exist at runtime,"** not **"Maven guarantees this library exists at runtime."**
 
-## 3. Cú pháp khai báo `provided`
+## 3. Syntax for declaring `provided`
 
-Một dependency trong POM được khai báo:
+A dependency in the POM is declared as:
 
 ~~~xml
 <dependencies>
@@ -67,32 +67,32 @@ Một dependency trong POM được khai báo:
 </dependencies>
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `groupId`, `artifactId`, `version` xác định **artifact** Maven tải về.
-- `scope=provided` quyết định **ngữ cảnh sử dụng dependency** trong dự án.
-- Maven vẫn tải JAR về repository cục bộ khi cần biên dịch hoặc kiểm thử; `provided` **không** có nghĩa Maven bỏ qua việc tải dependency.
-- Maven **không** tự sao chép JAR lên Tomcat/Jetty/server chỉ vì bạn dùng `provided`.
-- Bạn phải dùng đúng artifact và version phù hợp với **API thực sự do runtime cung cấp**.
+- `groupId`, `artifactId`, `version` identify the **artifact** Maven downloads.
+- `scope=provided` determines the **usage context of the dependency** in the project.
+- Maven still downloads the JAR to the local repository when needed for compilation or testing; `provided` **does not** mean Maven skips downloading the dependency.
+- Maven **does not** copy the JAR onto Tomcat/Jetty/server just because you used `provided`.
+- You must use the exact artifact and version matching the **API actually supplied by the runtime**.
 
-Nếu bạn không viết `<scope>`, scope mặc định của một dependency trực tiếp thường là `compile`, chứ không phải `provided`.
+If you omit `<scope>`, the default scope of a direct dependency is normally `compile`, not `provided`.
 
-### Không nhầm `provided` với thuộc tính `optional`
+### Do not confuse `provided` with the `optional` attribute
 
-`<optional>true</optional>` và `<scope>provided</scope>` giải quyết hai câu hỏi khác nhau:
+`<optional>true</optional>` and `<scope>provided</scope>` answer two different questions:
 
-- `provided`: dependency cần cho **classpath của project hiện tại** ở compile/test nhưng bị loại khỏi runtime graph thông thường; dependency này cũng không được truyền bắc cầu tới downstream consumer theo cơ chế scope của Maven.
-- `optional=true`: dependency có thể được project hiện tại sử dụng theo scope khai báo, nhưng Maven **không tự truyền nó** như dependency bắc cầu bắt buộc tới project sử dụng thư viện.
+- `provided`: the dependency is needed for the **current project's classpath** at compile/test time, but is excluded from the normal runtime graph; this dependency is also not propagated transitively to downstream consumers under Maven's scope rules.
+- `optional=true`: the dependency can be used by the current project according to its declared scope, while Maven **does not automatically propagate it** as a required transitive dependency to projects using this library.
 
-Ví dụ một thư viện tích hợp với API server có thể vừa có sự cân nhắc về `provided`, vừa có yêu cầu tài liệu cho consumer. Không xem hai thẻ là từ đồng nghĩa và không thay một thẻ bằng thẻ kia tùy tiện.
+For example, a library integrating with a server API might have both `provided` considerations and documentation requirements for consumers. Do not treat these two tags as synonyms and do not swap one for the other arbitrarily.
 
-## 4. Scope không giống cách đóng gói JAR
+## 4. Scope is not JAR packaging
 
-Đây là chỗ nhiều người hiểu sai.
+This is where many people get confused.
 
-Với Maven JAR Plugin thông thường, `mvn package` tạo một **JAR chứa class và resources của dự án**. Nó **không tự gộp mọi JAR dependency vào bên trong** chỉ vì dependency có scope `compile`.
+With the regular Maven JAR Plugin, `mvn package` builds a **JAR containing the project's classes and resources**. It **does not automatically pack all dependency JARs inside** just because a dependency has `compile` scope.
 
-Ví dụ:
+For example:
 
 ~~~text
 target/demo-1.0.jar
@@ -100,24 +100,24 @@ target/demo-1.0.jar
 └── com/example/App.class
 ~~~
 
-Ngay cả dependency `compile` cũng có thể không có file `lib.jar` được nhét vào JAR này. Mã Java chạy bằng `java -cp demo.jar com.example.App` vẫn cần các JAR phụ thuộc trên classpath nếu có dùng chúng.
+Even a `compile` dependency will not have its `lib.jar` stuffed inside this JAR. Java code launched with `java -cp demo.jar com.example.App` still needs dependency JARs on the classpath if it uses them.
 
-Vì vậy cần phân biệt:
+Therefore, distinguish between:
 
-1. **Maven scope:** dependency thuộc những tập compile/test/runtime nào.
-2. **Packaging plugin:** plugin thực tế copy/gộp những thư viện nào vào artifact.
-3. **Application launcher:** command, script, framework hoặc container nào lập ra runtime classpath thực tế.
-4. **Deployment environment:** server/OS/image/runtime nào sẵn có các lớp hoặc implementation cần thiết.
+1. **Maven scope:** which compile/test/runtime sets a dependency belongs to.
+2. **Packaging plugin:** which libraries the plugin actually copies/bundles into the artifact.
+3. **Application launcher:** which command, script, framework, or container constructs the actual runtime classpath.
+4. **Deployment environment:** which server/OS/image/runtime already provides the required classes or implementations.
 
-Trong **WAR truyền thống**, Maven WAR Plugin thường copy dependency phù hợp vào `WEB-INF/lib`, còn dependency `provided` bị loại khỏi vị trí này; đây là tình huống thể hiện tác dụng của `provided` rất trực quan.
+In a **traditional WAR**, Maven WAR Plugin normally copies eligible dependencies into `WEB-INF/lib`, while `provided` dependencies are omitted from that location; this scenario makes the effect of `provided` very visible.
 
-Với **fat JAR, shaded JAR, executable WAR, Spring Boot repackaging** hay plugin riêng, quy tắc đóng gói có thể khác. Phải đọc chính cấu hình plugin và kiểm tra file thật, không chỉ nhìn scope rồi đoán.
+With **fat JARs, shaded JARs, executable WARs, Spring Boot repackaging**, or custom plugins, packaging rules can differ. Always read the actual plugin configuration and inspect the resulting archive instead of guessing from scope alone.
 
-## 5. Ví dụ Java 17: thư viện `provided` phải được cung cấp khi chạy CLI
+## 5. Java 17 example: a `provided` library must be supplied when running from CLI
 
-Ta chọn Apache Commons Lang để nhìn rõ sự khác nhau giữa compile time và runtime. Trong ví dụ này, **ta cố ý** đánh dấu Commons Lang là `provided` để mô phỏng một **môi trường vận hành cam kết có sẵn thư viện**. Đây là bài học về cơ chế; **với ứng dụng CLI độc lập thực tế**, thông thường nên chọn `compile` nếu không có cơ chế cung cấp thư viện từ bên ngoài.
+We pick Apache Commons Lang to show clearly the difference between compile time and runtime. In this example, **we intentionally** mark Commons Lang as `provided` to simulate an **operating environment committed to pre-providing the library**. This is a lesson on mechanics; **for a real standalone CLI application**, you would normally choose `compile` if nothing externally supplies the library.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 provided-cli-demo/
@@ -130,9 +130,9 @@ provided-cli-demo/
                     └── App.java
 ~~~
 
-### 5.1. POM hoàn chỉnh
+### 5.1. Complete POM
 
-Tạo `provided-cli-demo/pom.xml`:
+Create `provided-cli-demo/pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -177,16 +177,16 @@ Tạo `provided-cli-demo/pom.xml`:
 </project>
 ~~~
 
-Điểm cần kiểm tra:
+Points to verify:
 
-- Dự án build Java 17 bằng compiler plugin tương thích.
-- Commons Lang `3.14.0` nằm trên classpath khi **compile** vì `provided` bao gồm compile scope.
-- Commons Lang không nằm trong **runtime dependency set** của Maven.
-- `jar` packaging thông thường không tự đóng gói thư viện Commons Lang vào JAR, dù dùng scope nào.
+- The project builds for Java 17 using a compatible compiler plugin.
+- Commons Lang `3.14.0` is on the classpath at **compile** time because `provided` includes compile scope.
+- Commons Lang is not in Maven's **runtime dependency set**.
+- Plain `jar` packaging does not automatically pack Commons Lang into the JAR, regardless of scope.
 
-### 5.2. Tệp Java chạy được
+### 5.2. Runnable Java file
 
-Tạo `src/main/java/com/example/App.java`:
+Create `src/main/java/com/example/App.java`:
 
 ~~~java
 package com.example;
@@ -204,23 +204,23 @@ public final class App {
 }
 ~~~
 
-`StringUtils.capitalize("maven")` trả về `"Maven"`, do đó stdout khi chạy **với đầy đủ classpath** là:
+`StringUtils.capitalize("maven")` returns `"Maven"`, so stdout when run **with the full classpath** is:
 
 ~~~text
 Hello Maven!
 ~~~
 
-Nếu thử `javac` độc lập, bạn cũng phải thêm Commons Lang vào compile classpath; `javac` không tự đọc `pom.xml`. Khi dùng Maven, cơ chế dependency resolution sẽ cung cấp artifact theo POM.
+If you invoke `javac` standalone, you also have to add Commons Lang to the compile classpath; `javac` does not read `pom.xml`. When using Maven, dependency resolution supplies the artifact based on the POM.
 
-### 5.3. Build thành công không đồng nghĩa runtime đủ thư viện
+### 5.3. Build success does not guarantee runtime has all libraries
 
-Từ thư mục `provided-cli-demo`, chạy:
+From the `provided-cli-demo` directory, run:
 
 ~~~bash
 mvn clean package
 ~~~
 
-Giả sử Maven tải được dependency và plugin, build thành công và tạo:
+Assuming Maven downloads dependencies and plugins, the build succeeds and creates:
 
 ~~~text
 target/
@@ -228,57 +228,57 @@ target/
 └── provided-cli-demo-1.0-SNAPSHOT.jar
 ~~~
 
-Sau đó cố ý chỉ dùng classpath của ứng dụng, **không thêm Commons Lang**:
+Next, intentionally use only the application's own classpath, **without adding Commons Lang**:
 
 ~~~bash
 java -cp target/classes com.example.App
 ~~~
 
-Lúc JVM chạy tới lời gọi `StringUtils.capitalize(...)`, việc nạp/liên kết lớp phụ thuộc có thể thất bại, thường có lỗi kiểu:
+When the JVM reaches the call to `StringUtils.capitalize(...)`, loading/linking the dependent class can fail, typically with an error like:
 
 ~~~text
 java.lang.NoClassDefFoundError: org/apache/commons/lang3/StringUtils
 ~~~
 
-Đây chỉ là **dòng lỗi nhận diện**, không phải toàn bộ stack trace bắt buộc vì đường dẫn stack trace tùy JVM/class. Chương trình không in `Hello Maven!` trong tình huống thiếu class đó.
+This is only an **identifying error line**, not necessarily the entire stack trace since stack traces vary by JVM/class. The program does not print `Hello Maven!` in this missing-class scenario.
 
-**Phân tích chính xác:** lệnh `java -cp target/classes` tự chọn classpath quá ít. Thậm chí một dependency `compile` cũng không tự xuất hiện khi dùng Java launcher trực tiếp mà không thêm JAR. Ví dụ này minh họa việc **runtime phải có JAR**; điểm đặc trưng của `provided` là Maven **không coi dependency đó thuộc runtime dependency graph**, trong khi Maven có thể cung cấp nó ở compile/test.
+**Exact analysis:** `java -cp target/classes` manually provides too minimal a classpath. Even a `compile` dependency does not appear automatically when running the Java launcher directly without adding the JAR. This example illustrates that **runtime must have the JAR**; the distinctive trait of `provided` is that Maven **does not treat that dependency as belonging to the runtime dependency graph**, while Maven still provides it at compile/test time.
 
-### 5.4. Cung cấp thư viện từ bên ngoài khi chạy
+### 5.4. Supplying the library externally at runtime
 
-Maven thường tải Commons Lang về local repository mặc định ở:
+Maven typically downloads Commons Lang to the default local repository at:
 
 ~~~text
 ~/.m2/repository/org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.jar
 ~~~
 
-Nếu bạn có custom `localRepository` hoặc thay `maven.repo.local`, cần lấy đúng đường dẫn thực tế. Đây là file dependency **đã được tải**, không phải bản copy bên trong JAR của ứng dụng.
+If you have a custom `localRepository` or override `maven.repo.local`, use the actual path. This is the **downloaded dependency file**, not a copy inside the application JAR.
 
-**Bash trên Linux/macOS** (classpath separator là dấu `:`):
+**Bash on Linux/macOS** (classpath separator is `:`):
 
 ~~~bash
 java -cp "target/classes:$HOME/.m2/repository/org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.jar" com.example.App
 ~~~
 
-**PowerShell trên Windows** (classpath separator là dấu `;`):
+**PowerShell on Windows** (classpath separator is `;`):
 
 ~~~powershell
 java -cp "target\classes;$env:USERPROFILE\.m2\repository\org\apache\commons\commons-lang3\3.14.0\commons-lang3-3.14.0.jar" com.example.App
 ~~~
 
-**Stdout chính xác khi đúng JAR có mặt:**
+**Exact stdout when the right JAR is present:**
 
 ~~~text
 Hello Maven!
 ~~~
 
-Mã `App` và file `App.class` **không thay đổi** giữa hai lần chạy. Khác biệt là **runtime classpath**. Đây là trách nhiệm mà ứng dụng hoặc môi trường triển khai phải giải quyết khi chọn `provided`.
+The `App` source and `App.class` file **do not change** between the two runs. The difference is the **runtime classpath**. That is the responsibility the application or deployment environment must fulfill when choosing `provided`.
 
-Đối với ứng dụng không được một container hoặc launcher đặc biệt quản lý, bạn có thể cần một script khởi động cấu hình classpath và thư mục `lib/`, hoặc chọn scope phù hợp hơn để hệ thống đóng gói dependency. Không nên coi đường dẫn cache `~/.m2` là một yêu cầu production: server triển khai thực tế có thể không cài Maven hay có local repository.
+For applications not managed by a dedicated container or launcher, you may need a startup script configuring the classpath and a `lib/` folder, or choose a scope better suited for dependency packaging. Do not treat the `~/.m2` cache path as a production requirement: an actual deployment server may not have Maven installed or a local repository present.
 
-### 5.5. Nếu muốn kiểm tra trực tiếp bằng `javac`
+### 5.5. If you want to test directly with `javac`
 
-Đây là **cách thủ công riêng** cho Bash, không chạy Maven:
+This is a **separate manual approach** for Bash, without running Maven:
 
 ~~~bash
 javac --release 17 \
@@ -288,56 +288,56 @@ javac --release 17 \
 java -cp "manual-classes:$HOME/.m2/repository/org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.jar" com.example.App
 ~~~
 
-Lệnh trên giả định Commons Lang JAR đã được tải từ `mvn package` và path mặc định tồn tại. Stdout của lệnh Java vẫn là `Hello Maven!`. Nếu bỏ `-cp` của `javac` khi biên dịch, compiler sẽ không tìm được `org.apache.commons.lang3.StringUtils`. Điều này giải thích vì sao `provided` vẫn phải có trên **compile classpath**.
+These commands assume the Commons Lang JAR was already downloaded by `mvn package` and the default path exists. The Java command's stdout is still `Hello Maven!`. If you omit `-cp` from `javac` when compiling, the compiler will not find `org.apache.commons.lang3.StringUtils`. This explains why `provided` must still be on the **compile classpath**.
 
-## 6. Kiểm tra scope bằng Maven thay vì suy luận từ lỗi runtime
+## 6. Checking scopes with Maven instead of inferring from runtime errors
 
-Trong dự án CLI, lệnh sau in dependency tree:
+In the CLI project, the following command prints the dependency tree:
 
 ~~~bash
 mvn dependency:tree
 ~~~
 
-Bạn cần tìm dependency trực tiếp tương tự:
+You should look for a direct dependency line similar to:
 
 ~~~text
 com.example:provided-cli-demo:jar:1.0-SNAPSHOT
 \- org.apache.commons:commons-lang3:jar:3.14.0:provided
 ~~~
 
-Đây là **đoạn minh họa đã lược bỏ tiền tố log**; cấu trúc hiển thị có thể khác tùy Maven Dependency Plugin.
+This is an **illustrative snippet with log prefixes stripped**; display structure may vary by Maven Dependency Plugin version.
 
-Nếu chỉ muốn xem phần liên quan:
+If you only want to view the relevant portion:
 
 ~~~bash
 mvn dependency:tree -Dincludes=org.apache.commons:commons-lang3
 ~~~
 
-Để kiểm tra model POM hiệu lực:
+To inspect the effective POM model:
 
 ~~~bash
 mvn help:effective-pom -Doutput=effective-pom.xml
 ~~~
 
-Trong file sinh ra, tìm `<dependency>` có `artifactId=commons-lang3` và `<scope>provided</scope>`. POM hiệu lực giúp xem kết quả kế thừa/property/profile, nhưng **không chứng minh server production đã có thư viện**.
+In the generated file, find the `<dependency>` with `artifactId=commons-lang3` and `<scope>provided</scope>`. The effective POM shows the result of inheritance/properties/profiles, but **does not prove the production server already has the library**.
 
-### Phải kiểm tra cả Maven classpath và runtime thật
+### You must verify both Maven's classpath and the actual runtime
 
-Một cách kiểm chứng đáng tin cậy:
+A reliable verification checklist:
 
-1. **Compile:** `mvn compile` có thành công với lớp tham chiếu tới dependency `provided` không?
-2. **Model:** `mvn dependency:tree` có hiển thị scope `provided` như dự kiến không?
-3. **Packaging:** `jar tf ...` hoặc `jar tf ...war` có chứa nội dung nào?
-4. **Runtime:** process thật được launch với classpath/module path/classloader nào? Container có cung cấp đúng API không?
-5. **Compatibility:** runtime có bản API và implementation tương thích với bản đã biên dịch không?
+1. **Compile:** does `mvn compile` succeed with classes referencing the `provided` dependency?
+2. **Model:** does `mvn dependency:tree` display `provided` scope as expected?
+3. **Packaging:** what contents do `jar tf ...` or `jar tf ...war` show?
+4. **Runtime:** with what classpath/module path/classloader is the real process launched? Does the container provide the right API?
+5. **Compatibility:** does the runtime have an API and implementation version compatible with the one compiled against?
 
-Lưu ý `jar tf target/provided-cli-demo-1.0-SNAPSHOT.jar` **không thể tự chứng minh tác động đặc biệt của provided**: plain JAR thông thường không chứa dependency `compile` lẫn `provided`. Với WAR, `WEB-INF/lib` là điểm kiểm chứng trực quan hơn.
+Note that `jar tf target/provided-cli-demo-1.0-SNAPSHOT.jar` **cannot by itself prove the special effect of `provided`**: a plain JAR normally contains neither `compile` nor `provided` dependencies. With a WAR, `WEB-INF/lib` is a much more visible verification point.
 
-## 7. Ví dụ quan trọng nhất: Servlet API do web container cung cấp
+## 7. Most important example: Servlet API supplied by a web container
 
-Giả sử bạn viết một ứng dụng Jakarta Servlet để triển khai lên một **Servlet container tương thích với Jakarta Servlet 6.0**, ví dụ một cấu hình Tomcat 10.1 phù hợp. Code Java cần `jakarta.servlet.*` để compile, nhưng container phải cung cấp API tương thích và hệ thống xử lý request ở runtime.
+Suppose you write a Jakarta Servlet application to deploy on a **Servlet container compatible with Jakarta Servlet 6.0**, such as a suitable Tomcat 10.1 setup. Java code needs `jakarta.servlet.*` to compile, while the container must supply a compatible API and request-processing implementation at runtime.
 
-Cấu trúc dự án:
+Project structure:
 
 ~~~text
 servlet-provided-demo/
@@ -352,11 +352,11 @@ servlet-provided-demo/
         └── java/
 ~~~
 
-Thư mục test không bắt buộc phải có test cho ví dụ này; nó chỉ minh họa bố cục Maven chuẩn.
+The test directory is not required to contain tests for this example; it just illustrates the standard Maven layout.
 
-### 7.1. POM WAR hoàn chỉnh
+### 7.1. Complete WAR POM
 
-Tạo `pom.xml`:
+Create `pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -404,17 +404,17 @@ Tạo `pom.xml`:
 </project>
 ~~~
 
-Ở đây:
+Here:
 
-- `<packaging>war</packaging>` chọn loại artifact phù hợp triển khai ứng dụng web Servlet.
-- `jakarta.servlet-api:6.0.0` chứa các API mà compiler cần cho ví dụ.
-- `provided` thể hiện việc container **phải cung cấp** API đó lúc chạy.
-- `failOnMissingWebXml=false` cho phép ví dụ dùng annotation `@WebServlet` mà không cần tạo file `web.xml`; Servlet container vẫn phải hỗ trợ annotation scanning theo chuẩn tương ứng.
-- POM chốt compiler và WAR plugin version chỉ để ví dụ dễ kiểm chứng.
+- `<packaging>war</packaging>` selects the artifact type suitable for deploying Servlet web applications.
+- `jakarta.servlet-api:6.0.0` contains the APIs the compiler needs for the example.
+- `provided` expresses that the container **must supply** that API at runtime.
+- `failOnMissingWebXml=false` allows the example to use the `@WebServlet` annotation without creating a `web.xml` file; the Servlet container must still support annotation scanning per the corresponding specification.
+- The POM pins compiler and WAR plugin versions only to keep the example easy to verify.
 
-### 7.2. Mã nguồn Servlet
+### 7.2. Servlet source code
 
-Tạo `src/main/java/com/example/web/HelloServlet.java`:
+Create `src/main/java/com/example/web/HelloServlet.java`:
 
 ~~~java
 package com.example.web;
@@ -440,11 +440,11 @@ public final class HelloServlet extends HttpServlet {
 }
 ~~~
 
-Đây là một Servlet class hợp lệ khi compile với Jakarta Servlet API 6.0. Nó **không có phương thức `main`**; servlet được container khởi tạo và gọi `doGet` khi xử lý HTTP request theo mapping `/hello`.
+This is a valid Servlet class when compiled against Jakarta Servlet API 6.0. It **has no `main` method**; the servlet is instantiated by the container and `doGet` is invoked when handling HTTP requests matching `/hello`.
 
-### 7.3. Trang HTML tĩnh
+### 7.3. Static HTML page
 
-Tạo `src/main/webapp/index.html`:
+Create `src/main/webapp/index.html`:
 
 ~~~html
 <!DOCTYPE html>
@@ -460,115 +460,115 @@ Tạo `src/main/webapp/index.html`:
 </html>
 ~~~
 
-Tệp này được đặt dưới webapp root để Maven WAR Plugin có nội dung web đưa vào WAR.
+This file is placed under the webapp root so Maven WAR Plugin has web content to include in the WAR.
 
-### 7.4. Build và kiểm tra WAR
+### 7.4. Building and inspecting the WAR
 
-Đứng tại thư mục `servlet-provided-demo`:
+From the `servlet-provided-demo` directory:
 
 ~~~bash
 mvn clean package
 jar tf target/servlet-provided-demo-1.0-SNAPSHOT.war
 ~~~
 
-Khi build thành công, danh sách entry cần có những vị trí như:
+When the build succeeds, the entry listing should include paths such as:
 
 ~~~text
 index.html
 WEB-INF/classes/com/example/web/HelloServlet.class
 ~~~
 
-**Bạn không nên thấy** `WEB-INF/lib/jakarta.servlet-api-6.0.0.jar` trong WAR thông thường của ví dụ này, vì dependency được khai báo `provided`. Có thể có entry metadata khác tùy Maven WAR Plugin.
+**You should not see** `WEB-INF/lib/jakarta.servlet-api-6.0.0.jar` in this standard WAR, because the dependency is declared `provided`. There may be other metadata entries depending on the Maven WAR Plugin.
 
-Đừng sử dụng:
+Do not run:
 
 ~~~bash
 java -jar target/servlet-provided-demo-1.0-SNAPSHOT.war
 ~~~
 
-rồi kỳ vọng Servlet tự chạy. WAR này **không phải executable WAR** có embedded server và `main`, mà được thiết kế để triển khai lên servlet container bên ngoài.
+expecting the Servlet to start by itself. This WAR is **not an executable WAR** with an embedded server and `main`; it is designed to be deployed onto an external servlet container.
 
-### 7.5. Ai thực sự cung cấp thư viện ở runtime?
+### 7.5. Who actually supplies the library at runtime?
 
-**Container** chịu trách nhiệm cung cấp API/implementation Servlet theo chuẩn nó hỗ trợ, đồng thời thực hiện lifecycle:
+**The container** is responsible for supplying the Servlet API/implementation per the specification it supports, as well as managing the lifecycle:
 
-1. Đọc và triển khai web application, quét annotation hoặc deployment descriptor.
-2. Nạp các lớp ứng dụng từ `WEB-INF/classes` và thư viện cần thiết trong `WEB-INF/lib`.
-3. Tạo servlet instance và gọi lifecycle methods.
-4. Tiếp nhận HTTP request rồi gọi `doGet` trên servlet phù hợp.
-5. Quản lý session, context, request/response và tài nguyên liên quan.
+1. Reads and deploys the web application, scanning annotations or deployment descriptors.
+2. Loads application classes from `WEB-INF/classes` and needed libraries in `WEB-INF/lib`.
+3. Creates the servlet instance and calls lifecycle methods.
+4. Accepts HTTP requests and invokes `doGet` on the matching servlet.
+5. Manages sessions, context, request/response, and related resources.
 
-Nếu WAR được triển khai đúng tại context path `/servlet-provided-demo`, truy cập:
+If the WAR is deployed properly at context path `/servlet-provided-demo`, visiting:
 
 ~~~text
 http://localhost:8080/servlet-provided-demo/hello
 ~~~
 
-có thể nhận response body:
+can return the response body:
 
 ~~~text
 Hello from the container!
 ~~~
 
-**Đây là kết quả dự kiến có điều kiện**, không phải minh chứng server trên máy bạn đã thực sự chạy: port, context path, annotation scanning và deployment behavior phụ thuộc cấu hình container. Nếu deploy dưới root context, đường dẫn có thể là `/hello` thay vì có tiền tố tên WAR.
+**This is a conditional expected result**, not proof that a server is already running on your machine: port, context path, annotation scanning, and deployment behavior depend on container configuration. If deployed at the root context, the path may be `/hello` instead of having the WAR name prefix.
 
-### Phân biệt Jakarta và Javax
+### Distinguishing Jakarta and Javax
 
-Các API servlet cũ thường có package `javax.servlet.*`. Jakarta Servlet 5.0 trở lên dùng `jakarta.servlet.*`. Chúng **không phải hai cách viết tương đương của một class**.
+Older servlet APIs typically use the `javax.servlet.*` package. Jakarta Servlet 5.0 and later use `jakarta.servlet.*`. They **are not two equivalent spellings of the same class**.
 
-- Code ví dụ dùng `jakarta.servlet.http.HttpServlet`.
-- Container Tomcat 10.1 tương ứng với thế hệ Jakarta Servlet 6.0.
-- Một container chỉ hỗ trợ `javax.servlet.*` như môi trường Tomcat 9 thông thường không thể được coi là tương thích chỉ vì cũng có “Servlet API”.
+- The example code uses `jakarta.servlet.http.HttpServlet`.
+- Tomcat 10.1 corresponds to the Jakarta Servlet 6.0 generation.
+- A container supporting only `javax.servlet.*`, such as a standard Tomcat 9 environment, cannot be considered compatible merely because it also provides a "Servlet API."
 
-Nếu compile bằng một API mà container không cung cấp đúng package/version, ứng dụng có thể lỗi nạp class, verifier, method linkage hoặc deployment. **Không tùy tiện copy nhiều bản Servlet API vào WAR** để che một sự không tương thích của container; hãy chọn đúng runtime và dependency scope/API version.
+If you compile against an API whose package/version the container does not supply, the application may fail class loading, bytecode verification, method linkage, or deployment. **Do not arbitrarily copy multiple Servlet API versions into the WAR** to mask a container incompatibility; choose the right runtime and dependency scope/API version.
 
-## 8. Tại sao dùng `provided` cho Servlet API lại quan trọng?
+## 8. Why is using `provided` for the Servlet API important?
 
-Nếu đổi khai báo của `jakarta.servlet-api` từ `provided` thành `compile` trong WAR truyền thống, Maven WAR Plugin có thể đưa dependency API đó vào `WEB-INF/lib`. Khi đó trong cùng hệ thống có thể xuất hiện:
+If you change `jakarta.servlet-api` from `provided` to `compile` in a traditional WAR, the Maven WAR Plugin can place that API dependency into `WEB-INF/lib`. Then the same system may contain:
 
-- Bản Servlet API do container cung cấp.
-- Bản Servlet API được ứng dụng đóng gói bên trong WAR.
+- The Servlet API copy provided by the container.
+- The Servlet API copy packaged by the application inside the WAR.
 
-Kết quả không phải lúc nào cũng gây lỗi ngay: classloading phụ thuộc container, nhưng bạn đã tạo ra nguy cơ **xung đột classloader/API**, trùng library, hành vi phụ thuộc thứ tự classloading và vấn đề tương thích. Trong nhiều container, việc copy API của container vào ứng dụng là không cần thiết hoặc không được khuyến nghị.
+The result does not always fail immediately: classloading depends on the container, yet you have introduced a risk of **classloader/API conflicts**, duplicate libraries, classloading-order-dependent behavior, and compatibility bugs. In many containers, copying container APIs into the application is unnecessary or discouraged.
 
-`provided` thông báo rằng **API này thuộc trách nhiệm của môi trường triển khai**. Tuy nhiên:
+`provided` signals that **this API is the deployment environment's responsibility**. However:
 
-- Nó không bắt container nâng version API.
-- Nó không tự đảm bảo environment có implementation tương ứng.
-- Nó không buộc mọi container dùng chính JAR `jakarta.servlet-api` của Maven Central.
-- Nó không thay thế việc đọc tài liệu compatibility matrix của container.
-- Nó không tự đưa thư viện vào classpath của một ứng dụng chạy bằng `java -cp` ngoài container.
+- It does not force the container to upgrade its API version.
+- It does not automatically guarantee the environment has a matching implementation.
+- It does not force every container to use the exact `jakarta.servlet-api` JAR from Maven Central.
+- It does not replace reading the container's compatibility matrix.
+- It does not automatically put the library on the classpath of an application run via `java -cp` outside a container.
 
-Nếu container không có API phù hợp, giải pháp đúng có thể là **đổi container, chọn API version tương thích hoặc đổi mô hình triển khai** chứ không đơn giản đổi `provided` thành `compile`.
+If the container lacks a suitable API, the right fix may be **switching containers, selecting a compatible API version, or changing the deployment model**, rather than simply changing `provided` to `compile`.
 
-## 9. Những trường hợp nên và không nên dùng `provided`
+## 9. When should and shouldn't you use `provided`?
 
-| Tình huống | Có nên `provided`? | Lý do |
+| Scenario | Should use `provided`? | Reason |
 | --- | --- | --- |
-| Servlet API trong WAR chạy trên Servlet container tương thích | **Thường có** | Container cung cấp API/implementation phù hợp. |
-| API của một application server được máy chủ quản lý | **Thường có**, sau khi xác minh | Server quản lý library và lifecycle. |
-| API do plugin host/platform cung cấp cho plugin được deploy | **Có thể**, nếu host có hợp đồng rõ ràng | Plugin code phải tương thích với version của host. |
-| Thư viện Java thông thường trong ứng dụng CLI độc lập | **Thường không** | Không có runtime nào cam kết cung cấp nó; nên dùng scope `compile`/`runtime` và đóng gói/launcher đúng. |
-| JDBC driver do một server container quản lý trong shared classloader | **Có thể**, tùy deployment | Chỉ dùng nếu server thực sự cung cấp đúng driver và datasource. |
-| JDBC driver do ứng dụng tự đóng gói | **Không nên `provided`** | Ứng dụng chịu trách nhiệm mang driver vào runtime. |
-| JUnit/TestNG chỉ phục vụ unit test | **Không**; dùng `test` | Không cần trong mã chính và runtime sản phẩm. |
-| Dependency chỉ được nạp bằng reflection khi chạy | **Cân nhắc `runtime`** | Mã chính không cần API dependency ở compile, nhưng ứng dụng cần JAR lúc chạy. |
-| Java Standard Library (`java.base`, `java.sql`) | **Không cần dependency Maven cho phần chuẩn JDK** | JDK/JRE tương thích đã cung cấp module chuẩn; không dùng `provided` để mô tả class Java SE thông thường. |
+| Servlet API in a WAR running on a compatible Servlet container | **Usually yes** | The container provides the matching API/implementation. |
+| API of a server-managed application server | **Usually yes**, after verification | The server manages libraries and lifecycle. |
+| API supplied by a plugin host/platform to deployed plugins | **Possibly**, if the host has a clear contract | Plugin code must be compatible with the host's version. |
+| Regular Java library in a standalone CLI application | **Usually no** | No runtime commits to providing it; use `compile`/`runtime` scope and proper packaging/launcher. |
+| JDBC driver managed by a server container in a shared classloader | **Possibly**, depending on deployment | Use only if the server truly supplies the exact driver and datasource. |
+| JDBC driver packaged by the application itself | **Should not be `provided`** | The application is responsible for bringing the driver to runtime. |
+| JUnit/TestNG used only for unit tests | **No**; use `test` | Not needed in main code or production runtime. |
+| Dependency loaded only via reflection at runtime | **Consider `runtime`** | Main code does not need the API dependency at compile time, while the app needs the JAR at runtime. |
+| Java Standard Library (`java.base`, `java.sql`) | **No Maven dependency needed for standard JDK parts** | A compatible JDK/JRE already provides standard modules; do not use `provided` to describe ordinary Java SE classes. |
 
-### Một số câu hỏi cần trả lời trước khi chọn scope
+### Questions to answer before choosing scope
 
-1. **Ai cung cấp library lúc chạy?** Tên container, image base, host application, plugin platform hoặc runtime launcher cụ thể?
-2. **Phiên bản nào được bảo đảm?** Có compatibility matrix và quy trình kiểm thử không?
-3. **Classloader nào nạp API?** Bootstrap/platform classloader, container classloader, webapp classloader hay launcher riêng?
-4. **Ứng dụng có thể chạy độc lập không?** Nếu có, phải làm sao để dependency xuất hiện đúng classpath?
-5. **Có cần dependency tới consumer tiếp theo không?** `provided` không truyền dependency bắc cầu cho downstream.
-6. **Artifact nào được đóng gói?** Plain JAR, WAR, shaded JAR hay executable archive? Cần kiểm tra thực tế.
+1. **Who supplies the library at runtime?** What specific container, base image, host application, plugin platform, or runtime launcher?
+2. **Which version is guaranteed?** Is there a compatibility matrix and testing process?
+3. **Which classloader loads the API?** Bootstrap/platform classloader, container classloader, webapp classloader, or a dedicated launcher?
+4. **Can the application run standalone?** If yes, how will the dependency reach the proper classpath?
+5. **Do downstream consumers need this dependency?** `provided` does not propagate transitive dependencies downstream.
+6. **What type of artifact is being packaged?** Plain JAR, WAR, shaded JAR, or executable archive? Always verify the actual output.
 
-Nếu không có câu trả lời cho câu (1), rất có thể bạn **chưa đủ cơ sở** để dùng `provided`.
+If you do not have an answer to question (1), you likely **do not yet have sufficient basis** to use `provided`.
 
-## 10. Tính bắc cầu: `provided` không tự được chuyển cho consumer
+## 10. Transitivity: `provided` is not passed on to consumers
 
-Giả sử bạn có:
+Suppose you have:
 
 ~~~text
 application
@@ -576,208 +576,208 @@ application
             └── api-x (provided)
 ~~~
 
-Nếu `library-a` khai báo `api-x` với scope `provided`, Maven **không tự thêm `api-x` như một dependency bắc cầu của `application`** trong đồ thị dependency thông thường.
+If `library-a` declares `api-x` with `provided` scope, Maven **does not automatically add `api-x` as a transitive dependency of `application`** in the normal dependency graph.
 
-Điều này phù hợp với giả định rằng một **runtime host** riêng đang cung cấp API, nhưng có thể làm một consumer không biết phải chuẩn bị môi trường gì. Vì vậy thư viện sử dụng API `provided` nên:
+This matches the assumption that a separate **runtime host** supplies the API, though it can leave a consumer unaware of what environment needs to be prepared. Therefore, a library using a `provided` API should:
 
-- Tài liệu hóa môi trường host và version API hỗ trợ.
-- Không giả định consumer tự nhận được JAR API qua dependency transititivity.
-- Cho biết khi nào consumer cần khai báo API trực tiếp để compile.
-- Có integration test thực sự với host hoặc runtime phù hợp.
-- Xác định rõ trường hợp cùng lớp API được nạp bởi host và app classloader.
+- Document the supported host environment and API versions.
+- Not assume consumers automatically receive the API JAR via dependency transitivity.
+- Indicate when consumers must declare the API directly to compile.
+- Have real integration tests against a suitable host or runtime.
+- Clarify cases where the same API classes are loaded by host and app classloaders.
 
-Ví dụ cụ thể: một thư viện được biên dịch với Servlet API `provided` nhưng app khác phụ thuộc thư viện đó ở ngoài Servlet container; việc “có thư viện-a” chưa đủ để nạp mọi kiểu `jakarta.servlet.*`. Consumer cần runtime API phù hợp hoặc phải đổi kiến trúc.
+For example: a library is compiled with Servlet API `provided`, yet another app depends on that library outside a Servlet container; merely "having library-a" is not enough to load `jakarta.servlet.*` types. The consumer needs a proper runtime API or an architectural change.
 
-### Phân biệt `dependencyManagement` với declaration
+### Distinguishing `dependencyManagement` from declaration
 
-Nếu đặt version/scope của một dependency trong `<dependencyManagement>` mà **không khai báo dependency trong `<dependencies>`**, Maven không tự thêm JAR đó vào classpath của project. `dependencyManagement` quản lý các dependency **khi chúng được dùng**, không có nghĩa mọi mục trong danh sách đều được nạp.
+If you put a dependency's version/scope in `<dependencyManagement>` without **declaring the dependency in `<dependencies>`**, Maven does not automatically add that JAR to the project's classpath. `dependencyManagement` manages dependencies **when they are used**; it does not mean every listed entry is loaded.
 
-Trong một reactor nhiều module, mỗi module vẫn có dependency graph và packaging riêng. Scope trong module WAR không tự áp dụng cho mọi module Java khác, trừ khi được khai báo/kế thừa/quản lý theo quy tắc POM phù hợp. Luôn kiểm tra effective POM và dependency tree tại **đúng module**.
+In a multi-module reactor, each module still has its own dependency graph and packaging. Scope in a WAR module does not automatically apply to every other Java module unless declared/inherited/managed under the appropriate POM rules. Always inspect the effective POM and dependency tree in the **specific module**.
 
-## 11. Test thành công nhưng production lỗi: vì sao có thể xảy ra?
+## 11. Tests pass yet production fails: how can this happen?
 
-Một module Java có dependency `provided` có thể:
+A Java module with a `provided` dependency can:
 
-- Biên dịch mã chính thành công.
-- Biên dịch test thành công.
-- Chạy unit test thành công vì **test classpath có dependency provided**.
-- Đóng gói JAR/WAR thành công.
-- Thất bại khi triển khai vì **runtime host thiếu JAR hoặc API không tương thích**.
+- Compile main code successfully.
+- Compile test code successfully.
+- Pass unit tests because **the test classpath includes `provided` dependencies**.
+- Package the JAR/WAR successfully.
+- Fail on deployment because **the runtime host lacks the JAR or has an incompatible API**.
 
-Đây không phải Maven mâu thuẫn, mà đúng với giả định của scope. Test ở môi trường build **không chứng minh** deployment host đã cung cấp đúng class.
+This is not Maven contradicting itself; it follows the scope's assumptions. Tests in the build environment **do not prove** the deployment host provides the right classes.
 
-Do đó cần cả:
+Therefore, you need:
 
-1. **Unit test**: kiểm tra logic trong classpath của build/test.
-2. **Integration test với runtime thực**: triển khai WAR hoặc plugin vào đúng container/host được hỗ trợ và gọi các chức năng liên quan.
-3. **Compatibility tests** nếu hỗ trợ nhiều version host/API.
-4. **Deployment validation**: kiểm tra container, image, shared libraries và logs startup.
-5. **Observability**: thông báo lỗi rõ ràng nếu API hoặc version thiếu, thay vì “bịt” bằng classpath tuỳ hứng.
+1. **Unit tests**: test logic on the build/test classpath.
+2. **Integration tests against a real runtime**: deploy the WAR or plugin into the actual supported container/host and exercise relevant endpoints/features.
+3. **Compatibility tests** if supporting multiple host/API versions.
+4. **Deployment validation**: verify container, image, shared libraries, and startup logs.
+5. **Observability**: emit clear errors if an API or version is missing, rather than "patching" with ad-hoc classpaths.
 
-Không nên chữa lỗi production bằng cách đổi ngay `provided` thành `compile` mà chưa hiểu server đang cung cấp API nào.
+Do not fix production errors by immediately changing `provided` to `compile` without first understanding which APIs the server provides.
 
-## 12. Các lỗi runtime liên quan `provided`
+## 12. Runtime errors related to `provided`
 
-| Lỗi/triệu chứng | Nguyên nhân có thể | Cách điều tra |
+| Error/symptom | Possible cause | How to investigate |
 | --- | --- | --- |
-| `ClassNotFoundException: ...` | Runtime classloader không tìm được class theo tên được nạp động. | Xác nhận JAR/API trên runtime classpath/host và package name. |
-| `NoClassDefFoundError: ...` | Một class cần khi runtime không được tìm thấy/khởi tạo được hoặc dependency của nó không có. | Xem nguyên nhân gốc, classpath, host libraries và nested causes. |
-| `NoSuchMethodError` | Compile với API có method nhưng runtime dùng class version không có method tương ứng. | So version API lúc compile với class thật được nạp ở runtime. |
-| `NoSuchFieldError` | Binary API mismatch giữa bản compile và bản runtime. | Kiểm tra version, dependency mediation và classloader. |
-| `ClassCastException` dù tên class trông giống nhau | Class được nạp từ classloader khác nhau, hoặc API/protocol không tương thích. | Quan sát classloader và runtime host; tránh hai bản API trùng. |
-| `UnsupportedClassVersionError` | JVM runtime quá cũ so với bytecode Java đã build. | So `maven.compiler.release`, `mvn --version`, `java -version` trên server. |
-| WAR deploy thất bại nhưng unit tests đều xanh | Test classpath khác container runtime. | Chạy integration test trên container thật, xem deployment logs. |
-| `javax.servlet.*` không được tìm thấy trên Tomcat 10+ | Ứng dụng dùng Servlet API namespace cũ, container hỗ trợ Jakarta namespace mới. | Kiểm tra compatibility, source imports và migration requirements. |
-| JAR độc lập lỗi khi dùng `java -cp app.jar` | Launcher không có dependency JAR trên classpath. | Cấu hình đầy đủ classpath hoặc dùng quy trình packaging phù hợp. |
-| `mvn compile` lỗi không tìm được lớp của `provided` | Dependency chưa được tải, tọa độ/version sai, scope bị loại bởi profile hoặc project chưa khai báo. | Xem `dependency:tree`, repositories, effective POM, compiler log. |
-| Xung đột khi đóng gói Servlet API vào WAR | Trùng library với container, classloader order hoặc version mismatch. | Kiểm tra `WEB-INF/lib` và chính sách container. |
+| `ClassNotFoundException: ...` | Runtime classloader cannot find the dynamically loaded class by name. | Verify the JAR/API on the runtime classpath/host and package name. |
+| `NoClassDefFoundError: ...` | A class needed at runtime cannot be found/initialized or its own dependency is missing. | Check root cause, classpath, host libraries, and nested causes. |
+| `NoSuchMethodError` | Compiled against an API version with the method, but runtime loads a class version without it. | Compare compile-time API version against the actual class loaded at runtime. |
+| `NoSuchFieldError` | Binary API mismatch between compile and runtime versions. | Check versions, dependency mediation, and classloaders. |
+| `ClassCastException` even though class names look identical | Classes loaded by different classloaders, or incompatible API/protocol. | Inspect classloaders and runtime host; avoid two duplicate copies of the API. |
+| `UnsupportedClassVersionError` | Runtime JVM is older than the compiled Java bytecode. | Compare `maven.compiler.release`, `mvn --version`, and `java -version` on the server. |
+| WAR deployment fails while unit tests are green | Test classpath differs from container runtime. | Run integration tests on a real container, read deployment logs. |
+| `javax.servlet.*` not found on Tomcat 10+ | App uses old Servlet API namespace while container supports new Jakarta namespace. | Check compatibility, source imports, and migration requirements. |
+| Standalone JAR fails with `java -cp app.jar` | Launcher lacks dependency JARs on classpath. | Configure full classpath or use an appropriate packaging process. |
+| `mvn compile` fails unable to find `provided` classes | Dependency not downloaded, wrong coordinates/version, scope excluded by profile, or undeclared in project. | Check `dependency:tree`, repositories, effective POM, compiler log. |
+| Conflict when packaging Servlet API into WAR | Library collision with container, classloader order, or version mismatch. | Check `WEB-INF/lib` and container policy. |
 
-### Hai lỗi dễ bị trộn lẫn
+### Two errors easily confused
 
-- **`ClassNotFoundException`** là checked exception thường phát sinh khi thao tác nạp class theo tên, ví dụ `Class.forName(...)` hoặc cơ chế của framework.
-- **`NoClassDefFoundError`** là `Error` liên quan nạp/khởi tạo class ở runtime. Nó có thể có nguyên nhân sâu hơn là một lỗi initialization trước đó, không chỉ thiếu JAR.
+- **`ClassNotFoundException`** is a checked exception typically thrown when loading a class by name, such as `Class.forName(...)` or framework mechanisms.
+- **`NoClassDefFoundError`** is an `Error` related to loading/initializing a class at runtime. Its deeper cause can be an earlier initialization failure, not merely a missing JAR.
 
-Không kết luận mọi `NoClassDefFoundError` đều do `provided`; cần xem đầy đủ cause, dependency graph, classpath và classloader thực tế.
+Do not conclude every `NoClassDefFoundError` is caused by `provided`; examine the full cause chain, dependency graph, classpath, and actual classloaders.
 
-## 13. Cách chẩn đoán theo thứ tự có thể kiểm chứng
+## 13. Verifiable diagnostic sequence
 
-Khi gặp lỗi liên quan library runtime, hãy làm theo trình tự:
+When facing runtime library errors, follow this order:
 
-### Bước 1 — Xác nhận scope và tọa độ
+### Step 1 — Verify scope and coordinates
 
 ~~~bash
 mvn dependency:tree
 mvn help:effective-pom -Doutput=effective-pom.xml
 ~~~
 
-Kiểm tra dependency được khai báo ở đúng module, đúng version, đúng scope. Nếu Maven Help/Dependency Plugin chưa nằm trong cache, lệnh có thể cần truy cập repository để tải plugin.
+Check that the dependency is declared in the right module, right version, and right scope. If Maven Help/Dependency Plugin is not yet cached, these commands may need repository access to download the plugin.
 
-### Bước 2 — Phân biệt artifact loại nào
+### Step 2 — Identify the artifact type
 
-- **Plain JAR:** dùng `jar tf` xem class/resource có trong JAR; không suy ra dependency được tự đóng gói.
-- **WAR:** xem `WEB-INF/classes` và `WEB-INF/lib`, đặc biệt sự có mặt hoặc vắng mặt của những API container dự kiến cung cấp.
-- **Fat JAR/executable archive:** kiểm tra chính quy tắc của Shade/Assembly/Spring Boot Plugin vì chúng có thể khác plain JAR và WAR truyền thống.
+- **Plain JAR:** use `jar tf` to check which classes/resources are inside; do not assume dependencies are bundled automatically.
+- **WAR:** inspect `WEB-INF/classes` and `WEB-INF/lib`, especially the presence or absence of APIs expected to be container-supplied.
+- **Fat JAR/executable archive:** check the specific rules of Shade/Assembly/Spring Boot Plugin because they differ from plain JARs and traditional WARs.
 
-Ví dụ:
+For example:
 
 ~~~bash
 jar tf target/servlet-provided-demo-1.0-SNAPSHOT.war
 ~~~
 
-### Bước 3 — Xác nhận runtime thật
+### Step 3 — Verify the real runtime
 
-Thu thập các thông tin không nhạy cảm:
+Gather non-sensitive details:
 
 ~~~bash
 java -version
 ~~~
 
-Và từ tài liệu/quản trị runtime: phiên bản Servlet container, danh sách API được cung cấp, vị trí shared libraries, deployment context và classloader policy. Đừng chạy `java -version` trên máy build rồi suy ra server production có cùng JDK.
+And from runtime documentation/ops: Servlet container version, list of provided APIs, shared libraries location, deployment context, and classloader policy. Do not run `java -version` on the build machine and assume the production server has the same JDK.
 
-### Bước 4 — So version compile/runtime
+### Step 4 — Compare compile/runtime versions
 
-Nếu compile bằng API Servlet 6.0 nhưng runtime chỉ cung cấp phiên bản cũ hoặc namespace `javax.servlet`, đừng hy vọng Maven scope tự chuyển đổi bytecode. Cần chọn version tương thích hoặc migration rõ ràng.
+If compiled against Servlet 6.0 API while the runtime only provides an older version or the `javax.servlet` namespace, do not expect Maven scope to convert bytecode automatically. Select a compatible version or perform an explicit migration.
 
-### Bước 5 — Chạy test tích hợp
+### Step 5 — Run integration tests
 
-Triển khai chính artifact lên môi trường tương tự production và chạy request/test thực. Phân biệt test với mock/stub API trong Maven test classpath và test trên host thực tế.
+Deploy the exact artifact to a production-like environment and send real requests/tests. Distinguish tests with mock/stub APIs on the Maven test classpath from tests on the real host.
 
-### Bước 6 — Sửa đúng nơi chịu trách nhiệm
+### Step 6 — Fix where responsibility belongs
 
-Nếu runtime **cam kết cung cấp** API nhưng thiếu: sửa cấu hình/phiên bản runtime hoặc deployment. Nếu runtime **không cung cấp** mà app cần JAR: xem xét lại lựa chọn `provided`, cách package, launcher và tài liệu triển khai. Đừng tạo dependency duplicate hoặc thay scope bừa bãi khi chưa biết cơ chế.
+If the runtime **commits to providing** the API yet lacks it: fix the runtime configuration/version or deployment. If the runtime **does not supply it** and the app needs the JAR: reconsider `provided`, packaging, launcher, and deployment documentation. Do not introduce duplicate dependencies or blindly change scopes without understanding the mechanism.
 
-## 14. Một số bẫy quan trọng trong môi trường thực tế
+## 14. Important traps in real environments
 
-### 14.1. Docker container không tự trở thành “Servlet container”
+### 14.1. A Docker container does not automatically become a "Servlet container"
 
-Từ “container” dễ gây nhầm:
+The word "container" causes confusion:
 
-- **Docker/OCI container** là môi trường đóng gói và chạy process; một image chỉ chứa JRE và app JAR **không tự có Servlet API/Servlet container**.
-- **Servlet container** như Tomcat/Jetty là thành phần xử lý Servlet API/lifecycle.
-- Một Docker image **có Tomcat** được cấu hình đúng có thể cung cấp Servlet API; một image `eclipse-temurin:17-jre` đơn thuần không tự làm điều đó.
+- A **Docker/OCI container** is a packaging and process-isolation runtime; an image containing only a JRE and an app JAR **does not automatically contain a Servlet API/Servlet container**.
+- A **Servlet container** like Tomcat/Jetty is the component implementing the Servlet API/lifecycle.
+- A Docker image **with Tomcat** properly configured can provide the Servlet API; a plain `eclipse-temurin:17-jre` image does not do that on its own.
 
-Phải nhìn **nội dung image và process khởi động**, không dựa vào tên “container”.
+Look at the **contents of the image and startup process**, not just the word "container."
 
-### 14.2. Plugin platform khác JVM tiêu chuẩn
+### 14.2. Plugin platforms differ from standard JVMs
 
-Nếu viết plugin cho một phần mềm host, API do host cung cấp có thể phù hợp với `provided`. Nhưng host API version khác nhau có thể tạo lỗi linkage; phụ thuộc host cần được tài liệu hóa và kiểm thử. Không phải vì host chạy trên JVM mà tất cả dependency Java của plugin đã được cung cấp.
+If you write a plugin for a host application, APIs supplied by the host may suit `provided`. However, differing host API versions can cause linkage errors; host dependencies must be documented and tested. Just because the host runs on the JVM does not mean all of the plugin's Java dependencies are supplied.
 
-### 14.3. Cùng groupId/artifactId chưa chắc là cùng binary API
+### 14.3. Same groupId/artifactId does not guarantee identical binary API
 
-Runtime có thể có một thư viện cùng tên nhưng khác version. Java classloader nạp **class thực tế**, không kiểm tra tọa độ Maven như một nguồn sự thật tại runtime. `NoSuchMethodError` và `LinkageError` có thể xảy ra nếu bytecode của bạn dựa trên API mới hơn bản trên server.
+The runtime may contain a library with the same name but a different version. The Java classloader loads **actual classes**, without validating Maven coordinates as a source of truth at runtime. `NoSuchMethodError` and `LinkageError` can happen if your bytecode relies on a newer API than what sits on the server.
 
-### 14.4. Không sao chép thư viện vào nơi “thấy dùng được” mà bỏ qua quản trị
+### 14.4. Do not copy libraries into places that "seem to work" bypassing governance
 
-Với server production, thêm JAR vào thư mục shared/lib có thể ảnh hưởng tất cả ứng dụng, tạo rủi ro bảo mật và thay đổi hành vi classloader. Chỉ làm khi hệ thống vận hành hỗ trợ, có kiểm soát thay đổi và version được xác nhận.
+On production servers, dropping JARs into `shared/lib` directories can affect all applications, create security risks, and alter classloader behavior. Do so only when operations supports it, under change control, with verified versions.
 
-### 14.5. Các dependency khác đi kèm API
+### 14.5. Other dependencies accompanying an API
 
-Một dependency `provided` có thể còn có dependency phụ của chính nó, nhưng provided scope ảnh hưởng cơ chế lan truyền và classpath; nó **không thay thế việc xác minh runtime đầy đủ**. Nếu host chỉ cung cấp một class API mà thiếu implementation hoặc một module khác, chương trình vẫn có thể lỗi. Trong ứng dụng web, API Servlet được cung cấp bởi container và implementation của container, không phải chỉ một file Maven JAR đặt tên `servlet-api`.
+A `provided` dependency may have sub-dependencies of its own, and `provided` scope affects propagation and classpaths; it **does not replace full runtime verification**. If the host supplies only an API class without an implementation or another module, the program can still fail. In web applications, the Servlet API is supplied by the container and the container's implementation, not merely a Maven JAR file named `servlet-api`.
 
-## 15. Checklist chọn scope và triển khai
+## 15. Scope selection and deployment checklist
 
-Trước khi gắn `<scope>provided</scope>` vào dependency, xác nhận:
+Before putting `<scope>provided</scope>` on a dependency, confirm:
 
-- [ ] Tôi chỉ ra được **host/container/launcher cụ thể** có trách nhiệm cấp API/JAR lúc chạy.
-- [ ] Tôi biết **version, namespace và binary compatibility** được host hỗ trợ.
-- [ ] Tôi hiểu dependency hiện diện trong compile/test nhưng không mặc định trong Maven runtime graph.
-- [ ] Tôi đã kiểm tra **kiểu artifact** (JAR/WAR/fat archive) và quy tắc packaging plugin.
-- [ ] Nếu là WAR truyền thống, API do container cung cấp không bị copy nhầm vào `WEB-INF/lib`.
-- [ ] Nếu là ứng dụng standalone, launcher hoặc deployment image tạo **runtime classpath đầy đủ**.
-- [ ] Tôi không dựa vào provided dependencies như transitive dependency bắt buộc cho downstream consumer.
-- [ ] Unit test và integration test được phân biệt; có ít nhất một kiểm chứng với runtime thực tế.
-- [ ] Không có token/password/secret trong artifact hoặc log dùng để debug.
-- [ ] Build profile, JDK, version Maven và runtime host đã được ghi lại để tái hiện lỗi.
+- [ ] I can name the **specific host/container/launcher** responsible for supplying the API/JAR at runtime.
+- [ ] I know the **version, namespace, and binary compatibility** supported by the host.
+- [ ] I understand the dependency is present at compile/test time but excluded from Maven's default runtime graph.
+- [ ] I have checked the **artifact type** (JAR/WAR/fat archive) and packaging plugin rules.
+- [ ] For a traditional WAR, container-supplied APIs are not accidentally copied into `WEB-INF/lib`.
+- [ ] For a standalone app, the launcher or deployment image constructs a **complete runtime classpath**.
+- [ ] I am not relying on `provided` dependencies as required transitive dependencies for downstream consumers.
+- [ ] Unit tests and integration tests are separated; there is at least one verification against the real runtime.
+- [ ] No tokens/passwords/secrets exist in artifacts or debug logs.
+- [ ] Build profile, JDK, Maven version, and runtime host are recorded to reproduce issues.
 
-Nếu một điều kiện quan trọng chưa được xác nhận, hãy ghi rõ giới hạn và kiểm tra môi trường trước khi triển khai.
+If an important condition has not been verified, document the limitation and check the environment before deploying.
 
-## 16. Bài tập thực hành
+## 16. Practice exercises
 
-### Bài A — CLI dependency `provided`
+### Exercise A — CLI `provided` dependency
 
-1. Tạo project `provided-cli-demo` với POM và `App.java` ở mục 5.
-2. Chạy `mvn clean package`, kiểm tra có JAR trong `target`.
-3. Chạy `java -cp target/classes com.example.App` mà không có Commons Lang và nhận diện lỗi nạp class.
-4. Thêm Commons Lang đúng version vào classpath và kiểm tra stdout chính xác `Hello Maven!`.
-5. Chạy `mvn dependency:tree` và tìm `commons-lang3:jar:3.14.0:provided`.
-6. Giải thích tại sao plain JAR không chứa Commons Lang **không tự nó chứng minh** rằng `provided` khác `compile`.
+1. Create project `provided-cli-demo` with the POM and `App.java` from section 5.
+2. Run `mvn clean package`, verify the JAR exists in `target`.
+3. Run `java -cp target/classes com.example.App` without Commons Lang and identify the class-loading error.
+4. Add the right version of Commons Lang to the classpath and verify exact stdout `Hello Maven!`.
+5. Run `mvn dependency:tree` and locate `commons-lang3:jar:3.14.0:provided`.
+6. Explain why a plain JAR not containing Commons Lang **does not by itself prove** that `provided` differs from `compile`.
 
-### Bài B — WAR và Servlet container
+### Exercise B — WAR and Servlet container
 
-1. Tạo `servlet-provided-demo` với POM, `HelloServlet.java` và `index.html` ở mục 7.
-2. Chạy `mvn clean package` và dùng `jar tf` liệt kê các entry.
-3. Kiểm tra servlet class có ở `WEB-INF/classes`, còn API `jakarta.servlet-api` không nằm trong `WEB-INF/lib`.
-4. Chọn Servlet container có Jakarta Servlet API tương thích. Nêu lý do cần đối chiếu version **trước khi** deploy.
-5. Nếu có môi trường container thực hành, triển khai WAR, gọi endpoint `/hello` theo context path thực tế và kiểm tra HTTP response body.
-6. Giải thích vì sao một servlet không có `main` không thể được chạy như ứng dụng Java CLI chỉ bằng `java -jar`.
+1. Create `servlet-provided-demo` with the POM, `HelloServlet.java`, and `index.html` from section 7.
+2. Run `mvn clean package` and use `jar tf` to list entries.
+3. Verify the servlet class is under `WEB-INF/classes`, while `jakarta.servlet-api` is not inside `WEB-INF/lib`.
+4. Choose a Servlet container with a compatible Jakarta Servlet API. Explain why versions must be checked **before** deploying.
+5. If a container practice environment is available, deploy the WAR, call `/hello` at the actual context path, and inspect the HTTP response body.
+6. Explain why a servlet without `main` cannot be run like a Java CLI app simply via `java -jar`.
 
-### Bài C — Tư duy tình huống
+### Exercise C — Scenario thinking
 
-- Một ứng dụng CLI dùng Commons Lang và không có launcher cấp thư viện ngoài. Nên giữ `provided` hay đổi thiết kế đóng gói/scope?
-- Một WAR dùng `jakarta.servlet-api`, nhưng server chỉ hỗ trợ `javax.servlet`. Có thể “sửa” chỉ bằng đổi scope sang `compile` hay không?
-- Unit test pass nhưng production có `NoSuchMethodError`. Bạn sẽ so API version, classloader và artifact thực tế thế nào?
-- Project A khai báo API X là `provided`, project B phụ thuộc A. B có thể mặc định coi API X là transitive dependency được tải không?
-- Khi nào cần đổi **runtime host**, khi nào nên đổi **scope/launcher**, và khi nào cần sửa **mã nguồn**?
+- A CLI app uses Commons Lang and has no launcher supplying external libraries. Should you keep `provided` or change the packaging/scope design?
+- A WAR uses `jakarta.servlet-api`, while the server only supports `javax.servlet`. Can this be "fixed" merely by switching scope to `compile`?
+- Unit tests pass yet production throws `NoSuchMethodError`. How will you compare API versions, classloaders, and actual artifacts?
+- Project A declares API X as `provided`, and project B depends on A. Can B assume API X is a transitive dependency downloaded automatically?
+- When should you change the **runtime host**, when should you change **scope/launcher**, and when must you edit **source code**?
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-1. `provided` có trên compile classpath không? Test classpath không? Runtime dependency set theo Maven không?
-2. Maven có tự chuyển dependency `provided` vào server khi bạn chạy `mvn package` không?
-3. Vì sao một plain JAR có `compile` dependency vẫn có thể thiếu JAR đó khi `java -cp`?
-4. WAR với Servlet API `provided` có nhiệm vụ đóng gói API này vào `WEB-INF/lib` không?
-5. Cơ chế classloader và khác biệt `jakarta.servlet`/`javax.servlet` liên quan thế nào tới tương thích runtime?
-6. `provided` có giống `optional` hoặc `test` không?
-7. Vì sao `mvn test` thành công chưa đủ bảo đảm Servlet container triển khai được WAR?
+1. Is `provided` on the compile classpath? The test classpath? Maven's runtime dependency set?
+2. Does Maven automatically upload `provided` dependencies to the server when you run `mvn package`?
+3. Why can a plain JAR with a `compile` dependency still lack that JAR when running `java -cp`?
+4. Is a WAR with a `provided` Servlet API supposed to package that API into `WEB-INF/lib`?
+5. How do classloaders and the `jakarta.servlet`/`javax.servlet` difference relate to runtime compatibility?
+6. Is `provided` the same as `optional` or `test`?
+7. Why is a passing `mvn test` insufficient to guarantee a Servlet container can deploy the WAR?
 
-## 17. Kết luận
+## 17. Conclusion
 
-**`provided` là một lời cam kết về phía môi trường chạy:** Maven cho phép sử dụng thư viện lúc **compile/test**, nhưng không coi nó là dependency phải đưa vào runtime dependency set như `compile`. Cấu hình đó phù hợp khi một Servlet container, application server hoặc plugin host **thực sự cung cấp API tương thích**.
+**`provided` is a pledge about the runtime environment:** Maven allows using the library during **compile/test**, but does not treat it as a dependency to put into the runtime dependency set like `compile`. That configuration fits when a Servlet container, application server, or plugin host **actually supplies a compatible API**.
 
-Nó **không** tự cài đặt, sao chép hay nâng phiên bản thư viện trên server. Người thiết kế và vận hành phải đảm bảo runtime classpath/classloader, version/namespace, packaging và kiểm thử tích hợp phù hợp. Nếu không có host nào chịu trách nhiệm cung cấp thư viện, sử dụng `provided` cho dependency cần chạy thường là sai lựa chọn.
+It **does not** automatically install, copy, or upgrade the library on the server. Designers and operators must ensure appropriate runtime classpaths/classloaders, versions/namespaces, packaging, and integration testing. If no host is responsible for supplying the library, using `provided` for a runtime-needed dependency is usually the wrong choice.
 
-**Ghi nhớ:** *Build cần class để biên dịch; runtime cần class tương thích để thực thi; `provided` chuyển trách nhiệm cung cấp runtime API từ artifact sang môi trường triển khai.*
+**Remember:** *Builds need classes to compile; runtimes need compatible classes to execute; `provided` shifts responsibility for supplying the runtime API from the artifact to the deployment environment.*
 
-## Tài liệu chính thức
+## Official documentation
 
 - Apache Maven — Dependency Mechanism (Dependency Scope): https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html
 - Apache Maven — POM Reference: https://maven.apache.org/pom.html

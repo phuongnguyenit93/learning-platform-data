@@ -1,74 +1,74 @@
-# Mô hình hóa trạng thái và các chuyển đổi hợp lệ
+# Modeling State and Valid Transitions
 
-Trong Domain-Driven Design (DDD), một đối tượng miền thường có vòng đời: nó được tạo ra, trải qua một số hành động và cuối cùng đi đến trạng thái kết thúc. Không phải hành động nào cũng hợp lệ ở mọi thời điểm. Một đơn hàng nháp có thể được chỉnh sửa, nhưng đơn đã giao không thể quay lại trạng thái nháp; một yêu cầu hoàn tiền chỉ có thể được chấp nhận khi giao dịch đáp ứng các điều kiện nhất định.
+In Domain-Driven Design (DDD), a domain object often has a lifecycle: it is created, goes through a series of actions, and eventually reaches a terminal state. Not every action is valid at every moment. A draft order can be edited, whereas a shipped order cannot revert to draft; a refund request can only be accepted when the transaction meets specific conditions.
 
-Mô hình hóa trạng thái giúp diễn đạt rõ vòng đời đó. Mô hình cần xác định những trạng thái có ý nghĩa nghiệp vụ, hành động nào được phép tại mỗi trạng thái, điều kiện để chuyển trạng thái và sự kiện nào được ghi nhận sau khi chuyển đổi thành công. Khi các quy tắc được đặt đúng nơi, hệ thống có thể ngăn trạng thái không hợp lệ và giúp người đọc hiểu hành vi của miền qua mã nguồn.
+State modeling makes that lifecycle explicit. The model must identify business-meaningful states, which actions are allowed in each state, preconditions for transitioning, and which events are recorded after a successful transition. When rules are placed in the right spot, the system prevents invalid states and helps readers understand domain behavior directly from the code.
 
-## 1. Trạng thái biểu diễn điều gì?
+## 1. What Does State Represent?
 
-Trạng thái (state) mô tả tình trạng hiện tại của một đối tượng hoặc quy trình theo góc nhìn nghiệp vụ. Nó cho biết đối tượng đang ở giai đoạn nào và những hành động nào có thể thực hiện tiếp theo.
+State describes the current condition of an object or process from a business perspective. It indicates which stage the object is currently in and which actions can occur next.
 
-Ví dụ, một đơn hàng có thể trải qua các trạng thái:
+For example, an order may pass through these states:
 
-- `DRAFT`: đơn đang được chuẩn bị và còn có thể chỉnh sửa.
-- `PENDING_CONFIRMATION`: đơn đã được gửi, đang chờ các điều kiện xác nhận hoàn tất.
-- `CONFIRMED`: đơn đã được xác nhận.
-- `FULFILLED`: việc thực hiện và giao đơn đã hoàn tất.
-- `CANCELLED`: đơn đã bị hủy.
+- `DRAFT`: the order is being prepared and can still be edited.
+- `PENDING_CONFIRMATION`: the order has been submitted and is waiting for confirmation conditions to complete.
+- `CONFIRMED`: the order has been confirmed.
+- `FULFILLED`: fulfillment and delivery of the order are complete.
+- `CANCELLED`: the order has been cancelled.
 
-Trạng thái khác với dữ liệu mô tả. `customerName`, `shippingAddress` hoặc `createdAt` là thuộc tính của đơn hàng, nhưng không nhất thiết là trạng thái vòng đời. `OrderStatus` có ý nghĩa vì nó quyết định hành động nào được phép và những quy tắc nào cần áp dụng.
+State differs from descriptive data. `customerName`, `shippingAddress`, or `createdAt` are attributes of the order, not necessarily lifecycle states. `OrderStatus` is significant because it determines which actions are allowed and which rules apply.
 
-Trạng thái cũng cần có định nghĩa rõ. Ví dụ, `CONFIRMED` có thể có nghĩa đơn đã qua kiểm tra báo giá, đã giữ được hàng và đã được cấp phép thanh toán. Nếu mỗi nhóm hiểu trạng thái này theo một cách, tên gọi dù rõ ràng vẫn không tạo ra mô hình nhất quán.
+States also need clear definitions. For example, `CONFIRMED` might mean the order passed quote validation, inventory has been reserved, and payment has been authorized. If each team interprets this status differently, even clear names fail to create a consistent model.
 
-## 2. Phân biệt trạng thái, hành động và sự kiện
+## 2. Distinguishing State, Action, and Event
 
-Ba khái niệm thường xuất hiện cùng nhau nhưng có vai trò khác nhau:
+These three concepts often appear together yet serve distinct roles:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| State | Tình trạng hiện tại của đối tượng | `PENDING_CONFIRMATION` |
-| Command / Action | Yêu cầu thực hiện hành động có thể làm thay đổi trạng thái | `ConfirmOrder` |
-| Domain Event | Sự việc nghiệp vụ đã xảy ra sau khi hành động thành công | `OrderConfirmed` |
+| State | Current condition of the object | `PENDING_CONFIRMATION` |
+| Command / Action | Request to perform an action that may change state | `ConfirmOrder` |
+| Domain Event | Business occurrence that has happened after an action succeeds | `OrderConfirmed` |
 
-Ví dụ, `ConfirmOrder` là yêu cầu xác nhận đơn. Nếu báo giá đã hết hiệu lực hoặc thanh toán chưa được cấp phép, yêu cầu có thể bị từ chối và trạng thái vẫn là `PENDING_CONFIRMATION`. Chỉ khi điều kiện được đáp ứng và đơn thực sự chuyển sang `CONFIRMED`, hệ thống mới ghi nhận `OrderConfirmed`.
+For example, `ConfirmOrder` is a request to confirm an order. If the quote has expired or payment has not been authorized, the request can be rejected and the state remains `PENDING_CONFIRMATION`. Only when conditions are met and the order genuinely transitions to `CONFIRMED` does the system record `OrderConfirmed`.
 
-Không nên phát sự kiện thành công ngay khi nhận command. Điều đó khiến các thành phần khác tin rằng một thay đổi đã xảy ra dù thao tác có thể thất bại.
+Do not emit a success event as soon as a command is received. Doing so misleads other components into believing a change occurred even though the operation may fail.
 
-## 3. Tìm các trạng thái từ vòng đời nghiệp vụ
+## 3. Finding States from the Business Lifecycle
 
-Không nên bắt đầu bằng cách liệt kê các giá trị enum mà lập trình viên nghĩ rằng cần có. Hãy tìm trạng thái từ quy trình và cách người làm nghiệp vụ mô tả đối tượng.
+Do not start by listing enum values that developers think might be needed. Discover states from real workflows and how business staff describe the object.
 
-Với mỗi giai đoạn, hãy hỏi:
+For each stage, ask:
 
-1. Người tham gia nghiệp vụ gọi tình trạng này là gì?
-2. Điều gì đã xảy ra để đối tượng đi vào tình trạng này?
-3. Những hành động nào được phép và hành động nào bị cấm?
-4. Ai hoặc hệ thống nào có quyền thực hiện hành động tiếp theo?
-5. Điều kiện nào phải đúng trước khi chuyển sang giai đoạn khác?
-6. Có thể quay lại trạng thái trước không? Nếu có, trong điều kiện nào?
-7. Trạng thái này có kết thúc vòng đời hay chỉ là một bước trung gian?
+1. What do business participants call this situation?
+2. What happened for the object to enter this situation?
+3. Which actions are allowed and which actions are forbidden?
+4. Which person or system is authorized to perform the next action?
+5. Which conditions must be true before moving to another stage?
+6. Can it revert to a previous state? If so, under what conditions?
+7. Does this state end the lifecycle, or is it an intermediate step?
 
-Ví dụ, “đơn đã gửi” và “đơn đã xác nhận” có thể nghe gần giống nhau nhưng là hai giai đoạn khác nhau. Đơn đã gửi có thể vẫn đang chờ kiểm tra hoặc chờ thanh toán. Nếu gộp chúng thành `ACTIVE`, hệ thống sẽ khó diễn đạt chính xác hành động được phép.
+For instance, “submitted order” and “confirmed order” may sound similar, yet they are two distinct stages. A submitted order might still be waiting for checks or payment. Collapsing them into `ACTIVE` makes it hard for the system to express allowed actions accurately.
 
-Một trạng thái nên phản ánh một khác biệt có ý nghĩa đối với nghiệp vụ. Không cần tạo trạng thái riêng cho mọi thao tác kỹ thuật như `VALIDATING`, `SAVING` hoặc `SENDING_HTTP_REQUEST` trừ khi người dùng nghiệp vụ cần nhận biết và xử lý tình trạng đó.
+A state should reflect a distinction meaningful to the business. Avoid creating separate states for every technical step like `VALIDATING`, `SAVING`, or `SENDING_HTTP_REQUEST` unless business users need to recognize and act upon that condition.
 
-## 4. Xác định các chuyển đổi hợp lệ
+## 4. Defining Valid Transitions
 
-Chuyển đổi trạng thái (state transition) là việc đối tượng đi từ trạng thái hiện tại sang trạng thái mới khi một hành động được chấp nhận và các điều kiện cần thiết được thỏa mãn.
+A state transition occurs when an object moves from its current state to a new state after an action is accepted and required conditions are satisfied.
 
-Với ví dụ đơn hàng, bảng chuyển đổi có thể là:
+For the order example, a transition table might look like:
 
-| Trạng thái hiện tại | Hành động | Điều kiện | Trạng thái tiếp theo |
+| Current State | Action | Condition | Next State |
 | --- | --- | --- | --- |
-| `DRAFT` | `submit` | Có ít nhất một dòng hàng, báo giá còn hiệu lực, hàng đã được giữ | `PENDING_CONFIRMATION` |
-| `DRAFT` | `cancel` | Người có quyền yêu cầu hủy bản nháp | `CANCELLED` |
-| `PENDING_CONFIRMATION` | `confirm` | Thanh toán được cấp phép và thông tin giữ hàng còn hợp lệ | `CONFIRMED` |
-| `PENDING_CONFIRMATION` | `cancel` | Đơn chưa được xác nhận | `CANCELLED` |
-| `CONFIRMED` | `markFulfilled` | Việc thực hiện đơn đã hoàn tất | `FULFILLED` |
+| `DRAFT` | `submit` | At least one line, valid quote, inventory reserved | `PENDING_CONFIRMATION` |
+| `DRAFT` | `cancel` | Authorized person requests cancelling the draft | `CANCELLED` |
+| `PENDING_CONFIRMATION` | `confirm` | Payment authorized and reservation still valid | `CONFIRMED` |
+| `PENDING_CONFIRMATION` | `cancel` | Order has not yet been confirmed | `CANCELLED` |
+| `CONFIRMED` | `markFulfilled` | Order fulfillment is complete | `FULFILLED` |
 
-Những chuyển đổi không có trong bảng bị từ chối. Chẳng hạn, không thể gọi `confirm` trên đơn `DRAFT`, không thể chỉnh sửa dòng hàng sau khi đơn đã gửi và không thể chuyển đơn `CANCELLED` thành `FULFILLED`.
+Transitions absent from the table are rejected. For example, you cannot call `confirm` on a `DRAFT` order, cannot edit lines after the order has been submitted, and cannot transition a `CANCELLED` order to `FULFILLED`.
 
-Sơ đồ giúp nhìn thấy vòng đời và các trạng thái kết thúc:
+A diagram helps visualize the lifecycle and terminal states:
 
 ```mermaid
 stateDiagram-v2
@@ -82,13 +82,13 @@ stateDiagram-v2
     CANCELLED --> [*]
 ```
 
-Đây là mô hình minh họa cho một quy trình cụ thể. Nếu doanh nghiệp cho phép hủy đơn sau xác nhận, cần khám phá thêm điều kiện, phí hủy, trạng thái giao hàng và hành động bù trừ. Không nên tự thêm một mũi tên `CONFIRMED -> CANCELLED` nếu chưa biết các quy tắc đó.
+This model illustrates one specific workflow. If the business allows cancelling after confirmation, further discovery is needed regarding conditions, cancellation fees, delivery status, and compensating actions. Never add a `CONFIRMED -> CANCELLED` arrow on your own before knowing those rules.
 
-## 5. Bảo vệ chuyển đổi trong mô hình miền
+## 5. Protecting Transitions in the Domain Model
 
-Đối tượng hoặc aggregate sở hữu trạng thái nên kiểm tra điều kiện chuyển đổi trước khi thay đổi trạng thái. Tránh để nhiều controller hoặc service tự gán `status` vì mỗi nơi có thể áp dụng quy tắc khác nhau.
+The object or aggregate owning the state should verify transition conditions before changing state. Avoid letting multiple controllers or services assign `status` directly, as each place may apply different rules.
 
-Ví dụ Java rút gọn:
+Condensed Java example:
 
 ```java
 public enum OrderStatus {
@@ -100,7 +100,7 @@ public enum OrderStatus {
 }
 ```
 
-Aggregate `Order` kiểm soát các hành động làm thay đổi vòng đời:
+The `Order` aggregate controls actions that alter its lifecycle:
 
 ```java
 public final class Order {
@@ -185,46 +185,46 @@ public final class Order {
     }
 
     private void registerEvent(DomainEvent event) {
-        // Lưu sự kiện miền để application layer công bố sau khi aggregate được lưu.
+        // Store domain event for the application layer to publish after the aggregate is saved.
     }
 }
 ```
 
-Đoạn mã được rút gọn để tập trung vào chuyển đổi trạng thái; các import và định nghĩa kiểu hỗ trợ chưa được trình bày. Các kiểu như `Quote`, `InventoryReservation`, `PaymentAuthorization`, `Shipment` và các event là những khái niệm miền hoặc hợp đồng được giản lược. Trong hệ thống thực tế, dữ liệu từ bounded context khác thường được chuyển qua hợp đồng tích hợp; aggregate không nên truy cập trực tiếp repository hoặc cơ sở dữ liệu của context khác.
+The snippet is condensed to focus on state transitions; imports and supporting type definitions are omitted. Types like `Quote`, `InventoryReservation`, `PaymentAuthorization`, `Shipment`, and the events represent simplified domain concepts or contracts. In real systems, data from other bounded contexts is typically passed via integration contracts; an aggregate should not directly access another context's repository or database.
 
-Điểm quan trọng trong ví dụ là không có setter công khai cho `status`. Các phương thức `submit`, `confirm`, `cancel` và `markFulfilled` diễn đạt hành động nghiệp vụ và là nơi bảo vệ quy tắc chuyển đổi.
+The key point in the example is the absence of a public setter for `status`. The methods `submit`, `confirm`, `cancel`, and `markFulfilled` express business actions and enforce transition rules.
 
-## 6. Bất biến phải đúng trước và sau chuyển đổi
+## 6. Invariants Must Hold Before and After Transitions
 
-Trạng thái hợp lệ không chỉ là một giá trị enum. Đối tượng còn phải thỏa mãn những bất biến (invariant) liên quan đến dữ liệu và quan hệ giữa các thuộc tính.
+A valid state is more than an enum value. An object must also satisfy invariants involving its data and relationships among attributes.
 
-Ví dụ:
+For example:
 
-- Đơn `DRAFT` có thể được chỉnh sửa; đơn đã gửi không còn cho phép sửa trực tiếp dòng hàng.
-- Đơn `PENDING_CONFIRMATION` phải có báo giá và reservation hợp lệ.
-- Đơn `CONFIRMED` phải gắn với một kết quả cấp phép thanh toán hợp lệ theo quy tắc của quy trình.
-- Đơn `FULFILLED` phải có bằng chứng thực hiện hoặc giao hàng tương ứng.
-- Đơn `CANCELLED` không được tiếp tục các hành động dành cho đơn đang hoạt động.
+- A `DRAFT` order can be edited; a submitted order no longer allows direct modification of order lines.
+- A `PENDING_CONFIRMATION` order must have a valid quote and reservation.
+- A `CONFIRMED` order must be linked to a valid payment authorization result per workflow rules.
+- A `FULFILLED` order must have corresponding fulfillment or delivery evidence.
+- A `CANCELLED` order cannot continue with actions intended for active orders.
 
-Một chuyển đổi cần bảo đảm ba điều:
+A transition must guarantee three things:
 
-1. Trạng thái hiện tại cho phép hành động.
-2. Các điều kiện nghiệp vụ của hành động được thỏa mãn.
-3. Trạng thái mới và dữ liệu liên quan cùng tạo thành một tình trạng hợp lệ.
+1. The current state allows the action.
+2. The business conditions for the action are satisfied.
+3. The new state and associated data together form a valid condition.
 
-Không nên cập nhật trạng thái trước rồi mới kiểm tra các điều kiện còn lại. Nếu một điều kiện thất bại, đối tượng có thể bị lưu ở trạng thái nửa chừng. Hãy kiểm tra trước, sau đó thay đổi các thuộc tính liên quan trong cùng một thao tác nhất quán.
+Do not update the status first and check the remaining conditions afterward. If a check fails, the object could be persisted in a half-updated state. Check preconditions first, then update related attributes together in one consistent operation.
 
-## 7. Trạng thái kết thúc và hành động bù trừ
+## 7. Terminal States and Compensating Actions
 
-Một số trạng thái kết thúc vòng đời của đối tượng. Trong ví dụ, `FULFILLED` và `CANCELLED` là trạng thái cuối: các hành động thông thường như chỉnh sửa, xác nhận hoặc giao hàng lần nữa không còn hợp lệ.
+Some states end an object's lifecycle. In the example, `FULFILLED` and `CANCELLED` are terminal states: normal actions like editing, confirming, or shipping again are no longer valid.
 
-Tuy nhiên, trạng thái kết thúc không có nghĩa là doanh nghiệp không thể làm gì thêm. Một đơn đã giao có thể phát sinh yêu cầu trả hàng hoặc hoàn tiền. Những hoạt động đó thường có vòng đời riêng, ví dụ `ReturnRequest` hoặc `Refund`, thay vì đưa đơn hàng quay lại trạng thái trước đó.
+However, a terminal state does not mean the business can do nothing further. A delivered order can trigger a return or refund request. Those activities usually have their own lifecycles—such as `ReturnRequest` or `Refund`—rather than rolling the order back to an earlier state.
 
-Tương tự, hủy đơn sau khi thanh toán đã được cấp phép có thể yêu cầu giải phóng reservation hoặc hủy cấp phép thanh toán. Các hành động này có thể được điều phối bằng policy hoặc process manager. Việc hủy đơn và việc hoàn tất bù trừ là hai sự kiện khác nhau, cần được theo dõi riêng.
+Similarly, cancelling an order after payment has been authorized may require releasing the reservation or voiding the payment authorization. These actions can be coordinated via policies or a process manager. Cancelling the order and completing compensation are two distinct events that should be tracked separately.
 
-## 8. Tránh dùng quá nhiều boolean thay cho trạng thái
+## 8. Avoid Using Too Many Booleans Instead of Explicit State
 
-Một thiết kế dùng nhiều boolean có thể tạo ra những tổ hợp không hợp lệ:
+A design using multiple booleans can create invalid combinations:
 
 ```java
 boolean isSubmitted;
@@ -233,107 +233,107 @@ boolean isCancelled;
 boolean isFulfilled;
 ```
 
-Bốn biến boolean có thể tạo ra (2^4 = 16) tổ hợp, trong khi nghiệp vụ chỉ cho phép một số ít tình trạng. Ví dụ `isCancelled = true` đồng thời `isFulfilled = true` có thể không có ý nghĩa.
+Four booleans yield $2^4 = 16$ combinations, whereas the business allows only a handful of valid situations. For instance, `isCancelled = true` alongside `isFulfilled = true` may make no sense.
 
-Một enum hoặc kiểu trạng thái tường minh giúp giới hạn tập giá trị và thể hiện các chuyển đổi hợp lệ rõ hơn:
+An explicit enum or state type constrains the value space and makes valid transitions clearer:
 
 ```java
 OrderStatus status;
 ```
 
-Tuy nhiên, không phải mọi thuộc tính boolean đều phải biến thành một state machine. `isGiftWrapped` có thể là một lựa chọn độc lập, không phải giai đoạn vòng đời của đơn hàng. Chỉ gom các thuộc tính vào trạng thái khi chúng cùng mô tả một vòng đời và có những tổ hợp bị cấm.
+However, not every boolean attribute needs to become a state machine. `isGiftWrapped` may be an independent option rather than a lifecycle stage of the order. Only combine attributes into a state when they describe one shared lifecycle and have mutually exclusive combinations.
 
-## 9. Khi có nhiều chiều trạng thái độc lập
+## 9. When There Are Multiple Independent State Dimensions
 
-Một đối tượng hoặc quy trình lớn có thể có nhiều chiều trạng thái khác nhau. Đơn hàng có trạng thái xử lý đơn, thanh toán và giao hàng. Nếu gộp tất cả vào một enum như `PAID_RESERVED_CONFIRMED`, số lượng trạng thái kết hợp sẽ tăng rất nhanh và khó duy trì.
+A large object or process may have multiple distinct state dimensions. An order has order-processing state, payment state, and fulfillment state. Packing all of them into a single enum like `PAID_RESERVED_CONFIRMED` causes state combinations to explode rapidly and becomes hard to maintain.
 
-Ví dụ:
+For example:
 
-| Chiều trạng thái | Một số giá trị |
+| State Dimension | Sample Values |
 | --- | --- |
 | Order lifecycle | `DRAFT`, `PENDING_CONFIRMATION`, `CONFIRMED`, `CANCELLED` |
 | Payment lifecycle | `NOT_STARTED`, `AUTHORIZED`, `CAPTURED`, `REFUNDED`, `DECLINED` |
 | Fulfillment lifecycle | `NOT_STARTED`, `PICKING`, `PACKED`, `SHIPPED`, `DELIVERED` |
 
-Các chiều này có thể thuộc những bounded context khác nhau và được liên kết bằng định danh, hợp đồng hoặc sự kiện. Order Management không nên tự sở hữu toàn bộ trạng thái thanh toán nếu Payment context là nơi chịu trách nhiệm về giao dịch. Tương tự, trạng thái giao hàng có thể thuộc Fulfillment.
+These dimensions may belong to different bounded contexts and be linked by identifiers, contracts, or events. Order Management should not own the entire payment status lifecycle if the Payment context is responsible for transactions. Likewise, shipping statuses can belong to Fulfillment.
 
-Nếu các chiều trạng thái có quan hệ phụ thuộc, hãy diễn đạt quan hệ đó bằng policy hoặc quy tắc điều phối. Ví dụ, đơn chỉ được xác nhận khi payment đã được cấp phép và reservation còn hiệu lực. Không cần tạo một enum khổng lồ để biểu diễn mọi tổ hợp.
+If state dimensions have dependencies among them, express those dependencies through policies or coordination rules. For example, an order is confirmed only when payment is authorized and the reservation remains valid. There is no need for a giant enum representing every combination.
 
-## 10. Chọn enum, state pattern hay mô hình khác?
+## 10. Choosing Enum, State Pattern, or Another Model?
 
-Với vòng đời có số trạng thái hữu hạn và quy tắc chuyển đổi tương đối đơn giản, enum kết hợp với các phương thức nghiệp vụ thường đủ rõ ràng. Mỗi phương thức kiểm tra trạng thái hiện tại và điều kiện trước khi thực hiện thay đổi.
+For lifecycles with a finite set of states and relatively straightforward transition rules, an enum paired with business methods is usually clear enough. Each method checks the current state and preconditions before applying changes.
 
-State pattern có thể hữu ích khi mỗi trạng thái có nhiều hành vi khác nhau, logic chuyển đổi phức tạp và việc gom tất cả điều kiện vào một lớp làm mã khó đọc. Khi đó, mỗi trạng thái có thể được biểu diễn bằng một đối tượng riêng cung cấp các hành vi hợp lệ.
+The State pattern can be useful when each state has substantially different behaviors, transition logic is complex, and cramming every conditional into one class hurts readability. Each state can then be represented by a separate object exposing only valid behaviors.
 
-Không nên dùng State pattern chỉ vì một đối tượng có vài trạng thái. Nhiều lớp trạng thái có thể làm tăng độ phức tạp và khiến người đọc phải lần theo nhiều nơi để hiểu một chuyển đổi. Hãy bắt đầu với mô hình đơn giản, sau đó chỉ tách hành vi khi sự khác biệt giữa các trạng thái thực sự đáng kể.
+Do not adopt the State pattern simply because an object has a few states. Many state classes can increase complexity and force readers to trace through multiple files to understand a single transition. Start with a simple model, and split out state behaviors only when differences across states become genuinely significant.
 
-## 11. Đồng thời, lệnh lặp và tính nhất quán
+## 11. Concurrency, Duplicate Commands, and Consistency
 
-Trong ứng dụng nhiều người dùng hoặc hệ thống phân tán, hai lệnh có thể cùng tác động đến một đối tượng. Ví dụ, một yêu cầu hủy đơn và một yêu cầu xác nhận có thể đến gần như đồng thời.
+In multi-user applications or distributed systems, two commands can target the same object simultaneously. For example, a cancellation request and a confirmation request may arrive almost at the same time.
 
-Kiểm tra trạng thái trong bộ nhớ là cần thiết nhưng chưa đủ. Khi lưu dữ liệu, hệ thống cần cơ chế bảo vệ tính nhất quán, chẳng hạn optimistic locking với version của aggregate hoặc transaction phù hợp. Nếu một lệnh được xử lý dựa trên phiên bản cũ, việc lưu phải phát hiện xung đột để ứng dụng tải lại và đánh giá lại hành động.
+In-memory state checks are necessary but insufficient. When persisting data, the system needs consistency safeguards such as optimistic locking with an aggregate version or appropriate transactions. If a command was evaluated against a stale version, saving must detect the conflict so the application can reload and re-evaluate the action.
 
-Ngoài ra, message hoặc command có thể được gửi nhiều lần. Cần xác định hành động nào có thể xử lý lặp an toàn (idempotent), dùng command ID hoặc khóa idempotency khi phù hợp, và tránh phát domain event trùng cho một chuyển đổi đã hoàn tất. Một yêu cầu lặp lại không nên vô tình làm đơn được xác nhận hoặc thanh toán hai lần.
+In addition, messages or commands can be delivered more than once. Identify which actions can be made idempotent, use command IDs or idempotency keys where appropriate, and avoid emitting duplicate domain events for an already completed transition. A retried request must never accidentally confirm or charge an order twice.
 
-## 12. Kiểm thử state machine
+## 12. Testing State Machines
 
-Khi trạng thái và chuyển đổi được mô tả rõ, có thể xây dựng kiểm thử dựa trên bảng chuyển đổi thay vì chỉ kiểm thử một vài luồng thành công.
+Once states and transitions are clearly specified, tests can be built directly from the transition table rather than testing only a few happy paths.
 
-Nên kiểm tra:
+Verify that:
 
-- Mọi chuyển đổi hợp lệ đều đưa đối tượng sang đúng trạng thái mới.
-- Mọi chuyển đổi không hợp lệ đều bị từ chối và không làm thay đổi dữ liệu.
-- Điều kiện đầu vào không đạt sẽ không tạo event thành công.
-- Event chỉ được ghi nhận sau khi chuyển đổi hợp lệ.
-- Trạng thái kết thúc không chấp nhận hành động trái với vòng đời.
-- Lệnh lặp hoặc lệnh cạnh tranh không phá vỡ bất biến.
+- Every valid transition moves the object to the exact expected new state.
+- Every invalid transition is rejected and leaves data unchanged.
+- Unmet preconditions do not emit success events.
+- Events are recorded only after a valid transition.
+- Terminal states reject actions incompatible with the lifecycle.
+- Duplicate or concurrent commands do not violate invariants.
 
-Ví dụ một số trường hợp kiểm thử:
+Sample test cases:
 
-| Trạng thái ban đầu | Hành động | Kết quả mong đợi |
+| Initial State | Action | Expected Outcome |
 | --- | --- | --- |
-| `DRAFT` | `submit` với dữ liệu hợp lệ | `PENDING_CONFIRMATION` và có `OrderSubmitted` |
-| `DRAFT` | `confirm` | Bị từ chối, trạng thái vẫn `DRAFT` |
-| `PENDING_CONFIRMATION` | `confirm` khi payment chưa được cấp phép | Bị từ chối, không có `OrderConfirmed` |
-| `PENDING_CONFIRMATION` | `cancel` | `CANCELLED` và có `OrderCancelled` |
-| `CONFIRMED` | `markFulfilled` với shipment hợp lệ | `FULFILLED` và có `OrderFulfilled` |
-| `CANCELLED` | `submit` hoặc `confirm` | Bị từ chối, trạng thái vẫn `CANCELLED` |
+| `DRAFT` | `submit` with valid data | `PENDING_CONFIRMATION` and `OrderSubmitted` emitted |
+| `DRAFT` | `confirm` | Rejected, state remains `DRAFT` |
+| `PENDING_CONFIRMATION` | `confirm` when payment is not authorized | Rejected, no `OrderConfirmed` emitted |
+| `PENDING_CONFIRMATION` | `cancel` | `CANCELLED` and `OrderCancelled` emitted |
+| `CONFIRMED` | `markFulfilled` with valid shipment | `FULFILLED` and `OrderFulfilled` emitted |
+| `CANCELLED` | `submit` or `confirm` | Rejected, state remains `CANCELLED` |
 
-Với tập trạng thái nhỏ, có thể rà soát tất cả cặp trạng thái và hành động. Với quy trình lớn, hãy ưu tiên các chuyển đổi quan trọng, các bất biến có hậu quả lớn và những nhánh từng gây lỗi thực tế.
+With a small state space, every state-and-action pair can be checked. With large workflows, prioritize critical transitions, high-impact invariants, and branches that have caused real bugs.
 
-## 13. Những lỗi thường gặp khi mô hình hóa trạng thái
+## 13. Common Mistakes When Modeling State
 
-**Cho phép cập nhật trạng thái tùy ý.** Setter công khai như `setStatus()` khiến mọi nơi có thể bỏ qua quy tắc. Hãy cung cấp phương thức nghiệp vụ có kiểm tra điều kiện.
+**Allowing arbitrary state updates.** Public setters like `setStatus()` let callers bypass rules anywhere. Provide business methods that check preconditions.
 
-**Dùng trạng thái quá chung chung.** `ACTIVE`, `INACTIVE` hoặc `PROCESSING` có thể che giấu nhiều giai đoạn khác nhau. Hãy dùng thuật ngữ cho biết ý nghĩa mà nghiệp vụ cần phân biệt.
+**Using overly generic states.** `ACTIVE`, `INACTIVE`, or `PROCESSING` can hide distinct stages. Use terms that express distinctions the business cares about.
 
-**Tạo trạng thái cho chi tiết kỹ thuật.** Những bước như `CALLING_PROVIDER` hoặc `SAVING_DATABASE` thường thuộc hoạt động nội bộ, trừ khi chúng có ý nghĩa và vòng đời mà nghiệp vụ cần theo dõi.
+**Creating states for technical details.** Steps like `CALLING_PROVIDER` or `SAVING_DATABASE` usually belong to internal execution unless they carry business meaning and a lifecycle the business needs to track.
 
-**Dùng boolean cho một vòng đời nhiều giai đoạn.** Nhiều cờ độc lập dễ tạo tổ hợp không hợp lệ. Hãy dùng state rõ ràng khi các giá trị đại diện cho những giai đoạn loại trừ nhau.
+**Using booleans for a multi-stage lifecycle.** Multiple independent flags easily yield invalid combinations. Use an explicit state when values represent mutually exclusive stages.
 
-**Gộp nhiều chiều trạng thái.** Trạng thái đơn hàng, thanh toán và giao hàng có thể thuộc các trách nhiệm khác nhau. Hãy giữ chúng ở mô hình sở hữu tương ứng và điều phối qua quy tắc rõ ràng.
+**Merging multiple state dimensions.** Order, payment, and delivery statuses may belong to separate responsibilities. Keep them in their respective owning models and coordinate via explicit rules.
 
-**Phát event trước khi chuyển đổi thành công.** Bên tiêu thụ sẽ nhận được một sự thật không đúng. Hãy ghi nhận event sau khi điều kiện và thay đổi trạng thái được xác nhận; việc công bố ra ngoài cần được phối hợp nhất quán với lưu trữ.
+**Emitting events before a transition succeeds.** Consumers will receive an untrue fact. Record events after conditions and state changes are confirmed; external publishing must be coordinated consistently with persistence.
 
-**Không xử lý lệnh trùng hoặc cạnh tranh.** Hai request có thể cùng vượt qua kiểm tra nếu hệ thống chỉ dựa vào trạng thái trong bộ nhớ. Cần bảo vệ ở ranh giới lưu trữ và thiết kế idempotency phù hợp.
+**Ignoring duplicate or concurrent commands.** Two requests can both pass validation if the system relies only on in-memory state. Protect at the persistence boundary and design appropriate idempotency.
 
-## 14. Quy trình xây dựng mô hình trạng thái
+## 14. Process for Building a State Model
 
-Có thể áp dụng các bước sau cho một entity hoặc aggregate:
+Apply these steps to an entity or aggregate:
 
-1. **Chọn đối tượng và phạm vi vòng đời:** xác định đối tượng nào có trạng thái cần quản lý và context nào sở hữu nó.
-2. **Thu thập thuật ngữ nghiệp vụ:** hỏi chuyên gia cách họ gọi từng giai đoạn và kết quả của các hành động.
-3. **Liệt kê trạng thái có ý nghĩa:** định nghĩa mỗi trạng thái bằng điều kiện có thể kiểm chứng.
-4. **Liệt kê hành động:** ghi command hoặc hành động có thể làm thay đổi đối tượng.
-5. **Lập bảng chuyển đổi:** xác định trạng thái hiện tại, hành động, điều kiện và trạng thái tiếp theo.
-6. **Ghi bất biến:** nêu điều gì phải luôn đúng trước và sau mỗi chuyển đổi.
-7. **Xác định event:** chọn sự kiện miền phản ánh kết quả thực sự đã xảy ra.
-8. **Xử lý trạng thái kết thúc và bù trừ:** làm rõ các hành động sau khi vòng đời chính kết thúc.
-9. **Kiểm tra đồng thời và lặp:** xác định cách xử lý xung đột, message trùng và lệnh đến sai thứ tự.
-10. **Viết kiểm thử:** kiểm tra cả chuyển đổi hợp lệ lẫn chuyển đổi bị cấm.
+1. **Choose the object and lifecycle scope:** identify which object needs state management and which context owns it.
+2. **Gather business terminology:** ask domain experts what they call each stage and the outcomes of actions.
+3. **List meaningful states:** define each state using verifiable conditions.
+4. **List actions:** record commands or actions that can change the object.
+5. **Build a transition table:** specify current state, action, preconditions, and next state.
+6. **Document invariants:** state what must always hold true before and after each transition.
+7. **Identify events:** choose domain events reflecting facts that actually happened.
+8. **Handle terminal states and compensation:** clarify actions allowed after the main lifecycle ends.
+9. **Check concurrency and duplicates:** define how conflicts, duplicate messages, and out-of-order commands are handled.
+10. **Write tests:** test both allowed transitions and forbidden transitions.
 
-## 15. Nguyên tắc cần ghi nhớ
+## 15. Principles to Remember
 
-Mô hình trạng thái tốt mô tả vòng đời mà nghiệp vụ nhận biết, giới hạn các hành động được phép và bảo vệ những bất biến quan trọng. Hãy tìm trạng thái từ quy trình thực tế, lập bảng chuyển đổi, đặt quy tắc trong mô hình sở hữu trạng thái và chỉ ghi event khi thay đổi thực sự xảy ra.
+A good state model describes a lifecycle recognized by the business, constrains allowed actions, and protects key invariants. Discover states from real workflows, construct a transition table, place rules in the model owning the state, and record events only when a change actually occurs.
 
-Giữ mỗi chiều trạng thái ở đúng trách nhiệm của nó, xử lý lệnh lặp và cạnh tranh ở ranh giới lưu trữ, rồi kiểm thử cả đường đi hợp lệ lẫn những đường đi phải bị từ chối. Mục tiêu là làm cho trạng thái của phần mềm luôn phản ánh một tình trạng nghiệp vụ có ý nghĩa và có thể giải thích.
+Keep each state dimension within its rightful responsibility, handle duplicate and concurrent commands at the persistence boundary, and test both valid paths and paths that must be rejected. The goal is to ensure software state always reflects a meaningful, explainable business condition.

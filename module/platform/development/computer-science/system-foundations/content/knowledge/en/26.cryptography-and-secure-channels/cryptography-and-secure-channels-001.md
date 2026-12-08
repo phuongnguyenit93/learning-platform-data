@@ -1,261 +1,260 @@
-# Mục tiêu bảo mật: bí mật, toàn vẹn, xác thực và chống phát lại
+# Security Goals: Confidentiality, Integrity, Authentication, and Replay Protection
 
-## 1. Vì sao hệ thống cần các mục tiêu bảo mật?
+## 1. Why Does a System Need Security Goals?
 
-Dữ liệu trong một hệ thống máy tính liên tục được tạo, lưu trữ, xử lý và truyền qua mạng. Một ứng dụng có thể lưu hồ sơ trong ổ đĩa, gửi yêu cầu đến máy chủ, nhận dữ liệu từ dịch vụ khác rồi cập nhật cơ sở dữ liệu. Trong suốt quá trình đó, dữ liệu có thể bị đọc trộm, sửa đổi, giả mạo nguồn gửi hoặc gửi lại một thông điệp cũ để tạo ra hành động ngoài ý muốn.
+Data in a computer system is continuously created, stored, processed, and transmitted over networks. An application may store records on disk, send requests to a server, receive data from another service, and update a database. Throughout this process, data can be eavesdropped on, modified, have its sender spoofed, or have an old message replayed to trigger an unintended action.
 
-**Mật mã học (cryptography)** cung cấp các thuật toán và giao thức để bảo vệ dữ liệu trước những kiểu đe dọa này. Tuy nhiên, một thuật toán riêng lẻ hiếm khi giải quyết toàn bộ bài toán. Hệ thống cần xác định mục tiêu bảo mật, chọn cơ chế phù hợp, quản lý khóa và áp dụng cơ chế đó đúng cách trong giao thức.
+**Cryptography** provides algorithms and protocols to protect data against these types of threats. However, a single algorithm rarely solves the entire problem. A system must define its security goals, select appropriate mechanisms, manage keys, and apply those mechanisms properly within a protocol.
 
-Bài học này tập trung vào bốn mục tiêu thường gặp:
+This lesson focuses on four common goals:
 
-1. **Bí mật (confidentiality):** chỉ chủ thể được phép mới có thể hiểu dữ liệu.
-2. **Toàn vẹn (integrity):** phát hiện được dữ liệu bị thay đổi trái phép.
-3. **Xác thực (authentication):** kiểm tra danh tính của chủ thể hoặc nguồn gốc thông điệp.
-4. **Chống phát lại (replay protection):** ngăn thông điệp hợp lệ đã ghi nhận trước đó bị gửi lại để lặp lại một hành động.
+1. **Confidentiality:** only authorized principals can understand the data.
+2. **Integrity:** unauthorized modification of data can be detected.
+3. **Authentication:** verifying the identity of a principal or the origin of a message.
+4. **Replay protection:** preventing a valid previously recorded message from being resent to repeat an action.
 
-Bốn mục tiêu có liên quan nhưng không đồng nghĩa. Mã hóa có thể giữ bí mật mà không phát hiện việc sửa dữ liệu; một mã kiểm tra toàn vẹn có thể phát hiện sửa đổi nhưng không chứng minh người gửi là ai; xác thực nguồn gửi cũng không tự động ngăn một thông điệp cũ bị gửi lại.
+These four goals are related but not synonymous. Encryption can keep data confidential without detecting tampering; an integrity check value can detect modification without proving who sent it; and authenticating the sender does not automatically prevent an old message from being resent.
 
-## 2. Bốn mục tiêu bảo mật
+## 2. The Four Security Goals
 
-| Mục tiêu | Câu hỏi cần trả lời | Đe dọa điển hình | Cơ chế thường dùng |
+| Goal | Question to Answer | Typical Threats | Common Mechanisms |
 |---|---|---|---|
-| Bí mật | Người không có quyền có đọc được nội dung không? | Nghe lén, đánh cắp bản sao dữ liệu | Mã hóa và quản lý khóa |
-| Toàn vẹn | Dữ liệu có bị sửa mà không bị phát hiện không? | Sửa nội dung, thay tham số, làm hỏng thông điệp | MAC, chữ ký số, AEAD; hàm băm khi giá trị băm được bảo vệ |
-| Xác thực | Ta đang giao tiếp với ai, hoặc dữ liệu đến từ nguồn nào? | Giả mạo máy chủ, giả mạo người gửi, giả mạo thông điệp | Mật khẩu, giao thức thử thách-đáp ứng, MAC, chữ ký số, chứng thư số |
-| Chống phát lại | Một yêu cầu cũ có thể được chấp nhận lần nữa không? | Ghi lại rồi gửi lại thông điệp hợp lệ | Nonce, số thứ tự, dấu thời gian, bộ nhớ chống trùng lặp |
+| Confidentiality | Can unauthorized parties read the content? | Eavesdropping, stealing data copies | Encryption and key management |
+| Integrity | Can data be modified without detection? | Content tampering, parameter alteration, message corruption | MAC, digital signatures, AEAD; hash functions when the hash value is protected |
+| Authentication | Who are we communicating with, or where did the data come from? | Server spoofing, sender spoofing, message forgery | Passwords, challenge-response protocols, MAC, digital signatures, digital certificates |
+| Replay protection | Can an old request be accepted again? | Recording and re-sending a valid message | Nonce, sequence numbers, timestamps, deduplication store |
 
-Một hệ thống thực tế thường kết hợp nhiều cơ chế. Ví dụ, một kênh mạng an toàn có thể dùng mật mã khóa công khai để xác thực máy chủ và thiết lập khóa phiên, sau đó dùng mã hóa đối xứng có xác thực để bảo vệ từng bản tin.
+A real-world system typically combines multiple mechanisms. For example, a secure network channel may use public-key cryptography to authenticate the server and establish session keys, then use authenticated symmetric encryption to protect each message.
 
-### 2.1. Bí mật: giới hạn người có thể đọc dữ liệu
+### 2.1. Confidentiality: Limiting Who Can Read Data
 
-Bí mật có nghĩa là nội dung chỉ có thể được hiểu bởi chủ thể nắm giữ quyền hoặc khóa cần thiết. Cơ chế mật mã chủ yếu để đạt mục tiêu này là **mã hóa (encryption)**.
+Confidentiality means content can only be understood by principals holding the necessary authority or keys. The primary cryptographic mechanism for achieving this goal is **encryption**.
 
-Một thuật toán mã hóa nhận bản rõ và khóa, tạo ra bản mã. Người không có khóa phù hợp chỉ nhìn thấy bản mã, còn người được cấp khóa có thể giải mã để lấy lại nội dung.
+An encryption algorithm takes plaintext and a key to produce ciphertext. Someone without the appropriate key only sees the ciphertext, whereas an authorized party with the key can decrypt it to recover the content.
 
-    Bản rõ + khóa mã hóa
+    Plaintext + encryption key
              |
              v
-          Mã hóa
+         Encryption
              |
              v
-           Bản mã
+         Ciphertext
              |
-             | lưu trữ hoặc truyền qua mạng
+             | stored or transmitted over network
              v
-      Người nhận có khóa phù hợp
-             |
-             v
-          Giải mã
+      Recipient with matching key
              |
              v
-           Bản rõ
+         Decryption
+             |
+             v
+          Plaintext
 
-Có hai nhóm cơ chế thường gặp:
+There are two common categories of mechanisms:
 
-- **Mã hóa đối xứng:** bên gửi và bên nhận dùng cùng một khóa bí mật hoặc các khóa suy ra từ cùng bí mật. Các thuật toán như AES và ChaCha20 thường được dùng để bảo vệ lượng dữ liệu lớn vì hiệu quả cao.
-- **Mật mã khóa công khai:** dùng một cặp khóa có quan hệ toán học, gồm khóa công khai và khóa riêng. Cơ chế này thường hỗ trợ xác thực, chữ ký số hoặc thiết lập bí mật chung; trong các giao thức hiện đại, nó thường không dùng để mã hóa trực tiếp toàn bộ luồng dữ liệu lớn.
+- **Symmetric encryption:** the sender and receiver use the same secret key or keys derived from the same secret. Algorithms such as AES and ChaCha20 are commonly used to protect large volumes of data due to high efficiency.
+- **Public-key cryptography:** uses a mathematically related key pair consisting of a public key and a private key. This mechanism typically supports authentication, digital signatures, or establishing a shared secret; in modern protocols, it is usually not used to directly encrypt an entire large data stream.
 
-Trong một giao thức lai, hai bên dùng cơ chế khóa công khai để xác thực hoặc thỏa thuận bí mật phiên, sau đó dùng khóa đối xứng được dẫn xuất để mã hóa dữ liệu. Cách này kết hợp khả năng thiết lập khóa giữa các bên chưa chia sẻ bí mật từ trước với hiệu năng của mã hóa đối xứng.
+In a hybrid protocol, two parties use a public-key mechanism to authenticate or agree on a session secret, then use derived symmetric keys to encrypt data. This combines the ability to establish keys between parties without a pre-shared secret with the performance of symmetric encryption.
 
-**Mã hóa dữ liệu khi truyền** bảo vệ nội dung trên đường đi giữa các điểm cuối của kênh. **Mã hóa dữ liệu khi lưu trữ** bảo vệ bản sao dữ liệu trên thiết bị hoặc hệ thống lưu trữ khi kẻ tấn công lấy được phương tiện lưu trữ hay bản sao mà không có khóa. Hai tình huống có rủi ro khác nhau: mã hóa ổ đĩa không tự bảo vệ dữ liệu khỏi một ứng dụng đã được cấp quyền đọc khi hệ thống đang mở khóa.
+**Encryption in transit** protects content along the path between channel endpoints. **Encryption at rest** protects copies of data on a device or storage system when an attacker obtains the storage medium or a copy without the key. The two scenarios carry different risks: disk encryption does not automatically protect data from an application already granted read permission while the system is unlocked.
 
-Mã hóa cũng không che giấu mọi thông tin. Kích thước gói tin, thời điểm truyền, địa chỉ mạng và tần suất liên lạc có thể vẫn quan sát được. Đây là **siêu dữ liệu (metadata)**; muốn giảm lộ lọt siêu dữ liệu cần thêm các kỹ thuật và thiết kế riêng.
+Encryption also does not hide all information. Packet sizes, transmission timing, network addresses, and communication frequency may remain observable. This is **metadata**; reducing metadata leakage requires additional techniques and dedicated design.
 
-### 2.2. Toàn vẹn: phát hiện thay đổi trái phép
+### 2.2. Integrity: Detecting Unauthorized Modification
 
-Toàn vẹn đảm bảo bên nhận có thể phát hiện dữ liệu đã bị thay đổi trong quá trình lưu trữ hoặc truyền tải. Thay đổi có thể là sửa một bit, thay số tiền, đổi người nhận hoặc chèn thêm trường vào một thông điệp.
+Integrity ensures the receiver can detect whether data was altered during storage or transmission. Alterations can include flipping a bit, changing an amount, switching a recipient, or injecting extra fields into a message.
 
-Một **hàm băm mật mã (cryptographic hash function)** nhận dữ liệu có độ dài bất kỳ và tạo ra giá trị băm có độ dài cố định. Hàm băm tốt được thiết kế để rất khó tìm hai đầu vào khác nhau có cùng giá trị băm hoặc tìm đầu vào phù hợp với một giá trị băm cho trước.
+A **cryptographic hash function** takes input data of arbitrary length and produces a fixed-length hash value. A good hash function is designed so that it is very hard to find two different inputs with the same hash value, or to find an input matching a given hash value.
 
-Ví dụ, hệ thống có thể tính giá trị băm của một tệp sau khi tải xuống rồi so sánh với giá trị băm được công bố qua một kênh đáng tin cậy. Nếu hai giá trị khác nhau, tệp đã bị thay đổi hoặc hư hỏng. Nhưng nếu kẻ tấn công có thể thay cả tệp lẫn giá trị băm đi kèm, phép so sánh đó không chứng minh được nguồn gốc hay tính xác thực.
+For example, a system can compute the hash of a file after downloading it and compare it against a hash published through a trusted channel. If the two values differ, the file has been altered or corrupted. However, if an attacker can replace both the file and the accompanying hash, that comparison proves neither origin nor authenticity.
 
-Để chống sửa đổi bởi đối thủ, hệ thống cần bảo vệ giá trị kiểm tra bằng một bí mật hoặc một khóa riêng:
+To resist modification by an adversary, a system must protect the check value with a secret or a private key:
 
-- **Mã xác thực thông điệp (MAC):** bên gửi và bên nhận chia sẻ khóa bí mật. Bên gửi tính mã từ thông điệp và khóa; bên nhận dùng khóa đó kiểm tra. HMAC là một cách xây dựng MAC phổ biến dựa trên hàm băm.
-- **Chữ ký số (digital signature):** người ký dùng khóa riêng để ký dữ liệu; người nhận dùng khóa công khai tương ứng để kiểm tra. Chữ ký có thể hỗ trợ xác minh nguồn gốc và phát hiện thay đổi, với điều kiện khóa công khai được gắn đúng với danh tính cần tin cậy.
-- **Mã hóa có xác thực (authenticated encryption):** kết hợp bảo vệ bí mật và kiểm tra tính toàn vẹn/xác thực của bản mã. Các cơ chế AEAD như AES-GCM và ChaCha20-Poly1305 được dùng rộng rãi trong các giao thức hiện đại.
+- **Message Authentication Code (MAC):** the sender and receiver share a secret key. The sender computes a code from the message and key; the receiver uses that key to verify it. HMAC is a common MAC construction based on a hash function.
+- **Digital signature:** the signer uses a private key to sign data; the receiver uses the corresponding public key to verify it. Signatures can support origin verification and tamper detection, provided the public key is properly bound to the trusted identity.
+- **Authenticated encryption:** combines confidentiality protection with integrity/authenticity verification of the ciphertext. AEAD mechanisms such as AES-GCM and ChaCha20-Poly1305 are widely used in modern protocols.
 
-Một giá trị băm đơn thuần không phải là MAC và cũng không phải chữ ký số. Nếu không có khóa bí mật hoặc chữ ký được xác minh bằng khóa đáng tin cậy, kẻ tấn công có thể sửa dữ liệu rồi tính lại giá trị băm.
+A plain hash value is neither a MAC nor a digital signature. Without a secret key or a signature verified with a trusted key, an attacker can modify the data and recompute the hash value.
 
-### 2.3. Xác thực: kiểm tra danh tính và nguồn gốc
+### 2.3. Authentication: Verifying Identity and Origin
 
-**Xác thực (authentication)** trả lời câu hỏi “chủ thể đang giao tiếp là ai?” hoặc “thông điệp này có thực sự đến từ nguồn có thẩm quyền không?”. Cần phân biệt ít nhất hai dạng:
+**Authentication** answers the question “who is the communicating principal?” or “did this message truly come from an authoritative source?”. At least two forms should be distinguished:
 
-- **Xác thực thực thể (entity authentication):** kiểm tra người dùng, máy chủ hoặc thiết bị đang tham gia phiên giao tiếp.
-- **Xác thực nguồn gốc dữ liệu (data-origin authentication):** kiểm tra thông điệp được tạo bởi một chủ thể nắm giữ khóa hoặc thông tin xác thực phù hợp và chưa bị thay đổi.
+- **Entity authentication:** verifying the user, server, or device participating in a communication session.
+- **Data-origin authentication:** verifying that a message was created by a principal holding the appropriate key or credentials and has not been altered.
 
-Các cách xác thực phổ biến gồm:
+Common authentication methods include:
 
-**Mật khẩu.** Người dùng chứng minh quyền truy cập bằng một bí mật đã đăng ký. Máy chủ nên lưu giá trị băm mật khẩu bằng thuật toán chuyên dụng cho mật khẩu, có salt riêng cho từng tài khoản và cấu hình chi phí đủ lớn, thay vì lưu mật khẩu dạng rõ hoặc dùng một hàm băm nhanh thông thường. Xác thực bằng mật khẩu vẫn có thể bị lừa đảo, dò đoán hoặc đánh cắp.
+**Passwords.** A user proves access rights using a registered secret. The server should store password hashes using a dedicated password hashing algorithm with a unique salt per account and a sufficiently high cost configuration, rather than storing plaintext passwords or using an ordinary fast hash function. Password authentication can still be vulnerable to phishing, guessing, or theft.
 
-**Thử thách-đáp ứng (challenge-response).** Bên xác thực gửi một giá trị thử thách mới; bên được xác thực tạo câu trả lời phụ thuộc vào thử thách và bí mật của mình. Nếu thử thách mới được tạo và kiểm tra đúng cách, bản ghi câu trả lời cũ không thể được dùng lại như một bằng chứng mới.
+**Challenge-response.** The verifier sends a fresh challenge value; the entity being authenticated produces a response depending on the challenge and its secret. If the fresh challenge is generated and checked properly, a recorded old response cannot be reused as fresh proof.
 
-**MAC.** Bên nhận xác minh thông điệp có mã MAC hợp lệ. Điều này chứng minh thông điệp được tạo bởi một bên biết khóa dùng chung, nhưng nếu nhiều bên cùng giữ khóa thì MAC không phân biệt được chính xác bên nào đã tạo thông điệp.
+**MAC.** The receiver verifies that the message has a valid MAC. This proves the message was created by a party knowing the shared key, though if multiple parties hold the same key, a MAC does not distinguish exactly which party created the message.
 
-**Chữ ký số.** Bên nhận xác minh chữ ký bằng khóa công khai. Chữ ký giúp kiểm tra dữ liệu được ký và việc người ký nắm giữ khóa riêng tương ứng. Tuy nhiên, chữ ký chỉ gắn với một danh tính cụ thể khi có cơ chế tin cậy để xác nhận khóa công khai thuộc về danh tính đó, chẳng hạn chứng thư số và hạ tầng khóa công khai (PKI), hoặc một quy trình xác minh khóa độc lập.
+**Digital signature.** The receiver verifies the signature using a public key. The signature checks the signed data and that the signer holds the corresponding private key. However, a signature is only bound to a specific identity when there is a trusted mechanism confirming the public key belongs to that identity, such as digital certificates and a Public Key Infrastructure (PKI), or an independent key verification process.
 
-Trong giao tiếp mạng, **chứng thư số (digital certificate)** thường liên kết tên máy chủ hoặc danh tính với khóa công khai. Trình khách phải kiểm tra chuỗi chứng thư, tên máy chủ, thời hạn, mục đích sử dụng và trạng thái tin cậy theo chính sách. Chỉ nhận được một chứng thư không có nghĩa máy chủ đã được xác thực.
+In network communications, a **digital certificate** typically binds a server name or identity to a public key. The client must verify the certificate chain, hostname, validity period, intended usage, and trust status according to policy. Simply receiving a certificate does not mean the server has been authenticated.
 
-Xác thực máy chủ cũng không đồng nghĩa với xác thực người dùng của ứng dụng. Một kết nối HTTPS có thể xác thực đúng máy chủ ngân hàng, nhưng ngân hàng vẫn cần quy trình đăng nhập, xác thực bổ sung và phân quyền để xác định khách hàng nào đang sử dụng dịch vụ.
+Server authentication is also not synonymous with application user authentication. An HTTPS connection can authenticate the right bank server, yet the bank still needs login flows, additional authentication, and authorization to determine which customer is using the service.
 
-### 2.4. Chống phát lại: bảo vệ tính mới của thông điệp
+### 2.4. Replay Protection: Protecting Message Freshness
 
-**Tấn công phát lại (replay attack)** xảy ra khi kẻ tấn công ghi lại một thông điệp hợp lệ rồi gửi lại nó vào thời điểm khác. Kẻ tấn công có thể không cần giải mã hoặc sửa nội dung. Nếu hệ thống chấp nhận thông điệp cũ như một yêu cầu mới, hành động có thể bị thực hiện lặp lại.
+A **replay attack** occurs when an attacker records a valid message and resends it at another time. The attacker may not need to decrypt or modify the content. If the system accepts the old message as a new request, the action may be executed repeatedly.
 
-Ví dụ, một yêu cầu chuyển tiền đã được ký hoặc xác thực có thể vẫn là thông điệp hợp lệ về mặt mật mã. Nếu máy chủ không kiểm tra tính mới và trạng thái giao dịch, việc gửi lại cùng yêu cầu có thể dẫn đến xử lý hai lần.
+For example, a signed or authenticated money transfer request can remain cryptographically valid. If the server does not check freshness and transaction state, resending the same request can lead to duplicate processing.
 
-Các cơ chế chống phát lại thường gồm:
+Common replay protection mechanisms include:
 
-- **Nonce:** giá trị dùng một lần. Bên nhận lưu hoặc kiểm tra nonce đã dùng để từ chối yêu cầu lặp lại. Trong thử thách-đáp ứng, nonce mới giúp chứng minh bên kia đang phản hồi một phiên thử thách hiện tại.
-- **Số thứ tự (sequence number):** mỗi thông điệp có số tăng dần hoặc bộ đếm theo phiên. Bên nhận chỉ chấp nhận số thứ tự nằm trong phạm vi hợp lệ và chưa được xử lý.
-- **Dấu thời gian (timestamp):** thông điệp mang thời điểm tạo; bên nhận chỉ chấp nhận thông điệp trong một cửa sổ thời gian cho phép. Cách này phụ thuộc đồng hồ đủ đồng bộ và thường vẫn cần lưu mã định danh để loại trùng trong cửa sổ.
-- **Mã định danh giao dịch và trạng thái đã xử lý:** máy chủ lưu các yêu cầu đã hoàn tất hoặc đang xử lý. Khi nhận lại cùng mã định danh, máy chủ trả kết quả đã có hoặc từ chối thực hiện lần nữa.
+- **Nonce:** a value used once. The receiver stores or checks used nonces to reject repeated requests. In challenge-response, a fresh nonce helps prove the other party is responding to the current challenge session.
+- **Sequence number:** each message carries an incrementing number or per-session counter. The receiver only accepts sequence numbers within the valid range that have not yet been processed.
+- **Timestamp:** the message carries a creation time; the receiver only accepts messages within an allowed time window. This approach relies on sufficiently synchronized clocks and usually still requires storing identifiers to deduplicate within the window.
+- **Transaction ID and processed state:** the server stores completed or in-flight requests. Upon receiving the same identifier again, the server returns the existing result or refuses to execute it a second time.
 
-Cần phân biệt **nonce của thuật toán mã hóa** với **cơ chế chống phát lại ở tầng giao thức**. Với AEAD, nonce thường phải duy nhất theo khóa để bảo đảm an toàn của thuật toán. Nhưng việc một bản mã cũ được gửi lại nguyên vẹn vẫn có thể vượt qua kiểm tra xác thực nếu bên nhận không có trạng thái hoặc số thứ tự để nhận ra bản tin đã được chấp nhận trước đó. Vì vậy, chỉ tạo nonce khi mã hóa chưa đủ để chống phát lại.
+One must distinguish an **encryption algorithm's nonce** from **protocol-layer replay protection**. With AEAD, a nonce typically must be unique per key to preserve algorithmic security. Yet resending an old ciphertext verbatim can still pass authentication verification if the receiver lacks state or a sequence number to recognize that the message was previously accepted. Therefore, merely generating a nonce during encryption is not enough to prevent replay.
 
-Chống phát lại cũng liên quan đến thiết kế nghiệp vụ. Một API có thể dùng khóa idempotency hoặc mã giao dịch duy nhất để cùng một yêu cầu được gửi lại do lỗi mạng mà không tạo thêm giao dịch. Đây là cơ chế xử lý trùng ở tầng ứng dụng; nó bổ sung cho các bảo vệ mật mã ở tầng kênh.
+Replay protection also relates to business logic design. An API can use an idempotency key or unique transaction ID so that the same request retried due to network errors does not create another transaction. This is application-layer deduplication; it complements cryptographic protections at the channel layer.
 
-## 3. Cơ chế mật mã thường kết hợp như thế nào?
+## 3. How Are Cryptographic Mechanisms Typically Combined?
 
-Không có một thuật toán duy nhất đáp ứng mọi mục tiêu. Bảng sau tóm tắt vai trò của các cơ chế quan trọng:
+No single algorithm satisfies every goal. The following table summarizes the roles of key mechanisms:
 
-| Cơ chế | Bí mật | Toàn vẹn | Xác thực | Chống phát lại |
+| Mechanism | Confidentiality | Integrity | Authentication | Replay Protection |
 |---|---|---|---|---|
-| Mã hóa đối xứng thông thường | Có, nếu khóa được giữ bí mật | Không tự bảo đảm | Không tự xác thực người gửi | Không tự ngăn phát lại |
-| Hàm băm mật mã | Không | Chỉ giúp so sánh nếu giá trị băm được bảo vệ | Không tự xác thực nguồn | Không |
-| MAC / HMAC | Không | Có | Có theo nghĩa bên tạo biết khóa dùng chung | Không tự ngăn phát lại |
-| Chữ ký số | Không | Có với dữ liệu được ký | Có nếu khóa công khai được gắn đúng danh tính | Không tự ngăn phát lại |
-| AEAD | Có | Có | Xác thực dữ liệu theo khóa phiên | Cần số thứ tự hoặc trạng thái giao thức |
-| Nonce, bộ đếm, dấu thời gian | Không | Không tự bảo vệ nội dung | Không tự xác thực danh tính | Có thể hỗ trợ khi được gắn với thông điệp đã xác thực và được kiểm tra đúng |
+| Plain symmetric encryption | Yes, if the key is kept secret | Not guaranteed on its own | Does not authenticate sender on its own | Does not prevent replay on its own |
+| Cryptographic hash | No | Only aids comparison if the hash value is protected | Does not authenticate origin on its own | No |
+| MAC / HMAC | No | Yes | Yes, in the sense that the creator knows the shared key | Does not prevent replay on its own |
+| Digital signature | No | Yes, for signed data | Yes, if the public key is properly bound to an identity | Does not prevent replay on its own |
+| AEAD | Yes | Yes | Authenticates data under the session key | Requires sequence numbers or protocol state |
+| Nonce, counter, timestamp | No | Does not protect content on its own | Does not authenticate identity on its own | Can assist when bound to an authenticated message and verified properly |
 
-### 3.1. Mã hóa có xác thực và dữ liệu liên quan
+### 3.1. Authenticated Encryption and Associated Data
 
-AEAD là viết tắt của **Authenticated Encryption with Associated Data**. Cơ chế này nhận bản rõ, khóa, nonce và có thể thêm dữ liệu liên quan (associated data, AAD). Kết quả gồm bản mã và thẻ xác thực. Bên nhận cần xác minh thẻ trước khi sử dụng bản rõ.
+AEAD stands for **Authenticated Encryption with Associated Data**. This mechanism takes plaintext, a key, a nonce, and optionally associated data (AAD). The output consists of ciphertext and an authentication tag. The receiver must verify the tag before using the plaintext.
 
-AAD không nhất thiết phải được mã hóa, nhưng được bảo vệ toàn vẹn. Ví dụ, một giao thức có thể mã hóa phần thân thông điệp nhưng đưa phiên bản giao thức, loại bản tin hoặc một số trường tiêu đề vào AAD để ngăn kẻ tấn công sửa các trường đó.
+AAD does not have to be encrypted, yet its integrity is protected. For example, a protocol can encrypt the message body while placing the protocol version, message type, or certain header fields into AAD to prevent attackers from modifying those fields.
 
-Một yêu cầu quan trọng là **không được tái sử dụng nonce theo cách bị cấm với cùng khóa**. Với AES-GCM, việc lặp nonce dưới cùng một khóa có thể làm suy giảm nghiêm trọng tính bí mật và toàn vẹn. Giao thức cần thiết kế cách tạo, phân phối và theo dõi nonce hoặc bộ đếm một cách nhất quán.
+A critical requirement is **never reusing a nonce in a forbidden manner with the same key**. With AES-GCM, repeating a nonce under the same key can severely degrade both confidentiality and integrity. Protocols must design nonce or counter generation, distribution, and tracking consistently.
 
-AEAD bảo vệ một bản tin trong phạm vi khóa và tham số của nó. Nó không tự quyết định người dùng có quyền chuyển tiền, không tự quản lý vòng đời tài khoản và không tự ngăn một yêu cầu hợp lệ được gửi lại ở cấp nghiệp vụ.
+AEAD protects a message within the scope of its key and parameters. It does not decide whether a user is authorized to transfer money, does not manage account lifecycles, and does not automatically prevent a valid request from being replayed at the business level.
 
-### 3.2. Quản lý khóa là điều kiện nền tảng
+### 3.2. Key Management Is Foundational
 
-Độ an toàn của hệ thống phụ thuộc nhiều vào cách tạo, lưu trữ, phân phối, sử dụng, luân chuyển và thu hồi khóa. Một thuật toán tốt không thể bù cho khóa bị lộ hoặc dùng sai.
+System security depends heavily on how keys are generated, stored, distributed, used, rotated, and revoked. A strong algorithm cannot compensate for a leaked or misused key.
 
-Các nguyên tắc quan trọng gồm:
+Key principles include:
 
-- Tạo khóa bằng bộ sinh số ngẫu nhiên mật mã phù hợp, không dùng giá trị dễ đoán như ngày sinh hoặc chuỗi cố định.
-- Giới hạn quyền truy cập khóa; chỉ thành phần cần dùng mới được phép lấy hoặc sử dụng khóa.
-- Tách khóa theo mục đích và ngữ cảnh, tránh dùng một khóa cho nhiều chức năng không liên quan.
-- Có quy trình luân chuyển và thu hồi khi khóa hết hạn, bị lộ hoặc không còn được tin cậy.
-- Không ghi khóa bí mật vào mã nguồn, nhật ký, ảnh chụp màn hình hoặc kho lưu trữ không phù hợp.
-- Dùng giao thức và thư viện đã được kiểm chứng thay vì tự thiết kế thuật toán mật mã.
+- Generate keys using an appropriate cryptographic random number generator, never predictable values like birthdates or fixed strings.
+- Restrict key access; only components that need a key should be allowed to retrieve or use it.
+- Separate keys by purpose and context, avoiding using one key across unrelated functions.
+- Maintain rotation and revocation procedures when keys expire, leak, or are no longer trusted.
+- Never write secret keys into source code, logs, screenshots, or inappropriate repositories.
+- Use vetted protocols and libraries rather than designing your own cryptographic algorithms.
 
-**Dẫn xuất khóa (key derivation)** biến một bí mật đầu vào thành các khóa có mục đích cụ thể. Ví dụ, một giao thức có thể dùng hàm dẫn xuất khóa như HKDF để tạo khóa gửi, khóa nhận và các khóa phụ từ bí mật phiên. Việc tách khóa theo hướng và mục đích giúp giảm nguy cơ dùng nhầm cùng một khóa cho nhiều vai trò.
+**Key derivation** transforms an input secret into purpose-specific keys. For example, a protocol may use a key derivation function like HKDF to produce send keys, receive keys, and subkeys from a session secret. Separating keys by direction and purpose reduces the risk of misusing the same key across multiple roles.
 
-## 4. Kênh truyền an toàn: kết hợp các mục tiêu trong giao tiếp mạng
+## 4. Secure Channels: Combining Goals in Network Communication
 
-Một **kênh an toàn (secure channel)** là cơ chế giao tiếp giúp hai đầu cuối trao đổi dữ liệu với các thuộc tính bảo mật đã xác định. Một kênh điển hình cần thiết lập danh tính hoặc niềm tin, tạo khóa phiên, bảo vệ từng bản tin và quản lý trạng thái phiên.
+A **secure channel** is a communication mechanism enabling two endpoints to exchange data with defined security properties. A typical channel must establish identity or trust, generate session keys, protect individual messages, and manage session state.
 
-TLS (Transport Layer Security) là giao thức phổ biến để bảo vệ kết nối giữa ứng dụng khách và máy chủ, chẳng hạn HTTPS sử dụng TLS bên dưới HTTP. Ở mức khái quát, một phiên TLS hiện đại có các bước:
+TLS (Transport Layer Security) is a widely used protocol for protecting connections between clients and servers—for instance, HTTPS uses TLS underneath HTTP. At a high level, a modern TLS session includes these steps:
 
-1. **Thương lượng tham số:** hai bên thống nhất phiên bản và bộ thuật toán được hỗ trợ.
-2. **Xác thực và thiết lập bí mật phiên:** máy chủ có thể gửi chứng thư và chứng minh quyền sở hữu khóa riêng; hai bên thực hiện trao đổi khóa để có bí mật chung.
-3. **Dẫn xuất khóa:** hai bên dẫn xuất các khóa phiên từ bí mật chung và dữ liệu bắt tay.
-4. **Bảo vệ dữ liệu ứng dụng:** các bản ghi được mã hóa và xác thực bằng cơ chế AEAD cùng trạng thái phiên.
-5. **Kết thúc phiên:** giao thức quản lý việc kết thúc để các bên không hiểu nhầm trạng thái kết nối.
+1. **Parameter negotiation:** both sides agree on a supported version and cipher suite.
+2. **Authentication and session secret establishment:** the server may send a certificate and prove possession of the private key; both sides perform key exchange to obtain a shared secret.
+3. **Key derivation:** both sides derive session keys from the shared secret and handshake transcript.
+4. **Application data protection:** records are encrypted and authenticated using an AEAD mechanism alongside session state.
+5. **Session termination:** the protocol manages closure so parties do not misinterpret connection state.
 
-Có thể hình dung luồng bảo vệ như sau:
+The protection flow can be visualized as follows:
 
-    Ứng dụng khách                              Máy chủ
-          |                                         |
-          |---- thương lượng và trao đổi khóa ---->|
-          |<--- chứng thư / bằng chứng cần thiết --|
-          |                                         |
-          |       xác minh danh tính,               |
-          |       dẫn xuất khóa phiên               |
-          |                                         |
-          |==== bản tin AEAD có trạng thái ========>|
-          |<=== bản tin AEAD có trạng thái =========|
-          |                                         |
-          |          kết thúc phiên                |
+    Client                                      Server
+      |                                           |
+      |---- negotiation and key exchange -------->|
+      |<--- certificate / required proof ---------|
+      |                                           |
+      |       verify identity,                    |
+      |       derive session keys                 |
+      |                                           |
+      |==== stateful AEAD records ===============>|
+      |<=== stateful AEAD records ================|
+      |                                           |
+      |          close session                    |
 
-Trong một kết nối TLS, các bản ghi được bảo vệ bằng khóa phiên và trạng thái của kết nối. Số thứ tự bản ghi được dùng trong quá trình tạo và kiểm tra dữ liệu xác thực, giúp phát hiện bản ghi bị lặp, bỏ qua hoặc sắp xếp sai trong phiên. Đây là ví dụ về việc kết hợp toàn vẹn, xác thực dữ liệu và chống phát lại ở tầng giao thức.
+In a TLS connection, records are protected using session keys and connection state. The record sequence number is used in generating and verifying authentication data, helping detect duplicated, dropped, or reordered records within the session. This is an example of combining integrity, data authentication, and replay protection at the protocol layer.
 
-TLS 1.3 có chế độ dữ liệu sớm 0-RTT để giảm độ trễ khi nối lại phiên. Dữ liệu 0-RTT có thể bị phát lại trong một số mô hình triển khai, vì vậy máy chủ và ứng dụng phải hạn chế loại thao tác được phép thực hiện ở chế độ này hoặc có biện pháp chống phát lại phù hợp. Đây là ví dụ cho thấy một giao thức có nhiều cơ chế bảo vệ vẫn cần hiểu rõ điều kiện áp dụng của từng chế độ.
+TLS 1.3 includes a 0-RTT early data mode to reduce latency during session resumption. 0-RTT data can be replayed under certain deployment models, so servers and applications must restrict which operations are permitted in this mode or apply appropriate replay protections. This illustrates that even a protocol with multiple built-in protections still requires understanding the applicability conditions of each mode.
 
-### 4.1. Kênh an toàn bảo vệ đoạn đường nào?
+### 4.1. Which Segment Does a Secure Channel Protect?
 
-TLS thường bảo vệ dữ liệu giữa hai điểm kết thúc TLS. Nếu kết nối đi qua một proxy hoặc bộ cân bằng tải kết thúc TLS, dữ liệu có thể được giải mã tại điểm đó rồi mã hóa lại trên chặng tiếp theo. Vì vậy, cần xác định rõ ai là hai đầu cuối thực sự của từng kênh.
+TLS typically protects data between two TLS termination endpoints. If a connection passes through a proxy or load balancer that terminates TLS, data can be decrypted at that point and re-encrypted on the next hop. Thus, it is essential to identify who the actual endpoints of each channel are.
 
-Khi TLS kết thúc tại máy chủ ứng dụng, nó không tự bảo vệ dữ liệu sau khi ứng dụng giải mã, dữ liệu trong bộ nhớ, ảnh chụp màn hình, nhật ký hoặc bản sao trong cơ sở dữ liệu. Các lớp bảo vệ bổ sung như phân quyền, mã hóa lưu trữ, kiểm soát nhật ký và bảo vệ thiết bị đầu cuối vẫn cần thiết.
+When TLS terminates at an application server, it does not automatically protect data after the application decrypts it, data in memory, screenshots, logs, or database copies. Additional defense layers such as authorization, encryption at rest, log controls, and endpoint security remain necessary.
 
-Tương tự, một kênh xác thực máy chủ không tự xác thực người dùng cuối. Ứng dụng thường cần xác thực riêng người dùng và kiểm tra quyền của người dùng đối với từng tài nguyên.
+Similarly, a channel that authenticates a server does not automatically authenticate end users. Applications usually need separate user authentication and per-resource authorization checks.
 
-## 5. Ví dụ tổng hợp: bảo vệ yêu cầu chuyển tiền qua API
+## 5. End-to-End Example: Protecting a Money Transfer Request Over an API
 
-Giả sử ứng dụng ngân hàng gửi yêu cầu chuyển một khoản tiền từ tài khoản A sang tài khoản B. Một yêu cầu có thể chứa danh tính phiên, số tiền, tài khoản nhận và mã định danh giao dịch. Hệ thống cần xem xét cả bốn mục tiêu:
+Suppose a banking app sends a request to transfer funds from account A to account B. A request might contain session identity, amount, destination account, and a transaction ID. The system must address all four goals:
 
-| Mục tiêu | Cách áp dụng trong tình huống |
+| Goal | How It Applies in This Scenario |
 |---|---|
-| Bí mật | Dùng kênh TLS để người quan sát trên mạng không đọc được nội dung yêu cầu và phản hồi. |
-| Toàn vẹn | Dùng bảo vệ AEAD của kênh để phát hiện sửa đổi dữ liệu trên đường truyền; máy chủ còn kiểm tra quy tắc và tính hợp lệ của các trường nghiệp vụ. |
-| Xác thực | Ứng dụng xác minh đúng máy chủ; máy chủ xác thực người dùng hoặc phiên ứng dụng trước khi xử lý giao dịch. |
-| Chống phát lại | Dùng mã giao dịch duy nhất, trạng thái xử lý hoặc khóa idempotency để yêu cầu gửi lại không tạo giao dịch thứ hai; kênh cũng kiểm tra thứ tự bản ghi. |
+| Confidentiality | Use a TLS channel so network observers cannot read the request and response contents. |
+| Integrity | Use the channel's AEAD protection to detect in-transit data tampering; the server also validates business rules and field validity. |
+| Authentication | The app verifies the right server; the server authenticates the user or app session before processing the transaction. |
+| Replay protection | Use a unique transaction ID, processed state, or idempotency key so retried requests do not create a second transaction; the channel also checks record ordering. |
 
-Một quy trình có thể diễn ra như sau:
+A workflow may proceed as follows:
 
-1. Ứng dụng thiết lập kết nối TLS và xác minh chứng thư máy chủ.
-2. Người dùng đăng nhập; máy chủ xác thực thông tin và tạo phiên hoặc cấp thông tin xác thực cho yêu cầu.
-3. Ứng dụng gửi yêu cầu chuyển tiền qua kênh đã bảo vệ, kèm mã định danh giao dịch duy nhất.
-4. Máy chủ xác thực phiên, kiểm tra quyền, kiểm tra dữ liệu và kiểm tra mã giao dịch đã được xử lý hay chưa.
-5. Máy chủ ghi nhận giao dịch theo cơ chế bảo đảm nhất quán và trả kết quả gắn với mã giao dịch.
-6. Nếu ứng dụng mất kết nối rồi gửi lại cùng yêu cầu, máy chủ nhận ra mã đã xử lý và trả kết quả phù hợp thay vì tạo giao dịch mới.
+1. The application establishes a TLS connection and verifies the server certificate.
+2. The user logs in; the server verifies credentials and creates a session or issues request authentication credentials.
+3. The application sends the transfer request over the protected channel with a unique transaction ID.
+4. The server authenticates the session, checks permissions, validates input data, and checks whether the transaction ID has already been processed.
+5. The server records the transaction using a consistency-preserving mechanism and returns the result bound to the transaction ID.
+6. If the application loses connectivity and resends the same request, the server recognizes the already-processed ID and returns the appropriate result instead of creating a new transaction.
 
-TLS giúp bảo vệ thông điệp trên chặng truyền, nhưng quyết định chuyển tiền có hợp lệ hay không vẫn thuộc logic nghiệp vụ của máy chủ. Một thông điệp có chữ ký hoặc thẻ xác thực hợp lệ không chứng minh rằng số dư đủ, người dùng có quyền với tài khoản hay giao dịch đáp ứng chính sách ngân hàng.
+TLS protects the message over the transport hop, yet whether the transfer is valid still belongs to server business logic. A message with a valid signature or authentication tag does not prove that the balance is sufficient, that the user owns the account, or that the transaction complies with bank policy.
 
-## 6. Những nhầm lẫn thường gặp
+## 6. Common Misconceptions
 
-**“Đã mã hóa thì dữ liệu chắc chắn không thể bị sửa.”** Mã hóa thông thường chỉ hướng đến bí mật. Cần MAC, chữ ký số hoặc AEAD để phát hiện sửa đổi theo mô hình đe dọa tương ứng.
+**“If data is encrypted, it definitely cannot be modified.”** Plain encryption only targets confidentiality. A MAC, digital signature, or AEAD is required to detect tampering under the corresponding threat model.
 
-**“Có hàm băm là có toàn vẹn và xác thực.”** Hàm băm không dùng khóa. Nếu kẻ tấn công thay được cả dữ liệu và giá trị băm, phép kiểm tra vẫn có thể thành công. Muốn xác thực nguồn cần MAC, chữ ký hoặc một kênh tin cậy bảo vệ giá trị băm.
+**“Having a hash means having integrity and authentication.”** A hash uses no key. If an attacker can replace both data and hash, the check can still pass. Authenticating the origin requires a MAC, signature, or a trusted channel protecting the hash value.
 
-**“Có chữ ký số là người nhận biết chắc danh tính người ký.”** Chữ ký xác minh việc nắm giữ khóa riêng tương ứng. Danh tính chỉ được xác nhận khi có niềm tin phù hợp vào cách khóa công khai được gắn với người hoặc tổ chức đó.
+**“Having a digital signature means the recipient knows the signer's identity for sure.”** A signature verifies possession of the corresponding private key. Identity is only confirmed when there is appropriate trust in how the public key is bound to that person or organization.
 
-**“Thông điệp đã xác thực thì không thể bị phát lại.”** Một thông điệp cũ có thể vẫn có MAC hoặc chữ ký hợp lệ. Bên nhận cần kiểm tra nonce, số thứ tự, thời gian hoặc trạng thái giao dịch để nhận ra việc gửi lại.
+**“An authenticated message cannot be replayed.”** An old message can still carry a valid MAC or signature. The receiver needs to check nonces, sequence numbers, timestamps, or transaction state to detect resending.
 
-**“Nonce trong mã hóa tự động ngăn mọi cuộc phát lại.”** Nonce giúp thuật toán hoạt động an toàn theo yêu cầu của nó; bên nhận vẫn cần trạng thái giao thức để từ chối một bản tin cũ được gửi lại nguyên vẹn.
+**“An encryption nonce automatically prevents all replays.”** A nonce helps the algorithm operate securely per its requirements; the receiver still needs protocol state to reject an old message resent verbatim.
 
-**“HTTPS bảo vệ toàn bộ dữ liệu của ứng dụng.”** HTTPS bảo vệ chặng truyền giữa hai điểm kết thúc TLS. Dữ liệu sau khi giải mã, dữ liệu lưu trữ, quyền truy cập và các chặng mạng khác cần được bảo vệ riêng.
+**“HTTPS protects all application data.”** HTTPS protects the transport hop between two TLS endpoints. Decrypted data, stored data, access permissions, and other network hops require separate protection.
 
-**“Xác thực đồng nghĩa với phân quyền.”** Xác thực xác định chủ thể; phân quyền quyết định chủ thể đó được phép làm gì. Một người dùng hợp lệ vẫn có thể không được phép truy cập một tài khoản hoặc thao tác cụ thể.
+**“Authentication means authorization.”** Authentication identifies the principal; authorization decides what that principal is allowed to do. A valid user may still lack permission to access a specific account or action.
 
-## 7. Đánh giá thiết kế bảo mật
+## 7. Evaluating a Security Design
 
-Khi xem xét một hệ thống, hãy đặt các câu hỏi theo từng mục tiêu:
+When reviewing a system, ask questions for each goal:
 
-- **Bí mật:** dữ liệu nào cần giữ kín, trong thời gian nào, trước ai? Khóa được lưu và phân phối ra sao?
-- **Toàn vẹn:** những trường nào cần được bảo vệ? Cơ chế kiểm tra có bao phủ cả tiêu đề, dữ liệu liên quan và ngữ cảnh phiên không?
-- **Xác thực:** cần xác thực máy chủ, người dùng, thiết bị hay nguồn dữ liệu? Cách liên kết khóa với danh tính có đáng tin cậy không?
-- **Chống phát lại:** thông điệp nào có thể gây tác dụng phụ nếu được gửi hai lần? Hệ thống dùng nonce, bộ đếm, dấu thời gian hay mã giao dịch nào để phát hiện trùng?
-- **Quản lý khóa:** khóa được tạo, cấp quyền, luân chuyển và thu hồi như thế nào? Có khóa dùng chung quá rộng hoặc bị ghi vào log không?
-- **Phạm vi bảo vệ:** dữ liệu được bảo vệ từ điểm nào đến điểm nào? Có proxy, dịch vụ trung gian hoặc bản sao lưu nào nằm ngoài phạm vi đó không?
+- **Confidentiality:** what data needs to stay secret, for how long, and from whom? How are keys stored and distributed?
+- **Integrity:** which fields need protection? Do verification mechanisms cover headers, associated data, and session context?
+- **Authentication:** do we need to authenticate servers, users, devices, or data sources? Is the binding between keys and identities trustworthy?
+- **Replay protection:** which messages can cause side effects if delivered twice? What nonce, counter, timestamp, or transaction ID does the system use to detect duplicates?
+- **Key management:** how are keys generated, authorized, rotated, and revoked? Are any keys shared too broadly or logged?
+- **Protection boundary:** from which point to which point is data protected? Are there proxies, intermediaries, or backups outside that boundary?
 
-Các mục tiêu bảo mật có thể làm tăng chi phí tính toán, độ trễ và độ phức tạp vận hành. Mã hóa và xác thực bản tin tiêu tốn CPU; xác minh chứng thư và thiết lập phiên có chi phí bắt tay; theo dõi chống phát lại cần lưu trạng thái và đồng bộ giữa các máy chủ. Trong hệ phân tán, nhiều máy chủ phải thống nhất cách kiểm tra mã giao dịch và trạng thái phiên để tránh một yêu cầu bị xử lý hai lần ở hai nút khác nhau.
+Security goals can increase computational cost, latency, and operational complexity. Message encryption and authentication consume CPU; certificate verification and session setup incur handshake overhead; replay tracking requires storing state and synchronizing across servers. In distributed systems, multiple servers must agree on how to check transaction IDs and session state to prevent one request from being processed twice on two different nodes.
 
-Thiết kế tốt xác định rõ mô hình đe dọa và mức bảo vệ cần thiết, dùng giao thức đã được kiểm chứng, quản lý khóa nghiêm túc và kiểm tra cả các đường đi ngoại lệ như mất kết nối, gửi lại yêu cầu, đổi máy chủ hoặc thu hồi chứng thư.
+Good design clearly defines the threat model and required protection level, uses vetted protocols, enforces disciplined key management, and tests failure paths such as dropped connections, request retries, server failovers, or certificate revocation.
 
-## 8. Kết nối với nền tảng hệ thống máy tính
+## 8. Connection to Computer Systems Foundations
 
-Bốn mục tiêu bảo mật gắn trực tiếp với các chủ đề khác của hệ thống máy tính:
+The four security goals connect directly to other computer systems topics:
 
-- **Biểu diễn nhị phân và logic số:** dữ liệu mật mã cuối cùng vẫn được biểu diễn thành bit; thuật toán xử lý các phép toán trên bit, khối và số học hữu hạn.
-- **CPU và bộ nhớ:** mã hóa, băm và xác minh chữ ký tiêu tốn chu kỳ CPU, bộ nhớ và đôi khi tận dụng chỉ thị tăng tốc mật mã của bộ xử lý.
-- **Hệ điều hành và tiến trình:** hệ điều hành kiểm soát quyền truy cập khóa, bộ nhớ tiến trình, tệp, thiết bị và giao diện mạng.
-- **Mạng máy tính:** giao thức kênh an toàn bảo vệ bản tin khi chúng đi qua các mạng không hoàn toàn đáng tin cậy.
-- **Lưu trữ:** mã hóa dữ liệu lưu trữ, kiểm tra tính toàn vẹn của bản sao và quản lý khóa khôi phục.
-- **Ảo hóa và container:** nhiều workload có thể chia sẻ nhân, máy chủ và kho bí mật; cấu hình quyền, phân tách namespace và quản lý secret ảnh hưởng đến phạm vi lộ lọt khóa.
-- **Hệ phân tán:** xác thực giữa dịch vụ, chống phát lại, xử lý yêu cầu trùng và đồng bộ trạng thái là điều kiện để giao dịch đáng tin cậy.
+- **Binary representation and digital logic:** cryptographic data is ultimately represented as bits; algorithms operate on bit, block, and finite-field arithmetic operations.
+- **CPU and memory:** encryption, hashing, and signature verification consume CPU cycles and memory, and sometimes leverage processor cryptographic acceleration instructions.
+- **Operating systems and processes:** the OS controls access permissions to keys, process memory, files, devices, and network interfaces.
+- **Computer networking:** secure channel protocols protect messages as they traverse untrusted networks.
+- **Storage:** encrypting data at rest, verifying backup integrity, and managing recovery keys.
+- **Virtualization and containers:** multiple workloads may share a kernel, host, and secret store; permission configurations, namespace isolation, and secret management affect key exposure scope.
+- **Distributed systems:** service-to-service authentication, replay protection, duplicate request handling, and state synchronization are prerequisites for reliable transactions.
 
-Khi phân tích một sự cố, hãy xác định dữ liệu bị lộ, bị sửa, bị giả mạo hay bị gửi lại; sau đó tìm cơ chế nào chịu trách nhiệm bảo vệ dữ liệu ở đúng tầng. Cách phân tích này giúp phân biệt lỗi thuật toán, lỗi giao thức, lỗi quản lý khóa và lỗi logic ứng dụng.
-
+When analyzing an incident, identify whether data was leaked, altered, spoofed, or replayed; then determine which mechanism is responsible for protecting data at the appropriate layer. This analysis distinguishes algorithm bugs, protocol flaws, key management errors, and application logic defects.

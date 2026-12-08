@@ -1,38 +1,38 @@
-# Bài tập tổng hợp AOP: Đo thời gian và bảo toàn kết quả, ngoại lệ của lời gọi
+# AOP Capstone Exercise: Timing Calls While Preserving Return Values and Exceptions
 
-## 1. Yêu cầu bài toán và tiêu chí hoàn thành
+## 1. Problem requirements and completion criteria
 
-Xây dựng một **advice đo thời gian** chạy quanh phương thức nghiệp vụ. Advice ghi nhận thời lượng dù lời gọi **thành công hay ném ngoại lệ**, đồng thời bảo toàn hợp đồng của phương thức: kết quả trả về, đối tượng ngoại lệ, số lần thực thi và thứ tự xử lý.
+Build a **timing advice** that wraps business methods. The advice records execution duration whether the call **succeeds or throws an exception**, while preserving the method's contract: return value, exception object, execution count, and processing order.
 
-Đây là một bài tổng hợp quan trọng vì `around advice` có quyền quyết định có thực hiện lời gọi gốc (`proceed`), thực hiện bao nhiêu lần, sửa giá trị trả về hoặc chuyển đổi ngoại lệ. Một lỗi nhỏ trong phần quan sát có thể biến một lời gọi đơn giản thành hành vi khác với logic ban đầu.
+This is a critical capstone exercise because `around advice` has full control over whether to run the original call (`proceed`), how many times to run it, and whether to alter return values or translate exceptions. One small mistake in observation logic can silently turn a simple method call into behavior that diverges from the original logic.
 
-**Yêu cầu bắt buộc:**
+**Mandatory requirements:**
 
-1. Đo thời gian thực thi của lời gọi bằng một nguồn thời gian thích hợp để đo khoảng thời gian.
-2. Gọi mục tiêu **đúng một lần** đối với mỗi lời gọi được chặn, trừ khi đặc tả nghiệp vụ cho phép retry rõ ràng.
-3. Nếu mục tiêu trả về bình thường, advice trả về **đúng giá trị** mà mục tiêu tạo ra, kể cả `null`, giá trị primitive và tham chiếu đối tượng.
-4. Nếu mục tiêu ném ngoại lệ, advice để chính ngoại lệ đó tiếp tục lan ra caller: không nuốt, không tự ý thay loại, message, cause hoặc identity.
-5. Ghi số đo trên cả đường thành công và đường lỗi; phân biệt outcome để không báo một lời gọi lỗi là thành công.
-6. Tránh để logging/metrics làm thay đổi kết quả nghiệp vụ; xác định rõ chính sách khi bộ ghi nhận số đo gặp sự cố.
-7. Kiểm tra một trường hợp bình thường, một trường hợp trả `null`, một ngoại lệ runtime và một ngoại lệ checked (nếu API hỗ trợ).
-8. Phân biệt thời gian của **method execution** với thời gian toàn bộ request, network, retry hoặc việc chờ tác vụ bất đồng bộ.
+1. Measure the execution duration of the call using an appropriate time source for elapsed intervals.
+2. Invoke the target **exactly once** per intercepted call, unless the business specification explicitly permits retries.
+3. If the target returns normally, the advice returns **the exact value** produced by the target, including `null`, primitive values, and object references.
+4. If the target throws an exception, the advice lets that exact exception propagate to the caller: do not swallow it or silently alter its type, message, cause, or identity.
+5. Record measurements on both success and failure paths; distinguish outcomes so a failed call is never reported as a success.
+6. Prevent logging/metrics from altering business results; define an explicit policy for when the metric recorder fails.
+7. Test a normal return case, a `null` return case, a runtime exception case, and a checked exception case (if the API declares one).
+8. Distinguish **method execution** duration from full request duration, network time, retries, or waiting on asynchronous tasks.
 
-**Kết quả mong đợi:** caller quan sát hành vi giống khi không có aspect, còn hệ thống đo lường có thêm bản ghi về method, thời lượng và outcome.
+**Expected outcome:** the caller observes the exact same behavior as without the aspect, while the observability system gains records of method name, duration, and outcome.
 
-## 2. Kiến thức AOP cần sử dụng
+## 2. AOP concepts applied
 
-Trong lập trình hướng khía cạnh:
+In aspect-oriented programming:
 
-| Khái niệm | Áp dụng vào bài |
+| Concept | Application in this exercise |
 | --- | --- |
-| Aspect | Đóng gói logic đo thời gian, tách khỏi nghiệp vụ |
-| Join point | Sự kiện thực thi được quan sát, ví dụ `execution` của một method |
-| Pointcut | Chọn đúng tập lời gọi cần đo, tránh bắt cả helper ghi metric |
-| Around advice | Bao quanh phần nghiệp vụ và dùng `proceed` để tiếp tục thực thi |
-| Advice precedence | Quyết định khoảng đo có bao gồm những advice bên trong hay không |
-| Weaving hoặc interception | Cơ chế để lời gọi đi qua advice, không phải cú pháp pointcut đơn thuần |
+| Aspect | Encapsulates timing logic, separated from business code |
+| Join point | Observed execution event, e.g., `execution` of a method |
+| Pointcut | Selects exact calls to measure, avoiding intercepting metric helpers themselves |
+| Around advice | Wraps business logic and uses `proceed` to continue execution |
+| Advice precedence | Determines whether measured duration includes inner advice |
+| Weaving or interception | Mechanism routing calls through advice, not merely pointcut syntax |
 
-Với một công cụ AOP có hỗ trợ weaving tại method execution, mô hình khái niệm là:
+For an AOP tool supporting weaving at method execution, the conceptual model is:
 
 ```text
 caller
@@ -47,13 +47,13 @@ caller
   |
 [finally: elapsed = nanoTime() - start, record sample]
   |
-  +--> return đúng value ban đầu
-  +--> throw đúng exception ban đầu
+  +--> return exact original value
+  +--> throw exact original exception
 ```
 
-Đối với AOP dựa trên proxy, sự kiện được chặn là lời gọi đi qua **proxy boundary**. Nếu caller dùng tham chiếu target trực tiếp, lời gọi có thể bỏ qua advice. Với weaving ở method execution, phạm vi quan sát có thể bao gồm cả lời gọi nội bộ, tùy bytecode và cấu hình đã weave. Khi đánh giá bài làm, phải ghi rõ **cơ chế AOP nào đang được mô phỏng**.
+For proxy-based AOP, the intercepted event is a call passing through the **proxy boundary**. If a caller holds a direct reference to the target, calls may bypass advice. With method-execution weaving, observed scope may include internal calls as well, depending on woven bytecode and configuration. When evaluating solutions, state explicitly **which AOP mechanism is being simulated**.
 
-### 2.1. Công thức đo
+### 2.1. Measurement formula
 
 ```text
 startNs = monotonicClock()
@@ -64,25 +64,25 @@ finally:
     record(elapsedNs, outcome)
 ```
 
-`System.nanoTime()` phù hợp với việc đo **khoảng thời gian** trong một JVM. Giá trị trả về của nó có mốc tùy ý; không dùng để đổi trực tiếp thành ngày giờ. Trong khi đó, `System.currentTimeMillis()` là đồng hồ thời gian thực, có thể bị điều chỉnh, nên không thích hợp bằng cho đo duration ngắn. Tính khoảng đo bằng **hiệu hai lần `nanoTime()`**, không so sánh một timestamp tuyệt đối với timestamp từ JVM hay máy khác.
+`System.nanoTime()` is suited for measuring **elapsed intervals** within a single JVM. Its origin is arbitrary; never convert it directly into wall-clock date/time. Meanwhile, `System.currentTimeMillis()` is wall-clock time, which can jump due to clock adjustments, making it less suitable for short duration measurement. Compute elapsed duration by **subtracting two `nanoTime()` readings**, never comparing an absolute timestamp with one from another JVM or machine.
 
-Trong ứng dụng rất dài hạn, việc trừ hai giá trị `long` có thể bị ảnh hưởng khi khoảng đo kéo dài quá khoảng xấp xỉ 292 năm; với một method invocation thông thường, cách trừ này là phù hợp. Đừng chuyển sớm sang milliseconds nếu bạn cần giữ độ phân giải nanos. **Độ phân giải đơn vị nano không đồng nghĩa độ chính xác tuyệt đối tới từng nano giây**.
+In extremely long-running applications, subtracting two `long` values can wrap when an interval exceeds roughly 292 years; for a typical method invocation, subtraction works properly. Avoid converting prematurely to milliseconds when nanosecond resolution is needed. **Nanosecond unit resolution does not imply absolute precision down to single nanoseconds.**
 
-### 2.2. Bảo toàn semantics quan trọng hơn log
+### 2.2. Preserving semantics matters more than logs
 
-Một `around advice` quan sát nên tương đương logic gốc trên những điều caller thấy:
+An observational `around advice` should remain equivalent to the original logic in everything the caller sees:
 
-- **Giá trị:** đối với reference, bảo toàn chính **tham chiếu** nếu contract yêu cầu; đối với primitive, bảo toàn giá trị theo đúng kiểu.
-- **Ngoại lệ:** giữ nguyên đối tượng `Throwable` khi có thể, đặc biệt exception do mục tiêu phát sinh; không vô tình biến checked exception thành một wrapper khác.
-- **Số lần:** không gọi `proceed()` hai lần chỉ vì muốn “so sánh trước/sau”; việc thực thi lại có thể nhân đôi giao dịch hoặc ghi dữ liệu.
-- **Thứ tự:** không trả trước khi logic bắt buộc hoàn tất; không nuốt exception hay ném exception mới từ `finally` nếu mục tiêu đang lỗi.
-- **Luồng:** đo đúng boundaries; một lời gọi method đồng bộ có thể trả về `Future`/`CompletionStage` trước khi tác vụ bất đồng bộ hoàn tất.
+- **Values:** for references, preserve **reference identity** when the contract requires it; for primitives, preserve exact values and types.
+- **Exceptions:** preserve the exact `Throwable` instance whenever possible, especially exceptions thrown by the target; do not accidentally wrap checked exceptions into another wrapper.
+- **Invocation count:** never call `proceed()` twice just to “compare before/after”; re-execution can duplicate transactions or writes.
+- **Ordering:** do not return before mandatory logic completes; do not swallow exceptions or throw new ones from `finally` while the target is failing.
+- **Flow:** measure the right boundaries; a synchronous method call may return a `Future`/`CompletionStage` before async work finishes.
 
-Không có nghĩa mọi advice phải thuần quan sát; authorization, retry hay transaction advice có thể có contract chủ động thay đổi hành vi. Bài này chỉ triển khai **timing aspect không đổi semantics**.
+This does not mean all advice must be purely observational; authorization, retry, or transaction advice can intentionally alter control flow. This exercise implements only a **semantics-preserving timing aspect**.
 
-## 3. Vì sao phải đo trong `finally`?
+## 3. Why must measurement happen in `finally`?
 
-Cách dễ sai:
+An error-prone approach:
 
 ```java
 long started = System.nanoTime();
@@ -91,29 +91,29 @@ record(System.nanoTime() - started);
 return result;
 ```
 
-Đây là **mảnh minh họa**: `proceed()` đại diện API của around advice chứ không phải hàm JDK có sẵn. Khi mục tiêu ném ngoại lệ, dòng `record(...)` không chạy. Kết quả là bảng metrics chỉ thống kê các lời gọi thành công và khiến latency/error data bị lệch.
+This is an **illustrative snippet**: `proceed()` represents an around-advice API rather than a built-in JDK method. When the target throws an exception, `record(...)` never runs. As a result, metrics only capture successful calls and skew latency and error data.
 
-Cách đúng ở mức nguyên tắc:
+The principled approach:
 
 ```java
 long started = System.nanoTime();
 try {
-    return proceed();  // Thực thi đúng một lần.
+    return proceed();  // Execute exactly once.
 } finally {
     long elapsedNs = System.nanoTime() - started;
     recordSafely(elapsedNs);
 }
 ```
 
-Trong code thực, hàm `recordSafely` còn cần có outcome. Nếu `finally` ném exception mới, exception của mục tiêu có thể bị thay thế. Vì vậy recorder nên được thiết kế **không tạo ảnh hưởng lên luồng nghiệp vụ**, hoặc có biện pháp cô lập lỗi theo yêu cầu vận hành.
+In real code, `recordSafely` also needs the outcome. If `finally` throws a new exception, it can replace the target's exception. Therefore, the recorder should be designed **not to disrupt business flow**, or isolate failures according to operational policy.
 
-Đừng ghi `return` trong `finally`: Java sẽ ưu tiên return đó, có thể bỏ qua giá trị và ngoại lệ phát sinh từ `try`. Tương tự, `throw` từ `finally` có thể che lấp lỗi ban đầu.
+Never put `return` inside `finally`: Java gives precedence to that return, silently discarding both return values and exceptions from the `try` block. Similarly, throwing from `finally` masks the original failure.
 
-## 4. Ví dụ Java 17 chạy độc lập: mô phỏng around advice bằng JDK dynamic proxy
+## 4. Standalone Java 17 example: simulating around advice with JDK dynamic proxy
 
-Ví dụ sau dùng `java.lang.reflect.Proxy` để tạo một interceptor tương đương around advice. Đây là **bài thực hành AOP ở mức nguyên lý**, không yêu cầu một công cụ weaving bên ngoài. Điểm quan trọng là cơ chế **chuyển tiếp đúng return và exception**.
+The following example uses `java.lang.reflect.Proxy` to create an interceptor equivalent to around advice. This is **principled AOP practice**, requiring no external weaving tool. The key focus is **properly forwarding returns and exceptions**.
 
-Lưu mã thành file **`TimingAspectExercise.java`**:
+Save the code as **`TimingAspectExercise.java`**:
 
 ```java
 import java.io.IOException;
@@ -175,12 +175,12 @@ public final class TimingAspectExercise {
             boolean success = false;
 
             try {
-                // Reflection trả về Object; giá trị primitive được boxing.
+                // Reflection returns Object; primitive values are boxed.
                 Object result = method.invoke(target, args);
                 success = true;
                 return result;
             } catch (InvocationTargetException wrapper) {
-                // Lấy đúng ngoại lệ do target ném, tránh trả wrapper.
+                // Unwrap the exact exception thrown by the target.
                 throw wrapper.getCause();
             } finally {
                 long elapsed = System.nanoTime() - started;
@@ -229,14 +229,14 @@ public final class TimingAspectExercise {
 }
 ```
 
-Chạy với **JDK 17 trở lên**:
+Run with **JDK 17 or later**:
 
 ```bash
 javac TimingAspectExercise.java
 java TimingAspectExercise
 ```
 
-**Standard output** cho chương trình (thời lượng thực không được in ra vì thay đổi theo máy):
+**Standard output** for the program (actual durations are not printed because they vary by machine):
 
 ```text
 same reference: true
@@ -251,57 +251,57 @@ sample divide success=false durationNonnegative=true
 sample read success=false durationNonnegative=true
 ```
 
-Giải thích cách bài làm giữ semantics:
+Explanation of how semantics are preserved:
 
-1. `value()` trả lại **cùng một instance `String`** do target tạo; phép so sánh tham chiếu dùng `==` cho kết quả `true`.
-2. `absent()` trả `null` nguyên trạng; advice không tự thay bằng chuỗi rỗng hay đối tượng khác.
-3. `divide(8, 2)` trả `int 4`, dù `Method.invoke` boxing giá trị primitive thành `Integer` ở biên reflection. Proxy tự unbox khi trả về qua chữ ký interface.
-4. `divide(1, 0)` vẫn ném `ArithmeticException`. Advice ghi `success=false` nhờ `finally`, nhưng không bắt rồi chuyển ngoại lệ thành giá trị mặc định.
-5. `read()` ném checked `IOException`; Reflection bọc exception đích thành `InvocationTargetException`, do đó handler phải dùng `wrapper.getCause()` để chuyển tiếp **đúng đối tượng exception ban đầu**. Interface `Service.read() throws IOException` cho phép proxy chuyển tiếp checked exception này.
-6. Mỗi method call tạo đúng **một `Sample`**. Biến `success` chỉ được gán `true` khi `method.invoke` trả bình thường; exception khiến sample ghi thất bại.
-7. Số đo `durationNanos` thực nằm trong từng record `Sample`. Output cố tình chỉ kiểm tra số đo không âm để trình bày được một stdout ổn định; duration thực tùy JVM/CPU/GC và workload.
+1. `value()` returns **the exact same `String` instance** created by the target; reference comparison with `==` evaluates to `true`.
+2. `absent()` returns `null` untouched; the advice does not replace it with an empty string or another object.
+3. `divide(8, 2)` returns `int 4`, even though `Method.invoke` boxes primitives to `Integer` across the reflection boundary. The proxy unboxes it when returning through the interface signature.
+4. `divide(1, 0)` still throws `ArithmeticException`. The advice records `success=false` via `finally` without catching and converting the exception into a default value.
+5. `read()` throws checked `IOException`; reflection wraps target exceptions in `InvocationTargetException`, so the handler uses `wrapper.getCause()` to forward **the exact original exception object**. Declaring `Service.read() throws IOException` allows the proxy to propagate this checked exception.
+6. Each method call creates exactly **one `Sample`**. `success` is set to `true` only after `method.invoke` returns normally; any exception leaves the sample recorded as failed.
+7. Actual `durationNanos` measurements are stored inside each `Sample` record. Output intentionally checks only non-negativity so stdout remains deterministic; actual durations depend on JVM/CPU/GC and workload.
 
-**Giới hạn ví dụ:** `List<Sample>` là `ArrayList` trong chương trình chạy tuần tự. Với concurrent requests, phải dùng collector an toàn đa luồng hoặc một hệ thống metrics phù hợp, tránh `ArrayList` chia sẻ không đồng bộ. Đo lường ở đây bao quanh **`Method.invoke`**, không nhất thiết phản ánh tổng thời gian caller gọi qua proxy hay một network request.
+**Example limitations:** `List<Sample>` is an `ArrayList` in a sequential program. Under concurrent requests, use a thread-safe collector or proper metrics system instead of an unsynchronized shared `ArrayList`. Measurement here wraps **`Method.invoke`**, which may not reflect total caller proxy overhead or a full network request.
 
-### 4.1. Vì sao không dùng `catch (Exception) { return null; }`?
+### 4.1. Why not `catch (Exception) { return null; }`?
 
-Một lỗi phổ biến trong interceptor:
+A common mistake in interceptors:
 
 ```java
 try {
     return method.invoke(target, args);
 } catch (Exception ignored) {
-    return null; // SAI: nuốt lỗi và có thể gây NullPointerException khi unbox.
+    return null; // WRONG: swallows errors and can cause NullPointerException on unboxing.
 }
 ```
 
-Đây là mã **cố ý sai để phân tích**, không dùng trong bài giải cuối. Với method trả primitive như `int`, `null` thậm chí có thể gây `NullPointerException` ở đoạn unboxing của proxy và che khuất `ArithmeticException` gốc. Với phương thức trả object, caller có thể tưởng `null` là kết quả nghiệp vụ hợp lệ. Vì vậy việc “đo được latency” không chứng minh advice đúng.
+This snippet is **intentionally wrong for analysis**, never for the final solution. For primitive-returning methods like `int`, `null` even causes a `NullPointerException` during proxy unboxing and hides the original `ArithmeticException`. For object-returning methods, the caller may mistake `null` for a valid business result. Thus, merely “measuring latency” does not prove an advice is correct.
 
-### 4.2. Tại sao chỉ unwrap `InvocationTargetException`?
+### 4.2. Why unwrap only `InvocationTargetException`?
 
-`Method.invoke` ném `InvocationTargetException` khi **phương thức đích** ném exception. Những lỗi reflection khác như `IllegalAccessException` là lỗi sử dụng reflection/thiết lập interceptor, không phải business exception tương đương từ method đích. Bài tập yêu cầu giữ nguyên exception do target ném; không che khuất lỗi cấu hình bằng cách biến mọi exception thành nguyên nhân tùy tiện.
+`Method.invoke` throws `InvocationTargetException` when **the target method** throws an exception. Other reflection errors like `IllegalAccessException` indicate reflection/interceptor setup mistakes, not equivalent business exceptions from the target method. The exercise requires preserving exceptions thrown by the target; do not hide configuration bugs by translating every exception into an arbitrary cause.
 
-JDK dynamic proxy có ràng buộc với checked exception: nếu handler ném một checked exception không được khai báo bởi phương thức interface, proxy có thể bọc nó trong `UndeclaredThrowableException`. Muốn bảo toàn contract checked exception, **interface khai báo đúng `throws`** và interceptor chuyển tiếp loại phù hợp.
+JDK dynamic proxies impose a constraint on checked exceptions: if a handler throws a checked exception not declared on the interface method, the proxy wraps it in `UndeclaredThrowableException`. To preserve checked-exception contracts, **the interface declares `throws` properly** and the interceptor forwards matching types.
 
-### 4.3. Ngoại lệ xảy ra trong metric recorder
+### 4.3. Exceptions thrown by the metric recorder
 
-Dòng `samples.add(...)` ở `finally` giả định collector hoạt động. Nếu chính collector ném exception, nó có thể **thay thế** giá trị trả về hoặc ngoại lệ mục tiêu. Trong hệ thống đo lường mà tính quan sát không được cản trở nghiệp vụ, dùng phương án cô lập lỗi:
+`samples.add(...)` in `finally` assumes the collector works. If the collector itself throws an exception, it can **replace** the target's return value or exception. In observability systems where telemetry must not disrupt business operations, use error isolation:
 
 ```java
-// Minh họa ý tưởng, giả định recorder là một đối tượng có sẵn.
+// Illustrative idea; assumes recorder is an existing object.
 try {
     recorder.record(methodName, success, elapsedNs);
 } catch (RuntimeException measurementFailure) {
-    // Tăng bộ đếm lỗi đo lường độc lập hoặc bỏ mẫu theo chính sách.
-    // Không ném tiếp để tránh thay đổi kết quả/ngoại lệ nghiệp vụ.
+    // Increment an independent measurement-error counter or drop the sample per policy.
+    // Do not rethrow so business results/exceptions remain unaltered.
 }
 ```
 
-Đoạn trên chỉ là **mảnh minh họa**, không phải chương trình Java biên dịch độc lập: `recorder`, `methodName`, `success` và `elapsedNs` cần được khai báo trong code thực. Không nên tùy tiện bắt `Throwable` để nuốt cả lỗi nghiêm trọng ở JVM; chính sách cần phân biệt lỗi đo lường có thể phục hồi và lỗi hệ thống. Nếu việc ghi audit là yêu cầu bắt buộc, chính sách xử lý lỗi có thể khác timing metric tùy hợp đồng nghiệp vụ.
+This snippet is only an **illustrative fragment**, not a standalone compilable Java program: `recorder`, `methodName`, `success`, and `elapsedNs` must be declared in real code. Avoid blindly catching `Throwable` and swallowing serious JVM errors; policy must distinguish recoverable telemetry failures from system errors. If audit recording is mandatory, error-handling policy may differ from timing metrics per business contract.
 
-## 5. Áp dụng vào aspect sử dụng weaving
+## 5. Applying to a woven aspect
 
-Khi công cụ AOP hỗ trợ around advice với `proceed`, thuật toán tương đương: lấy thời gian ngay trước `proceed` và thu sample trong `finally`. Ví dụ cú pháp **AspectJ code-style** sau minh họa cho **một method trả `int` cụ thể**, cần toolchain weaving và class `demo.Calculator` phù hợp nên **không chạy độc lập bằng `javac`**:
+When an AOP tool supports around advice with `proceed`, the algorithm is equivalent: capture start time immediately before `proceed` and record the sample in `finally`. The following **AspectJ code-style** example illustrates **a specific `int`-returning method**; it requires a weaving toolchain and a matching `demo.Calculator` class, so it **does not run standalone with `javac`**:
 
 ```java
 package demo;
@@ -319,13 +319,13 @@ public aspect TimingAspect {
 }
 ```
 
-Aspect chọn join point **thực thi** `Calculator.divide(int, int)`. `proceed()` giữ nguyên giá trị `int` hoặc cho phép exception đi ra; `finally` vẫn chạy khi target ném lỗi. Dòng log in ra duration không cố định. Trong ứng dụng thực, nếu logging có thể làm thay đổi hành vi, thay bằng recorder được cô lập lỗi, không log dữ liệu nhạy cảm và không để helper cũng khớp pointcut gây đệ quy.
+The aspect selects the **execution** join point of `Calculator.divide(int, int)`. `proceed()` preserves the `int` value or lets exceptions escape; `finally` still runs when the target throws. The printed duration varies per run. In real applications, if logging can alter behavior, replace it with an error-isolated recorder, avoid logging sensitive data, and ensure helpers do not match the pointcut and cause recursion.
 
-Lưu ý: nếu chọn pointcut có cả method trả `void` lẫn reference và primitive, cần thiết kế đúng signature của `around`/`proceed` theo quy tắc của **AOP engine cụ thể**. Không suy luận mọi công cụ tự chuyển kiểu hay chấp nhận một `Object around` cho tất cả method. Với đoạn ví dụ này, pointcut cố ý hẹp để giữ kiểu `int` rõ ràng.
+Note: if a pointcut covers `void`, reference, and primitive-returning methods together, design `around`/`proceed` signatures according to the **specific AOP engine's rules**. Never assume every tool auto-converts types or accepts a single `Object around` for all methods. In this snippet, the pointcut is intentionally narrow to keep `int` clear.
 
-### 5.1. Ý nghĩa của advice precedence
+### 5.1. Meaning of advice precedence
 
-Giả sử một method có `TimingAspect` và `ValidationAspect` cùng match. Nếu timing là lớp `around` bên ngoài, khoảng đo gồm cả thời gian validation, những advice nằm trong và target. Nếu timing nằm bên trong, khoảng đo bắt đầu sau validation và không tính overhead của advice bên ngoài.
+Suppose both `TimingAspect` and `ValidationAspect` match a method. If timing is the outer `around` layer, measured duration includes validation, inner advice, and target execution. If timing sits inside, measurement starts after validation and excludes outer advice overhead.
 
 ```text
 Timing.before (start)
@@ -335,147 +335,147 @@ Timing.before (start)
 Timing.after (stop)
 ```
 
-Đây là **mô tả nesting**, không tự suy ra thứ tự precedence của từng engine. Muốn so sánh latency giữa hai lần triển khai, thứ tự advice và vùng đo phải được định nghĩa ổn định. Đồng thời lưu ý `after` trên các advice bao ngoài sẽ chạy theo thứ tự stack unwind.
+This is a **nesting illustration**, not an automatic claim about every engine's precedence order. To compare latencies across deployments, advice ordering and measurement boundaries must be stably defined. Also note that outer `after` advice executes during stack unwinding.
 
-### 5.2. Chọn đúng join point
+### 5.2. Choosing the right join point
 
-- `execution` đo sự thực thi của thân phương thức đã được weave.
-- `call` đo sự kiện tại call site đã được weave, có thể bao gồm overhead khác.
-- Proxy interception đo đoạn chuyển tiếp qua proxy, có thể bỏ qua self-invocation tùy loại proxy.
-- Nếu method được gọi lặp qua retry, recursion hoặc callback, mỗi invocation có một duration; không gộp tùy ý thành một request duration.
-- Advice `around` có thể bỏ `proceed` hoặc gọi nhiều lần, nhưng bài này yêu cầu **một lần và bảo toàn nghiệp vụ**.
+- `execution` measures execution of a woven method body.
+- `call` measures the event at a woven call site, potentially including different overhead.
+- Proxy interception measures forwarding through the proxy, which may skip self-invocation depending on proxy type.
+- If a method is called repeatedly via retries, recursion, or callbacks, each invocation has its own duration; never lump them arbitrarily into one request duration.
+- `around` advice may skip `proceed` or call it multiple times, yet this exercise requires **exactly once and preserving business semantics**.
 
-Một phép test nên xác định rõ số lượng execution join point và advice invocation. Hai dòng log giống nhau không đủ chứng minh target chạy hai lần: có thể là hai advice, hai mức gọi lồng, hoặc log vào/ra.
+Tests should explicitly verify the count of execution join points and advice invocations. Two identical log lines do not prove the target ran twice: they could come from two advice, two nested calls, or entry/exit logging.
 
-## 6. Bài tập mở rộng để người học tự thực hành
+## 6. Extended exercises for hands-on practice
 
-### Bài A — bảo toàn giá trị và ngoại lệ
+### Exercise A — preserving values and exceptions
 
-Từ ví dụ `TimingAspectExercise`, bổ sung method:
+Starting from `TimingAspectExercise`, add a method:
 
 ```java
-// Mảnh code bổ sung vào interface và implementation tương ứng.
+// Snippet to add to the interface and corresponding implementation.
 String echo(String input);
 ```
 
-Cho `echo("x")` trả một reference được cung cấp bởi implementation và `echo(null)` trả `null`. Viết assert với `==` cho reference nếu contract yêu cầu identity; so nội dung bằng `equals` trong trường hợp chỉ cần equality. Sau đó thêm method ném checked exception có subtype, xác nhận type và identity đi đến caller không đổi.
+Have `echo("x")` return a reference supplied by the implementation and `echo(null)` return `null`. Assert with `==` for references when identity is required by contract; compare content with `equals` when only equality matters. Next, add a method throwing a checked exception subtype and verify both type and identity arrive intact at the caller.
 
-**Tiêu chí đạt:** 5 ca hiện có vẫn qua, thêm các trường hợp `echo` đúng, số sample bằng số invocation, không có exception bị wrap không mong muốn.
+**Passing criteria:** the 5 existing cases still pass, new `echo` cases pass, sample count equals invocation count, and no unwanted exception wrapping occurs.
 
-### Bài B — exception và cleanup
+### Exercise B — exceptions and cleanup
 
-Cố tình chuyển `samples.add` ra phía sau `method.invoke` thay vì `finally`. Chạy lại ca `divide(1,0)` và `read()`: số sample giảm, cho thấy phương pháp chỉ đo success đã bỏ qua request lỗi. Khôi phục `finally`, rồi mô phỏng recorder ném `IllegalStateException` để thấy nó có thể che business exception nếu không được cách ly.
+Intentionally move `samples.add` right after `method.invoke` instead of inside `finally`. Re-run `divide(1, 0)` and `read()`: the sample count drops, showing that success-only measurement drops failing requests. Restore `finally`, then simulate the recorder throwing `IllegalStateException` to see how it masks business exceptions when unisolated.
 
-**Tiêu chí đạt:** ghi được cả success và failure mà vẫn giữ nguyên ngoại lệ của target. Không giải quyết bằng `return null` hay `return 0` khi gặp lỗi.
+**Passing criteria:** both successes and failures are recorded while preserving target exceptions. Never work around failures by returning `null` or `0`.
 
-### Bài C — proxy, pointcut và weaving
+### Exercise C — proxies, pointcuts, and weaving
 
-Thu hẹp interceptor để chỉ đo `divide`; giữ `value`/`absent`/`read` hoạt động bình thường qua proxy. Tiếp theo gọi trực tiếp `real.divide(8, 2)` để thấy đường raw target không được đo. Nếu triển khai bằng weaving tại method execution, hãy so sánh và giải thích vì sao đường raw target **có thể** được quan sát nếu class tương ứng đã được weave.
+Narrow the interceptor to measure only `divide`; keep `value`/`absent`/`read` working normally through the proxy. Next, call `real.divide(8, 2)` directly to observe the raw target path is unmeasured. If implemented via method-execution weaving, compare and explain why the raw target path **can** still be observed once the target class is woven.
 
-**Tiêu chí đạt:** giải thích bằng **điểm đi qua interception**, tránh đánh đồng pointcut không match với lời gọi không qua proxy.
+**Passing criteria:** explain in terms of **where interception sits**, avoiding confusing a non-matching pointcut with a call bypassing a proxy.
 
-### Bài D — thống kê theo outcome
+### Exercise D — outcome-based statistics
 
-Tính count, số mẫu success/failure, min/max và trung bình duration từ `List<Sample>`. Chỉ dùng dữ liệu sample để đo method; không gắn patient/user/payment ID vào nhãn metric. Với histogram production, tránh lưu mọi sample vô hạn trong RAM.
+Compute total count, success/failure counts, min/max, and average duration from `List<Sample>`. Use sample data solely to measure methods; never attach patient, user, or payment IDs as metric labels. For production histograms, avoid storing unbounded samples in RAM.
 
-Có thể dùng `LongSummaryStatistics` cho tập duration đơn giản, nhưng phải hiểu trung bình không thay thế percentile và không trực tiếp thể hiện tail latency. Mọi so sánh p95/p99 cần đủ mẫu và cùng phân phối workload.
+`LongSummaryStatistics` works for simple duration sets, yet remember averages do not replace percentiles and do not directly expose tail latency. Any p95/p99 comparison requires sufficient samples under comparable workload distributions.
 
-### Bài E — concurrency và async
+### Exercise E — concurrency and async
 
-Cho nhiều thread gọi proxy; thay `ArrayList` bằng collector an toàn đa luồng và kiểm tra số sample không bị mất. Tiếp theo thử một method trả `CompletableFuture`: advice `around` đồng bộ chỉ đo tới thời điểm **trả về future**, chưa chắc đo tới khi future hoàn thành. Nếu yêu cầu đo toàn bộ tác vụ async, cần gắn completion callback riêng, đo từ lúc bắt đầu đến khi completion và chuyển tiếp nguyên trạng success/exception/cancellation theo contract.
+Have multiple threads call the proxy; replace `ArrayList` with a thread-safe collector and verify no samples are lost. Next, test a method returning `CompletableFuture`: synchronous `around` advice only measures up to **returning the future**, not until the future completes. When full async task duration is required, attach a dedicated completion callback, measure from start to completion, and forward success, exceptions, or cancellation untouched per contract.
 
-**Tiêu chí đạt:** không race condition, không rò trạng thái luồng, không tự thay exception completion hoặc thay đổi cách cancellation lan truyền.
+**Passing criteria:** no race conditions, no leaked thread state, and no altered completion exceptions or cancellation propagation.
 
-## 7. Kiểm thử đầy đủ về tính tương đương
+## 7. Comprehensive equivalence testing
 
-Bảng kiểm thử sau giúp chứng minh bộ đo không thay đổi lời gọi:
+The following test matrix helps verify that instrumentation does not alter calls:
 
-| Trường hợp | Hành vi khi gọi target trực tiếp | Hành vi sau khi áp advice | Sample |
+| Case | Direct target behavior | Behavior with advice applied | Sample |
 | --- | --- | --- | --- |
-| Trả đối tượng | Cùng reference được trả về | Giữ identity, không clone | success |
-| Trả `null` | `null` | Vẫn `null` | success |
-| Trả primitive | Giá trị chính xác | Vẫn đúng giá trị | success |
-| `void` bình thường | Không ném exception | Không ném exception | success |
-| Runtime exception | Exception đúng type/message/cause | Cùng exception gốc nếu cơ chế cho phép | failure |
-| Checked exception | Exception khai báo bởi method | Không bị đổi thành wrapper khác | failure |
-| Lời gọi lặp hoặc đồng thời | Một execution cho mỗi lần nghiệp vụ gọi | Advice và sample có số lần tương ứng | một sample/invocation |
-| Ném lỗi trong metric recorder | Nghiệp vụ không phụ thuộc metrics | Theo chính sách cô lập lỗi đo lường, không che kết quả | có thể bỏ sample |
-| Async return | Trả về task/future | Không làm đổi future; thời gian đến completion cần đo riêng | xác định scope |
+| Returns object | Same reference returned | Identity preserved, no cloning | success |
+| Returns `null` | `null` | Still `null` | success |
+| Returns primitive | Exact value | Same exact value | success |
+| Normal `void` | Throws nothing | Throws nothing | success |
+| Runtime exception | Exact type/message/cause | Same original exception if mechanism allows | failure |
+| Checked exception | Exception declared by method | Not replaced by another wrapper | failure |
+| Repeated or concurrent calls | One execution per business call | Advice and sample counts match | one sample/invocation |
+| Metric recorder throws | Business does not depend on metrics | Follows telemetry isolation policy; never masks result | sample may be dropped |
+| Async return | Returns task/future | Future untouched; time to completion measured separately | scoped explicitly |
 
-### 7.1. Điều gì có thể xác nhận bằng unit test?
+### 7.1. What can unit tests verify?
 
-- Dùng target giả có counter để xác nhận **mỗi intercepted invocation gọi target đúng một lần**.
-- Dùng tham chiếu object riêng để xác nhận return **identity**.
-- Dùng một exception instance riêng để assert `caught == expected`; kiểm cả checked và unchecked.
-- Xác nhận sample xuất hiện dù target ném exception; sample có đúng method name và outcome.
-- Dùng recorder cố ý ném lỗi để test chính sách cách ly telemetry.
-- Với thời lượng, kiểm ≥ 0 cho lời gọi ngắn và tránh assert một số nano/milli giây chính xác vì hệ điều hành, JIT và GC gây nhiễu.
+- Use a stub target with a counter to verify **each intercepted invocation calls the target exactly once**.
+- Use a dedicated object reference to verify return **identity**.
+- Use a distinct exception instance to assert `caught == expected`; test both checked and unchecked exceptions.
+- Verify a sample is emitted even when the target throws, with accurate method name and outcome.
+- Use a deliberately failing recorder to verify telemetry isolation policy.
+- For durations, assert `>= 0` on short calls and avoid asserting exact nanosecond/millisecond bounds due to OS, JIT, and GC jitter.
 
-### 7.2. Điều gì nên xác nhận bằng integration test?
+### 7.2. What should integration tests verify?
 
-- Aspect/weaver/proxy thực sự được cấu hình và pointcut match đúng nơi.
-- Gọi từ caller thực có đi qua interception boundary hay không.
-- Advice precedence đúng như ý định; thời gian được đo bao gồm/loại trừ các advice khác theo cấu hình.
-- Method có annotation, overload, generic bridge hoặc bytecode sinh bởi compiler có bị khớp ngoài phạm vi không.
-- Kết quả của class/JAR **sau weaving** đúng với artifact chạy thật.
-- Khi concurrency, sampling, export và logging hoạt động, không xuất hiện deadlock, recursion hay overhead vượt ngân sách.
+- Aspect/weaver/proxy is actually configured and the pointcut matches the intended targets.
+- Real callers actually traverse the interception boundary.
+- Advice precedence matches intent; measured time includes or excludes other advice as configured.
+- Annotated methods, overloads, generic bridges, or compiler-generated bytecode do not match unintentionally.
+- Behavior of **post-weaving** classes/JARs matches the deployed artifact.
+- Under concurrency, sampling, exporting, and logging, no deadlock, recursion, or budget-breaking overhead occurs.
 
-## 8. Những bẫy nâng cao
+## 8. Advanced pitfalls
 
-### 8.1. Đừng dùng `System.currentTimeMillis()` để so duration rất ngắn
+### 8.1. Do not use `System.currentTimeMillis()` for very short durations
 
-`currentTimeMillis()` là wall clock, thích hợp cho timestamp để đối chiếu lịch, còn `nanoTime()` thích hợp cho elapsed time. Nếu cần cả hai, ghi timestamp riêng và duration riêng. Không tính latency bằng timestamp gửi từ hai máy khác nhau khi đồng hồ chưa được đồng bộ hoặc độ chính xác clock không đủ.
+`currentTimeMillis()` is wall-clock time suited for calendar timestamps, whereas `nanoTime()` suits elapsed time. If both are needed, record timestamps and durations separately. Never compute latency by subtracting timestamps sent from two different machines without synchronized clocks and sufficient clock accuracy.
 
-### 8.2. Một lời gọi nhìn từ ngoài có thể tạo nhiều sample
+### 8.2. One external call can emit multiple samples
 
-Một request có thể đi qua nhiều method và join point; around advice khác cũng có thể ghi thời gian. Recursion, retries và nested calls không nhất thiết là lỗi. Để tổng hợp, dùng `traceId`/`spanId` hoặc invocation ID, và phân biệt **exclusive time** (chỉ phần tự chạy) với **inclusive time** (bao gồm lời gọi con). Bài tập cơ bản đo inclusive elapsed tại boundary đã chọn.
+One request may traverse multiple methods and join points; other around advice may also record durations. Recursion, retries, and nested calls are not necessarily errors. To aggregate, use `traceId`/`spanId` or invocation IDs, and distinguish **exclusive time** (self time) from **inclusive time** (including child calls). The basic exercise measures inclusive elapsed time at the selected boundary.
 
-### 8.3. Logging có thể gây lời gọi đệ quy
+### 8.3. Logging can trigger recursive calls
 
-Nếu pointcut bắt cả method ghi log, serializer, metric exporter hoặc `toString()` của đối tượng, advice đo thời gian có thể kích hoạt chính nó. Thu hẹp pointcut, loại trừ helper hoặc dùng reentrancy guard có scope rõ. Guard theo `ThreadLocal` phải giải phóng trong `finally`; nó không tự truyền qua async task.
+If a pointcut also matches loggers, serializers, metric exporters, or an object's `toString()`, timing advice can invoke itself recursively. Narrow the pointcut, exclude helpers, or use a clearly scoped reentrancy guard. A `ThreadLocal` guard must be cleared in `finally` and does not propagate automatically across async tasks.
 
-### 8.4. Đo thời gian không có nghĩa hệ thống ít overhead
+### 8.4. Measuring time does not mean zero overhead
 
-`System.nanoTime()` có chi phí, còn việc dựng chuỗi, lấy stack trace, ghi sync log hoặc export metrics có thể tốn hơn nhiều. Bản đo cũng có thể ảnh hưởng tốc độ ứng dụng. Cần đánh giá overhead với workload thật, sampling phù hợp, collector giới hạn dung lượng và nhãn cardinality thấp.
+`System.nanoTime()` itself has cost, while building strings, capturing stack traces, synchronous logging, or exporting metrics can cost far more. Measurement itself can slow down the application. Evaluate overhead under realistic workloads, proper sampling, bounded collectors, and low-cardinality labels.
 
-### 8.5. Ngoại lệ từ advice khác cũng nằm trong phạm vi đo tùy nesting
+### 8.5. Exceptions from inner advice also fall inside outer measurement depending on nesting
 
-Nếu một advice ở phía trong ném lỗi **trước khi target chạy**, timing advice ở ngoài vẫn ghi failure cho lời gọi vào chain, mặc dù thân nghiệp vụ chưa được thực hiện. Vì thế metric “execution latency” phải mô tả rõ đo **target body** hay **interception chain**. Kết quả còn phụ thuộc việc pointcut chọn `call`, `execution` hoặc lời gọi qua proxy.
+If an inner advice throws **before the target runs**, outer timing advice still records a failure for the chain entry even though the business body never executed. Thus an “execution latency” metric must specify whether it measures **target body** or **interception chain**. Results also depend on whether the pointcut selects `call`, `execution`, or proxy calls.
 
-### 8.6. Cẩn thận với `InterruptedException`, cancellation và thời hạn
+### 8.6. Be careful with `InterruptedException`, cancellation, and deadlines
 
-Không tự nuốt `InterruptedException`. Nếu advice cần bắt ngoại lệ để ghi outcome, hãy ném lại theo contract; nếu can thiệp vào interrupt status phải hiểu API đang dùng. Khi gặp `CancellationException` hoặc future bị cancel, không tự chuyển thành success. Bài đo thời gian không được vô tình làm thay đổi chính sách timeout/cancellation.
+Never swallow `InterruptedException`. If advice catches exceptions to record outcomes, rethrow according to contract; if touching interrupt status, understand the API in use. On `CancellationException` or canceled futures, never convert cancellation into success. Timing code must never inadvertently alter timeout or cancellation policies.
 
-### 8.7. Phân biệt giám sát với benchmarking
+### 8.7. Distinguish monitoring from benchmarking
 
-Một lần chạy đo được 120 ns không có nghĩa method luôn mất 120 ns. JIT warmup, tiered compilation, CPU scheduling, GC, cache, dead-code elimination và contention khiến microbenchmark rất dễ sai. Dùng công cụ benchmark chuyên dụng khi cần số liệu hiệu năng chính xác, và dùng observability trong hệ thống thực để theo dõi latency theo workload.
+One run measuring 120 ns does not mean the method always takes 120 ns. JIT warmup, tiered compilation, CPU scheduling, GC, caches, dead-code elimination, and contention make naive microbenchmarks misleading. Use dedicated benchmarking tools for accurate performance figures, and production observability to track latency across real workloads.
 
-## 9. Quy trình giải bài mẫu
+## 9. Sample problem-solving workflow
 
-1. **Viết contract của target** gồm return type, các ngoại lệ có thể ném, số lần gọi dự kiến và hành vi khi `null`.
-2. **Chọn join point rõ ràng**; không chọn wildcard toàn hệ thống từ đầu.
-3. **Đưa mốc bắt đầu vào trước khi chuyển tiếp**; không làm logging hoặc network I/O tốn kém ngay trước mốc nếu muốn đo phạm vi hợp lý.
-4. **Gọi `proceed` hoặc target đúng một lần**; chuyển tiếp toàn bộ tham số và giữ nguyên kết quả.
-5. **Đánh dấu outcome:** bình thường thì success, ném lỗi thì failure; không gán success trước khi target kết thúc.
-6. **Dùng `finally`** lấy thời lượng và ghi sample, nhưng tách lỗi metric recorder khỏi luồng nghiệp vụ khi được yêu cầu bảo toàn semantics.
-7. **Test cả success và failure**; đặc biệt assert identity của reference và exception.
-8. **Kiểm thử đúng AOP engine** trong build/runtime; không coi ví dụ proxy JDK là mô hình duy nhất.
-9. **Đọc số liệu đúng ngữ cảnh**: đồng bộ hay async, inclusive hay exclusive, có advice khác nằm trong phạm vi đo hay không.
+1. **Specify the target contract** including return type, throwable exceptions, expected call count, and `null` behavior.
+2. **Pick clear join points**; never start with a system-wide wildcard.
+3. **Capture the start timestamp right before forwarding**; avoid expensive logging or network I/O right before the timestamp if you want meaningful bounds.
+4. **Invoke `proceed` or the target exactly once**; forward all arguments and preserve results.
+5. **Track outcome:** normal return means success, exception means failure; never mark success before the target completes.
+6. **Use `finally`** to compute elapsed time and record the sample, isolating metric recorder errors from business flow when semantics preservation is required.
+7. **Test both success and failure**; specifically assert reference and exception identity.
+8. **Test on the actual AOP engine** in build/runtime; do not treat the JDK proxy example as the only model.
+9. **Interpret numbers in context**: synchronous vs. async, inclusive vs. exclusive, and whether other advice sit inside the measured span.
 
-## 10. Checklist tự đánh giá
+## 10. Self-assessment checklist
 
-- [ ] Đã mô tả đúng vấn đề: đo duration **và** không thay đổi return/exception.
-- [ ] Dùng `System.nanoTime()` như một nguồn elapsed time, lấy hiệu đúng hai mốc.
-- [ ] Advice/handler gọi target đúng một lần trong trường hợp thông thường.
-- [ ] Có `finally` để ghi sample trên cả return và throw.
-- [ ] Dùng outcome thành công/thất bại chính xác; không báo success khi target ném lỗi.
-- [ ] Không nuốt, đổi loại, sửa message, mất cause hoặc thay identity ngoại lệ đích.
-- [ ] Không tự biến `null` thành giá trị khác, không hỏng boxing/unboxing primitive.
-- [ ] Nếu dùng JDK reflection, đã unwrap `InvocationTargetException` đúng chỗ.
-- [ ] Recorder được xử lý theo chính sách không phá contract nghiệp vụ.
-- [ ] Phân biệt proxy interception với weaving tại `execution` và biết nơi lời gọi có thể bypass.
-- [ ] Đã chạy code Java 17, kiểm tra stdout và test các nhánh trả về, runtime/checked exception.
-- [ ] Đã định nghĩa phạm vi thời gian đo trong advice chain và khi trả asynchronous result.
-- [ ] Không đưa helper đo/log vào pointcut gây recursion; không tạo metrics có cardinality quá cao.
+- [ ] Clearly defined the goal: measure duration **and** leave returns/exceptions unchanged.
+- [ ] Used `System.nanoTime()` as an elapsed-time source, subtracting two readings properly.
+- [ ] Advice/handler invokes the target exactly once in normal cases.
+- [ ] Placed sample recording in `finally` for both return and throw paths.
+- [ ] Recorded success/failure outcomes accurately; never reported success when the target threw.
+- [ ] Did not swallow, retype, alter message, drop cause, or change identity of target exceptions.
+- [ ] Did not convert `null` into another value or break primitive boxing/unboxing.
+- [ ] When using JDK reflection, unwrapped `InvocationTargetException` at the right place.
+- [ ] Handled recorder failures per a policy that preserves business contracts.
+- [ ] Distinguished proxy interception from `execution` weaving and know where calls can bypass.
+- [ ] Ran Java 17 code, checked stdout, and tested return, runtime exception, and checked exception branches.
+- [ ] Defined the measurement scope within advice chains and for asynchronous returns.
+- [ ] Excluded timing/logging helpers from the pointcut to prevent recursion; avoided high-cardinality metrics.
 
-**Tiêu chuẩn của một timing aspect đúng:** với mọi input và mọi nhánh thực thi được hỗ trợ, nếu bỏ phần ghi nhận sample đi thì caller vẫn nhận **cùng giá trị hoặc cùng ngoại lệ**, và mục tiêu không chạy thêm lần nào do việc đo thời gian.
+**Criterion for a correct timing aspect:** for every supported input and execution branch, if sample recording were removed, the caller would still receive **the exact same value or exact same exception**, and the target would never execute extra times because of timing.

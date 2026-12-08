@@ -1,43 +1,43 @@
 # Browser authentication
 
-## Mục tiêu bài học
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích trình duyệt tham gia vào quá trình xác thực như thế nào và phân biệt authentication với authorization.
-- So sánh session cookie, HTTP authentication, bearer token, OAuth 2.0/OpenID Connect và passkey/WebAuthn.
-- Chọn cách giữ trạng thái đăng nhập phù hợp với kiến trúc website, SPA hoặc Backend for Frontend (BFF).
-- Bảo vệ luồng đăng nhập, callback, refresh, logout và các request sử dụng credential.
-- Nhận diện tác động của XSS, CSRF, CORS, SameSite và chính sách cookie bên thứ ba đến xác thực.
-- Kiểm thử trạng thái xác thực bằng DevTools và xây dựng checklist bảo mật cho ứng dụng web.
+- Explain how the browser participates in the authentication process and distinguish authentication from authorization.
+- Compare session cookies, HTTP authentication, bearer tokens, OAuth 2.0/OpenID Connect, and passkeys/WebAuthn.
+- Choose a method for maintaining login state suitable for a website, SPA, or Backend for Frontend (BFF) architecture.
+- Protect login, callback, refresh, logout flows, and requests using credentials.
+- Identify the impact of XSS, CSRF, CORS, SameSite, and third-party cookie policies on authentication.
+- Test authentication state using DevTools and build a security checklist for web applications.
 
-## 1. Browser authentication là gì?
+## 1. What is browser authentication?
 
-Browser authentication là quá trình ứng dụng web xác minh người đang sử dụng trình duyệt là ai và duy trì trạng thái đã đăng nhập qua các request hoặc lần điều hướng. Trình duyệt cung cấp giao diện nhập thông tin, quản lý cookie, lưu một số credential, thực hiện WebAuthn và gửi request đến máy chủ. Quyết định xác thực cuối cùng phải được kiểm tra ở thành phần server có thẩm quyền.
+Browser authentication is the process by which a web application verifies who the person using the browser is and maintains the logged-in state across requests or navigations. The browser provides the credential input UI, manages cookies, stores certain credentials, performs WebAuthn, and sends requests to the server. The final authentication decision must be verified on an authoritative server component.
 
-Một trang web có thể hiển thị tên người dùng hoặc ẩn nút đăng nhập, nhưng những thay đổi giao diện đó không chứng minh request tiếp theo được phép. Người dùng có thể sửa JavaScript, gọi API trực tiếp hoặc thay đổi dữ liệu trong trình duyệt. Server phải kiểm tra credential và trạng thái session trên mọi request cần bảo vệ.
+A web page can display a username or hide a login button, but those UI changes do not prove that the next request is allowed. Users can modify JavaScript, call APIs directly, or alter data in the browser. The server must verify credentials and session state on every protected request.
 
-Hai khái niệm cần phân biệt:
+Two concepts to distinguish:
 
-- **Authentication (xác thực):** xác minh danh tính của người dùng hoặc client. Ví dụ: người đăng nhập chứng minh quyền kiểm soát tài khoản bằng mật khẩu và passkey.
-- **Authorization (ủy quyền):** quyết định danh tính đó được phép thực hiện hành động nào trên tài nguyên nào. Ví dụ: người dùng đã đăng nhập chỉ được xem hồ sơ của chính họ hoặc các tài liệu thuộc tenant của họ.
+- **Authentication:** verifying the identity of a user or client. For example, a logging-in user proves control of an account with a password and a passkey.
+- **Authorization:** deciding which actions that identity is allowed to perform on which resources. For example, a logged-in user is only allowed to view their own profile or documents belonging to their tenant.
 
-Đăng nhập thành công không đồng nghĩa có quyền quản trị. Một session hợp lệ chỉ xác nhận danh tính và trạng thái phiên; mỗi API vẫn cần kiểm tra quyền theo resource, action và tenant.
+Successful login does not imply administrative privileges. A valid session only confirms identity and session state; each API still needs to enforce authorization checks by resource, action, and tenant.
 
-## 2. Các thành phần trong mô hình xác thực
+## 2. Components in the authentication model
 
-Một ứng dụng web thường có các thành phần sau:
+A web application typically has the following components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| Browser UI | Thu thập thông tin đăng nhập, hiển thị trạng thái và khởi tạo thao tác xác thực. |
-| Browser credential store | Có thể lưu password đã lưu, passkey hoặc thông tin đăng nhập do người dùng cho phép trình duyệt quản lý. |
-| Frontend JavaScript | Gọi endpoint đăng nhập, xử lý callback, cập nhật giao diện và gọi API. Code này chạy trong origin của ứng dụng nên có thể bị ảnh hưởng bởi XSS. |
-| Authentication server / Identity Provider (IdP) | Xác minh password, passkey, MFA hoặc credential liên kết; phát hành kết quả xác thực. |
-| Session/token service | Duy trì session hoặc phát hành/kiểm tra token. |
-| Application API | Xác minh session/token và kiểm tra quyền trước khi trả dữ liệu hoặc thực hiện thay đổi. |
+| Browser UI | Collects login credentials, displays status, and initiates authentication actions. |
+| Browser credential store | May store saved passwords, passkeys, or login credentials that the user allows the browser to manage. |
+| Frontend JavaScript | Calls login endpoints, handles callbacks, updates the UI, and calls APIs. This code runs in the application's origin and can therefore be affected by XSS. |
+| Authentication server / Identity Provider (IdP) | Verifies passwords, passkeys, MFA, or federated credentials; issues authentication results. |
+| Session/token service | Maintains sessions or issues/verifies tokens. |
+| Application API | Verifies sessions/tokens and checks permissions before returning data or performing changes. |
 
-Luồng tổng quát:
+General flow:
 
 ```mermaid
 sequenceDiagram
@@ -45,26 +45,26 @@ sequenceDiagram
   participant B as Browser
   participant A as Auth server / IdP
   participant API as Application API
-  U->>B: Nhập credential hoặc dùng passkey
-  B->>A: Gửi yêu cầu xác thực
-  A->>A: Xác minh credential và chính sách
-  A-->>B: Kết quả đăng nhập / authorization code
-  B->>A: Hoàn tất callback hoặc tạo session
-  A-->>B: Session cookie hoặc kết quả token
-  B->>API: Request kèm credential
-  API->>API: Xác minh session/token và quyền
-  API-->>B: Dữ liệu được phép truy cập
+  U->>B: Enter credentials or use passkey
+  B->>A: Send authentication request
+  A->>A: Verify credentials and policy
+  A-->>B: Login result / authorization code
+  B->>A: Complete callback or create session
+  A-->>B: Session cookie or token result
+  B->>API: Request with credentials
+  API->>API: Verify session/token and permissions
+  API-->>B: Authorized data
 ```
 
-Đây là sơ đồ khái quát. Trong kiến trúc BFF, trình duyệt thường chỉ nhận session cookie của ứng dụng; BFF giữ access token/refresh token ở phía server. Trong SPA thuần, JavaScript có thể trực tiếp nhận access token và gửi nó trong `Authorization` header. Hai cách có bề mặt tấn công và yêu cầu vận hành khác nhau.
+This is a high-level diagram. In a BFF architecture, the browser typically receives only the application's session cookie; the BFF keeps access tokens/refresh tokens on the server side. In a pure SPA, JavaScript may directly receive the access token and send it in the `Authorization` header. The two approaches have different attack surfaces and operational requirements.
 
-## 3. Session cookie: mô hình phổ biến cho website
+## 3. Session cookie: the common model for websites
 
-### 3.1. Session hoạt động như thế nào?
+### 3.1. How does a session work?
 
-Trong mô hình session truyền thống, server tạo một session ngẫu nhiên sau khi xác thực thành công. Trình duyệt giữ session identifier trong cookie và gửi cookie trong các request phù hợp. Server dùng identifier đó để tra cứu trạng thái session ở kho lưu trữ phía server.
+In the traditional session model, the server creates a random session after successful authentication. The browser holds the session identifier in a cookie and sends the cookie on matching requests. The server uses that identifier to look up the session state in server-side storage.
 
-Ví dụ response đăng nhập:
+Example login response:
 
 ```http
 HTTP/1.1 200 OK
@@ -73,51 +73,51 @@ Cache-Control: no-store
 Content-Type: application/json
 ```
 
-Giá trị cookie nên là một identifier ngẫu nhiên khó đoán, không chứa trực tiếp password, role, dữ liệu cá nhân hoặc thông tin session có thể giải mã mà không cần server. Server giữ thông tin như user ID, thời điểm tạo, thời điểm hết hạn, trạng thái thu hồi và các thuộc tính cần thiết.
+The cookie value should be an unpredictable random identifier that does not directly contain passwords, roles, personal data, or session information that can be decoded without the server. The server holds information such as user ID, creation time, expiration time, revocation status, and required attributes.
 
-Khi browser gọi API cùng origin, cookie được gửi theo quy tắc cookie. Server tra cứu session, kiểm tra session còn hiệu lực, rồi xác định principal để áp dụng authorization.
+When the browser calls a same-origin API, the cookie is sent according to cookie rules. The server looks up the session, checks whether the session is still valid, and then identifies the principal to apply authorization.
 
-### 3.2. Thuộc tính cookie bảo mật
+### 3.2. Security cookie attributes
 
-| Thuộc tính | Tác dụng |
+| Attribute | Effect |
 | --- | --- |
-| `Secure` | Chỉ gửi cookie qua kết nối an toàn như HTTPS. Production nên dùng HTTPS cho toàn bộ site. |
-| `HttpOnly` | Ngăn JavaScript đọc cookie qua `document.cookie`. XSS vẫn có thể gửi request cùng origin bằng cookie tự động được đính kèm, nhưng không thể đọc trực tiếp giá trị cookie này. |
-| `SameSite=Strict` | Hạn chế gửi cookie trong các ngữ cảnh cross-site; có thể ảnh hưởng một số luồng điều hướng từ website ngoài. |
-| `SameSite=Lax` | Cho phép cookie trong một số điều hướng top-level an toàn, đồng thời hạn chế nhiều request cross-site khác. Đây là lựa chọn thường gặp cho session cookie. |
-| `SameSite=None` | Cho phép gửi trong ngữ cảnh cross-site nếu cookie có `Secure`; vẫn chịu chính sách chặn/phân vùng cookie bên thứ ba của trình duyệt. |
-| `Path` | Giới hạn đường dẫn request được gửi cookie. `Path` không phải ranh giới bảo mật mạnh giữa các ứng dụng cùng host. |
-| `Domain` | Mở rộng phạm vi cookie đến domain và các subdomain phù hợp. Bỏ `Domain` để tạo host-only cookie nếu không cần chia sẻ. |
-| `Max-Age` / `Expires` | Xác định thời hạn cookie ở browser. Session phía server vẫn cần thời hạn và quy tắc thu hồi riêng. |
+| `Secure` | Sends the cookie only over secure connections such as HTTPS. Production should use HTTPS for the entire site. |
+| `HttpOnly` | Prevents JavaScript from reading the cookie via `document.cookie`. XSS can still send same-origin requests using the automatically attached cookie, but cannot directly read this cookie's value. |
+| `SameSite=Strict` | Restricts sending the cookie in cross-site contexts; may affect some navigation flows from external websites. |
+| `SameSite=Lax` | Allows the cookie in certain safe top-level navigations while restricting many other cross-site requests. This is a common choice for session cookies. |
+| `SameSite=None` | Allows sending in cross-site contexts if the cookie has `Secure`; still subject to browser third-party cookie blocking/partitioning policies. |
+| `Path` | Restricts the request paths to which the cookie is sent. `Path` is not a strong security boundary between applications on the same host. |
+| `Domain` | Expands cookie scope to the domain and matching subdomains. Omit `Domain` to create a host-only cookie if sharing is not needed. |
+| `Max-Age` / `Expires` | Defines the cookie lifetime in the browser. The server-side session still needs its own expiration and revocation rules. |
 
-Với session cookie của ứng dụng chỉ chạy trên một host, có thể dùng tiền tố `__Host-`:
+For a session cookie of an application running on a single host, the `__Host-` prefix can be used:
 
 ```http
 Set-Cookie: __Host-session=opaque-random-id; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Cookie `__Host-` phải được đặt từ secure origin, có `Path=/` và không được có thuộc tính `Domain`. Quy tắc này giúp ngăn subdomain tạo cookie cùng tên có phạm vi rộng hơn. Nếu ứng dụng cần cookie dùng chung nhiều subdomain, phải chọn thiết kế khác và đánh giá rủi ro của phạm vi domain rộng.
+A `__Host-` cookie must be set from a secure origin, have `Path=/`, and must not have a `Domain` attribute. This rule helps prevent subdomains from setting a cookie with the same name and a broader scope. If the application needs a cookie shared across multiple subdomains, a different design must be chosen and the risks of a broad domain scope must be evaluated.
 
-### 3.3. Quản lý vòng đời session
+### 3.3. Session lifecycle management
 
-Server cần quản lý session theo các quy tắc rõ ràng:
+The server needs to manage sessions according to clear rules:
 
-- Tạo session ID mới sau khi đăng nhập thành công; không nâng cấp một session ID do người dùng kiểm soát từ trạng thái anonymous sang authenticated.
-- Xoay session ID sau khi đăng nhập, đổi mật khẩu hoặc thay đổi mức đặc quyền quan trọng để giảm session fixation.
-- Áp dụng cả idle timeout và absolute lifetime theo mức độ nhạy cảm của ứng dụng.
-- Thu hồi session khi logout, reset mật khẩu, phát hiện rủi ro hoặc quản trị viên khóa tài khoản theo chính sách.
-- Giới hạn số session đồng thời nếu nghiệp vụ yêu cầu và cung cấp cách xem/thu hồi thiết bị đã đăng nhập.
-- Không ghi session ID hoặc cookie nguyên vẹn vào log, analytics hay báo cáo lỗi.
+- Generate a new session ID after successful login; do not upgrade a user-controlled session ID from an anonymous state to an authenticated state.
+- Rotate the session ID after login, password change, or significant privilege changes to reduce session fixation.
+- Apply both idle timeout and absolute lifetime based on the application's sensitivity.
+- Revoke sessions upon logout, password reset, risk detection, or administrative account lockout per policy.
+- Limit concurrent sessions if business requirements dictate, and provide a way to view/revoke logged-in devices.
+- Do not log session IDs or intact cookies in logs, analytics, or error reports.
 
-Xóa cookie trên browser không tự thu hồi session ở server. Ngược lại, thu hồi session ở server khiến cookie cũ không còn hợp lệ dù cookie vẫn tồn tại trong trình duyệt. Logout cần thực hiện cả hai phần.
+Deleting the cookie in the browser does not automatically revoke the session on the server. Conversely, revoking the session on the server invalidates the old cookie even if it still exists in the browser. Logout needs to perform both actions.
 
-### 3.4. Password login và biểu mẫu đăng nhập
+### 3.4. Password login and login forms
 
-Biểu mẫu đăng nhập nên gửi password qua HTTPS bằng phương thức POST. Dùng autocomplete semantic để password manager và trình duyệt nhận biết đúng trường:
+Login forms should submit passwords over HTTPS using the POST method. Use semantic autocomplete so password managers and browsers recognize the fields accurately:
 
 ```html
 <form method="post" action="/login">
-  <label for="username">Email hoặc tên đăng nhập</label>
+  <label for="username">Email or username</label>
   <input
     id="username"
     name="username"
@@ -126,7 +126,7 @@ Biểu mẫu đăng nhập nên gửi password qua HTTPS bằng phương thức 
     required
   >
 
-  <label for="password">Mật khẩu</label>
+  <label for="password">Password</label>
   <input
     id="password"
     name="password"
@@ -135,27 +135,27 @@ Biểu mẫu đăng nhập nên gửi password qua HTTPS bằng phương thức 
     required
   >
 
-  <button type="submit">Đăng nhập</button>
+  <button type="submit">Log in</button>
 </form>
 ```
 
-Với biểu mẫu đổi hoặc tạo password mới, dùng `autocomplete="new-password"`. Không vô hiệu hóa password manager hoặc paste chỉ để ép người dùng nhập thủ công; các biện pháp đó thường làm giảm khả năng dùng password mạnh và unique.
+For password change or creation forms, use `autocomplete="new-password"`. Do not disable password managers or pasting just to force users to type manually; those measures often reduce the ability to use strong and unique passwords.
 
-Server phải xử lý password an toàn: lưu password dưới dạng hash chậm chuyên dụng như Argon2id (hoặc thuật toán phù hợp theo nền tảng), dùng salt riêng cho từng password và cấu hình chi phí phù hợp. Không mã hóa reversible hoặc lưu plaintext. Không ghi password vào log, trace, analytics hay thông báo lỗi. Áp dụng rate limit và phát hiện credential stuffing; thông báo lỗi đăng nhập nên tránh tiết lộ tài khoản có tồn tại hay không. Quy trình reset password cần token ngẫu nhiên, thời hạn ngắn, dùng một lần và thu hồi các session theo policy sau khi reset. Biểu mẫu đăng nhập cũng cần được đánh giá login CSRF: attacker có thể khiến nạn nhân đăng nhập vào tài khoản do attacker kiểm soát, làm nạn nhân vô tình nhập dữ liệu vào tài khoản đó. Dùng token giao dịch/pre-auth session và kiểm tra `Origin` hoặc Fetch Metadata theo policy phù hợp.
+The server must handle passwords securely: store passwords as a dedicated slow hash such as Argon2id (or an appropriate algorithm per platform), using a unique salt per password and appropriate cost parameters. Do not use reversible encryption or store plaintext. Do not log passwords in logs, traces, analytics, or error messages. Apply rate limiting and credential stuffing detection; login error messages should avoid revealing whether an account exists. Password reset workflows require random, short-lived, single-use tokens and must revoke sessions per policy after a reset. Login forms also need to be evaluated for login CSRF: an attacker can force a victim to log into an attacker-controlled account, causing the victim to inadvertently enter data into that account. Use transaction tokens/pre-auth sessions and validate `Origin` or Fetch Metadata according to an appropriate policy.
 
-Trình duyệt có thể lưu và tự điền password, nhưng việc tự điền không thay thế xác thực ở server. Ứng dụng cũng không nên tự đọc password đã lưu từ password manager hoặc đưa password vào Web Storage để duy trì trạng thái đăng nhập.
+The browser can save and autofill passwords, but autofill does not replace server-side authentication. The application also should not read saved passwords from the password manager on its own or put passwords into Web Storage to maintain login state.
 
-### 3.5. Cookie và Fetch credentials mode
+### 3.5. Cookies and Fetch credentials mode
 
-Fetch API có thuộc tính `credentials` điều khiển việc gửi credential như cookie trong request và xử lý `Set-Cookie` ở response:
+The Fetch API has a `credentials` property that controls sending credentials such as cookies in requests and handling `Set-Cookie` in responses:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 | --- | --- |
-| `omit` | Không gửi credential và không xử lý credential từ response theo request này. |
-| `same-origin` | Chỉ gửi credential cho request cùng origin. Đây là mặc định của Fetch API. |
-| `include` | Cho phép gửi credential cả khi request cross-origin; cookie vẫn chịu `SameSite`, Secure, third-party cookie blocking và storage partitioning. |
+| `omit` | Do not send credentials and do not process credentials from the response for this request. |
+| `same-origin` | Only send credentials for same-origin requests. This is the Fetch API default. |
+| `include` | Allows sending credentials even on cross-origin requests; cookies remain subject to `SameSite`, Secure, third-party cookie blocking, and storage partitioning. |
 
-Ví dụ request cross-origin có cookie:
+Example cross-origin request with cookies:
 
 ```js
 const response = await fetch("https://api.example.net/me", {
@@ -163,35 +163,35 @@ const response = await fetch("https://api.example.net/me", {
 });
 ```
 
-API phải cấu hình CORS với `Access-Control-Allow-Credentials: true` và `Access-Control-Allow-Origin` là origin cụ thể; không thể dùng wildcard `*` cho response có credential. Với XHR, cơ chế tương ứng là `withCredentials = true`. Những cấu hình này chỉ điều khiển credential và quyền đọc response của browser; server vẫn cần xác minh session, authorization và CSRF.
+The API must configure CORS with `Access-Control-Allow-Credentials: true` and `Access-Control-Allow-Origin` set to a specific origin; the wildcard `*` cannot be used for responses with credentials. With XHR, the corresponding mechanism is `withCredentials = true`. These configurations only control credentials and the browser's response-reading permissions; the server still needs to verify the session, authorization, and CSRF.
 
 ## 4. HTTP authentication
 
-HTTP định nghĩa các cơ chế xác thực như Basic và Digest. Với HTTP Basic, server trả challenge `WWW-Authenticate`; browser có thể hiển thị hộp thoại yêu cầu username/password và gửi credential trong header `Authorization` ở request tiếp theo.
+HTTP defines authentication mechanisms such as Basic and Digest. With HTTP Basic, the server returns a `WWW-Authenticate` challenge; the browser may display a dialog prompting for username/password and send credentials in the `Authorization` header on subsequent requests.
 
-Ví dụ challenge:
+Example challenge:
 
 ```http
 HTTP/1.1 401 Unauthorized
 WWW-Authenticate: Basic realm="Internal tools"
 ```
 
-Request sau đó có dạng:
+The subsequent request looks like:
 
 ```http
 GET /reports HTTP/1.1
 Authorization: Basic dXNlcjpwYXNzd29yZA==
 ```
 
-Giá trị Basic chỉ là Base64 của chuỗi `username:password`, không phải mã hóa. Phải dùng HTTPS để bảo vệ credential trên đường truyền. Basic authentication còn có nhược điểm về trải nghiệm đăng xuất, quản lý credential và tích hợp MFA; không nên tự xem nó là session management hoàn chỉnh.
+The Basic value is simply Base64 of the `username:password` string, not encryption. HTTPS must be used to protect credentials in transit. Basic authentication also has drawbacks regarding logout experience, credential management, and MFA integration; it should not be treated on its own as complete session management.
 
-Digest authentication tránh gửi password dạng Basic nhưng có giới hạn tương thích và không thay thế các hệ thống xác thực hiện đại. Với ứng dụng web mới, session cookie, OIDC hoặc passkey thường phù hợp hơn. Không triển khai cơ chế HTTP authentication mà không đánh giá hành vi cache credential và khả năng logout của browser mục tiêu.
+Digest authentication avoids sending passwords in Basic form but has compatibility limitations and does not replace modern authentication systems. For new web applications, session cookies, OIDC, or passkeys are generally more suitable. Do not deploy an HTTP authentication mechanism without evaluating credential caching behavior and logout capabilities of target browsers.
 
 ## 5. Token-based authentication
 
 ### 5.1. Bearer token
 
-Với bearer token, ai sở hữu token có thể sử dụng token theo quyền và thời hạn được cấp. SPA có thể gửi access token qua header:
+With a bearer token, anyone possessing the token can use it according to the granted permissions and lifetime. An SPA can send an access token via header:
 
 ```js
 const response = await fetch("https://api.example.com/me", {
@@ -201,107 +201,107 @@ const response = await fetch("https://api.example.com/me", {
 });
 ```
 
-Server phải xác minh chữ ký hoặc tra cứu token theo cơ chế đã chọn, kiểm tra issuer/audience, thời hạn, scope/permission và trạng thái thu hồi nếu hệ thống hỗ trợ. Không chấp nhận token chỉ vì payload trông giống JSON hợp lệ.
+The server must verify the signature or look up the token according to the chosen mechanism, checking issuer/audience, expiration, scope/permission, and revocation status if supported by the system. Do not accept a token merely because its payload looks like valid JSON.
 
-Với request cross-origin, `Authorization` là header không thuộc nhóm CORS-safelisted. Browser thường gửi preflight `OPTIONS`; API cần cho phép origin và header phù hợp qua CORS. CORS chỉ quyết định JavaScript có được đọc response hay không, không thay thế xác thực token hoặc authorization.
+For cross-origin requests, `Authorization` is not a CORS-safelisted header. The browser typically sends an `OPTIONS` preflight; the API needs to allow the appropriate origin and header via CORS. CORS only determines whether JavaScript is allowed to read the response; it does not replace token verification or authorization.
 
-### 5.2. JWT không phải dữ liệu bí mật
+### 5.2. JWT is not secret data
 
-JWT thường có dạng ba phần được mã hóa Base64URL: header, payload và signature. Trong JWT ký số phổ biến, payload có thể được đọc bởi người sở hữu token. Không đặt password, secret hoặc dữ liệu cá nhân không cần thiết vào claim. Chữ ký giúp phát hiện token bị sửa; nó không mã hóa payload.
+A JWT typically has three Base64URL-encoded parts: header, payload, and signature. In a standard signed JWT, the payload can be read by anyone holding the token. Do not place passwords, secrets, or unnecessary personal data in claims. A signature helps detect token tampering; it does not encrypt the payload.
 
-Khi xác minh JWT, server cần kiểm tra thuật toán được phép, chữ ký, `iss`, `aud`, `exp`, `nbf` nếu có, và các claim cần thiết theo policy. Không chọn thuật toán dựa trên giá trị do token không tin cậy cung cấp mà không có allowlist. Với JWT chứa quyền, cần tính đến thời gian quyền bị thu hồi và thời hạn token; token tự chứa thường khó thu hồi tức thời nếu không có denylist, introspection hoặc thời hạn ngắn.
+When verifying a JWT, the server needs to check the allowed algorithm, signature, `iss`, `aud`, `exp`, `nbf` if present, and required claims per policy. Do not select an algorithm based on a value provided by an untrusted token without an allowlist. For JWTs containing permissions, consider the time until permission revocation takes effect and the token lifetime; self-contained tokens are generally hard to revoke immediately without a denylist, introspection, or short lifetimes.
 
-### 5.3. Lưu token ở đâu?
+### 5.3. Where to store tokens?
 
-Không có vị trí lưu token nào miễn nhiễm với XSS. Cần chọn kiến trúc dựa trên khả năng và hậu quả khi JavaScript của origin bị thực thi trái phép.
+No token storage location is immune to XSS. Choose an architecture based on the likelihood and consequences of unauthorized JavaScript execution in the origin.
 
-| Cách lưu | Đặc điểm và rủi ro |
+| Storage method | Characteristics and risks |
 | --- | --- |
-| JavaScript memory | Token biến mất khi context bị hủy/reload, giảm thời gian tồn tại lâu dài. XSS đang chạy vẫn có thể đọc token hoặc gọi API thay người dùng. |
-| `localStorage` | Dễ dùng và tồn tại qua lần tải lại, nhưng mọi JavaScript cùng origin có thể đọc; token có thể tồn tại lâu trên thiết bị dùng chung. Không nên lưu refresh token dài hạn ở đây. |
-| `sessionStorage` | Thường gắn với tab/browsing context và bị xóa khi context kết thúc; JavaScript cùng origin vẫn đọc được. Không bảo vệ khỏi XSS. |
-| IndexedDB | Hỗ trợ dữ liệu có cấu trúc và bất đồng bộ, nhưng cùng origin JavaScript có thể truy cập; không phải kho bí mật chống XSS. |
-| HttpOnly cookie | JavaScript không đọc được giá trị cookie, nhưng browser tự gửi cookie theo phạm vi và chính sách. Cần chống CSRF và quản lý session phía server. |
-| BFF giữ token phía server | Browser giữ session cookie của BFF; access/refresh token được lưu phía server. Giảm khả năng JavaScript lấy token OAuth, nhưng vẫn cần chống XSS và CSRF vì XSS có thể gọi BFF bằng session của người dùng. |
+| JavaScript memory | The token disappears when the context is destroyed/reloaded, reducing long-term persistence. Running XSS can still read the token or call APIs on behalf of the user. |
+| `localStorage` | Easy to use and persists across reloads, but any same-origin JavaScript can read it; tokens can persist long-term on shared devices. Long-lived refresh tokens should not be stored here. |
+| `sessionStorage` | Typically bound to the tab/browsing context and cleared when the context ends; same-origin JavaScript can still read it. Does not protect against XSS. |
+| IndexedDB | Supports structured data and asynchronous access, but same-origin JavaScript can access it; not an XSS-proof secret vault. |
+| HttpOnly cookie | JavaScript cannot read the cookie value, but the browser automatically sends the cookie according to scope and policy. Requires CSRF protection and server-side session management. |
+| BFF holding tokens server-side | The browser holds a BFF session cookie; access/refresh tokens are stored on the server side. Reduces the ability of JavaScript to extract OAuth tokens, but still requires XSS and CSRF defenses because XSS can call the BFF using the user's session. |
 
-Nếu dùng SPA trực tiếp với OAuth token, thường nên giữ access token trong memory và dùng refresh token rotation hoặc cơ chế sender-constrained phù hợp theo hướng dẫn của IdP. Nếu sản phẩm có backend, mô hình BFF thường giảm lượng credential có thể truy cập từ JavaScript. Không lưu secret client hoặc private key dài hạn trong bundle frontend; mọi người dùng có thể tải và phân tích bundle.
+If using an SPA directly with OAuth tokens, it is generally best to keep the access token in memory and use refresh token rotation or an appropriate sender-constrained mechanism per the IdP's guidance. If the product has a backend, the BFF pattern generally reduces the credentials accessible from JavaScript. Do not store client secrets or long-lived private keys in the frontend bundle; any user can download and analyze the bundle.
 
-## 6. OAuth 2.0 và OpenID Connect trong trình duyệt
+## 6. OAuth 2.0 and OpenID Connect in the browser
 
-OAuth 2.0 là framework ủy quyền truy cập tài nguyên. OpenID Connect (OIDC) bổ sung lớp xác thực danh tính dựa trên OAuth 2.0 và cung cấp ID Token. Vì vậy, khi ứng dụng cần đăng nhập người dùng qua một Identity Provider, OIDC thường là giao thức phù hợp.
+OAuth 2.0 is a resource access authorization framework. OpenID Connect (OIDC) adds an identity authentication layer on top of OAuth 2.0 and provides an ID Token. Therefore, when an application needs to authenticate users via an Identity Provider, OIDC is typically the appropriate protocol.
 
-### 6.1. Authorization Code Flow với PKCE
+### 6.1. Authorization Code Flow with PKCE
 
-Đối với ứng dụng browser public client, luồng thường được khuyến nghị là Authorization Code Flow với PKCE. SPA không thể giữ client secret an toàn vì mã chạy ở thiết bị người dùng.
+For browser public client applications, the commonly recommended flow is Authorization Code Flow with PKCE. An SPA cannot keep a client secret secure because the code runs on the user's device.
 
-Các bước khái quát:
+High-level steps:
 
-1. SPA hoặc BFF transaction manager tạo `state`, `nonce` (khi dùng OIDC) và cặp PKCE `code_verifier`/`code_challenge` bằng bộ sinh số ngẫu nhiên mật mã, rồi ràng buộc chúng với giao dịch đăng nhập đang chờ.
-2. Browser chuyển hướng người dùng đến authorization endpoint của IdP, gửi `client_id`, `redirect_uri`, `response_type=code`, `scope`, `state`, `nonce` và `code_challenge`.
-3. Người dùng xác thực với IdP và cấp quyền theo yêu cầu.
-4. IdP chuyển hướng về `redirect_uri` đã đăng ký cùng authorization code và `state`.
-5. Ứng dụng so sánh `state` với giá trị đã lưu cho giao dịch đăng nhập; nếu không khớp thì dừng luồng.
-6. Client/BFF đổi code tại token endpoint cùng `code_verifier`; IdP xác minh PKCE.
-7. Với OIDC, ứng dụng xác minh ID Token, bao gồm chữ ký, issuer, audience, thời hạn, nonce và các kiểm tra liên quan.
-8. Ứng dụng tạo session cục bộ hoặc duy trì token theo kiến trúc đã chọn.
+1. The SPA or BFF transaction manager generates `state`, `nonce` (when using OIDC), and a PKCE `code_verifier`/`code_challenge` pair using a cryptographic random number generator, then binds them to the pending login transaction.
+2. The browser redirects the user to the IdP's authorization endpoint, sending `client_id`, `redirect_uri`, `response_type=code`, `scope`, `state`, `nonce`, and `code_challenge`.
+3. The user authenticates with the IdP and grants the requested permissions.
+4. The IdP redirects back to the registered `redirect_uri` with the authorization code and `state`.
+5. The application compares `state` with the value stored for the login transaction; if it does not match, abort the flow.
+6. The client/BFF exchanges the code at the token endpoint along with `code_verifier`; the IdP verifies PKCE.
+7. For OIDC, the application verifies the ID Token, including signature, issuer, audience, expiration, nonce, and related checks.
+8. The application creates a local session or maintains tokens according to the chosen architecture.
 
 ```mermaid
 sequenceDiagram
   participant B as Browser / App
   participant I as Identity Provider
   participant R as Application / BFF
-  B->>B: Tạo state, nonce, code_verifier
+  B->>B: Generate state, nonce, code_verifier
   B->>I: Authorization request + code_challenge
-  I->>I: Xác thực người dùng
-  I-->>B: Redirect với code + state
-  B->>B: Kiểm tra state
-  B->>R: Gửi code / callback
+  I->>I: Authenticate user
+  I-->>B: Redirect with code + state
+  B->>B: Verify state
+  B->>R: Send code / callback
   R->>I: Token request + code_verifier
   I-->>R: ID token / access token
-  R->>R: Xác minh token và tạo session
+  R->>R: Verify token and create session
   R-->>B: Session cookie
 ```
 
-`state`, `nonce` và PKCE giải quyết các rủi ro khác nhau:
+`state`, `nonce`, and PKCE address different risks:
 
-- `state` gắn callback với giao dịch đăng nhập do browser khởi tạo, giúp chống login CSRF và một số kiểu response injection.
-- `nonce` liên kết ID Token với yêu cầu OIDC ban đầu, giúp phát hiện token bị phát lại hoặc đưa nhầm vào phiên.
-- PKCE ràng buộc authorization code với client đã khởi tạo giao dịch, giảm nguy cơ code bị chặn rồi đổi ở client khác.
+- `state` binds the callback to the login transaction initiated by the browser, helping prevent login CSRF and certain types of response injection.
+- `nonce` binds the ID Token to the original OIDC request, helping detect replayed tokens or tokens injected into the wrong session.
+- PKCE binds the authorization code to the client that initiated the transaction, reducing the risk of an intercepted code being exchanged by another client.
 
-Các giá trị cần được tạo bằng cryptographic random generator, gắn với đúng giao dịch, hết hạn và chỉ dùng một lần. Không dùng `Math.random()` để tạo state, nonce, verifier hoặc session identifier.
+These values must be generated with a cryptographic random generator, bound to the specific transaction, expired appropriately, and used only once. Do not use `Math.random()` to generate state, nonce, verifiers, or session identifiers.
 
-### 6.2. Redirect URI và callback
+### 6.2. Redirect URI and callback
 
-Đăng ký redirect URI chính xác tại IdP. Tránh wildcard rộng hoặc redirect dựa trên URL tùy ý do query string cung cấp. Callback cần kiểm tra `state`, xử lý lỗi, từ chối code đã dùng và không ghi code/token vào log. Sau khi xử lý callback, điều hướng đến URL nội bộ đã allowlist để tránh open redirect.
+Register exact redirect URIs at the IdP. Avoid broad wildcards or redirects based on arbitrary URLs provided via query string. The callback needs to verify `state`, handle errors, reject already-used codes, and avoid logging codes/tokens. After processing the callback, redirect to an allowlisted internal URL to prevent open redirects.
 
-Nếu callback dùng cross-site POST (`response_mode=form_post`), cookie giao dịch có thể chịu ảnh hưởng của `SameSite`. Cần thiết kế cookie/transaction state phù hợp với response mode và thử nghiệm trên các browser mục tiêu; không hạ toàn bộ session cookie xuống `SameSite=None` chỉ để sửa callback.
+If the callback uses a cross-site POST (`response_mode=form_post`), transaction cookies may be affected by `SameSite`. Design cookie/transaction state to fit the response mode and test across target browsers; do not downgrade all session cookies to `SameSite=None` just to fix the callback.
 
-### 6.3. Tránh Implicit Flow và password grant
+### 6.3. Avoid Implicit Flow and password grant
 
-Implicit Flow từng được dùng cho SPA nhưng không còn là lựa chọn khuyến nghị cho ứng dụng mới. Authorization Code Flow với PKCE cung cấp cách xử lý code an toàn hơn. Resource Owner Password Credentials grant (password grant) cũng không phù hợp cho ứng dụng browser hiện đại vì buộc ứng dụng nhận trực tiếp password người dùng và không hỗ trợ đầy đủ các luồng xác thực tương tác như MFA, passkey hoặc đăng nhập liên kết.
+Implicit Flow was previously used for SPAs but is no longer a recommended choice for new applications. Authorization Code Flow with PKCE provides safer code handling. The Resource Owner Password Credentials grant (password grant) is also unsuitable for modern browser applications because it forces the application to handle the user's password directly and does not fully support interactive authentication flows such as MFA, passkeys, or federated login.
 
-Không tự xây dựng giao thức OAuth/OIDC bằng cách ghép URL và token thủ công. Dùng thư viện được duy trì, cấu hình đúng issuer, audience, redirect URI và kiểm tra bảo mật theo tài liệu của IdP.
+Do not hand-roll OAuth/OIDC protocols by manually assembling URLs and tokens. Use a maintained library, properly configure issuer, audience, redirect URI, and perform security checks according to the IdP's documentation.
 
-## 7. Passkey và Web Authentication (WebAuthn)
+## 7. Passkeys and Web Authentication (WebAuthn)
 
-Passkey cho phép người dùng xác thực bằng credential mật mã gắn với website, thường được đồng bộ qua hệ sinh thái thiết bị hoặc lưu trong authenticator. WebAuthn là API trình duyệt để đăng ký và sử dụng public-key credential. Private key không được gửi cho website; server lưu public key và xác minh chữ ký trong lần đăng nhập.
+Passkeys allow users to authenticate using a cryptographic credential bound to a website, often synced across a device ecosystem or stored in an authenticator. WebAuthn is the browser API for registering and using public-key credentials. The private key is not sent to the website; the server stores the public key and verifies the signature during login.
 
-WebAuthn cần secure context (thường là HTTPS; `localhost` được hỗ trợ cho phát triển) và credential được ràng buộc với relying party ID (RP ID) hợp lệ cho origin hiện tại. RP ID thường là hostname của website hoặc domain cha hợp lệ theo quy tắc WebAuthn; không thể dùng một RP ID tùy ý ở domain khác.
+WebAuthn requires a secure context (typically HTTPS; `localhost` is supported for development), and the credential is bound to a relying party ID (RP ID) valid for the current origin. The RP ID is typically the website's hostname or a valid parent domain per WebAuthn rules; an arbitrary RP ID on another domain cannot be used.
 
-### 7.1. Đăng ký passkey
+### 7.1. Passkey registration
 
-Luồng đăng ký khái quát:
+High-level registration flow:
 
-1. Người dùng đã có session hoặc trải qua bước xác minh danh tính phù hợp.
-2. Server tạo challenge ngẫu nhiên, ngắn hạn và gắn với user cùng phiên đăng ký.
-3. Browser gọi `navigator.credentials.create()` với `publicKey` options do server cung cấp.
-4. Authenticator tạo cặp khóa cho credential và trả về attestation object; mức xác minh attestation phụ thuộc policy của ứng dụng.
-5. Browser gửi kết quả về server.
-6. Server xác minh challenge, origin, RP ID hash, loại credential, flags và chính sách attestation nếu có; sau đó lưu credential ID và public key.
+1. The user has an existing session or completes an appropriate identity verification step.
+2. The server generates a short-lived random challenge bound to the user and the registration session.
+3. The browser calls `navigator.credentials.create()` with `publicKey` options provided by the server.
+4. The authenticator generates a key pair for the credential and returns an attestation object; the level of attestation verification depends on the application's policy.
+5. The browser sends the result back to the server.
+6. The server verifies the challenge, origin, RP ID hash, credential type, flags, and attestation policy if applicable; it then stores the credential ID and public key.
 
-### 7.2. Đăng nhập bằng passkey
+### 7.2. Signing in with a passkey
 
-Luồng xác thực thường dùng `navigator.credentials.get()`:
+The authentication flow typically uses `navigator.credentials.get()`:
 
 ```js
 const optionsResponse = await fetch("/api/webauthn/authentication-options", {
@@ -328,30 +328,30 @@ await fetch("/api/webauthn/authenticate", {
 });
 ```
 
-Đoạn code chỉ minh họa việc trao đổi dữ liệu; `decodeBase64Url()` và `encodeAssertion()` cần chuyển đổi đúng các trường binary theo chuẩn WebAuthn. Không tự xác minh chữ ký trong frontend. Server phải xác minh challenge chưa dùng, origin chính xác, RP ID hash, chữ ký bằng public key đã đăng ký, credential ID và các cờ user presence/user verification theo policy.
+This code only illustrates data exchange; `decodeBase64Url()` and `encodeAssertion()` must properly convert binary fields according to the WebAuthn specification. Do not verify signatures on the frontend. The server must verify an unused challenge, the exact origin, the RP ID hash, the signature using the registered public key, the credential ID, and user presence/user verification flags per policy.
 
-WebAuthn ràng buộc credential với origin và RP ID, giúp chống phishing tốt hơn password truyền thống. Tuy nhiên, server vẫn phải xác thực kết quả đúng chuẩn và gắn credential với đúng tài khoản. Challenge phải ngẫu nhiên, ngắn hạn, lưu phía server và chỉ chấp nhận một lần. Không tái sử dụng challenge giữa nhiều phiên đăng nhập.
+WebAuthn binds credentials to the origin and RP ID, providing better phishing resistance than traditional passwords. However, the server must still validate the result according to the standard and associate the credential with the right account. Challenges must be random, short-lived, stored server-side, and accepted only once. Do not reuse challenges across multiple login sessions.
 
-### 7.3. MFA và user verification
+### 7.3. MFA and user verification
 
-Passkey có thể dùng xác thực cục bộ bằng PIN, sinh trắc học hoặc cơ chế mở khóa thiết bị. Tùy authenticator, cờ `userVerified` thể hiện người dùng đã được xác minh tại authenticator. Ứng dụng cần xác định thao tác nào yêu cầu user verification hoặc step-up authentication, ví dụ đổi thông tin thanh toán hay thêm phương thức đăng nhập mới.
+Passkeys can use local verification via PIN, biometrics, or device unlock mechanisms. Depending on the authenticator, the `userVerified` flag indicates whether the user was verified at the authenticator. Applications need to define which actions require user verification or step-up authentication, such as changing payment information or adding a new login method.
 
-MFA dựa trên SMS có thể giúp tăng bảo vệ so với password đơn lẻ nhưng dễ bị tấn công SIM swap và phishing. TOTP cũng có thể bị phishing thời gian thực. Passkey/WebAuthn có khả năng chống phishing tốt hơn vì credential gắn với RP ID/origin, nhưng cần quy trình khôi phục tài khoản và quản lý thiết bị dự phòng an toàn.
+SMS-based MFA can improve protection over passwords alone, but is vulnerable to SIM swapping and phishing. TOTP can also be phished in real time. Passkeys/WebAuthn offer stronger phishing resistance because credentials are bound to the RP ID/origin, though secure account recovery and backup device management workflows are still necessary.
 
-## 8. CSRF và xác thực dựa trên cookie
+## 8. CSRF and cookie-based authentication
 
-CSRF xảy ra khi trình duyệt tự gửi credential (thường là cookie) đến website đích trong khi request được khởi tạo từ một site khác. Attacker có thể khiến browser gửi request thay đổi trạng thái mà người dùng không chủ ý thực hiện.
+CSRF occurs when the browser automatically sends credentials (typically cookies) to a target website while the request is initiated from another site. An attacker can cause the browser to send state-changing requests that the user did not intend to perform.
 
-Một số biện pháp cần phối hợp:
+Several measures need to work together:
 
-- Đặt cookie session `SameSite=Lax` hoặc `Strict` nếu luồng sản phẩm cho phép; dùng `Secure` và `HttpOnly`.
-- Dùng CSRF token cho request thay đổi trạng thái theo mô hình phù hợp. Token phải được ràng buộc với session và kiểm tra phía server.
-- Kiểm tra `Origin` và/hoặc Fetch Metadata như `Sec-Fetch-Site` ở server cho endpoint nhạy cảm; xử lý client không gửi header theo policy rõ ràng.
-- Không dùng GET cho thao tác thay đổi dữ liệu.
-- Yêu cầu xác nhận lại hoặc step-up authentication cho hành động rủi ro cao.
-- Không coi CORS là biện pháp chống CSRF. CORS chủ yếu quyết định script cross-origin có đọc được response; request đơn giản vẫn có thể đến server.
+- Set session cookies to `SameSite=Lax` or `Strict` if product flows permit; use `Secure` and `HttpOnly`.
+- Use CSRF tokens for state-changing requests according to an appropriate model. Tokens must be bound to the session and verified on the server side.
+- Check `Origin` and/or Fetch Metadata such as `Sec-Fetch-Site` on the server for sensitive endpoints; handle clients that do not send headers according to a clear policy.
+- Do not use GET for data-modifying operations.
+- Require re-authentication or step-up authentication for high-risk actions.
+- Do not treat CORS as a CSRF mitigation. CORS primarily determines whether cross-origin scripts can read the response; simple requests can still reach the server.
 
-Ví dụ request thay đổi trạng thái với CSRF token:
+Example state-changing request with a CSRF token:
 
 ```js
 await fetch("/api/profile/email", {
@@ -365,41 +365,41 @@ await fetch("/api/profile/email", {
 });
 ```
 
-Server phải xác minh token, session, quyền và dữ liệu đầu vào. Không chấp nhận chỉ vì request có header `X-CSRF-Token`; phải so sánh với token hợp lệ gắn với session. Header tùy chỉnh có thể khiến cross-origin fetch cần preflight, nhưng đây chỉ là thuộc tính của request và không thay thế xác minh token phía server.
+The server must verify the token, session, permissions, and input data. Do not accept a request merely because it has an `X-CSRF-Token` header; compare it against a valid token bound to the session. Custom headers can cause cross-origin fetches to require preflight, but this is only a property of the request and does not replace server-side token verification.
 
-## 9. XSS và credential trong browser
+## 9. XSS and credentials in the browser
 
-XSS cho phép mã JavaScript không tin cậy chạy trong origin của ứng dụng. Khi XSS xảy ra, attacker có thể đọc dữ liệu mà JavaScript truy cập được, thay đổi giao diện, gọi API thay người dùng và đánh cắp token lưu trong Web Storage hoặc memory. `HttpOnly` bảo vệ giá trị cookie khỏi việc đọc trực tiếp, nhưng không ngăn script độc hại thực hiện request cùng origin bằng cookie tự động đính kèm.
+XSS allows untrusted JavaScript code to run in the application's origin. When XSS occurs, an attacker can read data accessible to JavaScript, alter the UI, call APIs on behalf of the user, and steal tokens stored in Web Storage or memory. `HttpOnly` protects cookie values from direct reading, but does not prevent malicious scripts from making same-origin requests with cookies automatically attached.
 
-Giảm rủi ro XSS bằng cách:
+Reduce XSS risk by:
 
-- Encode output theo đúng ngữ cảnh HTML, attribute, URL, CSS và JavaScript.
-- Tránh `innerHTML`, `document.write`, `eval` và các sink thực thi khi có API an toàn hơn.
-- Dùng Content Security Policy với nonce/hash và hạn chế nguồn script.
-- Cân nhắc Trusted Types cho DOM sink nguy hiểm trên trình duyệt hỗ trợ.
-- Kiểm soát dependency, script bên thứ ba và quyền triển khai asset.
-- Không lưu refresh token hoặc secret dài hạn trong `localStorage`.
-- Giới hạn thời hạn token/session và cung cấp quy trình thu hồi.
+- Contextually encoding output for HTML, attribute, URL, CSS, and JavaScript contexts.
+- Avoiding `innerHTML`, `document.write`, `eval`, and execution sinks when safer APIs are available.
+- Using Content Security Policy with nonces/hashes and restricting script sources.
+- Considering Trusted Types for dangerous DOM sinks on supported browsers.
+- Controlling dependencies, third-party scripts, and asset deployment permissions.
+- Not storing refresh tokens or long-lived secrets in `localStorage`.
+- Limiting token/session lifetimes and providing revocation procedures.
 
-Không nên tuyên bố rằng dùng HttpOnly cookie làm XSS không còn nguy hiểm. XSS vẫn có thể thao tác giao diện và gọi API mà người dùng hiện tại có quyền gọi. Phòng chống XSS là yêu cầu độc lập với cách lưu session.
+Do not claim that using HttpOnly cookies makes XSS harmless. XSS can still manipulate the UI and call APIs that the current user has permission to call. XSS prevention is a requirement independent of how sessions are stored.
 
-## 10. Cookie bên thứ ba và đăng nhập trong iframe
+## 10. Third-party cookies and login in iframes
 
-Một số ứng dụng nhúng trang đăng nhập hoặc nội dung xác thực từ domain khác trong iframe. Cookie bên thứ ba ngày càng bị giới hạn hoặc phân vùng bởi trình duyệt. Vì vậy, flow dựa trên việc iframe luôn đọc được cookie IdP có thể không hoạt động ổn định.
+Some applications embed login pages or authentication content from another domain inside an iframe. Third-party cookies are increasingly restricted or partitioned by browsers. Therefore, flows relying on an iframe always being able to read IdP cookies may not work reliably.
 
-Các hướng thiết kế nên xem xét:
+Design approaches to consider:
 
-- Dùng top-level redirect đến IdP rồi quay lại callback đã đăng ký.
-- Dùng popup khi trải nghiệm sản phẩm yêu cầu, kiểm tra `postMessage` theo origin chính xác và kiểm soát opener/window reference.
-- Dùng BFF để quản lý token phía server và giữ session cookie cùng site cho ứng dụng.
-- Nếu thật sự cần nhúng cross-site, đánh giá Storage Access API và các cơ chế partitioned storage theo hỗ trợ trình duyệt; không giả định người dùng luôn cấp quyền.
-- Không dùng `postMessage(..., "*")` để chuyển token hoặc dữ liệu xác thực. Receiver cần kiểm tra `event.origin`, `event.source` và schema.
+- Use a top-level redirect to the IdP and return to a registered callback.
+- Use a popup when product UX requires it, verifying `postMessage` by exact origin and controlling opener/window references.
+- Use a BFF to manage tokens server-side and keep a same-site session cookie for the application.
+- If cross-site embedding is truly needed, evaluate the Storage Access API and partitioned storage mechanisms per browser support; do not assume the user will always grant access.
+- Do not use `postMessage(..., "*")` to transfer tokens or authentication data. The receiver needs to verify `event.origin`, `event.source`, and the schema.
 
-Khi dùng popup, callback cần xác minh đúng cửa sổ mở luồng và kiểm tra `state`. Không nhận authorization code hoặc token từ bất kỳ cửa sổ nào chỉ vì message có đúng cấu trúc.
+When using a popup, the callback needs to verify the exact window that opened the flow and check `state`. Do not accept an authorization code or token from just any window simply because the message has the right structure.
 
-## 11. Logout, refresh và thu hồi credential
+## 11. Logout, refresh, and credential revocation
 
-Logout cần kết thúc session phía server và xóa trạng thái phía browser. Ví dụ với cookie session:
+Logout needs to terminate the server-side session and clear browser-side state. Example with a session cookie:
 
 ```js
 async function logout() {
@@ -421,22 +421,22 @@ async function logout() {
 }
 ```
 
-Server cần thu hồi session và gửi cookie hết hạn với cùng tên, path và domain như cookie ban đầu. Với cookie `__Host-session`, ví dụ:
+The server needs to revoke the session and send an expired cookie with the same name, path, and domain as the original cookie. For a `__Host-session` cookie, for example:
 
 ```http
 Set-Cookie: __Host-session=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Lax
 Cache-Control: no-store
 ```
 
-Với OAuth/OIDC, logout cục bộ và logout tại IdP là hai việc khác nhau. Ứng dụng cần xác định có gọi end-session endpoint hay không, cách xử lý post-logout redirect và cách thu hồi refresh token. Không xóa cookie cục bộ rồi tuyên bố token ở IdP đã bị thu hồi.
+With OAuth/OIDC, local logout and logout at the IdP are two separate operations. The application needs to decide whether to call the end-session endpoint, how to handle post-logout redirects, and how to revoke refresh tokens. Do not merely delete local cookies and claim that tokens at the IdP have been revoked.
 
-Nếu dùng refresh token, nên áp dụng rotation và phát hiện reuse theo khả năng của IdP. Khi refresh token bị dùng lại trái phép, server có thể thu hồi token family hoặc session theo policy. Access token ngắn hạn giúp giới hạn khoảng thời gian sử dụng khi bị lộ; hệ thống vẫn cần xử lý quyền bị thu hồi và refresh thất bại.
+If using refresh tokens, apply rotation and reuse detection per the IdP's capabilities. When an unauthorized refresh token reuse occurs, the server can revoke the token family or session according to policy. Short-lived access tokens help limit the exposure window if leaked; the system still needs to handle revoked permissions and failed refreshes.
 
-Đăng xuất trên một tab cần đồng bộ trạng thái với các tab khác. Có thể dùng `BroadcastChannel` hoặc sự kiện `storage` để yêu cầu tab khác xóa state và điều hướng. Đây chỉ là đồng bộ giao diện; server vẫn phải từ chối session đã thu hồi.
+Logging out in one tab should synchronize state with other tabs. `BroadcastChannel` or `storage` events can be used to tell other tabs to clear state and navigate. This is only UI synchronization; the server must still reject revoked sessions.
 
-## 12. Security headers và cache cho trang xác thực
+## 12. Security headers and caching for authentication pages
 
-Trang đăng nhập và callback thường xử lý dữ liệu nhạy cảm. Cân nhắc các header phù hợp:
+Login and callback pages frequently process sensitive data. Consider appropriate headers:
 
 ```http
 Cache-Control: no-store
@@ -446,62 +446,62 @@ Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none';
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-Đây là cấu hình minh họa. CSP phải điều chỉnh theo IdP, CDN, inline script và kiến trúc thực tế; ưu tiên nonce/hash cho inline script cần thiết. `frame-ancestors 'none'` phù hợp nếu trang không được phép nhúng; nếu cần nhúng, hãy allowlist origin cụ thể và đánh giá clickjacking. HSTS `includeSubDomains` chỉ nên bật khi toàn bộ subdomain sẵn sàng HTTPS.
+This is an illustrative configuration. CSP must be tailored to the IdP, CDN, inline scripts, and actual architecture; prefer nonces/hashes for necessary inline scripts. `frame-ancestors 'none'` is appropriate if the page is not meant to be embedded; if embedding is required, allowlist specific origins and evaluate clickjacking. HSTS `includeSubDomains` should only be enabled when all subdomains are HTTPS-ready.
 
-Callback chứa authorization code, state hoặc thông tin lỗi không nên bị cache ở shared cache. Tránh đưa token vào URL fragment/query ngoài yêu cầu của giao thức và không gửi URL callback nhạy cảm đến analytics. Làm sạch URL sau khi xử lý code nếu luồng yêu cầu, đồng thời bảo đảm log phía server đã che dữ liệu nhạy cảm.
+Callbacks containing authorization codes, state, or error information should not be cached in shared caches. Avoid placing tokens in URL fragments/queries outside protocol requirements and do not send sensitive callback URLs to analytics. Clean up the URL after processing the code if the flow requires it, while ensuring server-side logs redact sensitive data.
 
-## 13. Kiểm thử browser authentication
+## 13. Testing browser authentication
 
-Hãy dùng tài khoản thử và môi trường staging/local. Không dùng token hoặc password production trong DevTools, ảnh chụp hay báo cáo.
+Use test accounts and staging/local environments. Do not use production tokens or passwords in DevTools, screenshots, or reports.
 
-| Kịch bản | Cách kiểm tra | Kết quả mong đợi |
+| Scenario | How to test | Expected result |
 | --- | --- | --- |
-| Session fixation | Ghi session ID trước login rồi đăng nhập. | Server cấp session ID mới sau khi xác thực. |
-| Cookie attributes | Xem `Set-Cookie` trong Network/Application. | Session cookie có `Secure`, `HttpOnly`, `SameSite` và phạm vi host/path phù hợp. |
-| Session hết hạn | Đợi idle timeout hoặc dùng session test đã hết hạn. | API riêng tư từ chối request và frontend xử lý trạng thái đăng nhập hết hạn. |
-| Logout | Logout rồi replay cookie cũ trong môi trường lab. | Server từ chối session cũ; browser nhận cookie hết hạn. |
-| CSRF | Thử request thay đổi trạng thái từ origin lab khác. | Server từ chối request không có token/Origin hợp lệ theo policy. |
-| XSS trong vùng thử | Chèn payload kiểm thử vào nội dung hiển thị. | Payload được encode/chặn; không thể đọc credential hoặc thực hiện action trái phép. |
-| Token storage | Kiểm tra Local Storage, Session Storage, IndexedDB và memory. | Không có secret dài hạn được lưu ngoài thiết kế đã phê duyệt. |
-| OIDC callback | Thử state sai, code hết hạn, redirect URI khác và nonce không khớp. | Callback từ chối giao dịch không hợp lệ. |
-| PKCE | Thử đổi code với verifier sai hoặc code đã dùng. | Token endpoint từ chối yêu cầu. |
-| WebAuthn | Thử challenge cũ, origin sai hoặc credential không thuộc user. | Server từ chối assertion không hợp lệ. |
-| Multi-tab logout | Mở hai tab, logout ở một tab. | Tab còn lại reset UI; API từ chối session đã thu hồi. |
-| Cookie bên thứ ba | Kiểm tra flow trong browser chặn third-party cookies. | Luồng đăng nhập có fallback top-level redirect hoặc thiết kế tương thích. |
+| Session fixation | Record the session ID before login, then log in. | The server issues a new session ID after authentication. |
+| Cookie attributes | Inspect `Set-Cookie` in Network/Application. | Session cookie has `Secure`, `HttpOnly`, `SameSite`, and appropriate host/path scope. |
+| Session expiration | Wait for idle timeout or use an expired test session. | Private APIs reject the request and the frontend handles the expired login state. |
+| Logout | Log out, then replay the old cookie in a lab environment. | Server rejects the old session; browser receives an expired cookie. |
+| CSRF | Attempt a state-changing request from a different lab origin. | Server rejects requests lacking a valid token/Origin per policy. |
+| XSS in test area | Insert a test payload into rendered content. | Payload is encoded/blocked; cannot read credentials or perform unauthorized actions. |
+| Token storage | Inspect Local Storage, Session Storage, IndexedDB, and memory. | No long-lived secrets stored outside the approved design. |
+| OIDC callback | Try wrong state, expired code, different redirect URI, and mismatched nonce. | Callback rejects invalid transactions. |
+| PKCE | Try exchanging a code with a wrong verifier or an already-used code. | Token endpoint rejects the request. |
+| WebAuthn | Try an old challenge, wrong origin, or credential not belonging to the user. | Server rejects invalid assertions. |
+| Multi-tab logout | Open two tabs and log out in one tab. | The other tab resets its UI; APIs reject the revoked session. |
+| Third-party cookies | Test the flow in a browser blocking third-party cookies. | Login flow has a top-level redirect fallback or compatible design. |
 
-### 13.1. Quan sát bằng DevTools
+### 13.1. Observing with DevTools
 
-Trong tab Network, chọn request đăng nhập, callback, refresh và logout. Kiểm tra status, redirect chain, `Set-Cookie`, request cookie, `Authorization`, cache header và lỗi CORS. Trong Application/Storage, kiểm tra cookie và Web Storage; nhớ rằng DevTools có thể hiển thị thông tin nhạy cảm mà JavaScript không đọc được, chẳng hạn cookie `HttpOnly`.
+In the Network tab, select login, callback, refresh, and logout requests. Inspect status, redirect chain, `Set-Cookie`, request cookies, `Authorization`, cache headers, and CORS errors. In Application/Storage, inspect cookies and Web Storage; remember that DevTools can display sensitive information that JavaScript cannot read, such as `HttpOnly` cookies.
 
-Trong Console, quan sát lỗi WebAuthn, CORS, CSP và JavaScript. Với WebAuthn, kiểm tra origin/RP ID mà ứng dụng sử dụng và trạng thái challenge ở server log. Với OIDC, dùng log đã redact để đối chiếu state/nonce theo giao dịch, không ghi raw code hoặc token.
+In the Console, watch for WebAuthn, CORS, CSP, and JavaScript errors. For WebAuthn, verify the origin/RP ID used by the application and the challenge status in server logs. For OIDC, use redacted logs to correlate state/nonce per transaction without logging raw codes or tokens.
 
-## 14. Những lỗi thường gặp
+## 14. Common mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ ẩn nội dung sau logout ở frontend | Session phía server vẫn có thể còn hiệu lực. | Thu hồi session ở server và yêu cầu API xác minh lại. |
-| Lưu refresh token dài hạn trong `localStorage` | XSS có thể đọc và lấy token. | Ưu tiên BFF/HttpOnly session hoặc kiến trúc token có kiểm soát và rotation. |
-| Cho rằng HttpOnly cookie ngăn mọi tác động của XSS | Script độc hại vẫn có thể gọi API bằng cookie tự động gửi. | Phòng chống XSS, CSP/Trusted Types và authorization server-side. |
-| Dùng CORS để chống CSRF | Request đơn giản vẫn có thể đến server và tạo side effect. | CSRF token, SameSite, Origin/Fetch Metadata và kiểm tra quyền. |
-| Dùng JWT mà không kiểm tra `iss`, `aud`, `exp` | Token không dành cho API hoặc đã hết hạn vẫn có thể bị chấp nhận. | Xác minh chữ ký và toàn bộ claim theo policy. |
-| Bỏ qua `state` hoặc PKCE trong OIDC | Có thể bị login CSRF, code injection hoặc code interception. | Dùng Authorization Code + PKCE và kiểm tra state/nonce. |
-| Tin payload JWT đã Base64URL là bí mật | Claim có thể bị người sở hữu token đọc. | Không đặt secret vào payload; dùng mã hóa riêng nếu thực sự cần và đúng chuẩn. |
-| Tin browser đã xác minh passkey thay server | Client có thể gửi assertion giả hoặc challenge cũ. | Server xác minh challenge, origin, RP ID, chữ ký và credential. |
-| Chỉ xóa cookie khi logout | Session server hoặc refresh token có thể còn hiệu lực. | Thu hồi session/token và hết hạn cookie. |
-| Đăng nhập trong iframe luôn hoạt động | Third-party cookie blocking có thể làm mất trạng thái IdP. | Ưu tiên top-level redirect/BFF và kiểm thử trên browser mục tiêu. |
+| Only hiding content on the frontend after logout | Server-side session may still be valid. | Revoke the session on the server and require APIs to re-verify. |
+| Storing long-lived refresh tokens in `localStorage` | XSS can read and exfiltrate tokens. | Prefer BFF/HttpOnly sessions or controlled token architectures with rotation. |
+| Assuming HttpOnly cookies stop all XSS impact | Malicious scripts can still call APIs using automatically sent cookies. | XSS prevention, CSP/Trusted Types, and server-side authorization. |
+| Using CORS for CSRF protection | Simple requests can still reach the server and cause side effects. | CSRF tokens, SameSite, Origin/Fetch Metadata, and permission checks. |
+| Using JWTs without verifying `iss`, `aud`, `exp` | Tokens not meant for the API or expired tokens may still be accepted. | Verify the signature and all claims per policy. |
+| Skipping `state` or PKCE in OIDC | Vulnerable to login CSRF, code injection, or code interception. | Use Authorization Code + PKCE and validate state/nonce. |
+| Treating Base64URL-encoded JWT payloads as secret | Claims can be read by anyone holding the token. | Do not put secrets in payloads; use separate standard encryption if truly needed. |
+| Trusting the browser to have verified a passkey instead of the server | Clients can send forged assertions or old challenges. | Server verifies challenge, origin, RP ID, signature, and credential. |
+| Only deleting cookies on logout | Server sessions or refresh tokens may remain valid. | Revoke sessions/tokens and expire cookies. |
+| Assuming iframe login always works | Third-party cookie blocking can drop IdP state. | Prefer top-level redirects/BFF and test on target browsers. |
 
-## 15. Bài thực hành
+## 15. Hands-on lab
 
-Hãy xây dựng một ứng dụng demo có trang đăng nhập, một API riêng tư và hai cách xác thực để so sánh. Dùng tài khoản giả và môi trường local/staging.
+Build a demo application with a login page, a private API, and two authentication methods for comparison. Use dummy accounts and a local/staging environment.
 
-1. Triển khai session cookie với `Secure`, `HttpOnly`, `SameSite` phù hợp; tạo session ID mới sau login.
-2. Bảo vệ một API `/api/me` bằng session và kiểm tra authorization ở server.
-3. Thêm endpoint logout để thu hồi session và hết hạn cookie; thử replay cookie cũ.
-4. Tạo một SPA demo dùng Authorization Code + PKCE với IdP thử nghiệm hoặc môi trường sandbox. Kiểm tra state, nonce, redirect URI và verifier.
-5. Đăng ký và đăng nhập bằng WebAuthn/passkey; thử challenge hết hạn hoặc assertion sai.
-6. Tạo một request thay đổi trạng thái và kiểm tra CSRF token cùng SameSite bằng trang lab khác origin.
-7. Thử XSS trong nội dung được render ở môi trường kiểm thử; quan sát khác biệt giữa cookie HttpOnly và token trong Web Storage.
-8. Mở hai tab, logout ở một tab và kiểm tra đồng bộ trạng thái cùng việc server từ chối session cũ.
-9. Ghi lại cookie attributes, Network trace và kết quả kiểm thử sau khi che credential.
+1. Implement a session cookie with appropriate `Secure`, `HttpOnly`, `SameSite`; generate a new session ID after login.
+2. Protect an `/api/me` API with the session and enforce authorization checks on the server.
+3. Add a logout endpoint to revoke the session and expire the cookie; attempt replaying the old cookie.
+4. Create a demo SPA using Authorization Code + PKCE with a test IdP or sandbox environment. Verify state, nonce, redirect URI, and verifier.
+5. Register and sign in using WebAuthn/passkey; test an expired challenge or invalid assertion.
+6. Create a state-changing request and test CSRF tokens along with SameSite from a different-origin lab page.
+7. Test XSS in rendered content within a test environment; observe the difference between HttpOnly cookies and tokens in Web Storage.
+8. Open two tabs, log out in one tab, and verify state synchronization as well as server rejection of the old session.
+9. Record cookie attributes, Network traces, and test results after redacting credentials.
 
-Hoàn thành bài thực hành khi bạn giải thích được browser giữ và gửi credential theo cơ chế nào, server xác minh danh tính và quyền ở đâu, cách lựa chọn session/token/passkey phù hợp với kiến trúc, và những lớp bảo vệ nào cần thiết để giảm XSS, CSRF, token theft cùng lỗi callback.
+Complete the lab when you can explain how the browser stores and sends credentials, where the server verifies identity and permissions, how to choose sessions/tokens/passkeys fitting the architecture, and which defense layers are needed to mitigate XSS, CSRF, token theft, and callback flaws.

@@ -1,8 +1,8 @@
-﻿# UnsupportedClassVersionError và chênh lệch phiên bản Java
+﻿# UnsupportedClassVersionError and Java Version Mismatches
 
-`UnsupportedClassVersionError` là lỗi JVM phát sinh khi Java Virtual Machine cố nạp một class có định dạng bytecode mà phiên bản JVM hiện tại không hỗ trợ. Nguyên nhân thường gặp là class được biên dịch bằng JDK mới hơn runtime đang chạy ứng dụng. Tuy nhiên, class gây lỗi không nhất thiết thuộc source code của ứng dụng: nó có thể đến từ một dependency, plugin Gradle, thư viện framework, test engine hoặc class được nạp động.
+`UnsupportedClassVersionError` is a JVM error thrown when the Java Virtual Machine attempts to load a class whose bytecode format is unsupported by the current JVM version. The common cause is that the class was compiled with a newer JDK than the runtime executing the application. However, the failing class does not necessarily belong to the application's source code: it may come from a dependency, a Gradle plugin, a framework library, a test engine, or a dynamically loaded class.
 
-Ví dụ, một ứng dụng được biên dịch thành bytecode Java 17 nhưng lại chạy trên Java 11. JVM Java 11 chỉ hiểu class-file format đến major version 55, trong khi Java 17 tạo major version 61. Khi JVM cố nạp class đó, nó có thể ném:
+For example, an application is compiled into Java 17 bytecode yet run on Java 11. A Java 11 JVM only recognizes the class-file format up to major version 55, whereas Java 17 produces major version 61. When the JVM attempts to load that class, it can throw:
 
 ~~~text
 java.lang.UnsupportedClassVersionError:
@@ -12,72 +12,72 @@ java.lang.UnsupportedClassVersionError:
   up to 55.0
 ~~~
 
-Cách xử lý đúng là xác định **class nào đang bị nạp, JVM nào đang nạp class đó, bytecode yêu cầu phiên bản nào**, rồi đồng bộ compiler, dependency, Gradle runtime và môi trường chạy. Chỉ nhìn vào kết quả `java -version` trong terminal developer là chưa đủ, vì Gradle daemon, Java toolchain, test worker và server có thể đang dùng các JDK khác nhau.
+The right fix is to determine **which class is being loaded, which JVM is loading it, which version the bytecode requires**, and then align the compiler, dependencies, Gradle runtime, and execution environment. Looking solely at `java -version` in a developer terminal is insufficient because the Gradle daemon, Java toolchain, test worker, and server may each use different JDKs.
 
-## 1. UnsupportedClassVersionError là gì?
+## 1. What Is UnsupportedClassVersionError?
 
-Java source được compiler chuyển thành bytecode trong file `.class`. Mỗi class file có cấu trúc định dạng và một cặp số phiên bản:
+Java source code is compiled into bytecode inside `.class` files. Each class file has a structured format and a version pair:
 
-- **Major version:** phiên bản định dạng class file chính.
-- **Minor version:** phiên bản phụ, có ý nghĩa đặc biệt với một số định dạng cũ và bytecode dùng preview features.
+- **Major version:** the primary class file format version.
+- **Minor version:** the secondary version, carrying special meaning for certain legacy formats and bytecode using preview features.
 
-JVM kiểm tra class-file version khi nạp class. Nếu major version cao hơn mức JVM hỗ trợ, JVM không thể diễn giải bytecode đó và ném `UnsupportedClassVersionError`.
+The JVM checks the class-file version when loading a class. If the major version exceeds what the JVM supports, the JVM cannot interpret that bytecode and throws `UnsupportedClassVersionError`.
 
-Lỗi này là một loại `LinkageError`, thuộc nhóm lỗi liên quan đến liên kết/nạp class. Nó có thể xuất hiện khi ứng dụng khởi động, khi một class được dùng lần đầu, trong lúc chạy test, hoặc khi framework/plugin nạp class theo cơ chế reflection hay classloader riêng.
+This error is a subtype of `LinkageError`, belonging to errors related to linking/loading classes. It can appear at application startup, when a class is first used, during test execution, or when a framework/plugin loads classes via reflection or a custom classloader.
 
-### 1.1. Vì sao lỗi có thể xuất hiện dù compile thành công?
+### 1.1. Why can the error appear even when compilation succeeds?
 
-Compile và runtime là hai giai đoạn có thể dùng hai Java installation khác nhau:
+Compilation and runtime are two stages that can use two different Java installations:
 
 ~~~text
 Source code
     |
     v
-JDK dùng để compile
+JDK used for compilation
     |
     v
-.class files / dependency JAR
+.class files / dependency JARs
     |
     v
-JVM dùng để chạy
+JVM used for execution
     |
-    +---- Hỗ trợ class-file version? ---- Có --> Nạp class
+    +---- Supports class-file version? ---- Yes --> Load class
                                    |
-                                   +---- Không --> UnsupportedClassVersionError
+                                   +---- No --> UnsupportedClassVersionError
 ~~~
 
-Ví dụ:
+Example:
 
-1. Developer dùng JDK 21 để compile.
-2. Gradle tạo class file major version 65.
-3. WAR/JAR được đưa lên server đang chạy Java 17.
-4. Java 17 chỉ hỗ trợ major version đến 61.
-5. Server ném `UnsupportedClassVersionError` khi nạp class cần major 65.
+1. A developer uses JDK 21 to compile.
+2. Gradle generates class files with major version 65.
+3. The WAR/JAR is deployed to a server running Java 17.
+4. Java 17 only supports major versions up to 61.
+5. The server throws `UnsupportedClassVersionError` when loading a class requiring major 65.
 
-Build có thể hoàn toàn thành công vì compiler mới hiểu source và dependency. Lỗi chỉ xuất hiện khi runtime cũ hơn cố nạp bytecode.
+The build can succeed completely because the newer compiler understands the source and dependencies. The error only surfaces when an older runtime tries to load the bytecode.
 
-### 1.2. Class gây lỗi không nhất thiết là class của ứng dụng
+### 1.2. The failing class is not necessarily an application class
 
-Một ứng dụng có thể compile source của mình bằng Java 17, nhưng một dependency được nâng lên version chỉ hỗ trợ Java 21. Hoặc Gradle daemon chạy bằng Java 11 nhưng một plugin được biên dịch bằng Java 17.
+An application can compile its own sources with Java 17, yet a dependency is upgraded to a version supporting only Java 21. Or the Gradle daemon runs on Java 11 while a plugin was compiled with Java 17.
 
-Các nguồn class thường gặp:
+Common class sources include:
 
-- Class do project compile.
-- JAR trong runtime classpath.
-- Plugin Gradle và plugin dependency.
-- Build logic trong `buildSrc` hoặc included build.
-- Test framework, test engine và test fixture.
-- Code được sinh ra bởi annotation processor hoặc generator.
-- Thư viện được container/server cung cấp.
-- Class nạp từ plugin system, scripting engine hoặc classloader tùy chỉnh.
+- Classes compiled by the project.
+- JARs on the runtime classpath.
+- Gradle plugins and plugin dependencies.
+- Build logic in `buildSrc` or included builds.
+- Test frameworks, test engines, and test fixtures.
+- Code generated by annotation processors or generators.
+- Libraries supplied by the container/server.
+- Classes loaded from plugin systems, scripting engines, or custom classloaders.
 
-Do đó, cần đọc tên class trong thông báo lỗi và stack trace để xác định thành phần gây ra lỗi. Không nên mặc định rằng toàn bộ project cần đổi Java chỉ vì một dependency yêu cầu runtime mới hơn.
+Therefore, read the class name in the error message and stack trace to identify the failing component. Do not assume the entire project must switch Java versions just because one dependency requires a newer runtime.
 
-## 2. Đọc class-file major/minor version
+## 2. Reading Class-File Major/Minor Versions
 
-Thông báo lỗi thường cung cấp hai con số, ví dụ `61.0` và `55.0`. Số đầu tiên là phiên bản class file của class đang được nạp; số thứ hai là mức cao nhất mà JVM hiện tại nhận biết.
+The error message usually provides two numbers, such as `61.0` and `55.0`. The first number is the class file version of the class being loaded; the second is the highest level recognized by the current JVM.
 
-### 2.1. Bảng major version thường gặp
+### 2.1. Common major version table
 
 | Java release | Class-file major version |
 |---|---:|
@@ -102,74 +102,74 @@ Thông báo lỗi thường cung cấp hai con số, ví dụ `61.0` và `55.0`.
 | Java 26 | 70 |
 | Java 27 | 71 |
 
-Từ Java 1.2 trở đi, major version tăng đều theo release. Có thể nhớ quy tắc thực dụng: **major version = Java release + 44**. Ví dụ Java 17 có major 61; Java 21 có major 65.
+From Java 1.2 onward, the major version increments steadily per release. A practical rule of thumb is: **major version = Java release + 44**. For instance, Java 17 has major 61; Java 21 has major 65.
 
-Bảng giúp suy ra mức Java tối thiểu cần có để nạp class. Nếu thông báo cho biết class file version 65.0 và runtime chỉ nhận đến 61.0, class được tạo cho Java 21 trong khi runtime là Java 17.
+The table helps deduce the minimum Java level required to load a class. If the message states class file version 65.0 and the runtime recognizes only up to 61.0, the class was built for Java 21 while the runtime is Java 17.
 
-### 2.2. Minor version và preview bytecode
+### 2.2. Minor version and preview bytecode
 
-Với class file thông thường, minor version thường là 0. Bytecode được biên dịch khi bật preview features có thể dùng minor version 65535.
+For regular class files, the minor version is typically 0. Bytecode compiled with preview features enabled can use minor version 65535.
 
-Ví dụ một class được biên dịch bằng preview features của Java 21 có thể có version `65.65535`. Để chạy class này, JVM cần:
+For instance, a class compiled with Java 21 preview features can have version `65.65535`. To run this class, the JVM needs:
 
-- Cùng Java release đã tạo preview bytecode.
-- Cờ `--enable-preview` khi chạy.
-- Compiler cũng phải được gọi với `--enable-preview` khi biên dịch.
+- The exact same Java release that produced the preview bytecode.
+- The `--enable-preview` flag at runtime.
+- The compiler must also have been invoked with `--enable-preview` at compile time.
 
-Preview bytecode của Java 21 không được xem như bytecode preview có thể chạy tự do trên Java 22. Preview features gắn với release cụ thể. Một class có major version được runtime hỗ trợ vẫn có thể bị từ chối nếu minor version biểu thị preview nhưng JVM không được bật chế độ preview hoặc đang dùng release khác.
+Preview bytecode from Java 21 is not treated as preview bytecode that can run freely on Java 22. Preview features are tied to a specific release. A class whose major version is supported by the runtime can still be rejected if its minor version indicates preview while the JVM does not have preview mode enabled or is a different release.
 
-### 2.3. Phân biệt với các lỗi Java khác
+### 2.3. Distinguishing from other Java errors
 
-| Lỗi | Ý nghĩa thường gặp |
+| Error | Common meaning |
 |---|---|
-| `UnsupportedClassVersionError` | JVM không hỗ trợ class-file version của class |
-| `ClassNotFoundException` | Classloader không tìm thấy class được yêu cầu theo cơ chế load thông thường |
-| `NoClassDefFoundError` | Class cần thiết không có khi JVM liên kết/nạp, hoặc class trước đó khởi tạo/nạp thất bại |
-| `NoSuchMethodError` | Class được nạp nhưng không có method mà code đã biên dịch mong đợi |
-| `NoSuchFieldError` | Class được nạp nhưng không có field mà code mong đợi |
-| `IncompatibleClassChangeError` | Cấu trúc class thay đổi không tương thích với bytecode đang liên kết |
-| `UnsupportedOperationException` | Một operation được gọi nhưng implementation không hỗ trợ; không phải lỗi class-file version |
+| `UnsupportedClassVersionError` | JVM does not support the class's class-file version |
+| `ClassNotFoundException` | Classloader cannot find the requested class via normal loading mechanisms |
+| `NoClassDefFoundError` | Required class is missing when JVM links/loads, or class previously failed initialization/loading |
+| `NoSuchMethodError` | Class is loaded yet lacks a method expected by compiled code |
+| `NoSuchFieldError` | Class is loaded yet lacks a field expected by code |
+| `IncompatibleClassChangeError` | Class structure changed incompatibly with the linking bytecode |
+| `UnsupportedOperationException` | An operation was called whose implementation does not support it; not a class-file version error |
 
-Nếu log báo `ClassNotFoundException` thì nâng JDK không nhất thiết giải quyết được vấn đề. Nếu báo `NoSuchMethodError`, cần điều tra xung đột version API/library. Hãy xác định chính xác exception đầu tiên và class được nhắc tới.
+If the log reports `ClassNotFoundException`, upgrading the JDK will not necessarily solve the issue. If it reports `NoSuchMethodError`, investigate API/library version conflicts. Identify the exact first exception and referenced class.
 
-## 3. Java version trong một Gradle build có nhiều lớp
+## 3. Java Versions in a Gradle Build Have Multiple Layers
 
-Một nguyên nhân phổ biến là xem Java version như một giá trị duy nhất. Trên thực tế, Gradle build có thể liên quan tới nhiều JVM:
+A common mistake is treating the Java version as a single value. In reality, a Gradle build can involve multiple JVMs:
 
-1. **JVM khởi chạy Gradle client/wrapper:** Java dùng để chạy lệnh Gradle.
-2. **Gradle daemon JVM:** JVM thực thi Gradle, plugin và build logic.
-3. **Java compiler toolchain:** JDK dùng cho task compile.
-4. **Test launcher:** JVM chạy test worker hoặc test suite.
-5. **Application runtime:** JVM chạy ứng dụng đóng gói.
-6. **Deployment runtime:** JDK/JRE trên server, container hoặc máy production.
+1. **JVM launching the Gradle client/wrapper:** Java used to run the Gradle command.
+2. **Gradle daemon JVM:** JVM executing Gradle, plugins, and build logic.
+3. **Java compiler toolchain:** JDK used for compile tasks.
+4. **Test launcher:** JVM running test workers or test suites.
+5. **Application runtime:** JVM running the packaged application.
+6. **Deployment runtime:** JDK/JRE on the server, container, or production machine.
 
-Các lớp này có thể cùng phiên bản hoặc khác nhau theo chủ đích. Chúng phải tương thích với nhau theo yêu cầu của Gradle, plugin, compiler và bytecode được tạo.
+These layers can share the same version or differ intentionally. They must be compatible with each other per the requirements of Gradle, plugins, the compiler, and the generated bytecode.
 
-### 3.1. JVM chạy Gradle không nhất thiết là JDK biên dịch source
+### 3.1. The JVM running Gradle is not necessarily the source-compiling JDK
 
-Gradle daemon có thể chạy bằng JDK 17, trong khi Java toolchain chọn JDK 21 để compile và test. Đây là cấu hình hợp lệ nếu phiên bản Gradle hỗ trợ chạy trên JDK 17 và task/toolchain được cấu hình đúng.
+The Gradle daemon can run on JDK 17 while the Java toolchain selects JDK 21 for compiling and testing. This is a valid configuration if the Gradle version supports running on JDK 17 and tasks/toolchains are configured properly.
 
-Ngược lại, việc máy có JDK 21 không bảo đảm Gradle daemon dùng JDK 21. Biến môi trường, IDE, daemon JVM criteria hoặc cấu hình Gradle có thể chọn một JDK khác.
+Conversely, having JDK 21 on a machine does not guarantee the Gradle daemon uses JDK 21. Environment variables, IDE settings, daemon JVM criteria, or Gradle configuration may pick another JDK.
 
-### 3.2. Plugin Gradle chạy trên JVM của Gradle
+### 3.2. Gradle plugins run on Gradle's JVM
 
-Plugin Gradle và build logic được nạp trong môi trường Gradle. Nếu plugin được biên dịch với bytecode Java 17 nhưng Gradle daemon chạy trên Java 11, lỗi có thể xuất hiện ngay khi Gradle nạp plugin, trước cả khi task compileJava của ứng dụng chạy.
+Gradle plugins and build logic load inside Gradle's environment. If a plugin was compiled with Java 17 bytecode while the Gradle daemon runs on Java 11, the error can occur right when Gradle loads the plugin, before the application's `compileJava` task ever runs.
 
-Trong trường hợp này, thay target version của source application không sửa được lỗi. Cần chọn Gradle runtime đủ mới hoặc dùng phiên bản plugin/build logic tương thích với JDK đang chạy Gradle.
+In this case, changing the application source's target version will not fix the error. Use a sufficiently recent Gradle runtime or a plugin/build logic version compatible with the JDK running Gradle.
 
-### 3.3. Test có thể chạy trên JVM khác compiler
+### 3.3. Tests can run on a different JVM than the compiler
 
-Java toolchain có thể ảnh hưởng cả compiler và test launcher. Tuy vậy, một build cũng có thể cấu hình task test riêng, fork options hoặc launcher khác. Nếu compile pass nhưng test fail với UnsupportedClassVersionError, hãy kiểm tra JVM thực sự chạy test worker.
+Java toolchains can affect both the compiler and the test launcher. However, a build can also configure separate test tasks, fork options, or a different launcher. If compilation passes yet tests fail with `UnsupportedClassVersionError`, inspect the JVM actually running the test worker.
 
-Tương tự, test pass trên developer machine không chứng minh ứng dụng chạy được trên production runtime. Hãy kiểm thử với Java version của môi trường triển khai mục tiêu.
+Similarly, tests passing on a developer machine do not prove the application runs on the production runtime. Test against the Java version of the target deployment environment.
 
-## 4. Xác định JVM thực sự đang chạy
+## 4. Identifying Which JVM Is Actually Running
 
-Trước khi sửa build, hãy thu thập thông tin từ đúng môi trường gây lỗi. Lệnh chạy trên terminal developer, IDE, Gradle daemon và production server có thể cho kết quả khác nhau.
+Before editing the build, gather information from the exact environment where the error occurs. Commands run on the developer terminal, IDE, Gradle daemon, and production server can produce different results.
 
-### 4.1. Kiểm tra Java trong terminal
+### 4.1. Checking Java in the terminal
 
-Trên macOS/Linux:
+On macOS/Linux:
 
 ~~~bash
 java -version
@@ -179,7 +179,7 @@ which javac
 echo "$JAVA_HOME"
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 java -version
@@ -189,37 +189,37 @@ Get-Command javac
 $env:JAVA_HOME
 ~~~
 
-`java -version` cho biết JVM được tìm thấy qua PATH. `javac -version` cho biết compiler được tìm thấy qua PATH. Hai lệnh có thể trỏ tới hai installation khác nhau nếu PATH được cấu hình không nhất quán.
+`java -version` shows the JVM found on PATH. `javac -version` shows the compiler found on PATH. Both commands can point to two different installations if PATH is configured inconsistently.
 
-Nếu `javac` không được tìm thấy nhưng `java` có, máy có thể chỉ có runtime hoặc PATH chưa trỏ tới JDK. Một build compile Java cần compiler phù hợp, thường được cung cấp bởi JDK/toolchain.
+If `javac` is not found while `java` is, the machine may only have a runtime or PATH may not point to a JDK. A Java compile build needs an appropriate compiler, normally supplied by a JDK/toolchain.
 
-### 4.2. Kiểm tra JVM mà Gradle dùng
+### 4.2. Checking the JVM Gradle uses
 
-Chạy wrapper của chính project:
+Run the project's own wrapper:
 
 ~~~bash
 ./gradlew --version
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 .\gradlew.bat --version
 ~~~
 
-Output cho biết phiên bản Gradle và thông tin JVM mà Gradle invocation sử dụng. Với Gradle version mới, có thể thấy thông tin Launcher JVM và Daemon JVM riêng. Hãy đọc phần JVM/Java home thay vì suy luận từ lệnh `java -version`.
+The output shows the Gradle version and information about the JVM used by the Gradle invocation. In newer Gradle versions, Launcher JVM and Daemon JVM may be listed separately. Read the JVM/Java home section rather than inferring from `java -version`.
 
-Có thể yêu cầu Gradle hiển thị toolchains được phát hiện:
+You can ask Gradle to list detected toolchains:
 
 ~~~bash
 ./gradlew javaToolchains
 ~~~
 
-Task này hữu ích khi Java plugin được áp dụng. Nó liệt kê các toolchain Gradle phát hiện được và thông tin JDK tương ứng. Nếu task không có trong build hiện tại, kiểm tra plugin Java và Gradle version.
+This task is useful when the Java plugin is applied. It lists the toolchains Gradle discovered and corresponding JDK details. If the task is unavailable in the current build, check the Java plugin and Gradle version.
 
-### 4.3. Kiểm tra Java runtime bên trong ứng dụng
+### 4.3. Checking the Java runtime inside the application
 
-Có thể log thông tin JVM khi ứng dụng khởi động:
+You can log JVM details at application startup:
 
 ~~~java
 System.out.println("java.version = " + System.getProperty("java.version"));
@@ -228,139 +228,139 @@ System.out.println("java.home = " + System.getProperty("java.home"));
 System.out.println("java.vendor = " + System.getProperty("java.vendor"));
 ~~~
 
-Giá trị này phản ánh JVM đang chạy chính ứng dụng. Đây là thông tin hữu ích khi server, service manager hoặc container khởi chạy process bằng một Java installation khác với terminal quản trị.
+These values reflect the JVM running the application itself. This is helpful when a server, service manager, or container launches the process with a different Java installation from the admin terminal.
 
-Nếu có quyền truy cập process đang chạy, JDK cung cấp `jcmd` để kiểm tra:
+If you have access to a running process, the JDK provides `jcmd` to inspect it:
 
 ~~~bash
 jcmd <pid> VM.version
 jcmd <pid> VM.system_properties
 ~~~
 
-Lệnh cần chạy bằng user có quyền attach tới process. Nó giúp xác định phiên bản JVM và các system properties của đúng process đang lỗi.
+The command must be run as a user permitted to attach to the process. It helps determine the JVM version and system properties of the exact failing process.
 
-### 4.4. Kiểm tra IDE và service launcher
+### 4.4. Checking IDE and service launchers
 
-IDE có thể có cấu hình Gradle JVM riêng. Ví dụ, IDE có thể dùng JDK 17 để chạy Gradle sync trong khi terminal dùng JDK 21. Tương tự, Windows service, systemd unit, Docker image hoặc application server có thể trỏ JAVA_HOME riêng.
+An IDE may have its own Gradle JVM setting. For instance, the IDE can use JDK 17 for Gradle sync while the terminal uses JDK 21. Similarly, a Windows service, systemd unit, Docker image, or application server may point to its own `JAVA_HOME`.
 
-Hãy kiểm tra nơi process được khởi chạy:
+Check where the process is launched:
 
-- Gradle JVM setting của IDE.
-- Gradle daemon JVM criteria hoặc cấu hình daemon.
-- Biến JAVA_HOME trong shell/service/CI.
-- Đường dẫn Java trong startup script của Tomcat/application server.
-- Dockerfile, base image và entrypoint.
-- Cấu hình runner/agent của CI.
+- IDE's Gradle JVM setting.
+- Gradle daemon JVM criteria or daemon configuration.
+- `JAVA_HOME` variable in the shell/service/CI.
+- Java path in Tomcat/application server startup scripts.
+- Dockerfile, base image, and entrypoint.
+- CI runner/agent configuration.
 
-Không kết luận production runtime chỉ từ Java trên máy cá nhân.
+Do not judge the production runtime based solely on Java on a personal machine.
 
-## 5. Kiểm tra class hoặc dependency gây lỗi
+## 5. Inspecting the Failing Class or Dependency
 
-Thông báo UnsupportedClassVersionError thường nêu tên class. Tên đó là điểm bắt đầu để tìm JAR chứa class.
+The `UnsupportedClassVersionError` message usually names the class. That name is the starting point for locating the JAR containing the class.
 
-Ví dụ:
+Example:
 
 ~~~text
 com/example/vendor/Parser
 ~~~
 
-Nếu class thuộc package của một thư viện bên thứ ba, hãy xác định version JAR đang được nạp. Nếu class thuộc plugin, kiểm tra plugin artifact và JVM của Gradle daemon. Nếu class thuộc ứng dụng, kiểm tra compiler output và runtime nơi triển khai.
+If the class belongs to a third-party library package, determine which JAR version is being loaded. If the class belongs to a plugin, check the plugin artifact and the Gradle daemon JVM. If the class belongs to the application, check compiler output and the deployment runtime.
 
-### 5.1. Đọc major version bằng javap
+### 5.1. Reading major version with javap
 
-Với class file độc lập:
+For a standalone class file:
 
 ~~~bash
 javap -verbose path/to/Parser.class
 ~~~
 
-Trong output, tìm dòng:
+In the output, look for lines:
 
 ~~~text
 major version: 65
 minor version: 0
 ~~~
 
-Nếu class nằm trong JAR:
+If the class is inside a JAR:
 
 ~~~bash
 javap -verbose -classpath path/to/library.jar com.example.vendor.Parser
 ~~~
 
-Lệnh này hiển thị metadata của class được chỉ định. Nếu package/class name không đúng hoặc class không nằm trong JAR đó, javap sẽ báo không tìm thấy class.
+This command displays metadata for the specified class. If the package/class name is wrong or the class is not in that JAR, `javap` will report class not found.
 
-Trên Windows, có thể lọc output bằng:
+On Windows, filter the output with:
 
 ~~~powershell
 javap -verbose -classpath .\libs\library.jar com.example.vendor.Parser | Select-String "major version|minor version"
 ~~~
 
-Trên Unix-like systems:
+On Unix-like systems:
 
 ~~~bash
 javap -verbose -classpath libs/library.jar com.example.vendor.Parser | grep -E 'major version|minor version'
 ~~~
 
-### 5.2. Xác định JAR nào được resolve
+### 5.2. Determining which JAR is resolved
 
-Gradle có thể resolve nhiều version của cùng một module theo dependency graph. Hãy xem dependency runtime thực tế thay vì chỉ đọc khai báo trong build script:
+Gradle can resolve multiple versions of the same module according to the dependency graph. Inspect actual runtime dependencies rather than just reading declarations in the build script:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Để xem lý do một version được chọn:
+To see why a version was chosen:
 
 ~~~bash
 ./gradlew dependencyInsight --dependency parser-library --configuration runtimeClasspath
 ~~~
 
-Thay `parser-library` bằng tên module cần điều tra. Với plugin Gradle, build logic hoặc buildscript classpath, cần kiểm tra đúng configuration/plugin resolution liên quan; `runtimeClasspath` của ứng dụng không chứa mọi plugin Gradle.
+Replace `parser-library` with the module name under investigation. For Gradle plugins, build logic, or buildscript classpaths, inspect the corresponding configuration/plugin resolution; the application's `runtimeClasspath` does not contain all Gradle plugins.
 
-### 5.3. Kiểm tra class nằm trong artifact nào
+### 5.3. Checking which artifact contains the class
 
-Có thể liệt kê nội dung JAR:
+You can list JAR contents:
 
 ~~~bash
 jar tf path/to/library.jar
 ~~~
 
-Tìm đường dẫn class tương ứng. Nếu class có mặt trong nhiều JAR, classloader có thể nạp bản khác với bản bạn đang kiểm tra. Cần xác định classpath/module path thực tế và quy tắc classloader của runtime.
+Find the matching class path. If the class exists in multiple JARs, the classloader may load a different copy from the one you are inspecting. Determine the actual classpath/module path and the runtime's classloader rules.
 
-Với container/application server, một thư viện có thể đến từ:
+In containers/application servers, a library may come from:
 
-- `WEB-INF/lib` của WAR.
-- Thư mục shared libraries của server.
-- Thư viện platform/server modules.
-- Một classloader của application hoặc framework.
+- `WEB-INF/lib` in a WAR.
+- The server's shared libraries directory.
+- Platform/server module libraries.
+- An application or framework classloader.
 
-Kiểm tra đúng nguồn class được nạp, không chỉ đúng JAR đang có trong thư mục source repository.
+Inspect the exact source from which the class is loaded, not just a JAR sitting in the source repository directory.
 
-### 5.4. Multi-release JAR
+### 5.4. Multi-release JARs
 
-Một số JAR là multi-release JAR. Chúng có thể chứa class nền tảng và các phiên bản class dành cho những Java release khác nhau dưới thư mục `META-INF/versions/N`. Manifest cần khai báo `Multi-Release: true` để JVM xử lý các versioned entries theo cơ chế này.
+Some JARs are multi-release JARs. They can hold base classes alongside class versions targeting specific Java releases under `META-INF/versions/N`. The manifest must declare `Multi-Release: true` for the JVM to handle versioned entries under this mechanism.
 
-JVM chọn phiên bản class phù hợp với release mà nó đang chạy. Khi điều tra lỗi, hãy kiểm tra cả base entry và versioned entry. Một JAR multi-release được đóng gói đúng có thể hỗ trợ nhiều Java release; một artifact được đóng gói sai hoặc thiếu class base tương thích vẫn có thể gây lỗi trên runtime cũ.
+The JVM picks the class version matching the release it is running on. When investigating errors, check both base entries and versioned entries. A properly packaged multi-release JAR can support multiple Java releases; an improperly packaged artifact or one missing compatible base classes can still fail on older runtimes.
 
-Không nên giả định rằng mọi class trong một JAR đều có cùng major version.
+Do not assume every class inside a JAR shares the same major version.
 
-## 6. Các nguồn gây chênh lệch phiên bản Java
+## 6. Sources of Java Version Mismatches
 
-### 6.1. Source được compile bằng JDK mới, runtime quá cũ
+### 6.1. Source compiled with a newer JDK, runtime too old
 
-Đây là trường hợp trực tiếp nhất:
+This is the most direct case:
 
-- Compiler JDK 21 tạo bytecode major 65.
-- Production chạy Java 17, chỉ hỗ trợ major 61.
-- JVM từ chối nạp class.
+- JDK 21 compiler generates major 65 bytecode.
+- Production runs Java 17, supporting only up to major 61.
+- The JVM refuses to load the class.
 
-Có hai hướng xử lý: nâng runtime lên Java 21, hoặc compile target thấp hơn nếu source và dependency có thể chạy trên Java 17.
+There are two approaches: upgrade the runtime to Java 21, or compile to a lower target if source code and dependencies can run on Java 17.
 
-### 6.2. Dependency yêu cầu Java mới hơn ứng dụng
+### 6.2. Dependency requires a newer Java version than the application
 
-Project có thể target Java 17 nhưng dependency vừa nâng lên version chỉ hỗ trợ Java 21. Compiler hoặc runtime sẽ gặp lỗi khi nạp class từ dependency.
+A project may target Java 17, yet a dependency was upgraded to a version supporting only Java 21. Either the compiler or runtime will fail when loading classes from the dependency.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 dependencies {
@@ -368,45 +368,45 @@ dependencies {
 }
 ~~~
 
-Nếu version 5.0.0 yêu cầu Java 21, việc app source target 17 không biến dependency đó thành Java 17-compatible. Cần chọn dependency version hỗ trợ Java 17 hoặc nâng runtime của ứng dụng.
+If version 5.0.0 requires Java 21, targeting 17 in application source does not make that dependency Java 17-compatible. Choose a dependency version supporting Java 17 or upgrade the application's runtime.
 
-### 6.3. Gradle daemon quá cũ so với plugin
+### 6.3. Gradle daemon too old for a plugin
 
-Một plugin Gradle được biên dịch bằng Java mới hơn có thể không được nạp bởi daemon JVM cũ. Lỗi xảy ra trong giai đoạn cấu hình build, trước task compile.
+A Gradle plugin compiled with a newer Java version cannot be loaded by an older daemon JVM. The error occurs during build configuration, before compile tasks run.
 
-Dấu hiệu thường gặp:
+Common symptoms:
 
-- Stack trace nhắc class của plugin.
-- Lỗi xuất hiện khi resolve/apply plugin.
-- Task của project chưa bắt đầu.
-- Thay đổi JavaCompile target không có tác dụng.
+- Stack trace mentions a plugin class.
+- Error appears while resolving/applying a plugin.
+- Project tasks have not started yet.
+- Changing `JavaCompile` target has no effect.
 
-Cách sửa là dùng JDK phù hợp để chạy Gradle và phiên bản Gradle tương thích với JDK đó, hoặc dùng plugin version có bytecode/runtime requirement thấp hơn.
+The fix is to use an appropriate JDK to run Gradle and a Gradle version compatible with that JDK, or use a plugin version with lower bytecode/runtime requirements.
 
-### 6.4. Gradle version không hỗ trợ JDK đang dùng
+### 6.4. Gradle version does not support the JDK in use
 
-Gradle itself có yêu cầu Java version để chạy. Một JDK mới có thể không được phiên bản Gradle cũ hỗ trợ làm runtime. Lỗi trong trường hợp này có thể khác UnsupportedClassVersionError, chẳng hạn Gradle từ chối khởi động hoặc plugin/Gradle API không tương thích.
+Gradle itself has Java version requirements to run. A newer JDK may not be supported as a runtime by an older Gradle version. In this case, errors may differ from `UnsupportedClassVersionError`, such as Gradle refusing to start or plugin/Gradle API incompatibilities.
 
-Hãy kiểm tra bảng tương thích chính thức của đúng Gradle release cho hai câu hỏi riêng:
+Check the official compatibility matrix for the exact Gradle release for two separate questions:
 
-- Gradle release nào có thể chạy trên JDK này?
-- Gradle release đó hỗ trợ compile/test bằng toolchain Java release nào?
+- Which Gradle releases can run on this JDK?
+- Which Java release toolchains can that Gradle release support for compiling/testing?
 
-Không được suy luận rằng Gradle compile được Java version nào thì chính Gradle cũng có thể chạy trên Java version đó.
+Do not infer that if Gradle can compile a Java version, Gradle itself can also run on that Java version.
 
-### 6.5. Test engine hoặc plugin chạy bằng JVM khác
+### 6.5. Test engine or plugin runs on a different JVM
 
-Test có thể được fork thành process riêng. Một test task có thể dùng launcher/toolchain khác với Gradle daemon. Annotation processor, code generator hoặc compiler plugin cũng có thể có runtime requirement riêng.
+Tests can be forked into a separate process. A test task may use a different launcher/toolchain from the Gradle daemon. Annotation processors, code generators, or compiler plugins may also have separate runtime requirements.
 
-Nếu lỗi chỉ xảy ra ở `test`, hãy kiểm tra test launcher và test worker. Nếu lỗi xuất hiện khi chạy `compileJava` hoặc configuration, hãy kiểm tra compiler toolchain và plugin runtime tương ứng.
+If the error occurs only in `test`, inspect the test launcher and test worker. If the error appears during `compileJava` or configuration, inspect the compiler toolchain and plugin runtime accordingly.
 
-### 6.6. Server hoặc container dùng Java khác
+### 6.6. Server or container uses a different Java version
 
-Ứng dụng chạy local trên Java 21 nhưng server chạy Java 17 là tình huống phổ biến. Docker image cũng có thể dùng base image JRE khác với JDK của build stage.
+An application running locally on Java 21 while the server runs Java 17 is a common scenario. Docker images can also use a JRE base image different from the build stage's JDK.
 
-Hãy kiểm tra image/runtime cuối cùng, không chỉ builder image. Multi-stage Docker build có thể compile bằng JDK mới nhưng copy artifact sang runtime image cũ.
+Check the final image/runtime, not just the builder image. A multi-stage Docker build can compile with a newer JDK and copy the artifact into an older runtime image.
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jdk AS build
@@ -416,21 +416,21 @@ FROM eclipse-temurin:17-jre
 # run application compiled for Java 21 -> incompatible
 ~~~
 
-Nếu build tạo bytecode Java 21, runtime image phải hỗ trợ Java 21, hoặc build phải tạo bytecode tương thích với Java 17 và chỉ dùng API có trong Java 17.
+If the build creates Java 21 bytecode, the runtime image must support Java 21, or the build must generate Java 17-compatible bytecode and use only APIs present in Java 17.
 
 
-## 6. Sửa lỗi bằng cách đồng bộ compiler và runtime
+## 6. Fixing Errors by Aligning Compiler and Runtime
 
-Sau khi biết class yêu cầu Java release nào và runtime thực tế đang chạy release nào, hãy chọn một baseline Java rõ ràng cho ứng dụng. Không nên chỉ đổi một setting rồi hy vọng mọi process dùng cùng JDK.
+Once you know which Java release the class requires and which release the runtime actually runs, select a clear Java baseline for the application. Do not just change one setting and hope every process uses the same JDK.
 
-Có hai chiến lược chính:
+There are two main strategies:
 
-1. **Nâng runtime:** dùng JDK/JRE đủ mới để chạy bytecode và dependency hiện tại.
-2. **Hạ bytecode mục tiêu:** compile source xuống release thấp hơn, đồng thời chỉ sử dụng API và dependency tương thích với release đó.
+1. **Upgrade the runtime:** use a JDK/JRE new enough to run current bytecode and dependencies.
+2. **Lower the bytecode target:** compile sources to a lower release while using only APIs and dependencies compatible with that release.
 
-### 6.1. Chọn Java toolchain cho Gradle
+### 6.1. Selecting a Java toolchain for Gradle
 
-Với Java plugin, có thể chọn JDK dùng cho compile/test qua toolchain:
+With the Java plugin, you can select the JDK used for compiling/testing via a toolchain:
 
 ~~~groovy
 plugins {
@@ -444,15 +444,15 @@ java {
 }
 ~~~
 
-Toolchain yêu cầu Gradle tìm JDK 17 phù hợp. Nếu máy chưa có toolchain đó, Gradle có thể dùng toolchain được cài sẵn hoặc provision theo cấu hình/resolver mà build cho phép.
+The toolchain tells Gradle to locate a matching JDK 17. If the machine does not have that toolchain yet, Gradle can use a pre-installed toolchain or provision one according to configuration/resolvers permitted by the build.
 
-Java toolchain giúp build có thể dùng cùng compiler/test launcher trên các máy khác nhau. Tuy nhiên, nó **không tự đổi JVM chạy Gradle daemon**. Gradle vẫn cần một JVM đáp ứng yêu cầu của Gradle release và plugin.
+Java toolchains help builds use the same compiler/test launcher across different machines. However, they **do not automatically change the JVM running the Gradle daemon**. Gradle still needs a JVM meeting the requirements of the Gradle release and plugins.
 
-### 6.2. Dùng `options.release` để giới hạn API và bytecode
+### 6.2. Using `options.release` to restrict APIs and bytecode
 
-Toolchain xác định JDK compiler. Thuộc tính `options.release` yêu cầu javac biên dịch theo Java platform release cụ thể.
+The toolchain selects the compiler JDK. The `options.release` property instructs `javac` to compile against a specific Java platform release.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 tasks.withType(JavaCompile).configureEach {
@@ -460,13 +460,13 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-Nếu compiler chạy bằng JDK 21 nhưng `options.release` là 17, javac tạo bytecode tương thích Java 17 và giới hạn API Java platform ở mức Java 17. Điều này hữu ích khi build bằng JDK mới nhưng sản phẩm phải chạy trên runtime cũ hơn.
+If the compiler runs on JDK 21 while `options.release` is 17, `javac` produces Java 17-compatible bytecode and restricts Java platform APIs to Java 17. This is useful when building with a newer JDK while the product must run on an older runtime.
 
-Cần nhớ rằng `--release` chỉ kiểm soát Java platform API. Nó không làm một dependency bên ngoài vốn yêu cầu Java 21 trở nên tương thích Java 17. Dependency vẫn phải có bytecode và API tương thích với baseline đã chọn.
+Remember that `--release` only governs Java platform APIs. It does not make an external dependency that requires Java 21 compatible with Java 17. Dependencies must still have bytecode and APIs compatible with the chosen baseline.
 
-### 6.3. sourceCompatibility và targetCompatibility khác --release
+### 6.3. sourceCompatibility and targetCompatibility differ from --release
 
-Các thuộc tính source/target thường gặp:
+Common source/target properties:
 
 ~~~groovy
 java {
@@ -475,35 +475,35 @@ java {
 }
 ~~~
 
-- `sourceCompatibility` xác định mức cú pháp Java mà compiler chấp nhận.
-- `targetCompatibility` xác định mức bytecode target.
-- `options.release` kết hợp giới hạn source language, target bytecode và Java platform API cho release được chọn.
+- `sourceCompatibility` specifies the Java syntax level accepted by the compiler.
+- `targetCompatibility` specifies the target bytecode level.
+- `options.release` combines source language, target bytecode, and Java platform API restrictions for the chosen release.
 
-Chỉ đặt source/target không bảo đảm code không gọi API mới hơn target. Ví dụ compiler JDK 21 có thể compile code gọi một API chỉ tồn tại từ Java 21 nếu chỉ đặt target bytecode 17; class tạo ra có thể có major 61 nhưng vẫn gọi API runtime Java 17 không có. Khi chạy, lỗi có thể là `NoSuchMethodError` hoặc `NoClassDefFoundError` thay vì UnsupportedClassVersionError.
+Setting only source/target does not guarantee code does not call APIs newer than the target. For example, a JDK 21 compiler can compile code calling an API that only exists in Java 21 if only bytecode target 17 is set; the generated class can have major 61 yet call an API absent from a Java 17 runtime. At runtime, the error may be `NoSuchMethodError` or `NoClassDefFoundError` instead of `UnsupportedClassVersionError`.
 
-Nếu cần build trên JDK mới nhưng chạy trên release cũ, ưu tiên `options.release` và kiểm thử trên runtime mục tiêu.
+If you need to build on a newer JDK while running on an older release, prefer `options.release` and test on the target runtime.
 
-### 6.4. Đặt Gradle daemon JVM riêng khi cần
+### 6.4. Setting a dedicated Gradle daemon JVM when needed
 
-Có thể chọn JVM chạy Gradle daemon qua thuộc tính:
+You can select the JVM running the Gradle daemon via the property:
 
 ~~~properties
 org.gradle.java.home=/path/to/jdk-17
 ~~~
 
-Trên Windows, giá trị là đường dẫn tới JDK đã cài, ví dụ:
+On Windows, the value is the path to an installed JDK, e.g.:
 
 ~~~properties
 org.gradle.java.home=C:/Program Files/Java/jdk-17
 ~~~
 
-Thuộc tính này chọn Java home cho Gradle build process/daemon theo cơ chế của Gradle. Nó không thay thế Java toolchain cho task compile/test và không bảo đảm server runtime dùng cùng JDK.
+This property chooses the Java home for the Gradle build process/daemon under Gradle's mechanism. It does not replace the Java toolchain for compile/test tasks and does not ensure the server runtime uses the same JDK.
 
-Có thể dùng `JAVA_HOME` để chọn Java khi khởi chạy Gradle từ shell. Tuy nhiên, IDE, daemon JVM criteria và cấu hình CI có thể chọn JVM khác. Sau khi đổi cấu hình, kiểm tra lại bằng `./gradlew --version` và log Gradle.
+You can use `JAVA_HOME` to select Java when launching Gradle from the shell. However, IDE settings, daemon JVM criteria, and CI configuration may choose a different JVM. After changing configuration, re-verify with `./gradlew --version` and Gradle logs.
 
-### 6.5. Cấu hình test launcher khi cần
+### 6.5. Configuring the test launcher when needed
 
-Java plugin thường gắn test task với Java toolchain của project. Nếu build có nhiều test task hoặc cần chạy test trên runtime khác, có thể cấu hình launcher rõ ràng:
+The Java plugin usually ties the test task to the project's Java toolchain. If a build has multiple test tasks or needs to run tests on a different runtime, you can configure the launcher explicitly:
 
 ~~~groovy
 tasks.withType(Test).configureEach {
@@ -513,9 +513,9 @@ tasks.withType(Test).configureEach {
 }
 ~~~
 
-Nếu test chạy trên Java 17 nhưng Gradle daemon chạy Java 21, đó có thể là cấu hình hợp lệ. Điều quan trọng là test runtime phải hỗ trợ bytecode của test classes, application classes và test dependencies.
+If tests run on Java 17 while the Gradle daemon runs Java 21, that can be a valid setup. The key requirement is that the test runtime must support the bytecode of test classes, application classes, and test dependencies.
 
-### 6.6. Ví dụ build JDK 21 nhưng phát hành cho Java 17
+### 6.6. Example building on JDK 21 while releasing for Java 17
 
 ~~~groovy
 plugins {
@@ -533,77 +533,77 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- Compiler JDK là Java 21.
-- Java source/platform target là Java 17.
-- Bytecode được tạo cho Java 17.
-- Ứng dụng vẫn cần dependency tương thích Java 17.
-- Runtime mục tiêu có thể là Java 17 trở lên.
+- Compiler JDK is Java 21.
+- Java source/platform target is Java 17.
+- Bytecode is generated for Java 17.
+- The application still needs Java 17-compatible dependencies.
+- Target runtime can be Java 17 or newer.
 
-Đây là một cách xây dựng artifact có baseline thấp hơn compiler JDK. Không nên nhầm nó với việc chạy application bằng Java 21; compile toolchain và application runtime là hai bước khác nhau.
+This is a way to build an artifact with a lower baseline than the compiler JDK. Do not confuse it with running the application on Java 21; the compile toolchain and application runtime are two separate steps.
 
-## 7. Đồng bộ Java version trong toàn bộ Gradle build
+## 7. Aligning Java Versions Across the Entire Gradle Build
 
-Một cấu hình Java rõ ràng nên xác định các lớp runtime/compile sau:
+A clear Java configuration should define the following runtime/compile layers:
 
-| Thành phần | Câu hỏi cần trả lời | Cách kiểm tra/cấu hình |
+| Component | Question to answer | How to check/configure |
 |---|---|---|
-| Gradle wrapper/runtime | JDK nào được phép chạy Gradle release này? | `./gradlew --version`, Gradle compatibility matrix |
-| Gradle daemon | Plugin và build logic được nạp bằng JVM nào? | Daemon JVM info, `org.gradle.java.home`, daemon criteria |
-| Java compiler | JDK nào compile source? | Java toolchain |
-| Java target/API | Bytecode và platform API target nào? | `options.release` |
-| Test JVM | Test worker chạy bằng Java nào? | Test task `javaLauncher` |
-| Application runtime | Ứng dụng yêu cầu Java tối thiểu nào? | Deployment image/server config |
-| Plugin/processor | Plugin hoặc processor cần Java nào? | Plugin docs, stack trace và toolchain/runtime của build |
+| Gradle wrapper/runtime | Which JDK is allowed to run this Gradle release? | `./gradlew --version`, Gradle compatibility matrix |
+| Gradle daemon | Which JVM loads plugins and build logic? | Daemon JVM info, `org.gradle.java.home`, daemon criteria |
+| Java compiler | Which JDK compiles sources? | Java toolchain |
+| Java target/API | Which bytecode and platform API target? | `options.release` |
+| Test JVM | Which Java runs test workers? | Test task `javaLauncher` |
+| Application runtime | What minimum Java does the application require? | Deployment image/server config |
+| Plugin/processor | Which Java do plugins or processors need? | Plugin docs, stack trace, and build toolchain/runtime |
 
-### 7.1. Gradle version phải hỗ trợ JVM chạy Gradle
+### 7.1. Gradle version must support the JVM running Gradle
 
-Mỗi Gradle release có giới hạn Java version được hỗ trợ để chạy Gradle. JDK mới có thể không được phiên bản Gradle cũ hỗ trợ làm runtime. Lỗi trong trường hợp này có thể khác UnsupportedClassVersionError, chẳng hạn Gradle từ chối khởi động hoặc plugin/Gradle API không tương thích.
+Each Gradle release has limits on supported Java versions for running Gradle. A newer JDK may not be supported as a runtime by an older Gradle version. In that case, errors can differ from `UnsupportedClassVersionError`, such as Gradle refusing to start or plugin/Gradle API incompatibilities.
 
-Kiểm tra tài liệu tương thích của đúng Gradle version đang dùng, đặc biệt là phần Java runtime compatibility. Gradle Wrapper xác định Gradle distribution, còn JDK được chọn để chạy distribution là một cấu hình riêng.
+Check the compatibility documentation for the exact Gradle version in use, especially the Java runtime compatibility section. The Gradle Wrapper specifies the Gradle distribution, while the JDK selected to run that distribution is a separate configuration.
 
-Không nên chỉ cập nhật JDK trên CI mà giữ nguyên Gradle wrapper và plugin cũ nếu chưa kiểm tra ma trận tương thích.
+Do not simply update the JDK on CI while keeping an old Gradle wrapper and plugins without checking the compatibility matrix.
 
-### 7.2. Plugin và build logic có baseline riêng
+### 7.2. Plugins and build logic have their own baseline
 
-Các plugin được nạp trước khi JavaCompile task của project chạy. Vì vậy, `options.release` của ứng dụng không giới hạn bytecode của plugin.
+Plugins load before the project's `JavaCompile` task runs. Therefore, the application's `options.release` does not constrain plugin bytecode.
 
-Nếu plugin yêu cầu Java 17, Gradle daemon phải chạy trên JVM có thể nạp plugin đó. Nếu plugin yêu cầu Gradle API mới hơn, chỉ nâng JDK cũng chưa đủ; cần chọn plugin version và Gradle wrapper tương thích với nhau.
+If a plugin requires Java 17, the Gradle daemon must run on a JVM capable of loading that plugin. If a plugin requires a newer Gradle API, upgrading the JDK alone is not enough; choose compatible plugin and Gradle wrapper versions together.
 
-Build logic trong `buildSrc` hoặc included build cũng cần được compile và chạy với baseline phù hợp. Khi gặp lỗi ở giai đoạn configuration, hãy điều tra các thành phần này trước khi sửa source target của ứng dụng.
+Build logic in `buildSrc` or included builds must also compile and run with an appropriate baseline. When errors appear during the configuration phase, investigate these components before altering the application's source target.
 
-### 7.3. Annotation processor và code generator
+### 7.3. Annotation processors and code generators
 
-Annotation processor thường chạy trong compiler process. Processor hoặc generator có thể yêu cầu Java version cao hơn application target.
+Annotation processors usually run inside the compiler process. A processor or generator may require a higher Java version than the application target.
 
-Ví dụ, project target Java 17 nhưng processor chỉ chạy trên JDK 21. Có thể dùng compiler toolchain JDK 21 và `options.release = 17` nếu processor hỗ trợ mô hình này. Kết quả generated code vẫn phải tương thích Java 17 và không được gọi API mới hơn.
+For instance, the project targets Java 17 while a processor only runs on JDK 21. You can use a JDK 21 compiler toolchain and `options.release = 17` if the processor supports this setup. Generated code must still be compatible with Java 17 and must not call newer APIs.
 
-Nếu processor sinh bytecode trực tiếp hoặc tạo class bằng thư viện bytecode generation, cần kiểm tra version class file mà nó tạo ra.
+If a processor emits bytecode directly or creates classes via bytecode generation libraries, verify the class-file version it produces.
 
-### 7.4. Kotlin và các JVM language khác
+### 7.4. Kotlin and other JVM languages
 
-Nếu build có Kotlin, Scala hoặc language plugin khác, Java toolchain không tự động bảo đảm mọi compiler đều tạo cùng target bytecode. Cần cấu hình JVM target tương ứng theo plugin và phiên bản compiler đang dùng.
+If a build includes Kotlin, Scala, or other language plugins, a Java toolchain does not automatically ensure every compiler produces the same target bytecode. Configure the corresponding JVM target according to the plugin and compiler version in use.
 
-Đối với Kotlin, kiểm tra `jvmTarget` và Kotlin toolchain/compiler options. Với Scala hoặc code generator, kiểm tra target bytecode và yêu cầu JDK riêng. Sau đó kiểm tra artifact cuối cùng trên runtime mục tiêu.
+For Kotlin, check `jvmTarget` and Kotlin toolchain/compiler options. For Scala or code generators, check their bytecode target and specific JDK requirements. Then verify the final artifact on the target runtime.
 
-## 8. Preview features và `--enable-preview`
+## 8. Preview Features and `--enable-preview`
 
-Nếu thông báo lỗi cho biết minor version 65535 hoặc stack trace đề cập preview features, cần kiểm tra compiler và runtime có cùng Java release hay không.
+If the error message mentions minor version 65535 or the stack trace mentions preview features, check whether the compiler and runtime share the exact same Java release.
 
-Ví dụ compile với preview features trên Java 21:
+Example compiling with preview features on Java 21:
 
 ~~~bash
 javac --release 21 --enable-preview -d out src/main/java/com/example/Main.java
 ~~~
 
-Chạy bằng Java 21 với preview enabled:
+Running with Java 21 and preview enabled:
 
 ~~~bash
 java --enable-preview -cp out com.example.Main
 ~~~
 
-Với Gradle, có thể cấu hình compiler arguments và test JVM arguments, nhưng phải dùng cùng release:
+With Gradle, you can configure compiler arguments and test JVM arguments, yet both must use the same release:
 
 ~~~groovy
 tasks.withType(JavaCompile).configureEach {
@@ -616,35 +616,35 @@ tasks.withType(Test).configureEach {
 }
 ~~~
 
-Ứng dụng chạy trực tiếp cũng cần cờ `--enable-preview`. Nếu triển khai vào container hoặc server, phải cấu hình JVM startup options của chính process server. Chỉ bật preview ở compile hoặc test không đủ để bật preview trong production.
+Running the application directly also requires `--enable-preview`. When deploying to a container or server, configure JVM startup options on the server process itself. Enabling preview only for compile or test is not enough to enable preview in production.
 
-Preview features không phải lựa chọn tốt cho artifact cần chạy trên nhiều Java release. Nếu không cần preview, bỏ `--enable-preview` và compile bằng API ổn định.
+Preview features are not a good fit for artifacts that need to run across multiple Java releases. If preview features are unnecessary, remove `--enable-preview` and compile against stable APIs.
 
-## 9. Xử lý lỗi trong môi trường Servlet/container hoặc Docker
+## 9. Handling Errors in Servlet/Container or Docker Environments
 
-Nếu ứng dụng chạy trong Tomcat, Jetty hoặc application server, runtime Java do process server sử dụng quyết định khả năng nạp class. JDK của Gradle build không tự thay đổi JDK của server.
+When an application runs inside Tomcat, Jetty, or an application server, the Java runtime used by the server process determines class loading capability. The Gradle build's JDK does not automatically change the server's JDK.
 
-### 9.1. Kiểm tra runtime của server
+### 9.1. Checking the server runtime
 
-Với server chạy trực tiếp trên máy, kiểm tra startup script, service definition và log khởi động để xác định đường dẫn Java. Nếu có thể, log `java.version` và `java.home` từ ứng dụng đang chạy.
+For servers running directly on a host, check startup scripts, service definitions, and startup logs to determine the Java path. If possible, log `java.version` and `java.home` from the running application.
 
-Với Docker, kiểm tra image cuối cùng:
+For Docker, inspect the final image:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jdk AS build
-# Gradle build tạo artifact
+# Gradle build creates artifact
 
 FROM eclipse-temurin:17-jre
-# Runtime này chỉ hỗ trợ bytecode tối đa Java 17
+# This runtime supports bytecode only up to Java 17
 COPY --from=build /workspace/build/libs/app.jar /app/app.jar
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Nếu build tạo class file Java 21, runtime Java 17 trong ví dụ sẽ không nạp được class đó. Có thể nâng runtime image lên Java 21 hoặc cấu hình build tạo artifact tương thích Java 17 và xác nhận toàn bộ dependency cũng hỗ trợ Java 17.
+If the build generates Java 21 class files, the Java 17 runtime in the example will fail to load them. Either upgrade the runtime image to Java 21 or configure the build to emit Java 17-compatible artifacts and verify all dependencies also support Java 17.
 
-### 9.2. Build image với một Java baseline thống nhất
+### 9.2. Building images with a unified Java baseline
 
-Ví dụ dùng Java 17 ở cả build và runtime:
+Example using Java 17 for both build and runtime:
 
 ~~~dockerfile
 FROM eclipse-temurin:17-jdk AS build
@@ -658,153 +658,153 @@ COPY --from=build /workspace/build/libs/app.jar app.jar
 ENTRYPOINT ["java", "-jar", "app.jar"]
 ~~~
 
-Cấu hình này giúp giảm khả năng chênh lệch giữa build JDK và runtime JRE, nhưng vẫn cần kiểm tra Gradle wrapper và plugin có chạy được trên JDK 17 hay không. Nếu muốn build bằng JDK 21 và target Java 17, phải cấu hình toolchain/release rõ ràng và kiểm tra dependency.
+This setup reduces mismatch risk between build JDK and runtime JRE, yet you still must verify the Gradle wrapper and plugins can run on JDK 17. If you want to build with JDK 21 and target Java 17, configure toolchain/release explicitly and inspect dependencies.
 
-### 9.3. Servlet container và namespace không giải quyết class-file version
+### 9.3. Servlet containers and namespaces do not fix class-file versions
 
-Chuyển từ `javax.servlet` sang `jakarta.servlet` là thay đổi namespace/API. Nó không tự hạ bytecode của ứng dụng hoặc dependency.
+Migrating from `javax.servlet` to `jakarta.servlet` is a namespace/API change. It does not downgrade bytecode of the application or its dependencies.
 
-Tương tự, nâng Tomcat version có thể kéo theo thay đổi Servlet API, namespace và Java runtime requirement. Hãy kiểm tra riêng:
+Similarly, upgrading a Tomcat version can bring changes in Servlet API, namespace, and Java runtime requirements. Check separately:
 
-- Java version mà Tomcat/container cần để chạy.
-- Servlet API namespace/version mà container cung cấp.
-- Java bytecode version của WAR và mọi JAR bên trong.
-- Java version tối thiểu của framework/dependency.
+- Which Java version Tomcat/container needs to run.
+- Which Servlet API namespace/version the container supplies.
+- The Java bytecode version of the WAR and every JAR inside it.
+- Minimum Java version of frameworks/dependencies.
 
-Một WAR có thể dùng đúng Servlet namespace nhưng vẫn chứa class Java quá mới so với runtime server.
+A WAR may use the right Servlet namespace yet still contain Java classes too new for the server runtime.
 
-## 10. Quy trình chẩn đoán từng bước
+## 10. Step-by-Step Diagnostic Workflow
 
-Khi gặp `UnsupportedClassVersionError`, có thể điều tra theo thứ tự sau.
+When encountering `UnsupportedClassVersionError`, investigate in the following order.
 
-### Bước 1: Ghi nhận đầy đủ exception
+### Step 1: Record the full exception
 
-Lưu nguyên thông báo lỗi, tên class, class-file version yêu cầu và version tối đa runtime hỗ trợ. Lấy stack trace để biết lỗi xuất hiện khi Gradle khởi động/configuration, compile source, chạy test, khởi động ứng dụng, nạp plugin hoặc deploy WAR.
+Save the exact error message, class name, required class-file version, and maximum version supported by the runtime. Capture the stack trace to know whether the error appeared during Gradle startup/configuration, source compilation, test execution, application startup, plugin loading, or WAR deployment.
 
-### Bước 2: Xác định JVM gây lỗi
+### Step 2: Identify the failing JVM
 
-Chạy `./gradlew --version` nếu lỗi trong Gradle. Kiểm tra test launcher nếu lỗi trong test. Kiểm tra `java.home` hoặc process runtime nếu lỗi trong ứng dụng/server.
+Run `./gradlew --version` if the error happens inside Gradle. Check the test launcher if the error happens in tests. Check `java.home` or process runtime if the error happens in the application/server.
 
-Không dùng kết quả của một process khác làm bằng chứng cho JVM gây lỗi.
+Do not use output from a different process as proof of the failing JVM.
 
-### Bước 3: Giải mã class-file version
+### Step 3: Decode the class-file version
 
-Đối chiếu major version với bảng Java release. Nếu cần, dùng `javap -verbose` để xác nhận major/minor của class trong JAR.
+Match the major version against the Java release table. If needed, run `javap -verbose` to confirm major/minor versions of the class inside the JAR.
 
-### Bước 4: Tìm artifact chứa class
+### Step 4: Locate the artifact containing the class
 
-Dựa vào package/class name, stack trace, classpath/module path và nội dung JAR. Với Gradle dependency, dùng `dependencies` và `dependencyInsight` trên configuration đúng. Với plugin, kiểm tra plugin artifact và build logic.
+Use the package/class name, stack trace, classpath/module path, and JAR contents. For Gradle dependencies, run `dependencies` and `dependencyInsight` on the right configuration. For plugins, inspect plugin artifacts and build logic.
 
-### Bước 5: Chọn baseline Java
+### Step 5: Choose the Java baseline
 
-Quyết định runtime tối thiểu mà ứng dụng phải hỗ trợ. Đây là quyết định sản phẩm/deployment, không nên chỉ dựa vào JDK đang cài trên developer machine.
+Decide the minimum runtime the application must support. This is a product/deployment decision and should not rely solely on whichever JDK happens to be on a developer machine.
 
-### Bước 6: Đồng bộ compiler và dependency
+### Step 6: Align compiler and dependencies
 
-Dùng toolchain để chọn JDK compile/test. Dùng `options.release` để giới hạn Java platform API và bytecode. Chọn dependency/plugin version hỗ trợ baseline. Kiểm tra annotation processor và các compiler plugin.
+Use toolchains to select the compile/test JDK. Use `options.release` to constrain Java platform APIs and bytecode. Pick dependency/plugin versions supporting the baseline. Inspect annotation processors and compiler plugins.
 
-### Bước 7: Đồng bộ Gradle runtime
+### Step 7: Align the Gradle runtime
 
-Kiểm tra Gradle wrapper, plugin compatibility và JVM chạy daemon. Nếu plugin bytecode quá mới, nâng daemon JVM hoặc dùng plugin version tương thích.
+Check Gradle wrapper, plugin compatibility, and the JVM running the daemon. If plugin bytecode is too new, upgrade the daemon JVM or use a compatible plugin version.
 
-### Bước 8: Kiểm thử trên runtime mục tiêu
+### Step 8: Test on the target runtime
 
-Chạy test và smoke test bằng cùng Java release với production. Với container, kiểm tra đúng image/server startup. Đừng chỉ xác nhận task build thành công.
+Run tests and smoke tests using the exact Java release as production. For containers, verify the actual image/server startup. Do not stop at confirming the build task succeeded.
 
-### Bước 9: Kiểm tra artifact cuối cùng
+### Step 9: Inspect the final artifact
 
-Kiểm tra JAR/WAR thực tế được phát hành, các dependency đóng gói và class-file version của class nghi ngờ. Nếu artifact cũ còn sót, clean/rebuild có thể cần thiết sau khi sửa cấu hình, nhưng xóa cache không thể biến bytecode Java mới thành bytecode Java cũ.
+Check the actual released JAR/WAR, packaged dependencies, and class-file versions of suspected classes. If stale artifacts remain, a clean/rebuild may be needed after fixing config, though deleting cache cannot turn newer Java bytecode into older Java bytecode.
 
-## 11. Những cách sửa sai thường gặp
+## 11. Common Wrong Fixes
 
-| Cách làm | Vì sao không giải quyết đúng |
+| Attempt | Why it does not solve it properly |
 |---|---|
-| Chỉ chạy `java -version` trên terminal | Chưa chắc đó là JVM của Gradle daemon, test worker hoặc server |
-| Chỉ đổi `sourceCompatibility` | Không nhất thiết giới hạn Java API; dependency mới vẫn có thể yêu cầu runtime cao hơn |
-| Chỉ đổi `targetCompatibility` | Bytecode target thấp hơn không biến dependency bytecode mới thành cũ |
-| Chỉ đổi `options.release` | Không ảnh hưởng bytecode của plugin Gradle hoặc dependency đã biên dịch |
-| Chỉ nâng JDK cài trên máy | IDE, daemon, CI hoặc server có thể vẫn dùng JDK cũ |
-| Chỉ nâng Gradle wrapper | Plugin/dependency/runtime vẫn có thể không tương thích |
-| Hạ version class file bằng công cụ chỉnh byte | Có thể làm bytecode sai định dạng hoặc gọi API không tồn tại; không phải cách chuyển đổi an toàn |
-| Xóa toàn bộ Gradle cache | Không làm class bytecode yêu cầu Java thấp hơn |
-| Thêm `--add-opens` hoặc `--add-exports` | Các cờ này điều chỉnh truy cập module/reflection, không hỗ trợ class-file version mới |
-| Đổi `javax` thành `jakarta` | Namespace API khác nhau, không thay đổi major version của class file |
-| Chỉ test trên JDK mới nhất | Không chứng minh artifact chạy được trên Java baseline đã cam kết |
+| Running only `java -version` in terminal | Might not be the JVM of the Gradle daemon, test worker, or server |
+| Changing only `sourceCompatibility` | Does not restrict Java APIs; newer dependencies may still require higher runtimes |
+| Changing only `targetCompatibility` | Lower bytecode target does not downgrade newer dependency bytecode |
+| Changing only `options.release` | Does not affect bytecode of Gradle plugins or already-compiled dependencies |
+| Only upgrading JDK installed on the machine | IDE, daemon, CI, or server may still use an older JDK |
+| Only upgrading Gradle wrapper | Plugins/dependencies/runtime may still be incompatible |
+| Downgrading class file version via bytecode tools | Can corrupt bytecode format or call non-existent APIs; unsafe conversion |
+| Deleting the entire Gradle cache | Does not make class bytecode require a lower Java version |
+| Adding `--add-opens` or `--add-exports` | These flags adjust module/reflection access, not newer class-file version support |
+| Changing `javax` to `jakarta` | API namespace difference, does not change class file major version |
+| Testing only on the newest JDK | Does not prove the artifact runs on the committed Java baseline |
 
-## 12. Checklist tránh tái diễn
+## 12. Checklist to Prevent Recurrence
 
-Khi chuẩn bị build và phát hành ứng dụng Java, hãy ghi nhận rõ:
+When preparing to build and release a Java application, clearly record:
 
-- [ ] Java baseline tối thiểu của ứng dụng là gì?
-- [ ] Gradle wrapper version có hỗ trợ JVM chạy Gradle không?
-- [ ] Gradle daemon đang dùng đúng JDK mong muốn không?
-- [ ] Java toolchain cho compile/test đã được cấu hình chưa?
-- [ ] `options.release` có khớp runtime baseline không?
-- [ ] Dependency runtime có yêu cầu Java cao hơn baseline không?
-- [ ] Plugin Gradle và build logic có chạy được trên daemon JVM không?
-- [ ] Annotation processor/code generator có yêu cầu JDK riêng không?
-- [ ] Test launcher dùng đúng Java release không?
-- [ ] Preview features có được bật đồng bộ ở compile, test và runtime không?
-- [ ] Docker runtime image/server JDK có hỗ trợ bytecode của artifact không?
-- [ ] CI có dùng cùng cấu hình toolchain và runtime test như local không?
-- [ ] Artifact JAR/WAR cuối cùng đã được kiểm tra và smoke test trên Java mục tiêu chưa?
+- [ ] What is the application's minimum Java baseline?
+- [ ] Does the Gradle wrapper version support the JVM running Gradle?
+- [ ] Is the Gradle daemon using the intended JDK?
+- [ ] Is a Java toolchain configured for compiling/testing?
+- [ ] Does `options.release` match the runtime baseline?
+- [ ] Do any runtime dependencies require a higher Java version than the baseline?
+- [ ] Can Gradle plugins and build logic run on the daemon JVM?
+- [ ] Do annotation processors/code generators require a separate JDK?
+- [ ] Does the test launcher use the right Java release?
+- [ ] Are preview features enabled consistently across compile, test, and runtime?
+- [ ] Does the Docker runtime image/server JDK support the artifact's bytecode?
+- [ ] Does CI use the same toolchain and runtime test setup as local?
+- [ ] Was the final JAR/WAR artifact inspected and smoke-tested on the target Java version?
 
-## 13. Kịch bản chẩn đoán theo nơi lỗi xuất hiện
+## 13. Diagnostic Scenarios by Where the Error Appears
 
-Thời điểm lỗi xuất hiện thường giúp thu hẹp phạm vi tìm kiếm trước khi đọc toàn bộ dependency graph.
+When the error appears often helps narrow the search space before reading the entire dependency graph.
 
-### 13.1. Lỗi xuất hiện ngay khi chạy Gradle
+### 13.1. Error appears immediately when running Gradle
 
-Ví dụ:
+Example:
 
 ~~~text
 Could not apply plugin ...
 UnsupportedClassVersionError: ...PluginImplementation...
 ~~~
 
-Khả năng cao class lỗi thuộc Gradle plugin hoặc build logic. Kiểm tra:
+Likely the failing class belongs to a Gradle plugin or build logic. Check:
 
-1. JVM của Gradle bằng `./gradlew --version`.
-2. Plugin ID và version trong `plugins` block hoặc plugin management.
-3. JDK tối thiểu plugin yêu cầu.
-4. Gradle wrapper version mà plugin hỗ trợ.
-5. Class nằm trong plugin JAR nào nếu stack trace chỉ rõ.
+1. Gradle's JVM via `./gradlew --version`.
+2. Plugin ID and version in the `plugins` block or plugin management.
+3. Minimum JDK required by the plugin.
+4. Gradle wrapper versions supported by the plugin.
+5. Which plugin JAR holds the class if indicated by the stack trace.
 
-Đổi `options.release` của application không giải quyết lỗi này vì JavaCompile task của ứng dụng chưa chạy.
+Changing the application's `options.release` will not fix this error because the application's `JavaCompile` task has not run yet.
 
-### 13.2. Lỗi xuất hiện ở compileJava
+### 13.2. Error appears at compileJava
 
-Nếu lỗi xuất hiện khi javac nạp annotation processor hoặc compiler plugin, hãy xem toolchain/compiler process và processor path. Nếu lỗi xảy ra khi compiler đọc dependency class, xác định dependency đó và kiểm tra class-file version của class được nhắc trong log.
+If the error appears when `javac` loads an annotation processor or compiler plugin, check the toolchain/compiler process and processor path. If the error occurs when the compiler reads a dependency class, identify that dependency and check the class-file version of the class mentioned in the log.
 
-Một dependency có thể có bytecode mới hơn target application. Việc compile source với `options.release` thấp hơn không làm compiler đọc được class file mà chính compiler JVM không hỗ trợ.
+A dependency can have newer bytecode than the application target. Compiling source with a lower `options.release` does not enable the compiler to read class files unsupported by the compiler JVM itself.
 
-### 13.3. Compile pass nhưng test fail
+### 13.3. Compilation passes yet tests fail
 
-Kiểm tra test worker JVM và test runtime classpath:
+Check the test worker JVM and test runtime classpath:
 
 ~~~bash
 ./gradlew test --info --stacktrace
 ~~~
 
-Nếu build có nhiều test task, kiểm tra task cụ thể và cấu hình launcher của nó. Xem class lỗi thuộc test engine, test fixture, application class hay runtime dependency.
+If the build has multiple test tasks, inspect the specific task and its launcher configuration. Check whether the failing class belongs to the test engine, test fixtures, application classes, or runtime dependencies.
 
-Một số test framework mới có thể yêu cầu Java release cao hơn runtime mà test task đang dùng. Cần chọn version framework phù hợp hoặc nâng test launcher.
+Some newer test frameworks may require a higher Java release than the runtime the test task is using. Choose a compatible framework version or upgrade the test launcher.
 
-### 13.4. Build pass nhưng ứng dụng không khởi động
+### 13.4. Build passes yet application fails to start
 
-Trong trường hợp này, kiểm tra JVM chạy application process. Đối chiếu major version của class được nêu trong lỗi với runtime server/container. Nếu dùng JAR/WAR, kiểm tra artifact đã deploy và dependency được nạp tại runtime.
+In this case, inspect the JVM running the application process. Cross-check the major version of the class named in the error against the server/container runtime. If using a JAR/WAR, inspect the deployed artifact and dependencies loaded at runtime.
 
-Không nên kết luận rằng Gradle đã tạo artifact đúng baseline chỉ vì task build thành công. Build thành công chỉ chứng minh các task trong build đã chạy được trên môi trường build; nó không chứng minh runtime production có thể nạp tất cả class.
+Do not conclude Gradle produced an artifact matching the baseline just because the build task succeeded. A successful build only proves the build tasks ran in the build environment; it does not prove the production runtime can load every class.
 
-### 13.5. Chỉ một endpoint hoặc chức năng mới gây lỗi
+### 13.5. Only a specific endpoint or feature fails
 
-Một số class chỉ được nạp khi code path cụ thể chạy. Framework có thể nạp serializer, driver, plugin hoặc implementation theo tên class khi request đầu tiên tới endpoint.
+Some classes are loaded only when a specific code path runs. A framework may load a serializer, driver, plugin, or implementation by class name when the first request hits an endpoint.
 
-Khi đó ứng dụng có thể khởi động thành công nhưng ném UnsupportedClassVersionError ở request đầu tiên. Hãy kiểm tra class được nạp lazy và dependency liên quan tới chức năng đó, thay vì chỉ kiểm tra classpath lúc startup.
+In that case, the application can start successfully yet throw `UnsupportedClassVersionError` on the first request. Inspect lazily loaded classes and dependencies tied to that feature rather than checking only startup classpaths.
 
-## 14. Ví dụ cấu hình Java nhất quán cho Gradle
+## 14. Example of Consistent Java Configuration for Gradle
 
-Một build có thể ghi rõ compiler toolchain và release target:
+A build can explicitly specify compiler toolchain and release target:
 
 ~~~groovy
 plugins {
@@ -828,18 +828,18 @@ tasks.withType(Test).configureEach {
 }
 ~~~
 
-Cấu hình minh họa này có chủ đích:
+This illustrative configuration is intentional:
 
-- JDK 21 được chọn làm toolchain của project.
-- Compiler tạo bytecode/API target Java 17.
-- Test launcher dùng Java 17 để xác nhận ứng dụng và test chạy trên baseline mục tiêu.
-- Gradle daemon vẫn chạy trên JVM được chọn riêng theo Gradle runtime configuration.
+- JDK 21 is selected as the project's toolchain.
+- The compiler generates bytecode/APIs targeting Java 17.
+- The test launcher uses Java 17 to verify the application and tests run on the target baseline.
+- The Gradle daemon still runs on a JVM selected separately per Gradle runtime configuration.
 
-Trong dự án thực tế, nếu cần annotation processor chạy trên JDK 21 nhưng test chạy Java 17, hãy xác định rõ toolchain cho từng task thay vì giả định mọi task dùng một JVM. Cũng cần xác nhận dependency runtime tương thích Java 17.
+In real projects, if an annotation processor needs to run on JDK 21 while tests run on Java 17, specify toolchains explicitly per task rather than assuming all tasks share one JVM. Also confirm runtime dependencies are Java 17-compatible.
 
-### 14.1. Ghi lại Java version trong CI
+### 14.1. Logging Java versions in CI
 
-CI nên in thông tin Java và Gradle ở đầu job:
+CI should print Java and Gradle info at the start of the job:
 
 ~~~bash
 java -version
@@ -848,66 +848,66 @@ javac -version
 ./gradlew javaToolchains
 ~~~
 
-Các thông tin này giúp phát hiện khác biệt giữa local và CI. Với build containerized, in thêm Java version trong runtime image hoặc log từ application process.
+This information helps catch discrepancies between local and CI. For containerized builds, also print the Java version inside the runtime image or log it from the application process.
 
-### 14.2. Kiểm tra class-file version của artifact release
+### 14.2. Checking class-file versions of release artifacts
 
-Sau khi build, dùng `javap` để kiểm tra class nghi ngờ từ đúng JAR được phát hành. Với WAR, trước hết liệt kê archive và xác định JAR chứa class. Có thể trích JAR ra thư mục tạm rồi chạy javap trên class đó.
+After building, use `javap` to check suspected classes from the exact released JAR. For a WAR, first list the archive and locate the JAR containing the class. You can extract the JAR to a temporary folder and run `javap` on that class.
 
-Nếu nhiều module trong sản phẩm được phát hành riêng, kiểm tra artifact của từng module có baseline nhất quán. Dependency runtime có thể đặt yêu cầu Java cao hơn module chính.
+If multiple modules in a product are released separately, verify each module's artifact has a consistent baseline. Runtime dependencies may impose higher Java requirements than the main module.
 
-## 15. Ma trận quyết định sửa lỗi
+## 15. Fix Decision Matrix
 
-| Tình huống | Hướng xử lý chính |
+| Situation | Primary resolution direction |
 |---|---|
-| Runtime production thấp hơn bytecode ứng dụng | Nâng runtime hoặc compile ứng dụng về baseline được hỗ trợ |
-| Dependency yêu cầu Java mới hơn baseline | Dùng dependency version cũ tương thích hoặc nâng baseline ứng dụng |
-| Gradle daemon không nạp được plugin | Nâng JVM chạy Gradle hoặc dùng plugin version tương thích |
-| Gradle wrapper không hỗ trợ JDK hiện tại | Nâng Gradle wrapper theo compatibility matrix hoặc chọn JDK được Gradle hỗ trợ |
-| Test worker quá cũ | Cấu hình test launcher phù hợp hoặc hạ version test framework |
-| Preview class bị từ chối | Dùng đúng Java release và bật preview ở compile/runtime |
-| Docker runtime thấp hơn build JDK | Đồng bộ runtime image hoặc đặt compile release thấp hơn có kiểm soát |
-| Chỉ class nạp lazy bị lỗi | Xác định dependency/class được nạp theo code path và thay version tương thích |
+| Production runtime older than application bytecode | Upgrade runtime or compile application to a supported baseline |
+| Dependency requires newer Java than baseline | Use an older compatible dependency version or upgrade application baseline |
+| Gradle daemon cannot load plugin | Upgrade JVM running Gradle or use a compatible plugin version |
+| Gradle wrapper does not support current JDK | Upgrade Gradle wrapper per compatibility matrix or pick a Gradle-supported JDK |
+| Test worker too old | Configure an appropriate test launcher or downgrade test framework version |
+| Preview class rejected | Use exact Java release and enable preview in both compile and runtime |
+| Docker runtime older than build JDK | Align runtime image or set lower compile release in a controlled manner |
+| Only lazily loaded class fails | Identify dependency/class loaded by that code path and swap to a compatible version |
 
-### 15.1. Ví dụ quyết định từ thông báo lỗi
+### 15.1. Example decision from error message
 
-Giả sử log cho biết:
+Suppose the log states:
 
 ~~~text
 class file version 65.0
 runtime recognizes up to 61.0
 ~~~
 
-Diễn giải:
+Interpretation:
 
-- Class cần Java 21.
-- JVM hiện tại là Java 17.
-- Nếu class thuộc ứng dụng: kiểm tra compile target và runtime deployment.
-- Nếu class thuộc dependency: chọn dependency version tương thích hoặc nâng runtime.
-- Nếu class thuộc Gradle plugin: kiểm tra JVM chạy Gradle, không chỉ Java toolchain của project.
+- The class needs Java 21.
+- The current JVM is Java 17.
+- If the class belongs to the application: check compile target and deployment runtime.
+- If the class belongs to a dependency: pick a compatible dependency version or upgrade runtime.
+- If the class belongs to a Gradle plugin: check the JVM running Gradle, not just the project's Java toolchain.
 
-Cùng một cặp version nhưng cách sửa phụ thuộc class được nạp trong process nào. Bởi vậy, đọc tên class và stack trace là bước bắt buộc trước khi thay đổi cấu hình.
+With the exact same version pair, the fix depends on which process loads the class. Therefore, reading the class name and stack trace is mandatory before modifying configuration.
 
-## 16. Checklist xử lý một sự cố thực tế
+## 16. Checklist for Handling a Real Incident
 
-Khi nhận ticket UnsupportedClassVersionError, có thể thu thập các thông tin sau:
+When receiving an `UnsupportedClassVersionError` ticket, gather the following details:
 
-- [ ] Toàn bộ exception và stack trace.
-- [ ] Tên class được JVM từ chối nạp.
-- [ ] Class-file major/minor version của class đó.
-- [ ] Java version và java.home của process bị lỗi.
-- [ ] Gradle wrapper version và Gradle daemon JVM nếu lỗi trong build.
-- [ ] Java toolchain và options.release của compile task.
-- [ ] Java launcher của test task nếu lỗi trong test.
-- [ ] Dependency/plugin artifact chứa class.
-- [ ] Runtime JDK của server hoặc Docker image.
-- [ ] Baseline Java đã cam kết với người dùng/production.
-- [ ] Cách tái hiện lỗi sau khi đồng bộ version.
+- [ ] Full exception and stack trace.
+- [ ] Name of the class rejected by the JVM.
+- [ ] Class-file major/minor version of that class.
+- [ ] `java.version` and `java.home` of the failing process.
+- [ ] Gradle wrapper version and Gradle daemon JVM if failing inside the build.
+- [ ] Java toolchain and `options.release` of the compile task.
+- [ ] Java launcher of the test task if failing in tests.
+- [ ] Dependency/plugin artifact containing the class.
+- [ ] Runtime JDK of the server or Docker image.
+- [ ] Java baseline committed to users/production.
+- [ ] How to verify reproduction after aligning versions.
 
-Với các thông tin này, có thể phân loại lỗi thuộc build runtime, compiler/toolchain, dependency, test runtime hay deployment runtime. Sau khi sửa, chạy lại đúng bước từng thất bại và smoke test bằng Java baseline mục tiêu.
+With this information, you can classify the failure under build runtime, compiler/toolchain, dependency, test runtime, or deployment runtime. After fixing, re-run the exact step that failed and run a smoke test on the target Java baseline.
 
-## Kết luận
+## Conclusion
 
-`UnsupportedClassVersionError` không đơn giản là “máy thiếu JDK mới”. Đây là dấu hiệu một JVM đang nạp class file có version cao hơn mức nó hỗ trợ. Class đó có thể thuộc ứng dụng, dependency, plugin, processor, test engine hoặc thư viện do server cung cấp.
+`UnsupportedClassVersionError` is not simply "the machine lacks a newer JDK." It signals that a JVM is loading a class file with a version higher than it supports. That class can belong to the application, a dependency, a plugin, a processor, a test engine, or a server-supplied library.
 
-Hãy bắt đầu từ thông báo lỗi, xác định process/JVM gây lỗi và class-file version, rồi truy ra artifact chứa class. Sau đó chọn một Java baseline rõ ràng, đồng bộ Gradle runtime, toolchain, compiler release, dependency, test launcher và deployment runtime. Toolchain chọn JDK cho task; `options.release` giới hạn bytecode và Java API; JVM chạy Gradle và JVM chạy ứng dụng vẫn là các cấu hình riêng. Khi mọi lớp này được xác định rõ và được kiểm thử trên runtime mục tiêu, lỗi do chênh lệch Java version sẽ dễ chẩn đoán và phòng tránh hơn.
+Start from the error message, identify the failing process/JVM and class-file version, and trace the artifact containing the class. Then choose a clear Java baseline and align the Gradle runtime, toolchain, compiler release, dependencies, test launcher, and deployment runtime. Toolchains select the JDK for tasks; `options.release` constrains bytecode and Java APIs; the JVM running Gradle and the JVM running the application remain separate configurations. When all of these layers are explicitly defined and tested on the target runtime, errors from Java version skew become much easier to diagnose and prevent.

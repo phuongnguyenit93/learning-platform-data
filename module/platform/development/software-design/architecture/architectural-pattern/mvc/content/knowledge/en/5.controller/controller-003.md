@@ -1,76 +1,76 @@
-# Đọc đầu vào và chuyển đổi sang dữ liệu có kiểu
+# Reading Input and Converting It into Typed Data
 
-Trong MVC, Controller là ranh giới tiếp nhận tương tác từ bên ngoài ứng dụng. Với ứng dụng web, dữ liệu thường đến dưới dạng chuỗi trong URL, query string, header hoặc biểu mẫu; nội dung JSON có thể chứa số, chuỗi, giá trị boolean, mảng và đối tượng. Model và dịch vụ nghiệp vụ cần nhận dữ liệu có kiểu và ý nghĩa rõ ràng, chẳng hạn `long taskId`, `LocalDate dueDate` hoặc một lệnh `CreateTaskCommand`.
+In MVC, the Controller is the boundary that receives interactions from outside the application. In web applications, data usually arrives as strings in URLs, query strings, headers, or forms; JSON payloads can contain numbers, strings, booleans, arrays, and objects. The Model and business services need to receive data with clear types and meanings, such as `long taskId`, `LocalDate dueDate`, or a `CreateTaskCommand`.
 
-Vì vậy, Controller cần đọc đầu vào, chuyển biểu diễn bên ngoài thành kiểu dữ liệu mà ứng dụng hiểu, kiểm tra dữ liệu và chỉ sau đó mới gọi nghiệp vụ. Việc chuyển đổi đúng giúp mã xử lý dễ đọc, phát hiện lỗi sớm và tránh để quy tắc miền phải xử lý những chuỗi thô không đáng tin cậy.
+Therefore, the Controller must read input, convert external representations into types the application understands, validate the data, and only then invoke business logic. Proper conversion keeps handling code readable, catches errors early, and prevents domain rules from having to deal with untrusted raw strings.
 
-## Đầu vào của Controller đến từ đâu?
+## Where Does Controller Input Come From?
 
-Một HTTP request có thể mang dữ liệu ở nhiều vị trí. Mỗi vị trí có mục đích và quy tắc giải mã riêng:
+An HTTP request can carry data in multiple locations. Each location has its own purpose and decoding rules:
 
-| Nguồn đầu vào | Ví dụ | Kiểu dữ liệu thường cần |
+| Input source | Example | Typical target type |
 |---|---|---|
 | Path variable | `/tasks/42` | `TaskId`, `long`, `UUID` |
-| Query parameter | `/tasks?page=2&active=true` | `int`, `boolean`, enum, bộ lọc |
-| Form field | `title=Viết tài liệu` | Form object hoặc command |
-| JSON body | `{"title":"Viết tài liệu"}` | DTO/request object |
-| Header | `If-Match`, `Accept-Language` | Chuỗi đã phân tích theo hợp đồng header |
-| Cookie hoặc session | mã phiên, tùy chọn giao diện | Kiểu dữ liệu phiên hoặc giá trị đã xác thực |
-| Multipart upload | tệp và metadata | `MultipartFile`, metadata có kiểu |
+| Query parameter | `/tasks?page=2&active=true` | `int`, `boolean`, enum, filter |
+| Form field | `title=Write documentation` | Form object or command |
+| JSON body | `{"title":"Write documentation"}` | DTO/request object |
+| Header | `If-Match`, `Accept-Language` | String parsed per header contract |
+| Cookie or session | session ID, UI preferences | Session data type or verified value |
+| Multipart upload | files and metadata | `MultipartFile`, typed metadata |
 
-Controller cần biết dữ liệu nào là bắt buộc, dữ liệu nào có thể vắng mặt, định dạng được chấp nhận và giới hạn kích thước. Không nên mặc định mọi giá trị do trình duyệt gửi lên đều hợp lệ hoặc đáng tin cậy. Client có thể gửi request trực tiếp mà không dùng giao diện do ứng dụng cung cấp.
+The Controller needs to know which data is required, which can be absent, which formats are accepted, and what size limits apply. Never assume every value sent by the browser is valid or trustworthy. Clients can send requests directly without using the UI provided by the application.
 
-## Từ biểu diễn bên ngoài đến dữ liệu có kiểu
+## From External Representation to Typed Data
 
-Đầu vào HTTP thường là biểu diễn văn bản hoặc byte. Ví dụ, path `/tasks/42` chứa chuỗi `"42"`; để gọi nghiệp vụ, ứng dụng cần chuyển chuỗi đó thành một số nguyên hoặc kiểu định danh `TaskId`. Tương tự, `"2026-12-01"` cần được phân tích thành `LocalDate` nếu hợp đồng quy định ngày theo định dạng ISO.
+HTTP input is usually a text or byte representation. For instance, the path `/tasks/42` contains the string `"42"`; to invoke business logic, the application must convert that string into an integer or an identifier type `TaskId`. Similarly, `"2026-12-01"` needs to be parsed into `LocalDate` if the contract specifies ISO date format.
 
-Một luồng xử lý đầu vào thường gồm các bước:
+An input processing flow usually consists of these steps:
 
-1. **Tiếp nhận:** đọc path variable, query parameter, form field, header hoặc body.
-2. **Giải mã:** chuyển byte theo charset và content type; phân tích JSON hoặc dữ liệu biểu mẫu.
-3. **Chuẩn hóa có chủ đích:** loại bỏ khoảng trắng ở trường văn bản nếu hợp đồng cho phép, chuẩn hóa định dạng hoặc quy ước chữ hoa/thường khi phù hợp.
-4. **Chuyển đổi kiểu:** phân tích số, ngày, boolean, enum, UUID hoặc tạo request object.
-5. **Kiểm tra dữ liệu:** kiểm tra trường bắt buộc, độ dài, khoảng giá trị, định dạng và quan hệ giữa các trường.
-6. **Kiểm tra ngữ cảnh và quyền:** xác định người dùng hiện tại, quyền thực hiện và các điều kiện phụ thuộc trạng thái hiện tại.
-7. **Tạo lệnh nghiệp vụ:** chuyển dữ liệu đã được chấp nhận thành command hoặc tham số có ý nghĩa để gọi Model/dịch vụ.
+1. **Receive:** read path variables, query parameters, form fields, headers, or body.
+2. **Decode:** convert bytes according to charset and content type; parse JSON or form data.
+3. **Intentional normalization:** trim whitespace on text fields if the contract permits, normalize formatting or casing when appropriate.
+4. **Type conversion:** parse numbers, dates, booleans, enums, UUIDs, or construct a request object.
+5. **Data validation:** check required fields, length, value ranges, formats, and cross-field relationships.
+6. **Context and permission checks:** identify the current user, authorization to act, and conditions depending on current state.
+7. **Build business command:** convert accepted data into a meaningful command or parameters to invoke the Model/service.
 
 ```mermaid
 flowchart TD
-    A[HTTP request] --> B[Đọc path, query, form, header hoặc body]
-    B --> C[Giải mã và phân tích cấu trúc]
-    C --> D{Chuyển đổi kiểu thành công?}
-    D -- Không --> E[Trả lỗi đầu vào]
-    D -- Có --> F[Kiểm tra ràng buộc dữ liệu]
-    F --> G{Dữ liệu hợp lệ?}
-    G -- Không --> E
-    G -- Có --> H[Kiểm tra ngữ cảnh và quyền]
-    H --> I[Tạo command có kiểu]
-    I --> J[Gọi Model hoặc dịch vụ nghiệp vụ]
+    A[HTTP request] --> B[Read path, query, form, header, or body]
+    B --> C[Decode and parse structure]
+    C --> D{Type conversion succeeded?}
+    D -- No --> E[Return input error]
+    D -- Yes --> F[Validate data constraints]
+    F --> G{Data valid?}
+    G -- No --> E
+    G -- Yes --> H[Check context and authorization]
+    H --> I[Build typed command]
+    I --> J[Call Model or business service]
 ```
 
-Các bước có thể được framework thực hiện tự động qua argument resolver, data binder, JSON deserializer và validation framework. Dù tự động hay viết tường minh, ứng dụng vẫn cần xác định hợp đồng và cách xử lý lỗi.
+These steps can be automated by the framework via argument resolvers, data binders, JSON deserializers, and validation frameworks. Whether automated or written explicitly, the application still needs to define the contract and error handling.
 
-## Phân biệt chuyển đổi, validation và quy tắc nghiệp vụ
+## Distinguishing Conversion, Validation, and Business Rules
 
-Ba loại kiểm tra này có liên quan nhưng không giống nhau:
+These three kinds of checks are related but not identical:
 
-| Giai đoạn | Câu hỏi cần trả lời | Ví dụ |
+| Stage | Question to answer | Example |
 |---|---|---|
-| Chuyển đổi kiểu | Giá trị có thể được biểu diễn bằng kiểu đích không? | `"42"` có chuyển thành `long` được không? |
-| Validation đầu vào | Giá trị có đáp ứng ràng buộc của request không? | `page` có lớn hơn 0 và không vượt giới hạn không? |
-| Kiểm tra nghiệp vụ | Hành động có hợp lệ trong ngữ cảnh hiện tại không? | Người dùng có được sửa công việc này và công việc có đang bị khóa không? |
+| Type conversion | Can the value be represented by the target type? | Can `"42"` be converted to `long`? |
+| Input validation | Does the value meet request constraints? | Is `page` greater than 0 and within limits? |
+| Business check | Is the action valid in the current context? | Is the user allowed to edit this task and is the task locked? |
 
-Ví dụ, chuỗi `"-5"` chuyển thành `int` thành công, nhưng có thể không hợp lệ với trường `page`. Ngày `"2026-02-30"` không thể chuyển thành `LocalDate` vì không tồn tại trong lịch. Một ngày hợp lệ vẫn có thể vi phạm quy tắc nghiệp vụ nếu thời hạn phải nằm trong thời gian dự án được phép hoạt động.
+For example, the string `"-5"` converts to `int` successfully, yet may be invalid for a `page` field. The date `"2026-02-30"` cannot convert to `LocalDate` because it does not exist on the calendar. A valid date can still violate a business rule if the deadline must fall within the project's active window.
 
-Không nên dồn tất cả vào một câu lệnh parse hoặc một annotation. Tách các bước giúp ứng dụng trả thông báo đúng nguyên nhân và đặt quy tắc ở đúng nơi.
+Do not cram everything into a single parse statement or a single annotation. Separating the steps helps the application return accurate messages for the root cause and place rules where they belong.
 
-## Thiết kế dữ liệu đầu vào có kiểu
+## Designing Typed Input Data
 
-### Số nguyên và số thập phân
+### Integers and decimals
 
-Dùng `int` hoặc `long` cho số đếm, số lượng và định danh số khi phạm vi giá trị phù hợp. Phải kiểm tra trường hợp tràn số và giới hạn nghiệp vụ. Không nên parse một số rất lớn vào kiểu nhỏ rồi để lỗi xuất hiện sâu trong nghiệp vụ.
+Use `int` or `long` for counts, quantities, and numeric identifiers when the value range fits. Check for overflow and business bounds. Do not parse an overly large number into a smaller type and let failures surface deep inside business logic.
 
-Với tiền tệ hoặc giá trị thập phân cần độ chính xác, Java thường dùng `BigDecimal` thay vì `float` hoặc `double`. Kiểu dấu phẩy động nhị phân có thể biểu diễn một số thập phân quen thuộc bằng giá trị gần đúng, gây sai số trong phép tính tài chính.
+For currency or decimal values requiring exact precision, Java typically uses `BigDecimal` instead of `float` or `double`. Binary floating-point types can represent familiar decimal numbers only approximately, causing rounding errors in financial calculations.
 
 ```java
 import java.math.BigDecimal;
@@ -80,31 +80,31 @@ long taskId = Long.parseLong("42");
 BigDecimal amount = new BigDecimal("125000.50");
 ```
 
-Nên tạo `BigDecimal` từ chuỗi đầu vào đã được kiểm tra định dạng, tránh tạo từ một giá trị `double` đã có sai số. Quy tắc làm tròn, số chữ số thập phân và đơn vị tiền tệ cần được quy định rõ trong nghiệp vụ.
+Construct `BigDecimal` from format-checked input strings; avoid constructing it from a `double` that already carries precision error. Rounding rules, decimal places, and currency units must be clearly specified in business logic.
 
-### Ngày, giờ và múi giờ
+### Dates, times, and time zones
 
-Chọn kiểu thời gian theo ý nghĩa dữ liệu:
+Choose temporal types according to data semantics:
 
-- `LocalDate` cho ngày lịch không gắn với thời điểm cụ thể, ví dụ ngày đến hạn.
-- `LocalTime` cho giờ trong ngày không gắn với ngày hoặc múi giờ.
-- `LocalDateTime` cho ngày giờ địa phương khi hợp đồng thực sự không mang thông tin múi giờ; cần thận trọng khi dùng nó cho sự kiện toàn cầu.
-- `Instant` cho một thời điểm tuyệt đối trên dòng thời gian.
-- `OffsetDateTime` hoặc `ZonedDateTime` khi cần giữ offset hoặc vùng múi giờ.
+- `LocalDate` for calendar dates not tied to a specific instant, such as due dates.
+- `LocalTime` for time of day without a date or time zone.
+- `LocalDateTime` for local date-time when the contract truly carries no time-zone info; be cautious when using it for global events.
+- `Instant` for an absolute point on the timeline.
+- `OffsetDateTime` or `ZonedDateTime` when an offset or time-zone region must be preserved.
 
-Ví dụ, `2026-12-01` phù hợp với `LocalDate`. Một thời điểm như `2026-12-01T09:30:00+07:00` có offset và có thể được phân tích thành `OffsetDateTime`. Không nên tự giả định mọi thời gian nhận được đều thuộc múi giờ máy chủ.
+For example, `2026-12-01` fits `LocalDate`. An instant such as `2026-12-01T09:30:00+07:00` includes an offset and can be parsed into `OffsetDateTime`. Never assume every incoming timestamp belongs to the server's time zone.
 
-### Boolean và giá trị mặc định
+### Booleans and default values
 
-Boolean trong query string có thể được gửi dưới nhiều dạng tùy hợp đồng. Hãy công bố dạng chấp nhận, ví dụ chỉ cho phép `true` và `false`, thay vì tự hiểu các chuỗi như `"yes"`, `"1"` hoặc `"on"` nếu API chưa quy định.
+Booleans in query strings can be sent in various forms depending on the contract. Publish accepted formats—for example, allowing only `true` and `false`—instead of silently interpreting strings like `"yes"`, `"1"`, or `"on"` unless the API specifies them.
 
-Đặc biệt, cần phân biệt trường bị thiếu với trường có giá trị `false`. Với form cập nhật, trường checkbox không được gửi khi bỏ chọn; nếu dùng kiểu boolean nguyên thủy, ứng dụng có thể không phân biệt được “người dùng gửi false” với “trường không xuất hiện”. Có thể dùng wrapper `Boolean`, một request object có trạng thái hiện diện, hoặc quy ước rõ ràng theo loại thao tác.
+In particular, distinguish a missing field from a field with value `false`. In update forms, an unchecked checkbox is not sent; if you use a primitive `boolean`, the application may not tell apart "the user sent false" from "the field was absent". You can use the wrapper `Boolean`, a request object tracking field presence, or explicit conventions per operation type.
 
-Không nên áp giá trị mặc định một cách âm thầm nếu điều đó làm thay đổi ý nghĩa request. Ví dụ, query thiếu `page` có thể dùng trang đầu theo hợp đồng; nhưng trường `approved` bị thiếu không nên tự chuyển thành `false` hoặc `true` nếu nghiệp vụ cần biết người dùng có chủ ý gửi trường đó hay không.
+Do not silently apply default values if doing so changes the request's meaning. For example, a query missing `page` can default to the first page per contract; however, a missing `approved` field should not automatically become `false` or `true` if business logic needs to know whether the user intentionally submitted it.
 
-### Enum và tập giá trị được phép
+### Enums and allowed value sets
 
-Với trường chỉ chấp nhận một tập giá trị hữu hạn, enum giúp loại bỏ chuỗi tùy ý:
+For fields accepting only a finite set of values, enums eliminate arbitrary strings:
 
 ```java
 public enum TaskPriority {
@@ -114,35 +114,35 @@ public enum TaskPriority {
 }
 ```
 
-Khi nhận `priority=HIGH`, Controller hoặc binder có thể chuyển thành `TaskPriority.HIGH`. Nếu nhận `URGENT` mà enum không hỗ trợ, request cần bị từ chối với lỗi rõ ràng. Không nên dùng `Enum.valueOf` mà không bắt và ánh xạ lỗi phù hợp, cũng không nên tự chấp nhận giá trị gần giống nếu hợp đồng không cho phép.
+When receiving `priority=HIGH`, the Controller or binder can convert it to `TaskPriority.HIGH`. If it receives `URGENT` which the enum does not support, the request must be rejected with a clear error. Do not call `Enum.valueOf` without catching and mapping errors properly, and do not silently accept near-matches unless the contract permits it.
 
-### Định danh và kiểu miền
+### Identifiers and domain types
 
-Một giá trị số có thể là số lượng, số trang hoặc mã định danh. Dùng cùng kiểu `long` cho tất cả khiến mã dễ truyền nhầm tham số. Với miền nghiệp vụ lớn, có thể tạo kiểu định danh riêng như `TaskId` hoặc `UserId` để tăng tính rõ nghĩa và ngăn nhầm lẫn.
+A numeric value might be a quantity, a page number, or an identifier. Using the same `long` type for all of them makes it easy to pass parameters in the wrong order. For large business domains, creating dedicated identifier types such as `TaskId` or `UserId` improves clarity and prevents mix-ups.
 
 ```java
 public record TaskId(long value) {
     public TaskId {
         if (value <= 0) {
-            throw new IllegalArgumentException("TaskId phải lớn hơn 0");
+            throw new IllegalArgumentException("TaskId must be greater than 0");
         }
     }
 }
 ```
 
-Việc parse chuỗi thành `TaskId` có thể được đặt trong converter hoặc một hàm chuyển đổi chuyên biệt. Nhờ đó, các phương thức nghiệp vụ nhận kiểu định danh đã có ý nghĩa thay vì một số bất kỳ.
+Parsing a string into `TaskId` can live in a converter or dedicated conversion function. That way, business methods receive a meaningful identifier type rather than an arbitrary number.
 
-### Danh sách, tập hợp và giá trị lặp
+### Lists, sets, and repeated values
 
-Query string có thể chứa nhiều giá trị, ví dụ `?status=OPEN&status=IN_PROGRESS`. Hãy xác định endpoint chấp nhận một giá trị hay nhiều giá trị, có cho phép trùng lặp không, thứ tự có quan trọng không và giới hạn số phần tử là bao nhiêu.
+Query strings can hold multiple values, such as `?status=OPEN&status=IN_PROGRESS`. Specify whether an endpoint accepts one value or multiple values, whether duplicates are allowed, whether order matters, and what the maximum element count is.
 
-Không nên nhận danh sách không giới hạn. Một request có hàng chục nghìn ID hoặc bộ lọc có thể tiêu tốn bộ nhớ và làm tăng chi phí truy vấn. Hãy giới hạn số phần tử, kiểm tra từng phần tử và cân nhắc giới hạn độ dài URL/body.
+Never accept unbounded lists. A request with tens of thousands of IDs or filters can exhaust memory and spike query costs. Cap the number of elements, validate each element, and consider URL/body length limits.
 
-## Dùng Form Object hoặc Request DTO
+## Using Form Objects or Request DTOs
 
-Không nên truyền một tập tham số rời rạc cho mọi phương thức Controller khi chúng tạo thành một yêu cầu có ý nghĩa. Form object hoặc request DTO gom các trường liên quan, mô tả hợp đồng đầu vào và cung cấp vị trí để khai báo validation.
+Avoid passing a collection of loose parameters into every Controller method when they form a single meaningful request. A form object or request DTO groups related fields, describes the input contract, and provides a place to declare validation.
 
-Ví dụ một form tạo công việc:
+Example of a task creation form:
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -187,7 +187,7 @@ public class CreateTaskForm {
 }
 ```
 
-Controller nhận form object và kiểm tra lỗi binding/validation:
+The Controller receives the form object and checks binding/validation errors:
 
 ```java
 @PostMapping("/tasks")
@@ -209,15 +209,15 @@ public String create(
 }
 ```
 
-Trong Spring MVC, data binder chuyển các giá trị request thành thuộc tính có kiểu. `@DateTimeFormat` chỉ định định dạng ngày cho trường; `@Valid` kích hoạt kiểm tra các ràng buộc Bean Validation. `BindingResult` cần đứng ngay sau tham số được validate để Controller có thể kiểm tra lỗi và trả lại biểu mẫu. Nếu một chuỗi không thể chuyển thành `LocalDate`, binder ghi nhận lỗi kiểu dữ liệu; nếu ngày chuyển đổi được nhưng vi phạm một ràng buộc, validation ghi nhận lỗi tương ứng.
+In Spring MVC, the data binder converts request values into typed properties. `@DateTimeFormat` specifies the date format for the field; `@Valid` triggers Bean Validation constraint checks. `BindingResult` must immediately follow the validated parameter so the Controller can inspect errors and return the form. If a string cannot be converted to `LocalDate`, the binder records a type mismatch error; if the date converts successfully yet violates a constraint, validation records the corresponding error.
 
-Đoạn mã là ví dụ minh họa. Ứng dụng cần định nghĩa `CreateTaskCommand`, `taskService`, các annotation Spring và validation dependency tương ứng. Khi dữ liệu hợp lệ, Controller chuyển sang command có ý nghĩa nghiệp vụ; Model không cần biết form HTML được gửi với tên trường nào.
+This snippet is illustrative. The application must define `CreateTaskCommand`, `taskService`, and the corresponding Spring and validation dependencies. When the data is valid, the Controller translates it into a business-meaningful command; the Model does not need to know what field names the HTML form used.
 
-## Cấu hình binding có kiểm soát trong Spring MVC
+## Controlled Binding Configuration in Spring MVC
 
-Data binding rất tiện lợi nhưng cần giới hạn những trường được phép bind. Nếu binder tự động ghi mọi thuộc tính có setter vào một đối tượng, client có thể cố gửi thêm `ownerId`, `approved` hoặc `role`. Đây là một dạng rủi ro mass assignment.
+Data binding is convenient, but you need to restrict which fields may be bound. If the binder automatically writes every property with a setter onto an object, clients might try sending extra fields like `ownerId`, `approved`, or `role`. This is a form of mass assignment risk.
 
-Có thể giới hạn các trường được phép bind:
+You can restrict allowed fields for binding:
 
 ```java
 @InitBinder("form")
@@ -226,11 +226,11 @@ void configureTaskFormBinder(WebDataBinder binder) {
 }
 ```
 
-Tên trong `@InitBinder` cần khớp với tên model attribute. Chỉ cho phép các trường mà form thực sự hỗ trợ. Với request DTO riêng và danh sách trường nhỏ, việc thiết kế DTO giới hạn trường vẫn là lớp bảo vệ quan trọng; không nên dựa duy nhất vào cấu hình binder.
+The name in `@InitBinder` must match the model attribute name. Allow only fields the form actually supports. Even with dedicated request DTOs and small field lists, designing DTOs with restricted fields remains an important layer of defense; do not rely solely on binder configuration.
 
-## Nhận và chuyển đổi JSON body
+## Receiving and Converting a JSON Body
 
-Với endpoint API, dữ liệu thường nằm trong JSON body. Framework dùng message converter để giải mã JSON thành request DTO. Ví dụ:
+For API endpoints, data typically resides in a JSON body. The framework uses a message converter to decode JSON into a request DTO. For example:
 
 ```java
 public record CreateTaskRequest(
@@ -252,13 +252,13 @@ public ResponseEntity<TaskResponse> create(
 }
 ```
 
-JSON không đúng cú pháp hoặc không ánh xạ được kiểu có thể bị từ chối trước khi phương thức Controller chạy. Dữ liệu JSON hợp lệ về cú pháp vẫn cần validation và kiểm tra nghiệp vụ. Cần thống nhất `Content-Type`, định dạng ngày, quy ước tên trường, cách xử lý trường lạ và cấu trúc response lỗi giữa server và client.
+Malformed JSON or unmappable types can be rejected before the Controller method even runs. Syntactically valid JSON still needs validation and business checks. Agree on `Content-Type`, date formats, field naming conventions, handling of unknown fields, and error response structure between server and client.
 
-## Chuyển đổi kiểu tùy chỉnh
+## Custom Type Conversion
 
-Các kiểu miền như `TaskId`, `EmailAddress` hoặc `OrderNumber` có thể cần converter riêng để framework chuyển từ chuỗi sang kiểu tương ứng. Một converter nên có trách nhiệm rõ ràng: parse định dạng, tạo kiểu đích và báo lỗi nếu giá trị không hợp lệ.
+Domain types such as `TaskId`, `EmailAddress`, or `OrderNumber` may need custom converters so the framework converts strings into the corresponding type. A converter should have a clear responsibility: parse format, construct the target type, and report an error if the value is invalid.
 
-Ví dụ với Spring:
+Example with Spring:
 
 ```java
 import org.springframework.core.convert.converter.Converter;
@@ -269,93 +269,93 @@ public class StringToTaskIdConverter implements Converter<String, TaskId> {
         try {
             return new TaskId(Long.parseLong(source));
         } catch (NumberFormatException ex) {
-            throw new IllegalArgumentException("Mã công việc phải là số nguyên", ex);
+            throw new IllegalArgumentException("Task ID must be an integer", ex);
         }
     }
 }
 ```
 
-Trong ứng dụng thực tế, converter cần được đăng ký với hệ thống conversion của Spring. Lỗi chuyển đổi nên được ánh xạ thành thông báo đầu vào phù hợp, không để exception nội bộ lộ ra response. Nếu `TaskId` có quy tắc phạm vi, constructor hoặc factory của kiểu đó tiếp tục bảo vệ điều kiện như giá trị phải lớn hơn 0.
+In a real application, the converter must be registered with Spring's conversion system. Conversion errors should be mapped to an appropriate input error message without leaking internal exceptions in the response. If `TaskId` has range rules, its constructor or factory continues to guard conditions such as requiring the value to be greater than 0.
 
-Không nên tạo converter riêng cho mọi chuỗi đơn giản. Chỉ tạo kiểu miền và converter khi nó giúp thể hiện ý nghĩa, tái sử dụng quy tắc hoặc tránh truyền nhầm dữ liệu.
+Do not create a custom converter for every plain string. Only create domain types and converters when they clarify meaning, enable rule reuse, or prevent passing wrong data.
 
-## Chuẩn hóa dữ liệu mà không làm mất ý nghĩa
+## Normalizing Data Without Losing Meaning
 
-Chuẩn hóa có thể giúp dữ liệu nhất quán, nhưng không nên thay đổi đầu vào tùy tiện:
+Normalization helps keep data consistent, but never alter input arbitrarily:
 
-- Có thể `trim()` khoảng trắng ở đầu/cuối của trường tên hoặc tiêu đề nếu nghiệp vụ quy định như vậy.
-- Không tự xóa khoảng trắng bên trong văn bản nếu nó có ý nghĩa.
-- Không tự đổi chữ hoa/thường với mật khẩu, token hoặc mã phân biệt chữ hoa/thường.
-- Không tự chuyển dấu phẩy thành dấu chấm trong số thập phân nếu hợp đồng API không quy định locale đó.
-- Không tự sửa ngày sai hoặc giá trị enum không tồn tại để “đoán” ý định người dùng.
-- Với email hoặc định danh, chuẩn hóa phải dựa trên quy tắc đã chọn và được áp dụng nhất quán ở mọi điểm nhập dữ liệu.
+- You may `trim()` leading/trailing whitespace on name or title fields if business rules specify it.
+- Do not strip internal whitespace inside text if it carries meaning.
+- Do not alter case on passwords, tokens, or case-sensitive codes.
+- Do not swap commas for periods in decimal numbers unless the API contract specifies that locale.
+- Do not fix invalid dates or nonexistent enum values to "guess" user intent.
+- For emails or identifiers, normalization must follow a chosen rule applied consistently at every entry point.
 
-API máy-máy nên ưu tiên định dạng ổn định, độc lập locale, chẳng hạn ngày ISO-8601 và số theo quy ước JSON. Biểu mẫu dành cho người dùng có thể hỗ trợ định dạng địa phương, nhưng việc chuyển đổi phải được khai báo rõ để tránh hiểu nhầm `1,234` là một nghìn hai trăm ba mươi tư hay một phẩy hai ba bốn.
+Machine-to-machine APIs should prefer stable, locale-independent formats such as ISO-8601 dates and JSON numeric conventions. Human-facing forms can support local formats, but conversion rules must be explicitly declared to avoid confusing whether `1,234` means one thousand two hundred thirty-four or one point two three four.
 
-## Phản hồi lỗi đầu vào
+## Returning Input Error Feedback
 
-Lỗi đầu vào cần chỉ rõ trường nào có vấn đề và cách sửa, trong giới hạn không tiết lộ thông tin nội bộ. Có thể phân loại:
+Input errors should specify which field has an issue and how to fix it, without disclosing internal details. They can be categorized as:
 
-| Loại lỗi | Ví dụ | Cách phản hồi thường dùng |
+| Error type | Example | Common response approach |
 |---|---|---|
-| Thiếu trường bắt buộc | Không gửi `title` | Lỗi gắn với trường hoặc response 400 |
-| Sai định dạng | `dueDate=ngaymai` | Thông báo định dạng ngày không hợp lệ |
-| Sai kiểu hoặc tràn số | `page=abc`, số vượt giới hạn `long` | Lỗi chuyển đổi, không gọi nghiệp vụ |
-| Vi phạm ràng buộc | Tiêu đề dài hơn giới hạn | Thông báo validation |
-| Vi phạm quy tắc miền | Thời hạn nằm ngoài thời gian dự án | Lỗi nghiệp vụ được ánh xạ riêng |
+| Missing required field | Omitted `title` | Field-bound error or 400 response |
+| Invalid format | `dueDate=tomorrow` | Invalid date format message |
+| Wrong type or overflow | `page=abc`, number exceeding `long` bounds | Conversion error, do not call business logic |
+| Constraint violation | Title longer than limit | Validation message |
+| Domain rule violation | Due date outside project schedule | Separately mapped business error |
 
-Với biểu mẫu HTML, Controller thường trả lại View cùng giá trị đã nhập và lỗi theo trường để người dùng sửa. Với API, nên dùng cấu trúc lỗi ổn định, có mã lỗi và thông tin trường khi thích hợp. Một số API dùng 400 cho request không thể phân tích hoặc không hợp lệ, 401/403 cho vấn đề xác thực và quyền, 404 cho tài nguyên không tồn tại; 422 có thể được dùng cho nội dung có cú pháp hợp lệ nhưng không thỏa điều kiện xử lý nếu hợp đồng API quy định như vậy. Điều quan trọng là dùng nhất quán.
+For HTML forms, the Controller typically returns the View with the entered values and per-field errors so the user can fix them. For APIs, use a stable error structure with error codes and field info when appropriate. Some APIs use `400` for unparseable or invalid requests, `401/403` for authentication and permission issues, `404` for nonexistent resources; `422` may be used for syntactically valid payloads that fail semantic processing conditions if the API contract defines it. What matters is consistent usage.
 
-Không nên trả stack trace, tên lớp nội bộ, câu SQL hoặc dữ liệu nhạy cảm. Hãy ghi log ở phía máy chủ với mã tương quan phù hợp để có thể điều tra mà không đưa chi tiết đó cho client.
+Never return stack traces, internal class names, SQL statements, or sensitive data. Log them on the server side with a correlation ID so you can investigate without exposing those details to the client.
 
-## Bảo mật khi đọc và chuyển đổi đầu vào
+## Security When Reading and Converting Input
 
-Chuyển đổi kiểu và validation là một phần của bảo vệ đầu vào, nhưng không thay thế các biện pháp bảo mật khác:
+Type conversion and validation are part of input defense, but they do not replace other security measures:
 
-- **Giới hạn kích thước:** đặt giới hạn cho body, độ dài chuỗi, số phần tử trong danh sách và kích thước tệp tải lên.
-- **Chống mass assignment:** chỉ nhận các trường được phép qua DTO/form object; không bind trực tiếp request vào entity có thuộc tính nhạy cảm.
-- **Phân quyền phía máy chủ:** không tin `userId`, `ownerId`, `isAdmin` hoặc `approved` do client gửi. Lấy danh tính từ ngữ cảnh đã xác thực và kiểm tra quyền trên tài nguyên.
-- **Truy vấn an toàn:** dùng parameter binding hoặc API truy vấn có tham số; không ghép chuỗi đầu vào thành SQL.
-- **Đường dẫn và tên tệp:** không dùng trực tiếp tên tệp hoặc đường dẫn client gửi để truy cập hệ thống tệp; chuẩn hóa và giới hạn vị trí lưu trữ.
-- **Mã hóa đầu ra:** validation đầu vào không loại bỏ nhu cầu mã hóa dữ liệu khi hiển thị HTML. Dữ liệu hợp lệ vẫn có thể chứa ký tự đặc biệt.
-- **Bảo vệ request thay đổi trạng thái:** với ứng dụng dùng session/cookie, áp dụng cơ chế CSRF phù hợp; kiểm tra này là trách nhiệm bảo vệ request, không phải bước parse kiểu.
+- **Size limits:** enforce limits on request bodies, string lengths, list element counts, and uploaded file sizes.
+- **Mass assignment prevention:** accept only permitted fields via DTOs/form objects; do not bind requests directly onto entities with sensitive properties.
+- **Server-side authorization:** do not trust `userId`, `ownerId`, `isAdmin`, or `approved` sent by the client. Obtain identity from the verified authentication context and check permissions on the resource.
+- **Safe queries:** use parameter binding or parameterized query APIs; do not concatenate input strings into SQL.
+- **File paths and names:** do not use client-supplied file names or paths directly to access the filesystem; sanitize and constrain storage locations.
+- **Output encoding:** input validation does not eliminate the need to encode data when rendering HTML. Valid data can still contain special characters.
+- **Protect state-changing requests:** for applications using sessions/cookies, apply proper CSRF protection; this is a request protection responsibility, not a type-parsing step.
 
-Mục tiêu là tạo dữ liệu có kiểu và đáng tin cậy trong phạm vi hợp đồng đã định, đồng thời giữ các quyết định quyền và quy tắc miền ở phía máy chủ.
+The goal is to produce typed, reliable data within the defined contract while keeping authorization decisions and domain rules on the server side.
 
-## Kiểm thử quá trình chuyển đổi đầu vào
+## Testing the Input Conversion Process
 
-Nên kiểm thử cả trường hợp hợp lệ lẫn dữ liệu lỗi tại ranh giới Controller:
+Test both valid cases and malformed data at the Controller boundary:
 
-1. **Kiểm thử chuyển đổi:** chuỗi số hợp lệ, chuỗi không phải số, số âm, số vượt giới hạn; ngày hợp lệ và ngày không tồn tại; enum được hỗ trợ và enum không tồn tại.
-2. **Kiểm thử validation:** thiếu trường bắt buộc, chuỗi rỗng, độ dài vượt giới hạn, giá trị ngoài khoảng và danh sách quá dài.
-3. **Kiểm thử binding:** trường được phép được ánh xạ đúng; trường không được phép không thể ghi đè dữ liệu nhạy cảm.
-4. **Kiểm thử phản hồi lỗi:** lỗi gắn đúng trường, status code đúng hợp đồng và response không lộ thông tin nội bộ.
-5. **Kiểm thử tích hợp:** gửi request thực qua framework để xác minh content type, message converter, data binder và validation hoạt động như dự kiến.
+1. **Conversion tests:** valid numeric strings, non-numeric strings, negative numbers, overflow numbers; valid dates and nonexistent calendar dates; supported and unsupported enums.
+2. **Validation tests:** missing required fields, blank strings, excessive lengths, out-of-range values, and overly long lists.
+3. **Binding tests:** allowed fields map properly; disallowed fields cannot overwrite sensitive data.
+4. **Error response tests:** errors attach to the right fields, status codes match the contract, and responses do not leak internal info.
+5. **Integration tests:** send real requests through the framework to verify content types, message converters, data binders, and validation behave as expected.
 
-Ví dụ ma trận kiểm thử cho form tạo công việc:
+Example test matrix for a task creation form:
 
-| Đầu vào | Kết quả mong đợi |
+| Input | Expected result |
 |---|---|
-| `title=Viết tài liệu`, `priority=HIGH` | Chuyển đổi thành công và gọi dịch vụ |
-| `title` chỉ chứa khoảng trắng | Lỗi validation, không gọi dịch vụ |
-| `dueDate=2026-12-01` | Chuyển thành `LocalDate` |
-| `dueDate=2026-02-30` | Lỗi chuyển đổi ngày |
-| `priority=URGENT` | Lỗi chuyển đổi enum |
-| Gửi thêm `ownerId=1` | Không được bind thành trường có quyền kiểm soát |
+| `title=Write documentation`, `priority=HIGH` | Conversion succeeds and service is called |
+| `title` contains only whitespace | Validation error, service is not called |
+| `dueDate=2026-12-01` | Converts to `LocalDate` |
+| `dueDate=2026-02-30` | Date conversion error |
+| `priority=URGENT` | Enum conversion error |
+| Extra `ownerId=1` sent | Not bound onto privileged field |
 
-Các bài kiểm thử này giúp phát hiện lỗi ngay tại ranh giới request thay vì để lỗi kiểu dữ liệu xuất hiện sâu trong Model hoặc cơ sở dữ liệu.
+These tests catch issues right at the request boundary rather than letting type errors surface deep inside the Model or database.
 
-## Câu hỏi tự đánh giá
+## Self-Review Questions
 
-Khi thiết kế một endpoint hoặc biểu mẫu, hãy tự hỏi:
+When designing an endpoint or form, ask yourself:
 
-1. Dữ liệu đến từ path, query, form, header hay body?
-2. Kiểu dữ liệu đích và định dạng bên ngoài được quy định rõ chưa?
-3. Trường bị thiếu có khác với trường mang giá trị rỗng hoặc `false` không?
-4. Chuyển đổi kiểu, validation và quy tắc nghiệp vụ đã được phân biệt chưa?
-5. Có trường nào không nên cho client gửi hoặc chỉnh sửa không?
-6. Giới hạn kích thước, số phần tử và phạm vi số đã được đặt chưa?
-7. Lỗi chuyển đổi được trả về rõ ràng và an toàn chưa?
-8. Có thể kiểm thử các trường hợp sai định dạng mà không cần chạy toàn bộ nghiệp vụ không?
+1. Does the data come from path, query, form, header, or body?
+2. Are the target data types and external formats clearly specified?
+3. Is a missing field different from an empty or `false` value?
+4. Are type conversion, validation, and business rules distinguished?
+5. Are there any fields clients should not be allowed to send or edit?
+6. Have size limits, element counts, and numeric bounds been enforced?
+7. Are conversion errors returned clearly and safely?
+8. Can malformed-format cases be tested without running all business logic?
 
-Controller làm cầu nối giữa biểu diễn bên ngoài và dữ liệu có kiểu của ứng dụng. Khi hợp đồng đầu vào rõ ràng, chuyển đổi có kiểm soát và lỗi được xử lý ngay tại ranh giới, Model có thể tập trung vào trạng thái và quy tắc nghiệp vụ, còn View tập trung vào trình bày và hướng dẫn người dùng.
+The Controller serves as the bridge between external representations and typed application data. When input contracts are clear, conversions are controlled, and errors are handled right at the boundary, the Model can focus on state and business rules while the View focuses on presentation and user guidance.

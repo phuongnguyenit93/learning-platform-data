@@ -1,50 +1,50 @@
-# Xác định sản phẩm bắt buộc, tùy chọn và tổ hợp không được hỗ trợ
+# Identifying Required Products, Optional Products, and Unsupported Combinations
 
-Khi áp dụng **Abstract Factory** trong thiết kế phần mềm, ta thường nói mỗi concrete factory tạo ra **một họ sản phẩm tương thích**. Tuy nhiên, các họ không phải lúc nào cũng hỗ trợ một tập tính năng giống hệt nhau. Có sản phẩm mà mọi họ **bắt buộc phải tạo được**, có sản phẩm chỉ cần khi một tính năng được bật, và có những **tổ hợp sản phẩm hoặc tính năng không hợp lệ**.
+When applying **Abstract Factory** in software design, we often say each concrete factory creates **a compatible product family**. However, families do not always support an identical set of features. Some products **must be created** by every family, some products are only needed when a feature is enabled, and some **combinations of products or features are invalid**.
 
-Bài thuộc chương **Họ sản phẩm** này hướng dẫn phân tích ba trường hợp đó, xây dựng **ma trận hỗ trợ**, thiết kế hợp đồng factory trong Java, xử lý rõ ràng các trường hợp không hỗ trợ và kiểm tra tính nhất quán của cả bộ sản phẩm. Đây là một bước quan trọng trước khi viết lớp factory: nếu phân loại sai nhu cầu, interface chung có thể buộc concrete factory tạo sản phẩm giả, trả về null hoặc làm client phát sinh nhiều điều kiện đặc thù.
+This lesson in the **Product Families** chapter guides you through analyzing those three cases, building a **support matrix**, designing the factory contract in Java, explicitly handling unsupported cases, and verifying consistency across the entire product suite. This is an essential step before writing factory classes: misclassifying requirements can cause a shared interface to force concrete factories to fabricate dummy products, return null, or push special-case conditionals into clients.
 
-## 1. Từ họ sản phẩm đến yêu cầu hỗ trợ
+## 1. From product families to support requirements
 
-Giả sử một ứng dụng có màn hình **SettingsScreen** với hai chế độ tương tác:
+Suppose an application has a **SettingsScreen** with two interaction modes:
 
-- **Desktop**: dùng chuột, có thể hiển thị gợi ý khi rê chuột (*hover tooltip*).
-- **Touch**: dùng màn hình cảm ứng; phiên bản ví dụ **không cung cấp gợi ý khi hover**.
+- **Desktop**: uses a mouse and can display hints on hover (*hover tooltip*).
+- **Touch**: uses a touchscreen; the example version **does not provide hover tooltips**.
 
-Cả hai chế độ đều cần **Button** và **Checkbox** để màn hình hoạt động. **Tooltip** là thành phần bổ sung mà giao diện Desktop có thể dùng khi người dùng yêu cầu tính năng gợi ý.
+Both modes require a **Button** and a **Checkbox** for the screen to function. **Tooltip** is an additional component that the Desktop UI can use when the user requests hint functionality.
 
-| Họ sản phẩm | Button | Checkbox | Tooltip khi yêu cầu | Hỗ trợ hover |
+| Product Family | Button | Checkbox | Tooltip When Requested | Hover Support |
 | --- | --- | --- | --- | --- |
-| **Desktop** | DesktopButton | DesktopCheckbox | DesktopTooltip | Có |
-| **Touch** | TouchButton | TouchCheckbox | Không có biến thể tương ứng trong bài | Không |
+| **Desktop** | DesktopButton | DesktopCheckbox | DesktopTooltip | Yes |
+| **Touch** | TouchButton | TouchCheckbox | No corresponding variant in this lesson | No |
 
-Đọc bảng theo hai chiều:
+Read the table in two dimensions:
 
-- **Theo cột**, Button, Checkbox và Tooltip là **các loại sản phẩm** (*product types*), mỗi loại có một trách nhiệm khác nhau.
-- **Theo hàng**, các biến thể như DesktopButton và DesktopCheckbox thuộc **cùng họ Desktop**; TouchButton và TouchCheckbox thuộc **cùng họ Touch**.
+- **By column**, Button, Checkbox, and Tooltip are **product types**, each with a distinct responsibility.
+- **By row**, variants like DesktopButton and DesktopCheckbox belong to the **Desktop family**; TouchButton and TouchCheckbox belong to the **Touch family**.
 
-Không nên kết luận rằng vì Desktop có Tooltip nên mọi factory khác cũng phải tạo Tooltip thật. Cần xét **Tooltip có thực sự là sản phẩm bắt buộc của ứng dụng hay chỉ là tiện ích tùy chọn**.
+Do not conclude that because Desktop has a Tooltip, every other factory must also create a real Tooltip. You must examine **whether Tooltip is genuinely a required product of the application or merely an optional utility**.
 
-### Ba khái niệm cần phân biệt
+### Three concepts to distinguish
 
-| Khái niệm | Ý nghĩa | Hành vi thiết kế phù hợp |
+| Concept | Meaning | Appropriate Design Behavior |
 | --- | --- | --- |
-| **Sản phẩm bắt buộc** (*required product*) | Client không thể hoàn thành chức năng cốt lõi nếu thiếu loại sản phẩm này | Factory phải trả một sản phẩm hợp lệ; thất bại là lỗi hợp đồng hoặc cấu hình |
-| **Sản phẩm tùy chọn** (*optional product*) | Client có cách hoạt động hợp lệ khi sản phẩm vắng mặt | API biểu diễn được trạng thái không có sản phẩm, ví dụ Optional<T> |
-| **Tổ hợp không được hỗ trợ** (*unsupported combination*) | Một yêu cầu ghép các sản phẩm hoặc năng lực không thỏa ràng buộc hệ thống | Phát hiện, từ chối có giải thích hoặc yêu cầu người dùng chọn cấu hình hợp lệ |
+| **Required product** | The client cannot fulfill its core function without this product type | Factory must return a valid product; failure is a contract or configuration error |
+| **Optional product** | The client has a valid way to operate when the product is absent | API explicitly represents absence, e.g., `Optional<T>` |
+| **Unsupported combination** | A request pairing products or capabilities violates system constraints | Detect, reject with an explanation, or prompt the user to select a valid configuration |
 
-**Tính bắt buộc là thuộc tính của bài toán/client và hợp đồng, không phải của tên lớp.** Với màn hình cơ bản, Tooltip có thể tùy chọn. Với một chức năng huấn luyện bắt buộc hiển thị tooltip, tính năng đó sẽ không thể chạy hợp lệ trên họ Touch của ví dụ: phải thay cách tương tác hoặc từ chối cấu hình.
+**Being required is a property of the problem/client and contract, not of the class name.** For a basic settings screen, Tooltip may be optional. For an interactive training feature that requires showing tooltips, that feature cannot run validly on this example's Touch family: the interaction model must change or the configuration must be rejected.
 
-## 2. Xác định sản phẩm bắt buộc
+## 2. Identifying required products
 
-Một loại sản phẩm nên được xem là **bắt buộc** nếu bỏ nó đi thì không thể đáp ứng hợp đồng cốt lõi mà client công bố.
+A product type should be treated as **required** if removing it makes it impossible to fulfill the core contract advertised by the client.
 
-Trong SettingsScreen, hai giả định nghiệp vụ là:
+In SettingsScreen, the two business assumptions are:
 
-1. Người dùng luôn cần nhấn Button để lưu cài đặt.
-2. Người dùng luôn cần thay đổi lựa chọn bằng Checkbox.
+1. The user always needs to press Button to save settings.
+2. The user always needs to toggle options using Checkbox.
 
-Vì thế **Button** và **Checkbox** phải có trong **mọi họ mà SettingsScreen chấp nhận**. Từ đó, interface của Abstract Factory nên có các phương thức tạo trả về loại sản phẩm tương ứng:
+Therefore **Button** and **Checkbox** must exist in **every family that SettingsScreen accepts**. Accordingly, the Abstract Factory interface should declare creation methods returning those product types directly:
 
 ~~~java
 interface Button {
@@ -61,43 +61,43 @@ interface ScreenFactory {
 }
 ~~~
 
-Hai phương thức trên có nghĩa: một ScreenFactory hợp lệ **phải tạo được** Button và Checkbox. Không có quy tắc Java nào tự ngăn một triển khai trả về null; đây là **hợp đồng thiết kế** cần được ghi rõ và kiểm tra.
+These two methods mean: a valid ScreenFactory **must be able to create** a Button and a Checkbox. No Java language rule stops an implementation from returning null; this is a **design contract** that must be documented and tested.
 
-### Không dùng null để lách sản phẩm bắt buộc
+### Do not use null to bypass a required product
 
 ~~~java
-// Phản ví dụ: một factory không đáp ứng hợp đồng SettingsScreen.
+// Anti-example: a factory that fails the SettingsScreen contract.
 class BrokenTouchFactory implements ScreenFactory {
     public Button createButton() {
         return new TouchButton();
     }
 
     public Checkbox createCheckbox() {
-        return null; // SAI: Checkbox là yêu cầu bắt buộc.
+        return null; // WRONG: Checkbox is a required dependency.
     }
 }
 ~~~
 
-Đoạn này chỉ minh họa lỗi; giả sử TouchButton và các interface đã được khai báo ở nơi khác. Nó có thể biên dịch nhưng sẽ dẫn đến lỗi hoặc trạng thái màn hình thiếu chức năng. **Không nên coi một sản phẩm bắt buộc đang thiếu là sản phẩm tùy chọn chỉ vì một concrete factory chưa triển khai được.**
+This snippet only illustrates the mistake; assume TouchButton and the interfaces are declared elsewhere. It may compile, yet leads to runtime errors or a broken screen missing functionality. **Do not treat a missing required product as an optional product simply because one concrete factory has not implemented it.**
 
-Nếu một họ không thể đáp ứng yêu cầu cốt lõi, cần lựa chọn rõ ràng: không cho họ đó tham gia màn hình này, thay đổi yêu cầu sản phẩm ở cấp nghiệp vụ hoặc thiết kế một màn hình khác với hợp đồng phù hợp.
+If a family cannot satisfy core requirements, make an explicit choice: exclude that family from this screen, revise the product requirements at the business level, or design a separate screen with an appropriate contract.
 
-### Câu hỏi giúp xác định tính bắt buộc
+### Questions to help determine necessity
 
-- Client có thể hoàn thành chức năng chính khi không có sản phẩm đó không?
-- Tất cả các họ được hỗ trợ có thể cung cấp một biến thể đúng nghĩa không?
-- Việc trả sản phẩm giả để giữ chữ ký có làm sai hành vi hay gây hiểu nhầm không?
-- Khi khởi tạo thất bại, hệ thống cần báo **lỗi cấu hình** hay có một **phương án hoạt động thay thế** thực sự?
+- Can the client complete its primary task without that product?
+- Can all supported families provide a meaningful variant?
+- Does returning a dummy product just to satisfy the signature distort behavior or mislead users?
+- When instantiation fails, should the system report a **configuration error**, or is there a genuine **fallback operating mode**?
 
-Không nên quyết định rằng một loại là bắt buộc chỉ vì “factory hiện tại đã có phương thức đó”. Hãy xuất phát từ **yêu cầu sử dụng của client**.
+Do not decide a type is required merely because "the current factory already has that method." Start from **the client's usage requirements**.
 
-## 3. Xác định sản phẩm tùy chọn
+## 3. Identifying optional products
 
-**Sản phẩm tùy chọn** chỉ có ý nghĩa khi ứng dụng đã định nghĩa được **hành vi đúng trong trường hợp sản phẩm không hiện diện**.
+An **optional product** only makes sense when the application has defined **valid behavior when the product is absent**.
 
-Trong ví dụ, SettingsScreen vẫn hoạt động với Button và Checkbox khi không có Tooltip. Khi cấu hình muốn hiển thị tooltip, chỉ họ Desktop đáp ứng được; họ Touch không có sản phẩm đó trong phiên bản đang xét.
+In our example, SettingsScreen still works with Button and Checkbox without a Tooltip. When configuration enables tooltips, only the Desktop family can satisfy it; the Touch family has no such product in this version.
 
-Một API Java có thể biểu diễn sự vắng mặt bằng **Optional<Tooltip>**:
+A Java API can express absence using **Optional<Tooltip>**:
 
 ~~~java
 import java.util.Optional;
@@ -107,135 +107,135 @@ interface Tooltip {
 }
 
 interface ScreenFactory {
-    Button createButton();       // Bắt buộc.
-    Checkbox createCheckbox();   // Bắt buộc.
-    Optional<Tooltip> createTooltip(); // Có thể không có.
+    Button createButton();       // Required.
+    Checkbox createCheckbox();   // Required.
+    Optional<Tooltip> createTooltip(); // May be absent.
 }
 ~~~
 
-Với hợp đồng này:
+With this contract:
 
-- **DesktopFactory.createTooltip()** có thể trả **Optional.of(new DesktopTooltip())**.
-- **TouchFactory.createTooltip()** trả **Optional.empty()**.
-- Client kiểm tra **isPresent()** hoặc dùng các thao tác Optional thích hợp trước khi dùng Tooltip.
+- **DesktopFactory.createTooltip()** can return **Optional.of(new DesktopTooltip())**.
+- **TouchFactory.createTooltip()** returns **Optional.empty()**.
+- The client checks **isPresent()** or uses appropriate Optional operations before using Tooltip.
 
-**Optional.empty() không đồng nghĩa với lỗi.** Nó là kết quả hợp lệ nếu Tooltip không cần thiết cho chức năng được yêu cầu. Nếu người dùng **đã yêu cầu tooltip**, nhưng factory trả Optional.empty(), lúc đó **cấu hình đang yêu cầu một tổ hợp không được hỗ trợ** và ứng dụng phải xử lý rõ ràng.
+**Optional.empty() does not mean an error.** It is a valid result when Tooltip is unnecessary for the requested functionality. If the user **explicitly requested tooltips**, yet the factory returns Optional.empty(), then **the configuration is asking for an unsupported combination**, which the application must handle explicitly.
 
-### Không dùng Optional làm cớ bỏ qua yêu cầu cốt lõi
+### Do not use Optional as an excuse to weaken core requirements
 
-Một thiết kế như sau thường làm yếu hợp đồng khi cả hai loại đều bắt buộc:
+A design like the following weakens the contract when both types are required:
 
 ~~~java
-// Phản ví dụ nếu Button và Checkbox luôn bắt buộc:
+// Anti-example if Button and Checkbox are always required:
 interface TooWeakScreenFactory {
     Optional<Button> createButton();
     Optional<Checkbox> createCheckbox();
 }
 ~~~
 
-Client sẽ phải xử lý trường hợp **không có Button hoặc Checkbox** ở nhiều chỗ, dù nghiệp vụ không có màn hình hợp lệ nào như vậy. Khi phần tử bắt buộc bị thiếu, hãy phát hiện và báo lỗi thay vì biến mọi sản phẩm thành tùy chọn.
+The client would have to handle **missing Button or Checkbox** in multiple places, even though no valid business screen looks like that. When a required element is missing, detect and report an error instead of making every product optional.
 
-### Có phải sản phẩm tùy chọn luôn cần một phương thức trong factory chính?
+### Must an optional product always be a method on the main factory?
 
-Không nhất thiết. Có vài cách biểu diễn:
+Not necessarily. There are several ways to model it:
 
-| Thiết kế | Khi phù hợp | Điểm đánh đổi |
+| Design | When Appropriate | Trade-off |
 | --- | --- | --- |
-| **Optional<Tooltip> trong ScreenFactory** | Số ít loại tùy chọn, hầu hết client hiểu khái niệm Tooltip | Mỗi concrete factory phải thực hiện phương thức và biểu diễn sự vắng mặt |
-| **Factory tùy chọn riêng** (ví dụ TooltipFactory) | Tooltip là nhóm chức năng độc lập | Cần quản lý mối quan hệ giữa factory phụ và họ chính |
-| **Capability interface** (ví dụ HoverTooltipSupport) | Chỉ một số họ có năng lực đặc thù và không muốn mở rộng factory cơ bản | Client cần kiểm tra năng lực hoặc nhận capability qua composition root |
-| **Null Object** có ngữ nghĩa rõ | Hành vi “không làm gì” thực sự đáp ứng yêu cầu sử dụng | Có thể che giấu tính năng không được hỗ trợ nếu dùng tùy tiện |
+| **Optional<Tooltip> in ScreenFactory** | Few optional types, and most clients understand the Tooltip concept | Every concrete factory must implement the method and express absence |
+| **Separate optional factory** (e.g., TooltipFactory) | Tooltip represents an independent functional group | Must manage the relationship between the secondary factory and main family |
+| **Capability interface** (e.g., HoverTooltipSupport) | Only some families have specialized capabilities and you want to keep the base factory clean | Client must check capability or receive it via the composition root |
+| **Well-defined Null Object** | A "do nothing" behavior genuinely satisfies the usage requirement | Can silently hide unsupported features if overused |
 
-Trong bài này chọn **Optional<Tooltip>** để người học nhìn thấy sự khác nhau giữa **sản phẩm cần có** và **sản phẩm có thể vắng mặt** ngay trong hợp đồng.
+This lesson chooses **Optional<Tooltip>** so learners can clearly see the distinction between a **mandatory product** and a **potentially absent product** right in the contract.
 
-## 4. Xác định tổ hợp không được hỗ trợ
+## 4. Identifying unsupported combinations
 
-Một tổ hợp bị từ chối khi **các điều kiện phối hợp không thể cùng thỏa mãn**, dù từng sản phẩm có thể hợp lệ khi dùng độc lập.
+A combination is rejected when **collaboration conditions cannot be jointly satisfied**, even if each individual product may be valid on its own.
 
-### 4.1. Tổ hợp trộn hai họ
+### 4.1. Mixing two families
 
-Ví dụ:
+For example:
 
 ~~~java
-// Phản ví dụ: các kiểu riêng lẻ đúng, nhưng hai đối tượng khác họ.
+// Anti-example: individual types match, but the two objects belong to different families.
 Button button = new DesktopButton();
 Checkbox checkbox = new TouchCheckbox();
 ~~~
 
-Button là Button, Checkbox là Checkbox; tuy nhiên tổ hợp này phá quy tắc **“một màn hình dùng một họ tương tác”**. Abstract Factory hỗ trợ duy trì tính nhất quán bằng cách tạo cả bộ từ **một concrete factory**. Khi đối tượng đến từ plugin hoặc mã cũ, có thể kiểm tra **family token** tại runtime.
+Button is a Button, and Checkbox is a Checkbox; however, this pairing breaks the rule **"one screen uses one interaction family"**. Abstract Factory helps maintain consistency by creating the whole suite from **one concrete factory**. When objects come from plugins or legacy code, a **family token** can be checked at runtime.
 
-### 4.2. Yêu cầu tính năng mà họ không có
+### 4.2. Requesting a feature that the family lacks
 
-Ví dụ người dùng yêu cầu:
+For example, the user requests:
 
 ~~~text
 family = touch
 showHoverTooltip = true
 ~~~
 
-Họ Touch vẫn tạo đầy đủ Button và Checkbox, nhưng không có Tooltip dựa trên hover. Đây không phải lỗi của Button hoặc Checkbox; đó là **tổ hợp family × capability không được hỗ trợ**. Nếu vẫn âm thầm bỏ tooltip khi người dùng đã yêu cầu, chương trình có thể vi phạm yêu cầu thực tế.
+The Touch family still creates valid Button and Checkbox instances, yet lacks a hover-based Tooltip. This is not a bug in Button or Checkbox; it is an **unsupported family × capability combination**. Silently omitting the tooltip when the user explicitly asked for it can violate actual requirements.
 
-### 4.3. Hai sản phẩm cùng họ vẫn có thể xung đột
+### 4.3. Two products in the same family can still conflict
 
-Danh tính họ là một điều kiện quan trọng nhưng **chưa đủ** để chứng minh mọi tổ hợp hợp lệ. Ví dụ trong một họ thiết bị, hai sản phẩm cùng báo **FamilyId.DESKTOP** nhưng một sản phẩm cần API v2 còn sản phẩm kia chỉ hỗ trợ API v1. Khi có thêm ràng buộc về phiên bản, giao thức, kích thước, quyền hoặc năng lực, phải kiểm tra các ràng buộc đó riêng.
+Family identity is an important condition, yet **insufficient** to prove all combinations are valid. For instance, within one device family, two products might both report **FamilyId.DESKTOP**, yet one requires API v2 while the other only supports API v1. When there are extra constraints around version, protocol, dimensions, permissions, or capabilities, those constraints must be checked separately.
 
-Vì vậy nên chia quy tắc thành:
+Thus rules should be separated into:
 
-1. **Loại bắt buộc:** loại sản phẩm nào phải có?
-2. **Họ:** các sản phẩm ghép cùng nhau thuộc một họ tương thích không?
-3. **Năng lực/tính năng:** họ đó có đáp ứng hành vi được bật không?
-4. **Ràng buộc liên sản phẩm:** hai biến thể có tương thích về giao thức, phiên bản hoặc cấu hình không?
+1. **Required types:** which product types must be present?
+2. **Family:** do products paired together belong to a compatible family?
+3. **Capabilities/features:** does that family support the enabled behavior?
+4. **Cross-product constraints:** are the two variants compatible in protocol, version, or configuration?
 
-Không nên coi việc so sánh một chuỗi familyId là **bằng chứng tuyệt đối** về tương thích hành vi.
+Do not treat comparing a `familyId` string as **absolute proof** of behavioral compatibility.
 
-## 5. Tạo ma trận hỗ trợ trước khi viết factory
+## 5. Building a support matrix before writing the factory
 
-Đối với một màn hình cụ thể, lập ma trận gồm các **họ** theo hàng và **loại sản phẩm** theo cột. Có thể dùng ba ký hiệu:
+For a given screen, construct a matrix with **families** as rows and **product types** as columns. Three symbols can be used:
 
-- **R** (*required*): phải cung cấp sản phẩm hợp lệ.
-- **O** (*optional, available*): họ có thể cung cấp, chỉ tạo/dùng khi cần.
-- **N** (*not supported*): không có biến thể hợp lệ của loại này trong họ đang xét.
+- **R** (*required*): must provide a valid product.
+- **O** (*optional, available*): the family can provide it; created/used only when needed.
+- **N** (*not supported*): no valid variant of this type exists in the given family.
 
-| Họ / Loại | Button | Checkbox | Tooltip dạng hover |
+| Family / Type | Button | Checkbox | Hover Tooltip |
 | --- | --- | --- | --- |
 | Desktop | R | R | O |
 | Touch | R | R | N |
 
-**Lưu ý:** R/O/N là cách ghi **quy tắc cho một bài toán**, không phải các giá trị bắt buộc trong ngôn ngữ Java. Một sản phẩm có thể được xem là tùy chọn trong ứng dụng A nhưng là bắt buộc trong ứng dụng B.
+**Note:** R/O/N is a notation for **documenting rules of a problem**, not mandatory Java language values. A product might be optional in application A yet required in application B.
 
-Tiếp theo, lập ma trận **yêu cầu tính năng × họ**:
+Next, build the **feature request × family** matrix:
 
-| Cấu hình màn hình | Desktop | Touch | Giải thích |
+| Screen Configuration | Desktop | Touch | Explanation |
 | --- | --- | --- | --- |
-| Button + Checkbox | Hỗ trợ | Hỗ trợ | Cả hai họ đáp ứng sản phẩm bắt buộc |
-| Button + Checkbox + tooltip hover | Hỗ trợ | **Không hỗ trợ** | Touch không cung cấp năng lực hover tooltip |
-| DesktopButton + TouchCheckbox | **Không hợp lệ** | **Không hợp lệ** | Ghép hai họ, không thể xem là một bộ nhất quán |
-| Không có Checkbox | **Không hợp lệ** | **Không hợp lệ** | Thiếu loại sản phẩm bắt buộc của SettingsScreen |
+| Button + Checkbox | Supported | Supported | Both families satisfy required products |
+| Button + Checkbox + hover tooltip | Supported | **Unsupported** | Touch does not provide hover tooltip capability |
+| DesktopButton + TouchCheckbox | **Invalid** | **Invalid** | Mixes two families; cannot form a consistent suite |
+| Missing Checkbox | **Invalid** | **Invalid** | Missing a required product type of SettingsScreen |
 
-Hai ma trận giải quyết hai câu hỏi khác nhau: **factory có tạo được một loại sản phẩm không** và **cấu hình cụ thể có được phép hoạt động không**. Nếu chỉ lập ma trận thứ nhất, hệ thống vẫn có thể bỏ sót các xung đột khi phối hợp.
+The two matrices answer two different questions: **can the factory create a given product type** and **is a specific configuration allowed to run**. Building only the first matrix can leave collaboration conflicts undetected.
 
-### Một quy tắc quyết định dễ thực hiện
+### An easy-to-implement decision rule
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu tạo SettingsScreen"] --> B{"Có đủ Button và Checkbox?"}
-    B -->|Không| X["Từ chối: thiếu sản phẩm bắt buộc"]
-    B -->|Có| C{"Các sản phẩm cùng họ?"}
-    C -->|Không| Y["Từ chối: trộn họ sản phẩm"]
-    C -->|Có| D{"Người dùng yêu cầu tooltip?"}
-    D -->|Không| G["Hiển thị màn hình cơ bản"]
-    D -->|Có| E{"Factory tạo được Tooltip?"}
-    E -->|Không| Z["Từ chối tổ hợp không hỗ trợ"]
-    E -->|Có| F{"Tooltip có tương thích không?"}
-    F -->|Không| Z
-    F -->|Có| H["Hiển thị màn hình có tooltip"]
+    A["Request to create SettingsScreen"] --> B{"Both Button and Checkbox present?"}
+    B -->|No| X["Reject: missing required product"]
+    B -->|Yes| C{"Products in the same family?"}
+    C -->|No| Y["Reject: mixed product families"]
+    C -->|Yes| D{"User requested tooltip?"}
+    D -->|No| G["Render basic screen"]
+    D -->|Yes| E{"Can factory create Tooltip?"}
+    E -->|No| Z["Reject unsupported combination"]
+    E -->|Yes| F{"Is Tooltip compatible?"}
+    F -->|No| Z
+    F -->|Yes| H["Render screen with tooltip"]
 ~~~
 
-Sơ đồ minh họa một **chính sách fail-fast**: khi chức năng được yêu cầu nhưng không thể thực hiện, thông báo lỗi ở thời điểm ghép các sản phẩm thay vì âm thầm hiển thị giao diện thiếu chức năng.
+The diagram illustrates a **fail-fast policy**: when a feature is requested yet cannot be fulfilled, report an error while assembling the products instead of silently rendering a screen with missing functionality.
 
-## 6. Ví dụ Java hoàn chỉnh: bắt buộc, tùy chọn và từ chối tổ hợp sai
+## 6. Complete Java example: required, optional, and rejecting invalid combinations
 
-Ví dụ chạy độc lập trong một tệp **Main.java**, sử dụng Java 8 trở lên và không cần thư viện ngoài. Các lớp được đặt lồng nhau để dễ đọc; dự án thực tế có thể tách chúng thành interface và lớp theo package.
+This example runs standalone in a single **Main.java** file using Java 8 or newer with no external libraries. Classes are nested for readability; real-world projects can split them into interfaces and classes across packages.
 
 ~~~java
 import java.util.Objects;
@@ -246,7 +246,7 @@ public class Main {
         DESKTOP, TOUCH
     }
 
-    // Mỗi sản phẩm có thể công bố họ để kiểm tra lúc ghép.
+    // Each product can declare its family for verification during assembly.
     interface Product {
         FamilyId family();
         String render();
@@ -261,8 +261,8 @@ public class Main {
     interface Tooltip extends Product {
     }
 
-    // Hợp đồng chung: Button và Checkbox luôn bắt buộc.
-    // Tooltip có thể vắng mặt, nhưng không được trả null Optional.
+    // Shared contract: Button and Checkbox are always required.
+    // Tooltip may be absent, but must not return a null Optional.
     interface ScreenFactory {
         FamilyId family();
         Button createButton();
@@ -270,14 +270,14 @@ public class Main {
         Optional<Tooltip> createTooltip();
     }
 
-    // ===== Họ Desktop =====
+    // ===== Desktop Family =====
     static final class DesktopButton implements Button {
         public FamilyId family() {
             return FamilyId.DESKTOP;
         }
 
         public String render() {
-            return "[DESKTOP] Button (chuột)";
+            return "[DESKTOP] Button (mouse)";
         }
     }
 
@@ -287,7 +287,7 @@ public class Main {
         }
 
         public String render() {
-            return "[DESKTOP] Checkbox (chuột)";
+            return "[DESKTOP] Checkbox (mouse)";
         }
     }
 
@@ -319,14 +319,14 @@ public class Main {
         }
     }
 
-    // ===== Họ Touch =====
+    // ===== Touch Family =====
     static final class TouchButton implements Button {
         public FamilyId family() {
             return FamilyId.TOUCH;
         }
 
         public String render() {
-            return "[TOUCH] Button (chạm)";
+            return "[TOUCH] Button (touch)";
         }
     }
 
@@ -336,7 +336,7 @@ public class Main {
         }
 
         public String render() {
-            return "[TOUCH] Checkbox (chạm)";
+            return "[TOUCH] Checkbox (touch)";
         }
     }
 
@@ -354,12 +354,12 @@ public class Main {
         }
 
         public Optional<Tooltip> createTooltip() {
-            // Không hỗ trợ tooltip dựa trên hover trong họ Touch.
+            // Hover-based tooltip is not supported in the Touch family.
             return Optional.empty();
         }
     }
 
-    // ===== Client chỉ dùng các hợp đồng trừu tượng =====
+    // ===== Client uses only abstract contracts =====
     static final class SettingsScreen {
         private final Button button;
         private final Checkbox checkbox;
@@ -370,21 +370,21 @@ public class Main {
             FamilyId expected = Objects.requireNonNull(
                     factory.family(), "factory.family()");
 
-            // Hai sản phẩm bắt buộc không được null và phải cùng họ.
+            // The two required products must not be null and must share the same family.
             Button b = Objects.requireNonNull(
-                    factory.createButton(), "Factory thiếu Button");
+                    factory.createButton(), "Factory missing Button");
             Checkbox c = Objects.requireNonNull(
-                    factory.createCheckbox(), "Factory thiếu Checkbox");
+                    factory.createCheckbox(), "Factory missing Checkbox");
             checkFamily(expected, b, "Button");
             checkFamily(expected, c, "Checkbox");
 
             Optional<Tooltip> selectedTooltip = Optional.empty();
             if (requestTooltip) {
                 Optional<Tooltip> available = Objects.requireNonNull(
-                        factory.createTooltip(), "Factory trả null Optional");
+                        factory.createTooltip(), "Factory returned null Optional");
                 if (!available.isPresent()) {
                     throw new UnsupportedOperationException(
-                            "Họ " + expected + " không hỗ trợ hover tooltip");
+                            "Family " + expected + " does not support hover tooltip");
                 }
                 checkFamily(expected, available.get(), "Tooltip");
                 selectedTooltip = available;
@@ -399,7 +399,7 @@ public class Main {
                 FamilyId expected, Product product, String kind) {
             if (product.family() != expected) {
                 throw new IllegalArgumentException(
-                        kind + " không cùng họ với factory: " + expected);
+                        kind + " does not belong to factory family: " + expected);
             }
         }
 
@@ -416,7 +416,7 @@ public class Main {
     public static void main(String[] args) {
         if (args.length > 2) {
             throw new IllegalArgumentException(
-                    "Cách dùng: java Main [desktop|touch] [tooltip]");
+                    "Usage: java Main [desktop|touch] [tooltip]");
         }
 
         String familyName = args.length == 0 ? "desktop" : args[0];
@@ -427,12 +427,12 @@ public class Main {
             factory = new TouchFactory();
         } else {
             throw new IllegalArgumentException(
-                    "Họ không được hỗ trợ: " + familyName);
+                    "Unsupported family: " + familyName);
         }
 
         if (args.length == 2 && !"tooltip".equalsIgnoreCase(args[1])) {
             throw new IllegalArgumentException(
-                    "Tùy chọn không hợp lệ: " + args[1]);
+                    "Invalid option: " + args[1]);
         }
         boolean requestTooltip = args.length == 2;
 
@@ -443,82 +443,82 @@ public class Main {
 }
 ~~~
 
-### 6.1. Chạy các tổ hợp hợp lệ
+### 6.1. Running valid combinations
 
-Lưu mã vào **Main.java** ở thư mục làm việc rồi biên dịch:
+Save the code to **Main.java** in your working directory and compile:
 
 ~~~text
 javac -encoding UTF-8 Main.java
 ~~~
 
-Chạy màn hình Desktop chỉ với hai sản phẩm bắt buộc:
+Run the Desktop screen with only the two required products:
 
 ~~~text
 java Main desktop
-[DESKTOP] Button (chuột)
-[DESKTOP] Checkbox (chuột)
+[DESKTOP] Button (mouse)
+[DESKTOP] Checkbox (mouse)
 ~~~
 
-Yêu cầu thêm Tooltip cho họ Desktop:
+Request Tooltip as well for the Desktop family:
 
 ~~~text
 java Main desktop tooltip
-[DESKTOP] Button (chuột)
-[DESKTOP] Checkbox (chuột)
+[DESKTOP] Button (mouse)
+[DESKTOP] Checkbox (mouse)
 [DESKTOP] Tooltip (hover)
 ~~~
 
-Chạy màn hình Touch:
+Run the Touch screen:
 
 ~~~text
 java Main touch
-[TOUCH] Button (chạm)
-[TOUCH] Checkbox (chạm)
+[TOUCH] Button (touch)
+[TOUCH] Checkbox (touch)
 ~~~
 
-Nếu không truyền tham số, chương trình chọn Desktop mặc định và không hiển thị Tooltip.
+If no arguments are passed, the program defaults to Desktop and does not display a Tooltip.
 
-### 6.2. Thử tổ hợp không được hỗ trợ
+### 6.2. Testing an unsupported combination
 
 ~~~text
 java Main touch tooltip
 ~~~
 
-Chương trình ném **UnsupportedOperationException** với nội dung **“Họ TOUCH không hỗ trợ hover tooltip”**. Phần stack trace và mã thoát phụ thuộc môi trường chạy.
+The program throws **UnsupportedOperationException** with the message **"Family TOUCH does not support hover tooltip"**. The stack trace and exit code depend on the runtime environment.
 
-Sự thất bại này là **hành vi có chủ đích**: Button và Checkbox của Touch vẫn hợp lệ, nhưng yêu cầu thêm Tooltip trái với ma trận hỗ trợ.
+This failure is **intentional behavior**: Touch Button and Checkbox are still valid, yet additionally requesting Tooltip violates the support matrix.
 
-### 6.3. Ba lớp kiểm tra trong SettingsScreen
+### 6.3. Three layers of validation in SettingsScreen
 
-1. **Objects.requireNonNull** bảo vệ sản phẩm **bắt buộc** và ngăn factory trả null thay cho Optional.
-2. **checkFamily** đối chiếu token của mỗi sản phẩm với token của factory để phát hiện một số trường hợp **trộn họ**.
-3. **Optional.isPresent()** phân biệt **không có Tooltip** với **có Tooltip**, và chỉ báo lỗi thiếu năng lực khi **requestTooltip=true**.
+1. **Objects.requireNonNull** guards **required** products and prevents a factory from returning null instead of an Optional.
+2. **checkFamily** compares each product's token against the factory's token to catch some **family-mixing** mistakes.
+3. **Optional.isPresent()** distinguishes **no Tooltip** from **has Tooltip**, and throws a missing-capability error only when **requestTooltip=true**.
 
-Nếu requestTooltip=false, SettingsScreen **không gọi** createTooltip(). Điều này tránh tạo một sản phẩm tùy chọn khi client không dùng đến nó, đặc biệt hữu ích nếu việc tạo sản phẩm thực tế đắt đỏ.
+When `requestTooltip=false`, SettingsScreen **does not call** `createTooltip()`. This avoids instantiating an optional product when the client does not need it, which is particularly helpful if creating the real product is expensive.
 
-**Giới hạn:** family token chỉ kiểm tra **danh tính họ do đối tượng công bố**. Nó không chứng minh hành vi render() thật sự tương thích. Trong hệ thống thực, cần kiểm thử quy tắc giao thức, phiên bản và những hành vi quan trọng khác.
+**Limitation:** the family token only checks **the family identity self-reported by the object**. It does not prove that `render()` behavior is truly compatible. In a real system, protocol rules, versions, and other critical behaviors must be tested.
 
-## 7. Các lựa chọn API khi một họ không có biến thể
+## 7. API options when a family lacks a variant
 
-Giả sử công ty muốn phát triển thêm họ **Voice**. Họ mới có cách tương tác bằng giọng nói và **không có Checkbox đồ họa**. Có nên viết VoiceFactory trả null từ createCheckbox() để tham gia ScreenFactory không?
+Suppose the company wants to develop a **Voice** family. This new family interacts via voice and **has no graphical Checkbox**. Should we implement VoiceFactory returning null from `createCheckbox()` so it can participate in ScreenFactory?
 
-**Không nên.** Bởi ScreenFactory hiện định nghĩa Button và Checkbox là bắt buộc. Có ba hướng thiết kế hợp lý hơn tùy yêu cầu thật:
+**No.** Because ScreenFactory currently defines Button and Checkbox as required. There are three better design directions depending on actual requirements:
 
-1. **Không đưa VoiceFactory vào nhóm factory của SettingsScreen** nếu màn hình này cần điều khiển đồ họa. Voice có thể thuộc một abstraction khác.
-2. **Thiết kế giao diện cấp cao hơn**, ví dụ SelectableOption hoặc ConfirmAction, nếu các họ thực sự có thể thực hiện chung một hành vi theo các phương thức khác nhau.
-3. **Tách contract theo năng lực** nếu bài toán có một lõi dùng chung và các nhóm chức năng hoàn toàn độc lập, nhưng tránh tạo interface chỉ để bỏ qua mọi phương thức không hỗ trợ.
+1. **Exclude VoiceFactory from SettingsScreen's factory group** if this screen requires graphical controls. Voice may belong to a different abstraction.
+2. **Design a higher-level interface**, such as SelectableOption or ConfirmAction, if the families can genuinely perform a shared behavior through different mechanisms.
+3. **Split contracts by capability** if the problem has a shared core and completely independent feature groups, while avoiding interfaces created solely to ignore every unsupported method.
 
-Việc chọn hướng nào phụ thuộc vào **hợp đồng mà client cần**, chứ không có quy tắc rằng mọi họ phải cố triển khai mọi loại sản phẩm.
+Which direction to choose depends on **the contract the client needs**, rather than a rule that every family must force-implement every product type.
 
-### Vì sao không lạm dụng Null Object?
+### Why not overuse Null Object?
 
-Null Object hữu ích khi “không thực hiện hành động” là một hành vi **được chấp nhận rõ ràng**. Nhưng thay Checkbox bắt buộc bằng một đối tượng không làm gì sẽ khiến thao tác lựa chọn của người dùng không có hiệu lực. Khi đó hệ thống đang che giấu một yêu cầu không thể đáp ứng.
+Null Object is useful when "doing nothing" is an **explicitly accepted** behavior. However, replacing a required Checkbox with a no-op object makes the user's selection action ineffective. In doing so, the system conceals an unfulfillable requirement.
 
-Tương tự, nếu người dùng đã yêu cầu tooltip, âm thầm trả Optional.empty() rồi bỏ qua mà không thông báo có thể gây mất chức năng. Chính sách xử lý phải phản ánh ý nghĩa nghiệp vụ: **bỏ qua hợp lệ**, **dùng phương án thay thế được chấp nhận**, hoặc **từ chối cấu hình**.
+Similarly, if the user explicitly requested a tooltip, silently returning Optional.empty() and skipping it without notice causes silent feature loss. The handling policy must reflect business semantics: **validly omit**, **use an approved alternative**, or **reject the configuration**.
 
-### Có nên dùng phương thức mặc định trong interface?
+### Should default methods in interfaces be used?
 
-Java 8 cho phép một interface định nghĩa phương thức mặc định:
+Java 8 allows an interface to define default methods:
 
 ~~~java
 interface ScreenFactory {
@@ -531,107 +531,107 @@ interface ScreenFactory {
 }
 ~~~
 
-Cách này có thể giảm công cập nhật các concrete factory hiện hữu khi bổ sung **một loại sản phẩm tùy chọn**, nhưng phải ghi rõ Optional.empty() có nghĩa là **không hỗ trợ**. Nó cũng không miễn việc cập nhật client/kiểm thử theo quy tắc mới. Nếu Tooltip trở thành **bắt buộc** cho mọi họ, default Optional.empty() không còn phù hợp với hợp đồng đó.
+This can reduce the effort of updating existing concrete factories when adding **an optional product type**, provided you clearly document that Optional.empty() means **unsupported**. It also does not exempt you from updating clients/tests for the new rule. If Tooltip becomes **required** for every family, `default Optional.empty()` is no longer appropriate for that contract.
 
-## 8. Khi mở rộng họ hoặc loại sản phẩm
+## 8. When extending families or product types
 
-Trong Abstract Factory, **thêm họ** và **thêm loại** có chi phí khác nhau.
+In Abstract Factory, **adding a family** and **adding a type** have different costs.
 
-### Thêm họ mới vào một hợp đồng ổn định
+### Adding a new family to a stable contract
 
-Ví dụ tạo **GamepadFactory** cho một thiết bị chơi game:
+For example, creating **GamepadFactory** for a gaming controller:
 
-- Kiểm tra ScreenFactory có thật sự phù hợp với trường hợp dùng gamepad hay không.
-- Nếu phù hợp, cung cấp **GamepadButton** và **GamepadCheckbox** để đáp ứng hai loại bắt buộc theo đúng ngữ nghĩa.
-- Quyết định xem có hỗ trợ Tooltip hay không, rồi trả Optional thích hợp.
-- Kiểm tra mọi tổ hợp liên sản phẩm trước khi đăng ký GamepadFactory để client sử dụng.
+- Check whether ScreenFactory genuinely fits the gamepad use case.
+- If it does, provide **GamepadButton** and **GamepadCheckbox** to satisfy the two required types semantically.
+- Decide whether Tooltip is supported, and return the appropriate Optional.
+- Test all cross-product combinations before registering GamepadFactory for client use.
 
-Không nên khai báo một họ là **được hỗ trợ hoàn toàn** chỉ vì class đã triển khai interface; việc đáp ứng **bất biến của màn hình** mới là tiêu chí.
+Do not declare a family **fully supported** just because classes implement interfaces; satisfying **screen invariants** is the real criterion.
 
-### Thêm loại sản phẩm mới vào các họ đang có
+### Adding a new product type to existing families
 
-Nếu ứng dụng cần **TextField bắt buộc**:
+If the application needs a **required TextField**:
 
-- Thêm interface TextField và createTextField() vào ScreenFactory.
-- Cung cấp DesktopTextField **và** TouchTextField phù hợp.
-- Cập nhật mọi concrete factory và kiểm thử màn hình.
+- Add the TextField interface and `createTextField()` to ScreenFactory.
+- Provide matching DesktopTextField **and** TouchTextField.
+- Update every concrete factory and screen test.
 
-Nếu TextField **chỉ tùy chọn**:
+If TextField is **only optional**:
 
-- Thỏa thuận hành vi của màn hình khi không có TextField.
-- Có thể dùng Optional<TextField> hoặc một capability riêng.
-- Cập nhật **ma trận hỗ trợ** và các trường hợp yêu cầu tính năng tương ứng.
+- Agree on screen behavior when TextField is absent.
+- Use `Optional<TextField>` or a dedicated capability.
+- Update the **support matrix** and corresponding feature-request test cases.
 
-**Nhận định thiết kế:** Abstract Factory đặc biệt phù hợp khi danh sách **loại sản phẩm chủ đạo tương đối ổn định**, còn số họ cần hỗ trợ có thể tăng. Nếu loại mới thường xuyên xuất hiện và không có mặt ở đa số họ, hãy xem xét chia các nhóm factory theo trách nhiệm hoặc khả năng riêng.
+**Design insight:** Abstract Factory fits particularly well when the list of **core product types is relatively stable**, while the number of supported families may grow. If new types appear frequently and are absent from most families, consider splitting factory groups by responsibility or capability.
 
-## 9. Kiểm thử các trường hợp quan trọng
+## 9. Testing key scenarios
 
-Một ma trận có nhiều ô “hỗ trợ/không hỗ trợ” nên được kiểm chứng bằng các ca tương ứng, thay vì chỉ kiểm thử một concrete factory.
+A matrix containing multiple "supported/unsupported" cells should be verified with corresponding test cases rather than testing only one concrete factory.
 
-| Trường hợp | Cách kiểm tra | Kết quả mong đợi |
+| Scenario | How to Test | Expected Result |
 | --- | --- | --- |
-| Desktop cơ bản | Chọn Desktop, không yêu cầu Tooltip | Tạo đủ Button và Checkbox cùng họ |
-| Desktop có Tooltip | Chọn Desktop, bật Tooltip | Tạo đủ ba sản phẩm cùng họ |
-| Touch cơ bản | Chọn Touch, không yêu cầu Tooltip | Tạo đủ Button và Checkbox; màn hình hợp lệ |
-| Touch + Tooltip | Chọn Touch, yêu cầu Tooltip | Từ chối với lỗi năng lực rõ ràng |
-| Factory thiếu Checkbox | Factory trả null cho loại bắt buộc | Fail-fast ngay khi khởi tạo màn hình |
-| Factory trộn DesktopButton với TouchCheckbox | Factory trả hai họ khác nhau | Kiểm tra family token từ chối |
-| Factory trả null Optional | createTooltip() trả null khi được gọi | Phát hiện vi phạm hợp đồng Optional |
-| Họ không có tên hợp lệ | Chọn một family chưa đăng ký | Từ chối lựa chọn thay vì âm thầm đổi họ |
+| Basic Desktop | Select Desktop, do not request Tooltip | Creates matching-family Button and Checkbox |
+| Desktop with Tooltip | Select Desktop, enable Tooltip | Creates all three products in the same family |
+| Basic Touch | Select Touch, do not request Tooltip | Creates Button and Checkbox; screen is valid |
+| Touch + Tooltip | Select Touch, request Tooltip | Rejects with a clear capability error |
+| Factory missing Checkbox | Factory returns null for required type | Fails fast upon screen construction |
+| Factory mixing DesktopButton with TouchCheckbox | Factory returns two different families | Family token check rejects it |
+| Factory returns null Optional | `createTooltip()` returns null when called | Detects Optional contract violation |
+| Invalid family name | Select an unregistered family | Rejects selection rather than silently switching families |
 
-Trong dự án Java thật, có thể dùng **JUnit** hoặc bộ kiểm thử phù hợp để viết assertion cho từng trường hợp. Mã minh họa ở trên cho phép thử thủ công ba tổ hợp hợp lệ và tổ hợp Touch + Tooltip; các lỗi factory cần một implementation giả hoặc kiểm thử riêng để tạo tình huống.
+In a real Java project, you can use **JUnit** or an appropriate test framework to write assertions for each case. The demo code above allows manual testing of the three valid combinations and Touch + Tooltip; factory-bug cases require a mock/fake implementation or dedicated unit tests to reproduce.
 
-### Giới hạn của các phép kiểm tra
+### Limitations of checks
 
-- **Kiểm tra kiểu** cho biết đối tượng triển khai đúng Button/Checkbox/Tooltip; nó không tự chứng minh **cùng họ**.
-- **Kiểm tra family token** phát hiện một số trường hợp sai họ, nhưng dựa vào token do đối tượng công bố.
-- **Kiểm tra Optional** xác nhận có/không có một sản phẩm tùy chọn trong ngữ cảnh khởi tạo.
-- **Kiểm thử tích hợp** kiểm tra các ràng buộc ngoài kiểu và token, ví dụ thứ tự khởi tạo, phiên bản giao thức, vòng đời tài nguyên và hành vi thực tế.
+- **Type checks** confirm objects implement Button/Checkbox/Tooltip; they do not automatically prove **same family**.
+- **Family token checks** catch some family-mismatch cases, yet rely on tokens self-reported by the objects.
+- **Optional checks** confirm presence/absence of an optional product in the creation context.
+- **Integration tests** verify constraints beyond types and tokens, such as initialization order, protocol version, resource lifecycle, and real behavior.
 
-Những lớp bảo vệ này bổ sung cho nhau. Không nên tuyên bố một tổ hợp “được bảo đảm tương thích” nếu chỉ mới xác nhận nó biên dịch hoặc cùng familyId.
+These safeguards complement one another. Never claim a combination is "guaranteed compatible" merely because it compiles or shares a familyId.
 
-## 10. Các lỗi thường gặp khi thiết kế ma trận hỗ trợ
+## 10. Common mistakes when designing a support matrix
 
-**Lỗi 1 — Xem mọi sản phẩm là bắt buộc.** Concrete factory bị ép viết các lớp vô nghĩa hoặc ném UnsupportedOperationException từ những phương thức mà client tưởng luôn thành công. Hãy chỉ giữ yêu cầu bắt buộc ở nơi nghiệp vụ thật sự cần.
+**Mistake 1 — Treating every product as required.** Concrete factories are forced to write meaningless classes or throw UnsupportedOperationException from methods clients assume always succeed. Keep required constraints only where the business genuinely needs them.
 
-**Lỗi 2 — Xem mọi sản phẩm là tùy chọn.** API tràn ngập Optional và client phải xử lý trạng thái thiếu những thành phần cốt lõi. Hãy giữ hợp đồng mạnh cho sản phẩm bắt buộc.
+**Mistake 2 — Treating every product as optional.** The API becomes flooded with Optional and clients must handle missing core components everywhere. Keep strong contracts for required products.
 
-**Lỗi 3 — Dùng null thay Optional.empty().** Người gọi không thể phân biệt lỗi implementation với “không có sản phẩm” và dễ gặp NullPointerException ở vị trí khó chẩn đoán.
+**Mistake 3 — Using null instead of Optional.empty().** Callers cannot distinguish an implementation bug from "product absent" and easily run into hard-to-diagnose NullPointerExceptions.
 
-**Lỗi 4 — Tự động thay sản phẩm khác họ.** Nếu Touch không hỗ trợ hover tooltip, đưa DesktopTooltip vào màn hình Touch để tránh lỗi có thể phá quy tắc tương thích. Chỉ dùng phương án thay thế khi sản phẩm **thực sự tương thích** và đã được chấp nhận trong yêu cầu.
+**Mistake 4 — Silently substituting a product from another family.** If Touch does not support hover tooltips, injecting DesktopTooltip into a Touch screen to avoid an error can break compatibility rules. Only use a substitute when the product is **genuinely compatible** and approved in requirements.
 
-**Lỗi 5 — Âm thầm bỏ yêu cầu người dùng.** Khi Tooltip được yêu cầu nhưng không hỗ trợ, bỏ qua mà không thông báo làm giao diện thể hiện sai cấu hình. Cần xác định rõ chính sách lỗi hoặc thương lượng giảm tính năng.
+**Mistake 5 — Silently dropping a user request.** When Tooltip is requested yet unsupported, ignoring it without notification causes the UI to misrepresent the configuration. Clearly define the error policy or graceful feature negotiation.
 
-**Lỗi 6 — Coi ma trận loại sản phẩm là đầy đủ.** Ma trận đó chưa thể hiện mọi tổ hợp về giao thức, phiên bản hay tính năng. Hãy bổ sung quy tắc liên sản phẩm khi nghiệp vụ đòi hỏi.
+**Mistake 6 — Treating the product-type matrix as exhaustive.** That matrix does not capture every constraint around protocol, version, or feature interactions. Add cross-product rules whenever business logic demands them.
 
-## 11. Bài tập vận dụng
+## 11. Practice exercises
 
-### Bài A — Xây dựng ma trận ba họ
+### Exercise A — Build a three-family matrix
 
-Thêm họ **TVRemote** vào ứng dụng. TVRemote có Button, Checkbox, nhưng không có hover tooltip. Hãy viết ma trận R/O/N, phân loại tổ hợp nào hợp lệ và giải thích vì sao **không nên dùng DesktopTooltip** để lấp ô còn thiếu.
+Add the **TVRemote** family to the application. TVRemote has Button and Checkbox, but no hover tooltip. Write the R/O/N matrix, classify which combinations are valid, and explain why **DesktopTooltip should not be used** to fill the missing cell.
 
-### Bài B — Thêm loại sản phẩm tùy chọn
+### Exercise B — Add an optional product type
 
-Thêm interface **HelpIcon** chỉ được cung cấp ở họ Desktop. Hãy sửa hợp đồng factory để trả **Optional<HelpIcon>** và cập nhật SettingsScreen theo quy tắc: nếu không yêu cầu biểu tượng trợ giúp thì không tạo; nếu đã yêu cầu mà không được hỗ trợ, trả lỗi rõ ràng.
+Add a **HelpIcon** interface provided only by the Desktop family. Update the factory contract to return **Optional<HelpIcon>** and update SettingsScreen with the rule: if the help icon is not requested, do not create it; if requested when unsupported, return a clear error.
 
-### Bài C — Thêm loại sản phẩm bắt buộc
+### Exercise C — Add a required product type
 
-Giả sử SettingsScreen yêu cầu **TextField** cho mọi cấu hình. Hãy thêm TextField vào ma trận, cập nhật abstract factory và hai concrete factory. Viết một kiểm thử cho trường hợp một factory trả null hoặc trả TextField khác họ.
+Suppose SettingsScreen requires a **TextField** for all configurations. Add TextField to the matrix, update the abstract factory and both concrete factories. Write a test for the case where a factory returns null or returns a TextField from the wrong family.
 
-### Bài D — Thiết kế quy tắc xung đột
+### Exercise D — Design a conflict rule
 
-Trong một họ màn hình, **Tooltip** và **ModalOverlay** đều có thể tồn tại nhưng không được hoạt động **cùng lúc** vì che khuất nội dung. Hãy bổ sung ma trận tổ hợp tính năng và đề xuất điểm kiểm tra trước khi hiển thị. Lưu ý: hai sản phẩm có thể thuộc **cùng họ** mà vẫn xung đột.
+Within one screen family, both **Tooltip** and **ModalOverlay** can exist, yet they must not be active **at the same time** because they obscure content. Extend the feature-combination matrix and propose a validation point before rendering. Note: two products can belong to **the same family** and still conflict.
 
-### Bài E — Phân tích lựa chọn khác
+### Exercise E — Analyze alternative choices
 
-Hệ thống cần hỗ trợ Voice, nhưng Voice không thể cung cấp Checkbox theo ngữ nghĩa hiện tại. Hãy so sánh ba phương án: loại Voice khỏi SettingsScreen, thiết kế một hợp đồng cấp cao hơn, hoặc tách client/factory theo năng lực. Giải thích vì sao **trả null từ createCheckbox()** không phải cách sửa đúng.
+The system needs to support Voice, yet Voice cannot provide a Checkbox under its current semantics. Compare three options: excluding Voice from SettingsScreen, designing a higher-level contract, or splitting client/factory by capability. Explain why **returning null from createCheckbox()** is not a proper fix.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-- **Sản phẩm bắt buộc** là thành phần client cần để hoạt động đúng; factory hợp lệ phải cung cấp và không được âm thầm bỏ qua.
-- **Sản phẩm tùy chọn** có thể vắng mặt khi chức năng không được yêu cầu; cần biểu diễn sự vắng mặt rõ ràng và chỉ tạo khi cần.
-- **Tổ hợp không hỗ trợ** có thể do thiếu năng lực của một họ, do trộn họ, hoặc do ràng buộc tương thích giữa các sản phẩm dù chúng cùng họ.
-- **Ma trận hỗ trợ** là công cụ thiết kế trước khi lập trình: phân biệt sản phẩm nào có sẵn và yêu cầu tổ hợp nào hợp lệ.
-- **Abstract Factory giúp chọn và tạo một họ nhất quán**, nhưng không tự bảo đảm mọi triển khai đúng hợp đồng hoặc mọi kết hợp thành phần đều tương thích.
+- **Required products** are components the client needs to operate properly; a valid factory must supply them and never silently omit them.
+- **Optional products** may be absent when a feature is not requested; express absence explicitly and instantiate only when needed.
+- **Unsupported combinations** can stem from a family lacking a capability, mixing families, or compatibility constraints between products even within the same family.
+- **Support matrices** are pre-coding design tools: they distinguish which products are available and which combinations of requests are valid.
+- **Abstract Factory helps select and create a consistent family**, yet does not automatically guarantee every implementation obeys the contract or every component combination is compatible.
 
-Một thiết kế tốt sẽ làm rõ ranh giới giữa **thiếu sản phẩm bắt buộc**, **sản phẩm tùy chọn không hiện diện** và **yêu cầu cấu hình không được hỗ trợ**. Nhờ đó, client có thể sử dụng Abstract Factory mà vẫn dự đoán được hành vi khi mở rộng sang các họ sản phẩm mới.
+A sound design clarifies the boundary between **a missing required product**, **an absent optional product**, and **an unsupported configuration request**. As a result, clients can use Abstract Factory while retaining predictable behavior as the system expands to new product families.

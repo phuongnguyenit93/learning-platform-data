@@ -1,180 +1,180 @@
-# Phân tích tĩnh, kiểm tra kiểu và kết hợp nhiều nguồn bằng chứng
+# Static Analysis, Type Checking, and Combining Multiple Sources of Evidence
 
-Một chương trình có thể vượt qua hàng trăm bài kiểm thử nhưng vẫn có nhánh chưa từng được chạy, phép toán tràn số chỉ xảy ra với đầu vào cực trị, hoặc đường đi cho phép truy cập dữ liệu khi thiếu kiểm tra quyền. Ngược lại, một công cụ phân tích có thể cảnh báo một nguy cơ mà trong điều kiện thực tế **không thể xảy ra**. Làm sao phân biệt lỗi thật, giả định chưa được chứng minh và cảnh báo không phù hợp?
+A program can pass hundreds of tests yet still contain an unexecuted branch, an arithmetic overflow triggered only on extreme inputs, or a path allowing data access when an authorization check is skipped. Conversely, an analysis tool can flag a potential risk that **cannot actually occur** under real execution conditions. How do we separate genuine defects, unverified assumptions, and false alarms?
 
-Hãy xét dịch vụ quản lý đơn hàng nhận một yêu cầu, kiểm tra số lượng, tính tiền và lưu dữ liệu. Có nhiều câu hỏi khác nhau:
+Consider an order-management service that receives a request, validates quantity, computes totals, and saves data. Many distinct questions arise:
 
-- **Kiểm tra kiểu:** `quantity` có thực sự là số nguyên, `price` có thể bằng `None` không?
-- **Phân tích tĩnh:** Có đường đi nào dùng `price` trước khi kiểm tra, hoặc một nhánh bỏ qua validation không?
-- **Kiểm thử động:** Khi chạy với số lượng âm, sản phẩm không tồn tại hoặc database timeout, chương trình làm gì?
-- **Đặc tả và review:** Có đúng nghiệp vụ rằng số lượng phải dương, giá luôn không âm và người gọi chỉ truy cập được đơn của mình?
-- **Bằng chứng vận hành:** Hệ thống ngoài thực tế có trả lỗi bất thường, timeout hoặc cập nhật sai dưới tải đồng thời không?
+- **Type checking:** Is `quantity` truly an integer, and could `price` ever be `None`?
+- **Static analysis:** Is there any path using `price` before validation, or a branch bypassing validation?
+- **Dynamic testing:** When run with a negative quantity, a missing product, or a database timeout, what does the program do?
+- **Specification and review:** Does business policy really require positive quantities, non-negative prices, and callers accessing only their own orders?
+- **Operational evidence:** Does the live system emit unexpected errors, timeouts, or corrupted updates under concurrent load?
 
-Những nguồn này **không thay thế nhau**. Một kiểu `int` không chứng minh giá trị dương; một bài test pass không chứng minh mọi nhánh; một cảnh báo static analyzer không tự là bug; còn log production không tự chứng minh root cause. Kỹ năng quan trọng là **hiểu phạm vi từng bằng chứng, kết nối chúng và kiểm tra những giả định còn trống**.
+These sources **do not replace each other**. An `int` type does not prove positivity; a passing test does not prove every branch; a static analyzer warning is not automatically a bug; and production logs do not automatically prove root cause. The key skill is **understanding each piece of evidence's scope, connecting them, and testing remaining unverified assumptions**.
 
 ~~~text
-           Đặc tả / mô hình nghiệp vụ
-                      |
-            Những điều phải đúng
-                      |
-      +---------------+-------------------+
-      |               |                   |
-      v               v                   v
-  Kiểm tra kiểu   Phân tích tĩnh     Review / lập luận
+          Specification / business model
+                       |
+             What must hold true
+                       |
+       +---------------+-------------------+
+       |               |                   |
+       v               v                   v
+  Type checking   Static analysis     Review / reasoning
   Type contracts  Control/dataflow   Invariants, threat
-      |               |                   |
-      +---------------+-------------------+
-                      |
-                      v
-             Giả thuyết và cảnh báo
-                      |
-        +-------------+-------------+
-        |             |             |
-        v             v             v
-     Unit /        Tích hợp /     Runtime logs /
-    property       concurrency     telemetry
-     tests          tests
-        |             |             |
-        +-------------+-------------+
-                      |
-                      v
-           Kết luận có phạm vi rõ
-     (được chứng minh / được kiểm /
-        còn nghi vấn / bác bỏ)
+       |               |                   |
+       +---------------+-------------------+
+                       |
+                       v
+             Hypotheses and warnings
+                       |
+         +-------------+-------------+
+         |             |             |
+         v             v             v
+      Unit /     Integration /    Runtime logs /
+     property     concurrency       telemetry
+      tests          tests
+         |             |             |
+         +-------------+-------------+
+                       |
+                       v
+          Scoped conclusions
+     (proven / tested /
+       suspect / refuted)
 ~~~
 
-Bài **“Phân tích tĩnh, kiểm tra kiểu và kết hợp nhiều nguồn bằng chứng”** thuộc chương **Kiểm thử và gỡ lỗi** của học phần **COMPUTER_SCIENCE_FUNDAMENTALS**. Chủ đề liên kết tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu, độ phức tạp, hệ điều hành, mạng và cơ sở dữ liệu với cách tìm lỗi trong hệ thống phần mềm. Nội dung hướng tới người học đã biết cú pháp lập trình cơ bản và muốn **lý giải công cụ báo gì, công cụ không biết gì, nên kiểm tiếp bằng cách nào**.
+This lesson, **"Static Analysis, Type Checking, and Combining Multiple Sources of Evidence,"** belongs to the **Testing and Debugging** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**. The topic links computational thinking, information representation, logic, algorithms, data structures, complexity, operating systems, networks, and databases to defect discovery in software systems. It targets learners who know basic programming syntax and want to **interpret what tools report, recognize what tools do not know, and decide what to verify next**.
 
-Các ví dụ dùng Python, TypeScript, C và giả mã. Cú pháp lệnh công cụ chỉ là **hướng dẫn thử trong dự án/môi trường phù hợp**, không phải tuyên bố các tool đã chạy trong lúc biên soạn bài. Chúng ta phân biệt rõ minh họa, kết quả dự kiến và kết quả thực thi đã kiểm chứng; không bịa báo cáo test hoặc trạng thái CI.
+Examples use Python, TypeScript, C, and pseudocode. CLI tool commands serve only as **illustrative usage guides in suitable projects/environments**, not claims that those tools were run while writing this lesson. We separate illustrations, expected outcomes, and verified execution results—never fabricating test reports or CI statuses.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Định nghĩa **phân tích tĩnh** và phân biệt với kiểm thử động, kiểm tra kiểu, lint, chứng minh hình thức và giám sát runtime.
-2. Hiểu khái niệm **đặc tả, tiền điều kiện, hậu điều kiện, bất biến và giả định môi trường**.
-3. Mô tả tại sao static analyzer có thể kiểm tra một số tính chất **mà không chạy chương trình với input cụ thể**.
-4. Nhận biết **control-flow graph, data-flow analysis, reachability, definite assignment, liveness** và ví dụ ứng dụng.
-5. Giải thích các mức **path sensitivity, context sensitivity, field sensitivity, alias analysis và interprocedural analysis**.
-6. Hiểu trực giác **abstract interpretation, approximation, over-approximation** và đánh đổi chi phí/độ chính xác.
-7. Phân biệt **false positive, false negative, precision, recall** trong bối cảnh có “ground truth” đã được xác minh.
-8. Trình bày nguyên tắc và giới hạn của các hệ thống kiểu: **static, dynamic, nominal, structural, generic, nullable, union và gradual typing**.
-9. Biết vì sao **type safety không tự bảo đảm business correctness, authorization hay data validation**.
-10. Dùng ví dụ Python type annotations và type checker để hiểu narrowing, `Optional`, `Protocol` và kiểu trả về.
-11. Hiểu điểm giao giữa **TypeScript compile-time types, JavaScript runtime và validation dữ liệu từ mạng**.
-12. Phân biệt **SAST, SCA, secret scanning, lint, static type checking, DAST và fuzzing** theo mục tiêu.
-13. Nhận ra cảnh báo về **null dereference, unreachable code, use-before-initialize, resource leak, unchecked input, taint flow** mà không suy diễn mức độ nghiêm trọng.
-14. Biết đọc **vị trí, quy tắc, đường đi cảnh báo, nguồn dữ liệu và sink** của một static analysis finding.
-15. Xây dựng **repro case, regression test, property test và integration test** để kiểm tra một giả thuyết lỗi.
-16. Phối hợp bằng chứng từ **test, review, static tools, build, runtime log, tracing, metrics và đặc tả**.
-17. Đánh giá **sức mạnh và tính độc lập** của bằng chứng; tránh đếm nhiều cảnh báo cùng nguồn thành nhiều xác nhận độc lập.
-18. Triage findings theo **khả năng xảy ra, hậu quả, độ tin cậy, phạm vi ảnh hưởng và chi phí sửa**.
-19. Phân biệt **absence of evidence** với **evidence of absence** trong báo cáo chất lượng.
-20. Áp dụng **type checking và static analysis trong CI**, xử lý baseline, suppressions, version/tool configuration hợp lý.
-21. Xem xét lỗi **đồng thời, giao dịch DB, retry mạng, hiệu năng và bảo mật** vượt ngoài khả năng của checker đơn lẻ.
-22. Đề xuất quy trình **điều tra → kiểm chứng → sửa root cause → test hồi quy → giám sát** có thể truy vết.
-23. Trình bày báo cáo kỹ thuật trung thực: cái gì đã được kiểm tra, kết quả gì, giới hạn nào còn tồn tại.
-24. Thực hành trên các tình huống và giải thích được vì sao cần **nhiều nguồn bằng chứng** thay vì tin một loại công cụ.
+1. Define **static analysis** and distinguish it from dynamic testing, type checking, linting, formal verification, and runtime monitoring.
+2. Understand **specifications, preconditions, postconditions, invariants, and environment assumptions**.
+3. Explain how static analyzers verify certain properties **without executing the target program on concrete inputs**.
+4. Recognize **control-flow graphs, data-flow analysis, reachability, definite assignment, and liveness** along with practical examples.
+5. Explain **path sensitivity, context sensitivity, field sensitivity, alias analysis, and interprocedural analysis**.
+6. Understand the intuition behind **abstract interpretation, approximation, over-approximation**, and precision-vs.-cost trade-offs.
+7. Distinguish **false positives, false negatives, precision, and recall** given a verified ground truth.
+8. Explain principles and limits of type systems: **static, dynamic, nominal, structural, generic, nullable, union, and gradual typing**.
+9. Explain why **type safety does not automatically guarantee business correctness, authorization, or data validation**.
+10. Use Python type annotations and type-checker examples to understand narrowing, `Optional`, `Protocol`, and return types.
+11. Understand the boundary between **TypeScript compile-time types, JavaScript runtime behavior, and network data validation**.
+12. Distinguish **SAST, SCA, secret scanning, linting, static type checking, DAST, and fuzzing** by purpose.
+13. Interpret warnings about **null dereference, unreachable code, use-before-initialize, resource leaks, unchecked input, and taint flow** without blindly assuming severity.
+14. Read **location, rule ID, warning trace, data source, and sink** in a static analysis finding.
+15. Build **repros, regression tests, property tests, and integration tests** to evaluate defect hypotheses.
+16. Combine evidence from **tests, reviews, static tools, builds, runtime logs, traces, metrics, and specs**.
+17. Evaluate **evidence strength and independence**, avoiding counting multiple warnings from the same underlying engine as independent confirmation.
+18. Triage findings by **likelihood, impact, confidence, blast radius, and fix cost**.
+19. Distinguish **absence of evidence** from **evidence of absence** in quality reports.
+20. Integrate **type checking and static analysis into CI**, managing baselines, scoped suppressions, and tool versions/configs soundly.
+21. Account for **concurrency, DB transactions, network retries, performance, and security** flaws beyond single checkers' reach.
+22. Propose a traceable **investigate → verify → fix root cause → regression test → monitor** workflow.
+23. Present honest technical reports stating what was verified, observed outcomes, and remaining gaps.
+24. Work through scenarios explaining why **multiple independent evidence sources** beat trusting any single tool.
 
-## 2. Bằng chứng trong kỹ nghệ phần mềm là gì?
+## 2. What is evidence in software engineering?
 
-### 2.1. Khẳng định và bằng chứng là hai thứ khác nhau
+### 2.1. Claims and evidence are two different things
 
-**Khẳng định (claim):** “Hàm không bao giờ trả về số âm.”
+**Claim:** "The function never returns a negative number."
 
-**Bằng chứng (evidence):** Có thể là một bất biến được suy ra từ code trong miền giả định; unit tests kiểm nhiều đầu vào; một type checker nhận kiểu unsigned; hoặc dữ liệu production cho thấy chưa có trường hợp âm.
+**Evidence:** Could be an invariant deduced from code under stated domain assumptions; unit tests across sample inputs; a type checker enforcing unsigned types; or production telemetry showing zero negative outputs so far.
 
-Chất lượng khẳng định phụ thuộc **cái gì thực sự được chứng minh**. Kiểu unsigned không tự chứng minh phép tính không bị wrap; test chưa gặp số âm không chứng minh hàm luôn không âm; một lập luận toán học chỉ đúng khi tiền đề đã nêu được đáp ứng.
+Claim quality depends on **what is genuinely established**. Unsigned types do not stop arithmetic wraparound; passing tests without negative inputs do not cover all inputs; and mathematical proofs hold only when stated premises hold.
 
-### 2.2. Đặc tả tạo ra chuẩn để đánh giá
+### 2.2. Specifications provide the yardstick
 
-Muốn hỏi “hàm đúng không?”, trước hết phải định nghĩa **đúng theo yêu cầu nào**.
+Before asking "is this function right?", define **right according to what requirements**.
 
-Ví dụ một hàm giảm tồn kho:
+Example inventory deduction function:
 
 ~~~text
 reserve(stock, quantity)
 
 Preconditions:
 - stock >= 0
-- quantity là số nguyên dương
+- quantity is a positive integer
 
-Postconditions nếu thành công:
-- quantity <= stock ban đầu
-- stock mới = stock ban đầu - quantity
-- không có reservation thứ hai cho cùng business key
+Postconditions on success:
+- quantity <= initial stock
+- new stock = initial stock - quantity
+- no duplicate reservation exists for the same business key
 
-Postconditions nếu thất bại:
-- tồn kho không thay đổi
-- mã lỗi thể hiện nguyên nhân
+Postconditions on failure:
+- inventory remains unchanged
+- error code identifies the reason
 ~~~
 
-Đây là **đặc tả nghiệp vụ**, không chỉ thông tin kiểu. Kiểu `int` không đủ để diễn đạt `quantity > 0` hoặc uniqueness trong DB.
+This is a **business specification**, not merely type metadata. An `int` type expresses neither `quantity > 0` nor database uniqueness.
 
-### 2.3. Bằng chứng có phạm vi
+### 2.3. Evidence is always scoped
 
-Một unit test cho hàm thuần có thể xác nhận output của những input đã chạy. Nó không chứng minh transaction DB bền qua crash. Một static checker cho mã Python có thể phát hiện lỗi tương thích kiểu trên paths được phân tích, nhưng không biết một database production thật có trigger làm thay đổi dữ liệu ra sao.
+A unit test on a pure function confirms outputs for tested inputs. It does not prove DB transactions survive crashes. A Python static checker verifies type compatibility across analyzed paths, yet knows nothing about production DB triggers mutating data.
 
-Mỗi kết quả cần đi với **phạm vi đầu vào, phiên bản, môi trường, assumptions và mức độ kiểm tra**.
+Every result belongs with its **input scope, build version, environment, assumptions, and verification depth**.
 
-### 2.4. Phân biệt ba trạng thái tri thức
+### 2.4. Distinguishing three epistemic states
 
-- **Đã xác minh trong phạm vi:** một test cụ thể pass ở commit và environment cụ thể.
-- **Có cơ sở nhưng còn điều kiện:** một warning chỉ ra đường lỗi nếu những điều kiện/alias nhất định có thể xảy ra.
-- **Chưa biết:** không có đủ nguồn chứng cứ hoặc công cụ không phân tích được đường code.
+- **Verified within scope:** a specific test passed on a specific commit and environment.
+- **Supported conditionally:** a warning identifies a bug path provided certain conditions/aliases can occur.
+- **Unknown:** insufficient evidence exists, or the tool failed to analyze that code path.
 
-Không gán trạng thái “đúng” cho mọi chỗ **không có cảnh báo**.
+Never label every warning-free region as "proven correct."
 
-### 2.5. Nguồn chứng cứ phổ biến
+### 2.5. Common sources of evidence
 
-| Nguồn | Quan sát được | Điều không tự bảo đảm |
+| Source | What it observes | What it does not automatically guarantee |
 |---|---|---|
-| Đặc tả + review | Hợp đồng và giả định có hợp lý không | Code thật đã tuân thủ mọi nhánh |
-| Static type checker | Sự phù hợp kiểu theo mô hình checker | Dữ liệu mạng đúng runtime/schema |
-| Static analyzer | Những đường và pattern sai tiềm năng | Finding chắc chắn được kích hoạt ngoài thực tế |
-| Unit tests | Hành vi input được chạy trong cô lập | Hệ thống tích hợp và concurrency |
-| Integration tests | Tương tác giữa các thành phần cụ thể | Mọi phiên bản môi trường/đường lỗi |
-| Fuzz/property tests | Nhiều biến thể input/invariant | Tính đúng với mọi input |
-| Formal reasoning/proof | Tính chất theo giả định mô hình | Mô hình hoàn toàn khớp thực tế |
-| Logs/traces/metrics | Điều hệ quan sát được trong runtime | Không ghi log nghĩa không có lỗi |
-| Incident reports | Bằng chứng từ lỗi đã xảy ra | Toàn bộ nguyên nhân chỉ qua triệu chứng |
-| Dependency advisory | Lỗ hổng đã biết theo phạm vi phiên bản | Ứng dụng thật sự reachable/exploitable |
+| Specification + review | Whether contracts and assumptions make sense | That real code obeys every branch |
+| Static type checker | Type compatibility under the checker's model | That runtime network data matches schemas |
+| Static analyzer | Potential faulty paths and patterns | That a finding actually triggers in practice |
+| Unit tests | Behavior on executed inputs in isolation | Integrated system and concurrency behavior |
+| Integration tests | Interactions across specific real components | All environment versions and failure paths |
+| Fuzz / property tests | Diverse input variants and invariants | Correctness across every mathematical input |
+| Formal reasoning / proof | Properties under model assumptions | That the model matches production completely |
+| Logs / traces / metrics | What the system emitted at runtime | That unlogged events never happened |
+| Incident reports | Evidence from failures that already happened | Full root cause from symptoms alone |
+| Dependency advisories | Known vulnerabilities across version ranges | Whether the vulnerable function is actually reachable |
 
-### 2.6. Ví dụ ba phép kiểm cùng một hàm
+### 2.6. Example: checking one function from multiple angles
 
-Giả sử `normalize_price(x)` phải trả số tiền không âm với hai chữ số thập phân.
+Suppose `normalize_price(x)` must return a non-negative monetary value with two decimal places.
 
-- Type checker xác nhận `x` được khai báo là Decimal thay vì string.
-- Unit test kiểm x=0, x=1.23 và một đầu vào âm bị từ chối.
-- Review hợp đồng phát hiện code dùng một quy tắc làm tròn không đúng nghiệp vụ.
-- Integration test kiểm dữ liệu lưu dưới dạng DECIMAL đúng scale.
-- Runtime metric phát hiện tỷ lệ validation errors tăng bất thường sau release.
+- Type checker confirms callers declare `x` as `Decimal` instead of `str`.
+- Unit tests verify `x=0`, `x=1.23`, and reject negative inputs.
+- Contract review reveals the code uses the wrong rounding mode for business rules.
+- Integration tests confirm storage as `DECIMAL` at the right scale.
+- Runtime metrics catch an unexpected spike in validation errors post-release.
 
-Mỗi nguồn thêm một góc nhìn; “tất cả xanh” vẫn không là chứng minh tuyệt đối nếu chính đặc tả ban đầu sai.
+Each source adds a different perspective; "all tools green" never equals absolute proof if the initial specification itself is flawed.
 
-## 3. Phân tích tĩnh khác thực thi chương trình ra sao?
+## 3. How does static analysis differ from executing the program?
 
-### 3.1. Định nghĩa
+### 3.1. Definition
 
-**Static analysis** nghiên cứu mã nguồn, AST, IR, bytecode, binary hoặc mô hình chương trình **mà không cần chạy chương trình mục tiêu với tất cả đầu vào cụ thể** để tìm lỗi hoặc suy ra thuộc tính.
+**Static analysis** inspects source code, ASTs, IR, bytecode, binaries, or program models **without running the target program on all concrete inputs** to uncover flaws or deduce properties.
 
-Một static tool có thể chạy như một ứng dụng để phân tích code; từ “tĩnh” nói về **đối tượng đang được phân tích**, không có nghĩa CPU không chạy công cụ.
+A static tool itself executes as a program on a CPU to analyze code; "static" describes **how the target program is examined**, not whether a CPU runs the tool.
 
-### 3.2. Các loại phân tích tĩnh
+### 3.2. Categories of static analysis
 
-- **Lint:** quy ước cú pháp/style, các pattern đáng ngờ, cấu trúc dễ lỗi.
-- **Static type checking:** suy/kiểm các quan hệ kiểu, call signatures, type narrowing.
-- **Dataflow analysis:** giá trị/trạng thái có thể đi tới điểm code nào.
-- **Control-flow analysis:** nhánh nào reachable, return/break/throw có thể xảy ra.
-- **Security-oriented SAST:** nguồn input không đáng tin, các sink nhạy cảm và một số vi phạm quy tắc.
-- **Model-based/formal analysis:** kiểm một mô hình tính chất theo logic/constraints.
-- **Build-time checks:** sơ đồ phụ thuộc, code generation, API/ABI compatibility ở mức hỗ trợ.
+- **Linting:** syntax/style conventions, suspicious patterns, error-prone idioms.
+- **Static type checking:** infers and verifies type relations, call signatures, and type narrowing.
+- **Dataflow analysis:** tracks what values or states can reach each program point.
+- **Control-flow analysis:** determines reachable branches and possible returns/breaks/throws.
+- **Security-oriented SAST:** tracks untrusted sources, sensitive sinks, and security rule violations.
+- **Model-based / formal analysis:** checks logical properties or constraints against formal models.
+- **Build-time checks:** dependency graphs, code generation checks, API/ABI compatibility helpers.
 
-Các nhóm có thể chồng lấn: một type checker cũng thực hiện dataflow narrowing; một linter có thể có type information; một SAST tool có thể dùng symbolic execution.
+Categories overlap: type checkers perform dataflow narrowing; linters leverage type information; SAST tools may incorporate symbolic execution.
 
-### 3.3. Kiểm thử động
+### 3.3. Dynamic testing
 
-**Dynamic testing** chạy chương trình với input, môi trường và điều kiện cụ thể, rồi so kết quả với oracle hoặc assertion. Ví dụ:
+**Dynamic testing** executes the program with concrete inputs, environments, and conditions, comparing actual outcomes against an oracle or assertions. Example:
 
 ~~~python
 def discount(price: int, percent: int) -> int:
@@ -186,35 +186,35 @@ def discount(price: int, percent: int) -> int:
 assert discount(100, 20) == 80
 ~~~
 
-Test này chạy một điểm trong miền đầu vào. Nó chưa xác nhận `price >= 0`, integer range khi dùng DB, quy tắc rounding và mọi percent từ 0 đến 100.
+This test exercises one point in the input space. It verifies neither `price >= 0`, DB integer bounds, rounding rules, nor all `percent` values from 0 to 100.
 
-### 3.4. Static có thể phát hiện gì khi test chưa chạy?
+### 3.4. What can static analysis catch before tests even run?
 
-Nếu code dùng biến có thể chưa được gán, hàm có đường return thiếu hoặc tham số không phù hợp kiểu, công cụ có thể đưa warning **trước khi chạy bất cứ test input nào**. Giá trị này đặc biệt lớn khi nhánh hiếm, lỗi chỉ xuất hiện trên môi trường khác hoặc code đang chờ review.
+If code reads a potentially unassigned variable, misses a return branch, or passes incompatible argument types, a tool can warn **before executing a single test input**. This shines on rare branches, platform-specific paths, or code under review.
 
-### 3.5. Static không “hiểu nghiệp vụ” mặc định
+### 3.5. Static tools do not understand business rules by default
 
-Một checker không tự biết “giảm giá tối đa 35%”, “khách hàng không được đọc đơn của người khác” hoặc “retry payment phải có idempotency key” nếu những ràng buộc ấy không được đưa vào **kiểu, annotations, rules, models hoặc đặc tả** phù hợp.
+A checker does not inherently know "max discount is 35%," "customers cannot read others' orders," or "payment retries need idempotency keys" unless those constraints are encoded into **types, annotations, custom rules, models, or explicit specs**.
 
-### 3.6. Hai phương pháp bổ trợ
+### 3.6. Two complementary approaches
 
 ~~~text
-Static analysis:   khảo sát nhiều đường giả định
-                   -> cảnh báo/phát biểu tính chất
-Dynamic testing:   chọn input/môi trường và thực thi
-                   -> quan sát hành vi thật ở các ca đó
+Static analysis:   explores many hypothetical paths
+                   -> emits warnings or proves model properties
+Dynamic testing:   chooses concrete inputs/environments and executes
+                   -> observes real behavior on those cases
 
-Review/spec:       xác định điều gì mới là đúng nghiệp vụ
-                   -> diễn giải, ưu tiên và sửa
+Review/spec:       defines what is business-correct
+                   -> interprets, prioritizes, and guides fixes
 ~~~
 
-Một đội khỏe không chọn “static **hoặc** tests”; thường chọn **phân công rủi ro cho công cụ thích hợp**.
+Strong engineering teams do not choose "static **or** tests"; they **assign each risk to the tool best suited to catch it**.
 
-## 4. Trực giác control-flow và data-flow
+## 4. Control-flow and data-flow intuition
 
 ### 4.1. Control-flow graph (CFG)
 
-CFG biểu diễn chương trình bằng các **nút thao tác/khối lệnh** và **cạnh chuyển điều khiển**. Ví dụ:
+A CFG models a program using **operation/basic-block nodes** and **control-transfer edges**. Example:
 
 ~~~python
 def label_score(score: int) -> str:
@@ -225,7 +225,7 @@ def label_score(score: int) -> str:
     return label
 ~~~
 
-Sơ đồ:
+Diagram:
 
 ~~~text
              START
@@ -239,30 +239,30 @@ Sơ đồ:
               RETURN
 ~~~
 
-Mỗi nhánh đều gán `label` trước return. Một phân tích *definite assignment* có thể xác nhận biến được gán trong mọi đường đến điểm sử dụng.
+Every branch assigns `label` before returning. *Definite assignment* analysis confirms a variable is assigned on every path reaching its use.
 
-### 4.2. Ví dụ lỗi gán biến thiếu nhánh
+### 4.2. Example of a missing-branch assignment bug
 
 ~~~python
 def suspicious(score: int) -> str:
     if score >= 50:
         label = "pass"
-    return label  # Nếu score < 50, label chưa được gán.
+    return label  # If score < 50, label is unassigned.
 ~~~
 
-Một công cụ phân tích thích hợp có thể cảnh báo biến chưa xác định trên một đường đi. Test chỉ gọi với score=80 sẽ không thấy; test với score=10 có thể gặp lỗi runtime. Cần sửa **mọi đường return**, không chỉ bổ sung một test.
+A suitable analyzer warns about an unassigned variable on one path. A test passing only `score=80` misses it; `score=10` triggers a runtime failure. Fix **every return path**, rather than merely adding one test.
 
 ### 4.3. Reachability
 
-Một nhánh có thể không reachable do điều kiện luôn sai theo những facts analyzer biết. Ví dụ `if x > 0 and x < 0` trên cùng một giá trị số nguyên là điều kiện không thể đúng.
+A branch may be unreachable when its condition is always false under facts known to the analyzer—for example, `if x > 0 and x < 0` for the same integer `x`.
 
-Cảnh báo *unreachable code* có thể gợi ý lỗi logic, code cũ hoặc tiền đề mâu thuẫn. Tuy nhiên nếu analyzer không mô hình hóa overflow/alias/special values chính xác, phải xem assumptions trước khi khẳng định unreachable.
+*Unreachable code* warnings hint at logic flaws, dead legacy code, or contradictory premises. Still, if an analyzer fails to model overflow, aliasing, or special values accurately, check its assumptions before declaring code dead.
 
 ### 4.4. Dataflow analysis
 
-Dataflow theo dõi **thông tin về trạng thái chương trình** di chuyển giữa CFG nodes: một biến có thể chưa khởi tạo, có thể null, một resource đang mở, hoặc một giá trị đến từ input không tin cậy.
+Dataflow tracks **facts about program state** propagating across CFG nodes: uninitialized variables, potential nulls, open resources, or untrusted user inputs.
 
-Ví dụ:
+Example:
 
 ~~~text
 x = request.value
@@ -275,41 +275,41 @@ validate x >= 0 ?
   use x       error
 ~~~
 
-Nếu mọi đường tới `use x` đều đi qua validation, ta có thể suy tại điểm ấy `x >= 0` trong những assumptions cho phép. Nếu có đường bypass, warning có giá trị điều tra.
+If every path reaching `use x` passes through validation, the analyzer can infer `x >= 0` there under its assumptions. If a bypass path exists, the warning merits investigation.
 
-### 4.5. Join point và tập thông tin
+### 4.5. Join points and merging facts
 
-Khi hai nhánh hội tụ, tool phải kết hợp những facts có thể đúng từ mỗi nhánh. Ví dụ:
+Where two branches merge, the tool combines facts guaranteed across each incoming branch:
 
 ~~~text
-Branch A: x chắc chắn > 0
-Branch B: x có thể = 0
+Branch A: x is definitely > 0
+Branch B: x might be = 0
              |
              v
          Join point
              |
-     x được biết là >= 0
+     x is known to be >= 0
 ~~~
 
-Kết luận cuối thường **ít chính xác hơn** một nhánh riêng. Đây là lý do tool có thể cảnh báo khả năng null ở một điểm dù người viết biết một điều kiện phức tạp khiến nhánh null không xảy ra.
+The merged fact is typically **less precise** than either individual branch. That explains why tools sometimes warn about potential null values even when complex correlated conditions guarantee null never occurs.
 
 ### 4.6. Def-use chains
 
-Một dataflow analysis có thể tìm chỗ **định nghĩa (definition)** và **sử dụng (use)** của biến. Ví dụ một biến được gán giá trị từ request rồi đưa vào câu truy vấn, hoặc một buffer được cấp phát rồi không có đường giải phóng.
+Dataflow analysis links where variables are **defined** and where they are **used**—e.g., tracing a request parameter into a query or a buffer allocation lacking a deallocation path.
 
-Thông tin def-use giúp static tools báo **nguồn và đường dẫn tới lỗi**, thay vì chỉ chỉ ra dòng cuối.
+Def-use chains let static tools show **origin and propagation traces**, not just the final failing line.
 
 ### 4.7. Liveness analysis
 
-Một biến được gọi là *live* tại một điểm khi giá trị hiện tại có thể còn được dùng trước khi bị ghi đè. Compiler dùng liveness để phân bổ thanh ghi và tối ưu hóa; công cụ phân tích cũng có thể phát hiện giá trị gán nhưng không bao giờ được đọc.
+A variable is *live* at a program point if its current value may still be read before being overwritten. Compilers use liveness for register allocation and optimizations; analyzers use it to flag assigned values that are never read.
 
-Không nhầm **liveness của biến trong dataflow** với **liveness của hệ thống phân tán** (“công việc rồi sẽ hoàn thành”); cùng tên nhưng các thuộc tính khác nhau.
+Never confuse **variable liveness in dataflow** with **liveness in distributed systems** ("progress eventually completes"); identical term, totally different properties.
 
 ### 4.8. Interprocedural flow
 
-Một lỗi có thể đi qua nhiều hàm: `parse()` nhận input, `normalize()` biến đổi, `save()` ghi DB. Phân tích từng hàm riêng có thể bỏ sót mối liên hệ; interprocedural analysis cố nối lời gọi và trả về, thường tốn chi phí và cần models cho thư viện ngoài.
+Bugs span multiple functions: `parse()` reads input, `normalize()` transforms it, and `save()` persists to DB. Analyzing functions strictly one at a time misses cross-call bugs; interprocedural analysis connects calls and returns, trading higher cost and reliance on accurate external library models.
 
-### 4.9. Một ví dụ theo đường đi
+### 4.9. A path-level example
 
 ~~~python
 def total_after_discount(price: int, code: str | None) -> int:
@@ -322,75 +322,75 @@ def total_after_discount(price: int, code: str | None) -> int:
     return price - discount
 ~~~
 
-Một type checker có thể xác nhận `discount` được gán trong mọi nhánh; nhưng **không tự biết price phải >= discount**. Cần thêm yêu cầu nghiệp vụ và test hoặc refinement/contract để chứng minh không trả giá âm nếu đó là bất biến.
+A type checker verifies `discount` is assigned on every branch, yet **cannot automatically know `price >= discount`**. Business invariants require specs, tests, or refinement/contract checks to prevent negative totals if forbidden.
 
-### 4.10. Vì sao phân tích tất cả đường đi khó?
+### 4.10. Why analyzing all paths is hard
 
-Với nhiều điều kiện độc lập, số đường lý thuyết có thể tăng rất nhanh. 20 điều kiện nhị phân độc lập tạo tới \(2^{20}\) tổ hợp, hơn một triệu đường theo mô hình đơn giản. Còn vòng lặp, đệ quy, heap alias và lời gọi ngoài khiến việc phân tích chính xác mọi hành vi tổng quát **không khả thi bằng một thuật toán luôn kết thúc và luôn trả lời đúng cho mọi chương trình**.
+With multiple independent branches, theoretical paths grow exponentially: 20 independent binary branches create \(2^{20}\)—over a million—paths in a simple model. Loops, recursion, heap aliasing, and external calls make exact analysis of arbitrary general program properties **undecidable by an algorithm guaranteed both to terminate and to answer accurately for all programs**.
 
-Do đó các tool dùng **xấp xỉ, giới hạn tài nguyên và giả định**. Cần hiểu chính sách ấy khi đọc warning hoặc “không có finding”.
+Therefore, tools rely on **approximations, resource budgets, and assumptions**. Read both warnings and "no findings" through that lens.
 
-## 5. Xấp xỉ tĩnh, abstract interpretation và giới hạn kết luận
+## 5. Static approximations, abstract interpretation, and conclusion limits
 
-### 5.1. Giá trị cụ thể và giá trị trừu tượng
+### 5.1. Concrete vs. abstract values
 
-Trong thực thi thật, một biến nguyên `x` có giá trị cụ thể như 7 hoặc -2 tại một thời điểm. Một analyzer không chạy mọi input; nó có thể biểu diễn **một tập giá trị có thể xảy ra** bằng thông tin ngắn hơn.
+During live execution, integer `x` holds concrete values like 7 or -2. Instead of executing every input, an analyzer represents **sets of possible values** compactly.
 
-Ví dụ một miền trừu tượng rất đơn giản:
+An illustrative abstract domain:
 
 ~~~text
-Giá trị cụ thể:    x = -5, -4, ..., 0, 1, ..., 10
+Concrete values:    x = -5, -4, ..., 0, 1, ..., 10
 
-Trừu tượng:        x nằm trong [-5, 10]
+Abstract domain:    x lies in [-5, 10]
 
-Sau điều kiện x >= 0:
-                    x nằm trong [0, 10]
+After condition x >= 0:
+                    x lies in [0, 10]
 ~~~
 
-Đây là trực giác **interval analysis**, một dạng abstract interpretation. Các miền khác có thể theo dõi dấu âm/dương, nullability, tập hằng số, quan hệ giữa biến hoặc trạng thái tài nguyên.
+This illustrates **interval analysis**, a form of abstract interpretation. Other domains track signs, nullability, constant sets, relational inequalities, or resource states.
 
 ### 5.2. Over-approximation
 
-Một phân tích **over-approximate** hành vi thực cố bao gồm mọi trạng thái có thể xảy ra theo mô hình, dù có thể thêm trạng thái không thực.
+An analysis that **over-approximates** real behavior encompasses every reachable state in the model, even if extra impossible states slip in:
 
 ~~~text
-Các trạng thái thực có thể xảy ra: {1, 3, 5}
-Một xấp xỉ an toàn:                [1, 5]
-                                     |
-                         Bao gồm cả 2, 4 không thực
+Actual reachable states: {1, 3, 5}
+Safe over-approximation: [1, 5]
+                           |
+               Includes unreal 2 and 4
 ~~~
 
-Nếu analyzer nhìn thấy 2 trong xấp xỉ và phát cảnh báo liên quan đến 2, warning có thể là **false positive** do thiếu độ chính xác. Đổi lại, nếu xấp xỉ thực sự bao phủ đầy đủ và việc suy luận đúng, công cụ có thể chứng minh một số tính chất *không có lỗi* trong phạm vi mô hình.
+If the analyzer flags a defect involving `2`, that warning may be a **false positive** caused by imprecision. Conversely, if the over-approximation genuinely covers all behaviors and deduction is sound, the tool can prove certain *absence-of-bug* properties within the model.
 
 ### 5.3. Under-approximation
 
-Một số kỹ thuật chỉ tìm **những hành vi cụ thể có thể xảy ra**, ví dụ symbolic execution bị giới hạn paths và solver có witness. Điều đó có thể giảm cảnh báo giả khi có input tái hiện được, nhưng **không tìm thấy path** không chứng minh những path khác an toàn.
+Some techniques look only for **concrete witnesses of reachable bugs**, such as path-bounded symbolic execution with a constraint solver. That reduces false alarms by producing reproducing inputs, yet **finding no failing path** never proves remaining unexplored paths are safe.
 
-Các công cụ thực tế có thể kết hợp nhiều chiến lược, timeout, heuristics hoặc thư viện mô hình hóa khác nhau; không nên gắn nhãn “mọi static analyzer đều sound” hay “mọi static analyzer đều unsound”.
+Real tools combine strategies, timeouts, heuristics, and library models; avoid blanket claims like "all static analyzers are sound" or "all static analyzers are unsound."
 
-### 5.4. Soundness so với property được xét
+### 5.4. Soundness relative to a property
 
-Một analyzer **sound về một tính chất dưới giả định cụ thể** không bỏ sót vi phạm của tính chất ấy trong mô hình được hỗ trợ. “Sound” không có nghĩa chương trình an toàn mọi khía cạnh.
+An analyzer **sound for property P under assumptions A** misses no violations of P within supported constructs. "Sound" never implies the program is flawless across all dimensions.
 
-Ví dụ phân tích nullability có thể sound trong một ngôn ngữ con nhưng không chứng minh:
+For instance, a sound nullability analyzer on a language subset still does not prove:
 
-- Dữ liệu nghiệp vụ hợp lệ.
-- Authorization đúng.
-- Không có data race.
-- Truy cập DB đủ transaction isolation.
-- Thư viện native ngoài mô hình không có memory corruption.
+- Business data validity.
+- Proper authorization.
+- Absence of data races.
+- Adequate DB transaction isolation.
+- Absence of memory corruption in unmodeled native libraries.
 
-**Tên công cụ không thay định nghĩa property và assumptions.**
+**Tool names never substitute for stated properties and assumptions.**
 
-### 5.5. Completeness và cảnh báo giả
+### 5.5. Completeness and false alarms
 
-Một phương pháp có thể báo mọi lỗi thật trong mô hình nhưng cũng báo các trường hợp không xảy ra, làm **false positive rate** tăng. Hoặc nó chỉ báo khi có bằng chứng chắc chắn, giảm false positive nhưng bỏ sót một số lỗi thật.
+A method catching all real flaws within a model may emit alerts on infeasible paths, raising the **false positive rate**. Alternatively, reporting only proven bugs cuts noise yet misses real defects (**false negatives**).
 
-Không tồn tại một phương pháp tổng quát luôn dừng mà quyết định đúng mọi tính chất không tầm thường của mọi chương trình tùy ý. Trong thực tế, công cụ chấp nhận đánh đổi về phạm vi, tài nguyên, độ chính xác và mô hình.
+No general algorithm always halts while deciding every nontrivial semantic property for arbitrary programs. Practical tools trade off scope, resources, precision, and modeling depth.
 
-### 5.6. Lattice và join trực giác
+### 5.6. Lattices and joins intuitively
 
-Một analyzer có thể dùng miền thông tin:
+An analyzer might track nullability over:
 
 ~~~text
            UNKNOWN
@@ -400,31 +400,31 @@ Một analyzer có thể dùng miền thông tin:
           IMPOSSIBLE
 ~~~
 
-Đây chỉ là **sơ đồ gợi ý quan hệ thông tin** của một miền nullability đơn giản. Khi hai nhánh `NONNULL` và `NULL` gặp nhau, kết quả có thể là `UNKNOWN`. Khi một nhánh có điều kiện mâu thuẫn, có thể biểu diễn trạng thái không thể tới được.
+This diagram sketches information relationships in a simple nullability domain. Merging `NONNULL` and `NULL` branches yields `UNKNOWN`. Contradictory branch conditions collapse to `IMPOSSIBLE` (unreachable).
 
-Với mô hình đủ chặt, các phép **transfer**, **join** và **fixed point** giúp tính các facts qua CFG, kể cả vòng lặp. Không cần học toàn bộ lý thuyết lattice ngay để hiểu vì sao các nhánh hợp lại làm mất thông tin.
+With well-defined **transfer functions**, **join** operators, and **fixed-point** iteration, analyzers propagate facts across CFGs including loops. You need not master full lattice theory to grasp why merging branches loses precision.
 
-### 5.7. Fixed point trong vòng lặp
+### 5.7. Fixed points in loops
 
-Một vòng lặp có thể chạy 0, 1 hoặc rất nhiều lần. Dataflow analysis có thể cập nhật ước lượng trạng thái ở đầu vòng lặp cho tới khi kết quả ổn định theo miền trừu tượng.
+Loops may iterate 0, 1, or arbitrarily many times. Dataflow analysis updates loop-head estimates until abstract states stabilize.
 
-Nếu chuỗi xấp xỉ tăng mãi, một kỹ thuật như **widening** có thể cho analyzer kết thúc sớm nhưng mất chi tiết. Vì thế một warning ở cuối vòng lặp có thể đến từ việc analyzer không giữ chính xác quan hệ giữa hai biến qua mọi lần lặp.
+When approximations keep growing, **widening** forces termination at the cost of precision. Hence a post-loop warning may stem from the analyzer losing exact relational invariants across iterations.
 
 ### 5.8. Path sensitivity
 
-**Path-sensitive analysis** phân biệt điều kiện của từng đường chạy thay vì gộp tất cả quá sớm. Nó có thể hiểu rằng cùng lúc `x > 0` và `x <= 0` không thể đúng trên cùng giá trị ổn định.
+**Path-sensitive analysis** tracks branch conditions separately rather than merging prematurely—recognizing `x > 0` and `x <= 0` cannot both hold simultaneously for an unchanged `x`.
 
-Nhưng để xét nhiều paths phải trả chi phí CPU/RAM; vì vậy một tool có thể giới hạn số paths, loop unrolling hoặc thời gian solver. Một finding thiếu path evidence chưa chắc là lỗi, nhưng cũng không thể xóa chỉ vì “có vẻ nhánh này không chạy”.
+Tracking separate paths consumes CPU and RAM, so tools cap path counts, loop unrolling, and solver budgets. A finding lacking a path witness is not guaranteed wrong, yet equally should not be dismissed casually without checking reachability.
 
 ### 5.9. Context sensitivity
 
-Nếu hàm `parse_int(value)` được gọi từ hai chỗ có tiền điều kiện khác nhau, context-sensitive analysis có thể tách thông tin cho từng call site. Context-insensitive analysis có thể gộp rồi cảnh báo rộng hơn.
+If `parse_int(value)` is called from two sites with differing preconditions, context-sensitive analysis keeps call-site facts separate. Context-insensitive analysis merges them, potentially emitting broader warnings.
 
-Ví dụ caller A đã check chuỗi chỉ chứa chữ số, caller B chưa; tool có thể cần mô hình gọi hàm để biết ở B có rủi ro. Thêm validation gần boundary cũng thường giúp code rõ và dễ phân tích hơn.
+For example, caller A validates digits while caller B does not; context-sensitive modeling separates B's risk. Validating near trust boundaries makes code clearer both for humans and analyzers.
 
-### 5.10. Alias và field sensitivity
+### 5.10. Aliasing and field sensitivity
 
-Hai reference có thể trỏ cùng object. Nếu analyzer không phân biệt alias, nó có thể cho rằng một lời gọi khác **có khả năng sửa** giá trị đã kiểm tra. Field-sensitive analysis theo dõi từng trường riêng; field-insensitive có thể gộp các trường rồi mất chi tiết.
+Two references can point to the exact same object. Without alias tracking, an analyzer may assume an unrelated call **could mutate** a checked value. Field-sensitive analysis tracks individual fields separately; field-insensitive analysis merges fields and loses detail.
 
 ~~~python
 record = {"count": 3, "name": "A"}
@@ -433,28 +433,28 @@ copy_ref["count"] = -1
 assert record["count"] == -1
 ~~~
 
-Đây là **alias thật**, không phải false positive. Nếu chỉ dùng tên biến để suy “hai biến độc lập”, ta có thể đánh giá sai warning.
+This is a **real alias**, not a false positive. Assuming different variable names are independent objects leads to misjudging warnings.
 
-### 5.11. Giới hạn thư viện và reflection
+### 5.11. Library and reflection limits
 
-Dynamic import, reflection, metaprogramming, monkey patching, code generation và FFI có thể làm static analyzer thiếu thông tin. Một tool có thể dùng stub, annotation, heuristics hoặc chọn không phân tích sâu. Mọi report nên ghi **gói/thư mục bị loại, external models và unsupported constructs** nếu chúng ảnh hưởng kết luận.
+Dynamic imports, reflection, metaprogramming, monkey patching, code generation, and FFI starve static analyzers of information. Tools compensate with stubs, annotations, heuristics, or skipping deep analysis. Reports should list **excluded directories, external models, and unsupported constructs** whenever they affect conclusions.
 
-### 5.12. Độ phức tạp phân tích cũng là ngân sách
+### 5.12. Analysis complexity is also a budget
 
-Một phân tích rất chính xác nhưng mất hai ngày mỗi commit có thể không phù hợp CI thường xuyên. Có thể phân tầng: lint/type check nhanh trên mỗi PR, SAST sâu và symbolic execution chạy định kỳ hoặc trên module rủi ro, fuzzing lâu hơn trong môi trường riêng. Tuy nhiên lịch chạy cần do đội ngũ/quy trình quyết định, không suy mọi lỗi có cùng mức rủi ro.
+An ultra-precise analysis taking two days per commit cannot gate every pull request. Layer tools pragmatically: fast linters and type checks on every PR, deeper SAST/symbolic checks nightly or on high-risk modules, and longer fuzzing in dedicated environments. Schedules should match team risk policies rather than treating all defect classes as identical.
 
-## 6. Nhận diện false positive, false negative và chất lượng phát hiện
+## 6. False positives, false negatives, and detection quality
 
-### 6.1. Ma trận nhầm lẫn
+### 6.1. Confusion matrix
 
-Với một bộ ground truth **đã được xác minh**, có thể đánh giá một binary rule “tool báo bug / tool không báo bug”:
+Given a **verified ground truth**, evaluate a binary detector ("flags bug / stays silent"):
 
-| Thực tế theo phạm vi xác minh | Tool báo vấn đề | Tool không báo |
+| Ground truth within verified scope | Tool flags issue | Tool stays silent |
 |---|---|---|
-| Có lỗi thật | **True positive (TP)** | **False negative (FN)** |
-| Không có lỗi | **False positive (FP)** | **True negative (TN)** |
+| Real bug present | **True positive (TP)** | **False negative (FN)** |
+| No bug present | **False positive (FP)** | **True negative (TN)** |
 
-Trong codebase thật, thường **không biết ground truth cho tất cả đường đi**, do đó không thể tính các chỉ số chính xác chỉ từ số findings mà tool trả về.
+In real codebases, **ground truth across every path is usually unknown**, so precision and recall cannot be computed merely from raw warning counts.
 
 ### 6.2. Precision
 
@@ -462,7 +462,7 @@ Trong codebase thật, thường **không biết ground truth cho tất cả đ�
 \text{Precision}=\frac{TP}{TP+FP}.
 \]
 
-Ý nghĩa: trong số cảnh báo tích cực đã được phân loại đúng/sai, bao nhiêu là lỗi thật? Precision cao giúp reviewer ít phải xử lý nhiễu. Nếu tập các findings chưa triage hoặc mẫu không đại diện, tỷ lệ này không phản ánh cả hệ.
+Meaning: among triaged alerts, what fraction are genuine bugs? High precision minimizes reviewer fatigue. Untriaged or biased samples do not represent the entire codebase.
 
 ### 6.3. Recall
 
@@ -470,73 +470,73 @@ Trong codebase thật, thường **không biết ground truth cho tất cả đ�
 \text{Recall}=\frac{TP}{TP+FN}.
 \]
 
-Ý nghĩa: trong số lỗi thật theo bộ ground truth, tool tìm được bao nhiêu? Khó tính recall trên toàn codebase vì các lỗi **chưa được biết** không thể đếm chính xác. Có thể ước lượng trên benchmark/test suite được kiểm soát, nhưng không nên gọi đó là recall tuyệt đối production.
+Meaning: among real bugs in the ground truth, what fraction did the tool catch? Computing recall across an entire real codebase is hard because **undiscovered bugs** cannot be counted accurately. Estimate on controlled benchmarks while never misrepresenting benchmark recall as absolute production recall.
 
-### 6.4. Ví dụ tính chỉ số
+### 6.4. Numerical example
 
-Giả sử trong một bộ benchmark có ground truth rõ: 20 lỗi thật và 80 chỗ không có lỗi theo rule. Tool phát 16 cảnh báo đúng, 4 cảnh báo giả, bỏ sót 4 lỗi thật.
+Suppose a ground-truth benchmark contains 20 real bugs and 80 clean spots per rule. A tool raises 16 true alerts, 4 false alerts, and misses 4 real bugs:
 
 - TP = 16.
 - FP = 4.
 - FN = 4.
 - TN = 76.
-- Precision = 16/(16+4) = 0,8 = 80%.
-- Recall = 16/(16+4) = 0,8 = 80%.
+- Precision = 16/(16+4) = 0.8 = 80%.
+- Recall = 16/(16+4) = 0.8 = 80%.
 
-Đây là **ví dụ số liệu giả định** để hiểu công thức, không phải kết quả đánh giá bất kỳ static analyzer nào.
+These are **hypothetical illustrative numbers** to clarify formulas, not benchmark scores of any specific static analyzer.
 
-### 6.5. False positive có thể tốn chi phí thực
+### 6.5. False positives carry real costs
 
-Một finding sai nhưng luôn bắt CI fail có thể khiến developer tốn thời gian, bỏ qua tool, hoặc tạo suppressions rộng. Nếu nhiều cảnh báo thiếu thông tin trở thành “nhiễu mặc định”, cảnh báo nghiêm trọng thật dễ bị chìm.
+False findings that fail CI waste engineering time, breed alert fatigue, and tempt broad suppressions—burying genuine critical alerts in noise.
 
-Cải tiến bằng cách nâng chất lượng mô hình, chú thích hợp đồng, đưa test/witness, baseline cũ, điều chỉnh severity hoặc thay rule — **không phải tắt tất cả kiểm tra**.
+Improve signal by refining models, annotating contracts, adding test witnesses, baselining legacy alerts, tuning severities, or swapping rules—**not disabling checks wholesale**.
 
-### 6.6. False negative nguy hiểm khi có “cảm giác an toàn”
+### 6.6. False negatives breed a dangerous "false sense of security"
 
-Một checker “0 finding” có thể bỏ sót vì:
+A "0 findings" report can still miss bugs because:
 
-- Không quét thư mục thực sự chạy.
-- Có rules bị tắt.
-- Không nhận ra alias/reflection/FFI.
-- Phân tích bị timeout hoặc depth limit.
-- Code path chỉ xuất hiện khi tích hợp runtime.
-- Property nghiệp vụ không nằm trong rule set.
+- Active production directories were excluded from scan scope.
+- Relevant rules were disabled.
+- Aliasing, reflection, or FFI obscured paths.
+- Analysis hit timeouts or depth caps.
+- Buggy paths emerge only during runtime integration.
+- Business properties lie outside the ruleset.
 
-Vì thế câu **“không phát hiện lỗi thuộc nhóm X trong phạm vi Y với cấu hình Z”** trung thực hơn “chương trình không có lỗi”.
+Thus, **"no findings in category X within scope Y under config Z"** is far more accurate than "the program is bug-free."
 
-### 6.7. Một finding không có nghĩa chắc chắn reachable
+### 6.7. A finding does not prove reachability
 
-Ví dụ analyzer nói “possible null dereference” khi một biến có kiểu `T | None`. Nếu runtime validation ở upstream bảo đảm non-null nhưng analyzer không nhìn thấy, finding có thể là **false positive theo execution thật** hoặc là cảnh báo hợp lý rằng contract ấy **không được diễn đạt rõ trong code**.
+If an analyzer flags "possible null dereference" on `T | None`, yet upstream runtime validation guarantees non-null in ways invisible to the tool, the finding may be a **runtime false positive**—or a helpful hint that the contract **is poorly expressed in code**.
 
-Ngay cả khi chạy được một test non-null, nó không bác bỏ đường null được analyzer nêu. Phải kiểm tiền đề và đường đi cụ thể.
+Passing one non-null test never refutes the analyzer's null path. Inspect preconditions and the exact path.
 
-### 6.8. Chọn severity theo rủi ro, không theo màu badge
+### 6.8. Triage severity by risk, not badge color
 
-Một finding kiểu null trên đoạn code chỉ xử lý dữ liệu demo có phạm vi khác một đường có thể làm dịch vụ public ghi sai quyền. Tool severity là điểm bắt đầu, còn triage phải xét **reachability, nguồn input, quyền process, khả năng tái hiện, hậu quả, dữ liệu ảnh hưởng và mitigations**.
+A null dereference in demo-only code differs drastically from an auth bypass on a public endpoint. Tool severity is only a starting point; triage must weigh **reachability, input trust level, process privileges, reproducibility, impact, affected data, and mitigations**.
 
-### 6.9. Suppression có rủi ro
+### 6.9. Suppressions carry risk
 
-Đôi khi phải suppress một warning đã chứng minh không áp dụng. Tốt hơn nên ghi:
+When suppressing a proven non-applicable warning, document:
 
-- Rule ID và vị trí giới hạn.
-- Lý do cụ thể và tiền đề bảo vệ.
-- Link testcase/ADR hoặc review phù hợp.
-- Owner/điểm xem lại khi code đổi.
-- Không dùng suppression quá rộng che các call sites khác.
+- Exact rule ID and narrow location.
+- Specific justification and protecting preconditions.
+- Links to test cases, ADRs, or reviews.
+- Owner and review trigger if code changes.
+- Avoid broad suppressions masking unrelated call sites.
 
-Một `ignore all` cho cả module có thể khiến bug mới bị che âm thầm.
+A module-wide `ignore all` silently hides future bugs.
 
-### 6.10. Không sửa code để thỏa checker mà phá contract
+### 6.10. Never silence checkers by breaking contracts
 
-Nếu tool yêu cầu `assert x is not None`, chèn assertion tùy ý có thể chỉ chuyển warning thành crash khi runtime x thực sự null. Cần xác định **x có được phép null theo nghiệp vụ không**, và chọn trả lỗi, default, short-circuit hoặc sửa type contract cho đúng.
+Inserting `assert x is not None` solely to appease a tool can turn a warning into a runtime crash if `x` actually arrives as `None`. Confirm **whether `x` is legitimately nullable in business logic**, then return an error, fallback, early return, or tighten the type contract properly.
 
-### 6.11. Một test pass không tự bác bỏ finding
+### 6.11. A passing unrelated test never refutes a finding
 
-Nếu analyzer báo path có `quantity=-1` gây lỗi, test với `quantity=5` pass không liên quan. Để bác bỏ cần kiểm **điều kiện gây finding**, chứng minh path không reachable, hoặc tái hiện input tương ứng và thấy các guard thật được thực thi đúng theo hợp đồng.
+If an analyzer warns about a path with `quantity=-1`, passing a test with `quantity=5` proves nothing. Refute findings by testing **the exact triggering condition**, proving path unreachability, or observing real upstream guards blocking that input per contract.
 
-### 6.12. Phân loại finding nên có trạng thái rõ
+### 6.12. Triage workflow needs clear states
 
-Một workflow triage có thể dùng:
+A clean triage state machine:
 
 ~~~text
 NEW
@@ -544,54 +544,54 @@ NEW
  ├─ FALSE_POSITIVE → evidence/suppression → review
  ├─ ACCEPTED_RISK → owner/expiry/mitigation
  ├─ NEEDS_INVESTIGATION → reproduce/model check
- └─ DUPLICATE → link finding gốc
+ └─ DUPLICATE → link root finding
 ~~~
 
-**Accepted risk** không đồng nghĩa “đã sửa”; **false positive** phải có bằng chứng, không chỉ vì warning làm phiền; **duplicate** không nên nhân đôi trong thống kê lỗi độc lập.
+**Accepted risk** is not "fixed"; **false positive** demands evidence rather than annoyance; and **duplicates** must not inflate independent bug metrics.
 
-## 7. Kiểm tra kiểu: hợp đồng của giá trị và phép toán
+## 7. Type checking: contracts on values and operations
 
-### 7.1. Kiểu giúp loại bỏ một lớp trạng thái sai
+### 7.1. Types eliminate entire classes of invalid states
 
-Một hệ thống kiểu có thể giới hạn phép toán có ý nghĩa trên giá trị. Ví dụ phép cộng hai số và nối hai chuỗi có nghĩa khác nhau; gọi hàm với kiểu không tương thích có thể bị compiler/type checker từ chối trước khi chạy.
+Type systems constrain which operations apply to values. Adding numbers vs. concatenating strings mean different things; compilers or type checkers reject type mismatches before execution.
 
-Kiểu giúp **giảm không gian trạng thái sai có thể biểu diễn**, nhưng không tự xác định domain nghiệp vụ.
+Types **shrink the space of representable invalid states**, though they never define domain business rules on their own.
 
-### 7.2. Static typing và dynamic typing
+### 7.2. Static typing vs. dynamic typing
 
-- **Static typing:** nhiều quan hệ kiểu được kiểm trước chạy trong quá trình phân tích/biên dịch, như Rust, Java, C#, TypeScript (ở lớp type checker).
-- **Dynamic typing:** kiểu/khả năng thực hiện thao tác được xác định hoặc kiểm trong quá trình thực thi, như Python/JavaScript thông thường.
+- **Static typing:** type relationships are checked before execution during compilation or static analysis, as in Rust, Java, C#, and TypeScript (at the type-checker layer).
+- **Dynamic typing:** types and operation validity are checked at runtime during execution, as in ordinary Python and JavaScript.
 
-Đây là mô tả trục **thời điểm và cơ chế kiểm kiểu**, không phải chấm điểm chất lượng ngôn ngữ. Một ngôn ngữ dynamically typed vẫn có thể dùng static type checker tùy chọn; một ngôn ngữ statically typed vẫn có thể có casts và runtime failures.
+This describes **when and how types are checked**, not a quality ranking of languages. Dynamically typed languages can adopt optional static type checkers; statically typed languages can still allow casts and runtime failures.
 
-### 7.3. Strong/weak typing không có định nghĩa thống nhất toàn ngành
+### 7.3. "Strong/weak typing" has no industry-wide consensus
 
-Các nhãn **strong typing** và **weak typing** thường được dùng khác nhau trong tài liệu và tranh luận: mức implicit coercion, khả năng reinterpret data, kiểm runtime... Do đó không nên xây kết luận chính xác chỉ trên “Python strong, C weak” mà không định nghĩa tiêu chí.
+Labels like **strong** and **weak typing** vary widely across texts—referring variously to implicit coercion, raw memory reinterpretation, or runtime type safety. Avoid basing precise engineering claims on "Python is strong, C is weak" without defining criteria.
 
-Khi đánh giá một lỗi, hỏi cụ thể: có implicit conversion không, kiểu nào được kiểm lúc nào, có unsafe cast không và runtime có validate input không.
+When analyzing a bug, ask concrete questions: is there implicit conversion, which types check at compile time vs. runtime, are unsafe casts present, and does runtime code validate external inputs?
 
-### 7.4. Nominal và structural typing
+### 7.4. Nominal vs. structural typing
 
-- **Nominal typing:** quan hệ kiểu gắn với danh tính/declaration của kiểu, theo quy tắc ngôn ngữ.
-- **Structural typing:** một object phù hợp khi có những thuộc tính/phương thức cần thiết theo cấu trúc.
+- **Nominal typing:** type compatibility depends on explicit declarations/names per language rules.
+- **Structural typing:** compatibility depends on having the required attributes/methods structurally.
 
-Trong Python type checking, `Protocol` có thể diễn đạt structural contracts; trong TypeScript, type compatibility thường dựa trên cấu trúc. Một số ngôn ngữ/hệ thống kiểu trộn nhiều cơ chế, nên cần đọc quy tắc cụ thể.
+In Python typing, `Protocol` expresses structural contracts; in TypeScript, compatibility is largely structural. Many languages blend mechanisms, so check exact language semantics.
 
 ### 7.5. Generic types
 
-`list[int]`, `dict[str, int]`, `Option<T>` hay `Result<T,E>` giúp biểu đạt cấu trúc và mối liên hệ kiểu. Một container có generic parameter rõ làm checker biết kiểu phần tử, tránh việc caller phải đoán và cast.
+`list[int]`, `dict[str, int]`, `Option<T>`, and `Result<T,E>` express parameterized container contracts, saving callers from guessing and casting element types.
 
-Tuy nhiên `list[int]` không nói danh sách có bao nhiêu phần tử, các số có âm không hoặc dữ liệu đã được ủy quyền chưa.
+Still, `list[int]` specifies neither element count, non-negativity, nor whether the caller is authorized to view those integers.
 
-### 7.6. Union và nullable types
+### 7.6. Union and nullable types
 
-Một hàm `find_task(id) -> Task | None` biểu diễn hai khả năng: tìm thấy task hoặc không tìm thấy. Caller cần kiểm `None` trước khi truy cập field.
+`find_task(id) -> Task | None` encodes two explicit possibilities: found vs. missing. Callers must check `None` before accessing fields.
 
-Nullability giúp phân biệt **không tồn tại** với **giá trị hợp lệ**; không nên dùng một object giả khiến caller lầm tưởng tìm thấy record thật.
+Explicit nullability separates **nonexistence** from **valid values**; never return a dummy empty object that tricks callers into thinking a real record exists.
 
-### 7.7. Sum types và trạng thái lỗi
+### 7.7. Sum types and error states
 
-Một API có thể diễn đạt kết quả dạng:
+APIs can represent outcomes as:
 
 ~~~text
 Result[Task, TaskError]
@@ -599,46 +599,46 @@ Result[Task, TaskError]
   └─ Err(reason)
 ~~~
 
-Đây là một dạng mô hình để caller xử lý rõ success/error. Nó không làm backend miễn lỗi, nhưng giúp **khả năng lỗi xuất hiện trong hợp đồng kiểu** thay vì bị lãng quên.
+This compels callers to handle both success and failure explicitly. It does not prevent backend errors, yet surfaces **error paths directly in the type contract** instead of hiding them.
 
 ### 7.8. Type inference
 
-Compiler/checker có thể suy kiểu từ biểu thức:
+Compilers and checkers infer types from expressions:
 
 ~~~python
 count = 3
-title = "Học phân tích tĩnh"
+title = "Learning static analysis"
 ~~~
 
-Không nhất thiết phải annotate mọi biến để nhận được lợi ích. Nhưng ở public API, typing rõ giúp người tích hợp và reviewer hiểu contract; với dữ liệu động/không đáng tin, cần kiểm runtime riêng.
+You need not annotate every local variable to benefit. At public APIs, explicit annotations clarify contracts for integrators and reviewers; untrusted dynamic inputs still require dedicated runtime checks.
 
-### 7.9. Any và unknown là các lựa chọn có nghĩa khác nhau
+### 7.9. `Any` and `unknown` carry very different guarantees
 
-Trong gradual systems, một kiểu như `Any` có thể cho phép bỏ qua nhiều kiểm tra tĩnh, tạo **lỗ hổng trong bảo đảm checker**. Một kiểu như `unknown` trong TypeScript buộc caller **narrow/validate** trước khi sử dụng.
+In gradual type systems, `Any` opts out of static checks, opening **gaps in checker guarantees**. By contrast, TypeScript's `unknown` forces callers to **narrow or validate** before use.
 
-Sử dụng `Any` không tự là bug, nhưng cần nhận thức chỗ nào đã từ bỏ bảo đảm tĩnh và bổ sung runtime validation/test ở ranh giới thích hợp.
+Using `Any` is not automatically a bug, yet mark every spot where static guarantees stop and back it with runtime validation and tests.
 
-### 7.10. Type assertions và casts không sinh ra validation
+### 7.10. Type assertions and casts do not validate data
 
-Khi developer viết “hãy coi giá trị này là kiểu T”, checker có thể ngừng phản đối nhưng **runtime value không đổi**. Nếu nguồn là JSON từ mạng, type assertion không xác nhận schema. Cần parse/validate thật sự.
+Writing "trust me, treat this as type T" silences the checker while leaving **the underlying runtime value untouched**. If the data came from network JSON, casting never checks schemas—real parsing and validation are mandatory.
 
-### 7.11. Refinement types và business constraints
+### 7.11. Refinement types and business constraints
 
-Một kiểu như “số nguyên dương” hoặc “chuỗi dài tối đa 120 ký tự” có thể biểu diễn qua **refinement type**, branded type + constructor, smart constructor hoặc runtime validation tạo object đã được chứng nhận.
+Constraints like "positive integer" or "string up to 120 characters" can be modeled via **refinement types**, branded types with smart constructors, or validated value objects.
 
-Trong nhiều mainstream type checkers, `int` hoặc `str` một mình **không đủ** thể hiện các ràng buộc như >0 hoặc max length.
+In mainstream type checkers, bare `int` or `str` **cannot enforce** `> 0` or max-length limits on their own.
 
-### 7.12. Type checking không chứng minh authorization
+### 7.12. Type checking does not prove authorization
 
-Một object `Order` có thể đúng kiểu nhưng thuộc tenant khác. Một token có đúng shape nhưng đã hết hạn. Một request chứa `user_id: str` không chứng minh caller được phép đọc user ấy.
+An `Order` object can have perfect types while belonging to a different tenant. A token can match schema while being expired. A request carrying `user_id: str` never proves the caller may read that user.
 
-Authorization, trust boundary, transaction và business invariants vẫn cần được kiểm ở runtime/DB và test. **Type soundness không đồng nghĩa product security**.
+Authorization, trust boundaries, transactions, and business invariants still demand runtime/DB enforcement and tests. **Type soundness does not equal product security.**
 
-## 8. Python typing: từ annotation tới kiểm chứng runtime
+## 8. Python typing: from annotations to runtime checks
 
-### 8.1. Type hints là thông tin tĩnh
+### 8.1. Type hints are static metadata
 
-Trong Python thông thường, annotations không tự ép runtime từ chối input sai:
+In standard Python, type annotations do not reject mismatched inputs at runtime:
 
 ~~~python
 def double(value: int) -> int:
@@ -646,24 +646,24 @@ def double(value: int) -> int:
 
 
 assert double(3) == 6
-assert double("a") == "aa"  # Python runtime vẫn cho phép phép nhân chuỗi.
+assert double("a") == "aa"  # Python runtime still permits string multiplication.
 ~~~
 
-Chú thích `value: int` là dữ liệu cho người đọc và static checker; nó **không tự tạo validation** khi gọi hàm trong runtime Python.
+The hint `value: int` informs human readers and static checkers; it **performs zero runtime validation** during calls.
 
-### 8.2. Lỗi checker có thể chỉ ra
+### 8.2. Errors a static checker can catch
 
 ~~~python
 def double(value: int) -> int:
     return value * 2
 
 
-result = double("a")  # Checker có thể báo argument type không phù hợp.
+result = double("a")  # Checker can flag incompatible argument type.
 ~~~
 
-Trong môi trường dùng checker như mypy hoặc Pyright với cấu hình theo project, lời gọi có kiểu `str` được biết tĩnh có thể bị cảnh báo. Nếu caller truyền `Any`, nhiều kiểu kiểm có thể bị bypass; vì thế phạm vi typed code và quy tắc checker quan trọng.
+Under tools like mypy or Pyright configured for a project, statically passing a `str` raises a warning. If a caller passes `Any`, checks can be bypassed—making typed coverage and strictness configs vital.
 
-### 8.3. Optional và narrowing
+### 8.3. Optional and narrowing
 
 ~~~python
 from typing import TypedDict
@@ -684,23 +684,23 @@ def find_task(tasks: list[Task], task_id: int) -> Task | None:
 def title_or_placeholder(tasks: list[Task], task_id: int) -> str:
     task = find_task(tasks, task_id)
     if task is None:
-        return "(không tồn tại)"
+        return "(not found)"
     return task["title"]
 ~~~
 
-Sau kiểm tra `if task is None`, checker có thể **narrow** kiểu `Task | None` thành `Task` trong nhánh còn lại, làm đường truy cập rõ hơn.
+After `if task is None`, the checker **narrows** `Task | None` down to `Task` on the remaining branch, verifying safe access.
 
-### 8.4. Một phản mẫu
+### 8.4. An anti-pattern
 
 ~~~python
 def unsafe_title(tasks: list[Task], task_id: int) -> str:
     task = find_task(tasks, task_id)
-    return task["title"]  # Task có thể là None.
+    return task["title"]  # task may be None.
 ~~~
 
-Checker có thể cảnh báo “optional value may not be subscriptable”. Thêm `# type: ignore` không sửa khả năng runtime lỗi; cần xử lý trường hợp không tìm thấy theo contract.
+Checkers warn "optional value may not be subscriptable." Silencing it with `# type: ignore` fixes nothing at runtime; handle the missing case explicitly per contract.
 
-### 8.5. Protocol cho dependency injection
+### 8.5. `Protocol` for dependency injection
 
 ~~~python
 from typing import Protocol
@@ -713,12 +713,12 @@ class TaskReader(Protocol):
 
 def label_task(reader: TaskReader, task_id: int) -> str:
     title = reader.get_title(task_id)
-    return title if title is not None else "(không tồn tại)"
+    return title if title is not None else "(not found)"
 ~~~
 
-Protocol cho static checker diễn đạt “reader cần có phương thức trả `str | None`”. Nó không chứng minh implementation đọc DB không timeout, dữ liệu có đúng quyền hoặc method không có side effect.
+`Protocol` tells the checker `reader` must expose a method returning `str | None`. It proves neither that a DB reader avoids timeouts, enforces permissions, nor lacks side effects.
 
-### 8.6. Runtime validation ở ranh giới JSON
+### 8.6. Runtime validation at the JSON boundary
 
 ~~~python
 import json
@@ -732,7 +732,7 @@ def parse_quantity(text: str) -> int:
         raise ValueError("expected a JSON object")
 
     quantity = raw.get("quantity")
-    # bool là subclass của int trong Python; contract yêu cầu int thật.
+    # bool subclasses int in Python; contract requires a true int.
     if type(quantity) is not int or quantity <= 0:
         raise ValueError("quantity must be a positive integer")
 
@@ -742,45 +742,45 @@ def parse_quantity(text: str) -> int:
 assert parse_quantity('{"quantity": 2}') == 2
 ~~~
 
-Ở đây **runtime check** chứng minh một số điều về giá trị ngay tại boundary: object có trường quantity thuộc kiểu int thật và dương. Parser vẫn cần giới hạn kích thước input/JSON depth theo yêu cầu hệ, xử lý exception `JSONDecodeError` nếu muốn chuyển thành thông báo lỗi nghiệp vụ.
+Here **runtime validation** enforces real boundary properties: JSON object with a true positive integer `quantity`. Real parsers also bound input size/JSON depth and handle `JSONDecodeError` cleanly per API error policies.
 
-### 8.7. Không type-cast dữ liệu từ mạng để “cho qua checker”
+### 8.7. Never type-cast network data just to satisfy the checker
 
-Phản mẫu:
+Anti-pattern:
 
 ~~~python
 from typing import cast
 
 def pretend_quantity(value: object) -> int:
-    return cast(int, value)  # Runtime object không bị chuyển thành int.
+    return cast(int, value)  # Runtime object is not converted to int.
 ~~~
 
-`cast` báo cho checker tin một giả định; nó không gọi `int(value)`, không parse và không validate. Nếu `value="abc"`, caller có thể gặp lỗi khi dùng nó như số. Cần validation hoặc converter có error semantics rõ.
+`cast` merely instructs the checker to trust an assumption; it neither calls `int(value)`, parses, nor validates. If `value="abc"`, downstream arithmetic fails at runtime. Use real validators or converters with explicit error semantics.
 
-### 8.8. Đơn vị kiểu và giới hạn
+### 8.8. Units and numeric bounds
 
-Hàm nhận `timeout: int` không nói timeout tính bằng **giây hay mili giây**, và không tự từ chối -1. Có thể đặt tên `timeout_ms`, dùng dataclass/value object với constructor kiểm miền, hoặc annotations/refinements phù hợp. Test/monitor vẫn cần xác nhận các trường hợp biên.
+`timeout: int` specifies neither **seconds vs. milliseconds** nor rejects `-1`. Prefer explicit names like `timeout_ms`, validated value objects/dataclasses enforcing ranges, and boundary tests/monitoring.
 
-### 8.9. Một ví dụ type-safe nhưng sai nghiệp vụ
+### 8.9. Type-safe yet business-wrong
 
 ~~~python
 def calculate_total(price: int, quantity: int) -> int:
     return price - quantity
 ~~~
 
-Kiểu input/output đều là `int`, nhưng công thức có thể sai nếu tổng phải là giá nhân số lượng. Type checker không biết yêu cầu nghiệp vụ là nhân. Đây là lý do phải kết hợp **spec và test**.
+Inputs and output are all `int`, yet subtracting instead of multiplying violates business rules. Type checkers cannot know the domain formula requires multiplication—hence the need for **specs and tests**.
 
-### 8.10. Cấu hình checker có ảnh hưởng
+### 8.10. Checker configuration matters
 
-Các checker khác nhau và các chế độ strict/basic khác nhau có thể phát hiện bộ lỗi khác nhau. Việc không có warnings từ một lần chạy với rules mặc định **không bảo đảm** tất cả module đã được kiểm, `Any` đã bị hạn chế, hoặc third-party stubs đủ chính xác.
+Different checkers and strictness modes catch different subsets of bugs. Zero warnings under default settings **does not guarantee** all modules were checked, `Any` was disallowed, or third-party stubs are accurate.
 
-Tài liệu báo cáo nên ghi **phiên bản, config, file phạm vi và exit status**, không chỉ “typecheck pass”.
+Always report **checker version, config, covered files, and exit status**, never merely "typecheck passed."
 
-## 9. TypeScript: kiểu ở thời điểm build và dữ liệu JavaScript runtime
+## 9. TypeScript: build-time types vs. JavaScript runtime data
 
-### 9.1. TypeScript không tự xác thực mọi dữ liệu runtime
+### 9.1. TypeScript does not validate runtime payloads automatically
 
-TypeScript kiểm quan hệ kiểu trong mã nguồn theo cấu hình compiler. Khi phát JavaScript, nhiều khai báo/annotation kiểu được xóa; chúng **không trở thành runtime validator** cho dữ liệu lấy từ mạng hoặc file.
+TypeScript checks types statically at compile time. When emitted to JavaScript, type annotations vanish; they **do not validate** data arriving from networks or files.
 
 ~~~typescript
 type Task = {
@@ -794,19 +794,19 @@ function labelTask(task: Task): string {
 }
 ~~~
 
-Nếu API trả `title: null` nhưng code tin object đã là Task, lời gọi `trim()` có thể lỗi lúc chạy. Một type alias đúng cú pháp không tự chứng minh JSON bên ngoài hợp lệ.
+If an API returns `title: null` and code assumes it matches `Task`, `.trim()` throws at runtime. A valid type alias proves nothing about external JSON.
 
-### 9.2. Type assertion không biến đổi giá trị
+### 9.2. Type assertions do not transform values
 
 ~~~typescript
 const raw: unknown = JSON.parse('{"quantity":"two"}');
 const guessed = raw as { quantity: number };
-// guessed.quantity vẫn là chuỗi "two" ở runtime.
+// guessed.quantity is still the string "two" at runtime.
 ~~~
 
-`as` chỉ nói checker tin một mô tả kiểu; nó không chuyển `"two"` thành số, không parse và không kiểm miền. Muốn giá trị thực sự thuộc contract, cần **runtime validation**.
+`as` tells the compiler to trust your label; it converts nothing and checks nothing. To guarantee contract conformance, perform **runtime validation**.
 
-### 9.3. Ưu tiên `unknown` ở ranh giới dữ liệu
+### 9.3. Prefer `unknown` at data boundaries
 
 ~~~typescript
 type OrderRequest = {
@@ -838,17 +838,17 @@ function parseOrderRequest(text: string): OrderRequest {
 }
 ~~~
 
-Hàm trên kiểm các thuộc tính cần dùng. Nó chưa kiểm kích thước JSON, độ dài productId, quyền người mua, sản phẩm có thật hoặc số lượng có vượt tồn kho. **Validation phải khớp threat model và hợp đồng nghiệp vụ**, không chỉ đảm bảo code không crash.
+This checks structural types and basic integer bounds, yet still omits JSON size caps, `productId` max length, buyer permissions, product existence, and inventory checks. **Validation must cover the threat model and business contract**, not just crash prevention.
 
-### 9.4. `unknown` khác `any`
+### 9.4. `unknown` vs. `any`
 
-`unknown` buộc developer narrow hoặc validate trước khi sử dụng. `any` cho phép nhiều phép toán mà checker không thể cảnh báo. Cả hai là một phần của gradual typing, nhưng việc dùng `any` ở boundary cần được quản lý vì **phạm vi bảo đảm tĩnh giảm đáng kể**.
+`unknown` forces developers to narrow or validate before using values. `any` disables checking across operations. Both exist in gradual typing, yet `any` at trust boundaries **erodes static guarantees**.
 
-### 9.5. Optional và nullable fields
+### 9.5. Optional and nullable fields
 
-JSON có thể thiếu field, có field với `null` hoặc có giá trị hợp lệ. Các kiểu như `field?: string` và `field: string | null` biểu đạt những khả năng khác nhau theo quy tắc TypeScript/compiler options. Validation cần định nghĩa rõ missing/null/default, nhất là khi patch API phân biệt “không sửa” và “xóa giá trị”.
+JSON can omit a field, set it to `null`, or supply a value. `field?: string` and `field: string | null` carry distinct meanings depending on compiler flags. Validation must distinguish missing vs. `null` vs. defaults—especially in `PATCH` APIs where "leave unchanged" differs from "clear value."
 
-### 9.6. Literal union và state machine
+### 9.6. Literal unions and state machines
 
 ~~~typescript
 type JobStatus = "pending" | "running" | "done" | "failed";
@@ -858,9 +858,9 @@ function isTerminal(status: JobStatus): boolean {
 }
 ~~~
 
-Union giúp giới hạn những giá trị status trong typed code, **không bảo đảm transition hợp lệ**. Một sự kiện cũ có thể ghi trạng thái từ done về running nếu code không kiểm version/state transition. Cần business contract và tests.
+Literal unions constrain valid status values in typed code, yet **do not enforce valid transitions**. A stale event can overwrite `done` back to `running` unless code verifies versions and transition rules.
 
-### 9.7. Exhaustive switch và `never`
+### 9.7. Exhaustive switches and `never`
 
 ~~~typescript
 type Result =
@@ -881,31 +881,31 @@ function describe(result: Result): string {
 }
 ~~~
 
-Khi thêm một variant mới vào union mà quên xử lý, checker có thể phát hiện chỗ gán vào `never` không còn đúng. Nhưng nếu giá trị runtime do API bên ngoài gửi chưa được validate, một tag lạ vẫn có thể xuất hiện.
+Adding a new union variant without handling it makes the `never` assignment fail type checking. Even so, an unvalidated external API payload at runtime could still carry an unexpected tag.
 
-### 9.8. Structural typing không chứng minh semantics
+### 9.8. Structural typing does not prove semantics
 
-Một object có các trường `id: number, title: string` có thể tương thích về cấu trúc với Task, nhưng ID có thể là -1, title có thể dài hàng triệu ký tự và người gọi có thể không có quyền xem task. **Kiểu cấu trúc ≠ tính hợp lệ nghiệp vụ**.
+An object with `id: number, title: string` matches `Task` structurally, yet `id` could be `-1`, `title` could be megabytes long, and the caller might lack permission to view it. **Structural shape ≠ business validity.**
 
-### 9.9. Schema validator và type checker bổ trợ nhau
+### 9.9. Schema validators and type checkers complement each other
 
-- Type checker: kiểm quan hệ kiểu giữa các hàm typed.
-- Runtime schema validator: kiểm dữ liệu thực đi qua boundary.
-- Authorization: xác nhận quyền của actor đối với resource.
-- Database: enforce uniqueness/transaction.
-- Integration tests: quan sát hành vi khi input lỗi và retry.
+- Type checker: verifies type consistency across typed functions.
+- Runtime schema validator: validates untrusted boundary payloads.
+- Authorization: enforces actor rights on resources.
+- Database: enforces uniqueness and transactions.
+- Integration tests: verify behavior under bad inputs and retries.
 
-Không gộp tất cả vào một lời tuyên bố “hệ TypeScript nên API đã an toàn”.
+Never bundle all five into a lazy claim: "it's TypeScript, so the API is safe."
 
-### 9.10. Đánh giá độ tin cậy của type checker
+### 9.10. Evaluating type-checker reliability
 
-Khi báo cáo “typecheck pass”, hãy ghi module nào được quét, compiler options, version và chỗ dùng `any`/assertion/unsafe API nếu đáng kể. Trường hợp đường code excluded hoặc runtime input ngoài phạm vi không được xem như đã được kiểm.
+When reporting "typecheck passed," state included modules, compiler options, version, and notable uses of `any`, assertions, or unsafe APIs. Excluded files and untyped runtime inputs remain unverified by the checker.
 
-## 10. Taint analysis: dữ liệu không đáng tin và các sink nhạy cảm
+## 10. Taint analysis: untrusted data and sensitive sinks
 
 ### 10.1. Source, propagation, sink
 
-**Taint analysis** theo dõi dữ liệu từ **source không đáng tin** đi qua hàm, biến/field và tới **sink nhạy cảm**.
+**Taint analysis** tracks data from an **untrusted source** across variables, fields, and functions into a **sensitive sink**:
 
 ~~~text
 HTTP request parameter (SOURCE)
@@ -914,31 +914,31 @@ HTTP request parameter (SOURCE)
           |
      service method
           |
-     build_query()
+      build_query()
           |
    database.execute() (SINK)
 ~~~
 
-Mục tiêu là phát hiện đường input có thể điều khiển một thao tác nguy hiểm mà chưa có kiểm tra theo ngữ cảnh. Cảnh báo là **giả thuyết về đường dữ liệu**, không phải bằng chứng mọi input thực sự gây lỗi.
+Its goal is flagging paths where untrusted data could control dangerous operations without context-appropriate checks. Warnings are **dataflow hypotheses**, not proof that every input triggers an exploit.
 
-### 10.2. Validator, encoder và parameterization khác nhau
+### 10.2. Validators, encoders, and parameterization differ
 
-- **Validator:** xác nhận input thuộc miền cho phép.
-- **Output encoding/escaping:** diễn đạt dữ liệu phù hợp cú pháp một ngữ cảnh output.
-- **Parameterization:** tách giá trị dữ liệu khỏi cú pháp câu lệnh/query.
+- **Validator:** confirms input lies within an allowed domain.
+- **Output encoding/escaping:** formats data safely for a specific output syntax.
+- **Parameterization:** separates data values from statement/query syntax.
 
-HTML-escaped text không tự an toàn cho SQL hoặc shell. Một “sanitize” chung không chứng minh an toàn ở mọi sink.
+HTML-escaped text is not safe for SQL or shell commands. A generic `"sanitize"` helper never guarantees safety across every sink type.
 
-### 10.3. Ví dụ truy vấn tham số hóa
+### 10.3. Parameterized query example
 
-Phản mẫu mang tính giải thích:
+Explanatory anti-pattern:
 
 ~~~python
-# Không nên ghép trực tiếp giá trị do người dùng nhập vào cú pháp SQL:
+# Never concatenate user-supplied input directly into SQL syntax:
 # sql = "SELECT ... WHERE owner_id = '" + user_input + "'"
 ~~~
 
-Giải pháp cho giá trị truy vấn khi dùng DB API hỗ trợ parameter binding:
+Proper approach using DB API parameter binding:
 
 ~~~python
 import sqlite3
@@ -952,132 +952,132 @@ def load_titles(conn: sqlite3.Connection, owner_id: str) -> list[str]:
     return [row[0] for row in rows]
 ~~~
 
-Parameter binding bảo vệ **ranh giới cú pháp SQL/giá trị** theo API. Nhưng hàm vẫn có thể rò thông tin nếu caller không được phép truy cập owner_id — **authorization không tự được giải quyết bằng parameterization**.
+Parameter binding protects the **SQL syntax-vs.-data boundary** per DB API rules. Still, the function leaks data if the caller lacks permission for `owner_id`—**parameterization never solves authorization**.
 
-### 10.4. Nhiều hàm và framework làm tracking khó
+### 10.4. Multi-function frameworks complicate tracking
 
-Input có thể qua parser, DTO, normalization, cache, service, repository rồi mới đến sink. Analyzer cần models về propagation, alias, return values, third-party libraries hoặc framework. Một missing model gây false negatives; một model quá rộng có thể gây false positives.
+Inputs flow through parsers, DTOs, normalizers, caches, services, and repositories before reaching sinks. Analyzers need models for propagation, aliasing, return values, and third-party frameworks. Missing models create false negatives; overly broad models create false positives.
 
-### 10.5. Source không đồng nghĩa payload độc hại
+### 10.5. Source does not mean malicious payload
 
-Dữ liệu từ request là không đáng tin trong threat model, nhưng đa số request hợp lệ. Cần **xử lý đúng** thay vì coi mọi input xấu. Ví dụ user-supplied title hoàn toàn có thể lưu/hiển thị sau khi giới hạn, parameterize và encode phù hợp nơi output.
+Request data is untrusted in the threat model, yet most requests are benign. Handle inputs **safely** rather than rejecting everything—for instance, user-supplied titles are perfectly fine once length-bounded, parameterized in SQL, and encoded properly on output.
 
-### 10.6. Path traversal và filesystem
+### 10.6. Path traversal and filesystems
 
-Một path từ client được nối vào thư mục lưu trữ có thể vượt ranh giới cho phép nếu xử lý không đúng. Khi triage finding, phải xem normalization, symlink, permissions, race giữa kiểm tra và mở file, cùng OS API. Chỉ tìm chuỗi ký tự `..` không đủ để chứng minh mọi tình huống an toàn.
+Joining client-supplied paths onto storage directories can escape allowed roots if mishandled. When triaging findings, examine canonicalization, symlinks, permissions, check-vs.-open races, and OS APIs. Scanning merely for `".."` substrings is never sufficient protection.
 
-Nên thiết kế hoạt động trong **thư mục cho phép, quyền tối thiểu** và sử dụng các primitive phù hợp OS để hạn chế traversals.
+Operate inside **allowed root directories with least privilege**, using OS-safe containment primitives.
 
-### 10.7. SQL injection warning khác lỗi phân quyền
+### 10.7. SQL injection warnings differ from authorization bugs
 
-Một query đã parameterize có thể tránh việc input thay đổi cấu trúc SQL nhưng vẫn trả record của tenant khác nếu backend tin `owner_id` do client tự cung cấp. Cần contract về **actor/resource authorization** và integration tests kiểm người dùng không truy cập dữ liệu người khác.
+Parameterized queries stop SQL syntax injection yet still return another tenant's records if the backend trusts a client-supplied `owner_id`. Enforce **actor/resource authorization contracts** and write cross-tenant integration tests.
 
-### 10.8. Taint false positive
+### 10.8. Taint false positives
 
-Một helper có thể validate đúng nhưng analyzer không biết helper đó là sanitizer theo ngữ cảnh. Cần đối chiếu đường code thực, xem có bypass không, rồi bổ sung model hoặc suppression hẹp với bằng chứng. Không mặc định mọi finding báo “input chưa sanitize” đều là bug thật.
+A helper may validate strictly while the analyzer fails to recognize it as a context-valid sanitizer. Inspect the real path for bypasses, then add custom models or narrow documented suppressions rather than assuming every "unsanitized input" alert is a bug.
 
-### 10.9. Taint false negative
+### 10.9. Taint false negatives
 
-Static engine có thể chưa nhận diện custom source/sink, reflection, native code hoặc dynamic mapping. “Không có taint warning” không chứng minh mọi dữ liệu không tin cậy đều được xử lý đúng. Cần xét ruleset, model coverage và boundary tests.
+Static engines can miss custom sources/sinks, reflection, native extensions, or dynamic dispatch. "Zero taint warnings" does not prove all untrusted data is safe—audit rulesets, model coverage, and boundary tests.
 
-### 10.10. Rủi ro cần kèm ngữ cảnh quyền
+### 10.10. Risk requires privilege context
 
-Một finding source→sink phải được đánh giá với input reachability, process/user permissions, hậu quả nghiệp vụ và các lớp bảo vệ. Không xếp mức nguy hiểm chỉ theo tên rule mà không hiểu đường đi dữ liệu và quyền tác động.
+Evaluate every source→sink finding against input reachability, process/user privileges, business impact, and defense-in-depth layers. Never rank severity solely by rule name without tracing data and permissions.
 
-## 11. Phân biệt các nguồn phát hiện lỗi: lint, type checker, SAST, SCA, DAST
+## 11. Distinguishing detection sources: lint, type checkers, SAST, SCA, DAST
 
-### 11.1. Lint
+### 11.1. Linting
 
-Linter thường kiểm style, convention, cấu trúc dễ sai, unused imports, unreachable branches hoặc cách dùng API. Một số linter hiện đại có phân tích semantic, nhưng không phải mọi rule đều hiểu kiểu và flow sâu.
+Linters check style, conventions, error-prone idioms, unused imports, unreachable branches, and API misuse. Modern linters incorporate semantic rules, yet rarely model deep types and dataflows.
 
-Lint hữu ích vì **phản hồi nhanh** và chuẩn hóa các lỗi phổ biến. Tuy nhiên một build lint “xanh” chưa phải bằng chứng business correctness.
+Linting excels at **fast feedback** and standardizing common traps. Still, a green lint run is never proof of business correctness.
 
 ### 11.2. Static type checking
 
-Type checker kiểm chữ ký hàm, generics, nullability, union và khả năng narrow types trong code được phân tích. Nó giảm nhiều lỗi ghép nối API/module nhưng không chứng minh validation của dữ liệu bên ngoài, authorization hoặc ràng buộc số học.
+Type checkers verify signatures, generics, nullability, unions, and narrowing across analyzed code. They eliminate many module-wiring bugs yet guarantee neither external data validation, authorization, nor arithmetic bounds.
 
 ### 11.3. SAST
 
-**Static Application Security Testing (SAST)** nhắm các pattern rủi ro bảo mật trong source hoặc intermediate representation: source→sink taint flow, dangerous APIs, risky configurations và một số lỗi truy cập dữ liệu.
+**Static Application Security Testing (SAST)** targets security risk patterns in source or intermediate representations: source→sink taint flows, dangerous APIs, insecure configs, and certain access flaws.
 
-Tool có thể đưa mức confidence, severity, path trace và CWE-like category. Những nhãn đó **cần được đọc trong bối cảnh**; không mặc định báo cáo security findings = đã xác minh lỗ hổng khai thác được.
+Tools assign confidence, severity, path traces, and CWE-style categories. Read those labels **in context**; never treat raw SAST output as confirmed exploitable vulnerabilities.
 
 ### 11.4. SCA
 
-**Software Composition Analysis (SCA)** quan sát dependencies, versions và metadata vulnerability/license/provenance theo phạm vi sản phẩm. Một advisory cho một library version là tín hiệu quan trọng, nhưng **package xuất hiện trong dependency graph** không tự chứng minh vulnerable function được reachable trong ứng dụng.
+**Software Composition Analysis (SCA)** inspects dependencies, versions, and vulnerability/license/provenance advisories. An advisory on a library version is a crucial alert, yet **presence in the dependency graph** does not automatically mean the vulnerable function is reachable in your app.
 
-Tuy vậy risk policy có thể yêu cầu nâng phiên bản ngay cả khi chưa xác nhận reachability. Quyết định dựa trên severity, exploitability, exposure, availability của bản sửa và bối cảnh sản phẩm.
+Risk policies may still mandate upgrading regardless of reachability. Base decisions on severity, exploitability, exposure, patch availability, and product context.
 
 ### 11.5. Secret scanning
 
-Secret scanner tìm pattern có thể là API key/credential bị đưa vào repository, file cấu hình hoặc lịch sử version control. Nó có thể báo nhầm dữ liệu demo, đồng thời không thấy secret rò qua runtime logs hay hệ ngoài.
+Secret scanners detect patterns resembling API keys or credentials committed to repositories, configs, or git history. They can flag dummy demo strings while missing secrets leaked into runtime logs or external systems.
 
-Khi tìm thấy credential thật, chỉ **xóa chuỗi khỏi commit mới** có thể không đủ: cần xét revocation/rotation và phạm vi lộ theo quy trình incident.
+When a real credential leaks, **deleting it from the latest commit** is rarely enough: rotate/revoke the secret and audit exposure per incident policy.
 
 ### 11.6. DAST
 
-**Dynamic Application Security Testing (DAST)** tương tác với ứng dụng đang chạy trong phạm vi được cấp quyền để xem phản hồi/hành vi. Nó có thể thấy vấn đề tích hợp mà SAST thiếu, nhưng không nhất thiết chỉ ra root cause ở dòng code.
+**Dynamic Application Security Testing (DAST)** probes a running application within authorized scope to observe live responses. It uncovers integration issues missed by SAST, though it rarely pinpoints the exact offending source line.
 
-Không sử dụng kiểm thử chủ động trên hệ thống không được phép hoặc production không có kế hoạch bảo vệ/giới hạn tải.
+Never run active probing against unauthorized systems or unprotected production environments.
 
 ### 11.7. Fuzzing
 
-Fuzzer tạo/biến đổi nhiều input để thực thi parser/handler nhằm tìm crash, bất biến bị phá hoặc sanitizer findings. Coverage-guided fuzzing có thể dẫn tới nhánh sâu; kết quả vẫn phụ thuộc input corpus, harness, time budget và oracle.
+Fuzzers generate/mutate inputs to hammer parsers/handlers for crashes, broken invariants, or sanitizer alerts. Coverage-guided fuzzers reach deep branches, bounded by seed corpus, harness quality, runtime budget, and oracle strength.
 
 ### 11.8. Sanitizers
 
-AddressSanitizer, UndefinedBehaviorSanitizer và ThreadSanitizer thường **instrument việc thực thi** để phát hiện một số class lỗi khi đường lỗi chạy, trên toolchain hỗ trợ. Dù compiler chèn instrumentation trước chạy, đây không phải bằng chứng từ **static analysis thuần**.
+AddressSanitizer, UndefinedBehaviorSanitizer, and ThreadSanitizer **instrument execution** to detect memory, undefined-behavior, and race errors when faulty paths execute on supported toolchains. Even though compilers insert instrumentation ahead of time, this is dynamic runtime evidence, not **pure static analysis**.
 
 ### 11.9. Formal methods
 
-Một kỹ thuật có thể dùng logic contracts, SMT solver, model checker hoặc theorem prover để chứng minh property trên mô hình. Bằng chứng có sức mạnh cao **theo assumptions**, nhưng không chứng minh tự động rằng mô hình môi trường/network/database chính xác với triển khai thực tế.
+Logic contracts, SMT solvers, model checkers, and theorem provers prove properties over formal models. Evidence strength is high **under model assumptions**, yet does not automatically prove the environment/network/DB model matches real deployment.
 
 ### 11.10. Coverage tools
 
-Line/branch coverage mô tả phần code mà test đã chạy. Coverage cao có thể giảm vùng chưa được quan sát nhưng **không kiểm chất lượng assertion**. Một test gọi hàm mà không assert gì có thể tăng coverage mà không phát hiện regression.
+Line/branch coverage records which code executed during tests. High coverage shrinks unexecuted blind spots yet **says nothing about assertion strength**. Calling a function with zero assertions boosts coverage while catching zero regressions.
 
 ### 11.11. Mutation testing
 
-Mutation testing thay đổi có kiểm soát vài biểu thức/lệnh rồi xem test suite có phát hiện hành vi sai không. Nếu nhiều mutants “sống sót”, test có thể thiếu assertion hoặc không bao gồm điều kiện. Score phụ thuộc mutants sinh ra, equivalent mutants và công cụ, không phải thước đo tuyệt đối của độ đúng.
+Mutation testing injects controlled small changes into expressions/statements and checks whether tests fail. Surviving mutants indicate missing assertions or edge cases. Scores depend on mutant operators, equivalent mutants, and tooling—not an absolute correctness ruler.
 
-### 11.12. Bảng chọn phương pháp
+### 11.12. Method selection table
 
-| Câu hỏi thực tế | Công cụ phù hợp | Điều công cụ không tự nói |
+| Practical question | Suitable tool | What the tool omits |
 |---|---|---|
-| Code có pattern dễ sai? | Lint, compiler warnings | Mọi đường đều đúng |
-| Hàm trả kiểu không phù hợp? | Static type checker | JSON runtime hợp lệ |
-| Input đi tới sink nhạy cảm? | SAST/taint + review | Finding chắc chắn exploitable |
-| Dependency có lỗ hổng đã biết? | SCA + advisory review | Vulnerable API chắc chắn được gọi |
-| Credential bị đưa lên Git? | Secret scanner | Không rò qua môi trường khác |
-| Parser có crash với bytes lạ? | Fuzzing + sanitizers | Không có crash nào khác |
-| API trả đúng schema và lỗi? | Contract/integration tests | Mọi trạng thái phân tán đều đúng |
-| Cần xác nhận bất biến toán học? | Proof reasoning + property tests | Những tiền đề ngoài mô hình đúng |
-| DB có lost update dưới tải? | Concurrency tests, transaction review | Một lần test sạch nghĩa không race |
-| Production bị chậm? | Logs, tracing, profiling | Triệu chứng tự giải thích nguyên nhân |
+| Does code have error-prone idioms? | Lint, compiler warnings | Whether all paths behave right |
+| Does a function return wrong types? | Static type checker | Whether runtime JSON is valid |
+| Does user input reach a sensitive sink? | SAST/taint + review | Whether the path is truly exploitable |
+| Does a dependency have known CVEs? | SCA + advisory review | Whether the vulnerable API is invoked |
+| Did a credential land in Git? | Secret scanner | Leaks outside repo or runtime logs |
+| Does the parser crash on weird bytes? | Fuzzing + sanitizers | Whether remaining untested inputs crash |
+| Does the API match schema and error rules? | Contract/integration tests | Distributed race and state safety |
+| Must a math invariant hold? | Proof reasoning + property tests | Assumptions outside the model |
+| Does DB suffer lost updates under load? | Concurrency tests, transaction review | One clean run proves zero races |
+| Why is production slow? | Logs, tracing, profiling | Symptoms alone do not pinpoint root cause |
 
-### 11.13. Một màn hình cảnh báo có thể chứa nhiều nguồn
+### 11.13. Alert screens mix multiple engines
 
-IDE và CI thường gộp lỗi compiler, warning lint, type errors và security findings trên cùng màn hình. Khi triage, hãy ghi **engine, rule, version/config, severity/confidence** để không đối xử với chúng như một kết luận chắc chắn giống nhau.
+IDEs and CI combine compiler errors, lint warnings, type errors, and security findings in one panel. Record **engine, rule, version/config, and severity/confidence** during triage so you do not treat fundamentally different signals identically.
 
-### 11.14. Không chọn tool theo số cảnh báo
+### 11.14. Do not pick tools by raw warning count
 
-Một tool báo 5.000 warnings chưa chắc hữu ích hơn tool báo 50 findings có đường đi rõ và phù hợp rủi ro dự án. Tiêu chí lựa chọn nên gồm **phạm vi code, class rủi ro, false positive cost, khả năng remediations, độ lặp lại và chi phí CI**.
+A noisy tool emitting 5,000 alerts is rarely better than one emitting 50 traceable, risk-aligned findings. Evaluate tools by **language coverage, risk classes, false-positive cost, actionable remediation, repeatability, and CI runtime cost**.
 
-## 12. Đọc và xác minh một finding tĩnh
+## 12. Reading and verifying a static finding
 
-### 12.1. Các thành phần của report
+### 12.1. Anatomy of a finding report
 
-Một finding tốt thường có:
+A good finding includes:
 
-- **Rule ID/category:** rule kiểm thuộc tính nào.
-- **Location:** vị trí code bị nghi, nhưng không nhất thiết root cause.
-- **Severity/confidence:** đánh giá sơ bộ theo tool.
-- **Source/trace:** đường dữ liệu hoặc điều kiện làm cảnh báo có thể xảy ra.
-- **Assumptions:** đặc biệt khi dựa vào external library models.
-- **Suggested remediation:** đề xuất sửa, không phải câu trả lời chắc đúng.
-- **Scope/limit:** file excluded, timeout, unsupported constructs khi có.
+- **Rule ID/category:** which property was checked.
+- **Location:** suspected code line, not always the root cause.
+- **Severity/confidence:** tool's preliminary estimate.
+- **Source/trace:** dataflow path or conditions enabling the warning.
+- **Assumptions:** especially external library models.
+- **Suggested remediation:** a hint, not a guaranteed right answer.
+- **Scope/limits:** excluded files, timeouts, unsupported constructs where applicable.
 
-### 12.2. Cảnh báo possible-null-dereference
+### 12.2. Possible-null-dereference warning
 
 ~~~python
 def task_title(repo, task_id: int) -> str:
@@ -1085,7 +1085,7 @@ def task_title(repo, task_id: int) -> str:
     return task.title
 ~~~
 
-Nếu `repo.get` có thể trả `None`, checker có thể báo lỗi tại `task.title`. Cần kiểm **hợp đồng repository** và đường caller. Nếu task không tồn tại là tình huống hợp lệ, cần trả lỗi/not-found hoặc default theo thiết kế.
+If `repo.get` can return `None`, checkers flag `task.title`. Check the **repository contract** and callers. If missing tasks are valid scenarios, raise not-found or return a fallback per design:
 
 ~~~python
 def task_title(repo, task_id: int) -> str:
@@ -1095,20 +1095,20 @@ def task_title(repo, task_id: int) -> str:
     return task.title
 ~~~
 
-Sửa này giả định API repo trả object có `title` khi không None. Type checker có thể giúp narrowing; integration test mới kiểm repo thật tuân hợp đồng.
+This assumes the repo returns an object with `.title` when non-None. Type checkers narrow types here; integration tests confirm the real repo honors the contract.
 
-### 12.3. Cảnh báo biến chưa được gán
+### 12.3. Unassigned-variable warning
 
 ~~~python
 def classify(value: int) -> str:
     if value >= 0:
         result = "nonnegative"
-    return result  # value âm -> result chưa được gán.
+    return result  # Negative value -> result unassigned.
 ~~~
 
-Một test với value=5 pass không bác warning. Test value=-3 có thể tái hiện lỗi. Cách sửa phải quyết định **value âm được phép không**, rồi thêm nhánh trả lỗi/kết quả đúng yêu cầu.
+Passing a test at `value=5` does not refute the warning; `value=-3` reproduces the crash. Decide **whether negative values are allowed**, then handle that branch cleanly per spec.
 
-### 12.4. Cảnh báo resource leak
+### 12.4. Resource-leak warning
 
 ~~~python
 from pathlib import Path
@@ -1119,202 +1119,202 @@ def read_text(path: Path) -> str:
         return stream.read()
 ~~~
 
-Dùng context manager giúp file được đóng khi rời scope theo hợp đồng runtime, kể cả khi có exception trong block. Nhưng nó không tự giải quyết **path authorization**, thay đổi file đồng thời hoặc encoding ngoài dự kiến.
+Context managers close files upon exiting scope per runtime rules, even on exceptions. Still, they solve neither **path authorization**, concurrent file edits, nor unexpected encodings.
 
-### 12.5. Cảnh báo unused result
+### 12.5. Unused-result warning
 
-Một số API trả trạng thái thành công/thất bại. Nếu caller bỏ qua, hệ có thể báo “đã lưu” dù lưu thất bại. Cần kiểm API contract: có kết quả nào **bắt buộc** phải xử lý? Không phải mọi giá trị trả về đều quan trọng.
+Some APIs return a success/failure boolean or status. Ignoring it lets the system claim "saved" after a failure. Check the API contract for **mandatory return checks**, noting not every return value requires inspection.
 
-### 12.6. Cảnh báo unreachable code
+### 12.6. Unreachable-code warning
 
-Một nhánh có điều kiện mâu thuẫn có thể không bao giờ chạy. Có thể là typo hoặc code cũ. Tuy nhiên analyzer có thể có assumptions về overflow/alias/feature flags; trước khi xóa phải kiểm trạng thái và side effects thực tế.
+Contradictory branch conditions indicate unreachable code—often typos or dead legacy paths. Verify analyzer assumptions on overflow, aliasing, or feature flags before deleting branches with potential side effects.
 
-### 12.7. Cảnh báo integer overflow
+### 12.7. Integer-overflow warning
 
-Nếu một giá trị count từ file được nhân với kích thước phần tử để cấp phát, nên kiểm overflow **trước phép toán** và giới hạn tài nguyên. Compiler/type checker có thể hỗ trợ phát hiện một phần nhưng không biết miền dữ liệu và memory budget nếu chưa được mô tả.
+If an untrusted count multiplies element size to allocate buffers, check overflow **before multiplication** and bound resource quotas. Compilers and type checkers catch parts of this yet lack domain bounds and memory budgets unless modeled explicitly.
 
-### 12.8. Cảnh báo input tới SQL/file sink
+### 12.8. Input-to-SQL/file-sink warnings
 
-Nên xác định input có thật sự điều khiển cú pháp hay đã dùng parameterization; nếu có filesystem path, xét canonicalization, symlink và permissions. Sau đó kiểm authorization nghiệp vụ. Không đóng finding chỉ vì có một helper tên `sanitize` mà chưa xem nó làm gì.
+Check whether parameterization separates syntax, or for filesystems check canonicalization, symlinks, and permissions—plus business authorization. Never close a finding just because a helper named `sanitize` sits on the path without reading what it does.
 
-### 12.9. Cảnh báo thiếu await
+### 12.9. Missing-await warning
 
-Với coroutine, một lời gọi có thể chỉ tạo đối tượng coroutine, chưa thực thi tác vụ dự định nếu không await/schedule. Checker/linter có thể bắt một số trường hợp; cần đối chiếu async framework, lifecycle, lỗi và cancellation policy.
+Calling an async coroutine without `await` or scheduling only allocates a coroutine object without running it. Checkers/linters flag obvious omissions; verify against async framework lifecycles, error propagation, and cancellation policies.
 
-### 12.10. Cảnh báo lock discipline
+### 12.10. Lock-discipline warning
 
-Nếu tài nguyên được bảo vệ bởi lock nhưng một đường code đọc/ghi khi chưa giữ lock, analyzer có thể báo race. Kiểm cả **aliasing và lifetime**, vì chỉ khóa một câu kiểm điều kiện rồi unlock trước khi dùng vẫn có thể TOCTOU.
+If a shared resource is lock-protected yet one path reads/writes unlocked, analyzers flag a race. Inspect **aliasing and lock lifetime**, since locking only for a check and unlocking before use still leaves a TOCTOU window.
 
-### 12.11. Đừng chèn assertion chỉ để tool im lặng
+### 12.11. Do not insert assertions solely to silence tools
 
 ~~~python
 assert task is not None
 ~~~
 
-Câu này có thể giúp narrowing, nhưng có thể tạo crash khi task thật sự None; hơn nữa một số runtime modes có thể tắt assertions. Nếu trường hợp missing là lỗi nghiệp vụ, dùng validation/exception xử lý chủ động thay vì assertion không có contract.
+This satisfies type narrowing yet turns missing rows into unhandled crashes—and disappears under Python `-O` optimization flags. For business error cases, use explicit runtime validation and exceptions.
 
-### 12.12. Mẫu triage evidence
+### 12.12. Triage evidence template
 
 ~~~text
 Finding: possible-null-dereference
 Source: repository.get(task_id) may return None
 Sink: return task.title
-Claim: có đường đi task=None tới dòng truy cập title
-Assumptions: repo.get contract cho phép missing ID
+Claim: execution path exists with task=None reaching attribute access
+Assumptions: repo.get contract allows missing IDs
 Verification:
-  - đọc contract/stubs của repo.get
-  - thêm unit test repo trả None
-  - kiểm error policy của service
+  - read contract/stubs of repo.get
+  - add unit test where repo returns None
+  - check service error policy
 Fix:
-  - xử lý not-found rõ và ghi regression test
+  - handle not-found explicitly and add regression test
 Status:
   CONFIRMED / FALSE_POSITIVE / NEEDS_MORE_EVIDENCE
 ~~~
 
-Đây là **mẫu báo cáo giả định**. Không ghi số dòng, run ID hoặc kết quả tool thật nếu chưa quan sát trong một dự án cụ thể.
+This is an **illustrative report template**. Never fabricate line numbers, run IDs, or tool results not observed in an actual project.
 
-### 12.13. Cần test theo đường dẫn finding
+### 12.13. Test the exact path of the finding
 
-Nếu warning cần `task=None`, chạy test với task có thật không liên quan. Nếu warning liên quan user input thiếu validation, test nên chọn input khiến đường bypass thực sự reachable. Kết quả pass/fail phải được diễn giải theo **đường và điều kiện đã đặt ra**.
+If the warning requires `task=None`, passing a test with an existing task is irrelevant. If it warns about unvalidated input bypasses, supply input that reaches the bypass. Interpret test outcomes relative to **the finding's exact path and preconditions**.
 
-### 12.14. Root cause có thể ở nơi khác
+### 12.14. Root causes often sit upstream
 
-Một warning xảy ra tại `save_task()` nhưng nguồn gốc là caller truyền object chưa validate hoặc lifecycle của tài nguyên bị phá từ trước. Sửa duy nhất dòng cuối có thể che triệu chứng. Cần theo dấu **source, invariant và đường cập nhật** để chọn nơi sửa đúng nhất.
+A warning at `save_task()` may stem from a caller passing unvalidated objects or breaking resource lifecycles earlier. Patching only the final line masks symptoms. Trace **source, invariants, and mutations** to fix at the proper boundary.
 
-## 13. Kết hợp nhiều nguồn bằng chứng: từ cảnh báo đến kết luận
+## 13. Combining multiple sources of evidence: from warnings to conclusions
 
-### 13.1. Bắt đầu từ claim cần xác minh
+### 13.1. Start from the claim to verify
 
-Ví dụ claim: “Hàm giữ tồn kho không làm stock âm khi nhiều request đồng thời.” Type checker có thể xác nhận quantity có kiểu int; static analyzer có thể tìm nhánh bỏ validation; unit test chạy stock=5, quantity=2; nhưng **đồng thời** cần DB transaction/isolation, atomic update và concurrency tests. Không có một chữ “pass” chung cho mọi phần.
+Example claim: "The stock-deduction function never makes inventory negative under concurrent requests." Type checking confirms `quantity` is `int`; static analysis hunts for validation bypasses; unit tests verify `stock=5, quantity=2`; yet **concurrency** demands DB transactions/isolation, atomic updates, and concurrency tests. No single green badge covers all of it.
 
-### 13.2. Bản đồ claim → evidence
+### 13.2. Claim → evidence map
 
-| Claim | Bằng chứng chính | Bổ trợ | Giới hạn |
+| Claim | Primary evidence | Supporting evidence | Limitations |
 |---|---|---|---|
-| Hàm không dereference None | Nullability/flow analysis | Missing-case unit test | Dynamic/FFI ngoài mô hình |
-| JSON có quantity dương | Runtime validation | Boundary/property tests | Các đường bypass |
-| Input không biến thành cú pháp SQL | Parameterization + SAST/review | Integration tests | Custom sinks/models |
-| Stock không âm khi concurrent | DB constraints/atomic transaction | Concurrency tests | Isolation và crash recovery |
-| File luôn được đóng | Context manager/ownership | Leak analysis/test | Native handles bên ngoài |
-| API đúng error contract | Spec + contract tests | Logs/E2E | Deployment variants |
-| Dependency không có advisory quan trọng | SCA + policy review | Exposure assessment | Advisory/versions không hoàn chỉnh |
+| Function never dereferences `None` | Nullability/flow analysis | Missing-case unit test | Dynamic/FFI outside model |
+| JSON holds positive `quantity` | Runtime validation | Boundary/property tests | Unchecked bypass paths |
+| Input cannot alter SQL syntax | Parameterization + SAST/review | Integration tests | Custom unmodeled sinks |
+| Stock stays non-negative concurrently | DB constraints / atomic transactions | Concurrency tests | Isolation and crash recovery |
+| Files always close | Context managers / ownership | Leak analysis/tests | External native handles |
+| API honors error contracts | Spec + contract tests | Logs / E2E | Deployment variations |
+| Dependencies lack critical CVEs | SCA + policy review | Exposure assessment | Incomplete advisories/versions |
 
-### 13.3. Observation khác interpretation
+### 13.3. Observation differs from interpretation
 
-Log “request timeout” là một **quan sát**. Kết luận “DB chắc chắn chưa commit” là một **suy diễn** và có thể sai nếu DB commit rồi response bị mất. Một báo cáo tốt tách rõ sự kiện quan sát được, giả thuyết về nguyên nhân và cách kiểm giả thuyết.
+A log `"request timeout"` is an **observation**. Concluding "the DB definitely did not commit" is an **interpretation**—wrong if the DB committed right before response loss. Separate observed facts, causal hypotheses, and discriminating checks.
 
-### 13.4. Bằng chứng có phạm vi
+### 13.4. Evidence has explicit scope
 
-- **Verified within scope:** Test input X pass tại commit/env Y.
-- **Supported hypothesis:** Static path analysis gợi ý đường lỗi nếu điều kiện Z thực sự xảy ra.
-- **Not established:** Không có test/analysis nào trả lời một claim rộng hơn.
+- **Verified within scope:** test input X passed at commit/env Y.
+- **Supported hypothesis:** static path analysis indicates a bug path if Z occurs.
+- **Not established:** no test or analysis addresses the broader claim yet.
 
-Không dùng “0 warnings” để suy toàn bộ codebase không có lỗi; không dùng một unit test để chứng minh crash durability.
+Never turn "0 warnings" into "zero bugs in the repo," nor one unit test into proof of crash durability.
 
-### 13.5. Tính độc lập của nguồn
+### 13.5. Independence of sources
 
-Hai static tools dùng cùng rule database hoặc cùng engine không hẳn là hai chứng cứ độc lập. Ba unit tests đều mock một dependency sai có thể cùng pass vì cùng **giả định sai**. Sự đa dạng về phương pháp giúp hơn là đếm số cảnh báo: spec review, static code, integration tests và runtime signals.
+Two static tools sharing the same rule engine are not two independent proofs. Three unit tests mocking the same repository wrongly all pass from the **same shared false assumption**. Method diversity beats warning counts: combine spec reviews, static checks, integration tests, and runtime telemetry.
 
-Không cộng xác suất hoặc tuyên bố “99,99% chắc chắn” khi không có mô hình đo độ tin cậy thực.
+Never add made-up probabilities or claim "99.99% guaranteed" without a real empirical reliability model.
 
 ### 13.6. Evidence chain
 
 ~~~text
 Claim:
-  Caller có thể truy cập trường trên None.
+  Caller can access attribute on None.
 
 Static clue:
   repository.get(id) -> Task | None
-  caller dùng task.owner_id không guard.
+  caller accesses task.owner_id unguarded.
 
 Contract evidence:
-  Missing task là tình huống hợp lệ.
+  Missing task is a valid scenario.
 
 Reproduction:
-  Fake repository trả None và unit test chạy path.
+  Fake repository returns None and unit test exercises path.
 
 Fix:
-  Handle not-found rõ theo API contract.
+  Handle not-found explicitly per API contract.
 
 Regression:
-  Test missing/existing paths và checker.
+  Test missing/existing paths and rerun type checker.
 
 Remaining uncertainty:
-  Các caller khác và production integration.
+  Other callers and live production integration.
 ~~~
 
-Đây là **mẫu suy luận**, không phải log hoặc kết quả kiểm thử đã chạy.
+This is an **illustrative reasoning chain**, not executed logs or test output.
 
-### 13.7. Khi kết quả mâu thuẫn
+### 13.7. When sources contradict each other
 
-Static tool báo possible UAF, sanitizer không báo. Có thể warning là false positive; cũng có thể sanitizer chưa chạy đường lỗi, module không instrument, race hiếm hoặc mô hình allocator khác. Hãy tạo **kiểm tra phân biệt các giả thuyết** thay vì chọn kết quả mình thích.
+Suppose a static tool flags a possible use-after-free while a sanitizer stays silent. Either the static warning is a false positive, or the sanitizer never ran that path, skipped instrumenting a module, missed a rare race, or used a different allocator model. Build a **discriminating test** instead of picking whichever answer feels convenient.
 
 ### 13.8. Evidence ledger
 
 | ID | Claim | Evidence | State | Limit |
 |---|---|---|---|---|
-| E1 | Missing task được reject | Unit test fake repo | Verified within test scope | Chưa kiểm DB thật |
-| E2 | ID unique | DB schema unique constraint | Supported by schema | Chưa test concurrent inserts |
-| E3 | Không có data race | TSan chưa phát hiện | Inconclusive | Interleavings hữu hạn |
-| E4 | API từ chối malformed JSON | Sandbox integration test | Verified within sandbox | Deploy khác có thể cấu hình khác |
+| E1 | Missing task rejected | Unit test with fake repo | Verified within test scope | Real DB not tested |
+| E2 | Unique IDs | DB schema unique constraint | Supported by schema | Concurrent inserts untested |
+| E3 | No data race | TSan found nothing | Inconclusive | Finite tested interleavings |
+| E4 | API rejects malformed JSON | Sandbox integration test | Verified within sandbox | Production config may differ |
 
-Bảng là mẫu diễn giải. Với dữ liệu thật cần ghi commit/version, tool/config và owner.
+This table is an interpretive template. Real projects record exact commits, tool versions/configs, and owners.
 
-### 13.9. Không đếm “ba công cụ xanh” như ba chứng minh
+### 13.9. Do not count "three green tools" as three proofs
 
-Một hàm có type int→int, lint pass và unit tests pass nhưng tính tổng bằng phép trừ thay vì phép nhân theo yêu cầu. Cả ba không tự sửa đặc tả sai. Evidence phải bám vào **claim và failure model**, không vào số ô xanh.
+A function with `int -> int` types, clean lint, and passing unit tests may still subtract instead of multiply. All three tools cannot override a bad spec or wrong oracle. Anchor evidence on **the claim and failure model**, not green checkmarks.
 
-### 13.10. Những giới hạn phải xuất hiện trong kết luận
+### 13.10. Limitations must appear in conclusions
 
-Mỗi kết luận nên nêu code/version/config được kiểm, input được thử, dependency được mock, những đường excluded, rủi ro concurrency/crash/retry và việc còn chưa xác minh. “Không phát hiện lỗi X trong phạm vi Y” trung thực hơn “không còn lỗi”.
+Every summary should note tested code/version/config, tried inputs, mocked dependencies, excluded paths, concurrency/crash/retry gaps, and unverified areas. "No X bugs detected in scope Y" is honest; "bug-free" is not.
 
-### 13.11. Chọn mức kiểm theo rủi ro
+### 13.11. Match verification depth to risk
 
-Một formatter nhỏ có thể cần type checking và unit tests; payment/authorization cần chứng cứ mạnh hơn về transaction, retry, user roles và provider integration. Mục tiêu là **quyết định an toàn với chi phí hợp lý**, không thu thập công cụ như vật trang trí.
+A tiny formatter needs type checking and unit tests; payments and authorization demand strong transaction, retry, role, and provider integration evidence. Aim for **safe decisions at sensible cost**, not collecting tools for show.
 
-## 14. Quy trình triage và gỡ lỗi có chứng cứ
+## 14. Evidence-driven triage and debugging workflow
 
-### 14.1. Bước 1 — Phát biểu giả thuyết kiểm được
+### 14.1. Step 1 — State a testable hypothesis
 
-Thay vì “SAST báo unsafe”, viết: “Khi repository trả None, service đọc thuộc tính trước khi trả not-found.” Claim có điều kiện, điểm lỗi và hành vi để kiểm.
+Instead of "SAST says unsafe," write: "When the repository returns None, the service dereferences an attribute instead of returning not-found." That states condition, location, and expected vs. faulty behavior.
 
-### 14.2. Bước 2 — Xác định đặc tả
+### 14.2. Step 2 — Confirm the specification
 
-Khi không tìm được task, service phải trả mã lỗi nào? Nếu chưa có contract, phải thống nhất hành vi mong muốn trước khi sửa, không tự thêm default che lỗi.
+When a task is missing, what status/error must the service return? Align on contracts before editing rather than inventing defaults that hide missing data.
 
-### 14.3. Bước 3 — Đọc đường đi
+### 14.3. Step 3 — Read the full path
 
-Xem source, guard, transformations, sink, feature flags, annotations và assumptions của tool. Xác định code có được build/deploy thật hay chỉ là nhánh test.
+Inspect sources, guards, transformations, sinks, feature flags, annotations, and tool assumptions. Confirm whether the code runs in production or only test helpers.
 
-### 14.4. Bước 4 — Tái hiện tối thiểu
+### 14.4. Step 4 — Build a minimal reproducer
 
-Tạo input làm đường cảnh báo xảy ra: fake repo trả None, malformed JSON, file thiếu header, hoặc concurrent threads với barriers. Không chạy phép thử phá dữ liệu trên hệ không được cấp quyền.
+Craft input hitting the flagged path: fake repo returning None, malformed JSON, missing headers, or barrier-synchronized concurrent threads. Never run destructive experiments against unauthorized systems.
 
-### 14.5. Bước 5 — Kiểm root cause
+### 14.5. Step 5 — Verify root cause
 
-Xét validation thiếu, type contract sai, model của checker thiếu, aliasing, race/TOCTOU, transaction DB, dependency khác giả định hoặc nghiệp vụ chưa rõ. Một cast/suppression có thể dập cảnh báo mà không sửa root cause.
+Check missing validation, broken type contracts, missing checker models, aliasing, TOCTOU races, DB transactions, drifted dependencies, or vague specs. Silencing warnings with casts or ignores never fixes root causes.
 
-### 14.6. Bước 6 — Sửa tại ranh giới phù hợp
+### 14.6. Step 6 — Fix at the right boundary
 
-Input bên ngoài cần validate tại API boundary; nghiệp vụ cần giữ invariant tại domain layer; uniqueness cần enforce tại DB khi concurrent; external retry cần business idempotency. Không đẩy tất cả vấn đề vào một hàm if kiểm rồi thôi.
+Validate untrusted inputs at API boundaries; enforce business invariants in domain layers; enforce uniqueness in the DB under concurrency; enforce business idempotency across retries. Do not pile everything into ad-hoc `if` checks.
 
-### 14.7. Bước 7 — Regression tests
+### 14.7. Step 7 — Regression tests
 
-Test tái hiện failure path phải kiểm expected behavior của bản sửa. Thêm các case lân cận: missing, empty, None, 0, âm, maximum, malformed và những trạng thái chuyển tiếp nếu liên quan.
+Ensure the failing-path test checks expected fixed behavior. Cover neighboring edges: missing, empty, `None`, 0, negatives, max limits, malformed inputs, and state transitions.
 
-### 14.8. Bước 8 — Phối hợp các loại kiểm
+### 14.8. Step 8 — Re-run complementary checks
 
-Sau sửa có thể chạy type checking, lint, SAST rule từng báo, unit tests, integration/concurrency tests tùy loại lỗi. Trước báo cáo phải phân biệt **các bước đã chạy** và **các bước dự kiến**, không bịa kết quả.
+Re-run type checking, linting, the originally firing SAST rule, unit tests, and integration/concurrency tests as appropriate. Clearly separate **checks actually run** from **planned checks**, never fabricating outcomes.
 
-### 14.9. Bước 9 — Rà những nơi dùng chung contract
+### 14.9. Step 9 — Audit sibling call sites sharing the contract
 
-Lỗi từ `get_task() -> Task | None` có thể xuất hiện ở nhiều callers. Cần tìm các đường tương tự trong phạm vi quyền sở hữu và thêm type contract/guard dùng chung đúng chỗ; không coi sửa một dòng = giải quyết toàn bộ họ lỗi.
+A flaw in `get_task() -> Task | None` likely affects other callers. Search owned call sites and enforce consistent contracts/guards—never equate patching one line with eliminating an entire bug class.
 
-### 14.10. Bước 10 — Triển khai và quan sát
+### 14.10. Step 10 — Deploy and observe
 
-Sau release, theo dõi error rates, logs/traces, invariants và feedback. Một lỗi hiếm không tái hiện ngay không chứng minh đã loại bỏ; test và bằng chứng runtime có phạm vi thời gian/tải.
+Monitor error rates, logs/traces, invariants, and user feedback post-release. Rare bugs staying quiet briefly prove nothing permanently; runtime evidence remains bounded by time and load.
 
-### 14.11. Trạng thái xử lý finding
+### 14.11. Finding triage lifecycle
 
 ~~~text
 NEW
@@ -1322,14 +1322,14 @@ NEW
   v
 TRIAGE
   ├─ FALSE_POSITIVE → evidence + scoped suppression
-  ├─ NEEDS_MORE_EVIDENCE → path review/reproduction
-  ├─ ACCEPTED_RISK → owner/mitigation/review date
+  ├─ NEEDS_MORE_EVIDENCE → path review / reproduction
+  ├─ ACCEPTED_RISK → owner / mitigation / review date
   └─ CONFIRMED_BUG → fix → regression → review → release
 ~~~
 
-**Accepted risk không đồng nghĩa đã sửa; false positive cần chứng minh**, không chỉ vì warning bất tiện.
+**Accepted risk is not fixed; false positives require proof**, never mere inconvenience.
 
-### 14.12. Một mẫu báo cáo trung thực
+### 14.12. Example of an honest report
 
 ~~~text
 Title: Missing task may cause unhandled attribute access
@@ -1338,17 +1338,17 @@ Expected: not-found response under API contract
 Static evidence: optional dereference warning
 Root cause: caller missing guard
 Fix: explicit not-found branch
-Verification: targeted test and type check (chỉ khi đã chạy)
+Verification: targeted test and type check (only when actually run)
 Remaining: production integration and all callers not yet assessed
 ~~~
 
-Không ghi commit hash, test status hay số dòng thật nếu chưa quan sát tại dự án cụ thể.
+Never cite commit hashes, test statuses, or line counts unless directly observed in an actual project.
 
-## 15. Case study: dịch vụ đơn hàng có lỗi ở nhiều lớp
+## 15. Case study: multi-layer defects in an order service
 
-Ta xây dựng ví dụ giả định: API nhận `product_id` và `quantity` từ JSON, tìm sản phẩm, tính tiền và giữ tồn kho. Bài toán cho thấy **kiểu đúng, code chạy và nghiệp vụ đúng** là những mệnh đề khác nhau.
+Consider a hypothetical example: an API accepts `product_id` and `quantity` from JSON, looks up the product, computes totals, and reserves stock. It demonstrates that **valid types, running code, and business correctness** are distinct properties.
 
-### 15.1. Đặc tả tối thiểu
+### 15.1. Minimal specification
 
 ~~~text
 Request:
@@ -1356,23 +1356,23 @@ Request:
   quantity: integer, 1 <= quantity <= 1000
 
 Product:
-  unit_price >= 0 (theo đơn vị tiền nhỏ nhất)
-  product tồn tại và được phép bán
+  unit_price >= 0 (in minor currency units)
+  product exists and is sellable
 
 Business:
   total = unit_price * quantity
-  không giữ tồn kho nếu available < quantity
-  một ý định reserve không trừ kho hai lần
+  never reserve stock if available < quantity
+  one reservation intent never deducts stock twice
 
 Failure:
-  input sai không mutate DB
-  product không tồn tại trả not-found
-  transaction lỗi không trả business success
+  invalid input never mutates DB
+  missing product returns not-found
+  failed transaction never returns business success
 ~~~
 
-Đây là **đặc tả minh họa**, không phải chứng cứ một API thật đã triển khai.
+This is an **illustrative spec**, not evidence of an existing deployed API.
 
-### 15.2. Đoạn code có nhiều giả định ngầm
+### 15.2. Code carrying implicit assumptions
 
 ~~~python
 def calculate_total(repo, product_id: str, quantity: int) -> int:
@@ -1380,18 +1380,18 @@ def calculate_total(repo, product_id: str, quantity: int) -> int:
     return product.unit_price - quantity
 ~~~
 
-Các vấn đề có thể tồn tại:
+Potential flaws:
 
-1. Repo trả None khi không tìm thấy → dereference sai.
-2. Quantity âm, boolean hay string tại runtime → thiếu boundary validation.
-3. Công thức **trừ** thay vì **nhân**, nhưng cả hai đều int-correct.
-4. Đơn vị giá, currency, rounding chưa có contract.
-5. Quyền của user đối với sản phẩm chưa được kiểm.
-6. Reservation/transaction và retry không được giải quyết.
+1. `repo.find` returning `None` triggers an invalid dereference.
+2. Negative, boolean, or string `quantity` at runtime lacks boundary validation.
+3. Formula **subtracts** instead of **multiplying**, though both are type-valid on `int`.
+4. Price units, currency, and rounding lack explicit contracts.
+5. Caller authorization for the product is unchecked.
+6. Reservations, transactions, and retries are ignored.
 
-Type checker có thể bắt điểm (1) nếu `repo.find` được annotate `Product | None`, nhưng không tự hiểu điểm (3) vì phép trừ cũng hợp lệ trên ints.
+Type checkers catch (1) if `repo.find` returns `Product | None`, yet miss (3) because subtraction is valid on `int`.
 
-### 15.3. Tách lõi tính tiền có validation
+### 15.3. Separating a validated pricing core
 
 ~~~python
 def line_total(unit_price: int, quantity: int) -> int:
@@ -1403,16 +1403,16 @@ def line_total(unit_price: int, quantity: int) -> int:
     return unit_price * quantity
 ~~~
 
-Hàm dùng **số nguyên đơn vị tiền nhỏ nhất** theo giả định để tránh nhầm số thực nhị phân. Nó chưa xử lý tax/discount, currency conversion hoặc kiểu số giới hạn trong DB. Runtime validation tại API và authorization vẫn cần riêng.
+This uses **integer minor currency units** to avoid binary float bugs. It omits taxes/discounts, currency conversion, and DB integer limits. API runtime validation and authorization remain necessary separately.
 
 ### 15.4. Static evidence
 
-- Type checker kiểm các typed callers truyền ints theo annotation.
-- Flow analysis có thể cảnh báo optional dereference ở đường không có product.
-- Linter có thể phát hiện một số pattern/code branches nghi ngờ.
-- Không tool chung nào tự biết formula nghiệp vụ phải là nhân nếu không có contract/rule phù hợp.
+- Type checker verifies typed callers pass `int` arguments.
+- Flow analysis flags optional dereferences when products are missing.
+- Linters catch certain suspicious idioms/branches.
+- No generic tool knows the business formula must multiply without domain contracts/rules.
 
-### 15.5. Unit tests hướng dẫn
+### 15.5. Illustrative unit tests
 
 ~~~python
 import unittest
@@ -1436,23 +1436,23 @@ class LineTotalTests(unittest.TestCase):
             line_total(-1, 2)
 ~~~
 
-Đây là **đoạn test đề xuất để chạy**, không phải báo cáo đã chạy trong quá trình biên soạn. Tests kiểm vài input và biên; không chứng minh DB concurrency.
+These are **proposed tests to run**, not execution reports from authoring this lesson. They verify select inputs and boundaries, not DB concurrency.
 
-### 15.6. Property theo đặc tả
+### 15.6. Specification property
 
-Với price >= 0, 1 <= quantity <= 1000, nếu không có thuế/chiết khấu:
+For `price >= 0`, `1 <= quantity <= 1000`, without taxes or discounts:
 
 \[
 line\_total(p,q)=p\cdot q.
 \]
 
-Có thể dùng property-based tests sinh nhiều input trong miền, kiểm kết quả không âm và công thức. Nếu business thay cách tính tổng, property phải thay; **oracle xuất phát từ yêu cầu**, không từ hành vi code bất kỳ.
+Property-based tests generate wide valid pairs, asserting non-negativity and the formula. If pricing rules change, update the property; **oracles follow specs**, not arbitrary code.
 
-### 15.7. Concurrency trong DB
+### 15.7. Database concurrency
 
-Giả sử available=5, hai request cùng muốn giữ 4. Nếu cả hai đọc 5 rồi cùng ghi 1, có thể tạo reservation 8 dù stock chỉ 5. Hai unit tests tuần tự vẫn pass.
+Suppose `available=5`, and two concurrent requests both reserve 4. If both read 5 and write 1, they reserve 8 despite stock being 5. Sequential unit tests still pass.
 
-Có thể dùng conditional update trong transaction:
+Use conditional updates inside transactions:
 
 ~~~sql
 UPDATE inventory
@@ -1461,47 +1461,47 @@ WHERE product_id = 'P01'
   AND available >= 4;
 ~~~
 
-Cần kiểm affected rows/commit và unique reservation key nếu retry có thể giao lặp. SQL là minh họa một phần thiết kế, không phải workflow kho hoàn chỉnh.
+Check affected row counts, commits, and unique reservation keys against retry duplicates. This SQL illustrates part of a design, not a complete inventory workflow.
 
-### 15.8. Bảng bằng chứng theo claim
+### 15.8. Evidence matrix by claim
 
-| Claim | Bằng chứng có thể có | Cần thêm |
+| Claim | Available evidence | Still needed |
 |---|---|---|
-| Caller dùng đúng kiểu | Checker trên typed callers | Runtime input/Any boundary |
-| Quantity dương | Guard trong line_total | Tất cả callers + API tests |
-| Tổng đúng công thức | Spec + unit/property tests | Currency, discount, rounding |
-| Không giữ vượt kho | Atomic SQL/constraint proposal | DB transaction/concurrency test |
-| Retry không trừ lặp | Chưa có | Idempotency key + business constraint |
-| Quyền truy cập đúng | Chưa có | Auth policy + integration tests |
-| Bền qua crash | Chưa có | Transaction/durability evidence |
+| Callers pass right types | Checker across typed callers | Runtime boundary / `Any` checks |
+| Quantity is positive | Guard inside `line_total` | All callers + API tests |
+| Formula computes right total | Spec + unit/property tests | Currency, discounts, rounding |
+| Never oversell stock | Proposed atomic SQL/constraints | DB transaction/concurrency tests |
+| Retries do not deduct twice | None yet | Idempotency keys + business constraints |
+| Access permissions enforced | None yet | Auth policies + integration tests |
+| Crash durability | None yet | Transaction/durability evidence |
 
-**Chính sự thiếu các hàng đã kiểm mới tạo kế hoạch tiếp theo**, không phải lý do để tuyên bố hệ đã an toàn.
+**Gaps in verified rows drive the next testing plan**, rather than pretending the system is already safe.
 
-### 15.9. Kiểu cùng nhau nhưng đơn vị khác nhau
+### 15.9. Same type, different units
 
-`unit_price: int` có thể biểu diễn VND ở module A và cent ở module B. Checker không biết sự khác biệt nếu hai bên đều dùng int. Value object, `currency`, explicit unit conversion và tests theo contract giúp giảm nhầm lẫn.
+`unit_price: int` could mean VND in module A and cents in module B. Checkers cannot spot unit mismatches when both use bare `int`. Value objects, explicit `currency` fields, explicit conversions, and contract tests prevent these bugs.
 
-### 15.10. Cách chọn nơi sửa
+### 15.10. Choosing where to fix
 
-API boundary kiểm JSON; domain core kiểm business invariant; repo nêu `Product | None`; DB enforce transaction/uniqueness; authorization service bảo vệ quyền; tests và metrics quan sát kết quả. **Mỗi lớp giữ một ranh giới riêng**, không phải nhiều lớp vì hình thức.
+API boundaries validate JSON; domain cores enforce business invariants; repositories declare `Product | None`; DBs enforce transactions/uniqueness; auth layers enforce access; tests and metrics monitor outcomes. **Each layer guards a clear boundary**—not layers for ceremony.
 
-## 16. Đưa type checking và static analysis vào CI
+## 16. Integrating type checking and static analysis into CI
 
-### 16.1. Giá trị của kiểm tra sớm
+### 16.1. Value of early checks
 
-Một lỗi gọi sai kiểu hoặc bỏ nhánh xử lý None thường rẻ hơn khi phát hiện trong PR so với sau deploy. CI giúp kết quả lặp lại và tạo evidence gắn commit, không phụ thuộc từng developer nhớ chạy lệnh trên laptop.
+Catching a type mismatch or unhandled `None` in a PR is far cheaper than post-deploy. CI ensures repeatable checks tied to exact commits instead of relying on individual laptops.
 
-### 16.2. Pipeline điển hình
+### 16.2. Typical pipeline
 
 ~~~text
 Pull request
    |
-   +--> formatting/lint
+   +--> formatting / lint
    +--> static type checking
    +--> unit tests
-   +--> SAST (modules/rules đã chọn)
+   +--> SAST (selected modules/rules)
    +--> dependency + secret checks
-   +--> integration/contract tests nếu có env
+   +--> integration / contract tests (where env available)
    |
    v
 Review (claim + evidence + limitations)
@@ -1513,60 +1513,60 @@ Merge / release
 Observability + incident feedback
 ~~~
 
-Không nhất thiết mọi tool chạy sâu trên mỗi commit; lịch/độ sâu cần cân bằng rủi ro, chi phí và pipeline feedback.
+Not every deep tool must block every commit; balance depth, cost, and feedback speed.
 
-### 16.3. Ví dụ lệnh tham khảo
+### 16.3. Reference commands
 
-Trong dự án Python **đã cài và cấu hình các công cụ**, có thể dùng:
+In a Python project **with these tools installed and configured**:
 
 ~~~bash
 python -m mypy src
 python -m unittest discover -s tests
 ~~~
 
-Đây không phải lời xác nhận package mypy có sẵn, thư mục src/tests tồn tại hoặc các tests dùng unittest. Cần xem manifest/config của dự án thật trước khi gọi lệnh.
+This does not assert `mypy` is installed, `src/tests` directories exist, or tests use `unittest`. Always inspect project manifests/configs first.
 
-### 16.4. Scan scope có thể bị thiếu
+### 16.4. Scan scopes can miss code
 
-Một lần tool báo pass chỉ có nghĩa các file/rules đã chọn báo không lỗi theo cấu hình ấy. Hãy kiểm excluded paths, generated/vendor code, strictness, suppressions, timeouts và tool versions. Một pipeline “xanh giả” có thể chỉ chạy sai thư mục.
+A passing tool run means only selected files and rules passed under that config. Inspect excluded paths, generated/vendor code, strictness flags, suppressions, timeouts, and tool versions. A "false green" pipeline might simply be scanning the wrong directory.
 
-### 16.5. Baseline cho codebase cũ
+### 16.5. Baselines for legacy codebases
 
-Lần đầu bật analyzer có thể có hàng trăm warnings. Có thể tạo baseline minh bạch với owner/review và chặn **lỗi mới**, đồng thời ưu tiên sửa những rủi ro nặng đã tồn tại. Baseline không đồng nghĩa xóa mọi nghĩa vụ xử lý lỗi cũ.
+Enabling an analyzer on old code may uncover hundreds of warnings. Create a transparent baseline with owners/reviews to block **new defects** while prioritizing severe existing risks—baselines never absolve legacy risk forever.
 
-### 16.6. Suppression hẹp
+### 16.6. Narrow suppressions
 
-Với finding đã được chứng minh không áp dụng, ghi rule ID, vị trí giới hạn, lý do, evidence và điều kiện xem lại. Ignore một module lớn có thể che bug mới không liên quan.
+For proven non-applicable findings, record rule ID, narrow scope, justification, evidence, and review trigger. Ignoring an entire module risks hiding unrelated future defects.
 
-### 16.7. Phân tầng rule theo chi phí và severity
+### 16.7. Tiering rules by cost and severity
 
-Lint/type check nhanh thường phù hợp trên PR. Phân tích sâu hơn, fuzz lâu hoặc full dependency audit có thể chạy theo chính sách riêng. Nhưng critical finding ở public-facing code có thể cần chặn merge ngay theo risk policy.
+Fast linters and type checks fit every PR. Heavy deep analysis, long fuzz runs, or full dependency audits can run on dedicated schedules—though critical findings in public-facing paths may block merges immediately per risk policy.
 
-### 16.8. Không tối ưu bằng cách tắt lỗi
+### 16.8. Never optimize metrics by silencing errors
 
-Nếu checker báo `Any` lan rộng, chèn cast/ignore có thể làm dashboard sạch nhưng giảm độ bảo đảm. Một fix tốt sửa contract, validation hoặc modeling, rồi bổ sung regression tests.
+If checkers report spreading `Any`, inserting casts or ignores cleans up dashboards while hollowing out guarantees. Proper fixes repair contracts, validation, or modeling, backed by regression tests.
 
-### 16.9. Chỉ số theo dõi
+### 16.9. Metrics worth tracking
 
-Có thể đo số findings mới, thời gian triage, confirmed true/false positive trên sample đã xác minh, số suppressions tồn đọng, type coverage, bug leakage vào production và test flakiness. Không dùng số warning làm thước đo hiệu suất cá nhân duy nhất vì dễ tạo động cơ che cảnh báo.
+Track new findings, triage latency, confirmed TP/FP rates on audited samples, active suppressions, type coverage, escaped production bugs, and test flakiness. Never judge engineers solely by raw warning counts, which incentivizes hiding alerts.
 
-### 16.10. Review phải đi kèm evidence
+### 16.10. Reviews require matching evidence
 
-Một PR sửa null handling nên mô tả behavior missing ID, kết quả test và ảnh hưởng API. Một PR đổi DB transaction phải có concurrency/integration evidence phù hợp; chỉ typecheck pass không đủ.
+A PR fixing null handling needs missing-ID behavior, test results, and API impact notes. A PR changing DB transactions needs concurrency/integration evidence; "typecheck passed" alone is insufficient.
 
-### 16.11. CI thực thi code và cũng có rủi ro
+### 16.11. CI executes code and carries risks
 
-Build scripts, dependencies và integration tests có thể có side effects. Dùng môi trường cô lập, secret management và test accounts được cấp quyền; không tự động chạy những lệnh phá dữ liệu hoặc gọi dịch vụ thật được sao chép từ Markdown.
+Build scripts, dependencies, and integration tests can trigger side effects. Use isolated runners, secret managers, and authorized test accounts; never blindly run destructive or live-service commands copied from Markdown.
 
-### 16.12. “CI pass” là kết luận có phạm vi
+### 16.12. "CI passed" is a scoped conclusion
 
-Nên báo “mypy và bộ unit tests đã chạy theo config X, commit Y, result Z”, thay vì “chương trình chắc chắn không còn lỗi”. Nếu công cụ bị skip/timeout, cần ghi điều ấy, không đánh dấu pass.
+Report "mypy and unit tests passed under config X, commit Y, result Z," rather than "zero bugs remain." If any step was skipped or timed out, report it explicitly rather than marking pass.
 
-## 17. Thiết kế kiểu để loại trừ trạng thái sai
+## 17. Designing types to eliminate invalid states
 
-### 17.1. Vì sao int không đủ?
+### 17.1. Why bare `int` is often insufficient
 
-Một hàm nhận ba ints `value, rate, scale` có thể bị caller truyền nhầm `rate` và `scale` mà checker không biết. Có thể dùng keyword-only arguments, value objects hoặc phân biệt unit types.
+A function taking three ints `value, rate, scale` lets callers swap `rate` and `scale` invisibly to type checkers. Use keyword-only parameters, value objects, or distinct unit types.
 
 ### 17.2. Keyword-only arguments
 
@@ -1582,9 +1582,9 @@ def convert_amount(
 assert convert_amount(100, rate=3, scale=2) == 150
 ~~~
 
-Keyword-only giảm nhầm thứ tự; runtime validation bảo vệ chia 0. Công thức rounding và overflow ở storage vẫn cần contract.
+Keyword-only arguments prevent positional swaps; runtime checks guard division by zero. Rounding formulas and DB integer limits still need explicit contracts.
 
-### 17.3. Value object giữ bất biến
+### 17.3. Value objects preserving invariants
 
 ~~~python
 from dataclasses import dataclass
@@ -1599,11 +1599,11 @@ class PositiveQuantity:
             raise ValueError("quantity must be positive")
 ~~~
 
-Constructor chuẩn bảo đảm object được tạo thành công có value hợp lệ trong mô hình dự kiến. Dữ liệu deserialize/unsafe manipulation hoặc object bị bypass vẫn cần xét theo runtime.
+Standard construction guarantees valid values under the model. Deserialization, unsafe manipulation, or bypass paths still need runtime attention.
 
 ### 17.4. Type-state design
 
-Một pipeline có thể biểu diễn giai đoạn bằng các kiểu:
+Pipelines can encode stages as distinct types:
 
 ~~~text
 RawRequest
@@ -1615,49 +1615,49 @@ authorize() -> AuthorizedOrder
 persist() -> PersistedOrder
 ~~~
 
-Kiểu giúp khó gọi sai thứ tự trong typed code, nhưng tên `AuthorizedOrder` không thay code **thật sự kiểm quyền**, và kiểu `PersistedOrder` không tự tạo DB transaction.
+Types prevent calling stages out of order in typed code, yet naming a type `AuthorizedOrder` cannot replace **actually checking permissions**, nor does `PersistedOrder` create DB transactions automatically.
 
-### 17.5. Sum types cho nhiều lỗi
+### 17.5. Sum types for explicit errors
 
-Kết quả `Ok(Task) | NotFound | Unauthorized | Conflict` có thể làm caller phải xét nhiều nhánh theo type system. Exhaustive handling hữu ích khi thêm lỗi mới, nhưng runtime network response vẫn cần schema validation.
+Return type `Ok(Task) | NotFound | Unauthorized | Conflict` nudges callers to handle every error variant exhaustively. This helps catch unhandled variants when new errors are added, though runtime network responses still need schema validation.
 
-### 17.6. Non-null và non-empty khác nhau
+### 17.6. Non-null and non-empty are distinct
 
-Một `list[int]` không null vẫn có thể rỗng. `values[0]` có thể lỗi nếu không kiểm len; `int` không tự là số dương. Type annotations nên kết hợp checks/refinements cho những tiền đề về miền giá trị.
+A non-null `list[int]` can still be empty (`values[0]` fails without a length check); `int` is not automatically positive. Pair types with explicit runtime checks/refinements for value domains.
 
-### 17.7. Ownership là kiểu bảo đảm khác
+### 17.7. Ownership is a distinct type-level guarantee
 
-Rust safe ownership/borrow checking có thể ngăn nhiều use-after-free/data races theo mô hình ngôn ngữ, trong khi Python/TypeScript thường tập trung các hợp đồng khác. Dù vậy sai logic, `unsafe`/FFI, tài nguyên quá lớn và distributed concurrency vẫn cần kiểm riêng.
+Rust's ownership/borrow checker prevents many use-after-free and data-race bugs at compile time, whereas Python/TypeScript target different guarantees. Even with ownership safety, logic bugs, `unsafe`/FFI, resource exhaustion, and distributed concurrency require separate verification.
 
-### 17.8. ID cùng cấu trúc nhưng khác ý nghĩa
+### 17.8. Distinct domain IDs sharing one underlying structure
 
-`CustomerId` và `OrderId` đều có thể là UUID string nhưng không được hoán đổi. `NewType`/branded wrappers hoặc domain classes có thể giảm lỗi gọi sai; tại DB/API vẫn cần check ID thuộc resource và caller có quyền.
+`CustomerId` and `OrderId` may both be UUID strings yet must never be swapped. `NewType`, branded types, or wrapper classes catch mix-ups; DB/API layers still must check object existence and caller permissions.
 
-### 17.9. Type coverage không là test coverage
+### 17.9. Type coverage is not test coverage
 
-Typed code có thể chưa từng được test; unit tests có thể chạy trên các đường dùng `Any`/dynamic input. Hai chỉ số bổ trợ, không thể thay thế nhau hoặc cộng thành “100% đúng”.
+Fully typed code can be completely untested; unit tests can exercise untyped `Any` paths. Both metrics complement each other and never add up to "100% correct."
 
-### 17.10. Tránh lạm dụng kiểu phức tạp
+### 17.10. Avoid over-engineering trivial wrappers
 
-Không cần biến mọi biến nhỏ thành wrapper gây khó đọc. Ưu tiên boundaries dễ nhầm: tiền, đơn vị thời gian, IDs, workflow states, nullable results và validated inputs. Cân nhắc ergonomics và tốc độ phát triển.
+Do not wrap every trivial variable into heavy boilerplate. Focus wrappers on confusion-prone boundaries: currency, time units, IDs, workflow states, nullable results, and validated inputs, balancing safety with ergonomics.
 
-### 17.11. Kiểu giúp review hợp đồng rõ hơn
+### 17.11. Types clarify contracts during review
 
-Signature `reserve(quantity: PositiveQuantity) -> ReservationResult` nói được nhiều hơn nhận một int vô danh. Nhưng không nói DB transaction, retry và idempotency key; design doc và tests vẫn cần.
+`reserve(quantity: PositiveQuantity) -> ReservationResult` communicates far more than an anonymous `int`. Still, it says nothing about DB transactions, retries, or idempotency keys—design docs and tests remain essential.
 
-### 17.12. Kiểu là một nguồn của đặc tả, không phải toàn bộ
+### 17.12. Types express part of a specification, not all of it
 
-Nếu kiểu chỉ mô tả giá trị hợp lệ theo cấu trúc, còn sản phẩm yêu cầu side effects/permission/performance, phải kết hợp **bằng chứng khác**. Một bộ kiểu hoàn hảo không làm thuật toán sai trở thành đúng.
+When requirements involve side effects, permissions, or latency, pair types with **other evidence**. Perfect types never turn a broken algorithm into a right one.
 
-## 18. Đồng thời và hệ thống phân tán: vì sao một báo cáo tĩnh có thể chưa đủ
+## 18. Concurrency and distributed systems: why static reports fall short
 
-### 18.1. Data race và race condition
+### 18.1. Data races vs. race conditions
 
-**Data race** trong một số mô hình ngôn ngữ (như C/C++) liên quan đến truy cập cùng vùng nhớ đồng thời, ít nhất một ghi và thiếu đồng bộ hợp lệ. **Race condition** rộng hơn: kết quả chương trình phụ thuộc thứ tự xen kẽ các sự kiện, kể cả giữa process hoặc dịch vụ qua mạng.
+A **data race** in memory models like C/C++ involves unsynchronized concurrent accesses to the same memory location where at least one is a write. A **race condition** is broader: outcomes depend on event interleavings, including across processes or networked services.
 
-Một static type checker có thể xác nhận hai biến là int, nhưng không tự chứng minh mọi lịch chạy đồng thời đều giữ đúng nghiệp vụ.
+Static type checkers verify two variables are integers without proving concurrent schedules preserve business rules.
 
-### 18.2. Ví dụ lost update
+### 18.2. Lost-update example
 
 ~~~text
 Initial counter = 10
@@ -1671,19 +1671,19 @@ Expected after 2 increments: 12
 Observed possibility:         11
 ~~~
 
-Hai hàm increment có thể được type-check hoàn toàn và pass các unit tests chạy tuần tự. Lỗi là **đồng bộ và tính nguyên tử**, không phải lỗi kiểu.
+Both functions can type-check cleanly and pass sequential unit tests. The flaw is **missing synchronization and atomicity**, not typing.
 
-### 18.3. Trong một process: lock và atomic operations
+### 18.3. Within one process: locks and atomic operations
 
-Một lock bảo vệ read–modify–write nếu **mọi code path** truy cập cùng state đều tuân giao thức và lifetime của lock đúng. Một atomic increment cũng có thể đủ cho counter đơn, nhưng không tự giữ invariant giữa nhiều field.
+Locks guard read–modify–write only if **every path** accessing that shared state obeys the locking protocol and scope. Atomic increments handle single counters yet cannot preserve multi-field invariants.
 
-Static race checkers và ThreadSanitizer có thể giúp tìm một số data races trong code phù hợp. Không có warning không chứng minh mọi scheduling đều an toàn.
+Static race detectors and ThreadSanitizer catch many shared-memory data races in supported languages; zero warnings never prove every schedule safe.
 
-### 18.4. Trong DB: isolation và atomic update
+### 18.4. In databases: isolation and atomic updates
 
-Nếu hai process khác nhau cập nhật cùng hàng DB, lock in-memory của mỗi process **không phối hợp** với process khác. Cần transaction isolation, row locking hoặc atomic conditional updates/uniqueness theo DBMS.
+When separate processes update the same DB row, in-memory locks inside one process **do not coordinate** with other processes. Rely on DB transaction isolation, row locks, atomic conditional updates, and uniqueness constraints.
 
-Một ví dụ đặt giữ kho:
+Inventory reservation example:
 
 ~~~sql
 UPDATE inventory
@@ -1692,100 +1692,100 @@ WHERE product_id = 'P01'
   AND available >= 2;
 ~~~
 
-Cần kiểm affected rows và commit. SQL biểu diễn một bảo vệ tại DB; nếu workflow gồm nhiều bảng/service, cần transaction và compensation/idempotency theo hợp đồng.
+Verify affected row counts and commits. Multi-table or cross-service workflows still require transactions and compensation/idempotency per contract.
 
-### 18.5. Retry làm side effect lặp
+### 18.5. Retries duplicating side effects
 
-API gọi payment provider bị timeout. Có thể provider đã commit payment nhưng response không về; retry với một request ID mới có thể gây charge lặp. Đây là lỗi distributed **không thể suy từ kiểu dữ liệu trả về**.
+When a payment provider call times out, the provider may have committed before the response dropped; retrying with a fresh ID risks double charging. This distributed flaw **cannot be inferred from return types**.
 
-Cần provider-side idempotency key theo contract, status query/reconciliation, giới hạn retry và quan sát business effects. Unit test với fake provider không tự chứng minh provider thật có semantics tương đương.
+Require provider-side idempotency keys, reconciliation lookups, retry caps, and business-effect monitoring. Unit tests with fakes never prove live provider semantics match.
 
-### 18.6. At-least-once và duplicate delivery
+### 18.6. At-least-once delivery and duplicates
 
-Một message consumer có thể commit DB rồi crash trước ACK; broker redeliver. Static typing không bảo vệ việc cùng event trừ tồn hai lần. Cần **business idempotency key**, inbox marker/DB effect cùng transaction, unique constraints hoặc cơ chế tương ứng.
+A consumer can commit to the DB and crash before ACKing; the broker redelivers. Static types never stop double-deducting inventory on redelivery. Enforce **business idempotency keys**, transactional inbox markers, or unique constraints.
 
-### 18.7. Thứ tự phiên bản sự kiện
+### 18.7. Out-of-order event versions
 
-Một event `OrderConfirmed(version=2)` đến sau `OrderCancelled(version=3)` có thể ghi đè trạng thái mới nếu consumer không kiểm version/state machine. Các event đều đúng schema, nhưng **thứ tự hiệu quả nghiệp vụ** sai.
+An older `OrderConfirmed(version=2)` arriving after `OrderCancelled(version=3)` overwrites newer state unless consumers check versions/state machines. Both events match schemas perfectly while violating **business ordering**.
 
-Cần version checks, partition/order policy, buffering/reconciliation hoặc serialized per-key processing theo thiết kế.
+Enforce version checks, partition ordering policies, buffering/reconciliation, or per-key serialized processing.
 
-### 18.8. Network failure và trạng thái không rõ
+### 18.8. Network failures and uncertain outcomes
 
-TCP timeout, HTTP 502, gói ACK mất hoặc service restart không tự cho biết side effect đã commit chưa. Log “client disconnected” cũng không suy chắc DB rollback. Để điều tra, kết hợp traces, request ID, DB records, provider status và retry logs.
+TCP timeouts, HTTP 502s, lost ACKs, and process restarts leave side-effect commit status unknown. `"client disconnected"` logs never prove DB rollback. Combine traces, request IDs, DB records, provider lookups, and retry logs.
 
-### 18.9. Test concurrency phải kiểm kết quả cuối
+### 18.9. Concurrency tests must assert final state
 
-Không chỉ đếm “handler được gọi đúng 2 lần”. Assert invariant như stock không âm, số reservation hợp lệ và số charges per business key. Nếu worker chạy nhiều lần nhưng chỉ một effect commit, đó có thể là behavior đúng trong at-least-once.
+Never assert merely "handler called twice." Assert invariants: non-negative stock, valid reservation count, and charges per business key. Running a handler multiple times while committing only one side effect may be valid behavior under at-least-once delivery.
 
-### 18.10. Vì sao chaos testing không là bằng chứng toàn diện?
+### 18.10. Why chaos testing is not exhaustive proof
 
-Cố tình kill worker hoặc ngắt mạng trong môi trường được phép có thể phát hiện cửa sổ lỗi. Nhưng chỉ thử một lần/tại một mốc không bao hết các interleavings và state transitions. Kết hợp **fault model, invariants, static review và repeated controlled tests** để có cơ sở hơn.
+Killing workers or severing networks in authorized environments exposes failure windows, yet testing once at one moment misses countless interleavings and transitions. Pair **fault models, invariants, static reviews, and repeated controlled runs**.
 
-### 18.11. Bảng lớp bằng chứng cho lỗi đồng thời
+### 18.11. Evidence matrix for concurrency risks
 
-| Rủi ro | Bằng chứng phân tích | Bằng chứng chạy |
+| Risk | Analytical evidence | Execution evidence |
 |---|---|---|
-| Data race trong shared memory | Ownership/lock analysis | TSan/stress tests |
-| Lost update DB | Transaction/isolation review | Concurrent transaction tests |
-| Duplicate message effect | Idempotency/unique key analysis | Redelivery simulation |
-| Event tới sai thứ tự | Version/state-machine spec | Out-of-order replay tests |
-| Timeout không rõ outcome | Idempotency/provider contract | Timeout + reconciliation tests |
-| Resource saturation | Queueing/capacity model | Load tests, telemetry |
+| Shared-memory data race | Ownership / lock discipline review | TSan / stress tests |
+| DB lost update | Transaction / isolation review | Concurrent transaction tests |
+| Duplicate message effect | Idempotency / unique-key analysis | Redelivery simulation |
+| Out-of-order events | Version / state-machine spec | Out-of-order replay tests |
+| Ambiguous timeout outcome | Idempotency / provider contract | Timeout + reconciliation tests |
+| Resource saturation | Queueing / capacity models | Load tests, telemetry |
 
-### 18.12. Không coi “đúng kiểu” là “đúng hệ thống”
+### 18.12. Never equate "well-typed" with "correct system"
 
-Kiểu dữ liệu là điều kiện rất quan trọng, nhưng không mô tả mọi ràng buộc về thứ tự, đồng thời, quyền, thời gian và tác dụng ngoài tiến trình. Những điều này phải được thêm vào **spec, implementation và bằng chứng riêng**.
+Types are vital foundations, yet express neither ordering, concurrency, permissions, timing, nor out-of-process side effects. Capture those explicitly in **specs, implementations, and dedicated evidence**.
 
-## 19. Đặc tả, thuộc tính và lập luận hình thức giúp kiểm tính đúng
+## 19. Specifications, properties, and formal reasoning for correctness
 
-### 19.1. Test oracle đến từ đâu?
+### 19.1. Where do test oracles come from?
 
-Một phép kiểm muốn nói kết quả đúng cần có **oracle**: đặc tả, công thức, mô hình, dữ liệu đã xác minh hoặc quy tắc nghiệp vụ. Nếu expected output chỉ được copy từ version code hiện tại, test có thể giữ mãi một bug.
+To declare an output right, a check needs an **oracle**: specification, formula, model, verified dataset, or business rule. Copying expected outputs from current code merely perpetuates existing bugs.
 
-### 19.2. Preconditions và postconditions
+### 19.2. Preconditions and postconditions
 
-Ví dụ binary search trên mảng tăng dần:
+Binary search on an ascending sorted array:
 
 ~~~text
 Precondition:
-  array được sắp tăng dần
-  left/right trong phạm vi hợp lệ
+  array is sorted ascending
+  left/right within valid bounds
 
 Postcondition:
-  trả vị trí i sao cho array[i] = target
-  hoặc trả not-found nếu không có target
+  returns index i such that array[i] = target
+  or returns not-found if target is absent
 ~~~
 
-Một unit test với input tăng dần chỉ kiểm vài case. Một proof có thể suy tính đúng **nếu precondition thật sự đúng**; nếu caller truyền mảng chưa sort, kết luận không còn áp dụng.
+Unit tests check select sorted cases. A proof establishes correctness **provided the precondition genuinely holds**; passing an unsorted array invalidates the proof's guarantee.
 
-### 19.3. Loop invariant
+### 19.3. Loop invariants
 
-Một vòng lặp cần giữ một bất biến đúng trước và sau mỗi iteration. Với binary search, một cách lập luận là nếu target tồn tại thì nó vẫn nằm trong khoảng tìm kiếm còn lại, theo điều kiện mảng đã sắp và update bounds đúng.
+Loops maintain an invariant before and after every iteration. For binary search, if `target` exists in the array, it remains inside the active search interval given sorted order and proper bound updates.
 
-Static/formal tools có thể hỗ trợ kiểm invariant nhưng cần mô hình số nguyên, overflow, array bounds và termination; proof không tự đến từ vài dòng type annotations.
+Static/formal tools verify invariants only against models of integer bounds, overflows, array limits, and termination; proofs never emerge automatically from basic type annotations.
 
 ### 19.4. Hoare-style reasoning
 
-Có thể viết:
+Written as:
 
 \[
 \{P\}\ C\ \{Q\}
 \]
 
-với \(P\) là tiền điều kiện, \(C\) là chương trình và \(Q\) là hậu điều kiện. Ý nghĩa dạng **partial correctness**: nếu bắt đầu ở trạng thái thỏa P và C kết thúc bình thường theo model, Q sẽ đúng.
+where \(P\) is the precondition, \(C\) is the program, and \(Q\) is the postcondition. **Partial correctness** states: starting in a state satisfying \(P\), if \(C\) terminates normally under the model, \(Q\) holds.
 
-Muốn **total correctness** còn phải xét termination. Trong hệ phân tán, network failure/retry cũng cần model cụ thể để lập luận tiến triển, không chỉ state cuối.
+**Total correctness** additionally requires termination. In distributed systems, network failures and retries also need explicit progress models beyond final state alone.
 
-### 19.5. Một ví dụ bất biến đơn giản
+### 19.5. A simple invariant example
 
-Cho hàm `clamp(x, lower, upper)` với precondition lower <= upper, postcondition:
+For `clamp(x, lower, upper)` with precondition `lower <= upper`, postcondition:
 
 \[
 lower\le clamp(x,lower,upper)\le upper.
 \]
 
-Nếu implementation:
+Implementation:
 
 ~~~python
 def clamp(x: int, lower: int, upper: int) -> int:
@@ -1794,116 +1794,116 @@ def clamp(x: int, lower: int, upper: int) -> int:
     return max(lower, min(x, upper))
 ~~~
 
-Một proof đơn giản theo quan hệ min/max có thể giải thích postcondition. Unit/property tests với x rất nhỏ/lớn và bounds bằng nhau bổ sung bằng chứng thực thi. Type `int` một mình không chứng minh lower <= upper.
+A short proof using min/max properties establishes the postcondition. Unit/property tests with extreme `x` and equal bounds supply execution evidence. Bare `int` types alone never enforce `lower <= upper`.
 
 ### 19.6. Metamorphic testing
 
-Khi khó biết output đúng của một input lớn, có thể kiểm **mối quan hệ giữa những lần chạy**. Ví dụ clamp là idempotent:
+When exact outputs for huge inputs are hard to precompute, test **relationships across executions**. For example, `clamp` is idempotent:
 
 \[
 clamp(clamp(x,a,b),a,b)=clamp(x,a,b)
 \]
 
-với a <= b. Một test có thể sinh nhiều x,a,b và kiểm property, giúp tìm lỗi mà không phải viết expected output từng trường hợp.
+for `a <= b`. Tests generate many `x, a, b` triples and assert the identity without hand-computing expected answers per triple.
 
 ### 19.7. Differential testing
 
-Nếu hai implementation độc lập cho cùng một contract, so kết quả với cùng input có thể giúp phát hiện bất đồng. Nhưng hai bản cùng sai vẫn có thể cho kết quả giống nhau; khác nhau cũng chưa biết bên nào đúng. Cần spec/oracle và phân loại khác biệt do floating point, serialization hay runtime.
+Comparing two independent implementations on identical inputs exposes disagreements. Still, both can share a bug, and disagreements alone do not reveal which side is right. Pair with specs/oracles and separate benign differences in floats, serialization, or runtimes.
 
-### 19.8. Mutation testing kiểm chất lượng assertion
+### 19.8. Mutation testing audits assertion strength
 
-Giả sử test suite chạy qua `return x * 2` nhưng không assert output. Mutation đổi thành `return x + 2` vẫn pass, cho thấy test yếu. Mutation testing có thể phát hiện thiếu oracle, nhưng equivalent mutants và tool rules làm score có giới hạn.
+If a suite runs `return x * 2` without asserting output, mutating it to `return x + 2` still passes—exposing a missing oracle. Mutation testing uncovers weak assertions, bounded by equivalent mutants and tool operators.
 
-### 19.9. Model checking state machine
+### 19.9. Model checking state machines
 
-Với workflow order `PENDING → CONFIRMED → CANCELLED`, có thể mô hình các transitions hợp lệ và kiểm tính chất “không trở về PENDING sau khi CANCELLED”. Nếu mô hình bỏ qua retry/multiple writers thì property được chứng minh trong mô hình hẹp, chưa chắc triển khai thực với broker/DB giữ được.
+For `PENDING → CONFIRMED → CANCELLED`, a model checker verifies "never returns to PENDING after CANCELLED." If the model omits retries or concurrent writers, the property holds in the narrow model while real DB/broker code might still violate it.
 
-### 19.10. Tính kết thúc và độ phức tạp
+### 19.10. Termination and complexity
 
-Một thuật toán có thể trả kết quả đúng khi dừng nhưng chạy quá lâu hoặc không dừng với vài input. Có thể dùng ranking function/loop invariant để lập luận termination, và Big-O để phân tích khả năng đáp ứng. Static analyzer thường chỉ chứng minh được một số patterns, nên còn cần benchmark/load tests và resource limits.
+An algorithm may return right answers when halting yet take hours or diverge on edge inputs. Ranking functions and loop invariants prove termination; Big-O models scalability. Static analyzers verify limited patterns, so supplement with benchmarks, load tests, and resource caps.
 
-### 19.11. Phạm vi proof phải được ghi
+### 19.11. Document proof assumptions
 
-Một proof có thể phụ thuộc số nguyên toán học vô hạn, nhưng code C dùng số nguyên machine cố định có overflow. Một proof giả định map operations nguyên tử có thể sai với nhiều process. Cần nêu **type model, overflow, concurrency, environment** thay vì chuyển câu kết luận ra mọi thực thi.
+A proof may assume mathematical unbounded integers, whereas C uses fixed-width integers with overflow. A proof assuming atomic map operations fails across processes. Always state **type models, overflow rules, concurrency, and environment assumptions** instead of projecting proofs onto every runtime.
 
-### 19.12. Dùng formal methods ở mức phù hợp
+### 19.12. Right-sizing formal methods
 
-Không phải mọi chương trình cần theorem prover. Một invariant viết rõ trong design doc, một checked constructor và unit/property tests có thể mang lại lợi ích lớn. Với phần mềm safety-critical, crypto protocol hay consensus, cần kỹ thuật formal sâu hơn theo yêu cầu; luôn kiểm assumptions với implementation.
+Not every app needs a theorem prover. Clear design-doc invariants, validated constructors, and unit/property tests yield huge value. Safety-critical software, cryptographic protocols, and consensus systems justify deeper formal verification—always validating model assumptions against real code.
 
-## 20. Hiệu năng, tài nguyên và quan sát là bằng chứng khác
+## 20. Performance, resources, and observability as distinct evidence
 
-### 20.1. Correctness và performance khác nhau
+### 20.1. Correctness differs from performance
 
-Một hàm có thể type-correct, không OOB, trả đúng kết quả nhưng mất hàng giờ cho input lớn. Một service có thể trả đúng khi tải nhỏ nhưng timeout hàng loạt khi số request tăng. Static analyses theo độ phức tạp và tests runtime có vai trò bổ sung.
+A function can be type-safe, bounds-safe, and return accurate answers while taking hours on large inputs. A service can work under light load yet collapse into timeouts under traffic spikes. Static complexity analysis and runtime tests complement each other.
 
-### 20.2. Big-O là mô hình, không là số đo production
+### 20.2. Big-O is a model, not a production measurement
 
-Một thuật toán \(O(n\log n)\) thường tốt hơn \(O(n^2)\) khi n lớn trong mô hình phù hợp, nhưng constants, memory, I/O, cache và kích thước đầu vào thực tế ảnh hưởng thời gian. Không tuyên bố một refactor nhanh hơn chỉ vì Big-O thay mà chưa đo ở workload liên quan.
+\(O(n\log n)\) beats \(O(n^2)\) asymptotically, yet constants, memory locality, I/O, caches, and real input sizes govern live speed. Never claim a refactor is faster purely from Big-O without measuring representative workloads.
 
 ### 20.3. Profiling
 
-Profiler cho biết thời gian/CPU/memory đang tiêu ở đâu trong một lần chạy hoặc mẫu đo. Nó có thể xác định hotspot mà static analyzer không biết, nhưng kết quả phụ thuộc workload, sampling, compiler optimization và môi trường. Một profile không chứng minh mọi môi trường đều có bottleneck tương tự.
+Profilers reveal where CPU, time, or memory went during sampled runs, locating hotspots invisible to static analyzers. Results depend on workload, sampling, compiler optimizations, and environment—one profile never proves identical bottlenecks everywhere.
 
-### 20.4. Load tests
+### 20.4. Load testing
 
-Load test kiểm latency/throughput/error rate dưới lượng yêu cầu cụ thể. Cần kiểm dataset, concurrent users, warmup, p95/p99, resource utilization và dependency quotas, không chỉ average latency.
+Load tests verify latency, throughput, and error rates under defined request loads. Check datasets, concurrency, warm-ups, p95/p99, resource utilization, and dependency quotas—not average latency alone.
 
-### 20.5. Memory leak và resource exhaustion
+### 20.5. Memory leaks and resource exhaustion
 
-Type checking có thể pass khi một cache giữ reference quá lâu. Dynamic allocation tracking, heap profiles, endurance tests và memory metrics có thể cho bằng chứng về tăng bộ nhớ. Không đồng nhất leak với use-after-free hoặc memory corruption.
+Type checking passes even when a cache retains references forever. Allocation tracking, heap profiles, soak/endurance tests, and memory metrics provide growth evidence. Never confuse memory leaks with use-after-free or memory corruption.
 
-### 20.6. Queue backlog và downstream capacity
+### 20.6. Queue backlogs and downstream capacity
 
-Nếu producer tạo \(\lambda\) jobs/giây và consumer hoàn thành \(\mu\) jobs/giây, trong thời gian \(\lambda > \mu\), backlog có thể tăng xấp xỉ \((\lambda-\mu)\Delta t\), bỏ qua retries/loss/variance. Static type checking không phát hiện thiếu capacity; cần telemetry/backpressure/capacity planning.
+If producers emit \(\lambda\) jobs/sec and consumers finish \(\mu\) jobs/sec with \(\lambda > \mu\), queue backlog grows roughly as \((\lambda-\mu)\Delta t\), ignoring retries, drops, and variance. Static type checking cannot detect insufficient capacity; rely on telemetry, backpressure, and capacity planning.
 
-### 20.7. Observability và khoảng trống quan sát
+### 20.7. Observability and blind spots
 
-Một lỗi không xuất hiện trong log có thể vì chưa xảy ra, log thiếu instrument, sampling bỏ qua hoặc lỗi không được catch. Khi kết luận từ runtime data, cần biết **phần nào thực sự được quan sát**.
+An error absent from logs may simply be uninstrumented, sampled out, uncaught, or never triggered yet. Always account for **what is actually instrumented** before drawing conclusions from runtime data.
 
-### 20.8. Bất định từ môi trường
+### 20.8. Environmental variance
 
-Hiệu năng phụ thuộc OS scheduler, network RTT, database locks, GC, filesystem và hardware. Cần ghi version/config, số lần đo và distribution; không lấy một benchmark duy nhất làm bằng chứng tuyệt đối.
+Performance depends on OS schedulers, network RTTs, DB locks, GC pauses, filesystems, and hardware. Record versions, configs, trial counts, and distributions—never treat one benchmark as absolute truth.
 
-### 20.9. Dùng các nguồn evidence đúng chỗ
+### 20.9. Matching analytical and empirical evidence
 
-| Claim | Nguồn thiên về lý luận | Nguồn thực nghiệm |
+| Claim | Analytical source | Empirical source |
 |---|---|---|
-| Algorithm có độ phức tạp O(n²) | Phân tích vòng lặp | Benchmark theo n |
-| Không tăng RAM vô hạn | Ownership/cache policy review | Heap profile, endurance test |
-| API đáp ứng p99 deadline | Capacity model | Load test, production metrics |
-| Queue không tồn lâu | Producer/consumer rate model | Oldest message age, lag |
-| Không tràn stack do recursion | Bound on recursion depth | Stress/limit tests |
-| Không rò tài nguyên file | Scoped ownership reasoning | Descriptor count under load |
+| Algorithm is \(O(n^2)\) | Loop complexity analysis | Benchmarks across input sizes \(n\) |
+| Memory stays bounded | Ownership / cache eviction review | Heap profiles, endurance tests |
+| API meets p99 deadline | Capacity model | Load tests, production telemetry |
+| Queues drain without unbounded lag | Arrival/service rate model | Oldest-message age, queue lag |
+| Recursion will not overflow stack | Recursion depth bound | Stress/limit tests |
+| No file-descriptor leaks | Scoped ownership reasoning | Open-descriptor count under load |
 
-### 20.10. Tối ưu sau khi hiểu bottleneck
+### 20.10. Optimize only after identifying bottlenecks
 
-Đừng xóa validation hoặc cast kiểu tùy ý để đạt benchmark đẹp; có thể đổi một lỗi performance thành bug bảo mật hoặc sai dữ liệu. Khi tối ưu, giữ invariants và regression tests, đo lại trên workload đại diện.
+Never strip validation or insert unsafe casts just to win benchmarks—trading speed for security or data-corruption bugs. Keep invariants and regression tests intact and re-measure on representative workloads.
 
-### 20.11. Chất lượng có nhiều chiều
+### 20.11. Quality is multi-dimensional
 
-Một báo cáo “typecheck pass, tests pass” không trả lời p99 latency, crash recovery hoặc security authorization. Chất lượng phần mềm cần **lớp bằng chứng theo yêu cầu thực tế**, có ranh giới và ưu tiên rõ.
+"Typecheck passed, tests passed" answers nothing about p99 latency, crash recovery, or authorization. Software quality needs **layered evidence matched to real requirements**, with clear boundaries and priorities.
 
-### 20.12. Quan sát production giúp đặt câu hỏi mới
+### 20.12. Production telemetry generates new questions
 
-Log/metrics phát hiện tỷ lệ lỗi mới, backlog, bất thường giá trị hoặc timeout, tạo giả thuyết để kiểm tĩnh và thêm tests. Đây là vòng lặp **học từ vận hành**, không phải bằng chứng runtime thay mọi loại phân tích trước release.
+Spikes in error rates, queue lag, anomalous values, and timeouts drive fresh hypotheses for static checks and new tests. This is an **operational feedback loop**, never a substitute for pre-release verification.
 
-## 21. Case study 2: parser nhị phân, kiểu máy và nhiều phép kiểm
+## 21. Case study 2: binary parser, machine types, and layered checks
 
-Một dịch vụ nhận một message gồm 2 byte header, tiếp theo là `count` bản ghi có kích thước 4 byte. Dữ liệu đến từ tệp/mạng không đáng tin, nên parser cần xử lý đúng cả chiều dài và giới hạn tài nguyên.
+A service receives a message with a 2-byte header followed by `count` 4-byte records. Because bytes arrive from untrusted files/networks, the parser must enforce length and resource limits strictly.
 
-### 21.1. Hợp đồng định dạng giả định
+### 21.1. Hypothetical format contract
 
 ~~~text
 Byte 0: version = 1
-Byte 1: count trong khoảng 0..16
-Tiếp theo: count records, mỗi record 4 byte
+Byte 1: count in range 0..16
+Following: count records, 4 bytes each
 Expected length = 2 + count * 4
-Không có byte thừa và không chấp nhận version khác.
+No trailing bytes; reject any other version.
 ~~~
 
-Những giới hạn được chọn để **lập luận dễ và có thể test**, không phải yêu cầu protocol thực.
+Limits here are chosen for **clear reasoning and testability**, not a real protocol spec.
 
-### 21.2. Một implementation Python theo contract
+### 21.2. Python implementation per contract
 
 ~~~python
 def parse_records(data: bytes) -> list[bytes]:
@@ -1930,15 +1930,15 @@ assert parse_records(bytes([1, 1, 10, 20, 30, 40])) == [
 assert parse_records(bytes([1, 0])) == []
 ~~~
 
-Trong Python thông thường, slicing bytes có bound behavior và không gây đọc tùy ý vùng nhớ khác; tuy nhiên **việc có trả kết quả nghiệp vụ đúng** còn phụ thuộc format/số học và giới hạn resource.
+In standard Python, `bytes` slicing is bounds-checked and avoids out-of-bounds memory reads; however, **returning business-accurate records** still depends on format math and resource limits.
 
-### 21.3. Static type checker bảo đảm gì?
+### 21.3. What does the static type checker guarantee?
 
-Các annotations thể hiện input `bytes` và output `list[bytes]` trong typed code, nhưng không tự biết version=1, max count=16 hoặc length equality. Những điều này được kiểm **ở runtime**.
+Annotations enforce `bytes` input and `list[bytes]` output across typed callers, knowing nothing of `version=1`, `max count=16`, or length equality. Those checks run **at runtime**.
 
-Nếu chuyển parser sang ngôn ngữ low-level và dùng raw pointer, phải thêm đảm bảo về bounds/lifetime/overflow; cùng đặc tả vẫn áp dụng nhưng **khả năng memory-safety của runtime khác**.
+Porting this parser to a low-level language with raw pointers adds bounds, lifetime, and integer-overflow concerns; the same format contract applies while **runtime memory safety differs**.
 
-### 21.4. Tests biên
+### 21.4. Boundary tests
 
 ~~~python
 import unittest
@@ -1971,118 +1971,118 @@ class ParserTests(unittest.TestCase):
             parse_records(bytes([1, 17]))
 ~~~
 
-Các tests có thể đặt cạnh hàm trong môi trường test demo; **không nói đã chạy** khi chưa có test report.
+These tests can live beside the function in a demo project; **never claim they were executed** without an actual test report.
 
-### 21.5. Property có thể kiểm
+### 21.5. Checkable property
 
-Với mọi message hợp lệ:
+For every valid message:
 
 \[
 len(parse\_records(data))=count
 \]
 
-và mỗi record có đúng 4 byte, nối lại theo thứ tự bằng `data[2:]`. Với message không hợp format, parser phải trả lỗi có kiểm soát, không trả một danh sách thiếu record mà gọi là thành công.
+and each record has length 4 bytes, concatenating back in order to `data[2:]`. Malformed messages must raise controlled errors rather than returning truncated lists silently.
 
-### 21.6. Fuzzing bổ sung
+### 21.6. Complementary fuzzing
 
-Một fuzzer có thể phát bytes trống, version lạ, count cực đại, payload bị cắt và byte dư. Nếu parser thật viết bằng C, ASan/UBSan giúp phát hiện nhiều OOB/UB trong đường chạy; static checker và linter giúp phát hiện một số lỗi trước chạy. Nhưng fuzz clean không chứng minh mọi input hoặc mọi đường C đều an toàn.
+Fuzzers supply empty bytes, unexpected versions, max counts, truncated payloads, and trailing garbage. For a C implementation, ASan/UBSan catch OOB/UB paths hit during execution; static analyzers and linters flag issues ahead of time. Still, clean fuzzing proves safety neither for all inputs nor all C paths.
 
 ### 21.7. Security boundary
 
-Một packet hợp lệ về length vẫn có thể chứa record có giá trị cấm, checksum sai hoặc user không có quyền gửi. Parser chỉ bảo vệ **structure boundary**; semantic validation/authentication cần thực hiện theo protocol/ứng dụng.
+A length-valid packet can still carry forbidden record values, bad checksums, or unauthorized sender identities. The parser guards only the **structural boundary**; semantic validation and authentication belong to protocol/application layers.
 
-### 21.8. Nếu công cụ báo false positive?
+### 21.8. What if a tool emits a false positive?
 
-Ví dụ SAST giả định `expected` có thể overflow nhưng count đã được giới hạn <=16 trong đường thực. Review có thể chứng minh `2 + count * 4 <= 66` trong giả định Python integers. Một analyzer khác có thể không thấy constraint; thay vì ignore rộng, viết contract rõ hoặc bổ sung model để giảm nhiễu. Trong C, còn cần xét kiểu `count` và rules overflow/size_t.
+Suppose SAST warns `expected` might overflow even though `count <= 16` was enforced right above. Code review confirms `2 + count * 4 <= 66` for Python integers. Rather than disabling checks broadly, clarify contracts or narrow annotations; in C, also verify `count`'s width and `size_t` overflow rules.
 
-### 21.9. Từ demo tới production
+### 21.9. From demo to production
 
-Một production parser còn cần max request bytes, memory quota, timeout, version compatibility, error taxonomy, log sanitization và test data từ protocol thật. Type check + sáu tests không là chứng chỉ cho toàn service.
+A production parser also needs max request byte caps, memory quotas, timeouts, version compatibility, error taxonomies, sanitized logs, and real protocol fixtures. Type checking plus six unit tests do not certify an entire service.
 
-### 21.10. Bài học tổng hợp
+### 21.10. Synthesis takeaway
 
-Một input từ mạng đi qua **type boundary → length checks → semantic validation → business authorization → persistence**. Tại mỗi lớp, chứng cứ cần đúng phạm vi: static flow/typing, boundary tests, fuzzing, transaction review và telemetry.
+Network inputs pass through **type boundaries → length checks → semantic validation → business authorization → persistence**. Every layer demands properly scoped evidence: static typing/flow, boundary tests, fuzzing, transaction reviews, and telemetry.
 
-## 22. Những ngộ nhận và lỗi lập luận phổ biến
+## 22. Common misconceptions and reasoning errors
 
-| Ngộ nhận | Vì sao sai | Hướng suy luận tốt hơn |
+| Misconception | Why it is wrong | Better reasoning |
 |---|---|---|
-| “Static analysis nghĩa là chạy chương trình không có input” | Nó phân tích code/model; tool tự chạy nhưng không chạy mọi path của target | Nêu đối tượng phân tích và assumptions |
-| “Analyzer báo lỗi là chắc chắn lỗi thật” | Xấp xỉ có thể tạo FP | Kiểm path/reachability và contract |
-| “Không có warning là an toàn” | Có FN, missing rules và excluded code | Ghi scope và bổ sung tests/review |
-| “Sound nghĩa mọi thứ đều đúng” | Sound chỉ với property/model/assumptions | Nêu property cụ thể |
-| “False positive nghĩa công cụ vô dụng” | Có thể do thiếu context/model | Triage, refine và suppression hẹp |
-| “False negative nghĩa test đã chứng minh sai” | Static và dynamic có phạm vi khác | Tìm đường chưa được phân tích |
-| “Precision = số warning ít” | Cần TP/FP ground truth | Đo trên tập đã triage |
-| “Recall có thể tính từ toàn code chưa biết lỗi” | FN thật chưa biết để đếm | Dùng benchmark có ground truth và ghi giới hạn |
-| “Hai tools cùng báo = hai chứng cứ độc lập” | Có thể dùng cùng engine/rules | Xem nguồn/mô hình |
-| “Nhiều tests pass = chắc chắn đúng” | Cùng oracle/fixture sai vẫn pass | Kiểm đặc tả và độc lập |
-| “100% line coverage = 100% correctness” | Coverage đo dòng chạy, không kiểm assertions | Kết hợp properties/mutation/review |
-| “Type annotations Python tự validate runtime” | Hints thường không enforce | Parse/validate boundary |
-| “TypeScript `as T` chuyển data thành T” | Assertion không đổi runtime object | Runtime schema validator |
-| “`int` nghĩa số dương” | Kiểu không có refinement >0 | Checked constructor/validation |
-| “`list[int]` luôn có phần tử” | Danh sách có thể rỗng | Length check/refinement |
-| “Có kiểu Order thì caller có quyền” | Type không chứa auth policy | Authorization tests |
-| “Một status union ngăn state bị đảo” | Giá trị hợp lệ khác transition hợp lệ | State machine/version check |
-| “Taint = mọi input từ user là nguy hiểm” | Untrusted là nguồn cần kiểm | Validate/encode/parameterize theo sink |
-| “HTML escape dùng được cho SQL” | Context và syntax khác nhau | Dùng đúng API cho từng sink |
-| “Parameterized query tự ngăn lộ data tenant khác” | Nó bảo vệ query syntax, không auth | Check actor/resource rights |
-| “SCA advisory luôn chứng minh exploitability” | Reachability/context có thể khác | Risk triage + patch policy |
-| “Một lint pass chứng minh security” | Lint thường không kiểm sâu business/trust | SAST/review/tests đúng lớp |
-| “DAST không cần quyền vì chỉ là test” | Có thể tác động service thật | Scope và sandbox |
-| “Sanitizer pass đồng nghĩa không còn UAF” | Chỉ những paths và lỗi được instrument | Fuzz/stress/static ownership review |
-| “Fuzzer không thấy crash nghĩa parser đúng mọi input” | Corpus/oracle/budget hữu hạn | Properties, proofs và thêm coverage |
-| “Unit test DB fake chứng minh transaction DB” | Fake không biểu diễn isolation/crash | Integration/concurrency tests thật |
-| “Timeout = thao tác chưa commit” | Response có thể mất sau commit | Idempotency/reconciliation |
-| “At-least-once bảo đảm effect đúng một lần” | Broker có thể redeliver | Business dedup/transaction |
-| “Có atomic counter là toàn bộ workflow đúng” | Multi-field invariants và DB/network khác | Review scope đồng bộ |
-| “Một lần concurrency test pass nghĩa hết race” | Scheduling hữu hạn | Invariants + stress/static/review |
-| “Big-O bảo đảm p99 tốt” | Constants/I/O/network ảnh hưởng | Benchmark/observability |
-| “Profile ở laptop áp dụng mọi production” | Workload/hardware khác | Đo theo env |
-| “Cứ chèn cast là hết type bug” | Cast có thể che assumption sai | Sửa validation/contract |
-| “Suppress xong nghĩa bug đã sửa” | Finding vẫn có thể là rủi ro | Scoped reason và owner |
-| “Baseline cũ thì không cần rà” | Nợ rủi ro vẫn tồn tại | Ưu tiên theo severity |
-| “CI xanh = project không bug” | CI kiểm những jobs được bật | Kiểm scan scope + báo giới hạn |
-| “Generated code không cần bất kỳ kiểm tra nào” | Có thể chứa lỗi/rủi ro dependency | Policy rõ nguồn code và cách scan |
-| “Một proof trên mô hình chứng minh runtime mọi môi trường” | Assumptions/model có thể lệch | Validate model và integration |
-| “Log không có lỗi nghĩa lỗi chưa từng xảy ra” | Sampling/instrumentation có thể thiếu | Observability coverage |
-| “Cảnh báo severity cao phải sửa bằng mọi giá, không cần xác minh” | Có thể FP, nhưng trì hoãn cũng có rủi ro | Triage nhanh theo impact/reachability |
-| “Sửa test expected cho pass là đã sửa code” | Có thể hợp thức hóa regression | Đối chiếu spec trước |
-| “Type coverage và test coverage là một” | Hai khái niệm đo khác nhau | Kết hợp thay vì thay thế |
-| “Review thủ công không cần vì có static tools” | Tool có blind spots/domain gaps | Review failure model/assumptions |
-| “Security chỉ là SAST trên source” | Còn deps, runtime, auth, config, human processes | Defense in depth |
-| “Càng nhiều metrics càng chắc nguyên nhân” | Correlation không tự là causation | Tạo giả thuyết và kiểm phân biệt |
-| “Không có bằng chứng lỗi = bằng chứng không có lỗi” | Absence of evidence khác evidence of absence | Nêu mức quan sát và phạm vi |
+| "Static analysis means running the program with no inputs" | It analyzes code/models; the tool runs, not all target paths | State what is analyzed and tool assumptions |
+| "Analyzer warnings are guaranteed real bugs" | Approximations cause false positives | Inspect path reachability and contracts |
+| "Zero warnings means completely safe" | False negatives, missing rules, excluded paths exist | State scan scope and add tests/reviews |
+| "Sound means everything is right" | Soundness holds only per property, model, and assumptions | Name the exact property |
+| "False positives mean the tool is useless" | Often stem from missing context/models | Triage, refine models, suppress narrowly |
+| "False negatives mean tests disproved the tool" | Static and dynamic tools cover different scopes | Inspect unanalyzed paths |
+| "Precision = few warnings" | Requires verified TP/FP ground truth | Measure on triaged samples |
+| "Recall can be computed over unknown bugs in whole repos" | Unknown false negatives cannot be counted | Use ground-truth benchmarks and note limits |
+| "Two tools flagging the same thing = two independent proofs" | They may share the same engine or ruleset | Check underlying models/sources |
+| "Many passing tests = guaranteed right" | Shared wrong oracles or fixtures still pass | Verify specs and independence |
+| "100% line coverage = 100% correctness" | Measures execution, not assertion strength | Add properties, mutation testing, reviews |
+| "Python type hints validate at runtime" | Hints usually are not enforced at runtime | Parse and validate at boundaries |
+| "TypeScript `as T` converts data into T" | Assertions leave runtime objects untouched | Use runtime schema validators |
+| "`int` means positive number" | Bare `int` lacks `> 0` refinement | Enforce via checked constructors/validation |
+| "`list[int]` is always non-empty" | Lists can be empty | Check lengths or refine types |
+| "Having an `Order` type means caller has access" | Types carry no authorization policy | Write authorization tests |
+| "A status union blocks invalid state transitions" | Valid values differ from valid transitions | Enforce state machines / versions |
+| "Taint = all user input is malicious" | Untrusted simply means requiring checks | Validate/encode/parameterize per sink |
+| "HTML escaping protects SQL queries" | Contexts and syntaxes differ | Use sink-specific APIs |
+| "Parameterized queries stop cross-tenant leaks" | Protects query syntax, not access rights | Verify actor/resource permissions |
+| "SCA advisories prove exploitability" | Reachability and context may differ | Triage risk + enforce patch policies |
+| "Passing lint proves security" | Linters miss deep business/trust logic | Use SAST, reviews, layered tests |
+| "DAST needs no permission since it's just testing" | Can impact live services | Respect scope and sandboxes |
+| "Clean sanitizer runs prove zero UAFs" | Covers only instrumented executed paths | Pair fuzzing, stress tests, ownership reviews |
+| "Fuzzing without crashes proves parser handles all inputs" | Corpus, oracle, and budget are finite | Add properties, proofs, coverage checks |
+| "Fake DB unit tests prove DB transactions" | Fakes lack isolation and crash recovery | Run real integration/concurrency tests |
+| "Timeout = operation did not commit" | Responses drop after server commit | Use idempotency and reconciliation |
+| "At-least-once guarantees once-only effects" | Brokers redeliver on lost ACKs | Add business deduplication/transactions |
+| "Atomic counters protect whole workflows" | Multi-field invariants and DB/network differ | Review full synchronization scope |
+| "One clean concurrency test means zero races" | Explores finite schedules | Enforce invariants + stress/static reviews |
+| "Big-O guarantees good p99" | Constants, I/O, and networks dominate live latency | Benchmark and observe |
+| "Laptop profiles apply to production" | Workloads and hardware differ | Measure in representative environments |
+| "Inserting casts fixes type bugs" | Casts mask broken assumptions | Fix validation and contracts |
+| "Suppressing a warning fixes the bug" | Underlying risk may persist | Document scoped reasons and owners |
+| "Old baselines never need revisiting" | Legacy risk debt remains | Prioritize fixes by severity |
+| "Green CI = bug-free repo" | CI checks only enabled jobs | Audit scan scope and report bounds |
+| "Generated code needs zero checks" | Can harbor bugs or dependency risks | Define clear provenance and scan policies |
+| "A model proof guarantees all runtime environments" | Models diverge from real runtimes | Validate assumptions and integration |
+| "No error logs means errors never happened" | Sampling or missing instrumentation hides errors | Audit observability coverage |
+| "High-severity alerts must be fixed blindly without verifying" | May be FPs, though delay carries risk | Triage promptly by impact and reachability |
+| "Editing test expectations to pass fixes code" | Can institutionalize regressions | Check specifications first |
+| "Type coverage and test coverage are the same" | Measure completely different dimensions | Combine rather than substitute |
+| "Static tools make manual reviews obsolete" | Tools miss domain semantics and design flaws | Review failure models and assumptions |
+| "Security equals SAST on source code" | Dependencies, runtime, auth, configs, people all matter | Practice defense in depth |
+| "More metrics prove causation" | Correlation never proves causation | Form hypotheses and run discriminating tests |
+| "No evidence of bugs = evidence of no bugs" | Absence of evidence ≠ evidence of absence | State observation levels and scopes |
 
-## 23. Bài luyện tập có lời giải định hướng
+## 23. Practice exercises with guided solutions
 
-Các bài tập dùng tình huống tĩnh/động và bằng chứng. Trước khi đọc hướng giải, hãy tự xác định **claim, phạm vi, giả định, đường đi lỗi, phương pháp kiểm và giới hạn kết luận**. Không cần chạy công cụ trên hệ không được cấp quyền.
+These scenarios exercise static/dynamic evidence integration. Before reading solutions, identify **claim, scope, assumptions, faulty path, verification method, and conclusion limits**. Never run tools against unauthorized systems.
 
-### Bài 1 — Static hay dynamic?
+### Exercise 1 — Static or dynamic?
 
-Một công cụ quét AST và báo một nhánh không bao giờ gán giá trị cho biến trước khi return. Một test runner gọi hàm với score=10 và nhận exception.
+A tool scans the AST and flags a branch that never assigns a variable before returning. A test runner calls the function with `score=10` and catches an exception.
 
-**Yêu cầu:** Phân loại hai nguồn bằng chứng.
+**Task:** Classify both evidence sources.
 
-**Hướng giải:** Quét AST/flow là **static analysis**, suy đường có thể chưa gán. Test runner là **dynamic execution**, quan sát exception trên input cụ thể. Cùng hỗ trợ một giả thuyết nhưng không chứng minh mọi đường code đã được kiểm.
+**Guided solution:** AST/flow scanning is **static analysis**, deducing an uninitialized path. The test runner is **dynamic execution**, observing a crash on one concrete input. Both support one defect hypothesis yet neither proves every path in the program was checked.
 
-### Bài 2 — Warning không đồng nghĩa bug chắc chắn
+### Exercise 2 — A warning is not a guaranteed bug
 
-Tool báo possible null dereference, nhưng developer nói repository luôn trả object.
+A tool warns of a possible null dereference, yet the developer insists the repository always returns an object.
 
-**Yêu cầu:** Cần kiểm gì trước khi đóng finding?
+**Task:** What must be checked before closing the finding?
 
-**Hướng giải:** Đọc contract thật và các implementation của repository, kiểm đường missing ID, cache/DB failure, caller và annotation. Nếu return type/logic thật bảo đảm non-null trong mọi path được gọi, ghi evidence và chỉnh model/typing. Một câu khẳng định miệng không đủ để suppress.
+**Guided solution:** Inspect the repository contract and all implementations, checking missing-ID paths, cache/DB errors, callers, and annotations. If real logic/types guarantee non-null across all invoked paths, document the evidence and update the model/typing. Verbal assurance alone cannot justify suppression.
 
-### Bài 3 — Không có finding
+### Exercise 3 — Zero findings
 
-Một dự án chạy type checker và không có warning. Nhiều API endpoints nhận JSON từ bên ngoài.
+A project runs a type checker with zero warnings. Several API endpoints accept external JSON.
 
-**Yêu cầu:** Có thể kết luận input runtime luôn đúng schema không?
+**Task:** Can we conclude runtime inputs always conform to schema?
 
-**Hướng giải:** Không. Type annotations/checker thường không validate raw JSON từ network. Cần runtime schema validation ở boundary, tests malformed inputs và kiểm typed coverage/Any/excluded paths.
+**Guided solution:** No. Type annotations/checkers rarely validate raw network JSON at runtime. Add boundary schema validation, malformed-input tests, and inspect typed coverage, `Any` usage, and excluded paths.
 
-### Bài 4 — CFG và definite assignment
+### Exercise 4 — CFG and definite assignment
 
 ~~~python
 def label(x: int) -> str:
@@ -2091,391 +2091,391 @@ def label(x: int) -> str:
     return result
 ~~~
 
-**Yêu cầu:** Chỉ ra path lỗi và cách sửa theo contract.
+**Task:** Identify the failing path and fix per contract.
 
-**Hướng giải:** Khi x <= 0, `result` chưa được gán trước return. Nếu contract cho phép mọi int, thêm nhánh return cho nonpositive hoặc raise được định nghĩa; không chỉ chạy test x=3.
+**Guided solution:** When `x <= 0`, `result` is unassigned before `return`. If the contract permits all ints, return a value or raise a defined error for non-positive cases rather than merely running a test at `x=3`.
 
-### Bài 5 — Join point
+### Exercise 5 — Join points
 
-Nhánh A chứng minh x>=1, nhánh B chứng minh x>=0; hai nhánh hội tụ.
+Branch A proves `x>=1`; Branch B proves `x>=0`; both merge.
 
-**Yêu cầu:** Một interval analysis đơn giản có thể giữ fact chung nào?
+**Task:** What shared fact can simple interval analysis preserve?
 
-**Hướng giải:** Có thể kết luận x>=0 tại join (nếu không có biến đổi khác), nhưng không thể kết luận x>=1 trên mọi path. Mất thông tin khi merge làm một số tool cảnh báo rộng hơn.
+**Guided solution:** It can retain `x>=0` at the join (barring other mutations), yet cannot guarantee `x>=1` across all paths. Precision loss at merges explains why tools sometimes emit conservative warnings.
 
-### Bài 6 — Over-approximation
+### Exercise 6 — Over-approximation
 
-Chương trình thật chỉ cho x∈{1,3,5}, analyzer lưu interval [1,5] và báo lỗi với x=4.
+Real execution only produces `x ∈ {1, 3, 5}`; an analyzer stores interval `[1, 5]` and warns on `x=4`.
 
-**Yêu cầu:** Đây có thể là loại cảnh báo nào?
+**Task:** What kind of alert might this be?
 
-**Hướng giải:** Có thể là **false positive** do over-approximation chứa trạng thái không thực. Phải kiểm path và assumptions; không phải mọi warning từ interval đều giả. Over-approximation đổi precision để bao phủ hành vi theo mô hình.
+**Guided solution:** Likely a **false positive** due to over-approximation introducing unreal states. Still inspect the path and assumptions; interval warnings are not automatically false. Over-approximation trades precision for model soundness.
 
-### Bài 7 — Soundness
+### Exercise 7 — Soundness
 
-Một tool sound về nullability trên một tập con ngôn ngữ đã chỉ định.
+A tool is sound for nullability over a specified language subset.
 
-**Yêu cầu:** Có chứng minh hệ thống không có SQL injection và race không?
+**Task:** Does that prove the system lacks SQL injection and data races?
 
-**Hướng giải:** Không. Soundness chỉ theo **property, mô hình và assumptions**; SQL injection, authorization, concurrency và native code ngoài phạm vi cần phân tích/kiểm khác.
+**Guided solution:** No. Soundness holds strictly for the **stated property, model, and assumptions**; SQL injection, authorization, concurrency, and native extensions fall outside scope and need dedicated checks.
 
-### Bài 8 — Precision và recall
+### Exercise 8 — Precision and recall
 
-Trên benchmark có ground truth, tool báo 12 lỗi thật, 3 báo giả và bỏ sót 8 lỗi thật.
+On a ground-truth benchmark, a tool flags 12 true bugs, raises 3 false alarms, and misses 8 real bugs.
 
-**Yêu cầu:** Tính precision và recall.
+**Task:** Calculate precision and recall.
 
-**Hướng giải:** TP=12, FP=3, FN=8; precision=12/(12+3)=80%; recall=12/(12+8)=60%. Không suy hai tỷ lệ này là năng lực tuyệt đối của tool trên mọi codebase/production.
+**Guided solution:** TP=12, FP=3, FN=8; precision = 12/(12+3) = 80%; recall = 12/(12+8) = 60%. Do not treat these rates as universal capabilities across all codebases or live production.
 
-### Bài 9 — False positive tốn chi phí
+### Exercise 9 — Costly false positives
 
-Một rule báo hàng trăm cảnh báo không reachable do framework validator mà analyzer không nhận diện.
+A rule emits hundreds of unreachable warnings because the analyzer misses a custom framework validator.
 
-**Yêu cầu:** Cách xử lý tốt hơn tắt rule toàn dự án?
+**Task:** What is better than disabling the rule repo-wide?
 
-**Hướng giải:** Xác minh validator thật, xem có đường bypass, thêm source/sanitizer model hoặc annotation, dùng suppression hẹp kèm evidence/owner. Giữ rule cho nơi thật thiếu guard.
+**Guided solution:** Audit the real validator for bypasses, add custom source/sanitizer models or annotations, and use narrow documented suppressions with owners—keeping the rule active where guards are genuinely absent.
 
-### Bài 10 — False negative có thể xuất hiện ở đâu?
+### Exercise 10 — Where false negatives hide
 
-SAST không phân tích các hàm gọi qua reflection/FFI, nhưng build được báo “0 findings”.
+SAST skips reflection/FFI calls, yet the build reports "0 findings."
 
-**Yêu cầu:** Viết kết luận trung thực.
+**Task:** Write an honest summary.
 
-**Hướng giải:** “Không phát hiện finding thuộc ruleset X trong phần mã được scan theo cấu hình Y; reflection/FFI không được phân tích đầy đủ.” Bổ sung tests/review ở boundary bị bỏ sót, không nói toàn sản phẩm không có lỗi.
+**Guided solution:** "No findings reported under ruleset X within scanned code under config Y; reflection/FFI paths were not fully analyzed." Supplement with tests and reviews at omitted boundaries rather than declaring zero defects.
 
-### Bài 11 — Type hint Python
+### Exercise 11 — Python type hints
 
 ~~~python
 def double(value: int) -> int:
     return value * 2
 ~~~
 
-**Yêu cầu:** Vì sao `double("a")` có thể chạy mà một type checker vẫn phản đối?
+**Task:** Why can `double("a")` run even though a type checker rejects it?
 
-**Hướng giải:** Annotations không tự kiểm runtime; Python cho phép nhân chuỗi với int. Type checker nhìn thấy typed call truyền str trái contract int và có thể cảnh báo. Muốn runtime từ chối, thêm validation hoặc cấu trúc API phù hợp.
+**Guided solution:** Annotations are not runtime checks; Python permits multiplying strings by ints. The checker sees a typed call passing `str` against `int` and warns. To reject at runtime, add validation or restructure the API.
 
-### Bài 12 — Optional narrowing
+### Exercise 12 — Optional narrowing
 
-Một hàm trả `Task | None`, caller dùng `task.title` ngay.
+A function returns `Task | None`, and the caller immediately reads `task.title`.
 
-**Yêu cầu:** Viết điều kiện cần bổ sung và loại kiểm chứng.
+**Task:** Write the missing check and supporting verification.
 
-**Hướng giải:** `if task is None: raise LookupError(...)` hoặc nhánh trả result rõ theo spec, rồi mới đọc title. Type checker có thể narrow, unit test với fake repo trả None xác nhận error behavior; integration test kiểm DB thật theo yêu cầu.
+**Guided solution:** `if task is None: raise LookupError(...)` or return an explicit spec-compliant result before reading `.title`. Checkers narrow the type; unit tests with a fake repo returning `None` verify error handling; integration tests verify real DB behavior.
 
-### Bài 13 — Type assertion TypeScript
+### Exercise 13 — TypeScript type assertions
 
 ~~~typescript
 const data = JSON.parse(text) as { quantity: number };
 ~~~
 
-**Yêu cầu:** Có bảo đảm quantity là số dương không?
+**Task:** Does this guarantee `quantity` is a positive number?
 
-**Hướng giải:** Không. Type assertion không validate runtime. Dùng `unknown` và kiểm object, `typeof quantity === "number"`, integer/range và schema của toàn request, sau đó kiểm quyền/DB riêng.
+**Guided solution:** No. Type assertions skip runtime checks. Parse as `unknown`, verify object structure, `typeof quantity === "number"`, integer/range constraints, and full schema, then verify permissions and DB state separately.
 
-### Bài 14 — Any và unknown
+### Exercise 14 — `any` vs. `unknown`
 
-Một API wrapper trả `any` và caller đọc `response.user.address.postcode` không kiểm.
+An API wrapper returns `any`, and callers access `response.user.address.postcode` unguarded.
 
-**Yêu cầu:** Cải tiến hợp đồng.
+**Task:** Improve the contract.
 
-**Hướng giải:** Dùng `unknown` tại trust boundary, validate runtime schema hoặc converter rồi trả type chính xác; test khi field thiếu, null hoặc kiểu sai. Thay bằng type alias nhưng vẫn cast raw không giải quyết vấn đề.
+**Guided solution:** Return `unknown` at the trust boundary, run runtime schema validation or converters, then return strongly typed objects; test missing fields, nulls, and wrong types. Aliasing raw types with `as` fails to solve the risk.
 
-### Bài 15 — Type-correct nhưng logic sai
+### Exercise 15 — Type-correct yet logically wrong
 
 ~~~python
 def total(price: int, quantity: int) -> int:
     return price - quantity
 ~~~
 
-**Yêu cầu:** Vì sao checker không báo và bằng chứng nào phù hợp?
+**Task:** Why is the checker silent, and which evidence catches it?
 
-**Hướng giải:** Phép trừ hợp lệ trên ints; cần spec “total=price*quantity”, unit tests/property tests với nhiều cases, review currency/rounding. Type checker chỉ bảo vệ một lớp quan hệ kiểu.
+**Guided solution:** Subtraction is valid on ints; use specs (`total = price * quantity`), unit/property tests across diverse pairs, and currency/rounding reviews. Type checkers verify only type compatibility.
 
-### Bài 16 — Taint và SQL
+### Exercise 16 — Taint and SQL
 
-Một HTTP query parameter được đưa vào câu SQL bằng cách nối chuỗi trực tiếp.
+An HTTP query parameter is concatenated directly into a SQL string.
 
-**Yêu cầu:** Static tool có thể báo gì? Cách sửa gốc ra sao?
+**Task:** What can static tools report, and what is the real fix?
 
-**Hướng giải:** SAST có thể báo source→SQL sink khi input được gắn trực tiếp vào cú pháp query. Sử dụng **parameterized queries**, validate miền và kiểm authorization. Unit/integration tests phải xác nhận query behavior; không coi HTML escaping là cách bảo vệ SQL.
+**Guided solution:** SAST flags a source→SQL sink taint path into query syntax. Use **parameterized queries**, validate domains, and enforce authorization. Unit/integration tests must verify query behavior; HTML escaping does not protect SQL.
 
-### Bài 17 — SQL syntax khác authorization
+### Exercise 17 — SQL syntax differs from authorization
 
-Developer đã parameterize mọi câu truy vấn, nhưng API cho phép client truyền `owner_id` bất kỳ để đọc task.
+A developer parameterized every query, yet the API lets clients supply any `owner_id` to read tasks.
 
-**Yêu cầu:** Hệ có thể sai ở đâu?
+**Task:** Where can the system still be broken?
 
-**Hướng giải:** Query syntax có thể an toàn nhưng **kiểm quyền** còn sai: caller có thể đọc resource không thuộc mình nếu backend không xác nhận actor/owner. Cần auth policy, authorization checks ở service và integration tests với hai users/tenants.
+**Guided solution:** Query syntax is safe, yet **authorization** is broken: callers read others' resources unless the backend verifies actor ownership. Enforce auth policies in services and write cross-user/cross-tenant integration tests.
 
-### Bài 18 — SAST và SCA
+### Exercise 18 — SAST vs. SCA
 
-Một tool báo code dùng hàm nguy hiểm theo luồng input; tool khác báo một dependency version nằm trong advisory.
+One tool flags a dangerous function reachable from input; another flags a dependency version listed in an advisory.
 
-**Yêu cầu:** Phân biệt hai báo cáo và cách triage.
+**Task:** Distinguish both reports and how to triage.
 
-**Hướng giải:** Báo code/source-to-sink là SAST; dependency advisory là SCA. Cần xác minh source reachability/context và phụ thuộc/version/exposure, rồi áp policy vá. Không kết luận cả hai đồng nghĩa đã có đường exploit trong app.
+**Guided solution:** Source-to-sink code flow is SAST; dependency advisory is SCA. Verify source reachability/context alongside dependency version/exposure, then apply patch policies. Neither report automatically proves active exploitability on its own.
 
-### Bài 19 — Static và dynamic security tests
+### Exercise 19 — Static vs. dynamic security checks
 
-Một team có SAST pass nhưng integration tests cho API lại thấy user A đọc được order của user B.
+SAST passes, yet API integration tests reveal User A can read User B's orders.
 
-**Yêu cầu:** Nên tin nguồn nào?
+**Task:** Which source should be trusted?
 
-**Hướng giải:** Hành vi runtime được quan sát là evidence mạnh cho **vi phạm quyền trong ca test**, cần điều tra ngay. SAST pass không phủ định vì rule có thể thiếu business authorization model; sửa policy/code và bổ sung regression test.
+**Guided solution:** Observed runtime behavior is strong evidence of an **authorization breach in the tested flow**—investigate immediately. Passing SAST cannot override it, as rulesets rarely model business authorization; fix code/policies and add regression tests.
 
-### Bài 20 — Test coverage
+### Exercise 20 — Test coverage
 
-Suite có 100% line coverage nhưng không assert kết quả hàm tính tiền.
+A suite achieves 100% line coverage without asserting pricing function outputs.
 
-**Yêu cầu:** Coverage chứng minh gì?
+**Task:** What does coverage prove?
 
-**Hướng giải:** Chứng minh những dòng được đo đã chạy theo công cụ; không chứng minh kết quả đúng. Cần assertions bám spec, boundary/property tests và có thể mutation testing để kiểm test có bắt thay đổi sai.
+**Guided solution:** Only that measured lines ran per the coverage tool—not that outputs are right. Add spec-grounded assertions, boundary/property tests, and mutation testing to confirm tests catch wrong behavior.
 
-### Bài 21 — Mutation testing
+### Exercise 21 — Mutation testing
 
-Một mutation đổi phép nhân thành phép cộng trong hàm tổng tiền nhưng tests vẫn pass.
+A mutant changes multiplication to addition in a total-price function, yet tests still pass.
 
-**Yêu cầu:** Tín hiệu điều gì?
+**Task:** What does this signal?
 
-**Hướng giải:** Assertions/cases có thể không đủ phân biệt hành vi. Thêm test với p,q sao cho p*q khác p+q, ví dụ p=10,q=3. Không suy mọi mutation sống sót đều là bug thật vì có equivalent mutants.
+**Guided solution:** Assertions/cases fail to distinguish the behaviors. Add inputs where `p * q != p + q`, e.g. `p=10, q=3`. Note that not every surviving mutant signals a test gap, since equivalent mutants exist.
 
-### Bài 22 — Độc lập nguồn bằng chứng
+### Exercise 22 — Independence of evidence
 
-Hai static tools cùng dùng một rule engine và đều báo một finding. Ba tests đều dùng một mock repository luôn trả object.
+Two static tools sharing one rule engine both emit a finding. Three unit tests sharing one mock repository all return an object and pass.
 
-**Yêu cầu:** Có thể cộng thành năm bằng chứng độc lập không?
+**Task:** Do these count as five independent pieces of evidence?
 
-**Hướng giải:** Không. Hai tools có cùng assumption/source; ba tests có chung mock. Cần xem contract thật, integration behavior và missing case, không đếm số lần một giả định được lặp lại.
+**Guided solution:** No. Both tools share assumptions/engines; all three tests share the same mock. Inspect real contracts, integration behavior, and missing scenarios rather than counting repeated assumptions.
 
-### Bài 23 — Timeout chưa rõ trạng thái
+### Exercise 23 — Timeout with unknown outcome
 
-Client gọi payment API, timeout sau 3 giây; log service ghi “connection reset”.
+Client calls payment API and times out after 3 seconds; logs show `"connection reset"`.
 
-**Yêu cầu:** Có chắc payment chưa xử lý không? Cần chứng cứ nào?
+**Task:** Is it certain the payment did not process? What evidence is needed?
 
-**Hướng giải:** Không. Provider có thể đã commit rồi response mất. Cần stable idempotency key, status query/reconciliation, provider contract và log/DB theo business operation; timeout riêng không cho kết luận commit state.
+**Guided solution:** No. The provider may have committed before the response dropped. Require stable idempotency keys, status reconciliation lookups, provider contracts, and business-keyed DB/log records; timeout alone cannot establish commit state.
 
-### Bài 24 — Lost update DB
+### Exercise 24 — DB lost update
 
-Hai worker cùng đọc stock=5 rồi mỗi worker giữ 4; cuối cùng stock=1.
+Two workers read `stock=5` and each reserves 4; final stock is 1.
 
-**Yêu cầu:** Vì sao static type checking pass không giúp? Đề xuất kiểm chứng.
+**Task:** Why did passing static type checks not prevent this? Propose verification.
 
-**Hướng giải:** Sai là **transaction/concurrency invariant**, không phải kiểu. Dùng atomic conditional DB update, unique reservation key/transaction, rồi concurrency tests/fault injection và assert số reservation/tồn kho thật.
+**Guided solution:** The flaw is a **transaction/concurrency invariant**, not types. Use atomic conditional DB updates, unique reservation keys/transactions, then run concurrency/fault-injection tests asserting real reservation counts and stock.
 
-### Bài 25 — Event cũ ghi đè state
+### Exercise 25 — Stale event overwrites state
 
-Order hiện version 3/CANCELLED, consumer nhận event version 2/CONFIRMED.
+Order is version 3 / `CANCELLED`; consumer receives version 2 / `CONFIRMED`.
 
-**Yêu cầu:** Union type `Status` có bảo vệ không?
+**Task:** Does a union type `Status` prevent this?
 
-**Hướng giải:** Không, cả hai là giá trị status hợp lệ. Cần **version/state-machine checks**, out-of-order replay tests và quy tắc xử lý gap. Type checker bảo vệ tập giá trị, không bảo vệ thứ tự cập nhật.
+**Guided solution:** No; both are valid `Status` members. Enforce **version/state-machine checks**, out-of-order replay tests, and gap policies. Type checkers validate value sets, not update ordering.
 
-### Bài 26 — Fuzzing và sanitizer
+### Exercise 26 — Fuzzing and sanitizers
 
-Một parser được fuzz 1.000 input, không crash; static analyzer vẫn cảnh báo OOB ở nhánh hiếm.
+A parser survives 1,000 fuzzed inputs without crashing; a static analyzer still warns of an OOB access on a rare branch.
 
-**Yêu cầu:** Cần làm gì thay vì tự dismiss warning?
+**Task:** What should be done instead of dismissing the warning?
 
-**Hướng giải:** Kiểm đường branch/constraints, tạo corpus/input để thử reachability, review bounds, chạy sanitizer trên build phù hợp và kiểm tool assumptions. Không crash với 1.000 input là dữ liệu hạn chế, không bác được mọi đường lỗi.
+**Guided solution:** Trace branch conditions, build inputs targeting reachability, audit bounds, run sanitizers on suitable builds, and verify tool assumptions. Surviving 1,000 inputs is limited coverage, not disproof of all bug paths.
 
-### Bài 27 — Proof theo giả định
+### Exercise 27 — Proofs under assumptions
 
-Một chứng minh binary search đúng khi mảng được sắp tăng, nhưng caller đưa mảng chưa sort.
+A binary search proof guarantees correctness on sorted arrays, yet a caller passes an unsorted array.
 
-**Yêu cầu:** Có phải proof vô dụng không?
+**Task:** Was the proof useless?
 
-**Hướng giải:** Proof vẫn đúng **theo precondition** nhưng không áp dụng cho runtime call vi phạm giả định. Cần validate hoặc bảo đảm sortedness ở boundary/caller; test và design type có thể bảo vệ việc sử dụng.
+**Guided solution:** The proof remains valid **under its precondition**, yet does not apply when runtime calls break that assumption. Validate or enforce sortedness at boundaries/callers, reinforced by tests and types.
 
-### Bài 28 — CI xanh giả
+### Exercise 28 — False green CI
 
-CI chạy lệnh type checker nhưng cấu hình exclude toàn bộ thư mục API mới. Dashboard hiển thị pass.
+CI runs a type checker whose config excludes the entire new API directory. Dashboard shows pass.
 
-**Yêu cầu:** Viết lại kết luận và cách cải tiến.
+**Task:** Rewrite the conclusion and propose fixes.
 
-**Hướng giải:** Chỉ có bằng chứng những file thực được quét đạt theo config. Cần kiểm include/exclude, artifacts, exit status và ruleset; bổ sung API vào scope và regression checks. Không gọi toàn bộ repo đã typechecked.
+**Guided solution:** Only scanned files passed under that config. Audit includes/excludes, artifacts, exit codes, and rulesets; bring the API directory into scope with regression checks instead of claiming repo-wide type safety.
 
-### Bài 29 — Kết hợp hiệu năng và đúng đắn
+### Exercise 29 — Combining performance and correctness
 
-Một thuật toán đúng và type-safe mất 30 giây cho mỗi request khi n lớn, khiến queue tăng liên tục.
+A type-safe, accurate algorithm takes 30 seconds per request on large `n`, growing queues steadily.
 
-**Yêu cầu:** Cần nguồn bằng chứng nào và cách kết luận?
+**Task:** Which evidence sources and conclusions apply?
 
-**Hướng giải:** Phân tích độ phức tạp, profiling, load tests, p95/p99, queue lag và resource use; kiểm inputs/workload đại diện. Static type safety không chứng minh latency SLO. Tối ưu phải giữ correctness tests và constraints.
+**Guided solution:** Complexity analysis, profiling, load tests, p95/p99, queue lag, and resource metrics on representative workloads. Static type safety never guarantees latency SLOs. Optimizations must preserve correctness tests and constraints.
 
-### Bài 30 — Bài tổng hợp nhiều nguồn bằng chứng
+### Exercise 30 — Synthesis across multiple evidence sources
 
-Một dịch vụ đọc đơn hàng có các dấu hiệu: type checker pass; SAST báo possible null; unit tests 100% line coverage; integration test thỉnh thoảng thấy not-found request gây 500; production có timeout và một vài đơn bị xử lý hai lần khi retry.
+An order-reading service shows: type checker passes; SAST flags possible null; unit tests have 100% line coverage; integration tests occasionally hit HTTP 500 on not-found requests; production shows timeouts and rare duplicate orders on retry.
 
-**Yêu cầu:** Lập kế hoạch điều tra/sửa có ít nhất mười bước, phân biệt điều đã biết và còn nghi vấn.
+**Task:** Outline an investigation/fix plan of at least ten steps, separating known facts from open questions.
 
-**Hướng giải:** (1) Viết claims riêng: null handling, HTTP error contract, retry idempotency, transaction; (2) kiểm SAST path và repo return type; (3) tái hiện missing ID với fake/integration; (4) sửa guard theo not-found spec; (5) thêm regression tests thiếu ID; (6) xác nhận boundary JSON validation và authorization; (7) kiểm idempotency key/business unique constraint khi retry; (8) kiểm DB transaction/inbox/outbox nếu có message; (9) giả lập timeout sau commit và redelivery; (10) kiểm test assertions chứ không chỉ line coverage; (11) chạy lại type/SAST/unit/integration theo môi trường được phép; (12) đối soát số đơn/business effects; (13) theo dõi logs/metrics sau triển khai; (14) báo cáo rõ commit, config và những rủi ro chưa được xác minh. **Không kết luận “type checker pass nên null impossible” hay “integration test flaky nên bỏ qua”**; mỗi hiện tượng cần giả thuyết và bằng chứng đúng mức.
+**Guided solution:** (1) Split separate claims: null handling, HTTP error contract, retry idempotency, transactions; (2) inspect SAST trace and repo return type; (3) reproduce missing ID with fakes/integration; (4) add explicit not-found guard per spec; (5) add missing-ID regression tests; (6) check JSON boundary validation and authorization; (7) audit idempotency keys/DB uniqueness on retries; (8) inspect DB transactions and inbox/outbox if messaging exists; (9) simulate post-commit timeouts and redeliveries; (10) audit test assertions beyond line coverage; (11) rerun type/SAST/unit/integration suites in authorized environments; (12) reconcile order counts/business effects; (13) monitor post-deploy logs/metrics; (14) report commit, configs, and remaining unverified risks. **Never conclude "typecheck passed so null is impossible" or "integration test is flaky so ignore it"**; each symptom needs matching hypotheses and evidence.
 
-## 24. Tổng kết và checklist kết hợp nhiều nguồn bằng chứng
+## 24. Summary and checklists for combining multiple evidence sources
 
-### 24.1. Sơ đồ tổng hợp
+### 24.1. Synthesis diagram
 
 ~~~text
-                    CLAIM CẦN XÁC MINH
-                    (Phần mềm phải đúng gì?)
+                   CLAIM TO VERIFY
+               (What must software guarantee?)
                               |
                               v
-                    ĐẶC TẢ / INVARIANT
-                 (Đầu vào, trạng thái, quyền)
+                 SPECIFICATION / INVARIANT
+                (Inputs, states, permissions)
                               |
            +------------------+------------------+
            |                  |                  |
            v                  v                  v
-      TYPE CHECKING      STATIC ANALYSIS      CODE REVIEW
-     type/nullability    CFG/dataflow/SAST     domain/failure
+      TYPE CHECKING     STATIC ANALYSIS      CODE REVIEW
+    type/nullability   CFG/dataflow/SAST    domain/failure
            |                  |                  |
            +------------------+------------------+
                               |
-                  FINDINGS / GIẢ THUYẾT
+                  FINDINGS / HYPOTHESES
                               |
           +-------------------+-------------------+
           |                   |                   |
           v                   v                   v
-      UNIT/PROPERTY     INTEGRATION/FAULT     RUNTIME EVIDENCE
-         TESTS             /CONCURRENCY       logs/traces/metrics
+     UNIT/PROPERTY      INTEGRATION/FAULT   RUNTIME EVIDENCE
+         TESTS            /CONCURRENCY     logs/traces/metrics
           |                   |                   |
           +-------------------+-------------------+
                               |
                               v
-                ĐỐI CHIẾU ASSUMPTIONS
-                    VÀ PHẠM VI CHECK
+                  AUDIT ASSUMPTIONS
+                   AND CHECK SCOPE
                               |
                               v
                 TRIAGE → FIX → REGRESSION
                               |
                               v
-                    KẾT LUẬN CÓ GIỚI HẠN
-                     VÀ HẠNG MỤC CÒN MỞ
+                   SCOPED CONCLUSION
+                    AND OPEN ITEMS
 ~~~
 
-Sơ đồ thể hiện một **quy trình tư duy**, không phải thứ tự công cụ bắt buộc. Có trường hợp bug được phát hiện đầu tiên từ log rồi mới quay lại static analysis; có trường hợp proof reasoning tạo ra test oracle; có trường hợp type checker giúp phát hiện lỗi ngay trước khi viết test.
+This diagram illustrates a **thinking workflow**, not a rigid tool sequence. Sometimes bugs surface first in logs before turning to static analysis; sometimes formal proofs supply test oracles; sometimes type checkers catch flaws before tests are even written.
 
-### 24.2. Checklist trước khi tin một cảnh báo tĩnh
+### 24.2. Checklist before trusting a static warning
 
-- [ ] Đã đọc rule ID và hiểu property nào công cụ kiểm?
-- [ ] Đã xác nhận file/module và version code được phân tích?
-- [ ] Có biết analyzer dùng mô hình/assumption nào cho thư viện bên ngoài?
-- [ ] Có trace/đường source→sink hoặc điều kiện gây warning?
-- [ ] Đã xét reachable path, feature flags và input domain?
-- [ ] Đã đối chiếu warning với hợp đồng API/nghiệp vụ thật?
-- [ ] Có test/reproduction tối thiểu phù hợp path nếu cần?
-- [ ] Nếu warning không áp dụng, có evidence/suppression hẹp thay vì tắt toàn rule?
-- [ ] Nếu warning là bug, fix có sửa root cause thay vì chỉ dập thông báo?
-- [ ] Kết luận có phân biệt confirmed, false positive, inconclusive hay accepted risk?
+- [ ] Read the rule ID and understood which property the tool checks?
+- [ ] Confirmed which files/modules and code version were analyzed?
+- [ ] Identified models/assumptions used for external libraries?
+- [ ] Traced source→sink paths or conditions triggering the warning?
+- [ ] Evaluated path reachability, feature flags, and input domains?
+- [ ] Checked warning against real API and business contracts?
+- [ ] Built minimal tests/repros matching that path if needed?
+- [ ] Documented evidence and narrow suppressions if inapplicable, rather than disabling rules globally?
+- [ ] Ensured fixes address root causes rather than masking warnings?
+- [ ] Classified conclusions clearly as confirmed, false positive, inconclusive, or accepted risk?
 
-### 24.3. Checklist kiểm tra kiểu
+### 24.3. Type-checking checklist
 
-- [ ] Public interfaces có signature/return contracts đủ rõ?
-- [ ] Nullable/missing results được biểu diễn đúng và xử lý mọi nhánh?
-- [ ] Data từ JSON/file/network có được validate ở runtime boundary?
-- [ ] Có giảm `Any`/unsafe cast không cần thiết ở vùng code quan trọng?
-- [ ] Type aliases/ID/unit objects có ngăn nhầm lẫn thực sự?
-- [ ] Có xét boolean so với integer, zero/negative, empty collection và missing field?
-- [ ] Có phân biệt type compatibility với business semantics?
-- [ ] Có xác nhận phiên bản checker/strictness và phạm vi files được typecheck?
-- [ ] Các runtime inputs từ FFI/native/external service có được bảo vệ bằng checks phù hợp?
-- [ ] Test những invariants **không thể biểu diễn chỉ bằng kiểu** như quyền, transaction và ordering?
+- [ ] Public interfaces have clear parameter/return contracts?
+- [ ] Nullable and missing results are modeled explicitly and handled on every branch?
+- [ ] JSON/file/network inputs undergo runtime validation at boundaries?
+- [ ] Unnecessary `Any`/unsafe casts are minimized in critical code?
+- [ ] Type aliases, IDs, and unit objects prevent real mix-ups?
+- [ ] Booleans vs. ints, zero/negative values, empty collections, and missing fields are checked?
+- [ ] Type compatibility is kept distinct from business semantics?
+- [ ] Checker version, strictness flags, and included file scopes are confirmed?
+- [ ] FFI, native, and external runtime inputs are guarded appropriately?
+- [ ] Invariants **beyond type expression**—permissions, transactions, ordering—are tested separately?
 
-### 24.4. Checklist evidence động và kiểm thử
+### 24.4. Dynamic evidence and testing checklist
 
-- [ ] Có test oracle từ đặc tả, không chỉ copy output hiện tại?
-- [ ] Test có assert hậu điều kiện và trạng thái dữ liệu, không chỉ gọi hàm?
-- [ ] Đã test input rỗng, biên, không hợp lệ và lỗi dependency?
-- [ ] Test coverage có được hiểu là coverage đường chạy, không là độ đúng?
-- [ ] Có property/metamorphic tests khi input domain lớn?
-- [ ] Có integration/contract tests cho DB/network/provider thật theo môi trường được phép?
-- [ ] Có kiểm concurrency, retry, out-of-order và crash window nếu nghiệp vụ cần?
-- [ ] Fuzzing/sanitizer builds đã có corpus, time budget và môi trường thích hợp nếu áp dụng?
-- [ ] Có xác nhận test jobs thật đã chạy, không bị skip/flaky/ignore exit code?
-- [ ] Các giả định do fake/mock tạo ra được ghi rõ?
+- [ ] Test oracles come from specs rather than copying current outputs?
+- [ ] Tests assert postconditions and persisted data rather than merely calling functions?
+- [ ] Empty, boundary, invalid, and dependency-failure inputs are tested?
+- [ ] Coverage is interpreted as execution path coverage, not correctness proof?
+- [ ] Property/metamorphic tests cover large input spaces where helpful?
+- [ ] Integration/contract tests exercise real DBs/networks/providers in authorized environments?
+- [ ] Concurrency, retries, out-of-order events, and crash windows are tested if required?
+- [ ] Fuzzing and sanitizers run with proper corpora, budgets, and environments where applicable?
+- [ ] Actual test execution is verified—not skipped, flaky, or ignoring exit codes?
+- [ ] Assumptions introduced by fakes/mocks are explicitly documented?
 
-### 24.5. Checklist đánh giá chất lượng công cụ
+### 24.5. Tool-quality evaluation checklist
 
-- [ ] Có ground truth nào được xác minh để đánh giá TP/FP/FN/TN không?
-- [ ] Precision/recall được tính trên tập nào, có bias/missing samples không?
-- [ ] Tool coverage có đủ ngôn ngữ, runtime, external libraries và generated code?
-- [ ] Có timeout, giới hạn độ sâu, path pruning hay unsupported constructs không?
-- [ ] Có suppressions/baseline che lỗi mới không?
-- [ ] Các rule security có source/sink models phù hợp framework không?
-- [ ] Typechecker có kiểm module quan trọng hay bị excluded?
-- [ ] Nhiều findings có dùng chung engine/rules và không độc lập không?
-- [ ] Severity/confidence được điều chỉnh theo impact và reachability thật?
-- [ ] Chi phí CI/review của tool có phù hợp rủi ro đã xác định?
+- [ ] Is there a verified ground truth to evaluate TP/FP/FN/TN?
+- [ ] On which dataset were precision/recall measured, and are there sampling biases?
+- [ ] Does tool coverage include all languages, runtimes, external libraries, and generated code?
+- [ ] Are there timeouts, depth caps, path pruning, or unsupported constructs?
+- [ ] Do suppressions or baselines hide new defects?
+- [ ] Do security rules include framework-accurate source/sink models?
+- [ ] Does the type checker cover critical modules rather than excluding them?
+- [ ] Do multiple findings share the same engine/rules, lacking independence?
+- [ ] Are severity and confidence adjusted for real impact and reachability?
+- [ ] Does CI/review overhead fit identified project risk?
 
-### 24.6. Checklist hợp nhất bằng chứng
+### 24.6. Evidence-synthesis checklist
 
-- [ ] Claim đã được viết thành điều **có thể bác bỏ hoặc kiểm chứng**?
-- [ ] Có mô tả preconditions/invariants/failure model không?
-- [ ] Phân loại rõ observation, interpretation và hypothesis?
-- [ ] Có bảng claim → evidence → limitation cho thay đổi quan trọng?
-- [ ] Đã xét hai nguồn “đồng ý” có thật sự độc lập không?
-- [ ] Nếu static/dynamic results mâu thuẫn, đã thiết kế kiểm tra phân biệt nguyên nhân?
-- [ ] Có tránh suy “không có lỗi được phát hiện” thành “không tồn tại lỗi”?
-- [ ] Có ghi commit, environment, tool version/config và test conditions khi báo pass?
-- [ ] Có owner cho những hạng mục chưa xác minh hoặc accepted risk?
-- [ ] Kết luận phản ánh chính xác mức độ bằng chứng thay vì tuyệt đối hóa?
+- [ ] Is the claim stated in **falsifiable or verifiable** form?
+- [ ] Are preconditions, invariants, and failure models documented?
+- [ ] Are observations, interpretations, and hypotheses clearly separated?
+- [ ] Does a claim → evidence → limitation table exist for major changes?
+- [ ] When two sources "agree," are they genuinely independent?
+- [ ] When static and dynamic results conflict, is a discriminating test designed?
+- [ ] Did we avoid turning "no bugs found" into "zero bugs exist"?
+- [ ] Are commit, environment, tool version/config, and test conditions recorded with passes?
+- [ ] Do unverified items and accepted risks have assigned owners?
+- [ ] Do conclusions reflect actual evidence strength rather than absolute claims?
 
-### 24.7. Checklist xử lý lỗi production
+### 24.7. Production incident checklist
 
-- [ ] Có biết điều gì thật sự xảy ra (log/trace/record) và điều gì chỉ đang suy đoán?
-- [ ] Có thể tái hiện an toàn trên môi trường không chứa dữ liệu nhạy cảm?
-- [ ] Đã phân biệt failure symptom với root cause?
-- [ ] Có kiểm runtime contract/DB state/network retry thay vì chỉ nhìn type checking?
-- [ ] Có kiểm permission/tenant boundary nếu dữ liệu người dùng liên quan?
-- [ ] Fix có regression tests gắn ca lỗi thật?
-- [ ] Nếu thay đổi schema/API, docs và consumers đã được xét tương thích?
-- [ ] Sau triển khai có metric/alert cho khả năng lỗi tái xuất hiện?
-- [ ] Có cách rollback/compensation hoặc reconciliation khi trạng thái đã commit sai?
-- [ ] Báo cáo có ghi những điều còn chưa thể chứng minh?
+- [ ] Separated what actually happened (logs/traces/records) from speculation?
+- [ ] Reproduced safely in environments free of sensitive live data?
+- [ ] Distinguished failure symptoms from root causes?
+- [ ] Verified runtime contracts, DB state, and network retries beyond static type checks?
+- [ ] Checked permission and tenant boundaries when user data is involved?
+- [ ] Added regression tests tied to the real failing scenario?
+- [ ] Assessed backward compatibility and docs if schemas/APIs changed?
+- [ ] Added post-deploy metrics/alerts to catch recurrence?
+- [ ] Prepared rollback, compensation, or data reconciliation for corrupted commits?
+- [ ] Explicitly noted what remains unproved in the incident report?
 
-### 24.8. Mẫu tóm tắt kết quả đánh giá một PR
+### 24.8. Template for summarizing a PR's verification
 
 ~~~text
 Feature/claim:
-  Ví dụ: request thiếu task_id trả validation error, không crash.
+  Example: request missing task_id returns validation error without crashing.
 
 Scope:
   Module(s), commit, runtime/tool versions, test environment.
 
 Static evidence:
-  Type checking: kết quả thật (nếu chạy).
-  Lint/SAST: rules và findings thật (nếu chạy).
+  Type checking: actual result (if run).
+  Lint/SAST: actual rules and findings (if run).
 
 Dynamic evidence:
   Unit tests: cases + expected result + observed result.
   Integration tests: environment, dependencies, result.
-  Fault/concurrency tests: nếu thuộc failure model.
+  Fault/concurrency tests: if part of failure model.
 
 Design evidence:
-  API contract, invariants và authorization/transaction policy.
+  API contract, invariants, and authorization/transaction policies.
 
 Limitations:
-  Các đường chưa được test, dependencies được mock, rủi ro còn mở.
+  Untested paths, mocked dependencies, open risks.
 
 Decision:
   Merge / fix required / accepted risk with owner / needs evidence.
 ~~~
 
-**Lưu ý:** Đây là **mẫu báo cáo**, không phải một bản build/test đã được thực thi. Điền chính xác kết quả quan sát thay vì dùng từ “PASS” mặc định.
+**Note:** This is a **report template**, not an executed build/test log. Record exact observed outcomes rather than defaulting to "PASS."
 
-### 24.9. Mười hai điểm cần nhớ
+### 24.9. Twelve key takeaways
 
-1. **Một kết luận về phần mềm chỉ có ý nghĩa khi nêu tính chất cần đúng**: kiểu, nghiệp vụ, bảo mật, hiệu năng hoặc độ bền là các properties khác nhau.
-2. **Phân tích tĩnh suy luận mà không chạy mọi đầu vào của chương trình mục tiêu**, còn kiểm thử động quan sát hành vi trong những môi trường/ca cụ thể.
-3. **CFG, dataflow và abstract interpretation** giúp tool khảo sát nhiều đường, nhưng xấp xỉ và assumptions có thể tạo false positives và false negatives.
-4. **Soundness, completeness, precision và recall phải gắn với property, mô hình và ground truth**; không dùng như nhãn bảo đảm chung chung.
-5. **Type checking giảm nhiều lỗi ghép nối và nullability**, nhưng không tự validate JSON/runtime input, không biết business formula hoặc phân quyền.
-6. **Type assertions/Any có thể che thiếu thông tin**, nên boundary validation và kiểu mô tả domain quan trọng phải được thiết kế chủ động.
-7. **SAST, SCA, DAST, lint, fuzzing và sanitizers giải quyết các câu hỏi khác nhau**; không thay thế nhau chỉ vì cùng tạo warnings.
-8. **Một finding là giả thuyết có đường đi/điều kiện**, cần triage theo contract, reachability, dataflow, reproduction và hậu quả.
-9. **Tests pass, line coverage cao và log không có lỗi đều có phạm vi**, không chứng minh mọi input/môi trường/trạng thái đều an toàn.
-10. **Nhiều nguồn bằng chứng chỉ mạnh khi assumptions được kiểm và các nguồn có sức bổ trợ thực sự**; hai tool cùng engine không tự nhân đôi sự chắc chắn.
-11. **Concurrency, DB transactions, retry và distributed effects** có thể sai dù mọi type đúng, nên cần constraints, fault models và integration/concurrency evidence.
-12. **Quy trình tốt kết thúc bằng fix root cause, regression tests và một kết luận có giới hạn**, không kết thúc bằng việc dashboard đã hết cảnh báo.
+1. **Software claims are meaningful only when stating the target property:** typing, business logic, security, performance, and durability are distinct properties.
+2. **Static analysis reasons without running every target input,** whereas dynamic testing observes concrete executions in specific setups.
+3. **CFGs, dataflow, and abstract interpretation** explore many paths, yet approximations and assumptions introduce false positives and false negatives.
+4. **Soundness, completeness, precision, and recall depend on properties, models, and ground truth;** never wave them around as generic badges.
+5. **Type checking prevents many wiring and nullability errors,** yet never validates runtime JSON, business formulas, or authorization automatically.
+6. **Type assertions and `Any` suppress checks,** requiring intentional boundary validation and domain-modeling types.
+7. **SAST, SCA, DAST, linting, fuzzing, and sanitizers answer different questions;** never treat them as interchangeable just because they emit alerts.
+8. **Every finding is a path/condition hypothesis,** requiring triage by contract, reachability, dataflow, reproduction, and impact.
+9. **Passing tests, high line coverage, and clean logs are all scoped,** never proving universal safety across all inputs, environments, or states.
+10. **Combining evidence works only when assumptions are audited and sources complement each other;** two tools on one engine never double certainty.
+11. **Concurrency, DB transactions, retries, and distributed effects** can fail even when every type checks out—requiring constraints, fault models, and integration/concurrency evidence.
+12. **Strong engineering ends with root-cause fixes, regression tests, and scoped conclusions,** not merely an alert-free dashboard.
 
-**Kết luận:** Phân tích tĩnh và kiểm tra kiểu là hai công cụ có giá trị lớn để phát hiện sớm những trạng thái bất hợp lệ và đường đi đáng nghi mà kiểm thử đơn lẻ có thể chưa chạm tới. Nhưng chúng dựa trên mô hình, assumptions và phạm vi cụ thể; việc không thấy cảnh báo không đồng nghĩa chương trình đã đúng trong mọi tình huống. Một kỹ sư gỡ lỗi có trách nhiệm sẽ **bắt đầu từ đặc tả, tìm hiểu warning, kiểm đường đi, tạo phép thử đúng giả thuyết, đối chiếu dữ liệu runtime và bổ sung bằng chứng ở cấp tích hợp hoặc phân tán khi cần**. Khi mỗi kết luận đều chỉ rõ điều đã được kiểm, điều còn chưa biết và cách tiếp tục kiểm chứng, việc kết hợp nhiều nguồn bằng chứng trở thành nền tảng cho phần mềm đáng tin cậy — chứ không chỉ là một danh sách công cụ đã bật.
+**Conclusion:** Static analysis and type checking are invaluable for catching invalid states and suspect paths early before tests even reach them. Yet they rest on specific models, assumptions, and scopes; zero warnings never guarantees correctness across every scenario. A conscientious debugging engineer **starts from specifications, understands each warning, traces paths, designs discriminating experiments, checks runtime data, and layers integration or distributed evidence where required**. When every conclusion states what was verified, what remains unknown, and how to close remaining gaps, combining multiple sources of evidence becomes the bedrock of trustworthy software—far more than a checklist of enabled tools.

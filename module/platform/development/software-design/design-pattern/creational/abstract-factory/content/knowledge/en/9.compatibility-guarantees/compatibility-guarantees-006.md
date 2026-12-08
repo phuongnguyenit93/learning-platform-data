@@ -1,32 +1,32 @@
-# Thiết kế sản phẩm cộng tác qua hợp đồng chung thay vì ép kiểu sang lớp cụ thể
+# Designing Collaborating Products Through Shared Contracts Instead of Casting to Concrete Classes
 
-Trong module `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` (*Học về abstract factory trong design pattern*), **Abstract Factory** giúp tạo các đối tượng thuộc một **họ sản phẩm** thống nhất. Tuy nhiên, một câu hỏi quan trọng xuất hiện khi các sản phẩm **cần làm việc với nhau**: làm thế nào để chúng trao đổi mà không phụ thuộc vào lớp hiện thực cụ thể của nhau?
+In the `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` module (*Learning Abstract Factory in Design Patterns*), **Abstract Factory** helps create objects belonging to a unified **product family**. However, an important question arises when products **need to work together**: how do they communicate without depending on each other's concrete implementation classes?
 
-Bài học thuộc chương **Bảo đảm tương thích**. Ta sẽ thiết kế hai loại sản phẩm giao diện, `Button` và `Dialog`, sao cho một nút bấm có thể yêu cầu hộp thoại hiển thị thông báo **qua hợp đồng `Dialog` chung**, thay vì ép kiểu sang `WindowsDialog` hoặc `MacDialog`. Qua đó, ta phân biệt rõ **tương thích về kiểu**, **tương thích về hành vi** và **tính nhất quán của các sản phẩm cùng họ**.
+This lesson belongs to the **Compatibility Guarantees** chapter. We will design two UI product types, `Button` and `Dialog`, so that a button can ask a dialog to display a message **through the shared `Dialog` contract**, rather than casting to `WindowsDialog` or `MacDialog`. In doing so, we clearly distinguish **type compatibility**, **behavioral compatibility**, and **same-family consistency**.
 
-## 1. Tình huống: Button cần phối hợp với Dialog
+## 1. Scenario: Button needs to collaborate with Dialog
 
-Giả sử ứng dụng có màn hình cài đặt. Khi người dùng bấm nút **Lưu**, ứng dụng cần hiển thị một hộp thoại xác nhận. Giao diện hỗ trợ hai họ: **Windows** và **macOS**.
+Suppose an application has a settings screen. When the user clicks the **Save** button, the application needs to show a confirmation dialog. The UI supports two families: **Windows** and **macOS**.
 
-| Loại sản phẩm | Họ Windows | Họ macOS |
+| Product Type | Windows Family | macOS Family |
 | --- | --- | --- |
-| Nút bấm | `WindowsButton` | `MacButton` |
-| Hộp thoại | `WindowsDialog` | `MacDialog` |
-| Factory tạo cả bộ | `WindowsFactory` | `MacFactory` |
+| Button | `WindowsButton` | `MacButton` |
+| Dialog | `WindowsDialog` | `MacDialog` |
+| Factory creating the whole set | `WindowsFactory` | `MacFactory` |
 
-Yêu cầu của ứng dụng có hai phần:
+The application's requirements have two parts:
 
-1. **Cùng họ:** nếu factory được cấu hình là Windows, cả button và dialog cần mang kiểu hiển thị Windows; với macOS thì cả hai cùng theo macOS.
-2. **Cộng tác qua hợp đồng:** để yêu cầu hiển thị xác nhận, một button chỉ cần biết rằng đối tượng nhận được **có thể thực hiện thao tác của `Dialog`**. Button không cần biết dialog thuộc class nào.
+1. **Same family:** if the factory is configured for Windows, both button and dialog should have Windows styling; for macOS, both follow macOS.
+2. **Collaboration via contract:** to request a confirmation prompt, a button only needs to know that the object it receives **can perform `Dialog`'s operation**. The button does not need to know which class the dialog belongs to.
 
-Trong ví dụ này, hành vi tương tác được mô phỏng bằng chuỗi trả về; đây không phải sự kiện nhấn nút hay hộp thoại native thực. Nguyên tắc về phụ thuộc vẫn áp dụng cho GUI thực, nơi callback hoặc controller thường điều phối các widget.
+In this example, interactive behavior is simulated with returned strings; this is not a real click event or native dialog. The dependency principle still applies to real GUIs, where callbacks or controllers typically coordinate widgets.
 
-## 2. Lỗi thiết kế: ép kiểu một sản phẩm sang lớp của họ cụ thể
+## 2. Design flaw: casting a product to a family-specific concrete class
 
-Xem một đoạn mã có vấn đề:
+Look at a problematic snippet:
 
 ```java
-// Ví dụ phản diện: giả định WindowsDialog có sẵn.
+// Anti-example: assumes WindowsDialog is passed.
 class WindowsButtonWithCast implements Button {
     @Override
     public String click(String label, Dialog dialog, String question) {
@@ -37,26 +37,26 @@ class WindowsButtonWithCast implements Button {
 }
 ```
 
-Mặc dù tham số được khai báo là `Dialog`, dòng `(WindowsDialog) dialog` lại đưa **phụ thuộc vào lớp cụ thể** trở vào mã button. Nếu đối tượng truyền vào thực tế là `MacDialog`, phép ép kiểu có thể ném `ClassCastException` tại runtime.
+Although the parameter is declared as `Dialog`, the line `(WindowsDialog) dialog` brings a **dependency on a concrete class** back into the button code. If the passed object is actually a `MacDialog`, the cast can throw `ClassCastException` at runtime.
 
-Một cách xử lý còn nguy hiểm hơn là kiểm tra kiểu từng biến thể:
+An even riskier approach is checking the type of each variant:
 
 ```java
-// Cách viết khiến Button phải biết các họ Dialog.
+// Style that forces Button to know Dialog families.
 if (dialog instanceof WindowsDialog) {
-    // Cách xử lý Windows...
+    // Windows handling...
 } else if (dialog instanceof MacDialog) {
-    // Cách xử lý macOS...
+    // macOS handling...
 }
 ```
 
-Khi thêm họ Linux, lập trình viên lại phải sửa chính các button hoặc các nơi có nhánh kiểm tra như trên. Việc này đi ngược mục tiêu tách **abstract product** khỏi các lớp hiện thực.
+When adding a Linux family, developers must modify the buttons themselves or every place with branches like these. That goes against the goal of decoupling **abstract products** from concrete implementation classes.
 
-Điểm cần sửa không phải là “ép kiểu cho đúng hơn”, mà là thiết kế một **hợp đồng chung đủ diễn đạt thao tác cộng tác**.
+What needs fixing is not “casting more carefully,” but designing a **shared contract expressive enough for the collaboration**.
 
-## 3. Thiết kế hai abstract product có thể cộng tác
+## 3. Designing two abstract products that can collaborate
 
-Ta định nghĩa `Dialog` công bố chức năng mà các button thực sự cần, rồi cho `Button` nhận một đối tượng `Dialog`:
+We define `Dialog` to expose the capability buttons actually need, and have `Button` accept a `Dialog` object:
 
 ```java
 interface Dialog {
@@ -68,12 +68,12 @@ interface Button {
 }
 ```
 
-Khi đó, `WindowsButton` có thể gọi trực tiếp `dialog.showConfirmation(question)` mà không biết tên class của dialog. `MacButton` cũng sử dụng cùng hợp đồng. Mỗi `Dialog` có thể tự chọn cách hiển thị phù hợp với nền tảng của nó.
+`WindowsButton` can then call `dialog.showConfirmation(question)` directly without knowing the dialog's class name. `MacButton` uses the exact same contract. Each `Dialog` can choose how to display itself for its own platform.
 
-Điều này tạo ra hai tầng abstraction:
+This creates two layers of abstraction:
 
-- **Abstraction của sản phẩm cộng tác:** `Button` phụ thuộc vào `Dialog` (interface), chứ không phụ thuộc vào `WindowsDialog` hoặc `MacDialog`.
-- **Abstraction của việc khởi tạo:** client nhận một `GUIFactory` và gọi `createButton()`, `createDialog()` để lấy một bộ sản phẩm từ cùng factory.
+- **Collaborating-product abstraction:** `Button` depends on `Dialog` (an interface), not on `WindowsDialog` or `MacDialog`.
+- **Creation abstraction:** the client receives a `GUIFactory` and calls `createButton()` and `createDialog()` to obtain a product bundle from the same factory.
 
 ```mermaid
 classDiagram
@@ -105,19 +105,19 @@ classDiagram
     Button <|.. MacButton
     Dialog <|.. WindowsDialog
     Dialog <|.. MacDialog
-    Button --> Dialog : cộng tác qua interface
-    WindowsFactory ..> WindowsButton : tạo
-    WindowsFactory ..> WindowsDialog : tạo
-    MacFactory ..> MacButton : tạo
-    MacFactory ..> MacDialog : tạo
-    SettingsScreen --> GUIFactory : sử dụng
+    Button --> Dialog : collaborates via interface
+    WindowsFactory ..> WindowsButton : creates
+    WindowsFactory ..> WindowsDialog : creates
+    MacFactory ..> MacButton : creates
+    MacFactory ..> MacDialog : creates
+    SettingsScreen --> GUIFactory : uses
 ```
 
-Sơ đồ có một chi tiết đáng chú ý: mũi tên **`Button → Dialog` trỏ đến interface**. Không có mối phụ thuộc `WindowsButton → WindowsDialog` trong hợp đồng của button. Các concrete factory vẫn biết các concrete product vì **khởi tạo chúng là trách nhiệm của factory**.
+The diagram highlights a key detail: **the `Button → Dialog` arrow points to the interface**. There is no `WindowsButton → WindowsDialog` dependency in the button's contract. Concrete factories still know concrete products because **instantiating them is the factory's responsibility**.
 
-## 4. Ví dụ Java hoàn chỉnh
+## 4. Complete Java example
 
-Lưu đoạn mã sau vào `CollaboratingProductsDemo.java`. Chương trình cho phép chọn `windows` hoặc `mac` và có kiểm tra minh họa rằng button có thể gọi một dialog giả chỉ triển khai hợp đồng chung.
+Save the code below into `CollaboratingProductsDemo.java`. The program lets you choose `windows` or `mac` and includes a check showing that a button can invoke a fake dialog implementing only the shared contract.
 
 ```java
 import java.util.Locale;
@@ -125,7 +125,7 @@ import java.util.Objects;
 
 public class CollaboratingProductsDemo {
 
-    // 1. Abstract products: mô tả khả năng cộng tác.
+    // 1. Abstract products: describe collaboration capabilities.
     interface Dialog {
         String showConfirmation(String question);
     }
@@ -134,13 +134,13 @@ public class CollaboratingProductsDemo {
         String click(String label, Dialog dialog, String question);
     }
 
-    // 2. Abstract factory: tạo đủ loại sản phẩm của một họ.
+    // 2. Abstract factory: creates all product types of a family.
     interface GUIFactory {
         Button createButton();
         Dialog createDialog();
     }
 
-    // 3. Concrete products của họ Windows.
+    // 3. Windows family concrete products.
     static final class WindowsDialog implements Dialog {
         @Override
         public String showConfirmation(String question) {
@@ -157,7 +157,7 @@ public class CollaboratingProductsDemo {
         }
     }
 
-    // 4. Concrete products của họ macOS.
+    // 4. macOS family concrete products.
     static final class MacDialog implements Dialog {
         @Override
         public String showConfirmation(String question) {
@@ -174,7 +174,7 @@ public class CollaboratingProductsDemo {
         }
     }
 
-    // 5. Concrete factories tạo các sản phẩm của đúng họ.
+    // 5. Concrete factories create products of the right family.
     static final class WindowsFactory implements GUIFactory {
         @Override
         public Button createButton() {
@@ -199,7 +199,7 @@ public class CollaboratingProductsDemo {
         }
     }
 
-    // 6. Client chỉ biết GUIFactory, Button và Dialog.
+    // 6. Client knows only GUIFactory, Button, and Dialog.
     static final class SettingsScreen {
         private final GUIFactory factory;
 
@@ -212,13 +212,13 @@ public class CollaboratingProductsDemo {
             Dialog confirmation = factory.createDialog();
 
             return save.click(
-                    "Lưu cài đặt",
+                    "Save settings",
                     confirmation,
-                    "Bạn có muốn lưu các thay đổi?");
+                    "Do you want to save your changes?");
         }
     }
 
-    // 7. Điểm khởi tạo ứng dụng chọn một factory.
+    // 7. Application initialization point chooses one factory.
     static GUIFactory selectFactory(String platform) {
         String key = Objects.requireNonNull(platform, "platform")
                 .trim().toLowerCase(Locale.ROOT);
@@ -231,15 +231,15 @@ public class CollaboratingProductsDemo {
                 return new MacFactory();
             default:
                 throw new IllegalArgumentException(
-                        "Nền tảng không hỗ trợ: " + platform);
+                        "Unsupported platform: " + platform);
         }
     }
 
-    // 8. Kiểm tra cộng tác bằng một Dialog khác.
+    // 8. Verify collaboration using another Dialog.
     static void verifyCommonContract() {
         final String[] receivedQuestion = {null};
 
-        // Dialog giả không phải WindowsDialog hoặc MacDialog.
+        // Fake dialog that is neither WindowsDialog nor MacDialog.
         Dialog fakeDialog = question -> {
             receivedQuestion[0] = question;
             return "[Fake] Dialog: " + question;
@@ -247,28 +247,28 @@ public class CollaboratingProductsDemo {
 
         Button button = new WindowsButton();
         String result = button.click(
-                "Kiểm tra", fakeDialog, "Có tiếp tục không?");
+                "Check", fakeDialog, "Continue?");
 
-        if (!"Có tiếp tục không?".equals(receivedQuestion[0])
-                || !result.contains("[Fake] Dialog: Có tiếp tục không?")) {
+        if (!"Continue?".equals(receivedQuestion[0])
+                || !result.contains("[Fake] Dialog: Continue?")) {
             throw new AssertionError(
-                    "Button chưa cộng tác đúng qua interface Dialog");
+                    "Button did not collaborate properly through Dialog interface");
         }
     }
 
-    // 9. Kiểm tra factory không trộn hai họ sản phẩm.
+    // 9. Verify factories do not mix the two product families.
     static void verifyFactoryFamilies() {
         GUIFactory windows = new WindowsFactory();
         GUIFactory mac = new MacFactory();
 
         if (!(windows.createButton() instanceof WindowsButton)
                 || !(windows.createDialog() instanceof WindowsDialog)) {
-            throw new AssertionError("WindowsFactory trả sai họ");
+            throw new AssertionError("WindowsFactory returned wrong family");
         }
 
         if (!(mac.createButton() instanceof MacButton)
                 || !(mac.createDialog() instanceof MacDialog)) {
-            throw new AssertionError("MacFactory trả sai họ");
+            throw new AssertionError("MacFactory returned wrong family");
         }
     }
 
@@ -284,7 +284,7 @@ public class CollaboratingProductsDemo {
 }
 ```
 
-Biên dịch và chạy trong thư mục chứa file:
+Compile and run from the directory containing the file:
 
 ```bash
 javac -encoding UTF-8 CollaboratingProductsDemo.java
@@ -292,57 +292,57 @@ java CollaboratingProductsDemo windows
 java CollaboratingProductsDemo mac
 ```
 
-Khi chọn `windows`, chương trình in:
+When `windows` is chosen, the program prints:
 
 ```text
-[Windows] Button: Lưu cài đặt
-[Windows] Dialog: Bạn có muốn lưu các thay đổi?
+[Windows] Button: Save settings
+[Windows] Dialog: Do you want to save your changes?
 ```
 
-Khi chọn `mac`, chương trình in:
+When `mac` is chosen, the program prints:
 
 ```text
-[macOS] Button: Lưu cài đặt
-[macOS] Dialog: Bạn có muốn lưu các thay đổi?
+[macOS] Button: Save settings
+[macOS] Dialog: Do you want to save your changes?
 ```
 
-Hai phép kiểm tra trong `main()` không in thêm dòng nào nếu thành công; chúng ném `AssertionError` khi phát hiện sai quy tắc. Trong cả hai lần chạy, `SettingsScreen` đều lấy hai sản phẩm từ **cùng một `GUIFactory`** và `Button.click()` gọi `Dialog.showConfirmation()` **mà không cần ép kiểu**.
+The two checks in `main()` print nothing extra if they succeed; they throw `AssertionError` when a rule violation is detected. In both runs, `SettingsScreen` obtains both products from **the same `GUIFactory`**, and `Button.click()` calls `Dialog.showConfirmation()` **without casting**.
 
-Việc button trả về một chuỗi “kết hợp” chỉ phục vụ minh họa rõ mối cộng tác. Trong GUI thực tế, nút có thể phát sự kiện, controller nhận sự kiện rồi yêu cầu dialog hiển thị; cả hai cách tổ chức đều có thể giữ phụ thuộc vào **interface** thay vì concrete class.
+Returning a “combined” string from the button serves only to make the collaboration easy to observe. In a real GUI, a button might emit an event, a controller receives the event and asks a dialog to open; both approaches can keep dependencies on **interfaces** instead of concrete classes.
 
-## 5. Phân biệt ba mức độ “tương thích”
+## 5. Distinguishing three levels of “compatibility”
 
-Một điểm dễ nhầm là coi các sản phẩm cùng implement interface thì **chắc chắn** là một họ phù hợp. Thực tế cần phân biệt:
+A common misconception is assuming that products implementing the same interfaces **automatically** form a matching family. In reality, you must distinguish:
 
-| Mức độ | Ví dụ kiểm tra | Điều được bảo đảm |
+| Level | Verification Example | What Is Guaranteed |
 | --- | --- | --- |
-| **Tương thích kiểu** | `WindowsButton.click(Dialog, ...)` chấp nhận một đối tượng implement `Dialog` | Java kiểm tra chữ ký phương thức lúc biên dịch |
-| **Tương thích hành vi** | `showConfirmation()` thực sự hiển thị/xử lý yêu cầu xác nhận theo hợp đồng | Cần quy ước ngữ nghĩa và kiểm thử hành vi |
-| **Nhất quán cùng họ** | `WindowsFactory` trả `WindowsButton` và `WindowsDialog` | Phụ thuộc implementation của factory và kiểm thử quy tắc họ |
+| **Type compatibility** | `WindowsButton.click(Dialog, ...)` accepts an object implementing `Dialog` | Java checks the method signature at compile time |
+| **Behavioral compatibility** | `showConfirmation()` actually displays/handles a confirmation prompt per contract | Requires semantic conventions and behavioral tests |
+| **Same-family consistency** | `WindowsFactory` returns `WindowsButton` and `WindowsDialog` | Depends on factory implementation and family-rule testing |
 
-Ví dụ sau có thể **biên dịch và chạy** vì hai sản phẩm thỏa mãn interface:
+The following snippet **compiles and runs** because both products satisfy their interfaces:
 
 ```java
 Button button = new WindowsButton();
 Dialog dialog = new MacDialog();
 System.out.println(
-        button.click("Lưu", dialog, "Xác nhận?"));
+        button.click("Save", dialog, "Confirm?"));
 ```
 
-Tuy nhiên, kết quả sẽ trộn nhãn `[Windows] Button` và `[macOS] Dialog`. Điều đó **không phải lỗi hệ thống kiểu của Java**; nó là lỗi **tổ hợp họ sản phẩm**. Abstract Factory giúp tập trung việc chọn các sản phẩm cùng họ, nhưng chỉ riêng interface **không tự ngăn** người khác cố tình hoặc vô ý trộn chúng bằng tay.
+However, the output mixes the `[Windows] Button` and `[macOS] Dialog` labels. That is **not a Java type-system error**; it is a **product-family composition error**. Abstract Factory helps centralize choosing same-family products, but interfaces alone **do not prevent** someone from intentionally or accidentally mixing them manually.
 
-Vì vậy, để duy trì tính nhất quán:
+Therefore, to preserve consistency:
 
-- Client lấy **toàn bộ sản phẩm liên quan** từ cùng một factory.
-- Concrete factory tạo đúng biến thể cho mỗi phương thức.
-- Kiểm thử factory phát hiện việc trả nhầm hoặc thiếu loại sản phẩm.
-- Các quy tắc về màu sắc, trạng thái, giao tiếp và khả năng truy cập được kiểm chứng ngoài kiểm tra kiểu.
+- The client obtains **all related products** from the same factory.
+- Concrete factories instantiate the right variant for each method.
+- Factory tests catch returning the wrong product or missing a product type.
+- Rules around color, state, communication, and accessibility are verified beyond type checking.
 
-Không nên dùng các phép ép kiểu concrete trong client để “ép” cùng họ. Chúng vừa tạo phụ thuộc mới, vừa có thể thất bại tại runtime.
+Do not use concrete casts inside the client to “force” the same family. They introduce new dependencies and can fail at runtime.
 
-## 6. Điều gì xảy ra khi thêm một họ mới?
+## 6. What happens when adding a new family?
 
-Giả sử cần thêm Linux. Nếu thiết kế cộng tác đã dùng `Button` và `Dialog` chung, ta chỉ cần tạo `LinuxButton`, `LinuxDialog` và `LinuxFactory`, rồi đăng ký factory ở điểm lựa chọn. `LinuxButton` gọi `dialog.showConfirmation(question)` qua interface như các button khác; không cần sửa Windows hoặc macOS để thêm một nhánh `instanceof LinuxDialog`.
+Suppose we need to add Linux. If collaboration already uses the shared `Button` and `Dialog`, we simply create `LinuxButton`, `LinuxDialog`, and `LinuxFactory`, then register the factory at the selection point. `LinuxButton` calls `dialog.showConfirmation(question)` through the interface like other buttons; there is no need to touch Windows or macOS code to add an `instanceof LinuxDialog` branch.
 
 ```mermaid
 sequenceDiagram
@@ -356,73 +356,73 @@ sequenceDiagram
     Factory-->>Client: Dialog (LinuxDialog)
     Client->>Button: click(label, dialog, question)
     Button->>Dialog: showConfirmation(question)
-    Dialog-->>Button: kết quả hiển thị
-    Button-->>Client: kết quả kết hợp
+    Dialog-->>Button: display result
+    Button-->>Client: combined result
 ```
 
-**Điều kiện:** hợp đồng `Dialog.showConfirmation()` đã đáp ứng các hành vi cần dùng cho họ Linux. Nếu một nền tảng có khả năng hoàn toàn khác, cần cân nhắc cách biểu diễn nó trong abstraction hoặc tách giao diện chuyên biệt. Không nên ép mọi sản phẩm phải biết chi tiết của nền tảng khác.
+**Condition:** the `Dialog.showConfirmation()` contract already covers the behavior needed for the Linux family. If a platform has fundamentally different capabilities, consider how to represent them in the abstraction or split a specialized interface. Never force all products to know another platform's details.
 
-Với một họ mới, việc mở rộng thường tập trung ở **concrete product**, **concrete factory** và **cấu hình lựa chọn**. Trái lại, nếu bổ sung **loại sản phẩm** mới (ví dụ `Slider`), thường phải mở rộng interface factory và tất cả concrete factory tương ứng. Đây là hai chiều thay đổi khác nhau của Abstract Factory.
+With a new family, extensions are typically concentrated in **concrete products**, a **concrete factory**, and **selection configuration**. By contrast, adding a new **product type** (such as `Slider`) usually requires extending the factory interface and every concrete factory. Those are the two different axes of change in Abstract Factory.
 
-## 7. Khi hợp đồng chung không đủ cho nhu cầu cộng tác
+## 7. When a shared contract is not enough for collaboration
 
-Giả sử `WindowsDialog` có phương thức riêng `showWithWindowsAnimation()`, trong khi `MacDialog` chỉ có `showWithMacAnimation()`. Nếu `Button` phải ép kiểu để gọi từng phương thức, đó là dấu hiệu hợp đồng chưa mô tả đúng mục đích cộng tác.
+Suppose `WindowsDialog` has a specific method `showWithWindowsAnimation()`, while `MacDialog` only has `showWithMacAnimation()`. If `Button` must cast to call each method, that is a sign the contract does not accurately describe the collaboration goal.
 
-Có thể cân nhắc các hướng sau:
+Consider these directions:
 
-| Nhu cầu thật sự | Hướng thiết kế |
+| Real Need | Design Direction |
 | --- | --- |
-| Mọi dialog đều cần “hiển thị xác nhận” | Định nghĩa `showConfirmation()` trong `Dialog` và để từng concrete dialog hiện thực |
-| Chỉ cần truyền dữ liệu chung (thông điệp, nhãn nút, mức độ cảnh báo) | Tạo đối tượng yêu cầu/giá trị chung, chẳng hạn `ConfirmationRequest`, thay vì truyền class riêng của nền tảng |
-| Chỉ một số dialog có khả năng đặc biệt | Cân nhắc interface hẹp theo khả năng, adapter hoặc chính sách riêng; tránh nhồi mọi hành vi đặc thù vào interface chung |
-| Quy trình tương tác thuộc nghiệp vụ, không thuộc nút | Để controller/service điều phối `Button` và `Dialog` qua interface, không đặt logic nghiệp vụ vào widget |
-| Các sản phẩm phải tuân thủ ràng buộc cùng họ nghiêm ngặt hơn | Giới hạn đường tạo đối tượng, cung cấp factory qua DI và kiểm thử tổ hợp; có thể dùng kiểu mạnh hơn nếu thực sự cần |
+| Every dialog needs to “show confirmation” | Define `showConfirmation()` in `Dialog` and let each concrete dialog implement it |
+| Only shared data needs passing (message, button label, warning level) | Create a shared request/value object, such as `ConfirmationRequest`, instead of passing platform-specific classes |
+| Only some dialogs have special capabilities | Consider narrow capability interfaces, adapters, or dedicated policies; avoid stuffing every platform-specific behavior into the common interface |
+| The interaction flow belongs to business logic, not the button | Have a controller/service coordinate `Button` and `Dialog` via interfaces instead of putting business logic inside widgets |
+| Products must follow stricter same-family constraints | Restrict object creation paths, supply the factory via DI, and test combinations; use stronger types if truly needed |
 
-**Interface Segregation Principle** gợi ý mỗi interface chỉ nên công bố những khả năng mà các bên sử dụng thực sự cần. Thêm `showWithWindowsAnimation()` vào `Dialog` chỉ để tránh cast có thể không đúng nếu các họ khác không thể hoặc không cần hiện thực hành vi đó.
+The **Interface Segregation Principle** suggests each interface should expose only the capabilities its consumers actually need. Adding `showWithWindowsAnimation()` to `Dialog` just to avoid a cast may be inappropriate if other families cannot or should not implement that behavior.
 
-Vì thế, sửa lỗi ép kiểu cần bắt đầu bằng câu hỏi **“hai sản phẩm cần trao đổi thông tin hoặc yêu cầu hành vi gì?”**. Hợp đồng nên mô tả câu trả lời đó theo cách độc lập nền tảng.
+Therefore, fixing a cast bug should start with the question **“what information or behavior do the two products need to exchange?”** The contract should express that answer in a platform-independent way.
 
-## 8. Kiểm chứng cộng tác và tính nhất quán
+## 8. Verifying collaboration and consistency
 
-Trong ví dụ hoàn chỉnh, hai kiểm tra giải quyết **hai lỗi khác nhau**:
+In the complete example, the two checks address **two distinct failure modes**:
 
-### Kiểm tra 1 — Cộng tác qua interface
+### Check 1 — Collaboration through the interface
 
-`verifyCommonContract()` truyền vào `WindowsButton` một `Dialog` giả được tạo bằng lambda. Nó không phải `WindowsDialog`, nhưng vẫn nhận được câu hỏi và trả kết quả. Nếu trong button còn phép ép kiểu `(WindowsDialog) dialog`, phép thử sẽ thất bại bằng `ClassCastException` thay vì chạy thành công.
+`verifyCommonContract()` passes a fake `Dialog` created with a lambda into `WindowsButton`. It is not a `WindowsDialog`, yet it still receives the question and returns a result. If a `(WindowsDialog) dialog` cast remained in the button, this test would fail with `ClassCastException` instead of succeeding.
 
-Phép thử này chứng minh **button dùng khả năng chung của Dialog**, chứ không chứng minh mọi cặp widget khác họ có giao diện nhất quán.
+This check proves **the button relies on Dialog's shared capability**, not that every cross-family widget pair looks visually consistent.
 
-### Kiểm tra 2 — Factory tạo sản phẩm cùng họ
+### Check 2 — Factory creates same-family products
 
-`verifyFactoryFamilies()` kiểm tra `WindowsFactory` trả về cả hai sản phẩm Windows và `MacFactory` trả về cả hai sản phẩm macOS. Nếu một factory trả nhầm dialog của họ khác, phép thử sẽ phát hiện.
+`verifyFactoryFamilies()` verifies that `WindowsFactory` returns both Windows products and `MacFactory` returns both macOS products. If a factory mistakenly returns a dialog from another family, this test catches it.
 
-Kiểm tra `instanceof` **ở vùng kiểm thử factory** có thể phù hợp, vì bài kiểm thử cần biết class cụ thể để xác nhận tổ hợp. Trong **client nghiệp vụ**, `instanceof` theo tên họ thường là tín hiệu abstraction bị rò rỉ.
+Using `instanceof` **inside factory tests** can be appropriate because the test needs to know concrete classes to confirm composition. Inside **business client code**, `instanceof` against family names is usually a sign of a leaky abstraction.
 
-### Kiểm tra 3 — Hành vi trong ứng dụng thật
+### Check 3 — Behavior in a real application
 
-Với GUI thực tế, cần kiểm tra thêm: callback có được kích hoạt đúng lúc, dialog có mở/đóng hợp lý, xử lý hủy/xác nhận có đúng không, kiểu hiển thị có đồng bộ và các trạng thái bàn phím, focus, accessibility có đáp ứng yêu cầu không. Một interface chung chỉ bảo đảm **các phương thức có thể được gọi**, không thay thế kiểm thử ngữ nghĩa và tích hợp.
+For a real GUI, you must also verify: whether callbacks fire at the right time, whether dialogs open/close properly, whether cancel/confirm handling works, whether visual styling is cohesive, and whether keyboard, focus, and accessibility states meet requirements. A shared interface only guarantees **methods can be called**; it does not replace semantic and integration testing.
 
-## 9. Các lỗi thường gặp và cách sửa
+## 9. Common mistakes and how to fix them
 
-1. **Cast concrete trong sản phẩm:** `(WindowsDialog) dialog` khiến button biết class khác. Sửa bằng cách gọi một phương thức chung trên `Dialog`.
-2. **Tạo sản phẩm ngoài factory:** client gọi `new WindowsDialog()` nhưng lấy `MacButton` từ factory. Sửa bằng cách tạo cả hai qua factory đã cấu hình.
-3. **Giả định biên dịch được nghĩa là cùng họ:** `WindowsButton` và `MacDialog` cùng thỏa hợp đồng nhưng có thể trộn phong cách. Bổ sung kiểm thử concrete factory.
-4. **Đặt mọi chức năng nền tảng vào interface chung:** interface phình to, một số họ phải dùng `UnsupportedOperationException`. Tách khả năng hoặc điều phối qua abstraction hợp lý.
-5. **Đẩy quy trình nghiệp vụ vào widget:** một button trực tiếp gọi API lưu dữ liệu hoặc quyết định phân quyền. Giữ phần nghiệp vụ trong controller/service và để widget xử lý nhiệm vụ giao diện.
-6. **Dựa vào cast để kiểm tra tính đúng họ:** cast chỉ kiểm tra một kiểu cụ thể lúc chạy, không phải cơ chế thiết kế giúp client độc lập nền tảng. Bảo đảm tổ hợp họ tại factory và giới hạn đường tạo sản phẩm.
+1. **Concrete casts inside a product:** `(WindowsDialog) dialog` couples the button to another concrete class. Fix by calling a shared method on `Dialog`.
+2. **Creating products outside the factory:** client calls `new WindowsDialog()` while getting `MacButton` from a factory. Fix by creating both through the configured factory.
+3. **Assuming compiling means same family:** `WindowsButton` and `MacDialog` both satisfy their contracts yet can mix styles. Add concrete factory tests.
+4. **Putting every platform feature into the shared interface:** the interface bloats, forcing some families to throw `UnsupportedOperationException`. Split capabilities or coordinate through an appropriate abstraction.
+5. **Pushing business workflows into widgets:** a button directly calls a persistence API or makes authorization decisions. Keep business logic in controllers/services and let widgets handle UI tasks.
+6. **Relying on casts to validate family correctness:** a cast only checks one concrete type at runtime, not a design mechanism keeping clients platform-independent. Enforce family composition at the factory and restrict product creation paths.
 
-## 10. Bài tập thực hành
+## 10. Practice exercises
 
-**Bài tập 1 — Loại bỏ ép kiểu.** Viết một `MacButtonWithCast` nhận `Dialog` rồi ép kiểu thành `MacDialog`. Truyền vào một dialog giả có cùng interface và quan sát lỗi. Sau đó thay cast bằng lời gọi `dialog.showConfirmation(question)` và thử lại.
+**Exercise 1 — Remove the cast.** Write a `MacButtonWithCast` that accepts `Dialog` and casts it to `MacDialog`. Pass a fake dialog implementing the same interface and observe the error. Then replace the cast with `dialog.showConfirmation(question)` and retry.
 
-**Bài tập 2 — Bổ sung họ Linux.** Hiện thực `LinuxButton`, `LinuxDialog`, `LinuxFactory`. Cập nhật `selectFactory()`, rồi chạy màn hình cài đặt với Linux. Kiểm tra có cần sửa chữ ký `Button.click()` và `Dialog.showConfirmation()` không.
+**Exercise 2 — Add a Linux family.** Implement `LinuxButton`, `LinuxDialog`, and `LinuxFactory`. Update `selectFactory()`, then run the settings screen with Linux. Check whether `Button.click()` or `Dialog.showConfirmation()` signatures need any changes.
 
-**Bài tập 3 — Phát hiện trộn họ.** Cố tình sửa `MacFactory.createDialog()` để trả về `WindowsDialog`. Mã có biên dịch không? Kiểm tra nào sẽ bắt lỗi? Vì sao `verifyCommonContract()` vẫn có thể thành công trong tình huống này?
+**Exercise 3 — Catch family mixing.** Intentionally modify `MacFactory.createDialog()` to return `WindowsDialog`. Does the code compile? Which check catches the bug? Why can `verifyCommonContract()` still pass in this situation?
 
-**Bài tập 4 — Thiết kế hợp đồng dữ liệu.** Nâng cấp yêu cầu xác nhận để chứa `title`, `message` và mức độ cảnh báo. Thiết kế một `ConfirmationRequest` độc lập nền tảng rồi đổi `showConfirmation()` nhận đối tượng đó. Không thêm class `WindowsConfirmationRequest` chỉ để phục vụ một lệnh ép kiểu trong button.
+**Exercise 4 — Design a data contract.** Upgrade confirmation requests to include `title`, `message`, and severity level. Design a platform-independent `ConfirmationRequest` and change `showConfirmation()` to accept it. Do not add a `WindowsConfirmationRequest` class just to support a cast in the button.
 
-**Câu hỏi tự đánh giá:** Tại sao `Button` phụ thuộc vào interface `Dialog` vẫn có thể cộng tác với các hiện thực mới? Vì sao riêng interface không bảo đảm hai sản phẩm cùng họ? Nên đặt các phép kiểm tra kiểu concrete ở client nghiệp vụ hay trong kiểm thử và mã triển khai factory?
+**Self-assessment questions:** Why can `Button`, depending only on the `Dialog` interface, still collaborate with new implementations? Why does an interface alone not guarantee two products belong to the same family? Should concrete type checks live in business client code or in factory tests and factory implementation code?
 
-## Kết luận
+## Conclusion
 
-Để thiết kế các **sản phẩm cộng tác qua hợp đồng chung** trong Abstract Factory, hãy định nghĩa rõ khả năng cần trao đổi giữa các **abstract product** và cho chúng gọi nhau qua interface, không ép kiểu sang concrete class. Sau đó, tạo trọn bộ sản phẩm liên quan từ **cùng một concrete factory** và kiểm tra riêng cả **hợp đồng hành vi** lẫn **tính nhất quán của họ**. Cách tổ chức này giúp thêm biến thể mới mà không kéo theo các lệnh cast, nhánh phân biệt nền tảng hoặc sửa đổi không cần thiết trong client.
+To design **products that collaborate through shared contracts** in Abstract Factory, clearly define the capabilities that **abstract products** need to exchange and have them call one another via interfaces without casting to concrete classes. Then create the full set of related products from **the same concrete factory** and verify both **behavioral contracts** and **family consistency** separately. This organization lets you add new variants without introducing casts, platform-specific branches, or unnecessary modifications in clients.

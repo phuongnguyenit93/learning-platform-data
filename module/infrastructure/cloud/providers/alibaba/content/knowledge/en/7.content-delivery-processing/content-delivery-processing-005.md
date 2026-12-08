@@ -1,250 +1,250 @@
-# HTTPS, URL signing và kiểm soát truy cập tại edge trên Alibaba Cloud
+# HTTPS, URL Signing, and Edge Access Control on Alibaba Cloud
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Mô tả luồng phân phối nội dung từ trình duyệt qua DNS, điểm hiện diện **POP (Point of Presence)** của Alibaba Cloud CDN, tới origin trên OSS hoặc ứng dụng ECS/ACK.
-2. Phân biệt **HTTPS từ client đến edge** với **HTTPS từ edge đến origin**; cấu hình chứng chỉ, chuyển hướng HTTP→HTTPS, chính sách TLS và giám sát vòng đời chứng chỉ.
-3. Giải thích **URL signing**: tạo URL trên máy chủ tin cậy, xác thực chữ ký và thời hạn tại POP, từ chối yêu cầu không hợp lệ trước khi trả nội dung đã cache.
-4. Phân biệt URL signing của **Alibaba Cloud CDN** với URL có chữ ký truy cập trực tiếp **OSS**, và giải thích lý do CDN cần quyền đọc riêng khi origin là OSS bucket private.
-5. Lựa chọn các biện pháp kiểm soát ở edge như **Referer**, IP/User-Agent rule, **remote authentication**, WAF, rate limiting và bot protection theo mục tiêu nghiệp vụ.
-6. Thiết kế chính sách cache an toàn, không công khai dữ liệu cá nhân hoặc để URL signing bị vượt qua qua một đường truy cập origin khác.
-7. Thực hiện bài lab, kiểm tra các trường hợp thành công/thất bại, đọc log và đo chi phí, hiệu năng của một hệ thống phân phối nội dung.
+1. Describe the content delivery flow from browser through DNS and **Points of Presence (POPs)** of Alibaba Cloud CDN to origins on OSS or ECS/ACK applications.
+2. Distinguish **client-to-edge HTTPS** from **edge-to-origin HTTPS**; configure certificates, HTTP→HTTPS redirects, TLS policies, and certificate lifecycle monitoring.
+3. Explain **URL signing**: generating URLs on a trusted server, validating signatures and expiration at the POP, and denying invalid requests before serving cached content.
+4. Distinguish **Alibaba Cloud CDN** URL signing from direct **OSS** presigned URLs, and explain why the CDN requires separate read authorization when the origin is a private OSS bucket.
+5. Select edge controls such as **Referer**, IP/User-Agent rules, **remote authentication**, WAF, rate limiting, and bot protection according to business goals.
+6. Design safe cache policies that never expose personal data publicly or allow URL signing to be bypassed via an alternate origin path.
+7. Execute labs, test success/failure scenarios, inspect logs, and measure cost and performance of a content delivery system.
 
-## 1. Edge là gì và vì sao phải kiểm soát truy cập ở đó?
+## 1. What Is the Edge and Why Enforce Access Control There?
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, ứng dụng có thể chạy trên ECS, ACK hoặc Function Compute, dùng ApsaraDB RDS để lưu dữ liệu và OSS để lưu hình ảnh, video, file tải xuống. Người dùng ở nhiều vị trí địa lý truy cập những nội dung đó qua Internet. Nếu mọi request đều đi trực tiếp đến origin, latency và tải lên hạ tầng nguồn có thể tăng, nhất là khi một file được tải nhiều lần.
+In the **CLOUD_PROVIDERS_ALIBABA** module, applications may run on ECS, ACK, or Function Compute, using ApsaraDB RDS for data and OSS for images, videos, and downloadable files. Users in diverse geographic locations access this content over the Internet. If every request traveled directly to the origin, latency and origin infrastructure load would spike—especially for popular files.
 
-**Content Delivery Network (CDN)** phân phối nội dung qua mạng các POP nằm gần người truy cập. Nếu tài nguyên đã có trong cache, POP có thể đáp ứng ngay; khi cache miss, POP tìm nội dung từ origin theo cấu hình. Trên Alibaba Cloud, **CDN** phù hợp nhiều kịch bản phân phối tài nguyên tĩnh; **DCDN/Edge Security Acceleration (ESA)** có những khả năng tăng tốc nội dung động và bảo vệ edge tùy sản phẩm, phiên bản, gói và Region. Không giả định tên tính năng hay đường dẫn console giống nhau cho mọi dịch vụ.
+A **Content Delivery Network (CDN)** distributes content across a network of POPs close to users. If a resource is already cached, the POP serves it immediately; on a cache miss, the POP fetches it from the configured origin. On Alibaba Cloud, **CDN** fits many static-resource delivery scenarios; **DCDN/Edge Security Acceleration (ESA)** provide dynamic acceleration and edge security capabilities depending on product, edition, plan, and Region. Do not assume identical feature names or console paths across all services.
 
-Một file tải xuống có thể là:
+A downloadable file might be:
 
-- Ảnh sản phẩm **công khai**, ai cũng được đọc.
-- Video khóa học trả phí, chỉ người đã mua được đọc trong thời gian cho phép.
-- PDF hóa đơn chứa thông tin khách hàng, chỉ đúng tài khoản được phép xem.
-- Gói cập nhật ứng dụng nội bộ, chỉ IP/đội hoặc ứng dụng được cấp quyền mới được tải.
+- A **public** product image anyone can read.
+- A paid course video readable only by purchasers during a permitted window.
+- A PDF invoice containing customer data, viewable only by the owning account.
+- An internal app update package downloadable only by authorized IPs, teams, or apps.
 
-Các loại dữ liệu này có yêu cầu bảo mật khác nhau. Mặc định, khi CDN đã lấy được một tài nguyên và không có chính sách kiểm soát riêng, **bất kỳ ai biết URL của domain CDN đều có thể yêu cầu tài nguyên**. Việc origin là bucket private không tự tạo kiểm soát quyền với người dùng cuối.
+These data types carry different security requirements. By default, once a CDN retrieves a resource without dedicated access controls, **anyone who knows the CDN domain URL can request it**. Having a private origin bucket does not by itself enforce end-user authorization.
 
-### 1.1. Luồng request tổng quát
+### 1.1. Overall Request Flow
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"] --> DNS["DNS: media.example.com"]
-    DNS --> POP["CDN POP tại edge"]
-    POP --> TLS["HTTPS + kiểm soát truy cập"]
-    TLS --> AUTH{"Chữ ký / policy hợp lệ?"}
-    AUTH -- "Không" --> DENY["403 / Block / Challenge"]
-    AUTH -- "Có" --> CACHE{"Có cache hợp lệ?"}
-    CACHE -- "Có" --> HIT["Trả nội dung từ POP"]
-    CACHE -- "Không" --> ORIGIN["Origin fetch"]
-    ORIGIN --> OSS["OSS bucket private"]
+    U["User"] --> DNS["DNS: media.example.com"]
+    DNS --> POP["CDN POP at edge"]
+    POP --> TLS["HTTPS + access control"]
+    TLS --> AUTH{"Signature / policy valid?"}
+    AUTH -- "No" --> DENY["403 / Block / Challenge"]
+    AUTH -- "Yes" --> CACHE{"Valid cache exists?"}
+    CACHE -- "Yes" --> HIT["Serve content from POP"]
+    CACHE -- "No" --> ORIGIN["Origin fetch"]
+    ORIGIN --> OSS["Private OSS bucket"]
     ORIGIN --> APP["ECS / ACK / ALB"]
     OSS --> CACHE
     APP --> CACHE
 ~~~
 
-Sơ đồ là mô hình logic. Thứ tự chính xác của từng cơ chế (WAF, cache, URL authentication, rule engine, remote auth) phụ thuộc sản phẩm/phiên bản. Điểm cần giữ là **yêu cầu phải được xác thực/kiểm soát trước khi trả nội dung bị bảo vệ**, kể cả khi file đã có trên POP.
+The diagram is a logical model. Exact execution order among mechanisms (WAF, cache, URL authentication, rule engine, remote auth) depends on the product and version. The invariant to preserve is that **requests must be authenticated/checked before serving protected content**, even if the file is already cached on the POP.
 
-### 1.2. Bốn ranh giới cần xác định
+### 1.2. Four Security Boundaries to Define
 
-| Ranh giới | Câu hỏi bảo mật | Công cụ liên quan |
+| Boundary | Security Question | Relevant Tools |
 | --- | --- | --- |
-| **Client → edge** | Người dùng có được kết nối mã hóa và được yêu cầu nội dung không? | DNS, chứng chỉ TLS, HTTPS redirect, URL signing, WAF/rule |
-| **Edge → cache** | POP có thể trả bản cache này cho người dùng hiện tại không? | URL signing, remote auth, rule, cache key và cache policy |
-| **Edge → origin** | CDN có quyền lấy file và đường truyền an toàn không? | HTTPS origin, OSS private origin fetch, quyền RAM/STS |
-| **Client → origin trực tiếp** | Người dùng có bỏ qua edge để tải file không? | OSS private, origin access control, bảo vệ IP/domain nguồn |
+| **Client → edge** | Is the user connecting over encryption and authorized to request the resource? | DNS, TLS certificate, HTTPS redirect, URL signing, WAF/rules |
+| **Edge → cache** | Can the POP serve this cached copy to the current user? | URL signing, remote auth, rules, cache key and cache policy |
+| **Edge → origin** | Does the CDN have permission to fetch the file over a secure channel? | Origin HTTPS, private OSS origin fetch, RAM/STS permissions |
+| **Client → origin directly** | Can users bypass the edge to download files directly? | Private OSS, origin access control, origin IP/domain protection |
 
-Một hệ thống có **HTTPS** nhưng không có xác thực vẫn có thể công khai tài liệu bí mật. Một hệ thống có **URL signing** nhưng origin mở public vẫn có thể bị truy cập trực tiếp. Cần đánh giá từng ranh giới độc lập.
+A system with **HTTPS** but no authentication can still expose confidential files publicly. A system with **URL signing** whose origin remains public can still be accessed directly. Evaluate each boundary independently.
 
-## 2. HTTPS ở edge: TLS có hai chặng
+## 2. HTTPS at the Edge: Two-Hop TLS
 
-### 2.1. Chặng client tới POP
+### 2.1. Client-to-POP Hop
 
-Khi người dùng mở **https://media.example.com/videos/intro.mp4**, trình duyệt kết nối TLS với POP của Alibaba Cloud CDN. POP cần chứng chỉ có tên miền phù hợp, chuỗi chứng chỉ hợp lệ và chính sách TLS tương thích với client.
+When a user opens **https://media.example.com/videos/intro.mp4**, the browser negotiates TLS with an Alibaba Cloud CDN POP. The POP requires a certificate matching the domain name, a valid certificate chain, and TLS policies compatible with clients.
 
 ~~~text
-Client ── TLS 1.2/1.3 ──> CDN POP ── HTTP hoặc HTTPS ──> Origin
+Client ── TLS 1.2/1.3 ──> CDN POP ── HTTP or HTTPS ──> Origin
                ^                           ^
-         Chứng chỉ CDN               Chính sách origin fetch
+         CDN certificate             Origin fetch policy
 ~~~
 
-Trên **Alibaba Cloud CDN**, chứng chỉ được cấu hình cho **accelerated domain name** ở mục **HTTPS / HTTPS Certificate**. Có thể chọn chứng chỉ từ **Certificate Management Service** hoặc tải lên chứng chỉ được hỗ trợ. Chứng chỉ origin và chứng chỉ CDN là **hai cấu hình độc lập**; cập nhật chứng chỉ trên ECS/ALB không tự cập nhật chứng chỉ POP.
+On **Alibaba Cloud CDN**, certificates are configured per **accelerated domain name** under **HTTPS / HTTPS Certificate**. You can select certificates from **Certificate Management Service** or upload supported certificates. The origin certificate and CDN certificate are **two independent configurations**: renewing a certificate on ECS/ALB does not automatically update the POP certificate.
 
-Các việc cần kiểm tra:
+Items to verify:
 
-1. Tên miền trên chứng chỉ (SAN/wildcard theo quy tắc) khớp domain dùng ở CDN.
-2. Chứng chỉ và intermediate certificate hợp lệ, chưa hết hạn; private key được bảo vệ.
-3. Chỉ bật các TLS versions/cipher suites phù hợp nhóm client và chính sách bảo mật tổ chức; ưu tiên TLS hiện đại.
-4. Tạo lịch gia hạn và cảnh báo certificate expiration; xác nhận CDN đã nhận chứng chỉ mới trước khi chứng chỉ cũ hết hạn.
-5. Kiểm tra HTTPS từ một client thực tế, không chỉ trạng thái cấu hình trong console.
+1. Domain names on the certificate (SAN/wildcard per rules) match the CDN domain.
+2. Leaf and intermediate certificates are valid and unexpired; private keys are protected.
+3. Enable only TLS versions/cipher suites appropriate for your client base and security policy; prefer modern TLS.
+4. Schedule renewals and certificate expiration alerts; verify the CDN actively serves the new certificate before the old one expires.
+5. Test HTTPS from a real external client rather than relying solely on console status.
 
-Theo tài liệu Alibaba Cloud CDN cập nhật **02/11/2026**, bật **HTTPS Secure Acceleration** phát sinh phí tính theo **số request HTTPS tĩnh**, ngoài phí truyền dữ liệu CDN. Hãy kiểm tra bảng giá hiện hành tại Region/loại dịch vụ đang dùng.
+According to Alibaba Cloud CDN documentation updated **November 2, 2026**, enabling **HTTPS Secure Acceleration** incurs fees based on **the number of static HTTPS requests**, in addition to CDN data transfer charges. Check current pricing schedules for your Region and service type.
 
-### 2.2. Chặng POP tới origin
+### 2.2. POP-to-Origin Hop
 
-**HTTPS ở edge không đồng nghĩa HTTPS toàn tuyến.** CDN có cấu hình riêng về **Origin Protocol Policy**:
+**HTTPS at the edge does not mean end-to-end HTTPS.** The CDN maintains a separate **Origin Protocol Policy**:
 
-| Origin protocol | Hành vi | Khi nên dùng |
+| Origin Protocol | Behavior | When to Use |
 | --- | --- | --- |
-| **HTTP** | POP fetch nội dung bằng HTTP tới origin | Chỉ khi chấp nhận kênh không mã hóa ở chặng nguồn |
-| **HTTPS** | POP bắt tay TLS với origin; kiểm tra chứng chỉ theo khả năng sản phẩm | Khi cần mã hóa từ edge tới origin |
-| **Follow** | POP dùng giao thức tương ứng với request client | Chỉ khi origin hỗ trợ cả hai giao thức và đây là hành vi mong muốn |
+| **HTTP** | POP fetches content from origin over HTTP | Only when unencrypted back-to-origin transit is acceptable |
+| **HTTPS** | POP performs TLS handshake with origin; verifies cert per product support | When encryption from edge to origin is required |
+| **Follow** | POP uses whichever protocol the client used | Only when the origin supports both protocols and this behavior is desired |
 
-Khi chọn **HTTPS origin fetch**, origin phải thực sự nghe HTTPS ở cổng tương ứng, có chứng chỉ hợp lệ và được cấu hình **Origin Host/SNI** phù hợp. Nếu chọn HTTPS trong CDN nhưng origin chỉ nghe HTTP hoặc có chứng chỉ hết hạn, origin fetch có thể lỗi TLS/502 hoặc 5xx.
+When choosing **HTTPS origin fetch**, the origin must actually listen for HTTPS on the target port, carry a valid certificate, and receive matching **Origin Host/SNI**. If CDN selects HTTPS while the origin only speaks HTTP or has an expired cert, origin fetches fail with TLS/502 or 5xx errors.
 
-Ví dụ hai lớp TLS:
+Two-layer TLS example:
 
 ~~~text
-Trình duyệt
-  │ HTTPS :443, cert cho media.example.com
+Browser
+  │ HTTPS :443, cert for media.example.com
   ▼
 Alibaba Cloud CDN POP
-  │ HTTPS :443, cert cho origin.example.internal hoặc domain origin hợp lệ
+  │ HTTPS :443, cert for origin.example.internal or valid origin domain
   ▼
 Origin: ALB / ECS / ACK / OSS
 ~~~
 
-Không dùng tên miền **.internal** giả định làm chứng chỉ public khi thực tế PKI không hỗ trợ; cấu hình endpoint/SNI phải khớp chứng chỉ và phương thức kết nối thật. Với OSS bucket origin, thực hiện theo hướng dẫn OSS/CDN, không áp đặt cùng cách TLS/certificate như máy chủ tự quản.
+Do not use hypothetical **.internal** domain names for public certificates where real PKI does not support them; endpoints and SNI must match actual certificates and reachable addresses. For OSS bucket origins, follow OSS/CDN guidance rather than treating them identically to self-managed servers.
 
-### 2.3. Bật chứng chỉ khác với bắt buộc HTTPS
+### 2.3. Enabling a Certificate vs. Enforcing HTTPS
 
-Bật HTTPS giúp domain **có thể** được truy cập qua HTTPS, nhưng không tự buộc mọi request HTTP chuyển sang HTTPS. Trong CDN, **protocol redirect / force HTTPS** là một cấu hình riêng; thường sử dụng 301/302 tùy sản phẩm và yêu cầu:
+Enabling HTTPS makes a domain **reachable** over HTTPS, but does not automatically redirect HTTP traffic to HTTPS. In CDN, **protocol redirect / force HTTPS** is a separate setting, typically returning 301/302 depending on product and requirement:
 
 ~~~text
 GET http://media.example.com/image/product.jpg
 → HTTP 301/302 Location: https://media.example.com/image/product.jpg
-→ Client kết nối lại bằng HTTPS
+→ Client reconnects over HTTPS
 ~~~
 
-Cấu hình đúng cần tránh vòng lặp redirect giữa CDN và origin, đặc biệt nếu origin tự redirect HTTP→HTTPS nhưng CDN lại fetch theo giao thức không phù hợp.
+Ensure configuration avoids redirect loops between CDN and origin, especially if the origin redirects HTTP→HTTPS while the CDN fetches using an incompatible protocol.
 
-**HSTS (HTTP Strict Transport Security)** có thể yêu cầu trình duyệt ưu tiên HTTPS cho các lần truy cập sau. Chỉ bật **includeSubDomains** hoặc **preload** khi mọi subdomain liên quan đã đáp ứng HTTPS lâu dài, vì việc quay lại HTTP sẽ khó khăn.
+**HSTS (HTTP Strict Transport Security)** instructs browsers to prefer HTTPS on future visits. Only enable **`includeSubDomains`** or **`preload`** when all related subdomains are permanently HTTPS-ready, as reverting back to HTTP is difficult.
 
-### 2.4. Kiểm tra HTTPS từ bên ngoài
+### 2.4. Testing HTTPS Externally
 
 ~~~bash
-# Kiểm tra chứng chỉ, trạng thái và response headers
+# Inspect certificate, status, and response headers
 curl -Iv https://media.example.com/health.txt
 
-# Kiểm tra chuyển hướng HTTP sang HTTPS
+# Test HTTP-to-HTTPS redirect
 curl -I http://media.example.com/health.txt
 
-# Chỉ minh họa cách xem TLS certificate chain cho domain
+# Illustrative way to inspect the TLS certificate chain for a domain
 openssl s_client -connect media.example.com:443 \
   -servername media.example.com -showcerts
 ~~~
 
-Các ví dụ dùng **tên miền minh họa**, chỉ chạy sau khi thay bằng domain mà bạn sở hữu hoặc được phép kiểm tra. **Không dùng curl -k** để che lỗi chứng chỉ trong bước xác minh production; kết nối mã hóa nhưng không xác thực origin vẫn có rủi ro.
+Examples use **illustrative domains**; run only after substituting a domain you own or are authorized to test. **Never use `curl -k`** to mask certificate errors during production verification; encrypted connections without identity verification remain vulnerable.
 
-## 3. URL signing: xác thực quyền đọc tài nguyên ngay tại POP
+## 3. URL Signing: Verifying Read Permissions Right at the POP
 
-### 3.1. Vấn đề mà signed URL giải quyết
+### 3.1. What Problem Does a Signed URL Solve?
 
-Giả sử cửa hàng bán khóa học có file **/courses/java/lesson-01.mp4** trên OSS. Nếu đặt trực tiếp URL public lên website, người mua có thể chia sẻ đường dẫn cho người khác; hotlinking làm tăng chi phí CDN và OSS.
+Suppose a course store hosts **/courses/java/lesson-01.mp4** in OSS. Publishing a plain public URL lets buyers share the link freely, and hotlinking drives up CDN and OSS bills.
 
-Với **URL signing** của Alibaba Cloud CDN:
+With Alibaba Cloud CDN **URL signing**:
 
-1. Backend ứng dụng xác thực người dùng và kiểm tra quyền mua/thuê nội dung.
-2. Backend tạo **signed URL** chứa thông tin thời gian và chữ ký tính bằng secret key đã cấu hình cho CDN.
-3. Client truy cập signed URL qua CDN.
-4. POP xác minh timestamp và chữ ký trước khi trả file từ cache hoặc fetch origin.
-5. Nếu không có chữ ký, sai chữ ký hoặc URL hết hạn, POP thường từ chối bằng **HTTP 403**.
+1. The application backend authenticates the user and checks purchase/rental entitlement.
+2. The backend generates a **signed URL** embedding a timestamp and a signature computed with the CDN's secret key.
+3. The client requests the signed URL via CDN.
+4. The POP validates the timestamp and signature before serving from cache or fetching from the origin.
+5. If the signature is missing, invalid, or expired, the POP typically denies with **HTTP 403**.
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
-    participant API as API cấp quyền
+    participant API as Authorization API
     participant POP as CDN POP
-    participant OSS as OSS origin private
-    C->>API: Đăng nhập và yêu cầu video
-    API->>API: Kiểm tra quyền sở hữu khóa học
-    API-->>C: Signed URL có thời hạn
+    participant OSS as Private OSS origin
+    C->>API: Log in and request video
+    API->>API: Verify course ownership
+    API-->>C: Time-limited signed URL
     C->>POP: GET /courses/java/lesson-01.mp4?auth_key=...
-    POP->>POP: Kiểm tra timestamp và chữ ký
-    alt Không hợp lệ hoặc hết hạn
+    POP->>POP: Validate timestamp and signature
+    alt Invalid or expired
         POP-->>C: 403
-    else Hợp lệ và cache hit
-        POP-->>C: 200/206 và video đã cache
-    else Hợp lệ, cache miss
-        POP->>OSS: Origin fetch có quyền CDN
+    else Valid and cache hit
+        POP-->>C: 200/206 and cached video
+    else Valid, cache miss
+        POP->>OSS: Authorized CDN origin fetch
         OSS-->>POP: Video
-        POP-->>C: 200/206 và video
+        POP-->>C: 200/206 and video
     end
 ~~~
 
-**Điểm cốt lõi:** Chữ ký được **cấp bởi máy chủ tin cậy** và **kiểm tra tại edge**. Không bao giờ đưa secret key của CDN vào JavaScript phía trình duyệt, ứng dụng mobile hoặc một repo public.
+**Core principle:** Signatures are **minted by a trusted server** and **verified at the edge**. Never ship CDN secret keys into browser JavaScript, mobile apps, or public repositories.
 
-### 3.2. Signed URL là quyền truy cập mang theo URL
+### 3.2. A Signed URL Is a Bearer Capability
 
-URL ký hợp lệ hoạt động như một **bearer capability**: ai có đường dẫn và truy cập trong thời hạn thường có thể tải tài nguyên. Signed URL không tự chứng minh người truy cập là tài khoản ban đầu, không tự giới hạn số lần tải, không tự ngăn việc chia sẻ URL và không tự thu hồi từng URL trước hạn.
+A valid signed URL acts like a **bearer capability**: anyone holding the link within its validity window can typically download the resource. Signed URLs do not prove the requester is the original account, do not limit download counts, do not prevent URL sharing, and cannot easily revoke individual URLs early.
 
-Vì vậy:
+Therefore:
 
-- Chọn **TTL ngắn** phù hợp nghiệp vụ, lưu ý download/video dài có thể có nhiều HTTP Range request và mỗi request mới cần được kiểm tra thời hạn.
-- Cấp URL chỉ sau khi backend đã kiểm tra quyền; không để client tự tạo chữ ký.
-- Tránh ghi URL có signature đầy đủ vào hệ thống analytics, log ứng dụng hoặc nội dung có thể bị chia sẻ rộng.
-- Dùng **Referrer-Policy** phù hợp để giảm rò rỉ URL ký qua Referer header khi điều hướng sang site khác.
-- Nếu cần thu hồi theo từng tài khoản ngay, kiểm soát số lần tải hoặc điều kiện nghiệp vụ động, cân nhắc **remote authentication** hay cơ chế phiên/token phù hợp ở tầng ứng dụng.
+- Choose a **short TTL** aligned with business needs, noting that long downloads/videos issue multiple HTTP Range requests and each new request checks expiration.
+- Issue URLs only after backend permission checks; never let clients compute signatures.
+- Avoid writing full signed URLs into analytics, app logs, or widely shared contexts.
+- Set an appropriate **`Referrer-Policy`** to reduce leaking signed URLs via `Referer` headers when navigating to external sites.
+- If immediate per-account revocation, download-count caps, or dynamic business conditions are needed, consider **remote authentication** or application-layer session/token mechanisms.
 
-### 3.3. URL signing của CDN khác URL ký của OSS
+### 3.3. CDN URL Signing vs. OSS Presigned URLs
 
-| Đặc điểm | **CDN URL signing** | **OSS presigned URL** |
+| Feature | **CDN URL Signing** | **OSS Presigned URL** |
 | --- | --- | --- |
-| Kiểm tra bởi | POP của Alibaba Cloud CDN | API/endpoint của OSS |
-| Khóa/cơ chế | Khóa và signing type thiết lập cho CDN | Cơ chế chữ ký OSS theo danh tính được cấp quyền |
-| Điểm truy cập | Domain accelerated như media.example.com | Endpoint/domain OSS |
-| Điều khiển cache CDN | POP xác thực trước khi trả cache, theo cấu hình URL signing | Không tự bảo đảm POP kiểm tra được chữ ký OSS |
-| Phù hợp | Phân phối nội dung qua CDN có điều kiện đọc | Truy cập trực tiếp OSS hoặc một luồng OSS theo yêu cầu |
+| Validated by | Alibaba Cloud CDN POP | OSS API/endpoint |
+| Key/mechanism | Keys and signing type configured on CDN | OSS signature based on authorized IAM identity |
+| Access endpoint | Accelerated domain such as `media.example.com` | OSS endpoint/domain |
+| CDN cache control | POP validates before serving cache per URL signing config | Does not ensure POP validates OSS signatures |
+| Best suited for | Conditional content delivery through CDN | Direct OSS access or custom OSS flows |
 
-Khi bật **private bucket origin fetch**, CDN có thể ký yêu cầu tới OSS ở **Authorization header**. Nếu đồng thời truyền tham số chữ ký OSS trong URL origin fetch, OSS có thể từ chối vì một yêu cầu có chữ ký ở cả header và query. Thiết kế chuẩn cho ví dụ này: **client → CDN URL ký theo CDN**, sau đó **CDN → OSS private qua quyền origin fetch**.
+When **private bucket origin fetch** is enabled, the CDN signs requests to OSS using the **`Authorization` header**. Passing OSS query-string signature parameters simultaneously on origin fetch causes OSS to reject the request because authentication appears in both the header and query. The clean architecture is: **client → CDN via CDN-signed URL**, then **CDN → private OSS via origin fetch authorization**.
 
-## 4. Các phương thức URL signing của Alibaba Cloud CDN
+## 4. URL Signing Methods in Alibaba Cloud CDN
 
-Theo tài liệu CDN cập nhật **10/10/2026**, CDN hỗ trợ **bốn kiểu** xác thực URL: **A, B, C và F**. Chúng khác nhau về cấu trúc URL, cách dựng chuỗi ký, định dạng timestamp và vị trí signature. **Chữ ký của kiểu này không tương thích trực tiếp với kiểu khác.**
+Per CDN documentation updated **October 10, 2026**, CDN supports **four** URL authentication types: **A, B, C, and F**. They differ in URL structure, signing string construction, timestamp format, and signature placement. **Signatures of one type are incompatible with others.**
 
-| Signing type | Dạng URL minh họa | Đặc điểm |
+| Signing Type | Illustrative URL Pattern | Characteristics |
 | --- | --- | --- |
-| **A** | /path/file.mp4?auth_key=timestamp-rand-uid-md5 | Chữ ký và timestamp trong một query parameter |
-| **B** | /YYYYmmddHHMM/hash/path/file.mp4 | Thông tin xác thực nằm trong path |
-| **C** | /hash/hex-timestamp/path/file.mp4 | Hash và timestamp trong path; có định dạng khác theo cấu hình |
-| **F** | /path/file.mp4?sign=hash&time=timestamp | Hai query parameters riêng, có khả năng tùy chỉnh tên theo cấu hình |
+| **A** | `/path/file.mp4?auth_key=timestamp-rand-uid-md5` | Signature and timestamp inside one query parameter |
+| **B** | `/YYYYmmddHHMM/hash/path/file.mp4` | Auth metadata embedded in path |
+| **C** | `/hash/hex-timestamp/path/file.mp4` | Hash and hex timestamp in path; configurable variants exist |
+| **F** | `/path/file.mp4?sign=hash&time=timestamp` | Two separate query parameters with configurable names |
 
-Các chuỗi trong bảng là **định dạng giản lược**, không dùng làm signed URL hợp lệ. Mỗi type có quy tắc cụ thể về canonical URI, cách nối secret và thời điểm hết hạn. Trước khi triển khai, chọn một type rồi đối chiếu chính xác tài liệu riêng của type đó và công cụ **Signed URL Generator** trong CDN console.
+The strings in this table are **simplified patterns**, not valid signed URLs. Each type has exact rules for canonical URI, secret concatenation, and expiration checks. Before implementing, choose one type and verify against that type's documentation and the **Signed URL Generator** in the CDN console.
 
-### 4.1. Type A: giải thích cấu trúc
+### 4.1. Type A: Structural Breakdown
 
-Trong **Type A** của Alibaba Cloud CDN:
+In Alibaba Cloud CDN **Type A**:
 
 ~~~text
 https://media.example.com/courses/java/lesson-01.mp4
   ?auth_key=<timestamp>-<rand>-0-<md5hash>
 
-timestamp : Unix seconds lúc ký
-rand      : random/UUID không dấu nối
-uid       : 0 (theo đặc tả type A, trường này không dùng)
-md5hash   : MD5 của chuỗi theo quy tắc CDN
+timestamp : Unix seconds at signing time
+rand      : random string/UUID without hyphens
+uid       : 0 (unused field per Type A specification)
+md5hash   : MD5 hash computed per CDN rule
 ~~~
 
-Chuỗi cần băm theo hướng dẫn Type A:
+String to hash per Type A specification:
 
 ~~~text
 signed_string = URI + "-" + timestamp + "-" + rand + "-" + uid + "-" + PrivateKey
 md5hash      = MD5(signed_string)
 ~~~
 
-Trong đó **URI** là đường dẫn tương đối bắt đầu bằng dấu slash, không chứa query. Timestamp và **TTL cấu hình ở CDN** xác định hạn dùng; ví dụ:
+Here, **URI** is the relative path starting with a slash and excluding any query string. The timestamp plus the **CDN-configured TTL** determine expiration; for example:
 
 \[
 \text{ExpiresAt} = \text{Timestamp} + \text{TTL}
 \]
 
-Với timestamp đại diện **10:00 UTC** và TTL **300 giây**, URL chỉ hợp lệ về thời gian đến khoảng **10:05 UTC**, còn tùy chênh lệch đồng hồ và kiểm tra cụ thể của sản phẩm. TTL là **thời hạn được cấu hình ở CDN**, không phải trường hợp nào cũng gửi số TTL trong URL.
+With a timestamp representing **10:00 UTC** and a **300-second** TTL, the URL remains valid until roughly **10:05 UTC**, subject to clock skew and product checks. The TTL is **configured on the CDN**—it is not necessarily transmitted as a parameter inside the URL.
 
-### 4.2. Ví dụ phát sinh Type A trên máy chủ tin cậy
+### 4.2. Generating Type A URLs on a Trusted Server
 
-Đoạn Python sau là **ví dụ học thuật** dựng URL Type A theo công thức tài liệu CDN, không gọi API Alibaba Cloud và không ghi secret ra tệp. Chạy trên máy chủ, dùng secret từ hệ thống quản lý bí mật hoặc biến môi trường được bảo vệ:
+The Python snippet below is an **educational example** constructing a Type A URL per CDN docs without calling Alibaba Cloud APIs or writing secrets to disk. Run it server-side with secrets sourced from a secrets manager or protected environment variables:
 
 ~~~python
 from hashlib import md5
@@ -254,8 +254,8 @@ from uuid import uuid4
 
 
 def sign_cdn_type_a(path: str) -> str:
-    # Mẫu tối giản: chỉ dùng ASCII, path đã mã hóa đúng.
-    # URI phải bắt đầu bằng "/", không chứa "?" hay "#".
+    # Minimal example: ASCII only, properly encoded path.
+    # URI must start with "/" and contain neither "?" nor "#".
     if not path.startswith("/") or "?" in path or "#" in path:
         raise ValueError("Invalid canonical URI")
 
@@ -273,37 +273,37 @@ def sign_cdn_type_a(path: str) -> str:
 print(sign_cdn_type_a("/courses/java/lesson-01.mp4"))
 ~~~
 
-**Giới hạn của mẫu:** Chưa xử lý Unicode, chuẩn hóa percent-encoding, query parameters nghiệp vụ, key rotation, audit, kiểm tra quyền người dùng hoặc hạn mức tải. Trong hệ thống thật, bảo đảm đường dẫn được canonicalize **giống hệt** cả phía ký và CDN. Type A sử dụng **MD5 có secret theo giao thức do Alibaba Cloud quy định**; không lấy ví dụ này làm gợi ý tự thiết kế giao thức xác thực mới bằng MD5. Khi cần thuật toán bảo mật khác cho ứng dụng riêng, sử dụng giao thức và thư viện được chuẩn hóa.
+**Limitations of this sample:** It omits Unicode handling, percent-encoding normalization, business query parameters, key rotation, auditing, user permission checks, and rate limits. In production, ensure path canonicalization matches **identically** between the signer and the CDN. Type A uses **MD5 with a secret per Alibaba Cloud's protocol specification**; do not take this as a recommendation to invent custom authentication protocols using MD5. For application-level security protocols, use standardized cryptographic protocols and libraries.
 
-### 4.3. Tại sao cấu hình CDN và backend phải khớp tuyệt đối?
+### 4.3. Why CDN and Backend Settings Must Match Exactly
 
-Backend và CDN phải dùng cùng:
+Backend and CDN must agree on:
 
-1. **Signing type** (A/B/C/F) và định dạng URL.
-2. **Private key** tương ứng; quản lý primary/secondary key theo tính năng.
-3. **TTL/định dạng thời gian** và đồng hồ máy ký ổn định (NTP).
-4. Quy tắc encode URI, chữ hoa/chữ thường, dấu slash và cách xử lý ký tự Unicode.
-5. Cách xử lý **business query parameters** như tham số biến đổi ảnh.
+1. **Signing type** (A/B/C/F) and URL format.
+2. **Private key**; manage primary/secondary keys per product support.
+3. **TTL/timestamp format** and synchronized signer clocks (NTP).
+4. URI encoding rules, casing, slashes, and Unicode handling.
+5. Handling of **business query parameters** such as image transformation params.
 
-Ví dụ: backend ký path **/videos/a%20b.mp4**, nhưng client đổi thành **/videos/a+b.mp4**. Hai chuỗi có thể được xử lý khác nhau khi tạo chữ ký, dẫn tới 403. Backend ký nội dung URL đã chuẩn hóa, và client không được tùy ý biến đổi đường dẫn đã ký.
+For example, if the backend signs `/videos/a%20b.mp4` while a client rewrites it to `/videos/a+b.mp4`, the two strings may canonicalize differently during verification, causing 403. Sign the normalized canonical URL and do not let clients alter signed paths.
 
-### 4.4. Xoay vòng secret key
+### 4.4. Rotating Secret Keys
 
-CDN cho phép cấu hình **Primary Key** và **Secondary Key** cho những signing type phù hợp. Một quy trình:
+The CDN supports configuring **Primary Key** and **Secondary Key** for supported signing types. A rotation workflow:
 
-1. Lưu secret trong hệ thống quản lý bí mật, chỉ cho backend cấp URL và người quản trị CDN được phép truy cập.
-2. Thêm khóa mới làm secondary hoặc primary theo khả năng CDN; xác nhận CDN chấp nhận cả khóa mới và cũ.
-3. Chuyển backend sang ký bằng khóa mới.
-4. Chờ các URL cũ hết TTL; theo dõi 403 và tỷ lệ lỗi ký.
-5. Thu hồi khóa cũ khỏi CDN và nơi lưu secret theo quy trình.
+1. Store secrets in a secrets management service accessible only to the signing backend and authorized CDN administrators.
+2. Add the new key as secondary or primary per CDN behavior; confirm the CDN accepts both old and new keys.
+3. Switch the backend to sign with the new key.
+4. Wait until old URLs exceed their TTL; monitor 403s and signature failure rates.
+5. Remove the old key from CDN and secret storage per procedure.
 
-Không đưa khóa thật vào tài liệu, script học tập, query URL hoặc log. Nếu key bị lộ, đánh giá và xoay khóa theo quy trình ứng phó; việc thu hồi một khóa có thể khiến nhiều signed URL chưa hết hạn mất hiệu lực.
+Never place real keys in documentation, study scripts, URL queries, or logs. If a key is compromised, assess exposure and rotate immediately per incident response; revoking a key invalidates unexpired signed URLs signed with it.
 
-## 5. URL signing và cache: hiểu đúng để không lộ nội dung
+## 5. URL Signing and Caching: Getting It Right Without Leaking Content
 
-### 5.1. Chữ ký được xác thực trước khi dùng cache
+### 5.1. Signatures Are Verified Before Serving Cache
 
-Theo tài liệu Alibaba Cloud CDN, sau khi signed URL hợp lệ, POP **loại bỏ các tham số xác thực** để khôi phục URL gốc dùng cho **cache key** và **origin fetch** theo loại signing. Ví dụ:
+According to Alibaba Cloud CDN docs, once a signed URL passes validation, the POP **strips authentication parameters** to restore the original URL for the **cache key** and **origin fetch**, depending on the signing type. For example:
 
 ~~~text
 Client A:
@@ -312,569 +312,569 @@ Client A:
 Client B:
   /courses/java/lesson-01.mp4?auth_key=1710000010-b-0-<hashB>
 
-Sau xác thực (dạng minh họa):
+After validation (illustrative):
   Cache key = /courses/java/lesson-01.mp4
 
-Hai URL hợp lệ có thể dùng chung một object đã cache.
-URL thiếu/sai/hết hạn: bị từ chối trước khi trả object.
+Both valid URLs can share a single cached object.
+Missing/invalid/expired URLs are rejected before serving the object.
 ~~~
 
-**Lợi ích:** Không tạo một bản cache riêng cho mỗi timestamp/chữ ký; giảm cache miss và traffic về OSS. **Rủi ro cần quản lý:** Nếu cùng một path nhưng nội dung khác theo từng người dùng, dùng chung cache key có thể dẫn đến trả dữ liệu không đúng chủ thể. Không dùng CDN cache công khai cho HTML hồ sơ, hóa đơn cá nhân hoặc phản hồi có dữ liệu riêng theo user nếu chưa thiết kế chính xác cơ chế cache segmentation/authorization.
+**Benefit:** Avoids creating a separate cached copy for every timestamp/signature, cutting cache misses and OSS traffic. **Risk to manage:** If the same path ever serves different content per user, sharing a cache key can return another user's data. Never use public CDN caching for profile HTML, personal invoices, or user-specific responses without proven cache segmentation and authorization design.
 
-### 5.2. CDN cache expiration khác URL expiration
+### 5.2. CDN Cache Expiration Differs from URL Expiration
 
-| Khái niệm | Quy định | Điều gì xảy ra khi hết hạn? |
+| Concept | Governs | What Happens on Expiration? |
 | --- | --- | --- |
-| **Signed URL TTL** | Quyền truy cập của request chứa chữ ký | Request mới bị từ chối (thường 403), dù cache vẫn còn |
-| **CDN cache TTL** | Bao lâu POP giữ object hợp lệ trong cache | POP cần revalidate/fetch origin theo cache policy |
-| **OSS object lifecycle** | Bao lâu dữ liệu tồn tại ở origin | Object có thể bị xóa/chuyển lớp lưu trữ theo quy tắc |
-| **Client/browser cache** | Trình duyệt có thể giữ bản sao cục bộ | Thu hồi link trên edge không xóa nội dung đã được tải trước đó |
+| **Signed URL TTL** | Access validity of a request carrying a signature | New requests are denied (typically 403), even if object remains cached |
+| **CDN cache TTL** | How long POP keeps an object valid in cache | POP must revalidate or fetch from origin per cache policy |
+| **OSS object lifecycle** | How long data remains at origin | Object may be deleted or transitioned across storage classes per rules |
+| **Client/browser cache** | Local copy kept by the browser | Expiring a link at the edge does not erase already-downloaded local content |
 
-Ví dụ video cache ở edge **24 giờ**, signed URL chỉ có hiệu lực **5 phút**. Sau 5 phút, request mới bằng URL hết hạn sẽ không vượt qua xác thực, nhưng file vẫn có thể tồn tại trong cache trong thời gian cache TTL. Không coi URL expiration là lệnh xóa file hoặc purge cache.
+For instance, a video may stay cached at the edge for **24 hours** while its signed URL expires in **5 minutes**. After 5 minutes, new requests with the expired URL fail authentication, even though the file remains in the POP cache for the cache TTL. Never treat URL expiration as a file deletion or cache purge command.
 
-### 5.3. Cache-Control và dữ liệu nhạy cảm
+### 5.3. Cache-Control and Sensitive Data
 
-| Loại response | Gợi ý kiểm soát | Lý do |
+| Response Type | Control Suggestion | Reason |
 | --- | --- | --- |
-| Ảnh sản phẩm công khai, versioned URL | Cache dài, ví dụ **public, max-age** phù hợp | Tăng cache hit |
-| Video dùng chung cho mọi người mua, bảo vệ bằng URL signing | Cache theo object, kiểm tra signed URL trước mỗi request | Nội dung giống nhau cho mọi người có quyền |
-| Hóa đơn PDF chứa dữ liệu cá nhân | Thông thường **Cache-Control: private, no-store** hoặc bypass CDN cache | Tránh cache chung giữa các tài khoản |
-| Response API theo cookie/session | Bypass cache hoặc thiết kế cache key/authorization riêng | Tránh trộn dữ liệu người dùng |
-| Ảnh được biến đổi theo tham số | Cache key gồm tham số ảnh cần thiết | Tránh trả sai kích thước/chất lượng |
+| Public product images, versioned URLs | Long cache, e.g., appropriate `public, max-age` | Maximizes cache hit ratio |
+| Course videos shared across buyers, protected by URL signing | Cache by object, validate signed URL on every request | Content bytes are identical for all entitled users |
+| PDF invoices containing personal data | Typically **`Cache-Control: private, no-store`** or bypass CDN cache | Prevents cross-account shared caching |
+| API responses varying by cookie/session | Bypass cache or design dedicated cache keys/authorization | Prevents mixing user data |
+| Parameter-transformed images | Include required image params in cache key | Prevents returning wrong dimensions/quality |
 
-Không trông chờ một response header đơn lẻ có thể ghi đè mọi **rule cache** đã cấu hình ở CDN. Cần kiểm tra **effective cache policy** và response thực tế, đặc biệt nếu console bật cache override. Với tài nguyên riêng theo tài khoản, nên cân nhắc truyền trực tiếp qua API có authorization, dùng OSS presigned URL riêng hoặc cơ chế edge có kiểm tra người dùng theo từng request.
+Do not expect a single response header to override every **cache rule** configured in the CDN. Verify the **effective cache policy** and real responses, especially if cache overrides are active in the console. For account-specific resources, consider serving directly via authorized APIs, dedicated OSS presigned URLs, or edge mechanisms that validate user identity on each request.
 
-### 5.4. Ký URL và tham số biến đổi ảnh
+### 5.4. URL Signing with Image Transformation Parameters
 
-Với OSS image processing, URL có thể chứa **x-oss-process** trong query. Cần kiểm tra:
+With OSS image processing, URLs may contain `x-oss-process` in the query string. Verify:
 
-- Tham số nào là **signing parameters** và bị POP xóa sau xác thực.
-- Tham số nào là **business parameters** phải giữ trong origin request và cache key.
-- Thứ tự và cách percent-encode query parameters trong URL đã ký.
-- Tùy chọn **ignore query parameters** của CDN có làm các biến thể ảnh dùng chung một cache key hay không.
-- Cách dùng URL khi **purge/prefetch**: CDN console có thể yêu cầu URL đã chuẩn hóa theo cache key, không tự xóa signature.
+- Which parameters are **signing parameters** stripped by the POP after authentication.
+- Which parameters are **business parameters** retained for origin requests and the cache key.
+- Parameter ordering and percent-encoding rules inside signed URLs.
+- Whether the CDN's **ignore query parameters** option accidentally collapses image variants into one cache key.
+- How URLs must be formatted for **purge/prefetch**: the CDN console may require URLs normalized to the cache key rather than stripping signatures automatically.
 
-Tài liệu CDN cập nhật 10/10/2026 có hướng dẫn riêng về loại bỏ signature và percent-encode slash trong các tham số business giữ lại. Không tự khẳng định mọi kiểu ký hoặc sản phẩm có quy tắc encode giống nhau; kiểm thử trên domain và phương thức đang cấu hình.
+CDN docs updated October 10, 2026 include specific rules for stripping signatures and percent-encoding slashes inside retained business parameters. Do not assume all signing types or products share identical encoding rules; test on your exact configured domain and method.
 
-## 6. Phòng chống hotlinking và truy cập không mong muốn tại edge
+## 6. Hotlink Protection and Unwanted Traffic Prevention at the Edge
 
-Ngoài URL signing, Alibaba Cloud CDN có các lớp access control. Chúng giải quyết **những loại vấn đề khác nhau**; chọn theo threat model và độ tin cậy của tín hiệu.
+Beyond URL signing, Alibaba Cloud CDN offers additional access control layers addressing **different problems**; choose based on your threat model and signal reliability.
 
-| Cơ chế | Điều kiện quyết định | Phù hợp | Giới hạn |
+| Mechanism | Decision Basis | Best For | Limitations |
 | --- | --- | --- | --- |
-| **Referer allowlist/denylist** | HTTP Referer header | Giảm website khác nhúng ảnh/video trái phép | Header có thể thiếu, bị giả mạo; không xác thực người dùng |
-| **URL signing** | Secret-based signature + timestamp | File/video có quyền truy cập có thời hạn | URL là bearer token, có thể bị chia sẻ trong TTL |
-| **IP allowlist/denylist** | Địa chỉ IP client theo thông tin edge | Website nội bộ, dải IP đối tác | Người dùng mobile/NAT thay IP, proxy và mạng chia sẻ |
-| **User-Agent rule** | Header User-Agent | Chặn client tự động đơn giản | Header dễ giả mạo |
-| **Remote authentication** | Edge gửi thông tin yêu cầu đến auth server | Quyền động, entitlement theo tài khoản/phiên | Tăng độ trễ, tải và phụ thuộc vào auth server |
-| **WAF/custom rules** | Path, header, IP, ASN, geo, hành vi, attack signatures | Bảo vệ HTTP API trước tấn công ứng dụng | Phụ thuộc sản phẩm/tier, không thay authorization nghiệp vụ |
-| **Rate limiting / bot management** | Tốc độ, hành vi, bot signals | Giảm scraping, credential stuffing, abuse | Cần cân bằng false positive và hiệu quả |
-| **Origin access control** | Quyền CDN truy cập OSS/ECS origin | Ngăn bypass CDN | Phải cấu hình riêng ở origin; không thay kiểm tra quyền client |
+| **Referer allowlist/denylist** | HTTP `Referer` header | Reducing unauthorized image/video embedding on other sites | Header can be omitted or spoofed; does not authenticate users |
+| **URL signing** | Secret-based signature + timestamp | Time-limited access to files/videos | URL is a bearer token, shareable within TTL |
+| **IP allowlist/denylist** | Client IP seen at edge | Internal sites, partner IP ranges | Mobile/NAT users change IPs; proxies and shared networks |
+| **User-Agent rules** | `User-Agent` header | Blocking simple automated clients | Header is trivially spoofed |
+| **Remote authentication** | Edge forwards request info to auth server | Dynamic permissions, per-account/session entitlement | Adds latency, load, and auth-server availability dependency |
+| **WAF/custom rules** | Path, header, IP, ASN, geo, behavior, attack signatures | Protecting HTTP APIs against application attacks | Product/tier-dependent; does not replace business authorization |
+| **Rate limiting / bot management** | Request rate, behavior, bot signals | Mitigating scraping, credential stuffing, abuse | Must balance false positives against effectiveness |
+| **Origin access control** | CDN permissions to read OSS/ECS origins | Preventing CDN bypass | Configured separately at origin; does not verify client identity |
 
-### 6.1. Referer hotlink protection
+### 6.1. Referer Hotlink Protection
 
-Referer thường cho biết trang web nơi người dùng bấm liên kết hoặc nội dung được nhúng. Có thể đặt allowlist cho **www.example.com** và **learn.example.com** để hạn chế website khác hotlink.
+`Referer` generally identifies the webpage where a user clicked a link or embedded an asset. You can configure an allowlist for **www.example.com** and **learn.example.com** to curb third-party hotlinking.
 
-Tuy nhiên:
+However:
 
-- Referer có thể rỗng do browser/privacy policy, direct download hoặc ứng dụng mobile.
-- Client tự viết HTTP request có thể tự đặt Referer.
-- Một rule chặn Referer sai **không chứng minh** client có tài khoản hoặc quyền học khóa học.
-- Nếu cho phép **empty Referer**, người dùng có thể thử tải trực tiếp từ URL. Nếu chặn empty Referer, các client hợp lệ có thể bị chặn.
+- `Referer` can be empty due to browser privacy policies, direct downloads, or mobile apps.
+- Custom HTTP clients can spoof any `Referer`.
+- Blocking a mismatched `Referer` **does not prove** a client holds an account or course license.
+- Allowing **empty Referer** lets users download directly from the URL; blocking empty Referer can break legitimate clients.
 
-Do đó dùng Referer như **lớp bổ sung chống hotlinking**, không thay cho URL signing đối với file trả phí hoặc quyền tài khoản.
+Use `Referer` solely as a **supplementary anti-hotlink layer**, never as a substitute for URL signing on paid files or account-restricted resources.
 
-### 6.2. IP và User-Agent control
+### 6.2. IP and User-Agent Controls
 
-IP allowlist có thể phù hợp khi CDN chỉ phục vụ một nhóm đối tác dùng IP tĩnh. Nhưng với người dùng toàn cầu, ISP/mobile NAT và proxy có thể khiến IP thay đổi hoặc dùng chung. **User-Agent** dễ tự thay, vì vậy chỉ hữu ích cho lọc ban đầu; không bảo vệ tài nguyên có giá trị riêng.
+IP allowlists work well when a CDN serves partners with static IPs. For global end users, ISP/mobile NAT and proxies rotate or share IP addresses. **`User-Agent`** is easily forged, so it helps only for basic filtering and never secures valuable assets.
 
-Luôn kiểm tra thứ tự precedence giữa allowlist/denylist, rule của CDN, WAF và exception. Thử cả client hợp lệ lẫn client phải bị từ chối.
+Always verify precedence across allowlists/denylists, CDN rules, WAF rules, and exceptions. Test both legitimate clients and clients that must be denied.
 
-### 6.3. Remote authentication
+### 6.3. Remote Authentication
 
-**Remote authentication** cho phép POP gọi một authentication server do bạn vận hành để quyết định request có được phép không. Có thể dùng khi:
+**Remote authentication** lets a POP call an authentication server you operate to decide whether a request is permitted. Useful when:
 
-- Quyền truy cập thay đổi thường xuyên theo đăng ký hoặc hợp đồng.
-- Cần chặn người dùng ngay cả khi link từng được cấp.
-- Cần xác thực session/token mà URL signing tĩnh không diễn đạt được.
+- Access rights change frequently with subscriptions or contracts.
+- You need to block a user immediately even if a link was previously issued.
+- You need session/token checks that static URL signing cannot express.
 
-Nhưng mỗi lần xác thực từ edge đến auth server có thể thêm latency/tải hoặc phụ thuộc khả dụng của dịch vụ xác thực. Thiết kế phải xem xét timeout, lỗi, retry, hành vi khi auth server không phản hồi, cache kết quả auth và sự an toàn của các header được truyền.
+However, each edge-to-auth-server call adds latency, load, and availability dependency on the auth service. Designs must account for timeouts, errors, retries, auth-server fallback behavior, auth-result caching, and security of forwarded headers.
 
-**Chọn URL signing khi** chỉ cần token ngắn hạn xác thực ngay tại POP. **Chọn remote auth khi** chính sách truy cập phụ thuộc trạng thái người dùng và cần quyết định trực tuyến. Có thể kết hợp với WAF/rate limiting khi product hỗ trợ, nhưng phải kiểm tra tương tác rule và tác động hiệu năng.
+**Choose URL signing when** short-lived tokens validated directly at the POP suffice. **Choose remote auth when** access policies depend on live user state requiring online decisions. You can combine either with WAF/rate limiting where supported, checking rule interactions and performance impact.
 
-### 6.4. WAF và bảo vệ API tại edge
+### 6.4. WAF and Edge API Protection
 
-Với **Edge Security Acceleration (ESA)** hoặc dịch vụ edge có WAF, có thể cấu hình:
+With **Edge Security Acceleration (ESA)** or edge services offering WAF, you can configure:
 
-- **Managed rules** chống một số mẫu tấn công web phổ biến.
-- **Custom rules** theo path, IP, header, ASN, quốc gia hoặc đặc điểm request được hỗ trợ.
-- **Rate limiting** giới hạn số request phù hợp với endpoint (ví dụ endpoint cấp signed URL).
-- **Bot management / scan protection** khi phải chống scraping hoặc scan tự động.
-- **Whitelist/exception** để giảm false positive cho crawler hoặc hệ thống nội bộ hợp lệ.
+- **Managed rules** defending against common web exploit patterns.
+- **Custom rules** matching supported paths, IPs, headers, ASNs, countries, or request attributes.
+- **Rate limiting** capping request rates on sensitive endpoints (such as signed-URL issuance APIs).
+- **Bot management / scan protection** to curb scraping and automated scanning.
+- **Whitelists/exceptions** to reduce false positives for legitimate crawlers or internal tools.
 
-Không coi WAF là cơ chế xác định người dùng đã trả tiền. WAF xử lý hành vi và điều kiện request, trong khi **entitlement** là quy tắc nghiệp vụ. Hãy tách API cấp URL (có login và rate limit) khỏi domain phát nội dung (có signed URL).
+Never treat WAF as a system verifying whether a user has paid. WAF evaluates traffic behavior and request patterns, whereas **entitlement** is business logic. Separate the URL-issuing API (with login and rate limits) from the content-delivery domain (with signed URLs).
 
-## 7. Bảo vệ origin: OSS private và ECS/ACK
+## 7. Origin Protection: Private OSS and ECS/ACK
 
-### 7.1. CDN lấy được file private không có nghĩa client được phép
+### 7.1. CDN Reading Private Files Does Not Mean Clients Should
 
-Ví dụ **OSS bucket private** có đối tượng **/premium/lesson.mp4**:
+Consider a **private OSS bucket** containing **/premium/lesson.mp4**:
 
-1. Một client gửi yêu cầu trực tiếp tới OSS endpoint mà không có quyền → **403 AccessDenied**.
-2. Bạn cấp cho CDN quyền **origin fetch từ private OSS bucket** qua chức năng riêng.
-3. CDN dùng credential/STS/role được ủy quyền để fetch object private.
-4. Nếu **không cấu hình access control ở edge**, người biết domain CDN có thể yêu cầu file đó, ngay cả khi không thể đọc trực tiếp từ OSS.
+1. An unauthenticated client hits the OSS endpoint directly → **403 AccessDenied**.
+2. You grant the CDN **origin fetch from a private OSS bucket** via the dedicated feature.
+3. The CDN uses authorized credentials/STS/roles to fetch the private object.
+4. If **edge access control is left off**, anyone knowing the CDN domain can fetch that file even though direct OSS reads fail.
 
-Theo tài liệu Alibaba Cloud CDN cập nhật **23/10/2026**, tính năng origin fetch cho OSS private tự thêm **Authorization header** khi CDN gửi request tới OSS. Với bucket cùng account, khuyến nghị dùng **STS temporary token** theo lựa chọn tương ứng. Phạm vi CDN được cấp quyền có thể bao trùm các object trong bucket; để có phân cấp dữ liệu, tách bucket/nguồn hoặc thiết kế chính sách edge phù hợp.
+Per Alibaba Cloud CDN docs updated **October 23, 2026**, private OSS origin fetch automatically adds an **`Authorization` header** on requests to OSS. For same-account buckets, **STS temporary tokens** are recommended under the matching option. CDN permissions can cover all objects in that bucket; for finer data isolation, split buckets/origins or enforce tailored edge policies.
 
-### 7.2. Thiết kế khuyến nghị cho tài nguyên trả phí
+### 7.2. Recommended Design for Paid Resources
 
 ~~~mermaid
 flowchart TD
-    C["Client có tài khoản"] --> API["API ECS/ACK: kiểm tra quyền mua"]
-    API --> SIGN["Server tạo CDN signed URL ngắn hạn"]
+    C["Authenticated client"] --> API["ECS/ACK API: verify purchase entitlement"]
+    API --> SIGN["Server generates short-lived CDN signed URL"]
     SIGN --> C
     C --> EDGE["CDN POP: HTTPS + URL signing"]
-    EDGE -- "Hợp lệ" --> CACHE["Cache theo object"]
-    EDGE -- "Sai/hết hạn" --> NO["403"]
-    CACHE -- "Miss" --> OSS["OSS private"]
+    EDGE -- "Valid" --> CACHE["Cache per object"]
+    EDGE -- "Invalid/expired" --> NO["403"]
+    CACHE -- "Miss" --> OSS["Private OSS"]
     IAM["RAM/STS origin fetch role"] -. "Read objects" .-> OSS
     OSS --> CACHE
 ~~~
 
-Hệ thống này tách rõ ba quyền:
+This architecture cleanly separates three authorization layers:
 
-- **Quyền nghiệp vụ:** API quyết định người dùng có quyền xem khóa học không.
-- **Quyền yêu cầu tại edge:** Signed URL ngắn hạn cho phép POP chuyển/đáp ứng request tương ứng.
-- **Quyền đọc origin:** CDN dùng cấu hình riêng để đọc từ OSS private.
+- **Business entitlement:** the API decides whether the user owns the course.
+- **Edge request authorization:** short-lived signed URLs authorize POPs to serve matching requests.
+- **Origin read authorization:** the CDN uses dedicated credentials to read private OSS.
 
-**Không dùng OSS bucket public-read chỉ vì origin fetch trả 403.** Kiểm tra role, bucket policy, signature conflict và cấu hình private OSS origin fetch trước. Cũng không gửi đồng thời chữ ký OSS trong query và signature origin fetch header.
+**Never flip an OSS bucket to `public-read` just to fix an origin-fetch 403.** Inspect roles, bucket policies, signature conflicts, and private OSS origin fetch configuration first. Also avoid sending OSS query signatures alongside origin-fetch Authorization headers.
 
-### 7.3. Trường hợp origin là ECS hoặc ACK
+### 7.3. When the Origin Is ECS or ACK
 
-Nếu origin là API hoặc web server trên **ALB/ECS/ACK**:
+If the origin is an API or web server on **ALB/ECS/ACK**:
 
-- Cấu hình **Origin Host** trỏ đúng virtual host và **origin protocol HTTPS** nếu yêu cầu mã hóa.
-- Hạn chế truy cập trực tiếp origin từ Internet theo cơ chế và IP range được sản phẩm hỗ trợ, hoặc dùng xác thực ở origin khi cần.
-- Bảo vệ origin bằng RAM, security group, WAF/firewall, credential quản lý riêng và rate limiting.
-- Không để domain origin dùng để debug trở thành đường truy cập public bỏ qua signed URL.
-- Tách nội dung cacheable chung khỏi API trả dữ liệu theo session/cookie.
+- Configure **Origin Host** to match the virtual host and **HTTPS origin protocol** when encryption is needed.
+- Restrict direct Internet access to the origin using product-supported mechanisms and back-to-origin IP ranges, or enforce origin-level authentication where appropriate.
+- Harden the origin with RAM, security groups, WAF/firewalls, managed secrets, and rate limiting.
+- Never leave a debug origin domain publicly exposed in a way that lets users bypass URL signing.
+- Separate shared-cacheable static content from session/cookie-dependent APIs.
 
-**Bảo vệ bằng CDN không thay mọi chính sách trên origin.** Nếu ECS origin vẫn công khai trực tiếp, kẻ xấu có thể gửi request thẳng đến origin mà không đi qua POP để vượt URL signing.
+**CDN protection does not replace origin hardening.** If an ECS origin remains directly reachable, attackers can hit the origin directly without passing through POPs, bypassing URL signing altogether.
 
-## 8. Thiết kế end-to-end cho thư viện video khóa học
+## 8. End-to-End Design for a Course Video Library
 
-Giả sử ứng dụng có các thành phần:
+Suppose an application comprises:
 
-| Thành phần | Giá trị minh họa | Trách nhiệm |
+| Component | Illustrative Value | Responsibility |
 | --- | --- | --- |
-| **Ứng dụng học** | learn.example.com | Xác thực người dùng và UI |
-| **API cấp quyền** | api.example.com trên ALB/ECS/ACK | Kiểm tra subscription/purchase |
-| **Domain CDN** | media.example.com | Serve hình/video qua POP |
-| **CDN HTTPS certificate** | Chứng chỉ cho media.example.com | Bảo vệ client→edge |
-| **URL signing** | Type A, TTL 300 giây | Giới hạn thời gian truy cập file |
-| **OSS private bucket** | course-media-private | Lưu file gốc, không public-read |
-| **CDN OSS origin fetch** | STS/role đọc bucket theo hỗ trợ | Đưa file private tới edge khi cache miss |
-| **Access control bổ sung** | Referer/rate limit/WAF theo yêu cầu | Giảm abuse và hotlink |
-| **Giám sát** | CDN logs, OSS access logs, CloudMonitor/SLS | Theo dõi 403/5xx, traffic, cache hit |
-| **Tag/cost center** | project=learning, owner=team-learning | Phân bổ chi phí và đầu mối vận hành |
+| **Learning app** | `learn.example.com` | User authentication and UI |
+| **Authorization API** | `api.example.com` on ALB/ECS/ACK | Checks subscriptions/purchases |
+| **CDN domain** | `media.example.com` | Delivers images/videos via POPs |
+| **CDN HTTPS certificate** | Certificate for `media.example.com` | Protects client→edge |
+| **URL signing** | Type A, 300-second TTL | Time-bounds file access |
+| **Private OSS bucket** | `course-media-private` | Stores source files without public-read |
+| **CDN OSS origin fetch** | STS/role reading bucket per support | Supplies private files to edge on cache miss |
+| **Additional access controls** | Referer/rate limit/WAF per requirement | Reduces abuse and hotlinking |
+| **Monitoring** | CDN logs, OSS access logs, CloudMonitor/SLS | Tracks 403/5xx, traffic, cache hits |
+| **Tags/cost center** | `project=learning`, `owner=team-learning` | Cost allocation and operational ownership |
 
-### 8.1. Chuỗi tương tác đề xuất
+### 8.1. Recommended Interaction Sequence
 
-1. Người dùng đăng nhập vào ứng dụng và chọn bài học.
-2. API xác minh quyền nội dung (không nhận file path tùy ý rồi ký ngay).
-3. API ánh xạ resource ID tới một **path nội bộ được cho phép**, sau đó tạo signed URL.
-4. Client yêu cầu URL qua **HTTPS** với tên miền CDN.
-5. POP kiểm tra chữ ký/thời gian và rule liên quan; nếu hợp lệ, trả cache hoặc lấy từ OSS private bằng quyền riêng.
-6. Client có thể gửi các Range requests để tua video; TTL phải phù hợp hành vi streaming và cơ chế xin URL mới.
-7. Khi URL hết hạn, ứng dụng có thể gọi API để xin signed URL mới sau khi kiểm tra quyền lại.
-8. Log, metric và cảnh báo theo dõi request lỗi, hit ratio, origin load và chi phí.
+1. User logs into the application and picks a lesson.
+2. The API verifies entitlement (never blindly sign arbitrary file paths supplied by clients).
+3. The API maps the resource ID to an **allowed internal path**, then generates a signed URL.
+4. Client fetches the URL over **HTTPS** from the CDN domain.
+5. POP validates signature/timestamp and rules; if valid, serves cache or fetches from private OSS using its own authorization.
+6. Client may send Range requests while scrubbing video; TTL must align with streaming behavior and URL refresh logic.
+7. When a URL expires, the app requests a fresh signed URL from the API after re-checking entitlement.
+8. Logs, metrics, and alerts monitor failed requests, hit ratio, origin load, and costs.
 
-### 8.2. Chọn TTL hợp lý
+### 8.2. Choosing Sensible TTLs
 
-| Loại nội dung | Khoảng TTL minh họa | Đánh đổi |
+| Content Type | Illustrative TTL Range | Trade-off |
 | --- | --- | --- |
-| Ảnh thumbnail chỉ cho thành viên | 1–5 phút | Đỡ lộ dài nhưng phải cấp URL thường xuyên |
-| PDF tải một lần | 1–10 phút | Download chậm hoặc retry có thể cần URL mới |
-| Video segment streaming | 5–15 phút tùy cách phát | Cần cân bằng số Range/segment requests và khả năng refresh |
-| File public không có quyền truy cập | Có thể không cần ký | Giảm phức tạp nếu nội dung thực sự công khai |
+| Members-only thumbnails | 1–5 minutes | Limits link exposure, requires frequent re-signing |
+| Single-download PDFs | 1–10 minutes | Slow downloads or retries may need a fresh URL |
+| Segmented video streaming | 5–15 minutes depending on playback | Balances Range/segment requests against refresh frequency |
+| Public files with no access restrictions | May not require signing | Reduces complexity when content is genuinely public |
 
-Các giá trị trên là **ví dụ**, không phải mặc định bắt buộc. TTL quá ngắn có thể làm tải file lớn bị 403 khi retry/Range; TTL quá dài làm link bị lộ còn dùng được lâu. Hãy đo hành vi client thực và chính sách thu hồi quyền để lựa chọn.
+These ranges are **examples**, not mandatory defaults. Overly short TTLs cause 403s during large-file retries or Range seeks; overly long TTLs leave leaked links usable longer. Measure real client patterns and revocation policies when choosing.
 
-### 8.3. Kiểm soát lỗi chung
+### 8.3. General Failure Resilience
 
-Nếu API cấp URL bị lỗi nhưng nội dung đã cache tại POP, client không nhận được URL mới. Vì vậy:
+If the URL-issuing API fails while content remains cached at POPs, clients cannot obtain new URLs. Therefore:
 
-- Chạy API cấp quyền có HA theo mô hình ECS/ACK/ALB phù hợp.
-- Dùng time synchronization cho máy ký và giám sát NTP.
-- Có kế hoạch rotate secret và backup cấu hình signing type/TTL.
-- Đảm bảo cache key không gắn với user nếu đối tượng có thể dùng chung.
-- Chọn thời gian giữ object OSS và chính sách versioning/backup theo nghiệp vụ.
-- Chuẩn bị rollback nếu cấu hình signing ở edge thay đổi trước khi tất cả backend ký theo type mới.
+- Run the authorization API with appropriate HA across ECS/ACK/ALB.
+- Enforce UTC/NTP clock synchronization on signing servers and monitor drift.
+- Maintain a key-rotation plan and backups of signing type/TTL configurations.
+- Ensure cache keys are not user-scoped when objects are shared across authorized buyers.
+- Set OSS object retention, versioning, and backup policies per business requirements.
+- Prepare rollback steps in case edge signing config changes before all backends switch to the new type.
 
-## 9. Quy trình cấu hình bằng Alibaba Cloud console
+## 9. Configuration Workflow via the Alibaba Cloud Console
 
-Các tên menu dưới đây theo **Alibaba Cloud CDN**; DCDN/ESA có UI và khả năng khác. Thao tác trên tài nguyên học tập được phép, không dùng khóa thật trong ví dụ công khai.
+Menu names below refer to **Alibaba Cloud CDN**; DCDN/ESA have different UIs and capabilities. Operate only on authorized lab resources and never put real keys into public examples.
 
-### Bước 1 – Chuẩn bị origin và domain
+### Step 1 — Prepare Origin and Domain
 
-1. Tạo OSS bucket **private** và upload một file thử (ví dụ **demo/hello.txt**) hoặc chuẩn bị origin ECS/ALB.
-2. Tạo accelerated domain **media.example.com** trong CDN console; cấu hình origin là OSS bucket đúng loại.
-3. Xác minh quyền quản lý domain/DNS và tạo **CNAME** từ media.example.com tới DNS name CDN do console cung cấp.
-4. Kiểm tra trạng thái domain Active và sự phân giải DNS.
+1. Create a **private** OSS bucket and upload a test file (e.g., `demo/hello.txt`), or prepare an ECS/ALB origin.
+2. Add accelerated domain `media.example.com` in the CDN console; configure the OSS bucket as origin with the proper origin type.
+3. Verify domain/DNS ownership and create a **CNAME** from `media.example.com` to the CDN-provided DNS target.
+4. Verify the domain shows Active and DNS resolves properly.
 
-### Bước 2 – Bật HTTPS cho edge
+### Step 2 — Enable HTTPS at the Edge
 
-1. Vào **CDN → Domain Names → Manage → HTTPS**.
-2. Bật HTTPS Secure Acceleration và chọn chứng chỉ cho media.example.com.
-3. Cấu hình TLS versions/cipher policy và HTTP→HTTPS redirect phù hợp.
-4. Nếu origin là web server HTTPS, bật **Origin Protocol Policy = HTTPS** và xác minh TLS/certificate ở origin.
-5. Kiểm tra bằng curl trên domain thật và giám sát hạn chứng chỉ.
+1. Navigate to **CDN → Domain Names → Manage → HTTPS**.
+2. Enable HTTPS Secure Acceleration and attach the certificate for `media.example.com`.
+3. Configure TLS versions/cipher policies and appropriate HTTP→HTTPS redirects.
+4. If the origin is an HTTPS web server, enable **Origin Protocol Policy = HTTPS** and verify origin TLS/certificates.
+5. Test with `curl` against the real domain and set certificate expiry monitoring.
 
-### Bước 3 – Cho CDN fetch OSS private
+### Step 3 — Allow CDN to Fetch Private OSS
 
-1. Mở **Origin Fetch**, tìm chức năng **Alibaba Cloud OSS Private Bucket Access**.
-2. Kiểm tra hoặc tạo authorization của CDN qua RAM/STS theo hướng dẫn và quyền tối thiểu.
-3. Bật private bucket origin fetch cho domain được chọn, xác nhận loại bucket/account.
-4. Kiểm thử fetch từ CDN; khi chưa bật URL signing, nội dung **có thể công khai tại domain CDN** nên chỉ thử với file không nhạy cảm.
-5. Không đổi bucket thành public-read để khắc phục một lỗi origin permission.
+1. Open **Origin Fetch** and locate **Alibaba Cloud OSS Private Bucket Access**.
+2. Verify or grant CDN authorization via RAM/STS per docs with least privilege.
+3. Enable private bucket origin fetch for the target domain, confirming bucket/account mode.
+4. Test fetching through the CDN; while URL signing is still off, content **may be publicly accessible on the CDN domain**, so test only with non-sensitive files.
+5. Never switch the bucket to `public-read` to work around an origin permission failure.
 
-### Bước 4 – Cấu hình URL signing ở edge
+### Step 4 — Configure URL Signing at the Edge
 
-1. Trong **CDN → Domain Names → Manage → Access Control → URL Signing**, bật signing.
-2. Chọn **Type A** nếu backend triển khai Type A; hai phía phải cùng kiểu.
-3. Đặt **Primary Key/Secondary Key** an toàn và TTL, ví dụ **300 giây** cho lab.
-4. Cấu hình backend cấp URL với cùng key và cách dựng chuỗi.
-5. Dùng **Signed URL Generator** trong console để đối chiếu mẫu tạo bởi backend.
-6. Xác minh **thiếu chữ ký → 403**, **sai chữ ký → 403**, **hết hạn → 403** và **URL hợp lệ → 200/206** nếu object tồn tại.
+1. In **CDN → Domain Names → Manage → Access Control → URL Signing**, enable signing.
+2. Select **Type A** if the backend signs with Type A; both sides must match.
+3. Set secure **Primary Key/Secondary Key** values and TTL, e.g., **300 seconds** for the lab.
+4. Configure the backend signer with the identical key and canonical string logic.
+5. Use the **Signed URL Generator** in the console to cross-check backend-generated URLs.
+6. Verify **missing signature → 403**, **invalid signature → 403**, **expired → 403**, and **valid URL → 200/206** when the object exists.
 
-**Không bật URL signing trên domain đang phục vụ hàng triệu link chưa ký mà chưa có kế hoạch chuyển đổi.** Sau bật, các request chưa có tham số hợp lệ sẽ bị từ chối, dễ gây sự cố toàn hệ thống.
+**Never enable URL signing on a live domain serving millions of unsigned links without a migration plan.** Immediately upon enabling, unsigned requests are rejected, causing a widespread outage.
 
-### Bước 5 – Thêm rule chống abuse
+### Step 5 — Add Anti-Abuse Rules
 
-Tùy nhu cầu:
+Depending on requirements:
 
-- Bật **Referer allowlist** nếu muốn hạn chế hotlinking từ trang khác và đã kiểm tra client thiếu Referer.
-- Dùng IP/UA rules nếu có dải đối tác hoặc loại client rõ ràng.
-- Dùng WAF/rate limit/bot protection trên sản phẩm edge có hỗ trợ.
-- Dùng remote auth nếu yêu cầu kiểm tra quyền theo session/entitlement thay đổi theo thời gian.
+- Enable a **Referer allowlist** to curb third-party hotlinking after verifying impact on Referer-less clients.
+- Apply IP/UA rules for known partner ranges or specific client types.
+- Enable WAF/rate limiting/bot protection on supported edge products.
+- Use remote auth when access depends on time-varying session/entitlement state.
 
-Mỗi rule mới phải có bộ test **allow/deny**, kết quả log và kế hoạch rollback khi false positive.
+Every new rule requires an **allow/deny** test suite, log verification, and a rollback plan for false positives.
 
-### Bước 6 – Theo dõi, xác minh và vận hành
+### Step 6 — Monitor, Verify, and Operate
 
-Xem CDN access logs, Origin Fetch logs/OSS access logs, cache hit ratio, data transfer, 403 theo nguyên nhân, 4xx/5xx và chi phí HTTPS requests. Kiểm tra retention và masking/redaction của signed URL trong log, tránh để secret hoặc bearer URL lộ ở nơi nhiều người đọc.
+Inspect CDN access logs, Origin Fetch logs/OSS access logs, cache hit ratio, data transfer, 403s by cause, 4xx/5xx, and HTTPS request costs. Enforce log retention and masking/redaction for signed URLs so secrets or bearer URLs are not exposed broadly.
 
-## 10. Kiểm thử URL signing và edge access control
+## 10. Testing URL Signing and Edge Access Control
 
-Một ma trận test tối thiểu trước khi đưa production:
+Minimum pre-production test matrix:
 
-| Thử nghiệm | Request mẫu | Kỳ vọng |
+| Test Case | Sample Request | Expected Outcome |
 | --- | --- | --- |
-| URL hợp lệ, còn hạn | GET file qua CDN có auth_key hợp lệ | 200 hoặc 206 nếu Range |
-| Không có signature | GET cùng file không có auth_key | 403 ở edge |
-| Signature bị sửa một ký tự | Thay chữ trong md5hash | 403 |
-| Timestamp hết hạn | Dùng URL đã quá TTL | 403 |
-| Đổi path sau khi ký | Dùng chữ ký file A để tải file B | 403 |
-| Client tự đổi encoding | Thay percent-encoding path | Thông thường 403 nếu canonical path thay đổi |
-| Direct OSS anonymous | GET object từ endpoint OSS bucket private | 403 |
-| HTTPS edge | GET bằng https://media.example.com | TLS hợp lệ, nội dung đúng |
-| HTTP redirect | GET bằng http://media.example.com | 301/302 tới HTTPS nếu đã bật |
-| Auth đúng nhưng origin bị chặn | Dùng URL hợp lệ trong khi CDN không có quyền OSS | Lỗi origin permission/403 hoặc 5xx tùy trường hợp |
-| Referer không được phép | Request từ domain ngoài allowlist | Bị chặn khi rule áp dụng |
-| Đường vào trực tiếp ECS origin | Truy cập origin không qua CDN | Bị hạn chế theo chính sách origin |
-| Cache hit với hai URL ký khác nhau | Hai signed URLs hợp lệ cho cùng object | Tài nguyên cache dùng chung theo cache key xác nhận |
+| Valid, unexpired URL | GET file via CDN with valid `auth_key` | 200, or 206 for Range |
+| Missing signature | GET same file without `auth_key` | 403 at edge |
+| Single-character tampered signature | Alter one character in `md5hash` | 403 |
+| Expired timestamp | Request with URL past TTL | 403 |
+| Altered path after signing | Reuse file A's signature for file B | 403 |
+| Client alters encoding | Change path percent-encoding | Usually 403 if canonical path differs |
+| Direct anonymous OSS access | GET object from private OSS endpoint | 403 |
+| Edge HTTPS | GET `https://media.example.com` | Valid TLS, accurate content |
+| HTTP redirect | GET `http://media.example.com` | 301/302 to HTTPS if enabled |
+| Valid auth but blocked origin | Valid signed URL while CDN lacks OSS permission | Origin permission error / 403 or 5xx depending on case |
+| Disallowed Referer | Request from outside allowlist | Blocked when rule applies |
+| Direct ECS origin bypass | Request origin directly bypassing CDN | Restricted per origin policy |
+| Cache hit across two distinct signed URLs | Two valid signed URLs for the same object | Cached resource shared under verified cache key |
 
-Ví dụ kiểm thử bằng curl sau khi đã tạo URL ký ở backend hoặc console:
+Example `curl` checks after generating signed URLs in the backend or console:
 
 ~~~bash
-# URL đã ký thực tế; không ghi vào log công khai
+# Actual signed URL; do not paste into public logs
 curl -I "https://media.example.com/demo/hello.txt?auth_key=REPLACE_WITH_VALID_VALUE"
 
-# URL không có chữ ký: kỳ vọng edge từ chối nếu signing bật
+# Unsigned URL: expect edge denial when signing is enabled
 curl -i "https://media.example.com/demo/hello.txt"
 
-# Kiểm thử Range request cho file media
+# Range request test for media files
 curl -i -H "Range: bytes=0-1023" \
   "https://media.example.com/videos/demo.mp4?auth_key=REPLACE_WITH_VALID_VALUE"
 
-# Chuyển hướng HTTP
+# HTTP redirect check
 curl -I "http://media.example.com/demo/hello.txt"
 ~~~
 
-Lưu ý một số CDN trả mã khác cho **HEAD** và **GET** tùy origin, rule và policy. Với test quyền truy cập, nên kiểm tra cả request GET thật. Dữ liệu giả định **REPLACE_WITH_VALID_VALUE** không phải chữ ký hợp lệ; phải thay bằng URL được cấp từ hệ thống lab.
+Note that some CDNs return different status codes for **HEAD** vs. **GET** depending on origin, rules, and policies. For access-control testing, verify real GET requests as well. The placeholder **`REPLACE_WITH_VALID_VALUE`** is not a valid signature; replace it with a URL issued by your lab system.
 
-### 10.1. Kiểm thử đồng hồ và hết hạn
+### 10.1. Testing Clocks and Expiration
 
-1. Đồng bộ giờ UTC/NTP của server ký.
-2. Tạo signed URL ngắn hạn, ghi timestamp phát hành (không ghi secret).
-3. Gửi request trước khi hết hạn → mong đợi thành công.
-4. Sau khi quá timestamp+TTL, gửi **một request mới** → mong đợi 403.
-5. Tạo URL mới cho cùng file → lại thành công nếu người dùng vẫn có quyền.
+1. Synchronize UTC/NTP time on the signing server.
+2. Generate a short-lived signed URL and record issuance timestamp (never log secrets).
+3. Send a request before expiration → expect success.
+4. After `timestamp + TTL` elapses, send a **new request** → expect 403.
+5. Issue a fresh URL for the same file → succeeds again if user remains entitled.
 
-URL đã được dùng để download trước khi hết hạn không có nghĩa hệ thống thu hồi được những byte client đã nhận hoặc bản sao local. Đối với video Range/segment, mỗi request phát sinh sau thời điểm hết hạn có thể cần URL mới.
+A URL already used for a download before expiration does not retract bytes already received by the client or local copies. For Range/segmented video, any new request issued after expiration requires a fresh URL.
 
-### 10.2. Kiểm thử rotation
+### 10.2. Testing Key Rotation
 
-Trong lab, thử quy trình thay khóa:
+In the lab, exercise the rotation workflow:
 
-- Key A ký và POP chấp nhận.
-- Bật Key B trong CDN mà vẫn chấp nhận A theo cơ chế primary/secondary.
-- Backend chuyển sang B; các URL mới hợp lệ.
-- Sau thời gian TTL của URL A, bỏ A; xác nhận URL cũ bị từ chối và B vẫn chạy.
+- Key A signs and POPs accept it.
+- Add Key B in CDN while keeping A accepted via primary/secondary mechanism.
+- Switch backend to sign with B; new URLs succeed.
+- After Key A's URL TTL expires, remove A; confirm old URLs fail while B continues working.
 
-Nếu rotation ngay lập tức làm 403 trên lượng lớn request, cần có rollback về bộ key tương thích và đánh giá tình huống key bị lộ trước khi bật lại.
+If rotation immediately triggers widespread 403s, roll back to a compatible key set and investigate whether key exposure or desynchronization occurred before re-attempting.
 
-## 11. Chẩn đoán 403, TLS và cache miss
+## 11. Diagnosing 403, TLS, and Cache Miss Issues
 
-### 11.1. 403 ở edge hay 403 ở origin?
+### 11.1. 403 at Edge vs. 403 at Origin
 
-Cùng một mã HTTP 403 nhưng có thể đến từ nhiều nơi:
+The same HTTP 403 status can originate from multiple places:
 
-| Triệu chứng | Giả thuyết | Bằng chứng cần tìm |
+| Symptom | Hypothesis | Evidence to Check |
 | --- | --- | --- |
-| Không có auth_key, CDN trả 403 | URL signing đang bật | CDN Access Control, header/log auth |
-| auth_key có nhưng 403 | Sai key, type, URI, timestamp, TTL | Signed URL Generator, log thời gian, đường dẫn |
-| Thông tin lỗi **denied by req auth** | CDN URL authentication từ chối | Response header **X-Tengine-Error** khi có, log CDN |
-| Chỉ file OSS private trả 403 | CDN chưa được cấp quyền origin fetch | RAM/STS, bucket policy, OSS AccessDenied |
-| 403 sau khi bật private OSS origin fetch | Xung đột chữ ký OSS query với Authorization header | Query ở origin fetch và cấu hình private bucket access |
-| 403 sau bật Referer policy | Referer thiếu hoặc không trong allowlist | Referer header, rule và thứ tự |
-| 403 do WAF | Custom/managed rule chặn | WAF event log và rule ID |
-| URL hợp lệ lúc đầu, sau bị 403 | Timestamp đã hết hạn, key bị rotate | Giờ server/CDN, TTL, key đang dùng |
-| Origin trả 200 nhưng client không tải được | Edge policy, TLS hoặc cache/rule | Log tại POP, so sánh với origin |
+| Missing `auth_key`, CDN returns 403 | URL signing active | CDN Access Control, auth headers/logs |
+| `auth_key` present yet 403 | Wrong key, type, URI, timestamp, or TTL | Signed URL Generator, clock logs, canonical path |
+| Error info **`denied by req auth`** | CDN URL authentication rejected request | **`X-Tengine-Error`** header if present, CDN logs |
+| Only private OSS files return 403 | CDN lacks origin fetch permission | RAM/STS, bucket policy, OSS AccessDenied |
+| 403 after enabling private OSS origin fetch | OSS query signature clashes with `Authorization` header | Origin-fetch query string and private bucket access config |
+| 403 after enabling Referer policy | Referer missing or outside allowlist | `Referer` header, rules, and precedence |
+| 403 from WAF | Custom/managed rule blocked request | WAF event logs and rule ID |
+| URL worked initially, then 403 | Timestamp expired or key rotated | Server/CDN clocks, TTL, active key |
+| Origin returns 200 yet client fails to download | Edge policy, TLS, or cache/rule issue | POP logs compared against origin |
 
-Tài liệu CDN có hướng dẫn đọc header **X-Tengine-Error: denied by req auth** để phân biệt thiếu auth_key, sai md5hash hoặc timestamp hết hạn. Header phụ thuộc sản phẩm và đường xử lý, nên không xem thiếu header là bằng chứng chắc chắn rằng CDN không chặn request.
+CDN docs note inspecting the **`X-Tengine-Error: denied by req auth`** header to distinguish missing `auth_key`, wrong `md5hash`, or expired timestamps. Header presence depends on the product and processing path, so never treat absence of that header as proof that the CDN did not block the request.
 
-### 11.2. TLS errors
+### 11.2. TLS Errors
 
-Nếu trình duyệt báo chứng chỉ không tin cậy hoặc hostname mismatch:
+If browsers report untrusted certificates or hostname mismatches:
 
-1. Kiểm tra chứng chỉ của **domain CDN** (SAN, chain, ngày hết hạn).
-2. Kiểm tra CNAME DNS đang trỏ đúng domain accelerated và không còn record sai.
-3. Kiểm tra TLS versions/cipher đã bật có hỗ trợ client đang dùng.
-4. Nếu lỗi là **origin fetch 502/5xx**, kiểm tra riêng HTTPS origin policy, SNI/Host, certificate origin, cổng và firewall.
-5. Kiểm tra redirect loop do edge/origin cùng redirect với quy tắc không tương thích.
+1. Check the certificate on the **CDN domain** (SAN, chain, expiration).
+2. Confirm DNS CNAME points to the proper accelerated domain without stale records.
+3. Verify enabled TLS versions/ciphers support target clients.
+4. For **origin fetch 502/5xx**, separately verify HTTPS origin policy, SNI/Host, origin certificate, port, and firewalls.
+5. Check for redirect loops caused by edge and origin enforcing incompatible redirect rules.
 
-### 11.3. Cache hit thấp hoặc phí origin tăng
+### 11.3. Low Cache Hit Ratio or Rising Origin Costs
 
-Một vài nguyên nhân:
+Common causes:
 
-- Edge và backend không đồng bộ signing type/key khiến nhiều request 403.
-- Tùy chọn cache key giữ query authentication hoặc query ảnh không chuẩn, tạo nhiều biến thể cache.
-- Backend gắn query khác nhau cho cùng object trong URL gốc mà CDN không normalize theo ý muốn.
-- Cache TTL ngắn hoặc rule bypass cache đang áp dụng.
-- Bật/tắt URL signing không đồng bộ backend; theo tài liệu CDN, **tắt signing ở CDN nhưng client vẫn gửi tham số ký** có thể khiến CDN không xóa tham số và chuyển nhiều request về origin, làm tăng cache miss và chi phí.
-- Lưu lượng chuyển qua HTTPS và WAF/bot challenge làm tăng hạng mục request processing.
+- Desynchronized signing type/key between edge and backend causing high 403 rates.
+- Cache key retaining authentication query parameters or unnormalized image queries, fragmenting cache.
+- Backend attaching varying query strings for the same base object without CDN normalization.
+- Short cache TTLs or active bypass rules.
+- Desynchronized toggling of URL signing: per CDN docs, **disabling signing on the CDN while clients still send signing parameters** can stop the CDN from stripping those parameters, forwarding distinct requests to the origin and spiking cache misses and costs.
+- Shifting traffic to HTTPS plus WAF/bot challenges increases request-processing charges.
 
-Khi purge hoặc prefetch, sử dụng URL **khớp effective cache key**. Không đưa signed URL mới bất kỳ vào purge nếu tính năng purge không tự loại signature. Ghi nhận rõ cách canonicalize/query filter của domain để vận hành nhất quán.
+When purging or prefetching, supply URLs **matching the effective cache key**. Do not paste arbitrary signed URLs into purge requests if the purge tool does not automatically strip signatures. Document domain canonicalization and query filtering clearly for consistent operations.
 
-## 12. Tính sẵn sàng, bảo mật và chi phí
+## 12. Availability, Security, and Cost
 
-### 12.1. Chỉ số cần quan sát
+### 12.1. Metrics to Monitor
 
-| Metric/log | Diễn giải | Hành động |
+| Metric/Log | Interpretation | Action |
 | --- | --- | --- |
-| **Edge 403 theo nguyên nhân** | Chữ ký sai, hết hạn, Referer/IP/WAF chặn | Phân biệt abuse và lỗi backend ký URL |
-| **4xx/5xx từ origin** | OSS/ALB/ECS trả lỗi | Kiểm tra quyền origin, TLS, backend và kết nối |
-| **Cache hit ratio/byte hit ratio** | Tỷ lệ request/byte phục vụ từ POP | Điều chỉnh cache TTL và cache key |
-| **Origin fetch traffic và request** | Tải và chi phí về origin | Tối ưu cache, xử lý cache stampede |
-| **HTTPS request count** | Số request TLS ở CDN | Ước tính chi phí HTTPS |
-| **Bandwidth/data transfer** | Lưu lượng truyền ra Internet và tới origin | Dự toán, theo dõi burst và abuse |
-| **WAF/rate limit events** | Request bị block/challenge | Điều chỉnh rule để giảm false positive |
-| **Certificate expiration** | Chứng chỉ sắp hết hạn | Cảnh báo và gia hạn trước hạn |
-| **Signed URL issue/validation failures** | Lỗi đồng bộ key, clock, encoding | Kiểm tra server ký và console |
-| **Latency và origin error rate** | Chất lượng thực tế | Điều tra mạng/ứng dụng/cache |
+| **Edge 403s by cause** | Invalid signature, expired, Referer/IP/WAF block | Separate abuse from backend signing bugs |
+| **Origin 4xx/5xx** | Errors from OSS/ALB/ECS | Check origin permissions, TLS, backend, and connectivity |
+| **Request/byte hit ratio** | Proportion of requests/bytes served from POPs | Tune cache TTLs and cache keys |
+| **Origin fetch traffic and requests** | Load and fees hitting origin | Optimize cache, mitigate stampedes |
+| **HTTPS request count** | TLS requests handled by CDN | Forecast HTTPS acceleration fees |
+| **Bandwidth/data transfer** | Internet egress and origin-fetch volume | Forecast costs, monitor bursts and abuse |
+| **WAF/rate limit events** | Blocked/challenged requests | Tune rules to minimize false positives |
+| **Certificate expiration** | Certificates nearing expiry | Alert and renew ahead of deadline |
+| **Signed URL issuance/validation failures** | Key, clock, or encoding mismatches | Inspect signing servers and console |
+| **Latency and origin error rate** | Real delivery quality | Debug network, app, or caching bottlenecks |
 
-**Chi phí cần mô hình hóa**: CDN data transfer, HTTPS static requests, origin fetch, lưu trữ/GET ở OSS, chứng chỉ, WAF/ESA/rate limiting tùy gói, log retention, remote authentication server và các kết nối khác. **URL signing bản thân không có phí riêng** theo tài liệu CDN 2026, nhưng request bị từ chối vẫn có thể tạo lưu lượng/HTTPS processing được tính phí.
+**Costs to model:** CDN data transfer, static HTTPS requests, origin fetches, OSS storage/GETs, certificates, WAF/ESA/rate limiting per plan, log retention, remote authentication servers, and supporting links. **URL signing itself carries no separate feature fee** per 2026 CDN docs, yet rejected requests can still consume billed traffic/HTTPS processing.
 
-### 12.2. Công thức minh họa ước tính tài nguyên
+### 12.2. Illustrative Resource Estimation Formula
 
-Giả sử trong một ngày:
+Suppose in one day:
 
-- Có **1.000.000 request** tới domain CDN.
-- **90% cache hit ratio** theo số request.
-- File trung bình 200 KB và giả định phân bố kích thước tương đồng giữa hit/miss.
+- **1,000,000 requests** hit the CDN domain.
+- **90% request cache hit ratio**.
+- Average file size is 200 KB with similar size distributions across hits and misses.
 
-Khi đó:
+Then:
 
 \[
-\text{Origin fetch requests} \approx 1.000.000 \times (1-0,9) = 100.000
+\text{Origin fetch requests} \approx 1,000,000 \times (1 - 0.9) = 100,000
 \]
 
-Theo giả định đơn giản, khoảng **20 GB** dữ liệu phải fetch từ origin nếu mỗi cache miss tải 200 KB, so với khoảng **200 GB** client data transfer trước overhead. Đây là bài toán **ước lượng**, vì byte hit ratio có thể khác request hit ratio, compression, HTTP Range, cache invalidation và lỗi sẽ thay đổi số liệu thực.
+Under these simplified assumptions, roughly **20 GB** is fetched from the origin if each miss pulls 200 KB, compared to roughly **200 GB** client data transfer before overhead. This is an **estimate**, because byte hit ratios can diverge from request hit ratios, and compression, HTTP Range, invalidation, and errors alter real figures.
 
-Không tính USD từ các số này khi chưa có **đơn giá hiện hành** và vùng phân phối; ưu tiên theo dõi billing thật và đặt budget/cảnh báo theo project/costcenter.
+Never calculate USD estimates without **current unit prices** and serving regions; prioritize tracking actual billing and configuring budgets/alerts by project/cost center.
 
-### 12.3. Checklist bảo mật tối thiểu
+### 12.3. Minimum Security Checklist
 
-1. Origin OSS **private**, CDN chỉ được quyền đọc theo mô hình phù hợp.
-2. Domain CDN bật **HTTPS** với cert hợp lệ; redirect HTTP→HTTPS nếu chính sách yêu cầu.
-3. Origin fetch **HTTPS** khi cần mã hóa toàn tuyến, certificate origin được kiểm tra.
-4. Nội dung private tại CDN có **URL signing** hoặc cơ chế authorization tương xứng.
-5. Secret key nằm ở backend tin cậy, có rotation và access control.
-6. API cấp URL xác thực người dùng, kiểm tra quyền và chống lạm dụng.
-7. Tài nguyên riêng theo user không bị cache dùng chung ngoài ý muốn.
-8. Origin ECS/ALB không có đường public bypass nếu không có bảo vệ tương đương.
-9. Có log và cảnh báo cho 403/5xx, TLS, traffic và chi phí.
-10. Có kiểm thử no-sign, wrong-sign, expired, direct-origin, cache hit và key rotation.
+1. Private OSS origin; CDN granted read-only access via appropriate mechanism.
+2. CDN domain enforces **HTTPS** with valid certs; HTTP→HTTPS redirect enabled if policy requires.
+3. Origin fetch uses **HTTPS** where end-to-end encryption is required, with verified origin certificates.
+4. Private content on CDN protected by **URL signing** or equivalent authorization.
+5. Secret keys stored on trusted backends with rotation and strict access control.
+6. URL-issuing APIs authenticate users, check entitlements, and enforce anti-abuse limits.
+7. Per-user resources never accidentally enter shared caches.
+8. ECS/ALB origins have no unprotected public bypass path.
+9. Logging and alerts track 403/5xx, TLS, traffic, and costs.
+10. Automated/manual tests cover unsigned, wrong-signature, expired, direct-origin, cache-hit, and key-rotation cases.
 
-## 13. Bài thực hành: phân phối video có quyền truy cập trên Alibaba Cloud
+## 13. Comprehensive Lab: Delivering Authorized Video on Alibaba Cloud
 
-**Bối cảnh:** Nền tảng học trực tuyến sử dụng ứng dụng Spring Boot trên ECS hoặc ACK để cấp quyền khóa học. Video lưu trong **OSS bucket private**, được tăng tốc bằng Alibaba Cloud CDN. Người dùng đã mua khóa học được cấp signed URL **5 phút**, người chưa mua không được xem.
+**Scenario:** An online learning platform uses a Spring Boot app on ECS or ACK to manage course entitlements. Videos reside in a **private OSS bucket**, accelerated by Alibaba Cloud CDN. Enrolled learners receive **5-minute** signed URLs; unenrolled users cannot watch.
 
-### Nhiệm vụ A – Thiết kế kiến trúc
+### Task A — Architecture Design
 
-Vẽ sơ đồ có đủ:
+Draw a diagram covering:
 
-- Client, DNS CNAME tới domain accelerated **media.example.com**.
-- CDN POP, HTTPS certificate, URL signing và cache.
-- Spring Boot API kiểm tra login/entitlement rồi phát signed URL.
-- OSS private origin và quyền origin fetch của CDN.
-- Monitoring/alert và chính sách bảo vệ direct-origin.
+- Client, DNS CNAME to accelerated domain **`media.example.com`**.
+- CDN POP, HTTPS certificate, URL signing, and cache.
+- Spring Boot API verifying login/entitlement before issuing signed URLs.
+- Private OSS origin and CDN origin-fetch permissions.
+- Monitoring/alerting and direct-origin protection policy.
 
-Lập bảng ai chịu trách nhiệm cho từng lớp: quyền ứng dụng, khóa ký, quyền RAM/OSS, chứng chỉ edge, chứng chỉ origin, cache TTL, URL TTL và ngân sách.
+Create an ownership matrix assigning responsibility for: application authorization, signing keys, RAM/OSS permissions, edge certificates, origin certificates, cache TTL, URL TTL, and budget.
 
-### Nhiệm vụ B – Chọn thông số và giải thích
+### Task B — Parameter Selection and Justification
 
-| Thông số | Giá trị lab tham khảo | Câu hỏi cần trả lời |
+| Parameter | Reference Lab Value | Question to Answer |
 | --- | --- | --- |
-| HTTPS edge | Bật, cert đúng domain | Có redirect HTTP không? |
-| Origin | OSS private | CDN có STS/role đọc bucket không? |
-| Signing type | **A** | Backend và CDN dùng đúng cùng type/key chứ? |
-| URL TTL | 300 giây | Có đủ cho download/video segment không? |
-| Cache TTL | Ví dụ 1 giờ cho video chung | Cache key có loại signature không? |
-| Referer rule | Có thể bật bổ sung | Client thiếu Referer có bị chặn nhầm không? |
-| Rate limit | Theo API cấp URL và edge khả dụng | Đặt ngưỡng ra sao để giảm abuse? |
-| Logging | Bật theo nhu cầu | Có cần che signature và giới hạn retention không? |
+| Edge HTTPS | Enabled, matching domain cert | Is HTTP redirected? |
+| Origin | Private OSS | Does CDN have STS/role bucket read permission? |
+| Signing type | **A** | Do backend and CDN share the exact type/key? |
+| URL TTL | 300 seconds | Is this enough for downloads or video segments? |
+| Cache TTL | E.g., 1 hour for shared videos | Does the cache key strip the signature? |
+| Referer rule | Optional supplementary layer | Will Referer-less clients be falsely blocked? |
+| Rate limit | On URL-issuing API and available edge controls | How should thresholds be set against abuse? |
+| Logging | Enabled as needed | Should signatures be masked and retention capped? |
 
-Từng lựa chọn phải đi kèm lý do, ví dụ cache TTL **khác** URL TTL và tại sao URL signing không tự hạn chế người dùng chia sẻ link trong 300 giây.
+Every choice must include justification—for instance, why cache TTL **differs** from URL TTL, and why URL signing alone does not stop users from sharing links within the 300-second window.
 
-### Nhiệm vụ C – Kiểm tra chức năng
+### Task C — Functional Verification
 
-Trong môi trường học tập được phép:
+In an authorized lab environment:
 
-1. Xác nhận OSS bucket private, direct anonymous GET bị từ chối.
-2. Bật CDN origin fetch private, kiểm tra CDN được phép lấy file test.
-3. Bật HTTPS, xác nhận chứng chỉ, redirect và TLS theo policy.
-4. Bật Type A signing với khóa thử nghiệm được bảo vệ trên backend.
-5. Dùng Signed URL Generator để so sánh URL ký với backend.
-6. Gửi request hợp lệ, không có chữ ký, sai chữ ký, path bị sửa và hết hạn.
-7. Dùng hai URL ký hợp lệ cho cùng object để đối chiếu cache key/hit.
-8. Thử đổi key theo quy trình rotation; ghi nhận cách rollback.
-9. Rà soát access log, 403, 5xx, origin fetch, cache hit và chi phí.
+1. Confirm OSS bucket is private and direct anonymous GETs are denied.
+2. Enable CDN private origin fetch and verify CDN retrieves the test file.
+3. Enable HTTPS and verify certificate, redirects, and TLS policy.
+4. Enable Type A signing with a test key protected on the backend.
+5. Cross-check backend URLs using the Signed URL Generator.
+6. Test valid, unsigned, invalid-signature, path-altered, and expired requests.
+7. Request two distinct valid signed URLs for the same object to verify cache key/hit behavior.
+8. Exercise key rotation and document rollback steps.
+9. Review access logs, 403s, 5xx, origin fetches, cache hits, and costs.
 
-Chỉ tạo/xóa tài nguyên trong môi trường lab được giao và thu hồi theo quy trình. Nếu không có tài khoản hoặc ngân sách, hoàn thành bảng kiểm tra bằng cấu hình/sơ đồ và dự đoán kết quả theo tài liệu; không cần phát sinh phí thật.
+Create/delete resources only in your assigned lab environment and tear down afterward. Without an account or budget, complete the test matrix via configuration diagrams and documented predictions without incurring charges.
 
-### Nhiệm vụ D – Phân tích tình huống lỗi
+### Task D — Failure Scenario Analysis
 
-| Tình huống | Nguyên nhân có thể | Cách điều tra/khắc phục |
+| Scenario | Possible Cause | Investigation / Remediation |
 | --- | --- | --- |
-| Link hợp lệ từ API nhưng CDN trả 403 | Sai key, type, timestamp, canonical URI | So sánh Signing Generator, log và đồng hồ |
-| Mọi client bị 403 sau khi bật signing | Frontend còn dùng URL không ký | Chuyển frontend/backend theo kế hoạch, rollback nếu cần |
-| URL CDN đọc được nhưng OSS trực tiếp trả 403 | OSS private origin được CDN ủy quyền | Đây là mục tiêu mong muốn nếu edge được bảo vệ |
-| Có thể tải file không cần ký qua CDN | URL signing chưa bật ở domain/rule đúng | Kiểm tra toàn bộ accelerated domains/paths |
-| Chỉ một số file bị 403 từ OSS | Quyền, object key, signature conflict | Đọc OSS AccessDenied, origin host/path và role |
-| Tải video bị 403 khi tua sau 5 phút | Range request mới dùng URL hết hạn | Cấp lại signed URL sau kiểm tra quyền, điều chỉnh TTL nếu phù hợp |
-| 403 tăng bất thường sau đổi key | Không đồng bộ primary/secondary | Kiểm tra hai phía và thực hiện rotation có giai đoạn chuyển |
-| CDN trả nội dung hồ sơ của người khác | Cache key không phân biệt user, response private bị cache | Tắt cache nội dung cá nhân, sửa policy và đánh giá dữ liệu lộ |
-| Phí origin tăng đột biến sau khi tắt signing | Tham số ký vẫn có trong request, cache miss | Đồng bộ tắt signing ở backend/client và CDN |
+| Valid link from API yet CDN returns 403 | Wrong key, type, timestamp, canonical URI | Compare with Signing Generator, logs, and clocks |
+| All clients get 403 right after enabling signing | Frontend still requests unsigned URLs | Cut over frontend/backend systematically; roll back if needed |
+| CDN URL works while direct OSS returns 403 | Private OSS authorized for CDN only | Intended state provided edge controls are active |
+| Files downloadable via CDN without signature | URL signing disabled on target domain/rule | Audit all accelerated domains and path rules |
+| Only certain files get 403 from OSS | Permissions, object key, signature conflict | Check OSS `AccessDenied`, origin host/path, and roles |
+| Video fails with 403 when scrubbing after 5 minutes | New Range request uses expired URL | Re-issue signed URL after auth check; tune TTL if appropriate |
+| 403 spikes abnormally after key rotation | Primary/secondary desync | Check both sides and execute phased rotation |
+| CDN serves another user's profile content | Cache key lacks user isolation, private response cached | Disable caching for personal content, fix policy, run leak response |
+| Origin costs spike after disabling signing | Clients still send signing params, causing misses | Synchronize disabling signing on backend/client and CDN |
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-Người học hoàn thành khi mô tả đúng **hai chặng HTTPS**, **ba lớp quyền (ứng dụng/edge/origin)**, tạo và kiểm chứng được quy trình ký URL, phân biệt URL TTL với cache TTL, bảo vệ OSS private, hiểu vì sao Referer không đủ cho tài nguyên trả phí và có ma trận log/giám sát/chi phí.
+Learners succeed when they accurately explain **two-hop HTTPS**, **three permission layers (application/edge/origin)**, implement and verify URL signing, distinguish URL TTL from cache TTL, protect private OSS, explain why Referer is insufficient for paid assets, and deliver a logging/monitoring/cost matrix.
 
-## 14. Sai lầm phổ biến và cách phòng tránh
+## 14. Common Mistakes and How to Avoid Them
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ bật HTTPS mà coi file đã private | Ai biết URL vẫn đọc được | Bổ sung URL signing/auth tại edge |
-| Bật HTTPS ở CDN nhưng origin dùng HTTP | Chặng POP→origin không mã hóa | Cấu hình origin HTTPS theo nhu cầu |
-| Chứng chỉ origin hết hạn, edge cert vẫn tốt | Origin fetch lỗi TLS/5xx | Quản lý chứng chỉ hai chặng riêng |
-| Bật cert nhưng quên HTTP redirect | Client vẫn có thể truy cập bằng HTTP | Cấu hình force HTTPS/HSTS phù hợp |
-| Ghi secret URL signing trong frontend | Người khác có thể tự ký URL | Chỉ ký trong backend tin cậy |
-| Dùng một URL ký quá lâu | Link bị chia sẻ và dùng lại trong TTL | Chọn TTL ngắn phù hợp, rotation/remote auth |
-| Dùng OSS presigned URL như CDN auth_key | POP không thể kiểm tra theo luật CDN | Dùng CDN URL signing riêng, quyền origin fetch riêng |
-| Chuyển OSS bucket thành public để sửa 403 | Origin có thể bị truy cập bỏ qua edge | Bật private bucket origin fetch và phân quyền đúng |
-| Cho CDN fetch OSS private rồi không bật edge auth | Nội dung private có thể public qua CDN domain | Bật URL signing hoặc authorization thích hợp |
-| Coi Referer là danh tính không thể giả mạo | Hotlinking/đọc file vẫn có thể xảy ra | Dùng signed URL hoặc remote auth |
-| URL signing và cache dùng chung cho hóa đơn từng user | Rò rỉ dữ liệu cá nhân giữa user | Bypass cache, no-store, kiểm tra entitlement |
-| Ký path chưa canonicalize | URL có dấu cách/Unicode trả 403 | Chuẩn hóa percent-encoding ở hai phía |
-| Quên cache query ảnh | CDN trả nhầm kích thước/biến thể | Giữ business query params cần thiết trong cache key |
-| Ngắt key cũ trước khi URL hết TTL | Người dùng hợp lệ gặp 403 | Rotation theo giai đoạn primary/secondary |
-| Bật signing trên domain production ngay | Toàn bộ link cũ 403 | Deploy sign URL cho client/backend trước, thử canary |
-| Tắt signing chỉ ở CDN | Tham số ký gây cache miss và tăng origin traffic | Đồng bộ thay đổi ứng dụng và CDN |
-| Không theo dõi blocked traffic | 403/HTTPS request vẫn có chi phí | Bật log, đặt cảnh báo và budget |
-| Mặc định CDN kiểm soát origin direct access | Bỏ qua edge bằng domain/IP origin | Áp dụng origin access control riêng |
+| Enabling HTTPS only and assuming files are private | Anyone with the URL can read them | Add edge URL signing/authorization |
+| Enabling HTTPS on CDN while origin uses HTTP | POP→origin hop is unencrypted | Configure origin HTTPS as needed |
+| Origin certificate expires while edge cert stays valid | Origin fetches fail with TLS/5xx | Manage both certificate lifecycles separately |
+| Enabling cert but forgetting HTTP redirect | Clients can still access over HTTP | Configure force HTTPS/HSTS appropriately |
+| Embedding URL signing secrets in frontend | Anyone can forge signed URLs | Sign only on trusted backends |
+| Issuing signed URLs with overly long TTLs | Shared links remain usable across TTL | Use short TTLs, rotation, or remote auth |
+| Using OSS presigned URLs as CDN `auth_key` | POP cannot validate per CDN rules | Use CDN URL signing and separate origin fetch auth |
+| Setting OSS bucket to public to fix 403 | Origin accessible directly bypassing edge | Enable private bucket origin fetch with proper permissions |
+| Letting CDN fetch private OSS without edge auth | Private content becomes public on CDN domain | Enable URL signing or proper authorization |
+| Treating Referer as unforgeable identity | Hotlinking/unauthorized reads persist | Use signed URLs or remote auth |
+| Combining URL signing and shared caching for per-user invoices | Cross-user personal data leakage | Bypass cache, `no-store`, verify entitlement |
+| Signing uncanonicalized paths | URLs with spaces/Unicode return 403 | Standardize percent-encoding on both sides |
+| Ignoring image query params in cache | CDN serves wrong size/variant | Retain required business query params in cache key |
+| Deleting old key before URL TTL expires | Legitimate users get 403 | Execute phased primary/secondary rotation |
+| Turning on signing directly on live prod domain | All existing unsigned links fail with 403 | Roll out signed URLs to clients/backends first; canary test |
+| Turning off signing only on CDN | Leftover signing params cause misses and origin spikes | Synchronize changes across app and CDN |
+| Ignoring blocked traffic | 403/HTTPS requests still generate costs | Enable logs, alerts, and budgets |
+| Assuming CDN blocks direct origin access | Users bypass edge via origin domain/IP | Enforce dedicated origin access controls |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**1. HTTPS trên CDN bảo vệ những chặng nào?**
+**1. Which segments does HTTPS on a CDN protect?**
 
-Chứng chỉ HTTPS của domain accelerated bảo vệ **client→POP**. Muốn mã hóa cả **POP→origin**, phải cấu hình origin protocol HTTPS và kiểm tra TLS/certificate ở origin.
+An accelerated domain's HTTPS certificate protects **client→POP**. To encrypt **POP→origin** as well, configure origin protocol HTTPS and verify origin TLS/certificates.
 
-**2. Nếu OSS bucket private và CDN được quyền origin fetch, ai biết CDN URL có đọc được file không?**
+**2. If an OSS bucket is private and the CDN has origin-fetch permissions, can anyone who knows the CDN URL read the file?**
 
-Có thể đọc nếu **không bật access control tại edge**, vì CDN được ủy quyền lấy file. Cần URL signing hoặc authorization tương ứng cho tài nguyên private.
+Yes, if **edge access control is not enabled**, because the CDN is authorized to pull the file. You need URL signing or matching authorization for private resources.
 
-**3. Vì sao chỉ dùng Referer allowlist chưa đủ bảo vệ video trả phí?**
+**3. Why is a Referer allowlist alone insufficient to protect paid videos?**
 
-Referer có thể thiếu hoặc giả mạo, không chứng minh danh tính/entitlement. Signed URL hoặc xác thực nghiệp vụ mới kiểm soát được quyền truy cập.
+`Referer` can be missing or spoofed and proves neither identity nor entitlement. Signed URLs or business authorization must control access.
 
-**4. CDN URL signing khác OSS presigned URL ở đâu?**
+**4. How does CDN URL signing differ from OSS presigned URLs?**
 
-CDN POP kiểm tra URL theo secret/type đã cấu hình cho CDN; OSS presigned URL được OSS endpoint kiểm tra. Chữ ký ở hai cơ chế khác nhau và không được tráo đổi.
+CDN POPs validate URLs against CDN-configured secrets/types; OSS presigned URLs are validated by OSS endpoints. Their signatures are distinct and non-interchangeable.
 
-**5. Type A có những thành phần nào?**
+**5. What components make up Type A?**
 
-Type A mang **timestamp-rand-uid-md5hash** trong **auth_key**. Hash được tính từ URI, timestamp, rand, uid và PrivateKey theo thứ tự tài liệu Type A.
+Type A puts **`timestamp-rand-uid-md5hash`** in **`auth_key`**. The hash is computed from URI, timestamp, rand, uid, and PrivateKey in the order defined by Type A docs.
 
-**6. TTL của signed URL = 5 phút, TTL cache = 1 giờ. Sau 10 phút nội dung vẫn còn cache thì link cũ có được tải không?**
+**6. Signed URL TTL = 5 minutes, cache TTL = 1 hour. After 10 minutes the object is still cached—can the old link still download it?**
 
-Request mới bằng signed URL cũ phải bị từ chối nếu đã hết hạn, dù object vẫn còn trong POP cache.
+New requests using the expired signed URL must be rejected, even while the object remains in POP cache.
 
-**7. Vì sao cùng file với hai signed URLs khác nhau vẫn có thể cache hit?**
+**7. Why can two different signed URLs for the same file still hit the cache?**
 
-Sau khi URL hợp lệ, CDN loại bỏ tham số auth để xây dựng cache key theo URL gốc; các request đã được cấp quyền có thể dùng chung object.
+Once validated, the CDN strips auth parameters to build the cache key from the base URL; authorized requests can share the cached object.
 
-**8. Tại sao URL signing không đủ để thu hồi ngay quyền của người dùng trong thời gian TTL?**
+**8. Why is URL signing insufficient for instant user revocation within the TTL window?**
 
-Signed URL hợp lệ là bearer capability. Nếu cần quyền thay đổi tức thời, phải rút ngắn TTL hoặc dùng cơ chế auth trực tuyến phù hợp.
+A valid signed URL is a bearer capability. When immediate revocation is required, shorten TTLs or use an online auth mechanism.
 
-**9. Tại sao tải video sau vài phút có thể gặp 403 khi tua?**
+**9. Why can watching a video trigger 403 after a few minutes when seeking?**
 
-Client có thể phát sinh HTTP Range/segment request mới dùng URL đã hết hạn. Cần cơ chế xin URL mới hoặc TTL được thiết kế theo hành vi streaming.
+Clients issue new HTTP Range/segment requests using the now-expired URL. Implement URL refresh logic or align TTL with streaming behavior.
 
-**10. Khi thấy 403, làm sao xác định do CDN hay OSS?**
+**10. When seeing a 403, how do you tell whether the CDN or OSS rejected it?**
 
-Kiểm tra edge access log, header lỗi URL auth, trạng thái signing/Referer/WAF; nếu request vượt POP mà origin từ chối, kiểm tra OSS access log, bucket policy và quyền private origin fetch.
+Inspect edge access logs, URL auth error headers, and signing/Referer/WAF states; if requests pass the POP and fail at origin, inspect OSS access logs, bucket policies, and private origin-fetch permissions.
 
-## 16. Thuật ngữ cần nhớ
+## 16. Key Terms to Remember
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **Edge / POP** | Điểm hiện diện CDN phục vụ nội dung gần người dùng |
-| **Origin** | Nguồn nội dung, ví dụ OSS bucket hoặc ECS/ALB/ACK |
-| **Accelerated domain** | Tên miền được cấu hình phục vụ qua Alibaba Cloud CDN |
-| **TLS termination** | POP kết thúc và giải mã TLS ở chặng client |
-| **HTTPS origin fetch** | CDN dùng TLS để lấy dữ liệu từ origin |
-| **Signed URL** | URL chứa chữ ký và thông tin thời gian để POP kiểm tra |
-| **TTL (signed URL)** | Thời hạn chấp nhận request mới bằng URL ký |
-| **Cache TTL** | Thời gian POP giữ object trong cache |
-| **Cache key** | Khóa dùng xác định object nào tương ứng với request |
-| **Auth key** | Tham số xác thực Type A trên Alibaba Cloud CDN |
-| **Private OSS origin fetch** | CDN có quyền riêng để đọc bucket OSS private |
-| **Referer hotlink protection** | Lọc request dựa trên nguồn trang theo Referer |
-| **Remote authentication** | POP hỏi auth server để quyết định cấp quyền |
-| **WAF** | Web Application Firewall bảo vệ ứng dụng HTTP ở edge |
-| **Rate limiting** | Hạn chế tốc độ request theo điều kiện |
-| **Cache hit ratio** | Tỷ lệ request được đáp ứng từ POP cache |
-| **Origin fetch** | POP lấy nội dung từ nguồn khi cần |
-| **HSTS** | HTTP Strict Transport Security, chính sách trình duyệt ưu tiên HTTPS |
-| **STS** | Security Token Service, cung cấp thông tin xác thực tạm thời |
+| **Edge / POP** | CDN presence location serving content near users |
+| **Origin** | Content source, such as an OSS bucket or ECS/ALB/ACK |
+| **Accelerated domain** | Domain configured for delivery through Alibaba Cloud CDN |
+| **TLS termination** | POP terminating and decrypting client-side TLS |
+| **HTTPS origin fetch** | CDN using TLS to retrieve content from the origin |
+| **Signed URL** | URL embedding a signature and timestamp validated by the POP |
+| **TTL (signed URL)** | Time window accepting new requests with a signed URL |
+| **Cache TTL** | Duration a POP retains an object in cache |
+| **Cache key** | Key mapping requests to stored cache objects |
+| **Auth key** | Type A authentication query parameter on Alibaba Cloud CDN |
+| **Private OSS origin fetch** | Dedicated CDN permission to read private OSS buckets |
+| **Referer hotlink protection** | Request filtering based on referring webpage header |
+| **Remote authentication** | POP querying an auth server to authorize requests |
+| **WAF** | Web Application Firewall protecting HTTP apps at the edge |
+| **Rate limiting** | Capping request frequency under defined conditions |
+| **Cache hit ratio** | Proportion of requests served from POP cache |
+| **Origin fetch** | POP pulling content from origin when needed |
+| **HSTS** | HTTP Strict Transport Security instructing browsers to prefer HTTPS |
+| **STS** | Security Token Service issuing temporary security credentials |
 
-## Tài liệu tham khảo chính thức
+## Official Reference Documentation
 
-Các trang dưới đây được kiểm tra theo tài liệu Alibaba Cloud cập nhật trong **năm 2026**. Khi triển khai, cần đối chiếu phiên bản CDN/DCDN/ESA, Region, gói dịch vụ và điều kiện tính phí thực tế.
+The links below were checked against Alibaba Cloud documentation updated in **2026**. When implementing, verify the exact CDN/DCDN/ESA edition, Region, plan, and billing terms.
 
 1. [Alibaba Cloud CDN – Configure an HTTPS certificate](https://www.alibabacloud.com/help/en/cdn/user-guide/configure-an-ssl-certificate).
 2. [Alibaba Cloud CDN – Configure the origin protocol policy](https://www.alibabacloud.com/help/en/cdn/user-guide/configure-the-origin-protocol-policy).
@@ -891,4 +891,4 @@ Các trang dưới đây được kiểm tra theo tài liệu Alibaba Cloud cậ
 13. [Alibaba Cloud OSS – CDN acceleration](https://www.alibabacloud.com/help/en/oss/user-guide/cdn-acceleration).
 14. [Alibaba Cloud ESA – WAF overview](https://www.alibabacloud.com/help/en/edge-security-acceleration/esa/user-guide/waf-overview/).
 
-**Ghi nhớ:** HTTPS mã hóa đường truyền, URL signing kiểm tra quyền truy cập có thời hạn tại edge, còn quyền **origin fetch** cho phép CDN đọc dữ liệu nguồn. Một thiết kế an toàn phải kiểm chứng **đúng ba lớp này**, ngăn đường truy cập vòng qua edge, đặt cache policy tương ứng mức nhạy cảm dữ liệu và giám sát cả bảo mật lẫn chi phí.
+**Takeaway:** HTTPS encrypts transit, URL signing checks time-bounded access at the edge, and **origin fetch** authorization lets the CDN read source data. A secure design verifies **all three layers**, closes direct origin bypass paths, aligns cache policies with data sensitivity, and monitors both security and costs.

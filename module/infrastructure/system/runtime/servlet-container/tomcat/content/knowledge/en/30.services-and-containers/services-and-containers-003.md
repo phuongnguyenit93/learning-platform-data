@@ -1,54 +1,54 @@
-# Windows service và cấu hình Java của tiến trình dịch vụ
+# Windows Services and Java Configuration of the Service Process
 
-Apache Tomcat có thể chạy trên Windows như một chương trình Java khởi động từ Command Prompt, hoặc được đăng ký thành **Windows Service** để Service Control Manager (SCM) quản lý việc start, stop và tự khởi động cùng máy. Với mô hình service, bộ tham số JVM **không nhất thiết đến từ cùng nguồn** với khi chạy `catalina.bat run`: Java home, đường dẫn `jvm.dll`, heap, garbage collector, system properties và log output thường được cấu hình qua **service wrapper** (Apache Commons Daemon **Procrun**) và thông tin đã lưu khi cài dịch vụ.
+Apache Tomcat can run on Windows as a Java program launched from a Command Prompt, or be registered as a **Windows Service** so the Service Control Manager (SCM) handles starting, stopping, and automatic startup on boot. In the service model, JVM parameters **do not necessarily come from the same source** as when running `catalina.bat run`: Java home, `jvm.dll` path, heap, garbage collector, system properties, and log output are typically configured through the **service wrapper** (Apache Commons Daemon **Procrun**) and settings stored when the service was installed.
 
-Đây là ranh giới quan trọng trong vận hành Tomcat. Kỹ sư có thể sửa `setenv.bat`, mở terminal thấy `JAVA_HOME` mới, chạy `java -version` thành công và tưởng Tomcat service cũng đã nhận cấu hình ấy. Thực tế dịch vụ có thể vẫn chạy **JVM cũ**, với `-Xmx` cũ và tài khoản Windows khác. Hệ quả có thể là lỗi TLS/truststore, thiếu quyền ghi logs, không tìm được JDBC driver hoặc native library, lỗi `OutOfMemoryError`, start timeout, hoặc chỉ hỏng sau khi reboot.
+This is a critical operational boundary in Tomcat. An engineer may edit `setenv.bat`, open a terminal showing the new `JAVA_HOME`, run `java -version` successfully, and assume the Tomcat service picked up that configuration too. In reality, the service may still be running the **old JVM**, with the old `-Xmx` and a different Windows account. Consequences include TLS/truststore failures, insufficient permission to write logs, missing JDBC drivers or native libraries, `OutOfMemoryError`, start timeouts, or breakage only after a reboot.
 
-Bài học thuộc chương **Dịch vụ và container** của mô-đun Apache Tomcat; tập trung vào **Windows service và cấu hình Java của tiến trình dịch vụ**, từ cơ chế SCM/Procrun đến Java Virtual Machine options, service account, JVM diagnostics, logging, hardening, monitoring, backup/rollout và troubleshooting production.
+This lesson belongs to the **Services and Containers** chapter of the Apache Tomcat module; it focuses on **Windows services and Java configuration of the service process**, from SCM/Procrun mechanics to Java Virtual Machine options, service accounts, JVM diagnostics, logging, hardening, monitoring, backup/rollout, and production troubleshooting.
 
-> **Phạm vi phiên bản:** Ví dụ dùng quy ước tên `tomcat10.exe`, `tomcat10w.exe` và `Tomcat10` để minh họa cho một bản Tomcat 10.x trên Windows. Với Tomcat 9/11 hoặc gói cài đặt khác, tên executable, service mặc định, tab GUI, option và Java baseline có thể khác. Luôn đối chiếu **runtime/service wrapper đang cài thực tế**; không sao chép tên ví dụ như mặc định bắt buộc.
+> **Version scope:** Examples use naming conventions `tomcat10.exe`, `tomcat10w.exe`, and `Tomcat10` to illustrate a Tomcat 10.x build on Windows. For Tomcat 9/11 or other installer packages, executable names, default service names, GUI tabs, options, and Java baselines may differ. Always verify against the **actual installed runtime/service wrapper**; do not copy example names as mandatory defaults.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt Tomcat chạy qua `startup.bat`/`catalina.bat` với Tomcat chạy như Windows Service.
-2. Giải thích vai trò Windows SCM, service executable và Apache Commons Daemon Procrun.
-3. Xác định service name, service account, đường dẫn binary, startup type và PID đang chạy.
-4. Quản lý service bằng Services MMC, PowerShell và `sc.exe` theo quyền được cấp.
-5. Hiểu mục đích `service.bat`, `tomcat10.exe` và `tomcat10w.exe` theo version.
-6. Cấu hình đúng `Java Virtual Machine`, `Java Home`, Java Options, heap, stack và GC logs.
-7. Phân biệt `JAVA_HOME`, `JRE_HOME`, `JAVA_OPTS`, `CATALINA_OPTS`, `setenv.bat` với cấu hình Procrun đã lưu.
-8. Tách biệt `CATALINA_HOME` và `CATALINA_BASE` khi vận hành nhiều instance.
-9. Kiểm tra hiệu lực JVM flags, system properties và file path trên **đúng tiến trình dịch vụ**.
-10. Thiết lập least-privilege service identity, log/diagnostic paths, TLS secrets và restart policy.
-11. Khoanh vùng các lỗi thường gặp như 1067/1053, JVM mismatch, port collision và thiếu quyền.
-12. Thực hiện thử nghiệm trên staging, thay đổi an toàn, rollback và đối chiếu sau reboot.
+1. Distinguish Tomcat run via `startup.bat`/`catalina.bat` from Tomcat run as a Windows Service.
+2. Explain the roles of Windows SCM, the service executable, and Apache Commons Daemon Procrun.
+3. Identify a service name, service account, binary path, startup type, and running PID.
+4. Manage services using Services MMC, PowerShell, and `sc.exe` within granted permissions.
+5. Understand the purposes of `service.bat`, `tomcat10.exe`, and `tomcat10w.exe` by version.
+6. Properly configure `Java Virtual Machine`, `Java Home`, Java Options, heap, stack, and GC logs.
+7. Distinguish `JAVA_HOME`, `JRE_HOME`, `JAVA_OPTS`, `CATALINA_OPTS`, and `setenv.bat` from stored Procrun configuration.
+8. Separate `CATALINA_HOME` and `CATALINA_BASE` when operating multiple instances.
+9. Verify effective JVM flags, system properties, and file paths on the **actual service process**.
+10. Set up least-privilege service identities, log/diagnostic paths, TLS secrets, and restart policies.
+11. Isolate common errors such as 1067/1053, JVM mismatches, port collisions, and missing permissions.
+12. Conduct staging tests, safe changes, rollbacks, and post-reboot verification.
 
-## 2. Hai cách chạy Tomcat trên Windows
+## 2. Two Ways of Running Tomcat on Windows
 
-| Tiêu chí | Command-line Tomcat | Tomcat Windows Service |
+| Criterion | Command-line Tomcat | Tomcat Windows Service |
 |---|---|---|
-| Cách start thường gặp | `catalina.bat run`, `startup.bat` | SCM, Services MMC, `Start-Service` |
-| Tiến trình quản lý | Terminal/shell/script | SCM và service wrapper |
-| JVM options | Thường từ `setenv.bat`/`JAVA_OPTS`/`CATALINA_OPTS` qua scripts | Procrun service configuration, đã lưu lúc cài/cập nhật |
-| Java runtime | Do script và env tại lúc khởi động chọn | JVM path/Java Home/auto-detection do wrapper cấu hình |
-| Tài khoản | User đang chạy terminal | Service logon account |
-| Working directory | Tùy vị trí script/terminal | Phụ thuộc service wrapper và cấu hình runtime |
-| Output | Console hoặc file theo script | Wrapper stdout/stderr, JULI, Windows events tùy thiết lập |
-| Auto-start khi boot | Cần scheduler/service manager riêng | SCM startup type/recovery |
-| Stop/shutdown | Script hoặc terminal signal | SCM truyền stop tới wrapper |
-| Vận hành lâu dài | Phù hợp debug/lab | Phù hợp tích hợp vòng đời Windows Server |
+| Common launch method | `catalina.bat run`, `startup.bat` | SCM, Services MMC, `Start-Service` |
+| Managing process | Terminal/shell/script | SCM and service wrapper |
+| JVM options | Usually from `setenv.bat`/`JAVA_OPTS`/`CATALINA_OPTS` via scripts | Procrun service configuration saved at install/update |
+| Java runtime | Selected by scripts and env at launch | JVM path/Java Home/auto-detection configured in wrapper |
+| Account | User running the terminal | Service logon account |
+| Working directory | Depends on script/terminal location | Depends on service wrapper and runtime config |
+| Output | Console or file per script | Wrapper stdout/stderr, JULI, Windows events per settings |
+| Auto-start on boot | Needs external scheduler/service manager | SCM startup type/recovery |
+| Stop/shutdown | Script or terminal signal | SCM passes stop to wrapper |
+| Long-term operation | Suitable for debug/lab | Suitable for Windows Server lifecycle integration |
 
-**Cùng một thư mục Tomcat không đồng nghĩa cùng cách khởi động.** Trước khi sửa tham số, phải xác định instance đang phục vụ HTTP được tạo bởi terminal hay bởi service. Nếu chạy cả hai cùng dùng một Connector port, thường gặp lỗi bind conflict.
+**Having the same Tomcat directory does not mean the same launch mode.** Before editing parameters, identify whether the instance serving HTTP was started by a terminal or by a service. Running both on the same Connector port usually causes a bind conflict.
 
-## 3. Sơ đồ chuỗi khởi động của Windows Service
+## 3. Startup Chain Diagram of a Windows Service
 
 ```mermaid
 flowchart TD
     A[Windows Service Control Manager] --> B[Service executable: Procrun]
     B --> C[Service parameters + account + environment]
-    C --> D[JVM / jvm.dll hoặc Java start mode theo wrapper]
+    C --> D[JVM / jvm.dll or Java start mode per wrapper]
     D --> E[Tomcat Bootstrap]
     E --> F[Server - Service - Connector - Engine - Host]
     F --> G[Web applications / Servlet / Filter]
@@ -57,55 +57,55 @@ flowchart TD
     E --> J[JULI / application logs]
 ```
 
-Luồng khởi động điển hình:
+Typical startup flow:
 
-1. SCM chạy binary service đã đăng ký bằng một security identity.
-2. Procrun đọc cấu hình service tương ứng, xác định Java runtime, mode và tham số.
-3. Wrapper khởi tạo JVM hoặc tiến trình Java theo start mode.
-4. Tomcat Bootstrap xác định `catalina.home`/`catalina.base`, cấu hình server và logging.
-5. Tomcat start Connector, Context, listeners và ứng dụng.
-6. Node chỉ nên được đưa vào load balancer khi endpoint readiness/health thực sự đạt.
-7. Khi stop, SCM yêu cầu service dừng; wrapper chuyển lệnh vào cơ chế stop đã cấu hình.
+1. SCM runs the registered service binary under a security identity.
+2. Procrun reads the corresponding service configuration, determining Java runtime, mode, and parameters.
+3. The wrapper initializes the JVM or Java process according to the start mode.
+4. Tomcat Bootstrap resolves `catalina.home`/`catalina.base`, server configs, and logging.
+5. Tomcat starts Connectors, Contexts, listeners, and applications.
+6. The node should enter the load balancer only when its readiness/health endpoint genuinely passes.
+7. On stop, SCM tells the service to stop; the wrapper forwards the command to the configured stop mechanism.
 
-Các bước chính xác phụ thuộc Tomcat package, Procrun release và `StartMode/StopMode`. Không giả định mọi service đều có process tên `java.exe`; với một số mode, JVM được nạp trực tiếp vào executable service.
+Exact steps depend on the Tomcat package, Procrun release, and `StartMode/StopMode`. Do not assume every service has a process named `java.exe`; in some modes, the JVM is loaded directly into the service executable.
 
-## 4. Windows SCM quản lý những gì?
+## 4. What Does Windows SCM Manage?
 
-SCM quản lý **đăng ký và trạng thái Windows Service**, như:
+SCM manages **Windows Service registration and state**, including:
 
-- Service name và display name.
-- Binary path và account được dùng khi khởi động.
+- Service name and display name.
+- Binary path and account used on startup.
 - Startup type: Automatic, Automatic (Delayed Start), Manual, Disabled.
 - Service dependencies.
-- Running/Stopped/Pending và PID theo khả năng OS/provider.
-- Recovery action khi service failure.
-- Quyền start, stop, update service configuration.
+- Running/Stopped/Pending status and PID per OS/provider capability.
+- Recovery actions on service failure.
+- Permissions to start, stop, and update service configuration.
 
-SCM **không tự hiểu** Java heap, classloader, WAR, JDBC pool hoặc Tomcat Connector. Những phần đó thuộc Procrun/JVM/Tomcat. Khi một Tomcat service báo **Running**, nó chỉ nói rằng SCM nhìn thấy service đang chạy, **không chứng minh Servlet app đã ready** hoặc mọi URL đều trả HTTP 200.
+SCM **does not understand** Java heap, classloaders, WARs, JDBC pools, or Tomcat Connectors. Those belong to Procrun/JVM/Tomcat. When a Tomcat service reports **Running**, it only means SCM sees the service running; **it does not prove Servlet apps are ready** or all URLs return HTTP 200.
 
-Một HA proxy nên dùng health/readiness riêng thay vì chỉ dựa vào service state.
+An HA proxy should use dedicated health/readiness checks rather than relying solely on service state.
 
-## 5. Phân biệt service name và display name
+## 5. Distinguishing Service Name and Display Name
 
-Trong Windows có hai tên thường dễ nhầm:
+Windows has two names that are easily confused:
 
-| Thuộc tính | Ý nghĩa | Ví dụ |
+| Attribute | Meaning | Example |
 |---|---|---|
-| **Service name** | Định danh nội bộ cho `sc.exe`, PowerShell và Procrun | `OrdersTomcat` |
-| **Display name** | Nhãn thân thiện trong Services MMC | `Apache Tomcat - Orders` |
-| Executable name | Tên file wrapper trên disk | `tomcat10.exe` |
-| Instance directories | `CATALINA_BASE` và thư mục config/logs | `C:\TomcatInstances\orders` |
+| **Service name** | Internal identifier for `sc.exe`, PowerShell, and Procrun | `OrdersTomcat` |
+| **Display name** | Friendly label in Services MMC | `Apache Tomcat - Orders` |
+| Executable name | Wrapper filename on disk | `tomcat10.exe` |
+| Instance directories | `CATALINA_BASE` and config/logs directories | `C:\TomcatInstances\orders` |
 
-Các lệnh `Start-Service`, `sc.exe qc` và `tomcat10w.exe //ES//...` cần **service name thực tế**, không tùy tiện thay bằng display name hoặc tên file binary.
+Commands like `Start-Service`, `sc.exe qc`, and `tomcat10w.exe //ES//...` require the **actual service name**, never arbitrarily substituted with the display name or binary filename.
 
-Kiểm tra trong Services MMC hoặc bằng PowerShell thay vì đoán service có tên mặc định là `Tomcat10`.
+Check in Services MMC or via PowerShell rather than guessing the service has the default name `Tomcat10`.
 
-## 6. Xem service và binary path bằng PowerShell
+## 6. Inspecting Services and Binary Paths with PowerShell
 
-Mở PowerShell trong môi trường có quyền đọc service configuration:
+Open PowerShell in an environment with permission to read service configurations:
 
 ```powershell
-# Thay OrdersTomcat bằng Service name thực tế.
+# Replace OrdersTomcat with the actual Service name.
 Get-Service -Name 'OrdersTomcat' |
     Select-Object Name, DisplayName, Status, StartType
 
@@ -114,220 +114,220 @@ Get-CimInstance Win32_Service -Filter "Name='OrdersTomcat'" |
                   StartName, PathName, ProcessId
 ```
 
-Thông tin cần ghi:
+Information to note:
 
-- `StartName`: tài khoản chạy service.
-- `PathName`: executable và arguments được SCM dùng.
-- `ProcessId`: PID hiện tại nếu service đang chạy.
-- `StartMode`: tự động hay manual.
-- `State`: trạng thái OS-level.
+- `StartName`: account running the service.
+- `PathName`: executable and arguments used by SCM.
+- `ProcessId`: current PID if the service is running.
+- `StartMode`: automatic or manual.
+- `State`: OS-level status.
 
-Có thể dùng:
+You can also use:
 
 ```powershell
 sc.exe qc OrdersTomcat
 sc.exe queryex OrdersTomcat
 ```
 
-**PowerShell có alias `sc` ở một số môi trường**; gọi rõ `sc.exe` để tránh nhập nhằng. Không paste output `PathName` hoặc registry settings công khai nếu có credential/path nhạy cảm.
+**PowerShell aliases `sc` in some environments**; explicitly invoke `sc.exe` to avoid ambiguity. Never paste `PathName` or registry settings publicly if they contain credentials or sensitive paths.
 
-## 7. Apache Commons Daemon Procrun là gì?
+## 7. What Is Apache Commons Daemon Procrun?
 
-**Procrun** là service wrapper thuộc Apache Commons Daemon, thường được Tomcat Windows distribution dùng để kết nối Java application lifecycle với Windows Service API. Với Tomcat 10.x, gói phân phối có thể đi kèm các file như:
+**Procrun** is a service wrapper from Apache Commons Daemon, typically used by Tomcat Windows distributions to bridge Java application lifecycles with the Windows Service API. For Tomcat 10.x, distributions may include files such as:
 
 - `tomcat10.exe`: wrapper/service executable.
-- `tomcat10w.exe`: công cụ giao diện quản lý cấu hình service.
-- `service.bat`: script hỗ trợ install/remove và thiết lập thông số khi dùng Windows zip distribution tương ứng.
+- `tomcat10w.exe`: GUI tool for managing service configuration.
+- `service.bat`: helper script to install/remove and configure parameters when using the corresponding Windows zip distribution.
 
-Tên file tùy major Tomcat/packaging. Các gói installer hoặc bản phân phối do vendor tùy biến có thể dùng service executable/GUI tên khác. Không giả định mọi executable JAR Spring Boot nhúng cũng chạy qua Procrun; nhiều ứng dụng Boot dùng NSSM, WinSW, Task Scheduler hoặc công cụ service riêng.
+Filenames vary by Tomcat major version/packaging. Installers or vendor-customized distributions may name the service executable/GUI differently. Do not assume embedded Spring Boot executable JARs also run via Procrun; many Boot apps use NSSM, WinSW, Task Scheduler, or custom service wrappers.
 
-Procrun lưu nhiều thiết lập riêng của service, vì vậy **cấu hình JVM của Windows service không nhất thiết được phản ánh trong `setenv.bat`**.
+Procrun stores many service-specific settings separately, so **JVM configs of a Windows service are not necessarily reflected in `setenv.bat`**.
 
-## 8. Một service có thể khởi động JVM theo các mode khác nhau
+## 8. A Service Can Start the JVM in Different Modes
 
-Các mode Procrun liên quan thường gặp gồm:
+Common relevant Procrun modes include:
 
-| Khái niệm | Mô tả |
+| Concept | Description |
 |---|---|
-| `StartMode=jvm` | Wrapper nạp JVM qua `jvm.dll` để gọi Java class theo cấu hình |
-| `StartMode=Java` | Wrapper khởi động Java executable theo cách hỗ trợ của mode đó |
-| `StartMode=exe` | Chạy một executable theo cấu hình wrapper |
-| `StopMode` | Quy định cách gọi logic dừng; thường tương ứng start mode |
-| `StartClass`/`StopClass` | Entry points được gọi cho lifecycle trong các mode Java/JVM |
-| `StartParams`/`StopParams` | Arguments gửi tới entry points |
+| `StartMode=jvm` | Wrapper loads the JVM via `jvm.dll` to invoke a configured Java class |
+| `StartMode=Java` | Wrapper launches the Java executable in the way supported by that mode |
+| `StartMode=exe` | Runs an executable per wrapper configuration |
+| `StopMode` | Defines how stop logic is invoked; usually matches start mode |
+| `StartClass`/`StopClass` | Entry points invoked for lifecycle in Java/JVM modes |
+| `StartParams`/`StopParams` | Arguments passed to entry points |
 
-Không tự thay mode đang dùng trên production mà chưa hiểu packaging và stop behavior. Với Tomcat service do `service.bat` cài, wrapper thường cấu hình Apache Catalina Bootstrap làm entry point theo contract của Tomcat version đó.
+Do not change a production service's active mode without understanding packaging and stop behavior. For Tomcat services installed by `service.bat`, the wrapper normally sets Apache Catalina Bootstrap as the entry point per that Tomcat version's contract.
 
-Nếu đổi từ `jvm` sang `Java` chỉ để “dễ thấy java.exe”, bạn có thể thay process layout, classpath và stop semantics, khiến service restart hoặc SCM recovery không hoạt động như trước.
+Switching from `jvm` to `Java` merely to "see `java.exe` easily" can alter process layout, classpath, and stop semantics, breaking service restarts or SCM recovery.
 
-## 9. Khi nào dùng `service.bat`?
+## 9. When to Use `service.bat`?
 
-Các bản Tomcat Windows zip distribution phù hợp thường cung cấp `service.bat` để cài hoặc gỡ service. Thao tác được thực hiện từ thư mục `bin` của **đúng Tomcat installation**:
+Matching Tomcat Windows zip distributions typically provide `service.bat` to install or remove services. Operations are run from the `bin` folder of the **exact Tomcat installation**:
 
 ```bat
-REM Chỉ ví dụ trên lab/VM được phép, không chạy vào service production.
+REM Lab/authorized VM example only; do not run against a production service.
 cd /d C:\Apps\Tomcat10\bin
 
 service.bat install OrdersTomcat
 
-REM Gỡ service LAB khi đã stop và xác nhận đúng service name:
+REM Remove a LAB service once stopped and exact service name is verified:
 REM service.bat remove OrdersTomcat
 ```
 
-Yêu cầu:
+Requirements:
 
-1. Có Windows administrative rights khi cài service nếu policy/OS yêu cầu.
-2. Tomcat package có đúng `service.bat` và wrapper binaries.
-3. Java runtime/version tương thích với Tomcat version.
-4. `CATALINA_HOME`/`CATALINA_BASE` và instance directories đã xác định.
-5. Service name chưa bị một application khác sử dụng.
-6. Hiểu chính sách service account và đường dẫn runtime, logs, temp.
+1. Windows administrative rights when installing a service if required by policy/OS.
+2. Tomcat package contains valid `service.bat` and wrapper binaries.
+3. Java runtime/version compatible with the Tomcat version.
+4. `CATALINA_HOME`/`CATALINA_BASE` and instance directories defined.
+5. Service name not already used by another application.
+6. Understanding of service account policies and runtime, logs, and temp paths.
 
-**Đừng gọi `service.bat install` trên production đang có cùng service name để “áp lại config”**; thao tác reinstall có thể ghi đè các tùy chỉnh owner/account/startup properties. Khi muốn điều chỉnh JVM flags của một service đang tồn tại, dùng GUI hoặc cơ chế update Procrun đã được kiểm chứng.
+**Do not run `service.bat install` on production with an existing service name to "re-apply config"**; reinstalling can overwrite custom owner/account/startup properties. To adjust JVM flags of an existing service, use the GUI or a verified Procrun update mechanism.
 
-## 10. Công cụ cấu hình `tomcat10w.exe`
+## 10. Configuration Tool `tomcat10w.exe`
 
-Với Windows service dùng Procrun của Tomcat 10.x, có thể mở editor GUI từ thư mục cài đặt:
+For a Tomcat 10.x Windows service using Procrun, open the GUI editor from the installation directory:
 
 ```bat
 cd /d C:\Apps\Tomcat10\bin
 tomcat10w.exe //ES//OrdersTomcat
 ```
 
-`//ES//` thường được dùng để **edit service configuration**. Tên service phải đúng. Khi mở GUI, những nhóm tab thông dụng có thể gồm:
+`//ES//` is commonly used to **edit service configuration**. The service name must match accurately. When the GUI opens, typical tab groups include:
 
-- General: thông tin service.
-- Log On: service account và quyền đăng nhập.
-- Logging: wrapper log, stdout/stderr.
+- General: service information.
+- Log On: service account and logon rights.
+- Logging: wrapper logs, stdout/stderr.
 - Java: JVM path, Java options, Initial/Maximum memory pool, thread stack.
 - Startup: startup mode/class/parameters.
 - Shutdown: stop mode/class/parameters.
 
-Tab/nhãn có thể khác theo Procrun/Tomcat version. Thay đổi các thiết lập trong GUI thường được lưu để **lần khởi động tiếp theo** sử dụng. Không coi bấm **Apply** là bằng chứng một JVM đang chạy đã thay đổi `-Xmx` hoặc `jvm.dll` ngay lập tức.
+Tabs/labels may differ by Procrun/Tomcat version. Changes in the GUI are typically saved for the **next startup**. Do not treat clicking **Apply** as proof that a running JVM immediately changed `-Xmx` or `jvm.dll`.
 
-## 11. Các công cụ dòng lệnh Procrun liên quan
+## 11. Related Procrun Command-Line Tools
 
-Một số command-line mode thường thấy:
+Common command-line modes:
 
-| Lệnh/nhóm mode | Mục đích khái niệm |
+| Command/mode group | Conceptual purpose |
 |---|---|
-| `//IS//ServiceName` | Install một service |
-| `//US//ServiceName` | Update service đã cài |
-| `//DS//ServiceName` | Delete service |
-| `//ES//ServiceName` | Edit qua GUI wrapper tương ứng |
-| `//PS//ServiceName` | In cấu hình service |
-| `//TS//ServiceName` | Chạy ở console/test mode theo wrapper |
-| `//SS//ServiceName` | Yêu cầu dừng service theo command wrapper |
+| `//IS//ServiceName` | Install a service |
+| `//US//ServiceName` | Update an installed service |
+| `//DS//ServiceName` | Delete a service |
+| `//ES//ServiceName` | Edit via corresponding wrapper GUI |
+| `//PS//ServiceName` | Print service configuration |
+| `//TS//ServiceName` | Run in console/test mode via wrapper |
+| `//SS//ServiceName` | Request service stop via wrapper command |
 
-Cú pháp chi tiết và hỗ trợ switch phải kiểm tra theo bản Procrun đang dùng. Ví dụ quan sát cấu hình (nếu wrapper release hỗ trợ):
+Exact syntax and supported switches must be verified against the Procrun version in use. Example of inspecting config (if supported by the wrapper release):
 
 ```bat
 cd /d C:\Apps\Tomcat10\bin
 tomcat10.exe //PS//OrdersTomcat
 ```
 
-**Cảnh báo bảo mật:** output cấu hình wrapper có thể chứa JVM system properties và secret-bearing options. Không đính kèm nguyên văn vào ticket công khai hoặc logs CI. Cũng không dùng `//TS` trên production đang chạy vì có thể tạo một Tomcat khác cạnh tranh port/resources.
+**Security warning:** wrapper configuration output can contain JVM system properties and secret-bearing options. Never attach verbatim output to public tickets or CI logs. Also never run `//TS` on a live production box because it can spawn a competing Tomcat contending for ports/resources.
 
-## 12. `JAVA_HOME`, `JRE_HOME` và `jvm.dll`
+## 12. `JAVA_HOME`, `JRE_HOME`, and `jvm.dll`
 
-Ba khái niệm này liên quan nhưng không giống nhau:
+These three concepts are related but distinct:
 
-- `JAVA_HOME`: đường dẫn Java installation được scripts hoặc công cụ sử dụng.
-- `JRE_HOME`: biến từng được dùng phổ biến cho Java runtime trong các script/distribution.
-- `jvm.dll`: thư viện VM native mà Procrun có thể nạp khi dùng `jvm` mode.
+- `JAVA_HOME`: Java installation path used by scripts or tools.
+- `JRE_HOME`: variable historically used commonly for Java runtimes in scripts/distributions.
+- `jvm.dll`: native VM library that Procrun can load when using `jvm` mode.
 
-Trong service editor, mục **Java Virtual Machine** có thể được đặt thành đường dẫn tuyệt đối tới `jvm.dll` hoặc cơ chế auto-detection được wrapper hỗ trợ. **Đổi `JAVA_HOME` ở terminal tương tác không đảm bảo đổi JVM của Windows service đã cài**.
+In the service editor, **Java Virtual Machine** can be set to an absolute path to `jvm.dll` or an auto-detection mode supported by the wrapper. **Changing `JAVA_HOME` in an interactive terminal does not guarantee changing an installed Windows service's JVM**.
 
-Ví dụ một vị trí `jvm.dll` ở JDK Windows x64 có thể tương tự:
+Example `jvm.dll` location on Windows x64 JDK:
 
 ```text
 C:\Program Files\Java\jdk-17\bin\server\jvm.dll
 ```
 
-Tên thư mục không phải chuẩn cố định và ví dụ không chứng minh JDK 17 đang cài ở máy của bạn. Chọn runtime dựa trên **Java baseline và compatibility của Tomcat release**. Đừng ghép wrapper 32-bit với JVM DLL 64-bit.
+Directory names are not fixed standards, and this example does not prove JDK 17 is installed on your machine. Select the runtime based on the **Tomcat release's Java baseline and compatibility**. Never pair a 32-bit wrapper with a 64-bit JVM DLL.
 
-## 13. Phân biệt Java “trong terminal” với Java “trong service”
+## 13. Distinguishing Java "in Terminal" from Java "in Service"
 
 ```powershell
-# Chỉ phản ánh environment của PowerShell hiện tại:
+# Reflects only the current PowerShell environment:
 java -version
 $env:JAVA_HOME
 
-# Phản ánh service đang được SCM quản lý:
+# Reflects the service managed by SCM:
 Get-CimInstance Win32_Service -Filter "Name='OrdersTomcat'" |
     Select-Object Name, StartName, PathName, ProcessId
 ```
 
-Khi `java -version` trả Java 21 nhưng Tomcat service dùng một `jvm.dll` từ JDK 17, **không có mâu thuẫn**: hai cơ chế khởi động có thể chọn Java khác nhau.
+When `java -version` returns Java 21 while the Tomcat service uses a `jvm.dll` from JDK 17, **there is no contradiction**: two launch mechanisms can pick different Java installations.
 
-Muốn xác định JVM **thực tế**, dùng tổ hợp bằng chứng:
+To determine the **actual** JVM, combine evidence from:
 
 1. Java tab/service configuration.
-2. Logs startup của Tomcat/Procrun nếu có thông tin runtime.
-3. JMX RuntimeMXBean/VM info khi có quyền.
-4. JDK tools gắn vào đúng PID nếu attach được.
-5. Compatibility/memory metrics từ JVM thực đang nhận request.
+2. Tomcat/Procrun startup logs if runtime info is logged.
+3. JMX `RuntimeMXBean`/VM info when permitted.
+4. JDK tools attached to the right PID if attachable.
+5. Compatibility/memory metrics from the live JVM serving requests.
 
-Không thay đổi OS-wide `PATH` chỉ để đoán rằng mọi service sẽ tự chuyển sang JDK mới.
+Do not change system-wide `PATH` just to guess that every service will automatically switch to a new JDK.
 
-## 14. `JAVA_OPTS` và `CATALINA_OPTS` có được Windows service dùng không?
+## 14. Do Windows Services Use `JAVA_OPTS` and `CATALINA_OPTS`?
 
-Khi Tomcat được start qua `catalina.bat`, scripts thường xử lý:
+When Tomcat starts via `catalina.bat`, scripts normally process:
 
-- `JAVA_OPTS`: nhóm JVM options có thể dùng cho nhiều thao tác script.
-- `CATALINA_OPTS`: các option hướng tới lúc start/run Tomcat theo script convention.
-- `setenv.bat`: nơi scripts có thể đọc custom environment options nếu có.
+- `JAVA_OPTS`: JVM options used across multiple script actions.
+- `CATALINA_OPTS`: options targeted at starting/running Tomcat per script convention.
+- `setenv.bat`: location where scripts can read custom environment options if present.
 
-**Procrun Windows service thường không chạy `catalina.bat` để khởi động**, nên việc sửa `setenv.bat` hay `CATALINA_OPTS` **không tự áp dụng** cho service đã cài.
+**Procrun Windows services usually do not run `catalina.bat` to start**, so editing `setenv.bat` or `CATALINA_OPTS` **does not automatically apply** to an installed service.
 
-Ví dụ anti-pattern:
+Anti-pattern example:
 
 ```bat
-REM Sửa file này rồi restart Services MMC chưa chắc đổi service JVM:
+REM Editing this file and restarting Services MMC won't necessarily change the service JVM:
 set "CATALINA_OPTS=-Xms512m -Xmx2048m"
 ```
 
-Giải pháp là kiểm tra Java tab hoặc Procrun update mechanism và **xác minh effective JVM flags sau khi restart service**. Một số installation scripts có thể dùng environment variables ở thời điểm **install/update** để tạo cấu hình wrapper; điều đó không có nghĩa scripts sẽ được chạy lại vào mỗi lần SCM start.
+The solution is to check the Java tab or Procrun update mechanism and **verify effective JVM flags after restarting the service**. Some installation scripts may read environment variables at **install/update** time to build wrapper configs; that does not mean the scripts run again on every SCM start.
 
-## 15. Service account có environment riêng
+## 15. Service Accounts Have Their Own Environment
 
-Một Windows service có thể chạy dưới:
+A Windows service can run under:
 
 - `LocalSystem`.
 - `NetworkService`.
 - `LocalService`.
-- Một local user/service account được cấp quyền hạn chế.
-- Một domain account hoặc managed service account theo policy tổ chức.
+- A restricted local user/service account.
+- A domain account or managed service account per organizational policy.
 
-Mỗi identity có quyền khác nhau với:
+Each identity has different rights regarding:
 
-- File system: `conf`, `logs`, `temp`, webapps, certificates, diagnostics.
-- Network shares và SMB authentication.
+- File system: `conf`, `logs`, `temp`, `webapps`, certificates, diagnostics.
+- Network shares and SMB authentication.
 - Registry/Windows certificate store.
-- Database integrated authentication hoặc domain resources.
-- Environment variables cấp ở machine/user/service scope.
-- Private keys, truststores và secret provider.
+- Database integrated authentication or domain resources.
+- Environment variables scoped to machine/user/service.
+- Private keys, truststores, and secret providers.
 
-**Environment/working directory của user đang đăng nhập không nên được coi là environment của service.** Đặc biệt, các mapped drive như `Z:\` thường là tài nguyên của interactive logon session và có thể **không tồn tại** cho service account.
+**The logged-in user's environment/working directory must not be assumed to match the service's environment.** In particular, mapped drives like `Z:\` usually belong to an interactive logon session and may **not exist** for a service account.
 
-## 16. `CATALINA_HOME` và `CATALINA_BASE` khi chạy service
+## 16. `CATALINA_HOME` and `CATALINA_BASE` When Running as a Service
 
-Tomcat phân biệt:
+Tomcat distinguishes:
 
-| Giá trị | Vai trò | Ví dụ minh họa |
+| Value | Role | Illustrative example |
 |---|---|---|
-| `CATALINA_HOME` | Thư mục binaries/libraries chung của Tomcat installation | `C:\Apps\Tomcat10` |
-| `CATALINA_BASE` | Thư mục instance-specific config/logs/temp/webapps/work | `C:\TomcatInstances\orders` |
-| `catalina.home` | Java system property tương ứng với home | Thường do launcher/wrapper thiết lập |
-| `catalina.base` | Java system property tương ứng với base | Thường do launcher/wrapper thiết lập |
+| `CATALINA_HOME` | Shared binaries/libraries directory of Tomcat installation | `C:\Apps\Tomcat10` |
+| `CATALINA_BASE` | Instance-specific config/logs/temp/webapps/work directory | `C:\TomcatInstances\orders` |
+| `catalina.home` | Corresponding Java system property for home | Usually set by launcher/wrapper |
+| `catalina.base` | Corresponding Java system property for base | Usually set by launcher/wrapper |
 
-Hai instances có thể **dùng chung một installation home** nhưng nên có base directories, service names, ports và permissions riêng.
+Two instances can **share one installation home** but should have separate base directories, service names, ports, and permissions.
 
-Không tạo hai services với **cùng `CATALINA_BASE`** rồi để cả hai ghi cùng `logs`, `work` và temp trong lúc chạy, nếu kiến trúc không được thiết kế/chứng minh an toàn. Các Context, Connector, JMX ObjectName và classloader/resource paths cũng có thể đụng nhau.
+Do not create two services with the **same `CATALINA_BASE`** writing to shared `logs`, `work`, and `temp` simultaneously unless the architecture is specifically designed and proven safe. Contexts, Connectors, JMX ObjectNames, and classloader/resource paths can also collide.
 
-Khi sửa `CATALINA_BASE`, cần kiểm tra classpath, logging config, temp dir, `conf/server.xml` và thư mục deploy thực. Một service không tự đọc configuration của folder bạn đang mở trong Explorer.
+When editing `CATALINA_BASE`, verify classpath, logging config, temp dir, `conf/server.xml`, and actual deploy directory. A service does not automatically read configs from whichever folder you currently have open in Explorer.
 
-## 17. Mô hình multi-instance trên một Windows host
+## 17. Multi-Instance Model on One Windows Host
 
 ```mermaid
 flowchart TB
@@ -335,70 +335,70 @@ flowchart TB
     SCM --> S2[Service: CatalogTomcat]
     S1 --> J1[JVM 1 - Catalina Base A]
     S2 --> J2[JVM 2 - Catalina Base B]
-    J1 --> H[Shared Tomcat installation HOME nếu version tương thích]
+    J1 --> H[Shared Tomcat installation HOME if version compatible]
     J2 --> H
     J1 --> P1[Connector 8081 / logs A / work A]
     J2 --> P2[Connector 8082 / logs B / work B]
 ```
 
-Checklist riêng cho mỗi instance:
+Per-instance checklist:
 
 1. Unique service name/display name.
-2. Unique Connector port (và shutdown/JMX ports nếu bật).
+2. Unique Connector port (and shutdown/JMX ports if enabled).
 3. Unique `CATALINA_BASE`.
-4. Logs/temp/work path độc lập.
-5. JVM memory budget theo tổng số JVM và RAM vật lý.
-6. Service account/quyền file được kiểm tra.
-7. Log/metrics labels phân biệt service và PID.
-8. Database pool connections được tính tổng trên các instances.
+4. Independent `logs`/`temp`/`work` paths.
+5. JVM memory budget accounting for total JVMs and physical RAM.
+6. Verified service account/file permissions.
+7. Log/metrics labels distinguishing service and PID.
+8. Database pool connections summed across instances.
 
-Hai JVM trên cùng Windows host tăng mức cách ly tiến trình, **không loại bỏ failure domain host**.
+Two JVMs on one Windows host increase process isolation, **without removing the host failure domain**.
 
-## 18. Java tab: những trường dễ bị hiểu sai
+## 18. Java Tab: Fields Commonly Misunderstood
 
-Một trang Java configuration trong wrapper GUI thường có các trường ý nghĩa như sau:
+A Java configuration page in the wrapper GUI usually includes fields with the following meanings:
 
-| Trường/khái niệm | Vai trò |
+| Field/concept | Role |
 |---|---|
-| Java Virtual Machine | Đường dẫn tới `jvm.dll` hoặc chế độ auto tương ứng |
-| Java Classpath | JAR/classes phục vụ bootstrap khi wrapper dùng JVM mode |
-| Java Options | Các JVM flags/system properties truyền tới JVM |
-| Java 9 Options | Các options dành cho Java 9+ khi GUI/wrapper có hỗ trợ |
-| Initial memory pool | Heap ban đầu theo option wrapper |
-| Maximum memory pool | Heap maximum theo option wrapper |
-| Thread stack size | Kích thước Java thread stack theo wrapper/JVM semantics |
+| Java Virtual Machine | Path to `jvm.dll` or corresponding auto mode |
+| Java Classpath | JARs/classes for bootstrap when wrapper uses JVM mode |
+| Java Options | JVM flags/system properties passed to the JVM |
+| Java 9 Options | Options specifically for Java 9+ when supported by GUI/wrapper |
+| Initial memory pool | Initial heap per wrapper option |
+| Maximum memory pool | Maximum heap per wrapper option |
+| Thread stack size | Java thread stack size per wrapper/JVM semantics |
 
-Các trường thường tương ứng với nhóm option như `--Jvm`, `--Classpath`, `--JvmOptions`, `--JvmOptions9`, `--JvmMs`, `--JvmMx` và `--JvmSs`. **Không phải tất cả GUI phiên bản đều có cùng nhãn/đơn vị**; xác minh bản Procrun đi kèm và runtime effective flags trước khi tính toán.
+These fields typically map to options like `--Jvm`, `--Classpath`, `--JvmOptions`, `--JvmOptions9`, `--JvmMs`, `--JvmMx`, and `--JvmSs`. **Not every GUI version uses identical labels/units**; verify against the bundled Procrun version and effective runtime flags before calculating budgets.
 
-## 19. `--JvmMs`, `--JvmMx` và `--JvmSs`
+## 19. `--JvmMs`, `--JvmMx`, and `--JvmSs`
 
-Các tham số Procrun phổ biến:
+Common Procrun parameters:
 
-- `--JvmMs`: heap ban đầu, thường nhập theo **MB** trong wrapper.
-- `--JvmMx`: heap tối đa, thường nhập theo **MB**.
-- `--JvmSs`: thread stack size, đơn vị do wrapper version quy định (nhiều triển khai dùng KB).
-- `--JvmOptions`: danh sách JVM options.
-- `--JvmOptions9`: options áp cho Java 9+ theo khả năng wrapper.
+- `--JvmMs`: initial heap, typically entered in **MB** in the wrapper.
+- `--JvmMx`: maximum heap, typically entered in **MB**.
+- `--JvmSs`: thread stack size, units defined by wrapper version (many implementations use KB).
+- `--JvmOptions`: list of JVM options.
+- `--JvmOptions9`: options applied to Java 9+ as supported by the wrapper.
 
-Đừng nhầm `--JvmMx=2048` với `-Xmx2048m` về **cú pháp**. Cùng hướng tới giới hạn heap, nhưng một cái là Procrun parameter lưu trong service, một cái là Java VM option. 
+Do not confuse `--JvmMx=2048` with `-Xmx2048m` in **syntax**. Both target the heap limit, but one is a Procrun parameter stored for the service while the other is a Java VM option.
 
-**Tránh cấu hình hai nguồn trái nhau**: ví dụ Java tab Maximum memory pool đặt 2.048 MB còn Java Options lại có `-Xmx4096m`. JVM có thể xử lý duplicate options theo thứ tự riêng hoặc wrapper có normalization; kết quả không nên bị đoán từ GUI. Chọn **một owner cho heap limit**, kiểm tra hiệu lực trên PID.
+**Avoid configuring two conflicting sources**: for instance, setting Maximum memory pool to 2,048 MB in the Java tab while also putting `-Xmx4096m` in Java Options. The JVM may resolve duplicate options by order or the wrapper may normalize them; never guess the outcome from the GUI. Pick **one owner for the heap limit** and verify it on the PID.
 
-## 20. Vì sao `-Xmx` không bằng giới hạn RAM của service?
+## 20. Why `-Xmx` Does Not Equal the Service's RAM Limit
 
-Một JVM Tomcat có nhiều vùng ngoài Java heap:
+A Tomcat JVM uses several areas outside the Java heap:
 
 - Metaspace/class metadata.
-- Direct/native buffers của NIO/TLS.
+- NIO/TLS direct/native buffers.
 - Platform thread stacks.
 - JIT Code Cache.
-- GC bookkeeping và JVM internal allocations.
-- JNI/native libraries, mapped files và file buffers.
-- Network socket/OS buffers và bộ nhớ liên quan.
+- GC bookkeeping and JVM internal allocations.
+- JNI/native libraries, mapped files, and file buffers.
+- Network socket/OS buffers and related memory.
 
-Ví dụ một Windows VM cấp 4 GiB RAM cho một workload Tomcat không nên mặc định dùng `-Xmx4g` rồi mong hệ thống còn đủ native memory/Windows services khác.
+For example, a Windows VM allocated 4 GiB of RAM for a Tomcat workload should not default to `-Xmx4g` expecting enough memory left for native memory and Windows services.
 
-Một ngân sách sơ bộ có thể là:
+A rough budget looks like:
 
 ```text
 Total process memory / headroom >=
@@ -410,26 +410,26 @@ Total process memory / headroom >=
   + safe margin for workload bursts
 ```
 
-Phải kiểm tra **process working set/private bytes, JVM memory pools và tổng bộ nhớ host**. Windows Working Set, Commit Size và JVM committed/used là các khái niệm khác nhau; không cộng mọi số từ dashboard như thể cùng loại tài nguyên.
+Monitor **process working set/private bytes, JVM memory pools, and total host memory**. Windows Working Set, Commit Size, and JVM committed/used are distinct concepts; do not sum every number from a dashboard as if they represent the same resource.
 
-## 21. Chọn JVM version và kiến trúc đúng với Tomcat
+## 21. Choosing the Right JVM Version and Architecture for Tomcat
 
-Trước khi đổi Java Virtual Machine path:
+Before changing the Java Virtual Machine path:
 
-1. Xác định Tomcat release đang cài, các requirement của Java baseline.
-2. Xác định wrapper binary là x64 hay x86, tương ứng JVM architecture.
-3. Chọn bản JDK/JRE runtime được tổ chức phê duyệt.
-4. Kiểm tra `jvm.dll` tồn tại và service account có quyền đọc.
-5. Kiểm tra các Java options/GC flags đã còn được hỗ trợ trong Java mới hay chưa.
-6. Kiểm tra JDBC drivers, TLS providers, JNDI, Servlet/Jakarta API compatibility.
-7. Kiểm thử startup/HTTP/HTTPS/stop trên staging với exact service wrapper.
-8. Có rollback JVM path và options trước khi chuyển production.
+1. Identify the installed Tomcat release and its Java baseline requirements.
+2. Identify whether the wrapper binary is x64 or x86, matching the JVM architecture.
+3. Choose an organization-approved JDK/JRE runtime.
+4. Verify `jvm.dll` exists and the service account has read permissions.
+5. Check whether existing Java options/GC flags are still supported in the new Java version.
+6. Check JDBC drivers, TLS providers, JNDI, and Servlet/Jakarta API compatibility.
+7. Test startup/HTTP/HTTPS/stop on staging using the exact service wrapper.
+8. Prepare a rollback JVM path and options before moving to production.
 
-Khi nâng từ Java 8 sang Java 17/21, một số option logging/GC đã đổi hoặc bị loại bỏ. **Một flag JVM không hợp lệ có thể làm service thất bại trước khi Tomcat ghi bất kỳ catalina log nào.**
+When upgrading from Java 8 to Java 17/21, some logging/GC options changed or were removed. **An invalid JVM flag can cause the service to fail before Tomcat writes any catalina log.**
 
-## 22. 32-bit wrapper và 64-bit JVM không tương thích
+## 22. Incompatible 32-bit Wrapper and 64-bit JVM
 
-Một lỗi khá điển hình sau nâng JDK:
+A classic error after a JDK upgrade:
 
 ```text
 Procrun service executable: 32-bit
@@ -437,21 +437,21 @@ JVM DLL selected:          64-bit
 Result: JVM cannot be loaded into the wrapper process
 ```
 
-Trong `jvm` mode, native DLL phải có kiến trúc phù hợp với process wrapper. Trường hợp này không phải lỗi Servlet hoặc cấu hình `server.xml`.
+In `jvm` mode, the native DLL must match the wrapper process architecture. This is not a Servlet bug or `server.xml` misconfiguration.
 
-Các bước:
+Steps:
 
-- Kiểm tra bản Windows wrapper thực tế.
-- Kiểm tra kiến trúc JDK/JVM DLL.
-- Xem Procrun wrapper stderr/log nếu load JVM thất bại.
-- Cài lại/thay wrapper bằng bản phù hợp qua quy trình triển khai.
-- Không “sửa” bằng cách copy `jvm.dll` từ máy khác vào thư mục tùy ý.
+- Check the actual Windows wrapper build.
+- Check the JDK/JVM DLL architecture.
+- Inspect Procrun wrapper stderr/logs if loading the JVM fails.
+- Reinstall/replace the wrapper with the matching build via your deployment process.
+- Never "fix" it by copying `jvm.dll` from another machine into random folders.
 
-Nếu dùng Java executable mode, ràng buộc child process khác nhưng vẫn phải đảm bảo JDK version, executable path và classpath.
+If using Java executable mode, child process constraints differ, though JDK version, executable path, and classpath must still be valid.
 
-## 23. Java Options thường gặp trong Tomcat service
+## 23. Common Java Options in a Tomcat Service
 
-Những system properties tiêu biểu (phải kiểm tra với installation thực):
+Typical system properties (verify against actual installation):
 
 ```text
 -Dcatalina.home=C:\Apps\Tomcat10
@@ -462,26 +462,26 @@ Những system properties tiêu biểu (phải kiểm tra với installation th�
 -Duser.timezone=UTC
 ```
 
-Giải thích:
+Explanation:
 
-| Property | Tác dụng |
+| Property | Effect |
 |---|---|
-| `catalina.home` | Chỉ đường đến Tomcat libraries/binaries |
-| `catalina.base` | Xác định config/webapps/work/logs cho instance |
-| `java.io.tmpdir` | Vị trí tệp tạm Java, liên quan upload/multipart/JVM tools |
-| `java.util.logging.config.file` | Cấu hình JULI/JUL logging theo runtime |
-| `java.util.logging.manager` | Chỉ định Tomcat JULI LogManager khi setup phù hợp |
-| `user.timezone` | JVM timezone default, có thể ảnh hưởng date/time logic |
-| `javax.net.ssl.trustStore` | JVM truststore cho một số TLS clients |
-| `javax.net.ssl.trustStoreType` | Loại truststore tương ứng |
+| `catalina.home` | Points to Tomcat libraries/binaries |
+| `catalina.base` | Defines instance config/webapps/work/logs |
+| `java.io.tmpdir` | Java temporary file location, affecting uploads/multipart/JVM tools |
+| `java.util.logging.config.file` | JULI/JUL logging config at runtime |
+| `java.util.logging.manager` | Specifies Tomcat JULI LogManager when properly set up |
+| `user.timezone` | Default JVM timezone, affecting date/time logic |
+| `javax.net.ssl.trustStore` | JVM truststore for certain TLS clients |
+| `javax.net.ssl.trustStoreType` | Corresponding truststore type |
 
-Không ghi `-Djavax.net.ssl.trustStorePassword=...` chứa password thật vào ticket hoặc một CLI sample công khai. Nhiều Java system properties có thể được đọc qua runtime management APIs; coi chúng là dữ liệu nhạy cảm nếu chứa secrets.
+Never include `-Djavax.net.ssl.trustStorePassword=...` containing real passwords in tickets or public CLI samples. Many Java system properties can be read via runtime management APIs; treat them as sensitive data if they hold secrets.
 
-Với service do installer tạo, **đừng xóa nguyên danh sách Java Options hiện có rồi dán lại block ví dụ**: có thể vô tình bỏ `catalina.base` hoặc logging manager khiến startup hỏng.
+For installer-created services, **do not wipe out the existing Java Options list and paste an example block**: you might accidentally drop `catalina.base` or the logging manager and break startup.
 
-## 24. Đặt Java Options trong GUI khác chỉnh file shell
+## 24. Setting Java Options in the GUI vs. Editing Shell Files
 
-Với Procrun GUI, mục Java Options có thể là danh sách một dòng cho mỗi option, ví dụ:
+In the Procrun GUI, Java Options is typically a list with one option per line, e.g.:
 
 ```text
 -Duser.timezone=UTC
@@ -489,60 +489,60 @@ Với Procrun GUI, mục Java Options có thể là danh sách một dòng cho m
 -XX:HeapDumpPath=C:\TomcatInstances\orders\diagnostics
 ```
 
-Đây là các option **bổ sung** cho service cụ thể. Không mặc định thay toàn bộ options đang có.
+These are **additional** service-specific options. Do not blindly replace all existing options.
 
-Quy trình có thể kiểm soát:
+Controlled workflow:
 
-1. Mở đúng service name trong editor.
-2. Sao lưu/ghi nhận cấu hình hiệu lực trước thay đổi, có kiểm soát secrets.
-3. Đặt một nhóm options nhỏ và đúng syntax.
-4. Apply/save, ghi revision hoặc change ticket.
-5. Restart service trong maintenance window hoặc qua HA node drain.
-6. Đọc effective VM flags/JMX và kiểm tra app health.
-7. Rollback nếu Java exception, GC/latency hoặc resource pressure bất thường.
+1. Open the exact service name in the editor.
+2. Back up/record the effective configuration before changes, protecting secrets.
+3. Add a small, syntactically valid group of options.
+4. Apply/save, noting the revision or change ticket.
+5. Restart the service during a maintenance window or via HA node drain.
+6. Read effective VM flags/JMX and verify app health.
+7. Roll back if Java exceptions, GC/latency, or resource pressure degrade.
 
-**Chỉ đổi trên GUI không phải hot reconfiguration của JVM đang chạy.** Những flag như heap, GC hoặc Java home chủ yếu có hiệu lực khi process được tạo lại.
+**Changing the GUI alone does not hot-reconfigure a running JVM.** Flags such as heap, GC, or Java home generally take effect only when the process is recreated.
 
-## 25. JVM flags phụ thuộc JDK version
+## 25. JVM Flags Depend on JDK Version
 
-Một số nhóm ví dụ:
+Example groups:
 
-| Nhóm | Ví dụ | Ghi chú |
+| Group | Example | Notes |
 |---|---|---|
-| Heap | `-Xms512m`, `-Xmx2048m` | Tương tác với wrapper memory fields |
-| Stack | `-Xss1m` | Cần kiểm tra thread count/StackOverflowError |
-| Direct memory | `-XX:MaxDirectMemorySize=384m` | Không giới hạn mọi native allocation |
-| Heap dump | `-XX:+HeapDumpOnOutOfMemoryError` | Có thể tạo file lớn/nhạy cảm |
-| Heap dump path | `-XX:HeapDumpPath=...` | Thư mục phải writable và đủ dung lượng |
-| GC logging JDK 9+ | `-Xlog:gc*:file=...` | Syntax unified logging, không dùng nguyên xi cho Java 8 |
-| JMX RMI | `-Dcom.sun.management.jmxremote...` | Cần xác thực/TLS/ACL nếu remote |
-| System properties | `-Duser.timezone=UTC` | Ảnh hưởng runtime application |
+| Heap | `-Xms512m`, `-Xmx2048m` | Interacts with wrapper memory fields |
+| Stack | `-Xss1m` | Check thread counts/`StackOverflowError` |
+| Direct memory | `-XX:MaxDirectMemorySize=384m` | Does not cap all native allocations |
+| Heap dump | `-XX:+HeapDumpOnOutOfMemoryError` | May create large/sensitive files |
+| Heap dump path | `-XX:HeapDumpPath=...` | Folder must be writable with sufficient space |
+| JDK 9+ GC logging | `-Xlog:gc*:file=...` | Unified logging syntax; not usable verbatim on Java 8 |
+| JMX RMI | `-Dcom.sun.management.jmxremote...` | Requires auth/TLS/ACL if remote |
+| System properties | `-Duser.timezone=UTC` | Affects runtime application |
 
-**Không ép một bộ GC flags lấy từ Java 8 vào Java 17 mà không test.** Các option như `-XX:+UseConcMarkSweepGC` đã không còn phù hợp trên các JDK mới. Một số flag có thể làm JVM exit ngay lúc start; dấu vết đầu tiên nằm ở wrapper stderr chứ chưa chắc ở Tomcat logs.
+**Do not force a set of Java 8 GC flags onto Java 17 without testing.** Options like `-XX:+UseConcMarkSweepGC` are no longer valid on modern JDKs. An unsupported flag can cause the JVM to exit immediately on start; the first trace appears in wrapper stderr rather than Tomcat logs.
 
-## 26. GC log trên Windows cần đường dẫn được phép ghi
+## 26. GC Logs on Windows Need a Writable Path
 
-Ví dụ Java 17+:
+Java 17+ example:
 
 ```text
 -Xlog:gc*:file=C:\TomcatInstances\orders\logs\gc.log:time,uptime,level,tags:filecount=5,filesize=20M
 ```
 
-Trước khi bật:
+Before enabling:
 
-1. Xác minh cú pháp `-Xlog` theo JDK version.
-2. Service account có quyền tạo/ghi file trong `logs`.
-3. Thư mục tồn tại lúc JVM khởi động, không chỉ khi một admin đăng nhập.
-4. GC logging có rotation, quota/retention và collector phù hợp.
-5. Agent theo dõi logs không đọc nhầm dữ liệu nhạy cảm.
-6. Disk/volume có đủ không gian trong traffic burst.
-7. Sau restart, file được tạo và có record GC như dự kiến.
+1. Verify `-Xlog` syntax against the JDK version.
+2. Confirm the service account has permission to create/write files in `logs`.
+3. Ensure the directory exists when the JVM starts, not just when an admin logs in.
+4. Configure GC logging with rotation, quota/retention, and a compatible collector.
+5. Ensure log-monitoring agents do not accidentally ingest sensitive data.
+6. Verify the disk/volume has enough space during traffic bursts.
+7. After restarting, confirm the file is created and contains GC records as expected.
 
-Nếu file path sai hoặc không writable, JVM có thể lỗi khi khởi động logging. Không nhầm một lỗi native `-Xlog` với `logging.properties`/JULI của Tomcat.
+If the path is invalid or unwritable, the JVM may fail initializing logging. Do not confuse a native `-Xlog` failure with Tomcat's `logging.properties`/JULI.
 
-## 27. Heap dump và thư mục diagnostics
+## 27. Heap Dumps and the Diagnostics Directory
 
-Ví dụ:
+Example:
 
 ```text
 -XX:+HeapDumpOnOutOfMemoryError
@@ -550,36 +550,36 @@ Ví dụ:
 -XX:ErrorFile=C:\TomcatInstances\orders\diagnostics\hs_err_pid%p.log
 ```
 
-**Không dùng các option này mà không có disk budget/ACL.**
+**Do not enable these options without a disk budget and ACLs.**
 
-- Heap dump có thể gần bằng live heap hoặc lớn hơn dự kiến theo công cụ/JVM.
-- Heap dump chứa request/session/user/token và những object Java nhạy cảm.
-- Fatal JVM log như `hs_err_pid...` không được đảm bảo xuất hiện với mọi `OutOfMemoryError`.
-- Windows service account cần quyền ghi folder.
-- Các tệp dump có thể ảnh hưởng disk dùng chung, antivirus scan hoặc backup retention.
+- Heap dumps can approach live heap size or grow larger depending on tools/JVM.
+- Heap dumps contain requests, sessions, users, tokens, and sensitive Java objects.
+- Fatal JVM logs like `hs_err_pid...` are not guaranteed on every `OutOfMemoryError`.
+- The Windows service account needs write permissions on the folder.
+- Dump files can impact shared disks, antivirus scans, or backup retention.
 
-Cần lựa chọn storage có quota, quyền truy cập hạn chế và quy trình xóa sau phân tích. Heap dump chỉ giúp điều tra **heap objects**, không bao quát toàn bộ direct/native memory của Tomcat/JVM.
+Choose storage with quotas, restricted read access, and a post-analysis deletion workflow. Heap dumps only help investigate **heap objects**, not all direct/native memory of Tomcat/JVM.
 
-## 28. Mục Logging trong Procrun và JULI là hai tầng khác nhau
+## 28. Logging in Procrun vs. JULI Are Two Different Layers
 
-Tomcat service có thể sinh nhiều nguồn log:
+A Tomcat service can produce several log sources:
 
-| Nguồn | Nội dung điển hình |
+| Source | Typical content |
 |---|---|
-| **Windows SCM/Event Viewer** | Service start/stop/failure, một số event của wrapper/OS |
+| **Windows SCM/Event Viewer** | Service start/stop/failure, wrapper/OS events |
 | **Procrun wrapper log** | JVM load, wrapper start/stop, service initialization errors |
-| **Procrun stdout/stderr** | Output của JVM/Bootstrap và một phần exception tùy cấu hình |
+| **Procrun stdout/stderr** | JVM/Bootstrap output and some exceptions per config |
 | **Tomcat JULI logs** | Catalina/Host/Context lifecycle, container messages |
 | **Application logs** | Business errors, framework startup, request correlation |
-| **Access logs** | HTTP access/status/latency khi Valve/config tương ứng được bật |
-| **GC logs** | GC phases/pauses theo JVM flags |
-| **JFR/heap dump** | Diagnostics chuyên sâu khi được chủ động cấu hình/thu thập |
+| **Access logs** | HTTP access/status/latency when Valve/config is enabled |
+| **GC logs** | GC phases/pauses per JVM flags |
+| **JFR/heap dump** | Deep diagnostics when proactively configured/collected |
 
-Một service có thể không có terminal console. Nếu chỉ xem `logs/catalina.yyyy-mm-dd.log` và không thấy gì, chưa đủ kết luận JVM đã khởi động: có thể nó thất bại **trước giai đoạn logging Tomcat**.
+A service may have no terminal console. Seeing nothing in `logs/catalina.yyyy-mm-dd.log` is insufficient to conclude the JVM started: it may have failed **before the Tomcat logging stage**.
 
-Đường dẫn/tên file Procrun thay đổi theo wrapper configuration, service name và phiên bản. Hãy kiểm tra tab **Logging** thay vì đoán tên file.
+Procrun file paths/names vary by wrapper configuration, service name, and version. Check the **Logging** tab instead of guessing filenames.
 
-## 29. Mẫu vòng đời log khi JVM không start được
+## 29. Log Lifecycle Pattern When the JVM Fails to Start
 
 ```mermaid
 flowchart TD
@@ -593,19 +593,19 @@ flowchart TD
     H --> R[Readiness and application logs]
 ```
 
-Tư duy điều tra theo thời điểm:
+Timeline-oriented investigation:
 
-1. Nếu **không thể load JVM**, kiểm tra binary architecture, DLL path, JDK flags.
-2. Nếu **Tomcat Bootstrap chạy rồi lỗi**, kiểm tra `CATALINA_BASE`, `server.xml`, JULI config, classpath.
-3. Nếu **Context deploy lỗi**, kiểm tra WAR, Servlet/Jakarta version, JDBC/JNDI, permissions.
-4. Nếu **service Running nhưng HTTP fail**, kiểm tra Listener/Connector, port, firewall, app readiness.
-5. Nếu **chỉ production/reboot mới fail**, đối chiếu service identity, env, network shares, dependencies và startup ordering.
+1. If **the JVM fails to load**, check binary architecture, DLL path, and JDK flags.
+2. If **Tomcat Bootstrap runs then fails**, check `CATALINA_BASE`, `server.xml`, JULI config, and classpath.
+3. If **Context deployment fails**, check the WAR, Servlet/Jakarta version, JDBC/JNDI, and permissions.
+4. If **the service is Running but HTTP fails**, check Listener/Connector, port, firewall, and app readiness.
+5. If **it fails only in production or after reboot**, verify service identity, env, network shares, dependencies, and startup ordering.
 
-## 30. Windows Event Viewer và Service Control Manager events
+## 30. Windows Event Viewer and Service Control Manager Events
 
-Quan sát service events qua Event Viewer: **Windows Logs → System**, lọc nguồn liên quan Service Control Manager. Những sự kiện có thể mô tả start/stop, crash hoặc timeout, nhưng **không nhất thiết bao gồm Java stack trace**.
+Inspect service events via Event Viewer: **Windows Logs → System**, filtered by Service Control Manager sources. Events may describe start/stop, crashes, or timeouts, though **they do not necessarily include Java stack traces**.
 
-Ví dụ PowerShell quan sát có giới hạn:
+Bounded PowerShell observation example:
 
 ```powershell
 Get-WinEvent -FilterHashtable @{
@@ -616,55 +616,55 @@ Get-WinEvent -FilterHashtable @{
     Select-Object TimeCreated, Id, LevelDisplayName, Message
 ```
 
-Lưu ý:
+Notes:
 
-- Cần quyền đọc Event Log theo policy.
-- Provider name và event IDs thay đổi theo lỗi/Windows version.
-- Giữ phạm vi thời gian hẹp để tránh output quá lớn.
-- Message có thể chứa path/service identity nhạy cảm.
-- Đối chiếu cùng timestamp với Procrun/JULI logs, không suy kết luận từ một event đơn lẻ.
+- Requires Event Log read permissions per policy.
+- Provider names and event IDs vary by error and Windows version.
+- Keep the time window narrow to avoid oversized output.
+- Messages can contain sensitive paths/service identities.
+- Correlate timestamps with Procrun/JULI logs; do not conclude from a single event alone.
 
-Nếu service wrapper không start được JVM, Event Viewer/Procrun logging có thể là nơi có dấu vết hữu ích đầu tiên.
+If the service wrapper fails to start the JVM, Event Viewer/Procrun logging often holds the first useful clues.
 
-## 31. Lỗi Windows Service 1053 và 1067
+## 31. Windows Service Errors 1053 and 1067
 
-Hai thông báo thường gặp khi start service:
+Two common error messages when starting a service:
 
-**Error 1053:** Service không phản hồi yêu cầu start/control kịp thời theo SCM expectations. Có thể liên quan startup quá chậm, bị kẹt, process initialization hoặc wrapper không phản hồi đúng giao thức.
+**Error 1053:** The service did not respond to the start or control request in a timely fashion per SCM expectations. This may relate to overly slow startup, hanging, process initialization, or the wrapper failing to respond according to protocol.
 
-**Error 1067:** Process/service bị chấm dứt bất ngờ; có thể do JVM crash, lỗi classpath/options, port bind, cấu hình Tomcat, native library hoặc exception nghiêm trọng.
+**Error 1067:** The process/service terminated unexpectedly; this may stem from a JVM crash, classpath/options error, port bind failure, Tomcat misconfiguration, native library failure, or fatal exception.
 
-Đây là **mã lỗi Windows ở tầng service**, không chỉ ra chính xác root cause Java.
+These are **service-layer Windows error codes**, not exact Java root causes.
 
-Quy trình:
+Procedure:
 
-1. Đọc SCM events và thời điểm.
-2. Đọc Procrun wrapper log/stdout/stderr.
-3. Kiểm tra JVM path/architecture/flags.
-4. Kiểm tra classpath, `catalina.base`, TOMCAT_CONF paths, permissions.
-5. Đọc JULI/App logs nếu Bootstrap đã chạy.
-6. Kiểm tra port/HTTP readiness nếu service không chết.
-7. Chỉ thay một nguyên nhân có bằng chứng, thử lại trên staging.
+1. Read SCM events and timestamps.
+2. Read Procrun wrapper logs/stdout/stderr.
+3. Verify JVM path/architecture/flags.
+4. Verify classpath, `catalina.base`, Tomcat conf paths, and permissions.
+5. Read JULI/App logs if Bootstrap ran.
+6. Check port/HTTP readiness if the service stays alive.
+7. Change only one evidenced cause and retest on staging.
 
-Không đơn thuần tăng Windows service timeout toàn hệ thống để che một JVM không khởi động vì flag không hợp lệ.
+Do not simply raise the global Windows service timeout to mask a JVM failing to start due to an invalid flag.
 
-## 32. Service account và nguyên tắc đặc quyền tối thiểu
+## 32. Service Account and Least-Privilege Principle
 
-Không nên dùng quyền Administrator/LocalSystem mặc định cho mọi Tomcat service nếu không cần. Một account vận hành phù hợp thường cần:
+Do not default to Administrator/LocalSystem for every Tomcat service unless required. An appropriate operational account typically needs:
 
-- Quyền **Log on as a service**.
-- Read/execute Tomcat `bin`/`lib`, JDK `bin` và ứng dụng.
-- Read đúng `conf`, keystore/truststore và secrets.
-- Write vào **chỉ** các folder cần ghi: `logs`, `temp`, `work`, diagnostics và upload paths.
-- Network access tới DB/downstream/proxy đã được phê duyệt.
-- Quyền quản lý Windows certificate/private key khi TLS dùng Windows key store.
-- Không cần quyền chỉnh registry/system folders ngoài scope.
+- **Log on as a service** right.
+- Read/execute on Tomcat `bin`/`lib`, JDK `bin`, and the application.
+- Read on the specific `conf`, keystores/truststores, and secrets.
+- Write **only** to folders requiring writes: `logs`, `temp`, `work`, diagnostics, and upload paths.
+- Network access to approved DBs/downstreams/proxies.
+- Permissions on Windows certificates/private keys when TLS uses the Windows key store.
+- No permission to modify registry/system folders out of scope.
 
-Một tài khoản ít quyền có thể làm lộ bug mà khi chạy terminal bằng admin không thấy, ví dụ lỗi `AccessDeniedException` đối với `temp` hoặc không đọc được keystore. **Không chữa bằng cách cấp Everyone Full Control** lên cả installation directory.
+A low-privilege account can surface bugs hidden when running as admin in a terminal, such as `AccessDeniedException` on `temp` or unreadable keystores. **Do not fix this by granting Everyone Full Control** on the entire installation directory.
 
-## 33. Phân quyền NTFS theo thư mục
+## 33. NTFS Permissions by Directory
 
-Một layout tham khảo:
+A reference layout:
 
 ```text
 C:\Apps\Tomcat10\
@@ -680,146 +680,146 @@ C:\TomcatInstances\orders\
     diagnostics\
 ```
 
-Định hướng ACL:
+ACL guidance:
 
-| Vị trí | Quyền service account điển hình |
+| Location | Typical service account permissions |
 |---|---|
-| `bin`, `lib` | Read/Execute, không ghi |
-| `conf` | Read, hạn chế sửa |
-| Keystores/secrets | Read đúng files cần thiết, hạn chế truy cập |
-| `webapps` | Read/Execute; write chỉ nếu cơ chế deploy yêu cầu |
-| `logs` | Append/Create/Write theo logging setup |
-| `temp`, `work` | Modify theo temp/JSP compilation policy |
-| `diagnostics` | Write khi cần tạo dump, hạn chế quyền đọc/retention |
-| Upload location | Write theo thiết kế ứng dụng, size/cleanup quotas |
+| `bin`, `lib` | Read/Execute, no write |
+| `conf` | Read, restrict modifications |
+| Keystores/secrets | Read only required files, restrict access |
+| `webapps` | Read/Execute; write only if deployment mechanism requires |
+| `logs` | Append/Create/Write per logging setup |
+| `temp`, `work` | Modify per temp/JSP compilation policy |
+| `diagnostics` | Write when dumps needed; restrict read/retention |
+| Upload location | Write per app design, with size/cleanup quotas |
 
-Không tắt inheritance/đổi ACL hàng loạt trên production nếu chưa có backup/change review. Một root directory writable bởi service có thể khiến attacker lợi dụng lỗ hổng ứng dụng để sửa `lib`/`conf` hoặc binary, tăng tác động bảo mật.
+Do not disable inheritance or mass-alter ACLs on production without backup/change review. A root directory writable by the service lets an attacker exploiting an application vulnerability alter `lib`/`conf` or binaries, increasing security impact.
 
-## 34. Working directory và relative paths là nguồn lỗi phổ biến
+## 34. Working Directory and Relative Paths Are a Common Source of Errors
 
-Khi chạy terminal:
+When running in a terminal:
 
 ```text
 Current directory = C:\Apps\Tomcat10\bin
-Ứng dụng đọc .\config\settings.yml
+App reads .\config\settings.yml
 => C:\Apps\Tomcat10\bin\config\settings.yml
 ```
 
-Khi chạy service, working directory có thể khác, ví dụ thư mục service wrapper thiết lập, Windows system location hoặc một giá trị riêng theo deployment.
+When running as a service, the working directory may differ—such as a folder set by the service wrapper, a Windows system location, or a deployment-specific value.
 
-Vì vậy:
+Therefore:
 
-- Không trông chờ đường dẫn `.\config\...` trong ứng dụng production.
-- Dùng `catalina.base` hoặc application config directory đã xác định.
-- Dùng absolute paths cho truststores, logs, heap dumps và certs.
-- Kiểm tra file permissions dưới service identity.
-- Tránh phụ thuộc user profile của administrator đang đăng nhập.
-- Không dùng mapped drive `Z:\` nếu service chưa có logon session/map phù hợp.
+- Do not rely on `.\config\...` paths in production apps.
+- Use `catalina.base` or a well-defined application config directory.
+- Use absolute paths for truststores, logs, heap dumps, and certs.
+- Verify file permissions under the service identity.
+- Avoid depending on the logged-in administrator's user profile.
+- Never use a mapped drive `Z:\` unless the service has an appropriate logon session/mapping.
 
-Dữ liệu nghiệp vụ không nên được viết vào `CATALINA_HOME\bin` chỉ vì đó là current directory của debug session.
+Business data should never be written into `CATALINA_HOME\bin` simply because that happened to be the current directory during a debug session.
 
-## 35. Đường dẫn Windows có khoảng trắng và dấu chấm phẩy
+## 35. Windows Paths with Spaces and Semicolons
 
-Ví dụ Java home:
+Example Java home:
 
 ```text
 C:\Program Files\Eclipse Adoptium\jdk-17.0.x\bin\server\jvm.dll
 ```
 
-Khi truyền qua Windows Command Prompt, PowerShell, Procrun hoặc registry-backed config, quoting/escaping có thể khác nhau. Cần phân biệt:
+When passed through Windows Command Prompt, PowerShell, Procrun, or registry-backed configs, quoting/escaping rules can differ. Distinguish:
 
-- Shell quoting cho khoảng trắng.
-- Cách Procrun parse lists/option values.
-- Dấu `;` thường xuất hiện trong Java classpath.
-- Dấu `\` trong Windows paths.
-- Dấu `:` trong URL hoặc `-Xlog` output specification.
-- Biến môi trường `%NAME%` của CMD và `$env:NAME` của PowerShell.
+- Shell quoting for spaces.
+- How Procrun parses option lists/values.
+- `;` commonly appearing in Java classpaths.
+- `\` in Windows paths.
+- `:` in URLs or `-Xlog` output specifications.
+- CMD `%NAME%` vs. PowerShell `$env:NAME` environment variables.
 
-**Đừng copy syntax nối `++JvmOptions` có separators từ ví dụ một phiên bản bất kỳ mà không thử trên đúng wrapper release.** Với nhiều options, GUI Java tab thường dễ review hơn; nếu dùng CLI/IaC phải test round-trip/readback để đảm bảo không bị split sai.
+**Do not copy `++JvmOptions` concatenation syntax with separators from an arbitrary version's example without testing on your exact wrapper release.** With many options, the GUI Java tab is easier to review; if using CLI/IaC, test round-trip/readback to ensure nothing splits incorrectly.
 
-## 36. Java classpath của Windows service
+## 36. Java Classpath of a Windows Service
 
-Khi dùng Procrun JVM mode, Tomcat Bootstrap cần tìm được các JAR thích hợp. Bản Tomcat service setup thường đã điền classpath tương ứng, có thể liên quan `bootstrap.jar` và `tomcat-juli.jar` theo packaging/version.
+When using Procrun JVM mode, Tomcat Bootstrap must find the right JARs. Tomcat service setups normally populate the appropriate classpath, potentially involving `bootstrap.jar` and `tomcat-juli.jar` depending on packaging/version.
 
-Không xóa hoặc thay classpath chỉ vì ứng dụng WAR muốn thêm JDBC library. Các quyết định classloading của Tomcat vẫn có ranh giới:
+Do not delete or replace the classpath just because a WAR app wants to add a JDBC library. Tomcat's classloading boundaries still apply:
 
 - Tomcat common/container libraries.
-- Webapp libraries trong `WEB-INF/lib`.
-- JNDI resource factories và JDBC drivers theo classloader phù hợp.
-- Java modules/native libraries/JNI có thể phụ thuộc JDK properties.
+- Webapp libraries in `WEB-INF/lib`.
+- JNDI resource factories and JDBC drivers in the proper classloader.
+- Java modules/native libraries/JNI potentially depending on JDK properties.
 
-Lỗi `ClassNotFoundException` ở Bootstrap khác lỗi một Servlet class thiếu library trong WAR. Cần xác định lớp nào đang khởi tạo class, classloader nào chịu trách nhiệm và phạm vi dependency.
+A `ClassNotFoundException` in Bootstrap differs from a Servlet class missing a library inside the WAR. Identify which class is loading, which classloader is responsible, and the dependency scope.
 
-## 37. Service và cấu hình `server.xml` có quan hệ ra sao?
+## 37. How Does the Service Relate to `server.xml`?
 
-Procrun quản lý **tiến trình/JVM**. Tomcat đọc configuration từ `catalina.base` (chẳng hạn `conf/server.xml`) để biết:
+Procrun manages the **process/JVM**. Tomcat reads configuration from `catalina.base` (such as `conf/server.xml`) to determine:
 
-- HTTP/HTTPS Connector ports, bind address và protocol.
-- Executor thread pool, limits và timeouts.
+- HTTP/HTTPS Connector ports, bind address, and protocol.
+- Executor thread pool, limits, and timeouts.
 - Engine/Host, webapp deployment behavior.
 - JNDI Global Resources.
-- TLS Connector/keystore ở mức Tomcat.
-- Session/cluster/Valve configuration liên quan.
+- Tomcat-level TLS Connector/keystore.
+- Relevant Session/cluster/Valve configurations.
 
-Phân biệt:
+Distinguish:
 
-| Muốn đổi | Nơi thường đổi |
+| What to change | Where it is normally changed |
 |---|---|
-| `-Xmx`, `-Xms`, GC flags | Procrun Java tab/JVM settings của service |
-| JDK/JVM được dùng | Procrun Java Virtual Machine/Java Home |
-| HTTP/HTTPS port | `conf/server.xml` hoặc cơ chế Tomcat config tương ứng |
-| Connector `maxThreads` | `server.xml` Connector hoặc shared Executor |
-| App DataSource | Context/JNDI resource hoặc application config |
+| `-Xmx`, `-Xms`, GC flags | Procrun Java tab/service JVM settings |
+| JDK/JVM used | Procrun Java Virtual Machine/Java Home |
+| HTTP/HTTPS port | `conf/server.xml` or matching Tomcat config mechanism |
+| Connector `maxThreads` | `server.xml` Connector or shared Executor |
+| App DataSource | Context/JNDI resource or application config |
 | Service start type/account | Windows SCM/Services/Procrun log-on |
 | Windows firewall | Firewall/OS/network policy |
 | WAR business property | App config/secret provider |
 
-Chỉnh `-Dserver.port=9090` như kiểu Spring Boot **không mặc định thay port của external Tomcat**. External Tomcat Connector vẫn dựa trên config container.
+Setting Spring Boot-style `-Dserver.port=9090` **does not by default change the port of an external Tomcat**. External Tomcat Connectors rely on container configuration.
 
-## 38. JVM system properties ảnh hưởng TLS nhưng không thay Connector TLS config
+## 38. JVM System Properties Affect TLS Without Replacing Connector TLS Config
 
-Ví dụ JVM options có thể ảnh hưởng outbound HTTPS trust:
+Example JVM options that can affect outbound HTTPS trust:
 
 ```text
 -Djavax.net.ssl.trustStore=C:\TomcatInstances\orders\conf\client-truststore.p12
 -Djavax.net.ssl.trustStoreType=PKCS12
 ```
 
-Chúng liên quan JVM TLS client/JSSE trust behavior phù hợp implementation, không tự bật TLS listener 8443 cho Tomcat.
+These pertain to JVM TLS client/JSSE trust behavior per implementation; they do not enable an inbound TLS listener on 8443 for Tomcat.
 
-Ngược lại, để phục vụ HTTPS **inbound** trên Tomcat, cần cấu hình Connector/SSLHostConfig/Certificate theo Tomcat version, hoặc terminate TLS tại reverse proxy.
+Conversely, to serve **inbound** HTTPS on Tomcat, configure a Connector/`SSLHostConfig`/Certificate per Tomcat version, or terminate TLS at a reverse proxy.
 
-Nguy cơ thường gặp:
+Common pitfalls:
 
-- Java tab chọn JDK khác, truststore mặc định đổi.
-- Service account không đọc được private key/truststore.
-- Đường dẫn tương đối đúng trong console nhưng sai trong service.
-- Password bị lưu trong Java Options/process inspection.
-- Proxy gửi forwarded headers không được Tomcat tin đúng ranh giới.
+- Selecting a different JDK on the Java tab changes the default truststore.
+- The service account lacks read access to the private key/truststore.
+- Relative paths work in the console but fail in the service.
+- Passwords get stored in Java Options/process inspection.
+- Proxies send forwarded headers not properly trusted by Tomcat at the boundary.
 
-Kiểm tra handshake và certificate chain trên staging trước khi rollout.
+Verify handshakes and certificate chains on staging before rollout.
 
-## 39. Chọn timezone, encoding và locale cho service
+## 39. Choosing Timezone, Encoding, and Locale for the Service
 
-Một số JVM/app settings ảnh hưởng dữ liệu:
+JVM/app settings affecting data:
 
-- `-Duser.timezone=UTC` hoặc timezone nghiệp vụ phù hợp.
-- Java default locale và cách format dates/numbers.
-- Encoding của log/file và console output.
-- Charset configuration khi Servlet request/response.
+- `-Duser.timezone=UTC` or the appropriate business timezone.
+- Java default locale and date/number formatting.
+- Encoding of logs/files and console output.
+- Charset configuration on Servlet requests/responses.
 - Database/JDBC timezone/session settings.
 
-Dịch vụ chạy dưới service account khác có thể nhận OS locale và environment khác tài khoản developer.
+A service running under a different service account may receive a different OS locale and environment than a developer's account.
 
-Tuy vậy, không mặc định đặt `-Dfile.encoding=UTF-8` có cùng hiệu lực/được hỗ trợ giống nhau trên mọi JDK. Java 18+ mặc định UTF-8 trong nhiều tình huống theo JEP 400, nhưng encoding behavior của native integrations/console vẫn có nuance. Ưu tiên **explicit UTF-8** khi đọc/ghi files và thiết kế time handling bằng `java.time`.
+However, do not assume `-Dfile.encoding=UTF-8` behaves identically or is supported uniformly across every JDK. Java 18+ defaults to UTF-8 in many scenarios under JEP 400, yet native integrations/console encoding still have nuances. Prefer **explicit UTF-8** when reading/writing files and design time handling using `java.time`.
 
-Thay timezone hoặc encoding là thay đổi nghiệp vụ có thể ảnh hưởng dữ liệu persisted; cần regression tests.
+Changing timezone or encoding is a business-level change that can affect persisted data; run regression tests.
 
-## 40. JMX và giám sát JVM của tiến trình dịch vụ
+## 40. JMX and Monitoring the Service Process JVM
 
-Một Tomcat Windows service có thể công bố JMX MBeans:
+A Tomcat Windows service can publish JMX MBeans:
 
-- `java.lang:type=Runtime`: runtime và uptime.
+- `java.lang:type=Runtime`: runtime and uptime.
 - `java.lang:type=Memory`: heap/non-heap.
 - `java.lang:type=Threading`: thread counts.
 - `java.lang:type=GarbageCollector,name=*`: GC metrics.
@@ -827,52 +827,52 @@ Một Tomcat Windows service có thể công bố JMX MBeans:
 - `Catalina:type=GlobalRequestProcessor,*`: request/error/bytes totals.
 - `Catalina:type=Manager,*`: session metrics.
 
-Cần đối chiếu **PID service** với JMX target; một host có thể chạy nhiều JVM.
+Match the **service PID** with the JMX target; one host may run multiple JVMs.
 
-Remote JMX RMI mở bề mặt quản trị, không phải chỉ metrics read-only. Nếu cần thu Prometheus metrics, cân nhắc exporter/agent nội bộ hoặc monitoring collector được bảo vệ thay vì bật JMX RMI không auth/TLS ngoài mạng quản trị.
+Remote JMX RMI exposes an administrative surface, not just read-only metrics. To collect Prometheus metrics, consider a local exporter/agent or secured collector instead of enabling unauthenticated/non-TLS JMX RMI outside management networks.
 
-**Mỗi service/JVM là một monitoring target riêng**, không scrape qua load balancer ngẫu nhiên.
+**Each service/JVM is a separate monitoring target**; never scrape through a random load balancer.
 
-## 41. Kiểm tra PID và JVM flags hiệu lực
+## 41. Checking PID and Effective JVM Flags
 
-Nếu có JDK tools và quyền attach tương ứng, có thể sử dụng:
+If JDK tools and attach permissions are available:
 
 ```bat
-REM PID 12345 chỉ là ví dụ. Lấy PID của đúng service trước.
+REM PID 12345 is only an example. Obtain the actual service PID first.
 jcmd 12345 VM.flags
 jcmd 12345 VM.command_line
 jcmd 12345 GC.heap_info
 ```
 
-Giới hạn và lưu ý:
+Limitations and notes:
 
-- Nếu wrapper chạy JVM trong `tomcat10.exe`, tên process không nhất thiết là `java.exe`.
-- Khả năng attach phụ thuộc JDK/runtime, security policy và Windows identity/quyền.
-- `VM.command_line` và `VM.system_properties` có thể chứa paths và secrets; phải redact.
-- Java launcher flags có thể được chuyển qua wrapper options, vì vậy không dùng `java -version` trên terminal làm bằng chứng thay cho PID.
-- Nếu `jcmd` không attach được, dùng JMX runtime metadata, service configuration, startup logs và OS process info thích hợp.
+- If the wrapper hosts the JVM inside `tomcat10.exe`, the process name is not necessarily `java.exe`.
+- Attach capability depends on JDK/runtime, security policy, and Windows identity/privileges.
+- `VM.command_line` and `VM.system_properties` may include paths and secrets; redact them.
+- Java launcher flags can be passed via wrapper options, so do not use `java -version` in a terminal as proof instead of inspecting the PID.
+- If `jcmd` cannot attach, use JMX runtime metadata, service configuration, startup logs, and appropriate OS process info.
 
-Để xác minh heap: so Java tab memory fields với `MaxHeapSize`/`HeapMemoryUsage.max` thực tế. Đừng chỉ thấy một dòng `-Xmx` trong registry rồi kết luận đó là option JVM cuối cùng đã dùng.
+To verify heap: compare Java tab memory fields against actual `MaxHeapSize`/`HeapMemoryUsage.max`. Do not read one `-Xmx` line in the registry and assume that was the final value applied by the JVM.
 
-## 42. Trường hợp thiếu `jcmd` hoặc JVM attach bị từ chối
+## 42. When `jcmd` Is Missing or JVM Attach Is Denied
 
-Một Windows service có thể chạy với JRE/runtime image thiếu đầy đủ JDK command-line tools; hoặc user đang chạy `jcmd` không có quyền attach vào tiến trình service.
+A Windows service may run with a JRE/runtime image lacking full JDK CLI tools, or the user running `jcmd` may lack privileges to attach to the service process.
 
-Hướng xử lý:
+Approach:
 
-1. Chọn JDK diagnostics đã được tổ chức phê duyệt và tương thích process.
-2. Xác định PID đang chạy Tomcat.
-3. Kiểm tra user/group policy/privilege ở OS.
-4. Kiểm tra JVM flag/security restriction đối với attach.
-5. Chọn JMX/metrics hoặc startup logs làm phương án quan sát an toàn.
-6. Không thay service account thành Administrator chỉ để chạy diagnostics thường xuyên.
-7. Không bật remote JMX insecure để “chữa” việc thiếu local attach.
+1. Choose an organization-approved diagnostics JDK compatible with the process.
+2. Identify the PID running Tomcat.
+3. Check OS user/group policies/privileges.
+4. Check JVM flags/security restrictions on attach.
+5. Use JMX/metrics or startup logs as safe observation alternatives.
+6. Do not make the service account an Administrator just to run routine diagnostics.
+7. Do not enable insecure remote JMX to "work around" missing local attach.
 
-Nếu chạy nhiều instances trên host, cẩn thận vì câu lệnh dùng nhầm PID có thể làm dump/trace một ứng dụng khác.
+When multiple instances run on a host, be careful because targeting the wrong PID can dump/trace a different application.
 
-## 43. Service lifecycle khi nâng Java hoặc thay heap size
+## 43. Service Lifecycle When Upgrading Java or Changing Heap Size
 
-Một thay đổi như chuyển JDK 17 → 21 hoặc tăng heap:
+A change like moving JDK 17 → 21 or increasing heap:
 
 ```mermaid
 flowchart LR
@@ -886,34 +886,34 @@ flowchart LR
     H --> I[Keep change or rollback]
 ```
 
-Không thay JVM version trực tiếp trên tất cả Windows nodes cùng lúc. Khi có nhiều Tomcat servers sau proxy:
+Do not change JVM versions across all Windows nodes simultaneously. With multiple Tomcat servers behind a proxy:
 
-1. Rút một node khỏi load balancer.
-2. Chờ request đang xử lý hoàn tất trong deadline.
-3. Stop service.
+1. Remove one node from the load balancer.
+2. Wait for in-flight requests to finish within deadline.
+3. Stop the service.
 4. Update JVM path/options.
-5. Start service.
-6. Xác minh Servlet/Context/readiness và JVM flags.
-7. Đưa node trở lại pool.
-8. Lặp trên node kế tiếp nếu canary đạt.
+5. Start the service.
+6. Verify Servlet/Context/readiness and JVM flags.
+7. Return the node to the pool.
+8. Repeat on the next node if canary passes.
 
-Với standalone single-instance service, cần maintenance/downtime plan. **SCM Running không đủ cho bước đưa node lại vào LB.**
+For a standalone single-instance service, plan a maintenance/downtime window. **SCM Running is insufficient to put a node back into the LB.**
 
-## 44. Service start và stop bằng PowerShell
+## 44. Starting and Stopping Services with PowerShell
 
-Với quyền phù hợp:
+With appropriate permissions:
 
 ```powershell
-# Ví dụ chỉ dùng sau khi xác nhận service name và change window.
+# Example only; use after confirming service name and change window.
 Get-Service -Name 'OrdersTomcat'
 
 Start-Service -Name 'OrdersTomcat'
 
-# Dừng khi đã rút traffic/đánh giá impact:
+# Stop only after draining traffic/assessing impact:
 # Stop-Service -Name 'OrdersTomcat'
 ```
 
-Hoặc:
+Or:
 
 ```bat
 sc.exe query OrdersTomcat
@@ -921,53 +921,53 @@ REM sc.exe start OrdersTomcat
 REM sc.exe stop OrdersTomcat
 ```
 
-Các lệnh `start`/`stop` không tự bảo đảm HTTP in-flight requests được phục vụ hết. Hãy kiểm tra exit/stop time và behavior của Tomcat/app.
+`start`/`stop` commands do not guarantee HTTP in-flight requests finish cleanly. Verify exit/stop timings and Tomcat/app behavior.
 
-Không dùng `taskkill /F` thay graceful stop trừ khi có một **recovery procedure** rõ và chấp nhận mất request/dữ liệu đang xử lý.
+Never use `taskkill /F` instead of a graceful stop unless following a clear **recovery procedure** and accepting loss of active requests/data.
 
-## 45. SCM Automatic, Delayed Start và dependencies
+## 45. SCM Automatic, Delayed Start, and Dependencies
 
-Một service có thể được cấu hình:
+A service can be configured as:
 
-- Automatic: khởi động khi hệ thống boot.
-- Automatic (Delayed Start): hoãn một phần thời gian so với các services automatic.
-- Manual: chỉ chạy khi được gọi hoặc bởi dependency.
-- Disabled: SCM không cho start theo cấu hình.
-- Dependencies: SCM có thể yêu cầu những services cụ thể đã khởi động trước.
+- Automatic: starts when the system boots.
+- Automatic (Delayed Start): deferred briefly relative to automatic services.
+- Manual: starts only when invoked or via dependency.
+- Disabled: SCM prevents startup per config.
+- Dependencies: SCM can require specific services to start first.
 
-**SCM service dependency không thay thế application readiness/dependency retry.** Ví dụ SQL Server hoặc network interface báo service Running không chứng minh database đã sẵn sàng trả query hoặc DNS đã resolve. Ứng dụng cần timeout, backoff và fail-fast/degraded mode theo chính sách.
+**SCM service dependencies do not replace application readiness/dependency retries.** For instance, SQL Server or a network interface reporting Running does not prove the database is ready for queries or DNS resolves. Applications need timeouts, backoff, and fail-fast/degraded modes per policy.
 
-Automatic Delayed Start có thể giúp phân tán startup surge, nhưng không sửa một JDBC URL sai hoặc certificate hết hạn. Đặt delay có thể chỉ che vấn đề trong một số lần reboot.
+Automatic Delayed Start can help spread out startup surges, but it will not fix a wrong JDBC URL or expired certificate. Adding a delay may simply mask an issue across some reboots.
 
-## 46. Recovery options: restart service không phải chữa nguyên nhân
+## 46. Recovery Options: Restarting Does Not Fix Root Causes
 
-Windows SCM hỗ trợ recovery policy khi service thất bại, ví dụ restart theo lịch hoặc chạy hành động quản trị. Nên thiết kế:
+Windows SCM supports recovery policies when a service fails, such as scheduled restarts or administrative actions. Design carefully:
 
-1. Khi nào được tự restart, và có backoff hay giới hạn tần suất.
-2. Service có làm mất HttpSession trong RAM khi restart không.
-3. Startup có chạy migrations/jobs hoặc giữ database locks không.
-4. JVM crash có thể tạo crash-loop nếu config sai.
-5. Ứng dụng có readiness để proxy loại node đang restart không.
-6. Logs/metrics có đủ để điều tra root cause.
-7. Thất bại start lặp lại có yêu cầu alert/human intervention không.
+1. When automatic restart is permitted, and whether backoff or frequency limits exist.
+2. Whether the service loses in-RAM `HttpSession` state on restart.
+3. Whether startup runs migrations/jobs or acquires database locks.
+4. Whether a JVM crash could create a crash-loop if config is broken.
+5. Whether the app exposes readiness so the proxy skips the restarting node.
+6. Whether logs/metrics suffice to investigate root cause.
+7. Whether repeated start failures require alerting/human intervention.
 
-Một số loại exit có thể được wrapper/SCM phân loại khác nhau; **cấu hình Recovery không bảo đảm mọi lỗi Java sẽ kích hoạt cùng hành vi**. Phải kiểm thử trên staging bằng lỗi được kiểm soát và quan sát Windows events.
+Certain exit types may be classified differently by the wrapper/SCM; **Recovery configuration does not guarantee every Java failure triggers identical behavior**. Test in staging with controlled faults and observe Windows events.
 
-## 47. Windows service và session continuity
+## 47. Windows Services and Session Continuity
 
-Khi Tomcat chạy như Windows Service, việc restart làm dừng cả JVM. Tùy Session Manager và cấu hình:
+When Tomcat runs as a Windows Service, restarting stops the entire JVM. Depending on the Session Manager and configuration:
 
-- In-memory HttpSessions có thể mất.
-- Persistent session serialization/restore có thể hoạt động theo config tương ứng nhưng không phải bảo đảm của mọi deployment.
-- WebSocket connections bị đóng, client cần reconnect.
-- Background jobs và request đang xử lý cần dừng/khôi phục đúng.
-- JDBC pool phải shutdown, tránh giữ network connections.
+- In-memory `HttpSession`s may be lost.
+- Persistent session serialization/restore may work per config, but is not guaranteed in every deployment.
+- WebSocket connections close, requiring clients to reconnect.
+- Background jobs and in-flight requests need clean stop/recovery.
+- JDBC pools must shut down without leaving open network connections.
 
-Nếu triển khai nhiều Windows service instances sau một load balancer, cần lựa chọn sticky sessions/replication/external session store hoặc ứng dụng stateless. Một số Tomcat cluster features có thể hỗ trợ replication nhưng đòi hỏi setup, network, serialization và version compatibility; chúng không tự có chỉ vì cả hai đều chạy dưới SCM.
+When deploying multiple Windows service instances behind a load balancer, choose sticky sessions, replication, an external session store, or a stateless architecture. Some Tomcat cluster features support replication, but require setup, networking, serialization, and version compatibility; they do not work automatically just because both run under SCM.
 
-## 48. JVM options khi chạy nhiều Windows services trên cùng host
+## 48. JVM Options When Running Multiple Windows Services on One Host
 
-Giả sử có hai instances:
+Suppose there are two instances:
 
 ```text
 OrdersTomcat: max heap 2048 MB
@@ -979,85 +979,85 @@ Actual host memory needed: > 4096 MB when
   Windows OS, filesystem cache and agents are included.
 ```
 
-Vì thế cần:
+Therefore:
 
-- Xác định working set/private bytes của **từng service process**.
-- Tính tổng native/heap budgets và OS headroom.
-- Kiểm tra số Tomcat worker threads/active connections.
-- Quan sát commit charge, paging/pagefile pressure và disk I/O.
-- Không chỉ dựa vào tổng max heap rồi cấp RAM đúng bằng đó.
-- Phân biệt resource bottleneck của service A và B.
-- Xem Windows host failure vẫn làm chết cả hai services.
+- Track working set/private bytes for **each service process**.
+- Sum native/heap budgets plus OS headroom.
+- Monitor Tomcat worker threads/active connections.
+- Watch commit charge, paging/pagefile pressure, and disk I/O.
+- Never size RAM by summing max heaps alone.
+- Isolate resource bottlenecks between service A and B.
+- Remember a Windows host failure still takes down both services.
 
-Khi một node có nhiều JVM và nhiều WAR, một memory leak ở JVM A có thể gây paging ảnh hưởng JVM B dù B vẫn có heap trống.
+With multiple JVMs and WARs on one node, a memory leak in JVM A can cause paging that degrades JVM B even when B still has free heap.
 
-## 49. File lock, antivirus và Windows-specific IO
+## 49. File Locks, Antivirus, and Windows-Specific I/O
 
-Trên Windows, một số file/JAR có thể bị giữ lock khi runtime, antivirus hoặc backup software quét. Trong quá trình upgrade:
+On Windows, files/JARs can be locked during runtime or while scanned by antivirus/backup software. During upgrades:
 
-- Stop service rồi xác nhận process cũ đã thoát trước khi thay binaries.
-- Không ghi đè live `tomcat10.exe`/JARs nếu installer/AV còn giữ handles.
-- Đảm bảo `logs`/`work`/`temp` có dung lượng và quyền đúng.
-- Xem xét antivirus scanning exclusions **chỉ theo chính sách an ninh**, không tắt bảo vệ tùy tiện.
-- Kiểm tra file path length/encoding/case semantics với third-party libraries.
-- Dọn stale temporary files theo runbook, không xóa toàn bộ work directory khi service đang phục vụ.
+- Stop the service and confirm the old process exited before replacing binaries.
+- Never overwrite live `tomcat10.exe`/JARs if an installer/AV still holds handles.
+- Ensure `logs`/`work`/`temp` have sufficient space and permissions.
+- Evaluate antivirus scanning exclusions **only per security policy**, without disabling protection recklessly.
+- Check path length/encoding/case sensitivity behavior with third-party libraries.
+- Clean stale temporary files per runbook; never delete the entire `work` directory while the service is serving traffic.
 
-Một startup sau reboot mà lỗi `AccessDenied` khác với lỗi Java heap. Đọc wrapper/OS logs và NTFS ACL trước khi tăng JVM memory.
+A post-reboot startup failure due to `AccessDenied` differs from a Java heap error. Read wrapper/OS logs and NTFS ACLs before raising JVM memory.
 
-## 50. Environment truyền vào Procrun và các biến `PR_*`
+## 50. Environment Passed to Procrun and `PR_*` Variables
 
-Apache Commons Daemon Procrun có cơ chế dùng environment variables tiền tố `PR_` để tác động một số command parameters khi gọi wrapper, tùy version và option được hỗ trợ. Ví dụ về mặt ý tưởng, `PR_JVM` có thể được dùng để điều khiển thông số JVM trong một lần gọi Procrun.
+Apache Commons Daemon Procrun has a mechanism using `PR_`-prefixed environment variables to influence certain command parameters when invoking the wrapper, depending on supported version and options. Conceptually, `PR_JVM` can control JVM parameters during a Procrun invocation.
 
-Cần phân biệt:
+Distinguish:
 
-1. **Environment của shell khi install/update** wrapper.
-2. **Registry-backed service configuration** được lưu.
-3. **Environment mà SCM cấp khi service process được start**.
-4. **JVM system properties** truyền cho Catalina.
-5. **Application-level environment/config** do WAR đọc.
+1. **Shell environment at wrapper install/update** time.
+2. **Saved registry-backed service configuration**.
+3. **Environment provided by SCM when the service process starts**.
+4. **JVM system properties** passed to Catalina.
+5. **Application-level environment/config** read by the WAR.
 
-Không coi việc thay `PR_*` trong PowerShell hiện tại sẽ tự thay một Windows Service đang chạy hoặc đã đăng ký trước đó. Dùng tooling/version contract phù hợp, update cấu hình được lưu và kiểm tra lại.
+Do not assume setting `PR_*` in your current PowerShell session updates a running or previously registered Windows Service. Use proper tooling/version contracts, update the stored configuration, and re-verify.
 
-Tránh dùng `PR_*` để truyền secrets vào các lệnh có thể bị log hoặc lưu trong history nếu không có cách bảo vệ được phê duyệt.
+Avoid using `PR_*` to pass secrets into commands that could be logged or saved in command history without approved protections.
 
-## 51. Registry-backed service settings: quan sát, không sửa tay tùy tiện
+## 51. Registry-Backed Service Settings: Inspect, Do Not Hand-Edit Carelessly
 
-Procrun thường lưu cấu hình service dưới khu vực Windows Registry liên quan service wrapper. Vị trí cụ thể có thể phụ thuộc bản distribution/architecture, ví dụ các registry keys trong nhánh **Apache Software Foundation / Procrun** cùng service name.
+Procrun normally stores service configuration in Windows Registry areas associated with the service wrapper. Exact locations vary by distribution/architecture, such as keys under **Apache Software Foundation / Procrun** matching the service name.
 
-Khuyến nghị:
+Recommendations:
 
-- Sử dụng `tomcat10w.exe` hoặc Procrun update command để sửa thay vì editing raw Registry values.
-- Sao lưu đúng cấu hình trước khi thay đổi.
-- Giới hạn quyền đọc/ghi, đặc biệt khi các Java options chứa nhạy cảm.
-- Kiểm tra khác biệt 32-bit/64-bit registry views nếu gặp mismatch.
-- Không sửa service settings bằng một deployment script không idempotent.
-- Dùng output sanitized từ wrapper hoặc GUI để review; sau restart vẫn phải đọc **effective JVM state**.
+- Use `tomcat10w.exe` or Procrun update commands rather than editing raw Registry values.
+- Back up configs accurately before changing them.
+- Restrict read/write permissions, especially when Java options hold sensitive data.
+- Watch for 32-bit/64-bit registry view differences if encountering mismatches.
+- Never modify service settings via a non-idempotent deployment script.
+- Review sanitized output from the wrapper or GUI; after restarting, still inspect **effective JVM state**.
 
-Registry có thể chứa password/secret hoặc môi trường được truyền vào service. Không export nguyên nhánh Registry ra ticket/chat ngoài phạm vi cho phép.
+The Registry can hold passwords/secrets or service environment settings. Never export raw Registry branches into tickets or chats outside authorized channels.
 
-## 52. Bảo mật JMX remote trong Windows Service
+## 52. Securing Remote JMX in a Windows Service
 
-Nếu bật remote JMX:
+If enabling remote JMX:
 
-- RMI registry port và RMI server port có thể cần cấu hình firewall riêng.
-- `java.rmi.server.hostname` phải được client truy cập và tin cậy.
-- Bật authentication, least privilege và TLS theo chính sách.
-- Không mở JMX listener public với `authenticate=false`/`ssl=false`.
-- Bảo vệ password/access files theo filesystem ACL.
-- Lưu credentials trong secret provider/quy trình rotation thay vì tài liệu công khai.
-- Không cho phép remote operations thay đổi lifecycle nếu monitoring chỉ cần đọc.
+- Both the RMI registry port and RMI server port may need separate firewall rules.
+- `java.rmi.server.hostname` must be reachable and trusted by clients.
+- Enable authentication, least privilege, and TLS per policy.
+- Never open a public JMX listener with `authenticate=false`/`ssl=false`.
+- Protect password/access files with filesystem ACLs.
+- Store credentials in a secret provider/rotation workflow instead of public docs.
+- Disallow remote lifecycle-mutating operations if monitoring only needs read access.
 
-JMX không phải chỉ metrics: MBeans có thể có **operations** quản trị. Với nhu cầu Prometheus, một local JMX exporter/collector bảo vệ bằng mạng hoặc cơ chế khác thường giảm nhu cầu expose RMI.
+JMX is not just metrics: MBeans can expose administrative **operations**. For Prometheus needs, a network-protected local JMX exporter/collector or alternative mechanism reduces the need to expose RMI.
 
-Thay JVM JMX options trong Procrun cần restart service; việc port RMI reachable không đồng nghĩa mọi kết nối remote sẽ hoạt động qua NAT/firewall.
+Changing JVM JMX options in Procrun requires restarting the service; an RMI port being reachable does not guarantee remote connections work across NAT/firewalls.
 
-## 53. Monitoring theo Windows Service và Tomcat
+## 53. Monitoring Across Windows Service and Tomcat
 
-Một dashboard production nên có cả:
+A production dashboard should cover:
 
-| Tầng | Chỉ số |
+| Layer | Metrics |
 |---|---|
-| Windows SCM | Service state, unexpected stop/restart, startup failures |
+| Windows SCM | Service state, unexpected stops/restarts, startup failures |
 | Windows process | PID, CPU, Working Set, private bytes, threads, handles |
 | JVM | Heap/Metaspace, GC duration/count, class loading, thread count |
 | Tomcat Connector | Request rate, busy threads, max threads, connections |
@@ -1068,24 +1068,24 @@ Một dashboard production nên có cả:
 | Disk/logging | Free space, diagnostic dump sizes, log write errors |
 | Security | Service account/ACL drift, certificate expiry, JDK patch status |
 
-Không chỉ alert "service = Running". Có thể service vẫn Running nhưng `/orders/health` trả 503, database pool cạn hoặc Connector không bind đúng địa chỉ.
+Do not alert solely on "service = Running". The service can remain Running while `/orders/health` returns 503, the database pool is exhausted, or the Connector failed to bind the right address.
 
-Cần correlation theo service name, PID, Tomcat version, Java version, configuration revision và instance identity để phát hiện một node dùng JVM flags lệch các node khác.
+Correlate by service name, PID, Tomcat version, Java version, configuration revision, and instance identity to spot a node running divergent JVM flags.
 
-## 54. Runbook: service Running nhưng HTTP không truy cập được
+## 54. Runbook: Service Running but HTTP Inaccessible
 
-1. Kiểm tra `Get-Service` và `Win32_Service.ProcessId`.
-2. Đọc Tomcat startup/JULI logs xem Connector có khởi động hay không.
-3. Kiểm tra HTTP/HTTPS port thực đã bind.
-4. Dùng `Get-NetTCPConnection` hoặc công cụ OS được phép để xem listeners.
-5. Gửi request tới `127.0.0.1:port` nếu Connector bind loopback.
-6. Kiểm tra `server.xml` đúng `CATALINA_BASE`.
-7. Kiểm tra Windows Firewall/Load Balancer route.
-8. Xem application Context startup errors, Servlet/Jakarta dependency và DB/JNDI failures.
-9. Kiểm tra TLS protocol/certificate/keystore nếu HTTPS.
-10. So sánh probe/URI/path với context path thực của WAR.
+1. Check `Get-Service` and `Win32_Service.ProcessId`.
+2. Read Tomcat startup/JULI logs to verify whether the Connector started.
+3. Check which HTTP/HTTPS ports are actually bound.
+4. Use `Get-NetTCPConnection` or authorized OS tools to view listeners.
+5. Send a request to `127.0.0.1:port` if the Connector binds loopback.
+6. Check `server.xml` in the right `CATALINA_BASE`.
+7. Check Windows Firewall/Load Balancer routes.
+8. Inspect application Context startup errors, Servlet/Jakarta dependencies, and DB/JNDI failures.
+9. Check TLS protocols/certificates/keystores if using HTTPS.
+10. Compare probe/URI/path against the WAR's actual context path.
 
-Ví dụ quan sát local:
+Local observation example:
 
 ```powershell
 Get-NetTCPConnection -State Listen -LocalPort 8080 |
@@ -1095,221 +1095,220 @@ Get-CimInstance Win32_Service -Filter "Name='OrdersTomcat'" |
     Select-Object Name, State, ProcessId
 ```
 
-Nếu `OwningProcess` khác `ProcessId` Tomcat, có thể một process khác đang giữ port. Không tắt firewall hoặc dừng service lạ chỉ để “giải phóng cổng”.
+If `OwningProcess` differs from Tomcat's `ProcessId`, another process may hold the port. Never disable the firewall or kill an unfamiliar service just to "free the port".
 
-## 55. Runbook: lỗi Java/JVM trước khi Tomcat ghi log
+## 55. Runbook: Java/JVM Error Before Tomcat Writes Logs
 
-Nếu SCM start fail và `catalina.*.log` không có dòng mới:
+If SCM start fails and `catalina.*.log` has no new lines:
 
-1. Kiểm tra Procrun wrapper stderr và logging path.
-2. Kiểm tra Windows Event Viewer Service Control Manager.
-3. Xác định wrapper binary thực tại `PathName`.
-4. Kiểm tra `jvm.dll` tồn tại, architecture phù hợp.
-5. Kiểm tra Java version hỗ trợ Tomcat release và flag syntax.
-6. Kiểm tra `--JvmOptions` hoặc Java tab có duplicate/invalid flags.
-7. Kiểm tra service account có quyền truy cập JDK/bin, `conf`, temp/logs.
-8. Kiểm tra classpath/bootstrap JARs theo installation.
-9. Nếu cần test console mode, chỉ thực hiện trên staging với đúng paths và không trùng port.
-10. Rollback cấu hình JVM gần nhất và xác minh start/readiness.
+1. Check Procrun wrapper stderr and logging path.
+2. Check Windows Event Viewer Service Control Manager.
+3. Identify the actual wrapper binary at `PathName`.
+4. Verify `jvm.dll` exists and architecture matches.
+5. Check Java version compatibility with the Tomcat release and flag syntax.
+6. Check `--JvmOptions` or Java tab for duplicate/invalid flags.
+7. Verify service account permissions on JDK/`bin`, `conf`, temp/logs.
+8. Verify classpath/bootstrap JARs per installation.
+9. If console testing is needed, run only on staging with matching paths and no port collision.
+10. Roll back to the last known good JVM configuration and verify start/readiness.
 
-Đây là tình huống không nên bắt đầu bằng thay `server.xml` hay redeploy WAR, vì Tomcat có thể chưa tới bước load các file đó.
+Do not start by editing `server.xml` or redeploying the WAR here, because Tomcat may not have reached loading those files yet.
 
-## 56. Runbook: Java heap/GC bất thường sau thay đổi service
+## 56. Runbook: Abnormal Java Heap/GC After Service Changes
 
-Giả sử sau khi thay Maximum memory pool, service hoạt động nhưng p99 latency tăng:
+Suppose after changing Maximum memory pool, the service runs but p99 latency spikes:
 
-1. Xác nhận JVM PID mới và effective `MaxHeapSize`.
-2. Đọc heap used/committed/max và GC logs/JFR nếu có.
-3. Đo Windows process working set/private bytes và host paging.
-4. Kiểm tra số worker threads, `maxThreads`/Executor và JDBC pool wait.
-5. Xác nhận traffic mix/caches/JIT warm-up tương đương baseline.
-6. Phân biệt GC overhead, native memory pressure và downstream latency.
-7. Nếu tăng heap làm host paging, đánh giá giảm heap hoặc tăng RAM có headroom.
-8. Nếu p99 tăng do DB, không tiếp tục tune heap không có bằng chứng.
-9. Có thể rollback Java tab/flags và restart node theo maintenance plan.
-10. Ghi lại trước/sau: PID, Java version, heap, GC, p95/p99, service restarts.
+1. Confirm the new JVM PID and effective `MaxHeapSize`.
+2. Read heap used/committed/max and GC logs/JFR if available.
+3. Measure Windows process working set/private bytes and host paging.
+4. Check worker thread counts, `maxThreads`/Executor, and JDBC pool waits.
+5. Confirm traffic mix/caches/JIT warm-up match baseline.
+6. Distinguish GC overhead, native memory pressure, and downstream latency.
+7. If raising heap caused host paging, evaluate lowering heap or adding RAM headroom.
+8. If p99 increased due to DB, do not keep tuning heap without evidence.
+9. Roll back Java tab/flags and restart the node per maintenance plan if needed.
+10. Document before/after: PID, Java version, heap, GC, p95/p99, service restarts.
 
-Mỗi thông số phải được đánh giá trong **tổng năng lực host và hệ thống**, không tối ưu một JVM bằng cách làm thiếu RAM cho OS hoặc service khác.
+Evaluate every setting within **total host and system capacity**, rather than optimizing one JVM by starving the OS or other services of RAM.
 
-## 57. Bài lab 1: cài một Tomcat Windows Service riêng
+## 57. Lab 1: Installing a Dedicated Tomcat Windows Service
 
-**Chỉ làm trên máy lab/Windows VM được phép**, không thay service production.
+**Perform only on a lab/authorized Windows VM**; never alter production services.
 
-1. Chuẩn bị Tomcat Windows package có Procrun và một JDK tương thích.
-2. Giải nén vào `C:\Apps\Tomcat10` trong lab.
-3. Tạo `CATALINA_BASE` riêng và folders `conf/logs/temp/work/webapps`.
-4. Thiết lập service account lab với quyền cần thiết.
-5. Kiểm tra `service.bat` của distribution và cài `OrdersTomcat`.
-6. Mở Services MMC, ghi service name, display name, account/startup type.
-7. Mở `tomcat10w.exe //ES//OrdersTomcat`, xem Java tab và JVM DLL.
-8. Đặt max heap vừa phải cho máy lab, lưu config.
-9. Start service; kiểm tra PID, logs, HTTP Connector và endpoint lab.
-10. Stop service; xác nhận port giải phóng và tiến trình đã thoát.
-11. Nếu không còn dùng, gỡ **đúng service lab**, không đụng service khác.
+1. Prepare a Tomcat Windows package with Procrun and a compatible JDK.
+2. Unpack into `C:\Apps\Tomcat10` in the lab.
+3. Create a separate `CATALINA_BASE` and folders `conf/logs/temp/work/webapps`.
+4. Set up a lab service account with required permissions.
+5. Review the distribution's `service.bat` and install `OrdersTomcat`.
+6. Open Services MMC and record service name, display name, account/startup type.
+7. Open `tomcat10w.exe //ES//OrdersTomcat`, inspecting the Java tab and JVM DLL.
+8. Set a modest max heap for the lab machine and save the config.
+9. Start the service; check PID, logs, HTTP Connector, and lab endpoint.
+10. Stop the service; verify the port is released and the process exited.
+11. When finished, remove **only that lab service**, leaving others untouched.
 
-Thực hành cần có snapshot/backup để có thể hoàn nguyên, không cài service chồng lên Tomcat đang phục vụ thật.
+Take snapshots/backups before practicing so you can revert, and never install over an active Tomcat service.
 
-## 58. Bài lab 2: `setenv.bat` khác cấu hình Procrun
+## 58. Lab 2: `setenv.bat` vs. Procrun Configuration
 
-1. Cài một Tomcat lab service đang start thành công.
-2. Ghi Java version/heap effective qua JMX/JDK tools.
-3. Tạo hoặc sửa `setenv.bat` với `CATALINA_OPTS` minh họa.
-4. **Không** giả định service đọc file này; restart service và đo lại heap.
-5. So kết quả với chạy `catalina.bat run` trong terminal lab riêng.
-6. Dừng terminal instance, tránh trùng Connector port.
-7. Cập nhật giá trị qua **Java tab Procrun** hoặc update mechanism đúng version.
-8. Restart service; kiểm tra `MaxHeapSize` mới.
-9. Ghi rõ đường cấu hình đã thực sự ảnh hưởng từng launch mode.
-10. Khôi phục baseline và loại bỏ các flags thử nghiệm.
+1. Install a lab Tomcat service that starts cleanly.
+2. Record effective Java version/heap via JMX/JDK tools.
+3. Create or edit `setenv.bat` with an illustrative `CATALINA_OPTS`.
+4. **Do not** assume the service reads this file; restart the service and re-measure heap.
+5. Compare with running `catalina.bat run` in a separate lab terminal.
+6. Stop the terminal instance to avoid Connector port conflicts.
+7. Update the value via the **Procrun Java tab** or version-appropriate update mechanism.
+8. Restart the service and verify the new `MaxHeapSize`.
+9. Document which configuration path actually affected each launch mode.
+10. Restore the baseline and remove test flags.
 
-Mục tiêu: phân biệt **script environment** với **registered service JVM configuration** bằng quan sát, không chỉ dựa trên lý thuyết.
+Objective: distinguish **script environment** from **registered service JVM configuration** through observation, not just theory.
 
-## 59. Bài lab 3: service identity và NTFS ACL
+## 59. Lab 3: Service Identity and NTFS ACLs
 
-1. Tạo service account lab có quyền tối thiểu.
-2. Cấu hình service chạy với account này, bảo đảm quyền Log on as a service.
-3. Cấp read/execute với `bin/lib/conf` và write với `logs/temp/work`.
-4. Start service, xác nhận HTTP endpoint bình thường.
-5. Trong lab riêng, thử bỏ quyền ghi của `temp` để quan sát lỗi tương ứng.
-6. Đọc wrapper/JULI/OS logs; xác định file path và account gây access denied.
-7. Hoàn nguyên ACL đúng thay vì cấp Everyone Full Control.
-8. Kiểm tra quyền đọc TLS truststore/keystore test nếu có.
-9. Thử restart VM lab và xác minh service có thể start không cần interactive login.
-10. Ghi lại ACL matrix cần thiết cho deployment.
+1. Create a least-privilege lab service account.
+2. Configure the service to run under this account, ensuring Log on as a service rights.
+3. Grant read/execute on `bin/lib/conf` and write on `logs/temp/work`.
+4. Start the service and verify the HTTP endpoint works normally.
+5. In an isolated lab, temporarily remove write permission on `temp` to observe the resulting error.
+6. Read wrapper/JULI/OS logs; identify the denied file path and account.
+7. Restore the proper ACL rather than granting Everyone Full Control.
+8. Check read access to a test TLS truststore/keystore if present.
+9. Reboot the lab VM and verify the service starts without an interactive login.
+10. Document the required ACL matrix for deployment.
 
-Không thay ACL trên máy production hoặc trên directory dùng chung nếu chưa có review/backup.
+Never modify ACLs on production hosts or shared directories without review/backup.
 
-## 60. Bài lab 4: tăng heap và thu GC log đúng JVM
+## 60. Lab 4: Raising Heap and Collecting GC Logs on the Right JVM
 
-1. Start Tomcat lab service và ghi PID/effective Java version.
-2. Ghi `HeapMemoryUsage.max` và current process Working Set.
-3. Cấu hình heap maximum qua Java tab, tránh duplicate `-Xmx`.
-4. Thêm GC logging hợp lệ với JDK version, chọn directory được phép ghi.
-5. Restart service và xác nhận PID thay đổi theo quá trình stop/start.
-6. Kiểm tra `MaxHeapSize`, Java version và GC log được tạo.
-7. Gửi traffic hợp lệ có giới hạn, theo dõi GC/CPU/latency.
-8. Đối chiếu heap max với Working Set và native overhead.
-9. Gỡ hoặc reset config khi kết thúc lab.
-10. Lưu bản so sánh trước/sau và lý do headroom tổng quan trọng.
+1. Start the lab Tomcat service and record PID/effective Java version.
+2. Record `HeapMemoryUsage.max` and current process Working Set.
+3. Configure max heap via the Java tab, avoiding duplicate `-Xmx`.
+4. Add valid GC logging for the JDK version, targeting a writable directory.
+5. Restart the service and confirm the PID changed across stop/start.
+6. Verify `MaxHeapSize`, Java version, and GC log creation.
+7. Send bounded valid traffic and monitor GC/CPU/latency.
+8. Compare max heap against Working Set and native overhead.
+9. Remove or reset configs at the end of the lab.
+10. Save the before/after comparison explaining why total headroom matters.
 
-Không cố tình kích hoạt OOM trong môi trường dùng chung.
+Never intentionally trigger OOM in shared environments.
 
-## 61. Bài lab 5: xử lý start failure có kiểm soát
+## 61. Lab 5: Controlled Handling of Startup Failures
 
-1. Tạo snapshot/backup service lab tốt.
-2. Ghi PID, JDK path, Java options và wrapper log path.
-3. Đưa **một** option JVM không được version hỗ trợ vào **service lab**.
-4. Thử start và ghi Windows Event Viewer/Procrun stderr.
-5. Xác nhận Tomcat chưa tới bước Connector/Context nếu JVM fail sớm.
-6. Rollback option, start lại và xác minh HTTP health.
-7. Thử một port bind conflict trong lab với sự cho phép, quan sát lỗi khác tầng.
-8. So hai kết quả: JVM option error vs Tomcat Connector `BindException`.
-9. Ghi runbook phân biệt 1053/1067/port conflict.
-10. Dọn mọi listener/process test và khôi phục baseline.
+1. Snapshot/back up a healthy lab service.
+2. Record PID, JDK path, Java options, and wrapper log path.
+3. Add **one** unsupported JVM option to the **lab service**.
+4. Attempt start and capture Windows Event Viewer/Procrun stderr.
+5. Confirm Tomcat never reached Connector/Context stages when the JVM failed early.
+6. Roll back the option, restart, and verify HTTP health.
+7. Simulate a port bind conflict in the lab with authorization to observe a different failure layer.
+8. Compare both outcomes: JVM option error vs. Tomcat Connector `BindException`.
+9. Document a runbook distinguishing 1053/1067/port conflicts.
+10. Clean up all test listeners/processes and restore baseline.
 
-Tuyệt đối không dùng production service để tạo lỗi khởi động thử nghiệm.
+Never use a production service to simulate startup failures.
 
-## 62. Bài lab 6: nâng JVM cho service theo canary
+## 62. Lab 6: Canary JVM Upgrade for a Service
 
-1. Chuẩn bị hai Java runtimes tương thích và đã được phê duyệt trên Windows lab.
-2. Chạy Tomcat service trên runtime A, ghi version/flags/health.
-3. Kiểm tra application dependencies/JDBC/TLS trên runtime B.
-4. Drain service khỏi LB staging nếu có.
-5. Stop service và sao lưu cấu hình Procrun.
-6. Thay Java Virtual Machine path sang runtime B, không xóa các options cần thiết.
-7. Start service và xác nhận actual JVM/runtime A→B đã đổi.
-8. Test HTTP/HTTPS, servlet lifecycle, session, logging, metrics và GC.
-9. Thử rollback về runtime A bằng config snapshot.
-10. Ghi các điều kiện cần trước rollout multi-node production.
+1. Prepare two approved, compatible Java runtimes on the Windows lab.
+2. Run the Tomcat service on runtime A and record version/flags/health.
+3. Check application dependencies/JDBC/TLS against runtime B.
+4. Drain the service from a staging LB if present.
+5. Stop the service and back up Procrun settings.
+6. Switch the Java Virtual Machine path to runtime B without deleting required options.
+7. Start the service and verify the actual JVM/runtime switched from A→B.
+8. Test HTTP/HTTPS, servlet lifecycle, sessions, logging, metrics, and GC.
+9. Practice rolling back to runtime A using the config snapshot.
+10. Document prerequisites for multi-node production rollouts.
 
-Một Java version mới có thể thay đổi GC ergonomics, cipher policies, charset và TLS provider behavior ngay cả khi application code không đổi.
+A newer Java version can alter GC ergonomics, cipher policies, charsets, and TLS provider behavior even when application code does not change.
 
-## 63. Quy trình chuẩn khi đổi Java settings của production service
+## 63. Standard Procedure for Changing Production Service Java Settings
 
-1. **Inventory:** tên Windows service, binary path, wrapper/Tomcat/JDK versions, instance base, account.
-2. **Baseline:** PID, health, service state, heap/JVM flags, GC, latency và error rate.
-3. **Backup:** lưu cấu hình service/wrapper đã được bảo vệ, quyền ACL và rollback steps.
-4. **Risk analysis:** xem memory budget Windows host, JVM compatibility, Java option syntax và TLS/driver compatibility.
-5. **Staging reproduction:** test bằng cùng wrapper/service account và Java runtime.
-6. **Canary:** chọn một node, rút khỏi LB và chờ drain.
-7. **Apply:** thay Java tab/Procrun service settings, ghi change revision.
-8. **Restart:** stop/start đúng Windows service, tránh accidental parallel Catalina instance.
-9. **Verify:** PID mới, JVM thực, heap max, GC log, active Connector, URL/health.
-10. **Observe:** p95/p99, GC, Windows memory, service recovery events và JDBC pool.
-11. **Rollout:** lặp theo node có headroom N-1, không restart toàn fleet đồng thời.
-12. **Rollback:** dùng snapshots/options cũ nếu startup/metrics bất thường.
-13. **Document:** cập nhật runbook và test định kỳ sau Windows reboot.
-14. **Review:** xác định phiên bản JDK/Tomcat cần vá và nhịp cập nhật bảo mật.
+1. **Inventory:** Windows service name, binary path, wrapper/Tomcat/JDK versions, instance base, account.
+2. **Baseline:** PID, health, service state, heap/JVM flags, GC, latency, and error rate.
+3. **Backup:** save protected service/wrapper configuration, ACLs, and rollback steps.
+4. **Risk analysis:** review Windows host memory budget, JVM compatibility, Java option syntax, and TLS/driver compatibility.
+5. **Staging reproduction:** test with the exact same wrapper/service account and Java runtime.
+6. **Canary:** pick one node, drain from LB, and wait.
+7. **Apply:** update Java tab/Procrun service settings and record the change revision.
+8. **Restart:** stop/start the right Windows service, avoiding accidental parallel Catalina instances.
+9. **Verify:** new PID, real JVM, max heap, GC log, active Connector, URL/health.
+10. **Observe:** p95/p99, GC, Windows memory, service recovery events, and JDBC pool.
+11. **Rollout:** repeat node-by-node maintaining N-1 headroom; never restart the entire fleet at once.
+12. **Rollback:** restore old snapshots/options if startup/metrics degrade.
+13. **Document:** update runbooks and verify periodically after Windows reboots.
+14. **Review:** track JDK/Tomcat patches and security update cadence.
 
-**Đổi Java runtime/heap hầu như luôn cần JVM process restart.** Một thao tác reload WAR không đổi Java Virtual Machine đã được service wrapper nạp.
+**Changing Java runtime/heap almost always requires a JVM process restart.** Reloading a WAR does not swap the Java Virtual Machine already loaded by the service wrapper.
 
-## 64. Checklist production
+## 64. Production Checklist
 
-- [ ] Xác định rõ Tomcat chạy bằng Windows Service hay `catalina.bat`.
-- [ ] Biết service name khác display name và binary executable.
-- [ ] Xác nhận Procrun/Tomcat version và Java/JDK compatibility.
-- [ ] Ghi lại `Win32_Service`: `StartName`, `PathName`, `ProcessId`, `StartMode`.
-- [ ] Java Virtual Machine path/`jvm.dll` tồn tại và architecture phù hợp.
-- [ ] Không dùng `java -version` của terminal làm kết luận về JVM của service.
-- [ ] Không mặc định `setenv.bat`/`CATALINA_OPTS` có hiệu lực với Procrun service.
-- [ ] Có một owner cho `-Xms/-Xmx` và wrapper memory fields.
-- [ ] Đã xác minh heap/GC/runtime flags **trên PID đang nhận request**.
-- [ ] `CATALINA_HOME` và `CATALINA_BASE` đúng, không tranh chấp khi multi-instance.
-- [ ] `conf/server.xml` đúng base và Connector ports không đụng nhau.
-- [ ] Service account least privilege, có Log on as a service.
-- [ ] ACL read/execute cho JDK/Tomcat, write cho logs/temp/work/diagnostics.
-- [ ] Không phụ thuộc mapped drives/relative paths của admin terminal.
-- [ ] JVM options không chứa secrets được log lộ; TLS trust/keystore protected.
-- [ ] GC logs và heap dumps có disk quotas, file permissions và retention.
-- [ ] Có Windows SCM events, Procrun, JULI và application logs theo correlation.
-- [ ] Readiness/health khác với trạng thái SCM Running.
-- [ ] Remote JMX (nếu có) được bảo vệ, không bật public unauthenticated RMI.
-- [ ] Có monitoring CPU/Working Set/private bytes/threads/handles và JVM heap/GC.
-- [ ] Có cảnh báo service crash/restart, HTTP 5xx/p99, JDBC pool và certificate expiry.
-- [ ] Service Recovery không tạo crash-loop; đã thử lỗi trên lab.
-- [ ] Thay JVM/heap/flags theo staging → canary → rollout → rollback.
-- [ ] Không sửa registry wrapper thủ công khi có công cụ service editor/update chính thức.
-- [ ] Khi nâng JDK, kiểm tra GC flags/TLS/driver/Javax-Jakarta compatibility.
-- [ ] Đã kiểm thử auto-start và permissions sau Windows reboot.
-- [ ] Không dùng `taskkill /F` thay graceful stop nếu không có tình huống khẩn cấp.
-- [ ] Có runbook phân biệt JVM start error, Connector bind error và app deployment error.
+- [ ] Clearly identify whether Tomcat runs as a Windows Service or via `catalina.bat`.
+- [ ] Know that service name differs from display name and binary executable.
+- [ ] Verify Procrun/Tomcat version and Java/JDK compatibility.
+- [ ] Record `Win32_Service`: `StartName`, `PathName`, `ProcessId`, `StartMode`.
+- [ ] Java Virtual Machine path/`jvm.dll` exists and architecture matches.
+- [ ] Do not use terminal `java -version` to judge the service's JVM.
+- [ ] Do not assume `setenv.bat`/`CATALINA_OPTS` affect a Procrun service.
+- [ ] Maintain a single owner for `-Xms/-Xmx` and wrapper memory fields.
+- [ ] Verified heap/GC/runtime flags **on the PID serving requests**.
+- [ ] `CATALINA_HOME` and `CATALINA_BASE` are accurate without multi-instance contention.
+- [ ] `conf/server.xml` matches the base and Connector ports do not collide.
+- [ ] Service account has least privilege and Log on as a service right.
+- [ ] ACLs grant read/execute for JDK/Tomcat and write for `logs`/`temp`/`work`/`diagnostics`.
+- [ ] No reliance on mapped drives or relative paths from an admin terminal.
+- [ ] JVM options do not leak secrets to logs; TLS trust/keystores protected.
+- [ ] GC logs and heap dumps have disk quotas, file permissions, and retention.
+- [ ] Windows SCM events, Procrun, JULI, and app logs are correlated.
+- [ ] Readiness/health checks are distinct from SCM Running state.
+- [ ] Remote JMX (if enabled) is secured; no public unauthenticated RMI.
+- [ ] Monitoring covers CPU/Working Set/private bytes/threads/handles and JVM heap/GC.
+- [ ] Alerts exist for service crashes/restarts, HTTP 5xx/p99, JDBC pool, and certificate expiry.
+- [ ] Service Recovery does not trigger crash-loops; failure paths tested in lab.
+- [ ] JVM/heap/flag changes follow staging → canary → rollout → rollback.
+- [ ] Do not manually edit wrapper registry keys when official service editor/update tools exist.
+- [ ] When upgrading JDK, check GC flags/TLS/drivers/Javax-Jakarta compatibility.
+- [ ] Tested auto-start and permissions across a Windows reboot.
+- [ ] Never use `taskkill /F` instead of graceful stop outside emergencies.
+- [ ] Runbooks exist distinguishing JVM start errors, Connector bind errors, and app deployment errors.
 
-## 65. Câu hỏi tự kiểm tra
+## 65. Self-Check Questions
 
-1. Windows SCM và Procrun đóng những vai trò khác nhau nào khi khởi động Tomcat?
-2. Vì sao `sc.exe query` báo Running nhưng app vẫn có thể chưa ready?
-3. Cấu hình `JAVA_OPTS` và `CATALINA_OPTS` trong `setenv.bat` có tự được service dùng không?
-4. Tại sao `java -version` trong terminal không đủ để xác định Java của service?
-5. Service name và display name khác nhau thế nào?
-6. `tomcat10.exe` và `tomcat10w.exe` có vai trò gì?
-7. `service.bat install` khác cập nhật Java tab của service đã đăng ký ra sao?
-8. Khi nào `jvm.dll` architecture mismatch làm startup thất bại?
-9. `--JvmMx` và `-Xmx` thuộc hai kiểu cấu hình nào?
-10. Vì sao cần tránh đặt heap max ở hai nguồn mâu thuẫn?
-11. Thay Java tab có làm một JVM đang chạy đổi heap ngay không?
-12. `CATALINA_BASE` khác `CATALINA_HOME` ở những tài nguyên nào?
-13. Hai services dùng chung base directory có thể gây lỗi gì?
-14. Nếu một service account không có quyền ghi `temp`, bạn tìm dấu vết ở đâu?
-15. Khi JVM không load được, Procrun logs hữu ích hơn JULI logs như thế nào?
-16. Windows error 1053/1067 có phải nguyên nhân Java cụ thể không?
-17. Vì sao mapped drive của interactive user có thể không tồn tại khi service chạy?
-18. Cần đối chiếu những gì khi JVM options gây GC logging startup failure?
-19. Tại sao `-Xmx` không được coi là tổng RAM của Tomcat process?
-20. JMX và `jcmd` giúp xác nhận effective VM settings theo PID như thế nào?
-21. Khi chuyển Java 8 sang JDK mới, vì sao cần kiểm tra legacy GC flags?
-22. Java truststore system properties có tự bật HTTPS inbound Connector không?
-23. Vì sao phải bảo vệ heap dumps và output `VM.system_properties`?
-24. Khi một service restart đột ngột, làm sao phân biệt crash-loop do config sai với tải cao?
-25. Làm sao xác định một service Running nhưng port bị process khác chiếm?
-26. Khi có nhiều Windows services trên cùng host, memory budget nên tính như thế nào?
-27. Service recovery có thay thế session persistence, graceful drain và HA không?
-28. Nêu các bước canary thay Java Virtual Machine path mà không restart cả cụm.
-29. Trường hợp nào nên rollback Java options thay vì sửa `server.xml`?
-30. Vì sao kiểm tra sau reboot quan trọng đối với Windows Service account và môi trường?
+1. What distinct roles do Windows SCM and Procrun play when starting Tomcat?
+2. Why can `sc.exe query` report Running while the app is still unready?
+3. Are `JAVA_OPTS` and `CATALINA_OPTS` in `setenv.bat` automatically used by the service?
+4. Why is `java -version` in a terminal insufficient to identify the service's Java?
+5. How do service name and display name differ?
+6. What roles do `tomcat10.exe` and `tomcat10w.exe` serve?
+7. How does `service.bat install` differ from updating the Java tab of a registered service?
+8. When does a `jvm.dll` architecture mismatch break startup?
+9. Which two configuration styles do `--JvmMx` and `-Xmx` belong to?
+10. Why should conflicting max heap settings in two places be avoided?
+11. Does updating the Java tab immediately change heap size on a running JVM?
+12. Which resources separate `CATALINA_BASE` from `CATALINA_HOME`?
+13. What errors can occur if two services share a base directory?
+14. If a service account lacks write access to `temp`, where do you look for clues?
+15. When the JVM fails to load, why are Procrun logs more useful than JULI logs?
+16. Are Windows errors 1053/1067 specific Java root causes?
+17. Why might an interactive user's mapped drive be unavailable when the service runs?
+18. What should be checked when JVM options cause a GC logging startup failure?
+19. Why must `-Xmx` not be treated as the total RAM of the Tomcat process?
+20. How do JMX and `jcmd` help confirm effective VM settings by PID?
+21. When moving from Java 8 to a newer JDK, why check legacy GC flags?
+22. Do Java truststore system properties automatically enable an inbound HTTPS Connector?
+23. Why must heap dumps and `VM.system_properties` output be protected?
+24. When a service restarts suddenly, how do you distinguish a config crash-loop from high load?
+25. How do you determine that a service is Running while another process holds its port?
+26. When multiple Windows services share a host, how should memory budgets be calculated?
+27. Does service recovery replace session persistence, graceful draining, and HA?
+28. Outline the steps to canary-upgrade a Java Virtual Machine path without restarting the entire cluster.
+29. When should you roll back Java options instead of editing `server.xml`?
+30. Why is post-reboot testing important for a Windows Service account and environment?
 
-## 66. Kết luận
+## 66. Conclusion
 
-Tomcat chạy trên Windows Service có **hai lớp vận hành**: **SCM/Procrun** quản lý service lifecycle, executable, account và **cấu hình JVM được lưu**, còn **Tomcat** quản lý Connector, Context, Servlet, JNDI và các ứng dụng Java web. Vì vậy, `JAVA_HOME`, `JAVA_OPTS`, `CATALINA_OPTS` và `setenv.bat` trong terminal **không phải bằng chứng** cấu hình thực tế của một service đã cài. Khi thay Java version, heap hoặc GC flags, hãy bắt đầu từ service name và Java tab/Procrun settings, rồi xác minh **đúng PID, đúng JVM và đúng Connector** sau khi restart.
+Tomcat running as a Windows Service has **two operational layers**: **SCM/Procrun** manages the service lifecycle, executable, account, and **persisted JVM configuration**, while **Tomcat** manages Connectors, Contexts, Servlets, JNDI, and Java web applications. Consequently, `JAVA_HOME`, `JAVA_OPTS`, `CATALINA_OPTS`, and `setenv.bat` in a terminal **are not proof** of an installed service's actual configuration. When changing Java versions, heap, or GC flags, start from the service name and Java tab/Procrun settings, then verify the **exact PID, JVM, and Connector** after restarting.
 
-Vận hành production cần thêm **least-privilege account, NTFS ACL, absolute paths, bảo vệ secrets/truststores, nhiều tầng logs, monitoring Windows/JVM/Tomcat và readiness độc lập với SCM state**. Khi xuất hiện lỗi 1053/1067, port conflict hoặc OOM, điều tra theo chuỗi **SCM → Procrun → JVM → Tomcat Bootstrap → Connector → ứng dụng**, không thay đổi cấu hình tùy đoán. Một Windows service đáng tin cậy phải có khả năng restart sau reboot, cập nhật JVM theo canary, graceful drain khi bảo trì và rollback có bằng chứng khi phiên bản hay tham số mới gây lỗi.
-
+Production operation additionally requires **least-privilege accounts, NTFS ACLs, absolute paths, protected secrets/truststores, multi-layered logs, Windows/JVM/Tomcat monitoring, and readiness independent of SCM state**. When encountering errors 1053/1067, port conflicts, or OOM, investigate along the chain **SCM → Procrun → JVM → Tomcat Bootstrap → Connector → application** rather than guessing config edits. A reliable Windows service must survive reboots, support canary JVM updates, drain gracefully during maintenance, and roll back cleanly with evidence when a new version or parameter introduces errors.

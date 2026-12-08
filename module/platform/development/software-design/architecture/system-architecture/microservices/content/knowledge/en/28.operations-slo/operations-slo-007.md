@@ -1,21 +1,21 @@
-# Quản lý năng lực và dự báo nhu cầu tài nguyên trong Microservices
+# Capacity Planning and Resource Demand Forecasting in Microservices
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể giải thích **capacity planning** và **demand forecasting** trong hệ thống microservices; chuyển yêu cầu nghiệp vụ và SLO thành nhu cầu CPU, RAM, I/O, kết nối, số replica và năng lực xử lý hàng đợi; nhận diện điểm nghẽn ở service và dependency; lập dự báo theo giờ cao điểm, tăng trưởng, sự kiện bất thường và kịch bản lỗi; thiết kế headroom cùng cơ chế autoscaling phù hợp; thực hiện load test, quan sát sai lệch dự báo và điều chỉnh ngân sách tài nguyên.
+After this lesson, learners can explain **capacity planning** and **demand forecasting** in microservices systems; translate business requirements and SLOs into CPU, RAM, I/O, connection, replica, and queue-processing capacity; identify bottlenecks in services and dependencies; forecast across peak hours, growth, special events, and failure scenarios; design appropriate headroom and autoscaling; execute load tests, track forecast error, and adjust resource budgets.
 
-Ý tưởng trung tâm là: **năng lực hệ thống phải được chứng minh bằng thông lượng thành công ở mức SLO chấp nhận được, thay vì chỉ bằng số pod hoặc tỷ lệ CPU còn trống**. Quản lý năng lực còn bao gồm khả năng phục hồi khi một node, một zone hay một dependency bị giảm năng lực.
+The central idea is: **system capacity must be proven by successful throughput at acceptable SLOs, rather than pod counts or idle CPU percentages alone**. Capacity management also covers surviving the loss of a node, zone, or degraded dependency.
 
-## 1. Capacity planning là gì?
+## 1. What Is Capacity Planning?
 
-**Capacity (năng lực)** là khối lượng công việc hệ thống có thể xử lý trong những ràng buộc cụ thể: độ trễ, tỷ lệ lỗi, tính đúng đắn, chi phí và mức dự phòng. Capacity planning là quá trình đo hiện trạng, dự báo tải, xác định giới hạn và chuẩn bị tài nguyên đủ để đáp ứng tải đó.
+**Capacity** is the volume of work a system can handle within specific constraints: latency, error rate, correctness, cost, and redundancy. Capacity planning is the process of measuring current state, forecasting load, identifying limits, and provisioning enough resources to meet that load.
 
-**Demand (nhu cầu)** là lượng công việc đến hệ thống: request, giao dịch, event, job, số người dùng đồng thời, byte cần lưu trữ hoặc tác vụ tính toán. Demand forecasting là ước lượng nhu cầu theo thời gian và theo kịch bản, không chỉ dựa vào một giá trị trung bình.
+**Demand** is the workload arriving at the system: requests, transactions, events, jobs, concurrent users, bytes stored, or compute tasks. Demand forecasting estimates demand over time and across scenarios rather than relying on a single average.
 
-Ví dụ, một website bán hàng có những dòng tải rất khác nhau:
+For example, an e-commerce site carries vastly different load shapes:
 
 ~~~text
-                       Người dùng
+                         Users
                            |
                       API Gateway
                            |
@@ -23,7 +23,7 @@ Ví dụ, một website bán hàng có những dòng tải rất khác nhau:
            |               |                  |
            v               v                  v
      Catalog API       Order API        Account API
-    đọc sản phẩm      tạo đơn hàng     xác thực / hồ sơ
+    read products     create orders    auth / profiles
            |               |
            v               +----------> Payment Provider
       Search / DB           |
@@ -37,55 +37,55 @@ Ví dụ, một website bán hàng có những dòng tải rất khác nhau:
                 Inventory Worker   Email Worker
 ~~~
 
-Một đợt flash sale làm Catalog tăng gấp mười lần, nhưng lượng đặt hàng có thể chỉ tăng gấp ba. Nếu nhân bản mọi service theo cùng một hệ số, hệ thống tốn tài nguyên mà chưa chắc giải quyết nghẽn. Microservices cho phép hoạch định **mỗi dịch vụ theo đặc tính công việc riêng**, đồng thời phải theo dõi sức chịu tải của những dependency mà nhiều service cùng sử dụng.
+A flash sale might spike Catalog 10× while Order volume grows only 3×. Scaling every service by the same factor wastes resources without necessarily curing bottlenecks. Microservices allow planning **each service to its own workload profile**, while still tracking the capacity of shared dependencies.
 
-### Ba câu hỏi bắt buộc
+### Three Mandatory Questions
 
-1. **Nhu cầu sẽ đến khi nào và theo hình dạng nào?** Tăng đều theo tháng, tăng theo giờ trong ngày, burst kéo dài vài giây, chạy batch ban đêm hay khuyến mãi có thời điểm định trước?
-2. **Năng lực hiện tại và giới hạn thật ở đâu?** CPU của pod, connection pool, database IOPS, lock, Kafka partition, Redis memory, network, rate limit của hệ thống bên ngoài?
-3. **Khi một thành phần hỏng, phần còn lại có đủ năng lực không?** Một zone bị mất, rolling deploy đang diễn ra, cache cold hoặc một service cần retry hàng loạt có thể làm thay đổi yêu cầu capacity.
+1. **When will demand arrive and in what shape?** Steady monthly growth, diurnal peaks, multi-second bursts, nightly batches, or scheduled promotions?
+2. **Where are current capacity and real bottlenecks?** Pod CPU, connection pools, database IOPS, locks, Kafka partitions, Redis memory, networking, external rate limits?
+3. **If one component fails, does the rest still hold enough capacity?** Losing a zone, an ongoing rolling deploy, cold caches, or mass retries can drastically alter capacity needs.
 
-Một kế hoạch chỉ có con số “10 replica” mà không có SLO, đặc tính tải và kiểm thử chứng minh con số đó là chưa đầy đủ.
+A plan stating only "10 replicas" without SLOs, load profiles, and supporting tests is incomplete.
 
-## 2. Phân biệt capacity, utilization, saturation và demand
+## 2. Distinguishing Capacity, Utilization, Saturation, and Demand
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 | --- | --- | --- |
-| Demand | Công việc được gửi tới | 1.200 HTTP request/giây |
-| Throughput | Công việc hoàn thành thực sự | 1.000 request thành công/giây |
-| Capacity | Thông lượng bền vững trong các ràng buộc SLO | 1.100 request/giây với p95 dưới 200 ms |
-| Utilization | Tỷ lệ sử dụng tài nguyên | CPU trung bình 68% trên request được cấp |
-| Saturation | Dấu hiệu hàng chờ và tài nguyên bắt đầu nghẽn | DB pool wait tăng, thread queue dài |
-| Headroom | Phần năng lực chưa dùng để đón đột biến/lỗi | Khả năng xử lý cao hơn tải dự báo 25% |
-| Backlog | Công việc còn chờ | 40.000 message trong queue |
-| Latency | Thời gian hoàn thành | p95 HTTP = 180 ms |
-| Error rate | Tỷ lệ yêu cầu không hoàn thành đúng | 0,2% request lỗi |
+| Demand | Work sent to the system | 1,200 HTTP requests/second |
+| Throughput | Work actually completed | 1,000 successful requests/second |
+| Capacity | Sustainable throughput within SLO constraints | 1,100 requests/second with p95 under 200 ms |
+| Utilization | Share of resource consumed | Average CPU 68% of allocated requests |
+| Saturation | Signs of queueing and resource contention | Rising DB pool waits, growing thread queues |
+| Headroom | Unused capacity reserved for bursts/failures | Ability to handle 25% above forecast load |
+| Backlog | Work still waiting | 40,000 messages in queue |
+| Latency | Time to complete | p95 HTTP = 180 ms |
+| Error rate | Fraction of requests failing to complete properly | 0.2% failed requests |
 
-**Utilization thấp không chứng minh hệ thống còn nhiều capacity.** Một Payment Service có CPU 15% nhưng đang chờ nhà cung cấp thanh toán với giới hạn 100 giao dịch/giây có thể đã đạt ngưỡng nghiệp vụ. Một Order Service với CPU 40% nhưng database connection pool bị đợi hàng trăm mili giây cũng có thể mất SLO.
+**Low utilization does not prove abundant capacity.** A Payment Service at 15% CPU waiting on a payment provider capped at 100 transactions/second may already be at its business ceiling. An Order Service at 40% CPU with hundreds of milliseconds of database connection-pool waits can also miss its SLO.
 
-Ngược lại, CPU trung bình 85% không tự động là lỗi. Nếu workload CPU-bound, ứng dụng ổn định, độ trễ và lỗi nằm trong SLO, mức sử dụng cao có thể chấp nhận; cần xét khả năng phản ứng trước burst và tác động khi mất replica.
+Conversely, 85% average CPU is not automatically a failure. If a workload is CPU-bound, stable, and latency/errors stay inside SLOs, high utilization may be acceptable; just evaluate burst responsiveness and replica-loss impact.
 
-### Capacity luôn đi kèm một điều kiện đo
+### Capacity Always Carries Measurement Conditions
 
-Câu “một pod xử lý 300 RPS” thiếu thông tin nếu không nêu request mix, payload, cache hit, số kết nối DB, tỉ lệ lỗi, phiên bản ứng dụng, máy chủ và mục tiêu độ trễ. Một kết quả đo cần có dạng:
+Saying "one pod handles 300 RPS" lacks meaning without stating request mix, payload size, cache hit rate, DB connections, error rate, app version, hardware, and latency target. A benchmark statement should read:
 
-> Với workload W, bản phát hành V, cấu hình C và những dependency D, một replica xử lý bền vững X request/giây trong T phút, với p95 dưới giới hạn L, error rate dưới ngưỡng E, không tích lũy backlog.
+> Under workload W, release V, config C, and dependencies D, one replica sustainably serves X requests/second for T minutes with p95 below limit L, error rate below E, and zero accumulating backlog.
 
-Chỉ khi điều kiện thử gần với production, số liệu mới có ích cho capacity planning.
+Only when test conditions resemble production are those numbers useful for capacity planning.
 
-## 3. Bắt đầu từ SLO và hành trình nghiệp vụ
+## 3. Start from SLOs and Business Journeys
 
-**Service Level Indicator (SLI)** là số đo phản ánh trải nghiệm hoặc kết quả dịch vụ, chẳng hạn tỷ lệ HTTP request thành công, p95/p99 latency, số đơn tạo chính xác hay thời gian hoàn thành một batch.
+A **Service Level Indicator (SLI)** measures user experience or service output, such as HTTP success ratio, p95/p99 latency, accurately created orders, or batch completion time.
 
-**Service Level Objective (SLO)** là ngưỡng mong muốn cho SLI trong cửa sổ thời gian. Ví dụ:
-- 99,9% request đọc Catalog hợp lệ được đáp ứng thành công trong cửa sổ 30 ngày.
-- p95 truy vấn sản phẩm trong giờ cao điểm dưới 200 ms theo định nghĩa đo thống nhất.
-- 99% sự kiện thanh toán đủ điều kiện được xử lý trong vòng 60 giây.
-- Báo cáo đối soát của ngày D hoàn tất trước 05:00 ngày D+1.
+A **Service Level Objective (SLO)** sets the desired threshold for an SLI over a time window. Examples:
+- 99.9% of valid Catalog read requests succeed over a 30-day window.
+- Peak-hour product-query p95 stays below 200 ms under an agreed measurement definition.
+- 99% of eligible payment events complete within 60 seconds.
+- Day D's reconciliation report finishes before 05:00 on Day D+1.
 
-Các ví dụ là mục tiêu minh họa; từng sản phẩm cần chốt mục tiêu thật theo kỳ vọng nghiệp vụ.
+These examples illustrate targets; each product must lock in real targets from business expectations.
 
-Capacity planning cần bảo vệ **SLO của hành trình quan trọng**, không chỉ SLO riêng từng service. Nếu Checkout phải qua Inventory, Payment và Order, việc Order còn rất nhiều CPU nhưng Payment quá tải vẫn khiến khách hàng không hoàn tất thanh toán.
+Capacity planning must protect **critical journey SLOs**, not only isolated service SLOs. If Checkout traverses Inventory, Payment, and Order, spare CPU on Order will not save customers when Payment is overloaded.
 
 ~~~text
 Checkout SLO
@@ -97,100 +97,100 @@ Checkout SLO
     +--> DB commit / consistency
 ~~~
 
-Tùy nghiệp vụ, một yêu cầu có thể thất bại do bất kỳ thành phần bắt buộc nào. Do đó, cần ngân sách latency cho từng đoạn đường, timeout theo ngân sách toàn tuyến và năng lực dự phòng cho các dependency chính.
+Depending on the flow, a request fails if any mandatory component fails. Allocate latency budgets per hop, set timeouts aligned with the end-to-end budget, and reserve capacity on key dependencies.
 
-**Error budget** là mức không đạt mục tiêu được SLO cho phép trong một cửa sổ. Nó giúp đánh giá rủi ro vận hành và ưu tiên độ tin cậy, nhưng không phải lý do để cố tình để hệ thống sát ngưỡng nghẽn. Capacity thiếu thường dẫn tới lỗi đột biến, retry storm và tỷ lệ gián đoạn không tuyến tính.
+An **error budget** is the allowable failure to meet an SLO over a window. It guides operational risk and reliability priorities, not an excuse to run systems right against saturation cliffs. Insufficient capacity causes sudden error spikes, retry storms, and nonlinear degradation.
 
-## 4. Đo tải nền trước khi dự báo
+## 4. Measure Baseline Load Before Forecasting
 
-Một dự báo tốt bắt đầu từ telemetry hiện có. Thu thập theo thời gian, phiên bản triển khai, tenant, vùng và loại endpoint hoặc loại công việc; tránh chỉ nhìn tổng traffic.
+Good forecasts start from existing telemetry. Collect metrics sliced by time, deployment version, tenant, region, and endpoint or job class; never rely solely on aggregate traffic.
 
-**Đối với HTTP/API:**
-- Request rate theo route/nhóm route, method và mã kết quả.
-- p50, p95, p99 latency; tỷ lệ timeout và HTTP 429/5xx.
-- In-flight requests, queue trong executor, số thread bận.
-- Request/response size, loại payload, tỷ lệ cache hit/miss.
-- CPU sử dụng, CPU throttling, memory working set, heap và GC pause.
-- Connection pool active/idle/pending và độ trễ truy vấn DB.
-- Tỷ lệ retry và số lời gọi tới downstream trên mỗi giao dịch nghiệp vụ.
+**For HTTP/APIs:**
+- Request rate by route/route group, method, and outcome code.
+- p50, p95, p99 latency; timeout and HTTP 429/5xx ratios.
+- In-flight requests, executor queue depth, busy thread counts.
+- Request/response sizes, payload types, cache hit/miss ratios.
+- CPU usage, CPU throttling, memory working set, heap, and GC pauses.
+- Connection pool active/idle/pending counts and DB query latency.
+- Retry ratios and downstream calls per business transaction.
 
-**Đối với worker, broker và job:**
-- Số message/s đến, xử lý thành công, retry và dead-letter.
-- Consumer lag, tuổi message lâu nhất, queue depth.
-- Thời gian xử lý một message và concurrency an toàn.
-- Số partition, consumer đang hoạt động và khả năng rebalance.
-- Thời gian chạy job, tỷ lệ job thành công, lịch bị bỏ lỡ và khối lượng theo từng kỳ.
+**For workers, brokers, and jobs:**
+- Messages/second arriving, succeeded, retried, and dead-lettered.
+- Consumer lag, oldest message age, queue depth.
+- Processing time per message and safe concurrency.
+- Partition counts, active consumers, and rebalance frequency.
+- Job runtimes, success rates, missed schedules, and per-period volumes.
 
-**Đối với storage và dependency:**
-- Query/transaction rate, DB CPU/I/O, lock waits, WAL và replication lag.
-- Tổng số kết nối từ mọi pod, số kết nối đang xử lý thực.
-- Redis hit ratio, memory, eviction và network.
-- Dung lượng dữ liệu, tăng trưởng index, backup size và tốc độ restore.
-- Giới hạn API bên ngoài: request/giây, concurrency, quota ngày và rate limit.
+**For storage and dependencies:**
+- Query/transaction rates, DB CPU/I/O, lock waits, WAL, and replication lag.
+- Total connections summed across all pods versus active processing connections.
+- Redis hit ratio, memory, evictions, and network.
+- Data volume, index growth, backup sizes, and restore speed.
+- External API limits: requests/second, concurrency, daily quotas, rate limits.
 
-Thông tin tải cần bao phủ ngày thường, cuối tuần, cuối tháng, kỳ kế toán, chiến dịch, giờ cao điểm và sự cố đã xảy ra. Bình quân ngày có thể rất thấp trong khi đỉnh năm phút gây outage.
+Telemetry must span weekdays, weekends, month-ends, accounting closes, campaigns, peak hours, and past incidents. A low daily average can hide a 5-minute spike that triggers an outage.
 
-### Chọn cửa sổ thời gian có ý nghĩa
+### Choosing Meaningful Time Windows
 
-Ví dụ tổng traffic trong ngày là 8,64 triệu request:
+Suppose daily traffic totals 8.64 million requests:
 
 ~~~text
-Daily average = 8.640.000 / 86.400 = 100 RPS
+Daily average = 8,640,000 / 86,400 = 100 RPS
 ~~~
 
-Nhưng có thể lúc 20:00–20:15 tải đạt 1.200 RPS. Nếu thiết kế bằng 100 RPS trung bình, hệ thống thiếu năng lực hơn mười lần ở thời điểm quan trọng. Cần xem cả:
-- Đỉnh trong cửa sổ ngắn, ví dụ 1 phút/5 phút, để đánh giá burst.
-- Đỉnh duy trì 15–60 phút, để thiết kế năng lực bền vững.
-- Phân phối request theo các endpoint nặng và nhẹ.
-- Đỉnh của các service có xảy ra đồng thời hay không.
-- Những giờ đầu của batch sau khi scheduler bị gián đoạn.
+Yet between 20:00 and 20:15 load may reach 1,200 RPS. Sizing for the 100 RPS mean under-provisions critical peaks by over tenfold. Examine both:
+- Short-window peaks, e.g., 1-minute/5-minute, to size for bursts.
+- Sustained peaks over 15–60 minutes, to size sustainable capacity.
+- Request distribution across heavy and light endpoints.
+- Whether peaks across different services coincide.
+- Early batch hours after a scheduler disruption.
 
-Đừng dùng p99 của các mẫu có quá ít quan sát để suy diễn chính xác; xem số mẫu, cửa sổ và cách histogram/metric được tổng hợp.
+Never extrapolate accurately from p99 on sparse samples; inspect sample counts, windows, and how histograms/metrics aggregate.
 
-## 5. Chuyển tải nghiệp vụ thành tải kỹ thuật
+## 5. Translating Business Load into Technical Load
 
-Một giao dịch người dùng không tương đương một request nội bộ.
+One user transaction rarely equals one internal request.
 
-Giả sử một lượt checkout bình thường tạo:
-- 1 request tới Gateway.
-- 1 request tới Order API.
-- 2 lời gọi đồng bộ tới Inventory/Pricing.
-- 1 lời gọi tới Payment.
-- 1 lần ghi transaction DB và 3 event cho các consumer.
+Suppose a normal checkout generates:
+- 1 request to Gateway.
+- 1 request to Order API.
+- 2 synchronous calls to Inventory/Pricing.
+- 1 call to Payment.
+- 1 DB transaction write and 3 events for downstream consumers.
 
-Nếu đạt 200 checkout/giây, workload downstream có thể là hàng trăm đến hàng nghìn thao tác/giây, chưa tính cache miss, retry, dead-letter hoặc tác vụ bổ sung.
+At 200 checkouts/second, downstream workload reaches hundreds or thousands of operations/second—before counting cache misses, retries, DLQs, or auxiliary tasks.
 
-Dùng **fan-out factor** để mô tả số việc phát sinh bởi một giao dịch:
+Use a **fan-out factor** to describe work spawned by one transaction:
 
 ~~~text
-External checkout rate       = 200 transactions/s
+External checkout rate        = 200 transactions/s
 Calls to inventory / checkout = 1
-Inventory request demand     = 200 requests/s
-Events per checkout          = 3
-Event production             = 600 events/s
+Inventory request demand      = 200 requests/s
+Events per checkout           = 3
+Event production              = 600 events/s
 ~~~
 
-Nếu 5% transaction gặp timeout rồi có một retry, tải có thể tăng hơn so với đầu vào. Không nhân một hệ số retry chung cho mọi service vì chính sách và số lần thử khác nhau; đo attempt rate tại đúng điểm.
+If 5% of transactions time out and trigger one retry, load grows beyond raw input. Never apply a blanket retry multiplier across every service since policies and attempt caps vary; measure attempt rates at each boundary.
 
-### Little's Law và số tác vụ đồng thời
+### Little's Law and Concurrency
 
-Trong một hệ thống tương đối ổn định, định luật Little:
+In a relatively stable system, Little's Law states:
 
 ~~~text
 L = λ × W
 
-L = số công việc trung bình đồng thời trong hệ
-λ = throughput đến / rời trung bình trong cùng trạng thái ổn định
-W = thời gian công việc ở trong hệ
+L = average number of concurrent items in the system
+λ = average arrival / departure throughput in steady state
+W = average time an item spends in the system
 ~~~
 
-Ví dụ, API nhận 500 request/giây, mỗi request mất trung bình 0,2 giây; số request in-flight trung bình khoảng 100. Nếu dependency chậm làm thời gian tăng lên 2 giây, số công việc đồng thời có thể lên khoảng 1.000 nếu đầu vào tiếp tục, kéo theo áp lực lên thread, pool và bộ nhớ.
+For example, an API serving 500 requests/second with an average 0.2-second duration holds roughly 100 in-flight requests. If a slow dependency pushes duration to 2 seconds while arrivals continue, concurrency climbs toward 1,000, straining threads, pools, and memory.
 
-Công thức giúp liên kết rate với concurrency. Nó **không** nói rằng tăng pool lên 1.000 sẽ giải quyết nghẽn: nếu DB chỉ xử lý được 300 transaction/giây thì số request chờ chỉ tăng lên.
+This formula connects rate to concurrency. It does **not** mean enlarging a thread pool to 1,000 cures a bottleneck: if the DB only processes 300 transactions/second, waiting requests simply pile up.
 
-## 6. Tìm điểm nghẽn trước khi quyết định thêm replica
+## 6. Find Bottlenecks Before Adding Replicas
 
-Một đường xử lý chỉ có thể tăng thông lượng đến mức các tài nguyên bắt buộc cho phép.
+A processing pipeline can only scale up to what its mandatory resources allow.
 
 ~~~text
 Client -> Gateway -> Order API -> Database
@@ -198,71 +198,71 @@ Client -> Gateway -> Order API -> Database
                               -> Broker / Consumer
 ~~~
 
-Giới hạn có thể chuyển từ CPU Order API sang DB hoặc Payment khi thêm pod. Vì vậy cần phân tích:
+Adding pods can simply shift the bottleneck from Order API CPU to the DB or Payment. Analyze per layer:
 
-| Tầng | Điểm nghẽn thường gặp | Dấu hiệu | Hướng xử lý |
+| Layer | Common Bottleneck | Symptoms | Remediation Direction |
 | --- | --- | --- | --- |
-| Gateway | Connection, rate limit, network | Timeout, 429/5xx tại edge | Tối ưu routing, connection, quota, tăng edge capacity |
-| CPU-bound service | CPU / GC | CPU cao, request queue tăng | Profiling, tối ưu code, thêm replica khi còn nguồn CPU |
-| I/O-bound service | Chờ DB/API ngoài | CPU thấp, p95 cao, pool wait | Tối ưu dependency, timeout, bounded concurrency |
-| PostgreSQL/MySQL | Query, lock, IOPS, connection | Lock wait, slow queries, replica lag | Index, query plan, transaction, pooling, scale data |
-| Redis/cache | Eviction / hot key / network | Hit ratio giảm, latency tăng | Điều chỉnh TTL, key, memory, fallback |
-| Kafka consumer | Partition và xử lý | Lag tăng, một số consumer idle | Tối ưu handler, thêm partition/worker có đánh giá order |
-| Object storage/network | Bandwidth, request quota | Throughput plateau, timeout | Batch, CDN, parallelism trong quota |
-| Payment provider | Rate limit đối tác | 429, request bị từ chối | Queue, throttle, hợp đồng tăng quota, idempotency |
+| Gateway | Connections, rate limits, network | Timeouts, edge 429/5xx | Optimize routing, connections, quotas, edge capacity |
+| CPU-bound service | CPU / GC | High CPU, growing request queues | Profiling, code optimization, add replicas if CPU headroom exists |
+| I/O-bound service | Waiting on DB/external APIs | Low CPU, high p95, pool waits | Optimize dependencies, timeouts, bounded concurrency |
+| PostgreSQL/MySQL | Queries, locks, IOPS, connections | Lock waits, slow queries, replica lag | Indexes, query plans, transactions, pooling, data scaling |
+| Redis/cache | Evictions / hot keys / network | Falling hit ratio, rising latency | Tune TTLs, keys, memory, fallback |
+| Kafka consumer | Partitions and processing | Growing lag, some idle consumers | Optimize handlers, add partitions/workers checking ordering |
+| Object storage/network | Bandwidth, request quotas | Throughput plateaus, timeouts | Batching, CDN, quota-bounded parallelism |
+| Payment provider | Partner rate limits | 429s, rejected requests | Queueing, throttling, contractual quota bump, idempotency |
 
-**Nguyên tắc nút thắt:** capacity toàn tuyến bị giới hạn bởi thành phần mà luồng bắt buộc phải đi qua và khả năng xử lý hiệu quả của nó. Với nhiều nhánh song song, phép tính chi tiết có thể phức tạp hơn, nhưng tăng năng lực cho thành phần không nghẽn hiếm khi cải thiện throughput toàn tuyến.
+**Bottleneck principle:** end-to-end capacity is capped by the slowest mandatory component and its effective throughput. With parallel branches, math gets subtler, yet scaling a non-bottleneck component rarely raises end-to-end throughput.
 
-### Ví dụ database connection
+### Database Connection Example
 
-Một pod Order có pool tối đa 20 connection. Khi scale từ 5 lên 20 pod:
-
-~~~text
-5 × 20  = 100 connection tiềm năng
-20 × 20 = 400 connection tiềm năng
-~~~
-
-Nếu DB chỉ chịu tốt khoảng 150 connection theo workload thật, việc tăng 20 pod có thể làm DB tốn thêm bộ nhớ, lock và context switching. Khi hoạch định replica, phải tính tổng pool của **mọi service và job** sử dụng cùng DB, cả thời điểm rolling deployment khi số pod tạm vượt định mức.
-
-## 7. Tính năng lực mỗi replica bằng đo tải bền vững
-
-Mô hình tuyến tính là điểm khởi đầu, không phải kết luận cuối. Giả sử load test trên Catalog API cho thấy một replica có thể phục vụ ổn định 150 request/giây với p95 dưới 180 ms, lỗi không quá mục tiêu và các dependency không nghẽn.
-
-Nếu dự báo peak 1.200 request/giây:
+One Order pod has a max pool of 20 connections. Scaling from 5 to 20 pods yields:
 
 ~~~text
-N_base = ceil(1.200 / 150) = 8 replicas
+5 × 20  = 100 potential connections
+20 × 20 = 400 potential connections
 ~~~
 
-Nếu muốn dự trữ khoảng 25% khả năng xử lý trên tải peak dự báo:
+If the DB handles around 150 connections comfortably under real load, scaling to 20 pods adds memory overhead, lock contention, and context switching. When sizing replicas, sum pool caps across **every service and job** sharing the DB, including rolling deployments where pod counts temporarily surge.
+
+## 7. Sizing Replicas via Sustainable Load Tests
+
+Linear math is a starting point, not a final guarantee. Suppose load tests on Catalog API show one replica sustainably serves 150 requests/second with p95 under 180 ms, errors within target, and unchoked dependencies.
+
+For a forecast peak of 1,200 requests/second:
 
 ~~~text
-N_with_headroom = ceil((1.200 × 1,25) / 150) = 10 replicas
+N_base = ceil(1,200 / 150) = 8 replicas
 ~~~
 
-Số 10 phụ thuộc hoàn toàn vào điều kiện load test và giả định headroom. Nó không tính được tự động bằng cách lấy CPU của 1 pod nhân số pod nếu cache miss, connection pool hay DB contention thay đổi theo quy mô.
+To hold ~25% spare capacity above forecast peak:
 
-### Dự phòng khi mất một zone
+~~~text
+N_with_headroom = ceil((1,200 × 1.25) / 150) = 10 replicas
+~~~
 
-Giả sử 10 replica đủ phục vụ đỉnh với 25% headroom; hệ thống triển khai cân bằng trên ba availability zones. Nếu yêu cầu vẫn đủ năng lực tương đương sau khi mất một zone, số pod tổng có thể cần khoảng:
+The count 10 depends entirely on load-test conditions and headroom assumptions. You cannot blindly multiply 1 pod's CPU by N if cache misses, connection pools, or DB contention change at scale.
+
+### Redundancy for Losing One Zone
+
+Suppose 10 replicas handle peak with 25% headroom, spread evenly across three availability zones. To retain equivalent capacity after losing one zone, total pods may need roughly:
 
 ~~~text
 N_3zones = ceil(10 × 3 / 2) = 15 replicas
 ~~~
 
-Mục đích là sau khi một phần ba replica mất đi, phần còn lại khoảng 10 replica. Con số này chỉ hợp lý khi traffic có thể chuyển sang zone còn sống, các dependency cũng đủ dự phòng, node còn capacity, và topology spread thực sự phân phối pod như mong muốn. Nếu không cần giữ nguyên toàn bộ headroom khi mất zone, công thức mục tiêu sẽ khác.
+The aim is leaving ~10 replicas after losing one-third. This works only if traffic shifts cleanly to surviving zones, dependencies also hold spare capacity, nodes have room, and topology spread distributes pods as intended. If preserving full headroom during zone loss is unnecessary, the target formula changes.
 
-**N+1** hoặc dự phòng một replica không tự tương đương với khả năng chịu mất một zone. Hãy chỉ rõ failure domain cần bảo vệ: pod, node, zone hay region.
+**N+1** or sparing a single replica does not automatically survive losing a zone. Explicitly state the protected failure domain: pod, node, zone, or region.
 
-## 8. CPU planning: usage, request, limit và throttling
+## 8. CPU Planning: Usage, Requests, Limits, and Throttling
 
-Kubernetes phân biệt:
-- **CPU usage:** số CPU core đang sử dụng thực tế; ví dụ 500m tương đương 0,5 core.
-- **CPU request:** mức CPU dùng để scheduler bố trí pod và để HPA tính CPU utilization khi dùng resource metric.
-- **CPU limit:** ngưỡng CPU có thể bị throttling khi vượt; nó không phải mục tiêu tự nhiên của HPA.
-- **Node allocatable:** tài nguyên node còn lại cho pod sau khi trừ phần Kubernetes/system reserve.
+Kubernetes distinguishes:
+- **CPU usage:** actual CPU cores consumed; e.g., `500m` equals 0.5 core.
+- **CPU request:** CPU reserved for scheduler placement and used by HPA to calculate resource utilization.
+- **CPU limit:** ceiling above which CPU gets throttled; not a natural HPA scaling target.
+- **Node allocatable:** node resources available for pods after Kubernetes/system reservations.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~yaml
 resources:
@@ -274,41 +274,41 @@ resources:
     memory: "1Gi"
 ~~~
 
-Nếu có 15 replica, tổng CPU requests cho service là 7,5 core; tổng memory requests là 7,5 GiB. Đây chỉ là phần một workload, chưa tính kube-system, sidecar, logging agent, daemonset, namespace khác, rolling surge và tài nguyên dự phòng.
+Across 15 replicas, total CPU requests for this service are 7.5 cores; total memory requests are 7.5 GiB. That covers only one workload, excluding `kube-system`, sidecars, logging agents, daemonsets, other namespaces, rolling surges, and spare buffer.
 
-**Không lấy CPU limits cộng lại để suy ra node nào đủ đặt pod.** Scheduler dùng requests để quyết định bố trí. Nhưng limits vẫn có thể ảnh hưởng latency do throttling; ứng dụng JVM có burst CPU cần được đo trong môi trường gần production.
+**Never sum CPU limits to see which node fits pods.** The scheduler places pods by requests. Still, limits affect latency via throttling; bursty JVM apps must be measured in production-like environments.
 
-### CPU cost per request
+### CPU Cost per Request
 
-Với workload CPU-bound, một ước lượng khác là CPU-seconds mỗi request:
+For CPU-bound workloads, another estimate is CPU-seconds per request:
 
 ~~~text
 CPU_seconds_per_request = CPU_cores_used / successful_RPS
 Required_cores ≈ predicted_RPS × CPU_seconds_per_request
 ~~~
 
-Ví dụ 2 core sử dụng tại 400 RPS tương ứng khoảng 0,005 CPU-second/request. 1.000 RPS với cùng workload cần khoảng 5 core CPU thực sử dụng trước khi tính headroom. Nếu cache hit, payload, tỷ lệ endpoint hay phiên bản JVM thay đổi, con số CPU/request cũng thay đổi.
+For example, 2 cores used at 400 RPS corresponds to ~0.005 CPU-seconds/request. 1,000 RPS of the same workload needs roughly 5 active CPU cores before headroom. Changes to cache hit rates, payloads, endpoint mixes, or JVM versions change CPU/request.
 
-Mô hình CPU giúp kiểm tra chéo kết quả load test; **không** thay thế kiểm tra memory, I/O và latency.
+CPU modeling cross-checks load-test results; it **never** replaces checking memory, I/O, and latency.
 
-## 9. Memory planning: không chỉ đếm heap
+## 9. Memory Planning: More Than Counting Heap
 
-Với Java/Spring Boot, RSS hoặc memory working set thường bao gồm:
-- JVM heap cho object đang sống.
-- Metaspace, code cache và thread stacks.
-- Direct/off-heap buffers, native libraries, bộ nhớ TLS/network.
-- Cache trong tiến trình, batch buffers và dữ liệu deserialize.
-- Overhead của agent/sidecar và các thay đổi cấu hình khi deploy.
+For Java/Spring Boot, RSS or memory working set typically includes:
+- JVM heap for live objects.
+- Metaspace, code cache, and thread stacks.
+- Direct/off-heap buffers, native libraries, TLS/network buffers.
+- In-process caches, batch buffers, and deserialization objects.
+- Agent/sidecar overhead and deploy-time config changes.
 
-Nếu pod có memory limit 1 GiB, không thể mặc định cấu hình heap 1 GiB là an toàn; JVM cần bộ nhớ ngoài heap. Phải đo bộ nhớ trong steady state, spike, GC, leak và batch lớn. Cân nhắc cách JVM nhận diện container limit theo phiên bản JDK đang dùng, cấu hình MaxRAMPercentage hoặc heap nếu dự án quy định.
+If a pod's memory limit is 1 GiB, assuming a 1 GiB heap is safe is wrong; the JVM needs non-heap memory. Measure memory during steady state, spikes, GC, leaks, and large batches. Account for how your JDK version detects container limits and configures `MaxRAMPercentage` or heap flags per project policy.
 
-**Tăng replica không làm giảm tổng memory một cách tuyến tính.** Mỗi pod mới có baseline JVM, local cache và connection pool. Nếu một service từ 4 lên 16 replica, tổng bộ nhớ nền có thể tăng xấp xỉ bốn lần dù workload không tăng tương ứng. Do đó cần theo dõi *memory per replica* và tổng memory cluster.
+**Adding replicas does not shrink total memory linearly.** Every new pod carries baseline JVM, local cache, and connection pool overhead. Scaling from 4 to 16 replicas roughly quadruples baseline memory even if workload stays flat. Track *memory per replica* alongside total cluster memory.
 
-Đối với dịch vụ giữ dữ liệu lớn trong RAM, tăng replica có thể làm copy cùng cache nhiều lần. Chuyển một phần dữ liệu sang shared cache hoặc điều chỉnh cache admission có thể hữu ích, nhưng sẽ tạo dependency network mới.
+For services keeping large datasets in RAM, adding replicas duplicates caches across pods. Offloading some data to a shared cache or tuning admission policies helps, though it introduces a new network dependency.
 
-### Dự báo dung lượng storage
+### Storage Capacity Forecasting
 
-Capacity planning không dừng ở CPU/RAM:
+Capacity planning goes beyond CPU/RAM:
 
 ~~~text
 Projected_storage =
@@ -317,20 +317,20 @@ Projected_storage =
   + index / replication / backup overhead
 ~~~
 
-Ví dụ 20 GiB dữ liệu mới mỗi ngày trong 180 ngày tạo 3.600 GiB dữ liệu thô trước khi tính nén, index, replication, phân mảnh và backup. Cần đo hệ số thực tế của DB và chính sách lưu trữ riêng. Retention policy, phân vùng, archive và dọn dữ liệu hết hạn phải được đưa vào kế hoạch; không đợi đĩa đầy mới xử lý.
+For instance, 20 GiB of new data daily over 180 days generates 3,600 GiB of raw data before compression, indexes, replication, fragmentation, and backups. Measure actual DB expansion factors and retention policies. Retention, partitioning, archiving, and cleanup must be planned up front—never wait until disks fill up.
 
-Với Kafka, capacity storage phụ thuộc ingress bytes/giây, retention, replication factor, compression và các topic ngoài dữ liệu chính. Với object storage, cần xét băng thông, số request API và thời gian restore ngoài dung lượng.
+For Kafka, storage capacity depends on ingress bytes/second, retention, replication factor, compression, and auxiliary topics. For object storage, plan bandwidth, API request rates, and restore duration alongside raw capacity.
 
-## 10. Queue capacity và thời gian xóa backlog
+## 10. Queue Capacity and Backlog Drain Time
 
-Với message-driven microservices, hệ thống có thể tạm chấp nhận tải nhanh hơn tốc độ xử lý nhờ queue, nhưng backlog không thể tăng mãi.
+With message-driven microservices, queues temporarily absorb arrival rates faster than processing rates, yet backlogs cannot grow forever.
 
-Gọi:
-- λ = số message đến trung bình mỗi giây.
-- μ = số message xử lý thành công mỗi giây trên mỗi worker ở SLO chấp nhận được.
-- N = số worker hoạt động hiệu quả.
+Let:
+- λ = average arriving messages per second.
+- μ = messages successfully processed per second per worker within SLO.
+- N = active effective workers.
 
-Trong giả định đơn giản, tổng service rate khoảng N × μ. Backlog tăng khi λ lớn hơn N × μ.
+Under a simple model, total service rate is roughly `N × μ`. Backlogs grow when `λ > N × μ`.
 
 ~~~text
 Backlog_growth_per_second ≈ max(0, λ - N × μ)
@@ -338,35 +338,35 @@ Drain_rate_when_overprovisioned ≈ N × μ - λ
 Drain_time_seconds ≈ current_backlog / drain_rate
 ~~~
 
-Ví dụ Inventory nhận 500 event/giây, mỗi worker xử lý bền vững 100 event/giây, có 4 worker:
+Suppose Inventory receives 500 events/second, each worker sustainably handles 100 events/second, and 4 workers run:
 
 ~~~text
 Processing capacity = 4 × 100 = 400 event/s
 Backlog growth       = 500 - 400 = 100 event/s
-After 10 minutes     ≈ 60.000 queued events
+After 10 minutes     ≈ 60,000 queued events
 ~~~
 
-Nếu tăng lên 8 worker và λ vẫn là 500 event/giây:
+Scaling up to 8 workers while λ stays 500 events/second:
 
 ~~~text
 Drain rate = 8 × 100 - 500 = 300 event/s
-Drain time ≈ 60.000 / 300 = 200 seconds
+Drain time ≈ 60,000 / 300 = 200 seconds
 ~~~
 
-Ước lượng bỏ qua retry, rebalance, cold start, skew giữa partition và giới hạn database. Với Kafka, 8 worker chỉ hoạt động song song nếu có đủ partition và phân bổ hợp lý. Nếu topic có 4 partition và consumer group đang dùng đủ 4 consumer, tăng thêm lên 8 có thể tạo worker idle.
+This estimate ignores retries, rebalances, cold starts, partition skew, and DB limits. In Kafka, 8 workers execute in parallel only with sufficient partitions and balanced assignment. On a 4-partition topic with 4 active consumers, scaling to 8 leaves 4 workers idle.
 
-**Age of oldest message** thường là SLI quan trọng hơn chỉ queue depth. Một hàng đợi 10.000 message xử lý trong vài giây có thể khỏe; một hàng đợi 100 message nhưng mỗi message đã chờ 30 phút có thể vi phạm yêu cầu nghiệp vụ.
+**Age of oldest message** is often a far better SLI than queue depth alone. A queue of 10,000 messages drained in seconds may be healthy; a queue of 100 messages waiting 30 minutes can violate business commitments.
 
-## 11. Dự báo nhu cầu: baseline, tăng trưởng, mùa vụ và sự kiện
+## 11. Demand Forecasting: Baseline, Growth, Seasonality, and Events
 
-Một dự báo nên tách ít nhất bốn thành phần:
+A forecast should separate at least four components:
 
-1. **Baseline:** tải điển hình theo ngày/giờ, gồm sự khác biệt giữa ngày làm việc và cuối tuần.
-2. **Growth:** tăng trưởng số người dùng, transaction, kích thước dữ liệu hoặc request mỗi người dùng.
-3. **Seasonality:** giờ cao điểm, kỳ lương, cuối tháng, ngày lễ hoặc chu kỳ batch.
-4. **Events/changes:** chiến dịch marketing, ra mắt sản phẩm, thay đổi cấu trúc API, di chuyển tenant, sự cố của dependency và retry.
+1. **Baseline:** typical hourly/daily load, including weekday versus weekend patterns.
+2. **Growth:** expanding user counts, transactions, data sizes, or requests per user.
+3. **Seasonality:** peak hours, paydays, month-ends, holidays, or batch cycles.
+4. **Events/changes:** marketing campaigns, product launches, API restructurings, tenant migrations, dependency outages, and retries.
 
-Mô hình đơn giản để tạo kịch bản:
+Simple scenario model:
 
 ~~~text
 Expected_peak =
@@ -377,85 +377,85 @@ Expected_peak =
     × request_amplification_factor
 ~~~
 
-Ví dụ peak quan sát là 700 RPS; dự báo người dùng tăng 20%, số request/người tăng 10%, campaign tăng tạm thời 1,5 lần:
+Suppose observed peak is 700 RPS; forecast user growth is +20%, requests/user +10%, and a campaign adds a temporary 1.5× boost:
 
 ~~~text
-Expected_peak = 700 × 1,20 × 1,10 × 1,50
-              = 1.386 RPS
+Expected_peak = 700 × 1.20 × 1.10 × 1.50
+              = 1,386 RPS
 ~~~
 
-Nếu có fan-out hoặc retry mới thì phải tính thêm ở đúng service liên quan. Các hệ số không phải chắc chắn độc lập; đây là phép tính kịch bản để minh họa, cần kiểm tra bằng dữ liệu và thông tin từ đội sản phẩm.
+Factor in new fan-out or retries on affected services. These factors are not guaranteed independent; treat this as an illustrative scenario calculation validated against telemetry and product input.
 
-### Dự báo theo nhiều kịch bản
+### Multi-Scenario Forecasting
 
-| Kịch bản | Tình huống | Dữ liệu cần chốt |
+| Scenario | Situation | Data to Confirm |
 | --- | --- | --- |
-| Base | Tăng trưởng thông thường | Baseline, dự báo MAU/DAU, RPS/active user |
-| High | Tăng trưởng nhanh, campaign lớn | Peak event, marketing reach, tỷ lệ chuyển đổi |
-| Stress | Burst, retry hoặc cache miss cao | Request amplification, cold cache, dependency latency |
-| Degraded | Mất một node/zone hoặc giảm năng lực DB | Năng lực còn lại, failover time, headroom |
-| Recovery | Hệ thống hồi phục sau downtime | Queue backlog, tốc độ drain, quota downstream |
+| Base | Normal growth | Baseline, MAU/DAU forecast, RPS/active user |
+| High | Rapid growth, major campaign | Event peaks, marketing reach, conversion rate |
+| Stress | Bursts, retries, or high cache misses | Request amplification, cold cache, dependency latency |
+| Degraded | Lost node/zone or reduced DB capacity | Remaining capacity, failover time, headroom |
+| Recovery | System catching up after downtime | Queue backlog, drain speed, downstream quotas |
 
-Điều quan trọng là các kịch bản mang ý nghĩa quyết định: cái nào cần đáp ứng hoàn toàn, cái nào được phép giảm chất lượng chức năng, và cái nào yêu cầu phê duyệt thêm tài nguyên hoặc giới hạn lưu lượng.
+What matters is making scenarios actionable: which ones must pass fully, which permit graceful degradation, and which require extra budget approval or traffic shaping.
 
-### Sai lệch giữa trung bình và đỉnh
+### Mean vs. Peak Distortion
 
-Không lấy MAU rồi chia đều cho toàn bộ số giây của tháng để suy ra peak. Ví dụ một triệu người dùng hằng tháng không cho biết bao nhiêu người cùng bấm thanh toán lúc mở bán. Cần quan sát session concurrency, conversion funnel, tỷ lệ request theo giờ và thông tin campaign để ước lượng.
+Never divide MAU by seconds in a month to guess peak load. One million monthly users does not tell you how many hit checkout simultaneously during a drop. Observe session concurrency, conversion funnels, hourly request shares, and campaign schedules.
 
-Với một hệ thống mới chưa đủ dữ liệu, có thể dùng giả định từ kế hoạch kinh doanh và chạy load test theo nhiều mức tải, đánh dấu rõ độ bất định. Sau khi có telemetry thực, cập nhật mô hình thay vì giữ một dự báo “một lần cho cả năm”.
+For new systems lacking history, start from business-plan assumptions and run multi-level load tests, flagging uncertainty clearly. Once live telemetry arrives, update the model rather than keeping a "once-a-year" static forecast.
 
-## 12. Dự báo theo thời gian và kiểm soát độ bất định
+## 12. Time-Based Forecasting and Managing Uncertainty
 
-Forecast có thể xây bằng đường trung bình trượt, thống kê cùng giờ/cùng ngày, phân tích xu hướng, hoặc mô hình time series phức tạp hơn khi dữ liệu đủ tốt. Không cần dùng machine learning nếu một mô hình mùa vụ đơn giản đã giải thích được tải và hỗ trợ quyết định.
+Forecasts can use moving averages, hour-of-week baselines, trend lines, or more complex time-series models where data supports them. Do not reach for machine learning if a simple seasonal model already explains load and guides decisions.
 
-Một cách thực hành:
-1. Thu thập chuỗi thời gian request/event theo service, route, tenant và vùng.
-2. Loại bỏ hoặc gắn nhãn các giai đoạn monitoring lỗi, deploy thử, load test và downtime; không xóa âm thầm spike nghiệp vụ thật.
-3. Tạo baseline theo giờ trong tuần, phân tích trend tăng trưởng.
-4. Bổ sung thông tin sự kiện tương lai từ sản phẩm, marketing, vận hành.
-5. Sinh các kịch bản base/high/stress, ghi rõ giả định.
-6. So sánh forecast với số liệu thực tế theo tuần; điều chỉnh khi usage profile đổi.
+Practical steps:
+1. Collect request/event time series by service, route, tenant, and region.
+2. Filter or label monitoring outages, test deploys, load tests, and incidents; never silently erase real business spikes.
+3. Build hourly-by-weekday baselines and extract growth trends.
+4. Layer upcoming event calendars from product, marketing, and ops.
+5. Produce base/high/stress scenarios with explicit assumptions.
+6. Compare forecasts against weekly actuals; recalibrate when usage profiles shift.
 
-Không nên chỉ xuất một con số chính xác giả tạo như “1.387,42 RPS vào 20:05”. Hãy biểu diễn khoảng dự báo hoặc nhiều kịch bản; con số dùng để chọn năng lực cần có độ bảo thủ tương ứng với chi phí gián đoạn và khả năng scale nhanh.
+Avoid outputting falsely precise figures like "1,387.42 RPS at 20:05." Present prediction intervals or multiple scenarios; pick provisioning targets with conservatism matched to outage cost and scaling speed.
 
-**Forecast horizon** cũng ảnh hưởng giải pháp:
-- Vài phút: autoscaling, rate limit, queue, cache và headroom.
-- Vài ngày/tuần: đặt trước node/quota, lập lịch capacity cho campaign.
-- Vài tháng: tăng DB/storage, phân vùng dữ liệu, hợp đồng quota với nhà cung cấp, thay đổi kiến trúc.
-- Vài năm: chiến lược dữ liệu, partitioning/sharding, vòng đời lưu trữ và chi phí dài hạn.
+**Forecast horizon** shapes the response:
+- Minutes: autoscaling, rate limits, queues, caches, and headroom.
+- Days/weeks: pre-provisioning nodes/quotas, campaign capacity schedules.
+- Months: DB/storage upgrades, data partitioning, vendor quota contracts, architectural changes.
+- Years: data strategy, partitioning/sharding, storage lifecycle, long-term cost.
 
-Autoscaling có thể tạo pod trong vài chục giây hoặc vài phút, nhưng tăng giới hạn rate của provider, thay đổi partition key hoặc tối ưu một database đã đầy có thể cần nhiều tuần. Forecast cần dẫn tới hành động theo **thời gian chuẩn bị** của từng loại tài nguyên.
+Autoscaling spins up pods in tens of seconds or minutes, whereas raising vendor rate limits, changing partition keys, or tuning a saturated database can take weeks. Forecasts must trigger action according to each resource's **lead time**.
 
-## 13. Headroom và dự phòng năng lực
+## 13. Headroom and Reserve Capacity
 
-Headroom là phần năng lực dự trữ để hấp thụ burst, biến động nhu cầu, triển khai mới và lỗi. Có thể biểu diễn:
+Headroom is spare capacity reserved to absorb bursts, demand variance, deployments, and failures. It can be expressed as:
 
 ~~~text
 Headroom_fraction = (Sustainable_capacity - Expected_demand)
                     / Sustainable_capacity
 ~~~
 
-Hoặc dùng hệ số năng lực dự trữ:
+Or via a provisioning multiplier:
 
 ~~~text
 Provisioned_capacity = Expected_demand × reserve_factor
 ~~~
 
-Hai cách biểu diễn không đồng nhất hoàn toàn. Ví dụ năng lực cung cấp 1.250 RPS cho demand 1.000 RPS là 20% headroom theo mẫu số capacity, nhưng tương đương cấp năng lực cao hơn demand 25%. Trong báo cáo phải ghi rõ công thức, tránh gọi cùng con số “25% headroom” với hai cách tính khác nhau.
+These two forms are not identical. Provisioning 1,250 RPS for 1,000 RPS demand represents 20% headroom of capacity, yet corresponds to 25% reserve above demand. State formulas explicitly in reports so the same "25% headroom" phrase is never mixed across definitions.
 
-Headroom cần phản ánh:
-- Độ bất định của forecast và biến động traffic.
-- Time to scale: thời gian từ metric tăng đến khi pod mới Ready.
-- Rolling deployment tạo thêm hoặc giảm instance tạm thời.
-- Nhu cầu failover từ pod/node/zone khác.
-- Cache cold, retry amplification và batch đột biến.
-- Khoảng thời gian phải duy trì SLO khi sự cố xảy ra.
+Headroom should reflect:
+- Forecast uncertainty and traffic volatility.
+- Time to scale: lag from metric spike to Ready pods.
+- Rolling deployments temporarily adding or draining instances.
+- Failover load from lost pods/nodes/zones.
+- Cold caches, retry amplification, and sudden batches.
+- How long SLOs must hold during an incident.
 
-Không nên dự trữ mọi tầng cùng một tỷ lệ máy móc. Database, cache, broker, storage và nhà cung cấp bên ngoài có thời gian mở rộng khác nhau. Hãy có headroom tương ứng với thời gian phát hiện, khởi tạo và khôi phục của từng thành phần.
+Do not reserve the same flat percentage across every tier. Databases, caches, brokers, storage, and external vendors scale at different speeds. Size headroom to each component's detection, provisioning, and recovery times.
 
-## 14. Kubernetes HPA: scale theo tín hiệu phù hợp
+## 14. Kubernetes HPA: Scaling on the Right Signals
 
-Kubernetes Horizontal Pod Autoscaler (HPA) điều chỉnh số replica của workload từ metric. Ví dụ autoscaling/v2 cho Catalog API theo CPU:
+Kubernetes Horizontal Pod Autoscaler (HPA) adjusts replica counts from metrics. Example `autoscaling/v2` for Catalog API on CPU:
 
 ~~~yaml
 apiVersion: autoscaling/v2
@@ -491,377 +491,377 @@ spec:
           periodSeconds: 60
 ~~~
 
-**CPU utilization 65%** được tính tương đối với CPU requests của pod/container theo cách HPA xử lý resource metrics, không phải phần trăm CPU limit hay toàn bộ node. Nếu request CPU bị đặt quá thấp hoặc quá cao, hành vi HPA có thể không phản ánh đúng tải.
+**65% CPU utilization** is measured relative to pod/container CPU *requests* per HPA resource-metric rules, not CPU limits or whole nodes. If CPU requests are misconfigured too low or too high, HPA scaling diverges from true load.
 
-Trong xấp xỉ lý tưởng:
+Idealized approximation:
 
 ~~~text
 desiredReplicas ≈ ceil(currentReplicas × observedMetric / targetMetric)
 ~~~
 
-Nếu đang có 5 replica, CPU utilization trung bình 91% so với request và mục tiêu 65%, công thức đơn giản cho kết quả ceil(5 × 91/65) = 7. HPA thực tế còn xét tolerance, pod chưa Ready, metric thiếu và các chính sách scale.
+With 5 replicas, average CPU at 91% of request, and a 65% target, the simple formula yields `ceil(5 × 91/65) = 7`. Actual HPA also factors in tolerance, unready pods, missing metrics, and scaling policies.
 
-**HPA phù hợp khi metric liên hệ nhân quả với tài nguyên cần thêm.** Với API CPU-bound, CPU thường có ích. Với worker đọc queue, queue lag hoặc tuổi message có thể phù hợp hơn. Với service đang chờ DB hoặc provider, tăng pod theo CPU có thể không phản ứng, còn tăng theo latency không giới hạn có thể làm dependency tệ hơn.
+**HPA works well when the metric correlates causally with the needed resource.** CPU suits CPU-bound APIs. Queue lag or message age suits queue workers. For services blocked on DB or external providers, CPU-based scaling may not react at all, while unbounded latency-based scaling can overwhelm the dependency further.
 
-### Những điều kiện vận hành
+### Operational Requirements
 
-- Metrics pipeline phải cung cấp dữ liệu đúng thời điểm; resource metrics có thể dùng metrics-server.
-- Đặt minReplicas theo khả năng phục vụ tải nền và SLO lúc cold start.
-- Đặt maxReplicas theo capacity của node, database, broker và hệ thống ngoài.
-- Dùng stabilization window cho scale down để tránh tăng giảm liên tục.
-- Định nghĩa rõ thành phần sở hữu trường replica giữa HPA, manifest và GitOps.
-- Khi node không đủ chỗ, HPA tạo mong muốn tăng pod nhưng pod có thể vẫn Pending.
-- Theo dõi desired/current/available replicas, thời gian startup và số lần scale, không chỉ metric CPU.
+- Metrics pipelines must deliver timely data; resource metrics commonly rely on `metrics-server`.
+- Set `minReplicas` for baseline traffic and cold-start SLO compliance.
+- Cap `maxReplicas` against node, database, broker, and external capacities.
+- Use scale-down stabilization windows to prevent thrashing.
+- Clarify ownership of the `replicas` field across HPA, manifests, and GitOps.
+- When nodes are full, HPA requests more pods that remain Pending.
+- Monitor desired/current/available replicas, startup time, and scale events—not just CPU.
 
-Không dùng HPA như một biện pháp thay thế cho sửa memory leak, truy vấn SQL chậm hoặc service có xử lý blocking thiếu giới hạn.
+Never use HPA as a substitute for fixing memory leaks, slow SQL queries, or unbounded blocking calls.
 
-## 15. Scale theo queue với KEDA hoặc cơ chế tương đương
+## 15. Queue-Based Scaling with KEDA or Equivalents
 
-KEDA có thể cung cấp cơ chế scale workload dựa trên Kafka lag, queue length và trigger sự kiện. Phù hợp với worker bất đồng bộ khi CPU không phản ánh lượng việc còn chờ.
+KEDA enables scaling workloads on Kafka lag, queue length, and event triggers. Ideal for async workers where CPU does not reflect queued work.
 
-Ví dụ ý tưởng:
+Conceptual flow:
 
 ~~~text
-Inventory queue lag > mục tiêu
+Inventory queue lag > target
           |
           v
-Autoscaler tăng Inventory Worker
+Autoscaler scales up Inventory Worker
           |
           v
-Consumer group xử lý nhanh hơn
+Consumer group processes faster
           |
           v
-Lag giảm, nếu downstream còn capacity
+Lag drops, if downstream has capacity
 ~~~
 
-Cần kiểm tra:
-- Số partition hoặc cách chia work item giới hạn concurrency.
-- Mỗi worker xử lý an toàn bao nhiêu event/giây dưới tải thật.
-- Queue có cần scale-to-zero hay giữ worker tối thiểu để giảm cold start.
-- Khi scale down có rebalance/ack và xử lý message đang bay đúng không.
-- Retry và duplicate delivery có tạo tác động nghiệp vụ lặp không.
-- Các API/DB downstream có quota và concurrency budget riêng không.
+Verify:
+- Partition count or work-item sharding limits maximum parallelism.
+- How many events/second each worker handles safely under real load.
+- Whether scale-to-zero is safe or minimum workers must stay warm to curb cold starts.
+- Whether scale-down handles rebalances, acks, and in-flight messages cleanly.
+- Whether retries and duplicate deliveries trigger duplicate business effects.
+- Whether downstream APIs/DBs enforce their own quotas and concurrency budgets.
 
-Một scaler chỉ nhìn queue length có thể yêu cầu rất nhiều pod ngay khi database giảm tốc. Nên đặt max replica, rate limit, backpressure và cảnh báo về nguyên nhân nghẽn.
+An autoscaler watching queue length alone can spin up massive pod counts right when a database slows down. Enforce max replicas, rate limits, backpressure, and bottleneck alerts.
 
-## 16. Cluster capacity và node autoscaling
+## 16. Cluster Capacity and Node Autoscaling
 
-Pod không chạy trên khái niệm “cluster vô hạn”. Kubernetes scheduler phải tìm node đáp ứng requests CPU, memory, topology, affinity và các giới hạn khác.
+Pods do not run on an "infinite cluster." The Kubernetes scheduler must find nodes satisfying CPU/memory requests, topology, affinity, and constraints.
 
-Ví dụ:
-- 15 replica Catalog, mỗi pod request 500m CPU và 512 MiB.
-- Tổng requests riêng Catalog là 7,5 core và 7,5 GiB.
-- Có thêm Ingress, API khác, logging, metrics, sidecar và hệ thống nền.
-- Rolling deployment có thể cần thêm pod theo maxSurge.
-- Nếu trải đều ba zone, mỗi zone cần đủ tài nguyên cho phần replica tương ứng.
+Example:
+- 15 Catalog replicas, each requesting 500m CPU and 512 MiB.
+- Catalog requests alone total 7.5 cores and 7.5 GiB.
+- Add Ingress, other APIs, logging, metrics, sidecars, and system daemons.
+- Rolling deployments temporarily need extra pods per `maxSurge`.
+- Spread across three zones, each zone needs enough room for its share of replicas.
 
-Cần tách:
-1. **Pod scaling:** HPA tăng/giảm replica.
-2. **Node scaling:** cơ chế Cluster Autoscaler hoặc node provisioner đáp ứng các pod Pending khi điều kiện cho phép.
-3. **Storage/database scaling:** nâng tài nguyên backing services, thường có độ trễ và giới hạn riêng.
-4. **Quota/budget:** namespace quota, cloud quota, node type availability và ngân sách tài chính.
+Separate:
+1. **Pod scaling:** HPA adjusting replica counts.
+2. **Node scaling:** Cluster Autoscaler or node provisioners adding nodes for Pending pods where permitted.
+3. **Storage/database scaling:** resizing backing services, usually with longer lead times and limits.
+4. **Quotas/budgets:** namespace quotas, cloud quotas, instance-type availability, and financial budgets.
 
-Một HPA muốn tăng lên 20 replica không có nghĩa 20 pod có thể chạy. Nếu cloud quota đã chạm hoặc node provisioner không có node phù hợp, desiredReplicas tăng nhưng Ready replicas đứng yên, backlog tiếp tục tăng.
+HPA targeting 20 replicas does not guarantee 20 pods can run. If cloud quotas hit limits or provisioners lack matching nodes, `desiredReplicas` rises while Ready replicas stall and backlogs mount.
 
-### Pod distribution và failure domain
+### Pod Distribution and Failure Domains
 
-Nếu tất cả pod của service quan trọng nằm trên một node, scale-out không bảo vệ được khi node hỏng. Topology spread constraints hoặc affinity có thể giúp phân bổ qua node/zone. PodDisruptionBudget hỗ trợ quản lý những gián đoạn tự nguyện theo cơ chế eviction, nhưng không chống mọi loại lỗi đột ngột.
+If every replica of a critical service lands on one node, scaling out fails to protect against node failure. Topology spread constraints or anti-affinity distribute pods across nodes/zones. `PodDisruptionBudget` protects against voluntary evictions, though not sudden crashes.
 
-Trong capacity plan, phải định nghĩa sau khi mất một zone, các zone còn lại có đủ CPU/RAM, ingress capacity và năng lực database để giữ SLO tối thiểu hay không. Dự phòng ở tầng ứng dụng vô nghĩa nếu toàn bộ service vẫn phụ thuộc một database đơn điểm lỗi.
+Capacity plans must verify that after losing one zone, surviving zones retain enough CPU/RAM, ingress capacity, and database power to sustain minimum SLOs. App-layer redundancy is pointless if the whole service depends on a single-point-of-failure database.
 
-## 17. Vertical scaling và khi nào không nên scale ngang
+## 17. Vertical Scaling and When Not to Scale Horizontally
 
-Một số workload cần nhiều CPU/RAM cho một job đơn lẻ, hoặc bị giới hạn bởi cấu trúc không thể chia song song. Khi đó tăng kích cỡ instance có thể hữu ích hơn tạo nhiều replica.
+Some workloads demand heavy CPU/RAM for a single job or cannot parallelize structurally. Bigger instances can outperform adding replicas.
 
-Ví dụ:
-- Một job xử lý file lớn cần nhiều RAM tại một thời điểm.
-- Một phép tính được thực hiện tuần tự trong một worker.
-- Một DB writer bị giới hạn bởi lock hoặc thiết kế dữ liệu.
-- Một consumer group có số partition đã đạt giới hạn song song.
-- Một máy chứa in-memory index lớn, việc nhân bản bản sao tốn RAM.
+Examples:
+- A large file-processing job needing substantial RAM at once.
+- A strictly sequential computation inside one worker.
+- A DB writer bottlenecked on locks or data model constraints.
+- A consumer group already matching its topic's partition count.
+- A process holding a huge in-memory index where replicating multiplies RAM cost.
 
-Vertical Pod Autoscaler (VPA) có thể hỗ trợ đề xuất hoặc điều chỉnh resource requests theo cách cấu hình và chế độ vận hành, nhưng việc thay đổi resource có thể yêu cầu thay pod tùy cơ chế/phiên bản. Không dùng đồng thời HPA và VPA trên cùng tín hiệu tài nguyên mà không hiểu xung đột giữa controllers. Tách trách nhiệm tối ưu kích cỡ pod và tối ưu số replica theo chiến lược được kiểm thử.
+Vertical Pod Autoscaler (VPA) can recommend or adjust resource requests depending on configuration and mode, though resizing may recreate pods depending on setup. Never run HPA and VPA concurrently on the same resource signal without understanding controller conflicts. Separate right-sizing pod dimensions from scaling replica counts under a tested strategy.
 
-Đừng coi horizontal scaling là tiêu chí bắt buộc của mọi microservice. Cách mở rộng phù hợp phải căn cứ nút thắt và quyền sở hữu dữ liệu.
+Do not treat horizontal scaling as mandatory for every microservice. Scaling strategy must follow bottlenecks and data ownership.
 
-## 18. Dự báo tác động của cache và thay đổi phiên bản
+## 18. Forecasting Cache Impact and Release Changes
 
-Một thay đổi nhỏ trong cache có thể biến capacity plan thành lỗi thời.
+A small cache shift can invalidate a capacity plan overnight.
 
-Giả sử Catalog chịu 1.000 request/giây với cache hit 90%. Backend DB chỉ nhận khoảng 100 cache miss/giây trong giả định một request miss tạo một truy vấn. Nếu cache hit giảm còn 50%, DB có thể phải xử lý khoảng 500 truy vấn/giây, tăng gấp năm lần mà traffic từ người dùng không đổi.
+Suppose Catalog handles 1,000 requests/second at a 90% cache hit rate. Backend DB receives ~100 queries/second assuming one DB call per miss. If hit rate drops to 50%, DB load leaps to ~500 queries/second—a fivefold jump with zero change in user traffic.
 
 ~~~text
 DB demand ≈ incoming_requests × miss_ratio × DB_calls_per_miss
 ~~~
 
-Phải tính **warm cache** và **cold cache** khi đo capacity. Rolling deployment có thể xóa local cache ở nhiều pod; Redis eviction hoặc invalidation đồng loạt cũng gây miss storm. Capacity ở mức bình thường không đủ nếu sự cố cache tạo tải đột biến vượt sức chịu của DB.
+Account for both **warm cache** and **cold cache** in capacity sizing. Rolling deployments wipe local in-pod caches; Redis evictions or mass invalidations trigger miss storms. Normal steady-state capacity will fail if a cache outage sends a surge exceeding DB limits.
 
-Tương tự, sau một phiên bản mới:
-- CPU/request tăng do serialization/logging.
-- Memory baseline tăng vì thay đổi JVM/cấu trúc cache.
-- Số lần gọi downstream trên mỗi request tăng.
-- Một truy vấn mới thiếu index làm DB latency tăng.
-- Retry policy đổi, làm traffic amplification cao hơn.
+Similarly, a new app release can alter capacity:
+- Higher CPU/request from serialization/logging.
+- Higher baseline memory from JVM/cache structure changes.
+- Extra downstream calls per request.
+- A new unindexed query spiking DB latency.
+- Altered retry policies amplifying traffic.
 
-Capacity plan cần liên kết số đo với **version và cấu hình**; không sử dụng benchmark cũ như một bảo đảm vĩnh viễn.
+Tie capacity plans to **versions and configs**; never treat old benchmarks as permanent guarantees.
 
-## 19. Quản lý năng lực hệ thống bên ngoài
+## 19. Managing External System Capacity
 
-Payment API, email/SMS provider, search SaaS, cloud API, DNS và object storage đều có giới hạn không do mình trực tiếp điều chỉnh.
+Payment APIs, email/SMS providers, search SaaS, cloud APIs, DNS, and object storage impose limits outside your direct control.
 
-Các giới hạn có thể gồm:
-- Requests/giây hoặc transactions/phút.
-- Số kết nối đồng thời.
-- Tổng quota theo ngày/tháng.
-- Bandwidth và maximum payload.
-- Hạn mức burst.
-- Rate limit riêng theo tài khoản/tenant hoặc region.
+Limits include:
+- Requests/second or transactions/minute.
+- Concurrent connections.
+- Daily/monthly total quotas.
+- Bandwidth and max payload sizes.
+- Burst allowances.
+- Per-account/tenant or per-region rate limits.
 
-Nếu provider chỉ cho 100 giao dịch/giây, tăng Payment Adapter từ 2 lên 20 pod không làm năng lực provider tăng. Thậm chí, retry đồng thời có thể làm xuất hiện nhiều 429 hơn.
+If a provider caps at 100 transactions/second, scaling Payment Adapter from 2 to 20 pods will not raise provider capacity. Worse, concurrent retries will trigger even more 429s.
 
-Cần:
-1. Dự báo lượng request gửi tới provider theo giao dịch nghiệp vụ, gồm retry.
-2. Thỏa thuận nâng quota nếu kịch bản high demand vượt giới hạn.
-3. Dùng bounded concurrency, token bucket hoặc queue/backpressure.
-4. Dùng idempotency key cho các tác động có thể được retry.
-5. Có chính sách giảm tải/tạm chờ rõ ràng khi provider quá tải.
-6. Theo dõi rate limit, thời gian trả lời và phần backlog chờ nhà cung cấp.
+Actions:
+1. Forecast provider call volumes from business transactions, including retries.
+2. Negotiate higher quotas ahead of high-demand events.
+3. Enforce bounded concurrency, token buckets, or queueing/backpressure.
+4. Use idempotency keys for retryable side effects.
+5. Define clear load-shedding/pending policies when providers saturate.
+6. Monitor rate limits, response times, and provider-bound backlogs.
 
-**Capacity plan tốt là kế hoạch của cả chuỗi dependency**, không chỉ bảng replica nội bộ.
+**A good capacity plan covers the entire dependency chain**, not just an internal replica table.
 
-## 20. Load test để xác nhận dự báo
+## 20. Load Testing to Validate Forecasts
 
-Dự báo tạo giả thuyết. Load test và quan sát sản xuất mới giúp xác nhận năng lực thực.
+Forecasts are hypotheses. Load tests and production observations verify real capacity.
 
-Các dạng thử nghiệm cần cân nhắc:
+Test types to consider:
 
-| Kiểu test | Cách tạo tải | Mục tiêu |
+| Test Type | Load Pattern | Goal |
 | --- | --- | --- |
-| Baseline | Tải thường ngày ổn định | Đo latency, lỗi, CPU và dependency |
-| Step load | Tăng theo bậc | Tìm điểm throughput ngừng tăng/latency vọt |
-| Ramp | Tăng dần theo lịch | Quan sát autoscaler và cold start |
-| Spike | Tăng mạnh trong vài giây/phút | Đánh giá headroom, rate limit, burst |
-| Soak | Tải cao trong nhiều giờ | Phát hiện leak, GC, connection, queue |
-| Failover | Mất pod/node/zone theo phạm vi thử | Kiểm tra SLO ở trạng thái giảm năng lực |
-| Recovery | Dừng consumer rồi bật lại | Đo thời gian drain backlog |
-| Cold-cache | Xóa cache theo kế hoạch thử | Đo DB surge và stampede |
+| Baseline | Steady typical load | Measure latency, errors, CPU, and dependencies |
+| Step load | Stepped increases | Find throughput plateaus and latency knees |
+| Ramp | Scheduled gradual rise | Observe autoscalers and cold starts |
+| Spike | Sharp burst over seconds/minutes | Evaluate headroom, rate limits, burst handling |
+| Soak | High load for hours | Catch leaks, GC, connections, queue drift |
+| Failover | Controlled pod/node/zone loss | Verify SLOs under degraded capacity |
+| Recovery | Pause consumers then resume | Measure backlog drain speed |
+| Cold-cache | Planned cache flush | Measure DB surge and stampede protection |
 
-**Load generator cũng phải có đủ capacity.** Nếu chính máy tạo tải đạt 100% CPU hoặc hết connection, kết quả “backend chỉ chịu 2.000 RPS” có thể là giới hạn của generator.
+**Load generators also need sufficient capacity.** If the generator hits 100% CPU or runs out of sockets, "backend maxes out at 2,000 RPS" may really reflect the generator's ceiling.
 
-Kết quả cần nêu lượng request đã gửi **và lượng thành công**, thời gian thực hiện, phân phối endpoint, payload, tỷ lệ cache hit, phiên bản ứng dụng và bối cảnh dependency. Một hệ thống có throughput cao nhờ trả nhanh HTTP 500 không được coi là có capacity tốt.
+Test reports must record requests sent **and requests succeeded**, duration, endpoint mix, payloads, cache hit rates, app version, and dependency states. High throughput achieved by returning fast HTTP 500s is never real capacity.
 
-### Cần kiểm tra load test có giống nghiệp vụ thật?
+### Does the Load Test Reflect Real Business Traffic?
 
-Nếu production có 70% GET sản phẩm, 20% search, 8% add-to-cart và 2% checkout, dùng 100% GET sản phẩm để benchmark sẽ đánh giá sai CPU, DB và fan-out. Nên dùng workload mix sát thực tế và chạy thêm kịch bản stress cho endpoint nặng.
+If production sees 70% product GETs, 20% searches, 8% add-to-cart, and 2% checkout, benchmarking 100% product GETs misrepresents CPU, DB, and fan-out. Use realistic workload mixes alongside targeted stress tests on heavy endpoints.
 
-Dữ liệu thử cũng quan trọng: 1.000 sản phẩm lặp lại làm cache hit rất cao; production có một triệu sản phẩm và truy vấn đa dạng sẽ có hành vi khác. Dùng dữ liệu có cardinality và phân bố hot key gần thực tế.
+Test data matters too: repeating 1,000 products inflates cache hits; production with one million products and diverse queries behaves very differently. Use test data with realistic cardinality and hot-key distributions.
 
-## 21. Capacity review định kỳ và trách nhiệm sở hữu
+## 21. Recurring Capacity Reviews and Ownership
 
-Capacity planning không phải bảng tính lập một lần. Nên có lịch review phù hợp tốc độ thay đổi của sản phẩm, ví dụ hằng tuần ở giai đoạn tăng trưởng nhanh và trước mỗi campaign lớn.
+Capacity planning is not a one-off spreadsheet. Match review cadence to product pace—weekly during rapid growth and before every major campaign.
 
-Bảng theo dõi mỗi service có thể gồm:
+A per-service tracking table can include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| Service / owner | Ai chịu trách nhiệm và có quyền điều chỉnh |
-| SLO quan trọng | Độ trễ, availability, queue age hoặc batch deadline |
-| Current demand | p95/p99 theo cửa sổ, peak 5 phút, số giao dịch |
-| Sustainable capacity | Kết quả benchmark dưới SLO |
-| Current replicas/requests | Tài nguyên đang cấp và chính sách HPA |
-| Headroom | Chênh năng lực với demand và cách tính |
-| Hard constraints | DB, broker, quota, partition, node |
-| Forecast high/stress | Tải dự kiến theo kịch bản và ngày sự kiện |
-| Lead time | Thời gian chuẩn bị tài nguyên/tăng quota |
-| Trigger/action | Khi nào phải thêm capacity, tối ưu hoặc giảm tải |
+| Service / owner | Who is accountable and authorized to adjust |
+| Critical SLOs | Latency, availability, queue age, or batch deadlines |
+| Current demand | Windowed p95/p99, 5-minute peaks, transaction counts |
+| Sustainable capacity | Benchmark results under SLO |
+| Current replicas/requests | Allocated resources and HPA policies |
+| Headroom | Gap between capacity and demand, and formula |
+| Hard constraints | DB, broker, quotas, partitions, nodes |
+| High/stress forecasts | Projected load by scenario and event dates |
+| Lead time | Time needed to provision resources/raise quotas |
+| Trigger/action | When to add capacity, optimize, or shed load |
 
-Những thay đổi về kiến trúc, tính năng, retention, cache hoặc phiên bản runtime cần được đưa vào vòng review. Các kế hoạch tăng quota bên ngoài thường có lead time lớn hơn HPA, nên phải triển khai sớm hơn ngày event.
+Architectural, feature, retention, cache, or runtime changes must enter the review loop. External quota increases usually have much longer lead times than HPA, so start them well before event dates.
 
-## 22. Theo dõi forecast accuracy
+## 22. Tracking Forecast Accuracy
 
-Để đánh giá dự báo, so sánh demand dự kiến với demand thực tế ở cùng service, thời điểm, cửa sổ và định nghĩa metric.
+To evaluate forecasts, compare predicted demand against actual demand for the same service, timestamp, window, and metric definition.
 
-Một số chỉ số:
-- **Forecast error:** thực tế trừ dự báo tại từng mốc.
-- **Absolute percentage error:** độ lệch tuyệt đối chia cho thực tế khi thực tế khác 0; không nên dùng mù với chuỗi có nhiều giá trị bằng 0.
-- **Peak coverage:** kịch bản high có bao phủ được đỉnh thực không?
-- **Capacity utilization under SLO:** bao nhiêu phần năng lực được dùng mà vẫn đạt SLO?
-- **Time to scale:** từ khi demand tăng đến khi replica mới Ready.
-- **Cost per successful request/transaction:** chi phí cho kết quả đúng thay vì số pod.
+Useful metrics:
+- **Forecast error:** actual minus forecast at each point.
+- **Absolute percentage error:** absolute deviation divided by actual when actual is non-zero; avoid blindly on zero-heavy series.
+- **Peak coverage:** did the high scenario cover real peaks?
+- **Capacity utilization under SLO:** what fraction of capacity was used while meeting SLOs?
+- **Time to scale:** lag from demand jump to Ready replicas.
+- **Cost per successful request/transaction:** cost of accurate outcomes rather than raw pod counts.
 
-Một forecast có trung bình tháng rất chính xác nhưng thường xuyên thấp hơn peak trong 10 phút quan trọng vẫn có thể gây outage. Do đó, cần chấm sai lệch theo **quyết định capacity**: dự báo có giúp chuẩn bị đủ tài nguyên đúng lúc, giữ SLO và kiểm soát chi phí hay không.
+A forecast with a great monthly mean that repeatedly under-predicts critical 10-minute peaks still causes outages. Score accuracy by **capacity decisions**: did forecasts secure enough resources on time, hold SLOs, and control costs?
 
-Không nên điều chỉnh model chỉ để khớp dữ liệu quá khứ mà bỏ qua các sự kiện mới. Khi traffic pattern đổi sau khi ra mắt một tính năng, dữ liệu cũ không còn đại diện cho tương lai như trước.
+Do not overfit models to past data while ignoring new product events. When a feature launch alters traffic patterns, historical curves no longer represent the future directly.
 
-## 23. Cân đối độ tin cậy và chi phí
+## 23. Balancing Reliability and Cost
 
-Overprovisioning khiến hệ thống có nhiều headroom nhưng tốn chi phí. Underprovisioning giảm chi phí ngắn hạn nhưng có thể gây lỗi, mất giao dịch và mất lòng tin khách hàng.
+Overprovisioning buys headroom at higher spend. Underprovisioning trims short-term bills while risking outages, lost transactions, and eroded customer trust.
 
-Một quyết định thường kết hợp:
-- Chi phí CPU/RAM của pod và node.
-- Chi phí DB tier, IOPS, storage, replication, backup.
-- Chi phí Redis, message broker, network egress.
-- Chi phí dịch vụ bên ngoài.
-- Chi phí môi trường dự phòng và đa zone.
-- Chi phí vận hành khi hệ thống liên tục quá tải.
-- Tác động doanh thu và SLO khi dịch vụ gián đoạn.
+Decisions typically weigh:
+- Pod and node CPU/RAM costs.
+- DB tiers, IOPS, storage, replication, backups.
+- Redis, message brokers, network egress.
+- Third-party service fees.
+- Redundant environments and multi-AZ setups.
+- Operational toil from chronically overloaded systems.
+- Revenue and SLO impact of outages.
 
-Mục tiêu không phải tối thiểu hóa số replica bất kể rủi ro, cũng không phải luôn vận hành ở mức tải rất thấp. Nên phân tầng ưu tiên:
-1. Những phần đường đi doanh thu hoặc an toàn dữ liệu cần headroom và kế hoạch failover rõ.
-2. Workload batch ít khẩn cấp có thể chạy trong khung giờ thấp tải, pause/resume và dùng capacity còn dư.
-3. Môi trường không production có thể hạ tài nguyên hoặc tắt theo lịch nếu có chính sách phù hợp.
-4. Tối ưu code, SQL, cache và network trước khi tăng chi phí cho một điểm nghẽn có thể giải quyết bằng kỹ thuật.
+The goal is neither minimizing replicas regardless of risk nor running everything nearly idle. Tier priorities:
+1. Revenue-critical and data-integrity paths need clear headroom and failover plans.
+2. Less urgent batch workloads can run off-peak, pause/resume, and use spare capacity.
+3. Non-production environments can scale down or shut off on schedules under policy.
+4. Optimize code, SQL, caching, and networking before throwing hardware at solvable engineering bottlenecks.
 
-Khi scale down để tiết kiệm, vẫn phải giữ khả năng xử lý burst, tránh thrashing và bảo đảm các tác vụ đang chạy được bàn giao an toàn.
+When scaling down to save money, preserve burst handling, prevent thrashing, and ensure running tasks drain gracefully.
 
-## 24. Ví dụ hoàn chỉnh: chuẩn bị flash sale cho hệ thống bán hàng
+## 24. End-to-End Example: Preparing an E-Commerce Flash Sale
 
-Giả sử flash sale dự kiến vào 20:00 và kéo dài 30 phút. Nhóm đã có load test ở phiên bản đang triển khai.
+Suppose a flash sale starts at 20:00 for 30 minutes. Load tests exist for the deployed version.
 
-### Dữ liệu minh họa
+### Illustrative Data
 
-| Thành phần | Năng lực đo được | Nhu cầu dự báo peak | Giới hạn khác |
+| Component | Measured Capacity | Forecast Peak Demand | Other Constraints |
 | --- | --- | --- | --- |
-| Catalog API | 150 GET/s/replica dưới SLO | 1.200 GET/s | Search DB và cache |
-| Order API | 40 checkout/s/replica dưới SLO | 120 checkout/s | Order DB transaction |
-| Inventory worker | 80 event/s/worker | 360 event/s | Kafka có 8 partitions |
-| Payment provider | Quota 100 payments/s | Có thể 120 payments/s | Hợp đồng ngoài, không scale bằng pod |
-| PostgreSQL Order | Đã đo ngưỡng query/lock riêng | 120 checkout/s × fan-out DB | Connection và lock |
+| Catalog API | 150 GET/s/replica under SLO | 1,200 GET/s | Search DB and cache |
+| Order API | 40 checkouts/s/replica under SLO | 120 checkouts/s | Order DB transactions |
+| Inventory worker | 80 events/s/worker | 360 events/s | Kafka has 8 partitions |
+| Payment provider | 100 payments/s quota | Potentially 120 payments/s | External contract, does not scale with pods |
+| Order PostgreSQL | Measured query/lock limits separately | 120 checkouts/s × DB fan-out | Connections and locks |
 
-### Bước 1 — Catalog
+### Step 1 — Catalog
 
-Nhu cầu 1.200 GET/s chia cho 150 GET/s/replica cho kết quả tối thiểu 8 replica theo điều kiện benchmark. Nếu cấp năng lực cao hơn peak 25%, cần 10 replica. Nếu còn yêu cầu giữ mức đó sau khi mất một trong ba zone cân bằng, có thể cần khoảng 15 replica cùng đủ năng lực node và backend.
+1,200 GET/s ÷ 150 GET/s/replica requires at least 8 replicas under benchmark conditions. Adding 25% reserve above peak needs 10 replicas. Keeping that capacity after losing one of three balanced zones requires roughly 15 replicas plus matching node and backend capacity.
 
-Dự đoán chính xác có thể thay đổi nếu cache hit giảm vì hàng loạt sản phẩm mới hoặc traffic tập trung vào một hot key. Phải load test với cả warm cache/cold cache và kiểm tra Search DB.
+Actual needs shift if new products lower cache hits or hot keys skew load. Load-test both warm and cold caches and verify Search DB.
 
-### Bước 2 — Order
+### Step 2 — Order
 
-120 checkout/s chia cho 40 checkout/s/replica cho tối thiểu 3 replica theo năng lực service. Nhưng không nên tăng lên 10 pod nếu DB đang có lock wait hoặc pool wait cao. Đo transaction per checkout, tổng connection sau scale, latency p95/p99 và throughput thành công. Nếu DB đạt ngưỡng, tối ưu transaction, index hoặc giới hạn nhận việc trước khi tăng replica.
+120 checkouts/s ÷ 40 checkouts/s/replica indicates at least 3 replicas at the service layer. Still, do not scale to 10 pods if DB lock waits or pool waits are high. Measure transactions per checkout, total connections post-scale, p95/p99 latency, and successful throughput. If the DB hits its ceiling, tune transactions, indexes, or admission limits before adding replicas.
 
-### Bước 3 — Inventory worker
+### Step 3 — Inventory Worker
 
-360 event/s chia cho 80 event/s/worker gợi ý ít nhất 5 worker để không tích backlog trong điều kiện lý tưởng. Với 8 Kafka partitions, có thể tăng worker tới 8 consumer hoạt động nếu phân phối partition phù hợp và database còn sức. Tăng lên 20 worker trong cùng consumer group cho topic đó không tự tăng song song vượt số partition.
+360 events/s ÷ 80 events/s/worker suggests at least 5 workers to avoid backlog growth ideally. With 8 Kafka partitions, you can scale up to 8 active consumers if partitions distribute evenly and DB capacity holds. Scaling to 20 workers in the same consumer group for that topic will not increase parallelism beyond 8 partitions.
 
-Cần đo tuổi event, backlog, duplicate processing, retry, rebalancing và độ trễ DB khi scale.
+Monitor event age, backlogs, duplicate processing, retries, rebalances, and DB latency during scaling.
 
-### Bước 4 — Payment
+### Step 4 — Payment
 
-Nếu mỗi checkout cần một payment và nhu cầu đạt 120 payment/s, provider quota 100 payment/s là nút thắt trực tiếp. Có hai hướng:
-- Thỏa thuận nâng quota trước sự kiện.
-- Nếu nghiệp vụ cho phép, đưa thanh toán vào queue có kiểm soát và thông báo trạng thái pending; giới hạn tốc độ gửi để không vượt quota, bảo vệ idempotency và deadline.
+If every checkout needs one payment and demand hits 120 payments/s, the 100 payments/s provider quota is a hard bottleneck. Two paths:
+- Negotiate a higher quota before the event.
+- If business rules permit, place payments into a controlled queue returning pending status; pace outbound calls below quota while protecting idempotency and deadlines.
 
-Chỉ thêm replica Payment Adapter không giải quyết được giới hạn 100 payment/s.
+Adding Payment Adapter replicas alone cannot bypass a 100 payments/s limit.
 
-### Bước 5 — Chuẩn bị cluster và rollout
+### Step 5 — Cluster and Rollout Readiness
 
-Xác nhận đủ node allocatable cho min/max replicas, tài nguyên DB/Redis, rolling maxSurge, spread across zones và pod startup. Nếu thời gian startup JVM + image pull + readiness là vài phút, có thể **pre-scale** trước 20:00 thay vì chờ metric HPA tăng tại đúng phút sự kiện.
+Confirm enough allocatable nodes for min/max replicas, DB/Redis headroom, rolling `maxSurge`, cross-zone spread, and pod startup time. If JVM startup + image pull + readiness takes several minutes, **pre-scale** ahead of 20:00 instead of waiting for HPA metrics to climb at the exact start minute.
 
-### Bước 6 — Guardrails và kế hoạch phản ứng
+### Step 6 — Guardrails and Response Plan
 
-- Cảnh báo khi p95 Checkout vượt SLO, lỗi tăng hoặc payment queue age vượt giới hạn.
-- Bảo vệ DB bằng bounded concurrency và connection pool size.
-- Bảo vệ provider bằng rate limiter và idempotency key.
-- Ưu tiên loại bớt traffic không thiết yếu khi một dependency quá tải.
-- Theo dõi autoscaler desired/ready replicas, Pending pod và node scale.
-- Xác định người quyết định dừng chiến dịch, hạ chức năng hoặc thay đổi quota.
+- Alert if Checkout p95 breaches SLO, errors rise, or payment queue age exceeds limits.
+- Protect DB via bounded concurrency and connection pool caps.
+- Protect provider via rate limiters and idempotency keys.
+- Shed lower-priority traffic if a dependency saturates.
+- Watch autoscaler desired/ready replicas, Pending pods, and node scaling.
+- Designate who has authority to pause the campaign, degrade features, or alter quotas.
 
-### Bước 7 — Sau sự kiện
+### Step 7 — Post-Event Review
 
-So sánh forecast với peak thật, thời gian HPA phản ứng, cost, lỗi, queue drain và DB saturation. Nếu Catalog đã tăng pod nhưng Search DB vẫn nghẽn, hành động vòng sau là tối ưu truy vấn/cache hoặc tăng capacity Search, không tiếp tục nâng maxReplicas mù quáng.
+Compare forecasts against actual peaks, HPA reaction times, costs, errors, queue drains, and DB saturation. If Catalog scaled pods while Search DB choked, next cycle's action is tuning queries/cache or scaling Search—not blindly raising `maxReplicas`.
 
-## 25. Capacity planning cho dữ liệu và tác vụ nền
+## 25. Capacity Planning for Data and Background Tasks
 
-Nhiều hệ thống chỉ lập kế hoạch cho API request mà quên batch và storage. Trong microservices, data backfill, retention job, reindex, snapshot, backup và message replay có thể cùng cạnh tranh CPU/I/O vào lúc tải người dùng cao.
+Many teams size only for API requests and forget batches and storage. In microservices, backfills, retention jobs, reindexing, snapshots, backups, and message replays compete for CPU/I/O during user peaks.
 
-Ví dụ một job reindex 20 triệu sản phẩm có thể làm Search Cluster bị quá tải dù traffic HTTP không đổi. Hãy:
-- Định nghĩa resource budget cho batch, job và consumer.
-- Chạy ngoài giờ cao điểm nếu nghiệp vụ cho phép.
-- Chia batch và checkpoint; tạm dừng khi CPU/I/O/latency vượt ngưỡng.
-- Dự báo dung lượng mới của index và temporary storage.
-- Tính mức tăng tải khi replay message sau downtime.
-- Giới hạn tốc độ backfill để không tranh chấp với transaction quan trọng.
-- Kiểm tra thời gian restore có đáp ứng RTO/RPO đã cam kết hay không.
+For instance, reindexing 20 million products can overload Search Cluster even when HTTP traffic is flat. Therefore:
+- Set explicit resource budgets for batches, jobs, and consumers.
+- Schedule off-peak when business rules permit.
+- Chunk batches with checkpoints; pause when CPU/I/O/latency thresholds cross.
+- Forecast new index sizes and temporary storage needs.
+- Account for replay load surges after downtime.
+- Throttle backfills so they never starve critical transactions.
+- Verify restore durations still satisfy committed RTO/RPO.
 
-Quy hoạch storage còn cần xét thời hạn lưu trữ, nén, tăng trưởng log/audit, số phiên bản backup, multi-AZ replication và yêu cầu pháp lý. Một hệ thống còn dư CPU nhưng hết dung lượng ghi hoặc disk IOPS vẫn có thể ngừng xử lý giao dịch.
+Storage plans must cover retention windows, compression, log/audit growth, backup versions, multi-AZ replication, and compliance rules. A system with plenty of CPU still halts transactions if disks fill or IOPS exhaust.
 
-## 26. Các sai lầm thường gặp
+## 26. Common Mistakes
 
-**Chỉ tính số người dùng trung bình:** bỏ qua fan-out, burst, conversion và thời điểm cao điểm. Cần chuyển nhu cầu nghiệp vụ thành công việc kỹ thuật theo cửa sổ thời gian đúng.
+**Planning solely from average user counts:** misses fan-out, bursts, conversion spikes, and peak windows. Translate business demand into technical work over proper time windows.
 
-**Scale mọi microservice cùng một hệ số:** từng service có loại tải, SLO và dependency khác nhau. Tăng replica ở điểm không nghẽn chủ yếu tăng chi phí.
+**Scaling every microservice by the same multiplier:** services have different load shapes, SLOs, and dependencies. Adding replicas off the bottleneck mostly adds cost.
 
-**Lấy CPU usage làm capacity duy nhất:** dịch vụ chờ DB, lock hoặc provider có thể nghẽn khi CPU vẫn thấp. Cần quan sát saturation và latency tại các ranh giới.
+**Treating CPU usage as sole capacity:** services blocked on DBs, locks, or providers saturate while CPU stays low. Monitor saturation and boundary latencies.
 
-**Giả định throughput tăng tuyến tính theo replica:** cache miss, connection pool, shared DB, quota và network có thể phá tính tuyến tính. Phải đo ở nhiều quy mô.
+**Assuming throughput scales linearly with replicas:** cache misses, connection pools, shared DBs, quotas, and networking break linearity. Measure across scales.
 
-**Dự báo bằng số liệu của bản release cũ:** thay đổi code, cache, payload và retry có thể làm chi phí mỗi request thay đổi. Liên kết benchmark với version.
+**Forecasting from old-release metrics:** code, cache, payload, and retry changes alter per-request cost. Tie benchmarks to versions.
 
-**Không xét thời gian autoscaling:** một burst ngắn có thể kết thúc trước khi pod mới Ready. Cần headroom, pre-scale hoặc queue/rate limiting tùy loại tải.
+**Ignoring autoscaling lag:** brief bursts can finish before new pods become Ready. Use headroom, pre-scaling, or queueing/rate limits matched to load shapes.
 
-**Đặt HPA maxReplicas rất lớn:** nếu node quota hoặc DB không đủ, pod Pending hoặc gây nghẽn phía sau. Max phải gắn với downstream capacity.
+**Setting huge HPA `maxReplicas`:** without node quotas or DB room, pods stay Pending or crush downstream systems. Tie maxes to downstream capacity.
 
-**Quên CPU throttling và memory RSS:** chỉ nhìn heap hoặc trung bình CPU dễ bỏ lỡ giới hạn container và p99 latency.
+**Forgetting CPU throttling and memory RSS:** watching only heap or mean CPU misses container throttling and p99 spikes.
 
-**Không tính rolling deployment:** maxSurge, old/new pod cùng tồn tại và warm-up có thể làm capacity/kết nối tăng tạm thời.
+**Ignoring rolling deployments:** `maxSurge`, coexisting old/new pods, and cold warm-up temporarily elevate resource and connection demand.
 
-**Không dự phòng failure domain:** nhiều replica trên cùng node không giúp chịu được node failure; DB đơn điểm lỗi vẫn là nút thắt.
+**Skipping failure-domain headroom:** many replicas on one node do not survive node loss; a single-point DB remains a bottleneck.
 
-**Không tính queue backlog và catch-up:** sau sự cố, workload cần xử lý gồm cả traffic mới và dữ liệu còn đọng. Phải đo thời gian drain.
+**Ignoring queue backlogs and catch-up:** post-outage load combines live traffic with queued backlog. Measure drain times.
 
-**Không kiểm thử cold cache và failure mode:** số liệu chỉ từ cache ấm có thể quá lạc quan so với ngày có incident.
+**Testing only warm caches and happy paths:** warm-cache numbers look far rosier than incident realities.
 
-**Dùng tải lỗi làm throughput:** hệ thống trả 429/500 rất nhanh không chứng minh năng lực xử lý giao dịch thành công.
+**Counting fast errors as throughput:** returning 429/500 quickly proves nothing about successful transaction capacity.
 
-**Không sở hữu forecast:** không có người cập nhật giả định, dữ liệu forecast và quota có thể lỗi thời đúng trước campaign.
+**Unowned forecasts:** without owners updating assumptions, forecasts and quotas go stale right before campaigns.
 
-**Chỉ tối ưu chi phí theo CPU trung bình:** giảm replica mà không xem SLO, failover và time to scale có thể làm mất giao dịch tại peak.
+**Optimizing cost purely on mean CPU:** trimming replicas without checking SLOs, failover, and scale-up lag drops peak transactions.
 
-## 27. Checklist trước sự kiện tăng tải hoặc phát hành lớn
+## 27. Checklist Before High-Load Events or Major Releases
 
-- [ ] SLO và hành trình nghiệp vụ quan trọng được định nghĩa bằng metric rõ.
-- [ ] Có baseline demand theo giờ/ngày, peak ngắn hạn và peak duy trì.
-- [ ] Có request mix, fan-out, retry và cache hit/miss đủ đại diện.
-- [ ] Biết năng lực bền vững mỗi replica dưới SLO ở bản release hiện tại.
-- [ ] Đã xác định điểm nghẽn ở CPU, memory, DB, broker, Redis, network hoặc provider.
-- [ ] Có forecast base/high/stress và giả định đầu vào được ghi rõ.
-- [ ] Tính headroom, thời gian scale, rolling surge và kịch bản mất node/zone.
-- [ ] CPU/memory requests, limits, pool sizes và max replica có kiểm tra với cluster capacity.
-- [ ] HPA/KEDA có metric phù hợp, min/max, stabilization và alert.
-- [ ] Node autoscaling/quota có thể cấp pod theo nhu cầu; không còn điểm Pending chưa xử lý.
-- [ ] Database connection, lock, IOPS và index có headroom cho số replica dự kiến.
-- [ ] Queue/consumer có đủ partition, xử lý duplicate an toàn và giới hạn downstream.
-- [ ] Provider bên ngoài đủ quota hoặc có queue/throttle/giảm tải theo chính sách.
-- [ ] Đã chạy load test theo baseline, step, ramp, spike, soak, cold cache và failover.
-- [ ] Có kế hoạch capacity cho batch, storage, log, backup và phục hồi.
-- [ ] Dashboard theo dõi successful throughput, latency, lỗi, backlog, saturation và chi phí.
-- [ ] Có người phụ trách giám sát sự kiện, ngưỡng dừng và phương án ứng cứu.
-- [ ] Sau sự kiện có buổi đối soát forecast với số liệu thực và cập nhật kế hoạch.
+- [ ] Critical SLOs and business journeys defined with clear metrics.
+- [ ] Hourly/daily baselines, short peaks, and sustained peaks measured.
+- [ ] Representative request mix, fan-out, retries, and cache hit/miss ratios known.
+- [ ] Sustainable per-replica capacity under SLO measured on the current release.
+- [ ] Bottlenecks identified across CPU, memory, DB, broker, Redis, network, and providers.
+- [ ] Base/high/stress forecasts built with documented input assumptions.
+- [ ] Headroom, scale-up lag, rolling surges, and node/zone loss accounted for.
+- [ ] CPU/memory requests, limits, pool sizes, and max replicas verified against cluster capacity.
+- [ ] HPA/KEDA configured with right metrics, min/max, stabilization, and alerts.
+- [ ] Node autoscaling/quotas can provision needed pods without stuck Pending pods.
+- [ ] Database connections, locks, IOPS, and indexes have headroom for target replica counts.
+- [ ] Queues/consumers have enough partitions, safe duplicate handling, and downstream caps.
+- [ ] External providers have enough quotas or policy-compliant queueing/throttling/load shedding.
+- [ ] Load tests executed: baseline, step, ramp, spike, soak, cold-cache, and failover.
+- [ ] Capacity planned for batches, storage, logs, backups, and restores.
+- [ ] Dashboards track successful throughput, latency, errors, backlogs, saturation, and cost.
+- [ ] Event monitoring owner, stop thresholds, and response plans assigned.
+- [ ] Post-event review scheduled to reconcile forecasts against actuals and update plans.
 
-## 28. Bài tập áp dụng
+## 28. Applied Exercise
 
-Một hệ thống gồm Catalog, Order, Payment và Inventory Worker. Giả định:
+A system comprises Catalog, Order, Payment, and Inventory Worker. Assumptions:
 
-- Catalog nhận tối đa 900 GET/giây trong đợt khuyến mãi; một replica phục vụ bền vững 125 GET/giây dưới SLO.
-- Order nhận 140 checkout/giây; một replica phục vụ bền vững 35 checkout/giây nếu DB không nghẽn.
-- Payment Provider cho 100 giao dịch/giây; mọi checkout đều cần thanh toán.
-- Kafka topic của Inventory có 6 partition. Một consumer xử lý 70 event/giây; dự kiến 300 event/giây.
-- Các pod Catalog request 400m CPU và 512 MiB RAM; các pod Order request 500m CPU và 768 MiB RAM.
-- Cluster hiện có 12 core CPU allocatable còn lại và 20 GiB RAM allocatable còn lại sau workload thường trực.
+- Catalog receives up to 900 GET/second during a promotion; one replica sustainably serves 125 GET/second under SLO.
+- Order receives 140 checkouts/second; one replica sustainably serves 35 checkouts/second if the DB is unchoked.
+- Payment Provider allows 100 transactions/second; every checkout requires payment.
+- Inventory's Kafka topic has 6 partitions. One consumer handles 70 events/second; expected demand is 300 events/second.
+- Catalog pods request 400m CPU and 512 MiB RAM; Order pods request 500m CPU and 768 MiB RAM.
+- The cluster currently has 12 allocatable CPU cores and 20 GiB allocatable RAM remaining after baseline workloads.
 
-Hãy thực hiện:
-1. Tính replica tối thiểu của Catalog và Order theo throughput đo được.
-2. Thêm mức dự phòng cho burst và giải thích cách lựa chọn headroom.
-3. Tính CPU/RAM requests dự kiến và xác định liệu cluster còn đủ để đặt pod cùng lúc.
-4. Giải thích giới hạn concurrency Inventory do chỉ có 6 partition.
-5. Đề xuất cách xử lý khi Payment cần 140 TPS nhưng quota chỉ 100 TPS.
-6. Nêu metric cần quan sát để xác minh database Order còn năng lực khi tăng replica.
-7. Xây hai kịch bản: hoạt động bình thường và mất một node/zone.
-8. Thiết kế kế hoạch pre-scale/HPA cho event chỉ kéo dài 15 phút.
-9. Nêu load test chứng minh các con số replica và dự báo đã hợp lệ.
-10. Sau sự kiện, quyết định metric nào cho biết nên tăng capacity, tối ưu code hay điều chỉnh forecast.
+Tasks:
+1. Compute minimum Catalog and Order replicas from measured throughput.
+2. Add burst headroom and explain your headroom choice.
+3. Compute projected CPU/RAM requests and check whether the cluster can host all pods concurrently.
+4. Explain Inventory's concurrency limit given only 6 partitions.
+5. Propose handling when Payment needs 140 TPS against a 100 TPS quota.
+6. List metrics to watch to verify Order's database still has capacity as replicas scale.
+7. Build two scenarios: normal operation and losing one node/zone.
+8. Design a pre-scale/HPA plan for an event lasting only 15 minutes.
+9. Describe load tests proving replica counts and forecasts hold.
+10. Post-event, decide which metrics indicate adding capacity, optimizing code, or recalibrating forecasts.
 
-Trong phần trả lời, hãy phân biệt **giá trị tối thiểu tính bằng công thức** với **năng lực đã được kiểm chứng trên toàn hệ thống**. Nếu database, broker hoặc provider đã đạt giới hạn, một phép tính số pod đúng về mặt toán học có thể vẫn không tạo ra throughput nghiệp vụ mong đợi.
+In your answer, distinguish **formulaic minimum values** from **end-to-end verified capacity**. When a database, broker, or provider hits its ceiling, mathematically valid pod counts still fail to deliver expected business throughput.
 
-## Kết luận
+## Conclusion
 
-Quản lý năng lực trong microservices là quá trình liên tục nối **demand → workload kỹ thuật → capacity của từng thành phần → SLO toàn hành trình → tài nguyên và chi phí**. Dự báo phải xét giờ cao điểm, tăng trưởng, sự kiện và tình huống suy giảm; sizing phải dựa vào benchmark, headroom, dependency và thời gian scale; triển khai cần autoscaling, quota và khả năng chịu lỗi; còn vận hành phải so sánh forecast với số liệu thực sau mỗi thay đổi. Chỉ khi hệ thống hoàn thành đúng công việc ở mức SLO với chi phí và mức dự phòng hợp lý, capacity planning mới đạt mục tiêu.
+Capacity planning in microservices is a continuous loop connecting **demand → technical workload → per-component capacity → end-to-end journey SLOs → resources and cost**. Forecasts must cover peaks, growth, events, and degraded modes; sizing must rest on benchmarks, headroom, dependencies, and scale lag; deployment relies on autoscaling, quotas, and fault tolerance; and operations must reconcile forecasts against live actuals after every change. Only when the system completes valid work within SLOs at sustainable cost and redundancy has capacity planning succeeded.

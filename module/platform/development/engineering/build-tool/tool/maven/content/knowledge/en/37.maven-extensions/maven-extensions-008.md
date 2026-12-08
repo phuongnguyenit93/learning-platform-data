@@ -1,31 +1,31 @@
-# Kiểm thử plugin bằng dự án mẫu và kiểm chứng gọi qua Maven
+# Testing a Plugin Using a Sample Project and Verifying Invocation via Maven
 
-> **Mở rộng Maven — Build Tool Maven.** Bài học hướng dẫn kiểm chứng một plugin Maven tự viết bằng cách chạy **một dự án consumer độc lập**. Không chỉ unit test cho Java code, chúng ta còn kiểm plugin descriptor, gọi goal trực tiếp với tọa độ đầy đủ, gắn goal vào lifecycle, kiểm tham số được inject, kiểm file đầu ra và tự động hóa bằng Maven Invoker Plugin.
+> **Extending Maven — Maven Build Tool.** This lesson shows how to verify a custom Maven plugin by running **an independent consumer project**. Beyond unit-testing Java code, we inspect the plugin descriptor, invoke the goal directly with full coordinates, bind the goal to the lifecycle, verify injected parameters, verify output files, and automate with the Maven Invoker Plugin.
 
-## 1. Maven plugin cần được kiểm thử theo nhiều lớp
+## 1. A Maven Plugin Must Be Tested in Layers
 
-Maven plugin là một artifact chứa các **Mojo** mà Maven có thể thực thi. Một class Java chạy đúng khi JUnit gọi trực tiếp chưa chứng minh Maven có thể sử dụng class đó. Maven còn phải:
+A Maven plugin is an artifact containing **Mojos** that Maven can execute. A Java class passing when JUnit calls it directly does not prove Maven can use that class. Maven also has to:
 
-1. Resolve artifact theo **groupId:artifactId:version**.
-2. Mở plugin JAR và đọc **META-INF/maven/plugin.xml**.
-3. Nhận diện goal, các tham số và requirements.
-4. Inject giá trị từ POM, command line và ngữ cảnh Maven project.
-5. Chạy goal trong đúng phase/execution và đúng consumer module.
-6. Xử lý output/exit code khi thành công hay lỗi.
+1. Resolve the artifact by **`groupId:artifactId:version`**.
+2. Open the plugin JAR and read **`META-INF/maven/plugin.xml`**.
+3. Identify the goal, parameters, and requirements.
+4. Inject values from the POM, command line, and Maven project context.
+5. Run the goal in the right phase/execution and consumer module.
+6. Handle outputs and exit codes on success or failure.
 
-| Lớp QA | Kiểm điều gì? | Chưa kiểm được gì? |
+| QA Layer | What It Verifies | What It Misses |
 | --- | --- | --- |
-| JUnit cho helper | Logic format, Unicode, newline | Metadata và Maven injection |
-| Plugin descriptor | Maven nhận ra goal/parameters | Goal thực sự tạo output đúng |
-| CLI goal invocation | Maven resolve plugin và gọi goal thật | Lifecycle binding |
-| Consumer lifecycle test | Goal chạy đúng phase và output được assert | Mọi version JDK/Maven |
-| Invoker fixtures | Maven chạy nhiều sample projects tự động | Những scenarios chưa được xây |
+| JUnit for helper | Formatting logic, Unicode, newlines | Metadata and Maven injection |
+| Plugin descriptor | Maven recognizes goal/parameters | Whether goal produces right output |
+| CLI goal invocation | Maven resolves plugin and runs real goal | Lifecycle binding |
+| Consumer lifecycle test | Goal runs in right phase and output is asserted | All JDK/Maven versions |
+| Invoker fixtures | Maven runs multiple sample projects automatically | Scenarios not yet written |
 
-**Mục tiêu của bài:** chứng minh Maven có gọi đúng goal từ đúng artifact, tạo đúng file tại đúng project, và build fail khi input sai. **BUILD SUCCESS** một mình là chưa đủ.
+**Goal of this lesson:** prove Maven invokes the right goal from the right artifact, creates the expected file in the right project, and fails the build when input is invalid. **`BUILD SUCCESS`** alone is not enough.
 
-## 2. Dự án thực hành
+## 2. Hands-On Project
 
-Tạo thư mục **plugin-lab** chứa hai project Maven độc lập:
+Create a **`plugin-lab`** directory containing two independent Maven projects:
 
 ~~~text
 plugin-lab/
@@ -43,19 +43,19 @@ plugin-lab/
         └── test/java/dev/lesson/consumer/PluginOutputTest.java
 ~~~
 
-Plugin: **dev.lesson:demo-maven-plugin:1.0.0**. Goal: **emit**. Khi Maven consumer gọi goal, plugin viết file **sample-consumer/target/plugin-message.txt**, nội dung UTF-8:
+Plugin: **`dev.lesson:demo-maven-plugin:1.0.0`**. Goal: **`emit`**. When the consumer invokes the goal, the plugin writes **`sample-consumer/target/plugin-message.txt`** with UTF-8 content:
 
 ~~~text
 PLUGIN_MESSAGE=Hello Maven
 ~~~
 
-Có một LF cuối file. Dự án mẫu phải đọc đúng file đó, không tự tạo file để qua test.
+With a single trailing LF. The sample project must read that exact file rather than creating a file itself to pass the test.
 
-**Yêu cầu:** JDK 17, Maven 3.9.x (bản tham chiếu 3.9.16), Maven Central/mirror được phép để resolve plugins/dependencies. Ví dụ chỉ install plugin vào local repository thử nghiệm, không publish server từ xa.
+**Requirements:** JDK 17, Maven 3.9.x (reference 3.9.16), Maven Central or an authorized mirror to resolve plugins/dependencies. The example only installs the plugin into a test local repository and does not publish to a remote server.
 
-## 3. Plugin POM đầy đủ
+## 3. Complete Plugin POM
 
-Tệp **demo-maven-plugin/pom.xml**:
+File **`demo-maven-plugin/pom.xml`**:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -130,22 +130,22 @@ Tệp **demo-maven-plugin/pom.xml**:
 </project>
 ~~~
 
-### Vì sao cấu hình như vậy?
+### Why Is It Configured This Way?
 
-- **packaging=maven-plugin** kích hoạt lifecycle dành cho Maven plugin, gồm xử lý descriptor; không dùng packaging jar thông thường.
-- **maven-plugin-api** cung cấp AbstractMojo, MojoExecutionException và MojoFailureException. Scope **provided** phù hợp vì Maven runtime cung cấp API tương ứng.
-- **maven-plugin-annotations** cho phép Plugin Tools đọc @Mojo và @Parameter.
-- **maven-plugin-plugin 3.16.0** sinh descriptor. Goal **plugin:descriptor** đã được bind theo plugin packaging, vì vậy không cần thêm execution descriptor trùng lặp.
-- **goalPrefix=demo** mô tả prefix. Prefix lookup ở CLI còn chịu ảnh hưởng pluginGroups; ta ưu tiên gọi đầy đủ groupId/artifactId/version.
-- JUnit Jupiter chỉ dùng ở test scope.
-- Compiler release 17 là baseline của binary. Không tuyên bố plugin chạy trên Java 11 khi code dùng Java 17.
-- Theo hướng dẫn chính thức, tên **prefix-maven-plugin** là dạng thường dùng cho plugin ngoài Apache Maven. Dạng **maven-prefix-plugin** được dành cho plugin của Apache Maven.
+- **`packaging=maven-plugin`** activates the Maven plugin lifecycle, including descriptor generation; do not use ordinary `jar` packaging.
+- **`maven-plugin-api`** supplies `AbstractMojo`, `MojoExecutionException`, and `MojoFailureException`. **`provided`** scope fits because the Maven runtime supplies the API.
+- **`maven-plugin-annotations`** lets Plugin Tools read `@Mojo` and `@Parameter`.
+- **`maven-plugin-plugin` 3.16.0** generates the descriptor. Goal **`plugin:descriptor`** is already bound by plugin packaging, so do not add a duplicate descriptor execution.
+- **`goalPrefix=demo`** documents the prefix. CLI prefix lookup still depends on `pluginGroups`; we prefer full `groupId`/`artifactId`/`version` invocation.
+- JUnit Jupiter is used only in `test` scope.
+- Compiler release 17 is the binary baseline. Never claim the plugin runs on Java 11 when compiled for Java 17.
+- Per official guidance, **`prefix-maven-plugin`** is the standard format for plugins outside Apache Maven. **`maven-prefix-plugin`** is reserved for official Apache Maven plugins.
 
-**Cảnh báo:** Plugin API tương thích với Maven runtime là một vấn đề riêng với Java bytecode target. Nếu muốn hỗ trợ nhiều phiên bản Maven, cần kiểm Maven/JDK compatibility matrix.
+**Warning:** Plugin API compatibility with the Maven runtime is a separate issue from Java bytecode target. To support multiple Maven versions, test a Maven/JDK compatibility matrix.
 
-## 4. Java code cho plugin
+## 4. Java Code for the Plugin
 
-Tệp **demo-maven-plugin/src/main/java/dev/lesson/plugin/MessageText.java**:
+File **`demo-maven-plugin/src/main/java/dev/lesson/plugin/MessageText.java`**:
 
 ~~~java
 package dev.lesson.plugin;
@@ -160,7 +160,7 @@ final class MessageText {
 }
 ~~~
 
-Tệp **demo-maven-plugin/src/main/java/dev/lesson/plugin/EmitMojo.java**:
+File **`demo-maven-plugin/src/main/java/dev/lesson/plugin/EmitMojo.java`**:
 
 ~~~java
 package dev.lesson.plugin;
@@ -225,21 +225,21 @@ public final class EmitMojo extends AbstractMojo {
 }
 ~~~
 
-### Phân tích Mojo
+### Analyzing the Mojo
 
-**@Mojo(name="emit")** đặt tên goal. **defaultPhase=GENERATE_RESOURCES** là metadata của goal; nó **không tự bind** vào lifecycle của mọi consumer project khi plugin chỉ được khai trong build/plugins.
+**`@Mojo(name="emit")`** sets the goal name. **`defaultPhase=GENERATE_RESOURCES`** is goal metadata; it **does not auto-bind** into every consumer project's lifecycle when the plugin is merely listed in `build/plugins`.
 
-**threadSafe=true** là một cam kết của tác giả về khả năng chạy song song. Ví dụ dùng build directory riêng của mỗi project, không có shared mutable static state. Plugin thật phải kiểm race conditions trước khi công bố thuộc tính này.
+**`threadSafe=true`** is the author's commitment to safe parallel execution. The example uses each project's own build directory and has no shared mutable static state. Real plugins must audit race conditions before claiming this flag.
 
-**@Parameter(property="demo.message", defaultValue="Hello Maven")** cho phép người dùng truyền **-Ddemo.message=...**. **@Parameter(defaultValue="${project.build.directory}")** nhận thư mục target của project đang gọi goal. Đây là lý do phải kiểm bằng consumer POM: nếu chỉ tự new EmitMojo trong unit test, các trường chưa được Maven inject.
+**`@Parameter(property="demo.message", defaultValue="Hello Maven")`** lets users pass **`-Ddemo.message=...`**. **`@Parameter(defaultValue="${project.build.directory}")`** receives the `target` directory of the project invoking the goal. That is why testing with a consumer POM is essential: instantiating `new EmitMojo()` in a unit test leaves these fields uninjected by Maven.
 
-**MojoFailureException** mô tả input user không hợp lệ; **MojoExecutionException** chứa lỗi thực thi và cause I/O. **getLog().info** được tích hợp với Maven logging. **StandardCharsets.UTF_8** và LF trong MessageText giúp so chính xác nội dung.
+**`MojoFailureException`** describes invalid user input; **`MojoExecutionException`** wraps execution failures and I/O causes. **`getLog().info`** integrates with Maven logging. **`StandardCharsets.UTF_8`** and LF in `MessageText` enable exact content assertions.
 
-Code chỉ viết dưới thư mục target của project; không sửa source/POM của consumer. Nếu thiếu quyền ghi, exception làm Maven fail; đây là hành vi đúng.
+The code writes only under the project's `target` directory and leaves consumer sources/POM untouched. If write permissions are lacking, the exception fails Maven as intended.
 
-## 5. Unit test của plugin
+## 5. Plugin Unit Tests
 
-Tệp **demo-maven-plugin/src/test/java/dev/lesson/plugin/MessageTextTest.java**:
+File **`demo-maven-plugin/src/test/java/dev/lesson/plugin/MessageTextTest.java`**:
 
 ~~~java
 package dev.lesson.plugin;
@@ -268,11 +268,11 @@ class MessageTextTest {
 }
 ~~~
 
-Đây là hai unit tests nhanh. Chúng phát hiện lỗi format và Unicode nhưng **không thể chứng minh descriptor được tạo, goal được resolve, Maven inject fields hoặc goal chạy đúng phase**.
+These are two fast unit tests. They catch formatting and Unicode bugs, yet **cannot prove the descriptor was generated, the goal resolves, Maven injects fields, or the goal runs in the right phase**.
 
-## 6. Build plugin và install vào isolated local repository
+## 6. Building the Plugin and Installing into an Isolated Local Repository
 
-Từ root **plugin-lab**, Bash:
+From the **`plugin-lab`** root, Bash:
 
 ~~~bash
 REPO="$(pwd)/.m2-lab"
@@ -280,22 +280,22 @@ mvn -B -ntp -Dmaven.repo.local="$REPO" \
   -f demo-maven-plugin/pom.xml clean install
 ~~~
 
-PowerShell, viết trên một dòng để tránh khác biệt về ký tự xuống dòng của shell:
+PowerShell, written on a single line to avoid shell line-continuation differences:
 
 ~~~powershell
 $repo = Join-Path (Get-Location).Path ".m2-lab"
 mvn -B -ntp "-Dmaven.repo.local=$repo" -f demo-maven-plugin/pom.xml clean install
 ~~~
 
-Kết quả dự kiến:
+Expected steps:
 
-1. Maven compile Java 17.
-2. Maven Plugin Plugin xử lý Mojo annotations và tạo descriptor.
-3. Surefire chạy MessageTextTest.
-4. Maven đóng JAR plugin.
-5. Install plugin artifact vào **.m2-lab**, không publish lên remote.
+1. Maven compiles Java 17.
+2. Maven Plugin Plugin processes Mojo annotations and generates the descriptor.
+3. Surefire runs `MessageTextTest`.
+4. Maven packages the plugin JAR.
+5. Installs the plugin artifact into **`.m2-lab`**, without publishing remotely.
 
-Đường dẫn Maven local repository dự kiến:
+Expected local Maven repository layout:
 
 ~~~text
 .m2-lab/dev/lesson/demo-maven-plugin/1.0.0/
@@ -303,27 +303,27 @@ Kết quả dự kiến:
     demo-maven-plugin-1.0.0.pom
 ~~~
 
-Lệnh **install** không phải **deploy**. Không cần repository publish URL hoặc credentials. Tham số **maven.repo.local** không bật offline; lần đầu Maven vẫn có thể tải artifacts từ nguồn được phép.
+The **`install`** command is not **`deploy`**. No repository publish URL or credentials are needed. Passing **`maven.repo.local`** does not enable offline mode; on first run Maven can still fetch artifacts from authorized sources.
 
-### Kiểm plugin descriptor nằm trong JAR
+### Checking the Plugin Descriptor Inside the JAR
 
 ~~~bash
 jar tf demo-maven-plugin/target/demo-maven-plugin-1.0.0.jar
 ~~~
 
-Danh sách phải có:
+The listing must include:
 
 ~~~text
 META-INF/maven/plugin.xml
 ~~~
 
-Và thường có bản descriptor ở:
+And typically a copy of the descriptor exists at:
 
 ~~~text
 demo-maven-plugin/target/classes/META-INF/maven/plugin.xml
 ~~~
 
-Một phần descriptor minh họa:
+Illustrative descriptor excerpt:
 
 ~~~xml
 <mojo>
@@ -332,11 +332,11 @@ Một phần descriptor minh họa:
 </mojo>
 ~~~
 
-Đây chỉ là fragment, **không phải toàn bộ XML để copy**. Descriptor thật có metadata cho goals và parameters. Thiếu descriptor thì kiểm packaging, annotations, Plugin Plugin version và log plugin:descriptor; không nghĩ unit tests pass là đủ.
+This is only a fragment, **not the complete XML to copy**. The real descriptor includes metadata for goals and parameters. If the descriptor is missing, inspect packaging, annotations, Plugin Plugin version, and `plugin:descriptor` logs; never assume passing unit tests is enough.
 
-## 7. POM của dự án consumer
+## 7. Consumer Project POM
 
-Tệp **sample-consumer/pom.xml**:
+File **`sample-consumer/pom.xml`**:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -404,18 +404,18 @@ Tệp **sample-consumer/pom.xml**:
 </project>
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- Custom plugin được khai ở **build/plugins**, không phải dependencies của Java application.
-- Plugin version và GAV trùng bản đã install.
-- Execution ID **emit-consumer-message** xác định lần gọi trong consumer.
-- Phase **generate-resources** nằm trước compile/test, bảo đảm file được tạo trước khi consumer JUnit đọc nó.
-- Surefire truyền system property **demo.output.file** tới JUnit để test biết file target. Đây là property cho **test**, khác **demo.message** là input của Mojo.
-- POM không hardcode message, nên default là **Hello Maven**.
+- The custom plugin is declared under **`build/plugins`**, not Java application `dependencies`.
+- Plugin version and GAV match the installed build.
+- Execution ID **`emit-consumer-message`** identifies the invocation inside the consumer.
+- Phase **`generate-resources`** runs before compile/test, ensuring the file exists before consumer JUnit reads it.
+- Surefire passes system property **`demo.output.file`** to JUnit so the test locates the target file. This is a property for **the test**, distinct from **`demo.message`**, which is input to the Mojo.
+- The POM does not hardcode a message, so the default is **`Hello Maven`**.
 
-## 8. Consumer code và test xác nhận output thật
+## 8. Consumer Code and Test Verifying Real Output
 
-Tệp **sample-consumer/src/main/java/dev/lesson/consumer/ConsumerApp.java**:
+File **`sample-consumer/src/main/java/dev/lesson/consumer/ConsumerApp.java`**:
 
 ~~~java
 package dev.lesson.consumer;
@@ -434,7 +434,7 @@ public final class ConsumerApp {
 }
 ~~~
 
-Tệp **sample-consumer/src/test/java/dev/lesson/consumer/PluginOutputTest.java**:
+File **`sample-consumer/src/test/java/dev/lesson/consumer/PluginOutputTest.java`**:
 
 ~~~java
 package dev.lesson.consumer;
@@ -473,11 +473,11 @@ class PluginOutputTest {
 }
 ~~~
 
-Test đầu tiên **không tạo generated file**. Nó bắt lỗi nếu Mojo không được gọi, ghi nhầm target, sai UTF-8 hoặc nội dung không đúng. Phải chạy **clean verify** để loại file cũ; nếu không, stale file từ lần trước có thể khiến test xanh giả khi goal bị tắt.
+The first test **does not create the generated file**. It catches errors if the Mojo was never called, wrote to the wrong `target`, used the wrong UTF-8 encoding, or produced wrong content. You must run **`clean verify`** to wipe old files; otherwise a stale file from a prior run could yield a false green even when the goal is disabled.
 
-## 9. Kiểm gọi goal trực tiếp bằng Maven
+## 9. Verifying Direct Goal Invocation with Maven
 
-Từ root **plugin-lab**, sau khi đã install plugin:
+From the **`plugin-lab`** root, after installing the plugin:
 
 ~~~bash
 REPO="$(pwd)/.m2-lab"
@@ -486,16 +486,16 @@ mvn -B -ntp -Dmaven.repo.local="$REPO" \
   dev.lesson:demo-maven-plugin:1.0.0:emit
 ~~~
 
-Cú pháp fully qualified:
+Fully-qualified syntax:
 
 ~~~text
 groupId : artifactId : version : goal
 dev.lesson : demo-maven-plugin : 1.0.0 : emit
 ~~~
 
-Maven resolve đúng plugin, đọc descriptor, inject parameters và chạy **EmitMojo.execute()** trong consumer context.
+Maven resolves the exact plugin, reads the descriptor, injects parameters, and calls **`EmitMojo.execute()`** in the consumer context.
 
-Log dự kiến có dạng:
+Expected log excerpt:
 
 ~~~text
 [INFO] --- demo-maven-plugin:1.0.0:emit (default-cli) @ sample-consumer ---
@@ -503,21 +503,21 @@ Log dự kiến có dạng:
 [INFO] BUILD SUCCESS
 ~~~
 
-**default-cli** thường là execution ID khi goal được gọi trực tiếp. Đọc output:
+**`default-cli`** is typically the execution ID when a goal is invoked directly. Read the output:
 
 ~~~bash
 cat sample-consumer/target/plugin-message.txt
 ~~~
 
-Kết quả hiển thị:
+Displayed result:
 
 ~~~text
 PLUGIN_MESSAGE=Hello Maven
 ~~~
 
-Tệp chứa LF cuối dòng. Lưu ý: **một lệnh gọi goal trực tiếp không tự chạy full lifecycle** đến compile/test. Đây là phép kiểm goal invocation, không phải full consumer QA.
+The file has a trailing LF. Note: **a direct goal invocation does not automatically run the full lifecycle** through compile/test. This checks goal invocation, not full consumer QA.
 
-Trên PowerShell:
+In PowerShell:
 
 ~~~powershell
 $repo = Join-Path (Get-Location).Path ".m2-lab"
@@ -525,9 +525,9 @@ mvn -B -ntp "-Dmaven.repo.local=$repo" -f sample-consumer/pom.xml dev.lesson:dem
 Get-Content -Encoding UTF8 sample-consumer/target/plugin-message.txt
 ~~~
 
-## 10. Kiểm goal qua lifecycle
+## 10. Verifying the Goal Through the Lifecycle
 
-Từ root **plugin-lab**:
+From the **`plugin-lab`** root:
 
 ~~~bash
 REPO="$(pwd)/.m2-lab"
@@ -535,16 +535,16 @@ mvn -B -ntp -Dmaven.repo.local="$REPO" \
   -f sample-consumer/pom.xml clean verify
 ~~~
 
-Điều cần xảy ra:
+What must occur:
 
-1. Clean xóa target consumer.
-2. Phase generate-resources chạy **emit-consumer-message**.
-3. Plugin ghi plugin-message.txt.
-4. Compiler xử lý Java source và tests.
-5. Surefire chạy PluginOutputTest, xác minh output file.
-6. Maven tiến đến verify nếu tests pass.
+1. `clean` removes consumer `target`.
+2. Phase `generate-resources` runs **`emit-consumer-message`**.
+3. The plugin writes `plugin-message.txt`.
+4. Compiler processes Java sources and tests.
+5. Surefire runs `PluginOutputTest`, verifying the output file.
+6. Maven advances to `verify` if tests pass.
 
-Log minh họa:
+Illustrative log:
 
 ~~~text
 [INFO] --- demo-maven-plugin:1.0.0:emit (emit-consumer-message) @ sample-consumer ---
@@ -554,32 +554,32 @@ Log minh họa:
 [INFO] BUILD SUCCESS
 ~~~
 
-Để kết luận plugin hoạt động, cần **cả goal banner và output assertion**. Nếu chỉ thấy BUILD SUCCESS nhưng không thấy goal banner, plugin có thể không hề được gọi.
+To conclude the plugin works, you need **both the goal banner and the output assertion**. Seeing `BUILD SUCCESS` without the goal banner may mean the plugin was never invoked.
 
-Sau build, Java main:
+After building, Java main:
 
 ~~~bash
 java -cp sample-consumer/target/classes dev.lesson.consumer.ConsumerApp
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 CONSUMER_OK
 ~~~
 
-Đó là stdout của Java app, **khác log của Maven Mojo**.
+That is the Java app's stdout, **distinct from Maven Mojo logging**.
 
-## 11. Test cấu hình tham số
+## 11. Testing Parameter Configuration
 
-Mojo khai:
+The Mojo declares:
 
 ~~~java
 @Parameter(property = "demo.message", defaultValue = "Hello Maven")
 private String message;
 ~~~
 
-Gọi goal với property CLI:
+Invoke the goal with a CLI property:
 
 ~~~bash
 mvn -B -ntp -Dmaven.repo.local="$REPO" \
@@ -588,13 +588,13 @@ mvn -B -ntp -Dmaven.repo.local="$REPO" \
   dev.lesson:demo-maven-plugin:1.0.0:emit
 ~~~
 
-File dự kiến là:
+Expected file content:
 
 ~~~text
 PLUGIN_MESSAGE=Chào Maven
 ~~~
 
-Để truyền message từ POM, thêm fragment sau vào khai báo plugin consumer:
+To supply the message from the POM, add this fragment inside the consumer's plugin declaration:
 
 ~~~xml
 <configuration>
@@ -602,17 +602,17 @@ PLUGIN_MESSAGE=Chào Maven
 </configuration>
 ~~~
 
-Khi đó file tương ứng:
+The corresponding file will contain:
 
 ~~~text
 PLUGIN_MESSAGE=Chào từ POM
 ~~~
 
-**Cảnh báo test:** JUnit consumer đang assert **Hello Maven**. Nếu đổi message rồi chạy **verify**, cần điều chỉnh expected value hoặc test configuration theo use case mới. Không bỏ assert để làm build xanh.
+**Test warning:** The consumer JUnit test asserts **`Hello Maven`**. If you change the message and run **`verify`**, update the expected value or test configuration to match the new case. Never delete assertions just to make a build green.
 
-### Negative test input blank
+### Negative Test with Blank Input
 
-Trong Bash:
+In Bash:
 
 ~~~bash
 mvn -B -ntp -Dmaven.repo.local="$REPO" \
@@ -621,17 +621,17 @@ mvn -B -ntp -Dmaven.repo.local="$REPO" \
   dev.lesson:demo-maven-plugin:1.0.0:emit
 ~~~
 
-Khi CLI truyền giá trị chỉ gồm dấu cách, **String.isBlank()** trả true, Mojo ném **MojoFailureException** và Maven dự kiến báo:
+When the CLI passes spaces only, **`String.isBlank()`** returns `true`, the Mojo throws **`MojoFailureException`**, and Maven is expected to report:
 
 ~~~text
 demo.message must not be blank
 ~~~
 
-Đây là **expected failure**. Trong CI, phải assert nonzero và đúng loại lỗi; không coi một lỗi network/permission bất kỳ là pass của negative test.
+This is an **expected failure**. In CI, assert a non-zero exit code and the right error category; never treat an unrelated network or permission failure as a passing negative test.
 
-Nếu output directory không thể ghi, **IOException** được giữ làm cause trong **MojoExecutionException**; không nên phá quyền host filesystem để mô phỏng, hãy dùng sandbox kiểm thử riêng.
+If the output directory is unwritable, **`IOException`** is preserved as cause inside **`MojoExecutionException`**; do not break host filesystem permissions to simulate this—use an isolated test sandbox.
 
-## 12. Kiểm plugin descriptor bằng Maven Help Plugin
+## 12. Inspecting the Plugin Descriptor with the Maven Help Plugin
 
 ~~~bash
 mvn -B -ntp -Dmaven.repo.local="$REPO" \
@@ -641,17 +641,17 @@ mvn -B -ntp -Dmaven.repo.local="$REPO" \
   -Dgoal=emit -Ddetail=true
 ~~~
 
-Lệnh này kiểm Maven hiểu goal **emit** và các tham số trong descriptor. Nó **không chạy logic emit**. Vì vậy vẫn cần direct invocation hoặc consumer lifecycle test.
+This command verifies Maven understands the **`emit`** goal and its parameters in the descriptor. It **does not run `emit` logic**. Thus direct invocation or consumer lifecycle tests are still required.
 
-### Prefix ngắn vs fully qualified goal
+### Short Prefix vs. Fully-Qualified Goal
 
-Lệnh:
+The command:
 
 ~~~bash
 mvn demo:emit
 ~~~
 
-có thể fail **No plugin found for prefix 'demo'** nếu custom groupId **dev.lesson** chưa có trong plugin groups lookup. Settings có thể khai fragment:
+can fail with **`No plugin found for prefix 'demo'`** if custom groupId **`dev.lesson`** is not yet in plugin-group lookup. Settings can declare the fragment:
 
 ~~~xml
 <pluginGroups>
@@ -659,31 +659,31 @@ có thể fail **No plugin found for prefix 'demo'** nếu custom groupId **dev.
 </pluginGroups>
 ~~~
 
-Nhưng khi QA, dùng **dev.lesson:demo-maven-plugin:1.0.0:emit** đơn giản hơn: không đoán prefix metadata, không tự chỉnh global settings.
+However, during QA, invoking **`dev.lesson:demo-maven-plugin:1.0.0:emit`** is simpler: no guessing prefix metadata and no modifying global settings.
 
-### Khai plugin không đồng nghĩa chạy goal
+### Declaring a Plugin Does Not Mean Running Its Goal
 
-| Trường hợp | Goal có chạy? |
+| Scenario | Does the Goal Run? |
 | --- | --- |
-| Plugin chỉ trong build/plugins, không có execution | Không tự động |
-| Chỉ trong pluginManagement | Không |
-| @Mojo có defaultPhase nhưng consumer không khai execution | Không tự động |
-| Consumer bind emit tại generate-resources, gọi verify | Có |
-| Gọi trực tiếp fully qualified goal | Có |
-| Chỉ chạy validate, goal bind ở generate-resources | Không đi đến phase đó |
+| Plugin only in `build/plugins`, no execution | Not automatically |
+| Only in `pluginManagement` | No |
+| `@Mojo` has `defaultPhase` yet consumer has no execution | Not automatically |
+| Consumer binds `emit` at `generate-resources`, runs `verify` | Yes |
+| Direct invocation of fully-qualified goal | Yes |
+| Only runs `validate`, goal bound at `generate-resources` | Phase not reached |
 
-Execution ID ở consumer và tên goal là hai thứ khác nhau. **emit** là goal; **emit-consumer-message** là execution mà người dùng có thể tìm trong log.
+Execution ID in the consumer and goal name are two different things. **`emit`** is the goal; **`emit-consumer-message`** is the execution ID users see in the log.
 
-## 13. Tự động hóa bằng Maven Invoker Plugin
+## 13. Automating with the Maven Invoker Plugin
 
-Để kiểm nhiều Maven consumers ở CI, Maven có **maven-invoker-plugin 3.10.1**. Các goals:
+To test multiple Maven consumers in CI, Maven provides **`maven-invoker-plugin` 3.10.1**. Its goals:
 
-- **invoker:install** chuẩn bị plugin artifact trong repository dành cho IT.
-- **invoker:integration-test** chạy các Maven test projects.
-- **invoker:verify** kiểm kết quả.
-- **invoker:run** chạy và xác minh một tập fixtures trong một goal.
+- **`invoker:install`** stages the plugin artifact in an IT repository.
+- **`invoker:integration-test`** executes the Maven test projects.
+- **`invoker:verify`** verifies results.
+- **`invoker:run`** executes and verifies a set of fixtures in one goal.
 
-Phần này là **tùy chọn nâng cao** bổ sung vào plugin project. Thư mục:
+This is an **optional advanced addition** to the plugin project. Directory layout:
 
 ~~~text
 demo-maven-plugin/
@@ -694,7 +694,7 @@ demo-maven-plugin/
         └── verify.bsh
 ~~~
 
-Thêm fragment sau vào **build/plugins** của plugin POM:
+Add the following fragment to **`build/plugins`** of the plugin POM:
 
 ~~~xml
 <plugin>
@@ -719,7 +719,7 @@ Thêm fragment sau vào **build/plugins** của plugin POM:
 </plugin>
 ~~~
 
-Fixture **src/it/emit-basic/pom.xml**:
+Fixture **`src/it/emit-basic/pom.xml`**:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -752,14 +752,14 @@ Fixture **src/it/emit-basic/pom.xml**:
 </project>
 ~~~
 
-Fixture **src/it/emit-basic/invoker.properties**:
+Fixture **`src/it/emit-basic/invoker.properties`**:
 
 ~~~properties
 invoker.goals = generate-resources
 invoker.buildResult = success
 ~~~
 
-Fixture **src/it/emit-basic/verify.bsh**:
+Fixture **`src/it/emit-basic/verify.bsh`**:
 
 ~~~java
 import java.io.File;
@@ -786,94 +786,94 @@ if (!"PLUGIN_MESSAGE=Hello Maven\n".equals(actual)) {
 return true;
 ~~~
 
-**verify.bsh là BeanShell hook script**, không phải Java class độc lập để javac compile. Invoker cung cấp biến **basedir**. Hook xác minh file và nội dung; nếu ném exception thì integration test failure.
+**`verify.bsh` is a BeanShell hook script**, not a standalone Java class compiled by `javac`. Invoker supplies the **`basedir`** variable. The hook verifies the file and its contents; throwing an exception fails the integration test.
 
-Sau khi bổ sung cấu hình và fixtures:
+After adding the configuration and fixtures:
 
 ~~~bash
 mvn -B -ntp -Dmaven.repo.local="$REPO" \
   -f demo-maven-plugin/pom.xml clean verify
 ~~~
 
-Invoker có thể lưu log ở **demo-maven-plugin/target/it/emit-basic/build.log** theo cấu hình cloneProjectsTo. Cần xem cả goal invocation lẫn hook result. Nếu goal không viết file nhưng Maven build được, hook phải bắt lỗi; đó là giá trị của integration verification.
+Invoker can save logs at **`demo-maven-plugin/target/it/emit-basic/build.log`** per `cloneProjectsTo`. Inspect both goal invocations and hook results. If the goal fails to write the file yet Maven exits cleanly, the hook must catch the failure—that is the value of integration verification.
 
-### Invoker còn kiểm được gì?
+### What Else Can Invoker Verify?
 
-Có thể thêm fixtures:
+Additional fixtures you can add:
 
 - Default message.
-- CLI/POM override với Unicode.
-- Invalid input và expected build failure.
-- Multi-module reactor để kiểm output vào target riêng.
-- Parallel build khi plugin công bố threadSafe.
-- Windows/Linux và các Maven/JDK versions được hỗ trợ.
+- CLI/POM override with Unicode.
+- Invalid input and expected build failure.
+- Multi-module reactor verifying output in each module's own `target`.
+- Parallel build if the plugin declares `threadSafe`.
+- Windows/Linux and supported Maven/JDK versions.
 
-Mỗi fixture cần assert **output hoặc failure reason thực**, không chỉ assert build exit 0.
+Each fixture must assert **actual output or failure reason**, not just build exit code 0.
 
-## 14. Plugin Testing Harness: khác với Invoker thế nào?
+## 14. Plugin Testing Harness: How Does It Differ from Invoker?
 
-Apache Maven cũng có **Maven Plugin Testing Harness** để kiểm Mojo với context và injected parameters mà không cần chạy Maven con cho mỗi case. Một số API cũ dùng **MojoRule**, thế hệ mới có **@MojoTest/@InjectMojo** với JUnit Jupiter. Khi sử dụng phải chọn đúng API theo version đã pin.
+Apache Maven also provides the **Maven Plugin Testing Harness** to test Mojos with context and injected parameters without spawning a child Maven process per case. Older APIs used **`MojoRule`**, while newer ones offer **`@MojoTest`/`@InjectMojo`** with JUnit Jupiter. Choose the exact API matching your pinned version.
 
-| Phương pháp | Nên dùng để kiểm |
+| Approach | Best Used to Verify |
 | --- | --- |
-| Unit JUnit | Hàm thuần Java, validation, format |
-| Plugin Testing Harness | Mojo injection/behavior trong test context |
-| Consumer Maven project | Resolve GAV, descriptor, CLI invocation, lifecycle, file output |
-| Maven Invoker Plugin | Tự động kiểm nhiều consumer projects trên CI |
+| JUnit unit tests | Pure Java logic, validation, formatting |
+| Plugin Testing Harness | Mojo injection/behavior inside a test context |
+| Consumer Maven project | GAV resolution, descriptor, CLI invocation, lifecycle, file output |
+| Maven Invoker Plugin | Automating many consumer project tests in CI |
 
-**Không bỏ consumer/Invoker chỉ vì unit coverage cao.** Maven lifecycle và plugin metadata là hai bề mặt mà unit test helper không quan sát được.
+**Do not skip consumer/Invoker tests just because unit coverage is high.** The Maven lifecycle and plugin metadata are two surfaces helper unit tests cannot observe.
 
-## 15. Lỗi thường gặp và cách điều tra
+## 15. Common Errors and How to Investigate
 
-| Triệu chứng | Khả năng gốc | Bước kiểm |
+| Symptom | Likely Root Cause | Check Step |
 | --- | --- | --- |
-| JAR thiếu plugin.xml | Sai packaging/descriptor generation | maven-plugin packaging, plugin-plugin logs |
-| Could not find goal emit | Annotation/descriptor hoặc version sai | @Mojo name, plugin.xml, GAV |
-| Plugin not found | Plugin chưa install hoặc khác local repo | Dùng cùng -Dmaven.repo.local |
-| No plugin found for prefix demo | Custom plugin group chưa được lookup | Gọi GAV fully qualified |
-| Consumer BUILD SUCCESS nhưng không có output | Không có execution hoặc phase chưa chạy | build/plugins/executions và goal banner |
-| File ghi vào target sai | Hardcode path hoặc injection sai | project.build.directory |
-| Consumer test đọc nhầm file cũ | Không chạy clean | clean verify |
-| Unicode/EOL khác | Charset/newline không rõ | UTF-8 và LF assertions |
-| Override không hoạt động | Sai property hoặc POM config ưu tiên | @Parameter, help:describe |
-| Blank input vẫn được chấp nhận | Validation không chạy hoặc message bị override | MojoFailureException và CLI property |
-| IO error mơ hồ | Không giữ exception cause | MojoExecutionException(message,cause) |
-| API/class version lỗi | Maven/JDK runtime không phù hợp | mvn -version, Java target |
-| Invoker pass nhưng file sai | Thiếu verify hook | assert exact content |
-| CI dùng artifact plugin cũ | Repo cache hoặc version mismatch | Isolated repo và pinned GAV |
+| JAR lacks `plugin.xml` | Wrong packaging/descriptor generation | `maven-plugin` packaging, plugin-plugin logs |
+| `Could not find goal emit` | Annotation/descriptor or version mismatch | `@Mojo` name, `plugin.xml`, GAV |
+| Plugin not found | Not installed or different local repo | Use same `-Dmaven.repo.local` |
+| `No plugin found for prefix demo` | Custom plugin group not in lookup | Invoke fully-qualified GAV |
+| Consumer `BUILD SUCCESS` yet no output | Missing execution or phase not reached | `build/plugins/executions` and goal banner |
+| File written to wrong `target` | Hardcoded path or broken injection | `project.build.directory` |
+| Consumer test reads stale file | Forgot `clean` | Run `clean verify` |
+| Unicode/EOL mismatch | Unclear charset/newline | Assert UTF-8 and LF |
+| Override ignored | Wrong property or POM config takes precedence | `@Parameter`, `help:describe` |
+| Blank input accepted | Validation skipped or message overridden | `MojoFailureException` and CLI property |
+| Vague I/O error | Lost exception cause | `MojoExecutionException(message, cause)` |
+| API/class version error | Incompatible Maven/JDK runtime | `mvn -version`, Java target |
+| Invoker passes yet file wrong | Missing verify hook | Assert exact content |
+| CI runs stale plugin artifact | Repo cache or version mismatch | Isolated repo and pinned GAV |
 | Parallel build race | Shared state/path | Multi-module/parallel fixtures |
 
-**Khi cần log sâu**, dùng **mvn -e** để xem cause chain, **mvn -X** để xem plugin resolution/parameters. Debug logs có thể chứa internal URLs, paths và thông tin nhạy cảm; phải redact trước khi chia sẻ.
+**For deeper logs**, use **`mvn -e`** to inspect the cause chain and **`mvn -X`** to inspect plugin resolution/parameters. Debug logs can reveal internal URLs, paths, and sensitive details; redact before sharing.
 
-Một lỗi Maven **Failed to execute goal** phải được gắn với **plugin:version:goal, execution ID và project artifactId**, không chỉ nhắc BUILD FAILURE.
+A Maven **`Failed to execute goal`** error should be traced with **`plugin:version:goal`, execution ID, and project `artifactId`**, rather than just noting `BUILD FAILURE`.
 
-## 16. Checklist đưa Maven plugin vào CI/release
+## 16. Checklist for Taking a Maven Plugin to CI/Release
 
-- [ ] POM dùng packaging=maven-plugin và tên plugin hợp convention.
-- [ ] Maven API, Plugin Tools, compiler, JDK versions được pin.
-- [ ] Có JUnit unit tests cho pure Java logic.
-- [ ] Plugin JAR chứa META-INF/maven/plugin.xml.
-- [ ] Descriptor có goal/parameter names dự kiến.
-- [ ] Install plugin vào local repository riêng cho integration QA.
-- [ ] Consumer POM khai đúng GAV/version, build/plugins/executions.
-- [ ] Direct CLI goal chạy và log đúng version/goal/module.
-- [ ] Lifecycle goal chạy ở phase và execution ID dự kiến.
-- [ ] Consumer clean verify kiểm file mới, không dùng stale output.
-- [ ] Test kiểm UTF-8, LF, content và output directory.
-- [ ] Default, CLI override và POM config được kiểm độc lập.
-- [ ] Blank/invalid input cho Maven failure đúng lý do.
-- [ ] I/O lỗi giữ cause và không có silent success.
-- [ ] Invoker fixtures hoặc một consumer script chạy trong CI.
-- [ ] Plugin prefix ngắn không được dùng thay GAV trong bước QA ban đầu.
-- [ ] Maven/JDK compatibility được thử theo các baseline công bố.
-- [ ] Multi-module/parallel behavior được thử nếu công bố threadSafe.
-- [ ] Mã plugin chưa tin cậy không chạy cùng credentials phát hành.
-- [ ] Không dùng -fn hoặc skip quality gates để làm xanh giả.
-- [ ] Chỉ publish plugin sau khi đã có QA reports và review.
+- [ ] POM uses `packaging=maven-plugin` and plugin name follows convention.
+- [ ] Maven API, Plugin Tools, compiler, and JDK versions are pinned.
+- [ ] JUnit unit tests exist for pure Java logic.
+- [ ] Plugin JAR contains `META-INF/maven/plugin.xml`.
+- [ ] Descriptor contains expected goal/parameter names.
+- [ ] Plugin installed into an isolated local repository for integration QA.
+- [ ] Consumer POM declares exact GAV/version and `build/plugins/executions`.
+- [ ] Direct CLI goal runs and logs expected version/goal/module.
+- [ ] Lifecycle goal runs in expected phase and execution ID.
+- [ ] Consumer `clean verify` checks fresh files, not stale output.
+- [ ] Tests verify UTF-8, LF, content, and output directory.
+- [ ] Defaults, CLI overrides, and POM config are tested independently.
+- [ ] Blank/invalid input triggers Maven failure with the right reason.
+- [ ] I/O errors preserve cause with no silent success.
+- [ ] Invoker fixtures or consumer verification script runs in CI.
+- [ ] Short plugin prefix is not used in place of GAV during initial QA.
+- [ ] Maven/JDK compatibility tested against published baselines.
+- [ ] Multi-module/parallel behavior tested if `threadSafe` is declared.
+- [ ] Untrusted plugin code never runs alongside release credentials.
+- [ ] Never use `-fn` or skip quality gates for a fake green build.
+- [ ] Publish plugin only after QA reports and review.
 
-**Kết luận:** Một Maven plugin chỉ thật sự được kiểm chứng khi **Maven tìm được đúng plugin artifact, nhận ra descriptor, chạy goal trong dự án mẫu và tạo kết quả đã được assert**. Unit tests quan trọng nhưng chưa đủ; consumer POM và Maven Invoker fixtures kiểm phần hành vi mà người dùng thực tế trải nghiệm.
+**Conclusion:** A Maven plugin is only truly verified when **Maven locates the right plugin artifact, reads its descriptor, runs the goal in a sample project, and produces asserted results**. Unit tests matter yet are insufficient; consumer POMs and Maven Invoker fixtures test the behavior real users experience.
 
-## Nguồn tham khảo chính thức
+## Official Sources
 
 - [Apache Maven — Guide to Developing Java Plugins](https://maven.apache.org/guides/plugin/guide-java-plugin-development.html)
 - [Maven Plugin Plugin — Java Annotations](https://maven.apache.org/plugin-tools/maven-plugin-plugin/examples/using-annotations.html)
@@ -887,4 +887,4 @@ Một lỗi Maven **Failed to execute goal** phải được gắn với **plugi
 - [Maven Plugin Testing Harness — Getting Started](https://maven.apache.org/plugin-testing/maven-plugin-testing-harness/getting-started/index.html)
 - [Apache Maven — Plugin Compatibility Plan](https://maven.apache.org/developers/compatibility-plan.html)
 
-*Bài thực hành dùng Java 17, Maven 3.9.x, Maven Plugin Plugin/Annotations 3.16.0, Maven Plugin API 3.9.16, Maven Invoker Plugin 3.10.1, Compiler Plugin 3.13.0, Surefire 3.5.2 và JUnit Jupiter 5.11.4. Các lệnh và kết quả là ví dụ để tự thực hành; không tuyên bố đã biên dịch hoặc gọi Maven thật trong lượt soạn bài.*
+*This lab uses Java 17, Maven 3.9.x, Maven Plugin Plugin/Annotations 3.16.0, Maven Plugin API 3.9.16, Maven Invoker Plugin 3.10.1, Compiler Plugin 3.13.0, Surefire 3.5.2, and JUnit Jupiter 5.11.4. Commands and outputs are examples for hands-on practice; no claim is made that Maven was compiled or executed during authoring.*

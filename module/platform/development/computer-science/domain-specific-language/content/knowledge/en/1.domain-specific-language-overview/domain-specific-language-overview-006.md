@@ -1,23 +1,23 @@
-# DSL nội bộ và DSL bên ngoài
+# Internal DSLs and External DSLs
 
-## 1. Hai cách xây dựng một ngôn ngữ chuyên biệt
+## 1. Two Ways to Build a Domain-Specific Language
 
-Ngôn ngữ chuyên biệt miền (*Domain-Specific Language — DSL*) là ngôn ngữ được thiết kế để diễn đạt vấn đề trong một lĩnh vực cụ thể. SQL tập trung vào truy vấn dữ liệu, biểu thức chính quy mô tả mẫu văn bản, còn CSS mô tả cách trình bày giao diện. DSL thường cung cấp một bộ khái niệm và quy tắc nhỏ hơn ngôn ngữ lập trình đa dụng, nhờ đó người dùng có thể diễn đạt công việc của lĩnh vực đó ngắn gọn và rõ ràng.
+A Domain-Specific Language (*DSL*) is a language designed to express problems in a specific field. SQL focuses on querying data, regular expressions describe text patterns, and CSS describes interface styling. A DSL usually provides a smaller set of concepts and rules than a general-purpose programming language, enabling users to express work in that field concisely and clearly.
 
-Có hai cách phổ biến để tạo ra DSL:
+There are two common ways to create a DSL:
 
-- **DSL nội bộ (*internal DSL*)** được xây dựng bên trong cú pháp của một ngôn ngữ lập trình đa dụng, gọi là ngôn ngữ chủ (*host language*). DSL tận dụng cú pháp, kiểu dữ liệu, hàm và công cụ của ngôn ngữ chủ.
-- **DSL bên ngoài (*external DSL*)** có cú pháp và ngữ pháp riêng. Nó được phân tích và xử lý bởi một parser, interpreter, compiler hoặc một thành phần chuyên dụng của ứng dụng.
+- An **internal DSL** is built inside the syntax of a general-purpose programming language, called the *host language*. The DSL leverages the host language's syntax, data types, functions, and tooling.
+- An **external DSL** has its own syntax and grammar. It is parsed and processed by a dedicated parser, interpreter, compiler, or specialized application component.
 
-Cả hai đều hướng tới một miền nghiệp vụ. Điểm phân biệt chính là cách người viết biểu đạt DSL và cách hệ thống hiểu phần biểu đạt đó: DSL nội bộ dựa vào bộ phân tích cú pháp của ngôn ngữ chủ; DSL bên ngoài có bộ quy tắc cú pháp riêng.
+Both target a business domain. The main distinction is how the writer expresses the DSL and how the system understands that expression: an internal DSL relies on the host language's parser; an external DSL has its own syntactic rules.
 
-## 2. DSL nội bộ
+## 2. Internal DSLs
 
-### 2.1. Khái niệm và cách hoạt động
+### 2.1. Concept and How They Work
 
-DSL nội bộ là một thư viện hoặc API được thiết kế sao cho mã sử dụng thư viện trông giống một ngôn ngữ nhỏ dành riêng cho một miền. Mã đó vẫn là chương trình hợp lệ theo cú pháp của ngôn ngữ chủ. Trình biên dịch hoặc trình thông dịch của ngôn ngữ chủ phân tích cú pháp trước; các hàm, lớp, kiểu dữ liệu và toán tử do thư viện cung cấp quyết định ý nghĩa chuyên biệt.
+An internal DSL is a library or API designed so that code using the library looks like a small language dedicated to a domain. That code remains a valid program under the host language's syntax. The host language's compiler or interpreter parses the syntax first; functions, classes, data types, and operators provided by the library determine the specialized meaning.
 
-Ví dụ, một nhóm có thể xây dựng DSL bằng Kotlin để mô tả truy vấn:
+For example, a team might build a Kotlin DSL to describe queries:
 
 ```kotlin
 val adults = query<Person> {
@@ -27,9 +27,9 @@ val adults = query<Person> {
 }
 ```
 
-Đoạn mã trên là ví dụ minh họa cho một API DSL giả định. `query`, `where`, `orderBy`, `ascending` và `limit` là các thành phần do thư viện định nghĩa. Cú pháp khối lambda và lời gọi hàm vẫn tuân theo Kotlin. Thư viện có thể chuyển các lời gọi đó thành một cấu trúc truy vấn rồi thực thi trên bộ sưu tập trong bộ nhớ hoặc chuyển thành câu lệnh cho cơ sở dữ liệu.
+The snippet above is an illustrative example of a hypothetical DSL API. `query`, `where`, `orderBy`, `ascending`, and `limit` are components defined by the library. Lambda block syntax and function calls still conform to Kotlin. The library can convert those calls into a query structure and execute it over an in-memory collection or translate it into a database statement.
 
-Một cách khác là dùng chuỗi lời gọi hàm (*fluent interface*):
+Another approach is using chained method calls (*fluent interface*):
 
 ```python
 pipeline = (
@@ -40,45 +40,45 @@ pipeline = (
 )
 ```
 
-Ví dụ Python này cũng là DSL nội bộ: các lời gọi hàm và dấu chấm nối tiếp được Python phân tích theo cú pháp thông thường, còn thư viện định nghĩa ý nghĩa của `workflow`, `when_`, `run` và `notify`.
+This Python example is also an internal DSL: the function calls and chained dots are parsed by Python using standard syntax, while the library defines the meaning of `workflow`, `when_`, `run`, and `notify`.
 
-### 2.2. Những kỹ thuật thường dùng
+### 2.2. Commonly Used Techniques
 
-Các kỹ thuật sau thường được kết hợp để tạo cảm giác như đang viết một ngôn ngữ riêng:
+The following techniques are often combined to create the feel of writing a dedicated language:
 
-1. **Fluent interface:** trả về đối tượng hiện tại hoặc một đối tượng liên quan để nối nhiều lời gọi hàm thành một biểu thức có thứ tự.
-2. **Builder pattern:** dùng một đối tượng builder để thu thập cấu hình theo từng bước, sau đó tạo ra cấu hình hoặc mô hình hoàn chỉnh.
-3. **Lambda và closure:** cho phép người dùng truyền một khối mã ngắn vào hàm của DSL. Ngôn ngữ chủ vẫn chịu trách nhiệm phân tích khối mã đó.
-4. **Kiểu dữ liệu và API có kiểu:** biểu diễn khái niệm miền bằng class, enum, generic và kiểu chuyên biệt để giới hạn những thao tác hợp lệ.
-5. **Nạp chồng toán tử hoặc cú pháp tiện ích:** ở ngôn ngữ hỗ trợ, toán tử có thể được định nghĩa lại để biểu thức gần với ký hiệu của miền. Cần dùng có chừng mực để tránh làm mã khó hiểu.
+1. **Fluent interface:** returning the current object or a related object to chain multiple method calls into an ordered expression.
+2. **Builder pattern:** using a builder object to collect configuration step by step, then producing the completed configuration or model.
+3. **Lambdas and closures:** allowing users to pass a short block of code into a DSL function. The host language remains responsible for parsing that block.
+4. **Data types and typed APIs:** representing domain concepts with classes, enums, generics, and specialized types to restrict valid operations.
+5. **Operator overloading or syntactic sugar:** in languages that support it, operators can be redefined so expressions resemble domain notation. Use sparingly to avoid making code hard to understand.
 
-Một DSL nội bộ tốt thường thiết kế API quanh các khái niệm của miền, thay vì chỉ đổi tên các hàm kỹ thuật. Chẳng hạn, một DSL định nghĩa quy tắc giá nên có các khái niệm như `customer`, `order`, `condition` và `discount`, thay vì buộc người dùng thao tác trực tiếp với những chi tiết triển khai như map lồng nhau hoặc chuỗi cấu hình.
+A good internal DSL typically designs its API around domain concepts rather than merely renaming technical functions. For instance, a pricing-rules DSL should feature concepts like `customer`, `order`, `condition`, and `discount`, instead of forcing users to manipulate implementation details like nested maps or configuration strings directly.
 
-### 2.3. Ưu điểm
+### 2.3. Advantages
 
-- **Tận dụng hệ sinh thái sẵn có:** có thể dùng IDE, tự động hoàn thành, điều hướng mã, debugger, formatter, trình biên dịch và công cụ kiểm tra của ngôn ngữ chủ.
-- **Tích hợp thuận tiện:** DSL có thể gọi trực tiếp các hàm và thư viện hiện có, chia sẻ kiểu dữ liệu với phần còn lại của ứng dụng và tham gia vào cùng quy trình build.
-- **Có thể kiểm tra kiểu sớm:** nếu API được thiết kế tốt, nhiều lỗi như truyền sai kiểu hoặc gọi thao tác không hợp lệ có thể được phát hiện khi biên dịch.
-- **Chi phí triển khai ban đầu thường thấp hơn:** nhóm phát triển chủ yếu thiết kế API và mô hình thực thi, không nhất thiết phải tự viết lexer và parser.
-- **Dễ tiếp cận với lập trình viên quen ngôn ngữ chủ:** người dùng không cần học thêm một cú pháp hoàn toàn mới.
+- **Leverages the existing ecosystem:** can use the host language's IDE, autocomplete, code navigation, debugger, formatter, compiler, and checking tools.
+- **Convenient integration:** the DSL can directly call existing functions and libraries, share data types with the rest of the application, and participate in the same build pipeline.
+- **Early type checking:** if the API is well designed, many errors such as passing the wrong type or invoking invalid operations can be caught at compile time.
+- **Lower initial implementation cost:** the development team mainly designs the API and execution model, without necessarily writing a lexer and parser from scratch.
+- **Accessible to developers familiar with the host language:** users do not need to learn an entirely new syntax.
 
-### 2.4. Hạn chế
+### 2.4. Limitations
 
-- **Bị giới hạn bởi cú pháp ngôn ngữ chủ:** DSL khó có thể tạo ra ký hiệu hoàn toàn tự do. Một biểu thức tự nhiên trong miền có thể phải viết thành lời gọi hàm hoặc cấu trúc lồng nhau.
-- **Phụ thuộc vào ngôn ngữ chủ:** người dùng phải biết ít nhất những quy tắc cơ bản của ngôn ngữ đó. Việc đổi ngôn ngữ chủ có thể khiến DSL phải thiết kế lại.
-- **Thông báo lỗi có thể chưa đúng ngữ cảnh:** lỗi cú pháp hoặc kiểu đôi khi xuất hiện dưới dạng lỗi của ngôn ngữ chủ, khó giải thích bằng thuật ngữ nghiệp vụ.
-- **Ranh giới giữa DSL và mã thông thường có thể mờ:** nếu API cho phép gọi tùy ý mã của ngôn ngữ chủ, việc đọc, kiểm tra hoặc giới hạn hành vi của DSL sẽ khó hơn.
-- **Không tự động an toàn:** thực thi lambda hoặc mã do người dùng cung cấp có thể cho phép truy cập tài nguyên ngoài dự kiến. Cần xác định rõ ai được viết mã và mã chạy với quyền nào.
+- **Constrained by host language syntax:** the DSL can struggle to introduce completely free-form notation. A natural domain expression may have to be written as function calls or nested structures.
+- **Dependence on the host language:** users must know at least the basic rules of that language. Changing the host language may require redesigning the DSL.
+- **Error messages may lack domain context:** syntax or type errors sometimes appear as host-language errors, making them hard to explain in business terms.
+- **Blurred boundary between DSL and general code:** if the API allows arbitrary host-language code, reading, validating, or restricting the DSL's behavior becomes harder.
+- **Not automatically safe:** executing user-supplied lambdas or code can permit access to unintended resources. It is important to define who may write code and with what permissions it runs.
 
-DSL nội bộ phù hợp khi người viết chủ yếu là lập trình viên, ứng dụng đã dùng một ngôn ngữ chủ ổn định và khả năng tích hợp với mã hiện có quan trọng hơn việc có cú pháp hoàn toàn độc lập.
+An internal DSL is suitable when writers are primarily developers, the application already uses a stable host language, and integration with existing code matters more than having completely independent syntax.
 
-## 3. DSL bên ngoài
+## 3. External DSLs
 
-### 3.1. Khái niệm và cách hoạt động
+### 3.1. Concept and How They Work
 
-DSL bên ngoài có cú pháp được định nghĩa riêng, độc lập với cú pháp của một ngôn ngữ lập trình đa dụng. Người dùng viết nội dung theo ngôn ngữ đó; một thành phần chuyên dụng đọc nội dung, kiểm tra cấu trúc và xác định ý nghĩa.
+An external DSL has its own defined syntax, independent of any general-purpose programming language's syntax. Users write content in that language; a dedicated component reads the content, checks its structure, and determines its meaning.
 
-Ví dụ, một hệ thống khuyến mãi có thể định nghĩa ngôn ngữ quy tắc như sau:
+For example, a promotions system might define a rule language like this:
 
 ```text
 rule "vip-discount" {
@@ -87,89 +87,89 @@ rule "vip-discount" {
 }
 ```
 
-Đây là cú pháp giả định của một DSL bên ngoài. Nó không phải cú pháp Kotlin, Python hay SQL. Ứng dụng sở hữu DSL phải định nghĩa những từ khóa như `rule`, `when`, `and`, `then`, cấu trúc khối, kiểu giá trị và ý nghĩa của từng biểu thức. Sau khi đọc quy tắc, ứng dụng có thể kiểm tra điều kiện rồi áp dụng mức giảm giá tương ứng.
+This is a hypothetical syntax for an external DSL. It is not Kotlin, Python, or SQL syntax. The application owning the DSL must define keywords like `rule`, `when`, `and`, `then`, block structure, value types, and the meaning of each expression. After reading the rule, the application can evaluate the condition and apply the corresponding discount.
 
-Các ngôn ngữ quen thuộc có tính chất DSL bên ngoài gồm:
+Familiar languages with external DSL characteristics include:
 
-- **SQL:** mô tả truy vấn và thao tác dữ liệu quan hệ.
-- **Regular expressions:** mô tả mẫu cần tìm trong văn bản.
-- **CSS:** mô tả quy tắc trình bày tài liệu HTML hoặc XML.
-- **GraphQL:** mô tả cấu trúc dữ liệu mà client yêu cầu từ một API GraphQL.
-- **HCL trong Terraform:** mô tả cấu hình hạ tầng theo các khái niệm của Terraform.
+- **SQL:** describes queries and manipulations over relational data.
+- **Regular expressions:** describes patterns to match in text.
+- **CSS:** describes presentation rules for HTML or XML documents.
+- **GraphQL:** describes the structure of data a client requests from a GraphQL API.
+- **HCL in Terraform:** describes infrastructure configurations using Terraform's concepts.
 
-Các ví dụ này có phạm vi và mức độ phức tạp khác nhau, nhưng đều có cú pháp được xử lý theo quy tắc riêng của ngôn ngữ đó.
+These examples vary in scope and complexity, but all have syntax processed according to the language's own rules.
 
-### 3.2. Các bước xử lý một DSL bên ngoài
+### 3.2. Processing Stages of an External DSL
 
-Một hệ thống DSL bên ngoài thường có các giai đoạn sau. Những DSL đơn giản có thể gộp một số giai đoạn, còn ngôn ngữ lớn có thể bổ sung nhiều bước khác.
+An external DSL system typically has the following stages. Simpler DSLs may merge several stages, while larger languages may add more steps.
 
 ```text
-Văn bản nguồn
+Source text
     |
     v
-Lexer / bộ phân tích từ vựng
+Lexer / lexical analyzer
     |
     v
-Parser / bộ phân tích cú pháp
+Parser / syntactic analyzer
     |
     v
-AST / cây cú pháp trừu tượng
+AST / abstract syntax tree
     |
     v
-Kiểm tra ngữ nghĩa và kiểu
+Semantic and type checking
     |
     v
-Interpreter, compiler hoặc bộ sinh mã
+Interpreter, compiler, or code generator
     |
     v
-Kết quả thực thi
+Execution result
 ```
 
-1. **Phân tích từ vựng (*lexing*):** tách văn bản thành các token như từ khóa, tên biến, số, chuỗi và dấu phân cách.
-2. **Phân tích cú pháp (*parsing*):** kiểm tra thứ tự token có tuân theo ngữ pháp hay không, rồi xây dựng cấu trúc cú pháp.
-3. **Tạo AST:** biểu diễn chương trình dưới dạng cây gồm các nút có ý nghĩa, chẳng hạn `Rule`, `Condition`, `And`, `Comparison` và `Discount`.
-4. **Kiểm tra ngữ nghĩa:** xác minh những điều cú pháp đơn thuần không thể bảo đảm, ví dụ trường `customer.tier` có tồn tại không, phép so sánh có dùng kiểu tương thích không và mức giảm giá có nằm trong giới hạn cho phép không.
-5. **Thực thi hoặc chuyển đổi:** interpreter duyệt AST để thực thi; compiler chuyển AST thành mã hoặc dạng trung gian khác; bộ sinh mã có thể chuyển DSL thành SQL, JSON hay cấu hình cho một hệ thống khác.
+1. **Lexical analysis (*lexing*):** splits text into tokens such as keywords, variable names, numbers, strings, and delimiters.
+2. **Syntactic analysis (*parsing*):** checks whether the token sequence conforms to the grammar, then builds a syntactic structure.
+3. **AST construction:** represents the program as a tree of meaningful nodes, such as `Rule`, `Condition`, `And`, `Comparison`, and `Discount`.
+4. **Semantic checking:** verifies properties that pure syntax cannot guarantee, such as whether the `customer.tier` field exists, whether comparisons use compatible types, and whether the discount rate is within allowed limits.
+5. **Execution or transformation:** an interpreter traverses the AST to execute it; a compiler translates the AST into code or another intermediate form; a code generator can translate the DSL into SQL, JSON, or configuration for another system.
 
-Tách các giai đoạn giúp hệ thống đưa ra lỗi cụ thể. Ví dụ, `when customer.tier =` có thể là lỗi cú pháp vì biểu thức chưa hoàn chỉnh; `customer.unknownField` có thể là lỗi ngữ nghĩa vì trường không tồn tại; còn mức giảm giá `150` có thể vi phạm quy tắc nghiệp vụ dù cú pháp và kiểu dữ liệu đều hợp lệ.
+Separating these stages helps the system produce specific errors. For example, `when customer.tier =` can be a syntax error because the expression is incomplete; `customer.unknownField` can be a semantic error because the field does not exist; and a discount of `150` can violate a business rule even though syntax and data types are valid.
 
-### 3.3. Ưu điểm
+### 3.3. Advantages
 
-- **Tự do thiết kế cú pháp:** ngôn ngữ có thể dùng từ khóa, biểu thức và cấu trúc gần với cách chuyên gia miền diễn đạt công việc.
-- **Tách biệt với ngôn ngữ triển khai:** người viết DSL không nhất thiết phải biết ngôn ngữ mà ứng dụng được xây dựng bằng đó.
-- **Có thể giới hạn khả năng biểu đạt:** DSL chỉ cung cấp các thao tác được cho phép, giúp kiểm soát tốt hơn cấu hình hoặc quy tắc mà người dùng được quyền khai báo.
-- **Dễ hỗ trợ nhiều nền tảng:** nếu ngữ nghĩa được định nghĩa rõ, nhiều ứng dụng hoặc ngôn ngữ lập trình có thể dùng chung định dạng DSL.
-- **Có thể xây dựng trải nghiệm chuyên biệt:** hệ thống có thể cung cấp thông báo lỗi theo thuật ngữ miền, kiểm tra trước khi chạy, tài liệu cú pháp và công cụ biên tập riêng.
+- **Freedom in syntax design:** the language can use keywords, expressions, and structures close to how domain experts express the work.
+- **Separation from the implementation language:** DSL writers do not need to know the language in which the application is built.
+- **Restricted expressive power:** the DSL only exposes permitted operations, helping control which configurations or rules users are allowed to declare.
+- **Easy multi-platform support:** if semantics are well defined, multiple applications or programming languages can share the same DSL format.
+- **Specialized user experience:** the system can provide error messages in domain terms, pre-execution validation, syntax documentation, and custom editing tools.
 
-### 3.4. Hạn chế
+### 3.4. Limitations
 
-- **Chi phí xây dựng và bảo trì cao hơn:** cần định nghĩa ngữ pháp, parser, mô hình dữ liệu, kiểm tra ngữ nghĩa và cơ chế thực thi hoặc chuyển đổi.
-- **Phải đầu tư công cụ:** tự động hoàn thành, định dạng, điều hướng, gỡ lỗi và tô màu cú pháp có thể cần plugin IDE hoặc language server riêng.
-- **Cần quản lý phiên bản ngôn ngữ:** thay đổi cú pháp hoặc ngữ nghĩa có thể làm hỏng các tệp DSL cũ. Hệ thống cần quy tắc tương thích và cách nâng cấp.
-- **Tăng thêm một ngôn ngữ cần học:** người dùng phải hiểu cú pháp, kiểu dữ liệu, giới hạn và quy tắc lỗi của DSL.
-- **Vẫn cần bảo đảm an toàn:** parser đúng cú pháp không đồng nghĩa nội dung an toàn. Bộ thực thi phải giới hạn quyền, tài nguyên và các thao tác được phép.
+- **Higher build and maintenance costs:** requires defining a grammar, parser, data model, semantic checks, and execution or translation mechanisms.
+- **Tooling investment:** autocomplete, formatting, navigation, debugging, and syntax highlighting may require custom IDE plugins or a language server.
+- **Language versioning needed:** changes to syntax or semantics can break older DSL files. The system needs compatibility rules and upgrade paths.
+- **Adds another language to learn:** users must understand the DSL's syntax, data types, limits, and error rules.
+- **Safety still must be ensured:** syntactically valid input does not guarantee safe content. The execution engine must restrict permissions, resources, and allowed operations.
 
-DSL bên ngoài phù hợp khi cần một định dạng độc lập, người viết không nhất thiết là lập trình viên của ứng dụng, cú pháp của ngôn ngữ chủ không diễn đạt tốt miền nghiệp vụ hoặc nhiều hệ thống cần dùng chung một ngôn ngữ.
+An external DSL is suitable when an independent format is needed, writers are not necessarily the application's developers, the host language's syntax is too awkward or unnatural for the business domain, or multiple systems need to share a common language.
 
-## 4. So sánh DSL nội bộ và DSL bên ngoài
+## 4. Comparing Internal DSLs and External DSLs
 
-| Tiêu chí | DSL nội bộ | DSL bên ngoài |
+| Criterion | Internal DSL | External DSL |
 |---|---|---|
-| Cú pháp | Tuân theo ngôn ngữ chủ, được định hình qua API và thư viện | Có ngữ pháp riêng |
-| Phân tích cú pháp | Dùng compiler/parser của ngôn ngữ chủ | Dùng parser hoặc công cụ chuyên biệt |
-| Cách triển khai | Thường là hàm, lớp, builder, lambda và kiểu dữ liệu | Thường gồm lexer/parser, AST, kiểm tra ngữ nghĩa và bộ thực thi hoặc sinh mã |
-| Công cụ phát triển | Tận dụng IDE và công cụ của ngôn ngữ chủ | Có thể cần công cụ riêng hoặc tích hợp thêm vào IDE |
-| Người dùng thường gặp | Lập trình viên dùng ngôn ngữ chủ | Chuyên gia miền, người viết cấu hình hoặc lập trình viên ở nhiều nền tảng |
-| Tự do về cú pháp | Bị giới hạn bởi ngôn ngữ chủ | Cao hơn vì có thể định nghĩa cú pháp riêng |
-| Tích hợp với ứng dụng | Thường trực tiếp và thuận tiện | Cần lớp chuyển đổi hoặc thực thi DSL |
-| Chi phí ban đầu | Thường thấp hơn nếu ngôn ngữ chủ có thư viện phù hợp | Thường cao hơn do phải xây dựng hạ tầng ngôn ngữ |
-| Rủi ro thiết kế | API khó đọc, phụ thuộc ngôn ngữ chủ, quyền thực thi quá rộng | Ngữ pháp phức tạp, lỗi khó chẩn đoán, vấn đề tương thích phiên bản |
+| Syntax | Follows the host language, shaped via APIs and libraries | Has its own grammar |
+| Parsing | Uses the host language's compiler/parser | Uses a dedicated parser or specialized tool |
+| Implementation | Typically functions, classes, builders, lambdas, and data types | Typically includes lexer/parser, AST, semantic checks, and executor or code generator |
+| Development tooling | Leverages the host language's IDE and tools | May require dedicated tooling or additional IDE integration |
+| Typical users | Developers using the host language | Domain experts, configuration authors, or developers across platforms |
+| Syntactic freedom | Constrained by the host language | Higher, since custom syntax can be defined |
+| Application integration | Usually direct and convenient | Requires a translation or DSL execution layer |
+| Initial cost | Usually lower if the host language has suitable features | Usually higher due to building language infrastructure |
+| Design risks | Hard-to-read API, host-language lock-in, overly broad execution privileges | Complex grammar, hard-to-diagnose errors, version compatibility issues |
 
-Không có loại nào luôn tốt hơn loại còn lại. Lựa chọn phụ thuộc vào người viết, môi trường triển khai, mức độ tự do cú pháp cần thiết và chi phí duy trì ngôn ngữ trong thời gian dài.
+Neither kind is universally better than the other. The choice depends on who writes it, the deployment environment, the degree of syntactic freedom required, and long-term language maintenance costs.
 
-## 5. Cùng một miền, hai cách biểu đạt
+## 5. Same Domain, Two Ways to Express It
 
-Giả sử cần lấy tên những người từ 18 tuổi trở lên. Với một DSL truy vấn nội bộ được xây dựng bằng Kotlin, mã có thể trông như sau:
+Suppose we need the names of people aged 18 or older. With an internal query DSL built in Kotlin, the code might look like this:
 
 ```kotlin
 val names = query<Person> {
@@ -178,7 +178,7 @@ val names = query<Person> {
 }
 ```
 
-Với DSL SQL bên ngoài, cùng ý định có thể được biểu đạt như sau:
+With the external DSL SQL, the same intent can be expressed as follows:
 
 ```sql
 SELECT name
@@ -186,58 +186,58 @@ FROM Person
 WHERE age >= 18;
 ```
 
-Hai đoạn mã diễn đạt một thao tác tương tự nhưng đi qua hai cơ chế khác nhau. Đoạn Kotlin được compiler Kotlin phân tích; các hàm trong thư viện truy vấn xây dựng ý nghĩa của DSL nội bộ. Đoạn SQL được parser SQL của hệ quản trị cơ sở dữ liệu hoặc công cụ SQL phân tích theo ngữ pháp SQL.
+Both snippets express a similar operation but go through two different mechanisms. The Kotlin snippet is parsed by the Kotlin compiler; functions in the query library construct the meaning of the internal DSL. The SQL snippet is parsed by the database management system's SQL parser or an SQL tool according to SQL grammar.
 
-Ví dụ cũng cho thấy việc một đoạn DSL xuất hiện bên trong mã nguồn của ứng dụng không làm nó trở thành DSL nội bộ. Nếu chương trình Java chứa một chuỗi SQL rồi gửi chuỗi đó đến cơ sở dữ liệu, SQL vẫn là DSL bên ngoài: cú pháp SQL có parser và ngữ nghĩa riêng, dù chuỗi được đặt trong tệp Java.
+This example also shows that a DSL snippet appearing inside application source code does not make it an internal DSL. If a Java program contains an SQL string and sends that string to a database, SQL is still an external DSL: SQL syntax has its own parser and semantics, even though the string sits inside a Java file.
 
-## 6. Trường hợp kết hợp và ranh giới phân loại
+## 6. Hybrid Cases and Classification Boundaries
 
-Trong thực tế, một sản phẩm có thể dùng cả hai loại DSL. Chẳng hạn, ứng dụng có một DSL bên ngoài để người vận hành khai báo quy tắc trong tệp cấu hình. Ứng dụng đọc tệp, phân tích thành AST, kiểm tra quy tắc rồi chuyển AST thành các đối tượng miền. Phần mã ứng dụng có thể cung cấp thêm một DSL nội bộ để lập trình viên tạo cùng loại quy tắc trực tiếp bằng ngôn ngữ chủ.
+In practice, a product can use both types of DSLs. For example, an application has an external DSL for operators to declare rules in configuration files. The application reads the file, parses it into an AST, validates rules, and transforms the AST into domain objects. Application code might additionally provide an internal DSL so developers can create the same kind of rules directly in the host language.
 
-Một số điểm cần phân biệt:
+Several points to distinguish:
 
-- **Định dạng dữ liệu không tự động là DSL.** JSON và YAML chủ yếu định nghĩa cách biểu diễn dữ liệu. Một tệp YAML chỉ trở thành cách sử dụng DSL khi ứng dụng gán cho cấu trúc và các trường của nó một ngữ nghĩa chuyên biệt, ví dụ mô tả pipeline build hoặc hạ tầng.
-- **Vị trí đặt văn bản không quyết định loại DSL.** SQL nằm trong chuỗi của Java vẫn là SQL bên ngoài; ngược lại, một API Kotlin có thể tạo DSL nội bộ dù mã được viết trong một tệp cấu hình của dự án.
-- **Ranh giới có thể mang tính phổ.** Một ngôn ngữ có cú pháp riêng rất nhỏ, được nhúng trong cú pháp ngôn ngữ chủ, đôi khi được mô tả là DSL nhúng. Khi phân loại, hãy xem parser nào chịu trách nhiệm hiểu cú pháp và ngữ nghĩa của biểu thức.
-- **Tên gọi không quyết định bản chất.** Một thư viện có chữ “DSL” trong tên chưa chắc tạo ra DSL dễ đọc. Chất lượng còn phụ thuộc vào việc API có phản ánh đúng khái niệm miền và giới hạn thao tác hợp lý hay không.
+- **Data formats are not automatically DSLs.** JSON and YAML mainly define how to represent data. A YAML file only becomes a DSL usage when the application assigns specialized semantics to its structure and fields, such as describing a build pipeline or infrastructure.
+- **Where text is placed does not determine DSL type.** SQL inside a Java string is still external SQL; conversely, a Kotlin API can form an internal DSL even if the code is written in a project configuration file.
+- **The boundary can be a spectrum.** A language with a tiny custom syntax embedded within host-language syntax is sometimes described as an embedded DSL. When classifying, look at which parser is responsible for understanding the syntax and semantics of the expression.
+- **Naming does not determine nature.** A library with "DSL" in its name does not automatically create a readable DSL. Quality still depends on whether the API accurately reflects domain concepts and appropriately bounds operations.
 
-## 7. Cách lựa chọn loại DSL cho một bài toán
+## 7. How to Choose the DSL Type for a Problem
 
-Trước khi triển khai, hãy xác định ai sẽ viết DSL và họ cần biểu đạt điều gì.
+Before implementing, determine who will write the DSL and what they need to express.
 
-**Nên cân nhắc DSL nội bộ khi:**
+**Consider an internal DSL when:**
 
-- Người viết chủ yếu là lập trình viên và đã quen với ngôn ngữ chủ.
-- DSL cần gọi thường xuyên các kiểu dữ liệu, hàm và thư viện của ứng dụng.
-- Muốn tận dụng compiler, IDE, debugger và quy trình build hiện có.
-- Miền nghiệp vụ có thể biểu đạt rõ ràng bằng builder, lambda hoặc fluent API.
-- Nhóm muốn thử nghiệm một API chuyên biệt trước khi đầu tư xây dựng ngôn ngữ độc lập.
+- Writers are primarily developers already familiar with the host language.
+- The DSL needs to frequently invoke application data types, functions, and libraries.
+- You want to leverage the existing compiler, IDE, debugger, and build process.
+- The business domain can be expressed clearly with builders, lambdas, or fluent APIs.
+- The team wants to validate a specialized API before investing in an independent language.
 
-**Nên cân nhắc DSL bên ngoài khi:**
+**Consider an external DSL when:**
 
-- Người viết là chuyên gia miền hoặc người vận hành không cần viết chương trình bằng ngôn ngữ chủ.
-- Cú pháp của ngôn ngữ chủ quá nặng hoặc không tự nhiên đối với miền nghiệp vụ.
-- Cần dùng chung định dạng giữa các ứng dụng, ngôn ngữ lập trình hoặc nền tảng.
-- Cần kiểm soát rõ những thao tác mà tài liệu DSL có thể yêu cầu hệ thống thực hiện.
-- Có đủ nguồn lực để duy trì parser, kiểm tra ngữ nghĩa, tài liệu, công cụ và tương thích phiên bản.
+- Writers are domain experts or operators who should not write programs in the host language.
+- Host-language syntax is too heavy or unnatural for the business domain.
+- A shared format is needed across applications, programming languages, or platforms.
+- Strict control is required over which operations a DSL document can ask the system to perform.
+- Sufficient resources exist to maintain a parser, semantic checker, documentation, tooling, and version compatibility.
 
-Có thể bắt đầu bằng DSL nội bộ để kiểm chứng mô hình miền và các thao tác cần thiết. Nếu sau đó xuất hiện nhu cầu cho phép nhiều nhóm hoặc người dùng không lập trình khai báo cùng nội dung, nhóm có thể thiết kế DSL bên ngoài và chuyển cả hai cách biểu đạt về một mô hình miền chung. Đây là một lộ trình khả thi, nhưng không phải quy tắc bắt buộc: chi phí chuyển đổi cần được cân nhắc ngay từ đầu.
+You can start with an internal DSL to validate the domain model and required operations. If demand later arises to let multiple teams or non-programmers declare the same content, the team can design an external DSL and translate both representations into a shared domain model. This is a viable path, though not a mandatory rule: migration costs should be considered from the outset.
 
-## 8. Những nguyên tắc thiết kế cần chú ý
+## 8. Design Principles to Keep in Mind
 
-Dù chọn loại nào, một DSL hữu ích cần có ngữ nghĩa rõ ràng và nhất quán.
+Whichever type you choose, a useful DSL requires clear and consistent semantics.
 
-1. **Bắt đầu từ mô hình miền:** xác định danh từ, hành động, điều kiện và giới hạn quan trọng của lĩnh vực trước khi chọn cú pháp.
-2. **Giữ phạm vi vừa đủ:** chỉ đưa vào những khả năng phục vụ bài toán. Quá nhiều tính năng làm DSL khó học và khó kiểm soát.
-3. **Làm rõ kiểu và giá trị hợp lệ:** quy định kiểu dữ liệu, giá trị mặc định, giới hạn số, đơn vị đo và cách xử lý giá trị thiếu.
-4. **Thiết kế thông báo lỗi có ích:** chỉ ra vị trí, nguyên nhân và cách sửa. Với DSL nghiệp vụ, thông báo nên dùng thuật ngữ mà người viết hiểu.
-5. **Tách phân tích khỏi thực thi khi cần:** mô hình trung gian như AST giúp kiểm tra, tối ưu, ghi log, xem trước và chuyển đổi mà không phải chạy ngay nội dung đầu vào.
-6. **Quản lý quyền và tài nguyên:** xác định DSL có thể đọc dữ liệu nào, gọi dịch vụ nào, ghi tệp hay thay đổi trạng thái nào; đặt giới hạn thời gian và bộ nhớ khi thực thi nội dung không đáng tin cậy.
-7. **Có chiến lược tương thích:** nếu DSL được lưu trong tệp và tồn tại lâu dài, cần cân nhắc phiên bản cú pháp, cách di trú và cách xử lý tài liệu cũ.
-8. **Tài liệu hóa bằng ví dụ thực tế:** người dùng cần biết cú pháp, ngữ nghĩa, trường hợp hợp lệ, trường hợp lỗi và kết quả mong đợi.
+1. **Start from the domain model:** identify the key nouns, actions, conditions, and constraints of the field before choosing syntax.
+2. **Keep scope just right:** include only capabilities that serve the problem. Too many features make the DSL hard to learn and hard to control.
+3. **Clarify types and valid values:** specify data types, default values, numeric bounds, units of measurement, and how missing values are handled.
+4. **Design helpful error messages:** point out location, cause, and how to fix it. For business DSLs, messages should use terms writers understand.
+5. **Separate parsing from execution when needed:** an intermediate model like an AST helps validate, optimize, log, preview, and transform without immediately running the input.
+6. **Manage permissions and resources:** specify which data the DSL can read, which services it can call, and which files or state it can modify; set time and memory limits when executing untrusted content.
+7. **Have a compatibility strategy:** if the DSL is stored in files and persists long-term, plan syntax versioning, migration, and handling of older documents.
+8. **Document with realistic examples:** users need to know syntax, semantics, valid cases, error cases, and expected outcomes.
 
-## 9. Kết luận
+## 9. Conclusion
 
-DSL nội bộ tạo ra một ngôn ngữ nhỏ bằng API nằm trong ngôn ngữ lập trình chủ. Nó thường dễ tích hợp và tận dụng được công cụ sẵn có, nhưng phải chấp nhận giới hạn cú pháp và sự phụ thuộc vào ngôn ngữ chủ. DSL bên ngoài có ngữ pháp riêng, cho phép thiết kế cách diễn đạt sát với miền và tách người viết khỏi ngôn ngữ triển khai, nhưng đòi hỏi đầu tư vào parser, kiểm tra, công cụ và quản lý phiên bản.
+An internal DSL creates a small language via an API inside a host programming language. It is usually easier to integrate and leverages existing tooling, but must accept syntactic constraints and dependence on the host language. An external DSL has its own grammar, allowing expressions tailored closely to the domain and separating writers from the implementation language, but requires investment in a parser, validation, tooling, and version management.
 
-Khi lựa chọn, hãy bắt đầu từ người sẽ viết DSL, mức độ tự do cú pháp cần có, yêu cầu tích hợp và khả năng bảo trì lâu dài. Mục tiêu cuối cùng là giúp người dùng diễn đạt đúng khái niệm của miền một cách dễ hiểu, có thể kiểm tra và an toàn khi thực thi.
+When choosing, start from who will write the DSL, the level of syntactic freedom needed, integration requirements, and long-term maintainability. The ultimate goal is to help users express domain concepts accurately in a way that is easy to understand, verifiable, and safe to execute.

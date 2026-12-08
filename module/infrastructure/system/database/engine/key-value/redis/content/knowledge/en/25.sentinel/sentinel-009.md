@@ -1,86 +1,86 @@
-# Xác thực, TLS và cấu hình truy cập Sentinel
+# Authentication, TLS, and Sentinel Access Configuration
 
-Redis Sentinel giám sát các máy chủ Redis primary/replica, hỗ trợ phát hiện sự cố và tổ chức failover khi primary không còn hoạt động đúng. Ứng dụng Java có thể hỏi Sentinel để biết địa chỉ primary hiện tại, rồi kết nối trực tiếp tới Redis để đọc/ghi. Vì vậy, bảo vệ một hệ thống có Sentinel **không chỉ là đặt mật khẩu cho port 6379**: còn có các kết nối Sentinel tới Redis, các Sentinel nói chuyện với nhau, client hỏi Sentinel, replica xác thực với primary và các đường truyền TLS.
+Redis Sentinel monitors Redis primary/replica servers, assists in failure detection, and orchestrates failover when the primary stops functioning properly. Java applications can query Sentinel to learn the current primary address, then connect directly to Redis for reads and writes. Therefore, securing a Sentinel-backed system **is not just setting a password on port 6379**: there are also Sentinel-to-Redis connections, inter-Sentinel communication, clients querying Sentinel, replicas authenticating to the primary, and TLS transport channels.
 
-Bài này tập trung vào **xác thực, TLS và cấu hình truy cập Sentinel** trong chương **Sentinel** của mô-đun Redis, gắn với thực hành nhân bản, lưu bền, Java client và chẩn đoán vận hành. Mục tiêu là thiết kế hệ thống mà một sự cố quyền hoặc chứng chỉ **không âm thầm làm hỏng giám sát, khám phá node hay failover**.
+This lesson focuses on **authentication, TLS, and Sentinel access configuration** in the **Sentinel** chapter of the Redis module, tied to replication, persistence, Java client practices, and operational diagnostics. The goal is designing a system where a permission or certificate issue **never silently breaks monitoring, node discovery, or failover**.
 
-> **Phạm vi phiên bản:** Redis ACL trên data nodes có từ Redis 6; Sentinel hỗ trợ ACL cho chính endpoint Sentinel từ Redis 6.2. TLS có từ Redis 6 khi bản build hỗ trợ TLS. Ví dụ minh họa sử dụng Redis Open Source hiện đại, không phải cấu hình chép thẳng lên production. Chuỗi như `<REDIS_MONITOR_SECRET>` là **biến đại diện phải thay bằng secret được cấp phát an toàn**, không phải mật khẩu mẫu để dùng thật.
+> **Version scope:** Redis ACLs on data nodes start in Redis 6; Sentinel supports ACLs for the Sentinel endpoint itself starting in Redis 6.2. TLS is available from Redis 6 when built with TLS support. Illustrative examples use modern Redis Open Source and are not verbatim production configs. Strings such as `<REDIS_MONITOR_SECRET>` are **placeholders that must be replaced with securely provisioned secrets**, not sample passwords for real use.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Vẽ được các luồng xác thực **Sentinel → Redis**, **Sentinel ↔ Sentinel**, **Replica → Primary** và **Application → Sentinel → Redis**.
-- Phân biệt `sentinel auth-user`/`sentinel auth-pass` với `sentinel sentinel-user`/`sentinel sentinel-pass`, `requirepass`, `masteruser`/`masterauth` và tài khoản ứng dụng.
-- Tạo Redis ACL với **quyền tối thiểu** cho Sentinel giám sát và thực hiện chuyển vai trò.
-- Bảo vệ channel nội bộ `__sentinel__:hello`, tránh cho application user có quyền Pub/Sub quá rộng.
-- Thiết lập ACL trên endpoint Sentinel cho tài khoản **inter-Sentinel** và **client discovery**.
-- Hiểu trường hợp tương thích legacy password-only và cách tránh trộn các mô hình xác thực trên cùng nhóm Sentinel.
-- Cấu hình TLS cho Redis data nodes, replica replication, Sentinel listener, kết nối Sentinel tới Redis và giữa các Sentinel.
-- Xác minh chứng chỉ CA, SAN, mTLS, hostname, endpoint trả về sau failover và ảnh hưởng của NAT/container.
-- Kết nối Jedis với **hai bộ thông tin đăng nhập riêng** cho Sentinel và Redis.
-- Chẩn đoán `NOAUTH`, `WRONGPASS`, `NOPERM`, TLS handshake failure, sai hostname và lỗi failover do thiếu quyền.
-- Xây checklist triển khai, quay vòng credential/chứng chỉ và bộ kiểm thử failover an toàn.
+- Diagram the authentication flows **Sentinel → Redis**, **Sentinel ↔ Sentinel**, **Replica → Primary**, and **Application → Sentinel → Redis**.
+- Distinguish `sentinel auth-user`/`sentinel auth-pass` from `sentinel sentinel-user`/`sentinel sentinel-pass`, `requirepass`, `masteruser`/`masterauth`, and application accounts.
+- Create Redis ACLs with **least privilege** for Sentinel to monitor and execute role transitions.
+- Protect the internal `__sentinel__:hello` channel, preventing application users from overly broad Pub/Sub permissions.
+- Configure ACLs on Sentinel endpoints for **inter-Sentinel** and **client discovery** accounts.
+- Understand legacy password-only compatibility and how to avoid mixing authentication models on the same Sentinel group.
+- Configure TLS for Redis data nodes, replica replication, Sentinel listeners, Sentinel-to-Redis links, and inter-Sentinel links.
+- Verify CA certificates, SANs, mTLS, hostnames, addresses returned after failover, and NAT/container impacts.
+- Connect Jedis using **two separate credential sets** for Sentinel and Redis.
+- Diagnose `NOAUTH`, `WRONGPASS`, `NOPERM`, TLS handshake failures, hostname mismatches, and failover failures caused by missing permissions.
+- Build deployment checklists, credential/certificate rotation procedures, and safe failover test suites.
 
-## 2. Bốn nhóm kết nối cần bảo vệ
+## 2. Four Connection Groups Requiring Protection
 
-Một topology Sentinel thường có:
+A Sentinel topology typically has:
 
 ```mermaid
 flowchart TB
-    APP["Ứng dụng Java"] -->|"1. ACL + TLS discovery"| S1["Sentinel S1 :26379"]
+    APP["Java Application"] -->|"1. ACL + TLS discovery"| S1["Sentinel S1 :26379"]
     APP -->|"2. ACL + TLS data"| P["Redis Primary :6379"]
     S1 <-->|"3. ACL + TLS mesh"| S2["Sentinel S2 :26379"]
     S1 <-->|"3. ACL + TLS mesh"| S3["Sentinel S3 :26379"]
     S1 -->|"4. ACL + TLS monitor/failover"| P
     S2 -->|"4. monitor"| R["Redis Replica :6379"]
     P -->|"5. replication auth + TLS"| R
-    APP -.->|"Khám phá địa chỉ primary mới"| S2
+    APP -.->|"Discover new primary address"| S2
 ```
 
-| Luồng | Ai mở connection tới ai? | Thông tin xác thực | Vai trò |
+| Flow | Who opens connection to whom? | Authentication credentials | Role |
 | --- | --- | --- | --- |
-| **Ứng dụng → Sentinel** | Java client → Sentinel | Tài khoản **discovery** trên Sentinel | Đọc địa chỉ primary, topology được phép |
-| **Ứng dụng → Redis** | Java client → primary/replica | Tài khoản **application** trên Redis data node | Lệnh `GET`, `SET`… theo key ACL |
-| **Sentinel → Redis** | Sentinel → primary và replicas | `sentinel auth-user` + `sentinel auth-pass` cho tên master group | `PING`, `INFO`, `ROLE`, Pub/Sub hello, điều phối failover |
-| **Sentinel ↔ Sentinel** | Sentinel kết nối Sentinel khác | `sentinel sentinel-user` + `sentinel sentinel-pass` (ACL mode) | Giám sát chéo, đồng thuận/ủy quyền failover |
-| **Replica → Primary** | Redis replica → Redis primary | `masteruser` + `masterauth` trên replica | Sao chép dữ liệu theo replication protocol |
+| **Application → Sentinel** | Java client → Sentinel | **Discovery** account on Sentinel | Read primary address, permitted topology |
+| **Application → Redis** | Java client → primary/replicas | **Application** account on Redis data node | Commands `GET`, `SET`, etc. per key ACL |
+| **Sentinel → Redis** | Sentinel → primary and replicas | `sentinel auth-user` + `sentinel auth-pass` per master group | `PING`, `INFO`, `ROLE`, Pub/Sub hello, failover coordination |
+| **Sentinel ↔ Sentinel** | Sentinel connecting to peer Sentinels | `sentinel sentinel-user` + `sentinel sentinel-pass` (ACL mode) | Cross-monitoring, consensus/failover authorization |
+| **Replica → Primary** | Redis replica → Redis primary | `masteruser` + `masterauth` on replica | Replicate data per replication protocol |
 
-**Tất cả đều là các danh tính/đường tin cậy khác nhau.** Nếu dùng cùng một mật khẩu “redis123” cho application, Sentinel mesh, monitoring và replication, việc rò rỉ một secret có thể khiến kẻ tấn công được phép thực thi lệnh quản trị ở nhiều nơi.
+**All of these are distinct identities and trust paths.** If you reuse one password like "redis123" for the application, Sentinel mesh, monitoring, and replication, leaking one secret can allow an attacker to execute admin commands across multiple planes.
 
-### 2.1. Sentinel không nằm trên đường truyền mọi lệnh GET/SET
+### 2.1. Sentinel does not sit in the path of every GET/SET command
 
-Quy trình thông thường:
+Typical workflow:
 
-1. Client hỏi một trong các Sentinel bằng `SENTINEL get-master-addr-by-name mymaster`.
-2. Sentinel trả địa chỉ host/port của primary.
-3. Client tạo connection **mới tới Redis primary** bằng credential và TLS của Redis data node.
-4. Khi failover, Sentinel thông báo topology mới; client phải làm mới pool/connection và dùng credential phù hợp ở primary mới.
+1. Client queries one of the Sentinels with `SENTINEL get-master-addr-by-name mymaster`.
+2. Sentinel returns the primary host/port.
+3. Client opens a **new connection to the Redis primary** using Redis data-node credentials and TLS.
+4. On failover, Sentinel announces new topology; the client must refresh its pool/connections and authenticate appropriately on the new primary.
 
-Do đó **xác thực thành công tới Sentinel không đồng nghĩa client đã có quyền tới Redis**, và ngược lại. Port Sentinel mặc định **26379** chỉ cung cấp control plane/discovery, không phải port để gửi `SET` tới dataset.
+Thus **authenticating successfully to Sentinel does not mean the client has permission to Redis**, and vice versa. Default Sentinel port **26379** serves only control plane/discovery, not `SET` commands against the dataset.
 
-### 2.2. Ba nhóm quyền đặc biệt cần tách
+### 2.2. Three special permission groups to separate
 
-Trong phần hướng dẫn tiếp theo sẽ dùng các tên tài khoản minh họa:
+The following sections use illustrative account names:
 
-- `redis-sentinel-monitor`: tài khoản **trên Redis primary/replica**, để các Sentinel giám sát và điều phối failover.
-- `sentinel-mesh-admin`: tài khoản **trên chính Sentinel instances**, phục vụ các Sentinel xác thực tới nhau.
-- `sentinel-discovery`: tài khoản **trên Sentinel instances**, dùng cho ứng dụng hỏi thông tin.
+- `redis-sentinel-monitor`: account **on Redis primary/replicas** for Sentinels to monitor and coordinate failover.
+- `sentinel-mesh-admin`: account **on Sentinel instances themselves** for Sentinels to authenticate to one another.
+- `sentinel-discovery`: account **on Sentinel instances** used by applications to query info.
 
-Riêng `app-redis` là tài khoản trên Redis data nodes để ứng dụng thực hiện thao tác dữ liệu. Không yêu cầu bốn tên này phải giống nhau.
+Separately, `app-redis` is the account on Redis data nodes for applications to execute data operations. These four names do not need to match one another.
 
-## 3. Preflight: topology, phiên bản và phạm vi mạng
+## 3. Preflight: Topology, Version, and Network Scope
 
-Trước khi sửa cấu hình xác thực/TLS:
+Before editing authentication/TLS configs:
 
-1. Xác định số Sentinel, địa chỉ DNS/IP, cổng và failure domain. Một triển khai bền vững thường dùng **ít nhất ba Sentinel độc lập**.
-2. Kiểm tra bản Redis và khả năng TLS/ACL của **từng** Sentinel, primary và replica.
-3. Xác định `master-name` trong `sentinel monitor`, ví dụ `mymaster`; đây là định danh nhóm Redis, không phải tên user.
-4. Kiểm tra cách các node **khám phá địa chỉ nhau**, đặc biệt DNS, container, Kubernetes Service, NAT và firewall.
-5. Xác định nơi quản lý secret/certificate và quy trình phát hành lại.
-6. Giữ đường quản trị dự phòng hợp lệ để tránh tự khóa toàn bộ hệ thống khi bật `default off`.
+1. Identify Sentinel count, DNS/IP addresses, ports, and failure domains. A resilient deployment usually uses **at least three independent Sentinels**.
+2. Check Redis version and TLS/ACL support on **every** Sentinel, primary, and replica.
+3. Identify `master-name` in `sentinel monitor`, e.g., `mymaster`; this is the Redis group identifier, not a username.
+4. Check how nodes **discover each other's addresses**, especially DNS, containers, Kubernetes Services, NAT, and firewalls.
+5. Identify where secrets/certificates are managed and the re-issuance process.
+6. Maintain valid fallback admin access to avoid locking out the entire system when turning `default off`.
 
-Ví dụ một Sentinel tối thiểu (chưa bật auth/TLS, chỉ để nhận diện cấu hình):
+Minimal Sentinel example (without auth/TLS enabled, solely to identify structure):
 
 ```conf
 port 26379
@@ -90,51 +90,51 @@ sentinel failover-timeout mymaster 180000
 sentinel parallel-syncs mymaster 1
 ```
 
-`2` ở cuối `sentinel monitor ... 2` là **quorum phát hiện ODOWN**, không phải hai replica, không phải số tài khoản được cấp quyền. Quorum và đa số Sentinel cần để ủy quyền failover cũng không đồng nghĩa chế độ synchronous replication của Redis.
+The trailing `2` in `sentinel monitor ... 2` is the **ODOWN detection quorum**, not two replicas or two authorized accounts. Quorum and the Sentinel majority needed to authorize failover also do not mean Redis synchronous replication mode.
 
-### 3.1. Sentinel cần file cấu hình có thể ghi
+### 3.1. Sentinel needs a writable configuration file
 
-Sentinel lưu trạng thái phát hiện được và thông tin primary mới bằng cách **rewrite file cấu hình**. Nó cần file tồn tại và có quyền ghi; chạy Sentinel với một file `sentinel.conf` chỉ đọc có thể khiến Sentinel không khởi động hoặc không duy trì trạng thái sau failover.
+Sentinel stores discovered state and new primary info by **rewriting its config file**. The file must exist and be writable; running Sentinel with a read-only `sentinel.conf` can prevent Sentinel from starting or persisting state across failovers.
 
-Điều này tạo trade-off về bảo mật:
+This creates a security trade-off:
 
-- File phải ghi được bởi tài khoản dịch vụ Sentinel.
-- File có thể chứa `sentinel auth-pass` và `sentinel sentinel-pass`, do đó **không được world-readable**.
-- Quản lý file qua volume/permission phù hợp; đừng đưa private key hay mật khẩu vào Git.
-- Khi dùng automation quản lý file, phải hiểu Sentinel có thể tự sửa file trong runtime; tránh deploy đè khiến state cũ quay lại.
+- The file must be writable by the Sentinel service user.
+- The file may contain `sentinel auth-pass` and `sentinel sentinel-pass`, so it **must not be world-readable**.
+- Manage the file via appropriate volumes/permissions; never put private keys or passwords into Git.
+- When using config automation, account for Sentinel modifying the file at runtime; avoid overwriting and reverting to stale state on deploy.
 
-## 4. Lớp xác thực thứ nhất: Sentinel tới Redis data nodes
+## 4. First Authentication Layer: Sentinel to Redis Data Nodes
 
-Đây là luồng thường gây lỗi “Sentinel không thấy replica” hoặc “phát hiện down được nhưng failover thất bại” khi ACL thiếu quyền.
+This flow frequently causes "Sentinel cannot see replicas" or "detects down yet failover fails" when ACLs lack permissions.
 
-### 4.1. Dùng ACL trên Redis 6+
+### 4.1. Using ACLs on Redis 6+
 
-Trên **mỗi Redis primary và replica có thể tham gia nhóm `mymaster`**, phải có cùng một tài khoản monitor với tên, secret và quyền phù hợp:
+On **every Redis primary and replica that can join group `mymaster`**, define the exact same monitor account with matching name, secret, and required permissions:
 
 ```text
 ACL SETUSER redis-sentinel-monitor ON >REPLACE_WITH_SECRET resetchannels &__sentinel__:hello +multi +slaveof +ping +exec +subscribe +config|rewrite +role +publish +info +client|setname +client|kill +script|kill
 ```
 
-Đây là **mẫu quyền Redis chính thức để tham khảo**; yêu cầu kiểm tra command rename, ACL rules và phiên bản thực tế. `REPLACE_WITH_SECRET` không phải secret production; dòng minh họa được thực hiện trong phiên Redis CLI admin có quyền, nơi `>password` thuộc cú pháp ACL (nếu gửi qua shell phải tránh diễn giải `>` thành redirection).
+This is an **official Redis permission reference pattern**; verify command renames, ACL rules, and your exact version. `REPLACE_WITH_SECRET` is not a production secret; the line is run inside an authorized admin Redis CLI session where `>password` is ACL syntax (if invoked from a shell, prevent `>` from being interpreted as redirection).
 
-Vai trò của một số quyền:
+Role of key permissions:
 
-| Quyền | Tại sao Sentinel có thể cần? |
+| Permission | Why might Sentinel need it? |
 | --- | --- |
-| `+ping`, `+info`, `+role` | Kiểm tra tình trạng và topology |
-| `+subscribe`, `+publish` | Khám phá Sentinel qua channel hello |
-| `+multi`, `+exec` | Thực hiện một số tác vụ quản trị theo transaction |
-| `+slaveof` | Thay đổi quan hệ replica/primary trong failover (tên lệnh tương thích lịch sử với `REPLICAOF`) |
-| `+config|rewrite` | Ghi lại cấu hình khi điều phối |
-| `+client|setname`, `+client|kill` | Quản lý kết nối theo cơ chế Sentinel |
-| `+script|kill` | Xử lý trường hợp script gây block |
-| `resetchannels &__sentinel__:hello` | Chỉ cho phép Pub/Sub channel nội bộ Sentinel cần |
+| `+ping`, `+info`, `+role` | Check health and topology |
+| `+subscribe`, `+publish` | Sentinel discovery via hello channel |
+| `+multi`, `+exec` | Execute certain coordination tasks transactionally |
+| `+slaveof` | Change replica/primary relationships during failover (legacy command name compatible with `REPLICAOF`) |
+| `+config|rewrite` | Persist updated configuration during coordination |
+| `+client|setname`, `+client|kill` | Manage connections per Sentinel mechanics |
+| `+script|kill` | Handle blocking scripts |
+| `resetchannels &__sentinel__:hello` | Restrict Pub/Sub solely to the internal Sentinel channel |
 
-**Sentinel không cần `+@all`, `allkeys` hay `allchannels` trên data nodes** chỉ để giám sát. Đây là nguyên tắc giảm quyền đáng kể so với cấp admin cho mọi kết nối.
+**Sentinel does not need `+@all`, `allkeys`, or `allchannels` on data nodes** just to monitor. This substantially reduces privilege compared to granting admin everywhere.
 
-### 4.2. Cấu hình cho từng Sentinel
+### 4.2. Configuring each Sentinel
 
-Trong file `sentinel.conf` của **mọi Sentinel** giám sát `mymaster`:
+In `sentinel.conf` of **every Sentinel** monitoring `mymaster`:
 
 ```conf
 sentinel monitor mymaster 10.20.0.10 6379 2
@@ -142,214 +142,214 @@ sentinel auth-user mymaster redis-sentinel-monitor
 sentinel auth-pass mymaster <REDIS_MONITOR_SECRET>
 ```
 
-Tên `mymaster` **phải trùng** với tên nhóm khai trong `sentinel monitor`. Cặp `auth-user`/`auth-pass` cho phép Sentinel đăng nhập tới cả primary **và các replica thuộc nhóm đó**; hãy cấp danh tính này đồng nhất ở tất cả node có thể tham gia.
+The name `mymaster` **must match** the group name declared in `sentinel monitor`. The `auth-user`/`auth-pass` pair lets Sentinel authenticate to both the primary **and replicas in that group**; provision this identity identically across all participating nodes.
 
-Nếu Sentinel quản lý nhiều master group, có thể có **bộ credential riêng cho từng tên group**. Không cố cấu hình `sentinel auth-user` như username của Sentinel endpoint: đó là tài khoản **đăng nhập vào Redis data nodes**.
+If a Sentinel manages multiple master groups, each can have **its own credential set per group name**. Do not configure `sentinel auth-user` expecting it to be a Sentinel endpoint username: it is the account **logging into Redis data nodes**.
 
-### 4.3. Channel __sentinel__:hello là ranh giới bảo mật
+### 4.3. The __sentinel__:hello channel is a security boundary
 
-Sentinel dùng channel `__sentinel__:hello` trên **Redis data nodes** để phát hiện lẫn nhau và trao đổi thông tin topology. Bản tin HELLO của cơ chế discovery **không có lớp xác thực riêng cho nội dung**, nên các Sentinel nhận và tin thông tin này từ channel.
+Sentinel uses the `__sentinel__:hello` channel on **Redis data nodes** to discover peers and exchange topology metadata. Discovery HELLO messages **have no separate content authentication layer**, so Sentinels read and trust info from this channel.
 
-Nếu một tài khoản ứng dụng có:
+If an application account has:
 
 ```text
 allchannels
 &*
 ```
 
-hoặc có quyền `PUBLISH` tới `__sentinel__:hello`, tài khoản đó có thể gửi nội dung HELLO giả để đánh lừa Sentinel về endpoint và làm ảnh hưởng giám sát/failover; trường hợp nghiêm trọng có thể dẫn đến kết nối tới địa chỉ do kẻ tấn công kiểm soát và lộ thông tin xác thực dùng trên các connection quản trị.
+or `PUBLISH` rights to `__sentinel__:hello`, that account can inject forged HELLO payloads to trick Sentinels about endpoints and disrupt monitoring/failover; in severe cases, Sentinels could connect to attacker-controlled addresses and leak administrative credentials.
 
-**Phải áp dụng đồng thời**:
+**Enforce all of the following together**:
 
-1. Tài khoản monitor chỉ có `&__sentinel__:hello` cho Pub/Sub.
-2. **Mọi tài khoản không phải Sentinel** trên primary/replica bị từ chối publish/subscribe channel này.
-3. Kiểm tra cả tài khoản `default` — đặc biệt trên deployment nâng cấp từ cấu hình cũ có quyền rộng.
-4. Xem prefix `__sentinel__:` là **namespace nội bộ được bảo vệ**.
+1. Monitor account receives only `&__sentinel__:hello` for Pub/Sub.
+2. **All non-Sentinel accounts** on primary/replicas are denied publish/subscribe on this channel.
+3. Audit the `default` account too—especially on deployments upgraded from older permissive configs.
+4. Treat the `__sentinel__:` prefix as a **protected internal namespace**.
 
-Từ Redis 7.0, `acl-pubsub-default` mặc định nghiêng về `resetchannels` cho user mới, nhưng điều đó **không tự thu hẹp những ACL cũ đã tồn tại**. Không suy rằng dùng Redis 7+ thì channel hello chắc chắn đã an toàn.
+Starting in Redis 7.0, `acl-pubsub-default` defaults toward `resetchannels` for new users, yet that **does not automatically restrict existing legacy ACLs**. Never assume Redis 7+ makes the hello channel safe automatically.
 
-### 4.4. Khác với xác thực Replica → Primary
+### 4.4. Distinct from Replica → Primary authentication
 
-Redis replica dùng **bộ credential replication** của nó để đăng nhập vào primary. Trong ACL mode, trên primary có thể tạo user riêng:
+A Redis replica uses its own **replication credentials** to authenticate to the primary. In ACL mode, create a dedicated user on the primary:
 
 ```text
 ACL SETUSER redis-replica ON >REPLACE_WITH_REPL_SECRET +psync +replconf +ping
 ```
 
-Rồi trên mỗi replica:
+Then on each replica:
 
 ```conf
 masteruser redis-replica
 masterauth <REPLICA_SECRET>
 ```
 
-Các quyền này khác hẳn tài khoản `redis-sentinel-monitor`. Replica cần đủ quyền để tham gia replication stream, Sentinel cần quyền để **giám sát và cấu hình lại vai trò**. Khi failover, một node trước là replica sẽ thành primary; cần đảm bảo **ACL của tất cả data nodes** đã được chuẩn bị cho thay đổi vai trò.
+These permissions differ completely from `redis-sentinel-monitor`. Replicas need permissions to join the replication stream, whereas Sentinel needs permissions to **monitor and reconfigure roles**. On failover, a former replica becomes primary; ensure **ACLs on all data nodes** are prepared for role swaps.
 
-## 5. Legacy password-only: requirepass và masterauth
+## 5. Legacy Password-Only: requirepass and masterauth
 
-Trước khi dùng ACL theo user, nhiều deployment Redis dùng `requirepass` và `masterauth`.
+Before per-user ACLs, many Redis deployments used `requirepass` and `masterauth`.
 
-Ví dụ các node Redis **cùng nhóm** (primary và replica có thể đổi vai trò):
+Example across Redis nodes in the **same group** (primary and replicas that may swap roles):
 
 ```conf
 requirepass <REDIS_DATA_PASSWORD>
 masterauth <REDIS_DATA_PASSWORD>
 ```
 
-Và trên **mọi Sentinel**:
+And on **every Sentinel**:
 
 ```conf
 sentinel auth-pass mymaster <REDIS_DATA_PASSWORD>
 ```
 
-Điểm then chốt là Sentinel dùng một `auth-pass` theo master group để vào **primary và replicas**, nên password-only cần thống nhất giữa các node được giám sát. `masterauth` thuộc data replica để nối tới primary; `sentinel auth-pass` thuộc Sentinel để giám sát data nodes.
+The key point is that Sentinel uses one `auth-pass` per master group to enter **primary and replicas**, so password-only secrets must match across monitored nodes. `masterauth` belongs to a data replica connecting to the primary; `sentinel auth-pass` belongs to Sentinel monitoring data nodes.
 
-### 5.1. Ưu tiên ACL theo vai trò khi có thể
+### 5.1. Prefer role-based ACLs when available
 
-Password-only kém linh hoạt vì khó chia nhỏ quyền; client có cùng mật khẩu có thể được quyền rộng hơn mức cần thiết. ACL cho phép tạo:
+Password-only is inflexible because permissions cannot be split; clients sharing the password can wield broader rights than needed. ACLs let you create:
 
-- User monitor có quyền cấu hình và channel hello, **không có quyền GET/SET arbitrary keys**.
-- User replica có quyền `PSYNC`/`REPLCONF`.
-- User application chỉ vào những key theo `~pattern` và command cần thiết.
-- User discovery trên Sentinel chỉ có quyền đọc topology.
+- A monitor user with config and hello channel rights, **without GET/SET access to arbitrary keys**.
+- A replica user limited to `PSYNC`/`REPLCONF`.
+- An application user scoped to `~pattern` keys and required commands.
+- A discovery user on Sentinel scoped to reading topology.
 
-Khi di chuyển từ password-only sang ACL, phải lên kế hoạch từng bước và kiểm tra failover sau thay đổi; không tắt `default` trước khi chắc chắn tất cả client, replica và Sentinel đã có credential mới.
+When migrating from password-only to ACLs, plan phased rollouts and test failover afterward; never disable `default` until all clients, replicas, and Sentinels hold valid new credentials.
 
-## 6. Lớp xác thực thứ hai: bảo vệ chính endpoint Sentinel
+## 6. Second Authentication Layer: Securing the Sentinel Endpoint Itself
 
-Sentinel server tự lắng nghe connection từ ứng dụng và Sentinel khác, thường ở port `26379`. Cấp mật khẩu trên Redis primary **không tự bảo vệ port Sentinel**.
+The Sentinel server itself listens for connections from apps and peer Sentinels, typically on port `26379`. Setting a password on the Redis primary **does not protect the Sentinel port**.
 
-Tài liệu Redis phân biệt:
+Redis documentation distinguishes:
 
-- **ACL mode** cho Sentinel từ **Redis 6.2**.
-- **Password-only mode** trên Sentinel từ các Redis phiên bản cũ hơn.
-- **Không trộn ACL mode và password-only mode trên cùng một nhóm Sentinel** như thể chúng luôn tương thích.
+- **ACL mode** for Sentinel starting in **Redis 6.2**.
+- **Password-only mode** on Sentinel in older Redis versions.
+- **Never mix ACL mode and password-only mode across the same Sentinel group** as if they were seamlessly compatible.
 
-### 6.1. ACL trên Sentinel: admin cho inter-Sentinel
+### 6.1. ACLs on Sentinel: admin for inter-Sentinel mesh
 
-Để các Sentinel xác thực với nhau, tài liệu Redis minh họa một **tài khoản admin có quyền rộng trên Sentinel**, vì các Sentinel cần thực hiện những lệnh coordination/quản trị, không chỉ truy vấn địa chỉ primary.
+For Sentinels to authenticate with one another, Redis docs illustrate a **broad-privilege admin account on Sentinel**, because Sentinels execute coordination/admin commands rather than merely looking up the primary address.
 
-Trên **mỗi Sentinel instance**:
+On **each Sentinel instance**:
 
 ```text
 ACL SETUSER sentinel-mesh-admin ON >REPLACE_WITH_MESH_SECRET allchannels +@all
 ```
 
-Sau khi đã kiểm chứng tài khoản admin mới có thể đăng nhập và hoạt động trên toàn bộ mesh, mới cân nhắc:
+Only after verifying the new admin account can log in and operate across the entire mesh should you consider:
 
 ```redis
 ACL SETUSER default off
 ```
 
-**Lưu ý:** `+@all` ở đây dành cho **tài khoản inter-Sentinel admin trên endpoint Sentinel**, không phải quyền được cấp cho tài khoản ứng dụng hoặc cho Sentinel monitor trên Redis data nodes. Secret này phải được quản lý rất chặt và chỉ cho phép sử dụng từ host/network có quyền.
+**Note:** `+@all` here is for the **inter-Sentinel admin account on the Sentinel endpoint**, not permissions granted to app accounts or to Sentinel's monitor user on Redis data nodes. Guard this secret tightly and restrict usage to authorized hosts/networks.
 
-Trong cấu hình của **mỗi Sentinel**:
+In the config of **each Sentinel**:
 
 ```conf
 sentinel sentinel-user sentinel-mesh-admin
 sentinel sentinel-pass <SENTINEL_MESH_SECRET>
 ```
 
-Hai chỉ thị `sentinel sentinel-user` và `sentinel sentinel-pass` cấu hình **credential Sentinel dùng để đăng nhập vào các Sentinel khác**. Chúng **không thay thế** `sentinel auth-user mymaster ...`/`auth-pass` để đăng nhập tới Redis data nodes.
+The directives `sentinel sentinel-user` and `sentinel sentinel-pass` configure **credentials Sentinel uses to log into peer Sentinels**. They **do not replace** `sentinel auth-user mymaster ...`/`auth-pass` for logging into Redis data nodes.
 
-### 6.2. Tài khoản chỉ đọc dành cho ứng dụng discovery
+### 6.2. Read-only account for application discovery
 
-Ứng dụng không cần `+@all` trên Sentinel chỉ để lấy địa chỉ primary. Trên từng Sentinel có thể tạo user discovery giới hạn theo API của client:
+Applications do not need `+@all` on Sentinel merely to fetch the primary address. On each Sentinel, create a scoped discovery user matching your client library's API:
 
 ```text
 ACL SETUSER sentinel-discovery ON >REPLACE_WITH_APP_SENTINEL_SECRET -@all +auth +client|getname +client|id +client|setname +command +hello +ping +role +sentinel|get-master-addr-by-name +sentinel|master +sentinel|myid +sentinel|replicas +sentinel|sentinels +sentinel|masters
 ```
 
-Đây là **mẫu ACL đọc topology** từ tài liệu chính thức; hãy kiểm tra các lệnh bổ sung mà Jedis/Lettuce hoặc thư viện thực tế sử dụng. Một số client subscribe kênh events hoặc gọi các lệnh khác để cập nhật topology; nếu dùng chúng thì phải cấp **chính xác** các lệnh/channels cần thiết, không bật `+@all` để “sửa lỗi” một cách mù quáng.
+This is a **topology-reading ACL sample** from official docs; check any extra commands your actual Jedis/Lettuce version runs. Some clients subscribe to event channels or call additional commands to refresh topology; if used, grant **exact** required commands/channels instead of blindly enabling `+@all` to "fix errors."
 
-Với user discovery:
+For the discovery user:
 
-- Nên từ chối `SENTINEL FAILOVER`, `SENTINEL RESET`, `SENTINEL SET` và những lệnh chỉnh topology.
-- Không cho quản lý `ACL SETUSER` hay `CONFIG SET` trên Sentinel.
-- Chỉ cấp quyền để client khám phá primary/replica và health theo nhu cầu.
-- Test cả discovery **sau** failover, không chỉ lúc startup.
+- Deny `SENTINEL FAILOVER`, `SENTINEL RESET`, `SENTINEL SET`, and topology-altering commands.
+- Deny `ACL SETUSER` or `CONFIG SET` on Sentinel.
+- Grant only commands needed for clients to discover primary/replicas and health.
+- Test discovery **after** failover, not only at startup.
 
-### 6.3. Vì sao ACL mesh và ACL client khác nhau?
+### 6.3. Why mesh ACL and client ACL differ
 
-| User ở Sentinel | Được dùng bởi | Quyền điển hình |
+| User on Sentinel | Used by | Typical permissions |
 | --- | --- | --- |
-| `sentinel-mesh-admin` | Các Sentinel giao tiếp với nhau | Quản trị/coordination, bảo vệ secret và network |
-| `sentinel-discovery` | Java/Go/Node client | Truy vấn địa chỉ primary, danh sách nodes, heartbeat |
-| `default` | Legacy hoặc kết nối chưa định danh | Nên tắt/hạn chế khi migration hoàn tất |
+| `sentinel-mesh-admin` | Sentinels talking to peers | Admin/coordination, tightly guard secret and network |
+| `sentinel-discovery` | Java/Go/Node clients | Query primary address, node list, heartbeat |
+| `default` | Legacy or unauthenticated connections | Disable/restrict once migration completes |
 
-**Tài khoản inter-Sentinel không phải credential “mặc định” gửi cho mọi client**. Nếu ứng dụng bị lộ token, chỉ nên ảnh hưởng khả năng khám phá metadata được phép chứ không được phép chỉ đạo failover.
+**The inter-Sentinel account is not a "default" credential handed out to every client**. If an app token leaks, impact should remain limited to reading allowed discovery metadata, never commanding failovers.
 
-## 7. Password-only cho chính Sentinel
+## 7. Password-Only Mode for Sentinel Itself
 
-Khi không dùng ACL trên Sentinel, các instance có thể cấu hình:
+When not using ACLs on Sentinel, instances can configure:
 
 ```conf
 requirepass <SENTINEL_SHARED_PASSWORD>
 ```
 
-Theo tài liệu Redis, mật khẩu này có **hai mục đích**:
+Per Redis docs, this password serves **two purposes**:
 
-1. Bắt client kết nối tới Sentinel phải xác thực.
-2. Được Sentinel dùng để **xác thực với những Sentinel khác**.
+1. Forces clients connecting to Sentinel to authenticate.
+2. Used by Sentinel to **authenticate to peer Sentinels**.
 
-Vì vậy các Sentinel trong nhóm password-only cần cấu hình **cùng mật khẩu**. Nó không phải `sentinel auth-pass mymaster`, vốn dùng cho Redis data nodes.
+Therefore Sentinels in password-only mode must share the **same password**. It is distinct from `sentinel auth-pass mymaster`, which targets Redis data nodes.
 
-**Không sao chép cùng password Redis data node sang Sentinel vì tiện quản lý.** Những tài khoản này đại diện các bề mặt tấn công khác nhau; khi ACL sẵn có, ưu tiên tách user/secret.
+**Do not copy the Redis data-node password over to Sentinel for convenience.** Those accounts guard separate attack surfaces; when ACLs are available, separate users and secrets.
 
-### 7.1. Di trú từ requirepass sang ACL
+### 7.1. Migrating from requirepass to ACLs
 
-Một quy trình được lên kế hoạch:
+A planned sequence:
 
-1. Tạo user admin mesh và discovery trên **tất cả** Sentinel khi endpoint vẫn còn đường truy cập hợp lệ.
-2. Kiểm tra các user bằng một client riêng và xác minh quyền cần thiết.
-3. Thiết lập `sentinel sentinel-user`/`sentinel-pass` trên toàn bộ mesh.
-4. Theo dõi discovery, `+sentinel`, `-sdown`/`+sdown`, `+odown` và tình trạng quorum.
-5. Chuyển Java client sang username/password của user discovery.
-6. Chỉ khi inter-Sentinel và client đều ổn mới bỏ mode cũ/disable `default` theo runbook.
+1. Create mesh admin and discovery users on **all** Sentinels while access paths remain healthy.
+2. Test both users with a dedicated client and confirm required permissions.
+3. Configure `sentinel sentinel-user`/`sentinel-pass` across the entire mesh.
+4. Watch discovery, `+sentinel`, `-sdown`/`+sdown`, `+odown`, and quorum health.
+5. Switch Java clients to the discovery user's username/password.
+6. Only once both inter-Sentinel and clients are stable should you remove legacy mode/disable `default` per runbook.
 
-**Đừng thực hiện cả việc đổi secret, đổi ACL và bật TLS trong một bước không có khả năng phục hồi**. Chia thành những lượt có xác minh để tránh mất quyền truy cập đồng loạt.
+**Never change secrets, migrate ACLs, and enable TLS in one unrecoverable step**. Break changes into verified phases to avoid simultaneous lockouts.
 
-## 8. Authentication không thay thế network isolation
+## 8. Authentication Does Not Replace Network Isolation
 
-Dù có ACL, port Sentinel và Redis không nên mở ra Internet công cộng.
+Even with ACLs, Sentinel and Redis ports must never be exposed to the public Internet.
 
-Phạm vi truy cập mạng tối thiểu:
+Minimum network access scope:
 
-| Endpoint | Client hợp lệ | Điều nên chặn |
+| Endpoint | Authorized clients | Should block |
 | --- | --- | --- |
-| Redis primary/replica `:6379` hoặc TLS port | Ứng dụng được phép, replica, Sentinels | Internet public, service không liên quan |
-| Sentinel `:26379` hoặc TLS port | Sentinels cùng mesh, ứng dụng discovery, operator | Internet public, app không cần discovery |
-| SSH/management | Bastion, operator được kiểm soát | Truy cập quản trị trực tiếp từ mọi pod |
+| Redis primary/replica `:6379` or TLS port | Authorized apps, replicas, Sentinels | Public Internet, unrelated services |
+| Sentinel `:26379` or TLS port | Peer Sentinels in mesh, discovery apps, operators | Public Internet, apps not needing discovery |
+| SSH/management | Bastions, controlled operators | Direct admin access from arbitrary pods |
 
-Áp dụng firewall/security group/Kubernetes NetworkPolicy, private networking, authentication, TLS và audit phối hợp. `bind`/protected-mode chỉ là một lớp bảo vệ; không thay thế chính sách network hoặc ACL.
+Layer firewalls/security groups/Kubernetes NetworkPolicies, private networking, authentication, TLS, and auditing together. `bind`/protected-mode is only one defense layer; it does not replace network policies or ACLs.
 
-### 8.1. ACL trên Redis và trên Sentinel là hai không gian độc lập
+### 8.1. ACLs on Redis and on Sentinel are two separate spaces
 
-Một thao tác dễ nhầm:
+A common mistake:
 
 ```text
 Redis primary: ACL SETUSER sentinel-discovery ...
 ```
 
-không tự tạo user đó trên port Sentinel. Ngược lại, `ACL SETUSER redis-sentinel-monitor` trên một Sentinel không tạo quyền giám sát trên Redis primary. Luôn xác định chính xác **đang kết nối tới port nào** trước khi đọc/ghi ACL.
+does not create that user on the Sentinel port. Conversely, `ACL SETUSER redis-sentinel-monitor` on a Sentinel does not grant monitoring rights on the Redis primary. Always check **which port you are connected to** before reading or editing ACLs.
 
-## 9. TLS: mã hóa cả control plane lẫn data plane
+## 9. TLS: Encrypting Both Control Plane and Data Plane
 
-Redis Open Source hỗ trợ TLS từ Redis 6, với bản build có TLS. TLS bảo vệ khỏi nghe lén/chỉnh sửa dữ liệu trên mạng khi thiết lập và kiểm tra chứng chỉ đúng.
+Redis Open Source supports TLS since Redis 6 when built with TLS. TLS protects against eavesdropping and tampering on the wire when certificates are configured and verified properly.
 
-Với Sentinel cần bảo vệ:
+With Sentinel, protect:
 
-- Java → Sentinel: địa chỉ primary, metadata topology, và credential discovery.
-- Sentinel → Sentinel: thông tin coordination, xác thực giữa các instance.
-- Sentinel → Redis data nodes: credential monitor, lệnh điều phối failover.
-- Redis replica → primary: replication traffic và credential replica.
-- Java → Redis primary: giá trị ứng dụng và credential data.
+- Java → Sentinel: primary address, topology metadata, and discovery credentials.
+- Sentinel → Sentinel: coordination info and inter-instance authentication.
+- Sentinel → Redis data nodes: monitor credentials and failover orchestration commands.
+- Redis replica → primary: replication traffic and replica credentials.
+- Java → Redis primary: application data and data credentials.
 
-**Chỉ bật TLS trên port Redis 6379 không bảo đảm Java → Sentinel hay Sentinel ↔ Sentinel đã mã hóa.**
+**Enabling TLS only on Redis port 6379 does not encrypt Java → Sentinel or Sentinel ↔ Sentinel traffic.**
 
-### 9.1. Chứng chỉ và CA
+### 9.1. Certificates and CA
 
-Redis TLS thông thường sử dụng:
+Redis TLS typically uses:
 
 ```conf
 tls-cert-file /secure/redis/node.crt
@@ -357,46 +357,46 @@ tls-key-file /secure/redis/node.key
 tls-ca-cert-file /secure/ca/root-ca.crt
 ```
 
-- `tls-cert-file`: chứng chỉ server.
-- `tls-key-file`: private key tương ứng, cần permission chặt.
-- `tls-ca-cert-file`: CA tin cậy dùng xác minh peer.
+- `tls-cert-file`: server certificate.
+- `tls-key-file`: matching private key, needing strict permissions.
+- `tls-ca-cert-file`: trusted CA used to verify peers.
 
-Mỗi endpoint phải có certificate phù hợp với **DNS name hoặc IP mà peer thực sự kết nối**. Nên có SAN DNS/IP đúng với kiến trúc; tránh tắt hostname validation để vượt lỗi cấu hình DNS/cert.
+Each endpoint needs a certificate matching the **DNS name or IP peers actually connect to**. Include proper DNS/IP SANs matching your architecture; avoid disabling hostname validation to bypass DNS/cert issues.
 
-### 9.2. mTLS khác Redis ACL
+### 9.2. mTLS differs from Redis ACLs
 
-Redis TLS mặc định có thể yêu cầu **client certificate** được CA tin cậy xác nhận. Đây là mutual TLS (**mTLS**) và được điều khiển bằng:
+Redis TLS by default can require a **client certificate** signed by a trusted CA. This is mutual TLS (**mTLS**), controlled by:
 
 ```conf
 tls-auth-clients yes
 ```
 
-Nếu cấu hình:
+If set to:
 
 ```conf
 tls-auth-clients no
 ```
 
-server không bắt client xuất trình certificate như yêu cầu mTLS; kết nối vẫn có thể được mã hóa, nhưng phải có **Redis AUTH/ACL** và kiểm soát network phù hợp. **Không dùng `tls-auth-clients no` như cách bỏ qua xác thực ứng dụng.**
+the server does not require clients to present certificates as mTLS demands; connections remain encrypted, yet **Redis AUTH/ACL** and proper network controls are mandatory. **Never treat `tls-auth-clients no` as skipping application authentication.**
 
-ACL và TLS giải quyết các khía cạnh khác nhau:
+ACLs and TLS verify different properties:
 
-| Cơ chế | Kiểm tra điều gì? |
+| Mechanism | What does it verify? |
 | --- | --- |
-| CA/certificate | Peer TLS có chứng chỉ do nguồn tin cậy cấp? |
-| Hostname/SAN | Certificate có khớp endpoint mà client định kết nối? |
-| mTLS | Client có certificate hợp lệ? |
-| Redis ACL | Client sau khi đăng nhập được phép thực hiện lệnh, truy cập key/channel nào? |
-| Network policy | Ai được tiếp cận port để bắt đầu kết nối? |
+| CA/certificate | Does the TLS peer hold a cert issued by a trusted authority? |
+| Hostname/SAN | Does the cert match the endpoint the client intends to connect to? |
+| mTLS | Does the client hold a valid client certificate? |
+| Redis ACL | Once logged in, which commands, keys, and channels may the client access? |
+| Network policy | Who may reach the port to initiate connections? |
 
-Production nên kết hợp các lớp phù hợp thay vì coi một lớp là đủ.
+Production should combine appropriate layers rather than treating any single layer as sufficient.
 
-## 10. Ví dụ TLS cho Redis primary/replica
+## 10. TLS Example for Redis Primary/Replica
 
-Giả sử Redis data nodes được truy cập qua TLS trên port **6379**. Một khung cấu hình trên mỗi Redis data node:
+Suppose Redis data nodes are accessed over TLS on port **6379**. A config skeleton on each Redis data node:
 
 ```conf
-# redis.conf - minh hoa, duong dan file can co that.
+# redis.conf - illustrative, file paths must actually exist.
 port 0
 tls-port 6379
 tls-cert-file /secure/tls/redis-node.crt
@@ -405,16 +405,16 @@ tls-ca-cert-file /secure/tls/ca-chain.crt
 tls-auth-clients yes
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `port 0`: tắt listener TCP plaintext của Redis node.
-- `tls-port 6379`: mở listener TLS.
-- `tls-auth-clients yes`: yêu cầu certificate từ các client theo chính sách mTLS; ứng dụng, Sentinel và replica đều phải có **chứng chỉ client** được CA tin cậy.
-- ACL/`AUTH` vẫn được dùng để quyết định user được chạy lệnh nào.
+- `port 0`: disables the plaintext TCP listener on the Redis node.
+- `tls-port 6379`: opens the TLS listener.
+- `tls-auth-clients yes`: requires client certificates per mTLS policy; applications, Sentinels, and replicas must all present **client certificates** trusted by the CA.
+- ACL/`AUTH` still determines which commands each user may run.
 
-### 10.1. Replica phải dùng TLS cho outbound replication
+### 10.1. Replicas must enable TLS for outbound replication
 
-Trên replica:
+On replicas:
 
 ```conf
 replicaof redis-primary.internal 6379
@@ -423,13 +423,13 @@ masteruser redis-replica
 masterauth <REPLICA_SECRET>
 ```
 
-Với mTLS, replica còn cần các file cert/key/CA từ cấu hình TLS chung. Khi replica kết nối `redis-primary.internal:6379`, chứng chỉ phía primary phải hợp lệ cho tên DNS/IP được dùng; việc chỉ mở `tls-port 6379` ở primary mà **không bật `tls-replication yes` ở replica** thường dẫn tới lỗi bắt tay/giao thức.
+With mTLS, replicas also need cert/key/CA files from the common TLS config. When a replica connects to `redis-primary.internal:6379`, the primary's cert must be valid for that DNS/IP; opening `tls-port 6379` on the primary without **enabling `tls-replication yes` on replicas** typically causes handshake/protocol failures.
 
-**Lưu ý:** ví dụ dùng hostname vì TLS certificate thường có SAN DNS. Nếu phiên bản Redis/topology chưa hỗ trợ hostname đúng cách, phải giải quyết bằng thiết kế DNS/announce/cert tương thích, không tắt xác minh hostname để cho qua.
+**Note:** the example uses a hostname because TLS certificates normally carry DNS SANs. If your Redis version/topology lacks proper hostname support, fix DNS/announce/cert design incompatibles rather than disabling hostname verification.
 
-### 10.2. Xác minh một Redis node bằng redis-cli
+### 10.2. Verify a Redis node with redis-cli
 
-Trên máy kiểm thử có chứng chỉ client hợp lệ và quyền:
+On a test machine holding valid client certificates and permissions:
 
 ```bash
 redis-cli --tls \
@@ -440,18 +440,18 @@ redis-cli --tls \
   -h redis-primary.internal -p 6379 PING
 ```
 
-`--askpass` tránh đưa plaintext password trực tiếp trong command-line arguments. Vẫn phải bảo vệ terminal history, file certificate/key và biến môi trường chứa secrets.
+`--askpass` avoids placing plaintext passwords directly in command-line arguments. Still protect terminal history, certificate/key files, and environment variables containing secrets.
 
-**Không sử dụng `--insecure` hay `tls-auth-clients no` để tạo kết quả “test pass”** trên production khi mục tiêu là xác minh mTLS/hostname. Nếu một test không thành công, kiểm tra CA, SAN, certificate expiry và cách client config được nạp.
+**Never use `--insecure` or `tls-auth-clients no` to make a "test pass"** in production when the goal is verifying mTLS/hostnames. If a check fails, inspect CA, SANs, certificate expiry, and how client configs load.
 
-## 11. Ví dụ TLS cho Sentinel instances
+## 11. TLS Example for Sentinel Instances
 
-Sentinel kế thừa nhiều tùy chọn network/TLS của Redis. Điểm đặc biệt được tài liệu Redis nhấn mạnh: **`tls-replication`** quyết định Sentinel có sử dụng TLS cho các kết nối đi tới Redis primary/replica và cho kết nối giữa các Sentinel hay không.
+Sentinel inherits many Redis network/TLS options. A critical detail emphasized by Redis docs: **`tls-replication`** controls whether Sentinel uses TLS for outbound connections to Redis primaries/replicas and to peer Sentinels.
 
-Khung `sentinel.conf` của Sentinel S1:
+`sentinel.conf` skeleton for Sentinel S1:
 
 ```conf
-# Sentinel TLS-only: port mac dinh plaintext tat.
+# Sentinel TLS-only: default plaintext port disabled.
 port 0
 tls-port 26379
 tls-cert-file /secure/tls/sentinel-s1.crt
@@ -460,81 +460,81 @@ tls-ca-cert-file /secure/tls/ca-chain.crt
 tls-auth-clients yes
 tls-replication yes
 
-# Master group, qua TLS Redis port 6379.
+# Master group, over TLS Redis port 6379.
 sentinel monitor mymaster 10.20.0.10 6379 2
 
-# S1 -> primary va replicas (tai khoan tren Redis nodes).
+# S1 -> primary and replicas (accounts on Redis nodes).
 sentinel auth-user mymaster redis-sentinel-monitor
 sentinel auth-pass mymaster <REDIS_MONITOR_SECRET>
 
-# S1 -> S2/S3 (tai khoan tren Sentinel nodes).
+# S1 -> S2/S3 (account on Sentinel nodes).
 sentinel sentinel-user sentinel-mesh-admin
 sentinel sentinel-pass <SENTINEL_MESH_SECRET>
 ```
 
-Sentinel S2/S3 dùng cổng và certificate riêng, có cùng cấu hình auth logic, cùng CA trust, cùng tên `mymaster` và quorum theo kế hoạch. Trong thực tế các địa chỉ `10.20.0.x` chỉ là **địa chỉ minh họa mạng riêng**; phải thay bằng endpoint đã được kiểm chứng.
+Sentinels S2/S3 use their own ports and certificates with matching logical auth configs, CA trust, `mymaster` name, and planned quorum. In practice `10.20.0.x` are **illustrative private-network addresses**; substitute verified endpoints.
 
-### 11.1. Bốn lỗi TLS thường gặp
+### 11.1. Four common TLS mistakes
 
-| Sai cấu hình | Triệu chứng |
+| Misconfiguration | Symptom |
 | --- | --- |
-| Có `tls-port` nhưng Sentinel thiếu `tls-replication yes` | Kết nối đi tới Redis/peer Sentinel có thể dùng sai giao thức |
-| Redis primary TLS-only, replica thiếu `tls-replication yes` | Replica không đồng bộ |
-| Sentinel listener TLS-only, ứng dụng kết nối TCP plaintext | Handshake/protocol failure |
-| Redis/Sentinel yêu cầu client cert nhưng client không có | TLS handshake bị từ chối trước ACL AUTH |
+| `tls-port` set yet Sentinel lacks `tls-replication yes` | Outbound links to Redis/peer Sentinels speak wrong protocol |
+| Redis primary TLS-only, replica lacks `tls-replication yes` | Replica fails to sync |
+| Sentinel listener TLS-only, app connects plaintext TCP | Handshake/protocol failure |
+| Redis/Sentinel requires client cert yet client omits one | TLS handshake rejected before ACL AUTH |
 
-**TLS handshake thành công chưa đồng nghĩa client có quyền**: sau TLS, Redis vẫn có thể trả `WRONGPASS` hoặc `NOPERM` do username/password/ACL không đúng.
+**TLS handshake success does not mean the client is authorized**: after TLS, Redis can still return `WRONGPASS` or `NOPERM` for bad username/password/ACL.
 
-### 11.2. Quy tắc liên quan nhiều chứng chỉ
+### 11.2. Rules involving multiple certificates
 
-Một Sentinel có thể vừa là:
+A Sentinel acts as both:
 
-- **TLS server** khi Java client hoặc peer Sentinel kết nối tới port 26379.
-- **TLS client** khi nó kết nối tới primary/replica hoặc peer khác.
+- **TLS server** when Java clients or peer Sentinels connect to port 26379.
+- **TLS client** when it connects to primary/replicas or other peers.
 
-Khi cả hai phía yêu cầu mTLS, nó phải có certificate/key thích hợp làm **chứng chỉ máy chủ** và được chấp nhận khi đóng vai trò **TLS client** theo PKI đã thiết kế. Trong nhiều hạ tầng có thể dùng certificate cho cả hai vai trò nếu EKU/CA/policy cho phép; trong môi trường yêu cầu phân tách EKU hoặc CA, phải cấp chứng chỉ theo chính sách và kiểm tra khả năng Redis sử dụng chứng chỉ tương ứng.
+When both sides enforce mTLS, it needs certificates/keys valid as a **server certificate** and accepted as a **TLS client** under your PKI. Many setups can share one cert for both roles if EKU/CA/policy permits; where policy separates EKU or CAs, issue certs per policy and verify Redis's certificate usage.
 
-### 11.3. TLS-on nhưng vẫn mở port plaintext
+### 11.3. TLS enabled while plaintext port remains open
 
-Nếu cấu hình:
+If configured with:
 
 ```conf
 port 26379
 tls-port 26380
 ```
 
-thì Sentinel có **cả listener plaintext và TLS**. Bật TLS chưa đủ để nói “mọi connection đều mã hóa”. Trên môi trường yêu cầu TLS-only, sử dụng `port 0` và giới hạn network inbound như thiết kế.
+Sentinel exposes **both plaintext and TLS listeners**. Enabling TLS alone does not prove "every connection is encrypted." In TLS-only environments, set `port 0` and enforce inbound network policies as designed.
 
-## 12. Kết nối TLS và tên host trả về sau failover
+## 12. TLS Connections and Hostnames Returned After Failover
 
-TLS certificate validation cần tên peer khớp SAN. Nhưng Sentinel có thể khám phá Redis replica qua IP và trả địa chỉ IP của primary sau failover. Vấn đề:
+TLS certificate validation requires peer names to match SANs. However, Sentinel may discover Redis replicas by IP and return an IP address for the new primary after failover. Problem:
 
 ```text
-Java hỏi Sentinel: mymaster đang ở đâu?
-Sentinel trả: 10.20.0.12:6379
-Java kết nối TLS 10.20.0.12
+Java asks Sentinel: where is mymaster?
+Sentinel returns: 10.20.0.12:6379
+Java opens TLS to 10.20.0.12
 Server cert: DNS: redis-replica-2.internal
-Không có IP SAN: 10.20.0.12
+No IP SAN: 10.20.0.12
 => TLS hostname / identity mismatch
 ```
 
-Không được sửa bằng cách **tắt certificate validation** hoặc dùng trust-all SSL context trong production. Cần điều chỉnh DNS, SAN hoặc cấu hình announce để endpoint client dùng khớp với certificate được cấp.
+Never fix this by **disabling certificate validation** or using a trust-all SSL context in production. Fix DNS, SANs, or announce settings so client endpoints match issued certificates.
 
-### 12.1. Hostname support của Sentinel
+### 12.1. Sentinel hostname support
 
-Từ Redis 6.2, Sentinel có các tùy chọn:
+Since Redis 6.2, Sentinel offers:
 
 ```conf
 sentinel resolve-hostnames yes
 sentinel announce-hostnames yes
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `resolve-hostnames yes`: cho phép Sentinel chấp nhận/resolve hostname trong `sentinel monitor` và một số địa chỉ replica khám phá.
-- `announce-hostnames yes`: Sentinel sử dụng hostname khi công bố instance, viết cấu hình và trả lời client thay vì mặc định công bố IP.
+- `resolve-hostnames yes`: allows Sentinel to accept/resolve hostnames in `sentinel monitor` and certain discovered replica addresses.
+- `announce-hostnames yes`: Sentinel uses hostnames when announcing instances, writing configs, and replying to clients instead of defaulting to IPs.
 
-Nếu dùng hostname trong `sentinel monitor`:
+When using hostnames in `sentinel monitor`:
 
 ```conf
 sentinel resolve-hostnames yes
@@ -542,85 +542,85 @@ sentinel announce-hostnames yes
 sentinel monitor mymaster redis-primary.internal 6379 2
 ```
 
-Hãy chắc rằng **mọi Sentinel** có DNS resolver ổn định và các client tương thích khi Sentinel trả hostname. Một số client Sentinel cũ mặc định đợi IP; phải thử với đúng phiên bản Jedis/Lettuce trong môi trường thực.
+Ensure **every Sentinel** has reliable DNS resolution and clients support hostnames returned by Sentinel. Some older Sentinel clients expect IPs by default; test with your actual Jedis/Lettuce version.
 
-### 12.2. Announce địa chỉ của replicas và Sentinel
+### 12.2. Announcing addresses of replicas and Sentinels
 
-Redis replica có thể được cấu hình để công bố hostname:
+Redis replicas can be configured to announce a hostname:
 
 ```conf
 replica-announce-ip redis-replica-2.internal
 ```
 
-Sentinel có thể công bố địa chỉ/cổng dùng để các Sentinel khác liên hệ:
+Sentinels can announce the address/port other Sentinels use to contact them:
 
 ```conf
 sentinel announce-ip sentinel-s1.internal
 sentinel announce-port 26379
 ```
 
-Hai tham số announce giúp tránh quảng bá IP/port container nội bộ không thể truy cập. Nhưng một hostname công bố phải:
+Both announce settings avoid advertising unreachable internal container IPs/ports. Still, an announced hostname must:
 
-1. Được DNS resolve đúng từ **mọi client có quyền**.
-2. Dẫn tới port TLS thực sự mở.
-3. Trùng với SAN được cấp cho endpoint TLS.
-4. Phù hợp với network policy, NAT/LB/Service mesh.
+1. Resolve cleanly via DNS from **every authorized client**.
+2. Route to an actually open TLS port.
+3. Match a SAN issued for that TLS endpoint.
+4. Align with network policies, NAT/LB/service mesh.
 
-Một tên chỉ resolve trong pod network nhưng được trả cho Java client ngoài network ấy sẽ làm ứng dụng mất kết nối sau failover, dù bản thân Sentinel cluster vẫn hoạt động.
+A name resolving only inside a pod network yet returned to Java clients outside that network breaks connectivity after failover, even though the Sentinel cluster itself works.
 
-### 12.3. NAT/Docker và mapping port
+### 12.3. NAT/Docker and port mapping
 
-Redis Sentinel tự khám phá những Sentinel khác bằng thông báo HELLO, trong đó node công bố địa chỉ/port của mình. NAT và port mapping có thể làm thông tin này không còn khớp với endpoint truy cập thật.
+Redis Sentinels discover each other via HELLO messages advertising each node's address/port. NAT and port mapping can break alignment with the true reachable endpoint.
 
-Ví dụ:
+Example:
 
 ```text
-S1 trong container:  172.18.0.2:26379
-S1 được công bố:    sentinel-s1.internal:31679
-S2 chỉ truy cập được sentinel-s1.internal:31679
+S1 inside container: 172.18.0.2:26379
+S1 externally exposed: sentinel-s1.internal:31679
+S2 can only reach sentinel-s1.internal:31679
 ```
 
-Nếu S1 công bố `172.18.0.2:26379` mà S2 không có route tới IP ấy, Sentinel auto-discovery hoặc quorum sẽ lỗi. Tương tự Redis replica announce sai port làm Sentinel không thể kết nối replica để promote.
+If S1 advertises `172.18.0.2:26379` and S2 has no route to that IP, Sentinel auto-discovery or quorum fails. Similarly, a Redis replica announcing the wrong port prevents Sentinel from connecting to promote it.
 
-Giải pháp gồm mạng host/port 1:1, address announce đúng hoặc topology container hỗ trợ DNS ổn định. Phải xác minh **kết nối hai chiều** và TLS identity, không chỉ một lần `PING` từ host quản trị.
+Solutions include 1:1 host/port networking, proper announce addresses, or container topologies with stable DNS. Verify **bidirectional connectivity** and TLS identity, not just a single `PING` from an admin host.
 
-## 13. Không nhầm xác thực Redis replication với Sentinel authentication
+## 13. Do Not Confuse Redis Replication Auth with Sentinel Authentication
 
-Một nhóm gồm Redis primary P, replica R và Sentinel S:
+A group with Redis primary P, replica R, and Sentinel S:
 
 ```text
 Application --[sentinel-discovery]--> Sentinel S
 Application --[app-redis]----------> Redis P
-Sentinel S --[redis-sentinel-monitor]--> P va R
-Sentinel S --[sentinel-mesh-admin]--> Sentinel khac
+Sentinel S --[redis-sentinel-monitor]--> P and R
+Sentinel S --[sentinel-mesh-admin]--> peer Sentinels
 Replica R --[redis-replica]--------> P
 ```
 
-Nếu P yêu cầu `masterauth` ở R nhưng lại cấp credential `redis-sentinel-monitor` cho S, R **không tự dùng** credential của S để replicate. Các connection khác nhau, được cấu hình ở phía khởi tạo connection tương ứng.
+If P requires `masterauth` from R while granting `redis-sentinel-monitor` to S, R **does not automatically reuse** S's credentials to replicate. Each connection uses credentials configured at its initiator.
 
-### 13.1. Failover và chuẩn bị role mới
+### 13.1. Failover and preparing the new role
 
-Khi một replica được promote:
+When a replica is promoted:
 
-- Nó trở thành Redis primary mà ứng dụng sẽ truy cập.
-- Sentinel có thể cần gửi `REPLICAOF NO ONE`/`SLAVEOF NO ONE` và các lệnh cấu hình khác.
-- Các replica còn lại cần auth và TLS để theo primary mới.
-- Ứng dụng cần credential Redis data hợp lệ trên **primary mới**, không chỉ trên primary ban đầu.
-- Chứng chỉ của primary mới cần hợp lệ với hostname được Sentinel trả.
+- It becomes the Redis primary accessed by applications.
+- Sentinel may send `REPLICAOF NO ONE`/`SLAVEOF NO ONE` and other config commands.
+- Remaining replicas need auth and TLS to follow the new primary.
+- Applications need valid Redis data credentials on the **new primary**, not only on the initial primary.
+- The new primary's certificate must match the hostname returned by Sentinel.
 
-Vì vậy, kiểm tra chỉ P đầu tiên là chưa đủ. **Đồng nhất ACL/PKI giữa các node có thể hoán đổi vai trò** là điều kiện quan trọng để failover thực sự hữu dụng.
+Therefore, testing only initial P is insufficient. **Consistent ACL/PKI across all nodes eligible to swap roles** is essential for failover to actually work.
 
-### 13.2. ACL không tự đồng bộ giữa Sentinel và Redis
+### 13.2. ACLs do not automatically sync between Sentinel and Redis
 
-ACL user trên Sentinel và ACL user trên Redis data nodes tồn tại trong các process riêng. Không mặc định replication của dataset sẽ tạo **ACL user của Sentinel endpoint**. Cần provision lại ACL/cert đúng trên từng instance theo công cụ quản trị của hệ thống.
+Sentinel ACL users and Redis data-node ACL users live in separate processes. Never assume dataset replication creates **Sentinel endpoint ACL users**. Provision ACLs/certs properly on every instance using your management tooling.
 
-Đối với Redis data primary/replica, chính sách phân phối/duy trì ACL giữa các node phải được kiểm tra riêng; không dựa vào việc một user được tạo trên primary rồi tự xuất hiện ở tất cả replica bằng dữ liệu keyspace.
+Between Redis data primaries and replicas, verify how ACLs are distributed/persisted across nodes; do not assume a user created on the primary replicates to all replicas like keyspace data.
 
-## 14. Java Jedis: hai bộ credential và hai kênh TLS
+## 14. Java Jedis: Two Credential Sets and Two TLS Channels
 
-Jedis hiện đại có `RedisSentinelClient` để hỏi Sentinel và quản lý chuyển kết nối tới primary mới. Theo tài liệu Redis, từ **Jedis 7.2.0**, API mới này được giới thiệu để thay dần `JedisSentinelPool`.
+Modern Jedis provides `RedisSentinelClient` to query Sentinel and manage switching to the new primary. Per Redis documentation, starting in **Jedis 7.2.0**, this new API was introduced to supersede `JedisSentinelPool`.
 
-**Điểm cốt lõi:** xây riêng cấu hình **data nodes** và **Sentinel nodes**.
+**Core point:** build separate configs for **data nodes** and **Sentinel nodes**.
 
 ```java
 import redis.clients.jedis.DefaultJedisClientConfig;
@@ -641,7 +641,7 @@ public final class SecureSentinelClientExample {
     }
 
     public static void main(String[] args) {
-        // Hai bo credential; hostname phai khop TLS certificate SAN.
+        // Two credential sets; hostnames must match TLS certificate SANs.
         JedisClientConfig redisConfig =
                 DefaultJedisClientConfig.builder()
                         .user("app-redis")
@@ -676,49 +676,49 @@ public final class SecureSentinelClientExample {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `clientConfig(redisConfig)` áp vào kết nối **Redis primary/data**.
-- `sentinelClientConfig(sentinelConfig)` áp vào kết nối **Sentinel/discovery**.
-- `ssl(true)` bật TLS ở API Jedis tương thích, **không** cấu hình truststore/client certificate tự động theo nhu cầu PKI riêng của tổ chức.
-- JVM phải trust CA phù hợp, và nếu server yêu cầu mTLS thì JVM/client config phải có **client certificate/private key**.
-- Hai biến môi trường chỉ là ví dụ để tránh hardcode; môi trường chạy thật cần secret manager/rotation, không đưa secret vào log.
+- `clientConfig(redisConfig)` applies to **Redis primary/data** connections.
+- `sentinelClientConfig(sentinelConfig)` applies to **Sentinel/discovery** connections.
+- `ssl(true)` enables TLS in compatible Jedis APIs, and **does not** automatically configure custom organization PKI truststores/client certificates.
+- The JVM must trust the proper CA, and if the server requires mTLS, the JVM/client config needs a **client certificate/private key**.
+- Environment variables are only examples to avoid hardcoding; real deployments need a secret manager/rotation and never log secrets.
 
-### 14.1. Lưu ý Jedis version và API TLS
+### 14.1. Jedis version notes and TLS APIs
 
-Jedis từ các phiên bản mới hỗ trợ `SslOptions` để quản lý truststore/keystore và mức kiểm tra TLS; các setter TLS legacy như `ssl(true)` có thể bị đánh dấu deprecated tùy version. Vì vậy:
+Recent Jedis versions support `SslOptions` to configure truststores/keystores and TLS checks; legacy setters like `ssl(true)` may be deprecated depending on version. Therefore:
 
-1. Chọn một phiên bản Jedis cụ thể và xem Javadoc tương ứng.
-2. Cấu hình **CA trust**, chứng chỉ client khi mTLS, hostname verification ở mức đầy đủ.
-3. Giữ hai bộ cấu hình Sentinel/data độc lập; có thể dùng cùng truststore CA nếu cùng PKI nhưng **không chia sẻ credentials theo mặc định**.
-4. Kiểm thử sau failover với primary mới và hostname được trả bởi Sentinel.
+1. Pick a specific Jedis version and review its Javadocs.
+2. Configure **CA trust**, client certificates for mTLS, and full hostname verification.
+3. Keep Sentinel and data configs independent; they may share a CA truststore under the same PKI, yet **do not share credentials by default**.
+4. Test after failover against the new primary and hostname returned by Sentinel.
 
-**Không sao chép đoạn `ssl(true)` rồi kết luận mTLS production đã được triển khai:** nếu thiếu truststore hoặc certificate client, lỗi TLS là kết quả chính xác cần sửa ở cấu hình PKI.
+**Never copy `ssl(true)` and claim production mTLS is deployed:** if a truststore or client certificate is missing, TLS failures are expected and must be fixed in PKI configuration.
 
-### 14.2. Vì sao dùng Sentinel-aware client?
+### 14.2. Why use a Sentinel-aware client?
 
-Một ứng dụng chỉ gọi:
+An application merely calling:
 
 ```java
-// Khong phai Sentinel-aware:
+// Not Sentinel-aware:
 // new Jedis("redis-primary-old.internal", 6379)
 ```
 
-sẽ giữ endpoint cũ nếu failover. Sentinel-aware client hỏi địa chỉ primary hiện tại và thiết lập lại đường kết nối sau thay đổi topology theo cơ chế thư viện hỗ trợ.
+retains the old endpoint on failover. A Sentinel-aware client queries the current primary address and re-establishes connections after topology changes per its library mechanics.
 
-Ngay cả với client đúng, failover không tự biến mọi operation thành exactly-once. Timeout trong `INCR`, `DECRBY` hoặc transaction có thể xảy ra sau khi write đã thực thi; phải có idempotency hoặc đối soát phù hợp.
+Even with the right client, failover does not turn every operation into exactly-once. Timeouts during `INCR`, `DECRBY`, or transactions can happen after a write executed; idempotency or reconciliation is still required.
 
-## 15. Java Lettuce/Spring Data: hai lớp credentials
+## 15. Java Lettuce/Spring Data: Two Credential Layers
 
-Một số ứng dụng Spring sử dụng Lettuce thay cho Jedis. Mô hình là như nhau:
+Some Spring applications use Lettuce instead of Jedis. The model is identical:
 
-1. Sentinel addresses và tên nhóm `mymaster`.
-2. **Sentinel username/password** dành cho discovery.
-3. **Redis username/password** dành cho data nodes.
-4. SSL/TLS options cho **cả đường Sentinel lẫn đường Redis** theo API và phiên bản thư viện.
-5. Read/Write policy và reconnect sau failover.
+1. Sentinel addresses and group name `mymaster`.
+2. **Sentinel username/password** for discovery.
+3. **Redis username/password** for data nodes.
+4. SSL/TLS options for **both Sentinel and Redis paths** per library API and version.
+5. Read/write policies and post-failover reconnection.
 
-Ví dụ cấu hình logic (pseudo-config, **không phải file `application.yml` đảm bảo dùng được trên mọi bản Spring Boot**):
+Logical configuration example (pseudo-config, **not an `application.yml` guaranteed to work across every Spring Boot version**):
 
 ```text
 sentinel:
@@ -732,25 +732,25 @@ tls:
   redis: required, verify certificate + hostname
 ```
 
-Không tự suy tên property Spring từ pseudo-config rồi coi như mã chạy. Với Spring Data Redis/Lettuce, sử dụng đúng `RedisSentinelConfiguration`, các thuộc tính sentinel username/password trong bản hỗ trợ và cấu hình SSL client phù hợp.
+Do not guess Spring property names from pseudo-config and treat it as runnable code. With Spring Data Redis/Lettuce, use `RedisSentinelConfiguration`, supported sentinel username/password properties, and proper SSL client configurations.
 
-### 15.1. Cách đánh giá readiness đúng
+### 15.1. How to evaluate readiness properly
 
-Một probe ứng dụng nên phân biệt:
+An application readiness probe should verify separately:
 
-- Kết nối được tới ít nhất một Sentinel bằng TLS và auth.
-- Lấy được master address cho đúng `mymaster`.
-- Kết nối được tới **Redis primary hiện tại** qua TLS và data credential.
-- Chạy thành công `PING` hoặc `GET` key probe được ACL cho phép.
-- Nếu SLA cần khả năng ghi, thử một write idempotent/được phép trong môi trường test hoặc một health mechanism đã thiết kế.
+- Can connect to at least one Sentinel over TLS and auth.
+- Can retrieve the master address for `mymaster`.
+- Can connect to the **current Redis primary** over TLS with data credentials.
+- Succeeds with `PING` or `GET` on an ACL-permitted probe key.
+- If SLA requires write readiness, executes a permitted/idempotent test write or designed health mechanism.
 
-Probe chỉ `PING` vào port 26379 không chứng minh application có thể ghi data sau failover.
+A probe running `PING` only on port 26379 does not prove the app can write data after failover.
 
-## 16. Kiểm tra bằng redis-cli và lệnh quản trị
+## 16. Testing with redis-cli and Administrative Commands
 
-Giả sử đã có CA và client cert/key thích hợp, các kiểm tra sau dùng **Redis test/private network**.
+Assuming valid CA and client cert/key exist, the following checks target a **test/private-network Redis**.
 
-### 16.1. Đăng nhập Sentinel với user discovery
+### 16.1. Log into Sentinel as the discovery user
 
 ```bash
 redis-cli --tls \
@@ -762,9 +762,9 @@ redis-cli --tls \
   SENTINEL get-master-addr-by-name mymaster
 ```
 
-Kỳ vọng: trả **hai phần tử host và port** của primary hiện tại. Trong môi trường đã cấu hình hostname announcement, host có thể là DNS thay vì IP; hãy kiểm tra đường truy cập thực tế.
+Expectation: returns **two elements—host and port** of the current primary. With hostname announcement enabled, host may be a DNS name instead of an IP; verify real reachability.
 
-### 16.2. Lệnh discovery bổ sung
+### 16.2. Additional discovery commands
 
 ```redis
 SENTINEL masters
@@ -773,25 +773,25 @@ SENTINEL replicas mymaster
 SENTINEL sentinels mymaster
 ```
 
-Một user discovery giới hạn phải được cấp quyền những lệnh ứng dụng thực sự sử dụng. Nếu thiếu quyền, lỗi `NOPERM` là đúng với ACL; giải quyết bằng việc đánh giá nhu cầu thực chứ không cấp admin chung.
+A scoped discovery user must be granted the commands the application actually uses. If a permission is missing, `NOPERM` is proper ACL behavior; resolve by reviewing actual needs rather than granting blanket admin.
 
-### 16.3. Thử quyền bị cấm
+### 16.3. Test denied permissions
 
-Trong một môi trường test, user discovery **không được phép** gọi:
+In a test environment, the discovery user **must not be permitted** to run:
 
 ```redis
 SENTINEL failover mymaster
 ```
 
-Mục đích kiểm tra là thấy Redis từ chối bằng `NOPERM`, **không được kích hoạt failover**. Chỉ thực hiện negative test khi đã chắc user thực sự bị hạn chế, để tránh điều phối failover ngoài ý muốn.
+The check's goal is seeing Redis deny it with `NOPERM`, **never triggering a failover**. Run negative tests only after confirming the user is restricted, to avoid accidental failovers.
 
-### 16.4. Đăng nhập Redis với tài khoản dữ liệu
+### 16.4. Log into Redis with the data account
 
-Sau khi lấy host/port primary, tạo **connection Redis mới**, dùng username/password của user `app-redis` cùng TLS config. Không dùng `sentinel-discovery` để chạy `GET` trên primary, và không dùng `redis-sentinel-monitor` cho ứng dụng thông thường.
+After obtaining primary host/port, open a **new Redis connection** using `app-redis` username/password and TLS settings. Never use `sentinel-discovery` to run `GET` on the primary, and never use `redis-sentinel-monitor` for normal app traffic.
 
-### 16.5. Kiểm tra trạng thái Sentinel bằng account quản trị
+### 16.5. Check Sentinel status with an admin account
 
-Với quyền phù hợp:
+With proper permissions:
 
 ```redis
 SENTINEL ckquorum mymaster
@@ -802,272 +802,272 @@ ROLE
 INFO sentinel
 ```
 
-`SENTINEL ckquorum` giúp kiểm tra có đủ số Sentinel và quyền ủy quyền failover dự kiến không; nó **không phải** phép kiểm tra chứng minh mọi write đã được đồng bộ/durable.
+`SENTINEL ckquorum` checks whether expected Sentinel counts and failover authorization exist; it is **not** a check proving all writes are synced/durable.
 
-## 17. Những lỗi phổ biến và cách phân biệt
+## 17. Common Errors and How to Distinguish Them
 
-| Lỗi/triệu chứng | Có thể xảy ra ở đâu? | Nguyên nhân thường gặp | Hướng xác minh |
+| Error / symptom | Where can it happen? | Common cause | Verification path |
 | --- | --- | --- | --- |
-| `NOAUTH Authentication required` | Redis hoặc Sentinel | Client chưa gửi `AUTH` | Cấu hình username/password, luồng kết nối |
-| `WRONGPASS invalid username-password pair` | Redis hoặc Sentinel | Sai user, password, user bị tắt | Kiểm tra secret version, ACL user state, đúng endpoint |
-| `NOPERM this user has no permissions...` | Redis hoặc Sentinel | Đăng nhập được nhưng thiếu command/key/channel permission | `ACL GETUSER`, `ACL LOG`, command thực tế |
-| TLS `handshake_failure` | Cả hai | Không tin CA, thiếu client cert, cipher/protocol không chung | Certificate chain, EKU, TLS version |
-| Certificate expired/not yet valid | Cả hai | Cert hết hạn hoặc đồng hồ lệch | Validity time, clock/NTP |
-| Hostname mismatch | Java → Redis/Sentinel, Sentinel → Redis | IP/DNS được announce khác SAN | Hostname được trả, SAN, `announce-hostnames` |
-| TCP connect failed | Cả hai | Port/bind/firewall/network policy/NAT | Endpoint, listener, firewall, route |
-| Sentinel không thấy primary | Sentinel → Redis | Sai `auth-user/auth-pass` hoặc TLS | Redis logs, Sentinel logs, ACL/auth |
-| Sentinel thấy primary nhưng không promote được | Sentinel → Redis/mesh | Thiếu `+slaveof`/`+role`/`+config|rewrite` hoặc không đủ quorum | Log failover, ACL LOG, `ckquorum` |
-| `SENTINEL get-master-addr-by-name` bị `NOPERM` | Java → Sentinel | User discovery thiếu lệnh | ACL trên **Sentinel** |
-| App tìm được primary nhưng `SET` lỗi | Java → Redis | Sai Redis credential hoặc data ACL | Redis node ACL, role, TLS |
-| Sau failover mới xảy ra TLS mismatch | Java → promoted primary | SAN/announce của replica mới sai | Cert mọi node có thể promote |
-| Sentinel mesh không đủ số node | Sentinel ↔ Sentinel | Sai mesh secret, port 26379, TLS hoặc announcement | `SENTINEL sentinels`, `ckquorum`, logs |
-| Replica link down | Replica → Primary | Sai `masteruser/masterauth` hoặc TLS replication | `INFO replication` ở hai đầu |
+| `NOAUTH Authentication required` | Redis or Sentinel | Client did not send `AUTH` | Username/password config, connection flow |
+| `WRONGPASS invalid username-password pair` | Redis or Sentinel | Wrong user, password, or disabled user | Secret version, ACL user state, target endpoint |
+| `NOPERM this user has no permissions...` | Redis or Sentinel | Authenticated yet lacks command/key/channel right | `ACL GETUSER`, `ACL LOG`, exact command |
+| TLS `handshake_failure` | Both | Untrusted CA, missing client cert, cipher/protocol mismatch | Certificate chain, EKU, TLS version |
+| Certificate expired/not yet valid | Both | Expired cert or clock skew | Validity window, clock/NTP |
+| Hostname mismatch | Java → Redis/Sentinel, Sentinel → Redis | Announced IP/DNS differs from SAN | Returned hostname, SAN, `announce-hostnames` |
+| TCP connect failed | Both | Port/bind/firewall/network policy/NAT | Endpoint, listener, firewall, routing |
+| Sentinel cannot see primary | Sentinel → Redis | Wrong `auth-user/auth-pass` or TLS | Redis logs, Sentinel logs, ACL/auth |
+| Sentinel sees primary yet cannot promote | Sentinel → Redis/mesh | Missing `+slaveof`/`+role`/`+config|rewrite` or lacking quorum | Failover logs, ACL LOG, `ckquorum` |
+| `SENTINEL get-master-addr-by-name` returns `NOPERM` | Java → Sentinel | Discovery user lacks command | ACL on **Sentinel** |
+| App finds primary yet `SET` errors | Java → Redis | Wrong Redis credential or data ACL | Redis node ACL, role, TLS |
+| TLS mismatch only after failover | Java → promoted primary | Wrong SAN/announce on new replica | Certs on every promotable node |
+| Sentinel mesh missing nodes | Sentinel ↔ Sentinel | Wrong mesh secret, port 26379, TLS, or announcement | `SENTINEL sentinels`, `ckquorum`, logs |
+| Replica link down | Replica → Primary | Wrong `masteruser/masterauth` or replication TLS | `INFO replication` on both ends |
 
-### 17.1. Vì sao NOAUTH, WRONGPASS và NOPERM cần xử lý khác nhau?
+### 17.1. Why NOAUTH, WRONGPASS, and NOPERM require different fixes
 
-`NOAUTH`: chưa xác thực trên connection. `WRONGPASS`: thông tin xác thực sai hoặc user bị disable. `NOPERM`: đã xác thực nhưng **ACL từ chối thao tác**. Không nên giải quyết cả ba bằng cách thay user thành `default` hoặc cấp `+@all`.
+`NOAUTH`: unauthenticated connection. `WRONGPASS`: invalid credentials or disabled user. `NOPERM`: authenticated yet **ACL denied the action**. Never "solve" any of the three by switching to `default` or granting `+@all`.
 
-Ví dụ client discovery cần:
+For instance, if a discovery client needs:
 
 ```redis
 SENTINEL get-master-addr-by-name mymaster
 ```
 
-Nếu user thiếu `+sentinel|get-master-addr-by-name`, nó nhận `NOPERM`. Hướng khắc phục là bổ sung **quyền được review** trên Sentinel ACL, không phải sửa mật khẩu Redis primary.
+and lacks `+sentinel|get-master-addr-by-name`, it gets `NOPERM`. The fix is adding the **reviewed permission** to Sentinel's ACL, not changing the Redis primary password.
 
-### 17.2. ACL LOG và permission audit
+### 17.2. ACL LOG and permission audits
 
-Khi có quyền quản trị hợp lệ:
+With valid admin privileges:
 
 ```redis
 ACL LOG 10
 ACL GETUSER sentinel-discovery
 ```
 
-`ACL LOG` có thể giúp xác định command/key/channel bị từ chối; `ACL GETUSER` hiển thị quyền user. **Không xuất toàn bộ cấu hình nhạy cảm vào log công khai**, và không thực hiện kiểm tra bằng tài khoản admin chia sẻ cho nhiều service.
+`ACL LOG` helps pinpoint denied commands/keys/channels; `ACL GETUSER` displays user permissions. **Never dump full sensitive configs into public logs**, and do not audit using shared admin accounts across services.
 
-`ACL LOG` chỉ hỗ trợ xác định vấn đề ACL tại **node đã được truy vấn**. Nếu lỗi bắt tay TLS xảy ra trước bước AUTH/ACL, cần kiểm tra TLS logs/network, không mong ACL LOG ghi nhận nó.
+`ACL LOG` only captures ACL issues on **the queried node**. If TLS handshake fails before AUTH/ACL, check TLS logs/networking rather than expecting `ACL LOG` to record it.
 
-### 17.3. Đừng suy từ PING
+### 17.3. Do not infer from PING
 
-Một kết quả:
+A response to:
 
 ```redis
 PING
 ```
 
-trả `PONG` chỉ nói connection/responding state ở thời điểm đó. Nó **không chứng minh**:
+returning `PONG` only indicates connection/responsiveness at that instant. It **does not prove**:
 
-- User monitor có quyền `REPLICAOF` khi failover.
-- Sentinels đã nhìn thấy nhau hoặc đạt quorum.
-- Java discovery user gọi được `SENTINEL get-master-addr-by-name`.
-- Primary mới có certificate hợp lệ sau promote.
-- Replica replication auth đang hoạt động.
+- The monitor user has `REPLICAOF` rights during failover.
+- Sentinels discovered one another or hold quorum.
+- Java's discovery user can call `SENTINEL get-master-addr-by-name`.
+- The new primary has a valid certificate after promotion.
+- Replica replication auth works.
 
-Nên thiết kế **bộ kiểm thử theo từng luồng** thay vì một test `PING` duy nhất.
+Design **per-flow test suites** instead of one single `PING` test.
 
-## 18. Xoay vòng mật khẩu ACL không làm gián đoạn cả mesh
+## 18. Rotating ACL Passwords Without Disrupting the Mesh
 
-Credential rotation phải xét rằng Sentinel có thể duy trì connection lâu dài, tự reconnect, và nhiều node có thể được promote. Xoay secret không nên bằng cách đổi một file rồi restart mọi node cùng lúc.
+Credential rotation must account for Sentinel holding long-lived connections, auto-reconnecting, and multiple nodes being promotable. Rotation must never mean editing one file and restarting all nodes at once.
 
-### 18.1. Nguyên tắc “add — migrate — remove”
+### 18.1. The "add — migrate — remove" principle
 
-Một kế hoạch an toàn:
+A safe plan:
 
-1. **Chuẩn bị** secret mới, thời gian hiệu lực, quyền và kế hoạch phục hồi; không ghi secret trong Git.
-2. **Cấp thêm** credential mới trên mọi node đích (Redis data nodes hoặc Sentinel endpoints), giữ credential cũ trong giai đoạn chuyển.
-3. **Chuyển client khởi tạo kết nối** sang credential mới: tất cả Sentinel khi đổi user monitor/mesh; tất cả Java instances khi đổi discovery/data user; replicas khi đổi replication auth.
-4. Theo dõi reconnect, ACL errors, HELLO discovery và failover health.
-5. Sau khi xác nhận không còn connection cần credential cũ, **thu hồi** user/password cũ và kiểm tra lại.
+1. **Prepare** new secrets, validity windows, permissions, and rollback plan; never store secrets in Git.
+2. **Add** the new credential on all target nodes (Redis data nodes or Sentinel endpoints), keeping the old credential during transition.
+3. **Switch connecting clients** to the new credential: all Sentinels when changing monitor/mesh users; all Java instances when changing discovery/data users; replicas when changing replication auth.
+4. Monitor reconnects, ACL errors, HELLO discovery, and failover health.
+5. Once no connection uses the old credential, **revoke** the old user/password and re-verify.
 
-Đối với Redis ACL có nhiều password trên cùng user, chính sách có thể sử dụng giai đoạn hai password cho cùng user để tránh chuyển đổi đột ngột; thực hiện theo hướng dẫn ACL thực tế và hạn chế thời gian overlap. Cách khác là **versioned users** với username mới, rồi chuyển từng client. Không được để credential cũ sống vô thời hạn sau rotation.
+With Redis ACLs supporting multiple passwords per user, policies can use a temporary dual-password phase to avoid abrupt cutovers; follow actual ACL docs and limit overlap duration. An alternative is **versioned users** with a new username, migrating clients incrementally. Never leave old credentials active indefinitely after rotation.
 
-### 18.2. Rotation Sentinel → Redis
+### 18.2. Sentinel → Redis rotation
 
-Đối tượng cần đồng bộ:
+Targets to synchronize:
 
-- User monitor mới trên **mọi data node**.
-- `sentinel auth-user mymaster ...`/`auth-pass` trên **tất cả Sentinel**.
-- Connections Sentinel đến primary và replicas, cả command và Pub/Sub.
-- Các node có thể trở thành primary sau failover.
+- New monitor user on **every data node**.
+- `sentinel auth-user mymaster ...`/`auth-pass` on **every Sentinel**.
+- Sentinel connections to primary and replicas, both commands and Pub/Sub.
+- All nodes eligible to become primary after failover.
 
-Nếu đổi tài khoản trên primary trước nhưng quên replica, Sentinel có thể giám sát primary bình thường mà không có quyền quản lý replica sau promote. **Phải kiểm thử failover theo tình huống role swap**, không chỉ test trạng thái ổn định.
+If you update the primary first and forget a replica, Sentinel can monitor the primary fine yet lose permission to manage the replica after promotion. **Test failover across role-swap cases**, not just steady state.
 
-### 18.3. Rotation inter-Sentinel
+### 18.3. Inter-Sentinel rotation
 
-Trước khi bỏ user/secret mesh cũ:
+Before removing the old mesh user/secret:
 
-- Đảm bảo mọi Sentinel đã nhận cấu hình `sentinel sentinel-user`/`sentinel-pass` mới.
-- Có thể thử auth từ từng Sentinel tới các peers theo kế hoạch.
-- Kiểm tra danh sách peer bằng `SENTINEL sentinels mymaster` và `SENTINEL ckquorum mymaster`.
-- Duy trì đủ số Sentinels trong từng giai đoạn.
+- Ensure every Sentinel received the new `sentinel sentinel-user`/`sentinel-pass` config.
+- Verify auth from each Sentinel to peers per plan.
+- Inspect peers via `SENTINEL sentinels mymaster` and `SENTINEL ckquorum mymaster`.
+- Maintain enough live Sentinels throughout each phase.
 
-Không cho ứng dụng dùng credential mesh admin như một giải pháp tạm, vì rủi ro đặc quyền sẽ lan sang toàn bộ application layer.
+Never hand out mesh admin credentials to apps as a temporary workaround, because elevated privilege risk would spread across the application tier.
 
-### 18.4. Rotation ứng dụng
+### 18.4. Application rotation
 
-Với user `sentinel-discovery` và `app-redis`:
+For `sentinel-discovery` and `app-redis`:
 
-- Hai secret có thể được xoay **độc lập**.
-- Thư viện Java phải reload credentials hoặc restart connection pool theo chính sách đã thiết kế.
-- Kết nối cũ có thể còn giữ auth state; chỉ kiểm tra trên các connection đã mở là chưa đủ.
-- Test reconnect sau failover để chắc rằng **connection mới** dùng secret mới.
+- Both secrets can be rotated **independently**.
+- Java libraries must reload credentials or cycle connection pools per design.
+- Existing connections may retain prior auth state; testing only already-open connections is insufficient.
+- Test post-failover reconnects to confirm **new connections** use the new secret.
 
-Một production rollout nên có canary, alert, thời điểm kết thúc overlap và người phụ trách rollback.
+A production rollout needs canaries, alerts, an overlap cutoff time, and a designated rollback owner.
 
-## 19. Quay vòng certificate và CA trust
+## 19. Certificate and CA Trust Rotation
 
-TLS certificates có hạn sử dụng. Nếu một Redis replica được promote mà certificate của nó đã hết hạn, client Java có hostname verification đúng sẽ từ chối kết nối — điều nên xảy ra về mặt bảo mật nhưng có thể trở thành outage.
+TLS certificates expire. If a promoted Redis replica carries an expired certificate, Java clients enforcing hostname verification will reject connections—the right security behavior, yet an outage operationally.
 
-### 19.1. Kế hoạch chứng chỉ
+### 19.1. Certificate rotation plan
 
-| Giai đoạn | Công việc |
+| Phase | Tasks |
 | --- | --- |
-| Chuẩn bị | Theo dõi expiry; cấp cert mới có SAN đúng DNS/IP và EKU phù hợp |
-| Overlap CA | Khi đổi CA, chuẩn bị trust bundle cho cả CA cũ và mới theo policy |
-| Deploy | Đưa cert/key mới vào các node; reload/restart có kiểm soát theo khả năng phiên bản |
-| Verify | Thử TLS đến tất cả Sentinel/data nodes với hostname mà client thực sự dùng |
-| Failover test | Promote replica test để xác minh cert của primary mới |
-| Thu hồi | Loại CA/cert cũ khi không còn peer phụ thuộc, có kế hoạch rollback |
+| Prepare | Monitor expiry; issue new certs with accurate DNS/IP SANs and EKU |
+| CA overlap | When rotating CAs, deploy trust bundles containing both old and new CAs per policy |
+| Deploy | Place new cert/key onto nodes; reload/restart under control per version support |
+| Verify | Test TLS to all Sentinel/data nodes using hostnames clients actually use |
+| Failover test | Promote a test replica to confirm the new primary's certificate |
+| Revoke | Remove old CA/cert once no peer depends on it, keeping a rollback plan |
 
-### 19.2. Một số chi tiết vận hành
+### 19.2. Operational details
 
-- Cert phải có SAN tương ứng với **địa chỉ được announce**, không chỉ tên host của máy ở thời điểm cấp chứng chỉ.
-- Java truststore phải chứa CA thích hợp và client keystore chứa cert/key nếu mTLS.
-- Kiểm tra đồng hồ/NTP vì certificate `notBefore`/`notAfter` dựa vào thời gian.
-- Hạn chế permission file private key; không mount key world-readable.
-- Khi phát hành bằng Kubernetes/secret volume, phải chắc Redis/JVM **nạp lại** dữ liệu chứng chỉ đúng theo hành vi hỗ trợ; đổi file trên disk không luôn làm connection đang sống tự thay certificate.
-- Đừng “fix” lỗi bằng trust-all, disable hostname validation hoặc tăng mức quyền ACL.
+- Certs must carry SANs matching **announced addresses**, not merely the host name at issuance time.
+- Java truststores need the proper CA and client keystores need cert/key for mTLS.
+- Monitor system clocks/NTP since `notBefore`/`notAfter` depend on time.
+- Restrict private key file permissions; never mount keys world-readable.
+- When deploying via Kubernetes/secret volumes, verify Redis/JVMs **reload** certificate data per supported behavior; updating a file on disk does not always update active connections automatically.
+- Never "fix" errors using trust-all, disabling hostname validation, or widening ACL permissions.
 
-### 19.3. TLS và hiệu năng
+### 19.3. TLS and performance
 
-TLS thêm chi phí handshake, encrypt/decrypt và certificate validation; nó có thể tác động latency/CPU. Tuy vậy, trong hệ thống yêu cầu bảo mật, giải pháp là **sizing và connection reuse**, không gỡ TLS. Đặc biệt, việc tạo kết nối Sentinel mới cho mỗi request Java vừa tăng TLS handshakes vừa tạo tải discovery không cần thiết.
+TLS adds handshake, encryption/decryption, and certificate validation overhead affecting latency/CPU. Still, in systems requiring security, the solution is **proper sizing and connection reuse**, never removing TLS. In particular, opening a fresh Sentinel connection on every Java request wastes TLS handshakes and creates unnecessary discovery load.
 
-## 20. Bộ kiểm thử bảo mật Sentinel ở môi trường cô lập
+## 20. Sentinel Security Test Suite in an Isolated Environment
 
-Các bài kiểm thử bên dưới chỉ dùng hệ thống test có ba Sentinel S1/S2/S3, một Redis primary P và hai replicas R1/R2, đã được cấp ACL/TLS tương ứng. Không thử failover cưỡng bức, thay ACL hoặc chặn network trên production nếu chưa có change plan.
+The tests below assume a test setup with three Sentinels S1/S2/S3, one Redis primary P, and two replicas R1/R2 configured with matching ACL/TLS. Never test forced failovers, ACL edits, or network blocks in production without an approved change plan.
 
-### 20.1. Test A — Discovery hợp lệ
+### 20.1. Test A — Valid discovery
 
-**Điều kiện:** user `sentinel-discovery` chỉ có quyền đọc topology.
+**Condition:** `sentinel-discovery` has topology-read permissions only.
 
-Từ Java hoặc redis-cli qua TLS:
+From Java or `redis-cli` over TLS:
 
 ```redis
 SENTINEL get-master-addr-by-name mymaster
 ```
 
-**Mong đợi:** trả host/port primary; TLS/ACL đều thành công; hostname trả về kết nối được với certificate Redis phù hợp.
+**Expected:** returns primary host/port; TLS/ACL both succeed; returned hostname connects using matching Redis certificate.
 
-### 20.2. Test B — Discovery không được điều phối failover
+### 20.2. Test B — Discovery cannot orchestrate failover
 
-Với user discovery bị giới hạn, thử **trong Redis test**:
+Using the restricted discovery user **in test Redis**:
 
 ```redis
 SENTINEL failover mymaster
 ```
 
-**Mong đợi:** `NOPERM` và không có thay đổi topology. Trước khi chạy phải xác nhận ACL đã chặn quyền; nếu không chắc, **không thử lệnh** vì nó có thể trigger failover thật.
+**Expected:** `NOPERM` and zero topology change. Confirm the ACL denies the command before running; if unsure, **do not run it** because it could trigger a real failover.
 
-### 20.3. Test C — Sai Redis monitor credential
+### 20.3. Test C — Wrong Redis monitor credential
 
-Trong Redis test cô lập, mô phỏng một Sentinel không còn credential hợp lệ để kết nối P:
+In isolated test Redis, simulate one Sentinel losing valid credentials to connect to P:
 
 ```text
 S1 -> P: AUTH user/password incorrect
 S1 -> P: unable to monitor
 ```
 
-**Mong đợi:** log xác thực thất bại và trạng thái monitor suy giảm. Không coi việc S1 còn `PING` được trên port 26379 là bằng chứng Sentinel điều phối failover được.
+**Expected:** auth failure logs and degraded monitor status. Never treat S1 answering `PING` on port 26379 as proof Sentinel can coordinate failover.
 
-Khôi phục credential theo quy trình, kiểm tra lại P/R1/R2 và các peers.
+Restore credentials per procedure and verify P/R1/R2 and peers.
 
-### 20.4. Test D — Thiếu channel __sentinel__:hello
+### 20.4. Test D — Missing __sentinel__:hello channel
 
-Đặt user monitor thiếu quyền Pub/Sub cho channel hello **trong môi trường test**.
+Remove Pub/Sub permissions for the hello channel on the monitor user **in a test environment**.
 
-**Mong đợi:** có lỗi ACL cho publish/subscribe, Sentinel discovery không đầy đủ hoặc peers/topology không cập nhật. Sau khi khôi phục quyền chính xác `&__sentinel__:hello`, theo dõi thông báo hello và peer discovery trở lại.
+**Expected:** ACL error for publish/subscribe, incomplete Sentinel discovery, or peers/topology failing to update. After restoring `&__sentinel__:hello`, observe hello messages and peer discovery recover.
 
-Không công bố hoặc thử payload HELLO giả: mục tiêu là kiểm tra permission, không khai thác kênh nội bộ.
+Do not publish or test forged HELLO payloads: the goal is checking permissions, not exploiting internal channels.
 
-### 20.5. Test E — Không cho application publish hello
+### 20.5. Test E — Prevent applications from publishing hello
 
-Tạo user `app-redis` chỉ có quyền GET/SET trên namespace test, không có quyền channel hello.
+Create user `app-redis` with GET/SET only on a test namespace, without hello channel access.
 
-**Mong đợi:** các thao tác dữ liệu được phép; nỗ lực publish tới `__sentinel__:hello` bị **NOPERM**. Không cần gửi payload đặc biệt; có thể kiểm tra ACL theo cách an toàn và đối chiếu với kết quả từ Redis test.
+**Expected:** permitted data commands work; attempts to publish to `__sentinel__:hello` return **NOPERM**. No special payload needed; test ACL safely and verify results on test Redis.
 
-### 20.6. Test F — TLS thiếu certificate client
+### 20.6. Test F — TLS missing client certificate
 
-Nếu Redis/Sentinel yêu cầu mTLS:
+When Redis/Sentinel requires mTLS:
 
-1. Kết nối TLS với CA tin cậy, **không gửi client cert** từ một test client.
-2. Kết nối lại với client cert/key hợp lệ.
+1. Open TLS with trusted CA, **omitting the client cert** from a test client.
+2. Reconnect with a valid client cert/key.
 
-**Mong đợi:** lần đầu bị từ chối tại TLS handshake; lần sau vượt TLS và tiếp tục được kiểm tra ACL. Đây là hai lớp xác thực khác nhau.
+**Expected:** first attempt rejected at TLS handshake; second passes TLS and proceeds to ACL checks. These are two distinct authentication layers.
 
 ### 20.7. Test G — Hostname mismatch
 
-Tạo tình huống kiểm thử certificate có SAN `DNS:redis-primary.internal` nhưng client dùng `10.20.0.10` mà certificate **không có IP SAN**.
+Test a certificate carrying SAN `DNS:redis-primary.internal` while a client connects via `10.20.0.10` and the cert **lacks an IP SAN**.
 
-**Mong đợi:** client có hostname verification đầy đủ từ chối connection; kết nối bằng hostname hợp lệ hoạt động. Cần sửa announce/DNS/cert thay vì tắt validation.
+**Expected:** a client with full hostname verification rejects the connection; connecting via the valid hostname works. Fix announce/DNS/certs instead of disabling verification.
 
-### 20.8. Test H — Failover và role mới
+### 20.8. Test H — Failover and new role
 
-Trong test có quyền, dùng quy trình failover đã được quản lý để promote R1.
+In an authorized test, run the managed failover procedure to promote R1.
 
-Kiểm chứng:
+Verify:
 
-- S1/S2/S3 vẫn đạt quorum và liên lạc được sau auth/TLS.
-- Java discovery nhận địa chỉ primary mới R1.
-- Java kết nối R1 qua TLS và `app-redis` credential.
-- Các replica còn lại nối tới R1 với `masteruser`/`masterauth` và `tls-replication yes`.
-- Sentinel vẫn có quyền giám sát/điều phối với mọi node sau đổi vai trò.
+- S1/S2/S3 keep quorum and communicate over auth/TLS.
+- Java discovery receives the new primary address R1.
+- Java connects to R1 over TLS using `app-redis` credentials.
+- Remaining replicas connect to R1 using `masteruser`/`masterauth` and `tls-replication yes`.
+- Sentinels retain monitoring/orchestration rights across all nodes after role swap.
 
-Nếu test chỉ chạy tới bước “Sentinel báo R1 là primary” mà không thử đường Java và replication, chưa đủ để kết luận truy cập sau failover an toàn.
+Stopping tests at "Sentinel reports R1 as primary" without testing Java and replication paths leaves post-failover access unverified.
 
-### 20.9. Test I — Rotate secret theo pha
+### 20.9. Test I — Phased secret rotation
 
-Trong test, tạo user/secret mới, cấp trên mọi endpoint, chuyển clients, xác minh reconnect, rồi thu hồi secret cũ. **Mong đợi:** không mất discovery và quorum quá thời gian cho phép; secret cũ không còn dùng được sau khi kết thúc overlap.
+In test, create a new user/secret, deploy across all endpoints, switch clients, verify reconnects, then revoke the old secret. **Expected:** discovery and quorum remain uninterrupted within thresholds; old secret fails after overlap ends.
 
-### 20.10. Test J — Mất Sentinel nhưng còn quorum
+### 20.10. Test J — Sentinel loss with remaining quorum
 
-Chủ động dừng S3 trong test. Với S1/S2 vẫn kết nối nhau và đáp ứng yêu cầu quorum/majority, client có thể khám phá primary qua các Sentinel còn lại. Nếu S1/S2 không thể kết nối do TLS/credential, bài kiểm thử phải **thất bại**, không được xem S3 chết là nguyên nhân duy nhất.
+Stop S3 in test. With S1/S2 still connected and meeting quorum/majority, clients discover the primary through remaining Sentinels. If S1/S2 cannot connect due to TLS/credentials, the test must **fail** rather than blaming S3's shutdown alone.
 
-### 20.11. Ma trận kết quả kiểm thử
+### 20.11. Test result matrix
 
-| Case | ACL | TLS | Discovery | Failover | Kết quả mong đợi |
+| Case | ACL | TLS | Discovery | Failover | Expected result |
 | --- | --- | --- | --- | --- | --- |
-| A: discovery đúng | Pass | Pass | Pass | Không kích hoạt | Lấy đúng primary |
-| B: user hạn chế | Deny quyền failover | Pass | Pass | Không được phép | NOPERM |
-| C: monitor secret sai | Fail | TLS có thể pass | Suy giảm | Không đáng tin | Alert auth |
-| D: hello channel bị chặn | Fail channel | Pass | Suy giảm | Có rủi ro | Alert ACL |
-| E: app publish hello | Deny | Pass | Không ảnh hưởng | Không ảnh hưởng | NOPERM |
-| F: thiếu client cert | Chưa tới ACL | Fail | Fail | — | Handshake reject |
-| G: SAN sai | Chưa tới ACL | Fail identity | Fail | — | Hostname reject |
-| H: failover R1 | Pass | Pass | Pass | Pass | Java vào R1 an toàn |
-| I: rotation | Pass sau migrate | Pass | Pass | Không mất quorum | Thu hồi secret cũ |
-| J: mất S3 | Pass | Pass | Pass | Theo quorum/majority | S1/S2 tiếp tục |
+| A: valid discovery | Pass | Pass | Pass | Not triggered | Returns right primary |
+| B: restricted user | Denies failover | Pass | Pass | Disallowed | NOPERM |
+| C: wrong monitor secret | Fail | TLS may pass | Degraded | Unreliable | Auth alert |
+| D: hello channel blocked | Channel fail | Pass | Degraded | At risk | ACL alert |
+| E: app publishes hello | Deny | Pass | Unaffected | Unaffected | NOPERM |
+| F: missing client cert | Reaches before ACL | Fail | Fail | — | Handshake reject |
+| G: wrong SAN | Reaches before ACL | Identity fail | Fail | — | Hostname reject |
+| H: failover to R1 | Pass | Pass | Pass | Pass | Java reaches R1 safely |
+| I: rotation | Pass after migrate | Pass | Pass | Keeps quorum | Old secret revoked |
+| J: lose S3 | Pass | Pass | Pass | Keeps quorum/majority | S1/S2 continue |
 
-Trong bảng, các trạng thái là **kỳ vọng kiểm thử**; không phải log thực tế đã đo.
+Statuses in the table are **expected test outcomes**, not measured live logs.
 
-## 21. Checklist khai báo ACL theo từng node
+## 21. Per-Node ACL Checklist
 
-Đây là bảng dùng khi review deployment nhiều instance:
+Use this matrix when reviewing multi-instance deployments:
 
 | Node | Redis monitor user | Redis replica user | App data user | Sentinel mesh user | Sentinel discovery user |
 | --- | --- | --- | --- | --- | --- |
-| Redis P | **Có** | **Có** (cho replica nối vào) | **Có** | Không | Không |
-| Redis R1 | **Có** | **Có** (nếu được promote) | **Có** | Không | Không |
-| Redis R2 | **Có** | **Có** (nếu được promote) | **Có** | Không | Không |
-| Sentinel S1 | Không | Không | Không | **Có** | **Có** |
-| Sentinel S2 | Không | Không | Không | **Có** | **Có** |
-| Sentinel S3 | Không | Không | Không | **Có** | **Có** |
+| Redis P | **Yes** | **Yes** (for replicas connecting in) | **Yes** | No | No |
+| Redis R1 | **Yes** | **Yes** (if promoted) | **Yes** | No | No |
+| Redis R2 | **Yes** | **Yes** (if promoted) | **Yes** | No | No |
+| Sentinel S1 | No | No | No | **Yes** | **Yes** |
+| Sentinel S2 | No | No | No | **Yes** | **Yes** |
+| Sentinel S3 | No | No | No | **Yes** | **Yes** |
 
-Mục tiêu là tránh kiểu cấu hình “thử trên primary, quên replica” hoặc “thêm user discovery trên Redis data node, tưởng Sentinel cũng có user đó”.
+Goal is preventing "configured on primary, forgot replica" or "created discovery user on Redis data node, thought Sentinel has it too."
 
-### 21.1. Kiểm tra máy chủ trước khi rollout
+### 21.1. Inspect servers before rollout
 
-Trên Redis data nodes:
+On Redis data nodes:
 
 ```redis
 ACL GETUSER redis-sentinel-monitor
@@ -1076,7 +1076,7 @@ ACL GETUSER app-redis
 INFO replication
 ```
 
-Trên Sentinel endpoints:
+On Sentinel endpoints:
 
 ```redis
 ACL GETUSER sentinel-mesh-admin
@@ -1085,187 +1085,187 @@ SENTINEL master mymaster
 SENTINEL ckquorum mymaster
 ```
 
-Các lệnh trên cần được chạy bằng **tài khoản quản trị riêng**, với logs đã ẩn dữ liệu nhạy cảm. Kết quả có `NOPERM` với account application chỉ đọc là đúng kỳ vọng.
+Run these via a **dedicated admin account**, keeping sensitive details out of logs. Receiving `NOPERM` on read-only app accounts is expected.
 
 ### 21.2. ACL persistence
 
-Nếu ACL được quản lý bằng một **ACL file**, sau khi chỉnh user qua runtime `ACL SETUSER` cần dùng quy trình lưu/đồng bộ phù hợp, chẳng hạn `ACL SAVE` khi đã cấu hình `aclfile`. `CONFIG REWRITE` không thay thế `ACL SAVE` cho ACL file độc lập.
+If ACLs are managed via an **ACL file**, after editing users via runtime `ACL SETUSER`, run the matching save/sync step, such as `ACL SAVE` when `aclfile` is configured. `CONFIG REWRITE` does not replace `ACL SAVE` for standalone ACL files.
 
-Không mặc định mọi user được tạo bằng lệnh runtime tự tồn tại sau reboot. Sentinel rewrite configuration state và ACL persistence là **hai cơ chế quản lý cần được kiểm tra riêng**.
+Never assume users created via runtime commands automatically survive reboot. Sentinel config-state rewriting and ACL persistence are **two separate mechanisms to verify individually**.
 
-## 22. Bài tập vận dụng
+## 22. Practice Exercises
 
-### Bài 1 — Phân biệt hai auth-pass
+### Exercise 1 — Distinguish two auth-pass settings
 
-`sentinel auth-pass mymaster SECRET_A` và `sentinel sentinel-pass SECRET_B` dùng để đăng nhập vào đâu?
+Where do `sentinel auth-pass mymaster SECRET_A` and `sentinel sentinel-pass SECRET_B` authenticate?
 
-**Đáp án:** `SECRET_A` cho Sentinel đăng nhập Redis primary/replicas của `mymaster`; `SECRET_B` cho Sentinel đăng nhập **các Sentinel khác** trong ACL mesh mode.
+**Answer:** `SECRET_A` lets Sentinel authenticate to Redis primaries/replicas of `mymaster`; `SECRET_B` lets Sentinel authenticate to **peer Sentinels** in ACL mesh mode.
 
-### Bài 2 — User discovery
+### Exercise 2 — Discovery user
 
-Ứng dụng chỉ cần tìm primary, có nên dùng `sentinel-mesh-admin` với `+@all` không?
+An app only needs to look up the primary; should it use `sentinel-mesh-admin` with `+@all`?
 
-**Đáp án:** Không. Cấp user discovery giới hạn lệnh `SENTINEL get-master-addr-by-name` và các lệnh client thực sự cần.
+**Answer:** No. Grant a discovery user scoped to `SENTINEL get-master-addr-by-name` and commands the client genuinely needs.
 
-### Bài 3 — Replica auth
+### Exercise 3 — Replica auth
 
-Replica R không thể kết nối primary do `WRONGPASS`. Sửa `sentinel auth-pass` trên Sentinel có giải quyết trực tiếp không?
+Replica R fails to connect to primary with `WRONGPASS`. Does fixing `sentinel auth-pass` on Sentinel fix it directly?
 
-**Đáp án:** Không. Cần kiểm tra `masteruser`/`masterauth` trên replica và ACL user tương ứng ở primary.
+**Answer:** No. Inspect `masteruser`/`masterauth` on the replica and the matching ACL user on the primary.
 
-### Bài 4 — Mật khẩu Redis đúng nhưng Java không tìm được master
+### Exercise 4 — Redis password works yet Java cannot find master
 
-Application có `app-redis` credential hợp lệ nhưng không kết nối được Sentinel vì `NOAUTH`. Lỗi ở đâu?
+App has valid `app-redis` credentials yet fails connecting to Sentinel with `NOAUTH`. Where is the fault?
 
-**Đáp án:** Đường Java → Sentinel thiếu Sentinel discovery credential hoặc chưa xác thực. Data credential không tự cấp quyền cho Sentinel port.
+**Answer:** The Java → Sentinel path lacks Sentinel discovery credentials or failed to authenticate. Data credentials do not automatically authorize on the Sentinel port.
 
-### Bài 5 — mTLS
+### Exercise 5 — mTLS
 
-Redis bật `tls-auth-clients yes`, Java có password đúng nhưng không có certificate client. Có thể `AUTH` trước để vượt không?
+Redis enables `tls-auth-clients yes`; Java has the right password yet lacks a client certificate. Can it send `AUTH` first to bypass it?
 
-**Đáp án:** Không. TLS handshake phải thành công trước khi Redis xử lý lệnh AUTH/ACL.
+**Answer:** No. The TLS handshake must succeed before Redis processes AUTH/ACL commands.
 
-### Bài 6 — TLS outbound của Sentinel
+### Exercise 6 — Sentinel outbound TLS
 
-Sentinel có `tls-port 26379` nhưng không bật `tls-replication yes`. Có thể kết luận Sentinel đã dùng TLS cho Redis/peers chưa?
+Sentinel configures `tls-port 26379` without `tls-replication yes`. Can you conclude Sentinel already uses TLS to Redis and peers?
 
-**Đáp án:** Không. Redis docs yêu cầu xét `tls-replication` cho các outbound links Sentinel.
+**Answer:** No. Redis docs require configuring `tls-replication` for Sentinel's outbound links.
 
-### Bài 7 — Failover và SAN
+### Exercise 7 — Failover and SAN
 
-Certificate R1 có SAN chỉ cho `redis-replica-1.internal` nhưng Sentinel trả IP `10.20.0.11` khi R1 được promote. Java kiểm tra hostname sẽ ra sao?
+R1's certificate has SAN only for `redis-replica-1.internal`, yet Sentinel returns IP `10.20.0.11` when R1 is promoted. How will hostname-verifying Java behave?
 
-**Đáp án:** Có thể từ chối TLS vì certificate không có IP SAN tương ứng; sửa certificate/announce-hostnames/DNS.
+**Answer:** Likely reject TLS because the certificate lacks that IP SAN; fix certificates/`announce-hostnames`/DNS.
 
-### Bài 8 — ACL hello channel
+### Exercise 8 — Hello channel ACL
 
-Vì sao chỉ tài khoản Sentinel monitor được publish `__sentinel__:hello`?
+Why must only the Sentinel monitor account be allowed to publish to `__sentinel__:hello`?
 
-**Đáp án:** Sentinel sử dụng thông tin HELLO để khám phá topology, không có xác thực độc lập cho nội dung. Quyền publish rộng có thể cho phép giả mạo thông tin discovery.
+**Answer:** Sentinel reads HELLO payloads to discover topology without independent payload authentication. Broad publish rights allow spoofing discovery info.
 
-### Bài 9 — Nơi tạo ACL
+### Exercise 9 — Where ACLs live
 
-Tạo `sentinel-discovery` trên primary P có tự tạo user trên S1/S2/S3 không?
+Does creating `sentinel-discovery` on primary P automatically create that user on S1/S2/S3?
 
-**Đáp án:** Không. Redis data nodes và Sentinel endpoints có ACL riêng.
+**Answer:** No. Redis data nodes and Sentinel endpoints maintain separate ACLs.
 
-### Bài 10 — Hai bộ credential Jedis
+### Exercise 10 — Two Jedis credential sets
 
-Trong `RedisSentinelClient`, `clientConfig` và `sentinelClientConfig` dùng cho những endpoint nào?
+In `RedisSentinelClient`, which endpoints use `clientConfig` and `sentinelClientConfig`?
 
-**Đáp án:** `clientConfig` cho Redis data nodes; `sentinelClientConfig` cho Sentinels.
+**Answer:** `clientConfig` is for Redis data nodes; `sentinelClientConfig` is for Sentinels.
 
-### Bài 11 — Password-only Sentinel
+### Exercise 11 — Password-only Sentinel
 
-Vì sao các Sentinel dùng `requirepass` kiểu legacy thường phải có cùng password?
+Why must Sentinels using legacy `requirepass` usually share the same password?
 
-**Đáp án:** Mật khẩu `requirepass` dùng cho incoming client và cũng được Sentinel dùng để xác thực tới peer Sentinels.
+**Answer:** `requirepass` protects incoming clients and is also used by Sentinel to authenticate to peer Sentinels.
 
-### Bài 12 — ACL migration
+### Exercise 12 — ACL migration
 
-Có nên `ACL SETUSER default off` trước khi các Sentinel peer đã chuyển sang user mesh mới không?
+Should you run `ACL SETUSER default off` before peer Sentinels have switched to the new mesh user?
 
-**Đáp án:** Không. Có thể làm mesh mất liên lạc; cần tạo/test user mới, chuyển kết nối, xác minh quorum rồi mới vô hiệu mode cũ.
+**Answer:** No. It can sever the mesh; create/test new users, switch connections, verify quorum, and only then disable legacy mode.
 
-### Bài 13 — TLS và mạng
+### Exercise 13 — TLS and networking
 
-Sentinel listener có `port 26379` và `tls-port 26380`. Có chắc mọi kết nối đã TLS không?
+A Sentinel listener configures both `port 26379` and `tls-port 26380`. Are all connections guaranteed TLS?
 
-**Đáp án:** Không. `port 26379` vẫn tiếp nhận TCP plaintext; nếu yêu cầu TLS-only thì cần `port 0` và network policy phù hợp.
+**Answer:** No. `port 26379` still accepts plaintext TCP; TLS-only deployments need `port 0` and matching network policies.
 
-### Bài 14 — DNS sau failover
+### Exercise 14 — DNS after failover
 
-Vì sao cần kiểm tra tên host trả về bởi `SENTINEL get-master-addr-by-name`, không chỉ hostname đầu vào của ứng dụng?
+Why must you inspect the host returned by `SENTINEL get-master-addr-by-name`, not just the initial app hostname?
 
-**Đáp án:** Client sẽ kết nối **primary được Sentinel trả về**; hostname/IP đó phải resolve được và khớp certificate mới sau failover.
+**Answer:** Clients connect to the **primary returned by Sentinel**; that hostname/IP must resolve and match the new primary's certificate after failover.
 
-### Bài 15 — ACL LOG
+### Exercise 15 — ACL LOG
 
-Java đã auth vào Sentinel nhưng `SENTINEL replicas mymaster` trả `NOPERM`. Nên kiểm tra nguồn nào?
+Java authenticated to Sentinel, yet `SENTINEL replicas mymaster` returns `NOPERM`. Where should you check?
 
-**Đáp án:** ACL trên Sentinel và `ACL LOG`/`ACL GETUSER` của user discovery. Không chỉnh ACL trên Redis primary để chữa quyền này.
+**Answer:** ACLs on Sentinel and `ACL LOG`/`ACL GETUSER` for the discovery user. Do not edit Redis primary ACLs to fix this.
 
-### Bài 16 — Tính sẵn sàng
+### Exercise 16 — Availability
 
-S1/S2/S3 đều có certificate/ACL tốt nhưng Redis data nodes chỉ cho Sentinel monitor trên P, không cho trên R. Khi failover có thể xảy ra gì?
+S1/S2/S3 all have proper certs/ACLs, yet Redis data nodes grant the Sentinel monitor user only on P, not on R. What can happen on failover?
 
-**Đáp án:** Sentinel có thể không giám sát/quản lý replica đầy đủ hoặc không điều phối được khi R lên primary; cần cấu hình user monitor trên mọi node có thể đổi vai trò.
+**Answer:** Sentinel may fail to monitor/manage the replica fully or fail to coordinate once R becomes primary; provision the monitor user on every node eligible for role changes.
 
-### Bài 17 — Rotation
+### Exercise 17 — Rotation
 
-Khi thay secret của Sentinel discovery, có bắt buộc thay mật khẩu Redis replication không?
+When rotating the Sentinel discovery secret, must you also change the Redis replication password?
 
-**Đáp án:** Không. Đây là các danh tính/luồng riêng, nên rotation có thể độc lập, miễn client/reconnect được cập nhật đúng.
+**Answer:** No. They are separate identities/flows and can rotate independently, provided clients/reconnects receive updated configs.
 
-### Bài 18 — Source of truth
+### Exercise 18 — Source of truth
 
-Sentinel đã failover thành công, có bảo đảm mọi write trước đó được giữ nguyên không?
+Sentinel failed over cleanly; are all prior writes guaranteed preserved?
 
-**Đáp án:** Không. Replication Redis chủ yếu bất đồng bộ; bảo mật kết nối, quorum Sentinel và failover không đồng nghĩa zero-loss transaction.
+**Answer:** No. Redis replication is primarily asynchronous; transport security, Sentinel quorum, and failover do not equal zero-loss transactions.
 
-## 23. Những ngộ nhận thường gặp
+## 23. Common Misconceptions
 
-| Ngộ nhận | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “Bảo mật port Redis 6379 là đã bảo mật Sentinel” | Sentinel `26379` là một endpoint khác |
-| “Một password dùng cho tất cả kết nối là đơn giản nhất” | Tăng blast radius, khó least privilege và rotation |
-| “`sentinel auth-user` là user client đăng nhập Sentinel” | Đó là user Sentinel dùng để đăng nhập **Redis data nodes** |
-| “`sentinel sentinel-user` là user Redis primary” | Đó là user inter-Sentinel |
-| “Replica dùng password của Sentinel monitor” | Replica dùng `masteruser/masterauth` riêng |
-| “User ACL tạo trên Redis sẽ tự xuất hiện ở Sentinel” | Hai process có ACL độc lập |
-| “Cấp `allchannels` cho app không sao” | Có thể mở quyền tới `__sentinel__:hello` và làm hỏng trust của discovery |
-| “TLS thay thế ACL” | TLS bảo vệ đường truyền/peer, ACL kiểm soát lệnh/key/channel |
-| “Bật `tls-port` là mọi link đã mã hóa” | Cần xét `port 0`, `tls-replication yes` và client TLS |
-| “Có đúng CA là không cần hostname verification” | CA hợp lệ nhưng certificate không đúng endpoint vẫn nguy hiểm |
-| “Sentinel trả IP nào thì TLS phải chấp nhận IP ấy” | Cert phải có SAN phù hợp hoặc announcement cần sửa |
-| “Chỉ cần check PING là biết failover hoạt động” | Cần kiểm tra role, discovery, quorum, permission quản trị và reconnect |
-| “Quay secret bằng cách đổi một node trước, rồi xóa user cũ ngay” | Có thể làm peer/discovery outage |
-| “Đổi file cert thì connection cũ tự dùng cert mới” | Tùy reload/reconnect của Redis/client và phiên bản |
-| “Sentinel quorum làm ghi Redis đồng bộ và không mất” | Sentinel điều phối failover; replication vẫn bất đồng bộ |
+| "Securing Redis port 6379 secures Sentinel." | Sentinel `26379` is a separate endpoint |
+| "One password for every connection is simplest." | Expands blast radius, hinders least privilege and rotation |
+| "`sentinel auth-user` is the client login user for Sentinel." | It is the user Sentinel uses to log into **Redis data nodes** |
+| "`sentinel sentinel-user` is the Redis primary user." | It is the inter-Sentinel user |
+| "Replicas use Sentinel monitor's password." | Replicas use their own `masteruser/masterauth` |
+| "ACL users created on Redis automatically appear on Sentinel." | Separate processes maintain independent ACLs |
+| "Granting `allchannels` to apps is harmless." | Opens `__sentinel__:hello` and breaks discovery trust |
+| "TLS replaces ACLs." | TLS protects transport/peers; ACLs govern commands/keys/channels |
+| "Enabling `tls-port` encrypts every link." | Must verify `port 0`, `tls-replication yes`, and client TLS |
+| "Having the right CA removes the need for hostname verification." | A valid CA cert for the wrong endpoint is still dangerous |
+| "Whatever IP Sentinel returns, TLS must accept it." | Certs need matching SANs or announcements must be fixed |
+| "Checking PING proves failover works." | Must check roles, discovery, quorum, admin perms, and reconnects |
+| "Rotate secrets by editing one node and deleting old user immediately." | Causes peer/discovery outages |
+| "Updating cert files makes existing connections switch certs." | Depends on Redis/client reload/reconnect and version |
+| "Sentinel quorum makes Redis writes synchronous and lossless." | Sentinel coordinates failover; replication stays asynchronous |
 
-## 24. Checklist trước khi triển khai Sentinel bảo mật
+## 24. Pre-Deployment Checklist for Secure Sentinel
 
-- [ ] Liệt kê toàn bộ Redis data nodes, Sentinel instances, ports, DNS names và failure domains.
-- [ ] Xác minh Redis/Sentinel version hỗ trợ ACL/TLS cần dùng.
-- [ ] Có ít nhất ba Sentinel độc lập cho topology HA khi phù hợp.
-- [ ] Tách danh tính Sentinel monitor, Sentinel mesh, application discovery, application data và replica replication.
-- [ ] Tạo `redis-sentinel-monitor` đúng quyền trên mọi primary/replica, kể cả node có thể promote.
-- [ ] Thiết lập `sentinel auth-user/auth-pass` theo **master group** trên tất cả Sentinel.
-- [ ] Chỉ cho Sentinel monitor truy cập `__sentinel__:hello`; audit mọi user khác kể cả `default`.
-- [ ] Định nghĩa và thử inter-Sentinel user `sentinel sentinel-user/pass` trước khi tắt default user.
-- [ ] Có user `sentinel-discovery` quyền chỉ đọc topology, không có quyền FAILOVER/RESET/CONFIG/ACL admin.
-- [ ] Đảm bảo `requirepass` legacy và ACL mode không bị pha trộn tùy tiện trên cùng mesh.
-- [ ] Nếu có replica ACL, `masteruser/masterauth` và user `+psync +replconf +ping` hợp lệ sau failover.
-- [ ] Giới hạn network tới port Redis/Sentinel bằng firewall/NetworkPolicy, không mở public.
-- [ ] Bật TLS cho Redis data nodes, Sentinel listener và các outbound links bằng `tls-replication yes`.
-- [ ] Nếu yêu cầu TLS-only, kiểm tra `port 0` và listener TLS thực sự.
-- [ ] Nếu yêu cầu mTLS, mọi client/peer có cert/key hợp lệ và đúng CA.
-- [ ] Cert/SAN khớp DNS/IP được Sentinel **thực sự announce**, kể cả primary mới.
-- [ ] Kiểm tra `resolve-hostnames`/`announce-hostnames` và khả năng client xử lý hostname.
-- [ ] Kiểm tra NAT/port mapping/announce-ip/announce-port và connect hai chiều giữa peers.
-- [ ] Java có **hai Jedis client configs** riêng cho Sentinel và Redis, có truststore/keystore đúng.
-- [ ] Kiểm thử ứng dụng sau failover, không chỉ kết nối tới primary ban đầu.
-- [ ] Có secret manager và quy trình rotate user/password/certificate theo từng pha, có rollback.
-- [ ] Không đặt password/private key trong Git, command-line logs, metrics hoặc artifact công khai.
-- [ ] File `sentinel.conf` writable cho Sentinel nhưng được bảo vệ khỏi đọc bởi user không có quyền.
-- [ ] ACL persistence qua file/runtime được kiểm tra sau restart và sau failover.
-- [ ] Có giám sát auth errors, ACL denied, TLS handshake failures, certificate expiry và peer count/quorum.
-- [ ] Có kiểm thử negative quyền discovery và quyền truy cập channel hello.
-- [ ] Đã test TLS/ACL giữa S1/S2/S3, từ Sentinel tới P/R và từ app tới primary sau promote.
-- [ ] Hiểu TLS/ACL bảo vệ kết nối **không** bảo đảm mọi write tồn tại qua failover.
+- [ ] Inventory all Redis data nodes, Sentinel instances, ports, DNS names, and failure domains.
+- [ ] Verify Redis/Sentinel versions support required ACL/TLS features.
+- [ ] Deploy at least three independent Sentinels for HA topologies where applicable.
+- [ ] Separate identities for Sentinel monitor, Sentinel mesh, app discovery, app data, and replica replication.
+- [ ] Create `redis-sentinel-monitor` with proper rights on every primary and replica, including promotable nodes.
+- [ ] Configure `sentinel auth-user/auth-pass` per **master group** on all Sentinels.
+- [ ] Restrict `__sentinel__:hello` solely to Sentinel monitor; audit every other user including `default`.
+- [ ] Define and test inter-Sentinel `sentinel sentinel-user/pass` before disabling default user.
+- [ ] Provision `sentinel-discovery` with read-only topology rights, denying FAILOVER/RESET/CONFIG/ACL admin.
+- [ ] Ensure legacy `requirepass` and ACL mode are never mixed carelessly on the same mesh.
+- [ ] If using replica ACLs, verify `masteruser/masterauth` and `+psync +replconf +ping` remain valid post-failover.
+- [ ] Restrict network access to Redis/Sentinel ports with firewalls/NetworkPolicies; never expose publicly.
+- [ ] Enable TLS on Redis data nodes, Sentinel listeners, and outbound links via `tls-replication yes`.
+- [ ] For TLS-only, verify `port 0` and active TLS listeners.
+- [ ] For mTLS, ensure every client/peer holds valid cert/key and trusted CA.
+- [ ] Certs/SANs match DNS/IPs **actually announced** by Sentinel, including the new primary.
+- [ ] Verify `resolve-hostnames`/`announce-hostnames` and client hostname support.
+- [ ] Verify NAT/port mappings/`announce-ip`/`announce-port` and bidirectional peer connectivity.
+- [ ] Java configures **two separate Jedis client configs** for Sentinel and Redis, with valid truststore/keystore.
+- [ ] Test the application after failover, not just against the initial primary.
+- [ ] Use a secret manager and phased user/password/cert rotation with rollback plans.
+- [ ] Never place passwords/private keys in Git, command-line logs, metrics, or public artifacts.
+- [ ] `sentinel.conf` is writable by Sentinel yet protected from unauthorized reads.
+- [ ] ACL persistence across files/runtime verified after restarts and failovers.
+- [ ] Monitor auth errors, ACL denials, TLS handshake failures, cert expiry, and peer count/quorum.
+- [ ] Run negative tests on discovery privileges and hello channel access.
+- [ ] Tested TLS/ACL across S1/S2/S3, Sentinel→P/R, and app→promoted primary.
+- [ ] Understood TLS/ACL secures connections **without** guaranteeing all writes survive failover.
 
-**Ghi nhớ:** Redis Sentinel có **nhiều ranh giới tin cậy**. `sentinel auth-user/auth-pass` dùng cho Sentinel kết nối Redis data nodes; `sentinel sentinel-user/sentinel-pass` dùng cho các Sentinel xác thực lẫn nhau; ứng dụng cần **credential Sentinel discovery và credential Redis data riêng**; replica cần bộ replication credentials của nó. TLS phải được bật **trên mọi đường truyền**, đặc biệt `tls-replication yes`, và hostname/SAN phải còn đúng **sau khi đổi primary**. Quyền publish tới `__sentinel__:hello` cần khóa nghiêm ngặt. Cấu hình đạt yêu cầu không chỉ khi `PING` thành công, mà khi **discovery, failover, reconnect, ACL, TLS và quy trình rotation đều được kiểm thử**.
+**Key takeaway:** Redis Sentinel spans **multiple trust boundaries**. `sentinel auth-user/auth-pass` lets Sentinel connect to Redis data nodes; `sentinel sentinel-user/sentinel-pass` lets Sentinels authenticate to each other; applications need **separate Sentinel discovery and Redis data credentials**; replicas need their own replication credentials. TLS must cover **every transport path**, notably `tls-replication yes`, and hostnames/SANs must stay valid **after switching primaries**. Publish access to `__sentinel__:hello` must be locked down strictly. Configuration passes not just when `PING` works, but when **discovery, failover, reconnects, ACLs, TLS, and rotation workflows are all tested**.
 
-## Tài liệu tham khảo
+## References
 
-- [Redis — High availability with Sentinel: authentication, ACL, peers, Docker và hostname](https://redis.io/docs/latest/operate/oss_and_stack/management/sentinel/)
-- [Redis — TLS: port, certificates, replication và Sentinel](https://redis.io/docs/latest/operate/oss_and_stack/management/security/encryption/)
+- [Redis — High availability with Sentinel: authentication, ACLs, peers, Docker, and hostnames](https://redis.io/docs/latest/operate/oss_and_stack/management/sentinel/)
+- [Redis — TLS: ports, certificates, replication, and Sentinel](https://redis.io/docs/latest/operate/oss_and_stack/management/security/encryption/)
 - [Redis — ACL: users, key/channel permissions, persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/security/acl/)
-- [Redis — AUTH: username/password trên connection](https://redis.io/docs/latest/commands/auth/)
-- [Redis — ACL SETUSER: định nghĩa user và quyền](https://redis.io/docs/latest/commands/acl-setuser/)
-- [Redis — ACL LOG: điều tra lệnh/channel bị từ chối](https://redis.io/docs/latest/commands/acl-log/)
+- [Redis — AUTH: username/password on connections](https://redis.io/docs/latest/commands/auth/)
+- [Redis — ACL SETUSER: defining users and permissions](https://redis.io/docs/latest/commands/acl-setuser/)
+- [Redis — ACL LOG: investigating denied commands/channels](https://redis.io/docs/latest/commands/acl-log/)
 - [Redis — SENTINEL get-master-addr-by-name](https://redis.io/docs/latest/commands/sentinel-get-master-addr-by-name/)
 - [Redis — SENTINEL ckquorum](https://redis.io/docs/latest/commands/sentinel-ckquorum/)
-- [Redis — Jedis Connect: RedisSentinelClient và cấu hình credential riêng](https://redis.io/docs/latest/develop/clients/jedis/connect/)
-- [Redis — Jedis TLS, truststore và keystore](https://redis.io/docs/latest/develop/clients/jedis/connect/#connect-to-your-production-redis-with-tls)
-- [Jedis — TLS hostname verification khi nâng lên v8](https://redis.github.io/jedis/migration-guides/v7-to-v8/)
+- [Redis — Jedis Connect: RedisSentinelClient and separate credential config](https://redis.io/docs/latest/develop/clients/jedis/connect/)
+- [Redis — Jedis TLS, truststore, and keystore](https://redis.io/docs/latest/develop/clients/jedis/connect/#connect-to-your-production-redis-with-tls)
+- [Jedis — TLS hostname verification when upgrading to v8](https://redis.github.io/jedis/migration-guides/v7-to-v8/)

@@ -1,121 +1,121 @@
-# Thông báo thay đổi bằng Observer và cơ chế đăng ký
+# Change Notification Using Observer and Subscription Mechanisms
 
-## Mục tiêu
+## Objectives
 
-Trong MVC tương tác, Model có thể thay đổi sau một thao tác của người dùng hoặc sau khi ứng dụng nhận dữ liệu mới. View cần biết khi nào trạng thái thay đổi để cập nhật nội dung đang hiển thị. Nếu Model gọi trực tiếp từng View cụ thể, các thành phần sẽ phụ thuộc chặt vào nhau và khó mở rộng.
+In interactive MVC, the Model can change after a user action or after the application receives new data. The View needs to know when state changes so it can update the displayed content. If the Model directly calls each concrete View, components become tightly coupled and difficult to extend.
 
-Mẫu Observer giải quyết vấn đề này bằng cơ chế đăng ký nhận thông báo. Một đối tượng phát thông báo khi có thay đổi; các đối tượng quan tâm đăng ký trước để nhận sự kiện. Model không cần biết cụ thể ai đang lắng nghe, còn View có thể bắt đầu hoặc ngừng nhận thông báo theo vòng đời của nó.
+The Observer pattern solves this problem with a subscription-based notification mechanism. One object emits notifications when changes occur; interested objects subscribe beforehand to receive events. The Model does not need to know specifically who is listening, while the View can start or stop receiving notifications according to its lifecycle.
 
-Bài học này trình bày vai trò của Observer trong MVC, cách đăng ký và hủy đăng ký, cách truyền dữ liệu thay đổi, cùng những vấn đề về vòng đời, luồng thực thi, lỗi và kiểm thử. Nội dung cũng phân biệt ứng dụng tương tác lâu dài với ứng dụng web xử lý request–response.
+This lesson presents the role of Observer in MVC, how to subscribe and unsubscribe, how to pass change data, and issues related to lifecycle, execution threads, errors, and testing. The content also distinguishes long-lived interactive applications from request–response web applications.
 
-Sau khi học, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Giải thích vai trò của publisher/subject và observer.
-- Mô tả luồng Model phát thông báo và View cập nhật.
-- Thiết kế API đăng ký và hủy đăng ký có vòng đời rõ ràng.
-- Chọn dữ liệu sự kiện phù hợp và tránh chia sẻ trạng thái có thể bị sửa tùy ý.
-- Phân biệt Observer trực tiếp với publish–subscribe qua event bus.
-- Nhận diện lỗi đăng ký trùng, rò rỉ listener, cập nhật lặp và vấn đề đồng thời.
-- Kiểm thử việc phát, nhận và ngừng nhận thông báo trong ứng dụng MVC.
+- Explain the roles of publisher/subject and observer.
+- Describe the flow where the Model emits notifications and the View updates.
+- Design subscribe and unsubscribe APIs with explicit lifecycles.
+- Choose appropriate event payloads and avoid sharing arbitrarily mutable state.
+- Distinguish direct Observer from publish–subscribe via an event bus.
+- Identify duplicate registration bugs, listener leaks, duplicate updates, and concurrency issues.
+- Test emitting, receiving, and stopping notifications in an MVC application.
 
-## 1. Vấn đề: View cần biết Model đã thay đổi
+## 1. The Problem: The View Needs to Know When the Model Changed
 
-Hãy xét một ứng dụng quản lý công việc. Model giữ danh sách công việc và trạng thái hoàn thành. Người dùng có thể thêm một công việc, đánh dấu hoàn tất hoặc xóa một mục.
+Consider a task management application. The Model holds the task list and completion status. The user can add a task, mark one as completed, or delete an item.
 
-Khi trạng thái thay đổi, giao diện cần cập nhật:
+When state changes, the UI needs to update:
 
-- Danh sách hiển thị thêm hoặc bớt một mục.
-- Bộ đếm số việc chưa hoàn thành được tính lại.
-- Thanh tiến độ phản ánh trạng thái mới.
-- Một vùng tóm tắt cập nhật tổng số công việc.
+- The list displays an added or removed item.
+- The incomplete-task counter is recalculated.
+- The progress bar reflects the new status.
+- A summary area updates the total number of tasks.
 
-Nếu Controller phải gọi từng phương thức cập nhật của mọi View sau mỗi thao tác, Controller sẽ phải biết cấu trúc giao diện. Khi thêm một View mới, chẳng hạn bảng thống kê hoặc biểu đồ, các endpoint và luồng điều khiển có thể phải sửa theo.
+If the Controller had to call each update method on every View after every action, the Controller would have to know the UI structure. When adding a new View, such as a statistics table or chart, endpoints and control flows might also have to be modified.
 
-Một cách khác là để Model gọi trực tiếp các đối tượng giao diện cụ thể:
+Another approach is letting the Model directly call concrete UI objects:
 
     model.setListView(listView);
     model.setProgressView(progressView);
     model.setSummaryView(summaryView);
 
-Cách này cũng tạo phụ thuộc: Model phải biết từng loại View. Nếu giao diện thay đổi, Model bị ảnh hưởng dù quy tắc nghiệp vụ không đổi.
+This approach also creates coupling: the Model must know each View type. If the UI changes, the Model is affected even when business rules remain unchanged.
 
-Observer tạo ra một điểm giao tiếp chung. View đăng ký quan tâm đến thay đổi của Model. Khi Model cập nhật trạng thái, nó phát thông báo đến các listener đã đăng ký. Model chỉ làm việc với một hợp đồng observer, không cần biết lớp giao diện cụ thể.
+Observer creates a shared communication point. Views subscribe to changes on the Model. When the Model updates state, it emits notifications to registered listeners. The Model only works with an observer contract and does not need to know concrete UI classes.
 
-## 2. Thành phần của mẫu Observer
+## 2. Components of the Observer Pattern
 
-Mẫu Observer thường có hai vai trò chính:
+The Observer pattern typically has two main roles:
 
-**Subject / Publisher** là đối tượng sở hữu trạng thái hoặc phát ra thông báo. Nó duy trì danh sách listener, cung cấp thao tác đăng ký và hủy đăng ký, rồi thông báo khi có sự kiện phù hợp.
+**Subject / Publisher** is the object that owns the state or emits notifications. It maintains a list of listeners, provides subscribe and unsubscribe operations, and notifies them when an appropriate event occurs.
 
-**Observer / Subscriber** là đối tượng quan tâm đến sự kiện. Nó đăng ký với publisher và cung cấp hàm xử lý khi nhận thông báo.
+**Observer / Subscriber** is an object interested in events. It registers with the publisher and provides a handler function for when notifications arrive.
 
-Một thông báo (event) mô tả điều đã xảy ra hoặc dữ liệu cần thiết để subscriber phản ứng. Event có thể chỉ cho biết thuộc tính nào thay đổi, mang giá trị cũ/mới, hoặc mang một snapshot bất biến của trạng thái.
+A notification (event) describes what happened or carries the data needed for subscribers to react. An event may simply indicate which property changed, carry old/new values, or carry an immutable snapshot of state.
 
-    View A -------- đăng ký --------\
-                                     \
-    View B -------- đăng ký ---------> Model / Subject
-                                     /
-    View C -------- đăng ký --------/
+    View A -------- subscribe --------\
+                                       \
+    View B -------- subscribe ----------> Model / Subject
+                                       /
+    View C -------- subscribe --------/
 
-    Người dùng
+    User
         |
         v
     Controller
         |
-        | gọi hành vi
+        | invoke behavior
         v
     Model / Subject
         |
-        | phát sự kiện
+        | emit event
         +----------> View A
         +----------> View B
         +----------> View C
 
-Luồng này tách hai hướng giao tiếp:
+This flow separates two communication directions:
 
-- Hướng lệnh: View chuyển thao tác của người dùng đến Controller; Controller gọi hành vi hoặc ca sử dụng.
-- Hướng thông báo: Model phát sự kiện khi trạng thái thay đổi; các View đã đăng ký nhận sự kiện và render lại.
+- Command direction: the View forwards user actions to the Controller; the Controller invokes behaviors or use cases.
+- Notification direction: the Model emits events when state changes; subscribed Views receive events and re-render.
 
-Observer không thay thế Controller. Nó giải quyết việc thông báo thay đổi, còn Controller vẫn điều phối tương tác và lệnh từ người dùng.
+Observer does not replace the Controller. It solves change notification, while the Controller still coordinates interactions and user commands.
 
-### Hợp đồng observer
+### Observer contract
 
-Một hợp đồng tối thiểu có thể là:
+A minimal contract can be:
 
     @FunctionalInterface
     public interface Observer<E> {
         void onEvent(E event);
     }
 
-Publisher cung cấp thao tác đăng ký:
+The publisher provides a registration operation:
 
     public interface Subscription extends AutoCloseable {
         @Override
         void close();
     }
 
-Subscription đại diện cho một lần đăng ký cụ thể. Khi View không còn cần nhận sự kiện, nó gọi close() để hủy đăng ký. Cách này giúp quyền sở hữu vòng đời đăng ký rõ ràng hơn việc để View tự tìm và xóa listener bằng một lời gọi không gắn với lần đăng ký ban đầu.
+`Subscription` represents one specific registration. When the View no longer needs to receive events, it calls `close()` to unsubscribe. This approach makes registration lifecycle ownership clearer than having the View find and remove its listener via a call detached from the original registration.
 
-## 3. Luồng cập nhật trong MVC tương tác
+## 3. Update Flow in Interactive MVC
 
-Một luồng điển hình có thể diễn ra như sau:
+A typical flow can proceed as follows:
 
-1. Khi View được khởi tạo, nó đăng ký một observer với Model.
-2. View đọc trạng thái ban đầu để render giao diện lần đầu.
-3. Người dùng thao tác trên View, chẳng hạn nhấn nút thêm công việc.
-4. View chuyển thao tác đến Controller.
-5. Controller gọi hành vi phù hợp trên Model hoặc application service.
-6. Model kiểm tra điều kiện, cập nhật trạng thái hợp lệ rồi phát event.
-7. View nhận event và render lại phần giao diện liên quan.
-8. Khi View bị đóng hoặc rời khỏi màn hình, nó hủy subscription.
+1. When the View is initialized, it registers an observer with the Model.
+2. The View reads the initial state to render the UI for the first time.
+3. The user interacts with the View, such as clicking an add-task button.
+4. The View forwards the action to the Controller.
+5. The Controller invokes the appropriate behavior on the Model or application service.
+6. The Model validates conditions, updates valid state, and emits an event.
+7. The View receives the event and re-renders the relevant UI parts.
+8. When the View is closed or leaves the screen, it cancels the subscription.
 
-Điều quan trọng là Model phát thông báo sau khi thay đổi đã hoàn tất và trạng thái có thể được quan sát một cách nhất quán. Nếu thông báo được phát giữa chừng khi một thao tác còn đang cập nhật nhiều trường, View có thể đọc được một trạng thái chưa hoàn chỉnh.
+It is important that the Model emits notifications after the change has completed and state can be observed consistently. If a notification is emitted mid-way while an operation is still updating multiple fields, the View may read an incomplete state.
 
-### Ví dụ: thêm công việc và cập nhật danh sách
+### Example: adding a task and updating the list
 
-Giả sử người dùng nhấn nút “Thêm”. View gửi tiêu đề đến Controller. Controller gọi Model để thêm mục. Model xác thực tiêu đề, cập nhật danh sách và phát sự kiện. Danh sách và bộ đếm có thể cùng nhận sự kiện đó.
+Suppose the user clicks the “Add” button. The View sends the title to the Controller. The Controller calls the Model to add the item. The Model validates the title, updates the list, and emits an event. Both the list and the counter can receive that same event.
 
-    Người dùng nhấn “Thêm”
+    User clicks “Add”
              |
              v
        TodoView
@@ -133,13 +133,13 @@ Giả sử người dùng nhấn nút “Thêm”. View gửi tiêu đề đến
         v         v
      Render     Render
 
-ListView và SummaryView không cần được Controller gọi riêng. Chúng tự nhận thông báo vì đã đăng ký trước đó.
+`ListView` and `SummaryView` do not need to be called individually by the Controller. They receive notifications on their own because they subscribed earlier.
 
-## 4. Ví dụ Java: Model phát sự kiện, View đăng ký
+## 4. Java Example: Model Emits Events, View Subscribes
 
-Ví dụ sau minh họa một Model quản lý danh sách công việc. Để dễ theo dõi, mã giả định tất cả thao tác trên Model và callback diễn ra trên cùng một luồng giao diện. Phần xử lý đa luồng sẽ được bàn ở các mục sau.
+The following example illustrates a Model managing a task list. For clarity, the code assumes all operations on the Model and callbacks happen on the same UI thread. Multithreading handling will be discussed in later sections.
 
-### Định nghĩa dữ liệu và sự kiện
+### Defining data and events
 
     public record TodoItem(String title, boolean completed) {
     }
@@ -150,9 +150,9 @@ Ví dụ sau minh họa một Model quản lý danh sách công việc. Để d�
         }
     }
 
-TodoItem là dữ liệu bất biến. TodoChanged mang snapshot danh sách tại thời điểm phát sự kiện. List.copyOf tạo danh sách không thể sửa qua tham chiếu được chia sẻ với subscriber.
+`TodoItem` is immutable data. `TodoChanged` carries a snapshot of the list at the moment the event is emitted. `List.copyOf` creates a list that cannot be modified via a reference shared with subscribers.
 
-### Định nghĩa Observer và Subscription
+### Defining Observer and Subscription
 
     @FunctionalInterface
     public interface Observer<E> {
@@ -165,7 +165,7 @@ TodoItem là dữ liệu bất biến. TodoChanged mang snapshot danh sách tạ
         void close();
     }
 
-### Xây dựng Model
+### Building the Model
 
     public final class TodoModel {
         private final List<TodoItem> items = new ArrayList<>();
@@ -192,7 +192,7 @@ TodoItem là dữ liệu bất biến. TodoChanged mang snapshot danh sách tạ
             String title = Objects.requireNonNull(rawTitle).trim();
 
             if (title.isEmpty()) {
-                throw new IllegalArgumentException("Tiêu đề không được để trống");
+                throw new IllegalArgumentException("Title must not be blank");
             }
 
             items.add(new TodoItem(title, false));
@@ -215,19 +215,19 @@ TodoItem là dữ liệu bất biến. TodoChanged mang snapshot danh sách tạ
         private void publish() {
             TodoChanged event = new TodoChanged(snapshot());
 
-            // Duyệt trên bản sao để listener có thể đăng ký/hủy đăng ký
-            // trong lúc callback mà không làm thay đổi vòng lặp hiện tại.
+            // Iterate over a copy so listeners can subscribe/unsubscribe
+            // during callbacks without mutating the active loop.
             for (Observer<TodoChanged> observer : List.copyOf(observers)) {
                 observer.onEvent(event);
             }
         }
     }
 
-Model cung cấp các hành vi có ý nghĩa như add() và complete(). Mỗi hành vi tự kiểm tra điều kiện cần thiết, cập nhật trạng thái rồi mới gọi publish(). Model không cần biết subscriber là một danh sách, bộ đếm hay biểu đồ.
+The Model provides meaningful behaviors such as `add()` and `complete()`. Each behavior validates required conditions itself, updates state, and only then calls `publish()`. The Model does not need to know whether subscribers are a list, a counter, or a chart.
 
-Subscription.close() hủy đúng lần đăng ký mà nó đại diện. Việc gọi close() nhiều lần không gây lỗi vì thao tác được bảo vệ bằng cờ closed. Ví dụ dùng ArrayList và giả định một luồng; không nên dùng nguyên trạng nếu nhiều thread cùng đăng ký, hủy đăng ký hoặc cập nhật Model.
+`Subscription.close()` cancels the exact registration it represents. Calling `close()` multiple times does not cause errors because the operation is guarded by the `closed` flag. The example uses `ArrayList` and assumes a single thread; it should not be used as-is if multiple threads concurrently subscribe, unsubscribe, or update the Model.
 
-### Controller điều phối lệnh
+### Controller coordinating commands
 
     public final class TodoController {
         private final TodoModel model;
@@ -245,9 +245,9 @@ Subscription.close() hủy đúng lần đăng ký mà nó đại diện. Việc
         }
     }
 
-Controller nhận hành động từ giao diện và gọi API của Model. Trong ứng dụng lớn, Controller thường gọi application service thay vì giữ Model trực tiếp; ví dụ này tập trung vào cách Observer hoạt động trong một MVC tương tác nhỏ.
+The Controller receives actions from the UI and calls the Model's API. In larger applications, the Controller typically calls an application service instead of holding the Model directly; this example focuses on how Observer works in a small interactive MVC setup.
 
-### View đăng ký và render
+### View subscribing and rendering
 
     public final class TodoView implements AutoCloseable {
         private final TodoController controller;
@@ -257,7 +257,7 @@ Controller nhận hành động từ giao diện và gọi API của Model. Tron
             this.controller = controller;
             this.subscription = model.subscribe(this::onModelChanged);
 
-            // Hiển thị trạng thái hiện tại ngay khi View được tạo.
+            // Display current state immediately when View is created.
             render(model.snapshot());
         }
 
@@ -274,7 +274,7 @@ Controller nhận hành động từ giao diện và gọi API của Model. Tron
         }
 
         private void render(List<TodoItem> items) {
-            // Cập nhật danh sách, bộ đếm và các thành phần giao diện.
+            // Update list, counter, and UI components.
         }
 
         @Override
@@ -283,252 +283,252 @@ Controller nhận hành động từ giao diện và gọi API của Model. Tron
         }
     }
 
-View đăng ký callback khi khởi tạo và render snapshot ban đầu. Khi nhận TodoChanged, View cập nhật giao diện. Khi View đóng, close() hủy đăng ký để Model không tiếp tục giữ tham chiếu đến View.
+The View registers the callback upon initialization and renders the initial snapshot. When receiving `TodoChanged`, the View updates the UI. When the View closes, `close()` unsubscribes so the Model does not keep holding a reference to the View.
 
-Trong giao diện thật, render() sẽ cập nhật widget hoặc component. View không nên sửa trực tiếp danh sách nội bộ của Model trong callback; nó chỉ phản ánh trạng thái nhận được.
+In a real UI, `render()` will update widgets or components. The View should not directly mutate the Model's internal list inside the callback; it only reflects the received state.
 
-## 5. Đăng ký và hủy đăng ký đúng vòng đời
+## 5. Subscribing and Unsubscribing According to Lifecycle
 
-Đăng ký là một quan hệ có thời hạn. Một View chỉ nên nhận thông báo khi nó còn tồn tại và còn quan tâm đến Model đó.
+A subscription is a time-bounded relationship. A View should only receive notifications while it still exists and remains interested in that Model.
 
-### Đăng ký khi View sẵn sàng
+### Subscribing when the View is ready
 
-Có thể đăng ký trong constructor, phương thức initialize hoặc lifecycle hook của framework. Chọn thời điểm mà View đã có đủ thành phần cần render và callback có thể xử lý an toàn.
+Registration can happen in the constructor, an initialize method, or a framework lifecycle hook. Choose a point when the View already has all components required for rendering and callbacks can run safely.
 
-Nếu View cần dữ liệu ngay lập tức, hãy xác định rõ cơ chế khởi tạo:
+If the View needs data immediately, define the initialization mechanism clearly:
 
-- Publisher phát lại snapshot hiện tại ngay sau khi đăng ký (replay).
-- View đăng ký xong rồi tự đọc snapshot hiện tại.
-- Một phương thức riêng như subscribeAndReplay() kết hợp cả hai.
+- The publisher replays the current snapshot immediately upon subscription (replay).
+- The View subscribes and then reads the current snapshot itself.
+- A dedicated method such as `subscribeAndReplay()` combines both.
 
-Không nên để mỗi View tự đoán rằng publisher có phát lại trạng thái hay không. Hợp đồng phải nêu rõ hành vi ban đầu.
+Each View should not have to guess whether the publisher replays state. The contract must state the initial behavior explicitly.
 
-Trong môi trường đa luồng, thao tác “đăng ký rồi đọc snapshot” có thể có khoảng thời gian giữa hai bước khiến một thay đổi bị bỏ lỡ hoặc nhận hai lần. Khi cần tính nhất quán chặt chẽ, publisher nên cung cấp thao tác đăng ký kèm snapshot theo một cơ chế đồng bộ rõ ràng, hoặc dùng event stream có offset/version.
+In multithreaded environments, the “subscribe then read snapshot” sequence can leave a gap between the two steps where a change is missed or received twice. When strict consistency is required, the publisher should provide subscribe-with-snapshot under an explicit synchronization mechanism, or use an event stream with offset/version.
 
-### Hủy đăng ký khi View kết thúc
+### Unsubscribing when the View ends
 
-Nếu publisher giữ listener, listener có thể giữ tham chiếu đến View và toàn bộ cây giao diện. Khi View bị đóng nhưng không hủy đăng ký, publisher vẫn giữ View trong bộ nhớ. Đây là một dạng memory leak.
+If the publisher retains a listener, the listener can retain references to the View and the entire UI tree. When a View is closed without unsubscribing, the publisher keeps the View alive in memory. This is a form of memory leak.
 
-Một số thời điểm nên hủy đăng ký:
+Moments when unsubscribing should occur:
 
-- Cửa sổ desktop bị đóng.
-- Component frontend bị unmount.
-- Màn hình chuyển sang một Model khác.
-- Người dùng rời khỏi một phiên tương tác.
-- Một subscription chỉ cần tồn tại trong một tác vụ ngắn đã hoàn thành.
+- A desktop window is closed.
+- A frontend component is unmounted.
+- A screen switches to a different Model.
+- The user leaves an interactive session.
+- A subscription needed only for a short task has completed.
 
-Với Java, có thể quản lý Subscription bằng try-with-resources trong trường hợp vòng đời gói gọn trong một khối:
+In Java, `Subscription` can be managed using try-with-resources when the lifecycle is scoped to a single block:
 
     try (Subscription subscription = model.subscribe(observer)) {
         runInteraction();
     }
 
-Khi thoát khối, close() được gọi tự động. Với View có vòng đời dài hơn một phương thức, hãy lưu Subscription làm thuộc tính và đóng nó trong lifecycle hook tương ứng.
+When exiting the block, `close()` is called automatically. For Views whose lifecycle spans beyond one method, store the `Subscription` as a field and close it in the corresponding lifecycle hook.
 
-### Tránh đăng ký lặp
+### Avoiding duplicate registration
 
-Nếu mỗi lần render lại đều gọi subscribe(), một View có thể nhận cùng sự kiện nhiều lần. Hậu quả là render lặp, xử lý lặp hoặc tạo ra nhiều thao tác phụ ngoài ý muốn.
+If `subscribe()` is called on every re-render, a View can receive the same event multiple times. The consequence is repeated renders, duplicate processing, or unintended side effects.
 
-Thông thường, đăng ký một lần trong giai đoạn khởi tạo và hủy một lần khi kết thúc vòng đời. Nếu cần đổi đối tượng được quan sát, hủy subscription cũ trước khi đăng ký subscription mới.
+Normally, subscribe once during initialization and unsubscribe once at the end of the lifecycle. If you need to switch the observed object, cancel the old subscription before creating a new one.
 
-## 6. Chọn nội dung thông báo
+## 6. Choosing Notification Content
 
-Event là hợp đồng giữa publisher và subscriber. Thiết kế event ảnh hưởng đến mức độ phụ thuộc, khả năng mở rộng và tính nhất quán.
+An event is a contract between publisher and subscriber. Event design affects coupling, extensibility, and consistency.
 
-### Thông báo trạng thái hay thông báo sự kiện?
+### State notification or event notification?
 
-Có hai cách truyền thông tin phổ biến:
+There are two common ways to deliver information:
 
-**Thông báo có thay đổi:** Event cho biết một phần trạng thái đã thay đổi, chẳng hạn TodoItemsChanged. Subscriber đọc snapshot mới hoặc yêu cầu một query để lấy dữ liệu hiện tại.
+**Change notification:** The event indicates that part of state changed, such as `TodoItemsChanged`. Subscribers read a new snapshot or issue a query to get the current data.
 
-**Thông báo mang dữ liệu:** Event chứa snapshot hoặc phần dữ liệu mới cần thiết để subscriber cập nhật ngay.
+**Data-carrying notification:** The event contains the snapshot or the new data subscribers need to update immediately.
 
-Thông báo chỉ báo “đã thay đổi” có thể giảm kích thước event nhưng khiến subscriber phải đọc lại Model. Snapshot giúp subscriber render nhất quán với thời điểm phát, nhưng có thể truyền nhiều dữ liệu hơn.
+A “something changed” notification can reduce event size, yet forces subscribers to read the Model again. A snapshot helps subscribers render consistently with the emission timestamp, though it can transfer more data.
 
-Chọn theo kích thước trạng thái và số lượng subscriber. Nếu event chỉ mang một chỉ số như totalCount, cần chắc rằng subscriber không cần các trường khác để cập nhật chính xác.
+Choose based on state size and subscriber count. If an event only carries a single metric like `totalCount`, make sure subscribers do not need other fields to update accurately.
 
-### Tránh truyền đối tượng có thể bị sửa
+### Avoiding passing mutable objects
 
-Không nên phát một tham chiếu đến List hoặc entity mutable rồi cho mọi subscriber sửa chung. Một subscriber vô tình thay đổi dữ liệu có thể làm subscriber khác nhìn thấy trạng thái sai.
+Do not emit a reference to a mutable `List` or entity and let all subscribers share it. One subscriber accidentally mutating the data can cause other subscribers to see incorrect state.
 
-Có thể dùng:
+You can use:
 
-- Record hoặc value object bất biến.
-- Danh sách snapshot không thể sửa.
-- Event DTO chỉ chứa những trường subscriber được phép đọc.
-- Version hoặc sequence number nếu cần phát hiện thông báo cũ.
+- Immutable records or value objects.
+- Unmodifiable snapshot lists.
+- Event DTOs containing only fields subscribers are permitted to read.
+- Version or sequence numbers if stale notifications must be detected.
 
-Không nên gửi toàn bộ entity lưu trữ chỉ vì nó đang có sẵn trong Model. Event công khai nên phản ánh thông tin mà subscriber cần, không phơi bày cấu trúc nội bộ.
+Do not send an entire persistence entity just because it happens to be available in the Model. Public events should reflect information subscribers need without exposing internal structure.
 
-### Đặt tên event theo điều đã xảy ra
+### Naming events after what happened
 
-Tên event thường diễn đạt ở thì quá khứ hoặc trạng thái đã hoàn thành, ví dụ:
+Event names are usually phrased in the past tense or completed state, for example:
 
-- TodoItemAdded.
-- RegistrationCompleted.
-- OrderStatusChanged.
-- ProfileUpdated.
+- `TodoItemAdded`.
+- `RegistrationCompleted`.
+- `OrderStatusChanged`.
+- `ProfileUpdated`.
 
-Tên như AddTodo hoặc CompleteRegistration dễ bị hiểu là một command yêu cầu thực hiện hành động. Command yêu cầu hệ thống làm điều gì đó; event thông báo điều gì đó đã xảy ra. Phân biệt hai khái niệm giúp tránh việc subscriber vô tình coi thông báo là lệnh.
+Names like `AddTodo` or `CompleteRegistration` are easily mistaken for commands requesting an action. A command asks the system to do something; an event announces that something has happened. Distinguishing the two concepts prevents subscribers from accidentally treating notifications as commands.
 
-### Không phát event khi trạng thái không đổi
+### Not emitting events when state did not change
 
-Nếu người dùng đánh dấu một công việc đã hoàn thành trong khi nó vốn đã hoàn thành, Model có thể không cần phát một event mới. Chỉ phát thông báo khi có thay đổi thực sự giúp giảm render không cần thiết và tránh tạo phản ứng dây chuyền.
+If a user marks a task completed when it is already completed, the Model may skip emitting a new event. Emitting notifications only on actual changes reduces unnecessary renders and prevents cascading reactions.
 
-Tuy nhiên, quyết định này phải nhất quán với hợp đồng. Một số hệ thống có thể phát event cho mọi yêu cầu, kể cả khi trạng thái không đổi, nếu event đại diện cho lần xử lý lệnh chứ không phải sự thay đổi trạng thái. Khi đó, tên và ngữ nghĩa event cần phản ánh đúng điều này.
+However, this decision must be consistent with the contract. Some systems may emit an event for every request, even if state did not change, when the event represents command execution rather than state transition. In that case, event names and semantics must reflect this accurately.
 
-## 7. Observer trực tiếp và publish–subscribe
+## 7. Direct Observer and Publish–Subscribe
 
-Observer và publish–subscribe có liên hệ nhưng không hoàn toàn giống nhau.
+Observer and publish–subscribe are related, yet not identical.
 
-| Khía cạnh | Observer trực tiếp | Publish–subscribe |
+| Aspect | Direct Observer | Publish–Subscribe |
 |---|---|---|
-| Quan hệ | Publisher thường giữ danh sách observer hoặc listener | Publisher gửi vào topic/channel; subscriber đăng ký theo kênh |
-| Mức độ trung gian | Thường gọi trực tiếp callback | Thường có event bus, broker hoặc dispatcher |
-| Phạm vi thường gặp | Các đối tượng trong cùng ứng dụng hoặc tiến trình | Có thể trải qua nhiều mô-đun, tiến trình hoặc dịch vụ |
-| Thời điểm nhận | Thường đồng bộ ngay khi phát | Có thể đồng bộ hoặc bất đồng bộ, tùy cơ chế |
-| Vận hành | Đơn giản khi số subscriber và phạm vi nhỏ | Có thể cần quản lý retry, lưu trữ, thứ tự và giám sát |
+| Relationship | Publisher usually maintains a list of observers or listeners | Publisher sends to a topic/channel; subscribers register by channel |
+| Indirection | Usually invokes callbacks directly | Usually involves an event bus, broker, or dispatcher |
+| Typical scope | Objects within the same application or process | Can span multiple modules, processes, or services |
+| Delivery timing | Usually synchronous at emission time | Can be synchronous or asynchronous, depending on mechanism |
+| Operations | Simple when subscriber count and scope are small | May require managing retries, persistence, ordering, and monitoring |
 
-Ví dụ, một Model gọi trực tiếp listener của các View là Observer. Một dịch vụ đăng ký phát RegistrationCompleted lên event bus, còn dịch vụ thông báo và dịch vụ phân tích cùng subscribe topic là publish–subscribe.
+For example, a Model directly calling View listeners is Observer. A registration service publishing `RegistrationCompleted` onto an event bus while a notification service and an analytics service subscribe to the topic is publish–subscribe.
 
-Không phải cứ có phương thức subscribe() là hệ thống đã có message broker. Cần phân biệt rõ listener trong bộ nhớ với cơ chế truyền sự kiện qua mạng.
+Merely having a `subscribe()` method does not mean the system has a message broker. Clearly distinguish in-memory listeners from networked event delivery mechanisms.
 
-Trong Java, PropertyChangeSupport có thể hỗ trợ phát thông báo khi thuộc tính thay đổi mà không cần tự viết toàn bộ danh sách listener. Các ứng dụng Spring cũng có cơ chế application event để các thành phần trong cùng application context trao đổi sự kiện. Hãy kiểm tra ngữ nghĩa đồng bộ/bất đồng bộ và vòng đời listener của công cụ đang dùng trước khi áp dụng. Các lớp java.util.Observable và java.util.Observer cũ đã bị đánh dấu deprecated từ Java 9; với mã mới, nên ưu tiên API listener rõ ràng hoặc cơ chế sự kiện phù hợp của framework.
+In Java, `PropertyChangeSupport` can help emit notifications when properties change without writing the entire listener list by hand. Spring applications also provide an application event mechanism so components in the same application context can exchange events. Check the synchronous/asynchronous semantics and listener lifecycle of the tool being used before adopting it. The legacy `java.util.Observable` and `java.util.Observer` classes have been deprecated since Java 9; for new code, prefer explicit listener APIs or appropriate framework event mechanisms.
 
-### Event bus trong ứng dụng
+### Application event bus
 
-Một event bus có thể giúp nhiều mô-đun nhận thông báo mà publisher không cần giữ tham chiếu đến từng subscriber. Tuy vậy, event bus cũng tạo thêm câu hỏi:
+An event bus can help multiple modules receive notifications without the publisher holding references to each subscriber. However, an event bus also introduces additional questions:
 
-- Event được xử lý ngay hay xếp hàng?
-- Subscriber lỗi thì có retry không?
-- Có bảo đảm thứ tự không?
-- Event có được lưu bền vững không?
-- Làm thế nào tránh xử lý trùng?
-- Làm thế nào theo dõi một event qua nhiều handler?
+- Are events processed immediately or queued?
+- If a subscriber fails, is it retried?
+- Is ordering guaranteed?
+- Are events persisted durably?
+- How is duplicate processing prevented?
+- How is a single event traced across multiple handlers?
 
-Với ứng dụng nhỏ, Observer trực tiếp thường dễ hiểu và đủ dùng. Khi cần giao tiếp giữa các mô-đun độc lập hoặc dịch vụ phân tán, có thể cân nhắc event bus hoặc broker phù hợp.
+For small applications, direct Observer is usually easier to understand and sufficient. When communication between independent modules or distributed services is needed, consider an appropriate event bus or broker.
 
-## 8. Đồng bộ và bất đồng bộ
+## 8. Synchronous and Asynchronous Delivery
 
-### Thông báo đồng bộ
+### Synchronous notification
 
-Với thông báo đồng bộ, publisher gọi callback của observer ngay trong luồng phát event. Khi phương thức phát thông báo kết thúc, các callback đã chạy xong (trừ khi callback tự khởi chạy công việc khác).
+With synchronous notification, the publisher invokes observer callbacks directly on the thread emitting the event. When the publish method returns, all callbacks have finished executing (unless a callback launches other work itself).
 
-Ưu điểm:
+Advantages:
 
-- Luồng thực thi dễ theo dõi.
-- View có thể cập nhật ngay.
-- Không cần hàng đợi hoặc cơ chế điều phối riêng.
-- Lỗi callback có thể được phát hiện ngay tại nơi phát, nếu hợp đồng cho phép truyền lỗi.
+- Execution flow is easy to trace.
+- Views can update immediately.
+- No separate queue or dispatch mechanism is needed.
+- Callback errors can be detected immediately at the emission site, if the contract allows propagating errors.
 
-Hạn chế:
+Limitations:
 
-- Subscriber chậm làm publisher chậm.
-- Callback có thể chặn luồng giao diện.
-- Subscriber phát sinh lỗi có thể ảnh hưởng đến các subscriber tiếp theo.
-- Callback có thể gọi ngược vào Model và tạo cập nhật lồng nhau.
+- Slow subscribers slow down the publisher.
+- Callbacks can block the UI thread.
+- A failing subscriber can affect subsequent subscribers.
+- Callbacks can call back into the Model and cause nested updates.
 
-Thông báo đồng bộ phù hợp với ứng dụng desktop hoặc component nhỏ khi thao tác nhẹ và có quy ước luồng rõ ràng.
+Synchronous notification fits desktop applications or small components when handlers are lightweight and thread conventions are clear.
 
-### Thông báo bất đồng bộ
+### Asynchronous notification
 
-Với thông báo bất đồng bộ, publisher gửi event vào hàng đợi hoặc scheduler. Subscriber xử lý sau đó trên một luồng khác hoặc tại thời điểm phù hợp.
+With asynchronous notification, the publisher submits events to a queue or scheduler. Subscribers process them later on another thread or at an appropriate time.
 
-Ưu điểm:
+Advantages:
 
-- Publisher không cần chờ công việc dài của subscriber.
-- Có thể tách tải xử lý giữa các thành phần.
-- Hữu ích khi subscriber thực hiện tác vụ nền.
+- The publisher does not wait for long subscriber work.
+- Processing load can be decoupled across components.
+- Useful when subscribers perform background tasks.
 
-Hạn chế:
+Limitations:
 
-- View có thể chưa cập nhật ngay.
-- Event có thể đến muộn hoặc sai thứ tự nếu hệ thống không bảo đảm thứ tự.
-- Cần xử lý lỗi, retry, hủy tác vụ và trạng thái đang chờ.
-- Subscriber có thể nhận một event cũ hơn trạng thái hiện tại.
+- Views may not update immediately.
+- Events can arrive late or out of order if the system does not guarantee ordering.
+- Requires handling errors, retries, cancellation, and pending states.
+- Subscribers may receive an event older than current state.
 
-Với giao diện desktop, cập nhật widget thường phải được chuyển về UI thread. Ví dụ, một tác vụ nền có thể nhận dữ liệu mới rồi lên lịch callback cập nhật giao diện bằng cơ chế của Swing hoặc JavaFX. Không nên cập nhật widget trực tiếp từ worker thread nếu framework yêu cầu thao tác trên UI thread.
+In desktop UIs, widget updates usually must be marshaled back to the UI thread. For example, a background task can receive new data and schedule a UI update callback using Swing or JavaFX mechanisms. Never update widgets directly from a worker thread when the framework requires UI-thread execution.
 
-### An toàn luồng
+### Thread safety
 
-Danh sách listener an toàn luồng không đồng nghĩa trạng thái Model cũng an toàn luồng. Ví dụ, CopyOnWriteArrayList có thể giúp đăng ký/hủy đăng ký và duyệt listener an toàn trong một số tình huống, nhưng không tự bảo vệ danh sách công việc hoặc các quy tắc cập nhật của Model.
+A thread-safe listener list does not mean the Model's state is thread-safe. For example, `CopyOnWriteArrayList` can make subscribing, unsubscribing, and iterating listeners safe in some scenarios, yet it does not automatically protect the task list or the Model's update rules.
 
-Hãy chọn và ghi rõ một chính sách:
+Choose and document one policy:
 
-- Mọi thao tác Model diễn ra trên một UI thread.
-- Model dùng khóa hoặc cơ chế đồng bộ để bảo vệ trạng thái.
-- Các lệnh được tuần tự hóa qua một executor.
-- Event được xử lý trên scheduler riêng, còn UI update được chuyển về UI thread.
+- All Model operations run on a single UI thread.
+- The Model uses locks or synchronization to protect state.
+- Commands are serialized through an executor.
+- Events are processed on a separate scheduler while UI updates are marshaled back to the UI thread.
 
-Event nên mang dữ liệu bất biến để subscriber không đọc một đối tượng đang bị thay đổi đồng thời.
+Events should carry immutable data so subscribers never read an object undergoing concurrent modification.
 
-## 9. Các lỗi thường gặp và cách phòng tránh
+## 9. Common Mistakes and How to Prevent Them
 
-### Không hủy đăng ký
+### Failing to unsubscribe
 
-Publisher giữ tham chiếu đến listener sau khi View đã đóng. Hãy lưu subscription và hủy nó trong lifecycle hook.
+The publisher holds a reference to a listener after the View has closed. Store the subscription and close it in the lifecycle hook.
 
-### Đăng ký nhiều lần
+### Subscribing multiple times
 
-Một View đăng ký lại mỗi lần render hoặc mỗi lần vào cùng màn hình. Hãy xác định một điểm đăng ký duy nhất và kiểm thử số lần callback.
+A View re-subscribes on every render or every entry to the same screen. Establish a single registration point and test callback invocation counts.
 
-### Phát thông báo khi trạng thái chưa nhất quán
+### Emitting notifications while state is inconsistent
 
-Model phát event giữa lúc cập nhật nhiều trường. Subscriber đọc được trạng thái nửa cũ nửa mới. Hãy hoàn thành chuyển đổi trạng thái trước khi phát thông báo, hoặc chỉ phát sau khi transaction đã commit nếu event đại diện cho thay đổi đã lưu bền vững.
+The Model emits an event midway through updating multiple fields. Subscribers read half-old, half-new state. Complete the state transition before emitting notifications, or emit only after transaction commit if the event represents a persisted change.
 
-### Subscriber sửa dữ liệu dùng chung
+### Subscribers mutating shared data
 
-Một View thay đổi collection mà Model truyền ra. Hãy gửi snapshot bất biến hoặc DTO chỉ đọc.
+A View modifies a collection passed out by the Model. Send immutable snapshots or read-only DTOs.
 
-### Callback gây cập nhật lồng nhau
+### Callbacks causing nested updates
 
-Observer nhận event rồi gọi ngược Model để thay đổi trạng thái, khiến event mới được phát ngay trong callback cũ. Điều này có thể tạo vòng lặp hoặc trạng thái khó hiểu. View nên tập trung render; nếu cần phát sinh một command mới, hãy đưa nó qua Controller hoặc cơ chế điều phối có chủ đích.
+An observer receives an event and calls back into the Model to mutate state, causing a new event to fire inside the old callback. This can create loops or confusing state. Views should focus on rendering; if a new command needs to be issued, route it through the Controller or an intentional coordinator.
 
-### Một subscriber lỗi làm gián đoạn các subscriber khác
+### One failing subscriber disrupting others
 
-Với callback đồng bộ, exception từ một observer có thể ngăn các observer sau nhận thông báo nếu publisher không xác định chính sách xử lý lỗi. Hãy quyết định rõ: dừng và báo lỗi, ghi nhận lỗi rồi tiếp tục, hoặc chuyển xử lý qua dispatcher có cơ chế cô lập. Không âm thầm nuốt mọi lỗi.
+With synchronous callbacks, an exception from one observer can stop later observers from receiving notifications if the publisher has no error-handling policy. Decide explicitly: fail fast and report, log and continue, or dispatch through a mechanism with error isolation. Never silently swallow all errors.
 
-### Cập nhật giao diện từ sai luồng
+### Updating the UI from the wrong thread
 
-Một event đến trên worker thread nhưng callback sửa widget trực tiếp. Hãy chuyển việc render sang UI thread theo framework.
+An event arrives on a worker thread, yet the callback mutates widgets directly. Marshal rendering onto the UI thread according to the framework.
 
-### Phát quá nhiều event
+### Emitting too many events
 
-Một thao tác cập nhật nhiều trường có thể phát nhiều event liên tiếp và làm View render lặp. Có thể gom thay đổi thành một thao tác nguyên tử, phát một event tổng hợp hoặc dùng cơ chế batch/coalescing khi phù hợp.
+One operation updating multiple fields may fire multiple consecutive events and cause repeated View renders. Combine changes into an atomic operation, emit a single summary event, or apply batching/coalescing where appropriate.
 
-## 10. Observer trong ứng dụng web request–response
+## 10. Observer in Request–Response Web Applications
 
-Cần chú ý rằng Observer trong MVC tương tác không tự động có nghĩa trình duyệt sẽ nhận được thông báo từ Model trên server.
+Note that Observer in interactive MVC does not automatically mean the browser will receive notifications from a server-side Model.
 
-Trong ứng dụng server-side rendering truyền thống:
+In traditional server-side rendering applications:
 
-1. Trình duyệt gửi HTTP request.
-2. Controller gọi application service.
-3. Model hoặc domain được cập nhật.
-4. Controller nhận kết quả và trả HTML.
-5. Request kết thúc.
+1. The browser sends an HTTP request.
+2. The Controller calls the application service.
+3. The Model or domain is updated.
+4. The Controller receives the result and returns HTML.
+5. The request ends.
 
-View HTML được tạo cho request đó thường không còn là một đối tượng đang sống trong bộ nhớ để subscribe trực tiếp với Model. Request kế tiếp có thể tạo một View mới từ trạng thái hiện tại.
+The HTML View produced for that request is usually no longer a live object in memory subscribing directly to the Model. The next request can construct a new View from current state.
 
-Vì vậy, Observer trực tiếp đặc biệt phù hợp với các ứng dụng có View sống lâu trong cùng tiến trình, chẳng hạn ứng dụng desktop, công cụ tương tác hoặc một số kiến trúc frontend quản lý state.
+Therefore, direct Observer is especially suited to applications with long-lived Views in the same process, such as desktop applications, interactive tools, or certain frontend state-management architectures.
 
-Nếu cần cập nhật trình duyệt khi dữ liệu phía server thay đổi mà không chờ người dùng gửi request mới, cần một kênh giao tiếp thời gian thực:
+If the browser needs updates when server-side data changes without waiting for the user to send a new request, a real-time communication channel is required:
 
-- Server-Sent Events (SSE) cho luồng sự kiện một chiều từ server đến browser.
-- WebSocket cho giao tiếp hai chiều liên tục.
-- Polling hoặc long polling trong những tình huống phù hợp.
+- Server-Sent Events (SSE) for unidirectional event streams from server to browser.
+- WebSocket for continuous bidirectional communication.
+- Polling or long polling in appropriate situations.
 
-Ở đây, Observer hoặc event bus có thể được dùng bên trong server để phát hiện thay đổi; một adapter riêng chuyển event thành SSE/WebSocket message. Trình duyệt nhận message và cập nhật state của frontend. Không truyền trực tiếp tham chiếu đến đối tượng Model phía server cho browser.
+Here, Observer or an event bus can be used inside the server to detect changes; a separate adapter converts events into SSE/WebSocket messages. The browser receives messages and updates frontend state. Do not pass direct references to server-side Model objects to the browser.
 
-### Ví dụ luồng cập nhật qua SSE
+### Example update flow via SSE
 
     Browser
        |
-       | GET /events (mở kết nối)
+       | GET /events (open connection)
        v
     SSE Endpoint
        ^
-       | chuyển event thành message
+       | convert event to message
        |
     Server Event Adapter
        ^
@@ -539,26 +539,26 @@ Nếu cần cập nhật trình duyệt khi dữ liệu phía server thay đổi
        |
     Use Case / Domain
 
-Sơ đồ chỉ mô tả một cách tổ chức. Trong hệ thống dùng broker, adapter có thể subscribe từ topic thay vì listener trong bộ nhớ. Cần thiết kế xác thực kết nối, quyền xem event, reconnect, event ID và xử lý dữ liệu bị lặp hoặc bị bỏ lỡ.
+The diagram shows one way to organize this. In broker-based systems, the adapter can subscribe to a topic instead of an in-memory listener. Connection authentication, event viewing permissions, reconnection, event IDs, and handling duplicate or missed data must be designed.
 
-## 11. Kiểm thử Observer và luồng MVC tương tác
+## 11. Testing Observer and Interactive MVC Flows
 
-Kiểm thử nên xác nhận hành vi của hợp đồng thay vì phụ thuộc vào cách lưu danh sách listener nội bộ.
+Tests should verify contract behavior rather than depending on how internal listener lists are stored.
 
-### Các trường hợp cần kiểm tra
+### Cases to test
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Đăng ký một observer rồi thêm công việc | Observer nhận một event với snapshot mới |
-| Có hai observer cùng đăng ký | Cả hai nhận thông báo theo hợp đồng |
-| Hủy đăng ký trước khi thay đổi Model | Observer đã hủy không nhận event tiếp theo |
-| Hủy đăng ký hai lần | Không phát sinh lỗi ngoài hợp đồng |
-| Gửi tiêu đề rỗng | Model từ chối và không phát event thay đổi |
-| Đánh dấu mục đã hoàn tất lần thứ hai | Không phát event nếu trạng thái không đổi theo chính sách ví dụ |
-| Observer nhận event | Không thể sửa danh sách snapshot |
-| View đóng | Subscription được đóng và View không còn nhận event |
+| Subscribe an observer then add a task | Observer receives one event with the new snapshot |
+| Two observers subscribe concurrently | Both receive notifications per contract |
+| Unsubscribe before mutating Model | Unsubscribed observer receives no subsequent events |
+| Unsubscribe twice | No unexpected contract error is thrown |
+| Submit blank title | Model rejects and emits no change event |
+| Mark an already-completed item a second time | No event emitted if state did not change per example policy |
+| Observer receives event | Snapshot list cannot be mutated |
+| View closes | Subscription is closed and View no longer receives events |
 
-### Ví dụ unit test
+### Unit test example
 
     @Test
     void notifiesObserverAfterAddingAnItem() {
@@ -566,11 +566,11 @@ Kiểm thử nên xác nhận hành vi của hợp đồng thay vì phụ thuộ
         List<TodoChanged> received = new ArrayList<>();
 
         try (Subscription subscription = model.subscribe(received::add)) {
-            model.add("Đọc tài liệu MVC");
+            model.add("Read MVC docs");
 
             assertEquals(1, received.size());
             assertEquals(
-                    List.of(new TodoItem("Đọc tài liệu MVC", false)),
+                    List.of(new TodoItem("Read MVC docs", false)),
                     received.get(0).items());
         }
     }
@@ -583,7 +583,7 @@ Kiểm thử nên xác nhận hành vi của hợp đồng thay vì phụ thuộ
         Subscription subscription = model.subscribe(received::add);
         subscription.close();
 
-        model.add("Kiểm thử observer");
+        model.add("Test observer");
 
         assertTrue(received.isEmpty());
     }
@@ -603,37 +603,37 @@ Kiểm thử nên xác nhận hành vi của hợp đồng thay vì phụ thuộ
         }
     }
 
-Ví dụ minh họa cách kiểm thử publisher. Trong bộ test thực tế, cần đóng mọi subscription sau khi test kết thúc để tránh listener còn tồn tại nếu Model được chia sẻ. Với test có thời gian hoặc bất đồng bộ, hãy dùng cơ chế chờ đồng bộ hóa có timeout thay vì sleep tùy ý.
+The example shows how to test the publisher. In a real test suite, close all subscriptions after each test ends to prevent lingering listeners if a Model is shared. For timed or asynchronous tests, use synchronization waits with timeouts rather than arbitrary sleeps.
 
-### Kiểm thử tích hợp với View và Controller
+### Integration testing with View and Controller
 
-Ngoài unit test cho Model, có thể kiểm thử:
+Beyond Model unit tests, you can test:
 
-- Khi người dùng thao tác trên View, Controller gọi đúng hành vi.
-- Khi Model phát event, View render dữ liệu mới.
-- Khi View bị đóng hoặc unmount, listener không còn được gọi.
-- Event đến từ worker thread được chuyển về UI thread.
-- Một event không tạo ra vòng lặp cập nhật ngoài dự kiến.
+- When the user interacts with the View, the Controller calls the right behavior.
+- When the Model emits an event, the View renders the new data.
+- When the View is closed or unmounted, the listener is no longer invoked.
+- Events arriving from worker threads are marshaled onto the UI thread.
+- An event does not trigger unexpected update loops.
 
-Không cần kiểm thử lại toàn bộ quy tắc nghiệp vụ trong test Observer. Quy tắc đó thuộc unit test của Model hoặc application service; test giao diện tập trung vào việc nhận thông báo và phản ánh trạng thái.
+There is no need to re-test all business rules inside Observer tests. Those rules belong to Model or application service unit tests; UI tests focus on receiving notifications and reflecting state.
 
-## 12. Quy trình thiết kế cơ chế đăng ký
+## 12. Process for Designing a Subscription Mechanism
 
-Khi thêm Observer vào một ứng dụng MVC, hãy thực hiện theo trình tự:
+When adding Observer to an MVC application, follow this sequence:
 
-1. Xác định trạng thái nào thay đổi và những thành phần nào thực sự cần biết.
-2. Xác định publisher sở hữu thay đổi; không biến mọi lớp thành event source.
-3. Định nghĩa event nhỏ, có ý nghĩa và chỉ mang dữ liệu cần thiết.
-4. Thiết kế subscribe() trả về một Subscription có thể đóng.
-5. Quy định rõ có phát lại trạng thái ban đầu hay không.
-6. Chọn đồng bộ hay bất đồng bộ và ghi rõ chính sách luồng.
-7. Đăng ký ở giai đoạn View sẵn sàng; hủy khi View kết thúc vòng đời.
-8. Quy định cách xử lý exception từ observer và cập nhật lồng nhau.
-9. Kiểm thử phát event, nhận event, hủy đăng ký và trường hợp biên.
-10. Nếu cần giao tiếp qua mạng hoặc nhiều tiến trình, đánh giá event bus, SSE hoặc WebSocket thay vì mở rộng listener trong bộ nhớ một cách tùy tiện.
+1. Identify which state changes and which components genuinely need to know.
+2. Identify the publisher owning the change; do not turn every class into an event source.
+3. Define small, meaningful events carrying only necessary data.
+4. Design `subscribe()` to return a closeable `Subscription`.
+5. Specify clearly whether initial state is replayed.
+6. Choose synchronous or asynchronous delivery and document threading policy.
+7. Subscribe when the View is ready; unsubscribe when the View ends its lifecycle.
+8. Define how observer exceptions and nested updates are handled.
+9. Test emitting events, receiving events, unsubscribing, and edge cases.
+10. When cross-network or multi-process communication is needed, evaluate an event bus, SSE, or WebSocket instead of arbitrarily stretching in-memory listeners.
 
-## Kết luận
+## Conclusion
 
-Observer cung cấp cơ chế để Model thông báo thay đổi cho những thành phần đã đăng ký quan tâm. Trong MVC tương tác, View có thể subscribe khi được khởi tạo, render trạng thái ban đầu, nhận event để cập nhật giao diện và unsubscribe khi kết thúc vòng đời. Controller tiếp tục xử lý lệnh từ người dùng và điều phối hành vi của ứng dụng.
+Observer provides a mechanism for the Model to notify subscribed components of changes. In interactive MVC, Views can subscribe at initialization, render initial state, receive events to update the UI, and unsubscribe at the end of their lifecycle. The Controller continues processing user commands and coordinating application behavior.
 
-Thiết kế tốt cần làm rõ hợp đồng event, dữ liệu bất biến, vòng đời subscription, chính sách đồng bộ/bất đồng bộ và xử lý lỗi. Với ứng dụng web request–response, View HTML thường chỉ tồn tại trong một request; cập nhật trình duyệt theo thời gian thực cần một kênh như SSE hoặc WebSocket. Chọn cơ chế theo vòng đời và ranh giới thực tế của các thành phần giúp ứng dụng giảm phụ thuộc và dễ kiểm thử hơn.
+Good design clarifies event contracts, immutable data, subscription lifecycles, sync/async policies, and error handling. In request–response web applications, HTML Views usually exist for only one request; real-time browser updates require a channel such as SSE or WebSocket. Choosing mechanisms based on actual component lifecycles and boundaries reduces coupling and improves testability.

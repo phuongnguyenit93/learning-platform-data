@@ -1,69 +1,69 @@
-# Masking, tokenization và bảo vệ dữ liệu trong log
+# Masking, Tokenization, and Protecting Data in Logs
 
-Khi triển khai ứng dụng trên Alibaba Cloud, log giúp theo dõi request, tìm lỗi, điều tra truy cập trái phép và tối ưu vận hành. Tuy nhiên, log cũng có thể trở thành **bản sao không chủ đích của dữ liệu nhạy cảm**. Một câu lệnh debug như `log.info("request={}", request)` có thể đưa mật khẩu, access token, số điện thoại, địa chỉ giao hàng hoặc AccessKey Secret vào file trên ECS, stdout của pod ACK, Simple Log Service (SLS), hệ thống giám sát và bản lưu trữ lâu dài.
+When deploying applications on Alibaba Cloud, logs help trace requests, diagnose errors, investigate unauthorized access, and optimize operations. However, logs can also become an **unintended copy of sensitive data**. A debug statement like `log.info("request={}", request)` can push passwords, access tokens, phone numbers, shipping addresses, or AccessKey Secrets into files on ECS, ACK pod stdout, Simple Log Service (SLS), monitoring systems, and long-term archives.
 
-Bài học thuộc chương **Bảo vệ dữ liệu và bí mật** của module `CLOUD_PROVIDERS_ALIBABA`. Trong bối cảnh một nền tảng Spring Boot chạy trên ECS/ACK, dùng ApsaraDB RDS, Object Storage Service (OSS), RAM, Key Management Service (KMS) và Simple Log Service, mục tiêu là giữ đủ dữ liệu để vận hành, nhưng hạn chế tối đa khả năng suy ra thông tin cá nhân hoặc chiếm quyền truy cập từ log.
+This lesson belongs to the **Data and Secrets Protection** chapter of the `CLOUD_PROVIDERS_ALIBABA` module. In the context of a Spring Boot platform running on ECS/ACK using ApsaraDB RDS, Object Storage Service (OSS), RAM, Key Management Service (KMS), and Simple Log Service, the goal is retaining sufficient operational telemetry while minimizing the ability to infer personal information or hijack access from logs.
 
-Ba kỹ thuật cần phân biệt là **masking** (che một phần hoặc toàn bộ giá trị), **tokenization** (thay giá trị thật bằng token được quản lý) và **loại bỏ dữ liệu ngay từ nguồn**. Mã hóa và hash cũng hỗ trợ bảo vệ dữ liệu, nhưng có tính chất và rủi ro khác.
+Three techniques to distinguish are **masking** (partially or fully obscuring values), **tokenization** (replacing real values with managed tokens), and **omitting sensitive data at the source**. Encryption and hashing also help protect data, but have distinct properties and risks.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Hoàn thành bài này, người học có thể:
+After completing this lesson, learners can:
 
-1. Phân loại dữ liệu có thể xuất hiện trong log: dữ liệu vận hành, PII, thông tin tài chính, token và secret.
-2. Chọn giữa không ghi log, redaction, masking, tokenization, keyed hashing và encryption theo nhu cầu truy vết.
-3. Thiết kế luồng log an toàn từ Java/Spring Boot trên ECS/ACK đến LoongCollector, SLS và các hệ thống quan sát.
-4. Áp dụng quy tắc ghi log theo **allowlist**, không log raw request/response và hạn chế dữ liệu trong exception.
-5. Cấu hình masking bổ sung bằng SLS ingest processor, đánh giá điểm hở khi processor lỗi và kiểm soát người truy cập Logstore.
-6. Xây dựng bài kiểm thử chứng minh secret và PII không tồn tại ở những điểm lưu trữ hoặc xuất dữ liệu đã xác định.
+1. Classify data that may appear in logs: operational data, PII, financial data, tokens, and secrets.
+2. Choose among non-collection, redaction, masking, tokenization, keyed hashing, and encryption based on tracing needs.
+3. Design secure logging pipelines from Java/Spring Boot on ECS/ACK through LoongCollector, SLS, and observability tools.
+4. Apply **allowlist**-based logging rules, avoid logging raw requests/responses, and limit sensitive data in exceptions.
+5. Configure supplemental masking using SLS ingest processors, evaluate failure gaps when processors break, and restrict Logstore access.
+6. Build tests proving secrets and PII do not appear in designated storage or export destinations.
 
-## 1. Vì sao dữ liệu trong log là một tài sản cần bảo vệ?
+## 1. Why Is Log Data an Asset Requiring Protection?
 
-Hãy xét API `POST /orders` nhận thông tin người mua, địa chỉ giao hàng và thông tin thanh toán. Một developer ghi toàn bộ request để tìm lỗi:
+Consider an API `POST /orders` receiving buyer info, shipping address, and payment details. A developer logs the entire request to debug an issue:
 
 ~~~java
-// PHẢN VÍ DỤ: không sử dụng trong production.
+// ANTI-PATTERN: never use in production.
 log.debug("createOrder request={}", request);
 ~~~
 
-Giả sử `request.toString()` trả về thông tin khách hàng và chuỗi bí mật. Khi log được xuất ra:
+Suppose `request.toString()` prints customer info and secret strings. Once logged:
 
 ~~~mermaid
 flowchart LR
-    A[Spring Boot<br/>request / exception] --> B[stdout hoặc file<br/>ECS / ACK]
-    B --> C[LoongCollector<br/>thu thập log]
+    A[Spring Boot<br/>request / exception] --> B[stdout or file<br/>ECS / ACK]
+    B --> C[LoongCollector<br/>log collection]
     C --> D[SLS Logstore]
-    D --> E[Truy vấn / Dashboard]
-    D --> F[Export / SIEM / OSS]
-    B --> G[Hệ thống hỗ trợ<br/>hoặc bản sao file]
+    D --> E[Queries / Dashboards]
+    D --> F[Exports / SIEM / OSS]
+    B --> G[Support systems<br/>or file copies]
 ~~~
 
-Dữ liệu nhạy cảm có thể tồn tại ở nhiều lớp: bộ nhớ ứng dụng, file container, disk ECS, log collector, Logstore, bản export và các dịch vụ phân tích. **Chỉ masking ở giao diện truy vấn không làm biến mất dữ liệu gốc đã lưu**, và xóa một dòng trên dashboard không xóa được mọi bản sao.
+Sensitive data can persist across multiple layers: app memory, container files, ECS disks, log collectors, Logstores, exports, and analytics services. **Masking only in query UIs does not remove raw data already stored**, and deleting a row from a dashboard does not delete every copy.
 
-Một số rủi ro điển hình:
+Typical risks:
 
-- **Chiếm quyền truy cập:** `Authorization: Bearer ...`, cookie phiên, refresh token, AccessKey Secret, khóa ký JWT hoặc connection string có password.
-- **Lộ thông tin cá nhân:** tên, số điện thoại, email, địa chỉ, giấy tờ tùy thân, định danh tài khoản.
-- **Lộ dữ liệu tài chính:** số thẻ thanh toán, tài khoản ngân hàng, hóa đơn, giao dịch; có thể phát sinh yêu cầu kiểm soát theo chuẩn/nghĩa vụ áp dụng.
-- **Tái nhận dạng:** dù đã bỏ tên, việc kết hợp địa chỉ IP, thời điểm, mã đơn hàng, URL và đặc điểm thiết bị có thể nhận diện một người.
-- **Mở rộng phạm vi sự cố:** một hệ thống log thường gom dữ liệu từ nhiều ứng dụng và có nhiều người được phép đọc hơn cơ sở dữ liệu nghiệp vụ.
+- **Access hijacking:** `Authorization: Bearer ...`, session cookies, refresh tokens, AccessKey Secrets, JWT signing keys, or connection strings with passwords.
+- **Personal data exposure:** names, phone numbers, emails, addresses, identity documents, account identifiers.
+- **Financial data exposure:** full card numbers, bank accounts, invoices, transactions; may trigger compliance control obligations under applicable standards.
+- **Re-identification:** even without names, combining IP addresses, timestamps, order IDs, URLs, and device attributes can identify an individual.
+- **Expanded blast radius:** log platforms aggregate data across many apps and are typically readable by more people than core business databases.
 
-**Nguyên tắc trung tâm:** log là dữ liệu vận hành, không phải nơi sao chép payload nghiệp vụ. Hãy quyết định **cần câu hỏi điều tra nào được trả lời** trước khi chọn dữ liệu và mức chi tiết đưa vào log.
+**Core principle:** logs are operational telemetry, not duplicates of business payloads. Decide **which investigative questions must be answered** before choosing which fields and detail levels enter logs.
 
-## 2. Phân loại và lập chính sách dữ liệu log
+## 2. Classifying Data and Defining a Log Data Policy
 
-Không có một quy tắc che chung phù hợp cho mọi trường. Phân loại theo mức độ nhạy cảm, yêu cầu truy vấn và quy định lưu trữ áp dụng.
+No single masking rule fits every field. Classify by sensitivity, query needs, and applicable retention rules.
 
-| Dữ liệu | Ví dụ | Chính sách khuyến nghị |
+| Data | Examples | Recommended Policy |
 |---|---|---|
-| **Secret xác thực** | Password, API key, AccessKey Secret, `Authorization`, session cookie, OTP, private key, refresh token | **Không ghi** giá trị; bỏ trường hoặc ghi cờ như `credential_type=oauth`. Nếu đã lộ, kích hoạt quy trình ứng cứu và rotation. |
-| **Thông tin thanh toán nhạy cảm** | Số thẻ đầy đủ, CVV/CVC, dữ liệu xác thực thanh toán | Không đưa vào log; chỉ dùng mã giao dịch hoặc token do bên xử lý thanh toán cấp khi được phép. |
-| **PII trực tiếp** | Email, điện thoại, địa chỉ giao hàng, số giấy tờ | Không ghi nếu không cần; nếu cần hỗ trợ, dùng masking đã đánh giá hoặc token có kiểm soát. |
-| **Định danh nghiệp vụ** | Customer ID, order ID, payment ID | Cân nhắc ID thay thế, token có khả năng tương quan hoặc HMAC theo mục đích điều tra. Không tự giả định ID nội bộ là dữ liệu công khai. |
-| **Dữ liệu kỹ thuật có thể nhạy cảm** | IP, URL/query string, SQL bind parameter, stack trace, header tùy biến | Chỉ ghi trường được duyệt; loại query secret, làm sạch exception và cắt/chuẩn hóa định danh. |
-| **Dữ liệu vận hành ít nhạy cảm** | Service name, HTTP method, route template, status code, latency, mã lỗi chuẩn hóa, trace ID | Thường hữu ích và có thể ghi theo chính sách; vẫn quản lý quyền truy cập, retention và tính toàn vẹn. |
+| **Authentication secrets** | Passwords, API keys, AccessKey Secrets, `Authorization`, session cookies, OTPs, private keys, refresh tokens | **Never log** values; omit the field or log a flag like `credential_type=oauth`. If exposed, trigger incident response and rotation. |
+| **Sensitive payment info** | Full card numbers, CVV/CVC, payment authentication data | Exclude from logs; log only transaction IDs or payment-processor-issued tokens when permitted. |
+| **Direct PII** | Emails, phone numbers, shipping addresses, ID numbers | Omit unless strictly needed; if required for support, use assessed masking or controlled tokens. |
+| **Business identifiers** | Customer ID, order ID, payment ID | Consider surrogate IDs, correlatable tokens, or HMACs matched to investigation needs. Never assume internal IDs are public data. |
+| **Potentially sensitive technical data** | IPs, URLs/query strings, SQL bind parameters, stack traces, custom headers | Log only approved fields; strip query secrets, sanitize exceptions, and truncate/normalize identifiers. |
+| **Low-sensitivity operational data** | Service name, HTTP method, route template, status code, latency, normalized error code, trace ID | Usually helpful and safe under policy; still govern access, retention, and integrity. |
 
-Ví dụ bảng chính sách của ứng dụng `order-service`:
+Example policy specification for `order-service`:
 
 ~~~yaml
 logging_policy:
@@ -94,36 +94,36 @@ logging_policy:
   unknown_fields: drop
 ~~~
 
-Đây là **mẫu chính sách thiết kế**, không phải file cấu hình mà SLS hoặc Logback tự hiểu. Đội kỹ thuật phải hiện thực quy tắc ở ứng dụng/processor và kiểm thử chúng.
+This is a **policy design template**, not a native config file automatically understood by SLS or Logback. Engineering teams must implement rules in app/processors and test them.
 
-Cần bổ sung **retention** theo loại log. Ví dụ log ứng dụng ngắn hạn có thể dùng Logstore riêng với log audit cần giữ lâu hơn. Xác định người sở hữu, lý do lưu, thời hạn, quyền truy vấn và quy trình xóa đúng chính sách. Không đặt retention vô hạn chỉ vì chi phí trước mắt thấp.
+Add **retention** rules per log category. For instance, short-lived app logs can use a separate Logstore from longer-retained audit logs. Define owners, storage purpose, retention periods, query rights, and policy-driven deletion. Never set infinite retention merely because upfront costs look low.
 
-## 3. Masking, redaction, tokenization, hashing và encryption
+## 3. Masking, Redaction, Tokenization, Hashing, and Encryption
 
-### 3.1. So sánh bản chất kỹ thuật
+### 3.1. Comparing Technical Properties
 
-| Kỹ thuật | Biến đổi | Có thể lấy lại dữ liệu gốc? | Khả năng tìm kiếm/liên kết | Rủi ro cần lưu ý |
+| Technique | Transformation | Recover Original Data? | Search / Correlation | Risks to Note |
 |---|---|---|---|---|
-| **Không thu thập** | Không tạo trường nhạy cảm trong log. | Không, từ log. | Theo metadata hợp lệ khác. | Mất một phần chi tiết nếu chọn trường quá ít. |
-| **Redaction** | Xóa trường hoặc thay bằng `[REDACTED]`. | Không, từ log. | Không phân biệt các giá trị đã xóa. | Quy tắc bỏ sót field lạ hoặc nested payload. |
-| **Partial masking** | Giữ một phần giá trị, ví dụ `*******1234`. | Thường không khôi phục chính xác từ giá trị đã che, nhưng có thể **suy đoán**. | Có thể hỗ trợ đối chiếu thủ công. | Đuôi số/tiền tố, cấu trúc và metadata làm tăng nguy cơ tái nhận dạng. |
-| **Tokenization** | Thay dữ liệu bằng token không mang nội dung gốc; dữ liệu thật nằm trong kho mapping an toàn. | **Có**, nếu dịch vụ được phép detokenize. | Có thể liên kết sự kiện qua token ổn định. | Kho ánh xạ, quyền detokenize, phạm vi tenant và vòng đời token. |
-| **Hash không khóa** | SHA-256 hoặc hash tương tự tạo dấu vết một chiều. | Không theo thuật toán, nhưng dữ liệu miền nhỏ có thể bị đoán/brute-force. | Cùng input cho cùng hash. | Email/số điện thoại thường dễ dò qua từ điển. |
-| **Keyed HMAC** | Tính digest dựa trên secret key do bên tin cậy nắm. | Không khôi phục trực tiếp. | Ổn định trong phạm vi cùng key và cách chuẩn hóa. | Lộ key làm mất lớp bảo vệ; token ổn định vẫn là định danh cần quản lý. |
-| **Encryption** | Mã hóa với khóa và thuật toán phù hợp. | Có, khi được cấp quyền giải mã. | Không mặc nhiên hỗ trợ tìm theo giá trị. | Key management, phân quyền và nguy cơ đưa ciphertext lẫn key vào cùng log. |
-| **Encoding** | Base64, URL encoding... đổi biểu diễn. | **Có ngay**, không cần khóa. | Không giải quyết bảo mật. | Dễ bị hiểu sai là masking/mã hóa. |
+| **Non-collection** | Sensitive field never written to logs. | No, not from logs. | Via other valid metadata. | Loss of some detail if allowlist is too narrow. |
+| **Redaction** | Remove field or replace with `[REDACTED]`. | No, not from logs. | Cannot distinguish redacted values. | Rules missing unfamiliar fields or nested payloads. |
+| **Partial masking** | Retain part of value, e.g., `*******1234`. | Usually cannot recover exact original, yet can be **guessed**. | Can aid manual cross-checks. | Trailing digits/prefixes, patterns, and metadata raise re-identification risk. |
+| **Tokenization** | Replace data with opaque token; real data lives in a secure mapping vault. | **Yes**, if caller is authorized to detokenize. | Correlates events via stable tokens. | Mapping vault security, detokenize permissions, tenant scope, token lifecycle. |
+| **Unkeyed hash** | SHA-256 or similar one-way digest. | Not algorithmically, though small-domain inputs can be guessed/brute-forced. | Same input gives same hash. | Emails/phone numbers are easily dictionary-attacked. |
+| **Keyed HMAC** | Computes digest using a secret key held by a trusted party. | Not directly reversible. | Stable within same key and normalization. | Key leak breaks protection; stable digests remain linkable identifiers needing governance. |
+| **Encryption** | Encrypts using suitable key and algorithm. | Yes, when granted decryption permission. | Does not natively support value search. | Key management, permissions, and risk of logging ciphertext alongside keys. |
+| **Encoding** | Base64, URL encoding... changes representation. | **Immediately**, with no key. | Provides zero security. | Easily mistaken for masking/encryption. |
 
-**Một số điểm phải nhớ:**
+**Key reminders:**
 
-- Redaction toàn bộ thường phù hợp nhất với credential. Không giữ 4 ký tự cuối của **AccessKey Secret**, private key hay bearer token chỉ để “dễ debug”.
-- Masking số điện thoại chỉ phù hợp khi phần được giữ thật sự cần thiết và đã đánh giá nguy cơ kết hợp thông tin. `*******1234` vẫn là dữ liệu phái sinh từ PII.
-- Tokenization không có nghĩa là ẩn danh tuyệt đối. Token có thể liên kết nhiều hoạt động của cùng người và **kho ánh xạ có thể đảo ngược**.
-- Hash SHA-256 thông thường của email/phone không bảo đảm bí mật: miền giá trị có thể bị thử hết. Nếu cần liên kết mà không khôi phục gốc, sử dụng **HMAC-SHA-256 với key bí mật** và giới hạn quyền truy cập key.
-- Base64/URL encode không phải kỹ thuật bảo mật; mã hóa dữ liệu tại ổ đĩa cũng **không thay thế** việc loại bỏ secret khỏi bản ghi.
+- Full redaction is generally best for credentials. Never keep the last 4 characters of an **AccessKey Secret**, private key, or bearer token merely for "easier debugging".
+- Phone masking is appropriate only when retained digits are genuinely needed and correlation risks are evaluated. `*******1234` remains PII-derived data.
+- Tokenization does not mean absolute anonymity. Tokens still link activities of the same subject and **mapping vaults are reversible**.
+- Plain SHA-256 of phone numbers or emails does not preserve secrecy: input spaces can be exhaustively hashed. When correlation without reversal is required, use **HMAC-SHA-256 with a secret key** and restrict access to that key.
+- Base64/URL encoding is not a security control; disk encryption at rest also **does not replace** excluding secrets from log records.
 
-### 3.2. Ví dụ biến đổi cùng một giao dịch
+### 3.2. Example Transformations for One Transaction
 
-Dữ liệu nghiệp vụ nhận được từ client (dữ liệu giả lập):
+Business data received from client (dummy data):
 
 ~~~json
 {
@@ -135,7 +135,7 @@ Dữ liệu nghiệp vụ nhận được từ client (dữ liệu giả lập):
 }
 ~~~
 
-Một sự kiện log được thiết kế có thể là:
+A properly designed log event could look like:
 
 ~~~json
 {
@@ -150,44 +150,44 @@ Một sự kiện log được thiết kế có thể là:
 }
 ~~~
 
-- `order_token` là **token minh họa** do một token service quản lý; không tự tạo bằng cách mã hóa Base64 của `orderId`.
-- `phone_masked` chỉ giữ đuôi theo nhu cầu hỗ trợ giả định; nếu không cần, bỏ hoàn toàn.
-- `amount_band` giúp phân tích phân khúc giao dịch khi tổng tiền chính xác không cần cho mục đích giám sát.
-- Trường `accessToken` bị **loại bỏ**. Không lưu giá trị thật, prefix, suffix hay hash của token phiên.
-- `trace_id` giúp nối log với trace OpenTelemetry/ARMS, nhưng vẫn cần kiểm soát quyền truy vấn và ngữ cảnh lan truyền.
+- `order_token` is an **illustrative token** managed by a token service—never create it by Base64-encoding `orderId`.
+- `phone_masked` keeps trailing digits only for a hypothetical support need; if unnecessary, drop completely.
+- `amount_band` supports bucketed analytics when exact totals are unnecessary for monitoring.
+- `accessToken` is **dropped**. Never store real values, prefixes, suffixes, or hashes of session tokens.
+- `trace_id` links logs to OpenTelemetry/ARMS traces, while still requiring query access controls and propagation governance.
 
-## 4. Kiến trúc bảo vệ nhiều lớp trên Alibaba Cloud
+## 4. Multi-Layer Protection Architecture on Alibaba Cloud
 
 ~~~mermaid
 flowchart LR
-  subgraph App["Ứng dụng Spring Boot trên ECS / ACK"]
-    A[HTTP request và nghiệp vụ]
-    B[Structured logging theo allowlist<br/>redact / tokenize trước log]
+  subgraph App["Spring Boot App on ECS / ACK"]
+    A[HTTP request and business logic]
+    B[Allowlist structured logging<br/>redact / tokenize before logging]
     A --> B
   end
-  B --> C[stdout / file đã lọc]
-  C --> D[LoongCollector<br/>masking bổ sung]
+  B --> C[Filtered stdout / files]
+  C --> D[LoongCollector<br/>supplemental masking]
   D --> E[SLS ingest processor<br/>SPL / mask / drop]
   E --> F[(SLS Logstore<br/>RAM + encryption + retention)]
-  F --> G[Truy vấn, alert, dashboard]
-  F --> H[Export có kiểm soát]
-  K[KMS / secret quản trị<br/>key và credential] -. quyền hạn .-> B
-  I[Audit / incident response] -. kiểm tra .-> F
+  F --> G[Queries, alerts, dashboards]
+  F --> H[Controlled exports]
+  K[KMS / secret admin<br/>keys and credentials] -. authorization .-> B
+  I[Audit / incident response] -. inspect .-> F
 ~~~
 
-Lựa chọn lớp bảo vệ dựa trên **thời điểm dữ liệu có thể bị lộ**:
+Select protection layers based on **when data could be exposed**:
 
-1. **Tại nguồn:** tránh ghi hẳn trường nhạy cảm; dùng DTO/log event theo allowlist, thay ID nghiệp vụ bằng token. Đây là lớp quan trọng nhất vì chặn dữ liệu trước cả khi đi vào stdout/file/container.
-2. **Trong quá trình thu thập:** LoongCollector có cơ chế processing/masking ở client; hữu ích nếu ứng dụng cũ chưa sửa được hết. Nhưng nếu file gốc đã chứa secret trên ECS thì vẫn phải bảo vệ hoặc xử lý file đó.
-3. **Trước khi lưu vào Logstore:** SLS **ingest processor** xử lý log nhận từ LoongCollector/Logtail, SDK hoặc web tracking trước khi ghi Logstore. Đây là lớp giảm rủi ro phía dịch vụ, nhưng **raw data đã được gửi đến SLS** để xử lý.
-4. **Sau khi lưu:** SLS data transformation có thể tạo Logstore đích đã che, song **Logstore nguồn có thể vẫn giữ dữ liệu nguyên bản**. Không chọn cách này làm lớp bảo vệ duy nhất nếu yêu cầu dữ liệu nhạy cảm không được lưu xuống đĩa.
-5. **Khi truy vấn/xuất:** áp dụng phân quyền RAM, giới hạn access Logstore, kiểm toán, HTTPS, encryption at rest, lưu trữ đúng thời hạn. Nếu xuất sang OSS hoặc SIEM bên thứ ba, phải lặp lại đánh giá quyền và retention của đích.
+1. **At the source:** avoid logging sensitive fields altogether; use allowlisted log DTOs/events and replace business IDs with tokens. This is the primary layer because it blocks sensitive data before stdout/files/containers ever receive it.
+2. **During collection:** LoongCollector offers client-side processing/masking plugins; useful for legacy apps that cannot yet be modified. However, if raw ECS files already hold secrets, protect or purge those files too.
+3. **Before writing to Logstore:** SLS **ingest processors** transform logs received from LoongCollector/Logtail, SDKs, or web tracking prior to Logstore storage. This reduces service-side risk, though **raw data has already been transmitted to SLS** for processing.
+4. **Post-storage:** SLS data transformation can write masked logs to a destination Logstore, yet **the source Logstore may still retain raw data**. Never rely on this as the sole defense if sensitive data must never hit disk.
+5. **At query/export:** enforce RAM least privilege, Logstore access scoping, auditing, HTTPS, encryption at rest, and proper retention. Exporting to OSS or third-party SIEMs requires re-evaluating target permissions and retention.
 
-Tài liệu Alibaba Cloud về các giai đoạn xử lý xác nhận rằng masking ở bước **collection/ingest** phù hợp hơn khi yêu cầu dữ liệu nhạy cảm không được ghi nguyên bản vào Logstore; masking ở bước **data transformation/consumer** diễn ra sau khi dữ liệu đã đi vào đường lưu trữ.
+Alibaba Cloud documentation on processing stages confirms that **collection/ingest** masking fits when sensitive data must never be written unmasked into a Logstore; **data transformation/consumer** masking runs after data has entered storage.
 
-### 4.1. Thiết kế luồng log có thể điều tra mà vẫn tối thiểu hóa dữ liệu
+### 4.1. Designing Investigable Logs While Minimizing Data
 
-Với yêu cầu `POST /payments/{paymentId}`, dữ liệu log nên gồm:
+For `POST /payments/{paymentId}`, log records should contain:
 
 ~~~text
 time=2026-11-29T06:00:00Z
@@ -203,27 +203,27 @@ payment_token=tok_Ptx9f3
 duration_ms=37
 ~~~
 
-Không ghi `Authorization`, `Cookie`, số thẻ, request body, toàn bộ đường dẫn `/payments/real-customer-id?token=...` hoặc thông báo lỗi từ đối tác nếu nó có thể chứa dữ liệu thanh toán. Ghi **route template** giúp tìm lỗi theo API mà không biến URL thành đường rò rỉ.
+Never log `Authorization`, `Cookie`, card numbers, request bodies, full paths like `/payments/real-customer-id?token=...`, or partner error messages that could echo payment payloads. Logging **route templates** enables per-API troubleshooting without turning URLs into leak vectors.
 
-**Lưu ý đường xuất phụ:** application exception, access log của NGINX/Ingress, SQL logger, Hibernate parameter binding, HTTP client debug log, OpenTelemetry span attributes, baggage và hệ thống APM đều có thể chứa giá trị nhạy cảm. Việc đã lọc một `Logger` trong code không chứng minh toàn bộ đường telemetry an toàn.
+**Watch secondary emission paths:** application exceptions, NGINX/Ingress access logs, SQL loggers, Hibernate parameter bindings, HTTP client wire logs, OpenTelemetry span attributes, baggage, and APM tools can all capture sensitive values. Filtering one `Logger` in code does not prove the entire telemetry pipeline is safe.
 
-## 5. Ghi log an toàn trong Java/Spring Boot
+## 5. Safe Logging in Java/Spring Boot
 
-### 5.1. Lỗi thường gặp
+### 5.1. Common Mistakes
 
 ~~~java
-// PHẢN VÍ DỤ: chứa thông tin do client hoặc hệ thống khác cung cấp.
+// ANTI-PATTERN: contains raw data supplied by clients or external systems.
 log.info("request body={}", requestBody);
 log.debug("Authorization={}", authorizationHeader);
 log.error("payment failed, request=" + paymentRequest, exception);
 log.debug("SQL params: {}", sensitiveParams);
 ~~~
 
-Các lỗi phổ biến gồm: gọi `toString()` trên DTO chứa mọi field, log toàn bộ headers, bật HTTP wire logging cho production, log URL bao gồm query string chứa secret, dùng `exception.getMessage()` không kiểm soát và tự động log bind parameters của ORM.
+Common mistakes include calling `toString()` on full DTOs, logging all HTTP headers, enabling HTTP wire logging in production, logging URLs with secret query strings, logging unchecked `exception.getMessage()`, and auto-logging ORM bind parameters.
 
-### 5.2. Dùng bản ghi theo allowlist và masking rõ ràng
+### 5.2. Explicit Allowlisted Records and Masking
 
-Ví dụ Java 17 với SLF4J, minh họa một lớp helper chỉ cho phép những trường đã chọn:
+Java 17 example with SLF4J illustrating a helper class allowing only vetted fields:
 
 ~~~java
 package com.example.shop.logging;
@@ -247,7 +247,7 @@ public final class SafeOrderAudit {
             String resultCode,
             String phone) {
 
-        // Không đưa request DTO hoặc exception message vào logger.
+        // Never pass request DTOs or raw exception messages to logger.
         LOG.info("event=ORDER_RESULT trace_id={} order_token={} result={} phone={}",
                 safeField(traceId),
                 safeField(orderToken),
@@ -263,14 +263,14 @@ public final class SafeOrderAudit {
     }
 
     private static String safeResult(String value) {
-        // Chỉ các mã kết quả nghiệp vụ được đội ứng dụng phê duyệt.
+        // Only application-approved business result codes.
         if ("SUCCESS".equals(value) || "FAILED".equals(value)) {
             return value;
         }
         return "UNKNOWN";
     }
 
-    // Dùng trong chính sách chỉ được phép giữ bốn số cuối.
+    // Used only under policy permitting retention of last four digits.
     static String maskPhone(String value) {
         if (value == null || !value.matches("[0-9]{9,15}")) {
             return "[REDACTED]";
@@ -281,7 +281,7 @@ public final class SafeOrderAudit {
 }
 ~~~
 
-Ví dụ gọi từ nghiệp vụ:
+Example invocation from business code:
 
 ~~~java
 SafeOrderAudit.recordOrderResult(
@@ -291,34 +291,34 @@ SafeOrderAudit.recordOrderResult(
         customerPhone);
 ~~~
 
-Đoạn này minh họa **lựa chọn field và kiểm soát định dạng**, không phải thành phần tự phát hiện mọi secret trong hệ thống. `traceIdFromTrustedTracingContext` và `orderTokenFromTokenService` là giá trị đã được kiểm soát nguồn; `safeField()` chỉ chặn chuỗi lạ và injection thô, **không chứng minh một chuỗi hợp lệ là vô hại**. Chỉ truyền token opaque sinh từ token service thực sự, không truyền AccessKey hoặc số định danh thực được sửa tên.
+This snippet illustrates **field selection and format validation**, not automatic detection of every secret in a system. `traceIdFromTrustedTracingContext` and `orderTokenFromTokenService` come from trusted sources; `safeField()` merely blocks malformed characters and crude injection—**it does not prove an allowed string is harmless**. Pass only genuine opaque tokens from a token service, never renamed AccessKeys or real ID numbers.
 
-Nếu ứng dụng cần truy vết bằng `trace_id`, lấy từ OpenTelemetry context đã kiểm soát và định dạng theo spec thay vì sao chép header tùy ý của client. Với log JSON có cấu trúc, dùng encoder được kiểm soát schema, tránh ghép chuỗi không escape vì có thể bị **log injection** qua xuống dòng hoặc ký tự điều khiển.
+When tracing via `trace_id`, extract it from a validated OpenTelemetry context per spec rather than copying arbitrary client headers. For structured JSON logs, use a schema-controlled encoder and avoid unescaped string concatenation to prevent **log injection** via newlines or control characters.
 
-### 5.3. Lỗi, stack trace và thư viện bên thứ ba
+### 5.3. Errors, Stack Traces, and Third-Party Libraries
 
-Với lỗi xử lý thanh toán, có thể log mã lỗi chuẩn hóa và request ID:
+For payment failures, log normalized error codes and request IDs:
 
 ~~~java
 try {
     paymentService.process(paymentCommand);
 } catch (PaymentProviderException ex) {
-    // Mã lỗi đã được chuẩn hóa theo danh sách cho phép.
+    // Error code normalized against an approved allowlist.
     log.warn("event=PAYMENT_ERROR code=PROVIDER_UNAVAILABLE request_id={}",
              safeRequestId);
     throw ex;
 }
 ~~~
 
-Cần có luồng lưu stack trace phục vụ chẩn đoán khi thật sự cần, nhưng phải đánh giá dữ liệu trong exception message, cause, URL, HTTP body và các local debug attachments trước khi chuyển vào hệ thống log. Không mặc định stack trace là dữ liệu công khai. Cấu hình HTTP client, ORM, reverse proxy, ingress controller và APM phải được kiểm kê theo đường đi dữ liệu.
+When diagnostic stack traces are genuinely needed, inspect exception messages, causes, URLs, HTTP bodies, and local debug attachments before routing them into log pipelines. Never treat stack traces as public data. Inventory HTTP client, ORM, reverse proxy, ingress controller, and APM configs across the entire data path.
 
-**Mục tiêu vận hành:** người trực ca vẫn trả lời được “request nào lỗi, lúc nào, service nào, mã lỗi nào, trace nào, độ trễ bao nhiêu?” mà không cần đọc mật khẩu, email hoặc payload thanh toán.
+**Operational goal:** on-call engineers can answer "which request failed, when, which service, which error code, which trace, what latency?" without reading passwords, emails, or payment payloads.
 
-## 6. Tokenization: giữ khả năng tra cứu mà không ghi định danh thật
+## 6. Tokenization: Preserving Lookup Ability Without Logging Real Identifiers
 
-Masking giúp người xem nhận biết một phần giá trị, nhưng đôi khi vận hành cần liên kết các sự kiện từ nhiều dịch vụ trong cùng một đơn hàng. Nếu log tất cả `orderId` thật, mỗi Logstore trở thành nơi có thể tra cứu hành vi khách hàng. **Tokenization** cho phép ứng dụng dùng mã thay thế, còn dữ liệu gốc được bảo vệ trong dịch vụ riêng.
+Masking lets viewers recognize partial values, yet operations sometimes must correlate events across multiple services for one order. Logging real `orderId` everywhere turns every Logstore into a customer behavior lookup tool. **Tokenization** lets apps log surrogate codes while real data stays protected in a dedicated service.
 
-### 6.1. Kiến trúc token vault
+### 6.1. Token Vault Architecture
 
 ~~~mermaid
 sequenceDiagram
@@ -326,31 +326,31 @@ sequenceDiagram
     participant T as Tokenization Service
     participant V as Token Vault / RDS
     participant L as SLS Logstore
-    participant A as Người được ủy quyền
+    participant A as Authorized Personnel
     O->>T: tokenize(orderId, tenant, purpose)
-    T->>V: Lưu mapping được mã hóa
-    V-->>T: Kết quả ghi có kiểm soát
-    T-->>O: token ngẫu nhiên
-    O->>L: event + order_token, không có orderId thật
-    A->>T: detokenize(token) khi có lý do hợp lệ
-    T->>T: Kiểm tra danh tính, quyền, mục đích
-    T->>V: Lấy mapping được phép
-    T-->>A: Giá trị gốc qua kênh bảo vệ
+    T->>V: Store encrypted mapping
+    V-->>T: Controlled write result
+    T-->>O: Random token
+    O->>L: event + order_token, without real orderId
+    A->>T: detokenize(token) with valid justification
+    T->>T: Verify identity, permissions, purpose
+    T->>V: Retrieve authorized mapping
+    T-->>A: Original value over protected channel
 ~~~
 
-Một **token vault** cần có các tính chất:
+A **token vault** should guarantee:
 
-- **Opaque, khó đoán:** token được sinh từ nguồn ngẫu nhiên mật mã, ví dụ 128 bit; không mã hóa Base64 của `orderId` hoặc dùng ID tăng dần.
-- **Không tự mang quyền:** token trong log chỉ là định danh thay thế. Nó không được đóng vai trò bearer token để gọi nghiệp vụ, mua hàng hoặc lấy dữ liệu.
-- **Ánh xạ được bảo vệ:** lưu trong RDS hoặc kho dữ liệu phù hợp, mã hóa dữ liệu nhạy cảm bằng cơ chế được quản lý, giới hạn truy cập bằng RAM/role và quyền ở mức ứng dụng.
-- **Tách quyền:** dịch vụ ghi log có thể gọi `tokenize` nhưng **không có quyền detokenize**; chỉ quy trình hỗ trợ/điều tra được phê duyệt mới có quyền mở mapping.
-- **Phạm vi:** cân nhắc token khác nhau theo tenant, mục đích hoặc môi trường để hạn chế kết nối dữ liệu giữa các nguồn không liên quan.
-- **Vòng đời:** có TTL, chính sách xóa, rotation key và cơ chế xử lý khi xóa dữ liệu gốc; token trong log cũng phải được xử lý như dữ liệu có thể liên kết cá nhân.
-- **Độ sẵn sàng:** cân nhắc timeout, cache an toàn, retry có giới hạn và quyết định **không log ID thật để dự phòng** nếu token service mất kết nối.
+- **Opaque and unpredictable:** tokens come from cryptographic randomness, e.g., 128 bits; never Base64-encode `orderId` or use sequential IDs.
+- **No implicit authority:** a log token is solely a surrogate identifier. It must never act as a bearer token to invoke business actions, place orders, or fetch data.
+- **Protected mappings:** stored in RDS or an appropriate datastore with managed encryption, RAM/role access controls, and app-level authorization.
+- **Separated permissions:** log-emitting services can call `tokenize` yet **have no detokenize permission**; only approved support/investigation workflows can open mappings.
+- **Scoped:** consider distinct tokens per tenant, purpose, or environment to limit cross-source data linkage.
+- **Lifecycle:** define TTLs, purge policies, key rotation, and handling when source data is deleted; log tokens themselves remain linkable personal data.
+- **Availability:** plan timeouts, safe caching, bounded retries, and **never fall back to logging real IDs** if the token service is unreachable.
 
-### 6.2. Ví dụ sinh token ngẫu nhiên trong Java
+### 6.2. Example Random Token Generation in Java
 
-Đoạn sau chỉ minh họa **cách sinh phần định danh token**. Nó chưa phải tokenization service hoàn chỉnh vì chưa ghi mapping, kiểm tra quyền, giới hạn tenant hoặc giải quyết vòng đời:
+The snippet below illustrates only **generating the token identifier**. It is not a full tokenization service because it omits mapping persistence, authorization, tenant scoping, and lifecycle management:
 
 ~~~java
 import java.security.SecureRandom;
@@ -362,7 +362,7 @@ public final class TokenGenerator {
     private TokenGenerator() {}
 
     public static String newOpaqueToken() {
-        byte[] random = new byte[16]; // 128 bit ngẫu nhiên
+        byte[] random = new byte[16]; // 128 random bits
         RANDOM.nextBytes(random);
         return "tok_ord_" + Base64.getUrlEncoder()
                 .withoutPadding()
@@ -371,13 +371,13 @@ public final class TokenGenerator {
 }
 ~~~
 
-Trong implementation thực tế, token service phải **lưu ánh xạ atomically** cùng ràng buộc unique, chống trùng với xác suất rất thấp; có thể dùng ID idempotency khi cần cùng một token cho cùng đối tượng. Bên nhận log chỉ nhận token sau khi mapping được xác nhận theo quy trình an toàn. Nếu detokenize từ giao diện hỗ trợ, phải xác thực người dùng, ghi audit event đã tối thiểu hóa thông tin và giới hạn rate.
+In production implementations, the token service must **persist mappings atomically** with unique constraints to avoid negligible collision risks; idempotency keys can ensure consistent tokens per object when needed. Log emitters should log the token only after mapping persistence succeeds. When detokenizing via support tools, authenticate users, emit minimized audit events, and enforce rate limits.
 
-**Tình huống cần cân nhắc:** nếu nhiều sự kiện cần ghép theo cùng đơn hàng, mỗi lần sinh token mới sẽ không ghép được. Cần chính sách ánh xạ ổn định cho mục đích đó. Nếu token ổn định xuất hiện xuyên hệ thống, nó có thể trở thành **persistent pseudonymous identifier**, vì thế vẫn cần hạn chế quyền truy cập và retention.
+**Design consideration:** if multiple events must correlate to one order, generating a brand-new random token each time breaks correlation. Use deterministic/stable mapping policies for that purpose. Because a stable cross-system token becomes a **persistent pseudonymous identifier**, still restrict query access and retention.
 
-### 6.3. Khi nào dùng HMAC thay token vault?
+### 6.3. When to Use HMAC Instead of a Token Vault
 
-Nếu chỉ cần so khớp “hai sự kiện có cùng email/ID không?” và không có nghiệp vụ nào cần trả lại giá trị gốc, **HMAC-SHA-256** có thể phù hợp hơn token vault:
+If you only need to answer "do two events share the same email/ID?" and never need to recover the original value, **HMAC-SHA-256** may suit better than a token vault:
 
 ~~~text
 normalized_value = normalize_for_domain(value)
@@ -385,32 +385,32 @@ digest = HMAC_SHA256(secret_key, normalized_value)
 log_field = hex(first_16_bytes(digest))
 ~~~
 
-Đây là **pseudocode**, không phải cú pháp của API KMS. Đội triển khai cần có quy tắc chuẩn hóa nhất quán, key lưu an toàn, quyền và chính sách rotation. Cắt digest 128 bit chỉ phù hợp khi đã đánh giá số lượng định danh và xác suất collision.
+This is **pseudocode**, not KMS API syntax. Implementations need consistent normalization, secure key storage, access control, and rotation policies. Truncating digests to 128 bits is appropriate only after checking identifier counts and collision bounds.
 
-- Không dùng SHA-256 trần của số điện thoại/email vì attacker có thể băm từ điển các giá trị có khả năng xuất hiện.
-- Không đưa HMAC key vào log, source code hoặc cùng file cấu hình không được bảo vệ; nếu dùng KMS, lựa chọn API/key type đáp ứng thao tác ký/MAC và chính sách quyền thích hợp.
-- HMAC ổn định cho phép linkability; rotate key có thể làm mất khả năng ghép log trước/sau rotation trừ khi có cơ chế quản lý phiên bản key và giới hạn truy vấn.
-- Với secret xác thực như mật khẩu/refresh token, **vẫn không nên log** kể cả dưới dạng hash/HMAC nếu không có nhu cầu và mô hình đe dọa được phê duyệt.
+- Never use plain unkeyed SHA-256 on phone numbers/emails because attackers can dictionary-hash candidate inputs.
+- Never place HMAC keys in logs, source code, or unprotected configs; if using KMS, choose key types/APIs supporting signing/MAC and proper permission policies.
+- Stable HMACs allow linkability; rotating keys breaks pre/post-rotation log correlation unless key-versioned lookups and query bounds are designed.
+- Authentication secrets such as passwords/refresh tokens **should still never be logged**, even hashed/HMAC'd, without an approved threat-model justification.
 
-## 7. Masking ở Simple Log Service: xử lý đúng giai đoạn
+## 7. Masking in Simple Log Service: Processing at the Right Stage
 
-Alibaba Cloud **SLS** hỗ trợ xử lý dữ liệu log ở các giai đoạn khác nhau:
+Alibaba Cloud **SLS** supports processing logs at different pipeline stages:
 
-| Giai đoạn | Vị trí xử lý | Dữ liệu thô có thể tồn tại ở đâu? | Dùng khi nào? |
+| Stage | Processing Location | Where Raw Data May Still Exist | When to Use |
 |---|---|---|---|
-| **Ứng dụng** | Trước logger/stdout/file | Chỉ trong vùng xử lý nghiệp vụ, nếu code không vô tình ghi ra nơi khác. | Mặc định ưu tiên, đặc biệt với secret và dữ liệu không được lưu. |
-| **LoongCollector processing plugin** | Phía thu thập trước khi gửi SLS | File/stdout của workload có thể đã chứa raw data. | Bảo vệ bổ sung cho log nguồn khó sửa hoặc nhiều collector. |
-| **SLS ingest processor** | Dịch vụ SLS xử lý trước khi ghi Logstore | Dữ liệu đầu vào đã truyền đến SLS, nhưng có thể được che trước lưu Logstore. | Áp chính sách tập trung khi ingest. |
-| **SLS data transformation** | Sau khi log vào Logstore nguồn | **Raw log vẫn ở Logstore nguồn** nếu chưa có biện pháp khác. | Chuẩn hóa, tổng hợp, xuất ra Logstore đã che trong pipeline có kiểm soát. |
-| **SLS consumer processor** | Khi client đọc log | Logstore vẫn có dữ liệu trước khi xử lý. | Trình bày dữ liệu cho consumer có quyền hạn khác nhau. |
+| **Application** | Before logger/stdout/files | Only in business memory, if code does not leak elsewhere. | Preferred default, especially for secrets and prohibited fields. |
+| **LoongCollector processing plugin** | Collector side before sending to SLS | Workload files/stdout may already contain raw data. | Supplemental protection for hard-to-change legacy apps or shared collectors. |
+| **SLS ingest processor** | SLS service before writing to Logstore | Input traversed network to SLS, yet gets masked before Logstore storage. | Centralized enforcement at ingestion. |
+| **SLS data transformation** | After logs enter source Logstore | **Raw logs remain in source Logstore** without separate measures. | Normalizing, aggregating, or outputting masked views in controlled pipelines. |
+| **SLS consumer processor** | When clients read logs | Logstore still stores pre-processed data. | Serving tailored views to consumers with varying privileges. |
 
-Đừng nhầm một dashboard chỉ hiển thị giá trị đã che với việc **toàn bộ storage** đã được che. Muốn bảo vệ dữ liệu tại nguồn, phải tránh tạo bản ghi raw ngay từ ứng dụng.
+Never confuse a dashboard displaying masked values with **the underlying storage** being masked. To keep raw data out of storage, block or mask it before storage.
 
-### 7.1. Tạo ingest processor bằng SPL
+### 7.1. Creating an Ingest Processor with SPL
 
-Theo hướng dẫn SLS hiện hành, vào **Simple Log Service console → Project → Resources → Data Processor → Ingest Processor → Create**, cấu hình tên, SPL và **Error Handling**, sau đó gắn ingest processor vào Logstore qua cấu hình Logstore. Các thay đổi gắn processor có thể cần khoảng một phút để áp dụng lên log mới.
+Per current SLS docs, open **Simple Log Service console → Project → Resources → Data Processor → Ingest Processor → Create**, set name, SPL, and **Error Handling**, then attach the ingest processor to the Logstore via Logstore settings. Attaching a processor can take roughly a minute to apply to newly arriving logs.
 
-Ví dụ **minh họa SPL** khi Logstore nhận trường text `content` và một số trường top-level:
+Illustrative **SPL example** when a Logstore receives text field `content` plus top-level fields:
 
 ~~~sql
 * | extend content = mask(
@@ -424,73 +424,73 @@ Ví dụ **minh họa SPL** khi Logstore nhận trường text `content` và m�
   | project-away authorization, cookie, access_key_secret, request_body
 ~~~
 
-Ở đây:
+Here:
 
-- `mask(content, ...)` hoạt động trên text ở trường `content`; chế độ `keyword` nhận diện các cặp key/value thông dụng được nêu trong tham số. Có thể dùng chế độ `buildin` cho các kiểu mẫu như email hoặc thẻ thanh toán theo quy tắc được SLS hỗ trợ.
-- `project-away` bỏ các trường top-level nhạy cảm đã được xác định, nhưng **không tự xóa một key nằm trong JSON được nối vào chuỗi văn bản khác**.
-- Đây là **một lớp bảo vệ bổ sung**. Ví dụ giả định tên trường và cấu trúc đầu vào cụ thể; phải chạy thử trong SLS với dữ liệu giả lập và xem bản ghi đầu ra. Nếu ứng dụng có field JSON lồng sâu, log do SDK thêm metadata hoặc alias khác như `authorizationHeader`, cần mở rộng allowlist và chính sách gốc.
-- Hàm `mask` hiện được Alibaba Cloud hỗ trợ cho **ingest processor và data transformation phiên bản mới**. Không mặc định khả dụng trong mọi dạng SLS processing hoặc mọi cú pháp cũ.
-- Với AccessKey Secret, bearer token, password và khóa mã hóa, mục tiêu vẫn là **bỏ cả field**, không dựa duy nhất vào regex hoặc giữ vài ký tự để gỡ lỗi.
+- `mask(content, ...)` operates on text inside `content`; `keyword` mode detects common key/value pairs listed in parameters. `buildin` mode can detect patterns like emails or payment cards per SLS-supported rules.
+- `project-away` drops named top-level sensitive fields, yet **does not automatically strip a key embedded inside a JSON string concatenated into another text field**.
+- This is a **supplemental defense layer**. The example assumes specific field names and input shapes; test inside SLS with dummy payloads and inspect output records. If apps emit deeply nested JSON, SDK metadata, or aliases like `authorizationHeader`, expand allowlists and source policies.
+- The `mask` function is currently supported by Alibaba Cloud in **ingest processors and newer data transformations**. Do not assume it works across all SLS processing modes or legacy syntaxes.
+- For AccessKey Secrets, bearer tokens, passwords, and encryption keys, the goal remains **dropping the whole field**, never relying solely on regexes or preserving trailing chars for debugging.
 
-Có thể dùng `regexp_replace` cho mẫu cụ thể như số điện thoại hoặc email, nhưng regex dễ bỏ sót định dạng Unicode, JSON escaping, nhiều biến thể key hoặc dữ liệu bị chia qua nhiều trường. Cần có test với dữ liệu thực tế đã được giả lập và giám sát false negative; không xem regex đơn lẻ là giải pháp bao quát.
+`regexp_replace` can target patterns like phone numbers or emails, yet regexes easily miss Unicode variations, JSON escaping, key variants, or split fields. Test against realistic dummy payloads and monitor false negatives rather than treating a single regex as a complete solution.
 
-### 7.2. Chế độ lỗi của ingest processor ảnh hưởng trực tiếp đến bí mật
+### 7.2. Ingest Processor Error Handling Directly Affects Secret Safety
 
-Tài liệu SLS nêu các lựa chọn khi **SPL processing thất bại**:
+SLS documentation lists options when **SPL processing fails**:
 
-- **Retain Raw Data:** tiếp tục giữ dữ liệu gốc. Với pipeline nhận secret, lựa chọn này có thể khiến dữ liệu nhạy cảm lọt vào Logstore.
-- **Discard Raw Data:** bỏ sự kiện gặp lỗi xử lý. Giảm nguy cơ lưu raw log nhưng có thể làm mất bằng chứng vận hành; cần cảnh báo, thống kê và kiểm tra tác động đến yêu cầu audit.
-- **Lỗi cú pháp SPL:** tài liệu chỉ rõ lỗi phân tích cú pháp khiến hệ thống **giữ raw data theo mặc định**, ngay cả khi bạn đang dự tính cơ chế xử lý lỗi khác. Việc bỏ hoặc ngắt kết nối ingest processor cũng có thể khiến log mới đi thẳng vào Logstore không qua masking.
+- **Retain Raw Data:** keeps the original event. In pipelines receiving secrets, this can leak sensitive data straight into the Logstore.
+- **Discard Raw Data:** drops events that fail processing. Reduces raw leak risk at the cost of losing operational visibility; pair with alerts, counters, and audit-impact reviews.
+- **SPL syntax errors:** docs note syntax/parsing errors cause the system to **retain raw data by default**, even when other error-handling settings were intended. Removing or detaching an ingest processor also lets new logs bypass masking straight into the Logstore.
 
-Do đó, với dữ liệu thuộc loại **không được phép xuất hiện trong log**, cách có khả năng bảo đảm cao hơn là **không ghi tại nguồn**. Với ingest processor, cần thử cả cấu hình hợp lệ, field không hợp lệ, thay đổi processor, tình huống rollback và chế độ lỗi; phân quyền chặt cho người có quyền sửa hoặc tháo processor.
+Therefore, for data that **must never appear in logs**, the highest-assurance control is **not logging it at the source**. For ingest processors, test valid configs, malformed fields, processor edits, rollbacks, and error modes; tightly restrict who can edit or detach processors.
 
-### 7.3. Quy trình xác minh masking trong SLS
+### 7.3. SLS Masking Verification Procedure
 
-1. Tạo một Project/Logstore thử nghiệm, cấu hình retention ngắn phù hợp và quyền RAM chỉ đủ cho bài lab.
-2. Gửi tập sự kiện **giả lập** gồm các key `password`, `access_token`, `email`, `phone` và log kỹ thuật sạch; không dùng secret thật.
-3. Tạo và gắn ingest processor theo quy tắc đã duyệt. Đợi cấu hình có hiệu lực rồi gửi lại sự kiện.
-4. Dùng truy vấn SLS kiểm tra bản ghi mới: các key bị bỏ, các giá trị cần mask đã được che, trường `service`, `event` và `trace_id` còn đủ để tìm lỗi.
-5. Cố tình gửi sự kiện thiếu field, key viết hoa, nested JSON, chuỗi có line break, ký tự Unicode và dữ liệu không match pattern. Ghi nhận khả năng bỏ sót.
-6. Kiểm tra đường truy xuất khác: API query, dashboard, alert webhook, export job và liên kết sang dịch vụ quan sát.
-7. Chỉ khi đã xác minh mới điều chỉnh pipeline production; theo dõi cấu hình processor và tỷ lệ log bị loại sau mỗi lần đổi.
+1. Create a test Project/Logstore with short retention and lab-scoped RAM permissions.
+2. Send **dummy** events containing `password`, `access_token`, `email`, `phone`, plus clean technical logs; never use real secrets.
+3. Create and attach the approved ingest processor. Wait for activation and resend test events.
+4. Query SLS to confirm new records drop specified keys, mask target values, and preserve `service`, `event`, and `trace_id` for troubleshooting.
+5. Intentionally send events with missing fields, uppercase keys, nested JSON, line breaks, special Unicode, and non-matching patterns. Record gaps.
+6. Check downstream consumers: API queries, dashboards, alert webhooks, export jobs, and observability links.
+7. Apply to production pipelines only after validation; monitor processor config and dropped-log rates after every change.
 
-### 7.4. Bảo vệ Logstore, query và export
+### 7.4. Protecting Logstores, Queries, and Exports
 
-SLS có cơ chế **mã hóa dữ liệu truyền qua HTTPS/TLS** và **mã hóa tại nơi lưu trữ**. Theo thiết kế Logstore, có thể dùng khóa được dịch vụ quản lý hoặc BYOK tích hợp KMS khi cần kiểm soát key. Nếu dùng BYOK, việc vô hiệu hóa hoặc xóa master key có thể khiến thao tác đọc/ghi Logstore thất bại; phải đưa việc quản lý key vào kế hoạch vận hành và khôi phục.
+SLS supports **HTTPS/TLS encryption in transit** and **encryption at rest**. By Logstore design, you can use service-managed keys or KMS-integrated BYOK when key control is needed. With BYOK, disabling or deleting the master key can break Logstore reads/writes; integrate key management into operations and recovery plans.
 
-Ngoài mã hóa, cần kiểm soát:
+Beyond encryption, enforce:
 
-- **RAM least privilege:** người phát log không cần quyền đọc log; người đọc log không mặc nhiên được sửa Logstore/processor hoặc export dữ liệu; phân tách quyền theo project/logstore, môi trường và loại dữ liệu.
-- **Retention:** cấu hình ngày lưu theo mục đích, yêu cầu pháp lý và kinh phí; tránh lưu mãi không cần thiết. Dùng Logstore riêng cho ứng dụng, security audit và access log nếu nhu cầu/quyền khác nhau.
-- **Audit:** ghi nhận ai xem hoặc export log khi cơ chế audit hỗ trợ, phát hiện truy vấn rộng, export bất thường và thay đổi retention/policy/processor.
-- **Mạng:** ưu tiên endpoint/VPC phù hợp khi workload ở Alibaba Cloud, dùng TLS cho truyền tải; không để endpoint ingestion hoặc dashboard trở thành dịch vụ công khai không xác thực.
-- **Export và bản sao:** SLS → OSS, SIEM, ticket, email, screenshot hoặc CSV đều tạo thêm bản sao cần phân quyền, retention và kiểm tra masking tương tự.
-- **Độ tin cậy:** nếu log bị loại khi processor lỗi, cần metric/cảnh báo riêng để tránh mất khả năng điều tra âm thầm; điều chỉnh dựa trên đánh giá rủi ro dữ liệu.
+- **RAM least privilege:** log producers do not need log read rights; log readers should not automatically edit Logstores/processors or export data; scope permissions by project/logstore, environment, and data type.
+- **Retention:** configure retention days matching purpose, regulations, and budgets; avoid retaining indefinitely. Separate Logstores for app logs, security audits, and access logs when consumers/permissions differ.
+- **Auditing:** log who queries or exports logs where supported; detect overly broad queries, unusual exports, and retention/policy/processor edits.
+- **Networking:** prefer VPC/private endpoints on Alibaba Cloud with TLS; never leave ingestion or dashboard endpoints open without authentication.
+- **Exports and copies:** SLS → OSS, SIEM, tickets, emails, screenshots, or CSVs create new copies requiring matching permissions, retention, and masking checks.
+- **Reliability:** if events are dropped on processor errors, emit metrics/alerts so telemetry loss does not go unnoticed; tune based on data risk assessments.
 
-**KMS Secrets Manager** phù hợp lưu và xoay nhiều loại credential của ứng dụng, bao gồm RAM secrets trong phạm vi được hỗ trợ. Nó không tự “tẩy sạch” secret đã được ứng dụng ghi ra log. Quyền lấy secret của workload phải độc lập với quyền truy vấn log và quyền detokenize.
+**KMS Secrets Manager** stores and rotates application credentials, including RAM secrets where supported. It does not "scrub" secrets already logged by apps. Workload permissions to fetch secrets must stay independent of log query and detokenization permissions.
 
-## 8. Kiểm thử và đo hiệu quả bảo vệ log
+## 8. Testing and Measuring Log Protection Effectiveness
 
-Không thể đánh giá giải pháp bằng việc nhìn thấy một dòng log đã che. Phải kiểm tra **điều kiện không được phép xuất hiện** ở từng điểm của pipeline, trên cả đường thành công và đường lỗi.
+Seeing one masked log line is not enough. You must test **non-appearance guarantees** at every pipeline hop across both success and failure paths.
 
-### 8.1. Bộ dữ liệu thử nghiệm an toàn
+### 8.1. Safe Test Dataset
 
-Tạo **canary values hoàn toàn giả lập**, có tiền tố dễ nhận biết như `LAB_ONLY_NEVER_REAL_SECRET`, email `tester@example.test`, số điện thoại thử nghiệm và token giả. Tránh dùng AccessKey hoặc token thật của môi trường Alibaba Cloud để kiểm tra.
+Create **purely synthetic canary values** with unmistakable prefixes like `LAB_ONLY_NEVER_REAL_SECRET`, email `tester@example.test`, test phone numbers, and dummy tokens. Never test with real Alibaba Cloud AccessKeys or tokens.
 
-| Trường hợp thử | Input giả lập | Kết quả kỳ vọng |
+| Test Case | Dummy Input | Expected Output |
 |---|---|---|
-| Request thành công | Payload đơn hàng có email, phone, token giả | Log giữ `event`, `status`, `trace_id`, `order_token`; không có raw payload. |
-| Validation error | Trường `password` dài hoặc format sai | Log chỉ có mã `VALIDATION_FAILED`; không phản chiếu giá trị đầu vào. |
-| Exception của SDK | Exception message chứa URL/query hoặc credential giả | Log vận hành không chứa chuỗi canary; vẫn biết service và mã lỗi. |
-| Dữ liệu lồng nhiều cấp | JSON nested array chứa `secret`, `authorization` | Trường nhạy cảm bị loại ở nguồn; masking bổ sung không giả định chỉ có level 1. |
-| Khác biệt chữ hoa/thường | `Authorization`, `authorization`, `AUTHORIZATION` | Không trường nào lọt qua chỉ vì alias. |
-| Giá trị xuống dòng/Unicode | Chuỗi chứa CR/LF, ký tự escape, UTF-8 đặc biệt | Structured logger không tạo dòng log giả hoặc làm hỏng parse. |
-| Access log | URL có `?access_token=LAB_ONLY...` | Log dùng route template hoặc bỏ query nhạy cảm. |
-| APM/tracing | HTTP header chứa token giả | Span attributes/baggage không mang token; chỉ có metadata cần thiết. |
-| Collector/SLS | Processor bị lỗi cấu hình hoặc bị tháo | Có cảnh báo và chính sách fail-safe; không âm thầm lưu raw secret. |
-| Export | Truy vấn log được đưa sang OSS/SIEM | Bản xuất tiếp tục tuân thủ schema, phân quyền và retention. |
+| Successful request | Order payload with dummy email, phone, token | Logs keep `event`, `status`, `trace_id`, `order_token`; zero raw payload. |
+| Validation error | Oversized or malformed `password` field | Logs show only `VALIDATION_FAILED`; never echoes input value. |
+| SDK exception | Exception message holding URL/query or dummy credential | Operational logs omit canary strings while preserving service and error code. |
+| Deeply nested data | Nested JSON array with `secret`, `authorization` | Sensitive fields dropped at source; supplemental masking does not assume depth 1 only. |
+| Case variations | `Authorization`, `authorization`, `AUTHORIZATION` | Zero fields slip through via casing aliases. |
+| Newlines / Unicode | Strings with CR/LF, escapes, special UTF-8 | Structured logger prevents forged log lines or parser breakage. |
+| Access logs | URL containing `?access_token=LAB_ONLY...` | Logs use route templates or strip sensitive query parameters. |
+| APM / tracing | HTTP headers holding dummy token | Span attributes/baggage omit tokens; keep only necessary metadata. |
+| Collector / SLS | Misconfigured or detached processor | Alerts fire and fail-safe policy holds; raw secrets not silently stored. |
+| Exports | Queried logs sent to OSS/SIEM | Exports maintain schema, permissions, and retention. |
 
-Ví dụ unit test cho phương thức masking ở mục 5, đặt test trong cùng package `com.example.shop.logging`:
+Unit test example for the Section 5 masking helper placed in package `com.example.shop.logging`:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -511,82 +511,82 @@ class SafeOrderAuditTest {
 }
 ~~~
 
-Unit test trên chứng minh được **hàm masking đơn giản**, chưa chứng minh dữ liệu an toàn trong stdout, Logback encoder, LoongCollector hay SLS. Với hệ thống thật, nên bổ sung integration test ghi một request giả lập, đọc các bản ghi từ nguồn thu thập thử nghiệm và tìm canary qua **mọi trường**.
+This unit test verifies **a simple masking helper**, not stdout, Logback encoders, LoongCollector, or SLS. For real systems, add integration tests that emit a synthetic request, read back records from a test sink, and scan **every field** for canaries.
 
-### 8.2. Chỉ số đo lường
+### 8.2. Measurement Metrics
 
-- **Tỷ lệ sự kiện bị phát hiện vi phạm:** số log chứa canary/secret pattern chia cho số log kiểm tra; mục tiêu cho danh mục secret bị cấm là **0**.
-- **Masking false negative:** các giá trị cần che nhưng vẫn xuất hiện; đây là lỗi có mức nghiêm trọng cao.
-- **Masking false positive:** giá trị vận hành hợp lệ bị che không cần thiết; có thể làm giảm khả năng điều tra.
-- **Dữ liệu bị loại do pipeline lỗi:** đếm và cảnh báo theo collector/ingest processor, không chấp nhận mất log âm thầm.
-- **Dung lượng và chi phí:** bytes ingest/ngày, tỷ lệ dữ liệu bị bỏ, thời hạn giữ, lượng export, số request API query; đánh giá mức tiết kiệm khi không đưa raw payload vào log.
-- **Quyền truy cập:** số principal có quyền đọc/xuất log, thay chính sách processor, detokenize hoặc truy cập vault; rà định kỳ.
-- **Độ trễ và độ tin cậy:** chi phí CPU/latency do token service hoặc masking thêm vào request và tỷ lệ thất bại khi tokenization không khả dụng.
+- **Policy violation rate:** logs containing canaries/prohibited secret patterns divided by logs inspected; target for prohibited secrets is **0**.
+- **Masking false negatives:** sensitive values that should be masked yet appear unmasked; high-severity defects.
+- **Masking false positives:** valid operational values unnecessarily masked, hurting troubleshooting.
+- **Pipeline drop count:** events dropped due to collector/ingest processor errors; count and alert—never lose logs silently.
+- **Volume and cost:** daily ingested bytes, drop ratio, retention days, export volume, query API counts; quantify savings from omitting raw payloads.
+- **Access scope:** principals permitted to read/export logs, edit processors, detokenize, or access the vault; audit periodically.
+- **Latency and reliability:** CPU/latency overhead of tokenization/masking on requests, plus failure behavior when tokenization is unavailable.
 
-Không dùng một bộ regex quét log làm chứng nhận duy nhất; nó cũng có thể bỏ sót secret được chia nhỏ, mã hóa nhiều lớp, key lạ hoặc payload nhúng.
+Never rely solely on a single log-scanning regex as certification; regexes miss split secrets, multi-encoded payloads, unfamiliar keys, or embedded blobs.
 
-## 9. Ứng phó khi dữ liệu nhạy cảm đã lọt vào log
+## 9. Responding When Sensitive Data Has Leaked into Logs
 
-Nếu phát hiện mật khẩu, AccessKey Secret, bearer token hoặc PII đã được gửi vào SLS hay một nơi lưu trữ khác, coi đó là **sự cố bảo mật dữ liệu** cần xử lý theo mức ảnh hưởng.
+If passwords, AccessKey Secrets, bearer tokens, or PII enter SLS or another store, treat it as a **data security incident** scaled to impact:
 
-1. **Ngăn nguồn phát:** tắt đoạn logging không an toàn, giảm mức log debug/wire logging, xử lý pipeline lỗi và triển khai bản vá đã thử nghiệm. Không tiếp tục xuất raw secret để “quan sát thêm”.
-2. **Thu hồi credential:** với secret xác thực đã lộ, đánh giá xoay/thu hồi token, AccessKey, password, key và session liên quan theo khả năng lạm dụng. Masking dữ liệu trong Logstore **không khôi phục tính bí mật** của credential đã lộ.
-3. **Hạn chế truy cập:** khóa quyền đọc/xuất không cần thiết ở SLS, OSS, SIEM và hệ thống giám sát; xác minh lại RAM policy, role, account, retention, alert destinations.
-4. **Bảo toàn chứng cứ:** lập timeline, xác định Logstore, service, region, mốc đầu/cuối xuất hiện, ai đã đọc/export, bản sao nào đã tạo. Chỉ lưu mẫu đã che trong tài liệu điều tra khi không cần giá trị gốc.
-5. **Đánh giá phạm vi:** có chứa dữ liệu tài chính/PII hay không, bao nhiêu bản ghi, tenant nào, thời gian tồn tại và khả năng đã bị truy cập trái phép. Sử dụng audit logs khi đã bật; công nhận giới hạn của log.
-6. **Dọn và giảm tồn lưu:** phối hợp người sở hữu dữ liệu xác định quy trình xóa, rút ngắn retention, thu hồi link/export hoặc cô lập Logstore nguồn phù hợp với nghĩa vụ bảo toàn chứng cứ. Tránh xóa mù quáng dữ liệu forensic/audit khi chưa đánh giá.
-7. **Đóng incident:** kiểm thử lại tại ứng dụng, collector, SLS, dashboard và các bản export; bổ sung detection rule, owner, deadline và đánh giá yêu cầu thông báo theo quy định áp dụng.
+1. **Stop the source:** disable unsafe logging, lower debug/wire log levels, fix broken pipelines, and deploy tested patches. Never keep emitting raw secrets "to gather more observations".
+2. **Revoke credentials:** for exposed auth secrets, rotate/revoke affected tokens, AccessKeys, passwords, keys, and sessions based on abuse risk. Masking in a Logstore **does not restore secrecy** to an already-leaked credential.
+3. **Restrict access:** lock down unnecessary read/export permissions across SLS, OSS, SIEM, and monitoring tools; re-verify RAM policies, roles, accounts, retention, and alert destinations.
+4. **Preserve evidence:** build a timeline identifying Logstores, services, regions, first/last exposure timestamps, who read/exported logs, and created copies. Keep only redacted samples in investigation docs unless originals are strictly required.
+5. **Assess scope:** determine whether financial/PII data appeared, record counts, affected tenants, exposure duration, and unauthorized access signs using audit logs while recognizing log limitations.
+6. **Clean up and shrink retention:** coordinate with data owners on deletion procedures, shortened retention, revoking links/exports, or isolating source Logstores consistent with evidence preservation obligations. Never blindly delete forensic/audit data before evaluation.
+7. **Close the incident:** re-verify app, collector, SLS, dashboards, and exports; add detection rules, owners, deadlines, and assess regulatory notification obligations.
 
-**Ví dụ:** một job Spring Boot bật HTTP debug log và ghi `Authorization: Bearer ...`. Việc cấu hình SLS ingest processor để che những log **từ hôm nay** không thay đổi những log đã có ở nơi khác và không làm token cũ hết hiệu lực. Phải dừng logging, thu hồi token thích hợp, hạn chế đọc bản ghi cũ và điều tra các điểm lưu.
+**Example:** a Spring Boot job turns on HTTP debug logging and logs `Authorization: Bearer ...`. Adding an SLS ingest processor to mask logs **starting today** leaves historical logs elsewhere untouched and leaves old tokens valid. You must stop the logging, revoke affected tokens, lock down old records, and audit every copy location.
 
-## 10. Bài thực hành: bảo vệ log đặt hàng trên Alibaba Cloud
+## 10. Hands-on Lab: Protecting Ordering Logs on Alibaba Cloud
 
-**Bối cảnh:** ba dịch vụ Spring Boot `order-service`, `payment-service` và `notification-service` chạy trên ACK hoặc ECS. Các log ứng dụng được thu thập bằng LoongCollector và đưa vào một SLS Project. Dữ liệu nghiệp vụ gồm email, số điện thoại, order ID và một token giả lập.
+**Context:** three Spring Boot services `order-service`, `payment-service`, and `notification-service` run on ACK or ECS. Application logs are collected by LoongCollector into an SLS Project. Business data includes email, phone number, order ID, and a dummy token.
 
-**Nhiệm vụ của học viên:**
+**Learner tasks:**
 
-1. **Lập schema log:** ghi 8–12 trường cần thiết cho vận hành như `service`, `event`, `http.route`, `http.status_code`, `trace_id`, `order_token`, `error_code` và `duration_ms`. Viết chính sách deny riêng cho password, AccessKey, cookie, card number và raw body.
-2. **Chọn kỹ thuật:** xác định vì sao order ID nên token hóa trong bài thực hành, điện thoại có thể mask khi hỗ trợ cần bốn số cuối, email không cần ghi và access token bắt buộc bỏ.
-3. **Thực hiện trong ứng dụng:** áp dụng hàm log helper tương tự mục 5 cho event thành công/lỗi, dùng token generator minh họa và mô phỏng kho ánh xạ có phân quyền. Không sử dụng secret thực.
-4. **Kiểm tra đường thu thập:** xác minh stdout/file của ứng dụng không có canary raw; nếu có LoongCollector, kiểm tra cấu hình processing trước truyền.
-5. **Cấu hình SLS:** tạo ingest processor với quy tắc masking/field removal, gắn vào Logstore lab và chạy bộ dữ liệu ở mục 8. Thử một cấu hình lỗi trong **môi trường lab** để quan sát chính sách Error Handling.
-6. **Bảo vệ vận hành:** cấu hình RAM least privilege, retention phù hợp, SSL/TLS, mã hóa lưu trữ theo yêu cầu và giới hạn quyền export. Ghi nhận điểm cần cân nhắc nếu sử dụng KMS BYOK.
-7. **Đối chiếu quan sát:** từ một request bị lỗi, tìm được `trace_id`, service, mã lỗi và thời gian mà không cần raw email/phone/Authorization.
-8. **Báo cáo:** lập bảng “đầu vào → chính sách → output → nơi kiểm tra → kết quả”; ghi false positive/negative và những trường hợp chưa thể chứng minh an toàn.
+1. **Define log schema:** list 8–12 essential operational fields such as `service`, `event`, `http.route`, `http.status_code`, `trace_id`, `order_token`, `error_code`, and `duration_ms`. Write explicit deny rules for passwords, AccessKeys, cookies, card numbers, and raw bodies.
+2. **Choose techniques:** explain why order IDs are tokenized in this lab, why phone numbers may be masked when support needs the last four digits, why emails are omitted, and why access tokens must be dropped.
+3. **Implement in app:** apply a logging helper like Section 5 to success/error events, use the sample token generator, and simulate a permission-scoped mapping store. Never use real secrets.
+4. **Verify collection path:** confirm app stdout/files contain zero raw canaries; if using LoongCollector, inspect pre-transmission processing config.
+5. **Configure SLS:** create an ingest processor with masking/field-removal rules, attach to the lab Logstore, and run the Section 8 test suite. Test one misconfiguration in the **lab environment** to observe Error Handling behavior.
+6. **Operational hardening:** configure RAM least privilege, suitable retention, SSL/TLS, storage encryption as required, and export restrictions. Note considerations if KMS BYOK is used.
+7. **Reconcile observability:** from a failed request, locate `trace_id`, service, error code, and timestamp without needing raw email/phone/`Authorization`.
+8. **Report:** compile an "input → policy → output → inspection point → result" table; document false positives/negatives and any unproven safety boundaries.
 
-### Tiêu chí đạt
+### Passing Criteria
 
-- **Không có credential thật hoặc canary bị cấm** trong log đã ghi và các tuyến export được kiểm tra.
-- Các log vẫn cho phép đối chiếu sự kiện, mã lỗi, service và trace ID; không dựa vào request body để gỡ lỗi.
-- Trình bày đúng sự khác biệt giữa **masking, tokenization, HMAC, encryption và encoding**.
-- Giải thích được tại sao masking sau khi lưu vào Logstore nguồn không ngăn raw data đã có trong Logstore.
-- Có phương án fail-safe khi SLS processor lỗi hoặc bị ngắt kết nối, cùng cảnh báo mất log.
-- Nêu được quyền detokenize, quản lý token mapping, audit và retention.
-- Chỉ dùng dữ liệu giả lập; giải phóng tài nguyên lab khi kết thúc.
+- **Zero real credentials or prohibited canaries** in stored logs or tested export paths.
+- Logs still allow correlating events, error codes, services, and trace IDs without relying on request bodies to debug.
+- Accurately explains differences among **masking, tokenization, HMAC, encryption, and encoding**.
+- Explains why post-ingestion masking does not prevent raw data from entering the source Logstore.
+- Provides a fail-safe plan when SLS processors error or detach, alongside log-loss alerting.
+- Documents detokenization permissions, token mapping management, auditing, and retention.
+- Uses dummy data only; cleans up lab resources upon completion.
 
-## 11. Checklist áp dụng cho dự án thật
+## 11. Production Application Checklist
 
-- [ ] Có inventory các nguồn log: app, web server, SDK, database, middleware, metrics/traces và thư viện bên thứ ba.
-- [ ] Có ma trận phân loại dữ liệu và danh sách allowlist/denylist cho từng loại sự kiện.
-- [ ] Không ghi credential, token xác thực, password, số thẻ đầy đủ và raw request/response nhạy cảm.
-- [ ] Các định danh cần liên kết được token hóa hoặc xử lý bằng cơ chế phù hợp; kho mapping có quyền riêng và audit.
-- [ ] Masking/redaction chạy **trước nơi lưu đầu tiên** có thể truy cập, bất cứ khi nào có thể.
-- [ ] SLS ingest processor được gắn đúng Logstore và đã thử quy tắc cùng Error Handling.
-- [ ] Logstore/OSS export có phân quyền RAM, mã hóa, retention, giám sát và người chịu trách nhiệm.
-- [ ] Các test với canary giả lập đã kiểm tra nested fields, Unicode, exception, URL/query, debug log và đường export.
-- [ ] Đội vận hành có quy trình xử lý khi phát hiện PII/secret đã có trong log, gồm thu hồi credential nếu cần.
-- [ ] Nội dung chính sách được rà lại khi thêm API, SDK, service hoặc thay đổi cấu hình collector.
+- [ ] Inventoried all log sources: apps, web servers, SDKs, databases, middleware, metrics/traces, and third-party libraries.
+- [ ] Defined data classification matrix and per-event allowlist/denylist specifications.
+- [ ] Zero credentials, auth tokens, passwords, full card numbers, or sensitive raw request/response bodies logged.
+- [ ] Correlatable identifiers are tokenized or suitably handled; mapping vaults have separate access controls and audits.
+- [ ] Masking/redaction runs **before the first accessible storage hop** wherever possible.
+- [ ] SLS ingest processors attached to the right Logstores with tested rules and Error Handling modes.
+- [ ] Logstores/OSS exports have RAM least privilege, encryption, retention, monitoring, and owners.
+- [ ] Dummy canary tests cover nested fields, Unicode, exceptions, URLs/queries, debug logs, and export pipelines.
+- [ ] Operations team has a documented incident playbook when PII/secrets reach logs, including credential revocation.
+- [ ] Policies are re-audited whenever APIs, SDKs, services, or collector configurations change.
 
-## Tài liệu tham khảo
+## References
 
-Các liên kết sau phản ánh khả năng và thuật ngữ được công bố tại thời điểm biên soạn. Khi triển khai, kiểm tra lại phiên bản công cụ, region, quyền RAM và hướng dẫn dịch vụ.
+The links below reflect capabilities and terminology published at the time of writing. When deploying, re-verify tool versions, regions, RAM permissions, and service guidance.
 
-1. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): dữ liệu cần loại bỏ khỏi log, log injection, confidentiality, integrity và quyền truy cập.
-2. [Alibaba Cloud SLS — Compare processing plugins, ingest processors, data transformation and consumer processors](https://www.alibabacloud.com/help/en/sls/comparison-of-processing-plug-ins-write-processors-data-processing-and-consumer-processors): khác biệt giai đoạn xử lý, dữ liệu raw và khả năng masking.
-3. [Alibaba Cloud SLS — Manage ingest processors](https://www.alibabacloud.com/help/en/sls/manage-ingest-processors): tạo, gắn, tháo processor và hành vi Error Handling.
-4. [Alibaba Cloud SLS — Use the mask function for data masking](https://www.alibabacloud.com/help/en/sls/data-masking-with-the-mask-function): tham số `mask`, chế độ `keyword`/`buildin`, phạm vi hỗ trợ.
-5. [Alibaba Cloud SLS — Mask data using regular expressions](https://www.alibabacloud.com/help/en/sls/data-masking-with-regex): ví dụ `regexp_replace` cho số điện thoại, email, AccessKey, IP và các loại dữ liệu khác.
-6. [Alibaba Cloud SLS — Encryption of data in transit](https://www.alibabacloud.com/help/en/sls/data-encryption): HTTPS/TLS, server-side encryption và tích hợp KMS BYOK.
-7. [Alibaba Cloud SLS — Manage Logstores](https://www.alibabacloud.com/help/en/sls/manage-a-logstore): retention, tổ chức Logstore, giới hạn quyền và quản lý vòng đời.
-8. [Alibaba Cloud KMS — Manage and use RAM secrets](https://www.alibabacloud.com/help/en/kms/key-management-service/user-guide/manage-and-use-ram-secrets): lưu và xoay AccessKey RAM qua Secrets Manager.
-9. [Alibaba Cloud KMS — Secret management overview](https://www.alibabacloud.com/help/en/kms/key-management-service/user-guide/secret-management-overview): secret types, phiên bản secret và rotation.
+1. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): data to exclude from logs, log injection, confidentiality, integrity, and access control.
+2. [Alibaba Cloud SLS — Compare processing plugins, ingest processors, data transformation and consumer processors](https://www.alibabacloud.com/help/en/sls/comparison-of-processing-plug-ins-write-processors-data-processing-and-consumer-processors): differences across processing stages, raw data persistence, and masking options.
+3. [Alibaba Cloud SLS — Manage ingest processors](https://www.alibabacloud.com/help/en/sls/manage-ingest-processors): creating, attaching, detaching processors, and Error Handling behavior.
+4. [Alibaba Cloud SLS — Use the mask function for data masking](https://www.alibabacloud.com/help/en/sls/data-masking-with-the-mask-function): `mask` parameters, `keyword`/`buildin` modes, and support scope.
+5. [Alibaba Cloud SLS — Mask data using regular expressions](https://www.alibabacloud.com/help/en/sls/data-masking-with-regex): `regexp_replace` examples for phone numbers, emails, AccessKeys, IPs, and other data types.
+6. [Alibaba Cloud SLS — Encryption of data in transit](https://www.alibabacloud.com/help/en/sls/data-encryption): HTTPS/TLS, server-side encryption, and KMS BYOK integration.
+7. [Alibaba Cloud SLS — Manage Logstores](https://www.alibabacloud.com/help/en/sls/manage-a-logstore): retention, Logstore organization, permission boundaries, and lifecycle management.
+8. [Alibaba Cloud KMS — Manage and use RAM secrets](https://www.alibabacloud.com/help/en/kms/key-management-service/user-guide/manage-and-use-ram-secrets): storing and rotating RAM AccessKeys via Secrets Manager.
+9. [Alibaba Cloud KMS — Secret management overview](https://www.alibabacloud.com/help/en/kms/key-management-service/user-guide/secret-management-overview): secret types, versions, and rotation.

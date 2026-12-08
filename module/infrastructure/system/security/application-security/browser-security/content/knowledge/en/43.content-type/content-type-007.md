@@ -1,30 +1,30 @@
-# Upload response: khai báo Content-Type an toàn sau khi nhận tệp
+# Upload responses: declaring a safe Content-Type after receiving files
 
-## 1. Vì sao response của upload endpoint cần được kiểm soát?
+## 1. Why must upload endpoint responses be controlled?
 
-Khi browser upload một tệp, request thường dùng `multipart/form-data` hoặc một định dạng body khác. Server nhận bytes, xác minh tệp, lưu trữ và trả response để thông báo kết quả. Response này có thể là JSON chứa mã tệp, trạng thái quét, kích thước và media type đã xác minh.
+When a browser uploads a file, the request typically uses `multipart/form-data` or another body format. The server receives the bytes, validates the file, stores it, and returns a response reporting the outcome. This response can be JSON containing the file ID, scan status, size, and verified media type.
 
-`Content-Type` của request upload mô tả dữ liệu browser gửi lên. `Content-Type` của response mô tả representation server gửi trở lại. Hai header phục vụ hai chiều khác nhau. Server không nên sao chép MIME type do client khai báo sang response, cũng không nên phản chiếu bytes của tệp upload trong một response HTML chỉ để hiển thị kết quả.
+The upload request's `Content-Type` describes the data sent by the browser. The response's `Content-Type` describes the representation returned by the server. The two headers serve opposite directions. The server must never copy the client-declared MIME type into the response, nor echo the uploaded file's bytes in an HTML response merely to display the result.
 
-Một lỗi thường gặp là upload endpoint nhận file HTML/SVG do người dùng kiểm soát rồi trả ngay nội dung đó với `Content-Type: text/html`, hoặc trả file với `Content-Type` dựa trên filename mà không xác minh. Browser có thể diễn giải response như nội dung chủ động trong origin của ứng dụng. Nếu trang đó có cùng origin với ứng dụng đã đăng nhập, hậu quả có thể vượt khỏi phạm vi một file download.
+A common vulnerability occurs when an upload endpoint accepts a user-controlled HTML/SVG file and immediately returns that content with `Content-Type: text/html`, or returns the file with a `Content-Type` based on the unverified filename. The browser can interpret the response as active content in the application's origin. If that page shares an origin with a logged-in application, the impact can extend well beyond a simple file download.
 
-Bài học này tập trung vào **response sau upload**: chọn status code và media type đúng, thiết kế response body chỉ chứa metadata cần thiết, xử lý lỗi an toàn và tách endpoint preview/download khỏi endpoint nhận tệp.
+This lesson focuses on **post-upload responses**: choosing accurate status codes and media types, designing response bodies that contain only necessary metadata, handling errors safely, and separating preview/download endpoints from the file-ingestion endpoint.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt `Content-Type` request upload với `Content-Type` response.
-- Chọn `application/json` hoặc `application/problem+json` cho upload API.
-- Dùng status code phù hợp cho upload đồng bộ và xử lý bất đồng bộ.
-- Trả metadata đã xác minh thay vì phản chiếu nội dung file.
-- Ngăn stored XSS qua response upload và trang kết quả.
-- Thiết kế endpoint riêng để preview hoặc tải file đã được kiểm tra.
-- Áp dụng `nosniff`, `Content-Disposition`, cache policy và CORS phù hợp.
-- Xử lý lỗi 413, 415, 422 và 5xx mà không làm lộ nội bộ.
-- Kiểm thử response upload bằng DevTools và canary content.
+- Distinguish the upload request's `Content-Type` from the response's `Content-Type`.
+- Choose `application/json` or `application/problem+json` for upload APIs.
+- Use appropriate status codes for synchronous uploads and asynchronous processing.
+- Return verified metadata instead of reflecting file contents.
+- Prevent stored XSS via upload responses and result pages.
+- Design separate endpoints to preview or download inspected files.
+- Apply appropriate `nosniff`, `Content-Disposition`, cache policies, and CORS.
+- Handle `413`, `415`, `422`, and `5xx` errors without leaking internal details.
+- Test upload responses using DevTools and canary content.
 
-## 2. Hai chiều Content-Type trong một luồng upload
+## 2. Two directions of Content-Type in an upload flow
 
-Luồng upload có request và response riêng:
+An upload flow has separate requests and responses:
 
 ```mermaid
 sequenceDiagram
@@ -33,16 +33,16 @@ sequenceDiagram
     participant V as Validation/Scanner
     participant S as Private Storage
     B->>API: POST multipart/form-data
-    Note over B,API: Request Content-Type mô tả body gửi lên
-    API->>V: Kiểm tra bytes, parser, policy
+    Note over B,API: Request Content-Type describes uploaded body
+    API->>V: Check bytes, parser, policy
     V-->>API: Verified metadata / reject
-    API->>S: Lưu file đã chấp nhận
-    S-->>API: Storage key nội bộ
+    API->>S: Store accepted file
+    S-->>API: Internal storage key
     API-->>B: 201 application/json
-    Note over API,B: Response Content-Type mô tả JSON metadata
+    Note over API,B: Response Content-Type describes JSON metadata
 ```
 
-Ví dụ request:
+Example request:
 
 ```http
 POST /api/uploads HTTP/1.1
@@ -57,9 +57,9 @@ Content-Type: image/png
 ------browser-boundary--
 ```
 
-Header `Content-Type: image/png` bên trong part là metadata do client cung cấp. Server phải coi nó là input không tin cậy.
+The `Content-Type: image/png` header inside the part is client-supplied metadata. The server must treat it as untrusted input.
 
-Response thành công có thể là:
+A successful response may look like:
 
 ```http
 HTTP/1.1 201 Created
@@ -76,61 +76,61 @@ Location: /api/uploads/upl_8f31c2
 }
 ```
 
-`Content-Type: application/json` mô tả JSON response. `mediaType` trong JSON là metadata của file đã được server xác minh, không phải header response và không được dùng làm bằng chứng an toàn nếu chỉ sao chép từ request.
+`Content-Type: application/json` describes the JSON response. `mediaType` inside the JSON is the server-verified file metadata, not a response header, and must never be treated as proof of safety if simply copied from the request.
 
-### 2.1 Request Content-Type không quyết định response Content-Type
+### 2.1 Request Content-Type does not dictate response Content-Type
 
-Không làm như sau:
+Do not do this:
 
 ```javascript
-// Sai: phản chiếu MIME type do client khai báo.
+// Wrong: reflects the client-declared MIME type.
 res.setHeader("Content-Type", req.file.mimetype);
 res.send(req.file.buffer);
 ```
 
-Đoạn code trên trộn lẫn hai mục đích: MIME type của file upload và media type của response. Nếu client khai báo `text/html` và gửi HTML, server có thể trả HTML ngay từ upload route.
+That code mixes two roles: the uploaded file's MIME type and the response's media type. If a client declares `text/html` and uploads HTML, the server would return HTML directly from the upload route.
 
-Upload API nên trả representation cố định theo hợp đồng, thường là JSON hoặc problem details. Endpoint download/preview riêng sẽ quyết định media type dựa trên metadata đã xác minh và policy hiển thị.
+An upload API should return a fixed representation per contract, usually JSON or problem details. Dedicated download/preview endpoints then determine the media type based on verified metadata and display policies.
 
-### 2.2 Accept và Content-Type không thể thay thế nhau
+### 2.2 Accept and Content-Type cannot substitute for each other
 
-| Header | Hướng | Ý nghĩa |
+| Header | Direction | Meaning |
 | --- | --- | --- |
-| Request `Content-Type` | Browser → server | Body request đang được mã hóa theo media type nào. |
-| Request `Accept` | Browser → server | Client có thể xử lý những media type response nào. |
-| Response `Content-Type` | Server → browser | Body response thực tế thuộc media type nào. |
+| Request `Content-Type` | Browser → server | Media type in which the request body is encoded. |
+| Request `Accept` | Browser → server | Response media types the client can handle. |
+| Response `Content-Type` | Server → browser | Actual media type of the response body. |
 
-Browser gửi `Accept: application/json` không tự làm server trả JSON. Server cần thực hiện content negotiation hoặc định nghĩa upload endpoint luôn trả JSON. Nếu server hỗ trợ nhiều response format theo `Accept`, cần trả đúng `Content-Type` và `Vary: Accept` khi representation thay đổi theo header đó.
+The browser sending `Accept: application/json` does not make the server return JSON automatically. The server must perform content negotiation or define the upload endpoint to always return JSON. If the server supports multiple response formats based on `Accept`, return the accurate `Content-Type` and `Vary: Accept` whenever representations vary by that header.
 
-## 3. Chọn media type cho upload response
+## 3. Choosing media types for upload responses
 
-Với upload API phục vụ giao diện web, `application/json` thường là lựa chọn phù hợp cho response thành công:
+For upload APIs serving web UIs, `application/json` is typically the right choice for successful responses:
 
 ```http
 Content-Type: application/json; charset=utf-8
 ```
 
-JSON giúp client nhận một cấu trúc dữ liệu ổn định gồm file ID, trạng thái xử lý và metadata được phép công khai.
+JSON provides clients with a consistent data structure containing the file ID, processing status, and publicly permitted metadata.
 
-Response lỗi có thể dùng `application/problem+json` theo Problem Details:
+Error responses can use `application/problem+json` per Problem Details:
 
 ```http
 Content-Type: application/problem+json
 ```
 
-Không trả file upload bằng media type gốc ngay tại endpoint nhận file. Tách upload result khỏi nội dung file giúp browser luôn hiểu response theo một hợp đồng API rõ ràng.
+Do not return the uploaded file under its original media type directly from the ingestion endpoint. Separating the upload result from file contents ensures the browser always interprets responses according to a clear API contract.
 
-### 3.1 Khi nào dùng application/json?
+### 3.1 When to use application/json?
 
-Dùng `application/json` cho:
+Use `application/json` for:
 
-- Kết quả upload thành công.
-- Trạng thái xử lý tệp.
-- File identifier và resource URL nội bộ.
-- Metadata đã xác minh và được phép hiển thị.
-- Kết quả validation có cấu trúc.
+- Successful upload results.
+- File processing statuses.
+- File identifiers and internal resource URLs.
+- Verified and display-permitted metadata.
+- Structured validation results.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -142,11 +142,11 @@ Ví dụ:
 }
 ```
 
-`displayName` cần được làm sạch trước khi lưu/trả về. JSON serialization bảo vệ cấu trúc JSON, nhưng frontend vẫn phải encode giá trị khi hiển thị trong HTML/DOM.
+`displayName` must be sanitized before storing/returning. JSON serialization protects JSON structure, yet the frontend must still encode the value when rendering inside HTML/DOM.
 
-### 3.2 Khi nào dùng application/problem+json?
+### 3.2 When to use application/problem+json?
 
-Dùng Problem Details cho lỗi API có thể được client xử lý:
+Use Problem Details for API errors that clients can handle:
 
 ```http
 HTTP/1.1 415 Unsupported Media Type
@@ -162,36 +162,36 @@ X-Content-Type-Options: nosniff
 }
 ```
 
-Response chỉ đưa ra thông tin đủ để người dùng hiểu và sửa request. Không trả stack trace, filesystem path, bucket name, scanner internals hoặc bytes của tệp.
+The response should provide only enough information for users to understand and correct the request. Never return stack traces, filesystem paths, bucket names, scanner internals, or file bytes.
 
-### 3.3 Không trả text/html cho kết quả API
+### 3.3 Do not return text/html for API results
 
-Upload endpoint trả JSON không nên dùng `text/html` chỉ để nhúng thông báo thành công. Nếu browser điều hướng trực tiếp tới endpoint và nhận HTML có chứa filename hoặc nội dung upload, dữ liệu đó có thể trở thành injection point.
+JSON-returning upload endpoints should not use `text/html` merely to embed a success message. If a browser navigates directly to the endpoint and receives HTML containing the filename or uploaded content, that data can become an injection point.
 
-Không dùng template string để ghép user input vào HTML response. Nếu cần trang kết quả, render qua template engine có auto-escaping, encode theo đúng context và giữ response policy riêng.
+Do not use template strings to concatenate user input into HTML responses. If a result page is needed, render it through an auto-escaping template engine, encode for the exact context, and keep separate response policies.
 
-## 4. Chọn HTTP status code cho upload
+## 4. Choosing HTTP status codes for uploads
 
-Status code mô tả kết quả xử lý; `Content-Type` mô tả body response. Chọn hai thứ độc lập và nhất quán.
+Status codes describe the processing outcome; `Content-Type` describes the response body. Choose both independently and consistently.
 
-| Status | Khi dùng | Response thường gặp |
+| Status | When to use | Typical response |
 | --- | --- | --- |
-| `201 Created` | File đã được xác minh và resource đã tạo. | JSON metadata, có thể kèm `Location`. |
-| `202 Accepted` | Đã nhận yêu cầu, còn chờ scan/processing. | JSON trạng thái job/resource. |
-| `200 OK` | Upload endpoint thực hiện một thao tác đã hoàn tất nhưng không tạo resource mới theo semantics API. | JSON kết quả. |
-| `204 No Content` | Thành công nhưng không cần body. | Không có response body; không cần Content-Type. |
-| `400 Bad Request` | Multipart/body sai cấu trúc hoặc request không hợp lệ. | `application/problem+json`. |
-| `401 Unauthorized` | Thiếu hoặc không hợp lệ authentication. | Problem details hoặc response auth theo hợp đồng. |
-| `403 Forbidden` | Đã xác thực nhưng không có quyền upload. | `application/problem+json`. |
-| `413 Content Too Large` | Request/file vượt giới hạn. | Problem details nếu server/proxy có thể trả body. |
-| `415 Unsupported Media Type` | Request representation hoặc loại file không được endpoint chấp nhận. | `application/problem+json`. |
-| `422 Unprocessable Content` | Body parse được nhưng nội dung file không đạt policy/validation. | `application/problem+json`. |
-| `429 Too Many Requests` | Vượt rate limit/quota. | Problem details, có thể kèm `Retry-After`. |
-| `5xx` | Lỗi nội bộ hoặc dependency. | Lỗi tổng quát, không lộ chi tiết nội bộ. |
+| `201 Created` | File verified and resource created. | JSON metadata, optionally with `Location`. |
+| `202 Accepted` | Request accepted, pending scanning/processing. | JSON job/resource status. |
+| `200 OK` | Upload endpoint completed an operation without creating a new resource per API semantics. | JSON result. |
+| `204 No Content` | Succeeded with no body needed. | No response body; no `Content-Type` needed. |
+| `400 Bad Request` | Malformed multipart/body or invalid request. | `application/problem+json`. |
+| `401 Unauthorized` | Missing or invalid authentication. | Problem details or auth response per contract. |
+| `403 Forbidden` | Authenticated but lacking upload permission. | `application/problem+json`. |
+| `413 Content Too Large` | Request/file exceeds limits. | Problem details if server/proxy can return a body. |
+| `415 Unsupported Media Type` | Request representation or file type not accepted by endpoint. | `application/problem+json`. |
+| `422 Unprocessable Content` | Body parsed, yet file content fails policy/validation. | `application/problem+json`. |
+| `429 Too Many Requests` | Rate limit/quota exceeded. | Problem details, optionally with `Retry-After`. |
+| `5xx` | Internal or dependency failure. | Generic error, leaking no internal details. |
 
-### 4.1 201 Created cho upload đồng bộ
+### 4.1 201 Created for synchronous uploads
 
-Nếu server đã lưu resource và resource có thể được truy vấn, `201 Created` là lựa chọn tự nhiên. `Location` có thể trỏ tới API metadata:
+If the server has stored the resource and it can be queried immediately, `201 Created` is natural. `Location` can point to the metadata API:
 
 ```http
 HTTP/1.1 201 Created
@@ -199,11 +199,11 @@ Location: /api/uploads/upl_8f31c2
 Content-Type: application/json; charset=utf-8
 ```
 
-Location không nên chứa token, signed URL dài hạn hoặc đường dẫn filesystem. Client cần gọi API resource theo authorization hiện tại.
+`Location` should not contain tokens, long-lived signed URLs, or filesystem paths. Clients should call the resource API using their current authorization.
 
-### 4.2 202 Accepted cho scan bất đồng bộ
+### 4.2 202 Accepted for asynchronous scanning
 
-Nếu upload đã được nhận nhưng malware scanning, transcoding hoặc CDR chưa hoàn tất, không báo `ready` quá sớm. Trả `202 Accepted` cùng job/resource ID:
+If the upload was received while malware scanning, transcoding, or CDR is still pending, do not report `ready` prematurely. Return `202 Accepted` with the job/resource ID:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -218,17 +218,17 @@ Retry-After: 3
 }
 ```
 
-Client poll status URL bằng session/authentication bình thường. Không đưa capability secret vào URL chỉ để người dùng có thể poll.
+Clients poll the status URL using normal session/authentication. Never put capability secrets in the URL merely so users can poll.
 
-### 4.3 204 No Content không có body
+### 4.3 204 No Content has no body
 
-Nếu hợp đồng API chỉ cần xác nhận đã xóa hoặc thay thế một upload resource, `204` có thể phù hợp. Không gửi JSON body cùng `204`; client không nên kỳ vọng có representation để parse.
+If an API contract only needs to confirm deletion or replacement of an upload resource, `204` may fit. Do not send a JSON body with `204`; clients should not expect a representation to parse.
 
-## 5. Thiết kế response body chỉ chứa metadata
+## 5. Designing response bodies with metadata only
 
-Upload response nên cho client biết điều cần thiết để tiếp tục luồng giao diện. Nó không cần trả lại bytes file, filesystem path hoặc toàn bộ metadata nội bộ.
+Upload responses should tell the client what is needed to continue the UI flow. They should not return raw file bytes, filesystem paths, or all internal metadata.
 
-Ví dụ response tối thiểu:
+Minimal response example:
 
 ```json
 {
@@ -241,48 +241,48 @@ Ví dụ response tối thiểu:
 }
 ```
 
-Các trường cần cân nhắc:
+Fields to consider:
 
-| Trường | Mục đích | Quy tắc |
+| Field | Purpose | Rules |
 | --- | --- | --- |
-| `id` | Định danh resource để truy vấn trạng thái. | Dùng ID nội bộ/opaque; vẫn kiểm tra authorization ở mọi lần truy cập. |
-| `status` | Cho biết `scanning`, `ready`, `rejected` hoặc trạng thái khác. | Chỉ báo `ready` khi pipeline đã hoàn tất. |
-| `displayName` | Hiển thị tên tệp trong UI. | Làm sạch control character, độ dài và ký tự gây nhầm lẫn. |
-| `mediaType` | Cho UI biết loại tệp đã xác minh. | Lấy từ kết quả server-side, không sao chép header multipart. |
-| `size` | Hiển thị kích thước. | Là kích thước bytes server thực nhận/lưu. |
-| `createdAt` | Thời điểm nhận file. | Dùng timestamp do server tạo. |
+| `id` | Resource identifier for status polling. | Use internal/opaque ID; still verify authorization on every access. |
+| `status` | Indicates `scanning`, `ready`, `rejected`, or other states. | Report `ready` only once the pipeline finishes. |
+| `displayName` | Displays the filename in the UI. | Strip control characters, enforce length limits, and remove confusing characters. |
+| `mediaType` | Tells the UI the verified file type. | Taken from server-side verification, never copied from multipart headers. |
+| `size` | Displays file size. | Actual bytes received/stored by the server. |
+| `createdAt` | Receipt timestamp. | Use server-generated timestamp. |
 
-Không trả:
+Do not return:
 
-- Raw file bytes trong JSON hoặc HTML.
-- Đường dẫn filesystem, bucket private hoặc storage key có ý nghĩa nội bộ.
-- Session ID, access token, signed URL dài hạn hoặc secret scanner.
-- Stack trace, exception message nội bộ hoặc cấu hình hạ tầng.
-- Tên file gốc chưa được xử lý nếu có thể chứa dữ liệu nhạy cảm hoặc control character.
+- Raw file bytes inside JSON or HTML.
+- Filesystem paths, private buckets, or internally meaningful storage keys.
+- Session IDs, access tokens, long-lived signed URLs, or scanner secrets.
+- Stack traces, internal exception messages, or infrastructure configuration.
+- Unsanitized original filenames if they may contain sensitive data or control characters.
 
-### 5.1 File ID không phải authorization
+### 5.1 File IDs are not authorization
 
-ID khó đoán giúp giảm khả năng dò tìm nhưng không thay thế kiểm tra quyền. Endpoint `GET /api/uploads/{id}` phải xác thực user và kiểm tra user có quyền đọc resource cụ thể hay không. Trả một ID ngẫu nhiên trong response không làm file trở thành public.
+Unpredictable IDs reduce enumeration risk, but do not replace permission checks. `GET /api/uploads/{id}` must authenticate the user and verify whether that user is permitted to read the specific resource. Returning a random ID in a response does not make the file public.
 
-### 5.2 Không trả storage URL như một mặc định
+### 5.2 Do not return storage URLs by default
 
-Tránh trả bucket URL hoặc signed URL lâu hạn trong response upload nếu client chỉ cần hiển thị trạng thái. Nếu cần tải file, dùng API download có authorization hoặc signed URL scope hẹp, expiry ngắn và không được log/copy vào analytics.
+Avoid returning bucket URLs or long-lived signed URLs in upload responses when the client only needs to show status. If downloading is required, use an authorized download API or narrowly scoped, short-lived signed URLs that are never logged or sent to analytics.
 
-### 5.3 Metadata phải phản ánh trạng thái xử lý thực tế
+### 5.3 Metadata must reflect actual processing state
 
-Nếu scanner chưa hoàn tất, `mediaType` có thể là `pending`/chưa có hoặc chỉ là định dạng dự kiến. Không gắn nhãn `verified` cho dữ liệu mới chỉ dựa trên extension. Response nên phân biệt:
+If scanning is not finished, `mediaType` can be `pending`/absent or only the provisional expected format. Never label data as `verified` based solely on its extension. Responses should distinguish:
 
-- `declaredMediaType`: client khai báo, chỉ để điều tra nếu thực sự cần lưu.
-- `verifiedMediaType`: kết quả server xác minh.
-- `status`: trạng thái tổng thể của pipeline.
+- `declaredMediaType`: client-declared, stored only for investigation if genuinely needed.
+- `verifiedMediaType`: server-verified result.
+- `status`: overall pipeline state.
 
-Thông thường API không cần trả `declaredMediaType` cho frontend; nếu lưu để audit, phải đánh dấu rõ là untrusted metadata.
+Typically the API does not need to return `declaredMediaType` to the frontend; if stored for auditing, mark it explicitly as untrusted metadata.
 
-## 6. Không phản chiếu nội dung upload trong response
+## 6. Do not reflect upload contents in responses
 
-Không trả lại nguyên bytes upload ngay từ endpoint nhận file. Một file HTML/SVG có thể được browser render nếu response khai báo media type tương ứng hoặc browser xử lý theo ngữ cảnh. Việc echo nội dung có thể biến API upload thành endpoint phục vụ nội dung attacker-controlled.
+Never return raw uploaded bytes directly from the file-ingestion endpoint. An HTML/SVG file can be rendered by the browser if the response declares a matching media type or the browser processes it by context. Echoing content can turn the upload API into an endpoint serving attacker-controlled content.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```javascript
 app.post("/upload", upload.single("file"), (req, res) => {
@@ -291,11 +291,11 @@ app.post("/upload", upload.single("file"), (req, res) => {
 });
 ```
 
-Client có thể gửi `mimetype` là `text/html` và bytes HTML. Response sẽ trở thành HTML do attacker kiểm soát trên origin upload API.
+A client can send `mimetype` as `text/html` along with HTML bytes. The response becomes attacker-controlled HTML on the upload API origin.
 
-### 6.1 Trả JSON metadata thay vì file bytes
+### 6.1 Return JSON metadata instead of file bytes
 
-Mẫu an toàn hơn:
+Safer pattern:
 
 ```javascript
 app.post("/api/uploads", upload.single("file"), async (req, res, next) => {
@@ -320,35 +320,35 @@ app.post("/api/uploads", upload.single("file"), async (req, res, next) => {
 });
 ```
 
-`validateAndStore` là phần xử lý server-side: kiểm tra quyền, kích thước, bytes, parser, scanner và storage. Nó không được tin `req.file.mimetype` như kết quả xác minh.
+`validateAndStore` performs server-side processing: checking permissions, sizes, bytes, parsers, scanners, and storage. It must never trust `req.file.mimetype` as verification.
 
-### 6.2 JSON serialization không thay output encoding ở frontend
+### 6.2 JSON serialization does not replace frontend output encoding
 
-Response JSON giữ dữ liệu ở dạng chuỗi JSON, nhưng khi frontend hiển thị `displayName`, không chèn trực tiếp vào `innerHTML`:
+JSON responses keep data as JSON strings, yet when the frontend renders `displayName`, never insert it directly into `innerHTML`:
 
 ```javascript
 const result = await response.json();
 nameElement.textContent = result.displayName;
 ```
 
-`textContent` hiển thị dữ liệu như text. Nếu cần rich HTML, dùng template/sanitizer phù hợp và không đưa tên file hoặc metadata không tin cậy vào HTML context trực tiếp.
+`textContent` displays data as text. If rich HTML is required, use an appropriate template/sanitizer and never inject untrusted filenames or metadata straight into HTML contexts.
 
-### 6.3 Không tạo HTML response bằng string concatenation
+### 6.3 Do not build HTML responses with string concatenation
 
-Tránh:
+Avoid:
 
 ```javascript
-// Không an toàn: displayName có thể do người upload kiểm soát.
+// Unsafe: displayName can be controlled by the uploader.
 res.send("<h1>Uploaded " + req.file.originalname + "</h1>");
 ```
 
-Nếu API cần redirect về trang kết quả, redirect tới một route ứng dụng cố định và lưu kết quả ở server/session state. Trang kết quả tải metadata qua API rồi render bằng output encoding.
+If the API needs to redirect to a result page, redirect to a fixed application route and store the result in server/session state. The result page fetches metadata via the API and renders it with output encoding.
 
-## 7. Response lỗi không được tiết lộ nội bộ
+## 7. Error responses must not disclose internals
 
-Upload thất bại có thể do multipart sai, MIME không được chấp nhận, file hỏng, malware, quota hoặc dependency lỗi. Response nên cung cấp mã lỗi ổn định và thông điệp có thể hành động.
+Uploads can fail due to malformed multipart data, rejected MIME types, corrupted files, malware, quotas, or dependency errors. Responses should provide stable error codes and actionable messages.
 
-Ví dụ lỗi validation:
+Validation error example:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -366,26 +366,26 @@ Cache-Control: no-store
 }
 ```
 
-Không đưa chi tiết như scanner signature, parser stack trace, absolute path, temporary filename hoặc bucket name vào response public.
+Never include details such as scanner signatures, parser stack traces, absolute paths, temporary filenames, or bucket names in public responses.
 
-### 7.1 Phân biệt 415 và 422
+### 7.1 Distinguishing 415 and 422
 
-- `415 Unsupported Media Type`: server không hỗ trợ media type của request representation hoặc loại file theo policy endpoint.
-- `422 Unprocessable Content`: request body có thể parse được nhưng nội dung không vượt qua validation hoặc policy.
+- `415 Unsupported Media Type`: the server does not support the media type of the request representation or the file type per endpoint policy.
+- `422 Unprocessable Content`: the request body is parseable, yet the file content fails validation or policy.
 
-Hợp đồng API cần thống nhất cách dùng hai status này. Không trả `200 OK` cho file bị từ chối rồi yêu cầu frontend tự suy luận qua chuỗi error.
+The API contract must apply these two statuses consistently. Never return `200 OK` for a rejected file and force the frontend to infer failure from an error string.
 
-### 7.2 413 có thể đến từ proxy
+### 7.2 413 may come from a proxy
 
-Reverse proxy/CDN có thể từ chối request trước khi tới ứng dụng. Khi đó body lỗi và `Content-Type` có thể do proxy tạo. Nếu muốn response nhất quán, cấu hình error page/API behavior ở edge; nhưng không được giả định ứng dụng luôn kiểm soát response 413.
+A reverse proxy or CDN may reject a request before it reaches the application. In that case, the error body and `Content-Type` may be generated by the proxy. For consistent responses, configure error pages/API behavior at the edge; never assume the application always controls `413` responses.
 
-### 7.3 Error detail không phản chiếu input
+### 7.3 Error details must not reflect input
 
-Không trả lại nguyên filename, multipart header, query hoặc parser error do file tạo ra. Nếu cần nêu tên file trong UI, trả một display name đã làm sạch và encode. Với lỗi chung, dùng error code để frontend dịch thông báo.
+Never return raw filenames, multipart headers, queries, or file-induced parser errors. If the filename must be mentioned in the UI, return a sanitized display name and encode it. For generic errors, use error codes so the frontend translates messages.
 
-## 8. Header bảo vệ cho upload response
+## 8. Protective headers for upload responses
 
-Một response JSON upload có thể dùng:
+An upload JSON response can use:
 
 ```http
 HTTP/1.1 201 Created
@@ -396,27 +396,27 @@ Cache-Control: no-store
 
 ### 8.1 X-Content-Type-Options: nosniff
 
-`nosniff` là lớp bảo vệ bổ sung để browser áp dụng MIME checking nghiêm ngặt trong các ngữ cảnh như script và stylesheet. Nó không biến một response HTML nguy hiểm thành JSON, không xác minh file upload và không thay thế Content-Disposition cho endpoint download.
+`nosniff` is an additional safeguard telling browsers to apply strict MIME checking in contexts such as scripts and stylesheets. It does not turn a dangerous HTML response into JSON, verify uploaded files, or replace `Content-Disposition` on download endpoints.
 
-Upload API vẫn phải khai báo đúng `Content-Type: application/json` hoặc `application/problem+json`. Không dựa vào `nosniff` để sửa một response trả sai media type.
+The upload API must still declare an accurate `Content-Type: application/json` or `application/problem+json`. Never rely on `nosniff` to fix a response returning the wrong media type.
 
 ### 8.2 Cache-Control: no-store
 
-Upload response có thể chứa file ID, tên hiển thị hoặc trạng thái nghiệp vụ. Với response gắn với user/session, `Cache-Control: no-store` giúp tránh lưu representation trong browser cache hoặc shared cache theo các quy tắc HTTP cache.
+Upload responses can contain file IDs, display names, or business statuses. For responses tied to a user/session, `Cache-Control: no-store` helps avoid storing representations in browser caches or shared caches under HTTP caching rules.
 
-Không gửi `public` hoặc `s-maxage` cho response riêng tư chỉ để tăng hiệu năng. Nếu có endpoint metadata được phép cache, thiết kế cache key, authorization và `private`/`no-store` theo threat model.
+Never send `public` or `s-maxage` on private responses merely for performance. If metadata endpoints are allowed to cache, design cache keys, authorization, and `private`/`no-store` per threat model.
 
-### 8.3 Content-Security-Policy không phải header thay thế Content-Type
+### 8.3 Content-Security-Policy is not a replacement for Content-Type
 
-CSP có thể bảo vệ một HTML page kết quả hoặc preview bằng cách giới hạn script/resource. Nhưng CSP không làm JSON thành JSON và không xác thực bytes upload. Dùng CSP cho trang HTML; dùng media type đúng cho API response.
+CSP can protect a result or preview HTML page by restricting scripts/resources. Yet CSP does not make JSON into JSON and does not validate uploaded bytes. Use CSP for HTML pages; use accurate media types for API responses.
 
-### 8.4 Referrer-Policy và Permissions Policy theo ngữ cảnh
+### 8.4 Context-appropriate Referrer-Policy and Permissions Policy
 
-Upload API JSON thường không cần phát triển một chính sách document như trang HTML. Với trang upload hoặc preview nhạy cảm, cân nhắc `Referrer-Policy: no-referrer`, CSP và Permissions Policy phù hợp. Chỉ thêm header mà endpoint thực sự cần; không coi chúng là biện pháp chống upload MIME confusion.
+JSON upload APIs typically do not need a document-style policy like HTML pages. For sensitive upload or preview pages, consider `Referrer-Policy: no-referrer`, CSP, and an appropriate Permissions Policy. Only add headers the endpoint genuinely needs; do not treat them as defenses against upload MIME confusion.
 
-## 9. Ví dụ upload response với Spring Boot
+## 9. Upload response example with Spring Boot
 
-Trong ứng dụng Java/Spring, khai báo rõ request media type và response media type:
+In Java/Spring applications, declare request and response media types explicitly:
 
 ```java
 @RestController
@@ -457,7 +457,7 @@ class UploadController {
 }
 ```
 
-DTO response:
+Response DTO:
 
 ```java
 public record UploadResponse(
@@ -469,18 +469,18 @@ public record UploadResponse(
 ) {}
 ```
 
-`UploadService.validateAndStore` phải xác minh bytes, parser, kích thước, quota, malware scan và quyền truy cập. Không lấy `MultipartFile.getContentType()` làm `verifiedMediaType`; giá trị đó xuất phát từ request part và do client kiểm soát.
+`UploadService.validateAndStore` must verify bytes, parsers, sizes, quotas, malware scans, and access rights. Never take `MultipartFile.getContentType()` as `verifiedMediaType`; that value comes from the request part and is client-controlled.
 
-### 9.1 Khai báo consumes và produces
+### 9.1 Declaring consumes and produces
 
-- `consumes = MULTIPART_FORM_DATA_VALUE` giới hạn loại request body endpoint nhận.
-- `produces = APPLICATION_JSON_VALUE` mô tả response representation endpoint cung cấp.
+- `consumes = MULTIPART_FORM_DATA_VALUE` restricts the request body types the endpoint accepts.
+- `produces = APPLICATION_JSON_VALUE` describes the response representation the endpoint provides.
 
-`consumes` không xác minh bytes file. `produces` cũng không tự bảo đảm body an toàn nếu controller trả dữ liệu không tin cậy hoặc tự tạo HTML.
+`consumes` does not verify file bytes. Nor does `produces` guarantee a safe body if the controller returns untrusted data or builds raw HTML.
 
-### 9.2 Trả ProblemDetail cho lỗi
+### 9.2 Returning ProblemDetail for errors
 
-Spring hỗ trợ `ProblemDetail` để biểu diễn lỗi:
+Spring supports `ProblemDetail` to represent errors:
 
 ```java
 @ExceptionHandler(UploadValidationException.class)
@@ -506,11 +506,11 @@ ResponseEntity<ProblemDetail> handleUploadValidation(
 }
 ```
 
-Không đưa `exception.getMessage()` vào `detail` nếu message có thể chứa path, parser internals hoặc dữ liệu do attacker tạo. Ghi chi tiết nội bộ vào log đã được kiểm soát bằng request ID.
+Never place `exception.getMessage()` inside `detail` if the message may contain paths, parser internals, or attacker-crafted data. Write internal details to controlled logs correlated by request ID.
 
-## 10. Browser gửi FormData và đọc response đúng cách
+## 10. Browser sending FormData and reading responses properly
 
-Khi dùng `FormData`, để browser tự tạo `Content-Type` cùng boundary:
+When using `FormData`, let the browser generate `Content-Type` along with the boundary:
 
 ```javascript
 const formData = new FormData();
@@ -526,11 +526,11 @@ const response = await fetch("/api/uploads", {
 });
 ```
 
-Không tự đặt `Content-Type: multipart/form-data` khi body là `FormData`. Browser cần thêm boundary thực tế vào header; nếu tự đặt header thiếu boundary, server có thể không parse được multipart body.
+Do not manually set `Content-Type: multipart/form-data` when the body is `FormData`. The browser must append the actual boundary to the header; setting the header manually without the boundary can prevent the server from parsing the multipart body.
 
-### 10.1 Kiểm tra response media type
+### 10.1 Check response media type
 
-Client nên xác nhận server trả representation theo hợp đồng trước khi parse:
+The client should verify that the server returned a contracted representation before parsing:
 
 ```javascript
 function mediaTypeOf(response) {
@@ -564,26 +564,26 @@ async function readUploadResponse(response) {
 }
 ```
 
-Không hiển thị nguyên response body khi server/proxy trả HTML error page. Chỉ dùng trường lỗi được xác định trong schema và render như text. Với response 204, không gọi `response.json()` vì không có body.
+Never display raw response bodies when a server/proxy returns an HTML error page. Use only error fields defined in the schema and render them as text. For `204` responses, do not call `response.json()` because there is no body.
 
-### 10.2 Không biến response lỗi thành HTML
+### 10.2 Do not turn error responses into HTML
 
-Nếu proxy trả trang HTML 413 hoặc 502, frontend cần báo lỗi tổng quát và ghi request ID nếu có. Không đưa HTML response vào `innerHTML` hoặc mở nó trong một iframe chỉ để hiện thông báo.
+If a proxy returns a `413` or `502` HTML page, the frontend should show a generic error and record the request ID if available. Never insert the HTML response into `innerHTML` or open it inside an iframe just to show an error message.
 
-### 10.3 Kiểm tra status và schema
+### 10.3 Check status and schema
 
-Ngoài media type, kiểm tra các trường bắt buộc:
+Beyond media type, check required fields:
 
-- `id` là chuỗi có định dạng theo API contract.
-- `status` thuộc enum đã định nghĩa.
-- `size` là số không âm trong giới hạn ứng dụng.
-- `mediaType` thuộc tập giá trị mà server xác minh.
+- `id` is a string matching the API contract format.
+- `status` belongs to the defined enum.
+- `size` is a non-negative number within application limits.
+- `mediaType` belongs to the server-verified set.
 
-Client validation giúp xử lý response lỗi giao thức; authorization và tính đúng đắn của metadata vẫn do server chịu trách nhiệm.
+Client validation helps handle protocol errors gracefully; authorization and metadata accuracy remain the server's responsibility.
 
-## 11. Upload bất đồng bộ và response trạng thái
+## 11. Asynchronous uploads and status responses
 
-Nhiều hệ thống cần thời gian để scan, chuyển đổi ảnh/video, giải nén hoặc CDR. Upload API nên phản ánh vòng đời xử lý:
+Many systems require time for scanning, image/video conversion, decompression, or CDR. Upload APIs should reflect the processing lifecycle:
 
 ```mermaid
 stateDiagram-v2
@@ -598,11 +598,11 @@ stateDiagram-v2
     Failed --> Retryable
 ```
 
-Response `202 Accepted` chỉ xác nhận server đã nhận yêu cầu xử lý. Nó không xác nhận file đã an toàn hoặc có thể tải xuống.
+A `202 Accepted` response only confirms that the server received the processing request. It does not confirm that the file is safe or downloadable.
 
-### 11.1 Endpoint trạng thái
+### 11.1 Status endpoint
 
-Ví dụ:
+Example:
 
 ```http
 GET /api/uploads/upl_8f31c2 HTTP/1.1
@@ -624,57 +624,57 @@ X-Content-Type-Options: nosniff
 }
 ```
 
-Chỉ khi trạng thái là `ready` và policy cho phép, API mới trả `canDownload: true` hoặc cung cấp route download. Giá trị `canDownload` chỉ hỗ trợ UI; download endpoint vẫn phải kiểm tra authorization và trạng thái file.
+Only when the status is `ready` and policy permits should the API return `canDownload: true` or expose download routes. The `canDownload` value only assists the UI; the download endpoint must still enforce authorization and check file status.
 
-### 11.2 Không để client tự quyết định file đã an toàn
+### 11.2 Do not let clients decide a file is safe
 
-Không cho frontend đổi trạng thái `scanning` thành `ready` chỉ vì đã chờ đủ thời gian. Server là nguồn sự thật cho scanner result, moderation và policy. Mọi endpoint download/preview phải kiểm tra trạng thái ở server.
+Never let the frontend switch status from `scanning` to `ready` merely because enough time has elapsed. The server is the source of truth for scanner results, moderation, and policies. Every download/preview endpoint must check status on the server.
 
-### 11.3 Xử lý scanner lỗi
+### 11.3 Handling scanner failures
 
-Phân biệt `rejected` với `failed`:
+Distinguish `rejected` from `failed`:
 
-- `rejected`: nội dung vi phạm policy hoặc bị scanner xác định không chấp nhận.
-- `failed`: pipeline không thể kết luận do dependency lỗi hoặc timeout.
+- `rejected`: content violates policy or was flagged as unacceptable by the scanner.
+- `failed`: pipeline could not conclude due to a dependency failure or timeout.
 
-Không công khai scanner signature hay rule nội bộ. Có thể trả code tổng quát như `UPLOAD_REJECTED` hoặc `UPLOAD_PROCESSING_FAILED`, kèm request ID để hỗ trợ điều tra.
+Never expose scanner signatures or internal rules. Return generic codes such as `UPLOAD_REJECTED` or `UPLOAD_PROCESSING_FAILED`, accompanied by a request ID for investigation.
 
-## 12. Preview và download phải là endpoint riêng
+## 12. Preview and download must be separate endpoints
 
-Upload response trả metadata. Nếu sản phẩm cần mở file, tạo endpoint khác với authorization và policy response rõ ràng.
+Upload responses return metadata. If the product needs to open files, create separate endpoints with explicit authorization and response policies.
 
-| Endpoint | Response | Mục tiêu |
+| Endpoint | Response | Purpose |
 | --- | --- | --- |
-| `POST /api/uploads` | `application/json` | Nhận file và trả metadata. |
-| `GET /api/uploads/{id}` | `application/json` | Trả trạng thái/metadata. |
-| `GET /api/uploads/{id}/download` | Verified media type + attachment | Tải file. |
-| `GET /api/uploads/{id}/preview` | Verified media type hoặc preview rendition | Hiển thị nội dung được phép. |
+| `POST /api/uploads` | `application/json` | Receive file and return metadata. |
+| `GET /api/uploads/{id}` | `application/json` | Return status/metadata. |
+| `GET /api/uploads/{id}/download` | Verified media type + attachment | Download file. |
+| `GET /api/uploads/{id}/preview` | Verified media type or preview rendition | Display permitted content. |
 
-### 12.1 Download an toàn
+### 12.1 Safe downloads
 
-Download handler cần:
+A download handler must:
 
-- Xác thực user và kiểm tra quyền với file ID.
-- Kiểm tra trạng thái file đã `ready`.
-- Dùng media type server đã xác minh.
-- Dùng `Content-Disposition: attachment` cho nội dung không tin cậy.
-- Thêm `X-Content-Type-Options: nosniff`.
-- Dùng `Cache-Control: private, no-store` nếu file nhạy cảm.
-- Không ghép filesystem path từ ID hoặc filename người dùng.
+- Authenticate the user and check permissions for the file ID.
+- Verify the file status is `ready`.
+- Use the server-verified media type.
+- Use `Content-Disposition: attachment` for untrusted content.
+- Add `X-Content-Type-Options: nosniff`.
+- Use `Cache-Control: private, no-store` if the file is sensitive.
+- Never construct filesystem paths from user IDs or filenames.
 
-### 12.2 Preview an toàn
+### 12.2 Safe previews
 
-Preview chỉ nên hỗ trợ loại file thực sự cần thiết. Với HTML/SVG hoặc định dạng có nội dung active, ưu tiên sanitize/rasterize hoặc dùng origin riêng không có cookie ứng dụng. Có thể dùng iframe sandbox và CSP phù hợp; không dựa vào response JSON upload để bảo vệ trang preview.
+Previews should support only strictly necessary file types. For HTML/SVG or formats with active content, prefer sanitizing/rasterizing or using a separate origin without application cookies. Use sandboxed iframes and appropriate CSP; never rely on the upload JSON response to protect the preview page.
 
-### 12.3 Không phục vụ raw upload từ cùng origin một cách vô điều kiện
+### 12.3 Never serve raw uploads unconditionally from the same origin
 
-Một route static public như `/uploads/{filename}` có thể bỏ qua authorization, trạng thái scan và header policy của download handler. File do người dùng kiểm soát nên nằm ngoài web root; truy cập qua controller/storage gateway kiểm tra quyền và thiết lập response headers.
+A public static route such as `/uploads/{filename}` can bypass authorization, scan status, and download handler header policies. User-controlled files should live outside the web root, accessed through a controller or storage gateway that verifies permissions and sets response headers.
 
-## 13. CORS và upload response cross-origin
+## 13. CORS and cross-origin upload responses
 
-Nếu frontend và upload API khác origin, browser áp dụng CORS để quyết định JavaScript có được đọc response hay không. CORS không xác minh file và không thay authorization.
+If the frontend and upload API live on different origins, browsers apply CORS to decide whether JavaScript can read the response. CORS does not verify files and does not replace authorization.
 
-Ví dụ response cho một frontend được allowlist:
+Example response for an allowlisted frontend:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.com
@@ -683,7 +683,7 @@ Access-Control-Allow-Headers: Authorization, Content-Type, X-CSRF-Token
 Vary: Origin
 ```
 
-Nếu dùng cookie credentials:
+If using cookie credentials:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.com
@@ -691,183 +691,183 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ```
 
-Không dùng `Access-Control-Allow-Origin: *` cùng credentialed CORS. Server phải so khớp `Origin` với allowlist chính xác trước khi phản chiếu origin trong response.
+Never use `Access-Control-Allow-Origin: *` with credentialed CORS. The server must match `Origin` against an exact allowlist before reflecting the origin in the response.
 
-### 13.1 CORS không ngăn server nhận mọi upload cross-site
+### 13.1 CORS does not prevent servers from receiving cross-site uploads
 
-Một form HTML có thể gửi request tới website khác mà không cần JavaScript đọc response. Browser có thể chặn attacker đọc response vì CORS, trong khi server vẫn nhận request. Vì vậy, CORS không phải CSRF protection.
+An HTML form can send requests to another website without JavaScript needing to read the response. The browser may block the attacker from reading the response due to CORS while the server still processes the request. Therefore, CORS is not CSRF protection.
 
-Nếu upload endpoint dùng cookie session:
+If the upload endpoint uses cookie sessions:
 
-- Dùng CSRF token cho request thay đổi trạng thái.
-- Kiểm tra `Origin` theo allowlist khi phù hợp.
-- Dùng Fetch Metadata như lớp phòng vệ bổ sung.
-- Đặt `SameSite` cookie phù hợp với luồng ứng dụng.
-- Không cho upload endpoint thay đổi tài nguyên chỉ dựa vào việc browser gửi cookie.
+- Use CSRF tokens for state-changing requests.
+- Validate `Origin` against an allowlist where appropriate.
+- Use Fetch Metadata as an additional defense layer.
+- Set `SameSite` cookies matching the application flow.
+- Never let an upload endpoint mutate resources solely because the browser sent cookies.
 
-### 13.2 CORS response và Content-Type response là hai chính sách riêng
+### 13.2 CORS responses and Content-Type responses are separate policies
 
-`Access-Control-Allow-Origin` quyết định origin nào được đọc response. `Content-Type` mô tả body response. Một response có `application/json` không tự được phép cross-origin; một response có CORS allow cũng không trở nên an toàn nếu body chứa HTML hoặc dữ liệu nhạy cảm.
+`Access-Control-Allow-Origin` determines which origins can read the response. `Content-Type` describes the response body. A response with `application/json` is not automatically permitted cross-origin; a response with CORS allowed does not become safe if its body contains HTML or sensitive data.
 
-### 13.3 Không phản chiếu Origin tùy tiện
+### 13.3 Never reflect Origin arbitrarily
 
-Tránh:
+Avoid:
 
 ```javascript
-// Sai: mọi Origin đều được cấp quyền đọc response.
+// Wrong: every Origin is granted permission to read responses.
 res.setHeader("Access-Control-Allow-Origin", req.headers.origin);
 ```
 
-Kiểm tra Origin bằng allowlist cấu hình, không dùng kiểm tra chuỗi con như `endsWith("example.com")` nếu có thể chấp nhận host giả. Khi response thay đổi theo Origin, thêm `Vary: Origin`.
+Check `Origin` against a configured allowlist; do not use substring checks such as `endsWith("example.com")` if spoofed hostnames could match. When responses vary by `Origin`, include `Vary: Origin`.
 
-## 14. Redirect sau upload
+## 14. Redirects after upload
 
-Một số form upload truyền thống dùng Post/Redirect/Get:
+Some traditional upload forms use Post/Redirect/Get:
 
-1. Browser POST multipart tới endpoint upload.
-2. Server xử lý và lưu kết quả.
-3. Server trả `303 See Other` tới trang kết quả cố định.
-4. Browser GET trang kết quả bằng URL sạch.
+1. Browser POSTs multipart to the upload endpoint.
+2. Server processes and stores the result.
+3. Server returns `303 See Other` to a fixed result page.
+4. Browser GETs the result page via a clean URL.
 
-Redirect có thể phù hợp với HTML form navigation, nhưng API dùng `fetch` thường nên trả JSON trực tiếp.
+Redirects can fit HTML form navigations, whereas APIs called via `fetch` should generally return JSON directly.
 
-### 14.1 Không redirect tới URL do client kiểm soát
+### 14.1 Never redirect to client-controlled URLs
 
-Không nhận `returnUrl` hoặc `next` từ form rồi redirect tùy ý sau upload. Đây có thể trở thành open redirect. Dùng route cố định hoặc kiểm tra đích redirect theo allowlist.
+Never accept `returnUrl` or `next` from a form and redirect arbitrarily after an upload. This can become an open redirect. Use a fixed route or validate redirect targets against an allowlist.
 
-### 14.2 Không mang secret trong redirect URL
+### 14.2 Never carry secrets in redirect URLs
 
-Không đặt session ID, reset token, storage key hoặc dữ liệu riêng tư vào query của trang kết quả. Nếu cần truyền upload ID, dùng ID resource có authorization và tránh coi ID là credential. Với form navigation, có thể lưu flash state trong session server-side rồi redirect tới URL sạch.
+Never place session IDs, reset tokens, storage keys, or private data in the query string of a result page. If passing an upload ID is required, use an authorization-checked resource ID and avoid treating IDs as credentials. For form navigations, store flash state in the server-side session and redirect to a clean URL.
 
-### 14.3 Trang kết quả HTML phải encode output
+### 14.3 HTML result pages must encode output
 
-Nếu server trả HTML page sau redirect, dùng template auto-escaping. Không nối `originalFilename` hoặc lỗi parser trực tiếp vào HTML. Trang HTML cần CSP và các security headers theo policy của ứng dụng.
+If the server returns an HTML page after redirecting, use an auto-escaping template. Never concatenate `originalFilename` or parser errors directly into HTML. The HTML page needs CSP and security headers per application policy.
 
-## 15. Content negotiation và response nhất quán
+## 15. Content negotiation and consistent responses
 
-Upload API nên có hợp đồng response rõ ràng. Nếu chỉ hỗ trợ JSON, khai báo `produces: application/json` hoặc trả JSON nhất quán cho mọi kết quả có body.
+Upload APIs should have an explicit response contract. If only JSON is supported, declare `produces: application/json` or return JSON consistently for all body-bearing outcomes.
 
-Nếu server hỗ trợ nhiều representation theo `Accept`:
+If the server supports multiple representations by `Accept`:
 
-- Chọn media type thực sự được hỗ trợ.
-- Trả `406 Not Acceptable` nếu không có representation phù hợp theo hợp đồng.
-- Gửi `Vary: Accept` khi cache/proxy cần phân biệt response theo Accept.
-- Không trả HTML error page cho một API client đang yêu cầu JSON mà không có quy ước rõ.
-- Giữ schema ổn định giữa các phiên bản API.
+- Select a genuinely supported media type.
+- Return `406 Not Acceptable` if no matching representation exists per contract.
+- Send `Vary: Accept` when caches/proxies must distinguish responses by `Accept`.
+- Avoid returning HTML error pages to an API client requesting JSON without a clear convention.
+- Keep schemas stable across API versions.
 
-### 15.1 Không dùng request Content-Type để chọn response format
+### 15.1 Never use request Content-Type to pick response format
 
-Request `Content-Type` cho biết body upload được mã hóa thế nào; nó không phải yêu cầu định dạng response. Ví dụ request `multipart/form-data` vẫn có thể nhận response `application/json`.
+Request `Content-Type` indicates how the upload body is encoded; it is not a request for the response format. For example, a `multipart/form-data` request can still receive an `application/json` response.
 
-### 15.2 Không trả nhiều định dạng trong một response bất ngờ
+### 15.2 Do not return unexpected mixed formats
 
-Tránh trả HTML ở success nhưng JSON ở error nếu client được thiết kế chỉ parse JSON. Nếu upload endpoint phục vụ cả form navigation và API, tách route hoặc xác định rõ negotiation theo `Accept`.
+Avoid returning HTML on success while returning JSON on error if the client is built to parse only JSON. If an upload endpoint serves both form navigations and APIs, split routes or define explicit negotiation via `Accept`.
 
-## 16. Kiểm thử response upload
+## 16. Testing upload responses
 
-Kiểm thử response theo nhiều loại input và nhiều kết quả xử lý. Dùng file canary vô hại, không dùng credential hoặc file production.
+Test responses across varied inputs and processing outcomes. Use harmless canary files, never production credentials or files.
 
-### 16.1 Ma trận response
+### 16.1 Response matrix
 
-| Ca | Request/file | Kết quả | Response Content-Type mong đợi |
+| Case | Request/file | Outcome | Expected response Content-Type |
 | --- | --- | --- | --- |
-| U1 | Multipart hợp lệ, scan hoàn tất | `201 Created` | `application/json` |
-| U2 | Multipart hợp lệ, scan đang chạy | `202 Accepted` | `application/json` |
-| U3 | Multipart sai cấu trúc | `400 Bad Request` | `application/problem+json` |
-| U4 | Request media type không hỗ trợ | `415 Unsupported Media Type` | `application/problem+json` nếu body được trả |
-| U5 | File parse được nhưng bị policy từ chối | `422 Unprocessable Content` | `application/problem+json` |
-| U6 | File vượt giới hạn | `413 Content Too Large` | Problem details nếu edge hỗ trợ |
-| U7 | Không có quyền upload | `401` hoặc `403` | Response lỗi theo API contract |
-| U8 | Upload thành công nhưng không cần body | `204 No Content` | Không có body/Content-Type |
-| U9 | Scanner dependency lỗi | `5xx` hoặc trạng thái job `failed` | Error schema ổn định |
+| U1 | Valid multipart, scan complete | `201 Created` | `application/json` |
+| U2 | Valid multipart, scan running | `202 Accepted` | `application/json` |
+| U3 | Malformed multipart | `400 Bad Request` | `application/problem+json` |
+| U4 | Unsupported request media type | `415 Unsupported Media Type` | `application/problem+json` if body returned |
+| U5 | File parseable, yet rejected by policy | `422 Unprocessable Content` | `application/problem+json` |
+| U6 | File exceeds limit | `413 Content Too Large` | Problem details if edge supports |
+| U7 | Lacking upload permission | `401` or `403` | Error response per API contract |
+| U8 | Upload succeeded, no body needed | `204 No Content` | No body/`Content-Type` |
+| U9 | Scanner dependency failure | `5xx` or job status `failed` | Consistent error schema |
 
-### 16.2 Kiểm tra header và body
+### 16.2 Inspecting headers and body
 
-Trong DevTools → Network:
+In DevTools → Network:
 
-1. Chọn request POST upload.
-2. Xem Request Headers và xác nhận browser tự thêm multipart boundary.
-3. Xem Response Headers: status, Content-Type, nosniff, Cache-Control, Location và CORS headers nếu cross-origin.
-4. Xem Response body và xác nhận chỉ có metadata đã cho phép.
-5. Kiểm tra không có raw file bytes, storage path, signed URL dài hạn hoặc stack trace.
-6. Thử HTML/SVG canary và xác nhận upload response vẫn là JSON metadata.
-7. Mở endpoint download/preview riêng và kiểm tra header theo policy endpoint đó.
+1. Select the upload `POST` request.
+2. Check Request Headers and confirm the browser automatically added the multipart boundary.
+3. Check Response Headers: status, `Content-Type`, `nosniff`, `Cache-Control`, `Location`, and CORS headers if cross-origin.
+4. Check Response body and confirm only permitted metadata is present.
+5. Verify no raw file bytes, storage paths, long-lived signed URLs, or stack traces appear.
+6. Test with an HTML/SVG canary and verify the upload response remains JSON metadata.
+7. Open the separate download/preview endpoints and verify headers match those endpoints' policies.
 
-### 16.3 Kiểm tra response qua proxy/CDN
+### 16.3 Testing responses through proxy/CDN
 
-Không chỉ kiểm tra response từ ứng dụng local. Gửi upload qua đường production-like trong staging và xác nhận proxy/CDN không:
+Do not test only against the local upstream app. Send uploads through a production-like staging path and verify the proxy/CDN does not:
 
-- Thay Content-Type JSON thành `text/html`.
-- Thêm body HTML mặc định vào lỗi API.
-- Cache response riêng tư.
-- Bỏ nosniff hoặc CORS header cần thiết.
-- Ghi đè status code mà không giữ error contract.
+- Change JSON `Content-Type` to `text/html`.
+- Inject default HTML bodies into API errors.
+- Cache private responses.
+- Strip `nosniff` or required CORS headers.
+- Overwrite status codes while breaking the error contract.
 
-### 16.4 Kiểm tra body không bị phản chiếu
+### 16.4 Verify body is not reflected
 
-Đưa canary string như `UPLOAD_CANARY_7f31` vào filename và nội dung text file. Xác nhận:
+Place a canary string like `UPLOAD_CANARY_7f31` inside both the filename and the text file contents. Verify:
 
-- Response JSON chỉ chứa display name đã làm sạch nếu schema yêu cầu.
-- Response không chứa file bytes hoặc HTML đã upload.
-- Frontend hiển thị filename bằng text node.
-- Log/telemetry không tự động ghi body nhạy cảm.
+- The JSON response contains only the sanitized display name if required by schema.
+- The response contains no file bytes or uploaded HTML.
+- The frontend displays the filename via a text node.
+- Logs/telemetry do not automatically record sensitive bodies.
 
-## 17. Những lỗi triển khai thường gặp
+## 17. Common implementation mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng MIME type từ multipart làm response Content-Type | Upload HTML có thể được trả về như HTML trên origin ứng dụng. | Upload API trả JSON metadata; xác minh MIME riêng. |
-| Echo bytes file trong upload response | Tạo endpoint phản chiếu nội dung attacker-controlled. | Tách upload, preview và download. |
-| Trả filename chưa làm sạch trong HTML | Stored/reflected XSS hoặc UI spoofing. | Trả JSON và render bằng textContent/auto-escaping. |
-| Trả `200` cho file bị từ chối | Client khó phân biệt lỗi và thành công. | Dùng status code và error schema nhất quán. |
-| Trả `202` nhưng báo file ready | Người dùng có thể tải file trước khi scan xong. | Trả trạng thái scanning; download endpoint kiểm tra trạng thái. |
-| Trả stack trace trong Problem Details | Lộ path, dependency và nội bộ. | Dùng error code tổng quát, request ID. |
-| Cho client chọn Content-Type metadata storage | File được phân phối với MIME sai. | Server xác minh và đặt metadata. |
-| Cho CORS thay CSRF protection | Form cross-site vẫn có thể gửi upload request. | CSRF token, Origin/Fetch Metadata và SameSite. |
-| Cache response upload riêng tư | Metadata có thể lộ qua cache. | `Cache-Control: no-store`. |
-| Redirect tới URL tùy ý | Open redirect sau upload. | Route cố định hoặc allowlist. |
-| Chỉ test app upstream | Proxy/CDN có thể thay header/body. | Kiểm tra response cuối qua edge. |
+| Using multipart MIME type as response `Content-Type` | Uploaded HTML can be returned as HTML on the app origin. | Upload API returns JSON metadata; verify MIME separately. |
+| Echoing file bytes in upload response | Creates an endpoint reflecting attacker-controlled content. | Separate upload, preview, and download. |
+| Returning unsanitized filename in HTML | Stored/reflected XSS or UI spoofing. | Return JSON and render via `textContent`/auto-escaping. |
+| Returning `200` for rejected files | Clients struggle to distinguish errors from success. | Use consistent status codes and error schemas. |
+| Returning `202` while reporting file `ready` | Users can download files before scanning completes. | Return `scanning` status; download endpoint checks status. |
+| Returning stack traces in Problem Details | Leaks paths, dependencies, and internals. | Use generic error codes and request IDs. |
+| Letting clients choose storage `Content-Type` metadata | Files get distributed with wrong MIME types. | Server verifies and sets metadata. |
+| Treating CORS as CSRF protection | Cross-site forms can still submit upload requests. | CSRF tokens, Origin/Fetch Metadata, and `SameSite`. |
+| Caching private upload responses | Metadata can leak through caches. | `Cache-Control: no-store`. |
+| Redirecting to arbitrary URLs | Open redirect after upload. | Fixed route or allowlist. |
+| Testing only upstream app | Proxies/CDNs can alter headers/bodies. | Inspect final responses through the edge. |
 
-## 18. Checklist review Upload response
+## 18. Upload response review checklist
 
-- [ ] Request Content-Type và response Content-Type được xử lý riêng.
-- [ ] Upload API khai báo response media type rõ ràng, thường là `application/json`.
-- [ ] Lỗi API dùng `application/problem+json` hoặc schema lỗi đã định nghĩa.
-- [ ] Status code phản ánh đúng created, accepted, rejected và failed.
-- [ ] Response body chỉ chứa metadata được phép công khai.
-- [ ] MIME type trả về là kết quả xác minh server-side, không sao chép từ client.
-- [ ] Không echo file bytes hoặc render nội dung upload trong response.
-- [ ] Filename được làm sạch và frontend render bằng output encoding.
-- [ ] Response riêng tư có cache policy phù hợp, thường `no-store`.
-- [ ] Có `X-Content-Type-Options: nosniff` theo policy.
-- [ ] Download/preview có endpoint riêng, authorization và trạng thái scan.
-- [ ] File active như HTML/SVG không được phục vụ inline từ origin ứng dụng một cách mặc định.
-- [ ] CORS dùng allowlist chính xác; cookie upload có CSRF protection.
-- [ ] Redirect sau upload không dùng URL tùy ý hoặc chứa secret.
-- [ ] Error response không lộ stack trace, filesystem path hoặc scanner internals.
-- [ ] Đã kiểm thử qua CDN/proxy và bằng DevTools với canary content.
+- [ ] Request `Content-Type` and response `Content-Type` are handled separately.
+- [ ] Upload API declares response media type explicitly, usually `application/json`.
+- [ ] API errors use `application/problem+json` or a defined error schema.
+- [ ] Status codes accurately reflect created, accepted, rejected, and failed states.
+- [ ] Response body contains only publicly permitted metadata.
+- [ ] Returned MIME type is the server-side verification result, never copied from the client.
+- [ ] Never echo file bytes or render uploaded content in responses.
+- [ ] Filenames are sanitized and rendered by the frontend with output encoding.
+- [ ] Private responses have an appropriate cache policy, usually `no-store`.
+- [ ] `X-Content-Type-Options: nosniff` is present per policy.
+- [ ] Downloads/previews have separate endpoints, authorization, and scan status checks.
+- [ ] Active files like HTML/SVG are not served inline from the application origin by default.
+- [ ] CORS uses an exact allowlist; cookie uploads enforce CSRF protection.
+- [ ] Post-upload redirects never use arbitrary URLs or carry secrets.
+- [ ] Error responses leak no stack traces, filesystem paths, or scanner internals.
+- [ ] Tested through CDN/proxy and in DevTools with canary content.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-check questions
 
-1. Request Content-Type khác response Content-Type như thế nào trong upload flow?
-2. Vì sao upload API thường trả `application/json` thay vì MIME type của file?
-3. `Accept` khác `Content-Type` ở điểm nào?
-4. Khi nào nên trả `201 Created` và khi nào nên trả `202 Accepted`?
-5. Vì sao `202` không có nghĩa file đã an toàn để tải?
-6. Vì sao response body nên chứa metadata thay vì raw file bytes?
-7. JSON serialization có ngăn stored XSS khi frontend dùng `innerHTML` không?
-8. `application/problem+json` giúp client xử lý lỗi như thế nào?
-9. Phân biệt 415 và 422 trong upload API.
-10. Vì sao 413 có thể được tạo bởi reverse proxy thay vì ứng dụng?
-11. Vì sao CORS không thay thế CSRF protection cho upload dùng cookie?
-12. Vì sao preview/download cần endpoint và policy riêng?
-13. Vì sao frontend cần kiểm tra Content-Type trước khi parse JSON?
-14. Cần kiểm tra những gì ở response cuối sau CDN/proxy?
+1. How does request `Content-Type` differ from response `Content-Type` in an upload flow?
+2. Why do upload APIs typically return `application/json` rather than the file's MIME type?
+3. How does `Accept` differ from `Content-Type`?
+4. When should you return `201 Created` versus `202 Accepted`?
+5. Why does `202` not mean a file is safe to download?
+6. Why should response bodies contain metadata rather than raw file bytes?
+7. Does JSON serialization prevent stored XSS if the frontend uses `innerHTML`?
+8. How does `application/problem+json` help clients handle errors?
+9. Distinguish `415` and `422` in an upload API.
+10. Why might a `413` be generated by a reverse proxy instead of the application?
+11. Why does CORS not replace CSRF protection for cookie-based uploads?
+12. Why do preview and download require separate endpoints and policies?
+13. Why does the frontend need to verify `Content-Type` before parsing JSON?
+14. What should be inspected on the final response behind a CDN/proxy?
 
-## 20. Tổng kết
+## 20. Summary
 
-Upload request và upload response là hai message độc lập. Request `multipart/form-data` mô tả bytes và metadata browser gửi lên; response `application/json` mô tả kết quả server trả về. Server không được sao chép MIME type do client khai báo sang response hoặc echo file bytes từ endpoint upload. Hãy trả metadata tối thiểu đã xác minh, dùng status code phù hợp và `application/problem+json` cho lỗi có cấu trúc.
+Upload requests and upload responses are two independent messages. A `multipart/form-data` request describes the bytes and metadata sent by the browser; an `application/json` response describes the outcome returned by the server. Never copy the client-declared MIME type into the response or echo file bytes from the upload endpoint. Return minimal verified metadata, use accurate status codes, and use `application/problem+json` for structured errors.
 
-Khi scan bất đồng bộ, `202 Accepted` chỉ xác nhận đã nhận công việc; file chỉ được tải hoặc preview khi server đánh dấu `ready` và kiểm tra quyền. Tách upload API khỏi endpoint status, download và preview. Download handler dùng media type đã xác minh, `Content-Disposition` phù hợp, `nosniff`, cache policy và authorization; nội dung active như HTML/SVG cần được cô lập hoặc xử lý qua pipeline an toàn.
+With asynchronous scanning, `202 Accepted` only confirms that the job was received; files may be downloaded or previewed only once the server marks them `ready` and checks permissions. Separate the upload API from status, download, and preview endpoints. Download handlers use verified media types, appropriate `Content-Disposition`, `nosniff`, cache policies, and authorization; active content like HTML/SVG must be isolated or processed through a safe pipeline.
 
-Frontend nên để browser tự tạo multipart boundary, kiểm tra response media type/status/schema và render filename bằng text node hoặc output encoding. CORS chỉ quyết định JavaScript origin khác có thể đọc response; upload dùng cookie vẫn cần CSRF protection. Cuối cùng, kiểm tra response qua CDN/proxy bằng canary content để bảo đảm header, body và status mà browser nhận đúng với hợp đồng bảo mật của API.
+The frontend should let the browser generate multipart boundaries, verify response media type/status/schema, and render filenames using text nodes or output encoding. CORS only governs whether cross-origin JavaScript can read responses; cookie-authenticated uploads still require CSRF protection. Finally, inspect responses behind CDNs/proxies with canary content to confirm headers, bodies, and statuses received by the browser match the API's security contract.

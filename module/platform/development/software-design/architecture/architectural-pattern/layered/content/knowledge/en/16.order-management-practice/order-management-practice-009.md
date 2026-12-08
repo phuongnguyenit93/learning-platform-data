@@ -1,41 +1,41 @@
-# Thay công nghệ lưu trữ và đo phần mã phải thay theo hợp đồng
+# Swapping Storage Technology and Measuring Code Changes Along Contracts
 
-Trong module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** (Học tổ chức phần mềm theo kiến trúc phân tầng), bài học này dùng hệ thống quản lý đơn hàng để thực hành thay công nghệ lưu trữ mà không làm thay đổi không cần thiết các tầng còn lại. Trọng tâm là thiết kế hợp đồng truy cập dữ liệu phù hợp với use case, triển khai nhiều adapter lưu trữ và đo xem một thay đổi công nghệ buộc phải chạm đến bao nhiêu phần mã.
+In the **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** module (Learning to organize software using a layered architecture), this lesson uses an order management system to practice swapping storage technology without causing unnecessary changes to the remaining layers. The focus is on designing data access contracts tailored to use cases, implementing multiple storage adapters, and measuring how much code a technology change actually forces you to touch.
 
-Giả sử ứng dụng hiện dùng Spring Data JPA và một cơ sở dữ liệu quan hệ. Nhóm muốn chuyển phần lưu đơn hàng sang JDBC để kiểm soát SQL và giảm chi phí ORM. Một phép thay thế tốt cần bảo toàn hành vi mà application và domain đang dựa vào: tìm đơn theo ID, lưu aggregate cùng các dòng hàng, xử lý đơn không tồn tại, bảo đảm thay đổi trong một use case được commit hoặc rollback đúng cách. Mục tiêu không phải là ép mọi khác biệt của hai công nghệ vào một interface chung chung; mục tiêu là xác định rõ hợp đồng mà tầng ứng dụng cần và đo phần thay đổi nằm ngoài ranh giới lưu trữ.
+Suppose the application currently uses Spring Data JPA and a relational database. The team wants to move order persistence to JDBC to control SQL and reduce ORM overhead. A clean replacement must preserve the behavior that application and domain rely on: finding orders by ID, saving aggregates along with their lines, handling missing orders, and ensuring changes within a use case commit or roll back properly. The goal is not to force every difference between two technologies behind a generic interface; the goal is to define clearly what contract the application layer needs and measure what changes occur outside the storage boundary.
 
-## 1. Thay công nghệ lưu trữ là phép thử của ranh giới tầng
+## 1. Swapping storage technology tests layer boundaries
 
-Một hệ thống phân tầng có thể tổ chức luồng truy cập dữ liệu như sau:
+A layered system can organize its data access flow as follows:
 
 ```mermaid
 flowchart TD
     P["Presentation<br/>OrderController"] --> A["Application<br/>PlaceOrderUseCase"]
     A --> D["Domain<br/>Order aggregate"]
     A --> R["OrderRepository<br/>port / contract"]
-    R -. "được triển khai bởi" .-> J["JPA adapter"]
-    R -. "hoặc" .-> S["JDBC adapter"]
+    R -. "implemented by" .-> J["JPA adapter"]
+    R -. "or" .-> S["JDBC adapter"]
     J --> DB[("Order database")]
     S --> DB
 ```
 
-Application gọi hợp đồng `OrderRepository`. JPA adapter hoặc JDBC adapter thực hiện hợp đồng đó bằng công nghệ cụ thể. Controller không cần biết dữ liệu được lưu bằng ORM hay SQL thủ công; domain cũng không cần biết Hibernate entity hoặc `JdbcTemplate`.
+Application calls the `OrderRepository` contract. Either the JPA adapter or the JDBC adapter implements that contract using a concrete technology. Controllers do not need to know whether data is stored via ORM or hand-written SQL; domain also does not need to know Hibernate entities or `JdbcTemplate`.
 
-Khi thay JPA bằng JDBC, những phần thường cần thay đổi là:
+When replacing JPA with JDBC, the parts that normally need to change are:
 
-- Adapter lưu trữ: cách ánh xạ domain object sang hàng dữ liệu và ngược lại.
-- Truy vấn: JPQL, entity graph hoặc Spring Data repository được thay bằng SQL và mapper dòng kết quả.
-- Cấu hình hạ tầng: DataSource, transaction manager, connection pool, driver và cấu hình triển khai.
-- Migration dữ liệu hoặc schema nếu công nghệ đích dùng cấu trúc khác.
-- Kiểm thử tích hợp dành riêng cho adapter và truy vấn.
+- Storage adapters: how domain objects map to data rows and back.
+- Queries: JPQL, entity graphs, or Spring Data repositories are replaced by SQL and row mappers.
+- Infrastructure configuration: DataSource, transaction manager, connection pool, drivers, and deployment config.
+- Data or schema migrations if the target technology uses a different structure.
+- Integration tests specific to the adapter and queries.
 
-Nếu controller, domain và use case phải sửa chỉ vì đổi JPA sang JDBC, hãy điều tra xem chi tiết lưu trữ đã rò rỉ qua hợp đồng hay chưa. Tuy vậy, không nên hứa rằng thay công nghệ luôn chỉ sửa đúng một package: nếu công nghệ mới có ngữ nghĩa transaction, kiểu dữ liệu, truy vấn hoặc khả năng nhất quán khác, một số hợp đồng có thể cần điều chỉnh có chủ đích.
+If controllers, domain, and use cases must be modified solely because JPA changed to JDBC, investigate whether storage details leaked across the contract. Even so, do not promise that a technology swap will always touch only a single package: if the new technology has different transaction semantics, data types, query capabilities, or consistency guarantees, some contracts may require deliberate adjustments.
 
-## 2. Hợp đồng lưu trữ không chỉ là chữ ký phương thức
+## 2. A storage contract is more than method signatures
 
-Một interface Java chỉ mô tả một phần hợp đồng. Hợp đồng thực sự còn bao gồm ngữ nghĩa mà bên gọi có quyền kỳ vọng.
+A Java interface describes only part of a contract. The real contract also includes the semantics callers have a right to expect.
 
-Ví dụ:
+For example:
 
 ```java
 public interface OrderRepository {
@@ -45,37 +45,37 @@ public interface OrderRepository {
 }
 ```
 
-Chữ ký trên chưa trả lời hết các câu hỏi:
+These signatures alone do not answer several questions:
 
-- Nếu không có đơn hàng, `findById` trả `Optional.empty()` hay ném exception?
-- `save` tạo mới hay cập nhật? Có giữ nguyên ID không?
-- Các dòng hàng và thông tin cần thiết của aggregate có được lưu cùng đơn không?
-- Khi lưu thất bại giữa chừng, có để lại một phần dữ liệu không?
-- Việc đọc có thấy dữ liệu vừa ghi trong cùng transaction không?
-- Nếu hai yêu cầu đồng thời sửa cùng một đơn, hệ thống phát hiện xung đột như thế nào?
-- Kết quả có được sắp xếp ổn định và phân trang theo cùng một quy tắc không?
+- If no order exists, does `findById` return `Optional.empty()` or throw an exception?
+- Does `save` insert or update? Does it preserve the ID?
+- Are order lines and required aggregate details persisted together with the order?
+- When saving fails mid-way, is partial data left behind?
+- Do reads see data written earlier in the same transaction?
+- If two concurrent requests edit the same order, how does the system detect conflicts?
+- Are results deterministically ordered and paginated by the same rules?
 
-Các điều này cần được định nghĩa trong tài liệu hợp đồng và test. Nếu không, hai adapter có thể cùng biên dịch nhưng hành xử khác nhau.
+These expectations must be specified in contract documentation and tests. Otherwise, two adapters may both compile while behaving differently.
 
-### Hợp đồng nên diễn đạt nhu cầu của application
+### Contracts should express application needs
 
-Một port tốt thường được đặt ở phía application hoặc domain, nơi cần sử dụng khả năng lưu trữ. Tên và phương thức nên phản ánh use case hoặc nhu cầu nghiệp vụ, không sao chép API của framework.
+A good port typically sits on the application or domain side where storage capability is needed. Names and methods should reflect use cases or business needs rather than copying framework APIs.
 
-Ví dụ, nếu use case chỉ cần lấy đơn và lưu aggregate, hợp đồng trên có thể đủ. Nếu use case cần truy vấn các đơn đang chờ thanh toán quá hạn, hãy cân nhắc một phương thức có ngữ nghĩa rõ như:
+For example, if a use case only needs to fetch an order and save the aggregate, the contract above may suffice. If a use case needs to query overdue pending-payment orders, consider a method with explicit semantics such as:
 
 ```java
 List<OrderId> findPendingPaymentOrdersBefore(Instant deadline);
 ```
 
-Thay vì đưa `JpaSpecificationExecutor`, `EntityManager`, `Pageable` hoặc `CriteriaBuilder` ra khỏi adapter, hãy biểu diễn điều kiện truy vấn mà application thực sự cần. Có thể dùng một query port riêng cho truy vấn đọc nếu mô hình đọc có nhu cầu khác với repository của aggregate.
+Instead of leaking `JpaSpecificationExecutor`, `EntityManager`, `Pageable`, or `CriteriaBuilder` outside the adapter, express the query conditions application actually needs. You can use a dedicated query port for read queries when the read model has different needs from the aggregate repository.
 
-Không nên tạo một interface CRUD tổng quát có hàng chục phương thức chỉ để mọi adapter có cùng một hình thức. Hợp đồng nhỏ, rõ và có ý nghĩa giúp việc thay implementation dễ đánh giá hơn.
+Do not create a generic CRUD interface with dozens of methods just so every adapter looks uniform. Small, clear, meaningful contracts make evaluating implementation swaps much easier.
 
-## 3. Giữ domain model độc lập với ORM
+## 3. Keep the domain model independent of ORM
 
-Domain object biểu diễn khái niệm và quy tắc nghiệp vụ. ORM entity biểu diễn cách lưu trữ bằng JPA. Có thể có dự án nhỏ dùng một class cho cả hai mục đích, nhưng khi mục tiêu là thay công nghệ lưu trữ độc lập, sự tách biệt giúp giảm phụ thuộc.
+Domain objects represent business concepts and rules. ORM entities represent how data is stored via JPA. A small project might use one class for both purposes, but when the goal is swapping storage technologies independently, separating them reduces coupling.
 
-Ví dụ domain model đơn giản:
+Example of a simple domain model:
 
 ```java
 public record OrderId(UUID value) {}
@@ -125,11 +125,11 @@ public final class Order {
 }
 ```
 
-Ví dụ lược bỏ các hành vi chuyển trạng thái để tập trung vào ánh xạ. Trong hệ thống thực tế, domain cần bảo vệ bất biến và cung cấp hành động nghiệp vụ; adapter chỉ chuyển đổi dữ liệu. Domain không nên chứa `@Entity`, `@OneToMany`, `JpaRepository` hoặc `JdbcTemplate` nếu mục tiêu là độc lập với công nghệ lưu trữ.
+The example omits state transition methods to focus on mapping. In a real system, domain must enforce invariants and provide business behavior; adapters simply convert data. Domain should not contain `@Entity`, `@OneToMany`, `JpaRepository`, or `JdbcTemplate` when storage independence is a goal.
 
-## 4. Đặt transaction ở ranh giới use case
+## 4. Place transactions at the use case boundary
 
-Transaction thường thuộc ranh giới application use case, vì use case biết những thao tác dữ liệu nào phải thành công hoặc thất bại cùng nhau.
+Transactions usually belong at the application use case boundary, because the use case knows which data operations must succeed or fail together.
 
 ```java
 @Service
@@ -152,22 +152,22 @@ public class PlaceOrderService {
 }
 ```
 
-Trong ví dụ này, `PlaceOrderCommand` cung cấp `OrderId`, `customerId` và `List<OrderLine>`; phần tạo dòng hàng từ request/catalog được thực hiện trước khi gọi use case này.
+In this example, `PlaceOrderCommand` provides `OrderId`, `customerId`, and `List<OrderLine>`; constructing order lines from requests/catalog happens before calling this use case.
 
-Ở đây, adapter không tự mở một transaction độc lập cho từng lệnh lưu. Nó tham gia transaction do application mở. Nếu lưu header đơn thành công nhưng lưu một dòng hàng thất bại, transaction cần rollback toàn bộ thay đổi thuộc cùng database resource.
+Here, the adapter does not open an independent transaction for each save call. It participates in the transaction opened by application. If saving the order header succeeds while saving an order line fails, the transaction must roll back all changes belonging to the same database resource.
 
-Điều này cần được bảo đảm bởi cấu hình thực tế:
+This must be guaranteed by actual configuration:
 
-- JPA adapter dùng transaction manager phù hợp với EntityManager và DataSource của nó.
-- JDBC adapter dùng cùng DataSource và transaction manager mà use case đang quản lý.
-- Nếu một use case gọi nhiều adapter trong cùng transaction, các adapter phải tham gia cùng transaction resource hoặc có cơ chế phối hợp được thiết kế rõ.
-- Không tự ý thêm `REQUIRES_NEW` vào adapter, vì điều đó có thể khiến một phần dữ liệu commit dù use case ngoài rollback.
+- The JPA adapter uses the transaction manager matching its `EntityManager` and `DataSource`.
+- The JDBC adapter uses the same `DataSource` and transaction manager managed by the use case.
+- If a use case calls multiple adapters in the same transaction, those adapters must share the same transaction resource or have an explicitly designed coordination mechanism.
+- Never arbitrarily add `REQUIRES_NEW` inside an adapter, because doing so can commit partial data even when the outer use case rolls back.
 
-Nếu thay từ JPA sang JDBC nhưng transaction manager thay đổi, cần kiểm tra rollback, isolation, timeout, locking và cách connection được lấy/trả. Cùng dùng một database không tự động chứng minh mọi adapter đang tham gia cùng transaction. Với Spring, `JdbcTemplate` cần dùng DataSource được transaction manager quản lý; cấu hình JPA/JDBC hỗn hợp phải được kiểm tra cụ thể.
+If switching from JPA to JDBC changes the transaction manager, verify rollback, isolation, timeouts, locking, and connection acquisition/release. Using the same database does not automatically prove all adapters participate in the same transaction. With Spring, `JdbcTemplate` must use the `DataSource` managed by the transaction manager; mixed JPA/JDBC configurations must be tested explicitly.
 
-## 5. JPA adapter: một cách triển khai hợp đồng
+## 5. JPA adapter: one implementation of the contract
 
-JPA adapter chuyển đổi giữa domain object và entity được Hibernate quản lý:
+The JPA adapter converts between domain objects and Hibernate-managed entities:
 
 ```java
 @Entity
@@ -187,7 +187,7 @@ class OrderJpaEntity {
 }
 ```
 
-Adapter triển khai port:
+The adapter implements the port:
 
 ```java
 @Repository
@@ -210,15 +210,15 @@ class JpaOrderRepositoryAdapter implements OrderRepository {
 }
 ```
 
-Mapper chịu trách nhiệm chuyển đổi hai mô hình. Entity JPA có thể cần constructor, field access, quan hệ và annotation phục vụ persistence. Những chi tiết này nằm trong adapter.
+The mapper handles conversion between the two models. JPA entities may require constructors, field access, relationships, and persistence annotations. Those details stay inside the adapter.
 
-Với aggregate có nhiều dòng hàng, adapter cần bảo đảm cách lưu header và lines phù hợp với vòng đời aggregate. `cascade`, `orphanRemoval`, trạng thái entity managed/detached và flush behavior đều có thể ảnh hưởng kết quả. Hợp đồng `save` cần được test để xác nhận dữ liệu có thể đọc lại đầy đủ sau khi transaction commit.
+For aggregates with multiple order lines, the adapter must ensure saving headers and lines matches the aggregate lifecycle. `cascade`, `orphanRemoval`, managed/detached entity state, and flush behavior all affect outcomes. The `save` contract must be tested to confirm data can be read back completely after transaction commit.
 
-## 6. JDBC adapter: thay implementation nhưng giữ hợp đồng
+## 6. JDBC adapter: swap implementation while keeping the contract
 
-JDBC adapter dùng SQL rõ ràng và ánh xạ ResultSet sang domain. Với ID UUID được tạo từ phía ứng dụng, cả JPA và JDBC có thể lưu cùng ID mà không phụ thuộc vào cơ chế sequence của database.
+The JDBC adapter uses explicit SQL and maps `ResultSet` rows to domain objects. With application-generated UUIDs, both JPA and JDBC can persist the same IDs without relying on database sequence mechanisms.
 
-Ví dụ rút gọn:
+Condensed example:
 
 ```java
 @Repository
@@ -313,28 +313,28 @@ class JdbcOrderRepositoryAdapter implements OrderRepository {
 }
 ```
 
-Câu lệnh `ON CONFLICT` trong ví dụ là cú pháp của PostgreSQL, không phải SQL chuẩn cho mọi database. Nếu dùng MySQL, SQL Server hoặc Oracle, phần upsert cần cách viết khác. Đây chính là chi tiết thuộc adapter: thay database có thể buộc sửa SQL nhưng không nhất thiết buộc application thay đổi.
+The `ON CONFLICT` clause in the example uses PostgreSQL syntax, not standard SQL across all databases. On MySQL, SQL Server, or Oracle, the upsert statement requires a different syntax. That is precisely an adapter detail: changing databases may require updating SQL without forcing application to change.
 
-Ví dụ cũng dùng cách xóa và chèn lại các dòng hàng để minh họa. Trong hệ thống thật, cần cân nhắc khóa ngoại, audit, ID riêng của dòng hàng, thứ tự dòng, optimistic locking, trigger và chi phí ghi. Không nên dùng cách này nếu nó làm mất lịch sử hoặc tạo tác động phụ không phù hợp.
+The example also deletes and reinserts order lines for illustration. In a real system, consider foreign keys, auditing, per-line IDs, line ordering, optimistic locking, triggers, and write cost. Do not use this approach if it destroys history or causes unwanted side effects.
 
-## 7. Hợp đồng phải giữ ngữ nghĩa, không chỉ giữ tên method
+## 7. Contracts must preserve semantics, not just method names
 
-Hai adapter cùng có `findById` và `save` chưa đủ để nói rằng chúng tương đương. Cần xác định các ngữ nghĩa sau:
+Two adapters having `findById` and `save` are not automatically equivalent. Clarify the following semantics:
 
-| Khía cạnh | Hợp đồng cần làm rõ |
+| Aspect | What the contract must clarify |
 |---|---|
-| Không tìm thấy | Trả empty hay ném lỗi? |
-| Tạo mới/cập nhật | ID được tạo ở đâu? Cập nhật có ghi đè dữ liệu không? |
-| Aggregate | Header và các dòng hàng có được lưu như một đơn vị không? |
-| Thứ tự | Dòng hàng hoặc kết quả danh sách có thứ tự ổn định không? |
-| Đồng thời | Xung đột cập nhật được phát hiện bằng version, lock hay điều kiện SQL nào? |
-| Transaction | Các thao tác có tham gia transaction của use case không? |
-| Precision | Decimal, scale, rounding và timezone được giữ đúng không? |
-| Tính duy nhất | Unique constraint và xử lý duplicate có tương đương không? |
-| Xóa | Xóa mềm, xóa cứng và cascade có cùng ý nghĩa không? |
-| Lỗi | Lỗi constraint, timeout và mất kết nối được chuyển thành lỗi ứng dụng như thế nào? |
+| Not found | Return empty or throw an error? |
+| Create/update | Where is the ID generated? Does update overwrite fields? |
+| Aggregate | Are header and order lines saved as a single unit? |
+| Ordering | Do order lines or list results have deterministic ordering? |
+| Concurrency | Are update conflicts detected via version, locks, or SQL conditions? |
+| Transactions | Do operations join the use case transaction? |
+| Precision | Are decimal precision, scale, rounding, and timezones preserved accurately? |
+| Uniqueness | Are unique constraints and duplicate handling equivalent? |
+| Deletion | Do soft delete, hard delete, and cascades mean the same thing? |
+| Errors | How are constraint errors, timeouts, and connection drops translated into application errors? |
 
-Ví dụ, JPA có thể dùng `@Version` để optimistic locking. JDBC adapter muốn giữ cùng hành vi phải đưa version vào câu lệnh cập nhật:
+For instance, JPA can use `@Version` for optimistic locking. A JDBC adapter preserving the same behavior must include version in its update statement:
 
 ```sql
 UPDATE orders
@@ -342,15 +342,15 @@ SET status = ?, version = version + 1
 WHERE id = ? AND version = ?;
 ```
 
-Nếu số dòng cập nhật bằng 0, adapter cần báo xung đột để application xử lý. Nếu JDBC adapter bỏ qua version, nó có thể ghi đè thay đổi đồng thời trong khi JPA adapter phát hiện lỗi. Hai implementation khi đó không cùng hợp đồng dù method signature giống nhau.
+If affected rows equal 0, the adapter must signal a conflict for application to handle. If the JDBC adapter ignores version, it can overwrite concurrent changes while the JPA adapter catches them. The two implementations then fail to honor the same contract despite identical method signatures.
 
-Tương tự, database khác nhau có thể có khác biệt về collation, cách so sánh chuỗi, độ chính xác timestamp, isolation level và hành vi khóa. Hợp đồng cần mô tả phần nào là yêu cầu nghiệp vụ, phần nào là giới hạn kỹ thuật được chấp nhận.
+Likewise, different databases vary in collation, string comparison, timestamp precision, isolation levels, and locking behavior. Contracts should document what is a business requirement versus an accepted technical limitation.
 
-## 8. Kiểm thử hợp đồng cho mọi adapter
+## 8. Contract tests for every adapter
 
-Một cách hiệu quả để bảo đảm thay implementation không làm thay đổi hành vi là dùng chung một bộ contract test. Bộ test được chạy với từng adapter và database tương ứng.
+An effective way to ensure swapping implementations does not alter behavior is sharing a single contract test suite. The suite runs against each adapter and its corresponding database.
 
-Ví dụ cấu trúc test:
+Example test structure:
 
 ```java
 abstract class OrderRepositoryContractTest {
@@ -378,7 +378,7 @@ abstract class OrderRepositoryContractTest {
 }
 ```
 
-Mỗi adapter cung cấp fixture và implementation của repository:
+Each adapter provides fixtures and its repository implementation:
 
 ```java
 class JpaOrderRepositoryContractTest
@@ -392,149 +392,148 @@ class JpaOrderRepositoryContractTest
 }
 ```
 
-Một lớp test tương tự được cấu hình cho JDBC adapter. Có thể dùng Testcontainers để chạy database cùng loại với môi trường triển khai. Test contract nên bao gồm:
+A similar test class is configured for the JDBC adapter. Testcontainers can run the same database type as deployment. Contract tests should cover:
 
-- Tìm kiếm khi có và không có dữ liệu.
-- Lưu mới và cập nhật.
-- Lưu aggregate nhiều dòng và đọc lại đầy đủ.
-- Bảo toàn thứ tự nếu thứ tự thuộc hợp đồng.
-- Unique constraint và dữ liệu không hợp lệ.
-- Rollback khi một phần thao tác lưu thất bại.
-- Xung đột cập nhật đồng thời nếu hợp đồng yêu cầu optimistic locking.
-- Precision, timezone và mapping enum.
+- Lookups when data exists and does not exist.
+- Inserts and updates.
+- Saving multi-line aggregates and loading them back completely.
+- Preserving order when ordering is part of the contract.
+- Unique constraints and invalid data.
+- Rollback when part of a save operation fails.
+- Concurrent update conflicts if the contract requires optimistic locking.
+- Precision, timezones, and enum mapping.
 
-Contract test kiểm tra hành vi quan sát được của adapter. Adapter vẫn có thể có test riêng cho chi tiết SQL, batch update hoặc query plan. Không nên ép test contract xác minh câu SQL cụ thể vì đó là chi tiết triển khai.
+Contract tests verify observable behavior of the adapter. Adapters can still have dedicated tests for SQL specifics, batch updates, or query plans. Avoid asserting exact SQL strings inside contract tests, because SQL is an implementation detail.
 
-## 9. Đo phần mã phải thay theo hợp đồng
+## 9. Measure code changes along the contract
 
-Đề bài không chỉ yêu cầu thay công nghệ lưu trữ mà còn đo phần mã phải thay. Cần xác định phạm vi trước khi bắt đầu để có baseline công bằng.
+The task requires not only swapping storage technology, but also measuring the code that had to change. Establish scope upfront for a fair baseline.
 
-Một cách đơn giản là phân loại các thay đổi theo tầng:
+A straightforward approach classifies changes by layer:
 
-| Phần mã | Thay đổi khi JPA chuyển sang JDBC | Kỳ vọng |
+| Code area | Change when moving from JPA to JDBC | Expectation |
 |---|---|---|
-| JPA entity và mapper | Có thể xóa hoặc giữ nếu adapter khác còn dùng | Thường thay đổi |
-| JPA repository implementation | Thay bằng JDBC implementation | Thay đổi |
-| SQL, row mapper, truy vấn | Viết theo database/driver đích | Thay đổi |
-| DataSource/transaction configuration | Có thể thay cấu hình | Tùy môi trường |
-| Application use case | Không đổi nếu hợp đồng và ngữ nghĩa được giữ | Nên ổn định |
-| Domain model | Không đổi nếu không phụ thuộc ORM và nghiệp vụ không đổi | Nên ổn định |
-| Controller/API DTO | Không đổi nếu hợp đồng API không đổi | Nên ổn định |
-| Contract tests | Chạy lại cho adapter mới; chỉ đổi khi hợp đồng nghiệp vụ thay đổi | Phần lớn giữ nguyên |
-| Migration/operations | Có thể thay đổi | Cần đánh giá riêng |
+| JPA entities and mappers | Can be removed or kept if another adapter still uses them | Typically changes |
+| JPA repository implementation | Replaced by JDBC implementation | Changes |
+| SQL, row mappers, queries | Written for target database/driver | Changes |
+| DataSource/transaction configuration | Configuration may change | Environment-dependent |
+| Application use cases | Unchanged if contract and semantics are preserved | Should stay stable |
+| Domain model | Unchanged if ORM-independent and business rules unchanged | Should stay stable |
+| Controllers/API DTOs | Unchanged if API contract is unchanged | Should stay stable |
+| Contract tests | Re-run on new adapter; changed only if business contract changes | Mostly preserved |
+| Migrations/operations | May change | Evaluate separately |
 
-### Các chỉ số có thể thu thập
+### Metrics you can collect
 
-**1. Số file nguồn thay đổi ngoài adapter lưu trữ**
+**1. Source files changed outside storage adapters**
 
-Đếm các file thuộc application, domain và presentation bị thay đổi chỉ để hỗ trợ việc đổi công nghệ. Nếu nhiều file ngoài adapter phải sửa, hãy ghi rõ nguyên nhân: rò rỉ kiểu JPA, API truy vấn bị phụ thuộc framework, khác biệt transaction hay yêu cầu nghiệp vụ thật sự thay đổi.
+Count files in application, domain, and presentation modified solely to support the technology swap. If many files outside adapters require edits, document why: leaked JPA types, framework-coupled query APIs, transaction differences, or genuine business requirement changes.
 
-**2. Số tham chiếu công nghệ lưu trữ rò rỉ qua ranh giới**
+**2. Storage technology references leaking across boundaries**
 
-Tìm các import hoặc kiểu như `EntityManager`, `JpaRepository`, `@Entity`, `Pageable`, `JdbcTemplate` trong application/domain/presentation. Với kiến trúc dùng port, các kiểu này thường chỉ xuất hiện trong adapter và cấu hình hạ tầng. Có thể dùng tìm kiếm mã nguồn hoặc dependency analysis để đo trước/sau.
+Search for imports or types such as `EntityManager`, `JpaRepository`, `@Entity`, `Pageable`, or `JdbcTemplate` inside application/domain/presentation. In port-based architectures, these types should appear only in adapters and infrastructure config. Code search or dependency analysis can measure before/after counts.
 
-**3. Số thay đổi của hợp đồng**
+**3. Contract changes**
 
-Ghi lại port có phải thêm hoặc đổi phương thức không. Nếu hợp đồng phải mở rộng vì use case thực sự cần khả năng mới, điều đó có thể hợp lý. Nếu phải đưa `Specification`, `EntityManager` hoặc `ResultSet` vào interface để adapter mới hoạt động, hợp đồng đang bị kéo theo công nghệ.
+Record whether ports had to add or change methods. If a contract expanded because a use case genuinely needed a new capability, that can be justified. If `Specification`, `EntityManager`, or `ResultSet` had to be added to an interface to make the new adapter work, the contract is being pulled by technology.
 
-**4. Tỷ lệ test contract giữ nguyên**
+**4. Percentage of contract tests preserved**
 
-Ghi nhận bao nhiêu test contract chạy không đổi trên adapter mới và bao nhiêu test phải thay vì ngữ nghĩa thực sự khác. Nếu phần lớn test phải viết lại do mỗi adapter có hành vi khác nhau, hợp đồng chưa đủ rõ hoặc implementation mới chưa tương đương.
+Record how many contract tests pass unchanged on the new adapter versus how many had to change due to actual semantic differences. If most tests need rewriting because adapters behave differently, the contract was underspecified or the new implementation is not equivalent.
 
-**5. Phạm vi dependency bị tác động**
+**5. Impacted dependency scope**
 
-So sánh dependency graph trước và sau. Một thay đổi storage lý tưởng không làm controller hoặc domain bắt đầu phụ thuộc vào driver JDBC. Nếu thêm dependency database mới khiến nhiều module phải khai báo driver hoặc import class hạ tầng, ranh giới chưa được giữ.
+Compare the dependency graph before and after. An ideal storage swap does not make controllers or domain start depending on the JDBC driver. If adding a new database dependency forces multiple modules to declare the driver or import infrastructure classes, boundaries are not holding.
 
-Có thể ghi một bảng baseline:
+You can record a baseline table:
 
-| Chỉ số | Trước thay đổi | Sau thay đổi |
+| Metric | Before change | After change |
 |---|---:|---:|
-| File thay đổi trong adapter | Ghi số thực tế | Ghi số thực tế |
-| File thay đổi ngoài adapter chỉ vì storage | Ghi số thực tế | Ghi số thực tế |
-| Import JPA/JDBC ngoài infrastructure | Ghi số thực tế | Ghi số thực tế |
-| Phương thức port phải đổi | Ghi số thực tế | Ghi số thực tế |
-| Contract test phải sửa vì khác ngữ nghĩa | Ghi số thực tế | Ghi số thực tế |
-| Use case cần sửa | Ghi số thực tế | Ghi số thực tế |
+| Files changed inside adapters | Record actual count | Record actual count |
+| Files changed outside adapters solely for storage | Record actual count | Record actual count |
+| JPA/JDBC imports outside infrastructure | Record actual count | Record actual count |
+| Port methods modified | Record actual count | Record actual count |
+| Contract tests edited due to semantic differences | Record actual count | Record actual count |
+| Use cases needing edits | Record actual count | Record actual count |
 
-Không đặt mục tiêu "ngoài adapter luôn bằng 0". Nếu phát hiện hợp đồng cũ thiếu một khả năng thực sự cần cho use case, sửa port có thể là thay đổi đúng. Điều quan trọng là mọi thay đổi ngoài adapter phải giải thích được bằng yêu cầu nghiệp vụ hoặc giới hạn ngữ nghĩa, không phải vì application đang biết cách JPA/JDBC hoạt động.
+Do not set a rigid target of "outside adapters must always equal 0." If you discover an old contract lacked a capability the use case genuinely needs, updating the port can be the right change. What matters is that every change outside adapters is explained by business needs or semantic limits, not because application knows how JPA or JDBC works internally.
 
-### Cách đọc kết quả
+### Interpreting the results
 
-Nếu chỉ adapter, cấu hình và migration thay đổi, trong khi domain, use case và API giữ nguyên, ranh giới lưu trữ đang bảo vệ tốt phần còn lại của hệ thống.
+If only adapters, configuration, and migrations changed while domain, use cases, and API stayed untouched, the storage boundary is protecting the rest of the system effectively.
 
-Nếu application thay đổi vì phải bỏ `Pageable` hoặc `JpaSpecificationExecutor`, hợp đồng query có thể đang rò rỉ framework. Nếu domain thay đổi vì entity cần constructor hoặc annotation JPA, domain có thể đang bị ORM chi phối. Nếu controller thay đổi vì response trực tiếp trả entity, hợp đồng API đang gắn với persistence.
+If application changed to remove `Pageable` or `JpaSpecificationExecutor`, the query contract was leaking the framework. If domain changed because entities required JPA constructors or annotations, the domain was being driven by the ORM. If controllers changed because responses returned entities directly, the API contract was coupled to persistence.
 
-Nếu use case phải thay đổi do JDBC adapter không còn cung cấp semantics mà ứng dụng đang dựa vào, hãy xác định đó là khác biệt nghiệp vụ thật hay một giới hạn do implementation. Ví dụ, nếu hệ thống trước đây dựa vào optimistic locking mà adapter mới không kiểm tra version, cần sửa adapter để khôi phục hợp đồng thay vì bỏ kiểm tra để giảm số file thay đổi.
+If a use case had to change because the JDBC adapter no longer provides semantics the application relied on, determine whether that is a genuine business difference or an implementation gap. For instance, if the system previously relied on optimistic locking and the new adapter omits version checks, fix the adapter to restore the contract rather than dropping the check to minimize changed files.
 
-## 10. Quy trình thay adapter từng bước
+## 10. Step-by-step adapter swap process
 
-Một quy trình có thể kiểm soát:
+A controlled process:
 
-1. **Ghi nhận baseline:** lưu số file và module phụ thuộc công nghệ hiện tại; xác định hành vi, truy vấn, transaction và ràng buộc dữ liệu quan trọng.
-2. **Đọc hợp đồng hiện có:** xác định use case thực sự cần những thao tác dữ liệu nào, kể cả ý nghĩa khi không tìm thấy, cập nhật đồng thời và rollback.
-3. **Bổ sung contract test:** nếu hợp đồng chưa có test, viết test với adapter hiện tại để ghi nhận hành vi cần giữ.
-4. **Tạo adapter mới:** triển khai port bằng công nghệ đích, giữ domain và application độc lập.
-5. **Chạy contract test trên adapter mới:** dùng database đích hoặc môi trường tương thích; sửa khác biệt ở adapter nếu có thể.
-6. **Kiểm tra transaction và consistency:** xác minh transaction manager, isolation, locking, precision, unique constraint và rollback.
-7. **Chuyển cấu hình:** chọn adapter qua cấu hình Spring/profile hoặc wiring rõ ràng. Bảo đảm chỉ có một implementation hoạt động cho cùng port nếu không có chiến lược định tuyến chủ đích.
-8. **Di chuyển dữ liệu và cutover:** lập kế hoạch snapshot, delta, đối soát số lượng và checksum; xác định thời điểm nguồn ghi chính thay đổi.
-9. **Quan sát sau chuyển đổi:** theo dõi lỗi, latency, query count, pool usage và sai lệch dữ liệu; giữ phương án quay lại có điều kiện.
-10. **Đo lại phạm vi thay đổi:** so sánh baseline, ghi lại lý do của từng thay đổi ngoài adapter và cập nhật tài liệu hợp đồng nếu ngữ nghĩa thực sự thay đổi.
+1. **Capture baseline:** record files and modules depending on the current technology; identify key behaviors, queries, transactions, and data constraints.
+2. **Review existing contract:** determine which data operations use cases actually need, including not-found behavior, concurrent updates, and rollbacks.
+3. **Add contract tests:** if the contract lacks tests, write tests against the existing adapter to lock down required behavior.
+4. **Build the new adapter:** implement the port in the target technology while keeping domain and application independent.
+5. **Run contract tests on the new adapter:** run against the target database or compatible environment; resolve differences inside the adapter where possible.
+6. **Verify transactions and consistency:** verify transaction manager, isolation, locking, precision, unique constraints, and rollbacks.
+7. **Switch configuration:** select the adapter via Spring config/profiles or explicit wiring. Ensure only one active implementation exists for the same port unless intentional routing is designed.
+8. **Data migration and cutover:** plan snapshots, deltas, row-count reconciliation, and checksums; define when the primary write source flips.
+9. **Post-switch observability:** monitor errors, latency, query counts, pool usage, and data drift; maintain a conditional rollback plan.
+10. **Re-measure change scope:** compare against baseline, document reasons for any changes outside adapters, and update contract docs if semantics actually changed.
 
-Không nên chuyển production chỉ dựa trên việc ứng dụng khởi động thành công. Cần xác minh dữ liệu đọc/ghi, transaction, truy vấn quan trọng, backup/restore và khả năng vận hành của công nghệ mới.
+Never switch production solely because the application starts up cleanly. Verify data reads/writes, transactions, critical queries, backup/restore, and operational readiness of the new technology.
 
-## 11. Cẩn trọng với dual write, shadow read và migration dữ liệu
+## 11. Be careful with dual writes, shadow reads, and data migration
 
-Khi thay database hoặc adapter, nhóm có thể muốn ghi đồng thời vào cả nơi cũ và nơi mới. Dual write trực tiếp thường nguy hiểm: ghi vào database cũ thành công nhưng database mới thất bại, hoặc ngược lại. Hai database không tự chia sẻ một transaction ACID chỉ vì chúng được gọi trong cùng một method Java.
+When swapping databases or adapters, teams may want to write concurrently to both old and new targets. Naive dual writes are risky: writing to the old database can succeed while the new database fails, or vice versa. Two databases do not automatically share an ACID transaction just because both are called inside one Java method.
 
-Nếu cần chuyển đổi dần, hãy xác định một nguồn ghi chính và cơ chế đồng bộ có thể retry, đối soát và xử lý bản lặp. Outbox/CDC có thể giúp truyền thay đổi sang hệ thống đích; consumer cần idempotent và theo dõi độ trễ. Khi chuyển quyền ghi, phải có quy trình dừng/đồng bộ delta để không mất cập nhật.
+If a gradual migration is required, establish a single primary write source and a synchronization mechanism with retries, reconciliation, and deduplication. Outbox/CDC can stream changes to the target system; consumers must be idempotent and lag must be monitored. When cutting over write authority, establish a pause/delta-sync procedure so no updates are lost.
 
-Shadow read có thể gửi cùng truy vấn tới adapter mới để so sánh kết quả nhưng chỉ trả kết quả từ nguồn chính cho client. Đây là cách phát hiện sai khác mà không tạo tác động ghi kép. Tuy nhiên, cần giới hạn tải, tránh truy vấn nhạy cảm bị thực thi quá mức và chuẩn hóa khác biệt không có ý nghĩa như thứ tự mặc định hoặc định dạng timestamp trước khi so sánh.
+Shadow reads can send the same query to the new adapter to compare results while returning only the primary source's result to clients. This detects discrepancies without double-write side effects. However, bound load, avoid over-executing sensitive queries, and normalize irrelevant differences like default ordering or timestamp formatting before comparing.
 
-Migration dữ liệu cần kiểm tra:
+Data migration must verify:
 
-- Số lượng bản ghi và quan hệ khóa ngoại.
-- Giá trị null, default và enum.
-- Decimal scale, rounding và timezone.
-- Dữ liệu trùng, unique key và collation.
-- Thứ tự dòng hàng hoặc dữ liệu cần sắp xếp.
-- Sequence/identity hoặc cách sinh ID.
-- Lịch sử, audit và dữ liệu soft delete.
+- Record counts and foreign key relationships.
+- Null values, defaults, and enums.
+- Decimal scale, rounding, and timezones.
+- Duplicates, unique keys, and collation.
+- Order line sequencing or sortable data.
+- Sequences/identities or ID generation schemes.
+- History, audit trails, and soft-deleted data.
 
-## 12. Những sai lầm thường gặp
+## 12. Common mistakes
 
-**Hợp đồng sao chép API của JPA.** Đưa `JpaRepository`, `Specification`, `Pageable` hoặc entity vào tầng application khiến JDBC adapter khó thay thế. Hãy mô tả nhu cầu truy vấn bằng kiểu và ngữ nghĩa của ứng dụng.
+**Contracts copying JPA APIs.** Exposing `JpaRepository`, `Specification`, `Pageable`, or entities into the application layer makes JDBC adapters hard to swap in. Express query needs using application types and semantics.
 
-**Dùng repository generic CRUD cho mọi use case.** Một interface quá rộng tạo nhiều phương thức không cần thiết và dễ kéo abstraction về cách lưu trữ. Chỉ cung cấp thao tác mà use case thực sự cần.
+**Using a generic CRUD repository for every use case.** An overly broad interface creates unnecessary methods and pulls abstractions toward storage mechanics. Provide only operations use cases genuinely need.
 
-**Chỉ kiểm tra code biên dịch.** Hai adapter có thể biên dịch nhưng khác nhau về rollback, optimistic locking, thứ tự hoặc xử lý không tìm thấy. Dùng contract test và integration test trên database thực tế.
+**Checking only that code compiles.** Two adapters can compile yet differ on rollbacks, optimistic locking, ordering, or not-found handling. Run contract tests and integration tests against real databases.
 
-**Mở transaction riêng trong adapter.** `REQUIRES_NEW` hoặc transaction tự quản lý trong adapter có thể phá vỡ tính nguyên tử của use case. Transaction nên được quyết định ở ranh giới application, trừ khi có lý do nghiệp vụ rõ ràng.
+**Opening separate transactions inside adapters.** `REQUIRES_NEW` or self-managed adapter transactions can break use case atomicity. Transactions should be decided at the application boundary unless a clear business reason demands otherwise.
 
-**Giả định cùng database nghĩa là cùng transaction.** JPA và JDBC chỉ phối hợp khi dùng đúng DataSource và transaction manager/configuration tương thích. Hai database hoặc hai transaction manager độc lập không tự trở thành một giao dịch.
+**Assuming same database means same transaction.** JPA and JDBC coordinate only when sharing compatible `DataSource` and transaction manager configurations. Two independent databases or transaction managers do not automatically form one transaction.
 
-**Chuyển dữ liệu bằng dual write không có cơ chế phục hồi.** Một bên có thể thành công và bên kia thất bại. Cần nguồn sự thật, outbox/CDC, idempotency và đối soát.
+**Migrating data via dual writes without recovery.** One side can succeed while the other fails. Establish a source of truth, outbox/CDC, idempotency, and reconciliation.
 
-**Ép hợp đồng che giấu khác biệt nghiệp vụ thật.** Nếu công nghệ mới không hỗ trợ một semantics quan trọng, không nên âm thầm bỏ nó. Hãy đánh giá khả năng bổ sung bằng adapter, thay đổi hợp đồng có chủ đích hoặc chọn công nghệ khác.
+**Forcing contracts to hide real business differences.** If the new technology lacks support for an important semantic, do not silently drop it. Evaluate compensating in the adapter, intentionally updating the contract, or choosing another technology.
 
-**Đo thành công bằng số file thay đổi đơn thuần.** Ít file hơn không chứng minh coupling thấp; một interface có thể đang chứa nhiều chi tiết framework. Đánh giá theo lý do thay đổi, dependency và hành vi được bảo toàn.
+**Measuring success by changed file count alone.** Fewer files does not prove low coupling; an interface might still embed framework details. Evaluate by reasons for change, dependencies, and preserved behavior.
 
-## 13. Checklist đánh giá một lần thay công nghệ lưu trữ
+## 13. Checklist for evaluating a storage technology swap
 
-Trước khi hoàn tất thay adapter, hãy tự hỏi:
+Before finalizing an adapter swap, ask:
 
-1. Hợp đồng có diễn đạt nhu cầu của use case thay vì API của JPA/JDBC không?
-2. Domain và application có còn import kiểu hoặc annotation của công nghệ lưu trữ không?
-3. Hai adapter có cùng hành vi khi tìm thấy/không tìm thấy, tạo mới, cập nhật và lưu aggregate không?
-4. Các bất biến, unique constraint và optimistic locking có được giữ không?
-5. Transaction của use case có bao trùm các thao tác cần nguyên tử không?
-6. Isolation, rollback, precision, timezone và thứ tự dữ liệu có tương đương không?
-7. Contract test có thể chạy trên từng adapter mà không sửa nội dung không liên quan không?
-8. Có integration test cho truy vấn, transaction và migration trên database đích không?
-9. Có nguồn ghi chính, phương án cutover, đối soát và rollback rõ ràng không?
-10. Bao nhiêu file ngoài adapter phải thay đổi, và mỗi thay đổi có lý do cụ thể không?
-11. Có dependency mới nào rò rỉ sang controller hoặc domain không?
-12. Hiệu năng và khả năng vận hành sau chuyển đổi có được đo trên tải đại diện không?
+1. Do contracts express use case needs rather than JPA/JDBC APIs?
+2. Do domain and application remain free of storage technology imports or annotations?
+3. Do both adapters behave identically for found/not-found, create, update, and aggregate persistence?
+4. Are invariants, unique constraints, and optimistic locking preserved?
+5. Do use case transactions wrap all operations needing atomicity?
+6. Are isolation, rollback, precision, timezone, and data ordering equivalent?
+7. Can contract tests run against each adapter without editing unrelated test logic?
+8. Are there integration tests for queries, transactions, and migrations on the target database?
+9. Are primary write source, cutover, reconciliation, and rollback plans clear?
+10. How many files outside adapters had to change, and does each change have a concrete reason?
+11. Did any new dependencies leak to controllers or domain?
+12. Were post-swap performance and operability measured under representative load?
 
-Một ranh giới lưu trữ tốt giúp thay JPA bằng JDBC, hoặc chuyển sang một công nghệ khác, trở thành thay đổi chủ yếu ở adapter và cấu hình. Hợp đồng không phải lời hứa rằng mọi công nghệ đều giống nhau; nó là mô tả rõ những hành vi application cần. Khi kiểm thử hợp đồng trên từng implementation và đo minh bạch phần mã phải thay, nhóm có thể biết kiến trúc đang cô lập công nghệ đến đâu và chỗ nào cần cải thiện tiếp.
-
+A sound storage boundary turns replacing JPA with JDBC—or moving to another technology—into a change concentrated primarily in adapters and configuration. A contract is not a promise that all technologies behave identically; it is a clear specification of behaviors the application requires. When teams test contracts across implementations and transparently measure the code affected, they know how well the architecture isolates technology and where boundaries still need improvement.

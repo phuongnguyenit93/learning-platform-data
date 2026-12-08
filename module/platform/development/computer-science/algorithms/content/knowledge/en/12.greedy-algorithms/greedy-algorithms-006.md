@@ -1,32 +1,32 @@
-# Phân phòng cho các khoảng thời gian chồng lấn
+# Interval Partitioning for Overlapping Time Intervals
 
-**Phân phòng cho các khoảng thời gian chồng lấn** (*interval partitioning*, còn gọi là *minimum meeting rooms*) là bài toán **tham lam**: cho nhiều cuộc họp hoặc công việc, mỗi việc chiếm một khoảng thời gian, hãy phân chúng vào **ít phòng nhất** sao cho không có hai việc chồng lấn dùng chung một phòng.
+**Interval partitioning** (also known as *minimum meeting rooms*) is a **greedy** problem: given multiple meetings or jobs, each occupying a time interval, assign them to the **fewest rooms** such that no two overlapping jobs share a room.
 
-Cách giải hiệu quả không cần thử tất cả cách gán phòng. Ta **sắp các khoảng theo thời điểm bắt đầu**, rồi giữ một **hàng đợi ưu tiên (min-heap)** sắp theo **thời điểm kết thúc của công việc gần nhất trong mỗi phòng**. Với một khoảng mới, nếu phòng kết thúc sớm nhất đã rảnh thì tái sử dụng phòng đó; nếu ngay cả phòng này chưa rảnh thì phải mở phòng mới. Chiến lược chạy trong **\(O(n\log n)\)** thời gian và cho **số phòng tối thiểu** dưới giả thiết mỗi công việc cần đúng một phòng và không được ngắt giữa chừng.
+An efficient solution avoids testing all room assignments. We **sort intervals by start time**, and maintain a **priority queue (min-heap)** ordered by the **finish time of the latest job in each room**. For a new interval, if the room finishing earliest is already free, reuse that room; if even that room is not yet free, open a new room. The strategy runs in **\(O(n\log n)\)** time and yields the **minimum number of rooms** under the assumption that each job requires one room and cannot be interrupted mid-execution.
 
-Điều quan trọng là phải xác định chính xác **thế nào là chồng lấn**, vì hai cuộc họp kết thúc/bắt đầu đúng cùng một mốc có thể dùng chung phòng hoặc không, tùy mô hình; sau đó cần chứng minh vì sao quyết định tham lam luôn tối ưu.
+It is essential to define **overlap** accurately, because two meetings finishing/starting at the exact same timestamp may or may not share a room depending on the model; we must then prove why the greedy decision is always optimal.
 
-## 1. Phát biểu bài toán và quy ước khoảng thời gian
+## 1. Problem Statement and Interval Convention
 
-Cho \(n\) công việc \(I_i\), mỗi công việc có thời điểm bắt đầu \(s_i\) và kết thúc \(e_i\). Trong bài học này, ta dùng **khoảng nửa mở**:
+Given \(n\) jobs \(I_i\), each with start time \(s_i\) and finish time \(e_i\). In this lesson, we use **half-open intervals**:
 
 \[
 I_i=[s_i,e_i),\qquad s_i<e_i.
 \]
 
-Nghĩa là công việc **sử dụng phòng tại thời điểm bắt đầu**, nhưng **không sử dụng phòng tại thời điểm kết thúc**. Hai khoảng \([a,b)\) và \([c,d)\) chồng lấn khi:
+That means a job **occupies the room at its start time**, but **does not occupy the room at its finish time**. Two intervals \([a,b)\) and \([c,d)\) overlap when:
 
 \[
 \max(a,c)<\min(b,d).
 \]
 
-Do đó \([9,11)\) và \([11,13)\) **không chồng lấn**: công việc thứ nhất kết thúc đúng lúc công việc thứ hai bắt đầu. Chúng có thể dùng cùng một phòng nếu không cần thời gian dọn dẹp/chuyển tiếp.
+Hence \([9,11)\) and \([11,13)\) **do not overlap**: the first job ends right when the second begins. They can share a room if no cleanup/transition time is required.
 
-Một **phương án phân phòng hợp lệ** là ánh xạ mỗi công việc tới một mã phòng, bảo đảm với hai công việc bất kỳ dùng cùng phòng, khoảng của chúng không giao nhau. **Mục tiêu** là tối thiểu hóa số phòng khác nhau được sử dụng, không phải tổng thời lượng phòng hay tổng số giờ trống.
+A **valid room assignment** maps each job to a room ID, ensuring that for any two jobs sharing a room, their intervals are disjoint. The **objective** is to minimize the number of distinct rooms used, not total room duration or total idle hours.
 
-Ví dụ sáu cuộc họp:
+Example of six meetings:
 
-| Công việc | Bắt đầu | Kết thúc | Khoảng nửa mở |
+| Job | Start | End | Half-open interval |
 |---|---:|---:|---|
 | A | 9 | 11 | [9,11) |
 | B | 10 | 12 | [10,12) |
@@ -35,126 +35,126 @@ Ví dụ sáu cuộc họp:
 | E | 13 | 14 | [13,14) |
 | F | 12 | 15 | [12,15) |
 
-Tại thời điểm 10, ba công việc **A, B, D** cùng diễn ra. Vì một phòng không thể phục vụ hai công việc cùng lúc, **ít nhất ba phòng là bắt buộc**. Thuật toán tham lam sẽ tìm cách gán toàn bộ sáu công việc chỉ bằng ba phòng.
+At timestamp 10, three jobs **A, B, D** run simultaneously. Since one room cannot host two jobs at once, **at least three rooms are mandatory**. The greedy algorithm will assign all six jobs using only three rooms.
 
-### Phân biệt với những bài toán gần giống
+### Distinguishing Related Problems
 
-- **Chọn nhiều cuộc họp không trùng nhau nhất trong một phòng** (*interval scheduling*): một phòng cố định, được phép bỏ bớt công việc, mục tiêu là số công việc được nhận nhiều nhất. Quy tắc tham lam thường là **chọn công việc kết thúc sớm nhất**.
-- **Phân tất cả công việc vào ít phòng nhất** (*interval partitioning*): không được bỏ công việc; mục tiêu là **số phòng tối thiểu**. Quy tắc ở đây là **xử lý công việc theo thời gian bắt đầu và tái sử dụng phòng rảnh sớm nhất**.
-- **Có đúng \(R\) phòng và muốn nhận tối đa công việc**: được phép từ chối hoặc ưu tiên công việc; cần mô hình tối ưu khác.
-- **Phòng có sức chứa, thiết bị hoặc địa điểm khác nhau**: không còn là bài toán thuần túy “mọi phòng giống nhau”; thuật toán cơ bản có thể không phù hợp.
+- **Select maximum non-overlapping meetings in one room** (*interval scheduling*): one fixed room, dropping jobs is allowed, goal is the largest number of accepted jobs. The typical greedy rule is **pick earliest finish**.
+- **Assign all jobs to the fewest rooms** (*interval partitioning*): dropping jobs is not allowed; goal is the **minimum number of rooms**. Here the rule is **process jobs by start time and reuse the earliest-available room**.
+- **Fixed \(R\) rooms and maximize accepted jobs**: rejecting or prioritizing jobs is allowed; requires a different optimization model.
+- **Rooms with different capacities, equipment, or locations**: no longer the pure "identical rooms" problem; the basic algorithm may not fit.
 
-Không nên đánh đồng các bài toán chỉ vì chúng đều liên quan tới khoảng thời gian.
+Do not conflate problems merely because all of them involve time intervals.
 
-## 2. Độ chồng lấn cực đại là cận dưới của số phòng
+## 2. Maximum Overlap Is a Lower Bound on Room Count
 
-Tại một thời điểm \(t\), đặt:
+At any time \(t\), define:
 
 \[
 active(t)=|\{i\mid s_i\le t<e_i\}|.
 \]
 
-Đây là số công việc **đang chiếm phòng** tại thời điểm đó. Gọi:
+This is the number of jobs **occupying a room** at that moment. Let:
 
 \[
 \omega=\max_t active(t)
 \]
 
-là **mức chồng lấn cực đại** (*maximum overlap*, còn gọi là *depth* của tập khoảng).
+be the **maximum overlap** (also called the *depth* of the interval set).
 
-Tại thời điểm có \(\omega\) công việc đồng thời, không thể đặt hai công việc trong số đó vào cùng phòng. Vì vậy mọi phương án hợp lệ đều cần ít nhất \(\omega\) phòng:
+At a moment when \(\omega\) jobs run simultaneously, no two of them can be placed in the same room. Thus every valid plan needs at least \(\omega\) rooms:
 
 \[
 OPT\ge\omega.
 \]
 
-Ví dụ, tại \(t=10\), A=[9,11), B=[10,12), D=[10,11) đều hoạt động, nên \(\omega\ge3\). Ta có thể dựng phương án dùng ba phòng, từ đó suy ra \(\omega=OPT=3\) cho ví dụ.
+For example, at \(t=10\), A=[9,11), B=[10,12), D=[10,11) are all active, so \(\omega\ge3\). We can construct a plan using three rooms, implying \(\omega=OPT=3\) for the example.
 
-**Cận dưới này giúp chứng minh tính tối ưu**: nếu thuật toán tham lam dùng nhiều nhất \(\omega\) phòng, không có thuật toán nào dùng ít hơn, nên thuật toán là tối ưu. Mục tiêu không chỉ là tạo một lịch không xung đột, mà còn đạt đúng cận dưới theo số công việc đồng thời.
+**This lower bound proves optimality**: if the greedy algorithm uses at most \(\omega\) rooms, no algorithm can use fewer, so greedy is optimal. The goal is not merely producing a conflict-free schedule, but matching the lower bound given by concurrent jobs.
 
-## 3. Ý tưởng tham lam: phòng rảnh sớm nhất được xét trước
+## 3. Greedy Idea: Earliest-Free Room Considered First
 
-Sắp các công việc theo **thời điểm bắt đầu tăng dần**. Khi các công việc có cùng thời điểm bắt đầu, có thể phá hòa theo thời điểm kết thúc và chỉ số gốc để kết quả gán phòng nhất quán; **số phòng tối thiểu không phụ thuộc** cách phá hòa hợp lệ với các khoảng có độ dài dương.
+Sort jobs by **start time ascending**. When jobs share the same start time, ties can be broken by finish time and original index for consistent room assignments; the **minimum room count does not depend** on how ties are broken among positive-length intervals.
 
-Duy trì một **min-heap** chứa **một mục cho mỗi phòng đã tạo**:
+Maintain a **min-heap** containing **one entry per created room**:
 
 \[
 (\text{end},\ \text{roomId}).
 \]
 
-Mục này biểu diễn **thời điểm kết thúc của công việc được gán gần nhất vào phòng đó**. Heap luôn cho phép xem phòng có thời điểm kết thúc nhỏ nhất.
+This entry represents the **finish time of the most recent job assigned to that room**. The heap always exposes the room with the smallest finish time.
 
-Với công việc mới \([s,e)\):
+For a new job \([s,e)\):
 
-1. Nếu heap chưa có phòng, tạo phòng mới.
-2. Nếu phòng ở đầu heap có **end \(\le s\)**, phòng này đã rảnh trước hoặc đúng lúc công việc mới bắt đầu. Lấy phòng đó khỏi heap để tái sử dụng.
-3. Nếu **end \(>s\)** ở đầu heap, **mọi phòng đã tạo đều còn bận** tại thời điểm s. Buộc phải tạo phòng mới.
-4. Ghi công việc vào phòng vừa chọn, rồi đưa mục **(e, roomId)** mới vào heap.
+1. If the heap has no rooms yet, create a new room.
+2. If the room at the top of the heap has **end \(\le s\)**, this room became free before or right when the new job starts. Pop that room from the heap to reuse it.
+3. If **end \(>s\)** at the top of the heap, **every existing room is still busy** at time s. We must create a new room.
+4. Record the job in the chosen room, then push the new entry **(e, roomId)** onto the heap.
 
-**Chỉ cần xét phòng có end nhỏ nhất.** Nếu phòng kết thúc sớm nhất cũng có end > s, mọi phòng khác có end không nhỏ hơn nên đều không thể nhận công việc mới. Ngược lại, nếu có phòng rảnh, phòng ở đầu heap chắc chắn rảnh. Không cần quét tất cả phòng.
+**Inspecting only the room with the smallest end suffices.** If even the earliest-finishing room has end > s, all other rooms have end no smaller and cannot take the new job either. Conversely, if any room is free, the heap's top room is guaranteed free. No full scan of rooms is needed.
 
-**Lưu ý cấu trúc heap:** Trong cách cài này, heap lưu **một mục cho mọi phòng đã tạo**, kể cả phòng đang rảnh. Nó không phải danh sách chỉ gồm những cuộc họp đang diễn ra. Sau khi một cuộc họp kết thúc, mục của phòng vẫn ở heap với end cũ; khi tái sử dụng phòng, ta lấy mục đó ra và đưa end mới vào. Nhờ vậy:
+**Heap structure note:** In this implementation, the heap holds **one entry for every created room**, including currently idle rooms. It is not a list of only currently running meetings. After a meeting ends, its room's entry remains in the heap with its old end; when reusing the room, we pop the old entry and push the new end. Consequently:
 
-- Kích thước heap luôn bằng **số phòng đã tạo**.
-- Mỗi phòng xuất hiện đúng một lần trong heap.
-- Mục đầu là **phòng sẵn sàng sớm nhất**, không nhất thiết là cuộc họp đang chạy.
+- Heap size always equals the **number of created rooms**.
+- Each room appears exactly once in the heap.
+- The top entry is the **earliest-available room**, not necessarily an ongoing meeting.
 
-Không được tùy tiện xóa mọi mục có end <= s rồi bỏ chúng đi: nếu không lưu lại các phòng rảnh ở cấu trúc khác, ta sẽ mất mã phòng để tái sử dụng.
+Do not arbitrarily delete all entries with end <= s and discard them: without storing idle rooms in another structure, you would lose their room IDs for reuse.
 
-## 4. Mã giả thuật toán phân phòng tối thiểu
+## 4. Pseudocode for Minimum Room Partitioning
 
 ~~~text
 minRooms(intervals):
-    kiểm tra mọi khoảng có start < end
+    verify every interval has start < end
 
-    sort intervals theo (start tăng, end tăng, chỉ số gốc tăng)
-    heap = min-heap theo (lastEnd, roomId)
+    sort intervals by (start asc, end asc, originalIndex asc)
+    heap = min-heap ordered by (lastEnd, roomId)
     nextRoomId = 0
 
-    for mỗi interval x theo thứ tự vừa sắp:
-        if heap không rỗng AND heap.min.lastEnd <= x.start:
+    for each interval x in sorted order:
+        if heap not empty AND heap.min.lastEnd <= x.start:
             roomId = heap.popMin().roomId
         else:
             nextRoomId++
             roomId = nextRoomId
 
-        gán x vào roomId
+        assign x to roomId
         heap.push((x.end, roomId))
 
-    return (nextRoomId, các phép gán công việc -> phòng)
+    return (nextRoomId, job -> room assignments)
 ~~~
 
-Các mã phòng 1,2,3,... chỉ là **nhãn**. Nếu có nhiều phòng cùng rảnh, ta có thể chọn một phòng bất kỳ; dùng (end, roomId) làm thứ tự heap giúp kết quả dễ tái hiện, không ảnh hưởng tới số phòng tối ưu.
+Room IDs 1,2,3,... are just **labels**. If multiple rooms are free simultaneously, any free room may be chosen; ordering the heap by (end, roomId) makes output reproducible without affecting the optimal room count.
 
-Nếu chỉ cần **số phòng**, không cần lưu toàn bộ danh sách gán trong đầu ra; tuy nhiên vẫn cần các mốc end trong heap. Nếu phải trả chính xác phòng của từng công việc, nên lưu **roomId** cùng end, không chỉ lưu thời điểm kết thúc.
+If only the **number of rooms** is needed, storing the full assignment list in the output is unnecessary; however, finish times in the heap are still needed. When the exact room for each job must be returned, store **roomId** alongside end, not just the finish time.
 
-### Vì sao không cấp phòng theo thứ tự đầu vào?
+### Why Not Assign Rooms in Input Order?
 
-Nếu đầu vào không được sắp theo thời điểm bắt đầu, một công việc đến sau trong danh sách có thể lại bắt đầu **sớm hơn** những công việc đã xử lý; so sánh end với start của công việc tiếp theo khi đó không còn biểu diễn đúng lịch theo thời gian. Sắp theo start là bước thiết yếu để chứng minh rằng các phòng có end > s đang phục vụ những công việc thực sự chồng lấn tại s.
+If the input is not sorted by start time, a job appearing later in the list could start **earlier** than already-processed jobs; comparing end against the next job's start would then fail to reflect chronological order. Sorting by start is essential to prove that rooms with end > s are serving jobs that truly overlap at time s.
 
-## 5. Mô phỏng sáu cuộc họp
+## 5. Tracing Six Meetings
 
-Đầu vào theo thứ tự **A, B, C, D, E, F**, nhưng khi sắp theo \`start\`, rồi \`end\`, rồi vị trí gốc, ta xử lý:
+The input is ordered **A, B, C, D, E, F**, and after sorting by `start`, then `end`, then original position, we process:
 
 \[
 A(9,11),\ D(10,11),\ B(10,12),\
 C(11,13),\ F(12,15),\ E(13,14).
 \]
 
-Heap hiển thị sau khi gán mỗi công việc, viết \`(end,room)\` và sắp để dễ quan sát:
+The heap after assigning each job, written `(end,room)` and ordered for readability:
 
-| Lượt | Công việc | Quyết định | Heap sau khi gán | Số phòng |
+| Step | Job | Decision | Heap after assignment | Room count |
 |---:|---|---|---|---:|
-| 1 | A [9,11) | Heap rỗng → tạo phòng **1** | (11,1) | 1 |
-| 2 | D [10,11) | 11 > 10 → phòng 1 đang bận; tạo phòng **2** | (11,1), (11,2) | 2 |
-| 3 | B [10,12) | 11 > 10 → cả hai phòng bận; tạo phòng **3** | (11,1), (11,2), (12,3) | 3 |
-| 4 | C [11,13) | 11 <= 11 → tái sử dụng phòng **1** | (11,2), (12,3), (13,1) | 3 |
-| 5 | F [12,15) | 11 <= 12 → tái sử dụng phòng **2** | (12,3), (13,1), (15,2) | 3 |
-| 6 | E [13,14) | 12 <= 13 → tái sử dụng phòng **3** | (13,1), (14,3), (15,2) | 3 |
+| 1 | A [9,11) | Heap empty → create room **1** | (11,1) | 1 |
+| 2 | D [10,11) | 11 > 10 → room 1 busy; create room **2** | (11,1), (11,2) | 2 |
+| 3 | B [10,12) | 11 > 10 → both rooms busy; create room **3** | (11,1), (11,2), (12,3) | 3 |
+| 4 | C [11,13) | 11 <= 11 → reuse room **1** | (11,2), (12,3), (13,1) | 3 |
+| 5 | F [12,15) | 11 <= 12 → reuse room **2** | (12,3), (13,1), (15,2) | 3 |
+| 6 | E [13,14) | 12 <= 13 → reuse room **3** | (13,1), (14,3), (15,2) | 3 |
 
-Kết quả theo **thứ tự đầu vào**:
+Result in **original input order**:
 
-| Công việc | Khoảng | Phòng |
+| Job | Interval | Room |
 |---|---|---:|
 | A | [9,11) | 1 |
 | B | [10,12) | 3 |
@@ -163,71 +163,71 @@ Kết quả theo **thứ tự đầu vào**:
 | E | [13,14) | 3 |
 | F | [12,15) | 2 |
 
-Các phòng có lịch sử dụng:
+Room timelines:
 
-- **Phòng 1:** A [9,11) → C [11,13). Hai khoảng chỉ chạm biên, không chồng lấn.
-- **Phòng 2:** D [10,11) → F [12,15). Có khoảng trống [11,12).
-- **Phòng 3:** B [10,12) → E [13,14). Có khoảng trống [12,13).
+- **Room 1:** A [9,11) → C [11,13). Two intervals touch at the boundary, no overlap.
+- **Room 2:** D [10,11) → F [12,15). Gap [11,12).
+- **Room 3:** B [10,12) → E [13,14). Gap [12,13).
 
-Không có hai công việc cùng phòng chạy đồng thời. Tại t=10 có ba công việc A, B, D chồng lấn; do đó tối thiểu phải có ba phòng. Thuật toán dùng đúng ba phòng nên là **tối ưu**, không chỉ là “hợp lệ”.
+No two jobs in the same room run concurrently. At t=10, three jobs A, B, D overlap; hence at least three rooms are required. The algorithm uses exactly three rooms and is therefore **optimal**, not merely "valid."
 
-## 6. Bất biến và chứng minh số phòng tối thiểu
+## 6. Invariant and Proof of Minimum Room Count
 
-Ta cần chứng minh **tính hợp lệ** và **tính tối ưu** của thuật toán tham lam.
+We need to prove **validity** and **optimality** of the greedy algorithm.
 
-### 6.1. Bất biến khi bắt đầu xử lý công việc kế tiếp
+### 6.1. Invariant Before Processing the Next Job
 
-Sau khi gán một số công việc đã sắp theo start:
+After assigning some prefix of jobs sorted by start:
 
-1. **Mọi công việc đã xét đều được gán đúng một phòng.**
-2. **Không có hai công việc chồng lấn cùng phòng.**
-3. **Heap chứa đúng một mục (lastEnd, roomId) cho mỗi phòng đã tạo**, trong đó lastEnd là thời điểm kết thúc của công việc được gán gần nhất vào phòng ấy.
-4. **Số phòng đã tạo là số phòng nhỏ nhất có thể cần đối với tập các công việc đã xét**, điều này được chứng minh theo cận dưới ở phần tiếp theo.
+1. **Every processed job is assigned to exactly one room.**
+2. **No two jobs in the same room overlap.**
+3. **The heap contains exactly one entry (lastEnd, roomId) per created room**, where lastEnd is the finish time of the latest job assigned to that room.
+4. **The number of created rooms is the minimum possible needed for the processed jobs**, proved via the lower bound below.
 
-Ban đầu chưa có công việc hay phòng, nên các bất biến đúng.
+Initially there are no jobs or rooms, so the invariants hold.
 
-Khi xét công việc \([s,e)\), mọi công việc trước đó đều có thời điểm bắt đầu không lớn hơn s. Nếu có phòng với lastEnd <= s, công việc cuối ở phòng ấy đã kết thúc theo quy ước nửa mở. Vì các công việc trong phòng được phân theo thứ tự start, đặt công việc mới vào phòng đó không chồng lấn công việc trước; các bất biến hợp lệ vẫn đúng.
+When processing job \([s,e)\), every prior job has start time at most s. If a room has lastEnd <= s, the last job in that room has already ended under the half-open convention. Since jobs inside a room are assigned in start order, placing the new job in that room causes no overlap with prior jobs; validity invariants remain true.
 
-Nếu không có phòng nào rảnh, mở một phòng mới; hiển nhiên công việc không thể xung đột với công việc khác trong phòng mới.
+If no room is free, open a new room; clearly the job cannot conflict with any other job in the fresh room.
 
-### 6.2. Tại sao khi mở phòng mới là thực sự bắt buộc?
+### 6.2. Why Is Opening a New Room Truly Unavoidable?
 
-Giả sử trước một công việc mới bắt đầu tại s, đã có **r phòng**. Thuật toán chỉ mở phòng thứ r+1 khi **lastEnd > s ở mục nhỏ nhất của heap**.
+Suppose before a new job starting at s, there are **r rooms**. The algorithm opens room r+1 only when **lastEnd > s at the heap's minimum entry**.
 
-Do heap được sắp theo end tăng, điều này có nghĩa **lastEnd > s ở tất cả r phòng**. Công việc cuối của từng phòng đều bắt đầu **không muộn hơn s** vì ta đã sắp dữ liệu theo start. Kết hợp với end > s, tại thời điểm s có **một công việc đang diễn ra trong mỗi phòng cũ**. Công việc mới cũng đang diễn ra ở s vì **s < e**.
+Because the heap is ordered by ascending end, this means **lastEnd > s for all r rooms**. The last job in each room started **no later than s** because we sorted the data by start. Combined with end > s, at timestamp s there is **one job actively running in each existing room**. The new job is also active at s because **s < e**.
 
-Vậy ngay tại thời điểm s tồn tại **r+1 công việc chồng lấn đồng thời**. Không một phương án hợp lệ nào có thể xếp r+1 công việc đó vào chỉ r phòng:
+Therefore, right at timestamp s there exist **r+1 mutually overlapping jobs**. No valid plan can place those r+1 jobs into only r rooms:
 
 \[
 OPT \ge r+1.
 \]
 
-Do thuật toán vừa tạo phòng r+1, việc tăng số phòng là **bất khả tránh** đối với mọi lời giải. Nếu có ít nhất một phòng rảnh, thuật toán tái sử dụng và không tăng số phòng. Theo quy nạp, sau khi xử lý tất cả công việc, số phòng đã tạo là **tối thiểu**.
+Since the algorithm just created room r+1, increasing the room count is **unavoidable** for every solution. Whenever at least one room is free, the algorithm reuses it without increasing the room count. By induction, after processing all jobs, the number of rooms created is **minimum**.
 
-Lập luận này còn cho thấy thuật toán dùng chính xác:
+This argument also shows the algorithm uses exactly:
 
 \[
-\boxed{\text{Số phòng tối thiểu}=\omega=\max_t active(t).}
+\boxed{\text{Minimum rooms}=\omega=\max_t active(t).}
 \]
 
-**Đây là chứng minh quyết định tham lam tối ưu**: lần nào tạo phòng mới cũng có một tập công việc chồng lấn chứng thực sự cần thiết của số phòng đó. Không cần quay lui hoặc thử hoán đổi lịch gán.
+**This is the optimality proof of the greedy decision**: every time a new room is created, there is a witness set of overlapping jobs proving that room count is strictly necessary. No backtracking or schedule-swapping is needed.
 
-### 6.3. Vì sao lấy phòng kết thúc sớm nhất?
+### 6.3. Why Pick the Earliest-Finishing Room?
 
-Tại một công việc bắt đầu s:
+At a job starting at s:
 
-- Nếu **phòng kết thúc sớm nhất** còn bận, tất cả các phòng khác cũng còn bận → phải mở phòng.
-- Nếu phòng đó đã rảnh, lấy nó để gán chắc chắn hợp lệ → không cần mở phòng.
+- If the **earliest-finishing room** is still busy, every other room is also busy → must open a room.
+- If that room is already free, assigning to it is guaranteed valid → no need to open a room.
 
-Do đó xem **một** mục nhỏ nhất là đủ để quyết định có tăng số phòng hay không. Ta không nhất thiết tối ưu **thời gian rảnh tổng cộng** hay một tiêu chí phụ; thuật toán chỉ tối ưu **số phòng** theo đặc tả. Nếu có các ràng buộc thêm (thiết bị, ưu tiên, di chuyển giữa phòng), quyết định chọn phòng rảnh sớm nhất cần được xem xét lại.
+Thus checking **one** minimum entry suffices to decide whether to increase the room count. We do not necessarily optimize **total idle time** or another secondary criterion; the algorithm only optimizes **room count** as specified. With extra constraints (equipment, priority, travel between rooms), picking the earliest-free room must be re-evaluated.
 
-## 7. Java 17+: phân phòng và trả lại mã phòng theo thứ tự gốc
+## 7. Java 17+: Partitioning and Returning Room IDs in Original Order
 
-Ví dụ Java sau minh họa thuật toán bằng \`PriorityQueue\`. Mỗi Booking có \`id\`, \`start\`, \`end\`; khoảng thời gian theo quy ước **[start,end)** và **start < end**. Thời gian được biểu diễn bằng số nguyên trừu tượng (ví dụ giờ hoặc số phút cùng một mốc), không phải chuỗi thời gian cần phân tích.
+The Java example below implements the algorithm using `PriorityQueue`. Each `Booking` has `id`, `start`, and `end`; intervals follow **[start,end)** and **start < end**. Timestamps are represented as abstract integers (e.g., hours or minutes from a common epoch), not date strings requiring parsing.
 
-Ta giữ **vị trí gốc** của công việc để sau khi xử lý theo start vẫn trả danh sách gán phòng theo đúng thứ tự đầu vào. Việc phá hòa theo start, end và vị trí gốc khiến kết quả in ra **xác định**. Mỗi mục \`AvailableAt\` trong heap gồm thời điểm phòng sẽ rảnh và mã phòng.
+We retain each job's **original index** so that after processing by start time, the room assignments can still be returned in the original input order. Breaking ties by start, end, and original index makes printed output **deterministic**. Each `AvailableAt` entry in the heap stores when the room becomes free and the room ID.
 
-Tạo tệp **MeetingRoomsGreedy.java**:
+Create file **MeetingRoomsGreedy.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -335,7 +335,7 @@ public class MeetingRoomsGreedy {
 }
 ~~~
 
-Biên dịch và chạy bằng **JDK 17 trở lên**:
+Compile and run with **JDK 17 or newer**:
 
 ~~~bash
 javac MeetingRoomsGreedy.java
@@ -357,72 +357,72 @@ All overlapping: 3
 Empty: 0
 ~~~
 
-### Giải thích mã
+### Code Explanation
 
-- \`Booking\`, \`Assignment\`, \`Schedule\`, \`Indexed\` và \`AvailableAt\` đều là **record** trong Java 17. \`Indexed\` giúp nhớ vị trí đầu vào, còn \`Assignment[]\` giúp ghi kết quả theo vị trí ấy.
-- Việc gom vào \`ArrayList<Indexed>\` trước khi sắp giúp mã không yêu cầu danh sách đầu vào phải có truy cập ngẫu nhiên O(1); nó cũng không hoán đổi trực tiếp danh sách do người gọi cung cấp.
-- Bộ so sánh \`Comparator.comparingInt\` và \`thenComparingInt\` tránh lấy hiệu hai thời điểm (có thể tràn int ở các giá trị lớn). Heap ưu tiên \`end\` nhỏ nhất rồi \`room\` nhỏ nhất.
-- \`rooms.peek()\` xem phòng có thời điểm rảnh sớm nhất. Nếu end <= start, \`remove()\` lấy đúng một mục phòng cũ rồi \`add()\` thông tin end mới. Nếu không, tăng \`nextRoomId\` để tạo phòng.
-- **Không cần xóa hết những phòng đã kết thúc.** Heap duy trì một mục cho **mỗi phòng** đã cấp, kể cả khi phòng hiện rảnh, giúp tái sử dụng đúng roomId.
-- Đầu ra được tạo thành \`List.copyOf(Arrays.asList(byOriginalOrder))\`, là danh sách kết quả không cho sửa cấu trúc qua giao diện List. Với n=0, mảng rỗng và danh sách kết quả rỗng được xử lý bình thường; \`roomCount=0\`.
-- Thuật toán không tạo ra một lịch theo thứ tự thời gian khi in ra, vì mã chủ ý trả **các công việc theo thứ tự input**. Nếu cần hiển thị lịch từng phòng theo thời gian, có thể gom các Assignment theo roomId rồi sắp theo start.
-- \`id\` chỉ dùng để hiển thị; nếu muốn tra cứu công việc theo nhãn không mơ hồ, phía gọi nên cung cấp nhãn duy nhất. Hai nhãn giống nhau **không làm sai** phép phân phòng theo khoảng, nhưng làm báo cáo khó phân biệt.
+- `Booking`, `Assignment`, `Schedule`, `Indexed`, and `AvailableAt` are Java 17 **records**. `Indexed` remembers input position, and `Assignment[]` records results at those positions.
+- Copying into `ArrayList<Indexed>` before sorting avoids requiring the caller's list to have O(1) random access; it also avoids mutating the caller's list in place.
+- `Comparator.comparingInt` and `thenComparingInt` avoid subtracting two timestamps (which can overflow `int` at large values). The heap prioritizes smallest `end` then smallest `room`.
+- `rooms.peek()` checks the earliest-available room. If end <= start, `remove()` pops that single old room entry and `add()` inserts the new end. Otherwise, `nextRoomId` increments to create a room.
+- **No need to purge all finished rooms.** The heap keeps one entry for **each allocated room**, even when currently idle, enabling reuse of its `roomId`.
+- Output is constructed via `List.copyOf(Arrays.asList(byOriginalOrder))`, an unmodifiable result list. For n=0, empty arrays and empty lists are handled cleanly with `roomCount=0`.
+- The algorithm does not print a chronological room schedule because the code intentionally returns **jobs in input order**. To display each room's schedule chronologically, group `Assignment`s by `roomId` and sort by `start`.
+- `id` is only for display; to look up jobs unambiguously by label, the caller should supply unique labels. Duplicate labels **do not break** interval partitioning, though they make reporting harder to distinguish.
 
-Phần gán phòng phụ thuộc vào quy tắc phá hòa nếu có nhiều công việc cùng thời điểm bắt đầu và kết thúc. Các mã phòng cụ thể có thể khác khi thay đổi quy tắc, nhưng **số phòng tối thiểu** phải giữ nguyên.
+Specific room assignments depend on tie-breaking rules when multiple jobs share identical start and finish times. Concrete room IDs may vary if rules change, but the **minimum room count** must remain the same.
 
-## 8. Độ phức tạp thời gian và bộ nhớ
+## 8. Time and Space Complexity
 
-Đặt \(n\) là số công việc và \(R\) là số phòng thực tế thuật toán tạo ra, với \(R\le n\).
+Let \(n\) be the number of jobs and \(R\) be the number of rooms actually created, with \(R\le n\).
 
-**Chi phí:**
+**Costs:**
 
-1. Sao chép các công việc và chỉ số gốc vào danh sách: **O(n)**.
-2. Sắp theo thời điểm bắt đầu, kết thúc và chỉ số: **O(n log n)** thời gian.
-3. Với mỗi công việc, xem đầu heap O(1), lấy một mục O(log R) nếu tái sử dụng, và thêm một mục O(log R) hoặc O(1) khi heap chỉ có ít phần tử. Trên tất cả công việc: **O(n log R)** ở cận trên.
-4. Ghi n phép gán phòng: **O(n)**.
+1. Copying jobs and original indices into a list: **O(n)**.
+2. Sorting by start time, end time, and index: **O(n log n)** time.
+3. For each job, peeking at the heap O(1), removing an entry O(log R) if reusing, and inserting an entry O(log R) (or O(1) when the heap has few items). Across all jobs: **O(n log R)** upper bound.
+4. Recording n room assignments: **O(n)**.
 
-Tổng chi phí cận trên:
+Total upper bound:
 
 \[
 O(n\log n+n\log R)=O(n\log n)
 \]
 
-với \(n\ge2\). Với n=0 hoặc n=1, thời gian là hằng số/bậc tuyến tính theo việc đọc đầu vào. Nếu các khoảng **đã được đưa đến theo start tăng**, có thể bỏ chi phí sắp xếp và xử lý luồng với **O(n log R)** thời gian cho gán phòng, kèm bộ nhớ cho cấu trúc phòng.
+for \(n\ge2\). For n=0 or n=1, time is constant/linear in reading the input. If intervals **already arrive in ascending start order**, the sort cost can be skipped and the stream processed in **O(n log R)** time for room assignment, plus room-tracking space.
 
-**Bộ nhớ:**
+**Memory:**
 
-- Heap lưu một mục cho mỗi phòng đã tạo: **O(R)**.
-- Danh sách đã sắp và mảng/danh sách phép gán trong mã Java: **O(n)**.
-- Tổng bộ nhớ ngoài đầu vào của chương trình minh họa: **O(n+R)=O(n)**. Nếu không cần lưu đầy đủ danh sách gán và đã có nguồn dữ liệu theo thứ tự start, có thể xử lý tuần tự với **O(R)** bộ nhớ làm việc.
+- Heap stores one entry per created room: **O(R)**.
+- Sorted list and assignment array/list in the Java code: **O(n)**.
+- Total extra memory beyond input in the demo program: **O(n+R)=O(n)**. If returning the full assignment list is unnecessary and data arrives sorted by start, sequential processing takes **O(R)** working memory.
 
-Nếu chỉ cần **đếm số phòng tối thiểu**, cũng có thể tính **độ chồng lấn cực đại** bằng quét các mốc bắt đầu/kết thúc đã sắp. Nhưng giải pháp quét mốc chỉ trả số phòng, **không trực tiếp trả phòng nào cho mỗi công việc**. Heap với roomId giải quyết đồng thời việc đếm và gán.
+If only the **minimum room count** is required, one can also compute **maximum overlap** by sweeping sorted start/end events. However, event sweeping returns only the count, **not directly which room each job gets**. A heap with `roomId` solves counting and assigning simultaneously.
 
-## 9. Quy ước chạm biên, khoảng đóng và thời gian chuyển phòng
+## 9. Boundary Touching, Closed Intervals, and Transition Time
 
-Quy tắc \`end <= start\` của bài học là **đúng với khoảng nửa mở [start,end)**. Nếu mô hình sử dụng **khoảng đóng [start,end]**, hai công việc chạm ở thời điểm t **vẫn chồng lấn**, vì cả hai đều chiếm phòng tại t. Khi đó muốn tái sử dụng phòng cần **end < start**. Không có một dấu so sánh đúng cho mọi bài toán; phải chọn dấu dựa trên đặc tả về thời điểm kết thúc.
+This lesson's `end <= start` rule is **correct for half-open intervals [start,end)**. If the model uses **closed intervals [start,end]**, two jobs touching at timestamp t **still overlap**, because both occupy the room at t. Then reusing a room requires **end < start**. No single comparison operator fits every problem; choose the operator based on the finish-time specification.
 
-| Quy ước | Hai khoảng [9,11] và [11,13] có chồng lấn? | Điều kiện tái sử dụng |
+| Convention | Do [9,11] and [11,13] overlap? | Reuse condition |
 |---|---|---|
-| **Nửa mở [s,e)** | Không | **end <= nextStart** |
-| Đóng [s,e] | Có, tại t=11 | **end < nextStart** |
-| Nửa mở, cần dọn phòng \(\delta>0\) sau cuộc họp | Chỉ tái sử dụng nếu đủ thời gian dọn | **end + \(\delta\) <= nextStart** |
+| **Half-open [s,e)** | No | **end <= nextStart** |
+| Closed [s,e] | Yes, at t=11 | **end < nextStart** |
+| Half-open, needing cleanup \(\delta>0\) after meeting | Reusable only if enough cleanup time | **end + \(\delta\) <= nextStart** |
 
-Nếu thêm thời gian dọn \(\delta\), có thể coi thời điểm phòng sẵn sàng là **end + \(\delta\)** thay vì end; nhưng cần tránh **tràn số nguyên** khi cộng hoặc chuyển sang kiểu thời gian đủ rộng. Các công việc có thời gian dọn khác nhau sẽ đòi hỏi lưu thời điểm sẵn sàng riêng cho từng lần gán.
+If cleanup time \(\delta\) is added, room availability can be modeled as **end + \(\delta\)** instead of end; however, beware **integer overflow** when adding or use a wider time type. Jobs with different cleanup times require storing each job's specific ready timestamp per assignment.
 
-Đối với đầu vào dạng chuỗi ngày giờ, cần thống nhất **múi giờ**, định dạng, và mốc thời gian để so sánh; so sánh chuỗi giờ "9:00" và "10:00" bằng thứ tự từ điển tùy định dạng có thể sai. Trong mã Java, dùng \`int\` chỉ để tập trung vào thuật toán; ứng dụng thực tế có thể dùng \`Instant\`, \`LocalDateTime\` kèm quy tắc múi giờ, hoặc số phút/giây từ một epoch chung.
+For date-time string inputs, standardize **time zones**, formats, and epochs before comparing; lexicographic comparison of time strings like "9:00" and "10:00" can fail depending on format. The Java code uses `int` solely to focus on the algorithm; real applications can use `Instant`, `LocalDateTime` with time-zone rules, or minutes/seconds since a common epoch.
 
-**Khoảng độ dài 0:** Nếu cho phép [s,s) theo mô hình tập hợp, đây là khoảng **rỗng**, không chiếm phòng. Ví dụ Java **từ chối** \`start >= end\` để mọi công việc đều có thời lượng dương và chứng minh “mở phòng mới → có thêm công việc đang chạy tại s” luôn áp dụng. Nếu đặc tả cho phép công việc thời lượng 0, phải xử lý chúng riêng (ví dụ không tiêu thụ phòng), không mặc nhiên đưa qua logic như khoảng dương.
+**Zero-length intervals:** If [s,s) is allowed under a set model, it is **empty** and occupies no room. The Java example **rejects** `start >= end` so every job has positive duration and the proof "opening a new room → one more job active at s" always holds. If a specification permits 0-duration jobs, handle them separately (e.g., consuming no room) rather than feeding them blindly into positive-interval logic.
 
-## 10. Tính số phòng bằng sự kiện bắt đầu/kết thúc
+## 10. Counting Rooms via Start/End Events
 
-Nếu **chỉ cần số phòng, không cần gán cụ thể**, có thể dùng cách quét sự kiện (*sweep line*). Tạo các mốc:
+If **only the room count is needed, not specific assignments**, a *sweep line* works. Create events:
 
-- Một sự kiện **bắt đầu** tại \`start\`: tăng số công việc đang hoạt động.
-- Một sự kiện **kết thúc** tại \`end\`: giảm số công việc đang hoạt động.
+- A **start** event at `start`: increments the count of active jobs.
+- An **end** event at `end`: decrements the count of active jobs.
 
-Sắp các sự kiện tăng theo thời điểm. Với khoảng **[start,end)**, ở **cùng một thời điểm**, phải xử lý **kết thúc trước bắt đầu** để những công việc vừa kết thúc không bị đếm chồng với những công việc mới bắt đầu. Trong lúc quét, lấy giá trị lớn nhất của biến active; đó là \(\omega\), cũng chính là số phòng tối thiểu.
+Sort events ascending by timestamp. With **[start,end)** intervals, at the **same timestamp**, **end events must be processed before start events** so jobs that just ended are not double-counted with newly starting jobs. While sweeping, track the maximum value of `active`; that is \(\omega\), which equals the minimum room count.
 
-Ví dụ:
+Example:
 
 ~~~text
 A: [9,11)
@@ -431,82 +431,82 @@ C: [11,13)
 
 t=9:  start A       -> active=1
 t=10: start B       -> active=2
-t=11: end A trước, start C sau
+t=11: end A first, start C second
       active 2 -> 1 -> 2
 t=12: end B         -> active=1
 t=13: end C         -> active=0
 
-Độ chồng lấn tối đa = 2 phòng.
+Maximum overlap = 2 rooms.
 ~~~
 
-Nếu đảo thứ tự và xử lý bắt đầu trước kết thúc ở t=11, có thể tạm đếm active=3 dù A và C không giao nhau theo [s,e), dẫn đến **đếm dư phòng**. Đây là lỗi xử lý hòa theo thời điểm phổ biến của sweep line.
+Reversing the order to process start before end at t=11 temporarily counts active=3 even though A and C do not overlap under [s,e), **overcounting rooms**. This is a common sweep-line tie-handling bug.
 
-Cách sweep line dùng **O(n log n)** thời gian để sắp các mốc và **O(n)** bộ nhớ để lưu các sự kiện (nếu không làm việc trực tiếp trên cấu trúc đầu vào). Nhưng nó không cung cấp **roomId** cho từng cuộc họp; để trả phòng cụ thể, dùng heap có mã phòng như phần 7.
+The sweep-line approach uses **O(n log n)** time to sort timestamps and **O(n)** memory to store events (if not working directly on the input structure). However, it does not supply a **roomId** per meeting; to assign specific rooms, use a heap with room IDs as in Section 7.
 
-## 11. Các trường hợp biên cần kiểm thử
+## 11. Edge Cases to Test
 
-| Trường hợp | Kỳ vọng đúng |
+| Case | Expected behavior |
 |---|---|
-| Không có công việc | Số phòng tối thiểu bằng **0** |
-| Một công việc có start < end | Cần đúng **1** phòng |
-| Hai khoảng [1,3), [3,5) | Không chồng lấn; dùng **1** phòng |
-| Hai khoảng [1,4), [2,5) | Chồng lấn; cần **2** phòng |
-| Ba khoảng [1,5), [2,6), [3,7) | Cùng hoạt động tại t=3; cần **3** phòng |
-| Nhiều công việc bắt đầu đồng thời | Mỗi công việc độ dài dương đều hoạt động tại thời điểm bắt đầu; cần đủ phòng |
-| Khoảng rất dài chứa nhiều khoảng nhỏ | Phòng của khoảng dài bị chiếm suốt thời gian đó; các khoảng nhỏ được tái sử dụng phòng khác tùy thời điểm |
-| Công việc xuất hiện không theo thứ tự start | Phải sắp trước hoặc dùng cấu trúc trực tuyến có bảo đảm thứ tự |
-| Start = end | Ví dụ Java từ chối; nếu cho phép khoảng rỗng phải đổi cách xử lý |
-| Start > end | Đầu vào không hợp lệ, phải từ chối |
-| Có mốc thời gian âm | Thuật toán so sánh int vẫn có thể đúng nếu quy ước thời gian cho phép; chỉ cần start < end |
-| Thời điểm rất lớn hoặc phải cộng thời gian dọn phòng | Dùng phép so sánh không tràn; nếu cộng độ trễ nên dùng kiểu số đủ rộng |
-| Nhiều phòng kết thúc cùng giờ | Cùng rảnh; heap phá hòa theo roomId, không thay đổi số phòng |
-| Đầu vào cần giữ nguyên | Mã Java sắp bản sao các cặp (vị trí,bản ghi), không sắp trực tiếp danh sách gốc |
+| No jobs | Minimum rooms equals **0** |
+| Single job with start < end | Needs exactly **1** room |
+| Two intervals [1,3), [3,5) | Non-overlapping; uses **1** room |
+| Two intervals [1,4), [2,5) | Overlapping; needs **2** rooms |
+| Three intervals [1,5), [2,6), [3,7) | All active at t=3; needs **3** rooms |
+| Multiple jobs starting simultaneously | Every positive-duration job is active at start; needs enough rooms |
+| Very long interval enclosing many small ones | The long job's room is held throughout; small jobs reuse other rooms over time |
+| Jobs arriving out of start order | Must sort first or use an online structure maintaining order |
+| Start = end | Rejected by Java example; if empty intervals allowed, adjust handling |
+| Start > end | Invalid input, must be rejected |
+| Negative timestamps | `int` comparisons still work if time model allows; just need start < end |
+| Very large timestamps or cleanup delay added | Use overflow-safe comparisons; widen integer type when adding delay |
+| Multiple rooms finishing at same hour | All free; heap breaks ties by roomId without changing room count |
+| Input must stay unchanged | Java code sorts a copy of `(index, record)` pairs, leaving original list untouched |
 
-Nếu chỉ có một phòng và các công việc đầu vào **tự thân không chồng lấn**, thuật toán luôn tái sử dụng đúng một roomId sau lần đầu. Nếu mọi công việc **đồng thời chồng lấn**, số phòng bằng n. Hai trường hợp cực trị này dễ dùng để kiểm tra cận dưới/cận trên của kết quả.
+If only one room exists or input jobs are **mutually non-overlapping**, the algorithm always reuses one `roomId` after the first job. If all jobs **mutually overlap**, the room count equals n. These two extremes are handy for checking lower/upper result bounds.
 
-## 12. Những lỗi triển khai thường gặp
+## 12. Common Implementation Mistakes
 
-1. **Nhầm bài toán với chọn nhiều cuộc họp nhất:** phân phòng không được bỏ các công việc; phải gán tất cả và giảm số phòng.
-2. **Không sắp theo start:** quyết định phòng rảnh có thể sai khi xử lý ngược thời gian.
-3. **Dùng dấu end < start trong mô hình [s,e):** làm các khoảng chạm biên bị tính chồng lấn, gây thừa phòng.
-4. **Dùng dấu end <= start trong mô hình [s,e] đóng:** cho phép hai khoảng cùng chiếm thời điểm biên trong một phòng.
-5. **Chọn phòng bất kỳ mà không kiểm tra thời điểm rảnh:** có thể gán hai cuộc họp chồng lấn cùng phòng.
-6. **Nhầm heap chỉ chứa cuộc họp đang hoạt động:** phiên bản lưu mã phòng cần giữ **một thời điểm sẵn sàng cho mọi phòng**, kể cả phòng rảnh.
-7. **Xóa toàn bộ các mục đã rảnh khỏi heap nhưng không giữ mã phòng:** làm mất những phòng có thể tái sử dụng, dễ cấp phòng mới không cần thiết.
-8. **Chỉ lưu end trong heap khi đề cần xuất roomId:** biết thời điểm rảnh chưa đủ để xác định phòng nào được gán.
-9. **Không cập nhật end sau khi tái sử dụng phòng:** phòng có thể bị gán thêm công việc chồng lấn vì heap còn giữ thời điểm rảnh cũ.
-10. **Không làm rõ trật tự khi nhiều start bằng nhau:** số phòng vẫn có thể đúng nhưng roomId đầu ra khó tái hiện, nhất là khi cần kiểm thử stdout.
-11. **Cho rằng O(n) là thời gian tổng:** bước sắp và thao tác heap đưa tổng tới **O(n log n)** trong trường hợp thông thường.
-12. **Đánh đồng kích thước heap với số công việc đang chạy:** heap có thể chứa phòng rảnh; kích thước heap bằng số phòng **đã tạo**, không phải số cuộc họp đồng thời ở thời điểm hiện tại.
-13. **Đếm sai tại sự kiện cùng thời điểm trong sweep line:** với [s,e), phải xử lý end trước start.
-14. **Không phân biệt bản ghi theo vị trí gốc:** sắp dữ liệu trước khi cấp phòng có thể thay đổi thứ tự báo cáo; cần lưu ID/vị trí để trả lại đúng công việc.
-15. **Bỏ qua yêu cầu về dọn phòng/độ trễ giữa hai công việc:** trong thực tế phòng kết thúc họp lúc 11 có thể chưa sẵn sàng lúc 11.
-16. **Áp dụng tham lam đơn giản cho phòng có ràng buộc riêng:** thiết bị, sức chứa, nhóm người, ưu tiên có thể biến bài toán thành dạng phân bổ tài nguyên khó hơn.
+1. **Confusing with maximum activity selection:** partitioning must not drop jobs; all jobs must be assigned while minimizing rooms.
+2. **Not sorting by start:** availability checks can fail when processing out of chronological order.
+3. **Using `end < start` under `[s,e)`:** counts touching intervals as overlapping, allocating extra rooms.
+4. **Using `end <= start` under closed `[s,e]`:** lets two intervals occupy the boundary timestamp in the same room.
+5. **Picking any room without checking availability:** can assign two overlapping meetings to one room.
+6. **Thinking the heap only holds active meetings:** the room-ID version must retain **one ready time for every room**, including idle ones.
+7. **Popping all free rooms from the heap without saving their IDs:** loses reusable rooms and unnecessarily allocates new ones.
+8. **Storing only `end` in the heap when `roomId` is required:** knowing when a room is free does not tell you which room was assigned.
+9. **Forgetting to update `end` after reusing a room:** the room may receive an overlapping job because the heap still holds its old finish time.
+10. **Leaving tie order undefined for equal starts:** room count can stay right while output `roomId` becomes non-reproducible, especially in stdout tests.
+11. **Claiming O(n) total time:** sorting and heap operations bring total time to **O(n log n)** in the general case.
+12. **Equating heap size with active job count:** the heap can hold idle rooms; heap size equals **created** rooms, not concurrent meetings at the current time.
+13. **Miscounting simultaneous events in sweep line:** under `[s,e)`, process `end` before `start`.
+14. **Losing original record identities:** sorting data before room assignment changes reporting order; store ID/index to restore job order.
+15. **Ignoring cleanup/buffer time between jobs:** in practice a room ending a meeting at 11 might not be ready at 11.
+16. **Applying simple greedy to rooms with individual constraints:** equipment, capacities, groups, or priorities turn the problem into harder resource allocation.
 
-## 13. Bài tập tự luyện
+## 13. Self-Practice Exercises
 
-**Bài 1 — Các khoảng chạm biên.** Với [1,3), [3,5), [5,7), cần ít nhất mấy phòng?
+**Exercise 1 — Touching intervals.** Given [1,3), [3,5), [5,7), what is the minimum number of rooms?
 
-*Đáp án:* **1 phòng**. Mỗi khoảng kết thúc đúng khi khoảng kế tiếp bắt đầu; theo [s,e), chúng không chồng lấn.
+*Answer:* **1 room**. Each interval finishes right when the next starts; under [s,e), they do not overlap.
 
-**Bài 2 — Ba khoảng đồng thời.** Với [1,5), [2,6), [3,4), hãy tìm cận dưới số phòng và một phương án tối ưu.
+**Exercise 2 — Three simultaneous intervals.** Given [1,5), [2,6), [3,4), find a lower bound on room count and an optimal assignment.
 
-*Đáp án:* Tại t=3, cả ba khoảng hoạt động nên cần **ít nhất 3 phòng**. Gán mỗi khoảng vào một phòng khác nhau đạt 3 phòng, nên tối ưu là **3**.
+*Answer:* At t=3, all three are active so **at least 3 rooms** are needed. Assigning each to a distinct room uses 3 rooms, so optimal is **3**.
 
-**Bài 3 — Có cần pop tất cả phòng đã rảnh?** Heap có các mục (5,1), (6,2), (9,3); công việc mới bắt đầu lúc 10 và kết thúc lúc 12. Phải làm gì?
+**Exercise 3 — Should we pop all free rooms?** The heap has entries (5,1), (6,2), (9,3); a new job starts at 10 and ends at 12. What should be done?
 
-*Đáp án:* Đủ để lấy **một** phòng rảnh sớm nhất, ví dụ phòng 1, rồi đưa (12,1) vào heap. Các phòng 2 và 3 vẫn nằm trong heap với mốc kết thúc cũ và có thể được tái sử dụng ở những công việc tiếp theo. Không xóa tất cả nếu chưa có cấu trúc khác để giữ roomId của phòng rảnh.
+*Answer:* Popping **one** earliest-free room, e.g., room 1, and pushing (12,1) onto the heap suffices. Rooms 2 and 3 remain in the heap with their old finish times and can be reused by later jobs. Do not remove all of them unless another structure retains the free room IDs.
 
-**Bài 4 — Chứng minh tham lam.** Khi công việc mới bắt đầu lúc s mà heap có r mục và mục nhỏ nhất có end > s, tại sao buộc phải mở phòng thứ r+1?
+**Exercise 4 — Proving greedy.** When a new job starts at s while the heap has r entries and the minimum entry has end > s, why must room r+1 be opened?
 
-*Đáp án:* Tất cả r phòng có công việc trước đó bắt đầu không muộn hơn s và kết thúc sau s; tức đều bận tại s. Công việc mới cũng bắt đầu tại s và có thời lượng dương, tạo **r+1 công việc đồng thời**. Không thể gán chúng vào r phòng.
+*Answer:* All r rooms have a prior job starting no later than s and ending after s; thus all are busy at s. The new job also starts at s with positive duration, creating **r+1 simultaneous jobs**. They cannot fit into r rooms.
 
-**Bài 5 — Quy tắc quét sự kiện.** Với A=[2,4), B=[4,6), nếu xử lý start trước end tại t=4 thì có thể tính sai điều gì?
+**Exercise 5 — Event-sweep rule.** Given A=[2,4), B=[4,6), if `start` is processed before `end` at t=4, what goes wrong?
 
-*Đáp án:* Có thể tạm đếm hai công việc cùng chạy và báo cần 2 phòng, dù A đã kết thúc khi B bắt đầu. Với [s,e), phải xử lý **end trước start** ở cùng mốc.
+*Answer:* It temporarily counts two concurrent jobs and reports 2 rooms needed, even though A finished when B started. Under [s,e), process **end before start** at equal timestamps.
 
-**Bài 6 — Khác nhau về mục tiêu.** Với 100 cuộc họp, bài toán “giữ tối đa số cuộc họp trong một phòng” và “gán tất cả cuộc họp vào ít phòng nhất” có thể dùng cùng thuật toán chọn cuộc họp kết thúc sớm nhất không?
+**Exercise 6 — Different objectives.** Given 100 meetings, can "fit the maximum number of meetings into one room" and "assign all meetings into the fewest rooms" use the same earliest-finish selection algorithm?
 
-*Đáp án:* **Không.** Bài toán thứ nhất được phép bỏ cuộc họp và thường dùng tham lam chọn hoạt động kết thúc sớm. Bài toán thứ hai phải giữ **đủ 100 công việc**, sắp theo start rồi dùng heap các thời điểm phòng rảnh để giảm số phòng.
+*Answer:* **No.** The first problem allows dropping meetings and typically uses earliest-finish greedy. The second must keep **all 100 jobs**, sorting by start and using a min-heap of room free times to minimize rooms.
 
-**Ghi nhớ:** Với các khoảng **[start,end)** có thời lượng dương, sắp theo **start tăng** và luôn xét **phòng có end nhỏ nhất**. Nếu **end <= start**, tái sử dụng phòng đó; nếu không, tạo phòng mới. Mỗi lần tạo phòng mới đều có bằng chứng tồn tại bấy nhiêu công việc chồng lấn tại cùng thời điểm, nên thuật toán đạt **số phòng tối thiểu bằng mức chồng lấn cực đại \(\omega\)**. Dùng min-heap để gán phòng trong **O(n log n)**, đồng thời bảo đảm không có hai khoảng chồng lấn trong cùng một phòng.
+**Takeaway:** For positive-duration **[start,end)** intervals, sort by **start ascending** and always check the **room with the smallest end**. If **end <= start**, reuse that room; otherwise, create a new room. Every time a new room is created, there is a witness of that many overlapping jobs at the same moment, so the algorithm achieves the **minimum room count equal to maximum overlap \(\omega\)**. Using a min-heap assigns rooms in **O(n log n)** time while guaranteeing no two overlapping intervals share a room.

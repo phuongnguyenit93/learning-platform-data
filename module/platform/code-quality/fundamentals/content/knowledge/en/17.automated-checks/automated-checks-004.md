@@ -1,76 +1,76 @@
-# Kiểm tra quan hệ phụ thuộc và ranh giới kiến trúc
+# Dependency and Architectural Boundary Checks
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Trong chương **Kiểm tra tự động** của module **CODE_QUALITY_FUNDAMENTALS**, chúng ta tìm hiểu cách biến các quy tắc kiến trúc thành **điều kiện có thể kiểm tra tự động**. Một quy tắc như “nghiệp vụ không được phụ thuộc trực tiếp vào hạ tầng lưu trữ” sẽ đáng tin cậy hơn nếu một thay đổi vi phạm quy tắc có thể làm bài kiểm tra thất bại ngay trong quá trình phát triển.
+In the **Automated Checks** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, we explore how to turn architectural rules into **automatically verifiable conditions**. A rule such as "business logic must not depend directly on storage infrastructure" becomes far more reliable if a violating change causes a test to fail right during development.
 
-Mục tiêu của module là **hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không**. Việc kiểm tra quan hệ phụ thuộc giúp phát hiện sớm các ràng buộc ngầm, hạn chế hiệu ứng dây chuyền và làm rõ nơi có trách nhiệm thay đổi khi công nghệ hoặc nghiệp vụ phát triển.
+The module's goal is **to understand the properties that determine whether source code is reliable, understandable, and easy to change**. Checking dependency relationships helps surface hidden couplings early, limits cascading ripple effects, and clarifies where responsibility for change belongs as technology or business needs evolve.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **quan hệ phụ thuộc lúc biên dịch**, **hướng gọi lúc chạy** và **ranh giới kiến trúc được nhóm lựa chọn**.
-- Nhận diện các vi phạm thường gặp: lõi nghiệp vụ phụ thuộc adapter, phụ thuộc vòng, truy cập trực tiếp lớp nội bộ và vượt qua hợp đồng đã định.
-- Viết kiểm thử kiến trúc bằng **ArchUnit và JUnit 5** để kiểm tra những quy tắc phụ thuộc có thể biểu diễn qua lớp và package Java.
-- Biết khi nào cần kiểm tra thêm **cấu hình build**, **JPMS**, **API công khai** hoặc thông tin lúc chạy.
-- Xây dựng cách đưa kiểm tra vào CI, xử lý vi phạm có sẵn và tránh những quy tắc quá cứng gây trở ngại cho refactor hợp lý.
+- Distinguish **compile-time dependencies**, **runtime call directions**, and **team-chosen architectural boundaries**.
+- Identify common violations: core domain depending on adapters, dependency cycles, direct access to internal classes, and bypassing defined contracts.
+- Write architectural tests with **ArchUnit and JUnit 5** to verify dependency rules expressible via Java classes and packages.
+- Know when additional checks are needed for **build configurations**, **JPMS**, **public APIs**, or runtime behavior.
+- Establish a strategy to bring checks into CI, manage existing violations, and avoid overly rigid rules that hinder legitimate refactoring.
 
-## 2. Quan hệ phụ thuộc là gì và vì sao cần kiểm soát?
+## 2. What are dependencies and why control them?
 
-**Phụ thuộc (dependency)** là quan hệ trong đó một thành phần cần biết hoặc sử dụng một thành phần khác. Ví dụ, lớp `OrderLookupService` dùng interface `OrderReader`; một adapter database hiện thực interface ấy; module ứng dụng dùng thư viện tính toán.
+A **dependency** is a relationship in which one component needs to know about or use another component. For example, class `OrderLookupService` uses interface `OrderReader`; a database adapter implements that interface; an application module uses a math library.
 
-Trong Java, có nhiều kiểu phụ thuộc cần phân biệt:
+In Java, several kinds of dependencies must be distinguished:
 
-| Loại | Ví dụ | Có thể kiểm tra bằng gì? |
+| Type | Example | What can check it? |
 | --- | --- | --- |
-| **Phụ thuộc trong mã / bytecode** | Một lớp khai báo trường kiểu `OrderReader`, gọi phương thức, dùng annotation hoặc tạo một kiểu khác | Phân tích lớp bằng công cụ như ArchUnit; một số công cụ phát hiện thêm quan hệ qua bytecode |
-| **Phụ thuộc artifact / build** | Subproject `app` khai báo cần `adapter-db` hoặc thư viện JDBC | Mô hình dependency của Maven/Gradle và quy tắc build |
-| **Phụ thuộc JPMS** | `module com.example.shop.app` khai báo `requires com.example.shop.catalog;` | Java compiler/module descriptor, kiểm thử trên module path |
-| **Gọi lúc chạy** | `OrderLookupService` gọi một đối tượng do `JdbcOrderReader` cung cấp qua interface | Kiểm thử tích hợp, trace và kiểm tra hành vi |
-| **Phụ thuộc động hoặc ngoài mã tĩnh** | Reflection, tên lớp trong cấu hình, HTTP đến service khác, thông điệp trong hàng đợi | Phân tích cấu hình, contract/integration test và quan sát vận hành |
+| **Code / bytecode dependency** | A class declares a field of type `OrderReader`, calls a method, uses an annotation, or instantiates another type | Class analysis with tools like ArchUnit; some tools detect further relations via bytecode |
+| **Artifact / build dependency** | Subproject `app` declares it needs `adapter-db` or a JDBC library | Maven/Gradle dependency model and build rules |
+| **JPMS dependency** | `module com.example.shop.app` declares `requires com.example.shop.catalog;` | Java compiler/module descriptor, tests on module path |
+| **Runtime invocation** | `OrderLookupService` invokes an instance supplied by `JdbcOrderReader` through an interface | Integration tests, traces, and behavioral checks |
+| **Dynamic or out-of-code dependency** | Reflection, class names in config, HTTP to another service, queue messages | Config analysis, contract/integration tests, operational observability |
 
-**Hướng gọi lúc chạy không đồng nhất với hướng phụ thuộc trong mã.** Một service nghiệp vụ có thể **gọi** phương thức của adapter lúc chạy, nhưng mã nguồn của service chỉ **biết interface** nằm ở tầng ứng dụng. Chính adapter phụ thuộc vào interface để hiện thực nó. Cách tổ chức này giúp thay adapter mà không phải sửa logic nghiệp vụ.
+**Runtime call direction is not identical to code dependency direction.** A business service can **call** an adapter method at runtime, while the service's source code only **knows an interface** residing in the application layer. It is the adapter that depends on the interface in order to implement it. This structure allows swapping adapters without modifying business logic.
 
-Mục tiêu không phải “loại bỏ tất cả phụ thuộc” — điều đó không thực tế. Mục tiêu là có **những phụ thuộc được phép, có hướng rõ ràng, không tạo vòng và không kéo chi tiết dễ thay đổi vào nơi cần ổn định**.
+The goal is not to "eliminate all dependencies"—that is unrealistic. The goal is **permitted dependencies with clear direction, free of cycles, and keeping volatile details out of places that need stability**.
 
-## 3. Ranh giới kiến trúc cần được phát biểu trước khi kiểm tra
+## 3. Architectural boundaries must be stated before checking
 
-Giả sử một ứng dụng quản lý đơn hàng được chia thành bốn nhóm trách nhiệm:
+Suppose an order management application is divided into four responsibility groups:
 
-- **`domain`:** mô hình và bất biến nghiệp vụ, không cần biết cơ sở dữ liệu hay giao diện web.
-- **`application`:** điều phối use case và khai báo các interface/port cần sử dụng; được phép dùng mô hình domain.
-- **`adapter`:** hiện thực các port bằng database, file, HTTP hoặc bộ nhớ; được phép dùng hợp đồng application và domain.
-- **`web`:** nhận và chuyển yêu cầu HTTP sang use case; không tự đi vòng qua application để truy cập adapter lưu trữ.
+- **`domain`:** business models and invariants, needing no knowledge of databases or web interfaces.
+- **`application`:** orchestrates use cases and declares required interfaces/ports; allowed to use domain models.
+- **`adapter`:** implements ports using databases, files, HTTP, or memory; allowed to use application contracts and domain.
+- **`web`:** receives and translates HTTP requests into use cases; does not bypass application to touch storage adapters directly.
 
-Một **composition root** riêng, ví dụ package `bootstrap`, có nhiệm vụ lắp ghép các hiện thực ở điểm khởi tạo ứng dụng.
+A separate **composition root**, such as a `bootstrap` package, wires concrete implementations together at application startup.
 
 ```mermaid
 flowchart TB
-    W["web: nhận request"] --> A["application: use case và port"]
-    A --> D["domain: quy tắc nghiệp vụ"]
-    P["adapter.persistence: hiện thực port"] --> A
+    W["web: receives requests"] --> A["application: use cases and ports"]
+    A --> D["domain: business rules"]
+    P["adapter.persistence: implements ports"] --> A
     P --> D
-    B["bootstrap: lắp ghép hệ thống"] --> W
+    B["bootstrap: wires system"] --> W
     B --> P
     B --> A
 ```
 
-Sơ đồ mô tả **hướng phụ thuộc ở mức mã**. Tại runtime, application có thể gọi đối tượng adapter đã được truyền vào; điều đó không tạo ra một import ngược từ application đến adapter.
+The diagram shows **code-level dependency direction**. At runtime, application can call the injected adapter instance; that does not create a reverse import from application to adapter.
 
-Trong ví dụ, nhóm có thể đưa ra các **quy tắc được kiểm tra**:
+In this example, the team can specify the **enforced rules**:
 
-1. Lớp trong `domain` không phụ thuộc vào lớp của `application`, `adapter` hoặc `web`.
-2. Lớp trong `application` không phụ thuộc trực tiếp vào `adapter` hoặc `web`.
-3. Lớp trong `web` không truy cập trực tiếp các lớp ở `adapter`; việc nối các thành phần đặt ở `bootstrap`.
-4. Không có **chu trình phụ thuộc** giữa các nhóm package cấp cao đã định.
-5. Các phụ thuộc build, API công khai và cấu hình chạy phải **phù hợp với phạm vi** của các quy tắc trên.
+1. Classes in `domain` must not depend on classes in `application`, `adapter`, or `web`.
+2. Classes in `application` must not depend directly on `adapter` or `web`.
+3. Classes in `web` must not directly access classes in `adapter`; component wiring lives in `bootstrap`.
+4. There must be no **dependency cycles** among the defined top-level package groups.
+5. Build dependencies, public APIs, and runtime configuration must **align with the scope** of the rules above.
 
-Đây là **chính sách giả định cho bài học**, không phải luật bắt buộc cho mọi dự án. Một hệ thống chia package khác, ví dụ `feature-order` và `feature-payment`, có thể cần quy tắc theo feature hoặc capability thay vì theo layer. Kiểm thử kiến trúc phải bắt đầu từ **quyết định được chấp thuận**, không từ một mẫu công cụ chọn ngẫu nhiên.
+This is a **hypothetical policy for this lesson**, not a mandatory law for every project. A system organized into packages such as `feature-order` and `feature-payment` may require feature- or capability-based rules instead of layer-based ones. Architectural tests must start from **agreed decisions**, not from a randomly chosen tool template.
 
-## 4. Ví dụ Java 17: thiết kế cho phép phụ thuộc đúng hướng
+## 4. Java 17 example: design enabling proper dependency direction
 
-Ta xây dựng một use case **tra cứu đơn hàng**. Ứng dụng cần biết đơn có tồn tại hay không, nhưng không cần biết dữ liệu lấy từ JDBC, cache hay một nguồn trong bộ nhớ.
+Let us build an **order lookup** use case. The application needs to check whether an order exists, without needing to know whether data comes from JDBC, a cache, or an in-memory store.
 
-### 4.1. Domain không biết tầng bên ngoài
+### 4.1. Domain knows nothing of outer layers
 
 ```java
 // com/example/shop/domain/Order.java
@@ -92,9 +92,9 @@ public record Order(String orderId, long subtotalVnd) {
 }
 ```
 
-`Order` chỉ dùng kiểu cơ bản và thư viện chuẩn Java. Mã domain không chứa `import com.example.shop.adapter...` hay annotation lưu trữ chỉ để hoạt động với một database cụ thể.
+`Order` uses only basic types and the Java standard library. Domain code contains no `import com.example.shop.adapter...` or persistence annotations tied purely to one database engine.
 
-### 4.2. Application sở hữu nhu cầu đọc dữ liệu
+### 4.2. Application owns the data-reading contract
 
 ```java
 // com/example/shop/application/OrderReader.java
@@ -136,9 +136,9 @@ public final class OrderLookupService {
 }
 ```
 
-`OrderLookupService` biết **hợp đồng `OrderReader`** và kiểu `Order`, không biết lớp `JdbcOrderReader` hay `InMemoryOrderReader` nào được dùng trong môi trường chạy.
+`OrderLookupService` knows the **`OrderReader` contract** and the `Order` type, without knowing which `JdbcOrderReader` or `InMemoryOrderReader` class is used at runtime.
 
-### 4.3. Adapter phụ thuộc vào hợp đồng của application
+### 4.3. Adapter depends on the application contract
 
 ```java
 // com/example/shop/adapter/inmemory/InMemoryOrderReader.java
@@ -166,9 +166,9 @@ public final class InMemoryOrderReader implements OrderReader {
 }
 ```
 
-`InMemoryOrderReader` là hiện thực minh họa, không phải adapter lưu dữ liệu bền vững. Khi cần chuyển sang JDBC, một lớp ở `adapter.persistence` có thể hiện thực cùng `OrderReader`. Mã application **không cần import lớp hiện thực đó**.
+`InMemoryOrderReader` is an illustrative implementation, not a durable storage adapter. When switching to JDBC, a class in `adapter.persistence` can implement the same `OrderReader`. Application code **does not need to import that implementation class**.
 
-### 4.4. Điểm khởi tạo lắp ghép phụ thuộc
+### 4.4. Composition root wires dependencies
 
 ```java
 // com/example/shop/bootstrap/ShopBootstrap.java
@@ -191,22 +191,22 @@ public final class ShopBootstrap {
 }
 ```
 
-Lớp `ShopBootstrap` được phép biết cả application và adapter vì nó chịu trách nhiệm nối chúng. **Không nên cấm mọi nơi tạo adapter** mà quên tạo ngoại lệ minh bạch cho composition root. Nếu service tự gọi `new JdbcOrderReader(...)`, mã application sẽ phụ thuộc trực tiếp hạ tầng và khó thay nguồn dữ liệu hơn.
+`ShopBootstrap` is allowed to know both application and adapter because it is responsible for wiring them together. **Do not forbid instantiating adapters everywhere** without making a transparent exception for the composition root. If the service directly called `new JdbcOrderReader(...)`, application code would depend straight on infrastructure and become harder to swap data sources.
 
-Lưu ý: việc đặt đúng package **chưa tự chứng minh** API đáp ứng mọi yêu cầu về lỗi, giao dịch, độ mới dữ liệu và bảo mật. Kiểm tra kiến trúc là một lớp bằng chứng về **cấu trúc**, không thay thế kiểm thử hành vi.
+Note: placing code in the right package **does not automatically prove** the API meets all requirements for error handling, transactions, data freshness, and security. Architectural checks are one layer of **structural** evidence, not a replacement for behavioral tests.
 
-## 5. Viết kiểm tra kiến trúc bằng ArchUnit và JUnit 5
+## 5. Writing architectural tests with ArchUnit and JUnit 5
 
-**ArchUnit** là thư viện Java hỗ trợ mô tả những quy tắc kiến trúc qua việc phân tích class và quan hệ phụ thuộc. Có thể tích hợp với JUnit 5 để mỗi lần chạy test phát hiện thêm phụ thuộc không được phép.
+**ArchUnit** is a Java library for expressing architectural rules by analyzing classes and dependency relationships. It integrates with JUnit 5 so each test run detects newly introduced forbidden dependencies.
 
-Ví dụ bên dưới **giả định** dự án đã thêm thư viện ArchUnit tích hợp JUnit 5 vào phụ thuộc kiểm thử. Không áp dụng một phiên bản dependency cụ thể khi chưa biết cấu hình build; các package API được dùng là:
+The example below **assumes** the project has already added the ArchUnit JUnit 5 integration dependency to test dependencies. Do not assume a specific dependency version without knowing the build setup; the API packages used are:
 
-- `com.tngtech.archunit.junit.AnalyzeClasses` và `ArchTest`.
+- `com.tngtech.archunit.junit.AnalyzeClasses` and `ArchTest`.
 - `com.tngtech.archunit.lang.ArchRule`.
 - `com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses`.
 - `com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.slices`.
 
-Một lớp kiểm thử có thể được đặt trong **test source set** của thành phần có thể truy cập toàn bộ các lớp sản xuất cần kiểm tra:
+A test class can be placed in the **test source set** of a component that has access to all production classes under inspection:
 
 ```java
 // src/test/java/com/example/architecture/DependencyRulesTest.java
@@ -256,51 +256,51 @@ class DependencyRulesTest {
 }
 ```
 
-**Cách đọc một quy tắc:** “Không lớp nào thuộc `..application..` được có quan hệ phụ thuộc đến lớp trong `..adapter..` hoặc `..web..`”. Nếu ai đó đưa `import com.example.shop.adapter.persistence.JdbcOrderReader` vào `OrderLookupService` rồi tạo trực tiếp adapter, bài kiểm tra về application có thể phát hiện sai chiều phụ thuộc.
+**How to read a rule:** "No class residing in `..application..` may depend on classes residing in `..adapter..` or `..web..`." If someone adds `import com.example.shop.adapter.persistence.JdbcOrderReader` into `OrderLookupService` and instantiates the adapter directly, the application rule test can detect the wrong dependency direction.
 
-**Quy tắc chu trình:** `slices().matching("com.example.shop.(*)..")` nhóm các lớp theo phần package ngay sau `com.example.shop`. Ví dụ `application`, `domain`, `adapter` và `web` trở thành các nhóm; một chu trình giữa các nhóm có thể làm test thất bại.
+**Cycle rule:** `slices().matching("com.example.shop.(*)..")` groups classes by the package segment immediately following `com.example.shop`. For example, `application`, `domain`, `adapter`, and `web` become slices; a cycle across these groups can fail the test.
 
-Đó chỉ là **mức phân nhóm đã chọn**. Chu trình *giữa hai package con đều nằm trong `adapter`* có thể không bị phát hiện bởi quy tắc nhóm cấp cao này. Nếu cần kiểm soát các package nhỏ hơn, hãy định nghĩa mẫu slice hoặc quy tắc riêng phù hợp.
+That is only the **chosen grouping granularity**. A cycle *between two subpackages both inside `adapter`* may go undetected by this top-level slice rule. If finer-grained packages need control, define appropriate slice patterns or dedicated rules.
 
-### Điều kiện để test có giá trị
+### Conditions for the tests to have value
 
-Kiểm tra cấu trúc này cần **quét đúng tập lớp**. Nếu dự án có nhiều artifact nhưng test chỉ thấy class của `domain`, một vi phạm trong `application` ở artifact khác có thể không được kiểm tra. Cần bảo đảm các class sản xuất liên quan nằm trong phạm vi mà ArchUnit import được qua cấu hình test classpath hoặc cách phân tích artifact phù hợp.
+This structural check must **scan the right set of classes**. If a project has multiple artifacts yet the test only sees `domain` classes, a violation in `application` in another artifact might not be checked. Ensure relevant production classes are reachable for ArchUnit to import via test classpath configuration or appropriate artifact analysis.
 
-Tên package trong ví dụ chỉ có ý nghĩa nếu chúng đúng với quy ước **thực tế**. Nếu mã chuyển từ package theo layer sang package theo feature mà không sửa quy tắc, test có thể bỏ sót vi phạm hoặc báo sai.
+Package names in examples only make sense if they match **actual** conventions. If code moves from layer-based packages to feature-based packages without updating rules, tests may miss violations or produce false failures.
 
-Khi thêm test lần đầu, hãy thử tạo **một vi phạm có kiểm soát** trong nhánh phát triển và xác nhận kiểm tra thất bại, rồi hoàn nguyên thay đổi đó. Bước này giúp phát hiện bài test “xanh vì không quét được lớp nào cần kiểm tra”, thay vì chỉ nhìn trạng thái PASS.
+When first adding these tests, introduce **a controlled violation** on a development branch, verify the test fails, and then revert that edit. This step prevents tests that are "green simply because they scanned no matching classes," rather than trusting a PASS blindly.
 
-## 6. Trường hợp vi phạm và cách sửa đúng hướng
+## 6. Violation cases and fixing in the right direction
 
-Giả sử service cần đọc đơn hàng từ database. Một phương án không phù hợp với chính sách đang chọn là cho `application` tự tạo đối tượng ở `adapter.persistence`:
+Suppose the service needs to read orders from a database. One approach incompatible with the chosen policy is having `application` directly instantiate an object from `adapter.persistence`:
 
 ```java
-// Phác họa lỗi: application phụ thuộc trực tiếp vào adapter.
+// Violation sketch: application depends directly on adapter.
 package com.example.shop.application;
 
 import com.example.shop.adapter.persistence.JdbcOrderReader;
 
 // ...
-// new JdbcOrderReader(dataSource) được tạo bên trong use case.
+// new JdbcOrderReader(dataSource) is created inside the use case.
 ```
 
-Trong chính sách minh họa, vấn đề không nằm ở tên `JdbcOrderReader`, mà nằm ở việc **chi tiết lưu trữ chen vào phần điều phối nghiệp vụ**. Khi chuyển sang cache, database khác hoặc adapter giả để test, logic application phải sửa.
+Under the illustrative policy, the issue is not the name `JdbcOrderReader`, but **storage details intruding into business orchestration**. When switching to a cache, a different database, or a fake adapter for testing, application logic would have to change.
 
-Cách tổ chức thích hợp hơn là:
+A more appropriate structure is:
 
-1. Giữ interface `OrderReader` ở nơi biểu đạt nhu cầu của application.
-2. Cho `JdbcOrderReader` ở adapter hiện thực interface đó.
-3. Lắp ghép đối tượng cụ thể tại `bootstrap` hoặc điểm cấu hình dependency injection.
-4. Để `OrderLookupService` nhận `OrderReader` qua constructor như ví dụ.
-5. Chạy kiểm thử hành vi và kiểm thử kiến trúc để bảo đảm không đổi kết quả nghiệp vụ và không vi phạm chiều phụ thuộc.
+1. Keep the `OrderReader` interface where it expresses the application's need.
+2. Have `JdbcOrderReader` in adapter implement that interface.
+3. Wire the concrete object in `bootstrap` or dependency injection configuration.
+4. Have `OrderLookupService` receive `OrderReader` via constructor as shown.
+5. Run behavioral and architectural tests to confirm business results are unchanged and dependency direction is respected.
 
-**Không nên “sửa” cảnh báo bằng cách đổi tên package, dùng reflection để gọi lớp bị cấm hoặc thêm điều kiện bỏ qua test** trong khi ranh giới thật vẫn bị phá. Nếu chính sách không còn phù hợp, hãy xem xét thay đổi kiến trúc một cách có lý do và cập nhật quy tắc tương ứng.
+**Do not "fix" warnings by renaming packages, using reflection to call forbidden classes, or adding test skips** while leaving the real boundary broken. If the policy no longer fits, review the architectural change with justification and update the rules accordingly.
 
-## 7. Kiểm tra cấu hình build và phụ thuộc bắc cầu
+## 7. Checking build configuration and transitive dependencies
 
-ArchUnit phân tích quan hệ được biểu diễn qua những lớp nó import. Nó **không thay thế hoàn toàn** việc kiểm soát dependency giữa các artifact trong Maven/Gradle.
+ArchUnit analyzes relationships expressed across the classes it imports. It **does not completely replace** controlling artifact dependencies in Maven/Gradle.
 
-Ví dụ trong một hệ thống chia thành các Gradle subproject `:domain`, `:application`, `:adapter-db` và `:app`, một hướng phụ thuộc được cho phép có thể là:
+For example, in a system split into Gradle subprojects `:domain`, `:application`, `:adapter-db`, and `:app`, an allowed dependency direction might be:
 
 ```text
 :application  --> :domain
@@ -308,49 +308,49 @@ Ví dụ trong một hệ thống chia thành các Gradle subproject `:domain`, 
 :app          --> :application, :adapter-db
 ```
 
-Đây chỉ là **mô hình giả định**, không phải sơ đồ đã được xác minh của repository. Nếu `:domain` lại khai báo `implementation(project(":adapter-db"))`, ranh giới đã bị xâm phạm ngay tại cấu hình build, kể cả khi chưa có lớp domain nào trực tiếp dùng adapter.
+This is only a **hypothetical model**, not a verified diagram of any repository. If `:domain` declares `implementation(project(":adapter-db"))`, the boundary is already breached in build configuration even before any domain class directly uses an adapter.
 
-Một ví dụ khai báo dependency trong **build script Gradle**:
+An example dependency declaration in a **Gradle build script**:
 
 ```kotlin
-// Chỉ minh họa file build của subproject :application.
+// Illustrates only the :application subproject build file.
 dependencies {
     implementation(project(":domain"))
 }
 ```
 
-Mã application không cần trực tiếp khai báo `:adapter-db`. Để kiểm tra thực tế, có thể sử dụng báo cáo dependency của công cụ build, cấu hình quy tắc cấm phụ thuộc hoặc task kiểm tra kiến trúc riêng.
+Application code does not need to declare `:adapter-db` directly. To verify in practice, use build-tool dependency reports, dependency ban rules, or dedicated architecture verification tasks.
 
-Ví dụ về thao tác **chẩn đoán**, không phải lệnh đã được chạy trong bài học:
+Examples of **diagnostic** commands, not commands executed in this lesson:
 
 ```text
 ./gradlew :application:dependencies
-./gradlew :application:dependencyInsight --dependency <ten-thu-vien>
+./gradlew :application:dependencyInsight --dependency <library-name>
 ```
 
-Các lệnh và tên task cần điều chỉnh theo shell, build và cấu hình dự án. Ngoài việc có phụ thuộc trực tiếp, cần xét **phụ thuộc bắc cầu (transitive dependency)**: một thư viện được kéo vào qua nhiều tầng có thể mang theo phiên bản không phù hợp, lỗi bảo mật hoặc những API không nên xuất hiện ở ranh giới công khai.
+Commands and task names must be adjusted to your shell, build, and project configuration. Beyond direct dependencies, consider **transitive dependencies**: a library pulled in across multiple layers can bring incompatible versions, security vulnerabilities, or APIs that should not surface on public boundaries.
 
-### Không đánh đồng phụ thuộc khai báo với sử dụng thật
+### Do not equate declared dependencies with actual usage
 
-- **Cấu hình build** cho biết module hoặc artifact **có thể** sử dụng một thư viện theo khai báo và cơ chế resolution.
-- **Phân tích class** cho biết mã đã biên dịch **đang tham chiếu** kiểu nào trong tập class được quét.
-- **Kiểm thử tích hợp** xác minh một số tương tác xảy ra **thật ở runtime**.
+- **Build configuration** shows which libraries a module or artifact **can** use per declarations and resolution rules.
+- **Class analysis** shows which types compiled code **currently references** within the scanned class set.
+- **Integration testing** verifies that certain interactions occur **for real at runtime**.
 
-Ba góc nhìn bổ sung cho nhau. Một dependency thừa chỉ xuất hiện trong build có thể không bị phát hiện bởi quy tắc import class; ngược lại, một lớp tạo chu trình trong cùng một artifact không nhất thiết tạo vòng trong graph các subproject.
+All three views complement one another. An unused dependency declared in the build might not be flagged by class-import rules; conversely, classes forming a cycle within a single artifact need not create a cycle in the subproject graph.
 
-## 8. Ranh giới module Java (JPMS) là một cơ chế khác
+## 8. Java module boundaries (JPMS) are a different mechanism
 
-Nếu dự án dùng **Java Platform Module System (JPMS)**, descriptor `module-info.java` định nghĩa named module, các quan hệ `requires` và package được `exports`. Ví dụ:
+If a project uses the **Java Platform Module System (JPMS)**, `module-info.java` descriptors define named modules, `requires` relations, and `exports` packages. For example:
 
 ```java
-// module-info.java của artifact domain, minh họa riêng.
+// module-info.java of domain artifact, illustrated separately.
 module com.example.shop.domain {
     exports com.example.shop.domain;
 }
 ```
 
 ```java
-// module-info.java của artifact application, minh họa riêng.
+// module-info.java of application artifact, illustrated separately.
 module com.example.shop.application {
     requires com.example.shop.domain;
     exports com.example.shop.application;
@@ -358,7 +358,7 @@ module com.example.shop.application {
 ```
 
 ```java
-// module-info.java của artifact adapter, minh họa riêng.
+// module-info.java of adapter artifact, illustrated separately.
 module com.example.shop.adapter {
     requires com.example.shop.application;
     requires com.example.shop.domain;
@@ -366,17 +366,17 @@ module com.example.shop.adapter {
 }
 ```
 
-Ba đoạn trên là **ba descriptor thuộc ba artifact khác nhau**, không đặt chung trong một `module-info.java`. Ở đây, module application cần module domain, còn adapter cần cả hợp đồng application và domain. Không có `requires com.example.shop.adapter` trong module application.
+These three snippets are **three separate descriptors belonging to three different artifacts**, not combined in one `module-info.java`. Here, the application module requires the domain module, while adapter requires both application contracts and domain. There is no `requires com.example.shop.adapter` in the application module.
 
-JPMS có thể ngăn một số truy cập sang package **không export** khi dùng module path, nhưng vẫn cần chính sách kiến trúc để xác định điều gì **nên** được phụ thuộc. Ví dụ, việc một package được export không đồng nghĩa mọi module được phép phụ thuộc vào nó theo kiến trúc đã chọn.
+JPMS can prevent certain accesses to **non-exported** packages when using the module path, yet an architectural policy is still required to decide what **should** be depended upon. For instance, exporting a package does not mean every module should be allowed to depend on it under the chosen architecture.
 
-Các dự án chỉ dùng **classpath** không được bảo vệ bởi cùng cơ chế truy cập của JPMS; nhiều dự án dùng Maven/Gradle subproject nhưng **không** dùng named module. Ngoài ra, reflection và framework có thể sử dụng `opens`; nên kiểm tra cấu hình thực tế, không giả định test qua `exports` đã bao quát mọi truy cập động.
+Projects using only the **classpath** are not protected by the same JPMS access controls; many projects use Maven/Gradle subprojects **without** named modules. Furthermore, reflection and frameworks may use `opens`; inspect actual configuration rather than assuming `exports` checks cover all dynamic access.
 
-## 9. Kiểm tra vòng phụ thuộc và tính ổn định của API
+## 9. Checking dependency cycles and API stability
 
-### 9.1. Phụ thuộc vòng làm thay đổi khó kiểm soát
+### 9.1. Dependency cycles make change hard to control
 
-Giả sử:
+Suppose:
 
 ```text
 domain --> application
@@ -384,103 +384,103 @@ application --> adapter
 adapter --> domain
 ```
 
-Chu trình này khiến một thay đổi trong adapter có thể ảnh hưởng lại domain qua đường phụ thuộc. Ở mức build, vòng phụ thuộc giữa các module có thể bị công cụ build từ chối; ở mức package hoặc class trong cùng một artifact, chu trình có thể vẫn biên dịch nhưng khiến thiết kế khó tách và kiểm thử.
+This cycle means a change in adapter can ripple back into domain along the dependency path. At the build level, module cycles may be rejected by the build tool; at the package or class level within one artifact, cycles may still compile yet make the design harder to split and test.
 
-Không phải mọi chu trình giữa các class là lỗi cần loại bỏ ngay bất chấp ngữ nghĩa. Ví dụ hai kiểu dữ liệu cùng cấu thành một mô hình có thể tham chiếu lẫn nhau theo hợp đồng. Mục tiêu là ngăn **chu trình không mong muốn giữa các ranh giới trách nhiệm**. Vì thế cần chọn hạt kiểm tra thích hợp: layer, feature, package hoặc artifact.
+Not every class-level cycle is an error to eliminate blindly regardless of semantics. For example, two data types forming one model may reference each other by contract. The goal is to prevent **undesired cycles across responsibility boundaries**. Choose the right checking granularity: layer, feature, package, or artifact.
 
-### 9.2. Không truy cập lớp nội bộ
+### 9.2. Do not access internal classes
 
-Một quy tắc khác có thể là “chỉ package `..api..` của thư viện được module khác sử dụng”. Với classpath, tên package `internal` **không tự ngăn** việc import lớp `public` bên trong. Nhóm có thể dùng JPMS, cấu trúc artifact hoặc quy tắc phân tích phụ thuộc để cấm đường truy cập đó.
+Another rule might be "only the library's `..api..` package may be used by other modules." On the classpath, naming a package `internal` **does not by itself prevent** importing `public` classes inside it. Teams can use JPMS, artifact structure, or dependency analysis rules to forbid that access path.
 
-Tuy nhiên, không nên viết một quy tắc kiểu “mọi lớp có `internal` trong tên đều bị cấm” nếu package thực tế có ý nghĩa khác hoặc các test hợp lệ cần truy cập một ranh giới đặc biệt. Chính sách phải nhắm đúng **hợp đồng bảo trì** mà nhóm muốn giữ.
+However, do not write a blanket rule like "every class with `internal` in its name is forbidden" if actual packages have different meanings or legitimate tests need access to a special boundary. Policies must target the exact **maintenance contract** the team intends to preserve.
 
-### 9.3. Công khai kiểu dữ liệu không mong muốn
+### 9.3. Exposing unintended data types
 
-Ví dụ API `OrderLookupService` trả trực tiếp `JpaEntity` của adapter. Dù lúc này không có import ngược trong một vài lớp, contract public đã phụ thuộc vào kiểu lưu trữ. Khi đổi ORM hoặc cấu trúc database, caller bị ảnh hưởng theo.
+For example, `OrderLookupService`'s API returns an adapter's `JpaEntity` directly. Even if no reverse imports appear in a few classes right now, the public contract now depends on a persistence type. Changing the ORM or database schema will impact callers.
 
-Các ranh giới có thể cần kiểm tra thêm:
+Additional boundaries worth checking:
 
-- Public API của application có chứa kiểu chỉ thuộc tầng adapter/framework không?
-- Domain có dùng annotation hoặc exception dành riêng cho database không?
-- Adapter có gọi trực tiếp nội bộ của feature khác thay vì dùng hợp đồng đã công bố không?
-- Các DTO/contract có độc lập với mô hình persistence khi yêu cầu thay thế hạ tầng không?
+- Does application's public API expose types belonging solely to adapter/framework layers?
+- Does domain use database-specific annotations or exceptions?
+- Does an adapter directly call internals of another feature instead of using published contracts?
+- Are DTOs/contracts independent of persistence models when infrastructure replacement is required?
 
-Một số thuộc tính có thể mô tả bằng quy tắc trên method signature, field, annotation và package; thuộc tính khác cần **review hợp đồng và kiểm thử hành vi**.
+Some properties can be expressed via rules on method signatures, fields, annotations, and packages; others require **contract review and behavioral tests**.
 
-## 10. Đưa kiểm tra kiến trúc vào quy trình CI
+## 10. Integrating architectural checks into CI
 
-Một quy tắc chỉ tồn tại trong tài liệu dễ bị quên. Quy tắc chạy tự động giúp một PR vi phạm được phản hồi sớm:
+A rule that only lives in documentation is easily forgotten. Automated checks ensure violating PRs receive early feedback:
 
 ```mermaid
 flowchart TD
-    A[Pull request thay đổi mã hoặc build] --> B[Biên dịch và kiểm tra cấu hình phụ thuộc]
-    B --> C[Chạy kiểm thử kiến trúc trên các lớp liên quan]
-    C --> D{Có vi phạm?}
-    D -->|Có| E[Hiển thị đường phụ thuộc và quy tắc bị phá]
-    E --> F[Sửa thiết kế hoặc xem xét quyết định có kiểm soát]
+    A[Pull request modifies code or build] --> B[Compile and check dependency configuration]
+    B --> C[Run architectural tests on relevant classes]
+    C --> D{Violations found?}
+    D -->|Yes| E[Display dependency path and broken rule]
+    E --> F[Fix design or review controlled decision]
     F --> B
-    D -->|Không| G[Kiểm thử hành vi, tích hợp và review]
-    G --> H[Đánh giá kết quả và rủi ro còn lại]
+    D -->|No| G[Behavioral tests, integration tests, and review]
+    G --> H[Evaluate results and remaining risks]
 ```
 
-Một pipeline phù hợp có thể:
+A well-structured pipeline can:
 
-1. **Biên dịch toàn bộ phần mã cần kiểm tra:** bảo đảm kiểm thử không bỏ sót module vì chưa build hoặc không có trong classpath.
-2. **Chạy quy tắc kiến trúc cùng các test khác:** các quy tắc phải có đường thực thi trong CI, không chỉ nằm trong test source nhưng bị loại khỏi task chạy.
-3. **Báo vi phạm có ích:** nêu lớp nguồn, lớp đích, loại quan hệ và quy tắc bị phá để developer tìm đúng nguyên nhân.
-4. **Duy trì thời gian phản hồi hợp lý:** quy tắc rẻ chạy ở mỗi PR; những phép phân tích nặng hơn có thể được điều phối phù hợp, nhưng không bỏ kiểm tra quan trọng.
-5. **Xử lý ngoại lệ minh bạch:** nếu một phụ thuộc thực sự cần thiết, sửa chính sách hoặc cấu trúc với review; không âm thầm tắt tất cả kiểm tra.
-6. **Kết hợp kiểm thử hành vi và tích hợp:** bài test về chiều phụ thuộc xanh không đảm bảo việc thanh toán, đồng thời hay triển khai đang đúng.
+1. **Compile all code under inspection:** ensure tests do not skip modules because they were not built or missing from the classpath.
+2. **Run architectural rules alongside other tests:** rules must have an execution path in CI, not sit in test sources excluded from running tasks.
+3. **Report useful violations:** show source class, target class, relationship type, and violated rule so developers find the root cause quickly.
+4. **Maintain reasonable feedback times:** cheap rules run on every PR; heavier analyses can be scheduled appropriately without dropping critical checks.
+5. **Handle exceptions transparently:** if a dependency is genuinely needed, update the policy or structure with review; do not silently disable all checks.
+6. **Combine behavioral and integration testing:** green dependency-direction tests do not ensure payments, concurrency, or deployments are correct.
 
-Khi một hệ thống cũ đã có nhiều vi phạm, bật ngay quy tắc toàn cục có thể tạo một lượng lỗi lớn khiến nhóm vô hiệu hóa kiểm tra. Có thể áp dụng **baseline có kiểm soát**: ghi lại danh sách vi phạm đã biết, ngăn vi phạm mới và lên kế hoạch giảm nợ. Baseline cần người phụ trách, lý do và thời điểm xem lại; không nên trở thành cách bỏ qua mọi thay đổi.
+When a legacy system already has many violations, enabling global rules immediately can produce a flood of errors that drives the team to turn checks off. A **controlled baseline** can be used: record known existing violations, block new ones, and plan debt reduction. Baselines need an owner, rationale, and review date; they must never become a blanket bypass for every change.
 
-## 11. Giới hạn của kiểm tra tự động
+## 11. Limitations of automated checks
 
-Không có một công cụ nào tự hiểu toàn bộ ý định kiến trúc. Bằng chứng từ phân tích tĩnh và đồ thị phụ thuộc có những giới hạn:
+No tool automatically understands full architectural intent. Evidence from static analysis and dependency graphs has limits:
 
-| Điều cần biết | Điều công cụ có thể phát hiện | Điều còn cần làm |
+| What you need to know | What tools can detect | What still needs to be done |
 | --- | --- | --- |
-| Phụ thuộc mã Java | Nhiều quan hệ ở class, method, field, annotation và lời gọi | Bảo đảm quét đủ tập lớp và khớp đúng package/module |
-| Phụ thuộc build | Artifact được khai báo và resolve | Phân tích dependency transitive, version và runtime scope |
-| JPMS | Ranh giới module/exports ở chế độ module path | Kiểm tra cách deploy, reflection và module graph thật |
-| Reflection/config | Một số mẫu có thể phân tích từ cấu hình | Integration test với framework và cấu hình thực tế |
-| HTTP/messaging | Kiểu client hoặc cổng gọi có thể được nhận diện một phần | Contract test, sơ đồ dịch vụ, quan sát runtime |
-| Hành vi nghiệp vụ | Một số bất biến cấu trúc | Unit/integration tests; xác minh yêu cầu |
-| Hiệu năng/độ tin cậy | Có thể phát hiện một số phụ thuộc quá mức | Benchmark, load test, fault testing và telemetry |
+| Java code dependencies | Many relationships across classes, methods, fields, annotations, and calls | Ensure complete class scanning and matching package/module patterns |
+| Build dependencies | Declared and resolved artifacts | Analyze transitive dependencies, versions, and runtime scopes |
+| JPMS | Module/export boundaries in module-path mode | Verify deployment mode, reflection, and actual module graph |
+| Reflection/config | Certain patterns analyzable from config | Integration tests with real frameworks and configurations |
+| HTTP/messaging | Client types or call gateways may be partially identified | Contract tests, service maps, runtime observability |
+| Business behavior | Certain structural invariants | Unit/integration tests; requirements verification |
+| Performance/reliability | May spot certain excessive dependencies | Benchmarks, load tests, fault testing, and telemetry |
 
-**Quy tắc kiến trúc xanh chỉ nói rằng tập quy tắc đã triển khai không tìm thấy vi phạm trong phạm vi được quét**. Nó không chứng minh hệ thống có kiến trúc tối ưu, không có rò rỉ phụ thuộc động hay đúng toàn bộ nghiệp vụ.
+**Green architectural rules only state that the implemented rule set found no violations in the scanned scope.** They do not prove the system has an optimal architecture, zero dynamic dependency leaks, or complete business correctness.
 
-Đặc biệt:
+Specifically:
 
-- **Phụ thuộc qua reflection** có thể không hiện rõ như một import trực tiếp.
-- **Lời gọi REST** đến một service khác có thể chỉ là chuỗi URL hoặc cấu hình.
-- **Message queue** có thể tạo phụ thuộc vào định dạng sự kiện và giả định thứ tự xử lý.
-- **Generated code** có thể nằm trong source set riêng không được quét ở thời điểm test.
-- **Annotation processor, plugin, ServiceLoader** hoặc dynamic class loading có thể tạo quan hệ cần kiểm tra bằng phương pháp khác.
+- **Dependencies via reflection** may not appear as direct imports.
+- **REST calls** to another service may only be URL strings or configuration.
+- **Message queues** can create dependencies on event schemas and ordering assumptions.
+- **Generated code** can reside in a separate source set not scanned during tests.
+- **Annotation processors, plugins, `ServiceLoader`**, or dynamic class loading can create relationships needing different verification methods.
 
-Vì vậy, xem kết quả tự động là **một lớp bằng chứng**, bổ sung cho review kiến trúc, kiểm thử contract và kiểm tra vận hành.
+Thus, treat automated results as **one layer of evidence**, complementing architecture reviews, contract tests, and operational checks.
 
-## 12. Thiết kế quy tắc tốt: đủ chặt nhưng không phản tác dụng
+## 12. Designing good rules: strict enough without backfiring
 
-Một quy tắc quá rộng có thể cấm những phụ thuộc hợp lý; một quy tắc quá hẹp có thể luôn xanh dù kiến trúc bị phá.
+An overly broad rule can ban legitimate dependencies; an overly narrow rule can stay green even when architecture breaks.
 
-Ví dụ một quy tắc “bất kỳ package nào cũng không được import package khác” sẽ làm ứng dụng hầu như không thể hoạt động. Một quy tắc “domain không phụ thuộc adapter” có ý nghĩa rõ hơn và cho phép domain dùng thư viện chuẩn Java hoặc các kiểu của chính nó.
+For instance, a rule saying "no package may import any other package" would make an application nearly unusable. A rule saying "domain must not depend on adapters" has clear meaning and still allows domain to use the Java standard library and its own types.
 
-Nên thực hiện từng bước:
+Proceed step by step:
 
-1. **Chọn ranh giới đáng bảo vệ:** nơi có lý do thay đổi độc lập, hợp đồng được nhiều thành phần dùng hoặc chi phí phụ thuộc ngược lớn.
-2. **Phát biểu quy tắc bằng ngôn ngữ rõ:** “application không import adapter”, thay vì “kiến trúc phải sạch”.
-3. **Ánh xạ khái niệm sang mã thực:** package, artifact, JPMS module hoặc annotation nào biểu diễn ranh giới đó?
-4. **Chọn công cụ đúng loại bằng chứng:** ArchUnit cho quan hệ class/package; build graph cho artifact; integration test cho đường động.
-5. **Tạo trường hợp vi phạm thử:** xác minh rule có thể chuyển từ xanh sang đỏ khi bị phá.
-6. **Giải thích ngoại lệ và điểm lắp ghép:** composition root có thể dùng adapter; adapter được phép dùng port; test có thể cần fake.
-7. **Review quy tắc khi kiến trúc đổi:** nếu chuyển từ layer sang feature, không giữ nguyên glob package như thể thiết kế chưa từng thay đổi.
+1. **Pick boundaries worth protecting:** where reasons to change are independent, contracts are shared by many components, or reverse-dependency costs are high.
+2. **State the rule clearly:** "application must not import adapter," rather than "architecture must be clean."
+3. **Map concepts to actual code:** which packages, artifacts, JPMS modules, or annotations represent that boundary?
+4. **Match tools to evidence types:** ArchUnit for class/package relationships; build graphs for artifacts; integration tests for dynamic paths.
+5. **Create a test violation:** verify the rule turns from green to red when broken.
+6. **Account for exceptions and wiring points:** composition root may use adapters; adapters may use ports; tests may need fakes.
+7. **Review rules when architecture evolves:** when moving from layered to feature packaging, do not leave old package globs untouched as if the design never changed.
 
-**Tính ổn định của rule quan trọng:** kiểm tra không nên đỏ chỉ vì đổi tên helper nội bộ khi ranh giới trách nhiệm vẫn đúng. Nhưng khi import trực tiếp lớp hạ tầng vào application, nó cần báo vi phạm ngay cả khi unit test nghiệp vụ vẫn xanh.
+**Rule stability matters:** checks should not fail merely for renaming an internal helper while responsibility boundaries hold. Yet importing an infrastructure class directly into application must fail even when business unit tests remain green.
 
-## 13. Bài tập áp dụng
+## 13. Practice exercise
 
-Giả sử một dự án có các package:
+Suppose a project has these packages:
 
 ```text
 com.example.shop.domain
@@ -490,45 +490,45 @@ com.example.shop.web
 com.example.shop.bootstrap
 ```
 
-Nhóm thống nhất: domain độc lập với phần bên ngoài; application được dùng domain nhưng không được dùng web/persistence; adapter hiện thực port của application; bootstrap lắp ghép các hiện thực.
+The team agrees: domain is independent of outer layers; application may use domain but not web/persistence; adapter implements application ports; bootstrap wires implementations together.
 
-Xét bốn tình huống:
+Examine four scenarios:
 
-**Tình huống A.** `OrderLookupService` trong application tạo trực tiếp `JdbcOrderReader`. Unit test vẫn xanh.
+**Scenario A.** `OrderLookupService` in application directly instantiates `JdbcOrderReader`. Unit tests remain green.
 
-**Tình huống B.** `JdbcOrderReader` trong adapter import `OrderReader` và `Order`, rồi được bootstrap truyền vào service.
+**Scenario B.** `JdbcOrderReader` in adapter imports `OrderReader` and `Order`, and is passed into the service by bootstrap.
 
-**Tình huống C.** Một tính năng mới dùng reflection để nạp class adapter theo tên lấy từ cấu hình, trong khi ArchUnit chỉ kiểm tra quan hệ lớp tĩnh.
+**Scenario C.** A new feature uses reflection to load an adapter class by name from configuration, while ArchUnit only checks static class relationships.
 
-**Tình huống D.** Sau khi chuyển package `application` thành `feature.order.usecase`, các rule vẫn lọc bằng chuỗi `..application..` và CI luôn xanh.
+**Scenario D.** After renaming package `application` to `feature.order.usecase`, rules still match on `..application..` and CI stays green.
 
-Hãy trả lời:
+Answer:
 
-1. Trường hợp nào phù hợp với chính sách, trường hợp nào vi phạm?
-2. Một quy tắc ArchUnit nào có thể phát hiện A? Vì sao nó có thể không phát hiện C?
-3. B cần được kiểm tra bằng những loại test nào ngoài kiểm tra chiều import?
-4. Vì sao D nguy hiểm dù các kiểm tra đều xanh?
-5. Nếu cần cho một thành phần đặc biệt phụ thuộc adapter trực tiếp, nên ghi nhận và kiểm soát ngoại lệ thế nào?
+1. Which cases comply with the policy, and which violate it?
+2. Which ArchUnit rule can detect A? Why might it fail to detect C?
+3. What test types besides import-direction checks are needed for B?
+4. Why is D dangerous even though all checks are green?
+5. If one special component must depend directly on an adapter, how should the exception be documented and controlled?
 
-**Gợi ý:** A vi phạm vì application phụ thuộc hạ tầng; B là chiều phụ thuộc phù hợp, nhưng vẫn cần test hành vi, tích hợp và lắp ghép đúng. C có thể lọt qua phân tích tĩnh do reflection/config; cần bổ sung kiểm tra runtime và cấu hình. D cho thấy rule bị lệch phạm vi, phải cập nhật quy tắc và thử vi phạm có kiểm soát. Ngoại lệ hợp lệ cần ranh giới, lý do và review, không phải tắt toàn bộ test kiến trúc.
+**Hints:** A violates because application depends on infrastructure; B follows the right dependency direction, yet still requires behavioral, integration, and wiring tests. C can slip past static analysis due to reflection/config; add runtime and configuration checks. D shows the rule has drifted out of scope—update rules and verify with a controlled violation. Valid exceptions need clear scope, rationale, and review, not disabling all architectural tests.
 
-## 14. Checklist khi review và đưa vào CI
+## 14. Checklist for review and CI integration
 
-Trước khi kết luận rằng ranh giới kiến trúc đã được bảo vệ, hãy xác nhận:
+Before concluding that architectural boundaries are protected, confirm:
 
-- **Chính sách được mô tả rõ:** những layer/feature/module nào được phép phụ thuộc nhau?
-- **Phạm vi import đủ:** bài test thấy các class của mọi artifact cần phân tích không?
-- **Biểu thức rule khớp cách đặt package thật:** có bỏ sót code do đổi tên hoặc chuyển source set không?
-- **Rule thất bại khi vi phạm được cố ý tạo ra:** có thể kiểm chứng thay vì chỉ tin màu xanh?
-- **Cấu hình build nhất quán:** không có phụ thuộc artifact đi ngược chính sách dù class chưa sử dụng?
-- **Phụ thuộc vòng được kiểm tra ở mức phù hợp:** package cấp cao, feature hoặc subproject?
-- **Public API không lộ chi tiết hạ tầng ngoài ý muốn:** có kiểm tra chữ ký và hợp đồng khi cần?
-- **Tác dụng phụ và đường động được kiểm tra riêng:** reflection, cấu hình, HTTP, messaging và DI có phù hợp?
-- **CI chạy đúng task và môi trường:** test không bị lọc, bỏ qua hoặc chỉ chạy trên một phần mã?
-- **Ngoại lệ và nợ kiến trúc có người chịu trách nhiệm:** có kế hoạch xem xét lại và ngăn nợ phát sinh mới?
+- **Policy is clearly documented:** which layers/features/modules may depend on which?
+- **Import scope is sufficient:** do tests see classes from all artifacts requiring analysis?
+- **Rule expressions match real package layout:** is any code missed due to renaming or source-set changes?
+- **Rules fail when a violation is intentionally introduced:** can this be verified rather than trusting green?
+- **Build configuration is consistent:** are there artifact dependencies violating policy even before classes are used?
+- **Cycles are checked at the right granularity:** top-level packages, features, or subprojects?
+- **Public APIs do not leak unintended infrastructure details:** are signatures and contracts checked when needed?
+- **Side effects and dynamic paths are checked separately:** reflection, config, HTTP, messaging, and DI behave properly?
+- **CI runs the right tasks and environment:** tests are not filtered out, skipped, or run on only part of the code?
+- **Exceptions and architectural debt have owners:** is there a plan to revisit and block new debt?
 
-Mỗi câu trả lời nên gắn với **quy tắc, cấu hình hoặc bằng chứng cụ thể**, không chỉ ghi “đã theo clean architecture”.
+Every answer should tie to **specific rules, configurations, or evidence**, not just "follows clean architecture."
 
-## 15. Ghi nhớ
+## 15. Key takeaways
 
-**Kiểm tra quan hệ phụ thuộc và ranh giới kiến trúc** là cách chuyển quyết định thiết kế từ tài liệu thành **phản hồi tự động khi mã thay đổi**. Hãy phát biểu rõ chiều phụ thuộc được phép, mô hình hóa đúng phạm vi package/artifact/module, viết kiểm thử phát hiện vi phạm và chạy chúng trong CI. Đồng thời, cần phân biệt **đồ thị phụ thuộc lúc biên dịch**, **cấu hình build** và **tương tác lúc chạy**: không công cụ nào tự kiểm tra trọn vẹn tất cả. Khi kết hợp rule phù hợp, kiểm thử hành vi, kiểm thử tích hợp và review, mã nguồn sẽ **dễ hiểu ranh giới hơn, ít phụ thuộc ngược hơn và an toàn hơn khi thay đổi**.
+**Dependency and architectural boundary checks** turn design decisions from static documents into **automated feedback whenever code changes**. State permitted dependency directions clearly, model actual package/artifact/module scopes accurately, write tests that catch violations, and run them in CI. At the same time, distinguish **compile-time dependency graphs**, **build configuration**, and **runtime interactions**: no single tool checks everything on its own. Combining appropriate rules, behavioral tests, integration tests, and review makes source code **clearer in its boundaries, freer of reverse dependencies, and safer to change**.

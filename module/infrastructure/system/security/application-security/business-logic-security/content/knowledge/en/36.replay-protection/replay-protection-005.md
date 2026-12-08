@@ -1,162 +1,162 @@
 # Timestamp freshness
 
-## 1. Vì sao yêu cầu có chữ ký vẫn cần kiểm tra thời gian?
+## 1. Why do signed requests still need time checks?
 
-Trong chương **Replay Protection** của module bảo vệ logic nghiệp vụ, một yêu cầu có chữ ký hợp lệ chưa chắc là một yêu cầu mới. Chữ ký giúp phát hiện việc sửa các thành phần đã được ký và chứng minh bên sở hữu khóa đã tạo thông điệp, nhưng thông điệp đó có thể đã được gửi từ trước.
+In the **Replay Protection** chapter of the business logic security module, a request with a valid signature is not necessarily a fresh request. A signature helps detect tampering with signed components and proves the key holder created the message, yet that message may have been sent earlier.
 
-Giả sử một yêu cầu phê duyệt thanh toán được ký hợp lệ. Một bản sao lọt vào log, công cụ chẩn đoán hoặc hệ thống trung gian. Sau nhiều giờ, bản sao được gửi lại. Nếu máy chủ chỉ kiểm tra chữ ký, yêu cầu vẫn có thể được chấp nhận dù bối cảnh nghiệp vụ và quyền của người gọi đã thay đổi.
+Suppose a payment approval request is validly signed. A copy leaks into logs, diagnostic tools, or an intermediary system. Hours later, the copy is sent again. If the server only checks the signature, the request may still be accepted even though the business context and the caller's permissions have changed.
 
-**Timestamp freshness** là kiểm tra xem thời điểm được xác thực trong thông điệp có nằm trong cửa sổ thời gian mà bên nhận cho phép hay không. Nó giới hạn thời gian một thông điệp cũ còn có thể được chấp nhận.
+**Timestamp freshness** checks whether the authenticated timestamp in a message falls within the time window permitted by the receiver. It limits how long an old message can remain acceptable.
 
-Ví dụ hợp đồng:
+Example contract:
 
 ```text
-Thông điệp không được cũ hơn 5 phút so với đồng hồ bên nhận.
-Thông điệp không được đi trước đồng hồ bên nhận quá 30 giây.
-Timestamp phải được ràng buộc với nội dung bằng chữ ký hoặc MAC.
+The message must not be older than 5 minutes relative to the receiver's clock.
+The message must not be more than 30 seconds ahead of the receiver's clock.
+The timestamp must be bound to the content via a signature or MAC.
 ```
 
-Kiểm tra này chỉ tạo ra một giới hạn thời gian. Trong 5 phút đó, cùng thông điệp vẫn có thể được gửi lại nhiều lần. Vì vậy, freshness cần kết hợp với nonce hoặc định danh thông điệp, kiểm tra quyền hiện tại, idempotency và business invariant.
+This check only creates a time bound. Within those 5 minutes, the same message can still be sent multiple times. Therefore, freshness must be combined with nonces or message identifiers, current authorization checks, idempotency, and business invariants.
 
-Sau bài học, bạn có thể thiết kế cửa sổ freshness, xử lý clock skew, tính thời hạn giữ dấu vết chống replay và kiểm thử các trường hợp biên mà không nhầm timestamp với bằng chứng “chỉ dùng một lần”.
+After this lesson, you will be able to design freshness windows, handle clock skew, calculate anti-replay trace retention periods, and test boundary cases without confusing a timestamp with "single-use" proof.
 
-## 2. Freshness bảo vệ điều gì và có giới hạn nào?
+## 2. What does freshness protect and what are its limits?
 
-Một chính sách freshness đúng giúp:
+A proper freshness policy helps:
 
-- Từ chối thông điệp đã quá cũ, kể cả khi chữ ký vẫn hợp lệ.
-- Từ chối timestamp quá xa trong tương lai, tránh mở rộng thời gian sử dụng ngoài hợp đồng.
-- Giới hạn khoảng thời gian cần nhận diện bản sao của một thông điệp truyền tải cụ thể.
-- Phát hiện một số lỗi tích hợp như nhầm đơn vị thời gian hoặc đồng hồ bên gửi bị lệch.
+- Reject messages that are too old, even when the signature is still valid.
+- Reject timestamps too far in the future, avoiding extending usage time beyond the contract.
+- Bound the time window during which copies of a specific transport message must be recognized.
+- Detect certain integration bugs such as wrong time units or sender clock drift.
 
-Nó không tự bảo đảm:
+It does not by itself guarantee:
 
-- Thông điệp chưa từng được xử lý trong cửa sổ còn hiệu lực.
-- Caller hiện tại còn quyền thao tác lên tài nguyên.
-- Giá, hạn mức, trạng thái phê duyệt hoặc điều kiện nghiệp vụ vẫn hợp lệ.
-- Một bên sở hữu khóa hợp lệ không tạo được thông điệp mới có timestamp mới.
-- Timestamp do bên gửi cung cấp phản ánh chính xác thời điểm một sự kiện ngoài đời đã xảy ra.
+- That the message has never been processed within the valid window.
+- That the current caller still has permission to operate on the resource.
+- That prices, limits, approval status, or business conditions are still valid.
+- That a legitimate key holder cannot create a new message with a new timestamp.
+- That a sender-provided timestamp accurately reflects when a real-world event happened.
 
-| Lớp bảo vệ | Câu hỏi chính |
+| Protection layer | Primary question |
 | --- | --- |
-| Chữ ký hoặc MAC | Thông điệp có bị sửa và có được tạo bởi bên sở hữu khóa không? |
-| Timestamp freshness | Thời điểm được xác thực có còn nằm trong cửa sổ được chấp nhận không? |
-| Nonce hoặc message ID | Thông điệp này đã được sử dụng trong phạm vi chống replay chưa? |
-| Idempotency | Cùng một ý định nghiệp vụ được gửi lại thì có tạo thêm tác động không? |
-| Authorization | Chủ thể có quyền hiện tại đối với thao tác và đối tượng không? |
-| Business invariant | Tác động có tuân thủ quy tắc nghiệp vụ dù caller đổi khóa hay thông điệp không? |
+| Signature or MAC | Was the message tampered with, and was it created by the key holder? |
+| Timestamp freshness | Does the authenticated timestamp still fall within the accepted window? |
+| Nonce or message ID | Has this message already been used within the anti-replay scope? |
+| Idempotency | If the same business intent is resent, does it create an additional effect? |
+| Authorization | Does the principal have current permission for the action and target object? |
+| Business invariant | Does the effect obey business rules even if the caller changes keys or messages? |
 
-Một API hoàn tiền vẫn phải ngăn hoàn vượt số tiền được phép, kể cả khi mọi request đều có chữ ký đúng, timestamp mới và nonce chưa dùng.
+A refund API must still prevent refunding beyond the allowed amount, even when every request has a valid signature, a fresh timestamp, and an unused nonce.
 
-## 3. Phân biệt các mốc thời gian
+## 3. Distinguishing timestamps
 
-Một thông điệp có thể mang nhiều thời điểm với ý nghĩa khác nhau:
+A message can carry multiple timestamps with different meanings:
 
-| Trường khái niệm | Ý nghĩa | Có nên dùng trực tiếp làm freshness? |
+| Conceptual field | Meaning | Should it be used directly for freshness? |
 | --- | --- | --- |
-| `signed_at` | Thời điểm bên gửi ký một lần giao thông điệp | Có thể, nếu được xác thực và giao thức quy định như vậy |
-| `event_occurred_at` | Thời điểm sự kiện nghiệp vụ xảy ra | Không mặc định; một sự kiện cũ có thể được giao lại hợp lệ |
-| `received_at` | Thời điểm hệ thống nhận ghi nhận request | Chỉ có giá trị khi do bên nhận tin cậy tạo và lưu |
-| `expires_at` | Hạn chót được bên có thẩm quyền cấp | Cần xác thực và kiểm tra theo chính sách, không tin một giá trị tùy ý |
-| `authorized_at` | Thời điểm quyết định cho phép thao tác được đưa ra | Không thay thế kiểm tra quyền và trạng thái ở bước tạo tác động |
-| `processed_at` | Thời điểm thực thi hoặc hoàn tất xử lý | Phục vụ audit, độ trễ và chính sách thực thi |
+| `signed_at` | Time when the sender signed one message delivery | Possible, if authenticated and specified by the protocol |
+| `event_occurred_at` | Time when the business event happened | Not by default; an old event can be legitimately redelivered |
+| `received_at` | Time when the receiving system recorded the request | Only valuable when generated and stored by the trusted receiver |
+| `expires_at` | Deadline issued by an authoritative party | Must be authenticated and checked per policy, not trusting an arbitrary value |
+| `authorized_at` | Time when the permission decision was made | Does not replace authorization and state checks at the effect-creation step |
+| `processed_at` | Time when processing executed or completed | Serves auditing, latency tracking, and execution policy |
 
-Ví dụ webhook: một giao dịch xảy ra từ hôm qua, nhưng nhà cung cấp đang giao lại thông báo hôm nay. `event_occurred_at` có thể giữ nguyên từ hôm qua trong khi mỗi lần giao được ký mới bằng `signed_at` hiện tại, nếu đó là giao thức của bên gửi.
+Webhook example: a transaction occurred yesterday, yet the provider is redelivering the notification today. `event_occurred_at` can remain from yesterday while each delivery is freshly signed with the current `signed_at`, if that is the sender's protocol.
 
-Nếu lấy thời điểm sự kiện để kiểm tra freshness của lần giao, máy chủ có thể từ chối thông báo hợp lệ. Ngược lại, thay `event_occurred_at` bằng giờ hiện tại để “làm mới” sự kiện làm sai lịch sử nghiệp vụ.
+Using the event time to check delivery freshness may cause the server to reject valid notifications. Conversely, replacing `event_occurred_at` with the current time to "refresh" the event falsifies business history.
 
-Cần tách rõ **tuổi của thông điệp truyền tải** với **tuổi hoặc hiệu lực của một quyết định nghiệp vụ**. Một yêu cầu vừa ký vẫn có thể tham chiếu tới báo giá đã hết hạn hoặc quyết định phê duyệt đã bị thu hồi.
+Clearly separate **transport message age** from **the age or validity of a business decision**. A freshly signed request can still reference an expired quote or a revoked approval decision.
 
-## 4. Mô hình cửa sổ chấp nhận
+## 4. Acceptance window model
 
-Đặt:
+Let:
 
 ```text
-ts  = timestamp đã được xác thực trong request
-now = thời gian hiện tại do bên nhận tin cậy lấy một lần cho phép kiểm tra
-W   = tuổi tối đa được chấp nhận
-F   = độ dung sai cho timestamp đi trước đồng hồ bên nhận
+ts  = authenticated timestamp in the request
+now = current time fetched once by the trusted receiver for the check
+W   = maximum accepted age
+F   = tolerance for timestamps ahead of the receiver's clock
 ```
 
-Một chính sách minh họa chấp nhận khi:
+An illustrative policy accepts when:
 
 ```text
 now - W <= ts <= now + F
 ```
 
-Tương đương:
+Equivalently:
 
 ```text
 age = now - ts
 -F <= age <= W
 ```
 
-Ví dụ dùng số giây giả định để dễ tính:
+Example using hypothetical seconds for easy calculation:
 
 ```text
 now = 10000
-W   = 300 giây
-F   = 30 giây
+W   = 300 seconds
+F   = 30 seconds
 
-Khoảng được chấp nhận: [9700, 10030]
+Accepted range: [9700, 10030]
 ```
 
-| Timestamp | Kết quả theo chính sách này |
+| Timestamp | Result under this policy |
 | --- | --- |
-| `9699` | Quá cũ |
-| `9700` | Chấp nhận tại biên dưới |
-| `9990` | Chấp nhận |
-| `10000` | Chấp nhận |
-| `10030` | Chấp nhận tại biên trên |
-| `10031` | Quá xa trong tương lai |
+| `9699` | Too old |
+| `9700` | Accepted at lower boundary |
+| `9990` | Accepted |
+| `10000` | Accepted |
+| `10030` | Accepted at upper boundary |
+| `10031` | Too far in the future |
 
-Bài này chọn hai biên đều được chấp nhận. Giao thức khác có thể chọn biên mở; điều quan trọng là hợp đồng, code, thời hạn lưu nonce và kiểm thử phải nhất quán.
+This lesson chooses inclusive boundaries. Another protocol may choose open boundaries; what matters is that the contract, code, nonce retention, and tests are consistent.
 
-Không chỉ kiểm tra:
+Do not check only:
 
 ```text
 now - ts <= W
 ```
 
-Với timestamp rất xa trong tương lai, `now - ts` là số âm và vẫn nhỏ hơn `W`. Nếu thiếu biên tương lai, thông điệp có thể tiếp tục được chấp nhận trong thời gian dài ngoài dự kiến.
+For timestamps far in the future, `now - ts` is negative and still less than `W`. Without a future boundary, messages can continue being accepted far longer than intended.
 
-Không nên mặc định dùng `abs(now - ts) <= W`. Cách đó buộc dung sai tương lai bằng tuổi tối đa và có thể cho phép lệch tương lai rộng hơn nhu cầu. Hai tham số riêng giúp thể hiện chính sách rõ hơn.
+Do not default to `abs(now - ts) <= W`. That forces future tolerance to equal maximum age and may allow wider future skew than needed. Two separate parameters express the policy more clearly.
 
-## 5. Timestamp phải được ràng buộc với đúng request
+## 5. Timestamp must be bound to the exact request
 
-### 5.1. Timestamp không được ký có thể bị làm mới
+### 5.1. An unsigned timestamp can be refreshed
 
-Thiết kế yếu:
+Weak design:
 
 ```text
 signature = MAC(secret, body)
-timestamp = header không nằm trong MAC
+timestamp = header not included in MAC
 ```
 
-Một người có bản sao body và signature có thể đổi timestamp thành giờ hiện tại rồi gửi lại. Chữ ký vẫn đúng vì timestamp chưa từng được bảo vệ.
+Someone holding a copy of the body and signature can change the timestamp to the current time and resend it. The signature still verifies because the timestamp was never protected.
 
-Timestamp phải nằm trong dữ liệu được ký hoặc MAC, cùng các thành phần cần thiết để ngăn thông điệp bị chuyển sang một bối cảnh khác.
+The timestamp must be inside the signed or MACed data, along with the components needed to prevent the message from being moved to a different context.
 
-### 5.2. Những thành phần cần cân nhắc ràng buộc
+### 5.2. Components to consider binding
 
-Ví dụ mô hình thông điệp được xác thực:
+Illustrative authenticated message model:
 
 ```text
 protocol_version
-signer_identity hoặc ngữ cảnh ánh xạ khóa đã được xác minh
-recipient hoặc audience
-tenant/context được phép
-operation và HTTP method
-request target theo quy tắc giao thức
+signer_identity or verified key-mapping context
+recipient or audience
+permitted tenant/context
+operation and HTTP method
+request target per protocol rules
 signed_at
-nonce hoặc delivery_id
-idempotency_key hoặc business_intent_id, nếu có
-digest của body chính xác theo giao thức
+nonce or delivery_id
+idempotency_key or business_intent_id, if present
+digest of exact body per protocol
 ```
 
-Đây là mô hình minh họa, không phải định dạng chữ ký chuẩn có thể ghép tùy ý. Nếu tự xây dựng giao thức, encoding phải xác định ranh giới từng thành phần, có phiên bản và không nhập nhằng. Không nối chuỗi không có cấu trúc hoặc cho phép ký một cách, thực thi một cách khác.
+This is an illustrative model, not a standard signature format to assemble arbitrarily. If building a custom protocol, the encoding must define component boundaries, be versioned, and be unambiguous. Do not concatenate unstructured strings or allow signing one representation while executing another.
 
-Ví dụ HTTP khái niệm:
+Conceptual HTTP example:
 
 ```http
 POST /payment-attempts/pa-27/capture
@@ -170,37 +170,37 @@ Content-Type: application/json
 {"amountMinor":125000,"currency":"VND"}
 ```
 
-Khóa xác minh phải được ánh xạ tới một chủ thể đã đăng ký. `X-Key-Id` là đầu vào tra cứu có kiểm soát, không phải quyền để client chọn tenant hoặc thuật toán tùy ý.
+The verification key must map to a registered principal. `X-Key-Id` is a controlled lookup input, not a license for the client to pick an arbitrary tenant or algorithm.
 
-Nếu path, query hoặc body bị gateway chuẩn hóa, hai bên phải thống nhất chính xác biểu diễn nào được ký. Việc kiểm tra chữ ký trên một biểu diễn rồi chuyển một biểu diễn khác cho business service có thể tạo khoảng trống, dù timestamp mới hoàn toàn.
+If a gateway normalizes the path, query, or body, both sides must agree on the exact representation that is signed. Verifying the signature on one representation and forwarding a different representation to the business service can create gaps, even with a completely fresh timestamp.
 
-### 5.3. Nhiều timestamp hoặc timestamp mâu thuẫn
+### 5.3. Multiple or conflicting timestamps
 
-Nếu timestamp vừa có trong header vừa có trong body, cần quy định một nguồn có thẩm quyền hoặc yêu cầu chúng khớp nhau. Không xác minh chữ ký trên header nhưng dùng body để quyết định freshness.
+If a timestamp appears in both headers and body, designate one authoritative source or require them to match. Do not verify the signature on the header while using the body to decide freshness.
 
-Header lặp, số không đúng định dạng, timestamp vừa là giây ở một lớp vừa là mili giây ở lớp khác phải bị xử lý rõ ràng. Tránh âm thầm chọn “giá trị có vẻ hợp lý” vì các tầng có thể chọn khác nhau.
+Duplicate headers, malformed numbers, or a timestamp sent as seconds at one layer and milliseconds at another must be handled explicitly. Avoid silently picking "a plausible-looking value" because different layers may pick differently.
 
-## 6. Định dạng và phép tính thời gian an toàn
+## 6. Safe time formats and arithmetic
 
-Một hợp đồng đơn giản có thể dùng Unix time theo **số giây nguyên** trong UTC. Cần công bố:
+A simple contract can use Unix time in **integer seconds** in UTC. Publish:
 
-- Đơn vị giây hay mili giây, không cho phép tự đoán theo số chữ số.
-- Miền giá trị và độ dài được hỗ trợ.
-- Có chấp nhận giá trị âm, số thập phân hoặc ký pháp khoa học hay không.
-- Quy tắc xử lý trường thiếu, lặp hoặc không parse được.
-- Cách diễn giải mốc hết hạn và biên của cửa sổ.
+- Seconds or milliseconds, without guessing by digit count.
+- Supported value range and length.
+- Whether negative values, decimals, or scientific notation are accepted.
+- Rules for missing, repeated, or unparseable fields.
+- How expiration marks and window boundaries are interpreted.
 
-Không dùng chuỗi giờ địa phương không có offset như `2026-11-22 10:00:00` cho giao thức liên hệ thống. Hai máy có thể ở múi giờ khác nhau hoặc cấu hình khác nhau. UTC và kiểu biểu diễn xác định loại bỏ nhập nhằng múi giờ; chúng không tự làm đồng hồ chính xác hơn.
+Do not use local time strings without offsets such as `2026-11-22 10:00:00` for inter-system protocols. Two machines can be in different time zones or have different configurations. UTC and deterministic representations eliminate timezone ambiguity; they do not by themselves make clocks more accurate.
 
-Khi xử lý số:
+When handling numbers:
 
-- Dùng kiểu đủ lớn cho epoch time và kiểm tra giới hạn trước khi chuyển đổi.
-- Không nhân giây với `1000` trong kiểu số có thể tràn.
-- Không lấy trị tuyệt đối một hiệu số chưa được kiểm soát miền giá trị.
-- Không gộp lỗi parse thành timestamp `0` hoặc giờ hiện tại.
-- Không tự chia một giá trị lớn cho `1000` để “sửa” client gửi sai đơn vị.
+- Use a data type large enough for epoch time and validate bounds before conversion.
+- Do not multiply seconds by `1000` in an integer type that can overflow.
+- Do not take the absolute value of a difference whose range has not been bounded.
+- Do not collapse parse errors into timestamp `0` or the current time.
+- Do not automatically divide a large value by `1000` to "fix" a client sending the wrong unit.
 
-Ví dụ khung kiểm tra Java dưới đây chỉ thực hiện chính sách thời gian. Chữ ký, parser đầu vào, nonce và nghiệp vụ được xử lý ở các bước riêng.
+The Java validation scaffold below implements only the time policy. Signatures, input parsers, nonces, and business logic are handled in separate steps.
 
 ```java
 import java.time.Clock;
@@ -251,7 +251,7 @@ public final class FreshnessPolicy {
 }
 ```
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration example:
 
 ```java
 FreshnessPolicy policy = new FreshnessPolicy(
@@ -260,302 +260,302 @@ FreshnessPolicy policy = new FreshnessPolicy(
         Duration.ofSeconds(30));
 ```
 
-Timestamp đã kiểm tra định dạng và miền giá trị có thể được chuyển thành `Instant` bằng `Instant.ofEpochSecond(...)`. Không gọi kết quả là `authenticatedSignedAt` cho đến khi giá trị đó đã được xác minh cùng thông điệp.
+A timestamp whose format and range have been validated can be converted to `Instant` using `Instant.ofEpochSecond(...)`. Do not call the result `authenticatedSignedAt` until that value has been verified together with the message.
 
-Cấu hình duration cũng phải có giới hạn hợp lý để tránh cửa sổ bị mở quá rộng hoặc phép tính vượt miền thời gian được hỗ trợ. Đoạn code không tự xác định 5 phút là mức an toàn cho mọi nghiệp vụ.
+Duration configurations must also have reasonable bounds to avoid opening the window too wide or overflowing supported time ranges. This code does not imply 5 minutes is safe for every workflow.
 
-Việc lấy `now` một lần giúp phép kiểm tra dùng cùng một mốc. Inject `Clock` cho phép kiểm thử chính xác các biên mà không cần đợi thời gian thực trôi qua.
+Fetching `now` once ensures the check uses a single reference point. Injecting `Clock` allows testing boundaries precisely without waiting for real time to pass.
 
-## 7. Chọn cửa sổ và xử lý clock skew
+## 7. Choosing the window and handling clock skew
 
-### 7.1. Cửa sổ là quyết định rủi ro và vận hành
+### 7.1. The window is a risk and operational decision
 
-`W` cần cân nhắc độ trễ mạng, độ trễ xử lý trước khi xác minh, cách retry của đối tác và mức độ nhạy cảm của thao tác. Cửa sổ quá ngắn làm tăng từ chối hợp lệ; cửa sổ quá dài kéo dài thời gian thông điệp bị thu thập có thể được sử dụng.
+`W` must balance network latency, processing delay before verification, partner retry behavior, and operation sensitivity. Too short a window increases valid rejections; too long a window extends how long a captured message can be used.
 
-`F` dùng để dung sai cho việc đồng hồ bên gửi đi trước bên nhận trong giới hạn cho phép. Nó không phải giấy phép để client đặt một thời điểm tùy ý trong tương lai.
+`F` tolerates the sender's clock running ahead of the receiver's within allowed limits. It is not a license for the client to set an arbitrary future timestamp.
 
-Nên tách chính sách theo giao thức hoặc mức rủi ro nếu có lý do rõ ràng, thay vì dùng một con số toàn hệ thống cho mọi thứ từ webhook đến phê duyệt nhạy cảm. Các giá trị phải do server quản lý; client không được gửi `allowedSkew` để tự mở cửa sổ.
+Separate policies by protocol or risk level when justified, rather than using one system-wide number for everything from webhooks to sensitive approvals. Values must be server-managed; the client must not send `allowedSkew` to widen its own window.
 
-### 7.2. Các thành phần của sai lệch
-
-```text
-Tuổi quan sát được của request có thể chịu ảnh hưởng bởi:
-    độ trễ mạng
-  + thời gian chờ trước bước kiểm tra
-  + sai lệch đồng hồ bên gửi và bên nhận
-  + sai số do độ phân giải timestamp
-```
-
-Nếu dùng timestamp độ phân giải giây nhưng so sánh bằng thời gian bên nhận có phần lẻ, các biên thực tế chịu ảnh hưởng của việc làm tròn. Cần quy định quy tắc này và tính vào dung sai vận hành, thay vì sửa bằng các khoảng cộng trừ tùy tiện rải rác trong code.
-
-### 7.3. Đồng bộ và giám sát đồng hồ
-
-Các node cần có cơ chế đồng bộ thời gian và theo dõi sai lệch, đặc biệt sau khi VM tạm dừng, máy khởi động lại hoặc hệ thống chuyển vùng.
-
-Hai tình huống đáng chú ý:
-
-- Đồng hồ nhảy về trước: request hợp lệ có thể bị coi là quá cũ.
-- Đồng hồ nhảy lùi: request đã cũ có thể lại nằm trong cửa sổ freshness.
-
-Dấu vết nonce còn tồn tại có thể ngăn một số replay khi đồng hồ nhảy lùi. Nhưng nếu dấu vết đã bị xóa hoặc đồng hồ lệch ngoài giới hạn thiết kế, không thể tiếp tục khẳng định chính sách thời gian vẫn giữ nguyên bảo đảm.
-
-Với endpoint nhạy cảm, cần chính sách rõ khi độ tin cậy của đồng hồ không đạt ngưỡng: loại node khỏi đường xử lý, từ chối có kiểm soát hoặc chuyển sang cơ chế phục hồi phù hợp. Không tự mở cửa sổ vô hạn hoặc bỏ qua freshness để giảm lỗi vận hành.
-
-### 7.4. Wall clock và monotonic clock
-
-Timestamp giữa hai máy cần một thang thời gian chung như UTC. Đồng hồ monotonic như `System.nanoTime()` hữu ích để đo thời lượng nội bộ, nhưng giá trị của nó không phải epoch time và không thể so sánh trực tiếp với timestamp của máy khác.
-
-Có thể dùng monotonic clock để đo timeout hoặc thời gian chờ nội bộ, đồng thời dùng wall clock đã được giám sát để đánh giá `signed_at`. Không suy ra rằng dùng monotonic clock sẽ tự giải quyết sai lệch thời gian liên hệ thống.
-
-## 8. Kết hợp nonce và tính thời hạn lưu dấu vết
-
-### 8.1. Fresh trong thời gian không có nghĩa chưa dùng
+### 7.2. Components of skew
 
 ```text
-10:00:00  Request được ký, nonce=N.
-10:00:01  Server xác minh và thực hiện tác động.
-10:00:02  Bản sao request được gửi lại.
+Observed request age can be affected by:
+    network latency
+  + queuing delay before check
+  + clock skew between sender and receiver
+  + error due to timestamp resolution
 ```
 
-Với cửa sổ 5 phút, bản sao tại `10:00:02` vẫn fresh. Cần lưu việc nonce N đã được nhận trong đúng phạm vi và kiểm tra nguyên tử.
+If using second-resolution timestamps while comparing against receiver time with sub-second fractions, actual boundaries are affected by rounding. Specify this rule and account for it in operational tolerances, rather than patching with arbitrary offsets scattered across the code.
 
-Ví dụ scope của dấu vết chống replay:
+### 7.3. Clock synchronization and monitoring
+
+Nodes need time synchronization and drift monitoring, especially after VM pauses, reboots, or region failovers.
+
+Two noteworthy situations:
+
+- Clock jumps forward: valid requests may be treated as too old.
+- Clock jumps backward: old requests may fall back inside the freshness window.
+
+Remaining nonce traces can block some replays when a clock jumps backward. However, if traces were pruned or clock drift exceeds design bounds, you can no longer claim the time policy maintains its guarantees.
+
+For sensitive endpoints, define a clear policy when clock reliability drops below threshold: take the node out of rotation, reject in a controlled way, or switch to an appropriate recovery mechanism. Do not widen the window indefinitely or disable freshness checks to reduce operational errors.
+
+### 7.4. Wall clock and monotonic clock
+
+Timestamps between two machines require a common time scale such as UTC. A monotonic clock like `System.nanoTime()` is useful for measuring internal durations, yet its value is not epoch time and cannot be compared directly with another machine's timestamp.
+
+You can use a monotonic clock to measure internal timeouts or wait durations, while using a monitored wall clock to evaluate `signed_at`. Do not assume using a monotonic clock automatically solves inter-system time skew.
+
+## 8. Combining nonces and calculating trace retention
+
+### 8.1. Fresh in time does not mean unused
+
+```text
+10:00:00  Request is signed, nonce=N.
+10:00:01  Server verifies and executes effect.
+10:00:02  Copy of request is resent.
+```
+
+With a 5-minute window, the copy at `10:00:02` is still fresh. You must store that nonce N has been received within the proper scope and check atomically.
+
+Example scope of an anti-replay trace:
 
 ```text
 (stable_signer_id, tenant_id, recipient_id, operation_code, nonce)
 ```
 
-Các chiều phải phù hợp với giao thức. Dùng ID chủ thể ổn định thay vì mặc định dùng từng credential ID nếu việc xoay khóa vẫn phải giữ cùng namespace thông điệp. Nonce phải được ràng buộc trong chữ ký và có định dạng, độ dài được kiểm soát.
+Dimensions must fit the protocol. Use a stable principal ID rather than defaulting to individual credential IDs if key rotation must preserve the same message namespace. The nonce must be bound in the signature and have controlled format and length.
 
-Hai request đồng thời có cùng nonce phải được phân xử bằng unique constraint, thao tác nguyên tử hoặc cơ chế tương đương tại nơi có thẩm quyền. “Kiểm tra chưa thấy rồi ghi vào bộ nhớ của instance” không đủ khi chạy nhiều node.
+Two concurrent requests with the same nonce must be arbitrated using a unique constraint, atomic operation, or equivalent mechanism at an authoritative store. "Check unseen then write to instance memory" is insufficient when running multiple nodes.
 
-### 8.2. Không xóa nonce trước khi thông điệp hết khả năng được chấp nhận
+### 8.2. Do not delete nonces before the message loses eligibility
 
-Với chính sách:
+Under the policy:
 
 ```text
 now - W <= ts <= now + F
 ```
 
-Một thông điệp có thể được chấp nhận lần đầu khi timestamp của nó đi trước đồng hồ bên nhận tới `F`. Sau đó, về lý thuyết nó còn có thể được chấp nhận cho đến khi đồng hồ bên nhận vượt `ts + W`.
+A message can be accepted for the first time when its timestamp is ahead of the receiver's clock by up to `F`. Afterward, it could theoretically still be accepted until the receiver's clock passes `ts + W`.
 
-Do đó, nếu tính TTL từ lần thấy đầu tiên, chỉ đặt `TTL = W` có thể là chưa đủ.
+Therefore, if calculating TTL from first observation, setting only `TTL = W` can be insufficient.
 
-Ví dụ với đồng hồ ổn định:
+Example with stable clocks:
 
 ```text
-Lần nhận đầu: now = 10000
-Timestamp:   ts  = 10030
+First receipt: now = 10000
+Timestamp:     ts  = 10030
 W = 300, F = 30
 
-Request được chấp nhận tại now=10000.
-Request vẫn có thể được chấp nhận tới now=10330.
-Nếu nonce hết TTL tại now=10300, còn khoảng thời gian có thể replay.
+Request is accepted at now=10000.
+Request can still be accepted until now=10330.
+If nonce TTL expires at now=10300, a replay window remains.
 ```
 
-Một giới hạn bảo thủ cho TTL tính từ lần chấp nhận đầu có thể là:
+A conservative bound for TTL measured from first acceptance can be:
 
 ```text
 TTL >= W + F + margin
 ```
 
-`margin` phải bao phủ sai lệch được cho phép giữa các node xác minh, đồng hồ hoặc cơ chế hết hạn của kho lưu trữ, độ phân giải và chính sách biên. Đây chỉ có ý nghĩa khi các sai lệch đó có giới hạn được thiết kế; không có TTL hữu hạn nào tự sửa được một đồng hồ có thể nhảy lùi tùy ý.
+`margin` must cover allowed drift between verification nodes, store clocks or expiration mechanisms, resolution, and boundary policies. This only holds when those drifts have designed bounds; no finite TTL can fix a clock allowed to jump backward arbitrarily.
 
-Nếu lưu thời điểm hết hạn tuyệt đối dựa trên `ts + W`, cần bổ sung khoảng bảo vệ tương ứng với clock skew và biên chấp nhận. Vì bài này chấp nhận tại đúng `ts + W`, không được dọn nonce đúng biên trong khi validator vẫn có thể nhận request đó.
+If storing an absolute expiration timestamp based on `ts + W`, add a safety buffer matching clock skew and boundary policy. Because this lesson accepts at exact `ts + W`, do not prune the nonce right on the boundary while the validator might still accept that request.
 
-Giữ record lâu hơn giới hạn tối thiểu thường ít nguy hiểm hơn xóa quá sớm, nhưng vẫn phải có quota, chính sách dữ liệu và cơ chế dọn phù hợp. TTL nonce cũng không nhất thiết là retention của kết quả nghiệp vụ: một payment attempt có thể cần được nhận diện lâu hơn rất nhiều.
+Keeping records longer than the minimum bound is usually less dangerous than deleting too early, though quotas, data policies, and cleanup mechanisms are still required. Nonce TTL also does not have to equal business outcome retention: a payment attempt may need to be recognized for far longer.
 
-### 8.3. Đã ghi nonce nhưng xử lý thất bại thì sao?
+### 8.3. What if the nonce is recorded yet processing fails?
 
-Nếu ghi “nonce đã dùng” rồi process chết trước khi ghi tác động, hệ thống có thể mất khả năng tiếp tục công việc. Nếu tạo tác động rồi mới ghi nonce ở một bước rời rạc, có thể có khoảng trống cho tác động trùng.
+If "nonce used" is recorded and the process crashes before writing the effect, the system may lose the ability to continue the work. If the effect is created first and the nonce is recorded in a separate step, there can be a window for duplicate effects.
 
-Với tác động trong cùng database, có thể ghi dấu nhận thông điệp, chuyển trạng thái nghiệp vụ và lưu kết quả trong một transaction phù hợp. Với công việc dài hoặc dịch vụ ngoài, cần inbox, trạng thái xử lý bền vững, idempotency và cơ chế phục hồi.
+For effects in the same database, message receipt markers, business state transitions, and results can be written in a single appropriate transaction. For long-running work or external services, an inbox, durable processing state, idempotency, and recovery mechanisms are needed.
 
-Thông điệp trùng có thể bị từ chối hoặc được trả trạng thái/kết quả đã ghi theo hợp đồng. Điều cốt lõi là không tạo thêm tác động và không xóa dấu vết chỉ để cho phép thử lại mù.
+Duplicate messages can be rejected or return the recorded status/outcome per contract. The core requirement is creating no additional effect and not deleting traces just to allow blind retries.
 
-## 9. Thứ tự xác minh và điểm thực thi nghiệp vụ
+## 9. Verification order and business enforcement point
 
-Một luồng xử lý minh họa:
+An illustrative processing flow:
 
 ```text
-1. Kiểm tra giới hạn kích thước và định dạng request.
-2. Xác định khóa đã đăng ký và ngữ cảnh chủ thể phù hợp.
-3. Xác minh chữ ký/MAC trên đúng timestamp và nội dung.
-4. Lấy thời gian bên nhận và kiểm tra freshness.
-5. Kiểm tra quyền hiện tại trên thao tác và đối tượng.
-6. Giành quyền xử lý nonce/thông điệp bằng cơ chế nguyên tử.
-7. Kiểm tra invariant, trạng thái và điều kiện nghiệp vụ còn hiệu lực.
-8. Ghi tác động cùng kết quả hoặc công việc bền vững.
-9. Trả phản hồi theo trạng thái đã được xác nhận.
+1. Validate request size limits and format.
+2. Identify registered key and appropriate principal context.
+3. Verify signature/MAC over exact timestamp and content.
+4. Fetch receiver time and check freshness.
+5. Check current authorization for the action and target object.
+6. Claim nonce/message processing rights via an atomic mechanism.
+7. Check invariants, state, and business conditions still in effect.
+8. Record effect along with outcome or durable job.
+9. Return response according to confirmed state.
 ```
 
-Có thể parse và loại sớm timestamp rõ ràng sai để giảm chi phí, nhưng không coi trường đó là đã xác thực. Không ghi nonce hoặc tạo tác động dựa trên một timestamp chưa kiểm tra chữ ký; nếu không, attacker có thể chiếm hoặc làm đầy kho dấu vết bằng request giả.
+You can parse and reject blatantly invalid timestamps early to save cost, without treating that field as authenticated. Do not record a nonce or create an effect based on a timestamp whose signature has not been verified; otherwise, an attacker can pre-claim or fill the trace store with forged requests.
 
-Kiểm tra quyền trước bước giành quyền xử lý giúp tránh tiêu thụ nonce cho caller không được phép. Nếu quyền và trạng thái có thể thay đổi đồng thời, cần kiểm tra lại hoặc ràng buộc chúng ở bước chuyển trạng thái trong transaction.
+Checking authorization before claiming processing rights avoids consuming nonces for unauthorized callers. If permissions and state can change concurrently, re-check or bind them at the state-transition step inside the transaction.
 
 ```mermaid
 flowchart TD
-    A[Nhận request] --> B[Kiểm tra cấu trúc và khóa đăng ký]
-    B --> C{Chữ ký hợp lệ?}
-    C -->|Không| X[Từ chối, không tạo tác động]
-    C -->|Có| D{Timestamp trong cửa sổ?}
-    D -->|Không| X
-    D -->|Có| E{Có quyền hiện tại?}
-    E -->|Không| X
-    E -->|Có| F{Giành quyền xử lý nonce?}
-    F -->|Đã tồn tại| G[Trả trạng thái trùng theo hợp đồng]
-    F -->|Có| H[Kiểm tra invariant và điều kiện còn hiệu lực]
-    H --> I[Ghi tác động hoặc công việc bền vững]
-    I --> J[Lưu kết quả và phản hồi]
+    A[Receive request] --> B[Check structure and registered key]
+    B --> C{Signature valid?}
+    C -->|No| X[Reject, create no effect]
+    C -->|Yes| D{Timestamp in window?}
+    D -->|No| X
+    D -->|Yes| E{Current authorization?}
+    E -->|No| X
+    E -->|Yes| F{Claim nonce processing?}
+    F -->|Already exists| G[Return duplicate status per contract]
+    F -->|Yes| H[Check invariants and valid conditions]
+    H --> I[Record effect or durable job]
+    I --> J[Persist outcome and respond]
 ```
 
-Freshness được kiểm tra ở thời điểm nào cần được nói rõ. “Request fresh khi vào API” không đồng nghĩa “tác động luôn xảy ra trong 5 phút từ lúc ký”. Nếu request chờ lâu trước tác động không thể đảo ngược, phải có chính sách kiểm tra lại thời hạn nghiệp vụ hoặc deadline thực thi.
+Clarify at which moment freshness is checked. "Request fresh on API ingress" does not mean "effect always occurs within 5 minutes of signing". If a request queues long before an irreversible effect, there must be a policy to re-check business deadlines or execution limits.
 
-Không dùng thời điểm ký để quyết định thứ tự duy nhất của các lệnh. Hai request có thể cùng timestamp hoặc được giao sai thứ tự. Các quy tắc phê duyệt và state machine vẫn cần phiên bản, sequence hoặc chuyển trạng thái có điều kiện khi phù hợp.
+Do not use signing timestamps to establish a unique ordering of commands. Two requests can share the same timestamp or be delivered out of order. Approval rules and state machines still need versions, sequences, or conditional state transitions where appropriate.
 
-## 10. Retry, idempotency và hàng đợi
+## 10. Retries, idempotency, and queues
 
-### 10.1. Một lần gửi có thể hết freshness nhưng ý định vẫn cần tra cứu
+### 10.1. A delivery may lose freshness while the intent still needs lookup
 
-Giả sử thanh toán đã hoàn tất nhưng response bị mất. Sau khi cửa sổ freshness kết thúc, client gửi lại nguyên gói request cũ.
+Suppose payment succeeded but the response was lost. After the freshness window closes, the client resends the exact old request packet.
 
-Máy chủ có thể từ chối gói cũ vì timestamp hết hạn. Điều đó không chứng minh giao dịch ban đầu thất bại. Client phải tra cứu trạng thái hoặc tạo một lần giao mới được ký đúng theo giao thức.
+The server may reject the old packet because the timestamp expired. That does not prove the original transaction failed. The client must query status or create a new delivery signed per protocol.
 
-Trong thiết kế tách lớp:
+In a layered design:
 
 ```text
-Lần giao mới:
-    signed_at mới
-    delivery nonce mới
-    cùng business intent / idempotency key
-    cùng nội dung command
+New delivery:
+    new signed_at
+    new delivery nonce
+    same business intent / idempotency key
+    same command content
 ```
 
-Lớp replay protection nhận diện đây là một thông điệp truyền tải mới hợp lệ. Lớp idempotency nhận diện cùng ý định và trả kết quả đã chốt, sau khi kiểm tra quyền. Đổi timestamp không được biến cùng payment attempt thành lần capture thứ hai.
+The replay protection layer recognizes this as a valid new transport message. The idempotency layer recognizes the same intent and returns the finalized result after checking authorization. Changing the timestamp must not turn the same payment attempt into a second capture.
 
-Nếu cùng idempotency key nhưng command bị đổi, máy chủ phải báo xung đột theo hợp đồng thay vì cho phép payload mới chỉ vì lần ký mới hơn.
+If the command is altered with the same idempotency key, the server must report a conflict per contract instead of allowing the new payload simply because the signature is newer.
 
-### 10.2. Hàng đợi nội bộ có thể chậm hơn cửa sổ giao nhận
+### 10.2. Internal queues can lag behind the delivery window
 
-Một webhook được xác minh hợp lệ tại ingress rồi được đưa vào hàng đợi bền vững. Consumer xử lý sau mười phút, trong khi cửa sổ giao nhận chỉ là năm phút.
+A webhook is validly verified at ingress and placed into a durable queue. The consumer processes it ten minutes later, whereas the delivery window was only five minutes.
 
-Cần tách hai câu hỏi:
+Separate two questions:
 
-1. Thông điệp bên ngoài có hợp lệ khi được hệ thống chấp nhận không?
-2. Tác động nghiệp vụ còn được phép thực hiện tại thời điểm consumer xử lý không?
+1. Was the external message valid when accepted by the system?
+2. Is the business effect still permitted to run when the consumer processes it?
 
-Ingress có thể lưu bằng chứng xác minh, thời điểm nhận do server tạo và công việc trong inbox bền vững. Consumer dựa trên ranh giới tin cậy nội bộ đó, đồng thời kiểm tra deadline và invariant nghiệp vụ cần thiết.
+Ingress can store verification proof, a server-generated receipt time, and the job in a durable inbox. The consumer relies on that internal trust boundary while checking necessary business deadlines and invariants.
 
-Không nhận một header do caller tự gửi như `X-Already-Verified: true` rồi bỏ qua xác minh. Trạng thái xác minh phải do thành phần tin cậy tạo và được bảo vệ khi truyền nội bộ.
+Do not accept a caller-supplied header such as `X-Already-Verified: true` and skip verification. Verification status must be created by a trusted component and protected during internal transit.
 
-Nếu giao thức yêu cầu freshness ngay tại thời điểm thực thi, hệ thống phải kiểm tra lại hoặc từ chối công việc quá hạn theo thiết kế. Không âm thầm thay timestamp đã ký bằng giờ hiện tại trong consumer.
+If the protocol requires freshness at execution time as well, the system must re-check or reject expired work by design. Do not silently replace the signed timestamp with the current time in the consumer.
 
-### 10.3. Webhook giao lại và event ID
+### 10.3. Webhook redeliveries and event IDs
 
-Khi bên gửi hỗ trợ ký mới mỗi lần giao, timestamp dùng để đánh giá độ mới của lần giao. Event ID ổn định dùng để chống tác động trùng của cùng sự kiện qua nhiều lần giao có chữ ký mới.
+When the sender supports re-signing each delivery, timestamps evaluate delivery freshness. Stable event IDs prevent duplicate effects for the same event across multiple deliveries with fresh signatures.
 
-Do đó, retention chống trùng theo event ID có thể dài hơn nhiều so với cửa sổ freshness. Không xóa event ID sau năm phút chỉ vì chữ ký của một lần giao cũ đã hết hạn: bên gửi có thể giao lại cùng sự kiện bằng một chữ ký mới hợp lệ.
+Therefore, event-ID deduplication retention can be much longer than the freshness window. Do not delete event IDs after five minutes simply because an old delivery's signature expired: the sender may redeliver the same event with a valid new signature.
 
-## 11. Timestamp, thời điểm hết hạn và hiệu lực phê duyệt
+## 11. Timestamps, expiration times, and approval validity
 
-Một số thông điệp có cả thời điểm phát hành và thời điểm hết hạn:
+Some messages contain both an issuance time and an expiration time:
 
 ```text
-issued_at  = thời điểm được cấp
-expires_at = hạn chót được phép dùng
+issued_at  = issuance time
+expires_at = deadline allowed for use
 ```
 
-Nếu đây là các trường do bên có thẩm quyền cấp và được xác thực, bên nhận vẫn cần chính sách kiểm tra:
+Even when issued by an authoritative party and authenticated, the receiver still needs validation policies:
 
-- Quan hệ giữa `issued_at` và `expires_at` có hợp lệ không.
-- Thời gian sống được cấp có vượt giới hạn máy chủ cho phép không.
-- Thời điểm hiện tại có đáp ứng điều kiện hết hạn theo giao thức không.
-- Có cần thêm giới hạn tuổi tối đa và dung sai tương lai không.
+- Whether the relationship between `issued_at` and `expires_at` is valid.
+- Whether the granted lifetime exceeds server-permitted limits.
+- Whether the current time meets the expiration condition per protocol.
+- Whether additional maximum age and future tolerance bounds are needed.
 
-Không tin một request tự khai `expires_at` rất xa rồi coi đó là quyền dùng lâu dài. Giới hạn phải đến từ chính sách của bên nhận và thẩm quyền của bên cấp.
+Do not trust a request claiming a distant `expires_at` and treat it as long-lived authority. Limits must come from the receiver's policy and the issuer's authority.
 
-Với nghiệp vụ phê duyệt, một authorization artifact có thể cần ràng buộc thêm:
+For approval workflows, an authorization artifact may need to bind additionally:
 
 ```text
-người phê duyệt
-đối tượng và phiên bản đối tượng
-loại quyết định
-giá trị hoặc hạn mức được duyệt
-thời hạn thực thi
-định danh dùng một lần
+approver
+target object and object version
+decision type
+approved value or limit
+execution deadline
+single-use identifier
 ```
 
-Một request vừa ký không được dùng quyết định phê duyệt cho phiên bản cũ để thanh toán một số tiền mới. Freshness của lớp truyền tải, thời hạn của quyết định và tính toàn vẹn của đối tượng được duyệt là những điều kiện riêng.
+A freshly signed request must not use an approval decision for an old version to pay a new amount. Transport-layer freshness, decision deadline, and integrity of the approved object are separate conditions.
 
-Nếu token hoặc artifact dùng quy tắc hết hạn khác với cửa sổ minh họa của bài, cần theo đúng giao thức đó. Không sao chép tùy tiện điều kiện biên giữa các loại token và request.
+If a token or artifact uses expiration rules different from this lesson's illustrative window, follow that exact protocol. Do not arbitrarily copy boundary conditions across different token and request types.
 
-## 12. Những cách vượt kiểm tra freshness thường gặp
+## 12. Common ways freshness checks are bypassed
 
-### 12.1. Làm mới header timestamp nhưng giữ nguyên chữ ký
+### 12.1. Refreshing the timestamp header while keeping the signature
 
-Điều kiện khai thác là timestamp không được ký hoặc verifier đọc timestamp khác business layer. Cần ràng buộc đúng trường và từ chối các biểu diễn mâu thuẫn.
+The exploit condition is an unsigned timestamp or the verifier reading a different timestamp than the business layer. Bind the exact field and reject conflicting representations.
 
-### 12.2. Chọn timestamp rất xa trong tương lai
+### 12.2. Picking a timestamp far in the future
 
-Nếu chỉ kiểm tra “không quá cũ”, thông điệp tương lai có thể đi qua. Cần biên tương lai rõ ràng và kiểm soát định dạng, miền giá trị trước phép tính.
+If only "not too old" is checked, future-dated messages can pass. Enforce an explicit future bound and validate format and range before arithmetic.
 
-### 12.3. Replay nhiều lần trong cửa sổ
+### 12.3. Replaying multiple times inside the window
 
-Một request ký cách đây vài giây vẫn fresh dù đã được dùng mười lần. Nonce, inbox hoặc cơ chế chống trùng nguyên tử phải ngăn tác động lặp. Rate limit có thể giảm tốc độ lạm dụng nhưng không tạo bảo đảm chỉ dùng một lần.
+A request signed seconds ago is still fresh even after being used ten times. Nonces, an inbox, or atomic deduplication must prevent repeated effects. Rate limits can slow abuse but do not guarantee single use.
 
-### 12.4. Gửi cùng request đến nhiều node hoặc region
+### 12.4. Sending the same request to multiple nodes or regions
 
-Nếu freshness được kiểm tra ở mọi node nhưng dấu vết nonce chỉ nằm trong bộ nhớ cục bộ, cùng request có thể được chấp nhận ở nhiều nơi.
+If freshness is checked on every node while nonce traces live only in local memory, the same request can be accepted in multiple places.
 
-Cần định tuyến cùng phạm vi về nơi có thẩm quyền, dùng kho chống replay có bảo đảm phù hợp hoặc bảo vệ tác động ở tầng nghiệp vụ dùng chung. Đồng bộ bất đồng bộ sau khi tác động đã xảy ra không tự hoàn tác được giao dịch trùng.
+Route the same scope to an authoritative decision point, use an anti-replay store with appropriate guarantees, or protect effects in a shared business layer. Asynchronous syncing after effects have occurred cannot automatically undo duplicate transactions.
 
-### 12.5. Lợi dụng cache nonce hết hạn sớm
+### 12.5. Exploiting early-expiring nonce caches
 
-Request có timestamp hơi đi trước được chấp nhận sớm. Nếu nonce chỉ giữ `W` từ lần nhận đầu, có thể có một đoạn cuối mà request vẫn fresh nhưng dấu vết đã mất. Phải tính cả dung sai tương lai và chênh lệch đồng hồ được phép.
+A slightly future-dated request is accepted early. If the nonce is retained only for `W` from first receipt, there can be a trailing gap where the request is still fresh yet the trace is gone. Account for future tolerance and permitted clock skew.
 
-### 12.6. Mở rộng cửa sổ khi thấy nhiều lỗi
+### 12.6. Widening the window when seeing many errors
 
-Lỗi `TOO_OLD` tăng có thể đến từ sai đơn vị, signer chậm, queue sai vị trí hoặc đồng hồ lệch. Nâng cửa sổ từ vài phút lên nhiều giờ che mất nguyên nhân và tăng thời gian replay.
+Rising `TOO_OLD` errors may come from unit mismatches, slow signers, misplaced queues, or clock drift. Raising the window from minutes to hours masks the root cause and enlarges the replay window.
 
-Cần phân loại nguyên nhân, xác minh số liệu và thay đổi chính sách có chủ đích. Client không được hướng dẫn sửa timestamp của một thông điệp đã ký mà không ký lại đúng quy trình.
+Classify the cause, verify metrics, and change policy deliberately. Clients must never be instructed to edit the timestamp of an already-signed message without properly re-signing it.
 
-### 12.7. Dùng timestamp làm nonce
+### 12.7. Using a timestamp as a nonce
 
-Hai yêu cầu hợp lệ có thể có cùng timestamp độ phân giải giây. Một attacker có thể gửi cùng timestamp và nội dung nhiều lần. Timestamp không phải định danh duy nhất; cần nonce hoặc message ID riêng với phạm vi và quy tắc cấp phù hợp.
+Two legitimate requests can share the same second-resolution timestamp. An attacker can send the same timestamp and content repeatedly. A timestamp is not a unique identifier; a dedicated nonce or message ID with proper scope and issuance rules is required.
 
-## 13. Ma trận kiểm thử freshness và replay
+## 13. Freshness and replay test matrix
 
-Giả định `W=300 giây`, `F=30 giây`, hai biên được chấp nhận và timestamp nằm trong chữ ký.
+Assuming `W=300 seconds`, `F=30 seconds`, inclusive boundaries, and timestamp covered by the signature.
 
-| Ca kiểm thử | Kết quả cần quan sát |
+| Test case | Expected observation |
 | --- | --- |
-| `ts = now` và chữ ký đúng | Qua freshness, tiếp tục các bước bảo vệ khác |
-| `ts = now - 300s` | Qua tại biên dưới theo hợp đồng |
-| `ts = now - 300s - 1ns` trong kiểm thử policy bằng `Instant` | Bị coi là quá cũ |
-| `ts = now + 30s` | Qua tại biên trên |
-| `ts = now + 30s + 1ns` trong kiểm thử policy | Bị coi là quá xa trong tương lai |
-| Timestamp thiếu, lặp hoặc không parse được | Từ chối có kiểm soát, không ghi nonce hay tác động |
-| Client gửi mili giây trong trường quy định giây | Từ chối, không tự sửa đơn vị |
-| Timestamp cực lớn hoặc ngoài miền hỗ trợ | Từ chối trước phép tính có nguy cơ lỗi hoặc tràn |
-| Thay timestamp của request đã ký | Chữ ký không hợp lệ |
-| Thay body, method, đích nhận hoặc target đã được ký | Không qua xác minh |
-| Request fresh nhưng thiếu quyền trên đối tượng | Không tạo tác động |
-| Request fresh nhưng báo giá hoặc phê duyệt đã hết hạn | Bị chặn bởi quy tắc nghiệp vụ tương ứng |
-| Cùng request được gửi hai lần trong cửa sổ | Tối đa một tác động; phản hồi trùng theo hợp đồng |
-| Cùng request đồng thời qua nhiều instance | Giành quyền nonce nguyên tử, không tạo hai tác động |
-| Nonce giữ lâu `W` nhưng request được nhận sớm `F` | Test phải tái hiện khoảng trống nếu cấu hình TTL sai |
-| Đồng hồ các node lệch trong giới hạn thiết kế | Cửa sổ và TTL vẫn phối hợp đúng |
-| Đồng hồ một node lệch ngoài giới hạn thiết kế | Node xử lý theo chính sách mất tin cậy thời gian |
-| Đồng hồ nhảy lùi sau khi request đã xử lý | Không được dựa vào freshness đơn lẻ để cho phép tác động lặp |
-| Đổi múi giờ hệ điều hành nhưng giữ cùng instant | Quyết định không đổi khi dùng epoch/UTC đúng |
-| Ingress xác minh xong, consumer nhận sau cửa sổ | Xử lý theo hợp đồng ingress và deadline nghiệp vụ, không thay timestamp |
-| Ký mới cùng event ID hoặc business intent | Freshness có thể qua; chống trùng nghiệp vụ vẫn chặn tác động lặp |
-| Retry nguyên gói cũ sau cửa sổ khi lần đầu đã commit | Có thể bị từ chối về freshness; kết quả cũ vẫn phải tra cứu được theo hợp đồng |
-| Xoay credential nhưng cùng principal và ý định | Không vô tình tạo namespace chống trùng mới trái hợp đồng |
+| `ts = now` and valid signature | Passes freshness, proceeds to other protection steps |
+| `ts = now - 300s` | Passes at lower boundary per contract |
+| `ts = now - 300s - 1ns` in policy test using `Instant` | Considered too old |
+| `ts = now + 30s` | Passes at upper boundary |
+| `ts = now + 30s + 1ns` in policy test | Considered too far in the future |
+| Missing, repeated, or unparseable timestamp | Controlled rejection, writes no nonce or effect |
+| Client sends milliseconds in a field defined as seconds | Rejected, does not auto-fix unit |
+| Extremely large or out-of-range timestamp | Rejected before arithmetic risking errors or overflow |
+| Alter timestamp of signed request | Invalid signature |
+| Alter signed body, method, recipient, or target | Fails verification |
+| Fresh request but lacking object-level permission | Creates no effect |
+| Fresh request but quote or approval expired | Blocked by corresponding business rule |
+| Same request sent twice within window | At most one effect; duplicate response per contract |
+| Same request concurrently across multiple instances | Atomic nonce claim, does not create two effects |
+| Nonce kept for `W` while request accepted early by `F` | Test reproduces the gap if TTL config is wrong |
+| Node clocks drift within designed bounds | Window and TTL still coordinate properly |
+| One node clock drifts outside designed bounds | Node handles per loss-of-time-trust policy |
+| Clock jumps backward after request processed | Freshness alone cannot permit repeated effect |
+| Change OS timezone while keeping same instant | Decision unchanged when using epoch/UTC properly |
+| Ingress verifies, consumer receives after window | Handled per ingress contract and business deadline, without altering timestamp |
+| Re-sign same event ID or business intent | Freshness may pass; business deduplication still blocks duplicate effect |
+| Retry intact old packet after window when first committed | May be rejected for freshness; old result must still be queryable per contract |
+| Rotate credential while keeping same principal and intent | Does not accidentally create a new deduplication namespace violating contract |
 
-Với giao thức chỉ chấp nhận giây nguyên, kiểm thử parser và HTTP nên dùng các giá trị giây đúng đơn vị. Các ca `1ns` dành cho policy nội bộ dùng `Instant` để kiểm tra toán tử biên; không có nghĩa API phải nhận timestamp nanosecond.
+For protocols accepting only integer seconds, parser and HTTP tests should use properly unit-aligned integer second values. The `1ns` cases are for internal `Instant` policy tests to verify boundary operators; they do not mean the API must accept nanosecond timestamps.
 
-Ví dụ thời gian cố định để kiểm thử Java:
+Fixed-time Java testing example:
 
 ```java
 Instant now = Instant.parse("2026-11-22T03:00:00Z");
@@ -573,60 +573,60 @@ FreshnessPolicy.Result beforeLowerBoundary =
         policy.evaluate(now.minusSeconds(300).minusNanos(1));
 ```
 
-Không dùng `sleep` để đợi đến đúng ranh giới. Ngoài kiểm thử policy, cần kiểm thử có chữ ký, nonce đồng thời và tác động bền vững; chỉ kiểm tra một mã HTTP không chứng minh nghiệp vụ đã được bảo vệ.
+Do not use `sleep` to wait for boundaries. Beyond policy tests, test with signatures, concurrent nonces, and durable effects; checking a single HTTP status code does not prove business logic is protected.
 
-## 14. Quan sát vận hành và phản hồi lỗi
+## 14. Operational observability and error responses
 
-Những tín hiệu nên theo dõi gồm:
+Signals to monitor include:
 
-- Số request quá cũ, quá xa trong tương lai, lỗi định dạng và chữ ký sai.
-- Phân bố tuổi request đã được xác thực theo signer hoặc nhóm tích hợp có kiểm soát cardinality.
-- Sai lệch đồng hồ, tình trạng đồng bộ và các lần điều chỉnh bất thường trên node.
-- Số nonce trùng, xung đột khi giành quyền xử lý và độ trễ của kho chống replay.
-- Độ trễ từ ingress đến consumer, thời gian tới điểm tạo tác động và số công việc quá deadline.
-- Số trường hợp invariant chặn tác động dù request có freshness hợp lệ.
+- Counts of too-old requests, too-far-in-future requests, format errors, and invalid signatures.
+- Age distribution of authenticated requests by signer or integration group with controlled cardinality.
+- Clock skew, sync health, and unexpected clock adjustments on nodes.
+- Duplicate nonces, contention conflicts when claiming processing rights, and anti-replay store latency.
+- Latency from ingress to consumer, time to effect-creation point, and counts of jobs exceeding deadlines.
+- Cases where invariants blocked an effect despite valid request freshness.
 
-Số liệu tuổi request từ timestamp chưa xác thực chỉ nên được coi là dữ liệu không tin cậy. Không để attacker tự tạo phân bố “clock skew của đối tác” bằng các request chữ ký sai.
+Request-age metrics from unauthenticated timestamps should be treated as untrusted data. Do not let attackers fabricate a "partner clock skew" distribution using forged-signature requests.
 
-Thông báo cho client cần đủ để phân biệt lỗi cần đồng bộ đồng hồ, lỗi chữ ký và trạng thái cần tra cứu theo hợp đồng. Không trả secret, canonical string chứa dữ liệu nhạy cảm hoặc payload giao dịch trong lỗi.
+Client messages should give enough detail to distinguish clock-sync errors, signature errors, and states requiring lookup per contract. Do not return secrets, canonical strings containing sensitive data, or transaction payloads in errors.
 
-Nếu trả giờ máy chủ làm gợi ý chẩn đoán, client phải nhận nó qua kênh được xác thực phù hợp. Gợi ý đó không cho phép client bỏ xác minh server, tự tăng cửa sổ hoặc sửa một thông điệp đã ký mà không ký lại.
+If returning server time as a diagnostic hint, the client must receive it over an appropriately authenticated channel. That hint must not allow the client to skip server verification, raise the window itself, or edit a signed message without re-signing.
 
-Không ghi access token, khóa ký, toàn bộ signature request hoặc dữ liệu thanh toán vào log chỉ để điều tra freshness. Dùng request ID, record ID và thông tin thời gian tối thiểu cần thiết, với quyền truy cập và retention rõ ràng.
+Do not log access tokens, signing keys, full signed requests, or payment data just to investigate freshness. Use request IDs, record IDs, and minimal required timing info with clear access controls and retention.
 
-## 15. Mẫu chính sách áp dụng và các điểm cần nhớ
+## 15. Policy template and key takeaways
 
-Một hợp đồng minh họa cho API tạo tác động nhạy cảm:
+An illustrative contract for sensitive effect-creating APIs:
 
 ```text
-Định dạng:
-  signed_at là Unix seconds nguyên, theo miền giá trị đã công bố.
-  Header lặp hoặc biểu diễn sai bị từ chối.
+Format:
+  signed_at is integer Unix seconds within the published value range.
+  Duplicate headers or malformed representations are rejected.
 
-Xác thực:
-  Timestamp, nonce, recipient, operation và nội dung liên quan được ký.
-  Khóa ánh xạ đến principal được đăng ký và đang được phép sử dụng.
+Authentication:
+  Timestamp, nonce, recipient, operation, and related content are signed.
+  Key maps to a registered principal currently permitted to act.
 
 Freshness:
   now - W <= signed_at <= now + F.
-  W và F do server cấu hình, có giới hạn và theo dõi đồng hồ.
+  W and F are server-configured, bounded, and clock-monitored.
 
-Chống replay:
-  Nonce được ghi nhận nguyên tử trong scope đã công bố.
-  Retention bao phủ toàn bộ thời gian request còn được chấp nhận,
-  kể cả dung sai tương lai, sai lệch đồng hồ và chính sách biên.
+Replay protection:
+  Nonce is recorded atomically within the published scope.
+  Retention covers the full period a request can still be accepted,
+  including future tolerance, clock skew, and boundary policy.
 
-Nghiệp vụ:
-  Kiểm tra quyền hiện tại, state machine và invariant ở nơi tạo tác động.
-  Một lần giao mới không tạo ý định mới nếu business intent không đổi.
+Business logic:
+  Check current authorization, state machine, and invariants where effects are created.
+  A new delivery does not create a new intent if business intent has not changed.
 
-Phục hồi:
-  Có đường tra cứu kết quả sau timeout hoặc hết freshness.
-  Công việc chưa xác định kết quả được đối soát, không thực thi lại mù.
+Recovery:
+  Provide a result-lookup path after timeouts or expired freshness.
+  Jobs with unknown outcomes are reconciled, not blindly re-executed.
 
-Vận hành:
-  Phát hiện clock skew ngoài giới hạn và xử lý node không đáng tin.
-  Không bỏ kiểm tra freshness hoặc nới cửa sổ vô hạn khi có lỗi.
+Operations:
+  Detect out-of-bounds clock skew and handle untrusted nodes.
+  Do not disable freshness checks or widen windows indefinitely on errors.
 ```
 
-Timestamp freshness trả lời câu hỏi **“thông điệp được xác thực có còn đủ mới để được tiếp nhận không?”**. Nonce trả lời việc thông điệp đã được dùng chưa; idempotency và invariant quyết định một ý định có được tạo thêm tác động hay không. Kết hợp đúng các lớp này mới bảo vệ được quy tắc nghiệp vụ khi request bị lưu lại, gửi chậm hoặc phát lại có chủ đích.
+Timestamp freshness answers **"is the authenticated message still fresh enough to be accepted?"**. Nonces answer whether the message has been used; idempotency and invariants decide whether an intent may create an additional effect. Only by combining these layers properly can business rules be protected when requests are captured, delayed, or intentionally replayed.

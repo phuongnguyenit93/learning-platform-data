@@ -1,181 +1,181 @@
-# Cây B+-tree dưới góc nhìn chỉ mục lưu trên thiết bị
+# B+-Trees from the Perspective of a Device-Stored Index
 
-Trong module **COMPUTER_SCIENCE_DATA_STRUCTURES**, ta lựa chọn cấu trúc dữ liệu dựa trên bất biến, thao tác cần hỗ trợ và chi phí thời gian, bộ nhớ. Ở chương **Dữ liệu ngoài bộ nhớ**, cây B+-tree là cấu trúc quan trọng để xây dựng chỉ mục cho tập dữ liệu lớn hơn RAM. Điểm mấu chốt khi nhìn B+-tree như một chỉ mục trên thiết bị lưu trữ là: ta tổ chức cây theo **trang (page)**, sao cho mỗi lần đọc một nút có thể lấy được nhiều khóa và con trỏ trong cùng một lần truyền dữ liệu.
+In the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, we select data structures based on invariants, required operations, and time and space costs. In the **External-Memory Data** chapter, the B+-tree is a key structure for building indexes on datasets larger than RAM. The central idea when viewing a B+-tree as a storage-device index is organizing the tree by **pages** so that each node read fetches many keys and pointers in a single data transfer.
 
-B+-tree thường xuất hiện trong hệ quản trị cơ sở dữ liệu, hệ thống lưu trữ khóa–giá trị và một số hệ thống tệp. Nó hỗ trợ tìm kiếm theo khóa, tìm khoảng giá trị và duyệt dữ liệu có thứ tự với số lần truy cập thiết bị thấp.
+B+-trees commonly appear in database management systems, key-value stores, and some filesystems. They support key lookups, range searches, and ordered data traversal with low device-access counts.
 
-## 1. Vì sao cần cấu trúc dữ liệu ngoài bộ nhớ?
+## 1. Why Are External-Memory Data Structures Needed?
 
-Khi dữ liệu nằm hoàn toàn trong RAM, chi phí thường được mô tả bằng số phép so sánh, phép gán hoặc bước xử lý. Với dữ liệu nằm trên SSD hoặc ổ đĩa, một thao tác có thể phải chờ đọc hoặc ghi cả một trang dữ liệu. Thời gian truyền trang thường lớn hơn nhiều so với thời gian so sánh vài khóa đã nằm trong RAM.
+When data fits completely in RAM, cost is usually described in comparisons, assignments, or processing steps. With data on SSDs or hard disks, an operation may have to wait to read or write an entire data page. Page transfer time is typically much larger than the time to compare a few keys already in RAM.
 
-Vì vậy, ta cần phân biệt hai loại chi phí:
+Therefore, we must distinguish two types of cost:
 
-- **Chi phí CPU:** so sánh khóa, tìm vị trí trong một nút, tính toán chỉ số và cập nhật con trỏ.
-- **Chi phí I/O:** số trang phải đọc từ thiết bị vào RAM hoặc ghi từ RAM trở lại thiết bị.
+- **CPU cost:** comparing keys, finding positions within a node, computing indices, and updating pointers.
+- **I/O cost:** the number of pages that must be read from the device into RAM or written from RAM back to the device.
 
-Mô hình I/O ngoài bộ nhớ thường dùng hai tham số:
+The external-memory I/O model typically uses two parameters:
 
-- M: dung lượng bộ nhớ trong (RAM) có thể dùng cho thuật toán.
-- P: kích thước một trang hoặc khối truyền dữ liệu giữa thiết bị và RAM, tính bằng byte.
+- M: internal memory (RAM) capacity available to the algorithm.
+- P: size of a page or data transfer block between device and RAM, in bytes.
 
-Một lần đọc một trang được tính là một I/O, bất kể trang chứa bao nhiêu khóa. Mục tiêu của thiết kế chỉ mục là giảm số trang cần truy cập, đồng thời tận dụng mỗi trang để chứa nhiều thông tin liên quan.
+One page read counts as one I/O, regardless of how many keys the page holds. The goal of index design is to reduce the number of pages accessed while using each page to hold many related items.
 
-Ví dụ, nếu một nút cây chỉ chứa một khóa và một con trỏ, tìm kiếm hàng triệu bản ghi có thể phải đi qua nhiều tầng. Nếu mỗi trang chứa hàng trăm khóa và con trỏ, một lần đọc trang giúp loại bỏ nhiều nhánh tìm kiếm cùng lúc. Đây là lý do cây tìm kiếm ngoài bộ nhớ thường có độ rộng lớn và chiều cao nhỏ.
+For example, if a tree node holds only one key and one pointer, searching millions of records may have to traverse many levels. If each page holds hundreds of keys and pointers, one page read eliminates many search branches at once. This is why external-memory search trees are typically wide and shallow.
 
-## 2. Cấu trúc của B+-tree
+## 2. Structure of a B+-Tree
 
-B+-tree là cây tìm kiếm cân bằng có thứ tự, gồm hai loại nút:
+A B+-tree is an ordered, balanced search tree consisting of two kinds of nodes:
 
-- **Nút trong (internal node):** chứa các khóa phân cách và con trỏ đến các nút con. Nó hướng tìm kiếm đến đúng nhánh.
-- **Nút lá (leaf node):** chứa các mục dữ liệu được sắp theo khóa. Các lá thường được liên kết với nhau theo thứ tự tăng dần để hỗ trợ quét khoảng.
+- **Internal node:** holds separator keys and pointers to child nodes. It guides searches to the correct branch.
+- **Leaf node:** holds data entries sorted by key. Leaves are usually linked in ascending order to support range scans.
 
-Một số bất biến cốt lõi:
+Several core invariants:
 
-1. Tất cả các nút lá nằm ở cùng một độ sâu. Đường đi từ gốc đến bất kỳ lá nào có cùng số tầng.
-2. Các khóa trong mỗi nút được sắp xếp tăng dần.
-3. Các khóa phân cách trong nút trong chia miền khóa thành các khoảng không giao nhau, tương ứng với các cây con.
-4. Mọi mục dữ liệu của chỉ mục nằm ở tầng lá. Nút trong chỉ giữ thông tin điều hướng.
-5. Các nút không phải gốc thường phải duy trì mức sử dụng tối thiểu, thường xấp xỉ một nửa sức chứa theo quy ước của biến thể B+-tree.
+1. All leaf nodes are at the same depth. Paths from the root to any leaf have the same number of levels.
+2. Keys within each node are sorted in ascending order.
+3. Separator keys in internal nodes partition the key domain into disjoint intervals corresponding to subtrees.
+4. All index data entries reside at the leaf level. Internal nodes only store routing information.
+5. Non-root nodes usually must maintain a minimum utilization, typically around half of capacity depending on the B+-tree variant's convention.
 
-Hình dạng khái quát:
+High-level shape:
 
 ~~~text
-                       [ 40 | 70 ]             trang gốc
+                       [ 40 | 70 ]             root page
                       /     |     \
                      /      |      \
           [10,20,30] -> [40,50,60] -> [70,80,90]
-              lá 1          lá 2          lá 3
-                 liên kết lá theo thứ tự khóa
+             leaf 1       leaf 2        leaf 3
+                 leaves linked in key order
 ~~~
 
-Trong ví dụ, các khóa phân cách là 40 và 70. Ta dùng quy ước mỗi khóa phân cách là **khóa nhỏ nhất của cây con bên phải**. Vì vậy:
+In the example, the separator keys are 40 and 70. We use the convention that each separator key is the **smallest key of the right subtree**. Thus:
 
-- Con trỏ thứ nhất dẫn đến các khóa nhỏ hơn 40.
-- Con trỏ thứ hai dẫn đến các khóa từ 40 đến nhỏ hơn 70.
-- Con trỏ thứ ba dẫn đến các khóa từ 70 trở lên.
+- The first pointer leads to keys smaller than 40.
+- The second pointer leads to keys from 40 up to strictly less than 70.
+- The third pointer leads to keys 70 and above.
 
-Quy ước phân cách có thể khác giữa các cách cài đặt, nhưng điều quan trọng là phép tìm kiếm và thao tác tách/gộp phải nhất quán với quy ước đã chọn.
+Separator conventions can differ across implementations, yet what matters is that searches and split/merge operations remain consistent with the chosen convention.
 
-### B+-tree khác B-tree ở điểm nào?
+### How Does a B+-Tree Differ from a B-Tree?
 
-Trong B-tree, khóa và bản ghi có thể xuất hiện ở cả nút trong lẫn nút lá. Trong B+-tree, tầng lá giữ toàn bộ mục dữ liệu; nút trong chỉ lưu khóa phân cách và con trỏ. Vì nút trong không phải dành chỗ cho payload của bản ghi, nó thường chứa được nhiều nhánh hơn. Các lá liên kết với nhau cũng làm cho việc quét một khoảng khóa trở nên tự nhiên.
+In a B-tree, keys and records can appear in both internal nodes and leaf nodes. In a B+-tree, the leaf level holds all data entries; internal nodes store only separator keys and pointers. Because internal nodes do not have to reserve room for record payloads, they can generally hold more branches. Linked leaves also make scanning a key range natural.
 
-Với chỉ mục cơ sở dữ liệu, một mục ở lá có thể là cặp `(khóa, vị_trí_bản_ghi)`, hoặc có thể chứa bản ghi nếu đây là chỉ mục phân cụm. Do đó, “dữ liệu chỉ nằm ở lá” nói về các mục dữ liệu của chỉ mục; bản ghi đầy đủ có thể được lưu trực tiếp tại lá hoặc ở trang dữ liệu khác tùy kiểu chỉ mục.
+For a database index, a leaf entry may be a `(key, record_location)` pair, or it may hold the full record if it is a clustered index. Hence, "data resides only at the leaves" refers to index data entries; full records may be stored directly in the leaves or on separate data pages depending on index type.
 
-## 3. Một trang B+-tree được bố trí như thế nào?
+## 3. How Is a B+-Tree Page Laid Out?
 
-Thiết bị thường truyền dữ liệu theo trang. Vì vậy, một nút B+-tree thường được thiết kế để vừa một trang hoặc một số ít trang có kích thước cố định. Kích thước trang thực tế tùy hệ thống; 4 KiB hoặc 8 KiB là các ví dụ thường gặp, không phải quy tắc bắt buộc.
+Devices typically transfer data in pages. Thus, a B+-tree node is usually designed to fit one fixed-size page or a small number of pages. Actual page size depends on the system; 4 KiB or 8 KiB are common examples, not mandatory rules.
 
-Một trang nút trong có thể chứa:
+An internal node page may contain:
 
 ~~~text
 +------------------------------------------------------+
-| Header | số khóa | K1 | K2 | ... | Kt                |
+| Header | key count | K1 | K2 | ... | Kt              |
 +------------------------------------------------------+
 | Child0 | Child1 | Child2 | ... | Childt              |
 +------------------------------------------------------+
 ~~~
 
-Nếu có t khóa phân cách, nút trong có t + 1 con trỏ con. Các con trỏ dẫn đến trang con, thường được nhận diện bằng page ID hoặc địa chỉ logic do bộ quản lý trang cấp.
+If there are t separator keys, the internal node has t + 1 child pointers. Pointers refer to child pages, usually identified by a page ID or logical address assigned by the page manager.
 
-Một trang lá có thể chứa:
+A leaf page may contain:
 
 ~~~text
 +------------------------------------------------------+
-| Header | số mục | mục1 | mục2 | ... | mụcq           |
+| Header | entry count | entry1 | entry2 | ... | entryq|
 +------------------------------------------------------+
-| previous leaf page ID | next leaf page ID             |
+| previous leaf page ID | next leaf page ID            |
 +------------------------------------------------------+
 ~~~
 
-Mỗi mục lá thường gồm khóa và thông tin tham chiếu đến bản ghi. Trong một chỉ mục phụ (secondary index), tham chiếu có thể là RID (record identifier) hoặc khóa chính của bản ghi. Trong chỉ mục phân cụm (clustered index), dữ liệu hàng có thể được tổ chức trực tiếp theo thứ tự khóa ở tầng lá.
+Each leaf entry typically consists of a key and reference information to the record. In a secondary index, the reference may be an RID (record identifier) or the record's primary key. In a clustered index, row data may be organized directly in key order at the leaf level.
 
-Header có thể chứa loại nút, số khóa hiện tại, mức của nút, page ID, thông tin phiên bản hoặc dữ liệu phục vụ quản lý trang. Chi tiết cụ thể tùy hệ thống. Một số cài đặt dùng mảng slot để hỗ trợ mục có độ dài thay đổi; vì vậy, sức chứa thực tế phụ thuộc cả số byte và cấu trúc quản lý bên trong trang.
+The header may hold node type, current key count, node level, page ID, version information, or page management metadata. Specific details vary by system. Some implementations use a slot array to support variable-length entries; thus, actual capacity depends on both byte count and internal page management structures.
 
-### Sức chứa và hệ số phân nhánh
+### Capacity and Branching Factor
 
-Gọi:
+Let:
 
-- P là số byte trong một trang.
-- Hᵢ là số byte header của nút trong.
-- k là số byte trung bình của một khóa phân cách.
-- p là số byte của một con trỏ trang.
+- P be the number of bytes in a page.
+- Hᵢ be the header bytes of an internal node.
+- k be the average bytes of a separator key.
+- p be the bytes of a page pointer.
 
-Nếu một nút trong có tối đa F con trỏ và F - 1 khóa, giới hạn dung lượng gần đúng là:
+If an internal node has at most F pointers and F - 1 keys, the approximate capacity bound is:
 
 \[
 H_i + Fp + (F-1)k \le P
 \]
 
-Suy ra hệ số phân nhánh tối đa:
+Which gives the maximum branching factor:
 
 \[
 F \le \left\lfloor \frac{P-H_i+k}{p+k} \right\rfloor
 \]
 
-Với trang lá, nếu mỗi mục gồm khóa, tham chiếu bản ghi và chi phí slot trung bình s, sức chứa tối đa L thỏa:
+For a leaf page, if each entry consists of a key, record reference, and average slot overhead s, the maximum capacity L satisfies:
 
 \[
 H_l + L(k+r+s) \le P
 \]
 
-Trong đó Hₗ là header trang lá và r là kích thước tham chiếu bản ghi. Công thức là mô hình đơn giản; khóa có độ dài thay đổi, nén tiền tố, slot directory và metadata khác sẽ làm sức chứa thực tế thay đổi.
+where Hₗ is the leaf page header and r is the size of the record reference. This formula is a simplified model; variable-length keys, prefix compression, slot directories, and other metadata change actual capacity.
 
-Ta thấy F và L tăng khi trang lớn hơn, khóa ngắn hơn hoặc tham chiếu nhỏ hơn. Khóa càng dài thì mỗi trang chứa được ít mục hơn, fanout giảm và cây có thể cao hơn. Đây là lý do kích thước khóa là quyết định quan trọng khi thiết kế chỉ mục.
+We see that F and L increase when pages are larger, keys are shorter, or references are smaller. Longer keys mean fewer entries per page, lower fanout, and potentially taller trees. This is why key size is an important decision when designing indexes.
 
-## 4. Vì sao cây có chiều cao nhỏ?
+## 4. Why Is Tree Height Small?
 
-Giả sử mỗi nút trong có trung bình F con và mỗi lá chứa trung bình L mục. Nếu cây có N mục dữ liệu, số trang lá xấp xỉ N/L. Mỗi tầng phía trên giảm số trang cần quản lý đi khoảng F lần.
+Suppose each internal node has on average F children and each leaf holds on average L entries. If the tree has N data entries, the number of leaf pages is roughly N/L. Each level above reduces the number of pages to manage by roughly a factor of F.
 
-Nếu cây có H tầng trang từ gốc đến lá, ta có quan hệ gần đúng:
+If the tree has H page levels from root to leaf, we have the approximate relation:
 
 \[
 N \approx L \cdot F^{H-1}
 \]
 
-Do đó:
+Therefore:
 
 \[
 H \approx 1 + \log_F(N/L)
 \]
 
-Đây là ước lượng khi các nút có mức lấp đầy trung bình như giả định. Khi phân tích cận xấu nhất, cần dùng sức chứa tối thiểu được bảo đảm cho các nút không phải gốc.
+This is an estimate when nodes have the assumed average fill level. When analyzing worst-case bounds, one must use the minimum guaranteed capacity for non-root nodes.
 
-Ví dụ minh họa với trang 4 KiB:
+Illustrative example with a 4 KiB page:
 
-- Header nút trong: 64 byte.
-- Khóa phân cách trung bình: 16 byte.
-- Con trỏ trang: 8 byte.
+- Internal node header: 64 bytes.
+- Average separator key: 16 bytes.
+- Page pointer: 8 bytes.
 
-Khi đó, số con trỏ tối đa gần đúng là:
+Then the approximate maximum pointer count is:
 
 \[
 F = \left\lfloor \frac{4096-64+16}{16+8} \right\rfloor = 168
 \]
 
-Giả sử mỗi mục lá gồm khóa 16 byte, RID 8 byte và slot 4 byte; header lá cũng là 64 byte:
+Suppose each leaf entry has a 16-byte key, 8-byte RID, and 4-byte slot; leaf header is also 64 bytes:
 
 \[
 L = \left\lfloor \frac{4096-64}{16+8+4} \right\rfloor = 144
 \]
 
-Với một triệu mục dữ liệu, số trang lá ở mức đầy tối đa vào khoảng 6.945. Nếu các nút trong có thể quản lý khoảng 168 trang con, một tầng nút trong có khoảng 42 trang đã đủ trỏ đến toàn bộ lá; một trang gốc có thể trỏ đến các trang trong đó. Cây minh họa có khoảng ba tầng trang: gốc, tầng trong và lá.
+With one million data entries, the number of leaf pages at maximum fullness is roughly 6,945. If internal nodes can manage about 168 child pages, one internal level of roughly 42 pages suffices to point to all leaves; one root page can point to those internal pages. The illustrative tree has roughly three page levels: root, internal level, and leaves.
 
-Con số thực tế thường lớn hơn vì trang không phải lúc nào cũng đầy, khóa có thể dài hơn giả định và hệ thống cần chừa chỗ cho cập nhật. Tuy nhiên, ví dụ cho thấy fanout lớn giúp chỉ mục chứa rất nhiều bản ghi với ít lần đọc trang.
+Actual numbers are usually higher because pages are not always full, keys may be longer than assumed, and systems leave space for updates. Nonetheless, the example shows that large fanout allows an index to hold very many records with few page reads.
 
-## 5. Tìm kiếm một khóa: mỗi tầng là một lần định tuyến trang
+## 5. Searching a Key: Each Level Is One Page Routing Step
 
-Để tìm khóa x, bắt đầu từ trang gốc:
+To find key x, start from the root page:
 
-1. Đọc trang gốc nếu trang chưa có trong bộ nhớ đệm.
-2. Tìm vị trí của x trong dãy khóa phân cách đã sắp xếp.
-3. Chọn con trỏ tương ứng với khoảng chứa x.
-4. Đọc trang con và lặp lại cho đến khi đến lá.
-5. Tìm x trong các mục của lá. Nếu lá chứa RID, dùng RID để đọc bản ghi tương ứng khi cần.
+1. Read the root page if it is not already in cache/buffer.
+2. Find the position of x in the sorted sequence of separator keys.
+3. Select the pointer corresponding to the interval containing x.
+4. Read the child page and repeat until reaching a leaf.
+5. Search for x among the leaf entries. If the leaf holds an RID, use the RID to read the corresponding record when needed.
 
-Với quy ước khóa phân cách là khóa nhỏ nhất ở cây con bên phải, ta chọn con trỏ bằng vị trí đầu tiên của khóa phân cách lớn hơn x, hay tương đương dùng `upper_bound` trên dãy khóa phân cách. Nếu x bằng một khóa phân cách, ta đi sang cây con bên phải.
+With the convention that a separator key is the smallest key in the right subtree, we pick the pointer via the first position of a separator key strictly greater than x, equivalently using `upper_bound` on the separator key array. If x equals a separator key, we go to the right subtree.
 
-Nếu nhiều bản ghi có cùng giá trị khóa, chỉ mục cần quy ước cách sắp xếp và định vị chúng. Một cách phổ biến là dùng khóa ghép như `(giá_trị_khóa, RID)`, trong đó RID phân biệt các bản ghi có cùng giá trị. Nhờ vậy, thứ tự trong lá là xác định và phép tìm kiếm có thể định tuyến đến đúng mục. Nếu chỉ mục lưu khóa không duy nhất mà không có thành phần phân biệt, thao tác tìm tất cả bản ghi trùng khóa phải xử lý cả trường hợp các mục cùng giá trị nằm trên nhiều trang lá.
+If multiple records share the same key value, the index must define how to order and locate them. A common approach is using a composite key like `(key_value, RID)`, where the RID distinguishes records with equal key values. As a result, leaf order is deterministic and search can route to the exact entry. If an index stores non-unique keys without a tie-breaker component, finding all matching records must also handle duplicate values spanning multiple leaf pages.
 
 Pseudocode:
 
@@ -199,25 +199,25 @@ find_record(root_page, x):
     return NOT_FOUND
 ~~~
 
-Trong một nút, tìm vị trí khóa có thể dùng tìm kiếm nhị phân, tốn O(log F) phép so sánh. Nhưng khi dữ liệu ở thiết bị, số lần đọc trang thường là yếu tố chi phối. Nếu cây có H tầng, một lần tìm kiếm cần tối đa khoảng H lần đọc trang khi không có trang nào được cache. Trang gốc và các trang tầng trên thường được giữ trong buffer pool hoặc page cache, nên truy vấn thực tế có thể chỉ phải đọc trang lá từ thiết bị.
+Within a single node, locating the key position can use binary search, taking O(log F) comparisons. Yet when data is on a device, page reads are usually the dominant factor. If the tree has H levels, one search needs at most about H page reads when no pages are cached. The root page and upper-level pages are usually kept in the buffer pool or page cache, so an actual query may only have to read the leaf page from the device.
 
-Độ phức tạp I/O cho tìm kiếm khóa là:
+The I/O complexity for a key search is:
 
 \[
 O(\log_F N)
 \]
 
-Với F lớn, số tầng tăng rất chậm theo N. Nếu chỉ mục phụ dẫn đến RID, việc đọc bản ghi gốc có thể phát sinh thêm một I/O hoặc nhiều I/O ngẫu nhiên. Nếu truy vấn chỉ cần các cột đã có trong chỉ mục (covering index), hệ thống có thể trả kết quả ngay từ lá và tránh đọc trang dữ liệu gốc.
+With large F, the number of levels grows very slowly with N. If a secondary index yields an RID, reading the base record may incur one extra I/O or many random I/Os. If the query only needs columns already in the index (a covering index), the system can return results straight from the leaf and avoid reading base data pages.
 
-## 6. Truy vấn khoảng tận dụng liên kết giữa các lá
+## 6. Range Queries Exploit Links Between Leaves
 
-Một ưu điểm lớn của B+-tree là các lá được nối theo thứ tự khóa. Để lấy các khóa trong khoảng [a, b]:
+A major advantage of B+-trees is that leaves are linked in key order. To retrieve keys in the interval [a, b]:
 
-1. Dùng tìm kiếm thông thường để đến lá đầu tiên có thể chứa a.
-2. Tìm vị trí đầu tiên có khóa không nhỏ hơn a.
-3. Đọc các mục theo thứ tự trong lá.
-4. Khi hết lá, đi theo con trỏ `next` sang lá kế tiếp.
-5. Dừng khi gặp khóa lớn hơn b hoặc hết chuỗi lá.
+1. Use standard search to reach the first leaf that could contain a.
+2. Find the first position with key not less than a.
+3. Read entries in order within the leaf.
+4. At the end of the leaf, follow the `next` pointer to the next leaf.
+5. Stop upon hitting a key greater than b or reaching the end of the leaf chain.
 
 Pseudocode:
 
@@ -245,142 +245,142 @@ range_scan(root_page, a, b):
         i = 0
 ~~~
 
-Nếu kết quả gồm K mục và mỗi trang lá chứa khoảng L mục, số trang cần đọc xấp xỉ:
+If the result has K entries and each leaf page holds about L entries, the number of pages to read is roughly:
 
 \[
 O(\log_F N + K/L)
 \]
 
-Phần đầu là chi phí tìm lá bắt đầu; phần sau là số trang lá cần quét để lấy kết quả. Đây là ưu thế của B+-tree so với cấu trúc chỉ tối ưu cho phép kiểm tra bằng nhau.
+The first part is the cost of finding the starting leaf; the second part is the number of leaf pages scanned to fetch results. This is a strength of B+-trees compared to structures optimized only for equality checks.
 
-Liên kết lá là liên kết logic theo thứ tự khóa. Hai trang kế tiếp về mặt logic không nhất thiết nằm cạnh nhau trên thiết bị. Nếu các trang được bố trí gần nhau, việc đọc tuần tự có thể hiệu quả hơn; nếu chúng phân tán, hệ thống vẫn phải đọc từng trang nhưng chi phí truy cập vật lý có thể khác nhau.
+Leaf links are logical links in key order. Two logically consecutive pages do not necessarily sit adjacent on the storage device. If pages are placed nearby, sequential reading can be more efficient; if they are scattered, the system still reads one page at a time, though physical access costs may differ.
 
-Với chỉ mục phân cụm, các bản ghi có thứ tự vật lý gần với thứ tự khóa nên truy vấn khoảng thường đọc dữ liệu hiệu quả. Với chỉ mục phụ không phân cụm, các RID trả về có thể trỏ đến nhiều trang dữ liệu rời rạc; chi phí lấy bản ghi có thể lớn hơn đáng kể chi phí quét chính chỉ mục. Bộ thực thi truy vấn đôi khi sắp xếp hoặc gom nhóm RID để giảm số lần đọc ngẫu nhiên.
+With a clustered index, records are physically ordered close to key order, so range queries generally read data efficiently. With a non-clustered secondary index, returned RIDs can point to many scattered data pages; the cost of fetching records can be substantially larger than scanning the index itself. Query executors sometimes sort or batch RIDs to reduce random reads.
 
-## 7. Chèn và tách trang
+## 7. Insertion and Page Splitting
 
-Khi chèn khóa mới, ta tìm lá thích hợp rồi chèn mục vào đúng vị trí để giữ thứ tự.
+When inserting a new key, we locate the appropriate leaf and insert the entry at the right position to preserve order.
 
-Nếu trang lá còn chỗ, thao tác có thể hoàn tất bằng cách cập nhật trang. Nếu trang đã đầy, ta phải tách:
+If the leaf page has space, the operation can complete by updating the page. If the page is full, we must split:
 
-1. Chèn mục mới vào dãy có thứ tự tạm thời.
-2. Chia các mục thành hai trang lá theo chính sách phân chia.
-3. Cập nhật liên kết `next` và `previous` của các lá liên quan.
-4. Đưa khóa nhỏ nhất của lá bên phải lên nút cha làm khóa phân cách.
-5. Nếu nút cha đầy, tiếp tục tách nút trong và truyền khóa phân cách lên tầng trên.
-6. Nếu gốc bị tràn, tạo một gốc mới có hai con trỏ đến hai phần cây vừa tách.
+1. Insert the new entry into a temporary ordered sequence.
+2. Divide the entries into two leaf pages according to the split policy.
+3. Update `next` and `previous` links of the affected leaves.
+4. Copy the smallest key of the right leaf up to the parent node as a separator key.
+5. If the parent node is full, continue splitting internal nodes and pushing separator keys upward.
+6. If the root overflows, create a new root with two pointers to the two split halves of the tree.
 
-Ví dụ, lá có sức chứa ba mục:
+For example, a leaf with capacity of three entries:
 
 ~~~text
-Trước khi chèn:
+Before insertion:
 [10, 20, 30]
 
-Chèn 25, trang tạm thời:
+Insert 25, temporary page:
 [10, 20, 25, 30]
 
-Sau khi tách:
+After split:
 [10, 20]  ->  [25, 30]
 
-Khóa phân cách 25 được thêm vào nút cha.
+Separator key 25 is added to the parent node.
 ~~~
 
-Với lá, khóa phân cách được sao chép lên cha và vẫn còn trong lá bên phải vì đó là khóa dữ liệu thực. Khi tách nút trong, một khóa phân cách được đẩy lên cha theo quy tắc phân chia của B+-tree; các con trỏ được chia thành hai nhóm để mỗi nút mới quản lý đúng miền khóa của mình.
+For leaves, the separator key is copied up to the parent and remains in the right leaf because it is an actual data key. When splitting an internal node, a separator key is pushed up to the parent according to B+-tree split rules; pointers are divided into two groups so each new node governs its exact key range.
 
-Tách trang có thể làm tăng số lần ghi: trang cũ được cập nhật, trang mới được ghi và nút cha cũng phải thay đổi. Nếu tách lan đến gốc, chiều cao cây tăng thêm một tầng. Tuy vậy, nhờ giới hạn sức chứa và cơ chế cân bằng, chiều cao vẫn tăng chậm theo số mục.
+Page splits can increase write counts: the old page is updated, a new page is written, and the parent node must also change. If splitting propagates to the root, tree height grows by one level. Still, thanks to capacity bounds and balancing, height grows slowly with entry count.
 
-## 8. Xóa, mượn mục và gộp trang
+## 8. Deletion, Borrowing, and Merging Pages
 
-Khi xóa một khóa, ta tìm lá chứa khóa đó rồi loại bỏ mục. Nếu trang vẫn có đủ mục theo ngưỡng tối thiểu, chỉ cần ghi lại trang và có thể cập nhật một khóa phân cách nếu giá trị nhỏ nhất của cây con thay đổi.
+When deleting a key, we find the leaf containing it and remove the entry. If the page still has enough entries to meet the minimum threshold, we simply write back the page and possibly update a separator key if the smallest value in a subtree changed.
 
-Nếu trang bị thiếu mục (*underflow*), cây có thể khôi phục bất biến theo hai cách:
+If a page falls below the minimum (*underflow*), the tree can restore invariants in two ways:
 
-- **Mượn hoặc phân phối lại (redistribution):** lấy một hay nhiều mục từ trang anh em cùng cha. Sau đó cập nhật khóa phân cách ở cha.
-- **Gộp (merge):** nếu không thể mượn mà vẫn thỏa giới hạn, gộp hai trang kề nhau thành một, cập nhật liên kết lá nếu đó là lá và xóa khóa phân cách cùng con trỏ thừa khỏi cha.
+- **Borrowing or redistribution:** take one or more entries from a sibling page with the same parent. Then update the separator key in the parent.
+- **Merging:** if borrowing cannot satisfy the minimum bound, merge two adjacent pages into one, update leaf links if they are leaves, and remove the separator key and redundant pointer from the parent.
 
-Nếu nút cha cũng thiếu mục sau khi xóa khóa phân cách, việc cân bằng có thể tiếp tục lan lên trên. Nếu gốc chỉ còn một con, có thể bỏ gốc cũ và dùng nút con làm gốc mới, làm chiều cao giảm một tầng.
+If the parent node also underflows after removing the separator key, rebalancing can propagate upward. If the root ends up with only one child, the old root can be discarded and the child becomes the new root, reducing tree height by one level.
 
-Ngưỡng tối thiểu thường được đặt xấp xỉ một nửa sức chứa đối với nút không phải gốc. Gốc có quy tắc riêng: nó có thể có ít con hơn ngưỡng của nút trong thông thường, và trong trường hợp cây chỉ còn một lá, chính lá đó là gốc.
+The minimum threshold is usually set near half capacity for non-root nodes. The root has its own rule: it can have fewer children than normal internal nodes, and when the tree has only a single leaf, that leaf itself is the root.
 
-Trong một số hệ thống, xóa có thể được thực hiện bằng tombstone hoặc đánh dấu mục không còn hiệu lực rồi dọn dẹp sau. Cách này giảm công việc cập nhật ngay lập tức nhưng làm tăng nhu cầu tái tổ chức và có thể khiến trang chứa nhiều khoảng trống.
+In some systems, deletions may be performed using tombstones or marking entries invalid to clean up later. This reduces immediate update work, yet increases the need for reorganization and can leave pages with wasted space.
 
-## 9. Duy trì chỉ mục bền vững trên thiết bị
+## 9. Maintaining a Durable Index on a Device
 
-Một B+-tree lưu trên thiết bị phải đảm bảo rằng các trang vẫn tạo thành một cây hợp lệ sau khi tiến trình bị dừng hoặc mất điện. Một thao tác tách trang thường liên quan nhiều lần ghi: trang mới, trang cũ, nút cha và có thể cả gốc. Nếu chỉ ghi một phần rồi dừng, cây có thể bị mất liên kết hoặc trỏ đến trang chưa hoàn chỉnh.
+A B+-tree stored on a device must guarantee that its pages still form a valid tree after a process crash or power loss. A page split typically involves multiple writes: new page, old page, parent node, and possibly the root. If only part is written before stopping, the tree can lose links or point to incomplete pages.
 
-Hệ thống lưu trữ thường dùng một cơ chế đảm bảo độ bền như write-ahead logging (WAL), shadow paging hoặc copy-on-write. Ý tưởng chung là ghi đủ thông tin phục hồi trước khi công bố thay đổi cấu trúc, hoặc tạo phiên bản mới rồi chuyển tham chiếu gốc một cách an toàn. Cách cụ thể tùy hệ quản trị dữ liệu.
+Storage systems usually employ a durability mechanism such as write-ahead logging (WAL), shadow paging, or copy-on-write. The general idea is to write sufficient recovery information before publishing structural changes, or create a new version and atomically switch the root reference safely. Specific mechanisms depend on the database system.
 
-Ngoài ra, bộ quản lý trang cần quan tâm đến:
+Additionally, the page manager must address:
 
-- **Buffer pool/page cache:** giữ các trang thường dùng trong RAM, đặc biệt là gốc và tầng trên.
-- **Page ID và quản lý trang trống:** định danh trang ổn định, cấp phát trang mới và tái sử dụng trang đã giải phóng.
-- **Latch và khóa đồng thời:** bảo vệ trang khi nhiều luồng cùng tìm kiếm hoặc cập nhật; thao tác cập nhật có thể cần khóa ở nhiều tầng.
-- **Checksum và kiểm tra trang:** phát hiện trang hỏng hoặc dữ liệu đọc không hợp lệ.
-- **Tách/gộp đồng thời:** đảm bảo luồng tìm kiếm vẫn định tuyến đúng khi cấu trúc trang đang thay đổi.
+- **Buffer pool/page cache:** keep frequently used pages in RAM, especially the root and upper levels.
+- **Page ID and free-space management:** stable page identifiers, allocating new pages, and reusing freed pages.
+- **Latches and concurrency locks:** protect pages when multiple threads search or update concurrently; updates may require locks across multiple levels.
+- **Checksums and page verification:** detect corrupted pages or invalid reads.
+- **Concurrent splits/merges:** ensure search threads still route accurately while page structure is changing.
 
-Những cơ chế này không thay đổi bất biến logic của B+-tree, nhưng quyết định liệu chỉ mục có thể được sử dụng an toàn trong một hệ thống lưu trữ thực tế hay không.
+These mechanisms do not alter the logical invariants of a B+-tree, yet determine whether the index can be used safely in a real storage system.
 
-## 10. Chọn B+-tree cho loại truy vấn nào?
+## 10. Which Queries Suit a B+-Tree?
 
-B+-tree phù hợp khi ứng dụng cần một hoặc nhiều thao tác sau:
+A B+-tree is suitable when an application needs one or more of the following operations:
 
-- Tìm bản ghi theo khóa bằng phép bằng.
-- Tìm tất cả khóa trong một khoảng, chẳng hạn thời gian từ đầu ngày đến cuối ngày.
-- Lấy bản ghi theo thứ tự tăng/giảm và hỗ trợ phân trang theo khóa.
-- Duy trì một chỉ mục có thể cập nhật khi dữ liệu được chèn hoặc xóa.
-- Tìm theo tiền tố của một chỉ mục nhiều cột nếu thứ tự cột và điều kiện truy vấn phù hợp.
+- Finding records by key using equality.
+- Finding all keys within a range, such as timestamps from start of day to end of day.
+- Retrieving records in ascending/descending order and supporting key-based pagination.
+- Maintaining an updatable index as data is inserted or deleted.
+- Searching by a prefix of a multi-column index when column order and query predicates match.
 
-B+-tree không phải lựa chọn tối ưu cho mọi loại truy vấn. Nếu chỉ cần kiểm tra bằng nhau và không cần thứ tự, bảng băm có thể phù hợp hơn. Nếu dữ liệu nhỏ và nằm trọn trong RAM, một cấu trúc tìm kiếm trong bộ nhớ có thể đơn giản hơn. Nếu truy vấn tìm kiếm theo nội dung văn bản, tìm kiếm gần đúng hoặc vector, có thể cần cấu trúc chỉ mục chuyên biệt.
+A B+-tree is not the optimal choice for every query type. If only equality checks are needed and ordering is unnecessary, a hash table may be more suitable. If data is small and fits entirely in RAM, an in-memory search structure can be simpler. If queries involve full-text search, approximate search, or vector search, specialized index structures may be needed.
 
-Với chỉ mục nhiều cột, thứ tự khóa có ý nghĩa. Ví dụ chỉ mục `(customer_id, created_at)` hỗ trợ tốt việc lọc theo `customer_id`, rồi theo khoảng `created_at` trong từng khách hàng. Một truy vấn chỉ lọc `created_at` mà không ràng buộc `customer_id` có thể không tận dụng được toàn bộ lợi ích của thứ tự khóa đó.
+With multi-column indexes, key order matters. For example, an index on `(customer_id, created_at)` supports filtering by `customer_id`, followed by a `created_at` range within each customer. A query filtering only `created_at` without constraining `customer_id` may not gain the full benefit of that key ordering.
 
-## 11. Các yếu tố ảnh hưởng hiệu năng
+## 11. Factors Affecting Performance
 
-**Kích thước trang.** Trang lớn thường tăng fanout và giảm chiều cao, nhưng có thể đọc nhiều byte hơn cho truy vấn chỉ cần một mục nhỏ. Trang quá lớn cũng làm tăng chi phí ghi khi cập nhật một mục.
+**Page size.** Larger pages typically increase fanout and reduce height, yet may read more bytes for queries needing only a small entry. Overly large pages also raise write cost when updating a single entry.
 
-**Độ dài khóa.** Khóa dài làm giảm số khóa phân cách trong nút trong và số mục trong lá. Có thể cân nhắc khóa thay thế ngắn hoặc nén tiền tố nếu bảo toàn thứ tự so sánh.
+**Key length.** Long keys reduce the number of separator keys in internal nodes and entries in leaves. Short surrogate keys or order-preserving prefix compression can be considered.
 
-**Mức lấp đầy (fill factor).** Trang gần đầy tiết kiệm không gian khi dữ liệu ít thay đổi, nhưng dễ tách khi có chèn mới. Chừa khoảng trống giúp giảm tần suất split trong workload ghi nhiều.
+**Fill factor.** Nearly full pages save space when data rarely changes, yet split easily under new insertions. Leaving free space reduces split frequency in write-heavy workloads.
 
-**Phân cụm dữ liệu.** Với chỉ mục phân cụm, quét khoảng có thể đọc các trang bản ghi theo thứ tự gần nhau. Với chỉ mục phụ, việc theo RID đến bản ghi có thể tạo nhiều lần đọc ngẫu nhiên.
+**Data clustering.** With a clustered index, range scans can read record pages in roughly nearby order. With a secondary index, following RIDs to base records can generate many random reads.
 
-**Bộ nhớ đệm.** Nếu gốc và các tầng trên thường nằm trong RAM, chi phí I/O của một lần tìm kiếm chủ yếu là đọc trang lá. Vì vậy, đo riêng số tầng logic chưa đủ; cần đo cache hit, số lần đọc trang và số lần ghi trang.
+**Caching.** If the root and upper levels usually reside in RAM, the I/O cost of a search is primarily reading the leaf page. Thus, counting logical levels alone is not enough; measure cache hits, page reads, and page writes.
 
-**Phân bố khóa.** Chèn tuần tự tăng dần thường tập trung vào một phía của cây. Một số hệ thống có chiến lược split và fill factor phù hợp để tránh lãng phí trang hoặc tạo vùng nóng ở phía phải.
+**Key distribution.** Monotonically increasing sequential insertions often concentrate on one side of the tree. Some systems adapt split and fill-factor strategies to avoid wasting pages or creating a hotspot on the rightmost edge.
 
-## 12. So sánh với các cấu trúc chỉ mục khác
+## 12. Comparison with Other Index Structures
 
-| Tiêu chí | B+-tree | Bảng băm | Mảng đã sắp xếp |
+| Criterion | B+-tree | Hash table | Sorted array |
 |---|---|---|---|
-| Tìm bằng khóa | Tốt, theo số tầng cây | Tốt trung bình cho phép bằng | Tìm nhị phân tốt |
-| Truy vấn khoảng | Tốt nhờ thứ tự và liên kết lá | Không phù hợp trực tiếp | Tốt khi quét liên tiếp |
-| Duyệt theo thứ tự | Tự nhiên | Không có thứ tự khóa | Tự nhiên |
-| Chèn/xóa | Có split, merge hoặc redistribution | Có xử lý va chạm và mở rộng bảng | Có thể phải dịch chuyển nhiều mục |
-| Phù hợp với dữ liệu lớn trên thiết bị | Rất phù hợp | Tùy biến thể, khó cho truy vấn khoảng | Tốn chi phí cập nhật và tổ chức |
+| Key lookup | Good, proportional to tree levels | Good on average for equality | Good with binary search |
+| Range query | Good thanks to ordering and leaf links | Not directly suitable | Good with contiguous scan |
+| Ordered traversal | Natural | No key ordering | Natural |
+| Insert / delete | Involves split, merge, or redistribution | Involves collision handling and resizing | May require shifting many entries |
+| Suitability for large on-disk data | Very suitable | Depends on variant; hard for range queries | High update and maintenance cost |
 
-B+-tree cân bằng giữa tìm kiếm, truy vấn khoảng và cập nhật. Bảng băm có thể giảm chi phí tìm bằng khóa nhưng không cung cấp thứ tự khóa. Mảng đã sắp xếp hỗ trợ tìm kiếm và quét tốt, nhưng chèn/xóa thường tốn kém khi dữ liệu lớn và được lưu thành các trang.
+B+-trees balance lookups, range queries, and updates. Hash tables can lower key-lookup cost yet do not provide key ordering. Sorted arrays support search and scanning well, but inserts/deletes are typically expensive when data is large and stored across pages.
 
-## 13. Nạp dữ liệu ban đầu và kiểm tra chỉ mục
+## 13. Initial Bulk Loading and Index Verification
 
-Nếu cần xây dựng chỉ mục từ một tập dữ liệu lớn đã có, việc chèn từng khóa một có thể gây nhiều lần đọc, ghi và tách trang. **Bulk loading** thường hiệu quả hơn:
+If an index must be built from a large existing dataset, inserting keys one by one can cause many reads, writes, and page splits. **Bulk loading** is usually more efficient:
 
-1. Sắp xếp các mục theo khóa.
-2. Gom các mục thành các trang lá theo thứ tự, giữ mức lấp đầy mục tiêu.
-3. Nối các trang lá theo thứ tự khóa.
-4. Tạo các tầng nút trong từ khóa phân cách và con trỏ đến tầng dưới.
-5. Lặp lại cho đến khi còn một trang gốc.
+1. Sort entries by key.
+2. Pack entries into leaf pages in order, maintaining a target fill factor.
+3. Link leaf pages in key order.
+4. Build internal node levels from separator keys and pointers to the level below.
+5. Repeat until a single root page remains.
 
-Cách xây dựng từ dưới lên tận dụng thứ tự đã sắp xếp và giảm số lần cập nhật cây trung gian. Sau khi tạo xong, hệ thống cần xác minh các bất biến:
+Building bottom-up exploits sorted order and reduces intermediate tree updates. After creation, the system should verify invariants:
 
-- Khóa trong mỗi trang được sắp đúng thứ tự.
-- Các khoảng khóa của những cây con không chồng lấn và đúng với khóa phân cách.
-- Mọi đường đi từ gốc đến lá có cùng độ sâu.
-- Các trang lá liên kết đúng thứ tự và không bỏ sót trang.
-- Mỗi page ID được tham chiếu hợp lệ và không có liên kết đến trang đã giải phóng.
-- Số mục và giới hạn sức chứa của từng trang tuân theo quy ước của cài đặt.
+- Keys on each page are properly sorted.
+- Key ranges of subtrees do not overlap and match separator keys.
+- All paths from root to leaf have the same depth.
+- Leaf pages are linked in proper order with no skipped pages.
+- Every referenced page ID is valid and no links point to freed pages.
+- Entry counts and capacity bounds on each page follow implementation rules.
 
-Có thể kiểm tra thêm bằng cách quét toàn bộ lá để xác nhận thứ tự toàn cục, rồi so sánh kết quả với truy vấn tìm kiếm trên một tập khóa mẫu.
+One can also verify by scanning all leaves to confirm global order, then comparing results against search queries on a sample set of keys.
 
-## Kết luận
+## Conclusion
 
-Khi được lưu trên thiết bị, B+-tree là một chỉ mục gồm các trang có fanout lớn. Nút trong chứa khóa phân cách và con trỏ trang; nút lá chứa các mục dữ liệu được sắp theo khóa và thường liên kết với nhau. Nhờ cây cân bằng và nhiều nhánh trên mỗi trang, tìm kiếm cần số lần đọc trang theo logarit của số mục; truy vấn khoảng bắt đầu bằng một lần tìm lá rồi quét các lá kế tiếp. Chèn và xóa duy trì cấu trúc bằng tách, mượn, gộp và cập nhật khóa phân cách. Hiệu năng cuối cùng còn phụ thuộc kích thước trang, độ dài khóa, mức lấp đầy, cách bố trí bản ghi, bộ nhớ đệm và cơ chế đảm bảo ghi bền vững.
+When stored on a device, a B+-tree is a page-oriented index with high fanout. Internal nodes hold separator keys and page pointers; leaf nodes hold data entries sorted by key and are usually linked together. Because the tree stays balanced with many branches per page, searches require page reads logarithmic in entry count; range queries begin with a single leaf lookup and scan consecutive leaves. Insertions and deletions maintain structure through splitting, borrowing, merging, and updating separator keys. Final performance also depends on page size, key length, fill factor, record placement, caching, and durability mechanisms.

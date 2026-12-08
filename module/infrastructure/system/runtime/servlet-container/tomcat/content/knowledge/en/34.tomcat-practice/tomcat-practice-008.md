@@ -1,98 +1,98 @@
-# Đặt reverse proxy và kiểm chứng scheme, địa chỉ IP, redirect
+# Placing a Reverse Proxy and Verifying Scheme, Client IP, and Redirects
 
-Khi đặt Apache Tomcat phía sau reverse proxy, ứng dụng thường nhận kết nối từ địa chỉ IP của proxy và thấy giao thức nội bộ là HTTP, dù người dùng truy cập bằng HTTPS. Nếu proxy không truyền đúng thông tin của request gốc, Tomcat và framework có thể tạo URL sai, redirect về HTTP, đặt cookie thiếu thuộc tính Secure hoặc ghi nhận địa chỉ client là IP của proxy.
+When Apache Tomcat sits behind a reverse proxy, the application normally receives connections from the proxy's IP address and sees HTTP internally even when end users connect over HTTPS. If the proxy does not forward original request metadata properly, Tomcat and frameworks can generate wrong URLs, redirect back to HTTP, drop the `Secure` attribute on cookies, or log the proxy's IP as the client address.
 
-Bài thực hành này dựng Nginx làm reverse proxy trước Tomcat, cấu hình các forwarded header theo ranh giới tin cậy, bật xử lý header ở Tomcat hoặc Spring Boot, rồi kiểm chứng scheme, địa chỉ IP, host, port và redirect. Bài cũng hướng dẫn kiểm tra header giả mạo, redirect loop, cookie và các tình huống nhiều tầng proxy.
+This lab sets up Nginx as a reverse proxy in front of Tomcat, configures forwarded headers along explicit trust boundaries, enables header handling in Tomcat or Spring Boot, and verifies scheme, client IP, host, port, and redirects. It also demonstrates testing for spoofed headers, redirect loops, cookie attributes, and multi-hop proxy chains.
 
-## 1. Mục tiêu thực hành
+## 1. Lab Objectives
 
-Sau khi hoàn thành, người học có thể:
+Upon completion, you will be able to:
 
-- Giải thích vì sao Tomcat nhìn thấy HTTP và IP của proxy trong mô hình TLS termination.
-- Cấu hình reverse proxy chuyển tiếp request tới Tomcat.
-- Truyền X-Forwarded-For, X-Forwarded-Proto, X-Forwarded-Host và X-Forwarded-Port đúng cách.
-- Cấu hình RemoteIpValve hoặc cơ chế forwarded-header của Spring Boot.
-- Chỉ định chính xác proxy nào được tin cậy.
-- Kiểm tra request.getScheme(), isSecure(), getServerName(), getServerPort() và getRemoteAddr().
-- Xác minh header Location, redirect HTTP sang HTTPS và cookie bảo mật.
-- Phát hiện lỗi giả mạo forwarded header, redirect loop, sai host và sai địa chỉ IP.
-- Thu thập bằng chứng từ curl, access log và log ứng dụng.
+- Explain why Tomcat sees HTTP and the proxy's IP in a TLS-termination architecture.
+- Configure a reverse proxy to forward requests to Tomcat.
+- Pass `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`, and `X-Forwarded-Port` correctly.
+- Configure `RemoteIpValve` or Spring Boot's forwarded-header handling.
+- Specify accurately which proxies are trusted.
+- Inspect `request.getScheme()`, `isSecure()`, `getServerName()`, `getServerPort()`, and `getRemoteAddr()`.
+- Verify `Location` headers, HTTP-to-HTTPS redirects, and secure cookies.
+- Detect spoofed forwarded headers, redirect loops, wrong hostnames, and wrong client IPs.
+- Collect diagnostic evidence from `curl`, access logs, and application logs.
 
-Mô hình chính trong bài là Nginx kết thúc TLS ở cổng 443 rồi chuyển HTTP nội bộ tới Tomcat ở cổng 8080. Nếu hệ thống có CDN, load balancer hoặc ingress phía trước Nginx, cần điều chỉnh chuỗi tin cậy theo đúng kiến trúc thực tế.
+The primary topology here has Nginx terminating TLS on port 443 and forwarding internal HTTP to Tomcat on port 8080. If a CDN, load balancer, or ingress sits in front of Nginx, adjust the trust chain to match your actual topology.
 
-## 2. Hiểu đúng đường đi của request
+## 2. Understanding the Exact Request Path
 
-Trong triển khai reverse proxy, một request có thể đi qua các bước:
+In a reverse-proxy deployment, a request flows through these hops:
 
-~~~~mermaid
+~~~mermaid
 flowchart LR
-    C[Trình duyệt / Client] -->|HTTPS :443| N[Nginx reverse proxy]
-    N -->|HTTP nội bộ :8080| T[Tomcat Connector]
+    C[Browser / Client] -->|HTTPS :443| N[Nginx reverse proxy]
+    N -->|Internal HTTP :8080| T[Tomcat Connector]
     T --> F[Filter / Servlet]
-    F --> A[Ứng dụng Java]
+    F --> A[Java Application]
     A -->|Response| T
     T --> N
     N -->|HTTPS| C
-~~~~
+~~~
 
-Client tạo kết nối TLS tới Nginx. Nginx giải mã TLS, sau đó mở kết nối HTTP riêng tới Tomcat. Vì vậy, nếu không có xử lý forwarded header:
+The client establishes a TLS connection to Nginx. Nginx decrypts TLS and opens a separate HTTP connection to Tomcat. Consequently, without forwarded-header handling:
 
-- Tomcat thấy request.getScheme() là http.
-- request.isSecure() trả về false.
-- request.getServerPort() có thể trả về 8080.
-- request.getRemoteAddr() thường là IP của Nginx.
-- URL tuyệt đối được ứng dụng tạo ra có thể chứa http:// hoặc port nội bộ.
-- Redirect và cookie có thể không phản ánh giao thức public.
+- Tomcat sees `request.getScheme()` as `http`.
+- `request.isSecure()` returns `false`.
+- `request.getServerPort()` may return `8080`.
+- `request.getRemoteAddr()` is typically Nginx's IP.
+- Absolute URLs generated by the app may contain `http://` or the internal port.
+- Redirects and cookies may fail to reflect the public protocol.
 
-Điều này không có nghĩa cấu hình TLS public bị hỏng. Nó cho thấy Tomcat chỉ biết thông tin của hop kết nối trực tiếp. Reverse proxy cần truyền thông tin request gốc và Tomcat cần được cấu hình để chỉ tin các header đó khi request đến từ proxy hợp lệ.
+This does not mean public TLS is broken. It simply reflects that Tomcat only knows about its direct socket peer. The reverse proxy must convey original request details, and Tomcat must be configured to trust those headers only when requests arrive from legitimate proxies.
 
-## 3. Phân biệt các địa chỉ và giao thức
+## 3. Distinguishing Addresses and Protocols
 
-| Giá trị | Ý nghĩa | Ví dụ trong bài |
+| Value | Meaning | Example in This Lab |
 |---|---|---|
-| Client IP | Địa chỉ client được xác định ở ranh giới proxy tin cậy | 203.0.113.25 |
-| Proxy IP | Địa chỉ Nginx mà Tomcat kết nối trực tiếp | 10.20.0.10 |
-| Public scheme | Giao thức client dùng để truy cập | https |
-| Upstream scheme | Giao thức Nginx dùng tới Tomcat | http |
-| Public host | Host mà người dùng truy cập | app.example.com |
-| Upstream port | Cổng Tomcat nội bộ | 8080 |
-| Public port | Cổng người dùng truy cập | 443 |
+| Client IP | Client address identified at the trusted proxy boundary | 203.0.113.25 |
+| Proxy IP | Nginx IP from which Tomcat accepts the direct connection | 10.20.0.10 |
+| Public scheme | Protocol the client uses | https |
+| Upstream scheme | Protocol Nginx uses toward Tomcat | http |
+| Public host | Hostname accessed by end users | app.example.com |
+| Upstream port | Internal Tomcat port | 8080 |
+| Public port | Port accessed by end users | 443 |
 
-Không được nhầm địa chỉ peer trực tiếp với client IP. Nếu Tomcat nhận request từ Nginx, socket peer là Nginx. RemoteIpValve có thể thay đổi remote address mà Servlet API nhìn thấy sau khi xác thực chuỗi proxy.
+Never confuse the direct peer address with the client IP. When Tomcat receives requests from Nginx, the socket peer is Nginx. `RemoteIpValve` adjusts the remote address visible to the Servlet API after validating the proxy chain.
 
-Các forwarded header là metadata do proxy truyền. Chúng không tự được xác thực bằng mật mã. Nếu client có thể gọi trực tiếp Tomcat hoặc tự gửi header giả mạo tới một proxy không làm sạch header, ứng dụng có thể tin sai scheme, host hoặc IP.
+Forwarded headers are metadata sent by proxies; they are not cryptographically authenticated by themselves. If clients can reach Tomcat directly or send forged headers through a proxy that fails to strip/overwrite them, the application can be tricked about scheme, host, or client IP.
 
-## 4. Chuẩn bị môi trường lab
+## 4. Preparing the Lab Environment
 
-Ví dụ giả định:
+Assumed example values:
 
-| Thành phần | Giá trị |
+| Component | Value |
 |---|---|
-| Host public | app.example.com |
+| Public host | app.example.com |
 | Nginx | 10.20.0.10 |
 | Tomcat | 10.20.0.20:8080 |
-| Connector Tomcat | HTTP, chỉ truy cập từ mạng nội bộ |
-| Nginx public | HTTPS cổng 443, HTTP cổng 80 |
+| Tomcat Connector | HTTP, reachable only from internal network |
+| Public Nginx | HTTPS port 443, HTTP port 80 |
 | Context path | /demo |
 
-Điều chỉnh hostname, IP, cổng, đường dẫn chứng chỉ và tên service theo môi trường của bạn.
+Adjust hostnames, IPs, ports, certificate paths, and service names to match your environment.
 
-Yêu cầu:
+Prerequisites:
 
-- Có một ứng dụng Java đã deploy vào Tomcat.
-- Có quyền cấu hình Nginx.
-- Có quyền cấu hình Tomcat hoặc Spring Boot.
-- Có DNS hoặc file hosts trỏ app.example.com tới địa chỉ Nginx.
-- Có chứng chỉ TLS hợp lệ cho hostname public.
-- Tomcat không bị mở trực tiếp ra Internet.
+- A Java application deployed on Tomcat.
+- Access to configure Nginx.
+- Access to configure Tomcat or Spring Boot.
+- DNS or hosts file mapping `app.example.com` to Nginx.
+- A valid TLS certificate for the public hostname.
+- Tomcat not exposed directly to the public Internet.
 
-Đối với lab local, có thể dùng hostname trong file hosts và chứng chỉ của CA phát triển. Khi kiểm tra bằng curl, ưu tiên cấu hình CA tin cậy; chỉ dùng chế độ bỏ xác minh chứng chỉ trong một phép thử có chủ đích để chẩn đoán TLS, không dùng nó làm cấu hình vận hành.
+For local labs, you can use a hostname in `/etc/hosts` and a development CA certificate. When testing with `curl`, prefer configuring a trusted CA; use certificate-skip flags only for isolated TLS debugging, never as a normal check or operational setup.
 
-## 5. Cấu hình Nginx làm reverse proxy
+## 5. Configuring Nginx as a Reverse Proxy
 
-### 5.1. Khai báo upstream và HTTP redirect
+### 5.1. Defining Upstream and HTTP Redirect
 
-Ví dụ cấu hình Nginx:
+Example Nginx configuration:
 
 ~~~~nginx
 upstream tomcat_backend {
@@ -108,11 +108,11 @@ server {
 }
 ~~~~
 
-Nginx chuyển request HTTP sang HTTPS bằng mã 308. Mã này giữ nguyên method và body khi client tuân thủ semantics của redirect 308. Với các ứng dụng có POST hoặc upload, hãy kiểm tra client có xử lý redirect đúng hay không.
+Nginx redirects HTTP to HTTPS with status 308, preserving request method and body for compliant clients. For apps handling POSTs or uploads, verify that clients handle 308 redirects cleanly.
 
-Sử dụng hostname cố định trong return giúp tránh đưa một Host header tùy ý do client gửi vào địa chỉ redirect. Nếu phục vụ nhiều hostname, định nghĩa từng server_name và chính sách redirect tương ứng; không phản chiếu host chưa được xác thực.
+Using a fixed hostname in `return` avoids echoing an arbitrary client-supplied `Host` header into redirect locations. If serving multiple hostnames, define explicit `server_name` blocks and redirect policies rather than reflecting unvalidated hosts.
 
-### 5.2. Cấu hình virtual host HTTPS
+### 5.2. Configuring the HTTPS Virtual Host
 
 ~~~~nginx
 server {
@@ -134,8 +134,8 @@ server {
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
 
-        # Nginx là proxy đầu tiên tiếp xúc trực tiếp với client.
-        # Ghi đè X-Forwarded-For bằng peer IP đã quan sát tại Nginx.
+        # Nginx is the first edge proxy facing the client directly.
+        # Overwrite X-Forwarded-For with the peer IP observed at Nginx.
         proxy_set_header X-Forwarded-For $remote_addr;
 
         proxy_set_header X-Forwarded-Proto $scheme;
@@ -149,41 +149,41 @@ server {
 }
 ~~~~
 
-Các chỉ thị quan trọng:
+Key directives:
 
-- proxy_pass: chuyển request tới Tomcat.
-- Host: giữ hostname public mà ứng dụng cần dùng.
-- X-Real-IP: chuyển IP client mà Nginx nhìn thấy.
-- X-Forwarded-For: chuyển địa chỉ client để Tomcat xử lý.
-- X-Forwarded-Proto: cho biết client dùng HTTP hay HTTPS.
-- X-Forwarded-Host: cho biết host public.
-- X-Forwarded-Port: cho biết cổng public.
-- proxy_http_version và Connection: cấu hình kết nối upstream có thể tái sử dụng.
+- `proxy_pass`: forwards requests to Tomcat.
+- `Host`: preserves the public hostname expected by the application.
+- `X-Real-IP`: passes the client IP seen by Nginx.
+- `X-Forwarded-For`: forwards client address information to Tomcat.
+- `X-Forwarded-Proto`: informs Tomcat whether the client used HTTP or HTTPS.
+- `X-Forwarded-Host`: conveys the public host.
+- `X-Forwarded-Port`: conveys the public port.
+- `proxy_http_version` and `Connection`: enable reusable HTTP/1.1 upstream keep-alive connections.
 
-Trong ví dụ này Nginx đứng ở edge và nhận kết nối trực tiếp từ client, do đó dùng $remote_addr để ghi đè X-Forwarded-For. Không dùng $proxy_add_x_forwarded_for ở edge nếu chưa xác thực header X-Forwarded-For do client gửi; biến này nối giá trị header đầu vào với địa chỉ peer, nên có thể giữ lại một phần chuỗi giả mạo.
+Because Nginx sits at the edge facing the client directly in this example, it overwrites `X-Forwarded-For` with `$remote_addr`. Do not use `$proxy_add_x_forwarded_for` at the public edge without stripping untrusted client values; it appends the peer IP to whatever `X-Forwarded-For` header the client sent, preserving spoofed entries.
 
-Nếu Nginx nằm sau một load balancer tin cậy, cách lấy client IP sẽ khác. Chỉ khai báo các địa chỉ hoặc CIDR của load balancer bằng set_real_ip_from, chọn đúng real_ip_header và cân nhắc real_ip_recursive. Sau khi Nginx đã xác thực và chuẩn hóa địa chỉ client, mới quyết định cách chuyển chuỗi X-Forwarded-For tới Tomcat. Không tin mọi hop trong header chỉ vì request đến từ một địa chỉ nội bộ.
+If Nginx sits behind an upstream trusted load balancer, client IP handling changes. Declare only the load balancer's IPs or CIDRs with `set_real_ip_from`, select the appropriate `real_ip_header`, and evaluate `real_ip_recursive`. Once Nginx validates and normalizes the client IP, configure how `X-Forwarded-For` passes to Tomcat. Never trust every hop in a header merely because the connection arrived from a private IP.
 
-### 5.3. Kiểm tra và nạp cấu hình Nginx
+### 5.3. Validating and Reloading Nginx
 
-Trên Linux:
+On Linux:
 
 ~~~~bash
 sudo nginx -t
 sudo systemctl reload nginx
 ~~~~
 
-Chỉ reload khi cấu hình hợp lệ. Sau đó kiểm tra access log và error log. Nếu Nginx chạy trong container, dùng cơ chế kiểm tra và reload phù hợp với image/service đang triển khai.
+Reload only after syntax validation passes. Afterward inspect access and error logs. If running Nginx in a container, use your container platform's validation and reload mechanism.
 
-Nếu Nginx có nhiều virtual host, kiểm tra server_name, default server và TLS certificate. Một request tới hostname khác có thể rơi vào virtual host mặc định và tạo redirect hoặc response không mong muốn.
+If Nginx serves multiple virtual hosts, verify `server_name`, default server blocks, and TLS certificates. A request for another hostname can hit the default server block and produce unexpected redirects or responses.
 
-## 6. Cấu hình Tomcat RemoteIpValve
+## 6. Configuring Tomcat RemoteIpValve
 
-RemoteIpValve là cơ chế của Tomcat để xử lý thông tin địa chỉ client, scheme và port từ reverse proxy. Valve phải biết proxy nào được tin cậy. Khi request tới từ một proxy thuộc dải tin cậy, Valve mới dùng forwarded header để điều chỉnh thông tin mà ứng dụng Servlet nhìn thấy.
+`RemoteIpValve` is Tomcat's mechanism for interpreting client address, scheme, and port headers from reverse proxies. The Valve must know which proxies are trusted. Only when a request arrives from a trusted proxy does the Valve apply forwarded headers to what Servlets observe.
 
-### 6.1. Cấu hình cho Tomcat độc lập
+### 6.1. Standalone Tomcat Configuration
 
-Ví dụ đặt Valve trong Host hoặc Engine phù hợp ở conf/server.xml:
+Example placing the Valve inside the appropriate `Host` or `Engine` in `conf/server.xml`:
 
 ~~~~xml
 <Valve className="org.apache.catalina.valves.RemoteIpValve"
@@ -194,38 +194,38 @@ Ví dụ đặt Valve trong Host hoặc Engine phù hợp ở conf/server.xml:
        portHeader="x-forwarded-port" />
 ~~~~
 
-Biểu thức internalProxies trong ví dụ khớp địa chỉ Nginx 10.20.0.10. Đây là ví dụ cho lab; thay bằng địa chỉ hoặc dải CIDR đã chuyển thành regex phù hợp với mạng thực tế. Không đặt biểu thức khớp mọi IP.
+The `internalProxies` regex matches Nginx's IP `10.20.0.10`. This is a lab example; replace it with regex patterns matching your actual proxy IPs or CIDR ranges. Never use a wildcard regex matching all IPs.
 
-Các thuộc tính:
+Attributes:
 
-- internalProxies: biểu thức nhận diện proxy nội bộ được tin cậy.
-- remoteIpHeader: header mang chuỗi địa chỉ IP client và proxy.
-- protocolHeader: header mang scheme public, thường là X-Forwarded-Proto.
-- hostHeader: header mang host public.
-- portHeader: header mang port public.
+- `internalProxies`: regex identifying trusted internal proxies.
+- `remoteIpHeader`: header carrying the client/proxy IP chain.
+- `protocolHeader`: header carrying the public scheme, typically `X-Forwarded-Proto`.
+- `hostHeader`: header carrying the public host.
+- `portHeader`: header carrying the public port.
 
-Tomcat RemoteIpValve còn hỗ trợ trustedProxies để mô tả các proxy tin cậy theo chuỗi. Nếu có nhiều tầng, phải xác định thứ tự và dải địa chỉ từng tầng. Đừng chỉ thêm tất cả subnet nội bộ vào danh sách tin cậy một cách tùy tiện; một máy nội bộ không phải lúc nào cũng là reverse proxy được phép quyết định danh tính client.
+Tomcat's `RemoteIpValve` also supports `trustedProxies` for chains of trusted proxies. In multi-tier topologies, define each hop's order and IP ranges explicitly. Do not blindly trust entire internal subnets; not every host on a private subnet is an authorized reverse proxy allowed to assert client identity.
 
-### 6.2. Giới hạn truy cập trực tiếp tới Connector
+### 6.2. Restricting Direct Access to the Connector
 
-Nếu Tomcat chỉ phục vụ traffic qua Nginx, firewall hoặc network policy nên chỉ cho Nginx kết nối tới cổng 8080. Ví dụ quy tắc mạng khái quát:
+If Tomcat serves traffic solely through Nginx, firewall rules or network policies should permit only Nginx to reach port 8080. Conceptual network policy:
 
 ~~~~text
 ALLOW 10.20.0.10 -> 10.20.0.20:8080
 DENY  other sources -> 10.20.0.20:8080
 ~~~~
 
-Cú pháp thực tế phụ thuộc firewall, security group hoặc nền tảng container. Hạn chế truy cập trực tiếp giúp giảm nguy cơ người dùng bỏ qua proxy rồi gửi forwarded header giả mạo tới Tomcat.
+Actual syntax depends on your firewall, security group, or container network policy. Blocking direct access prevents attackers from bypassing the proxy and injecting forged forwarded headers straight into Tomcat.
 
-Không dựa riêng vào internalProxies để bảo vệ cổng. Cần kiểm soát đường mạng và xác minh proxy gửi header đã được làm sạch.
+Never rely solely on `internalProxies` as a network boundary. Enforce network isolation and verify the proxy sanitizes incoming headers.
 
-## 7. Cấu hình forwarded header với Spring Boot embedded Tomcat
+## 7. Configuring Forwarded Headers in Spring Boot Embedded Tomcat
 
-Với Spring Boot, có thể dùng cơ chế native của container hoặc cơ chế framework. Hãy chọn một cách nhất quán cho ứng dụng và kiểm tra hành vi theo phiên bản Spring Boot đang sử dụng.
+In Spring Boot, you can use the container's native mechanism or the framework mechanism. Choose one consistently and verify behavior against your Spring Boot version.
 
-### 7.1. Native strategy
+### 7.1. Native Strategy
 
-Trong application.properties:
+In `application.properties`:
 
 ~~~~properties
 server.forward-headers-strategy=native
@@ -236,31 +236,31 @@ server.tomcat.remoteip.port-header=x-forwarded-port
 server.tomcat.remoteip.internal-proxies=10\.20\.0\.10
 ~~~~
 
-Native strategy dùng khả năng xử lý forwarded header của web server, với Tomcat là RemoteIpValve. Tên property và khả năng cấu hình chi tiết cần được kiểm tra theo phiên bản Spring Boot cụ thể. Không giả định một property của phiên bản mới có mặt trong mọi phiên bản cũ.
+The native strategy delegates forwarded-header handling to the embedded web server—`RemoteIpValve` for Tomcat. Exact property names and options should be verified for your Spring Boot release; do not assume newer properties exist in older versions.
 
-Khi Spring Boot tự cấu hình RemoteIpValve, tránh đăng ký thêm một RemoteIpValve khác với cùng chức năng trong customizer hoặc cấu hình server. Hai lớp xử lý cùng một header có thể làm thay đổi IP, scheme hoặc port nhiều lần.
+When Spring Boot auto-configures `RemoteIpValve`, avoid registering a second `RemoteIpValve` manually in a customizer. Running two Valves on the same headers can strip or overwrite IP, scheme, or port multiple times.
 
-### 7.2. Framework strategy
+### 7.2. Framework Strategy
 
-Một số ứng dụng chọn:
+Some applications use:
 
 ~~~~properties
 server.forward-headers-strategy=framework
 ~~~~
 
-Framework strategy sử dụng cơ chế như ForwardedHeaderFilter để diễn giải forwarded header ở tầng framework. Cơ chế này có thể cập nhật các giá trị request mà Spring nhìn thấy, nhưng không tự xác thực proxy nguồn. Firewall và cấu hình proxy vẫn phải đảm bảo chỉ proxy tin cậy mới gửi được header mà ứng dụng chấp nhận.
+The framework strategy uses `ForwardedHeaderFilter` at the Spring layer. It updates request properties seen by Spring, yet it does not authenticate which proxy sent the headers. Firewalls and proxy rules must still guarantee only trusted proxies send accepted headers.
 
-Không bật đồng thời nhiều cơ chế xử lý forwarded header nếu chưa xác định rõ thứ tự và trách nhiệm của từng cơ chế. Chọn native hoặc framework theo hướng dẫn của phiên bản Spring Boot, sau đó kiểm tra các giá trị Servlet API và URL được framework tạo ra.
+Do not enable multiple forwarded-header processors concurrently without clearly understanding ordering and responsibilities. Pick either `native` or `framework` per Spring Boot documentation, then inspect Servlet API values and framework-generated URLs.
 
-### 7.3. Khi nào dùng cấu hình server.xml?
+### 7.3. When to Configure server.xml Directly
 
-Nếu dùng Tomcat độc lập, cấu hình RemoteIpValve trong server.xml là cách trực tiếp. Nếu dùng Spring Boot embedded Tomcat, ưu tiên cơ chế cấu hình mà Spring Boot hỗ trợ cho phiên bản đang chạy. Nếu cần custom Valve, hãy đăng ký có chủ đích qua TomcatServletWebServerFactory và xác minh không trùng với Valve tự động.
+For standalone Tomcat, configuring `RemoteIpValve` in `server.xml` is direct. For Spring Boot embedded Tomcat, prefer Spring Boot's supported configuration properties. If you must add a custom Valve programmatically via `TomcatServletWebServerFactory`, confirm it does not duplicate an auto-configured Valve.
 
-## 8. Viết endpoint chẩn đoán trong môi trường lab
+## 8. Writing a Diagnostic Endpoint in the Lab Environment
 
-Để kiểm chứng, tạo endpoint chỉ bật trong profile staging hoặc lab. Không để endpoint hiển thị thông tin hạ tầng nội bộ trên Internet production.
+To verify behavior, add an endpoint enabled only in staging or lab profiles. Never leave endpoints exposing internal infrastructure details open on the public Internet in production.
 
-Ví dụ Servlet dùng Jackson để serialize JSON:
+Example Servlet using Jackson for JSON serialization:
 
 ~~~~java
 @WebServlet("/_diag/request")
@@ -290,13 +290,13 @@ public class RequestDiagnosticServlet extends HttpServlet {
 }
 ~~~~
 
-Ví dụ cần có Jackson trên classpath và các import Servlet/Jackson/Java Collections phù hợp với ứng dụng. Trong Spring Boot, có thể viết một controller staging tương đương và dùng HttpServletRequest để đọc các thuộc tính.
+This snippet requires Jackson on the classpath and the corresponding Servlet/Jackson/Java Collections imports. In Spring Boot, you can write an equivalent staging controller reading `HttpServletRequest`.
 
-Nếu đăng ký Servlet bằng annotation trong Spring Boot, bật quét Servlet component theo cơ chế của phiên bản Spring Boot đang dùng, hoặc đăng ký Servlet qua ServletRegistrationBean. Với Tomcat độc lập, xác minh annotation scanning được bật hoặc khai báo Servlet trong web.xml. Không để endpoint chẩn đoán này được đăng ký trong profile production.
+If registering via `@WebServlet` in Spring Boot, enable Servlet component scanning or register via `ServletRegistrationBean`. On standalone Tomcat, verify annotation scanning is active or declare the Servlet in `web.xml`. Keep this diagnostic endpoint disabled in production profiles.
 
-Endpoint này không in toàn bộ forwarded header. Mục tiêu là quan sát kết quả sau khi container/framework xử lý, không phát tán giá trị đầu vào có thể bị giả mạo.
+Notice this endpoint does not echo raw forwarded headers. The goal is observing values after container/framework processing, not reflecting potentially spoofed inputs.
 
-Kết quả mong đợi khi client truy cập HTTPS qua Nginx:
+Expected JSON output when a client connects via HTTPS through Nginx:
 
 ~~~~json
 {
@@ -309,46 +309,46 @@ Kết quả mong đợi khi client truy cập HTTPS qua Nginx:
 }
 ~~~~
 
-Các giá trị ví dụ giả định client có IP 203.0.113.25, Nginx có IP 10.20.0.10, Tomcat nghe HTTP ở cổng 8080. remoteAddr là địa chỉ client sau xử lý forwarded header; địa chỉ socket peer thực tế ở tầng mạng của Tomcat vẫn là Nginx.
+This example assumes client IP `203.0.113.25`, Nginx IP `10.20.0.10`, and Tomcat listening on HTTP port 8080. `remoteAddr` shows the client IP after Valve processing; the actual network socket peer at Tomcat remains Nginx.
 
-## 9. Kiểm chứng scheme và địa chỉ IP bằng curl
+## 9. Verifying Scheme and Client IP with curl
 
-### 9.1. Kiểm tra redirect HTTP sang HTTPS
+### 9.1. Checking HTTP-to-HTTPS Redirect
 
 ~~~~bash
 curl -sS -D - -o /dev/null \
   http://app.example.com/_diag/request
 ~~~~
 
-Kết quả mong đợi có status 308 và header:
+Expected output includes status 308 and header:
 
 ~~~~http
 HTTP/1.1 308 Permanent Redirect
 Location: https://app.example.com/_diag/request
 ~~~~
 
-Nếu Nginx dùng HTTP/2 hoặc một phiên bản HTTP khác, dòng status có thể khác về version protocol; điều cần kiểm tra là mã redirect và URL đích.
+If Nginx responds over HTTP/2 or another HTTP version, the status line protocol text differs; verify the redirect status code and target URL.
 
-### 9.2. Kiểm tra request HTTPS
+### 9.2. Checking HTTPS Requests
 
 ~~~~bash
 curl -sS -D - \
   https://app.example.com/_diag/request
 ~~~~
 
-Kết quả JSON cần cho thấy:
+Expected JSON fields:
 
-- scheme là https.
-- secure là true.
-- serverName là hostname public.
-- serverPort là 443.
-- remoteAddr là client IP đã được proxy xác thực.
+- `scheme` is `https`.
+- `secure` is `true`.
+- `serverName` is the public hostname.
+- `serverPort` is `443`.
+- `remoteAddr` is the proxy-verified client IP.
 
-Nếu scheme là http, kiểm tra X-Forwarded-Proto, cơ chế xử lý header ở Tomcat/Spring Boot và proxy có gửi đúng header không. Nếu serverPort là 8080, kiểm tra X-Forwarded-Port và cấu hình portHeader. Nếu serverName là hostname nội bộ, kiểm tra Host, X-Forwarded-Host và hostHeader.
+If `scheme` is `http`, check `X-Forwarded-Proto`, Tomcat/Spring Boot header handling, and whether the proxy sends the header. If `serverPort` is `8080`, check `X-Forwarded-Port` and `portHeader`. If `serverName` is an internal hostname, inspect `Host`, `X-Forwarded-Host`, and `hostHeader`.
 
-### 9.3. Kiểm tra hostname và chứng chỉ khi DNS chưa cập nhật
+### 9.3. Testing Hostnames and Certificates Before DNS Updates
 
-Có thể kiểm tra Nginx bằng --resolve, đồng thời vẫn giữ hostname URL để curl xác minh chứng chỉ theo hostname:
+You can test Nginx using `--resolve` while keeping the public hostname in the URL so `curl` validates the certificate against the hostname:
 
 ~~~~bash
 curl -sS -D - \
@@ -356,11 +356,11 @@ curl -sS -D - \
   https://app.example.com/_diag/request
 ~~~~
 
-Thay 203.0.113.10 bằng IP Nginx lab. Cách này hữu ích khi DNS chưa trỏ tới máy thử nghiệm nhưng chứng chỉ và virtual host vẫn dùng hostname public.
+Replace `203.0.113.10` with your lab Nginx IP. This is helpful when DNS does not yet point to the test server while certificates and virtual hosts use the public hostname.
 
-### 9.4. Kiểm tra header giả mạo
+### 9.4. Testing Spoofed Headers
 
-Gửi header giả mạo từ client:
+Send forged headers from the client:
 
 ~~~~bash
 curl -sS \
@@ -371,92 +371,92 @@ curl -sS \
   https://app.example.com/_diag/request
 ~~~~
 
-Với cấu hình Nginx edge trong bài, Nginx ghi đè các header này bằng giá trị nó xác định. Kết quả phải vẫn cho thấy scheme https, host app.example.com, port 443 và remoteAddr là IP client thực tế mà Nginx nhìn thấy. Giá trị 198.51.100.77 không được xuất hiện như client IP được tin cậy.
+With the edge Nginx config above, Nginx overwrites those headers with the values it observed. Output must still report `scheme` as `https`, `serverName` as `app.example.com`, `serverPort` as `443`, and `remoteAddr` as the real client IP observed by Nginx. `198.51.100.77` must never appear as a trusted client IP.
 
-Nếu endpoint trả về giá trị giả mạo, dừng rollout và kiểm tra Nginx có thực sự dùng đúng virtual host không, các header có bị chuyển tiếp nguyên trạng không, Tomcat có thể được truy cập trực tiếp không và cơ chế forwarded-header có tin mọi nguồn hay không.
+If the endpoint returns any spoofed value, halt rollout and verify that Nginx matched the expected virtual host, headers are not passed through unmodified, Tomcat is unreachable directly, and forwarded-header handling does not trust arbitrary sources.
 
-## 10. Kiểm chứng redirect do ứng dụng tạo
+## 10. Verifying Application-Generated Redirects
 
-Một ứng dụng có thể tạo redirect sau đăng nhập, hết session hoặc khi truy cập endpoint cần HTTPS. Redirect thường được trả qua header Location.
+Applications issue redirects after login, session expiration, or when enforcing HTTPS. Redirects normally travel in the `Location` header.
 
-Ví dụ request:
+Example request:
 
 ~~~~bash
 curl -sS -D - -o /dev/null \
   https://app.example.com/demo/private
 ~~~~
 
-Kiểm tra:
+Check:
 
-- Status là 301, 302, 303, 307 hoặc 308 theo chủ đích.
-- Location dùng https://app.example.com/... nếu là absolute URL.
-- Không lộ hostname nội bộ như tomcat.internal.
-- Không lộ port nội bộ 8080.
-- Không tạo vòng lặp HTTP → HTTPS → HTTP.
-- Path và context path /demo được giữ đúng.
+- Status is 301, 302, 303, 307, or 308 as intended.
+- `Location` uses `https://app.example.com/...` if it is an absolute URL.
+- No internal hostnames such as `tomcat.internal` leak.
+- No internal port `8080` leaks.
+- No HTTP -> HTTPS -> HTTP redirect loop occurs.
+- Path and context path `/demo` remain intact.
 
-Redirect có thể là URL tương đối, ví dụ /demo/login; trường hợp đó trình duyệt giữ origin hiện tại. Redirect tuyệt đối phải dùng scheme, host và port public. Nếu framework tạo absolute URL từ HttpServletRequest, forwarded header phải được diễn giải trước khi ứng dụng xây dựng URL.
+A redirect may be a relative path such as `/demo/login`, in which case the browser keeps the current origin. Absolute redirects must use the public scheme, host, and port. When frameworks construct absolute URLs from `HttpServletRequest`, forwarded headers must be resolved before URL generation runs.
 
-Không tự động sửa mọi Location bằng proxy_redirect để che lỗi. Trước tiên hãy sửa cách ứng dụng nhận diện external origin. proxy_redirect chỉ nên dùng khi có lý do rõ ràng để viết lại URL upstream và đã có test cho mọi loại redirect.
+Do not blindly rewrite every `Location` header with `proxy_redirect` to mask bugs. Fix how the application perceives its external origin first. Use `proxy_redirect` only when rewriting upstream URLs is explicitly required and tested across all redirect flows.
 
-### 10.1. Redirect loop thường do đâu?
+### 10.1. What Causes Redirect Loops?
 
-Một vòng lặp thường gặp:
+A common loop:
 
-1. Client truy cập HTTPS tới Nginx.
-2. Nginx chuyển HTTP tới Tomcat.
-3. Ứng dụng không biết request gốc là HTTPS, nên redirect sang HTTPS.
-4. Client lại truy cập HTTPS tới Nginx.
-5. Ứng dụng tiếp tục nghĩ request là HTTP và redirect lần nữa.
+1. Client connects via HTTPS to Nginx.
+2. Nginx sends HTTP to Tomcat.
+3. Application thinks the original request is HTTP and redirects to HTTPS.
+4. Client connects via HTTPS to Nginx again.
+5. Application still thinks the request is HTTP and redirects repeatedly.
 
-Kiểm tra X-Forwarded-Proto, protocolHeader hoặc server.forward-headers-strategy. Đảm bảo proxy gửi https và container/framework xử lý header từ proxy tin cậy.
+Check `X-Forwarded-Proto`, `protocolHeader`, or `server.forward-headers-strategy`. Ensure the proxy sends `https` and the container/framework trusts headers from that proxy.
 
-Một vòng lặp khác có thể xuất hiện khi ứng dụng tạo URL với hostname nội bộ, hoặc khi proxy và ứng dụng cùng thực hiện redirect theo các quy tắc xung đột. Đọc chuỗi Location qua nhiều lần chuyển hướng bằng:
+Another loop arises when the app redirects to an internal hostname or when proxy and app enforce conflicting redirect rules. Follow the `Location` chain across hops using:
 
 ~~~~bash
 curl -sS -L -v -o /dev/null \
   https://app.example.com/demo/private
 ~~~~
 
-Nếu nghi có vòng lặp, giới hạn số lần redirect:
+When suspecting a loop, bound redirects:
 
 ~~~~bash
 curl -sS -L --max-redirs 5 -v -o /dev/null \
   https://app.example.com/demo/private
 ~~~~
 
-### 10.2. Context path và redirect
+### 10.2. Context Paths and Redirects
 
-Nếu ứng dụng được deploy dưới context /demo, kiểm tra URL sau đăng nhập, logout, error page và redirect do controller tạo. Nginx có thể giữ nguyên URI hoặc thay đổi URI tùy cách viết proxy_pass và location. Một dấu / cuối hoặc thiếu context path có thể khiến request đi sai endpoint.
+If the app is deployed under `/demo`, inspect URLs after login, logout, error pages, and controller redirects. Nginx may preserve or alter URIs depending on how `proxy_pass` and `location` are written. A stray trailing slash or missing context path can route requests to the wrong endpoint.
 
-Không giả định proxy_pass http://tomcat_backend; và proxy_pass http://tomcat_backend/; có cùng cách xử lý URI. Kiểm tra quy tắc thay thế URI của Nginx khi dùng location prefix và dấu slash.
+Never assume `proxy_pass http://tomcat_backend;` and `proxy_pass http://tomcat_backend/;` handle URIs identically. Check Nginx URI replacement rules whenever combining `location` prefixes with slashes.
 
-## 11. Kiểm tra cookie Secure, HttpOnly và SameSite
+## 11. Verifying Secure, HttpOnly, and SameSite Cookies
 
-Ứng dụng có thể đặt cookie session như JSESSIONID. Khi Tomcat nghĩ request là HTTP, một số cấu hình ứng dụng hoặc framework có thể không đặt thuộc tính Secure như mong đợi.
+Applications set session cookies such as `JSESSIONID`. When Tomcat thinks a request arrived over HTTP, certain configs or frameworks omit the `Secure` attribute.
 
-Gửi request và xem header:
+Send a request and inspect headers:
 
 ~~~~bash
 curl -sS -D - -o /dev/null \
   https://app.example.com/demo/
 ~~~~
 
-Kiểm tra Set-Cookie:
+Inspect `Set-Cookie`:
 
-- Secure nếu cookie chỉ được gửi qua HTTPS.
-- HttpOnly cho cookie session không cần JavaScript đọc.
-- SameSite theo yêu cầu luồng đăng nhập và cross-site.
-- Path phù hợp context path.
-- Domain chỉ được đặt khi thực sự cần chia sẻ cookie giữa các subdomain.
+- `Secure` if the cookie must travel solely over HTTPS.
+- `HttpOnly` for session cookies that JavaScript does not need to read.
+- `SameSite` aligned with login and cross-site requirements.
+- `Path` matching the context path.
+- `Domain` set only when sharing cookies across subdomains is genuinely required.
 
-Không thêm Domain rộng hoặc hạ SameSite chỉ để chữa lỗi đăng nhập trước khi hiểu luồng OAuth/SAML hoặc cross-site. Cookie Secure cần được kiểm tra cùng request.isSecure() và cấu hình session của ứng dụng.
+Do not broaden `Domain` or weaken `SameSite` just to patch login issues before understanding OAuth/SAML or cross-site flows. Verify `Secure` cookies alongside `request.isSecure()` and application session settings.
 
-## 12. Kiểm tra access log và log ứng dụng
+## 12. Checking Access Logs and Application Logs
 
-### 12.1. Nginx access log
+### 12.1. Nginx Access Log
 
-Có thể dùng log format chứa request ID, client address, status, upstream và thời gian:
+Use a log format capturing request ID, client address, status, upstream, and timing:
 
 ~~~~nginx
 log_format proxy_diag
@@ -470,11 +470,11 @@ log_format proxy_diag
 access_log /var/log/nginx/proxy_diag.log proxy_diag;
 ~~~~
 
-Không ghi cookie, Authorization hoặc query string nhạy cảm. Nginx $scheme phản ánh giao thức của kết nối tới Nginx. Nếu TLS được kết thúc ở load balancer trước Nginx, $scheme có thể là http dù client dùng HTTPS; khi đó cần mô hình tin cậy khác.
+Never log cookies, `Authorization` headers, or sensitive query strings. Nginx `$scheme` reflects the protocol of the incoming connection to Nginx. If TLS terminates at a load balancer ahead of Nginx, `$scheme` can be `http` even for HTTPS clients, requiring a multi-hop trust model.
 
 ### 12.2. Tomcat AccessLogValve
 
-Ví dụ access log cho Tomcat:
+Example access log configuration for Tomcat:
 
 ~~~~xml
 <Valve className="org.apache.catalina.valves.AccessLogValve"
@@ -484,168 +484,167 @@ Ví dụ access log cho Tomcat:
        pattern='%a %t "%r" %s %D "%{X-Request-ID}i" "%{X-Forwarded-Proto}i" "%{X-Forwarded-Host}i" "%I"' />
 ~~~~
 
-Trong cấu hình đã có RemoteIpValve, %a có thể phản ánh địa chỉ client sau khi Valve xử lý. Giá trị header thô được ghi bằng token %{...}i chỉ để chẩn đoán; nó không tự chứng minh header đáng tin cậy.
+With `RemoteIpValve` active, `%a` reflects the client address resolved by the Valve. Raw headers logged via `%{...}i` are for diagnostics only and do not verify header trustworthiness.
 
-Đối chiếu cùng request ID ở Nginx và Tomcat. Nginx cho biết client address mà proxy nhìn thấy và upstream được chọn; Tomcat cho biết request sau khi tới container đã được xử lý như thế nào.
+Correlate the same request ID across Nginx and Tomcat. Nginx shows the client address observed at the edge and the chosen upstream; Tomcat shows how the request was handled inside the container.
 
-### 12.3. Log trong ứng dụng
+### 12.3. Application Logs
 
-Trong log ứng dụng, có thể ghi request ID, scheme, secure, server name, server port, remote address và thời gian xử lý. Chỉ bật log chi tiết trong lab/staging hoặc theo chính sách production; không log toàn bộ request header hay thông tin xác thực.
+In application logs, you can record request ID, scheme, secure flag, server name, server port, remote address, and duration. Keep verbose diagnostics restricted to lab/staging or per production policy; never log full request headers or credentials.
 
-Nếu dùng MDC, bảo đảm request ID được xóa trong finally để tránh rò context giữa các request dùng chung thread pool. Với async processing, cần truyền context đúng cách qua executor.
+When using MDC, always clear the request ID in a `finally` block to prevent context leaks across pooled threads. For async processing, propagate context explicitly across executors.
 
-## 13. Nếu hệ thống có load balancer trước Nginx
+## 13. When a Load Balancer Sits Ahead of Nginx
 
-Trong một kiến trúc nhiều tầng, đường đi có thể là:
+In multi-tier architectures, traffic can flow as:
 
 ~~~~mermaid
 flowchart LR
     C[Client] -->|HTTPS| L[Load balancer]
-    L -->|HTTP nội bộ| N[Nginx]
-    N -->|HTTP nội bộ| T[Tomcat]
+    L -->|Internal HTTP| N[Nginx]
+    N -->|Internal HTTP| T[Tomcat]
 ~~~~
 
-Nếu load balancer kết thúc TLS, Nginx có thể nhận HTTP. Khi đó $scheme của Nginx là http, không phải scheme public. Nếu Nginx đặt X-Forwarded-Proto bằng $scheme, nó sẽ ghi đè thông tin HTTPS đúng mà load balancer đã biết bằng http, khiến Tomcat tạo redirect sai.
+If the load balancer terminates TLS, Nginx receives HTTP. Nginx's `$scheme` is then `http`, not the public scheme. If Nginx overwrites `X-Forwarded-Proto` with `$scheme`, it destroys the `https` scheme recorded by the load balancer and causes Tomcat to issue bad redirects.
 
-Để xử lý:
+To handle this properly:
 
-1. Cấu hình load balancer ghi đè X-Forwarded-Proto bằng scheme mà nó quan sát ở client.
-2. Chỉ cho phép Nginx nhận traffic từ dải địa chỉ load balancer.
-3. Xác minh Nginx chỉ tin header từ load balancer được phép.
-4. Cấu hình Nginx chuyển tiếp scheme đã xác thực tới Tomcat.
-5. Cấu hình Tomcat tin cậy đúng IP của Nginx.
-6. Kiểm thử request trực tiếp và request đi qua đầy đủ các hop.
+1. Configure the load balancer to overwrite `X-Forwarded-Proto` with the scheme observed from the client.
+2. Permit Nginx to accept traffic only from the load balancer's IP ranges.
+3. Configure Nginx to trust forwarded headers solely from authorized load balancers.
+4. Configure Nginx to pass the validated scheme downstream to Tomcat.
+5. Configure Tomcat to trust Nginx's specific IP.
+6. Test both direct and full-chain requests.
 
-Có thể dùng set_real_ip_from để xác thực nguồn forwarded IP của load balancer và real_ip_header theo giao thức mà load balancer cung cấp. Tuy nhiên, cơ chế real IP của Nginx xử lý địa chỉ client; nó không tự động xác minh mọi header như X-Forwarded-Proto. Hãy áp dụng chính sách riêng cho scheme/host và chặn truy cập từ nguồn không tin cậy.
+`set_real_ip_from` validates the load balancer's forwarded IP source alongside `real_ip_header`. However, Nginx's real-IP module handles client addresses; it does not automatically validate `X-Forwarded-Proto` or host headers. Enforce dedicated policies for scheme/host and block untrusted network paths.
 
-Không dùng một cấu hình proxy_set_header X-Forwarded-Proto $scheme chung cho cả trường hợp Nginx là edge TLS và trường hợp Nginx nằm sau TLS-terminating load balancer. Hai kiến trúc có nguồn xác định scheme khác nhau.
+Never reuse a single `proxy_set_header X-Forwarded-Proto $scheme` snippet interchangeably between edge TLS termination and behind-LB internal HTTP hops. The authoritative source of the public scheme differs between those two architectures.
 
-## 14. Kiểm thử ma trận scheme, host, port và IP
+## 14. Testing the Scheme, Host, Port, and IP Matrix
 
-Chạy các trường hợp sau trong lab hoặc staging:
+Execute these test cases in lab or staging:
 
-| Trường hợp | Scheme mong đợi ở ứng dụng | Host/port mong đợi | Remote address |
+| Case | Expected Scheme in App | Expected Host/Port | Remote Address |
 |---|---|---|---|
-| Client HTTPS qua Nginx edge | https, secure=true | Host public, 443 | Client IP |
-| Client HTTP qua Nginx edge | Redirect 308 sang HTTPS | Không vào ứng dụng nếu redirect tại edge | N/A |
-| Client gửi X-Forwarded-Proto giả | Vẫn là https nếu kết nối public là HTTPS | Host public hợp lệ | Client IP thật |
-| Client gửi X-Forwarded-Host giả | Host public được cấu hình | Không phải host do client giả mạo | Client IP thật |
-| Client gửi X-Forwarded-For giả | Không ảnh hưởng scheme | Host public | Không nhận IP giả làm client |
-| Nginx sau LB kết thúc TLS | Scheme public https nếu header từ LB được xác thực | Host/port public | Client IP đã được xác thực qua chuỗi proxy |
-| Gọi trực tiếp Tomcat từ mạng không được phép | Không truy cập được | N/A | N/A |
-| Gọi Tomcat trực tiếp từ mạng lab được cho phép | Giá trị phản ánh cấu hình nội bộ; không tin forwarded header tùy ý | Host nội bộ hoặc bị từ chối theo policy | Peer IP thực |
+| HTTPS client via edge Nginx | https, secure=true | Public host, 443 | Client IP |
+| HTTP client via edge Nginx | 308 redirect to HTTPS | Never reaches app if redirected at edge | N/A |
+| Client sends forged `X-Forwarded-Proto` | Still `https` on public HTTPS | Valid public host | Real client IP |
+| Client sends forged `X-Forwarded-Host` | Configured public host | Not the forged host | Real client IP |
+| Client sends forged `X-Forwarded-For` | Does not alter scheme | Public host | Does not accept forged client IP |
+| Nginx behind TLS-terminating LB | Public `https` if LB header validated | Public host/port | Client IP validated across proxy chain |
+| Direct call to Tomcat from disallowed network | Unreachable | N/A | N/A |
+| Direct call to Tomcat from allowed lab network | Reflects internal config; ignores arbitrary forwarded headers | Internal host or denied per policy | Real socket peer IP |
 
-Lưu lại kết quả JSON chẩn đoán, response status, Location, Set-Cookie, access log và cấu hình proxy được dùng. Nếu một trường sai, chỉ sửa sau khi xác định tầng chịu trách nhiệm.
+Save diagnostic JSON, response statuses, `Location` headers, `Set-Cookie` headers, access logs, and proxy configurations. If any field is wrong, determine which layer owns it before changing settings.
 
-## 15. Các lỗi phổ biến và cách khắc phục
+## 15. Common Pitfalls and How to Fix Them
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Cause | What to Check |
 |---|---|---|
-| request.getScheme() là http | Thiếu hoặc không xử lý X-Forwarded-Proto | Nginx header, RemoteIpValve, Spring Boot strategy |
-| isSecure() là false | Protocol header không được tin hoặc Valve chưa chạy | Vị trí Valve, proxy source IP và giá trị header |
-| getServerPort() là 8080 | Thiếu X-Forwarded-Port hoặc portHeader | Proxy config và RemoteIpValve |
-| getServerName() là hostname nội bộ | Host header không được chuyển tiếp hoặc hostHeader sai | proxy_set_header Host, X-Forwarded-Host |
-| getRemoteAddr() là IP Nginx | RemoteIpValve chưa bật hoặc proxy không thuộc internalProxies | Regex tin cậy và vị trí request |
-| getRemoteAddr() là IP giả | Proxy giữ header client gửi hoặc tin sai chuỗi proxy | Ghi đè header tại edge, chặn truy cập trực tiếp |
-| Redirect về HTTP | Scheme public bị mất ở một hop | X-Forwarded-Proto và cơ chế xử lý forwarded header |
-| Redirect loop | Ứng dụng luôn nghĩ request là HTTP hoặc nhiều tầng redirect xung đột | Xem Location qua từng response |
-| Redirect chứa port 8080 | Framework tạo absolute URL từ upstream request | Host/port header và cấu hình framework |
-| Cookie thiếu Secure | Request không được nhận diện là HTTPS hoặc cookie policy sai | isSecure(), session cookie config và Set-Cookie |
-| Sai client IP khi có nhiều proxy | Chuỗi X-Forwarded-For không được xác thực/parse đúng | Trust từng proxy và thứ tự header |
+| `request.getScheme()` returns `http` | Missing or unprocessed `X-Forwarded-Proto` | Nginx headers, `RemoteIpValve`, Spring Boot strategy |
+| `isSecure()` returns `false` | Protocol header untrusted or Valve not executing | Valve placement, proxy source IP, and header value |
+| `getServerPort()` returns `8080` | Missing `X-Forwarded-Port` or `portHeader` | Proxy config and `RemoteIpValve` |
+| `getServerName()` returns internal hostname | `Host` header not forwarded or wrong `hostHeader` | `proxy_set_header Host`, `X-Forwarded-Host` |
+| `getRemoteAddr()` returns Nginx IP | `RemoteIpValve` disabled or proxy outside `internalProxies` | Trust regex and request origin |
+| `getRemoteAddr()` returns spoofed IP | Proxy preserves client header or trusts wrong chain | Overwrite at edge, block direct access |
+| Redirects downgrade to HTTP | Public scheme lost at a hop | `X-Forwarded-Proto` and header processing |
+| Redirect loop | App sees HTTP perpetually or conflicting redirect rules | Inspect `Location` across every hop |
+| Redirects include port 8080 | Framework builds absolute URL from upstream request | Host/port headers and framework config |
+| Cookie missing `Secure` | Request not seen as HTTPS or wrong cookie policy | `isSecure()`, session cookie config, and `Set-Cookie` |
+| Wrong client IP across multiple proxies | `X-Forwarded-For` chain parsed/trusted incorrectly | Trust each proxy and verify header order |
 
-Khi khắc phục, thay đổi một lớp tại một thời điểm rồi chạy lại ma trận kiểm thử. Nếu thay đồng thời Nginx, Valve và Spring filter, sẽ khó xác định thay đổi nào sửa hoặc tạo lỗi.
+Change one layer at a time when fixing bugs, then re-run the test matrix. Changing Nginx, Valves, and Spring filters simultaneously hides which adjustment fixed or broke behavior.
 
-## 16. Checklist bảo mật
+## 16. Security Checklist
 
-- Chỉ mở Connector Tomcat cho proxy hoặc mạng nội bộ cần thiết.
-- Xác định rõ proxy nào được phép gửi forwarded header.
-- Ghi đè hoặc chuẩn hóa forwarded header ở ranh giới tin cậy đầu tiên.
-- Không tin X-Forwarded-For, X-Forwarded-Host hoặc X-Forwarded-Proto từ client trực tiếp.
-- Dùng internalProxies/trustedProxies giới hạn và kiểm thử regex.
-- Không để host tùy ý của client tạo absolute redirect.
-- Bật HTTPS public và kiểm tra certificate/hostname.
-- Đặt Secure, HttpOnly và SameSite cho cookie phù hợp.
-- Không công khai endpoint chẩn đoán hoặc log nội bộ.
-- Không ghi Authorization, Cookie, token hoặc dữ liệu cá nhân vào access log.
-- Đảm bảo các đường dẫn HTTP/HTTPS, redirect và WebSocket đều được kiểm thử.
-- Chặn hoặc xử lý nhất quán request có Host không hợp lệ.
+- Open Tomcat Connectors only to required proxies or internal networks.
+- Explicitly define which proxies are permitted to send forwarded headers.
+- Overwrite or normalize forwarded headers at the first trusted boundary.
+- Never trust `X-Forwarded-For`, `X-Forwarded-Host`, or `X-Forwarded-Proto` directly from clients.
+- Use tight `internalProxies`/`trustedProxies` rules and test the regexes.
+- Never let arbitrary client-supplied hosts drive absolute redirects.
+- Enforce public HTTPS and verify certificates and hostnames.
+- Set `Secure`, `HttpOnly`, and `SameSite` appropriately on cookies.
+- Keep diagnostic endpoints and internal logs private.
+- Never log `Authorization`, `Cookie`, tokens, or personal data in access logs.
+- Test HTTP/HTTPS paths, redirects, and WebSockets end-to-end.
+- Reject or consistently handle requests with invalid `Host` headers.
 
-Forwarded header có thể ảnh hưởng tới URL tuyệt đối, redirect, cookie và cơ chế bảo mật dựa trên scheme. Một cấu hình tin cậy quá rộng có thể tạo lỗ hổng giả mạo IP hoặc host. Xử lý header phải gắn với kiểm soát mạng, không chỉ là vài dòng cấu hình ứng dụng.
+Forwarded headers influence absolute URLs, redirects, cookies, and scheme-based security checks. Overly permissive trust settings open IP or host spoofing vulnerabilities. Header handling must always pair with network access controls rather than relying on a few lines of application config.
 
-## 17. Bài thực hành tổng hợp
+## 17. Comprehensive Lab Exercises
 
-### Bài 1: Dựng Nginx trước Tomcat
+### Exercise 1: Placing Nginx in Front of Tomcat
 
-1. Khởi chạy Tomcat ở cổng 8080 trên mạng nội bộ.
-2. Deploy ứng dụng có endpoint chẩn đoán.
-3. Cấu hình Nginx listen 80 và 443.
-4. Cấu hình chứng chỉ TLS và upstream tới Tomcat.
-5. Thêm forwarded header và cấu hình RemoteIpValve.
-6. Kiểm tra cấu hình Nginx rồi reload.
-7. Gọi endpoint qua HTTPS và ghi lại kết quả.
+1. Start Tomcat on port 8080 on an internal network.
+2. Deploy an app exposing the diagnostic endpoint.
+3. Configure Nginx to listen on ports 80 and 443.
+4. Configure TLS certificates and the Tomcat upstream.
+5. Add forwarded headers and configure `RemoteIpValve`.
+6. Validate Nginx configuration and reload.
+7. Request the endpoint over HTTPS and record results.
 
-Tiêu chí đạt: request đi qua Nginx, ứng dụng nhận scheme/host/port public và client IP đúng theo môi trường lab.
+Success criterion: traffic flows through Nginx, and the application observes the public scheme/host/port and real lab client IP.
 
-### Bài 2: Thử header giả mạo
+### Exercise 2: Testing Spoofed Headers
 
-1. Gửi request với X-Forwarded-For giả.
-2. Gửi X-Forwarded-Proto là http khi client đang dùng HTTPS.
-3. Gửi X-Forwarded-Host là hostname ngoài danh sách.
-4. Quan sát endpoint chẩn đoán.
-5. Xác minh Nginx ghi đè hoặc chuẩn hóa header.
-6. Thử gọi trực tiếp Tomcat và xác minh firewall chặn.
+1. Send a request with a forged `X-Forwarded-For`.
+2. Send `X-Forwarded-Proto: http` over an HTTPS request.
+3. Send an unlisted `X-Forwarded-Host`.
+4. Inspect the diagnostic endpoint response.
+5. Confirm Nginx overwrites or normalizes the headers.
+6. Attempt to call Tomcat directly and verify the firewall blocks it.
 
-Tiêu chí đạt: giá trị do client giả mạo không được ứng dụng xem là dữ liệu proxy đáng tin cậy.
+Success criterion: client-forged values are never treated as trusted proxy metadata by the application.
 
-### Bài 3: Kiểm chứng redirect và cookie
+### Exercise 3: Verifying Redirects and Cookies
 
-1. Gọi HTTP và kiểm tra 308 Location.
-2. Gọi endpoint cần đăng nhập qua HTTPS.
-3. Kiểm tra Location của redirect đăng nhập.
-4. Kiểm tra Set-Cookie có Secure, HttpOnly và SameSite theo policy.
-5. Thử follow redirect với curl -L và giới hạn số lần chuyển hướng.
-6. Xác minh không có URL nội bộ hoặc port 8080 trong response public.
+1. Request HTTP and check the 308 `Location` header.
+2. Request an endpoint requiring login over HTTPS.
+3. Inspect the login redirect's `Location` header.
+4. Check `Set-Cookie` for `Secure`, `HttpOnly`, and `SameSite` compliance.
+5. Follow redirects with `curl -L` using a max-redirects limit.
+6. Confirm no internal URLs or port 8080 appear in public responses.
 
-Tiêu chí đạt: redirect dùng origin public và không tạo vòng lặp.
+Success criterion: redirects use the public origin and produce no loops.
 
-### Bài 4: Mô phỏng load balancer phía trước Nginx
+### Exercise 4: Simulating a Load Balancer Ahead of Nginx
 
-1. Đặt một proxy hoặc load balancer thử nghiệm trước Nginx.
-2. Kết thúc TLS ở tầng trước Nginx và chuyển HTTP vào Nginx.
-3. Cấu hình tầng trước ghi đè X-Forwarded-Proto.
-4. Chỉ cho phép địa chỉ load balancer truy cập Nginx.
-5. Cấu hình Nginx xác thực nguồn và chuyển tiếp scheme đã xác thực.
-6. Kiểm tra ứng dụng vẫn thấy HTTPS.
+1. Place a test proxy or load balancer ahead of Nginx.
+2. Terminate TLS at the front tier and forward HTTP to Nginx.
+3. Configure the front tier to overwrite `X-Forwarded-Proto`.
+4. Restrict Nginx to accept connections only from the front tier's IP.
+5. Configure Nginx to validate the source and forward the verified scheme.
+6. Verify the application still observes HTTPS.
 
-Tiêu chí đạt: Nginx không làm mất scheme public khi upstream hop của nó dùng HTTP.
+Success criterion: Nginx preserves the public scheme even though its upstream hop uses HTTP.
 
-## 18. Runbook khi scheme, IP hoặc redirect sai
+## 18. Runbook When Scheme, IP, or Redirects Are Wrong
 
-Khi ứng dụng nhận sai scheme, IP hoặc URL redirect, xử lý theo trình tự:
+Follow these steps in order when the app sees the wrong scheme, IP, or redirect URL:
 
-1. Ghi lại URL client đã gọi, response status và Location.
-2. Xác định request đi qua những proxy nào và tầng nào kết thúc TLS.
-3. Kiểm tra Nginx access log: $remote_addr, $scheme, $host, upstream và status.
-4. Xác minh các header Nginx gửi tới Tomcat trong môi trường lab có kiểm soát.
-5. Xác minh Tomcat nhận request từ địa chỉ proxy thuộc dải tin cậy.
-6. Kiểm tra RemoteIpValve hoặc Spring Boot forwarded-header strategy có hoạt động đúng.
-7. Gọi endpoint chẩn đoán và so sánh scheme, secure, serverName, serverPort, remoteAddr.
-8. Kiểm tra response Location và Set-Cookie.
-9. Gửi request có header giả mạo để kiểm tra ranh giới tin cậy.
-10. Chỉ thay đổi một tầng, lặp lại kiểm thử và ghi kết quả.
-11. Khi đã sửa, chạy lại ma trận HTTP/HTTPS, redirect, session và proxy chain.
+1. Record the exact URL called by the client, response status, and `Location`.
+2. Map all proxies along the path and identify which hop terminates TLS.
+3. Check Nginx access logs: `$remote_addr`, `$scheme`, `$host`, upstream, and status.
+4. Inspect headers sent from Nginx to Tomcat in a controlled lab check.
+5. Verify Tomcat receives traffic from an IP inside its trusted proxy range.
+6. Verify whether `RemoteIpValve` or Spring Boot's forwarded-header strategy is active.
+7. Call the diagnostic endpoint and compare `scheme`, `secure`, `serverName`, `serverPort`, and `remoteAddr`.
+8. Check `Location` and `Set-Cookie` headers.
+9. Send forged headers to test trust boundaries.
+10. Change only one layer, retest, and record outcomes.
+11. Once resolved, re-run the full matrix across HTTP/HTTPS, redirects, sessions, and proxy hops.
 
-Không sửa lỗi bằng cách hardcode https trong ứng dụng nếu có nhiều môi trường hoặc nhiều scheme. Không mở cổng Tomcat trực tiếp ra Internet để thử nhanh. Không tắt xác minh host hoặc tin mọi forwarded header để làm cho một endpoint hoạt động.
+Never work around bugs by hardcoding `https` in application code if multiple environments or schemes exist. Never expose Tomcat directly to the Internet for quick testing. Never disable host verification or blindly trust all forwarded headers just to make an endpoint pass.
 
-## 19. Tài liệu tham khảo
+## 19. References
 
-- [Apache Tomcat 10.1 — Remote IP Valve](https://tomcat.apache.org/tomcat-10.1-doc/config/valve.html#Remote_IP_Valve): cấu hình RemoteIpValve, header và proxy tin cậy.
-- [Apache Tomcat 10.1 — HTTP Connector](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html): cấu hình Connector và các thuộc tính proxyName/proxyPort.
-- [Apache Tomcat 10.1 — Valve Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/valve.html): vị trí và cách cấu hình Valve.
-- [Nginx — ngx_http_proxy_module](https://nginx.org/en/docs/http/ngx_http_proxy_module.html): proxy_pass, proxy_set_header, proxy_redirect và timeout.
-- [Nginx — ngx_http_realip_module](https://nginx.org/en/docs/http/ngx_http_realip_module.html): xác định client IP từ proxy tin cậy.
-- [Nginx — ngx_http_rewrite_module](https://nginx.org/en/docs/http/ngx_http_rewrite_module.html): return và redirect trong cấu hình Nginx.
-- [Spring Boot — Forwarded Headers](https://docs.spring.io/spring-boot/how-to/webserver.html#howto.webserver.use-behind-a-proxy-server): xử lý forwarded header khi ứng dụng chạy sau proxy.
-- [Jakarta Servlet Specification](https://jakarta.ee/specifications/servlet/): ngữ nghĩa Servlet request, scheme, server name, port và secure.
-- [RFC 7239 — Forwarded HTTP Extension](https://www.rfc-editor.org/rfc/rfc7239): chuẩn hóa header Forwarded và các tham số for/host/proto.
-
+- [Apache Tomcat 10.1 — Remote IP Valve](https://tomcat.apache.org/tomcat-10.1-doc/config/valve.html#Remote_IP_Valve): configuring `RemoteIpValve`, headers, and trusted proxies.
+- [Apache Tomcat 10.1 — HTTP Connector](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html): Connector configuration and `proxyName`/`proxyPort` attributes.
+- [Apache Tomcat 10.1 — Valve Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/valve.html): Valve placement and configuration.
+- [Nginx — ngx_http_proxy_module](https://nginx.org/en/docs/http/ngx_http_proxy_module.html): `proxy_pass`, `proxy_set_header`, `proxy_redirect`, and timeouts.
+- [Nginx — ngx_http_realip_module](https://nginx.org/en/docs/http/ngx_http_realip_module.html): extracting client IPs from trusted proxies.
+- [Nginx — ngx_http_rewrite_module](https://nginx.org/en/docs/http/ngx_http_rewrite_module.html): `return` and redirects in Nginx configs.
+- [Spring Boot — Forwarded Headers](https://docs.spring.io/spring-boot/how-to/webserver.html#howto.webserver.use-behind-a-proxy-server): handling forwarded headers behind a proxy.
+- [Jakarta Servlet Specification](https://jakarta.ee/specifications/servlet/): Servlet request semantics, scheme, server name, port, and `isSecure`.
+- [RFC 7239 — Forwarded HTTP Extension](https://www.rfc-editor.org/rfc/rfc7239): standardized `Forwarded` header and `for`/`host`/`proto` parameters.

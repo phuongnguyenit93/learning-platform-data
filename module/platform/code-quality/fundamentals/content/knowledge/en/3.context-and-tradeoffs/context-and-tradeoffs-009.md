@@ -1,42 +1,42 @@
-# Phân biệt quyết định có chủ đích với vấn đề chưa được nhận diện
+# Distinguishing Intentional Decisions from Unrecognized Issues
 
-Hai đoạn mã có thể trông giống nhau nhưng mang ý nghĩa chất lượng rất khác nhau. Một vòng lặp tìm kiếm tuần tự có thể là lựa chọn hợp lý khi dữ liệu nhỏ và đã được giới hạn; cũng vòng lặp ấy có thể là nguyên nhân gây chậm nghiêm trọng khi dữ liệu tăng mà người viết chưa từng cân nhắc độ phức tạp. **Điểm khác biệt không chỉ nằm ở hình dạng mã, mà còn ở bối cảnh, nhận thức về hệ quả và cách kiểm soát rủi ro.**
+Two pieces of code can look identical yet carry very different quality implications. A sequential search loop can be a sensible choice when data is small and bounded; that exact same loop can cause severe slowdowns when data grows if the author never considered complexity. **The difference lies not just in the code's shape, but in context, awareness of consequences, and risk control.**
 
-Trong chương **Bối cảnh và đánh đổi** của `CODE_QUALITY_FUNDAMENTALS`, chúng ta học cách xác định khi nào một điểm chưa tối ưu là **quyết định kỹ thuật có chủ đích (intentional trade-off)** và khi nào đó là **vấn đề chưa được nhận diện (unrecognized issue)**. Kỹ năng này giúp đánh giá mã có đáng tin cậy, dễ hiểu và dễ thay đổi hay không, đồng thời tránh hai thái cực: luôn đòi mọi thứ phải hoàn hảo hoặc viện cớ “đánh đổi” để bỏ qua rủi ro.
+In the **Context and Trade-Offs** chapter of `CODE_QUALITY_FUNDAMENTALS`, we learn how to tell when a suboptimal spot is an **intentional trade-off** versus an **unrecognized issue**. This skill helps evaluate whether code is reliable, understandable, and changeable, while avoiding two extremes: demanding perfection everywhere or using “trade-off” as an excuse to ignore risks.
 
-Sau bài này, bạn có thể mô tả điều kiện để một đánh đổi được xem là có căn cứ; tìm dấu hiệu của vấn đề ẩn; đọc code review theo bối cảnh; và ghi lại quyết định đủ rõ để người khác biết **vì sao lựa chọn vẫn phù hợp hoặc khi nào phải xem xét lại**.
+After this lesson, you can describe the conditions for a trade-off to be considered well-founded; spot signs of hidden issues; read code reviews in context; and record decisions clearly enough for others to know **why the choice still fits or when it must be revisited**.
 
-## 1. Không phải mọi điểm yếu đều là một đánh đổi có chủ đích
+## 1. Not Every Weakness Is an Intentional Trade-Off
 
-Trong kỹ thuật phần mềm, nguồn lực, thời gian và yêu cầu có giới hạn. Ta thường phải ưu tiên một thuộc tính chất lượng hơn một thuộc tính khác: dùng giải pháp đơn giản để giảm chi phí bảo trì, chấp nhận tốn thêm bộ nhớ để tăng tốc truy vấn, hoặc giới hạn mức tổng quát để phục vụ đúng nhu cầu hiện tại.
+In software engineering, resources, time, and requirements are bounded. We often have to prioritize one quality attribute over another: using a simple solution to cut maintenance cost, accepting extra memory to speed up queries, or limiting generality to serve current needs cleanly.
 
-**Quyết định có chủ đích** là lựa chọn mà người chịu trách nhiệm:
+An **intentional decision** is a choice where the responsible person:
 
-1. Hiểu mục tiêu và các ràng buộc hiện tại.
-2. Biết có những phương án khác và các hệ quả đáng kể của từng phương án.
-3. Chọn một phương án vì lợi ích cụ thể, đồng thời nhận diện bất lợi hoặc rủi ro còn lại.
-4. Có cơ sở kiểm chứng rằng bất lợi ấy nằm trong mức chấp nhận được.
-5. Biết điều kiện nào sẽ khiến quyết định cần được xem xét lại.
+1. Understands current goals and constraints.
+2. Knows alternative options exist and the significant consequences of each.
+3. Picks one option for concrete benefits while identifying downsides or residual risks.
+4. Has verifiable grounds that those downsides stay within acceptable limits.
+5. Knows which conditions will trigger re-evaluating the decision.
 
-Ví dụ: *“Mỗi giỏ hàng có tối đa 10 dòng, danh mục giá truyền vào có tối đa 40 sản phẩm. Tra cứu tuần tự dễ đọc, tối đa khoảng 400 phép so sánh SKU mỗi lần tính tiền. Chúng ta chấp nhận cách này ở phiên bản hiện tại, theo dõi thời gian xử lý và chuyển sang tra cứu bằng `Map` nếu giới hạn dữ liệu thay đổi.”* Đây là một lập luận có thể kiểm tra được.
+Example: *“Each cart has at most 10 lines, and the passed-in price catalog has at most 40 products. Linear lookup is easy to read and takes at most about 400 SKU comparisons per checkout calculation. We accept this for the current release, monitor processing time, and will switch to a `Map` lookup if data limits change.”* This is a testable argument.
 
-Ngược lại, **vấn đề chưa được nhận diện** là điểm yếu mà người thực hiện hoặc nhóm chưa thấy, chưa hiểu đúng hoặc chưa đánh giá tác động. Ví dụ: viết vòng lặp tra cứu tuần tự chỉ vì nó hoạt động với 3 sản phẩm thử nghiệm, trong khi yêu cầu thực tế cho phép hàng chục nghìn sản phẩm; không ai đánh giá chi phí khi số dòng giỏ hàng tăng. Kết quả có thể đúng nhưng hiệu năng suy giảm mạnh ở dữ liệu thực.
+Conversely, an **unrecognized issue** is a weakness the author or team has not seen, has misunderstood, or has not assessed for impact. Example: writing a linear lookup loop just because it worked with 3 test products, while actual requirements allow tens of thousands of products; nobody checked cost when cart line count grows. Outputs may be right yet performance collapses on real data.
 
-Một số trạng thái khác cũng cần phân biệt:
+Several other states must also be distinguished:
 
-| Trạng thái | Đặc điểm nhận diện | Việc cần làm |
+| State | Identifying characteristics | Action needed |
 | --- | --- | --- |
-| **Đánh đổi có chủ đích** | Có mục tiêu, phương án đã cân nhắc, hệ quả, bằng chứng và điều kiện xem lại | Giữ quyết định khi các giả định còn đúng; theo dõi tác động |
-| **Vấn đề chưa được nhận diện** | Rủi ro hoặc giả định sai chưa được thấy hoặc kiểm tra | Điều tra, xác định tác động và ưu tiên xử lý |
-| **Vấn đề đã biết nhưng chưa có quyết định** | Nhóm nhận ra điểm yếu nhưng chưa xác định người chịu trách nhiệm, mức rủi ro hoặc thời hạn | Làm rõ quyết định; không gọi mặc định là “đã chấp nhận” |
-| **Lỗi cần sửa** | Hành vi vi phạm yêu cầu hoặc một nghĩa vụ bắt buộc về an toàn, dữ liệu, bảo mật | Xử lý theo mức độ nghiêm trọng; không dùng nhãn “đánh đổi” để hợp thức hóa lỗi |
-| **Nợ kỹ thuật được chấp nhận có kiểm soát** | Tạm hoãn cải thiện cấu trúc để đạt mục tiêu cụ thể, có phạm vi và cách trả nợ hoặc điều kiện xem lại | Quản lý tác động, chi phí tích lũy và thời điểm xử lý |
+| **Intentional trade-off** | Has goal, considered options, consequences, evidence, and review conditions | Keep decision while assumptions hold; monitor impact |
+| **Unrecognized issue** | Risk or wrong assumption has not been spotted or checked | Investigate, determine impact, and prioritize remediation |
+| **Known issue without a decision** | Team recognizes weakness yet has not set owner, risk level, or timeline | Clarify the decision; do not call it “accepted” by default |
+| **Bug that must be fixed** | Behavior violates requirements or mandatory obligations on safety, data, security | Handle according to severity; never use “trade-off” to legitimize a bug |
+| **Managed technical debt** | Temporarily deferring structural improvements for a concrete goal, with scope and repayment/review plan | Manage impact, accruing cost, and timeline to address |
 
-**Biết một vấn đề tồn tại chưa đủ để biến nó thành quyết định có chủ đích.** Một ghi chú “TODO: optimize later” chỉ cho thấy tác giả có nghi ngờ; nó chưa nói vì sao rủi ro chấp nhận được, ai theo dõi, khi nào cần cải thiện và điều gì xảy ra nếu không cải thiện.
+**Knowing an issue exists is not enough to turn it into an intentional decision.** A comment like “TODO: optimize later” only shows the author had a hunch; it does not state why the risk is acceptable, who tracks it, when to improve, or what happens if left unaddressed.
 
-## 2. Ví dụ Java: cùng cách tra cứu, hai cách đánh giá
+## 2. Java Example: Same Lookup, Two Evaluations
 
-Giả sử hệ thống bán hàng tính tổng tiền giỏ hàng bằng cách tìm giá theo SKU trong danh mục được truyền vào. Để bài toán tập trung vào lựa chọn cấu trúc dữ liệu, ta giả định dữ liệu đầu vào đã được xác thực ở lớp tiếp nhận: SKU khác `null`, giá không âm, SKU trong danh mục là duy nhất và danh sách không chứa phần tử `null`.
+Suppose a retail system calculates cart totals by looking up prices by SKU in a passed-in catalog. To keep focus on data-structure choice, assume inputs are already validated at the entry layer: non-`null` SKUs, non-negative prices, unique SKUs in the catalog, and lists containing no `null` elements.
 
 ```java
 import java.util.List;
@@ -75,200 +75,200 @@ final class CartTotalCalculator {
 }
 ```
 
-Trong ví dụ này, `record` cần Java 16 trở lên. `Math.multiplyExact` và `Math.addExact` phát hiện tràn số nguyên bằng cách ném `ArithmeticException`, thay vì âm thầm cho một kết quả sai. Đoạn mã tập trung vào phép tra cứu; việc xác thực và lấy danh mục từ nguồn đáng tin cậy là trách nhiệm của phần khác trong hệ thống.
+In this example, `record` requires Java 16 or higher. `Math.multiplyExact` and `Math.addExact` detect integer overflow by throwing `ArithmeticException`, instead of silently producing a wrong result. The snippet focuses on lookup; validating and fetching the catalog from a trusted source are responsibilities elsewhere in the system.
 
-### Bối cảnh A: một quyết định có thể chấp nhận được
+### Context A: An Acceptable Decision
 
-Ứng dụng dùng danh mục giá đã được giới hạn **không quá 40 sản phẩm** cho mỗi phép tính, và giỏ hàng **không quá 10 dòng**. Các giới hạn này được kiểm tra trước khi gọi phương thức. Việc quét danh mục theo từng dòng giỏ hàng đòi nhiều nhất khoảng `10 × 40 = 400` lần so sánh SKU; việc này được đánh giá trong mục tiêu hiệu năng của hệ thống.
+The application uses a price catalog bounded to **at most 40 products** per calculation and a cart of **at most 10 lines**. These limits are enforced before calling the method. Scanning the catalog per cart line takes at most about `10 × 40 = 400` SKU comparisons; this has been evaluated against the system's performance goals.
 
-Nhóm xem xét hai phương án:
+The team weighed two options:
 
-- **Tra cứu tuần tự như trên:** Dễ đọc, ít cấu trúc phụ trợ, không phải tạo chỉ mục trong bộ nhớ.
-- **Tạo `Map<String, Product>` trước khi tính:** Tra cứu trung bình gần hằng số cho mỗi SKU, đổi lại cần tạo chỉ mục, dùng thêm bộ nhớ và xử lý trường hợp SKU bị trùng theo một quy tắc rõ ràng.
+- **Linear scan as above:** Readable, minimal auxiliary structure, no in-memory index creation.
+- **Building a `Map<String, Product>` before calculating:** Near-constant average lookup per SKU, in exchange for index creation, extra memory, and handling duplicate SKUs via an explicit rule.
 
-Với giới hạn nhỏ và được thực thi, nhóm chọn tra cứu tuần tự để giữ mã đơn giản. Đây có thể là **đánh đổi có chủ đích** nếu kết luận dựa trên bằng chứng phù hợp, được ghi lại ngắn gọn và có tiêu chí xem lại. Con số 400 phép so sánh chỉ giúp ước lượng khối lượng công việc; **nó không tự chứng minh đạt mục tiêu độ trễ**. Việc đo trên môi trường và cấu hình đại diện vẫn cần thiết nếu hiệu năng là yêu cầu quan trọng.
+With small, enforced limits, the team chooses linear scan to keep code simple. This can be an **intentional trade-off** if grounded in suitable evidence, briefly documented, and paired with review criteria. The number 400 comparisons only estimates workload; **it does not by itself prove latency targets are met**. Measuring in a representative environment and configuration remains necessary if performance is critical.
 
-### Bối cảnh B: một vấn đề chưa được nhận diện
+### Context B: An Unrecognized Issue
 
-Cũng đoạn mã đó được tái sử dụng trong một endpoint xử lý giỏ hàng lớn, với danh mục có thể chứa **50.000 sản phẩm** và giỏ hàng có thể chứa **2.000 dòng**. Không có giới hạn hoặc đo đạc phù hợp; tác giả chỉ thử vài sản phẩm nên thấy chương trình phản hồi nhanh.
+That same code is reused in a large-cart endpoint where catalogs can hold **50,000 products** and carts can hold **2,000 lines**. No limits or proper measurements are in place; the author tested only a few products and saw fast responses.
 
-Trong trường hợp xấu, số lần so sánh SKU có thể lên đến `2.000 × 50.000 = 100.000.000`. Vấn đề không nằm ở việc vòng lặp `for` luôn xấu; nó nằm ở **giả định về quy mô không được kiểm chứng**. Mã có thể trả tổng tiền chính xác nhưng tiêu tốn thời gian CPU không phù hợp với yêu cầu vận hành.
+In the worst case, SKU comparisons can reach `2,000 × 50,000 = 100,000,000`. The issue is not that `for` loops are always bad; it lies in an **unverified assumption about scale**. Code can return the right total yet consume CPU time incompatible with operational needs.
 
-Độ phức tạp của cách tra cứu hiện tại xấp xỉ **O(C × P)**, trong đó `C` là số dòng giỏ hàng, `P` là số sản phẩm trong danh mục. Tạo chỉ mục `HashMap` một lần có thể đưa thời gian xử lý trung bình về khoảng **O(P + C)**, với chi phí thêm khoảng **O(P)** bộ nhớ và giả định hợp lý về hành vi băm. Đây là phân tích độ phức tạp, không phải cam kết về thời gian chạy tuyệt đối.
+The current lookup's complexity is roughly **O(C × P)**, where `C` is cart lines and `P` is catalog products. Building a `HashMap` index once can bring average processing time to roughly **O(P + C)**, at a cost of roughly **O(P)** extra memory and reasonable assumptions about hashing behavior. This is complexity analysis, not an absolute runtime guarantee.
 
 ```mermaid
 flowchart TD
-    A[Nhìn thấy vòng lặp tra cứu] --> B{Giới hạn dữ liệu có được xác nhận và thực thi?}
-    B -->|Có| C{Đã đánh giá chi phí và phương án khác?}
-    B -->|Không| D[Điều tra giả định và dữ liệu thực tế]
-    C -->|Có| E{Có bằng chứng và điều kiện xem lại?}
-    C -->|Không| D
-    E -->|Có| F[Đánh đổi có căn cứ trong bối cảnh hiện tại]
-    E -->|Không| G[Quyết định chưa đủ cơ sở]
-    D --> H[Đánh giá rủi ro rồi quyết định sửa hoặc chấp nhận]
+    A[Spot a lookup loop] --> B{Are data limits confirmed and enforced?}
+    B -->|Yes| C{Have costs and alternatives been assessed?}
+    B -->|No| D[Investigate assumptions and real data]
+    C -->|Yes| E{Are evidence and review triggers in place?}
+    C -->|No| D
+    E -->|Yes| F[Well-founded trade-off in current context]
+    E -->|No| G[Under-substantiated decision]
+    D --> H[Assess risk then decide to fix or accept]
     G --> H
 ```
 
-**Điểm mấu chốt:** Không thể kết luận một đoạn mã “tốt” hay “xấu” chỉ vì nó dùng vòng lặp lồng nhau. Phải đối chiếu với giới hạn dữ liệu, tần suất sử dụng, mục tiêu độ trễ, các lựa chọn khác và mức độ dễ thay đổi. Khi dữ liệu tăng vượt giới hạn ban đầu, một lựa chọn từng hợp lý **có thể hết phù hợp** mà không có nghĩa quyết định lúc đầu thiếu trách nhiệm.
+**Core takeaway:** You cannot label code “good” or “bad” solely because it uses nested loops. Cross-check against data limits, call frequency, latency targets, alternatives, and modifiability. When data outgrows original limits, a once-reasonable choice **can stop fitting** without implying the initial decision was irresponsible.
 
-## 3. Dấu hiệu cho thấy một quyết định thực sự có chủ đích
+## 3. Signs That a Decision Is Truly Intentional
 
-Một quyết định kỹ thuật không cần bản thiết kế dài hàng chục trang. Nhưng những người liên quan cần có thể trả lời các câu hỏi cốt lõi sau:
+A technical decision does not need a dozens-page design document. However, stakeholders should be able to answer these core questions:
 
-| Câu hỏi | Minh chứng hữu ích | Dấu hiệu cần làm rõ |
+| Question | Helpful evidence | Signs needing clarification |
 | --- | --- | --- |
-| **Tối ưu điều gì?** | Mục tiêu rõ: thời gian phản hồi, thời gian phát triển, khả năng đọc, chi phí vận hành | Chỉ nói “cách này tốt hơn” mà không nêu tiêu chí |
-| **Ràng buộc nào có thật?** | Giới hạn dữ liệu được kiểm tra, yêu cầu SLA/SLO, ngân sách, thời hạn | Phỏng đoán về số lượng người dùng hoặc hiệu năng |
-| **Đã cân nhắc lựa chọn nào?** | So sánh phương án A/B và lý do chọn | Chưa từng xem phương án khác nhưng gọi là “đánh đổi” |
-| **Mất gì khi chọn?** | Nêu tác động tới hiệu năng, độ phức tạp, tính linh hoạt hoặc chi phí | Chỉ liệt kê lợi ích, bỏ qua hệ quả bất lợi |
-| **Có bằng chứng gì?** | Bài kiểm thử, số đo, giới hạn kinh doanh, dữ liệu tải thật hoặc thử nghiệm phù hợp | Kết luận dựa trên “máy tôi chạy nhanh” |
-| **Ai quản lý rủi ro?** | Đầu mối hoặc nhóm chịu trách nhiệm và quy trình phản hồi | Không ai biết phải làm gì khi giả định thay đổi |
-| **Khi nào xem lại?** | Điều kiện kích hoạt: tải tăng, lỗi tăng, yêu cầu mới, mốc thời gian cụ thể nếu cần | “Để sau tối ưu” nhưng không có điểm kiểm tra |
+| **What is being optimized?** | Clear goal: response time, dev time, readability, operational cost | Merely saying “this way is better” with no criterion |
+| **Which constraints are real?** | Enforced data limits, SLA/SLO requirements, budget, deadlines | Guessing user counts or performance |
+| **Which options were considered?** | Comparing Option A/B and rationale for selection | Never looked at alternatives yet calls it a “trade-off” |
+| **What is given up by choosing it?** | States impact on performance, complexity, flexibility, or cost | Only lists benefits, omits downsides |
+| **What evidence exists?** | Tests, measurements, business limits, real load data, or relevant experiments | Concluding based on “it's fast on my machine” |
+| **Who manages the risk?** | Designated contact or owning team and response process | Nobody knows what to do if assumptions shift |
+| **When is it revisited?** | Triggers: load growth, error spike, new requirement, specific date if needed | “Optimize later” with no checkpoint |
 
-**Chủ đích không đồng nghĩa với đúng trong mọi hoàn cảnh.** Một quyết định có đủ thông tin vào lúc đưa ra vẫn có thể dẫn đến kết quả không như mong muốn. Khi bằng chứng mới xuất hiện, nhóm cần cập nhật quyết định, không cố bảo vệ phương án cũ bằng mọi giá.
+**Intentionality does not guarantee being right in every situation.** A well-informed decision at the time it was made can still lead to undesired outcomes. When new evidence emerges, the team should update the decision rather than defending the old choice at all costs.
 
-### Một bản ghi quyết định ngắn gọn
+### A Concise Decision Record
 
-Với quyết định có ảnh hưởng đáng kể, có thể lưu một **Architecture Decision Record (ADR)** ngắn trong tài liệu kỹ thuật, hoặc ghi nội dung tương đương vào mô tả pull request:
+For impactful decisions, keep a short **Architecture Decision Record (ADR)** in technical docs, or write equivalent details into the pull request description:
 
 ```text
-Quyết định: Giữ tra cứu SKU tuần tự ở bộ tính tiền.
-Bối cảnh: Tối đa 40 sản phẩm/danh mục và 10 dòng/giỏ;
-           giới hạn được xác thực trước khi tính.
-Phương án đã cân nhắc: Quét List; dựng Map theo SKU.
-Lựa chọn: Quét List vì luồng xử lý ngắn và dễ đọc.
-Đánh đổi: Mất O(C × P) phép so sánh thay vì O(P + C)
-          trung bình nếu tạo Map; chấp nhận dưới giới hạn hiện tại.
-Kiểm chứng: Test các trường hợp biên, đo thời gian tính
-            ở kích thước tối đa trên cấu hình đại diện.
-Điều kiện xem lại: Giới hạn sản phẩm/giỏ tăng, hoặc thời gian
-                 xử lý vượt mục tiêu đã thống nhất.
-Chủ sở hữu: Nhóm phụ trách giỏ hàng.
+Decision: Keep linear SKU lookup in checkout calculator.
+Context: Max 40 products/catalog and 10 lines/cart;
+         limits validated prior to calculation.
+Options considered: List scan; build Map by SKU.
+Choice: List scan for short, readable processing flow.
+Trade-off: O(C × P) comparisons instead of average O(P + C)
+           with a Map; acceptable under current limits.
+Verification: Boundary tests, measure calculation time
+              at max size on representative configuration.
+Review trigger: Product/cart limits increase, or processing
+                time exceeds agreed target.
+Owner: Cart team.
 ```
 
-Đây là **minh họa về nội dung cần ghi**, không phải xác nhận rằng phép đo đã diễn ra trong một dự án cụ thể. Bản ghi tốt thể hiện kết quả đo hoặc liên kết tới bằng chứng thực tế sau khi kiểm chứng xong. Với lựa chọn nhỏ, một vài dòng giải thích trong pull request có thể đủ. Không cần tạo ADR cho từng biến hay từng câu lệnh `if`.
+This is an **illustration of what to record**, not confirmation that measurements took place in a real project. A good record shows measured results or links to actual evidence once verification completes. For small choices, a couple of explanation lines in a pull request suffice. Do not create an ADR for every variable or `if` statement.
 
-## 4. Làm sao phát hiện vấn đề chưa được nhận diện?
+## 4. How to Detect Unrecognized Issues
 
-Vấn đề ẩn thường xuất hiện qua **giả định không được phát biểu**, sự lệch nhau giữa mã và môi trường sử dụng, hoặc sự thiếu vắng kiểm chứng ở những điểm có rủi ro.
+Hidden issues often surface through **unstated assumptions**, mismatches between code and its operating environment, or missing verification at risky points.
 
-### 4.1. Truy ngược các giả định
+### 4.1. Trace Back Assumptions
 
-Khi đọc một triển khai, hãy tìm những giả định dù mã không ghi ra:
+When reading an implementation, look for assumptions left unwritten in code:
 
-- **Quy mô:** Dữ liệu có luôn nhỏ không? Giới hạn được thực thi hay chỉ là thói quen sử dụng hiện tại?
-- **Đầu vào:** Có thể có giá trị `null`, trùng lặp, âm, quá lớn hoặc chuỗi không hợp lệ không?
-- **Thứ tự và đồng thời:** Có hai luồng cùng sửa dữ liệu không? Có yêu cầu phải xử lý theo thứ tự không?
-- **Hệ thống bên ngoài:** Mạng, cơ sở dữ liệu và dịch vụ đối tác có thể lỗi, timeout hoặc trả phản hồi trễ không?
-- **Thay đổi theo thời gian:** Quy tắc kinh doanh, loại dữ liệu, thị trường và số lượng người dùng có thể thay đổi thế nào?
+- **Scale:** Does data always stay small? Are limits enforced or merely current usage habits?
+- **Inputs:** Could there be `null`, duplicates, negatives, oversized values, or malformed strings?
+- **Ordering and concurrency:** Can two threads mutate data simultaneously? Is ordered processing required?
+- **External systems:** Can networks, databases, and partner services fail, time out, or respond slowly?
+- **Changes over time:** How might business rules, data types, markets, and user counts evolve?
 
-Nếu một giả định quyết định tính đúng hoặc tính ổn định của mã, nó cần được xác nhận bằng hợp đồng đầu vào, kiểm thử, số đo hoặc tài liệu sản phẩm phù hợp. **Thiếu chứng cứ không tự động chứng minh có lỗi**, nhưng là lý do chính đáng để hỏi tiếp.
+If an assumption determines correctness or stability, it must be backed by input contracts, tests, measurements, or relevant product docs. **Lack of evidence does not automatically prove a bug**, yet it is legitimate grounds to ask further.
 
-### 4.2. Tìm “khoảng trống kiểm thử”
+### 4.2. Look for “Testing Gaps”
 
-Ví dụ một hàm chuyển tiền chỉ được thử ở số dư đủ lớn. Nhóm có thể đã bỏ sót giao dịch đồng thời, lỗi kết nối hoặc việc gửi yêu cầu hai lần. Các khoảng trống này đáng điều tra vì tác động cao, dù bản thân chúng chưa đủ để khẳng định hệ thống đang sai.
+For example, a money-transfer function is tested only with sufficient balances. The team may have missed concurrent transactions, connection failures, or duplicate request submissions. These gaps merit investigation because of high impact, even though gaps alone do not prove the system is broken.
 
-Đối với mã có rủi ro, hãy nghĩ tới **trường hợp biên, lỗi hệ thống phụ thuộc, đồng thời, dữ liệu lớn và quyền truy cập**. Tuy nhiên, không thể chỉ kiểm thử toàn bộ các nhánh mà bỏ qua tính hợp lý của yêu cầu: kiểm thử giúp kiểm chứng những giả định đã được nêu, trong khi review tốt còn cố gắng **phát hiện giả định chưa từng được đặt câu hỏi**.
+For risky code, think of **boundary cases, dependency failures, concurrency, large data, and access control**. However, do not merely test every branch while ignoring requirement soundness: testing verifies stated assumptions, whereas good reviews also try to **uncover assumptions never questioned**.
 
-### 4.3. Quan sát mã thay đổi lan rộng
+### 4.3. Watch for Broad Ripple Edits
 
-Một sửa đổi rất nhỏ nhưng phải chạm đến nhiều lớp không liên quan có thể cho thấy mô-đun phụ thuộc quá chặt hoặc logic bị sao chép. Nếu nhóm chưa nhận thấy điều này, đó là vấn đề cấu trúc cần khảo sát.
+A tiny change requiring edits across many unrelated layers can indicate overly tight module coupling or duplicated logic. If the team has not noticed this, it is a structural issue worth investigating.
 
-Ngược lại, việc chạm nhiều file cũng có thể là hệ quả hợp lý của một yêu cầu thật sự ảnh hưởng nhiều thành phần. Cần xem **vì sao các file cùng thay đổi**, thay vì dùng số file sửa làm thước đo chất lượng duy nhất.
+Conversely, touching many files can also be the logical consequence of a requirement genuinely spanning multiple components. Look at **why files change together**, instead of using edited file count as the sole quality metric.
 
-### 4.4. Tìm bằng chứng mâu thuẫn với lời giải thích
+### 4.4. Spot Claims Contradicted by Evidence
 
-Các câu như “đủ nhanh”, “dữ liệu sẽ không lớn”, “không cần test vì đơn giản” hoặc “API này không bao giờ đổi” là **giả thuyết cần kiểm chứng**. Đặt câu hỏi ngắn, cụ thể:
+Statements like “fast enough”, “data won't get big”, “no tests needed because it's simple”, or “this API never changes” are **hypotheses requiring verification**. Ask short, concrete questions:
 
-> “Giới hạn dữ liệu này được kiểm tra ở đâu? Nếu đối tác gửi lượng dữ liệu gấp 100 lần thì điều gì xảy ra?”
+> “Where is this data limit checked? What happens if a partner sends 100× more data?”
 
-Mục tiêu của review là phát hiện thông tin còn thiếu và rủi ro thực tế, không phải quy kết tác giả cẩu thả khi chưa có đủ dữ kiện.
+The goal of review is uncovering missing information and real risks, not accusing the author of carelessness without sufficient facts.
 
-## 5. Đánh đổi có chủ đích không phải giấy phép bỏ qua yêu cầu bắt buộc
+## 5. Intentional Trade-Offs Are Not a License to Skip Mandatory Requirements
 
-Có những lựa chọn chỉ hợp lý **bên trong phạm vi yêu cầu và mức rủi ro được phép chấp nhận**. Không thể gọi việc bỏ kiểm tra quyền truy cập là “đánh đổi hiệu năng” khi hệ thống bắt buộc phải bảo vệ dữ liệu. Tương tự, không nên mô tả việc âm thầm tính sai tiền là “ưu tiên tốc độ” nếu tính đúng là yêu cầu cốt lõi.
+Some choices are valid only **inside acceptable requirement bounds and risk limits**. Skipping access control cannot be called a “performance trade-off” when the system is obligated to protect data. Likewise, silently miscalculating money cannot be described as “prioritizing speed” if accuracy is a core requirement.
 
-Để tránh nhầm lẫn, hãy tách ba loại chi phí:
+To avoid confusion, separate three kinds of cost:
 
-1. **Chi phí tối ưu hóa thêm:** Chẳng hạn dùng nhiều bộ nhớ hơn để giảm số lần tra cứu, hoặc viết thêm cơ chế caching để giảm độ trễ. Đây thường là nơi có thể cân nhắc lựa chọn.
-2. **Chi phí bảo trì tương lai:** Chẳng hạn giữ một cấu trúc đơn giản dù biết sẽ cần tái cấu trúc khi quy mô tăng. Cần dự kiến điểm thay đổi và cách phát hiện.
-3. **Hậu quả của việc vi phạm yêu cầu:** Chẳng hạn rò rỉ dữ liệu nhạy cảm, sai số tiền, bỏ qua xác thực bắt buộc hoặc mất dữ liệu. Những rủi ro này phải được xử lý theo nghĩa vụ và mức nghiêm trọng, không thể tự ý đánh đổi chỉ vì tiến độ.
+1. **Incremental optimization cost:** e.g., using more memory to cut lookups, or writing caching logic to reduce latency. This is normally where options can be weighed.
+2. **Future maintenance cost:** e.g., keeping a simple structure knowing refactoring will be needed as scale grows. Identify the change point and detection method.
+3. **Consequences of violating requirements:** e.g., leaking sensitive data, wrong amounts, skipping mandatory auth, or data loss. These risks must be addressed per obligation and severity—never traded away casually for schedule.
 
-Trong dự án thật, có thể tồn tại cơ chế chấp nhận rủi ro chính thức ở cấp tổ chức. Việc một cá nhân biết vấn đề hoặc nói “sếp đồng ý” không thay thế cho thẩm quyền phê duyệt và bằng chứng cần thiết, đặc biệt khi liên quan đến bảo mật, tiền hoặc dữ liệu cá nhân.
+In real projects, formal organizational risk-acceptance mechanisms may exist. An individual knowing about an issue or saying “the boss okayed it” does not replace required approval authority and evidence, especially around security, money, or personal data.
 
-## 6. Phân biệt ba tình huống dễ bị đánh đồng
+## 6. Distinguishing Three Commonly Conflated Situations
 
-### Tình huống A: Chấp nhận trùng lặp nhỏ để tránh phụ thuộc sai
+### Situation A: Accepting Minor Duplication to Avoid Wrong Coupling
 
-Hai màn hình độc lập có hai chuỗi giao diện giống nhau. Nhóm biết về sự lặp lại nhưng chưa trừu tượng thành một thư viện chia sẻ vì nội dung có khả năng thay đổi theo hai hướng khác nhau. Lựa chọn có thể có căn cứ nếu tác động nhỏ, ranh giới rõ và việc tách sau này dễ thực hiện.
+Two independent screens share two similar UI strings. The team knows about the repetition yet holds off abstracting into a shared library because copy is likely to diverge. The choice can be justified if impact is small, boundaries are clear, and extracting later is easy.
 
-Điều cần xem lại: Nếu hai nơi thực sự phải giữ **cùng một quy tắc nghiệp vụ**, việc sao chép có thể gây sai lệch kết quả. Khi đó, lý do “tránh phụ thuộc” không đủ để phủ nhận nhu cầu có nguồn quy tắc thống nhất.
+What to double-check: If both places genuinely must uphold the **same business rule**, copying can cause inconsistent outcomes. In that case, “avoiding coupling” does not override the need for a single source of truth.
 
-### Tình huống B: Thiếu xử lý timeout của dịch vụ ngoài
+### Situation B: Missing Timeouts on External Services
 
-Một ứng dụng gọi API đối tác mà không đặt timeout. Tác giả chỉ thử khi đối tác phản hồi ngay. Nếu không ai đánh giá trường hợp đối tác bị treo, đây là **vấn đề chưa được nhận diện**. Sau khi phát hiện, nhóm cần xác định yêu cầu thời gian chờ, hành vi khi lỗi, cơ chế retry phù hợp và các tác động liên quan. Chỉ thêm `TODO` không giải quyết được nguy cơ tài nguyên bị giữ quá lâu.
+An app calls a partner API without setting a timeout. The author only tested when the partner replied immediately. If nobody evaluated a hanging partner, this is an **unrecognized issue**. Once spotted, the team must define timeout requirements, failure behavior, appropriate retry policies, and side effects. Adding a `TODO` alone does not solve the risk of holding resources indefinitely.
 
-### Tình huống C: Biết hệ thống cũ khó thay đổi nhưng hoãn nâng cấp
+### Situation C: Knowing Legacy Code Is Hard to Change but Deferring Upgrade
 
-Một module có cấu trúc khó kiểm thử nhưng không được sửa trong đợt triển khai gấp. Nếu nhóm đã phân tích tác động, giới hạn phần mã được thay, có kiểm thử bảo vệ hành vi hiện tại và lên kế hoạch tái cấu trúc khi có công việc liên quan, đó có thể là **nợ kỹ thuật được chấp nhận có kiểm soát**.
+A module has hard-to-test structure yet is left untouched during an urgent release. If the team analyzed impact, isolated modified lines, has tests guarding existing behavior, and scheduled refactoring alongside related upcoming work, that can be **controlled technical debt**.
 
-Nếu nhóm chỉ nói “sẽ làm sau” mà không ghi rõ ảnh hưởng hoặc điều kiện xử lý, vấn đề **đã được phát hiện** nhưng chưa có quyết định đủ căn cứ. Đừng nhầm lẫn việc trì hoãn thụ động với đánh đổi có quản lý.
+If the team merely says “we'll do it later” without recording impact or remediation triggers, the issue is **detected** yet lacks a well-founded decision. Do not confuse passive procrastination with managed trade-offs.
 
-## 7. Quy trình 6 bước dùng trong code review và thiết kế
+## 7. A 6-Step Process for Code Review and Design
 
-Khi gặp một đoạn mã có vẻ chưa tối ưu, hãy đi theo quy trình ngắn sau:
+When encountering seemingly suboptimal code, follow this short process:
 
-1. **Xác định hiện tượng cụ thể.** Ví dụ: “Mỗi dòng giỏ hàng quét lại toàn bộ danh mục giá”, thay vì kết luận “mã kém”.
-2. **Hỏi bối cảnh và giới hạn.** Đầu vào tối đa bao nhiêu? Tần suất gọi thế nào? Có ràng buộc về chi phí, độ trễ, độ tin cậy hoặc thời hạn không?
-3. **Phác thảo phương án thay thế.** Đổi cấu trúc dữ liệu, tách trách nhiệm, thêm kiểm thử hay giữ nguyên? Mỗi phương án được gì và mất gì?
-4. **Đánh giá tác động bằng chứng cứ.** Xem hợp đồng, kiểm thử, số đo, kết quả tái hiện lỗi hoặc phân tích độ phức tạp phù hợp. Ghi rõ phần còn chưa chắc chắn.
-5. **Ra quyết định và thể hiện lý do.** Sửa ngay nếu có lỗi hoặc rủi ro không thể chấp nhận; nếu giữ, nêu phạm vi áp dụng, lý do, người quản lý rủi ro và điều kiện xem xét lại.
-6. **Theo dõi các giả định quan trọng.** Khi dữ liệu, tải, quy tắc hoặc mục tiêu thay đổi, đánh giá lại thay vì lặp lại một quyết định cũ như chân lý bất biến.
+1. **Describe the concrete observation.** E.g., “Each cart line scans the whole price catalog”, rather than concluding “bad code”.
+2. **Ask about context and limits.** What is max input size? Call frequency? Constraints on cost, latency, reliability, or deadlines?
+3. **Sketch alternatives.** Change data structures, split responsibilities, add tests, or keep as-is? What does each gain and lose?
+4. **Assess impact with evidence.** Check contracts, tests, measurements, bug reproductions, or complexity analysis. Note remaining uncertainties.
+5. **Decide and articulate rationale.** Fix immediately if it is a bug or unacceptable risk; if kept, state applicability scope, rationale, risk owner, and review trigger.
+6. **Track key assumptions.** When data, load, rules, or goals change, re-evaluate instead of repeating an old decision as immutable dogma.
 
-### Cách trao đổi mang tính xây dựng
+### Communicating Constructively
 
-Thay vì nhận xét “Sao không dùng `HashMap`? Viết thế này sai nguyên tắc”, hãy hỏi:
+Instead of commenting “Why not use `HashMap`? Writing it like this breaks principles”, ask:
 
-> “Đoạn này quét danh mục cho từng dòng giỏ hàng. Danh mục và giỏ được giới hạn ở mức nào? Nếu kích thước tăng, chúng ta có cần tạo chỉ mục SKU không?”
+> “This scans the catalog for every cart line. How are catalog and cart sizes bounded? If size grows, should we build an SKU index?”
 
-Người viết có thể trả lời bằng giới hạn và dữ liệu đo được; hoặc câu hỏi sẽ giúp phát hiện một giả định chưa được kiểm chứng. Cả hai đều là kết quả có ích của code review.
+The author may reply with enforced limits and measurements; or the question may surface an unverified assumption. Both are valuable code review outcomes.
 
-## 8. Những ngộ nhận cần tránh
+## 8. Misconceptions to Avoid
 
-| Ngộ nhận | Cách hiểu đúng hơn |
+| Misconception | Better understanding |
 | --- | --- |
-| “Đã có comment giải thích thì là đánh đổi có chủ đích.” | Comment có thể mô tả ý định, nhưng vẫn cần cơ sở, hệ quả và ranh giới chấp nhận. |
-| “Lập trình viên giàu kinh nghiệm chọn nên chắc chắn đúng.” | Kinh nghiệm giúp đánh giá nhưng không thay thế dữ liệu và yêu cầu của hệ thống. |
-| “Không phải best practice tức là mã kém.” | Quy ước và mẫu thiết kế phải được áp dụng phù hợp với mục tiêu, quy mô, chi phí. |
-| “Không có bug trong test tức là không có vấn đề.” | Kiểm thử hiện có có thể chưa bao phủ các giả định sai, dữ liệu lớn hoặc lỗi của dịch vụ ngoài. |
-| “Biết có nợ kỹ thuật là đủ; cứ để sau.” | Cần cân nhắc tác động, ưu tiên, trách nhiệm và điều kiện thanh toán khoản nợ. |
-| “Đã chọn có chủ đích thì không cần đổi nữa.” | Lựa chọn cần được đánh giá lại khi bối cảnh hoặc bằng chứng thay đổi. |
-| “Cứ thêm nhiều lớp trừu tượng là an toàn hơn.” | Trừu tượng quá sớm cũng tạo chi phí, phụ thuộc và đường đi khó theo dõi. |
+| “An explanatory comment makes it an intentional trade-off.” | Comments may describe intent, yet rationale, consequences, and acceptance bounds are still needed. |
+| “An experienced developer chose it, so it must be right.” | Experience informs judgment yet never replaces system data and requirements. |
+| “Not following a best practice means bad code.” | Conventions and patterns must fit goals, scale, and cost. |
+| “No bugs in tests means no problems.” | Existing tests may miss flawed assumptions, large data, or external service failures. |
+| “Knowing technical debt exists is enough; leave it for later.” | Impact, priority, ownership, and repayment conditions must be weighed. |
+| “Chosen intentionally means never needing to change it.” | Choices must be re-evaluated when context or evidence changes. |
+| “Adding more abstraction layers is always safer.” | Premature abstraction also brings cost, coupling, and hard-to-trace paths. |
 
-## 9. Bài tập tự kiểm tra
+## 9. Self-Check Exercises
 
-**Câu 1.** Một lập trình viên viết vòng lặp lồng nhau trên tập dữ liệu lớn, khi review nói: “Em biết cách này chậm nhưng chưa có thời gian sửa.” Đã đủ cơ sở gọi đó là đánh đổi có chủ đích chưa?
+**Question 1.** A developer writes nested loops over a large dataset and says during review: “I know this is slow, I just didn't have time to fix it.” Is that enough to call it an intentional trade-off?
 
-*Gợi ý:* Chưa. Cần biết độ chậm có vượt mục tiêu không, tác động tới người dùng, phương án thay thế, cơ sở chấp nhận rủi ro và điều kiện xử lý. Đây là vấn đề đã được biết tới, nhưng quyết định chưa được trình bày đầy đủ.
+*Hint:* No. You need to know whether the slowness violates targets, user impact, alternatives, risk-acceptance grounds, and remediation triggers. This is a known issue, but the decision is not adequately framed.
 
-**Câu 2.** Nhóm đã giới hạn dữ liệu, đo được thời gian xử lý phù hợp và ghi rõ ngưỡng phải tối ưu lại. Sau sáu tháng, sản phẩm nâng giới hạn dữ liệu lên gấp 100 lần. Việc giữ thuật toán cũ có còn hợp lý không?
+**Question 2.** A team bounded data, measured acceptable runtime, and documented when to re-optimize. Six months later, the product raises the data limit 100×. Is keeping the old algorithm still reasonable?
 
-*Gợi ý:* Cần đánh giá lại. Quyết định trước đó có thể từng đúng; giả định thay đổi khiến bằng chứng cũ không còn đủ để kết luận.
+*Hint:* It needs re-evaluation. The earlier decision may have been right then; changed assumptions mean old evidence is no longer enough to conclude safety.
 
-**Câu 3.** Một hàm xử lý thanh toán không kiểm tra quyền truy cập để giảm vài mili giây. Tác giả ghi ADR với lý do và số đo đầy đủ. Có nên coi đây là đánh đổi chất lượng thông thường không?
+**Question 3.** A payment handler skips access-control checks to shave off a few milliseconds. The author writes a full ADR with rationale and measurements. Should this be treated as a normal quality trade-off?
 
-*Gợi ý:* Không. Ghi tài liệu không hợp thức hóa việc vi phạm yêu cầu bảo mật bắt buộc. Cần giải quyết việc kiểm soát quyền truy cập theo yêu cầu và đánh giá phương án tối ưu khác.
+*Hint:* No. Documenting does not legitimize violating mandatory security requirements. Access control must be enforced per requirements while exploring other optimization options.
 
-**Câu 4.** Một reviewer phát hiện mã có thể lỗi khi dịch vụ đối tác không phản hồi; tác giả chưa từng nghĩ đến trường hợp này. Trước khi kết luận cách xử lý, nên làm gì?
+**Question 4.** A reviewer spots that code could fail if a partner service stops responding; the author had never considered that case. Before deciding on a fix, what should be done?
 
-*Gợi ý:* Xác minh hành vi thực tế, tìm yêu cầu timeout và mức độ ảnh hưởng, kiểm tra khả năng giữ tài nguyên hoặc gây lỗi dây chuyền, rồi lựa chọn xử lý phù hợp và bổ sung kiểm chứng.
+*Hint:* Verify actual behavior, find timeout requirements and impact severity, check risks of resource exhaustion or cascading failures, then choose appropriate handling and add verification.
 
-**Câu 5.** Hai module có vài dòng mã định dạng giống nhau. Có nhất thiết phải tạo thư viện chung ngay không?
+**Question 5.** Two modules share a few lines of similar formatting code. Is it strictly necessary to create a shared library immediately?
 
-*Gợi ý:* Không. Xác định đây là chi tiết giao diện độc lập hay một quy tắc bắt buộc đồng nhất; cân nhắc mức độ trùng lặp, lý do thay đổi, chi phí phụ thuộc và khả năng sửa sau này.
+*Hint:* No. Determine whether this is an independent presentation detail or a rule required to stay uniform; weigh duplication size, reasons to change, dependency cost, and ease of future extraction.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Một đánh đổi có chủ đích là quyết định có mục tiêu, bằng chứng, hệ quả được nhận diện và điều kiện xem lại.** Một vấn đề chưa được nhận diện thường nằm trong giả định chưa được kiểm chứng hoặc tác động chưa được dự liệu. Còn một vấn đề đã biết nhưng bị trì hoãn không mặc nhiên là đánh đổi được quản lý.
+**An intentional trade-off is a decision with a goal, evidence, recognized consequences, and review conditions.** An unrecognized issue usually hides inside unverified assumptions or unanticipated impacts. Meanwhile, a known issue that is merely postponed is not automatically a managed trade-off.
 
-Đánh giá chất lượng mã nguồn cần xem cả **mã, yêu cầu và bối cảnh vận hành**. Khi gặp một giải pháp có vẻ chưa tối ưu, hãy làm rõ tác động và giả định trước khi phán xét; khi phát hiện rủi ro, hãy biến nó thành một quyết định minh bạch và có trách nhiệm. Cách làm đó giúp phần mềm tiếp tục **đáng tin cậy, dễ hiểu và dễ thay đổi** khi hệ thống phát triển.
+Evaluating source code quality requires looking at **code, requirements, and operational context** together. When encountering a seemingly suboptimal solution, clarify impact and assumptions before judging; when uncovering risk, turn it into a transparent, accountable decision. That practice keeps software **reliable, understandable, and changeable** as the system grows.

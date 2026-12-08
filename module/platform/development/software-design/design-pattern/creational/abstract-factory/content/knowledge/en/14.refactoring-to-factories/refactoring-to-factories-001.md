@@ -1,16 +1,16 @@
-# Nhận diện điểm khởi tạo trùng lặp và điều kiện chọn biến thể trong mã Java hiện hữu
+# Identifying Duplicate Instantiation Points and Variant Selection Conditions in Existing Java Code
 
-Trong quá trình **tái cấu trúc** một ứng dụng Java, việc phát hiện đúng nơi mã đang tạo đối tượng thường quan trọng hơn việc vội vàng thêm một lớp có tên `Factory`. Với mẫu thiết kế **Abstract Factory**, điều cần nhận ra là **nhiều nơi đang chọn và khởi tạo những nhóm đối tượng có liên quan, theo cùng một biến thể**. Khi những lựa chọn này nằm rải rác trong mã nghiệp vụ, việc thêm biến thể mới dễ khiến hàng loạt lớp phải sửa theo.
+During the **refactoring** of a Java application, pinpointing exactly where the code creates objects is often more important than rushing to add a class named `Factory`. With the **Abstract Factory** design pattern, what needs to be recognized is **multiple places selecting and instantiating groups of related objects according to the same variant**. When these choices are scattered across business code, adding a new variant easily forces a whole series of classes to be modified.
 
-Bài học thuộc mạch **Học về abstract factory trong design pattern** của module `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY`. Mục tiêu ở đây là **đọc và chẩn đoán mã Java hiện hữu**: xác định điểm khởi tạo lặp lại, truy vết điều kiện chọn biến thể, nhận diện nhóm sản phẩm cần tương thích và quyết định khi nào Abstract Factory là một hướng tái cấu trúc hợp lý.
+This lesson belongs to the **Learning Abstract Factory in Design Patterns** track of the `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` module. The goal here is to **read and diagnose existing Java code**: identify repeated instantiation points, trace variant selection conditions, recognize compatible product groups, and decide when Abstract Factory is a reasonable refactoring direction.
 
-Sau bài này, bạn cần có khả năng trả lời ba câu hỏi khi xem một đoạn mã: **đối tượng được tạo ở đâu?**, **biến thể được quyết định ở đâu?**, và **những đối tượng nào phải được tạo theo cùng một lựa chọn?**
+After this lesson, you should be able to answer three questions when examining a piece of code: **where are objects created?**, **where is the variant decided?**, and **which objects must be created under the same selection?**
 
-## 1. Quan sát từ một ví dụ Java hiện hữu
+## 1. Observations from an Existing Java Example
 
-Giả sử ứng dụng có hai giao diện: trang tổng quan (`DashboardPage`) và trang thiết lập (`SettingsPage`). Mỗi trang cần một nút bấm (`Button`) và một hộp thoại (`Dialog`). Ứng dụng hỗ trợ hai bộ giao diện `LIGHT` và `DARK`; các lớp `LightButton`, `LightDialog`, `DarkButton`, `DarkDialog` đã tồn tại và hiện thực các interface tương ứng.
+Suppose an application has two views: a dashboard page (`DashboardPage`) and a settings page (`SettingsPage`). Each page needs a button (`Button`) and a dialog (`Dialog`). The application supports two themes, `LIGHT` and `DARK`; the classes `LightButton`, `LightDialog`, `DarkButton`, and `DarkDialog` already exist and implement the corresponding interfaces.
 
-Đoạn mã rút gọn dưới đây thể hiện cách hai trang đang tự chọn sản phẩm cụ thể:
+The simplified code below shows how the two pages are currently selecting concrete products themselves:
 
 ~~~java
 enum Theme {
@@ -25,8 +25,8 @@ interface Dialog {
     void open();
 }
 
-// Các lớp LightButton, DarkButton thực hiện Button;
-// LightDialog, DarkDialog thực hiện Dialog.
+// LightButton and DarkButton implement Button;
+// LightDialog and DarkDialog implement Dialog.
 
 final class DashboardPage {
     void show(Theme theme) {
@@ -65,75 +65,75 @@ final class SettingsPage {
 }
 ~~~
 
-Mã trên vẫn có thể chạy đúng. Vấn đề bộc lộ khi cần thêm `HIGH_CONTRAST`, đổi constructor của `DarkDialog`, hoặc bảo đảm mọi màn hình dùng cùng một bộ giao diện.
+The code above can still run properly. The problem surfaces when you need to add `HIGH_CONTRAST`, change `DarkDialog`'s constructor, or ensure every screen uses the same theme set.
 
-Hãy quan sát riêng ba dấu hiệu:
+Observe three distinct signs:
 
-1. **Khởi tạo bị lặp:** cả hai trang đều gọi `new LightButton()`, `new LightDialog()`, `new DarkButton()` và `new DarkDialog()`.
-2. **Cùng một điều kiện chọn biến thể:** cả hai trang đều hỏi `theme == Theme.LIGHT` để quyết định các lớp cụ thể.
-3. **Các sản phẩm đi theo một họ:** nếu chọn `LIGHT`, cả nút và hộp thoại phải thuộc họ `LIGHT`; nếu chọn `DARK`, cả hai phải thuộc họ `DARK`.
+1. **Repeated instantiation:** both pages call `new LightButton()`, `new LightDialog()`, `new DarkButton()`, and `new DarkDialog()`.
+2. **Same variant selection condition:** both pages check `theme == Theme.LIGHT` to decide the concrete classes.
+3. **Products belong to a family:** if `LIGHT` is selected, both the button and the dialog must belong to the `LIGHT` family; if `DARK` is selected, both must belong to the `DARK` family.
 
-Dấu hiệu thứ ba là điểm quyết định: bài toán có **một họ sản phẩm liên quan**. Chỉ nhìn thấy `new` hoặc `if` chưa đủ để kết luận cần Abstract Factory.
+The third sign is the deciding point: the problem involves **a family of related products**. Merely seeing `new` or `if` is not enough to conclude that Abstract Factory is needed.
 
-## 2. Điểm khởi tạo trùng lặp không chỉ là những dòng giống hệt nhau
+## 2. Duplicate Instantiation Points Are Not Just Identical Lines
 
-Một **điểm khởi tạo** là vị trí chịu trách nhiệm quyết định và tạo ra một đối tượng, chẳng hạn gọi constructor, gọi phương thức tạo tĩnh hoặc yêu cầu một thành phần khác cấp đối tượng.
+An **instantiation point** is a location responsible for deciding and creating an object, such as calling a constructor, calling a static factory method, or requesting another component to provide an object.
 
-Trong mã Java, hãy chú ý các dạng sau:
+In Java code, watch for the following forms:
 
-| Dạng xuất hiện | Ví dụ | Điều cần hỏi |
+| Appearance form | Example | Question to ask |
 | --- | --- | --- |
-| Gọi constructor trực tiếp | `new LightButton()` | Có bao nhiêu nơi phụ thuộc vào lớp cụ thể này? |
-| Tạo theo nhánh điều kiện | `theme == LIGHT ? new LightButton() : new DarkButton()` | Điều kiện tương tự có lặp ở nơi khác không? |
-| Dùng `switch` để chọn lớp | `switch (theme) { ... }` | Có nhiều sản phẩm cùng phụ thuộc vào `theme` không? |
-| Hàm tạo tĩnh hoặc hàm trợ giúp | `Widgets.newButton(theme)` | Logic chọn biến thể đã được gom hết hay vẫn rải rác? |
-| Cấu hình hoặc ánh xạ | `creators.get(theme).get()` | Bộ ánh xạ có tạo một họ sản phẩm nhất quán không? |
-| Khởi tạo gián tiếp qua DI | `provider.get()` | Có nơi nào vẫn tự chọn các implementation không? |
+| Direct constructor call | `new LightButton()` | How many places depend on this concrete class? |
+| Conditional creation | `theme == LIGHT ? new LightButton() : new DarkButton()` | Is a similar condition repeated elsewhere? |
+| Using `switch` to pick a class | `switch (theme) { ... }` | Do multiple products depend on `theme` together? |
+| Static creation or helper function | `Widgets.newButton(theme)` | Has the variant selection logic been consolidated or is it still scattered? |
+| Configuration or mapping | `creators.get(theme).get()` | Does the mapping produce a consistent product family? |
+| Indirect instantiation via DI | `provider.get()` | Are any places still choosing implementations themselves? |
 
-**Trùng lặp cú pháp** dễ nhận thấy khi cùng một khối `if/else` được sao chép. **Trùng lặp về quyết định** tinh vi hơn: hai đoạn mã có thể khác cách viết nhưng cùng mã hóa quy tắc *“chọn LIGHT thì tạo LightButton và LightDialog”*.
+**Syntactic duplication** is easy to spot when the same `if/else` block is copied. **Decision duplication** is subtler: two pieces of code may be written differently yet encode the same rule *"choosing LIGHT creates LightButton and LightDialog"*.
 
-Ví dụ, hai đoạn dưới đây có cùng trách nhiệm lựa chọn biến thể, dù không trùng từng dòng:
+For example, the two snippets below share the same variant selection responsibility, even though they do not duplicate line by line:
 
 ~~~java
-// Nơi A: if/else
+// Place A: if/else
 Button button = theme == Theme.LIGHT
         ? new LightButton()
         : new DarkButton();
 
-// Nơi B: switch
+// Place B: switch
 Dialog dialog = switch (theme) {
     case LIGHT -> new LightDialog();
     case DARK -> new DarkDialog();
 };
 ~~~
 
-Nếu cả hai đều thuộc cùng một luồng tạo giao diện, quy tắc chọn họ sản phẩm vẫn bị chia đôi. Đổi tên lớp, thêm biến thể hoặc thay quy ước tương thích sẽ tác động đến nhiều điểm.
+If both belong to the same UI creation flow, the rule for selecting the product family is still split in two. Renaming a class, adding a variant, or changing compatibility conventions will impact multiple places.
 
-Ngược lại, hai lệnh `new ArrayList<>()` ở hai phương thức độc lập **không tự động** tạo nên vấn đề Abstract Factory. Việc tạo đối tượng thường xuyên là bình thường; điều cần tìm là **sự phụ thuộc lặp vào các loại sản phẩm cụ thể và quy tắc chọn biến thể**.
+Conversely, two `new ArrayList<>()` statements in two independent methods **do not automatically** create an Abstract Factory problem. Creating objects frequently is normal; what you are looking for is **repeated dependency on concrete product types and variant selection rules**.
 
-## 3. Lần theo điều kiện chọn biến thể
+## 3. Tracing Variant Selection Conditions
 
-**Biến thể** là một lựa chọn làm thay đổi implementation được tạo ra: hệ điều hành, chủ đề giao diện, nhà cung cấp dịch vụ, định dạng tích hợp hoặc một nhóm sản phẩm tương thích khác.
+A **variant** is a choice that changes the created implementation: operating system, UI theme, service provider, integration format, or another compatible product group.
 
-Trong mã cũ, biến thể có thể xuất hiện dưới nhiều hình thức:
+In legacy code, a variant may appear in many forms:
 
-- Một `enum`: `Theme.LIGHT`, `Platform.WINDOWS`, `Provider.A`.
-- Một chuỗi cấu hình: `"dark"`, `"windows"`; chú ý cả trường hợp so sánh trực tiếp với chuỗi.
-- Điều kiện môi trường: hệ điều hành, feature flag, cấu hình triển khai.
-- Một kiểm tra kiểu: `instanceof`, phân nhánh theo tên class hoặc loại dependency.
-- Một chuỗi lựa chọn được truyền sâu qua nhiều lớp: `Controller → Service → View`.
+- An `enum`: `Theme.LIGHT`, `Platform.WINDOWS`, `Provider.A`.
+- A configuration string: `"dark"`, `"windows"`; also watch for direct string comparisons.
+- Environment conditions: operating system, feature flag, deployment configuration.
+- A type check: `instanceof`, branching by class name or dependency type.
+- A selection chain passed down across multiple layers: `Controller → Service → View`.
 
-Cần phân biệt **nơi thu thập biến thể** với **nơi thực sự chọn implementation**. Ví dụ, cấu hình `theme` được đọc ở lúc khởi động là hợp lý; vấn đề là mỗi màn hình lại dùng `theme` để tự quyết định những constructor cụ thể.
+You need to distinguish **where the variant is gathered** from **where the implementation is actually chosen**. For example, reading the `theme` configuration at startup makes sense; the problem is each screen using `theme` to decide specific constructors on its own.
 
-Khi kiểm tra một nhánh điều kiện, hỏi theo thứ tự:
+When inspecting a conditional branch, ask in order:
 
-1. Nhánh này chỉ thay đổi **hành vi** hay thực sự chọn **lớp đối tượng cần tạo**?
-2. Có bao nhiêu loại sản phẩm được lựa chọn dựa trên cùng một giá trị?
-3. Các sản phẩm được chọn có yêu cầu đồng bộ biến thể hoặc tương thích với nhau không?
-4. Quy tắc tương tự xuất hiện ở những lớp nào khác?
-5. Nếu thêm một biến thể mới, phải sửa bao nhiêu vị trí?
+1. Does this branch only change **behavior**, or does it actually choose **the class of object to create**?
+2. How many product types are chosen based on the same value?
+3. Do the chosen products require variant synchronization or compatibility with each other?
+4. In what other classes does a similar rule appear?
+5. If a new variant is added, how many locations must be modified?
 
-Chẳng hạn:
+For instance:
 
 ~~~java
 if (theme == Theme.LIGHT) {
@@ -142,7 +142,7 @@ if (theme == Theme.LIGHT) {
 }
 ~~~
 
-Nhánh này đồng thời chọn **hai sản phẩm** của họ `LIGHT`. Đó là ứng viên mạnh cho Abstract Factory. Nhưng nhánh:
+This branch simultaneously selects **two products** of the `LIGHT` family. That is a strong candidate for Abstract Factory. However, the branch:
 
 ~~~java
 if (order.isExpress()) {
@@ -150,76 +150,76 @@ if (order.isExpress()) {
 }
 ~~~
 
-chỉ thể hiện quy tắc tính phí; không có bằng chứng về một họ đối tượng cần tạo. Không nên đưa nó vào Abstract Factory chỉ vì có `if`.
+merely expresses a fee calculation rule; there is no evidence of a family of objects to create. Do not put it into an Abstract Factory just because there is an `if`.
 
-## 4. Lập bản đồ các điểm khởi tạo trước khi sửa
+## 4. Mapping Instantiation Points Before Modifying Code
 
-Để tránh thay đổi thiếu sót, lập một bảng kiểm kê từ các đoạn mã tìm được:
+To avoid incomplete changes, build an inventory table from the code snippets found:
 
-| Vị trí | Giá trị chọn | Sản phẩm được tạo | Quy tắc cần giữ |
+| Location | Selection value | Created products | Rule to preserve |
 | --- | --- | --- | --- |
-| `DashboardPage.show()` | `LIGHT` | `LightButton`, `LightDialog` | Cùng họ `LIGHT` |
-| `DashboardPage.show()` | `DARK` | `DarkButton`, `DarkDialog` | Cùng họ `DARK` |
-| `SettingsPage.show()` | `LIGHT` | `LightButton`, `LightDialog` | Cùng họ `LIGHT` |
-| `SettingsPage.show()` | `DARK` | `DarkButton`, `DarkDialog` | Cùng họ `DARK` |
+| `DashboardPage.show()` | `LIGHT` | `LightButton`, `LightDialog` | Same `LIGHT` family |
+| `DashboardPage.show()` | `DARK` | `DarkButton`, `DarkDialog` | Same `DARK` family |
+| `SettingsPage.show()` | `LIGHT` | `LightButton`, `LightDialog` | Same `LIGHT` family |
+| `SettingsPage.show()` | `DARK` | `DarkButton`, `DarkDialog` | Same `DARK` family |
 
-Bảng cho thấy **hai trục**: loại sản phẩm (`Button`, `Dialog`) và biến thể (`LIGHT`, `DARK`). Mỗi ô tương ứng một lớp cụ thể. Hai nơi gọi cùng biết cả bốn lớp, vì vậy thay đổi một họ sản phẩm có nguy cơ lan sang cả hai nơi.
+The table reveals **two axes**: product type (`Button`, `Dialog`) and variant (`LIGHT`, `DARK`). Each cell corresponds to a concrete class. Both callers know all four classes, so changing a product family risks propagating to both places.
 
-Cách khảo sát một codebase Java:
+How to survey a Java codebase:
 
-1. **Tìm điểm tạo đối tượng:** dùng tìm kiếm trong IDE cho constructor của các lớp cụ thể hoặc mẫu `new ...`. Có thể dùng `rg` để thu hẹp danh sách ban đầu, nhưng cần đọc ngữ cảnh của từng kết quả.
-2. **Nhóm theo trách nhiệm:** phân loại các vị trí theo chức năng thực tế (màn hình, bộ xuất dữ liệu, bộ tích hợp...), tránh gom những `new` không liên quan.
-3. **Truy ngược nguồn lựa chọn:** xác định `theme` hoặc `provider` đến từ cấu hình, tham số, request hay trạng thái chạy; ghi rõ nơi quyết định hợp lệ.
-4. **Lập ma trận sản phẩm × biến thể:** kiểm tra mỗi biến thể tạo đủ bộ sản phẩm nào, có ngoại lệ hoặc thiếu ô nào không.
-5. **Đánh giá mức lan truyền:** thử trả lời “thêm biến thể C” hoặc “đổi constructor của một sản phẩm” phải cập nhật bao nhiêu lớp.
-6. **Ghi nhận ràng buộc:** tham số constructor, vòng đời, caching, tài nguyên cần đóng, xử lý lỗi và yêu cầu tương thích trước khi đề xuất tái cấu trúc.
+1. **Find object creation points:** use IDE search for constructors of concrete classes or `new ...` patterns. You can use `rg` to narrow down the initial list, but you must read the context of each result.
+2. **Group by responsibility:** classify locations by actual function (screens, data exporters, integrators...), avoiding lumping unrelated `new` calls together.
+3. **Trace the selection source:** determine whether `theme` or `provider` comes from configuration, parameters, requests, or runtime state; clearly note the valid decision point.
+4. **Build a product × variant matrix:** check which full set of products each variant creates, and whether there are any exceptions or missing cells.
+5. **Assess propagation impact:** try answering how many classes must be updated when "adding variant C" or "changing a product's constructor".
+6. **Record constraints:** constructor arguments, lifecycle, caching, closeable resources, error handling, and compatibility requirements before proposing a refactoring.
 
-Ví dụ lệnh tìm kiếm dùng để **khám phá**, không thể thay thế việc phân tích bằng mắt:
+Example search commands used for **exploration**, which cannot replace manual inspection:
 
 ~~~bash
 rg -n 'new (Light|Dark)(Button|Dialog)' src/main/java
 rg -n 'Theme\.LIGHT|Theme\.DARK|switch \(theme\)' src/main/java
 ~~~
 
-Đường dẫn `src/main/java` chỉ là ví dụ của cấu trúc Maven/Gradle thông dụng. Trong dự án thực tế, có thể cần tìm cả mã test, module khác hoặc nơi tạo đối tượng qua API gián tiếp. Công cụ tìm kiếm chỉ gợi ý vị trí; nó không tự kết luận cần dùng design pattern nào.
+The path `src/main/java` is just an example of the common Maven/Gradle structure. In a real project, you may also need to search test code, other modules, or places creating objects via indirect APIs. Search tools only suggest locations; they do not conclude which design pattern to use.
 
-## 5. Phân biệt tín hiệu mạnh và dấu hiệu dễ gây nhầm lẫn
+## 5. Distinguishing Strong Signals from Misleading Signs
 
-| Quan sát | Đánh giá | Lý do |
+| Observation | Assessment | Reason |
 | --- | --- | --- |
-| Nhiều lớp tự tạo cùng **bộ** `Button` và `Dialog` theo `Theme` | **Mạnh** | Có họ sản phẩm, quy tắc tương thích và lựa chọn trùng lặp |
-| Một nơi duy nhất tạo ba sản phẩm theo `Platform`, dự kiến thêm platform mới | **Có thể phù hợp** | Trách nhiệm tạo họ sản phẩm đã rõ; cân nhắc độ phức tạp hiện tại |
-| Nhiều nơi chỉ tạo một loại `PaymentClient` theo `Provider` | **Chưa đủ** | Có thể chỉ cần một factory đơn giản hoặc tiêm dependency |
-| Các `new User()` xuất hiện nhiều lần, không có biến thể | **Không phải tín hiệu** | Chỉ là khởi tạo dữ liệu bình thường |
-| Có nhiều `if` chọn cách tính toán, không tạo đối tượng | **Không phải tín hiệu** | Bài toán có thể thuộc Strategy hoặc quy tắc nghiệp vụ thông thường |
-| Đã có dependency injection chọn implementation ở một nơi | **Cần kiểm tra thêm** | Quy tắc lựa chọn có thể đã được tập trung đủ |
+| Multiple classes create the same **set** of `Button` and `Dialog` by `Theme` | **Strong** | Has a product family, compatibility rules, and duplicated selection |
+| A single place creates three products by `Platform`, expected to add a new platform | **Potentially suitable** | Product family creation responsibility is clear; weigh current complexity |
+| Multiple places only create one `PaymentClient` type by `Provider` | **Insufficient** | A simple factory or dependency injection may be enough |
+| `new User()` appears multiple times with no variant | **Not a signal** | Just normal data instantiation |
+| Many `if`s choose calculation logic without creating objects | **Not a signal** | The problem may belong to Strategy or normal business rules |
+| Dependency injection already selects implementations in one place | **Needs further check** | Selection rules may already be sufficiently centralized |
 
-Một dấu hiệu quan trọng khác là **nguy cơ trộn sai biến thể**:
+Another important sign is the **risk of mixing mismatched variants**:
 
 ~~~java
 Button button = new LightButton();
-Dialog dialog = new DarkDialog(); // Vô tình ghép hai họ khác nhau
+Dialog dialog = new DarkDialog(); // Accidentally pairing two different families
 ~~~
 
-Các interface riêng lẻ vẫn có thể làm đoạn mã biên dịch thành công, nhưng trải nghiệm giao diện có thể thiếu nhất quán. Abstract Factory giúp một khách hàng lấy các sản phẩm từ **cùng một factory đã chọn**, giảm các điểm có thể phát sinh sai lệch đó.
+Separate interfaces can still allow the code to compile successfully, yet the UI experience may become inconsistent. Abstract Factory helps a client obtain products from **the same chosen factory**, reducing the places where such mismatches can occur.
 
-## 6. Đối chiếu cấu trúc trước và sau khi gom trách nhiệm tạo đối tượng
+## 6. Comparing Structure Before and After Consolidating Object Creation Responsibility
 
-Sơ đồ sau mô tả luồng phụ thuộc trước khi tái cấu trúc:
+The following diagram depicts the dependency flow before refactoring:
 
 ~~~mermaid
 flowchart TD
     T["Theme: LIGHT / DARK"] --> A["DashboardPage"]
     T --> B["SettingsPage"]
-    A --> C{"Tự chọn biến thể"}
-    B --> D{"Tự chọn biến thể"}
+    A --> C{"Selects variant itself"}
+    B --> D{"Selects variant itself"}
     C --> L["LightButton + LightDialog"]
     C --> K["DarkButton + DarkDialog"]
     D --> L
     D --> K
 ~~~
 
-`DashboardPage` và `SettingsPage` đều biết cấu trúc của cả hai họ sản phẩm. Nếu đã xác nhận các tín hiệu ở trên, có thể **đề xuất** một `UiFactory` cung cấp cả `Button` và `Dialog`:
+`DashboardPage` and `SettingsPage` both know the structure of both product families. Once the signals above are confirmed, you can **propose** a `UiFactory` that provides both `Button` and `Dialog`:
 
 ~~~java
 interface UiFactory {
@@ -261,9 +261,9 @@ final class UiFactorySelector {
 }
 ~~~
 
-Đây là ví dụ cấu trúc sử dụng `switch` expression của Java 14+ (ổn định từ Java 14); với dự án Java cũ hơn có thể dùng `switch` statement hoặc `if/else`. `Theme`, `Button`, `Dialog` và các lớp sản phẩm cụ thể vẫn mang ý nghĩa như phần ví dụ ban đầu.
+This is a structural example using Java 14+ `switch` expressions (standardized since Java 14); for older Java projects, a `switch` statement or `if/else` can be used. `Theme`, `Button`, `Dialog`, and the concrete product classes retain the same meaning as in the initial example.
 
-Khi đó, mã khách hàng chỉ yêu cầu sản phẩm qua `UiFactory`:
+Then, client code only requests products through `UiFactory`:
 
 ~~~java
 final class DashboardPage {
@@ -296,60 +296,60 @@ final class SettingsPage {
     }
 }
 
-// Tại nơi cấu hình/khởi tạo ứng dụng (composition root):
+// At application configuration/startup (composition root):
 UiFactory factory = UiFactorySelector.forTheme(theme);
 new DashboardPage(factory).show();
 new SettingsPage(factory).show();
 ~~~
 
-Khối cuối minh họa các lệnh trong một phương thức khởi tạo ứng dụng đã có biến `theme`; đó không phải những lệnh Java đặt trực tiếp ở cấp file.
+The final block illustrates statements inside an application startup method where the `theme` variable is already available; those are not top-level Java statements placed directly in a file.
 
 ~~~mermaid
 flowchart TD
     T["Theme"] --> S["UiFactorySelector"]
-    S --> F["UiFactory đã chọn"]
+    S --> F["Selected UiFactory"]
     F --> A["DashboardPage"]
     F --> B["SettingsPage"]
     F --> P["createButton / createDialog"]
-    P --> Q["Các sản phẩm cùng một họ"]
+    P --> Q["Products of the same family"]
 ~~~
 
-Điều kiện chọn biến thể **vẫn tồn tại**, nhưng được đặt tại một ranh giới khởi tạo có chủ đích. Các trang không phải biết `LightButton`, `DarkButton` hay nhánh `if` của `Theme`. Một factory cụ thể chịu trách nhiệm cung cấp cả hai loại sản phẩm thuộc một họ.
+The variant selection condition **still exists**, but is placed at an intentional initialization boundary. Pages do not need to know `LightButton`, `DarkButton`, or the `Theme` `if` branches. A concrete factory is responsible for supplying both product types belonging to one family.
 
-Ví dụ chỉ thể hiện **hướng refactor** để nhìn rõ vị trí trách nhiệm. Trong hệ thống thật, cần kiểm chứng phạm vi sống của factory và sản phẩm, giá trị cấu hình thay đổi động, tham số cần truyền lúc khởi tạo, cùng tác dụng phụ của constructor trước khi thay mã cũ.
+The example only illustrates the **refactoring direction** to clearly see where responsibilities sit. In a real system, you must verify the lifetime scope of the factory and products, dynamically changing configuration values, parameters needed at initialization, and constructor side effects before replacing old code.
 
-## 7. Khi nào chọn Abstract Factory, khi nào chọn giải pháp gọn hơn?
+## 7. When to Choose Abstract Factory, When to Choose a Simpler Solution?
 
-| Tình huống | Hướng cân nhắc |
+| Situation | Direction to consider |
 | --- | --- |
-| Một họ gồm nhiều loại sản phẩm liên quan; các khách hàng cần chọn cùng một biến thể | **Abstract Factory** |
-| Chỉ có một loại sản phẩm thay đổi theo tham số | Factory đơn giản, Factory Method hoặc DI có thể đủ |
-| Một thuật toán thay đổi theo điều kiện, không phải cách tạo cả họ đối tượng | **Strategy** hoặc tổ chức lại điều kiện nghiệp vụ |
-| Chỉ cần tạo một đối tượng phụ thuộc nhiều tham số tùy chọn | Builder có thể phù hợp hơn |
-| Framework DI đã lắp ráp đúng bộ implementation cho mỗi cấu hình | Tiếp tục dùng cơ chế DI; chỉ thêm interface factory khi có nhu cầu tạo họ sản phẩm tại runtime |
-| Hai lớp cùng khởi tạo đối tượng giá trị đơn giản, không có quy tắc tương thích | Giữ cách tạo trực tiếp nếu mã rõ ràng |
+| A family consists of multiple related product types; clients need to pick the same variant | **Abstract Factory** |
+| Only one product type varies by parameter | Simple factory, Factory Method, or DI may suffice |
+| An algorithm varies by condition, not the creation of an entire object family | **Strategy** or reorganizing business conditions |
+| Only need to create a single object depending on many optional parameters | Builder may be more suitable |
+| A DI framework already wires the right implementation set per configuration | Keep using the DI mechanism; only add a factory interface when creating product families at runtime is needed |
+| Two classes both instantiate simple value objects with no compatibility rules | Keep direct creation if the code is clear |
 
-**Abstract Factory** biểu diễn một giao diện tạo **nhiều loại sản phẩm thuộc cùng họ**; mỗi concrete factory đại diện cho một biến thể. **Factory Method** thường trao quyền cho lớp con quyết định một đối tượng cụ thể cần tạo. Cả hai đều xử lý khởi tạo, nhưng áp dụng vào những cấu trúc và nhu cầu mở rộng khác nhau.
+**Abstract Factory** represents an interface creating **multiple product types belonging to the same family**; each concrete factory represents a variant. **Factory Method** typically delegates to subclasses to decide a single concrete object to create. Both handle instantiation, but apply to different structures and extension needs.
 
-Đừng chọn mẫu chỉ vì dự án có nhiều `new` hoặc nhiều `switch`. Nếu mới có một implementation và không có ràng buộc giữa các sản phẩm, một tầng factory mới có thể khiến việc đọc và kiểm tra mã phức tạp hơn mà chưa đem lại lợi ích.
+Do not choose a pattern merely because the project has many `new`s or many `switch`es. If there is only one implementation and no constraints between products, a new factory layer can make reading and testing the code more complex without delivering benefits yet.
 
-## 8. Kiểm tra rủi ro khi đọc mã cũ
+## 8. Checking Risks When Reading Legacy Code
 
-Việc gom các lệnh khởi tạo cần bảo toàn **ngữ nghĩa**, không chỉ rút ngắn số dòng:
+Consolidating instantiation statements must preserve **semantics**, not just shorten line counts:
 
-- **Tham số constructor:** `new DarkDialog(locale, metrics)` có thể phụ thuộc thông tin chỉ có tại màn hình. Phải xác định dữ liệu này nên đi qua factory, qua phương thức `createDialog(...)` hay qua dependency được tiêm sẵn.
-- **Vòng đời:** đối tượng có thể phải tạo mới mỗi lần, dùng chung có kiểm soát hoặc được đóng sau khi dùng. Không tự biến factory thành cache hoặc singleton nếu chưa chứng minh an toàn.
-- **Tác dụng phụ:** constructor có thể đọc file, mở kết nối, đăng ký listener hoặc ném ngoại lệ. Dời vị trí tạo đối tượng có thể thay đổi thời điểm xảy ra tác dụng phụ.
-- **Thay đổi cấu hình lúc chạy:** nếu theme có thể đổi trong một phiên, factory được chọn một lần khi khởi động có thể không phản ánh theme mới. Cần xác định điểm tái chọn factory và tái tạo sản phẩm.
-- **Khả năng tương thích:** cùng là `Button` và `Dialog` chưa chứng minh chúng thuộc một họ hợp lệ. Quy ước “sản phẩm cùng bộ” cần được ghi rõ và kiểm thử.
-- **Thứ tự và xử lý lỗi:** nếu ứng dụng trước đây tạo `Button` rồi `Dialog`, việc tạo sớm, tạo muộn hoặc xử lý ngoại lệ khác đi có thể làm thay đổi hành vi.
-- **Giá trị `null` hoặc không hợp lệ:** trong ví dụ ban đầu, `theme == Theme.LIGHT` trả về `false` khi `theme` là `null`, nên nhánh `else` chọn `DARK`; `switch (theme)` trong ví dụ sau sẽ ném `NullPointerException`. Cần kiểm tra hợp đồng đầu vào và quyết định rõ cách xử lý trước khi đổi cấu trúc.
+- **Constructor arguments:** `new DarkDialog(locale, metrics)` may depend on information only available at the screen. You must determine whether this data should pass through the factory, through `createDialog(...)`, or via an injected dependency.
+- **Lifecycle:** objects may need to be created fresh each time, shared in a controlled manner, or closed after use. Do not turn a factory into a cache or singleton without proving safety.
+- **Side effects:** a constructor might read files, open connections, register listeners, or throw exceptions. Moving object creation can change when side effects occur.
+- **Runtime configuration changes:** if the theme can change during a session, a factory chosen once at startup might not reflect the new theme. You must identify points to re-select the factory and recreate products.
+- **Compatibility:** sharing `Button` and `Dialog` types does not prove they belong to a valid family. The "same-set products" convention needs to be documented and tested.
+- **Ordering and error handling:** if the application previously created `Button` then `Dialog`, creating early, creating late, or handling exceptions differently can alter behavior.
+- **`null` or invalid values:** in the initial example, `theme == Theme.LIGHT` returns `false` when `theme` is `null`, so the `else` branch chooses `DARK`; `switch (theme)` in the later example will throw a `NullPointerException`. Check the input contract and decide explicitly how to handle it before changing structure.
 
-Trước khi thực sự refactor, nên có phép kiểm tra ở mức hành vi phù hợp:
+Before actually refactoring, you should have an appropriate behavior-level check:
 
 ~~~java
-// Minh họa một kiểm thử đặc tính của từng họ sản phẩm.
-// Sử dụng assertTrue của JUnit 5.
+// Illustrates a characteristic test for each product family.
+// Uses assertTrue from JUnit 5.
 @Test
 void lightFactoryCreatesMatchingProducts() {
     UiFactory factory = new LightUiFactory();
@@ -359,11 +359,11 @@ void lightFactoryCreatesMatchingProducts() {
 }
 ~~~
 
-`@Test` và `assertTrue` cần import từ JUnit 5 trong lớp test thực tế. Kiểm tra lớp cụ thể ở đây nhằm minh họa quy tắc tạo đúng họ; với kiểm thử tích hợp, nên ưu tiên quan sát thuộc tính hiển thị hoặc hành vi từ bên ngoài khi có thể. Ngoài tính nhất quán của sản phẩm, nên kiểm tra luồng chọn `LIGHT`/`DARK`, xử lý giá trị đầu vào không hợp lệ và hành vi của trang trước/sau refactor.
+`@Test` and `assertTrue` must be imported from JUnit 5 in an actual test class. Checking concrete classes here illustrates the rule of creating the right family; in integration tests, prefer observing visible properties or external behavior when possible. Besides product consistency, test the `LIGHT`/`DARK` selection flow, handling of invalid inputs, and page behavior before/after refactoring.
 
-## 9. Bài tập phân tích mã
+## 9. Code Analysis Exercises
 
-### Tình huống A — Nhiều bộ đối tượng
+### Scenario A — Multiple Object Sets
 
 ~~~java
 if (platform == Platform.WEB) {
@@ -375,9 +375,9 @@ if (platform == Platform.WEB) {
 }
 ~~~
 
-Khối này xuất hiện trong ba lớp màn hình. Đây là **ứng viên mạnh** cho Abstract Factory nếu `Menu` và `Toolbar` phải theo cùng một nền tảng. Hãy xác định ma trận hai loại sản phẩm × hai biến thể, rồi tìm nơi có thể chọn một `UiFactory` chung.
+This block appears in three screen classes. This is a **strong candidate** for Abstract Factory if `Menu` and `Toolbar` must follow the same platform. Identify the two-product-type × two-variant matrix, then find where a shared `UiFactory` can be selected.
 
-### Tình huống B — Một đối tượng
+### Scenario B — Single Object
 
 ~~~java
 Notifier notifier = channel == Channel.EMAIL
@@ -385,9 +385,9 @@ Notifier notifier = channel == Channel.EMAIL
         : new SmsNotifier();
 ~~~
 
-Dù cấu trúc chọn implementation rõ ràng, đoạn mã mới tạo **một loại sản phẩm**. Chưa có bằng chứng về họ sản phẩm; một factory nhỏ hoặc cơ chế DI có thể đáp ứng tốt hơn.
+Although the implementation selection structure is clear, the snippet creates only **one product type**. There is no evidence of a product family yet; a small factory or DI mechanism may serve better.
 
-### Tình huống C — Điều kiện hành vi
+### Scenario C — Behavioral Condition
 
 ~~~java
 if (customer.isVip()) {
@@ -397,19 +397,19 @@ if (customer.isVip()) {
 }
 ~~~
 
-Đây không phải điểm tạo đối tượng. Nếu quy tắc chiết khấu ngày càng phức tạp, nên xem xét chính sách tính giá hoặc Strategy, không áp dụng Abstract Factory theo phản xạ.
+This is not an object creation point. If discount rules grow more complex, consider pricing policies or Strategy, rather than reflexively applying Abstract Factory.
 
-## 10. Checklist kết luận sau khi khảo sát một module Java
+## 10. Concluding Checklist After Surveying a Java Module
 
-Trước khi đề xuất Abstract Factory, hãy tự kiểm tra:
+Before proposing Abstract Factory, verify:
 
-- [ ] Đã chỉ ra các vị trí gọi constructor, static factory hoặc provider có trách nhiệm tạo sản phẩm cụ thể.
-- [ ] Đã tìm được những điều kiện `if`, `switch`, ánh xạ hoặc cấu hình quyết định biến thể.
-- [ ] Đã phân biệt việc lặp **quy tắc lựa chọn** với những lệnh `new` tình cờ giống nhau.
-- [ ] Đã lập ma trận **loại sản phẩm × biến thể**, xác định những đối tượng bắt buộc tương thích.
-- [ ] Đã xác nhận có lý do thực tế để gom trách nhiệm tạo **cả họ sản phẩm**.
-- [ ] Đã xác định điểm cấu hình/khởi tạo phù hợp để chọn factory một lần hoặc theo vòng đời thích hợp.
-- [ ] Đã ghi nhận constructor arguments, tài nguyên, lỗi, thứ tự khởi tạo và việc thay đổi biến thể lúc chạy.
-- [ ] Đã cân nhắc giải pháp đơn giản hơn khi chỉ có một loại sản phẩm hoặc một điều kiện nghiệp vụ.
+- [ ] Identified locations calling constructors, static factories, or providers responsible for creating concrete products.
+- [ ] Found the `if` conditions, `switch` statements, mappings, or configurations deciding variants.
+- [ ] Distinguished duplicating **selection rules** from coincidentally similar `new` statements.
+- [ ] Built the **product type × variant** matrix, identifying objects that must be compatible.
+- [ ] Confirmed a practical reason to consolidate creating **the entire product family**.
+- [ ] Identified an appropriate configuration/startup point to select the factory once or per appropriate lifecycle.
+- [ ] Recorded constructor arguments, resources, errors, initialization order, and runtime variant changes.
+- [ ] Considered a simpler solution when there is only one product type or a business condition.
 
-**Điểm mấu chốt:** Trong bài toán refactoring hướng tới Abstract Factory, đối tượng cần tìm không phải bản thân từ khóa `new`; đó là **quyết định chọn một họ implementation đang bị lặp hoặc phân tán**. Khi nhận diện đúng quyết định ấy, bạn mới có cơ sở đặt ranh giới factory hợp lý và dự đoán chính xác tác động của việc thêm biến thể trong tương lai.
+**Key takeaway:** In a refactoring problem heading toward Abstract Factory, what you are looking for is not the `new` keyword itself; it is **a decision choosing an implementation family that is duplicated or scattered**. Only by accurately identifying that decision do you have the basis to place a reasonable factory boundary and accurately predict the impact of adding variants in the future.

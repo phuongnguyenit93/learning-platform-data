@@ -1,19 +1,19 @@
-# Gọi nhiều dịch vụ độc lập bằng luồng con có giới hạn
+# Calling Multiple Independent Services with Bounded Inner Streams
 
-Một request nghiệp vụ thường cần tổng hợp dữ liệu từ nhiều dịch vụ: hồ sơ khách hàng, hạn mức tín dụng, trạng thái giao hàng hoặc thông tin thanh toán. Những lời gọi này có thể độc lập với nhau, nhưng nếu gọi tuần tự thì thời gian phản hồi bị cộng dồn. Nếu khởi chạy tất cả lời gọi cho mọi phần tử cùng lúc mà không giới hạn, ứng dụng có thể làm cạn connection pool, vượt quota của dịch vụ ngoài hoặc tạo quá nhiều tác vụ chờ trong bộ nhớ.
+A business request often needs to aggregate data from multiple services: customer profile, credit limit, shipping status, or payment information. These calls may be independent of one another, yet calling them sequentially adds up response times. Conversely, launching all calls for every item simultaneously without bounds can exhaust connection pools, exceed external service quotas, or accumulate too many pending tasks in memory.
 
-Trong Reactor, có thể kết hợp `Mono.zip` để chạy các lời gọi độc lập trong cùng một nhóm và dùng `Flux.flatMap` với giới hạn concurrency để xử lý nhiều nhóm phần tử. Mỗi nhóm được biểu diễn bằng một publisher con (*inner publisher*). Giới hạn số inner đang hoạt động giúp kiểm soát lượng công việc đồng thời trong khi vẫn tận dụng được khả năng I/O bất đồng bộ.
+In Reactor, you can combine `Mono.zip` to run independent calls within the same group and use `Flux.flatMap` with a concurrency limit to process multiple item groups. Each group is represented by an *inner publisher*. Limiting the number of active inner publishers keeps concurrent work under control while still taking advantage of asynchronous I/O.
 
-## 1. Nhận diện các lời gọi thực sự độc lập
+## 1. Identifying truly independent calls
 
-Giả sử một màn hình chi tiết đơn hàng cần lấy thông tin khách hàng và trạng thái thanh toán. Hai dịch vụ đều chỉ cần `orderId`, không cần kết quả của nhau:
+Suppose an order details screen needs customer information and payment status. Both services only need `orderId` and do not depend on each other's result:
 
 ```java
 Mono<Customer> customer = customerClient.findForOrder(orderId);
 Mono<PaymentStatus> payment = paymentClient.statusForOrder(orderId);
 ```
 
-Hai publisher có thể được subscribe cùng lúc. Nếu gọi tuần tự bằng `flatMap`, lời gọi thanh toán chỉ bắt đầu sau khi customer hoàn tất:
+Both publishers can be subscribed to at the same time. If called sequentially with `flatMap`, the payment call only starts after the customer call completes:
 
 ```java
 Mono<OrderDetails> sequential = customerClient.findForOrder(orderId)
@@ -21,7 +21,7 @@ Mono<OrderDetails> sequential = customerClient.findForOrder(orderId)
         .map(payment -> new OrderDetails(customer, payment)));
 ```
 
-Nếu hai dịch vụ độc lập, `Mono.zip` thể hiện đúng quan hệ dữ liệu: chờ cả hai có kết quả rồi kết hợp thành một đối tượng:
+If the two services are independent, `Mono.zip` expresses the true data relationship: wait for both results and combine them into one object:
 
 ```java
 Mono<OrderDetails> details = Mono.zip(
@@ -31,11 +31,11 @@ Mono<OrderDetails> details = Mono.zip(
     .map(tuple -> new OrderDetails(tuple.getT1(), tuple.getT2()));
 ```
 
-Khi `details` được subscribe, `Mono.zip` subscribe vào cả hai nguồn. Mỗi lời gọi tiến triển theo publisher riêng và kết quả chỉ được phát khi cả hai nguồn cung cấp một phần tử. Nếu một lời gọi phụ thuộc vào kết quả của lời gọi khác, hãy dùng `flatMap` tuần tự thay vì cố ép chúng thành `zip`.
+When `details` is subscribed to, `Mono.zip` subscribes to both sources. Each call progresses according to its own publisher, and the result is emitted once both sources provide an element. If one call depends on the output of another, use sequential `flatMap` rather than forcing them into `zip`.
 
-## 2. Gộp nhiều lời gọi thành một inner publisher
+## 2. Grouping multiple calls into one inner publisher
 
-Khi xử lý một `Flux` mã đơn hàng, mỗi mã có thể mở ra một nhóm các lời gọi dịch vụ độc lập. Có thể dùng `Mono.zip` bên trong `flatMap`:
+When processing a `Flux` of order IDs, each ID can fan out into a group of independent service calls. `Mono.zip` can be used inside `flatMap`:
 
 ```java
 record OrderSummary(
@@ -57,13 +57,13 @@ Flux<OrderSummary> summaries = orderIds.flatMap(orderId ->
 );
 ```
 
-Mapper của `flatMap` tạo một `Mono<OrderSummary>` cho mỗi `orderId`. Publisher con đó gồm hai lời gọi độc lập được phối hợp bằng `Mono.zip`. `flatMap` đăng ký các inner publisher và hợp nhất kết quả thành một `Flux<OrderSummary>`.
+The `flatMap` mapper creates a `Mono<OrderSummary>` for each `orderId`. That inner publisher consists of two independent calls coordinated with `Mono.zip`. `flatMap` subscribes to the inner publishers and merges the results into a single `Flux<OrderSummary>`.
 
-Kết quả là một luồng phẳng, không phải `Flux<Mono<OrderSummary>>`. Caller chỉ cần subscribe một lần vào `summaries`; Reactor quản lý các subscription con theo vòng đời của subscription ngoài.
+The result is a flat stream, not `Flux<Mono<OrderSummary>>`. The caller only needs to subscribe once to `summaries`; Reactor manages the inner subscriptions along the lifecycle of the outer subscription.
 
-## 3. Giới hạn số inner publisher đang hoạt động
+## 3. Limiting the number of active inner publishers
 
-Tham số concurrency của `flatMap` đặt giới hạn số publisher con được subscribe đồng thời:
+The concurrency parameter of `flatMap` sets a limit on how many inner publishers are subscribed to concurrently:
 
 ```java
 Flux<Result> results = requests.flatMap(
@@ -72,31 +72,31 @@ Flux<Result> results = requests.flatMap(
 );
 ```
 
-Với concurrency bằng 8, `flatMap` chỉ duy trì tối đa tám inner publisher đang hoạt động theo cơ chế điều phối của toán tử. Khi một inner hoàn tất, Reactor có thể yêu cầu phần tử nguồn tiếp theo và subscribe inner kế tiếp. Điều này giới hạn số nhóm công việc đang được xử lý cùng lúc.
+With a concurrency of 8, `flatMap` maintains at most eight active inner publishers according to the operator's scheduling mechanics. When an inner publisher completes, Reactor can request the next source item and subscribe to the next inner publisher. This caps the number of work groups being processed at the same time.
 
-Nếu mỗi inner chứa hai lời gọi độc lập được `Mono.zip` subscribe cùng lúc, concurrency 8 có thể tạo khoảng tối đa 16 lời gọi dịch vụ đang hoạt động khi tất cả nhóm đều đã khởi chạy và chưa hoàn tất. Vì vậy, concurrency của `flatMap` giới hạn số nhóm đầu vào, không nhất thiết bằng số request HTTP/database thực tế. Hãy tính cả số lời gọi bên trong mỗi nhóm khi chọn giá trị.
+If each inner publisher contains two independent calls subscribed to simultaneously by `Mono.zip`, a concurrency of 8 can produce up to roughly 16 active service calls when all groups have started and none have finished yet. Therefore, `flatMap` concurrency limits the number of input groups, not necessarily the actual number of HTTP/database requests. Account for the number of calls inside each group when choosing the value.
 
-| Cấu hình | Ý nghĩa |
+| Configuration | Meaning |
 | --- | --- |
-| `flatMap(mapper, 1)` | Chỉ một inner hoạt động tại một thời điểm; gần với xử lý tuần tự |
-| `flatMap(mapper, 4)` | Tối đa bốn nhóm inner được subscribe đồng thời |
-| `flatMap(mapper, 16)` | Tối đa mười sáu nhóm inner được subscribe đồng thời |
+| `flatMap(mapper, 1)` | Only one inner active at a time; close to sequential processing |
+| `flatMap(mapper, 4)` | At most four inner groups subscribed concurrently |
+| `flatMap(mapper, 16)` | At most sixteen inner groups subscribed concurrently |
 
-Concurrency càng cao không có nghĩa hệ thống càng nhanh. Nếu dịch vụ ngoài chỉ cho phép một số connection hoặc request đồng thời, đặt concurrency quá lớn chỉ chuyển hàng đợi sang HTTP client, connection pool hoặc dịch vụ đích. Giá trị phù hợp phải dựa trên năng lực thật của các dependency.
+Higher concurrency does not automatically mean a faster system. If an external service only allows a certain number of concurrent connections or requests, setting concurrency too high merely shifts queuing to the HTTP client, connection pool, or target service. Appropriate values must be grounded in actual dependency capacity.
 
-## 4. Chọn concurrency theo giới hạn của từng dịch vụ
+## 4. Choosing concurrency based on each service's limits
 
-Một nhóm có thể gọi nhiều dịch vụ với giới hạn khác nhau. Ví dụ, customer service có thể chịu 40 request đồng thời, nhưng payment service chỉ cho phép 10. Nếu mỗi nhóm luôn gọi cả hai dịch vụ và `flatMap` có concurrency 20, payment service có thể nhận tới khoảng 20 request cùng lúc, vượt mức mong muốn.
+A single group may call multiple services with different limits. For example, the customer service might handle 40 concurrent requests, while the payment service only permits 10. If every group always calls both services and `flatMap` has a concurrency of 20, the payment service could receive up to roughly 20 concurrent requests, exceeding the desired level.
 
-Hãy chọn concurrency tổng thể theo dependency có giới hạn chặt nhất, hoặc áp dụng giới hạn riêng cho từng loại lời gọi. Một cách đơn giản là giới hạn số nhóm sao cho số request tối đa của dependency nhạy cảm không vượt khả năng của nó. Với luồng phức tạp hơn, có thể dùng bulkhead/semaphore hoặc rate limiter ở client tương ứng để bảo vệ từng dependency.
+Choose overall concurrency according to the tightest dependency limit, or apply dedicated limits per call type. A simple approach is to bound the number of groups so that the maximum requests hitting the most sensitive dependency stay within its capacity. For more complex flows, use a bulkhead/semaphore or rate limiter at the corresponding client to protect individual dependencies.
 
-Ví dụ, nếu mỗi nhóm tạo một request tới customer và một request tới payment, mà payment chỉ nên nhận tối đa 8 request đồng thời, đặt concurrency nhóm không quá 8 là điểm khởi đầu an toàn. Nếu một nhóm tạo ba request tới cùng payment service, cần tính giới hạn theo hệ số ba hoặc dùng bulkhead riêng.
+For instance, if each group makes one request to customer and one to payment, and payment should receive at most 8 concurrent requests, capping group concurrency at 8 or lower is a safe starting point. If a group makes three requests to the same payment service, scale the limit down by a factor of three or use a separate bulkhead.
 
-Concurrency giới hạn số publisher con đang được xử lý; nó không phải giới hạn tốc độ theo giây. Nếu API có quota 100 request/phút, cần rate limiter hoặc cơ chế điều tiết theo thời gian ngoài giới hạn concurrency.
+Concurrency bounds the number of in-flight inner publishers; it is not a per-second rate limit. If an API has a quota of 100 requests/minute, you need a rate limiter or time-based throttling in addition to a concurrency limit.
 
-## 5. Kết hợp timeout cho từng dịch vụ
+## 5. Combining per-service timeouts
 
-Mỗi dịch vụ có thể có độ trễ và SLA riêng. Đặt timeout tại publisher của từng dependency để một lời gọi chậm không giữ nhóm công việc vô thời hạn:
+Each service may have its own latency profile and SLA. Place timeouts on each dependency's publisher so a slow call does not hold the work group indefinitely:
 
 ```java
 Mono<OrderSummary> loadSummary(String orderId) {
@@ -115,9 +115,9 @@ Mono<OrderSummary> loadSummary(String orderId) {
 }
 ```
 
-Trong ví dụ, payment có deadline ngắn hơn customer. Nếu một publisher timeout, nhóm `zip` kết thúc bằng lỗi theo chính sách mặc định; subscription của nguồn còn lại được hủy theo cơ chế của `zip`. Việc hủy request mạng thực tế phụ thuộc HTTP client và khả năng cancellation của transport.
+In the example, payment has a shorter deadline than customer. If one publisher times out, the `zip` group terminates with an error under default semantics; the subscription to the remaining source is canceled by `zip`. Whether the underlying network request actually stops depends on the HTTP client and transport cancellation support.
 
-Có thể đặt thêm timeout tổng thể cho nhóm nếu nghiệp vụ có deadline đầu-cuối:
+You can also place an overall timeout on the group if business logic imposes an end-to-end deadline:
 
 ```java
 return Mono.zip(customer, payment)
@@ -125,11 +125,11 @@ return Mono.zip(customer, payment)
     .timeout(Duration.ofSeconds(3));
 ```
 
-Timeout từng dịch vụ bảo vệ từng dependency; timeout tổng thể giới hạn thời gian caller chờ cả nhóm. Không nên đặt các timeout tùy tiện mà không tính tổng ngân sách thời gian và thời gian dành cho retry.
+Per-service timeouts protect individual dependencies; an overall timeout limits how long the caller waits for the entire group. Do not pick timeout values arbitrarily without accounting for the total time budget and retry headroom.
 
-## 6. Retry phải nằm ở đúng ranh giới
+## 6. Retries must sit at the right boundary
 
-Nếu một dependency có lỗi tạm thời, có thể retry riêng publisher của dependency đó:
+If one dependency experiences transient errors, retry only that dependency's publisher:
 
 ```java
 Mono<PaymentStatus> payment = paymentClient.statusForOrder(orderId)
@@ -138,15 +138,15 @@ Mono<PaymentStatus> payment = paymentClient.statusForOrder(orderId)
         .filter(this::isTransientFailure));
 ```
 
-Retry bên trong giúp chỉ gọi lại dependency bị lỗi. Nếu đặt retry sau `Mono.zip`, cả nhóm có thể được đăng ký lại và những dịch vụ đã trả kết quả thành công cũng bị gọi lại. Điều đó làm tăng tải và có thể lặp lại tác dụng phụ.
+An inner retry re-invokes only the failing dependency. If retry is placed after `Mono.zip`, the whole group may be resubscribed and services that already succeeded will be called again. That increases load and may repeat side effects.
 
-Chỉ retry các thao tác có thể thực hiện lại an toàn hoặc có idempotency key. Truy vấn đọc thường dễ retry hơn lệnh ghi hoặc thanh toán. Với thao tác ghi, cần xác định rõ server xử lý idempotency và cách đối soát kết quả không rõ ràng sau timeout.
+Only retry operations that are safe to re-execute or carry an idempotency key. Read queries are usually easier to retry than writes or payments. For write operations, clearly establish how the server handles idempotency and how ambiguous results after a timeout are reconciled.
 
-Giới hạn số lần retry, dùng backoff và lọc loại lỗi có thể phục hồi. Retry không thay thế giới hạn concurrency; khi dependency quá tải, retry đồng loạt có thể khuếch đại sự cố.
+Cap retry attempts, use backoff, and filter for recoverable error types. Retries do not replace concurrency limits; when a dependency is overloaded, widespread retries can amplify the outage.
 
-## 7. Xử lý lỗi theo từng dịch vụ hoặc cho cả nhóm
+## 7. Handling errors per service or for the whole group
 
-Mặc định, nếu một nguồn trong `Mono.zip` phát lỗi, kết quả nhóm phát lỗi và các nguồn còn lại có thể bị hủy. Đây là lựa chọn phù hợp khi tất cả dữ liệu đều bắt buộc để tạo kết quả:
+By default, if one source in `Mono.zip` emits an error, the group result errors and the remaining sources can be canceled. This is appropriate when all data items are mandatory to build the result:
 
 ```java
 Mono<OrderDetails> requiredDetails = Mono.zip(
@@ -155,7 +155,7 @@ Mono<OrderDetails> requiredDetails = Mono.zip(
 ).map(tuple -> new OrderDetails(tuple.getT1(), tuple.getT2()));
 ```
 
-Nếu một dependency có thể thiếu mà vẫn cho phép hiển thị kết quả một phần, hãy phục hồi lỗi ngay tại publisher đó bằng fallback có kiểu dữ liệu rõ ràng:
+If one dependency can be missing while still allowing a partial result to be displayed, recover from errors directly on that publisher using a well-typed fallback:
 
 ```java
 Mono<PaymentStatus> payment = paymentClient.statusForOrder(orderId)
@@ -169,26 +169,26 @@ Mono<OrderDetails> details = Mono.zip(
 ).map(tuple -> new OrderDetails(tuple.getT1(), tuple.getT2()));
 ```
 
-Trong ví dụ, lỗi phục hồi được chuyển thành một trạng thái miền nghiệp vụ `unavailable`; lỗi không phục hồi vẫn đi xuống. Cách này giúp caller phân biệt rõ dữ liệu không khả dụng với một giá trị thanh toán hợp lệ.
+In this example, recoverable failures are converted into a domain status `unavailable`; unrecoverable failures still propagate downstream. This lets callers clearly distinguish unavailable data from a valid payment value.
 
-Không nên dùng `onErrorResume(error -> Mono.empty())` một cách tổng quát cho mọi dependency. Khi một nguồn zip hoàn tất rỗng, `Mono.zip` có thể hoàn tất rỗng mà không phát kết quả; caller sẽ không biết trường dữ liệu nào bị thiếu. Nếu absence là hợp lệ, dùng `defaultIfEmpty` với giá trị miền nghiệp vụ hoặc biểu diễn kết quả bằng `Optional`/kiểu trạng thái rõ ràng.
+Avoid using `onErrorResume(error -> Mono.empty())` generically for every dependency. When a zip source completes empty, `Mono.zip` can complete empty without emitting a result; the caller will not know which field was missing. If absence is valid, use `defaultIfEmpty` with a domain value or represent the result using `Optional`/an explicit status type.
 
-## 8. Giữ thứ tự đầu ra khi cần
+## 8. Preserving output order when required
 
-`flatMap` ưu tiên cho phép các inner publisher tiến triển đồng thời. Kết quả được phát khi từng inner sẵn sàng, vì vậy thứ tự có thể khác thứ tự đầu vào:
+`flatMap` prioritizes letting inner publishers progress concurrently. Results are emitted as each inner completes, so output order can differ from input order:
 
 ```text
-Đầu vào:           --A------B------C--|
+Input:             --A------B------C--|
 Inner A:              -----------●a|
 Inner B:                 --●b|
 Inner C:                        ----●c|
 flatMap:                --●b------●c----●a|
 ```
 
-Nếu kết quả phải giữ thứ tự theo đầu vào, có hai lựa chọn:
+If results must preserve input order, there are two options:
 
-- `concatMap`: chỉ subscribe inner tiếp theo sau khi inner trước hoàn tất. Thứ tự được giữ nhưng các lời gọi không chạy đồng thời.
-- `flatMapSequential`: subscribe nhiều inner đồng thời nhưng phát kết quả theo thứ tự nguồn. Kết quả của inner hoàn tất sớm có thể phải nằm trong buffer để chờ inner trước.
+- `concatMap`: subscribes to the next inner publisher only after the previous one completes. Order is preserved, but calls do not run concurrently.
+- `flatMapSequential`: subscribes to multiple inner publishers concurrently yet emits results in source order. Results from inner publishers that finish early may have to sit in a buffer waiting for earlier ones.
 
 ```java
 Flux<OrderSummary> ordered = orderIds.flatMapSequential(
@@ -197,11 +197,11 @@ Flux<OrderSummary> ordered = orderIds.flatMapSequential(
 );
 ```
 
-Chọn `flatMapSequential` khi cần concurrency nhưng thứ tự đầu ra quan trọng. Hãy lưu ý rằng một lời gọi đầu tiên chậm có thể giữ kết quả của các lời gọi sau trong bộ đệm, làm tăng độ trễ và bộ nhớ.
+Choose `flatMapSequential` when you need concurrency but output order matters. Keep in mind that a slow first call can hold subsequent results in the buffer, increasing latency and memory usage.
 
-## 9. Gọi nhiều tác vụ chỉ cần hoàn tất bằng Mono.when
+## 9. Running completion-only tasks with Mono.when
 
-Không phải mọi lời gọi độc lập đều cần trả payload. Ví dụ ghi hai audit hoặc cập nhật hai chỉ số độc lập:
+Not all independent calls need to return a payload. For example, writing two audits or updating two independent metrics:
 
 ```java
 Mono<Void> sideEffects = Mono.when(
@@ -210,28 +210,28 @@ Mono<Void> sideEffects = Mono.when(
 );
 ```
 
-`Mono.when` subscribe vào các publisher và hoàn tất khi các publisher hoàn tất. Nó phù hợp khi cần chờ tất cả tác vụ completion-only. Nếu cần kết hợp dữ liệu từ nhiều `Mono<T>`, dùng `Mono.zip`. Không dùng `zip` với `Mono<Void>` để mong nhận tuple vì `Mono<Void>` không phát phần tử `onNext`.
+`Mono.when` subscribes to the publishers and completes when they all complete. It fits when you need to wait on completion-only tasks. If you need to combine data from multiple `Mono<T>`, use `Mono.zip`. Do not use `zip` with `Mono<Void>` expecting a tuple, because `Mono<Void>` does not emit `onNext` items.
 
-Nếu một tác vụ trong `when` lỗi, `Mono.when` mặc định kết thúc bằng lỗi và hủy các nguồn còn lại theo khả năng của chúng. Nếu nghiệp vụ cần trì hoãn lỗi cho tới khi tất cả tác vụ kết thúc, tìm hiểu `whenDelayError` và kiểm tra rõ cách tổng hợp lỗi phù hợp.
+If one task in `when` errors, `Mono.when` defaults to terminating with an error and canceling the remaining sources according to their capabilities. If business logic requires delaying errors until all tasks finish, look into `whenDelayError` and verify how errors should be aggregated.
 
-## 10. Backpressure và hàng đợi không thay thế concurrency limit
+## 10. Backpressure and queues do not replace concurrency limits
 
-Reactive Streams cho phép downstream điều khiển số phần tử muốn nhận qua `request(n)`. Các toán tử như `flatMap` phối hợp demand với publisher nguồn và inner publisher. Tuy vậy, giới hạn concurrency và backpressure giải quyết hai khía cạnh khác nhau:
+Reactive Streams lets downstream control how many items it wants via `request(n)`. Operators like `flatMap` coordinate demand with the source publisher and inner publishers. However, concurrency limits and backpressure address two different aspects:
 
-- Backpressure điều tiết số phần tử được yêu cầu qua subscription.
-- Concurrency giới hạn số inner publisher đang hoạt động cùng lúc.
-- Connection pool giới hạn số kết nối vật lý có thể dùng.
-- Rate limiter giới hạn số lời gọi trong một khoảng thời gian.
+- Backpressure regulates the number of items requested across a subscription.
+- Concurrency limits the number of inner publishers active simultaneously.
+- Connection pools limit the number of physical connections that can be used.
+- Rate limiters limit the number of calls over a time window.
 
-Một pipeline có backpressure nhưng concurrency quá cao vẫn có thể tạo nhiều lời gọi đang chờ. Ngược lại, concurrency thấp không bảo đảm quota theo phút nếu mỗi lời gọi hoàn tất rất nhanh. Hãy thiết kế đồng thời các giới hạn phù hợp với từng tầng.
+A pipeline with backpressure but excessive concurrency can still generate many in-flight calls. Conversely, low concurrency does not guarantee a per-minute quota if each call finishes very quickly. Design complementary limits at each layer.
 
-Với `Flux` inner publisher phát nhiều phần tử, overload `flatMap(mapper, concurrency, prefetch)` còn có tham số `prefetch` điều khiển số phần tử được yêu cầu trước từ mỗi inner. `prefetch` ảnh hưởng lượng dữ liệu được đệm, không phải số thread và không thay thế concurrency. Với ví dụ mỗi inner là `Mono.zip`, concurrency thường là tham số quan trọng nhất.
+For `Flux` inner publishers emitting multiple items, the `flatMap(mapper, concurrency, prefetch)` overload also takes a `prefetch` parameter controlling how many items are pre-requested from each inner. `prefetch` affects buffered data volume, not thread count, and does not replace concurrency. In examples where each inner is a `Mono.zip`, concurrency is usually the most important parameter.
 
-## 11. Không dùng scheduler để giả lập bất đồng bộ
+## 11. Do not use schedulers to simulate asynchronicity
 
-Nếu HTTP client hoặc database driver đã reactive và non-blocking, publisher của nó tự quản lý I/O mà không cần chuyển mỗi lời gọi sang `boundedElastic`. Việc thêm `subscribeOn` cho mọi client reactive có thể làm pipeline phức tạp mà không tăng khả năng đồng thời.
+If the HTTP client or database driver is already reactive and non-blocking, its publisher manages I/O on its own without needing to shift every call to `boundedElastic`. Adding `subscribeOn` to every reactive client complicates the pipeline without increasing concurrency.
 
-Chỉ cô lập lời gọi khi dependency thực sự blocking:
+Only isolate a call when the dependency is genuinely blocking:
 
 ```java
 Mono<LegacyProfile> profile = Mono.fromCallable(
@@ -240,11 +240,11 @@ Mono<LegacyProfile> profile = Mono.fromCallable(
     .subscribeOn(Schedulers.boundedElastic());
 ```
 
-Đặt `subscribeOn` sát nguồn blocking và giới hạn concurrency của `flatMap` để tránh đẩy quá nhiều tác vụ vào scheduler. `boundedElastic` có giới hạn thread và queue; nếu queue đầy hoặc scheduler bị dispose, tác vụ có thể bị từ chối và publisher phát lỗi. Không retry vô hạn khi scheduler quá tải.
+Place `subscribeOn` close to the blocking source and cap `flatMap` concurrency to avoid flooding the scheduler. `boundedElastic` has thread and queue limits; if the queue fills up or the scheduler is disposed, tasks may be rejected and the publisher will emit an error. Do not retry infinitely when the scheduler is overloaded.
 
-## 12. Kiểm thử giới hạn concurrency
+## 12. Testing concurrency limits
 
-Có thể dùng bộ đếm trong publisher giả lập để xác minh số inner đang hoạt động không vượt concurrency đã đặt:
+You can use counters inside a mock publisher to verify that active inner publishers never exceed the configured concurrency:
 
 ```java
 AtomicInteger active = new AtomicInteger();
@@ -268,21 +268,21 @@ assertTrue(peak.get() <= 4);
 assertEquals(0, active.get());
 ```
 
-`Mono.defer` tăng bộ đếm khi inner được subscribe. `doFinally` giảm bộ đếm khi inner complete, error hoặc cancel. Với concurrency bằng bốn, số inner đồng thời không được vượt bốn. Trong test thực tế, có thể dùng `Sinks.One`, `TestPublisher` hoặc latch để điều khiển thời điểm hoàn tất và xác minh rằng inner thứ năm chỉ được subscribe sau khi một trong bốn inner đầu tiên kết thúc.
+`Mono.defer` increments the counter when the inner publisher is subscribed to. `doFinally` decrements it on complete, error, or cancel. With concurrency set to four, concurrent inner count must not exceed four. In real tests, you can use `Sinks.One`, `TestPublisher`, or latches to control completion timing and prove that the fifth inner is only subscribed to after one of the first four finishes.
 
-Ngoài concurrency, cần kiểm thử các tình huống: một dịch vụ timeout, một dịch vụ trả empty, một dịch vụ phát lỗi, retry chỉ áp dụng cho dependency được chọn, cancellation khi caller rời đi và thứ tự đầu ra nếu dùng `flatMapSequential`. Dùng `StepVerifier.withVirtualTime` cho timeout/backoff dựa trên scheduler thời gian; tránh `Thread.sleep` dài khiến test phụ thuộc tốc độ máy.
+Beyond concurrency, test these scenarios: one service timing out, one service returning empty, one service erroring, retries applying only to the targeted dependency, cancellation when the caller disconnects, and output ordering if using `flatMapSequential`. Use `StepVerifier.withVirtualTime` for timeouts/backoffs based on time schedulers; avoid long `Thread.sleep` calls that make tests machine-speed dependent.
 
-## 13. Chọn cấu trúc theo quan hệ giữa các lời gọi
+## 13. Choosing a structure based on call relationships
 
-| Nhu cầu | Cấu trúc phù hợp |
+| Need | Suitable structure |
 | --- | --- |
-| Một request cần kết quả từ nhiều dịch vụ độc lập | `Mono.zip(serviceA(), serviceB())` |
-| Mỗi phần tử nguồn mở một nhóm lời gọi độc lập | `Flux.flatMap(item -> Mono.zip(...), concurrency)` |
-| Các lời gọi không trả payload, chỉ cần chờ hoàn tất | `Mono.when(...)` |
-| Cần giới hạn một nhóm chạy tại một thời điểm và giữ thứ tự | `concatMap` |
-| Cần chạy đồng thời nhưng phát kết quả theo thứ tự nguồn | `flatMapSequential` |
-| Một dependency có thể lỗi nhưng vẫn cho phép kết quả một phần | Fallback có kiểu dữ liệu ngay trên publisher dependency đó |
+| One request needing results from multiple independent services | `Mono.zip(serviceA(), serviceB())` |
+| Each source item opening a group of independent calls | `Flux.flatMap(item -> Mono.zip(...), concurrency)` |
+| Calls returning no payload, only needing completion | `Mono.when(...)` |
+| Limiting to one active group at a time while keeping order | `concatMap` |
+| Running concurrently while emitting results in source order | `flatMapSequential` |
+| One dependency allowed to fail while permitting partial results | Typed fallback directly on that dependency's publisher |
 
-Trước khi chọn toán tử, hãy vẽ quan hệ phụ thuộc giữa các lời gọi. Các nhánh độc lập có thể chạy đồng thời; nhánh cần dữ liệu từ nhánh trước phải được nối bằng `flatMap` hoặc `then`. Sau đó xác định số request thực tế mà mỗi inner tạo ra, giới hạn concurrency theo dependency nhạy cảm nhất, đặt timeout và retry ở đúng ranh giới, rồi quyết định có cần giữ thứ tự hay cho phép kết quả xen kẽ.
+Before choosing operators, sketch the dependency graph among calls. Independent branches can run concurrently; branches needing data from an earlier branch must be chained with `flatMap` or `then`. Next, calculate the actual request fan-out per inner, cap concurrency according to the most sensitive dependency, place timeouts and retries at the proper boundaries, and decide whether order must be preserved or interleaved results are acceptable.
 
-Khi thiết kế theo cách này, mỗi inner publisher đại diện cho một nhóm công việc có vòng đời rõ ràng. `flatMap` điều phối số nhóm hoạt động, `Mono.zip` kết hợp các lời gọi độc lập trong nhóm, còn backpressure, timeout, bulkhead và rate limiter bảo vệ từng tầng tài nguyên. Nhờ đó, ứng dụng có thể tận dụng I/O bất đồng bộ mà vẫn kiểm soát được tải khi tích hợp nhiều dịch vụ trong Project Reactor.
+When designed this way, each inner publisher represents a unit of work with a clear lifecycle. `flatMap` coordinates the number of active groups, `Mono.zip` combines independent calls within a group, and backpressure, timeouts, bulkheads, and rate limiters protect each resource layer. This allows the application to leverage asynchronous I/O while keeping load controlled when integrating multiple services in Project Reactor.

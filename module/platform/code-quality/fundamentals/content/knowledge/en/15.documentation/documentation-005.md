@@ -1,67 +1,67 @@
-# Ví dụ sử dụng đúng và giới hạn của ví dụ
+# Correct Usage Examples and Example Boundaries
 
-Tài liệu API thường có một đoạn mã ngắn cho biết “gọi phương thức này như thế nào”. Đoạn mã có thể biên dịch thành công, trả kết quả đúng trong tình huống minh họa nhưng vẫn khiến người đọc hiểu sai nếu nó không nêu rõ **đầu vào hợp lệ, kết quả mong đợi, lỗi có thể xảy ra, trách nhiệm dọn dẹp hoặc những tình huống chưa được bao phủ**. Ví dụ sử dụng là một phần của hợp đồng giao tiếp giữa người viết thư viện và người dùng thư viện, không chỉ là phần trang trí cho tài liệu.
+API documentation often includes a short code snippet showing "how to call this method". The snippet may compile successfully and return the right result in the illustrative case, yet still mislead readers if it fails to state **valid inputs, expected outputs, possible errors, cleanup responsibilities, or uncovered scenarios**. Usage examples are part of the communication contract between library authors and library users, not merely decoration for documentation.
 
-Trong chương **Tài liệu** của module **CODE_QUALITY_FUNDAMENTALS**, mục tiêu là hiểu những thuộc tính làm mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**. Bài này tập trung vào hai nhiệm vụ đi cùng nhau: **viết ví dụ sử dụng đúng** và **công bố giới hạn của ví dụ** để tránh biến một cách dùng rút gọn thành khuyến nghị sai cho môi trường thực tế.
+In the **Documentation** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, the goal is understanding the properties that make source code **reliable, understandable, and easy to change**. This lesson focuses on two tasks that go together: **writing accurate usage examples** and **publishing the boundaries of examples** to avoid turning an abbreviated usage pattern into wrong advice for production environments.
 
-## 1. Ví dụ sử dụng là một lời giải thích có thể kiểm chứng
+## 1. A Usage Example Is a Verifiable Explanation
 
-Một ví dụ tốt giúp người đọc trả lời:
+A good example helps readers answer:
 
-1. **Giải quyết việc gì?** Bài toán và hành vi cần đạt được là gì?
-2. **Áp dụng khi nào?** Những tiền điều kiện nào phải đúng?
-3. **Dùng ra sao?** Cần khởi tạo, gọi và nhận kết quả bằng cách nào?
-4. **Điều gì xảy ra?** Giá trị, ngoại lệ, trạng thái hoặc tác dụng phụ mong đợi là gì?
-5. **Ai chịu trách nhiệm?** Người gọi hay thư viện phải đóng tài nguyên, quản lý giao dịch và xử lý lỗi?
-6. **Giới hạn ở đâu?** Điều gì không được chứng minh, không được hỗ trợ hoặc chỉ đúng theo giả định?
+1. **What problem does it solve?** What is the task and desired behavior?
+2. **When does it apply?** Which preconditions must hold?
+3. **How is it used?** How do you initialize, call, and receive the result?
+4. **What happens?** What are the expected values, exceptions, states, or side effects?
+5. **Who is responsible?** Must the caller or the library close resources, manage transactions, and handle errors?
+6. **Where are the boundaries?** What is unproven, unsupported, or true only under assumptions?
 
-Một đoạn mã chỉ minh họa **cú pháp lời gọi** có thể trả lời câu thứ ba nhưng bỏ trống năm câu còn lại. Vì vậy không nên đánh giá ví dụ bằng độ ngắn hoặc khả năng sao chép đơn thuần.
+A snippet that only shows **call syntax** may answer the third question while leaving the other five blank. Therefore, never judge an example solely by brevity or copy-paste convenience.
 
-| Thành phần | Ví dụ đủ thông tin | Ví dụ thiếu thông tin |
+| Aspect | Informative Example | Under-Specified Example |
 | --- | --- | --- |
-| Mục tiêu | “Tính phí vận chuyển cho đơn hàng theo ngưỡng giá trị” | Chỉ gọi một hàm có tên lạ |
-| Đầu vào | Có đơn vị VND, miền hợp lệ và giá trị cụ thể | Dùng các biến x, y không rõ ý nghĩa |
-| Kết quả | Ghi rõ phí được tính hoặc assertion tương ứng | In giá trị nhưng không nói giá trị đúng là gì |
-| Lỗi | Nêu cách xử lý giá trị âm hoặc lỗi I/O | Chỉ minh họa đường thành công |
-| Tác dụng phụ | Nói rõ có ghi DB, gửi thông điệp hay không | Bỏ qua hiệu ứng bên ngoài |
-| Vòng đời | Nêu ai đóng stream, connection hoặc executor | Mở tài nguyên nhưng không đóng |
-| Giới hạn | Nói rõ phạm vi, phiên bản, giả định và điều chưa kiểm chứng | Khiến người đọc tưởng ví dụ dùng nguyên trạng ở production |
+| Purpose | "Calculate shipping fee for an order by value threshold" | Calls an oddly named function without context |
+| Inputs | Includes VND unit, valid range, and concrete values | Uses meaningless variables `x`, `y` |
+| Outcome | States computed fee or matching assertion | Prints a value without saying what the right value is |
+| Errors | Shows handling negative values or I/O errors | Illustrates only the happy path |
+| Side effects | Explicitly states whether DB writes or messages occur | Ignores external effects |
+| Lifecycle | States who closes streams, connections, or executors | Opens resources and never closes them |
+| Boundaries | States scope, version, assumptions, and unverified parts | Leads readers to think the snippet works as-is in production |
 
-### 1.1. “Đúng” nghĩa là đúng theo hợp đồng
+### 1.1. "Correct" Means Correct According to the Contract
 
-Không có một ví dụ luôn đúng cho mọi sản phẩm. Ví dụ một công thức tính tiền có thể đúng với **đơn hàng bằng VND nguyên**, nhưng không phù hợp với tiền tệ có đơn vị thập phân hoặc chính sách làm tròn khác. Một ví dụ JDBC dùng **PreparedStatement** đúng để bind dữ liệu vẫn có thể thiếu kiểm tra **quyền truy cập** nếu được bê nguyên vào một API công khai.
+No single example is always right for every product. For instance, a money formula can be right for **whole-VND orders**, yet unsuitable for decimal currencies or different rounding policies. A JDBC example using **PreparedStatement** properly to bind parameters may still lack **authorization checks** if copied directly into a public API.
 
-Vì vậy, muốn nhận xét một ví dụ đúng hay sai, trước tiên phải biết **hợp đồng của API** và **những giả định của tình huống**.
+Thus, to judge whether an example is right or wrong, you must first know **the API contract** and **the assumptions of the scenario**.
 
-## 2. Các mức độ hoàn chỉnh của ví dụ
+## 2. Completeness Levels of Examples
 
-Không phải mọi đoạn mã trong tài liệu đều cần là một ứng dụng có thể chạy độc lập. Điều quan trọng là **ghi nhãn trung thực**.
+Not every snippet in documentation needs to be a standalone runnable application. What matters is **honest labeling**.
 
-| Loại | Đặc điểm | Cách giới thiệu đúng |
+| Type | Characteristics | Accurate Way to Introduce |
 | --- | --- | --- |
-| **Ví dụ chạy độc lập** | Đủ lớp, import, lời gọi và điều kiện để biên dịch/chạy trong phiên bản đã nêu | “Tạo tệp X.java, dùng JDK Y, chạy với các lệnh sau” |
-| **Đoạn mã sử dụng API** | Giả định API đã được khai báo và có dependency | “Giả sử đã có service và đối tượng đầu vào như mô tả...” |
-| **Đoạn mã minh họa ý tưởng** | Lược bớt một phần triển khai để nhấn mạnh cơ chế | “Pseudocode/minh họa, không phải chương trình hoàn chỉnh” |
-| **Ví dụ đối chiếu sai–đúng** | Nêu rõ cách dùng có vấn đề rồi đưa cách thay thế | “Không dùng bản đầu trong ứng dụng thật” |
-| **Ví dụ kiểm thử** | Đặt đầu vào, kỳ vọng và assertion cạnh nhau | “Yêu cầu dependency kiểm thử và không tự chứng minh tích hợp” |
+| **Standalone runnable example** | Complete classes, imports, calls, and setup to compile/run in the stated version | "Create file X.java, use JDK Y, run with the following commands" |
+| **API usage snippet** | Assumes API is already declared and dependencies exist | "Assuming you have the service and input objects as described..." |
+| **Conceptual illustration** | Omits part of the implementation to highlight a mechanism | "Pseudocode/illustration, not a complete program" |
+| **Wrong-vs-right comparison** | Explicitly identifies problematic usage then provides the alternative | "Do not use the first version in a real application" |
+| **Test example** | Places inputs, expectations, and assertions side by side | "Requires test dependencies and does not prove integration by itself" |
 
-Một đoạn mã dùng các tên như **repository**, **sender**, **transactionManager** nhưng không có khai báo vẫn có thể rất hữu ích để giải thích kiến trúc. Tuy nhiên, không nên nói nó **có thể sao chép và chạy ngay**. Tương tự, ví dụ có dấu ba chấm thay nội dung thực thi cần được coi là minh họa, không phải mã Java hoàn chỉnh.
+A snippet using names like **repository**, **sender**, or **transactionManager** without declarations can still be very useful to explain architecture. However, do not claim it can be **copied and run immediately**. Likewise, examples using ellipses to omit execution bodies must be treated as illustrations, not complete Java code.
 
-**Nguyên tắc:** Đừng bắt người đọc phải suy đoán đoạn mã là lời giải có thể dùng ngay hay chỉ là sơ đồ tư duy.
+**Principle:** Never force readers to guess whether a snippet is a ready-to-use solution or just a conceptual sketch.
 
-## 3. Một ví dụ Java có thể sử dụng và kiểm tra kết quả
+## 3. A Java Example With Usable Setup and Verifiable Output
 
-Giả sử API tính phí vận chuyển có hợp đồng nghiệp vụ:
+Suppose a shipping fee API has the business contract:
 
-- Tổng tiền hàng được biểu diễn bằng **long** với đơn vị **VND**, không được âm.
-- Khách thành viên được miễn phí vận chuyển nếu tổng tiền hàng **từ 300.000 VND trở lên**.
-- Khách không phải thành viên được miễn phí từ **500.000 VND trở lên**.
-- Các đơn hợp lệ còn lại trả **30.000 VND**.
-- Phương thức chỉ tính toán, **không** truy vấn DB, không thanh toán và không thay đổi trạng thái bên ngoài.
+- Merchandise subtotal is represented as a **long** in **VND**, non-negative.
+- Member customers get free shipping if merchandise subtotal is **300,000 VND or more**.
+- Non-member customers get free shipping from **500,000 VND or more**.
+- All other valid orders pay **30,000 VND**.
+- The method only calculates; it does **not** query the DB, process payments, or mutate external state.
 
-### 3.1. Cài đặt minh họa của API
+### 3.1. Illustrative Implementation of the API
 
-Tệp **ShippingFeePolicy.java**, chạy được với JDK 17 trở lên:
+File **ShippingFeePolicy.java**, runnable on JDK 17 or higher:
 
 ~~~java
 public final class ShippingFeePolicy {
@@ -98,11 +98,11 @@ public final class ShippingFeePolicy {
 }
 ~~~
 
-Ở đây, **tên phương thức có đơn vị** và phần Javadoc nêu rõ tiền điều kiện, kết quả và ngoại lệ. Hàm được thiết kế độc lập với môi trường, nên cùng đầu vào luôn có cùng kết quả.
+Here, **the method name includes the unit** and the Javadoc states preconditions, return value, and exceptions. The function is designed independently of the environment, so identical inputs always produce identical outputs.
 
-### 3.2. Ví dụ sử dụng ở phía người gọi
+### 3.2. Caller Usage Example
 
-Tệp **ShippingFeeExample.java** đặt cùng thư mục nguồn:
+File **ShippingFeeExample.java** placed in the same source directory:
 
 ~~~java
 public final class ShippingFeeExample {
@@ -121,14 +121,14 @@ public final class ShippingFeeExample {
 }
 ~~~
 
-Khi hai tệp ở cùng thư mục và không khai báo package, có thể dùng:
+When both files are in the same directory with no package declaration, you can run:
 
 ~~~text
 javac ShippingFeePolicy.java ShippingFeeExample.java
 java ShippingFeeExample
 ~~~
 
-Đầu ra mong đợi:
+Expected output:
 
 ~~~text
 30000
@@ -136,73 +136,73 @@ java ShippingFeeExample
 0
 ~~~
 
-**Điểm mạnh của ví dụ:** người đọc có thể xác định rõ tệp nào cần tạo, cách gọi API, đơn vị của tham số và ba kết quả cụ thể phải quan sát. Ví dụ không cần tài khoản dịch vụ, cổng thanh toán, kết nối mạng hay dữ liệu ngoài.
+**Strength of the example:** readers clearly see which files to create, how to call the API, parameter units, and three specific expected outputs. The example needs no service accounts, payment gateways, network connections, or external data.
 
-**Giới hạn của ví dụ:** số tiền hàng là một giá trị đã được tính sẵn; ví dụ **không** giải thích tính thuế, chiết khấu, phí vận chuyển theo khu vực, trọng lượng, tiền tệ khác, hoặc trường hợp nhiều chính sách vận chuyển. Nó chỉ chứng minh việc gọi đúng một hàm theo những quy tắc vừa công bố.
+**Boundary of the example:** merchandise subtotal is a pre-computed value; the example **does not** explain taxes, discounts, regional shipping rates, weight, other currencies, or multiple shipping policies. It only demonstrates calling a single function under the published rules.
 
-### 3.3. Không dừng ở ba ví dụ “xanh”
+### 3.3. Do Not Stop at Three "Happy" Examples
 
-Muốn minh họa đúng hợp đồng, cần đề cập ranh giới:
+To illustrate the contract accurately, address boundaries:
 
-| Trường hợp | Lời gọi | Kết quả theo hợp đồng |
+| Scenario | Call | Contract Outcome |
 | --- | --- | --- |
-| Khách thường dưới ngưỡng | feeVnd(499_999, false) | 30.000 VND |
-| Khách thường đúng ngưỡng | feeVnd(500_000, false) | 0 VND |
-| Khách thành viên dưới ngưỡng | feeVnd(299_999, true) | 30.000 VND |
-| Khách thành viên đúng ngưỡng | feeVnd(300_000, true) | 0 VND |
-| Tổng tiền hàng bằng 0 | feeVnd(0, false) | 30.000 VND |
-| Tổng tiền hàng âm | feeVnd(-1, false) | IllegalArgumentException |
+| Regular below threshold | `feeVnd(499_999, false)` | 30,000 VND |
+| Regular at threshold | `feeVnd(500_000, false)` | 0 VND |
+| Member below threshold | `feeVnd(299_999, true)` | 30,000 VND |
+| Member at threshold | `feeVnd(300_000, true)` | 0 VND |
+| Subtotal equal to 0 | `feeVnd(0, false)` | 30,000 VND |
+| Negative subtotal | `feeVnd(-1, false)` | `IllegalArgumentException` |
 
-Các ngưỡng cần được viết thành số cụ thể; nếu tài liệu chỉ nói “đơn lớn được miễn phí” thì người đọc không biết trường hợp đúng **300.000** có được miễn hay không.
+Thresholds must be written as concrete numbers; if documentation merely says "large orders are free", readers will not know whether exactly **300,000** is free.
 
-### 3.4. Ví dụ lỗi phải nêu cả cách phản hồi
+### 3.4. Error Examples Must Also Show How to Respond
 
 ~~~java
 try {
     ShippingFeePolicy.feeVnd(-1L, false);
 } catch (IllegalArgumentException invalidInput) {
-    System.out.println("Không thể tính phí cho tổng tiền âm");
+    System.out.println("Cannot calculate fee for negative subtotal");
 }
 ~~~
 
-Đoạn này minh họa **bên gọi xử lý giá trị không hợp lệ**. Trong một API HTTP thật, việc chuyển lỗi thành mã phản hồi, thông điệp cho người dùng và log phải được quyết định ở tầng tiếp nhận yêu cầu. Không nên coi câu lệnh **System.out.println** ở đây là cách báo lỗi production.
+This snippet illustrates **the caller handling invalid input**. In a real HTTP API, translating errors into status codes, user messages, and logs must be decided at the request-handling layer. Do not treat **System.out.println** here as a production error-reporting pattern.
 
-## 4. Giới hạn phải được nói ngay cạnh ví dụ
+## 4. Boundaries Must Be Stated Right Next to the Example
 
-Một ví dụ có thể được đọc bởi người mới, được chép vào một dự án khác hoặc được dùng làm mẫu trong code review. Nếu giới hạn chỉ nằm ở cuối một trang rất dài, người đọc có thể bỏ qua chúng và suy ra quá nhiều.
+An example may be read by a newcomer, copied into another project, or referenced in code reviews. If boundaries appear only at the bottom of a very long page, readers may miss them and overgeneralize.
 
-Một cách viết rõ ràng:
+A clear phrasing:
 
-> Ví dụ này dùng số nguyên VND, áp dụng đúng hai ngưỡng miễn phí theo chính sách minh họa và chỉ tính toán trong bộ nhớ. Nó không xử lý thuế, đổi tiền tệ, truy cập DB, xử lý đồng thời hay cập nhật đơn hàng. Không dùng kết quả của ví dụ như một báo giá toàn bộ đơn hàng nếu hệ thống có các quy tắc khác.
+> This example uses whole-VND integers, applies the exact two free-shipping thresholds of the illustrative policy, and computes strictly in memory. It does not handle taxes, currency conversion, DB access, concurrency, or order updates. Do not use the output of this example as a full-order quote if your system has additional rules.
 
-Các loại giới hạn thường cần cân nhắc:
+Categories of boundaries commonly worth considering:
 
-| Loại giới hạn | Câu hỏi nên trả lời |
+| Boundary Category | Questions to Answer |
 | --- | --- |
-| **Phiên bản** | Ví dụ chạy trên phiên bản Java, thư viện hoặc API nào? |
-| **Giả định đầu vào** | Đơn vị, encoding, null, độ lớn, thời điểm hoặc dữ liệu nền là gì? |
-| **Phạm vi chức năng** | Ví dụ thực hiện bước nào, chưa thực hiện bước nào? |
-| **Lỗi** | Lỗi nào được trình bày và lỗi nào được lược bỏ? |
-| **Tài nguyên** | Tệp, kết nối, executor hay stream được ai quản lý? |
-| **Bảo mật** | Có cần xác thực, phân quyền, tham số hóa hoặc che dữ liệu nhạy cảm không? |
-| **Đồng thời** | Ví dụ có giả định chạy một luồng hoặc dữ liệu không đổi trong lúc xử lý không? |
-| **Hiệu năng** | Ví dụ có phù hợp với dữ liệu lớn hoặc lượng yêu cầu cao không? |
-| **Tác dụng phụ** | Kết quả được commit, chỉ xếp hàng, hay mới ghi vào bộ nhớ? |
-| **Tính tương thích** | Khi API hoặc chính sách thay đổi, điều gì khiến ví dụ phải cập nhật? |
+| **Version** | Which Java, library, or API version does the example target? |
+| **Input assumptions** | What are units, encoding, null rules, scale, timing, or baseline data? |
+| **Functional scope** | Which steps does the example perform, and which does it omit? |
+| **Errors** | Which errors are shown and which are omitted? |
+| **Resources** | Who manages files, connections, executors, or streams? |
+| **Security** | Is authentication, authorization, parameterization, or sensitive-data masking needed? |
+| **Concurrency** | Does the example assume single-threaded execution or unchanging data during processing? |
+| **Performance** | Is the example suitable for large datasets or high request rates? |
+| **Side effects** | Is the result committed, merely queued, or only recorded in memory? |
+| **Compatibility** | When the API or policy changes, what forces the example to be updated? |
 
-Không cần lặp cả bảng ở mọi đoạn mã; chỉ nêu **những giới hạn có thể khiến người đọc hiểu sai hoặc dùng sai trong thực tế**.
+There is no need to repeat the whole table beside every snippet; state **the boundaries that could cause readers to misunderstand or misuse the API in practice**.
 
-## 5. Ví dụ tốt phải trung thực về phụ thuộc và khả năng chạy
+## 5. Good Examples Are Honest About Dependencies and Runnability
 
-### 5.1. Phân biệt JDK với thư viện ngoài
+### 5.1. Distinguish the JDK From External Libraries
 
-Ví dụ ở phần 3 dùng Java chuẩn nên không yêu cầu dependency ngoài JDK. Nhưng nếu tài liệu dùng **JUnit 5**, **Spring**, **Jackson**, **H2**, **JMH** hay **OWASP Java Encoder**, cần nêu rõ chúng **không phải thư viện có sẵn trong JDK** và cần cấu hình dependency tương ứng.
+The example in section 3 uses standard Java and requires no dependencies outside the JDK. However, if documentation uses **JUnit 5**, **Spring**, **Jackson**, **H2**, **JMH**, or **OWASP Java Encoder**, state explicitly that they **are not built into the JDK** and require corresponding dependency configuration.
 
-Đừng ghi “chỉ cần chạy Java” cho đoạn mã import một thư viện ngoài hoặc phụ thuộc một service chưa được tạo. Nếu đang minh họa ý tưởng ở mức kiến trúc, hãy nói rõ **đây là pseudocode hoặc mã rút gọn**.
+Do not write "just run Java" for a snippet importing an external library or relying on an uncreated service. If illustrating an architectural idea, explicitly state **this is pseudocode or abbreviated code**.
 
-### 5.2. Phân biệt giả định với bảo đảm
+### 5.2. Distinguish Assumptions From Guarantees
 
-Ví dụ:
+Example:
 
 ~~~java
 Order order = repository.findById(orderId);
@@ -210,31 +210,31 @@ paymentGateway.charge(order.totalVnd());
 repository.markPaid(orderId);
 ~~~
 
-Đoạn này minh họa trình tự ba bước, nhưng **Order**, **repository** và **paymentGateway** là các thành phần giả định. Quan trọng hơn, nó **không bảo đảm tính nguyên tử** giữa thu tiền và lưu DB. Nếu thu tiền thành công rồi cập nhật DB thất bại, kết quả có thể bị cập nhật một phần.
+This snippet illustrates a three-step sequence, yet **Order**, **repository**, and **paymentGateway** are hypothetical components. More importantly, it **does not guarantee atomicity** between charging payment and saving to the DB. If charging succeeds and the DB update fails, state can become partially updated.
 
-Chú thích thích hợp:
+Appropriate note:
 
-> Đoạn mã chỉ minh họa thứ tự điều phối. Trong hệ thống thật cần xử lý mất kết nối, thanh toán có kết quả chưa xác định, idempotency và đối soát. Không coi ba lời gọi liên tiếp là một giao dịch nguyên tử.
+> This snippet only illustrates orchestration order. Real systems must handle lost connections, indeterminate payment outcomes, idempotency, and reconciliation. Do not treat three consecutive calls as an atomic transaction.
 
-Ngược lại, nói “ví dụ có thể làm mất tiền” mà không chỉ ra điểm lỗi cũng không giúp người đọc. **Giới hạn tốt phải cụ thể và liên quan trực tiếp đến cách dùng.**
+Conversely, saying "this example could lose money" without pointing out where the failure occurs does not help readers either. **Good boundaries are concrete and tied directly to usage.**
 
-### 5.3. Không khẳng định đã kiểm thử nếu chưa có bằng chứng
+### 5.3. Do Not Claim Something Is Tested Without Evidence
 
-Một ví dụ có thể được người viết đánh giá là hợp lý nhưng chưa từng biên dịch. Tài liệu nên dùng từ ngữ chính xác:
+An author may consider an example reasonable yet never have compiled it. Documentation should use accurate wording:
 
-- **“Mã minh họa”** khi đoạn mã được xây dựng để giải thích nhưng chưa có bằng chứng chạy thực.
-- **“Đầu ra mong đợi”** khi số liệu được suy từ hợp đồng hoặc tính toán, không phải từ một lần chạy đã ghi nhận.
-- **“Đã được chạy trong CI trên JDK 17”** chỉ khi thực sự có quy trình và kết quả kiểm chứng phù hợp.
+- **"Illustrative code"** when written to explain concepts without recorded execution evidence.
+- **"Expected output"** when figures are derived from the contract or calculation rather than an observed run.
+- **"Verified in CI on JDK 17"** only when a real verification pipeline and result exist.
 
-Chỉ nói “đã được kiểm thử” nếu có thể truy ra **phiên bản mã, môi trường, thời điểm, bộ kiểm thử và kết quả thực tế**. Một đoạn tài liệu trông chuyên nghiệp không tạo ra bằng chứng kiểm thử.
+Only state "tested" if it is traceable to **code version, environment, timestamp, test suite, and actual results**. Polished prose does not create test evidence.
 
-## 6. Ví dụ xử lý tài nguyên: đúng cho một lượt dùng, không đúng cho mọi vòng đời
+## 6. Resource-Handling Examples: Right for One Use, Not Every Lifecycle
 
-Tài liệu API thường hướng dẫn người đọc dùng **Files.lines**, **InputStream**, **Connection** hoặc **ExecutorService**. Những ví dụ này cần giải thích **ai đóng tài nguyên và khi nào**.
+API documentation often guides readers on **Files.lines**, **InputStream**, **Connection**, or **ExecutorService**. These examples must explain **who closes the resource and when**.
 
-### 6.1. Đọc tệp theo luồng bằng try-with-resources
+### 6.1. Streaming a File With try-with-resources
 
-Giả sử cần đếm số dòng không trống trong một tệp UTF-8:
+Suppose you need to count non-blank lines in a UTF-8 file:
 
 ~~~java
 import java.io.IOException;
@@ -254,21 +254,21 @@ public final class TextFileExamples {
 }
 ~~~
 
-Đoạn mã cho thấy:
+This snippet shows:
 
-- Tham số là một **Path** tới tệp mà bên gọi được phép đọc.
-- Mã hóa đầu vào là **UTF-8**, không dựa vào charset mặc định.
-- **Files.lines** tạo một Stream có tài nguyên nền cần đóng.
-- **Try-with-resources** cố gắng đóng Stream cả khi pipeline xử lý thất bại.
-- **IOException** khi mở tệp được truyền ra theo chữ ký.
+- The parameter is a **Path** to a file the caller is permitted to read.
+- Input encoding is **UTF-8**, not relying on the platform default charset.
+- **Files.lines** opens a Stream backed by an underlying resource that must be closed.
+- **Try-with-resources** attempts to close the Stream even if pipeline processing fails.
+- **IOException** when opening the file is propagated as declared in the signature.
 
-**Giới hạn cần nêu:** đây là hàm đếm dòng không trống, không phải một parser CSV hoặc một hệ thống xử lý dữ liệu phân tán. Lỗi I/O có thể phát sinh **khi duyệt Stream**, đôi khi được bọc trong ngoại lệ unchecked theo API Stream; người gọi cần hiểu hợp đồng lỗi thực tế. Với dữ liệu cực lớn, cần đánh giá chi phí xử lý, thời gian, mã hóa và giới hạn tài nguyên.
+**Boundaries to state:** this counts non-blank lines; it is not a CSV parser or a distributed data processing system. I/O errors can arise **while traversing the Stream**, sometimes wrapped in unchecked exceptions per the Stream API; callers must understand the actual error contract. For huge files, evaluate processing cost, time, encoding, and resource limits.
 
-Nếu ví dụ chuyển Stream ra ngoài phạm vi try rồi đọc ở nơi khác, Stream có thể đã bị đóng. Một ví dụ “trả Stream để bên gọi xử lý” phải **chuyển giao trách nhiệm close cho bên gọi** và nói rõ điều này trong tài liệu.
+If an example returns the Stream outside the try block and reads it elsewhere, the Stream may already be closed. An example that "returns a Stream for the caller to consume" must **transfer closing responsibility to the caller** and state that clearly in the documentation.
 
-### 6.2. Kết nối DB: đóng lượt mượn, không đóng tài nguyên dùng chung
+### 6.2. DB Connections: Close the Borrowed Lease, Not the Shared Pool
 
-Ví dụ JDBC dùng connection pool:
+JDBC example using a connection pool:
 
 ~~~java
 import java.sql.Connection;
@@ -310,19 +310,19 @@ public final class UserLookup {
 }
 ~~~
 
-Giả định rõ của ví dụ: bảng **users** tồn tại, cột **id** xác định duy nhất bản ghi, **display_name** không null, driver hỗ trợ kiểu dữ liệu tương ứng, và **DataSource** đã được cấu hình bởi ứng dụng.
+Explicit assumptions of the example: the **users** table exists, the **id** column uniquely identifies a record, **display_name** is non-null, the driver supports the corresponding types, and **DataSource** is already configured by the application.
 
-**Đúng trong phạm vi ví dụ:** truy vấn bind **userId** như một giá trị; **ResultSet**, **PreparedStatement** và lượt mượn **Connection** được đóng khi phương thức kết thúc.
+**True within example scope:** the query binds **userId** as a parameter; **ResultSet**, **PreparedStatement**, and the borrowed **Connection** lease are closed when the method returns.
 
-**Chưa được bảo đảm:** người gọi có quyền đọc người dùng có ID đó hay không; DB có sẵn không; kết nối có timeout phù hợp không; phương thức có nằm trong giao dịch rộng hơn không. Nếu ứng dụng dùng một transaction manager sở hữu connection, phải theo **hợp đồng quản lý giao dịch của framework** thay vì tùy tiện đóng một connection do framework quản lý.
+**Not guaranteed:** whether the caller has permission to read that user ID; whether the DB is available; whether connections have appropriate timeouts; or whether the method participates in a broader transaction. If the application uses a transaction manager that owns the connection, follow the **framework's transaction management contract** instead of arbitrarily closing a framework-managed connection.
 
-Không nên biến một ví dụ đọc dữ liệu thành lời khuyên “mọi phương thức repository phải tự mở/đóng Connection” mà bỏ qua kiến trúc đang sử dụng.
+Do not turn a single read example into blanket advice that "every repository method must open/close its own Connection" while ignoring the active architecture.
 
-## 7. Ví dụ bất đồng bộ: phải chỉ rõ khi nào hoàn tất
+## 7. Asynchronous Examples: Must Clarify When Work Completes
 
-Một phương thức trả về **Future** hoặc **CompletableFuture** thường làm người đọc hiểu nhầm rằng công việc đã hoàn tất hoặc có thể hủy tức thì.
+A method returning **Future** or **CompletableFuture** often leads readers to mistakenly assume the work is already done or can be cancelled instantaneously.
 
-Ví dụ dùng Java chuẩn với executor do phương thức tạo riêng:
+Example using standard Java with a method-owned executor:
 
 ~~~java
 import java.util.concurrent.ExecutorService;
@@ -354,67 +354,67 @@ public final class FutureExample {
 }
 ~~~
 
-**Mục tiêu của ví dụ:** minh họa cách submit công việc, lấy kết quả có giới hạn thời gian chờ và đóng vòng đời executor do chính phương thức tạo.
+**Purpose of the example:** illustrates submitting work, retrieving a result with a wait timeout, and shutting down the lifecycle of an executor created by the method itself.
 
-**Giới hạn bắt buộc nêu:**
+**Required boundaries to state:**
 
-- **Future.get(timeout)** giới hạn **thời gian chờ của người gọi**, không tự hủy tác vụ.
-- **Future.cancel(true)** chỉ cố gắng hủy/ngắt; tác vụ có thể không dừng ngay, nhất là khi I/O hoặc mã nền không phản hồi interruption.
-- **shutdownNow()** yêu cầu dừng công việc và không bảo đảm mọi tác vụ đã kết thúc hay giải phóng tài nguyên tức thì.
-- Kết quả thực tế phụ thuộc lịch chạy; **ready** là kết quả mong đợi nếu tác vụ kết thúc trong hạn. Không nên dùng một kết quả chưa được quan sát làm bằng chứng chắc chắn về hiệu năng.
-- Ví dụ không xử lý tác dụng phụ bên ngoài như thanh toán hoặc gửi email; hủy một Future không hoàn tác những tác dụng phụ đã xảy ra.
+- **Future.get(timeout)** bounds **the caller's wait time**, not automatically cancelling the task.
+- **Future.cancel(true)** only attempts to cancel/interrupt; the task may not stop immediately, especially if I/O or underlying code ignores interruption.
+- **shutdownNow()** requests stopping tasks and does not guarantee every task has finished or released resources immediately.
+- Actual output depends on scheduling; **ready** is the expected result if the task completes within the deadline. Never use an unobserved output as definitive proof of performance.
+- The example does not handle external side effects like payments or sending emails; cancelling a Future does not undo side effects that already happened.
 
-Trong hệ thống thật, executor có thể được **dùng chung** và do ứng dụng sở hữu. Phương thức xử lý một request **không được tự shutdown executor dùng chung**. Một ví dụ ngắn về Future không thể thay thế thiết kế deadline, cancellation, retry và resource lifecycle cho toàn bộ dịch vụ.
+In real systems, executors may be **shared** and owned by the application. A method handling one request **must not shut down a shared executor**. A short Future example cannot substitute for service-wide deadline, cancellation, retry, and resource lifecycle design.
 
-## 8. Ví dụ an toàn phải tránh dạy thói quen nguy hiểm
+## 8. Safe Examples Must Avoid Teaching Dangerous Habits
 
-Ví dụ “chỉ để cho dễ hiểu” dễ được sao chép sang mã production. Vì vậy không nên bỏ qua những cơ chế bảo mật cơ bản nếu thiếu chúng làm người đọc học sai cách dùng API.
+Examples written "just to be easy to follow" are easily copied into production code. Therefore, do not omit basic security mechanisms when omitting them teaches readers to misuse the API.
 
-### 8.1. Không ghép dữ liệu vào SQL
+### 8.1. Do Not Concatenate Data Into SQL
 
-Một ví dụ nên tránh:
+An example to avoid:
 
 ~~~java
-// Không dùng cách này với giá trị đầu vào bên ngoài:
+// Do not use this approach with external input:
 String sql = "SELECT id FROM users WHERE name = '"
         + userInput + "'";
 ~~~
 
-Thay bằng bind parameter:
+Replace with parameter binding:
 
 ~~~java
 String sql = "SELECT id FROM users WHERE name = ?";
 try (PreparedStatement query =
              connection.prepareStatement(sql)) {
     query.setString(1, userInput);
-    // Xử lý ResultSet trong phạm vi tương ứng.
+    // Process ResultSet within appropriate scope.
 }
 ~~~
 
-Đoạn an toàn vẫn chỉ minh họa việc **truyền dữ liệu tách khỏi cấu trúc SQL**. Nó không xác nhận quyền truy cập hay độ đúng của toàn bộ truy vấn.
+The safe snippet still only illustrates **passing data separately from SQL structure**. It does not verify access permissions or the correctness of the entire query.
 
-### 8.2. Không đặt bí mật thật trong ví dụ
+### 8.2. Do Not Put Real Secrets in Examples
 
-Không đưa mật khẩu, API token, khóa riêng hoặc URL chứa bí mật thật vào tài liệu. Nếu ví dụ cần khóa truy cập, dùng **giá trị giả không có khả năng đăng nhập**, biến môi trường hoặc trình quản lý bí mật theo môi trường. Phải nói rõ biến nào người đọc cần cấu hình và **không nên ghi token vào log hoặc commit lên repository**.
+Never put real passwords, API tokens, private keys, or URLs containing real secrets into documentation. If an example needs an access key, use a **non-functional dummy placeholder**, environment variables, or an environment secrets manager. Clearly state which variables readers must configure and **not to log tokens or commit them to the repository**.
 
-### 8.3. Mẫu đơn giản không đồng nghĩa đầy đủ bảo mật
+### 8.3. Simple Patterns Do Not Equal Complete Security
 
-Một ví dụ đọc tệp bằng **Files.readString(path)** có thể đúng cú pháp nhưng chưa kiểm tra người dùng được phép đọc đường dẫn đó. Một ví dụ trả dữ liệu với **PreparedStatement** có thể tránh SQL injection nhưng vẫn thiếu ràng buộc tenant. Một ví dụ hiển thị văn bản trong HTML cần tránh dùng nội dung không đáng tin làm cấu trúc DOM.
+An example reading a file with **Files.readString(path)** may be syntactically valid yet fail to verify the user is allowed to read that path. An example returning data with **PreparedStatement** may prevent SQL injection yet still lack tenant isolation. An example rendering text in HTML must avoid treating untrusted content as DOM markup.
 
-Khi lược bớt bảo mật để tập trung vào cơ chế khác, tài liệu phải nêu **phần bảo mật nào đã được lược bỏ** và không được dán nhãn ví dụ là “production-ready”.
+When omitting security to focus on another mechanism, documentation must state **which security parts were omitted** and must never label the example "production-ready".
 
-## 9. Ví dụ cần làm rõ cả trường hợp biên và lỗi
+## 9. Examples Must Clarify Both Boundary Cases and Errors
 
-Một ví dụ sử dụng đủ tốt không nhất thiết trình bày hàng trăm ca kiểm thử. Nhưng nó nên chỉ ra **những biên quan trọng để tránh hiểu sai API**.
+A sufficiently good usage example does not need to showcase hundreds of test cases. Yet it should point out **key boundaries to prevent API misuse**.
 
-Với **ShippingFeePolicy.feeVnd**, hãy phân biệt:
+For **ShippingFeePolicy.feeVnd**, distinguish:
 
-- **Đầu vào bình thường:** đơn dưới ngưỡng phải trả phí.
-- **Giá trị biên:** đúng ngưỡng miễn phí và ngay dưới ngưỡng.
-- **Đầu vào không hợp lệ:** tổng tiền âm bị từ chối.
-- **Dữ liệu bất thường nhưng hợp lệ:** tổng bằng 0 hoặc rất lớn trong giới hạn long.
+- **Normal input:** orders below the threshold pay the fee.
+- **Boundary values:** right at the free-shipping threshold and immediately below it.
+- **Invalid input:** negative subtotal is rejected.
+- **Unusual yet valid data:** subtotal of 0 or very large within `long` limits.
 
-Ví dụ kiểm thử JUnit 5 (dependency kiểm thử không nằm sẵn trong JDK):
+JUnit 5 test example (test dependency is not built into the JDK):
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -449,158 +449,158 @@ class ShippingFeePolicyTest {
 }
 ~~~
 
-Các assertion được suy ra từ **hợp đồng đã nêu**, không nên sao chép công thức triển khai để tự tạo kết quả mong đợi. Ví dụ kiểm thử này cung cấp bằng chứng cho **một hàm tính toán**, không chứng minh cả hệ thống bán hàng xử lý giao dịch, giảm giá hoặc tính tồn kho đúng.
+Assertions are derived from **the stated contract**, rather than copying the implementation formula to fabricate expected outcomes. This test example provides evidence for **a calculation function**; it does not prove the entire sales system handles transactions, discounts, or inventory properly.
 
-## 10. Tài liệu minh họa khác tài liệu tham chiếu
+## 10. Illustrative Docs Differ From Reference Docs
 
-Tài liệu thường có nhiều lớp:
+Documentation typically has multiple layers:
 
-| Loại tài liệu | Vai trò | Điều không nên giả định |
+| Doc Type | Role | What Not to Assume |
 | --- | --- | --- |
-| **Quick start** | Giúp hoàn thành tác vụ đầu tiên nhanh | Không bao phủ mọi lỗi và mọi cấu hình |
-| **Ví dụ sử dụng** | Diễn đạt một cách dùng đúng trong ngữ cảnh xác định | Không phải giải pháp hoàn chỉnh cho mọi tình huống |
-| **API reference/Javadoc** | Quy định tham số, kết quả, ngoại lệ, tác dụng phụ và hợp đồng | Không thay thế ví dụ theo quy trình nghiệp vụ |
-| **Hướng dẫn vận hành** | Trình bày triển khai, cấu hình, bảo mật, backup, monitoring | Không tự xác nhận logic trong mã nguồn |
-| **Kiểm thử có thể chạy** | Kiểm chứng một tập điều kiện và kết quả | Không phải chứng minh tuyệt đối cho mọi đầu vào |
+| **Quick start** | Helps complete the first task quickly | Does not cover all errors or configurations |
+| **Usage example** | Expresses one valid usage in a defined context | Not a complete solution for every scenario |
+| **API reference/Javadoc** | Specifies parameters, results, exceptions, side effects, and contracts | Does not replace workflow-level examples |
+| **Operations guide** | Presents deployment, configuration, security, backups, monitoring | Does not verify source code logic by itself |
+| **Executable tests** | Verifies a set of conditions and outcomes | Not an absolute proof for all possible inputs |
 
-Một ví dụ ngắn nên **dẫn người đọc tới hợp đồng và các giới hạn liên quan**, thay vì bắt nó kiêm luôn toàn bộ tài liệu hệ thống. Ngược lại, API reference chỉ có tên phương thức và vài định nghĩa chung chung cũng chưa đủ giúp người dùng chọn đúng cách dùng.
+A short example should **guide readers to the contract and related boundaries**, instead of trying to act as the entire system manual. Conversely, an API reference containing only method names and vague definitions is not enough to help users pick the right usage pattern.
 
-### 10.1. Một mẫu mô tả ngắn đặt cạnh ví dụ
+### 10.1. A Short Description Template Beside an Example
 
 ~~~text
-Tên ví dụ: Tính phí vận chuyển cơ bản
+Example name: Basic shipping fee calculation
 
-Mục tiêu:
-  Tính phí với tổng tiền hàng VND nguyên và loại khách hàng.
+Purpose:
+  Compute fee from whole-VND merchandise subtotal and customer tier.
 
-Điều kiện:
-  subtotalVnd >= 0; dữ liệu thuộc đúng chính sách vận chuyển này.
+Preconditions:
+  subtotalVnd >= 0; data belongs to this exact shipping policy.
 
-Cách dùng:
-  Gọi ShippingFeePolicy.feeVnd(subtotalVnd, member).
+Usage:
+  Call ShippingFeePolicy.feeVnd(subtotalVnd, member).
 
-Kết quả:
-  Phí VND nguyên; 0 nếu đạt ngưỡng, 30000 nếu chưa đạt.
+Outcome:
+  Whole-VND fee; 0 if threshold met, 30000 otherwise.
 
-Lỗi:
-  IllegalArgumentException khi tổng tiền hàng âm.
+Errors:
+  IllegalArgumentException when merchandise subtotal is negative.
 
-Tác dụng phụ:
-  Không có I/O hoặc cập nhật trạng thái.
+Side effects:
+  No I/O or state mutation.
 
-Giới hạn:
-  Không bao gồm thuế, chiết khấu, nhiều loại tiền tệ hoặc giao dịch.
+Boundaries:
+  Excludes taxes, discounts, multiple currencies, or transactions.
 
-Môi trường:
-  JDK 17+, ví dụ độc lập không yêu cầu thư viện ngoài.
+Environment:
+  JDK 17+, standalone example requiring no external libraries.
 ~~~
 
-Đây là mẫu **diễn giải hợp đồng**, không phải cấu hình mà mọi hệ thống bắt buộc dùng. Với API I/O, cần bổ sung thông tin về timeout, quyền truy cập, trách nhiệm đóng tài nguyên hoặc trạng thái sau lỗi.
+This is a **contract-explanation template**, not a configuration every system must adopt. For I/O APIs, add details on timeouts, access permissions, resource-closing duties, or post-failure state.
 
-## 11. Giữ ví dụ và hành vi thực tế không bị lệch nhau
+## 11. Keeping Examples and Real Behavior From Drifting Apart
 
-Một ví dụ có thể đúng khi được viết lần đầu nhưng trở nên sai sau khi API thay đổi:
+An example may be accurate when first written yet become wrong after the API changes:
 
-- Phương thức đổi tên hoặc chuyển từ trả giá trị sang trả **Future**.
-- Đầu vào bắt buộc từ số nguyên chuyển sang một **value object**.
-- Chính sách ngưỡng thay đổi từ **500.000** sang **600.000**.
-- API bắt đầu ném ngoại lệ mới hoặc thay đổi chính sách retry.
-- Framework thay đổi quyền sở hữu connection hoặc executor.
-- Tên trường trong JSON hoặc schema DB đổi.
+- A method is renamed or switches from returning a value to returning a **Future**.
+- A required input switches from an integer to a **value object**.
+- Policy threshold changes from **500,000** to **600,000**.
+- The API starts throwing a new exception or changes retry policy.
+- The framework changes ownership of connections or executors.
+- JSON field names or DB schemas change.
 
-Quy trình bảo trì:
+Maintenance workflow:
 
-1. **Gắn ví dụ với phiên bản API hoặc chính sách** mà nó minh họa.
-2. **Đặt đoạn mã quan trọng trong kiểm thử hoặc ví dụ được build tự động** khi điều kiện dự án cho phép.
-3. **Dùng giá trị đầu ra cụ thể** để phát hiện thay đổi hành vi.
-4. **Review ví dụ khi sửa API**, không chỉ review mã triển khai.
-5. **Kiểm tra đường lỗi**, tài nguyên và bảo mật sau khi thay đổi.
-6. **Cập nhật giới hạn** nếu một cơ chế trước đây chưa được hỗ trợ nay đã có, hoặc ngược lại.
+1. **Tag examples with the API or policy version** they illustrate.
+2. **Keep important snippets in tests or auto-built examples** when project setup allows.
+3. **Use concrete output values** to catch behavior shifts.
+4. **Review examples when changing APIs**, not just implementation code.
+5. **Check error paths**, resources, and security after changes.
+6. **Update boundaries** if a previously unsupported feature is added, or vice versa.
 
-Không phải mọi đoạn mã minh họa đều dễ đưa vào CI: đoạn pseudocode hoặc ví dụ cần tài nguyên ngoài có thể phải dùng môi trường giả lập và bước kiểm thử khác. Khi đó, hãy **ghi rõ mức độ kiểm chứng** thay vì im lặng để người đọc hiểu nhầm.
+Not every snippet is easy to wire into CI: pseudocode or snippets needing external resources may require mocks and different test steps. When so, **state the verification level explicitly** rather than staying silent and letting readers misunderstand.
 
-## 12. Checklist khi viết và review ví dụ
+## 12. Checklist When Writing and Reviewing Examples
 
-Hãy dùng các câu hỏi sau:
+Use these questions:
 
-1. **Bài toán:** Có nói rõ ví dụ đang giúp người dùng thực hiện việc gì không?
-2. **Tính đầy đủ:** Người đọc có biết phải khai báo/import/cấu hình gì để chạy không?
-3. **Phiên bản:** Ví dụ dựa trên JDK hoặc thư viện nào?
-4. **Đầu vào:** Đơn vị, phạm vi hợp lệ, null và các giả định có rõ không?
-5. **Kết quả:** Đầu ra hoặc trạng thái mong đợi có thể kiểm chứng độc lập không?
-6. **Lỗi:** Ngoại lệ, timeout và trường hợp thất bại có được mô tả đúng không?
-7. **Tác dụng phụ:** Ví dụ có ghi dữ liệu, gửi thông điệp hoặc làm thay đổi trạng thái mà chưa nói tới không?
-8. **Tài nguyên:** Ai đóng stream/connection, ai sở hữu executor, khi nào cần cleanup?
-9. **Bảo mật:** Có bind tham số, kiểm tra quyền, bảo vệ bí mật hoặc mã hóa đầu ra phù hợp không?
-10. **Đồng thời:** Ví dụ có giả định chỉ chạy một request hoặc không có tranh chấp dữ liệu không?
-11. **Giới hạn:** Người đọc có biết điều gì chưa được giải quyết và không nên suy rộng không?
-12. **Khả năng duy trì:** Có cách kiểm tra lại ví dụ khi API thay đổi không?
+1. **Problem:** Does it clearly state what the example helps the user accomplish?
+2. **Completeness:** Does the reader know what to declare/import/configure to run it?
+3. **Version:** Which JDK or library version does the example assume?
+4. **Inputs:** Are units, valid ranges, null handling, and assumptions clear?
+5. **Outputs:** Can expected results or states be independently verified?
+6. **Errors:** Are exceptions, timeouts, and failure cases described accurately?
+7. **Side effects:** Does the example write data, send messages, or mutate state without mentioning it?
+8. **Resources:** Who closes streams/connections, who owns executors, when is cleanup needed?
+9. **Security:** Are parameters bound, permissions checked, secrets protected, or outputs encoded appropriately?
+10. **Concurrency:** Does the example assume single requests or no data contention?
+11. **Boundaries:** Does the reader know what remains unsolved and should not be generalized?
+12. **Maintainability:** Is there a way to re-check the example when the API changes?
 
-Một ví dụ **dài hơn đôi chút nhưng khai báo rõ hợp đồng** thường hữu ích hơn một đoạn rất ngắn khiến người đọc phải đoán các điều kiện quan trọng. Tuy nhiên, không cần chèn mọi chi tiết sản xuất vào từng ví dụ; nên giữ ví dụ tập trung và liên kết tới tài liệu chuyên sâu khi cần.
+A **slightly longer example that clearly declares its contract** is usually better than a tiny snippet that forces readers to guess critical conditions. Still, do not stuff every production detail into every snippet; keep examples focused and link to deeper docs when needed.
 
-## 13. Những hiểu nhầm thường gặp
+## 13. Common Misconceptions
 
-**“Có mã nguồn là đủ, không cần giải thích.”** Mã chỉ thể hiện một luồng thực thi; người đọc còn cần đầu ra, đầu vào hợp lệ và giới hạn.
+**"Having source code is enough; no explanation needed."** Code only shows one execution path; readers still need outputs, valid inputs, and boundaries.
 
-**“Ví dụ chạy được là production-ready.”** Biên dịch được không chứng minh phân quyền, tính đúng khi nhiều request đồng thời, retry hoặc khả năng phục hồi sau lỗi.
+**"A runnable example is production-ready."** Compiling does not prove authorization, correctness under concurrent requests, retries, or failure recovery.
 
-**“Ví dụ càng ngắn càng tốt.”** Ngắn có ích khi giảm nhiễu, nhưng rút bỏ cleanup, validation hay mô tả tác dụng phụ có thể tạo thói quen sử dụng sai.
+**"Shorter examples are always better."** Brevity helps reduce noise, yet stripping cleanup, validation, or side-effect notes fosters bad usage habits.
 
-**“Cứ in giá trị là đã có kết quả mong đợi.”** Câu lệnh in chỉ là quan sát; tài liệu còn cần nói giá trị đúng là gì và tại sao.
+**"Printing a value provides an expected result."** Print statements only observe; documentation also needs to state what the right value is and why.
 
-**“Các trường hợp lỗi để người dùng tự xử lý.”** Không cần trình bày tất cả lỗi, nhưng các lỗi quan trọng phải được mô tả, nhất là khi chúng làm thay đổi trạng thái hoặc trách nhiệm dọn dẹp.
+**"Let users handle error cases themselves."** You do not have to demonstrate every error, but important ones must be described, especially when they affect state or cleanup duties.
 
-**“Một ví dụ đúng ở JDK mới nhất sẽ đúng ở mọi phiên bản.”** Cú pháp Java và hành vi thư viện có thể thay đổi; cần nói rõ môi trường mục tiêu.
+**"An example valid on the latest JDK works on all versions."** Java syntax and library behavior can vary; state the target environment.
 
-**“Javadoc là đủ thay cho ví dụ.”** Javadoc định nghĩa hợp đồng, còn ví dụ làm rõ luồng sử dụng; hai loại tài liệu bổ trợ nhau.
+**"Javadoc is enough to replace examples."** Javadoc defines the contract, while examples clarify usage flow; the two complement each other.
 
-**“Không cần cập nhật ví dụ vì mã thư viện đã có unit test.”** Ví dụ có thể sai tên API, thiếu dependency, hoặc mô tả kết quả cũ dù logic bên trong đã được kiểm thử.
+**"No need to update examples because the library has unit tests."** Examples can have stale API names, missing dependencies, or outdated outputs even while internal logic is tested.
 
-## 14. Tình huống thực hành
+## 14. Practice Scenario
 
-Một nhóm viết tài liệu cho API xuất báo cáo như sau:
+A team documents a report export API like this:
 
 ~~~java
-// Giả sử service được tạo ở nơi khác.
+// Assume service is instantiated elsewhere.
 var future = service.export(customerId);
-System.out.println("Xuất báo cáo thành công");
+System.out.println("Report exported successfully");
 ~~~
 
-Nhóm muốn người đọc dùng đoạn này cho chức năng xuất báo cáo theo yêu cầu, nhưng **export** thực sự gửi công việc vào executor và trả một **CompletableFuture<Path>**. Công việc có thể đọc DB, ghi tệp tạm, upload tệp và thất bại ở một bước bất kỳ.
+The team wants readers to use this snippet for on-demand report exports, yet **export** actually submits work to an executor and returns a **CompletableFuture<Path>**. The job may read the DB, write a temporary file, upload the file, and fail at any step.
 
-Hãy trả lời:
+Answer the following:
 
-1. Thông báo “thành công” ngay sau lời gọi có được bảo đảm không?
-2. Cần mô tả rõ những trạng thái hoặc mốc hoàn thành nào?
-3. Nếu người dùng yêu cầu hủy Future, có thể khẳng định đã xóa tệp tạm và không còn upload không?
-4. Nếu xuất báo cáo cho khách hàng khác, kiểm tra quyền thuộc trách nhiệm nào?
-5. Đoạn mã có cần giải thích **quyền sở hữu executor** và vòng đời tệp tạm không?
-6. Nên ghi ví dụ là “chạy độc lập” hay “minh họa giả định đã có service”?
-7. Hãy đề xuất một ví dụ ngắn có thể phân biệt **đã gửi công việc**, **thành công**, **thất bại** và giới hạn của việc hủy.
+1. Is the "successfully" message right after the call guaranteed?
+2. Which states or completion milestones need to be clearly described?
+3. If the user asks to cancel the Future, can you claim temporary files were deleted and no upload occurred?
+4. When exporting a report for another customer, whose responsibility is authorization?
+5. Does the snippet need to explain **executor ownership** and temporary file lifecycle?
+6. Should the example be labeled "standalone runnable" or "illustration assuming an existing service"?
+7. Propose a short example that distinguishes **work submitted**, **success**, **failure**, and cancellation limits.
 
-**Một cách viết trung thực hơn về luồng kết quả** (đoạn mã minh họa, giả định service và quyền truy cập đã được thiết lập):
+**A more honest version regarding outcome flow** (illustrative snippet, assuming service and access permissions are set up):
 
 ~~~java
 CompletableFuture<Path> result = service.export(customerId);
-System.out.println("Đã gửi yêu cầu xuất báo cáo");
+System.out.println("Export request submitted");
 
 result.whenComplete((path, error) -> {
     if (error != null) {
-        System.out.println("Tạo báo cáo thất bại");
+        System.out.println("Report generation failed");
         return;
     }
-    System.out.println("Báo cáo đã sẵn sàng: " + path);
+    System.out.println("Report ready: " + path);
 });
 ~~~
 
-**Giới hạn của ví dụ sửa:** callback chỉ minh họa cách quan sát kết quả Future. Nó không định nghĩa thread chạy callback, cách chuyển lỗi sang người dùng, quyền đọc báo cáo, tính bền vững của tệp hay cơ chế hủy và cleanup. Nếu tiến trình kết thúc sớm, callback không tự bảo đảm được chạy tới cùng; hệ thống thực cần quản lý vòng đời của service và cách lưu kết quả.
+**Boundaries of the revised example:** the callback only illustrates observing the Future's outcome. It does not define which thread runs the callback, how errors propagate to the user, report read permissions, file durability, or cancellation and cleanup mechanisms. If the process terminates early, the callback is not guaranteed to finish; real systems must manage the service's lifecycle and result storage.
 
-**Gợi ý đối chiếu:** Lời gọi đầu có thể chỉ gửi yêu cầu xử lý, không chứng minh đã hoàn tất. Hủy Future không mặc nhiên dừng I/O hoặc hoàn tác những bước đã chạy. Cần mô tả điểm hoàn tất (tệp được tạo, upload xong hay link đã sẵn sàng), bảo vệ phân quyền, xác định bên sở hữu tệp/executor và kiểm thử các đường lỗi quan trọng. Ví dụ phải được dán nhãn **minh họa** vì phụ thuộc vào service, executor và hạ tầng chưa khai báo.
+**Comparison hints:** the initial call may only submit work, not prove completion. Cancelling a Future does not automatically halt I/O or undo executed steps. Completion points must be described (file created, upload finished, or link ready), authorization enforced, file/executor ownership defined, and key error paths tested. The example must be labeled **illustrative** because it depends on undeclared services, executors, and infrastructure.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-- **Ví dụ sử dụng đúng** phải thể hiện mục tiêu, điều kiện đầu vào, cách gọi, kết quả mong đợi và những trách nhiệm liên quan.
-- **Giới hạn của ví dụ** cho biết những giả định, môi trường và hành vi chưa được xử lý; chúng giúp người đọc không suy rộng một mẫu ngắn thành giải pháp production.
-- Phải **phân biệt ví dụ chạy độc lập, đoạn mã dùng API, mã minh họa kiến trúc và ví dụ kiểm thử**.
-- Với I/O, bất đồng bộ và tài nguyên, cần nói rõ **tác dụng phụ, lỗi, điểm hoàn thành, quyền sở hữu và trách nhiệm cleanup**.
-- Ví dụ là một phần của tài liệu có thể thay đổi cùng API. **Kết quả và lời tuyên bố kiểm chứng phải có căn cứ**, không được biến đầu ra mong đợi thành kết quả đã chạy.
+- **Correct usage examples** must show purpose, input preconditions, how to call, expected outputs, and related responsibilities.
+- **Example boundaries** state assumptions, environment, and unhandled behaviors; they prevent readers from generalizing a short sample into a production solution.
+- Explicitly **distinguish standalone runnable examples, API usage snippets, architectural illustrations, and test examples**.
+- For I/O, async operations, and resources, clearly state **side effects, errors, completion points, ownership, and cleanup duties**.
+- Examples are part of documentation that evolves with the API. **Outputs and verification claims must be grounded**, never turning expected outputs into already-executed results.

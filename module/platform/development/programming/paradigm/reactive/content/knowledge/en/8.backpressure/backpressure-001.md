@@ -1,97 +1,97 @@
-# Chênh lệch tốc độ phát và xử lý dẫn đến quá tải
+# Emission and Processing Rate Mismatch Leading to Overload
 
-Trong **REACTIVE_PROGRAMMING**, ta xử lý dữ liệu được phát theo thời gian qua các luồng bất đồng bộ, hợp đồng `Publisher–Subscriber` và những kiểu dữ liệu như `Mono` và `Flux`. Một vấn đề quan trọng của hệ thống luồng là tốc độ nguồn phát dữ liệu có thể lớn hơn tốc độ consumer xử lý. Nếu không điều tiết, phần tử chưa xử lý sẽ tích tụ trong hàng đợi, làm tăng độ trễ và tiêu thụ bộ nhớ cho đến khi hệ thống quá tải.
+In **REACTIVE_PROGRAMMING**, we process data emitted over time through asynchronous streams, the `Publisher–Subscriber` contract, and types such as `Mono` and `Flux`. A critical problem in streaming systems is that the data source emission rate can exceed the consumer's processing rate. Without throttling, unprocessed elements accumulate in queues, increasing latency and consuming memory until the system becomes overloaded.
 
-Reactive Streams đưa ra cơ chế **backpressure** để Subscriber báo nhu cầu nhận dữ liệu, giúp các thành phần phối hợp theo khả năng xử lý. Tuy nhiên, muốn chọn đúng chiến lược, trước hết cần hiểu sự chênh lệch tốc độ hình thành như thế nào, khi nào hàng đợi tăng và vì sao chỉ thêm buffer không thể giải quyết một tình trạng quá tải kéo dài.
+Reactive Streams introduces the **backpressure** mechanism so that a Subscriber can signal its demand for receiving data, helping components coordinate according to processing capacity. However, to choose the right strategy, we must first understand how rate mismatches arise, when queues grow, and why merely adding a buffer cannot solve a sustained overload.
 
-## 1. Producer và consumer có tốc độ khác nhau
+## 1. Producers and consumers with different rates
 
-Trong một pipeline, producer tạo hoặc đọc dữ liệu rồi phát về phía downstream. Consumer nhận dữ liệu và thực hiện công việc như xác thực, biến đổi, ghi cơ sở dữ liệu hoặc gọi dịch vụ khác.
+In a pipeline, the producer generates or reads data and emits it downstream. The consumer receives the data and performs work such as validation, transformation, writing to a database, or calling another service.
 
-Hai tốc độ thường được đo bằng số phần tử trong một đơn vị thời gian:
+The two rates are typically measured in elements per unit of time:
 
-- **Tốc độ phát (arrival rate, λ):** số phần tử đến pipeline trong một giây.
-- **Tốc độ xử lý (service rate, μ):** số phần tử consumer hoàn thành trong một giây.
+- **Emission rate (arrival rate, λ):** the number of elements arriving at the pipeline per second.
+- **Processing rate (service rate, μ):** the number of elements the consumer completes per second.
 
-Ví dụ, một dịch vụ nhận 50.000 sự kiện mỗi giây nhưng chỉ ghi được 5.000 sự kiện mỗi giây. Khi đó, nếu hai tốc độ duy trì ổn định và không có cơ chế giảm tải, số sự kiện tồn đọng tăng khoảng 45.000 phần tử mỗi giây.
+For example, a service receives 50,000 events per second but can only write 5,000 events per second. In that case, if both rates remain constant and there is no load-shedding mechanism, the backlog of unprocessed events grows by about 45,000 elements per second.
 
 ```text
-Producer: 50.000 sự kiện/giây
+Producer: 50,000 events/second
              |
              v
        +-------------+
-       | Hàng đợi    |  <--- tồn đọng tăng 45.000 sự kiện/giây
+       |    Queue    |  <--- backlog grows by 45,000 events/second
        +-------------+
              |
              v
-Consumer: 5.000 sự kiện/giây
+Consumer: 5,000 events/second
 ```
 
-Hàng đợi giúp hấp thụ chênh lệch trong một khoảng thời gian. Nó không làm consumer xử lý nhanh hơn. Nếu tốc độ phát tiếp tục cao hơn tốc độ xử lý, hàng đợi sẽ tiếp tục tăng cho đến khi đạt giới hạn hoặc chiếm hết tài nguyên có thể dùng.
+A queue helps absorb a mismatch for a period of time. It does not make the consumer process faster. If the emission rate continues to exceed the processing rate, the queue will keep growing until it reaches a limit or exhausts available resources.
 
-## 2. Khi nào hàng đợi tăng và khi nào hệ thống ổn định?
+## 2. When does a queue grow and when is a system stable?
 
-Có thể dùng chênh lệch giữa tốc độ đến và tốc độ xử lý để ước lượng xu hướng của backlog:
+You can use the difference between the arrival rate and the service rate to estimate the backlog trend:
 
 \[
-\text{Tốc độ tăng backlog} \approx \lambda - \mu
+\text{Backlog growth rate} \approx \lambda - \mu
 \]
 
-Đây là mô hình đơn giản khi producer và consumer duy trì tốc độ tương đối ổn định, không tính đến retry, batch, drop hoặc nhiều tầng queue khác.
+This is a simplified model when the producer and consumer maintain relatively steady rates, without accounting for retries, batching, drops, or multiple queue layers.
 
-| Quan hệ tốc độ | Hành vi hàng đợi | Ý nghĩa |
+| Rate relationship | Queue behavior | Meaning |
 |---|---|---|
-| \(\lambda < \mu\) | Có khả năng giảm khi đang tồn đọng | Consumer có năng lực xử lý lớn hơn lượng dữ liệu đến trung bình |
-| \(\lambda = \mu\) | Không có dư địa để giảm backlog | Hệ thống rất nhạy với burst và dao động |
-| \(\lambda > \mu\) kéo dài | Backlog tăng liên tục | Hệ thống có nguy cơ quá tải nếu không điều tiết hoặc loại bỏ dữ liệu |
+| \(\lambda < \mu\) | Likely to drain when a backlog exists | The consumer has greater capacity than the average incoming load |
+| \(\lambda = \mu\) | No headroom to drain backlog | The system is very sensitive to bursts and fluctuations |
+| \(\lambda > \mu\) sustained | Backlog grows continuously | The system risks overload without throttling or dropping data |
 
-Ví dụ với \(\lambda = 50.000\) và \(\mu = 5.000\) phần tử/giây:
-
-\[
-50.000 - 5.000 = 45.000\text{ phần tử/giây}
-\]
-
-Sau 10 giây, backlog tăng xấp xỉ:
+For example, with \(\lambda = 50{,}000\) and \(\mu = 5{,}000\) elements/second:
 
 \[
-45.000 \times 10 = 450.000\text{ phần tử}
+50{,}000 - 5{,}000 = 45{,}000\text{ elements/second}
 \]
 
-Nếu mỗi phần tử chiếm trung bình 2 KB trong bộ nhớ (chỉ tính phần dữ liệu ước lượng, chưa tính overhead của object và queue), riêng phần backlog này đã cần khoảng 900 MB. Kích thước thực tế có thể cao hơn do object header, tham chiếu, cấu trúc hàng đợi và dữ liệu phụ trợ.
-
-Trong thực tế, tốc độ đến thường thay đổi theo thời gian. Một đợt tăng đột biến ngắn có thể được hấp thụ nếu sau đó consumer có năng lực dư để xử lý backlog. Nhưng nếu tải trung bình trong thời gian dài lớn hơn năng lực xử lý, queue không thể tự ổn định.
-
-## 3. Quá tải không chỉ là hết bộ nhớ
-
-Backlog tăng tạo ra nhiều tác động liên quan với nhau:
-
-1. **Bộ nhớ tăng:** phần tử chờ được giữ trong queue, buffer hoặc object đang sống, làm tăng heap và áp lực garbage collection.
-2. **Độ trễ tăng:** một sự kiện phải đợi lâu hơn trước khi được xử lý. Dù consumer vẫn hoạt động, kết quả có thể đến sau thời điểm nghiệp vụ còn hữu ích.
-3. **Timeout và retry dây chuyền:** lời gọi downstream chờ lâu có thể timeout; retry tạo thêm công việc, khiến tải tăng hơn nữa.
-4. **Cạn tài nguyên phụ trợ:** kết nối cơ sở dữ liệu, thread, socket hoặc giới hạn request đến dịch vụ ngoài có thể bị chiếm dụng bởi công việc đang chờ.
-5. **Suy giảm toàn hệ thống:** một consumer chậm có thể làm các pipeline dùng chung pool, queue hoặc dependency cũng bị chậm theo.
-
-Ví dụ, nếu mỗi sự kiện cần một kết nối đến cơ sở dữ liệu và ứng dụng tạo quá nhiều tác vụ đồng thời, hệ thống có thể cạn connection pool trước khi heap đạt giới hạn. Vì vậy, theo dõi riêng CPU là chưa đủ để kết luận pipeline còn an toàn.
-
-## 4. Buffer hấp thụ burst nhưng không sửa được thiếu năng lực kéo dài
-
-Buffer là vùng lưu tạm dữ liệu giữa producer và consumer. Nó hữu ích khi tốc độ phát dao động hoặc consumer tạm thời bận. Nếu có khoảng trống tải sau burst, consumer có thể xử lý phần tồn đọng.
-
-Tuy nhiên, buffer có giới hạn dung lượng. Nếu tốc độ đến luôn lớn hơn tốc độ xử lý, dung lượng buffer chỉ quyết định thời điểm hệ thống chạm ngưỡng.
-
-Giả sử buffer chứa tối đa 100.000 phần tử và backlog tăng 45.000 phần tử/giây. Bỏ qua backlog ban đầu, thời gian lấp đầy gần đúng là:
+After 10 seconds, the backlog grows by approximately:
 
 \[
-\frac{100.000}{45.000} \approx 2{,}22\text{ giây}
+45{,}000 \times 10 = 450{,}000\text{ elements}
 \]
 
-Khi buffer đầy, hệ thống cần một chính sách rõ ràng: làm chậm nguồn, từ chối dữ liệu, loại bỏ phần tử, giữ lại phần tử mới nhất, ghi bền vững sang nơi khác hoặc phát lỗi. Nếu không có chính sách, ứng dụng có thể tiếp tục tăng bộ nhớ bằng cách dùng queue không giới hạn.
+If each element occupies an average of 2 KB in memory (counting only the estimated payload, excluding object and queue overhead), this backlog alone requires about 900 MB. Actual size may be higher due to object headers, references, queue structures, and auxiliary data.
 
-Buffer không giới hạn thường khiến lỗi xuất hiện muộn hơn và khó dự đoán hơn. Nó cho phép backlog tăng theo tải thay vì tạo một ngưỡng kiểm soát rõ ràng. Với hệ thống có giới hạn tài nguyên, cần cân nhắc dung lượng hữu hạn và cách xử lý khi đầy.
+In practice, arrival rates fluctuate over time. A short spike can be absorbed if the consumer later has spare capacity to drain the backlog. However, if the average load over a long period exceeds processing capacity, the queue cannot stabilize on its own.
 
-## 5. Backpressure điều tiết bằng demand
+## 3. Overload is not just running out of memory
 
-Reactive Streams định nghĩa hợp đồng để Subscriber báo số phần tử mình sẵn sàng nhận thông qua `Subscription.request(n)`. Publisher phải tuân thủ lượng demand đã được yêu cầu và không được phát `onNext` vượt quá nhu cầu còn lại.
+A growing backlog creates multiple interconnected effects:
+
+1. **Increased memory usage:** waiting elements are held in queues, buffers, or live objects, increasing heap usage and garbage collection pressure.
+2. **Increased latency:** an event waits longer before being processed. Even if the consumer is still working, the result may arrive after the point where it is still useful to the business.
+3. **Cascading timeouts and retries:** downstream calls waiting too long may time out; retries generate additional work, pushing the load even higher.
+4. **Exhaustion of auxiliary resources:** database connections, threads, sockets, or request quotas to external services can be tied up by pending work.
+5. **System-wide degradation:** a slow consumer can slow down other pipelines sharing the same pools, queues, or dependencies.
+
+For example, if each event requires a database connection and the application creates too many concurrent tasks, the system may exhaust the connection pool before the heap hits its limit. Therefore, monitoring CPU alone is not enough to conclude that a pipeline is safe.
+
+## 4. Buffers absorb bursts but do not fix sustained capacity deficits
+
+A buffer is a temporary storage area for data between a producer and a consumer. It is useful when the emission rate fluctuates or the consumer is temporarily busy. If there is a lull in load after a burst, the consumer can catch up on the backlog.
+
+However, a buffer has finite capacity. If the arrival rate always exceeds the processing rate, the buffer capacity only determines when the system hits its threshold.
+
+Suppose a buffer holds at most 100,000 elements and the backlog grows by 45,000 elements/second. Ignoring any initial backlog, the approximate time to fill is:
+
+\[
+\frac{100{,}000}{45{,}000} \approx 2.22\text{ seconds}
+\]
+
+When the buffer is full, the system needs an explicit policy: slow down the source, reject data, drop elements, retain only the latest element, persist data elsewhere, or emit an error. Without a policy, an application might continue growing memory by using an unbounded queue.
+
+Unbounded buffers often cause failures to surface later and less predictably. They allow the backlog to grow with load instead of establishing a clear control boundary. For systems with finite resources, consider bounded capacity and how to handle full conditions.
+
+## 5. Backpressure throttles via demand
+
+Reactive Streams defines a contract for a Subscriber to signal how many elements it is ready to receive via `Subscription.request(n)`. The Publisher must honor the requested demand and must not emit `onNext` beyond the remaining demand.
 
 ```text
 Subscriber                         Publisher
@@ -105,39 +105,39 @@ Subscriber                         Publisher
     |                ...               |
     |<---------- onNext(20) -----------|
     |                                  |
-    |------ xử lý xong, request(20) -->|
-    |<---------- lô tiếp theo ---------|
+    |--- done processing, request(20)->|
+    |<---------- next batch -----------|
 ```
 
-Subscriber có thể yêu cầu dữ liệu theo từng lô hoặc theo từng phần tử. Khi chưa có demand mới, Publisher không được gửi thêm phần tử cho subscription đó. Nhờ vậy, nhu cầu ở downstream có thể lan ngược qua các toán tử về upstream, tạo cơ chế phối hợp tốc độ giữa các thành phần hỗ trợ Reactive Streams.
+A Subscriber can request data in batches or one element at a time. When there is no new demand, the Publisher must not send more elements for that subscription. As a result, downstream demand can propagate backward through operators to upstream, creating a rate-coordination mechanism among components that support Reactive Streams.
 
-Backpressure là giao thức điều tiết số lượng phần tử được phát, không phải bộ điều tốc theo đơn vị thời gian. `request(100)` cho phép tối đa 100 phần tử theo nhu cầu hiện tại; nó không có nghĩa chỉ được phát 100 phần tử mỗi giây. Muốn giới hạn tốc độ theo thời gian, ứng dụng cần thêm chính sách rate limiting hoặc pacing phù hợp.
+Backpressure is a protocol for regulating the number of elements emitted, not a time-based rate limiter. `request(100)` permits up to 100 elements based on current demand; it does not mean only 100 elements may be emitted per second. To limit the rate over time, the application needs an additional rate-limiting or pacing policy.
 
-Backpressure cũng không bảo đảm mọi nguồn bên ngoài đều có thể giảm tốc độ. Một callback từ thiết bị, socket hoặc API không hỗ trợ demand có thể tiếp tục tạo dữ liệu. Khi đó adapter phải quyết định buffer, drop, latest, từ chối hoặc chuyển dữ liệu sang một hệ thống lưu trữ khác.
+Backpressure also does not guarantee that every external source can slow down. A callback from a device, socket, or API that does not support demand may continue producing data. In that case, the adapter must decide whether to buffer, drop, keep the latest, reject, or route the data to another storage system.
 
-## 6. Phân biệt backpressure với các chiến lược xử lý quá tải
+## 6. Distinguishing backpressure from overload-handling strategies
 
-Không có một chính sách phù hợp cho mọi loại dữ liệu. Cần xác định dữ liệu có bắt buộc phải xử lý đầy đủ hay không, thứ tự có quan trọng không, dữ liệu có thể phát lại từ nguồn hay không và độ trễ tối đa chấp nhận được.
+No single policy fits every kind of data. You must determine whether all data must be processed completely, whether ordering matters, whether data can be replayed from the source, and what maximum latency is acceptable.
 
-| Chiến lược | Cách hoạt động | Phù hợp khi | Rủi ro hoặc đánh đổi |
+| Strategy | How it works | Suitable when | Risks or trade-offs |
 |---|---|---|---|
-| Backpressure | Yêu cầu upstream chỉ phát theo demand | Nguồn có thể tôn trọng demand | Không trực tiếp áp dụng được cho nguồn không điều tiết |
-| Buffer hữu hạn | Giữ dữ liệu trong giới hạn định trước | Cần hấp thụ burst ngắn | Khi đầy phải có chính sách overflow |
-| Drop | Bỏ phần tử khi downstream không theo kịp | Số liệu phụ, telemetry có thể mất mẫu | Mất sự kiện đã bị loại bỏ |
-| Latest | Chỉ giữ phần tử mới nhất trong lúc downstream chậm | Trạng thái hiện tại quan trọng hơn lịch sử trung gian | Không phù hợp nếu cần xử lý mọi sự kiện |
-| Reject hoặc fail | Từ chối hoặc báo lỗi khi vượt ngưỡng | Cần bảo vệ tài nguyên và báo ngược tình trạng quá tải | Producer phải có cách retry hoặc xử lý từ chối |
-| Persist rồi xử lý sau | Đưa dữ liệu vào log/queue bền vững để consumer đọc dần | Cần giữ dữ liệu và chấp nhận độ trễ | Cần quản lý dung lượng, retention và khả năng phát lại |
-| Scale consumer | Tăng năng lực xử lý song song | Công việc có thể phân chia và dependency còn dư năng lực | Có thể làm quá tải database hoặc dịch vụ downstream |
+| Backpressure | Requests upstream to emit only according to demand | The source can honor demand | Cannot be applied directly to non-throttlable sources |
+| Bounded buffer | Holds data within a predefined limit | Need to absorb short bursts | Requires an overflow policy when full |
+| Drop | Discards elements when downstream cannot keep up | Secondary metrics or telemetry where sample loss is acceptable | Loses dropped events |
+| Latest | Keeps only the newest element while downstream is slow | Current state matters more than intermediate history | Unsuitable if every event must be processed |
+| Reject or fail | Rejects or signals an error when a threshold is exceeded | Need to protect resources and signal overload back | Producer must handle retries or rejections |
+| Persist and process later | Writes data to a durable log/queue for the consumer to read gradually | Need to retain data and latency is acceptable | Requires managing storage capacity, retention, and replayability |
+| Scale consumers | Increases parallel processing capacity | Work is partitionable and dependencies have spare capacity | May overload the database or downstream services |
 
-Các chiến lược có thể kết hợp. Ví dụ, một hệ thống có thể giới hạn demand, dùng buffer hữu hạn để hấp thụ dao động nhỏ và ghi dữ liệu vào broker bền vững khi cần giữ toàn bộ sự kiện.
+Strategies can be combined. For example, a system can limit demand, use a bounded buffer to absorb minor fluctuations, and write data to a durable broker when all events must be retained.
 
-## 7. Ví dụ backpressure và giới hạn xử lý trong Reactor
+## 7. Examples of backpressure and processing limits in Reactor
 
-Trong Reactor, `Flux` và `Mono` triển khai hợp đồng Reactive Streams. Khi các toán tử nằm trong một pipeline hỗ trợ backpressure, demand từ Subscriber được truyền ngược qua chuỗi toán tử theo cách implementation quản lý.
+In Reactor, `Flux` and `Mono` implement the Reactive Streams contract. When operators are in a pipeline that supports backpressure, demand from the Subscriber propagates backward through the operator chain as managed by the implementation.
 
-### Giới hạn nhu cầu upstream với `limitRate`
+### Limiting upstream demand with `limitRate`
 
-`limitRate` điều chỉnh cách Reactor chia nhu cầu downstream thành các yêu cầu nhỏ hơn gửi upstream:
+`limitRate` adjusts how Reactor splits downstream demand into smaller requests sent upstream:
 
 ```java
 Flux<Integer> values = Flux.range(1, 1_000_000)
@@ -146,22 +146,22 @@ Flux<Integer> values = Flux.range(1, 1_000_000)
 values.subscribe(this::process);
 ```
 
-Toán tử này hữu ích để kiểm soát lượng demand được yêu cầu từ upstream theo từng đợt. Nó không phải bộ giới hạn tốc độ theo giây và cũng không bảo đảm thời gian xử lý của `process` sẽ giảm. Nếu consumer xử lý chậm, pipeline vẫn cần một chính sách về thời gian, concurrency và tài nguyên phù hợp.
+This operator is useful for controlling the batch size of demand requested from upstream. It is not a per-second rate limiter, nor does it guarantee that the processing time of `process` will decrease. If the consumer processes slowly, the pipeline still needs appropriate policies for time, concurrency, and resources.
 
-### Giới hạn số tác vụ bất đồng bộ đồng thời
+### Limiting concurrent asynchronous tasks
 
-Khi mỗi phần tử được ánh xạ thành một tác vụ bất đồng bộ, tham số concurrency của `flatMap` giúp giới hạn số inner Publisher đang được subscribe đồng thời:
+When each element is mapped to an asynchronous task, the concurrency parameter of `flatMap` limits the number of inner Publishers subscribed to concurrently:
 
 ```java
 Flux<Result> results = Flux.fromIterable(requests)
     .flatMap(this::callRemoteService, 8);
 ```
 
-Ví dụ đặt giới hạn tám tác vụ đồng thời. Đây là giới hạn concurrency của bước `flatMap`, không phải giới hạn tốc độ request mỗi giây. Nếu dịch vụ ngoài có quota theo thời gian, cần bổ sung rate limiter. Cũng cần lưu ý mỗi inner Publisher có thể có prefetch riêng, vì vậy concurrency không phải phép đo chính xác cho tổng số byte đang được giữ trong bộ nhớ.
+This example sets a limit of eight concurrent tasks. This is the concurrency limit of the `flatMap` stage, not a requests-per-second rate limit. If the external service has a time-based quota, a rate limiter is needed. Also note that each inner Publisher may have its own prefetch, so concurrency is not an exact measure of total bytes held in memory.
 
-### Chọn chính sách khi nguồn không thể điều tiết
+### Choosing a policy when the source cannot be throttled
 
-Với một nguồn phát nóng không thể chờ demand, có thể chọn hành vi khi downstream không theo kịp. Ví dụ, nếu dữ liệu chỉ mang ý nghĩa quan sát và có thể bỏ mẫu:
+For a hot source that cannot wait for demand, you can choose the behavior when downstream cannot keep up. For instance, if the data is purely observational and samples can be dropped:
 
 ```java
 Flux<Metric> metrics = hotMetricSource()
@@ -170,68 +170,68 @@ Flux<Metric> metrics = hotMetricSource()
     );
 ```
 
-Nếu chỉ cần trạng thái mới nhất, có thể cân nhắc:
+If only the latest state is needed, consider:
 
 ```java
 Flux<State> latestState = hotStateSource()
     .onBackpressureLatest();
 ```
 
-Các toán tử trên là chính sách ở ranh giới giữa nguồn và downstream. Chúng có thể giúp bảo vệ consumer nhưng đồng nghĩa một số phần tử sẽ không được xử lý. Không nên dùng drop hoặc latest cho giao dịch, đơn hàng hay sự kiện kiểm toán nếu nghiệp vụ yêu cầu giữ đầy đủ từng phần tử.
+These operators act as policies at the boundary between the source and downstream. They can help protect the consumer, at the cost of some elements not being processed. Do not use drop or latest for transactions, orders, or audit events if business rules require preserving every element.
 
-Khi cần giữ dữ liệu, có thể dùng buffer hữu hạn và định nghĩa rõ hành vi khi buffer đầy:
+When data must be retained, a bounded buffer can be used with an explicit behavior when full:
 
 ```java
 Flux<Event> buffered = hotEventSource()
     .onBackpressureBuffer(1_000);
 ```
 
-Với cấu hình giới hạn này, khi vượt dung lượng buffer, pipeline có thể kết thúc bằng lỗi overflow theo chính sách của toán tử. Ứng dụng cần xử lý lỗi và quyết định có thể phát lại dữ liệu từ nguồn hay chuyển sang lưu trữ bền vững. Buffer hữu hạn bảo vệ bộ nhớ tốt hơn buffer không giới hạn, nhưng không loại bỏ chênh lệch năng lực xử lý.
+With this bounded configuration, when buffer capacity is exceeded, the pipeline can terminate with an overflow error according to the operator's policy. The application must handle the error and decide whether data can be replayed from the source or moved to durable storage. A bounded buffer protects memory better than an unbounded buffer, but it does not eliminate a processing capacity mismatch.
 
-## 8. Tính toán năng lực và đặt ngưỡng
+## 8. Capacity planning and setting thresholds
 
-Trước khi chọn buffer hoặc concurrency, cần đo dữ liệu thực tế. Một số phép ước lượng hữu ích:
+Before choosing a buffer size or concurrency level, measure real data. Some useful estimations include:
 
-- **Backlog tăng:** lấy tốc độ đến trừ tốc độ xử lý trong cùng đơn vị thời gian.
-- **Thời gian đến ngưỡng:** lấy dung lượng queue còn trống chia cho tốc độ tăng backlog dự kiến.
-- **Bộ nhớ backlog:** lấy số phần tử chờ nhân với kích thước trung bình thực tế của mỗi phần tử, sau đó cộng overhead cấu trúc dữ liệu và object.
-- **Năng lực consumer:** đo throughput khi chạy với dependency thật hoặc môi trường gần thực tế, không chỉ đo tốc độ của một hàm biến đổi trong bộ nhớ.
+- **Backlog growth:** subtract the processing rate from the arrival rate in the same time unit.
+- **Time to threshold:** divide available queue capacity by the expected backlog growth rate.
+- **Backlog memory:** multiply the number of queued elements by the actual average size per element, then add data structure and object overhead.
+- **Consumer capacity:** measure throughput when running against real dependencies or a production-like environment, not just the speed of an in-memory transformation function.
 
-Định luật Little mô tả quan hệ giữa số lượng phần tử trung bình trong hệ thống \(L\), tốc độ đến trung bình \(\lambda\) và thời gian lưu lại trung bình \(W\):
+Little's Law describes the relationship between the average number of elements in a system \(L\), the average arrival rate \(\lambda\), and the average residence time \(W\):
 
 \[
 L = \lambda W
 \]
 
-Trong điều kiện hệ thống ổn định và các đại lượng được đo trên cùng phạm vi, nếu tốc độ đến là 2.000 phần tử/giây và thời gian lưu lại trung bình là 0,5 giây, số phần tử trung bình trong hệ thống xấp xỉ 1.000. Khi độ trễ tăng, số phần tử đang nằm trong hệ thống cũng tăng nếu throughput không đổi.
+Under steady-state conditions with quantities measured over the same scope, if the arrival rate is 2,000 elements/second and the average residence time is 0.5 seconds, the average number of elements in the system is approximately 1,000. As latency increases, the number of elements in the system also increases if throughput remains constant.
 
-Đây là quan hệ quan sát và ước lượng, không phải cách tính dung lượng buffer an toàn duy nhất. Cần đo cả phân vị độ trễ cao, burst, kích thước phần tử, retry và giới hạn dependency để đặt ngưỡng thực tế.
+This is an observational and estimation relationship, not the sole method for calculating safe buffer capacity. You must also measure high-percentile latency, bursts, element sizes, retries, and dependency limits to set realistic thresholds.
 
-## 9. Theo dõi dấu hiệu quá tải
+## 9. Monitoring signs of overload
 
-Một pipeline có thể vẫn phát dữ liệu nhưng đã ở trạng thái quá tải tiềm ẩn. Nên quan sát ít nhất:
+A pipeline may still be emitting data while already in a latent state of overload. Monitor at least the following:
 
-- Tốc độ phần tử đến và tốc độ phần tử hoàn tất xử lý.
-- Độ sâu queue hoặc số phần tử đang chờ ở từng ranh giới có buffer.
-- Tuổi của phần tử cũ nhất đang chờ và độ trễ đầu cuối.
-- Số lần drop, overflow, reject, timeout và retry.
-- Heap, garbage collection, số thread hoạt động và số tác vụ đồng thời.
-- Tình trạng connection pool, quota và latency của dịch vụ downstream.
+- Element arrival rate and processing completion rate.
+- Queue depth or number of pending elements at each buffered boundary.
+- Age of the oldest queued element and end-to-end latency.
+- Counts of drops, overflows, rejections, timeouts, and retries.
+- Heap usage, garbage collection, active thread count, and concurrent task count.
+- Connection pool health, quotas, and latency of downstream services.
 
-Chỉ số tổng số phần tử đã nhận không cho biết pipeline có đang theo kịp hay không. Cần so sánh tốc độ đến với tốc độ hoàn tất và theo dõi backlog theo thời gian. Nếu queue liên tục tăng, tăng thêm buffer chỉ trì hoãn thời điểm chạm giới hạn.
+A metric showing only total elements received does not indicate whether the pipeline is keeping up. Compare the arrival rate against the completion rate and track backlog over time. If a queue grows continuously, adding more buffer only delays hitting the limit.
 
-## 10. Cách chọn giải pháp theo yêu cầu nghiệp vụ
+## 10. Choosing a solution based on business requirements
 
-Trước khi thay đổi pipeline, hãy trả lời các câu hỏi sau:
+Before modifying a pipeline, answer the following questions:
 
-1. Dữ liệu đến theo burst ngắn hay có tốc độ trung bình cao hơn năng lực consumer trong thời gian dài?
-2. Nguồn có hỗ trợ backpressure và có thể giảm tốc độ đọc không?
-3. Có bắt buộc xử lý mọi phần tử theo đúng thứ tự không?
-4. Có thể bỏ mẫu hoặc chỉ giữ trạng thái mới nhất không?
-5. Buffer tối đa được phép chiếm bao nhiêu bộ nhớ và đầy thì phải làm gì?
-6. Có thể scale consumer mà không làm quá tải dependency phía sau không?
-7. Nếu từ chối hoặc lỗi, dữ liệu có thể được retry hay phát lại từ nguồn không?
+1. Does data arrive in short bursts, or is the average rate higher than consumer capacity over a long period?
+2. Does the source support backpressure and can it slow down reading?
+3. Must every element be processed in exact order?
+4. Can samples be dropped or only the latest state kept?
+5. How much memory is the buffer allowed to occupy at most, and what should happen when it is full?
+6. Can the consumer be scaled without overloading downstream dependencies?
+7. On rejection or error, can data be retried or replayed from the source?
 
-Với sự kiện nghiệp vụ cần bảo toàn, ưu tiên điều tiết demand hoặc lưu trữ bền vững rồi xử lý dần; cần có cơ chế retry, idempotency và giám sát backlog. Với telemetry có thể mất mẫu, drop hoặc latest có thể hợp lý. Với tải tăng ngắn, buffer hữu hạn có thể hấp thụ burst nếu hệ thống có đủ năng lực xử lý phần tồn đọng sau đó.
+For business events that must be preserved, prioritize demand throttling or durable storage followed by gradual processing; ensure retries, idempotency, and backlog monitoring are in place. For telemetry where sample loss is acceptable, drop or latest may be appropriate. For short traffic spikes, a bounded buffer can absorb bursts if the system has sufficient capacity to drain the backlog afterward.
 
-Quá tải xuất hiện khi công việc đến nhanh hơn khả năng hoàn tất trong thời gian đủ dài. Reactive Streams cung cấp giao thức backpressure để consumer điều tiết demand; Reactor bổ sung các toán tử để giới hạn nhu cầu, concurrency và lựa chọn hành vi ở ranh giới nguồn. Khi kết hợp các cơ chế này với buffer hữu hạn, đo throughput và chính sách dữ liệu phù hợp, pipeline có thể duy trì giới hạn tài nguyên và phản ứng rõ ràng khi tải vượt năng lực.
+Overload occurs when work arrives faster than it can be completed for a sustained duration. Reactive Streams provides the backpressure protocol for consumers to regulate demand; Reactor adds operators to limit demand, control concurrency, and choose boundary behavior at the source. Combining these mechanisms with bounded buffers, throughput measurement, and appropriate data policies enables a pipeline to stay within resource limits and respond predictably when load exceeds capacity.

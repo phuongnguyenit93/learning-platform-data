@@ -1,20 +1,20 @@
-# Kiểm soát thư mục làm việc, môi trường và mã thoát của công cụ ngoài trong Maven
+# Controlling Working Directory, Environment, and Exit Codes of External Tools in Maven
 
-## 1. Bài toán: tool ngoài cũng là một phần của build
+## 1. Problem: external tools are also part of the build
 
-Một build Maven không chỉ gồm `javac`, Surefire và JAR Plugin. Đôi khi dự án phải gọi một chương trình bên ngoài để sinh Java từ schema, tạo resource, chạy native compiler, kiểm tra định dạng hoặc dùng một CLI mà không có Maven plugin chuyên dụng.
+A Maven build does not consist solely of `javac`, Surefire, and the JAR Plugin. Projects sometimes must invoke an external program to generate Java from schemas, produce resources, run a native compiler, check formatting, or use a CLI lacking a dedicated Maven plugin.
 
-Ví dụ: trước khi đóng gói JAR, chương trình `BuildInfoGenerator` cần đọc `inputs/label.txt`, nhận mode từ environment, rồi tạo `build-info.properties`. Nếu thư mục làm việc sai, tool sẽ không tìm thấy input. Nếu environment sai, resource sẽ mang giá trị khác. Nếu tool gặp lỗi mà Maven vẫn tiếp tục, JAR có thể thiếu resource.
+Example: before packaging the JAR, `BuildInfoGenerator` needs to read `inputs/label.txt`, obtain a mode from the environment, and generate `build-info.properties`. If the working directory is wrong, the tool cannot find its input. If the environment is wrong, the resource receives different values. If the tool fails yet Maven keeps going, the JAR can end up missing the resource.
 
-Ba điểm phải quản lý cùng lúc:
+Three aspects must be managed together:
 
-1. **Working directory:** process con chạy tại đâu, relative paths được giải thích thế nào?
-2. **Environment và arguments:** tool nhìn thấy biến môi trường, phiên bản executable, arguments và dữ liệu đầu vào gì?
-3. **Exit code và timeout:** khi công cụ trả nonzero, không khởi động được hoặc bị treo, Maven dừng build hay tiếp tục?
+1. **Working directory:** where does the child process run, and how are relative paths resolved?
+2. **Environment and arguments:** which environment variables, executable version, arguments, and input data does the tool see?
+3. **Exit codes and timeouts:** when the tool returns non-zero, fails to launch, or hangs, does Maven stop the build or continue?
 
-Bài dùng **MojoHaus Exec Maven Plugin** để minh họa. Ví dụ đầy đủ có Maven 3.9+, JDK 17+, một Java tool được chạy trong process riêng và một ứng dụng dùng resource được sinh. Các plugin version được pin; nếu chạy trong môi trường không có plugin/dependency cache, Maven cần repository khả dụng.
+This lesson uses the **MojoHaus Exec Maven Plugin** for illustration. The full example includes Maven 3.9+, JDK 17+, a Java tool run in a separate process, and an application consuming the generated resource. Plugin versions are pinned; if running without a local plugin/dependency cache, Maven requires an accessible repository.
 
-## 2. Maven process và child process là hai ranh giới khác nhau
+## 2. The Maven process and child process are two separate boundaries
 
 ~~~text
 Terminal / IDE / CI
@@ -22,8 +22,8 @@ Terminal / IDE / CI
     v
 Maven JVM: mvn clean package
     |
-    +-- đọc pom.xml và properties
-    +-- dựng execution plan
+    +-- reads pom.xml and properties
+    +-- builds execution plan
     |
     +-- exec-maven-plugin:exec
     |      |
@@ -39,49 +39,49 @@ Maven JVM: mvn clean package
     +-- jar:jar
 ~~~
 
-Khi Maven chạy `exec:exec`, plugin khởi động **một process ngoài JVM Maven**. Child nhận những gì OS và plugin cung cấp. Sau khi child kết thúc, plugin xử lý kết quả để Maven có thể thực thi tiếp hoặc báo build failure.
+When Maven runs `exec:exec`, the plugin launches **a process outside the Maven JVM**. The child receives whatever the OS and plugin provide. Once the child terminates, the plugin inspects the outcome so Maven can either proceed or report a build failure.
 
-Các khái niệm cần tách:
+Concepts to keep separate:
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| Terminal cwd | Thư mục trước khi gõ `mvn` | Có thể là root workspace hoặc vị trí bất kỳ |
-| Module basedir | `${project.basedir}` | Thư mục dự án/module chứa POM |
-| Build directory | `${project.build.directory}` | Thường là `target`, nơi chứa output |
-| Child working directory | `<workingDirectory>` | Nơi process con giải quyết relative paths |
-| Maven property | `-Dresource.mode=ci` | Được Maven dùng khi nội suy POM/plugin parameters |
-| Child environment | `APP_MODE=ci` | Được tool đọc qua `System.getenv("APP_MODE")` |
-| Child argument | `inputs/label.txt` | Một phần của argv gửi trực tiếp tới executable |
-| Maven command exit | Exit status của `mvn` | Chỉ báo thành công/thất bại cho CI |
-| Child exit | `System.exit(7)` | Mã do công cụ ngoài quyết định |
+| Terminal cwd | Directory before typing `mvn` | Can be workspace root or anywhere else |
+| Module basedir | `${project.basedir}` | Project/module directory containing the POM |
+| Build directory | `${project.build.directory}` | Typically `target`, holding build outputs |
+| Child working directory | `<workingDirectory>` | Where the child process resolves relative paths |
+| Maven property | `-Dresource.mode=ci` | Used by Maven when interpolating POM/plugin parameters |
+| Child environment | `APP_MODE=ci` | Read by the tool via `System.getenv("APP_MODE")` |
+| Child argument | `inputs/label.txt` | Part of argv passed directly to the executable |
+| Maven command exit | Exit status of `mvn` | Reports overall success/failure to CI |
+| Child exit | `System.exit(7)` | Status code chosen by the external tool |
 
-**Thay working directory của child không thay terminal cwd và không làm Maven di chuyển sang thư mục khác.** Thêm `APP_MODE` trong Exec Plugin không tự thay đổi environment của cả shell hoặc mọi goal khác.
+**Changing the child's working directory does not change the terminal cwd and does not move Maven to another directory.** Adding `APP_MODE` inside Exec Plugin does not alter the parent shell's environment or other goals.
 
-## 3. exec:exec và exec:java không tương đương
+## 3. `exec:exec` and `exec:java` are not equivalent
 
-MojoHaus Exec Maven Plugin cung cấp:
+The MojoHaus Exec Maven Plugin provides:
 
-| Goal | Chạy ở đâu? | Khi nào nên dùng? |
+| Goal | Where does it run? | When to use it? |
 | --- | --- | --- |
-| `exec:exec` | **Process OS riêng** | Java launcher ngoài JVM Maven, Node, protoc, native CLI, generator |
-| `exec:java` | **Trong Maven JVM** | Java utility muốn dùng Maven project/plugin classpath, không cần process OS riêng |
+| `exec:exec` | **Separate OS process** | Java launcher outside Maven JVM, Node, `protoc`, native CLIs, generators |
+| `exec:java` | **Inside Maven JVM** | Java utilities wanting Maven's project/plugin classpath without a separate OS process |
 
-Với `exec:exec`:
+With `exec:exec`:
 
-- Có thể chỉ định một executable bằng tên hoặc path.
-- Có thể kiểm soát `<workingDirectory>`.
-- Có thể cung cấp child `<environmentVariables>`.
-- Có thể theo dõi stdout/stderr và child exit code.
-- Có thể giới hạn thời gian với `<timeout>`.
-- Có thể chặn build khi child thất bại.
+- You can specify an executable by name or path.
+- You can control `<workingDirectory>`.
+- You can supply child `<environmentVariables>`.
+- You can capture/observe stdout/stderr and the child exit code.
+- You can limit execution time with `<timeout>`.
+- You can fail the build when the child fails.
 
-Với `exec:java`, Java main method chạy trong Maven JVM, nên **không có cùng ranh giới process/OS exit status**. Việc chạy Java code có `System.exit(...)` đòi hỏi xem các cơ chế bảo vệ của plugin, vì có nguy cơ ảnh hưởng Maven process. Đừng đổi từ `exec:exec` sang `exec:java` mà vẫn giả định mọi chính sách cwd/env/exit hoạt động y hệt.
+With `exec:java`, the Java main method runs inside the Maven JVM, so it **does not have the same OS process/exit-status boundary**. Running Java code containing `System.exit(...)` requires consulting the plugin's safeguards, because it risks terminating or disrupting the Maven process. Do not switch between `exec:exec` and `exec:java` while assuming identical cwd/env/exit policies.
 
-Trong bài này chọn **`exec:exec`**, để xem rõ ba tham số cốt lõi của đề bài.
+This lesson chooses **`exec:exec`** to examine the three core parameters clearly.
 
-## 4. Nên gắn tool vào phase nào?
+## 4. Which phase should the tool be bound to?
 
-Maven default lifecycle có thứ tự (rút gọn các phase liên quan):
+Maven's default lifecycle order (abbreviated to relevant phases):
 
 ~~~text
 validate
@@ -103,15 +103,15 @@ validate
   -> deploy
 ~~~
 
-Với `packaging=jar`, Maven mặc định gắn `resources:resources` ở **process-resources**, `compiler:compile` ở **compile**, `surefire:test` ở **test**, `jar:jar` ở **package**. Phase **generate-resources** thường là nơi thích hợp để tạo các tệp tài nguyên cần được copy tại process-resources.
+With `packaging=jar`, Maven binds `resources:resources` to **`process-resources`**, `compiler:compile` to **`compile`**, `surefire:test` to **`test`**, and `jar:jar` to **`package`** by default. **`generate-resources`** is usually the right place to generate resource files needed during `process-resources`.
 
-Với generator tạo **Java source**, thường chọn **generate-sources**, đăng ký thư mục generated sources rồi compiler compile ở phase sau. Với generator tạo **resource**, thường chọn **generate-resources**, khai báo generated resource root để Resources Plugin copy ở **process-resources**.
+For generators producing **Java sources**, typically pick **`generate-sources`**, register the generated sources directory, and compile in the later phase. For generators producing **resources**, typically pick **`generate-resources`**, declare the generated resource root, and let Resources Plugin copy during **`process-resources`**.
 
-**Không gắn tool tùy tiện vào `package`** nếu output của tool phải có trước compile hoặc resource processing. Một consumer chạy trước producer có thể không thấy file, hoặc dùng lại file stale từ lần build cũ.
+**Never bind a tool arbitrarily to `package`** if its output must exist before compilation or resource processing. A consumer running ahead of the producer will miss the file or pick up a stale file from a previous build.
 
-## 5. Cấu hình exec:exec: executable, workingDirectory, arguments
+## 5. Configuring `exec:exec`: `executable`, `workingDirectory`, `arguments`
 
-Ví dụ mảnh cấu hình:
+Example configuration snippet:
 
 ~~~xml
 <plugin>
@@ -139,37 +139,37 @@ Ví dụ mảnh cấu hình:
 </plugin>
 ~~~
 
-Đây là **mảnh plugin** đặt trong `<build><plugins>` của POM. Một POM đầy đủ nằm ở phần thực hành.
+This is a **plugin snippet** placed under `<build><plugins>` in the POM. A complete POM is provided in the hands-on section.
 
-**`executable`** chỉ định chương trình OS cần gọi. Nếu chỉ viết `java`, plugin phải tìm được executable phù hợp qua cách phân giải của nó/PATH/toolchain. Nếu gọi một executable trên PATH khác với dự kiến, có thể chạy nhầm Java version hoặc công cụ native version.
+**`executable`** specifies the OS program to invoke. Writing just `java` relies on plugin resolution/PATH/toolchain discovery. If PATH resolves a different executable than expected, the build may run the wrong Java version or native tool version.
 
-**`workingDirectory`** đặt current directory của child process. Theo tài liệu Exec Plugin, khi không chỉ định, mặc định là **basedir**. Nhưng **việc ghi rõ** `${project.basedir}` giúp người đọc thấy hợp đồng và tránh giả định sai về terminal cwd.
+**`workingDirectory`** sets the child process's current directory. Per Exec Plugin docs, when omitted it defaults to **basedir**. However, **stating `${project.basedir}` explicitly** documents the contract and prevents wrong assumptions about the terminal cwd.
 
-**`arguments`** chứa danh sách từng argument; mỗi `<argument>` là một argv element. Không cần một shell đứng giữa chỉ để tách chuỗi. Một path có dấu cách được truyền như một argument duy nhất trong cấu hình dạng list.
+**`arguments`** holds an argument list; each `<argument>` is one argv element. No shell is needed in between just to split strings. A path with spaces passes cleanly as a single argument in list configuration.
 
-**`id` và `phase`** xác định một Maven execution có tên, chạy tại phase cụ thể. Với project JAR, Exec Plugin không tự chạy generator của bạn; phải bind goal vào lifecycle hoặc gọi goal trực tiếp với cấu hình phù hợp.
+**`id` and `phase`** identify a named Maven execution running at a specific phase. In a JAR project, Exec Plugin does not run your generator automatically; you must bind the goal to the lifecycle or invoke it directly with appropriate configuration.
 
-### Relative paths đi theo working directory nào?
+### Which working directory do relative paths resolve against?
 
-Nếu child chạy tại basedir:
+If the child runs in `basedir`:
 
 ~~~text
 cwd = /workspace/external-tool-demo
 argument #1 = inputs/label.txt
 ~~~
 
-thì `Path.of("inputs/label.txt")` trong Java tool là file dưới **module root**. Nếu workingDirectory đổi sang `tools/`, path tương đối này sẽ trỏ tới `tools/inputs/label.txt` và có thể thất bại.
+then `Path.of("inputs/label.txt")` inside the Java tool refers to the file under the **module root**. If `workingDirectory` changes to `tools/`, that relative path resolves to `tools/inputs/label.txt` and can fail.
 
-Có hai cách giảm rủi ro:
+Two ways to reduce risk:
 
-- Đặt cwd rõ ràng để tương thích với giao ước của external tool.
-- Dùng absolute paths do Maven cung cấp cho input/output khi công cụ hỗ trợ.
+- Set cwd explicitly to match the external tool's conventions.
+- Pass absolute paths supplied by Maven for inputs/outputs when the tool supports them.
 
-Không nên dựa ngầm vào chỗ người dùng đứng khi chạy Maven qua IDE hoặc `-f`.
+Never rely implicitly on where the user happens to stand when invoking Maven via an IDE or `-f`.
 
-## 6. Kiểm soát môi trường con với environmentVariables
+## 6. Controlling the child environment with `environmentVariables`
 
-Thêm vào cấu hình của Exec Plugin:
+Add to the Exec Plugin configuration:
 
 ~~~xml
 <environmentVariables>
@@ -177,7 +177,7 @@ Thêm vào cấu hình của Exec Plugin:
 </environmentVariables>
 ~~~
 
-với POM property:
+with the POM property:
 
 ~~~xml
 <properties>
@@ -185,79 +185,79 @@ với POM property:
 </properties>
 ~~~
 
-Khi gọi:
+When invoking:
 
 ~~~bash
 mvn -Dresource.mode=ci clean package
 ~~~
 
-Maven áp dụng CLI user property `resource.mode=ci`, plugin nội suy nó thành chuỗi `ci`, rồi child nhận environment variable `APP_MODE=ci`. Java tool đọc bằng:
+Maven applies CLI user property `resource.mode=ci`, the plugin interpolates it into `"ci"`, and the child receives environment variable `APP_MODE=ci`. The Java tool reads it via:
 
 ~~~java
 String mode = System.getenv("APP_MODE");
 ~~~
 
-Đây là **mapping tường minh**. Không có mapping thì `-Dresource.mode=ci` không tự xuất hiện trong `System.getenv("APP_MODE")`.
+This is an **explicit mapping**. Without the mapping, `-Dresource.mode=ci` does not appear automatically in `System.getenv("APP_MODE")`.
 
-### Phân biệt ba loại -D và environment
+### Distinguishing three kinds of `-D` and environment variables
 
-| Cách truyền | Ví dụ | Bên sử dụng |
+| Passing mechanism | Example | Consumer |
 | --- | --- | --- |
 | Maven user property | `mvn -Dresource.mode=ci package` | Maven POM/plugin configuration |
-| Child OS env | `<APP_MODE>${resource.mode}</APP_MODE>` | `System.getenv` của child |
-| Java child JVM system property | `<argument>-Dapp.mode=ci</argument>` trước class hoặc `-jar` | `System.getProperty` trong Java child |
-| App command-line argument | `<argument>ci</argument>` sau tên chương trình | `String[] args` |
+| Child OS env | `<APP_MODE>${resource.mode}</APP_MODE>` | Child's `System.getenv` |
+| Java child JVM system property | `<argument>-Dapp.mode=ci</argument>` before class or `-jar` | `System.getProperty` inside Java child |
+| App command-line argument | `<argument>ci</argument>` after program name | `String[] args` |
 
-**`MAVEN_OPTS`** cấu hình JVM chạy Maven; không mặc định là JVM arguments của một Java child khi bạn gọi executable `java`. Nếu muốn `-Xmx512m` hay JVM system property cho child, truyền chúng vào **arguments của child trước main class/JAR**.
+**`MAVEN_OPTS`** configures the JVM running Maven; it is not passed by default as JVM arguments to a Java child launched via `<executable>java</executable>`. To give a child `-Xmx512m` or a JVM system property, pass them inside **the child's `<arguments>` before the main class or JAR**.
 
-### Environment inherited và overridden
+### Inherited vs. overridden environment variables
 
-Child thường kế thừa nhiều biến môi trường từ Maven process; những entries trong `<environmentVariables>` có thể cung cấp hoặc ghi đè giá trị tương ứng cho child. Do đó:
+The child generally inherits environment variables from the Maven process; entries in `<environmentVariables>` add or override specific values for the child. Consequently:
 
-- `PATH`, `JAVA_HOME`, `HOME`, proxy settings, locale và timezone có thể ảnh hưởng kết quả.
-- Không nên giả định environment của developer giống CI.
-- Không đưa credential không cần thiết vào environment của tool.
-- Không in toàn bộ environment trong logs, vì có thể lộ tokens hoặc thông tin nhạy cảm.
+- `PATH`, `JAVA_HOME`, `HOME`, proxy settings, locale, and timezone can affect results.
+- Never assume a developer's environment matches CI.
+- Never inject unnecessary credentials into a tool's environment.
+- Never dump the entire environment into logs, as that can leak tokens or sensitive info.
 
-Nếu muốn tham chiếu một environment variable có sẵn từ shell trong POM, Maven thường cho truy cập qua cú pháp `${env.NAME}`. Nếu nó không tồn tại, cần có default/validation rõ ràng; đừng coi mọi biến `env` chắc chắn tồn tại trên mọi platform.
+To reference an existing shell environment variable in the POM, Maven generally exposes `${env.NAME}`. If it might be unset, provide a default or validation; never assume every `env` variable exists on every platform.
 
-## 7. PATH, JAVA_HOME và tính nhất quán tool version
+## 7. `PATH`, `JAVA_HOME`, and tool version consistency
 
-`<executable>java</executable>` đơn giản nhưng có thể sử dụng Java launcher khác với JVM Maven đang chạy. Kiểm tra:
+`<executable>java</executable>` is simple yet can pick a different Java launcher than the JVM running Maven. Check:
 
 ~~~bash
 mvn -version
 java -version
 ~~~
 
-Nếu CLI trên terminal trả Java 17 nhưng CI PATH ưu tiên Java 11, **source-file generator dùng API Java 17 có thể lỗi** dù compiler main project được cấu hình Java 17.
+If the local terminal prints Java 17 yet CI's `PATH` puts Java 11 first, **a source-file generator using Java 17 APIs can fail** even if the main project compiler targets Java 17.
 
-Để build ổn định:
+For stable builds:
 
-1. Pin JDK ở CI image hoặc toolchain.
-2. Xác minh executable version mà plugin thực sự gọi.
-3. Khi cần, cấu hình absolute path tới JDK do môi trường quản lý.
-4. Không hardcode đường dẫn cá nhân như `C:\Users\someone\...` vào POM chung.
-5. Với native CLI, ghi version được hỗ trợ và cách cài đặt/resolve nó.
+1. Pin the JDK in CI images or toolchains.
+2. Verify the actual executable version the plugin invokes.
+3. When needed, configure an absolute path to an environment-managed JDK.
+4. Never hardcode personal paths like `C:\Users\someone\...` in a shared POM.
+5. For native CLIs, document supported versions and how to install/resolve them.
 
-Ví dụ có thể cân nhắc:
+An option to consider:
 
 ~~~xml
 <executable>${java.home}/bin/java</executable>
 ~~~
 
-`${java.home}` là Java system property của JVM Maven. Trên Windows có thể cần tên `java.exe` hoặc cấu hình toolchain phù hợp; đường dẫn ví dụ không phải cam kết hoạt động với mọi kiểu cài đặt/JDK distribution. Project demo dùng `java` trên PATH và công bố rõ tiền điều kiện Java 17+.
+`${java.home}` is a Java system property of the Maven JVM. On Windows this may need `java.exe` or appropriate toolchain setup; this example path is not guaranteed to work on every JDK installation/distribution. The demo project uses `java` on `PATH` and states Java 17+ as an explicit prerequisite.
 
-## 8. Return code: 0, nonzero, launch failure
+## 8. Return codes: `0`, non-zero, launch failures
 
-External tool nên có giao ước exit rõ ràng:
+External tools should follow a clear exit contract:
 
-- **0**: thành công, file output đáp ứng yêu cầu.
-- **Nonzero**: lỗi hoặc trạng thái đặc biệt được tài liệu công cụ quy định.
-- **Không khởi động được**: lỗi executable path, quyền thực thi, interpreter, OS; không phải chắc chắn tool đã trả một exit code.
-- **Timeout**: tool bị ngắt do chạy quá hạn, plugin fail.
+- **`0`**: success, output files meet requirements.
+- **Non-zero**: error or special status defined by the tool's documentation.
+- **Launch failure**: invalid executable path, missing execute permissions, missing interpreter, OS error; the tool might never return an exit code.
+- **Timeout**: tool killed for exceeding the time limit; plugin fails.
 
-Trong Exec Plugin:
+In Exec Plugin:
 
 ~~~xml
 <successCodes>
@@ -265,9 +265,9 @@ Trong Exec Plugin:
 </successCodes>
 ~~~
 
-cho phép **chỉ code 0** thành công. Mặc định trong trường hợp thường dùng, process trả 0 được coi thành công; `successCodes` cho phép bổ sung các mã **thật sự mang nghĩa thành công** theo hợp đồng của một executable đặc thù.
+permits **only code `0`** as success. By default in standard usage, exit `0` is treated as success; `successCodes` lets you add codes that **genuinely indicate success** under a specific executable's contract.
 
-Ví dụ một công cụ trả code `2` cho “không có thay đổi nhưng kết quả hợp lệ” có thể cần cấu hình:
+For example, a tool returning `2` for "no changes, result valid" might require:
 
 ~~~xml
 <successCodes>
@@ -276,54 +276,54 @@ Ví dụ một công cụ trả code `2` cho “không có thay đổi nhưng k�
 </successCodes>
 ~~~
 
-**Ví dụ này chỉ minh họa cơ chế**. Không áp dụng cho generator bên dưới: generator dùng code **2 để báo lỗi số arguments**, nên chỉ 0 được chấp nhận.
+**This example only illustrates the mechanism.** Do not apply it to the generator below: our generator uses code **`2` to report an invalid argument count**, so only `0` is accepted.
 
-### Child code không phải Maven command code
+### Child exit code is not the Maven command exit code
 
-Khi Java child gọi `System.exit(7)`, plugin nhận code 7 và fail goal. Shell/CI nhận **Maven command** kết thúc nonzero, nhưng không bắt buộc bằng 7. Bởi vậy pipeline nên kiểm tra Maven success/failure và đọc log để biết child tool trả mã nào.
+When the Java child calls `System.exit(7)`, the plugin receives code `7` and fails the goal. The shell/CI receives a **Maven command** exiting non-zero, not necessarily `7`. Pipelines should therefore check Maven success/failure and inspect logs to see which code the child tool returned.
 
-Không nên “sửa” build đỏ bằng cách cho mọi nonzero vào successCodes. Làm như vậy có thể tạo JAR thiếu generated resources rồi chỉ phát hiện sau deploy.
+Never "fix" a red build by adding every non-zero code to `successCodes`. Doing so can ship a JAR missing generated resources that breaks only after deployment.
 
-### Exit code 0 cũng chưa phải kiểm tra output hoàn chỉnh
+### Exit code `0` is still not complete output validation
 
-Một tool viết file rỗng rồi trả 0 có thể vẫn làm Maven pass bước exec. Nên kiểm tra generated file tồn tại, đúng schema/nội dung; thêm unit/integration test hoặc validation goal nếu dữ liệu là bắt buộc.
+A tool that writes an empty file and exits `0` still lets Maven pass the `exec` step. Verify that generated files exist and have valid schemas/contents; add unit/integration tests or validation goals when the data is mandatory.
 
-## 9. Timeout và async điều khiển quan hệ producer-consumer
+## 9. `timeout` and `async` govern the producer-consumer relationship
 
-Một generator có thể treo do network, file locks hoặc lỗi bên trong. Exec Plugin hỗ trợ:
+A generator can hang due to networking, file locks, or internal bugs. Exec Plugin supports:
 
 ~~~xml
 <timeout>30000</timeout>
 ~~~
 
-Giá trị tính bằng **milliseconds**, tức 30 giây. Giá trị `0` nghĩa là Exec Plugin không đặt timeout theo tham số này. Nếu tool vượt timeout dương, plugin cố kết thúc process và đánh dấu goal thất bại.
+Values are in **milliseconds**, i.e., 30 seconds. `0` means Exec Plugin enforces no timeout via this parameter. If the tool exceeds a positive timeout, the plugin attempts to terminate the process and marks the goal failed.
 
-Nếu output của tool cần cho phase sau, giữ:
+When downstream phases need the tool's output, keep:
 
 ~~~xml
 <async>false</async>
 ~~~
 
-`async=false` là mặc định thông thường của exec:exec. Khi bật `async=true`, Maven có thể đi tiếp trong lúc tool chưa xong; `process-resources` có thể copy thư mục rỗng hoặc file chưa hoàn tất. **Không dùng async cho generator bắt buộc trước compile/package.**
+`async=false` is the normal default for `exec:exec`. Enabling `async=true` lets Maven move forward while the tool is still running; `process-resources` could copy an empty folder or partially written file. **Never use `async` for generators required before compile or package.**
 
-Các script wrapper có thể spawn thêm process con, khiến cleanup khi timeout phức tạp. Không giả định timeout của process do Exec Plugin quản lý luôn kill mọi descendant trên mọi OS.
+Wrapper scripts can spawn descendant processes, making timeout cleanup complex. Never assume Exec Plugin's process timeout reliably kills every descendant on every OS.
 
-### stdout/stderr và logging
+### `stdout`/`stderr` and logging
 
-Các tùy chọn `outputFile`, `inheritIo`, `useMavenLogger` và `quietLogs` ảnh hưởng việc hiển thị child output. Khi debug:
+Options like `outputFile`, `inheritIo`, `useMavenLogger`, and `quietLogs` affect how child output is displayed. When debugging:
 
-- `stdout` thường chứa kết quả/thông tin chạy.
-- `stderr` có thể chứa lỗi hoặc warning.
-- **Exit code** mới là tín hiệu chính theo hợp đồng process.
-- `outputFile` chuyển output ra tệp, có thể giảm thông tin ở terminal.
-- stdout/stderr có buffering khác nhau, không đảm bảo thứ tự dòng tuyệt đối.
-- Không xuất secrets hoặc `printenv` toàn bộ để chẩn đoán trên CI.
+- `stdout` usually holds normal output/run info.
+- `stderr` usually holds errors or warnings.
+- **The exit code** remains the primary signal per process contract.
+- `outputFile` redirects output to a file, which can reduce terminal visibility.
+- `stdout`/`stderr` have separate buffering, so line ordering across them is not strictly guaranteed.
+- Never dump secrets or full `printenv` output for CI diagnostics.
 
-## 10. Demo đầy đủ: sinh resource bằng Java 17 ở child process
+## 10. Full demo: generating a resource with Java 17 in a child process
 
-Bài thực hành sau dùng **một Maven project hoàn chỉnh**. Tool generator nằm ngoài `src/main/java`, chạy bằng Java launcher **source-file mode** (hỗ trợ từ Java 11), có working directory và environment riêng.
+The hands-on lab uses **one complete Maven project**. The generator tool lives outside `src/main/java`, runs via the Java launcher's **source-file mode** (supported since Java 11), and has its own working directory and environment.
 
-### 10.1. Cấu trúc thư mục
+### 10.1. Directory structure
 
 ~~~text
 external-tool-demo/
@@ -339,19 +339,19 @@ external-tool-demo/
         └── java/com/example/tooling/AppTest.java
 ~~~
 
-`tools/BuildInfoGenerator.java` là **build tool**, không phải Java source của ứng dụng. Plugin gọi trực tiếp `java path/to/BuildInfoGenerator.java ...`; Java 17 có thể biên dịch và chạy tệp nguồn này trong process con mà không cần module generator riêng.
+`tools/BuildInfoGenerator.java` is a **build tool**, not application Java source. The plugin runs `java path/to/BuildInfoGenerator.java ...` directly; Java 17 compiles and executes this source file in the child process without requiring a separate generator module.
 
-### 10.2. Tệp inputs/label.txt
+### 10.2. File `inputs/label.txt`
 
-Tạo UTF-8 text file:
+Create a UTF-8 text file:
 
 ~~~text
 Hello Maven
 ~~~
 
-Tool sẽ dùng `.strip()` để bỏ whitespace ở hai đầu. Giữ label ASCII đơn giản để ví dụ không phải xử lý escaping phức tạp của `.properties`.
+The tool calls `.strip()` to trim leading/trailing whitespace. Keep the label simple ASCII so the example does not need complex `.properties` escaping.
 
-### 10.3. tools/BuildInfoGenerator.java
+### 10.3. `tools/BuildInfoGenerator.java`
 
 ~~~java
 import java.io.IOException;
@@ -412,22 +412,22 @@ public final class BuildInfoGenerator {
 }
 ~~~
 
-**Code đã hoàn chỉnh cho Java 17:** không dùng external libraries; `Files.readString`, `Files.writeString`, `Path` và `.strip()` đều được JDK 17 hỗ trợ.
+**Complete Java 17 code:** no external libraries; `Files.readString`, `Files.writeString`, `Path`, and `.strip()` are all supported by JDK 17.
 
-Cơ chế:
+How it works:
 
-1. `args[0]`: đường dẫn input file; là relative path thì được giải quyết theo child cwd.
-2. `args[1]`: output directory; tool tự tạo directory nếu chưa có.
-3. `System.getenv("APP_MODE")`: lấy environment của child.
-4. `mode` bị giới hạn ký tự `[A-Za-z0-9_-]+`.
-5. `label` bị giới hạn `[A-Za-z0-9 ]+`, tránh dấu dòng mới và ký tự đặc biệt trong `.properties`.
-6. Nội dung output deterministic: mode + label + hai dòng newline LF.
-7. Thành công thì main trả bình thường, process exit 0.
-8. Sai cách gọi: `System.exit(2)`; mode sai: 7; label sai: 8; lỗi I/O: 9.
+1. `args[0]`: input file path; if relative, resolved against child cwd.
+2. `args[1]`: output directory; the tool creates it if missing.
+3. `System.getenv("APP_MODE")`: reads the child's environment.
+4. `mode` is restricted to `[A-Za-z0-9_-]+`.
+5. `label` is restricted to `[A-Za-z0-9 ]+`, avoiding newlines and special characters in `.properties`.
+6. Output content is deterministic: `mode` + `label` + two LF lines.
+7. On success, `main` returns normally and the process exits `0`.
+8. Bad invocation: `System.exit(2)`; invalid mode: `7`; invalid label: `8`; I/O error: `9`.
 
-**Không mở rộng cách nối chuỗi này cho mọi input Unicode** nếu chưa có quy tắc escape `.properties`: demo chọn ASCII để kết quả chính xác và dễ kiểm chứng. Khi generator sản xuất dữ liệu thực tế, cần validate, escape và bảo đảm không ghi secret vào output.
+**Do not extend this naive string concatenation to arbitrary Unicode inputs** without `.properties` escaping rules: the demo chooses ASCII for exact, easily verifiable output. For production generators, validate, escape, and ensure no secrets are written into outputs.
 
-### 10.4. pom.xml đầy đủ
+### 10.4. Complete `pom.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -529,25 +529,25 @@ Cơ chế:
 </project>
 ~~~
 
-**Đọc POM theo mục tiêu của bài:**
+**Reading the POM against the lesson's goals:**
 
-- `exec-maven-plugin` được pin version, không dựa vào plugin version tự thay đổi.
-- Execution `generate-build-resource` chỉ chạy ở phase `generate-resources`.
-- `executable=java` yêu cầu Java 17+ phù hợp có sẵn trong môi trường.
-- `workingDirectory=${project.basedir}` cố định cwd của child.
-- Path Java source được truyền bằng một `<argument>` riêng; `inputs/label.txt` được resolve theo cwd.
-- Output được gửi tới `${project.build.directory}/generated-resources` thay vì ghi ngẫu nhiên vào project root.
-- `environmentVariables` map Maven property `resource.mode` thành child `APP_MODE`.
-- `successCodes` chỉ cho phép code 0; generator fail thì Maven fail.
-- `timeout=30000` tránh generator nhỏ bị treo mãi.
-- `async=false` bảo đảm bước generator hoàn tất trước khi Maven đi tới phase tiếp theo.
-- `<resources>` bao gồm `src/main/resources` thông thường **và** directory generated; nếu tự khai báo resources mà bỏ resource root mặc định thì có thể làm mất resources từ source tree.
-- Resources Plugin với jar packaging đã có **default binding** ở `process-resources`; chỉ pin version, không khai báo thêm một execution `resources:resources` dư thừa.
-- Compiler/Surefire/JAR cũng dùng default bindings, không cần copy lại toàn bộ lifecycle bindings.
+- `exec-maven-plugin` version is pinned rather than floating.
+- Execution `generate-build-resource` runs only in `generate-resources`.
+- `executable=java` requires a suitable Java 17+ in the environment.
+- `workingDirectory=${project.basedir}` fixes the child's cwd.
+- The Java source path is passed as a dedicated `<argument>`; `inputs/label.txt` resolves relative to cwd.
+- Output goes to `${project.build.directory}/generated-resources` instead of polluting the project root.
+- `environmentVariables` maps Maven property `resource.mode` to child `APP_MODE`.
+- `successCodes` permits only `0`; if the generator fails, Maven fails.
+- `timeout=30000` prevents a small generator from hanging indefinitely.
+- `async=false` ensures the generator completes before Maven advances to the next phase.
+- `<resources>` includes standard `src/main/resources` **and** the generated directory; declaring custom `<resources>` without the default resource root would drop source-tree resources.
+- With `jar` packaging, the Resources Plugin already has a **default binding** at `process-resources`; we pin its version without adding a redundant `resources:resources` execution.
+- Compiler/Surefire/JAR also use default bindings; no need to copy all lifecycle bindings.
 
-Đây là build kiểu **generate → copy → compile → test → package**, không có deploy ra bên ngoài.
+This is a **generate → copy → compile → test → package** build, with no external deployment.
 
-### 10.5. src/main/java/com/example/tooling/App.java
+### 10.5. `src/main/java/com/example/tooling/App.java`
 
 ~~~java
 package com.example.tooling;
@@ -594,11 +594,11 @@ public final class App {
 }
 ~~~
 
-App đọc resource **trên classpath**, không phụ thuộc vào path của workspace. Khi JAR được chuyển tới nơi khác, nó vẫn đọc resource đã được đóng gói.
+`App` reads the resource **on the classpath**, independent of workspace paths. When the JAR is moved elsewhere, it still reads the packaged resource.
 
-`Properties.load(InputStream)` đọc theo quy tắc Java Properties; giá trị demo chỉ là ASCII nên không có vấn đề encoding. Không nên xem cách đọc này là parser UTF-8 tổng quát cho mọi file tùy ý.
+`Properties.load(InputStream)` follows Java Properties rules; demo values are pure ASCII, so encoding poses no issue. Do not treat this reader as a general-purpose UTF-8 parser for arbitrary files.
 
-### 10.6. src/test/java/com/example/tooling/AppTest.java
+### 10.6. `src/test/java/com/example/tooling/AppTest.java`
 
 ~~~java
 package com.example.tooling;
@@ -618,13 +618,13 @@ class AppTest {
 }
 ~~~
 
-Test xác nhận file đã được copy vào test runtime classpath, label đúng và mode không trống. Nó không hardcode mode `demo` để vẫn chạy được khi CI chọn mode `ci`.
+The test confirms the file was copied onto the test runtime classpath, `label` matches, and `mode` is non-blank. It does not hardcode `"demo"` so it still passes when CI selects `"ci"`.
 
-Nếu generator không tạo file nhưng trả exit code 0, test vẫn có thể phát hiện resource thiếu; đó là lý do không chỉ tin vào exit status.
+If the generator fails to create the file while exiting `0`, the test catches the missing resource; that is why you should not rely solely on exit codes.
 
-### 10.7. Chạy build bình thường
+### 10.7. Running a normal build
 
-Từ thư mục `external-tool-demo`:
+From `external-tool-demo`:
 
 ~~~bash
 mvn -version
@@ -632,80 +632,80 @@ java -version
 mvn -B clean package
 ~~~
 
-Generator sẽ in một dòng từ chính code Java:
+The generator prints one line from its Java code:
 
 ~~~text
 Generator: mode=demo, label=Hello Maven
 ~~~
 
-Maven log bao quanh dòng này có plugin headings và logs phụ thuộc phiên bản. Tool tạo:
+Surrounding Maven logs include plugin headings and version-dependent output. The tool creates:
 
 ~~~text
 target/generated-resources/build-info.properties
 ~~~
 
-với nội dung chính xác:
+with exact content:
 
 ~~~properties
 mode=demo
 label=Hello Maven
 ~~~
 
-Resources Plugin copy sang:
+The Resources Plugin copies it to:
 
 ~~~text
 target/classes/build-info.properties
 ~~~
 
-Sau build thành công, chạy:
+After the build succeeds, run:
 
 ~~~bash
 java -cp target/external-tool-demo-1.0.0.jar com.example.tooling.App
 ~~~
 
-**Stdout chính xác của App:**
+**Exact stdout of `App`:**
 
 ~~~text
 Mode: demo
 Label: Hello Maven
 ~~~
 
-POM demo không thêm `Main-Class` vào manifest, nên dùng `java -cp ... com.example.tooling.App` thay vì tự giả định `java -jar` sẽ biết main class.
+The demo POM does not add `Main-Class` to the manifest, so use `java -cp ... com.example.tooling.App` rather than assuming `java -jar` knows the main class.
 
-Có thể kiểm tra JAR:
+You can inspect the JAR:
 
 ~~~bash
 jar tf target/external-tool-demo-1.0.0.jar
 ~~~
 
-Trong output phải có những entries sau (không phải toàn bộ danh sách):
+The output must contain these entries (not an exhaustive list):
 
 ~~~text
 build-info.properties
 com/example/tooling/App.class
 ~~~
 
-### 10.8. Đổi mode bằng Maven CLI
+### 10.8. Changing mode via Maven CLI
 
 ~~~bash
 mvn -B -Dresource.mode=ci clean package
 java -cp target/external-tool-demo-1.0.0.jar com.example.tooling.App
 ~~~
 
-Stdout của generator trong Maven log:
+Generator stdout inside the Maven log:
 
 ~~~text
 Generator: mode=ci, label=Hello Maven
 ~~~
 
-Stdout của App:
+App stdout:
 
 ~~~text
 Mode: ci
 Label: Hello Maven
 ~~~
 
-Chuỗi truyền giá trị:
+Value propagation chain:
 
 ~~~text
 -Dresource.mode=ci
@@ -726,39 +726,39 @@ BuildInfoGenerator.java -> target/generated-resources
 resources:resources -> target/classes -> JAR
 ~~~
 
-Điều này minh họa **build-time resource variant**. Hai JAR dev/ci có thể cùng tên GAV nhưng mang bytes khác nhau. Nếu mục tiêu chỉ là đổi endpoint/secret khi triển khai ứng dụng, thường nên dùng **runtime configuration** để áp dụng mô hình build once, deploy many.
+This demonstrates a **build-time resource variant**. Two JARs for `dev` and `ci` can share the same GAV coordinates yet have different bytes. If the goal is merely switching endpoints or secrets at deployment time, prefer **runtime configuration** to follow the build-once, deploy-many model.
 
-### 10.9. Thử lỗi exit code 7
+### 10.9. Testing exit code `7` failure
 
-Trong bản demo không có side effects bên ngoài, chạy:
+In this demo without external side effects, run:
 
 ~~~bash
 mvn -B -Dresource.mode=invalid.mode clean package
 ~~~
 
-`invalid.mode` chứa dấu chấm, bị Java generator từ chối. Dòng **stderr chính xác từ generator**:
+`invalid.mode` contains a dot and is rejected by the Java generator. **Exact stderr line from the generator**:
 
 ~~~text
 ERROR: APP_MODE must match [A-Za-z0-9_-]+
 ~~~
 
-Generator gọi `System.exit(7)`. Vì `successCodes` chỉ chứa 0, Exec Plugin báo goal thất bại, và Maven dừng trước các phase tiêu thụ resource. Maven command trả status nonzero cho shell/CI; nó **không bắt buộc trả cùng số 7**.
+The generator calls `System.exit(7)`. Since `successCodes` allows only `0`, Exec Plugin fails the goal and Maven aborts before downstream phases consume the resource. The Maven command returns a non-zero status to the shell/CI; it **does not necessarily return `7` itself**.
 
-Log của Maven có thể nói process exited with error 7 hoặc một thông báo tương đương tùy phiên bản. Chỉ có dòng stderr ở khối trên là được xác định nguyên văn từ code demo.
+Maven's log may report that the process exited with error `7` or an equivalent message depending on version. Only the stderr line above is fixed verbatim by the demo code.
 
-Lệnh có `clean` để output build cũ không che lỗi. Không gọi kết quả của lần chạy thất bại là một artifact đã tạo thành công.
+The command includes `clean` so old build outputs do not hide failures. Never treat the output of a failed run as a valid artifact.
 
-### 10.10. Lỗi input và timeout
+### 10.10. Input errors and timeouts
 
-Nếu xóa `inputs/label.txt` trong **bản copy của demo**, generator sẽ gặp lỗi I/O, in thông báo bắt đầu bằng `ERROR: cannot read/write resource:` và trả code 9. Phần chi tiết exception có thể thay đổi theo OS, nên không khẳng định toàn bộ dòng stderr chính xác.
+If you delete `inputs/label.txt` in a **copy of the demo**, the generator hits an I/O error, prints a message starting with `ERROR: cannot read/write resource:`, and exits with code `9`. Exception details vary by OS, so exact full stderr wording is not fixed.
 
-Nếu tool thật sự chạy quá 30 giây, Exec Plugin timeout và Maven fail. Demo nhỏ thường kết thúc nhanh; đây là policy để bảo vệ CI, không phải cách kiểm tra tốc độ bằng một test nhân tạo.
+If a tool truly runs past 30 seconds, Exec Plugin times out and fails Maven. Small demos finish quickly; the timeout is a CI safety policy, not something to benchmark artificially.
 
-Khi hết thử nghiệm, khôi phục input file và chạy clean package để có output hợp lệ.
+When finished experimenting, restore the input file and run `clean package` for valid output.
 
-## 11. `mvn -f` và module basedir
+## 11. `mvn -f` and module `basedir`
 
-Giả sử cấu trúc:
+Suppose the directory layout is:
 
 ~~~text
 workspace/
@@ -768,21 +768,21 @@ workspace/
     tools/BuildInfoGenerator.java
 ~~~
 
-Khi đứng ở `workspace`, chạy:
+When standing in `workspace`, run:
 
 ~~~bash
 mvn -f external-tool-demo/pom.xml clean package
 ~~~
 
-Terminal cwd vẫn là `workspace`, nhưng `${project.basedir}` của module là `workspace/external-tool-demo`. Bởi vậy `workingDirectory` được chọn rõ và tool đọc đúng `inputs/label.txt`.
+The terminal cwd stays `workspace`, yet the module's `${project.basedir}` is `workspace/external-tool-demo`. Therefore, `workingDirectory` is set properly and the tool still reads `inputs/label.txt`.
 
-Nếu bạn viết shell script `cd inputs` một cách ngầm, hoặc plugin lấy `.` theo vị trí terminal mà không hiểu module root, build dễ lỗi khi chạy bằng `-f` hoặc từ IDE.
+If you write a shell script that implicitly runs `cd inputs`, or if a tool resolves `.` from the terminal location without understanding the module root, builds easily break under `-f` or inside IDEs.
 
-**Một module không nên phụ thuộc vào “developer luôn chạy Maven từ thư mục X”** trừ khi workflow thực sự được thiết kế/kiểm soát như vậy.
+**A module should never depend on "developers always running Maven from directory X"** unless the workflow is explicitly designed and enforced that way.
 
-## 12. Multi-module và build song song
+## 12. Multi-module builds and parallel builds
 
-Trong reactor:
+In a reactor:
 
 ~~~text
 root/
@@ -795,24 +795,24 @@ root/
     └── inputs/label.txt
 ~~~
 
-Với execution được kế thừa xuống cả hai module, `${project.basedir}` khác nhau theo module. Điều này có thể tốt nếu mỗi module có tool và output riêng, nhưng sai nếu tool chỉ tồn tại ở root.
+When an execution is inherited by both modules, `${project.basedir}` differs per module. This works if each module has its own tool and output, yet fails if the tool exists only at the root.
 
-Cần trả lời:
+Questions to answer:
 
-- Execution chạy ở **parent**, **child**, hay mỗi module?
-- Tool executable/script nằm ở module hay root?
-- Có cần `inherited=false` ở một execution chỉ dành cho parent?
-- Mỗi module có output directory riêng không?
-- Có shared file/native cache/licensing resource cần serializing không?
-- Reactor `-T` có thể làm hai child processes chạy đồng thời không?
+- Does the execution run at the **parent**, **child**, or each module?
+- Does the tool executable/script live per module or at the root?
+- Is `inherited=false` needed on a parent-only execution?
+- Does each module have its own output directory?
+- Are there shared files, native caches, or licensing resources needing serialization?
+- Could Reactor `-T` launch two child processes concurrently?
 
-Mặc dù Exec Plugin có thể hỗ trợ parallel Maven builds, **external executable và các file nó ghi không đương nhiên thread-safe**.
+Even if the Exec Plugin supports parallel Maven builds, **external executables and the files they write are not automatically thread-safe**.
 
-Tránh để hai module cùng ghi một hardcoded path như `/tmp/generated.properties`. Dùng `${project.build.directory}` của từng module hoặc một mô hình output có khóa/phân vùng rõ ràng.
+Avoid having two modules write to a hardcoded path like `/tmp/generated.properties`. Use each module's `${project.build.directory}` or a clearly locked/partitioned output scheme.
 
-## 13. Không gọi shell trừ khi cần
+## 13. Do not invoke a shell unless necessary
 
-Một cấu hình an toàn, dễ kiểm chứng:
+A safe, easily verifiable configuration:
 
 ~~~xml
 <executable>java</executable>
@@ -823,34 +823,34 @@ Một cấu hình an toàn, dễ kiểm chứng:
 </arguments>
 ~~~
 
-Mỗi argument là một đơn vị riêng. Không cần nối toàn bộ câu lệnh thành `sh -c` hay `cmd /c`.
+Each argument is discrete. There is no need to join the entire command into `sh -c` or `cmd /c`.
 
-Nếu dùng shell:
+Using a shell:
 
 ~~~text
 sh -c "tool --input $USER_INPUT | tee generated.log"
 ~~~
 
-thì có thêm những vấn đề:
+introduces extra issues:
 
-- Shell khác trên Windows, Linux, macOS.
-- Escaping, quoting và ký tự đặc biệt khác nhau.
-- Input từ người dùng có thể dẫn đến shell injection nếu nối không an toàn.
-- Pipeline có thể không trả status của tất cả command; cần hiểu `pipefail`/exit policy tương ứng.
-- `cd` trong shell con không thay đổi cwd của Maven process.
-- Script wrapper tạo nhiều process con khiến timeout/cleanup khó hơn.
+- Shells differ across Windows, Linux, and macOS.
+- Escaping, quoting, and special characters differ.
+- Unescaped user input leads to shell injection.
+- Pipelines may mask failing exit statuses of earlier commands unless `pipefail`/exit policies are handled.
+- `cd` inside a subshell does not change the Maven process's cwd.
+- Wrapper scripts spawn multiple child processes, complicating timeouts and cleanup.
 
-Một script version-controlled có thể phù hợp khi tool thật sự cần shell semantics, nhưng nên có contract rõ về input/output và exit codes. Không dùng shell chỉ để “cho tiện ghép argument”.
+A version-controlled script can be appropriate when a tool genuinely needs shell semantics, provided inputs/outputs and exit codes have clear contracts. Never use a shell merely to "save typing `<argument>` tags."
 
-## 14. Output resource và output Java source không giống nhau
+## 14. Resource output and Java source output are not the same
 
-**Generated resource** của demo:
+The demo's **generated resource**:
 
 ~~~text
 target/generated-resources/build-info.properties
 ~~~
 
-được `maven-resources-plugin` copy vào `target/classes` nhờ `<build><resources>`. Không cần compiler biết resource như một Java source root.
+is copied by `maven-resources-plugin` into `target/classes` via `<build><resources>`. The compiler does not need to treat the resource as a Java source root.
 
 **Generated Java source**:
 
@@ -858,29 +858,29 @@ target/generated-resources/build-info.properties
 target/generated-sources/my-generator/com/example/Generated.java
 ~~~
 
-cần được tạo trước compile và được compiler nhận như source root. Thường dùng generator plugin có hỗ trợ source roots hoặc `build-helper-maven-plugin:add-source`. **Không nên chỉ thêm generated Java directory vào `<resources>`**, bởi như vậy file `.java` sẽ được copy như resource chứ không nhất thiết được compile.
+must be generated before `compile` and recognized by the compiler as a source root—typically via a generator plugin that handles source roots or `build-helper-maven-plugin:add-source`. **Do not merely add a generated Java directory to `<resources>`**, because that copies `.java` files as resources instead of compiling them.
 
-Nếu tool cần đọc các class của project đã compile, không thể tự nhiên bind ở generate-sources rồi kỳ vọng `target/classes` đã có; phải tách producer/consumer, module hoặc phase thích hợp.
+If a tool needs to inspect compiled project classes, it cannot naturally bind at `generate-sources` and expect `target/classes` to exist; separate producer/consumer into distinct modules or appropriate phases.
 
-Nếu tool chỉ kiểm tra chất lượng artifact đã package, `verify` có thể phù hợp hơn `generate-resources`. Luôn chọn phase theo **dữ liệu cần có trước và dữ liệu tool tạo ra sau**.
+If a tool only checks the quality of the packaged artifact, `verify` can suit better than `generate-resources`. Always pick phases based on **required prior data and produced downstream data**.
 
-## 15. Stale output và clean build
+## 15. Stale output and clean builds
 
-Một ví dụ sai dễ bỏ qua:
+An easily overlooked failure mode:
 
-1. Generator chạy một lần, tạo file `target/generated-resources/build-info.properties`.
-2. Sau đó developer tắt generator hoặc plugin skip goal.
-3. Maven không clean và vẫn có file cũ.
-4. Resources Plugin copy file cũ vào JAR.
-5. Build xanh nhưng artifact không phản ánh inputs hiện hành.
+1. The generator runs once, creating `target/generated-resources/build-info.properties`.
+2. Later, a developer disables the generator or a plugin skips the goal.
+3. Maven runs without `clean` and the stale file remains.
+4. The Resources Plugin copies the stale file into the JAR.
+5. The build is green, yet the artifact does not reflect current inputs.
 
-Để phát hiện, chạy:
+To detect this, run:
 
 ~~~bash
 mvn -B clean package
 ~~~
 
-Sau đó kiểm tra:
+Then inspect:
 
 ~~~text
 target/generated-resources/build-info.properties
@@ -888,219 +888,219 @@ target/classes/build-info.properties
 target/external-tool-demo-1.0.0.jar
 ~~~
 
-Không commit file build từ `target/` như một cách workaround nếu có thể tái sinh nó theo build. Đặt output dưới `${project.build.directory}` giúp Maven Clean quản lý vòng đời output.
+Do not commit build outputs from `target/` as a workaround if they can be regenerated during builds. Putting outputs under `${project.build.directory}` lets `mvn clean` manage their lifecycle.
 
-Một generator tốt nên ghi output **deterministic** và trả nonzero khi output không tạo được. Một test đọc generated resource như AppTest còn giúp phát hiện trường hợp tool trả 0 nhưng không tạo file.
+A good generator writes **deterministic** output and exits non-zero if output creation fails. A test reading the generated resource, like `AppTest`, catches tools that exit `0` without writing files.
 
-## 16. Environment portability: Windows, Linux và CI
+## 16. Environment portability: Windows, Linux, and CI
 
-Những khác biệt có thể xảy ra:
+Differences that can arise:
 
-| Yếu tố | Ví dụ khác biệt | Cách giảm rủi ro |
+| Factor | Example difference | Risk mitigation |
 | --- | --- | --- |
-| Executable name | `java` / `java.exe`, native tool extensions | Pin tool path/versions, thử trên OS mục tiêu |
-| Path separator | `/`, `\` | Dùng Maven/Java Path APIs; tránh string concat thủ công |
-| PATH | Tool phiên bản khác hoặc không tồn tại | Kiểm tra executable resolution |
-| Shell | Bash, PowerShell, cmd.exe | Truyền `<arguments>` thay vì shell string khi có thể |
-| Encoding | Locale mặc định khác | Đọc/ghi file UTF-8 tường minh |
-| Locale | Decimal/Date format khác | Dùng locale cố định hoặc format invariant |
-| Timezone | Giờ khác nhau | Không ghi timestamp ngẫu nhiên vào artifact |
-| Permissions | File/script không executable | Kiểm tra ACL/chmod phù hợp |
-| Filesystem | Case sensitivity, locking | Tránh hardcode case/caching sai |
-| CI environment | Credentials/proxies/temporary paths | Least privilege và input validation |
-| Multi-module | Basedir khác ở từng module | Dùng `${project.basedir}` đúng phạm vi |
+| Executable name | `java` / `java.exe`, native tool extensions | Pin tool paths/versions, test on target OSes |
+| Path separator | `/`, `\` | Use Maven/Java `Path` APIs; avoid manual string concatenation |
+| PATH | Different tool version or missing | Check executable resolution |
+| Shell | Bash, PowerShell, `cmd.exe` | Pass `<arguments>` instead of shell strings whenever possible |
+| Encoding | Differing default locales | Read/write files explicitly as UTF-8 |
+| Locale | Differing decimal/date formats | Use fixed locale or invariant formatting |
+| Timezone | Differing clocks | Avoid baking random timestamps into artifacts |
+| Permissions | File/script not executable | Set appropriate ACLs/`chmod` |
+| Filesystem | Case sensitivity, locking | Avoid hardcoded casing assumptions or unsafe caching |
+| CI environment | Credentials/proxies/temp paths | Least privilege and input validation |
+| Multi-module | Basedir differs per module | Use `${project.basedir}` in proper scope |
 
-Maven properties như `${project.basedir}` và `${project.build.directory}` giúp đồng bộ layout giữa môi trường. Chúng không thay thế việc tool có hỗ trợ OS tương ứng hay không.
+Maven properties like `${project.basedir}` and `${project.build.directory}` help standardize layouts across environments. They do not substitute for the tool itself supporting the target OS.
 
-### Maven và child JVM không chắc giống nhau
+### Maven's JVM and the child JVM are not guaranteed to match
 
-Trong ví dụ, `mvn -version` có thể hiển thị một JDK, còn `<executable>java</executable>` tìm Java khác trên PATH. Nếu CI cần Java 17 chính xác, phải kiểm soát toolchain/PATH, không suy ra từ `maven.compiler.release=17` rằng external generator chắc chắn dùng Java 17.
+In the example, `mvn -version` may report one JDK while `<executable>java</executable>` finds another Java on `PATH`. If CI requires exactly Java 17, control the toolchain/`PATH` directly instead of assuming `maven.compiler.release=17` forces external generators to run on Java 17.
 
-## 17. Exit code và output validation cần kết hợp
+## 17. Exit codes and output validation must be combined
 
-| Tình huống | Child status | File output | Build nên làm gì? |
+| Scenario | Child status | Output file | What should the build do? |
 | --- | --- | --- | --- |
-| Generator hợp lệ | 0 | Có, đúng nội dung | Tiếp tục |
-| Mode sai | 7 | Không nên có file hợp lệ mới | Fail ngay |
-| Input thiếu | 9 theo demo | Không tạo mới | Fail ngay |
-| Tool trả 0 nhưng không tạo output | 0 | Thiếu | Validation/test phải fail |
-| Tool bị timeout | Không có completion bình thường | Có thể dở dang | Fail, không đóng gói |
-| Executable không tìm thấy | Không spawn được | Không có | Fail do launch error |
-| Async generator chưa xong | Chưa có exit status cuối | Output chưa hoàn thành | Không chạy consumer trước |
+| Valid generator | `0` | Exists, valid contents | Proceed |
+| Invalid mode | `7` | No valid new file should exist | Fail immediately |
+| Missing input | `9` in demo | Not created | Fail immediately |
+| Tool exits `0` without creating output | `0` | Missing | Validation/test must fail |
+| Tool times out | No normal completion | Possibly partial | Fail, do not package |
+| Executable not found | Failed to spawn | None | Fail on launch error |
+| Async generator still running | No final exit status | Incomplete output | Do not run consumer yet |
 
-**Exit code không bảo đảm dữ liệu output hợp lệ; output tồn tại không bảo đảm được tạo từ input mới; checksum/output validation không thay thế quyền tin cậy vào executable.** Thiết kế build nghiêm túc cần cả ba lớp kiểm soát.
+**Exit code alone does not guarantee valid output data; output existence does not guarantee it came from fresh inputs; checksum/output validation does not replace trusting the executable.** Serious build engineering requires all three layers of control.
 
-Với tool có side effects như deploy hoặc migration database, không tự chạy lại trong CI chỉ vì retry thuận tiện. Phải có idempotency, sandbox và quyền triển khai cụ thể.
+For tools with external side effects such as deployments or database migrations, never blindly re-run them in CI just because retries are convenient. Enforce idempotency, sandboxing, and explicit deployment permissions.
 
-## 18. Các vấn đề bảo mật khi thực thi tool ngoài
+## 18. Security considerations when executing external tools
 
-External executable là **code chạy với quyền của process build**. Nó có thể đọc workspace, environment variables và secrets mà runner có quyền truy cập.
+An external executable is **code running with the build process's privileges**. It can read the workspace, environment variables, and any secrets accessible to the runner.
 
-Các thực hành cần có:
+Required practices:
 
-1. Pin phiên bản executable và xác minh nguồn download.
-2. Không chạy script không tin cậy với quyền publish artifact.
-3. Dùng permission tối thiểu cho build worker.
-4. Không nhúng passwords/tokens vào POM được commit.
-5. Không ghi credentials vào `build-info.properties` hoặc JAR.
-6. Không đưa user input vào `sh -c` hoặc `cmd /c` bằng chuỗi nối không escape.
-7. Không log toàn bộ environment của CI.
-8. Không mở network access rộng cho generator nếu không cần.
-9. Kiểm tra hashes/signatures/provenance theo repository policy.
-10. Khi cần runtime config thay đổi theo môi trường, ưu tiên inject lúc chạy thay vì rebuild JAR với secrets.
+1. Pin executable versions and verify download origins.
+2. Never run untrusted scripts with artifact-publishing privileges.
+3. Run build workers with least privilege.
+4. Never embed passwords/tokens in committed POMs.
+5. Never write credentials into `build-info.properties` or JARs.
+6. Never interpolate user input unescaped into `sh -c` or `cmd /c`.
+7. Never log the full CI environment.
+8. Restrict broad network access for generators when unneeded.
+9. Verify hashes, signatures, and provenance per repository policy.
+10. When runtime config varies by environment, inject at runtime rather than rebuilding JARs with secrets.
 
-Demo chỉ đọc `APP_MODE` và label ASCII, không cần secret hay network. Đó là lựa chọn có chủ đích để tập trung vào working directory/env/exit code.
+The demo reads only `APP_MODE` and an ASCII label, requiring neither secrets nor network access. That choice intentionally keeps focus on working directory, environment, and exit codes.
 
-## 19. Các lỗi thường gặp và cách sửa
+## 19. Common errors and fixes
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra/sửa |
+| Symptom | Common cause | Check / fix |
 | --- | --- | --- |
-| Tool báo không thấy input | cwd khác module root | Đặt workingDirectory, kiểm tra path |
-| Maven từ IDE chạy được, `-f` fail | Phụ thuộc terminal cwd | Dùng project.basedir và absolute arguments |
-| Output nằm ngoài `target/` | Tool ghi vào `.` | Truyền build directory tường minh |
-| Không thấy resource trong JAR | Thiếu `<resources>` hoặc phase sai | Đặt generated-resources vào resource roots |
-| `mvn generate-resources` xong mà App không đọc được | Chưa process-resources | Chạy phase tiếp theo hoặc package |
-| Tool nhận mode mặc định dù có `-D` | Chưa map Maven property vào child env | Cấu hình environmentVariables |
-| Child Java dùng JDK sai | PATH khác với Maven JVM | Kiểm tra Java launcher được gọi |
-| Tool timeout | Bị treo hoặc threshold quá nhỏ | Debug root cause, chọn timeout có căn cứ |
-| Tool báo lỗi mà Maven xanh | successCodes quá rộng hoặc async true | Chỉ allow-list success thật, dùng sync |
-| Tool trả 0 nhưng output thiếu | Tool contract chưa tốt, không có QA file | Thêm validation/test resource |
-| Hai module ghi cùng một file | Hardcoded shared output path | Dùng project.build.directory mỗi module |
-| Lỗi shell trên Windows | Script POSIX-only | Dùng executable cross-platform hoặc script OS-specific |
-| Arguments bị gộp sai | Dùng commandlineArgs/quotes không đúng | Dùng từng `<argument>` |
-| Lệnh `mvn compile tool:goal` chạy lặp | Gọi cả phase và goal trực tiếp | Chỉ gọi phase đủ dùng |
-| File cũ che lỗi generator | Không clean | Dùng clean build để xác nhận |
-| Log thiếu child output | outputFile/inheritIo/logger routing | Kiểm tra config ghi log |
-| Generator ghi secrets vào JAR | Dùng environment values không kiểm soát | Chỉ cho phép generated fields không nhạy cảm |
-| CI vẫn dùng artifact cũ khi build fail | Pipeline không dừng/không clean | Dừng pipeline trên Maven nonzero, kiểm tra artifact provenance |
-| Maven báo child exit 7, CI thấy Maven exit 1 | Hai tầng status khác nhau | CI theo Maven status, log theo child code |
+| Tool reports missing input | cwd differs from module root | Set `workingDirectory`, verify paths |
+| Works in IDE, fails with `-f` | Relies on terminal cwd | Use `project.basedir` and absolute arguments |
+| Output written outside `target/` | Tool writes to `.` | Pass build directory explicitly |
+| Resource missing from JAR | Missing `<resources>` or wrong phase | Add `generated-resources` to resource roots |
+| `mvn generate-resources` passes yet `App` can't read it | `process-resources` hasn't run | Run next phase or `package` |
+| Tool gets default mode despite `-D` | Maven property not mapped to child env | Configure `environmentVariables` |
+| Child Java uses wrong JDK | `PATH` differs from Maven JVM | Verify which Java launcher is invoked |
+| Tool times out | Hung process or threshold too low | Debug root cause, pick justified timeout |
+| Tool errors yet Maven passes | Overly broad `successCodes` or `async=true` | Allowlist genuine success codes only, run sync |
+| Tool exits `0` yet output missing | Weak tool contract, no output QA | Add resource validation/tests |
+| Two modules write to same file | Hardcoded shared output path | Use each module's `project.build.directory` |
+| Shell error on Windows | POSIX-only script | Use cross-platform executable or OS-specific script |
+| Arguments merged wrongly | Incorrect `commandlineArgs`/quoting | Use discrete `<argument>` elements |
+| `mvn compile tool:goal` runs twice | Invoked both phase and direct goal | Invoke only the needed phase |
+| Stale file hides generator failure | Skipped `clean` | Use clean builds to verify |
+| Logs lack child output | `outputFile`/`inheritIo`/logger routing | Check logging config |
+| Generator embeds secrets into JAR | Uncontrolled environment values | Allowlist only non-sensitive generated fields |
+| CI still uses stale artifact after build fails | Pipeline didn't stop or clean | Abort pipeline on Maven non-zero, verify artifact provenance |
+| Maven reports child exit `7`, CI sees Maven exit `1` | Two distinct exit-status layers | CI acts on Maven status; logs reveal child code |
 
-## 20. Quy trình debug ngắn, có thể lặp lại
+## 20. Short, repeatable debugging workflow
 
-**Bước 1:** xác định đúng tool và JDK:
+**Step 1:** verify the exact tool and JDK:
 
 ~~~bash
 mvn -version
 java -version
 ~~~
 
-**Bước 2:** xem POM/config hiệu lực:
+**Step 2:** inspect effective POM and config:
 
 ~~~bash
 mvn help:effective-pom
 mvn help:active-profiles
 ~~~
 
-Tìm Exec Plugin, execution id, phase, executable, workingDirectory, environmentVariables, arguments, timeout, successCodes và các profile đang active.
+Look for Exec Plugin, execution ID, phase, `executable`, `workingDirectory`, `environmentVariables`, `arguments`, `timeout`, `successCodes`, and active profiles.
 
-**Bước 3:** xác minh producer riêng:
+**Step 3:** verify the producer in isolation:
 
 ~~~bash
 mvn -B clean generate-resources
 ~~~
 
-Với demo, phải có file `target/generated-resources/build-info.properties`. Không mong `target/classes` có resource ngay tại phase này.
+In the demo, `target/generated-resources/build-info.properties` must appear. Do not expect `target/classes` to contain the resource yet at this phase.
 
-**Bước 4:** chạy đầy đủ producer→consumer:
+**Step 4:** run the full producer → consumer flow:
 
 ~~~bash
 mvn -B clean package
 ~~~
 
-Kiểm tra file ở `target/generated-resources`, `target/classes`, và file bên trong JAR. Đọc test reports nếu Surefire fail.
+Check files in `target/generated-resources`, `target/classes`, and inside the JAR. Read test reports if Surefire fails.
 
-**Bước 5:** thử một lỗi có chủ đích trên bản demo:
+**Step 5:** trigger an intentional error on the demo:
 
 ~~~bash
 mvn -B -Dresource.mode=invalid.mode clean package
 ~~~
 
-Phải thấy stderr của generator và Maven build failure. **Không cho code 7 vào successCodes để test qua**.
+You must see the generator's stderr and a Maven build failure. **Do not add code `7` to `successCodes` just to make the test pass.**
 
-**Bước 6:** thử khi Maven được gọi từ thư mục khác:
+**Step 6:** test invoking Maven from another directory:
 
 ~~~bash
 mvn -f external-tool-demo/pom.xml clean package
 ~~~
 
-Lệnh này phù hợp khi đứng ở thư mục cha của project; kiểm tra một child có còn đọc đúng `inputs/label.txt` hay không.
+Run this from the project's parent directory; verify the child still reads `inputs/label.txt` properly.
 
-**Bước 7:** không chia sẻ logs có secrets. Nếu lỗi xảy ra trong CI, so tool versions, PATH, Maven properties, permissions, environment allow-list và output path; tránh thay đổi nhiều biến cùng lúc.
+**Step 7:** never share logs containing secrets. When failures occur in CI, compare tool versions, `PATH`, Maven properties, permissions, environment allowlists, and output paths; avoid changing multiple variables at once.
 
-## 21. Bài tập tự kiểm tra
+## 21. Self-check questions
 
-**Câu 1.** Vì sao dùng `${project.basedir}` cho workingDirectory đáng tin hơn dựa vào nơi gõ `mvn`?
+**Question 1.** Why is `${project.basedir}` more reliable for `workingDirectory` than relying on where `mvn` is typed?
 
-**Đáp:** `project.basedir` chỉ module có POM, vẫn đúng khi IDE, `mvn -f` hoặc reactor dùng terminal cwd khác.
+**Answer:** `project.basedir` always points to the module's POM directory, remaining accurate when IDEs, `mvn -f`, or reactors use a different terminal cwd.
 
-**Câu 2.** Có thể đọc Maven CLI property `-Dresource.mode=ci` trong child bằng `System.getenv("APP_MODE")` ngay khi chưa map không?
+**Question 2.** Can a child read Maven CLI property `-Dresource.mode=ci` via `System.getenv("APP_MODE")` without mapping it first?
 
-**Đáp:** Không. Cần `<environmentVariables><APP_MODE>${resource.mode}</APP_MODE></environmentVariables>` hoặc một cơ chế truyền tường minh khác.
+**Answer:** No. You need `<environmentVariables><APP_MODE>${resource.mode}</APP_MODE></environmentVariables>` or another explicit passing mechanism.
 
-**Câu 3.** `exec:java` và `exec:exec` đều chắc chắn tạo Java child OS process?
+**Question 3.** Do both `exec:java` and `exec:exec` always spawn a Java child OS process?
 
-**Đáp:** Không. `exec:exec` chạy process riêng; `exec:java` chạy trong Maven JVM.
+**Answer:** No. `exec:exec` spawns a separate process; `exec:java` runs inside the Maven JVM.
 
-**Câu 4.** Tool trả code 7 trong khi chỉ code 0 được phép. Maven có tiếp tục package không?
+**Question 4.** A tool exits with code `7` when only code `0` is allowed. Does Maven continue to `package`?
 
-**Đáp:** Không theo cấu hình chuẩn; Exec Plugin fail goal và Maven dừng lifecycle.
+**Answer:** No under standard configuration; Exec Plugin fails the goal and Maven aborts the lifecycle.
 
-**Câu 5.** Maven command exit status có chắc bằng exit code của child?
+**Question 5.** Is the Maven command's exit status guaranteed to equal the child's exit code?
 
-**Đáp:** Không. Maven trả status của lệnh Maven, thường nonzero khi goal fail; đọc log để thấy child code.
+**Answer:** No. Maven returns its own command status, typically non-zero when a goal fails; read the logs to see the child's exit code.
 
-**Câu 6.** Vì sao `async=true` không phù hợp cho generator mà phase sau cần file?
+**Question 6.** Why is `async=true` unsuitable for a generator whose files are needed by later phases?
 
-**Đáp:** Maven có thể đi tiếp trước khi generator tạo xong file, gây race hoặc resource thiếu.
+**Answer:** Maven can advance before the generator finishes writing files, causing race conditions or missing resources.
 
-**Câu 7.** `timeout=30000` là bao lâu?
+**Question 7.** How long is `timeout=30000`?
 
-**Đáp:** 30 giây, bởi đơn vị là milliseconds.
+**Answer:** 30 seconds, because the unit is milliseconds.
 
-**Câu 8.** `mvn generate-resources` đã tạo file mà classpath vẫn không có resource. Có sai không?
+**Question 8.** `mvn generate-resources` created the file, yet it is still missing from the classpath. Is something broken?
 
-**Đáp:** Chưa chắc. `process-resources` chưa chạy để copy resource vào `target/classes`.
+**Answer:** Not necessarily. `process-resources` has not run yet to copy resources into `target/classes`.
 
-**Câu 9.** Generator sinh `.java` thì khai báo file đó trong `<resources>` là đủ để compile?
+**Question 9.** If a generator produces `.java` files, is declaring them under `<resources>` enough to compile them?
 
-**Đáp:** Không. Generated Java cần được compiler biết như source root; thông thường bind generator ở `generate-sources` và đăng ký source root thích hợp.
+**Answer:** No. Generated Java must be registered as a source root for the compiler; normally bind the generator at `generate-sources` and register the appropriate source root.
 
-**Câu 10.** Cùng POM nhưng CI và laptop có JAR khác nhau, do đâu?
+**Question 10.** Same POM, yet CI and a laptop produce different JARs. What can cause that?
 
-**Đáp:** Tool/executable version, environment, locale, timezone, input files, profiles hoặc snapshot dependencies có thể khác. Cần chốt những inputs đó.
+**Answer:** Tool/executable versions, environment, locale, timezone, input files, profiles, or snapshot dependencies may differ. Pin those inputs.
 
-**Câu 11.** Có nên cho `successCodes` mọi nonzero để tránh build đỏ không?
+**Question 11.** Should `successCodes` allow every non-zero code to avoid red builds?
 
-**Đáp:** Không. Chỉ thêm codes mà tài liệu công cụ xác nhận là thành công hợp lệ.
+**Answer:** No. Include only codes whose tool documentation explicitly defines them as valid success outcomes.
 
-**Câu 12.** Đưa token thật vào `<environmentVariables>` commit trong POM có an toàn không?
+**Question 12.** Is putting a real token into `<environmentVariables>` committed in the POM safe?
 
-**Đáp:** Không. Dùng secret management của CI, tối thiểu quyền, tránh log và không embed token vào artifact.
+**Answer:** No. Use CI secret management, least privilege, avoid logging, and never embed tokens in artifacts.
 
-## 22. Checklist áp dụng vào CI
+## 22. CI adoption checklist
 
-1. Chọn plugin chuyên dụng khi thích hợp, hoặc `exec:exec` khi cần chạy CLI tổng quát.
-2. Pin version của Exec Plugin và executable.
-3. Cấu hình workingDirectory xác định, thường `${project.basedir}`.
-4. Truyền input/output paths rõ ràng; output vào `${project.build.directory}` khi có thể.
-5. Truyền từng argument riêng thay vì shell string không kiểm soát.
-6. Chỉ cung cấp child environment cần thiết; không lộ secrets.
-7. Map Maven properties thành environment/args một cách tường minh.
-8. Xác định exit codes được phép; với generator bắt buộc thường chỉ 0.
-9. Đặt timeout phù hợp, chặn build khi timeout.
-10. Để `async=false` khi phase sau tiêu thụ output.
-11. Gắn generator vào phase producer chính xác.
-12. Đăng ký generated resource/source roots để consumer tìm được.
-13. Kiểm tra output tồn tại, đúng nội dung, không stale.
-14. Test build sạch với `mvn clean package`.
-15. Test invocation qua `mvn -f` và trên OS/CI mục tiêu.
-16. Kiểm soát multi-module inheritance và output paths khi build song song.
-17. Không nhân đôi default resource/compile executions không cần thiết.
-18. Không nhúng runtime secrets trong generated files.
-19. Log đủ stdout/stderr và child exit status để debug nhưng có redaction.
-20. Bảo đảm tool failure làm pipeline dừng, không publish artifact cũ/sai.
+1. Prefer a dedicated plugin when suitable, or `exec:exec` when running a general CLI.
+2. Pin versions of Exec Plugin and executables.
+3. Configure an explicit `workingDirectory`, typically `${project.basedir}`.
+4. Pass explicit input/output paths; output into `${project.build.directory}` whenever possible.
+5. Pass discrete arguments rather than uncontrolled shell strings.
+6. Supply only needed child environment variables; avoid exposing secrets.
+7. Map Maven properties to environment variables/args explicitly.
+8. Define allowed exit codes; for mandatory generators, usually only `0`.
+9. Set an appropriate timeout and fail the build on timeout.
+10. Keep `async=false` when downstream phases consume the output.
+11. Bind the generator to the exact producer phase.
+12. Register generated resource/source roots so consumers can find them.
+13. Verify outputs exist, have valid contents, and are not stale.
+14. Test clean builds with `mvn clean package`.
+15. Test invocation via `mvn -f` and on target OS/CI runners.
+16. Manage multi-module inheritance and output paths during parallel builds.
+17. Avoid duplicating default resource/compile executions unnecessarily.
+18. Never embed runtime secrets into generated files.
+19. Log sufficient stdout/stderr and child exit status for debugging, with redaction.
+20. Ensure tool failures halt the pipeline so stale/broken artifacts are never published.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [MojoHaus Exec Maven Plugin — Introduction](https://www.mojohaus.org/exec-maven-plugin/)
 - [MojoHaus Exec Maven Plugin — exec:exec parameters](https://www.mojohaus.org/exec-maven-plugin/exec-mojo.html)
@@ -1111,4 +1111,3 @@ Lệnh này phù hợp khi đứng ở thư mục cha của project; kiểm tra 
 - [Apache Maven — Guide to Configuring Plugins](https://maven.apache.org/guides/mini/guide-configuring-plugins.html)
 - [Apache Maven Resources Plugin — resources goal](https://maven.apache.org/plugins/maven-resources-plugin/resources-mojo.html)
 - [Java 17 — Java Launcher](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html)
-

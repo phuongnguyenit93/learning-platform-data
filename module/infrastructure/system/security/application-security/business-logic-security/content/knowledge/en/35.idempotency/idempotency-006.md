@@ -1,39 +1,39 @@
-# Idempotency collision
+# Idempotency Collision
 
-## 1. Va chạm idempotency là vấn đề gì?
+## 1. What Is an Idempotency Collision?
 
-Trong chương **Idempotency** của module bảo vệ logic nghiệp vụ, một idempotency key đại diện cho một ý định thực hiện thao tác. Client giữ nguyên khóa khi gửi lại yêu cầu vì timeout, mất kết nối hoặc chưa nhận được kết quả. Máy chủ nhận diện lần gửi lại để tránh thực hiện tác động một lần nữa.
+In the **Idempotency** chapter of the business logic security module, an idempotency key represents a single operation intent. Clients retain the same key when retrying due to timeouts, dropped connections, or missing responses. The server recognizes the retry to avoid executing the effect again.
 
-**Idempotency collision** xảy ra khi hai yêu cầu có ý định hoặc nội dung khác nhau bị ánh xạ vào cùng định danh mà hệ thống dùng để chống trùng. Nếu máy chủ không phát hiện được sự khác biệt, nó có thể trả kết quả sai, chặn một thao tác hợp lệ, làm lộ dữ liệu hoặc thực hiện thêm một tác động trái với quy tắc nghiệp vụ.
+An **idempotency collision** occurs when two requests with different intents or payloads map onto the same identifier used by the system for deduplication. If the server fails to detect the discrepancy, it may return the wrong result, block a valid operation, leak data, or execute an additional effect violating business rules.
 
-Ví dụ:
+Example:
 
 ```text
-Yêu cầu A: key=K, chuyển 100000 VND đến tài khoản X
-Yêu cầu B: key=K, chuyển 100000 VND đến tài khoản Y
+Request A: key=K, transfer 100000 VND to account X
+Request B: key=K, transfer 100000 VND to account Y
 ```
 
-Nếu hai yêu cầu ở cùng phạm vi khóa, B không phải retry hợp lệ của A. Chỉ so sánh khóa và số tiền sẽ bỏ sót việc tài khoản nhận đã thay đổi.
+If both requests share the same key scope, B is not a valid retry of A. Comparing only the key and amount would miss that the destination account changed.
 
-Bài học này giúp bạn:
+This lesson helps you:
 
-- Phân biệt retry hợp lệ, va chạm khóa, va chạm do ánh xạ dữ liệu và va chạm hash.
-- Phát hiện cùng khóa nhưng khác nội dung mà không tạo tác động mới.
-- Thiết kế ràng buộc dữ liệu và xử lý đồng thời để không ghi đè record gốc.
-- Phân tích tình huống client lỗi hoặc caller cố ý chiếm khóa, thay payload và thử lại.
-- Kiểm thử bằng các trường hợp va chạm chủ động thay vì chờ va chạm ngẫu nhiên.
+- Distinguish valid retries, key collisions, data-mapping collisions, and hash collisions.
+- Detect same-key, different-content submissions without producing a new effect.
+- Design data constraints and concurrency handling that never overwrite the original record.
+- Analyze buggy-client scenarios and deliberate key-hijacking / payload-swapping attempts.
+- Test using intentional collision cases rather than waiting for accidental collisions.
 
-## 2. Mô hình tối thiểu để phân tích va chạm
+## 2. Minimal Model for Analyzing Collisions
 
-Một hệ thống thường sử dụng ba khái niệm:
+Systems typically rely on three concepts:
 
 ```text
-scope       = phạm vi mà khóa phải duy nhất
+scope       = boundary within which a key must be unique
 record_id   = (scope, idempotency_key)
-fingerprint = dấu vân tay của nội dung command có ý nghĩa nghiệp vụ
+fingerprint = digest of the semantically meaningful command content
 ```
 
-Ví dụ trong bài này:
+Example used throughout this lesson:
 
 ```text
 scope = (tenant_id, account_id, operation_code)
@@ -49,128 +49,128 @@ fingerprint = H(
 )
 ```
 
-Các giá trị trong scope được suy ra từ ngữ cảnh đã xác thực và được kiểm tra quyền. Mã thao tác do máy chủ xác định. Resource ID và các trường ảnh hưởng đến chuyển tiền được ràng buộc vào fingerprint.
+Values in `scope` are derived from authenticated and authorized context. The operation code is assigned server-side. Resource IDs and fields affecting the transfer are bound into the fingerprint.
 
-Giả sử cùng khóa ở hai tài khoản khác nhau được coi là hai namespace độc lập. Hành vi mong muốn là:
+Suppose reusing the same key across two different accounts represents two independent namespaces. The expected behavior is:
 
-| Scope | Khóa | Nội dung | Ý nghĩa |
+| Scope | Key | Content | Meaning |
 | --- | --- | --- | --- |
-| Giống nhau | Giống nhau | Giống nhau | Ứng viên retry hợp lệ; xử lý tiếp theo trạng thái record |
-| Giống nhau | Giống nhau | Khác nhau | Xung đột nội dung; không thực thi yêu cầu mới |
-| Khác nhau | Giống nhau | Bất kỳ | Hai định danh độc lập theo hợp đồng scope |
-| Giống nhau | Khác nhau | Cùng tác động nghiệp vụ | Hai khóa khác nhau; vẫn phải kiểm tra business invariant |
+| Same | Same | Same | Valid retry candidate; handle according to record state |
+| Same | Same | Different | Content conflict; must not execute the new request |
+| Different | Same | Any | Two independent identities per scope contract |
+| Same | Different | Same business effect | Two distinct keys; business invariants must still be checked |
 
-Việc hai request cùng mang chuỗi `K` chưa đủ để kết luận có lỗi. Phải xác định chúng có cùng scope hay không và có cùng ý nghĩa nghiệp vụ hay không.
+Seeing two requests share string `K` is not enough to conclude an error occurred. You must determine whether they share the same scope and the same business semantics.
 
-Ngược lại, hai payload khác nhau ở mức chuỗi JSON có thể là cùng một command. Thứ tự thuộc tính hoặc khoảng trắng không nhất thiết làm thay đổi ý nghĩa.
+Conversely, two payloads differing at the raw JSON string level can represent the same command. Property order or whitespace does not necessarily alter meaning.
 
-## 3. Các loại va chạm cần phân biệt
+## 3. Types of Collisions to Distinguish
 
-### 3.1. Va chạm khóa do client tái sử dụng
+### 3.1. Key Collision from Client Reuse
 
-Hai ý định khác nhau dùng cùng khóa trong cùng scope:
+Two different intents reuse the same key within the same scope:
 
 ```text
 K + refund(payment_17, 50000)
 K + refund(payment_23, 50000)
 ```
 
-Nguyên nhân thường gặp:
+Common causes:
 
-- Dùng một hằng số như `payment-request` cho mọi thao tác.
-- Tạo khóa ngoài vòng lặp rồi dùng lại cho nhiều đơn hàng.
-- Giữ khóa trong biến dùng chung giữa nhiều luồng.
-- Sao chép một request mẫu nhưng quên thay khóa.
-- Dùng timestamp có độ phân giải thấp trong một hệ thống nhiều worker.
-- Phát lại công việc từ hàng đợi nhưng gắn nhầm khóa của công việc khác.
+- Hardcoding a constant such as `payment-request` for all operations.
+- Generating a key outside a loop and reusing it across multiple orders.
+- Storing a key in a variable shared across concurrent threads.
+- Copying a sample request and forgetting to rotate the key.
+- Using a low-resolution timestamp across a multi-worker system.
+- Replaying a queued job while accidentally attaching another job's key.
 
-Trường hợp này không cần có lỗi trong thuật toán hash. Chỉ riêng việc tái sử dụng khóa đã đủ gây xung đột.
+This case requires no flaw in the hash algorithm. Reusing the key alone suffices to trigger a conflict.
 
-### 3.2. Va chạm namespace do thiếu scope
+### 3.2. Namespace Collision from Missing Scope
 
-Tenant A và tenant B tình cờ dùng cùng khóa. Hợp đồng cho phép điều này, nhưng máy chủ lại tìm record chỉ bằng khóa:
+Tenant A and tenant B happen to use the same key. The contract permits this, yet the server queries solely by key:
 
 ```sql
--- Thiếu các chiều scope, có thể tìm nhầm record.
+-- Missing scope dimensions; may retrieve the wrong record.
 SELECT *
 FROM idempotency_record
 WHERE idempotency_key = :key;
 ```
 
-Đây là lỗi định danh: hệ thống đã gộp những namespace đáng lẽ tách biệt. Khóa ngẫu nhiên dài hơn không sửa được thiếu sót về phân quyền hoặc mô hình tenant.
+This is an identity flaw: the system collapsed namespaces that were supposed to stay isolated. Longer random keys cannot fix missing authorization or tenant isolation.
 
-### 3.3. Va chạm do ghép, cắt hoặc chuẩn hóa dữ liệu
+### 3.3. Collisions from Concatenation, Truncation, or Normalization
 
-Nếu tự ghép các chiều thành một chuỗi mà không có quy tắc phân tách rõ ràng:
+If dimensions are concatenated into one string without unambiguous delimiters:
 
 ```text
 encode("ab", "c") = "abc"
 encode("a", "bc") = "abc"
 ```
 
-Hai bộ giá trị khác nhau trở thành cùng đầu vào. Băm chuỗi `abc` bằng SHA-256 cũng không sửa được lỗi này: đầu vào trước khi băm đã giống nhau.
+Two distinct tuples collapse into the same input. Hashing `abc` with SHA-256 does not fix this bug: the pre-hash inputs are already identical.
 
-Những nguồn lỗi tương tự:
+Similar sources of collision:
 
-- Chỉ giữ 8 ký tự đầu của khóa để tạo cache key.
-- Viết thường khóa trong khi hợp đồng phân biệt hoa thường.
-- Trim khoảng trắng hoặc giải mã ký tự nhiều lần không theo cùng quy tắc.
-- Lưu bằng kiểu hoặc collation coi hai chuỗi khác nhau là bằng nhau.
-- Dùng chuyển đổi số khiến `00017` và `17` bị gộp dù chúng là định danh khác nhau.
-- Ghép `tenant:key` nhưng không quy định escape khi thành phần chứa dấu `:`.
+- Keeping only the first 8 characters of a key as a cache key.
+- Lowercasing keys when the contract specifies case sensitivity.
+- Trimming whitespace or decoding characters inconsistently across layers.
+- Storing in types or collations that treat distinct strings as equal.
+- Applying numeric parsing so `00017` and `17` merge despite being distinct IDs.
+- Joining `tenant:key` without escaping colons inside components.
 
-Ưu tiên cột riêng và unique constraint trên bộ cột. Nếu phải tạo chuỗi tổng hợp cho cache hoặc hệ thống khác, dùng một encoding có cấu trúc, có phiên bản và không nhập nhằng.
+Prefer separate columns and composite unique constraints. If building a composite string for a cache or downstream system, use an explicit, versioned, unambiguous encoding.
 
-### 3.4. Va chạm fingerprint
+### 3.4. Fingerprint Collision
 
-Hai command khác nhau có cùng fingerprint có thể xuất phát từ hai vấn đề khác nhau:
+Two different commands producing the same fingerprint can stem from two distinct issues:
 
-1. **Thiết kế đầu vào sai:** bỏ sót trường, chuẩn hóa quá mức hoặc encoding không phân biệt được các command.
-2. **Va chạm của hàm băm:** hai đầu vào đã được biểu diễn khác nhau nhưng cho cùng digest.
+1. **Flawed input design:** omitted fields, over-normalization, or ambiguous encoding failing to separate commands.
+2. **Hash function collision:** two differently encoded inputs yielding the same digest.
 
-Trong ứng dụng nghiệp vụ, bỏ sót tài khoản nhận hoặc ID tài nguyên thường thực tế hơn nhiều so với tìm được va chạm của một hàm băm mật mã phù hợp. Tuy nhiên, không nên dùng checksum yếu hoặc `hashCode()` của ngôn ngữ để làm fingerprint an ninh.
+In business applications, omitting the destination account or resource ID is far more realistic than finding a collision in a proper cryptographic hash function. Still, never use weak checksums or a language's `hashCode()` as a security fingerprint.
 
-Nếu chỉ so sánh digest, hệ thống không thể phân biệt hai command thực sự có cùng digest. Có thể giảm rủi ro bằng một hàm băm mật mã đủ mạnh và, khi yêu cầu bảo đảm cao hơn, đối chiếu thêm các trường nghiệp vụ hoặc biểu diễn chuẩn đã lưu với biện pháp bảo vệ dữ liệu phù hợp.
+Comparing digests alone cannot distinguish two commands that genuinely share a digest. Reduce risk by using a strong cryptographic hash and, where higher assurance is needed, comparing persisted business fields or a protected canonical command representation.
 
-### 3.5. Tranh chấp đồng thời không tự động là va chạm nội dung
+### 3.5. Concurrent Contention Is Not Automatically a Content Collision
 
-Hai request giống hệt nhau đến đồng thời không phải hai ý định khác nhau. Đây là cạnh tranh khi cùng cố giành quyền thực hiện một record.
+Two identical requests arriving concurrently do not represent two different intents. This is contention over claiming execution ownership for one record.
 
 ```text
 Request A: (scope=S, key=K, fingerprint=F)
 Request B: (scope=S, key=K, fingerprint=F)
 ```
 
-Máy chủ phải cho tối đa một lần thực thi tác động và hướng request còn lại đến kết quả hoặc trạng thái đang xử lý. Lỗi unique constraint ở đây là một tín hiệu để phân xử, chưa phải bằng chứng rằng client dùng khóa sai.
+The server must permit at most one effect execution and route the other request to the outcome or in-progress status. A unique constraint violation here is an arbitration signal, not proof that the client misused a key.
 
-Nếu fingerprint khác nhau, cạnh tranh đồng thời đồng thời là xung đột nội dung. Cần kiểm tra record thắng tranh chấp trước khi kết luận request còn lại là retry hay collision.
+If the fingerprints differ, concurrent contention is simultaneously a content conflict. Inspect the winning record before classifying the losing request as a retry or a collision.
 
-## 4. Xác suất va chạm khóa và giới hạn của khóa ngẫu nhiên
+## 4. Key Collision Probability and Limits of Random Keys
 
-Với khóa ngẫu nhiên độc lập, phân bố đều trên không gian `b` bit, xác suất có ít nhất một cặp va chạm trong `n` khóa xấp xỉ:
+For independent, uniformly random keys over a `b`-bit space, the probability of at least one colliding pair among `n` keys is approximately:
 
 ```text
 p ≈ 1 - exp(-n(n - 1) / (2 × 2^b))
 
-Khi p rất nhỏ:
+When p is very small:
 p ≈ n(n - 1) / 2^(b + 1)
 ```
 
-`n` là số khóa cần phân biệt trong cùng namespace và khoảng thời gian liên quan, không mặc định là tổng số request của mọi tenant. Retry cố ý dùng lại khóa không phải một khóa ngẫu nhiên mới trong phép tính này.
+`n` is the number of keys that must remain distinct within the same namespace and relevant window—not necessarily total requests across all tenants. Intentional retries reusing a key do not count as new random keys in this calculation.
 
-Ví dụ với khoảng một tỷ khóa được sinh độc lập trong cùng namespace:
+Example with roughly one billion independently generated keys in one namespace:
 
-| Số bit ngẫu nhiên | Xác suất va chạm xấp xỉ |
+| Random Bits | Approximate Collision Probability |
 | --- | --- |
-| 64 bit | Khoảng 2,7% |
-| 122 bit | Khoảng 9,4 × 10^-20 |
-| 128 bit | Khoảng 1,5 × 10^-21 |
+| 64 bits | Around 2.7% |
+| 122 bits | Around 9.4 × 10^-20 |
+| 128 bits | Around 1.5 × 10^-21 |
 
-UUID phiên bản 4 có 122 bit dành cho phần ngẫu nhiên; kết quả trên giả định bộ sinh thực sự cung cấp độ ngẫu nhiên phù hợp. Việc dùng cùng seed, bộ sinh kém hoặc rút ngắn khóa sẽ làm các giả định không còn đúng.
+UUID version 4 allocates 122 random bits; the figures above assume the generator provides genuine cryptographic randomness. Reusing seeds, using weak PRNGs, or truncating keys invalidates these assumptions.
 
-Điều quan trọng đối với bảo mật nghiệp vụ: xác suất va chạm ngẫu nhiên thấp không ngăn một caller **cố ý gửi lại một khóa đã biết với payload khác**. Vì vậy vẫn phải có kiểm tra fingerprint, phân quyền và ràng buộc duy nhất.
+Crucially for business security: low accidental collision probability does not prevent a caller from **deliberately resending a known key with a different payload**. Fingerprint verification, authorization, and unique constraints remain mandatory.
 
-Với client Java, một cách tạo khóa mới cho ý định mới là:
+In a Java client, one way to generate a new key for a new intent is:
 
 ```java
 import java.util.UUID;
@@ -178,11 +178,11 @@ import java.util.UUID;
 String idempotencyKey = UUID.randomUUID().toString();
 ```
 
-Khóa cần được giữ cùng command hoặc công việc bền vững nếu client phải retry sau khi process khởi động lại. Tạo UUID mới ở mỗi lần thử gửi chỉ giảm khả năng va chạm khóa; nó làm mất khả năng nhận diện các lần gửi lại của cùng ý định.
+The key must be persisted alongside the durable command or job if the client must retry after process restarts. Generating a fresh UUID on every send attempt only avoids key collisions while destroying the ability to recognize retries of the same intent.
 
-## 5. Fingerprint phải phản ánh đầy đủ ý nghĩa nghiệp vụ
+## 5. Fingerprints Must Capture Full Business Semantics
 
-Giả sử command chuyển tiền có cấu trúc:
+Suppose a transfer command has the structure:
 
 ```json
 {
@@ -194,26 +194,26 @@ Giả sử command chuyển tiền có cấu trúc:
 }
 ```
 
-Một fingerprint chỉ gồm `amountMinor` và `currency` sẽ coi việc chuyển đến `acc-23` và `acc-99` là giống nhau. Đây là va chạm do mất thông tin, dù dùng SHA-256 hay một hàm băm mạnh khác.
+A fingerprint hashing only `amountMinor` and `currency` treats transfers to `acc-23` and `acc-99` as identical. This is a lossy-input collision regardless of using SHA-256 or another strong hash.
 
-### 5.1. Những trường thường phải xét
+### 5.1. Fields Usually Required
 
-| Nhóm trường | Lý do cần ràng buộc |
+| Field Group | Reason to Bind |
 | --- | --- |
-| Tài nguyên hoặc ý định đích | Phân biệt hai order, payment attempt, refund request hoặc workflow |
-| Số tiền, loại tiền, số lượng | Thay đổi quy mô tác động |
-| Tài khoản gửi, nhận, người thụ hưởng | Thay đổi đối tượng chịu hoặc nhận tác động |
-| Lựa chọn sản phẩm, phương thức, chính sách | Có thể làm thay đổi giá, quyền hoặc kết quả |
-| Phiên bản tài nguyên kỳ vọng | Có thể làm thay đổi điều kiện chuyển trạng thái |
-| Tham số ảnh hưởng đến kết quả cam kết | Tránh trả kết quả của một command không tương thích |
+| Target resource or intent | Distinguishes two orders, payment attempts, refund requests, or workflows |
+| Amount, currency, quantity | Changes magnitude of the effect |
+| Source account, destination account, beneficiary | Changes the parties affected or credited |
+| Product choice, method, policy | Can alter price, permissions, or outcomes |
+| Expected resource version | Can alter state-transition preconditions |
+| Parameters affecting the committed outcome | Avoids returning an outcome from an incompatible command |
 
-Không đưa access token, trace ID hoặc timestamp chỉ phục vụ truyền tải vào fingerprint. Những trường này có thể thay đổi trong một retry hợp lệ.
+Exclude access tokens, trace IDs, or transport-only timestamps from the fingerprint. These fields can change across valid retries.
 
-Thông tin do máy chủ quyết định như giá được phê chuẩn hoặc quyền hiện tại không trở nên hợp lệ chỉ vì xuất hiện trong fingerprint. Lần thực thi đầu vẫn phải xác minh chúng từ nguồn có thẩm quyền. Kết quả đã chốt được lưu để replay; không dùng retry như cơ hội tính lại rồi thực thi thêm tác động.
+Server-determined data such as approved prices or current permissions do not become valid merely by appearing in the fingerprint. The first execution must still validate them against authoritative sources. Finalized outcomes are stored for replay; retries must never trigger recomputation and a second execution.
 
-### 5.2. Chuẩn hóa đúng, không chuẩn hóa quá mức
+### 5.2. Canonicalize Accurately Without Over-Normalizing
 
-Hai JSON sau có thể biểu diễn cùng command:
+These two JSON objects can represent the same command:
 
 ```json
 {"amountMinor":100000,"currency":"VND"}
@@ -223,51 +223,51 @@ Hai JSON sau có thể biểu diễn cùng command:
 {"currency":"VND", "amountMinor":100000}
 ```
 
-Băm body thô sẽ tạo fingerprint khác nhau. Một cách phù hợp hơn là:
+Hashing the raw body produces different fingerprints. A better approach is:
 
-1. Parse và kiểm tra cấu trúc request theo schema xác định.
-2. Tạo command có kiểu dữ liệu rõ ràng.
-3. Áp dụng các giá trị mặc định theo đúng hợp đồng.
-4. Tuần tự hóa các trường đã chọn bằng một quy tắc xác định, không nhập nhằng.
-5. Băm biểu diễn đó và lưu phiên bản fingerprint.
+1. Parse and validate the request structure against a defined schema.
+2. Construct a strongly typed command.
+3. Apply default values consistently per the contract.
+4. Serialize selected fields using deterministic, unambiguous rules.
+5. Hash that representation and store the fingerprint version.
 
-Cần quy định rõ `null` khác trường bị thiếu hay không, danh sách có thứ tự hay không, đơn vị của tiền và quy tắc chữ hoa/chữ thường của từng trường. Với JSON có thuộc tính trùng tên, nên từ chối hoặc bảo đảm toàn bộ đường xử lý dùng một chính sách thống nhất; tránh để bộ tính fingerprint và bộ thực thi hiểu hai giá trị khác nhau.
+Specify whether `null` differs from an omitted field, whether lists are ordered, currency units, and per-field case sensitivity. For JSON with duplicate property names, reject or ensure the entire pipeline applies one consistent policy so the fingerprinter and executor never interpret different values.
 
-Không viết thường toàn bộ payload hoặc sắp xếp mọi danh sách chỉ để dễ so sánh. Nếu thứ tự người phê duyệt hoặc thứ tự phân bổ tiền có ý nghĩa, các phép biến đổi đó có thể gộp hai command khác nhau.
+Do not lowercase the entire payload or sort every list just to simplify comparison. If approver order or fund-allocation order is meaningful, such transformations can conflate two distinct commands.
 
-### 5.3. Đổi phiên bản fingerprint khi triển khai
+### 5.3. Evolving Fingerprint Versions Across Deployments
 
-Giả sử record cũ được tạo bằng `fingerprint_version=1`, còn bản triển khai mới dùng phiên bản 2. Nếu tính hash theo v2 rồi so với hash v1, một retry hợp lệ có thể bị báo collision giả.
+Suppose an older record was created with `fingerprint_version=1`, while a newly deployed release uses version 2. Computing a v2 hash and comparing against a v1 hash can raise false collisions on valid retries.
 
-Khi gặp record cũ:
+When encountering an older record:
 
-- Đọc phiên bản fingerprint đã lưu.
-- Diễn giải command và tính fingerprint bằng quy tắc tương thích với phiên bản đó.
-- Nếu không thể so sánh an toàn, trả trạng thái có kiểm soát hoặc chuyển sang tra cứu, đối soát; không coi đó là quyền thực thi một tác động mới.
+- Read the stored fingerprint version.
+- Interpret the command and compute the fingerprint using rules compatible with that version.
+- If safe comparison is impossible, return a controlled status or route to lookup/reconciliation; never treat it as permission to execute a new effect.
 
-Nếu v1 từng bỏ sót một trường quan trọng, chỉ giữ v1 để tương thích chưa giải quyết lỗ hổng. Cần đối chiếu các trường đã lưu trong command hoặc bản ghi nghiệp vụ. Nếu không còn đủ dữ liệu để phân biệt, phải xử lý bảo thủ thay vì khẳng định hai yêu cầu giống nhau.
+If v1 omitted a critical field, keeping v1 solely for compatibility does not fix the vulnerability. Cross-check the fields persisted on the command or business record. When insufficient data exists to distinguish them, fail conservatively rather than asserting two requests are identical.
 
-## 6. Hợp đồng xử lý collision
+## 6. Collision Handling Contract
 
-Với cùng scope và key, quy tắc cốt lõi là:
+Within the same scope and key, the core rule is:
 
-> Một khi record đã ràng buộc khóa với command, request khác nội dung không được thay command, kết quả hoặc quyền sở hữu của record đó.
+> Once a record binds a key to a command, a request with different content must never alter that record's command, outcome, or ownership.
 
-Một hợp đồng API minh họa:
+An illustrative API contract:
 
-| Trạng thái record | Fingerprint của request mới | Hành vi |
+| Record State | New Request Fingerprint | Behavior |
 | --- | --- | --- |
-| Chưa tồn tại | Chưa áp dụng | Giành quyền tạo record nguyên tử |
-| `COMPLETED` | Giống | Kiểm tra quyền hiện tại và replay kết quả |
-| `COMPLETED` | Khác | Trả lỗi xung đột, không thực thi |
-| `PROCESSING` | Giống | Trả trạng thái đang xử lý hoặc chờ có giới hạn theo hợp đồng |
-| `PROCESSING` | Khác | Trả lỗi xung đột, không ghi đè công việc đang chạy |
-| `REJECTED` | Giống | Trả lại quyết định đã lưu nếu API cam kết giữ quyết định đó |
-| `REJECTED` | Khác | Trả lỗi xung đột; không biến record cũ thành command mới |
-| `UNKNOWN` | Giống | Tra cứu, đối soát kết quả; không thực thi mù |
-| `UNKNOWN` | Khác | Từ chối nội dung khác và giữ nguyên quá trình đối soát |
+| Does not exist | N/A | Atomically claim ownership and create record |
+| `COMPLETED` | Same | Check current permissions and replay outcome |
+| `COMPLETED` | Different | Return conflict error; do not execute |
+| `PROCESSING` | Same | Return in-progress status or wait within bounds per contract |
+| `PROCESSING` | Different | Return conflict error; do not overwrite active work |
+| `REJECTED` | Same | Return stored decision if API contract retains rejections |
+| `REJECTED` | Different | Return conflict error; do not turn old record into new command |
+| `UNKNOWN` | Same | Look up, reconcile outcome; do not blindly execute |
+| `UNKNOWN` | Different | Reject mismatched content and continue reconciliation |
 
-Ví dụ lỗi cho caller đã được phép truy cập scope:
+Example error for a caller authorized to access the scope:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -275,20 +275,20 @@ Content-Type: application/json
 
 {
   "code": "IDEMPOTENCY_PAYLOAD_MISMATCH",
-  "message": "Khóa đã được sử dụng cho một yêu cầu khác.",
+  "message": "The key has already been used for a different request.",
   "requestId": "req-802"
 }
 ```
 
-`409 Conflict` là lựa chọn hợp đồng trong ví dụ này. Cần công bố mã lỗi để client phân biệt mismatch với timeout hoặc trạng thái đang xử lý.
+`409 Conflict` is the contract choice in this example. Publish explicit error codes so clients distinguish mismatches from timeouts or in-progress states.
 
-Không trả payload gốc, hash gốc, tài khoản nhận gốc hay thông tin tenant khác trong thông báo lỗi. Caller không đủ quyền nên nhận phản hồi theo chính sách phân quyền của API, không được dùng collision như một kênh dò sự tồn tại của giao dịch.
+Never disclose the original payload, original hash, original destination account, or other tenants' data in error responses. Unauthorized callers must receive responses matching the API's authorization policy, preventing collisions from acting as an oracle to probe transaction existence.
 
-Client có thể tạo khóa mới cho một ý định mới được người dùng xác nhận. Máy chủ không nên tự thay khóa rồi thực thi ngay khi phát hiện mismatch: như vậy một lỗi đáng lẽ bị chặn lại trở thành một tác động mới.
+Clients may generate a new key for a new user-confirmed intent. The server must not swap keys automatically and execute upon detecting a mismatch: doing so turns a blocked error into a fresh effect.
 
-## 7. Ràng buộc lưu trữ để không ghi đè record gốc
+## 7. Storage Constraints to Prevent Overwriting the Original Record
 
-Schema PostgreSQL minh họa:
+Illustrative PostgreSQL schema:
 
 ```sql
 CREATE TABLE idempotency_record (
@@ -314,41 +314,41 @@ CREATE TABLE idempotency_record (
 );
 ```
 
-Ví dụ này giả định fingerprint SHA-256 được lưu dưới dạng 32 byte và khóa có tập ký tự, độ dài được API kiểm tra rõ ràng. Các trường scope không được tùy ý để `NULL`. Cần dùng quy tắc so sánh chuỗi nhất quán với hợp đồng trên database, cache và ứng dụng.
+This example assumes a 32-byte SHA-256 fingerprint and API-enforced character set and length rules for keys. Scope columns must not be arbitrarily nullable. String comparison rules must remain consistent with the contract across databases, caches, and applications.
 
-`result_id` trỏ đến kết quả bền vững; hệ thống có thể cần lưu thêm snapshot response hoặc dữ liệu tối thiểu để replay. Schema chưa mô tả toàn bộ cơ chế phân quyền, mã hóa dữ liệu, xử lý lease hoặc điều phối hệ thống bên ngoài.
+`result_id` points to the durable outcome; systems may additionally store a response snapshot or minimal replay data. This schema does not depict full authorization, encryption, lease handling, or external orchestration mechanisms.
 
-### 7.1. Không đưa fingerprint vào unique key
+### 7.1. Never Include the Fingerprint in the Unique Key
 
-Thiết kế sau có thể khiến cùng một khóa được dùng cho nhiều command:
+The following design allows the same key to serve multiple commands:
 
 ```text
 UNIQUE(scope, idempotency_key, request_fingerprint)
 ```
 
-Khi payload đổi, fingerprint đổi và database cho chèn một record mới. Hệ thống mất khả năng phát hiện “cùng khóa nhưng khác nội dung”.
+When the payload changes, the fingerprint changes and the database inserts a second row. The system loses the ability to detect "same key, different content".
 
-Ràng buộc duy nhất cần nằm trên `(scope, key)`. Fingerprint là dữ liệu để so sánh sau khi tìm đúng record, không phải một chiều để né xung đột.
+The unique constraint belongs on `(scope, key)`. The fingerprint is a comparison attribute checked after locating the record, not a dimension for avoiding conflicts.
 
-### 7.2. Không cập nhật command khi xảy ra conflict
+### 7.2. Never Update the Command on Conflict
 
-Mẫu nguy hiểm:
+Dangerous pattern:
 
 ```sql
--- Sai đối với hợp đồng khóa đã gắn với một command bất biến.
+-- Wrong for a contract binding a key to an immutable command.
 INSERT INTO idempotency_record (...)
 VALUES (...)
 ON CONFLICT (...)
 DO UPDATE SET request_fingerprint = EXCLUDED.request_fingerprint;
 ```
 
-Một request mới có thể ghi đè fingerprint của request đang chạy hoặc đã hoàn tất. Từ đó kết quả A có thể bị gắn nhãn như thuộc command B.
+A new request could overwrite the fingerprint of an in-flight or completed request, relabeling outcome A as belonging to command B.
 
-Khi có conflict, hãy đọc record hiện hữu và phân loại theo fingerprint, trạng thái, quyền. Chỉ các chuyển trạng thái hợp lệ của cùng công việc mới được phép cập nhật record.
+On conflict, read the existing record and classify by fingerprint, state, and permissions. Only valid state transitions of the same job may update the record.
 
-## 8. Phân xử khi hai request cạnh tranh
+## 8. Arbitrating Competing Requests
 
-### 8.1. Giành quyền bằng thao tác nguyên tử
+### 8.1. Claiming Ownership Atomically
 
 ```sql
 INSERT INTO idempotency_record (
@@ -366,13 +366,13 @@ ON CONFLICT (
 RETURNING tenant_id;
 ```
 
-Nếu chèn được record, transaction hiện tại có thể tiến tới kiểm tra invariant và thực thi command. Nếu không chèn được, không thực thi; đọc record theo toàn bộ scope rồi phân loại.
+If a row is inserted, the current transaction may proceed to check invariants and execute the command. If no row is inserted, do not execute; read the record by full scope and classify.
 
-Không dùng “SELECT chưa thấy rồi INSERT” làm cơ chế chống trùng duy nhất. Hai request có thể cùng đọc thấy chưa có record.
+Never rely on "SELECT not found then INSERT" as the sole deduplication mechanism. Two requests can both observe no existing record.
 
-Trong PostgreSQL ở mức cô lập `READ COMMITTED`, sau khi lệnh insert có conflict đã hoàn tất, có thể dùng một câu lệnh SELECT tiếp theo để đọc record đã commit. Cần xử lý timeout, lỗi tuần tự hóa ở mức cô lập khác và tình huống record không còn tồn tại do cơ chế dọn dữ liệu. Không mặc định một câu truy vấn ghép phức tạp luôn nhìn thấy record cạnh tranh trong cùng snapshot.
+In PostgreSQL under `READ COMMITTED`, once the conflicting insert finishes, a subsequent `SELECT` reads the committed record. Handle timeouts, serialization errors under stricter isolation levels, and missing rows caused by concurrent cleanup. Do not assume a single complex CTE always observes a competing transaction's row in the same snapshot.
 
-### 8.2. Sơ đồ hai command khác nhau dùng cùng khóa
+### 8.2. Sequence Diagram: Two Different Commands Sharing One Key
 
 ```mermaid
 sequenceDiagram
@@ -382,21 +382,21 @@ sequenceDiagram
     participant D as Database
     A->>S: Scope S, key K, command A
     B->>S: Scope S, key K, command B
-    S->>D: INSERT record với fingerprint A
-    S->>D: INSERT cùng định danh với fingerprint B
-    Note over S,D: Unique constraint phân xử quyền tạo record
-    S->>D: Ghi tác động A và kết quả trong transaction
+    S->>D: INSERT record with fingerprint A
+    S->>D: INSERT same identity with fingerprint B
+    Note over S,D: Unique constraint arbitrates record ownership
+    S->>D: Write effect A and result in transaction
     S->>D: COMMIT
-    D-->>S: Insert còn lại không tạo record
-    S->>D: Đọc record theo scope và key
-    Note over S: Fingerprint B khác fingerprint A
-    S-->>B: Từ chối mismatch, không thực thi B
-    S-->>A: Trả kết quả đã commit
+    D-->>S: Other insert creates no record
+    S->>D: Read record by scope and key
+    Note over S: Fingerprint B differs from fingerprint A
+    S-->>B: Reject mismatch, do not execute B
+    S-->>A: Return committed result
 ```
 
-Sơ đồ giả định A giành được record và tác động nằm trong cùng database. Không có bảo đảm request đến mạng trước luôn thắng. Nếu transaction A rollback hoàn toàn trước khi có tác động bền vững, request khác có thể giành quyền theo quy trình của hệ thống.
+The diagram assumes A wins the record and effects stay in the same database. Network arrival order does not guarantee who wins. If transaction A rolls back completely before durable effects occur, another request may claim ownership per system workflow.
 
-### 8.3. Pseudocode phân loại an toàn
+### 8.3. Safe Classification Pseudocode
 
 ```text
 handle(request, authenticatedContext):
@@ -435,62 +435,62 @@ handle(request, authenticatedContext):
     return committedResult
 ```
 
-Đây là pseudocode, không phải mã chạy trực tiếp. Khi triển khai cần đóng transaction đúng trên mọi nhánh, xử lý record không còn tồn tại, phiên bản fingerprint không hỗ trợ và các lỗi database.
+This is pseudocode, not production-ready code. Implementations must close transactions cleanly across all branches and handle deleted records, unsupported fingerprint versions, and database errors.
 
-Với tác động thuần database, giữ thay đổi nghiệp vụ và kết quả idempotency trong cùng transaction giúp không có khoảng trống “đã trừ tiền nhưng chưa lưu kết quả”. Unique constraint xử lý tranh chấp cùng khóa; khóa hoặc cập nhật có điều kiện trên tài nguyên nghiệp vụ xử lý tranh chấp giữa **các khóa khác nhau**.
+For purely database-backed effects, keeping business mutations and idempotency results inside one transaction closes the "debited but result unsaved" gap. Unique constraints resolve same-key contention; row locks or conditional updates on business resources resolve contention across **different keys**.
 
-Nếu tách bước tạo record và bước thực thi thành hai transaction cho một job dài, `PROCESSING` phải có cơ chế phục hồi chủ sở hữu công việc. Collision không phải lý do được phép ghi đè command đang chờ.
+If separating record creation and execution into two transactions for long-running jobs, `PROCESSING` needs job-ownership recovery. A collision is never justification to overwrite an in-flight command.
 
-## 9. Phân quyền và invariant khi có collision
+## 9. Authorization and Invariants During Collisions
 
-### 9.1. Khóa không phải quyền truy cập
+### 9.1. A Key Is Not Access Permission
 
-Caller biết khóa của giao dịch khác không được quyền đọc response của giao dịch đó. Trước khi tra và trả record cần có ngữ cảnh xác thực, scope được phép và quyền trên đối tượng hoặc kết quả tương ứng.
+A caller knowing another transaction's key is not entitled to read its response. Prior to querying and returning records, require an authenticated context, an authorized scope, and permission on the target object or outcome.
 
-Nếu caller đổi tenant hoặc account trong body, máy chủ không được dùng giá trị đó làm scope khi chưa kiểm tra quyền đại diện. Nếu caller đã mất quyền sau lần gọi đầu, retry không tự động nhận lại dữ liệu nhạy cảm chỉ vì fingerprint trùng.
+If a caller swaps tenant or account in the request body, the server must never use that value as scope without verifying representation rights. If a caller loses permissions after the first call, retries must not automatically leak sensitive data solely because the fingerprint matches.
 
-Kiểm tra quyền hiện tại khác với kiểm tra điều kiện thực thi mới. Một giao dịch đã hoàn tất có thể được replay cho người còn quyền đọc, dù trạng thái tài nguyên không cho phép tạo thêm giao dịch.
+Current read authorization differs from new-execution preconditions. A completed transaction can be replayed to an authorized reader even when resource state no longer permits creating new transactions.
 
-### 9.2. Đổi khóa vẫn không được phá quy tắc nghiệp vụ
+### 9.2. Rotating Keys Still Must Not Violate Business Rules
 
 ```text
-K1 + refund_request R -> thành công
-K2 + refund_request R -> không được hoàn tiền lần nữa
+K1 + refund_request R -> succeeds
+K2 + refund_request R -> must not refund again
 ```
 
-Một attacker không cần va chạm nếu có thể thay khóa tùy ý. Cần bảo vệ các invariant như:
+An attacker needs no collision if they can swap keys freely. Enforce invariants such as:
 
-- Một refund request chỉ tạo một tác động hoàn tiền thành công.
-- Tổng số tiền đã hoàn và đang được giữ chỗ để hoàn không vượt phần được phép.
-- Một quyết định phê duyệt đã chốt không bị áp dụng lại qua đường đi khác.
-- Một payment attempt không bị capture hai lần.
-- Số dư và hạn mức được kiểm tra bằng cập nhật nguyên tử phù hợp.
+- One refund request produces at most one successful refund effect.
+- Total refunded and reserved-for-refund amounts do not exceed the permitted cap.
+- A finalized approval decision cannot be re-applied through an alternate path.
+- A payment attempt cannot be captured twice.
+- Balances and limits are verified using appropriate atomic updates.
 
-Một mô hình minh họa cho thao tác chỉ được thành công một lần:
+An illustrative model for single-success operations:
 
 ```text
 Business identity: refund_request_id
-Constraint: một giao dịch hoàn tiền thành công cho mỗi refund_request_id
+Constraint: one successful refund transaction per refund_request_id
 State machine: REQUESTED -> PROCESSING -> COMPLETED
 ```
 
-Ràng buộc cụ thể phụ thuộc mô hình: có thể là unique constraint, trạng thái chuyển có điều kiện, khóa hàng hoặc sổ cái. Không được suy rộng thành “mỗi payment chỉ được hoàn một lần” nếu nghiệp vụ cho phép hoàn từng phần nhiều lần.
+Exact constraints depend on the domain model: unique constraints, conditional state transitions, row locks, or ledger checks. Never overgeneralize to "one refund per payment" if partial refunds are allowed multiple times.
 
-## 10. Collision qua cache, downstream và nhiều region
+## 10. Collisions Across Caches, Downstream Services, and Multi-Region Setups
 
-### 10.1. Cache phải giữ nguyên ngữ nghĩa namespace
+### 10.1. Caches Must Preserve Exact Namespace Semantics
 
-Ví dụ database dùng `(tenant, account, operation, key)` nhưng Redis chỉ dùng `idem:key`. Hai request hợp lệ ở hai tenant có thể va vào cùng cache entry trước khi tới database.
+Suppose the database scopes by `(tenant, account, operation, key)` while Redis uses only `idem:key`. Two valid requests from two tenants can collide on the same cache entry before reaching the database.
 
-Cache key phải biểu diễn đầy đủ định danh mà database dùng. Không rút ngắn hoặc chuẩn hóa tùy tiện. Nếu dùng hash của định danh để làm cache key, cần giữ đủ digest và có cách kiểm tra lại định danh gốc trước khi trả kết quả nhạy cảm.
+Cache keys must represent the exact full identity used by the database. Never truncate or arbitrarily normalize them. If hashing the identity for a cache key, retain sufficient digest length and verify original identity before returning sensitive outcomes.
 
-Cache miss không chứng minh thao tác chưa xảy ra. Sau khi cache hết hạn hoặc khởi động lại, phải đọc nguồn dữ liệu có thẩm quyền. Một lock tạm thời trong Redis hết TTL cũng không chứng minh worker trước chưa tạo tác động.
+A cache miss never proves an operation never happened. After cache expiration or restart, query the authoritative data source. An expired temporary lock in Redis also never proves a prior worker produced no effect.
 
-### 10.2. Namespace của nhà cung cấp có thể khác namespace nội bộ
+### 10.2. Provider Namespaces May Differ from Internal Namespaces
 
-Hai tenant đều dùng khóa `K`, nhưng tất cả lệnh đi qua cùng một tài khoản thanh toán bên ngoài. Nếu chuyển nguyên `K` xuống nhà cung cấp, hai ý định nội bộ có thể va vào một namespace downstream dùng chung.
+Two tenants both use key `K`, yet all outbound calls route through a single external payment account. Forwarding raw `K` to the provider causes two internal intents to collide in a shared downstream namespace.
 
-Có thể tạo một khóa downstream ổn định từ định danh ý định nội bộ:
+Derive a stable downstream key from the internal intent identity:
 
 ```text
 downstream key = stableMapping(
@@ -500,150 +500,150 @@ downstream key = stableMapping(
 )
 ```
 
-Mapping phải không nhập nhằng, đáp ứng giới hạn chiều dài, tập ký tự và ổn định qua các lần retry. Nếu dùng băm hoặc HMAC, phải quản lý phiên bản, khóa bí mật khi có và không tự ý thay đầu ra cho ý định đang xử lý. Một phương án khác là cấp một downstream key ngẫu nhiên rồi lưu bền vững cùng ý định.
+The mapping must be unambiguous, satisfy length and character limits, and remain stable across retries. If using hashing or HMAC, manage versions and secret keys properly and never alter outputs for in-flight intents. Another option is generating a random downstream key once and persisting it alongside the intent.
 
-Nếu nhà cung cấp trả lỗi mismatch cho downstream key, không tự đổi khóa và gửi lại. Cần xác minh mapping, nội dung đã gửi và trạng thái giao dịch trước. Đổi khóa có thể khiến một tác động chưa xác định được thực hiện lần thứ hai.
+If the provider returns a mismatch error for a downstream key, never generate a new key and resend blindly. Verify the mapping, submitted payload, and transaction status first. Rotating keys can cause an indeterminate operation to execute a second time.
 
-### 10.3. Nhiều region và đồng bộ chậm
+### 10.3. Multiple Regions and Replication Lag
 
-Nếu mỗi region độc lập chấp nhận cùng `(scope, key)` rồi đồng bộ bất đồng bộ, hai region có thể cùng thực thi trước khi phát hiện record trùng.
+If regions independently accept the same `(scope, key)` and replicate asynchronously, both regions can execute before detecting duplicates.
 
-Một chiến lược như “last write wins” chỉ chọn record còn lại sau đồng bộ; nó không hoàn tác lần trừ tiền hoặc gửi hàng đã xảy ra ở region kia.
+Conflict resolution like "last write wins" only picks which record survives synchronization; it cannot undo a debit or shipment that already occurred in the other region.
 
-Cần một nơi có thẩm quyền ghi cho cùng scope, cơ chế phối hợp tính duy nhất phù hợp, hoặc một hàng rào nghiệp vụ tại nơi tạo tác động cuối. Thêm `region_id` vào scope chỉ biến hai request thành hai namespace khác nhau và có thể làm mất mục tiêu chống thực thi trùng toàn hệ thống.
+Require a single write authority per scope, cross-region uniqueness coordination, or a business guardrail at the final effect store. Adding `region_id` to the scope merely splits requests into separate namespaces and can defeat system-wide deduplication.
 
-## 11. Các tình huống tấn công và xử lý sai thường gặp
+## 11. Common Attack Scenarios and Mishandling
 
-### 11.1. Thay payload dưới một khóa đã thành công
-
-```text
-1. Tạo đơn giá 100000 bằng K.
-2. Gửi lại K nhưng đổi số lượng hoặc người nhận.
-3. Quan sát server có trả thành công như thể payload mới đã được áp dụng không.
-```
-
-Nếu server chỉ replay theo khóa, client có thể nhận một kết quả không thuộc ý định mới. Nếu server ghi đè payload rồi thực thi, có thể tạo thêm tác động. Cách xử lý đúng là phát hiện mismatch và giữ nguyên record ban đầu.
-
-### 11.2. Chiếm khóa dự đoán được
-
-Trong namespace merchant dùng chung, caller được cấp quyền hạn chế có thể đoán khóa tuần tự mà một job khác sắp dùng, rồi gửi một command trước.
-
-Unique constraint chỉ bảo đảm một record thắng, không bảo đảm record đó đại diện cho ý định hợp lệ của người dùng mong muốn. Cần kiểm tra quyền trên tài nguyên, dùng khóa khó đoán khi thích hợp và gắn tác động với ý định do server quản lý.
-
-Không tách scope theo caller một cách máy móc nếu cùng ý định được phép đi qua nhiều caller. Điều đó có thể giảm va chạm nhưng lại cho phép thực thi trùng qua các namespace. Quyết định scope phải đi cùng invariant.
-
-### 11.3. Sửa payload để né trạng thái đang xử lý
-
-Một client gặp `PROCESSING` rồi thử tăng một trường không liên quan hoặc đổi số tiền để tìm cách được tiếp tục. Với cùng khóa, server phải phân loại mismatch chứ không coi payload mới là công việc thay thế.
-
-Không đưa fingerprint vào unique key và không xóa record đang chạy khi phát hiện request khác nội dung.
-
-### 11.4. Va chạm ở lớp tiền xử lý
-
-Giả sử gateway viết thường khóa, application giữ nguyên khóa, còn database dùng một quy tắc so sánh khác. Hệ thống có thể replay nhầm tại một lớp nhưng tạo record khác ở lớp còn lại.
-
-Cần một hợp đồng biểu diễn khóa nhất quán từ gateway đến kho dữ liệu. Chỉ chấp nhận định dạng đã quy định, tránh âm thầm sửa khóa để “hợp lệ hóa” đầu vào sai.
-
-### 11.5. Xóa record khi có mismatch
-
-Một cách sửa lỗi nguy hiểm là xóa record cũ để yêu cầu mới có thể chạy:
+### 11.1. Swapping Payload Under a Succeeded Key
 
 ```text
-Nếu hash khác -> xóa record của K -> thử insert và thực thi lại
+1. Create a 100000 order using K.
+2. Resend K with a modified quantity or recipient.
+3. Observe whether the server returns success as if the new payload applied.
 ```
 
-Nếu tác động cũ đã hoàn tất hoặc đang diễn ra, việc xóa chỉ loại bỏ bằng chứng chống trùng. Collision phải được coi là xung đột cần giải quyết, không phải tín hiệu làm mới namespace.
+If the server replays solely by key, the client receives a result unrelated to the new intent. If it overwrites the payload and executes, an extra effect occurs. Proper handling detects the mismatch and leaves the original record intact.
 
-## 12. Hết retention và sự nhập nhằng của khóa cũ
+### 11.2. Pre-Claiming Predictable Keys
+
+In a shared merchant namespace, a limited-privilege caller could guess the sequential key another job is about to use and send a command first.
+
+A unique constraint only guarantees one record wins, not that the winning record represents the intended user's valid intent. Enforce resource-level permissions, use unpredictable keys where appropriate, and bind effects to server-managed intents.
+
+Do not mechanically split scope per caller if the same intent may travel through multiple callers. That reduces collisions at the cost of enabling duplicate execution across namespaces. Scope choices must align with invariants.
+
+### 11.3. Mutating Payload to Bypass In-Progress States
+
+A client receiving `PROCESSING` tries bumping an unrelated field or changing the amount to force execution. With the same key, the server must classify it as a mismatch rather than treating the new payload as replacement work.
+
+Never include the fingerprint in the unique key and never delete an active record upon receiving mismatched content.
+
+### 11.4. Collisions in Pre-Processing Layers
+
+Suppose the gateway lowercases keys, the application preserves case, and the database uses a different collation. One layer might falsely replay while another creates a separate record.
+
+Enforce one consistent key-representation contract from gateway to storage. Accept only specified formats instead of silently mutating keys to "fix" malformed input.
+
+### 11.5. Deleting Records on Mismatch
+
+A dangerous bug fix deletes the old record so the new request can run:
 
 ```text
-t0: key K được dùng cho command A và hoàn tất
-t1: record của K bị dọn theo retention
-t2: K xuất hiện với command B hoặc một retry muộn của A
+If hash differs -> delete K's record -> retry insert and execute
 ```
 
-Ở `t2`, nếu không còn record hoặc dấu vết nhận diện phù hợp, hệ thống có thể không biết K đã được dùng. Đây là giới hạn theo thời gian của khả năng phát hiện va chạm và retry, không phải lý do để tuyên bố thao tác chưa từng xảy ra.
+If the old effect finished or is running, deleting simply destroys deduplication evidence. Collisions must be treated as conflicts requiring resolution, never as signals to reset a namespace.
 
-Hợp đồng cần nói rõ:
+## 12. Retention Expiration and Ambiguity of Old Keys
 
-- Thời gian giữ mapping `(scope, key) -> command/result`.
-- Cách client xử lý retry quá hạn và tra cứu kết quả cũ.
-- Hành vi với record đã quá hạn nhưng chưa dọn.
-- Cách bảo vệ invariant sau khi response cache hoặc idempotency record được dọn.
+```text
+t0: key K is used for command A and completes
+t1: K's record is purged per retention
+t2: K reappears with command B or a late retry of A
+```
 
-Không giải phóng khóa của `PROCESSING` hoặc `UNKNOWN` chỉ vì đến hạn. Lease hết hạn không chứng minh tác động chưa xảy ra. Với dịch vụ bên ngoài, cần đối soát bằng định danh ý định hoặc mã tham chiếu bền vững.
+At `t2`, without records or markers, the system may not know K was used. This is a time bound on collision and retry detection, not grounds to claim the operation never occurred.
 
-Nếu muốn giữ tombstone tối thiểu để nhận diện khóa đã dùng sau khi xóa response, cần xác định dữ liệu giữ lại, phạm vi và thời hạn. Tombstone không có đủ dữ liệu để replay đầy đủ vẫn có thể giúp chặn một yêu cầu nhập nhằng, nhưng không tự tái tạo được kết quả đã xóa.
+Contracts must specify:
 
-## 13. Quy trình điều tra một collision trong vận hành
+- Retention window for `(scope, key) -> command/result` mappings.
+- How clients handle expired retries and query past results.
+- Behavior for expired records not yet purged.
+- How invariants stay protected after response caches or idempotency records are purged.
 
-Khi có cảnh báo mismatch, không thực thi thêm tác động chỉ để “thử lại cho chắc”. Quy trình điều tra có thể là:
+Never release locks on `PROCESSING` or `UNKNOWN` merely due to expiration. Lease expiration does not prove no effect happened. For external services, reconcile using durable intent IDs or provider references.
 
-1. **Xác định record trong đúng scope.** Dùng record ID nội bộ và thông tin quyền phù hợp, tránh tìm theo khóa toàn cục rồi lộ dữ liệu tenant khác.
-2. **Kiểm tra trạng thái bền vững.** Phân biệt chưa thực thi, đã hoàn tất, đang chạy và chưa xác định kết quả.
-3. **So sánh đầu vào có kiểm soát.** Xác định trường khác nhau, phiên bản fingerprint và các bước chuẩn hóa; chỉ truy cập dữ liệu cần thiết.
-4. **Kiểm tra lịch sử tạo khóa.** Tìm lỗi vòng lặp, biến dùng chung, hàng đợi phát lại hoặc cùng seed.
-5. **Kiểm tra ánh xạ qua các lớp.** Đối chiếu gateway, cache, database và downstream key nếu có.
-6. **Đối chiếu tác động nghiệp vụ.** Kiểm tra sổ giao dịch, state machine hoặc nhà cung cấp thay vì chỉ dựa vào HTTP response.
-7. **Chọn hành động phục hồi.** Replay, tiếp tục đối soát, từ chối hoặc tạo ý định mới được phép; giữ audit trail cho quyết định.
+If retaining minimal tombstones to recognize used keys after purging responses, define what data stays, its scope, and its lifetime. Tombstones lacking full replay data can still block ambiguous requests even if they cannot reconstruct deleted responses.
 
-Nếu chưa biết A đã tác động hay chưa, việc gửi B bằng một khóa khác không giải quyết sự không chắc chắn đó. Chỉ thực hiện ý định mới khi có đủ căn cứ nghiệp vụ và các ràng buộc cần thiết.
+## 13. Investigating Collisions in Production
 
-## 14. Ma trận kiểm thử collision
+When a mismatch alert fires, never run extra effects just to "retry safely". An investigation workflow can follow:
 
-Giả định scope theo `(tenant, account, operation)` và resource ID nằm trong fingerprint:
+1. **Locate the record in the right scope.** Use internal record IDs and proper authorization, avoiding global key lookups that could expose other tenants' data.
+2. **Inspect durable state.** Distinguish unexecuted, completed, in-progress, and indeterminate outcomes.
+3. **Compare inputs under access control.** Identify differing fields, fingerprint version, and canonicalization steps; access only necessary data.
+4. **Trace key generation history.** Look for loop bugs, shared variables, queue replays, or shared PRNG seeds.
+5. **Audit mappings across layers.** Verify gateway, cache, database, and downstream keys if applicable.
+6. **Reconcile business effects.** Inspect the ledger, state machine, or provider rather than trusting HTTP responses alone.
+7. **Select recovery action.** Replay, continue reconciliation, reject, or authorize a new intent; record an audit trail for the decision.
 
-| Ca kiểm thử | Kết quả cần có |
+If it is unknown whether A took effect, sending B under another key does not resolve that uncertainty. Execute a new intent only with sound business justification and required constraints.
+
+## 14. Collision Test Matrix
+
+Assuming scope `(tenant, account, operation)` with resource ID in the fingerprint:
+
+| Test Case | Expected Result |
 | --- | --- |
-| Cùng scope, key và command sau khi hoàn tất | Replay, chỉ một tác động |
-| Cùng key; đổi thứ tự thuộc tính JSON | Không mismatch nếu command không đổi |
-| Cùng key; đổi số tiền | Mismatch, record gốc không đổi |
-| Cùng key; đổi người nhận nhưng giữ số tiền | Mismatch, không chuyển đến người nhận mới |
-| Cùng key; đổi resource hoặc intent ID | Mismatch theo hợp đồng ví dụ |
-| Cùng key; đổi trace ID hoặc access token nhưng giữ chủ thể và command | Vẫn nhận diện retry nếu caller còn quyền |
-| Cùng chuỗi key ở hai tenant hợp lệ | Hai record độc lập, không lộ dữ liệu |
-| Cùng chuỗi key ở hai account hợp lệ | Hai namespace độc lập theo hợp đồng |
-| Cùng key; caller cố khai tenant không được phép | Từ chối trước khi truy cập hoặc tạo record trái quyền |
-| Hai request đồng thời cùng key, cùng command | Một tác động; request còn lại replay hoặc nhận trạng thái đang xử lý |
-| Hai request đồng thời cùng key, khác command | Chỉ một command giành quyền; command còn lại không được ghi đè |
-| `PROCESSING` hoặc `UNKNOWN` rồi nhận payload khác | Mismatch, không xóa hoặc thay công việc gốc |
-| Database collation và cache xử lý `ABC`/`abc` | Hành vi thống nhất với hợp đồng phân biệt hoa thường đã chọn |
-| Hai tuple có thể nhập nhằng khi nối chuỗi | Không tạo cùng cache key hoặc downstream key sau encoding đúng |
-| Fingerprint cố tình bị rút ngắn trong môi trường thử | Có thể tái hiện rủi ro; cấu hình sản xuất không dùng digest rút ngắn tùy tiện |
-| Hai command bị mock cho cùng digest | Nếu có exact comparison, phải phát hiện; nếu chỉ dùng digest, ghi nhận giới hạn của thiết kế |
-| Record v1 được retry qua bản triển khai v2 | So sánh tương thích, không thực thi lại vì đổi phiên bản |
-| V1 bỏ sót trường quan trọng | Đối chiếu dữ liệu đã lưu hoặc xử lý bảo thủ, không replay mù |
-| Hai khóa khác nhau cho cùng một tác động chỉ được phép một lần | Invariant chặn tác động thứ hai |
-| Commit xong nhưng mất HTTP response | Retry tìm kết quả đã lưu, không tạo giao dịch mới |
-| Downstream trả mismatch hoặc timeout | Đối soát, không tự cấp khóa khác và thực thi lại |
-| Cùng record đi qua hai region đồng thời | Không tạo hai tác động nếu cam kết uniqueness toàn vùng |
-| Retry hoặc tái dùng khóa sau retention | Đúng hợp đồng thời gian; invariant bền vững vẫn được giữ |
+| Same scope, key, and command after completion | Replay, only one effect |
+| Same key; JSON property order changed | No mismatch if command semantics unchanged |
+| Same key; amount changed | Mismatch; original record untouched |
+| Same key; recipient changed while amount kept same | Mismatch; no transfer to new recipient |
+| Same key; resource or intent ID changed | Mismatch per example contract |
+| Same key; trace ID or access token changed, same subject and command | Retry still recognized if caller remains authorized |
+| Same key string across two valid tenants | Two independent records; no data leakage |
+| Same key string across two valid accounts | Two independent namespaces per contract |
+| Same key; caller supplies unauthorized tenant | Rejected before unauthorized record access or creation |
+| Two concurrent requests with same key and command | One effect; other request replays or gets in-progress status |
+| Two concurrent requests with same key, different commands | Only one command wins ownership; other never overwrites |
+| `PROCESSING` or `UNKNOWN` followed by different payload | Mismatch; original work not deleted or replaced |
+| Database collation and cache handling `ABC`/`abc` | Behavior consistent with chosen case-sensitive contract |
+| Two tuples potentially ambiguous when concatenated | Distinct cache or downstream keys after proper encoding |
+| Intentionally truncated fingerprint in test environment | Demonstrates risk; production never uses arbitrarily truncated digests |
+| Two commands mocked to yield identical digests | Caught if exact comparison is enabled; otherwise document design bound |
+| v1 record retried through v2 deployment | Compatible comparison; no re-execution due to version upgrade |
+| v1 omitted a critical field | Cross-checks persisted data or fails conservatively; no blind replay |
+| Two distinct keys for a single-execution effect | Invariant blocks second effect |
+| Commit succeeded, HTTP response lost | Retry finds stored result; no new transaction |
+| Downstream returns mismatch or timeout | Reconciles; never invents a new key to re-execute |
+| Same record hits two regions concurrently | No duplicate effects if global uniqueness is promised |
+| Retry or key reuse after retention | Matches time contract; durable invariants remain intact |
 
-Trong test concurrency, cần đồng bộ các request để chúng thực sự cạnh tranh tại bước tạo record. Kiểm tra số tác động bền vững, số lần gọi nhà cung cấp và tính bất biến của command gốc, không chỉ kiểm tra status code.
+In concurrency tests, synchronize requests so they genuinely contend at record creation. Assert durable effect counts, provider call counts, and immutability of the original command—not just HTTP status codes.
 
-Không cần tìm một va chạm SHA-256 thực để kiểm thử đường xử lý giới hạn của hash. Có thể thay bộ fingerprint bằng test double trả cùng digest cho hai command và xem exact comparison, nếu được thiết kế, có chặn đúng hay không. Test double chỉ dùng trong môi trường kiểm thử.
+You do not need an actual SHA-256 collision to test hash-collision edge paths. Swap the fingerprinter with a test double returning identical digests for two commands to verify whether exact comparison (if designed) catches it. Keep test doubles strictly in test environments.
 
-## 15. Quan sát collision và tiêu chí thiết kế
+## 15. Collision Observability and Design Criteria
 
-Những tín hiệu nên theo dõi:
+Signals to monitor:
 
-- Số lần replay hợp lệ so với số lần payload mismatch theo thao tác.
-- Mismatch tăng sau một phiên bản client hoặc bản triển khai mới.
-- Nhiều request khác nội dung nhắm vào một record đang chạy.
-- Record `UNKNOWN` kéo dài hoặc lỗi mapping khóa downstream.
-- Invariant chặn cùng tác động qua nhiều khóa khác nhau.
-- Mức tăng record và quota theo chủ thể để phát hiện việc gửi nhiều khóa mới.
+- Valid replay count versus payload mismatch count by operation.
+- Mismatch spikes following a new client release or backend deployment.
+- Multiple mismatched payloads targeting a single active record.
+- Prolonged `UNKNOWN` records or downstream key-mapping failures.
+- Invariant rejections blocking duplicate effects across distinct keys.
+- Record creation rates and per-subject quotas to spot key flooding.
 
-Không dùng từng idempotency key làm metric label vì cardinality có thể tăng không giới hạn. Log nên liên kết qua record ID hoặc tham chiếu đã được bảo vệ; tránh ghi token, payload chuyển tiền đầy đủ và nội dung response nhạy cảm. Fingerprint cũng không mặc nhiên là dữ liệu vô hại: hash của miền đầu vào dễ đoán có thể bị thử đoán ngoại tuyến.
+Never use raw idempotency keys as metric labels due to unbounded cardinality. Correlate logs via record IDs or protected references; avoid logging tokens, full transfer payloads, or sensitive response contents. Fingerprints are also not inherently harmless: hashes over predictable input domains can be brute-forced offline.
 
-Một thiết kế xử lý collision tốt cần đáp ứng các tiêu chí:
+A robust collision-handling design satisfies these criteria:
 
-1. Định danh record dùng đúng scope và quy tắc so sánh nhất quán ở mọi lớp.
-2. Cùng khóa được ràng buộc bất biến với command; nội dung khác bị từ chối.
-3. Fingerprint bao phủ đầy đủ trường nghiệp vụ và có quy tắc biểu diễn, phiên bản rõ ràng.
-4. Unique constraint hoặc cơ chế tương đương phân xử cạnh tranh tại nơi có thẩm quyền.
-5. Replay luôn tuân thủ quyền hiện tại, không biến khóa thành vé truy cập dữ liệu.
-6. Trạng thái chưa xác định được đối soát; mismatch không tự kích hoạt đổi khóa hoặc xóa record.
-7. Business invariant vẫn chặn tác động sai khi caller dùng khóa mới hoặc đi qua luồng khác.
+1. Record identity uses the exact right scope and consistent comparison rules at every layer.
+2. Each key binds immutably to its command; differing content is rejected.
+3. Fingerprints cover all meaningful business fields with explicit representation and versioning rules.
+4. Unique constraints or equivalent atomic primitives arbitrate contention at the authoritative store.
+5. Replay always respects current authorization, never turning keys into access tickets.
+6. Indeterminate states are reconciled; mismatches never auto-rotate keys or delete records.
+7. Business invariants still block invalid effects when callers swap keys or use alternate flows.
 
-Nguyên tắc cuối cùng: **cùng khóa không chứng minh cùng ý định; cùng fingerprint không thay thế quyền và invariant**. Phát hiện collision là khả năng giữ nguyên ràng buộc giữa khóa, command và kết quả, đồng thời từ chối biến một yêu cầu nhập nhằng thành tác động nghiệp vụ mới.
+Final principle: **same key does not prove same intent; same fingerprint does not replace authorization and invariants**. Collision detection means preserving the binding among key, command, and outcome while refusing to turn an ambiguous request into a new business effect.

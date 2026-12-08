@@ -1,426 +1,426 @@
-# Chọn kiểm chứng qua UI, API hoặc phối hợp các giao diện
+# Choosing Verification via UI, API, or Combined Interfaces
 
-Trong chiến lược kiểm thử xác thực (**VALIDATION_TESTING_STRATEGY**), kiểm thử hệ thống và kiểm thử đầu cuối cần xác minh hành vi của sản phẩm ở ranh giới có ý nghĩa. Một hành vi có thể được kiểm tra qua giao diện người dùng (UI), qua giao diện lập trình ứng dụng (API), hoặc bằng cách phối hợp cả hai. Lựa chọn đúng giúp nhóm kiểm tra được rủi ro thực tế, tạo bằng chứng dễ hiểu và giữ bộ kiểm thử ổn định.
+Within the validation testing strategy (**VALIDATION_TESTING_STRATEGY**), system testing and end-to-end testing must verify product behavior at meaningful boundaries. A behavior can be verified through the user interface (UI), through the application programming interface (API), or by combining both. Making the right choice enables the team to test real risks, produce clear evidence, and keep the test suite stable.
 
-Không có một giao diện kiểm thử phù hợp cho mọi mục tiêu. UI test cho biết người dùng có thể thực hiện thao tác và nhận kết quả đúng trên giao diện hay không. API test cho biết hệ thống xử lý yêu cầu, quy tắc nghiệp vụ và dữ liệu qua hợp đồng API như thế nào. Kiểm thử kết hợp có thể xác minh một hành động trên UI tạo ra kết quả đúng ở API hoặc dữ liệu, hay dữ liệu được chuẩn bị qua API được hiển thị đúng trên UI. Cần lựa chọn dựa trên yêu cầu, rủi ro và bằng chứng còn thiếu.
+No single testing interface fits every objective. UI tests show whether users can perform actions and receive proper results on the interface. API tests show how the system handles requests, business rules, and data across the API contract. Combined testing can verify that a UI action produces the right result in the API or database, or that API-prepared data renders properly in the UI. Decisions should be driven by requirements, risks, and missing evidence.
 
-## 1. Phân biệt kiểm chứng qua UI và API
+## 1. Distinguishing UI and API verification
 
-### 1.1. Kiểm chứng qua giao diện người dùng
+### 1.1. Verification via the user interface
 
-UI test tương tác với sản phẩm qua những gì người dùng nhìn thấy và sử dụng: trình duyệt, ứng dụng di động, desktop hoặc thiết bị chuyên dụng. Test có thể nhấn nút, nhập dữ liệu, chọn menu, điều hướng, đọc thông báo và kiểm tra trạng thái hiển thị.
+UI tests interact with the product through what users see and operate: browsers, mobile apps, desktops, or specialized devices. Tests click buttons, enter data, choose menus, navigate, read messages, and check rendered state.
 
-UI test phù hợp để xác minh:
+UI tests are suited to verify:
 
-- Thành phần hiển thị đúng và có thể tương tác.
-- Luồng điều hướng, biểu mẫu, trạng thái tải và thông báo lỗi.
-- Hành vi phụ thuộc vào trình duyệt, thiết bị, kích thước màn hình hoặc quyền truy cập.
-- Tính khả dụng, khả năng truy cập và các thao tác bàn phím hoặc trình đọc màn hình.
-- Người dùng hoàn thành được một hành trình quan trọng từ đầu đến cuối.
-- Dữ liệu từ backend được trình bày đúng và cập nhật phù hợp trên giao diện.
+- Elements render properly and are interactive.
+- Navigation flows, forms, loading states, and error messages.
+- Behavior dependent on browsers, devices, screen sizes, or access permissions.
+- Usability, accessibility, and keyboard or screen-reader interactions.
+- Users completing a critical journey from start to finish.
+- Backend data being presented accurately and updated properly on the interface.
 
-Ví dụ, trong luồng đăng nhập, UI test có thể xác minh người dùng nhập thông tin, gửi biểu mẫu, nhận thông báo lỗi khi mật khẩu sai và được chuyển đến trang chính khi đăng nhập thành công.
+For example, in a login flow, a UI test can verify that a user enters credentials, submits the form, sees an error message for a wrong password, and is redirected to the main page upon successful login.
 
-UI test cho bằng chứng gần với trải nghiệm người dùng, nhưng thường chậm hơn và dễ bị ảnh hưởng bởi rendering, animation, mạng, dữ liệu dùng chung và thay đổi giao diện. Nó cũng không phải cách hiệu quả nhất để kiểm tra hàng trăm tổ hợp dữ liệu hoặc mọi mã lỗi API.
+UI tests provide evidence close to the user experience, yet they are generally slower and more sensitive to rendering, animations, networking, shared data, and UI changes. They are also inefficient for checking hundreds of data combinations or every API error code.
 
-### 1.2. Kiểm chứng qua API
+### 1.2. Verification via API
 
-API test gửi yêu cầu trực tiếp đến endpoint hoặc giao diện dịch vụ, sau đó xác minh mã phản hồi, header, payload, lỗi, dữ liệu và các tác dụng phụ có thể quan sát.
+API tests send requests directly to endpoints or service interfaces, then verify status codes, headers, payloads, errors, data, and observable side effects.
 
-API test phù hợp để xác minh:
+API tests are suited to verify:
 
-- Quy tắc nghiệp vụ được thực thi qua request.
-- Xác thực, phân quyền và quyền sở hữu tài nguyên.
-- Schema request/response, mã trạng thái và cách biểu diễn lỗi.
-- Tạo, cập nhật, truy vấn và xóa dữ liệu.
-- Idempotency, pagination, filtering, sorting và rate limiting.
-- Tương thích API giữa các phiên bản hoặc consumer.
-- Hành vi khi đầu vào sai, phụ thuộc timeout hoặc dịch vụ từ chối yêu cầu.
+- Business rules enforced through requests.
+- Authentication, authorization, and resource ownership.
+- Request/response schemas, status codes, and error representations.
+- Creating, updating, querying, and deleting data.
+- Idempotency, pagination, filtering, sorting, and rate limiting.
+- API compatibility across versions or consumers.
+- Behavior on bad input, dependency timeouts, or service rejections.
 
-Ví dụ, test gửi yêu cầu tạo đơn hàng với giỏ hàng hợp lệ và xác minh API trả về mã tạo thành công, có orderId, tổng tiền đúng và trạng thái ban đầu phù hợp.
+For instance, a test sends an order-creation request with a valid cart and verifies the API returns a creation success code with an `orderId`, accurate total amount, and proper initial status.
 
-API test thường nhanh và ổn định hơn UI test cho các quy tắc backend. Nó cũng giúp kiểm tra nhiều biến thể dữ liệu với chi phí thấp. Tuy nhiên, một API trả kết quả đúng không chứng minh người dùng có thể tìm thấy nút thao tác, nhập biểu mẫu hoặc hiểu thông báo trên giao diện.
+API tests are generally faster and more stable than UI tests for backend rules. They also cover numerous data variants at low cost. Still, an API returning the right output does not prove users can find the action button, fill out the form, or understand messages on the interface.
 
-### 1.3. So sánh UI test và API test
+### 1.3. Comparing UI tests and API tests
 
-| Khía cạnh | UI test | API test |
+| Aspect | UI test | API test |
 |---|---|---|
-| Điểm tương tác | Giao diện người dùng trên trình duyệt hoặc thiết bị. | Endpoint hoặc giao diện dịch vụ. |
-| Bằng chứng chính | Hành vi hiển thị và tương tác của người dùng. | Phản hồi, hợp đồng, quy tắc nghiệp vụ và dữ liệu qua API. |
-| Tốc độ | Thường chậm hơn do cần khởi tạo UI và chờ rendering. | Thường nhanh hơn, dễ chạy nhiều biến thể. |
-| Độ ổn định | Có thể nhạy với layout, animation, selector và môi trường browser. | Thường ổn định hơn, nhưng vẫn phụ thuộc môi trường và dữ liệu. |
-| Phạm vi mạnh | Điều hướng, hiển thị, thao tác, khả năng truy cập và hành trình người dùng. | Logic backend, xác thực, phân quyền, dữ liệu, schema và lỗi. |
-| Giới hạn | Khó kiểm tra chi tiết nhiều tổ hợp dữ liệu và khó định vị lỗi backend. | Không chứng minh UI hoạt động hoặc trình bày kết quả đúng. |
-| Khi phù hợp | Rủi ro nằm ở trải nghiệm hoặc tích hợp qua giao diện. | Rủi ro nằm ở hợp đồng và hành vi backend. |
+| Interaction point | User interface in browser or device. | Endpoint or service interface. |
+| Primary evidence | Visual display and user interaction behavior. | Responses, contracts, business rules, and data via API. |
+| Speed | Typically slower due to UI initialization and rendering waits. | Typically faster, easy to run many variants. |
+| Stability | Can be sensitive to layout, animations, selectors, and browser environment. | Usually more stable, though still dependent on environment and data. |
+| Strong scope | Navigation, display, interactions, accessibility, and user journeys. | Backend logic, authentication, authorization, data, schema, and errors. |
+| Limitations | Hard to test many data combinations thoroughly and hard to isolate backend defects. | Does not prove the UI works or renders results accurately. |
+| When appropriate | Risk lies in user experience or UI integration. | Risk lies in contracts and backend behavior. |
 
-Một test được gọi là system test hay E2E không nhất thiết phải thao tác qua UI. API test có thể kiểm tra hệ thống ở cấp độ rộng nếu nó đi qua các thành phần thật cần xác minh. Tên tầng kiểm thử nên phản ánh phạm vi và mục tiêu, không chỉ công cụ được dùng.
+A test called a system test or E2E test does not have to operate through the UI. API tests can exercise the system broadly if they traverse the real components requiring verification. Test layer names should reflect scope and objective, not merely the tool used.
 
-## 2. Khi nào nên chọn UI test?
+## 2. When to choose UI testing
 
-Hãy ưu tiên UI test khi hành vi cần xác minh chỉ có thể được đánh giá đầy đủ qua giao diện hoặc khi giao diện là một phần rủi ro chính.
+Prioritize UI tests when the behavior to verify can only be fully evaluated through the interface or when the UI itself is a primary risk area.
 
-### 2.1. Hành vi tương tác và điều hướng
+### 2.1. Interactive behavior and navigation
 
-UI test cần thiết khi yêu cầu liên quan đến cách người dùng thao tác:
+UI tests are needed when requirements concern how users operate:
 
-- Một nút hoặc liên kết có thể được sử dụng đúng.
-- Biểu mẫu kiểm tra dữ liệu và hiển thị lỗi ở đúng trường.
-- Người dùng được điều hướng đến đúng trang hoặc bước tiếp theo.
-- Modal, menu, tab, bộ lọc và trạng thái mở/đóng hoạt động đúng.
-- Thao tác bàn phím và focus order đáp ứng yêu cầu.
-- Trạng thái loading, disabled và retry được trình bày phù hợp.
+- A button or link functions properly.
+- Forms validate inputs and display errors beside the right fields.
+- Users navigate to the right page or next step.
+- Modals, menus, tabs, filters, and open/close states behave correctly.
+- Keyboard operations and focus order meet requirements.
+- Loading, disabled, and retry states are presented properly.
 
-Ví dụ, API có thể tạo đơn hàng thành công nhưng nút “Đặt hàng” bị vô hiệu hóa sai khi người dùng nhập mã bưu chính hợp lệ. API test không phát hiện được lỗi này.
+For example, the API might create an order successfully, yet the "Place Order" button gets wrongly disabled when a user enters a valid postal code. An API test would never catch this defect.
 
-### 2.2. Hiển thị dữ liệu và phản hồi người dùng
+### 2.2. Data presentation and user feedback
 
-Dùng UI test khi cần xác minh:
+Use UI tests when verifying:
 
-- Giá, ngày tháng, đơn vị tiền tệ hoặc trạng thái được định dạng đúng.
-- Thông báo thành công và lỗi rõ ràng, không gây hiểu nhầm.
-- Dữ liệu được cập nhật sau khi lưu hoặc tải lại trang.
-- Bảng, biểu đồ, danh sách và phân trang hiển thị đúng.
-- Nội dung thay đổi theo vai trò, ngôn ngữ hoặc cấu hình.
-- Trạng thái rỗng, dữ liệu lớn và nội dung dài được trình bày phù hợp.
+- Prices, dates, currencies, or statuses are formatted properly.
+- Success and error messages are clear and non-misleading.
+- Data updates after saving or reloading the page.
+- Tables, charts, lists, and pagination display accurately.
+- Content adapts by role, language, or configuration.
+- Empty states, large datasets, and long strings render properly.
 
-Ví dụ, API trả totalAmount là 120000 nhưng giao diện hiển thị sai đơn vị hoặc làm tròn nhầm. Cần kiểm thử trên UI để xác nhận cách trình bày.
+For example, the API returns `totalAmount` as `120000`, yet the UI displays the wrong unit or rounds incorrectly. UI verification is needed to confirm presentation.
 
-### 2.3. Khác biệt theo trình duyệt, thiết bị và khả năng truy cập
+### 2.3. Browser, device, and accessibility differences
 
-Nếu sản phẩm hỗ trợ nhiều trình duyệt, hệ điều hành, kích thước màn hình hoặc phương thức nhập, hãy chọn UI test cho các tổ hợp có rủi ro cao.
+If the product supports multiple browsers, operating systems, screen sizes, or input methods, select UI tests for high-risk combinations.
 
-Kiểm thử có thể bao gồm:
+Checks may include:
 
-- Layout responsive ở các kích thước màn hình cam kết.
-- Tương tác trên cảm ứng, chuột và bàn phím.
-- Focus, label, thông báo lỗi và trạng thái accessible.
-- Hiển thị ngôn ngữ, font, ký tự đặc biệt và nội dung dài.
-- Hành vi tải file, upload, camera hoặc quyền thiết bị khi sản phẩm sử dụng chúng.
+- Responsive layouts at committed screen breakpoints.
+- Touch, mouse, and keyboard interactions.
+- Focus, labels, error announcements, and accessible states.
+- Language display, fonts, special characters, and long content.
+- File download, upload, camera, or device permissions when used by the product.
 
-Không cần chạy mọi ca nghiệp vụ trên mọi browser. Hãy chọn ma trận nền tảng theo mức sử dụng, cam kết hỗ trợ và lịch sử lỗi. Những quy tắc backend không phụ thuộc browser nên được kiểm tra qua API hoặc tầng phù hợp.
+Do not run every business case on every browser. Select a platform matrix based on usage levels, support commitments, and defect history. Backend rules independent of browsers should be checked via APIs or lower layers.
 
-## 3. Khi nào nên chọn API test?
+## 3. When to choose API testing
 
-API test phù hợp khi mục tiêu nằm ở logic hệ thống, dữ liệu hoặc hợp đồng giao tiếp và không cần chứng minh thao tác giao diện.
+API tests fit when objectives sit in system logic, data, or communication contracts and do not require proving UI operations.
 
-### 3.1. Quy tắc nghiệp vụ và biến thể dữ liệu
+### 3.1. Business rules and data variants
 
-Dùng API test để kiểm tra các trường hợp như:
+Use API tests to verify cases such as:
 
-- Đầu vào hợp lệ, không hợp lệ và giá trị biên.
-- Quy tắc tính giá, giới hạn, điều kiện và trạng thái.
-- Các vai trò hoặc quyền truy cập khác nhau.
-- Trạng thái tài nguyên trước và sau thao tác.
-- Yêu cầu trùng lặp, idempotency và xung đột cập nhật.
-- Pagination, filtering và sorting với dữ liệu đại diện.
+- Valid, invalid, and boundary-value inputs.
+- Pricing calculation rules, limits, conditions, and states.
+- Different roles or access permissions.
+- Resource state before and after operations.
+- Duplicate requests, idempotency, and update conflicts.
+- Pagination, filtering, and sorting with representative data.
 
-Ví dụ, một API tìm kiếm đơn hàng có thể cần kiểm tra nhiều kết hợp trạng thái, ngày tạo, người sở hữu và trang kết quả. Kiểm tra các biến thể này qua API nhanh hơn nhiều so với thao tác từng bộ lọc trên UI.
+For instance, an order search API may need tests across combinations of status, creation date, owner, and result pages. Checking these variants via API is far faster than manipulating every filter in the UI.
 
-### 3.2. Hợp đồng và tương thích
+### 3.2. Contracts and compatibility
 
-API test hoặc contract test giúp xác minh:
+API tests or contract tests help verify:
 
-- HTTP method, path, header và content type.
-- Trường bắt buộc, kiểu dữ liệu và quy tắc nullable.
-- Mã trạng thái cho thành công và lỗi.
-- Schema và phiên bản API.
-- Cách xử lý trường không biết hoặc trường mới.
-- Tương thích ngược với client đang được hỗ trợ.
+- HTTP methods, paths, headers, and content types.
+- Required fields, data types, and nullable rules.
+- Status codes for success and errors.
+- API schemas and versioning.
+- Handling of unknown or newly introduced fields.
+- Backward compatibility with supported clients.
 
-Ví dụ, API thay đổi từ trường customerId sang accountId. Contract test có thể phát hiện consumer cũ không còn tương thích trước khi UI test được chạy.
+For example, an API changes a field from `customerId` to `accountId`. Contract tests catch incompatible older consumers before UI tests even run.
 
-### 3.3. Bảo mật và phân quyền ở ranh giới dịch vụ
+### 3.3. Security and authorization at service boundaries
 
-API test đặc biệt hữu ích để kiểm tra truy cập trực tiếp:
+API tests are especially effective for testing direct access:
 
-- Người chưa xác thực không được truy cập endpoint cần đăng nhập.
-- Người dùng không thể đọc hoặc sửa tài nguyên của người khác.
-- Vai trò chỉ có quyền đọc không thể thực hiện thao tác ghi.
-- Token hết hạn hoặc sai chữ ký bị từ chối.
-- Dữ liệu nhạy cảm không xuất hiện trong response ngoài phạm vi cho phép.
-- Endpoint quản trị được bảo vệ đúng.
+- Unauthenticated users cannot access protected endpoints.
+- Users cannot read or modify another user's resources.
+- Read-only roles cannot execute write operations.
+- Expired or invalidly signed tokens are rejected.
+- Sensitive data does not appear in responses beyond permitted scope.
+- Administrative endpoints are properly protected.
 
-UI có thể ẩn nút không được phép, nhưng điều đó không chứng minh API từ chối request trực tiếp. Kiểm tra quyền phải được thực hiện tại ranh giới bảo mật có liên quan.
+The UI might hide unauthorized buttons, but that does not prove the API rejects direct requests. Permission checks must occur at the relevant security boundary.
 
-### 3.4. Tác dụng phụ và dữ liệu được lưu
+### 3.4. Side effects and persisted data
 
-API test có thể xác minh việc tạo hoặc cập nhật tài nguyên bằng cách đọc lại qua API công khai hoặc kiểm tra trạng thái qua cơ chế test phù hợp. Với rủi ro persistence, cần bảo đảm kiểm thử đi qua đường lưu trữ thật thay vì chỉ mock repository.
+API tests can verify resource creation or updates by reading back via public APIs or inspecting state through approved test mechanisms. For persistence risks, ensure tests traverse real storage paths rather than mocking repositories.
 
-Ví dụ, gửi yêu cầu hủy đơn hàng và xác minh API truy vấn sau đó trả trạng thái CANCELLED, đồng thời thông tin hoàn tiền được biểu diễn đúng nếu thuộc hợp đồng.
+For example, send an order cancellation request, verify a subsequent query returns `CANCELLED`, and verify refund details are represented accurately if part of the contract.
 
-## 4. Khi nào nên phối hợp UI và API?
+## 4. When to combine UI and API
 
-Kiểm thử kết hợp hữu ích khi một kết luận cần bằng chứng từ cả trải nghiệm người dùng và hành vi backend. Nhóm có thể dùng API để chuẩn bị dữ liệu, thực hiện một hành động qua UI rồi xác minh kết quả qua API; hoặc thực hiện thao tác qua API và xác minh UI hiển thị dữ liệu mới.
+Combined testing helps when a conclusion needs evidence from both user experience and backend behavior. The team can use APIs to prepare data, perform an action through the UI, and verify results via API; or perform an operation via API and verify the UI displays the updated data.
 
-### 4.1. UI thực hiện hành động, API xác minh kết quả
+### 4.1. UI performs the action, API verifies the outcome
 
-Cách này phù hợp khi cần chứng minh người dùng thực hiện được thao tác và backend lưu kết quả đúng.
+This fits when proving both that users can complete the operation and that the backend stores the outcome correctly.
 
-Ví dụ:
+Example:
 
-1. Tạo tài khoản thử nghiệm và dữ liệu ban đầu bằng API.
-2. Đăng nhập qua UI.
-3. Người dùng cập nhật địa chỉ giao hàng.
-4. UI hiển thị thông báo lưu thành công.
-5. Gọi API đọc hồ sơ và xác minh địa chỉ được lưu đúng.
+1. Create a test account and initial data via API.
+2. Log in through the UI.
+3. User updates the shipping address.
+4. UI displays a save confirmation message.
+5. Call the profile-read API and verify the saved address matches.
 
-UI chứng minh luồng tương tác; API cung cấp xác nhận độc lập về trạng thái backend.
+The UI proves the interaction flow; the API provides independent confirmation of backend state.
 
-Cần bảo đảm API xác minh là một giao diện quan sát phù hợp và không bỏ qua hành vi mà test đang muốn kiểm tra. Nếu mục tiêu là xác minh người dùng thực sự nhìn thấy dữ liệu đã lưu sau khi tải lại, nên có bước tải lại trang và kiểm tra UI nữa.
+Ensure the verification API is a proper observation interface and does not bypass the behavior under test. If the goal includes confirming the user actually sees the saved data after reload, add a page-reload step and check the UI again.
 
-### 4.2. API chuẩn bị dữ liệu, UI xác minh cách trình bày
+### 4.2. API prepares data, UI verifies presentation
 
-Cách này phù hợp khi dữ liệu cần chuẩn bị phức tạp hoặc khó tạo qua UI.
+This fits when setup data is complex or cumbersome to create through the UI.
 
-Ví dụ:
+Example:
 
-1. Gọi API tạo một đơn hàng ở trạng thái DELIVERED.
-2. Đăng nhập bằng tài khoản có quyền xem đơn.
-3. Mở trang lịch sử đơn hàng.
-4. Xác minh đơn xuất hiện đúng ngày, tổng tiền và trạng thái giao hàng.
+1. Call API to create an order in `DELIVERED` state.
+2. Log in with an authorized viewer account.
+3. Open the order history page.
+4. Verify the order appears with accurate date, total, and delivery status.
 
-API giúp tạo dữ liệu nhanh và xác định trước trạng thái. UI test tập trung vào việc trình bày và khả năng truy cập dữ liệu của người dùng.
+The API creates data quickly with deterministic state. The UI test focuses on presentation and user data access.
 
-Tuy nhiên, nếu yêu cầu bao gồm toàn bộ hành trình tạo đơn, việc chuẩn bị đơn bằng API sẽ bỏ qua bước đó. Khi ấy cần một test UI riêng thực hiện luồng tạo đơn.
+However, if requirements cover the full order-creation journey, preparing the order via API bypasses that step. In that case, maintain a separate UI test executing the creation flow.
 
-### 4.3. API xác minh trạng thái, UI xác minh thông báo và điều hướng
+### 4.3. API verifies state, UI verifies notifications and navigation
 
-Một số hành vi có cả kết quả backend và phản hồi trực quan:
+Some behaviors involve both backend outcomes and visual feedback:
 
-- Sau khi hủy đơn, API trả trạng thái CANCELLED và UI hiển thị thông báo xác nhận.
-- Sau khi cập nhật quyền, API phản ánh vai trò mới và UI chỉ hiển thị chức năng được phép.
-- Sau khi gửi biểu mẫu, API trả lỗi validation và UI hiển thị lỗi cạnh đúng trường.
-- Sau khi thanh toán, API cho biết giao dịch đã hoàn tất và UI hiển thị trang xác nhận.
+- After canceling an order, API returns `CANCELLED` and UI shows confirmation notice.
+- After updating permissions, API reflects new role and UI displays only permitted features.
+- After submitting a form, API returns validation error and UI displays error beside the right field.
+- After payment, API shows completed transaction and UI displays the confirmation page.
 
-Trong các trường hợp này, hai loại assertion có thể bổ sung bằng chứng. Không cần lặp lại toàn bộ dữ liệu kiểm thử API trong UI; hãy chọn một số trường hợp đại diện để xác nhận kết nối giữa hai phía.
+In these cases, both assertion types provide complementary evidence. There is no need to repeat every API test dataset in the UI; pick representative cases to verify the connection between both sides.
 
-### 4.4. Phân biệt phối hợp kiểm thử với việc kiểm tra hai lần cùng một điều
+### 4.4. Distinguishing combined testing from checking the same thing twice
 
-Kết hợp UI và API không tự động làm test mạnh hơn. Nếu cả hai chỉ xác nhận cùng một trạng thái đơn giản mà không kiểm tra thêm ranh giới, chi phí tăng nhưng giá trị bằng chứng ít thay đổi.
+Combining UI and API does not automatically make a test stronger. If both merely confirm the same trivial status without checking an extra boundary, cost rises while evidentiary value barely changes.
 
-Trước khi thêm assertion, hãy ghi rõ câu hỏi riêng:
+Before adding assertions, state each distinct question:
 
-- UI: người dùng có thực hiện được thao tác và nhận phản hồi phù hợp không?
-- API: backend có lưu và trả trạng thái đúng không?
-- Kết hợp: thao tác thực tế trên UI có tạo ra trạng thái backend tương ứng và UI có phản ánh trạng thái đó không?
+- UI: can the user perform the operation and receive proper feedback?
+- API: did the backend persist and return the right state?
+- Combined: did the real UI action produce the matching backend state, and does the UI reflect that state?
 
-## 5. Ma trận quyết định lựa chọn UI, API hoặc kết hợp
+## 5. Decision matrix for UI, API, or combined approaches
 
-Bảng sau giúp chọn cách tiếp cận ban đầu theo mục tiêu.
+The table below guides initial approach selection by objective.
 
-| Mục tiêu cần xác minh | Cách tiếp cận ưu tiên | Lý do |
+| Objective to verify | Preferred approach | Rationale |
 |---|---|---|
-| Quy tắc tính giá và giá trị biên | API hoặc unit test ở tầng phù hợp | Nhiều tổ hợp dữ liệu cần được kiểm tra nhanh. |
-| Schema và mã lỗi API | API/contract test | Mục tiêu nằm ở hợp đồng dịch vụ. |
-| Phân quyền endpoint | API test | Cần kiểm tra request trực tiếp tại ranh giới bảo mật. |
-| Nút, biểu mẫu và điều hướng | UI test | Hành vi chỉ xuất hiện qua giao diện. |
-| Responsive và khả năng truy cập | UI test | Cần quan sát giao diện và phương thức tương tác. |
-| Trạng thái dữ liệu sau thao tác | API test hoặc integration test | Có thể đọc lại dữ liệu qua ranh giới dịch vụ hoặc kho dữ liệu. |
-| Người dùng thao tác và backend lưu đúng | UI + API | Cần bằng chứng từ cả tương tác và trạng thái. |
-| Dữ liệu backend hiển thị đúng | API chuẩn bị dữ liệu + UI | API tạo trạng thái đầu vào, UI xác minh cách trình bày. |
-| Hành trình thanh toán quan trọng | UI E2E + API assertion có chọn lọc | Cần xác minh trải nghiệm và kết quả giao dịch. |
-| Tương thích nhiều trình duyệt | UI test | API test không kiểm tra rendering và hành vi browser. |
+| Pricing rules and boundary values | API or unit tests at suitable layer | Numerous data combinations need fast execution. |
+| API schemas and error codes | API/contract test | Objective sits at the service contract. |
+| Endpoint authorization | API test | Direct requests must be tested at the security boundary. |
+| Buttons, forms, and navigation | UI test | Behavior emerges only through the interface. |
+| Responsiveness and accessibility | UI test | Requires observing layout and interaction methods. |
+| Post-action data state | API test or integration test | Can re-read data across service boundary or data store. |
+| User acts and backend persists accurately | UI + API | Requires evidence from both interaction and state. |
+| Backend data displays properly | API setup + UI | API creates input state; UI verifies presentation. |
+| Critical checkout journey | UI E2E + selective API assertions | Needs verification of both experience and transaction result. |
+| Multi-browser compatibility | UI test | API tests do not check rendering or browser behavior. |
 
-Có thể dùng các câu hỏi nhanh:
+Quick guiding questions:
 
-- Nếu người dùng không mở UI mà gọi API trực tiếp, hành vi cần kiểm tra có còn ý nghĩa không? Nếu có, API test có thể phù hợp.
-- Nếu API trả đúng nhưng người dùng vẫn có thể gặp lỗi, UI test có cần thiết không? Nếu có, hãy kiểm tra giao diện.
-- Nếu cần chứng minh thao tác trên UI tạo đúng trạng thái backend, có cần cả hai không? Nếu có, thiết kế một kịch bản kết hợp có assertion riêng cho mỗi phía.
+- If a user skips the UI and calls the API directly, is the tested behavior still meaningful? If yes, API testing may fit.
+- If the API responds accurately yet users can still encounter defects, is UI testing necessary? If yes, test the interface.
+- If you must prove UI actions produce exact backend state, are both needed? If yes, design a combined scenario with distinct assertions for each side.
 
-## 6. Thiết kế luồng kiểm thử kết hợp đáng tin cậy
+## 6. Designing reliable combined test flows
 
-Một test kết hợp cần xác định rõ vai trò của từng giao diện, dữ liệu và điểm xác nhận. Nếu không, test có thể trở nên phức tạp và khó chẩn đoán.
+A combined test must define clear roles for each interface, dataset, and checkpoint. Otherwise, tests turn complex and hard to diagnose.
 
-### 6.1. Xác định điểm bắt đầu và hành động chính
+### 6.1. Defining entry point and primary action
 
-Ghi rõ test bắt đầu bằng API hay UI, và hành động nào cần được thực hiện qua giao diện thật.
+Specify whether the test begins via API or UI, and which action must happen through the real interface.
 
-Ví dụ, nếu mục tiêu là kiểm tra chức năng người dùng đổi địa chỉ giao hàng, hành động đổi địa chỉ phải được thực hiện trên UI. Nếu tạo đơn hàng lịch sử chỉ là bước chuẩn bị, có thể dùng API để giảm thời gian setup.
+For example, if testing a user changing their shipping address, the address-change action must occur in the UI. If creating historical orders is merely preparation, API setup saves time.
 
-### 6.2. Chuẩn bị dữ liệu bằng API có kiểm soát
+### 6.2. Preparing data via API under control
 
-API setup có thể tạo người dùng, vai trò, đơn hàng hoặc trạng thái cần thiết. Dữ liệu cần:
+API setup can create users, roles, orders, or required states. Data must:
 
-- Có định danh duy nhất cho từng lần chạy.
-- Không phụ thuộc vào dữ liệu của test khác.
-- Có trạng thái ban đầu rõ ràng.
-- Được dọn dẹp hoặc cô lập sau khi test.
-- Không chứa bí mật hoặc dữ liệu cá nhân thật không cần thiết.
+- Carry a unique identifier per run.
+- Stay independent of other tests' data.
+- Have a clear initial state.
+- Be cleaned up or isolated after testing.
+- Contain no real secrets or unnecessary personal data.
 
-Nếu API setup bỏ qua một hành vi nằm trong phạm vi cần kiểm tra, hãy tạo một test khác để kiểm tra hành vi đó qua UI hoặc API đúng mục tiêu.
+If API setup bypasses behavior within the target test scope, create a separate test covering that behavior via UI or API appropriately.
 
-### 6.3. Thực hiện hành động qua giao diện khi đó là mục tiêu
+### 6.3. Executing target actions via UI
 
-Dùng selector ổn định như role, accessible name hoặc test ID được quản lý. Ưu tiên thao tác gần với cách người dùng tương tác. Tránh phụ thuộc vào vị trí pixel hoặc cấu trúc DOM quá sâu nếu không cần thiết.
+Use stable selectors such as roles, accessible names, or managed test IDs. Prefer interactions closely matching real user actions. Avoid relying on pixel coordinates or overly deep DOM structures unnecessarily.
 
-Chờ điều kiện có ý nghĩa như nút được bật, thông báo xuất hiện, trạng thái tải kết thúc hoặc trang chuyển sang trạng thái mong đợi. Tránh dùng thời gian chờ cố định dài vì nó làm test chậm và vẫn có thể thất bại khi môi trường chậm hơn dự kiến.
+Wait on meaningful conditions—button enabled, notification visible, loading complete, or page transitioned to expected state. Avoid long fixed waits because they slow suites and still fail when environments run slower than expected.
 
-### 6.4. Xác minh backend qua API
+### 6.4. Verifying backend via API
 
-Sau thao tác UI, gọi API đọc dữ liệu hoặc trạng thái liên quan. Kiểm tra những trường có ý nghĩa với mục tiêu, chẳng hạn:
+After UI actions, call APIs reading relevant data or state. Check fields meaningful to the objective, such as:
 
-- ID tài nguyên.
-- Trạng thái nghiệp vụ.
-- Số tiền, đơn vị tiền tệ hoặc dữ liệu đã cập nhật.
-- Thời điểm và chủ sở hữu.
-- Trạng thái xử lý bất đồng bộ.
+- Resource ID.
+- Business status.
+- Amount, currency, or updated fields.
+- Timestamp and owner.
+- Asynchronous processing status.
 
-Nếu dữ liệu cập nhật bất đồng bộ, dùng polling có giới hạn và điều kiện rõ ràng thay vì truy vấn một lần rồi giả định dữ liệu đã sẵn sàng.
+If data updates asynchronously, use bounded polling with clear conditions rather than querying once and assuming readiness.
 
-### 6.5. Xác minh lại UI khi cần
+### 6.5. Re-verifying UI when needed
 
-Nếu mục tiêu bao gồm việc người dùng nhìn thấy trạng thái mới, hãy tải lại hoặc điều hướng đến màn hình phù hợp và xác nhận UI phản ánh đúng trạng thái backend. Điều này giúp phát hiện cache cũ, lỗi đồng bộ hoặc mapping hiển thị sai.
+If the objective includes users seeing the updated state, reload or navigate to the appropriate screen and verify the UI reflects backend state accurately. This catches stale caches, sync bugs, or faulty display mappings.
 
-### 6.6. Dọn dữ liệu và lưu bằng chứng
+### 6.6. Data cleanup and evidence retention
 
-Dọn tài nguyên được tạo trong test theo cách an toàn. Ghi lại ID test, request/response đã lọc dữ liệu nhạy cảm, screenshot khi hữu ích, trace ID và kết quả assertion. Khi test thất bại, bằng chứng cần đủ để biết lỗi xảy ra ở thao tác UI, API hay quá trình đồng bộ.
+Clean up test-created resources safely. Record test IDs, sanitized requests/responses, useful screenshots, trace IDs, and assertion results. When a test fails, evidence must clearly show whether the defect happened in UI interaction, API processing, or synchronization.
 
-## 7. Ví dụ: kiểm thử luồng đặt hàng
+## 7. Example: testing an ordering flow
 
-Giả sử người dùng có thể đặt hàng trên website. Luồng gồm đăng nhập, xem giỏ hàng, chọn địa chỉ, xác nhận đơn, gọi checkout API, lưu đơn hàng và hiển thị trang xác nhận.
+Suppose users can place orders on a website. The flow covers login, viewing cart, selecting address, confirming order, calling checkout API, saving the order, and displaying confirmation.
 
-### 7.1. Phân rã mục tiêu
+### 7.1. Decomposing objectives
 
-| Mục tiêu | UI | API | Kết hợp |
+| Objective | UI | API | Combined |
 |---|---|---|---|
-| Người dùng mở được giỏ hàng | Xác minh điều hướng và hiển thị. | Không cần cho mục tiêu UI. | API tạo giỏ hàng trước để chuẩn bị dữ liệu. |
-| Tổng tiền được tính đúng | Một kịch bản đại diện hiển thị tổng tiền. | Kiểm tra nhiều tổ hợp giá, thuế và giảm giá. | Xác nhận một đơn đại diện hiển thị đúng tổng tiền backend trả về. |
-| Địa chỉ không hợp lệ bị từ chối | Kiểm tra lỗi hiển thị cạnh trường. | Kiểm tra mã lỗi và schema phản hồi. | Gửi dữ liệu qua UI rồi xác minh response hoặc trạng thái không tạo đơn. |
-| Đơn hàng được tạo đúng | Xác minh trang xác nhận. | Kiểm tra tạo đơn, trạng thái và dữ liệu trả về. | UI gửi đơn, API đọc lại đơn theo ID để xác minh. |
-| Người dùng không xem đơn của người khác | Kiểm tra trang không hiển thị dữ liệu trái phép. | Gọi trực tiếp endpoint bằng tài khoản khác và xác minh bị từ chối. | Kết hợp khi cần chứng minh cả API và UI không làm lộ dữ liệu. |
+| User can open cart | Verify navigation and display. | Not needed for UI goal. | API creates cart beforehand as data setup. |
+| Total calculated properly | One representative scenario shows total. | Test numerous price, tax, and discount combinations. | Verify one representative order displays backend-returned total accurately. |
+| Invalid address rejected | Check error shown beside field. | Check error code and response schema. | Submit via UI then verify response or non-creation of order. |
+| Order created properly | Verify confirmation page. | Check creation, status, and returned data. | UI submits order; API reads order by ID to confirm. |
+| User cannot view others' orders | Verify page shows no unauthorized data. | Call endpoint directly as another user and verify denial. | Combine when needing proof neither API nor UI leaks data. |
 
-### 7.2. Ví dụ luồng kết hợp
+### 7.2. Combined flow example
 
-Một kịch bản E2E có thể thực hiện:
+An E2E scenario might execute:
 
-1. API tạo tài khoản thử nghiệm và giỏ hàng có một sản phẩm.
-2. UI đăng nhập bằng tài khoản đó.
-3. UI mở giỏ hàng và xác minh sản phẩm cùng tổng tiền hiển thị.
-4. UI chọn địa chỉ và nhấn xác nhận đặt hàng.
-5. UI hiển thị trang xác nhận có mã đơn.
-6. API đọc đơn hàng theo mã đó và xác minh chủ sở hữu, tổng tiền, địa chỉ và trạng thái.
-7. UI tải lại trang chi tiết đơn hàng và xác minh trạng thái vẫn chính xác.
+1. API creates test account and cart containing one product.
+2. UI logs in with that account.
+3. UI opens cart and verifies product and displayed total.
+4. UI selects address and clicks confirm order.
+5. UI displays confirmation page with order ID.
+6. API reads the order by that ID and verifies owner, total, address, and status.
+7. UI reloads the order detail page and verifies status remains accurate.
 
-Mỗi bước trả lời một câu hỏi riêng: API setup tạo dữ liệu đầu vào; UI xác minh hành vi người dùng; API assertion xác nhận trạng thái backend; bước tải lại UI kiểm tra dữ liệu được trình bày ổn định sau khi server phản hồi.
+Each step answers a distinct question: API setup creates input data; UI verifies user behavior; API assertion confirms backend state; UI reload checks stable presentation after server response.
 
-Nếu mục tiêu chỉ là kiểm tra API tạo đơn, không cần mở trình duyệt. Nếu mục tiêu chỉ là hiển thị một trạng thái đơn hàng đã có sẵn, có thể tạo đơn bằng API rồi chỉ kiểm tra UI. Chỉ phối hợp cả hai khi yêu cầu hoặc rủi ro cần bằng chứng từ cả hai phía.
+If the objective is solely testing the order-creation API, do not launch a browser. If the objective is solely rendering an existing order state, create the order via API and test only the UI. Combine both only when requirements or risks demand evidence from both sides.
 
-## 8. Bảo mật và tính nhất quán khi phối hợp UI/API
+## 8. Security and consistency when combining UI and API
 
-Kết hợp nhiều giao diện có thể tạo ra rủi ro nếu test dùng quyền quá rộng hoặc bỏ qua các kiểm soát mà người dùng thực tế phải đi qua.
+Combining interfaces introduces risks if tests use overly broad privileges or bypass controls real users must pass.
 
-### 8.1. Giữ đúng ngữ cảnh xác thực
+### 8.1. Preserving accurate authentication context
 
-Nếu UI dùng session cookie, CSRF token hoặc cơ chế xác thực khác API test, không nên mặc định rằng token dùng cho API có thể thay thế hoàn toàn hành trình đăng nhập. Hãy xác định mục tiêu:
+If the UI uses session cookies, CSRF tokens, or an auth mechanism different from API tests, do not assume API tokens fully substitute for the login journey. Clarify objectives:
 
-- Nếu kiểm tra đăng nhập, phải thực hiện qua UI hoặc giao thức đăng nhập thuộc phạm vi.
-- Nếu chỉ cần chuẩn bị dữ liệu, có thể dùng API test account hoặc fixture riêng.
-- Nếu kiểm tra phân quyền, cần dùng các vai trò và danh tính khác nhau.
-- Nếu kiểm tra session hết hạn, phải thực hiện điều kiện hết hạn thực tế hoặc mô phỏng có kiểm soát.
+- If testing login, run via the in-scope UI or login protocol.
+- If only preparing data, dedicated API test accounts or fixtures may be used.
+- If testing authorization, use distinct roles and identities.
+- If testing session expiration, trigger actual expiration or controlled simulation.
 
-Không chia sẻ credential production trong test. Dùng tài khoản thử nghiệm với quyền tối thiểu cần thiết và quản lý bí mật qua cơ chế phù hợp.
+Never share production credentials in tests. Use test accounts with least privilege and manage secrets properly.
 
-### 8.2. Không để API setup làm mất ý nghĩa của UI test
+### 8.2. Preventing API setup from invalidating UI tests
 
-Nếu mục tiêu là xác minh người dùng có thể tạo giỏ hàng, API tạo sẵn giỏ hàng sẽ bỏ qua hành vi đó. Có thể dùng API cho dữ liệu nền nhưng phải giữ thao tác mục tiêu trên UI.
+If the goal is verifying a user can create a cart, pre-creating the cart via API bypasses that behavior. Use APIs for background data while keeping target actions in the UI.
 
-Tương tự, nếu mục tiêu là kiểm tra luồng xác thực, không nên đăng nhập sẵn qua API rồi coi việc mở trang đã xác thực là bằng chứng đăng nhập hoạt động.
+Likewise, if testing an authentication flow, do not pre-authenticate via API and treat opening an authenticated page as proof that login works.
 
-### 8.3. Xử lý tính nhất quán cuối cùng
+### 8.3. Handling eventual consistency
 
-Một số hệ thống cập nhật dữ liệu bất đồng bộ. UI có thể hiển thị trạng thái PENDING trong khi worker đang xử lý. API assertion cần hiểu mô hình trạng thái và chờ điều kiện đúng trong giới hạn thời gian.
+Some systems update data asynchronously. The UI might show `PENDING` while workers process. API assertions must understand the state model and wait for proper conditions within time limits.
 
-Không nên coi độ trễ ngắn là lỗi nếu hợp đồng cho phép eventual consistency. Ngược lại, nếu trạng thái phải cập nhật đồng bộ theo yêu cầu, test cần xác minh điều đó thay vì nới thời gian chờ để che giấu lỗi.
+Do not treat brief latency as a defect if the contract allows eventual consistency. Conversely, if state must update synchronously per requirements, verify that directly rather than loosening timeouts to mask bugs.
 
-### 8.4. Tránh phụ thuộc vào API nội bộ không ổn định
+### 8.4. Avoiding reliance on unstable internal APIs
 
-Nếu UI test gọi endpoint nội bộ chỉ dành cho test setup, hãy giới hạn quyền và ghi rõ đó là cơ chế chuẩn bị dữ liệu. Không dùng endpoint nội bộ để xác minh hành vi người dùng nếu endpoint có thể thay đổi độc lập với hợp đồng sản phẩm.
+If a UI test calls an internal endpoint solely for test setup, restrict permissions and document it as a data-preparation mechanism. Do not use internal endpoints to verify user behavior if they can change independently of product contracts.
 
-Ưu tiên API công khai hoặc giao diện kiểm thử được quản lý. Nếu cần truy cập dữ liệu nội bộ để chẩn đoán, tách nó khỏi assertion chính và không để test phụ thuộc vào chi tiết triển khai không thuộc phạm vi.
+Prefer public APIs or managed test interfaces. If accessing internal data for diagnostics, keep it separate from main assertions and prevent tests from coupling to out-of-scope implementation details.
 
-## 9. Đánh giá chất lượng và chi phí của lựa chọn
+## 9. Evaluating quality and cost of the choice
 
-Sau khi chọn UI, API hoặc kết hợp, nhóm cần theo dõi xem cách tiếp cận có tạo bằng chứng đáng tin cậy với chi phí hợp lý không.
+After choosing UI, API, or combined testing, monitor whether the approach produces trustworthy evidence at reasonable cost.
 
-Các yếu tố nên xem xét:
+Factors to review:
 
-- **Thời gian chạy:** API test thường phù hợp với nhiều biến thể; UI test nên tập trung vào hành vi quan trọng.
-- **Độ ổn định:** theo dõi flaky test, timeout, selector lỗi và dữ liệu dùng chung.
-- **Khả năng chẩn đoán:** test cần chỉ ra lỗi ở UI, API, xác thực, dữ liệu hay đồng bộ.
-- **Mức độ đại diện:** môi trường, trình duyệt, cấu hình và dữ liệu có phản ánh rủi ro cần kiểm tra không?
-- **Chi phí bảo trì:** thay đổi layout có làm hỏng nhiều test không cần thiết? Thay đổi API có làm setup test phức tạp?
-- **Giá trị bằng chứng:** mỗi assertion có xác minh thêm một hành vi hoặc ranh giới quan trọng không?
-- **Khả năng tái lập:** test có thể chạy độc lập, có dữ liệu riêng và có cleanup rõ ràng không?
+- **Execution time:** API tests suit high variant counts; UI tests should focus on critical behaviors.
+- **Stability:** monitor flaky tests, timeouts, broken selectors, and shared data.
+- **Diagnosability:** tests should pinpoint defects in UI, API, auth, data, or sync.
+- **Representativeness:** do environments, browsers, configs, and data reflect tested risks?
+- **Maintenance cost:** do layout tweaks break too many tests unnecessarily? Do API changes complicate setup?
+- **Evidentiary value:** does each assertion verify an additional critical behavior or boundary?
+- **Reproducibility:** can tests run independently with isolated data and clear cleanup?
 
-Không nên tối ưu chỉ theo tốc độ. Một UI test chậm nhưng là bằng chứng duy nhất cho luồng thanh toán quan trọng có thể cần giữ. Ngược lại, hàng trăm UI test kiểm tra lại cùng quy tắc backend có thể chuyển phần lớn biến thể sang API test.
+Do not optimize purely for speed. A slow UI test serving as the sole evidence for a critical checkout flow may need to stay. Conversely, hundreds of UI tests re-checking identical backend rules can shift most variants into API tests.
 
-## 10. Mẫu quyết định và ghi nhận phạm vi kiểm thử
+## 10. Template for documenting decisions and test scope
 
-Có thể dùng mẫu sau khi lập kế hoạch cho một hành trình hệ thống:
+Use this template when planning a system journey:
 
 ~~~text
-Tên tính năng / hành trình:
-Phiên bản / môi trường:
-Mục tiêu và rủi ro:
+Feature / journey name:
+Version / environment:
+Objective and risks:
 
-Mục tiêu cần kiểm chứng:
-- Hành vi người dùng:
-- Quy tắc backend:
-- Trạng thái dữ liệu:
-- Hợp đồng API:
-- Khả năng truy cập / nền tảng:
+Verification targets:
+- User behavior:
+- Backend rules:
+- Data state:
+- API contract:
+- Accessibility / platform:
 
-Lựa chọn kiểm thử:
-- UI test:
-- API test:
-- Kết hợp UI + API:
+Test selection:
+- UI tests:
+- API tests:
+- Combined UI + API:
 
-Điểm bắt đầu và kết thúc:
-Dữ liệu và tài khoản thử nghiệm:
-Cấu hình / feature flag:
-Phụ thuộc và trạng thái bất đồng bộ:
+Entry and exit points:
+Test data and accounts:
+Configuration / feature flags:
+Dependencies and async states:
 
-Assertion UI:
-Assertion API:
-Điều kiện chờ và timeout:
-Cách dọn dữ liệu:
-Bằng chứng lưu lại:
+UI assertions:
+API assertions:
+Wait conditions and timeouts:
+Data cleanup approach:
+Retained evidence:
 
-Giới hạn và giả định:
-Người phụ trách:
-Tiêu chí hoàn tất:
+Limitations and assumptions:
+Owner:
+Completion criteria:
 ~~~
 
-Với mỗi test kết hợp, nên ghi rõ hành động nào thực hiện qua UI, dữ liệu nào được tạo qua API và API nào dùng để xác minh. Điều đó giúp người bảo trì hiểu test đang chứng minh điều gì và tránh vô tình bỏ qua hành vi cần kiểm tra.
+For every combined test, specify which actions run in the UI, what data is seeded via API, and which APIs verify results. This helps maintainers understand what the test proves and avoids accidentally skipping behaviors needing verification.
 
-## 11. Những sai lầm thường gặp
+## 11. Common mistakes
 
-- **Chỉ dùng UI để kiểm tra mọi quy tắc backend:** làm test chậm và khó bao phủ nhiều tổ hợp dữ liệu.
-- **Chỉ dùng API để kết luận trải nghiệm người dùng đúng:** bỏ sót lỗi hiển thị, điều hướng, tương tác và khả năng truy cập.
-- **Phối hợp UI/API nhưng không phân biệt mục tiêu:** tạo thêm assertion trùng mà không tăng bằng chứng.
-- **Chuẩn bị qua API một hành vi đáng lẽ phải kiểm tra qua UI:** khiến test bỏ qua chính hành động đang cần xác minh.
-- **Dùng API xác minh nội bộ quá sâu:** làm test gắn chặt vào triển khai và dễ hỏng khi thay đổi kiến trúc.
-- **Dùng tài khoản có quyền quá rộng:** có thể che giấu lỗi phân quyền và tạo rủi ro cho môi trường.
-- **Chờ bằng thời gian cố định:** khiến test chậm hoặc flaky; nên chờ điều kiện có ý nghĩa.
-- **Không xử lý eventual consistency:** có thể báo lỗi giả hoặc che giấu lỗi đồng bộ thực sự.
-- **Không dọn dữ liệu:** làm các lần chạy ảnh hưởng lẫn nhau.
-- **Lưu log hoặc screenshot có dữ liệu nhạy cảm:** có thể làm lộ thông tin người dùng hoặc token.
+- **Using UI alone for all backend rules:** slows tests and makes broad data coverage difficult.
+- **Using API alone to conclude user experience works:** misses display, navigation, interaction, and accessibility bugs.
+- **Combining UI/API without distinct goals:** adds redundant assertions without extra evidence.
+- **Seeding via API what should be tested via UI:** causes the test to bypass the exact behavior requiring proof.
+- **Asserting overly deep internals via API:** tightly couples tests to implementation and breaks on architectural changes.
+- **Using overly privileged accounts:** masks authorization bugs and introduces environment risk.
+- **Waiting fixed durations:** makes tests slow or flaky; wait on meaningful conditions instead.
+- **Ignoring eventual consistency:** triggers false failures or hides real synchronization defects.
+- **Skipping data cleanup:** causes test runs to interfere with each other.
+- **Saving logs or screenshots containing sensitive data:** risks leaking user info or tokens.
 
-## 12. Danh sách rà soát trước khi chốt chiến lược UI/API
+## 12. Review checklist before finalizing UI/API strategy
 
-- [ ] Mục tiêu kiểm thử được viết thành hành vi hoặc kết quả cụ thể.
-- [ ] Nhóm xác định phần nào cần bằng chứng từ trải nghiệm UI.
-- [ ] Nhóm xác định phần nào cần bằng chứng từ API hoặc dữ liệu backend.
-- [ ] UI test tập trung vào thao tác, hiển thị, điều hướng và nền tảng có rủi ro.
-- [ ] API test tập trung vào quy tắc nghiệp vụ, hợp đồng, dữ liệu và bảo mật.
-- [ ] Test kết hợp có vai trò riêng cho UI và API, không chỉ lặp assertion.
-- [ ] API setup không bỏ qua hành vi nằm trong mục tiêu UI.
-- [ ] Xác thực và phân quyền dùng đúng ngữ cảnh và vai trò thử nghiệm.
-- [ ] Điều kiện chờ xử lý được trạng thái bất đồng bộ và eventual consistency.
-- [ ] Dữ liệu, tài khoản, cấu hình và cleanup có thể tái lập.
-- [ ] Test có log và bằng chứng chẩn đoán mà không lộ dữ liệu nhạy cảm.
-- [ ] Mỗi test có người sở hữu và lý do duy trì gắn với rủi ro.
+- [ ] Test objectives are written as concrete behaviors or outcomes.
+- [ ] Team identified what needs evidence from UI experience.
+- [ ] Team identified what needs evidence from APIs or backend data.
+- [ ] UI tests focus on interactions, rendering, navigation, and risky platforms.
+- [ ] API tests focus on business rules, contracts, data, and security.
+- [ ] Combined tests assign distinct roles to UI and API, avoiding duplicate assertions.
+- [ ] API setup does not skip behaviors within UI test targets.
+- [ ] Authentication and authorization use proper context and test roles.
+- [ ] Wait conditions handle asynchronous states and eventual consistency.
+- [ ] Data, accounts, configs, and cleanup are reproducible.
+- [ ] Tests produce diagnostic logs and evidence without exposing sensitive data.
+- [ ] Every test has an owner and risk-linked rationale for maintenance.
 
-## Kết luận
+## Conclusion
 
-Chọn UI, API hay phối hợp cả hai dựa trên điều cần chứng minh. UI test xác minh người dùng có thể thao tác và nhận kết quả phù hợp; API test xác minh backend thực thi hợp đồng, quy tắc và dữ liệu; kiểm thử kết hợp chứng minh hành động qua một giao diện được phản ánh chính xác ở giao diện còn lại. Khi mỗi tầng có mục tiêu riêng, dữ liệu được kiểm soát và bằng chứng gắn với rủi ro, kiểm thử hệ thống và E2E sẽ có giá trị cao mà vẫn giữ được tốc độ và khả năng bảo trì.
+Choosing UI, API, or a combination depends on what needs to be proven. UI tests verify that users can interact and receive proper feedback; API tests verify that the backend enforces contracts, rules, and data; combined tests prove actions in one interface reflect accurately in the other. When each layer holds a clear goal, data is controlled, and evidence ties to risk, system and E2E testing deliver high value while preserving speed and maintainability.

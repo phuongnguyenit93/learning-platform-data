@@ -1,751 +1,749 @@
-# Tính thời gian cho dữ liệu, môi trường, điều tra và sửa bộ kiểm thử
+# Budgeting Time for Data, Environments, Investigation, and Test Suite Fixes
 
-Một kế hoạch kiểm thử có thể có đủ test case nhưng vẫn không khả thi nếu không tính thời gian chuẩn bị dữ liệu, chờ môi trường, điều tra thất bại và sửa bộ kiểm thử. Một pipeline chỉ ghi nhận thời gian chạy test thường đánh giá thấp công sức thực tế: runner phải được cấp phát, database cần seed, dịch vụ phụ thuộc cần sẵn sàng, artifact cần thu thập, dữ liệu tạm cần dọn và kết quả không ổn định cần được điều tra. Khi những công việc này không được dự trù, nhóm thường phải cắt phạm vi kiểm thử vào cuối chu kỳ hoặc để test flaky tồn tại lâu vì không còn thời gian sửa.
+A test plan may have enough test cases and still be unfeasible if it omits time for data preparation, environment waiting, failure investigation, and test suite fixes. A pipeline that records only test run duration underestimates real effort: runners must be provisioned, databases seeded, dependent services ready, artifacts collected, temporary data cleaned up, and unstable results investigated. When these tasks are not budgeted, teams often cut test scope late in the cycle or let flaky tests linger because no time remains to fix them.
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, tính thời gian cho dữ liệu, môi trường, điều tra và sửa bộ kiểm thử là hoạt động lập kế hoạch nguồn lực cho toàn bộ vòng đời xác thực. Mục tiêu là ước lượng đủ các công việc trực tiếp và gián tiếp, phân bổ năng lực phù hợp với rủi ro, giữ thời gian dự phòng cho bất định và đo sai lệch giữa kế hoạch với thực tế. Ước lượng cần bao gồm cả thời gian đồng hồ, công sức con người, năng lực hạ tầng và chi phí lưu giữ dữ liệu hoặc bằng chứng.
+Within **VALIDATION_TESTING_STRATEGY**, budgeting time for data, environments, investigation, and test suite fixes is resource planning across the entire validation lifecycle. The objective is to estimate direct and indirect tasks adequately, allocate capacity aligned with risk, keep contingency time for uncertainty, and measure variances between plan and actuals. Estimates must include wall-clock time, human effort, infrastructure capacity, and costs of retaining data or evidence.
 
-## 1. Xác định phạm vi nguồn lực cần tính
+## 1. Define the Resource Scope to Estimate
 
-### Không chỉ tính thời gian thực thi test
+### Do Not Count Only Test Execution Time
 
-Một chu kỳ kiểm thử thường gồm nhiều hoạt động:
+A testing cycle typically includes many activities:
 
-1. Phân tích thay đổi, yêu cầu và rủi ro để xác định phạm vi.
-2. Chuẩn bị hoặc làm mới dữ liệu kiểm thử.
-3. Cấp phát và cấu hình môi trường.
-4. Chờ dịch vụ, quyền truy cập và phụ thuộc sẵn sàng.
-5. Chạy test, theo dõi tiến trình và thu thập bằng chứng.
-6. Phân loại kết quả và điều tra lỗi.
-7. Sửa test, fixture, môi trường hoặc sản phẩm theo nguyên nhân.
-8. Chạy lại kiểm chứng sau sửa.
-9. Dọn tài nguyên, lưu artifact và cập nhật báo cáo.
+1. Analyzing changes, requirements, and risks to define scope.
+2. Preparing or refreshing test data.
+3. Provisioning and configuring environments.
+4. Waiting for services, access permissions, and dependencies to be ready.
+5. Running tests, monitoring progress, and collecting evidence.
+6. Triaging results and investigating failures.
+7. Fixing tests, fixtures, environments, or product code depending on root cause.
+8. Rerunning verification after fixes.
+9. Cleaning up resources, storing artifacts, and updating reports.
 
-Nếu kế hoạch chỉ lấy thời gian thực thi test từ lần chạy gần nhất, các hoạt động còn lại sẽ trở thành chi phí ẩn. Chi phí ẩn thường xuất hiện dưới dạng chờ đợi, thao tác thủ công, hỗ trợ ngoài kế hoạch hoặc làm thêm giờ gần ngày phát hành.
+If the plan simply takes test execution duration from the latest run, the remaining activities become hidden costs. Hidden costs usually surface as waiting, manual workarounds, unplanned support, or overtime near release day.
 
-### Phân biệt thời gian đồng hồ và công sức
+### Distinguish Wall-Clock Time and Effort
 
-Hai khái niệm cần được theo dõi riêng:
+Two quantities must be tracked separately:
 
-- **Thời gian đồng hồ (elapsed time):** khoảng thời gian từ lúc bắt đầu đến khi hoàn tất một công việc, bao gồm cả thời gian chờ.
-- **Công sức (effort):** thời gian con người hoặc tài nguyên chuyên môn thực sự được sử dụng cho công việc.
+- **Wall-clock time (elapsed time):** the span from when a task starts until it finishes, including wait time.
+- **Effort:** the actual time spent by people or specialized resources actively working on the task.
 
-Ví dụ, một lần cấp môi trường mất 40 phút theo đồng hồ nhưng chỉ cần 10 phút thao tác của kỹ sư; phần còn lại là thời gian provisioning. Một lần điều tra kéo dài hai giờ có thể chỉ có 70 phút làm việc tập trung và 50 phút chờ log, quyền hoặc phản hồi từ nhóm phụ thuộc.
+For example, provisioning an environment takes 40 wall-clock minutes yet requires only 10 minutes of engineer hands-on work; the rest is provisioning time. A two-hour investigation might involve only 70 minutes of focused analysis and 50 minutes waiting for logs, permissions, or a dependent team's reply.
 
-Cần tách hai số này để biết vấn đề nằm ở năng lực nhân sự, tự động hóa hay thời gian chờ hạ tầng. Không cộng thời gian chờ của nhiều tác vụ song song như thể tất cả đều tiêu tốn cùng một khoảng thời gian lịch.
+Separate these two metrics to see whether the bottleneck lies in staffing capacity, automation, or infrastructure wait time. Do not sum the wait times of parallel tasks as if they consume separate calendar spans sequentially.
 
-### Nhóm nguồn lực theo loại
+### Group Resources by Category
 
-| Nhóm | Ví dụ | Đơn vị có thể theo dõi |
+| Category | Examples | Trackable Units |
 |---|---|---|
-| Dữ liệu | Seed, fixture, snapshot, dữ liệu tổng hợp, reset và cleanup | Phút chuẩn bị, dung lượng, số bản ghi |
-| Môi trường | Runner, container, database, sandbox, preview environment | Phút cấp phát, giờ sử dụng, số môi trường đồng thời |
-| Thực thi | Unit, integration, E2E, performance và regression | Thời gian chạy, CPU-minute, lượt chạy |
-| Điều tra | Phân loại lỗi, đọc log/trace, tái hiện và đối soát | Giờ kỹ sư, thời gian đến nguyên nhân |
-| Sửa bộ kiểm thử | Sửa assertion, fixture, selector, helper, test flaky | Giờ sửa, số lần chạy xác minh |
-| Hỗ trợ phụ thuộc | Quyền truy cập, nhà cung cấp, vận hành và nhóm sở hữu dịch vụ | Thời gian chờ, giờ hỗ trợ |
-| Bằng chứng và quản trị | Báo cáo, artifact, review, phê duyệt và lưu giữ | Giờ xử lý, dung lượng và thời hạn |
+| Data | Seeds, fixtures, snapshots, synthetic data, reset, and cleanup | Prep minutes, storage size, record count |
+| Environments | Runners, containers, databases, sandboxes, preview environments | Provisioning minutes, usage hours, concurrent environments |
+| Execution | Unit, integration, E2E, performance, and regression | Run duration, CPU-minutes, run count |
+| Investigation | Failure triage, log/trace reading, reproduction, and reconciliation | Engineer hours, time to root cause |
+| Test suite fixes | Fixing assertions, fixtures, selectors, helpers, and flaky tests | Fix hours, verification run count |
+| Dependency support | Access permissions, vendors, operations, and service-owning teams | Wait time, support hours |
+| Evidence and governance | Reports, artifacts, reviews, approvals, and retention | Processing hours, storage size, and retention window |
 
-Phạm vi này cần được điều chỉnh theo loại sản phẩm. Một hệ thống nhúng có thể cần thiết bị vật lý và lịch sử dụng lab; một dịch vụ SaaS có thể cần tenant, sandbox nhà cung cấp và môi trường nhiều vùng.
+Adjust this scope to match the product type. An embedded system may need physical devices and lab booking schedules; a SaaS service may need tenants, vendor sandboxes, and multi-region environments.
 
-## 2. Lập danh mục công việc và đầu ra
+## 2. Build a Catalog of Tasks and Outputs
 
-### Chuyển phạm vi kiểm thử thành công việc có thể ước lượng
+### Turn Test Scope Into Estimable Work Items
 
-Mỗi nhóm test cần được phân rã thành các công việc có đầu vào, đầu ra và người sở hữu. Ví dụ, “chuẩn bị dữ liệu E2E” có thể gồm tạo tenant, cấu hình quyền, tạo sản phẩm, seed trạng thái tồn kho, tạo giao dịch sandbox và xác minh dữ liệu ban đầu.
+Each test group should be broken into tasks with clear inputs, outputs, and owners. For example, "prepare E2E data" may include creating tenants, configuring roles, creating products, seeding inventory states, generating sandbox transactions, and verifying initial data.
 
-Một work item nên nêu:
+A work item should specify:
 
-- Mục tiêu và phạm vi kiểm tra.
-- Loại dữ liệu hoặc môi trường cần có.
-- Điều kiện tiên quyết và phụ thuộc.
-- Số lượng hoặc kích thước cần chuẩn bị.
-- Phương pháp tự động hay thủ công.
-- Đầu ra cần bàn giao.
-- Tiêu chí hoàn tất.
-- Người hoặc nhóm chịu trách nhiệm.
-- Rủi ro và giả định ảnh hưởng đến ước lượng.
+- Verification objective and scope.
+- Required data or environment types.
+- Prerequisites and dependencies.
+- Quantity or size to prepare.
+- Automated or manual approach.
+- Deliverable outputs.
+- Completion criteria.
+- Responsible person or team.
+- Risks and assumptions affecting the estimate.
 
-Không ước lượng một mục quá lớn như “kiểm thử tích hợp” nếu chưa biết số dịch vụ, số hợp đồng, dataset và môi trường liên quan.
+Do not estimate an oversized item like "integration testing" without knowing the number of services, contracts, datasets, and environments involved.
 
-### Xác định đầu ra của từng nhóm công việc
+### Define Outputs for Each Work Category
 
-| Công việc | Đầu ra có thể kiểm chứng |
+| Task | Verifiable Output |
 |---|---|
-| Chuẩn bị dữ liệu | Fixture có phiên bản, seed thành công, ID và trạng thái ban đầu |
-| Chuẩn bị môi trường | Environment ID, cấu hình, phiên bản dịch vụ và health check |
-| Chạy test | Kết quả theo test, run ID, log và artifact |
-| Điều tra | Phân loại nguyên nhân, bằng chứng và lỗi được liên kết |
-| Sửa test | Thay đổi đã review và kết quả xác minh |
-| Cleanup | Registry được cập nhật, tài nguyên được thu hồi hoặc ghi nhận còn sót |
-| Báo cáo | Phạm vi đã chạy, chưa chạy, rủi ro còn lại và quyết định |
+| Data preparation | Versioned fixtures, successful seed, IDs, and initial state |
+| Environment preparation | Environment ID, configuration, service versions, and health check |
+| Test execution | Per-test results, run ID, logs, and artifacts |
+| Investigation | Root-cause classification, evidence, and linked defect |
+| Test fixes | Reviewed changes and verification results |
+| Cleanup | Updated registry, reclaimed resources, or recorded leftovers |
+| Reporting | Executed scope, unexecuted scope, residual risks, and decision |
 
-Đầu ra rõ ràng giúp phân biệt công việc hoàn thành với công việc mới chỉ bắt đầu hoặc đang bị chặn.
+Clear outputs separate completed tasks from tasks merely started or currently blocked.
 
-### Xác định quan hệ phụ thuộc và đường găng
+### Identify Dependencies and the Critical Path
 
-Một số việc có thể chạy song song, một số phải hoàn thành theo thứ tự. Ví dụ, dữ liệu chỉ có thể seed sau khi schema tương ứng đã được triển khai; E2E chỉ chạy sau khi môi trường và dịch vụ phụ thuộc sẵn sàng; điều tra chỉ bắt đầu hiệu quả khi artifact đã được thu thập.
+Some tasks can run in parallel, while others must complete sequentially. For instance, data can only be seeded after the matching schema is deployed; E2E runs only after environments and dependent services are ready; investigation starts effectively only once artifacts are collected.
 
-Hãy lập dependency graph hoặc sơ đồ luồng công việc để xác định:
+Create a dependency graph or workflow diagram to identify:
 
-- Việc nào có thể thực hiện độc lập?
-- Việc nào cần kết quả từ nhóm khác?
-- Việc nào nằm trên đường găng?
-- Có thể chuẩn bị dữ liệu hoặc test trước khi môi trường sẵn sàng không?
-- Việc nào có thể tự động hóa hoặc tái sử dụng?
-- Nếu một phụ thuộc trễ, công việc nào bị ảnh hưởng?
+- Which tasks can run independently?
+- Which tasks need outputs from other teams?
+- Which tasks lie on the critical path?
+- Can data or tests be prepared before the environment is ready?
+- Which tasks can be automated or reused?
+- If a dependency slips, which tasks are impacted?
 
-Không giả định mọi người và runner có thể làm việc song song vô hạn. Tính đến giới hạn số môi trường, database connection, sandbox quota và năng lực review.
+Do not assume infinite parallelism for people and runners. Account for limits on environment count, database connections, sandbox quotas, and review capacity.
 
-## 3. Ước lượng thời gian chuẩn bị dữ liệu
+## 3. Estimating Data Preparation Time
 
-### Phân loại dữ liệu theo kích thước và cách tạo
+### Classify Data by Size and Creation Method
 
-Dữ liệu kiểm thử có thể gồm:
+Test data may include:
 
-- Fixture nhỏ cho unit hoặc component test.
-- Dataset nghiệp vụ có quan hệ cho integration và E2E.
-- Dataset lớn cho hiệu năng và khả năng mở rộng.
-- Snapshot từ schema cũ cho migration.
-- Dữ liệu biên, dữ liệu sai định dạng và trạng thái hiếm.
-- Dữ liệu tái hiện sự cố hoặc test flaky.
-- Dữ liệu tổng hợp phục vụ kiểm thử quyền và phân tách tenant.
+- Small fixtures for unit or component tests.
+- Relational business datasets for integration and E2E.
+- Large datasets for performance and scalability.
+- Snapshots from older schemas for migrations.
+- Boundary data, malformed inputs, and rare states.
+- Reproduction datasets for incidents or flaky tests.
+- Synthetic data for permission and tenant isolation testing.
 
-Mỗi loại có chi phí khác nhau. Fixture nhỏ có thể được tạo ngay trong bộ nhớ; dataset lớn có thể cần tải, giải nén, import, index và xác minh. Dữ liệu cần tạo qua API nghiệp vụ có thể chậm hơn seed trực tiếp nhưng tạo bằng chứng sát hành vi người dùng hơn.
+Each category carries different costs. Small fixtures can be built in memory; large datasets may need downloading, extracting, importing, indexing, and verification. Data created through business APIs may be slower than direct seeding yet produces evidence closer to real user behavior.
 
-### Tính chi phí tạo mới
+### Calculate Creation Cost
 
-Các yếu tố cần tính:
+Factors to include:
 
-- Số lượng bản ghi và độ phức tạp quan hệ.
-- Cách tạo: builder, factory, API, seed, import hoặc snapshot.
-- Thời gian tạo và xác minh.
-- Giới hạn tốc độ của database hoặc dịch vụ ngoài.
-- Thời gian tạo index, cache và read model.
-- Số worker hoặc shard cần dataset riêng.
-- Số lần phải tạo lại trong một chu kỳ.
-- Khả năng tái sử dụng dữ liệu nền bất biến.
+- Record counts and relational complexity.
+- Creation method: builder, factory, API, seed, import, or snapshot.
+- Creation and verification time.
+- Rate limits of databases or external services.
+- Time to build indexes, caches, and read models.
+- Number of workers or shards needing isolated datasets.
+- Number of regenerations required per cycle.
+- Reusability of immutable baseline data.
 
-Có thể dùng công thức ước lượng ban đầu:
+An initial estimation formula can be used:
 
 \[
 T_{data}=T_{prepare}+N_{runs}\times T_{create}+T_{verify}+T_{cleanup}
 \]
 
-Trong đó, \(N_{runs}\) là số lần phải tạo dữ liệu riêng. Nếu dùng snapshot, cần cộng thời gian tạo snapshot và restore, đồng thời tính chi phí xác minh tính tương thích.
+Where \(N_{runs}\) is the number of times isolated data must be generated. If snapshots are used, add snapshot creation and restore time, plus compatibility verification effort.
 
-### Phân biệt seed, fixture và snapshot
+### Distinguish Seeds, Fixtures, and Snapshots
 
-- **Seed:** tập dữ liệu nền được quản lý phiên bản và nạp vào môi trường.
-- **Fixture:** trạng thái cụ thể mà một test hoặc suite cần.
-- **Factory/builder:** cơ chế tạo dữ liệu theo tham số và mục tiêu nghiệp vụ.
-- **Snapshot:** bản chụp trạng thái đã biết để khôi phục nhanh.
-- **Dataset sự cố:** dữ liệu tối thiểu giúp tái hiện một lỗi đã phát hiện.
+- **Seed:** version-controlled baseline dataset loaded into an environment.
+- **Fixture:** specific state required by an individual test or suite.
+- **Factory/builder:** mechanism generating data from parameters and business goals.
+- **Snapshot:** captured known state for fast restoration.
+- **Incident dataset:** minimal dataset reproducing a discovered bug.
 
-Ước lượng cần xem xét chi phí duy trì, không chỉ thời gian tạo lần đầu. Seed có thể nhanh nhưng cần cập nhật khi schema thay đổi. Snapshot có thể restore nhanh nhưng cần tạo lại khi phiên bản không còn tương thích. Fixture dùng chung giảm chi phí nhưng cần bảo đảm bất biến.
+Estimates must account for ongoing maintenance costs, not just initial creation. Seeds can be fast yet need updates when schemas evolve. Snapshots restore quickly yet must be regenerated when versions become incompatible. Shared fixtures lower cost yet require strict immutability.
 
-### Tính thời gian reset và cleanup
+### Estimate Reset and Cleanup Time
 
-Dữ liệu phải được làm mới giữa các lần chạy để tránh phụ thuộc trạng thái cũ. Cần tính thời gian:
+Data must be refreshed between runs to avoid stale-state dependencies. Account for time to:
 
-- Rollback transaction hoặc xóa theo namespace.
-- Reset database/schema hoặc restore snapshot.
-- Xóa queue message, job và outbox.
-- Invalidate cache và search index.
-- Thu hồi tài khoản, phiên và token.
-- Xóa file, bucket hoặc artifact tạm.
-- Xác minh không còn tài nguyên ngoài chính sách giữ lại.
+- Roll back transactions or delete by namespace.
+- Reset databases/schemas or restore snapshots.
+- Purge queue messages, jobs, and outboxes.
+- Invalidate caches and search indexes.
+- Revoke accounts, sessions, and tokens.
+- Delete temporary files, buckets, or artifacts.
+- Verify no resources remain outside retention policy.
 
-Không chỉ tính thời gian gọi lệnh cleanup. Cần tính thời gian kiểm tra kết quả và xử lý khi cleanup thất bại.
+Do not count only the time to invoke cleanup commands. Include time to verify cleanup succeeded and handle cleanup failures.
 
-### Lập kế hoạch cho dữ liệu cần giữ để điều tra
+### Plan for Data Retained for Investigation
 
-Một số dữ liệu cần được giữ sau khi test fail để tái hiện hoặc đối soát. Hãy phân loại:
+Some data must be kept after test failures for reproduction or reconciliation. Classify into:
 
-- Dữ liệu có thể xóa ngay sau khi xác minh.
-- Dữ liệu cần giữ trong thời gian điều tra.
-- Artifact cần lưu theo retention.
-- Audit record không được xóa theo cleanup thông thường.
-- Dữ liệu nhạy cảm cần khử định danh hoặc hạn chế truy cập.
+- Data deletable immediately after verification.
+- Data retained during investigation.
+- Artifacts stored per retention policy.
+- Audit records exempt from routine cleanup.
+- Sensitive data requiring de-identification or restricted access.
 
-Việc giữ dữ liệu làm tăng dung lượng và chi phí. Cần xác định trước thời hạn, người sở hữu và cách xóa sau khi kết thúc điều tra.
+Retaining data increases storage volume and cost. Define retention periods, owners, and post-investigation deletion procedures up front.
 
-## 4. Ước lượng thời gian và năng lực môi trường
+## 4. Estimating Environment Time and Capacity
 
-### Xác định các thành phần của môi trường
+### Identify Environment Components
 
-Môi trường kiểm thử có thể cần:
+A test environment may require:
 
-- Runner hoặc máy ảo.
-- Container, image và runtime.
-- Database, cache, broker và object storage.
-- Dịch vụ ứng dụng và worker.
-- Sandbox của nhà cung cấp.
-- DNS, routing, certificate và secret.
-- Thiết bị, trình duyệt hoặc lab vật lý.
-- Monitoring, log và trace.
+- Runners or virtual machines.
+- Containers, images, and runtimes.
+- Databases, caches, brokers, and object storage.
+- Application services and workers.
+- Vendor sandboxes.
+- DNS, routing, certificates, and secrets.
+- Physical devices, browsers, or hardware labs.
+- Monitoring, logging, and tracing.
 
-Mỗi thành phần có thời gian cấp phát, cấu hình, health check, warm-up, sử dụng và thu hồi. Nếu một môi trường gồm nhiều dịch vụ, thời gian sẵn sàng thường phụ thuộc thành phần chậm nhất hoặc chuỗi phụ thuộc.
+Each component has provisioning, configuration, health check, warm-up, usage, and teardown times. When an environment spans multiple services, readiness usually depends on the slowest component or the longest dependency chain.
 
-### Ước lượng thời gian provisioning
+### Estimate Provisioning Time
 
-Có thể phân rã:
+This can be broken down as:
 
 \[
 T_{env}=T_{queue}+T_{provision}+T_{configure}+T_{warmup}+T_{health}
 \]
 
-Trong đó:
+Where:
 
-- \(T_{queue}\): thời gian chờ tài nguyên.
-- \(T_{provision}\): thời gian tạo runner, container, database hoặc dịch vụ.
-- \(T_{configure}\): nạp cấu hình, secret và quyền.
-- \(T_{warmup}\): khởi động ứng dụng, migration, cache hoặc index.
-- \(T_{health}\): xác minh readiness và phụ thuộc.
+- \(T_{queue}\): wait time for resource allocation.
+- \(T_{provision}\): time to create runners, containers, databases, or services.
+- \(T_{configure}\): loading configs, secrets, and permissions.
+- \(T_{warmup}\): application startup, migrations, caches, or indexing.
+- \(T_{health}\): verifying readiness and dependencies.
 
-Nếu nhiều thành phần được cấp phát song song, tổng thời gian có thể gần với nhánh lâu nhất thay vì tổng tất cả. Tuy nhiên, cần cộng các bước tuần tự và thời gian điều phối.
+If components provision in parallel, total duration approaches the slowest branch rather than the sum of all branches. However, add sequential steps and orchestration overhead.
 
-### Phân biệt liveness và readiness
+### Distinguish Liveness and Readiness
 
-Một process đang chạy chưa chắc sẵn sàng nhận test. Health check cần xác minh điều kiện phù hợp:
+A running process is not automatically ready to accept tests. Health checks must verify appropriate conditions:
 
-- Ứng dụng đã khởi động.
-- Database có thể truy cập và schema đúng phiên bản.
-- Worker đã đăng ký consumer.
-- Queue và broker sẵn sàng.
-- Dịch vụ phụ thuộc đáp ứng hợp đồng cần thiết.
-- Dữ liệu seed đã được nạp và có thể đọc.
-- Secret và quyền đã được cấu hình.
+- Application has started.
+- Database is reachable and schema matches the expected version.
+- Workers have registered consumers.
+- Queues and brokers are ready.
+- Dependent services satisfy required contracts.
+- Seed data is loaded and readable.
+- Secrets and permissions are configured.
 
-Nếu test bắt đầu trước readiness, pipeline có thể ghi nhận lỗi giả do môi trường chưa hoàn tất. Ước lượng phải tính thời gian chờ readiness và xử lý khi không đạt.
+If tests start before readiness, pipelines record false failures caused by incomplete environment setup. Estimates must include readiness wait times and handling when readiness fails.
 
-### Tính năng lực môi trường đồng thời
+### Calculate Concurrent Environment Capacity
 
-Một runner có thể xử lý nhiều job nhưng database hoặc sandbox có giới hạn riêng. Cần xác định:
+One runner may handle multiple jobs while databases or sandboxes impose separate bottlenecks. Identify:
 
-- Số runner khả dụng.
-- Số môi trường có thể cấp đồng thời.
-- CPU, bộ nhớ và dung lượng đĩa.
-- Database connection pool và giới hạn I/O.
-- Queue throughput và số worker.
-- Quota API hoặc sandbox.
-- Số shard an toàn.
-- Thời gian giải phóng tài nguyên.
+- Available runner count.
+- Number of concurrently provisionable environments.
+- CPU, memory, and disk space.
+- Database connection pools and I/O limits.
+- Queue throughput and worker counts.
+- API or sandbox quotas.
+- Safe shard counts.
+- Resource release times.
 
-Không tăng concurrency chỉ dựa trên số CPU. Quá nhiều job đồng thời có thể làm database quá tải, tăng timeout và kéo dài tổng thời gian.
+Do not raise concurrency based solely on CPU count. Too many concurrent jobs can overload databases, increase timeouts, and lengthen total runtime.
 
-### Môi trường dùng chung và môi trường tạm
+### Shared Environments vs. Ephemeral Environments
 
-Môi trường dùng chung giảm thời gian provisioning nhưng có nguy cơ xung đột dữ liệu và cấu hình. Môi trường tạm tăng tính cô lập nhưng tốn thời gian và tài nguyên.
+Shared environments lower provisioning time at the risk of data and configuration collisions. Ephemeral environments increase isolation at higher time and infrastructure cost.
 
-| Lựa chọn | Lợi ích | Chi phí hoặc rủi ro |
+| Option | Benefits | Cost or Risks |
 |---|---|---|
-| Môi trường dùng chung | Provision một lần, dễ duy trì dịch vụ nền | Cạnh tranh tài nguyên, trạng thái còn sót, khó tái hiện |
-| Môi trường theo run | Cô lập tốt, dễ cleanup theo owner | Tăng thời gian tạo và chi phí hạ tầng |
-| Môi trường theo shard | Cân bằng giữa cô lập và tái sử dụng | Cần quản lý namespace và concurrency |
-| Snapshot restore | Khởi tạo dataset nhanh | Chi phí snapshot, tương thích và dung lượng |
-| Sandbox nhà cung cấp | Kiểm tra tích hợp gần thực tế | Quota, độ ổn định và giới hạn dữ liệu |
+| Shared environment | Provision once; easy to keep background services up | Resource contention, leftover state, hard reproduction |
+| Per-run environment | Strong isolation, clean teardown by owner | Higher creation time and infrastructure cost |
+| Per-shard environment | Balances isolation and reuse | Requires namespace and concurrency management |
+| Snapshot restore | Fast dataset initialization | Snapshot cost, compatibility, and storage |
+| Vendor sandbox | Realistic integration checks | Quotas, stability, and data limits |
 
-Lựa chọn cần dựa trên rủi ro của test và chi phí vòng đời. Không nhất thiết mọi unit test cần môi trường riêng; nhưng test có tác dụng phụ hoặc dữ liệu thay đổi cần ranh giới cô lập.
+Choose based on test risk and lifecycle cost. Not every unit test needs its own environment; however, tests with side effects or mutable data require clear isolation boundaries.
 
-## 5. Tính thời gian chạy test và tài nguyên thực thi
+## 5. Estimating Test Run Time and Execution Resources
 
-### Dùng dữ liệu lịch sử
+### Use Historical Data
 
-Ước lượng thời gian test nên dựa trên kết quả nhiều lần chạy gần đây, theo đúng loại runner, cấu hình và dataset. Thu thập:
+Test duration estimates should rely on multiple recent runs on matching runner types, configs, and datasets. Collect:
 
-- p50, p90 và p95 thời gian chạy.
-- Số lần chạy và số test trong suite.
-- Thời gian setup/teardown.
-- Tỷ lệ retry và flaky.
-- Mức sử dụng CPU, bộ nhớ và I/O.
-- Thời gian chờ dịch vụ ngoài.
-- Khác biệt giữa môi trường local, CI và staging.
+- p50, p90, and p95 run durations.
+- Run counts and tests per suite.
+- Setup/teardown durations.
+- Retry and flakiness rates.
+- CPU, memory, and I/O usage.
+- External service wait times.
+- Differences across local, CI, and staging environments.
 
-Không dùng một lần chạy nhanh nhất làm baseline. Một test có thời gian dao động lớn cần ngân sách và điều tra riêng.
+Do not use the fastest single run as a baseline. Tests with high runtime variance need dedicated budgets and investigation.
 
-### Ước lượng suite và shard
+### Estimate Suites and Shards
 
-Nếu suite chạy tuần tự, tổng thời gian gần bằng tổng thời gian từng test cộng setup và teardown. Khi chạy song song, thời gian phụ thuộc vào số shard, phân bố test, giới hạn tài nguyên và test chậm nhất.
+If a suite runs sequentially, total time approximates the sum of individual test times plus setup and teardown. When parallelized, duration depends on shard count, test distribution, resource limits, and the slowest test.
 
-Công thức đơn giản cho thời gian tuần tự:
+Simple formula for sequential execution:
 
 \[
 T_{serial}\approx T_{setup}+\sum_{i=1}^{n}T_i+T_{teardown}
 \]
 
-Với \(k\) worker, giới hạn lý tưởng có thể gần:
+With \(k\) workers, the ideal lower bound approaches:
 
 \[
 T_{parallel}\geq \max\left(\frac{\sum T_i}{k},T_{longest}\right)
 \]
 
-Đây chỉ là cận dưới tham khảo. Thực tế cần tính thời gian khởi tạo mỗi worker, tranh chấp tài nguyên, test không an toàn song song, hàng đợi và phần công việc không thể chia shard.
+This is only a reference lower bound. Reality must factor in per-worker startup time, resource contention, tests unsafe for parallelization, queuing, and non-shardable work.
 
-### Tính chi phí retry
+### Account for Retry Cost
 
-Retry làm tăng thời gian và tài nguyên. Nếu một test có tỷ lệ retry cao, không nên chỉ nhân thời gian trung bình với số lần thử. Cần ghi nhận:
+Retries consume extra time and resources. If a test has a high retry rate, do not simply multiply average duration by attempt count. Track:
 
-- Số test retry.
-- Số lần retry tối đa.
-- Thời gian chờ giữa các lần.
-- Tỷ lệ pass sau retry.
-- Tác dụng phụ và cleanup giữa lần chạy.
-- Thời gian điều tra flaky sau khi pipeline hoàn tất.
+- Number of retried tests.
+- Maximum retry attempts.
+- Backoff/wait time between attempts.
+- Pass rate after retry.
+- Side effects and cleanup between attempts.
+- Post-pipeline flakiness investigation time.
 
-Retry cần được xem là tín hiệu chất lượng và chi phí, không phải cơ chế làm cho báo cáo xanh.
+Retries should be treated as a quality signal and cost driver, not a mechanism to turn reports green.
 
-### Phân biệt CPU time, runner time và elapsed time
+### Distinguish CPU Time, Runner Time, and Elapsed Time
 
-- CPU time phản ánh thời gian xử lý trên CPU.
-- Runner time phản ánh thời gian tài nguyên runner bị chiếm.
-- Elapsed time phản ánh thời gian đồng hồ của công việc.
-- Tổng chi phí có thể bao gồm cả dung lượng lưu trữ, network và dịch vụ ngoài.
+- CPU time reflects active CPU processing.
+- Runner time reflects how long runner capacity is occupied.
+- Elapsed time reflects wall-clock job duration.
+- Total cost may also include storage, network, and external services.
 
-Một test chờ API 90 giây có thể dùng ít CPU nhưng vẫn giữ runner và môi trường. Tối ưu bằng cách giải phóng runner khi chờ hoặc kiểm tra bất đồng bộ có thể giảm chi phí dù elapsed time của hành trình không đổi.
+A test waiting 90 seconds on an API uses minimal CPU yet ties up a runner and environment. Optimizing by releasing runners while waiting or checking asynchronously can cut resource costs even when journey elapsed time stays the same.
 
-## 6. Dự trù thời gian điều tra lỗi
+## 6. Budgeting Defect Investigation Time
 
-### Điều tra là một phần của kế hoạch
+### Investigation Is Part of the Plan
 
-Kết quả fail không tự giải thích nguyên nhân. Nhóm cần thời gian để:
+Failed results do not explain themselves. The team needs time to:
 
-1. Phân loại sơ bộ lỗi.
-2. Xác định phiên bản, môi trường và dữ liệu.
-3. Đọc test report, log, metric và trace.
-4. Tái hiện lỗi trong điều kiện phù hợp.
-5. Phân biệt lỗi sản phẩm, test, dữ liệu, môi trường hoặc phụ thuộc.
-6. Xác định phạm vi ảnh hưởng và mức độ rủi ro.
-7. Ghi nhận lỗi và giao người xử lý.
-8. Xác minh nguyên nhân sau khi có thay đổi.
+1. Perform initial failure triage.
+2. Identify build version, environment, and data state.
+3. Read test reports, logs, metrics, and traces.
+4. Reproduce the failure under appropriate conditions.
+5. Distinguish product, test, data, environment, or dependency causes.
+6. Assess blast radius and risk severity.
+7. Log defects and assign owners.
+8. Verify root cause after changes.
 
-Nếu kế hoạch chỉ dành thời gian chạy test mà không dành thời gian điều tra, kết quả fail sẽ tích tụ thành hàng đợi không được xử lý.
+If a plan budgets only test execution without investigation time, failures pile up in an unaddressed backlog.
 
-### Ước lượng theo loại thất bại
+### Estimate by Failure Type
 
-Các nhóm lỗi có chi phí điều tra khác nhau:
+Different failure classes carry different investigation costs:
 
-| Loại thất bại | Công việc điều tra |
+| Failure Type | Investigation Work |
 |---|---|
-| Assertion sai rõ ràng | Kiểm tra expected/actual, yêu cầu và thay đổi gần nhất |
-| Test flaky | Chạy lặp có kiểm soát, kiểm tra dữ liệu, thứ tự, đồng thời và thời gian |
-| Timeout | Xem deadline, trạng thái cuối, trace và độ trễ phụ thuộc |
-| Lỗi môi trường | Kiểm tra provisioning, health, quota, cấu hình và runner |
-| Lỗi tích hợp | Đối chiếu contract, request/response và trạng thái hai phía |
-| Lỗi dữ liệu | Kiểm tra seed, fixture, migration, nguồn có thẩm quyền và cleanup |
-| Lỗi không tái hiện | Giữ artifact, seed, phiên bản và điều kiện lần chạy đầu |
+| Clear assertion mismatch | Compare expected/actual, requirements, and recent changes |
+| Flaky test | Controlled reruns; inspect data, ordering, concurrency, and timing |
+| Timeout | Inspect deadlines, final states, traces, and dependency latency |
+| Environment error | Check provisioning, health, quotas, config, and runners |
+| Integration error | Compare contracts, requests/responses, and both sides' states |
+| Data error | Check seeds, fixtures, migrations, authoritative sources, and cleanup |
+| Non-reproducible error | Preserve artifacts, seeds, versions, and first-run conditions |
 
-Ước lượng ban đầu có thể dùng dữ liệu lịch sử theo nhóm lỗi. Không gán một thời gian cố định cho mọi lỗi vì mức độ phức tạp và khả năng tái hiện khác nhau.
+Initial estimates can use historical data per failure category. Avoid assigning a single fixed time to every bug since complexity and reproducibility vary widely.
 
-### Tính thời gian đến nguyên nhân
+### Track Time to Root Cause
 
-Một chỉ số hữu ích là thời gian từ lúc phát hiện thất bại đến khi có phân loại nguyên nhân đủ để hành động. Có thể theo dõi riêng:
+A useful metric is time from failure detection to actionable root-cause classification. Track separately:
 
-- Thời gian chờ người nhận thông báo.
-- Thời gian thu thập bằng chứng.
-- Thời gian tái hiện.
-- Thời gian xác định owner.
-- Thời gian chờ nhóm phụ thuộc.
-- Thời gian phân tích kỹ thuật.
+- Wait time for someone to pick up the alert.
+- Evidence collection time.
+- Reproduction time.
+- Owner identification time.
+- Wait time for dependent teams.
+- Technical analysis time.
 
-Nếu phần lớn thời gian là chờ quyền hoặc chờ người sở hữu dịch vụ, cần cải thiện quy trình phối hợp thay vì chỉ tăng số kỹ sư kiểm thử.
+If most of the time goes to waiting for permissions or service owners, improve coordination processes rather than simply adding more test engineers.
 
-### Chuẩn bị ngân sách điều tra theo rủi ro
+### Set Investigation Budgets by Risk
 
-Dành nhiều thời gian hơn cho:
+Allocate extra time for:
 
-- Lỗi ở luồng thanh toán, dữ liệu hoặc phân quyền.
-- Migration và thay đổi schema.
-- Thay đổi shared library hoặc API dùng chung.
-- Lỗi khó tái hiện hoặc chỉ xuất hiện khi chạy song song.
-- Sự cố có thể ảnh hưởng nhiều tenant hoặc vùng.
-- Lỗi không có đủ log/trace hoặc trạng thái có thẩm quyền.
+- Failures in payment, data, or authorization flows.
+- Migrations and schema changes.
+- Changes to shared libraries or common APIs.
+- Hard-to-reproduce or concurrency-only failures.
+- Incidents potentially affecting multiple tenants or regions.
+- Failures lacking sufficient logs/traces or authoritative state.
 
-Lỗi ít ảnh hưởng và dễ khắc phục có thể xử lý trong vòng ngắn hơn, nhưng vẫn phải ghi nhận nếu nó cho thấy khoảng trống kiểm thử.
+Low-impact, easily fixed issues can take shorter loops, yet still must be logged if they reveal testing gaps.
 
-## 7. Dự trù thời gian sửa bộ kiểm thử
+## 7. Budgeting Time to Fix the Test Suite
 
-### Phân loại việc sửa
+### Classify Fix Types
 
-Không phải mọi test fail đều cần sửa test. Cần phân biệt:
+Not every failed test requires fixing the test. Distinguish:
 
-- **Sửa test:** assertion, selector, fixture, helper hoặc đồng bộ sai.
-- **Sửa dữ liệu:** seed lỗi thời, factory thiếu trường hoặc dữ liệu trùng.
-- **Sửa môi trường:** cấu hình, image, quota hoặc readiness.
-- **Sửa framework:** helper chung, adapter, reporter hoặc cơ chế retry.
-- **Sửa sản phẩm:** hành vi không đáp ứng yêu cầu.
-- **Cập nhật phạm vi:** test không còn phù hợp với yêu cầu hoặc tính năng đã thay đổi.
+- **Test fix:** wrong assertion, selector, fixture, helper, or synchronization.
+- **Data fix:** outdated seed, factory missing fields, or duplicate data.
+- **Environment fix:** configuration, image, quota, or readiness.
+- **Framework fix:** shared helper, adapter, reporter, or retry logic.
+- **Product fix:** behavior fails to meet requirements.
+- **Scope update:** test no longer matches changed requirements or features.
 
-Phân loại đúng tránh dùng thời gian sửa test để che lỗi sản phẩm hoặc sửa sản phẩm chỉ để chiều theo một assertion sai.
+Proper classification prevents using test-fix time to mask product bugs or changing product behavior merely to satisfy a faulty assertion.
 
-### Ước lượng theo phạm vi ảnh hưởng
+### Estimate by Blast Radius
 
-Sửa một selector trong một test thường khác với thay đổi helper được hàng trăm test sử dụng. Ước lượng cần tính:
+Fixing a selector in one test differs vastly from changing a helper used by hundreds of tests. Estimates should consider:
 
-- Số test bị ảnh hưởng.
-- Mức độ dùng chung của helper hoặc fixture.
-- Khả năng thay đổi hợp đồng.
-- Số môi trường cần xác minh.
-- Khả năng phát sinh lỗi ở test khác.
-- Review và cập nhật tài liệu.
-- Chạy lại bộ kiểm thử liên quan.
-- Chi phí triển khai thay đổi nếu là lỗi sản phẩm.
+- Number of affected tests.
+- Degree of sharing of the helper or fixture.
+- Potential contract changes.
+- Number of environments requiring verification.
+- Risk of breaking other tests.
+- Review and documentation updates.
+- Rerunning related test suites.
+- Deployment cost if it is a product defect.
 
-Thay đổi dùng chung cần thêm thời gian review và regression để tránh sửa một lỗi nhưng làm hỏng nhiều suite khác.
+Shared changes require extra review and regression time to avoid fixing one bug while breaking multiple suites.
 
-### Tính thời gian xác minh sau sửa
+### Budget Post-Fix Verification Time
 
-Một thay đổi chỉ được xem là hoàn tất khi có bằng chứng phù hợp. Kế hoạch nên dành thời gian cho:
+A change is complete only with proper verification evidence. Plans should budget time for:
 
-- Chạy test mục tiêu.
-- Chạy test liên quan trực tiếp.
-- Chạy lại test bị ảnh hưởng bởi helper hoặc fixture.
-- Chạy lặp để xác nhận không còn flaky.
-- Chạy song song nếu thay đổi liên quan cô lập dữ liệu.
-- Kiểm tra artifact và cleanup.
-- Review kết quả và cập nhật trạng thái.
+- Running the targeted test.
+- Running directly related tests.
+- Rerunning tests affected by shared helpers or fixtures.
+- Running repeated iterations to confirm flakiness is gone.
+- Running in parallel if the change touches data isolation.
+- Checking artifacts and cleanup.
+- Reviewing results and updating status.
 
-Không tính việc sửa code là hoàn tất nếu chưa có thời gian xác minh sau sửa.
+Never count code fixes as done without budgeting post-fix verification time.
 
-### Quản lý test flaky và nợ bảo trì
+### Manage Flaky Tests and Maintenance Debt
 
-Một test flaky có thể tiêu tốn chi phí qua nhiều lần chạy: retry, điều tra, trì hoãn review và giảm niềm tin vào pipeline. Hãy theo dõi:
+A single flaky test incurs recurring costs across runs: retries, investigations, delayed reviews, and eroded pipeline trust. Track:
 
-- Tỷ lệ flaky và số lần retry.
-- Số giờ điều tra.
-- Tuổi của test bị cách ly.
-- Số lần sửa nhưng lỗi tái xuất hiện.
-- Mức rủi ro bị mất bảo vệ khi test bị vô hiệu hóa.
-- Chi phí chạy bổ sung do retry.
+- Flakiness rate and retry counts.
+- Investigation hours.
+- Age of quarantined tests.
+- Number of fixes where flakiness recurred.
+- Risk of lost protection while a test is disabled.
+- Extra execution cost from retries.
 
-Ưu tiên sửa test có tần suất chạy cao, rủi ro bảo vệ lớn hoặc chi phí gây ra cho nhiều nhóm. Test ít chạy và rủi ro thấp có thể xếp lịch sau, nhưng phải có người sở hữu và mốc xem xét.
+Prioritize fixing tests with high run frequency, major risk coverage, or cross-team disruption. Low-frequency, low-risk tests can be scheduled later, provided they have an owner and review deadline.
 
-## 8. Lập kế hoạch nhân lực và năng lực chuyên môn
+## 8. Planning Staffing and Specialized Capacity
 
-### Xác định vai trò cần tham gia
+### Identify Required Roles
 
-Các công việc có thể cần:
+Tasks may involve:
 
-- Kỹ sư kiểm thử hoặc QA.
-- Nhà phát triển sở hữu module.
-- Kỹ sư nền tảng hoặc CI/CD.
-- Kỹ sư dữ liệu hoặc database.
-- Vận hành hoặc SRE.
-- Chuyên gia bảo mật.
-- Nhóm sở hữu tích hợp hoặc nhà cung cấp.
-- Người phê duyệt rủi ro hoặc phát hành.
+- Test engineers or QA.
+- Developers owning affected modules.
+- Platform or CI/CD engineers.
+- Data or database engineers.
+- Operations or SRE.
+- Security specialists.
+- Integration or vendor-owning teams.
+- Risk or release approvers.
 
-Không phải mọi công việc đều cần tất cả vai trò. Hãy gán người chịu trách nhiệm và người hỗ trợ dựa trên ranh giới sở hữu.
+Not every task needs every role. Assign primary owners and supporting roles based on ownership boundaries.
 
-### Tính năng lực khả dụng
+### Calculate Available Capacity
 
-Công sức kế hoạch cần tính đến:
+Planned effort must factor in:
 
-- Ngày nghỉ, trực vận hành và nhiệm vụ song song.
-- Thời gian review và phối hợp.
-- Công việc bảo trì thường xuyên.
-- Hỗ trợ release hoặc incident.
-- Thời gian học và chuyển giao.
-- Giới hạn số người có quyền truy cập môi trường hoặc dữ liệu.
+- Leave, on-call rotations, and concurrent duties.
+- Review and coordination time.
+- Routine maintenance work.
+- Release or incident support.
+- Ramp-up and handoff time.
+- Limits on who holds environment or data access permissions.
 
-Không lấy toàn bộ giờ làm việc danh nghĩa làm năng lực kiểm thử. Nếu một kỹ sư phải hỗ trợ nhiều dự án, năng lực thực tế cho nhiệm vụ này thấp hơn.
+Do not equate nominal working hours with testing capacity. If an engineer supports multiple projects, actual capacity for this work is lower.
 
-### Tránh nút thắt ở người có chuyên môn duy nhất
+### Avoid Single-Person Specialist Bottlenecks
 
-Nếu chỉ một người biết cách reset môi trường hoặc đọc trace của một dịch vụ, công việc có thể bị chặn khi người đó bận. Hãy:
+If only one person knows how to reset an environment or read a service's traces, work stalls whenever that person is busy. To prevent this:
 
-- Tài liệu hóa quy trình.
-- Tự động hóa thao tác lặp.
-- Chia sẻ quyền theo nguyên tắc tối thiểu.
-- Đào tạo người thay thế.
-- Ghi rõ owner và kênh hỗ trợ.
-- Lên lịch trước các công việc cần chuyên gia.
+- Document procedures.
+- Automate repetitive operations.
+- Share access following least-privilege principles.
+- Cross-train backups.
+- Explicitly list owners and support channels.
+- Schedule specialist-dependent work in advance.
 
-Đây cũng là nguồn lực cần tính khi dự trù thời gian điều tra và sửa.
+This coordination is also a resource cost to factor into investigation and fix budgets.
 
-## 9. Tính năng lực hạ tầng và chi phí sử dụng
+## 9. Estimating Infrastructure Capacity and Usage Costs
 
-### Tính tài nguyên đồng thời
+### Estimate Peak Concurrent Resources
 
-Tổng số job không phản ánh đầy đủ nhu cầu. Cần dự báo mức sử dụng đỉnh:
+Total job counts do not reflect peak demand. Forecast peak usage for:
 
-- Số runner đồng thời.
-- CPU và memory trên mỗi runner.
-- Dung lượng workspace.
-- Database instance và connection.
-- Queue, broker và worker.
-- Sandbox quota.
-- Băng thông và dung lượng artifact.
-- Thời gian giữ môi trường sau test.
+- Concurrent runners.
+- CPU and memory per runner.
+- Workspace disk size.
+- Database instances and connections.
+- Queues, brokers, and workers.
+- Sandbox quotas.
+- Bandwidth and artifact storage size.
+- Post-test environment retention time.
 
-Một pipeline chạy nhiều shard có thể giảm elapsed time nhưng tăng tổng tài nguyên. Cần đặt giới hạn để không làm môi trường kiểm thử ảnh hưởng dịch vụ dùng chung.
+A heavily sharded pipeline reduces elapsed time yet increases peak resource consumption. Enforce caps so test environments do not degrade shared services.
 
-### Ước lượng chi phí môi trường tạm
+### Estimate Ephemeral Environment Costs
 
-Có thể ước lượng theo:
+Costs can be modeled as:
 
 \[
 C_{env}=\sum_j (N_j\times H_j\times R_j)+C_{storage}+C_{network}
 \]
 
-Trong đó \(N_j\) là số tài nguyên loại \(j\), \(H_j\) là số giờ sử dụng và \(R_j\) là đơn giá hoặc hệ số chi phí của loại tài nguyên đó. Công thức chỉ là mô hình dự trù; dùng đơn giá và cách tính thực tế của nền tảng.
+Where \(N_j\) is the count of resource type \(j\), \(H_j\) is usage hours, and \(R_j\) is the unit price or cost factor for that resource type. This formula is only a forecasting model; apply your platform's actual unit rates and billing rules.
 
-Cần tính cả tài nguyên bị bỏ quên do cleanup thất bại. Theo dõi tuổi môi trường và số tài nguyên quá TTL giúp phát hiện chi phí mồ côi.
+Include orphaned resources left behind by failed cleanups. Tracking environment age and resources past TTL helps catch orphaned spend.
 
-### Giới hạn và phân bổ quota
+### Set Quotas and Resource Caps
 
-Đặt quota hoặc giới hạn theo:
+Enforce quotas or limits by:
 
-- Dự án hoặc nhóm.
-- Nhánh hoặc pull request.
+- Project or team.
+- Branch or pull request.
 - Run ID.
-- Loại test.
-- Môi trường.
-- Thời gian tồn tại.
-- Dung lượng artifact.
+- Test type.
+- Environment.
+- Time-to-live (TTL).
+- Artifact storage size.
 
-Khi quota gần hết, pipeline cần báo rõ và có chính sách ưu tiên. Không tự động bỏ qua kiểm thử rủi ro cao chỉ vì quota bị cạn; cần quyết định mở rộng năng lực, xếp lịch hoặc điều chỉnh phạm vi có phê duyệt.
+When approaching quota limits, pipelines should report clearly and follow prioritization policies. Never silently skip high-risk tests merely because quota ran out; decide whether to expand capacity, reschedule, or adjust scope with approval.
 
-## 10. Ước lượng bằng dữ liệu lịch sử và mức bất định
+## 10. Estimating with Historical Data and Uncertainty
 
-### Dùng ước lượng ba điểm
+### Use Three-Point Estimation
 
-Khi công việc chưa rõ, có thể dùng ba giá trị:
+When tasks are unclear, use three values:
 
-- **Lạc quan (O):** điều kiện thuận lợi, ít trở ngại.
-- **Khả dĩ nhất (M):** tình huống thường gặp.
-- **Bi quan (P):** có phụ thuộc trễ, lỗi dữ liệu hoặc cần điều tra thêm.
+- **Optimistic (O):** favorable conditions, minimal obstacles.
+- **Most likely (M):** typical scenario.
+- **Pessimistic (P):** delayed dependencies, data errors, or extra investigation needed.
 
-Một công thức tham khảo kiểu PERT:
+A PERT-style reference formula:
 
 \[
 T_{estimate}=\frac{O+4M+P}{6}
 \]
 
-Công thức giúp thể hiện bất định nhưng không thay thế dữ liệu lịch sử. Với công việc có phân phối lệch mạnh hoặc nhiều phụ thuộc, nên dùng percentile và kịch bản thay vì coi một con số là chắc chắn.
+The formula expresses uncertainty yet cannot replace historical data. For strongly skewed distributions or chained dependencies, use percentiles and scenarios instead of treating one number as guaranteed.
 
-### Ghi rõ giả định và độ tin cậy
+### State Assumptions and Confidence Levels
 
-Mỗi ước lượng cần ghi:
+Each estimate should record:
 
-- Nguồn số liệu hoặc lần chạy tham chiếu.
-- Phiên bản môi trường và dataset.
-- Giả định về số runner và concurrency.
-- Phụ thuộc bên ngoài.
-- Mức độ mới của dữ liệu lịch sử.
-- Khoảng ước lượng và độ tin cậy.
-- Điều kiện khiến phải ước lượng lại.
+- Data source or reference run.
+- Environment and dataset versions.
+- Assumptions on runner count and concurrency.
+- External dependencies.
+- Recency of historical data.
+- Estimate range and confidence level.
+- Triggers requiring re-estimation.
 
-Ví dụ, thời gian seed dataset có thể đúng khi database trống nhưng không còn đúng sau khi kích thước tăng gấp đôi. Cần ghi rõ kích thước và cấu hình tham chiếu.
+For example, a dataset seeding estimate may hold for an empty database yet break once table size doubles. State the reference size and configuration clearly.
 
-### Dùng khoảng thay vì độ chính xác giả
+### Use Ranges Instead of False Precision
 
-Nếu chưa đủ dữ liệu, báo khoảng như “20–35 phút” và nêu yếu tố có thể làm tăng thời gian. Tránh ghi “27 phút” nếu độ bất định thực tế là hàng chục phút.
+When data is sparse, report ranges like "20–35 minutes" and note factors that push duration higher. Avoid reporting "27 minutes" when actual uncertainty spans tens of minutes.
 
-Có thể chia độ tin cậy:
+Confidence can be tiered as:
 
-- Cao: công việc lặp lại, đầu vào và môi trường ổn định.
-- Trung bình: có dữ liệu tham chiếu nhưng một số phụ thuộc thay đổi.
-- Thấp: công việc mới, dữ liệu chưa rõ hoặc cần hỗ trợ bên ngoài.
+- High: repeatable work, stable inputs and environments.
+- Medium: reference data exists, though some dependencies changed.
+- Low: novel work, unclear data, or external support needed.
 
-Độ tin cậy giúp người lập kế hoạch biết nơi cần thêm khảo sát hoặc dự phòng.
+Confidence levels show planners where further discovery or contingency is required.
 
-### Cập nhật ước lượng khi có bằng chứng mới
+### Update Estimates as New Evidence Arrives
 
-Sau mỗi chu kỳ, so sánh dự kiến với thực tế theo từng nhóm công việc. Ghi nguyên nhân sai lệch:
+After each cycle, compare planned vs. actuals per task group. Record root causes of variance:
 
-- Dataset lớn hơn giả định.
-- Provisioning chậm do quota.
-- Test flaky làm tăng retry.
-- Thiếu quyền hoặc chờ nhóm khác.
-- Cleanup mất nhiều thời gian.
-- Lỗi cần tái hiện qua nhiều môi trường.
-- Sửa helper ảnh hưởng nhiều suite hơn dự kiến.
+- Dataset larger than assumed.
+- Provisioning slowed by quotas.
+- Flaky tests increased retries.
+- Missing permissions or waiting on other teams.
+- Cleanup took longer than expected.
+- Defects required reproduction across multiple environments.
+- Helper edits impacted more suites than anticipated.
 
-Cập nhật mô hình cho lần sau. Không dùng sai lệch để quy trách nhiệm cá nhân; mục tiêu là làm kế hoạch sát thực tế hơn.
+Update the model for future cycles. Do not use variance to blame individuals; the goal is making plans match reality.
 
-## 11. Phân bổ thời gian dự phòng và quản lý ưu tiên
+## 11. Allocating Contingency and Managing Priorities
 
-### Dự phòng cho bất định
+### Contingency for Uncertainty
 
-Một kế hoạch cần dự phòng cho:
+A plan needs buffer for:
 
-- Môi trường không sẵn sàng.
-- Dataset hoặc migration lỗi.
-- Test flaky và lỗi không tái hiện.
-- Nhà cung cấp hoặc nhóm phụ thuộc phản hồi chậm.
-- Sửa test dùng chung.
-- Cleanup thất bại.
-- Thay đổi phạm vi do phát hiện rủi ro mới.
+- Unready environments.
+- Broken datasets or migrations.
+- Flaky tests and non-reproducible bugs.
+- Slow vendor or dependent-team responses.
+- Shared test fixes.
+- Cleanup failures.
+- Scope shifts caused by newly uncovered risks.
 
-Dự phòng nên dựa trên lịch sử và mức bất định. Không dùng một tỷ lệ tùy ý cho mọi dự án. Khi dự phòng bị sử dụng, ghi rõ nguyên nhân và ảnh hưởng đến phạm vi hoặc mốc phát hành.
+Contingency should reflect history and uncertainty, not an arbitrary flat percentage across all projects. Whenever contingency is consumed, record why and how it affects scope or release dates.
 
-### Ưu tiên theo rủi ro và chi phí trì hoãn
+### Prioritize by Risk and Cost of Delay
 
-Khi thời gian hoặc năng lực hạn chế, ưu tiên dựa trên:
+When time or capacity is tight, prioritize by:
 
-- Mức nghiêm trọng nếu lỗi lọt.
-- Khả năng xảy ra và mức phơi nhiễm.
-- Độ khó phát hiện sau phát hành.
-- Chi phí sửa muộn.
-- Mức độ quan trọng của hành trình.
-- Khả năng tái sử dụng bằng chứng.
-- Thời gian và năng lực cần để kiểm tra.
+- Severity if a bug escapes.
+- Likelihood and exposure level.
+- Difficulty of detection post-release.
+- Cost of late remediation.
+- Criticality of the user journey.
+- Reusability of evidence.
+- Time and capacity needed to test.
 
-Một kiểm tra bảo mật hoặc dữ liệu có rủi ro cao không nên bị đẩy xuống chỉ vì nó tốn thời gian. Có thể giảm chi phí bằng cách chuẩn bị sớm, chạy song song an toàn hoặc dùng phương pháp khác tạo bằng chứng tương đương.
+High-risk security or data checks should not be dropped merely because they take time. Reduce cost by preparing early, parallelizing safely, or choosing alternative methods producing equivalent evidence.
 
-### Quản lý công việc bị chặn
+### Manage Blocked Tasks
 
-Nếu thiếu môi trường, quyền hoặc dữ liệu, ghi nhận:
+When environments, permissions, or data are missing, record:
 
-- Điều kiện đang thiếu.
-- Nhóm hoặc người có thể tháo gỡ.
-- Thời điểm cần có.
-- Công việc thay thế có thể làm trong lúc chờ.
-- Tác động đến đường găng.
-- Rủi ro nếu không hoàn tất.
+- Missing prerequisite.
+- Team or person able to unblock it.
+- Needed-by timestamp.
+- Alternative work executable while waiting.
+- Impact on the critical path.
+- Risk if uncompleted.
 
-Không ghi công việc bị chặn là đã hoàn thành. Nếu không thể thực hiện kiểm thử bắt buộc, cần báo rõ giới hạn bằng chứng và đưa ra quyết định theo thẩm quyền.
+Do not mark blocked tasks as done. If mandatory tests cannot run, report evidence limits clearly and escalate decisions per governance authority.
 
-## 12. Ví dụ: dự trù nguồn lực cho một đợt hồi quy trước phát hành
+## 12. Example: Budgeting Resources for a Pre-Release Regression Pass
 
-Giả sử một bản phát hành có thay đổi ở thanh toán, quyền thành viên và schema đơn hàng. Nhóm dự kiến chạy unit, contract, integration, E2E và một phần hồi quy rộng.
+Suppose a release modifies payments, member permissions, and the order schema. The team plans to run unit, contract, integration, E2E, and broad partial regression tests.
 
-### Phân rã công việc
+### Work Breakdown
 
-| Nhóm việc | Công việc cụ thể | Đầu ra |
+| Category | Specific Tasks | Output |
 |---|---|---|
-| Dữ liệu | Seed catalog, tạo tenant và tài khoản, dataset migration | Fixture có version và ID |
-| Môi trường | Cấp runner, database, broker và payment sandbox | Environment sẵn sàng và health check |
-| Thực thi | Unit, contract, integration và E2E | Test report và artifact |
-| Điều tra | Phân loại fail, tái hiện và xác định owner | Lỗi có nguyên nhân và bằng chứng |
-| Sửa test | Cập nhật fixture hoặc assertion, sửa flaky | Thay đổi đã xác minh |
-| Cleanup | Dọn namespace, queue, giao dịch sandbox và artifact tạm | Registry sạch hoặc tài nguyên còn lại được ghi nhận |
+| Data | Catalog seed, tenant and account creation, migration dataset | Versioned fixtures and IDs |
+| Environments | Provision runners, databases, brokers, and payment sandbox | Ready environments and health checks |
+| Execution | Unit, contract, integration, and E2E | Test reports and artifacts |
+| Investigation | Triage failures, reproduce, and assign owners | Root-caused defects and evidence |
+| Test fixes | Update fixtures or assertions, fix flakiness | Verified changes |
+| Cleanup | Purge namespaces, queues, sandbox transactions, and temp artifacts | Clean registry or logged leftovers |
 
-### Ước lượng minh họa
+### Illustrative Estimates
 
-Giả sử nhóm có dữ liệu lịch sử và đưa ra các ước lượng sau. Các con số chỉ minh họa cách lập kế hoạch, không phải chuẩn thời gian áp dụng cho mọi dự án.
+Suppose the team uses historical data to produce these estimates. Figures only illustrate planning mechanics, not universal time norms.
 
-| Công việc | Elapsed time dự kiến | Công sức dự kiến | Phụ thuộc chính |
+| Task | Expected Elapsed Time | Expected Effort | Key Dependencies |
 |---|---:|---:|---|
-| Chuẩn bị dữ liệu | 35–50 phút | 30–45 phút | Schema và seed |
-| Provision môi trường | 20–35 phút | 10–20 phút | Quota runner và dịch vụ |
-| Chạy test | 45–70 phút | 15–25 phút theo dõi | Môi trường sẵn sàng |
-| Điều tra kết quả | 30–90 phút | 30–75 phút | Artifact và owner |
-| Sửa test | 45–120 phút | 45–120 phút | Phân loại nguyên nhân |
-| Xác minh sau sửa | 25–45 phút | 15–30 phút | Thay đổi đã review |
-| Cleanup | 10–25 phút | 5–15 phút | Test đã kết thúc |
+| Data preparation | 35–50 min | 30–45 min | Schema and seeds |
+| Environment provisioning | 20–35 min | 10–20 min | Runner and service quotas |
+| Test execution | 45–70 min | 15–25 min monitoring | Environment ready |
+| Result investigation | 30–90 min | 30–75 min | Artifacts and owners |
+| Test fixes | 45–120 min | 45–120 min | Root-cause classification |
+| Post-fix verification | 25–45 min | 15–30 min | Reviewed changes |
+| Cleanup | 10–25 min | 5–15 min | Tests finished |
 
-Không cộng thẳng mọi elapsed time nếu các công việc có thể chạy song song. Hãy lập lịch theo phụ thuộc: có thể chuẩn bị fixture trong khi runner được cấp phát, nhưng test chỉ bắt đầu sau khi cả hai đạt readiness. Điều tra một test fail có thể diễn ra song song với việc chạy phần suite không bị ảnh hưởng.
+Do not sum all elapsed times blindly when tasks can run in parallel. Schedule by dependencies: fixtures can be prepared while runners provision, yet tests only start once both pass readiness. Investigating one failed test can happen alongside running unaffected suites.
 
-### Dự phòng và quyết định
+### Contingency and Decisions
 
-Nếu lịch sử cho thấy E2E thanh toán thường có biến động, dành khoảng dự phòng riêng cho sandbox và đối soát. Nếu sửa fixture dùng chung có thể ảnh hưởng nhiều suite, dành thời gian review và chạy lại các test tiêu thụ fixture đó.
+If history shows payment E2E fluctuates often, reserve dedicated contingency for the sandbox and reconciliation. If shared fixture edits may affect multiple suites, budget review time and reruns for consuming tests.
 
-Khi thời gian thực tế vượt kế hoạch, nhóm xem xét nguyên nhân và ưu tiên theo rủi ro. Có thể tăng runner hoặc sửa quy trình setup nếu đó là nút thắt; không tự động bỏ kiểm thử quyền hoặc migration để giữ mốc.
+When actuals exceed plan, examine root causes and prioritize by risk. Add runners or fix setup processes if those are bottlenecks; do not automatically drop permission or migration checks to hold a date.
 
-## 13. Theo dõi tiến độ và điều chỉnh trong chu kỳ
+## 13. Tracking Progress and Adjusting Mid-Cycle
 
-### Bảng theo dõi nguồn lực
+### Resource Tracking Sheet
 
-Một bảng theo dõi có thể có các trường:
+A tracking record can include fields such as:
 
 ~~~yaml
-work_item: "Chuẩn bị dataset hồi quy đơn hàng"
-owner: "Nhóm kiểm thử đơn hàng"
+work_item: "Prepare order regression dataset"
+owner: "Order testing team"
 estimate:
   elapsed_min: 30
   elapsed_most_likely: 40
   elapsed_max: 60
   effort_hours: 0.75
 dependencies:
-  - "Migration schema 2026.11"
-  - "Seed catalog v12"
+  - "Schema migration 2026.11"
+  - "Catalog seed v12"
 status: "IN_PROGRESS"
 actual:
   elapsed_minutes: null
   effort_hours: null
-blocker: null
-output: "Fixture version và registry ID"
-risk_if_delayed: "Trễ E2E thanh toán và migration"
+  blocker: null
+output: "Fixture version and registry ID"
+risk_if_delayed: "Delays payment and migration E2E"
 ~~~
 
-Đây là cấu trúc minh họa. Dùng tên trạng thái, trường và công cụ quản lý thực tế của nhóm. Không điền số liệu giả định vào báo cáo vận hành như dữ liệu thực.
+This structure is illustrative. Use your team's real status names, fields, and tracking tools. Never enter hypothetical numbers into operational reports as actual data.
 
-### Theo dõi sai lệch
+### Track Variances
 
-So sánh kế hoạch và thực tế theo nhóm:
+Compare planned vs. actuals by category:
 
-- Dữ liệu mất bao lâu để tạo, reset và cleanup?
-- Môi trường chờ bao lâu trước readiness?
-- Test chạy có đúng baseline không?
-- Điều tra mất bao lâu đến khi phân loại?
-- Sửa test có ảnh hưởng rộng hơn dự kiến không?
-- Bao nhiêu thời gian dự phòng đã dùng?
-- Có tài nguyên hoặc artifact còn sót không?
+- How long did data take to create, reset, and clean up?
+- How long did environments wait before readiness?
+- Did test runs match the baseline?
+- How long did investigation take to reach classification?
+- Did test fixes affect wider suites than expected?
+- How much contingency time was spent?
+- Were any resources or artifacts left behind?
 
-Sai lệch lớn cần có nguyên nhân và hành động. Ví dụ, cleanup tăng từ 10 lên 40 phút có thể do queue consumer còn chạy, registry thiếu tài nguyên hoặc API nhà cung cấp bị giới hạn tốc độ.
+Large variances require root causes and actions. For example, cleanup jumping from 10 to 40 minutes could stem from lingering queue consumers, an under-resourced registry, or provider API rate limits.
 
-### Cập nhật dự báo khi phạm vi thay đổi
+### Update Forecasts When Scope Changes
 
-Khi phát hiện thêm rủi ro, lỗi hoặc thay đổi phạm vi:
+When new risks, defects, or scope changes appear:
 
-1. Xác định công việc mới.
-2. Đánh giá phụ thuộc và mức ưu tiên.
-3. Ước lượng elapsed time, effort và tài nguyên.
-4. Xác định phần nào có thể chạy song song.
-5. Cập nhật đường găng và dự phòng.
-6. Thông báo tác động đến mốc và phạm vi.
-7. Ghi quyết định nếu cần điều chỉnh phạm vi.
+1. Identify new tasks.
+2. Assess dependencies and priority.
+3. Estimate elapsed time, effort, and resources.
+4. Determine what can run in parallel.
+5. Update the critical path and contingency.
+6. Communicate impacts on milestones and scope.
+7. Record decisions if scope must be adjusted.
 
-Không giữ nguyên kế hoạch cũ khi đầu vào đã thay đổi đáng kể.
+Do not keep an outdated plan intact once inputs shift significantly.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-- **Chỉ tính thời gian chạy test:** bỏ qua dữ liệu, provisioning, điều tra và cleanup.
-- **Đồng nhất elapsed time với effort:** dự báo sai năng lực nhân sự và lịch.
-- **Dùng một lần chạy nhanh nhất làm baseline:** đánh giá thấp biến động thực tế.
-- **Cộng thời gian song song như tuần tự:** làm lịch dài hơn thực tế hoặc phân bổ sai người.
-- **Giả định concurrency vô hạn:** bỏ qua quota database, runner và sandbox.
-- **Không tính thời gian điều tra:** lỗi fail tích tụ mà không có người xử lý.
-- **Coi sửa test là hoàn tất khi code đã đổi:** thiếu thời gian xác minh sau sửa.
-- **Không tính cleanup và dữ liệu còn sót:** môi trường trở nên bẩn và tốn tài nguyên.
-- **Ước lượng chính xác giả:** che giấu bất định và phụ thuộc.
-- **Không cập nhật khi scope đổi:** kế hoạch nhanh chóng mất hiệu lực.
-- **Cắt test rủi ro cao để giữ deadline:** làm suy giảm bằng chứng phát hành.
-- **Không tính thời gian chờ chuyên gia:** công việc bị chặn dù tổng công sức kỹ thuật nhỏ.
-- **Không đo sai lệch sau chu kỳ:** lặp lại cùng một lỗi lập kế hoạch.
-- **Không có owner cho công việc nền:** dữ liệu, môi trường và helper lỗi thời.
+- **Counting only test run time:** omitting data, provisioning, investigation, and cleanup.
+- **Equating elapsed time with effort:** misforecasting staffing capacity and schedules.
+- **Using the fastest run as a baseline:** underestimating real variability.
+- **Summing parallel times sequentially:** inflating timelines or misallocating people.
+- **Assuming infinite concurrency:** ignoring database, runner, and sandbox quotas.
+- **Omitting investigation time:** letting failures accumulate unassigned.
+- **Treating test fixes as done on code edit:** omitting post-fix verification time.
+- **Skipping cleanup and leftover data:** polluting environments and wasting resources.
+- **False precision in estimates:** masking uncertainty and dependencies.
+- **Not updating when scope changes:** letting plans become obsolete quickly.
+- **Cutting high-risk tests to hit deadlines:** weakening release evidence.
+- **Omitting specialist wait time:** leaving work blocked despite small technical effort.
+- **Not measuring post-cycle variance:** repeating the same planning mistakes.
+- **No owner for foundational work:** letting data, environments, and helpers decay.
 
-## 15. Đầu ra cần có trước khi chốt kế hoạch nguồn lực kiểm thử
+## 15. Required Outputs Before Finalizing a Test Resource Plan
 
-Một kế hoạch đủ dùng nên có:
+An adequate plan should cover:
 
-1. **Phạm vi kiểm thử:** yêu cầu, rủi ro, module, hành trình và cấp test.
-2. **Danh mục công việc:** dữ liệu, môi trường, thực thi, điều tra, sửa, xác minh và cleanup.
-3. **Đầu ra và tiêu chí hoàn tất:** bằng chứng cần bàn giao cho từng work item.
-4. **Ước lượng thời gian:** elapsed time, effort và khoảng bất định.
-5. **Kế hoạch dữ liệu:** seed, fixture, snapshot, reset, cleanup và retention.
-6. **Kế hoạch môi trường:** loại môi trường, provisioning, readiness, quota và concurrency.
-7. **Ngân sách thực thi:** thời gian suite, shard, retry và tài nguyên máy chạy.
-8. **Ngân sách điều tra:** phân loại, tái hiện, hỗ trợ phụ thuộc và xử lý lỗi.
-9. **Ngân sách sửa:** phạm vi ảnh hưởng, review và chạy xác minh sau sửa.
-10. **Năng lực nhân sự:** owner, người hỗ trợ, kỹ năng và thời gian khả dụng.
-11. **Dự phòng và ưu tiên:** rủi ro, phụ thuộc, công việc bị chặn và điều kiện mở rộng.
-12. **Theo dõi thực tế:** baseline, sai lệch, chi phí và hành động cải thiện.
+1. **Test scope:** requirements, risks, modules, journeys, and test layers.
+2. **Task catalog:** data, environments, execution, investigation, fixes, verification, and cleanup.
+3. **Outputs and completion criteria:** deliverable evidence for each work item.
+4. **Time estimates:** elapsed time, effort, and uncertainty ranges.
+5. **Data plan:** seeds, fixtures, snapshots, resets, cleanup, and retention.
+6. **Environment plan:** environment types, provisioning, readiness, quotas, and concurrency.
+7. **Execution budget:** suite durations, shards, retries, and runner resources.
+8. **Investigation budget:** triage, reproduction, dependency support, and defect handling.
+9. **Fix budget:** blast radius, reviews, and post-fix verification runs.
+10. **Staffing capacity:** owners, backups, skills, and availability windows.
+11. **Contingency and priorities:** risks, dependencies, blocked work, and scaling conditions.
+12. **Actuals tracking:** baselines, variances, costs, and improvement actions.
 
-Trước khi chốt, hãy rà soát:
+Before finalizing, review:
 
-- Có tính đủ dữ liệu, môi trường, chạy test, điều tra, sửa, xác minh và cleanup không?
-- Elapsed time và effort có được tách riêng không?
-- Ước lượng có nguồn lịch sử, giả định và độ tin cậy không?
-- Công việc song song và đường găng có được thể hiện đúng không?
-- Năng lực runner, database, sandbox và lưu trữ có đáp ứng tải đỉnh không?
-- Có thời gian cho lỗi flaky, tái hiện và hỗ trợ từ nhóm phụ thuộc không?
-- Sửa test có bao gồm review và regression sau sửa không?
-- Dự phòng có dựa trên bất định và rủi ro không?
-- Khi thiếu nguồn lực, quyết định ưu tiên có giữ được kiểm tra rủi ro cao không?
-- Có người sở hữu và đầu ra xác minh cho mỗi công việc không?
-- Có đo sai lệch và cập nhật ước lượng sau chu kỳ không?
+- Are data, environments, test runs, investigation, fixes, verification, and cleanup all included?
+- Are elapsed time and effort separated?
+- Do estimates cite historical sources, assumptions, and confidence levels?
+- Are parallel tasks and the critical path accurately represented?
+- Do runner, database, sandbox, and storage capacities handle peak loads?
+- Is time budgeted for flaky errors, reproduction, and support from dependent teams?
+- Do test fixes include review and post-fix regression?
+- Is contingency grounded in uncertainty and risk?
+- When resources are constrained, do prioritization decisions protect high-risk checks?
+- Does every task have an owner and verifiable output?
 
-Tính thời gian cho dữ liệu, môi trường, điều tra và sửa bộ kiểm thử giúp kế hoạch xác thực phản ánh toàn bộ công việc cần thiết để tạo ra bằng chứng đáng tin cậy. Khi nhóm tách thời gian chờ khỏi công sức, dùng dữ liệu lịch sử, dự trù bất định và theo dõi năng lực thực tế, các mốc kiểm thử trở nên khả thi hơn và quyết định về phạm vi minh bạch hơn. Hãy cập nhật ước lượng sau mỗi chu kỳ để kế hoạch tiếp theo sát với cách hệ thống và bộ kiểm thử đang vận hành.
-
+Budgeting time for data, environments, investigation, and test suite fixes ensures validation plans reflect all work needed to produce reliable evidence. When teams separate wait time from effort, leverage historical data, budget for uncertainty, and track actual capacity, testing milestones become more achievable and scope decisions more transparent. Update estimates after every cycle so future plans stay aligned with how the system and test suite actually operate.

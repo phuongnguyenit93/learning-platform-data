@@ -1,54 +1,54 @@
-# Dùng enum và registry khi cần quản lý danh sách biến thể được hỗ trợ
+# Using an Enum and a Registry to Manage the List of Supported Variants
 
-> **Chương:** Lựa chọn biến thể  
-> **Học phần:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Học về Abstract Factory trong Design Pattern.  
-> **Mục tiêu:** Dùng `enum` để định danh biến thể một cách an toàn về kiểu, dùng *registry* để quản lý những biến thể thực sự có thể khởi tạo, và chọn đúng `AbstractFactory` trước khi tạo các sản phẩm cùng họ.
+> **Chapter:** Variant Selection  
+> **Module:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Learning Abstract Factory in Design Patterns.  
+> **Goal:** Use an `enum` to identify variants in a type-safe manner, use a *registry* to manage variants that can actually be instantiated, and select the right `AbstractFactory` before creating products of the same family.
 
-## 1. Bài toán: có nhiều biến thể, nhưng không phải biến thể nào cũng sẵn sàng
+## 1. The Problem: Multiple Variants Exist, but Not All Are Ready
 
-Giả sử ứng dụng desktop sử dụng mẫu **Abstract Factory** để cung cấp các thành phần giao diện theo hệ điều hành:
+Suppose a desktop application uses the **Abstract Factory** pattern to provide UI components per operating system:
 
-| Biến thể giao diện | Button | Checkbox | Factory |
+| UI Variant | Button | Checkbox | Factory |
 | --- | --- | --- | --- |
 | Windows | `WindowsButton` | `WindowsCheckbox` | `WindowsFactory` |
 | macOS | `MacButton` | `MacCheckbox` | `MacFactory` |
-| Linux (dự kiến) | `LinuxButton` | `LinuxCheckbox` | `LinuxFactory` |
+| Linux (planned) | `LinuxButton` | `LinuxCheckbox` | `LinuxFactory` |
 
-Màn hình đăng nhập chỉ cần gọi:
+The login screen only needs to call:
 
 ~~~java
-GUIFactory factory = /* factory được chọn tại điểm khởi động */;
+GUIFactory factory = /* factory selected at startup */;
 Button button = factory.createButton();
 Checkbox checkbox = factory.createCheckbox();
 ~~~
 
-Khi một màn hình sử dụng **cùng một concrete factory**, Button và Checkbox đều thuộc một **họ sản phẩm**. Vấn đề tiếp theo là **chọn factory nào** khi ứng dụng chạy.
+When a screen uses **the same concrete factory**, both Button and Checkbox belong to one **product family**. The next question is **which factory to choose** when the application runs.
 
-Trong phiên bản hiện tại, sản phẩm đã triển khai Windows và macOS nhưng **chưa** cung cấp Linux. Ứng dụng cần:
+In the current release, the product implements Windows and macOS, but does **not** yet provide Linux. The application needs to:
 
-1. Nhận lựa chọn nền tảng từ cấu hình hoặc môi trường chạy.
-2. Biết chính xác danh sách biến thể **đang được hỗ trợ**.
-3. Chọn đúng concrete factory tương ứng với biến thể được yêu cầu.
-4. Thông báo rõ ràng nếu biến thể chưa được hỗ trợ, thay vì âm thầm dùng factory khác.
-5. Cho mã màn hình tiếp tục phụ thuộc vào `GUIFactory`, không tự lựa chọn lớp cụ thể.
+1. Receive the platform selection from configuration or the runtime environment.
+2. Know the exact list of **currently supported** variants.
+3. Select the concrete factory matching the requested variant.
+4. Report clearly if a variant is not yet supported, instead of silently using another factory.
+5. Keep screen code depending on `GUIFactory`, without choosing concrete classes itself.
 
-Đó là tình huống phù hợp để kết hợp **enum + registry** tại điểm lắp ghép ứng dụng (*composition root*).
+This is a fitting scenario to combine **enum + registry** at the application's *composition root*.
 
-## 2. Phân biệt enum, registry và Abstract Factory
+## 2. Distinguishing Enum, Registry, and Abstract Factory
 
-Ba thành phần giải quyết ba trách nhiệm khác nhau:
+The three components solve three different responsibilities:
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Example |
 | --- | --- | --- |
-| `enum Platform` | Định danh **những tên biến thể đã được biết trong mã nguồn** | `WINDOWS`, `MACOS`, `LINUX` |
-| `FactoryRegistry` | Lưu ánh xạ từ biến thể đến cách tạo factory **đang được đăng ký** | `WINDOWS → WindowsFactory::new` |
-| `GUIFactory` | Định nghĩa cách tạo **những loại sản phẩm cùng họ** | `createButton()`, `createCheckbox()` |
+| `enum Platform` | Identify **variant names known in the source code** | `WINDOWS`, `MACOS`, `LINUX` |
+| `FactoryRegistry` | Store mappings from variants to **currently registered** factory creators | `WINDOWS → WindowsFactory::new` |
+| `GUIFactory` | Define how to create **product types of the same family** | `createButton()`, `createCheckbox()` |
 
-**Enum không đồng nghĩa với danh sách biến thể đã hỗ trợ.** Một giá trị `LINUX` có thể tồn tại trong enum để phục vụ lộ trình phát triển, nhưng nếu chưa có `LinuxFactory` hoàn chỉnh thì registry không nên cho phép chọn Linux.
+**An enum is not synonymous with the list of supported variants.** A `LINUX` value can exist in the enum for roadmap planning, yet if a complete `LinuxFactory` is not ready, the registry should not allow selecting Linux.
 
-Ngược lại, chỉ cần thêm `LinuxFactory` vào dự án cũng chưa có nghĩa ứng dụng đã sẵn sàng: điểm khởi động còn phải đăng ký và kiểm thử biến thể đó.
+Conversely, merely adding `LinuxFactory` to the project does not mean the application is ready: the startup code must also register and test that variant.
 
-Ví dụ:
+Example:
 
 ~~~java
 enum Platform {
@@ -58,11 +58,11 @@ enum Platform {
 }
 ~~~
 
-Enum giúp trình biên dịch kiểm tra giá trị trong miền xác định, dễ tích hợp với `switch` hoặc `EnumMap`, và tránh các lỗi chính tả như `"WINODWS"` khi chuyền chuỗi qua nhiều tầng mã. Tuy nhiên, enum là **tập tên được định nghĩa khi biên dịch**; muốn thêm một giá trị chưa từng có, thông thường phải sửa mã nguồn và triển khai lại ứng dụng.
+An enum lets the compiler check values within a defined domain, integrates cleanly with `switch` or `EnumMap`, and avoids typos such as `"WINODWS"` when passing strings across code layers. However, an enum is a **set of names defined at compile time**; adding a brand-new value typically requires modifying source code and redeploying the application.
 
-## 3. Vì sao không chọn factory bằng điều kiện ở mỗi màn hình?
+## 3. Why Not Select a Factory with Conditionals in Every Screen?
 
-Một cách đơn giản là đặt điều kiện vào mã nghiệp vụ:
+A naive approach is placing conditionals in business code:
 
 ~~~java
 GUIFactory factory;
@@ -74,39 +74,39 @@ if (platform == Platform.WINDOWS) {
 }
 ~~~
 
-Đoạn mã trên ẩn một lỗi chính sách: mọi giá trị khác `WINDOWS`, kể cả `LINUX`, đều bị coi là macOS. Ứng dụng có thể vẽ một giao diện sai mà không báo lỗi.
+The snippet above hides a policy bug: every value other than `WINDOWS`, including `LINUX`, is treated as macOS. The application could render the wrong UI without reporting an error.
 
-Một biến thể khác là viết `switch` trong nhiều màn hình. Dù mỗi `switch` có thể đúng, các vị trí ấy đều phải được cập nhật khi thêm hoặc bỏ hỗ trợ một hệ điều hành.
+Another variation is writing `switch` statements in many screens. Even if each `switch` is correct, all those locations must be updated whenever an operating system is added or deprecated.
 
-Cách tổ chức tốt hơn là:
+A better structure is:
 
-- **Một điểm chọn** factory theo biến thể trong phần khởi tạo ứng dụng.
-- **Một danh sách đăng ký** cho biết biến thể nào có factory hợp lệ.
-- **Một hợp đồng chung** `GUIFactory` để mã màn hình không cần biết Windows hay macOS.
+- **One selection point** for the factory by variant during application startup.
+- **One registration list** stating which variants have valid factories.
+- **One shared contract** `GUIFactory` so screen code does not need to know Windows or macOS.
 
-> Với ứng dụng nhỏ chỉ có vài biến thể cố định, **một hàm `switch` tập trung duy nhất** vẫn có thể đủ. Registry trở nên hữu ích khi cần truy vấn danh sách được hỗ trợ, cấu hình bật/tắt một phần biến thể, quản lý các factory provider, hoặc mở rộng cách đăng ký về sau.
+> For a small application with only a few fixed variants, **a single centralized `switch` function** can still suffice. A registry becomes useful when you need to query the supported list, enable/disable a subset of variants via configuration, manage factory providers, or extend registration later.
 
-## 4. Thiết kế luồng chọn biến thể
+## 4. Designing the Variant Selection Flow
 
 ~~~mermaid
 flowchart TD
-    A["Cấu hình / hệ điều hành"] --> B["Chuyển đầu vào thành Platform"]
+    A["Configuration / OS"] --> B["Convert input to Platform"]
     B --> C["FactoryRegistry"]
-    C --> D{"Có đăng ký biến thể?"}
-    D -->|Có| E["Lấy factory provider"]
-    E --> F["Tạo một GUIFactory"]
-    F --> G["Truyền factory cho màn hình"]
+    C --> D{"Variant registered?"}
+    D -->|Yes| E["Retrieve factory provider"]
+    E --> F["Create a GUIFactory"]
+    F --> G["Pass factory to screen"]
     G --> H["createButton()"]
     G --> I["createCheckbox()"]
-    D -->|Không| J["Báo biến thể chưa được hỗ trợ"]
+    D -->|No| J["Report unsupported variant"]
 ~~~
 
-Để bảo đảm các sản phẩm trong màn hình thuộc cùng một họ, **hãy chọn factory một lần** rồi truyền factory ấy vào màn hình. Không tra registry riêng lẻ mỗi khi tạo Button hoặc Checkbox; làm vậy dễ dẫn đến việc một phần giao diện dùng cấu hình mới trong khi phần khác còn dùng cấu hình cũ.
+To ensure products on a screen belong to the same family, **select the factory once** and pass that factory into the screen. Do not look up the registry separately every time a Button or Checkbox is created; doing so can easily cause part of the UI to use a new configuration while another part still uses the old one.
 
-Các bất biến nên được duy trì:
+Invariants that should be maintained:
 
 ~~~text
-requestedPlatform phải có trong registeredPlatforms
+requestedPlatform must be in registeredPlatforms
 
 selectedFactory = registry.createFactory(requestedPlatform)
 
@@ -116,11 +116,11 @@ checkbox = selectedFactory.createCheckbox()
 family(button) = family(checkbox) = requestedPlatform
 ~~~
 
-`family(...)` là ký hiệu diễn giải ràng buộc về cùng họ; không bắt buộc là phương thức có thật của sản phẩm. Mẫu Abstract Factory tạo ra điểm tập trung để thực hiện ràng buộc đó, còn đội phát triển phải bảo đảm mỗi concrete factory trả đúng sản phẩm của họ mình.
+`family(...)` is notation expressing the same-family constraint; it does not have to be an actual method on the product. The Abstract Factory pattern creates a central place to enforce that constraint, while the development team must ensure every concrete factory returns products of its own family.
 
-## 5. Lựa chọn cấu trúc dữ liệu: EnumMap và Supplier
+## 5. Choosing Data Structures: EnumMap and Supplier
 
-Với khóa thuộc kiểu enum, Java có `EnumMap<Platform, ...>`. Đây là một lựa chọn tự nhiên cho ánh xạ từ `Platform` sang factory provider:
+For enum keys, Java provides `EnumMap<Platform, ...>`. This is a natural choice for mapping from `Platform` to a factory provider:
 
 ~~~java
 Map<Platform, Supplier<GUIFactory>> providers =
@@ -130,20 +130,20 @@ providers.put(Platform.WINDOWS, WindowsFactory::new);
 providers.put(Platform.MACOS, MacFactory::new);
 ~~~
 
-`Supplier<GUIFactory>` là giao diện hàm với phương thức `get()`. Với `WindowsFactory::new`, mỗi lần gọi `get()` sẽ tạo một `WindowsFactory` mới.
+`Supplier<GUIFactory>` is a functional interface with a `get()` method. With `WindowsFactory::new`, each call to `get()` creates a new `WindowsFactory`.
 
-Điều đó giúp phân biệt hai thời điểm:
+This separates two moments in time:
 
-1. **Đăng ký**: khai báo cách tạo factory cho từng nền tảng khi ứng dụng khởi động.
-2. **Lựa chọn**: khi đã biết nền tảng, gọi provider tương ứng để tạo factory cho màn hình hoặc phạm vi sử dụng.
+1. **Registration**: declaring how to create the factory for each platform when the application starts.
+2. **Selection**: once the platform is known, invoking the corresponding provider to create a factory for the screen or usage scope.
 
-Có thể lưu trực tiếp `Map<Platform, GUIFactory>` nếu factory không có trạng thái thay đổi và có chủ đích dùng chung một instance. Dùng `Supplier` có lợi khi cần khởi tạo theo nhu cầu, tạo instance riêng hoặc phối hợp với dependency injection. **Supplier không tự làm registry an toàn luồng**; trạng thái của các đối tượng được tạo vẫn phải được quản lý theo yêu cầu thực tế.
+You can store `Map<Platform, GUIFactory>` directly if factories have no mutable state and are intentionally shared as single instances. Using `Supplier` is advantageous when you need lazy instantiation, separate instances, or integration with dependency injection. **A `Supplier` does not automatically make the registry thread-safe**; state of the created objects must still be managed according to actual requirements.
 
-## 6. Ví dụ Java hoàn chỉnh: enum + registry + Abstract Factory
+## 6. Complete Java Example: Enum + Registry + Abstract Factory
 
-Ví dụ sau gồm một enum có ba tên biến thể, nhưng registry chỉ đăng ký hai factory đã sẵn sàng. Những sản phẩm GUI được mô phỏng bằng cách trả về chuỗi, nên không cần thư viện giao diện đồ họa để thấy kết quả.
+The following example has an enum with three variant names, while the registry registers only the two ready factories. GUI products are simulated by returning strings, so no GUI library is needed to observe the output.
 
-Lưu toàn bộ mã vào `VariantSelectionDemo.java`:
+Save the entire code to `VariantSelectionDemo.java`:
 
 ~~~java
 import java.util.Collections;
@@ -160,7 +160,7 @@ public class VariantSelectionDemo {
         WINDOWS, MACOS, LINUX
     }
 
-    // Các product interface
+    // Product interfaces
     interface Button {
         String render();
     }
@@ -169,7 +169,7 @@ public class VariantSelectionDemo {
         String render();
     }
 
-    // Abstract Factory: tạo trọn một họ giao diện
+    // Abstract Factory: creates an entire UI family
     interface GUIFactory {
         Button createButton();
         Checkbox createCheckbox();
@@ -246,7 +246,7 @@ public class VariantSelectionDemo {
             }
         }
 
-        // Trả về bản sao không thể chỉnh sửa từ bên ngoài.
+        // Returns an externally unmodifiable copy.
         Set<Platform> supportedPlatforms() {
             return Collections.unmodifiableSet(
                     EnumSet.copyOf(providers.keySet()));
@@ -267,19 +267,19 @@ public class VariantSelectionDemo {
         }
     }
 
-    // Composition root: chỉ đăng ký các biến thể đã có factory.
+    // Composition root: register only variants that already have a factory.
     static FactoryRegistry initializeRegistry() {
         Map<Platform, Supplier<GUIFactory>> registrations =
                 new EnumMap<>(Platform.class);
 
         registrations.put(Platform.WINDOWS, WindowsFactory::new);
         registrations.put(Platform.MACOS, MacFactory::new);
-        // LINUX chưa đăng ký vì chưa triển khai đầy đủ họ Linux.
+        // LINUX is not registered yet because the Linux family is not fully implemented.
 
         return new FactoryRegistry(registrations);
     }
 
-    // Client chỉ biết Abstract Factory và product interface.
+    // Client knows only Abstract Factory and product interfaces.
     static void showLoginScreen(GUIFactory factory) {
         Button loginButton = factory.createButton();
         Checkbox rememberLogin = factory.createCheckbox();
@@ -296,7 +296,7 @@ public class VariantSelectionDemo {
         showLoginScreen(registry.createFactory(Platform.WINDOWS));
         showLoginScreen(registry.createFactory(Platform.MACOS));
 
-        // Chủ động thử biến thể nằm trong enum nhưng chưa được hỗ trợ.
+        // Intentionally test a variant present in the enum but not yet supported.
         try {
             registry.createFactory(Platform.LINUX);
         } catch (IllegalArgumentException ex) {
@@ -306,14 +306,14 @@ public class VariantSelectionDemo {
 }
 ~~~
 
-Dùng JDK để biên dịch và chạy:
+Use JDK to compile and run:
 
 ~~~bash
 javac VariantSelectionDemo.java
 java VariantSelectionDemo
 ~~~
 
-Đầu ra dự kiến:
+Expected output:
 
 ~~~text
 Supported: [WINDOWS, MACOS]
@@ -324,19 +324,19 @@ Supported: [WINDOWS, MACOS]
 Unsupported platform: LINUX; supported: [WINDOWS, MACOS]
 ~~~
 
-Quan sát những điểm sau:
+Observe the following points:
 
-- `Platform.LINUX` là giá trị hợp lệ của **enum** nhưng **không có provider** trong registry.
-- `supportedPlatforms()` trả về **danh sách thực sự được đăng ký**, không đơn thuần là `Platform.values()`.
-- `createFactory()` trả về một `GUIFactory`; client không cần trực tiếp tạo `WindowsButton` hay `MacCheckbox`.
-- Tất cả sản phẩm của mỗi lần gọi `showLoginScreen(...)` đến từ **một factory đã chọn**.
-- Khi gặp biến thể không hỗ trợ, registry phát sinh lỗi có thông tin các lựa chọn hợp lệ. Đoạn `try/catch` trong `main` chỉ minh họa kết quả; ứng dụng thật có thể dừng khởi động hoặc hiển thị thông báo cấu hình phù hợp.
+- `Platform.LINUX` is a valid **enum** value but has **no provider** in the registry.
+- `supportedPlatforms()` returns the **actually registered list**, not simply `Platform.values()`.
+- `createFactory()` returns a `GUIFactory`; the client does not need to instantiate `WindowsButton` or `MacCheckbox` directly.
+- All products in each call to `showLoginScreen(...)` come from **one selected factory**.
+- When encountering an unsupported variant, the registry throws an error containing information about valid choices. The `try/catch` in `main` only illustrates the output; a real application may halt startup or display an appropriate configuration message.
 
-## 7. Chọn biến thể từ cấu hình bên ngoài
+## 7. Selecting a Variant from External Configuration
 
-Thực tế, nền tảng có thể xuất phát từ file cấu hình, biến môi trường, đối số dòng lệnh hoặc lựa chọn người dùng. Những nguồn này thường cung cấp **chuỗi**, còn registry yêu cầu `Platform`.
+In practice, the platform may come from a configuration file, environment variable, command-line argument, or user choice. These sources usually supply **strings**, whereas the registry requires `Platform`.
 
-Nên chuyển đổi và kiểm tra ở **ranh giới hệ thống**, trước khi trao enum cho phần còn lại của ứng dụng:
+Convert and validate at the **system boundary**, before handing the enum to the rest of the application:
 
 ~~~java
 import java.util.Locale;
@@ -355,10 +355,10 @@ static Platform parsePlatform(String raw) {
 }
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
-String raw = "windows"; // Lấy từ cấu hình
+String raw = "windows"; // Read from configuration
 Platform requested = parsePlatform(raw);
 
 FactoryRegistry registry = initializeRegistry();
@@ -366,20 +366,20 @@ GUIFactory factory = registry.createFactory(requested);
 showLoginScreen(factory);
 ~~~
 
-Ở đây có **hai loại lỗi** khác nhau cần thông báo rõ:
+Here there are **two distinct kinds of errors** that should be reported clearly:
 
-| Đầu vào | Bước xảy ra lỗi | Ý nghĩa |
+| Input | Step Where Error Occurs | Meaning |
 | --- | --- | --- |
-| `"winodws"` | `parsePlatform()` | Tên biến thể không thuộc enum |
-| `"linux"` | `createFactory()` | Tên hợp lệ nhưng ứng dụng chưa đăng ký hỗ trợ |
-| `"macos"` | Không có lỗi | Tên hợp lệ và đã đăng ký |
-| `"windows"` | Không có lỗi | Tên hợp lệ và đã đăng ký |
+| `"winodws"` | `parsePlatform()` | Variant name is not in the enum |
+| `"linux"` | `createFactory()` | Valid name, but the application has not registered support yet |
+| `"macos"` | No error | Valid name and registered |
+| `"windows"` | No error | Valid name and registered |
 
-Không nên tự động đổi một giá trị không hỗ trợ thành Windows hoặc macOS nếu sản phẩm chưa có chính sách *fallback* rõ ràng. Fallback ngầm có thể che giấu cấu hình sai và làm giao diện đi lệch kỳ vọng. Nếu cần fallback, hãy xác định cụ thể khi nào được dùng, hiển thị thông báo phù hợp và kiểm thử tình huống ấy.
+Do not automatically turn an unsupported value into Windows or macOS unless the product has an explicit *fallback* policy. Silent fallback can hide misconfiguration and cause the UI to diverge from expectations. If fallback is needed, specify exactly when it is used, display an appropriate message, and test that scenario.
 
-### Vì sao nên truyền factory vào client?
+### Why Pass the Factory into the Client?
 
-Một màn hình không nhất thiết phải biết tên enum hoặc tra registry:
+A screen does not need to know the enum name or look up the registry:
 
 ~~~java
 final class LoginScreen {
@@ -398,46 +398,46 @@ final class LoginScreen {
 }
 ~~~
 
-Điểm khởi động thực hiện việc lựa chọn **một lần**, sau đó truyền `GUIFactory` đến nơi cần dùng. Cách này giúp thay đổi cấu hình chọn biến thể mà không phải sửa mã hiển thị màn hình, đồng thời dễ thay factory giả khi kiểm thử.
+The startup point performs the selection **once**, then passes `GUIFactory` to where it is needed. This lets you change how variants are configured and selected without editing screen-rendering code, and makes it easy to substitute a fake factory in tests.
 
-## 8. Thêm hoặc tạm ngừng hỗ trợ biến thể
+## 8. Adding or Temporarily Disabling Variant Support
 
-### Khi triển khai thêm Linux
+### When Adding Linux Support
 
-Giả sử nhóm hoàn thành `LinuxButton`, `LinuxCheckbox` và `LinuxFactory`, trong đó các phương thức tạo đều trả về sản phẩm Linux. Thay đổi tại điểm đăng ký là:
+Suppose the team finishes `LinuxButton`, `LinuxCheckbox`, and `LinuxFactory`, where creation methods return Linux products. The change at the registration point is:
 
 ~~~java
 registrations.put(Platform.LINUX, LinuxFactory::new);
 ~~~
 
-Nếu `LINUX` đã có trong enum, không cần thêm enum constant. Nhưng phải xác nhận **mọi loại sản phẩm** trong hợp đồng `GUIFactory` đã được `LinuxFactory` hiện thực và hoạt động đúng.
+If `LINUX` is already in the enum, no new enum constant is needed. However, you must verify that **every product type** in the `GUIFactory` contract is implemented by `LinuxFactory` and works properly.
 
-Với registry trên, `supportedPlatforms()` sẽ tự đưa Linux vào danh sách được hỗ trợ sau khi đăng ký. Client chỉ nhận `GUIFactory` nên không cần một nhánh mới để chọn từng Button hoặc Checkbox.
+With the registry above, `supportedPlatforms()` will automatically include Linux in the supported list once registered. Because the client only receives `GUIFactory`, it needs no new branch to pick each Button or Checkbox.
 
-### Khi tạm ngừng hỗ trợ một biến thể
+### When Temporarily Disabling a Variant
 
-Nếu phiên bản phát hành hiện tại không cho phép Linux, đơn giản là **không đăng ký** `LINUX` trong bản registry đang triển khai. Enum vẫn có thể chứa giá trị đó; registry quyết định tập hợp sẵn sàng được sử dụng.
+If the current release does not permit Linux, simply **do not register** `LINUX` in the deployed registry. The enum can still retain the value; the registry decides the set ready for use.
 
-Đây cũng là lý do có thể cần hai khái niệm riêng:
+This is also why two separate concepts can be needed:
 
-- **Known variants:** tất cả giá trị của `Platform.values()`.
-- **Supported variants:** khóa thực tế trong `FactoryRegistry.supportedPlatforms()`.
+- **Known variants:** all values of `Platform.values()`.
+- **Supported variants:** the actual keys in `FactoryRegistry.supportedPlatforms()`.
 
-Một sản phẩm có nhiều bản phân phối hoặc tính năng được mở theo giai đoạn thường hưởng lợi từ sự tách biệt này.
+A product with multiple distributions or phased feature rollouts often benefits from this separation.
 
-### Registry nên bất biến sau khi khởi tạo
+### The Registry Should Be Immutable After Initialization
 
-Trong ví dụ, constructor **sao chép các mục đăng ký** sang `EnumMap` nội bộ, và registry **không cung cấp phương thức công khai để thêm/xóa** sau đó. Vì vậy, mã bên ngoài không thể vô tình cập nhật bảng chọn factory khi màn hình đang chạy.
+In the example, the constructor **copies the registration entries** into an internal `EnumMap`, and the registry **exposes no public methods to add or remove entries** afterward. Therefore, external code cannot accidentally alter the factory selection table while screens are running.
 
-Nếu hệ thống thực sự cần thay đổi cấu hình hỗ trợ trong lúc chạy, phải thiết kế rõ việc chuyển đổi có tính nhất quán, đồng bộ truy cập và vòng đời những màn hình đã nhận factory cũ. Không nên tự động biến một registry đơn giản thành kho trạng thái toàn cục có thể sửa từ bất kỳ đâu.
+If the system genuinely needs to change supported configuration at runtime, you must explicitly design consistent switching, synchronized access, and lifecycle handling for screens that already received an old factory. Do not casually turn a simple registry into a global mutable state store editable from anywhere.
 
-## 9. Quy tắc đăng ký: đầy đủ, duy nhất và dễ chẩn đoán
+## 9. Registration Rules: Complete, Unique, and Diagnosable
 
-Registry giúp tập trung việc chọn biến thể, nhưng còn ba yêu cầu cần kiểm tra khi khởi động.
+A registry helps centralize variant selection, yet three requirements still need checking at startup.
 
-**Thứ nhất, tính đầy đủ của họ:** mỗi provider phải trả về concrete factory tạo được **tất cả loại sản phẩm trong `GUIFactory`** thuộc đúng họ. Đăng ký `LinuxFactory` khi mới có LinuxButton nhưng chưa có LinuxCheckbox là chưa hoàn tất.
+**First, family completeness:** every provider must return a concrete factory capable of creating **all product types in `GUIFactory`** belonging to the right family. Registering `LinuxFactory` when only `LinuxButton` exists without `LinuxCheckbox` is incomplete.
 
-**Thứ hai, không đăng ký trùng:** nếu nhiều module cùng đóng góp provider, dùng `put(...)` có thể **ghi đè** provider cũ mà không cảnh báo. Khi thiết kế quy trình đăng ký động, có thể dùng:
+**Second, no duplicate registrations:** if multiple modules contribute providers, calling `put(...)` can **overwrite** an earlier provider without warning. When designing a dynamic registration flow, you can use:
 
 ~~~java
 static void registerUnique(
@@ -455,17 +455,17 @@ static void registerUnique(
 }
 ~~~
 
-Các lệnh `registrations.put(...)` trong ví dụ hoàn chỉnh ở mục 6 được viết cố định tại một chỗ và không bị trùng. Đoạn `registerUnique(...)` hữu ích hơn khi có nhiều nơi đăng ký hoặc cơ chế nạp provider.
+The `registrations.put(...)` statements in the complete example in Section 6 are written statically in one place and have no duplicates. `registerUnique(...)` is more helpful when there are multiple registration sites or a provider-loading mechanism.
 
-**Thứ ba, lỗi phải có ngữ cảnh:** thông báo nên cho biết biến thể được yêu cầu và các biến thể được hỗ trợ. Có thể bổ sung mã lỗi hoặc hướng dẫn sửa cấu hình tùy ứng dụng. Không cần để người dùng cuối nhìn thấy tên lớp Java; thông tin kỹ thuật phù hợp hơn với log chẩn đoán.
+**Third, errors must carry context:** error messages should indicate the requested variant and the supported variants. You can add error codes or configuration-fix hints depending on the application. End users do not need to see Java class names; technical details belong in diagnostic logs.
 
-### Không nhầm registry với Service Locator trong toàn bộ hệ thống
+### Do Not Confuse a Registry with a System-Wide Service Locator
 
-Registry chỉ nên phục vụ **lựa chọn phụ thuộc tại điểm khởi động hoặc cấu hình**. Nếu mọi màn hình gọi một registry toàn cục để lấy đối tượng tùy lúc, phụ thuộc của màn hình sẽ trở nên khó thấy, khó kiểm thử và khó xác định trạng thái biến thể nhất quán. Truyền `GUIFactory` qua constructor là hướng rõ ràng hơn.
+A registry should serve only **dependency selection at startup or configuration time**. If every screen queries a global registry to fetch objects on demand, screen dependencies become obscured, harder to test, and harder to keep consistent in variant state. Passing `GUIFactory` through the constructor is a cleaner direction.
 
-## 10. Kiểm thử hành vi chọn biến thể
+## 10. Testing Variant Selection Behavior
 
-Cần kiểm thử **quy tắc đăng ký** và **sản phẩm cùng họ**. Với ví dụ ở mục 6, có thể bổ sung các phép kiểm tra sau trong một lớp kiểm thử hoặc trong mã thử nghiệm:
+You need to test **registration rules** and **same-family products**. For the Section 6 example, you can add the following checks in a test class or verification code:
 
 ~~~java
 FactoryRegistry registry = initializeRegistry();
@@ -491,68 +491,67 @@ try {
     registry.createFactory(Platform.LINUX);
     throw new AssertionError("LINUX should be unsupported");
 } catch (IllegalArgumentException expected) {
-    // Đúng kỳ vọng: LINUX có trong enum nhưng chưa đăng ký.
+    // Expected: LINUX is in the enum but not registered yet.
 }
 ~~~
 
-Những kiểm tra `instanceof` này phù hợp ở **kiểm thử các concrete factory**, nơi ta cố ý xác nhận họ sản phẩm. Mã client thông thường vẫn chỉ nên phụ thuộc vào các product interface.
+These `instanceof` checks are appropriate when **testing concrete factories**, where you intentionally verify product families. Regular client code should still depend only on the product interfaces.
 
-Bộ tình huống kiểm thử tối thiểu:
+Minimum test suite:
 
-| Tình huống | Kết quả cần đạt |
+| Scenario | Expected Result |
 | --- | --- |
-| Chọn Windows | Factory Windows, Button/Checkbox thuộc Windows |
-| Chọn macOS | Factory macOS, Button/Checkbox thuộc macOS |
-| Yêu cầu Linux chưa đăng ký | Lỗi rõ ràng, không fallback ngầm |
-| Đọc tên enum sai từ cấu hình | Báo tên biến thể không hợp lệ |
-| Registry không có mục nào | Từ chối khởi tạo registry |
-| Đăng ký trùng qua `registerUnique` | Báo lỗi tại thời điểm đăng ký |
-| Thêm provider Linux đầy đủ | Danh sách hỗ trợ có Linux; client không đổi |
+| Select Windows | Windows factory, Windows Button/Checkbox |
+| Select macOS | macOS factory, macOS Button/Checkbox |
+| Request unregistered Linux | Clear error, no silent fallback |
+| Read invalid enum name from config | Report invalid variant name |
+| Registry has no entries | Reject registry initialization |
+| Duplicate registration via `registerUnique` | Report error at registration time |
+| Add complete Linux provider | Supported list includes Linux; client unchanged |
 
-Có thể kiểm tra thêm việc `supportedPlatforms()` không cho phép mã bên ngoài sửa tập biến thể, và trường hợp một `Supplier` trả về `null` được phát hiện rõ ràng.
+You can additionally test that `supportedPlatforms()` prevents external code from modifying the variant set, and that a `Supplier` returning `null` is caught explicitly.
 
-## 11. Giới hạn của enum + registry và lựa chọn thay thế
+## 11. Limitations of Enum + Registry and Alternatives
 
-| Tình huống | Hướng tiếp cận phù hợp | Lưu ý |
+| Scenario | Suitable Approach | Notes |
 | --- | --- | --- |
-| Hai biến thể cố định, không cần liệt kê khả năng hỗ trợ | Một hàm `switch` tập trung | Đơn giản hơn registry |
-| Nhiều giá trị enum, chỉ một số được triển khai trong bản phát hành | `EnumMap<Platform, Supplier<GUIFactory>>` | Tách rõ known và supported variants |
-| Cần nạp provider ở lúc khởi động qua các module | Registry được xây từ danh sách provider có kiểm tra trùng | Vẫn cần quy tắc nhất quán cho cả họ |
-| Plugin bên ngoài được phép tạo **tên biến thể hoàn toàn mới** mà lõi không biết trước | Khóa định danh mở, chẳng hạn chuỗi đã chuẩn hóa hoặc value object | Enum đóng không biểu diễn được giá trị mới nếu không sửa mã lõi |
-| Chỉ thay màu, font và khoảng cách của cùng một bộ widget | Theme / stylesheet | Chưa chắc cần nhiều concrete factory |
+| Two fixed variants, no need to list capabilities | A centralized `switch` function | Simpler than a registry |
+| Many enum values, only a subset implemented in the release | `EnumMap<Platform, Supplier<GUIFactory>>` | Clearly separates known and supported variants |
+| Need to load providers at startup across modules | Registry built from provider list with duplicate checks | Still requires same-family consistency rules |
+| External plugins allowed to introduce **brand-new variant names** unknown to core | Open identifier key, such as normalized string or value object | A closed enum cannot represent new values without editing core code |
+| Only changing colors, fonts, and spacing of the same widget set | Theme / stylesheet | Not necessarily needing multiple concrete factories |
 
-Registry là **cơ chế tra cứu và lựa chọn**, không thay thế Abstract Factory. Sau khi registry chọn đúng `GUIFactory`, chính factory ấy vẫn phải tạo các Button, Checkbox và những loại sản phẩm khác **cùng một họ**.
+A registry is a **lookup and selection mechanism**, not a replacement for Abstract Factory. After the registry selects the right `GUIFactory`, that factory still has to create Button, Checkbox, and other product types **of the same family**.
 
-Với plugin động thực sự, có thể dùng `ServiceLoader` hoặc cơ chế nạp module để tìm provider; tuy nhiên, nếu plugin có thể mang tên hoàn toàn mới thì enum được biên dịch sẵn có thể không phù hợp làm khóa duy nhất. Trước khi thiết kế cơ chế động, cần xác định khả năng mở rộng là **bật/tắt tập enum có sẵn** hay **thêm tên biến thể mới ở runtime**.
+For true dynamic plugins, `ServiceLoader` or a module-loading mechanism can discover providers; however, if plugins can bring completely new names, a precompiled enum may not work as the sole key. Before designing a dynamic mechanism, determine whether extensibility means **enabling/disabling an existing enum set** or **adding new variant names at runtime**.
 
-## 12. Bài tập vận dụng
+## 12. Practice Exercises
 
-**Bài 1 — Bổ sung Linux.** Triển khai `LinuxButton`, `LinuxCheckbox`, `LinuxFactory` trong ví dụ. Sau đó đăng ký `Platform.LINUX`, chạy lại chương trình và kiểm tra danh sách hỗ trợ cũng như đầu ra của cả hai sản phẩm Linux.
+**Exercise 1 — Add Linux.** Implement `LinuxButton`, `LinuxCheckbox`, and `LinuxFactory` in the example. Then register `Platform.LINUX`, rerun the program, and verify both the supported list and the output of both Linux products.
 
-**Bài 2 — Cấu hình không hợp lệ.** Viết hàm nhận chuỗi `"macos"`, `"linux"` và `"maccos"`. Hãy phân biệt đầu vào hợp lệ/được hỗ trợ, hợp lệ/chưa hỗ trợ và không phải tên enum hợp lệ. Tránh tự đổi tất cả lỗi sang Windows.
+**Exercise 2 — Invalid configuration.** Write a function accepting `"macos"`, `"linux"`, and `"maccos"`. Distinguish valid/supported input, valid/unsupported input, and invalid enum names. Avoid turning all errors into Windows.
 
-**Bài 3 — Phát hiện đăng ký trùng.** Thay các lệnh `put` trong giai đoạn khởi tạo bằng `registerUnique`. Thử đăng ký hai provider cho `WINDOWS` và giải thích vì sao phát hiện lỗi sớm tốt hơn ghi đè im lặng.
+**Exercise 3 — Detect duplicate registration.** Replace the `put` calls during initialization with `registerUnique`. Try registering two providers for `WINDOWS` and explain why failing early is better than silently overwriting.
 
-**Bài 4 — Đặt đúng trách nhiệm.** Có hai thiết kế:
+**Exercise 4 — Place responsibilities correctly.** Consider two designs:
 
 ~~~text
-A. LoginScreen nhận Platform, tự tra Registry toàn cục
-   rồi tạo Button và Checkbox.
+A. LoginScreen receives Platform, looks up a global Registry itself,
+   and creates Button and Checkbox.
 
-B. Điểm khởi động tra Registry một lần,
-   truyền GUIFactory vào LoginScreen qua constructor.
+B. Startup code looks up the Registry once,
+   passing GUIFactory into LoginScreen via constructor.
 ~~~
 
-Thiết kế **B** thường phù hợp hơn khi muốn làm rõ phụ thuộc và duy trì một họ giao diện ổn định trong màn hình. Hãy mô tả trường hợp ngoại lệ mà thiết kế A có thể vẫn được chủ động chọn, và cách kiểm soát việc thay đổi nền tảng giữa lúc màn hình đang tồn tại.
+Design **B** is usually more suitable when you want explicit dependencies and a stable UI family within the screen. Describe an exceptional case where Design A might still be intentionally chosen, and how to control platform changes while the screen already exists.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `Platform.values()` không phải lúc nào cũng là danh sách biến thể được hỗ trợ?
-2. Tại sao registry chỉ nên trả về `GUIFactory`, không trả riêng các sản phẩm Button và Checkbox do nhiều nguồn lựa chọn?
-3. `EnumMap` và `Supplier` đóng vai trò gì?
-4. Điều gì xảy ra khi tên biến thể hợp lệ nhưng không có factory được đăng ký?
-5. Khi nào enum trở thành giới hạn đối với hệ sinh thái plugin?
-6. Vì sao giữ registry ở điểm khởi động và tiêm factory vào client giúp việc kiểm thử dễ hơn?
+1. Why is `Platform.values()` not always the list of supported variants?
+2. Why should the registry return only `GUIFactory`, rather than returning individual Button and Checkbox products from different sources?
+3. What roles do `EnumMap` and `Supplier` play?
+4. What happens when a variant name is valid in the enum but no factory is registered?
+5. When does an enum become a limitation for a plugin ecosystem?
+6. Why does keeping the registry at startup and injecting the factory into the client make testing easier?
 
-**Ghi nhớ:** **enum** mô tả miền tên biến thể được biết trong mã, **registry** mô tả tập biến thể **đã sẵn sàng để chọn**, còn **Abstract Factory** bảo đảm cách tạo một họ sản phẩm thống nhất sau khi lựa chọn. Tách ba trách nhiệm này giúp quản lý biến thể minh bạch, báo lỗi đúng chỗ và giữ mã màn hình tập trung vào hành vi của nó.
-
+**Remember:** the **enum** describes the domain of variant names known in code, the **registry** describes the set of variants **ready to be selected**, and **Abstract Factory** guarantees creating a unified product family after selection. Separating these three responsibilities keeps variant management transparent, reports errors in the right place, and keeps screen code focused on its behavior.

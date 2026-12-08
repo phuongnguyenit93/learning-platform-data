@@ -1,55 +1,55 @@
-# Thuật toán Kruskal với DSU
+# Kruskal's Algorithm with DSU
 
-## 1. Bài toán cây khung nhỏ nhất (Minimum Spanning Tree)
+## 1. The Minimum Spanning Tree Problem
 
-Cho một đồ thị **vô hướng, có trọng số** G=(V,E), mỗi cạnh nối hai đỉnh u,v và có chi phí w(u,v). Một **cây khung (spanning tree)** là một tập cạnh nối tất cả các đỉnh thành **một cây**: liên thông và không có chu trình.
+Given an **undirected, weighted** graph `G=(V,E)`, each edge connects two vertices `u,v` and has cost `w(u,v)`. A **spanning tree** is a set of edges connecting all vertices into **a single tree**: connected and acyclic.
 
-Nếu đồ thị có n đỉnh và liên thông, mọi cây khung phải có đúng **n-1 cạnh**. Trong số các cây khung đó, **cây khung nhỏ nhất** (Minimum Spanning Tree, viết tắt MST) là cây có **tổng trọng số các cạnh nhỏ nhất**.
+If the graph has `n` vertices and is connected, every spanning tree must have exactly **`n-1` edges**. Among those spanning trees, a **Minimum Spanning Tree** (abbreviated MST) is a tree with the **minimum total edge weight**.
 
-Mô hình toán học:
+Mathematical model:
 
 ~~~text
-Chon T la tap con cua E.
+Choose T as a subset of E.
 
-Dieu kien:
-    (V,T) lien thong
-    (V,T) khong co chu trinh
-    |T| = |V|-1        (voi do thi lien thong, |V| >= 1)
+Conditions:
+    (V,T) is connected
+    (V,T) is acyclic
+    |T| = |V|-1        (for a connected graph, |V| >= 1)
 
-Muc tieu:
-    minimize SUM(weight(e)) voi moi e thuoc T
+Objective:
+    minimize SUM(weight(e)) for all e in T
 ~~~
 
-Ví dụ trong thực tế: chọn tuyến cáp nối các khu nhà, mạng ống nối các trạm, hoặc các tuyến kết nối giữa các điểm sao cho **tổng chi phí xây dựng nhỏ nhất**, nhưng vẫn đảm bảo mọi điểm liên thông.
+Real-world examples: choosing cable routes connecting buildings, pipe networks linking stations, or links between points so that **total construction cost is minimized** while keeping all points connected.
 
-Đặc điểm quan trọng:
+Key characteristics:
 
-- MST tối ưu **tổng trọng số toàn mạng**, không phải khoảng cách ngắn nhất từ một nguồn đến mọi đỉnh.
-- Đồ thị có thể có nhiều MST khác nhau có cùng tổng trọng số, đặc biệt khi tồn tại các cạnh bằng trọng số.
-- Trọng số cạnh có thể **âm, bằng 0 hoặc dương**; Kruskal vẫn đúng vì tính chất cắt và chu trình không yêu cầu trọng số không âm.
-- Cạnh tự nối (self-loop) **không bao giờ** có trong cây khung, dù trọng số rất âm, bởi nó tự tạo chu trình và không kết nối hai đỉnh khác nhau.
-- Cạnh song song giữa cùng hai đỉnh được phép xuất hiện trong multigraph; thuật toán chọn hoặc bỏ theo trọng số và tình trạng liên thông.
+- An MST optimizes **total network weight**, not shortest-path distances from a single source to every vertex.
+- A graph can have multiple distinct MSTs with the same total weight, especially when equal-weight edges exist.
+- Edge weights can be **negative, zero, or positive**; Kruskal remains valid because the cut and cycle properties do not require non-negative weights.
+- A self-loop **never** appears in a spanning tree, even with a very negative weight, because it forms a cycle by itself and connects no two distinct vertices.
+- Parallel edges between the same two vertices are allowed in multigraphs; the algorithm picks or skips them based on weight and connectivity status.
 
-### Nếu đồ thị không liên thông thì sao?
+### What If the Graph Is Disconnected?
 
-Một đồ thị vô hướng không liên thông **không có cây khung duy nhất nối tất cả đỉnh**, vì không có cạnh nào nối một số thành phần với nhau.
+A disconnected undirected graph **has no single spanning tree connecting all vertices**, because no edges connect some components to others.
 
-Trong trường hợp đó, Kruskal có thể tạo **rừng khung nhỏ nhất** (Minimum Spanning Forest, MSF): một cây khung nhỏ nhất cho **mỗi thành phần liên thông** của đồ thị gốc. Nếu đồ thị có n đỉnh và c thành phần liên thông, rừng khung chứa đúng **n-c cạnh**.
+In that case, Kruskal can produce a **Minimum Spanning Forest** (MSF): one minimum spanning tree for **each connected component** of the original graph. If the graph has `n` vertices and `c` connected components, the spanning forest contains exactly **`n-c` edges**.
 
-Cụm từ “nhỏ nhất” ở đây nghĩa là rừng phải **trải hết từng thành phần gốc** và có tổng trọng số nhỏ nhất trong những rừng thỏa điều kiện đó. Không có nghĩa được tùy ý chọn tập cạnh rỗng chỉ để làm tổng trọng số nhỏ; ngay cả khi mọi cạnh có trọng số dương, ta vẫn phải nối đủ các đỉnh nằm trong cùng một thành phần.
+"Minimum" here means the forest must **fully span each original component** and have the smallest total weight among forests satisfying that condition. It does not mean arbitrarily picking an empty edge set just to keep total weight small; even when all edges have positive weights, vertices within the same component must still be fully connected.
 
-### Phạm vi riêng của thuật toán
+### Specific Scope of the Algorithm
 
-**Kruskal** giải bài toán MST/MSF cho đồ thị **vô hướng**. Với đồ thị có hướng và yêu cầu một cây phân nhánh có gốc (minimum arborescence), Kruskal chuẩn **không áp dụng**; cần thuật toán dành cho đồ thị có hướng, chẳng hạn Chu–Liu/Edmonds trong điều kiện thích hợp.
+**Kruskal** solves the MST/MSF problem for **undirected** graphs. For directed graphs requiring a rooted branching tree (minimum arborescence), standard Kruskal **does not apply**; a directed algorithm such as Chu–Liu/Edmonds is needed under appropriate conditions.
 
-## 2. Ý tưởng tham lam: xét cạnh nhẹ trước, chỉ lấy nếu không tạo chu trình
+## 2. Greedy Idea: Inspect Light Edges First, Take Only If Acyclic
 
-Kruskal là một thuật toán **tham lam (greedy)**. Tại mỗi bước, nó xét cạnh có trọng số nhỏ nhất **trong số những cạnh chưa xét**, và:
+Kruskal is a **greedy** algorithm. At each step, it examines the edge with the smallest weight **among unexamined edges**, and:
 
-- **Giữ cạnh** nếu hai đầu của cạnh hiện đang nằm trong **hai thành phần khác nhau của rừng đã chọn**. Khi nối chúng, số thành phần giảm một và không tạo chu trình.
-- **Bỏ cạnh** nếu hai đầu đã thuộc **cùng một thành phần**. Khi đó giữa hai đầu đã có một đường đi bằng các cạnh đã chọn; thêm cạnh mới sẽ tạo chu trình.
+- **Keeps the edge** if its two endpoints currently lie in **two different components of the chosen forest**. Merging them reduces the component count by one without creating a cycle.
+- **Skips the edge** if both endpoints already belong to **the same component**. There is already a path between them using chosen edges; adding the new edge would create a cycle.
 
-Thuật toán bắt đầu từ một rừng có n cây đơn đỉnh, chưa có cạnh nào. Quá trình lặp đến khi hết cạnh; nếu graph liên thông và đã chọn n-1 cạnh thì cũng có thể kết thúc sớm khi chỉ cần MST.
+The algorithm starts with a forest of `n` single-vertex trees and no edges. It repeats until all edges are processed; if the graph is known to be connected and `n-1` edges have been chosen, it may also stop early when only the MST is needed.
 
 ~~~text
 Kruskal(G):
@@ -69,48 +69,48 @@ Kruskal(G):
         selected is an MSF
 ~~~
 
-Ở đây **DSU** (Disjoint Set Union) là cấu trúc dữ liệu giúp xác định nhanh liệu hai đỉnh đã nối với nhau trong rừng hay chưa. Kruskal là phần **chiến lược lựa chọn cạnh**; DSU là phần **thực thi hiệu quả phép kiểm chu trình**.
+Here **DSU** (Disjoint Set Union) is the data structure that quickly determines whether two vertices are already connected in the forest. Kruskal is the **edge-selection strategy**; DSU is the **efficient cycle-check implementation**.
 
-**Không nên nhầm:** Kruskal không cố lấy tất cả cạnh có trọng số âm, không cố chọn cạnh nhẹ nhất cho mỗi đỉnh riêng rẽ, và cũng không tìm đường đi ngắn nhất từ một nguồn. Nó chọn các cạnh theo **thứ tự toàn cục**, kèm điều kiện **không tạo chu trình**.
+**Do not confuse:** Kruskal does not try to take every negative-weight edge, does not try to pick the lightest edge for each vertex individually, and does not find shortest paths from a source. It chooses edges in **global order**, subject to the **no-cycle** condition.
 
-### Bất biến hình học của quá trình chọn
+### Structural Invariant of the Selection Process
 
-Sau mỗi bước, tập selected luôn là một **rừng**:
+After every step, `selected` is always a **forest**:
 
-1. Ban đầu n đỉnh cô lập là rừng.
-2. Nếu thêm cạnh nối hai cây khác nhau, hai cây nhập thành một cây, vẫn không có chu trình.
-3. Nếu hai đầu ở cùng cây, cạnh đó bị bỏ; rừng không đổi.
+1. Initially `n` isolated vertices form a forest.
+2. If an edge connecting two distinct trees is added, the two trees merge into one tree, still acyclic.
+3. If both endpoints are in the same tree, the edge is skipped; the forest does not change.
 
-Như vậy số cạnh được chọn không bao giờ vượt n-1 khi n>0, và trong trường hợp không liên thông, không bao giờ vượt n-c với c là số thành phần của graph gốc.
+Thus the number of chosen edges never exceeds `n-1` when `n>0`, and in the disconnected case never exceeds `n-c`, where `c` is the component count of the original graph.
 
-## 3. DSU là gì? Ba phép toán cốt lõi
+## 3. What Is DSU? Three Core Operations
 
-**Disjoint Set Union (DSU)**, còn gọi là **Union–Find**, quản lý một phân hoạch các phần tử thành những tập **không giao nhau**. Nó hỗ trợ:
+**Disjoint Set Union (DSU)**, also called **Union–Find**, manages a partition of elements into **disjoint** sets. It supports:
 
-- **makeSet(v):** ban đầu mỗi đỉnh v là một tập riêng.
-- **find(v):** tìm **đại diện (root)** của tập chứa v.
-- **union(u,v):** gộp hai tập của u và v nếu đang khác nhau; cho biết lần gộp có thực sự diễn ra không.
+- **`makeSet(v)`:** initially each vertex `v` is its own singleton set.
+- **`find(v)`:** finds the **representative (root)** of the set containing `v`.
+- **`union(u,v)`:** merges the sets of `u` and `v` if they differ; reports whether a merge actually occurred.
 
-Trong Kruskal, hai đỉnh có cùng root **nếu và chỉ nếu** chúng đã được nối bằng các cạnh trong rừng currently selected.
+In Kruskal, two vertices share the same root **if and only if** they are already connected by edges in the currently selected forest.
 
-Một triển khai DSU thường dùng:
+A typical DSU layout:
 
 ~~~text
-parent[v]: cha cua v trong rung dai dien
-size[root]: kich thuoc tap ma root dai dien
-components: so tap hien tai
+parent[v]: parent of v in the representative forest
+size[root]: size of the set represented by root
+components: current number of sets
 
-Ban dau:
+Initially:
     parent[v] = v
     size[v] = 1
     components = n
 ~~~
 
-### find(v) và nén đường đi
+### `find(v)` and Path Compression
 
-Nếu parent[v]=v thì v là root. Nếu không, lần theo parent cho đến root.
+If `parent[v]=v`, then `v` is the root. Otherwise, follow `parent` pointers up to the root.
 
-**Path compression** làm phẳng cây đại diện: khi tìm root, chỉnh lại parent của các nút trên đường để các lần find sau nhanh hơn. Có thể dùng **path halving** dạng lặp:
+**Path compression** flattens the representative tree: while finding the root, update parent pointers along the path so future `find` calls are faster. Iterative **path halving** can also be used:
 
 ~~~text
 find(x):
@@ -120,11 +120,11 @@ find(x):
     return x
 ~~~
 
-Mỗi lần lặp, x được đưa lên gần root hơn và nén một phần đường đi. Cách này tránh dùng đệ quy trong find.
+In each iteration, `x` moves closer to the root and partially compresses the path. This avoids recursion in `find`.
 
-### union by size
+### Union by Size
 
-Khi cần gộp hai tập khác root, gắn cây **nhỏ hơn** dưới root của cây **lớn hơn**:
+When merging two sets with different roots, attach the **smaller** tree under the root of the **larger** tree:
 
 ~~~text
 union(a,b):
@@ -143,13 +143,13 @@ union(a,b):
     return true
 ~~~
 
-Lợi ích: giữ độ sâu cấu trúc đại diện nhỏ, hạn chế chuỗi parent dài. Kết hợp union by size với path compression/path halving cho độ phức tạp **khấu hao gần hằng số**, thường ký hiệu O(α(n)) cho mỗi phép toán, với α là hàm Ackermann nghịch đảo tăng cực chậm.
+Benefit: keeps the representative tree depth small, preventing long parent chains. Combining union by size with path compression / path halving achieves **nearly constant amortized** complexity, commonly written `O(α(n))` per operation, where `α` is the extremely slowly growing inverse Ackermann function.
 
-**Root không nhất thiết là đỉnh nhỏ nhất** của tập. Ví dụ union(5,1) có thể khiến 5 là root dù 1 nhỏ hơn. Tính đúng của Kruskal chỉ cần so sánh root, **không phụ thuộc tên root**.
+**The root need not be the smallest vertex** in the set. For example, `union(5,1)` may make `5` the root even though `1` is smaller. Kruskal's correctness only compares roots and **does not depend on root names**.
 
-### Vì sao union trả boolean là tiện nhất?
+### Why Is Returning Boolean from `union` Most Convenient?
 
-Kruskal muốn biết “cạnh này nối được **hai cây khác nhau** không?”. Thay vì gọi find(u), find(v) rồi gọi union thêm lần nữa, ta để union thực hiện cả kiểm tra và gộp:
+Kruskal wants to know "does this edge connect **two different trees**?" Instead of calling `find(u)`, `find(v)`, and then calling `union` again, we let `union` perform both the check and the merge:
 
 ~~~text
 if dsu.union(u,v):
@@ -158,11 +158,11 @@ else:
     ignore edge
 ~~~
 
-Khi union trả false, hai đầu đã chung tập, vì vậy cạnh sẽ tạo chu trình; trường hợp self-loop u==v cũng tự động false.
+When `union` returns false, both endpoints already belong to the same set, so the edge would form a cycle; the self-loop case `u==v` also automatically returns false.
 
-## 4. Mô phỏng toàn bộ Kruskal trên đồ thị sáu đỉnh
+## 4. Full Simulation of Kruskal on a Six-Vertex Graph
 
-Xét **đồ thị vô hướng** gồm 6 đỉnh 0..5. Các cạnh và trọng số được đưa vào chương trình theo thứ tự dưới đây:
+Consider an **undirected graph** with 6 vertices `0..5`. The edges and weights are given to the program in the following order:
 
 ~~~text
 0--1   weight 4
@@ -175,13 +175,13 @@ Xét **đồ thị vô hướng** gồm 6 đỉnh 0..5. Các cạnh và trọng 
 3--5   weight 7
 2--5   weight 10
 0--0   weight -9    (self-loop)
-1--2   weight 5     (parallel, nang hon)
+1--2   weight 5     (parallel, heavier)
 0--3   weight 5
 ~~~
 
-Đồ thị **liên thông** vì có thể đi tới mọi đỉnh qua các cạnh nối. Ta có n=6 nên cần đúng **5 cạnh** để tạo cây khung.
+The graph is **connected** because every vertex is reachable via edges. We have `n=6`, so we need exactly **5 edges** to form a spanning tree.
 
-Sắp cạnh tăng theo trọng số, khi bằng nhau dùng cặp đỉnh chuẩn hóa (min(u,v),max(u,v)) để phá hòa. Thứ tự xét:
+Sort edges ascending by weight, breaking ties by normalized endpoint pair `(min(u,v),max(u,v))`. Examination order:
 
 ~~~text
 (0,0,-9)
@@ -198,26 +198,26 @@ Sắp cạnh tăng theo trọng số, khi bằng nhau dùng cặp đỉnh chuẩ
 (2,5,10)
 ~~~
 
-Mô phỏng:
+Trace:
 
-| Cạnh được xét | Hai root trước union | Quyết định | Vì sao |
+| Edge examined | Two roots before union | Decision | Why |
 | --- | --- | --- | --- |
-| 0–0 (-9) | Cùng root 0 | Bỏ | Self-loop không nối hai tập |
-| 1–2 (1) | Khác | Lấy | Gộp {1} với {2} |
-| 1–3 (2) | Khác | Lấy | Gộp {1,2} với {3} |
-| 3–4 (2) | Khác | Lấy | Gộp {1,2,3} với {4} |
-| 0–2 (3) | Khác | Lấy | Gộp {0} với {1,2,3,4} |
-| 0–1 (4) | Cùng | Bỏ | Đã có đường 0→2→1 trong rừng |
-| 2–3 (4) | Cùng | Bỏ | Tạo chu trình trong cây hiện tại |
-| 0–3 (5) | Cùng | Bỏ | Đã liên thông |
-| 1–2 (5) | Cùng | Bỏ | Cạnh song song nặng hơn |
-| 4–5 (6) | Khác | Lấy | Gắn đỉnh 5 vào rừng |
-| 3–5 (7) | Cùng | Bỏ | Tạo chu trình |
-| 2–5 (10) | Cùng | Bỏ | Tạo chu trình |
+| 0–0 (-9) | Same root 0 | Skip | Self-loop does not join two sets |
+| 1–2 (1) | Different | Take | Merge {1} with {2} |
+| 1–3 (2) | Different | Take | Merge {1,2} with {3} |
+| 3–4 (2) | Different | Take | Merge {1,2,3} with {4} |
+| 0–2 (3) | Different | Take | Merge {0} with {1,2,3,4} |
+| 0–1 (4) | Same | Skip | Path 0→2→1 already exists in forest |
+| 2–3 (4) | Same | Skip | Creates cycle in current tree |
+| 0–3 (5) | Same | Skip | Already connected |
+| 1–2 (5) | Same | Skip | Heavier parallel edge |
+| 4–5 (6) | Different | Take | Attach vertex 5 to forest |
+| 3–5 (7) | Same | Skip | Creates cycle |
+| 2–5 (10) | Same | Skip | Creates cycle |
 
-**Lưu ý về root:** cột “khác/cùng” biểu diễn quan hệ tập, không bắt buộc root có đúng nhãn nhỏ nhất. Giá trị parent của DSU phụ thuộc thứ tự union và union by size; chỉ quan hệ “cùng tập” là bất biến cần dùng.
+**Note on roots:** the "different/same" column expresses set membership, not requiring roots to have the smallest label. DSU `parent` values depend on union order and union by size; only the "same set" relation is the needed invariant.
 
-Các cạnh được chọn theo thứ tự:
+Selected edges in order:
 
 ~~~text
 (1-2:1)
@@ -227,27 +227,27 @@ Các cạnh được chọn theo thứ tự:
 (4-5:6)
 ~~~
 
-Tổng trọng số:
+Total weight:
 
 ~~~text
 1 + 2 + 2 + 3 + 6 = 14
 ~~~
 
-Kết quả gồm 5 cạnh trên 6 đỉnh, nối mọi đỉnh và không có chu trình, nên là một **MST**. Các cạnh bị bỏ gồm 7 cạnh (tính cả self-loop); không cần công bố mọi cạnh bị bỏ nếu đề chỉ hỏi tổng trọng số MST.
+The result has 5 edges on 6 vertices, connects all vertices, and has no cycles, so it is an **MST**. Seven edges were skipped (including the self-loop); there is no need to report skipped edges if a problem only asks for the MST total weight.
 
-### Vì sao không lấy self-loop có trọng số -9?
+### Why Not Take the Self-Loop of Weight -9?
 
-Nếu mục tiêu đơn thuần là chọn tổng trọng số nhỏ nhất mà không có ràng buộc cây, thêm self-loop -9 sẽ làm tổng giảm. Nhưng cây khung **bắt buộc không có chu trình và phải nối các đỉnh khác nhau**. Cạnh 0–0 tạo chu trình độ dài một cạnh, không giúp kết nối mới, nên phải bỏ dù rất rẻ.
+If the objective were simply minimum total weight without tree constraints, adding self-loop `-9` would lower the sum. However, a spanning tree **must be acyclic and connect distinct vertices**. Edge `0–0` creates a single-edge cycle and adds no new connectivity, so it must be skipped despite being very cheap.
 
-### Có thể dừng sớm ở 5 cạnh không?
+### Can We Stop Early at 5 Edges?
 
-Đối với đồ thị **đã biết liên thông** và chỉ cần một MST, khi số cạnh selected=n-1 có thể dừng: không thể thêm cạnh nào vào một cây mà không tạo chu trình.
+For a graph **known to be connected** when only one MST is needed, once `selected=n-1` you can stop: no edge can be added to a tree without forming a cycle.
 
-Tuy nhiên, nếu cần **thống kê mọi cạnh bị từ chối** như chương trình ở phần 11, phải duyệt hết input. Với đồ thị không liên thông, không thể tự kết luận lỗi từ việc chưa đủ n-1 cạnh khi mới duyệt một phần input; phải xét đủ cạnh hoặc có thông tin liên thông từ trước.
+However, if you need **statistics on all rejected edges** like the program in Section 11, you must scan the entire input. For a disconnected graph, you cannot conclude an error merely from having fewer than `n-1` edges partway through scanning; you must inspect all edges or know connectivity in advance.
 
-## 5. Ví dụ đồ thị không liên thông: Minimum Spanning Forest
+## 5. Disconnected Graph Example: Minimum Spanning Forest
 
-Xét n=6 và các cạnh:
+Consider `n=6` with edges:
 
 ~~~text
 0--1 weight  2
@@ -255,10 +255,10 @@ Xét n=6 và các cạnh:
 0--2 weight  5
 3--4 weight  0
 
-Dinh 5 co lap.
+Vertex 5 is isolated.
 ~~~
 
-Ba thành phần liên thông ban đầu của graph gốc:
+Three initial connected components of the original graph:
 
 ~~~text
 {0,1,2}
@@ -266,16 +266,16 @@ Ba thành phần liên thông ban đầu của graph gốc:
 {5}
 ~~~
 
-Kruskal sort theo trọng số:
+Kruskal sorts by weight:
 
 ~~~text
-(1-2:-1) -> lay
-(3-4: 0) -> lay
-(0-1: 2) -> lay
-(0-2: 5) -> bo, vi 0 va 2 da chung tap
+(1-2:-1) -> take
+(3-4: 0) -> take
+(0-1: 2) -> take
+(0-2: 5) -> skip, since 0 and 2 are already in the same set
 ~~~
 
-Rừng khung nhỏ nhất:
+Minimum spanning forest:
 
 ~~~text
 Selected edges = [(1-2:-1),(3-4:0),(0-1:2)]
@@ -284,66 +284,66 @@ Components = 3
 Selected edge count = n-c = 6-3 = 3
 ~~~
 
-Kruskal đã trải hết từng thành phần gốc, nhưng **không có cây khung nối cả sáu đỉnh** vì đỉnh 5 không có đường nào tới những đỉnh khác. API Java trả **hasSpanningTree=false**, đồng thời vẫn cung cấp một **rừng khung nhỏ nhất** đầy đủ.
+Kruskal spanned each original component, yet **no spanning tree connects all six vertices** because vertex 5 has no path to the others. The Java API returns **`hasSpanningTree=false`**, while still providing a complete **minimum spanning forest**.
 
-Đừng báo “MST weight = 1” như thể có một cây nối mọi đỉnh. Diễn đạt đúng là **MSF weight = 1; components = 3; no spanning tree**.
+Do not report "MST weight = 1" as if a single tree connects all vertices. The accurate phrasing is **MSF weight = 1; components = 3; no spanning tree**.
 
-### Định nghĩa MSF tránh ngộ nhận
+### MSF Definition to Avoid Misconceptions
 
-Nếu chỉ yêu cầu một tập cạnh không chu trình với tổng nhỏ nhất **mà không yêu cầu trải hết các thành phần gốc**, người ta có thể chọn những cạnh âm và bỏ các cạnh dương (hoặc chọn tập rỗng khi toàn cạnh dương). Đó **không phải bài toán MSF chuẩn**. Trong MSF, mỗi thành phần liên thông gốc phải được nối thành một cây.
+If one asked only for an acyclic edge set of minimum sum **without requiring spanning each original component**, one could pick negative edges and omit positive ones (or pick the empty set when all edges are positive). That is **not the standard MSF problem**. In an MSF, every original connected component must be connected into a tree.
 
-Đối với một đỉnh cô lập như 5, cây thành phần của nó có **0 cạnh và trọng số 0**. Nó vẫn đóng góp một đơn vị vào số thành phần c.
+For an isolated vertex like `5`, its component tree has **0 edges and weight 0**. It still contributes one unit to the component count `c`.
 
-## 6. Vì sao Kruskal đúng? Tính chất cắt (cut property)
+## 6. Why Is Kruskal Correct? The Cut Property
 
-Một **phép cắt (cut)** chia tập đỉnh thành hai tập không rỗng S và V\S. Cạnh **băng qua cut** là cạnh có một đầu ở S và đầu kia ở V\S.
+A **cut** partitions the vertex set into two non-empty sets `S` and `V\S`. An edge **crosses the cut** if it has one endpoint in `S` and the other in `V\S`.
 
-**Tính chất cắt:** cho một cut không cắt qua bất kỳ cạnh nào trong rừng an toàn đã chọn, một cạnh có **trọng số nhỏ nhất** trong các cạnh băng qua cut là **an toàn**: có ít nhất một MST chứa rừng đang chọn và có chứa cạnh đó.
+**Cut property:** given a cut not crossed by any edge in the already-selected safe forest, an edge with the **minimum weight** among edges crossing the cut is **safe**: there exists at least one MST containing the current forest and that edge.
 
-Khi Kruskal xét một cạnh e=(u,v,w) và DSU thấy u,v thuộc hai cây khác nhau, xét S là tập đỉnh trong cây DSU chứa u **ngay trước khi lấy e**. Cạnh e băng qua cut (S,V\S), và không có cạnh đã chọn nào băng qua cut ấy.
+When Kruskal inspects `e=(u,v,w)` and DSU sees `u,v` belong to two different trees, let `S` be the vertex set in the DSU tree containing `u` **just before taking `e`**. Edge `e` crosses the cut `(S,V\S)`, and no already-chosen edge crosses that cut.
 
-Vì thuật toán xét cạnh theo thứ tự trọng số không giảm, nếu tồn tại một cạnh băng qua cut **nhẹ hơn e**, cạnh ấy đã được xét trước đó. Lúc ấy hai đầu của nó **không thể đã thuộc cùng một cây DSU** (các cây chỉ có thể gộp, không tách, và hiện chúng ở hai phía cut), nên Kruskal hẳn đã chọn nó và làm thay đổi cut. Mâu thuẫn. Do đó e là một **cạnh nhẹ nhất** băng qua cut này, với trường hợp hòa được xử lý tùy thứ tự cố định.
+Because the algorithm inspects edges in non-decreasing weight order, if any edge crossing the cut were **lighter than `e`**, it would have been examined earlier. At that earlier time its two endpoints **could not have been in the same DSU tree** (trees only merge, never split, and currently they are on opposite sides of the cut), so Kruskal would have selected it and changed the cut. Contradiction. Thus `e` is a **lightest edge** crossing this cut, with ties handled by fixed order.
 
-Từ tính chất cắt, thêm e không làm mất khả năng hoàn thành thành một MST. Lặp lại từ rừng rỗng đến khi đã nối đủ các đỉnh sẽ tạo một MST.
+By the cut property, adding `e` preserves the ability to complete an MST. Repeating from the empty forest until all vertices are connected yields an MST.
 
-### Chứng minh trao đổi (exchange argument) cho cut property
+### Exchange Argument for the Cut Property
 
-Giả sử đã có một MST T chứa mọi cạnh Kruskal chọn trước đó. Nếu T đã chứa e, không cần làm gì.
+Assume there is already an MST `T` containing all edges Kruskal selected previously. If `T` already contains `e`, nothing needs to be done.
 
-Nếu T chưa có e, thêm e vào T tạo **một chu trình**. Chu trình ấy phải có một cạnh f khác cũng băng qua cut S,V\S (vì đi từ S sang ngoài S rồi quay về S). Theo việc e nhẹ nhất băng qua cut, ta có w(e)≤w(f).
+If `T` does not contain `e`, adding `e` to `T` creates **a cycle**. That cycle must contain another edge `f` that also crosses the cut `(S,V\S)` (because it goes from `S` outside `S` and back to `S`). Since `e` is lightest across the cut, `w(e)≤w(f)`.
 
-Thay f bằng e:
+Replace `f` with `e`:
 
 ~~~text
 T' = T + e - f
 ~~~
 
-T' vẫn nối tất cả các đỉnh và không có chu trình, nên là một cây khung. Tổng trọng số:
+`T'` still connects all vertices and is acyclic, so it is a spanning tree. Total weight:
 
 ~~~text
 weight(T') = weight(T) + w(e) - w(f)
 weight(T') <= weight(T)
 ~~~
 
-Vì T đã là MST, T' cũng là MST; đồng thời T' chứa e và giữ mọi cạnh Kruskal chọn trước đó. Do vậy e an toàn để chọn.
+Since `T` is already an MST, `T'` is also an MST; meanwhile `T'` contains `e` and retains all edges Kruskal previously selected. Therefore `e` is safe to select.
 
-Lập luận áp dụng cả khi w âm hoặc bằng nhau, vì chỉ dựa vào so sánh trọng số, không dựa vào giả định w≥0.
+The argument applies whether `w` is negative or tied, since it relies solely on weight comparison rather than assuming `w≥0`.
 
-### Đồ thị không liên thông
+### Disconnected Graphs
 
-Nếu graph gốc có nhiều thành phần, áp dụng lập luận riêng cho từng thành phần **liên thông**. Không có cạnh giữa hai thành phần gốc, nên thuật toán không thể gộp chúng. Trong từng thành phần, các cạnh được chọn tạo MST của thành phần ấy. Hợp của những cây này là **MSF**.
+If the original graph has multiple components, apply the argument separately to each **connected** component. There are no edges between two original components, so the algorithm cannot merge them. Within each component, the chosen edges form an MST of that component. The union of these trees is an **MSF**.
 
-## 7. Tính chất chu trình (cycle property) và quyết định bỏ cạnh
+## 7. Cycle Property and Edge-Rejection Decisions
 
-**Tính chất chu trình:** nếu một cạnh e là cạnh **nặng nhất duy nhất (strictly heavier)** trong một chu trình, thì e **không thuộc bất kỳ MST nào** của đồ thị liên thông tương ứng.
+**Cycle property:** if an edge `e` is **uniquely heaviest (strictly heavier)** in a cycle, then `e` **belongs to no MST** of the corresponding connected graph.
 
-Với trường hợp có nhiều cạnh cùng đạt trọng số lớn nhất, không thể kết luận mọi cạnh lớn nhất đều bị loại khỏi **mọi** MST; có thể tồn tại các MST khác nhau chọn những cạnh khác nhau trong nhóm hòa.
+When multiple edges tie for the largest weight, we cannot conclude every heaviest edge is excluded from **all** MSTs; different MSTs may choose different edges from the tied group.
 
-Trong Kruskal, nếu union(u,v)=false, rừng đã chọn có một đường đi từ u đến v. Thêm e=(u,v) sẽ khép một chu trình. Vì mọi cạnh trên đường đi đã được xét và chọn **trước e**, trọng số của chúng **không lớn hơn** w(e) theo thứ tự sort.
+In Kruskal, if `union(u,v)=false`, the chosen forest already has a path from `u` to `v`. Adding `e=(u,v)` closes a cycle. Because every edge on that path was examined and selected **before `e`**, their weights are **no greater than** `w(e)` by sort order.
 
-Do vậy e là **một cạnh nặng nhất** trên chu trình vừa tạo. Bỏ e là an toàn đối với quá trình xây một MST/MSF bằng Kruskal, kể cả khi có cạnh bằng trọng số. Khi có cạnh hòa, có thể tồn tại MST khác chọn e thay vì một cạnh khác, nhưng thuật toán chỉ cần trả **một** MST.
+Thus `e` is **a heaviest edge** on the newly formed cycle. Skipping `e` is safe for building an MST/MSF with Kruskal, even when weights tie. Under ties, another MST might pick `e` instead of another edge, yet the algorithm only needs to return **one** MST.
 
-### Ví dụ tam giác
+### Triangle Example
 
 ~~~text
 0--1 weight 1
@@ -351,23 +351,23 @@ Do vậy e là **một cạnh nặng nhất** trên chu trình vừa tạo. Bỏ
 0--2 weight 3
 ~~~
 
-Kruskal lấy cạnh 1 rồi cạnh 2; khi gặp cạnh 0–2 trọng số 3, hai đầu đã nối bằng đường 0–1–2. Thêm cạnh 3 tạo chu trình, nên bỏ nó; tổng MST là 3.
+Kruskal picks edge 1 then edge 2; upon seeing edge `0–2` of weight 3, both endpoints are already connected by path `0–1–2`. Adding edge 3 forms a cycle, so it is skipped; MST total is 3.
 
-Nếu cả ba cạnh đều có trọng số 1, bất kỳ hai cạnh nào cũng tạo MST trọng số 2. Không có một MST duy nhất, nhưng Kruskal vẫn đúng với một quy tắc phá hòa nhất quán.
+If all three edges had weight 1, any two edges form an MST of weight 2. There is no unique MST, yet Kruskal remains correct under a consistent tie-breaking rule.
 
-### Cạnh song song
+### Parallel Edges
 
-Hai cạnh giữa cùng một cặp đỉnh u,v cũng có thể tạo một chu trình dài hai cạnh trong mô hình đa đồ thị vô hướng. Kruskal xét cạnh rẻ hơn trước, gộp u,v. Khi cạnh nặng hơn đến, DSU báo cùng tập và bỏ nó. Nếu bằng trọng số, chọn cạnh nào cũng cho tổng MST như nhau.
+Two edges between the same vertex pair `u,v` can also form a length-two cycle in an undirected multigraph. Kruskal inspects the cheaper edge first, merging `u,v`. When the heavier edge arrives, DSU reports the same set and skips it. If tied in weight, picking either gives the same MST total.
 
-### Vì sao không thể luôn chọn cạnh rẻ nhất cho từng đỉnh?
+### Why Can't We Always Pick the Cheapest Edge for Each Vertex?
 
-Lựa chọn tối ưu ở cấp từng đỉnh không đảm bảo cây khung: những cạnh “rẻ nhất cục bộ” có thể tạo chu trình, bỏ sót đỉnh khác hoặc không tối ưu toàn cục. Kruskal xét cạnh **theo thứ tự toàn đồ thị** và dùng DSU để duy trì cấu trúc rừng an toàn.
+Locally optimal choices per vertex do not guarantee a spanning tree: "locally cheapest" edges can form cycles, leave other vertices disconnected, or fail global optimality. Kruskal examines edges **in graph-wide order** and uses DSU to maintain a safe forest structure.
 
-## 8. Trọng số âm, trọng số bằng nhau và cạnh đặc biệt
+## 8. Negative Weights, Equal Weights, and Special Edges
 
-### Trọng số âm không làm Kruskal sai
+### Negative Weights Do Not Break Kruskal
 
-Xét n=4 với các cạnh:
+Consider `n=4` with edges:
 
 ~~~text
 0--1 weight -3
@@ -377,7 +377,7 @@ Xét n=4 với các cạnh:
 1--3 weight  6
 ~~~
 
-Thứ tự xét bắt đầu với -3, -1, 2. Các cạnh được chọn:
+The examination order starts with `-3, -1, 2`. Selected edges:
 
 ~~~text
 (0-1:-3)
@@ -385,139 +385,139 @@ Thứ tự xét bắt đầu với -3, -1, 2. Các cạnh được chọn:
 (1-2:2)
 ~~~
 
-Tổng MST:
+MST total:
 
 ~~~text
 -3 + (-1) + 2 = -2
 ~~~
 
-Hai cạnh còn lại sẽ tạo chu trình khi thêm vào rừng đang có. Với MST, trọng số âm là hợp lệ: ta chỉ cần tìm cây nối đủ đỉnh có tổng nhỏ nhất. Đây là khác biệt với **Dijkstra đường đi ngắn nhất**, nơi cạnh âm làm mất bảo đảm của thuật toán chuẩn.
+The remaining two edges would form cycles when added to the current forest. For MST, negative weights are valid: we simply want a tree spanning all vertices with minimum sum. This differs from **Dijkstra's shortest path**, where negative edges break the standard algorithm's guarantee.
 
-### Cạnh có trọng số bằng nhau
+### Equal-Weight Edges
 
-Nếu hai cạnh có cùng trọng số, thứ tự xét giữa chúng có thể ảnh hưởng **hình dạng MST**, nhưng không ảnh hưởng **tổng trọng số nhỏ nhất**. Để output dễ tái lập, mã Java chọn tie-breaking:
+If two edges share the same weight, the order in which they are inspected can affect the **shape of the MST**, but not the **minimum total weight**. For reproducible output, the Java code chooses tie-breaking:
 
 ~~~text
-1. Tang dan theo weight.
-2. Neu hoa, tang dan theo min(u,v).
-3. Neu van hoa, tang dan theo max(u,v).
-4. Neu canh hoan toan trung nhau, de nguyen thu tu input.
+1. Ascending by weight.
+2. If tied, ascending by min(u,v).
+3. If still tied, ascending by max(u,v).
+4. If edges are completely identical, preserve input order.
 ~~~
 
-Lưu ý cạnh vô hướng (u,v) và (v,u) đại diện cho **cùng cặp đỉnh**; chuẩn hóa endpoints khi so sánh giúp không phụ thuộc chiều viết cạnh.
+Note that undirected edges `(u,v)` and `(v,u)` represent the **same vertex pair**; normalizing endpoints during comparison avoids dependence on input direction.
 
-Ví dụ các cạnh đều trọng số 1:
+Example where all edges have weight 1:
 
 ~~~text
 0--1, 0--2, 1--2, 1--3, 2--3
 ~~~
 
-Sau sắp sort, Kruskal lấy (0,1), (0,2), bỏ (1,2) vì tạo chu trình rồi lấy (1,3). Tổng MST=3. Cách chọn khác có thể vẫn đạt trọng số 3.
+After sorting, Kruskal takes `(0,1)`, `(0,2)`, skips `(1,2)` as cyclic, and takes `(1,3)`. MST total = 3. Other selections could still achieve weight 3.
 
-### Self-loop và cạnh trùng
+### Self-Loops and Duplicate Edges
 
-- **Self-loop (u,u):** DSU.find(u)==DSU.find(u), luôn bị bỏ; không cần quy tắc riêng trong vòng Kruskal.
-- **Cạnh song song cùng endpoints:** mỗi cạnh được xét riêng. DSU đảm bảo chỉ một cạnh trong số chúng có thể nối hai tập tại thời điểm phù hợp.
-- **Đỉnh cô lập:** vẫn là một tập riêng trong DSU, đóng góp một component cho rừng khung.
-- **Graph không cạnh:** với n>0, mỗi đỉnh là một cây đơn; MSF có n component và trọng số 0.
-- **Graph n=1:** cây khung có 0 cạnh, trọng số 0, ngay cả khi có self-loop (self-loop bị bỏ).
+- **Self-loop `(u,u)`:** `DSU.find(u)==DSU.find(u)`, always skipped; no special rule is needed in Kruskal's loop.
+- **Parallel edges with same endpoints:** each edge is inspected individually. DSU guarantees at most one of them can merge the two sets at the appropriate time.
+- **Isolated vertices:** remain singleton sets in DSU, each contributing a component to the spanning forest.
+- **Edgeless graph:** for `n>0`, each vertex is a single-vertex tree; MSF has `n` components and weight 0.
+- **Graph `n=1`:** spanning tree has 0 edges, weight 0, even if self-loops exist (self-loops are skipped).
 
-### Đồ thị rỗng n=0
+### Empty Graph `n=0`
 
-Một graph không đỉnh có rừng khung rỗng, tổng trọng số 0 và số thành phần 0. Quy ước “có MST không” đối với graph rỗng có thể khác giữa bài toán và tài liệu. API trong bài **định nghĩa hasSpanningTree=false cho n=0**, vì không có tập đỉnh không rỗng nào cần nối. Điều này chỉ là **hợp đồng output rõ ràng**, không phải một định lý phổ quát về graph rỗng.
+A graph with zero vertices has an empty spanning forest, total weight 0, and 0 components. Conventions on "does an empty graph have an MST?" vary across problems and texts. This lesson's API **defines `hasSpanningTree=false` for `n=0`**, because there is no non-empty vertex set to span. This is purely a **clear output contract**, not a universal theorem about empty graphs.
 
-## 9. Cách cài DSU đúng và các lỗi tinh vi
+## 9. Implementing DSU Correctly and Subtle Bugs
 
-### Luôn cập nhật size ở root
+### Always Update `size` at the Root
 
-Khi union hai tập với root ra và rb, sau khi gắn rb dưới ra thì cập nhật **size[ra] += size[rb]**. Không được cập nhật size ở một đỉnh bất kỳ không phải root rồi suy ra đó là kích thước cả tập.
+When unioning two sets with roots `ra` and `rb`, after attaching `rb` under `ra`, update **`size[ra] += size[rb]`**. Never update `size` on an arbitrary non-root vertex and treat it as the set size.
 
-Sau union, size[rb] có thể giữ giá trị cũ; mã chỉ đọc size tại **root hiện tại**, nên không cần cập nhật tất cả size của các đỉnh. Muốn lấy kích thước tập chứa v, phải tính root=find(v) rồi đọc size[root].
+After `union`, `size[rb]` may keep its old value; code only reads `size` at the **current root**, so updating every vertex's size is unnecessary. To get the size of the set containing `v`, compute `root=find(v)` and read `size[root]`.
 
-### Phải dùng find để kiểm liên thông
+### Must Use `find` to Check Connectivity
 
-Kiểm parent[u]==parent[v] trực tiếp có thể sai, vì parent của một nút có thể là một nút trung gian, chưa phải đại diện cuối cùng. Chỉ **find(u)==find(v)** mới biểu diễn chắc chắn rằng hai đỉnh nằm cùng tập.
+Checking `parent[u]==parent[v]` directly can fail, because a node's parent may be an intermediate node rather than the final representative. Only **`find(u)==find(v)`** reliably tells whether two vertices lie in the same set.
 
-Path compression/path halving có thể thay đổi parent mà **không đổi** phân hoạch. Vì vậy không nên so mảng parent byte-for-byte để kiểm tính đúng của DSU; hãy kiểm quan hệ cùng tập và các kích thước ở root.
+Path compression / path halving can alter `parent` pointers without **changing** the partition. So do not compare `parent` arrays byte-for-byte to test DSU correctness; verify same-set relations and sizes at roots.
 
-### Nếu union không giảm components
+### If `union` Fails to Decrement `components`
 
-Một lỗi phổ biến là giảm components mỗi lần gọi union, kể cả khi hai đầu đã cùng tập. Điều đó làm số thành phần âm hoặc khiến thuật toán báo liên thông sai. Chỉ khi hai root khác nhau và thực hiện gộp mới **components--**.
+A common bug is decrementing `components` on every `union` call, even when both endpoints are already in the same set. That makes the component count negative or causes false connectivity reports. Only decrement **`components--`** when the two roots differ and a merge occurs.
 
-### Kiểm tra chỉ số trước khi truy cập mảng
+### Validate Indices Before Accessing Arrays
 
-DSU trong ví dụ dùng mảng kích thước n; các đỉnh hợp lệ phải ở [0,n). Nếu đầu vào edge có u<0 hoặc u≥n, find/union có thể ném lỗi chỉ số. API kruskal xác thực toàn bộ edge **trước khi** sort và union, giúp lỗi được báo có ngữ nghĩa rõ ràng.
+The demo DSU uses arrays of size `n`; valid vertices must lie in `[0,n)`. If an input edge has `u<0` or `u≥n`, `find/union` can throw an index error. The `kruskal` API validates all edges **before** sorting and unioning, producing clear semantic error messages.
 
-### Comparator không được trừ trọng số để so
+### Comparator Must Not Subtract Weights
 
-Đừng viết:
+Never write:
 
 ~~~java
 return (int) (a.weight() - b.weight());
 ~~~
 
-Phép trừ long có thể **tràn số**, ép long sang int có thể cắt mất bit và dẫn tới thứ tự sort sai, cuối cùng trả MST không tối ưu.
+Subtracting `long` values can **overflow**, and casting `long` to `int` can truncate bits and corrupt sort order, ultimately returning a suboptimal MST.
 
-Dùng Comparator.comparingLong(Edge::weight), hoặc Long.compare(a.weight(),b.weight()). Cả hai so sánh đúng toàn miền long mà không cần tự trừ.
+Use `Comparator.comparingLong(Edge::weight)`, or `Long.compare(a.weight(),b.weight())`. Both compare accurately across the full `long` range without manual subtraction.
 
-### Tổng trọng số có thể vượt long
+### Total Weight May Overflow `long`
 
-Ngay cả khi trọng số **mỗi cạnh** nằm trong long, tổng của n-1 cạnh có thể vượt Long.MAX_VALUE hoặc nhỏ hơn Long.MIN_VALUE. Ví dụ hai cạnh đều có trọng số Long.MAX_VALUE tạo tổng:
+Even when **each edge's** weight fits in `long`, the sum of `n-1` edges can exceed `Long.MAX_VALUE` or fall below `Long.MIN_VALUE`. For instance, two edges both weighing `Long.MAX_VALUE` sum to:
 
 ~~~text
 9223372036854775807 + 9223372036854775807
 = 18446744073709551614
 ~~~
 
-Trong mã, tổng MST/MSF dùng **BigInteger** để tránh overflow; không dùng long += weight nếu đề cho kích thước/trọng số có thể vượt miền.
+In the code, the MST/MSF total uses **`BigInteger`** to prevent overflow; do not use `long += weight` if problem constraints allow the sum to exceed 64 bits.
 
-## 10. Độ phức tạp: sort cạnh chi phối, DSU gần hằng số
+## 10. Complexity: Edge Sorting Dominates, DSU Nearly Constant
 
-Đặt n=|V|, m=|E|. Kruskal thực hiện:
+Let `n=|V|`, `m=|E|`. Kruskal performs:
 
-1. Khởi tạo DSU với n singleton: **O(n)** thời gian và bộ nhớ.
-2. Sao chép và sort m cạnh theo trọng số: **O(m log(m+1))** thời gian.
-3. Với mỗi cạnh, thực hiện tối đa một union và các find tương ứng: **O(m α(n))** thời gian khấu hao với path compression và union by size.
-4. Lưu danh sách các cạnh được chọn: tối đa n-c cạnh, không quá n-1 khi n>0.
+1. Initialize DSU with `n` singletons: **`O(n)`** time and space.
+2. Copy and sort `m` edges by weight: **`O(m log(m+1))`** time.
+3. For each edge, perform at most one union and corresponding finds: **`O(m α(n))`** amortized time with path compression and union by size.
+4. Store the selected edge list: at most `n-c` edges, at most `n-1` when `n>0`.
 
-Tổng:
+Total:
 
 ~~~text
 Time: O(n + m log(m+1) + m * alpha(n))
-      thong thuong viet O(m log m) khi m du lon.
+      commonly written O(m log m) when m is large enough.
 
-Extra memory: O(n + m) trong ma Java demo
+Extra memory: O(n + m) in the Java demo code
               (DSU O(n), sorted edges O(m), selected <= n-1).
 ~~~
 
-Hàm α(n), Ackermann nghịch đảo, tăng cực chậm; với kích thước thực tế, số bước find khấu hao rất nhỏ. Chính việc **sort cạnh** thường chiếm phần lớn thời gian.
+The function `α(n)`, inverse Ackermann, grows extremely slowly; for practical sizes, amortized `find` steps are tiny. **Sorting the edges** usually takes most of the runtime.
 
-### Nếu đồ thị ban đầu không liên thông
+### If the Input Graph Is Disconnected
 
-DSU vẫn xử lý mọi cạnh, và số component cuối cùng bằng **số thành phần liên thông vô hướng của graph gốc**. Số selected cuối cùng là **n-components**. Không cần chạy DFS/BFS riêng trước đó nếu mục tiêu là lấy một MSF và báo có MST hay không.
+DSU still processes all edges, and the final `components` count equals **the undirected connected-component count of the original graph**. The final `selected` count is **`n-components`**. There is no need to run a separate DFS/BFS beforehand if the goal is to get an MSF and report whether an MST exists.
 
-### Khai báo chi phí BigInteger một cách chính xác
+### Accurately Accounting for `BigInteger` Cost
 
-Phân tích O(m log m + m α(n)) giả định so sánh trọng số long và phép cộng tổng có chi phí đơn vị. Trong chương trình, mỗi lần chọn một cạnh, BigInteger được cập nhật; số bit của tổng có thể tăng theo kích thước đầu vào, nên thời gian số học BigInteger có thể phụ thuộc số bit. Đổi lại, kết quả không bị tràn long. Với bài lập trình giới hạn trọng số chặt, long có kiểm tra overflow có thể nhanh hơn.
+The `O(m log m + m α(n))` analysis assumes `long` weight comparisons and unit-cost total additions. In the program, each time an edge is chosen, `BigInteger` is updated; the bit length of the sum can grow with input size, so `BigInteger` arithmetic time can depend on bit length. In return, the total never overflows `long`. For problems with tight weight bounds, `long` with overflow checks can be faster.
 
-### Có thể dừng sớm không?
+### Can We Stop Early?
 
-Nếu đã kết nối tất cả n đỉnh của graph liên thông (components==1, n>0), phần còn lại không thể tạo cạnh an toàn, nên có thể break khi chỉ cần kết quả MST.
+Once all `n` vertices of a connected graph are joined (`components==1`, `n>0`), no remaining edge can be safe, so you can `break` if only the MST result is needed.
 
-Mã demo **không dừng sớm** vì in số cạnh bị từ chối do chu trình (rejectedCycleEdges). Đây là lựa chọn báo cáo thống kê, không làm thay đổi tập MST được chọn hay tính đúng.
+The demo code **does not stop early** because it prints the count of edges rejected due to cycles (`rejectedCycleEdges`). That is a reporting choice and does not alter the chosen MST set or correctness.
 
-## 11. Java 17 – Kruskal và DSU chạy độc lập
+## 11. Java 17 — Standalone Kruskal and DSU
 
-Chương trình sau dùng:
+The program below uses:
 
-- record **Edge(u,v,weight)** cho cạnh vô hướng.
-- DSU với **path halving** và **union by size**, theo dõi số component.
-- Comparator sort theo weight, rồi endpoints chuẩn hóa.
-- **BigInteger** để cộng tổng trọng số mà không tràn long.
-- ForestResult trả cạnh đã chọn, tổng chi phí, số component, cờ có cây khung và số cạnh bị từ chối.
-- Các ca minh họa: connected MST, disconnected MSF, trọng số âm, tie, parallel edge, singleton/self-loop, graph rỗng, tổng lớn hơn long và edge sai phạm vi.
+- `record Edge(u,v,weight)` for undirected edges.
+- DSU with **path halving** and **union by size**, tracking component count.
+- Comparator sorting by weight, then normalized endpoints.
+- **`BigInteger`** to accumulate total weight without `long` overflow.
+- `ForestResult` returning chosen edges, total cost, component count, spanning-tree flag, and rejected edge count.
+- Demonstration cases: connected MST, disconnected MSF, negative weights, ties, parallel edges, singleton/self-loop, empty graph, sum exceeding `long`, and out-of-range edge.
 
-**Lưu đúng một tệp tên KruskalDsuDemo.java**:
+**Save as a single file named `KruskalDsuDemo.java`**:
 
 ~~~java
 import java.math.BigInteger;
@@ -732,14 +732,14 @@ public class KruskalDsuDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or higher:
 
 ~~~bash
 javac KruskalDsuDemo.java
 java KruskalDsuDemo
 ~~~
 
-**Stdout chính xác** với tie-breaking trong chương trình:
+**Exact stdout** with the program's tie-breaking:
 
 ~~~text
 connected edges = [(1-2:1), (1-3:2), (3-4:2), (0-2:3), (4-5:6)]
@@ -761,98 +761,98 @@ overflow-safe weight = 18446744073709551614
 invalid input: invalid edge
 ~~~
 
-### Cách đọc ví dụ Java
+### How to Read the Java Examples
 
-Trong đồ thị connected, cạnh self-loop có trọng số âm -9 bị DSU.union(0,0) từ chối. Năm cạnh được chọn có tổng bằng 14, các cạnh còn lại tạo chu trình nên rejected=7. Kết quả components=1 và hasSpanningTree=true xác nhận chúng tạo MST.
+In the `connected` graph, the negative self-loop `-9` is rejected by `DSU.union(0,0)`. Five selected edges sum to 14, and the remaining edges form cycles so `rejected=7`. `components=1` and `hasSpanningTree=true` confirm they form an MST.
 
-Trong đồ thị disconnected, các cạnh được chọn trải hết hai thành phần có cạnh và giữ đỉnh 5 cô lập, vì vậy components=3 và hasSpanningTree=false. Tổng 1 là **trọng số MSF**, không phải trọng số một cây khung của toàn bộ graph.
+In the `disconnected` graph, the selected edges span the two components that have edges while leaving vertex 5 isolated, so `components=3` and `hasSpanningTree=false`. Total 1 is the **MSF weight**, not the weight of a single tree spanning the whole graph.
 
-Trong ví dụ negative, các cạnh -3 và -1 là hoàn toàn hợp lệ; cây khung có tổng âm -2. Ví dụ tie chỉ ra một MST cụ thể với tổng 3. Ví dụ parallel chọn cạnh rẻ nhất và bỏ hai cạnh còn lại vì cùng cặp đỉnh đã liên thông.
+In the `negative` example, edges `-3` and `-1` are completely valid; the spanning tree has negative total `-2`. The `tie` example shows one specific MST summing to 3. The `parallel` example picks the cheapest edge and skips the remaining two because the vertex pair is already connected.
 
-Với singleton, đồ thị một đỉnh được xem là có cây khung rỗng (0 cạnh), ngay cả khi có self-loop âm. Với empty, chương trình dùng quy ước báo không có MST dù có MSF rỗng. Các trường hợp này được nêu rõ để không tạo mâu thuẫn khi người học tự test.
+For `singleton`, a single-vertex graph is treated as having an empty spanning tree (0 edges), even with a negative self-loop. For `empty`, the program follows the convention of reporting no MST even though an empty MSF exists. These cases are stated explicitly to avoid confusion when learners write tests.
 
-Trong ví dụ overflow, tổng hai trọng số Long.MAX_VALUE là **18446744073709551614**, vượt long, nhưng BigInteger hiển thị chính xác.
+In the `overflow` example, the sum of two `Long.MAX_VALUE` weights is **`18446744073709551614`**, exceeding `long`, yet `BigInteger` displays it accurately.
 
-### Hợp đồng dữ liệu và tính bất biến
+### Data Contract and Invariants
 
-- n phải không âm; mỗi endpoint phải thuộc [0,n). Cạnh sai phạm vi được từ chối trước khi gọi DSU.
-- Input là danh sách **cạnh vô hướng**. Đừng thêm cả (u,v) và (v,u) chỉ vì quen tạo adjacency list; nếu có thì chúng trở thành hai cạnh song song, vẫn cho kết quả trọng số đúng nhưng làm phát sinh xử lý thừa.
-- Edge là record; ForestResult giữ List.copyOf(chosen), và mỗi Edge là một record bất biến. DSU không được trả ra ngoài nên người gọi không thể sửa phân hoạch sau khi giải.
-- Comparator đã chọn quy tắc phá hòa, nhưng một đồ thị có thể có nhiều MST hợp lệ. Không nên kiểm thử một thứ tự edges duy nhất nếu đề hoặc thuật toán không quy định tie-breaking.
-- Code ưu tiên clarity: các trường hợp n=0, n=1 và graph có self-loop được định nghĩa rõ. Một API khác có thể chọn cách báo lỗi n=0; cả hai phải nêu hợp đồng.
-- Nếu các trọng số đầu vào nằm ngoài miền long, cần thay record Edge.weight bằng BigInteger hoặc kiểu số thích hợp, không thể chỉ đổi biến tổng.
+- `n` must be non-negative; every endpoint must lie in `[0,n)`. Out-of-range edges are rejected before invoking DSU.
+- Input is a list of **undirected edges**. Do not insert both `(u,v)` and `(v,u)` out of habit from building adjacency lists; doing so creates duplicate parallel edges, which still yield the right weight yet cause redundant work.
+- `Edge` is a record; `ForestResult` holds `List.copyOf(chosen)`, and each `Edge` is immutable. DSU is not exposed externally so callers cannot mutate the partition after solving.
+- The comparator picks a tie-breaking rule, yet a graph may have multiple valid MSTs. Never test for a single unique edge order unless the problem or algorithm specifies tie-breaking.
+- The code prioritizes clarity: cases `n=0`, `n=1`, and graphs with self-loops are clearly defined. Another API might choose to throw on `n=0`; either way the contract must be stated.
+- If input edge weights themselves exceed `long`, `Edge.weight` must be changed to `BigInteger` or an appropriate numeric type, not just the accumulator variable.
 
-## 12. Chứng minh tính đúng của DSU và Kruskal
+## 12. Proving DSU and Kruskal Correctness
 
-### Bất biến DSU
+### DSU Invariant
 
-Tại bất kỳ thời điểm nào, hai đỉnh u,v có cùng find root **khi và chỉ khi** chúng nằm trong cùng một thành phần liên thông của rừng selected.
+At any time, two vertices `u,v` have the same `find` root **if and only if** they lie in the same connected component of the `selected` forest.
 
-**Cơ sở:** trước khi chọn cạnh, không có cạnh nối các đỉnh; mỗi đỉnh là một singleton, DSU cũng có một tập riêng.
+**Base case:** before choosing any edges, there are no connecting edges; each vertex is a singleton, and DSU likewise has one set per vertex.
 
-**Bước quy nạp:** nếu xét một cạnh u–v mà find(u)==find(v), hai đỉnh đã nối bởi một đường trong rừng; bỏ cạnh thì cấu trúc rừng và phân hoạch DSU đều không đổi.
+**Inductive step:** if we inspect an edge `u–v` with `find(u)==find(v)`, the two vertices are already connected by a path in the forest; skipping the edge leaves both the forest structure and DSU partition unchanged.
 
-Nếu find(u)!=find(v), hai đỉnh thuộc hai cây khác nhau; chọn cạnh nối hai cây và union hai tập tương ứng. Cả quan hệ liên thông trong rừng và quan hệ cùng DSU root đều được gộp cùng một cách. Bất biến được duy trì.
+If `find(u)!=find(v)`, the two vertices belong to different trees; selecting the edge connects those trees and `union` merges the corresponding sets. Both forest connectivity and DSU same-root equivalence merge identically. The invariant is preserved.
 
-Hệ quả: DSU.union trả true chính xác khi thêm cạnh không tạo chu trình. Nếu union trả false thì đã có đường giữa hai đầu, nên thêm cạnh tạo chu trình.
+Corollary: `DSU.union` returns `true` precisely when adding the edge creates no cycle. If `union` returns `false`, a path already exists between the endpoints, so adding the edge forms a cycle.
 
-### Bất biến an toàn của rừng tham lam
+### Greedy Forest Safety Invariant
 
-Sau mọi bước, rừng selected có thể mở rộng thành một MST của từng thành phần liên thông trong graph gốc.
+After every step, the `selected` forest can be extended to an MST of each connected component in the original graph.
 
-**Cơ sở:** rừng rỗng là tập con của một MST nào đó trong mỗi thành phần gốc, nếu thành phần có ít nhất một đỉnh.
+**Base case:** the empty forest is a subset of some MST in each original component (assuming the component has at least one vertex).
 
-**Bước:** khi Kruskal lấy e nối hai tập khác nhau, tính chất cắt và exchange argument ở phần 6 bảo đảm tồn tại một MST chứa cả selected cũ và e. Khi Kruskal bỏ e, selected không đổi nên tính chất không mất.
+**Step:** when Kruskal takes `e` joining two different sets, the cut property and exchange argument in Section 6 ensure there exists an MST containing both old `selected` and `e`. When Kruskal skips `e`, `selected` is unchanged so the property holds.
 
-### Khi kết thúc
+### At Termination
 
-Mọi cạnh E đã được xét. Nếu hai đỉnh thuộc **cùng một thành phần liên thông của graph gốc** mà vẫn ở hai tập DSU khác nhau, tồn tại đường trong graph gốc giữa chúng. Trên đường đó phải có ít nhất một cạnh nối hai tập DSU khác nhau tại cuối thuật toán. Cạnh ấy đã được xét, và vì các tập DSU chỉ gộp chứ không tách, lúc xét nó cũng nối hai tập khác nhau nên phải được chọn. Mâu thuẫn.
+All `E` edges have been examined. Suppose two vertices belong to **the same connected component of the original graph** yet still sit in two different DSU sets; there exists a path in the original graph between them. Along that path there must be at least one edge connecting two distinct DSU sets at the end of the algorithm. That edge was inspected, and since DSU sets only merge and never split, when inspected it also connected two distinct sets and would have been selected. Contradiction.
 
-Do vậy mỗi thành phần gốc đã được gộp thành đúng một cây trong rừng selected; số cạnh là n-c. Kết hợp tính an toàn của từng cạnh chọn, ta được **MSF tối ưu**. Nếu c=1 và n>0, đó chính là **MST**.
+Thus each original component has been merged into exactly one tree in the `selected` forest; the edge count is `n-c`. Combined with the safety of each selected edge, we obtain an **optimal MSF**. If `c=1` and `n>0`, that is an **MST**.
 
-### Đúng cả khi cạnh âm và cạnh hòa
+### Still Valid Under Negative and Tied Edges
 
-Chứng minh chỉ dùng so sánh w(e)≤w(f), không dùng giả định w≥0, nên trọng số âm không phá tính đúng. Khi w(e)==w(f), exchange argument vẫn tạo một MST khác có tổng bằng nhau; thuật toán có thể chọn bất kỳ cạnh nào trong nhóm hòa mà vẫn an toàn.
+The proof uses only `w(e)≤w(f)`, without assuming `w≥0`, so negative weights do not break correctness. When `w(e)==w(f)`, the exchange argument still yields another MST of equal total; the algorithm may pick any edge in the tied group and remain safe.
 
-## 13. So sánh với Prim và các phương pháp khác
+## 13. Comparison with Prim and Other Methods
 
-| Thuật toán | Cách xây MST/MSF | Cấu trúc dữ liệu điển hình | Độ phức tạp phổ biến |
+| Algorithm | How MST/MSF is built | Typical data structures | Common complexity |
 | --- | --- | --- | --- |
-| Kruskal | Sort cạnh toàn cục, lấy cạnh không tạo chu trình | DSU + sort | O(m log m + m α(n)) |
-| Prim | Từ một cây đang tăng, lấy cạnh nhẹ nhất vượt cut | Min-heap + adjacency list | O(m log n) phổ biến |
-| Borůvka | Mỗi thành phần đồng thời lấy cạnh nhẹ nhất đi ra | DSU + duyệt cạnh | O(m log n) |
-| DFS/BFS | Duyệt một đồ thị, dựng cây bao phủ tùy thứ tự | Stack/queue | O(n+m), **không bảo đảm tối thiểu trọng số** |
+| Kruskal | Sort edges globally, take edges not creating cycles | DSU + sort | `O(m log m + m α(n))` |
+| Prim | From a growing tree, take lightest edge crossing cut | Min-heap + adjacency list | `O(m log n)` typical |
+| Borůvka | Each component simultaneously picks its lightest outgoing edge | DSU + edge scans | `O(m log n)` |
+| DFS/BFS | Traverse a graph, build spanning tree depending on order | Stack/queue | `O(n+m)`, **does not guarantee minimum weight** |
 
-### Kruskal và Prim khác nhau ở đâu?
+### How Do Kruskal and Prim Differ?
 
-**Kruskal:** bắt đầu với n cây đơn đỉnh và gộp các cây. Nó không cần một đỉnh nguồn. Khi xét cạnh nhẹ, có thể chọn một cạnh ở bất cứ thành phần nào trên toàn graph.
+**Kruskal:** starts with `n` single-vertex trees and merges them. It needs no source vertex. When inspecting light edges, it can pick an edge in any component across the whole graph.
 
-**Prim:** bắt đầu từ một đỉnh nguồn và mở rộng **một cây** bằng cạnh nhẹ nhất nối từ cây hiện tại ra đỉnh mới. Với graph không liên thông, một lượt Prim từ một nguồn chỉ tìm cây trong thành phần chứa nguồn; muốn MSF phải lặp trên các thành phần khác.
+**Prim:** starts from a source vertex and grows **one tree** using the lightest edge connecting the current tree to a new vertex. On a disconnected graph, one Prim pass from a single source finds only the tree in that source's component; an MSF requires iterating over remaining components.
 
-Cả hai đều dựa trên **cut property**. Cả hai vẫn đúng với trọng số âm trong bài MST; không được nhầm Prim với Dijkstra chỉ vì cả hai có thể dùng priority queue.
+Both rely on the **cut property**. Both remain valid with negative weights in MST problems; never confuse Prim with Dijkstra just because both can use a priority queue.
 
-### Khi nên chọn Kruskal?
+### When Should You Choose Kruskal?
 
-- Đầu vào đã ở dạng **danh sách cạnh**.
-- Cần MSF cả khi graph không liên thông.
-- Thích triển khai gọn với sort và DSU.
-- Có nhiều cạnh thưa; DSU kiểm tra chu trình rất hiệu quả.
+- The input is already in **edge-list** form.
+- An MSF is needed even when the graph is disconnected.
+- A clean implementation using sorting and DSU is preferred.
+- The graph is sparse; DSU checks cycles very efficiently.
 
-### Khi nên chọn Prim?
+### When Should You Choose Prim?
 
-- Graph được lưu sẵn bằng danh sách kề, muốn mở rộng cây từ một vùng.
-- Có thể hưởng lợi từ việc không cần sort **toàn bộ** danh sách cạnh một lần trong một số cài đặt/miền dữ liệu.
-- Graph dày với ma trận kề có thể dùng một biến thể Prim O(n²) đơn giản, đôi khi phù hợp hơn sort m≈n² cạnh.
+- The graph is already stored as an adjacency list and you want to grow a tree from a region.
+- You can benefit from not needing to sort **the entire** edge list at once in certain implementations/data regimes.
+- Dense graphs with an adjacency matrix can use a simple `O(n²)` Prim variant, sometimes preferable to sorting `m≈n²` edges.
 
-Không có một thuật toán MST luôn tối ưu nhất về thời gian/memory cho mọi loại input; cần nhìn vào mật độ cạnh, cấu trúc dữ liệu và yêu cầu output.
+No single MST algorithm is always fastest in time and memory across all inputs; look at edge density, data structures, and output requirements.
 
-## 14. MST không phải cây đường đi ngắn nhất (SPT)
+## 14. An MST Is Not a Shortest-Path Tree (SPT)
 
-Đây là một khác biệt quan trọng giữa hai chủ đề **Cây khung** và **Đường đi ngắn nhất**.
+This is a crucial distinction between the two topics **Spanning Trees** and **Shortest Paths**.
 
-Một cây MST tối thiểu hóa **tổng trọng số tất cả cạnh trong cây**. Một **shortest-path tree (SPT)** từ nguồn s cố gắng giữ khoảng cách từ s tới mọi đỉnh tối ưu so với graph gốc.
+An MST minimizes the **total weight of all edges in the tree**. A **shortest-path tree (SPT)** from source `s` keeps distances from `s` to every vertex optimal with respect to the original graph.
 
-Xét tam giác:
+Consider the triangle:
 
 ~~~text
 0--1 weight 2
@@ -860,156 +860,156 @@ Xét tam giác:
 0--2 weight 3
 ~~~
 
-Kruskal chọn hai cạnh trọng số 2, tạo MST với tổng 4:
+Kruskal picks the two weight-2 edges, forming an MST of total 4:
 
 ~~~text
 0 --(2)-- 1 --(2)-- 2
 ~~~
 
-Nhưng khoảng cách từ 0 tới 2 **trong cây MST** là 2+2=4, còn trong graph gốc có cạnh trực tiếp 0–2 trọng số 3. Do đó cây MST **không phải** một SPT từ 0.
+Yet the distance from `0` to `2` **in the MST** is `2+2=4`, whereas in the original graph there is a direct edge `0–2` of weight 3. Thus the MST is **not** an SPT from `0`.
 
-Ngược lại, một SPT có thể sử dụng cạnh dài để rút ngắn một vài đường từ nguồn nhưng làm **tổng trọng số các cạnh của toàn cây** lớn hơn MST.
+Conversely, an SPT may use longer edges to shorten individual paths from the source while making the **total weight of all tree edges** larger than the MST.
 
-**Câu hỏi chọn thuật toán:**
+**Which algorithm to choose?**
 
-- “Nối tất cả điểm với **chi phí xây mạng** thấp nhất” → MST, Kruskal/Prim.
-- “Từ điểm A đến từng điểm khác có **chi phí đường đi** thấp nhất” → shortest-path algorithms (BFS/Dijkstra/Bellman–Ford tùy trọng số).
+- "Connect all points with minimum **network construction cost**" → MST, Kruskal/Prim.
+- "From point A to every other point with minimum **travel path cost**" → shortest-path algorithms (BFS/Dijkstra/Bellman–Ford depending on weights).
 
-Nếu đề dùng các từ “minimum cost to connect all nodes”, cần xác định đó là tổng chi phí **các cạnh được xây** hay tổng **khoảng cách đi lại**; hai mục tiêu không giống nhau.
+If a problem says "minimum cost to connect all nodes," verify whether it means total cost of **built edges** or sum of **travel distances**; the two objectives are not the same.
 
-## 15. Kiểm thử bằng thuộc tính và đối chứng brute force
+## 15. Property-Based Testing and Brute-Force Cross-Checks
 
-Kruskal thường trả kết quả “trông giống cây”, nhưng có thể sai trọng số khi comparator, DSU hoặc điều kiện nối bị lỗi. Kiểm thử nên kiểm cả tính hợp lệ lẫn tính tối ưu.
+Kruskal always returns something "tree-like," yet can return wrong weights when comparators, DSU, or connectivity logic have bugs. Testing should verify both validity and optimality.
 
-### Thuộc tính bắt buộc
+### Required Properties
 
-1. **Không chu trình:** chạy một DSU mới trên các cạnh chosen; mọi union của cạnh chosen phải trả true.
-2. **Trải hết thành phần gốc:** với mọi u,v được nối trong graph gốc, chúng cũng phải được nối trong rừng chosen. Có thể so phân hoạch bằng DSU/BFS độc lập.
-3. **Đúng số cạnh:** nếu graph có c thành phần, selected.size()==n-c.
-4. **Đúng tổng:** totalWeight bằng tổng trọng số của các cạnh chosen, tính không tràn số.
-5. **Đúng status:** với n>0, hasSpanningTree iff components==1; n=0 theo hợp đồng là false.
-6. **Mọi cạnh chosen thuộc input:** không tự tạo cạnh mới hoặc đổi trọng số.
-7. **Self-loop không được chọn**, bất kể trọng số.
-8. **Cạnh song song** không khiến cùng cặp đỉnh được nối thêm lần hai, nếu hai đầu đã ở cùng tập.
-9. **Thay thứ tự input** không đổi tổng trọng số MST/MSF; với tie-breaking giống nhau, thường cũng không đổi tập cạnh theo id.
-10. **Trọng số âm** không làm mất tính hợp lệ của rừng.
+1. **Acyclic:** run a fresh DSU over `chosen` edges; every union of a chosen edge must return true.
+2. **Spans original components:** for all `u,v` connected in the original graph, they must also be connected in the `chosen` forest. Compare partitions using an independent DSU/BFS.
+3. **Correct edge count:** if the graph has `c` components, `selected.size()==n-c`.
+4. **Correct sum:** `totalWeight` equals the sum of weights of `chosen` edges without overflow.
+5. **Correct status:** for `n>0`, `hasSpanningTree` iff `components==1`; `n=0` is `false` per contract.
+6. **Every chosen edge belongs to input:** do not invent new edges or modify weights.
+7. **Self-loops are never selected**, regardless of weight.
+8. **Parallel edges** never connect the same vertex pair twice once endpoints are already in the same set.
+9. **Permuting input edge order** does not change the optimal MST/MSF weight; with identical tie-breaking, it usually leaves the ID-based edge set unchanged as well.
+10. **Negative weights** do not invalidate the forest.
 
-### Brute force làm oracle trên graph nhỏ
+### Brute Force as an Oracle on Small Graphs
 
-Với n≤7, m≤14, có thể liệt kê mọi tập con của các cạnh. Đối với graph liên thông:
+For `n≤7, m≤14`, enumerate all edge subsets. For connected graphs:
 
-- Chỉ giữ tập có đúng n-1 cạnh.
-- Dùng DSU kiểm không chu trình.
-- Kiểm tất cả đỉnh cùng component.
-- Lấy trọng số nhỏ nhất trong những tập hợp lệ.
+- Keep only subsets with exactly `n-1` edges.
+- Use DSU to verify acyclicity.
+- Check all vertices belong to one component.
+- Take the minimum weight among valid subsets.
 
-Với graph không liên thông:
+For disconnected graphs:
 
-- Tính c bằng một DFS/DSU độc lập trên **toàn bộ cạnh gốc**.
-- Chỉ xét các tập có đúng n-c cạnh, không chu trình.
-- Kiểm chúng tạo liên thông đúng trong từng thành phần gốc.
-- Lấy tổng nhỏ nhất trong các rừng hợp lệ.
+- Compute `c` via an independent DFS/DSU over **all original edges**.
+- Consider only subsets with `n-c` edges and no cycles.
+- Verify they span each original component accurately.
+- Take the minimum sum among valid forests.
 
-Kết quả brute force phải bằng tổng Kruskal. Với rất nhiều cạnh, brute force 2^m tăng cấp số mũ và không thể dùng để giải bài lớn; nó chỉ là oracle test cho dữ liệu nhỏ.
+The brute-force result must equal Kruskal's sum. With many edges, `2^m` brute force grows exponentially and cannot solve large inputs; it is strictly a test oracle for small data.
 
-### Đối chứng với Prim
+### Cross-Checking with Prim
 
-Trên đồ thị vô hướng liên thông ngẫu nhiên, chạy cả Kruskal và một cài đặt Prim độc lập; tổng MST phải giống nhau, dù danh sách cạnh có thể khác khi hòa. Đối với graph không liên thông, chạy Prim trên **từng thành phần** để tạo MSF rồi so tổng với Kruskal.
+On random connected undirected graphs, run both Kruskal and an independent Prim implementation; MST totals must match, even if edge lists differ under ties. For disconnected graphs, run Prim on **each component** to build an MSF and compare its total with Kruskal.
 
-Không nên dùng phiên bản Prim cố tình hạn chế trọng số không âm để làm oracle cho graph có cạnh âm; thuật toán MST Prim **vẫn có thể xử lý cạnh âm** nếu triển khai đúng.
+Do not use a Prim implementation that artificially restricts weights to non-negative as an oracle for graphs with negative edges; **Prim for MST handles negative edges** when implemented properly.
 
-### Các ca biên cần có
+### Essential Edge Cases
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected result |
 | --- | --- |
-| n=0, m=0 | Forest rỗng, components=0, hasMST=false theo API |
-| n=1, không cạnh | Forest rỗng, components=1, hasMST=true |
-| n=1, self-loop -5 | Self-loop bị bỏ, MST rỗng |
-| n=2, một cạnh -4 | MST có một cạnh, trọng số -4 |
-| n=2, hai cạnh song song 5 và 2 | Chọn cạnh trọng số 2 |
-| n=3, tam giác trọng số 1,2,3 | Chọn cạnh 1 và 2, tổng 3 |
-| n=4, tất cả cạnh cùng trọng số | Có nhiều MST, tổng bằng nhau |
-| n=4, ví dụ có cạnh âm | MST total=-2 |
-| n=6, graph connected của bài | MST total=14, chọn 5 cạnh |
-| n=6, graph disconnected | MSF total=1, components=3 |
-| Có đỉnh cô lập | Không có MST toàn graph nếu n>1 |
-| Có trọng số Long.MAX_VALUE trên 2 cạnh cây | BigInteger total=18446744073709551614 |
-| Cạnh chứa endpoint ngoài [0,n) | IllegalArgumentException |
-| Input n âm, list null hoặc Edge null | Từ chối input theo API |
+| `n=0, m=0` | Empty forest, `components=0`, `hasMST=false` per API |
+| `n=1`, no edges | Empty forest, `components=1`, `hasMST=true` |
+| `n=1`, self-loop `-5` | Self-loop skipped, empty MST |
+| `n=2`, one edge `-4` | MST has one edge, weight `-4` |
+| `n=2`, two parallel edges `5` and `2` | Picks weight-2 edge |
+| `n=3`, triangle weights `1,2,3` | Picks edges 1 and 2, total 3 |
+| `n=4`, all edges equal weight | Multiple MSTs, same total |
+| `n=4`, example with negative edges | MST `total=-2` |
+| `n=6`, connected graph from lesson | MST `total=14`, 5 edges chosen |
+| `n=6`, disconnected graph | MSF `total=1`, `components=3` |
+| Isolated vertex present | No graph-wide MST if `n>1` |
+| `Long.MAX_VALUE` weights on 2 tree edges | `BigInteger total=18446744073709551614` |
+| Edge with endpoint outside `[0,n)` | `IllegalArgumentException` |
+| Negative `n`, null list, or null `Edge` | Input rejected per API |
 
-### Một kiểm thử chuyển dạng hữu ích
+### A Useful Metamorphic Test
 
-Đổi nhãn các đỉnh bằng một hoán vị bất kỳ, đồng thời đổi endpoints của mọi cạnh theo hoán vị. **Tổng trọng số MST/MSF phải không đổi**, vì cấu trúc và trọng số graph không thay đổi về mặt toán học. Danh sách cạnh được in ra sẽ đổi nhãn, nên không so chuỗi nguyên văn.
+Relabel vertices using any permutation and update all edge endpoints accordingly. **The optimal MST/MSF weight must remain unchanged**, since graph structure and weights are mathematically unchanged. The printed edge list will reflect the new labels, so do not compare strings literally.
 
-Đổi tất cả trọng số thành w+c với cùng c **không nhất thiết** giữ nguyên tổng trọng số nhưng vì mọi spanning forest đầy đủ có cùng số cạnh n-c, tổng của mỗi forest tăng **c(n-c)**. Vì vậy tập các forest tối ưu không thay đổi khi cộng cùng một hằng số vào mọi trọng số (nếu phép cộng không overflow); đây là phép kiểm rất tốt cho tính đúng của thuật toán.
+Replacing all weights `w` with `w+c` for the same constant `c` **does not necessarily** keep the total weight unchanged, yet because every full spanning forest has the exact same number of edges `n-c`, every forest's sum increases by **`c(n-c)`**. Therefore the set of optimal forests does not change when adding the same constant to every weight (assuming no overflow); this is an excellent correctness check.
 
-Tương tự, nhân tất cả trọng số với một hằng số **dương** giữ thứ tự so sánh và tính tối ưu; nhân với hằng số âm đảo thứ tự, nên không còn bảo toàn MST theo cách đơn giản.
+Similarly, multiplying all weights by a **positive** constant preserves comparison order and optimality; multiplying by a negative constant reverses the order, so it does not preserve the MST in the same simple way.
 
-## 16. Những lỗi phổ biến và cách sửa
+## 16. Common Errors and How to Fix Them
 
-| Lỗi | Hậu quả | Sửa |
+| Error | Consequence | Fix |
 | --- | --- | --- |
-| Sort giảm dần | Tạo cây khung lớn nhất hoặc sai MST | Sort trọng số tăng dần |
-| So comparator bằng phép trừ long | Overflow, thứ tự cạnh sai | Long.compare/comparingLong |
-| Chọn mọi cạnh âm dù tạo chu trình | Kết quả không còn cây | Vẫn kiểm union |
-| Không kiểm chu trình | Có thể chọn hơn n-1 cạnh | DSU.union phải quyết định |
-| So parent[u]==parent[v] | Nhầm khi parent có nút trung gian | Dùng find(u)==find(v) |
-| Không path compression | find có thể chậm | Nén đường đi/path halving |
-| Gộp cây lớn dưới cây nhỏ liên tục | Cây đại diện sâu hơn | Union by size/rank |
-| Giảm components ngay cả khi union=false | Sai số thành phần | Giảm khi thực sự gộp |
-| Không khởi tạo mọi đỉnh | Bỏ đỉnh cô lập | DSU(n) với n phần tử |
-| Giả định graph luôn liên thông | Trả forest như một MST | Kiểm components==1 |
-| Cho rằng MSF được bỏ cạnh dương tùy ý | Không trải hết thành phần gốc | Bắt buộc n-c cạnh |
-| Thêm cả hai hướng như hai cạnh input | Dư cạnh, tăng số lượt | Input vô hướng chỉ cần mỗi cạnh một record |
-| Nhầm Kruskal với topo hoặc Dijkstra | Chọn thuật toán sai mục tiêu | Phân biệt cây khung/đường đi |
-| Coi self-loop âm là có lợi | Vi phạm không chu trình | Union(u,u)=false |
-| Gộp edge trùng không nhất quán | Bỏ cạnh rẻ hoặc thay trọng số | Giữ từng Edge đúng hoặc chuẩn hóa an toàn |
-| Tổng trọng số bằng long không kiểm tra | Tràn số khi cộng nhiều cạnh | BigInteger hoặc addExact |
-| Đòi MST duy nhất khi có tie | Test báo sai giả | So tổng và tính hợp lệ |
-| Nêu O(nm) dù dùng DSU tốt | Đánh giá chậm không đúng | O(m log m + m α(n)) |
-| Không xác thực endpoint | Lỗi truy cập mảng | Kiểm chỉ số trước union |
-| Dừng trước khi duyệt đủ cạnh ở graph disconnected | Bỏ thành phần | Duyệt đủ để lấy MSF |
-| Kiểm MST chỉ bằng số cạnh n-1 | Có thể không nối đủ đỉnh nếu không kiểm chu trình | Kiểm cả connected và acyclic |
+| Sorting descending | Produces maximum spanning tree or wrong MST | Sort weights ascending |
+| Comparing in comparator by subtracting `long`s | Overflow, wrong edge order | `Long.compare` / `comparingLong` |
+| Picking all negative edges even if cyclic | Result is no longer a tree | Still check `union` |
+| Not checking cycles | Can select more than `n-1` edges | Let `DSU.union` decide |
+| Comparing `parent[u]==parent[v]` | Fails when `parent` is an intermediate node | Use `find(u)==find(v)` |
+| No path compression | `find` can be slow | Path compression / path halving |
+| Repeatedly attaching large tree under small tree | Deeper representative trees | Union by size/rank |
+| Decrementing `components` even when `union=false` | Wrong component count | Decrement only when actually merging |
+| Not initializing all vertices | Drops isolated vertices | `DSU(n)` with `n` elements |
+| Assuming graph is always connected | Returns a forest labeled as an MST | Check `components==1` |
+| Thinking MSF may drop positive edges freely | Fails to span original components | Must have `n-c` edges |
+| Adding both directions as two input edges | Duplicate edges, extra iterations | Undirected input needs one record per edge |
+| Confusing Kruskal with topological sort or Dijkstra | Wrong algorithm for the objective | Distinguish spanning trees vs. paths |
+| Treating negative self-loops as beneficial | Violates acyclicity | `union(u,u)=false` |
+| Merging duplicate edges inconsistently | Drops cheap edge or alters weights | Keep each `Edge` properly or normalize safely |
+| Unchecked `long` sum for total weight | Overflows when summing many edges | `BigInteger` or `addExact` |
+| Expecting unique MST under ties | False test failures | Compare total and validity |
+| Stating `O(nm)` despite using good DSU | Inaccurate worst-case bound | `O(m log m + m α(n))` |
+| Not validating endpoints | Array index errors | Check indices before `union` |
+| Stopping before scanning all edges on disconnected graph | Misses components | Scan all edges to build MSF |
+| Checking MST solely by `n-1` edge count | May miss vertices if cycles are unchecked | Check both connected and acyclic |
 
-**Lưu ý quan trọng:** rừng selected có đúng n-c cạnh và không chu trình, **nếu các cạnh ấy nối đủ các thành phần gốc**, thì nó là một rừng khung. Nhưng hai điều kiện “đúng số cạnh” và “không chu trình” cần được đối chiếu với c thật của graph gốc; không đoán c bằng số đỉnh có cạnh trong input.
+**Important note:** a `selected` forest with `n-c` edges and no cycles, **if those edges properly span the original components**, is a spanning forest. However, "correct edge count" and "acyclic" must be checked against the true `c` of the original graph; never guess `c` from only the vertices appearing in input edges.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-1. Cho tam giác với cạnh 0–1 (1), 1–2 (2), 0–2 (3). Mô phỏng Kruskal và DSU, ghi sau mỗi cạnh: find(u),find(v), quyết định và số component.
-2. Với graph connected 6 đỉnh ở phần 4, tự sort cạnh theo tie-breaking và điền bảng union. Chứng minh tổng MST=14 bằng cut property trên từng cạnh được chọn.
-3. Bỏ cạnh 4–5 (6) khỏi graph phần 4. Chạy lại Kruskal, xem cạnh nào nối đỉnh 5 và tổng MST thay đổi ra sao.
-4. Với graph disconnected ở phần 5, tính số thành phần c độc lập bằng BFS. Kiểm selected.size()==n-c và giải thích tại sao không có MST toàn graph.
-5. Cài DSU với path compression đệ quy thay path halving, kết hợp union by rank; đo số lần find trên input ngẫu nhiên và so với union by size.
-6. Viết DSU có hàm componentSize(x) trả size[find(x)]. Kiểm sau mỗi union rằng tổng size của các root hiện tại bằng n.
-7. Cho một graph có nhiều self-loop âm và cạnh song song. Giải thích vì sao self-loop luôn bị bỏ, còn một cạnh song song rẻ hơn có thể thay cạnh cũ nếu được xét sớm.
-8. Dùng brute force liệt kê tất cả subset cạnh cho n≤6,m≤12. So trọng số MST/MSF với Kruskal trên ít nhất 100 graph ngẫu nhiên.
-9. Thay comparator sort bằng phép trừ ép int và tạo hai trọng số gần Long.MIN_VALUE/Long.MAX_VALUE. Tìm một phản ví dụ cho thứ tự sort sai.
-10. Viết phiên bản Kruskal **dừng sớm** ngay khi selected.size()==n-1, nhưng chỉ dùng khi đã kết nối n đỉnh. So số cạnh xử lý với phiên bản duyệt hết để đếm rejected.
-11. Thêm yêu cầu “trả mỗi thành phần rừng” bằng cách gom các đỉnh theo find root sau khi xử lý đủ cạnh; không giả định root là id nhỏ nhất của nhóm.
-12. Với n=1 và self-loop trọng số -100, chứng minh MST vẫn có 0 cạnh, trọng số 0; giải thích định nghĩa chu trình.
-13. So sánh Kruskal và Prim trên graph có trọng số âm, sau đó trên graph có tất cả trọng số bằng nhau; giải thích vì sao edge list có thể khác nhưng trọng số tối ưu giống nhau.
-14. Đưa ra graph mà MST từ Kruskal **không phải** shortest-path tree từ 0. Dùng ví dụ tam giác phần 14 và so khoảng cách từ 0 tới 2.
-15. Giả sử yêu cầu tối đa hóa tổng trọng số một cây khung (maximum spanning tree). Bạn sẽ đổi thứ tự sort như thế nào? DSU có cần đổi không?
-16. Thử nghiệm phép biến đổi cộng hằng số k vào mọi trọng số, xác minh tổng MSF tăng k(n-c) mà tập forest tối ưu không đổi, nếu không có overflow.
-17. Kiểm trường hợp n=0, m=0: so hợp đồng trả forest rỗng với một đặc tả khác định nghĩa graph rỗng có MST rỗng. Vì sao API phải nói rõ quy ước?
-18. Đối với đồ thị có hướng, tìm ví dụ cho thấy DSU/Kruskal không bảo đảm một arborescence hợp lệ. Tìm hiểu khi nào dùng thuật toán Chu–Liu/Edmonds.
-19. Phân tích bộ nhớ khi có hàng triệu cạnh nhưng rất ít đỉnh. So chi phí sort và DSU, và cách xử lý cạnh song song/streaming tùy yêu cầu.
-20. Nếu thêm hoặc xóa cạnh sau khi đã tìm MST, mô tả vì sao cần thuật toán cập nhật MST động hoặc tính lại; DSU chỉ hỗ trợ **gộp tập**, không hỗ trợ tách tập khi xóa cạnh.
+1. Given a triangle with edges `0–1 (1)`, `1–2 (2)`, `0–2 (3)`. Trace Kruskal and DSU, recording after each edge: `find(u)`, `find(v)`, decision, and component count.
+2. For the 6-vertex connected graph in Section 4, sort edges using the tie-breaking rule and fill in the union table. Prove the MST total of 14 via the cut property on each chosen edge.
+3. Remove edge `4–5 (6)` from the Section 4 graph. Re-run Kruskal and see which edge connects vertex 5 and how the MST total changes.
+4. For the disconnected graph in Section 5, compute component count `c` independently via BFS. Verify `selected.size()==n-c` and explain why no graph-wide MST exists.
+5. Implement DSU with recursive path compression instead of path halving, paired with union by rank; measure `find` counts on random inputs and compare against union by size.
+6. Write a DSU with `componentSize(x)` returning `size[find(x)]`. Verify after every union that the sum of sizes of current roots equals `n`.
+7. Given a graph with multiple negative self-loops and parallel edges. Explain why self-loops are always rejected, while a cheaper parallel edge can supersede an earlier one if inspected sooner.
+8. Use brute force to enumerate all edge subsets for `n≤6, m≤12`. Compare MST/MSF weights with Kruskal across at least 100 random graphs.
+9. Replace the sort comparator with subtraction cast to `int` and create two weights near `Long.MIN_VALUE`/`Long.MAX_VALUE`. Find a counterexample producing wrong sort order.
+10. Write an **early-stopping** Kruskal version that breaks as soon as `selected.size()==n-1`, used only when all `n` vertices are connected. Compare edges processed against the full-scan version that counts rejections.
+11. Add a requirement "return each forest tree" by grouping vertices by `find` root after processing all edges; do not assume the root is the smallest ID in the group.
+12. With `n=1` and a self-loop of weight `-100`, prove the MST still has 0 edges and weight 0; explain using the definition of a cycle.
+13. Compare Kruskal and Prim on a graph with negative weights, then on a graph with all weights equal; explain why edge lists may differ while optimal totals match.
+14. Give a graph where Kruskal's MST **is not** a shortest-path tree from 0. Use the Section 14 triangle example and compare distances from 0 to 2.
+15. Suppose we want to maximize the total weight of a spanning tree (maximum spanning tree). How would you change the sort order? Does DSU need to change?
+16. Test adding a constant `k` to all edge weights, verifying the MSF total increases by `k(n-c)` while the optimal forest set stays unchanged, assuming no overflow.
+17. Check `n=0, m=0`: compare the contract returning an empty forest against another specification defining an empty graph as having an empty MST. Why must an API state its convention explicitly?
+18. For directed graphs, find an example showing DSU/Kruskal does not guarantee a valid arborescence. Look into when Chu–Liu/Edmonds is used.
+19. Analyze memory when there are millions of edges but very few vertices. Compare sorting and DSU costs, and ways to handle parallel edges / streaming depending on requirements.
+20. If edges are added or deleted after an MST is found, explain why dynamic MST algorithms or recomputation are needed; DSU only supports **merging sets**, not splitting sets when edges are deleted.
 
-## 18. Tổng kết và checklist áp dụng
+## 18. Summary and Application Checklist
 
-Trước khi dùng Kruskal với DSU, hãy hỏi:
+Before applying Kruskal with DSU, ask:
 
-- **Mục tiêu có phải nối mọi đỉnh với tổng trọng số các cạnh nhỏ nhất không?** Nếu hỏi shortest path, thuật toán MST không phải đáp án.
-- **Đồ thị có vô hướng không?** Nếu có hướng, cần mô hình khác cho cây phân nhánh.
-- **Có thể có nhiều thành phần không?** Nếu graph không liên thông, trả MSF và cờ không có MST; không giả vờ có một cây nối tất cả.
-- **Đã đưa tất cả đỉnh vào DSU chưa?** Không bỏ sót đỉnh cô lập.
-- **Đã sort cạnh theo trọng số tăng dần đúng kiểu số chưa?** Tránh comparator trừ gây tràn.
-- **DSU có dùng find thực sự, path compression và union by size/rank không?**
-- **Chỉ thêm cạnh khi union=true?** Nếu union=false, cạnh khép chu trình và phải bỏ.
-- **Tổng trọng số có thể tràn kiểu số không?** Cân nhắc BigInteger hoặc kiểm tra overflow.
-- **Có cần thống kê rejected edges không?** Nếu không, có thể dừng khi đã nối tất cả n đỉnh.
-- **Đã kiểm các ca self-loop, cạnh song song, trọng số âm, trọng số hòa, n=0 và n=1 chưa?**
-- **Đã xác minh bằng cut property/exchange argument và kiểm thử trên graph nhỏ chưa?**
+- **Is the goal to connect all vertices with minimum total edge weight?** If shortest paths are asked, an MST algorithm is not the answer.
+- **Is the graph undirected?** If directed, a different model for branching trees is needed.
+- **Could there be multiple components?** If disconnected, return an MSF and a no-MST flag; do not pretend a single tree connects everything.
+- **Have all vertices been initialized in DSU?** Do not omit isolated vertices.
+- **Are edges sorted ascending by weight using proper numeric comparison?** Avoid subtraction comparators that overflow.
+- **Does DSU use true `find`, path compression, and union by size/rank?**
+- **Are edges added only when `union=true`?** If `union=false`, the edge closes a cycle and must be skipped.
+- **Can the total weight overflow the numeric type?** Consider `BigInteger` or overflow checks.
+- **Do we need rejected-edge statistics?** If not, we can stop once all `n` vertices are connected.
+- **Have self-loops, parallel edges, negative weights, tied weights, `n=0`, and `n=1` been tested?**
+- **Has correctness been verified via the cut property / exchange argument and small-graph tests?**
 
-**Kết luận:** Kruskal xây cây/rừng khung nhỏ nhất bằng cách **sort toàn bộ cạnh theo trọng số tăng dần** và **chỉ chọn cạnh nối hai thành phần khác nhau**. DSU với path compression và union by size giúp phát hiện chu trình nhanh, còn **cut property** chứng minh chiến lược tham lam an toàn, kể cả khi trọng số âm hoặc bằng nhau. Đồ thị liên thông cho MST gồm n-1 cạnh; đồ thị không liên thông cho MSF gồm n-c cạnh. Luôn phân biệt **tối ưu tổng chi phí mạng** với **tối ưu khoảng cách đường đi**.
+**Conclusion:** Kruskal builds a minimum spanning tree/forest by **sorting all edges in ascending weight order** and **selecting only edges connecting two distinct components**. DSU with path compression and union by size detects cycles quickly, while the **cut property** proves the greedy strategy safe, even with negative or tied weights. Connected graphs yield an MST of `n-1` edges; disconnected graphs yield an MSF of `n-c` edges. Always distinguish **optimizing total network cost** from **optimizing path distances**.

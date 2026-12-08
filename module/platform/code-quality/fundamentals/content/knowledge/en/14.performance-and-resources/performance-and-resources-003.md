@@ -1,75 +1,75 @@
-# Đo trước khi tối ưu phần mã có ảnh hưởng
+# Measure Before Optimizing Impactful Code
 
-## 1. Tại sao hiệu năng cần bằng chứng thay vì trực giác?
+## 1. Why Performance Needs Evidence Instead of Intuition
 
-Một đoạn Java có nhiều vòng lặp hoặc một truy vấn trông dài chưa chắc là nguyên nhân khiến người dùng chờ lâu. Ngược lại, một dòng mã đơn giản gọi dịch vụ bên ngoài có thể chiếm phần lớn thời gian phản hồi. Nếu tối ưu dựa trên cảm giác, nhóm có thể làm code khó đọc hơn mà người dùng hầu như không nhận được lợi ích.
+A Java snippet with multiple loops or a long-looking query is not necessarily what makes users wait. Conversely, a single simple line calling an external service can account for most of the response time. If a team optimizes based on gut feeling, they can make code harder to read while delivering virtually no benefit to users.
 
-Trong module `CODE_QUALITY_FUNDAMENTALS`, người học tìm hiểu **những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không**. Chủ đề thuộc chương **Hiệu năng và tài nguyên** này là: **đo trước khi tối ưu phần mã có ảnh hưởng**. Đây không chỉ là kỹ năng tăng tốc chương trình, mà còn là cách giữ chất lượng thiết kế: dựa vào dữ liệu để tránh thêm độ phức tạp không cần thiết và không đánh đổi tính đúng đắn lấy một kết quả đo chưa đáng tin.
+In the `CODE_QUALITY_FUNDAMENTALS` module, learners explore **the properties that determine whether source code is reliable, understandable, and easy to change**. This topic in the **Performance and Resources** chapter is: **measure before optimizing impactful code**. It is not just a technique for speeding up programs, but also a way to preserve design quality: relying on data to avoid unnecessary complexity and never trading correctness for untrustworthy measurements.
 
-Giả sử API xem đơn hàng phản hồi chậm. Nhóm dự định thay `ArrayList` bằng `HashMap` trong một đoạn tìm kiếm, vì cho rằng tra cứu bằng map luôn nhanh hơn. Tuy nhiên, đo thực tế có thể cho thấy thời gian chủ yếu nằm ở truy vấn database, trong khi đoạn tìm kiếm chỉ chiếm phần rất nhỏ. Nếu vậy, tối ưu cấu trúc dữ liệu chưa chắc thay đổi được thời gian người dùng thấy.
+Suppose an order-viewing API responds slowly. The team plans to replace `ArrayList` with `HashMap` in a search step, assuming map lookups are always faster. However, real measurements might show that most time is spent in a database query, while the search step takes only a tiny fraction. If so, optimizing the data structure will barely change what users experience.
 
-Ngược lại, nếu profiling cho thấy việc so khớp hàng nghìn mã khách hàng diễn ra lặp lại trong đường xử lý nóng, thay đổi cấu trúc dữ liệu có thể hợp lý. Điều kiện là **phải đo đúng đường đi**, kiểm chứng hai cách xử lý cho kết quả giống nhau và xem cả chi phí bộ nhớ.
+On the other hand, if profiling shows that matching thousands of customer IDs runs repeatedly on a hot path, changing the data structure can be justified. The conditions are that **you must measure the right path**, verify both implementations produce identical results, and inspect memory costs as well.
 
-### Mục tiêu sau bài học
+### Learning Objectives
 
-- Phân biệt **mục tiêu người dùng** với chỉ số kỹ thuật như CPU, allocation, latency, throughput và GC.
-- Biết lập đường đo ban đầu (*baseline*) trước khi thay mã.
-- Dùng quan sát hệ thống, profiling và benchmark đúng cấp độ để tìm phần mã có ảnh hưởng.
-- Hiểu ví dụ Java so sánh tra cứu danh sách và tập hợp, bao gồm tính đúng đắn và đánh đổi bộ nhớ.
-- Nhận diện sai lầm phổ biến khi đo hiệu năng JVM: cold start, JIT, GC, dữ liệu không đại diện, đo lẫn I/O và benchmark bị loại bỏ công việc.
-- Đánh giá kết quả tối ưu có đáng giữ khi tính cả độ phức tạp, độ tin cậy và chi phí vận hành.
+- Distinguish **user-facing goals** from technical metrics such as CPU, allocation, latency, throughput, and GC.
+- Know how to establish an initial **baseline** before modifying code.
+- Use system observability, profiling, and benchmarks at the right level to locate impactful code.
+- Understand a Java example comparing list vs. set lookups, including correctness and memory trade-offs.
+- Recognize common JVM measurement pitfalls: cold start, JIT, GC, unrepresentative data, mixed-in I/O, and dead-code elimination in benchmarks.
+- Evaluate whether an optimization is worth keeping when factoring in complexity, reliability, and operational cost.
 
-## 2. Trước khi đo: xác định vấn đề và kết quả cần cải thiện
+## 2. Before Measuring: Define the Problem and Target Outcome
 
-Một yêu cầu chung chung như “làm API nhanh hơn” chưa đủ để chọn vị trí tối ưu. Trước tiên, cần biết **ai đang bị ảnh hưởng**, **thao tác nào chậm**, **trong điều kiện nào** và **mức thay đổi nào được coi là hữu ích**.
+A vague request like "make the API faster" is not enough to pick where to optimize. First, you need to know **who is affected**, **which operation is slow**, **under what conditions**, and **what level of change counts as useful**.
 
-| Câu hỏi | Ví dụ câu trả lời cần xác minh |
+| Question | Example Answer to Verify |
 | --- | --- |
-| Người dùng gặp vấn đề gì? | Danh sách đơn hàng tải chậm khi lọc theo mã khách hàng |
-| Phạm vi ảnh hưởng? | Endpoint đọc đơn hàng trong giờ cao điểm |
-| Điều kiện tái hiện? | Khoảng 10.000 đơn và 5.000 mã khách hàng bị loại khỏi bộ lọc |
-| Tiêu chí chính? | Thời gian phản hồi p95 của endpoint ở mức tải đã định |
-| Tiêu chí bảo vệ? | Tỷ lệ lỗi, kết quả lọc, CPU, bộ nhớ và thời gian GC không xấu đi quá giới hạn |
-| Giới hạn nguồn lực? | Ngân sách bộ nhớ hiện tại, số instance, thời gian review và kiểm thử |
-| Mục tiêu phát hành? | Có bằng chứng đo trước/sau và phương án rollback nếu tải tăng |
+| What problem do users face? | Order list loads slowly when filtering by excluded customer IDs |
+| Scope of impact? | Order read endpoint during peak hours |
+| Reproduction conditions? | Around 10,000 orders and 5,000 customer IDs excluded from the filter |
+| Primary criterion? | p95 response time of the endpoint at the specified load |
+| Guardrail criteria? | Error rate, filter results, CPU, memory, and GC time do not degrade past limits |
+| Resource constraints? | Current memory budget, instance count, review and testing effort |
+| Release goal? | Before/after measurement evidence and a rollback plan if load rises |
 
-Các con số trong bảng chỉ là **dữ liệu giả định cho tình huống học tập**, không phải số liệu của một hệ thống thực tế.
+The numbers in the table are **hypothetical data for a learning scenario**, not figures from a real system.
 
-### 2.1. Phân biệt mục tiêu và chỉ số đại diện
+### 2.1. Distinguishing Goals from Proxy Metrics
 
-Nếu mục tiêu là người dùng nhận kết quả sớm hơn, hãy ưu tiên đo thời gian phản hồi đầu cuối và tỷ lệ thành công của hành vi liên quan. CPU hay allocation là các chỉ số **giải thích hoặc cảnh báo**, nhưng CPU giảm không mặc nhiên đồng nghĩa giao diện nhanh hơn.
+If the goal is for users to get results sooner, prioritize measuring end-to-end response time and success rate for the relevant flow. CPU or allocation are **explanatory or warning** metrics, but lower CPU does not automatically mean a faster UI.
 
-Nếu mục tiêu là giảm chi phí vận hành, cần đo throughput trên mỗi instance, mức dùng CPU/bộ nhớ ở cùng tải, số instance cần để giữ SLO và chi phí hạ tầng. Một hàm chạy nhanh hơn trong microbenchmark có thể không làm giảm chi phí nếu dịch vụ chủ yếu chờ I/O.
+If the goal is to cut operational cost, measure throughput per instance, CPU/memory usage at the same load, instances needed to hold SLOs, and infrastructure cost. A function running faster in a microbenchmark may not lower cost if the service spends most of its time waiting on I/O.
 
-Nếu mục tiêu là tránh hết bộ nhớ, chỉ đo thời gian trung bình chưa đủ: cần theo dõi heap, allocation rate, bộ nhớ ngoài heap khi liên quan, số lần GC và các giới hạn tài nguyên trong container.
+If the goal is to avoid running out of memory, measuring average latency alone is insufficient: monitor heap, allocation rate, off-heap memory when relevant, GC counts, and container resource limits.
 
-### 2.2. Mục tiêu đo phải đủ cụ thể
+### 2.2. Measurement Targets Must Be Specific
 
-Một mục tiêu tốt có dạng:
+A well-formed target looks like this:
 
-> Với bộ dữ liệu và mức tải đại diện đã xác định, giảm latency p95 của endpoint lọc đơn hàng mà không thay đổi thứ tự và tập kết quả; đồng thời không làm tăng lỗi hoặc vượt ngân sách bộ nhớ cho phép.
+> On a defined representative dataset and load level, reduce the p95 latency of the order-filtering endpoint without changing result ordering or matched set, while neither increasing errors nor exceeding the allowed memory budget.
 
-Mục tiêu này không ấn định một kỹ thuật như “phải dùng cache” hay “phải thêm thread”. Nó để phép đo quyết định giải pháp.
+This target does not prescribe a specific technique like "must use a cache" or "must add threads". It lets measurement drive the solution.
 
-## 3. Đo đúng đại lượng: latency, throughput và tài nguyên
+## 3. Measure the Right Quantities: Latency, Throughput, and Resources
 
-| Đại lượng | Ý nghĩa | Rủi ro khi diễn giải |
+| Metric | Meaning | Interpretation Risks |
 | --- | --- | --- |
-| **Latency** | Thời gian một thao tác hoàn tất | Trung bình tốt vẫn có thể che request rất chậm |
-| **p50 / p95 / p99** | Phân vị thời gian phản hồi: lần lượt khoảng 50%, 95%, 99% số quan sát không vượt giá trị đó | Cần đủ mẫu, cửa sổ đo phù hợp; p99 dễ dao động nếu ít dữ liệu |
-| **Throughput** | Số thao tác xử lý mỗi đơn vị thời gian | Tăng throughput có thể đi kèm latency và lỗi tăng |
-| **CPU utilization** | Tỷ lệ tài nguyên CPU được sử dụng trong khoảng đo | CPU thấp có thể do chờ I/O, khóa hoặc thiếu tải |
-| **Heap / RSS / native memory** | Các cách nhìn khác nhau về mức dùng bộ nhớ | Heap nhỏ không đồng nghĩa bộ nhớ tiến trình nhỏ |
-| **Allocation rate** | Tốc độ cấp phát đối tượng/bộ nhớ | Allocation cao có thể kéo theo áp lực GC nhưng không tự động là lỗi |
-| **GC pause / GC time** | Thời gian ứng dụng dành hoặc bị tạm dừng bởi GC | Cần xét collector, phiên bản JVM và đặc điểm tải |
-| **Error / timeout rate** | Tỷ lệ yêu cầu thất bại hoặc quá hạn | “Nhanh hơn” nhờ bỏ qua xử lý hoặc trả lỗi sớm không phải cải thiện hữu ích |
-| **Queue depth / saturation** | Mức tồn đọng hoặc nghẽn tài nguyên | Có thể chỉ ra bottleneck ngoài phần mã đang được chú ý |
+| **Latency** | Time for one operation to finish | A good average can still hide very slow requests |
+| **p50 / p95 / p99** | Response time percentiles: roughly 50%, 95%, and 99% of observations do not exceed that value | Requires enough samples and an appropriate window; p99 fluctuates easily with few samples |
+| **Throughput** | Operations processed per unit of time | Higher throughput can come with higher latency and error rates |
+| **CPU utilization** | Share of CPU resources used during the measurement interval | Low CPU may be due to waiting on I/O, locks, or insufficient load |
+| **Heap / RSS / native memory** | Different views of memory consumption | Small heap does not equal small total process memory |
+| **Allocation rate** | Rate of object/memory allocation | High allocation can increase GC pressure, though it is not automatically a bug |
+| **GC pause / GC time** | Time the application spends on or paused by GC | Must account for collector, JVM version, and load characteristics |
+| **Error / timeout rate** | Share of failed or timed-out requests | Being "faster" by skipping work or failing early is not a useful improvement |
+| **Queue depth / saturation** | Backlog level or resource saturation | May point to a bottleneck outside the code currently under inspection |
 
-**p95** không có nghĩa “95% request đều mất đúng bằng thời gian đó”. Nó là ngưỡng phân vị của một tập quan sát theo quy tắc tính cụ thể. Cũng không thể lấy trung bình số học p95 của từng instance rồi tuyên bố đó là p95 toàn hệ thống; cần tổng hợp từ phân phối hoặc histogram tương thích.
+**p95** does not mean "95% of requests take that exact duration". It is a percentile threshold over an observation set computed by a specific rule. Nor can you take the arithmetic mean of per-instance p95s and claim it as the system-wide p95; you must aggregate from compatible distributions or histograms.
 
-### 3.1. Chọn đường đo tương ứng với hành vi
+### 3.1. Aligning the Measurement Path with Behavior
 
-Một yêu cầu HTTP có thể đi qua:
+An HTTP request may pass through:
 
 ```mermaid
 flowchart LR
@@ -80,59 +80,59 @@ flowchart LR
     E --> F[Client receives result]
 ```
 
-Đo tổng latency từ B đến E cho biết backend mất bao lâu; đo từ A đến F có thể bao gồm cả mạng và client. **Hai con số trả lời hai câu hỏi khác nhau.** Nếu vấn đề là người dùng thấy chậm, dữ liệu từ client hoặc synthetic end-to-end có thể cần thiết. Nếu muốn tìm nguyên nhân tại backend, cần trace và số đo theo thành phần.
+Measuring total latency from B to E shows how long the backend takes; measuring from A to F can include network and client overhead. **These two numbers answer two different questions.** If the issue is that users perceive slowness, client-side or synthetic end-to-end data may be needed. To locate the cause inside the backend, per-component traces and metrics are required.
 
-### 3.2. Không tối ưu riêng tốc độ mà quên tính đúng đắn
+### 3.2. Do Not Optimize Speed at the Expense of Correctness
 
-Một bản sửa khiến API trả nhanh hơn vì bỏ kiểm tra quyền, không truy vấn đủ dữ liệu, không đợi giao dịch hoàn tất hoặc bỏ qua trạng thái lỗi là **giảm chất lượng**, không phải tối ưu thành công. Số liệu hiệu năng nên đi cùng chỉ số đúng nghiệp vụ: số bản ghi trả về, trạng thái giao dịch, tính duy nhất, độ chính xác của tiền và tỷ lệ lỗi.
+A fix that makes an API faster by skipping permission checks, querying incomplete data, not waiting for a transaction to finish, or ignoring error states is **quality degradation**, not a successful optimization. Performance numbers should accompany business correctness checks: returned record counts, transaction states, uniqueness, monetary precision, and error rates.
 
-## 4. Tìm điểm nghẽn trước khi sửa mã
+## 4. Find the Bottleneck Before Changing Code
 
-Các bước chẩn đoán thường đi từ rộng đến hẹp:
+Diagnosis typically narrows from broad to specific:
 
-1. **Nhìn toàn hệ thống:** endpoint nào vi phạm mục tiêu? Chậm theo thời điểm, kích thước dữ liệu hay tải đồng thời?
-2. **Đọc metrics:** CPU có bão hòa không, hàng đợi tăng không, pool kết nối còn chỗ không, GC có tăng không?
-3. **Đối chiếu tracing:** thời gian tập trung ở logic Java, SQL, HTTP ngoài hay serialization?
-4. **Profile tiến trình đúng tải:** phương thức nào tiêu thụ CPU hoặc cấp phát nhiều? Có chờ lock, I/O hoặc thread pool không?
-5. **Tạo giả thuyết kiểm chứng được:** “Danh sách mã bị loại được duyệt tuyến tính cho từng đơn hàng, gây tăng CPU khi kích thước danh sách lớn.”
-6. **Chỉ sau đó mới đề xuất thay đổi:** đổi cấu trúc dữ liệu, tối ưu truy vấn, điều chỉnh batching, giới hạn số lượng hay cache theo nhu cầu.
+1. **View the whole system:** which endpoint violates targets? Is it slow by time of day, data size, or concurrent load?
+2. **Read metrics:** is CPU saturated, are queues growing, does the connection pool have room, is GC rising?
+3. **Correlate tracing:** is time concentrated in Java logic, SQL, external HTTP calls, or serialization?
+4. **Profile the process under realistic load:** which methods consume CPU or allocate heavily? Are threads waiting on locks, I/O, or thread pools?
+5. **Form a falsifiable hypothesis:** "The excluded ID list is scanned linearly for each order, causing CPU growth when the list is large."
+6. **Only then propose a change:** change data structures, optimize queries, adjust batching, enforce limits, or cache as needed.
 
-### 4.1. Những công cụ và nguồn bằng chứng trong Java
+### 4.1. Tools and Evidence Sources in Java
 
-| Phương pháp | Dùng để trả lời | Lưu ý |
+| Method | Answers | Caveats |
 | --- | --- | --- |
-| Metrics ứng dụng (ví dụ Micrometer/OpenTelemetry) | Endpoint chậm, tỷ lệ lỗi, phân vị, throughput | Nhãn metric phải kiểm soát cardinality, không gắn ID người dùng |
-| Distributed tracing | Request nào chờ DB/HTTP hay gọi lặp nhiều lần | Sampling và instrumentation có overhead; không phải mọi request đều có trace |
-| Java Flight Recorder (JFR) | CPU, allocation, GC, lock và một số hành vi JVM | Chọn cấu hình phù hợp; sự kiện và mức chi tiết tùy JDK |
-| Java Mission Control / công cụ đọc JFR | Điều tra bản ghi JFR | Cần hiểu bộ lọc và điều kiện tải |
-| CPU / allocation profiler | Hàm nóng, nguồn cấp phát nhiều | Sampling và instrumentation có giới hạn; đo lại trong điều kiện đại diện |
-| DB query plan / query metrics | SQL chậm, scan, index, N+1 query | Phải đo trong dữ liệu và thống kê phù hợp; cache ảnh hưởng kết quả |
-| Load test ở môi trường kiểm soát | Latency, throughput, saturation khi số user tăng | Cần giới hạn an toàn, xác định mô hình tải và dữ liệu |
-| JMH | So sánh đoạn mã Java nhỏ, in-process | Không thay thế đo API, DB, network hoặc toàn hệ thống |
+| Application metrics (e.g., Micrometer/OpenTelemetry) | Slow endpoints, error rates, percentiles, throughput | Metric labels must control cardinality; never attach user IDs |
+| Distributed tracing | Which requests wait on DB/HTTP or make repeated calls | Sampling and instrumentation have overhead; not every request has a trace |
+| Java Flight Recorder (JFR) | CPU, allocation, GC, locks, and select JVM behavior | Choose appropriate configuration; events and detail depend on JDK |
+| Java Mission Control / JFR readers | Investigating JFR recordings | Understand filters and load conditions |
+| CPU / allocation profiler | Hot methods, major allocation sources | Sampling and instrumentation have limits; re-measure under representative conditions |
+| DB query plans / query metrics | Slow SQL, scans, indexes, N+1 queries | Measure with representative data and statistics; caches affect results |
+| Load tests in a controlled environment | Latency, throughput, saturation as users increase | Need safe limits, defined load model, and dataset |
+| JMH | Comparing small, in-process Java snippets | Does not replace measuring API, DB, network, or the whole system |
 
-Tại thời điểm cần đo thực tế, chọn công cụ dựa trên JDK, framework và quyền vận hành đang có. **Không phải cứ bật profiler ở production với cấu hình thu thập tối đa là an toàn**: overhead, dữ liệu nhạy cảm và giới hạn CPU/đĩa cần được kiểm soát.
+When measuring in practice, pick tools based on your JDK, framework, and operational permissions. **Enabling maximum-detail profiling in production is not always safe**: overhead, sensitive data, and CPU/disk limits must be controlled.
 
-### 4.2. CPU hotspot không đồng nghĩa toàn bộ nguyên nhân
+### 4.2. A CPU Hotspot Is Not Necessarily the Whole Cause
 
-Một hàm chiếm 70% CPU của thread đang chạy có thể là nơi đáng nghiên cứu, nhưng nếu request dành 90% thời gian để đợi mạng, giảm CPU ở hàm đó chưa chắc cải thiện nhiều latency đầu cuối.
+A method accounting for 70% of an active thread's CPU time may be worth investigating, yet if requests spend 90% of their time waiting on the network, cutting CPU in that method may barely improve end-to-end latency.
 
-Tương tự, nếu 90% thời gian CPU thuộc một job nền không nằm trên đường xử lý người dùng đang phàn nàn, tối ưu job đó có thể giảm chi phí tài nguyên nhưng chưa giải quyết được mục tiêu của endpoint. Phải nối **bottleneck với tác động cần cải thiện**.
+Likewise, if 90% of CPU time belongs to a background job outside the user request path experiencing complaints, optimizing that job may cut resource cost without solving the endpoint's target. Always connect **the bottleneck to the impact you want to improve**.
 
-## 5. Một mô hình đơn giản: giới hạn lợi ích khi chỉ tối ưu một phần
+## 5. A Simple Model: Limits to Gains from Optimizing One Part
 
-Định luật Amdahl giúp kiểm tra kỳ vọng trong trường hợp một phần thời gian có thể tăng tốc và phần còn lại không đổi:
+Amdahl's Law helps sanity-check expectations when one fraction of time can be sped up while the rest stays unchanged:
 
 \[
 S = \frac{1}{(1-f) + f/s}
 \]
 
-Trong đó:
+Where:
 
-- \(f\) là **tỷ phần thời gian** của phần được tối ưu trong thời gian ban đầu;
-- \(s\) là hệ số tăng tốc của phần đó;
-- \(S\) là hệ số tăng tốc tối đa của toàn thao tác theo mô hình này.
+- \(f\) is the **fraction of time** spent in the optimized portion relative to initial total time;
+- \(s\) is the speedup factor of that portion;
+- \(S\) is the maximum overall speedup under this model.
 
-**Ví dụ giả định:** nếu 20% thời gian xử lý nằm trong logic Java đang tối ưu và 80% còn lại là công việc không đổi, làm logic Java nhanh gấp đôi (\(s=2\)) chỉ cho:
+**Hypothetical example:** if 20% of processing time is in the Java logic being optimized and the remaining 80% is unchanged work, making the Java logic twice as fast (\(s=2\)) yields only:
 
 \[
 S = \frac{1}{0.8 + 0.2/2}
@@ -140,30 +140,30 @@ S = \frac{1}{0.8 + 0.2/2}
   \approx 1.11
 \]
 
-Nghĩa là toàn thao tác nhanh hơn khoảng **1,11 lần**, tương ứng thời gian tổng giảm khoảng **10%** trong giả định lý tưởng. Đây không phải kết quả benchmark thực, và thực tế còn bị ảnh hưởng bởi tải đồng thời, phân bổ tài nguyên, cache, GC và những phần tương tác với nhau.
+That means the whole operation is roughly **1.11 times** faster, corresponding to about a **10%** drop in total time under ideal assumptions. This is not a real benchmark result, and reality is further shaped by concurrency, resource contention, caches, GC, and interacting components.
 
-Bài học: **đừng chỉ nhìn “hàm nhanh hơn 2 lần”**; cần biết hàm đó chiếm bao nhiêu thời gian trên đường đi quan trọng.
+Takeaway: **do not look only at "the function is 2x faster"**; know how much time that function occupies on the critical path.
 
-## 6. Ví dụ Java: tối ưu vòng lọc có ảnh hưởng, giữ nguyên kết quả
+## 6. Java Example: Optimizing an Impactful Filter Loop While Preserving Results
 
-### 6.1. Bối cảnh và giả thuyết
+### 6.1. Context and Hypothesis
 
-Một API cần giữ lại các đơn hàng có mã khách hàng **không nằm trong danh sách bị chặn**. Với dữ liệu giả định, mỗi request có thể xử lý hàng nghìn đơn và hàng nghìn mã bị chặn.
+An API needs to retain orders whose customer ID is **not in a blocked list**. In our hypothetical scenario, each request may process thousands of orders and thousands of blocked IDs.
 
-Yêu cầu nghiệp vụ:
+Business requirements:
 
-- Giữ nguyên **thứ tự tương đối** của các đơn được phép.
-- Không làm mất hoặc tạo thêm đơn.
-- So khớp mã khách hàng chính xác theo `String.equals`; không tự đổi chữ hoa/thường.
-- Danh sách mã bị chặn có thể trùng lặp; trùng lặp không thay đổi ý nghĩa kiểm tra.
-- Dữ liệu đầu vào đã được kiểm tra theo hợp đồng, `Order` không được null và mã khách hàng không rỗng.
-- Phương thức không được sửa dữ liệu đầu vào.
+- Preserve the **relative order** of allowed orders.
+- Do not drop or duplicate orders.
+- Match customer IDs strictly via `String.equals`; do not automatically ignore case.
+- The blocked ID list may contain duplicates; duplicates must not alter check semantics.
+- Inputs have been validated per contract: `Order` cannot be null and customer IDs are non-blank.
+- The method must not mutate input collections.
 
-**Giả thuyết:** nếu mỗi đơn đều gọi `List.contains` trên một danh sách bị chặn dài, tổng số phép so sánh có thể tăng mạnh. Việc tạo `HashSet` một lần cho request có thể có lợi khi danh sách đủ lớn.
+**Hypothesis:** if every order calls `List.contains` on a long blocked list, total comparisons can grow sharply. Building a `HashSet` once per request may pay off when the lists are large enough.
 
-### 6.2. Cách hiện tại: tra cứu tuyến tính
+### 6.2. Current Approach: Linear Lookup
 
-Đặt ví dụ Java 17 trong tệp `OrderFilters.java`:
+Place the Java 17 example in `OrderFilters.java`:
 
 ```java
 import java.util.ArrayList;
@@ -219,22 +219,22 @@ public final class OrderFilters {
 }
 ```
 
-Hai phương thức cùng trả danh sách mới, giữ thứ tự đơn ban đầu và dùng so sánh chuỗi với cùng ngữ nghĩa cho dữ liệu hợp lệ. Nếu danh sách `orders` có phần tử null, cả hai đều có thể ném lỗi tại `order.customerId()`; ví dụ đặt điều kiện dữ liệu đã được kiểm tra, không coi null order là đầu vào được chấp nhận.
+Both methods return a new list, preserve original order, and compare strings with identical semantics for valid inputs. If `orders` contains a null element, both can fail at `order.customerId()`; the example assumes validated inputs and does not treat null orders as accepted input.
 
-### 6.3. Phân tích độ phức tạp chỉ là giả thuyết ban đầu
+### 6.3. Complexity Analysis Is Only an Initial Hypothesis
 
-Ký hiệu:
+Notation:
 
-- \(n\): số đơn hàng cần lọc;
-- \(m\): số mã khách hàng bị chặn.
+- \(n\): number of orders to filter;
+- \(m\): number of blocked customer IDs.
 
-Với danh sách thông thường, `contains` cần duyệt tối đa \(m\) phần tử mỗi lần, nên chi phí tìm kiếm có thể ở bậc **\(O(nm)\)**. Với `HashSet`, xây tập hợp thường tốn khoảng **\(O(m)\)**, còn tra cứu kỳ vọng gần **\(O(1)\)** mỗi lần, nên tổng chi phí trung bình khoảng **\(O(n+m)\)**, chưa kể tạo danh sách kết quả.
+With a standard list, `contains` may scan up to \(m\) items per call, so search cost can scale as **\(O(nm)\)**. With `HashSet`, building the set typically takes roughly **\(O(m)\)**, and lookups expect near **\(O(1)\)** each, giving an average total around **\(O(n+m)\)**, aside from building the output list.
 
-Đây là phân tích **theo mô hình trung bình**; hiệu năng `HashSet` thực tế chịu ảnh hưởng phân bố hash, so sánh chuỗi, kích thước dữ liệu, JVM và cache. Đặc biệt, phiên bản dùng set thêm bộ nhớ cỡ **\(O(m)\)** cho cấu trúc tra cứu, bên cạnh vùng nhớ cho danh sách kết quả.
+This is an **average-case model**; actual `HashSet` performance depends on hash distribution, string comparison, data sizes, JVM, and CPU caches. Notably, the set version adds roughly **\(O(m)\)** memory for the lookup structure alongside memory for the result list.
 
-**Quan trọng:** nếu \(m\) chỉ có 2 hoặc 3, chi phí cấp phát `HashSet` có thể lớn hơn lợi ích của việc tra cứu. Nếu danh sách bị chặn được chia sẻ và tái sử dụng qua nhiều request, xây lại tập hợp mỗi lần có thể không tối ưu; nhưng cache/tái sử dụng lại cần quy tắc làm mới, bất biến dữ liệu và an toàn đồng thời. Chỉ phép đo mới quyết định phương án nào phù hợp với tải thật.
+**Important:** if \(m\) is only 2 or 3, the cost of allocating a `HashSet` may exceed lookup savings. If the blocked list is shared and reused across requests, rebuilding the set every call may be suboptimal; however, caching/reuse introduces refresh rules, immutability, and concurrency safety. Only measurement decides which approach fits real load.
 
-### 6.4. Kiểm thử tương đương hành vi trước khi benchmark
+### 6.4. Behavioral Equivalence Tests Before Benchmarking
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -281,13 +281,13 @@ class OrderFiltersTest {
 }
 ```
 
-Những kiểm thử này bảo vệ **hợp đồng lọc**, không xác nhận bên nào chạy nhanh hơn. Cần thêm test về null/giá trị không hợp lệ nếu ranh giới ứng dụng cho phép nhận đầu vào chưa kiểm tra. Với dữ liệu lớn hoặc ngẫu nhiên, có thể dùng **property-based testing** để so sánh hai implementation trên nhiều danh sách hợp lệ, song kết quả thử nghiệm vẫn phải được diễn giải đúng phạm vi.
+These tests protect the **filtering contract**; they do not verify which one runs faster. Add null/invalid-element tests if application boundaries allow unvalidated inputs. For large or randomized inputs, **property-based testing** can compare both implementations across many valid lists, though test results must still be interpreted within scope.
 
-Không bắt đầu tối ưu bằng việc thay đổi nghĩa của `customerId` hoặc lọc bỏ đơn trùng nếu điều đó không thuộc yêu cầu.
+Never start optimizing by changing the meaning of `customerId` or deduplicating orders if the requirements do not call for it.
 
-## 7. Đo đoạn mã Java đúng cách: tại sao nên dùng JMH cho microbenchmark?
+## 7. Measuring Java Snippets Properly: Why Use JMH for Microbenchmarks?
 
-Một cách đo thủ công phổ biến là:
+A common manual measurement pattern is:
 
 ```java
 long started = System.nanoTime();
@@ -297,13 +297,13 @@ for (int i = 0; i < 1000; i++) {
 long elapsedNanos = System.nanoTime() - started;
 ```
 
-Đoạn này có thể hữu ích để thử nghiệm nhanh, nhưng **không đủ để công bố kết luận benchmark đáng tin** vì kết quả bị ảnh hưởng bởi warmup, JIT compiler, dead-code elimination, garbage collection, thứ tự chạy, nhiệt độ CPU, mức tải nền và cách chuẩn bị dữ liệu.
+This can be useful for a quick experiment, but it is **insufficient for publishing credible benchmark conclusions** because results are affected by warm-up, JIT compilation, dead-code elimination, garbage collection, execution order, CPU temperature, background load, and data preparation.
 
-**Java Microbenchmark Harness (JMH)** là một công cụ chuyên dụng để đo các thao tác Java nhỏ trên JVM. Nó cung cấp warmup, measurement iterations, fork và cách tiêu thụ kết quả nhằm giảm một số cạm bẫy thường gặp. Dùng JMH khi muốn kiểm tra **đúng giả thuyết về đoạn mã**; sau đó vẫn phải xác nhận tác động ở API hoặc workload thực tế.
+**Java Microbenchmark Harness (JMH)** is a dedicated tool for measuring small Java operations on the JVM. It provides warm-up, measurement iterations, forking, and result consumption to avoid several common traps. Use JMH to test **specific code-level hypotheses**; afterward, still verify impact on the actual API or workload.
 
-### 7.1. Ví dụ JMH so sánh hai phương án
+### 7.1. JMH Example Comparing Both Approaches
 
-Đoạn sau là benchmark Java 17 minh họa, yêu cầu dự án đã cấu hình **dependency JMH** và plugin hoặc cách chạy benchmark tương ứng. Không phải một unit test JUnit và không được biên dịch chỉ với JDK tiêu chuẩn nếu thiếu thư viện JMH.
+The following is an illustrative Java 17 benchmark, requiring the project to configure the **JMH dependency** and corresponding runner plugin or setup. It is not a JUnit unit test and will not compile with the standard JDK alone without JMH libraries.
 
 ```java
 import java.util.ArrayList;
@@ -355,257 +355,257 @@ public class OrderFilterBenchmark {
 }
 ```
 
-Trong JMH, giá trị trả về của một benchmark method được harness tiêu thụ theo cách phù hợp nhằm giảm nguy cơ công việc bị JVM loại bỏ vì kết quả không dùng. Hai phương án đo cùng tập dữ liệu chuẩn bị ở `@Setup`, nên không tính thời gian tạo fixture vào mỗi lượt. Tuy vậy, **việc xây `HashSet` bên trong `filterUsingSet` được đo**, vì đó là chi phí thật của phương án mỗi-request.
+In JMH, a benchmark method's return value is consumed appropriately by the harness to reduce the risk of the JVM eliminating work whose result is unused. Both variants measure the same dataset prepared in `@Setup`, so fixture creation time is excluded from each iteration. However, **building the `HashSet` inside `filterUsingSet` is measured**, because that is the real cost of the per-request approach.
 
-Lựa chọn `@Param` tạo ra các tổ hợp dữ liệu khác nhau: tập nhỏ và tập lớn. Đây là minh họa phương pháp, không phải mô hình workload của một doanh nghiệp cụ thể. Trong dự án thật, cần chọn thêm phân bố trùng lặp, tỷ lệ mã bị chặn, độ dài chuỗi và kích thước dữ liệu dựa trên thông tin đã được phép thu thập từ hệ thống.
+The `@Param` choices create different data combinations: small sets and large sets. This illustrates the methodology rather than a specific enterprise workload model. In a real project, also choose duplicate distributions, blocked-ID hit rates, string lengths, and data sizes based on authorized system observations.
 
-### 7.2. Những gì phải ghi cùng kết quả
+### 7.2. What Must Be Recorded Alongside Results
 
-Một báo cáo microbenchmark có thể tái hiện cần nêu:
+A reproducible microbenchmark report must state:
 
-- Phiên bản JDK, JVM flags quan trọng và garbage collector.
-- Thông số CPU, hệ điều hành, cấp phát tài nguyên cho tiến trình và điều kiện tải nền.
-- Phiên bản JMH, mode, forks, warmup, measurement, số lần lặp và cách chọn tham số.
-- Kiểu và phân bố dữ liệu, tỷ lệ match, dữ liệu có được xây trong pha đo hay không.
-- Giá trị đo, đơn vị, độ dao động và độ bất định phù hợp (không chỉ một con số đẹp nhất).
-- Phiên bản/commit của mã trước và sau thay đổi.
-- Kiểm thử chức năng chứng minh hai giải pháp giữ cùng hành vi.
+- JDK version, key JVM flags, and garbage collector.
+- CPU specs, OS, process resource allocations, and background load conditions.
+- JMH version, mode, forks, warm-up, measurement iterations, and parameter choices.
+- Data type and distribution, match rate, and whether data is built inside the measured phase.
+- Measured values, units, variance, and appropriate uncertainty (not just one best number).
+- Code commits/versions before and after the change.
+- Functional tests proving both solutions preserve identical behavior.
 
-JMH có thể đo cả hoạt động cấp phát qua công cụ hỗ trợ profiling phù hợp, chẳng hạn cơ chế GC profiler của JMH khi phiên bản đó hỗ trợ. Nhưng **số byte cấp phát trong microbenchmark không phải tự động là footprint của cả dịch vụ**; cần quan sát heap/RSS và GC dưới tải thực.
+JMH can also measure allocation activity via suitable profiling support, such as JMH's GC profiler when supported. Still, **bytes allocated in a microbenchmark do not automatically equal service-wide memory footprint**; observe heap/RSS and GC under real load.
 
-### 7.3. Không được kết luận trước khi chạy
+### 7.3. Never Conclude Before Running
 
-Từ phân tích độ phức tạp, ta **dự đoán** phiên bản dùng `HashSet` có thể tốt hơn khi cả \(n\) và \(m\) lớn. Ta **không được báo** “tối ưu nhanh hơn X lần” hay “giảm Y MB” khi chưa chạy benchmark và đo tài nguyên. Những con số ấy còn có thể thay đổi khi đổi JDK hoặc phân bố dữ liệu.
+From complexity analysis, we **predict** the `HashSet` version may perform better when both \(n\) and \(m\) are large. We **must not report** "X times faster" or "saves Y MB" before running benchmarks and measuring resources. Those figures can also shift across JDK versions or data distributions.
 
-Chỉ khi có số đo thực và bảo vệ tính đúng đắn mới quyết định giữ phương án tối ưu.
+Only with actual measurements and protected correctness should you decide to keep an optimization.
 
-## 8. Microbenchmark không thay thế load test và quan sát đầu cuối
+## 8. Microbenchmarks Do Not Replace Load Tests and End-to-End Observability
 
-Giả sử benchmark chứng minh lọc bằng set nhanh hơn trên bộ dữ liệu lớn. Khi chạy API thật, còn có các chi phí:
+Suppose benchmarks show set filtering is faster on large datasets. In a real API call, other costs exist:
 
 ```mermaid
 flowchart TD
-    A[Request vào] --> B[Đọc dữ liệu và kiểm tra quyền]
-    B --> C[Truy vấn DB hoặc dịch vụ ngoài]
-    C --> D[Lọc danh sách đơn]
-    D --> E[Serialize và trả response]
-    E --> F[Đo latency đầu cuối]
-    D --> G[Benchmark JMH của đoạn lọc]
-    C --> H[DB trace và query metrics]
+    A[Incoming request] --> B[Read data & check permissions]
+    B --> C[Query DB or external service]
+    C --> D[Filter order list]
+    D --> E[Serialize & return response]
+    E --> F[Measure end-to-end latency]
+    D --> G[JMH benchmark of filter step]
+    C --> H[DB traces & query metrics]
 ```
 
-Nếu đoạn lọc chỉ chiếm một phần nhỏ tổng latency, tốc độ của JMH không tương đương tốc độ endpoint. Nếu set tăng allocation và kích hoạt GC nhiều hơn ở tải đồng thời cao, lợi ích CPU cục bộ có thể bị triệt tiêu hoặc đảo chiều.
+If filtering represents only a small fraction of total latency, JMH speed does not translate into endpoint speed. If the set increases allocations and triggers more GC under high concurrency, local CPU gains can be wiped out or reversed.
 
-Vì vậy, một kế hoạch đo đầy đủ nên gồm ba tầng:
+Thus, a complete measurement plan has three layers:
 
-1. **Chẩn đoán hệ thống:** xác định endpoint, lượng tải và thành phần đang gây chậm.
-2. **Đo thay đổi cục bộ:** dùng test và benchmark phù hợp để kiểm tra giả thuyết.
-3. **Đo tích hợp / tải đại diện:** xác nhận latency, throughput, CPU, memory, GC và error rate trước/sau.
+1. **System diagnosis:** identify the endpoint, load level, and component causing slowness.
+2. **Local change measurement:** use appropriate tests and benchmarks to test the hypothesis.
+3. **Integration / representative load measurement:** confirm before/after latency, throughput, CPU, memory, GC, and error rates.
 
-Nếu kết quả JMH tốt nhưng p95 endpoint không đổi, điều đó không nhất thiết nghĩa JMH sai; có thể phần mã vừa tối ưu **không phải nút thắt đủ lớn**.
+If JMH results look good yet endpoint p95 does not move, that does not necessarily mean JMH was wrong; it may mean the optimized code **was not a large enough bottleneck**.
 
-## 9. Thiết kế phép đo trước và sau sao cho công bằng
+## 9. Designing Fair Before-and-After Measurements
 
-Một phép so sánh không có kiểm soát dễ tạo kết luận sai. Ví dụ chạy phiên bản A lúc hệ thống nhàn rỗi, phiên bản B lúc database quá tải rồi khẳng định B chậm hơn là thiếu cơ sở.
+An uncontrolled comparison easily yields false conclusions. For instance, running version A while the system is idle and version B while the database is overloaded, then claiming B is slower, is baseless.
 
-### 9.1. Giữ các điều kiện quan trọng tương đương
+### 9.1. Keep Key Conditions Equivalent
 
-| Thành phần | Cần kiểm soát hoặc ghi nhận |
+| Factor | Must Control or Record |
 | --- | --- |
-| Workload | Cùng tập thao tác, tần suất và phân bố kích thước dữ liệu |
-| Dataset | Kích thước, mức trùng lặp, độ chọn lọc và phiên bản dữ liệu |
-| Runtime | JDK, JVM args, cấu hình thread pool và GC |
-| Hạ tầng | CPU, RAM, mức giới hạn container, database và mạng |
-| Cách đo | Cùng vị trí đo, cách tính phân vị, cửa sổ và số lượng mẫu |
-| Warmup | Đảm bảo hai bên đạt trạng thái vận hành phù hợp trước khi đo steady-state |
-| Môi trường | Tránh nhiễu từ tác vụ nền; ghi lại nhiễu khi không loại bỏ được |
-| Tính đúng đắn | Cùng kết quả nghiệp vụ, dữ liệu và tỷ lệ lỗi |
-| Tải đồng thời | Cùng mô hình số client/arrival rate; quan sát saturation |
+| Workload | Same operation mix, arrival rate, and data size distribution |
+| Dataset | Size, duplication rate, selectivity, and data version |
+| Runtime | JDK, JVM args, thread pool and GC configuration |
+| Infrastructure | CPU, RAM, container limits, database, and network |
+| Measurement method | Same observation points, percentile calculation, window, and sample count |
+| Warm-up | Ensure both sides reach appropriate operating state before steady-state measurement |
+| Environment | Avoid background job interference; document noise if unavoidable |
+| Correctness | Identical business results, data, and error rates |
+| Concurrency | Same client/arrival-rate model; watch for saturation |
 
-Nên thực hiện nhiều lượt đo hoặc phép đo độc lập và xem **độ dao động**, không chọn ngẫu nhiên một lượt nhanh nhất. Chỉ nhìn trung bình có thể bỏ qua tail latency; nhưng chỉ nhìn p99 với rất ít mẫu cũng dễ gây hiểu lầm.
+Run multiple iterations or independent trials and examine **variance**, rather than cherry-picking the fastest run. Looking only at averages misses tail latency; looking only at p99 with very few samples is equally misleading.
 
-### 9.2. Hiểu warmup và cold start
+### 9.2. Understanding Warm-Up and Cold Start
 
-Trên JVM, các đoạn mã có thể được diễn dịch trước khi JIT biên dịch và tối ưu các đường đi nóng. Class loading, cache, tạo connection pool và khởi tạo dependency cũng ảnh hưởng thời gian đầu tiên.
+On the JVM, code may run interpreted before JIT compiles and optimizes hot paths. Class loading, caches, connection pool creation, and dependency initialization also affect initial execution time.
 
-Cần phân biệt hai mục tiêu:
+Distinguish two goals:
 
-- **Steady-state performance:** ứng dụng đã ổn định sau warmup; đo dưới tải đại diện.
-- **Startup/cold-path latency:** thời gian khởi động, scale-from-zero hoặc request đầu tiên cũng là mục tiêu sản phẩm.
+- **Steady-state performance:** application has stabilized after warm-up; measured under representative load.
+- **Startup/cold-path latency:** startup time, scale-from-zero, or first-request latency is itself a product requirement.
 
-Không được làm nóng trước rồi tuyên bố startup nhanh; cũng không được dùng một phép đo cold start để so sánh hiệu năng steady-state của hai thuật toán.
+Never warm up first and claim fast startup; nor use a cold-start measurement to compare steady-state performance of two algorithms.
 
-### 9.3. Đo allocation và GC cùng latency
+### 9.3. Measure Allocation and GC Alongside Latency
 
-Một tối ưu giảm thời gian CPU nhưng tăng số đối tượng cấp phát có thể ảnh hưởng GC khi hệ thống xử lý nhiều request đồng thời. Với ví dụ lọc đơn, phương án set cấp phát thêm bảng hash. Khi tải cao và heap hạn chế, cần quan sát:
+An optimization that reduces CPU time while increasing allocated objects can impact GC when handling many concurrent requests. In the order-filtering example, the set variant allocates a hash table. Under high load and tight heaps, watch:
 
-- Allocation rate hoặc byte cấp phát mỗi thao tác (nếu công cụ đo cho phép).
-- Bộ nhớ heap và RSS theo thời gian, đặc biệt khi có áp lực tài nguyên.
-- Tần suất và thời lượng GC pause.
-- Tỷ lệ lỗi, timeout và throughput ở cùng mức tải.
+- Allocation rate or bytes allocated per operation (when tooling supports it).
+- Heap usage and RSS over time, especially under resource pressure.
+- GC pause frequency and duration.
+- Error rates, timeouts, and throughput at the same load.
 
-Không tự động loại bỏ phương án set chỉ vì cấp phát thêm; mục tiêu là kiểm tra chi phí đó có làm xấu **hành vi hệ thống** vượt mức chấp nhận được hay không.
+Do not automatically reject the set approach just because it allocates more; the goal is to check whether that cost degrades **system behavior** beyond acceptable bounds.
 
-## 10. Những tối ưu dễ làm sai vì không đo đúng bottleneck
+## 10. Optimizations That Easily Go Wrong Without Measuring the Right Bottleneck
 
-### 10.1. Cache quá sớm
+### 10.1. Premature Caching
 
-Cache có thể giảm thời gian truy vấn nhưng làm phức tạp tính mới của dữ liệu, invalidation và sử dụng bộ nhớ. Cần biết tỷ lệ truy cập lặp, chi phí miss, TTL và hậu quả của dữ liệu cũ. Với tồn kho hoặc trạng thái thanh toán, trả dữ liệu cũ có thể làm sai nghiệp vụ.
+Caching can reduce query time, yet complicates data freshness, invalidation, and memory usage. Know the repeat-access rate, miss cost, TTL, and consequences of stale data. For inventory or payment status, serving stale data can break business logic.
 
-Trước khi thêm cache, đo xem truy vấn thật chiếm bao nhiêu thời gian và đánh giá có thể cải thiện chỉ mục, batching hoặc mô hình truy vấn hay không.
+Before adding a cache, measure how much time the actual query takes and check whether indexing, batching, or query structure can be improved first.
 
-### 10.2. Thêm thread hoặc xử lý song song
+### 10.2. Adding Threads or Parallelism
 
-Song song có thể giúp tác vụ CPU phù hợp và phần việc độc lập, nhưng cũng tăng overhead, cạnh tranh CPU, allocation và rủi ro race condition. Nếu bottleneck nằm ở pool kết nối database đã bão hòa, thêm thread có thể chỉ làm hàng đợi dài hơn.
+Parallelism can help suitable CPU-bound work with independent parts, yet it also adds overhead, CPU contention, allocation, and race condition risks. If the bottleneck is a saturated database connection pool, adding threads may only lengthen queues.
 
-Đo CPU, khả năng song song, thread pool, khóa, tài nguyên phụ thuộc và tỷ lệ lỗi trước khi mở rộng concurrency.
+Measure CPU, parallelizability, thread pools, locks, dependency resources, and error rates before expanding concurrency.
 
-### 10.3. Thay cấu trúc dữ liệu theo lý thuyết mà không xét đầu vào
+### 10.3. Switching Data Structures by Theory Without Checking Inputs
 
-`HashMap` hoặc `HashSet` có kỳ vọng tra cứu tốt nhưng đi kèm chi phí hash, bảng và bộ nhớ. Với tập dữ liệu rất nhỏ hoặc ít lần tra cứu, `ArrayList` có thể đơn giản và đủ nhanh. Với nhiều lần tra cứu, set có thể có lợi. Cần đo kích thước điển hình, kích thước cực đại và tỷ lệ match.
+`HashMap` or `HashSet` offers good expected lookup times, but carries hashing, table, and memory costs. For very small datasets or few lookups, `ArrayList` can be simpler and fast enough. For many lookups, a set can pay off. Measure typical sizes, peak sizes, and match rates.
 
-### 10.4. Tối ưu Java trong khi SQL gây N+1
+### 10.4. Optimizing Java While SQL Causes N+1
 
-Một vòng lặp Java gọi repository cho từng dòng hàng có thể kích hoạt hàng nghìn truy vấn. Thay `for` bằng stream không giảm số chuyến đi tới database. Dùng trace/query metrics để phát hiện N+1; nếu xác nhận, cân nhắc batch query hoặc cách tải dữ liệu phù hợp, đồng thời kiểm tra kích thước dữ liệu, phân trang, transaction và giới hạn tham số SQL.
+A Java loop calling a repository per line item can trigger thousands of queries. Replacing `for` with streams does not reduce round trips to the database. Use traces and query metrics to spot N+1; if confirmed, consider batch queries or appropriate fetch strategies while checking data volume, pagination, transactions, and SQL parameter limits.
 
-### 10.5. Bỏ validation hoặc xử lý lỗi để “nhanh hơn”
+### 10.5. Dropping Validation or Error Handling to Be "Faster"
 
-Nếu bỏ kiểm tra quyền, dùng dữ liệu chưa xác thực hoặc trả thành công trước khi giao dịch hoàn tất, số đo có thể đẹp lên vì làm **ít việc hơn yêu cầu**. Khi so sánh, cả hai phiên bản phải đáp ứng **cùng hợp đồng** và trường hợp lỗi.
+Skipping permission checks, trusting unvalidated data, or returning success before a transaction finishes can make metrics look better because **less required work is being done**. In comparisons, both versions must satisfy the **same contract** and error cases.
 
-### 10.6. Tối ưu chỉ vì code trông “nặng”
+### 10.6. Optimizing Simply Because Code Looks "Heavy"
 
-Một phương thức có nhiều lớp nhưng không nằm trên đường nóng có thể không đáng ưu tiên. Một đoạn code ngắn gọi HTTP liên tục lại có thể chiếm phần lớn latency. **Profiler và tracing**, không phải độ dài hàm hoặc sở thích cú pháp, mới giúp định vị.
+A method with many layers not on the hot path may not deserve priority. Conversely, a short snippet calling HTTP repeatedly can dominate latency. **Profilers and tracing**, not method length or syntax preferences, locate bottlenecks.
 
-## 11. Đưa tối ưu vào production mà không đánh mất khả năng phục hồi
+## 11. Rolling Out Optimizations to Production Without Losing Resilience
 
-Kết quả tốt trong môi trường thử nghiệm chưa chắc giữ nguyên ở production, nơi dữ liệu khác, tải biến động và nhiều phiên bản có thể chạy song song.
+Good results in testing may not hold in production, where data differs, load fluctuates, and multiple versions run side by side.
 
-Quy trình phát hành có kiểm soát:
+Controlled release workflow:
 
-1. **Giữ baseline** của phiên bản đang chạy, bao gồm chỉ số nghiệp vụ và lỗi.
-2. **Bảo vệ hành vi** bằng test đơn vị, test tích hợp và các bất biến chịu ảnh hưởng.
-3. **Triển khai giới hạn** qua canary, feature flag hoặc rollout theo tỷ lệ khi hệ thống cho phép.
-4. **So sánh các nhóm tương đương** về lưu lượng, dữ liệu và thời gian; tránh khẳng định nhân quả từ hai tập tải khác nhau.
-5. **Quan sát latency p95/p99, throughput, CPU, memory, GC và error rate** trong cửa sổ đủ ý nghĩa.
-6. **Có điều kiện rollback rõ** nếu tính đúng đắn, lỗi hoặc dùng tài nguyên vượt ngưỡng.
-7. **Kiểm tra dữ liệu và tương thích** nếu tối ưu thay cache, thứ tự kết quả, thuật toán phân trang hoặc giao thức.
-8. **Cập nhật tài liệu quyết định**: đo gì, vì sao chọn giải pháp và giả định nào cần xem lại.
+1. **Preserve the baseline** of the running version, including business and error metrics.
+2. **Protect behavior** with unit tests, integration tests, and affected invariants.
+3. **Limit rollout** via canary, feature flag, or percentage rollout when supported.
+4. **Compare equivalent cohorts** in traffic, data, and time; avoid claiming causality across mismatched load sets.
+5. **Observe p95/p99 latency, throughput, CPU, memory, GC, and error rates** over a meaningful window.
+6. **Define clear rollback conditions** if correctness, errors, or resource usage breach thresholds.
+7. **Verify data and compatibility** if the optimization alters caches, result order, pagination logic, or protocols.
+8. **Update decision documentation:** what was measured, why the solution was chosen, and which assumptions must be revisited.
 
-Một cải tiến cục bộ chỉ nên được coi là thành công khi **kết quả đo đầu cuối và hợp đồng nghiệp vụ** phù hợp mục tiêu đã đặt.
+A local improvement should only be considered successful when **end-to-end metrics and business contracts** match the stated targets.
 
-### Chú ý tới khả năng quan sát và dữ liệu nhạy cảm
+### Watch Out for Observability Overhead and Sensitive Data
 
-Khi thêm metrics/tracing để chẩn đoán, không gắn `customerId`, token hoặc toàn bộ URL chứa dữ liệu nhạy cảm làm nhãn metric có cardinality lớn. Dùng nhóm route, loại thao tác hoặc mã lỗi ổn định; correlation ID dành cho log/trace theo chính sách bảo mật phù hợp. Đo lường cũng có overhead, nên chọn sampling và mức chi tiết phù hợp.
+When adding metrics or tracing for diagnostics, do not put `customerId`, tokens, or full URLs containing sensitive data into high-cardinality metric labels. Use route templates, operation types, or stable error codes; keep correlation IDs in logs/traces under proper security policies. Instrumentation also has overhead, so choose appropriate sampling and detail levels.
 
-## 12. Một mẫu báo cáo quyết định tối ưu
+## 12. An Optimization Decision Report Template
 
-Khi review một đề xuất performance, hãy yêu cầu bằng chứng theo cấu trúc ngắn sau:
+When reviewing a performance proposal, ask for evidence structured briefly like this:
 
 ```text
-Vấn đề:
-  Endpoint lọc đơn chậm ở workload lớn (giả định đã xác minh).
+Problem:
+  Order filtering endpoint is slow under large workloads (verified).
 
-Hợp đồng không được phá:
-  Giữ đúng tập đơn và thứ tự, không thay đổi quy tắc so khớp mã.
+Contract that must not break:
+  Preserve exact order set and ordering; do not alter ID matching rules.
 
 Baseline:
-  [Chỉ điền số đo thật] p50/p95, throughput, CPU, heap, GC, error rate.
-  Ghi JDK, môi trường, khối lượng dữ liệu, tải và cửa sổ đo.
+  [Fill in real measurements only] p50/p95, throughput, CPU, heap, GC, error rate.
+  Record JDK, environment, data volume, load, and measurement window.
 
-Giả thuyết:
-  List.contains được gọi n lần trên danh sách dài m phần tử.
+Hypothesis:
+  List.contains is called n times on a list of length m.
 
-Bằng chứng định vị:
-  Tracing/profiler xác nhận đoạn lọc chiếm phần đáng kể trên đường nóng.
+Localization evidence:
+  Tracing/profiler confirms the filter step accounts for a major share of the hot path.
 
-Phương án:
-  Dựng HashSet một lần mỗi request trước khi lọc.
+Approach:
+  Build a HashSet once per request before filtering.
 
-Kiểm tra đúng đắn:
-  Test thứ tự, duplicate IDs, case sensitivity, tập rỗng, dữ liệu sai.
+Correctness checks:
+  Tests for ordering, duplicate IDs, case sensitivity, empty sets, invalid data.
 
 Microbenchmark:
-  [Số đo JMH thực], nhiều kích thước n và m; đo allocation khi cần.
+  [Real JMH numbers], multiple n and m sizes; measure allocation if needed.
 
-Đánh giá tích hợp:
-  [Số đo thực] latency endpoint, CPU/memory/GC dưới cùng workload.
+Integration evaluation:
+  [Real numbers] endpoint latency, CPU/memory/GC under the same workload.
 
-Đánh đổi:
-  Chi phí HashSet O(m) bộ nhớ; có thể chậm hơn với m rất nhỏ.
+Trade-offs:
+  HashSet costs O(m) memory; may be slower for very small m.
 
-Quyết định:
-  Giữ/không giữ tối ưu dựa trên mục tiêu và số đo thực.
+Decision:
+  Keep/revert optimization based on targets and real measurements.
 
-Giám sát sau phát hành:
-  Chỉ số, ngưỡng rollback và người chịu trách nhiệm.
+Post-release monitoring:
+  Metrics, rollback thresholds, and owner.
 ```
 
-Không cần một tài liệu dài cho mọi sửa đổi nhỏ, nhưng các dữ kiện này giúp tránh “tối ưu thành công” chỉ vì ai đó chụp một ảnh benchmark nhanh hơn.
+You do not need a long document for every minor tweak, but these facts prevent "successful optimizations" backed only by a screenshot of a faster benchmark.
 
-## 13. Checklist khi đánh giá một thay đổi hiệu năng
+## 13. Checklist for Evaluating a Performance Change
 
-- [ ] Vấn đề có tác động tới người dùng hoặc tài nguyên vận hành đã được mô tả cụ thể?
-- [ ] Có baseline từ cùng đường xử lý và điều kiện đo phù hợp?
-- [ ] Đã xác định bottleneck bằng số đo, profiling, trace hoặc query metrics?
-- [ ] Có giả thuyết về nguyên nhân và dự đoán có thể bác bỏ được?
-- [ ] Đã phân biệt CPU time, wall-clock latency, chờ I/O và GC?
-- [ ] Dữ liệu benchmark phản ánh kích thước, phân bố và tỷ lệ match quan trọng?
-- [ ] Với Java, đã tính đến warmup, JIT, fork, GC và cách tiêu thụ kết quả?
-- [ ] Có test chứng minh hành vi cũ và mới tương đương trong các ca quan trọng?
-- [ ] Đã đo cả CPU, bộ nhớ/allocation và tỷ lệ lỗi khi thay đổi có thể ảnh hưởng chúng?
-- [ ] Đã xác nhận lợi ích đầu cuối, không chỉ dựa vào microbenchmark?
-- [ ] Có kiểm soát nhiễu, số lần chạy và độ dao động của kết quả?
-- [ ] Đã cân nhắc chi phí phức tạp thêm và cách rollback?
-- [ ] Có kế hoạch quan sát sau triển khai để biết giả thuyết còn đúng không?
+- [ ] Has the user-facing or operational resource issue been described concretely?
+- [ ] Is there a baseline from the same execution path and comparable measurement conditions?
+- [ ] Was the bottleneck identified via metrics, profiling, traces, or query metrics?
+- [ ] Is there a causal hypothesis and a falsifiable prediction?
+- [ ] Have CPU time, wall-clock latency, I/O wait, and GC been distinguished?
+- [ ] Does benchmark data reflect realistic sizes, distributions, and match rates?
+- [ ] For Java, have warm-up, JIT, forking, GC, and result consumption been handled?
+- [ ] Do tests prove old and new behavior match across key cases?
+- [ ] Were CPU, memory/allocation, and error rates measured if the change can affect them?
+- [ ] Was end-to-end benefit confirmed rather than relying solely on a microbenchmark?
+- [ ] Were noise, run count, and variance controlled?
+- [ ] Have added complexity cost and rollback paths been considered?
+- [ ] Is there a post-deployment monitoring plan to verify assumptions still hold?
 
-Một checklist được đánh dấu đầy đủ **không tự thay thế dữ liệu thực**. Giá trị của nó là buộc người thực hiện chỉ ra bằng chứng cần thu thập và giới hạn của kết luận.
+A checked-off checklist **does not replace real data**. Its value lies in forcing the author to specify what evidence must be gathered and the limits of the conclusion.
 
-## 14. Bài tập thực hành và câu hỏi tự đánh giá
+## 14. Practice Exercises and Self-Assessment Questions
 
-### Bài 1 — Tối ưu sai chỗ
+### Exercise 1 — Optimizing the Wrong Place
 
-Một API trả phản hồi sau 900 ms. Trace giả định cho biết khoảng 760 ms là thời gian chờ dịch vụ ngoài, 100 ms là database, 40 ms là logic Java. Một lập trình viên đề xuất tối ưu logic Java nhanh gấp đôi.
+An API responds in 900 ms. A hypothetical trace shows roughly 760 ms waiting on an external service, 100 ms in the database, and 40 ms in Java logic. A developer proposes making the Java logic twice as fast.
 
-Hãy ước tính **giới hạn lợi ích lý tưởng** khi chỉ cải thiện phần Java, chỉ ra chỉ số nên đo thêm và đề xuất nơi chẩn đoán tiếp. Phân biệt tối ưu latency với tối ưu chi phí CPU.
+Estimate the **ideal upper bound on improvement** from speeding up only the Java part, list additional metrics to measure, and propose where to diagnose next. Distinguish latency optimization from CPU cost optimization.
 
-### Bài 2 — HashSet luôn nhanh hơn?
+### Exercise 2 — Is HashSet Always Faster?
 
-Hai tập dữ liệu: (A) 20 đơn, 3 mã khách hàng bị chặn; (B) 50.000 đơn, 10.000 mã bị chặn. Cả hai dùng phép lọc cùng nghĩa với bài. Hãy dự đoán đánh đổi CPU và bộ nhớ, chọn các `@Param` hợp lý trong JMH và mô tả cách xác nhận ngoài microbenchmark.
+Two datasets: (A) 20 orders, 3 blocked customer IDs; (B) 50,000 orders, 10,000 blocked IDs. Both use the same filtering semantics as in the lesson. Predict CPU and memory trade-offs, choose sensible `@Param` values in JMH, and describe how to verify outside the microbenchmark.
 
-### Bài 3 — JMH chạy “quá nhanh”
+### Exercise 3 — JMH Running "Too Fast"
 
-Một benchmark tạo đối tượng nhưng không dùng kết quả, chạy một vòng lặp trên máy tác giả và công bố tốc độ “nhanh gấp 100 lần” mà không có warmup hoặc fork.
+A benchmark creates objects without using the result, runs a single loop on the author's machine, and announces "100x faster" without warm-up or forks.
 
-Hãy nêu các nguồn sai lệch, đề xuất cách thiết kế benchmark tránh dead-code elimination và yêu cầu dữ kiện tối thiểu trước khi chấp nhận kết luận.
+Identify the sources of bias, propose how to design the benchmark to prevent dead-code elimination, and specify minimum required facts before accepting the conclusion.
 
-### Bài 4 — Cache làm sai dữ liệu
+### Exercise 4 — Cache Corrupting Data
 
-Tối ưu endpoint tồn kho bằng cache khiến p95 giảm, nhưng lượng hàng còn lại đôi lúc sai sau khi nhiều request mua cùng lúc. Hãy xác định thuộc tính chất lượng đã bị phá, mức nhất quán cần làm rõ, các test concurrency và tín hiệu quan sát phải bổ sung.
+Optimizing an inventory endpoint with a cache lowered p95, yet remaining stock counts occasionally turned wrong after concurrent purchases. Identify which quality attribute was broken, what consistency level needs clarification, and what concurrency tests and observability signals must be added.
 
-### Bài 5 — CPU thấp nhưng latency cao
+### Exercise 5 — Low CPU Yet High Latency
 
-Một service có CPU 25%, p99 tăng mạnh và queue request dài. Hãy đề xuất phép đo để phân biệt nghẽn database, thread pool, lock, I/O ngoài hoặc GC. Giải thích vì sao thêm nhiều thread có thể làm hệ thống tệ hơn.
+A service shows 25% CPU, sharply rising p99, and growing request queues. Propose measurements to distinguish database bottlenecks, thread pools, locks, external I/O, or GC. Explain why adding more threads could make the system worse.
 
-### Bài 6 — Benchmark tốt, người dùng không thấy cải thiện
+### Exercise 6 — Great Benchmark, No User-Visible Gain
 
-JMH cho thấy một hàm nhanh hơn đáng kể trên tập dữ liệu lớn, nhưng latency đầu cuối của API gần như không đổi. Hãy vận dụng mô hình phần thời gian bị tối ưu, so sánh thời gian cục bộ với thời gian chờ I/O và đề xuất liệu nên giữ tối ưu có thêm bộ nhớ hay không.
+JMH shows a function is much faster on large datasets, yet API end-to-end latency barely changes. Apply the model of the optimized time fraction, compare local time with I/O wait time, and recommend whether to keep an optimization that increases memory usage.
 
-### Bài 7 — Kiểm tra tương đương hành vi
+### Exercise 7 — Checking Behavioral Equivalence
 
-Hai phiên bản lọc đơn hàng cùng trả đúng số phần tử trong một fixture, nhưng bản mới tự chuyển mã khách hàng về chữ thường rồi lọc. Hãy chỉ ra vì sao chỉ assert số lượng là chưa đủ, viết các trường hợp test cần có, và mô tả rủi ro thay đổi hợp đồng khi triển khai.
+Two order-filtering implementations return the same element count on one fixture, yet the new version silently lowercases customer IDs before filtering. Explain why asserting counts alone is insufficient, write the needed test cases, and describe the contract-change risks upon deployment.
 
-Mỗi bài cần trả lời đủ: **mục tiêu → bằng chứng baseline → giả thuyết → phép đo → kiểm chứng đúng đắn → đánh đổi → kết luận trong phạm vi bằng chứng**.
+Each answer should follow: **goal → baseline evidence → hypothesis → measurement → correctness verification → trade-offs → conclusion within evidence limits**.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- **Đo trước khi tối ưu**: bắt đầu từ vấn đề người dùng hoặc tài nguyên thật, không từ đoạn code trông chậm.
-- **Xác định phần có ảnh hưởng**: tracing, profiling và metrics giúp nối điểm nghẽn với đường xử lý đang cần cải thiện.
-- **Chọn thước đo phù hợp**: latency phân vị, throughput, CPU, memory, allocation, GC và error rate cho các góc nhìn khác nhau.
-- **Microbenchmark không phải end-to-end benchmark**: JMH hữu ích cho giả thuyết về đoạn Java nhỏ; lợi ích vẫn phải được đo trên workload thật.
-- **JVM có đặc thù đo lường**: JIT, warmup, GC, workload, dead-code elimination và nhiễu môi trường có thể khiến kết quả sai lệch.
-- **Độ phức tạp lý thuyết là điểm khởi đầu**: `HashSet` có thể giảm công việc tra cứu trung bình nhưng tăng chi phí xây tập và bộ nhớ; hiệu quả tùy dữ liệu.
-- **Tính đúng đắn là điều kiện bắt buộc**: kết quả lọc, dữ liệu tiền tệ, quyền, transaction và hành vi lỗi không được đổi chỉ để có số đo nhanh hơn.
-- **Đánh giá ở cấp hệ thống**: một hàm nhanh hơn chưa chắc làm endpoint nhanh hơn; có thể còn chi phí DB, mạng, serialization và saturation.
-- **Giữ tối ưu có bằng chứng**: lựa chọn cuối cùng phải xét cải thiện quan sát được, chi phí thêm, khả năng bảo trì và kế hoạch phục hồi.
+- **Measure before optimizing:** start from real user or resource issues, not from code that merely looks slow.
+- **Identify impactful code:** tracing, profiling, and metrics connect bottlenecks to the execution path needing improvement.
+- **Choose the right yardsticks:** percentile latency, throughput, CPU, memory, allocation, GC, and error rates provide different perspectives.
+- **Microbenchmarks are not end-to-end benchmarks:** JMH helps test hypotheses on small Java snippets; real benefit must still be measured under realistic workloads.
+- **The JVM has measurement quirks:** JIT, warm-up, GC, workload, dead-code elimination, and environmental noise can distort results.
+- **Theoretical complexity is a starting point:** `HashSet` can reduce average lookup work while increasing setup cost and memory; effectiveness depends on the data.
+- **Correctness is a hard requirement:** filter results, monetary data, permissions, transactions, and error behavior must not change just for faster numbers.
+- **Evaluate at the system level:** a faster function does not guarantee a faster endpoint; DB, network, serialization, and saturation costs may dominate.
+- **Keep evidence-backed optimizations:** the final choice must weigh observed gains, added costs, maintainability, and rollback plans.
 
-Điểm cốt lõi của chất lượng mã nguồn là **không hy sinh khả năng hiểu và thay đổi để đổi lấy một “tối ưu” chưa chứng minh được lợi ích**. Hãy dùng số đo để biết phần mã nào thực sự ảnh hưởng, dùng kiểm thử để giữ nguyên cam kết nghiệp vụ và chỉ chọn độ phức tạp kỹ thuật tương xứng với lợi ích đã được kiểm chứng.
+The core principle of code quality is **never sacrificing understandability and modifiability for an unproven "optimization"**. Use measurements to find what truly matters, use tests to preserve business commitments, and accept only technical complexity proportional to verified gains.

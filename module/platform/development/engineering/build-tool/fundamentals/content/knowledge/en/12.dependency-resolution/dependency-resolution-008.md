@@ -1,14 +1,14 @@
-# Kiểm soát thay đổi đồ thị bằng cơ chế khóa phụ thuộc
+# Controlling Graph Changes with Dependency Locking
 
-Khi build một dự án Java, build tool không chỉ tải những thư viện được ghi trực tiếp trong build file. Nó còn phân giải các thư viện bắc cầu, chọn phiên bản phù hợp và tạo ra một dependency graph hoàn chỉnh. Nếu phiên bản được khai báo quá linh hoạt hoặc metadata của thư viện thay đổi, cùng một mã nguồn có thể nhận được dependency graph khác nhau ở những lần build khác nhau.
+When building a Java project, the build tool does more than download libraries written directly in the build file. It also resolves transitive libraries, picks matching versions, and constructs a complete dependency graph. If version declarations are too flexible or library metadata changes, the same source code can end up with different dependency graphs across builds.
 
-**Dependency locking (khóa phụ thuộc)** giúp kiểm soát vấn đề này bằng cách ghi lại các phiên bản đã được chọn trong quá trình phân giải dependency. Khi build lại, công cụ sử dụng trạng thái khóa để giữ các phiên bản đó ổn định cho những cấu hình đã được khóa.
+**Dependency locking** controls this issue by recording the exact versions selected during dependency resolution. On subsequent builds, the tool uses the lock state to keep those versions stable for locked configurations.
 
-Bài học này giải thích vì sao cần khóa dependency, cách Gradle dependency locking hoạt động, cách tạo và cập nhật lockfile có kiểm soát, sự khác nhau giữa locking với version catalog và dependency constraints, cũng như những cách Maven thường dùng để quản lý phiên bản và giảm thay đổi ngoài ý muốn.
+This lesson explains why dependency graph locking is needed, how Gradle dependency locking works, how to create and update lockfiles in a controlled way, how locking differs from version catalogs and dependency constraints, and what approaches Maven typically uses to manage versions and reduce unexpected drift.
 
-## 1. Vì sao cần kiểm soát dependency graph?
+## 1. Why control the dependency graph?
 
-Một dự án Java có thể khai báo dependency trực tiếp như sau:
+A Java project might declare a direct dependency as follows:
 
 ```groovy
 dependencies {
@@ -16,45 +16,45 @@ dependencies {
 }
 ```
 
-Nhưng library-client có thể phụ thuộc vào nhiều thư viện khác. Dependency graph thực tế có thể là:
+However, `library-client` can depend on many other libraries. The actual dependency graph may look like:
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng"] --> B["library-client 2.0.0"]
+    A["Application"] --> B["library-client 2.0.0"]
     B --> C["jackson-databind"]
     B --> D["http-client"]
     C --> E["jackson-core"]
     D --> F["commons-logging"]
 ```
 
-Các thư viện bắc cầu này có thể có phiên bản được yêu cầu theo nhiều cách:
+These transitive libraries can have their versions requested in various ways:
 
-- Phiên bản cố định, chẳng hạn 2.18.3.
-- Version range, chẳng hạn một khoảng phiên bản được phép.
-- Dynamic version trong Gradle, chẳng hạn 2.+ hoặc latest.release.
-- Phiên bản được quản lý bởi BOM, platform hoặc constraint.
-- Phiên bản được yêu cầu từ nhiều nhánh dependency khác nhau.
+- Fixed versions, such as `2.18.3`.
+- Version ranges, such as a range of allowed versions.
+- Dynamic versions in Gradle, such as `2.+` or `latest.release`.
+- Versions managed by a BOM, platform, or constraint.
+- Versions requested from multiple dependency branches.
 
-Nếu một dependency dùng dynamic version hoặc version range, lần build sau có thể chọn phiên bản mới hơn dù mã nguồn và build file không thay đổi. Ngay cả khi direct dependencies được pin, metadata của dependency bắc cầu hoặc quy tắc resolution cũng có thể ảnh hưởng graph cuối cùng.
+If a dependency uses a dynamic version or version range, a later build may pick a newer version even though source code and build files have not changed. Even when direct dependencies are pinned, transitive dependency metadata or resolution rules can affect the final graph.
 
-Một dependency graph thay đổi có thể dẫn đến:
+A shifting dependency graph can lead to:
 
-- Lỗi biên dịch do API đã thay đổi hoặc bị loại bỏ.
-- Lỗi runtime do hành vi hoặc tương thích thay đổi.
-- Kết quả test khác trước.
-- Khác biệt giữa máy lập trình viên và CI.
-- Thay đổi về lỗ hổng bảo mật hoặc giấy phép của dependency.
-- Khó xác định chính xác phiên bản nào đã được dùng để tạo artifact phát hành.
+- Compilation errors due to changed or removed APIs.
+- Runtime errors due to changed behavior or compatibility.
+- Different test outcomes than before.
+- Differences between developer machines and CI.
+- Changes in security vulnerabilities or dependency licenses.
+- Difficulty determining the exact versions used to produce a released artifact.
 
-Dependency locking giúp ghi lại phiên bản đã được chọn để những lần build sau có thể dùng cùng trạng thái dependency.
+Dependency locking records selected versions so subsequent builds use the same dependency state.
 
-## 2. Dependency locking là gì?
+## 2. What is dependency locking?
 
-Dependency locking là cơ chế lưu lại **phiên bản cụ thể đã được build tool chọn** cho một tập hợp cấu hình dependency.
+Dependency locking is a mechanism that records the **specific versions selected by the build tool** for a set of dependency configurations.
 
-Thay vì mỗi lần build đều tự giải quyết lại mọi phiên bản theo các khai báo linh hoạt, build tool có thể đọc lock state và giữ nguyên các phiên bản đã được ghi.
+Instead of re-resolving every version freely from flexible declarations on every build, the build tool reads lock state and preserves the recorded versions for locked configurations.
 
-Ví dụ ban đầu, dependency graph được phân giải thành:
+For example, the dependency graph initially resolves to:
 
 ```text
 library-client:2.0.0
@@ -64,29 +64,29 @@ http-client:5.4.1
 commons-logging:1.3.4
 ```
 
-Các phiên bản được lưu vào lockfile. Khi build lại, công cụ dùng các phiên bản đã khóa trong những configuration tương ứng.
+Those versions are saved into a lockfile. On future builds, the tool uses the locked versions in the corresponding configurations.
 
-Có thể hình dung:
+You can visualize it like this:
 
 ```mermaid
 flowchart TD
-    A["Build script và dependency declarations"] --> B["Resolve dependencies"]
-    B --> C["Chọn phiên bản cho dependency graph"]
-    C --> D["Ghi lock state"]
-    D --> E["Lockfile được commit"]
-    E --> F["Build tiếp theo đọc lock state"]
-    F --> G["Giữ phiên bản đã khóa"]
+    A["Build script and dependency declarations"] --> B["Resolve dependencies"]
+    B --> C["Select versions for dependency graph"]
+    C --> D["Write lock state"]
+    D --> E["Lockfile committed"]
+    E --> F["Subsequent build reads lock state"]
+    F --> G["Preserve locked versions"]
 ```
 
-Lockfile mô tả trạng thái phiên bản đã được chọn. Nó bổ sung cho build file, không thay thế build file.
+A lockfile describes the selected version state. It complements the build file rather than replacing it.
 
-Build file vẫn trả lời câu hỏi: dự án cần những thư viện nào và trong configuration nào? Lockfile trả lời: với những dependency đó, lần phân giải đã chọn phiên bản cụ thể nào?
+The build file still answers: which libraries does the project need and in which configurations? The lockfile answers: for those dependencies, which specific versions did resolution select?
 
-## 3. Locking khác gì với pin version?
+## 3. How does locking differ from pinning versions?
 
-**Pin version** là khai báo một phiên bản cụ thể ngay trong cấu hình dependency.
+**Pinning a version** means declaring a concrete version directly in the dependency configuration.
 
-Ví dụ Gradle:
+Gradle example:
 
 ```groovy
 dependencies {
@@ -94,7 +94,7 @@ dependencies {
 }
 ```
 
-Ví dụ Maven:
+Maven example:
 
 ```xml
 <dependency>
@@ -104,35 +104,35 @@ Ví dụ Maven:
 </dependency>
 ```
 
-Pin version giúp kiểm soát phiên bản của dependency được khai báo trực tiếp. Tuy nhiên, nó không nhất thiết khóa toàn bộ phiên bản của các dependency bắc cầu.
+Pinning a version controls the version of the directly declared dependency. However, it does not necessarily lock the versions of all transitive dependencies.
 
-Dependency locking ghi lại kết quả resolution cho cả dependency graph thuộc configuration đã khóa. Vì vậy, nó có thể giữ phiên bản của những thư viện bắc cầu ngay cả khi các thư viện đó không được khai báo trực tiếp trong build file.
+Dependency locking records resolution results for the entire dependency graph of locked configurations. Thus, it preserves versions of transitive libraries even when those libraries are not declared directly in the build file.
 
-| Cơ chế | Kiểm soát điều gì? | Phạm vi |
+| Mechanism | What does it control? | Scope |
 |---|---|---|
-| Pin version | Phiên bản được yêu cầu trong khai báo dependency | Dependency được khai báo |
-| BOM / platform | Phiên bản hoặc constraint cho một nhóm dependency | Các dependency được quản lý bởi BOM/platform |
-| Dependency constraint | Quy tắc phiên bản cho một module | Module được constraint áp dụng |
-| Dependency locking | Phiên bản đã được chọn khi resolve | Các dependency thuộc configuration đã khóa |
-| Dependency verification | Tính toàn vẹn hoặc danh tính artifact được tải | Artifact được xác minh |
+| Pin version | Requested version in a dependency declaration | Declared dependency |
+| BOM / platform | Versions or constraints for a group of dependencies | Dependencies managed by the BOM/platform |
+| Dependency constraint | Version rules for a module | Module to which the constraint applies |
+| Dependency locking | Versions selected during resolution | Dependencies belonging to locked configurations |
+| Dependency verification | Integrity or identity of downloaded artifacts | Verified artifacts |
 
-Các cơ chế có thể được dùng cùng nhau. Một dự án có thể pin phiên bản direct dependency, dùng BOM để đồng bộ một hệ sinh thái, khóa dependency graph và xác minh checksum của artifact.
+These mechanisms can be combined. A project can pin direct dependency versions, use a BOM to align an ecosystem, lock the dependency graph, and verify artifact checksums.
 
 ## 4. Gradle Dependency Locking
 
-Gradle hỗ trợ dependency locking cho các configuration có thể resolve. Khi bật locking và tạo lock state, Gradle ghi lại các phiên bản dependency đã được chọn cho những configuration được resolve trong lần chạy ghi lock.
+Gradle supports dependency locking for resolvable configurations. When locking is enabled and lock state is generated, Gradle records selected dependency versions for configurations resolved during the lock-writing run.
 
-Lock state thường được lưu trong file:
+Lock state is typically stored in the file:
 
 ```text
 gradle.lockfile
 ```
 
-Với dự án multi-project, mỗi project có thể có lockfile riêng tùy cách cấu hình và vị trí project.
+In a multi-project build, each project may have its own lockfile depending on configuration and project layout.
 
-### 4.1. Bật locking cho toàn bộ configuration
+### 4.1. Enabling locking for all configurations
 
-Trong build.gradle dùng Groovy DSL:
+In `build.gradle` using Groovy DSL:
 
 ```groovy
 dependencyLocking {
@@ -140,7 +140,7 @@ dependencyLocking {
 }
 ```
 
-Trong build.gradle.kts dùng Kotlin DSL:
+In `build.gradle.kts` using Kotlin DSL:
 
 ```kotlin
 dependencyLocking {
@@ -148,7 +148,7 @@ dependencyLocking {
 }
 ```
 
-Cấu hình này yêu cầu Gradle áp dụng dependency locking cho tất cả configuration có thể resolve trong project. Nếu chỉ muốn bật locking cho những configuration cụ thể, có thể kích hoạt theo từng configuration:
+This setting tells Gradle to apply dependency locking to all resolvable configurations in the project. If you only want locking enabled for specific configurations, activate it per configuration:
 
 ```groovy
 configurations.configureEach {
@@ -156,25 +156,25 @@ configurations.configureEach {
 }
 ```
 
-Cần chọn phạm vi phù hợp với cấu trúc build. Với một ứng dụng thông thường, lock các configuration dùng để biên dịch, chạy và kiểm thử giúp kiểm soát dependency graph ở những bước quan trọng.
+Choose a scope matching your build structure. For a typical application, locking the configurations used to compile, run, and test controls the dependency graph at key steps.
 
-### 4.2. Tạo lockfile lần đầu
+### 4.2. Creating the lockfile for the first time
 
-Sau khi bật dependency locking, chạy một build có resolve những configuration cần khóa và yêu cầu Gradle ghi lock state:
+After enabling dependency locking, run a build that resolves the configurations to be locked and tell Gradle to write lock state:
 
 ```bash
 ./gradlew build --write-locks
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 .\gradlew.bat build --write-locks
 ```
 
-Gradle thực hiện các task được yêu cầu, resolve dependency và ghi phiên bản đã chọn vào lockfile cho những configuration được resolve trong lần chạy đó.
+Gradle executes the requested tasks, resolves dependencies, and writes selected versions to the lockfile for configurations resolved in that run.
 
-Một ví dụ minh họa nội dung lockfile:
+An illustrative example of lockfile contents:
 
 ```text
 # This is a Gradle generated file for dependency locking.
@@ -185,13 +185,13 @@ com.fasterxml.jackson.core:jackson-core:2.18.3=runtimeClasspath
 empty=annotationProcessor
 ```
 
-Đây là ví dụ để minh họa ý nghĩa của lock state; định dạng thực tế do Gradle tạo và có thể khác theo các configuration được resolve.
+This is an illustrative example showing the meaning of lock state; exact generated format is managed by Gradle and may vary depending on resolved configurations.
 
-Lockfile không phải nơi để tự khai báo dependency mới. Dependency vẫn được thêm hoặc xóa trong build script; lockfile được cập nhật bằng quy trình resolution có chủ đích.
+The lockfile is not the place to declare new dependencies manually. Dependencies are still added or removed in the build script; the lockfile is updated via an intentional resolution workflow.
 
-### 4.3. Commit lockfile vào Git
+### 4.3. Committing the lockfile to Git
 
-Sau khi tạo lockfile, kiểm tra các thay đổi và commit cùng với build configuration:
+After generating the lockfile, inspect changes and commit it alongside build configuration:
 
 ```bash
 git status
@@ -200,75 +200,75 @@ git add build.gradle gradle.lockfile
 git commit -m "Add dependency locking"
 ```
 
-Nếu project dùng Kotlin DSL, thêm build.gradle.kts thay cho build.gradle. Trong multi-project build, cần xem các lockfile của từng subproject có thay đổi hay không.
+If the project uses Kotlin DSL, add `build.gradle.kts` instead of `build.gradle`. In a multi-project build, check whether lockfiles in subprojects also changed.
 
-Không commit cache dependency đã tải về. Lockfile chỉ lưu trạng thái phiên bản; các artifact vẫn được tải từ repository khi cần và có thể được cache trên từng máy.
+Do not commit downloaded dependency caches. The lockfile stores only version state; artifacts are still fetched from repositories as needed and cached locally per machine.
 
-### 4.4. Build với lock state hiện có
+### 4.4. Building with existing lock state
 
-Sau khi lockfile đã được commit, thành viên nhóm và CI dùng wrapper như bình thường:
+Once the lockfile is committed, team members and CI run the wrapper as usual:
 
 ```bash
 ./gradlew clean build
 ```
 
-Gradle sẽ sử dụng lock state cho các configuration đã khóa. Nếu cấu hình dependency thay đổi theo cách không phù hợp với lock state hiện tại, build có thể báo lỗi thay vì âm thầm thay đổi graph.
+Gradle applies lock state to locked configurations. If dependency configuration changes in a way incompatible with the current lock state, the build can fail rather than silently altering the graph.
 
-Điều này giúp nhóm nhận biết khi nào cần cập nhật lockfile và review sự thay đổi đó.
+This alerts the team when a lockfile update is needed so the change can be reviewed.
 
-## 5. Cập nhật lockfile có kiểm soát
+## 5. Updating lockfiles in a controlled way
 
-Lockfile cần được cập nhật khi nhóm chủ động thay đổi dependency hoặc muốn nhận một phiên bản mới đã được kiểm thử.
+Lockfiles should be updated when the team intentionally changes dependencies or wants to adopt tested newer versions.
 
-Không nên cập nhật lockfile một cách vô thức trong mọi lần build. Một thay đổi lockfile có thể kéo theo thay đổi hành vi, API, hiệu năng hoặc bảo mật của dependency.
+Do not blindly regenerate lockfiles on every build. A lockfile change can introduce changes in dependency behavior, APIs, performance, or security.
 
-### 5.1. Cập nhật toàn bộ lock state
+### 5.1. Updating all lock state
 
-Khi muốn resolve lại dependency và ghi trạng thái mới cho các configuration được chạy:
+When you want to re-resolve dependencies and write new state for executed configurations:
 
 ```bash
 ./gradlew build --write-locks
 ```
 
-Sau đó xem diff:
+Then inspect the diff:
 
 ```bash
 git diff -- gradle.lockfile
 ```
 
-Kiểm tra:
+Check:
 
-- Dependency nào được thêm hoặc bị loại.
-- Phiên bản nào tăng hoặc giảm.
-- Dependency bắc cầu nào thay đổi.
-- Có dependency mới xuất hiện ngoài dự kiến không.
-- Test và build có còn thành công không.
+- Which dependencies were added or removed.
+- Which versions increased or decreased.
+- Which transitive dependencies changed.
+- Whether any unexpected new dependencies appeared.
+- Whether tests and the build still succeed.
 
-Không nên chấp nhận một diff lockfile lớn mà không hiểu lý do thay đổi.
+Do not accept a large lockfile diff without understanding why each change occurred.
 
-### 5.2. Chỉ cập nhật một dependency
+### 5.2. Updating only a specific dependency
 
-Gradle hỗ trợ cập nhật lock state cho các module được chỉ định bằng tùy chọn --update-locks.
+Gradle supports updating lock state for specified modules via the `--update-locks` option.
 
-Ví dụ:
+For example:
 
 ```bash
 ./gradlew build --update-locks org.slf4j:slf4j-api
 ```
 
-Lệnh trên yêu cầu Gradle cập nhật lock state liên quan đến module org.slf4j:slf4j-api trong quá trình build. Những dependency khác tiếp tục được kiểm soát theo lock state hiện có, trừ khi quan hệ resolution khiến chúng cần thay đổi.
+This command asks Gradle to update lock state related to the `org.slf4j:slf4j-api` module during the build. Other dependencies continue to be constrained by existing lock state unless resolution relationships require them to change.
 
-Với nhiều module:
+For multiple modules:
 
 ```bash
 ./gradlew build --update-locks org.slf4j:slf4j-api,com.fasterxml.jackson.core:jackson-databind
 ```
 
-Cú pháp module notation cần khớp với group và module thực tế trong dependency graph.
+The module notation must match the actual group and module name in the dependency graph.
 
-### 5.3. Khi thêm dependency mới
+### 5.3. When adding a new dependency
 
-Giả sử mã nguồn bắt đầu sử dụng một thư viện mới. Trước tiên khai báo dependency trong build script:
+Suppose source code begins using a new library. First declare the dependency in the build script:
 
 ```groovy
 dependencies {
@@ -276,25 +276,25 @@ dependencies {
 }
 ```
 
-Sau đó chạy build với --write-locks để resolve và cập nhật lock state:
+Then run a build with `--write-locks` to resolve and update lock state:
 
 ```bash
 ./gradlew build --write-locks
 ```
 
-Review cả build script và lockfile. Dependency mới cần xuất hiện trong cấu hình đúng, và lockfile cần phản ánh phiên bản đã được chọn.
+Review both the build script and the lockfile. The new dependency should appear in the right configuration, and the lockfile should reflect the selected versions.
 
-### 5.4. Khi xóa dependency
+### 5.4. When removing a dependency
 
-Khi xóa một dependency khỏi build script, lock state liên quan có thể được cập nhật khi Gradle resolve lại configuration và ghi lock. Chạy build phù hợp với các configuration cần quản lý, sau đó xem diff để xác nhận dependency không còn cần thiết đã được loại khỏi lock state.
+When removing a dependency from the build script, related lock state is updated when Gradle re-resolves the configuration and writes locks. Run a build covering the configurations under management, then inspect the diff to confirm the unneeded dependency was removed from lock state.
 
-Không nên tự xóa dòng lockfile bằng tay để thay thế việc sửa khai báo dependency. Build script là nguồn mô tả nhu cầu; lockfile là kết quả resolution.
+Do not manually delete lines from the lockfile instead of editing dependency declarations. The build script is the source of truth for requirements; the lockfile is the output of resolution.
 
-## 6. Dynamic version và locking
+## 6. Dynamic versions and locking
 
-Dynamic version là một nguyên nhân phổ biến khiến dependency graph thay đổi theo thời gian.
+Dynamic versions are a common reason a dependency graph changes over time.
 
-Ví dụ:
+For example:
 
 ```groovy
 dependencies {
@@ -302,97 +302,97 @@ dependencies {
 }
 ```
 
-Khai báo 2.+ cho phép Gradle chọn một phiên bản phù hợp trong nhánh 2.x. Nếu repository xuất hiện bản 2.9 sau khi trước đó build dùng 2.8, lần resolve mới có thể chọn phiên bản khác.
+The `2.+` declaration allows Gradle to pick a matching version on the 2.x branch. If the repository publishes `2.9` after the build previously used `2.8`, a fresh resolution can pick a different version.
 
-Với locking được bật, Gradle có thể giữ phiên bản đã chọn trong lock state cho đến khi nhóm chủ động cập nhật.
+With locking enabled, Gradle preserves the selected version in lock state until the team intentionally updates it.
 
-Tuy nhiên, dynamic version vẫn có thể gây bất ngờ nếu lock state chưa được tạo hoặc bị cập nhật không chủ ý. Với dependency quan trọng, nên ưu tiên version rõ ràng và dùng locking như lớp kiểm soát bổ sung.
+Even so, dynamic versions can still cause surprises if lock state has not been generated yet or is updated unintentionally. For critical dependencies, prefer explicit versions and use locking as an additional control layer.
 
-Các dạng khai báo cần chú ý:
+Declaration forms to watch closely:
 
-| Cách khai báo | Ý nghĩa |
+| Declaration style | Meaning |
 |---|---|
-| 2.8.1 | Phiên bản cụ thể |
-| 2.+ | Phiên bản mới nhất phù hợp trong nhánh 2.x |
-| latest.release | Bản release mới nhất mà repository cung cấp |
-| Version range | Một khoảng phiên bản được phép |
-| Changing module | Cùng tọa độ phiên bản có thể trỏ đến nội dung thay đổi theo thời gian, ví dụ một số SNAPSHOT |
+| `2.8.1` | Specific version |
+| `2.+` | Latest matching version in the 2.x line |
+| `latest.release` | Latest release provided by the repository |
+| Version range | A range of allowed versions |
+| Changing module | The same version coordinates may point to content that changes over time, such as some SNAPSHOTs |
 
-Locking giữ phiên bản đã chọn, nhưng không đảm bảo nội dung artifact tại cùng một tọa độ phiên bản luôn bất biến. Với changing module hoặc repository cho phép ghi đè artifact, cần thêm quy tắc repository và dependency verification.
+Locking preserves the selected version, yet does not guarantee artifact contents at the same version coordinates are immutable. For changing modules or repositories allowing artifact overwrites, add repository rules and dependency verification.
 
-## 7. Locking không giống dependency verification
+## 7. Locking is not dependency verification
 
-Hai cơ chế này giải quyết hai câu hỏi khác nhau:
+These two mechanisms answer different questions:
 
-- **Dependency locking:** Phiên bản nào được chọn?
-- **Dependency verification:** Artifact tải về có đúng nội dung hoặc chữ ký đã được tin cậy không?
+- **Dependency locking:** Which version was selected?
+- **Dependency verification:** Does the downloaded artifact have the expected trusted content or signature?
 
-Ví dụ, lockfile ghi:
+For example, a lockfile records:
 
 ```text
 org.example:library:2.4.0
 ```
 
-Điều này khóa phiên bản 2.4.0. Nhưng nếu repository không đáng tin cậy hoặc artifact ở cùng tọa độ bị thay thế, chỉ lock phiên bản không đủ để xác minh nội dung.
+This locks version `2.4.0`. Yet if a repository is untrusted or an artifact at the same coordinates is replaced, locking the version alone is not enough to verify content.
 
-Gradle dependency verification hỗ trợ kiểm tra checksum và chữ ký của artifact. Cấu hình verification có thể được tạo bằng:
+Gradle dependency verification supports checking artifact checksums and signatures. Verification configuration can be generated with:
 
 ```bash
 ./gradlew --write-verification-metadata sha256 help
 ```
 
-Gradle tạo hoặc cập nhật file metadata verification, thường là:
+Gradle creates or updates the verification metadata file, typically:
 
 ```text
 gradle/verification-metadata.xml
 ```
 
-File này cần được review và commit. Không nên tự động tin cậy mọi checksum mới mà không kiểm tra nguồn và lý do thay đổi.
+This file must be reviewed and committed. Do not blindly trust every new checksum without checking its source and reason for changing.
 
-| Cơ chế | Bảo vệ điều gì? |
+| Mechanism | What does it protect? |
 |---|---|
-| Dependency locking | Phiên bản được chọn trong dependency graph |
-| Dependency verification | Tính toàn vẹn hoặc chữ ký của artifact |
-| Gradle Wrapper | Phiên bản Gradle dùng để chạy build |
-| Java toolchain | JDK dùng để biên dịch hoặc thực hiện các task Java theo cấu hình |
+| Dependency locking | Selected versions in the dependency graph |
+| Dependency verification | Integrity or signature of artifacts |
+| Gradle Wrapper | Gradle version used to run the build |
+| Java toolchain | JDK used to compile or run Java tasks as configured |
 
-Một build tái lập tốt thường cần kết hợp các lớp kiểm soát này.
+A well-reproducible build typically combines these control layers.
 
-## 8. Lockfile không tự làm toàn bộ build có thể tái lập
+## 8. A lockfile alone does not make the entire build reproducible
 
-Dependency locking là một phần của reproducible build, nhưng không phải toàn bộ giải pháp.
+Dependency locking is part of reproducible builds, not the entire solution.
 
-Một build có thể vẫn khác nhau nếu:
+A build can still vary if:
 
-- Phiên bản Gradle hoặc Maven thay đổi.
-- Plugin build dùng dynamic version hoặc không được pin.
-- JDK hoặc compiler toolchain khác nhau.
-- Một task đọc file bên ngoài repository.
-- Build phụ thuộc vào thời gian, ngẫu nhiên hoặc trạng thái hệ thống.
-- Repository thay đổi artifact cùng tọa độ phiên bản.
-- Biến môi trường hoặc cấu hình người dùng khác nhau.
-- Task không khai báo chính xác input/output hoặc có hành vi không xác định.
+- The Gradle or Maven version changes.
+- Build plugins use dynamic versions or are unpinned.
+- The JDK or compiler toolchain differs.
+- A task reads files outside the repository.
+- The build depends on timestamps, randomness, or system state.
+- A repository alters an artifact at the same version coordinates.
+- Environment variables or user configurations differ.
+- Tasks fail to declare inputs/outputs accurately or behave non-deterministically.
 
-Để tăng khả năng tái lập, cần kết hợp:
+To improve reproducibility, combine:
 
-- Wrapper để cố định phiên bản build tool.
-- Plugin version rõ ràng.
-- Dependency declarations và lock state.
-- Java toolchain phù hợp.
-- Repository tin cậy và quy tắc version nhất quán.
+- A Wrapper to fix the build tool version.
+- Explicit plugin versions.
+- Dependency declarations and lock state.
+- Appropriate Java toolchains.
+- Trusted repositories and consistent version rules.
 - Dependency verification.
-- Task có input/output rõ ràng.
-- Cấu hình môi trường được tài liệu hóa.
+- Tasks with well-defined inputs and outputs.
+- Documented environment configuration.
 
-Lockfile giữ phiên bản dependency, còn những thành phần khác cần được quản lý riêng.
+The lockfile holds dependency versions, while the remaining factors must be managed separately.
 
-## 9. Maven quản lý phiên bản dependency như thế nào?
+## 9. How does Maven manage dependency versions?
 
-Maven có cách quản lý dependency khác Gradle. Maven truyền thống tập trung vào POM, dependencyManagement, BOM và quy tắc dependency mediation. Cơ chế này giúp kiểm soát phiên bản nhưng không giống hoàn toàn một lockfile được sinh tự động theo từng configuration như Gradle.
+Maven manages dependencies differently from Gradle. Traditional Maven centers on POMs, `dependencyManagement`, BOMs, and dependency mediation rules. These mechanisms control versions, though they are not identical to an automatically generated per-configuration lockfile like Gradle's.
 
-### 9.1. Khai báo phiên bản trực tiếp
+### 9.1. Declaring versions directly
 
-Đối với dependency quan trọng, khai báo phiên bản rõ ràng trong POM:
+For key dependencies, declare explicit versions in the POM:
 
 ```xml
 <dependencies>
@@ -404,11 +404,11 @@ Maven có cách quản lý dependency khác Gradle. Maven truyền thống tập
 </dependencies>
 ```
 
-Tránh dùng version range hoặc các cách chọn phiên bản linh hoạt nếu mục tiêu là build có thể tái tạo. Phiên bản trực tiếp rõ ràng giúp người đọc biết project mong muốn sử dụng bản nào.
+Avoid version ranges or flexible version selectors when reproducible builds are the goal. Explicit direct versions tell readers which release the project intends to use.
 
-### 9.2. Dùng dependencyManagement hoặc BOM
+### 9.2. Using `dependencyManagement` or a BOM
 
-Với nhiều module, có thể quản lý phiên bản tập trung:
+Across multiple modules, versions can be managed centrally:
 
 ```xml
 <dependencyManagement>
@@ -429,15 +429,15 @@ Với nhiều module, có thể quản lý phiên bản tập trung:
 </dependencies>
 ```
 
-DependencyManagement cung cấp version policy cho dependency khi nó được khai báo. Nó không tự thêm dependency vào project nếu phần dependencies không khai báo nó.
+`dependencyManagement` provides version policy for a dependency when it is declared. It does not add the dependency to the project if `<dependencies>` does not declare it.
 
-BOM giúp một nhóm thư viện có phiên bản tương thích được quản lý cùng nhau. Đây là cách phổ biến để tránh mỗi module chọn một phiên bản khác nhau.
+A BOM helps keep a group of libraries at compatible versions managed together. This is a common way to prevent modules from selecting diverging versions.
 
-### 9.3. Dùng Maven Enforcer Plugin
+### 9.3. Using the Maven Enforcer Plugin
 
-Maven Enforcer Plugin có thể áp dụng các rule để phát hiện dependency graph không nhất quán.
+The Maven Enforcer Plugin can apply rules to detect inconsistent dependency graphs.
 
-Ví dụ cấu hình dependency convergence:
+Example dependency convergence configuration:
 
 ```xml
 <build>
@@ -464,33 +464,33 @@ Ví dụ cấu hình dependency convergence:
 </build>
 ```
 
-Rule dependencyConvergence giúp phát hiện trường hợp cùng một dependency xuất hiện với nhiều phiên bản trong graph. Nhóm có thể bổ sung các rule khác như requireUpperBoundDeps hoặc requirePluginVersions tùy mục tiêu.
+The `dependencyConvergence` rule detects cases where the same dependency appears at multiple versions in the graph. Teams can add additional rules such as `requireUpperBoundDeps` or `requirePluginVersions` depending on goals.
 
-Enforcer giúp phát hiện hoặc ngăn một số dạng không nhất quán. Nó không tự tạo một lockfile ghi chính xác mọi phiên bản đã resolve như Gradle dependency locking.
+Enforcer detects or prevents certain forms of inconsistency. It does not generate a lockfile recording every resolved version the way Gradle dependency locking does.
 
-### 9.4. Kiểm tra dependency tree
+### 9.4. Inspecting the dependency tree
 
-Dùng Maven Dependency Plugin:
+Use the Maven Dependency Plugin:
 
 ```bash
 ./mvnw dependency:tree
 ```
 
-Lọc một thư viện cụ thể:
+Filter for a specific library:
 
 ```bash
 ./mvnw dependency:tree -Dincludes=org.slf4j:slf4j-api
 ```
 
-Có thể lưu output để review thay đổi dependency giữa các lần nâng cấp. Tuy nhiên, output dependency:tree là báo cáo kiểm tra, không tự trở thành lock state được Maven áp dụng cho lần build sau.
+You can save the output to review dependency changes across upgrades. However, `dependency:tree` output is an inspection report; it does not automatically become lock state applied by Maven on future builds.
 
-Nếu dự án cần lockfile theo nghĩa chặt chẽ, hãy chọn một công cụ hoặc quy trình được nhóm hỗ trợ rõ ràng, kiểm tra khả năng tương thích với phiên bản Maven đang dùng và ghi rõ cách cập nhật lock. Không nên nhầm dependency tree, BOM hay Enforcer với một cơ chế lockfile native tương đương Gradle.
+If a project requires a lockfile in the strict sense, choose a tool or workflow explicitly supported by the team, verify compatibility with the Maven version in use, and document how locks are updated. Do not confuse `dependency:tree`, BOMs, or Enforcer with a native lockfile mechanism equivalent to Gradle's.
 
-## 10. Locking trong dự án multi-module
+## 10. Locking in multi-module projects
 
-Một dự án multi-module có thể có nhiều project cùng sử dụng một số thư viện chung. Nếu mỗi module resolve dependency độc lập mà không có chính sách thống nhất, các module có thể sử dụng những phiên bản khác nhau.
+A multi-module project may have multiple subprojects using some of the same shared libraries. If each module resolves dependencies independently without a unified policy, modules can end up using different versions.
 
-Ví dụ:
+For example:
 
 ```mermaid
 flowchart TD
@@ -502,119 +502,118 @@ flowchart TD
     D --> G["jackson 2.18.3"]
 ```
 
-Nếu module-service và module-api cần phối hợp ở runtime, khác biệt phiên bản có thể tạo ra vấn đề tương thích.
+If `module-service` and `module-api` must collaborate at runtime, version mismatches can cause compatibility issues.
 
-Các cách quản lý:
+Ways to manage this:
 
-- Dùng platform hoặc BOM để chia sẻ version policy.
-- Khai báo dependency constraints ở vị trí phù hợp.
-- Bật dependency locking cho các project cần kiểm soát.
-- Review lockfile của từng project sau khi cập nhật.
-- Chạy build và test ở cấp root để kiểm tra tích hợp.
+- Use a platform or BOM to share version policy.
+- Declare dependency constraints in the appropriate location.
+- Enable dependency locking for projects needing control.
+- Review each project's lockfile after updates.
+- Run builds and tests at the root level to verify integration.
 
-Không nên giả định một lockfile ở root tự động khóa mọi configuration của mọi subproject. Hãy kiểm tra cấu trúc multi-project và nơi Gradle tạo lock state.
+Do not assume a lockfile at the root automatically locks every configuration of every subproject. Check the multi-project layout and where Gradle creates lock state.
 
-## 11. Quy trình cập nhật dependency an toàn
+## 11. Safe dependency update workflow
 
-Một quy trình cập nhật có kiểm soát giúp nhóm biết vì sao graph thay đổi và xác nhận artifact mới hoạt động.
+A controlled update workflow helps the team know why the graph changed and confirms new artifacts work.
 
 ```mermaid
 flowchart TD
-    A["Xác định dependency cần cập nhật"] --> B["Sửa version, constraint hoặc platform"]
-    B --> C["Chạy build với cập nhật lock có chủ đích"]
-    C --> D["Review diff build file và lockfile"]
-    D --> E["Kiểm tra dependency graph"]
-    E --> F["Chạy test và build"]
-    F --> G{"Kết quả đạt?"}
-    G -->|Không| H["Điều tra hoặc hoàn nguyên thay đổi"]
-    G -->|Đạt| I["Commit thay đổi"]
+    A["Identify dependency to update"] --> B["Edit version, constraint, or platform"]
+    B --> C["Run build with intentional lock update"]
+    C --> D["Review build file and lockfile diffs"]
+    D --> E["Inspect dependency graph"]
+    E --> F["Run tests and build"]
+    F --> G{"Results pass?"}
+    G -->|No| H["Investigate or revert changes"]
+    G -->|Yes| I["Commit changes"]
 ```
 
-Các bước nên thực hiện:
+Steps to follow:
 
-1. Xác định lý do nâng cấp: sửa lỗi, bảo mật, tính năng hoặc tương thích.
-2. Xem dependency nào trực tiếp và dependency nào bắc cầu.
-3. Cập nhật phiên bản hoặc constraint ở nơi quản lý phù hợp.
-4. Cập nhật lockfile bằng lệnh có chủ đích.
-5. Review những dòng lockfile thay đổi.
-6. Chạy test, integration test và build artifact.
-7. Kiểm tra dependency verification nếu artifact hoặc checksum thay đổi.
-8. Ghi lại lý do nâng cấp trong pull request hoặc commit.
+1. Identify the reason for upgrading: bug fix, security, feature, or compatibility.
+2. Check which dependencies are direct and which are transitive.
+3. Update versions or constraints at the appropriate management point.
+4. Update the lockfile with an intentional command.
+5. Review changed lines in the lockfile.
+6. Run tests, integration tests, and artifact builds.
+7. Check dependency verification if artifacts or checksums changed.
+8. Record the upgrade reason in the pull request or commit.
 
-Khi lockfile thay đổi rất nhiều, hãy xác định nguyên nhân. Có thể build tool, repository metadata, BOM hoặc một dependency cha đã thay đổi phạm vi dependency.
+When a lockfile changes extensively, determine why. The build tool, repository metadata, BOM, or a parent dependency may have altered dependency scope.
 
-## 12. Những lỗi thường gặp
+## 12. Common errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 |---|---|---|
-| Gradle báo lock state không khớp | Build script yêu cầu dependency khác lockfile | Cập nhật lock state có chủ đích và review diff |
-| Dependency mới không có trong lockfile | Configuration chưa được resolve trong lần ghi lock | Chạy task thực sự resolve configuration cần khóa với --write-locks |
-| Build vẫn dùng phiên bản cũ dù có bản mới | Lockfile đang giữ phiên bản đã chọn | Cập nhật dependency có chủ đích bằng --update-locks hoặc --write-locks |
-| Lockfile thay đổi quá nhiều | Nhiều configuration được resolve hoặc dependency graph thay đổi rộng | Xem diff theo module và configuration, xác định dependency cha gây thay đổi |
-| Maven có nhiều phiên bản của cùng thư viện | Dependency mediation chọn theo graph và có thể không hội tụ | Dùng dependencyManagement/BOM và Enforcer |
-| Chỉ pin direct dependency nhưng transitive vẫn đổi | Phiên bản bắc cầu chưa được kiểm soát | Dùng constraints, BOM hoặc cơ chế locking phù hợp |
-| Lockfile đúng nhưng artifact tải về không đáng tin | Locking chỉ kiểm soát phiên bản, không xác minh nội dung | Dùng dependency verification và repository tin cậy |
-| Build local được nhưng CI khác | CI dùng cấu hình, JDK hoặc lockfile khác | Dùng wrapper, commit lockfile và cung cấp cấu hình CI nhất quán |
-| Tự sửa lockfile làm trạng thái không hợp lệ | Lockfile là dữ liệu do build tool sinh | Thay đổi dependency declarations rồi để build tool cập nhật lock state |
+| Gradle reports lock state mismatch | Build script requests dependencies differing from lockfile | Intentionally update lock state and review diff |
+| New dependency missing from lockfile | Configuration was not resolved during lock write | Run a task that actually resolves the locked configuration with `--write-locks` |
+| Build keeps using old version despite newer release | Lockfile is preserving the previously selected version | Intentionally update the dependency with `--update-locks` or `--write-locks` |
+| Lockfile changed extensively | Multiple configurations resolved or dependency graph shifted broadly | Inspect diff by module and configuration; identify parent dependency causing change |
+| Maven has multiple versions of the same library | Dependency mediation picks by graph and may not converge | Use `dependencyManagement`/BOM and Enforcer |
+| Direct dependency pinned yet transitive still shifts | Transitive versions are not controlled | Use constraints, BOMs, or appropriate locking mechanisms |
+| Lockfile matches yet downloaded artifact is untrusted | Locking controls versions only, not content integrity | Use dependency verification and trusted repositories |
+| Local build passes yet CI differs | CI uses different configuration, JDK, or lockfile | Use wrapper, commit lockfile, and provide consistent CI setup |
+| Manual lockfile edits make state invalid | Lockfile is generated data managed by build tool | Modify dependency declarations and let the build tool update lock state |
 
-## 13. Nguyên tắc thực hành
+## 13. Practical guidelines
 
-### Bật locking cho configuration quan trọng
+### Enable locking for key configurations
 
-Khóa compile, runtime và test configurations để các bước build quan trọng sử dụng cùng trạng thái dependency đã được kiểm soát.
+Lock compile, runtime, and test configurations so critical build steps use the same controlled dependency state.
 
-### Commit lockfile cùng build configuration
+### Commit lockfiles alongside build configuration
 
-Lockfile cần đi cùng mã nguồn để thành viên nhóm và CI dùng chung trạng thái dependency.
+Lockfiles should travel with source code so team members and CI share the same dependency state.
 
-### Cập nhật theo từng thay đổi có chủ đích
+### Update via intentional, scoped changes
 
-Nâng cấp một thư viện hoặc nhóm thư viện, xem diff và chạy test. Tránh cập nhật tất cả dependency mà không biết mục tiêu.
+Upgrade one library or library group, inspect the diff, and run tests. Avoid updating all dependencies blindly without a clear goal.
 
-### Không nhầm locking với pinning
+### Do not confuse locking with pinning
 
-Pin version làm rõ phiên bản được yêu cầu. Locking ghi lại phiên bản đã được resolve, bao gồm cả dependency bắc cầu thuộc configuration được khóa.
+Pinning makes requested versions explicit. Locking records resolved versions, including transitive dependencies within locked configurations.
 
-### Không nhầm locking với verification
+### Do not confuse locking with verification
 
-Lockfile không chứng minh artifact tải về có nội dung đáng tin cậy. Dùng checksum hoặc chữ ký để xác minh artifact.
+A lockfile does not prove downloaded artifacts have trustworthy contents. Use checksums or signatures to verify artifacts.
 
-### Quản lý plugin và JDK riêng
+### Manage plugins and JDKs separately
 
-Gradle wrapper cố định phiên bản Gradle; plugin version và JDK/toolchain cần được quản lý riêng. Không nên nghĩ lockfile dependency của ứng dụng đã cố định toàn bộ môi trường build.
+The Gradle wrapper fixes the Gradle version; plugin versions and JDKs/toolchains must be managed separately. Do not assume an application's dependency lockfile fixes the entire build environment.
 
-### Kiểm tra toàn bộ dependency graph
+### Inspect the full dependency graph
 
-Dependency bắc cầu vẫn có thể chứa lỗ hổng hoặc giấy phép cần xem xét. Locking làm graph ổn định hơn nhưng không thay thế kiểm kê và cập nhật bảo mật.
+Transitive dependencies can still carry vulnerabilities or licenses needing review. Locking stabilizes the graph, yet does not replace inventory tracking and security updates.
 
-## 14. Ghi nhớ
+## 14. Key points to remember
 
-- Dependency locking ghi lại phiên bản đã được chọn trong quá trình resolution.
-- Gradle lưu lock state trong file gradle.lockfile.
-- Bật locking bằng dependencyLocking.lockAllConfigurations() hoặc kích hoạt theo configuration.
-- Dùng --write-locks để ghi trạng thái của những configuration được resolve.
-- Dùng --update-locks để cập nhật có chọn lọc module cần nâng cấp.
-- Lockfile cần được review và commit cùng build configuration.
-- Pin version, BOM, platform, constraints và locking giải quyết những khía cạnh khác nhau.
-- Dependency locking không xác minh nội dung artifact; cần dependency verification cho checksum hoặc chữ ký.
-- Locking không tự cố định Gradle wrapper, plugin version, JDK hay hành vi của task.
-- Maven thường quản lý phiên bản bằng dependencyManagement, BOM, version cố định và Enforcer; dependency tree là công cụ kiểm tra, không phải lockfile.
-- Cần cập nhật lockfile có chủ đích, kiểm tra graph và chạy test sau khi thay đổi.
+- Dependency locking records versions selected during resolution.
+- Gradle stores lock state in `gradle.lockfile`.
+- Enable locking via `dependencyLocking.lockAllConfigurations()` or activate per configuration.
+- Use `--write-locks` to record state for resolved configurations.
+- Use `--update-locks` to selectively update modules being upgraded.
+- Lockfiles must be reviewed and committed alongside build configuration.
+- Version pinning, BOMs, platforms, constraints, and locking address different concerns.
+- Dependency locking does not verify artifact contents; use dependency verification for checksums or signatures.
+- Locking does not by itself fix the Gradle wrapper, plugin versions, JDKs, or task behavior.
+- Maven typically manages versions with `dependencyManagement`, BOMs, fixed versions, and Enforcer; `dependency:tree` is an inspection tool, not a lockfile.
+- Update lockfiles intentionally, inspect the graph, and run tests after changes.
 
-## 15. Tự kiểm tra
+## 15. Self-check
 
-1. Vì sao cùng một mã nguồn có thể resolve ra dependency graph khác nhau ở hai thời điểm?
-2. Dependency locking lưu lại thông tin gì?
-3. Pin version khác dependency locking như thế nào?
-4. Gradle bật locking cho tất cả configuration bằng cấu hình nào?
-5. Lệnh --write-locks có tác dụng gì?
-6. Khi chỉ muốn cập nhật một dependency, có thể dùng tùy chọn nào?
-7. Vì sao cần commit gradle.lockfile vào Git?
-8. Dependency locking khác dependency verification ở điểm nào?
-9. Vì sao lockfile không đủ để bảo đảm toàn bộ build có thể tái lập?
-10. Maven có thể dùng dependencyManagement, BOM và Enforcer để kiểm soát những vấn đề nào?
-11. Vì sao dependency:tree không tương đương một lockfile?
-12. Khi review lockfile thay đổi, cần kiểm tra những gì?
+1. Why can the same source code resolve to different dependency graphs at two points in time?
+2. What information does dependency locking store?
+3. How does version pinning differ from dependency locking?
+4. Which configuration enables locking for all configurations in Gradle?
+5. What does the `--write-locks` option do?
+6. When you only want to update a single dependency, which option can you use?
+7. Why should `gradle.lockfile` be committed to Git?
+8. How does dependency locking differ from dependency verification?
+9. Why is a lockfile insufficient to guarantee the entire build is reproducible?
+10. Which issues can Maven address using `dependencyManagement`, BOMs, and Enforcer?
+11. Why is `dependency:tree` not equivalent to a lockfile?
+12. What should you check when reviewing lockfile changes?
 
-Khi có thể giải thích cách lockfile giữ phiên bản dependency, cập nhật lock state có kiểm soát và phân biệt locking với version management và artifact verification, bạn đã nắm được cách kiểm soát thay đổi dependency graph trong quy trình build Java.
-
+When you can explain how a lockfile preserves dependency versions, update lock state in a controlled manner, and distinguish locking from version management and artifact verification, you have mastered how to control dependency graph changes in a Java build workflow.

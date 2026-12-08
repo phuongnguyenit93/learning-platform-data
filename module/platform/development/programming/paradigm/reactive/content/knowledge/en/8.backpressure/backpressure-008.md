@@ -1,61 +1,61 @@
-# Bỏ phần tử, giữ phần tử mới nhất hoặc kết thúc bằng lỗi
+# Dropping Elements, Keeping the Latest, or Terminating with an Error
 
-Trong một pipeline reactive, tốc độ phát dữ liệu của nguồn có thể cao hơn tốc độ xử lý của Subscriber. Reactive Streams giải quyết sự chênh lệch này bằng cơ chế backpressure: Subscriber thông báo nhu cầu bằng `Subscription.request(n)`, còn Publisher và các toán tử phối hợp để phát dữ liệu theo nhu cầu đó. Tuy nhiên, có những nguồn sự kiện nóng hoặc nguồn tích hợp bên ngoài không thể chậm lại theo yêu cầu của Subscriber. Khi đó, pipeline cần một chính sách rõ ràng cho phần tử đến trong lúc downstream chưa sẵn sàng.
+In a reactive pipeline, the source's emission rate can exceed the Subscriber's processing rate. Reactive Streams addresses this mismatch through backpressure: the Subscriber signals demand via `Subscription.request(n)`, while the Publisher and operators coordinate to emit data according to that demand. However, there are hot event sources or external integration sources that cannot slow down at the Subscriber's request. In such cases, the pipeline needs an explicit policy for elements arriving while downstream is unready.
 
-Bài học này thuộc chương **Áp lực ngược** của module **REACTIVE_PROGRAMMING**. Module hướng dẫn tư duy theo các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams; người học thực hành `Mono`, `Flux`, toán tử, scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Với Project Reactor, ba chính sách thường dùng là `onBackpressureDrop`, `onBackpressureLatest` và `onBackpressureError`.
+This lesson belongs to the **Backpressure** chapter of the `REACTIVE_PROGRAMMING` module. The module teaches thinking in asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; learners practice `Mono`, `Flux`, operators, schedulers, error handling, and pipeline testing in the Java ecosystem. In Project Reactor, three common policies are `onBackpressureDrop`, `onBackpressureLatest`, and `onBackpressureError`.
 
-## Khi downstream chưa có nhu cầu
+## When downstream has no demand
 
-Một Subscriber không nhất thiết yêu cầu phần tử ngay khi đăng ký. Nó có thể xử lý một phần tử, thực hiện công việc tốn thời gian rồi mới gọi `request(1)` để nhận phần tử tiếp theo. Trong thời gian đó, nguồn có thể tiếp tục phát sự kiện.
+A Subscriber does not necessarily request elements immediately upon subscribing. It may process one element, perform time-consuming work, and only then call `request(1)` to receive the next element. Meanwhile, the source may keep emitting events.
 
-Hình dung một hệ thống nhận số đo nhiệt độ mỗi mili giây, trong khi màn hình chỉ cập nhật được mỗi giây. Nếu giữ mọi số đo để xử lý tuần tự, dữ liệu có thể trở nên cũ trước khi được hiển thị. Nếu mục tiêu là hiển thị nhiệt độ hiện tại, giữ lại số đo mới nhất có thể hữu ích hơn việc xử lý toàn bộ lịch sử. Ngược lại, với sự kiện thanh toán, bỏ một sự kiện có thể làm sai trạng thái nghiệp vụ.
+Imagine a system receiving temperature readings every millisecond while a screen updates only once per second. Keeping every reading for sequential processing can make data stale before it is displayed. If the goal is showing the current temperature, keeping only the newest reading may be more useful than processing the entire history. Conversely, for payment events, dropping an event can corrupt business state.
 
-Ba chính sách dưới đây giải quyết tình huống downstream không có demand theo những cách khác nhau:
+The three policies below handle the lack of downstream demand in different ways:
 
-| Chính sách | Khi phần tử đến mà downstream chưa yêu cầu | Kết quả |
+| Policy | When an element arrives without downstream request | Result |
 |---|---|---|
-| `onBackpressureDrop()` | Bỏ phần tử mới đến | Luồng tiếp tục; các phần tử bị bỏ không được phát lại |
-| `onBackpressureLatest()` | Giữ phần tử mới nhất, thay thế phần tử đang chờ trước đó | Khi downstream yêu cầu, nó nhận giá trị mới nhất đang được giữ |
-| `onBackpressureError()` | Báo lỗi khi phần tử đến mà không có demand | Luồng kết thúc bằng lỗi thay vì âm thầm bỏ phần tử |
+| `onBackpressureDrop()` | Discards the newly arriving element | The stream continues; dropped elements are never re-emitted |
+| `onBackpressureLatest()` | Retains the newest element, replacing any previously pending element | When downstream requests, it receives the latest retained value |
+| `onBackpressureError()` | Signals an error when an element arrives without demand | The stream terminates with an error instead of silently dropping elements |
 
-Các chính sách này thường hữu ích với `Flux`, vì `Flux` có thể phát nhiều phần tử trong một khoảng thời gian. `Mono` chỉ phát tối đa một phần tử nên ít gặp tình huống tích lũy nhiều phần tử chưa được tiêu thụ.
+These policies are typically useful with `Flux`, since `Flux` can emit many elements over time. `Mono` emits at most one element, so it rarely encounters an accumulation of unconsumed elements.
 
-## Một điểm quan trọng: các toán tử này không làm nguồn chậm lại
+## An important point: these operators do not slow the source down
 
-Trong Reactor, các toán tử `onBackpressure...` chủ động yêu cầu upstream phát không giới hạn (`Long.MAX_VALUE`) rồi áp dụng chính sách khi downstream chưa có nhu cầu. Vì vậy, chúng quản lý tình trạng quá tải tại ranh giới của pipeline; chúng không tự tạo ra cơ chế điều tiết để nguồn phát chậm lại.
+In Reactor, the `onBackpressure...` operators actively request unboundedly (`Long.MAX_VALUE`) from upstream and then apply their policy when downstream lacks demand. Thus, they manage overload at a pipeline boundary; they do not create a throttling mechanism to make the source emit more slowly.
 
 ~~~mermaid
 flowchart LR
-    A["Nguồn sự kiện"] -->|"request không giới hạn"| B["onBackpressure..."]
-    B --> C{"Downstream có demand?"}
-    C -->|"Có"| D["Chuyển phần tử"]
-    C -->|"Không"| E["Drop / Latest / Error"]
+    A["Event source"] -->|"unbounded request"| B["onBackpressure..."]
+    B --> C{"Does downstream have demand?"}
+    C -->|"Yes"| D["Forward element"]
+    C -->|"No"| E["Drop / Latest / Error"]
     D --> F["Subscriber"]
     E --> F
 ~~~
 
-Điều này tạo ra khác biệt thực tế:
+This creates a practical distinction:
 
-- Nếu nguồn tôn trọng backpressure và có thể được điều tiết, hãy ưu tiên thiết kế demand phù hợp để tránh tạo quá nhiều dữ liệu.
-- Nếu nguồn không thể điều tiết, chẳng hạn callback từ thiết bị, luồng sự kiện nóng hoặc adapter nhận thông điệp từ hệ thống bên ngoài, hãy chọn chính sách xử lý phần tử đến khi downstream chưa sẵn sàng.
-- Nếu dữ liệu không được phép mất, việc chỉ chọn một toán tử backpressure là chưa đủ. Cần cân nhắc buffer có giới hạn, lưu trữ bền vững, xác nhận thông điệp hoặc cơ chế đọc lại từ nguồn.
+- If the source honors backpressure and can be throttled, prefer designing appropriate demand so excessive data is not generated in the first place.
+- If the source cannot be throttled—such as device callbacks, hot event streams, or adapters receiving messages from external systems—choose a policy for handling elements arriving while downstream is unready.
+- If data must not be lost, merely picking a backpressure operator is not enough. Consider bounded buffers, durable storage, message acknowledgements, or source replay mechanisms.
 
-## Bỏ phần tử bằng onBackpressureDrop
+## Dropping elements with onBackpressureDrop
 
-`onBackpressureDrop()` bỏ mỗi phần tử đến trong lúc downstream chưa có demand. Khi downstream yêu cầu trở lại, các phần tử mới tiếp tục được chuyển bình thường. Toán tử không giữ một phần tử chờ để phát bù, vì vậy dữ liệu đã bị bỏ sẽ không xuất hiện lại.
+`onBackpressureDrop()` discards each element arriving while downstream has no demand. When downstream requests again, new elements continue to be forwarded normally. The operator does not retain a pending element to emit later, so dropped data never reappears.
 
 ~~~java
 Flux<Metric> displayMetrics = incomingMetrics
     .onBackpressureDrop();
 ~~~
 
-Chính sách này phù hợp khi một số mẫu dữ liệu có thể mất mà không làm sai mục tiêu của ứng dụng, ví dụ:
+This policy fits when losing some samples does not invalidate the application's goal, for example:
 
-- Dữ liệu telemetry tần suất cao, trong đó một vài mẫu không ảnh hưởng đến xu hướng tổng thể.
-- Sự kiện di chuyển con trỏ hoặc vị trí giao diện, khi vị trí cũ nhanh chóng mất ý nghĩa.
-- Cập nhật trạng thái tạm thời mà ứng dụng chỉ cần tiếp tục xử lý các giá trị mới.
+- High-frequency telemetry data where a few samples do not affect overall trends.
+- Cursor movement or UI position events where older positions quickly lose relevance.
+- Transient status updates where the application only needs to keep processing newer values.
 
-Reactor cũng cho phép nhận biết phần tử bị bỏ thông qua callback:
+Reactor also allows observing dropped elements via a callback:
 
 ~~~java
 AtomicLong droppedCount = new AtomicLong();
@@ -64,35 +64,35 @@ Flux<Metric> displayMetrics = incomingMetrics
     .onBackpressureDrop(metric -> droppedCount.incrementAndGet());
 ~~~
 
-Callback này hữu ích để đếm số phần tử bị bỏ, ghi nhận chỉ số vận hành hoặc thực hiện một thao tác quan sát nhẹ. Không nên thực hiện công việc blocking hoặc xử lý nặng trong callback, vì nó chạy trên luồng thực thi phát phần tử và có thể làm nguồn bị chậm.
+This callback is useful for counting dropped elements, recording operational metrics, or performing lightweight observation. Do not perform blocking work or heavy processing inside the callback, as it runs on the emitting thread and can stall the source.
 
-`onBackpressureDrop` không có nghĩa là bỏ mọi phần tử. Nếu downstream đang có demand, phần tử được chuyển tiếp bình thường. Chỉ phần tử đến khi không còn demand mới bị bỏ.
+`onBackpressureDrop` does not mean dropping every element. While downstream has demand, elements are forwarded normally. Only elements arriving when no demand remains are dropped.
 
-## Giữ phần tử mới nhất bằng onBackpressureLatest
+## Keeping the newest element with onBackpressureLatest
 
-`onBackpressureLatest()` giữ lại tối đa một phần tử đang chờ: mỗi phần tử mới đến sẽ thay thế phần tử cũ chưa được downstream tiêu thụ. Khi downstream yêu cầu thêm, giá trị mới nhất đang được giữ sẽ được chuyển tiếp.
+`onBackpressureLatest()` keeps at most one pending element: each newly arriving element replaces the older unconsumed one. When downstream requests more, the latest retained value is forwarded.
 
 ~~~java
 Flux<Temperature> latestTemperature = incomingTemperatures
     .onBackpressureLatest();
 ~~~
 
-Giả sử downstream chưa yêu cầu phần tử trong khi nguồn lần lượt phát `21`, `22`, `23`. Toán tử không tích lũy cả ba giá trị. Nó giữ `23`; khi downstream yêu cầu một phần tử, Subscriber nhận `23`.
+Suppose downstream has not requested any elements while the source emits `21`, `22`, `23` in sequence. The operator does not accumulate all three values. It retains `23`; when downstream requests one element, the Subscriber receives `23`.
 
-Chính sách này phù hợp với dữ liệu mô tả **trạng thái hiện tại**, chẳng hạn:
+This policy fits data representing **current state**, such as:
 
-- Nhiệt độ hoặc độ ẩm mới nhất của một cảm biến.
-- Giá trị vị trí hiện tại của một thiết bị.
-- Trạng thái tiến trình mới nhất trên bảng điều khiển.
-- Giá trị mới nhất của một phép đo mà các mẫu trung gian không bắt buộc phải xử lý.
+- The latest temperature or humidity of a sensor.
+- The current position value of a device.
+- The latest progress status on a dashboard.
+- The newest measurement value where intermediate samples do not have to be processed.
 
-Không nên dùng `onBackpressureLatest()` cho một event log cần giữ mọi chuyển đổi. Ví dụ, chuỗi `ORDER_CREATED`, `PAYMENT_ACCEPTED`, `ORDER_SHIPPED` mô tả các sự kiện riêng biệt. Nếu Subscriber chậm và chỉ nhận sự kiện cuối cùng, nó có thể không biết các bước trước đã xảy ra.
+Do not use `onBackpressureLatest()` for an event log that must preserve every transition. For example, the sequence `ORDER_CREATED`, `PAYMENT_ACCEPTED`, `ORDER_SHIPPED` describes distinct events. If the Subscriber is slow and receives only the final event, it may not know the earlier steps occurred.
 
-Hãy phân biệt “trạng thái mới nhất” với “mọi sự kiện đã xảy ra”. Nếu yêu cầu nghiệp vụ là đồng bộ trạng thái hiện tại, thay thế các giá trị cũ có thể hợp lý. Nếu yêu cầu là kiểm toán, tính tiền hoặc thực hiện side effect cho từng sự kiện, việc thay thế sẽ làm mất thông tin cần thiết.
+Distinguish between "latest state" and "every event that occurred." If the business requirement is synchronizing current state, replacing stale values can make sense. If the requirement is auditing, billing, or running side effects per event, replacement loses essential information.
 
-## Kết thúc bằng lỗi với onBackpressureError
+## Terminating with an error via onBackpressureError
 
-`onBackpressureError()` chuyển tình trạng upstream phát phần tử khi downstream không có demand thành lỗi. Trong Reactor, tình huống này được báo bằng `IllegalStateException`. Luồng kết thúc bằng `onError`, vì vậy bên tiêu thụ có thể nhận biết rằng pipeline không đáp ứng được tốc độ phát dữ liệu.
+`onBackpressureError()` turns an upstream emission made when downstream has no demand into an error. In Reactor, this condition is signaled with `IllegalStateException`. The stream terminates with `onError`, allowing the consumer side to recognize that the pipeline cannot keep up with the emission rate.
 
 ~~~java
 Flux<Command> commands = incomingCommands
@@ -101,22 +101,22 @@ Flux<Command> commands = incomingCommands
         error -> metrics.incrementBackpressureFailures());
 ~~~
 
-Chính sách này phù hợp khi việc âm thầm bỏ hoặc thay thế phần tử không được chấp nhận, và ứng dụng muốn phát hiện quá tải ngay lập tức. Ví dụ, nếu một pipeline xử lý lệnh cần được thực hiện tuần tự, báo lỗi có thể an toàn hơn việc bỏ lệnh hoặc chỉ giữ lệnh cuối cùng.
+This policy fits when silently dropping or replacing elements is unacceptable and the application wants to detect overload immediately. For instance, if a command-processing pipeline must execute commands sequentially, signaling an error can be safer than dropping commands or keeping only the last one.
 
-Tuy nhiên, `onBackpressureError()` không lưu phần tử gây quá tải để thử lại sau. Sau khi lỗi xảy ra, pipeline đã kết thúc. Nếu cần xử lý lại, ứng dụng phải có nguồn dữ liệu có thể phát lại, chẳng hạn message broker có offset, hàng đợi bền vững hoặc một cơ chế retry có thể khôi phục đúng thông điệp. Chỉ thêm `retry()` vào một nguồn nóng không có lưu trữ không đảm bảo lấy lại được phần tử đã gây lỗi.
+However, `onBackpressureError()` does not save the overflowing element for later retry. Once the error occurs, the pipeline has terminated. If reprocessing is needed, the application must have a replayable data source—such as a message broker with offsets, a durable queue, or a retry mechanism that can recover the exact message. Merely adding `retry()` to a hot source without storage does not guarantee recovering the element that triggered the error.
 
-## Chọn chính sách theo ý nghĩa nghiệp vụ
+## Choosing a policy by business semantics
 
-Ba toán tử không phải ba mức độ của cùng một giải pháp. Chúng thể hiện ba quyết định khác nhau về giá trị của dữ liệu:
+The three operators are not three severity levels of the same solution. They represent three different decisions about the value of data:
 
-| Câu hỏi nghiệp vụ | Chính sách phù hợp để cân nhắc | Lý do |
+| Business question | Policy to consider | Reason |
 |---|---|---|
-| Có thể bỏ một số mẫu trung gian không? | `onBackpressureDrop()` | Giữ luồng tiếp tục mà không tích lũy phần tử |
-| Chỉ cần giá trị hiện tại mới nhất? | `onBackpressureLatest()` | Loại bỏ giá trị chờ cũ khi có giá trị mới |
-| Không chấp nhận mất dữ liệu âm thầm và cần phát hiện quá tải? | `onBackpressureError()` | Kết thúc bằng lỗi để tầng gọi xử lý rõ ràng |
-| Phải xử lý mọi sự kiện, kể cả khi downstream chậm? | Buffer có giới hạn hoặc lưu trữ bền vững | Cần giữ dữ liệu và có chính sách khi dung lượng đầy |
+| Can some intermediate samples be dropped? | `onBackpressureDrop()` | Keeps the stream going without accumulating elements |
+| Is only the latest current value needed? | `onBackpressureLatest()` | Discards stale pending values when new values arrive |
+| Is silent data loss unacceptable and must overload be detected? | `onBackpressureError()` | Terminates with an error so the caller handles it explicitly |
+| Must every event be processed even when downstream is slow? | Bounded buffer or durable storage | Data must be retained with an explicit full-capacity policy |
 
-Ví dụ, một hệ thống giám sát có thể dùng chính sách khác nhau cho từng loại luồng:
+For example, a monitoring system can apply different policies to different stream types:
 
 ~~~java
 Flux<Temperature> temperatureForDashboard =
@@ -129,11 +129,11 @@ Flux<PaymentCommand> paymentCommands =
     paymentGateway.commands().onBackpressureError();
 ~~~
 
-Các lựa chọn trên chỉ hợp lý nếu phù hợp với hợp đồng nghiệp vụ tương ứng. `onBackpressureDrop` không tự bảo đảm độ chính xác của thống kê; `onBackpressureLatest` không thay thế được event log; `onBackpressureError` chỉ làm quá tải trở nên rõ ràng, không tự phục hồi dữ liệu.
+These choices are only valid if they match their respective business contracts. `onBackpressureDrop` does not automatically guarantee statistical accuracy; `onBackpressureLatest` cannot replace an event log; `onBackpressureError` only surfaces overload explicitly and does not recover data on its own.
 
-## Kết hợp với xử lý lỗi
+## Combining with error handling
 
-Với `onBackpressureError()`, lỗi được truyền xuống như một tín hiệu `onError`. Có thể dùng các toán tử xử lý lỗi của Reactor để ghi nhận hoặc chuyển lỗi thành kết quả phù hợp với hợp đồng của ứng dụng:
+With `onBackpressureError()`, the error propagates downstream as an `onError` signal. Reactor's error-handling operators can be used to log or translate the error into an outcome matching the application's contract:
 
 ~~~java
 Flux<CommandResult> results = incomingCommands
@@ -144,15 +144,15 @@ Flux<CommandResult> results = incomingCommands
     });
 ~~~
 
-Ví dụ này minh họa việc chuyển lỗi quá tải thành luồng rỗng sau khi ghi nhận sự cố. Đây chỉ là lựa chọn phù hợp nếu tầng gọi chấp nhận kết thúc phần xử lý hiện tại mà không có kết quả. Với lệnh cần được thực thi, nên chuyển thông tin về hệ thống điều phối hoặc hàng đợi có khả năng phát lại, thay vì xem `Flux.empty()` là đã xử lý thành công.
+This example illustrates turning an overload error into an empty stream after recording the incident. This is appropriate only if the caller accepts ending the current processing without results. For commands that must be executed, hand the information back to a coordinator or a replayable queue rather than treating `Flux.empty()` as successful handling.
 
-Không nên dùng `onErrorResume` để che giấu lỗi backpressure mà không ghi nhận. Làm như vậy khiến hệ thống có vẻ vẫn chạy nhưng có thể đã bỏ qua công việc. Hãy xác định rõ ai chịu trách nhiệm phục hồi, dữ liệu nào được phát lại và điều kiện nào cho phép tiếp tục.
+Do not use `onErrorResume` to hide backpressure errors without recording them. Doing so makes the system appear to keep running while work may have been skipped. Define clearly who is responsible for recovery, which data gets replayed, and under what conditions processing can resume.
 
-## Kiểm thử ba chính sách bằng StepVerifier
+## Testing all three policies with StepVerifier
 
-Có thể dùng `TestPublisher` để điều khiển thời điểm phát và `StepVerifier` để tạo Subscriber ban đầu không yêu cầu phần tử. Các ví dụ sau tập trung vào hành vi khi nguồn phát trong lúc downstream chưa có demand.
+You can use `TestPublisher` to control emission timing and `StepVerifier` to create a Subscriber that initially requests no elements. The following examples focus on behavior when the source emits while downstream has zero demand.
 
-### Kiểm thử drop
+### Testing drop
 
 ~~~java
 TestPublisher<Integer> dropSource = TestPublisher.create();
@@ -164,9 +164,9 @@ StepVerifier.create(
     .verifyComplete();
 ~~~
 
-Subscriber bắt đầu với demand bằng 0. Ba phần tử được phát trong thời gian đó bị bỏ; publisher sau đó hoàn tất bình thường mà không phát phần tử nào cho Subscriber.
+The Subscriber starts with zero demand. The three elements emitted during that period are dropped; the publisher then completes normally without emitting any element to the Subscriber.
 
-### Kiểm thử latest
+### Testing latest
 
 ~~~java
 TestPublisher<Integer> latestSource = TestPublisher.create();
@@ -180,9 +180,9 @@ StepVerifier.create(
     .verifyComplete();
 ~~~
 
-Trong khi demand bằng 0, các giá trị `1` và `2` bị thay thế bởi giá trị mới hơn. Khi Subscriber yêu cầu một phần tử, nó nhận `3`.
+While demand is 0, values `1` and `2` are replaced by newer values. When the Subscriber requests one element, it receives `3`.
 
-### Kiểm thử error
+### Testing error
 
 ~~~java
 TestPublisher<Integer> errorSource = TestPublisher.create();
@@ -194,19 +194,19 @@ StepVerifier.create(
     .verify();
 ~~~
 
-Nguồn phát một phần tử trong khi downstream chưa yêu cầu. Toán tử báo lỗi thay vì chuyển phần tử đó hoặc âm thầm bỏ nó.
+The source emits an element while downstream has made no requests. The operator signals an error instead of forwarding the element or silently dropping it.
 
-Những kiểm thử này làm rõ sự khác nhau giữa ba hợp đồng: drop hoàn tất mà không phát phần tử đã đến khi không có demand; latest giữ lại giá trị mới nhất; error kết thúc bằng lỗi khi phần tử đến ngoài nhu cầu. Trong kiểm thử ứng dụng thực tế, nên bổ sung kiểm tra callback drop, chỉ số quá tải và hành vi phục hồi của tầng nghiệp vụ.
+These tests clarify the differences among the three contracts: drop completes without emitting elements that arrived when there was no demand; latest retains the newest value; error terminates with an error when an element arrives beyond demand. In real application tests, also verify drop callbacks, overload metrics, and business-layer recovery behavior.
 
-## Nguyên tắc thiết kế khi downstream chậm
+## Design principles when downstream is slow
 
-Trước khi chọn một toán tử, hãy trả lời các câu hỏi sau:
+Before choosing an operator, answer these questions:
 
-1. Dữ liệu là trạng thái có thể thay thế hay là sự kiện phải được xử lý đầy đủ?
-2. Nguồn có hỗ trợ điều tiết bằng demand hay vẫn phát theo nhịp riêng?
-3. Nếu bỏ phần tử, ứng dụng có cần đếm, ghi log hoặc cảnh báo không?
-4. Nếu giữ phần tử mới nhất, các giá trị trung gian có thực sự không còn ý nghĩa không?
-5. Nếu kết thúc bằng lỗi, thành phần nào sẽ phục hồi và nguồn có thể phát lại dữ liệu không?
-6. Nếu phải giữ mọi phần tử, giới hạn bộ nhớ và chính sách khi buffer đầy là gì?
+1. Is the data replaceable state or events that must be processed completely?
+2. Does the source support demand-based throttling or does it emit at its own pace?
+3. If elements are dropped, does the application need to count, log, or alert on them?
+4. If the latest element is kept, are intermediate values truly no longer meaningful?
+5. If terminating with an error, which component recovers and can the source replay data?
+6. If every element must be preserved, what are the memory bounds and full-buffer policy?
 
-`onBackpressureDrop`, `onBackpressureLatest` và `onBackpressureError` là các chính sách kiểm soát hành vi của pipeline khi downstream không theo kịp upstream. Chọn đúng chính sách đòi hỏi hiểu dữ liệu đang biểu diễn điều gì và hậu quả của việc bỏ, thay thế hoặc kết thúc luồng. Khi kết hợp quyết định đó với demand, lưu trữ bền vững và kiểm thử tín hiệu, ứng dụng reactive có thể xử lý tình trạng quá tải một cách có chủ đích.
+`onBackpressureDrop`, `onBackpressureLatest`, and `onBackpressureError` are policies governing pipeline behavior when downstream cannot keep up with upstream. Choosing the right policy requires understanding what the data represents and the consequences of dropping, replacing, or terminating the stream. Combining that decision with demand management, durable storage, and signal testing allows a reactive application to handle overload deliberately.

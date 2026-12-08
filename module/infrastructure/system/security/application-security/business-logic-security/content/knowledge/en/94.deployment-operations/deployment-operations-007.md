@@ -1,31 +1,31 @@
-# Production rule checklist — Checklist vận hành quy tắc nghiệp vụ trên production
+# Production rule checklist — Checklist for operating business rules in production
 
-Bài học thuộc chương **Deployment Operations** của module bảo mật logic nghiệp vụ (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`). Nội dung hướng dẫn xây checklist trước, trong và sau khi đưa một quy tắc nghiệp vụ lên production, với bằng chứng đủ để quyết định mở rộng, dừng hoặc khôi phục luồng xử lý.
+This lesson belongs to the **Deployment Operations** chapter of the Business Logic Security module (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`). It guides building a checklist for before, during, and after deploying a business rule to production, with sufficient evidence to decide whether to expand, halt, or recover processing flows.
 
-Một bản phát hành có thể không có lỗi HTTP 500 nhưng vẫn cho phép sai người phê duyệt, thực hiện một hoàn tiền hai lần hoặc áp dụng giá cũ sau khi dữ liệu đã đổi. Endpoint health xanh chỉ cho biết một phần khả năng hoạt động của ứng dụng; nó chưa chứng minh các bất biến nghiệp vụ vẫn được giữ.
+A release may have zero HTTP 500 errors yet still allow the wrong approver, execute a refund twice, or apply an old price after data changed. Green endpoint health checks reflect only part of application availability; they do not prove business invariants remain intact.
 
-**Production rule checklist** là danh sách các điều kiện có thể xác minh để một thay đổi rule được vận hành đúng phạm vi, đúng dữ liệu và có thể kiểm soát khi xảy ra sự cố. Mỗi mục cần nêu yêu cầu, bằng chứng, người chịu trách nhiệm và hành động khi không đạt. Checklist không thay thế policy, transaction, kiểm thử hoặc runbook; nó nối các thành phần đó thành một quyết định triển khai có căn cứ.
+A **production rule checklist** is a verifiable list of conditions ensuring a rule change operates within the right scope, on the right data, and remains controllable during incidents. Each item must state requirement, evidence, accountable owner, and action when unmet. A checklist does not replace policies, transactions, tests, or runbooks; it connects them into an evidence-backed deployment decision.
 
-Sau bài học, bạn cần có thể:
+After this lesson, you should be able to:
 
-- Biến bất biến nghiệp vụ thành các cổng kiểm tra trước khi kích hoạt rule.
-- Kiểm tra toàn bộ đường vào, quyền theo đối tượng, version và trạng thái liên quan.
-- Đánh giá tương thích giữa code, policy, schema, worker và dữ liệu đang xử lý.
-- Chuẩn bị chống trùng, quan sát, canary và điều kiện dừng theo tác động nghiệp vụ.
-- Phân biệt rollback phần mềm với xử lý những tác động đã xảy ra bên ngoài.
-- Hoàn thiện một checklist có bằng chứng, không chỉ đánh dấu "đã kiểm tra".
+- Turn business invariants into pre-activation verification gates.
+- Audit all entry paths, object-level permissions, versions, and relevant states.
+- Evaluate compatibility across code, policies, schemas, workers, and in-flight data.
+- Prepare deduplication, observability, canarying, and stop criteria tied to business impact.
+- Distinguish software rollback from handling externally occurred effects.
+- Complete an evidence-backed checklist rather than merely ticking "checked".
 
-Các bảng và cấu hình dưới đây là mẫu học tập cần điều chỉnh theo hệ thống. Chúng không xác nhận một môi trường production cụ thể đã được kiểm tra hoặc triển khai.
+The tables and configurations below are learning templates to adapt to your system. They do not certify that any specific production environment has been verified or deployed.
 
-## 1. Bắt đầu từ thay đổi nghiệp vụ và các bất biến
+## 1. Start from the business change and invariants
 
-### 1.1. Tình huống xuyên suốt
+### 1.1. Running scenario
 
-Giả sử hệ thống chuẩn bị thay policy thực thi hoàn tiền từ `refund.execute.r8` sang `refund.execute.r9`. Rule mới yêu cầu request VND có số tiền **lớn hơn** ngưỡng minh họa phải có hai checker độc lập trước khi được xếp lệnh thực thi. Request không vượt ngưỡng cần một checker theo mô hình ví dụ. Mọi checker vẫn phải có thẩm quyền, khác maker và duyệt đúng revision.
+Suppose the system is preparing to change refund execution policy from `refund.execute.r8` to `refund.execute.r9`. The new rule requires VND requests with an amount **greater than** an illustrative threshold to have two independent checkers before queuing an execution command. Requests not exceeding the threshold require one checker under the example model. Every checker must still hold authority, differ from the maker, and approve the exact revision.
 
-Ngưỡng là tham số nghiệp vụ do hệ thống sở hữu, không phải giá trị client được quyền chọn. Con số trong ví dụ không phải khuyến nghị cho một sản phẩm thực tế. Với currency khác, cần policy riêng; không so sánh các giá trị khác đơn vị hoặc tự coi là được miễn phê duyệt.
+The threshold is a system-owned business parameter, not a client-selectable value. Numbers in the example are not recommendations for any real product. Other currencies require separate policies; never compare values across different units or treat them as exempt from approval.
 
-Một mô tả phát hành minh họa, không phải cấu hình của framework cụ thể:
+An illustrative release description, not configuration for any specific framework:
 
 ~~~yaml
 change_id: refund-two-checkers-example
@@ -43,269 +43,269 @@ activation_scope: explicitly_selected_cohort
 in_flight_requests: explicit_migration_contract_required
 ~~~
 
-Đơn vị `minor` phải được định nghĩa theo hợp đồng tiền tệ ứng dụng. Không mặc định mọi currency có hai chữ số thập phân. Action thêm một approval khác action thực thi: cần cho phép tạo approval thứ nhất mà chưa đòi hỏi request đã có đủ hai approval.
+The `minor` unit must be defined per the application's currency contract. Never assume every currency has two decimal places. Adding an approval is a different action from executing: creating the first approval must be allowed without already requiring the request to have two approvals.
 
-### 1.2. Viết bất biến dưới dạng có thể kiểm chứng
+### 1.2. Express invariants in verifiable form
 
 ~~~text
-Không actor nào hành động trên request ngoài scope được phép.
-Maker không tự phê duyệt bằng account khác cùng person identity.
-Execution chỉ được tạo khi đủ approval hợp lệ cho đúng revision.
-Sửa số tiền, currency hoặc người nhận làm thay đổi binding của approval.
-Một operation nghiệp vụ không tạo tác động provider trùng trái hợp đồng.
-Hạn mức tổng không bị vượt do hai transaction cạnh tranh.
-Policy thiếu, dữ kiện bắt buộc không xác định hoặc version không tương thích
-không tự biến thành quyền cho phép.
+No actor may act on a request outside their permitted scope.
+A maker may not self-approve using a different account belonging to the same person identity.
+Execution may only be created when valid approvals suffice for the exact revision.
+Editing amount, currency, or recipient invalidates the existing approval binding.
+One business operation must not create duplicate provider effects violating contract.
+Aggregate limits must not be exceeded by two concurrent transactions.
+Missing policy, undetermined mandatory facts, or incompatible versions
+must never silently become permission.
 ~~~
 
-OWASP nhấn mạnh việc lấy lại các giá trị liên quan bảo mật từ phía server, cưỡng chế workflow và coi cạnh tranh dữ liệu là tình huống cần xử lý. Checklist phải chỉ ra nơi giữ các yêu cầu đó thay vì chỉ dựa vào UI hoặc role tổng quát. [OWASP: Business Logic Security](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html).
+OWASP emphasizes retrieving security-relevant values server-side, enforcing workflows, and treating data concurrency as an essential concern. Checklists must pinpoint where those requirements are enforced rather than relying on UI checks or coarse roles. [OWASP: Business Logic Security](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html).
 
-Với mỗi bất biến, ghi rõ nơi cưỡng chế và cách phát hiện vi phạm. Ví dụ "đủ hai checker" cần guard tại bước tạo execution, cơ chế bảo vệ dữ liệu phê duyệt khi cạnh tranh và bằng chứng có thể đối soát; một bộ đếm trên màn hình không đủ.
+For each invariant, document where it is enforced and how violations are detected. For instance, "two checkers required" needs a guard at execution creation, concurrency protection on approval records, and reconcilable evidence; a UI counter is insufficient.
 
-### 1.3. Xác định phạm vi ảnh hưởng
+### 1.3. Define impact scope
 
-| Phạm vi | Câu hỏi trước khi phát hành |
+| Scope dimension | Pre-release questions |
 |---|---|
-| Action | Thay rule khi submit, approve, execute hay đọc kết quả? |
-| Đối tượng | Áp dụng tenant, sản phẩm, currency và loại request nào? |
-| Đường vào | HTTP, API cũ, batch, consumer, callback và công cụ quản trị nào có thể tạo tác động? |
-| Thời gian | Rule mới áp dụng cho request mới, request đang chờ hay execution đã được chấp nhận? |
-| Dữ liệu đang xử lý | Có approval cũ, lệnh trong queue, retry, DLQ hoặc callback đến muộn nào? |
-| Tác động ngoài | Có provider, email, quota, inventory hoặc ledger không rollback cùng database? |
+| Action | Does the rule change at submit, approve, execute, or result read? |
+| Objects | Which tenants, products, currencies, and request types are covered? |
+| Entry paths | Which HTTP endpoints, legacy APIs, batches, consumers, callbacks, and admin tools can create effects? |
+| Timing | Does the new rule apply to new requests, pending requests, or already-accepted executions? |
+| In-flight data | Are there old approvals, queued commands, retries, DLQs, or late callbacks? |
+| External effects | Are there providers, emails, quotas, inventory, or ledgers that do not roll back with the database? |
 
-Nếu chưa quyết định cách xử lý request đang dở, chưa đủ căn cứ kích hoạt rule. Không mặc định tất cả approval cũ đều tương đương approval mới, cũng không tự thêm approval để "hoàn tất migration".
+Until handling of in-flight requests is decided, there are no grounds to activate the rule. Never assume all old approvals equal new approvals, nor synthesize approvals to "finish migration".
 
-## 2. Thiết kế checklist có bằng chứng và người xử lý
+## 2. Designing a checklist with evidence and owners
 
-### 2.1. Một mục checklist hợp lệ gồm gì?
+### 2.1. What makes a checklist item valid?
 
 ~~~text
 ID: RULE-EXEC-02
-Yêu cầu: Worker không hiểu policy r9 không được thực thi lệnh r9.
-Bằng chứng cần có: Kết quả kiểm tra mixed-version và hợp đồng từ chối/quarantine.
-Phạm vi: Tất cả consumer tạo tác động provider trong cohort được kích hoạt.
-Người phụ trách: Vai trò chịu trách nhiệm worker/queue của lần phát hành.
-Kết quả: Chưa đánh giá.
-Khi không đạt: Dừng kích hoạt cohort; xử lý tương thích hoặc chặn writer cũ.
+Requirement: Workers not understanding policy r9 must not execute r9 commands.
+Required evidence: Mixed-version test results and rejection/quarantine contract.
+Scope: All consumers creating provider effects within the activated cohort.
+Owner: Role responsible for workers/queues in this release.
+Result: Not evaluated.
+If unmet: Halt cohort activation; fix compatibility or block old writers.
 ~~~
 
-Một link tới test suite không đủ nếu không biết suite nào, bản build nào, cấu hình nào và tình huống gì đã được kiểm tra. Bằng chứng cần gắn với artifact/policy/schema sẽ dùng và có thời điểm quan sát phù hợp.
+A bare link to a test suite is insufficient without knowing which suite, build, configuration, and scenarios ran. Evidence must tie to the exact artifact/policy/schema being deployed and have an appropriate observation timestamp.
 
-Có thể dùng các kết quả sau trong hồ sơ phát hành của ứng dụng:
+An application's release record can use statuses such as:
 
-| Kết quả | Ý nghĩa |
+| Result | Meaning |
 |---|---|
-| Chưa đánh giá | Chưa đủ bằng chứng để kết luận |
-| Đạt | Có bằng chứng đáp ứng tiêu chí cụ thể trong phạm vi đã nêu |
-| Chặn | Không đạt hoặc thiếu bằng chứng cho một điều kiện bắt buộc |
-| Không áp dụng | Có lý do và phạm vi chứng minh mục đó không liên quan |
+| Not evaluated | Insufficient evidence to conclude |
+| Pass | Evidence meets specific criteria within the stated scope |
+| Block | Failed or missing evidence for a mandatory condition |
+| Not applicable | Documented rationale and scope proving the item is irrelevant |
 
-"Không áp dụng" không phải cách bỏ qua một kiểm soát chưa hiện thực. Các trạng thái ở đây chỉ là mẫu hồ sơ vận hành, không phải chỉ thị sửa metadata của tài liệu học tập.
+"Not applicable" is not a way to skip an unimplemented control. These statuses are operational record templates, not instructions to alter educational document metadata.
 
-### 2.2. Tách các cổng quyết định
+### 2.2. Separate decision gates
 
 ~~~text
-Định nghĩa thay đổi và bất biến
-  → Đủ bằng chứng trước phát hành
-  → Sẵn sàng code/schema/config/worker
-  → Quan sát shadow nếu phù hợp
-  → Kích hoạt cohort giới hạn
-  → Mở rộng theo cổng đánh giá
-  → Theo dõi tác động trễ và kết thúc giai đoạn chuyển tiếp
+Define change and invariants
+  → Pre-release evidence sufficient
+  → Code/schema/config/workers ready
+  → Shadow observation if applicable
+  → Limited cohort activation
+  → Expand by evaluation gates
+  → Monitor delayed effects and close transition phase
 ~~~
 
-Bằng chứng ở cổng trước không tự thay thế cổng sau. Unit test đạt không chứng minh mọi worker đang chạy đã nhận đúng policy. Canary không lỗi trong vài phút không chứng minh job ban đêm hoặc replay từ queue cũ tương thích.
+Evidence at an earlier gate does not substitute for a later gate. Passing unit tests does not prove every running worker received the right policy. A few error-free minutes in canary do not prove nightly jobs or old-queue replays are compatible.
 
-Quyền quyết định tiếp tục, dừng và mở lại luồng phải được xác định theo vai trò vận hành/nghiệp vụ của hệ thống. Checklist giúp làm rõ trách nhiệm; nó không biến một thay đổi code thành quyền tự quyết định mọi tác động tài chính.
+Authority to proceed, halt, and reopen flows must map to system operational/business roles. A checklist clarifies accountability; it does not turn a code change into blanket authority over every financial impact.
 
-## 3. Checklist đường gọi, actor và nguồn sự thật
+## 3. Checklist for call paths, actors, and sources of truth
 
-### 3.1. Kiểm tra tất cả đường tạo tác động
+### 3.1. Audit every effect-creating path
 
-| Mục cần xác minh | Bằng chứng phù hợp | Khi chưa đạt |
+| Item to verify | Appropriate evidence | If unmet |
 |---|---|---|
-| HTTP và API phiên bản cũ dùng đúng guard | Ca gọi thật qua từng route và đối chiếu mutation | Chặn đường chưa có guard hoặc chưa mở rule mới |
-| Batch/consumer không đi vòng use case | Bản đồ lời gọi và kiểm tra dữ liệu sau khi bị từ chối | Sửa ranh giới hoặc giới hạn quyền chạy |
-| Service/proxy thực thi cơ chế đã thiết kế | Kiểm tra integration qua reference được ứng dụng sử dụng | Không chỉ dựa vào annotation nhìn thấy trong code |
-| Công cụ quản trị và repair có kiểm soát | Quyền tối thiểu, scope, audit, quy trình xử lý cụ thể | Không dùng script tổng quát để bypass workflow |
-| Quyền database không mở đường ghi tùy tiện | Mapping credential theo vai trò và phạm vi writer | Thu hẹp quyền theo thiết kế hạ tầng |
+| HTTP and legacy APIs enforce the right guard | Real test calls per route and mutation verification | Block unguarded path or withhold new rule |
+| Batches/consumers do not bypass use cases | Call graph and data verification after rejection | Fix boundaries or restrict execution privileges |
+| Services/proxies actually enforce designed mechanisms | Integration tests through live application references | Do not rely solely on annotations seen in code |
+| Admin and repair tools are controlled | Least privilege, scoping, audit, concrete procedures | Ban generic scripts bypassing workflows |
+| Database permissions leave no arbitrary write paths | Credential-to-role and writer-scope mapping | Restrict permissions per infrastructure design |
 
-Một endpoint đã bỏ khỏi UI vẫn là đường vào nếu còn nhận request. Một consumer chạy bằng service account vẫn cần quyền theo loại lệnh/tenant và guard state/version; không fallback thành actor đặc quyền khi thiếu SecurityContext hoặc thiếu thông tin delegation.
+An endpoint removed from the UI remains an entry path if it still accepts requests. A consumer running under a service account still needs command-type/tenant authorization and state/version guards; never fall back to a privileged actor when SecurityContext or delegation info is missing.
 
-### 3.2. Actor và quyền theo đối tượng
+### 3.2. Actors and object-level permissions
 
-Checklist cần làm rõ:
+The checklist must clarify:
 
-- Actor/person identity được giải quyết từ principal và mapping đáng tin, không từ `actorId` trong body.
-- Tenant được yêu cầu bằng URL/header đã được đối chiếu với membership; không coi header là bằng chứng có quyền.
-- Query và mutation dùng cùng request ID, tenant và revision đã được kiểm tra.
-- Authority tổng quát không thay quyền theo object, phân công, hạn mức hoặc phân tách maker/checker.
-- Thu hồi membership, grant hoặc phân công có thời điểm hiệu lực rõ ràng; cache có giới hạn độ cũ và cơ chế kiểm soát phù hợp.
-- Rule thiếu, config không nhận diện và dữ kiện quyền bắt buộc không sẵn sàng không dẫn đến mặc định cho phép.
+- Actor/person identity resolves from trusted principals and mappings, never `actorId` in the body.
+- Tenant specified via URL/header is checked against membership; headers alone never prove permission.
+- Queries and mutations use the same validated request ID, tenant, and revision.
+- Broad authority never replaces object-level access, assignment, limits, or maker/checker separation.
+- Revoking memberships, grants, or assignments has clear effective timing; caches enforce bounded staleness and proper controls.
+- Missing rules, unrecognized config, and unavailable required permission facts never default to allow.
 
-Nếu có ngoại lệ supervisor hoặc khẩn cấp, ghi rõ điều kiện nào được thay thế. Một cờ `bypassRules=true` do client hoặc công cụ vận hành tùy ý gửi không phải một hợp đồng ngoại lệ an toàn.
+If supervisor or emergency exceptions exist, document which exact conditions may be overridden. An arbitrary `bypassRules=true` flag sent by clients or ops tools is not a safe exception contract.
 
-### 3.3. Giá trị trọng yếu phải được xác định phía server
+### 3.3. Critical values must be determined server-side
 
-Số tiền, currency, người nhận, giá/chiết khấu và chủ sở hữu được tải hoặc tính lại theo dữ liệu có thẩm quyền. Expected version từ client chỉ để đối chiếu, không phải bằng chứng quyền.
+Amounts, currencies, recipients, prices/discounts, and owners are loaded or recomputed from authoritative data. Client-sent expected versions serve only for concurrency checks, never permission proof.
 
-Trong ví dụ r9, số checker cần thiết phải được xác định từ amount/currency/revision phía server theo policy đã chọn. Nếu request thay đổi sau khi duyệt, cần tăng revision hoặc hủy binding cũ theo quy tắc miền. Không để một luồng quản trị sửa người nhận mà giữ nguyên revision.
+In the r9 example, required checker count must come from server-side amount/currency/revision per chosen policy. If the request changes after approval, increment revision or invalidate prior bindings per domain rules. Never let an admin flow edit a recipient while keeping the same revision.
 
-Cần chọn rõ thời hạn phê duyệt xét ở thời điểm tạo approval, chấp nhận execution hay gửi provider. Đồng bộ clock và nguồn thời gian là một phần của hợp đồng; không dùng thời gian client để kéo dài cửa sổ duyệt.
+Explicitly decide whether approval expiration is evaluated at approval creation, execution acceptance, or provider dispatch. Clock synchronization and time sources are part of the contract; never use client timestamps to extend approval windows.
 
-## 4. Checklist transaction, cạnh tranh dữ liệu và migration
+## 4. Checklist for transactions, data concurrency, and migrations
 
-### 4.1. Transaction không tự chứng minh bất biến
+### 4.1. Transactions do not automatically prove invariants
 
-| Tình huống | Điều cần kiểm tra |
+| Scenario | What to check |
 |---|---|
-| Hai checker cùng duyệt | Lock/version/constraint ngăn số approval hoặc transition trái policy |
-| Một actor gửi hai request trùng | Dữ liệu định danh người và operation được giữ nhất quán khi ghi |
-| Hai request tiêu cùng hạn mức tổng | Bảo vệ tài nguyên tổng bằng cơ chế đồng thời thích hợp, không chỉ khóa từng request |
-| Request đổi nội dung lúc đang duyệt | Write ràng buộc đúng version/revision đã đánh giá |
-| Ghi evidence/outbox thất bại | Mutation và ý định/bằng chứng cần nguyên tử không commit một phần |
-| Transaction thất bại sau khi đã gọi provider | Có đối soát và xử lý kết quả ngoài database; không giả định rollback thu hồi provider |
+| Two checkers approve simultaneously | Locks/versions/constraints prevent exceeding allowed approvals or invalid transitions |
+| One actor sends two duplicate requests | Person identity and operation records remain consistent on write |
+| Two requests draw from the same aggregate limit | Protect aggregate resource via proper concurrency control, not only per-request locks |
+| Request content changes during approval | Writes bind strictly to the evaluated version/revision |
+| Writing evidence/outbox fails | Mutations and intents/evidence requiring atomicity never commit partially |
+| Transaction fails after calling provider | Reconcile and handle external outcomes; never assume rollback reverses provider calls |
 
-Ví dụ PostgreSQL phân biệt các mức isolation và yêu cầu ứng dụng xử lý retry khi có serialization failure ở các trường hợp liên quan. Chọn isolation cần dựa trên bất biến thật; một annotation transaction không tự tạo chính sách khóa hoặc retry đúng. [PostgreSQL 18: Transaction Isolation](https://www.postgresql.org/docs/18/transaction-iso.html).
+For instance, PostgreSQL distinguishes isolation levels and requires applications to retry on serialization failures where relevant. Choose isolation based on real invariants; a transaction annotation alone does not establish correct locking or retry behavior. [PostgreSQL 18: Transaction Isolation](https://www.postgresql.org/docs/18/transaction-iso.html).
 
-Retry transaction phải bắt đầu lại phần quyết định cần thiết trên dữ liệu thích hợp. Không chỉ gửi lại câu lệnh cuối dựa vào kết quả allow cũ, và không đặt tác động ngoài có thể bị lặp tùy ý trong callback được retry.
+Transaction retries must rerun necessary decision logic against fresh appropriate data. Never merely replay the final SQL statement based on a stale allow result, and never place repeatable external side effects inside retried callbacks.
 
-### 4.2. Schema và dữ liệu cũ
+### 4.2. Schema and legacy data
 
-Trước khi thêm cột policy/revision, trạng thái mới hoặc constraint, cần xác định:
+Before adding policy/revision columns, new states, or constraints, establish:
 
-1. Code cũ đọc dữ liệu mới thế nào; code mới xử lý dữ liệu thiếu field thế nào.
-2. Writer cũ có thể tiếp tục tạo bản ghi không đủ binding hay không.
-3. Backfill dùng nguồn nào, có kiểm tra sau ghi và có thể chạy lại sau gián đoạn không.
-4. Dữ liệu trùng/sai hiện có được xử lý trước khi kích hoạt constraint ra sao.
-5. Migration có thời gian khóa, tiêu thụ tài nguyên và kế hoạch dừng phù hợp không.
-6. Khi rollback binary, schema và dữ liệu đã chuyển có còn đọc/ghi đúng nghĩa không.
+1. How old code reads new data; how new code handles rows missing fields.
+2. Whether old writers can continue inserting records lacking bindings.
+3. Which source backfill uses, post-write checks, and resumability after interruption.
+4. How existing duplicate/invalid records are resolved before enabling constraints.
+5. Whether migrations have acceptable lock durations, resource usage, and stop plans.
+6. During binary rollback, whether migrated schema and data still read/write meaningfully.
 
-Có thể triển khai theo hướng mở rộng schema trước, đưa reader/writer tương thích vào hoạt động, chuyển dữ liệu có kiểm soát, rồi mới loại bỏ biểu diễn cũ. Thứ tự cụ thể tùy hệ thống, nhưng không xóa trạng thái/cột cũ khi queue hoặc phiên bản còn chạy vẫn phụ thuộc chúng.
+You can expand schema first, roll out compatible readers/writers, migrate data under control, and only then drop old representations. Exact ordering depends on the system, though never delete old states/columns while running queues or builds still depend on them.
 
-Không chữa lỗi migration bằng cách tắt unique constraint, bỏ tenant filter hoặc tự đánh dấu approval hợp lệ hàng loạt. Nếu dữ liệu lịch sử không đủ bằng chứng cho r9, phải giữ trạng thái cần xử lý theo hợp đồng đã chọn.
+Never fix migration errors by disabling unique constraints, dropping tenant filters, or bulk-marking approvals valid. If historical data lacks sufficient evidence for r9, keep it in a handled state per chosen contract.
 
-### 4.3. Mixed-version là một tình huống bắt buộc
+### 4.3. Mixed-version coexistence is a mandatory scenario
 
-Một API mới ghi `policy_version = r9` chưa đủ nếu worker cũ chỉ nhìn `APPROVED` rồi gửi provider. Cần bằng chứng rằng worker không hiểu r9 sẽ từ chối/quarantine đúng cách, hoặc đã bị ngăn nhận/tạo tác động trên operation r9.
+A new API writing `policy_version = r9` is insufficient if old workers read only `APPROVED` and call the provider. Prove that non-r9-capable workers properly reject/quarantine—or are prevented from picking up/creating effects on—r9 operations.
 
-Một epoch/version trong bản ghi chỉ bảo vệ khi mọi đường ghi/thực thi liên quan thật sự kiểm tra nó tại ranh giới cần thiết. Sticky routing hỗ trợ giữ một workflow trong cohort, nhưng không thay một cơ chế ngăn writer cũ xử lý nhầm.
+An epoch/version field protects only when all relevant write/execution paths actually verify it at required boundaries. Sticky routing helps keep workflows within a cohort, but does not replace blocking old writers from misprocessing them.
 
-Dữ liệu cần tương thích gồm cả message trong queue, outbox chưa phát, DLQ, snapshot cache, job trì hoãn và callback đến muộn. Số replica API đã cập nhật không phản ánh đầy đủ các thành phần đó.
+Compatibility spans queued messages, unsent outbox items, DLQs, snapshot caches, delayed jobs, and late callbacks. Updated API replica counts alone do not reflect all those components.
 
-### 4.4. Bảng xử lý request đang dở khi chuyển policy
+### 4.4. Handling matrix for in-flight requests during policy transition
 
-Một checklist chuyển rule cần phân loại dữ liệu đang dở bằng trạng thái và bằng chứng thực tế. Chỉ đếm số request mang nhãn `APPROVED` không cho biết request đã có operation hay provider đã nhận lệnh chưa.
+A rule-transition checklist must classify in-flight data by real state and evidence. Counting requests labeled `APPROVED` does not tell whether an operation exists or whether the provider already received a command.
 
-Giả sử chủ nghiệp vụ chọn hợp đồng minh họa: **các request chưa được chấp nhận execution trong cohort phải đáp ứng r9 tại lần chấp nhận tiếp theo**. Operation đã được chấp nhận cần hợp đồng chuyển tiếp riêng; rule mới không tự sửa ngược quyết định lịch sử. Trước khi kích hoạt cohort, hoàn thành bảng sau:
+Suppose the business owner selects this illustrative contract: **requests without accepted execution in the cohort must satisfy r9 at next acceptance**. Already-accepted operations require a separate transition contract; new rules do not retroactively rewrite historical decisions. Before activating a cohort, complete this table:
 
-| Nhóm tại thời điểm chuyển | Cách xử lý theo hợp đồng minh họa | Bằng chứng để cho phép tiếp tục |
+| Group at transition time | Handling per illustrative contract | Evidence required to proceed |
 |---|---|---|
-| Request chưa có execution, chưa đủ approval r9 | Tiếp tục luồng lấy approval; chưa cho tạo execution | Amount/currency/revision hiện tại, số checker hợp lệ và reason khi bị chặn |
-| Request chưa có execution, có approval từ r8 | Đánh giá khả năng dùng lại từng approval theo r9; nếu không chứng minh được thì yêu cầu duyệt lại | Identity, quyền, revision, thời hạn và những yêu cầu r9 mà approval cũ phải đáp ứng |
-| Đã có operation r8 và chứng minh chưa gửi provider | Giữ lệnh cho đến khi có quyết định chuyển tiếp rõ ràng: tiếp tục r8 nếu được phép, hoặc chuyển binding qua luồng kiểm soát | Chứng cứ chưa gửi, quyết định của người có thẩm quyền, policy sẽ thực thi và lịch sử chuyển đổi |
-| Đã gửi hoặc chưa xác định provider có nhận hay không | Giữ danh tính operation để thu nhận kết quả/đối soát; chưa tạo execution thay thế | Provider reference hoặc key đã lưu, lịch sử lần gửi và kết quả tra cứu |
-| Đã hoàn tất | Giữ kết quả và evidence lịch sử; chỉ đối soát hoặc điều chỉnh bằng operation có quyền riêng | Kết quả provider/ledger và liên kết đến quyết định tại thời điểm chấp nhận |
+| Request with no execution, insufficient r9 approvals | Continue approval flow; block execution creation | Current amount/currency/revision, valid checker count, and block reason |
+| Request with no execution, has r8 approvals | Evaluate reuse of each approval under r9; if unprovable, require re-approval | Identity, permissions, revision, expiration, and r9 criteria old approvals must satisfy |
+| Has r8 operation, proven unsent to provider | Hold command until explicit transition decision: continue r8 if allowed, or migrate binding via controlled flow | Proof unsent, authorized decision, target execution policy, and transition history |
+| Already sent or uncertain whether provider received | Preserve operation identity to collect outcome/reconcile; create no replacement execution | Saved provider reference or key, send attempt history, and lookup results |
+| Completed | Preserve outcome and historical evidence; reconcile or adjust only via separately authorized operations | Provider/ledger results linked to decision at acceptance time |
 
-Đây là một lựa chọn chuyển tiếp cho ví dụ, không phải mặc định áp dụng cho mọi sản phẩm. Nếu r9 khắc phục một đường lạm dụng đã xác nhận, việc cho operation r8 tiếp tục cũng phải được đánh giá theo rủi ro đó; không lấy lý do “đã xếp hàng” để bỏ qua điều kiện dừng.
+This is a sample transition choice, not a default for every product. If r9 patches a confirmed abuse path, letting r8 operations continue must also be evaluated against that risk; never cite "already queued" to skip stopping criteria.
 
-“Chứng minh chưa gửi” phải dựa vào cơ chế thực thi có thể kiểm soát. Thiếu provider reference trong database local chưa đủ: worker có thể đã gửi rồi chết trước khi ghi reference. Khi không loại trừ được khả năng đã gửi, chuyển sang nhóm cần đối soát. Việc giữ lệnh cũng phải chặn worker/đường replay tương ứng, không chỉ đổi nhãn trên màn hình.
+"Proof unsent" must rely on controllable execution mechanisms. Missing a provider reference in the local DB is insufficient: a worker may have sent the request and crashed before persisting the reference. Whenever sending cannot be ruled out, classify as needing reconciliation. Holding commands must also block workers/replay paths, not merely swap UI labels.
 
-Nếu cho phép migration binding của operation chưa gửi, phải bảo vệ cạnh tranh với worker, giữ lịch sử và định danh operation, đồng thời đánh giá lại các điều kiện mà hợp đồng yêu cầu. Không đổi amount/người nhận của một operation đã ràng buộc fingerprint rồi coi đó là cùng nội dung. Thay đổi nội dung nghiệp vụ cần luồng sửa/hủy/tạo mới được định nghĩa riêng và kiểm tra nguy cơ đã có tác động.
+If migrating bindings on unsent operations is allowed, protect against worker concurrency, preserve history and operation IDs, and re-evaluate contract-required conditions. Never alter amount/recipient on a fingerprint-bound operation and pretend it is the same content. Changing business content requires a dedicated edit/cancel/recreate flow checking for already-occurred effects.
 
-Bảng kiểm kê là ảnh chụp tại một thời điểm. Trong khi rollout, writer cũ hoặc retry có thể tiếp tục tạo dữ liệu thuộc nhóm cũ. Checklist cần nêu cơ chế chặn nguồn phát sinh hoặc tiếp tục kiểm kê, mốc kết thúc chuyển tiếp và người xử lý từng nhóm còn lại. Không xóa cơ chế tương thích chỉ vì lần kiểm kê đầu tiên trả về số lượng bằng không.
+Inventory tables are point-in-time snapshots. During rollout, old writers or retries may continue producing old-group records. Checklists must specify how sources are blocked or re-inventoried, transition end milestones, and owners for remaining groups. Never remove compatibility logic simply because the first inventory query returned zero.
 
-## 5. Checklist chống trùng và tác động ngoài hệ thống
+## 5. Checklist for deduplication and external system effects
 
-### 5.1. Phân biệt request gửi lại với operation nghiệp vụ
+### 5.1. Distinguishing retried requests from business operations
 
-Một request HTTP, một message và một lần gọi provider có thể là ba lần vận chuyển của cùng một operation. Ngược lại, hai request có payload giống nhau đôi khi là hai operation hợp lệ. Vì vậy, không suy ra danh tính nghiệp vụ chỉ từ hash payload hoặc số lần endpoint được gọi.
+An HTTP request, a queue message, and a provider call can be three transports of one operation. Conversely, two requests with identical payloads can sometimes be two distinct valid operations. Never infer business identity solely from payload hashes or endpoint call counts.
 
-Trong ví dụ hoàn tiền, cần xác định `refund_operation_id` gắn với một ý định hoàn tiền đã được chấp nhận. Nếu hợp đồng chỉ cho phép một operation thực thi cho mỗi refund request, phải có cơ chế cưỡng chế quan hệ đó trong database. Nếu cho phép hoàn tiền từng phần, cần định danh từng phần và bảo vệ tổng số tiền đã hoàn/còn giữ chỗ theo bất biến của khoản thanh toán gốc.
+In the refund example, identify `refund_operation_id` tied to an accepted refund intent. If the contract permits only one execution operation per refund request, enforce that relationship in the database. If partial refunds are permitted, identify each part and guard total refunded/reserved amounts under the original payment's invariant.
 
-| Điều cần xác minh | Bằng chứng cần có |
+| Item to verify | Required evidence |
 |---|---|
-| Phạm vi idempotency key rõ ràng | Hợp đồng tenant, caller, action và namespace; test hai tenant dùng cùng key |
-| Một key không đổi được nội dung | Fingerprint từ dữ liệu đã chuẩn hóa; cùng key nhưng khác amount/currency/recipient bị từ chối |
-| Hai key không vượt quy tắc của cùng operation | Constraint hoặc cơ chế đồng thời bảo vệ danh tính nghiệp vụ, không chỉ bảo vệ key |
-| Hai lần gửi đồng thời không cùng tạo lệnh mới | Kết quả kiểm tra cạnh tranh qua đường gọi thật và số operation/outbox thực tế |
-| Dữ liệu chống trùng sống đủ lâu | Chính sách lưu giữ gắn với retry, replay, đối soát và thời hạn phía provider |
-| Lặp lại response không lộ dữ liệu | Kiểm tra lại quyền đọc kết quả; không dùng key như một bearer token |
+| Clear idempotency key scope | Tenant, caller, action, and namespace contract; test two tenants reusing the same key |
+| One key cannot change content | Fingerprint from normalized data; same key with different amount/currency/recipient is rejected |
+| Two keys cannot bypass same-operation rules | Constraint or concurrency check protecting business identity, not only key uniqueness |
+| Two concurrent submissions cannot both create commands | Concurrency test results across real entry paths and actual operation/outbox counts |
+| Deduplication data lives long enough | Retention policy aligned with retries, replays, reconciliation, and provider windows |
+| Replaying responses leaks no data | Re-check permission to read result; never treat the key as a bearer token |
 
-Idempotency không thay kiểm tra quyền. Một người từng có quyền tạo operation có thể đã bị thu hồi quyền khi gọi lại. Hệ thống cần quy định cách trả kết quả cho lần gọi lại mà vẫn bảo vệ dữ liệu và không tạo thêm tác động. Tương tự, thay idempotency key không cho phép vượt hạn mức, bỏ approval hoặc thực thi lại một request đã hoàn tất.
+Idempotency never replaces authorization. Someone authorized to create an operation may lose permissions before retrying. Define how retries return outcomes while protecting data and preventing extra effects. Likewise, swapping idempotency keys must never allow exceeding limits, skipping approval, or re-executing a completed request.
 
-Fingerprint cần bao phủ những giá trị mà thay đổi sẽ làm thay đổi ý nghĩa operation. Nếu key và payload được lưu trước khi hoàn tất chuẩn hóa hoặc tính tiền phía server, cần thiết kế rõ thời điểm ràng buộc; tránh cùng một ý định lại được so sánh bằng hai biểu diễn tiền tệ khác nhau.
+Fingerprints must cover every value whose change alters operation meaning. If keys and payloads are stored before server-side normalization or pricing finishes, design the exact binding point to avoid comparing one intent across two different monetary formats.
 
-### 5.2. Tách chấp nhận lệnh khỏi hoàn tất hoàn tiền
+### 5.2. Separating command acceptance from refund completion
 
-Một luồng minh họa:
+An illustrative flow:
 
 ~~~text
-Trong transaction chấp nhận execution:
-  1. Tải request trong đúng tenant và bảo vệ cạnh tranh theo thiết kế.
-  2. Xử lý mapping idempotency/operation dưới cơ chế đồng thời tương ứng.
-  3. Nếu là operation đã tồn tại, không tạo tác động mới;
-     chỉ trả trạng thái/kết quả mà caller hiện được phép xem.
-  4. Nếu là operation mới, đánh giá quyền, state, revision, policy,
-     approval và hạn mức từ dữ liệu có thẩm quyền.
-  5. Giữ chỗ hạn mức nếu hợp đồng yêu cầu.
-  6. Ghi operation, chuyển state và ghi outbox trong cùng transaction.
-  7. Commit; response mô tả lệnh đã được chấp nhận, chưa mặc định thành công.
+Inside execution acceptance transaction:
+  1. Load request within right tenant under designed concurrency protection.
+  2. Resolve idempotency/operation mapping under matching concurrency control.
+  3. If operation already exists, create no new effect;
+     return only state/results caller is currently authorized to view.
+  4. If operation is new, evaluate permissions, state, revision, policy,
+     approvals, and limits from authoritative data.
+  5. Reserve limit capacity if required by contract.
+  6. Persist operation, transition state, and write outbox in the same transaction.
+  7. Commit; response states command accepted, never presuming success.
 
-Sau commit:
-  Worker kiểm tra hợp đồng thực thi, gửi provider bằng định danh ổn định,
-  rồi ghi nhận kết quả theo state machine và cơ chế chống trùng.
+After commit:
+  Worker verifies execution contract, calls provider with stable identifier,
+  then records outcome per state machine and deduplication rules.
 ~~~
 
-Đây là thứ tự logic để thiết kế checklist, không phải thuật toán khóa dùng được cho mọi database. Nếu approval, grant hoặc hạn mức nằm ngoài transaction, cần nêu rõ mô hình nhất quán và cách phát hiện dữ liệu đã đổi. Không giả định một transaction local có thể khóa cả dịch vụ quyền hoặc provider.
+This is a logical ordering for checklist design, not a locking algorithm for every database. When approvals, grants, or limits live outside the transaction, document the consistency model and change-detection mechanism. Never assume a local transaction locks an external permissions service or provider.
 
-Tại ranh giới gửi provider, cần quyết định điều kiện nào đã được chốt khi chấp nhận lệnh, điều kiện nào phải còn đúng tại lúc gửi. Ví dụ approval hết hạn hoặc quyền bị thu hồi sau khi lệnh được chấp nhận có thể được xử lý khác nhau theo hợp đồng sản phẩm. Worker phải thực thi đúng hợp đồng đó; việc tự bỏ qua hoặc tự đánh giá lại theo một policy ngẫu nhiên đều có thể làm sai nghiệp vụ.
+At the provider dispatch boundary, decide which conditions were locked at command acceptance and which must still hold at dispatch time. Expired approvals or revoked permissions post-acceptance may behave differently per product contract. Workers must obey that contract; skipping checks or re-evaluating against random policies breaks business rules.
 
-### 5.3. Timeout là trạng thái chưa biết, không phải bằng chứng thất bại
+### 5.3. Timeout is an unknown state, not proof of failure
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> APPROVED
-    APPROVED --> EXECUTION_PENDING: Chấp nhận đủ điều kiện và ghi outbox
-    EXECUTION_PENDING --> SUCCEEDED: Có bằng chứng hoàn tất
-    EXECUTION_PENDING --> FAILED_FINAL: Có bằng chứng thất bại cuối cùng
-    EXECUTION_PENDING --> RECONCILING: Timeout hoặc kết quả chưa xác định
-    RECONCILING --> SUCCEEDED: Đối soát xác nhận hoàn tất
-    RECONCILING --> FAILED_FINAL: Đối soát xác nhận thất bại cuối cùng
+    APPROVED --> EXECUTION_PENDING: Eligibility verified and outbox written
+    EXECUTION_PENDING --> SUCCEEDED: Completion evidence received
+    EXECUTION_PENDING --> FAILED_FINAL: Terminal failure evidence received
+    EXECUTION_PENDING --> RECONCILING: Timeout or outcome undetermined
+    RECONCILING --> SUCCEEDED: Reconciliation confirms completion
+    RECONCILING --> FAILED_FINAL: Reconciliation confirms terminal failure
 ~~~
 
-Sơ đồ chỉ minh họa phần thực thi; tên state và các transition được phép phải theo mô hình của hệ thống. Trong khi `RECONCILING`, không trả request về trạng thái có thể tạo một execution khác chỉ vì đã hết thời gian chờ HTTP. `FAILED_FINAL` cũng không có nghĩa là được tạo operation thay thế mà không kiểm tra lại bất biến liên quan.
+This diagram illustrates only execution; actual state names and allowed transitions follow your system model. While `RECONCILING`, never return a request to a state permitting another execution merely because HTTP timed out. `FAILED_FINAL` also does not allow spawning a replacement operation without re-checking relevant invariants.
 
-Checklist provider cần trả lời:
+Provider checklists must answer:
 
-- Provider hỗ trợ idempotency theo phạm vi và thời hạn nào; có ràng buộc nội dung với key không?
-- Khi retry cùng operation, hệ thống có dùng lại định danh ổn định đã lưu trước lần gửi đầu không?
-- Nếu worker chết sau khi provider nhận lệnh nhưng trước khi local ghi kết quả, tiến trình mới tra cứu/đối soát theo định danh nào?
-- Nếu thời hạn chống trùng phía provider đã hết, có chặn việc gửi lại mù quáng và chuyển sang đối soát không?
-- Callback được xác thực, gắn với đúng tài khoản provider, tenant, operation, amount và currency như thế nào?
-- Callback trùng hoặc đến sai thứ tự có bị ngăn tạo thêm credit, giải phóng hạn mức hai lần hoặc làm lùi state đã hoàn tất không?
+- What scope and duration does the provider's idempotency cover, and does it bind payload to key?
+- When retrying the same operation, does the system reuse the stable identifier persisted before the first send?
+- If a worker crashes after the provider accepts the call but before local outcome storage, what identifier does a new process use to query/reconcile?
+- If the provider's deduplication window expired, are blind retries blocked in favor of reconciliation?
+- How are callbacks authenticated and matched to the exact provider account, tenant, operation, amount, and currency?
+- Are duplicate or out-of-order callbacks blocked from double-crediting, double-releasing limits, or regressing completed states?
 
-Outbox bảo vệ tính nguyên tử giữa ghi dữ liệu local và ý định gửi; nó không tự bảo đảm provider chỉ thực hiện một lần. Dedup message cũng không chứng minh tác động ngoài duy nhất. Nếu provider không có hợp đồng chống trùng hoặc cách tra cứu đủ tin cậy, cần giữ trường hợp chưa rõ để xử lý theo quy trình, thay vì tuyên bố bảo đảm exactly-once.
+Outbox protects atomicity between local writes and send intent; it does not guarantee single execution at the provider. Message deduplication likewise does not prove unique external effects. When a provider lacks reliable deduplication or lookup contracts, hold unknown cases for procedural handling rather than claiming exactly-once guarantees.
 
-## 6. Checklist quan sát và bằng chứng vận hành
+## 6. Checklist for observability and operational evidence
 
-### 6.1. Quan sát quyết định, trạng thái và kết quả thực tế
+### 6.1. Observing decisions, states, and real outcomes
 
-HTTP success rate giúp quan sát khả năng phục vụ nhưng không cho biết hoàn tiền có đúng người nhận hay đúng approval. Cần liên kết ba lớp bằng chứng:
+HTTP success rates monitor serving availability, not whether refunds reached the right recipient with proper approval. Link three evidence layers:
 
-| Lớp | Dữ liệu cần quan sát | Câu hỏi trả lời được |
+| Layer | Data to observe | Question answered |
 |---|---|---|
-| Quyết định rule | Action, policy version, reason code, revision, cohort và correlation ID | Vì sao yêu cầu được chấp nhận hoặc từ chối? |
-| Mutation/transition | Operation ID, state trước/sau, revision và thời điểm commit | Quyết định đã tạo thay đổi nào? |
-| Tác động nghiệp vụ | Provider reference, ledger entry, số tiền và kết quả đối soát | Tác động thực tế có khớp với ý định đã chấp nhận không? |
+| Rule decision | Action, policy version, reason code, revision, cohort, and correlation ID | Why was the request accepted or denied? |
+| Mutation/transition | Operation ID, before/after state, revision, and commit time | What changes did the decision produce? |
+| Business effect | Provider reference, ledger entry, amount, and reconciliation outcome | Do real effects match the accepted intent? |
 
-Thông tin danh tính, tenant, số tiền và dữ liệu kiểm toán chi tiết cần được lưu trong hệ thống có kiểm soát truy cập, thời hạn lưu và chính sách bảo vệ phù hợp. Không đưa token, bí mật xác thực, toàn bộ payload thanh toán hoặc thông tin người nhận không cần thiết vào log. Quyền xem audit và quyền thay đổi dữ liệu nên được phân tách theo nhu cầu vận hành.
+Identity details, tenants, amounts, and detailed audit records belong in systems with proper access controls, retention limits, and protection policies. Never log tokens, auth secrets, full payment payloads, or unnecessary recipient info. Separate audit-view privileges from data-modification privileges per operational need.
 
-Metric label nên có tập giá trị hữu hạn như action, policy version đang hỗ trợ, cohort được quản lý và reason code đã chuẩn hóa. Request ID, person ID, idempotency key hoặc thông báo lỗi tự do phù hợp hơn với trace/audit có kiểm soát; đưa chúng vào metric label vừa khó vận hành vừa có thể lộ dữ liệu.
+Metric labels should use bounded sets like action, supported policy versions, managed cohorts, and normalized reason codes. Request IDs, person IDs, idempotency keys, or free-form error strings belong in access-controlled traces/audits; putting them in metric labels hurts operability and risks leaking data.
 
-### 6.2. Tín hiệu cần có trước khi kích hoạt
+### 6.2. Signals required before activation
 
-Các tên dưới đây là đề xuất cho ứng dụng, không phải metric có sẵn:
+These names are suggestions for applications, not built-in metrics:
 
 ~~~text
 rule_decision_total{action, policy, cohort, outcome, reason}
@@ -316,146 +316,146 @@ unsupported_policy_total{component, policy}
 invariant_violation_total{invariant, action}
 ~~~
 
-Chỉ số số lần quyết định có thể tăng do retry; không được coi nó là số operation duy nhất. Khi tính tỷ lệ, phải định nghĩa mẫu số: số lần thử, số request nghiệp vụ, số operation được chấp nhận hay số tác động provider. Khi so canary và nhóm đối chứng, cần xét khác biệt loại giao dịch, thời điểm và phân bố số tiền.
+Decision counters can increment on retries; never treat them as unique operation counts. When computing ratios, define denominators explicitly: attempts, business requests, accepted operations, or provider effects. When comparing canary and control groups, adjust for transaction mix, timing, and amount distributions.
 
-Một số bất biến cần kiểm tra bằng đối soát dữ liệu, không thể suy ra từ counter do cùng code quyết định ghi ra. Ví dụ:
+Some invariants must be verified via data reconciliation, not inferred from counters emitted by the same decision code. For example:
 
-- Execution r9 có amount vượt ngưỡng phải có đủ approval hợp lệ cho revision được chấp nhận theo hợp đồng.
-- Tổng tác động provider và ledger cho cùng operation phải khớp giới hạn được phép; ghi rõ cách xử lý kết quả chưa xác định.
-- Tổng số tiền đã hoàn và đang giữ chỗ không vượt phần có thể hoàn theo quy tắc miền.
-- Không có execution được tạo từ đường gọi ngoài scope hoặc từ worker không tương thích.
+- r9 executions above threshold must have sufficient valid approvals matching the accepted revision per contract.
+- Total provider and ledger effects for one operation must match permitted limits; document how unknown outcomes are handled.
+- Total refunded plus reserved funds never exceed refundable amounts per domain rules.
+- Zero executions originated from out-of-scope paths or incompatible workers.
 
-Query đối soát phải hiểu sự khác biệt giữa dữ liệu cuối cùng và dữ liệu đang hội tụ. Một outbox chưa phát trong cửa sổ xử lý cho phép không đồng nghĩa vi phạm; một provider reference thứ hai trái hợp đồng cho cùng operation là tín hiệu nghiêm trọng hơn. Kiểm tra có thể chạy chậm hơn tác động, nên cần nêu rõ độ trễ phát hiện và người xử lý.
+Reconciliation queries must distinguish final data from eventually converging data. An unsent outbox row within the allowed processing window is not a violation; a second contract-violating provider reference for the same operation is a critical signal. Checks may lag behind effects, so specify detection latency and owners.
 
-### 6.3. Định nghĩa điều kiện dừng trước khi mở cohort
+### 6.3. Define stop criteria before opening a cohort
 
-Không đợi đến khi dashboard có bất thường mới thống nhất thế nào là phải dừng. Hồ sơ phát hành cần phân biệt:
+Never wait until dashboards show anomalies to agree on what warrants stopping. Release records must distinguish:
 
-| Loại tín hiệu | Hành động đã chuẩn bị |
+| Signal type | Prepared action |
 |---|---|
-| Xác nhận vi phạm bất biến trọng yếu | Dừng mở rộng; đóng đường tạo tác động thuộc phạm vi ảnh hưởng và mở xử lý sự cố |
-| Không quan sát được quyết định/kết quả cần thiết | Giữ hoặc thu hẹp cohort; khôi phục bằng chứng trước khi tiếp tục |
-| Tăng từ chối hợp lệ hoặc backlog vượt ngân sách | Giữ cohort, phân tích reason và năng lực xử lý; không tự tắt guard |
-| Tăng kết quả provider chưa xác định | Hạn chế phát sinh mới theo runbook; ưu tiên đối soát và kiểm tra retry |
+| Confirmed violation of critical invariant | Halt expansion; close effect-creating paths in affected scope and open incident response |
+| Unable to observe required decisions/outcomes | Hold or shrink cohort; restore evidence before continuing |
+| Rising valid rejections or backlog above budget | Hold cohort, analyze reasons and capacity; never disable guards |
+| Rising unknown provider outcomes | Curb new dispatches per runbook; prioritize reconciliation and retry inspection |
 
-Ngưỡng số lượng, tỷ lệ, tuổi backlog và thời gian quan sát phải do hệ thống xác định theo tác động và lưu lượng. Với hoàn tiền trái phép đã được xác nhận, không cần đợi đủ mẫu để tính ý nghĩa thống kê mới cô lập đường gây lỗi. Ngược lại, một counter tăng chưa được đối chiếu không tự chứng minh đã có chuyển tiền trái phép.
+Count, ratio, backlog age, and observation window thresholds must be set by each system according to impact and traffic. For confirmed unauthorized refunds, do not wait for statistical significance before isolating the faulty path. Conversely, an un-reconciled counter spike alone does not prove unauthorized disbursements occurred.
 
-## 7. Checklist shadow, canary và mở rộng phạm vi
+## 7. Checklist for shadow, canary, and scope expansion
 
-### 7.1. Shadow phải có ranh giới không tạo tác động
+### 7.1. Shadowing must have a non-mutating boundary
 
-Ở chế độ shadow, policy đang áp dụng vẫn quyết định hành động; policy ứng viên chỉ tính kết quả so sánh trên dữ liệu được phép sử dụng. Nhánh shadow không được ghi approval, giữ chỗ hạn mức, tạo outbox, gửi provider hoặc làm thay đổi kết quả thật qua cache dùng chung.
+In shadow mode, the active policy still drives actions; the candidate policy only computes comparison outcomes on authorized data. Shadow branches must never record approvals, reserve limits, write outbox items, call providers, or alter real results via shared caches.
 
-Nếu policy ứng viên cần dữ kiện chưa có ở policy cũ, kết quả phải thể hiện thiếu dữ kiện, không tự suy ra allow. Ghi khác biệt theo reason và phạm vi để giải thích: r9 từ chối request có một checker là khác biệt dự kiến đối với nhóm vượt ngưỡng, nhưng từ chối mọi request VND do đọc sai đơn vị tiền là lỗi cấu hình.
+If the candidate policy requires facts absent from the old policy, the result must reflect missing facts rather than defaulting to allow. Record discrepancies by reason and scope to explain them: r9 rejecting a single-checker request is expected above threshold, whereas rejecting every VND request from misreading currency units is a config bug.
 
-Shadow giúp đánh giá khác biệt quyết định. Nó không chứng minh các transition mới, ràng buộc database, đường retry hay tác động provider đã đúng, vì chúng chưa được thực thi ở nhánh ứng viên.
+Shadowing evaluates decision differences. It does not prove new transitions, DB constraints, retry paths, or provider interactions work, because those were not executed in the candidate branch.
 
-### 7.2. Cohort phải ổn định theo workflow
+### 7.2. Cohorts must remain stable per workflow
 
-Canary theo phần trăm request ngẫu nhiên có thể khiến bước approve dùng r8 còn execute dùng r9 mà không có hợp đồng chuyển đổi. Nên chọn đơn vị cohort phù hợp như tenant hoặc workflow, phân nhóm phía server, và lưu binding cần thiết để xử lý retry/consumer nhất quán.
+Random per-request percentage canarying can cause approval to use r8 and execution to use r9 without a transition contract. Choose an appropriate cohort unit like tenant or workflow, assign groups server-side, and persist bindings needed to process retries and consumers consistently.
 
-Feature flag chỉ có ý nghĩa bảo vệ khi mọi đường tạo tác động liên quan thực sự kiểm tra hoặc nhận binding từ ranh giới có thẩm quyền. Không tin header `useNewRule` do client gửi. Cache flag cũng cần cách phát hiện phiên bản cũ và hành vi khi không đọc được cấu hình, đặc biệt với kill switch yêu cầu hiệu lực nhanh.
+Feature flags protect only when every relevant effect-creating path checks or receives bindings from an authoritative boundary. Never trust client-sent `useNewRule` headers. Flag caches also need stale-version detection and unavailable-config handling, especially for kill switches requiring fast effect.
 
-Một thứ tự triển khai có thể đưa vào checklist:
+A deployment sequence to include in checklists:
 
-1. Mở rộng schema và triển khai code/worker hiểu hợp đồng mới, chưa kích hoạt r9.
-2. Xác minh mọi writer/consumer liên quan đã tương thích hoặc được chặn khỏi phạm vi r9.
-3. Chạy shadow nếu phù hợp và giải thích các khác biệt trọng yếu.
-4. Kích hoạt cohort giới hạn; xác nhận policy thực tế tại cả API và worker.
-5. Quan sát đủ các đường xử lý, bao gồm hoàn tất, timeout, retry, đối soát và job có độ trễ.
-6. Mở rộng sau khi cổng đánh giá có bằng chứng và người chịu trách nhiệm xác nhận.
-7. Kết thúc giai đoạn chuyển tiếp khi dữ liệu cũ, queue và các đường replay đã được xử lý theo hợp đồng.
+1. Expand schema and deploy code/workers understanding the new contract, without activating r9 yet.
+2. Verify all relevant writers/consumers are compatible or blocked from r9 scope.
+3. Run shadow if applicable and explain significant discrepancies.
+4. Activate a limited cohort; verify real policy enforcement at both APIs and workers.
+5. Observe all processing paths including completion, timeouts, retries, reconciliation, and delayed jobs.
+6. Expand after evaluation gates have evidence and accountable sign-off.
+7. Close transition phase once legacy data, queues, and replay paths are handled per contract.
 
-Khoảng quan sát không chỉ là số phút chờ. Với lưu lượng ít hoặc hoàn tiền giá trị cao hiếm xuất hiện, vài phút không lỗi có thể chưa đi qua nhánh quan trọng nào. Cần kết hợp kiểm tra trước phát hành với bằng chứng vận hành đủ đại diện, và ghi rõ phần chưa quan sát được.
+Observation intervals are more than waiting a few minutes. With low traffic or rare high-value refunds, a few error-free minutes may never exercise critical branches. Combine pre-release testing with representative operational evidence, and document what remains unobserved.
 
-## 8. Checklist dừng luồng, rollback và khôi phục
+## 8. Checklist for stopping flows, rollback, and recovery
 
-### 8.1. Kill switch phải dừng đúng tác động
+### 8.1. Kill switches must stop the right effects
 
-Runbook cần chỉ ra vị trí chặn: chấp nhận execution mới, phát outbox, worker gửi provider hay một phạm vi tenant/action. Cần biết các lệnh đã vượt ranh giới đó sẽ tiếp tục thế nào. Một flag chỉ tắt nút trên UI không ngăn API, queue hoặc job tiếp tục gửi.
+Runbooks must pinpoint where blocking occurs: accepting new executions, publishing outbox items, workers calling providers, or a tenant/action scope. Specify how commands already past that boundary proceed. A flag hiding only a UI button does not stop APIs, queues, or jobs from sending.
 
-Khi dừng phát sinh tác động mới, vẫn cần cho phép các đường thu nhận kết quả và đối soát hợp lệ hoạt động nếu thiết kế cho phép. Tắt luôn callback có thể khiến hệ thống không ghi nhận khoản hoàn tiền provider đã thực hiện. Không xóa outbox hoặc DLQ chỉ để dashboard hết backlog; giữ danh tính operation và bằng chứng cần khôi phục.
+When pausing new effects, keep valid result-intake and reconciliation paths running if design permits. Disabling callbacks too can prevent recording refunds the provider already executed. Never purge outbox or DLQ entries merely to clear dashboard backlogs; preserve operation IDs and recovery evidence.
 
-Việc dừng cũng có cạnh tranh: worker có thể đã đọc flag trước khi có lệnh dừng. Checklist phải mô tả độ trễ hiệu lực, các lệnh đang gửi và cách nhận diện chúng. Nếu dùng epoch/fencing để thu hồi quyền gửi, phải xác minh thành phần tại ranh giới gửi thật sự cưỡng chế nó; chỉ ghi epoch vào log không chặn được worker cũ.
+Stopping also faces races: workers may have read flags before the stop command. Checklists must describe propagation latency, in-flight dispatches, and how they are identified. If using epoch/fencing to revoke send rights, verify components at the dispatch boundary genuinely enforce it; merely logging epochs does not stop old workers.
 
-### 8.2. Rollback code không xóa tác động nghiệp vụ
+### 8.2. Code rollback does not erase business effects
 
-| Thành phần | Cần quyết định khi rollback |
+| Component | Decisions required during rollback |
 |---|---|
-| Binary | Phiên bản trước có hiểu state, field và message đã tạo không? |
-| Policy | Quay về rule cũ có mở lại đường lạm dụng mà r9 vừa chặn không? |
-| Schema | Giữ phần mở rộng hay có migration riêng; writer cũ có còn an toàn không? |
-| Execution đang chờ | Tiếp tục theo binding cũ, giữ để xử lý hay chuyển đổi có bằng chứng? |
-| Provider/ledger | Đối soát tác động đã xảy ra và ghi điều chỉnh theo nghiệp vụ nào? |
-| Evidence | Giữ được lịch sử quyết định, version và liên kết operation hay không? |
+| Binary | Does the previous version understand created states, fields, and messages? |
+| Policy | Does reverting to the old rule reopen an abuse path r9 just closed? |
+| Schema | Keep expansions or run separate migration; are old writers still safe? |
+| Pending executions | Continue under old binding, hold for handling, or migrate with evidence? |
+| Provider/ledger | Reconcile occurred effects and book adjustments per which business rule? |
+| Evidence | Are decision history, versions, and operation links preserved? |
 
-Trong ví dụ r9, quay binary về phiên bản chỉ yêu cầu một checker có thể khôi phục khả năng phục vụ nhưng làm mất yêu cầu phê duyệt mới. Nếu không giữ được guard tương đương, lựa chọn vận hành có thể là tạm giữ execution của phạm vi đó và sửa tiến thay vì mở lại r8.
+In the r9 example, reverting binaries to a single-checker version may restore availability while dropping the new approval requirement. Without an equivalent guard, the operational choice may be holding executions in that scope and rolling forward rather than reopening r8.
 
-Không restore toàn bộ database từ trước phát hành rồi giả định provider cũng quay về thời điểm đó. Dữ liệu local sẽ mất liên kết với tác động đã xảy ra, có thể dẫn đến gửi lại. Khi cần bù trừ, phải dùng operation điều chỉnh được định danh, phân quyền và kiểm toán; không sửa lịch sử thành chưa từng có sự cố.
+Never restore the entire database from pre-release and assume the provider rolled back to that point too. Local data would lose links to real occurred effects, risking duplicate sends. When compensation is needed, use identifiable, authorized, audited adjustment operations—never rewrite history as though the incident never happened.
 
-### 8.3. Trình tự khôi phục một lỗi logic
+### 8.3. Recovery sequence for a logic defect
 
-1. Cô lập đường gây tác động và ghi lại phạm vi thời gian, policy, cohort, worker có liên quan.
-2. Giữ bằng chứng và danh sách operation, bao gồm cả trường hợp đang chưa xác định kết quả.
-3. Đối chiếu dữ liệu local với provider/ledger; phân biệt đã hoàn tất, thất bại chắc chắn và cần đối soát tiếp.
-4. Chuẩn bị bản sửa hoặc cách giữ guard an toàn; xử lý dữ liệu sai bằng luồng repair có quyền và nhật ký.
-5. Xác minh điều kiện mở lại trên bản sửa, dữ liệu và các lệnh tồn đọng, không chỉ trên process mới khởi động.
-6. Mở lại theo phạm vi kiểm soát, theo dõi tác động trễ và hoàn tất xử lý các operation còn giữ.
+1. Isolate the effect-causing path and record affected time window, policy, cohort, and workers.
+2. Preserve evidence and operation lists, including cases with undetermined outcomes.
+3. Reconcile local data with provider/ledger; separate completed, terminally failed, and still-reconciling items.
+4. Prepare a fix or safe guard hold; repair corrupted data via authorized, logged repair flows.
+5. Verify reopen criteria against the fix, data, and backlogged commands—not only freshly started processes.
+6. Reopen in controlled scope, monitor delayed effects, and finish resolving held operations.
 
-Replay là một hành động nghiệp vụ có khả năng tạo tác động, không phải thao tác vận hành vô hại. Cần xác định replay tiếp tục operation cũ hay tạo operation mới, giữ key nào và dùng policy nào. Không thay operation ID để né lỗi dedup hoặc cưỡng ép một request đi qua.
+Replay is a business action capable of causing effects, not a harmless ops command. Specify whether replay resumes an old operation or creates a new one, which key it keeps, and which policy it uses. Never swap operation IDs to dodge deduplication errors or force a request through.
 
-## 9. Ma trận tình huống tấn công logic cần có bằng chứng
+## 9. Logic-attack test matrix requiring evidence
 
-Bảng sau là kế hoạch kiểm thử cho ứng dụng, không phải kết quả đã chạy trên một môi trường cụ thể. Mỗi ca cần quan sát cả response, mutation, outbox và tác động giả lập/đối soát; response bị từ chối chưa chứng minh transaction không để lại dữ liệu sai.
+The table below is an application test plan, not results run against any specific environment. Each case must inspect responses, mutations, outbox items, and simulated/reconciled effects; a rejected response does not prove a transaction left no corrupted data behind.
 
-| Tình huống | Kỳ vọng nghiệp vụ | Bằng chứng cần lưu |
+| Scenario | Business expectation | Evidence to retain |
 |---|---|---|
-| Gọi execute thẳng khi chưa đủ approval | Không chấp nhận execution và không phát sinh ý định gửi | State, operation/outbox và reason code |
-| Amount bằng ngưỡng và vượt ngưỡng một đơn vị hợp đồng | Áp đúng toán tử `greater_than`, đúng currency và đơn vị | Dữ liệu server, policy, số checker yêu cầu |
-| Sửa amount hoặc recipient sau khi được duyệt | Approval cũ không cho thực thi nội dung mới | Revision/binding trước sau, kết quả guard |
-| Maker dùng account khác cùng person identity để duyệt | Không tính thành checker độc lập | Mapping identity tin cậy và bản ghi approval |
-| Thay tenant/request ID trong URL hoặc body | Không đọc/sửa object ngoài scope | Kết quả quyền và kiểm tra dữ liệu hai tenant |
-| Thu hồi grant khi execution đang chờ | Tuân theo thời điểm hiệu lực đã định nghĩa | Mốc thu hồi, binding quyền và quyết định thực thi |
-| Hai checker hoặc hai execution cạnh tranh | Không vượt transition, số operation hay hạn mức được phép | Timeline transaction và trạng thái commit cuối |
-| Hai request khác nhau cùng tiêu hạn mức còn lại | Tổng được bảo vệ dưới cạnh tranh | Số dư/giữ chỗ và kết quả cả hai transaction |
-| Cùng key nhưng payload khác; khác key cùng operation | Không đổi nội dung key, không tạo execution trùng trái hợp đồng | Mapping key/fingerprint và constraint nghiệp vụ |
-| Provider nhận lệnh rồi worker timeout/chết | Giữ khả năng đối soát, không gửi operation mới mù quáng | Provider reference/key, state local và đường phục hồi |
-| Callback trùng, giả mạo hoặc đảo thứ tự | Chỉ nhận nguồn hợp lệ, không lặp tác động hoặc lùi state trái phép | Xác thực callback, dedup và lịch sử transition |
-| Worker cũ nhận message r9 | Không tạo tác động bằng cách hiểu thiếu policy | Quarantine/từ chối hoặc bằng chứng không được nhận lệnh |
-| API cũ, batch, repair tool cố bỏ guard | Guard vẫn có hiệu lực hoặc đường đó bị chặn trong phạm vi | Ca qua từng đường vào và mutation sau xử lý |
-| Mất config/policy hoặc dependency quyền | Hành vi lỗi đúng hợp đồng, không fallback sang allow | Reason, response/state và cảnh báo |
-| Dừng cohort rồi có retry/DLQ đến muộn | Không vượt cơ chế dừng; operation cũ được xử lý đúng danh tính | Binding cohort/policy và dấu vết replay |
+| Call execute directly without sufficient approvals | Reject execution and emit zero send intents | State, operation/outbox, and reason code |
+| Amount at threshold and one contract unit above | Apply `greater_than` operator, exact currency, and unit | Server data, policy, required checker count |
+| Edit amount or recipient after approval | Old approval cannot execute new content | Before/after revision/binding, guard outcome |
+| Maker uses another account with same person identity to approve | Not counted as independent checker | Trusted identity mapping and approval record |
+| Tamper with tenant/request ID in URL or body | Cannot read/modify out-of-scope object | Authorization result and two-tenant data check |
+| Revoke grant while execution is pending | Obey defined effective timing | Revocation timestamp, permission binding, execution decision |
+| Two checkers or two executions race | Cannot exceed allowed transitions, operations, or limits | Transaction timeline and final committed state |
+| Two distinct requests race for remaining aggregate limit | Total protected under concurrency | Balance/reservation and outcomes of both transactions |
+| Same key different payload; different key same operation | Cannot alter key content or spawn duplicate execution | Key/fingerprint mapping and business constraint |
+| Provider accepts call then worker times out/crashes | Preserves reconciliation; never sends new operation blindly | Provider reference/key, local state, recovery path |
+| Duplicate, forged, or out-of-order callbacks | Accept only valid sources; never double-credit or regress state | Callback auth, dedup, and transition history |
+| Old worker receives r9 message | Creates no effect under partial policy understanding | Quarantine/rejection or proof command was not accepted |
+| Legacy API, batch, repair tool tries to skip guard | Guard holds or path is blocked within scope | Test per entry path and post-run mutation check |
+| Config/policy or auth dependency outage | Failure behavior matches contract, never falls back to allow | Reason, response/state, and alerts |
+| Cohort stopped then late retry/DLQ arrives | Cannot bypass stop; old operations use exact identity | Cohort/policy binding and replay trail |
 
-Các ca race phải có điểm đồng bộ đủ để tạo cạnh tranh thật; chạy tuần tự hai request không chứng minh an toàn đồng thời. Với tác động ngoài, nên có mô hình provider cho phép tái hiện timeout sau khi đã nhận lệnh và callback đến muộn. Không tạo khoản hoàn tiền thật trên production chỉ để đánh dấu checklist hoàn thành.
+Race tests must use synchronization points creating real contention; running two requests sequentially proves nothing about concurrency safety. For external effects, provide a provider simulator capable of reproducing timeouts after acceptance and late callbacks. Never create real production refunds merely to check off a checklist item.
 
-## 10. Mẫu checklist dùng trong hồ sơ phát hành
+## 10. Checklist template for release records
 
-Mẫu này tập hợp cổng quyết định; các phần trước giải thích cách đánh giá từng mục. Mọi kết quả ban đầu đều là **chưa đánh giá** cho đến khi có bằng chứng của lần phát hành. Vai trò trong bảng cần được gán người/nhóm cụ thể theo tổ chức.
+This template gathers decision gates; earlier sections explain how to evaluate each item. All initial results are **not evaluated** until release-specific evidence exists. Roles in the table must map to concrete people/teams in your organization.
 
-| ID | Điều kiện bắt buộc trước cổng tương ứng | Bằng chứng gắn với lần phát hành | Vai trò phụ trách |
+| ID | Mandatory condition before corresponding gate | Release-bound evidence | Accountable role |
 |---|---|---|---|
-| P01 | Action, scope, bất biến và toán tử ngưỡng được xác định | Hợp đồng rule và bộ ví dụ biên | Chủ nghiệp vụ và nhóm dịch vụ |
-| P02 | Actor, tenant, object, identity và ngoại lệ có nguồn tin cậy | Mapping quyền và ca kiểm tra scope | Nhóm dịch vụ và phụ trách quyền |
-| P03 | Mọi đường vào tạo tác động đã được kiểm soát | Danh sách route/consumer/tool và kết quả tương ứng | Nhóm dịch vụ |
-| P04 | State, revision và approval binding được cưỡng chế | Ca bỏ bước, sửa nội dung, cạnh tranh | Nhóm dịch vụ và kiểm thử |
-| P05 | Transaction bảo vệ cả tài nguyên tổng cần thiết | Thiết kế đồng thời và kết quả race | Nhóm dịch vụ và dữ liệu |
-| P06 | Operation/key/fingerprint/retention có hợp đồng chống trùng | Ca retry, key xung đột, execution trùng | Nhóm dịch vụ |
-| P07 | Provider timeout, callback và đối soát có đường xử lý | Kịch bản lỗi và bằng chứng phục hồi | Nhóm tích hợp |
-| P08 | Code, schema, policy, config và worker tương thích | Manifest phiên bản, migration, kiểm tra mixed-version | Nhóm phát hành và dữ liệu |
-| P09 | Request đang dở, outbox, queue và DLQ có cách xử lý | Kiểm kê phạm vi và hợp đồng chuyển tiếp | Nhóm dịch vụ và vận hành |
-| P10 | Audit, metric, đối soát và cảnh báo quan sát được | Dashboard/query, quyền truy cập và chủ nhận cảnh báo | Nhóm vận hành |
-| P11 | Cohort, shadow, điều kiện mở rộng và dừng rõ ràng | Kế hoạch kích hoạt và tiêu chí theo tác động | Nhóm phát hành và chủ nghiệp vụ |
-| P12 | Kill switch, rollback/roll-forward và repair khả thi | Runbook, kết quả diễn tập phù hợp và người có quyền | Nhóm vận hành và dịch vụ |
-| R01 | Trước mở cohort: runtime thực tế dùng đúng artifact/policy | Quan sát phiên bản tại API, worker và binding dữ liệu | Nhóm phát hành |
-| R02 | Trước mở rộng: không có vi phạm trọng yếu chưa xử lý | Đối soát, reason, backlog và kết quả canary đủ phạm vi | Chủ cổng phát hành |
-| R03 | Trước kết thúc chuyển tiếp: tác động trễ và lệnh cũ đã được quản lý | Danh sách operation/queue còn lại cùng chủ xử lý | Nhóm dịch vụ và vận hành |
+| P01 | Action, scope, invariants, and threshold operator defined | Rule contract and boundary examples | Business owner and service team |
+| P02 | Actors, tenants, objects, identity, and exceptions have trusted sources | Permission mappings and scope test cases | Service team and auth owners |
+| P03 | All effect-creating entry paths controlled | Inventory of routes/consumers/tools and test results | Service team |
+| P04 | State, revision, and approval bindings enforced | Step-skip, content-edit, and race tests | Service team and QA |
+| P05 | Transactions protect needed aggregate resources | Concurrency design and race results | Service and data teams |
+| P06 | Operations/keys/fingerprints/retention have deduplication contracts | Retry, conflicting-key, duplicate-execution cases | Service team |
+| P07 | Provider timeouts, callbacks, and reconciliation handled | Failure scenarios and recovery evidence | Integration team |
+| P08 | Code, schema, policy, config, and workers compatible | Version manifest, migrations, mixed-version checks | Release and data teams |
+| P09 | In-flight requests, outbox, queues, and DLQs handled | Scope inventory and transition contract | Service and ops teams |
+| P10 | Audits, metrics, reconciliation, and alerts observable | Dashboards/queries, access controls, alert owners | Ops team |
+| P11 | Cohort, shadow, expansion, and stop criteria defined | Activation plan and impact-based criteria | Release team and business owner |
+| P12 | Kill switches, rollback/roll-forward, and repair viable | Runbooks, drill results, authorized personnel | Ops and service teams |
+| R01 | Pre-cohort: runtime actually uses right artifact/policy | Version observations across APIs, workers, and data bindings | Release team |
+| R02 | Pre-expansion: zero unresolved critical violations | Reconciliation, reasons, backlog, and representative canary outcomes | Release gate owner |
+| R03 | Pre-transition-close: delayed effects and legacy commands handled | Remaining operations/queues list with assigned owners | Service and ops teams |
 
-Với mỗi hàng, thêm kết quả, thời điểm, liên kết bằng chứng và hành động khi không đạt. Không đánh dấu toàn bộ P01–P12 là đạt bằng một kết quả build xanh. Không để R03 bị bỏ quên chỉ vì đã mở hết traffic.
+For every row, add result, timestamp, evidence link, and action when unmet. Never mark P01–P12 passed based on one green build. Never forget R03 merely because traffic hit 100%.
 
-Một hồ sơ quyết định tối thiểu có thể viết như sau:
+A minimal decision record can look like:
 
 ~~~yaml
-# Mẫu minh họa; không khẳng định môi trường nào đã đạt.
+# Illustrative template; does not assert any environment has passed.
 change_id: refund-two-checkers-example
 candidate_policy: refund.execute.r9
 artifact_identity: TO_BE_RECORDED
@@ -477,24 +477,24 @@ stop_action: TO_BE_LINKED
 recovery_runbook: TO_BE_LINKED
 ~~~
 
-### 10.1. Ví dụ quyết định khi thiếu một điều kiện
+### 10.1. Example decision when one condition is missing
 
-Giả sử kết quả kiểm tra trước phát hành cho thấy API r9 đã yêu cầu hai checker, nhưng còn một consumer r8 có thể nhận lệnh từ cùng queue và gửi provider chỉ dựa vào state `APPROVED`.
+Suppose pre-release verification shows the r9 API requires two checkers, but an r8 consumer can still pull commands from the same queue and call the provider checking only `APPROVED` state.
 
-Hàng P08/P09 chưa đạt dù các ca HTTP đều xanh. Quyết định là chưa kích hoạt r9 trên phạm vi mà consumer cũ có thể xử lý. Việc cần hoàn thành là cập nhật consumer hoặc tạo ranh giới cưỡng chế để consumer đó không thể nhận/thực thi operation r9, rồi bổ sung bằng chứng qua đường queue. Thêm cảnh báo cho consumer cũ không đủ thay thế việc ngăn tác động.
+Rows P08/P09 fail even though HTTP cases are all green. The decision is not to activate r9 anywhere the old consumer can process. Required work is upgrading the consumer or establishing an enforcement barrier preventing it from receiving/executing r9 operations, then adding queue-path evidence. Adding an alert on the old consumer does not substitute for blocking effects.
 
-Nếu trong canary xuất hiện một execution ở trạng thái chưa rõ sau timeout provider, không kết luận ngay r9 sai hoặc operation thất bại. Giữ định danh operation, đối soát theo runbook và đánh giá điều kiện dừng đã định nghĩa. Nếu xác nhận đã tạo hai khoản hoàn tiền trái hợp đồng, cô lập đường gây lỗi, dừng mở rộng và xử lý tác động đã xảy ra; không chữa bằng cách xóa một dòng local.
+If during canary an execution enters an unknown state after a provider timeout, do not immediately conclude r9 failed or the operation failed. Preserve the operation ID, reconcile per runbook, and evaluate defined stop criteria. If duplicate contract-violating refunds are confirmed, isolate the faulty path, halt expansion, and handle occurred effects—never "fix" by deleting a local row.
 
-## 11. Những lỗi checklist thường che khuất
+## 11. Blind spots checklists often hide
 
-- **Chỉ kiểm tra thao tác trên UI:** bỏ sót API cũ, consumer, callback và công cụ repair.
-- **Chỉ kiểm tra role:** không ràng buộc actor với tenant, object, maker/checker và revision.
-- **Có transaction nên coi là an toàn:** bỏ sót tài nguyên tổng, race hoặc tác động provider ngoài transaction.
-- **Có idempotency key nên cho retry tùy ý:** không kiểm tra scope, fingerprint, thời hạn hoặc danh tính operation.
-- **Shadow không có khác biệt nên mở toàn bộ:** chưa có bằng chứng thực thi transition, retry và phục hồi.
-- **Canary ít lỗi nên coi là đạt:** không biết đã gặp nhánh giá trị cao, job trễ hoặc timeout hay chưa.
-- **Rollback là quay binary về trước:** quên policy cũ, dữ liệu mới và các khoản provider đã thực hiện.
-- **Dùng quyền quản trị để vượt rule khi có backlog:** chuyển sự cố vận hành thành lạm dụng logic nghiệp vụ.
-- **Đánh dấu đạt mà không có bằng chứng:** người trực sau không thể xác định phiên bản và phạm vi đã kiểm tra.
+- **Testing only UI flows:** missing legacy APIs, consumers, callbacks, and repair tools.
+- **Checking only roles:** failing to bind actors to tenants, objects, maker/checker separation, and revisions.
+- **Assuming transactions equal safety:** missing aggregate resources, races, or provider calls outside transactions.
+- **Assuming idempotency keys allow arbitrary retries:** failing to check scopes, fingerprints, retention, or operation identity.
+- **Zero shadow diffs leading to full rollout:** lacking proof of transitions, retries, and recovery execution.
+- **Low canary errors treated as pass:** unaware whether high-value branches, delayed jobs, or timeouts ever ran.
+- **Equating rollback with reverting binaries:** forgetting old policies, new data, and provider-executed disbursements.
+- **Using admin privileges to bypass rules during backlogs:** turning an ops issue into business logic abuse.
+- **Marking pass without evidence:** leaving future on-call staff unable to verify which versions and scopes were tested.
 
-Một production rule checklist hữu ích phải dẫn từ bất biến đến nơi cưỡng chế, bằng chứng và hành động vận hành cụ thể. Với bảo mật logic nghiệp vụ, điều kiện để tiếp tục phát hành là giữ đúng quyền, state, giá trị, số lần tác động và khả năng xử lý khi chưa biết kết quả; health check xanh chỉ đóng góp một phần bằng chứng.
+A useful production rule checklist traces from invariants to enforcement points, concrete evidence, and operational actions. In business logic security, criteria to continue releasing are preserving permissions, states, values, effect counts, and unknown-outcome handling; green health checks supply only part of the evidence.

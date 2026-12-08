@@ -1,27 +1,27 @@
-# API gateway, service mesh và network policy
+# API Gateway, Service Mesh, and Network Policy
 
-Một API production thường không chỉ có một ứng dụng nhận request trực tiếp từ Internet. Traffic có thể đi qua CDN, load balancer, API gateway, ingress controller, service mesh sidecar hoặc proxy node, rồi mới đến service xử lý nghiệp vụ. Các service cũng gọi lẫn nhau qua mạng nội bộ, message broker hoặc egress gateway. Mỗi lớp có thể xác thực caller, mã hóa kết nối, giới hạn traffic hoặc áp dụng policy; nhưng nếu các lớp không có trust boundary rõ ràng, attacker có thể đi đường vòng để bỏ qua kiểm soát.
+A production API rarely consists of just a single application receiving requests directly from the Internet. Traffic may pass through a CDN, load balancer, API gateway, ingress controller, service mesh sidecar, or proxy node before reaching the business service. Services also call one another over internal networks, message brokers, or egress gateways. Each layer can authenticate callers, encrypt connections, throttle traffic, or enforce policies; however, if these layers lack clear trust boundaries, attackers can take alternate paths to bypass controls.
 
-**API gateway** quản lý traffic đi vào hệ thống và thường là điểm thực thi policy cho north-south traffic. **Service mesh** quản lý giao tiếp service-to-service, thường tập trung vào east-west traffic, workload identity, mTLS, routing và telemetry. **Network policy** giới hạn workload nào có thể kết nối đến workload/port nào ở tầng mạng. Ba cơ chế bổ sung nhau, nhưng không cơ chế nào tự thay thế authentication, authorization trên function/object hoặc validation trong ứng dụng.
+An **API gateway** manages incoming traffic and typically serves as the policy enforcement point for north-south traffic. A **service mesh** manages service-to-service communication, usually focusing on east-west traffic, workload identity, mTLS, routing, and telemetry. A **network policy** restricts which workloads can connect to which workloads/ports at the network layer. These three mechanisms complement one another, but none of them replaces authentication, function/object authorization, or validation within the application itself.
 
-Trong phạm vi `SECURITY_API_SECURITY`, cần thiết kế bảo mật theo endpoint, object và luồng nghiệp vụ qua toàn bộ đường đi của request. Gateway có thể xác thực token và chặn request không hợp lệ; mesh có thể xác minh workload identity; network policy có thể giới hạn kết nối. Service đích vẫn phải kiểm tra caller, tenant, permission và business invariant trước khi đọc hoặc thay đổi dữ liệu.
+Within `SECURITY_API_SECURITY`, security must be designed by endpoint, object, and business flow across the entire request path. The gateway can validate tokens and reject invalid requests; the mesh can verify workload identities; network policies can restrict connections. The target service must still verify the caller, tenant, permissions, and business invariants before reading or modifying data.
 
-## 1. Vai trò và ranh giới của từng lớp
+## 1. Roles and Boundaries of Each Layer
 
-| Lớp | Phạm vi chính | Kiểm soát thường đặt tại đây | Không nên coi là |
+| Layer | Primary scope | Controls typically placed here | Should not be treated as |
 |---|---|---|---|
-| CDN/WAF/edge | Traffic Internet trước gateway | DDoS mitigation, TLS edge, coarse filtering, bot/rule signals | Nơi duy nhất xác thực user hoặc kiểm tra object permission |
-| API gateway/ingress | North-south API traffic | Route, TLS, token validation, coarse authorization, rate limit, body/header limits, request logging | Thay thế authorization trong service |
-| Service mesh | East-west service traffic | Workload identity, mTLS, service-to-service authorization, retries/timeouts, telemetry | Bằng chứng user cuối cùng có quyền trên object |
-| Network policy/firewall | Kết nối giữa network endpoint/workload | Allow-list source/destination/port/protocol, segmentation, egress restriction | Kiểm tra JSON field, business rule hoặc user permission |
-| Application/service | Endpoint và business operation | Authentication context validation, function/object/field authorization, validation, transaction, audit | Có thể tin mọi header do proxy hoặc client gửi |
+| CDN/WAF/edge | Internet traffic before the gateway | DDoS mitigation, edge TLS, coarse filtering, bot/rule signals | The sole place authenticating users or checking object permissions |
+| API gateway/ingress | North-south API traffic | Routing, TLS, token validation, coarse authorization, rate limits, body/header limits, request logging | A replacement for in-service authorization |
+| Service mesh | East-west service traffic | Workload identity, mTLS, service-to-service authorization, retries/timeouts, telemetry | Proof that the end user has permission on an object |
+| Network policy/firewall | Connections between network endpoints/workloads | Source/destination/port/protocol allowlists, segmentation, egress restrictions | Inspection of JSON fields, business rules, or user permissions |
+| Application/service | Endpoints and business operations | Authentication context validation, function/object/field authorization, validation, transactions, auditing | Able to trust any header sent by proxies or clients |
 
-### 1.1. North-south và east-west traffic
+### 1.1. North-south and east-west traffic
 
-- **North-south** là traffic từ client/Internet vào hệ thống hoặc từ hệ thống ra bên ngoài. API gateway thường quản lý route public, authentication entry point, rate limit và contract ở biên.
-- **East-west** là traffic giữa các service trong hệ thống. Service mesh và network policy thường quản lý workload identity, mã hóa và segmentation.
+- **North-south** is traffic entering the system from clients/Internet or leaving the system to external destinations. API gateways typically manage public routes, authentication entry points, rate limits, and edge contracts.
+- **East-west** is traffic between services within the system. Service meshes and network policies typically manage workload identity, encryption, and segmentation.
 
-Một request có thể đi qua nhiều lớp:
+A request may traverse multiple layers:
 
 ~~~mermaid
 flowchart LR
@@ -37,132 +37,132 @@ flowchart LR
     N -. constrains .-> P
 ~~~
 
-Sơ đồ thể hiện các lớp kiểm soát khái niệm. Deployment thực tế có thể đặt gateway trong mesh, dùng ingress gateway của mesh hoặc có nhiều proxy. Cần vẽ đúng traffic path đang chạy để biết policy được thực thi ở đâu và có đường bypass nào.
+The diagram illustrates conceptual control layers. Actual deployments may place the gateway inside the mesh, use the mesh's ingress gateway, or involve multiple proxies. Diagram the actual running traffic path to understand where policies are enforced and whether any bypass paths exist.
 
-### 1.2. Defense in depth nhưng policy phải nhất quán
+### 1.2. Defense in depth requires consistent policies
 
-Nhiều lớp kiểm soát không có nghĩa mỗi lớp tự định nghĩa một quyền khác nhau. Nếu gateway cho phép `POST /payments`, mesh cho phép workload gọi payment service, nhưng service không kiểm tra tenant/object, request vẫn có thể gây cross-tenant access. Ngược lại, nếu gateway chặn hết request hợp lệ do cấu hình sai, availability bị ảnh hưởng dù application policy đúng.
+Multiple control layers do not mean each layer defines a different set of permissions independently. If the gateway allows `POST /payments` and the mesh allows the workload to call the payment service, but the service fails to check tenant/object ownership, requests can still cause cross-tenant access. Conversely, if the gateway blocks legitimate requests due to misconfiguration, availability suffers even when application policies are right.
 
-Hãy định nghĩa một policy model thống nhất, sau đó phân công từng lớp thực thi phần phù hợp:
+Define a unified policy model, then assign each layer to enforce the appropriate part:
 
-- Gateway xác định client/API entry point và áp dụng policy coarse-grained.
-- Mesh xác định workload caller và bảo vệ service-to-service channel.
-- Network policy giới hạn khả năng mở kết nối.
-- Service xác minh principal/delegation và quyết định quyền trên function/object/field.
+- The gateway identifies client/API entry points and enforces coarse-grained policies.
+- The mesh identifies caller workloads and protects service-to-service channels.
+- Network policies restrict the ability to open connections.
+- Services verify principals/delegation and decide permissions on functions/objects/fields.
 
-## 2. Thiết kế API gateway an toàn
+## 2. Designing a Secure API Gateway
 
-API gateway là điểm tập trung hữu ích cho traffic public và partner. Nó có thể áp dụng các kiểm soát chung, nhưng cấu hình gateway cũng là một phần của attack surface.
+An API gateway is a useful centralization point for public and partner traffic. It can enforce shared controls, though gateway configuration itself is also part of the attack surface.
 
-### 2.1. Route allow-list và method policy
+### 2.1. Route allowlist and method policy
 
-Chỉ publish route cần thiết. Mỗi route nên có:
+Only publish necessary routes. Each route should have:
 
-- Hostname và path template rõ ràng.
-- HTTP method được hỗ trợ.
-- Backend service/cluster đích.
-- Authentication scheme và token audience phù hợp.
+- Explicit hostname and path template.
+- Supported HTTP methods.
+- Target backend service/cluster.
+- Appropriate authentication scheme and token audience.
 - Rate limit/quota class.
-- Request/response size limit và timeout.
-- Owner, API version và lifecycle state.
+- Request/response size limits and timeouts.
+- Owner, API version, and lifecycle state.
 - Logging/audit requirements.
 
-Tránh route wildcard quá rộng như chuyển mọi path chưa biết đến một backend chung. Route không được khai báo nên bị từ chối, không tự động fallback đến service khác. Method không hỗ trợ nên trả response phù hợp và không được rewrite thành method nhạy cảm.
+Avoid overly broad wildcard routes that forward unknown paths to a shared backend. Undeclared routes should be rejected rather than automatically falling back to another service. Unsupported methods should return an appropriate response and must not be rewritten into sensitive methods.
 
-### 2.2. Authentication tại gateway
+### 2.2. Authentication at the gateway
 
-Gateway có thể kiểm tra JWT hoặc opaque token trước khi chuyển request:
+The gateway can validate JWTs or opaque tokens before forwarding requests:
 
-- Chỉ tin issuer được cấu hình.
-- Kiểm tra chữ ký bằng key/algorithm trong allowlist.
-- Kiểm tra `aud` dành cho API/resource server.
-- Kiểm tra `exp`, `nbf` và clock skew theo policy.
-- Kiểm tra token type và claim cần thiết.
-- Xử lý key rotation và key revocation.
-- Không log token hoặc Authorization header.
+- Only trust configured issuers.
+- Verify signatures using keys/algorithms on an allowlist.
+- Check `aud` intended for the API/resource server.
+- Check `exp`, `nbf`, and clock skew per policy.
+- Verify token type and required claims.
+- Handle key rotation and key revocation.
+- Do not log tokens or `Authorization` headers.
 
-Nếu gateway xác thực token rồi chuyển request đến backend, backend cần biết gateway identity và trust model. Có hai mô hình phổ biến:
+If the gateway validates a token and forwards the request to a backend, the backend needs to know the gateway identity and trust model. Two common models exist:
 
-1. Backend xác minh lại access token/delegation token.
-2. Gateway truyền identity context qua một kênh được xác thực mạnh, và backend chỉ tin context đó khi request đến từ gateway identity được xác minh.
+1. The backend re-verifies the access token/delegation token.
+2. The gateway passes identity context over a strongly authenticated channel, and the backend only trusts that context when the request originates from a verified gateway identity.
 
-Không được tin header `X-Authenticated-User`, `X-User-Role`, `X-Tenant-Id` hoặc `X-Authz-Decision` nếu caller có thể gửi trực tiếp. Gateway phải xóa header cùng tên do client cung cấp trước khi tạo giá trị nội bộ. Backend phải chặn direct access hoặc xác minh gateway/workload identity để header không thể bị giả mạo qua đường khác.
+Never trust `X-Authenticated-User`, `X-User-Role`, `X-Tenant-Id`, or `X-Authz-Decision` headers if callers can supply them directly. The gateway must strip client-provided headers with the same names before generating internal values. The backend must block direct access or verify gateway/workload identity so headers cannot be spoofed via another path.
 
-### 2.3. Coarse-grained authorization ở gateway
+### 2.3. Coarse-grained authorization at the gateway
 
-Gateway có thể kiểm tra scope hoặc role ở mức route, ví dụ `reports:read` để gọi nhóm endpoint báo cáo. Đây là lớp giảm traffic không hợp lệ và thực thi policy tổng quát. Nhưng scope route không chứng minh caller có quyền trên report cụ thể, customer cụ thể hoặc field cụ thể.
+The gateway can check scopes or roles at the route level, such as `reports:read` to call a group of reporting endpoints. This reduces invalid traffic and enforces broad policies. However, a route scope does not prove the caller has permission on a specific report, specific customer, or specific field.
 
-Ví dụ, gateway có thể cho phép user có `orders:read` gọi `GET /v1/orders/{id}`. Orders service vẫn phải tải order trong tenant của principal và kiểm tra object authorization. Không đặt logic ownership phức tạp chỉ ở gateway nếu backend có thể bị gọi từ một route khác.
+For example, the gateway may allow a user with `orders:read` to call `GET /v1/orders/{id}`. The orders service must still load the order within the principal's tenant and verify object authorization. Do not place complex ownership logic solely in the gateway if the backend can be reached from another route.
 
-### 2.4. Request limits và protocol normalization
+### 2.4. Request limits and protocol normalization
 
-Gateway nên giới hạn:
+The gateway should enforce limits on:
 
-- Header count và header size.
-- Request body size theo route.
+- Header count and header size.
+- Request body size per route.
 - Upload/download size.
 - URL/path/query length.
-- Request timeout và idle timeout.
-- Concurrent requests và connection count.
-- Batch size và pagination parameters khi có thể xác định.
+- Request timeout and idle timeout.
+- Concurrent requests and connection counts.
+- Batch size and pagination parameters where definable.
 
-Gateway và backend cần thống nhất cách parse path, header và HTTP framing. Kiểm thử duplicate header, encoded path separator, trailing slash, method override và content-length/transfer-encoding handling theo stack thực tế. Nếu gateway kiểm tra một representation nhưng backend diễn giải khác, có thể xuất hiện request smuggling hoặc route bypass.
+The gateway and backend must agree on how paths, headers, and HTTP framing are parsed. Test duplicate headers, encoded path separators, trailing slashes, method overrides, and `Content-Length`/`Transfer-Encoding` handling against the actual stack. If the gateway inspects one representation while the backend interprets another, request smuggling or route bypasses can occur.
 
-### 2.5. Rate limiting ở gateway
+### 2.5. Rate limiting at the gateway
 
-Gateway là vị trí tốt để chặn burst trước khi request tiêu thụ tài nguyên ứng dụng. Có thể giới hạn theo client ID, API key ID, principal, tenant, route hoặc IP tùy độ tin cậy của identity.
+The gateway is well positioned to stop bursts before requests consume application resources. Limits can be keyed by client ID, API key ID, principal, tenant, route, or IP depending on identity trustworthiness.
 
-- Ưu tiên identity đã xác thực cho quota theo client/user/tenant.
-- Dùng IP như tín hiệu phụ, vì NAT/CGNAT có thể gom nhiều user.
-- Tách rate limit cho endpoint đắt khỏi endpoint đọc nhẹ.
-- Kết hợp rate limit, concurrency, payload/query complexity và quota dài hạn.
-- Trả `429` và `Retry-After` theo contract khi phù hợp.
-- Không để client tạo key mới hoặc thay header để né tenant-level budget.
+- Prefer authenticated identities for client/user/tenant quotas.
+- Use IP as a secondary signal, since NAT/CGNAT can aggregate many users.
+- Separate rate limits for expensive endpoints from lightweight read endpoints.
+- Combine rate limits, concurrency, payload/query complexity, and long-term quotas.
+- Return `429` and `Retry-After` per contract where appropriate.
+- Do not allow clients to mint new keys or alter headers to evade tenant-level budgets.
 
-Rate limit ở gateway không thay hard limit trong service/worker. Async job, internal call hoặc đường gọi khác có thể không đi qua cùng gateway.
+Gateway rate limits do not replace hard limits inside services/workers. Async jobs, internal calls, or alternate paths may not traverse the same gateway.
 
-## 3. TLS termination và bảo vệ kết nối qua nhiều hop
+## 3. TLS Termination and Protecting Connections Across Multiple Hops
 
-TLS ở edge chỉ bảo vệ kết nối giữa client và điểm TLS termination. Nếu gateway chuyển tiếp request qua mạng nội bộ bằng HTTP, dữ liệu có thể bị đọc/sửa trên đường đi và workload identity không được xác minh bằng TLS.
+TLS at the edge only protects the connection between the client and the TLS termination point. If the gateway forwards requests over the internal network using HTTP, data can be read/modified in transit and workload identity is not verified by TLS.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-- TLS kết thúc tại CDN, load balancer, gateway hay application?
-- Từ edge đến gateway/backend có mã hóa không?
-- East-west traffic có mTLS không?
-- Certificate được cấp, rotate và revoke thế nào?
-- Service có xác minh hostname/SAN và trust chain không?
-- Có đường plaintext hoặc port phụ không?
+- Does TLS terminate at the CDN, load balancer, gateway, or application?
+- Is traffic encrypted from the edge to the gateway/backend?
+- Does east-west traffic use mTLS?
+- How are certificates issued, rotated, and revoked?
+- Do services verify hostnames/SANs and trust chains?
+- Are there any plaintext paths or auxiliary ports?
 
-### 3.1. TLS ở edge
+### 3.1. TLS at the edge
 
-Dùng TLS hiện đại, certificate hợp lệ và cấu hình cipher/protocol theo baseline của tổ chức. Redirect HTTP sang HTTPS có thể hữu ích cho browser, nhưng endpoint API nhạy cảm nên ưu tiên chỉ expose HTTPS; không xử lý credential qua plaintext rồi mới redirect.
+Use modern TLS, valid certificates, and cipher/protocol settings matching organizational baselines. Redirecting HTTP to HTTPS can be helpful for browsers, but sensitive API endpoints should prefer exposing HTTPS only; never process credentials over plaintext before redirecting.
 
-### 3.2. TLS giữa gateway và backend
+### 3.2. TLS between gateway and backend
 
-Nếu gateway và backend ở các host/container khác nhau, dùng TLS hoặc mTLS theo threat model. Nếu backend chỉ nhận traffic từ gateway, giới hạn network path và xác minh identity gateway. Không giả định private subnet đủ an toàn để truyền token hoặc dữ liệu nhạy cảm ở plaintext.
+If the gateway and backend run on different hosts/containers, use TLS or mTLS according to the threat model. If the backend only accepts traffic from the gateway, restrict the network path and verify the gateway identity. Do not assume a private subnet is safe enough to transmit tokens or sensitive data in plaintext.
 
-### 3.3. mTLS trong service mesh
+### 3.3. mTLS in a service mesh
 
-mTLS xác thực workload ở tầng kết nối và mã hóa traffic east-west. Service mesh có thể cấp certificate ngắn hạn cho workload identity và tự động rotate. Cần kiểm tra:
+mTLS authenticates workloads at the connection layer and encrypts east-west traffic. A service mesh can issue short-lived certificates for workload identities and rotate them automatically. Verify:
 
-- Identity được gắn với service account/workload nào.
-- Trust domain và namespace mapping.
-- Certificate issuance, rotation và revocation.
-- Có workload nào chạy ở chế độ plaintext/permissive ngoài dự kiến không.
-- Traffic đi qua proxy có bị bypass do host networking, port exclude hoặc cấu hình đặc biệt không.
+- Which service accounts/workloads are bound to which identities.
+- Trust domains and namespace mappings.
+- Certificate issuance, rotation, and revocation.
+- Whether any workloads are unexpectedly running in plaintext/permissive mode.
+- Whether proxy traffic can be bypassed via host networking, port exclusions, or special configurations.
 
-mTLS chứng minh workload sở hữu identity ở phía kết nối; nó không chứng minh user cuối cùng được phép xem object. Nếu service A gọi service B thay mặt user, cần delegation context hoặc user token phù hợp và B phải kiểm tra authorization theo hợp đồng.
+mTLS proves a workload holds an identity on the connection side; it does not prove the end user is permitted to view an object. If service A calls service B on behalf of a user, appropriate delegation context or user tokens are required, and B must enforce authorization per contract.
 
-## 4. Service mesh: workload identity và service authorization
+## 4. Service Mesh: Workload Identity and Service Authorization
 
-Service mesh thường cung cấp proxy data plane và control plane quản lý certificate, routing, telemetry và policy. Tên sản phẩm/cách triển khai khác nhau, nhưng trust model cần rõ ràng.
+A service mesh typically provides a data plane proxy and a control plane managing certificates, routing, telemetry, and policies. Product names and implementations vary, but the trust model must be explicit.
 
 ### 4.1. Workload identity
 
-Mỗi workload nên có identity riêng, thường gắn với service account, namespace, trust domain hoặc SPIFFE ID. Không dùng một shared identity cho mọi service nếu chúng có quyền khác nhau.
+Each workload should have a distinct identity, typically tied to a service account, namespace, trust domain, or SPIFFE ID. Do not use a single shared identity for all services if they have different privileges.
 
-Ví dụ về identity khái niệm:
+Conceptual identity examples:
 
 ~~~text
 spiffe://prod.example/ns/orders/sa/orders-api
@@ -170,56 +170,56 @@ spiffe://prod.example/ns/payments/sa/payments-api
 spiffe://prod.example/ns/reporting/sa/report-worker
 ~~~
 
-Identity phải phản ánh workload thực, được cấp từ control plane tin cậy và có vòng đời quản lý. Không lấy service name từ header do caller tự gửi để quyết định workload identity.
+Identities must reflect actual workloads, be issued by a trusted control plane, and have managed lifecycles. Do not take a service name from a caller-supplied header to determine workload identity.
 
-### 4.2. Authorization theo source workload, destination và operation
+### 4.2. Authorization by source workload, destination, and operation
 
-Mesh policy có thể giới hạn:
+Mesh policies can restrict:
 
-- Workload nào được gọi service nào.
-- Namespace/service account nào được gọi port nào.
-- HTTP method/path nào được gọi khi mesh hỗ trợ L7 authorization.
-- JWT claims nào được yêu cầu nếu mesh đã xác minh token.
+- Which workloads may call which services.
+- Which namespaces/service accounts may call which ports.
+- Which HTTP methods/paths may be invoked when the mesh supports L7 authorization.
+- Which JWT claims are required if the mesh validates tokens.
 
-Ví dụ policy: chỉ `orders-api` được gọi `payments-service` trên route tạo payment; `report-worker` chỉ được gọi endpoint đọc dữ liệu báo cáo. Dù mesh cho phép kết nối, payments service vẫn phải kiểm tra user/tenant permission, payment state và amount/business rules.
+Example policy: only `orders-api` may call `payments-service` on the create-payment route; `report-worker` may only call reporting read endpoints. Even when the mesh permits the connection, the payments service must still verify user/tenant permissions, payment state, and amount/business rules.
 
-### 4.3. Không đồng nhất namespace với authorization
+### 4.3. Do not equate namespace with authorization
 
-Namespace có thể là một boundary tổ chức/deployment, nhưng không tự chứng minh mọi workload trong namespace có cùng mức tin cậy. Một namespace có thể chứa nhiều service account và workload khác nhau. Dùng workload identity cụ thể và policy least privilege; tránh rule rộng kiểu “mọi pod trong namespace được gọi mọi service”.
+A namespace can serve as an organizational/deployment boundary, but it does not automatically prove all workloads within the namespace share the same trust level. A single namespace may contain multiple different service accounts and workloads. Use specific workload identities and least-privilege policies; avoid broad rules like "any pod in this namespace may call any service."
 
-### 4.4. Fail-closed và failure behavior
+### 4.4. Fail-closed and failure behavior
 
-Nếu mesh proxy hoặc policy control plane lỗi, cần xác định data plane behavior. Không để policy enforcement chuyển sang allow-all khi control plane mất kết nối. Certificate đã cấp có thể tiếp tục hợp lệ trong một khoảng thời gian theo thiết kế; policy mới có thể chưa được cập nhật. Cần hiểu:
+If the mesh proxy or policy control plane fails, define data plane behavior. Never allow policy enforcement to fall back to allow-all when the control plane loses connectivity. Already-issued certificates may remain valid for a designed window; new policies might not yet propagate. Understand:
 
-- Proxy xử lý thế nào khi không lấy được policy mới?
-- Workload có tiếp tục dùng certificate hết hạn không?
-- Có chế độ permissive/strict TLS không?
-- Policy update có atomic không?
-- Proxy restart hoặc injection failure có mở đường bypass không?
+- How does the proxy behave when it cannot fetch updated policies?
+- Do workloads continue using expired certificates?
+- Is there a permissive/strict TLS mode?
+- Are policy updates atomic?
+- Do proxy restarts or injection failures open bypass paths?
 
-Với service nhạy cảm, chọn failure mode không mở quyền khi không xác minh được caller. Kiểm thử cả outage control plane, certificate rotation và pod restart.
+For sensitive services, choose failure modes that do not grant access when callers cannot be verified. Test control plane outages, certificate rotation, and pod restarts.
 
-## 5. Network policy và segmentation
+## 5. Network Policy and Segmentation
 
-Network policy giới hạn workload nào có thể mở kết nối đến workload nào trên protocol/port nhất định. Đây là lớp giảm khả năng di chuyển ngang sau khi một service bị xâm nhập.
+Network policies restrict which workloads can open connections to which workloads over specific protocols/ports. This layer reduces lateral movement after a service is compromised.
 
-Network policy thường hoạt động ở L3/L4 (IP, protocol, port). Nó không biết user nào đang đăng nhập, request JSON chứa object ID gì hoặc action có hợp lệ theo workflow không. Vì vậy, network allow không có nghĩa application allow.
+Network policies typically operate at L3/L4 (IP, protocol, port). They do not know which user is logged in, which object ID appears in a JSON request, or whether an action is valid in a workflow. Therefore, network allow does not equal application allow.
 
-### 5.1. Default deny và allow-list
+### 5.1. Default deny and allowlists
 
-Một chiến lược phổ biến:
+A common strategy:
 
-1. Bắt đầu bằng policy mặc định chặn ingress/egress cho namespace hoặc nhóm workload.
-2. Cho phép ingress từ gateway/mesh identity hoặc workload cần thiết.
-3. Cho phép egress đến DNS, database, broker và downstream cụ thể.
-4. Giữ management plane riêng.
-5. Kiểm tra policy enforcement của CNI/network platform.
+1. Start with default policies blocking ingress/egress for a namespace or workload group.
+2. Allow ingress from gateway/mesh identities or required workloads.
+3. Allow egress to specific DNS, databases, brokers, and downstream dependencies.
+4. Keep the management plane isolated.
+5. Verify policy enforcement by the CNI/network platform.
 
-Default deny làm lộ các dependency chưa được khai báo. Cần inventory trước và rollout có kiểm soát để tránh vô tình làm gián đoạn service.
+Default deny exposes undeclared dependencies. Inventory them first and roll out in a controlled manner to avoid accidentally breaking services.
 
-### 5.2. Ví dụ Kubernetes NetworkPolicy
+### 5.2. Kubernetes NetworkPolicy example
 
-Policy sau minh họa chặn ingress mặc định cho pod trong namespace `orders`:
+The following policy illustrates blocking default ingress for pods in the `orders` namespace:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -233,7 +233,7 @@ spec:
     - Ingress
 ~~~
 
-Sau đó cho phép ingress từ gateway workload trong namespace `edge` đến pod có label `app: orders-api`:
+Then allow ingress from gateway workloads in the `edge` namespace to pods labeled `app: orders-api`:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -260,251 +260,251 @@ spec:
           port: 8080
 ~~~
 
-Trong một peer item, `namespaceSelector` và `podSelector` cùng được áp dụng (AND): pod có label `app: gateway` trong namespace `edge`. Nếu đặt thành hai item riêng trong danh sách `from`, chúng là hai lựa chọn (OR), có thể mở rộng quyền ngoài ý muốn.
+Within a single peer item, `namespaceSelector` and `podSelector` are combined (AND): pods labeled `app: gateway` in namespace `edge`. If written as two separate items in the `from` list, they act as two alternatives (OR), which can unintentionally widen access.
 
-Đây là ví dụ minh họa. Cần kiểm tra label thực tế, namespace labels, port container, CNI và các policy khác. Kubernetes NetworkPolicy có semantics allow-list theo tập policy áp dụng; nhiều policy có thể cộng gộp rule được phép. Không phải mọi CNI đều hỗ trợ mọi tính năng mở rộng giống nhau.
+This is an illustrative example. Check actual labels, namespace labels, container ports, CNI, and other policies. Kubernetes `NetworkPolicy` has additive allowlist semantics across applicable policies; multiple policies can combine allowed rules. Not every CNI supports all extended features identically.
 
 ### 5.3. Egress policy
 
-Chặn egress mặc định giúp giảm khả năng service bị xâm nhập gọi metadata endpoint, database tùy ý hoặc Internet. Sau đó mở đúng dependency cần thiết:
+Blocking egress by default helps limit a compromised service's ability to call metadata endpoints, arbitrary databases, or the Internet. Then open only required dependencies:
 
-- DNS resolver đã được cấu hình.
-- Database/broker endpoint và port cụ thể.
-- Service nội bộ cần gọi.
-- Egress gateway hoặc proxy cho external API.
+- Configured DNS resolvers.
+- Specific database/broker endpoints and ports.
+- Required internal services.
+- Egress gateways or proxies for external APIs.
 
-Egress policy cần tính đến DNS, IPv4/IPv6, service discovery, node-local DNS và CNI behavior. Nếu cho phép mọi egress chỉ vì service cần gọi một provider, segmentation gần như mất tác dụng. Dùng egress proxy hoặc gateway để áp dụng hostname policy và SSRF controls ở lớp cao hơn.
+Egress policies must account for DNS, IPv4/IPv6, service discovery, node-local DNS, and CNI behavior. Allowing all egress merely because a service needs to call one provider largely defeats segmentation. Use an egress proxy or gateway to enforce hostname policies and SSRF controls at higher layers.
 
-### 5.4. NetworkPolicy không phải firewall đầy đủ
+### 5.4. NetworkPolicy is not a full firewall
 
-Kubernetes NetworkPolicy chuẩn thường chỉ hỗ trợ chọn pod/namespace/IP block và port/protocol với semantics allow; không có rule deny ưu tiên theo cách nhiều firewall thương mại cung cấp. Policy được thực thi bởi CNI; nếu CNI không hỗ trợ hoặc policy không được enforce, manifest tồn tại không chứng minh traffic đã bị chặn.
+Standard Kubernetes `NetworkPolicy` typically only supports selecting pods/namespaces/IP blocks and ports/protocols with allow semantics; it lacks prioritized deny rules provided by many commercial firewalls. Policies are enforced by the CNI; if the CNI does not support or enforce them, the existence of a manifest does not prove traffic is blocked.
 
-NetworkPolicy cũng không thay host firewall, cloud security group, gateway ACL hoặc application authorization. Cần test từ network zone thực tế và kiểm tra flow logs/telemetry của CNI.
+`NetworkPolicy` also does not replace host firewalls, cloud security groups, gateway ACLs, or application authorization. Test from actual network zones and inspect CNI flow logs/telemetry.
 
-## 6. Thiết kế đường đi chuẩn và ngăn gateway bypass
+## 6. Designing Canonical Paths and Preventing Gateway Bypass
 
-Một backend chỉ nên nhận traffic từ các nguồn đã định nghĩa. Nếu service có thể được gọi trực tiếp từ Internet hoặc workload không tin cậy, attacker có thể bỏ qua rate limit, authentication hoặc request validation ở gateway.
+A backend should only receive traffic from defined sources. If a service can be called directly from the Internet or untrusted workloads, attackers can bypass gateway rate limits, authentication, or request validation.
 
-Kiểm tra:
+Verify:
 
-- Backend service không có public LoadBalancer/NodePort ngoài chủ đích.
-- Firewall/security group chỉ mở source gateway/mesh ingress cần thiết.
-- Internal DNS không được resolve công khai ngoài chủ đích.
-- Direct pod/service IP không thể được gọi từ network zone không được phép.
-- Backend vẫn xác minh token/workload identity và authorization.
-- Gateway strip các header identity do client gửi và tạo context mới.
-- Không có route phụ, debug port hoặc management port mở rộng đường truy cập.
+- Backend services do not have unintended public LoadBalancers/NodePorts.
+- Firewalls/security groups only open required gateway/mesh ingress sources.
+- Internal DNS does not resolve publicly unless intended.
+- Direct pod/service IPs cannot be reached from unauthorized network zones.
+- Backends still validate tokens/workload identities and authorization.
+- The gateway strips client-sent identity headers and constructs fresh context.
+- No auxiliary routes, debug ports, or management ports open wider access paths.
 
-### 6.1. Gateway identity đến backend
+### 6.1. Gateway identity to backend
 
-Nếu backend tin header do gateway tạo, bảo đảm:
+If the backend trusts headers generated by the gateway, ensure:
 
-1. Kết nối đến backend chỉ đến từ gateway identity được xác minh.
-2. Gateway xóa mọi header cùng tên do client gửi.
-3. Gateway tạo header mới từ token đã xác minh, không copy claim chưa kiểm tra.
-4. Header không thể bị ghi đè bởi proxy hop tiếp theo.
-5. Backend chỉ chấp nhận header trên trust channel đã xác định.
-6. Có test direct backend request với header giả để xác minh bị chặn.
+1. Connections to the backend arrive only from verified gateway identities.
+2. The gateway strips any client-sent headers with the same names.
+3. The gateway creates new headers from verified tokens rather than copying unverified claims.
+4. Headers cannot be overwritten by subsequent proxy hops.
+5. The backend only accepts those headers over defined trust channels.
+6. Direct backend requests with spoofed headers are tested to confirm they are blocked.
 
-Với hệ thống nhiều hop, ghi rõ proxy nào được tin và cách xử lý `Forwarded`/`X-Forwarded-*`. Không dùng X-Forwarded-For từ Internet client để quyết định source IP nếu edge proxy chưa overwrite/normalize header.
+In multi-hop systems, document which proxies are trusted and how `Forwarded`/`X-Forwarded-*` are handled. Do not use `X-Forwarded-For` from Internet clients to determine source IP if an edge proxy has not overwritten/normalized the header.
 
-### 6.2. Không tin Host và forwarded headers tùy ý
+### 6.2. Do not trust arbitrary Host and forwarded headers
 
-Host header, forwarded host/proto và path rewrite có thể ảnh hưởng redirect URL, tenant routing, callback URL hoặc absolute link. Chỉ tin giá trị từ proxy được cấu hình; validate allowed host và scheme. Không tạo link reset password hoặc callback destination từ Host header tùy ý.
+`Host` headers, forwarded host/proto, and path rewrites can affect redirect URLs, tenant routing, callback URLs, or absolute links. Only trust values from configured proxies; validate allowed hosts and schemes. Never construct password reset links or callback destinations from an arbitrary `Host` header.
 
-## 7. SSRF và egress control
+## 7. SSRF and Egress Control
 
-Một service có thể bị SSRF khi nhận URL từ user rồi tự kết nối đến đó. Network policy và egress gateway có thể giảm blast radius, nhưng application vẫn cần URL validation và DNS/IP validation.
+A service can suffer SSRF when accepting a user-supplied URL and connecting to it directly. Network policies and egress gateways reduce blast radius, but the application still needs URL validation and DNS/IP validation.
 
-Các kiểm soát phối hợp:
+Coordinated controls:
 
-- Chỉ cho phép scheme cần thiết, thường là HTTPS.
-- Parse URL bằng thư viện chuẩn và canonicalize hostname.
-- Chặn loopback, private, link-local, metadata, multicast và reserved IP.
-- Resolve cả A/AAAA record và xử lý DNS rebinding/TOCTOU.
-- Tắt redirect tự động hoặc validate từng hop.
-- Pin destination đã xác minh hoặc dùng SSRF-safe egress proxy.
-- Chặn metadata IP và subnet quản trị ở network layer.
-- Không forward Authorization/cookie nội bộ đến destination khác.
-- Giới hạn connect/read/total timeout, response size và redirect count.
+- Allow only necessary schemes, typically HTTPS.
+- Parse URLs with standard libraries and canonicalize hostnames.
+- Block loopback, private, link-local, metadata, multicast, and reserved IPs.
+- Resolve both A/AAAA records and address DNS rebinding/TOCTOU.
+- Disable automatic redirects or validate every hop.
+- Pin verified destinations or use an SSRF-safe egress proxy.
+- Block metadata IPs and administrative subnets at the network layer.
+- Do not forward internal `Authorization`/cookies to external destinations.
+- Bound connect/read/total timeouts, response sizes, and redirect counts.
 
-Egress allowlist theo IP có thể không phù hợp với provider dùng CDN hoặc IP thay đổi. Có thể dùng egress proxy hiểu hostname/TLS SNI và policy domain, kết hợp certificate validation. Không chỉ allow toàn bộ Internet từ một service có chức năng fetch URL.
+IP-based egress allowlists may not work well for providers using CDNs or dynamic IPs. Use an egress proxy that understands hostnames/TLS SNI and domain policies, combined with certificate validation. Do not open full Internet egress just because a service has a URL-fetching feature.
 
-## 8. Retry, timeout và circuit breaker qua gateway/mesh
+## 8. Retries, Timeouts, and Circuit Breakers Across Gateway/Mesh
 
-Gateway và mesh có thể tự retry request khi timeout hoặc gặp lỗi tạm thời. Nếu retry không hiểu semantics nghiệp vụ, một thao tác POST có thể tạo nhiều payment/order dù client chỉ gửi một lần.
+Gateways and meshes can automatically retry requests on timeouts or transient errors. If retries do not understand business semantics, a `POST` operation can create duplicate payments/orders even though the client sent it only once.
 
-### 8.1. Chỉ retry operation an toàn
+### 8.1. Only retry safe operations
 
-- Retry tự động phù hợp hơn với request idempotent hoặc operation có idempotency key.
-- Không retry POST có side effect nếu chưa có deduplication/idempotency semantics.
-- Giới hạn retry count và tổng deadline.
-- Dùng backoff/jitter để tránh retry storm.
-- Không retry lỗi 401, 403, validation hoặc business conflict như thể chúng là lỗi mạng.
-- Xác định retry ở client, gateway hay mesh; nhiều lớp cùng retry có thể nhân số lần gọi.
+- Automatic retries fit idempotent requests or operations carrying idempotency keys.
+- Do not retry `POST` requests with side effects unless deduplication/idempotency semantics are in place.
+- Bound retry counts and overall deadlines.
+- Use backoff/jitter to avoid retry storms.
+- Do not retry 401, 403, validation, or business conflict errors as if they were network failures.
+- Decide whether retries happen at the client, gateway, or mesh; retrying at multiple layers multiplies attempts.
 
-Ví dụ: client retry 3 lần, gateway retry 2 lần và mesh retry 2 lần có thể tạo tối đa nhiều lần attempt cho một operation. Cần tính retry budget end-to-end và log attempt/correlation ID.
+For example, 3 client retries, 2 gateway retries, and 2 mesh retries can multiply into many attempts for a single operation. Calculate end-to-end retry budgets and log attempt/correlation IDs.
 
-### 8.2. Timeout budget
+### 8.2. Timeout budgets
 
-Tổng timeout của downstream phải nhỏ hơn hoặc bằng deadline còn lại của request gốc. Đặt timeout độc lập ở mọi hop mà không phối hợp có thể khiến worker tiếp tục chạy sau khi client đã timeout. Với async job, trả operation ID và quản lý lifecycle thay vì giữ kết nối đồng bộ quá lâu.
+Total downstream timeouts must be less than or equal to the remaining deadline of the original request. Setting independent timeouts at every hop without coordination can leave workers running after the client has timed out. For async jobs, return an operation ID and manage the lifecycle rather than holding synchronous connections open too long.
 
-### 8.3. Circuit breaker không phải authorization fallback
+### 8.3. Circuit breakers are not authorization fallbacks
 
-Khi dependency lỗi, circuit breaker có thể ngừng gửi request để bảo vệ hệ thống. Không để circuit breaker làm authorization fail-open. Nếu policy engine hoặc identity verifier không khả dụng, action nhạy cảm cần bị từ chối hoặc đưa vào safe degraded mode đã được phê duyệt.
+When a dependency fails, a circuit breaker can stop sending requests to protect the system. Never let a circuit breaker cause authorization to fail open. If a policy engine or identity verifier is unavailable, sensitive actions must be denied or placed into an approved safe degraded mode.
 
-## 9. Policy consistency và configuration as code
+## 9. Policy Consistency and Configuration as Code
 
-Gateway route, mesh authorization và network policy thường nằm ở các repository hoặc pipeline khác nhau. Drift giữa các cấu hình có thể tạo lỗ hổng.
+Gateway routes, mesh authorization, and network policies often live in separate repositories or pipelines. Drift between configurations can create vulnerabilities.
 
-Nên quản lý:
+Manage:
 
-- Owner và version cho từng policy.
-- Review bắt buộc cho route public, wildcard, allow-all và policy exception.
-- GitOps/IaC hoặc quy trình deploy có audit.
-- Policy validation/lint trước khi apply.
-- Diff và approval cho thay đổi security-sensitive.
-- Rollback version rõ ràng.
-- Drift detection giữa desired state và runtime state.
-- Expiry cho temporary exception.
+- Owners and versions for each policy.
+- Mandatory reviews for public routes, wildcards, allow-all rules, and policy exceptions.
+- GitOps/IaC or audited deployment workflows.
+- Policy validation/linting before applying.
+- Diffs and approvals for security-sensitive changes.
+- Clear rollback versions.
+- Drift detection between desired state and runtime state.
+- Expirations for temporary exceptions.
 
-Tránh các cấu hình:
+Avoid configurations such as:
 
-- Gateway route wildcard chuyển mọi path đến admin backend.
-- Mesh authorization cho phép mọi principal trong namespace.
-- TLS permissive kéo dài sau migration.
-- Network policy mở toàn bộ ingress/egress để xử lý một sự cố tạm thời.
-- Header identity được tin trên mọi listener.
-- Exception không có owner hoặc ngày hết hạn.
+- Wildcard gateway routes forwarding all paths to an admin backend.
+- Mesh authorization allowing any principal in a namespace.
+- Permissive TLS lingering after migration.
+- Network policies opening all ingress/egress to handle a temporary incident.
+- Identity headers trusted on every listener.
+- Exceptions without owners or expiration dates.
 
 ### 9.1. Policy precedence
 
-Mỗi nền tảng có semantics khác nhau khi nhiều policy cùng áp dụng: allow-list union, explicit deny precedence, default deny hoặc policy hierarchy. Không giả định tất cả gateway, mesh và CNI xử lý rule giống nhau. Tài liệu hóa precedence và test tổ hợp policy, đặc biệt khi thêm một rule allow mới.
+Each platform has different semantics when multiple policies apply: allowlist union, explicit deny precedence, default deny, or policy hierarchy. Do not assume all gateways, meshes, and CNIs evaluate rules identically. Document precedence and test policy combinations, especially when adding a new allow rule.
 
-### 9.2. Canary và rollout
+### 9.2. Canary and rollout
 
-Khi chuyển từ permissive sang strict mTLS hoặc default-deny network policy:
+When migrating from permissive to strict mTLS or default-deny network policies:
 
-1. Inventory dependency và traffic thực tế.
-2. Chạy audit/dry-run mode nếu nền tảng hỗ trợ.
-3. Tạo policy allow-list tối thiểu.
-4. Test positive và negative path.
-5. Rollout theo namespace/service canary.
-6. Theo dõi denied flow, latency và error rate.
+1. Inventory actual dependencies and traffic.
+2. Run audit/dry-run mode if supported by the platform.
+3. Create minimal allowlist policies.
+4. Test positive and negative paths.
+5. Roll out by canary namespace/service.
+6. Monitor denied flows, latency, and error rates.
 7. Enforce strict mode.
-8. Xóa temporary exception sau thời hạn.
+8. Remove temporary exceptions upon expiration.
 
-Không để audit-only mode kéo dài vô hạn và không coi log “would deny” là bằng chứng enforcement đã hoạt động.
+Do not leave audit-only mode running indefinitely, and do not treat "would deny" logs as proof that enforcement is active.
 
-## 10. Quan sát và audit trên các lớp
+## 10. Observability and Auditing Across Layers
 
-Telemetry cần cho biết request đi qua lớp nào, identity nào được xác minh và policy nào đã quyết định.
+Telemetry should show which layers a request traversed, which identity was verified, and which policies made decisions.
 
 ### 10.1. Gateway telemetry
 
-Ghi nhận route template, method, client ID/key ID đã xác minh, status, latency, upstream cluster, rate-limit decision và request ID. Không log token, cookie, API key secret hoặc raw body chứa PII.
+Record route template, method, verified client ID/key ID, status, latency, upstream cluster, rate-limit decision, and request ID. Do not log tokens, cookies, API key secrets, or raw bodies containing PII.
 
 ### 10.2. Mesh telemetry
 
-Ghi nhận source/destination workload identity, namespace/service account, mTLS status, authorization decision, response code, retry count và latency. Không dùng workload name hoặc trace header do caller tự khai làm identity.
+Record source/destination workload identity, namespace/service account, mTLS status, authorization decision, response code, retry count, and latency. Do not use caller-supplied workload names or trace headers as identity.
 
 ### 10.3. Network telemetry
 
-Flow log có thể cho biết source/destination IP, port, protocol và allow/deny. Dùng để phát hiện workload gọi dependency chưa khai báo, egress bất thường hoặc traffic đến metadata/private subnet. IP cần map về workload tại thời điểm quan sát vì pod IP có thể thay đổi.
+Flow logs can report source/destination IPs, ports, protocols, and allow/deny verdicts. Use them to detect workloads calling undeclared dependencies, anomalous egress, or traffic to metadata/private subnets. Map IPs to workloads at the time of observation because pod IPs can change.
 
 ### 10.4. Application audit
 
-Service vẫn ghi actor/subject, tenant, action, object reference, decision và operation ID theo audit policy. Gateway/mesh log không thay audit nghiệp vụ: một kết nối mTLS thành công không chứng minh user được phép refund payment.
+Services must still record actor/subject, tenant, action, object reference, decision, and operation ID per audit policy. Gateway/mesh logs do not replace business auditing: a successful mTLS connection does not prove a user is permitted to refund a payment.
 
-## 11. Kiểm thử gateway, mesh và network policy
+## 11. Testing Gateway, Mesh, and Network Policy
 
-Kiểm thử cần xác minh cả traffic được phép và traffic bị chặn, đồng thời kiểm tra đường bypass.
+Testing must verify both allowed traffic and blocked traffic, while checking for bypass paths.
 
-| Nhóm | Kịch bản | Kết quả mong đợi |
+| Category | Scenario | Expected outcome |
 |---|---|---|
-| Gateway route | Path/method không được khai báo | Bị từ chối, không fallback backend |
-| Gateway authentication | Token sai issuer/audience/signature | Bị từ chối trước business handler |
-| Gateway headers | Client tự gửi X-User-Role/X-Tenant-Id | Header bị strip; không tạo identity giả |
-| Gateway bypass | Gọi trực tiếp backend từ zone không được phép | Network chặn hoặc backend xác minh caller |
-| Object authorization | Token hợp lệ nhưng object khác tenant | Service từ chối |
-| mTLS | Workload không có certificate tin cậy | Kết nối bị từ chối |
-| Mesh authorization | Workload hợp lệ gọi service/port ngoài policy | Bị deny |
-| Mesh policy outage | Control plane mất kết nối | Data plane không chuyển sang allow-all |
-| Network ingress | Pod không được allow kết nối đến backend | Flow bị chặn |
-| Network egress | Service thử gọi metadata/private subnet | Egress bị chặn |
-| DNS/IPv6 | Egress qua AAAA hoặc DNS rebinding | Không bypass được destination policy |
-| Retry | POST không idempotent gặp timeout | Không tạo side effect lặp |
-| Timeout | Downstream vượt deadline | Request/job dừng theo budget |
-| Management port | Anonymous truy cập metrics/config/dump | Bị chặn hoặc chỉ trả thông tin tối giản theo policy |
-| Policy drift | Runtime config khác desired state | Alert/finding được tạo |
-| CORS/OPTIONS | Preflight và OPTIONS nghiệp vụ | CORS xử lý đúng; route nghiệp vụ vẫn được bảo vệ |
+| Gateway route | Undeclared path/method | Rejected, no fallback to backend |
+| Gateway authentication | Token with wrong issuer/audience/signature | Rejected before business handler |
+| Gateway headers | Client sends `X-User-Role`/`X-Tenant-Id` | Headers stripped; no spoofed identity created |
+| Gateway bypass | Direct backend call from unauthorized zone | Blocked by network or backend authenticates caller |
+| Object authorization | Valid token but object in another tenant | Denied by service |
+| mTLS | Workload lacks trusted certificate | Connection rejected |
+| Mesh authorization | Valid workload calls disallowed service/port | Denied |
+| Mesh policy outage | Control plane loses connectivity | Data plane does not switch to allow-all |
+| Network ingress | Disallowed pod connects to backend | Flow blocked |
+| Network egress | Service tries calling metadata/private subnet | Egress blocked |
+| DNS/IPv6 | Egress via AAAA or DNS rebinding | Does not bypass destination policy |
+| Retry | Non-idempotent `POST` hits timeout | Does not create duplicate side effects |
+| Timeout | Downstream exceeds deadline | Request/job stops within budget |
+| Management port | Anonymous access to metrics/config/dumps | Blocked or returns only minimal policy-allowed info |
+| Policy drift | Runtime config differs from desired state | Alert/finding generated |
+| CORS/OPTIONS | Preflight and business `OPTIONS` | CORS handled properly; business routes stay protected |
 
-### 11.1. Kiểm tra từ nhiều network zone
+### 11.1. Testing from multiple network zones
 
-Thử từ Internet test zone, gateway zone, application namespace, workload cùng namespace, workload namespace khác và management network. Kết quả phải khớp intended flow. Không chỉ test từ bên trong cluster vì đó có thể là góc nhìn quá tin cậy.
+Test from an Internet test zone, gateway zone, application namespace, same-namespace workload, cross-namespace workload, and management network. Results must match intended flows. Do not test only from inside the cluster, as that perspective may be overly trusted.
 
-### 11.2. Kiểm tra workload identity
+### 11.2. Verifying workload identity
 
-Test service account đúng, service account khác trong cùng namespace, workload từ namespace khác và workload không có sidecar/mesh enrollment. Xác minh certificate principal thực tế, không chỉ label pod. Kiểm tra cả khi pod restart hoặc certificate rotate.
+Test the right service account, a different service account in the same namespace, a workload from another namespace, and a workload without sidecar/mesh enrollment. Verify the actual certificate principal, not just pod labels. Also test during pod restarts and certificate rotations.
 
-### 11.3. Kiểm tra policy ở runtime
+### 11.3. Verifying policy at runtime
 
-Manifest đúng chưa chứng minh policy đã được thực thi. Kiểm tra CNI/mesh status, proxy config, flow logs, denied counters và kết nối thật. Với NetworkPolicy, xác minh CNI hỗ trợ enforcement; với mesh, xác minh proxy injection/ambient enrollment và không có port bypass.
+Correct manifests do not prove policies are enforced. Check CNI/mesh status, proxy configurations, flow logs, denied counters, and live connections. For `NetworkPolicy`, verify CNI enforcement support; for meshes, verify proxy injection/ambient enrollment and ensure no port bypasses exist.
 
-## 12. Ví dụ thiết kế theo một luồng nghiệp vụ
+## 12. Design Example Across a Business Flow
 
-Giả sử browser gọi `POST /v1/orders/{id}/refund`:
+Suppose a browser calls `POST /v1/orders/{id}/refund`:
 
-1. Edge chỉ nhận HTTPS và áp dụng DDoS/WAF policy.
-2. API gateway match đúng route/method, xác minh JWT issuer/audience/signature/expiry, áp coarse scope `orders:refund` và rate limit.
-3. Gateway strip header identity do client gửi, chuyển request đến orders service qua mTLS.
-4. Mesh xác minh workload gateway và cho phép gọi orders service trên route cần thiết.
-5. Network policy chỉ cho gateway/approved workload kết nối đến orders service; chỉ orders service được gọi payments service.
-6. Orders service xác minh principal/delegation, tenant và quyền trên order cụ thể.
-7. Service kiểm tra order state, amount, idempotency key và business invariant.
-8. Orders service gọi payments service bằng workload identity; payments service xác minh caller và quyền/operation context.
-9. Database transaction, outbox và audit ghi trạng thái; retry được kiểm soát.
-10. Response đi ngược qua mesh/gateway, error mapping không lộ dữ liệu nhạy cảm.
+1. The edge accepts only HTTPS and applies DDoS/WAF policies.
+2. The API gateway matches the exact route/method, verifies JWT issuer/audience/signature/expiry, and applies coarse scope `orders:refund` and rate limits.
+3. The gateway strips client-sent identity headers and forwards the request to the orders service over mTLS.
+4. The mesh verifies the gateway workload and permits calling the orders service on the required route.
+5. Network policies allow only the gateway/approved workloads to connect to the orders service; only the orders service may call the payments service.
+6. The orders service verifies the principal/delegation, tenant, and permissions on the specific order.
+7. The service checks order state, amount, idempotency key, and business invariants.
+8. The orders service calls the payments service using its workload identity; the payments service verifies the caller and operation/permission context.
+9. Database transactions, outbox, and audit record the state; retries are controlled.
+10. The response travels back through the mesh/gateway, with error mapping leaking no sensitive data.
 
-Nếu gateway cho phép route nhưng service không kiểm tra object ownership, tenant A có thể refund order B. Nếu mesh cho phép mọi workload trong namespace gọi payments, một workload bị xâm nhập có thể tạo payment action ngoài ý muốn. Nếu network policy mở egress toàn bộ, service có SSRF bug có thể kết nối đến metadata/private destination. Mỗi lớp xử lý một rủi ro khác nhau.
+If the gateway permits the route but the service omits object ownership checks, tenant A can refund tenant B's order. If the mesh lets every workload in the namespace call payments, a compromised workload can trigger unintended payment actions. If network policies allow unrestricted egress, a service with an SSRF bug can connect to metadata/private destinations. Each layer addresses a distinct risk.
 
-## 13. Những lỗi triển khai thường gặp
+## 13. Common Deployment Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Gateway là lớp duy nhất kiểm tra quyền | Direct backend hoặc route khác bỏ qua policy | Service tự enforce function/object authorization |
-| Tin mọi header từ gateway | Header giả mạo có thể tạo principal/tenant giả | Strip/recreate header và xác minh gateway identity |
-| Private network được coi là trusted | Workload bị xâm nhập có thể gọi service nhạy cảm | Workload identity, mTLS và least privilege |
-| Một service account dùng chung | Không phân biệt quyền giữa workload | Identity riêng theo workload |
-| mTLS permissive vô thời hạn | Workload không có identity vẫn kết nối | Strict mode, migration deadline và drift alert |
-| NetworkPolicy chỉ có default deny ingress | Egress vẫn có thể đến Internet/metadata | Đánh giá và áp egress policy |
-| CNI không enforce NetworkPolicy | Manifest tồn tại nhưng traffic không bị chặn | Xác minh CNI và test runtime |
-| Rule namespace quá rộng | Workload không liên quan được gọi service | Chọn service account/workload selector cụ thể |
-| Gateway/mesh retry POST mù quáng | Duplicate payment/order | Idempotency key và retry budget |
-| Egress allow toàn Internet | SSRF có thể truy cập destination tùy ý | Egress proxy, IP policy và application validation |
-| Không test direct backend path | Gateway bypass bị bỏ sót | Test từ nhiều network zone |
-| Policy drift không được phát hiện | Runtime khác desired security state | IaC/GitOps, audit và drift detection |
+| Gateway is the only layer checking permissions | Direct backend calls or alternate routes bypass policies | Services enforce function/object authorization themselves |
+| Trusting any header from the gateway | Spoofed headers forge principals or tenants | Strip/recreate headers and verify gateway identity |
+| Treating private networks as trusted | Compromised workloads call sensitive services | Workload identity, mTLS, and least privilege |
+| Single shared service account | Cannot differentiate permissions between workloads | Distinct identity per workload |
+| Indefinite permissive mTLS | Workloads without identities can still connect | Strict mode, migration deadlines, and drift alerts |
+| NetworkPolicy with only default deny ingress | Egress can still reach Internet/metadata | Evaluate and enforce egress policies |
+| CNI does not enforce NetworkPolicy | Manifests exist but traffic is not blocked | Verify CNI and test at runtime |
+| Overly broad namespace rules | Unrelated workloads can call services | Select specific service accounts/workloads |
+| Blind gateway/mesh `POST` retries | Duplicate payments/orders | Idempotency keys and retry budgets |
+| Egress allowing all of the Internet | SSRF can reach arbitrary destinations | Egress proxy, IP policies, and application validation |
+| Not testing direct backend paths | Gateway bypasses go unnoticed | Test from multiple network zones |
+| Undetected policy drift | Runtime diverges from desired security state | IaC/GitOps, auditing, and drift detection |
 
-## 14. Checklist review gateway, service mesh và network policy
+## 14. Review Checklist for Gateway, Service Mesh, and Network Policy
 
-- [ ] Đã vẽ traffic path north-south và east-west thực tế.
-- [ ] Mỗi route gateway có owner, method, backend, auth policy, limits và lifecycle.
-- [ ] Unknown route/method bị từ chối; không fallback đến backend chung.
-- [ ] JWT/opaque token được xác minh đúng issuer, audience, signature, expiry và key lifecycle.
-- [ ] Header identity do client gửi bị strip; backend chỉ tin context qua trust channel xác minh.
-- [ ] Gateway coarse authorization không thay object/tenant/field authorization trong service.
-- [ ] TLS được bảo vệ qua các hop cần thiết; plaintext listener được kiểm kê.
-- [ ] Workload identity riêng và mTLS được áp dụng theo trust boundary.
-- [ ] Mesh authorization giới hạn source workload, destination, method/path/port phù hợp.
-- [ ] Mesh failure không chuyển sang allow-all; strict/permissive mode có lifecycle.
-- [ ] Network policy có ingress và egress allow-list phù hợp; CNI enforcement được xác minh.
-- [ ] Database, broker và management plane chỉ nhận traffic từ workload cần thiết.
-- [ ] Egress policy và SSRF controls chặn metadata, private và destination không được phép.
-- [ ] Retry, timeout, circuit breaker và idempotency có budget end-to-end.
-- [ ] Gateway, mesh, network và application logs có correlation nhưng không ghi secret.
-- [ ] Có test direct backend/gateway bypass từ các network zone.
-- [ ] Có test workload identity, mTLS, object authorization, egress và policy outage.
-- [ ] Policy được quản lý bằng code, review, canary, audit và drift detection.
-- [ ] Temporary exception có owner, lý do và expiry.
+- [ ] Actual north-south and east-west traffic paths are diagrammed.
+- [ ] Each gateway route has an owner, method, backend, auth policy, limits, and lifecycle.
+- [ ] Unknown routes/methods are rejected; no fallback to a generic backend.
+- [ ] JWT/opaque tokens are verified for issuer, audience, signature, expiry, and key lifecycle.
+- [ ] Client-supplied identity headers are stripped; backends only trust context over verified channels.
+- [ ] Gateway coarse authorization does not replace object/tenant/field authorization in services.
+- [ ] TLS is protected across required hops; plaintext listeners are inventoried.
+- [ ] Distinct workload identities and mTLS are enforced according to trust boundaries.
+- [ ] Mesh authorization restricts source workload, destination, and method/path/port appropriately.
+- [ ] Mesh failures do not fail open to allow-all; strict/permissive modes have lifecycles.
+- [ ] Network policies have appropriate ingress and egress allowlists; CNI enforcement is verified.
+- [ ] Databases, brokers, and the management plane only accept traffic from required workloads.
+- [ ] Egress policies and SSRF controls block metadata, private ranges, and disallowed destinations.
+- [ ] Retries, timeouts, circuit breakers, and idempotency have end-to-end budgets.
+- [ ] Gateway, mesh, network, and application logs have correlation without recording secrets.
+- [ ] Direct backend/gateway bypass tests are conducted across network zones.
+- [ ] Tests cover workload identity, mTLS, object authorization, egress, and policy outages.
+- [ ] Policies are managed as code with review, canarying, auditing, and drift detection.
+- [ ] Temporary exceptions have owners, justifications, and expirations.
 
-API gateway, service mesh và network policy tạo thành các lớp bảo vệ khác nhau trên đường đi của request. Gateway quản lý entry point và policy chung; mesh xác minh workload và bảo vệ giao tiếp service-to-service; network policy giới hạn khả năng kết nối ở tầng mạng. Chúng chỉ phát huy hiệu quả khi service đích vẫn tự xác minh principal, tenant, permission và business state. Khi traffic path, identity, policy precedence và failure behavior được xác định rõ, hệ thống có thể giảm gateway bypass, lateral movement và SSRF blast radius mà vẫn giữ authorization đúng tại endpoint và object.
+API gateways, service meshes, and network policies form distinct protective layers along the request path. The gateway manages entry points and broad policies; the mesh verifies workloads and secures service-to-service communication; network policies restrict connectivity at the network layer. They are effective only when the target service also verifies the principal, tenant, permissions, and business state. When traffic paths, identities, policy precedence, and failure behaviors are clearly defined, systems reduce gateway bypass, lateral movement, and SSRF blast radius while preserving accurate authorization at endpoints and objects.

@@ -1,36 +1,36 @@
-# Lập lịch chọn nhiều khoảng không giao nhau nhất
+# Interval Scheduling for the Maximum Number of Non-Overlapping Intervals
 
-## 1. Bài toán và mục tiêu
+## 1. Problem and Objective
 
-Cho `n` công việc (hoạt động, cuộc họp, tác vụ) trên **một tài nguyên duy nhất**, mỗi công việc `i` chiếm một khoảng thời gian từ `start[i]` đến `end[i]`. Ta muốn chọn **nhiều công việc nhất có thể** sao cho không có hai công việc được chọn bị chồng lấn thời gian.
+Given `n` jobs (activities, meetings, tasks) on a **single resource**, each job `i` occupies a time interval from `start[i]` to `end[i]`. We want to select **as many jobs as possible** such that no two selected jobs overlap in time.
 
-Đây là **bài toán chọn hoạt động (activity selection)** hay **lập lịch khoảng không giao nhau tối đa** (*interval scheduling maximization*), một ví dụ kinh điển cho **thuật toán tham lam (greedy)**.
+This is the **activity selection problem** or **interval scheduling maximization**, a classic example of a **greedy algorithm**.
 
-Điểm quan trọng là **tối đa số lượng khoảng được chọn**, không phải tổng thời gian làm việc, doanh thu, mức ưu tiên hay số phút rảnh. Với phiên bản chuẩn **mỗi khoảng có giá trị như nhau: 1 công việc**, chiến lược tối ưu là:
+The crucial point is **maximizing the number of selected intervals**, not total working time, revenue, priority level, or idle minutes. For the standard version where **every interval has equal value: 1 job**, the optimal strategy is:
 
-> **Sắp các khoảng theo thời điểm kết thúc tăng dần; lần lượt chọn khoảng kết thúc sớm nhất còn tương thích với các khoảng đã chọn.**
+> **Sort intervals by finish time ascending; repeatedly pick the earliest-finishing interval that remains compatible with the already selected intervals.**
 
-Lý do trực giác: một công việc kết thúc càng sớm thì càng dành nhiều không gian thời gian cho những công việc tiếp theo. Tuy nhiên, trực giác này cần được chứng minh bằng **lập luận trao đổi (exchange argument)** để bảo đảm đúng cho mọi đầu vào hợp lệ.
+Intuition: a job that finishes earlier leaves more time room for subsequent jobs. However, this intuition must be proved via an **exchange argument** to guarantee correctness on all valid inputs.
 
-### Quy ước khoảng trong bài
+### Interval Convention in This Lesson
 
-Để tránh nhầm lẫn về thời điểm tiếp xúc, bài dùng **khoảng nửa mở** `[start,end)`:
+To avoid ambiguity about touching endpoints, this lesson uses **half-open intervals** `[start,end)`:
 
-- Thời điểm `start` được tính là đang chiếm dụng.
-- Thời điểm `end` không còn bị chiếm dụng.
-- Hai khoảng `[a,b)` và `[b,c)` **không giao nhau**, nên có thể chọn liền nhau.
-- Mọi công việc đều có **thời lượng dương**: `start < end`. Khoảng rỗng `[t,t)` không nằm trong hợp đồng phiên bản này.
-- Thời gian có thể âm, bằng `0` hoặc dương; chỉ cần so sánh được và không bị thay đổi trong lúc chạy.
+- Timestamp `start` is considered occupied.
+- Timestamp `end` is no longer occupied.
+- Two intervals `[a,b)` and `[b,c)` **do not intersect**, so they can be selected back-to-back.
+- Every job has **positive duration**: `start < end`. Empty intervals `[t,t)` are outside this version's contract.
+- Timestamps can be negative, `0`, or positive; they only need to be comparable and immutable while running.
 
-Với một lịch đã chọn có kết thúc cuối cùng tại `lastEnd`, một khoảng mới `[s,e)` tương thích khi **`s >= lastEnd`**.
+Given a chosen schedule whose last finish time is `lastEnd`, a new interval `[s,e)` is compatible when **`s >= lastEnd`**.
 
-Nếu hệ thống thực tế coi khoảng **đóng** `[start,end]`, hai công việc cùng chạm mốc `end=start` sẽ giao nhau tại điểm đó. Khi đó phải yêu cầu **`s > lastEnd`** (hoặc chuẩn hóa mọi khoảng về cùng một định nghĩa). Không dùng hai quy ước trong một lời giải mà không nói rõ.
+If a real system treats intervals as **closed** `[start,end]`, two jobs sharing `end=start` intersect at that point. In that case one must require **`s > lastEnd`** (or normalize all intervals to one definition). Never mix two conventions in one solution without stating it explicitly.
 
-## 2. Ví dụ trực quan
+## 2. Visual Example
 
-Xét 11 công việc sau, mỗi công việc có tên và một khoảng nửa mở:
+Consider the following 11 jobs, each with a name and a half-open interval:
 
-| Công việc | Bắt đầu | Kết thúc | Khoảng |
+| Job | Start | End | Interval |
 |---|---:|---:|---|
 | A | 1 | 4 | `[1,4)` |
 | B | 3 | 5 | `[3,5)` |
@@ -44,23 +44,23 @@ Xét 11 công việc sau, mỗi công việc có tên và một khoảng nửa m
 | J | 2 | 14 | `[2,14)` |
 | K | 12 | 16 | `[12,16)` |
 
-Danh sách này đã ở thứ tự kết thúc tăng dần. Quét từ trên xuống và chọn khi `start >= lastEnd`:
+This list is already sorted by ascending finish time. Scan top to bottom and select when `start >= lastEnd`:
 
-| Đang xét | Điều kiện so với `lastEnd` | Quyết định | Kết thúc cuối sau bước |
+| Inspecting | Condition vs `lastEnd` | Decision | Last end after step |
 |---|---|---|---:|
-| A `[1,4)` | Chưa chọn gì | **Chọn A** | 4 |
-| B `[3,5)` | `3 < 4` | Bỏ | 4 |
-| C `[0,6)` | `0 < 4` | Bỏ | 4 |
-| D `[5,7)` | `5 >= 4` | **Chọn D** | 7 |
-| E `[3,9)` | `3 < 7` | Bỏ | 7 |
-| F `[5,9)` | `5 < 7` | Bỏ | 7 |
-| G `[6,10)` | `6 < 7` | Bỏ | 7 |
-| H `[8,11)` | `8 >= 7` | **Chọn H** | 11 |
-| I `[8,12)` | `8 < 11` | Bỏ | 11 |
-| J `[2,14)` | `2 < 11` | Bỏ | 11 |
-| K `[12,16)` | `12 >= 11` | **Chọn K** | 16 |
+| A `[1,4)` | Nothing chosen yet | **Select A** | 4 |
+| B `[3,5)` | `3 < 4` | Skip | 4 |
+| C `[0,6)` | `0 < 4` | Skip | 4 |
+| D `[5,7)` | `5 >= 4` | **Select D** | 7 |
+| E `[3,9)` | `3 < 7` | Skip | 7 |
+| F `[5,9)` | `5 < 7` | Skip | 7 |
+| G `[6,10)` | `6 < 7` | Skip | 7 |
+| H `[8,11)` | `8 >= 7` | **Select H** | 11 |
+| I `[8,12)` | `8 < 11` | Skip | 11 |
+| J `[2,14)` | `2 < 11` | Skip | 11 |
+| K `[12,16)` | `12 >= 11` | **Select K** | 16 |
 
-Kết quả: chọn **A, D, H, K**, tổng cộng **4 công việc**. Ta có:
+Result: select **A, D, H, K**, totaling **4 jobs**. We have:
 
 ```text
 A: [1, 4)
@@ -68,26 +68,26 @@ D:      [5, 7)
 H:            [8, 11)
 K:                      [12, 16)
 
-Các khoảng không giao nhau; 4 là số lượng tối đa.
+Intervals do not overlap; 4 is the maximum count.
 ```
 
-**Tối ưu không đồng nghĩa duy nhất.** Có thể tồn tại cách chọn khác cũng đạt `4` công việc. Thuật toán chỉ cần trả **một lịch tối ưu**, không bắt buộc tìm mọi lịch tối ưu.
+**Optimal does not mean unique.** Another selection achieving `4` jobs may exist. The algorithm only needs to return **one optimal schedule**, not find all optimal schedules.
 
-## 3. Thuật toán tham lam theo thời điểm kết thúc sớm nhất
+## 3. Greedy Algorithm by Earliest Finish Time
 
-### Các bước
+### Steps
 
-1. Kiểm tra từng khoảng có `start < end` và thông tin đầu vào hợp lệ.
-2. Sắp xếp các khoảng theo `end` tăng dần. Khi hai khoảng có cùng `end`, có thể đặt quy tắc phụ theo `start` rồi tên/ID để kết quả tái lập được; quy tắc phụ **không ảnh hưởng tính tối ưu của số lượng**.
-3. Khởi tạo lịch được chọn là rỗng, thời điểm kết thúc cuối `lastEnd` là một giá trị nhỏ hơn hoặc bằng mọi thời điểm bắt đầu khả dĩ.
-4. Quét các khoảng theo thứ tự đã sắp:
-   - Nếu `start >= lastEnd`, **chọn** khoảng đó và đặt `lastEnd=end`.
-   - Nếu `start < lastEnd`, **bỏ qua**, vì khoảng mới chồng với khoảng gần nhất đã chọn.
-5. Trả danh sách đã chọn và số lượng `selected.size()`.
+1. Validate that each interval has `start < end` and valid input metadata.
+2. Sort intervals by `end` ascending. When two intervals share the same `end`, a secondary rule by `start` then name/ID can make output reproducible; the tie-breaker **does not affect count optimality**.
+3. Initialize the selected schedule to empty, and `lastEnd` to a value less than or equal to all possible start times.
+4. Scan intervals in sorted order:
+   - If `start >= lastEnd`, **select** the interval and set `lastEnd=end`.
+   - If `start < lastEnd`, **skip** it, because the new interval overlaps with the most recently selected interval.
+5. Return the selected list and count `selected.size()`.
 
-Vì ta quét theo `end` tăng dần và mỗi khoảng có thời lượng dương, `end` của những khoảng được chọn tăng nghiêm ngặt. Do đó chỉ cần kiểm tra với **khoảng được chọn gần nhất**, không cần so từng khoảng mới với toàn bộ những khoảng đã chọn: nếu `start` của khoảng mới không nhỏ hơn `lastEnd` thì nó cũng không giao với mọi khoảng đã chọn trước đó.
+Because we scan in ascending `end` order and each interval has positive duration, the `end` times of selected intervals increase strictly. Therefore we only need to check against the **most recently selected interval**, without comparing each new interval against all previously selected ones: if the new interval's `start` is at least `lastEnd`, it also does not intersect any earlier selected interval.
 
-### Mã giả
+### Pseudocode
 
 ```text
 selectMaximumNonOverlapping(intervals):
@@ -104,21 +104,21 @@ selectMaximumNonOverlapping(intervals):
     return selected
 ```
 
-Biến `-infinity` ở mã giả có nghĩa là **chưa có ràng buộc trước đó**. Trong Java, ta có thể dùng `Long.MIN_VALUE` nếu thời gian kiểu `long`; vì mọi `start` đều lớn hơn hoặc bằng giá trị thấp nhất này, khoảng đầu tiên luôn đủ điều kiện. Một lựa chọn khác là dùng biến boolean `hasSelected` rồi luôn chọn khoảng đầu tiên, tránh phụ thuộc sentinel.
+The variable `-infinity` in pseudocode means **no prior constraint**. In Java, we can use `Long.MIN_VALUE` when timestamps are `long`; since every `start` is greater than or equal to this minimum value, the first interval always qualifies. Another option is a boolean flag `hasSelected` that always picks the first interval, avoiding reliance on a sentinel.
 
-### Bất biến khi quét
+### Scan Invariant
 
-Sau khi xử lý một tiền tố của danh sách sắp theo `end`:
+After processing a prefix of the list sorted by `end`:
 
-- `selected` là một tập các khoảng **đôi một không giao nhau**, theo thứ tự đã chọn.
-- `lastEnd` là thời điểm kết thúc của khoảng cuối trong `selected` (hoặc trạng thái chưa chọn).
-- Trong số các khoảng đã xét, `selected` có số lượng tối đa; đồng thời tồn tại một phương án tối ưu tương thích với mọi lựa chọn tham lam đã thực hiện.
+- `selected` is a set of **pairwise non-overlapping** intervals, in selection order.
+- `lastEnd` is the finish time of the last interval in `selected` (or the unselected state).
+- Among the intervals examined so far, `selected` has maximum cardinality; moreover, there exists an optimal solution compatible with all greedy choices made so far.
 
-Mệnh đề sau cần lập luận trao đổi ở phần chứng minh. Hai mệnh đề đầu có thể kiểm tra trực tiếp từ điều kiện `start >= lastEnd` và thao tác cập nhật `lastEnd`.
+The last claim requires the exchange argument in the proof section. The first two claims can be verified directly from the `start >= lastEnd` check and `lastEnd` update.
 
-## 4. Tại sao phải chọn kết thúc sớm, không phải bắt đầu sớm?
+## 4. Why Earliest Finish Rather Than Earliest Start?
 
-**Chọn bắt đầu sớm nhất** có thể chặn những công việc ngắn có thể xếp nối tiếp:
+**Picking earliest start** can block short jobs that could be chained consecutively:
 
 ```text
 L = [0,10)
@@ -126,94 +126,94 @@ A = [1, 2)
 B = [2, 3)
 C = [3, 4)
 
-Nếu chọn công việc bắt đầu sớm nhất:
-  Chọn L → không thể chọn A, B, C → 1 công việc.
+If picking the earliest-starting job:
+  Select L → cannot select A, B, C → 1 job.
 
-Nếu chọn công việc kết thúc sớm nhất:
-  Chọn A, rồi B, rồi C → 3 công việc.
+If picking the earliest-finishing job:
+  Select A, then B, then C → 3 jobs.
 ```
 
-**Chọn thời lượng ngắn nhất** cũng không bảo đảm tối ưu:
+**Picking shortest duration** also fails to guarantee optimality:
 
 ```text
-A = [1,4)  độ dài 3
-B = [4,7)  độ dài 3
-C = [3,5)  độ dài 2
+A = [1,4)  length 3
+B = [4,7)  length 3
+C = [3,5)  length 2
 
-Nếu chọn khoảng ngắn nhất đầu tiên:
-  Chọn C → A và B đều giao với C → được 1.
+If picking the shortest interval first:
+  Select C → both A and B intersect C → gets 1.
 
-Nếu chọn kết thúc sớm nhất:
-  Chọn A, rồi B → được 2.
+If picking earliest finish:
+  Select A, then B → gets 2.
 ```
 
-**Chọn khoảng ít xung đột nhất với các khoảng khác** cũng không phải quy tắc chuẩn có thể khẳng định tối ưu mà không có chứng minh riêng. Số xung đột toàn cục và tính tương thích với lịch đã chọn là hai tính chất khác nhau.
+**Picking the interval with the fewest conflicts with other intervals** is also not a valid standard rule without a separate proof. Global conflict count and compatibility with the selected schedule are two distinct properties.
 
-**Chọn theo thời điểm kết thúc sớm nhất** có điều đặc biệt: sau khi chọn nó, phần còn lại là một **bài toán con cùng dạng**, gồm những khoảng bắt đầu không trước thời điểm nó kết thúc. Quyết định tham lam có thể được đưa vào một phương án tối ưu bằng phép trao đổi.
+**Picking by earliest finish time** has a special property: after choosing it, the remainder is a **subproblem of the exact same form**, consisting of intervals starting no earlier than its finish time. The greedy decision can be embedded into an optimal solution via an exchange.
 
-## 5. Chứng minh tối ưu bằng phép trao đổi (exchange argument)
+## 5. Proving Optimality via the Exchange Argument
 
-Ta chứng minh thuật toán luôn tìm được **số khoảng không giao nhau lớn nhất** trong bài toán không trọng số.
+We prove the algorithm always finds the **maximum number of non-overlapping intervals** in the unweighted problem.
 
-Giả sử tập khoảng khả dụng `S` không rỗng. Gọi:
+Suppose the available interval set `S` is non-empty. Let:
 
-- `g` là khoảng có **thời điểm kết thúc nhỏ nhất** trong `S` (lựa chọn tham lam).
-- `O=(o_1,o_2,\ldots,o_k)` là một lịch tối ưu bất kỳ, sắp theo thứ tự thời gian, gồm `k` khoảng không giao nhau.
+- `g` be an interval with the **smallest finish time** in `S` (the greedy choice).
+- `O=(o_1,o_2,\ldots,o_k)` be any optimal schedule, ordered chronologically, consisting of `k` non-overlapping intervals.
 
-Vì `g` kết thúc sớm nhất trong các khoảng khả dụng nên:
+Because `g` finishes earliest among available intervals:
 
 \[
 end(g)\le end(o_1).
 \]
 
-Ta thay khoảng đầu tiên `o_1` của lịch `O` bằng `g`:
+Replace the first interval `o_1` of schedule `O` with `g`:
 
 \[
 O'=(g,o_2,\ldots,o_k).
 \]
 
-Có hai điều phải kiểm tra:
+There are two things to verify:
 
-1. **Số lượng không đổi:** `O'` vẫn chứa `k` khoảng, vì chỉ thay một khoảng bằng một khoảng.
-2. **Tính khả thi được giữ:** do `O` khả thi nên mọi khoảng sau `o_1` bắt đầu không trước `end(o_1)`. Mà `end(g)\le end(o_1)`, nên các khoảng sau cũng bắt đầu không trước `end(g)` và **không giao với `g`**.
+1. **Count unchanged:** `O'` still contains `k` intervals, since one interval replaced one interval.
+2. **Feasibility preserved:** because `O` is feasible, every interval after `o_1` starts no earlier than `end(o_1)`. Since `end(g)\le end(o_1)`, subsequent intervals also start no earlier than `end(g)` and **do not intersect `g`**.
 
-Nếu `g` đã có trong `O`, ta chọn một biểu diễn `O` bắt đầu bằng `g` khi `g` là khoảng kết thúc sớm nhất trong đó; phép trao đổi vẫn cho thấy tồn tại một phương án tối ưu chứa `g` ở đầu. Như vậy, **ít nhất một phương án tối ưu có lựa chọn đầu tiên giống tham lam**.
+If `g` already appears in `O`, we can take a representation `O` starting with `g` when `g` is earliest-finishing in it; the exchange still shows an optimal solution exists starting with `g`. Thus, **at least one optimal solution shares greedy's first choice**.
 
-Sau khi chọn `g`, các khoảng còn được phép chọn phải có `start >= end(g)`. Những khoảng bắt đầu sớm hơn mốc này không thể đưa vào lịch đã chọn. Ta được **bài toán con cùng cấu trúc**, với ít khoảng hơn.
+After picking `g`, remaining eligible intervals must satisfy `start >= end(g)`. Intervals starting earlier than this threshold cannot enter the selected schedule. We obtain a **subproblem of the same structure** with fewer intervals.
 
-Áp dụng lập luận trên lặp lại cho bài toán con: có một lịch tối ưu bắt đầu bằng lựa chọn tham lam hiện tại; sau đó lại có một lịch tối ưu bắt đầu bằng toàn bộ tiền tố đã chọn, v.v. Khi không còn khoảng tương thích, lịch tham lam có cùng số lượng với một lịch tối ưu. Vậy nó tối ưu.
+Applying the argument repeatedly to the subproblem: there is an optimal schedule starting with the current greedy choice; then an optimal schedule starting with the entire chosen prefix, and so on. Once no compatible intervals remain, the greedy schedule has the same count as an optimal schedule. Thus it is optimal.
 
-**Ý nghĩa của chứng minh:** việc một khoảng kết thúc sớm “có vẻ để lại nhiều thời gian” chỉ là trực giác. Phép trao đổi nêu rõ *vì sao* thay khoảng đầu trong một lời giải tối ưu bằng lựa chọn tham lam **không làm hỏng** lịch còn lại. Đây chính là tính chất lựa chọn tham lam (*greedy-choice property*).
+**Meaning of the proof:** that an early-finishing interval "seems to leave more time" is mere intuition. The exchange explains *why* replacing the first interval in an optimal solution with the greedy choice **does not break** the remaining schedule. This is precisely the *greedy-choice property*.
 
-### Các trường hợp hòa thời điểm kết thúc
+### Tied Finish Times
 
-Nếu hai khoảng có cùng `end` thì chọn bất kỳ một khoảng nào ở thời điểm đầu đều có cùng cận kết thúc cho phần công việc sau. Do đó chọn theo `start` hoặc tên khi hòa `end` chỉ làm kết quả **xác định** hơn; số lượng tối đa vẫn giữ được.
+If two intervals share the same `end`, picking either one initially leaves the same finish bound for subsequent jobs. Therefore breaking ties on `end` by `start` or name only makes the output more **deterministic**; maximum cardinality is preserved.
 
-Ví dụ:
+Example:
 
 ```text
 A = [1,4)
 B = [2,4)
 C = [4,5)
 
-Chọn A rồi C: 2 công việc.
-Chọn B rồi C: 2 công việc.
+Select A then C: 2 jobs.
+Select B then C: 2 jobs.
 ```
 
-Đây là lý do chúng ta có thể dùng bộ so sánh `end`, sau đó `start` và `name` trong ví dụ Java mà không làm thay đổi bảo đảm tối ưu.
+That is why we can use a comparator on `end`, then `start` and `name` in the Java example without altering the optimality guarantee.
 
-## 6. Java 17+ hoàn chỉnh
+## 6. Complete Java 17+
 
-Chương trình sau nhận danh sách `Interval` và trả **một danh sách khoảng được chọn**, không chỉ số lượng. Cài đặt:
+The following program takes a list of `Interval` and returns **a list of selected intervals**, not just the count. Implementation details:
 
-- Dùng `record Interval` chứa tên, `start` và `end`.
-- Kiểm tra `name` khác `null` và `start < end` ngay khi tạo khoảng; các khoảng rỗng hoặc thời gian đảo bị từ chối.
-- Sao chép danh sách đầu vào trước khi sắp, nên **không sửa thứ tự danh sách người gọi**.
-- Sắp theo `end`, sau đó `start` rồi `name` để đầu ra có thể tái lập.
-- Dùng `Long.MIN_VALUE` làm trạng thái `lastEnd` ban đầu; hoạt động cả với thời điểm âm.
-- Chọn khoảng mới khi `interval.start() >= lastEnd`.
+- Uses `record Interval` holding name, `start`, and `end`.
+- Validates non-`null` `name` and `start < end` upon creation; empty or reversed intervals are rejected.
+- Copies the input list before sorting, so **it never mutates the caller's list order**.
+- Sorts by `end`, then `start`, then `name` for reproducible output.
+- Uses `Long.MIN_VALUE` as initial `lastEnd`; works even with negative timestamps.
+- Selects a new interval when `interval.start() >= lastEnd`.
 
-Đặt tên tệp đúng là **`IntervalSchedulingDemo.java`**:
+Name the file exactly **`IntervalSchedulingDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -241,8 +241,8 @@ public final class IntervalSchedulingDemo {
         }
     }
 
-    // Chọn số lượng tối đa khoảng [start,end) không giao nhau.
-    // Không thay đổi thứ tự List đầu vào.
+    // Select the maximum number of non-overlapping [start,end) intervals.
+    // Does not modify the order of the input List.
     public static List<Interval> selectMaximum(
             List<Interval> intervals) {
         Objects.requireNonNull(intervals, "intervals");
@@ -288,7 +288,7 @@ public final class IntervalSchedulingDemo {
         System.out.println("Max count: " + answer.size());
         System.out.println("Selected: " + answer);
 
-        // Các mốc chạm nhau được phép theo khoảng [start,end).
+        // Touching endpoints are permitted under [start,end).
         List<Interval> touching = List.of(
             new Interval("P", -3, 0),
             new Interval("Q", 0, 2),
@@ -297,7 +297,7 @@ public final class IntervalSchedulingDemo {
         );
         System.out.println("Touching: " + selectMaximum(touching));
 
-        // Một khoảng dài không nên chặn ba khoảng ngắn.
+        // One long interval should not block three short ones.
         List<Interval> nested = List.of(
             new Interval("Long", 0, 10),
             new Interval("S1", 0, 3),
@@ -306,7 +306,7 @@ public final class IntervalSchedulingDemo {
         );
         System.out.println("Nested: " + selectMaximum(nested));
 
-        // Hai khoảng cùng kết thúc: chọn theo start, rồi name.
+        // Two intervals with same end: tie-break by start, then name.
         List<Interval> ties = List.of(
             new Interval("B", 2, 4),
             new Interval("A", 1, 4),
@@ -330,14 +330,14 @@ public final class IntervalSchedulingDemo {
 }
 ```
 
-**Biên dịch và chạy** bằng JDK 17 hoặc mới hơn:
+**Compile and run** with JDK 17 or newer:
 
 ```bash
 javac IntervalSchedulingDemo.java
 java IntervalSchedulingDemo
 ```
 
-**Đầu ra chuẩn:**
+**Standard output:**
 
 ```text
 Max count: 4
@@ -350,53 +350,53 @@ Single: [Only[-9,-3)]
 Invalid rejected: true
 ```
 
-### Giải thích chương trình và kết quả
+### Program and Output Explanation
 
-- `sample` có 11 khoảng, chọn **A, D, H, K**. Mọi cặp kề nhau trong kết quả đều thỏa `start(next) >= end(previous)`; thuật toán chọn được tối đa **4** khoảng.
-- `touching` cho thấy `P[-3,0)` và `Q[0,2)` được chọn liên tiếp, vì `0>=0`. `R[2,5)` tiếp tục tương thích, còn `S[4,6)` giao với `R` nên bị bỏ.
-- `nested` có khoảng `Long[0,10)` nhưng ba khoảng `S1,S2,S3` kết thúc lần lượt tại `3,7,10`. Chọn ba khoảng ngắn cho **3** hoạt động, tốt hơn chọn riêng khoảng dài.
-- `ties` có A và B cùng kết thúc ở `4`, nên hàm dùng `start` để xác định thứ tự A trước B, chọn A rồi C. Nếu hòa mà chọn B thay A, vẫn đạt số lượng tối đa `2`.
-- Danh sách rỗng được trả nguyên dạng rỗng; một khoảng hợp lệ duy nhất luôn được chọn.
-- `start=end` bị từ chối để giữ hợp đồng **khoảng không rỗng**, không đánh đồng trường hợp này với một cuộc họp thời lượng bằng `0`.
-- Các lần chọn chỉ lấy tham chiếu tới `Interval` bất biến; `selectMaximum` không thay đổi thứ tự `sample` và không thay đổi thời gian của các phần tử.
+- `sample` has 11 intervals, selecting **A, D, H, K**. Every adjacent pair in the output satisfies `start(next) >= end(previous)`; the algorithm picks the maximum **4** intervals.
+- `touching` shows `P[-3,0)` and `Q[0,2)` are chosen consecutively since `0>=0`. `R[2,5)` remains compatible, while `S[4,6)` overlaps `R` and is skipped.
+- `nested` has `Long[0,10)`, while three intervals `S1,S2,S3` finish at `3,7,10` respectively. Choosing the three short intervals gives **3** activities, beating the single long one.
+- `ties` has A and B both ending at `4`, so the function uses `start` to order A before B, picking A then C. If the tie-breaker chose B instead of A, the maximum count `2` would still be achieved.
+- An empty list is returned as empty; a single valid interval is always selected.
+- `start=end` is rejected to preserve the **non-empty interval** contract rather than conflating it with a `0`-duration meeting.
+- Selections hold references to immutable `Interval` records; `selectMaximum` neither alters `sample` order nor mutates element timestamps.
 
-Dấu ngoặc hiển thị ở `Selected: [A[1,4), ...]` gồm **ngoặc vuông ngoài** của `List.toString()` và ký hiệu `[start,end)` bên trong mỗi `Interval`. Đây là định dạng do ví dụ chủ động định nghĩa, không phải một kiểu dữ liệu lịch đặc biệt của Java.
+The brackets shown in `Selected: [A[1,4), ...]` consist of the **outer square brackets** from `List.toString()` and the `[start,end)` notation inside each `Interval`. This formatting is defined intentionally by the example, not a special Java schedule data type.
 
-## 7. Độ phức tạp thời gian và bộ nhớ
+## 7. Time and Space Complexity
 
-Với `n` khoảng:
+For `n` intervals:
 
-1. **Sắp xếp:** `O(n log n)` thời gian trong trường hợp xấu nhất của một thuật toán sắp xếp so sánh hiệu quả; trong ví dụ Java dùng `List.sort` với comparator của JDK.
-2. **Quét sau khi sắp:** đúng một vòng qua `n` phần tử, mỗi bước so sánh và cập nhật `O(1)`; tổng `O(n)`.
-3. **Tổng thời gian:** **`O(n log n)`** cho quy trình tổng quát.
-4. **Bộ nhớ:** bản ví dụ sao chép danh sách `O(n)` và có thể lưu tối đa `n` khoảng trong `selected`, nên **`O(n)` bộ nhớ phụ**, chưa tính bộ nhớ tạm nội bộ của thuật toán sắp. Không cần cấp lưới theo độ dài trục thời gian.
-5. Nếu đầu vào **đã sắp theo kết thúc tăng dần**, có thể bỏ bước sort và chỉ quét, đạt **`O(n)`** thời gian.
+1. **Sorting:** `O(n log n)` worst-case time for an efficient comparison sort; the Java example uses `List.sort` with a JDK comparator.
+2. **Post-sort scan:** a single pass over `n` elements, each comparison and update in `O(1)`; total `O(n)`.
+3. **Total time:** **`O(n log n)`** in the general procedure.
+4. **Space:** the example clones the list `O(n)` and may store up to `n` intervals in `selected`, giving **`O(n)` auxiliary memory**, excluding internal temporary memory of the sorting routine. No timeline grid needs to be allocated.
+5. If input is **already sorted by finish time ascending**, the sort step can be skipped and scanning alone achieves **`O(n)`** time.
 
-Một số người chỉ quan tâm **số lượng** thay vì lịch chi tiết. Khi đó có thể tăng biến `count` thay vì lưu danh sách `selected`. Nếu sắp tại chỗ được phép thì có thể giảm bộ nhớ đầu ra, nhưng phải xem xét bộ nhớ tạm của thư viện sắp và quyền sửa dữ liệu người gọi. Không nên nói bản mã hiện tại chỉ tốn `O(1)` bộ nhớ: nó có sao chép danh sách và lưu kết quả.
+Some users care only about the **count** rather than the detailed schedule. Then one can increment a `count` variable instead of storing `selected`. If in-place sorting is allowed, output memory can be reduced, though library sort scratch space and caller mutation permissions must be considered. One should not claim the current code uses only `O(1)` memory: it copies the list and stores the output list.
 
-**Độ lớn thời gian không quan trọng đối với số vòng lặp.** Thời điểm có thể là `-1.000.000.000` hoặc `+1.000.000.000` mà thuật toán vẫn chỉ cần sắp `n` cặp `(start,end)`, không phải duyệt từng đơn vị thời gian. Đây là ưu điểm của cách xử lý **theo sự kiện/khoảng** thay vì mô phỏng mọi mốc trên trục thời gian.
+**Timestamp magnitude does not affect loop iterations.** Timestamps can be `-1,000,000,000` or `+1,000,000,000` and the algorithm still sorts `n` `(start,end)` pairs without stepping unit by unit along the timeline. That is the advantage of **interval/event-based** processing over simulating every tick on the timeline.
 
-### Một bảng so sánh cách tiếp cận
+### Approach Comparison Table
 
-| Cách làm | Ý tưởng | Chi phí điển hình | Độ tin cậy tối ưu |
+| Approach | Idea | Typical cost | Optimality reliability |
 |---|---|---|---|
-| Thử mọi tập con | Xét tất cả `2^n` cách chọn, kiểm tra tương thích | Mũ theo `n` | Đúng nếu xét toàn bộ; chỉ dùng làm đối chứng nhỏ |
-| Chọn bắt đầu sớm nhất | Xếp theo `start`, chọn cái đầu hợp lệ | `O(n log n)` | **Không bảo đảm tối ưu** |
-| Chọn thời lượng ngắn nhất | Xếp theo `end-start` | `O(n log n)` | **Không bảo đảm tối ưu** |
-| **Chọn kết thúc sớm nhất** | Xếp theo `end`, lấy khoảng tương thích | **`O(n log n)`** | **Tối ưu** khi mọi khoảng có trọng số bằng nhau |
-| Quy hoạch động có trọng số | Sắp theo `end` và tối ưu chọn/bỏ | Thường `O(n log n)` | Dành cho mục tiêu **tổng giá trị**, không chỉ số lượng |
+| Try all subsets | Test all `2^n` choices, check compatibility | Exponential in `n` | Exact if exhaustive; only for small verification |
+| Earliest start | Sort by `start`, pick first valid | `O(n log n)` | **Does not guarantee optimality** |
+| Shortest duration | Sort by `end-start` | `O(n log n)` | **Does not guarantee optimality** |
+| **Earliest finish** | Sort by `end`, pick compatible | **`O(n log n)`** | **Optimal** when all intervals have equal weight |
+| Weighted DP | Sort by `end` and optimize take/skip | Usually `O(n log n)` | For **total value** objective, not mere count |
 
-### Thứ tự trả về
+### Return Order
 
-Các khoảng trong kết quả xuất hiện theo **thời điểm kết thúc tăng dần**, cũng chính là thứ tự lịch trình. Đây là một danh sách hợp lệ; **không bảo đảm giữ thứ tự ban đầu** của danh sách đầu vào. Nếu bài toán yêu cầu trả **chỉ số gốc**, cần lưu ID/chỉ số gốc trong bản ghi `Interval` khi xây danh sách; sắp xếp tham chiếu mà không mang theo ID sẽ làm mất thông tin vị trí gốc.
+Returned intervals appear in **ascending finish-time order**, which is also chronological schedule order. This is a valid schedule; **preserving original input order is not guaranteed**. If the problem requires returning **original indices**, store the original ID/index inside the `Interval` record when building the list; sorting references without retaining IDs loses original position info.
 
-## 8. Các biến thể rất dễ nhầm với bài toán chuẩn
+## 8. Variants Easily Confused with the Standard Problem
 
-### 8.1. Khoảng có trọng số: không dùng tham lam kết thúc sớm
+### 8.1. Weighted Intervals: Do Not Use Earliest-Finish Greedy
 
-Nếu mỗi công việc có `weight`, `profit` hoặc `score` khác nhau và mục tiêu là **tối đa tổng trọng số**, chọn kết thúc sớm nhất **có thể sai**.
+If each job has a distinct `weight`, `profit`, or `score` and the goal is **maximizing total weight**, picking earliest finish **can fail**.
 
-Ví dụ:
+Example:
 
 ```text
 L: [0,10), weight = 100
@@ -404,138 +404,138 @@ A: [0, 3), weight =   1
 B: [3, 7), weight =   1
 C: [7,10), weight =   1
 
-Tham lam theo kết thúc sớm chọn A, B, C:
-  Số lượng = 3; tổng weight = 3.
+Earliest-finish greedy picks A, B, C:
+  Count = 3; total weight = 3.
 
-Nếu mục tiêu là tối đa weight, chọn L:
-  Số lượng = 1; tổng weight = 100.
+If maximizing weight, pick L:
+  Count = 1; total weight = 100.
 ```
 
-Bài toán có trọng số thường dùng **quy hoạch động**. Sắp các công việc theo `end`. Với công việc thứ `i`, tìm `p(i)` là công việc kết thúc muộn nhất trong những công việc đứng trước `i` mà vẫn tương thích: `end(p(i)) <= start(i)` theo quy ước nửa mở.
+The weighted problem usually uses **dynamic programming**. Sort jobs by `end`. For the `i`-th job, find `p(i)`, the latest-finishing job before `i` that remains compatible: `end(p(i)) <= start(i)` under the half-open convention.
 
-Khi đó đặt `OPT(i)` là tổng trọng số lớn nhất trong `i` công việc đầu, ta có:
+Defining `OPT(i)` as the maximum total weight among the first `i` jobs gives:
 
 \[
 OPT(i)=\max(OPT(i-1),\ weight_i+OPT(p(i))).
 \]
 
-Đây là **weighted interval scheduling**, một bài toán liên quan nhưng khác hợp đồng. Với trọng số đều bằng `1`, tham lam kết thúc sớm giải phiên bản không trọng số đơn giản và nhanh hơn về cấu trúc cài đặt.
+This is **weighted interval scheduling**, a related problem with a different contract. When all weights equal `1`, earliest-finish greedy solves the unweighted version more simply and cleanly.
 
-### 8.2. Tối đa tổng thời gian chiếm dụng
+### 8.2. Maximizing Total Occupied Time
 
-Nếu mục tiêu là **tổng độ dài những khoảng được chọn**, lời giải có thể khác tối đa số lượng. Ví dụ:
+If the objective is the **sum of lengths of chosen intervals**, the solution can differ from maximum count. Example:
 
 ```text
-Long = [0,10)  độ dài 10
-A    = [0, 3)  độ dài 3
-B    = [3, 6)  độ dài 3
-C    = [6, 9)  độ dài 3
+Long = [0,10)  length 10
+A    = [0, 3)  length 3
+B    = [3, 6)  length 3
+C    = [6, 9)  length 3
 ```
 
-Chọn A, B, C đạt **3 công việc** nhưng tổng thời gian là `9`. Chọn Long đạt **1 công việc** nhưng tổng thời gian là `10`. Thuật toán trong bài chỉ tối đa **số lượng**, không hứa tối đa **tổng thời lượng**.
+Picking A, B, C reaches **3 jobs** but total time is `9`. Picking Long reaches **1 job** but total time is `10`. The algorithm in this lesson maximizes **count**, and does not promise to maximize **total duration**.
 
-### 8.3. Bao nhiêu phòng/máy để chứa mọi công việc?
+### 8.3. How Many Rooms/Machines to Hold All Jobs?
 
-Nếu phải thực hiện **tất cả** công việc nhưng được dùng nhiều phòng hoặc nhiều máy, bài toán là **interval partitioning**, không phải chọn tối đa một tập không giao nhau. Mục tiêu có thể là **số tài nguyên tối thiểu** để phục vụ mọi khoảng; một phương án phổ biến là sắp theo `start` và dùng min-heap các thời điểm kết thúc đang sử dụng. Quy tắc “chọn kết thúc sớm nhất” của bài này không trực tiếp giải câu hỏi số phòng cần có.
+If **all** jobs must be executed using multiple rooms or machines, the problem is **interval partitioning**, not selecting one maximum non-overlapping subset. The goal may be the **minimum number of resources** to serve all intervals; a common solution sorts by `start` and maintains a min-heap of finish times currently in use. The "earliest finish" rule of this lesson does not directly answer how many rooms are required.
 
-### 8.4. Số khoảng giao nhau cực đại tại một thời điểm
+### 8.4. Maximum Simultaneous Overlapping Intervals
 
-Bài toán tìm **mức chồng lấn tối đa** của mọi khoảng cũng khác. Có thể dùng sweep line với sự kiện bắt đầu/kết thúc, lưu ý ở cùng thời điểm thì với khoảng `[start,end)`, các sự kiện kết thúc nên được xử lý trước các sự kiện bắt đầu để tránh đếm nhầm khoảng chỉ chạm nhau là chồng lấn.
+Finding the **maximum overlap depth** of all intervals is also distinct. A sweep line with start/end events can be used, noting that at equal timestamps under `[start,end)`, end events should be processed before start events to avoid miscounting touching intervals as overlapping.
 
-### 8.5. Có điều kiện nghỉ hoặc chuyển đổi giữa công việc
+### 8.5. Rest or Transition Gaps Between Jobs
 
-Nếu sau mỗi công việc phải nghỉ thêm `gap` đơn vị thời gian, hai khoảng chỉ tương thích khi:
+If each job requires a `gap` rest period afterward, two intervals are compatible only when:
 
 ```text
 next.start >= previous.end + gap
 ```
 
-Cần dùng kiểu số đủ rộng và tránh tràn trong phép cộng. Nếu `gap` là hằng số không âm chung cho mọi cặp, một dạng tham lam tương tự vẫn có thể chứng minh bằng trao đổi sau khi cập nhật định nghĩa khả thi. Nhưng nếu thời gian chuyển đổi **phụ thuộc cặp công việc**, hoặc có ràng buộc tài nguyên/phụ thuộc, bài toán có thể không còn thỏa tính chất lựa chọn tham lam đơn giản.
+Use a wide enough numeric type to avoid overflow in addition. If `gap` is a uniform non-negative constant across all pairs, a similar greedy rule can still be proved via exchange after updating the feasibility definition. However, if transition time **depends on pairs of jobs**, or involves resource/precedence constraints, the problem may lose the simple greedy-choice property.
 
-## 9. Các lỗi phổ biến
+## 9. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Sắp theo `start` thay vì `end` | Có thể chọn một khoảng dài và bỏ nhiều khoảng ngắn | Sắp theo **kết thúc tăng dần** |
-| Chọn khoảng ngắn nhất | Khoảng ngắn ở giữa có thể chặn hai khoảng nối tiếp | Dùng **kết thúc sớm nhất**, không phải độ dài nhỏ nhất |
-| Dùng `start > lastEnd` với khoảng `[start,end)` | Bỏ các khoảng chạm ranh giới dù hợp lệ | Dùng **`start >= lastEnd`** |
-| Dùng `start >= lastEnd` với khoảng đóng `[start,end]` | Chọn hai khoảng có chung một mốc thời gian | Quy định rõ kiểu khoảng; với khoảng đóng dùng **`>`** |
-| Đếm tối đa số lượng nhưng tự gọi là tối đa doanh thu | Sai mục tiêu khi có trọng số | Tách bài không trọng số và weighted scheduling |
-| Không ghi nhận quy ước khoảng rỗng | `[t,t)` có thể được hiểu khác nhau | Trong bài này yêu cầu **`start < end`** |
-| Chỉ kiểm tra tương thích với khoảng **trước trong đầu vào** | Có thể kiểm tra sai vì thứ tự đầu vào không phải lịch được chọn | Kiểm tra với **`lastEnd` của khoảng đã chọn cuối** |
-| Quên cập nhật `lastEnd` sau khi chọn | Có thể chọn các khoảng giao nhau | Cập nhật bằng `end` ngay khi thêm |
-| Cập nhật `lastEnd` cả khi bỏ | Loại nhầm những khoảng còn tương thích | Chỉ cập nhật khi **chọn** |
-| Dùng `int` và so sánh bằng `x.end-y.end` | Phép trừ có thể tràn số | Dùng `Comparator.comparingLong` / `Long.compare` |
-| Tuyên bố khoảng được chọn là duy nhất | Có thể có nhiều lịch tối ưu cùng số lượng | Trả một phương án tối ưu, dùng tie-break để xác định kết quả |
-| Tự sửa danh sách đầu vào khi không được yêu cầu | Thứ tự đầu vào bị thay đổi | Sao chép trước khi sắp |
-| Không giữ ID/chỉ số gốc | Không thể trả lại vị trí ban đầu đúng | Lưu ID cùng mỗi khoảng nếu đề cần |
-| Thời điểm âm nhưng khởi tạo `lastEnd=0` | Có thể bỏ qua khoảng kết thúc trước `0` | Chọn vô cực âm tương ứng kiểu dữ liệu hoặc xử lý “chưa chọn” |
-| Không kiểm tra công việc có `start >= end` | Định nghĩa khoảng có thể không như thuật toán dự tính | Xác nhận hợp đồng, trong mã từ chối khoảng không dương |
+| Sort by `start` instead of `end` | May pick one long interval and skip many short ones | Sort by **finish time ascending** |
+| Pick shortest interval | A short interval in the middle can block two consecutive ones | Use **earliest finish**, not shortest length |
+| Use `start > lastEnd` with `[start,end)` | Skips valid boundary-touching intervals | Use **`start >= lastEnd`** |
+| Use `start >= lastEnd` with closed `[start,end]` | Selects two intervals sharing a boundary timestamp | Specify interval type clearly; use **`>`** for closed |
+| Maximize count and call it maximizing revenue | Wrong objective when weights exist | Separate unweighted and weighted scheduling |
+| Omit empty-interval convention | `[t,t)` may be interpreted inconsistently | In this lesson require **`start < end`** |
+| Check compatibility only against **previous input element** | May check wrongly since input order is not the chosen schedule | Check against **`lastEnd` of the last selected interval** |
+| Forget to update `lastEnd` after selecting | May select overlapping intervals | Update to `end` immediately when adding |
+| Update `lastEnd` even when skipping | Wrongly eliminates compatible intervals | Update only when **selecting** |
+| Use `int` and compare via `x.end-y.end` | Subtraction can overflow | Use `Comparator.comparingLong` / `Long.compare` |
+| Claim selected intervals are unique | Multiple optimal schedules may share max count | Return one optimal plan; use tie-break for deterministic output |
+| Mutate input list unintentionally | Caller's input order gets altered | Copy before sorting |
+| Omit original ID/index | Cannot return original positions | Store ID with each interval if needed |
+| Negative timestamps with `lastEnd=0` | May skip intervals ending before `0` | Use negative infinity for the data type or a "none selected" flag |
+| Fail to check `start >= end` | Interval meaning may violate algorithm assumptions | Enforce contract; reject non-positive intervals in code |
 
-### Ghi nhớ khác biệt giữa “bỏ” và “chọn”
+### Remember the Difference Between "Skip" and "Select"
 
-Khi một khoảng mới giao với khoảng đã chọn cuối, thuật toán **bỏ qua** nó và giữ nguyên `lastEnd`. Nếu cập nhật `lastEnd` bằng thời điểm kết thúc của một khoảng **đã bị bỏ**, ta vô tình tạo ra ràng buộc từ công việc **không thực hiện**. Điều đó có thể làm mất một lịch tối ưu.
+When a new interval overlaps the last selected interval, the algorithm **skips** it and leaves `lastEnd` unchanged. If we mistakenly update `lastEnd` to the finish time of a **skipped** interval, we inadvertently impose a constraint from a job **not executed**. That can lose an optimal schedule.
 
-Ví dụ: đã chọn `[1,4)`; gặp `[2,100)` thì bỏ. Nếu sai lầm cập nhật `lastEnd=100`, các khoảng `[5,6)`, `[6,7)` sẽ bị bỏ oan. Đúng ra `lastEnd` vẫn là `4` và có thể chọn cả hai khoảng đó.
+Example: `[1,4)` is selected; upon seeing `[2,100)`, skip it. If you wrongly set `lastEnd=100`, intervals `[5,6)` and `[6,7)` would be unjustly rejected. Correctly, `lastEnd` stays `4` and both can be selected.
 
-## 10. Kiểm thử và đối chứng tính tối ưu
+## 10. Testing and Optimality Verification
 
-Một kiểm thử tốt phải kiểm tra cả **tính khả thi** lẫn **số lượng tối ưu**:
+Good tests must verify both **feasibility** and **optimal count**:
 
-1. **Rỗng và một khoảng:** kết quả tương ứng `0` và `1`.
-2. **Khoảng chạm nhau:** `[1,3)` và `[3,5)` chọn được cả hai.
-3. **Khoảng hoàn toàn nằm trong nhau:** nếu một khoảng dài bao nhiều khoảng ngắn nối tiếp, phải chọn các khoảng ngắn khi số lượng lớn hơn.
-4. **Mọi khoảng giao nhau:** chỉ chọn tối đa một.
-5. **Không có khoảng nào giao nhau:** chọn được tất cả.
-6. **Cùng `end` và cùng `start`:** kiểm tra tie-break và tính tương thích.
-7. **Thời điểm âm và cực trị `long`:** không khởi tạo sai `lastEnd`, không trừ hai thời điểm để so sánh.
-8. **Đầu vào chưa sắp hoặc đảo thứ tự:** phải trả số lượng tối ưu không phụ thuộc thứ tự cung cấp.
-9. **Đầu vào không hợp lệ:** `start>=end`, `null`, hoặc phần tử `null` phải bị từ chối đúng hợp đồng.
+1. **Empty and single interval:** results `0` and `1` respectively.
+2. **Touching intervals:** `[1,3)` and `[3,5)` both selected.
+3. **Nested intervals:** if one long interval encloses several consecutive short intervals, the short ones must be chosen when count is larger.
+4. **All overlapping intervals:** at most one selected.
+5. **No overlapping intervals:** all selected.
+6. **Equal `end` and equal `start`:** check tie-breaking and compatibility.
+7. **Negative timestamps and `long` extremes:** no bad `lastEnd` initialization, no subtraction overflow.
+8. **Unsorted or reversed input:** must return optimal count regardless of input order.
+9. **Invalid inputs:** `start>=end`, `null`, or `null` elements must be rejected per contract.
 
-### Đối chứng bằng vét cạn với n nhỏ
+### Brute-Force Cross-Checking for Small n
 
-Với `n` nhỏ (chẳng hạn `n<=15`), có thể xét mọi tập con `2^n`:
+For small `n` (e.g., `n<=15`), inspect all `2^n` subsets:
 
-- Giữ một tập con nếu các khoảng trong đó **đôi một không giao nhau**.
-- Tính số phần tử lớn nhất trong tất cả tập con hợp lệ.
-- So sánh với số lượng thuật toán tham lam trả về.
+- Keep a subset if its intervals are **pairwise non-overlapping**.
+- Compute the maximum size across all valid subsets.
+- Compare against the count returned by the greedy algorithm.
 
-Đây không phải cách tính cho đầu vào lớn vì chi phí tăng theo hàm mũ, nhưng là **oracle kiểm thử** rất mạnh: trên những mảng ngẫu nhiên nhỏ, đối chiếu tham lam với tối ưu vét cạn sẽ giúp phát hiện lỗi ranh giới, hướng sắp xếp và xử lý khoảng chạm nhau.
+This is unusable for large inputs due to exponential cost, but serves as a powerful **testing oracle**: on small random arrays, comparing greedy against brute-force optimum catches boundary bugs, sort-direction mistakes, and touching-interval errors.
 
-**Cách kiểm tra một lịch được trả về:** sắp chính lịch đó theo thời điểm bắt đầu (hoặc xác nhận các khoảng đang theo kết thúc tăng) và kiểm tra với mọi cặp liền kề `start(next) >= end(previous)`. Với các khoảng hợp lệ có thời lượng dương và kết quả theo thứ tự thời gian, tính chất này đủ bảo đảm **không có cặp nào giao nhau**.
+**How to validate a returned schedule:** sort the returned schedule by start time (or verify intervals are in ascending finish order) and check `start(next) >= end(previous)` for every adjacent pair. For valid positive-duration intervals in chronological order, this check suffices to ensure **no pair overlaps**.
 
-## 11. Bài tập tự luyện
+## 11. Self-Practice Exercises
 
-**Bài 1 — Mốc chạm nhau.** Cho `A=[1,3)`, `B=[3,5)`, `C=[2,4)`. Theo quy ước nửa mở, chọn được nhiều nhất bao nhiêu khoảng? Thuật toán kết thúc sớm chọn khoảng nào?
+**Exercise 1 — Touching endpoints.** Given `A=[1,3)`, `B=[3,5)`, `C=[2,4)`. Under half-open intervals, how many intervals can be chosen at most? Which ones does earliest-finish pick?
 
-*Đáp án:* chọn **2** khoảng: A rồi B. C giao với cả A và B.
+*Answer:* select **2** intervals: A then B. C overlaps both A and B.
 
-**Bài 2 — Vì sao chọn bắt đầu sớm sai?** Cho `L=[0,10)`, `A=[1,2)`, `B=[2,3)`, `C=[3,4)`. So sánh lựa chọn bắt đầu sớm với kết thúc sớm.
+**Exercise 2 — Why is earliest start wrong?** Given `L=[0,10)`, `A=[1,2)`, `B=[2,3)`, `C=[3,4)`. Compare earliest-start vs. earliest-finish.
 
-*Đáp án:* bắt đầu sớm chọn L được `1`; kết thúc sớm chọn A, B, C được `3`.
+*Answer:* earliest-start picks L for `1`; earliest-finish picks A, B, C for `3`.
 
-**Bài 3 — Thứ tự hòa.** Cho `A=[1,4)`, `B=[2,4)`, `C=[4,5)`. Có cần luôn chọn A thay B để tối ưu số lượng không?
+**Exercise 3 — Tie-breaking.** Given `A=[1,4)`, `B=[2,4)`, `C=[4,5)`. Must we always pick A over B to optimize count?
 
-*Đáp án:* không. Cả A+C và B+C đều gồm `2` khoảng. Quy tắc phụ chỉ khiến đầu ra dự đoán được.
+*Answer:* no. Both A+C and B+C have `2` intervals. A secondary rule only makes output predictable.
 
-**Bài 4 — Quy ước khoảng.** Hai cuộc họp là `[9,10]` và `[10,11]` theo **khoảng đóng**. Chúng có giao nhau không? Nếu đổi sang `[9,10)` và `[10,11)` thì sao?
+**Exercise 4 — Interval convention.** Two meetings are `[9,10]` and `[10,11]` as **closed intervals**. Do they overlap? What if changed to `[9,10)` and `[10,11)`?
 
-*Đáp án:* khoảng đóng giao tại thời điểm `10`; khoảng nửa mở không giao. Vì vậy điều kiện chọn kế tiếp phụ thuộc quy ước.
+*Answer:* closed intervals overlap at timestamp `10`; half-open intervals do not overlap. Thus the continuation condition depends on the convention.
 
-**Bài 5 — Mục tiêu thay đổi.** Cho `L=[0,10)` trọng số `100`, `A=[0,3)`, `B=[3,7)` và `C=[7,10)` đều trọng số `1`. Tối đa số lượng và tối đa tổng trọng số có cùng lời giải không?
+**Exercise 5 — Changed objective.** Given `L=[0,10)` weight `100`, `A=[0,3)`, `B=[3,7)`, and `C=[7,10)` each weight `1`. Do maximizing count and maximizing total weight share the same solution?
 
-*Đáp án:* không. Tối đa số lượng chọn A, B, C (`3` việc); tối đa trọng số chọn L (trọng số `100`).
+*Answer:* no. Maximizing count picks A, B, C (`3` jobs); maximizing weight picks L (weight `100`).
 
-**Bài 6 — Bất biến.** Giả sử `lastEnd=4`, đã chọn `[1,4)`, rồi xét `[2,100)`, `[5,6)`, `[6,7)`. Thuật toán xử lý thế nào?
+**Exercise 6 — Invariant.** Suppose `lastEnd=4`, `[1,4)` was chosen, then we inspect `[2,100)`, `[5,6)`, `[6,7)`. How does the algorithm process them?
 
-*Đáp án:* bỏ `[2,100)` mà **không sửa `lastEnd`**, sau đó chọn `[5,6)` và `[6,7)`.
+*Answer:* skip `[2,100)` **without modifying `lastEnd`**, then select `[5,6)` and `[6,7)`.
 
-**Bài 7 — Tự viết kiểm thử.** Viết một hàm vét cạn cho tối đa `12` khoảng nửa mở có `start<end`; sinh nhiều bộ khoảng ngẫu nhiên và kiểm tra `selectMaximum` trả đúng số lượng tối đa. Hãy thử thêm các trường hợp `start<0` và nhiều `end` bằng nhau.
+**Exercise 7 — Write your own test.** Write a brute-force checker for up to `12` half-open intervals with `start<end`; generate multiple random sets and verify `selectMaximum` returns the exact maximum count. Include cases with `start<0` and multiple equal `end` values.
 
-*Gợi ý:* duyệt các bitmask từ `0` đến `(1<<n)-1`, trích các khoảng được chọn, sắp chúng theo `start` rồi kiểm tra điều kiện tương thích. Lấy max kích thước của các mask hợp lệ.
+*Hint:* iterate bitmasks from `0` to `(1<<n)-1`, extract selected intervals, sort them by `start`, and verify compatibility. Take the max size of valid masks.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Bài toán chọn nhiều khoảng không giao nhau nhất trên một tài nguyên với mọi công việc có trọng số bằng nhau được giải tối ưu bằng cách luôn chọn khoảng kết thúc sớm nhất còn tương thích.** Sắp theo `end` tăng dần, quét từng khoảng, chọn khi `start>=lastEnd` theo quy ước `[start,end)`, rồi chỉ cập nhật `lastEnd` khi thật sự chọn.
+**Selecting the maximum number of non-overlapping intervals on a single resource with equal-weight jobs is solved optimally by always choosing the earliest-finishing compatible interval.** Sort by `end` ascending, scan intervals, select when `start>=lastEnd` under the `[start,end)` convention, and update `lastEnd` only when actually selecting.
 
-Phép trao đổi chứng minh rằng thay khoảng đầu trong một lịch tối ưu bằng khoảng kết thúc sớm nhất **không làm mất khả năng chọn các khoảng sau**, nên có thể tiếp tục tham lam trên bài toán con. Thuật toán có thời gian **`O(n log n)`** khi cần sắp xếp và **`O(n)`** nếu đã sắp. Cần phân biệt rõ **khoảng nửa mở/đóng**, **tối đa số lượng với tối đa trọng số**, và **bỏ khoảng với cập nhật trạng thái** để tránh áp dụng sai.
+The exchange argument proves that replacing the first interval in an optimal schedule with the earliest-finishing interval **does not forfeit the ability to select subsequent intervals**, allowing greedy to continue on the subproblem. The algorithm runs in **`O(n log n)`** time when sorting is needed and **`O(n)`** if already sorted. Distinguish clearly between **half-open/closed intervals**, **maximizing count vs. maximizing weight**, and **skipping an interval vs. updating state** to avoid misapplication.

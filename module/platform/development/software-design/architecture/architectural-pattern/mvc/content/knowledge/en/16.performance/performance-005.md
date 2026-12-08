@@ -1,80 +1,80 @@
-# Bộ nhớ đệm cho dữ liệu nghiệp vụ và dữ liệu trình bày
+# Caching Business Data and Presentation Data
 
-Trong ứng dụng web theo kiến trúc **MODEL_VIEW_CONTROLLER (MVC)**, một request thường đọc dữ liệu từ kho lưu trữ, chuyển dữ liệu qua tầng ứng dụng rồi dựng ViewModel hoặc response để trả về trình duyệt. Khi nhiều request lặp lại cùng một phép đọc, ứng dụng có thể phải truy vấn cơ sở dữ liệu, gọi dịch vụ bên ngoài, tính toán hoặc render cùng một nội dung nhiều lần. **Bộ nhớ đệm (cache)** giúp giữ lại kết quả có thể tái sử dụng để giảm thời gian phản hồi và tải cho các thành phần phía sau.
+In a **MODEL_VIEW_CONTROLLER (MVC)** web application, a request typically reads data from a data store, passes it through the application layer, and builds a ViewModel or response to return to the browser. When multiple requests repeat the same read, the application may query the database, call external services, compute results, or render identical content repeatedly. **Caching** keeps reusable results so subsequent reads reduce response latency and downstream load.
 
-Cache có thể chứa dữ liệu nghiệp vụ như thông tin sản phẩm, danh mục hoặc cấu hình; cũng có thể chứa dữ liệu trình bày như ViewModel, kết quả tổng hợp, fragment HTML hoặc response HTTP. Hai loại dữ liệu này có vòng đời, yêu cầu nhất quán và phạm vi người dùng khác nhau. Chọn sai dữ liệu hoặc cache key có thể làm giao diện hiển thị thông tin cũ, lộ dữ liệu giữa người dùng hoặc khiến thao tác nghiệp vụ dựa trên một trạng thái không còn đúng.
+Caches can store business data such as product details, catalogs, or configuration; they can also store presentation data such as ViewModels, aggregated results, HTML fragments, or HTTP responses. These two categories differ in lifecycle, consistency requirements, and user scope. Choosing the wrong data or cache key can cause the UI to display stale information, leak data across users, or base business operations on outdated state.
 
-Bài học này trình bày cách phân biệt cache nghiệp vụ và cache trình bày, các tầng cache trong ứng dụng MVC, chiến lược đọc/ghi, TTL và invalidation, kiểm soát dữ liệu cũ, xử lý cache stampede, bảo mật cache key và cách triển khai bằng Spring Cache/Redis.
+This lesson explains how to distinguish business data caching from presentation data caching, caching layers in MVC applications, read/write strategies, TTL and invalidation, staleness control, cache stampede mitigation, cache key security, and implementation using Spring Cache and Redis.
 
-## 1. Cache giải quyết vấn đề gì?
+## 1. What Problem Does Caching Solve?
 
-Cache lưu một bản sao kết quả đã được tính hoặc đọc trước đó để lần truy cập sau có thể lấy nhanh hơn. Thay vì mỗi request đều đi đến database hoặc dịch vụ bên ngoài, ứng dụng kiểm tra cache trước. Nếu có dữ liệu phù hợp và còn hiệu lực, ứng dụng sử dụng kết quả đó; nếu không, nó tải từ nguồn chính rồi có thể lưu vào cache.
+A cache stores a copy of previously computed or read results so subsequent accesses retrieve them faster. Instead of every request hitting the database or external services, the application checks the cache first. If valid matching data exists, the application reuses it; otherwise, it loads from the primary source and may populate the cache.
 
-Ví dụ:
+Examples:
 
-- Trang danh mục sản phẩm được nhiều người truy cập nhưng dữ liệu chỉ thay đổi vài lần mỗi ngày.
-- Menu điều hướng được dựng từ cấu hình giống nhau cho nhiều request.
-- Trang chi tiết sản phẩm cần dữ liệu từ nhiều bảng và một dịch vụ đánh giá.
-- Dashboard cần tính tổng số đơn theo trạng thái, phép tính tốn kém nhưng không cần cập nhật từng mili giây.
-- Một ViewModel có cùng nội dung cho nhiều request trong cùng ngôn ngữ và cùng phạm vi quyền.
+- A product catalog page receives heavy traffic while data changes only a few times per day.
+- A navigation menu is constructed from configuration shared across many requests.
+- A product detail page combines data from multiple tables and a reviews service.
+- A dashboard counts orders by status—an expensive computation that does not need millisecond-fresh updates.
+- A ViewModel produces identical content across many requests with the same language and permission scope.
 
-Cache có thể giảm:
+Caching can reduce:
 
-- Số lần truy vấn database hoặc gọi dịch vụ phụ thuộc.
-- Độ trễ mạng giữa các thành phần.
-- CPU dành cho tính toán và chuyển đổi dữ liệu lặp lại.
-- Thời gian dựng response nếu có thể tái sử dụng một biểu diễn đã tạo.
-- Tải đỉnh lên hệ thống khi nhiều người đọc cùng dữ liệu.
+- Database queries or dependent service calls.
+- Network latency between components.
+- CPU spent on repeated calculations and data transformations.
+- Response construction time when a prebuilt representation can be reused.
+- Peak load on backend systems when many users read the same data.
 
-Cache cũng có chi phí: bộ nhớ, serialization, quản lý key, đồng bộ, invalidation, vận hành Redis hoặc cache server và nguy cơ dữ liệu lỗi thời. Cache không tự làm ứng dụng nhanh hơn nếu dữ liệu ít được tái sử dụng hoặc chi phí tra cứu cache cao hơn chi phí đọc nguồn.
+Caching also carries costs: memory, serialization, key management, synchronization, invalidation, operating Redis or a cache server, and the risk of stale data. Caching does not automatically make an application faster if data is rarely reused or cache lookup costs exceed source reads.
 
-## 2. Phân biệt cache dữ liệu nghiệp vụ và cache dữ liệu trình bày
+## 2. Distinguishing Business Data Caching from Presentation Data Caching
 
-### Cache dữ liệu nghiệp vụ
+### Business Data Caching
 
-Cache dữ liệu nghiệp vụ lưu dữ liệu gần với mô hình miền hoặc kết quả đọc nghiệp vụ, thường được nhiều use case sử dụng. Ví dụ:
+Business data caching stores data close to the domain model or business read results, often shared across multiple use cases. Examples:
 
-- Thông tin sản phẩm, giá niêm yết hoặc danh mục.
-- Cấu hình thuế, quy tắc vận chuyển hoặc bảng mã.
-- Hồ sơ công khai của tổ chức.
-- Kết quả tra cứu quyền hoặc chính sách nếu có chiến lược cập nhật phù hợp.
-- Dữ liệu tham chiếu ít thay đổi như quốc gia, loại tiền tệ hoặc danh sách trạng thái.
+- Product details, list prices, or catalogs.
+- Tax configuration, shipping rules, or lookup tables.
+- Public organization profiles.
+- Permission or policy lookups when backed by an appropriate update strategy.
+- Slowly changing reference data such as countries, currencies, or status lists.
 
-Cache nghiệp vụ cần được thiết kế theo ý nghĩa và độ mới của dữ liệu. Nếu giá, tồn kho hoặc trạng thái đơn hàng có thể thay đổi thường xuyên và ảnh hưởng đến quyết định ghi, không nên dùng một bản cache cũ làm căn cứ cuối cùng để xác nhận giao dịch.
+Business caches must be designed around data semantics and freshness. If prices, inventory, or order statuses change frequently and affect write decisions, do not rely on a stale cached copy as the final authority to confirm transactions.
 
-### Cache dữ liệu trình bày
+### Presentation Data Caching
 
-Cache dữ liệu trình bày lưu kết quả đã được chuẩn bị cho một View hoặc response cụ thể. Ví dụ:
+Presentation data caching stores results prepared for a specific View or response. Examples:
 
-- ViewModel trang chi tiết sản phẩm.
-- Danh sách sản phẩm đã phân trang và sắp xếp.
-- Kết quả tổng hợp dùng cho dashboard.
-- Fragment HTML hoặc nội dung menu.
-- Response JSON đã định dạng theo locale.
+- Product detail page ViewModel.
+- Paginated and sorted product lists.
+- Aggregated results for a dashboard.
+- HTML fragments or navigation menu markup.
+- Locale-formatted JSON responses.
 
-Cache trình bày có thể phụ thuộc vào nhiều yếu tố ngoài dữ liệu nghiệp vụ: ngôn ngữ, múi giờ, quyền, vai trò, tenant, bộ lọc, phân trang, theme hoặc feature flag. Nếu cache key không phản ánh các yếu tố ảnh hưởng đến nội dung, người dùng có thể nhận nhầm biểu diễn hoặc xem dữ liệu không thuộc quyền của họ.
+Presentation caches can depend on many factors beyond business data: language, time zone, permissions, roles, tenant, filters, pagination, themes, or feature flags. If the cache key omits factors affecting output, users may receive the wrong representation or see data they are not authorized to access.
 
-### So sánh
+### Comparison
 
-| Tiêu chí | Cache dữ liệu nghiệp vụ | Cache dữ liệu trình bày |
+| Criterion | Business Data Cache | Presentation Data Cache |
 |---|---|---|
-| Nội dung | Dữ liệu hoặc kết quả đọc gần miền nghiệp vụ | ViewModel, DTO, fragment hoặc response |
-| Người dùng | Có thể được nhiều use case tái sử dụng | Thường gắn với một màn hình hoặc hợp đồng response |
-| Phụ thuộc | ID, tenant, phiên bản dữ liệu, trạng thái miền | Dữ liệu nguồn cộng locale, quyền, filter, sort, page và cấu hình giao diện |
-| Vòng đời | Theo chính sách cập nhật dữ liệu nghiệp vụ | Theo độ mới mà giao diện chấp nhận |
-| Rủi ro chính | Dùng dữ liệu miền cũ trong quyết định nghiệp vụ | Hiển thị sai nội dung, lẫn người dùng hoặc lộ dữ liệu |
-| Ví dụ | `product:42` | `product-detail:42:vi-VN:public:v3` |
+| Contents | Domain-near data or read projections | ViewModels, DTOs, fragments, or responses |
+| Consumers | Reusable across multiple use cases | Typically tied to a screen or response contract |
+| Dependencies | ID, tenant, data version, domain state | Source data plus locale, permissions, filters, sort, page, and UI config |
+| Lifecycle | Governed by business data update policies | Governed by acceptable UI staleness |
+| Primary Risk | Making business decisions using stale domain data | Rendering wrong content, mixing users, or leaking data |
+| Example | `product:42` | `product-detail:42:vi-VN:public:v3` |
 
-Hai nhóm không hoàn toàn tách biệt về kỹ thuật. Một projection có thể vừa là kết quả đọc nghiệp vụ vừa là đầu vào để dựng ViewModel. Điều quan trọng là xác định ai sử dụng dữ liệu, dữ liệu phụ thuộc vào yếu tố nào và yêu cầu nhất quán ra sao.
+Technically, the two groups are not strictly disjoint. A projection can serve both as a business read result and as input to build a ViewModel. What matters is identifying who uses the data, what factors it depends on, and what consistency is required.
 
-## 3. Cache nằm ở đâu trong kiến trúc MVC?
+## 3. Where Does Caching Live in MVC Architecture?
 
-Một ứng dụng web có thể có nhiều tầng cache. Chúng phục vụ những mục đích khác nhau và không thay thế lẫn nhau.
+A web application can employ multiple cache layers. They serve different purposes and do not replace one another.
 
 ```mermaid
 flowchart TD
-    U[Trình duyệt] --> B[Browser cache / HTTP cache]
-    B -->|Cache miss hoặc revalidate| W[Web server / reverse proxy]
+    U[Browser] --> B[Browser cache / HTTP cache]
+    B -->|Cache miss or revalidate| W[Web server / reverse proxy]
     W --> C[Controller]
     C --> A[Application / Query Service]
     A --> L1[In-memory cache]
@@ -90,45 +90,45 @@ flowchart TD
     V --> B
 ```
 
-Sơ đồ là mô hình khái quát; một request không nhất thiết đi qua tất cả các tầng. Ví dụ, HTTP cache có thể trả response mà không gọi Controller; cache trong application service có thể trả projection trước khi repository truy vấn database.
+This diagram is a conceptual model; a request does not necessarily pass through all layers. For example, an HTTP cache can serve a response without invoking the Controller; an application service cache can return a projection before the repository queries the database.
 
-### Các tầng thường gặp
+### Common Layers
 
-| Tầng | Vị trí | Ví dụ | Phạm vi |
+| Layer | Location | Example | Scope |
 |---|---|---|---|
-| Browser cache | Trình duyệt | CSS, JavaScript, ảnh, response có cache header | Một trình duyệt/người dùng |
-| HTTP/reverse proxy cache | CDN hoặc proxy | Trang công khai, ảnh, response GET công khai | Có thể dùng chung nhiều người |
-| Application cache | Service hoặc query layer | Dữ liệu tham chiếu, projection | Một instance hoặc nhiều instance |
-| Distributed cache | Redis/Memcached | Dữ liệu dùng chung giữa các instance | Cụm ứng dụng |
-| ORM first-level cache | Persistence context/session | Entity đã tải trong transaction/session | Một persistence context |
-| ORM second-level/query cache | ORM/provider | Entity hoặc kết quả query theo cấu hình | Có thể chia sẻ giữa session trong cùng hệ thống |
+| Browser cache | Browser | CSS, JavaScript, images, responses with cache headers | Single browser/user |
+| HTTP/reverse proxy cache | CDN or proxy | Public pages, images, public GET responses | Can be shared across users |
+| Application cache | Service or query layer | Reference data, projections | Single instance or multi-instance |
+| Distributed cache | Redis/Memcached | Data shared across instances | Application cluster |
+| ORM first-level cache | Persistence context/session | Entities loaded within transaction/session | Single persistence context |
+| ORM second-level/query cache | ORM/provider | Entities or query results per configuration | Shareable across sessions in the system |
 
-Không nên bật tất cả các tầng cache theo mặc định. Mỗi tầng cần một mục tiêu, chính sách hết hạn và cách xử lý khi dữ liệu thay đổi.
+Do not enable every cache layer by default. Each layer needs a clear goal, expiration policy, and update strategy.
 
-## 4. Chọn dữ liệu nào đáng cache?
+## 4. Choosing Which Data Is Worth Caching
 
-Một dữ liệu phù hợp để cache thường có một hoặc nhiều đặc điểm:
+Data suited for caching usually exhibits one or more characteristics:
 
-- Được đọc thường xuyên hơn nhiều so với được ghi.
-- Chi phí đọc hoặc tính toán cao.
-- Nhiều request cần cùng một kết quả.
-- Dữ liệu thay đổi có thể nhận biết và có cách invalidation.
-- Ứng dụng chấp nhận được một khoảng thời gian dữ liệu chưa phản ánh thay đổi mới nhất.
+- Read far more frequently than written.
+- Expensive to read or compute.
+- Many requests need the exact same result.
+- Data changes are detectable and can be invalidated.
+- The application tolerates a window where cached data lags behind the latest update.
 
-Trước khi cache, hãy đo:
+Before caching, measure:
 
-1. Request nào đang chậm và phần thời gian nào dành cho database, dịch vụ ngoài, CPU hoặc render?
-2. Cùng một dữ liệu có được đọc lặp lại không?
-3. Tỷ lệ hit dự kiến có đủ cao để bù chi phí cache không?
-4. Khi dữ liệu thay đổi, cần cập nhật cache ngay hay có thể chấp nhận stale trong một khoảng thời gian?
-5. Dữ liệu có phụ thuộc vào người dùng, tenant hoặc quyền không?
-6. Cache miss hoặc cache server không khả dụng thì hệ thống có thể tiếp tục không?
+1. Which requests are slow, and how much time goes to database, external services, CPU, or rendering?
+2. Is the exact same data read repeatedly?
+3. Will the expected hit rate justify caching overhead?
+4. When data changes, must the cache update immediately, or is bounded staleness acceptable?
+5. Does the data depend on user, tenant, or permissions?
+6. Can the system continue operating on cache misses or cache server outages?
 
-Không cache chỉ vì một phương thức được gọi nhiều lần. Nếu truy vấn đã rất nhanh, dữ liệu ít lặp lại hoặc cache key có cardinality rất lớn, cache có thể làm hệ thống phức tạp hơn mà không đem lại lợi ích đáng kể.
+Do not cache merely because a method is called often. If the query is already very fast, data rarely repeats, or cache keys have huge cardinality, caching can add complexity without meaningful gains.
 
-## 5. Cache-aside (lazy loading)
+## 5. Cache-Aside (Lazy Loading)
 
-Cache-aside là chiến lược phổ biến trong ứng dụng: tầng ứng dụng chủ động kiểm tra cache; nếu miss thì đọc nguồn chính, đưa kết quả vào cache rồi trả về.
+Cache-aside is the standard application pattern: the application checks the cache first; on a miss, it reads the primary source, writes the result into the cache, and returns it.
 
 ```mermaid
 sequenceDiagram
@@ -140,29 +140,29 @@ sequenceDiagram
     alt Cache hit
         Cache-->>C: Product snapshot
     else Cache miss
-        Cache-->>C: Không có dữ liệu
+        Cache-->>C: Not found
         C->>DB: SELECT product 42
         DB-->>C: Product data
         C->>Cache: SET product:42 + TTL
     end
-    C-->>C: Trả kết quả cho use case
+    C-->>C: Return result to use case
 ```
 
-Ưu điểm:
+Advantages:
 
-- Chỉ dữ liệu thực sự được đọc mới có cơ hội vào cache.
-- Ứng dụng kiểm soát rõ lúc nào tải và lúc nào ghi cache.
-- Cache có thể bị xóa hoặc mất mà dữ liệu chính vẫn còn ở database.
-- Dễ áp dụng cho query service và repository đọc.
+- Only data actually requested enters the cache.
+- The application explicitly controls when to load and when to write the cache.
+- The cache can be flushed or lost while authoritative data remains in the database.
+- Easy to apply to query services and read repositories.
 
-Nhược điểm:
+Disadvantages:
 
-- Lần đọc đầu tiên sau khi miss vẫn phải truy vấn nguồn.
-- Nhiều request đồng thời cùng miss có thể cùng tải một dữ liệu.
-- Ứng dụng phải quản lý invalidation khi dữ liệu được cập nhật.
-- Có thể có khoảng thời gian cache cũ sau khi database đã commit.
+- The first read after a miss still queries the primary source.
+- Multiple concurrent misses can load the same data simultaneously.
+- The application must manage invalidation on updates.
+- A brief window of stale cache can occur after database commits.
 
-### Ví dụ cache-aside bằng Spring Cache
+### Cache-Aside Example with Spring Cache
 
 ```java
 @Service
@@ -182,38 +182,38 @@ class ProductQueryService {
 }
 ```
 
-Khi cache đã có key, Spring Cache có thể trả giá trị mà không gọi thân phương thức. Khi miss, phương thức được thực thi và kết quả được lưu theo cấu hình cache manager. Ví dụ giả định `ProductViewData` là một DTO bất biến phù hợp để serialize/cache; không nên mặc định lưu entity JPA đang được quản lý cùng proxy lazy.
+When the key exists in the cache, Spring Cache returns the stored value without invoking the method body. On a miss, the method executes and the result is stored per the cache manager configuration. This example assumes `ProductViewData` is an immutable DTO suited for serialization/caching; do not store managed JPA entities with lazy proxies by default.
 
-Spring Cache dùng proxy/interceptor trong cấu hình phổ biến. Gọi một phương thức `@Cacheable` từ phương thức khác trong cùng instance (self-invocation) thường không đi qua proxy, nên annotation có thể không được áp dụng. Hãy gọi qua bean được proxy hoặc dùng API cache rõ ràng nếu cần.
+Spring Cache uses proxies/interceptors in typical configurations. Calling a `@Cacheable` method from another method on the same instance (self-invocation) usually bypasses the proxy, so the annotation may not apply. Call through a proxied bean or use the explicit cache API when needed.
 
-## 6. Read-through, write-through và write-behind
+## 6. Read-Through, Write-Through, and Write-Behind
 
-Ngoài cache-aside, có những chiến lược khác. Tên gọi có thể khác đôi chút giữa sản phẩm cache, nhưng ý nghĩa chung như sau:
+Beyond cache-aside, other strategies exist. Naming varies slightly across cache products, but the general concepts are:
 
-| Chiến lược | Khi đọc | Khi ghi | Đặc điểm |
+| Strategy | On Read | On Write | Characteristics |
 |---|---|---|---|
-| Cache-aside | Ứng dụng kiểm tra cache, miss thì đọc nguồn | Ứng dụng ghi nguồn rồi cập nhật/xóa cache | Linh hoạt, ứng dụng quản lý cache |
-| Read-through | Cache tự lấy từ loader khi miss | Ghi theo chiến lược khác | Logic tải được tích hợp với cache layer |
-| Write-through | Đọc từ cache sau khi có dữ liệu | Ghi qua cache và cập nhật nguồn theo cơ chế đồng bộ | Đơn giản cho caller nhưng cần phối hợp độ bền và lỗi |
-| Write-behind/write-back | Đọc từ cache | Cache nhận ghi trước, cập nhật nguồn sau | Có thể giảm độ trễ ghi nhưng rủi ro mất dữ liệu và phức tạp cao |
+| Cache-aside | App checks cache; on miss reads source | App writes source, then updates/evicts cache | Flexible; app manages the cache |
+| Read-through | Cache invokes loader on miss | Writes handled by another strategy | Loading logic integrated into cache layer |
+| Write-through | Reads from cache once populated | Writes through cache and updates source synchronously | Simple for callers but must coordinate durability and errors |
+| Write-behind/write-back | Reads from cache | Cache accepts write first, updates source asynchronously | Can reduce write latency but carries data loss risk and high complexity |
 
-### Read-through
+### Read-Through
 
-Read-through phù hợp khi cache layer có loader để tự tải dữ liệu khi key chưa tồn tại. Caller chỉ yêu cầu đọc; cache quyết định gọi nguồn. Nó có thể giảm mã lặp, nhưng cần hiểu cơ chế loader, timeout, lỗi và đồng bộ của sản phẩm cache.
+Read-through fits when the cache layer has a loader to fetch data automatically on a miss. The caller only requests a read; the cache decides when to call the source. This reduces boilerplate, though you must understand your cache product's loader mechanics, timeouts, errors, and concurrency behavior.
 
-### Write-through
+### Write-Through
 
-Write-through thường ghi cache và nguồn dữ liệu như một phần của thao tác ghi. Tuy nhiên, nếu database và cache là hai hệ thống độc lập, không thể mặc định một lệnh ghi đơn giản tạo ra transaction nguyên tử xuyên cả hai. Cần xác định điều gì xảy ra khi database thành công nhưng cache thất bại hoặc ngược lại.
+Write-through updates the cache and data source as part of the write operation. However, when the database and cache are separate systems, do not assume a simple write creates an atomic transaction across both. Define what happens if the database write succeeds while the cache update fails or vice versa.
 
-### Write-behind
+### Write-Behind
 
-Write-behind trì hoãn ghi xuống nguồn chính. Nó có thể hữu ích trong một số hệ thống có yêu cầu throughput cao và chấp nhận cơ chế durability riêng, nhưng không phù hợp làm lựa chọn mặc định cho dữ liệu nghiệp vụ quan trọng. Nếu cache mất trước khi ghi xuống database, dữ liệu có thể mất. Cần queue bền vững, retry, ordering và giám sát.
+Write-behind defers writes to the primary data store. It can help in high-throughput systems with dedicated durability mechanisms, yet it is not a safe default for critical business data. If the cache loses data before flushing to the database, updates are lost. It requires durable queues, retries, ordering, and monitoring.
 
-Với nhiều ứng dụng MVC thông thường, cache-aside cùng invalidation sau commit là lựa chọn dễ kiểm soát hơn.
+For most standard MVC applications, cache-aside combined with post-commit invalidation is easier to reason about and control.
 
-## 7. Cache dữ liệu nghiệp vụ
+## 7. Caching Business Data
 
-Cache nghiệp vụ nên chứa dữ liệu có ý nghĩa rõ ràng và có thể tái sử dụng giữa các use case. Ví dụ, thông tin sản phẩm công khai có thể được cache theo `productId` và phiên bản dữ liệu.
+Business caches should hold well-defined data reusable across use cases. For instance, public product info can be cached by `productId` and data version.
 
 ```java
 public record ProductSnapshot(
@@ -226,33 +226,33 @@ public record ProductSnapshot(
 ) {}
 ```
 
-Snapshot là bản dữ liệu đọc; nó không phải entity đang được quản lý bởi ORM. Khi use case cần thay đổi sản phẩm, application service vẫn tải hoặc xác minh entity mới nhất và áp dụng hành vi miền.
+A snapshot is a read-only representation; it is not an ORM-managed entity. When a use case modifies a product, the application service still loads or verifies the latest entity and applies domain behavior.
 
-### Không dùng cache cũ để quyết định giao dịch quan trọng
+### Do Not Base Critical Transactions on Stale Cache
 
-Các dữ liệu như tồn kho, số dư, hạn mức, giá chốt đơn hoặc trạng thái thanh toán có thể ảnh hưởng trực tiếp đến tính đúng đắn của giao dịch. Cache có thể hữu ích cho hiển thị sơ bộ, nhưng trước khi commit cần xác minh ở nguồn có thẩm quyền và áp dụng transaction/locking/constraint phù hợp.
+Data such as inventory, account balances, quotas, checkout prices, or payment status directly affects transaction correctness. Caches can serve initial displays, but before committing, verify against the authoritative source with proper transactions, locking, or constraints.
 
-Ví dụ, trang sản phẩm có thể hiển thị số lượng còn hàng từ cache với độ trễ vài giây. Khi người dùng đặt hàng, service phải kiểm tra và giữ/giảm tồn kho bằng thao tác có tính nhất quán ở backend. Không chỉ đọc số lượng từ cache rồi kết luận rằng đơn chắc chắn có thể được tạo.
+For example, a product page may display stock counts from a cache delayed by a few seconds. When a user places an order, the service must check and reserve/decrement inventory consistently in the backend—never rely solely on the cached quantity to guarantee an order can be fulfilled.
 
-### Cache dữ liệu tham chiếu
+### Caching Reference Data
 
-Danh sách quốc gia, loại tiền tệ, loại sản phẩm hoặc cấu hình ít thay đổi thường phù hợp hơn. Có thể đặt TTL dài và xóa cache khi quản trị viên cập nhật cấu hình.
+Lists of countries, currencies, product categories, or rarely changing settings are better candidates. You can configure longer TTLs and evict entries when administrators update configuration.
 
-## 8. Cache ViewModel và dữ liệu trình bày
+## 8. Caching ViewModels and Presentation Data
 
-Cache ViewModel có thể giảm chi phí tổng hợp dữ liệu, định dạng hoặc gọi nhiều query cho một màn hình. Tuy nhiên, ViewModel thường chứa các yếu tố phụ thuộc vào người dùng và ngữ cảnh hiển thị.
+Caching ViewModels reduces aggregation, formatting, or multi-query costs for a screen. However, ViewModels frequently depend on user context and display settings.
 
-Ví dụ một trang tổng quan công khai có thể được tạo từ:
+For instance, a public overview page might combine:
 
-- Tên và mô tả sản phẩm.
-- Tên danh mục.
-- Nhãn trạng thái đã dịch.
-- Tổng số đánh giá.
-- URL ảnh.
+- Product name and description.
+- Category name.
+- Localized status label.
+- Total review count.
+- Image URLs.
 
-Nếu cùng một nội dung được hiển thị cho nhiều người dùng, có thể cache ViewModel theo ID sản phẩm và locale. Nhưng nếu ViewModel có `showEditButton`, giá riêng theo nhóm khách hàng hoặc dữ liệu chỉ một tenant được xem, cache key phải phản ánh đúng phạm vi đó hoặc dữ liệu không nên được cache dùng chung.
+If identical content is displayed to many users, you can cache the ViewModel by product ID and locale. But if the ViewModel contains `showEditButton`, customer-tier pricing, or tenant-restricted data, the cache key must reflect that scope—or the data should not be shared in a common cache.
 
-### Ví dụ cache ViewModel theo locale
+### Example: Caching a ViewModel by Locale
 
 ```java
 @Service
@@ -271,82 +271,82 @@ class ProductPageService {
 }
 ```
 
-Ví dụ này phù hợp khi nội dung không phụ thuộc vào quyền riêng tư khác của người dùng. Nếu có giá theo tenant, nội dung theo vai trò hoặc feature flag, cần bổ sung các yếu tố đó vào key hoặc tách phần cá nhân hóa khỏi phần dùng chung.
+This works when content does not depend on per-user privacy rules. If tenant pricing, role-based content, or feature flags apply, include them in the key or separate personalized sections from shared sections.
 
-### Cache fragment thay vì toàn trang
+### Cache Fragments Instead of Full Pages
 
-Một trang có thể kết hợp phần công khai và phần cá nhân hóa. Thay vì cache toàn bộ HTML, có thể cache phần menu công khai hoặc danh sách danh mục, rồi render phần thông tin tài khoản riêng theo request. Cách này giảm nguy cơ cache nhầm nội dung giữa người dùng.
+A page often mixes public content and personalized content. Rather than caching the entire HTML page, cache the public navigation menu or category list while rendering account details per request. This lowers the risk of serving one user's content to another.
 
-## 9. Thiết kế cache key
+## 9. Cache Key Design
 
-Cache key xác định một mục dữ liệu. Key cần:
+A cache key identifies a stored entry. Keys should:
 
-- Có namespace để phân biệt loại dữ liệu.
-- Chứa định danh của tài nguyên hoặc query.
-- Bao gồm mọi yếu tố làm thay đổi kết quả.
-- Có dạng chuẩn để tránh nhiều key cho cùng một ý nghĩa.
-- Không chứa bí mật hoặc dữ liệu cá nhân nhạy cảm.
+- Include a namespace separating data types.
+- Contain the resource or query identifier.
+- Capture every factor that alters the output.
+- Follow a canonical format so equivalent inputs yield the same key.
+- Exclude secrets or sensitive personal data.
 
-Ví dụ:
+Examples:
 
-| Dữ liệu | Key có thể dùng |
+| Data | Candidate Key |
 |---|---|
-| Snapshot sản phẩm | `product:v2:{productId}` |
-| Danh sách công khai theo locale | `catalog:list:{locale}:{category}:{page}:{sort}` |
-| ViewModel dashboard theo tenant | `dashboard:{tenantId}:{period}:{locale}` |
-| Menu theo vai trò | `navigation:{role}:{locale}:v3` |
-| Cấu hình thuế theo vùng | `tax-config:{region}:{version}` |
+| Product snapshot | `product:v2:{productId}` |
+| Public localized list | `catalog:list:{locale}:{category}:{page}:{sort}` |
+| Per-tenant dashboard ViewModel | `dashboard:{tenantId}:{period}:{locale}` |
+| Role-based navigation menu | `navigation:{role}:{locale}:v3` |
+| Regional tax configuration | `tax-config:{region}:{version}` |
 
-Nếu kết quả phụ thuộc vào `tenantId`, `locale`, `role`, `currency`, `page`, `size`, `sort`, filter hoặc feature flag, key cần thể hiện các yếu tố ảnh hưởng đó. Không nên ghép mọi giá trị tùy tiện; hãy chuẩn hóa thứ tự filter và encoding để hai request tương đương tạo cùng key.
+If output depends on `tenantId`, `locale`, `role`, `currency`, `page`, `size`, `sort`, filters, or feature flags, the key must capture those variables. Normalize filter order and encoding so equivalent requests map to the same key.
 
-### Không đưa dữ liệu nhạy cảm vào key
+### Never Put Sensitive Data into Keys
 
-Tránh dùng email, số điện thoại, access token hoặc session ID nguyên dạng trong key. Key có thể xuất hiện trong công cụ quản trị cache, log hoặc metric. Nếu cần phân vùng theo người dùng, dùng ID nội bộ không nhạy cảm hoặc một định danh đã được chuẩn hóa và bảo vệ phù hợp.
+Avoid raw emails, phone numbers, access tokens, or session IDs in cache keys. Keys may appear in cache admin dashboards, logs, or metrics. When partitioning by user, use non-sensitive internal IDs or properly normalized and protected identifiers.
 
-### Key cardinality
+### Key Cardinality
 
-Nếu key chứa quá nhiều tham số tự do, cache có thể tạo vô số mục ít khi được dùng lại. Ví dụ, cache từng URL có timestamp hoặc query parameter ngẫu nhiên làm hit rate thấp và bộ nhớ tăng. Hãy chỉ đưa vào key những yếu tố thực sự làm thay đổi kết quả và chuẩn hóa giá trị mặc định.
+If keys incorporate unbounded free-form parameters, the cache can accumulate vast numbers of rarely reused entries. Caching every URL with random query parameters or timestamps lowers hit rates and swells memory. Include only factors that genuinely change output and normalize defaults.
 
-## 10. TTL và độ mới của dữ liệu
+## 10. TTL and Data Freshness
 
-**TTL (time to live)** là khoảng thời gian một mục cache được giữ trước khi hết hạn. TTL giúp giới hạn thời gian dữ liệu có thể cũ nếu invalidation không xảy ra.
+**TTL (time to live)** is how long a cache entry is retained before expiring. TTL bounds how long data can remain stale if explicit invalidation fails or does not occur.
 
-TTL không tự bảo đảm dữ liệu luôn mới. Nếu database thay đổi ngay sau khi cache được tạo, cache có thể vẫn trả bản cũ cho đến khi bị xóa hoặc hết TTL.
+TTL alone does not guarantee fresh data. If the database updates right after the cache is populated, the cache continues serving the old entry until evicted or expired.
 
-Ví dụ chính sách tham khảo:
+Reference policy examples:
 
-| Loại dữ liệu | TTL tham khảo | Lý do |
+| Data Category | Sample TTL | Rationale |
 |---|---:|---|
-| Danh mục ít thay đổi | Vài phút đến vài giờ | Ít ghi, nhiều đọc |
-| Thông tin sản phẩm công khai | Vài chục giây đến vài phút | Có thể chấp nhận trễ ngắn |
-| ViewModel dashboard | Vài chục giây đến vài phút | Chi phí tổng hợp cao, cần cập nhật định kỳ |
-| Bộ lọc tĩnh/quốc gia | Vài giờ hoặc lâu hơn | Thay đổi hiếm |
-| Quyền truy cập | Ngắn hoặc theo phiên bản/chính sách | Thay đổi quyền cần có hiệu lực phù hợp |
-| Số dư hoặc tồn kho dùng để commit | Không dựa vào TTL cache làm quyết định cuối | Cần nguồn có thẩm quyền tại thời điểm ghi |
+| Rarely changing catalogs | Minutes to hours | Low write frequency, high read frequency |
+| Public product details | Tens of seconds to minutes | Brief staleness is acceptable |
+| Dashboard ViewModels | Tens of seconds to minutes | Expensive aggregations refreshed periodically |
+| Static filters / countries | Hours or longer | Rarely modified |
+| Access permissions | Short or tied to policy version | Revocations must take effect promptly |
+| Balances or inventory for commits | Do not rely on cached TTL for final decisions | Authoritative check required at write time |
 
-Các khoảng thời gian trên chỉ là ví dụ để bắt đầu thảo luận. TTL thực tế phải dựa vào tần suất cập nhật, mức chấp nhận stale, tải hệ thống và yêu cầu nghiệp vụ.
+These intervals are starting points for discussion only. Real TTLs must reflect update rates, staleness tolerance, system load, and business requirements.
 
-### TTL cố định và jitter
+### Fixed TTL and Jitter
 
-Nếu hàng nghìn key được tạo cùng thời điểm với TTL giống nhau, chúng có thể hết hạn cùng lúc và gây tải đột biến lên database. Có thể thêm jitter ngẫu nhiên nhỏ vào TTL để phân tán thời điểm hết hạn.
+If thousands of keys are created together with identical TTLs, they can expire simultaneously and trigger a load spike on the database. Add small random jitter to TTLs to spread out expirations.
 
-### Stale-while-revalidate
+### Stale-While-Revalidate
 
-Với dữ liệu công khai không yêu cầu tức thời, có thể tiếp tục phục vụ bản cache cũ trong một khoảng ngắn trong khi một request nền tải dữ liệu mới. Cách này giảm độ trễ và tránh nhiều request cùng chờ refresh. Cần xác định rõ khoảng stale tối đa và không áp dụng tùy tiện cho dữ liệu nhạy cảm hoặc giao dịch quan trọng.
+For public data without strict immediacy requirements, you can serve a stale cached entry briefly while a background task refreshes the data. This lowers latency and prevents multiple requests from blocking on the refresh. Define the maximum acceptable stale window clearly and avoid applying it casually to sensitive data or critical transactions.
 
-## 11. Invalidation khi dữ liệu thay đổi
+## 11. Invalidation When Data Changes
 
-Cache invalidation là việc xóa hoặc cập nhật cache khi nguồn dữ liệu thay đổi. Đây thường là phần khó nhất của thiết kế cache.
+Cache invalidation removes or updates cached entries when the underlying source changes. It is typically the hardest aspect of cache design.
 
-Các chiến lược phổ biến:
+Common strategies:
 
-1. **TTL-based:** để mục tự hết hạn. Dễ triển khai nhưng có thể phục vụ dữ liệu cũ đến hết TTL.
-2. **Explicit eviction:** sau khi cập nhật hoặc xóa dữ liệu, xóa các key liên quan.
-3. **Update-in-place:** ghi giá trị mới vào cache sau khi nguồn chính đã cập nhật.
-4. **Versioned key:** đưa version vào key; dữ liệu mới dùng key mới, key cũ tự hết hạn.
-5. **Event-driven invalidation:** phát sự kiện sau commit để các instance xóa hoặc cập nhật cache.
+1. **TTL-based:** let entries expire naturally. Simple to implement, but serves stale data until TTL elapses.
+2. **Explicit eviction:** delete affected keys after updating or deleting data.
+3. **Update-in-place:** write the new value to the cache after updating the source.
+4. **Versioned keys:** embed a version in the key; new data uses a new key while old keys expire naturally.
+5. **Event-driven invalidation:** publish an event post-commit so instances delete or update cached entries.
 
-### Ví dụ xóa cache sau cập nhật
+### Example: Evicting Cache After Update
 
 ```java
 @Service
@@ -393,111 +393,111 @@ class ProductCacheInvalidator {
 }
 ```
 
-Ví dụ minh họa invalidation sau commit trong cùng ứng dụng Spring. Nó giả định key của cache tương ứng đúng bằng `productId`. Nếu cache có key phiên bản, locale hoặc tenant, cần xóa đúng tập key hoặc dùng versioning/tagging phù hợp. `AFTER_COMMIT` tránh xóa cache khi transaction rollback; tuy nhiên, nó không bảo đảm sự kiện được giao bền vững nếu process dừng đúng thời điểm sau commit. Với invalidation quan trọng giữa nhiều service/instance, cân nhắc transactional outbox hoặc cơ chế event bền vững.
+This example illustrates post-commit invalidation within a single Spring application. It assumes the cache key equals `productId`. If keys include versions, locales, or tenants, evict the exact affected keys or use versioning/tagging. `AFTER_COMMIT` prevents evicting when transactions roll back; however, it does not guarantee durable delivery if the process crashes right after commit. For critical invalidation across multiple services or instances, consider a transactional outbox or durable event mechanism.
 
-### Vì sao không xóa cache trước khi commit?
+### Why Not Evict Before Commit?
 
-Nếu xóa cache trước khi database commit, request khác có thể thấy cache miss, đọc database khi transaction ghi chưa commit và nạp lại dữ liệu cũ vào cache. Sau đó transaction đầu commit nhưng cache lại chứa bản cũ. Thời điểm invalidation và khả năng đọc đồng thời cần được thiết kế cẩn thận.
+If you delete from the cache before committing the database transaction, another request can observe a cache miss, read pre-commit stale data from the database, and repopulate the cache with old data. When the first transaction commits, the cache retains the stale entry. Invalidation timing and concurrent reads must be designed carefully.
 
-Ngay cả xóa sau commit cũng có một khoảng đua nhỏ giữa commit và lúc invalidation được thực thi. Nếu yêu cầu nhất quán nghiêm ngặt, có thể dùng versioned key, đồng bộ qua transaction/outbox hoặc đọc từ nguồn chính cho thao tác quan trọng.
+Even post-commit eviction has a narrow race window between commit and invalidation execution. Where strict consistency is required, use versioned keys, transaction/outbox synchronization, or read directly from the authoritative source for critical actions.
 
-## 12. Cache stampede, penetration và avalanche
+## 12. Cache Stampede, Penetration, and Avalanche
 
-### Cache stampede
+### Cache Stampede
 
-Stampede xảy ra khi một key phổ biến hết hạn hoặc bị xóa, nhiều request đồng thời cùng cache miss và cùng truy vấn database. Điều này có thể tạo tải đột biến đúng lúc hệ thống đang cần giảm tải.
+A stampede occurs when a popular key expires or is evicted, and many concurrent requests miss simultaneously and query the database together. This creates a load surge right when the cache is meant to protect the backend.
 
-Biện pháp thường dùng:
+Common mitigations:
 
-- Single-flight/request coalescing: chỉ một request tải dữ liệu; các request khác chờ kết quả chung.
-- Distributed lock có thời hạn để một instance làm nhiệm vụ refresh.
-- TTL jitter để phân tán thời điểm hết hạn.
-- Stale-while-revalidate để tiếp tục phục vụ bản cũ trong giới hạn cho phép.
-- Pre-warm key phổ biến trước thời điểm tải cao nếu có dữ liệu dự đoán được.
+- Single-flight/request coalescing: only one request loads the data while others await the shared result.
+- Bounded distributed locks so a single instance refreshes the entry.
+- TTL jitter to stagger expirations.
+- Stale-while-revalidate to keep serving stale entries within bounds.
+- Pre-warming hot keys before predictable traffic spikes.
 
-Lock cần timeout, xử lý chủ sở hữu và cơ chế tránh giữ khóa vô hạn. Không dùng distributed lock nếu chi phí/độ phức tạp lớn hơn vấn đề cần giải quyết.
+Locks require timeouts, owner checks, and safeguards against indefinite holds. Avoid distributed locks if their complexity outweighs the problem.
 
-### Cache penetration
+### Cache Penetration
 
-Penetration xảy ra khi request liên tục hỏi key không tồn tại; mỗi lần đều miss và truy vấn nguồn. Có thể cache kết quả âm (negative caching) trong thời gian ngắn cho một số trường hợp “không tìm thấy”.
+Penetration occurs when requests repeatedly query nonexistent keys; every call misses and hits the source. Negative caching with a short TTL can help for certain "not found" cases.
 
-Negative cache cần phân biệt “không tồn tại” với “lỗi database” hoặc “không có quyền”. Không cache lỗi hạ tầng như thể tài nguyên không tồn tại. Cũng cần TTL ngắn để tài nguyên vừa được tạo không bị ẩn quá lâu.
+Negative caches must distinguish "not found" from "database error" or "unauthorized." Never cache infrastructure failures as missing resources. Keep TTLs short so newly created resources are not hidden for long.
 
-### Cache avalanche
+### Cache Avalanche
 
-Avalanche xảy ra khi nhiều key hết hạn cùng lúc hoặc cache server gặp sự cố, làm lượng lớn request dồn về database. Jitter, giới hạn tải, fallback có kiểm soát, circuit breaker và khả năng chịu tải của nguồn chính giúp giảm tác động.
+An avalanche happens when many keys expire simultaneously or the cache server fails, sending a flood of traffic to the database. Jitter, load shedding, bounded fallbacks, circuit breakers, and sufficient primary-source capacity help limit the blast radius.
 
-## 13. Cache và tính nhất quán
+## 13. Caching and Consistency
 
-Cache là bản sao của nguồn dữ liệu. Khi nguồn thay đổi, các bản sao có thể chưa được cập nhật ngay. Hãy xác định mức nhất quán mà use case yêu cầu.
+A cache is a replica of the primary source. When the source changes, replicas may lag behind. Define the consistency level each use case needs.
 
-| Mức yêu cầu | Ví dụ | Chiến lược có thể phù hợp |
+| Requirement Level | Example | Potentially Suitable Strategy |
 |---|---|---|
-| Có thể stale trong thời gian ngắn | Menu, danh mục công khai | TTL và invalidation định kỳ |
-| Cần cập nhật nhanh sau ghi | Trang hồ sơ vừa sửa | Evict/update sau commit, đọc lại từ nguồn hoặc dùng version |
-| Cần tránh dùng dữ liệu cũ để ghi | Tồn kho, số dư, trạng thái thanh toán | Kiểm tra nguồn chính trong transaction, locking/constraint |
-| Cần đồng bộ nhiều instance | Cấu hình dùng chung | Distributed cache và event invalidation |
-| Chấp nhận eventual consistency | Dashboard tổng hợp | Refresh nền, TTL, hiển thị thời điểm cập nhật |
+| Brief staleness tolerable | Menus, public catalogs | TTL and periodic invalidation |
+| Fast update after write | Recently edited profile page | Post-commit evict/update, bypass cache, or versioned keys |
+| Must never write against stale data | Inventory, balances, payment status | Check primary source in transaction, locking/constraints |
+| Cross-instance synchronization | Shared configuration | Distributed cache and event invalidation |
+| Eventual consistency acceptable | Summary dashboards | Background refresh, TTL, display last-updated timestamp |
 
-Không nên hứa rằng cache sẽ đồng bộ tức thời nếu cơ chế thực tế chỉ dùng TTL. Nếu giao diện hiển thị số liệu tổng hợp có thể trễ, có thể kèm thời điểm dữ liệu được cập nhật để người dùng hiểu ngữ cảnh.
+Do not promise instant cache synchronization when the underlying mechanism only uses TTL. If a dashboard displays slightly delayed totals, consider showing the last-updated timestamp so users understand the context.
 
-### Read-your-writes
+### Read-Your-Writes
 
-Sau khi người dùng cập nhật dữ liệu, họ thường mong trang tiếp theo phản ánh thay đổi vừa lưu. Nếu response GET đọc từ cache cũ, trải nghiệm có thể gây mất tin cậy. Các lựa chọn gồm:
+After users update data, they expect the next page to reflect their saved change. If the subsequent GET reads stale cache data, trust in the UI erodes. Options include:
 
-- Xóa hoặc cập nhật cache sau commit.
-- Với request ngay sau ghi, đọc trực tiếp từ nguồn chính.
-- Đưa version mới vào URL/key để tránh lấy snapshot cũ.
-- Trả dữ liệu vừa lưu trong redirect flow nếu phù hợp, nhưng GET đích vẫn cần có cách đọc nhất quán.
+- Evicting or updating cache post-commit.
+- Reading directly from the primary source for immediate post-write requests.
+- Embedding the new version in the URL/key to bypass old snapshots.
+- Passing newly saved state in redirect flows where suitable, though the target GET endpoint still needs consistent read behavior.
 
-## 14. Bảo mật và phân vùng cache
+## 14. Security and Cache Partitioning
 
-Cache có thể dùng chung giữa nhiều người dùng hoặc tenant. Nếu cache key thiếu thông tin phân vùng, dữ liệu riêng tư có thể bị trả nhầm cho người khác.
+Caches can be shared across users or tenants. If cache keys lack partitioning fields, private data can be returned to the wrong user.
 
-Ví dụ, một `OrderDetailViewModel` chứa địa chỉ giao hàng của khách hàng không nên cache chỉ theo `orderId` nếu nội dung còn phụ thuộc vào quyền xem hoặc cách che dữ liệu theo vai trò. Nếu hai vai trò nhìn thấy các trường khác nhau, cache key phải phản ánh phạm vi quyền hoặc cache dữ liệu chung trước rồi áp dụng lọc quyền ở bước sau.
+For instance, an `OrderDetailViewModel` containing a customer's shipping address must not be cached solely by `orderId` if visibility or field masking differs by role. If two roles see different fields, the cache key must reflect permission scope—or cache shared base data first and apply role filtering afterward.
 
-Các nguyên tắc:
+Principles:
 
-- Xác định tenant và quyền trước khi trả dữ liệu từ cache.
-- Không dùng cache key có thể đoán để thay thế authorization.
-- Phân vùng key theo tenant khi dữ liệu không được chia sẻ giữa tenant.
-- Không cache response riêng tư trong shared HTTP cache/CDN.
-- Tránh lưu token, mật khẩu, session secret hoặc dữ liệu nhạy cảm trong cache không có kiểm soát.
-- Bảo vệ Redis bằng network isolation, authentication, TLS khi phù hợp và quyền truy cập tối thiểu.
-- Không ghi giá trị cache nhạy cảm hoặc key chứa dữ liệu cá nhân vào log.
-- Đặt TTL và chính sách xóa dữ liệu phù hợp với yêu cầu lưu giữ.
+- Verify tenant and permissions before returning cached data.
+- Never treat a guessable cache key as a substitute for authorization.
+- Partition keys by tenant when data is not shared across tenants.
+- Never store private responses in shared HTTP caches/CDNs.
+- Avoid placing tokens, passwords, session secrets, or sensitive PII in uncontrolled caches.
+- Secure Redis with network isolation, authentication, TLS where appropriate, and least-privilege access.
+- Avoid logging sensitive cached values or keys containing personal data.
+- Align TTLs and deletion policies with data retention requirements.
 
-Cache hit không có nghĩa người dùng được quyền xem dữ liệu. Authorization phải được thực hiện độc lập và đúng phạm vi.
+A cache hit does not imply the caller is authorized to view the data. Authorization must be enforced independently and within the proper scope.
 
-## 15. HTTP caching cho response và tài nguyên tĩnh
+## 15. HTTP Caching for Responses and Static Assets
 
-Browser và proxy có thể cache response HTTP dựa trên header. Đây là một lớp khác với cache trong application service.
+Browsers and proxies can cache HTTP responses using HTTP headers. This layer is separate from application service caching.
 
 ### Cache-Control
 
-Một số chỉ thị thường gặp:
+Common directives:
 
-| Chỉ thị | Ý nghĩa khái quát |
+| Directive | General Meaning |
 |---|---|
-| `public` | Response có thể được cache bởi shared cache nếu các điều kiện khác cho phép |
-| `private` | Chỉ cache riêng của client, không dành cho shared cache |
-| `no-cache` | Có thể lưu nhưng phải revalidate trước khi dùng lại |
-| `no-store` | Không lưu response trong cache theo chính sách HTTP |
-| `max-age=60` | Fresh trong 60 giây kể từ thời điểm phù hợp |
-| `s-maxage=60` | Fresh lifetime dành cho shared cache |
-| `must-revalidate` | Khi stale, cần revalidate theo quy tắc trước khi dùng |
+| `public` | Response may be stored by shared caches if other conditions allow |
+| `private` | Restricted to client-private caches; not for shared caches |
+| `no-cache` | May be stored, but must revalidate before reuse |
+| `no-store` | Do not store response in any HTTP cache |
+| `max-age=60` | Fresh for 60 seconds from the appropriate reference time |
+| `s-maxage=60` | Freshness lifetime specifically for shared caches |
+| `must-revalidate` | Once stale, must revalidate per rules before reuse |
 
-Ví dụ:
+Example:
 
 ```http
 Cache-Control: public, max-age=3600
 ```
 
-Có thể phù hợp với ảnh hoặc tài nguyên tĩnh có tên file gắn content hash. Với response cá nhân hóa, thường cần `private` hoặc `no-store` tùy mức nhạy cảm và yêu cầu sản phẩm.
+This can fit images or static assets with content-hashed filenames. Personalized responses typically require `private` or `no-store` depending on sensitivity and product requirements.
 
-### ETag và conditional request
+### ETag and Conditional Requests
 
-Server có thể trả `ETag` đại diện cho một phiên bản response. Client gửi `If-None-Match` ở request sau; nếu nội dung chưa đổi, server trả `304 Not Modified` và client dùng bản đã cache.
+The server can return an `ETag` representing a response version. The client sends `If-None-Match` on subsequent requests; if unchanged, the server returns `304 Not Modified` and the client reuses its cached copy.
 
 ```http
 HTTP/1.1 200 OK
@@ -505,50 +505,50 @@ ETag: "product-42-v7"
 Cache-Control: private, max-age=0, must-revalidate
 ```
 
-Request tiếp theo:
+Next request:
 
 ```http
 GET /products/42
 If-None-Match: "product-42-v7"
 ```
 
-Nếu representation chưa đổi và validator còn phù hợp, server có thể trả 304. ETag cần đại diện đúng nội dung theo phạm vi người dùng/locale; không dùng cùng ETag cho các representation khác nhau nếu điều đó làm sai kết quả revalidation.
+If the representation has not changed and the validator matches, the server returns 304. The ETag must accurately distinguish representations across user/locale scopes; never reuse the same ETag across differing representations if it would break revalidation.
 
 ### Vary
 
-`Vary` chỉ ra header request nào ảnh hưởng đến representation, ví dụ `Accept-Encoding` hoặc trong một số thiết kế `Accept-Language`. Shared cache cần phân biệt các biến thể tương ứng. Không thêm `Vary` tùy tiện để che một thiết kế cache key thiếu; hãy hiểu rõ nội dung response phụ thuộc vào header nào.
+`Vary` indicates which request headers influence the response representation, such as `Accept-Encoding` or in some designs `Accept-Language`. Shared caches must key variants accordingly. Do not tack on `Vary` casually to mask missing cache key design; understand exactly which headers alter response content.
 
-### Không cache response riêng tư ở shared cache
+### Never Cache Private Responses in Shared Caches
 
-Trang chứa thông tin tài khoản, đơn hàng hoặc dữ liệu theo quyền không nên bị CDN/shared proxy cache dùng chung cho người khác. Dùng header phù hợp và kiểm thử hành vi qua proxy/CDN thực tế, không chỉ kiểm tra response trong localhost.
+Pages containing account info, orders, or permission-gated data must not be cached by CDNs or shared proxies for other users. Set appropriate headers and test real proxy/CDN behavior rather than checking only on localhost.
 
-## 16. ORM cache và application cache
+## 16. ORM Caching vs. Application Caching
 
-### First-level cache
+### First-Level Cache
 
-JPA persistence context (thường gắn với một transaction/session) giữ identity map của entity đã tải. Nếu cùng entity được truy cập nhiều lần trong cùng persistence context, ORM thường không cần tạo một lần load entity mới từ database cho mỗi lần truy cập.
+The JPA persistence context (typically scoped to a transaction/session) maintains an identity map of loaded entities. Accessing the same entity multiple times within one persistence context usually avoids issuing a fresh database load each time.
 
-Đây là cache phạm vi ngắn, không thay thế cache dùng chung giữa request hoặc instance. Khi persistence context kết thúc, cache cấp một cũng kết thúc.
+This is a short-lived local cache and does not replace shared caches across requests or instances. Once the persistence context closes, the first-level cache ends.
 
-### Second-level cache
+### Second-Level Cache
 
-ORM có thể hỗ trợ cache cấp hai cho entity hoặc collection giữa nhiều session. Phạm vi và consistency phụ thuộc provider, region, concurrency strategy và cấu hình. Không nên bật cache cấp hai cho mọi entity mà chưa xem xét tần suất ghi, quan hệ và cách đồng bộ.
+ORMs may support a second-level cache for entities or collections across sessions. Scope and consistency depend on the provider, regions, concurrency strategy, and configuration. Do not enable second-level caching across all entities without analyzing write frequency, relationships, and synchronization.
 
-### Query cache
+### Query Cache
 
-Một số ORM có query cache để giữ kết quả định danh hoặc kết quả truy vấn. Query cache thường phụ thuộc vào cache entity/region và cơ chế invalidation của provider; nó không nhất thiết lưu toàn bộ kết quả như một DTO độc lập. Hãy đọc tài liệu provider và đo thực tế trước khi sử dụng.
+Some ORMs offer a query cache storing entity identifiers or query results. Query caches often rely on entity/region caches and provider invalidation; they do not necessarily cache arbitrary standalone DTOs. Read provider documentation and measure carefully before enabling.
 
-### Không cache entity đang được quản lý một cách tùy tiện
+### Avoid Arbitrarily Caching Managed Entities
 
-Entity JPA có thể chứa proxy, lazy relationship, trạng thái thay đổi trong persistence context và tham chiếu đến graph lớn. Đưa entity trực tiếp vào distributed cache có thể gây lỗi serialization, dữ liệu stale khó kiểm soát hoặc lộ quan hệ không cần thiết.
+JPA entities carry proxies, lazy relationships, persistence context state, and references to large graphs. Putting entities straight into a distributed cache can cause serialization failures, uncontrollable staleness, or accidental relationship exposure.
 
-Với application cache, thường nên lưu snapshot/DTO bất biến được thiết kế rõ ràng. Khi cần thay đổi nghiệp vụ, tải entity phù hợp trong transaction và áp dụng hành vi miền.
+In application caches, prefer immutable, explicitly designed snapshots/DTOs. When business mutations are needed, load the entity inside a transaction and invoke domain behavior.
 
-## 17. Ví dụ Spring Cache với Redis
+## 17. Spring Cache Example with Redis
 
-Spring Cache cung cấp abstraction để ứng dụng dùng annotation hoặc API cache mà không phụ thuộc trực tiếp vào một nhà cung cấp. Redis có thể được dùng làm distributed cache khi nhiều instance cần chia sẻ dữ liệu.
+Spring Cache provides an abstraction allowing applications to use annotations or cache APIs without coupling tightly to one provider. Redis works well as a distributed cache when multiple instances must share state.
 
-Một cấu hình khái niệm:
+Conceptual configuration:
 
 ```java
 @Configuration
@@ -575,17 +575,17 @@ class CacheConfiguration {
 }
 ```
 
-Ví dụ cần các dependency Spring Data Redis và cấu hình `RedisConnectionFactory` phù hợp môi trường. TTL là ví dụ minh họa; cần chọn theo yêu cầu freshness của từng cache. Nếu serializer dùng JSON, hãy cấu hình type handling an toàn và tương thích phiên bản; tránh deserialize dữ liệu không tin cậy bằng cơ chế có thể khởi tạo kiểu tùy ý.
+This requires Spring Data Redis dependencies and an environment-appropriate `RedisConnectionFactory`. TTLs here are illustrative; tune them per each cache's freshness needs. If using JSON serialization, configure safe type handling and schema compatibility; avoid deserializers that instantiate arbitrary untrusted types.
 
-### `@Cacheable`, `@CachePut` và `@CacheEvict`
+### `@Cacheable`, `@CachePut`, and `@CacheEvict`
 
-| Annotation | Hành vi |
+| Annotation | Behavior |
 |---|---|
-| `@Cacheable` | Kiểm tra cache; nếu hit thì trả giá trị cache, nếu miss thì chạy phương thức và lưu kết quả |
-| `@CachePut` | Luôn chạy phương thức rồi cập nhật kết quả vào cache |
-| `@CacheEvict` | Xóa một key hoặc toàn bộ cache theo cấu hình |
+| `@Cacheable` | Checks cache; on hit returns cached value, on miss runs method and caches result |
+| `@CachePut` | Always runs method and updates cache with the result |
+| `@CacheEvict` | Removes a key or clears the entire cache per configuration |
 
-Ví dụ:
+Example:
 
 ```java
 @Service
@@ -605,18 +605,18 @@ class ProductService {
 
     @CacheEvict(cacheNames = "productDetails", key = "#id")
     public void evict(String id) {
-        // Phương thức này chỉ dùng để kích hoạt eviction.
+        // Method exists solely to trigger eviction.
     }
 }
 ```
 
-Đoạn code chỉ minh họa annotation; không nên gọi `evict` trước khi transaction ghi dữ liệu commit. Trong luồng thực tế, có thể phát sự kiện sau commit và xử lý invalidation, hoặc dùng API cache trong application service với thứ tự được kiểm soát.
+This snippet illustrates the annotations only; do not invoke `evict` before the write transaction commits. In real flows, publish a post-commit event to handle invalidation, or call the cache API explicitly in the application service with controlled ordering.
 
-`@CachePut` không nên được dùng một cách máy móc trên phương thức cập nhật nếu kết quả được đưa vào cache trước khi transaction commit hoặc nếu response không chứa snapshot đầy đủ. Hãy kiểm soát thời điểm cập nhật cache và lỗi giữa database/cache.
+Do not apply `@CachePut` mechanically on update methods if the cache gets updated pre-commit or if the return value is not a complete snapshot. Control update timing and handle failures between database and cache carefully.
 
-## 18. Cache key trong Spring và phân quyền
+## 18. Cache Keys in Spring and Authorization
 
-Spring Cache hỗ trợ biểu thức SpEL để tạo key. Ví dụ:
+Spring Cache supports SpEL expressions to build keys. Example:
 
 ```java
 @Cacheable(
@@ -631,123 +631,123 @@ public List<ProductListItem> list(
 }
 ```
 
-Ví dụ chỉ đúng nếu `tenantId` được xác định từ ngữ cảnh đã xác thực hoặc đã được kiểm tra quyền; không được tin một giá trị tenant tùy ý do client gửi. Nếu kết quả còn phụ thuộc vai trò hoặc chính sách visibility, key hoặc bước lọc cần phản ánh điều đó.
+This is only safe if `tenantId` comes from an authenticated context or has been authorized; never trust an arbitrary client-supplied tenant value. If output also depends on roles or visibility policies, the key or a subsequent filtering step must enforce them.
 
-Không cache một response cá nhân hóa bằng key chỉ gồm `resourceId`. Ví dụ, nếu quản trị viên thấy trường nội bộ còn khách hàng chỉ thấy thông tin công khai, phải tách representation hoặc phân vùng cache theo quyền phù hợp.
+Never cache a personalized response solely under `resourceId`. For example, if admins see internal fields while customers see public info, separate representations or partition the cache by permission scope.
 
-## 19. Cache lỗi và negative caching
+## 19. Error Caching and Negative Caching
 
-Cache kết quả “không tìm thấy” có thể hữu ích khi nhiều request hỏi cùng một ID không tồn tại. Tuy nhiên, cần TTL ngắn và phân biệt rõ loại kết quả.
+Caching "not found" responses can help when many requests query the same nonexistent ID. Keep TTLs short and distinguish result types clearly.
 
-Không nên cache:
+Do not cache:
 
-- Timeout hoặc lỗi database như thể tài nguyên không tồn tại.
-- Lỗi authorization dùng chung giữa người dùng có quyền khác nhau.
-- Exception tạm thời của dịch vụ phụ thuộc.
-- Kết quả lỗi có chứa dữ liệu riêng tư hoặc thông tin không ổn định.
+- Database timeouts or failures as if the resource did not exist.
+- Authorization failures shared across users with differing permissions.
+- Transient exceptions from dependent services.
+- Error payloads containing private data or unstable state.
 
-Nếu một tài nguyên vừa được tạo, negative cache cũ có thể tiếp tục trả “không tìm thấy” đến khi hết TTL. Vì vậy, khi tạo tài nguyên, cần xóa negative cache tương ứng hoặc dùng version/key phù hợp.
+When a resource is created, stale negative cache entries can keep returning "not found" until TTL expires. Evict the corresponding negative cache on creation or use versioning/appropriate keys.
 
-## 20. Cache khi hệ thống lỗi hoặc Redis không khả dụng
+## 20. Cache Behavior During Outages or Redis Failures
 
-Cache thường là thành phần hỗ trợ, không phải nguồn dữ liệu chính. Hãy quyết định trước ứng dụng phải làm gì khi cache không truy cập được:
+A cache is normally a supporting component, not the system of record. Decide ahead of time how the application behaves when the cache is unreachable:
 
-- Với dữ liệu không quan trọng, có thể bỏ qua cache và đọc nguồn chính nếu nguồn còn khả dụng.
-- Với dữ liệu có chi phí cao, có thể dùng stale value trong giới hạn cho phép.
-- Với cache miss hàng loạt, cần giới hạn concurrency để không làm database quá tải.
-- Với dữ liệu nhạy cảm hoặc quyết định giao dịch, không trả stale value vượt chính sách chỉ để giữ tốc độ.
-- Theo dõi lỗi cache riêng với lỗi database để phân biệt nguyên nhân.
+- For non-critical load, bypass the cache and read the primary source if available.
+- For expensive reads, serve bounded stale values if policy permits.
+- On widespread misses, cap concurrency so the database is not overwhelmed.
+- For sensitive data or transactional decisions, never exceed stale policies merely to stay fast.
+- Track cache errors separately from database errors to isolate root causes.
 
-Không biến lỗi cache thành lỗi toàn bộ request nếu use case có thể tiếp tục an toàn bằng nguồn chính. Ngược lại, không âm thầm dùng dữ liệu cũ khi yêu cầu nghiệp vụ cần freshness.
+Do not turn a cache failure into a full request failure if the use case can fall back safely to the primary source. Conversely, never silently serve stale data when business rules require freshness.
 
-## 21. Quan sát và đo hiệu quả cache
+## 21. Observing and Measuring Cache Effectiveness
 
-Sau khi triển khai, cần xác minh cache thực sự giúp ích và không làm sai dữ liệu.
+Once deployed, verify that the cache actually helps without corrupting data.
 
-Các chỉ số thường theo dõi:
+Commonly tracked metrics:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Hit rate | Tỷ lệ yêu cầu lấy được dữ liệu từ cache |
-| Miss rate | Tỷ lệ phải tải từ nguồn chính |
-| Eviction/expiration | Số mục bị xóa hoặc hết hạn |
-| Cache latency | Thời gian đọc/ghi cache |
-| Backend query count | Số truy vấn database trước và sau cache |
-| Load time p50/p95/p99 | Độ trễ tổng thể của request |
-| Memory usage | Dung lượng cache và xu hướng tăng |
-| Serialization time/size | Chi phí chuyển đổi và kích thước value |
-| Error/timeout rate | Lỗi khi truy cập cache hoặc nguồn |
-| Stale response rate | Tần suất trả dữ liệu cũ nếu có đo lường |
+| Hit rate | Percentage of requests served from cache |
+| Miss rate | Percentage requiring primary source loads |
+| Eviction/expiration | Count of entries evicted or expired |
+| Cache latency | Time to read/write cache entries |
+| Backend query count | Database queries before and after caching |
+| Load time p50/p95/p99 | Overall request latency |
+| Memory usage | Cache memory footprint and growth trend |
+| Serialization time/size | Conversion cost and entry payload size |
+| Error/timeout rate | Errors accessing the cache or primary source |
+| Stale response rate | Frequency of serving stale data if measured |
 
-Hit rate cao không tự động chứng minh cache tốt. Một cache có hit rate 99% nhưng trả dữ liệu sai hoặc lộ thông tin giữa tenant là không chấp nhận được. Hãy đo cả độ trễ, tải nguồn, tính đúng đắn và sự cố.
+A high hit rate alone does not prove a cache is good. A cache with a 99% hit rate that serves wrong data or leaks across tenants is unacceptable. Measure latency, source load, correctness, and error behavior together.
 
-### Kiểm thử cache
+### Testing Caches
 
-- Cache miss: phương thức đọc nguồn chính và ghi kết quả vào cache.
-- Cache hit: phương thức tải nguồn không được gọi lại.
-- TTL: mục hết hạn và được tải lại.
-- Invalidation: sau cập nhật/xóa, lần đọc tiếp theo nhận dữ liệu phù hợp.
-- Tenant/role/locale: key không trộn representation hoặc quyền.
-- Redis lỗi: fallback đúng chính sách.
-- Stampede: nhiều request đồng thời không tạo tải không kiểm soát.
-- Serialization: value đọc được sau khi ứng dụng restart hoặc deploy phiên bản tương thích.
-- Negative cache: tài nguyên vừa tạo không bị ẩn bởi kết quả âm cũ.
+- Cache miss: method reads primary source and writes result to cache.
+- Cache hit: primary source loader is not invoked again.
+- TTL: entry expires and reloads as expected.
+- Invalidation: after update/delete, subsequent read receives fresh data.
+- Tenant/role/locale: keys never mix representations or permissions.
+- Redis outage: fallback adheres to policy.
+- Stampede: concurrent requests do not cause uncontrolled backend load.
+- Serialization: stored values remain readable after app restarts or compatible deployments.
+- Negative cache: newly created resources are not masked by stale negative entries.
 
-Test cache cần kiểm tra cả cache và nguồn dữ liệu. Không chỉ mock cache rồi kết luận invalidation hoạt động trong Redis thực tế.
+Cache tests should exercise both cache and data source. Do not mock the cache and assume invalidation works in a real Redis setup.
 
-## 22. Những lỗi thiết kế thường gặp
+## 22. Common Design Mistakes
 
-### Cache mọi thứ
+### Caching Everything
 
-Cache làm tăng độ phức tạp và tạo nhiều bản sao dữ liệu. Chỉ cache use case có lợi ích đo được và có chính sách freshness rõ ràng.
+Caching increases complexity and creates multiple copies of data. Only cache use cases with measurable benefit and clear freshness policies.
 
-### Dùng TTL như cơ chế nhất quán duy nhất
+### Relying on TTL as the Sole Consistency Mechanism
 
-TTL chỉ giới hạn thời gian stale tối đa theo cấu hình, không bảo đảm thay đổi được phản ánh ngay. Với dữ liệu cần cập nhật nhanh, cần invalidation hoặc versioning.
+TTL only caps maximum staleness per configuration; it does not propagate updates immediately. Data requiring quick updates needs explicit invalidation or versioning.
 
-### Cache entity JPA đang được quản lý
+### Caching Managed JPA Entities
 
-Entity có proxy, lazy relationship và trạng thái persistence. Hãy cân nhắc cache snapshot/DTO bất biến thay vì serialize entity graph tùy tiện.
+Entities carry proxies, lazy relationships, and persistence state. Cache immutable snapshots/DTOs instead of serializing arbitrary entity graphs.
 
-### Thiếu tenant, locale hoặc quyền trong cache key
+### Omitting Tenant, Locale, or Permissions from Cache Keys
 
-Người dùng có thể nhận nội dung của tenant/ngôn ngữ/vai trò khác. Hãy liệt kê mọi yếu tố ảnh hưởng đến representation và phân vùng key đúng cách.
+Users may receive content belonging to another tenant, language, or role. Enumerate every factor affecting representation and partition keys properly.
 
-### Xóa cache trước khi transaction commit
+### Evicting Before Transaction Commit
 
-Request khác có thể nạp lại dữ liệu cũ trước khi transaction đầu commit. Hãy xác định invalidation sau commit và xử lý khoảng đua theo yêu cầu nhất quán.
+Concurrent requests can reload stale data before the first transaction commits. Trigger invalidation post-commit and address race windows per consistency needs.
 
-### Coi Redis là nguồn sự thật
+### Treating Redis as the Source of Truth
 
-Cache có thể hết hạn, bị eviction hoặc mất dữ liệu. Dữ liệu nghiệp vụ có thẩm quyền cần được lưu trong nguồn bền vững và được kiểm tra khi ghi.
+Caches can expire, evict, or lose data. Authoritative business data must live in durable storage and be verified on writes.
 
-### Retry vô hạn khi cache lỗi
+### Retrying Infinitely on Cache Errors
 
-Retry không giới hạn có thể làm sự cố lan rộng. Hãy đặt timeout, giới hạn retry, backoff và fallback.
+Unbounded retries amplify outages. Enforce timeouts, retry caps, backoff, and fallbacks.
 
-### Không đo hit rate và độ trễ
+### Failing to Measure Hit Rate and Latency
 
-Cache có thể không được sử dụng như dự kiến hoặc chi phí serialization cao hơn lợi ích. Hãy quan sát trước và sau triển khai.
+The cache might rarely hit or cost more in serialization than it saves. Observe metrics before and after rollout.
 
-## 23. Quy trình thiết kế cache cho một use case MVC
+## 23. Workflow for Designing Caching for an MVC Use Case
 
-Khi muốn thêm cache cho một màn hình hoặc service, hãy đi theo trình tự:
+When adding caching to a screen or service, follow this sequence:
 
-1. **Xác định bottleneck:** đo request, query, gọi dịch vụ và thời gian render.
-2. **Xác định dữ liệu:** cache snapshot nghiệp vụ, projection, ViewModel, fragment hay HTTP response?
-3. **Xác định người dùng:** dữ liệu công khai, theo tenant, theo vai trò hay theo từng cá nhân?
-4. **Thiết kế key:** đưa vào các yếu tố thực sự làm thay đổi kết quả và tránh dữ liệu nhạy cảm.
-5. **Chọn tầng cache:** browser, HTTP proxy, application, distributed cache hay ORM.
-6. **Chọn chiến lược:** cache-aside, read-through, write-through hoặc một cách khác phù hợp.
-7. **Đặt freshness:** TTL, jitter, stale window và yêu cầu read-your-writes.
-8. **Thiết kế invalidation:** sau commit, event, version key hoặc TTL; xác định hành vi khi event thất lạc.
-9. **Xử lý tải đồng thời:** stampede, negative cache, fallback và giới hạn retry.
-10. **Bảo vệ dữ liệu:** authorization, tenant isolation, HTTP cache headers và cleanup.
-11. **Đo lường:** hit/miss, latency, memory, backend query count và lỗi.
-12. **Kiểm thử:** cache hit/miss, stale, invalidation, quyền và cache server unavailable.
+1. **Identify the bottleneck:** measure requests, queries, service calls, and rendering time.
+2. **Determine what to cache:** business snapshot, projection, ViewModel, fragment, or HTTP response?
+3. **Identify consumers:** public, per-tenant, per-role, or per-user?
+4. **Design keys:** include every factor that alters output and exclude sensitive data.
+5. **Select cache layer:** browser, HTTP proxy, application, distributed cache, or ORM.
+6. **Select strategy:** cache-aside, read-through, write-through, or another suitable option.
+7. **Set freshness:** TTL, jitter, stale window, and read-your-writes rules.
+8. **Design invalidation:** post-commit, events, versioned keys, or TTL; handle dropped events.
+9. **Handle concurrency:** stampedes, negative caching, fallbacks, and retry limits.
+10. **Protect data:** authorization, tenant isolation, HTTP cache headers, and cleanup.
+11. **Measure:** hit/miss, latency, memory, backend query count, and errors.
+12. **Test:** hits/misses, staleness, invalidation, authorization, and cache server outages.
 
-## Kết luận
+## Conclusion
 
-Cache giúp ứng dụng MVC tái sử dụng dữ liệu và kết quả đọc để giảm tải database, dịch vụ phụ thuộc và chi phí dựng giao diện. Cache dữ liệu nghiệp vụ thường phục vụ nhiều use case; cache dữ liệu trình bày phục vụ một View hoặc response và có thể phụ thuộc locale, filter, tenant hoặc quyền. Cần chọn đúng tầng cache, thiết kế key đầy đủ và đặt TTL/invalidation theo mức độ mới mà use case chấp nhận.
+Caching helps MVC applications reuse data and read results to reduce database load, dependent service calls, and UI rendering costs. Business data caches typically serve multiple use cases; presentation data caches serve a single View or response and may depend on locale, filters, tenant, or permissions. Choose the appropriate cache layer, design complete keys, and set TTLs/invalidation aligned with acceptable staleness.
 
-Cache là bản sao tăng tốc, không phải nguồn có thẩm quyền thay thế Domain Model hoặc database. Với thao tác nghiệp vụ quan trọng, server phải xác minh dữ liệu mới nhất và quyền trong luồng ghi. Theo dõi stampede, stale data, bảo mật key, hành vi khi cache lỗi và các chỉ số hit/miss giúp cache cải thiện hiệu năng mà không làm giảm tính đúng đắn của ứng dụng.
+A cache is an acceleration replica, not an authoritative source replacing the Domain Model or database. For critical business actions, the server must verify the latest data and permissions in the write path. Monitoring stampedes, stale data, key security, failure fallbacks, and hit/miss metrics ensures caching improves performance without compromising application correctness.

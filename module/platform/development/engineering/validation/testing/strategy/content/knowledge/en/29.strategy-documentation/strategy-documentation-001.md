@@ -1,881 +1,881 @@
-# Chọn mức tài liệu phù hợp với nhóm, rủi ro và yêu cầu chứng minh
+# Choosing the Appropriate Level of Documentation for the Team, Risks, and Evidence Requirements
 
-Tài liệu kiểm thử giúp nhóm thống nhất mục tiêu, phạm vi, cách thực hiện, trách nhiệm và bằng chứng về chất lượng. Tuy nhiên, không phải dự án nào cũng cần cùng một bộ tài liệu hoặc cùng mức chi tiết. Một nhóm nhỏ phát triển sản phẩm nội bộ có thể phối hợp hiệu quả bằng tiêu chí chấp nhận, ghi chú kiểm thử trong ticket và báo cáo ngắn. Một hệ thống xử lý thanh toán, dữ liệu nhạy cảm hoặc hoạt động trong lĩnh vực có yêu cầu kiểm toán có thể cần chiến lược kiểm thử chính thức, truy vết yêu cầu, hồ sơ thực thi, phê duyệt và bằng chứng được lưu giữ theo quy định.
+Test documentation helps a team align on goals, scope, execution approach, responsibilities, and quality evidence. However, not every project needs the same set of documents or the same level of detail. A small team building an internal product may coordinate effectively using acceptance criteria, test notes in tickets, and brief reports. A system processing payments, sensitive data, or operating in a regulated audit domain may require a formal test strategy, requirements traceability, execution records, approvals, and evidence retained according to policy.
 
-Chọn mức tài liệu phù hợp là quyết định cân bằng giữa nhu cầu phối hợp, rủi ro, độ phức tạp, khả năng thay đổi và yêu cầu chứng minh. Tài liệu quá ít khiến nhóm phải dựa vào trí nhớ, khó bàn giao và không thể giải thích quyết định. Tài liệu quá nhiều tạo gánh nặng cập nhật, làm chậm thay đổi và dễ trở thành hình thức nếu nội dung không phản ánh công việc thực tế.
+Choosing the appropriate level of documentation is a decision that balances coordination needs, risk, complexity, changeability, and evidence requirements. Too little documentation forces the team to rely on memory, makes handovers difficult, and prevents explaining decisions. Too much documentation creates maintenance overhead, slows down change, and easily becomes a formality if the content does not reflect actual work.
 
-Một cách tiếp cận tốt bắt đầu từ câu hỏi: ai cần biết điều gì, cần biết vào thời điểm nào, cần bằng chứng nào để ra quyết định và hậu quả ra sao nếu thông tin bị thiếu? Từ đó, nhóm chọn đúng loại tài liệu, mức chi tiết, nơi lưu trữ và cách duy trì. Tài liệu cần đủ để người khác hiểu và tái hiện công việc, đồng thời đủ gọn để luôn được cập nhật.
+A good approach starts with the questions: who needs to know what, when do they need to know it, what evidence is needed to make decisions, and what are the consequences if information is missing? From there, the team selects the right document types, level of detail, storage location, and maintenance approach. Documentation needs to be sufficient for others to understand and reproduce the work, yet concise enough to stay up to date.
 
-## 1. Mục đích của tài liệu trong chiến lược kiểm thử
+## 1. Purpose of Documentation in a Test Strategy
 
-Tài liệu không chỉ là bản ghi sau khi công việc hoàn tất. Nó hỗ trợ các hoạt động trong suốt vòng đời sản phẩm.
+Documentation is not merely a record after work is completed. It supports activities throughout the product lifecycle.
 
-### Tạo sự thống nhất
+### Creating alignment
 
-Tài liệu giúp các vai trò hiểu cùng một mục tiêu, phạm vi, thuật ngữ, giả định và tiêu chí. Điều này đặc biệt quan trọng khi phát triển, kiểm thử, nghiệp vụ và vận hành cùng tham gia.
+Documentation helps different roles share the same understanding of goals, scope, terminology, assumptions, and criteria. This is especially important when development, testing, business, and operations collaborate.
 
-### Hướng dẫn thực hiện
+### Guiding execution
 
-Kế hoạch, checklist, hướng dẫn môi trường và runbook cho biết cần chuẩn bị gì, chạy ở đâu, theo thứ tự nào và xử lý ra sao khi có vấn đề.
+Plans, checklists, environment guides, and runbooks specify what needs to be prepared, where to run, in what order, and how to respond when issues occur.
 
-### Hỗ trợ quyết định
+### Supporting decisions
 
-Báo cáo kiểm thử, danh sách lỗi, ma trận rủi ro và bản ghi quyết định giúp người có thẩm quyền hiểu trạng thái chất lượng, khoảng trống bằng chứng và rủi ro còn lại.
+Test reports, defect lists, risk matrices, and decision records help authorized stakeholders understand quality status, evidence gaps, and remaining risks.
 
-### Bảo toàn tri thức
+### Preserving knowledge
 
-Tài liệu giúp người mới tiếp nhận công việc, người khác thay thế khi cần và nhóm giữ được kiến thức sau khi thành viên chuyển vai trò hoặc rời dự án.
+Documentation helps new members onboard, enables others to step in when needed, and helps the team retain knowledge after members change roles or leave the project.
 
-### Chứng minh và truy vết
+### Evidence and traceability
 
-Trong những bối cảnh cần kiểm toán hoặc xác nhận chính thức, tài liệu cung cấp dấu vết cho biết yêu cầu nào đã được kiểm tra, bằng phiên bản nào, ai thực hiện, kết quả gì và quyết định dựa trên bằng chứng nào.
+In contexts requiring audits or formal verification, documentation provides a trail showing which requirements were tested, on which version, who executed them, what the results were, and what evidence supported decisions.
 
-### Hỗ trợ vận hành và cải tiến
+### Supporting operations and improvement
 
-Runbook, hướng dẫn khôi phục, bài học sau sự cố và lịch sử thay đổi giúp nhóm vận hành hệ thống, xử lý lỗi và cải tiến chiến lược theo dữ liệu thực tế.
+Runbooks, recovery guides, post-incident lessons, and change histories help the team operate the system, handle failures, and improve the strategy based on actual data.
 
-Tài liệu chỉ có giá trị khi phục vụ một mục đích cụ thể. Nếu không xác định được người dùng, quyết định hoặc công việc mà tài liệu hỗ trợ, cần xem xét có nên tạo tài liệu đó hay không.
+Documentation only has value when it serves a specific purpose. If the users, decisions, or tasks that a document supports cannot be identified, reconsider whether that document should be created.
 
-## 2. Nguyên tắc chọn mức tài liệu
+## 2. Principles for Choosing the Level of Documentation
 
-Có thể áp dụng một số nguyên tắc chung trước khi quyết định loại và độ chi tiết.
+Several general principles can be applied before deciding on document types and level of detail.
 
-### Tài liệu theo nhu cầu, không theo số lượng
+### Document by need, not by volume
 
-Không cần tạo đủ mọi loại tài liệu chỉ vì một mẫu quy trình đề xuất. Chọn những tài liệu giúp giải quyết nhu cầu phối hợp, kiểm soát rủi ro hoặc chứng minh cụ thể.
+There is no need to create every type of document simply because a process template suggests it. Choose documents that address specific coordination needs, risk control, or evidence requirements.
 
-### Mức chi tiết tỷ lệ với rủi ro
+### Detail proportional to risk
 
-Thay đổi có tác động thấp, dễ đảo ngược và có phạm vi nhỏ thường cần ít hồ sơ hơn thay đổi ảnh hưởng đến dữ liệu quan trọng, giao dịch, bảo mật hoặc nhiều hệ thống.
+Low-impact, easily reversible, small-scope changes usually require fewer records than changes affecting critical data, transactions, security, or multiple systems.
 
-### Tài liệu gần với công việc
+### Document close to the work
 
-Thông tin nên nằm ở nơi người thực hiện tìm thấy và cập nhật được: ticket, kho mã, hệ thống quản lý test, trang hướng dẫn hoặc hồ sơ phát hành. Tránh sao chép cùng một thông tin ở nhiều nơi mà không có nguồn chính.
+Information should live where practitioners can find and update it: tickets, code repositories, test management systems, guide pages, or release records. Avoid duplicating the same information across multiple places without a single source of truth.
 
-### Ưu tiên bằng chứng có thể xác minh
+### Prioritize verifiable evidence
 
-Một ghi chú “đã kiểm thử” ít hữu ích hơn thông tin cho biết phiên bản, môi trường, dữ liệu, phạm vi, kết quả và liên kết đến log hoặc báo cáo. Mức chứng minh cần phù hợp với quyết định mà tài liệu hỗ trợ.
+A note saying "tested" is far less useful than information stating the version, environment, data, scope, results, and links to logs or reports. The level of evidence should match the decision the document supports.
 
-### Tài liệu là một phần của sản phẩm
+### Documentation is part of the product
 
-Khi hành vi, API, schema, môi trường hoặc quy trình thay đổi, tài liệu liên quan cần được xem xét cùng thay đổi đó. Tài liệu lỗi thời có thể nguy hiểm hơn việc không có tài liệu vì người dùng tin vào thông tin sai.
+When behavior, APIs, schemas, environments, or processes change, related documentation must be reviewed alongside that change. Outdated documentation can be more dangerous than no documentation because users trust incorrect information.
 
-### Tạo đủ cấu trúc để tìm kiếm và tái sử dụng
+### Create enough structure for search and reuse
 
-Dùng tiêu đề, metadata, định danh và quy ước đặt tên nhất quán. Không cần áp dụng biểu mẫu dài cho mọi việc, nhưng cần khả năng tìm lại thông tin quan trọng.
+Use consistent headings, metadata, identifiers, and naming conventions. Long forms are not needed for everything, but key information must remain findable.
 
-## 3. Những yếu tố quyết định mức tài liệu cần thiết
+## 3. Factors Determining the Required Level of Documentation
 
-Không nên chọn mức tài liệu chỉ dựa vào quy mô dự án hoặc yêu cầu của một cá nhân. Cần đánh giá nhiều yếu tố.
+The level of documentation should not be chosen solely based on project size or an individual's request. Multiple factors should be evaluated.
 
-### Quy mô và cách tổ chức nhóm
+### Team size and organization
 
-Nhóm nhỏ, ổn định, làm việc gần nhau có thể phối hợp bằng trao đổi trực tiếp và tài liệu ngắn. Khi nhóm phân tán, nhiều múi giờ, nhiều nhà cung cấp hoặc thay đổi nhân sự thường xuyên, thông tin cần được ghi rõ hơn để giảm phụ thuộc vào trao đổi miệng.
+Small, stable, co-located teams can coordinate through direct discussion and brief notes. When teams are distributed across time zones, involve multiple vendors, or experience frequent personnel changes, information must be written down more explicitly to reduce reliance on verbal communication.
 
-### Rủi ro sản phẩm
+### Product risk
 
-Cần xem hậu quả nếu lỗi xảy ra: mất dữ liệu, sai giao dịch, gián đoạn dịch vụ, ảnh hưởng an toàn, lộ thông tin, vi phạm nghĩa vụ hoặc mất khả năng phục hồi. Rủi ro cao thường cần phạm vi, tiêu chí, bằng chứng và phê duyệt rõ ràng hơn.
+Consider the consequences if failures occur: data loss, incorrect transactions, service disruption, safety impact, information leakage, compliance breaches, or inability to recover. High risk usually requires clearer scope, criteria, evidence, and approvals.
 
-### Độ phức tạp kỹ thuật
+### Technical complexity
 
-Hệ thống nhiều dịch vụ, tích hợp bất đồng bộ, nhiều phiên bản ứng dụng, migration dữ liệu hoặc phụ thuộc bên ngoài thường cần tài liệu về hợp đồng, luồng dữ liệu, tương thích, môi trường và phục hồi.
+Multi-service systems, asynchronous integrations, multiple application versions, data migrations, or external dependencies often require documentation covering contracts, data flows, compatibility, environments, and recovery.
 
-### Tốc độ thay đổi
+### Rate of change
 
-Nếu yêu cầu và thiết kế thay đổi thường xuyên, tài liệu dài và sao chép thủ công nhanh lỗi thời. Nên dùng tài liệu ngắn, liên kết đến nguồn chính và đặt việc cập nhật vào quy trình thay đổi.
+If requirements and designs change frequently, long documents and manual copies become outdated quickly. Use concise documents, link to the source of truth, and embed updates into the change workflow.
 
-### Yêu cầu chứng minh
+### Evidence requirements
 
-Một số sản phẩm cần lưu bằng chứng để phục vụ kiểm toán, khách hàng, hợp đồng, cơ quan quản lý hoặc quy trình nội bộ. Khi đó cần xác định hồ sơ nào phải lưu, ai phê duyệt, thời hạn lưu và cách chứng minh tính toàn vẹn.
+Some products need to retain evidence for audits, customers, contracts, regulators, or internal processes. In such cases, determine which records must be kept, who approves them, retention periods, and how integrity is demonstrated.
 
-### Khả năng khắc phục
+### Recoverability
 
-Thay đổi dễ rollback, dữ liệu có thể tái tạo và tác động giới hạn thường cần ít hồ sơ hơn thay đổi khó đảo ngược, ảnh hưởng dữ liệu lịch sử hoặc cần phối hợp nhiều bên để phục hồi.
+Changes that are easy to roll back, use reproducible data, and have limited blast radius typically need fewer records than changes that are hard to reverse, affect historical data, or require multi-party coordination to recover.
 
-### Vòng đời và mức độ quan trọng
+### Lifecycle and criticality
 
-Một thử nghiệm ngắn hạn có thể chỉ cần ghi chú mục tiêu và kết quả. Một dịch vụ cốt lõi tồn tại nhiều năm cần tài liệu kiến trúc, vận hành, dữ liệu, kiểm thử, phụ thuộc và chuyển giao được duy trì lâu dài.
+A short-lived experiment may only need notes on goals and results. A core service lasting many years needs long-term maintained documentation for architecture, operations, data, testing, dependencies, and handover.
 
-## 4. Phân loại mức rủi ro để định hướng tài liệu
+## 4. Classifying Risk Levels to Guide Documentation
 
-Có thể phân loại rủi ro thành các mức định tính để chọn mức tài liệu. Đây là công cụ định hướng, không thay thế phân tích rủi ro chuyên môn.
+Risk can be classified into qualitative levels to select the level of documentation. This is a guiding tool, not a replacement for specialized risk analysis.
 
-| Mức rủi ro | Đặc điểm tham khảo | Mức tài liệu gợi ý |
+| Risk Level | Reference Characteristics | Suggested Documentation Level |
 |---|---|---|
-| Thấp | Phạm vi nhỏ, ít người dùng, dễ đảo ngược, không xử lý dữ liệu nhạy cảm | Ghi chú trong ticket, tiêu chí chấp nhận và kết quả ngắn |
-| Trung bình | Ảnh hưởng một luồng nghiệp vụ, có phụ thuộc hoặc dữ liệu cần quản lý | Kế hoạch kiểm thử gọn, ma trận phạm vi, báo cáo và hướng dẫn liên quan |
-| Cao | Ảnh hưởng chức năng cốt lõi, nhiều dịch vụ, giao dịch hoặc dữ liệu quan trọng | Chiến lược/plan rõ, truy vết, bằng chứng thực thi, phê duyệt và kế hoạch phục hồi |
-| Rất cao hoặc chịu quản lý | Có rủi ro an toàn, bảo mật, pháp lý, tài chính hoặc yêu cầu kiểm toán chính thức | Hồ sơ được kiểm soát, truy vết đầy đủ, phê duyệt theo thẩm quyền và lưu giữ theo chính sách |
+| Low | Small scope, few users, easily reversible, no sensitive data handled | Notes in ticket, acceptance criteria, and brief results |
+| Medium | Affects a business flow, has dependencies or data needing management | Concise test plan, scope matrix, reports, and related guides |
+| High | Affects core functionality, multiple services, transactions, or critical data | Clear strategy/plan, traceability, execution evidence, approvals, and recovery plan |
+| Very high or regulated | Involves safety, security, legal, financial risks, or formal audit requirements | Controlled records, full traceability, authorized approvals, and policy-based retention |
 
-Một lỗi ở chức năng nhỏ vẫn có thể có rủi ro cao nếu ảnh hưởng đến quyền truy cập hoặc dữ liệu nhạy cảm. Ngược lại, một hệ thống lớn có thể có thay đổi nhỏ, cô lập và dễ phục hồi. Cần đánh giá theo thay đổi và bối cảnh cụ thể.
+A defect in a small feature can still carry high risk if it affects access permissions or sensitive data. Conversely, a large system can have a small, isolated, easily recoverable change. Evaluate according to the specific change and context.
 
-### Không dùng nhãn rủi ro thay cho lý do
+### Do not use risk labels in place of rationale
 
-Khi chọn mức tài liệu, ghi ngắn lý do: số người dùng bị ảnh hưởng, loại dữ liệu, khả năng rollback, phụ thuộc và yêu cầu chứng minh. Điều này giúp người khác hiểu tại sao nhóm chọn cách làm đó.
+When choosing a documentation level, briefly record the reason: number of affected users, data types, rollback capability, dependencies, and evidence requirements. This helps others understand why the team chose that approach.
 
-## 5. Chọn tài liệu theo đối tượng sử dụng
+## 5. Choosing Documentation by Target Audience
 
-Mỗi tài liệu cần có người đọc chính. Nếu một tài liệu cố phục vụ tất cả mọi người, nó dễ quá dài hoặc thiếu chi tiết cho từng nhu cầu.
+Every document needs a primary audience. If a document tries to serve everyone, it easily becomes either too long or lacks detail for specific needs.
 
-| Đối tượng | Câu hỏi họ cần trả lời | Tài liệu hữu ích |
+| Audience | Questions They Need Answered | Useful Documents |
 |---|---|---|
-| Chủ sản phẩm/nghiệp vụ | Phạm vi nào được xác minh, rủi ro nào còn lại? | Tóm tắt chiến lược, tiêu chí chấp nhận, báo cáo chất lượng |
-| Developer | Cần kiểm tra gì, dữ liệu nào, thay đổi ảnh hưởng ở đâu? | Tiêu chí, test design, hợp đồng, hướng dẫn chạy |
-| QA/test engineer | Cách chuẩn bị, thực thi, ghi nhận và đánh giá kết quả? | Test plan, checklist, test case, charter, dữ liệu |
-| Vận hành/SRE | Cách triển khai, giám sát, xử lý và khôi phục? | Runbook, kế hoạch rollout, dashboard, hướng dẫn phục hồi |
-| Quản lý/phê duyệt | Có đủ bằng chứng để ra quyết định không? | Báo cáo, rủi ro, ngoại lệ và quyết định |
-| Kiểm toán/đánh giá độc lập | Có thể xác minh hoạt động đã thực hiện và người phê duyệt không? | Hồ sơ truy vết, lịch sử thay đổi, kết quả có định danh |
-| Thành viên mới/nhóm tiếp nhận | Cần hiểu hệ thống và bắt đầu công việc ở đâu? | Tổng quan, kiến trúc, hướng dẫn môi trường, quy trình |
+| Product / Business Owner | What scope was verified, and what risks remain? | Strategy summary, acceptance criteria, quality report |
+| Developer | What needs to be tested, what data, where do changes impact? | Criteria, test design, contracts, execution guide |
+| QA / Test Engineer | How to prepare, execute, record, and evaluate results? | Test plan, checklist, test cases, charter, data |
+| Operations / SRE | How to deploy, monitor, troubleshoot, and recover? | Runbook, rollout plan, dashboards, recovery guide |
+| Management / Approver | Is there sufficient evidence to make a decision? | Reports, risks, exceptions, and decisions |
+| Audit / Independent Reviewer | Can executed activities and approvers be verified? | Traceability records, change history, attributed results |
+| New Member / Receiving Team | Where to understand the system and start working? | Overview, architecture, environment guide, processes |
 
-Có thể có nhiều tài liệu liên kết với nhau thay vì gom mọi nội dung vào một tệp lớn.
+Multiple linked documents can be used instead of cramming all content into a single massive file.
 
-## 6. Các loại tài liệu kiểm thử và mục đích của chúng
+## 6. Types of Test Documentation and Their Purpose
 
-Không phải dự án nào cũng cần tất cả loại tài liệu dưới đây. Hãy chọn theo mục tiêu.
+Not every project needs all the document types below. Choose based on goals.
 
-### Chiến lược kiểm thử (test strategy)
+### Test strategy
 
-Mô tả cách tiếp cận dài hạn hoặc ở cấp sản phẩm: mục tiêu chất lượng, nguyên tắc, tầng kiểm thử, phân bổ trách nhiệm, công cụ, rủi ro và tiêu chí chung.
+Describes the long-term or product-level approach: quality goals, principles, test levels, responsibility allocation, tools, risks, and general criteria.
 
-Chiến lược thường ổn định hơn kế hoạch của một lần phát hành. Nó trả lời nhóm sẽ bảo vệ chất lượng theo cách nào và vì sao.
+A strategy is usually more stable than a single-release plan. It answers how the team will protect quality and why.
 
-### Kế hoạch kiểm thử (test plan)
+### Test plan
 
-Mô tả cách áp dụng chiến lược cho một phạm vi cụ thể: mục tiêu, phạm vi trong/ngoài, môi trường, dữ liệu, nguồn lực, lịch, phụ thuộc, tiêu chí bắt đầu/kết thúc và rủi ro.
+Describes how the strategy is applied to a specific scope: goals, in/out scope, environments, data, resources, schedule, dependencies, entry/exit criteria, and risks.
 
-Một thay đổi nhỏ có thể không cần tài liệu plan riêng nếu thông tin đã có trong ticket và pipeline.
+A small change may not need a separate plan document if the information is already captured in the ticket and pipeline.
 
-### Thiết kế kiểm thử (test design)
+### Test design
 
-Mô tả điều kiện, dữ liệu, trạng thái, trường hợp và cách kiểm tra. Có thể thể hiện bằng bảng quyết định, ma trận, sơ đồ trạng thái, charter hoặc danh sách test.
+Describes conditions, data, states, cases, and verification methods. It can be expressed using decision tables, matrices, state diagrams, charters, or test lists.
 
-### Test case hoặc checklist
+### Test cases or checklists
 
-Ghi các bước, dữ liệu, kết quả mong đợi hoặc các điểm cần xác minh. Test case chi tiết phù hợp với quy trình lặp lại, yêu cầu bằng chứng hoặc người thực hiện khác nhau. Checklist ngắn phù hợp với công việc đơn giản và có thể quan sát trực tiếp.
+Record steps, data, expected results, or verification points. Detailed test cases fit repeatable workflows, evidence requirements, or different executors. Concise checklists fit simple work that can be directly observed.
 
-### Charter kiểm thử thăm dò
+### Exploratory testing charter
 
-Nêu mục tiêu khám phá, phạm vi, rủi ro, thời lượng và ghi chú phát hiện. Không cần viết trước mọi bước vì hoạt động khám phá điều chỉnh theo kết quả quan sát.
+States the exploration goal, scope, risks, duration, and observation notes. There is no need to script every step upfront because exploration adapts based on observed results.
 
-### Báo cáo kiểm thử
+### Test report
 
-Tóm tắt phiên bản, môi trường, phạm vi đã chạy, kết quả, lỗi còn mở, test bị chặn, giới hạn và khuyến nghị. Báo cáo cần phân biệt điều đã kiểm tra với điều chưa có bằng chứng.
+Summarizes version, environment, executed scope, results, open defects, blocked tests, limitations, and recommendations. Reports must distinguish what was tested from what lacks evidence.
 
-### Hồ sơ thực thi và bằng chứng
+### Execution records and evidence
 
-Gồm kết quả test, log, trace, ảnh, dữ liệu đầu vào/đầu ra, build ID, thời gian, người thực hiện và liên kết đến lỗi. Đây là phần quan trọng khi cần tái hiện hoặc chứng minh.
+Include test results, logs, traces, screenshots, input/output data, build IDs, timestamps, executors, and links to defects. This is critical when reproduction or proof is required.
 
-### Tài liệu môi trường và dữ liệu
+### Environment and data documentation
 
-Mô tả cách tạo môi trường, phiên bản schema, cấu hình, dữ liệu seed, quyền, phụ thuộc và cách reset/cleanup. Không ghi bí mật trực tiếp vào tài liệu.
+Describes how to provision environments, schema versions, configurations, seed data, permissions, dependencies, and reset/cleanup procedures. Never record secrets directly in documentation.
 
-### Runbook và hướng dẫn vận hành
+### Runbooks and operations guides
 
-Hướng dẫn triển khai, smoke test, giám sát, xử lý sự cố, rollback và phục hồi. Nội dung cần đủ cụ thể để người trực có thể hành động trong điều kiện áp lực.
+Instructions for deployment, smoke tests, monitoring, incident handling, rollback, and recovery. Content must be concrete enough for an on-call engineer to act under pressure.
 
-### Bản ghi quyết định
+### Decision records
 
-Ghi quyết định quan trọng, bối cảnh, phương án đã cân nhắc, lý do, người quyết định và hệ quả. Có thể dùng cho quyết định kiến trúc, mức bao phủ, ngoại lệ phát hành hoặc chấp nhận rủi ro.
+Record key decisions, context, considered options, rationale, decision makers, and consequences. Can be used for architectural decisions, coverage levels, release exceptions, or risk acceptance.
 
-### Bằng chứng phê duyệt và truy vết
+### Approval and traceability evidence
 
-Liên kết yêu cầu, rủi ro, kiểm thử, kết quả, lỗi và quyết định. Mức chi tiết phụ thuộc yêu cầu quản trị, hợp đồng và kiểm toán.
+Links requirements, risks, tests, results, defects, and decisions. The level of detail depends on governance, contract, and audit requirements.
 
-## 7. Chọn bộ tài liệu tối thiểu cho từng tình huống
+## 7. Selecting a Minimum Documentation Set for Each Situation
 
-Có thể bắt đầu từ bộ tài liệu tối thiểu, sau đó bổ sung khi rủi ro hoặc nhu cầu chứng minh tăng.
+You can start from a minimum documentation set and add to it as risk or evidence needs grow.
 
-### Thay đổi nhỏ, rủi ro thấp
+### Small, low-risk changes
 
-Ví dụ: sửa nhãn, thay đổi bố cục nhỏ hoặc cải thiện thông báo không ảnh hưởng dữ liệu.
+For example: fixing a label, minor layout adjustment, or improving messages without affecting data.
 
-Bộ tài liệu có thể gồm:
+The documentation set may include:
 
-- Ticket có mục tiêu và tiêu chí chấp nhận.
-- Ghi chú phạm vi kiểm tra hoặc checklist ngắn.
-- Kết quả CI hoặc xác nhận thủ công.
-- Liên kết lỗi nếu phát hiện vấn đề.
+- Ticket with goal and acceptance criteria.
+- Notes on test scope or a short checklist.
+- CI results or manual verification.
+- Defect links if issues are found.
 
-Không cần tạo test plan dài nếu thông tin đã rõ và có thể truy vết từ ticket.
+No need to create a long test plan if the information is clear and traceable from the ticket.
 
-### Thay đổi chức năng thông thường
+### Standard functional changes
 
-Ví dụ: thêm bộ lọc, quy tắc tìm kiếm hoặc một trạng thái nghiệp vụ mới.
+For example: adding a filter, search rule, or a new business state.
 
-Bộ tài liệu có thể gồm:
+The documentation set may include:
 
-- Yêu cầu và tiêu chí chấp nhận.
-- Phân tích rủi ro ngắn.
-- Test design hoặc checklist theo luồng.
-- Kế hoạch dữ liệu và môi trường nếu có phụ thuộc.
-- Kết quả kiểm thử và lỗi còn mở.
-- Ghi chú phát hành nếu có thay đổi vận hành.
+- Requirements and acceptance criteria.
+- Brief risk analysis.
+- Flow-based test design or checklist.
+- Data and environment plan if dependencies exist.
+- Test results and open defects.
+- Release notes if there are operational changes.
 
-### Thay đổi tích hợp hoặc dữ liệu
+### Integration or data changes
 
-Ví dụ: thêm dịch vụ, thay API, migration schema hoặc xử lý message.
+For example: adding a service, changing an API, schema migration, or message processing.
 
-Bộ tài liệu nên xem xét:
+The documentation set should consider:
 
-- Chiến lược hoặc plan theo phạm vi.
-- Sơ đồ luồng và danh sách phụ thuộc.
-- Hợp đồng API/sự kiện và ma trận tương thích.
-- Kế hoạch migration, backfill và rollback.
-- Test design theo trạng thái, lỗi và retry.
-- Bằng chứng tích hợp, đối soát và kiểm thử hồi quy.
-- Runbook và giám sát sau triển khai.
+- Scope-based strategy or plan.
+- Flow diagrams and dependency list.
+- API/event contracts and compatibility matrix.
+- Migration, backfill, and rollback plan.
+- Test design covering states, errors, and retries.
+- Evidence of integration, reconciliation, and regression testing.
+- Runbooks and post-deployment monitoring.
 
-### Thay đổi rủi ro cao hoặc cần chứng minh chính thức
+### High-risk changes or changes requiring formal evidence
 
-Bộ tài liệu thường cần:
+The documentation set typically requires:
 
-- Chiến lược và kế hoạch được phê duyệt.
-- Yêu cầu và tiêu chí có định danh.
-- Phân tích rủi ro và biện pháp kiểm soát.
-- Ma trận truy vết yêu cầu – test – kết quả.
-- Quy trình review và phê duyệt.
-- Hồ sơ thực thi có phiên bản, thời gian và người thực hiện.
-- Quản lý lỗi, ngoại lệ và quyết định chấp nhận rủi ro.
-- Bằng chứng triển khai, giám sát, phục hồi và lưu giữ.
-- Lịch sử thay đổi và kiểm soát quyền truy cập.
+- Approved strategy and plan.
+- Requirements and criteria with identifiers.
+- Risk analysis and control measures.
+- Requirements–tests–results traceability matrix.
+- Review and approval process.
+- Execution records with version, timestamp, and executor.
+- Management of defects, exceptions, and risk acceptance decisions.
+- Evidence of deployment, monitoring, recovery, and retention.
+- Change history and access control.
 
-Các yêu cầu chính thức cần được xác định từ chính sách và quy định áp dụng. Không nên tự suy diễn rằng một mẫu tài liệu cụ thể đáp ứng mọi chuẩn hoặc nghĩa vụ pháp lý.
+Formal requirements must be determined from applicable policies and regulations. Do not assume that a specific document template satisfies all standards or legal obligations.
 
-## 8. Dùng mức tài liệu theo quy mô và cấu trúc nhóm
+## 8. Adapting Documentation Level by Team Size and Structure
 
-Quy mô nhóm ảnh hưởng đến cách phối hợp và chuyển giao, nhưng không phải yếu tố duy nhất.
+Team size affects coordination and handover, though it is not the sole factor.
 
-### Nhóm nhỏ, ổn định
+### Small, stable teams
 
-Có thể dùng:
+Can use:
 
-- README hoặc trang tổng quan ngắn.
-- Ticket chứa mục tiêu và tiêu chí.
-- Checklist kiểm thử.
-- Báo cáo pipeline và ghi chú lỗi.
-- Runbook tối thiểu cho triển khai và khôi phục.
+- README or short overview page.
+- Tickets containing goals and criteria.
+- Testing checklists.
+- Pipeline reports and defect notes.
+- Minimal runbook for deployment and recovery.
 
-Thông tin cần dễ tìm và không phụ thuộc vào trí nhớ của một cá nhân. Dù nhóm chỉ có ba người, các thao tác có rủi ro cao vẫn cần ghi lại.
+Information must be easy to find and not rely on a single individual's memory. Even in a team of three, high-risk operations still need to be documented.
 
-### Nhóm nhiều vai trò hoặc nhiều nhóm
+### Multi-role or multi-team setups
 
-Cần bổ sung:
+Need to add:
 
-- Chiến lược chung và quy ước.
-- Phân công trách nhiệm.
-- Quy tắc bàn giao và review.
-- Ma trận phụ thuộc và hợp đồng.
-- Kế hoạch theo phạm vi phát hành.
-- Dashboard và báo cáo có cấu trúc.
-- Quy trình triage và leo thang.
+- Shared strategy and conventions.
+- Responsibility assignment.
+- Handover and review rules.
+- Dependency and contract matrix.
+- Release-scope plans.
+- Structured dashboards and reports.
+- Triage and escalation processes.
 
-Tài liệu giúp các nhóm hiểu điểm giao nhau và tránh mỗi nhóm dùng thuật ngữ hoặc tiêu chí khác nhau.
+Documentation helps teams understand interfaces and prevents each team from using different terminology or criteria.
 
-### Nhóm phân tán hoặc có nhà cung cấp
+### Distributed teams or teams with external vendors
 
-Cần ghi rõ:
+Need to explicitly specify:
 
-- Đầu mối và trách nhiệm.
-- Kênh giao tiếp và thời gian phản hồi.
-- Phiên bản hợp đồng và phụ thuộc.
-- Quyền truy cập và cách trao đổi bằng chứng.
-- Quy trình thay đổi, phê duyệt và bàn giao.
-- Điều kiện hỗ trợ, sự cố và phục hồi.
+- Points of contact and responsibilities.
+- Communication channels and response times.
+- Contract versions and dependencies.
+- Access rights and how evidence is exchanged.
+- Change, approval, and handover processes.
+- Support conditions, incident handling, and recovery.
 
-Trao đổi trực tiếp vẫn hữu ích, nhưng quyết định và thông tin cần thiết phải được ghi ở nơi các bên có thể truy cập.
+Direct conversation remains helpful, but decisions and necessary information must be recorded where all parties can access them.
 
-## 9. Chọn mức tài liệu theo vòng đời sản phẩm
+## 9. Choosing Documentation Level by Product Lifecycle
 
-Tài liệu cần phù hợp với độ trưởng thành và vòng đời.
+Documentation must match maturity and lifecycle stage.
 
-### Khám phá và thử nghiệm ý tưởng
+### Discovery and idea experimentation
 
-Mục tiêu là học nhanh và giảm giả định. Có thể dùng:
+The goal is fast learning and reducing assumptions. Can use:
 
-- Mục tiêu giả thuyết.
-- Kịch bản thử nghiệm.
-- Tiêu chí thành công hoặc dừng.
-- Kết quả quan sát.
-- Quyết định tiếp tục, thay đổi hoặc dừng.
+- Hypothesis goals.
+- Experiment scenarios.
+- Success or stop criteria.
+- Observed results.
+- Continue, pivot, or stop decisions.
 
-Không nên đầu tư quá sớm vào bộ tài liệu vận hành dài hạn khi sản phẩm chưa được xác nhận.
+Avoid investing prematurely in extensive long-term operational documentation before the product is validated.
 
-### MVP hoặc sản phẩm mới
+### MVP or new product
 
-Cần đủ tài liệu để nhóm phát triển và vận hành hiểu cách hoạt động:
+Needs enough documentation for development and operations teams to understand how it works:
 
-- Yêu cầu và tiêu chí.
-- Tổng quan kiến trúc.
-- Chiến lược kiểm thử cơ bản.
-- Hướng dẫn môi trường và dữ liệu.
-- Quy trình triển khai và rollback.
-- Kết quả kiểm thử và lỗi đã biết.
+- Requirements and criteria.
+- Architecture overview.
+- Basic test strategy.
+- Environment and data guide.
+- Deployment and rollback process.
+- Test results and known defects.
 
-### Sản phẩm đang mở rộng
+### Scaling product
 
-Khi số người dùng, nhóm và phụ thuộc tăng, cần bổ sung:
+As users, teams, and dependencies grow, add:
 
-- Chiến lược kiểm thử cấp sản phẩm.
-- Quy ước API và hợp đồng.
-- Ma trận trách nhiệm.
-- Báo cáo chất lượng và rủi ro.
-- Runbook, SLO và quy trình sự cố.
-- Quản lý phiên bản dữ liệu và schema.
-- Lịch sử quyết định quan trọng.
+- Product-level test strategy.
+- API conventions and contracts.
+- Responsibility matrix.
+- Quality and risk reports.
+- Runbooks, SLOs, and incident processes.
+- Data and schema versioning.
+- History of key decisions.
 
-### Sản phẩm trưởng thành hoặc quan trọng
+### Mature or critical product
 
-Cần chú trọng:
+Needs to emphasize:
 
-- Tài liệu có chủ sở hữu và lịch review.
-- Truy vết thay đổi và bằng chứng.
-- Quy trình phê duyệt.
-- Quản lý ngoại lệ và rủi ro.
-- Kế hoạch phục hồi và diễn tập.
-- Lưu giữ hồ sơ theo chính sách.
-- Chuyển giao và tính liên tục tri thức.
+- Documentation with owners and review schedules.
+- Change and evidence traceability.
+- Approval workflows.
+- Exception and risk management.
+- Recovery plans and drills.
+- Policy-compliant record retention.
+- Handover and knowledge continuity.
 
-## 10. Xác định yêu cầu chứng minh trước khi chọn biểu mẫu
+## 10. Defining Evidence Requirements Before Choosing Forms
 
-Một số dự án cần chứng minh rằng hoạt động đã được thực hiện và kết quả đủ tin cậy. Hãy xác định chính xác loại bằng chứng cần có.
+Some projects need to prove that activities were performed and results are reliable. Define the exact types of evidence needed.
 
-Các câu hỏi:
+Questions:
 
-- Ai sẽ xem xét hoặc kiểm toán?
-- Họ cần xác nhận quyết định nào?
-- Cần chứng minh yêu cầu nào đã được kiểm thử?
-- Có cần biết ai thực hiện, ai review và ai phê duyệt không?
-- Cần lưu phiên bản ứng dụng, schema, dữ liệu và môi trường không?
-- Cần lưu kết quả từng test hay chỉ báo cáo tổng hợp?
-- Có yêu cầu chữ ký, dấu thời gian hoặc lịch sử thay đổi không?
-- Hồ sơ phải được lưu trong bao lâu?
-- Ai được phép xem, sửa hoặc xóa?
-- Cần bảo vệ tính toàn vẹn của hồ sơ như thế nào?
+- Who will review or audit?
+- What decisions do they need to confirm?
+- Which requirements must be proven tested?
+- Is it necessary to know who executed, who reviewed, and who approved?
+- Do application, schema, data, and environment versions need to be recorded?
+- Should individual test results be saved or only summary reports?
+- Are signatures, timestamps, or change histories required?
+- How long must records be retained?
+- Who is allowed to view, edit, or delete?
+- How must record integrity be protected?
 
-### Bằng chứng tối thiểu cho một lần chạy
+### Minimum evidence for a test run
 
-Tùy bối cảnh, một bản ghi có thể gồm:
+Depending on context, a record may include:
 
-- Định danh lần chạy.
-- Build hoặc phiên bản ứng dụng.
-- Phiên bản test và cấu hình.
-- Môi trường và schema.
-- Bộ dữ liệu hoặc fixture version.
-- Thời điểm bắt đầu và kết thúc.
-- Người hoặc hệ thống khởi chạy.
-- Danh sách test và trạng thái.
-- Log, artifact và liên kết lỗi.
-- Ghi chú về test bị bỏ qua hoặc bị chặn.
+- Run identifier.
+- Application build or version.
+- Test version and configuration.
+- Environment and schema.
+- Dataset or fixture version.
+- Start and end timestamps.
+- Person or system that triggered the run.
+- List of tests and statuses.
+- Logs, artifacts, and defect links.
+- Notes on skipped or blocked tests.
 
-Nếu cần chứng minh chi tiết hơn, có thể lưu từng lần thực thi, người review, phê duyệt và checksum hoặc cơ chế toàn vẹn theo quy trình tổ chức.
+If more detailed proof is required, individual executions, reviewers, approvals, and checksums or integrity mechanisms can be stored per organizational process.
 
-### Phân biệt bằng chứng và kết luận
+### Distinguishing evidence and conclusions
 
-Log là bằng chứng về sự kiện được ghi nhận. Báo cáo là phần tổng hợp và diễn giải. Kết luận “đạt” là quyết định dựa trên tiêu chí. Không nên gộp ba lớp này thành một câu không có nguồn hỗ trợ.
+Logs are evidence of recorded events. Reports are summaries and interpretations. A "pass" conclusion is a decision based on criteria. Do not collapse these three layers into a single unsupported statement.
 
-## 11. Thiết kế truy vết ở mức cần thiết
+## 11. Designing Traceability at the Necessary Level
 
-Truy vết giúp nối nhu cầu với hoạt động xác minh và kết quả. Mức truy vết nên tỷ lệ với rủi ro và yêu cầu chứng minh.
+Traceability connects needs to verification activities and results. The level of traceability should be proportional to risk and evidence requirements.
 
-Một chuỗi truy vết tham khảo:
+A reference traceability chain:
 
-**Yêu cầu → Rủi ro → Tiêu chí chấp nhận → Test design/test case → Lần thực thi → Kết quả/bằng chứng → Lỗi hoặc quyết định.**
+**Requirement → Risk → Acceptance Criteria → Test Design/Test Case → Execution Run → Result/Evidence → Defect or Decision.**
 
-### Truy vết nhẹ
+### Lightweight traceability
 
-Với thay đổi nhỏ, liên kết ticket với test tự động, pull request và kết quả CI có thể đủ.
+For small changes, linking tickets with automated tests, pull requests, and CI results may suffice.
 
-### Truy vết có cấu trúc
+### Structured traceability
 
-Với thay đổi nhiều luồng hoặc nhiều nhóm, dùng bảng hoặc hệ thống quản lý để liên kết yêu cầu, rủi ro, test, kết quả và lỗi.
+For multi-flow or multi-team changes, use tables or management systems to link requirements, risks, tests, results, and defects.
 
-### Truy vết đầy đủ
+### Full traceability
 
-Với yêu cầu chứng minh cao, cần định danh ổn định, lịch sử thay đổi, trạng thái review, phê duyệt, phiên bản và hồ sơ thực thi được lưu giữ.
+For high evidence requirements, stable identifiers, change history, review status, approvals, versions, and retained execution records are required.
 
-Không nên tạo liên kết chỉ để có một bảng đẹp. Mỗi liên kết cần giúp trả lời câu hỏi: yêu cầu này được kiểm tra ở đâu, bằng chứng nào hỗ trợ kết luận và điều gì còn thiếu?
+Do not create links just to have a neat table. Every link should help answer: where is this requirement tested, what evidence supports the conclusion, and what is missing?
 
-## 12. Chọn tài liệu tĩnh, tài liệu sống và tài liệu được sinh tự động
+## 12. Choosing Static, Living, and Auto-Generated Documentation
 
-Mỗi loại thông tin có nhịp thay đổi khác nhau.
+Different types of information change at different cadences.
 
-### Tài liệu tĩnh có kiểm soát
+### Controlled static documentation
 
-Phù hợp với chính sách, chiến lược, quy trình phê duyệt hoặc quyết định ít thay đổi. Cần người sở hữu, phiên bản và lịch review.
+Suited for policies, strategies, approval processes, or infrequently changing decisions. Requires an owner, versioning, and a review schedule.
 
-### Tài liệu sống
+### Living documentation
 
-Phù hợp với hướng dẫn phát triển, cách chạy test, kiến trúc đang thay đổi, checklist và runbook. Nên đặt gần mã hoặc công cụ mà người dùng thao tác.
+Suited for development guides, how to run tests, evolving architecture, checklists, and runbooks. Should be placed near the code or tools practitioners interact with.
 
-### Tài liệu sinh tự động
+### Auto-generated documentation
 
-Phù hợp với báo cáo CI, coverage, API reference, danh sách test, kết quả thực thi và metric. Cần xác định nguồn dữ liệu, thời điểm sinh, phiên bản và cách kiểm tra độ chính xác.
+Suited for CI reports, coverage, API references, test lists, execution results, and metrics. Need to define the data source, generation timing, version, and how accuracy is verified.
 
-### Kết hợp các loại
+### Combining types
 
-Ví dụ, chiến lược kiểm thử có thể là tài liệu được review định kỳ; danh sách test và kết quả được sinh từ pipeline; hướng dẫn chạy test nằm trong README; quyết định ngoại lệ được lưu trong hệ thống quản lý công việc.
+For example, the test strategy can be a periodically reviewed document; test lists and results are generated from pipelines; test execution guides live in the README; exception decisions are stored in the work management system.
 
-Không nên sao chép báo cáo tự động vào tài liệu thủ công nếu có thể liên kết trực tiếp đến nguồn có định danh ổn định.
+Avoid copying automated reports into manual documents if you can link directly to a source with a stable identifier.
 
-## 13. Quản lý tài liệu như mã nguồn khi phù hợp
+## 13. Managing Documentation as Code When Appropriate
 
-Tài liệu lưu trong kho mã có thể được review, version control và cập nhật cùng thay đổi sản phẩm. Cách này hữu ích với hướng dẫn kỹ thuật, cấu hình, test strategy ở cấp repository và runbook gắn với triển khai.
+Documentation stored in the code repository can be reviewed, version-controlled, and updated alongside product changes. This works well for technical guides, configurations, repository-level test strategies, and deployment-linked runbooks.
 
-Lợi ích:
+Benefits:
 
-- Thay đổi có lịch sử và người review.
-- Có thể liên kết tài liệu với pull request.
-- Dễ phát hiện tài liệu chưa được cập nhật.
-- Có thể kiểm tra liên kết hoặc sinh tài liệu tự động.
-- Người phát triển tìm tài liệu gần mã nguồn.
+- Changes have history and reviewers.
+- Documentation can be linked to pull requests.
+- Easy to detect un-updated documentation.
+- Links can be checked or documentation auto-generated.
+- Developers find documentation close to the source code.
 
-Tuy nhiên, không phải tài liệu nào cũng nên lưu trong repository. Hồ sơ phê duyệt, dữ liệu kiểm toán hoặc thông tin có quyền truy cập riêng có thể cần hệ thống chuyên dụng.
+However, not all documentation belongs in the repository. Approval records, audit data, or information with separate access permissions may require dedicated systems.
 
-### Quy tắc cập nhật tài liệu cùng mã
+### Rule for updating documentation with code
 
-Khi thay đổi API, schema, cấu hình, test framework hoặc quy trình triển khai, pull request nên nêu tài liệu liên quan đã được cập nhật hoặc giải thích vì sao không cần. Review cần xem nội dung tài liệu có khớp hành vi mới không.
+When APIs, schemas, configurations, test frameworks, or deployment processes change, the pull request should state which related documentation was updated or explain why none was needed. Reviews should check whether documentation content matches the new behavior.
 
-### Tránh tài liệu sinh ra nhưng không ai đọc
+### Avoiding generated documentation that nobody reads
 
-Tự động hóa có thể tạo hàng trăm trang API hoặc báo cáo. Cần xác định người dùng, cách tìm kiếm và quy trình xử lý nội dung lỗi thời. Khối lượng tài liệu không đồng nghĩa với khả năng tiếp cận thông tin.
+Automation can generate hundreds of API pages or reports. Identify the users, how they search, and a process for handling stale content. Volume of documentation does not equal accessibility of information.
 
-## 14. Xác định chủ sở hữu và quy trình review tài liệu
+## 14. Defining Owners and Documentation Review Processes
 
-Mỗi tài liệu quan trọng cần có người hoặc nhóm chịu trách nhiệm duy trì.
+Every important document needs a person or team responsible for maintaining it.
 
-Thông tin quản lý có thể gồm:
+Governance information may include:
 
-- Tên tài liệu và mục đích.
-- Đối tượng sử dụng.
-- Chủ sở hữu.
-- Người review hoặc phê duyệt.
-- Phiên bản hoặc ngày cập nhật.
-- Nguồn thông tin chính.
-- Phạm vi và giới hạn.
-- Ngày review tiếp theo.
-- Chính sách lưu giữ và quyền truy cập nếu cần.
+- Document name and purpose.
+- Target audience.
+- Owner.
+- Reviewer or approver.
+- Version or update date.
+- Primary source of information.
+- Scope and limitations.
+- Next review date.
+- Retention policy and access rights if needed.
 
-### Ai nên sở hữu?
+### Who should own what?
 
-- Chiến lược kiểm thử: QA lead, test manager hoặc vai trò được giao.
-- Test plan theo thay đổi: người điều phối kiểm thử hoặc chủ sở hữu phạm vi.
-- Hướng dẫn chạy test: nhóm sở hữu repository hoặc framework.
-- API và schema: nhóm sở hữu dịch vụ.
-- Runbook: chủ sở hữu dịch vụ hoặc vận hành.
-- Tiêu chí nghiệp vụ: chủ sản phẩm hoặc đại diện nghiệp vụ.
-- Hồ sơ phát hành: vai trò quản lý phát hành hoặc chủ sở hữu quy trình.
+- Test strategy: QA lead, test manager, or assigned role.
+- Change-specific test plan: test coordinator or scope owner.
+- Test execution guide: team owning the repository or framework.
+- APIs and schemas: team owning the service.
+- Runbooks: service owner or operations.
+- Business criteria: product owner or business representative.
+- Release records: release management role or process owner.
 
-Một người có thể viết và người khác phê duyệt. Cần tránh để người viết tự xác nhận mọi nội dung quan trọng nếu quy trình yêu cầu review độc lập.
+One person can write and another approve. Avoid having the author self-verify all critical content if the process requires independent review.
 
-### Lịch review theo rủi ro
+### Risk-based review schedules
 
-Tài liệu chiến lược có thể được review theo quý hoặc khi có thay đổi lớn. Runbook cần được kiểm tra sau thay đổi vận hành và diễn tập. Hướng dẫn chạy test cần được xem xét khi công cụ hoặc cấu trúc repository thay đổi. Hồ sơ phát hành cần được kiểm tra trong từng lần phát hành.
+Strategy documents can be reviewed quarterly or upon major changes. Runbooks need checks after operational changes and drills. Test execution guides need review when tools or repository structure change. Release records need checking during each release.
 
-Không nên đặt lịch review máy móc mà không gắn với thay đổi. Một tài liệu có thể cần cập nhật ngay sau khi kiến trúc đổi, dù ngày review định kỳ còn xa.
+Do not set mechanical review schedules disconnected from changes. A document may need immediate updating after an architecture change even if the scheduled review date is far away.
 
-## 15. Kiểm soát phiên bản, thay đổi và lịch sử
+## 15. Controlling Versions, Changes, and History
 
-Khi tài liệu ảnh hưởng đến quyết định hoặc vận hành, cần biết phiên bản nào được áp dụng tại thời điểm thực hiện.
+When documentation affects decisions or operations, it is necessary to know which version applied at the time of execution.
 
-Có thể dùng:
+Options include:
 
-- Version control của repository.
-- Revision history của hệ thống tài liệu.
-- Version hoặc ID trong metadata.
-- Liên kết đến release, commit hoặc ticket.
-- Lịch sử review và phê duyệt.
-- Snapshot của hồ sơ tại thời điểm phát hành khi cần.
+- Repository version control.
+- Revision history in the documentation system.
+- Version or ID in metadata.
+- Links to releases, commits, or tickets.
+- Review and approval history.
+- Snapshots of records at release time when needed.
 
-### Thay đổi nội dung quan trọng
+### Significant content changes
 
-Với thay đổi ảnh hưởng đến tiêu chí, phạm vi hoặc trách nhiệm, cần ghi:
+For changes affecting criteria, scope, or responsibilities, record:
 
-- Nội dung thay đổi.
-- Lý do.
-- Tác động đến công việc hoặc bằng chứng.
-- Người đề xuất.
-- Người review/phê duyệt.
-- Ngày hiệu lực.
-- Tài liệu và test liên quan cần cập nhật.
+- What changed.
+- Reason.
+- Impact on work or evidence.
+- Proposer.
+- Reviewer/approver.
+- Effective date.
+- Related documents and tests needing updates.
 
-### Không sửa hồ sơ lịch sử để làm đẹp kết quả
+### Do not alter historical records to make results look better
 
-Nếu phát hiện báo cáo cũ sai, cần tạo bản sửa hoặc ghi chú bổ sung theo cơ chế có lịch sử. Không nên thay thế âm thầm hồ sơ đã dùng cho quyết định trước đó, đặc biệt khi cần kiểm toán.
+If an old report is found to be wrong, create a correction or addendum using a tracked mechanism. Never silently replace records already used for past decisions, especially when audits are required.
 
-## 16. Bảo vệ tài liệu và bằng chứng
+## 16. Protecting Documentation and Evidence
 
-Tài liệu kiểm thử có thể chứa dữ liệu nhạy cảm, thông tin cấu hình hoặc chi tiết bảo mật. Quyền truy cập cần phù hợp với nội dung.
+Test documentation may contain sensitive data, configuration details, or security specifics. Access rights must match the content.
 
-Cần xem xét:
+Consider:
 
-- Phân loại tài liệu theo mức độ nhạy cảm.
-- Giới hạn quyền đọc, sửa, xóa và phê duyệt.
-- Không lưu mật khẩu, token hoặc private key trực tiếp.
-- Dùng liên kết đến secret manager hoặc kho được bảo vệ.
-- Ẩn danh dữ liệu trong ảnh chụp, log và ví dụ.
-- Đặt thời hạn lưu cho artifact và hồ sơ.
-- Có bản sao lưu hoặc cơ chế khôi phục tài liệu quan trọng.
-- Ghi nhận thay đổi và truy cập khi chính sách yêu cầu.
+- Classifying documents by sensitivity level.
+- Restricting read, edit, delete, and approve permissions.
+- Not storing passwords, tokens, or private keys directly.
+- Using links to a secret manager or protected vault.
+- Anonymizing data in screenshots, logs, and examples.
+- Setting retention periods for artifacts and records.
+- Having backups or recovery mechanisms for critical documents.
+- Logging changes and access when policy requires.
 
-Không phải mọi tài liệu đều cần kiểm soát nghiêm ngặt như hồ sơ kiểm toán. Nhưng mọi tài liệu cần có cách xử lý phù hợp với loại thông tin chứa trong đó.
+Not every document needs strict audit-grade controls. However, every document needs handling appropriate to the type of information it contains.
 
-## 17. Giữ tài liệu ngắn gọn nhưng đủ dùng
+## 17. Keeping Documentation Concise Yet Sufficient
 
-Độ dài không phải tiêu chí chất lượng. Một tài liệu tốt giúp người đọc tìm câu trả lời nhanh và hiểu giới hạn của thông tin.
+Length is not a quality criterion. A good document helps readers find answers quickly and understand the limits of the information.
 
-### Cấu trúc dễ dùng
+### Easy-to-use structure
 
-- Mục đích và đối tượng.
-- Phạm vi và điều không bao gồm.
-- Vai trò và trách nhiệm.
-- Các bước hoặc quy tắc chính.
-- Điều kiện và ngoại lệ.
-- Ví dụ hoặc minh họa.
-- Liên kết đến nguồn chi tiết.
-- Chủ sở hữu và ngày review.
+- Purpose and audience.
+- Scope and exclusions.
+- Roles and responsibilities.
+- Key steps or rules.
+- Conditions and exceptions.
+- Examples or illustrations.
+- Links to detailed sources.
+- Owner and review date.
 
-### Dùng liên kết thay cho sao chép
+### Using links instead of duplication
 
-Nếu quy tắc API đã được mô tả trong tài liệu hợp đồng, test plan nên liên kết thay vì chép lại toàn bộ. Nếu cách chạy test đã có trong README, ticket có thể dẫn đến hướng dẫn đó.
+If API rules are already described in the contract documentation, the test plan should link to it instead of copying everything over. If test execution steps are in the README, the ticket can point to that guide.
 
-Cần bảo đảm liên kết ổn định và có quyền truy cập phù hợp. Một tài liệu chỉ có liên kết đến nơi người đọc không thể mở không thực sự giải quyết nhu cầu.
+Ensure links are stable and have appropriate access permissions. A document that only links to places the reader cannot open does not actually solve the need.
 
-### Dùng bảng và sơ đồ khi chúng làm rõ quan hệ
+### Using tables and diagrams when they clarify relationships
 
-Bảng phù hợp với vai trò, ma trận bao phủ, trạng thái và tiêu chí. Sơ đồ phù hợp với luồng, phụ thuộc và chuyển giao. Không cần thêm hình thức nếu vài câu rõ ràng đã đủ.
+Tables suit roles, coverage matrices, statuses, and criteria. Diagrams suit flows, dependencies, and handovers. Avoid adding formality if a few clear sentences are enough.
 
-## 18. Tránh tài liệu quá mức và tài liệu thiếu mức
+## 18. Avoiding Over-Documentation and Under-Documentation
 
-### Dấu hiệu tài liệu quá mức
+### Signs of over-documentation
 
-- Nhiều tài liệu lặp cùng nội dung.
-- Mọi thay đổi nhỏ đều cần biểu mẫu dài.
-- Người viết dành nhiều thời gian cập nhật trạng thái hơn thực hiện kiểm thử.
-- Tài liệu chi tiết nhưng không được sử dụng trong quyết định.
-- Nội dung lỗi thời vì phải đồng bộ thủ công ở nhiều nơi.
-- Không ai biết đâu là nguồn chính.
+- Multiple documents repeating the same content.
+- Every small change requires a long form.
+- Authors spend more time updating statuses than performing tests.
+- Detailed documents are not used in decisions.
+- Content is outdated due to manual synchronization across multiple places.
+- Nobody knows where the source of truth is.
 
-Cách cải thiện là loại bỏ bản sao, liên kết nguồn chính, tự động hóa dữ liệu có thể sinh và giảm trường không phục vụ quyết định.
+Improvement comes from removing duplicates, linking to the source of truth, automating generatable data, and trimming fields that do not serve decisions.
 
-### Dấu hiệu tài liệu thiếu mức
+### Signs of under-documentation
 
-- Không ai biết phạm vi kiểm thử.
-- Không rõ phiên bản hoặc dữ liệu đã dùng.
-- Không thể tái hiện kết quả.
-- Quyết định phát hành không có bằng chứng.
-- Người mới không thể thiết lập môi trường.
-- Không biết ai phê duyệt ngoại lệ.
-- Sự cố không có runbook hoặc đầu mối.
-- Không thể chứng minh yêu cầu quan trọng đã được xác minh.
+- Nobody knows the test scope.
+- Unclear which version or data was used.
+- Unable to reproduce results.
+- Release decisions lack evidence.
+- Newcomers cannot set up the environment.
+- Unknown who approves exceptions.
+- Incidents lack runbooks or points of contact.
+- Unable to prove critical requirements were verified.
 
-Cách cải thiện là bổ sung đúng thông tin còn thiếu, bắt đầu từ rủi ro và câu hỏi cần trả lời thay vì tạo thêm tài liệu theo mẫu chung.
+Improvement comes from adding the exact missing information, starting from risks and questions to answer rather than creating more generic template documents.
 
-## 19. Quy trình chọn mức tài liệu cho một thay đổi
+## 19. Process for Choosing Documentation Level for a Change
 
-Có thể dùng quy trình ngắn sau khi bắt đầu một tính năng hoặc thay đổi.
+The following short process can be used when starting a feature or change.
 
-### Bước 1: Xác định quyết định và người đọc
+### Step 1: Identify decisions and readers
 
-Tài liệu sẽ hỗ trợ ai? Họ cần quyết định về phạm vi, chất lượng, phát hành, vận hành hay tuân thủ?
+Who will the document support? Do they need to decide on scope, quality, release, operations, or compliance?
 
-### Bước 2: Đánh giá rủi ro và độ phức tạp
+### Step 2: Assess risk and complexity
 
-Xem người dùng, dữ liệu, giao dịch, bảo mật, phụ thuộc, khả năng rollback và phạm vi lan truyền.
+Examine users, data, transactions, security, dependencies, rollback capability, and blast radius.
 
-### Bước 3: Xác định yêu cầu chứng minh
+### Step 3: Determine evidence requirements
 
-Cần ghi lại những gì để giải thích kết quả? Có cần truy vết, phê duyệt, lịch sử và lưu giữ chính thức không?
+What needs to be recorded to explain results? Are traceability, approvals, history, and formal retention required?
 
-### Bước 4: Chọn tài liệu tối thiểu
+### Step 4: Select the minimum documentation
 
-Chọn các loại tài liệu cần thiết: ticket, checklist, test plan, test design, báo cáo, runbook, ma trận truy vết hoặc hồ sơ phê duyệt.
+Choose the necessary document types: ticket, checklist, test plan, test design, report, runbook, traceability matrix, or approval record.
 
-### Bước 5: Xác định chủ sở hữu và nguồn chính
+### Step 5: Identify owners and source of truth
 
-Ai viết, ai review, ai phê duyệt, lưu ở đâu và tài liệu nào là nguồn chính?
+Who writes, who reviews, who approves, where is it stored, and which document is the source of truth?
 
-### Bước 6: Gắn cập nhật vào quy trình
+### Step 6: Embed updates into the workflow
 
-Xác định sự kiện làm tài liệu cần cập nhật: thay đổi yêu cầu, API, schema, môi trường, quy trình hoặc kết quả kiểm thử.
+Identify events triggering document updates: changes to requirements, APIs, schemas, environments, processes, or test results.
 
-### Bước 7: Kiểm tra khả năng sử dụng
+### Step 7: Test usability
 
-Đưa tài liệu cho một người khác trong nhóm đọc và thực hiện công việc. Nếu họ không thể tìm thông tin hoặc hiểu điều kiện, cần cải thiện cấu trúc hoặc nội dung.
+Give the document to someone else on the team to read and execute the work. If they cannot find information or understand conditions, improve the structure or content.
 
-## 20. Ví dụ: chọn tài liệu cho ba thay đổi khác nhau
+## 20. Example: Choosing Documentation for Three Different Changes
 
-### Thay đổi A: sửa nhãn và khoảng cách giao diện
+### Change A: Fixing UI labels and spacing
 
-Rủi ro thấp, không ảnh hưởng dữ liệu hoặc logic nghiệp vụ.
+Low risk, no impact on data or business logic.
 
-Tài liệu phù hợp:
+Appropriate documentation:
 
-- Ticket có mô tả và tiêu chí.
-- Ảnh hoặc ghi chú giao diện mong đợi nếu cần.
-- Checklist kiểm tra màn hình và nền tảng liên quan.
-- Kết quả CI hoặc ghi chú xác nhận.
+- Ticket with description and criteria.
+- Screenshots or notes on expected UI if needed.
+- Verification checklist for relevant screens and platforms.
+- CI results or verification notes.
 
-Không cần chiến lược riêng hoặc báo cáo dài.
+No separate strategy or long report needed.
 
-### Thay đổi B: thêm quy tắc tính phí vận chuyển
+### Change B: Adding a shipping fee calculation rule
 
-Thay đổi ảnh hưởng nghiệp vụ, giá trị tiền và nhiều trường hợp dữ liệu.
+Change affects business logic, monetary values, and multiple data cases.
 
-Tài liệu phù hợp:
+Appropriate documentation:
 
-- Yêu cầu và bảng quyết định quy tắc.
-- Phân tích rủi ro và tiêu chí chấp nhận.
-- Test design cho vùng giá trị, địa chỉ, loại hàng và ngoại lệ.
-- Dữ liệu kiểm thử đại diện.
-- Kết quả kiểm thử và báo cáo lỗi.
-- Ghi chú triển khai nếu có thay đổi cấu hình.
+- Requirements and rule decision table.
+- Risk analysis and acceptance criteria.
+- Test design for value ranges, addresses, item types, and exceptions.
+- Representative test data.
+- Test results and defect reports.
+- Deployment notes if configuration changes exist.
 
-Nghiệp vụ cần xác nhận quy tắc tính phí; QA thiết kế kiểm thử; developer xác minh logic; vận hành xác nhận cấu hình và quan sát nếu cần.
+Business needs to confirm the fee rules; QA designs tests; developers verify logic; operations confirms configuration and observability if needed.
 
-### Thay đổi C: chuyển dịch vụ thanh toán sang nhà cung cấp mới
+### Change C: Migrating the payment service to a new provider
 
-Thay đổi có nhiều phụ thuộc, dữ liệu giao dịch và rủi ro vận hành.
+Change involves multiple dependencies, transaction data, and operational risks.
 
-Tài liệu phù hợp:
+Appropriate documentation:
 
-- Chiến lược và kế hoạch kiểm thử theo giai đoạn.
-- Sơ đồ luồng và ma trận phụ thuộc.
-- Hợp đồng API và webhook.
-- Ma trận tương thích và kế hoạch chuyển đổi.
-- Kiểm thử thành công, từ chối, timeout, retry và idempotency.
-- Kế hoạch đối soát dữ liệu và giao dịch.
-- Phương án rollback hoặc chuyển tiếp.
-- Runbook, dashboard, cảnh báo và đầu mối hỗ trợ.
-- Báo cáo kiểm thử, lỗi còn mở và quyết định phát hành.
-- Hồ sơ phê duyệt theo thẩm quyền.
+- Phased test strategy and plan.
+- Flow diagrams and dependency matrix.
+- API and webhook contracts.
+- Compatibility matrix and migration plan.
+- Testing for success, decline, timeout, retry, and idempotency.
+- Data and transaction reconciliation plan.
+- Rollback or roll-forward plan.
+- Runbooks, dashboards, alerts, and support contacts.
+- Test report, open defects, and release decision.
+- Authorized approval records.
 
-Cùng một module sản phẩm có thể cần nhiều mức tài liệu tùy phạm vi thay đổi. Không nên áp dụng một bộ biểu mẫu cố định cho mọi ticket.
+The same product module may require different documentation levels depending on change scope. Avoid applying a rigid set of forms to every ticket.
 
-## 21. Ví dụ: chọn mức tài liệu theo quy mô nhóm
+## 21. Example: Choosing Documentation Level by Team Size
 
-Giả sử một nhóm gồm bốn người duy trì một ứng dụng nội bộ. Nhóm làm việc cùng nhau, triển khai hàng tuần và có thể rollback nhanh. Bộ tài liệu có thể gồm README, tiêu chí trong ticket, test tự động trong repository, checklist phát hành và runbook ngắn.
+Suppose a four-person team maintains an internal application. They work closely together, deploy weekly, and can roll back quickly. The documentation set might include a README, criteria in tickets, automated tests in the repository, a release checklist, and a short runbook.
 
-Khi ứng dụng tăng lên ba nhóm, có nhiều dịch vụ và một nhóm vận hành riêng, nhóm cần bổ sung chiến lược kiểm thử chung, hợp đồng API, trách nhiệm, hướng dẫn môi trường, ma trận phụ thuộc, quy trình triage và báo cáo theo phạm vi.
+When the application grows to three teams, with multiple services and a separate operations team, the group needs to add a shared test strategy, API contracts, responsibilities, environment guides, a dependency matrix, a triage process, and scope-based reporting.
 
-Khi sản phẩm xử lý giao dịch quan trọng hoặc chịu yêu cầu kiểm toán, cần thêm truy vết, phê duyệt, lịch sử phiên bản, hồ sơ thực thi và quy tắc lưu giữ. Mức tài liệu tăng vì nhu cầu chứng minh và hậu quả của lỗi tăng, không đơn thuần vì số lượng nhân sự.
+When the product processes critical transactions or undergoes audits, traceability, approvals, version history, execution records, and retention rules must be added. Documentation grows because evidence needs and failure consequences grow, not merely because headcount increases.
 
-## 22. Ví dụ: xây dựng bộ tài liệu tối thiểu cho một nhóm Agile
+## 22. Example: Building a Minimum Documentation Set for an Agile Team
 
-Một nhóm Agile có thể duy trì tài liệu bằng cách phân bổ thông tin vào các nơi làm việc hiện có:
+An Agile team can maintain documentation by distributing information across existing workspaces:
 
-| Nhu cầu | Nơi lưu phù hợp | Nội dung tối thiểu |
+| Need | Suitable Location | Minimum Content |
 |---|---|---|
-| Mục tiêu và quy tắc | Story/ticket | Mục tiêu, phạm vi, tiêu chí chấp nhận |
-| Rủi ro | Ticket hoặc trang tính năng | Rủi ro chính và cách xác minh |
-| Cách kiểm thử | Test file, checklist hoặc charter | Điều kiện, dữ liệu và kết quả mong đợi |
-| Cách chạy | README hoặc hướng dẫn repository | Lệnh, cấu hình và phụ thuộc |
-| Kết quả | CI và ticket | Phiên bản, trạng thái, log và lỗi |
-| Quyết định | Decision record hoặc ticket | Lựa chọn, lý do và người quyết định |
-| Vận hành | Runbook | Giám sát, xử lý và phục hồi |
+| Goals and rules | Story / ticket | Goal, scope, acceptance criteria |
+| Risks | Ticket or feature page | Key risks and verification approach |
+| How to test | Test files, checklist, or charter | Conditions, data, and expected results |
+| How to run | README or repository guide | Commands, config, and dependencies |
+| Results | CI and ticket | Version, status, logs, and defects |
+| Decisions | Decision record or ticket | Choice, rationale, and decision maker |
+| Operations | Runbook | Monitoring, handling, and recovery |
 
-Trong refinement, nhóm xác định thông tin còn thiếu. Trong review, nhóm xem thay đổi và tài liệu liên quan. Trong retrospective, nhóm xem tài liệu nào khó dùng hoặc đã lỗi thời. Cách này giúp tài liệu phát triển cùng công việc mà không cần tạo một giai đoạn viết hồ sơ riêng ở cuối sprint.
+During refinement, the team identifies missing information. During review, the team checks changes and related docs. During retrospective, the team identifies docs that are hard to use or outdated. This lets documentation evolve alongside the work without creating a separate documentation phase at the end of a sprint.
 
-## 23. Đo lường chất lượng và mức sử dụng tài liệu
+## 23. Measuring Documentation Quality and Usage
 
-Không nên đánh giá tài liệu bằng số trang hoặc số tệp. Hãy xem tài liệu có giúp người dùng thực hiện công việc và ra quyết định tốt hơn không.
+Do not evaluate documentation by page count or file count. Assess whether it helps users perform their work and make better decisions.
 
-Các tín hiệu hữu ích:
+Useful signals:
 
-- Người mới có thể thiết lập môi trường trong thời gian hợp lý không?
-- Người trực có thể xử lý tình huống theo runbook không?
-- Có thể truy vết yêu cầu quan trọng đến kết quả kiểm thử không?
-- Người phê duyệt có thể hiểu rủi ro còn lại không?
-- Tài liệu có được cập nhật cùng thay đổi liên quan không?
-- Có nhiều câu hỏi lặp lại vì hướng dẫn thiếu hoặc khó tìm không?
-- Có tài liệu quan trọng nào không có chủ sở hữu không?
-- Tỷ lệ liên kết hỏng hoặc nội dung lỗi thời là bao nhiêu?
-- Thời gian tìm bằng chứng cho một quyết định có giảm không?
+- Can newcomers set up the environment in a reasonable time?
+- Can on-call engineers handle situations using the runbook?
+- Can critical requirements be traced to test results?
+- Can approvers understand remaining risks?
+- Is documentation updated alongside related changes?
+- Are there many repeated questions because guides are missing or hard to find?
+- Are any critical documents lacking an owner?
+- What is the rate of broken links or stale content?
+- Is the time to find evidence for a decision decreasing?
 
-### Tránh chỉ số gây hành vi sai
+### Avoiding metrics that drive the wrong behavior
 
-Không nên đặt mục tiêu tăng số trang, số checklist hoặc tỷ lệ tài liệu được tạo. Những mục tiêu này có thể khiến nhóm tạo hồ sơ không cần thiết.
+Do not set goals to increase page counts, checklist counts, or document creation rates. Such targets can push the team to produce unnecessary paperwork.
 
-Tốt hơn là đo khả năng tìm kiếm, tính đúng đắn, độ đầy đủ theo nhu cầu và mức độ sử dụng trong công việc.
+It is better to measure findability, accuracy, fitness-for-purpose completeness, and usage in daily work.
 
-## 24. Checklist rà soát mức tài liệu
+## 24. Checklist for Reviewing Documentation Level
 
-### Mục đích và người dùng
+### Purpose and users
 
-- [ ] Đã xác định quyết định hoặc công việc mà tài liệu hỗ trợ.
-- [ ] Đã xác định đối tượng đọc chính.
-- [ ] Nội dung trả lời được câu hỏi mà người đọc cần.
-- [ ] Phạm vi và giới hạn được nêu rõ.
+- [ ] Identified the decisions or work the document supports.
+- [ ] Identified the primary target audience.
+- [ ] Content answers the questions readers need answered.
+- [ ] Scope and limitations are clearly stated.
 
-### Rủi ro và bằng chứng
+### Risks and evidence
 
-- [ ] Mức tài liệu phù hợp với tác động và khả năng khắc phục.
-- [ ] Đã xem xét dữ liệu, bảo mật, vận hành và phụ thuộc.
-- [ ] Yêu cầu chứng minh và lưu giữ đã được xác định.
-- [ ] Bằng chứng có phiên bản, thời điểm và nguồn phù hợp.
+- [ ] Documentation level matches impact and recoverability.
+- [ ] Considered data, security, operations, and dependencies.
+- [ ] Evidence and retention requirements have been identified.
+- [ ] Evidence has appropriate version, timestamp, and source.
 
-### Cấu trúc và nguồn chính
+### Structure and source of truth
 
-- [ ] Chọn đúng loại tài liệu.
-- [ ] Tránh sao chép nội dung đã có nguồn chính.
-- [ ] Có liên kết ổn định và quyền truy cập phù hợp.
-- [ ] Người dùng có thể tìm thông tin cần thiết.
+- [ ] Chose the right document types.
+- [ ] Avoided duplicating content that already has a source of truth.
+- [ ] Has stable links and appropriate access permissions.
+- [ ] Users can find necessary information.
 
-### Sở hữu và vòng đời
+### Ownership and lifecycle
 
-- [ ] Có người sở hữu và người review khi cần.
-- [ ] Có quy tắc cập nhật theo thay đổi.
-- [ ] Phiên bản và lịch sử được quản lý phù hợp.
-- [ ] Quyền truy cập và thời hạn lưu được xác định.
-- [ ] Có cách phát hiện tài liệu lỗi thời.
+- [ ] Has an owner and reviewer when needed.
+- [ ] Has update rules tied to changes.
+- [ ] Versions and history are appropriately managed.
+- [ ] Access permissions and retention periods are defined.
+- [ ] Has a mechanism to detect outdated documentation.
 
-### Khả năng sử dụng
+### Usability
 
-- [ ] Nội dung đủ rõ để người khác thực hiện công việc.
-- [ ] Ví dụ, bảng hoặc sơ đồ giúp làm rõ vấn đề.
-- [ ] Không chứa bí mật hoặc dữ liệu nhạy cảm không phù hợp.
-- [ ] Có thể kiểm tra hoặc xác minh thông tin quan trọng.
+- [ ] Content is clear enough for others to perform the work.
+- [ ] Examples, tables, or diagrams help clarify issues.
+- [ ] Contains no secrets or inappropriate sensitive data.
+- [ ] Key information can be checked or verified.
 
-## 25. Mẫu quyết định mức tài liệu cho một thay đổi
+## 25. Template for Deciding Documentation Level for a Change
 
 ~~~text
-TÊN THAY ĐỔI:
-SẢN PHẨM / THÀNH PHẦN:
-NGƯỜI SỞ HỮU:
+CHANGE NAME:
+PRODUCT / COMPONENT:
+OWNER:
 
-MỤC TIÊU:
-ĐỐI TƯỢNG CẦN ĐỌC:
-QUYẾT ĐỊNH CẦN HỖ TRỢ:
+GOAL:
+TARGET AUDIENCE:
+DECISION TO SUPPORT:
 
-RỦI RO:
-- Người dùng / nghiệp vụ:
-- Dữ liệu / giao dịch:
-- Bảo mật / tuân thủ / an toàn:
-- Phụ thuộc / tích hợp:
-- Khả năng khắc phục:
-- Phạm vi lan truyền:
+RISKS:
+- Users / business:
+- Data / transactions:
+- Security / compliance / safety:
+- Dependencies / integration:
+- Recoverability:
+- Blast radius:
 
-YÊU CẦU CHỨNG MINH:
-- Truy vết:
-- Người thực hiện / review:
-- Phiên bản / môi trường:
-- Kết quả / bằng chứng:
-- Phê duyệt:
-- Thời hạn lưu:
+EVIDENCE REQUIREMENTS:
+- Traceability:
+- Executor / reviewer:
+- Version / environment:
+- Results / evidence:
+- Approvals:
+- Retention period:
 
-TÀI LIỆU ĐƯỢC CHỌN:
-- Ticket / tiêu chí:
+SELECTED DOCUMENTS:
+- Ticket / criteria:
 - Test strategy / test plan:
 - Test design / checklist:
-- Báo cáo:
+- Report:
 - Runbook:
-- Quyết định / phê duyệt:
-- Hồ sơ truy vết:
+- Decision / approval:
+- Traceability record:
 
-NGUỒN CHÍNH:
-CHỦ SỞ HỮU TÀI LIỆU:
-NGƯỜI REVIEW:
-SỰ KIỆN CẦN CẬP NHẬT:
-NGÀY REVIEW:
-LÝ DO CHỌN MỨC TÀI LIỆU:
+SOURCE OF TRUTH:
+DOCUMENT OWNER:
+REVIEWER:
+UPDATE TRIGGER EVENTS:
+REVIEW DATE:
+RATIONALE FOR DOCUMENTATION LEVEL:
 ~~~
 
-## 26. Mẫu cấu trúc tài liệu kiểm thử gọn
+## 26. Concise Test Documentation Structure Template
 
 ~~~text
-TÊN PHẠM VI / THAY ĐỔI:
-MỤC TIÊU:
-PHIÊN BẢN:
-CHỦ SỞ HỮU:
-NGÀY CẬP NHẬT:
+SCOPE / CHANGE NAME:
+GOAL:
+VERSION:
+OWNER:
+UPDATED DATE:
 
-1. PHẠM VI
-- Trong phạm vi:
-- Ngoài phạm vi:
-- Giả định:
+1. SCOPE
+- In scope:
+- Out of scope:
+- Assumptions:
 
-2. RỦI RO
-- Rủi ro chính:
-- Tác động:
-- Biện pháp kiểm soát:
+2. RISKS
+- Key risks:
+- Impact:
+- Control measures:
 
-3. CÁCH KIỂM THỬ
-- Tầng kiểm thử:
-- Kịch bản / checklist:
-- Dữ liệu:
-- Môi trường:
-- Phụ thuộc:
+3. TESTING APPROACH
+- Test levels:
+- Scenarios / checklist:
+- Data:
+- Environment:
+- Dependencies:
 
-4. TIÊU CHÍ
-- Điều kiện bắt đầu:
-- Điều kiện hoàn tất:
-- Điều kiện chặn:
+4. CRITERIA
+- Entry criteria:
+- Exit criteria:
+- Blocking conditions:
 
-5. KẾT QUẢ
-- Phiên bản đã kiểm tra:
-- Phạm vi đã chạy:
+5. RESULTS
+- Tested version:
+- Executed scope:
 - Passed / Failed / Blocked / Skipped:
-- Lỗi còn mở:
-- Giới hạn bằng chứng:
+- Open defects:
+- Evidence limitations:
 
-6. QUYẾT ĐỊNH
-- Khuyến nghị:
-- Rủi ro còn lại:
-- Người quyết định:
-- Phê duyệt:
+6. DECISION
+- Recommendation:
+- Residual risk:
+- Decision maker:
+- Approval:
 
-7. LIÊN KẾT
-- Yêu cầu:
-- Test:
-- Báo cáo:
-- Lỗi:
+7. LINKS
+- Requirements:
+- Tests:
+- Reports:
+- Defects:
 - Runbook:
 ~~~
 
-## 27. Mẫu danh mục và quản trị tài liệu
+## 27. Documentation Inventory and Governance Template
 
 ~~~text
-TÊN TÀI LIỆU:
-LOẠI:
-MỤC ĐÍCH:
-ĐỐI TƯỢNG SỬ DỤNG:
-PHẠM VI:
+DOCUMENT NAME:
+TYPE:
+PURPOSE:
+TARGET AUDIENCE:
+SCOPE:
 
-CHỦ SỞ HỮU:
-NGƯỜI REVIEW:
-NGƯỜI PHÊ DUYỆT:
-NGUỒN CHÍNH:
-VỊ TRÍ:
+OWNER:
+REVIEWER:
+APPROVER:
+SOURCE OF TRUTH:
+LOCATION:
 
-PHIÊN BẢN:
-NGÀY CẬP NHẬT:
-NGÀY REVIEW TIẾP THEO:
-SỰ KIỆN KÍCH HOẠT CẬP NHẬT:
+VERSION:
+UPDATED DATE:
+NEXT REVIEW DATE:
+UPDATE TRIGGER EVENTS:
 
-MỨC ĐỘ RỦI RO LIÊN QUAN:
-YÊU CẦU BẰNG CHỨNG:
-QUYỀN TRUY CẬP:
-THỜI HẠN LƯU:
-TRẠNG THÁI:
-GHI CHÚ:
+ASSOCIATED RISK LEVEL:
+EVIDENCE REQUIREMENTS:
+ACCESS PERMISSIONS:
+RETENTION PERIOD:
+STATUS:
+NOTES:
 ~~~
 
-## 28. Những sai lầm thường gặp
+## 28. Common Mistakes
 
-- **Dùng cùng một bộ tài liệu cho mọi thay đổi:** tạo gánh nặng với thay đổi nhỏ và thiếu kiểm soát ở thay đổi lớn.
-- **Chọn mức tài liệu theo quy mô nhóm:** bỏ qua tác động, khả năng khắc phục và yêu cầu chứng minh.
-- **Đồng nhất tài liệu với biểu mẫu:** điền đủ trường không có nghĩa nội dung hữu ích.
-- **Viết tài liệu chỉ để đáp ứng kiểm toán:** hồ sơ không phản ánh hoạt động thực tế.
-- **Ghi kết quả mà thiếu phiên bản và môi trường:** không thể tái hiện hoặc giải thích.
-- **Sao chép cùng nội dung ở nhiều nơi:** các bản nhanh chóng mâu thuẫn.
-- **Không có người sở hữu:** tài liệu lỗi thời nhưng không ai cập nhật.
-- **Không phân biệt nguồn chính và bản tham khảo:** người đọc không biết thông tin nào có hiệu lực.
-- **Lưu mọi thứ vô thời hạn:** tăng chi phí và rủi ro dữ liệu.
-- **Tự động sinh báo cáo nhưng không kiểm tra nguồn:** thông tin sai được phát tán nhanh hơn.
-- **Quá tập trung vào số trang:** tài liệu dài nhưng khó tìm câu trả lời.
-- **Không xem xét tài liệu trong pull request:** hành vi sản phẩm thay đổi nhưng hướng dẫn vẫn cũ.
+- **Using the same documentation set for every change:** creates overhead for small changes and lacks control for major ones.
+- **Choosing documentation level based on team size:** ignores impact, recoverability, and evidence requirements.
+- **Equating documentation with forms:** filling out all fields does not mean the content is useful.
+- **Writing documentation only to satisfy audits:** records do not reflect actual work.
+- **Recording results without version and environment:** cannot reproduce or explain them.
+- **Duplicating the same content across multiple places:** copies quickly contradict each other.
+- **Having no owner:** documentation becomes stale and nobody updates it.
+- **Not distinguishing source of truth from reference copies:** readers do not know which information is authoritative.
+- **Retaining everything indefinitely:** increases costs and data exposure risks.
+- **Auto-generating reports without verifying sources:** incorrect information spreads faster.
+- **Focusing too much on page count:** long documents make answers hard to find.
+- **Not reviewing documentation in pull requests:** product behavior changes while guides remain outdated.
 
-## Kết luận
+## Conclusion
 
-Mức tài liệu phù hợp được quyết định bởi người sử dụng, mục tiêu phối hợp, rủi ro, độ phức tạp, khả năng khắc phục và yêu cầu chứng minh. Thay đổi nhỏ có thể chỉ cần ticket, tiêu chí và kết quả kiểm tra; thay đổi tích hợp cần hợp đồng, dữ liệu, môi trường và kế hoạch phục hồi; hệ thống rủi ro cao hoặc chịu kiểm toán cần truy vết, hồ sơ thực thi, review và phê duyệt có kiểm soát.
+The appropriate level of documentation is determined by its users, coordination goals, risks, complexity, recoverability, and evidence requirements. Small changes may only need a ticket, criteria, and test results; integration changes need contracts, data, environments, and recovery plans; high-risk or audited systems need traceability, execution records, controlled reviews, and approvals.
 
-Nhóm nên bắt đầu với bộ tài liệu tối thiểu có ích, chỉ bổ sung cấu trúc khi có nhu cầu rõ và gắn việc cập nhật với thay đổi sản phẩm. Mỗi tài liệu quan trọng cần có đối tượng sử dụng, nguồn chính, chủ sở hữu và vòng đời. Khi tài liệu giúp người khác thực hiện công việc, tái hiện kết quả và đưa ra quyết định dựa trên bằng chứng, nó đang phục vụ đúng mục đích của chiến lược kiểm thử.
+Teams should start with a useful minimum documentation set, add structure only when clearly needed, and tie updates to product changes. Every important document needs a target audience, source of truth, owner, and lifecycle. When documentation helps others do their work, reproduce results, and make evidence-based decisions, it serves the true purpose of a test strategy.

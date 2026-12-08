@@ -1,8 +1,8 @@
-# Kiểm toán quyết định
+# Decision Auditing
 
-Trong một hệ thống sử dụng DSL luật và quyết định (*rules and decision DSL*), **kiểm toán quyết định** (*decision auditing*) là khả năng ghi nhận và truy vết một quyết định đã được tạo ra: hệ thống nhận dữ liệu nào, dùng phiên bản luật nào, những rule nào được đánh giá hoặc kích hoạt, dữ liệu nào làm bằng chứng, kết quả cuối cùng là gì và ai hoặc thành phần nào đã yêu cầu xử lý.
+In a system using a rules and decision DSL, **decision auditing** is the ability to record and trace how a decision was made: what data the system received, which rule version was used, which rules were evaluated or activated, what data served as evidence, what the final outcome was, and which user or component requested processing.
 
-Ví dụ, một hệ thống xét duyệt đơn hàng có thể dùng DSL:
+For example, an order-review system can use a DSL:
 
 ~~~text
 decision OrderApproval {
@@ -26,28 +26,28 @@ decision OrderApproval {
 }
 ~~~
 
-Khi một đơn hàng bị từ chối, người vận hành cần trả lời được: giá trị customerRisk là gì tại thời điểm xét duyệt, rule BlockHighRisk thuộc phiên bản nào, nó có thực sự được kích hoạt không, quyết định có bị một rule ưu tiên cao hơn ghi đè không và kết quả đã được gửi đến hệ thống nào.
+When an order is rejected, operators need to answer: what was `customerRisk` at evaluation time, which version of `BlockHighRisk` applied, did it actually fire, was the decision overridden by a higher-priority rule, and to which systems was the outcome sent?
 
-Chỉ lưu kết quả cuối cùng như REJECTED là chưa đủ để giải thích quyết định. Một bản ghi kiểm toán tốt giữ được ngữ cảnh và nguồn gốc của kết quả, đồng thời bảo đảm rằng thông tin được lưu có thể kiểm tra lại mà không làm lộ dữ liệu nhạy cảm.
+Storing only the final outcome such as `REJECTED` is insufficient to explain a decision. A good audit record preserves the context and provenance of the outcome while ensuring stored information can be verified without leaking sensitive data.
 
-## 1. Vì sao cần kiểm toán quyết định?
+## 1. Why Is Decision Auditing Needed?
 
-Rule engine thường tự động đánh giá nhiều điều kiện và kết hợp kết quả theo thứ tự, priority hoặc policy. Khi số lượng rule tăng, người vận hành khó biết vì sao một quyết định được đưa ra nếu hệ thống chỉ trả về kết quả cuối cùng.
+Rule engines automatically evaluate many conditions and combine results according to order, priority, or policy. As rule counts grow, operators cannot tell why a decision was made if the system only returns the final outcome.
 
-Kiểm toán quyết định phục vụ nhiều mục đích:
+Decision auditing serves multiple purposes:
 
-- Giải thích vì sao hệ thống chấp nhận, từ chối, phân loại hoặc chuyển tiếp một trường hợp.
-- Điều tra lỗi nghiệp vụ và sự cố vận hành.
-- Chứng minh quyết định được tạo bằng đúng phiên bản policy có hiệu lực.
-- Phát hiện thay đổi ngoài dự kiến sau khi rule được cập nhật.
-- Hỗ trợ kiểm tra tuân thủ và yêu cầu quản trị.
-- Tái dựng hoặc so sánh quyết định trong môi trường kiểm thử.
-- Xác định rule nào đang được sử dụng, rule nào không còn được kích hoạt.
-- Hỗ trợ người dùng khiếu nại hoặc yêu cầu xem xét lại.
+- Explaining why the system accepted, rejected, classified, or routed a case.
+- Investigating business errors and operational incidents.
+- Proving a decision was produced using the exact policy version in effect.
+- Detecting unintended changes after rules are updated.
+- Supporting compliance checks and governance requirements.
+- Reproducing or comparing decisions in testing environments.
+- Identifying which rules are actively used and which are never triggered.
+- Supporting user appeals or review requests.
 
-### 1.1. Quyết định tự động cần có dấu vết
+### 1.1. Automated Decisions Need a Trail
 
-Giả sử một hệ thống chấm điểm tín dụng trả về:
+Suppose a credit-scoring system returns:
 
 ~~~json
 {
@@ -56,86 +56,86 @@ Giả sử một hệ thống chấm điểm tín dụng trả về:
 }
 ~~~
 
-Bản ghi này cho biết kết quả, nhưng không cho biết nguyên nhân. Nếu sau đó policy thay đổi, nhóm hỗ trợ không thể xác định liệu quyết định cũ có được tạo theo policy hiện tại hay policy trước đó.
+This record shows the outcome, not the cause. If policy changes later, support teams cannot determine whether the older decision was made under the current policy or a previous policy.
 
-Một bản ghi có khả năng kiểm toán cần thêm decision ID, thời điểm, policy version, input reference, rule execution trace và reason code.
+An auditable record needs decision ID, timestamp, policy version, input reference, rule execution trace, and reason codes.
 
-### 1.2. Phân biệt audit với logging thông thường
+### 1.2. Distinguishing Audits from Regular Logging
 
-Log vận hành thường giúp tìm lỗi kỹ thuật: request timeout, exception, retry hoặc thời gian xử lý. Audit record ghi lại sự kiện có ý nghĩa đối với quyết định và trách nhiệm giải trình.
+Operational logs typically help diagnose technical errors: request timeouts, exceptions, retries, or processing latency. Audit records capture events significant to decisions and accountability.
 
-| Khía cạnh | Operational log | Decision audit |
+| Aspect | Operational log | Decision audit |
 |---|---|---|
-| Mục đích | Điều tra hoạt động kỹ thuật | Giải thích và truy vết quyết định |
-| Nội dung | Stack trace, latency, request flow | Input, policy, rule, outcome |
-| Định danh | Process, request, trace ID | Decision ID, case ID, policy ID |
-| Vòng đời | Có thể xoay vòng nhanh | Theo retention policy nghiệp vụ |
-| Tính toàn vẹn | Phụ thuộc hệ thống log | Thường cần kiểm soát chống sửa đổi |
-| Người sử dụng | Developer, SRE | Operations, auditor, compliance, analyst |
+| Purpose | Investigate technical operations | Explain and trace decisions |
+| Content | Stack traces, latency, request flow | Input, policy, rules, outcome |
+| Identifiers | Process, request, trace ID | Decision ID, case ID, policy ID |
+| Lifecycle | May rotate quickly | Follows business retention policy |
+| Integrity | Depends on log system | Often requires tamper controls |
+| Users | Developers, SREs | Operations, auditors, compliance, analysts |
 
-Hai loại dữ liệu có thể liên kết qua correlation ID, nhưng không nên mặc định log kỹ thuật thay thế audit record.
+The two data types can link via a correlation ID, but technical logs should not be assumed to replace audit records.
 
-### 1.3. Audit không đồng nghĩa với ghi mọi thứ
+### 1.3. Auditing Does Not Mean Recording Everything
 
-Ghi toàn bộ request, response, biến nội bộ và secret có thể làm tăng chi phí, tạo rủi ro riêng tư và khiến việc tìm thông tin quan trọng khó hơn. Mục tiêu là ghi đủ dữ liệu để giải thích quyết định theo policy, với mức chi tiết và thời gian lưu phù hợp.
+Recording every request, response, internal variable, and secret increases cost, creates privacy risks, and makes important information harder to find. The goal is recording sufficient data to explain decisions per policy, at an appropriate level of detail and retention period.
 
-## 2. Những thành phần của một decision audit record
+## 2. Components of a Decision Audit Record
 
-Một audit record thường chứa nhiều nhóm thông tin có quan hệ với nhau.
+An audit record typically contains multiple interrelated groups of information.
 
-| Nhóm | Nội dung |
+| Group | Content |
 |---|---|
 | Identity | Decision ID, case ID, request ID |
-| Time | Thời điểm yêu cầu, bắt đầu, kết thúc |
-| Actor | Người dùng, dịch vụ hoặc hệ thống khởi tạo |
-| Context | Tenant, môi trường, loại nghiệp vụ |
-| Input | Snapshot hoặc tham chiếu đến input đã dùng |
+| Time | Request, start, and completion timestamps |
+| Actor | Initiating user, service, or system |
+| Context | Tenant, environment, business type |
+| Input | Snapshot or reference to used inputs |
 | Policy provenance | Decision model, policy version, artifact hash |
-| Execution | Rule evaluated, matched, skipped hoặc failed |
-| Evidence | Điều kiện và giá trị liên quan đến kết quả |
-| Outcome | Quyết định, reason code, trạng thái |
-| Integrity | Sequence, checksum, signature hoặc hash chain |
+| Execution | Rules evaluated, matched, skipped, or failed |
+| Evidence | Conditions and values relevant to outcome |
+| Outcome | Decision, reason codes, status |
+| Integrity | Sequence, checksum, signature, or hash chain |
 | Correlation | Trace ID, event ID, downstream operation ID |
 
-Không phải mọi hệ thống đều cần tất cả trường. Schema audit cần được thiết kế theo yêu cầu giải trình, quy định lưu trữ và khả năng xử lý dữ liệu.
+Not every system needs every field. Audit schemas must be designed around accountability requirements, retention regulations, and data processing capabilities.
 
 ### 2.1. Decision ID
 
-Mỗi lần đánh giá nên có một định danh duy nhất. Decision ID phân biệt một lần thực thi với các lần đánh giá lại cùng một hồ sơ.
+Each evaluation should have a unique identifier. The decision ID distinguishes one execution from re-evaluations of the same case.
 
-Ví dụ:
+Example:
 
 ~~~text
 decisionId = "dec-01J9K8..."
 caseId = "APP-1042"
 ~~~
 
-Một case có thể có nhiều decision record nếu dữ liệu được cập nhật, policy thay đổi hoặc người dùng yêu cầu xem xét lại.
+One case can have multiple decision records if data is updated, policies change, or users request reconsideration.
 
-### 2.2. Thời điểm
+### 2.2. Timestamps
 
-Nên phân biệt thời điểm yêu cầu được tiếp nhận, engine bắt đầu đánh giá, đánh giá kết thúc, quyết định được ghi nhận bền vững và thời điểm quyết định có hiệu lực nghiệp vụ nếu khác thời điểm xử lý.
+Distinguish when the request was received, when the engine started evaluation, when evaluation completed, when the decision was durably persisted, and when the decision takes business effect if different from processing time.
 
-Timestamp nên có timezone rõ ràng, thường lưu theo UTC. Hệ thống phân tán cũng cần lưu ý clock skew và thứ tự sự kiện.
+Timestamps must include an explicit timezone, usually stored in UTC. Distributed systems must also account for clock skew and event ordering.
 
-### 2.3. Actor và nguồn yêu cầu
+### 2.3. Actor and Request Source
 
-Actor có thể là người dùng, service account, workflow hoặc batch job. Không nên chỉ lưu tên hiển thị; cần lưu định danh phù hợp với hệ thống identity và tenant.
+The actor may be a user, service account, workflow, or batch job. Do not store only a display name; store an identifier aligned with the identity and tenant system.
 
 ### 2.4. Correlation ID
 
-Correlation ID liên kết quyết định với request, workflow, message hoặc transaction bên ngoài. Nó giúp truy vấn toàn bộ luồng xử lý mà không phải dựa vào thời gian gần đúng.
+A correlation ID links the decision to external requests, workflows, messages, or transactions. It allows querying the entire processing flow without relying on approximate timestamps.
 
-## 3. Ghi nhận input của quyết định
+## 3. Recording Decision Inputs
 
-Muốn giải thích một quyết định, trước hết phải biết engine đã nhận dữ liệu nào. Có hai cách phổ biến:
+To explain a decision, we must first know what data the engine received. There are two common approaches:
 
-1. Lưu snapshot input trực tiếp trong audit record.
-2. Lưu reference đến một bản dữ liệu bất biến đã được lưu ở nơi khác.
+1. Store an input snapshot directly in the audit record.
+2. Store a reference to an immutable data copy stored elsewhere.
 
-### 3.1. Input snapshot
+### 3.1. Input Snapshots
 
-Snapshot ghi lại các giá trị thực sự được dùng khi đánh giá:
+Snapshots record the exact values used during evaluation:
 
 ~~~json
 {
@@ -147,11 +147,11 @@ Snapshot ghi lại các giá trị thực sự được dùng khi đánh giá:
 }
 ~~~
 
-Snapshot giúp giải thích quyết định ngay cả khi hồ sơ gốc được cập nhật sau đó. Tuy nhiên, nó có thể chứa dữ liệu cá nhân hoặc bí mật, vì vậy cần chọn field, mã hóa và giới hạn quyền truy cập.
+Snapshots allow explaining decisions even if the original record is updated later. However, they may contain personal data or secrets, so field selection, encryption, and access controls are required.
 
-### 3.2. Input reference
+### 3.2. Input References
 
-Thay vì sao chép dữ liệu, audit record có thể lưu:
+Instead of copying data, the audit record can store:
 
 ~~~json
 {
@@ -163,96 +163,96 @@ Thay vì sao chép dữ liệu, audit record có thể lưu:
 }
 ~~~
 
-Reference chỉ có ích nếu revision được giữ bất biến và có thể truy xuất trong suốt thời gian retention. Nếu chỉ trỏ đến bản ghi hiện tại, dữ liệu có thể đã đổi và không còn phản ánh input lúc quyết định được tạo.
+References are useful only if the revision remains immutable and retrievable throughout the retention period. Pointing only to a mutable current record allows data to change and stop reflecting the input at decision time.
 
-### 3.3. Snapshot hay reference?
+### 3.3. Snapshot or Reference?
 
-| Tiêu chí | Snapshot | Reference |
+| Criterion | Snapshot | Reference |
 |---|---|---|
-| Tự chứa | Cao | Phụ thuộc hệ thống ngoài |
-| Dung lượng audit | Lớn hơn | Nhỏ hơn |
-| Dữ liệu nhạy cảm | Có thể sao chép thêm | Có thể giảm sao chép |
-| Khả năng truy xuất lâu dài | Tốt nếu lưu bền vững | Phụ thuộc retention của nguồn |
-| Tính nhất quán lịch sử | Rõ nếu snapshot bất biến | Cần revision bất biến |
+| Self-contained | High | Depends on external system |
+| Audit storage size | Larger | Smaller |
+| Sensitive data | May duplicate data | Can reduce duplication |
+| Long-term retrievability | Good if durably stored | Depends on source retention |
+| Historical consistency | Clear if snapshot is immutable | Requires immutable revisions |
 
-Một hệ thống có thể dùng kết hợp: snapshot các field ảnh hưởng trực tiếp đến rule và reference đến hồ sơ đầy đủ.
+A system can combine both: snapshot fields directly impacting rules and reference the full dossier.
 
-### 3.4. Input đã chuẩn hóa
+### 3.4. Normalized Inputs
 
-Engine có thể chuẩn hóa input trước khi đánh giá, ví dụ chuyển currency, chuẩn hóa mã quốc gia hoặc áp dụng default. Audit nên phân biệt:
+The engine may normalize inputs before evaluation, such as converting currency, normalizing country codes, or applying defaults. Audits should distinguish:
 
-- Giá trị raw nhận từ nguồn.
-- Giá trị sau validation/normalization.
-- Giá trị cuối cùng mà rule engine thực sự dùng.
+- Raw values received from source.
+- Values after validation/normalization.
+- Final values actually used by the rule engine.
 
-Nếu chỉ lưu raw input, auditor có thể không tái hiện được điều kiện đã được đánh giá. Nếu chỉ lưu normalized input, có thể mất thông tin về dữ liệu nguồn. Chọn mức lưu dựa trên yêu cầu giải trình.
+Storing only raw inputs may prevent auditors from reproducing evaluated conditions. Storing only normalized inputs may lose source data context. Choose storage depth based on accountability needs.
 
-### 3.5. Input thiếu hoặc không hợp lệ
+### 3.5. Missing or Invalid Inputs
 
-Audit cần ghi nhận field bị thiếu, không parse được hoặc bị thay thế bằng default. Không nên ghi một giá trị default như thể người dùng đã cung cấp nó.
+Audits must record missing fields, unparseable fields, or fields replaced by defaults. Never record a default value as if the user supplied it.
 
-## 4. Ghi nhận nguồn gốc của policy và rule
+## 4. Recording Policy and Rule Provenance
 
-Một quyết định chỉ có thể được giải thích chính xác khi biết chính sách nào đã được sử dụng.
+A decision can only be explained accurately when the exact policy used is known.
 
-Thông tin provenance thường gồm:
+Provenance metadata typically includes:
 
-- Decision model hoặc policy ID.
-- Version hoặc revision.
+- Decision model or policy ID.
+- Version or revision.
 - Artifact hash.
-- Module và dependency version.
-- Compiler/runtime version nếu ảnh hưởng semantics.
-- Môi trường triển khai.
-- Thời điểm policy được publish hoặc activate.
-- Thời gian hiệu lực nghiệp vụ nếu có.
+- Module and dependency versions.
+- Compiler/runtime version if it affects semantics.
+- Deployment environment.
+- Time when policy was published or activated.
+- Business effective time if applicable.
 
-### 4.1. Policy version
+### 4.1. Policy Version
 
-Ví dụ:
+Example:
 
 ~~~text
 decisionModel = "OrderApproval"
 policyVersion = "3.7.2"
 ~~~
 
-Chỉ lưu tên OrderApproval là chưa đủ nếu nội dung rule có thể thay đổi theo thời gian.
+Storing only the name `OrderApproval` is insufficient if rule content can change over time.
 
-### 4.2. Artifact hash
+### 4.2. Artifact Hash
 
-Hash của artifact đã compile giúp nhận diện chính xác nội dung policy được thực thi. Hai môi trường có thể cùng khai báo version string nhưng chứa artifact khác nhau nếu quá trình build hoặc publish sai.
+A hash of the compiled artifact precisely identifies the executed policy content. Two environments can declare the same version string yet hold different artifacts if builds or releases erred.
 
-Hash không thay thế chữ ký số hoặc kiểm soát nguồn phát hành. Nó là định danh nội dung để đối chiếu.
+Hashes do not replace digital signatures or release controls. They serve as content identifiers for verification.
 
-### 4.3. Dependency provenance
+### 4.3. Dependency Provenance
 
-Một decision model có thể import module rule hoặc bảng quyết định từ package khác. Audit nên ghi các dependency version có ảnh hưởng đến kết quả.
+A decision model may import rule modules or decision tables from other packages. Audits should record dependency versions affecting the outcome.
 
-### 4.4. Compiler và runtime version
+### 4.4. Compiler and Runtime Versions
 
-Nếu compiler thay đổi cách diễn giải expression hoặc runtime thay đổi thứ tự thực thi, cùng source policy có thể tạo kết quả khác. Khi cần tái dựng chính xác, version của engine và artifact cần được ghi nhận.
+If a compiler changes how expressions are interpreted or the runtime changes execution order, the same policy source can produce different results. When exact reconstruction is needed, record engine and artifact versions.
 
-### 4.5. Effective time
+### 4.5. Effective Time
 
-Một policy có thể được publish hôm nay nhưng chỉ có hiệu lực từ ngày mai. Audit cần phân biệt thời điểm publish, thời điểm activate và thời điểm hiệu lực được dùng khi đánh giá.
+A policy may be published today yet take effect tomorrow. Audits must distinguish publish time, activation time, and the effective time used during evaluation.
 
-## 5. Ghi nhận rule execution
+## 5. Recording Rule Execution
 
-Trong rule engine, một quyết định có thể đánh giá nhiều rule. Audit trace cần cho biết rule nào được kiểm tra và kết quả đánh giá ra sao.
+In a rule engine, a single decision may evaluate many rules. The audit trace must show which rules were checked and their evaluation results.
 
-Các trạng thái thường gặp:
+Common statuses:
 
-- Evaluated: rule đã được đánh giá.
-- Matched: điều kiện của rule đúng.
-- Not matched: điều kiện sai.
-- Skipped: rule không được đánh giá do điều kiện điều khiển hoặc short-circuit.
-- Failed: quá trình đánh giá rule gặp lỗi.
-- Suppressed: kết quả hoặc hành động bị policy khác chặn.
+- Evaluated: rule was evaluated.
+- Matched: rule condition held true.
+- Not matched: condition evaluated to false.
+- Skipped: rule was not evaluated due to control flow or short-circuiting.
+- Failed: rule evaluation encountered an error.
+- Suppressed: outcome or action was blocked by another policy.
 
-Tên trạng thái có thể khác nhau giữa engine, nhưng semantics cần được định nghĩa rõ.
+Status names may differ across engines, but semantics must be clearly defined.
 
-### 5.1. Matched và not matched
+### 5.1. Matched and Not Matched
 
-Ví dụ:
+Example:
 
 ~~~text
 rule HighValueReview {
@@ -261,9 +261,9 @@ rule HighValueReview {
 }
 ~~~
 
-Nếu amount là 12500, rule matched. Nếu amount là 250, rule not matched.
+If `amount` is 12500, the rule matched. If `amount` is 250, the rule did not match.
 
-Audit record có thể ghi:
+The audit record can record:
 
 ~~~json
 {
@@ -273,15 +273,15 @@ Audit record có thể ghi:
 }
 ~~~
 
-### 5.2. Skipped khác not matched
+### 5.2. Skipped Differs from Not Matched
 
-Not matched nghĩa là điều kiện đã được đánh giá và kết quả là false. Skipped nghĩa là điều kiện không được đánh giá. Hai trạng thái này không thể thay thế nhau khi giải thích.
+`Not matched` means the condition was evaluated and returned `false`. `Skipped` means the condition was never evaluated. These two statuses are not interchangeable in explanations.
 
-Ví dụ, một rule nằm sau nhánh stop có thể bị skipped. Nếu audit ghi not matched, người đọc sẽ hiểu nhầm rằng điều kiện đã được kiểm tra.
+For example, a rule located after a `stop` branch may be `skipped`. If the audit logs `not matched`, readers will mistakenly conclude the condition was checked.
 
-### 5.3. Rule evaluation order
+### 5.3. Rule Evaluation Order
 
-Nếu engine thực thi rule theo priority hoặc thứ tự khai báo, audit nên ghi đủ thông tin để tái dựng thứ tự:
+If the engine executes rules by priority or declaration order, audits should capture enough data to reconstruct order:
 
 ~~~text
 1. ValidateCustomer
@@ -290,21 +290,21 @@ Nếu engine thực thi rule theo priority hoặc thứ tự khai báo, audit n�
 4. DefaultApproval
 ~~~
 
-Nếu engine dùng agenda hoặc chiến lược conflict resolution, cần ghi thứ tự thực thi thực tế hoặc dữ liệu đủ để tái dựng nó.
+If the engine uses an agenda or conflict resolution strategy, record the actual execution order or enough data to reconstruct it.
 
-### 5.4. Rule priority
+### 5.4. Rule Priority
 
-Priority có thể ảnh hưởng rule nào chạy trước hoặc rule nào thắng. Audit cần ghi priority có hiệu lực tại thời điểm quyết định, không chỉ priority hiện tại trong source.
+Priority can dictate which rule runs first or wins. Audits must record the priority effective at decision time, not merely the current priority in source.
 
-### 5.5. Short-circuit và early exit
+### 5.5. Short-Circuiting and Early Exit
 
-Một số engine dừng khi gặp rule terminal. Các rule phía sau có thể không chạy. Trace nên ghi lý do kết thúc, chẳng hạn terminal rule matched, decision completed hoặc execution limit reached.
+Some engines stop upon hitting a terminal rule. Subsequent rules may not run. Traces should record termination reasons, such as terminal rule matched, decision completed, or execution limit reached.
 
-## 6. Ghi nhận evidence và điều kiện đã quyết định
+## 6. Recording Evidence and Decisive Conditions
 
-Evidence là dữ liệu hoặc kết quả được dùng để hỗ trợ một kết luận. Với rule engine, evidence thường là các điều kiện đã đánh giá cùng giá trị liên quan.
+Evidence is data or results used to support a conclusion. For rule engines, evidence typically consists of evaluated conditions and relevant values.
 
-Ví dụ:
+Example:
 
 ~~~text
 rule BlockHighRisk {
@@ -313,7 +313,7 @@ rule BlockHighRisk {
 }
 ~~~
 
-Evidence có thể gồm:
+Evidence can contain:
 
 ~~~json
 {
@@ -326,31 +326,31 @@ Evidence có thể gồm:
 }
 ~~~
 
-### 6.1. Evidence cần đủ ngữ cảnh
+### 6.1. Evidence Needs Sufficient Context
 
-Chỉ lưu result bằng true thường không đủ. Cần biết condition nào đã được kiểm tra, field nào liên quan và giá trị hoặc reference nào được sử dụng.
+Recording only `result: true` is usually insufficient. It is necessary to know which condition was checked, which fields were involved, and which values or references were used.
 
-### 6.2. Giá trị thực tế và giá trị hiển thị
+### 6.2. Actual Values vs. Displayed Values
 
-Một hệ thống có thể che dữ liệu trong giao diện audit nhưng vẫn cần lưu evidence an toàn để giải thích. Nên phân biệt dữ liệu gốc được bảo vệ với representation đã redacted hiển thị cho người có quyền hạn thấp hơn.
+A system may mask data in audit UIs while still storing secure evidence for explanation. Distinguish protected raw data from redacted representations shown to lower-privilege viewers.
 
-### 6.3. Derived values
+### 6.3. Derived Values
 
-Nếu rule dùng một giá trị đã tính như riskScore, audit cần biết giá trị đó được tạo từ đâu, theo model version nào và có input nào ảnh hưởng.
+If a rule uses a computed value like `riskScore`, audits must know where it came from, under which model version, and which inputs influenced it.
 
-### 6.4. External evidence
+### 6.4. External Evidence
 
-Quyết định có thể phụ thuộc kết quả từ dịch vụ ngoài như fraud score hoặc identity verification. Nên lưu provider, response ID, timestamp, version và trạng thái xác minh, thay vì chỉ lưu một boolean đã chuyển đổi.
+Decisions may rely on results from external services such as fraud scores or identity verification. Record provider, response ID, timestamp, version, and verification status, rather than just a converted Boolean.
 
-### 6.5. Evidence không nhất thiết là toàn bộ dữ liệu
+### 6.5. Evidence Need Not Be Entire Payloads
 
-Chỉ lưu field thực sự cần giải thích. Ghi toàn bộ object có thể làm lộ dữ liệu không liên quan và khiến audit record lớn hơn nhiều.
+Store only fields truly needed for explanation. Recording entire objects leaks unrelated data and bloats audit records.
 
-## 7. Decision outcome và reason code
+## 7. Decision Outcomes and Reason Codes
 
-Outcome là kết quả cuối cùng của decision model. Nó có thể là approve/reject, allow/deny, route đến queue hoặc người xử lý, chọn mức giá/hạn mức/nhóm, yêu cầu manual review hoặc trả về nhiều action.
+The outcome is the final result of the decision model. It can be approve/reject, allow/deny, routing to a queue or reviewer, selecting a price/limit/tier, requiring manual review, or returning multiple actions.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -361,72 +361,72 @@ Ví dụ:
 }
 ~~~
 
-### 7.1. Reason code ổn định
+### 7.1. Stable Reason Codes
 
-Reason code nên là định danh ổn định, không phải câu văn tự do. Câu giải thích có thể thay đổi theo ngôn ngữ hoặc cách trình bày; code ổn định giúp báo cáo, phân tích và tích hợp.
+Reason codes should be stable identifiers, not free-form prose. Explanatory text can change by language or phrasing; stable codes support reporting, analysis, and integration.
 
-### 7.2. Nhiều reason cùng lúc
+### 7.2. Multiple Concurrent Reasons
 
-Một quyết định có thể có nhiều nguyên nhân. Cần xác định reason nào là nguyên nhân chính, reason nào bổ sung, có thứ tự ưu tiên hay không và một reason có thể được tạo bởi nhiều rule hay không.
+A decision can have multiple causes. Specify which reason is primary, which are supplementary, whether precedence applies, and whether a single reason can be generated by multiple rules.
 
-### 7.3. Outcome và action
+### 7.3. Outcome and Action
 
-Outcome nghiệp vụ có thể khác action kỹ thuật. Ví dụ outcome là APPROVED, còn action là gửi lệnh tạo đơn hàng. Audit cần liên kết decision với action và trạng thái thực hiện action.
+Business outcomes may differ from technical actions. For instance, outcome is `APPROVED`, while action is issuing an order-creation command. Audits must link decisions to actions and action execution statuses.
 
-### 7.4. Quyết định và kết quả downstream
+### 7.4. Decision vs. Downstream Outcomes
 
-Decision engine có thể trả kết quả thành công nhưng hệ thống downstream thất bại khi thực thi action. Không nên ghi decision thành thất bại nếu policy đã quyết định approve; cần ghi riêng trạng thái action.
+The decision engine may succeed while downstream systems fail when executing actions. Do not mark the decision itself as failed if policy decided `approve`; record action status separately.
 
-## 8. Giải thích quyết định
+## 8. Decision Explanations
 
-Decision explanation là phần trình bày vì sao hệ thống đưa ra kết quả. Nó có thể được tạo từ execution trace, evidence và metadata của rule.
+Decision explanation presents why the system reached an outcome. It can be built from execution traces, evidence, and rule metadata.
 
-Ví dụ:
+Example:
 
 ~~~text
-Kết quả: REJECTED
+Outcome: REJECTED
 
-Lý do chính:
-- Hồ sơ có mức rủi ro HIGH.
+Primary reason:
+- Application has HIGH risk level.
 
-Rule được kích hoạt:
+Activated rule:
 - BlockHighRisk (policy 3.7.2)
 
-Bằng chứng:
+Evidence:
 - customerRisk = HIGH
-- Điều kiện customerRisk == HIGH trả về true
+- Condition customerRisk == HIGH evaluated to true
 ~~~
 
-### 8.1. Explanation khác raw trace
+### 8.1. Explanation vs. Raw Trace
 
-Raw trace chứa chi tiết kỹ thuật của từng bước. Explanation chọn những thông tin quan trọng để người đọc hiểu kết quả.
+Raw traces hold step-by-step technical details. Explanations select key information so readers understand the outcome.
 
 | Raw trace | Decision explanation |
 |---|---|
-| Node ID, expression ID, execution timestamp | Lý do nghiệp vụ |
-| Từng phép so sánh | Điều kiện quan trọng đã đúng/sai |
-| Internal variable | Field hoặc evidence được phép hiển thị |
-| Engine scheduling detail | Rule nào ảnh hưởng outcome |
+| Node ID, expression ID, execution timestamp | Business reason |
+| Every comparison operation | Key conditions that were true/false |
+| Internal variables | Display-authorized fields or evidence |
+| Engine scheduling details | Which rules influenced the outcome |
 
-Một hệ thống có thể lưu raw trace với quyền truy cập hạn chế và tạo explanation riêng cho người dùng hoặc auditor.
+A system can store raw traces under restricted access and generate separate explanations for users or auditors.
 
-### 8.2. Explanation phải dựa trên evidence
+### 8.2. Explanations Must Be Based on Evidence
 
-Không nên sinh câu giải thích bằng cách đoán từ outcome. Nếu audit record nói REJECTED, hệ thống không được tự tạo lý do địa chỉ không hợp lệ khi không có evidence cho điều đó.
+Never fabricate explanations by guessing from the outcome. If an audit record says `REJECTED`, the system must not invent an invalid-address reason without evidence supporting it.
 
-### 8.3. Explanation cho rule không match
+### 8.3. Explaining Non-Matching Rules
 
-Trong một số trường hợp, biết rule không match cũng quan trọng. Ví dụ, rule ưu đãi không áp dụng vì tổng đơn thấp hơn ngưỡng. Tuy nhiên, không phải mọi rule không match đều cần hiển thị cho người dùng; nên chọn theo mục đích và quyền truy cập.
+In some cases, knowing a rule did not match is also important. For instance, a discount rule did not apply because the order total was below threshold. However, not every non-matching rule needs to be shown to users; filter by purpose and permissions.
 
-### 8.4. Explanation nhiều mức
+### 8.4. Multi-Level Explanations
 
-Có thể có explanation ngắn cho người dùng cuối, explanation nghiệp vụ cho nhân viên hỗ trợ và trace chi tiết cho developer/auditor. Mỗi mức có thể hiển thị lượng thông tin khác nhau nhưng phải xuất phát từ cùng audit facts.
+There can be brief explanations for end users, business explanations for support staff, and detailed traces for developers/auditors. Each level displays differing detail while deriving from the same audit facts.
 
-## 9. Thiết kế audit event trong DSL
+## 9. Designing Audit Events in a DSL
 
-DSL luật có thể khai báo metadata phục vụ audit ngay trong decision model.
+A rule DSL can declare audit metadata directly inside the decision model.
 
-Ví dụ:
+Example:
 
 ~~~text
 decision OrderApproval {
@@ -446,15 +446,15 @@ decision OrderApproval {
 }
 ~~~
 
-Đây là cú pháp minh họa. Một DSL thực tế cần xác định metadata nào là compile-time, metadata nào là runtime và ai được phép thay đổi policy audit.
+This is illustrative syntax. A real DSL must define which metadata is compile-time, which is runtime, and who has permission to change audit policies.
 
-### 9.1. Audit policy
+### 9.1. Audit Policy
 
-Audit policy quyết định loại quyết định cần audit, trường input nào được lưu, mức chi tiết execution trace, có lưu not-matched rules không, có lưu raw evidence hay chỉ reference, retention period và ai có quyền đọc hoặc export.
+Audit policy dictates which decision types require auditing, which input fields are saved, execution trace detail level, whether non-matching rules are saved, whether raw evidence or references are stored, retention period, and who can read or export.
 
-### 9.2. Rule annotation
+### 9.2. Rule Annotations
 
-Annotation có thể cung cấp tên hiển thị, reason code, sensitivity hoặc nhóm nghiệp vụ:
+Annotations can supply display labels, reason codes, sensitivity, or business categories:
 
 ~~~text
 @audit(
@@ -468,9 +468,9 @@ rule BlockHighRisk {
 }
 ~~~
 
-### 9.3. Bắt buộc audit cho quyết định quan trọng
+### 9.3. Mandatory Auditing for Critical Decisions
 
-Một decision model có thể yêu cầu audit không được tắt trong production:
+A decision model can require that auditing cannot be disabled in production:
 
 ~~~text
 policyAudit {
@@ -479,17 +479,17 @@ policyAudit {
 }
 ~~~
 
-Compiler hoặc deployment validator có thể từ chối cấu hình production nếu audit policy không đáp ứng yêu cầu.
+The compiler or deployment validator can reject production configurations if the audit policy fails requirements.
 
-### 9.4. Không để rule tự xóa audit
+### 9.4. Do Not Let Rules Disable Their Own Audit
 
-Rule thực thi không nên có quyền tùy tiện bỏ qua audit cho chính quyết định nó tạo ra. Việc thay đổi audit policy cần đi qua quyền quản trị và được ghi nhận riêng.
+Executing rules must not have permission to arbitrarily suppress auditing for the decisions they produce. Modifying audit policies must require administrative permissions and be logged separately.
 
-## 10. Decision audit schema
+## 10. Decision Audit Schema
 
-Audit record nên có schema ổn định để nhiều hệ thống có thể ghi và đọc.
+Audit records should follow a stable schema so multiple systems can write and read them.
 
-Một ví dụ khái niệm:
+A conceptual example:
 
 ~~~json
 {
@@ -520,43 +520,43 @@ Một ví dụ khái niệm:
 }
 ~~~
 
-### 10.1. Schema version của audit
+### 10.1. Audit Schema Versioning
 
-Audit record có thể tồn tại lâu hơn version của engine. Vì vậy, schema audit cần version riêng để reader mới biết cách giải mã record cũ.
+Audit records may outlive engine versions. Therefore, audit schemas need independent versioning so newer readers know how to decode older records.
 
-### 10.2. Required fields
+### 10.2. Required Fields
 
-Những trường cần thiết để xác định một decision nên bắt buộc, ví dụ decision ID, timestamp, model identity và outcome. Các trường có thể vắng mặt cần được mô tả rõ.
+Fields essential to identifying a decision should be required, such as decision ID, timestamp, model identity, and outcome. Optional fields must be clearly documented.
 
-### 10.3. Extension fields
+### 10.3. Extension Fields
 
-Có thể cho phép extension có namespace để module bổ sung metadata. Tuy nhiên, cần phân biệt field chuẩn với field mở rộng và quy định xử lý unknown field.
+Namespaced extensions can allow modules to attach extra metadata. However, distinguish standard fields from extension fields and define handling for unknown fields.
 
-### 10.4. Correlation với event schema
+### 10.4. Correlation with Event Schemas
 
-Nếu decision phát sinh event, audit record nên giữ event ID hoặc correlation ID để liên kết với message được publish.
+If a decision emits events, the audit record should retain event IDs or correlation IDs to link with published messages.
 
-## 11. Tính toàn vẹn của audit trail
+## 11. Audit Trail Integrity
 
-Audit record chỉ có giá trị nếu có thể tin rằng dữ liệu không bị sửa hoặc xóa trái phép.
+Audit records are valuable only if one can trust the data has not been tampered with or deleted without authorization.
 
-### 11.1. Append-only storage
+### 11.1. Append-Only Storage
 
-Một mô hình phổ biến là chỉ thêm record mới, không cập nhật record cũ. Nếu có correction, ghi một event mới tham chiếu record gốc và giải thích lý do.
+A common pattern is appending new records only, never updating old records. If corrections occur, write a new event referencing the original record and explaining why.
 
-### 11.2. Hash
+### 11.2. Hashes
 
-Có thể tính hash của canonical representation của audit record:
+A hash of an audit record's canonical representation can be computed:
 
 ~~~text
 recordHash = HASH(canonicalRecord)
 ~~~
 
-Hash giúp phát hiện thay đổi nếu giá trị tham chiếu được bảo vệ. Nếu kẻ tấn công có thể sửa cả record lẫn hash, hash đơn lẻ không đủ.
+Hashes detect tampering if the reference value is protected. If an attacker can alter both the record and the hash, a standalone hash is insufficient.
 
-### 11.3. Hash chain
+### 11.3. Hash Chains
 
-Một chuỗi record có thể liên kết hash trước:
+A sequence of records can chain prior hashes:
 
 ~~~text
 H0 = initial value
@@ -565,31 +565,31 @@ H2 = HASH(record2 || H1)
 H3 = HASH(record3 || H2)
 ~~~
 
-Sửa một record cũ làm các hash phía sau không còn khớp. Để chống việc viết lại toàn bộ chuỗi, cần bảo vệ checkpoint hoặc root hash bằng chữ ký, kho độc lập hoặc dịch vụ timestamp đáng tin cậy.
+Modifying an older record invalidates all subsequent hashes. To prevent rewriting the entire chain, protect checkpoints or root hashes using signatures, an independent store, or a trusted timestamping service.
 
-### 11.4. Digital signature
+### 11.4. Digital Signatures
 
-Có thể ký record hoặc batch bằng private key của dịch vụ audit. Auditor xác minh chữ ký bằng public key đã tin cậy. Cần quản lý rotation, revocation và thời gian hiệu lực của key.
+Records or batches can be signed with the audit service's private key. Auditors verify signatures using a trusted public key. Manage key rotation, revocation, and validity windows.
 
-### 11.5. Access control
+### 11.5. Access Control
 
-Quyền đọc, export, archive và quản trị audit store cần được phân tách. Người tạo quyết định không nên mặc nhiên có quyền sửa audit history.
+Read, export, archive, and administration permissions for the audit store must be separated. Decision creators should not implicitly have permission to alter audit history.
 
-### 11.6. Immutable backup
+### 11.6. Immutable Backups
 
-Backup hoặc object lock có thể giúp bảo vệ bản lưu lịch sử. Cần kiểm tra khả năng restore và tính toàn vẹn của bản backup.
+Backups or object locks help protect historical records. Regularly test restore capabilities and backup integrity.
 
-## 12. Bảo mật và quyền riêng tư
+## 12. Security and Privacy
 
-Audit có thể chứa dữ liệu cá nhân, tài chính, thông tin sức khỏe, credential hoặc dữ liệu nghiệp vụ nhạy cảm. Ghi lại dữ liệu không có nghĩa là mọi người đều được quyền xem dữ liệu đó.
+Audits may contain personal, financial, health, credential, or sensitive business data. Recording data does not mean everyone is authorized to view it.
 
-### 12.1. Data minimization
+### 12.1. Data Minimization
 
-Chỉ lưu những trường cần để đáp ứng mục đích audit. Nếu chỉ cần biết risk score thuộc nhóm HIGH, có thể không cần sao chép toàn bộ hồ sơ khách hàng vào audit store.
+Store only fields necessary to meet audit purposes. If knowing a risk score falls in the `HIGH` band suffices, avoid copying the entire customer profile into the audit store.
 
-### 12.2. Masking và redaction
+### 12.2. Masking and Redaction
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -599,94 +599,94 @@ Ví dụ:
 }
 ~~~
 
-Redaction cần được áp dụng nhất quán ở mọi đường xuất dữ liệu, bao gồm log, API, report và export file.
+Redaction must apply consistently across all output paths, including logs, APIs, reports, and export files.
 
 ### 12.3. Pseudonymization
 
-Có thể dùng identifier giả danh để phân tích xu hướng mà không cần hiển thị trực tiếp danh tính. Mapping giữa pseudonymous ID và danh tính thật phải được bảo vệ riêng.
+Pseudonymous identifiers can be used for trend analysis without directly exposing identities. Mappings between pseudonymous IDs and real identities must be protected separately.
 
 ### 12.4. Encryption
 
-Audit record có thể được mã hóa khi truyền và khi lưu. Key management cần tách khỏi dữ liệu, có rotation và kiểm soát quyền truy cập.
+Audit records can be encrypted in transit and at rest. Key management must be decoupled from data, with rotation and access controls.
 
-### 12.5. Role-based access
+### 12.5. Role-Based Access
 
-Có thể chia quyền:
+Permissions can be partitioned:
 
-- Người dùng cuối xem explanation của quyết định liên quan đến họ.
-- Nhân viên hỗ trợ xem reason code và evidence đã che dữ liệu.
-- Auditor xem trace chi tiết theo phạm vi được cấp.
-- Administrator quản lý retention và export.
+- End users view explanations for decisions concerning them.
+- Support staff view reason codes and redacted evidence.
+- Auditors view detailed traces within granted scope.
+- Administrators manage retention and exports.
 
-### 12.6. Không ghi secret vào evidence
+### 12.6. Never Write Secrets into Evidence
 
-Nếu rule kiểm tra một secret, audit thường chỉ cần ghi trạng thái kiểm tra hoặc reference đã bảo vệ. Không nên ghi plaintext secret vào điều kiện hoặc trace.
+If a rule checks a secret, audits usually only need to record the check status or a protected reference. Never write plaintext secrets into conditions or traces.
 
-## 13. Retention và vòng đời audit
+## 13. Audit Retention and Lifecycle
 
-Audit record có thể phải được lưu lâu hơn operational logs. Thời gian lưu phụ thuộc loại nghiệp vụ, quy định và mục đích sử dụng.
+Audit records may require longer retention than operational logs. Retention periods depend on business type, regulations, and intended use.
 
-### 13.1. Retention policy
+### 13.1. Retention Policy
 
-Retention policy có thể được xác định theo loại decision, mức độ rủi ro, tenant hoặc jurisdiction, trạng thái tranh chấp, nghĩa vụ pháp lý và mục đích phân tích/điều tra.
+Retention policies can vary by decision type, risk level, tenant or jurisdiction, dispute status, legal obligations, and analytical/investigative needs.
 
-Không nên chọn một thời hạn duy nhất cho mọi dữ liệu nếu yêu cầu lưu trữ khác nhau.
+Do not pick a single retention period for all data if storage requirements differ.
 
-### 13.2. Archive
+### 13.2. Archival
 
-Record cũ có thể được chuyển sang storage chi phí thấp hơn. Archive vẫn cần giữ khả năng xác minh integrity và giải mã schema version cũ.
+Older records can be moved to lower-cost storage tiers. Archives must retain the ability to verify integrity and decode older schema versions.
 
-### 13.3. Legal hold
+### 13.3. Legal Hold
 
-Khi một hồ sơ liên quan đến tranh chấp hoặc điều tra, có thể cần tạm dừng xóa theo retention thông thường. Quy trình legal hold cần được ghi nhận và giới hạn phạm vi.
+When a case involves a dispute or investigation, normal retention deletion may need to pause. Legal hold workflows must be logged and tightly scoped.
 
-### 13.4. Deletion và quyền riêng tư
+### 13.4. Deletion and Privacy
 
-Một số dữ liệu có thể phải xóa hoặc ẩn danh khi hết mục đích lưu. Thiết kế audit cần cân bằng yêu cầu toàn vẹn lịch sử với nghĩa vụ bảo vệ dữ liệu. Có thể tách PII khỏi audit facts, dùng tokenized reference hoặc crypto-shredding theo policy phù hợp.
+Some data must be deleted or anonymized once its retention purpose expires. Audit design must balance historical integrity against data protection duties. PII can be separated from audit facts, using tokenized references or crypto-shredding per policy.
 
-### 13.5. Schema cũ vẫn phải đọc được
+### 13.5. Old Schemas Must Remain Readable
 
-Nếu audit record được giữ nhiều năm, hệ thống cần duy trì reader hoặc migration cho schema cũ. Không nên giả định mọi record đều dùng schema mới nhất.
+If audit records are kept for many years, systems must maintain readers or migrations for older schemas. Never assume every record uses the latest schema.
 
-## 14. Tái dựng và replay quyết định
+## 14. Decision Reconstruction and Replay
 
-Tái dựng quyết định (*decision reconstruction*) là quá trình chạy lại logic với dữ liệu và policy lịch sử để kiểm tra kết quả. Replay là thực thi lại một hoặc nhiều sự kiện hoặc input theo một quy trình xác định.
+**Decision reconstruction** is re-running logic with historical data and policies to verify outcomes. Replay is re-executing one or more events or inputs following a deterministic process.
 
-### 14.1. Điều kiện để tái dựng
+### 14.1. Conditions for Reconstruction
 
-Muốn tái dựng chính xác thường cần:
+Accurate reconstruction typically requires:
 
-- Input snapshot hoặc revision bất biến.
-- Decision model version chính xác.
+- Immutable input snapshot or revision.
+- Exact decision model version.
 - Dependency versions.
-- Compiler/runtime version có liên quan.
-- Configuration và environment context.
-- External evidence hoặc response snapshot.
+- Relevant compiler/runtime versions.
+- Configuration and environment context.
+- External evidence or response snapshots.
 - Deterministic execution semantics.
 
-Thiếu một trong các yếu tố có thể khiến replay cho kết quả khác.
+Missing any factor can cause replay to produce a different outcome.
 
-### 14.2. Replay với policy hiện tại
+### 14.2. Replaying with Current Policy
 
-Một câu hỏi khác là: “Nếu áp dụng policy hiện tại cho input cũ thì kết quả sẽ ra sao?” Đây là re-evaluation, không phải tái dựng quyết định lịch sử.
+A different question is: "What would the result be if the current policy were applied to old inputs?" This is re-evaluation, not historical decision reconstruction.
 
-Nên lưu cả historical decision (kết quả thật tại thời điểm trước) và re-evaluated decision (kết quả mô phỏng với policy mới). Không ghi đè historical decision bằng kết quả re-evaluation.
+Store both the historical decision (real outcome at that time) and the re-evaluated decision (simulated outcome under new policy). Never overwrite historical decisions with re-evaluation results.
 
-### 14.3. External service
+### 14.3. External Services
 
-Nếu rule gọi fraud service hoặc pricing API, replay gọi lại dịch vụ hiện tại có thể nhận kết quả khác. Muốn tái dựng lịch sử cần lưu response snapshot hoặc immutable response reference.
+If a rule calls a fraud service or pricing API, replaying by calling the live service now may yield a different result. Historical reconstruction requires saving response snapshots or immutable response references.
 
-### 14.4. Side effects
+### 14.4. Side Effects
 
-Replay không nên tự động gửi email, trừ tiền hoặc tạo resource lần nữa. Có thể chạy chế độ simulation/no-side-effects, trong đó decision engine chỉ tính outcome và trace.
+Replay must never automatically re-send emails, re-charge payments, or re-create resources. Provide a simulation/no-side-effects mode where the decision engine computes only outcomes and traces.
 
 ### 14.5. Determinism
 
-Thời gian hiện tại, random number, thứ tự map, network response và mutable global state có thể làm quyết định không deterministic. DSL nên làm rõ các dependency này và audit context cần ghi lại khi chúng ảnh hưởng kết quả.
+Current time, random numbers, map ordering, network responses, and mutable global state can make decisions non-deterministic. The DSL should make these dependencies explicit, and the audit context must record them when they affect outcomes.
 
-## 15. Audit trong hệ thống phân tán
+## 15. Auditing in Distributed Systems
 
-Một decision có thể được xử lý qua nhiều service:
+A single decision may span multiple services:
 
 ~~~text
 API Gateway
@@ -708,231 +708,231 @@ Event Bus
 Order Service
 ~~~
 
-### 15.1. Correlation và trace
+### 15.1. Correlation and Tracing
 
-Mỗi request nên mang correlation ID xuyên qua service. Decision ID gắn với lần đánh giá; trace ID gắn với luồng kỹ thuật rộng hơn.
+Every request should carry a correlation ID across services. Decision ID identifies one evaluation; trace ID identifies the broader technical flow.
 
-### 15.2. Event ordering
+### 15.2. Event Ordering
 
-Event bus có thể giao message trễ hoặc lặp. Audit cần event ID, sequence hoặc timestamp có ý nghĩa để xác định thứ tự. Timestamp đơn lẻ không luôn bảo đảm thứ tự nhân quả.
+Event buses may deliver messages late or duplicated. Audits need meaningful event IDs, sequences, or timestamps to establish order. Timestamps alone do not always guarantee causal ordering.
 
-### 15.3. Exactly-once không nên được giả định
+### 15.3. Exactly-Once Should Not Be Assumed
 
-Trong hệ thống phân tán, một event có thể được gửi lại. Consumer audit cần idempotency key hoặc deduplication để tránh tạo nhiều record cho cùng một logical event.
+In distributed systems, an event may be redelivered. Audit consumers need idempotency keys or deduplication to avoid creating multiple records for the same logical event.
 
-### 15.4. Ghi audit và quyết định trong một transaction
+### 15.4. Recording Audits and Decisions in One Transaction
 
-Nếu decision được commit nhưng audit record không được lưu, hệ thống có một quyết định không thể truy vết. Ngược lại, audit ghi thành công nhưng decision bị rollback có thể tạo record gây hiểu nhầm.
+If a decision is committed without saving the audit record, the system has an untraceable decision. Conversely, saving an audit record when the decision rolls back creates misleading records.
 
-Có thể dùng transaction chung nếu cùng datastore, hoặc transactional outbox nếu phải publish sang hệ thống khác.
+Use a shared transaction if sharing a datastore, or a transactional outbox when publishing to another system.
 
-### 15.5. Transactional outbox
+### 15.5. Transactional Outbox
 
-Một service ghi decision và outbox event trong cùng database transaction. Worker sau đó gửi event đến audit store hoặc message broker. Event cần idempotency key để consumer xử lý gửi lại an toàn.
+A service writes the decision and an outbox event in the same database transaction. A worker then delivers the event to the audit store or message broker. Events need idempotency keys so consumers handle redelivery safely.
 
-### 15.6. Audit unavailable
+### 15.6. Audit Store Unavailable
 
-Hệ thống cần policy rõ nếu audit store tạm thời không khả dụng:
+Systems need explicit policies if the audit store is temporarily unavailable:
 
-- Fail closed: không cho quyết định quan trọng hoàn tất nếu không ghi audit.
-- Durable local buffer: ghi vào spool bền vững rồi chuyển tiếp.
-- Retry có giới hạn: thử lại và phát cảnh báo.
+- Fail closed: prevent critical decisions from completing if auditing cannot be recorded.
+- Durable local buffer: write to a durable local spool and forward later.
+- Bounded retries: retry with alerts.
 
-Chọn policy theo mức độ quan trọng của quyết định. Không nên âm thầm bỏ audit mà vẫn báo thành công nếu audit là yêu cầu bắt buộc.
+Choose the policy based on decision criticality. Never silently drop audits while reporting success if auditing is mandatory.
 
-## 16. Kiểm toán các chiến lược thực thi rule
+## 16. Auditing Rule Execution Strategies
 
-Các engine có cách điều phối rule khác nhau, vì vậy audit trace cần phản ánh đúng semantics.
+Engines orchestrate rules differently, so audit traces must accurately reflect semantics.
 
-### 16.1. Sequential rules
+### 16.1. Sequential Rules
 
-Rule được đánh giá theo thứ tự. Trace có thể ghi index, rule ID, status và thời gian.
+Rules are evaluated in sequence. Traces can record index, rule ID, status, and duration.
 
-### 16.2. Priority-based rules
+### 16.2. Priority-Based Rules
 
-Rule có priority. Cần ghi priority hiệu lực và cách engine giải quyết khi nhiều rule cùng match.
+Rules have priorities. Record effective priorities and how the engine resolves cases where multiple rules match together.
 
-### 16.3. First-match decision table
+### 16.3. First-Match Decision Tables
 
-Trong bảng quyết định, engine có thể chọn dòng đầu tiên match. Audit nên ghi row ID được chọn và các row trước đó đã không match hay bị bỏ qua.
+In a decision table, the engine may pick the first matching row. Audits should record table ID and version, selected row ID, preceding rows evaluated and their results, subsequent rows skipped after a match, relevant input columns, outcome, and reason codes.
 
-### 16.4. Unique-hit và collect
+### 16.4. Unique-Hit and Collect
 
-Với policy unique-hit, nhiều rule cùng match có thể là lỗi cấu hình hoặc trạng thái không mong muốn. Với collect, nhiều rule có thể đóng góp kết quả. Audit cần ghi policy hit strategy và tập kết quả.
+Under a unique-hit policy, multiple matching rules can indicate a configuration error or unexpected state. Under `collect`, multiple rules contribute outcomes. Audits must record the hit strategy and result set.
 
-### 16.5. Agenda-based engine
+### 16.5. Agenda-Based Engines
 
-Engine có agenda có thể kích hoạt rule theo conflict resolution strategy. Trace cần lưu activation identity hoặc đủ metadata để biết vì sao rule được chọn tiếp theo.
+Agenda-based engines activate rules via conflict resolution strategies. Traces must store activation identities or sufficient metadata to show why each rule was selected next.
 
-### 16.6. Rule chain và sub-decision
+### 16.6. Rule Chains and Sub-Decisions
 
-Một decision có thể gọi sub-decision. Audit nên tạo quan hệ parent-child hoặc trace span để người đọc theo được cây quyết định.
+A decision may invoke sub-decisions. Audits should build parent-child links or trace spans so readers can follow the decision tree.
 
-## 17. Kiểm toán thay đổi rule và policy
+## 17. Auditing Rule and Policy Changes
 
-Audit của từng quyết định cần được nối với lịch sử thay đổi policy.
+Individual decision audits must connect to policy change history.
 
-### 17.1. Policy change event
+### 17.1. Policy Change Events
 
-Một event thay đổi policy có thể ghi:
+A policy change event can record:
 
-- Policy ID và version mới.
-- Người tạo và người phê duyệt.
-- Nội dung hoặc artifact hash.
-- Lý do thay đổi.
-- Thời điểm publish và activate.
-- Môi trường triển khai.
-- Kết quả validation hoặc approval workflow.
+- Policy ID and new version.
+- Author and approver.
+- Content or artifact hash.
+- Reason for change.
+- Publish and activation timestamps.
+- Target deployment environment.
+- Validation or approval workflow results.
 
-### 17.2. Tách change audit và decision audit
+### 17.2. Separating Change Audits from Decision Audits
 
-Decision audit trả lời “một quyết định đã được tạo ra thế nào?”. Change audit trả lời “ai đã thay đổi policy, thay đổi gì và khi nào?”. Hai luồng liên kết qua policy ID/version nhưng phục vụ câu hỏi khác nhau.
+Decision audits answer "how was a decision made?". Change audits answer "who changed the policy, what changed, and when?". Both streams link via policy ID/version while serving distinct questions.
 
-### 17.3. Approval workflow
+### 17.3. Approval Workflows
 
-Policy có ảnh hưởng lớn có thể cần người tạo và người phê duyệt khác nhau. Audit nên lưu approval record và artifact hash đã được phê duyệt để bảo đảm artifact deploy chính là artifact đã review.
+High-impact policies may require different authors and approvers. Audits should store approval records and approved artifact hashes to ensure deployed artifacts match reviewed artifacts.
 
-### 17.4. Rollback policy
+### 17.4. Policy Rollback
 
-Khi rollback, không xóa lịch sử version mới. Ghi deployment event cho biết môi trường quay về version nào, ai thực hiện và lý do.
+On rollback, never erase new version history. Log a deployment event showing which version the environment reverted to, who performed it, and why.
 
-### 17.5. So sánh kết quả giữa hai version
+### 17.5. Comparing Outcomes Across Two Versions
 
-Có thể chạy shadow evaluation: cùng input được đánh giá bởi policy đang hoạt động và policy candidate. Chỉ một kết quả được dùng để thực hiện action; kết quả còn lại phục vụ so sánh và cần được đánh dấu là simulation.
+Shadow evaluation can be run: identical inputs are evaluated by both the active policy and the candidate policy. Only one result drives actions; the other serves comparison and must be marked as simulation.
 
-## 18. Truy vấn và báo cáo audit
+## 18. Querying and Audit Reporting
 
-Audit record cần có khả năng truy vấn theo các định danh và tiêu chí nghiệp vụ.
+Audit records must be queryable by identifiers and business criteria.
 
-Các truy vấn thường gặp:
+Common queries:
 
-- Tìm decision theo decision ID hoặc case ID.
-- Tìm các quyết định trong khoảng thời gian.
-- Lọc theo outcome hoặc reason code.
-- Tìm decision theo policy version.
-- Tìm các quyết định có rule cụ thể match.
-- Tìm decision có rule evaluation failed.
-- So sánh tỷ lệ outcome giữa hai policy version.
-- Tìm các quyết định được thực hiện bởi một actor.
+- Find decisions by decision ID or case ID.
+- Find decisions within a time range.
+- Filter by outcome or reason code.
+- Find decisions by policy version.
+- Find decisions where a specific rule matched.
+- Find decisions with failed rule evaluations.
+- Compare outcome rates across two policy versions.
+- Find decisions initiated by an actor.
 
-### 18.1. Index
+### 18.1. Indexes
 
-Index có thể đặt trên decision ID, case ID, timestamp, policy ID/version, outcome và reason code. Không nên index mọi field vì làm tăng chi phí ghi và lưu trữ.
+Indexes can be placed on decision ID, case ID, timestamp, policy ID/version, outcome, and reason code. Avoid indexing every field, as it increases write and storage costs.
 
-### 18.2. Partition
+### 18.2. Partitioning
 
-Partition theo thời gian hoặc tenant có thể giúp retention và truy vấn. Cần tránh partition strategy khiến một tenant lớn tạo hot partition.
+Partitioning by time or tenant helps retention and queries. Avoid partitioning strategies where one large tenant creates a hot partition.
 
-### 18.3. Report aggregate
+### 18.3. Aggregate Reports
 
-Báo cáo tổng hợp có thể cho biết tỷ lệ approve/reject theo policy version hoặc reason code. Aggregate cần giữ định nghĩa metric ổn định để so sánh theo thời gian.
+Aggregate reports can show approve/reject rates by policy version or reason code. Aggregates must keep stable metric definitions for valid comparisons over time.
 
-### 18.4. Audit export
+### 18.4. Audit Exports
 
-Export cần ghi ai yêu cầu, phạm vi dữ liệu, thời điểm và định dạng. File export cũng cần được bảo vệ và có retention riêng.
+Exports must log who requested them, data scope, timestamp, and format. Exported files also need protection and separate retention.
 
-### 18.5. Không dùng audit store như analytics warehouse duy nhất
+### 18.5. Do Not Use the Audit Store as the Sole Analytics Warehouse
 
-Audit store ưu tiên độ tin cậy, toàn vẹn và truy vết. Analytics warehouse ưu tiên phân tích và tổng hợp. Có thể sao chép dữ liệu đã được kiểm soát sang warehouse, nhưng cần giữ nguồn gốc và không làm mất liên kết với audit record gốc.
+Audit stores prioritize reliability, integrity, and traceability. Analytics warehouses prioritize analysis and aggregation. Controlled copies can flow to a warehouse while preserving provenance and links to original audit records.
 
-## 19. Quan sát và cảnh báo
+## 19. Observability and Alerting
 
-Audit data có thể hỗ trợ phát hiện thay đổi bất thường trong hành vi decision engine.
+Audit data can help detect anomalous shifts in decision engine behavior.
 
-Ví dụ metric:
+Example metrics:
 
-- Số quyết định theo phút.
-- Tỷ lệ approve/reject.
-- Tỷ lệ từng reason code.
-- Số rule match.
-- Số lần rule evaluation failed.
-- Số quyết định thiếu audit event.
-- Độ trễ ghi audit.
-- Tỷ lệ event bị retry hoặc dead-letter.
+- Decisions per minute.
+- Approve/reject rates.
+- Rate of each reason code.
+- Rule match counts.
+- Failed rule evaluation counts.
+- Decisions missing audit events.
+- Audit write latency.
+- Retried or dead-lettered event rates.
 
-### 19.1. Baseline
+### 19.1. Baselines
 
-Một policy thay đổi có thể làm tỷ lệ reject tăng mạnh. So sánh với baseline giúp phát hiện thay đổi bất thường.
+A policy change may cause rejection rates to spike. Comparing against baselines helps spot unusual shifts.
 
-### 19.2. Alert
+### 19.2. Alerts
 
-Alert có thể kích hoạt khi tỷ lệ lỗi, tỷ lệ một reason code hoặc độ trễ audit vượt ngưỡng. Ngưỡng cần được đặt theo nghiệp vụ và lưu cấu hình alert riêng.
+Alerts can trigger when error rates, specific reason code rates, or audit latency cross thresholds. Thresholds should align with business impact and store alert configs separately.
 
-### 19.3. Audit gap
+### 19.3. Audit Gaps
 
-Nếu decision count lớn hơn audit record count, có thể tồn tại quyết định thiếu dấu vết. Cần metric reconciliation để phát hiện khoảng trống thay vì chỉ kiểm tra log ghi thành công.
+If decision count exceeds audit record count, decisions may lack trails. Reconciliation metrics are needed to catch gaps rather than relying solely on write-success logs.
 
-### 19.4. Không để metric thay thế record
+### 19.4. Do Not Substitute Metrics for Records
 
-Metric tổng hợp không thể thay thế audit record của từng quyết định. Nó không đủ để giải thích một case cụ thể.
+Aggregate metrics cannot replace per-decision audit records. They cannot explain a specific individual case.
 
-## 20. Xử lý lỗi trong audit pipeline
+## 20. Error Handling in Audit Pipelines
 
-Audit pipeline cũng có thể gặp lỗi: schema không hợp lệ, storage timeout, queue đầy, permission bị từ chối hoặc checksum mismatch.
+Audit pipelines can also fail: invalid schemas, storage timeouts, full queues, permission denials, or checksum mismatches.
 
-### 20.1. Retry
+### 20.1. Retries
 
-Retry cần giới hạn, backoff và jitter để tránh tạo tải tăng đột biến. Event retry phải giữ cùng logical event ID.
+Retries need caps, backoff, and jitter to prevent traffic spikes. Retried events must preserve the same logical event ID.
 
-### 20.2. Dead-letter queue
+### 20.2. Dead-Letter Queues
 
-Event không thể xử lý sau số lần retry có thể được chuyển vào dead-letter queue. Record cần giữ nguyên payload hoặc reference an toàn, lỗi, số lần thử và thời điểm.
+Events that remain unprocessable after retry limits can move to a dead-letter queue. Records must preserve the payload or safe reference, error details, attempt count, and timestamp.
 
 ### 20.3. Reconciliation
 
-Định kỳ so sánh decision ledger với audit ledger hoặc outbox để tìm bản ghi thiếu, trùng hoặc chưa được chuyển tiếp.
+Periodically compare the decision ledger against the audit ledger or outbox to detect missing, duplicate, or undelivered records.
 
-### 20.4. Corrupt record
+### 20.4. Corrupt Records
 
-Nếu checksum hoặc signature không hợp lệ, không nên tự sửa record. Đánh dấu integrity failure, cách ly và điều tra theo quy trình.
+If a checksum or signature is invalid, do not auto-repair the record. Flag an integrity failure, quarantine it, and investigate per procedure.
 
 ### 20.5. Backpressure
 
-Khi audit consumer chậm, queue có thể tăng. Hệ thống cần giới hạn dung lượng, cảnh báo và policy khi đạt ngưỡng. Với decision bắt buộc audit, cần xác định liệu có dừng nhận quyết định mới hay ghi vào durable buffer.
+When audit consumers slow down, queues can back up. Systems need capacity limits, alerts, and threshold policies. For decisions requiring mandatory auditing, specify whether to halt accepting new decisions or spill to a durable buffer.
 
-## 21. Kiểm thử khả năng kiểm toán
+## 21. Testing Auditability
 
-Kiểm thử audit tập trung vào việc record có đầy đủ và đúng ngữ nghĩa, không chỉ kiểm tra decision outcome.
+Audit testing focuses on whether records are complete and semantically accurate, not just checking decision outcomes.
 
-### 21.1. Trace completeness
+### 21.1. Trace Completeness
 
-Với mỗi decision, xác nhận có decision ID, model version, outcome và những trace field được audit policy yêu cầu.
+For every decision, verify decision ID, model version, outcome, and trace fields required by audit policy.
 
-### 21.2. Matched và not-matched rules
+### 21.2. Matched and Not-Matched Rules
 
-Tạo input làm rule match và input làm rule không match. Xác nhận status trong trace phản ánh đúng kết quả.
+Provide inputs causing rules to match and inputs causing rules not to match. Verify statuses in traces accurately reflect outcomes.
 
-### 21.3. Skipped rule
+### 21.3. Skipped Rules
 
-Tạo tình huống early exit hoặc short-circuit. Xác nhận rule chưa được đánh giá được ghi là skipped thay vì not matched.
+Create early-exit or short-circuit scenarios. Verify unevaluated rules are recorded as `skipped` instead of `not matched`.
 
-### 21.4. Version provenance
+### 21.4. Version Provenance
 
-Chạy cùng input với hai policy version khác nhau. Xác nhận audit record lưu đúng version và artifact hash.
+Run the same input against two different policy versions. Verify audit records store the exact version and artifact hash.
 
-### 21.5. Input immutability
+### 21.5. Input Immutability
 
-Sau khi decision hoàn tất, cập nhật hồ sơ gốc. Kiểm tra snapshot hoặc revision reference vẫn tái hiện được input lịch sử.
+After a decision completes, update the original dossier. Check that the snapshot or revision reference still reproduces historical inputs.
 
 ### 21.6. Replay
 
-Chạy replay ở chế độ không side effect với cùng input, policy và dependency snapshot. So sánh outcome và trace theo quy tắc deterministic đã công bố.
+Run replay in no-side-effect mode with identical inputs, policy, and dependency snapshots. Compare outcomes and traces per published deterministic rules.
 
 ### 21.7. Integrity
 
-Thử sửa một record hoặc thay đổi thứ tự record. Xác nhận checksum, hash chain hoặc signature verification phát hiện thay đổi.
+Attempt to alter a record or reorder records. Verify checksum, hash chain, or signature verification detects the tampering.
 
 ### 21.8. Privacy
 
-Kiểm tra field nhạy cảm không xuất hiện trong log, explanation hoặc export cho role không được phép.
+Check that sensitive fields do not appear in logs, explanations, or exports for unauthorized roles.
 
-### 21.9. Failure handling
+### 21.9. Failure Handling
 
-Mô phỏng audit store timeout, queue đầy, consumer retry và duplicate event. Xác nhận decision/audit consistency theo policy.
+Simulate audit store timeouts, full queues, consumer retries, and duplicate events. Verify decision/audit consistency per policy.
 
-## 22. Ví dụ end-to-end: quyết định duyệt đơn
+## 22. End-to-End Example: Order Approval Decision
 
-Giả sử decision model:
+Suppose the decision model is:
 
 ~~~text
 decision OrderApproval version "3.7.2" {
@@ -973,7 +973,7 @@ Input:
 }
 ~~~
 
-Giả sử engine dừng khi rule terminal BlockHighRisk match. Trace có thể là:
+Suppose the engine halts when terminal rule `BlockHighRisk` matches. The trace can be:
 
 ~~~json
 {
@@ -1013,29 +1013,29 @@ Giả sử engine dừng khi rule terminal BlockHighRisk match. Trace có thể 
 }
 ~~~
 
-Explanation cho nhân viên hỗ trợ:
+Explanation for support staff:
 
 ~~~text
-Đơn hàng APP-1042 bị từ chối.
+Order APP-1042 was rejected.
 
-Lý do:
-Hồ sơ được phân loại rủi ro HIGH.
+Reason:
+The application was classified as HIGH risk.
 
 Policy:
 OrderApproval version 3.7.2
 
-Rule quyết định:
+Deciding rule:
 BlockHighRisk
 
-Các rule manual review phía sau không được đánh giá vì
-engine đã kết thúc theo terminal decision.
+Subsequent manual review rules were not evaluated because
+the engine terminated on a terminal decision.
 ~~~
 
-Điểm quan trọng là ReviewNewCustomer và ReviewHighValue được ghi là skipped. Không thể kết luận chúng không match vì engine đã dừng trước khi đánh giá.
+The key point is that `ReviewNewCustomer` and `ReviewHighValue` are recorded as `skipped`. One cannot conclude they did not match because the engine stopped before evaluating them.
 
-## 23. Ví dụ audit cho bảng quyết định
+## 23. Audit Example for a Decision Table
 
-Một decision table có thể phân loại hồ sơ:
+A decision table can classify applications:
 
 | Row ID | Risk | Amount | Outcome |
 |---|---|---:|---|
@@ -1043,9 +1043,9 @@ Một decision table có thể phân loại hồ sơ:
 | R-02 | MEDIUM | Greater than 10000 | REVIEW |
 | R-03 | LOW | Any | APPROVE |
 
-Nếu chiến lược là first-match, audit nên ghi table ID và version, row ID được chọn, những row được đánh giá trước đó và kết quả, những row bị bỏ qua sau khi đã có match, input columns có liên quan, outcome và reason code.
+If the strategy is first-match, the audit should record table ID and version, selected row ID, preceding rows evaluated and their results, subsequent rows skipped after a match, relevant input columns, outcome, and reason codes.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -1062,107 +1062,107 @@ Ví dụ:
 }
 ~~~
 
-Nếu engine đánh giá tất cả row rồi áp dụng hit policy khác, trace cần phản ánh đúng semantics đó.
+If the engine evaluates all rows and then applies another hit policy, the trace must reflect those exact semantics.
 
-## 24. Governance và trách nhiệm giải trình
+## 24. Governance and Accountability
 
-Kiểm toán quyết định không chỉ là vấn đề kỹ thuật. Nó liên quan đến quy trình quản trị policy và trách nhiệm của tổ chức.
+Decision auditing is not purely a technical problem. It ties directly into policy governance processes and organizational accountability.
 
 ### 24.1. Ownership
 
-Mỗi decision model nên có owner chịu trách nhiệm về semantics, tài liệu, test và thay đổi policy.
+Every decision model should have an owner responsible for semantics, documentation, tests, and policy changes.
 
-### 24.2. Change approval
+### 24.2. Change Approval
 
-Policy có ảnh hưởng lớn có thể cần review và phê duyệt trước khi activate. Audit cần liên kết approval với đúng artifact hash.
+High-impact policies may require review and approval before activation. Audits must link approvals to exact artifact hashes.
 
-### 24.3. Separation of duties
+### 24.3. Separation of Duties
 
-Người tạo rule và người phê duyệt có thể cần là hai vai trò riêng. Quyền deploy policy cũng nên được kiểm soát.
+Rule authors and approvers may need to be separate roles. Policy deployment permissions should also be controlled.
 
-### 24.4. Explainability review
+### 24.4. Explainability Reviews
 
-Khi thiết kế rule, cần xem liệu outcome có reason code và evidence đủ để giải thích hay không. Rule chỉ trả về một boolean không phải lúc nào cũng cung cấp đủ ngữ cảnh cho audit.
+When designing rules, verify whether outcomes include sufficient reason codes and evidence for explanation. Rules returning only a Boolean do not always provide enough context for auditing.
 
-### 24.5. Quy trình khiếu nại
+### 24.5. Appeal Workflows
 
-Nếu người dùng yêu cầu xem xét quyết định, hệ thống cần tìm historical decision, giải thích dựa trên record gốc và ghi nhận việc review như một event mới. Không sửa trực tiếp lịch sử.
+If users request a decision review, the system must locate the historical decision, explain it from the original record, and log the review as a new event. Never mutate history directly.
 
-## 25. Các nguyên tắc thiết kế
+## 25. Design Principles
 
-Một hệ thống decision audit đáng tin cậy thường tuân theo những nguyên tắc sau:
+A reliable decision audit system typically follows these principles:
 
-1. Mỗi lần đánh giá có decision ID riêng.
-2. Ghi nhận chính xác policy và dependency version đã thực thi.
-3. Giữ input snapshot hoặc reference bất biến đủ để giải thích.
-4. Phân biệt matched, not matched, skipped và failed.
-5. Ghi evidence cho các rule có ảnh hưởng đến outcome.
-6. Lưu outcome và reason code ổn định.
-7. Tách decision audit khỏi operational log và policy change audit.
-8. Bảo vệ record bằng access control và cơ chế phát hiện sửa đổi.
-9. Giới hạn dữ liệu nhạy cảm và định nghĩa retention.
-10. Hỗ trợ replay không side effect khi có yêu cầu.
-11. Xử lý duplicate, retry và failure trong hệ thống phân tán.
-12. Duy trì khả năng đọc audit schema cũ.
+1. Every evaluation has a unique decision ID.
+2. Record exact executed policy and dependency versions.
+3. Preserve an input snapshot or immutable reference sufficient for explanation.
+4. Distinguish matched, not matched, skipped, and failed.
+5. Record evidence for rules influencing the outcome.
+6. Store stable outcomes and reason codes.
+7. Separate decision audits from operational logs and policy change audits.
+8. Protect records with access controls and tamper-detection mechanisms.
+9. Minimize sensitive data and define retention.
+10. Support side-effect-free replay when required.
+11. Handle duplicates, retries, and failures in distributed systems.
+12. Maintain readability of older audit schemas.
 
-## 26. Những sai lầm thường gặp
+## 26. Common Mistakes
 
-**Chỉ lưu outcome.** Một giá trị approve/reject không đủ để giải thích vì sao quyết định được tạo ra.
+**Storing only the outcome.** An approve/reject value is insufficient to explain why the decision was made.
 
-**Không lưu policy version.** Khi rule thay đổi, không thể xác định quyết định lịch sử dùng policy nào.
+**Not storing policy versions.** When rules change, it becomes impossible to tell which policy historical decisions used.
 
-**Dùng input hiện tại để giải thích quyết định cũ.** Hồ sơ có thể đã được cập nhật sau quyết định; cần snapshot hoặc immutable revision.
+**Using current inputs to explain old decisions.** Dossiers may have been updated post-decision; snapshots or immutable revisions are needed.
 
-**Gộp skipped với not matched.** Một rule chưa được đánh giá không thể được xem là đã đánh giá và cho kết quả false.
+**Merging skipped with not matched.** An unevaluated rule cannot be treated as evaluated and returning false.
 
-**Không lưu dependency provenance.** Cùng decision model có thể thay đổi kết quả khi package hoặc bảng quyết định được cập nhật.
+**Not storing dependency provenance.** The same decision model can change behavior when imported packages or decision tables update.
 
-**Tạo explanation bằng suy đoán.** Reason phải dựa trên execution trace và evidence thực tế.
+**Generating explanations by guessing.** Reasons must derive from actual execution traces and evidence.
 
-**Ghi toàn bộ dữ liệu nhạy cảm.** Audit có thể trở thành một bản sao dữ liệu cá nhân hoặc secret không cần thiết.
+**Recording all sensitive data.** Audits can become unnecessary copies of personal data or secrets.
 
-**Cho phép sửa record lịch sử.** Correction nên được ghi thành event mới có liên kết và lý do.
+**Allowing edits to historical records.** Corrections should be written as new linked events with reasons.
 
-**Replay có side effect.** Chạy lại quyết định không được tự động gửi lệnh hoặc thực hiện giao dịch lần nữa.
+**Replaying with side effects.** Re-running decisions must never automatically re-send commands or re-execute transactions.
 
-**Giả định event chỉ được gửi một lần.** Retry và duplicate là tình huống bình thường trong hệ thống phân tán.
+**Assuming events are delivered once.** Retries and duplicates are normal in distributed systems.
 
-**Bỏ qua lỗi ghi audit.** Quyết định quan trọng có thể hoàn tất mà không có dấu vết nếu không có policy xử lý failure.
+**Ignoring audit write failures.** Critical decisions may complete without a trail if failure-handling policies are missing.
 
-**Dùng metric thay audit record.** Tỷ lệ approve/reject không thể giải thích một hồ sơ cụ thể.
+**Using metrics instead of audit records.** Approve/reject rates cannot explain an individual case.
 
-## 27. Ghi nhớ
+## 27. Key Takeaways
 
-- Kiểm toán quyết định ghi lại cách một decision được tạo ra, không chỉ kết quả cuối cùng.
-- Audit record thường gồm identity, timestamp, actor, input, policy provenance, rule trace, evidence, outcome và correlation data.
-- Input snapshot hoặc immutable reference giúp giải thích quyết định sau khi dữ liệu nguồn thay đổi.
-- Policy version, artifact hash và dependency version xác định chính xác logic đã được thực thi.
-- Matched, not matched, skipped và failed là các trạng thái khác nhau.
-- Evidence và reason code giúp tạo explanation có căn cứ.
-- Decision audit, operational logging và policy change audit phục vụ các mục đích khác nhau nhưng có thể liên kết.
-- Append-only storage, hash chain, signature và access control hỗ trợ tính toàn vẹn.
-- Data minimization, masking, encryption, role-based access và retention bảo vệ dữ liệu audit.
-- Replay lịch sử khác re-evaluation bằng policy hiện tại; replay cần input và dependency history phù hợp.
-- Hệ thống phân tán cần correlation ID, idempotency, outbox, retry và reconciliation.
-- Audit schema cần versioning để đọc được record cũ trong thời gian dài.
+- Decision auditing records how a decision was produced, not merely the final outcome.
+- Audit records typically include identity, timestamps, actor, inputs, policy provenance, rule trace, evidence, outcome, and correlation data.
+- Input snapshots or immutable references enable explaining decisions after source data changes.
+- Policy versions, artifact hashes, and dependency versions pinpoint exact executed logic.
+- Matched, not matched, skipped, and failed are distinct states.
+- Evidence and reason codes support grounded explanations.
+- Decision audits, operational logging, and policy change audits serve distinct goals yet can be linked.
+- Append-only storage, hash chains, signatures, and access controls support integrity.
+- Data minimization, masking, encryption, role-based access, and retention protect audit data.
+- Historical replay differs from re-evaluation under current policy; replay needs proper input and dependency history.
+- Distributed systems require correlation IDs, idempotency, outboxes, retries, and reconciliation.
+- Audit schemas need versioning so older records remain readable long-term.
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-Check Questions
 
-1. Kiểm toán quyết định là gì và khác operational logging ở điểm nào?
-2. Vì sao chỉ lưu outcome approve hoặc reject là chưa đủ?
-3. Một decision audit record nên có những nhóm thông tin nào?
-4. So sánh input snapshot và input reference. Khi nào nên dùng kết hợp?
-5. Vì sao cần lưu policy version, artifact hash và dependency version?
-6. Phân biệt matched, not matched, skipped và failed trong rule trace.
-7. Evidence khác reason code như thế nào?
-8. Làm thế nào tạo explanation dựa trên dữ liệu thực tế thay vì suy đoán?
-9. Decision audit khác policy change audit ở câu hỏi nào?
-10. Append-only storage, hash chain và digital signature hỗ trợ tính toàn vẹn ra sao?
-11. Những nguyên tắc nào giúp bảo vệ dữ liệu cá nhân và secret trong audit?
-12. Replay quyết định lịch sử khác re-evaluation bằng policy mới như thế nào?
-13. Vì sao replay cần chế độ không side effect?
-14. Làm thế nào xử lý duplicate event khi ghi audit trong hệ thống phân tán?
-15. Transactional outbox giải quyết vấn đề nhất quán giữa decision và audit ra sao?
-16. Audit cần ghi gì khi một rule engine dừng sớm sau terminal rule?
-17. Hãy thiết kế trace cho một decision table sử dụng first-match hit policy.
-18. Nếu audit store không khả dụng, những policy fail-closed hoặc durable-buffer có ưu nhược điểm gì?
+1. What is decision auditing and how does it differ from operational logging?
+2. Why is storing only an `approve` or `reject` outcome insufficient?
+3. Which information groups should a decision audit record contain?
+4. Compare input snapshots and input references. When should they be combined?
+5. Why record policy version, artifact hash, and dependency versions?
+6. Distinguish `matched`, `not matched`, `skipped`, and `failed` in a rule trace.
+7. How does evidence differ from a reason code?
+8. How do you generate explanations from actual data rather than guesswork?
+9. Which question distinguishes decision audits from policy change audits?
+10. How do append-only storage, hash chains, and digital signatures support integrity?
+11. What principles protect personal data and secrets in audits?
+12. How does historical decision replay differ from re-evaluation under new policy?
+13. Why does replay require a no-side-effect mode?
+14. How do you handle duplicate events when recording audits in distributed systems?
+15. How does the transactional outbox solve consistency between decisions and audits?
+16. What must an audit record when a rule engine stops early after a terminal rule?
+17. Design a trace for a decision table using a first-match hit policy.
+18. If the audit store is unavailable, what are the pros and cons of fail-closed vs. durable-buffer policies?

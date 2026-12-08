@@ -1,1358 +1,1358 @@
-# Ép vận tốc tăng liên tục hoặc so sánh story point giữa các nhóm
+# Pressuring Velocity to Increase Continuously or Comparing Story Points Across Teams
 
-## 1. Một bảng xếp hạng velocity có thể làm gì với một đội Agile?
+## 1. What Can a Velocity Leaderboard Do to an Agile Team?
 
-Một công ty phát triển nền tảng học trực tuyến có hai nhóm:
+An online learning platform company has two teams:
 
-- **Nhóm Hành trình học** phát triển trải nghiệm học viên, thường có nhiều user story liên quan giao diện, hành vi và thử nghiệm sản phẩm.
-- **Nhóm Nền tảng đăng ký** duy trì dịch vụ đăng ký, phân quyền và tính nhất quán dữ liệu, thường phải xử lý lỗi khó, sự cố và phụ thuộc hạ tầng.
+- **Learning Journey Team** builds learner experience, often handling UI, interaction, and product experiment user stories.
+- **Enrollment Platform Team** maintains registration services, authorization, and data consistency, routinely handling tough bugs, incidents, and infrastructure dependencies.
 
-Cuối quý, lãnh đạo xem bảng tiến độ:
+At quarter end, leadership reviews a progress table:
 
-| Nhóm | Story points hoàn thành trong Sprint gần nhất |
+| Team | Story Points Completed in Latest Sprint |
 |---|---:|
-| Hành trình học | 46 |
-| Nền tảng đăng ký | 24 |
+| Learning Journey | 46 |
+| Enrollment Platform | 24 |
 
-Một kết luận vội vàng xuất hiện:
+A hasty conclusion emerges:
 
-> “Nhóm Nền tảng chỉ đạt khoảng nửa năng suất nhóm Hành trình học. Quý sau mỗi đội phải tăng velocity ít nhất 20%.”
+> “The Platform team delivers roughly half the productivity of Learning Journey. Next quarter every team must raise velocity by at least 20%.”
 
-Sau thông báo, các nhóm có thể bắt đầu ước lượng story lớn hơn, chia ticket thành nhiều phần dễ đóng, giảm thời gian đầu tư kiểm thử hoặc né những hạng mục nhiều bất định. **Số story points trên báo cáo có thể tăng dù người dùng nhận không thêm giá trị, còn chất lượng giảm.**
+Following this mandate, teams may start inflating story estimates, splitting tickets into easy-to-close pieces, cutting testing investment, or dodging uncertain items. **Reported story points can climb even while users gain no added value and quality drops.**
 
-Sai lầm cốt lõi là dùng **velocity** như một KPI phải tăng vô hạn hoặc như một đơn vị sản lượng chung cho các đội. Trong nhiều đội, velocity có ích cho **dự báo cục bộ**; nó không phải thước đo trực tiếp của năng suất, chất lượng, giá trị kinh doanh hay sự tận tâm của con người.
+The core mistake is treating **velocity** as an infinitely growing KPI or a universal output unit across teams. In many teams, velocity aids **local forecasting**; it is not a direct measure of productivity, quality, business value, or human dedication.
 
-Bài thuộc chương **Sai lầm thường gặp** trong module **AGILE_DEVELOPMENT**: học Agile thông qua phản hồi sớm, Increment có giá trị, user story, backlog, Scrum, Kanban, XP và đo lường dòng công việc. Mục tiêu không phải loại bỏ mọi phép ước lượng; mục tiêu là **sử dụng đúng câu hỏi mà một phép đo có thể trả lời**.
+This lesson belongs to the **Common Mistakes** chapter in **AGILE_DEVELOPMENT**: practicing Agile through early feedback, valuable Increments, user stories, backlogs, Scrum, Kanban, XP, and workflow measurement. The goal is not eliminating estimation; the goal is **asking only the questions a metric can genuinely answer**.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **story points**, **velocity** và các điều kiện khiến chúng có ích cho dự báo.
-2. Nhận diện vì sao **ép velocity tăng liên tục** và **so sánh điểm giữa các nhóm** là những quyết định thiếu cơ sở.
-3. Phân tích các hành vi phát sinh khi một chỉ số được biến thành mục tiêu thưởng/phạt: tăng điểm ước lượng, chia ticket hình thức, hạ Definition of Done, bỏ chất lượng và che việc khẩn.
-4. Phân biệt **activity, output, process outcome, product outcome và impact**.
-5. Sử dụng kết hợp **velocity cục bộ, throughput, cycle time, work item age, WIP, chất lượng và phản hồi người dùng** để dự báo và cải tiến.
-6. Diễn giải ví dụ số học, giới hạn mẫu và khoảng dự báo mà không biến ước lượng thành cam kết chính xác giả tạo.
-7. Đề xuất một cuộc đối thoại có bằng chứng khi quản lý muốn tăng điểm hoặc xếp hạng các đội.
-8. Thiết kế thí nghiệm cải tiến có **baseline, giả thuyết, owner, guardrails và mốc Check**.
+1. Explain **story points**, **velocity**, and the conditions under which they support forecasting.
+2. Recognize why **demanding continuous velocity growth** and **comparing points across teams** are unfounded decisions.
+3. Analyze behaviors triggered when a metric becomes a reward/punishment target: point inflation, artificial ticket splitting, diluting Definition of Done, skipping quality, and hiding urgent work.
+4. Distinguish **activity, output, process outcome, product outcome, and impact**.
+5. Combine **local velocity, throughput, cycle time, work item age, WIP, quality, and user feedback** to forecast and improve.
+6. Interpret numeric examples, sample limits, and forecast ranges without turning estimates into false precision commitments.
+7. Propose an evidence-grounded conversation when managers want higher points or team rankings.
+8. Design an improvement experiment with **baseline, hypothesis, owner, guardrails, and Check milestone**.
 
-## 2. Story point thực sự biểu diễn điều gì?
+## 2. What Do Story Points Actually Represent?
 
-**Story point** là đơn vị ước lượng **tương đối do một đội lựa chọn**. Nó thường giúp đội diễn đạt mức độ lớn hoặc độ khó của Product Backlog Item (PBI) trong bối cảnh hiểu biết hiện tại.
+A **story point** is a **relative estimation unit chosen by one team**. It typically helps a team express the relative size or difficulty of a Product Backlog Item (PBI) given current understanding.
 
-Một đội có thể cân nhắc:
+A team may factor in:
 
-- Khối lượng công việc dự kiến.
-- Mức phức tạp kỹ thuật hoặc nghiệp vụ.
-- Bất định và rủi ro chưa được khám phá.
-- Tích hợp với hệ thống khác và độ khó kiểm chứng.
+- Expected volume of work.
+- Technical or business complexity.
+- Unexplored uncertainty and risk.
+- Integration across systems and verification difficulty.
 
-**Không có công thức phổ quát** bắt buộc mọi đội phải kết hợp các yếu tố này với cùng trọng số. Một số đội dùng dãy gần Fibonacci như 1, 2, 3, 5, 8, 13; đội khác dùng kích thước S/M/L hoặc không dùng points.
+**No universal formula** forces every team to weight these factors identically. Some teams use modified Fibonacci sequences like 1, 2, 3, 5, 8, 13; others use T-shirt sizes S/M/L or skip points altogether.
 
-### 2.1. Ước lượng tương đối, không phải phép đo vật lý
+### 2.1. Relative Estimate, Not Physical Measurement
 
-Ví dụ, đội A coi việc bổ sung validation thông thường là **3 points** và một thay đổi tính nhất quán của hai dịch vụ là **8 points**.
+For example, Team A considers routine validation **3 points** and a cross-service consistency change **8 points**.
 
-Điều đó có thể mang ý:
+That means:
 
-> “Trong hiểu biết và cách làm của đội chúng ta, hạng mục thứ hai lớn hoặc bất định hơn hạng mục thứ nhất.”
+> “In our team’s current understanding and way of working, the second item looks larger or more uncertain than the first.”
 
-Nó **không** chứng minh hạng mục 8 points tiêu tốn chính xác 8/3 lần số giờ, tạo 8/3 lần doanh thu hoặc đòi 8/3 lần số người.
+It **does not** prove the 8-point item takes exactly 8/3 times as many hours, generates 8/3 times more revenue, or needs 8/3 times as many people.
 
-Các con số story point là **ước lượng quy ước**, không phải đơn vị tiêu chuẩn quốc tế có phép hiệu chuẩn chung.
+Story point numbers are **team-conventional estimates**, not internationally calibrated physical units.
 
-### 2.2. Một story point không bằng một giờ hoặc một ngày
+### 2.2. One Story Point Does Not Equal One Hour or One Day
 
-Nếu doanh nghiệp tuyên bố “một point bằng bốn giờ”, họ đã chuyển sang cách quy đổi thời gian cố định. Cách này dễ mất ý nghĩa của **ước lượng tương đối** và khiến việc thay đổi điểm hoặc tốc độ bị hiểu như thay đổi năng lực lao động.
+If a company decrees “one point equals four hours,” it has switched to fixed time conversion. That quickly destroys **relative estimation** and causes point shifts or pace changes to look like labor-effort changes.
 
-Đội có thể dùng **thời gian dự kiến** như một cách ước lượng riêng khi phù hợp, nhưng phải gọi đúng tên và không coi nó là story points theo chuẩn bắt buộc.
+Teams can use **time estimates** explicitly when appropriate, naming them accurately instead of pretending they are mandatory story points.
 
-### 2.3. Story points không bắt buộc trong Scrum
+### 2.3. Story Points Are Not Mandatory in Scrum
 
-Scrum nói về Product Backlog, Sprint Planning, Sprint Goal, Increment và tính minh bạch để kiểm tra–thích ứng. **Scrum Guide không bắt buộc dùng story points, Planning Poker hoặc velocity.**
+Scrum specifies Product Backlog, Sprint Planning, Sprint Goal, Increment, and transparency for inspect-and-adapt. **The Scrum Guide does not require story points, Planning Poker, or velocity.**
 
-Developers chịu trách nhiệm lựa chọn cách lập kế hoạch và quy mô công việc trong Sprint. Có đội dùng points hữu ích; có đội ưu tiên số hạng mục hoàn thành, độ lớn tương đối bằng lớp kích thước hoặc dữ liệu cycle time.
+Developers choose how to plan and size Sprint work. Some teams find points helpful; others prefer item counts, size classes, or cycle-time data.
 
-**Không dùng story points không đồng nghĩa nhóm không Agile; dùng story points cũng không chứng minh nhóm đã Agile.**
+**Not using story points does not make a team un-Agile; using story points does not prove a team is Agile.**
 
-## 3. Velocity là gì và được tính như thế nào?
+## 3. What Is Velocity and How Is It Calculated?
 
-Trong cách dùng phổ biến, **velocity của một đội trong một Sprint** là **tổng số story points của các PBI đã hoàn thành theo Definition of Done áp dụng trong Sprint đó**.
+In common usage, a **team’s velocity in a Sprint** is the **sum of story points for PBIs completed under the applicable Definition of Done in that Sprint**.
 
-Ví dụ:
+Example:
 
-| PBI | Ước lượng ban đầu | Kết quả tại cuối Sprint | Points được tính vào velocity minh họa |
+| PBI | Initial Estimate | End-of-Sprint Result | Points Counted in Illustrative Velocity |
 |---|---:|---|---:|
-| Mở lại bài học gần nhất | 5 | Đạt DoD | 5 |
-| Cập nhật trạng thái tiến độ | 8 | Đạt DoD | 8 |
-| Gửi thông báo nhắc học | 3 | Đạt DoD | 3 |
-| Tích hợp hệ thống gợi ý | 13 | Chưa đạt DoD | 0 |
-| **Tổng** | **29** | **Ba PBI Done** | **16** |
+| Reopen most recent lesson | 5 | Met DoD | 5 |
+| Update progress status | 8 | Met DoD | 8 |
+| Send study reminder | 3 | Met DoD | 3 |
+| Integrate recommendation engine | 13 | Did not meet DoD | 0 |
+| **Total** | **29** | **Three Done PBIs** | **16** |
 
 ~~~text
-Velocity của Sprint minh họa = 5 + 8 + 3 = 16 points.
+Illustrative Sprint Velocity = 5 + 8 + 3 = 16 points.
 
-13 points của PBI chưa đạt Definition of Done
-không được cộng một phần chỉ vì "đã code 80%".
+13 points of the PBI failing Definition of Done
+are not partially added just for "80% coded."
 ~~~
 
-Việc tính points phụ thuộc **quy ước minh bạch và nhất quán** của đội. Story point có thể được điều chỉnh khi hiểu biết thay đổi theo chính sách đội, nhưng không nên viết lại lịch sử tùy ý để làm đẹp số liệu.
+Point counting depends on a team’s **transparent, consistent convention**. Estimates may adjust as understanding evolves per team policy, yet history should not be rewritten arbitrarily to polish charts.
 
-### 3.1. Sprint Backlog và Increment là hai khái niệm khác
+### 3.1. Sprint Backlog and Increment Are Different Concepts
 
-Sprint Backlog là kế hoạch cho Sprint Goal, còn **Increment** phải dùng được và đáp ứng Definition of Done. Một task kỹ thuật được đánh dấu xong chưa đủ để một PBI đạt Done.
+Sprint Backlog is the plan for the Sprint Goal, whereas an **Increment** must be usable and meet the Definition of Done. Marking technical tasks done is insufficient for a PBI to reach Done.
 
-Nếu một hạng mục còn thiếu kiểm thử bảo mật, chưa tích hợp hoặc hành vi người dùng chưa đúng acceptance criteria, việc ghi “Done” để cộng points **làm hỏng tính minh bạch**.
+If an item lacks security tests, remains unintegrated, or fails acceptance criteria, marking “Done” to bank points **breaks transparency**.
 
-### 3.2. Velocity không phải số points cam kết tuyệt đối
+### 3.2. Velocity Is Not an Absolute Point Quota
 
-Đội có thể dùng dữ liệu các Sprint trước để cân nhắc lượng công việc có khả năng thực hiện. Nhưng mục tiêu quan trọng trong Scrum là **Sprint Goal** và Increment hữu ích, không phải đóng đúng tổng points đã chọn bằng mọi giá.
+Teams can examine past Sprints to judge capacity for upcoming work. Yet Scrum’s priority is the **Sprint Goal** and a useful Increment, not closing an exact point sum at all costs.
 
-Khi một PBI phát sinh bất định, yêu cầu khẩn hoặc vấn đề chất lượng, đội cần kiểm tra và điều chỉnh kế hoạch theo quy tắc Scrum, thay vì hy sinh DoD để giữ con số.
+When a PBI uncovers surprises, urgent needs, or quality issues, inspect and adapt plans under Scrum rules rather than sacrificing DoD to protect a number.
 
-## 4. Velocity hữu ích nhất cho câu hỏi nào?
+## 4. Which Questions Is Velocity Actually Useful For?
 
-Một câu hỏi phù hợp:
+An appropriate question:
 
-> “Với cách ước lượng và điều kiện làm việc gần đây của **đội này**, chúng ta nên chọn khoảng khối lượng PBI nào cho Sprint tới và mức bất định ra sao?”
+> “Given **this team’s** recent estimation conventions and working conditions, what range of PBI volume fits next Sprint and how uncertain is it?”
 
-Các ứng dụng có điều kiện:
+Conditional uses:
 
-1. Hỗ trợ Developers thảo luận năng lực trong Sprint Planning.
-2. Dự báo sơ bộ số Sprint cần để đi qua một phần Product Backlog **theo ước lượng hiện tại**.
-3. Phát hiện thay đổi lớn để **điều tra nguyên nhân**: sự cố, thiếu người, PBI quá lớn, rủi ro tăng, thay đổi DoD.
-4. Hỗ trợ cuộc trao đổi forecast với Product Owner và stakeholder khi kèm giả định và độ biến động.
+1. Helping Developers discuss capacity during Sprint Planning.
+2. Roughly forecasting how many Sprints are needed to clear a portion of the Product Backlog **under current estimates**.
+3. Flagging sharp shifts to **investigate causes**: incidents, absences, oversized PBIs, higher risk, DoD updates.
+4. Supporting forecast conversations with the Product Owner and stakeholders alongside assumptions and variance.
 
-Các câu hỏi **không** được velocity tự trả lời:
+Questions velocity **cannot** answer on its own:
 
-- Người dùng có hài lòng hơn không?
-- Đội nào làm việc chăm hơn?
-- Ai là lập trình viên giỏi nhất?
-- Có nên thưởng cho đội đạt điểm cao?
-- Chất lượng hoặc độ an toàn có tăng không?
-- Công ty có tạo thêm doanh thu?
-- Dự án sẽ hoàn thành chính xác vào thứ Sáu cách đây bốn Sprint?
+- Are users happier?
+- Which team works harder?
+- Who is the best programmer?
+- Should high-point teams receive bonuses?
+- Did quality or safety improve?
+- Did the company earn more revenue?
+- Will the project finish on the exact Friday four Sprints from now?
 
-### 4.1. Velocity là dữ liệu quá khứ, không phải định luật tương lai
+### 4.1. Velocity Is Historical Data, Not a Law of the Future
 
-Một loạt velocity ổn định có thể giúp dự báo, nhưng Sprint tới có thể khác vì:
+A steady velocity streak can inform forecasts, yet next Sprint may differ due to:
 
-- Nghỉ phép, tuyển người mới hoặc thay đổi kỹ năng.
-- Sự cố production hoặc nghĩa vụ bảo mật chen ngang.
-- Product Backlog chứa hạng mục nhiều bất định hơn.
-- Phụ thuộc liên đội hoặc môi trường thử bị chặn.
-- Đội đầu tư cải tiến CI, test, kiến trúc hoặc chuyển giao tri thức.
-- Cách ước lượng, cách chia PBI hoặc Definition of Done thay đổi.
+- Leave, new hires, or skill shifts.
+- Production incidents or urgent security obligations.
+- Product Backlog holding more uncertain items.
+- Cross-team dependencies or blocked test environments.
+- Investing in CI, tests, architecture, or knowledge sharing.
+- Changes to estimation habits, PBI slicing, or Definition of Done.
 
-**Dự báo tốt phải ghi rõ các giả định còn đúng hay đã đổi**, không lặp lại một số trung bình máy móc.
+**Good forecasts state which assumptions hold or changed**, never repeating a mechanical average.
 
-### 4.2. Velocity thấp hơn không nhất thiết là xấu
+### 4.2. Lower Velocity Is Not Necessarily Bad
 
-Giả sử trong một Sprint, đội:
+Suppose in one Sprint, a team:
 
-- Sửa một lỗi đồng thời gây xác nhận đăng ký trùng.
-- Bổ sung kiểm tra phân quyền cho luồng nhạy cảm.
-- Đầu tư làm CI ổn định sau nhiều lần thất bại ngẫu nhiên.
+- Fixes a concurrency bug causing duplicate enrollments.
+- Adds authorization checks on sensitive flows.
+- Stabilizes flaky CI pipelines.
 
-Đội có thể hoàn thành ít points tính theo PBI hơn bình thường, nhưng đã **giảm rủi ro và bảo vệ giá trị thực của người dùng**. Cần xem outcome và bối cảnh trước khi đánh giá.
+The team may finish fewer PBI points than usual while **cutting risk and protecting real user value**. Always inspect outcomes and context before judging.
 
-## 5. Vì sao ép velocity tăng liên tục là sai về mặt hệ thống?
+## 5. Why Demanding Infinite Velocity Growth Is Systemically Flawed
 
-Một tổ chức tuyên bố “velocity phải tăng 10% mỗi Sprint” có thể đang ngầm giả định **năng lực tạo points tăng vô hạn**, trong khi con người, thiết bị, thời gian, phụ thuộc và chất lượng đều có giới hạn.
+An organization declaring “velocity must rise 10% every Sprint” implicitly assumes **point generation scales infinitely**, whereas people, environments, time, dependencies, and quality are bounded.
 
-### 5.1. Tăng trưởng nhân với 10% mỗi Sprint không dừng lại
+### 5.1. Compounding 10% Growth Per Sprint Does Not Stop
 
-Nếu velocity ban đầu là **30 points** và mục tiêu tăng **10% ở mỗi Sprint**, sau 10 Sprint:
+If starting velocity is **30 points** and the target grows **10% each Sprint**, after 10 Sprints:
 
 ~~~text
-Target sau 10 Sprint = 30 × (1,10)^10
-                    ≈ 77,8 points.
+Target after 10 Sprints = 30 × (1.10)^10
+                        ≈ 77.8 points.
 
-Target sau 20 Sprint = 30 × (1,10)^20
-                    ≈ 201,8 points.
+Target after 20 Sprints = 30 × (1.10)^20
+                        ≈ 201.8 points.
 ~~~
 
-Đây là **hệ quả toán học của yêu cầu**, không phải tốc độ phát triển phần mềm thực. Trong 20 Sprint, mục tiêu cao gấp khoảng **6,73 lần** ban đầu, dù số người, số ngày làm việc và hệ thống có thể không đổi.
+This is **pure math of the mandate**, not real software engineering pace. Over 20 Sprints, the quota demands roughly **6.73 times** the baseline despite unchanged headcount, workdays, and system constraints.
 
-Tổ chức có thể kỳ vọng những cải tiến năng lực trong một giai đoạn, nhưng **tăng điểm theo phần trăm mãi mãi** không phải mô hình bền vững.
+Organizations can seek capability gains over a phase, yet **perpetual percentage point growth** is unsustainable.
 
-### 5.2. Giới hạn năng lực và điểm nghẽn
+### 5.2. Capacity Limits and Bottlenecks
 
-Một hệ thống giao phần mềm còn phụ thuộc vào:
+A software delivery system also depends on:
 
-- Năng lực làm rõ vấn đề và quyết định nghiệp vụ.
-- Khả năng tích hợp và review.
-- Môi trường kiểm thử và độ tin cậy CI.
-- Kiến trúc, dữ liệu, bảo mật và quy trình phát hành.
-- Nguồn phản hồi người dùng và vận hành.
+- Problem clarification and business decision speed.
+- Integration and review capacity.
+- Test environments and CI reliability.
+- Architecture, data, security, and release processes.
+- User and operational feedback sources.
 
-Nếu nút thắt nằm ở việc chờ chuyên gia phân quyền, yêu cầu Developers tăng points **không làm hàng chờ chuyên gia biến mất**.
+If the bottleneck sits at waiting for an authorization specialist, ordering Developers to raise points **does not remove that queue**.
 
-### 5.3. Thêm áp lực không tự tạo thêm thời gian
+### 5.3. Adding Pressure Does Not Create Hours
 
-Một Sprint có timebox cố định. Để “tăng points” khi năng lực không tăng, đội có thể bị thúc đẩy:
+A Sprint has a fixed timebox. To “increase points” without real capacity growth, teams get pushed toward:
 
-- Làm thêm giờ.
-- Ước lượng PBI bằng điểm cao hơn.
-- Bỏ kiểm thử hoặc review.
-- Ghi Done khi sản phẩm chưa tích hợp.
-- Đưa việc rủi ro khỏi backlog đo.
-- Chia ticket để điểm cộng trông nhiều hơn.
+- Overtime.
+- Assigning higher points to PBIs.
+- Skipping tests or reviews.
+- Calling unintegrated code Done.
+- Keeping risky work off measured backlogs.
+- Splitting tickets so summed points look larger.
 
-**Những biện pháp làm số tăng mà giá trị không tăng là tín hiệu metric đang bị dùng sai**, không phải bằng chứng đội đã có năng lực cao hơn.
+**Tactics that inflate numbers without raising value signal metric misuse**, not higher capability.
 
-## 6. “Hôm nay 40 points, Sprint sau phải 50” tạo động lực gì?
+## 6. What Incentives Does “40 Points Today, 50 Next Sprint” Create?
 
-Một chỉ số khi chuyển thành **mục tiêu đánh giá hoặc thưởng/phạt** có thể làm thay đổi hành vi người bị đo. Đây là một dạng rủi ro thường được diễn đạt qua **Goodhart's law**: khi chỉ số trở thành mục tiêu, nó dễ mất đi khả năng phản ánh điều ban đầu định đo.
+Turning a metric into an **evaluation or reward/punishment target** alters people’s behavior. This risk is often captured by **Goodhart’s law**: when a measure becomes a target, it ceases to be a reliable measure.
 
-### 6.1. Tăng điểm ước lượng (point inflation)
+### 6.1. Point Inflation
 
-Trước khi có KPI:
+Before the KPI:
 
-| PBI | Ước lượng theo quy ước đội |
+| PBI | Team-Convention Estimate |
 |---|---:|
-| Chỉnh hiển thị tiến độ | 3 |
-| Bổ sung validation | 5 |
-| Xử lý một điều kiện lỗi mạng | 8 |
-| **Tổng** | **16** |
+| Adjust progress display | 3 |
+| Add validation | 5 |
+| Handle network error case | 8 |
+| **Total** | **16** |
 
-Sau khi đặt thưởng theo velocity, chính những hạng mục tương tự có thể bị ước lượng thành **5, 8, 13** points, tổng **26**.
+After velocity-linked bonuses, comparable items get estimated as **5, 8, 13** points, totaling **26**.
 
 ~~~text
-Tăng points báo cáo = (26 - 16) / 16 × 100%
-                   = 62,5%
+Reported point increase = (26 - 16) / 16 × 100%
+                        = 62.5%
 
-Nhưng nếu cùng phạm vi, cùng chất lượng và cùng thời gian,
-không có bằng chứng năng lực tạo giá trị đã tăng 62,5%.
+Yet with identical scope, quality, and time,
+zero evidence shows value-delivery capacity grew 62.5%.
 ~~~
 
-Số points tăng khi **thang ước lượng bị nới**. Khi điều đó xảy ra, so sánh velocity mới với cũ mà không ghi đổi định nghĩa là sai.
+Points rose simply because **the scale stretched**. Comparing new velocity to old without noting the scale change is invalid.
 
-### 6.2. Chia ticket để tăng tổng points
+### 6.2. Splitting Tickets to Inflate Point Sums
 
-Một user story **8 points** có thể được chia hợp lý thành hai lát giá trị độc lập, giúp kiểm chứng và giao sớm. Nhưng nếu bị ép tăng velocity, đội có thể tách thành:
+An **8-point** user story can validly split into two independent value slices for faster validation. Under velocity pressure, a team might split it into:
 
-- “Tạo DTO” — 3 points.
-- “Tạo service” — 5 points.
-- “Tạo controller” — 5 points.
-- “Viết test” — 3 points.
+- “Create DTO” — 3 points.
+- “Create service” — 5 points.
+- “Create controller” — 5 points.
+- “Write tests” — 3 points.
 
-Tổng thành **16 points**, nhưng không chắc có **bốn phần giá trị độc lập dùng được**. Nếu chỉ toàn bộ luồng tích hợp mới giúp người dùng hoàn thành tác vụ, đây là chia theo task kỹ thuật để báo cáo dễ hơn.
+Total becomes **16 points**, yet likely zero **independently usable value parts** exist. If only the full integrated flow lets users complete their task, splitting by technical task merely pads reports.
 
-**Chia nhỏ là tốt khi giảm rủi ro và tăng phản hồi; chia để cộng thêm điểm không tự tăng giá trị.**
+**Splitting is good when cutting risk and speeding feedback; splitting to multiply points adds zero value.**
 
-### 6.3. Đẩy chất lượng ra khỏi thời điểm Done
+### 6.3. Pushing Quality Past Done
 
-Nếu team vẫn dùng Definition of Done nhưng dưới áp lực đóng points, họ có thể gọi “code complete” là Done rồi đẩy test sang Sprint sau. Velocity nhìn tăng trong ngắn hạn, nhưng lỗi và công việc dở dang **chỉ chuyển sang nơi khác**.
+Teams keeping Definition of Done on paper may under point pressure treat “code complete” as Done and shove testing to next Sprint. Velocity spikes short-term while defects and unfinished work **simply relocate**.
 
-Một bản báo cáo tăng points trong khi số PBI chưa đạt DoD, lỗi hậu triển khai và rework đều tăng **không thể coi là tiến bộ vững chắc**.
+Reporting higher points while un-DoD PBIs, post-release bugs, and rework climb **cannot pass as sustainable progress**.
 
-### 6.4. Tránh hạng mục khó và không được thưởng
+### 6.4. Dodging Hard, Unrewarded Work
 
-Người phát triển có thể không muốn nhận:
+Developers may avoid:
 
-- Lỗi không rõ nguyên nhân.
-- Refactoring giúp giảm rủi ro dài hạn.
-- Tạo hạ tầng kiểm thử.
-- Hỗ trợ thành viên mới.
-- Làm rõ phụ thuộc liên đội.
-- Sự cố cần ứng phó ngay.
+- Hard-to-reproduce defects.
+- Risk-reducing refactoring.
+- Test infrastructure.
+- Mentoring new teammates.
+- Clarifying cross-team dependencies.
+- Urgent incident response.
 
-Những việc này thường có **giá trị hệ thống** nhưng khó quy đổi trực tiếp thành points Done trong Sprint. Hệ thống thưởng sai có thể làm chúng thiếu người làm.
+These carry high **system value** yet convert poorly into Sprint Done points. Flawed incentives starve them.
 
-### 6.5. Che chờ đợi và báo tiến độ ảo
+### 6.5. Hiding Waiting and Reporting Illusionary Progress
 
-Nếu quản lý chỉ muốn xem biểu đồ velocity tăng, người tham gia có thể ngại báo blocked time, giảm mức nghiêm trọng của bug hoặc bỏ hạng mục còn treo khỏi thống kê.
+If leaders only want rising velocity charts, people hesitate to log blocked time, downgrade bug severity, or leave stalled items off stats.
 
-Khi ấy, tổ chức không chỉ mất tính chính xác của một con số mà còn mất **khả năng kiểm tra–thích ứng dựa trên thực tế**, vốn là phần quan trọng của Agile.
+The organization loses not only metric accuracy, but **evidence-based inspection and adaptation**, the core of Agile.
 
-## 7. Vì sao không so sánh story points giữa các nhóm?
+## 7. Why Not Compare Story Points Across Teams?
 
-Story points **không được hiệu chuẩn chung**. Hai nhóm có thể cùng dùng dãy 1–2–3–5–8–13 nhưng gán điểm khác nhau cho cùng việc vì lịch sử, cách hiểu và tiêu chuẩn ước lượng khác nhau.
+Story points have **no shared calibration**. Two teams both using 1–2–3–5–8–13 assign different scores to identical effort due to distinct histories, mental models, and reference items.
 
-| Khía cạnh | Nhóm A | Nhóm B | Vì sao không so trực tiếp? |
+| Dimension | Team A | Team B | Why Direct Comparison Fails |
 |---|---|---|---|
-| Hạng mục tham chiếu 5 points | Form có nhiều trạng thái UI | Thay đổi hợp đồng API có migration nhỏ | Hai mốc không cùng nội dung. |
-| Thành viên | 7 Developers | 4 Developers | Quy mô không bằng nhau. |
-| Loại công việc | Tính năng sản phẩm | Nền tảng và sự cố | Mức bất định và nghĩa vụ khác. |
-| Definition of Done | UI, test và truy cập | Dữ liệu, bảo mật và phục hồi | Phạm vi kiểm chứng khác theo rủi ro. |
-| Phụ thuộc | Chủ yếu trong một hệ thống | Nhiều dịch vụ và đối tác | Thời gian chờ và khả năng làm song song khác. |
-| Công việc không dự báo | Ít | Trực sự cố thường xuyên | Năng lực có thể bị tiêu hao ngoài kế hoạch. |
-| Thang ước lượng | Lịch sử riêng | Lịch sử riêng | Một point không có tỷ giá chung. |
+| 5-point reference item | Multi-state UI form | API contract change with minor migration | Anchors differ completely. |
+| Team size | 7 Developers | 4 Developers | Capacity differs. |
+| Work type | Product features | Platform and incidents | Uncertainty and duties differ. |
+| Definition of Done | UI, tests, accessibility | Data, security, recovery | Verification scope fits risk. |
+| Dependencies | Mostly single-system | Multiple services & partners | Wait times and parallelism differ. |
+| Unplanned work | Low | Frequent on-call incidents | Unplanned load consumes capacity. |
+| Scale | Own history | Own history | One point has no shared exchange rate. |
 
-### 7.1. Hai đội có cùng số points vẫn không chắc làm cùng lượng công việc
+### 7.1. Identical Points Still Do Not Prove Equal Work
 
-Giả sử cả hai đều hoàn thành **30 points**. Nhóm A có thể hoàn tất ba lát trải nghiệm người dùng, còn nhóm B bảo vệ dữ liệu trước một điều kiện đồng thời hiếm nhưng nghiêm trọng.
+Suppose both teams complete **30 points**. Team A may ship three UX slices while Team B secures data against a rare but severe concurrency race.
 
-Số 30 không thể tự kết luận **độ khó, số giờ, giá trị hay chất lượng** bằng nhau.
+The number 30 proves **neither equal difficulty, hours, value, nor quality**.
 
-### 7.2. “Points/người” không chữa được lỗi so sánh
+### 7.2. “Points Per Person” Does Not Fix Cross-Team Comparisons
 
-Ví dụ:
+Example:
 
 ~~~text
-Nhóm A: 64 points / 8 người = 8 points/người/Sprint
-Nhóm B: 36 points / 4 người = 9 points/người/Sprint
+Team A: 64 points / 8 people = 8 points/person/Sprint
+Team B: 36 points / 4 people = 9 points/person/Sprint
 ~~~
 
-**Không có cơ sở nói nhóm B năng suất hơn 12,5%** chỉ vì tỷ lệ 9 so với 8. Points của hai nhóm không cùng đơn vị, chưa kể vai trò, nghỉ phép, sự cố, DoD và loại công việc.
+**There is zero basis to say Team B is 12.5% more productive** from 9 vs. 8. Points lack shared units, ignoring roles, leave, incidents, DoD, and work types.
 
-Ngay trong một nhóm, **points/người** còn có thể tạo động lực cá nhân hóa công việc và giảm hợp tác.
+Even inside one team, **points/person** encourages individualizing tickets and weakens collaboration.
 
-### 7.3. “Một point chung cho toàn công ty” có giải quyết vấn đề?
+### 7.3. Does “One Company-Wide Point Anchor” Fix It?
 
-Tổ chức có thể thống nhất định nghĩa, phân nhóm work item và DoD cho mục tiêu phối hợp. Nhưng cố tạo một **bảng điểm chung** vẫn khó biến points thành thước đo hiệu suất:
+Organizations can standardize definitions, work-item classes, and DoD for coordination. Yet trying to enforce a **universal point table** still fails to turn points into performance metrics:
 
-- Khác nhau về kiến trúc, dữ liệu, sản phẩm và rủi ro.
-- Độ khó có thể tăng khi codebase hoặc nhu cầu thay đổi.
-- Cùng mức effort không tạo cùng outcome.
-- Ước lượng vẫn phụ thuộc sự hiểu biết và kinh nghiệm của nhóm.
+- Architectures, data, products, and risks differ.
+- Difficulty shifts as codebases and needs evolve.
+- Equal effort yields unequal outcomes.
+- Estimates remain tied to each team’s knowledge and experience.
 
-Điều phối nhiều đội nên dùng **mục tiêu sản phẩm chung, phụ thuộc minh bạch, Increment tích hợp và số liệu flow theo loại việc**, không tìm một tỷ giá points để xếp hạng con người.
+Multi-team coordination needs **shared product goals, visible dependencies, integrated Increments, and work-type flow metrics**, not a point exchange rate ranking staff.
 
-## 8. Khi nào có thể so sánh giữa các nhóm một cách có trách nhiệm?
+## 8. When Can Teams Be Compared Responsibly?
 
-Không nên suy ra **mọi phép so sánh** đều cấm. Cần phân biệt **benchmark thứ hạng** với **học hỏi giữa các điều kiện tương đương**.
+Do not conclude **all comparison** is banned. Separate **ranking leaderboards** from **learning across comparable conditions**.
 
-Ví dụ, nhiều đội cùng làm trên một sản phẩm có thể xem:
+Multiple teams on one product can inspect:
 
-- Các hạng mục bị chặn vì cùng một bước kiểm duyệt.
-- Tỷ lệ lỗi nghiêm trọng theo phạm vi sản phẩm.
-- Số lần phải làm lại do hợp đồng API đổi muộn.
-- Các yếu tố khiến cycle time có phần đuôi dài.
-- Mức tuân thủ Definition of Done chung khi áp dụng.
-- Tác động người dùng trên một hành trình sản phẩm chung.
+- Items blocked at the same approval step.
+- Severe defect rates across product areas.
+- Rework from late API contract changes.
+- Causes behind long cycle-time tails.
+- Adherence to a shared Definition of Done where applicable.
+- User impact across a shared product journey.
 
-### 8.1. So sánh có điều kiện
+### 8.1. Conditional Comparison
 
-Nếu xem cycle time của hai đội, cần làm rõ:
+When inspecting cycle times of two teams, clarify:
 
-1. Định nghĩa **bắt đầu và Done** có tương đương?
-2. Work item được chia theo nguyên tắc tương tự?
-3. Loại việc, rủi ro và phụ thuộc có khác đáng kể?
-4. Cửa sổ và số mẫu có đủ để đánh giá xu hướng?
-5. Hai nhóm đang tối ưu cùng một outcome hay nhiệm vụ khác?
-6. Bằng chứng có nhằm **tìm nút thắt và chia sẻ thực hành**, hay để thưởng/phạt?
+1. Are **start and Done** definitions equivalent?
+2. Are work items sliced similarly?
+3. Do work types, risks, and dependencies differ substantially?
+4. Are windows and sample sizes adequate for trends?
+5. Do both teams pursue similar outcomes or distinct mandates?
+6. Is evidence meant to **find bottlenecks and share practices**, or reward/punish?
 
-Ngay cả với chỉ số đo cùng đơn vị thời gian, **khác biệt bối cảnh** vẫn cần được giải thích.
+Even with shared time units, **contextual differences** require explanation.
 
-### 8.2. Chia sẻ thực hành, không chọn đội chiến thắng
+### 8.2. Share Practices, Do Not Crown Winners
 
-Giả sử đội A có khả năng tự kiểm thử API hợp đồng tốt nên ít lỗi tích hợp muộn. Đội B có thể học cách thiết kế contract tests và CI. Nhưng không nên chuyển thành lệnh “B phải đạt đúng velocity của A” khi phần việc của B có rủi ro khác.
+Suppose Team A has strong automated API contract tests and few late integration bugs. Team B can learn contract-testing and CI patterns. Never turn that into “B must match A’s velocity” when B faces different risks.
 
-**Học từ cách làm tạo kết quả, thay vì xếp hạng con số không tương đương.**
+**Learn from effective practices rather than ranking non-equivalent numbers.**
 
-## 9. Velocity không đồng nghĩa năng suất, output hay giá trị
+## 9. Velocity Is Not Productivity, Output, or Value
 
-Một chuỗi suy luận sai thường là:
+A common flawed chain of reasoning:
 
-> Nhiều story points hơn → làm nhiều hơn → tạo giá trị hơn → hiệu quả kinh doanh tốt hơn.
+> More story points → more work done → more value created → better business results.
 
-Mỗi mũi tên đều cần bằng chứng. Một đội có thể hoàn thành nhiều points cho tính năng không được dùng, trong khi đội khác sửa lỗi nhỏ giúp hàng nghìn học viên khôi phục tiến độ.
+Every arrow demands proof. One team can burn high points on unused features while another fixes a small bug restoring progress for thousands of learners.
 
-### 9.1. Phân biệt tầng đo
+### 9.1. Distinguishing Measurement Layers
 
-| Tầng | Câu hỏi | Ví dụ |
+| Layer | Question | Examples |
 |---|---|---|
-| **Activity — hoạt động** | Đã dành thời gian làm gì? | Giờ coding, refinement, testing, họp. |
-| **Output — đầu ra** | Đã tạo được khả năng nào? | Increment, PBI Done, phiên bản triển khai. |
-| **Process outcome — kết quả dòng công việc** | Khả năng hoàn thành và học hỏi có tốt hơn? | Cycle time, blocked time, độ tin cậy CI, rework. |
-| **Product outcome — kết quả người dùng** | Hành vi hoặc trải nghiệm có cải thiện? | Học viên tìm lại bài cũ nhanh hơn, ít xác nhận sai. |
-| **Impact — tác động dài hạn** | Sản phẩm góp phần tạo ích lợi nào? | Học viên tiến bộ và duy trì học tập có chất lượng. |
+| **Activity** | How was time spent? | Coding hours, refinement, testing, meetings. |
+| **Output** | What capability was built? | Increments, Done PBIs, deployed releases. |
+| **Process outcome** | Did completion and learning improve? | Cycle time, blocked time, CI reliability, rework. |
+| **Product outcome** | Did user behavior or experience improve? | Learners find old lessons faster, fewer wrong confirmations. |
+| **Impact** | What long-term benefit resulted? | Sustained learner progress and quality retention. |
 
-Story points của PBI Done có thể giúp **ước lượng lượng backlog đã xử lý theo quy ước riêng**, nhưng không tự đại diện cho outcome.
+Story points of Done PBIs estimate **backlog volume cleared under local conventions**, never outcomes directly.
 
-### 9.2. Một PBI ít points có thể có giá trị lớn
+### 9.2. A Low-Point PBI Can Hold Huge Value
 
-Giả sử người dùng bị lỗi **trừ chỗ hai lần** khi gửi lại yêu cầu hủy sau timeout. Một thay đổi tương đối nhỏ về idempotency có thể ngăn dữ liệu sai ở nhiều trường hợp.
+Suppose users suffer **double seat deduction** when retrying cancellations after timeouts. A relatively small idempotency fix prevents data corruption across many cases.
 
-Nếu đội ước lượng nó **3 points**, không có lý do xem nó kém giá trị hơn một tính năng báo cáo **13 points** ít người sử dụng. **Giá trị và kích thước nỗ lực là hai chiều khác nhau.**
+If estimated at **3 points**, there is no reason to value it below an unused **13-point** reporting feature. **Value and effort size are separate dimensions.**
 
-### 9.3. Một PBI nhiều points có thể không nên xây
+### 9.3. A High-Point PBI Might Not Be Worth Building
 
-Một hệ thống gợi ý khóa học **40 points** có thể thú vị về kỹ thuật, nhưng nếu người học chưa có nhu cầu hoặc chưa giải quyết được lỗi lưu tiến độ, Product Owner có thể đúng khi ưu tiên vấn đề đơn giản hơn.
+A **40-point** AI course recommender sounds exciting technically, yet if learners lack need or progress-saving still breaks, the Product Owner rightly prioritizes simpler pain points.
 
-**Tối đa hóa points hoàn thành có thể xung đột với tối đa hóa giá trị sản phẩm.**
+**Maximizing completed points can clash with maximizing product value.**
 
-## 10. Tối ưu points có thể làm tăng thời gian thực sự tới giá trị
+## 10. Optimizing Points Can Lengthen Real Time-to-Value
 
-Giả sử nhóm muốn đạt 50 points nên bắt đầu đồng thời tám PBI. Mỗi PBI chờ review, dữ liệu thử hoặc quyết định nghiệp vụ. Nhiều việc đã “80% xong” nhưng chưa đạt Done.
+Suppose a team aiming for 50 points starts eight PBIs simultaneously. Each waits for review, test data, or business answers. Many sit “80% done” without reaching Done.
 
-Một lựa chọn khác là giảm WIP, cùng tập trung hoàn thành hai lát giá trị, nhận phản hồi từ người dùng rồi mới kéo việc tiếp.
+An alternative is lowering WIP, finishing two value slices together, gathering user feedback, then pulling more work.
 
-### 10.1. Hai cách nhìn tiến độ
+### 10.1. Two Ways to View Progress
 
-| Cách báo cáo | Điều trông tốt | Rủi ro không nhìn thấy |
+| Reporting Style | What Looks Good | Hidden Risk |
 |---|---|---|
-| “Đã coding xong 70% của 8 PBI” | Nhiều công việc đang tiến. | Chưa có Increment dùng được, tích hợp và test dồn cuối. |
-| “Hoàn thành 2 lát giá trị đạt DoD, 1 lát đang thử” | Ít ticket nhìn thấy hơn. | Nhưng người dùng có thể nhận và phản hồi sớm hơn. |
+| “Coded 70% of 8 PBIs” | Lots of motion. | Zero usable Increment; integration and testing pile up late. |
+| “Finished 2 DoD slices, 1 in trial” | Fewer visible tickets. | Users receive software and give feedback sooner. |
 
-Nếu áp lực KPI thúc đẩy đội báo phần trăm hoàn thành, cần cẩn trọng: **70% mã đã viết không có nghĩa 70% giá trị đã bàn giao**.
+If KPI pressure pushes percentage-complete reports, beware: **70% written code never equals 70% delivered value**.
 
-### 10.2. Little's Law là công cụ suy luận, không phép màu
+### 10.2. Little’s Law Is a Reasoning Aid, Not Magic
 
-Trong một hệ thống flow **tương đối ổn định** với các giả định phù hợp, định luật Little mô tả quan hệ giữa **số việc trung bình đang trong hệ thống, tốc độ hoàn thành trung bình và thời gian đi qua hệ thống**:
+In a **fairly stable** flow system meeting proper assumptions, Little’s Law relates **average items in system, average completion rate, and average time in system**:
 
 ~~~text
 Average WIP ≈ Average throughput rate × Average cycle time
 
-Suy ra, cùng throughput rate:
-  WIP cao hơn thường đi với cycle time cao hơn
-  trong hệ thống ổn định và cùng ranh giới đo.
+Thus, at equal throughput rate:
+  Higher WIP typically pairs with higher cycle time
+  within a stable system and identical measurement boundaries.
 ~~~
 
-Đây **không** phải phương trình bảo đảm “cắt WIP một nửa thì chắc chắn cycle time giảm một nửa” trong mọi thực tế. WIP, thời gian và throughput phải được đo cùng phạm vi, cùng đơn vị, đủ ổn định; thay đổi rủi ro, tắc nghẽn và loại việc có thể khiến hiệu quả khác kỳ vọng.
+This is **not** a guarantee that “cutting WIP in half cuts every PBI’s cycle time in half.” WIP, time, and throughput must share boundaries, units, and sufficient stability; shifting risk, bottlenecks, and work types change results.
 
-## 11. Không biến một con số thành bảng xếp hạng nhân sự
+## 11. Never Turn One Number Into a Staff Ranking Table
 
-Đánh giá **cá nhân** bằng points mà họ “đóng” khuyến khích cạnh tranh không lành mạnh và làm suy giảm phối hợp:
+Grading **individuals** by points they “closed” sparks unhealthy competition and harms teamwork:
 
-- Người hỗ trợ debug cho đồng nghiệp không được ghi nhận nếu ticket không đứng tên họ.
-- Reviewer chuyên sâu làm giảm lỗi nhưng không “kiếm points” trực tiếp.
-- Kỹ sư dạy người mới hoặc gỡ dependency cho nhóm khác trông ít thành tích.
-- Người nhận sự cố khó có thể có ít points Done dù góp phần bảo vệ người dùng.
-- Tranh giành ticket dễ làm thay việc giải quyết nút thắt chung.
+- Helpers debugging teammates’ bugs get zero credit if tickets sit under another name.
+- Thorough reviewers prevent defects without “earning points” directly.
+- Engineers mentoring juniors or clearing cross-team dependencies appear low-output.
+- Incident responders finish fewer planned points while protecting users.
+- Ticket grabbing replaces solving shared bottlenecks.
 
-### 11.1. Trách nhiệm giải trình không có nghĩa đo mọi người bằng một metric
+### 11.1. Accountability Does Not Mean Measuring Everyone With One Metric
 
-Tổ chức vẫn cần đánh giá chất lượng công việc và phát triển năng lực nhân sự. Nhưng nên dựa trên **nhiều bằng chứng phù hợp vai trò, bối cảnh, chất lượng, hợp tác và tác động**, với chính sách công bằng và quyền riêng tư.
+Organizations still evaluate work quality and grow staff capability. Base that on **multi-source evidence fit to role, context, quality, collaboration, and impact**, with fair policies and privacy protection.
 
-Velocity không được thiết kế như thước đo xếp hạng từng lập trình viên, và việc cá nhân hóa số đó sẽ làm hỏng mục đích **dự báo của đội**.
+Velocity was never built to rank individual engineers; personalizing it ruins its **team forecasting** purpose.
 
-### 11.2. Một lời nhắc quan trọng
+### 11.2. A Key Reminder
 
-Không nên hỏi:
+Avoid asking:
 
-> “Ai đang kéo velocity của chúng ta xuống?”
+> “Who is dragging down our velocity?”
 
-Thay vào đó:
+Ask instead:
 
-> “Công việc đang chờ ở đâu? Có phụ thuộc hoặc quyết định nào khiến đội không hoàn thành lát giá trị? Chúng ta bảo vệ chất lượng và giúp nhau giải quyết thế nào?”
+> “Where is work waiting? Which dependencies or decisions block finishing value slices? How do we protect quality and help clear them together?”
 
-**Câu hỏi dẫn tới hành động cải tiến hệ thống quan trọng hơn câu hỏi dẫn tới tìm người chịu lỗi.**
+**Questions driving systemic improvement beat questions hunting someone to blame.**
 
-## 12. Khi velocity thay đổi, điều tra điều gì trước khi kết luận?
+## 12. When Velocity Drops, What Should Be Investigated First?
 
-Một Sprint có velocity thấp hơn không tự động chứng minh đội yếu đi; một Sprint cao hơn cũng không tự động chứng minh cải tiến. Hãy xem cả **cách đo, bối cảnh và outcome**.
+A lower-velocity Sprint does not prove weaker performance; a higher Sprint does not prove improvement. Inspect **measurement consistency, context, and outcomes**.
 
-### 12.1. Kiểm tra tính nhất quán của phép đo
+### 12.1. Checking Measurement Consistency
 
-- Đội có cùng quy ước story points và loại PBI không?
-- Definition of Done có thay đổi không?
-- Có tình trạng tính cả task chưa hoàn thành hoặc công việc “gần xong”?
-- Hạng mục chuyển qua nhiều Sprint được tính một lần hay bị cộng trùng?
-- PBI bị bỏ, tách hoặc thay scope được ghi nhận nhất quán không?
-- Có đổi công cụ, tự động hóa báo cáo hoặc trường dữ liệu không?
-- Có ép ước lượng lại để số Sprint hiện tại đẹp hơn không?
+- Did the team keep identical story-point conventions and PBI types?
+- Did Definition of Done change?
+- Are incomplete tasks or “almost done” items counted?
+- Are multi-Sprint carryover items counted once or double-counted?
+- Are dropped, split, or rescoped PBIs logged consistently?
+- Did tools, automated reports, or custom fields change?
+- Were items re-estimated upward to make current numbers prettier?
 
-Nếu thang đo hoặc cách ghi nhận đổi, **không nên so hai số như một chuỗi hoàn toàn cùng nghĩa**.
+If scales or logging shifted, **never treat two numbers as an apples-to-apples series**.
 
-### 12.2. Kiểm tra nguồn lực và biến động công việc
+### 12.2. Checking Capacity and Work Variability
 
-| Yếu tố | Tình huống minh họa | Cách đọc |
+| Factor | Illustrative Situation | How to Read |
 |---|---|---|
-| **Nghỉ phép/ngày lễ** | Hai Developers nghỉ vài ngày. | Năng lực Sprint giảm; không cần thay độ lớn points của PBI. |
-| **Sự cố sản phẩm** | Có lỗi dữ liệu cần khắc phục ngay. | Năng lực chuyển sang rủi ro cấp bách, có thể giảm points kế hoạch. |
-| **Onboarding** | Kỹ sư mới cần mentoring. | Đầu tư tạo năng lực tương lai, không nên gọi mentoring là lãng phí. |
-| **Phụ thuộc** | Chờ API hoặc người duyệt bên ngoài. | Velocity thấp có thể do hàng chờ hệ thống. |
-| **Kiến trúc và CI** | Pipeline đỏ hoặc flaky tests. | Thời gian chờ tích hợp tăng; cần đầu tư kỹ thuật. |
-| **Thay đổi backlog** | Product Owner phát hiện giả thuyết sai, không xây tiếp tính năng. | Ít points hơn có thể là quyết định giá trị tốt. |
-| **Giảm nợ kỹ thuật** | Refactoring/kiểm chứng dữ liệu khó. | Cần xem rủi ro và năng lực thay đổi, không chỉ ticket Done. |
-| **Cách tách PBI** | Đội bắt đầu chia lát giá trị nhỏ hơn. | Độ lớn points của mỗi hạng mục có thể đổi; không so cơ học. |
+| **Leave / holidays** | Two Developers take several days off. | Sprint capacity drops; do not alter PBI point sizes. |
+| **Production incident** | Urgent data bug needs immediate fix. | Capacity shifts to urgent risk, reducing planned points. |
+| **Onboarding** | New engineer needs mentoring. | Investment in future capability, not waste. |
+| **Dependencies** | Waiting on external APIs or approvers. | Lower velocity reflects systemic queues. |
+| **Architecture & CI** | Red pipelines or flaky tests. | Integration wait grows; requires technical investment. |
+| **Backlog change** | PO disproves hypothesis and drops remaining features. | Fewer points can reflect wise value decisions. |
+| **Paying technical debt** | Tough data verification/refactoring. | Inspect risk and changeability, not just Done tickets. |
+| **PBI slicing** | Team starts cutting smaller value slices. | Per-item points shift; avoid mechanical comparisons. |
 
-### 12.3. Đừng phản ứng với một điểm dữ liệu
+### 12.3. Never Overreact to One Data Point
 
-Velocity của một Sprint có thể bị ảnh hưởng bởi vài PBI chưa Done. Một chuỗi có biến động vừa phải cần được đọc qua **nhiều Sprint và sự kiện bối cảnh**, tránh đặt mục tiêu tăng ngay sau một Sprint thấp.
+A single Sprint’s velocity swings when one or two PBIs miss Done. Read moderate variation across **multiple Sprints and context**, avoiding instant quota hikes after one low Sprint.
 
-Tư duy phù hợp:
+Sound mindset:
 
-> “Điều gì đã thay đổi trong hệ thống, và nó có ảnh hưởng tới khả năng giao Increment dùng được không?”
+> “What changed in the system, and did it affect our ability to ship usable Increments?”
 
-Không phải:
+Not:
 
-> “Ai đã làm cho đồ thị đi xuống?”
+> “Who made the chart dip?”
 
-## 13. Dự báo bằng velocity: dùng phân phối và khả năng thực tế
+## 13. Forecasting With Velocity: Use Ranges and Real Capacity
 
-Khi một đội có lịch sử ước lượng tương đối ổn định, velocity có thể hỗ trợ forecast **cục bộ**. Nhưng cần nêu tính biến động và điều kiện làm việc.
+When one team holds relatively stable estimation history, velocity can support **local** forecasts—provided variance and working conditions stay explicit.
 
-### 13.1. Một chuỗi ví dụ
+### 13.1. Illustrative Series
 
-Giả sử năm Sprint gần đây cùng một đội ghi:
+Suppose one team records five recent Sprints:
 
-| Sprint | Velocity (points đã Done) | Bối cảnh giả định |
+| Sprint | Velocity (Done points) | Hypothetical Context |
 |---|---:|---|
-| S1 | 21 | Bình thường. |
-| S2 | 27 | Ít phụ thuộc. |
-| S3 | 24 | Có một PBI phức tạp. |
-| S4 | 20 | Có sự cố sản phẩm. |
-| S5 | 28 | Nhiều PBI nhỏ đã hoàn tất. |
-| **Tổng** | **120** | **Cùng thang ước lượng của đội.** |
+| S1 | 21 | Normal. |
+| S2 | 27 | Few dependencies. |
+| S3 | 24 | One complex PBI. |
+| S4 | 20 | Production incident. |
+| S5 | 28 | Many small PBIs finished. |
+| **Total** | **120** | **Same team estimation scale.** |
 
 ~~~text
-Trung bình velocity = (21 + 27 + 24 + 20 + 28) / 5
-                    = 120 / 5 = 24 points/Sprint
+Mean velocity   = (21 + 27 + 24 + 20 + 28) / 5
+                = 120 / 5 = 24 points/Sprint
 
-Trung vị velocity = 24 points/Sprint
+Median velocity = 24 points/Sprint
 
-Khoảng quan sát được = 20–28 points/Sprint
+Observed range  = 20–28 points/Sprint
 ~~~
 
-Không có lý do nói Sprint tiếp theo **chắc chắn** 24 points. Các Sprint có cùng đội vẫn khác về loại việc, năng lực và phụ thuộc.
+Nothing guarantees next Sprint hits **exactly** 24 points. Even with identical team members, work types, capacity, and dependencies vary.
 
-### 13.2. Một forecast sơ bộ cho backlog
+### 13.2. Rough Backlog Forecast
 
-Nếu một nhóm PBI được ước lượng **73 points** theo cùng quy ước:
+If a group of PBIs totals **73 points** under the same convention:
 
 ~~~text
-Ước lượng theo trung bình lịch sử = 73 / 24
-                                ≈ 3,04 Sprint
+Rough estimate from historical mean = 73 / 24
+                                    ≈ 3.04 Sprints
 ~~~
 
-Điều đó **không phải lời hứa hoàn thành sau đúng 3,04 Sprint**. Nếu năng lực giống chuỗi gần đây và các PBI đủ nhỏ để đóng trong Sprint, nhóm có thể thảo luận **khoảng 3–4 Sprint** như một hướng nhìn ban đầu; cần cập nhật theo phụ thuộc, sự cố, hạng mục lớn chưa tách và mức bất định.
+That **is not a promise to finish in exactly 3.04 Sprints**. Assuming similar capacity and Sprints where PBIs fit cleanly, the team might discuss **roughly 3–4 Sprints** as an initial orientation—updating for dependencies, incidents, unsplit large items, and uncertainty.
 
-Ngay cả khoảng 3–4 chỉ là **minh họa dựa trên lịch sử hạn chế**, không phải khoảng tin cậy thống kê hay xác suất ấn định. Nếu backlog chứa một migration chưa hiểu, forecast có thể kém đáng tin hơn nhiều.
+Even “3–4” is **an illustration from limited history**, not a proven statistical confidence interval. An unexplored database migration could blow up the forecast quickly.
 
-### 13.3. Dự báo phải được cập nhật khi backlog thay đổi
+### 13.3. Update Forecasts When Backlog Changes
 
-Product Backlog là danh sách tiến hóa. Nếu người dùng phản hồi rằng một tính năng không cần thiết, Product Owner có thể bỏ hoặc thay hạng mục. Forecast mới phải phản ánh **những gì còn đáng làm**, không coi việc giảm points còn lại là “đội đã sản xuất được phần chênh lệch”.
+The Product Backlog evolves. If user feedback proves a feature unneeded, the Product Owner removes or replaces it. Updated forecasts must cover **what remains worth doing**, never pretending dropped points equal “delivered output.”
 
-### 13.4. Đặt mục tiêu Sprint theo giá trị, không theo số trung bình
+### 13.4. Set Sprint Goals by Value, Not Point Averages
 
-Trong Sprint Planning, Developers cân nhắc năng lực, hiệu quả quá khứ, Definition of Done và kế hoạch hướng tới **Sprint Goal**. Velocity có thể là một dữ kiện phụ; **Sprint Goal** không nên chỉ là “đóng 24 points”.
+In Sprint Planning, Developers weigh capacity, past experience, Definition of Done, and plans toward the **Sprint Goal**. Velocity is merely a supporting input; the **Sprint Goal** should never read “finish 24 points.”
 
-Ví dụ Sprint Goal:
+Sample Sprint Goal:
 
-> “Học viên có thể tiếp tục bài gần nhất trên thiết bị khác mà tiến độ không bị ghi sai.”
+> “Learners can resume their most recent lesson across devices without corrupting progress.”
 
-Nếu xuất hiện lỗi phân quyền trong luồng này, việc tập trung sửa và xác minh có thể quan trọng hơn lấy thêm một PBI 3 points để đạt mục tiêu điểm.
+If an authorization bug surfaces inside this flow, fixing and verifying it matters far more than grabbing a random 3-point PBI to hit a point quota.
 
-## 14. Năng lực của Sprint không chỉ là số người nhân số ngày
+## 14. Sprint Capacity Is More Than People Times Days
 
-Khi muốn giải thích velocity giảm, một cách đơn giản là nhìn **capacity** thực tế, nhưng không biến capacity thành tỷ giá story points.
+To explain lower velocity simply, look at real **capacity**, without turning capacity into a story-point exchange rate.
 
-### 14.1. Tính năng lực thời gian có sẵn để đối thoại
+### 14.1. Calculating Available Time for Dialogue
 
-Giả sử nhóm có bốn Developers, mỗi người dự kiến làm việc 10 ngày trong Sprint. Một người nghỉ 4 ngày; hai người tham gia hỗ trợ sự cố tổng 3 ngày làm việc:
+Suppose four Developers each plan 10 days in a Sprint. One takes 4 days off; two spend 3 person-days combined supporting an incident:
 
 ~~~text
-Năng lực lý thuyết ban đầu = 4 × 10 = 40 person-days
-Trừ nghỉ phép                = 4 person-days
-Trừ hỗ trợ sự cố             = 3 person-days
-Năng lực còn lại sơ bộ       = 33 person-days
+Initial nominal capacity = 4 × 10 = 40 person-days
+Minus leave              = 4 person-days
+Minus incident support   = 3 person-days
+Rough remaining capacity = 33 person-days
 ~~~
 
-Phép tính giúp làm rõ **thời gian khả dụng**, không phải bảo đảm 33 ngày đó chuyển được thành số points cụ thể. Việc review, phối hợp, học kỹ năng, sửa môi trường và bất định còn ảnh hưởng.
+This clarifies **available time**, never guaranteeing 33 days convert cleanly into fixed points. Reviews, alignment, learning, environment fixes, and uncertainty still apply.
 
-### 14.2. Công thức “mỗi người phải làm X points” rất dễ sai
+### 14.2. “Each Person Must Deliver X Points” Fails Quickly
 
-Nếu đội có vận tốc trung bình 24 points với bốn người, không nên suy ra:
+If a four-person team averages 24 points, never deduce:
 
-> “Mỗi người phải làm 6 points; tuyển thêm người là Sprint sau chắc đạt 30.”
+> “Each person owes 6 points; hire one more and next Sprint hits 30.”
 
-Phần mềm có phụ thuộc, kỹ năng và chi phí phối hợp. Người mới có thể cần thời gian học; số người tăng không bảo đảm throughput hay giá trị tăng tuyến tính.
+Software involves dependencies, skills, and coordination overhead. New hires require onboarding; headcount never scales throughput or value linearly.
 
-### 14.3. Không dùng capacity để ép làm đủ 100%
+### 14.3. Do Not Use Capacity to Demand 100% Loading
 
-Capacity planning có ích để **tránh cam kết vượt điều kiện thực**, không phải để lấp kín mọi phút bằng ticket. Hệ thống còn cần thời gian xử lý bất định, học hỏi, kiểm thử, cải tiến và phục hồi.
+Capacity planning helps **prevent overcommitment beyond real conditions**, not pack every minute with tickets. Systems need slack for uncertainty, learning, testing, improvement, and recovery.
 
-**Một đội bền vững không phải đội có biểu đồ sử dụng nhân sự luôn bằng 100%.**
+**A sustainable team is not one whose staff-utilization chart reads 100% continuously.**
 
-## 15. Khi points không đáng tin, có thể dự báo bằng throughput
+## 15. When Points Are Unreliable, Forecast With Throughput
 
-**Throughput** là số work item hoàn thành trong một khoảng thời gian theo định nghĩa rõ. Nó không cần dùng story points.
+**Throughput** counts completed work items per period under explicit definitions—requiring zero story points.
 
-Ví dụ, trong năm Sprint, một đội hoàn thành:
+For example, across five Sprints a team finishes:
 
-| Sprint | Số PBI đạt DoD |
+| Sprint | PBIs Meeting DoD |
 |---|---:|
 | S1 | 4 |
 | S2 | 6 |
 | S3 | 5 |
 | S4 | 7 |
 | S5 | 3 |
-| **Tổng** | **25** |
+| **Total** | **25** |
 
 ~~~text
-Throughput trung bình = 25 / 5 = 5 PBI/Sprint
+Mean throughput = 25 / 5 = 5 PBIs/Sprint
 
-Nếu backlog hiện có 17 PBI tương tự:
-  Forecast trung bình thô = 17 / 5 = 3,4 Sprint.
+If backlog holds 17 comparable PBIs:
+  Rough mean forecast = 17 / 5 = 3.4 Sprints.
 ~~~
 
-**3,4 Sprint không phải cam kết.** Nếu kích thước PBI khác nhau, việc chia ticket thay đổi, có nhiều phụ thuộc hoặc số hạng mục mới phát sinh, dự báo cần xem lại.
+**3.4 Sprints is no commitment.** If item sizes vary, splitting habits shift, dependencies grow, or new items enter, revise the forecast.
 
-### 15.1. Throughput cũng có thể bị gaming
+### 15.1. Throughput Can Be Gamed Too
 
-Đặt KPI “mỗi Sprint phải đóng 20 PBI” có thể khiến đội:
+A KPI saying “close 20 PBIs per Sprint” pushes teams to:
 
-- Chia PBI thành task nhỏ không mang giá trị độc lập.
-- Chọn việc dễ trước.
-- Bỏ các hạng mục phức tạp.
-- Đóng công việc chưa đạt DoD.
+- Split PBIs into valueless micro-tasks.
+- Cherry-pick easy items first.
+- Dodge complex work.
+- Close work short of DoD.
 
-Vì vậy, **đổi velocity thành throughput KPI không tự giải quyết sai lầm**. Cần quan tâm mục đích, định nghĩa, rủi ro và outcome.
+Thus **swapping velocity for a throughput KPI fails to solve the root error**. Care about purpose, definitions, risks, and outcomes.
 
-### 15.2. Khi nào throughput phù hợp hơn story points?
+### 15.2. When Does Throughput Fit Better Than Story Points?
 
-Có thể hữu ích khi:
+Helpful when:
 
-- Đội chia PBI thành những lát giá trị tương đối đồng đều và đủ nhỏ.
-- Dữ liệu hoàn thành nhiều kỳ được ghi ổn định.
-- Đội muốn giảm chi phí họp ước lượng.
-- Đội quản lý dòng Kanban liên tục thay vì Sprint.
+- Teams slice PBIs into fairly uniform, small value slices.
+- Historical completions are logged stably across cycles.
+- Teams want to reduce estimation-meeting overhead.
+- Teams manage continuous Kanban flows instead of Sprints.
 
-Nếu loại việc quá khác biệt, nên **phân loại công việc hoặc kết hợp với cycle time** để tránh một con số trung bình che biến động.
+If item types diverge sharply, **segment by work type or pair with cycle time** so averages don’t mask variance.
 
-## 16. Cycle time, work item age và WIP cho thấy vấn đề mà velocity không thấy
+## 16. Cycle Time, Work Item Age, and WIP Expose What Velocity Hides
 
-Velocity ghi nhận **tổng points Done trong Sprint** theo thang đo đội. Nó không trực tiếp cho biết từng hạng mục **đợi bao lâu** hay công việc nào đang kẹt.
+Velocity sums **Done points in a Sprint** under team conventions. It does not directly reveal **how long items waited** or which items are stuck.
 
-### 16.1. Các phép đo flow
+### 16.1. Flow Metrics
 
-| Chỉ số | Định nghĩa dùng trong thực hành | Câu hỏi có thể trả lời |
+| Metric | Practical Definition | Question It Answers |
 |---|---|---|
-| **WIP** | Số work item đã bắt đầu nhưng chưa Done trong ranh giới đo. | Có quá nhiều việc đang dở? |
-| **Cycle time** | Thời gian từ điểm bắt đầu tới Done theo chính sách đã thống nhất. | Một hạng mục đi qua hệ thống mất bao lâu? |
-| **Work item age** | Thời gian từ lúc bắt đầu tới hiện tại của item chưa Done. | Item nào có nguy cơ chậm và cần trợ giúp? |
-| **Throughput** | Số work item Done trong một kỳ. | Hệ thống hoàn thành được bao nhiêu item? |
-| **Blocked time** | Thời gian ở trạng thái chờ được xác định. | Đội đang chờ người, dữ liệu hoặc môi trường ở đâu? |
-| **SLE** | Kỳ vọng thời gian hoàn thành dựa trên dữ liệu và chính sách. | Có thể báo kỳ vọng theo phân phối lịch sử thế nào? |
+| **WIP** | Work items started but not yet Done within boundaries | Is too much work open simultaneously? |
+| **Cycle time** | Elapsed time from agreed start to Done | How long does an item take through the system? |
+| **Work item age** | Elapsed time from start to now for un-Done items | Which item risks delay and needs help? |
+| **Throughput** | Work items reaching Done per period | How many items finish? |
+| **Blocked time** | Time spent in defined blocked states | Where do we wait on people, data, or environments? |
+| **SLE** | Expected completion time grounded in data and policy | How do we state probabilistic expectations? |
 
-Các phép đo có thể phối hợp, không có chỉ số duy nhất thay thế tất cả.
+These metrics reinforce each other; no single metric replaces the rest.
 
-### 16.2. Ví dụ một vấn đề ẩn sau velocity
+### 16.2. Problem Hidden Behind Steady Velocity
 
-Giả sử đội đạt đều **30 points/Sprint** trong ba Sprint. Lãnh đạo cho rằng mọi thứ ổn. Nhưng:
+Suppose a team hits **30 points/Sprint** steadily for three Sprints. Leadership assumes all is well. Yet:
 
-- WIP tăng từ **6 lên 13** hạng mục.
-- Nhiều PBI chưa Done có **work item age** vượt kỳ vọng.
-- Thời gian chờ review tăng.
-- Số lần context switching tăng.
+- WIP climbs from **6 to 13** items.
+- Multiple open PBIs show **work item age** exceeding norms.
+- Review wait times climb.
+- Context switches multiply.
 
-Velocity ổn định có thể che **hàng chờ đang phình**. Nhóm cần xem khả năng hoàn thành Increment và nút thắt thay vì chỉ giữ một đồ thị ngang.
+Flat velocity can mask **swelling queues**. Inspect Increment completion and bottlenecks rather than admiring one level line.
 
-### 16.3. Đừng chuyển việc sang cột Waiting để làm đẹp số
+### 16.3. Never Hide Blocked Items in “Waiting” Columns to Polish Numbers
 
-Nếu PBI bị chặn và nhóm chuyển nó sang một cột không tính WIP hoặc cycle time, báo cáo có thể cải thiện giả. Cần định nghĩa nhất quán **điểm bắt đầu, kết thúc, khi nào tính thời gian chờ**, đồng thời giữ thông tin bị chặn rõ ràng.
+If blocked PBIs get shuffled into a column excluded from WIP or cycle time, dashboards improve artificially. Define **consistent start, finish, and wait-counting rules**, keeping blockers clearly visible.
 
-### 16.4. Không dùng thời gian chu kỳ để phạt việc khó
+### 16.4. Never Punish Hard Work With Cycle Time
 
-Một thay đổi dữ liệu cần kiểm tra nhiều hệ thống có thể tốn lâu hơn PBI sửa nội dung. Để cải tiến, cần phân khúc theo loại việc và rủi ro, xem những trường hợp dài nhất và điều kiện hệ thống, **không tự kết luận người làm item dài là kém hiệu quả**.
+A cross-system data change rightly takes longer than a UI copy tweak. To improve, segment by work type and risk, inspect longest tails and systemic causes, and **never brand anyone handling long items as inefficient**.
 
-## 17. Dự báo theo phân phối, không hứa ngày hoàn thành bằng một số trung bình
+## 17. Forecast by Distribution, Not a Single Average Date Promise
 
-Một nhóm có thể dùng dữ liệu throughput hoặc cycle time lịch sử để mô phỏng kịch bản giao hàng. **Mục tiêu là minh bạch độ bất định**, không khoác lên con số một vẻ chính xác khoa học khi dữ liệu yếu.
+Teams can use historical throughput or cycle-time distributions to simulate delivery scenarios. **The goal is making uncertainty transparent**, never cloaking weak data in fake scientific precision.
 
-### 17.1. Một cách báo dự báo có trách nhiệm
+### 17.1. Responsible Forecast Phrasing
 
-Thay vì:
+Instead of:
 
-> “Backlog còn 73 points, trung bình 24; chắc chắn hoàn thành sau 3 Sprint.”
+> “73 points left, average 24; guaranteed done in 3 Sprints.”
 
-Nên:
+Try:
 
-> “Với velocity lịch sử của chính đội quanh 20–28 points/Sprint và giả định backlog hiện tại còn phù hợp với cách ước lượng đó, phần việc 73 points có thể cần khoảng 3–4 Sprint trong điều kiện tương tự. Chúng ta sẽ cập nhật sau mỗi Sprint; những phụ thuộc và yêu cầu khẩn chưa được phản ánh đầy đủ.”
+> “Based on this team’s historical velocity around 20–28 points/Sprint and assuming remaining backlog aligns with that scale, 73 points could take roughly 3–4 Sprints under similar conditions. We’ll update every Sprint; unassessed dependencies and urgent surprises aren’t fully priced in.”
 
-Đây là **mô tả có điều kiện**, không phải xác suất thống kê được chứng minh.
+This is a **conditional description**, not a formally verified statistical interval.
 
-### 17.2. Khi nào dùng Monte Carlo?
+### 17.2. When to Use Monte Carlo?
 
-Khi có đủ dữ liệu flow/throughput đáng tin và phạm vi tương đối ổn định, nhóm có thể dùng **mô phỏng Monte Carlo** để tạo một **phân phối kết quả có điều kiện theo giả định**.
+With reliable flow/throughput history and relatively stable slicing, teams can run **Monte Carlo simulations** to generate a **conditional outcome distribution under stated assumptions**.
 
-Nhưng phải giải thích:
+Always clarify:
 
-- Dữ liệu quá khứ có đại diện cho công việc sắp tới?
-- Có đổi team, policy, backlog, DoD hoặc nhịp release?
-- Item được chia theo cùng logic?
-- Các quan sát có đủ nhiều, có bị chọn lọc?
-- Kịch bản sự cố hoặc phụ thuộc chưa tính sẽ tác động thế nào?
+- Does historical data represent upcoming work?
+- Did team, policies, backlog, DoD, or release cadence change?
+- Are items sliced consistently?
+- Are observations numerous enough and free of cherry-picking?
+- How would unmodeled incidents or dependencies shift scenarios?
 
-Một phần mềm mô phỏng cho ra “xác suất 85%” **không tự làm số đó đáng tin** nếu dữ liệu hoặc giả định sai.
+A simulator outputting “85% probability” **does not make the forecast trustworthy** if inputs or assumptions fail.
 
-### 17.3. Không dùng xác suất để làm cam kết ẩn
+### 17.3. Never Disguise Probability as a Hidden Commitment
 
-Nếu báo “khoảng 85% khả năng xong trong quý” nhưng hợp đồng lại coi đó là nghĩa vụ chắc chắn, tổ chức đã đổi nghĩa phép đo. Các nghĩa vụ cứng phải được **thỏa thuận rõ với quyền, scope, rủi ro và điều kiện thay đổi**, không nấp sau một forecast.
+Reporting “~85% chance within the quarter” while contracts treat it as a hard deadline changes the metric’s meaning. Hard obligations must be **agreed explicitly with authority, scope, risk, and change clauses**, never hidden behind a forecast.
 
-## 18. SLE và dữ liệu Kanban: kỳ vọng theo xác suất không phải bảo đảm
+## 18. SLE and Kanban Data: Probabilistic Expectations, Not Guarantees
 
-Trong một dòng công việc tương đối ổn định, team có thể phát biểu một **Service Level Expectation (SLE)** cho loại work item cụ thể.
+In a relatively stable workflow, teams can state a **Service Level Expectation (SLE)** for a specific work-item class.
 
-Ví dụ minh họa:
+Illustrative example:
 
-> “Trong 40 hạng mục Standard đã hoàn thành gần đây, 34 hạng mục có cycle time không quá 10 ngày làm việc.”
+> “Across 40 recent Standard items completed, 34 had cycle time of 10 working days or less.”
 
 ~~~text
 34 / 40 × 100% = 85%
 ~~~
 
-Đây là **tỷ lệ quan sát lịch sử**, không chứng minh hạng mục tiếp theo chắc chắn hoàn thành trong 10 ngày, cũng không tự động là **SLA hợp đồng**.
+This is an **observed historical rate**, proving neither that the next item definitely finishes in 10 days nor serving as a **contractual SLA**.
 
-Khi công việc khẩn, loại item hoặc chính sách thay đổi, cần cập nhật phân phối và kỳ vọng.
+When urgent loads, item types, or policies shift, update distributions and expectations.
 
-### 18.1. SLE có thể gợi hành động sớm
+### 18.1. SLE Prompts Early Action
 
-Nếu một hạng mục chưa Done đã có tuổi gần hoặc vượt kỳ vọng, đội có thể hỏi:
+When an un-Done item nears or passes expectation age, ask:
 
-- Nó đang chờ quyết định nào?
-- Có phụ thuộc liên đội hoặc test nào bị chặn?
-- Có thể hỗ trợ hoàn thành trước khi kéo việc mới không?
-- Có cần cập nhật người liên quan về rủi ro thời gian?
+- Which decision is it waiting on?
+- Which cross-team dependency or test is blocking it?
+- Can teammates help finish it before pulling new work?
+- Should stakeholders receive an updated timeline risk notice?
 
-Điều này có thể thực tế hơn yêu cầu **velocity cuối Sprint phải tăng**, vì nhóm có cơ hội can thiệp vào công việc đang kẹt.
+That proves far more practical than demanding **Sprint-end velocity increase**, because teams can intervene on stalled items right away.
 
-### 18.2. Không nâng ngưỡng SLE để giấu hàng chờ
+### 18.2. Never Raise SLE Thresholds to Hide Queues
 
-Nếu cycle time xấu đi, đội không nên âm thầm đổi SLE rồi tuyên bố mọi việc vẫn “đạt”. Có thể cập nhật kỳ vọng sau khi xem dữ liệu và bối cảnh, nhưng cần **ghi lại thay đổi và hành động cải tiến**.
+If cycle time worsens, do not silently loosen the SLE and claim everything still “meets target.” Expectations can update after reviewing data and context, yet **log the revision alongside improvement actions**.
 
-## 19. Bảo vệ chất lượng và tính đúng khi đo năng lực
+## 19. Protect Quality and Correctness While Measuring Capability
 
-Nếu một đội tăng throughput/velocity mà bỏ kiểm thử, tổ chức có thể nhận về **nhiều lỗi hơn, tăng rework và chi phí vận hành**. Cần xem các chỉ số **guardrail** phù hợp.
+If a team boosts throughput/velocity by skipping tests, the organization pays in **more defects, rising rework, and higher ops cost**. Pair metrics with **guardrails**.
 
-### 19.1. Ví dụ guardrails
+### 19.1. Sample Guardrails
 
-| Hướng cải tiến | Primary metric khả dĩ | Guardrails cần xem |
+| Improvement Goal | Potential Primary Metric | Guardrails to Watch |
 |---|---|---|
-| Giảm chờ review | Thời gian tới phản hồi chuyên môn đầu tiên. | Lỗi hậu merge, tải reviewer, vùng bảo mật chưa kiểm tra. |
-| Tích hợp sớm hơn | Thời gian từ commit tới kiểm chứng tích hợp. | Flaky tests, lỗi dữ liệu, độ ổn định CI. |
-| Giảm WIP | Cycle time, work item age, blocked time. | Không trì hoãn sự cố khẩn; không tăng lỗi; không làm ngoài giờ. |
-| Chia PBI theo lát nhỏ | Thời gian tới Increment dùng được và phản hồi. | DoD, lỗi tích hợp, giá trị thực của lát. |
-| Tăng tốc phục hồi lỗi | Thời gian phát hiện/giảm tác động/khôi phục. | Tính đúng dữ liệu, quy trình ứng phó, tải trực. |
-| Cải thiện khả năng tiếp cận | Tỷ lệ hoàn thành hành trình bằng công nghệ hỗ trợ. | Không làm hỏng hành vi của nhóm người dùng khác. |
+| Cut review waiting | Time to first substantive review feedback | Post-merge defects, reviewer load, unchecked security zones |
+| Integrate earlier | Time from commit to integration checks | Flaky tests, data bugs, CI stability |
+| Lower WIP | Cycle time, work item age, blocked time | No delaying urgent incidents; no defect rise; no overtime |
+| Slice PBIs smaller | Time to usable Increment and feedback | DoD compliance, integration defects, real slice value |
+| Speed incident recovery | Time to detect/mitigate/recover | Data correctness, incident protocol, on-call load |
+| Improve accessibility | Journey completion rate with assistive tech | No regression for other user groups |
 
-### 19.2. Số lỗi thấp có thể phản ánh việc không phát hiện lỗi
+### 19.2. Low Bug Counts Can Simply Mean Undetected Bugs
 
-Nếu KPI thưởng khi “ít bug”, đội có thể ngại ghi bug. Cần xét **chất lượng kiểm tra và độ minh bạch của báo cáo**, không đơn giản xem ít ticket lỗi là tốt.
+If KPIs reward “few bugs,” people stop filing bugs. Inspect **verification rigor and reporting honesty**, never treating fewer bug tickets as automatic quality proof.
 
-Tương tự, một tỷ lệ deployment thất bại thấp có thể do đội **ngừng triển khai những thay đổi quan trọng**, không tự chứng minh năng lực phát hành tốt.
+Likewise, near-zero failed deployments can mean teams **stopped shipping meaningful changes**, not superior release capability.
 
-### 19.3. Không đánh đổi Definition of Done
+### 19.3. Never Trade Away Definition of Done
 
-Definition of Done tạo tiêu chuẩn chất lượng chung cho Increment. Một PBI không đạt tiêu chuẩn này **không nên được gọi là Done để thu points**.
+Definition of Done sets the shared product quality standard. A PBI short of it **must never be called Done to collect points**.
 
-Khi lịch, scope và chất lượng xung đột, cách làm Agile phù hợp là **minh bạch và điều chỉnh kế hoạch trong phạm vi quyền**, không che việc chưa xong.
+When dates, scope, and quality clash, the Agile response is **transparency and adjusting plans within authority**, never hiding unfinished work.
 
-## 20. Đo outcome người dùng để tránh sản xuất nhiều tính năng không cần
+## 20. Measure User Outcomes to Avoid Shipping Unneeded Features Fast
 
-Giả sử mục tiêu sản phẩm là giúp học viên quay lại học và không mất tiến độ. Đội có thể theo dõi:
+Suppose a product goal helps learners resume study without losing progress. Teams can track:
 
-- **Tỷ lệ học viên quay lại một hoạt động học có ý nghĩa trong bảy ngày**, theo cohort đủ thời gian quan sát.
-- **Thời gian cần để tìm lại bài gần nhất** trong hành trình thực.
-- **Tỷ lệ hoàn thành tác vụ đăng ký/hủy đúng** trong các trường hợp mục tiêu.
-- **Lỗi xác nhận sai hoặc mất tiến độ**, được điều tra theo mức ảnh hưởng.
-- **Phản hồi về tính dễ dùng và accessibility**.
+- **Share of eligible learners returning to meaningful learning within seven days**, across cohorts with adequate observation time.
+- **Time required to locate their most recent lesson** in real flows.
+- **Success rate of valid enroll/cancel tasks** across target cases.
+- **Wrong confirmation or progress-loss defects**, investigated by impact.
+- **Usability and accessibility feedback**.
 
-Đây là những chỉ số gần **giá trị người dùng** hơn story points, nhưng vẫn cần định nghĩa tử số, mẫu số, nguồn và cửa sổ đo.
+These sit much closer to **user value** than story points, yet still require strict numerators, denominators, sources, and windows.
 
-### 20.1. Ví dụ một outcome thay vì points
+### 20.1. Outcome Example Instead of Points
 
-Trong một phép đo giả định:
+Hypothetical measurement:
 
-| Cohort | Học viên đủ điều kiện | Có hoạt động học có ý nghĩa trong bảy ngày | Tỷ lệ |
+| Cohort | Eligible Learners | Meaningful Learning Within 7 Days | Rate |
 |---|---:|---:|---:|
-| Trước thử | 1.000 | 240 | 24% |
-| Sau thử | 1.000 | 320 | 32% |
+| Before trial | 1,000 | 240 | 24% |
+| After trial | 1,000 | 320 | 32% |
 
 ~~~text
-Thay đổi tuyệt đối = 32% - 24% = 8 điểm phần trăm
-Thay đổi tương đối = (32 - 24) / 24 × 100% ≈ 33,3%
+Absolute change = 32% - 24% = 8 percentage points
+Relative change = (32 - 24) / 24 × 100% ≈ 33.3%
 ~~~
 
-Đây là **số liệu minh họa**. Nó **không chứng minh tính năng mới gây ra toàn bộ mức tăng** nếu hai cohort khác nhau về nội dung, mùa vụ, thiết bị hoặc thông báo. Có thể cần thử nghiệm phù hợp hoặc phân tích bổ sung.
+These are **illustrative figures**. They **do not prove the new feature caused the full gain** if cohorts differed in content, seasonality, devices, or notifications. Controlled experiments or deeper analysis may be needed.
 
-### 20.2. Outcome cũng có thể bị chơi số
+### 20.2. Outcomes Can Be Gamed Too
 
-Nếu đặt mục tiêu “tăng số click nút Tiếp tục học”, team có thể làm nút nổi bật hơn mà chưa giúp học viên thực sự học tiếp. Nếu chỉ thưởng “giữ chân cao”, có thể vô tình tối ưu những nhóm người dùng dễ quay lại và bỏ qua nhóm cần hỗ trợ.
+A target to “increase Resume button clicks” might make a team enlarge the button without helping learners study. Rewarding “high retention” alone could over-serve easy segments while neglecting struggling learners.
 
-Vì vậy, **không đơn giản thay velocity bằng một outcome KPI rồi bỏ guardrails và kiểm tra định nghĩa**. Cần nhiều góc nhìn và ra quyết định dựa trên giá trị thực.
+Never **swap velocity for an unguarded outcome KPI**. Keep multiple lenses and ground decisions in real user benefit.
 
-## 21. Một scorecard cân bằng cho đội sản phẩm
+## 21. A Balanced Scorecard for a Product Team
 
-Không có bộ chỉ số chung bắt buộc cho mọi đội. Một scorecard ngắn nên được **thiết kế từ Product Goal và rủi ro cụ thể**.
+No single scorecard fits every team. Design a concise set around the **Product Goal and specific risks**.
 
-| Câu hỏi | Chỉ số minh họa | Dấu hiệu cần xem cùng |
+| Question | Sample Metric | Companion Signals to Read |
 |---|---|---|
-| Người dùng có nhận giá trị? | Tỷ lệ hoàn thành tác vụ học quan trọng. | Lỗi, accessibility, cohort và phản hồi định tính. |
-| Đội có giao an toàn? | Chất lượng Increment, lỗi sau triển khai, phục hồi. | Độ bao phủ rủi ro và cách phát hiện lỗi. |
-| Flow có tốt hơn? | Cycle time, throughput, work item age, blocked time. | WIP, loại việc, phụ thuộc và thay đổi cách chia item. |
-| Có học hỏi sớm? | Thời gian từ giả thuyết tới phản hồi dùng được. | Chất lượng thí nghiệm và quyết định đã thay đổi. |
-| Có bền vững? | Tải ngoài giờ, thời gian chờ review, khả năng tập trung. | Quyền riêng tư và công bằng khi thu dữ liệu. |
-| Có kiểm soát nguồn lực? | Forecast theo khoảng, actual và rủi ro. | Không đồng nhất chi ít hay chi hết với giá trị. |
+| Are users gaining value? | Key learning-task completion rate | Defects, accessibility, cohorts, qualitative feedback |
+| Is delivery safe? | Increment quality, post-deploy bugs, recovery | Risk coverage and defect detection methods |
+| Is flow improving? | Cycle time, throughput, work item age, blocked time | WIP, item types, dependencies, slicing shifts |
+| Are we learning early? | Time from hypothesis to usable feedback | Experiment quality and changed decisions |
+| Is pace sustainable? | Overtime, review wait times, focus capacity | Privacy protection and fair collection |
+| Are resources controlled? | Range forecasts, actuals, risks | Never equate lowest spend or 100% spend with value |
 
-Velocity nếu được dùng có thể xuất hiện **như dữ liệu dự báo riêng của đội**, không phải một cột xếp hạng.
+Velocity, if used, appears **solely as that team’s internal forecasting aid**, never a ranking column.
 
-### 21.1. Mỗi metric phải dẫn tới hành động
+### 21.1. Every Metric Must Inform Action
 
-Trước khi thêm chỉ số, hỏi:
+Before adding any metric, ask:
 
-1. Câu hỏi quyết định nào nó hỗ trợ?
-2. Ai có quyền hành động?
-3. Dữ liệu có đáng tin và rủi ro diễn giải sai là gì?
-4. Nếu tăng hoặc giảm, nhóm sẽ làm gì khác?
-5. Có guardrail nào ngăn tối ưu một chiều?
+1. Which decision does it support?
+2. Who holds authority to act on it?
+3. Is data trustworthy, and how might it be misread?
+4. If it rises or falls, what will the team do differently?
+5. What guardrails prevent one-dimensional optimization?
 
-Một dashboard có 40 metric mà không ai sử dụng để cải tiến có thể tạo **chi phí thu thập cao nhưng rất ít giá trị**.
+A dashboard of 40 unused metrics creates **high collection cost for minimal value**.
 
-## 22. Scrum: Product Goal và Sprint Goal không phải “đạt càng nhiều points càng tốt”
+## 22. Scrum: Product Goal and Sprint Goal Are Not “Grab as Many Points as Possible”
 
-Trong Scrum, **Product Goal** định hướng giá trị dài hơn, còn **Sprint Goal** mang mục tiêu của Sprint. Developers lập kế hoạch thực hiện, kiểm tra–thích ứng và tạo Increment đáp ứng Definition of Done.
+In Scrum, the **Product Goal** sets longer-term value direction, while the **Sprint Goal** defines the Sprint’s objective. Developers plan execution, inspect-and-adapt, and deliver Increments meeting Definition of Done.
 
-### 22.1. Sprint Goal có ý nghĩa hơn tổng points được nhặt
+### 22.1. Sprint Goal Matters More Than Point Totals
 
-Một Sprint Goal minh họa:
+Illustrative Sprint Goal:
 
-> “Học viên có thể hủy đăng ký buổi học hợp lệ mà số chỗ được cập nhật đúng kể cả khi gửi lại yêu cầu.”
+> “Learners can cancel eligible sessions and update seat availability accurately even under retried requests.”
 
-Giả sử đội đạt Sprint Goal và Increment đáp ứng DoD với **18 points**, trong khi Sprint trước đạt **26 points** cho các việc khác. Không thể kết luận Sprint hiện tại kém thành công chỉ từ chênh lệch points.
+Suppose the team hits the Sprint Goal with a DoD-compliant Increment totaling **18 points**, compared to **26 points** on unrelated work last Sprint. Nobody can call this Sprint less successful from point differences alone.
 
-Nếu đội xử lý được một lỗi dữ liệu rủi ro cao, **giá trị và độ tin cậy có thể tốt lên dù velocity thấp**.
+Fixing a high-risk data bug can raise **value and reliability even when velocity dips**.
 
-### 22.2. Vai trò cần được hiểu đúng
+### 22.2. Keep Roles Clear
 
-- **Product Owner** chịu trách nhiệm tối đa hóa giá trị sản phẩm và quản lý hiệu quả Product Backlog.
-- **Developers** chịu trách nhiệm tạo Sprint Backlog, chất lượng và các Increment đáp ứng Definition of Done.
-- **Scrum Master** hỗ trợ hiệu quả Scrum Team và giúp tổ chức hiểu, áp dụng Scrum phù hợp.
-- **Stakeholders và người có thẩm quyền quản trị** cung cấp mục tiêu, ràng buộc và phản hồi nhưng không dùng velocity để thay thế trách nhiệm sản phẩm.
+- **Product Owner** owns maximizing product value and effective Product Backlog management.
+- **Developers** own the Sprint Backlog, quality, and DoD-compliant Increments.
+- **Scrum Master** supports Scrum Team effectiveness and helps the organization practice Scrum properly.
+- **Stakeholders and governance roles** provide goals, constraints, and feedback without substituting velocity for product accountability.
 
-Nếu lãnh đạo yêu cầu velocity tăng 20%, Scrum Master không cần chỉ giải thích công thức tính điểm. Cần giúp các bên nhận ra **mục tiêu thật là giá trị, năng lực giao phần dùng được hay khả năng dự báo**, rồi chọn bằng chứng tương ứng.
+If leadership demands +20% velocity, the Scrum Master should not merely recite point math. Help stakeholders see **whether the true aim is value, usable delivery capability, or forecast reliability**, then select matching evidence.
 
-### 22.3. Daily Scrum không phải buổi kiểm điểm điểm số
+### 22.3. Daily Scrum Is Not a Point-Counting Session
 
-Daily Scrum dành để Developers kiểm tra tiến độ hướng Sprint Goal và điều chỉnh kế hoạch. Nếu mọi ngày chỉ hỏi “hôm nay làm thêm mấy points”, tổ chức dễ mất khả năng phát hiện blocker và phối hợp hoàn thành phần quan trọng.
+Daily Scrum lets Developers inspect progress toward the Sprint Goal and adapt plans. Asking daily “how many points did you burn today?” blinds teams to blockers and finishing critical slices.
 
-### 22.4. Sprint Review không phải buổi tuyên dương velocity
+### 22.4. Sprint Review Is Not a Velocity Celebration
 
-Sprint Review giúp Scrum Team và stakeholders kiểm tra kết quả Sprint và điều chỉnh hướng tương lai. Nên trình bày **Increment, phản hồi người dùng, dữ liệu sản phẩm, rủi ro và điều có thể đổi ở Product Backlog**, không chỉ đồ thị points.
+Sprint Review helps the Scrum Team and stakeholders inspect Sprint outcomes and adapt future direction. Present **Increments, user feedback, product data, risks, and Product Backlog options**—not just point charts.
 
-## 23. Kanban và XP: tập trung vào flow, chất lượng và phản hồi kỹ thuật
+## 23. Kanban and XP: Focus on Flow, Quality, and Technical Feedback
 
-### 23.1. Kanban không yêu cầu velocity
+### 23.1. Kanban Requires Zero Velocity
 
-Kanban giúp **trực quan hóa công việc, quản lý WIP và flow, làm rõ chính sách, dùng vòng phản hồi và cải tiến cộng tác**. Một nhóm có thể dự báo bằng throughput, cycle time và SLE mà không hề gán story points.
+Kanban helps **visualize work, manage WIP and flow, clarify policies, run feedback loops, and collaborate on improvement**. Teams can forecast via throughput, cycle time, and SLE without assigning a single story point.
 
-Với công việc trực sự cố nhiều biến động, việc buộc gán điểm và đặt tăng velocity theo Sprint đôi khi làm lệch ưu tiên ứng phó rủi ro.
+For volatile incident support, forcing point estimates and Sprint velocity targets distorts risk response.
 
-### 23.2. XP giúp tạo khả năng thay đổi an toàn
+### 23.2. XP Enables Safe Adaptation
 
-Những thực hành như **TDD, pair programming, refactoring, continuous integration và kiểm thử tự động** có thể:
+Practices like **TDD, pair programming, refactoring, continuous integration, and automated testing** can:
 
-- Rút ngắn vòng phản hồi kỹ thuật.
-- Giảm lỗi tích hợp và làm lại.
-- Chuyển giao tri thức giữa thành viên.
-- Giúp thay đổi backlog thường xuyên mà không làm giảm chất lượng.
+- Shorten technical feedback loops.
+- Reduce integration bugs and rework.
+- Spread knowledge across members.
+- Support frequent backlog pivots without eroding quality.
 
-Đầu tư vào các thực hành đó đôi khi **làm ít PBI Done hơn trong giai đoạn học**, nhưng có thể tạo năng lực thay đổi dài hạn. Nên đo kết quả thực và chi phí duy trì, không yêu cầu số points phải tăng ngay trong Sprint đầu áp dụng.
+Investing in them may **reduce Done PBI count during learning**, while building long-term change capability. Measure actual results and upkeep costs instead of demanding instant Sprint-one point jumps.
 
-### 23.3. Tăng tần suất deploy chưa tự chứng minh giá trị
+### 23.3. Higher Deploy Frequency Alone Does Not Prove Value
 
-Một đội có thể tăng số lần triển khai nhờ CI tốt hơn, nhưng vẫn cần theo dõi **lỗi sau release, khả năng phục hồi và outcome người dùng**. Đây là ví dụ vì sao nhiều chỉ số cần **được đọc chung**, không chuyển sang một KPI tốc độ đơn lẻ khác.
+Better CI can raise deployment counts while still requiring checks on **post-release bugs, recovery, and user outcomes**. This reinforces why signals must be **read together** rather than chasing a new single speed KPI.
 
-## 24. Nhiều nhóm cùng một sản phẩm: phối hợp bằng mục tiêu chung, không cộng points tùy tiện
+## 24. Multiple Teams on One Product: Align by Shared Goals, Never Add Points Arbitrarily
 
-Khi nhiều Scrum Team cùng phát triển một sản phẩm, điều quan trọng là **Increment tích hợp và Product Goal chung**, không phải tổng số points từng nhóm cộng lại.
+When multiple Scrum Teams build one product, what counts is an **integrated Increment and shared Product Goal**, not summing each team’s points.
 
-### 24.1. Cạm bẫy “velocity cấp chương trình”
+### 24.1. The “Program-Level Velocity” Trap
 
-Giả sử:
+Suppose:
 
 ~~~text
-Nhóm A dùng thang ước lượng riêng: 50 points/Sprint.
-Nhóm B dùng thang ước lượng riêng: 30 points/Sprint.
+Team A uses its own scale: 50 points/Sprint.
+Team B uses its own scale: 30 points/Sprint.
 
-50 + 30 = 80 (về số học).
-Nhưng "80 points/Sprint cấp sản phẩm" không có đơn vị
-ước lượng thống nhất được xác minh.
+50 + 30 = 80 (arithmetically).
+Yet "80 product-level points/Sprint" lacks any verified
+unified estimation unit.
 ~~~
 
-Phép cộng đúng số học nhưng **không tự có ý nghĩa đo lường**. Nó không thể chứng minh sản phẩm giao nhanh hơn, cũng không hỗ trợ dự báo đáng tin khi backlog có phụ thuộc giữa A và B.
+The addition works arithmetically yet carries **zero measurement validity**. It proves neither faster delivery nor reliable forecasts when dependencies span A and B.
 
-### 24.2. Điều cần biết để giao một lát giá trị xuyên đội
+### 24.2. What Matters to Deliver Cross-Team Value Slices
 
-| Câu hỏi | Minh chứng phù hợp |
+| Question | Useful Evidence |
 |---|---|
-| Mục tiêu sản phẩm nào đang được ưu tiên? | Product Goal, các outcome và quyết định Product Backlog. |
-| Lát giá trị nào cần nhiều đội phối hợp? | User story/feature outcome và dependency map. |
-| Hợp đồng giữa các thành phần có ổn định? | API contract, ví dụ nghiệp vụ và kiểm thử tích hợp. |
-| Có một Increment dùng được chưa? | Bằng chứng tích hợp và Definition of Done áp dụng. |
-| Hạng mục đang bị chặn ở đâu? | Work item age, blocked time, dòng phụ thuộc và owner. |
-| Người dùng đã nhận giá trị chưa? | Kết quả sử dụng trong phạm vi quan sát và phản hồi thực. |
-| Có thể dự báo giao tiếp theo những gì? | Lịch sử flow của các lát tương đương, phụ thuộc và mức bất định. |
+| Which product goal takes priority? | Product Goal, outcomes, Product Backlog choices |
+| Which value slice spans teams? | User story/feature outcome and dependency map |
+| Are component contracts stable? | API contracts, business examples, integration tests |
+| Does a usable Increment exist? | Integration evidence and applicable Definition of Done |
+| Where are items blocked? | Work item age, blocked time, dependency flow and owners |
+| Did users receive value? | Observed cohort usage and real feedback |
+| What forecasts next delivery? | Flow history of comparable slices, dependencies, uncertainty |
 
-Nếu nhiều đội Scrum cùng phát triển **một sản phẩm**, họ cần chia sẻ Product Goal, Product Backlog và Definition of Done thống nhất theo Scrum. Điều đó **không biến thang story point riêng của các đội thành một phép đo năng suất chung**.
+Multiple Scrum Teams on **one product** share one Product Goal, Product Backlog, and unified Definition of Done per Scrum. That **still does not merge their distinct story-point scales into a common productivity unit**.
 
-### 24.3. Tổng hợp forecast bằng phần giá trị tích hợp
+### 24.3. Aggregate Forecasts Around Integrated Slices
 
-Một bản forecast liên đội có thể theo dõi:
+A cross-team forecast watches:
 
-- Các lát giá trị có acceptance criteria và phụ thuộc đã làm rõ.
-- Trạng thái tích hợp thực tế, không chỉ task Done của từng đội.
-- Khoảng thời gian qua hàng chờ review, bảo mật, pháp lý hoặc đối tác.
-- Điều kiện phát hành và độ tin cậy của kiểm chứng.
-- Tác động sản phẩm quan sát sau khi người dùng có thể sử dụng.
+- Value slices with clarified acceptance criteria and dependencies.
+- Actual integration state, not siloed task completions.
+- Queue times across review, security, legal, or partners.
+- Release readiness and verification reliability.
+- Product impact observed post-exposure.
 
-Việc tổng hợp phải xem **nút thắt chung**, không lấy năng suất giả định từ phép cộng points.
+Aggregate around **shared bottlenecks**, never fictional productivity summed from points.
 
-## 25. Những tình huống tính velocity cần có chính sách rõ
+## 25. Velocity Edge Cases Requiring Explicit Policies
 
-Một số sai lệch không đến từ ý đồ gian lận mà từ việc đội **chưa thống nhất cách ghi dữ liệu**.
+Some distortions come not from cheating, but from **unaligned recording rules**.
 
-| Tình huống | Cách xử lý nên thảo luận | Điều cần tránh |
+| Case | Policy to Align On | What to Avoid |
 |---|---|---|
-| PBI chưa đạt DoD cuối Sprint | Không tính PBI đó vào points Done của Sprint đang kết thúc. | Cộng 70% points dựa trên cảm giác “sắp xong”. |
-| PBI chuyển sang Sprint sau | Ghi trạng thái thật, hoàn tất và tính theo chính sách đội khi đạt DoD; tránh tính trùng. | Cộng một hạng mục vào hai Sprint. |
-| PBI bị chia thành nhiều lát | Tách theo giá trị và điều kiện Done; làm rõ ước lượng mới và lưu lịch sử nếu cần. | Chia chỉ để tổng points tăng. |
-| PBI bị hủy vì giả thuyết sai | Ghi quyết định và bài học; không tự coi points hủy là output đã giao. | Đếm “đã tiết kiệm 13 points” như points hoàn thành. |
-| Nhu cầu mới xuất hiện giữa Sprint | Developers điều chỉnh Sprint Backlog, hợp tác với Product Owner theo quy tắc Scrum và Sprint Goal. | Tự thêm vào rồi dùng chênh lệch điểm để đánh giá ai chịu lỗi. |
-| Sự cố ngoài kế hoạch | Minh bạch tác động và công việc thực; nếu ước lượng, dùng quy ước nhất quán. | Giấu sự cố vì không đóng góp velocity. |
-| Một task kỹ thuật cần thiết | Theo dõi công việc và rủi ro, có thể là PBI hoặc phần kế hoạch theo chính sách nhóm. | Gán points chỉ để “nhận công” mà mất ý nghĩa dữ liệu. |
-| Đội thay đổi thang ước lượng | Ghi thời điểm, lý do, định nghĩa mới và giới hạn so với lịch sử cũ. | Nối đồ thị như không có thay đổi phép đo. |
-| Một Increment đã đạt DoD nhưng chưa release | Phân biệt DoD, Increment và hành động release theo quy tắc sản phẩm. | Gọi chưa có giá trị đã quan sát là outcome chắc chắn. |
-| Nâng tiêu chuẩn DoD | Xem sự thay đổi về lượng kiểm chứng, năng lực và lịch sử đo. | Phạt team vì điểm giảm khi chất lượng được tăng. |
+| PBI misses DoD at Sprint end | Count 0 points toward ending Sprint’s Done velocity. | Crediting 70% based on “almost done.” |
+| PBI carries into next Sprint | Reflect true state, finish and count once upon meeting DoD. | Double-counting one item across two Sprints. |
+| PBI splits into smaller slices | Split by value and Done criteria; clarify new estimates and log history. | Splitting solely to inflate point totals. |
+| PBI canceled as disproven | Log decision and learning; do not count canceled points as delivered output. | Counting “13 points saved” as completed velocity. |
+| New need arrives mid-Sprint | Developers adapt Sprint Backlog with PO per Scrum rules and Sprint Goal. | Adding scope then blaming point gaps. |
+| Unplanned incident | Keep impact and real effort transparent; apply consistent convention if estimated. | Hiding incidents because they lack velocity points. |
+| Necessary technical task | Track work and risk as PBI or plan item per team convention. | Assigning points just to “get credit,” corrupting data. |
+| Team recalibrates scale | Record date, rationale, new anchors, and break in historical comparability. | Plotting seamless trend lines across scale shifts. |
+| Done Increment unreleased | Separate DoD, Increment, and release actions per policy. | Claiming unobserved features as proven outcomes. |
+| Raising DoD standards | Expect verification effort and capacity shifts; annotate history. | Punishing teams when velocity dips while quality rises. |
 
-### 25.1. “Re-estimate khi PBI xong” có thể làm lịch sử khó hiểu
+### 25.1. “Re-Estimating Upon Completion” Clouds History
 
-Nếu đội dự kiến 8 points nhưng sau khi thực hiện lại đổi thành 13 để “phản ánh công sức”, dữ liệu mới có thể phản ánh **nhận thức đã biết kết quả** thay vì chất lượng dự báo ban đầu.
+If a team estimated 8 points then rewrote it to 13 after finishing “to match effort,” new data reflects **hindsight** rather than initial forecasting accuracy.
 
-Điều quan trọng là **thống nhất mục đích ước lượng**. Với dự báo, có ích khi biết ước lượng tại thời điểm quyết định và hiểu sai lệch đã xảy ra ở đâu. Không cần cấm mọi điều chỉnh, nhưng cần **tránh sửa quá khứ mà không giữ bối cảnh**.
+Align on **estimation’s purpose**. For forecasting, knowing estimates at decision time helps locate where surprises happen. Adjustments need not be banned, just **avoid altering history without context**.
 
-### 25.2. Công việc không có story points không phải công việc vô giá trị
+### 25.2. Work Without Story Points Is Not Valueless
 
-Hỗ trợ sự cố, cố vấn nhân sự mới, xử lý bảo mật hoặc duy trì hạ tầng có thể không được nhóm gán story points. Đừng kết luận **không có points nghĩa là không đóng góp**.
+Incident response, mentoring, security hardening, or infra upkeep may carry zero story points. Never assume **unpointed work means zero contribution**.
 
-### 25.3. “Done ảo” nguy hiểm hơn việc velocity thấp
+### 25.3. “Fake Done” Is Far Worse Than Low Velocity
 
-Nếu người quản lý dùng velocity làm chỉ tiêu, nhóm có thể bị thúc đẩy bỏ qua yêu cầu DoD. Hậu quả là **forecast thiếu tin cậy, chất lượng bị che và giá trị người dùng bị ảnh hưởng**. Chính sách rõ về Done quan trọng hơn cố làm đẹp biểu đồ.
+When managers enforce velocity quotas, teams feel pushed to waive DoD rules. Result: **unreliable forecasts, hidden defects, and harmed users**. Clear Done discipline beats pretty charts every time.
 
-## 26. Case study: hai đội bị yêu cầu tăng velocity 25%
+## 26. Case Study: Two Teams Ordered to Raise Velocity by 25%
 
-**Toàn bộ công ty, số liệu, tên đội, sự kiện và kết quả trong case study này đều giả định để học.** Không đại diện cho dữ liệu một doanh nghiệp thật.
+**All companies, numbers, team names, events, and results in this case study are hypothetical for learning.** They represent no real organization.
 
-### 26.1. Bối cảnh sản phẩm
+### 26.1. Product Context
 
-Một nền tảng học trực tuyến muốn cải thiện việc học viên quay lại khóa học và đăng ký buổi hướng dẫn đáng tin cậy.
+An online learning platform aims to boost learner course retention and reliable workshop booking.
 
-- **Đội Trải nghiệm học tập (A):** giao diện, điều hướng bài học, khả năng truy cập.
-- **Đội Dịch vụ nền tảng (B):** API đăng ký, phân quyền, tính đúng dữ liệu và xử lý sự cố.
+- **Learning Experience Team (A):** UI, lesson navigation, accessibility.
+- **Platform Services Team (B):** Enrollment API, authorization, data integrity, incident response.
 
-Hai đội dùng story points nhưng tự chọn PBI tham chiếu và định nghĩa độ lớn, không có phép hiệu chuẩn chung.
+Both teams use story points yet chose separate reference PBIs and scales with zero cross-team calibration.
 
-### 26.2. Lãnh đạo xem dữ liệu bốn Sprint đầu
+### 26.2. Leadership Inspects First Four Sprints
 
-| Sprint | Velocity A | Velocity B |
+| Sprint | Team A Velocity | Team B Velocity |
 |---|---:|---:|
 | S1 | 21 | 34 |
 | S2 | 24 | 31 |
 | S3 | 23 | 35 |
 | S4 | 22 | 32 |
-| **Tổng** | **90** | **132** |
-| **Trung bình** | **22,5** | **33,0** |
+| **Total** | **90** | **132** |
+| **Mean** | **22.5** | **33.0** |
 
-Lãnh đạo kết luận:
+Leadership concludes:
 
-> “B làm nhanh hơn A vì 33 lớn hơn 22,5. Cả hai đội cần tăng velocity ít nhất 25% trong bốn Sprint tiếp theo.”
+> “B moves faster than A since 33 beats 22.5. Both teams must raise velocity by at least 25% over the next four Sprints.”
 
-Có hai lỗi:
+Two errors:
 
-1. **33 và 22,5 không cùng thang điểm có thể so sánh**.
-2. **Tăng points** được chọn làm mục tiêu dù chưa nói rõ cần cải thiện outcome, chất lượng hay khả năng dự báo nào.
+1. **33 and 22.5 lack comparable scales.**
+2. **Raising points** became the goal without clarifying which outcome, quality, or predictability problem needed solving.
 
-### 26.3. Điều gì xảy ra sau chỉ tiêu?
+### 26.3. What Happens After the Quota?
 
-Giả sử bốn Sprint kế tiếp:
+Next four Sprints:
 
-| Sprint | Velocity A được báo cáo | Velocity B được báo cáo |
+| Sprint | Reported Velocity A | Reported Velocity B |
 |---|---:|---:|
 | S5 | 28 | 37 |
 | S6 | 29 | 39 |
 | S7 | 31 | 42 |
 | S8 | 33 | 43 |
-| **Tổng** | **121** | **161** |
-| **Trung bình** | **30,25** | **40,25** |
+| **Total** | **121** | **161** |
+| **Mean** | **30.25** | **40.25** |
 
 ~~~text
-Đội A:
-  Từ 22,5 lên 30,25 points/Sprint.
-  Mức tăng = (30,25 - 22,5) / 22,5 × 100%
-           ≈ 34,4%.
+Team A:
+  22.5 to 30.25 points/Sprint.
+  Increase = (30.25 - 22.5) / 22.5 × 100%
+           ≈ 34.4%.
 
-Đội B:
-  Từ 33 lên 40,25 points/Sprint.
-  Mức tăng = (40,25 - 33) / 33 × 100%
-           ≈ 22,0%.
+Team B:
+  33 to 40.25 points/Sprint.
+  Increase = (40.25 - 33) / 33 × 100%
+           ≈ 22.0%.
 ~~~
 
-Theo bảng points, A “vượt mục tiêu” còn B “chưa đạt”. Nhưng kiểm tra thêm cho thấy:
+By points, A “beat target” and B “missed.” Deeper inspection reveals:
 
-- Một số hạng mục tương tự ở A được ước lượng điểm cao hơn trước.
-- B phải dành thời gian xử lý sự cố đăng ký trùng sau lỗi mạng.
-- Có nhiều PBI được chia theo task kỹ thuật để tăng lượng có thể đóng.
-- Một số thay đổi tích hợp chỉ hoàn thành khi cả hai đội phối hợp, không nằm gọn trong điểm một đội.
+- Comparable items in A received higher point estimates than before.
+- B spent capacity handling duplicate-enrollment network incidents.
+- Many PBIs split along technical tasks to multiply closable tickets.
+- Several integration changes finished only via joint work, fitting poorly into single-team points.
 
-Đây là những **dấu hiệu cần điều tra**, không tự kết luận ai cố tình gian lận.
+These are **signals to investigate**, not proof of malicious gaming.
 
-### 26.4. Bảng dữ liệu cần xem cạnh points
+### 26.4. Data Needed Alongside Points
 
-Giả sử dữ liệu giai đoạn A:
+Hypothetical Team A metrics:
 
-| Tín hiệu đội A, hoàn toàn giả định | Bốn Sprint trước | Bốn Sprint sau |
+| Team A Signal (Hypothetical) | Prior 4 Sprints | Next 4 Sprints |
 |---|---:|---:|
-| Velocity trung bình | 22,5 | 30,25 |
-| Số PBI đạt DoD trong kỳ | 22 | 24 |
-| Cycle time trung vị (ngày làm việc) | 9 | 12 |
-| PBI có lỗi tích hợp phát hiện muộn | 3/22 | 8/24 |
-| Tỷ lệ học viên quay lại hoạt động học có ý nghĩa sau bảy ngày | 27% | 27% |
-| Giờ làm ngoài ca theo khảo sát có giới hạn | Chưa thu nhất quán | Có phản ánh tăng, cần đo phù hợp |
+| Mean velocity | 22.5 | 30.25 |
+| PBIs meeting DoD in window | 22 | 24 |
+| Median cycle time (working days) | 9 | 12 |
+| PBIs with late-caught integration bugs | 3/22 | 8/24 |
+| Learners active meaningfully after 7 days | 27% | 27% |
+| Overtime via limited survey | Not tracked consistently | Reported higher, needs better tracking |
 
-Các số liệu gợi ý:
+Signals suggest:
 
-- **Points báo cáo tăng nhanh**, nhưng số PBI Done chỉ tăng nhẹ.
-- **Cycle time xấu đi** trong mẫu minh họa.
-- **Lỗi tích hợp phát hiện muộn tăng** về tỷ lệ, nếu định nghĩa đo nhất quán.
-- **Chưa quan sát được cải thiện outcome** trên chỉ số quay lại học.
+- **Reported points jumped**, while DoD PBIs barely budged.
+- **Cycle time worsened** in the sample.
+- **Late integration bug rate climbed**, assuming consistent counting.
+- **Zero outcome gain** on 7-day learning return.
 
-Phép tính tỷ lệ lỗi:
-
-~~~text
-Trước: 3 / 22 × 100% ≈ 13,6%
-Sau:   8 / 24 × 100% ≈ 33,3%
-Chênh lệch ≈ +19,7 điểm phần trăm.
-~~~
-
-**Không thể chứng minh chỉ tiêu velocity gây ra tất cả biến động** bằng hai nhóm số liệu ngắn. Cần xem thay đổi loại PBI, quy tắc đếm lỗi, độ phức tạp và các yếu tố ngoài. Nhưng **cũng không có cơ sở tuyên bố KPI tăng points là thành công** khi các tín hiệu quan trọng trái chiều.
-
-### 26.5. Cuộc đối thoại thay đổi câu hỏi
-
-Người bảo trợ chuyển đổi hỏi:
-
-> “Chúng ta muốn phát triển nhanh hơn hay muốn học viên hoàn thành tác vụ quan trọng sớm và an toàn hơn?”
-
-Product Owner trả lời:
-
-> “Chúng ta cần học viên tìm lại bài đang học và có thể đăng ký/hủy buổi hướng dẫn mà không bị ghi trạng thái sai.”
-
-Developers bổ sung:
-
-> “Thời gian chờ review và bộ test tích hợp không ổn định đang làm các hạng mục dồn cuối Sprint.”
-
-Người kiểm thử cảnh báo:
-
-> “Nếu tiếp tục tính thưởng theo points, chúng tôi có động lực đưa phần kiểm chứng sang Sprint sau.”
-
-Kết luận: thay mục tiêu “velocity +25%” bằng **một thử nghiệm cải tiến flow và chất lượng** được hỗ trợ bởi Product Goal.
-
-### 26.6. Thiết kế thử nghiệm mới
-
-Team thống nhất:
-
-1. **Ngừng sử dụng velocity giữa đội để xếp hạng**; giữ lịch sử từng đội nếu có ích cho forecast.
-2. **Giữ nguyên Definition of Done**, bổ sung các test rủi ro đã thiếu và làm rõ trạng thái Done.
-3. **Giảm WIP và giới hạn PR lớn**, công khai hàng chờ review.
-4. **Làm rõ API contract và acceptance criteria** giữa hai đội trước tích hợp.
-5. **Ưu tiên lát giá trị tích hợp** giúp học viên tiếp tục học và đăng ký đúng.
-6. **Theo dõi cycle time, blocked time, lỗi tích hợp, lỗi dữ liệu và product outcome**.
-7. **Không yêu cầu tăng giờ làm hoặc giảm bảo mật** để đạt số.
-
-### 26.7. Cột mốc đánh giá và trách nhiệm
-
-| Hạng mục | Cách xác định |
-|---|---|
-| **Owner cải tiến** | Một người do đội thống nhất điều phối thử nghiệm, không phải “người chịu tội” nếu giả thuyết sai. |
-| **Người thực hiện** | Developers, người kiểm thử, Product Owner và người phụ trách phụ thuộc liên quan. |
-| **Người quyết định thay KPI** | Người có quyền quản trị đánh giá/thưởng và người bảo trợ chương trình. |
-| **Đầu ra** | Chính sách review/WIP rõ, contract test có bằng chứng, DoD không đổi theo hướng nới lỏng. |
-| **Primary process outcome** | Giảm cycle time và blocked time của lát giá trị tương đương. |
-| **Product outcome** | Tỷ lệ học viên quay lại học hoặc hoàn thành tác vụ đăng ký/hủy đúng. |
-| **Guardrails** | Lỗi nghiêm trọng, thời gian ngoài giờ, accessibility, security, tải review. |
-| **Mốc Check** | Sau cửa sổ đủ work items và đủ thời gian cho outcome trưởng thành. |
-
-### 26.8. Ví dụ kết quả giả định sau khi điều chỉnh
-
-Giả sử ở một giai đoạn tiếp theo:
-
-- Cycle time trung vị giảm từ **12 xuống 8,5 ngày làm việc** ở loại PBI tương đương.
-- Tỷ lệ lỗi tích hợp phát hiện muộn giảm từ **8/24 xuống 4/25**.
-- Tỷ lệ học viên quay lại học sau bảy ngày có tín hiệu tăng từ **27% lên 30%**, nhưng cohort khác nhau và chưa đủ để khẳng định tác động.
-- Velocity của A dao động quanh **23–27 points/Sprint**, thấp hơn đỉnh S8 vì đội quay lại quy ước ước lượng phù hợp.
-- Các kiểm soát bảo mật và DoD được thực hiện đầy đủ trong phạm vi kiểm tra.
+Defect-rate math:
 
 ~~~text
-Tỷ lệ lỗi tích hợp muộn:
-  8/24 ≈ 33,3%
-  4/25 = 16,0%
-  Chênh lệch ≈ -17,3 điểm phần trăm.
-
-Outcome học viên:
-  30% - 27% = +3 điểm phần trăm.
+Before: 3 / 22 × 100% ≈ 13.6%
+After:  8 / 24 × 100% ≈ 33.3%
+Change ≈ +19.7 percentage points.
 ~~~
 
-Các con số **chỉ minh họa cách đánh giá nhiều chiều**, không chứng minh một phương pháp gây ra toàn bộ thay đổi. Điều đáng chú ý là **points thấp hơn đỉnh không đồng nghĩa đội thất bại**, nếu dòng tạo giá trị và chất lượng có tín hiệu tốt hơn.
+**Two short samples cannot prove velocity quotas caused every shift**; item types, counting rules, complexity, and external events may differ. Yet **zero basis exists to call the +points KPI successful** when vital guardrails point the opposite way.
 
-### 26.9. Bài học rút ra
+### 26.5. A Conversation Shifts the Question
 
-- Không dùng points để thưởng/phạt giữa đội hoặc cá nhân.
-- Giữ thang ước lượng phục vụ dự báo của chính đội nếu thấy hữu ích.
-- Đặt câu hỏi về **giá trị, chất lượng, rủi ro và flow** trước khi yêu cầu tốc độ.
-- Xem phản biện của QA và Developers là nguồn dữ liệu để thiết kế guardrails.
-- Đo thử nghiệm với giới hạn suy luận và quyền điều chỉnh rõ.
+The transformation sponsor asks:
 
-## 27. Tổ chức nên làm gì nếu đã dùng velocity làm KPI?
+> “Do we want faster point output, or do we want learners completing key tasks sooner and more safely?”
 
-Thay đổi chỉ số thưởng/phạt là **thay đổi hệ thống động lực và quyền lợi**, không thể giải quyết chỉ bằng một lời nhắc trong Retrospective.
+The Product Owner replies:
 
-### 27.1. Công khai mục đích sử dụng số liệu hiện tại
+> “We need learners finding their lessons and enrolling/canceling workshops without corrupted states.”
 
-Hỏi:
+Developers add:
 
-- Velocity đang được dùng để forecast hay đánh giá thành tích?
-- Có bị dùng để tính tiền thưởng, xếp loại, giao việc hoặc phân bổ nhân sự?
-- Người tạo dữ liệu có biết mục đích đó từ trước không?
-- Có trường hợp đội đổi thang hoặc che công việc vì áp lực điểm không?
-- Ai có quyền thay chính sách KPI?
+> “Review wait times and flaky integration tests pile items up at Sprint end.”
 
-### 27.2. Dừng việc dùng sai trước khi thay dashboard
+The tester warns:
 
-Nếu points đang quyết định thưởng/phạt, cần **người có thẩm quyền quản trị và nhân sự** sửa chính sách công bằng, minh bạch. Chỉ thêm một chỉ số cycle time cạnh velocity mà vẫn phạt đội có velocity thấp **không giải quyết động cơ sai**.
+> “If bonuses keep tracking points, we feel pushed to defer testing until next Sprint.”
 
-### 27.3. Phân biệt trách nhiệm forecast và đánh giá performance
+Conclusion: replace “+25% velocity” with a **flow and quality improvement experiment** anchored by the Product Goal.
 
-Có thể giữ hai quy trình riêng:
+### 26.6. New Experiment Design
 
-| Nhu cầu | Cách tiếp cận phù hợp |
+The team aligns on:
+
+1. **Stop using velocity to rank teams**; keep same-team history only if helpful for forecasting.
+2. **Hold Definition of Done firm**, add missing risk tests, clarify Done boundaries.
+3. **Lower WIP and limit oversized PRs**, expose review queues.
+4. **Clarify API contracts and acceptance criteria** across teams before integrating.
+5. **Prioritize integrated value slices** helping learners resume and enroll cleanly.
+6. **Monitor cycle time, blocked time, integration bugs, data errors, and product outcomes**.
+7. **Forbid overtime or security shortcuts** to hit numbers.
+
+### 26.7. Review Milestones and Ownership
+
+| Element | Definition |
 |---|---|
-| **Dự báo và quản lý rủi ro giao hàng** | Dữ liệu flow/velocity của chính đội theo thời gian, giả định và khoảng bất định. |
-| **Đánh giá chất lượng công việc và phát triển con người** | Bằng chứng phù hợp vai trò, kết quả, hợp tác, chất lượng, điều kiện làm việc; quy trình minh bạch, công bằng. |
-| **Quản trị sản phẩm** | Product Goal, outcome người dùng, chi phí, rủi ro và quyết định Product Backlog. |
-| **Cải tiến hệ thống** | Blocker, WIP, cycle time, lỗi hồi quy và hành động cải tiến đã kiểm chứng. |
+| **Improvement owner** | One coordinator agreed by the team—never a scapegoat if the hypothesis fails |
+| **Executors** | Developers, testers, Product Owner, and dependency owners |
+| **KPI-change authority** | Appraisal/bonus governance owners and program sponsor |
+| **Outputs** | Clear review/WIP policies, contract test evidence, unrelaxed DoD |
+| **Primary process outcome** | Shorter cycle time and blocked time on comparable value slices |
+| **Product outcome** | Share of learners resuming study or completing enroll/cancel tasks cleanly |
+| **Guardrails** | Critical bugs, overtime, accessibility, security, review load |
+| **Check milestone** | After sufficient items and outcome maturation time |
 
-### 27.4. Xây lại lòng tin
+### 26.8. Hypothetical Post-Adjustment Results
 
-Nếu đội đã quen **ước lượng cao để bảo vệ mình**, đừng lập tức công khai bảng points mới rồi gọi đó là “số liệu trung thực”. Cần:
+Suppose a subsequent window observes:
 
-- Loại bỏ động cơ gây méo đo lường.
-- Giải thích cách dữ liệu mới sẽ và sẽ không được dùng.
-- Cho nhóm thống nhất lại cách đo phù hợp.
-- Ghi lại ranh giới giữa chuỗi cũ và chuỗi mới.
-- Đánh giá hiệu quả dựa trên công việc thực và feedback.
+- Median cycle time drops from **12 to 8.5 working days** on similar PBIs.
+- Late-caught integration bug rate drops from **8/24 to 4/25**.
+- Seven-day learner return hints up from **27% to 30%**, though cohorts differ and causality stays unproven.
+- Team A velocity hovers around **23–27 points/Sprint**, below S8’s peak because estimates returned to clean conventions.
+- Security controls and DoD hold fully within checked scope.
 
-**Khôi phục tính minh bạch cần hành vi quản trị nhất quán**, không chỉ một buổi đào tạo đo lường.
+~~~text
+Late integration bug rate:
+  8/24 ≈ 33.3%
+  4/25 = 16.0%
+  Difference ≈ -17.3 percentage points.
 
-## 28. Khi được hỏi “làm thế nào tăng velocity?”, hãy hỏi mục tiêu thật
+Learner outcome:
+  30% - 27% = +3 percentage points.
+~~~
 
-Một yêu cầu như “cần tăng velocity 20%” có thể che nhiều mục tiêu khác nhau:
+Numbers **illustrate multi-dimensional evaluation**, proving no single practice caused all change. Notice especially: **velocity below peak never means failure** when value flow and quality strengthen.
 
-| Ý định thực có thể có | Câu hỏi tốt hơn | Hành động có thể thử |
+### 26.9. Takeaways
+
+- Never reward or punish teams or individuals using points.
+- Keep relative scales solely for that team’s own forecasting if useful.
+- Ask about **value, quality, risk, and flow** before demanding speed.
+- Treat QA and Developer pushback as design input for guardrails.
+- Evaluate experiments with explicit inference limits and adjustment rights.
+
+## 27. What Should an Organization Do If Velocity Is Already a KPI?
+
+Replacing reward/punishment metrics is **changing incentives and governance**, never solved by a gentle reminder in Retrospective.
+
+### 27.1. Expose Current Metric Usage Openly
+
+Ask:
+
+- Is velocity used for forecasting or performance grading?
+- Does it drive bonuses, ratings, tasking, or headcount allocation?
+- Did data creators know that beforehand?
+- Have teams stretched scales or hidden work under point pressure?
+- Who holds authority to change KPI policy?
+
+### 27.2. Stop Misuse Before Changing Dashboards
+
+Where points drive pay or ratings, **HR and governance authorities** must fix policy fairly and transparently. Adding cycle time beside velocity while still punishing low velocity **leaves bad incentives intact**.
+
+### 27.3. Separate Forecasting from Performance Appraisal
+
+Keep distinct tracks:
+
+| Need | Suitable Approach |
+|---|---|
+| **Forecasting & delivery risk** | Same team’s flow/velocity history over time, assumptions, uncertainty ranges |
+| **Work quality & people growth** | Role-appropriate evidence: results, teamwork, quality, working conditions; fair, transparent process |
+| **Product governance** | Product Goal, user outcomes, cost, risk, Product Backlog choices |
+| **System improvement** | Blockers, WIP, cycle time, regressions, verified improvement actions |
+
+### 27.4. Rebuild Trust
+
+If teams learned to **pad points for self-defense**, do not publish raw numbers immediately as “the new truth.” Instead:
+
+- Remove metric distortion incentives.
+- Explain explicitly how new data will and will not be used.
+- Let teams re-align measurement conventions together.
+- Mark clear boundaries between old and new series.
+- Judge effectiveness by real working software and feedback.
+
+**Restoring transparency requires consistent leadership behavior**, not a single metrics workshop.
+
+## 28. When Asked “How Do We Raise Velocity?”, Probe the Real Goal
+
+Requests like “raise velocity 20%” often mask diverse real goals:
+
+| Possible True Intent | Better Question | Action to Trial |
 |---|---|---|
-| Muốn người dùng nhận tính năng sớm hơn | Từ ý tưởng tới Increment dùng được mất bao lâu? | Giảm WIP, chia lát giá trị, gỡ blocker. |
-| Muốn forecast đáng tin hơn | Dự báo lệch vì mẫu, phụ thuộc hay cách chia việc? | Dùng phân phối flow và giới hạn bất định. |
-| Muốn giảm chi phí | Chi phí nào đang phát sinh do chờ, lỗi hoặc làm lại? | Cải thiện CI, kiểm thử và quyết định sớm. |
-| Muốn giao nhiều giá trị hơn | Outcome sản phẩm nào chưa cải thiện? | Ưu tiên giả thuyết giá trị, thu phản hồi sớm. |
-| Muốn tăng chất lượng | Lỗi nào lọt qua kiểm chứng? | DoD, TDD/contract tests, review theo rủi ro. |
-| Muốn bảo đảm trách nhiệm | Quyền quyết định và thông tin nào thiếu minh bạch? | Làm rõ owner, governance và các mốc review. |
-| Muốn hỗ trợ đội kém hiệu quả | Hàng chờ, thiếu năng lực, phụ thuộc nào gây chậm? | Quan sát, huấn luyện và cấp nguồn lực phù hợp. |
+| Ship features to users sooner | How long from idea to usable Increment? | Lower WIP, slice smaller, clear blockers |
+| Make forecasts more reliable | Do misses come from samples, dependencies, or sizing? | Use flow distributions and uncertainty bounds |
+| Cut waste/cost | What cost comes from waiting, bugs, or rework? | Strengthen CI, tests, early decisions |
+| Deliver more value | Which product outcomes still lag? | Prioritize value hypotheses, gather early feedback |
+| Raise quality | Which bugs escape verification? | DoD, TDD/contract tests, risk-based reviews |
+| Ensure accountability | Which decision rights or facts lack transparency? | Clarify owners, governance, review milestones |
+| Support struggling teams | Which queues, skill gaps, or dependencies slow them? | Observe, coach, allocate fitting resources |
 
-### 28.1. Tránh đối thoại chỉ mang tính phủ nhận
+### 28.1. Avoid Purely Dismissive Responses
 
-Phản hồi “Velocity không quan trọng, đừng hỏi nữa” có thể làm người quản lý cảm thấy nhu cầu quản trị bị gạt bỏ.
+Saying “velocity is meaningless, stop asking” makes leaders feel governance needs are ignored.
 
-Phản hồi tốt:
+Better response:
 
-> “Velocity có thể giúp team tự forecast nhưng không dùng để so đội. Nếu mục tiêu là giao phần giá trị nhanh hơn, ta cùng xem cycle time, WIP, chất lượng và outcome người dùng; sau đó thử cải tiến có điều kiện.”
+> “Velocity helps a team forecast internally, though it cannot compare teams. If our aim is shipping value sooner, let’s inspect cycle time, WIP, quality, and user outcomes together, then trial targeted improvements.”
 
-Nó **giữ lại nhu cầu thật** và thay phép đo không phù hợp.
+This **respects the real need** while replacing a flawed metric.
 
-### 28.2. Đừng hứa tất cả chỉ số đều tăng
+### 28.2. Never Promise Every Chart Moves Up Together
 
-Giảm WIP có thể giảm cycle time nhưng throughput chưa chắc tăng ngay. Thêm kiểm thử có thể làm tăng thời gian ở giai đoạn đầu nhưng giảm lỗi dài hạn. Đầu tư accessibility có thể chưa tác động trực tiếp tới tỷ lệ quay lại học của toàn bộ người dùng.
+Lowering WIP may shrink cycle time before throughput moves. Adding tests may slow initial builds while cutting long-term defects. Improving accessibility may not immediately move aggregate 7-day retention.
 
-**Đánh giá trade-off theo mục tiêu và guardrails**, không đòi mọi đường biểu đồ đều đi lên.
+**Weigh trade-offs against goals and guardrails**, never promising every line rises at once.
 
-## 29. Mẫu đối thoại khi lãnh đạo muốn xếp hạng các Scrum Team
+## 29. Dialogue Script When Leadership Wants to Rank Scrum Teams
 
-### Tình huống minh họa
+### Illustrative Situation
 
-**Người quản lý:** “Tôi thấy nhóm A 50 points, nhóm B 28. Tôi muốn nhóm B học cách A tăng năng suất.”
+**Manager:** “Team A hits 50 points, Team B hits 28. I want Team B to learn how A boosts productivity.”
 
-**Scrum Master:** “Chúng ta muốn cải thiện năng lực giao giá trị và dự báo của B, đúng không? Hai nhóm có thang story points và loại việc khác nhau, nên 50 và 28 không đủ để xếp hạng.”
+**Scrum Master:** “We want to strengthen B’s value delivery and predictability, right? Because A and B use different story-point scales and work types, 50 and 28 cannot rank them.”
 
-**Người quản lý:** “Nhưng tôi cần biết có nên đầu tư thêm người vào B không.”
+**Manager:** “Still, I need to know whether to add headcount to B.”
 
-**Scrum Master:** “Đó là câu hỏi hợp lý. Ta có thể xem backlog và các phụ thuộc của B: work item age, cycle time, việc chờ review/kiểm thử, sự cố không dự báo và outcome sản phẩm. Nếu nút thắt là môi trường thử, thêm Developers có thể không giải quyết được.”
+**Scrum Master:** “Fair question. Let’s inspect B’s backlog and dependencies: work item age, cycle time, review/test waits, unplanned incidents, and product outcomes. If the bottleneck is test environments, adding Developers won’t help.”
 
-**Product Owner:** “Tôi muốn ưu tiên lỗi tiến độ học viên bị ghi sai; nó có thể ít points nhưng ảnh hưởng lớn.”
+**Product Owner:** “I’m prioritizing a progress-corruption bug; it carries few points yet huge user impact.”
 
-**Người quản lý:** “Vậy ta đo gì để biết cải tiến?”
+**Manager:** “Then what measures improvement?”
 
-**Scrum Master:** “Chọn một giả thuyết: nếu xử lý môi trường kiểm thử và giảm WIP review, thời gian tới Increment dùng được sẽ giảm. Ta theo dõi cycle time cùng lỗi hồi quy, thời gian ngoài giờ và trải nghiệm học viên. Dữ liệu velocity có thể tiếp tục hỗ trợ B lập Sprint Planning của chính B.”
+**Scrum Master:** “Let’s test a hypothesis: fixing test environments and capping review WIP cuts time to usable Increments. We’ll track cycle time alongside regressions, overtime, and learner experience—keeping velocity solely for B’s own Sprint Planning.”
 
-**Người quản lý:** “Sau bao lâu có thể quyết định?”
+**Manager:** “When can we decide?”
 
-**Scrum Master:** “Sau một cửa sổ đủ hạng mục và đủ quan sát guardrails. Ta ghi ngày Check và điều kiện dừng trước khi thử; không dùng số points báo cáo làm bằng chứng duy nhất.”
+**Scrum Master:** “After a window covering enough items and guardrails. Let’s set a Check date and stop conditions now rather than relying on reported points.”
 
-**Bài học:** không phủ nhận nhu cầu giải trình nguồn lực, nhưng **đổi đối tượng so sánh từ điểm quy ước sang điều kiện dòng công việc, rủi ro và kết quả**.
+**Takeaway:** Honor resource-allocation accountability while **shifting comparison from arbitrary points to workflow, risks, and outcomes**.
 
-## 30. Thiết kế một thí nghiệm cải tiến thay cho chỉ tiêu points tăng
+## 30. Designing an Improvement Experiment Instead of a Point Quota
 
-Một action card cải tiến nên đủ cụ thể để quyết định **thử, đo, giữ hoặc dừng**.
+An improvement action card should specify enough to **trial, measure, keep, or stop**.
 
 ~~~yaml
 improvement_id: "FLOW-VELOCITY-01"
-problem: "PBI chờ review và tích hợp lâu, trong khi điểm Done bị dùng làm KPI"
-value_goal: "Giao lát giá trị đáng tin sớm hơn cho học viên"
+problem: "PBIs wait long in review and integration while Done points act as KPI"
+value_goal: "Deliver reliable value slices to learners sooner"
 hypothesis: >
-  Giảm WIP review, làm rõ next actor và tăng kiểm chứng tích hợp sớm
-  có thể giảm cycle time mà không làm tăng lỗi hoặc tải ngoài giờ.
-scope: "Một luồng user story của một đội, trong giai đoạn thử có giới hạn"
-owner: "Người điều phối được đội thống nhất"
+  Lowering review WIP, clarifying next actors, and adding early integration
+  checks can shrink cycle time without raising defects or overtime.
+scope: "One user-story stream on one team for a bounded trial window"
+owner: "Coordinator agreed by the team"
 executors:
   - "Developers"
-  - "Người có góc nhìn kiểm thử"
-  - "Người gỡ phụ thuộc review/CI"
-decision_maker: "Người có quyền điều chỉnh quy trình/KPI và nguồn lực"
-baseline: "Cycle time, blocked time, lỗi hậu tích hợp và tải review"
-primary_metric: "Median cycle time của PBI tương đương"
+  - "Testing perspective"
+  - "Review/CI dependency resolvers"
+decision_maker: "Authority able to adjust process/KPIs and resources"
+baseline: "Cycle time, blocked time, post-integration defects, review load"
+primary_metric: "Median cycle time of comparable PBIs"
 supporting_metrics:
-  - "Work item age và thời gian chờ review"
-  - "Throughput theo loại việc"
-  - "Thời gian tới phản hồi người dùng có thể hành động"
+  - "Work item age and review wait time"
+  - "Throughput by work type"
+  - "Time to actionable user feedback"
 guardrails:
-  - "Không bỏ Definition of Done"
-  - "Không tăng lỗi dữ liệu/phân quyền nghiêm trọng"
-  - "Không tăng làm ngoài giờ thường xuyên"
-  - "Không sử dụng velocity để xếp hạng cá nhân/đội"
-trial_window: "Đủ hạng mục và thời gian phù hợp, xác định trước"
-check: "Xem kết quả, bối cảnh, tác dụng phụ và quyết định"
-decision_options: "Duy trì / Điều chỉnh / Thu thêm dữ liệu / Dừng"
+  - "Never waive Definition of Done"
+  - "No rise in severe data/permission bugs"
+  - "No sustained overtime increase"
+  - "Never use velocity to rank teams or individuals"
+trial_window: "Pre-agreed item count and duration"
+check: "Inspect results, context, side effects, and decide"
+decision_options: "Keep / Adjust / Gather more data / Stop"
 ~~~
 
-Mẫu này chỉ là **ví dụ trình bày**, không phải cấu hình bắt buộc của Scrum/Kanban hoặc metadata của hệ thống học tập.
+This template is **purely illustrative**, neither mandatory Scrum/Kanban configuration nor learning-platform metadata.
 
-### 30.1. Owner không phải người bị phạt khi giả thuyết sai
+### 30.1. Owners Are Not Scapegoats When Hypotheses Fail
 
-Owner bảo đảm **thí nghiệm được thực hiện và kết quả được xem lại trung thực**. Một giả thuyết bị bác bỏ có thể là bài học giá trị; không nên biến thử nghiệm thành cách tìm người chịu lỗi.
+An owner ensures **the experiment runs and results are reviewed honestly**. A disproven hypothesis yields valuable learning—never turn trials into blame hunts.
 
-### 30.2. Có thể bắt đầu rất nhỏ
+### 30.2. Start Very Small
 
-Ví dụ thử hai tuần trên một loại PR:
+Example two-week trial on one PR class:
 
-- Khi đưa PR vào review, phải có mô tả mục tiêu, test và người nhận.
-- Giới hạn số PR lớn đang chờ.
-- Dành khoảng tập trung review phù hợp lịch làm việc.
-- Theo dõi thời gian tới phản hồi có ý nghĩa và lỗi sau review.
+- PRs entering review include goal summary, tests, and designated reviewer.
+- Cap oversized PRs waiting at once.
+- Reserve focused review blocks inside working hours.
+- Track time to substantive feedback and post-review defects.
 
-Nếu giảm chờ mà chất lượng không suy giảm, cân nhắc duy trì; nếu reviewer bị quá tải hoặc rủi ro cao bị bỏ qua, phải sửa chính sách.
+If waiting drops without quality harm, consider keeping it; if reviewers overload or high risks slip, adjust policy.
 
-### 30.3. Đổi định nghĩa đo phải được ghi
+### 30.3. Log Measurement Definition Changes
 
-Nếu team thay quy tắc “đủ điều kiện review” hay điểm kết thúc cycle time, cần ghi lại phiên bản định nghĩa. Không so hai kỳ như hoàn toàn tương đương khi **phạm vi đo đã thay đổi**.
+If a team redefines “review ready” or cycle-time Finish, record a version boundary. Never compare two eras as identical when **measurement boundaries shifted**.
 
-## 31. Sơ đồ quyết định: khi velocity giảm hoặc bị yêu cầu tăng
+## 31. Decision Flowchart: When Velocity Drops or Leaders Demand More Points
 
 ~~~mermaid
 flowchart TD
-    A["Velocity thay đổi hoặc có yêu cầu tăng điểm"] --> B{"Đang muốn quyết định điều gì?"}
-    B -->|Lập kế hoạch Sprint| C["Dùng lịch sử của chính đội, năng lực và Sprint Goal"]
-    B -->|Dự báo giao hàng| D["Xem phân phối flow, phạm vi backlog và phụ thuộc"]
-    B -->|Cải thiện giá trị| E["Xác định Product Goal, outcome và guardrails"]
-    B -->|Xếp hạng đội/cá nhân| F["Dừng suy luận từ points; làm rõ mục đích quản trị"]
-    C --> G["Kiểm tra thay đổi DoD, cách ước lượng và nguồn lực"]
+    A["Velocity shifts or point increase demanded"] --> B{"What decision is actually needed?"}
+    B -->|Sprint planning| C["Use same-team history, capacity, and Sprint Goal"]
+    B -->|Delivery forecast| D["Inspect flow distribution, backlog scope, dependencies"]
+    B -->|Improve value| E["Clarify Product Goal, outcomes, and guardrails"]
+    B -->|Rank teams/people| F["Stop inferring from points; clarify governance intent"]
+    C --> G["Audit DoD changes, scales, and capacity"]
     D --> G
-    E --> H["Chọn nút thắt và giả thuyết có thể thử"]
+    E --> H["Pick bottleneck and testable hypothesis"]
     F --> H
     G --> H
-    H --> I["Thử thay đổi nhỏ, đo flow và chất lượng"]
-    I --> J{"Bằng chứng có đủ và guardrails ổn?"}
-    J -->|Có| K["Duy trì có điều kiện và theo dõi outcome"]
-    J -->|Chưa rõ| L["Điều tra/thu thêm dữ liệu"]
-    J -->|Không| M["Điều chỉnh hoặc dừng thử nghiệm"]
+    H --> I["Test small change; measure flow and quality"]
+    I --> J{"Evidence clear and guardrails safe?"}
+    J -->|Yes| K["Keep conditionally and monitor outcomes"]
+    J -->|Unclear| L["Investigate / gather more data"]
+    J -->|No| M["Adjust or stop experiment"]
     L --> H
     M --> H
 ~~~
 
-Sơ đồ không nói mọi trường hợp velocity giảm phải tổ chức một dự án cải tiến. Nếu đội đã biết một thành viên nghỉ phép hoặc có sự cố nghiêm trọng, **ghi nhận bối cảnh và điều chỉnh kế hoạch** có thể đủ. Chỉ mở thí nghiệm khi có vấn đề đáng giải quyết và cách kiểm chứng phù hợp.
+This diagram does not imply every velocity dip launches a formal improvement project. If leave or a major incident explains the dip, **note context and adjust plans**. Launch experiments only for meaningful recurring issues with sound verification.
 
-## 32. Bài tập 1 — Tính velocity đúng khi có PBI chưa Done
+## 32. Exercise 1 — Calculating Velocity Properly With Un-Done PBIs
 
-Một đội Scrum chọn các PBI trong Sprint:
+A Scrum Team selects PBIs for a Sprint:
 
-| PBI | Points được ước lượng | Trạng thái cuối Sprint |
+| PBI | Estimated Points | End-of-Sprint Status |
 |---|---:|---|
-| Khôi phục bài gần nhất | 5 | Done theo DoD |
-| Thông báo khi mất kết nối | 3 | Done theo DoD |
-| Điều chỉnh tiến độ đa thiết bị | 8 | Done theo DoD |
-| Gợi ý bài tiếp theo | 13 | Chưa hoàn thành kiểm thử tích hợp |
-| Sửa lỗi hiển thị trên trình duyệt cũ | 2 | Đã viết mã nhưng thiếu kiểm chứng bắt buộc |
+| Restore most recent lesson | 5 | Done per DoD |
+| Notify on lost connection | 3 | Done per DoD |
+| Sync progress across devices | 8 | Done per DoD |
+| Recommend next lesson | 13 | Integration tests unfinished |
+| Fix display bug on old browsers | 2 | Coded, missing mandatory checks |
 
-**Câu hỏi:** velocity minh họa của Sprint là bao nhiêu?
+**Question:** What is the Sprint’s illustrative velocity?
 
-**Đáp án:**
+**Answer:**
 
 ~~~text
 Velocity = 5 + 3 + 8 = 16 points.
 
-13 points chưa đạt DoD => 0 points Done trong Sprint này.
-2 points chưa đạt DoD  => 0 points Done trong Sprint này.
+13 points short of DoD => 0 Done points this Sprint.
+2 points short of DoD  => 0 Done points this Sprint.
 ~~~
 
-Không nên cộng 50% hoặc 90% ước lượng cho PBI chưa Done. Nếu PBI tiếp tục sang Sprint sau, đội theo dõi trạng thái và quy ước tính **khi đạt DoD**, không cộng trùng qua nhiều Sprint.
+Never credit 50% or 90% for un-Done PBIs. If carried into next Sprint, track state and count **upon meeting DoD**, never double-counting across Sprints.
 
-### 32.1. Câu hỏi mở rộng
+### 32.1. Extension Question
 
-Nếu một PBI 13 points được tách thành hai lát giá trị độc lập và được ước lượng lại thành 5 và 8 points, trong đó chỉ lát 5 points đạt DoD, điều gì cần ghi?
+If the 13-point PBI splits into two independent value slices re-estimated at 5 and 8 points, and only the 5-point slice meets DoD, what must be recorded?
 
-**Gợi ý:** làm rõ **lát nào đã cung cấp khả năng dùng được**, thông tin còn thiếu của lát kia, và quy ước ước lượng trước–sau. Việc tách phải vì giá trị/phản hồi và quản lý rủi ro, không phải để “đóng tạm 5 points” khi sản phẩm chưa đạt phần định nghĩa Done.
+**Hint:** Clarify **which usable slice shipped**, what remains open on the other, and before/after estimation rules. Split for value, feedback, and risk—not to “bank 5 partial points” short of Done.
 
-## 33. Bài tập 2 — Vì sao hai team không thể xếp hạng bằng points?
+## 33. Exercise 2 — Why Two Teams Cannot Be Ranked by Points
 
-Giả sử:
+Suppose:
 
-- Đội A có sáu Developers; velocity trung bình 42 points/Sprint.
-- Đội B có ba Developers; velocity trung bình 27 points/Sprint.
-- A làm giao diện học viên; B xử lý hệ thống thanh toán và phân quyền.
-- Hai đội ước lượng tương đối theo các PBI tham chiếu riêng.
-- B có nhiều ca trực sự cố và kiểm chứng dữ liệu bắt buộc.
+- Team A has six Developers; mean velocity 42 points/Sprint.
+- Team B has three Developers; mean velocity 27 points/Sprint.
+- A builds learner UI; B handles payments and authorization.
+- Both estimate relatively against their own reference PBIs.
+- B carries heavy incident on-call and mandatory data audits.
 
-**Câu hỏi 1:** A có năng suất cao hơn vì 42 lớn hơn 27?
+**Q1:** Is A more productive because 42 exceeds 27?
 
-**Đáp án:** không thể kết luận. Points không chung đơn vị; loại công việc, năng lực, phụ thuộc và DoD theo rủi ro khác nhau.
+**Answer:** Unwarranted. Points lack common units; work types, capacity, dependencies, and risk-based DoDs differ.
 
-**Câu hỏi 2:** chia cho số Developers thì có kết luận được?
+**Q2:** Does dividing by Developers solve comparison?
 
 ~~~text
-Đội A: 42 / 6 = 7 points/người/Sprint
-Đội B: 27 / 3 = 9 points/người/Sprint
+Team A: 42 / 6 = 7 points/person/Sprint
+Team B: 27 / 3 = 9 points/person/Sprint
 ~~~
 
-**Đáp án:** vẫn không. Hai tỷ lệ **không có đơn vị chuẩn tương đương**, và chúng bỏ qua hợp tác, review, kiểm thử, vận hành và giá trị. Không được dùng để tuyên bố B hơn A khoảng 28,6%.
+**Answer:** Still no. The two ratios **lack equivalent units** and ignore teamwork, reviews, testing, ops, and value. Never claim B outperforms A by ~28.6%.
 
-**Câu hỏi 3:** cần gì để quyết định hỗ trợ đội B?
+**Q3:** What is needed to decide how to support Team B?
 
-**Gợi ý:** xem mục tiêu giá trị của B, thời gian chờ review/đối tác, work item age, rủi ro chất lượng, năng lực trực sự cố, các nghĩa vụ không thể trì hoãn và nguồn lực thiếu thực. Có thể thấy nút thắt là quyền truy cập môi trường thử, **không phải số Developers**.
+**Hint:** Inspect B’s value goals, review/partner waits, work item age, quality risks, incident load, non-deferrable duties, and real constraints. The bottleneck may be test-environment access, **not Developer headcount**.
 
-## 34. Bài tập 3 — Phân biệt số tăng thực và point inflation
+## 34. Exercise 3 — Distinguishing Real Gains from Point Inflation
 
-Một đội đã ước lượng ba PBI tương đương theo quy ước cũ:
+A team previously estimated three comparable PBIs under old rules:
 
-| PBI | Trước KPI | Sau khi thưởng theo points |
+| PBI | Before KPI | After Point-Linked Bonus |
 |---|---:|---:|
-| Form điều chỉnh tiến độ | 3 | 5 |
-| Thêm validation | 5 | 8 |
-| Xử lý lỗi mạng | 8 | 13 |
-| **Tổng** | **16** | **26** |
+| Progress adjustment form | 3 | 5 |
+| Add validation | 5 | 8 |
+| Handle network error | 8 | 13 |
+| **Total** | **16** | **26** |
 
-**Câu hỏi:** tổ chức có được báo “đội tăng năng suất 62,5%” không?
+**Question:** Can the organization report “team productivity rose 62.5%”?
 
-**Đáp án:** không. Tổng points tăng **62,5%** đúng về số học, nhưng ở ví dụ này nội dung công việc không đổi; thang ước lượng có thể đã phình lên. Cần xem time to Done, chất lượng, output tích hợp và outcome.
+**Answer:** No. Point totals rose **62.5%** arithmetically, yet work content stayed identical; scales stretched. Inspect time-to-Done, quality, integrated outputs, and outcomes.
 
-**Câu hỏi mở rộng:** nếu một đội thực sự cải thiện CI và có thể hoàn thành nhiều lát giá trị hơn trong cùng thời gian, có được nói velocity tăng không?
+**Extension:** If a team genuinely improves CI and ships more value slices in equal time, can it say velocity rose?
 
-**Đáp án:** có thể mô tả **velocity lịch sử của chính đội tăng** khi cách đo và phạm vi so sánh ổn định; đó là tín hiệu cần được kiểm tra cùng dữ liệu khác. Không được tự kết luận sản phẩm tạo ra nhiều giá trị hơn đúng bằng tỷ lệ tăng points.
+**Answer:** You can note **that same team’s historical velocity rose** under unchanged definitions and comparable scope—treating it as one signal to verify alongside other metrics. Never equate point growth 1:1 with product value growth.
 
-## 35. Bài tập 4 — Dự báo theo dữ liệu thay vì một điểm target
+## 35. Exercise 4 — Data-Based Forecasting vs. Single-Point Targets
 
-Một đội có velocity năm Sprint: **21, 27, 24, 20, 28 points**.
+A team’s five-Sprint velocities: **21, 27, 24, 20, 28 points**.
 
-**Câu hỏi 1:** trung bình và trung vị?
+**Q1:** Mean and median?
 
 ~~~text
 Mean   = (21 + 27 + 24 + 20 + 28) / 5 = 24
@@ -1361,185 +1361,185 @@ Min    = 20
 Max    = 28
 ~~~
 
-**Câu hỏi 2:** Product Backlog có 73 points cùng cách ước lượng. Có thể hứa xong sau 3 Sprint không?
+**Q2:** Product Backlog holds 73 points on the same scale. Can you promise completion in 3 Sprints?
 
-**Gợi ý:** không đủ cơ sở hứa chắc. Chia theo mean ra **73/24 ≈ 3,04 Sprint**, nhưng thực tế phụ thuộc hạng mục, giới hạn DoD, sự cố và điều kiện. Có thể nói khoảng sơ bộ **3–4 Sprint nếu điều kiện tương tự** và cập nhật theo mỗi Sprint; đây không phải khoảng xác suất được kiểm chứng.
+**Hint:** Insufficient basis for certainty. Mean division gives **73/24 ≈ 3.04 Sprints**, yet items, DoD constraints, incidents, and conditions vary. Frame roughly **3–4 Sprints under similar conditions** updated each Sprint—not a verified statistical interval.
 
-**Câu hỏi 3:** nếu Sprint tới có nhiều người nghỉ phép?
+**Q3:** What if multiple people take leave next Sprint?
 
-**Gợi ý:** xem lại capacity và kế hoạch; không ép đội tăng points để giữ một forecast không còn giả định đúng.
+**Hint:** Adjust capacity and plan; never pressure point inflation to defend an outdated forecast.
 
-**Câu hỏi 4:** nếu backlog thay đổi theo phản hồi người dùng?
+**Q4:** What if user feedback changes the backlog?
 
-**Gợi ý:** dự báo lại **phạm vi còn giá trị**, không coi việc bỏ PBI vì giả thuyết sai là đã sản xuất thêm points.
+**Hint:** Re-forecast **remaining valuable scope**, never counting dropped items as completed points.
 
-## 36. Bài tập 5 — Thiết kế scorecard chống tối ưu một chiều
+## 36. Exercise 5 — Designing a Scorecard Against One-Dimensional Optimization
 
-**Tình huống:** một lãnh đạo muốn “tăng tốc độ giao tính năng” trong nền tảng học, nhưng gần đây lỗi lưu tiến độ tăng.
+**Scenario:** An executive wants to “speed up feature delivery” on the learning platform, yet progress-loss bugs recently surged.
 
-Hãy đề xuất ba lớp phép đo:
+Propose three measurement layers:
 
-| Lớp | Gợi ý câu trả lời |
+| Layer | Suggested Metrics |
 |---|---|
-| **Flow outcome** | Cycle time từ bắt đầu tới Done, blocked time và work item age của PBI tương đương. |
-| **Product outcome** | Tỷ lệ học viên hoàn tất đúng hoạt động học có ý nghĩa; thời gian tìm lại bài đã học. |
-| **Quality/human guardrails** | Lỗi mất tiến độ, lỗi phân quyền, tỷ lệ kiểm chứng đạt DoD và giờ làm ngoài ca. |
+| **Flow outcome** | Cycle time from start to Done, blocked time, and work item age of comparable PBIs. |
+| **Product outcome** | Share of learners completing valid meaningful activities; time to relocate studied lessons. |
+| **Quality/human guardrails** | Progress-loss bugs, permission leaks, DoD verification pass rates, and overtime hours. |
 
-**Câu hỏi phụ:** nếu cycle time giảm từ 12 xuống 8 ngày làm việc, nhưng lỗi mất tiến độ tăng, có thể kết luận chuyển đổi thành công?
+**Follow-up:** If cycle time falls from 12 to 8 working days while progress-loss bugs climb, can transformation be declared successful?
 
-**Gợi ý:** không. Cần điều tra chất lượng, dừng/điều chỉnh phần thử gây hại và giữ tiêu chuẩn bắt buộc. **Tốc độ chỉ có ích khi phần giá trị được giao đúng và an toàn**.
+**Hint:** No. Investigate quality, pause/adjust harmful trials, and uphold mandatory standards. **Speed helps only when delivered value is right and safe.**
 
-### 36.1. Phép đo về giá trị không thay nhiệm vụ lắng nghe
+### 36.1. Outcome Metrics Never Replace Listening
 
-Nếu tỷ lệ học viên quay lại tăng, vẫn cần xem:
+If learner return rates climb, still check:
 
-- Người dùng nào hưởng lợi, nhóm nào gặp khó?
-- Có chiến dịch hoặc thay đổi nội dung gây biến động?
-- Có vấn đề accessibility hoặc riêng tư chưa được đo?
-- Kết quả có duy trì sau một cửa sổ hợp lý?
+- Who benefits, and which groups struggle?
+- Did marketing pushes or content edits confound results?
+- Do unmeasured accessibility or privacy gaps exist?
+- Do gains hold over an adequate window?
 
-Một chỉ số outcome **không miễn trừ yêu cầu hiểu người dùng**.
+One outcome metric **never exempts teams from understanding users**.
 
-## 37. Bảng phản mẫu và cách sửa
+## 37. Anti-Patterns and Fixes Table
 
-| Phản mẫu | Biểu hiện | Cách xử lý phù hợp |
+| Anti-Pattern | Symptom | Appropriate Fix |
 |---|---|---|
-| **Velocity phải tăng 10–20% mỗi Sprint.** | Target tăng theo cấp số nhân bất kể năng lực. | Dùng velocity cục bộ để forecast, xác định nút thắt và outcome cần cải thiện. |
-| **Đội nào nhiều points hơn thì giỏi hơn.** | Xếp hạng A/B bằng điểm tuyệt đối. | Không so thang điểm riêng; xem giá trị, flow và rủi ro trong bối cảnh. |
-| **Points/người là năng suất.** | Chia velocity cho headcount để thưởng/phạt. | Không cá nhân hóa points; đánh giá đóng góp phù hợp vai trò và hợp tác. |
-| **Story point là giờ/người.** | Quy đổi 1 point = 4 giờ cho mọi đội. | Phân biệt ước lượng tương đối và capacity/time. |
-| **Scrum bắt buộc dùng Planning Poker.** | Xem không có points là “không chuẩn Scrum”. | Scrum Guide không yêu cầu story points hay velocity. |
-| **Sprint Goal là đạt đúng N points.** | Chọn ticket dễ để lấp quota. | Đặt mục tiêu giá trị và Increment dùng được. |
-| **Chỉ số tăng nghĩa là outcome tăng.** | Báo ROI từ points. | Đo hành vi người dùng, chất lượng và chi phí phù hợp. |
-| **Cộng điểm qua các đội.** | “Velocity chương trình = 80” từ các thang khác. | Dự báo lát tích hợp và phụ thuộc với dữ liệu flow tương ứng. |
-| **Ước lượng lại cuối Sprint để báo điểm cao.** | Sửa lịch sử sau khi biết công thực. | Giữ lịch sử, minh bạch thay đổi ước lượng và mục đích. |
-| **Cộng điểm hạng mục gần Done.** | “Đã 80%, ghi 80% points.” | Chỉ tính PBI đạt DoD theo chính sách. |
-| **Chia task kỹ thuật chỉ để tăng points.** | DTO, controller, test là các “story” cộng điểm. | Chia theo lát giá trị và khả năng kiểm chứng. |
-| **Giữ WIP cao để mọi người bận.** | Hàng chờ review dài, ít Increment dùng được. | Giới hạn WIP, hỗ trợ hoàn thành và gỡ blocker. |
-| **Dời kiểm thử sang Sprint sau.** | Velocity tăng, DoD giảm. | Giữ Definition of Done và chất lượng tích hợp. |
-| **Che sự cố để bảo vệ KPI.** | Việc khẩn không được ghi nhận. | Minh bạch công việc không dự báo và ưu tiên theo rủi ro. |
-| **Không đầu tư CI/refactoring vì ít points.** | Nợ kỹ thuật và lỗi tích hợp tăng. | Xem năng lực thay đổi, lỗi và tác động dài hạn. |
-| **Biến throughput thành quota mới.** | Chia ticket thật nhỏ để đóng nhiều. | Dùng throughput như dữ liệu flow, cùng DoD và loại việc. |
-| **Dùng cycle time để phạt cá nhân.** | Người tránh nhận item khó. | Phân tích hệ thống, rủi ro, phân phối và blocker. |
-| **Một Sprint thấp là đội yếu.** | Chỉ nhìn điểm cuối kỳ. | Xem bối cảnh, biến động, DoD và outcome. |
-| **Giấu thay đổi thang ước lượng.** | Đồ thị tăng sau khi tăng điểm PBI. | Ghi mốc, lý do và giới hạn so sánh. |
-| **Lấy forecast làm bảo đảm.** | 73/24 = “chắc chắn đúng 3 Sprint”. | Báo phạm vi điều kiện và cập nhật theo dữ liệu mới. |
-| **Coi SLE là SLA bắt buộc.** | Dự báo percentile bị dùng như cam kết hợp đồng. | Phân biệt kỳ vọng flow và nghĩa vụ được thỏa thuận. |
-| **Đánh giá mọi đội bằng một scorecard cứng.** | Bỏ qua loại sản phẩm, rủi ro và nhiệm vụ. | Chọn metric từ Product Goal, outcome và bối cảnh. |
-| **Chỉ báo số thành công.** | Dashboard đẹp nhưng lỗi/rework không được xem. | Báo cả guardrails, độ không chắc và kết quả trái chiều. |
-| **Ép tăng points bằng làm thêm giờ.** | Kiệt sức, lỗi và tải trực tăng. | Bảo vệ nhịp bền vững, xem capacity và phụ thuộc. |
-| **Đào tạo story point thay vì sửa KPI thưởng.** | Động cơ xấu vẫn tồn tại. | Thay chính sách dùng số liệu ở đúng cấp quản trị. |
+| **Velocity must grow 10–20% per Sprint.** | Exponential quotas ignoring capacity limits. | Use local velocity to forecast; identify bottlenecks and outcomes to improve. |
+| **Higher-point team is better.** | Ranking A vs. B on raw points. | Never compare separate scales; inspect value, flow, and risk in context. |
+| **Points/person equals productivity.** | Dividing velocity by headcount for bonuses. | Keep points collective; evaluate role-fit contribution and teamwork. |
+| **Story points equal hours/person.** | Enforcing 1 point = 4 hours company-wide. | Separate relative sizing from capacity/time. |
+| **Scrum mandates Planning Poker.** | Calling point-free teams “non-Scrum.” | Scrum Guide requires neither story points nor velocity. |
+| **Sprint Goal is closing N points.** | Grabbing easy tickets to fill quotas. | Anchor Sprint Goals on value and usable Increments. |
+| **Higher points prove higher outcome.** | Reporting ROI from story points. | Measure user behavior, quality, and costs properly. |
+| **Summing points across teams.** | “Program velocity = 80” across distinct scales. | Forecast integrated slices and dependencies via flow data. |
+| **Re-estimating at Sprint end for higher scores.** | Rewriting history after effort is known. | Preserve original history; document estimate shifts transparently. |
+| **Crediting points for near-Done items.** | “80% coded, log 80% points.” | Count only PBIs meeting DoD per policy. |
+| **Splitting technical tasks to boost points.** | DTO, controller, tests turned into “stories.” | Split by value slices and verifiable behavior. |
+| **Keeping high WIP so everyone stays busy.** | Long review queues, scarce usable Increments. | Limit WIP, help finish, clear blockers. |
+| **Deferring tests to next Sprint.** | Velocity climbs while DoD drops. | Uphold Definition of Done and integration quality. |
+| **Hiding incidents to protect KPIs.** | Urgent work goes unrecorded. | Make unplanned work visible and prioritize by risk. |
+| **Skipping CI/refactoring for low points.** | Technical debt and integration defects pile up. | Track changeability, bugs, and long-term impact. |
+| **Turning throughput into a new quota.** | Splitting tickets ultra-thin to close more. | Read throughput as flow data alongside DoD and work types. |
+| **Using cycle time to punish individuals.** | People avoid difficult items. | Analyze system, risk, distribution, and blockers. |
+| **One low Sprint proves a weak team.** | Judging from a single period. | Inspect context, variance, DoD, and outcomes. |
+| **Hiding estimation scale shifts.** | Chart jumps after raising PBI points. | Annotate dates, rationale, and comparison boundaries. |
+| **Treating forecasts as guarantees.** | 73/24 = “definitely 3 Sprints.” | Communicate conditional ranges and refresh with new facts. |
+| **Treating SLE as binding SLA.** | Percentile expectations forced as contracts. | Separate flow expectations from agreed obligations. |
+| **Judging all teams by one rigid scorecard.** | Ignoring product type, risk, and mission. | Tailor metrics to Product Goal, outcomes, and context. |
+| **Reporting only green numbers.** | Pretty dashboards hiding bugs/rework. | Report guardrails, uncertainty, and mixed results. |
+| **Pushing points with overtime.** | Burnout, defects, rising on-call load. | Protect sustainable pace, check capacity and dependencies. |
+| **Training story points instead of fixing bonus KPIs.** | Bad incentives survive. | Fix metric governance at the right management level. |
 
-## 38. Checklist cho Scrum Team trước khi dùng velocity
+## 38. Checklist for Scrum Teams Before Using Velocity
 
-### Mục đích và phạm vi
+### Purpose and Scope
 
-- [ ] Đội có xác định velocity nhằm **hỗ trợ forecast cục bộ**, không phải xếp hạng?
-- [ ] Cách ước lượng và PBI tham chiếu được đội hiểu?
-- [ ] Đội biết Scrum **không bắt buộc** story points hoặc velocity?
-- [ ] Dữ liệu được dùng để hỗ trợ Sprint Goal và Product Goal, không thay thế chúng?
-- [ ] Ai sẽ xem dữ liệu và dùng nó ra quyết định gì đã rõ?
+- [ ] Does the team use velocity strictly for **local forecasting**, never ranking?
+- [ ] Are sizing rules and reference PBIs understood across the team?
+- [ ] Does the team know Scrum **does not require** story points or velocity?
+- [ ] Does data support the Sprint Goal and Product Goal rather than replacing them?
+- [ ] Is it explicit who sees the data and what decisions it informs?
 
-### Tính đúng của cách ghi
+### Recording Accuracy
 
-- [ ] Chỉ PBI đạt Definition of Done mới được tính Done theo chính sách?
-- [ ] Không cộng points hạng mục đang dở hoặc tính trùng qua Sprint?
-- [ ] Mọi thay đổi DoD, thang ước lượng, cách chia PBI được ghi lại?
-- [ ] Có phân biệt PBI bị hủy do ưu tiên thay đổi với PBI đã giao?
-- [ ] Công việc sự cố, bảo mật, mentoring và chất lượng vẫn được nhìn thấy?
+- [ ] Do only PBIs meeting the Definition of Done count as Done per policy?
+- [ ] Are unfinished or carryover items prevented from partial credit or double-counting?
+- [ ] Are changes to DoD, sizing scales, or slicing logged clearly?
+- [ ] Are priority-canceled PBIs separated from delivered PBIs?
+- [ ] Are incidents, security, mentoring, and quality work kept visible?
 
-### Dự báo
+### Forecasting
 
-- [ ] Xem nhiều Sprint thay vì một điểm dữ liệu bất thường?
-- [ ] Có cân nhắc nghỉ phép, công việc không dự báo, phụ thuộc và môi trường?
-- [ ] Forecast được truyền đạt như **kịch bản có điều kiện**, không ngày chắc chắn giả?
-- [ ] Nếu backlog thay đổi, có cập nhật forecast thay vì bảo vệ con số cũ?
-- [ ] Nếu dữ liệu lịch sử yếu, đã cân nhắc throughput/cycle time hoặc thu thêm dữ liệu?
+- [ ] Are multiple Sprints inspected rather than one outlier Sprint?
+- [ ] Are leave, unplanned work, dependencies, and environments accounted for?
+- [ ] Are forecasts communicated as **conditional scenarios**, not false hard dates?
+- [ ] When backlog shifts, are forecasts updated rather than defending old numbers?
+- [ ] If historical data is weak, are throughput/cycle time or more data considered?
 
-### Guardrails và hệ quả
+### Guardrails and Consequences
 
-- [ ] Velocity không dùng để thưởng/phạt, xếp hạng đội hoặc cá nhân?
-- [ ] Không ép tăng points bằng giảm DoD hoặc làm thêm giờ?
-- [ ] Có xem lỗi hồi quy, bảo mật, accessibility và độ ổn định vận hành?
-- [ ] Có xem WIP, blocked time, work item age và cycle time khi phù hợp?
-- [ ] Có liên hệ cải tiến với outcome người dùng, không chỉ output?
-- [ ] Đội có thể nêu kết quả xấu và bất định mà không bị trừng phạt?
+- [ ] Is velocity kept completely separate from bonuses, penalties, or team/individual rankings?
+- [ ] Are DoD dilution and overtime avoided when chasing points?
+- [ ] Are regressions, security, accessibility, and operational stability tracked?
+- [ ] Are WIP, blocked time, work item age, and cycle time checked where helpful?
+- [ ] Are improvements tied to user outcomes rather than output alone?
+- [ ] Can the team report bad results and uncertainty without retaliation?
 
-## 39. Checklist cho người quản lý và Product Owner khi xem báo cáo Agile
+## 39. Checklist for Managers and Product Owners Reading Agile Reports
 
-### Khi thấy hai đội có points khác nhau
+### When Two Teams Show Different Points
 
-- [ ] Có tránh kết luận đội nhiều points hơn tạo nhiều giá trị hoặc năng suất hơn?
-- [ ] Đã kiểm tra hai đội có cùng mục tiêu, loại công việc và DoD theo rủi ro không?
-- [ ] Có hỏi các hàng chờ, phụ thuộc và năng lực thực trước khi phân bổ nhân sự?
-- [ ] Có ưu tiên chia sẻ thực hành tạo hiệu quả thay vì xếp hạng?
-- [ ] Có xem mục tiêu sản phẩm và Increment tích hợp xuyên đội?
+- [ ] Avoid concluding higher points mean more value or productivity?
+- [ ] Check whether both teams share goals, work types, and risk-based DoDs?
+- [ ] Inspect queues, dependencies, and real capacity before shifting staffing?
+- [ ] Prioritize sharing effective practices rather than ranking teams?
+- [ ] Inspect product goals and integrated cross-team Increments?
 
-### Khi thấy velocity giảm
+### When Velocity Drops
 
-- [ ] Có hỏi bối cảnh, biến động năng lực và độ tin cậy dữ liệu?
-- [ ] Có phân biệt một Sprint bất thường với xu hướng dài hơn?
-- [ ] Có xem những việc quan trọng không được gán points?
-- [ ] Có giữ quyền phản biện và khả năng kiểm tra nguyên nhân?
-- [ ] Có tránh yêu cầu đổi điểm hoặc mở thêm việc chỉ để giữ đồ thị?
+- [ ] Ask about context, capacity changes, and data reliability?
+- [ ] Distinguish a single unusual Sprint from a sustained trend?
+- [ ] Account for critical unpointed work?
+- [ ] Protect honest challenge and root-cause inquiry?
+- [ ] Refrain from pressuring point inflation or extra starts just to prop charts?
 
-### Khi muốn cải thiện delivery
+### When Wanting Better Delivery
 
-- [ ] Mục tiêu được phát biểu bằng **giá trị, chất lượng, thời gian phản hồi hoặc dự báo**?
-- [ ] Đã xác định ràng buộc cần tuân thủ như hợp đồng và an toàn?
-- [ ] Có thí nghiệm nhỏ với baseline, owner, phép đo, guardrails và mốc Check?
-- [ ] Có người có quyền gỡ blocker ở cấp liên đội hoặc governance?
-- [ ] Có thể **sửa/dừng cách thử** nếu dữ liệu không ủng hộ?
-- [ ] KPI nhân sự hoặc chính sách tài chính có đang vô tình khuyến khích tăng điểm giả?
+- [ ] Frame goals around **value, quality, feedback speed, or predictability**?
+- [ ] Identify real constraints like contracts and safety?
+- [ ] Run small experiments with baseline, owner, metrics, guardrails, and Check date?
+- [ ] Assign authorized owners to clear cross-team or governance blockers?
+- [ ] Stay willing to **adjust or stop** trials unsupported by data?
+- [ ] Audit whether HR KPIs or budgeting policies inadvertently reward point inflation?
 
-Checklist không phải mẫu kiểm toán bắt buộc. Mục tiêu là dùng số liệu để **ra quyết định tốt và giữ tính minh bạch**, không thêm một nghi thức báo cáo.
+This checklist is not a mandatory audit template. Use metrics to **make sound decisions and maintain transparency**, not add reporting bureaucracy.
 
-## 40. Câu hỏi thường gặp
+## 40. Frequently Asked Questions
 
-### 40.1. Có nên bỏ hoàn toàn story points?
+### 40.1. Should We Abolish Story Points Completely?
 
-**Không có yêu cầu chung phải bỏ hay phải giữ.** Nếu đội thấy ước lượng tương đối giúp thảo luận bất định và forecast hữu ích với chi phí hợp lý, có thể tiếp tục. Nếu nó tạo nhiều nghi thức, bị dùng để phạt hoặc dữ liệu throughput/cycle time đã đủ, đội có thể thử phương án khác.
+**No universal rule demands dropping or keeping them.** If relative sizing aids uncertainty discussions and useful forecasts at low overhead, keep it. If it fuels rituals, punitive KPIs, or throughput/cycle time already suffices, try an alternative.
 
-### 40.2. Velocity tăng có thể là dấu hiệu tốt không?
+### 40.2. Can Rising Velocity Ever Be a Good Sign?
 
-**Có thể**, nếu cách đo không đổi, năng lực và dòng công việc thực sự cải thiện; nhưng phải xem chất lượng, WIP, rủi ro và outcome để tránh kết luận sai. Tăng points tự nó **không phải mục tiêu cuối**.
+**Yes**, when measurement stays consistent and real capability/flow improves—yet inspect quality, WIP, risk, and outcomes to avoid false conclusions. Higher points alone **are never the final goal**.
 
-### 40.3. Velocity ổn định có phải đội không cải tiến?
+### 40.3. Does Flat Velocity Mean the Team Is Not Improving?
 
-**Không.** Đội có thể tăng chất lượng, giảm lỗi hoặc tạo outcome người dùng tốt hơn với lượng points tương tự. Đội cũng có thể chuyển sang PBI bất định hơn. Cần xem hệ thống và mục tiêu giá trị.
+**No.** A team may raise quality, cut bugs, or drive stronger user outcomes at identical point totals—or tackle higher-uncertainty PBIs. Always inspect the system and value goals.
 
-### 40.4. Có thể dùng story points để xác định giá dự án không?
+### 40.4. Can Story Points Price a Project?
 
-Một doanh nghiệp có thể sử dụng dữ liệu lịch sử để **hỗ trợ forecast chi phí năng lực** trong điều kiện phù hợp. Nhưng không có tỷ giá “một story point bằng X đồng” dùng được giữa mọi đội; phải phân biệt thang ước lượng cục bộ, chi phí thực tế, hợp đồng, rủi ro và bất định.
+Organizations can use historical data to **support capacity-cost forecasts** under fitting conditions. Yet no universal “one point = X dollars” rate exists across teams; separate local estimation scales, actual costs, contracts, risks, and uncertainty.
 
-### 40.5. Nếu Product Owner muốn nhiều PBI hơn trong một Sprint thì sao?
+### 40.5. What If the Product Owner Wants More PBIs in One Sprint?
 
-Hãy cùng xem Sprint Goal, năng lực thực, Definition of Done và giá trị. Có thể **chia lát nhỏ, làm rõ điều kiện và gỡ blocker**, nhưng không dùng áp lực bỏ test hoặc tăng point ước lượng để giả vờ có thêm năng lực.
+Review the Sprint Goal, real capacity, Definition of Done, and value together. **Slice smaller, clarify rules, and clear blockers**—never pressure skipped tests or point inflation to fake extra capacity.
 
-### 40.6. Nếu hai đội cùng ước lượng một backlog thì có so points được không?
+### 40.6. If Two Teams Estimate One Backlog, Can Points Be Compared?
 
-Có thể thảo luận ước lượng để **phối hợp và chia sẻ hiểu biết**, nhưng việc áp cùng tên points chưa chứng minh các đội có cùng thang và điều kiện. So sánh trực tiếp như KPI năng suất vẫn thiếu cơ sở; cần xem loại việc, phụ thuộc, tiêu chuẩn chất lượng và outcome.
+Joint sizing helps **align and share understanding**, yet identical point names do not prove identical scales or conditions. Direct productivity comparisons remain unfounded; inspect work types, dependencies, quality bars, and outcomes.
 
-### 40.7. Vì sao không chỉ dùng cycle time thay velocity?
+### 40.7. Why Not Use Cycle Time Alone Instead of Velocity?
 
-Cycle time trả lời **thời gian một hạng mục đi qua hệ thống**, không trực tiếp cho biết giá trị người dùng, chất lượng hoặc độ khó công việc. Nó cũng có thể bị chơi số nếu team chia ticket khác đi. Nên chọn **bộ tín hiệu nhỏ phù hợp mục tiêu**, không tìm một KPI duy nhất thay thế tất cả.
+Cycle time measures **how long items cross the system**, revealing neither user value, quality, nor work difficulty directly—and can also be gamed by shrinking tickets. Pick a **small balanced signal set fit to goals**, not one silver-bullet KPI.
 
-### 40.8. Một PBI khẩn không có points có nên được ghi nhận?
+### 40.8. Should Urgent Unpointed PBIs Be Tracked?
 
-**Có, công việc và ảnh hưởng tới năng lực phải minh bạch**. Đội có thể dùng loại work item/sự cố riêng, xem tác động tới Sprint Goal, flow và chất lượng. Không cần bịa points chỉ để nó xuất hiện trong bảng thành tích.
+**Yes—work and capacity impact must stay visible.** Use distinct work-item/incident types and inspect impact on Sprint Goal, flow, and quality. Never invent fake points just to put urgent fixes on scoreboards.
 
-### 40.9. Có nên thưởng cho đội giao sản phẩm sớm?
+### 40.9. Should Teams Be Rewarded for Early Delivery?
 
-Chính sách thưởng phải được thiết kế có trách nhiệm theo quy định và quyền thực. Nếu gắn thưởng với **một chỉ số tốc độ đơn lẻ**, tổ chức có thể tạo động cơ giảm chất lượng, giấu lỗi hoặc gây quá tải. Cần xem outcome, hợp tác, an toàn, tính công bằng và những điều nằm trong quyền kiểm soát của đội; không suy ra chính sách thưởng chỉ từ velocity.
+Reward policies must be designed responsibly within governance and real authority. Tying bonuses to **a single speed metric** incentivizes cutting quality, hiding bugs, or burnout. Weigh outcomes, teamwork, safety, fairness, and factors inside team control—never derive pay solely from velocity.
 
-### 40.10. Làm sao nói với stakeholder rằng forecast không chắc chắn?
+### 40.10. How Do We Tell Stakeholders a Forecast Is Uncertain?
 
-Giải thích **giả định, khoảng hoặc kịch bản, yếu tố rủi ro, mốc cập nhật và các lựa chọn khi phạm vi đổi**. Minh bạch bất định không phải thiếu trách nhiệm; nó giúp người quyết định biết khi nào cần điều chỉnh ưu tiên và nguồn lực.
+Explain **assumptions, ranges or scenarios, risk drivers, update cadence, and options if scope shifts**. Surfacing uncertainty is responsible leadership—it equips decision-makers to adjust priorities and funding early.
 
-## 41. Kết luận
+## 41. Conclusion
 
-**Ép velocity tăng liên tục hoặc so sánh story points giữa các nhóm** là sai lầm vì biến một **quy ước ước lượng cục bộ** thành thước đo năng suất và giá trị chung mà nó không được thiết kế để đại diện. Hậu quả có thể là point inflation, chia việc hình thức, Work In Progress tăng, chất lượng bị đẩy ra sau, giảm hợp tác và mất khả năng nói thật về tiến độ.
+**Demanding continuous velocity growth or comparing story points across teams** fails because it turns a **local estimation convention** into a universal productivity and value gauge it was never built to be. Consequences include point inflation, artificial ticket splitting, rising Work In Progress, deferred quality, eroded teamwork, and loss of honest progress visibility.
 
-Velocity có thể hữu ích **để đội tự dự báo trong bối cảnh ổn định**, không phải lời hứa điểm mỗi Sprint hay bảng xếp hạng con người. Những câu hỏi về giao hàng và cải tiến cần thêm **throughput, cycle time, work item age, blocked time, chất lượng, khả năng vận hành và outcome người dùng**, cùng cách đọc dữ liệu có giới hạn và guardrails phù hợp.
+Velocity can help **one team forecast internally in stable conditions**, never serving as a per-Sprint point promise or staff ranking table. Delivery and improvement questions require **throughput, cycle time, work item age, blocked time, quality, operability, and user outcomes**, interpreted carefully with clear limits and guardrails.
 
-Trong **AGILE_DEVELOPMENT**, user story và Product Backlog giúp lựa chọn điều có giá trị; Scrum hướng tới Sprint Goal và Increment đạt Definition of Done; Kanban giúp minh bạch dòng công việc; XP giúp phản hồi kỹ thuật sớm và thay đổi an toàn. Khi số liệu phục vụ **học hỏi, dự báo và quyết định thay vì thưởng/phạt điểm**, nhóm có thể cải thiện khả năng giao giá trị thực mà không phải chạy đua tăng một con số không có ý nghĩa chung giữa các đội.
+Within **AGILE_DEVELOPMENT**, user stories and Product Backlogs select valuable work; Scrum aligns around Sprint Goals and Increments meeting Definition of Done; Kanban makes workflow transparent; XP drives early technical feedback and safe change. When metrics serve **learning, forecasting, and decisions rather than point rewards or punishments**, teams strengthen real value delivery without chasing meaningless point races across teams.

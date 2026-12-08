@@ -1,41 +1,41 @@
-# Chọn mức ngôn ngữ, bytecode bằng `source`, `target` và `release`
+# Selecting Language Level and Bytecode with `source`, `target`, and `release`
 
-Khi biên dịch một dự án Java bằng Apache Ant, bạn cần quyết định mã nguồn được phép sử dụng những tính năng ngôn ngữ nào và tệp `.class` tạo ra có thể chạy trên phiên bản Java nào. Đây là hai yêu cầu liên quan nhưng không giống nhau.
+When compiling a Java project with Apache Ant, you need to decide which language features the source code is allowed to use and which Java version the generated `.class` files can run on. These are two related but distinct requirements.
 
-Task `<javac>` của Ant cung cấp các thuộc tính `source`, `target` và `release` để cấu hình mức tương thích khi biên dịch:
+Ant's `<javac>` task provides the `source`, `target`, and `release` attributes to configure compilation compatibility levels:
 
-- `source` chọn mức ngôn ngữ Java mà trình biên dịch chấp nhận.
-- `target` chọn định dạng bytecode (class file) được tạo ra.
-- `release` chọn một phiên bản Java SE đích và đồng thời giới hạn API nền tảng được phép sử dụng.
+- `source` selects the Java language level accepted by the compiler.
+- `target` selects the bytecode (class file) format generated.
+- `release` selects a target Java SE version and simultaneously restricts the platform APIs allowed to be used.
 
-Với JDK 9 trở lên, `--release` thường là lựa chọn phù hợp nhất khi cần biên dịch cho một phiên bản Java cũ hơn JDK đang dùng. Nếu chỉ đặt `source` và `target`, mã nguồn có thể vô tình sử dụng API chỉ tồn tại trong JDK mới, dẫn đến lỗi khi chạy trên Java cũ.
+With JDK 9 and later, `--release` is usually the most suitable option when compiling for a Java version older than the JDK in use. If you only set `source` and `target`, source code can accidentally use APIs that only exist in the newer JDK, leading to errors when running on older Java.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt mức ngôn ngữ, định dạng bytecode và API nền tảng.
-- Cấu hình `source` và `target` trong task `<javac>`.
-- Dùng `release` để biên dịch cho một phiên bản Java cụ thể.
-- Hiểu giới hạn của `source`/`target` khi biên dịch bằng JDK mới.
-- Chọn cấu hình tương thích phù hợp với JDK và Ant của dự án.
-- Nhận biết lỗi class file version không tương thích khi chạy ứng dụng.
+- Distinguish language level, bytecode format, and platform APIs.
+- Configure `source` and `target` in the `<javac>` task.
+- Use `release` to compile for a specific Java version.
+- Understand the limitations of `source`/`target` when compiling with a newer JDK.
+- Choose compatibility settings appropriate for your project's JDK and Ant versions.
+- Recognize incompatible class file version errors when running an application.
 
-## 1. Ba khái niệm cần phân biệt
+## 1. Three Concepts to Distinguish
 
-Để chọn đúng cấu hình, hãy tách ba câu hỏi:
+To choose the right configuration, separate three questions:
 
-1. **Mã nguồn được phép viết theo cú pháp và tính năng ngôn ngữ nào?** Đây là vai trò của `source`.
-2. **Trình biên dịch tạo ra bytecode theo định dạng của phiên bản Java nào?** Đây là vai trò của `target`.
-3. **Mã nguồn được phép tham chiếu những API Java SE nào?** Đây là phần mà `release` kiểm soát cùng với mức ngôn ngữ và bytecode.
+1. **Which Java syntax and language features may the source code be written with?** This is the role of `source`.
+2. **Which Java version's format should the compiler use to generate bytecode?** This is the role of `target`.
+3. **Which Java SE APIs may the source code reference?** This is what `release` controls alongside language level and bytecode.
 
-Ví dụ, bạn có thể dùng JDK 17 để biên dịch một ứng dụng cần chạy trên Java 11. Mục tiêu không chỉ là tạo class file mà JVM Java 11 đọc được; mã nguồn còn phải tránh gọi API chỉ có từ Java 17 trở lên.
+For example, you might use JDK 17 to compile an application that needs to run on Java 11. The goal is not just to produce class files readable by a Java 11 JVM; the source code must also avoid calling APIs introduced only in Java 17 or later.
 
-### 1.1. `source`: mức ngôn ngữ
+### 1.1. `source`: Language Level
 
-Tùy chọn `-source` của `javac` xác định phiên bản ngôn ngữ Java mà trình biên dịch dùng để kiểm tra mã nguồn. Nó ảnh hưởng đến cú pháp và tính năng ngôn ngữ được chấp nhận.
+The `-source` option of `javac` defines the Java language version the compiler uses to check source code. It affects the syntax and language features accepted.
 
-Ví dụ, khi đặt mức ngôn ngữ Java 8, mã nguồn không thể dùng cú pháp chỉ được giới thiệu ở các phiên bản Java sau đó.
+For example, when set to Java 8 language level, source code cannot use syntax introduced in later Java versions.
 
-Trong Ant:
+In Ant:
 
 ```xml
 <javac srcdir="src"
@@ -44,15 +44,15 @@ Trong Ant:
        includeantruntime="false" />
 ```
 
-Thuộc tính `source` được truyền đến trình biên dịch tương ứng với tùy chọn mức ngôn ngữ. Giá trị phải được JDK đang sử dụng hỗ trợ.
+The `source` attribute is passed to the compiler corresponding to the language level option. The value must be supported by the JDK in use.
 
-`source` không tự bảo đảm chương trình chạy được trên phiên bản Java tương ứng. Nó chủ yếu giới hạn ngôn ngữ được chấp nhận khi biên dịch.
+`source` does not by itself guarantee that the program can run on the corresponding Java version. It primarily restricts the language accepted during compilation.
 
-### 1.2. `target`: định dạng bytecode
+### 1.2. `target`: Bytecode Format
 
-Tùy chọn `-target` yêu cầu `javac` tạo tệp class theo định dạng của một phiên bản Java đích. JVM đọc định dạng class file để nạp và thực thi lớp.
+The `-target` option instructs `javac` to generate class files in the format of a target Java version. The JVM reads the class file format to load and execute classes.
 
-Trong Ant:
+In Ant:
 
 ```xml
 <javac srcdir="src"
@@ -62,19 +62,19 @@ Trong Ant:
        includeantruntime="false" />
 ```
 
-Ở đây, `target="1.8"` yêu cầu tạo bytecode theo định dạng Java 8. JVM Java 8 có thể đọc định dạng này, trong khi một JVM cũ hơn không nhất thiết hỗ trợ.
+Here, `target="1.8"` requests generating bytecode in Java 8 format. A Java 8 JVM can read this format, whereas an older JVM does not necessarily support it.
 
-`target` không tự giới hạn API mà mã nguồn được phép gọi. Nếu dùng JDK mới và chỉ đặt `source="1.8"`, `target="1.8"`, mã nguồn vẫn có nguy cơ tham chiếu API được bổ sung sau Java 8. Khi chạy trên Java 8, lớp có thể nạp được nhưng thất bại khi gọi API không tồn tại.
+`target` does not automatically restrict the APIs source code is allowed to call. If using a newer JDK and only setting `source="1.8"` and `target="1.8"`, source code still risks referencing APIs added after Java 8. When running on Java 8, the class may load but fail when calling a nonexistent API.
 
-### 1.3. `release`: mức phát hành Java đầy đủ
+### 1.3. `release`: Complete Java Release Level
 
-Tùy chọn `--release` của `javac` được giới thiệu từ JDK 9. Nó kết hợp các ràng buộc cần thiết để biên dịch cho một phiên bản Java SE được hỗ trợ:
+The `--release` option of `javac` was introduced in JDK 9. It combines the constraints needed to compile for a supported Java SE version:
 
-- Mức ngôn ngữ tương ứng với phiên bản đích.
-- Định dạng bytecode tương ứng với phiên bản đích.
-- Bộ API Java SE công khai của phiên bản đích.
+- Language level corresponding to the target version.
+- Bytecode format corresponding to the target version.
+- The public Java SE API set of the target version.
 
-Trong Ant, dùng thuộc tính `release` của task `<javac>` khi phiên bản Ant và trình biên dịch hỗ trợ:
+In Ant, use the `release` attribute of the `<javac>` task when supported by the Ant version and compiler:
 
 ```xml
 <javac srcdir="src"
@@ -84,35 +84,35 @@ Trong Ant, dùng thuộc tính `release` của task `<javac>` khi phiên bản A
        includeantruntime="false" />
 ```
 
-Lệnh tương đương về ý nghĩa là:
+The semantically equivalent command is:
 
 ```bash
 javac --release 11 -d build/classes src/Main.java
 ```
 
-Với cấu hình này, JDK mới sẽ từ chối mã nguồn gọi API Java SE chỉ xuất hiện sau Java 11, thay vì chỉ tạo bytecode cũ nhưng vẫn tham chiếu API mới.
+With this configuration, a newer JDK rejects source code that calls Java SE APIs introduced only after Java 11, rather than merely producing older bytecode while still referencing newer APIs.
 
-`release` là cách diễn đạt mục tiêu tương thích rõ ràng hơn khi build bằng JDK 9 trở lên. Không kết hợp `release` với `source` hoặc `target` trong cùng lần gọi `javac`; các tùy chọn này đại diện cho những cách chỉ định mức biên dịch khác nhau và `javac` không cho phép dùng chung với `--release`.
+`release` is a clearer way to express compatibility targets when building with JDK 9 or later. Do not combine `release` with `source` or `target` in the same `javac` invocation; these options represent different ways of specifying compilation levels and `javac` does not allow using them together with `--release`.
 
-## 2. So sánh `source`, `target` và `release`
+## 2. Comparing `source`, `target`, and `release`
 
-| Thuộc tính Ant | Tùy chọn `javac` | Kiểm soát | Giới hạn chính |
+| Ant Attribute | `javac` Option | Controls | Main Limitation |
 |---|---|---|---|
-| `source` | `-source` | Cú pháp và tính năng ngôn ngữ được chấp nhận. | Không quyết định đầy đủ API nền tảng hoặc định dạng bytecode đích. |
-| `target` | `-target` | Định dạng bytecode/class file được tạo. | Không tự giới hạn API nền tảng có thể được tham chiếu. |
-| `release` | `--release` | Mức ngôn ngữ, bytecode và API Java SE của phiên bản đích. | Cần JDK 9 trở lên và phiên bản đích phải nằm trong phạm vi JDK hỗ trợ. |
+| `source` | `-source` | Accepted syntax and language features. | Does not fully determine platform APIs or target bytecode format. |
+| `target` | `-target` | Bytecode/class file format generated. | Does not automatically restrict platform APIs that can be referenced. |
+| `release` | `--release` | Language level, bytecode, and Java SE APIs of the target version. | Requires JDK 9 or later and target version must be within the JDK's supported range. |
 
-Có thể ghi nhớ bằng cách đặt ba câu hỏi:
+You can remember them by asking three questions:
 
 ```text
-source  -> Được viết bằng ngôn ngữ Java mức nào?
-target  -> Tạo class file theo định dạng nào?
-release -> Biên dịch như một bản phát hành Java cụ thể nào?
+source  -> Which Java language level is it written in?
+target  -> Which format should class files be generated in?
+release -> Which specific Java release is it compiled as?
 ```
 
-## 3. Vì sao chỉ đặt `source` và `target` có thể chưa đủ?
+## 3. Why Setting Only `source` and `target` May Not Be Enough
 
-Giả sử bạn dùng JDK 17 để biên dịch chương trình cần chạy trên Java 11:
+Suppose you use JDK 17 to compile a program that needs to run on Java 11:
 
 ```xml
 <javac srcdir="src"
@@ -122,26 +122,26 @@ Giả sử bạn dùng JDK 17 để biên dịch chương trình cần chạy tr
        includeantruntime="false" />
 ```
 
-Hai thuộc tính trên giới hạn mức ngôn ngữ và định dạng bytecode. Tuy nhiên, trình biên dịch vẫn nhìn thấy thư viện nền tảng của JDK 17. Nếu mã nguồn gọi một phương thức chỉ được bổ sung trong Java 17, trình biên dịch có thể chấp nhận lời gọi đó trong khi vẫn tạo class file theo định dạng Java 11.
+The two attributes above restrict the language level and bytecode format. However, the compiler still sees the platform library of JDK 17. If source code calls a method added only in Java 17, the compiler may accept that call while still generating class files in Java 11 format.
 
-Khi chạy trên Java 11, JVM có thể nạp class file nhưng không tìm thấy phương thức hoặc lớp mới được sử dụng. Tùy thời điểm liên kết, ứng dụng có thể gặp lỗi như `NoSuchMethodError` hoặc `NoClassDefFoundError`.
+When running on Java 11, the JVM can load the class file but will fail to find the newly used method or class. Depending on when linking occurs, the application may encounter errors such as `NoSuchMethodError` or `NoClassDefFoundError`.
 
-Ví dụ minh họa vấn đề:
+Example illustrating the issue:
 
 ```java
 public class Example {
     public static void main(String[] args) {
-        // Giả sử API được gọi chỉ có từ một JDK mới hơn phiên bản chạy mục tiêu.
-        // source/target cũ không tự động loại API mới khỏi thư viện JDK đang dùng.
+        // Suppose the called API only exists starting in a JDK newer than the target runtime version.
+        // Older source/target does not automatically exclude newer APIs from the JDK library in use.
     }
 }
 ```
 
-Không cần ghi nhớ một API cụ thể để hiểu vấn đề. Điều cần nhớ là bytecode tương thích không đồng nghĩa với API tương thích.
+You do not need to memorize a specific API to understand the problem. What matters is remembering that compatible bytecode does not equate to compatible APIs.
 
-### 3.1. `--release` giải quyết vấn đề API như thế nào?
+### 3.1. How `--release` Solves the API Problem
 
-Với JDK 17, thay cấu hình `source`/`target` bằng `release`:
+With JDK 17, replace the `source`/`target` configuration with `release`:
 
 ```xml
 <javac srcdir="src"
@@ -150,66 +150,66 @@ Với JDK 17, thay cấu hình `source`/`target` bằng `release`:
        includeantruntime="false" />
 ```
 
-Lúc này, trình biên dịch sử dụng tập API Java SE dành cho Java 11. Nếu mã nguồn tham chiếu API chỉ có trong Java 17, quá trình biên dịch báo lỗi. Nhờ vậy, lỗi tương thích API được phát hiện ngay trong bước build thay vì chờ đến khi chạy trên JVM cũ.
+At this point, the compiler uses the Java SE API set for Java 11. If source code references an API only present in Java 17, compilation reports an error. Thus, API compatibility errors are caught right during the build step instead of waiting until execution on an older JVM.
 
-`--release` áp dụng cho API nền tảng Java SE. Nó không tự kiểm tra mọi thư viện bên thứ ba. Nếu dự án dùng một thư viện ngoài, bạn vẫn phải chọn phiên bản thư viện tương thích với Java đích và cấu hình dependency phù hợp.
+`--release` applies to Java SE platform APIs. It does not automatically verify every third-party library. If the project uses an external library, you still must choose a library version compatible with the target Java version and configure dependencies appropriately.
 
-## 4. Bytecode và khả năng tương thích JVM
+## 4. Bytecode and JVM Compatibility
 
-Tệp `.class` có cấu trúc định dạng và một số phiên bản được biểu diễn bằng số major version. JVM dùng thông tin này để xác định có hỗ trợ class file hay không.
+A `.class` file has a structured format and a version number represented by a major version number. The JVM uses this information to determine whether it supports the class file.
 
-Một số giá trị thường gặp:
+Common values:
 
-| Phiên bản Java | Major version của class file |
+| Java Version | Class File Major Version |
 |---|---:|
 | Java 8 | 52 |
 | Java 11 | 55 |
 | Java 17 | 61 |
 | Java 21 | 65 |
 
-JVM của phiên bản Java mới thường đọc được class file của phiên bản cũ hơn, trong phạm vi tương thích mà JVM hỗ trợ. JVM cũ không đọc được class file được tạo cho một phiên bản mới hơn.
+A newer Java version's JVM can generally read class files from older versions, within the compatibility range supported by that JVM. An older JVM cannot read class files generated for a newer version.
 
-Ví dụ, nếu lớp được biên dịch thành class file Java 17 rồi chạy bằng Java 11, JVM Java 11 có thể báo lỗi:
+For example, if a class is compiled into a Java 17 class file and then run with Java 11, the Java 11 JVM may report:
 
 ```text
 java.lang.UnsupportedClassVersionError
 ```
 
-Thông báo thường cho biết class file có phiên bản mới hơn phiên bản mà runtime hỗ trợ.
+The message typically states that the class file has a newer version than the version supported by the runtime.
 
-### 4.1. Class file version không phải phiên bản JDK cài đặt
+### 4.1. Class File Version Is Not the Installed JDK Version
 
-JDK dùng để biên dịch và JVM dùng để chạy có thể là hai phiên bản khác nhau. Ví dụ:
+The JDK used to compile and the JVM used to run can be two different versions. For example:
 
 ```text
-Máy build: JDK 17
-Mức biên dịch: Java 11
-Máy chạy: JVM 11
+Build machine: JDK 17
+Compilation level: Java 11
+Runtime machine: JVM 11
 ```
 
-Đây là tình huống hợp lệ nếu chương trình và tất cả thư viện phụ thuộc tương thích Java 11. Dùng JDK mới để build không bắt buộc sản phẩm phải yêu cầu đúng phiên bản JDK đó, miễn là mức biên dịch và API được giới hạn đúng.
+This is a valid situation if the program and all dependent libraries are compatible with Java 11. Using a newer JDK to build does not force the product to require that exact JDK version, provided compilation level and APIs are properly constrained.
 
-### 4.2. Kiểm tra class file version
+### 4.2. Checking Class File Version
 
-Công cụ `javap` có thể hiển thị thông tin phiên bản class file:
+The `javap` tool can display class file version information:
 
 ```bash
 javap -verbose build/classes/com/example/Main.class
 ```
 
-Trong kết quả, tìm dòng `major version`. Ví dụ `major version: 55` tương ứng với định dạng class file Java 11.
+In the output, look for the `major version` line. For example, `major version: 55` corresponds to Java 11 class file format.
 
-Bạn cũng có thể kiểm tra phiên bản runtime:
+You can also check the runtime version:
 
 ```bash
 java -version
 ```
 
-Nếu ứng dụng báo `UnsupportedClassVersionError`, hãy so sánh major version của lớp với khả năng hỗ trợ của JVM đang chạy.
+If the application reports `UnsupportedClassVersionError`, compare the class's major version against what the running JVM supports.
 
-## 5. Cấu hình `source` và `target` trong Ant
+## 5. Configuring `source` and `target` in Ant
 
-Với JDK chưa hỗ trợ `--release`, hoặc khi cần kiểm soát riêng mức ngôn ngữ và bytecode, có thể dùng `source` và `target`:
+With JDKs that do not support `--release`, or when separate control over language level and bytecode is needed, `source` and `target` can be used:
 
 ```xml
 <project name="source-target-demo" default="compile" basedir=".">
@@ -228,25 +228,25 @@ Với JDK chưa hỗ trợ `--release`, hoặc khi cần kiểm soát riêng m�
 </project>
 ```
 
-Khi chạy `ant compile`, Ant gọi trình biên dịch với mức ngôn ngữ Java 8 và định dạng bytecode Java 8.
+When running `ant compile`, Ant invokes the compiler with Java 8 language level and Java 8 bytecode format.
 
-### 5.1. Nên đặt `source` và `target` cùng mức
+### 5.1. `source` and `target` Should Be Set to the Same Level
 
-Trong đa số dự án, hai giá trị nên giống nhau:
+In most projects, the two values should be identical:
 
 ```xml
 <javac source="11" target="11" ... />
 ```
 
-Nếu đặt `source` cao hơn `target`, bạn có thể cho phép cú pháp hoặc tính năng ngôn ngữ mà định dạng bytecode đích không thể biểu diễn. `javac` có các giới hạn riêng về cặp phiên bản hợp lệ và có thể từ chối cấu hình không hỗ trợ.
+If `source` is set higher than `target`, you may allow syntax or language features that the target bytecode format cannot represent. `javac` has its own restrictions on valid version pairs and may reject unsupported configurations.
 
-Nếu đặt `source` thấp hơn `target`, buildfile có thể tạo bytecode mới hơn mức ngôn ngữ cần thiết, làm giảm khả năng chạy trên các JVM cũ. Trừ khi có lý do đặc biệt, hãy giữ hai giá trị bằng nhau hoặc dùng `release`.
+If `source` is set lower than `target`, the buildfile may produce bytecode newer than the required language level, reducing compatibility with older JVMs. Unless there is a special reason, keep both values equal or use `release`.
 
-### 5.2. Giới hạn API khi dùng JDK cũ
+### 5.2. Restricting APIs When Using Older JDKs
 
-Khi dùng `source` và `target` để biên dịch cho nền tảng cũ hơn JDK hiện tại, cần bảo đảm trình biên dịch tham chiếu đúng API của nền tảng đích. Nếu chỉ dùng thư viện của JDK đang cài, mã nguồn vẫn có thể gọi API mới.
+When using `source` and `target` to compile for a platform older than the current JDK, ensure the compiler references the target platform's APIs properly. If only the installed JDK's library is used, source code can still call newer APIs.
 
-Trước JDK 9, cách xử lý thường là dùng `bootclasspath` trỏ đến thư viện nền tảng của JDK đích, khi bộ JDK đó cung cấp thư viện phù hợp. Ví dụ khái quát:
+Prior to JDK 9, the common approach was using `bootclasspath` pointing to the target JDK's platform libraries, when that JDK provided appropriate libraries. Conceptual example:
 
 ```xml
 <javac srcdir="src"
@@ -257,11 +257,11 @@ Trước JDK 9, cách xử lý thường là dùng `bootclasspath` trỏ đến 
        includeantruntime="false" />
 ```
 
-Đường dẫn `rt.jar` chỉ phù hợp với các JDK cũ có cấu trúc đó. Từ JDK 9, hệ thống module thay đổi cách tổ chức thư viện nền tảng và không còn `rt.jar` theo cách cũ. Với JDK 9 trở lên, ưu tiên `release` thay cho việc tự cấu hình bootclasspath để mô phỏng API nền tảng.
+The `rt.jar` path only applies to older JDKs with that layout. Starting with JDK 9, the module system changed how platform libraries are organized and `rt.jar` no longer exists in the old way. With JDK 9 and later, prefer `release` over manually configuring bootclasspath to simulate platform APIs.
 
-## 6. Dùng `release` trong task `<javac>`
+## 6. Using `release` in the `<javac>` Task
 
-Nếu máy build dùng JDK 9 trở lên và phiên bản Ant hỗ trợ thuộc tính `release`, đây thường là cấu hình nên chọn:
+If the build machine uses JDK 9 or later and the Ant version supports the `release` attribute, this is usually the preferred configuration:
 
 ```xml
 <project name="release-demo" default="compile" basedir=".">
@@ -280,30 +280,30 @@ Nếu máy build dùng JDK 9 trở lên và phiên bản Ant hỗ trợ thuộc 
 </project>
 ```
 
-Ở đây, property `java.release` cho phép thay đổi phiên bản Java mục tiêu tại một nơi. Có thể truyền mức khác khi chạy:
+Here, the `java.release` property allows changing the target Java version in one place. Another level can be passed at runtime:
 
 ```bash
 ant -Djava.release=11 compile
 ```
 
-Buildfile sẽ yêu cầu trình biên dịch biên dịch cho Java 11. Phiên bản đích phải nằm trong phạm vi `--release` mà JDK đang dùng hỗ trợ.
+The buildfile will instruct the compiler to compile for Java 11. The target version must be within the `--release` range supported by the JDK in use.
 
-### 6.1. Yêu cầu phiên bản Ant và JDK
+### 6.1. Ant and JDK Version Requirements
 
-`--release` là tùy chọn của `javac` từ JDK 9. Thuộc tính `release` của task `<javac>` có trong các phiên bản Ant hỗ trợ tính năng này (Ant 1.9.8 trở lên). Nếu Ant quá cũ, nó có thể không nhận ra thuộc tính `release`.
+`--release` is a `javac` option available since JDK 9. The `release` attribute of the `<javac>` task is available in Ant versions that support this feature (Ant 1.9.8 and later). If Ant is too old, it may not recognize the `release` attribute.
 
-Kiểm tra phiên bản công cụ:
+Check tool versions:
 
 ```bash
 ant -version
 javac -version
 ```
 
-Nếu cần `release` nhưng Ant đang dùng chưa hỗ trợ thuộc tính này, hãy nâng cấp Ant. Một cách khác là cấu hình compiler argument phù hợp, nhưng chỉ dùng khi hiểu rõ compiler adapter và cách Ant chuyển các đối số cho `javac`.
+If `release` is needed but the Ant version in use does not support the attribute yet, upgrade Ant. Another option is configuring an appropriate compiler argument, but only use this when you thoroughly understand the compiler adapter and how Ant passes arguments to `javac`.
 
-### 6.2. Không trộn `release` với `source`/`target`
+### 6.2. Do Not Mix `release` with `source`/`target`
 
-Không viết cấu hình như sau:
+Do not write configurations like this:
 
 ```xml
 <javac srcdir="src"
@@ -313,100 +313,100 @@ Không viết cấu hình như sau:
        release="11" />
 ```
 
-`javac` không cho phép kết hợp `--release` với `-source` hoặc `-target`. Hãy chọn một trong hai cách:
+`javac` does not allow combining `--release` with `-source` or `-target`. Choose one of the two approaches:
 
 ```xml
-<!-- Cách 1: JDK 9+ và Ant hỗ trợ release -->
+<!-- Approach 1: JDK 9+ and Ant supports release -->
 <javac srcdir="src" destdir="build/classes" release="11" />
 ```
 
 ```xml
-<!-- Cách 2: dùng source và target -->
+<!-- Approach 2: use source and target -->
 <javac srcdir="src" destdir="build/classes" source="11" target="11" />
 ```
 
-Với JDK 9 trở lên, cách thứ nhất thường bảo đảm mục tiêu tương thích API tốt hơn.
+With JDK 9 and later, the first approach generally ensures better API compatibility targets.
 
-## 7. Chọn cấu hình theo môi trường build
+## 7. Choosing Configuration Based on the Build Environment
 
-Không phải dự án nào cũng dùng cùng một phiên bản JDK hoặc Ant. Hãy chọn cấu hình dựa trên công cụ có sẵn và phiên bản Java thấp nhất mà ứng dụng cần hỗ trợ.
+Not every project uses the same JDK or Ant version. Choose the configuration based on available tools and the lowest Java version the application must support.
 
-| Môi trường biên dịch | Cách cấu hình phù hợp | Ghi chú |
+| Compilation Environment | Appropriate Configuration | Notes |
 |---|---|---|
-| JDK 8, build cho Java 8 | `source="1.8" target="1.8"`. | JDK 8 chỉ có API Java 8 nên không có API mới hơn để vô tình gọi. |
-| JDK 8, build cho Java cũ hơn | `source` + `target` và bootclasspath của JDK đích. | Cần đúng thư viện nền tảng của phiên bản Java đích. |
-| JDK 11/17/21, build cho phiên bản Java được hỗ trợ | `release="N"`. | Giới hạn ngôn ngữ, bytecode và API Java SE. |
-| JDK mới, Ant chưa hỗ trợ thuộc tính `release` | Nâng cấp Ant hoặc cấu hình compiler argument có kiểm soát. | Không giả định Ant cũ hiểu thuộc tính mới. |
+| JDK 8, building for Java 8 | `source="1.8" target="1.8"`. | JDK 8 only has Java 8 APIs so there are no newer APIs to call accidentally. |
+| JDK 8, building for older Java | `source` + `target` and target JDK's bootclasspath. | Requires the exact platform library of the target Java version. |
+| JDK 11/17/21, building for a supported Java version | `release="N"`. | Constrains language, bytecode, and Java SE APIs. |
+| Newer JDK, Ant does not support `release` attribute | Upgrade Ant or configure controlled compiler arguments. | Do not assume older Ant understands newer attributes. |
 
-### 7.1. Dự án chỉ hỗ trợ một phiên bản Java
+### 7.1. Project Supporting Only One Java Version
 
-Nếu ứng dụng chỉ hỗ trợ Java 17, có thể đặt `release="17"` làm mặc định trong buildfile:
+If the application only supports Java 17, you can set `release="17"` as the default in the buildfile:
 
 ```xml
 <property name="java.release" value="17" />
 ```
 
-Sau đó tất cả target biên dịch dùng chung property này. Điều đó giúp các module tránh vô tình dùng mức Java khác nhau.
+Then all compilation targets share this property. This prevents modules from accidentally using different Java levels.
 
-### 7.2. Dự án cần hỗ trợ nhiều phiên bản Java
+### 7.2. Project Supporting Multiple Java Versions
 
-Nếu phát hành nhiều biến thể cho các runtime khác nhau, hãy tạo cấu hình build riêng hoặc truyền property đích cho từng lần build. Ví dụ:
+If releasing multiple variants for different runtimes, create separate build configurations or pass the target property for each build. For example:
 
 ```bash
 ant -Djava.release=11 compile
 ant -Djava.release=17 compile
 ```
 
-Mỗi lần build nên ghi sản phẩm vào thư mục đầu ra riêng nếu hai biến thể cần tồn tại đồng thời:
+Each build should write outputs to a separate directory if two variants need to coexist:
 
 ```xml
 <property name="build.dir" value="build" />
 <property name="classes.dir" value="${build.dir}/java-${java.release}/classes" />
 ```
 
-Nếu dùng cùng một thư mục class output cho nhiều release, các tệp được tạo từ lần trước có thể còn sót và gây nhầm lẫn. Hãy dọn hoặc phân tách đầu ra theo phiên bản.
+If using the same class output directory for multiple releases, files generated from the previous run may remain and cause confusion. Clean or separate outputs by version.
 
-## 8. Kiểm tra và xử lý lỗi tương thích
+## 8. Checking and Troubleshooting Compatibility Errors
 
 ### 8.1. `UnsupportedClassVersionError`
 
-Lỗi này thường xảy ra khi JVM chạy cũ hơn định dạng class file mà chương trình yêu cầu.
+This error typically occurs when the running JVM is older than the class file format required by the program.
 
-Ví dụ thông báo:
+Example message:
 
 ```text
 java.lang.UnsupportedClassVersionError:
 ... has been compiled by a more recent version of the Java Runtime
 ```
 
-Cách xử lý:
+Resolution:
 
-1. Xác định JVM thực tế đang chạy bằng `java -version`.
-2. Kiểm tra class file bằng `javap -verbose`.
-3. Hạ mức `release` xuống phiên bản runtime cần hỗ trợ, nếu JDK hiện tại hỗ trợ mức đó.
-4. Hoặc nâng cấp runtime nếu ứng dụng được phép yêu cầu Java mới hơn.
-5. Biên dịch lại toàn bộ module và kiểm tra cả thư viện phụ thuộc.
+1. Identify the actual JVM running via `java -version`.
+2. Inspect the class file using `javap -verbose`.
+3. Lower `release` to the runtime version to support, if supported by the current JDK.
+4. Or upgrade the runtime if the application is permitted to require newer Java.
+5. Recompile all modules and check dependent libraries as well.
 
-### 8.2. `NoSuchMethodError` hoặc `NoClassDefFoundError`
+### 8.2. `NoSuchMethodError` or `NoClassDefFoundError`
 
-Các lỗi này có thể xảy ra khi class file được JVM nạp nhưng mã chạy tham chiếu một API hoặc lớp không có trong runtime thực tế. Một nguyên nhân phổ biến là dùng `source`/`target` cũ nhưng biên dịch trên JDK mới mà không giới hạn API.
+These errors can occur when a class file is loaded by the JVM but running code references an API or class not present in the actual runtime. A common cause is using older `source`/`target` while compiling on a newer JDK without restricting APIs.
 
-Cách xử lý:
+Resolution:
 
-- Dùng `release` khi có thể.
-- Kiểm tra thư viện bên thứ ba có tương thích với Java mục tiêu không.
-- Kiểm tra classpath và phiên bản dependency thực tế khi chạy.
-- Tránh trộn các JAR được biên dịch cho nhiều mức Java không tương thích.
+- Use `release` when possible.
+- Check whether third-party libraries are compatible with the target Java version.
+- Check the classpath and actual dependency versions at runtime.
+- Avoid mixing JARs compiled for incompatible Java levels.
 
-### 8.3. Trình biên dịch không hỗ trợ mức được yêu cầu
+### 8.3. Compiler Does Not Support Requested Level
 
-Nếu JDK đang dùng quá cũ, `javac` có thể báo không hỗ trợ `source`, `target` hoặc `release` được yêu cầu. Hãy kiểm tra `javac -version` và danh sách mức được hỗ trợ của chính trình biên dịch.
+If the JDK in use is too old, `javac` may report that it does not support the requested `source`, `target`, or `release`. Check `javac -version` and the supported levels list of the compiler itself.
 
-Không phải JDK nào cũng có thể tạo bytecode cho mọi phiên bản Java cũ. Ví dụ, một JDK mới có thể đã loại bỏ khả năng tạo class file cho các phiên bản rất cũ. Khi mức đích nằm ngoài phạm vi hỗ trợ, cần dùng JDK phù hợp hoặc thay đổi yêu cầu runtime.
+Not every JDK can generate bytecode for every old Java version. For example, a newer JDK may have dropped support for generating class files for very old versions. When the target level falls outside the supported range, use an appropriate JDK or adjust runtime requirements.
 
-### 8.4. Ant và javac không cùng một JDK
+### 8.4. Ant and javac Are Not on the Same JDK
 
-Trong một số môi trường, Ant được khởi chạy bằng một JRE/JDK, còn compiler được chọn qua cấu hình khác hoặc được gọi ở tiến trình riêng. Khi kết quả không như mong đợi, kiểm tra:
+In some environments, Ant is launched using one JRE/JDK while the compiler is selected via another configuration or invoked in a separate process. When results do not match expectations, check:
 
 ```bash
 ant -version
@@ -414,25 +414,25 @@ java -version
 javac -version
 ```
 
-Trên Windows, có thể xem đường dẫn các chương trình:
+On Windows, you can inspect the program paths:
 
 ```powershell
 where.exe java
 where.exe javac
 ```
 
-Trên macOS/Linux:
+On macOS/Linux:
 
 ```bash
 which java
 which javac
 ```
 
-Đảm bảo Ant đang sử dụng JDK dự kiến, và không nhầm phiên bản `java` trên `PATH` với compiler mà task thực sự gọi.
+Make sure Ant is using the expected JDK, and do not confuse the `java` version on `PATH` with the compiler actually invoked by the task.
 
-## 9. Ví dụ buildfile hoàn chỉnh
+## 9. Complete Buildfile Example
 
-Ví dụ sau dùng JDK 17 để biên dịch dự án cho Java 11. Mã nguồn và kết quả được đặt trong các thư mục riêng:
+The following example uses JDK 17 to compile a project for Java 11. Source code and outputs are placed in separate directories:
 
 ```xml
 <project name="java-release-demo" default="compile" basedir=".">
@@ -460,32 +460,32 @@ Ví dụ sau dùng JDK 17 để biên dịch dự án cho Java 11. Mã nguồn v
 </project>
 ```
 
-Chạy:
+Run:
 
 ```bash
 ant clean compile
 ```
 
-Hoặc biên dịch cho một mức khác được JDK hỗ trợ:
+Or compile for another level supported by the JDK:
 
 ```bash
 ant -Djava.release=17 clean compile
 ```
 
-Với cấu hình này, đầu ra được đặt theo mức Java:
+With this configuration, output is organized by Java level:
 
 ```text
 build/
 └── java-11/
     └── classes/
-        └── ... các tệp .class ...
+        └── ... .class files ...
 ```
 
-Khi đổi sang Java 17, đầu ra nằm trong `build/java-17/classes`, tránh trộn class file của hai mức phát hành.
+When switching to Java 17, output goes into `build/java-17/classes`, avoiding mixing class files of two release levels.
 
-## 10. Bài thực hành
+## 10. Hands-On Exercise
 
-Tạo một dự án Java nhỏ:
+Create a small Java project:
 
 ```text
 java-release-lab/
@@ -494,7 +494,7 @@ java-release-lab/
     └── Hello.java
 ```
 
-Tệp `src/Hello.java`:
+`src/Hello.java` file:
 
 ```java
 public class Hello {
@@ -504,17 +504,17 @@ public class Hello {
 }
 ```
 
-Thực hiện các bước:
+Perform the steps:
 
-1. Kiểm tra `ant -version`, `java -version` và `javac -version`.
-2. Tạo target `compile` dùng `javac` với `source="1.8"` và `target="1.8"`.
-3. Nếu dùng JDK 9 trở lên và Ant hỗ trợ, đổi cấu hình sang `release="8"`.
-4. Biên dịch chương trình và dùng `javap -verbose` để xem major version của `Hello.class`.
-5. Chạy chương trình bằng runtime Java 8 nếu môi trường có sẵn runtime đó.
-6. Đổi `release` sang một mức Java cao hơn, biên dịch lại vào thư mục riêng và so sánh class file.
-7. Thử đặt `release` cùng `source`/`target`, quan sát lỗi của compiler rồi giải thích vì sao phải chọn một cách cấu hình.
+1. Check `ant -version`, `java -version`, and `javac -version`.
+2. Create a `compile` target using `javac` with `source="1.8"` and `target="1.8"`.
+3. If using JDK 9 or later and supported by Ant, change the configuration to `release="8"`.
+4. Compile the program and use `javap -verbose` to inspect the major version of `Hello.class`.
+5. Run the program using a Java 8 runtime if that runtime is available in the environment.
+6. Change `release` to a higher Java level, recompile into a separate directory, and compare class files.
+7. Try setting `release` together with `source`/`target`, observe the compiler error, and explain why only one configuration approach must be chosen.
 
-Buildfile gợi ý:
+Suggested buildfile:
 
 ```xml
 <project name="java-release-lab" default="compile" basedir=".">
@@ -534,30 +534,30 @@ Buildfile gợi ý:
 </project>
 ```
 
-Nếu môi trường không có JDK 9 trở lên hoặc Ant chưa hỗ trợ thuộc tính `release`, hãy thực hành bằng `source`/`target` và ghi rõ giới hạn API của cách cấu hình đó.
+If the environment does not have JDK 9 or later or Ant does not support the `release` attribute yet, practice with `source`/`target` and note the API limitations of that configuration approach.
 
-### Câu hỏi tự kiểm tra
+### Self-Test Questions
 
-1. `source` kiểm soát điều gì trong quá trình biên dịch?
-2. `target` ảnh hưởng đến phần nào của tệp `.class`?
-3. Vì sao `source="1.8" target="1.8"` khi biên dịch bằng JDK 17 vẫn có thể tạo mã gọi API không tồn tại trên Java 8?
-4. `release="8"` khác gì so với cặp `source="1.8" target="1.8"`?
-5. Có thể dùng `release` cùng lúc với `source` và `target` không?
-6. Vì sao JVM cũ có thể báo `UnsupportedClassVersionError`?
-7. Nếu gặp `NoSuchMethodError` trên runtime cũ, ngoài bytecode version cần kiểm tra điều gì?
-8. Khi build cho nhiều phiên bản Java, vì sao nên tách thư mục class output?
+1. What does `source` control during compilation?
+2. Which part of a `.class` file does `target` affect?
+3. Why can `source="1.8" target="1.8"` when compiling with JDK 17 still generate code calling APIs that do not exist on Java 8?
+4. How does `release="8"` differ from the pair `source="1.8" target="1.8"`?
+5. Can `release` be used at the same time as `source` and `target`?
+6. Why might an older JVM report `UnsupportedClassVersionError`?
+7. If `NoSuchMethodError` occurs on an older runtime, what should be checked besides bytecode version?
+8. When building for multiple Java versions, why should class output directories be separated?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-- `source` xác định mức cú pháp và tính năng ngôn ngữ Java được chấp nhận.
-- `target` xác định định dạng bytecode/class file được tạo ra.
-- Vì `source`/`target` không tự giới hạn API nền tảng mà JDK mới cung cấp cho trình biên dịch.
-- `release` giới hạn đồng thời ngôn ngữ, bytecode và API Java SE của phiên bản đích.
-- Không. `javac` không cho phép kết hợp `--release` với `-source` hoặc `-target`.
-- Vì class file được biên dịch cho phiên bản mới hơn định dạng mà JVM cũ hỗ trợ.
-- Cần kiểm tra API Java SE, thư viện bên thứ ba, classpath và phiên bản dependency khi chạy.
-- Để tránh trộn class file của nhiều mức bytecode và bảo đảm kết quả build rõ ràng.
+- `source` specifies the accepted Java syntax and language feature level.
+- `target` specifies the generated bytecode/class file format.
+- Because `source`/`target` do not automatically restrict the platform APIs provided to the compiler by a newer JDK.
+- `release` simultaneously constrains language, bytecode, and Java SE APIs of the target version.
+- No. `javac` does not allow combining `--release` with `-source` or `-target`.
+- Because the class file was compiled for a newer version than the format supported by the older JVM.
+- Check Java SE APIs, third-party libraries, the classpath, and runtime dependency versions.
+- To avoid mixing class files across multiple bytecode levels and ensure clear build outputs.
 
-## Kết luận
+## Conclusion
 
-`source` chọn mức ngôn ngữ, `target` chọn định dạng bytecode và `release` kết hợp cả hai với API Java SE của phiên bản đích. Khi dùng JDK 9 trở lên, hãy ưu tiên `release` nếu cần tạo ứng dụng tương thích với một phiên bản Java cũ hơn. Nếu dùng `source`/`target`, hãy nhớ rằng bytecode cũ chưa đủ để bảo đảm API tương thích. Cấu hình đúng mức Java trong task `<javac>`, kiểm tra phiên bản JDK/Ant và tách thư mục đầu ra khi build nhiều release sẽ giúp phát hiện lỗi tương thích ngay trong quá trình build.
+`source` selects the language level, `target` selects the bytecode format, and `release` combines both with the Java SE APIs of the target version. When using JDK 9 or later, prefer `release` if you need to produce applications compatible with an older Java version. If using `source`/`target`, remember that older bytecode alone is not enough to guarantee API compatibility. Configuring the right Java level in the `<javac>` task, checking JDK/Ant versions, and separating output directories when building multiple releases helps catch compatibility errors right during the build process.

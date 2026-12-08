@@ -1,202 +1,202 @@
-# Phân biệt cấp độ kiểm thử, loại kiểm thử và kỹ thuật thiết kế
+# Distinguishing Test Levels, Test Types, and Test Design Techniques
 
-Khi xây dựng chiến lược kiểm thử, nhóm cần trả lời ba câu hỏi khác nhau: kiểm tra ở phạm vi nào, kiểm tra thuộc tính hoặc mục tiêu chất lượng nào, và dùng cách nào để thiết kế trường hợp kiểm thử. Ba câu hỏi này tương ứng với **cấp độ kiểm thử (test level)**, **loại kiểm thử (test type)** và **kỹ thuật thiết kế kiểm thử (test technique)**.
+When building a test strategy, the team needs to answer three different questions: at what scope to test, which quality attribute or objective to test, and how to design test cases. These three questions correspond to **test level**, **test type**, and **test technique**.
 
-Ba khái niệm thường bị trộn lẫn vì một trường hợp kiểm thử có thể đồng thời thuộc một cấp độ, phục vụ một hoặc nhiều loại kiểm thử và được thiết kế bằng một kỹ thuật cụ thể. Phân biệt đúng giúp nhóm phân bổ trách nhiệm, chọn môi trường, tránh lặp lại không cần thiết và bảo đảm rủi ro quan trọng có bằng chứng ở vị trí phù hợp.
+These three concepts are often confused because a single test case can simultaneously belong to a test level, serve one or more test types, and be designed using a specific technique. Distinguishing them properly helps the team allocate responsibilities, choose environments, avoid unnecessary duplication, and ensure important risks have evidence in the appropriate place.
 
-Ví dụ, kiểm tra quy tắc áp dụng mã giảm giá có thể được thực hiện ở cấp độ thành phần, thuộc loại kiểm thử chức năng và được thiết kế bằng bảng quyết định. Kiểm tra toàn bộ hành trình thanh toán trên môi trường gần production có thể thuộc cấp độ hệ thống, đồng thời bao gồm kiểm thử chức năng và hiệu năng; các trường hợp có thể được thiết kế từ luồng sử dụng và phân tích giá trị biên.
+For example, verifying coupon application rules can be performed at the component level, belonging to functional testing, and designed using decision tables. Checking the entire checkout journey in a near-production environment can belong to the system level while encompassing both functional and performance testing; test cases can be designed from usage flows and boundary value analysis.
 
-## 1. Ba câu hỏi cần tách biệt
+## 1. Three Questions to Separate
 
-| Khái niệm | Câu hỏi chính | Điều nó xác định | Ví dụ |
+| Concept | Core question | What it determines | Examples |
 | --- | --- | --- | --- |
-| Cấp độ kiểm thử | Kiểm tra ở đâu và phạm vi nào? | Phạm vi đối tượng, mức tích hợp và mục tiêu của giai đoạn kiểm thử | Kiểm thử thành phần tính giá; kiểm thử tích hợp giữa đặt hàng và thanh toán; kiểm thử toàn hệ thống |
-| Loại kiểm thử | Đang đánh giá thuộc tính hoặc mục tiêu nào? | Khía cạnh chất lượng hoặc mục đích thay đổi cần xác minh | Kiểm thử chức năng, hiệu năng, bảo mật, khả năng sử dụng, hồi quy |
-| Kỹ thuật thiết kế kiểm thử | Chọn dữ liệu và trường hợp nào để kiểm tra? | Cách phân tích cơ sở kiểm thử nhằm tạo điều kiện, dữ liệu và trường hợp kiểm thử | Phân vùng tương đương, giá trị biên, bảng quyết định, chuyển trạng thái, bao phủ nhánh |
+| Test level | Where and at what scope to test? | Scope of the test object, level of integration, and stage objective | Pricing component testing; integration testing between ordering and payment; full system testing |
+| Test type | Which attribute or objective is being evaluated? | Quality aspect or purpose of change to verify | Functional, performance, security, usability, regression testing |
+| Test design technique | Which data and cases should be selected to test? | How to analyze the test basis to derive test conditions, data, and cases | Equivalence partitioning, boundary value analysis, decision table, state transition, branch coverage |
 
-Không có quan hệ một-một giữa ba khái niệm. Một cấp độ có thể chứa nhiều loại kiểm thử; một loại kiểm thử có thể được thực hiện ở nhiều cấp độ; một kỹ thuật có thể được dùng để thiết kế trường hợp cho nhiều loại kiểm thử khác nhau.
+There is no one-to-one relationship among these three concepts. One level can contain multiple test types; one test type can be executed at multiple levels; one technique can be used to design cases for multiple different test types.
 
-Ví dụ, kiểm thử bảo mật có thể được thực hiện ở cấp độ thành phần để kiểm tra hàm phân quyền, ở cấp độ tích hợp để xác minh token và quyền giữa các dịch vụ, hoặc ở cấp độ hệ thống để kiểm tra luồng truy cập từ giao diện. Bảng quyết định có thể dùng để thiết kế kiểm thử chức năng cho quy tắc giảm giá hoặc kiểm thử quyền truy cập theo vai trò.
+For example, security testing can be performed at the component level to check authorization functions, at the integration level to verify tokens and permissions between services, or at the system level to test access flows from the user interface. Decision tables can be used to design functional tests for discount rules or role-based access control tests.
 
-## 2. Cấp độ kiểm thử: xác định phạm vi và ranh giới
+## 2. Test Levels: Defining Scope and Boundaries
 
-Cấp độ kiểm thử mô tả phạm vi đối tượng được kiểm tra và mức độ kết hợp giữa các thành phần. Mỗi cấp độ trả lời một nhóm câu hỏi khác nhau, thường có cơ sở kiểm thử, môi trường, người tham gia và loại lỗi quan tâm riêng.
+A test level describes the scope of the object under test and the degree of combination among components. Each level answers a different group of questions and typically has its own test basis, environment, participants, and target defect types.
 
-### Kiểm thử thành phần (component testing)
+### Component Testing
 
-Kiểm thử thành phần tập trung vào một đơn vị hoặc thành phần riêng lẻ, chẳng hạn hàm, lớp, mô-đun hoặc dịch vụ nhỏ. Thành phần được kiểm tra trong điều kiện có thể kiểm soát, các cộng tác viên có thể được thay thế bằng mock, stub hoặc fake nếu mục tiêu là cô lập hành vi.
+Component testing focuses on an individual unit or component, such as a function, class, module, or small service. The component is tested under controllable conditions, and collaborators can be replaced with mocks, stubs, or fakes if the goal is to isolate behavior.
 
-Mục tiêu thường gồm:
+Typical objectives include:
 
-- Xác minh logic và quy tắc nghiệp vụ bên trong thành phần.
-- Kiểm tra đầu vào hợp lệ, không hợp lệ, biên và trạng thái lỗi.
-- Xác minh bất biến, kết quả trả về và các tác dụng phụ được mong đợi.
-- Phát hiện lỗi sớm với phản hồi nhanh, dễ xác định vị trí.
+- Verifying internal logic and business rules within the component.
+- Testing valid, invalid, boundary inputs, and error states.
+- Verifying invariants, return values, and expected side effects.
+- Detecting defects early with fast feedback and easy fault localization.
 
-Ví dụ: kiểm tra hàm tính tổng đơn hàng có xử lý đúng giá sản phẩm, phí vận chuyển, mã giảm giá và quy tắc làm tròn hay không. Các trường hợp kiểm thử có thể chạy nhanh mà không cần gọi cổng thanh toán thật.
+Example: verifying whether an order total calculation function properly handles product prices, shipping fees, coupon codes, and rounding rules. Test cases can run quickly without calling a real payment gateway.
 
-Kiểm thử đơn vị (unit testing) thường được xem là phần nhỏ nhất của kiểm thử thành phần. Trong thực tế, ranh giới của “đơn vị” có thể khác nhau theo ngôn ngữ và kiến trúc; điều quan trọng là mô tả rõ đối tượng và cộng tác viên nằm trong phạm vi.
+Unit testing is often considered the smallest part of component testing. In practice, the boundary of a "unit" may vary by language and architecture; what matters is clearly describing the object and collaborators within scope.
 
-### Kiểm thử tích hợp thành phần (component integration testing)
+### Component Integration Testing
 
-Kiểm thử tích hợp thành phần tập trung vào tương tác giữa các thành phần hoặc mô-đun. Mục tiêu là phát hiện lỗi ở giao diện và cách cộng tác: truyền dữ liệu, thứ tự gọi, xử lý lỗi, giao dịch, sự kiện và các giả định giữa hai bên.
+Component integration testing focuses on interactions between components or modules. The goal is to find defects in interfaces and collaboration: data passing, call ordering, error handling, transactions, events, and assumptions between both sides.
 
-Ví dụ: kiểm tra `CheckoutService` làm việc với `OrderRepository` và `PaymentAdapter` như thế nào; xác minh dữ liệu đơn hàng được lưu đúng và trạng thái thanh toán được cập nhật theo phản hồi.
+Example: testing how `CheckoutService` works with `OrderRepository` and `PaymentAdapter`; verifying that order data is saved properly and payment status is updated according to the response.
 
-Có thể tích hợp từng phần hoặc theo nhóm thành phần. Nếu dùng mock cho một số phụ thuộc, cần ghi rõ tương tác nào đã được kiểm tra bằng thành phần thật và tương tác nào chỉ được mô phỏng.
+Integration can be done incrementally or in groups of components. If mocks are used for some dependencies, it must be clearly documented which interactions were tested with real components and which were only simulated.
 
-### Kiểm thử hệ thống (system testing)
+### System Testing
 
-Kiểm thử hệ thống đánh giá hành vi của một hệ thống hoàn chỉnh trong phạm vi xác định. Các thành phần cần thiết thường được triển khai cùng nhau trên một môi trường tích hợp. Mục tiêu là xác minh hệ thống đáp ứng các yêu cầu chức năng và phi chức năng ở góc nhìn tổng thể.
+System testing evaluates the behavior of a complete system within a defined scope. Necessary components are typically deployed together in an integrated environment. The objective is to verify that the system meets functional and non-functional requirements from an end-to-end perspective.
 
-Ví dụ: thực hiện hành trình người dùng chọn sản phẩm, áp dụng mã giảm giá, thanh toán, nhận xác nhận đơn hàng và xem trạng thái đơn. Ngoài luồng đúng, cần xem xét các tình huống như thanh toán bị từ chối, dịch vụ phụ thuộc chậm hoặc người dùng tải lại trang.
+Example: executing a user journey of selecting products, applying a coupon, paying, receiving an order confirmation, and viewing order status. Beyond the happy path, scenarios such as payment rejection, slow dependent services, or page reloads should also be considered.
 
-Kiểm thử hệ thống có thể bao gồm nhiều loại kiểm thử: chức năng, hiệu năng, bảo mật, khả năng sử dụng, khả năng tương thích và độ tin cậy. Không nên hiểu kiểm thử hệ thống chỉ là chạy một số kịch bản đầu cuối.
+System testing can encompass multiple test types: functional, performance, security, usability, compatibility, and reliability. System testing should not be understood merely as running a few end-to-end scenarios.
 
-### Kiểm thử tích hợp hệ thống (system integration testing)
+### System Integration Testing
 
-Kiểm thử tích hợp hệ thống tập trung vào giao tiếp giữa hệ thống đang kiểm thử với các hệ thống bên ngoài hoặc hệ thống khác trong môi trường vận hành. Mục tiêu là xác minh các ranh giới liên hệ thống như API, thông điệp, xác thực, định dạng dữ liệu, xử lý lỗi và các quy tắc tương tác.
+System integration testing focuses on communication between the system under test and external systems or other systems in the operational environment. The objective is to verify inter-system boundaries such as APIs, messages, authentication, data formats, error handling, and interaction rules.
 
-Ví dụ: cửa hàng trực tuyến trao đổi với cổng thanh toán, dịch vụ vận chuyển, nhà cung cấp định danh và hệ thống gửi thông báo. Mỗi API có thể đúng riêng lẻ nhưng luồng kết hợp vẫn thất bại do sai cấu hình, khác phiên bản, timeout hoặc ngữ nghĩa dữ liệu không thống nhất.
+Example: an online store communicating with a payment gateway, shipping service, identity provider, and notification system. Each API might work individually, yet the combined flow still fails due to misconfiguration, version mismatches, timeouts, or inconsistent data semantics.
 
-Kiểm thử hợp đồng có thể cung cấp bằng chứng về sự tương thích của giao diện; kiểm thử tích hợp trên sandbox hoặc môi trường thử nghiệm giúp xác minh một phần hành vi thực tế. Phạm vi và giới hạn của từng cách cần được ghi rõ.
+Contract testing can provide evidence of interface compatibility; integration testing in a sandbox or test environment helps verify part of the real behavior. The scope and limitations of each approach need to be clearly stated.
 
-### Kiểm thử chấp nhận (acceptance testing)
+### Acceptance Testing
 
-Kiểm thử chấp nhận đánh giá hệ thống có đáp ứng nhu cầu, tiêu chí chấp nhận và điều kiện sử dụng mà bên liên quan đặt ra hay không. Trọng tâm là khả năng phù hợp với mục đích sử dụng và mức sẵn sàng để đưa vào sử dụng hoặc bàn giao.
+Acceptance testing evaluates whether the system meets the needs, acceptance criteria, and conditions of use set by stakeholders. The focus is on fitness for use and readiness for deployment or handover.
 
-Ví dụ: đại diện nghiệp vụ xác minh rằng đơn hàng có thể được tạo, thanh toán, hủy theo chính sách và đối soát đúng quy trình. Kiểm thử chấp nhận có thể bao gồm kiểm thử chấp nhận người dùng (UAT), kiểm thử chấp nhận vận hành hoặc kiểm thử chấp nhận theo hợp đồng, tùy bối cảnh.
+Example: business representatives verifying that orders can be created, paid, canceled per policy, and reconciled properly. Acceptance testing may include user acceptance testing (UAT), operational acceptance testing, or contractual acceptance testing, depending on the context.
 
-Người dùng hoặc đại diện nghiệp vụ thường tham gia xác định tiêu chí và đánh giá kết quả. Nhóm kiểm thử có thể hỗ trợ thiết kế, dữ liệu và môi trường, nhưng tiêu chí chấp nhận phải phản ánh nhu cầu và thẩm quyền của bên chịu trách nhiệm.
+Users or business representatives typically participate in defining criteria and evaluating results. The testing team may assist with design, data, and environments, but acceptance criteria must reflect the needs and authority of the accountable party.
 
-### Bảng so sánh các cấp độ
+### Comparison Table of Levels
 
-| Cấp độ | Đối tượng chính | Câu hỏi thường gặp | Ví dụ lỗi dễ phát hiện |
+| Level | Primary object | Common questions | Examples of easily detected defects |
 | --- | --- | --- | --- |
-| Thành phần | Một hàm, lớp, mô-đun hoặc dịch vụ nhỏ | Logic riêng lẻ có đúng không? | Tính sai mức giảm giá ở biên |
-| Tích hợp thành phần | Tương tác giữa các mô-đun trong phạm vi ứng dụng | Các thành phần có phối hợp đúng không? | Ánh xạ sai trạng thái hoặc lưu dữ liệu không đúng |
-| Hệ thống | Hệ thống hoàn chỉnh | Hệ thống có đáp ứng yêu cầu tổng thể không? | Luồng đặt hàng không hoàn thành do trạng thái giữa các phần không nhất quán |
-| Tích hợp hệ thống | Giao tiếp với hệ thống khác | Các hệ thống có trao đổi đúng và xử lý tình huống lỗi phù hợp không? | API nhà cung cấp đổi schema hoặc timeout không được xử lý |
-| Chấp nhận | Nhu cầu và tiêu chí của người dùng/nghiệp vụ | Sản phẩm có phù hợp để sử dụng hoặc bàn giao không? | Quy trình hoàn tiền không đáp ứng chính sách nghiệp vụ |
+| Component | A function, class, module, or small service | Is the isolated logic correct? | Incorrect discount calculation at boundaries |
+| Component integration | Interactions between modules within the application scope | Do components collaborate properly? | Incorrect status mapping or improper data persistence |
+| System | Complete system | Does the system meet overall requirements? | Order flow fails to complete due to inconsistent state across parts |
+| System integration | Communication with other systems | Do systems exchange data properly and handle error scenarios appropriately? | Provider API changes schema or timeouts are unhandled |
+| Acceptance | User/business needs and criteria | Is the product fit for use or handover? | Refund workflow does not satisfy business policy |
 
-Không phải dự án nào cũng cần một giai đoạn riêng cho từng cấp độ hoặc dùng đúng tên gọi trên. Một nhóm nhỏ có thể gộp hoạt động, nhưng vẫn cần chỉ rõ phạm vi, mục tiêu và bằng chứng của từng hoạt động.
+Not every project needs a separate phase for each level or must use the exact names above. A small team may combine activities, while still clearly specifying the scope, objective, and evidence of each activity.
 
-## 3. Loại kiểm thử: xác định thuộc tính hoặc mục tiêu cần đánh giá
+## 3. Test Types: Defining Attributes or Objectives to Evaluate
 
-Loại kiểm thử mô tả khía cạnh chất lượng hoặc mục đích mà nhóm muốn đánh giá. Cùng một cấp độ có thể thực hiện nhiều loại kiểm thử, tùy rủi ro và yêu cầu.
+A test type describes the quality aspect or purpose the team wants to evaluate. The same level can execute multiple test types depending on risks and requirements.
 
-### Kiểm thử chức năng (functional testing)
+### Functional Testing
 
-Kiểm thử chức năng đánh giá hệ thống hoặc thành phần thực hiện những gì đã được quy định. Cơ sở kiểm thử có thể là yêu cầu, quy tắc nghiệp vụ, user story, tiêu chí chấp nhận, hợp đồng API hoặc mô hình hành vi.
+Functional testing evaluates whether the system or component performs what has been specified. The test basis can be requirements, business rules, user stories, acceptance criteria, API contracts, or behavioral models.
 
-Ví dụ:
+Examples:
 
-- Giá đơn hàng được tính đúng khi có nhiều sản phẩm và ưu đãi.
-- Người dùng không có quyền quản trị không thể truy cập chức năng quản trị.
-- Đơn hàng chuyển từ `Pending` sang `Paid` khi nhận được xác nhận thanh toán hợp lệ.
+- Order price is calculated correctly when multiple products and promotions are present.
+- Users without administrator privileges cannot access administrative functions.
+- An order transitions from `Pending` to `Paid` upon receiving a valid payment confirmation.
 
-Kiểm thử chức năng có thể xuất hiện ở mọi cấp độ: kiểm tra hàm tính giá ở cấp thành phần, trao đổi trạng thái ở cấp tích hợp, luồng mua hàng ở cấp hệ thống và quy trình nghiệp vụ ở cấp chấp nhận.
+Functional testing can appear at every level: checking a pricing function at the component level, state exchanges at the integration level, purchase flows at the system level, and business processes at the acceptance level.
 
-### Kiểm thử phi chức năng (non-functional testing)
+### Non-Functional Testing
 
-Kiểm thử phi chức năng đánh giá cách hệ thống hoạt động và chất lượng của trải nghiệm hoặc vận hành. Các thuộc tính có thể gồm hiệu năng, bảo mật, khả năng sử dụng, khả năng tiếp cận, độ tin cậy, khả năng tương thích, khả năng cài đặt và khả năng phục hồi.
+Non-functional testing evaluates how the system operates and the quality of the user experience or operations. Attributes may include performance, security, usability, accessibility, reliability, compatibility, installability, and recoverability.
 
-Một số ví dụ:
+Some examples:
 
-- **Hiệu năng:** thời gian phản hồi, thông lượng, mức sử dụng tài nguyên và hành vi dưới tải.
-- **Bảo mật:** xác thực, phân quyền, bảo vệ dữ liệu, xử lý đầu vào và khả năng chống khai thác trong phạm vi đánh giá.
-- **Khả năng sử dụng:** người dùng có hoàn thành tác vụ dễ dàng và hiểu phản hồi hay không.
-- **Độ tin cậy và phục hồi:** hệ thống xử lý lỗi, khởi động lại, khôi phục hoặc tiếp tục hoạt động như thế nào.
-- **Tương thích:** hành vi trên trình duyệt, thiết bị, hệ điều hành hoặc phiên bản được hỗ trợ.
+- **Performance:** response time, throughput, resource utilization, and behavior under load.
+- **Security:** authentication, authorization, data protection, input handling, and resistance to exploitation within the evaluation scope.
+- **Usability:** whether users can complete tasks easily and understand feedback.
+- **Reliability and recoverability:** how the system handles failures, restarts, recovers, or continues operating.
+- **Compatibility:** behavior across supported browsers, devices, operating systems, or versions.
 
-Kiểm thử phi chức năng không chỉ được thực hiện ở cấp độ hệ thống. Ví dụ, kiểm tra độ trễ của một hàm hoặc mức sử dụng bộ nhớ của một thành phần có thể được thực hiện ở cấp thành phần; đánh giá tải toàn hệ thống thường cần môi trường và cấu hình gần với vận hành thật.
+Non-functional testing is not performed only at the system level. For example, checking the latency of a function or memory usage of a component can be done at the component level; evaluating full-system load typically requires an environment and configuration close to real operations.
 
-### Kiểm thử cấu trúc (structural testing)
+### Structural Testing
 
-Kiểm thử cấu trúc sử dụng cấu trúc bên trong của mã hoặc mô hình để thiết kế và đánh giá kiểm thử. Ví dụ, nhóm có thể đo độ bao phủ câu lệnh, nhánh, điều kiện hoặc đường đi trong mã.
+Structural testing uses the internal structure of code or models to design and evaluate tests. For example, the team can measure statement, branch, condition, or path coverage in code.
 
-Kiểm thử cấu trúc giúp phát hiện phần logic chưa được thực thi và hướng dẫn bổ sung trường hợp kiểm thử. Tuy nhiên, thực thi một câu lệnh hoặc nhánh không đảm bảo kết quả nghiệp vụ được xác minh đúng. Chỉ số bao phủ phải được đọc cùng chất lượng khẳng định (assertion), dữ liệu và rủi ro.
+Structural testing helps uncover unexecuted logic and guides adding test cases. However, executing a statement or branch does not guarantee that business results are properly verified. Coverage metrics must be read alongside assertion quality, data, and risk.
 
-### Kiểm thử liên quan đến thay đổi (change-related testing)
+### Change-Related Testing
 
-Loại kiểm thử này tập trung vào việc xác nhận một thay đổi đã được xử lý đúng và không gây tác động ngoài dự kiến.
+This test type focuses on confirming that a change has been handled properly and has not caused unintended impacts.
 
-- **Kiểm thử xác nhận (confirmation testing):** chạy lại các trường hợp liên quan đến lỗi đã sửa để xác minh lỗi cụ thể không còn xuất hiện trong điều kiện đã tái hiện.
-- **Kiểm thử hồi quy (regression testing):** kiểm tra những vùng có thể bị ảnh hưởng bởi thay đổi nhằm phát hiện lỗi mới hoặc hành vi cũ bị phá vỡ.
+- **Confirmation testing:** re-running cases related to a fixed defect to verify that the specific defect no longer occurs under the reproduction conditions.
+- **Regression testing:** checking areas that may be affected by a change to detect new defects or broken existing behavior.
 
-Ví dụ, sau khi sửa quy tắc làm tròn giá, kiểm thử xác nhận chạy lại trường hợp từng sai; kiểm thử hồi quy kiểm tra thêm tổng đơn hàng, mã giảm giá, hóa đơn và báo cáo có sử dụng cùng quy tắc hay không.
+Example: after fixing a price rounding rule, confirmation testing re-runs the previously failing case; regression testing further checks order totals, coupon codes, invoices, and reports that use the same rule.
 
-### Kiểm thử tĩnh và kiểm thử động
+### Static Testing and Dynamic Testing
 
-Đây là một phân biệt khác theo việc có thực thi đối tượng kiểm thử hay không:
+This is another distinction based on whether the test object is executed:
 
-- **Kiểm thử tĩnh:** đánh giá tài liệu, yêu cầu, thiết kế hoặc mã mà không thực thi chương trình. Ví dụ: review yêu cầu, review mã, phân tích tĩnh.
-- **Kiểm thử động:** thực thi phần mềm hoặc thành phần với dữ liệu và điều kiện xác định để quan sát hành vi.
+- **Static testing:** evaluating documents, requirements, designs, or code without executing the program. Examples: requirements reviews, code reviews, static analysis.
+- **Dynamic testing:** executing the software or component with defined data and conditions to observe behavior.
 
-Kiểm thử tĩnh có thể được áp dụng sớm ở nhiều cấp độ tài liệu và mã, giúp phát hiện mơ hồ hoặc lỗi trước khi chạy. Kiểm thử động cung cấp bằng chứng về hành vi khi thực thi. Hai cách bổ sung cho nhau.
+Static testing can be applied early across many levels of documentation and code, helping detect ambiguities or defects before execution. Dynamic testing provides evidence of behavior at runtime. The two approaches complement each other.
 
-## 4. Kỹ thuật thiết kế kiểm thử: chọn cách tạo trường hợp
+## 4. Test Design Techniques: Choosing How to Create Cases
 
-Kỹ thuật thiết kế kiểm thử là phương pháp phân tích cơ sở kiểm thử để xác định điều kiện, dữ liệu và trường hợp cần kiểm tra. Việc chọn kỹ thuật phụ thuộc loại yêu cầu, cấu trúc hệ thống, rủi ro, dữ liệu sẵn có và bằng chứng mong muốn.
+Test design techniques are methods for analyzing the test basis to identify conditions, data, and cases to test. Technique selection depends on requirement types, system structure, risk, available data, and desired evidence.
 
-Ba nhóm kỹ thuật thường gặp là kỹ thuật hộp đen, kỹ thuật hộp trắng và kỹ thuật dựa trên kinh nghiệm.
+Three common groups of techniques are black-box, white-box, and experience-based techniques.
 
-### Kỹ thuật hộp đen (black-box techniques)
+### Black-Box Techniques
 
-Kỹ thuật hộp đen thiết kế kiểm thử từ hành vi bên ngoài, yêu cầu hoặc mô hình nghiệp vụ mà không cần dựa vào cấu trúc mã bên trong.
+Black-box techniques design tests from external behavior, requirements, or business models without relying on internal code structure.
 
-**Phân vùng tương đương (equivalence partitioning)**
+**Equivalence partitioning**
 
-Chia miền dữ liệu thành các nhóm mà các giá trị trong cùng nhóm được kỳ vọng xử lý tương tự. Chọn một hoặc một số đại diện từ mỗi nhóm để giảm số trường hợp mà vẫn bao phủ các nhóm hành vi quan trọng.
+Divides the data domain into groups where values in the same group are expected to be processed similarly. Selecting one or more representatives from each group reduces the number of cases while still covering important behavior groups.
 
-Ví dụ, trường số lượng sản phẩm chỉ chấp nhận số nguyên từ 1 đến 99. Có thể chia thành các nhóm: nhỏ hơn 1, từ 1 đến 99, lớn hơn 99, và dữ liệu không phải số nguyên. Chọn đại diện như 0, 5, 100 và 2.5 để kiểm tra.
+For example, a product quantity field only accepts integers from 1 to 99. It can be partitioned into groups: less than 1, from 1 to 99, greater than 99, and non-integer data. Select representatives such as 0, 5, 100, and 2.5 to test.
 
-**Phân tích giá trị biên (boundary value analysis)**
+**Boundary value analysis**
 
-Lỗi thường xuất hiện tại ranh giới của miền hợp lệ. Kỹ thuật này chọn giá trị ở biên, ngay dưới biên và ngay trên biên. Với miền 1 đến 99, các giá trị đáng chú ý là 0, 1, 2, 98, 99 và 100.
+Defects often appear at the boundaries of valid domains. This technique selects values at the boundary, just below the boundary, and just above the boundary. For the domain 1 to 99, notable values are 0, 1, 2, 98, 99, and 100.
 
-Phân vùng tương đương giúp xác định các nhóm dữ liệu; phân tích giá trị biên tập trung vào những điểm chuyển giữa nhóm hợp lệ và không hợp lệ. Hai kỹ thuật thường được kết hợp.
+Equivalence partitioning helps identify data groups; boundary value analysis focuses on transition points between valid and invalid groups. The two techniques are often combined.
 
-**Bảng quyết định (decision table testing)**
+**Decision table testing**
 
-Dùng bảng để biểu diễn tổ hợp điều kiện và hành động hoặc kết quả tương ứng. Phù hợp với quy tắc nghiệp vụ có nhiều điều kiện kết hợp.
+Uses a table to represent combinations of conditions and corresponding actions or outcomes. Suitable for business rules with multiple interacting conditions.
 
-Ví dụ, mã giảm giá chỉ được áp dụng khi mã còn hiệu lực, đơn hàng đạt mức tối thiểu và người dùng thuộc nhóm được phép:
+For example, a coupon code is only applied when the code is valid, the order meets the minimum threshold, and the user belongs to an eligible group:
 
-| Quy tắc | Mã còn hiệu lực | Đạt mức tối thiểu | Người dùng đủ điều kiện | Kết quả |
+| Rule | Code valid | Meets minimum threshold | User eligible | Outcome |
 | --- | --- | --- | --- | --- |
-| 1 | Có | Có | Có | Áp dụng giảm giá |
-| 2 | Không | Có | Có | Từ chối mã |
-| 3 | Có | Không | Có | Từ chối do chưa đủ mức đơn hàng |
-| 4 | Có | Có | Không | Từ chối do không đủ điều kiện |
+| 1 | Yes | Yes | Yes | Apply discount |
+| 2 | No | Yes | Yes | Reject code |
+| 3 | Yes | No | Yes | Reject due to order below minimum |
+| 4 | Yes | Yes | No | Reject due to ineligibility |
 
-Trong hệ thống có nhiều điều kiện, nhóm có thể cần thêm tổ hợp để bao phủ đầy đủ hoặc dùng phân tích rủi ro để chọn các tổ hợp quan trọng. Không nên bỏ qua điều kiện chỉ vì bảng đã có vài dòng minh họa.
+In systems with many conditions, the team may need additional combinations for full coverage or use risk analysis to select key combinations. Conditions should not be ignored just because the table already has a few illustrative rows.
 
-**Kiểm thử chuyển trạng thái (state transition testing)**
+**State transition testing**
 
-Dùng mô hình trạng thái và sự kiện để xác định các chuyển đổi hợp lệ, không hợp lệ và hành vi theo lịch sử.
+Uses state and event models to identify valid transitions, invalid transitions, and history-dependent behavior.
 
-Ví dụ, một đơn hàng có thể chuyển từ `Created` sang `PendingPayment`, rồi `Paid` hoặc `PaymentFailed`. Một đơn đã `Paid` không được chuyển ngược về `PendingPayment` chỉ vì người dùng gửi lại yêu cầu thanh toán. Kiểm thử nên bao gồm trạng thái ban đầu, sự kiện, trạng thái sau chuyển đổi và các chuyển đổi bị cấm.
+For example, an order can transition from `Created` to `PendingPayment`, then `Paid` or `PaymentFailed`. An order already `Paid` must not transition back to `PendingPayment` simply because the user resubmits a payment request. Testing should include initial states, events, post-transition states, and forbidden transitions.
 
-**Kiểm thử dựa trên ca sử dụng (use-case testing)**
+**Use-case testing**
 
-Thiết kế trường hợp từ luồng tương tác giữa tác nhân và hệ thống để hoàn thành mục tiêu. Cần xem xét luồng chính, luồng thay thế và luồng ngoại lệ.
+Designs cases from interaction flows between actors and the system to achieve a goal. Main flows, alternative flows, and exception flows need to be considered.
 
-Ví dụ, ca sử dụng “Đặt hàng” có luồng chính là chọn sản phẩm, nhập địa chỉ, chọn vận chuyển và thanh toán; luồng thay thế gồm dùng mã giảm giá; luồng ngoại lệ gồm hết hàng, thanh toán bị từ chối hoặc dịch vụ vận chuyển không phản hồi.
+For example, the "Place Order" use case has a main flow of selecting products, entering an address, choosing shipping, and paying; alternative flows include using a coupon code; exception flows include out of stock, payment declined, or shipping service unresponsive.
 
-### Kỹ thuật hộp trắng (white-box techniques)
+### White-Box Techniques
 
-Kỹ thuật hộp trắng sử dụng cấu trúc bên trong của mã hoặc luồng điều khiển để thiết kế kiểm thử. Kỹ thuật này hữu ích khi cần đánh giá các câu lệnh, nhánh, điều kiện hoặc đường đi quan trọng.
+White-box techniques use the internal structure of code or control flow to design tests. These techniques are useful when evaluating critical statements, branches, conditions, or paths.
 
-**Bao phủ câu lệnh (statement coverage)**
+**Statement coverage**
 
-Đo tỷ lệ câu lệnh có thể thực thi đã được chạy bởi bộ kiểm thử. Nếu có 100 câu lệnh có thể thực thi và 80 câu lệnh được chạy, độ bao phủ câu lệnh là 80%. Cần hiểu cách công cụ xác định câu lệnh có thể thực thi và mã bị loại trừ.
+Measures the percentage of executable statements executed by the test suite. If there are 100 executable statements and 80 are executed, statement coverage is 80%. It is important to understand how the tool defines executable statements and excluded code.
 
-**Bao phủ nhánh (branch coverage)**
+**Branch coverage**
 
-Đo tỷ lệ kết quả của các nhánh quyết định đã được thực hiện, ví dụ cả nhánh đúng và sai của điều kiện `if`. Bao phủ nhánh thường phát hiện trường hợp mà một câu lệnh đã được chạy nhưng một hướng quyết định chưa từng được kiểm tra.
+Measures the percentage of decision branch outcomes executed, such as both the true and false branches of an `if` condition. Branch coverage often reveals cases where a statement has been executed but one decision direction has never been tested.
 
-Ví dụ:
+Example:
 
 ```java
 if (amount >= minimum && couponIsValid) {
@@ -206,115 +206,115 @@ if (amount >= minimum && couponIsValid) {
 }
 ```
 
-Nhóm cần tạo dữ liệu để kiểm tra nhánh áp dụng và nhánh từ chối. Với biểu thức có nhiều điều kiện, có thể cần kỹ thuật bao phủ điều kiện hoặc kết hợp điều kiện tùy mức đảm bảo cần đạt.
+The team needs to create data to test both the apply branch and the reject branch. For expressions with multiple conditions, condition coverage or multiple condition coverage may be needed depending on the required assurance level.
 
-Bao phủ câu lệnh hoặc nhánh không chứng minh mọi đầu vào đều đúng, mọi tổ hợp điều kiện đã được kiểm tra hoặc yêu cầu nghiệp vụ đã được hiểu đúng. Đây là chỉ số về cấu trúc thực thi, cần được kết hợp với kỹ thuật hộp đen và xác minh kết quả.
+Statement or branch coverage does not prove that all inputs are correct, all condition combinations have been tested, or business requirements have been understood correctly. It is a metric of execution structure and must be combined with black-box techniques and result verification.
 
-### Kỹ thuật dựa trên kinh nghiệm (experience-based techniques)
+### Experience-Based Techniques
 
-Những kỹ thuật này tận dụng kiến thức miền nghiệp vụ, kinh nghiệm về lỗi và khả năng khám phá của người kiểm thử.
+These techniques leverage domain knowledge, defect experience, and the tester's exploratory skill.
 
-- **Dự đoán lỗi (error guessing):** dựa trên kinh nghiệm để dự đoán nơi dễ có lỗi, ví dụ nhập chuỗi rất dài, gửi biểu mẫu nhiều lần, dùng ký tự đặc biệt, thay đổi múi giờ hoặc mất kết nối giữa thao tác.
-- **Kiểm thử thăm dò (exploratory testing):** vừa học hệ thống, thiết kế và thực hiện kiểm thử, vừa điều chỉnh hướng khám phá theo kết quả quan sát. Cần ghi lại mục tiêu phiên, dữ liệu, bước đi và phát hiện để có thể xem xét hoặc tái hiện.
-- **Kiểm thử dựa trên checklist:** sử dụng danh sách câu hỏi hoặc điều kiện đã tích lũy từ kinh nghiệm và bài học trước đó. Checklist cần được cập nhật để không biến thành thao tác máy móc.
+- **Error guessing:** relying on experience to anticipate where defects are likely, such as entering very long strings, submitting forms multiple times, using special characters, changing time zones, or losing connectivity mid-action.
+- **Exploratory testing:** simultaneously learning the system, designing and executing tests, and adjusting exploration direction based on observed results. Session goals, data, steps, and findings should be recorded for review or reproduction.
+- **Checklist-based testing:** using a list of questions or conditions accumulated from prior experience and lessons learned. Checklists must be updated so they do not turn into mechanical steps.
 
-Kỹ thuật dựa trên kinh nghiệm đặc biệt hữu ích khi yêu cầu chưa đầy đủ hoặc cần tìm các hành vi bất ngờ. Chúng không thay thế việc phân tích yêu cầu và rủi ro; nên ghi lại cách kiểm thử và bằng chứng thu được.
+Experience-based techniques are especially useful when requirements are incomplete or when seeking unexpected behavior. They do not replace requirements and risk analysis; testing methods and obtained evidence should be documented.
 
-## 5. Cách kết hợp cấp độ, loại kiểm thử và kỹ thuật
+## 5. How to Combine Levels, Types, and Techniques
 
-Để thiết kế chiến lược, nhóm có thể đi theo trình tự:
+To design a strategy, the team can follow this sequence:
 
-1. **Xác định rủi ro và yêu cầu:** điều gì có thể sai, hậu quả là gì và tiêu chí nào cần được xác minh?
-2. **Chọn cấp độ:** lỗi có thể được phát hiện sớm nhất và rõ nhất ở ranh giới nào? Thành phần, tích hợp, hệ thống, tích hợp hệ thống hay chấp nhận?
-3. **Chọn loại kiểm thử:** cần đánh giá tính đúng chức năng, hiệu năng, bảo mật, khả năng sử dụng, cấu trúc hay ảnh hưởng của thay đổi?
-4. **Chọn kỹ thuật:** cơ sở kiểm thử phù hợp với phân vùng tương đương, giá trị biên, bảng quyết định, chuyển trạng thái, bao phủ cấu trúc hay khám phá?
-5. **Xác định bằng chứng và điều kiện:** dữ liệu, môi trường, công cụ, cộng tác viên thật hoặc mô phỏng, tiêu chí đạt và cách lưu kết quả.
-6. **Đánh giá phần chưa bao phủ:** rủi ro nào chưa có bằng chứng, kiểm thử nào trùng lặp và cần bổ sung ở đâu?
+1. **Identify risks and requirements:** what can go wrong, what are the consequences, and what criteria must be verified?
+2. **Select the level:** at which boundary can defects be detected earliest and clearest? Component, integration, system, system integration, or acceptance?
+3. **Select the test type:** do we need to evaluate functional correctness, performance, security, usability, structure, or impact of change?
+4. **Select the technique:** is the test basis suited for equivalence partitioning, boundary values, decision tables, state transitions, structural coverage, or exploration?
+5. **Define evidence and conditions:** data, environment, tools, real or simulated collaborators, pass criteria, and how results are stored.
+6. **Assess uncovered areas:** which risks lack evidence, which tests overlap, and where additions are needed?
 
-Ví dụ, với rủi ro “đơn hàng có thể bị thanh toán hai lần khi người dùng gửi lại yêu cầu”, nhóm có thể:
+For example, for the risk "an order may be charged twice when a user resubmits a request," the team can:
 
-- Ở cấp thành phần, kiểm tra trực tiếp logic xử lý idempotency và chuyển trạng thái bằng kiểm thử chức năng, dùng bảng quyết định hoặc chuyển trạng thái để thiết kế trường hợp.
-- Ở cấp tích hợp thành phần, kiểm tra cách `CheckoutService` và `PaymentAdapter` phối hợp khi nhận timeout hoặc phản hồi chậm; dùng mock để tạo điều kiện lỗi xác định.
-- Ở cấp tích hợp hệ thống, xác minh hợp đồng và hành vi gửi lại với cổng thanh toán sandbox, bao gồm mã định danh yêu cầu và cách truy vấn trạng thái.
-- Ở cấp hệ thống hoặc chấp nhận, kiểm tra hành trình người dùng và đối soát kết quả cuối cùng để xác nhận không có đơn hoặc giao dịch trùng trong phạm vi kịch bản.
+- At the component level, directly test idempotency handling logic and state transitions using functional testing, applying decision tables or state transitions to design cases.
+- At the component integration level, test how `CheckoutService` and `PaymentAdapter` collaborate when receiving timeouts or slow responses; use mocks to create deterministic error conditions.
+- At the system integration level, verify contracts and retry behavior against the payment gateway sandbox, including request identifiers and status query mechanisms.
+- At the system or acceptance level, test the user journey and reconcile final outcomes to confirm no duplicate orders or transactions occur within the scenario scope.
 
-Như vậy, cùng một rủi ro có thể cần nhiều cấp độ và kỹ thuật. Mỗi hoạt động cần bổ sung một loại bằng chứng cụ thể, tránh chạy lặp nhiều lần cùng một kịch bản mà không tăng mức tin cậy.
+Thus, the same risk may require multiple levels and techniques. Each activity should add a specific type of evidence, avoiding running the same scenario repeatedly without increasing confidence.
 
-## 6. Ví dụ phân bổ kiểm thử cho chức năng đặt hàng
+## 6. Example Test Allocation for an Ordering Feature
 
-Giả sử hệ thống có quy tắc: người dùng chọn sản phẩm, nhập số lượng từ 1 đến 99, áp dụng mã giảm giá khi đơn hàng đủ điều kiện, sau đó thanh toán qua nhà cung cấp bên ngoài.
+Suppose the system has rules: the user selects products, enters a quantity from 1 to 99, applies a coupon when the order qualifies, and then pays via an external provider.
 
-| Cấp độ | Loại kiểm thử | Kỹ thuật thiết kế phù hợp | Ví dụ trường hợp và bằng chứng |
+| Level | Test type | Suitable design technique | Example cases and evidence |
 | --- | --- | --- | --- |
-| Thành phần | Chức năng | Phân vùng tương đương, giá trị biên | Kiểm tra số lượng 0, 1, 2, 98, 99, 100; xác minh kết quả xác thực và tính tổng |
-| Thành phần | Chức năng | Bảng quyết định | Kết hợp mã hợp lệ, ngưỡng đơn hàng và nhóm người dùng; xác minh quyết định áp dụng ưu đãi |
-| Thành phần | Cấu trúc | Bao phủ câu lệnh và nhánh | Kiểm tra các nhánh tính phí, áp dụng ưu đãi và từ chối dữ liệu không hợp lệ |
-| Tích hợp thành phần | Chức năng và xử lý lỗi | Chuyển trạng thái, dự đoán lỗi | Kiểm tra trạng thái đơn khi kho hết hàng, thanh toán timeout hoặc phản hồi bị từ chối |
-| Tích hợp hệ thống | Chức năng và tương thích | Hợp đồng API, phân vùng dữ liệu | Xác minh schema, mã phản hồi, đơn vị tiền, khóa idempotency và phiên bản API |
-| Hệ thống | Chức năng và phi chức năng | Ca sử dụng, kiểm thử tải, khám phá | Thực hiện hành trình đặt hàng; đo thời gian phản hồi dưới tải; thử mất kết nối ở các bước quan trọng |
-| Chấp nhận | Chức năng và khả năng sử dụng | Ca sử dụng, checklist nghiệp vụ | Đại diện nghiệp vụ xác minh quy trình đặt hàng, hủy, hoàn tiền và thông báo trạng thái |
+| Component | Functional | Equivalence partitioning, boundary value analysis | Test quantities 0, 1, 2, 98, 99, 100; verify validation and total calculation results |
+| Component | Functional | Decision table | Combine valid code, order threshold, and user group; verify promotion application decision |
+| Component | Structural | Statement and branch coverage | Check fee calculation, promotion application, and invalid data rejection branches |
+| Component integration | Functional and error handling | State transition, error guessing | Check order state when inventory is out of stock, payment times out, or response is declined |
+| System integration | Functional and compatibility | API contract, data partitioning | Verify schema, response codes, currency units, idempotency keys, and API versions |
+| System | Functional and non-functional | Use case, load testing, exploratory | Execute order journey; measure response time under load; test connection loss at critical steps |
+| Acceptance | Functional and usability | Use case, business checklist | Business representatives verify ordering, cancellation, refund, and status notification workflows |
 
-Phân bổ trên là ví dụ. Nếu rủi ro bảo mật cao, nhóm có thể bổ sung kiểm thử phân quyền ở cấp thành phần, kiểm thử tích hợp xác thực và kiểm thử hệ thống cho các luồng truy cập. Nếu sản phẩm hỗ trợ nhiều trình duyệt hoặc thiết bị, kiểm thử tương thích cần được phân bổ ở phạm vi phù hợp.
+The allocation above is an example. If security risk is high, the team can add authorization tests at the component level, authentication integration tests, and system tests for access flows. If the product supports multiple browsers or devices, compatibility testing needs to be allocated within an appropriate scope.
 
-## 7. Chọn cấp độ và kỹ thuật dựa trên rủi ro
+## 7. Choosing Levels and Techniques Based on Risk
 
-Không phải mọi chức năng đều cần số lượng kiểm thử như nhau ở mỗi cấp độ. Nên ưu tiên theo mức độ tác động, khả năng xảy ra, độ phức tạp và chi phí phát hiện lỗi.
+Not every feature needs the same number of tests at each level. Prioritization should follow impact, likelihood, complexity, and cost of defect detection.
 
-- **Logic ổn định, thuần và có nhiều giá trị biên:** thường phù hợp với nhiều kiểm thử thành phần nhanh, dùng phân vùng tương đương, giá trị biên và bảng quyết định.
-- **Nhiều thành phần phối hợp hoặc chia sẻ trạng thái:** cần kiểm thử tích hợp để phát hiện lỗi giao diện, transaction, thứ tự và xử lý lỗi.
-- **Phụ thuộc bên ngoài hoặc thay đổi phiên bản:** cần kiểm chứng hợp đồng, adapter và các luồng tích hợp đại diện.
-- **Rủi ro chỉ xuất hiện trong bối cảnh sử dụng hoàn chỉnh:** cần kiểm thử hệ thống hoặc đầu cuối có chọn lọc, ví dụ hành trình thanh toán và khôi phục.
-- **Nhu cầu nghiệp vụ hoặc quy định chấp nhận:** cần sự tham gia của người dùng hoặc đại diện có thẩm quyền ở cấp chấp nhận.
+- **Stable, pure logic with many boundary values:** usually suits many fast component tests using equivalence partitioning, boundary values, and decision tables.
+- **Multiple collaborating components or shared state:** requires integration testing to catch interface, transaction, ordering, and error-handling defects.
+- **External dependencies or version changes:** requires contract verification, adapter testing, and representative integration flows.
+- **Risks that only emerge in a complete usage context:** requires selective system or end-to-end testing, such as payment and recovery journeys.
+- **Business needs or acceptance regulations:** requires participation of users or authorized representatives at the acceptance level.
 
-Kiểm thử ở cấp thấp thường nhanh, ổn định và giúp định vị lỗi tốt. Kiểm thử ở cấp cao xác minh nhiều thành phần trong bối cảnh gần thực tế nhưng thường chậm hơn, dễ phụ thuộc môi trường và khó xác định nguyên nhân. Vì vậy, nên phát hiện lỗi sớm ở nơi có thể kiểm soát, đồng thời duy trì đủ kiểm thử tích hợp và hệ thống cho rủi ro xuyên ranh giới.
+Low-level tests are typically fast, stable, and aid fault localization. High-level tests verify multiple components in a near-real context, but are usually slower, more environment-dependent, and harder to diagnose. Therefore, defects should be caught early where controllable, while maintaining sufficient integration and system tests for cross-boundary risks.
 
-Không có tỷ lệ cố định giữa kiểm thử đơn vị, tích hợp và đầu cuối phù hợp với mọi sản phẩm. Phân bổ cần dựa trên kiến trúc, rủi ro, tốc độ phản hồi, độ ổn định môi trường và chi phí bảo trì.
+There is no fixed ratio among unit, integration, and end-to-end tests that fits every product. Allocation must be based on architecture, risk, feedback speed, environment stability, and maintenance cost.
 
-## 8. Tránh nhầm lẫn và lặp lại không cần thiết
+## 8. Avoiding Confusion and Unnecessary Duplication
 
-Những sai lầm thường gặp khi xây dựng kế hoạch kiểm thử:
+Common mistakes when building a test plan:
 
-- **Gọi mọi kiểm thử tự động là kiểm thử đơn vị:** tự động hóa mô tả cách thực thi, không cho biết cấp độ. Một kiểm thử API tự động có thể là kiểm thử tích hợp hoặc hệ thống.
-- **Coi chức năng là cấp độ:** chức năng là loại kiểm thử; nó có thể được đánh giá ở cấp thành phần, tích hợp, hệ thống hoặc chấp nhận.
-- **Coi giá trị biên là loại kiểm thử:** đây là kỹ thuật thiết kế dữ liệu và trường hợp, có thể dùng trong nhiều loại kiểm thử.
-- **Cho rằng kiểm thử hệ thống chỉ kiểm tra luồng đúng:** cần xem cả lỗi, hiệu năng, bảo mật, khả năng tương thích và các thuộc tính liên quan.
-- **Dùng mock để kết luận tích hợp thật đã đúng:** mock giúp kiểm soát cộng tác viên nhưng không cung cấp bằng chứng đầy đủ về hệ thống bên ngoài.
-- **Theo đuổi độ bao phủ mà bỏ qua kết quả:** câu lệnh được chạy không có nghĩa hành vi được xác minh hoặc rủi ro được kiểm soát.
-- **Lặp cùng một kịch bản ở mọi cấp độ:** làm tăng thời gian và chi phí mà không bổ sung bằng chứng đáng kể. Mỗi cấp độ nên có mục tiêu riêng.
-- **Không ghi rõ điều kiện kiểm thử:** kết quả thiếu phiên bản, môi trường, dữ liệu và phụ thuộc sẽ khó tái hiện và khó so sánh.
+- **Calling all automated tests unit tests:** automation describes how execution happens, not the level. An automated API test can be an integration or system test.
+- **Treating functional as a level:** functional is a test type; it can be evaluated at the component, integration, system, or acceptance level.
+- **Treating boundary value as a test type:** it is a data and case design technique that can be used across many test types.
+- **Assuming system testing only checks happy paths:** errors, performance, security, compatibility, and related attributes must also be considered.
+- **Using mocks to conclude real integration works:** mocks help control collaborators but do not provide sufficient evidence about external systems.
+- **Chasing coverage while ignoring outcomes:** executed statements do not mean behavior is verified or risk is controlled.
+- **Repeating the exact same scenario at every level:** increases time and cost without adding meaningful evidence. Each level should have a distinct objective.
+- **Failing to specify test conditions:** results lacking version, environment, data, and dependencies are hard to reproduce and compare.
 
-Để giảm lặp, nhóm nên liên kết từng trường hợp với yêu cầu hoặc rủi ro, cấp độ, loại kiểm thử, kỹ thuật và mục tiêu bằng chứng. Khi một trường hợp xuất hiện ở nhiều cấp độ, hãy giải thích sự khác nhau: ví dụ kiểm tra logic bằng mock ở cấp thành phần và xác minh giao dịch thật ở cấp tích hợp.
+To reduce duplication, the team should link each case to a requirement or risk, level, test type, technique, and evidence goal. When a case appears at multiple levels, explain the difference: for example, testing logic with mocks at the component level and verifying real transactions at the integration level.
 
-## 9. Mẫu ma trận phân bổ kiểm thử
+## 9. Test Allocation Matrix Template
 
-Có thể dùng ma trận sau khi lập kế hoạch. Các ô không cần được điền bằng số lượng trường hợp; hãy ghi mục tiêu hoặc tham chiếu bộ kiểm thử tương ứng.
+The following matrix can be used during planning. Cells do not need to be filled with test case counts; record the objective or reference the corresponding test suite.
 
-| Rủi ro/yêu cầu | Cấp độ | Loại kiểm thử | Kỹ thuật | Bằng chứng cần có |
+| Risk / requirement | Level | Test type | Technique | Required evidence |
 | --- | --- | --- | --- | --- |
-| Tính tổng đơn hàng sai ở biên | Thành phần | Chức năng | Giá trị biên, phân vùng tương đương | Kết quả tính tổng cho các giá trị biên và nhóm dữ liệu |
-| Áp dụng sai ưu đãi khi nhiều điều kiện kết hợp | Thành phần | Chức năng | Bảng quyết định | Kết quả cho từng tổ hợp điều kiện quan trọng |
-| Đơn hàng chuyển trạng thái sai khi thanh toán thất bại | Tích hợp thành phần | Chức năng, xử lý lỗi | Chuyển trạng thái, dự đoán lỗi | Trạng thái và dữ liệu sau từng phản hồi |
-| API thanh toán thay đổi schema | Tích hợp hệ thống | Chức năng, tương thích | Kiểm thử hợp đồng | Kết quả xác minh consumer/provider hoặc sandbox |
-| Hành trình đặt hàng chậm dưới tải | Hệ thống | Hiệu năng | Ca sử dụng, kiểm thử tải | p95/p99, thông lượng, tỷ lệ lỗi ở mức tải quy định |
-| Quy trình đặt hàng đáp ứng chính sách | Chấp nhận | Chức năng, khả năng sử dụng | Ca sử dụng, checklist | Xác nhận của đại diện nghiệp vụ theo tiêu chí chấp nhận |
+| Incorrect order total at boundaries | Component | Functional | Boundary value analysis, equivalence partitioning | Total calculation results for boundary values and data groups |
+| Incorrect promotion applied when multiple conditions combine | Component | Functional | Decision table | Results for each key condition combination |
+| Order transitions to wrong state on payment failure | Component integration | Functional, error handling | State transition, error guessing | State and data after each response |
+| Payment API schema changes | System integration | Functional, compatibility | Contract testing | Consumer/provider or sandbox verification results |
+| Order journey is slow under load | System | Performance | Use case, load testing | p95/p99, throughput, error rate at specified load |
+| Order workflow complies with policy | Acceptance | Functional, usability | Use case, checklist | Business representative confirmation against acceptance criteria |
 
-Ma trận cần được cập nhật khi yêu cầu, kiến trúc hoặc mức rủi ro thay đổi. Không nên coi ô đã có tên kiểm thử là bằng chứng đã đạt; cần tham chiếu kết quả thực hiện và phiên bản cụ thể.
+The matrix needs to be updated when requirements, architecture, or risk levels change. A cell containing a test name should not be treated as passing evidence; it must reference execution results and specific versions.
 
-## 10. Những điểm cần ghi nhớ
+## 10. Key Takeaways
 
-- Cấp độ kiểm thử xác định phạm vi và ranh giới của đối tượng được kiểm tra.
-- Loại kiểm thử xác định thuộc tính chất lượng hoặc mục tiêu cần đánh giá.
-- Kỹ thuật thiết kế kiểm thử xác định cách chọn điều kiện, dữ liệu và trường hợp kiểm thử.
-- Một cấp độ có thể chứa nhiều loại kiểm thử; một loại kiểm thử và một kỹ thuật có thể xuất hiện ở nhiều cấp độ.
-- Phân bổ kiểm thử cần xuất phát từ yêu cầu và rủi ro, đồng thời ghi rõ môi trường, cộng tác viên và giới hạn bằng chứng.
-- Kiểm thử ở cấp thấp giúp phản hồi nhanh; kiểm thử tích hợp, hệ thống và chấp nhận cung cấp bằng chứng về tương tác và bối cảnh sử dụng.
-- Không dùng tự động hóa hoặc độ bao phủ làm đại diện duy nhất cho chất lượng; mỗi trường hợp cần có mục tiêu và kết quả được xác minh.
+- Test levels define the scope and boundaries of the object under test.
+- Test types define the quality attribute or objective to be evaluated.
+- Test design techniques define how to select test conditions, data, and test cases.
+- One level can contain multiple test types; one test type and one technique can appear at multiple levels.
+- Test allocation must stem from requirements and risks, while clearly documenting environments, collaborators, and evidence limitations.
+- Low-level tests provide fast feedback; integration, system, and acceptance tests provide evidence of interactions and usage context.
+- Do not use automation or coverage as the sole proxy for quality; each case must have an objective and verified outcome.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Hãy giải thích sự khác nhau giữa cấp độ kiểm thử, loại kiểm thử và kỹ thuật thiết kế kiểm thử bằng một ví dụ.
-2. Kiểm thử hiệu năng có thể được thực hiện ở những cấp độ nào? Hãy nêu ví dụ và giải thích phạm vi của từng trường hợp.
-3. Với quy tắc số lượng từ 1 đến 99, hãy áp dụng phân vùng tương đương và phân tích giá trị biên để chọn dữ liệu kiểm thử.
-4. Vì sao kiểm thử thành phần dùng mock không thể thay thế hoàn toàn kiểm thử tích hợp với dịch vụ thật?
-5. Hãy chọn một rủi ro trong luồng nghiệp vụ của bạn và lập ma trận gồm cấp độ, loại kiểm thử, kỹ thuật và bằng chứng cần có.
-6. Sau khi sửa lỗi tính giá, hãy phân biệt trường hợp kiểm thử xác nhận và các trường hợp kiểm thử hồi quy cần thực hiện.
+1. Explain the difference among test level, test type, and test design technique using an example.
+2. At which levels can performance testing be conducted? Give examples and explain the scope of each case.
+3. For a quantity rule from 1 to 99, apply equivalence partitioning and boundary value analysis to select test data.
+4. Why can component testing using mocks not completely replace integration testing with real services?
+5. Choose a risk in your business flow and build a matrix containing level, test type, technique, and required evidence.
+6. After fixing a pricing calculation defect, distinguish the confirmation test case from the regression test cases that need to be executed.

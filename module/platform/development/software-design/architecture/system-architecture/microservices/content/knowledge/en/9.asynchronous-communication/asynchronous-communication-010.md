@@ -1,84 +1,84 @@
-# Chọn thông điệp nghiệp vụ thay vì sao chép toàn bộ dữ liệu nội bộ
+# Choosing Business Messages Instead of Copying Entire Internal Data
 
-> **Chủ đề:** Software Design Architecture → System Architecture → Microservices  
-> **Nhóm kiến thức:** Giao tiếp bất đồng bộ
+> **Topic:** Software Design Architecture → System Architecture → Microservices  
+> **Knowledge Area:** Asynchronous Communication
 
-## 1. Bài toán: một service cần thông báo điều gì cho service khác?
+## 1. The Problem: What Should One Service Announce to Another?
 
-Trong hệ thống microservices, các năng lực nghiệp vụ thường sở hữu dữ liệu và quy tắc của riêng mình. Khi một trạng thái quan trọng thay đổi, các năng lực khác có thể cần phản ứng: đặt hàng thành công thì gửi thông báo, thanh toán hoàn tất thì xuất hóa đơn, sản phẩm được cập nhật thì làm mới chỉ mục tìm kiếm.
+In a microservices system, business capabilities typically own their own data and rules. When an important state changes, other capabilities may need to react: send notifications when an order is placed, issue an invoice when payment completes, refresh a search index when a product updates.
 
-Một cách giao tiếp bất đồng bộ là phát thông điệp qua broker hoặc hệ thống event. Tuy nhiên, cách thiết kế **nội dung thông điệp** quyết định mức độ phụ thuộc giữa các service.
+One asynchronous communication approach is emitting messages through a broker or event system. However, how **message contents** are designed determines the degree of coupling between services.
 
-Ví dụ OrderService vừa xác nhận đơn hàng. Có hai cách phát thông điệp:
+For instance, `OrderService` just confirmed an order. There are two ways to publish a message:
 
-- **Sao chép dữ liệu nội bộ:** đưa toàn bộ đối tượng đơn hàng, mọi dòng hàng, dữ liệu khách, địa chỉ, cấu trúc database, trạng thái kỹ thuật và các quan hệ lồng nhau lên broker.
-- **Diễn đạt sự kiện nghiệp vụ:** công bố rằng một đơn hàng cụ thể đã được xác nhận, kèm định danh, thời điểm, phiên bản hợp đồng và những thông tin công khai thực sự cần cho bên nhận.
+- **Copying internal data:** dumping the entire order object, all line items, customer records, addresses, database layout, technical state, and nested relationships onto the broker.
+- **Expressing a business event:** announcing that a specific order was confirmed, accompanied by identifiers, timestamp, contract version, and only the public attributes genuinely needed by recipients.
 
-Cách đầu có vẻ tiện vì consumer nhận ngay nhiều dữ liệu, nhưng dễ biến event thành **bản sao trực tiếp của mô hình lưu trữ**. Khi OrderService thay đổi entity, schema hoặc cách biểu diễn, những consumer không liên quan cũng có thể bị ảnh hưởng. Hậu quả là tăng coupling, phơi bày dữ liệu nhạy cảm, làm thông điệp nặng và mất quyền kiểm soát ranh giới nghiệp vụ.
+The first approach looks convenient because consumers immediately get lots of data, yet quickly turns events into **direct mirrors of the storage model**. Whenever `OrderService` changes entities, schemas, or representations, unrelated consumers can break. This increases coupling, exposes sensitive data, bloats messages, and erodes ownership boundaries.
 
-Cách thứ hai tập trung vào câu hỏi: **điều gì có ý nghĩa với doanh nghiệp đã xảy ra?** Consumer đăng ký sự kiện đó để tự quyết định phản ứng phù hợp với năng lực mình sở hữu.
+The second approach centers on the question: **what business-meaningful event occurred?** Consumers subscribe to that event and decide their own reactions within the capabilities they own.
 
-Điều quan trọng là không cực đoan theo hướng “event lúc nào cũng chỉ có một ID”. Một event quá ít thông tin có thể buộc mọi consumer gọi đồng bộ ngược lại nguồn, tạo **event-triggered API chattiness**. Thiết kế đúng cân bằng giữa ý nghĩa nghiệp vụ, tính ổn định, bảo mật, độ mới dữ liệu và nhu cầu sử dụng thực tế.
+Equally important is avoiding the extreme of "events must only ever carry an ID." Overly sparse events force every consumer to call back synchronously to the source, creating **event-triggered API chattiness**. Good design balances business meaning, stability, security, data freshness, and practical consumption needs.
 
-## 2. Phân biệt dữ liệu nội bộ, hợp đồng công khai và thông điệp nghiệp vụ
+## 2. Distinguishing Internal Data, Public Contracts, and Business Messages
 
-Ba loại cấu trúc này có thể chứa những trường gần giống nhau nhưng có trách nhiệm khác nhau.
+These three structures may contain similar-looking fields while serving distinct responsibilities.
 
-| Thành phần | Mục đích | Ai sở hữu? | Có nên gửi nguyên vẹn qua broker? |
+| Artifact | Purpose | Who Owns It? | Should It Be Sent Verbatim Over the Broker? |
 | --- | --- | --- | --- |
-| Database schema/entity | Lưu trữ và xử lý nghiệp vụ nội bộ | Service sở hữu dữ liệu | Thường không |
-| Internal DTO/view | Truyền dữ liệu giữa các lớp bên trong service | Service nội bộ | Không mặc định |
-| Integration event | Thông báo sự thật nghiệp vụ cho bên ngoài | Producer sở hữu hợp đồng, consumers phụ thuộc vào hợp đồng đã công bố | Có, sau khi thiết kế riêng |
-| Command message | Yêu cầu một bên thực hiện hành động | Bên gọi và bên nhận có hợp đồng rõ | Có, nếu kênh bất đồng bộ phù hợp |
-| Read projection | Bản sao dữ liệu tối ưu cho nhu cầu đọc | Consumer hoặc nhóm được giao sở hữu projection | Có thể được cập nhật từ integration events |
+| Database schema/entity | Internal persistence and business processing | Service owning the data | Usually no |
+| Internal DTO/view | Passing data across internal service layers | Internal service | Not by default |
+| Integration event | Announcing a business fact externally | Producer owns contract; consumers depend on published contract | Yes, once explicitly designed |
+| Command message | Requesting a party to perform an action | Caller and receiver share an explicit contract | Yes, if async channel fits |
+| Read projection | Data copy optimized for reading | Consumer or team assigned projection ownership | Can be updated from integration events |
 
-**Entity là mô hình triển khai**, có thể chứa khóa ngoại, cờ kỹ thuật, trường tạm, trường tối ưu cache hoặc giá trị không cần công khai. **Integration event là hợp đồng giữa các hệ thống**, cần được thiết kế để phát triển độc lập.
+**An entity is an implementation model**—it can contain foreign keys, technical flags, temporary fields, cache hints, or values never meant for exposure. **An integration event is an inter-system contract**, designed to evolve independently.
 
-Một thay đổi như tách bảng `orders` thành `orders` và `order_items`, đổi tên property Java hay thêm cache key không nên mặc nhiên buộc event `OrderConfirmed` thay đổi.
+Refactors like splitting `orders` into `orders` and `order_items`, renaming Java properties, or adding cache keys should not automatically force the `OrderConfirmed` event to change.
 
-## 3. Domain event, integration event và command
+## 3. Domain Events, Integration Events, and Commands
 
-### 3.1. Domain event: điều đã xảy ra trong một bounded context
+### 3.1. Domain Event: What Happened Inside a Bounded Context
 
-Một domain event có tên ở thì quá khứ và diễn tả một sự thật trong ngôn ngữ nghiệp vụ, ví dụ:
+A domain event is named in the past tense and expresses a fact in the ubiquitous business language, such as:
 
 - `OrderConfirmed`
 - `PaymentAuthorized`
 - `InventoryReservationExpired`
 - `CustomerAddressVerified`
 
-Domain event có thể được dùng **nội bộ** trong cùng bounded context để điều phối hành vi. Không phải mọi domain event nội bộ đều cần phát ra broker. Nhiều sự kiện quá nhỏ chỉ liên quan cấu trúc triển khai và không có giá trị như hợp đồng liên hệ thống.
+Domain events can be used **internally** within the same bounded context to coordinate behavior. Not every internal domain event needs publishing to a broker. Many fine-grained events reflect internal implementation mechanics and hold no value as cross-system contracts.
 
-### 3.2. Integration event: sự thật được công bố ra ngoài ranh giới
+### 3.2. Integration Event: A Fact Published Across Boundaries
 
-Integration event đại diện cho một sự kiện đáng quan tâm với hệ thống khác. Nó có schema, ý nghĩa, chính sách tương thích và yêu cầu vận hành riêng.
+An integration event represents an occurrence meaningful to external systems. It carries its own schema, semantics, compatibility policy, and operational guarantees.
 
-Ví dụ, OrderService có thể xử lý nhiều domain event nhỏ trong một transaction nhưng chỉ phát `OrderConfirmed` sau khi bất biến xác nhận đơn đã được bảo vệ. Consumer không cần biết OrderService đã chạy bao nhiêu bước nội bộ để đi tới trạng thái đó.
+For instance, `OrderService` might process multiple small domain events inside one transaction yet publish only `OrderConfirmed` once the confirmation invariant is secured. Consumers do not need to know how many internal steps `OrderService` ran to reach that state.
 
-Một domain event có thể được ánh xạ thành integration event; không nên tự động serialize mọi domain event nội bộ thành hợp đồng công khai.
+A domain event can be mapped into an integration event; avoid automatically serializing every internal domain event as a public contract.
 
-### 3.3. Command: yêu cầu một năng lực làm việc gì đó
+### 3.3. Command: Requesting a Capability to Perform Work
 
-Ví dụ `GenerateInvoiceForOrder` là một yêu cầu thực thi, không phải thông báo “hóa đơn đã được tạo”. Một command có thể được chuyển qua queue khi muốn xử lý nền, nhưng cần rõ **người nhận chịu trách nhiệm**, cách ghi nhận tiếp nhận và cách trả trạng thái.
+For example, `GenerateInvoiceForOrder` is an execution request, not an announcement that "an invoice was created." A command can travel over a queue for background execution, yet requires a clear **responsible recipient**, intake acknowledgment, and status reporting.
 
-So sánh:
+Comparison:
 
-| Câu | Kiểu thông điệp | Ai quyết định hành động? |
+| Statement | Message Kind | Who Decides the Action? |
 | --- | --- | --- |
-| “Đơn 8042 đã được xác nhận” | Event `OrderConfirmed` | Mỗi consumer quyết định phản ứng |
-| “Hãy phát hành hóa đơn cho đơn 8042” | Command `IssueInvoice` | InvoiceService chịu trách nhiệm xử lý |
-| “Hóa đơn INV-33 đã phát hành” | Event `InvoiceIssued` | Các consumer quan tâm được thông báo |
-| “Hãy trả trạng thái hóa đơn 8042” | Query | Bên nắm dữ liệu trả kết quả |
+| "Order 8042 was confirmed" | Event `OrderConfirmed` | Each consumer decides its reaction |
+| "Please issue an invoice for order 8042" | Command `IssueInvoice` | `InvoiceService` is responsible for handling |
+| "Invoice INV-33 was issued" | Event `InvoiceIssued` | Interested consumers are notified |
+| "Return status of invoice 8042" | Query | Data holder returns result |
 
-Đặt tên message là “event” không tự biến command thành event. Nếu producer phải biết chính xác từng consumer và chỉ đạo họ làm gì, mô hình đó có thể vẫn mang coupling command.
+Naming a message "event" does not magically turn a command into an event. If the producer must know every consumer and instruct what they do, the model still carries command coupling.
 
-## 4. Ví dụ: không công bố nguyên đối tượng OrderEntity
+## 4. Example: Do Not Publish the Raw `OrderEntity` Object
 
-Giả sử OrderService có cấu trúc lưu trữ bao gồm thông tin đặt hàng, trạng thái thanh toán, địa chỉ, lịch sử xử lý, khóa liên kết, thời gian cập nhật và các trường kỹ thuật.
+Suppose `OrderService`'s storage structure holds order info, payment state, addresses, processing history, foreign keys, update timestamps, and technical metadata.
 
-### 4.1. Thông điệp có nguy cơ phơi bày mô hình nội bộ
+### 4.1. Message Risking Exposure of Internal Models
 
-Ví dụ minh họa **không nên dùng như một integration contract ổn định**:
+Illustrative example **not to use as a stable integration contract**:
 
 ```json
 {
@@ -111,13 +111,13 @@ Ví dụ minh họa **không nên dùng như một integration contract ổn đ�
 }
 ```
 
-Ví dụ trên trộn lẫn thông tin nghiệp vụ, dữ liệu nhạy cảm và chi tiết triển khai. Consumer phải đoán `internalStatusCode=7` có nghĩa gì, có thể phụ thuộc vào `dbRowId`, hoặc vô tình lưu lại `internalRiskScore` mà không có nhu cầu. Đổi ORM, thêm trường, tách bảng hay đổi enum có thể gây lỗi dây chuyền.
+This example mixes business facts, sensitive data, and implementation details. Consumers must guess what `internalStatusCode=7` means, might couple to `dbRowId`, or accidentally store `internalRiskScore` without authorization. Changing ORMs, adding columns, splitting tables, or changing enums causes cascading failures.
 
-Những trường như điểm rủi ro, metadata đối tác và địa chỉ có thể còn tạo rủi ro truy cập vượt quyền. Không nên phát tán chúng tới mọi consumer chỉ vì có sẵn trong entity.
+Fields like risk scores, partner metadata, and addresses also create over-privileged access risks. Do not broadcast them to every consumer merely because they happen to sit on the entity.
 
-### 4.2. Thông điệp nói rõ sự thật nghiệp vụ
+### 4.2. Message Explicitly Stating the Business Fact
 
-Một integration event công khai có thể có dạng:
+A public integration event might look like:
 
 ```json
 {
@@ -137,68 +137,68 @@ Một integration event công khai có thể có dạng:
 }
 ```
 
-Các giá trị chỉ là dữ liệu minh họa. Ý nghĩa của trường cần được công bố trong tài liệu hợp đồng. `aggregateVersion` có thể giúp phát hiện sự kiện lỗi thời hoặc đảo thứ tự theo từng aggregate, nhưng chỉ dùng khi producer có phiên bản đơn điệu được xác định rõ.
+Values are illustrative. Field meanings must be documented in the contract. `aggregateVersion` helps detect stale or reordered events per aggregate, though only when the producer maintains a well-defined monotonic version.
 
-Điểm khác biệt:
+Key differences:
 
-- `eventType` nêu một **sự thật nghiệp vụ đã xảy ra**, thay vì chỉ nói “entity changed”.
-- `orderId` là định danh **nghiệp vụ ổn định**, không phụ thuộc khóa kết nối bảng nội bộ.
-- `confirmedAt` mô tả thời điểm sự kiện có hiệu lực theo quy ước.
-- `schemaVersion` cho phép quản lý sự phát triển hợp đồng.
-- `eventId` cung cấp định danh xử lý trùng ở consumer.
-- `correlationId` hỗ trợ liên hệ event với một hành trình mà không đưa dữ liệu nhạy cảm vào log.
+- `eventType` states a **business fact that happened**, instead of "entity changed."
+- `orderId` is a **stable business identifier**, independent of internal join keys.
+- `confirmedAt` defines when the event took effect per convention.
+- `schemaVersion` governs contract evolution.
+- `eventId` provides a deduplication key for consumers.
+- `correlationId` links the event to a journey without putting sensitive data into logs.
 
-Event này không đủ cho mọi use case. Nếu consumer cần biết tiền tệ hoặc tổng tiền **tại thời điểm xác nhận**, việc thêm một giá trị đã được công bố là hợp đồng nghiệp vụ có thể hợp lý. Không có lý do bắt tất cả consumer phải gọi API chỉ để lấy một thuộc tính nhỏ, ổn định và an toàn.
+This exact event does not fit every use case. If consumers need currency or total **at confirmation time**, publishing an approved business-contract field makes sense. There is no reason to force every consumer into synchronous API calls just to fetch one small, stable, safe attribute.
 
-## 5. Thiết kế payload: tối thiểu có ý nghĩa, không tối thiểu tuyệt đối
+## 5. Payload Design: Meaningful Minimum, Not Absolute Minimum
 
-Quy tắc hữu ích là:
+A useful rule:
 
-> Chỉ công bố những thông tin bên ngoài thực sự cần hiểu sự kiện hoặc phản ứng với nó, ở mức ổn định mà producer sẵn sàng duy trì như một hợp đồng.
+> Publish only what external parties genuinely need to understand or react to the event, at a level of stability the producer commits to maintaining as a contract.
 
-Một phương pháp chọn trường:
+A field-selection approach:
 
-1. **Bắt đầu từ tên sự kiện:** Điều gì đã xảy ra, khi nào, với thực thể nghiệp vụ nào?
-2. **Liệt kê consumer dự kiến:** Notification, Analytics, Shipping, Loyalty... và phản ứng mỗi bên cần thực hiện.
-3. **Đánh dấu thông tin bắt buộc:** định danh, mốc thời gian, giá trị nghiệp vụ có ý nghĩa, thông tin để phân biệt cùng một sự kiện.
-4. **Phân loại trường nhạy cảm:** có chứa PII, dữ liệu thanh toán, bí mật, dữ liệu chỉ dành cho một quyền truy cập riêng không?
-5. **Đánh giá tính ổn định:** trường có phụ thuộc cấu trúc database, thứ tự enum nội bộ hoặc thuật toán triển khai không?
-6. **Đánh giá độ mới:** consumer cần snapshot tại thời điểm event hay dữ liệu mới nhất khi xử lý?
-7. **Định nghĩa cách phát triển:** thêm trường tùy chọn có tương thích không; xóa/đổi nghĩa trường ảnh hưởng ai?
-8. **Chốt chính sách lỗi và xử lý trùng:** consumer nào có thể nhận lại event, nhận trễ, hoặc xử lý lại lịch sử?
+1. **Start from the event name:** What happened, when, and to which business entity?
+2. **List expected consumers:** Notification, Analytics, Shipping, Loyalty, etc., and each party's reaction.
+3. **Mark mandatory data:** identifiers, timestamps, meaningful business values, fields distinguishing one event from another.
+4. **Classify sensitive fields:** does it contain PII, payment data, secrets, or access-restricted info?
+5. **Assess stability:** does a field depend on DB structure, internal enum ordinals, or implementation algorithms?
+6. **Assess freshness:** do consumers need a point-in-time snapshot or current data at processing time?
+7. **Define evolution:** are optional additions compatible; who breaks if fields are removed or redefined?
+8. **Finalize failure and dedup policies:** which consumers may receive duplicates, late events, or replay history?
 
-### 5.1. Nhóm trường thường hữu ích
+### 5.1. Commonly Useful Field Groups
 
-| Nhóm | Ví dụ | Vì sao có thể cần |
+| Group | Examples | Why Needed |
 | --- | --- | --- |
-| Danh tính message | `eventId`, `eventType` | Định tuyến, nhận diện, chống lặp |
-| Phiên bản hợp đồng | `schemaVersion` | Giải mã và tiến hóa schema |
-| Thời điểm | `occurredAt` | Hiểu thời điểm sự kiện diễn ra |
-| Định danh nghiệp vụ | `orderId`, `paymentId` | Liên hệ đúng đối tượng |
-| Quan hệ nhân quả | `correlationId`, `causationId` | Truy vết hành trình xử lý |
-| Thứ tự theo đối tượng | `aggregateVersion`, sequence | Phát hiện event cũ/đảo thứ tự khi có cơ sở |
-| Dữ liệu nghiệp vụ được công bố | `currency`, `confirmedTotal` | Consumer cần snapshot hợp lệ |
-| Nguồn phát | `producer` | Hỗ trợ quan sát, ownership, hợp đồng |
+| Message identity | `eventId`, `eventType` | Routing, identification, deduplication |
+| Contract version | `schemaVersion` | Deserialization and schema evolution |
+| Timestamps | `occurredAt` | Knowing when the fact happened |
+| Business identifiers | `orderId`, `paymentId` | Correlating the right entity |
+| Causality | `correlationId`, `causationId` | Tracing processing journeys |
+| Per-entity ordering | `aggregateVersion`, sequence | Detecting stale/reordered events when supported |
+| Published business values | `currency`, `confirmedTotal` | Consumers needing valid point-in-time snapshots |
+| Source | `producer` | Observability, ownership, contracts |
 
-Không phải event nào cũng bắt buộc mọi trường. Một hệ thống có thể đặt metadata trong header của broker thay vì body. Điều quan trọng là ý nghĩa và cách truy cập được thống nhất giữa producer với consumer.
+Not every event requires every field. Systems may place metadata in broker headers instead of the body. What matters is agreeing on meaning and access between producer and consumers.
 
-### 5.2. Những trường thường không nên phát công khai
+### 5.2. Fields Usually Excluded from Public Events
 
-- Khóa chính phụ, khóa join, tên bảng, ORM proxy và navigation properties.
-- Stack trace, retry counter, cờ bảo trì, giá trị cache và thông tin theo dõi debug nội bộ.
-- Token, secret, thông tin định danh nhạy cảm, dữ liệu thẻ hoặc thông tin rủi ro mà consumer không có quyền biết.
-- Object graph lồng nhau lớn chỉ vì thao tác serialize entity quá dễ.
-- Các enum dạng số mà chỉ mã nguồn producer mới biết ý nghĩa.
+- Surrogate primary/foreign keys, join keys, table names, ORM proxies, and navigation properties.
+- Stack traces, retry counters, maintenance flags, cache values, and internal debug info.
+- Tokens, secrets, sensitive PII, card data, or risk scores consumers lack authority to see.
+- Deep nested object graphs included solely because entity serialization was easy.
+- Numeric enums whose meaning exists only in producer source code.
 
-Một trường có tên giống dữ liệu nội bộ **không nhất thiết** là sai. Vấn đề là nó có ý nghĩa nghiệp vụ ổn định và được phê duyệt thành hợp đồng hay chỉ vô tình bị lộ từ cấu trúc triển khai.
+A field sharing a name with internal data is **not automatically wrong**. What matters is whether it holds stable business meaning intentionally approved for the contract rather than leaking accidentally from persistence structures.
 
-## 6. Event notification và event-carried state transfer
+## 6. Event Notification vs. Event-Carried State Transfer
 
-Có hai cách phổ biến để phân phối thông tin qua event. Cả hai có thể hợp lệ nếu chọn dựa trên yêu cầu.
+Two common patterns exist for carrying information in events. Both are valid when matched to requirements.
 
-### 6.1. Event notification: báo có sự thay đổi
+### 6.1. Event Notification: Announcing a Change
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -210,13 +210,13 @@ Ví dụ:
 }
 ```
 
-Consumer biết giá đã đổi, sau đó tự quyết định có tải dữ liệu mới từ nguồn sở hữu hay không.
+Consumers learn the price changed, then decide whether to fetch fresh data from the owning source.
 
-**Ưu điểm:** payload nhỏ, không phải mang nhiều dữ liệu; producer không cần dự đoán tất cả nhu cầu đọc. **Đánh đổi:** consumer có thể cần gọi API; nếu hàng nghìn event cùng đến hoặc API nguồn unavailable, hệ thống dễ phát sinh N+1, thundering herd và coupling runtime.
+**Pros:** tiny payloads; producer avoids guessing every read need. **Trade-off:** consumers may need callbacks; if thousands of events arrive together or the source API goes down, systems risk N+1 calls, thundering herds, and runtime coupling.
 
-### 6.2. Event-carried state transfer: mang một phần trạng thái đã công bố
+### 6.2. Event-Carried State Transfer: Carrying Approved Published State
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -233,66 +233,66 @@ Ví dụ:
 }
 ```
 
-Consumer có thể cập nhật read model mà không phải gọi lại producer cho mỗi event. Tuy nhiên, các trường giá và thời điểm hiệu lực trở thành **hợp đồng ổn định**; producer cần biết ai được phép sử dụng, giá áp dụng cho vùng/khách hàng nào, xử lý giá có hiệu lực trong tương lai và cách phân biệt tiền tệ.
+Consumers update read models without calling back to the producer per event. However, price and effective-time fields become a **stable contract**; producers must manage authorization, regional/customer scoping, future-dated prices, and currencies.
 
-**Không đồng nhất state transfer với việc serialize toàn bộ entity.** State transfer được thiết kế có chủ đích cho nhu cầu phân phối trạng thái, với schema công khai và phạm vi rõ.
+**Do not equate state transfer with serializing entire entities.** State transfer is deliberately curated for state distribution, with an explicit public schema and scope.
 
-### 6.3. Chọn mô hình theo nhu cầu
+### 6.3. Choosing by Requirement
 
-| Câu hỏi | Notification thường phù hợp | State transfer có chọn lọc thường phù hợp |
+| Question | Notification Often Fits | Selective State Transfer Often Fits |
 | --- | --- | --- |
-| Consumer cần ít thông tin và ít event? | Có | Chưa chắc cần |
-| Consumer cần tự duy trì projection đọc? | Có thể, nhưng phải gọi lại nguồn | Thường thuận tiện hơn |
-| Nguồn có thể phục vụ truy vấn theo tải từ event? | Cần đánh giá | Có thể giảm tải đọc lại |
-| Dữ liệu nhạy cảm và nhiều quyền truy cập? | Payload nhỏ có lợi | Phải kiểm soát phạm vi phân phối rất chặt |
-| Consumer cần snapshot đúng thời điểm event? | Query dữ liệu hiện tại có thể không đủ | Snapshot có phiên bản có thể phù hợp |
-| Producer muốn giảm hợp đồng dữ liệu công khai? | Thường ít trường hơn | Nhiều trường hơn phải duy trì ổn định |
+| Consumers need little data and low event volume? | Yes | Not necessarily needed |
+| Consumers maintain local read projections? | Possible, but requires callbacks | Usually more convenient |
+| Can the source handle read spikes triggered by events? | Must evaluate | Reduces callback read load |
+| Sensitive data with varied access levels? | Small payloads help | Must strictly control distribution scope |
+| Consumers need exact snapshot at event time? | Querying current state may miss it | Versioned snapshot fits well |
+| Producer wants minimal public data contracts? | Fewer fields overall | More fields must stay stable |
 
-Hai lựa chọn không loại trừ nhau. Có thể phát sự kiện nghiệp vụ có vài thuộc tính cần thiết và cung cấp API query cho nhu cầu đặc biệt hoặc dữ liệu bị hạn chế quyền truy cập.
+These two options are not mutually exclusive. Emit business events with essential attributes while offering query APIs for specialized needs or access-restricted fields.
 
-## 7. Consumer có quyền biết gì, và ai sở hữu sự thật?
+## 7. What Are Consumers Allowed to Know, and Who Owns the Truth?
 
-Giả sử các năng lực có ranh giới:
+Suppose capabilities have clear boundaries:
 
-    Ordering    : xác nhận đơn, vòng đời đơn
-    Payment     : giao dịch, trạng thái thanh toán
-    Inventory   : tồn kho, giữ hàng
-    Notification: gửi thông báo
-    Analytics   : chỉ số và báo cáo
+    Ordering    : order confirmation, order lifecycle
+    Payment     : transactions, payment status
+    Inventory   : stock levels, reservations
+    Notification: sending alerts
+    Analytics   : metrics and reporting
 
-Ordering không nên gửi toàn bộ `PaymentEntity` chỉ vì trong cơ sở dữ liệu của Ordering có bản ghi snapshot liên quan tới thanh toán. Payment mới là nguồn chịu trách nhiệm về trạng thái thanh toán. Nếu Ordering phát `OrderConfirmed`, nó chỉ cam kết nghĩa của “đơn đã xác nhận” trong bounded context của mình.
+Ordering should not broadcast an entire `PaymentEntity` merely because Ordering's database caches a payment snapshot. Payment is the authoritative owner of payment state. When Ordering emits `OrderConfirmed`, it commits only to the meaning of "order confirmed" within its own bounded context.
 
-Ví dụ một consumer Analytics nhận `OrderConfirmed` không được tự kết luận “đã thu tiền thành công” nếu hợp đồng OrderConfirmed không đảm bảo điều đó. Nếu doanh thu chỉ được ghi nhận sau thanh toán, Analytics có thể cần `PaymentCaptured` hoặc một business event khác mô tả đúng thời điểm ghi nhận doanh thu.
+For instance, an Analytics consumer receiving `OrderConfirmed` must not assume "payment captured successfully" unless the `OrderConfirmed` contract explicitly guarantees that. If revenue is recognized only after payment capture, Analytics may need `PaymentCaptured` or a dedicated business event reflecting revenue recognition.
 
-**Ngôn ngữ nghiệp vụ quan trọng hơn cấu trúc field.** Hai service có thể cùng dùng từ “status” nhưng định nghĩa khác nhau. Một contract tốt phải ghi rõ điều kiện làm phát sinh event và những điều event không đảm bảo.
+**Business language matters more than field names.** Two services can both use the word "status" with different definitions. A good contract states both what triggers an event and what the event does not guarantee.
 
-### 7.1. Tránh chia sẻ enum nội bộ
+### 7.1. Avoid Sharing Internal Enums
 
-Một service có thể dùng:
+A service might define:
 
     enum InternalOrderState {
         CREATED, WAITING_FOR_PAYMENT, RESERVED, CONFIRMED, ARCHIVED
     }
 
-Nếu message phát nguyên ordinal của enum (0, 1, 2...), việc đổi thứ tự enum có thể phá consumer. Thay vì thế, dùng một event được định nghĩa rõ như `OrderConfirmed`, hoặc một chuỗi trạng thái công khai khi consumer thật sự cần nó, có tài liệu giải thích ý nghĩa và chính sách tương thích.
+If messages emit numeric enum ordinals (`0, 1, 2...`), reordering the enum breaks consumers. Instead, publish explicit events like `OrderConfirmed`, or documented public string states when genuinely needed, paired with compatibility rules.
 
-### 7.2. Không dùng event để lách quyền sở hữu dữ liệu
+### 7.2. Do Not Use Events to Bypass Data Ownership
 
-Nếu consumer nhận event rồi coi bản sao của mình là nguồn sự thật để ra quyết định **yêu cầu nhất quán mạnh**, nó có thể quyết định sai khi event đến trễ. Ví dụ Inventory không được xác nhận khả năng giữ hàng dựa trên snapshot tồn kho trễ của Analytics.
+If a consumer stores a copy from events and treats it as authoritative for **strong-consistency decisions**, stale events lead to wrong decisions. For example, Inventory must not approve reservations based on Analytics' delayed stock projection.
 
-Projection là dữ liệu dẫn xuất, có mức độ mới và trách nhiệm khác với dữ liệu authoritative. Với quyết định quan trọng, cần quy định rõ có được sử dụng projection hay phải giao quyền xác nhận cho service sở hữu bất biến.
+Projections are derived data with different freshness and accountability from authoritative state. For critical decisions, define explicitly when projections are permitted versus when the invariant-owning service must decide.
 
-## 8. Dùng một ví dụ xuyên suốt: xác nhận đơn và thông báo
+## 8. Running Example: Order Confirmation and Notifications
 
-Xét quy trình khách hoàn tất đặt hàng:
+Consider the checkout completion flow:
 
-1. Ordering kiểm tra điều kiện tạo đơn và lưu trạng thái phù hợp.
-2. Khi đơn thực sự được xác nhận, Ordering tạo integration event `OrderConfirmed`.
-3. Notification đọc event và gửi thông báo.
-4. Analytics đọc event để ghi nhận lượt đơn xác nhận.
-5. Loyalty có thể xử lý tích điểm theo quy tắc riêng; nếu điều kiện là thanh toán thành công thì Loyalty cần event phù hợp từ Payment hoặc một business workflow được mô hình hóa rõ.
+1. Ordering checks order-creation preconditions and persists appropriate state.
+2. Once the order is genuinely confirmed, Ordering creates integration event `OrderConfirmed`.
+3. Notification reads the event and sends alerts.
+4. Analytics reads the event to count confirmed orders.
+5. Loyalty may award points per its rules; if eligibility requires captured payment, Loyalty needs the corresponding Payment event or an explicitly modeled workflow.
 
-### 8.1. Payload công khai đủ dùng
+### 8.1. Sufficient Public Payload
 
 ```json
 {
@@ -313,11 +313,11 @@ Xét quy trình khách hoàn tất đặt hàng:
 }
 ```
 
-Trong ví dụ này, `confirmedTotal` là số tiền tại thời điểm xác nhận theo định nghĩa của Ordering. Tên trường và quy ước số tiền phải được công bố rõ: đơn vị là đồng, đồng xu, hay một decimal biểu diễn bằng chuỗi; có bao gồm thuế/vận chuyển hay không; trường này có phải số tiền đã thu thành công hay chưa.
+In this example, `confirmedTotal` is the amount at confirmation time as defined by Ordering. Field names and monetary conventions must be documented: major vs. minor units or string decimals; whether taxes/shipping are included; and whether it represents captured funds or not.
 
-Nếu Notification cần email, có thể dùng `customerRef` để gọi một dịch vụ được quyền cung cấp thông tin liên hệ, hoặc có một kênh riêng chuyển dữ liệu đã được cho phép. Việc cho mọi consumer nhận trực tiếp email và số điện thoại không phải lựa chọn mặc định.
+If Notification needs an email address, it can resolve `customerRef` via an authorized contact service, or use an access-controlled channel for approved data. Broadcasting emails and phone numbers to every consumer should not be the default.
 
-### 8.2. Phản ứng độc lập
+### 8.2. Independent Reactions
 
     Ordering
        |
@@ -328,69 +328,69 @@ Nếu Notification cần email, có thể dùng `customerRef` để gọi một 
        |----------------> Analytics
        '----------------> Reporting projection
 
-Mỗi consumer có thể triển khai riêng. Nếu Notification ngừng trong một khoảng thời gian, các event đã được lưu bền theo cấu hình broker có thể được xử lý khi consumer phục hồi. Tuy nhiên điều này chỉ đúng trong phạm vi retention, delivery semantics và hệ thống đã xác định rõ; không mặc định broker sẽ lưu mãi mãi.
+Each consumer deploys independently. If Notification goes down temporarily, durably retained events per broker config can process once it recovers. However, this holds only within explicitly defined retention, delivery semantics, and limits; never assume brokers store messages forever.
 
-### 8.3. Tách dữ liệu nghiệp vụ khỏi dữ liệu điều phối
+### 8.3. Separate Business Data from Orchestration Metadata
 
-Event có thể có `eventId`, `correlationId`, `occurredAt` và metadata schema để phục vụ vận hành. Nhưng không cần nhét thread ID, tên class producer, stack trace, connection string hay số lần thử của job vào payload công khai.
+Events can include `eventId`, `correlationId`, `occurredAt`, and schema metadata for operations. Do not pack thread IDs, producer class names, stack traces, connection strings, or job retry counters into public payloads.
 
-Với tracing, correlation ID có thể nằm trong message headers, cùng trace context theo chuẩn được hệ thống chọn. Consumer cần tạo span xử lý và truyền trace phù hợp khi tạo tác vụ tiếp theo; đồng thời tránh đưa dữ liệu bí mật vào metadata quan sát.
+For tracing, `correlationId` can ride in message headers alongside standard trace context. Consumers should open processing spans and propagate context onward while keeping secrets out of observability metadata.
 
-## 9. Thiết kế event schema như một API dài hạn
+## 9. Designing Event Schemas as Long-Lived APIs
 
-Thông điệp qua broker là **API bất đồng bộ**. Consumer có thể đang chạy phiên bản cũ khi producer bắt đầu phát phiên bản mới; event có thể được lưu để replay sau nhiều ngày hoặc nhiều tháng.
+Broker messages are **asynchronous APIs**. Consumers may run older versions while producers emit newer ones; stored events may be replayed days or months later.
 
-Vì vậy schema event cần được quản lý như hợp đồng được công bố.
+Therefore, event schemas must be governed like public API contracts.
 
-### 9.1. Phát triển tương thích
+### 9.1. Compatible Evolution
 
-Thay đổi thường dễ tương thích hơn khi:
+Changes stay more compatible when you:
 
-- Thêm trường tùy chọn với giá trị mặc định và ý nghĩa rõ.
-- Giữ nguyên tên và nghĩa của các trường đang được sử dụng.
-- Không đổi kiểu dữ liệu một cách bất ngờ.
-- Không xóa giá trị enum công khai khi consumer cũ còn phụ thuộc.
-- Giữ khả năng đọc phiên bản trước trong giai đoạn chuyển tiếp.
-- Viết schema và contract tests để phát hiện thay đổi phá vỡ consumer.
+- Add optional fields with clear defaults and meanings.
+- Preserve existing field names and semantics.
+- Avoid surprising data-type changes.
+- Avoid removing public enum values while older consumers depend on them.
+- Maintain readability of prior versions during transition windows.
+- Write schema and contract tests catching consumer-breaking changes.
 
-Những thay đổi như đổi `orderId` từ chuỗi sang đối tượng mới, dùng lại `OrderConfirmed` nhưng đổi nghĩa thành “đơn mới tạo”, hoặc xóa trường bắt buộc đều có thể là breaking changes.
+Changing `orderId` from a string to an object, reusing `OrderConfirmed` to mean "order draft created," or deleting required fields are breaking changes.
 
-### 9.2. Quản lý phiên bản có chủ đích
+### 9.2. Deliberate Versioning
 
-Có thể dùng version trong envelope, subject của schema registry, hoặc tên event mới theo chiến lược của nền tảng. Ví dụ `order.confirmed` phiên bản 1 và 2. Quyết định phải trả lời:
+Use envelope versions, schema registry subjects, or new event names per platform strategy—for instance `order.confirmed` v1 and v2. Decide:
 
-- Producer phát một hay nhiều phiên bản trong giai đoạn chuyển đổi?
-- Consumer nào được phép nâng cấp độc lập?
-- Dữ liệu đã lưu trước đó được replay như thế nào?
-- Khi event mới chứa thuộc tính cũ bị loại bỏ, consumer cũ có còn chạy được không?
-- Khi nào có thể ngừng phát phiên bản cũ?
+- Will producers emit one or dual versions during migration?
+- Which consumers can upgrade independently?
+- How will previously stored history replay?
+- If a new event drops old attributes, can older consumers still run?
+- When can the old version retire?
 
-Không phải thay đổi cấu trúc nào cũng cần đặt tên `OrderConfirmedV2`; nhưng thay đổi ý nghĩa nghiệp vụ có thể cần **một event mới**, thay vì âm thầm thay contract của event cũ.
+Not every structural addition needs `OrderConfirmedV2`; yet changing business meaning often warrants **a new event**, rather than silently mutating an existing event's contract.
 
-### 9.3. Schema registry không thay thế semantic contract
+### 9.3. Schema Registries Do Not Replace Semantic Contracts
 
-Avro, Protobuf, JSON Schema hoặc schema registry có thể giúp kiểm tra kiểu và tương thích cấu trúc. Chúng không tự trả lời “Confirmed có nghĩa là thanh toán đã thành công chưa?” hoặc “Total bao gồm hoàn tiền hay không?”. Các quy tắc nghiệp vụ này phải được tài liệu hóa riêng và kiểm chứng bằng các ví dụ.
+Avro, Protobuf, JSON Schema, or schema registries enforce types and structural compatibility. They do not answer "Does Confirmed imply payment captured?" or "Does Total include refunds?" Document those business rules separately with concrete examples.
 
-## 10. Đảm bảo event thật sự tương ứng với một thay đổi đã commit
+## 10. Ensuring Events Match Committed Changes
 
-Một lỗi nguy hiểm:
+A dangerous bug:
 
-    1. Ordering cập nhật đơn hàng trong DB.
-    2. Commit DB thành công.
-    3. Gửi OrderConfirmed lên broker bị lỗi.
+    1. Ordering updates the order in DB.
+    2. DB commit succeeds.
+    3. Publishing OrderConfirmed to broker fails.
 
-Khi đó consumer không nhận được event dù đơn đã xác nhận.
+Consumers never learn about the confirmed order.
 
-Lỗi ngược lại:
+The reverse bug:
 
-    1. Phát OrderConfirmed lên broker thành công.
-    2. Giao dịch DB thất bại/rollback.
+    1. Publishing OrderConfirmed to broker succeeds.
+    2. DB transaction fails/rolls back.
 
-Lúc đó consumer có thể xử lý một sự thật chưa từng được ghi nhận chính thức.
+Consumers act on a fact that was never officially persisted.
 
-**Transactional outbox** là một giải pháp phổ biến khi DB và broker không cùng giao dịch phân tán:
+**Transactional outbox** is a standard solution when DB and broker do not share a distributed transaction:
 
-    Transaction DB:
+    DB Transaction:
       UPDATE orders SET status = 'CONFIRMED' WHERE ...
       INSERT INTO outbox(event_id, event_type, payload, created_at)
       COMMIT
@@ -401,182 +401,182 @@ Lúc đó consumer có thể xử lý một sự thật chưa từng được gh
       record publish progress
       retry safely when necessary
 
-Việc cập nhật trạng thái và ghi bản ghi outbox diễn ra trong **cùng một transaction của DB**. Publisher tách riêng chuyển event sang broker. Cần hiểu rằng outbox thường đạt **at-least-once delivery** trong thực tế: nếu publish thành công nhưng chưa ghi nhận tiến độ thì event có thể được phát lại. Consumer vì vậy phải xử lý lặp an toàn.
+State updates and outbox writes happen in **the same DB transaction**. A separate publisher forwards events to the broker. Understand that outbox typically achieves **at-least-once delivery**: if publishing succeeds yet progress recording fails, the event may republish. Consumers must therefore handle duplicates safely.
 
-Có thể dùng CDC để chuyển các bản ghi outbox ra broker. **CDC trên bảng nghiệp vụ thô không tự trở thành domain event**: thay đổi cột và hàng không nhất thiết mang đúng ý nghĩa nghiệp vụ. Mẫu outbox vẫn có giá trị vì producer chủ động ghi integration event đã được định nghĩa.
+CDC can stream outbox rows to the broker. **Raw CDC on business tables does not automatically produce domain events**: column/row mutations do not necessarily carry clean business intent. The outbox pattern stays valuable because the producer explicitly writes well-defined integration events.
 
-## 11. Xử lý message trùng, đến trễ và sai thứ tự
+## 11. Handling Duplicate, Late, and Out-of-Order Messages
 
-Giao tiếp bất đồng bộ có thể gặp redelivery, consumer restart, network partition và thay đổi phân vùng.
+Asynchronous messaging faces redeliveries, consumer restarts, network partitions, and partition shifts.
 
-### 11.1. Idempotent consumer
+### 11.1. Idempotent Consumers
 
-Consumer nên dùng `eventId` hoặc business idempotency key để tránh thực thi tác dụng phụ trùng. Một cách đơn giản:
+Consumers should use `eventId` or business idempotency keys to avoid repeating side effects. Simple pattern:
 
     BEGIN TRANSACTION
-      IF eventId đã có trong processed_messages:
+      IF eventId already in processed_messages:
           COMMIT; ACK
           return
 
-      áp dụng thay đổi dữ liệu của consumer
+      apply consumer data updates
       INSERT processed_messages(eventId)
     COMMIT
     ACK
 
-Ở mô hình này, bản ghi chống trùng và tác động trên database **cùng một transaction**. Với tác dụng phụ ở hệ thống ngoài, chẳng hạn gửi email hoặc thu tiền, transaction DB này không thể bao trùm mọi thứ. Cần idempotency ở cổng ngoài, trạng thái xử lý hoặc quy trình đối soát tương ứng.
+Here, the dedup record and database mutation share **one transaction**. For external side effects like emails or payments, this DB transaction cannot span the outside call. Enforce external idempotency keys, state tracking, or reconciliation.
 
-Consumer phải định nghĩa liệu xử lý event là tạo một lần, cập nhật theo phiên bản hay ghi nhận một sự kiện có thể tái diễn. `eventId` chỉ nhận diện một lần công bố, còn business key giúp nhận diện thao tác có ý nghĩa nghiệp vụ.
+Consumers must define whether processing an event creates once, updates by version, or records repeatable facts. `eventId` identifies a single publication, whereas business keys identify distinct business operations.
 
-### 11.2. Event đến trễ hoặc đảo thứ tự
+### 11.2. Late or Out-of-Order Events
 
-Ví dụ `OrderConfirmed` và `OrderCancelled` có thể đến consumer theo thứ tự khác với thứ tự nghiệp vụ do nhiều partition, retry hoặc replay. Để xử lý, có thể:
+For example, `OrderConfirmed` and `OrderCancelled` may arrive out of business order due to partitions, retries, or replays. Mitigations:
 
-- Dùng partition key theo `orderId` khi broker bảo đảm thứ tự trong phạm vi partition.
-- Gắn `aggregateVersion` có nghĩa và tăng đơn điệu để consumer phát hiện cập nhật cũ.
-- Thiết kế projection xử lý lại/đối soát với nguồn khi phát hiện khoảng trống phiên bản.
-- Dùng state machine và điều kiện chuyển trạng thái hợp lệ, thay vì chỉ lấy “event đến sau cùng” làm sự thật.
+- Partition by `orderId` when the broker guarantees per-partition ordering.
+- Attach meaningful monotonic `aggregateVersion` so consumers reject stale updates.
+- Design projections to re-sync/reconcile with the source on version gaps.
+- Enforce state machines guarding valid transitions rather than treating "last message arrived" as truth.
 
-Không nên mặc định có thứ tự toàn cục trên mọi topic hoặc giữa nhiều producer. Cũng không nên hiểu timestamp lớn hơn luôn có nghĩa là trạng thái mới hơn trong mọi bối cảnh.
+Never assume global ordering across topics or multiple producers. Nor does a larger timestamp always indicate a newer state across every context.
 
-### 11.3. Poison message và schema không tương thích
+### 11.3. Poison Messages and Incompatible Schemas
 
-Nếu consumer không giải mã được payload hoặc business validation thất bại, retry vô hạn có thể chặn partition/hàng đợi. Cần phân biệt lỗi tạm thời với lỗi vĩnh viễn, có chính sách dead-letter/quarantine, cảnh báo và khả năng xử lý lại có kiểm soát. Những thay đổi schema phá vỡ consumer phải được phát hiện trước khi rollout.
+If a consumer cannot deserialize a payload or fails validation, infinite retries block partitions/queues. Distinguish transient from permanent errors, enforce dead-letter/quarantine policies, alert, and enable controlled reprocessing. Schema changes breaking consumers must be caught before rollout.
 
-## 12. Bảo mật và quyền riêng tư trong thông điệp
+## 12. Security and Privacy in Messages
 
-Broker có thể có nhiều consumer, tài khoản dịch vụ và cơ chế retention/replay. Một trường dữ liệu nhạy cảm khi đã phát vào topic dùng chung có thể bị sao chép vào log, DLQ, projection, backup và môi trường phân tích.
+Brokers can serve many consumers, service accounts, and retention/replay mechanisms. A sensitive field published to a shared topic spreads into logs, DLQs, projections, backups, and analytics environments.
 
-Trước khi thêm trường:
+Before adding any field:
 
-1. Consumer nào thực sự cần trường đó cho hành vi đã được phép?
-2. Topic/queue có cơ chế phân quyền đọc và ghi riêng không?
-3. Thông điệp có chứa thông tin định danh cá nhân, token, bí mật hoặc dữ liệu thanh toán không?
-4. Dữ liệu phải được giữ bao lâu, có thể được replay tới ai, và quy định xóa dữ liệu có áp dụng không?
-5. Có thể thay bằng business ID, pseudonymous ID hoặc tham chiếu được kiểm soát quyền truy cập không?
-6. Có cần tách event công khai với message dành riêng cho một consumer có quyền cao hơn không?
+1. Which consumers actually need this field for an authorized action?
+2. Do topics/queues enforce separate read and write ACLs?
+3. Does the message contain PII, tokens, secrets, or payment details?
+4. How long is it retained, who can replay it, and do data deletion rules apply?
+5. Can it be replaced by a business ID, pseudonymous ID, or access-controlled reference?
+6. Should public events be separated from restricted messages meant only for higher-privilege consumers?
 
-**Ví dụ:** Notification cần địa chỉ email để gửi thư, nhưng Analytics không cần biết email để đếm số đơn. Thay vì đưa email trong `OrderConfirmed` topic chung, có thể để Notification tải liên hệ qua API được cấp quyền hoặc nhận một message riêng tuân theo chính sách dữ liệu. Việc lấy email tại thời điểm xử lý có thể khiến địa chỉ khác thời điểm đặt hàng; cần chọn theo đúng quy tắc nghiệp vụ và quyền riêng tư.
+**Example:** Notification needs an email address to send messages, whereas Analytics does not need emails to count orders. Rather than putting emails on a shared `OrderConfirmed` topic, Notification can look up contacts via an authorized API or receive a restricted data-governed message. Fetching at processing time might see a newer address than order time; choose based on business rules and privacy policy.
 
-Không ghi raw payload chứa PII vào log/traces chỉ để debug. Log có thể ghi `eventId`, `eventType`, `orderId` đã được cho phép, trạng thái xử lý và mã lỗi; các trường nhạy cảm cần được ẩn hoặc hạn chế.
+Never dump raw PII payloads into logs/traces for debugging. Logs may record authorized `eventId`, `eventType`, `orderId`, status, and error codes; redact or restrict sensitive attributes.
 
-## 13. Khi nào bản sao dữ liệu có chọn lọc là chủ đích đúng?
+## 13. When Is Selective Data Replication Intentional and Right?
 
-Có những nhu cầu **cần** lan truyền dữ liệu chứ không chỉ báo một ID:
+Some needs genuinely **require** propagating state rather than just an ID:
 
-- SearchIndex cần tên, mô tả, thuộc tính có thể tìm kiếm.
-- Reporting cần snapshot một số giá trị tại thời điểm giao dịch.
-- Read model cho màn hình tổng hợp cần vài trường từ nhiều bounded context.
-- Một vùng mạng tách biệt cần hoạt động khi nguồn tạm thời không thể truy vấn.
+- `SearchIndex` needs names, descriptions, and searchable attributes.
+- Reporting needs point-in-time transaction snapshots.
+- Composite UI read models combine fields from multiple bounded contexts.
+- Isolated network zones must keep functioning while sources are temporarily unreachable.
 
-Trong các trường hợp này, có thể thiết kế integration event mang trạng thái được công bố hoặc một data product riêng. Điều kiện:
+In such cases, design integration events carrying published state or dedicated data products under clear conditions:
 
-- Chỉ rõ **producer authoritative** và định nghĩa trường công khai.
-- Chọn tập trường cho nhu cầu đã biết, tránh vô tình phát toàn bộ entity.
-- Có version và quy tắc tương thích.
-- Có định danh, thứ tự và phương pháp dựng lại projection.
-- Có chiến lược xử lý sự kiện bị mất, trễ, trùng hoặc replay.
-- Có giới hạn quyền truy cập và thời gian lưu trữ dữ liệu.
-- Công bố tính nhất quán: projection cập nhật trễ bao lâu, có điều kiện nào không được dùng để quyết định nghiệp vụ.
+- Explicitly designate the **authoritative producer** and define public fields.
+- Curate fields for known needs instead of accidentally dumping entire entities.
+- Enforce versioning and compatibility rules.
+- Include identity, ordering, and projection rebuild strategies.
+- Define handling for lost, late, duplicate, and replayed events.
+- Enforce access controls and data retention limits.
+- Document consistency expectations: typical projection lag and when stale copies must not drive business decisions.
 
-**Đánh đổi:** payload đầy đủ giúp giảm số query trực tiếp nhưng tăng phạm vi hợp đồng và dữ liệu sao chép. Payload nhỏ giảm bề mặt phụ thuộc schema nhưng có thể làm tăng runtime coupling nếu consumer luôn phải hỏi lại producer. Chọn mức dữ liệu công bố dựa trên nghiệp vụ và số liệu thực tế.
+**Trade-off:** richer payloads cut direct callbacks yet widen contract surface area and replicated data. Leaner payloads minimize schema exposure yet raise runtime coupling when consumers constantly call back. Pick the payload level using domain rules and real metrics.
 
-## 14. Các anti-pattern đáng chú ý
+## 14. Notable Anti-Patterns
 
-### 14.1. Serialize toàn bộ entity làm event
+### 14.1. Serializing Whole Entities as Events
 
-Ví dụ `objectMapper.writeValueAsString(orderJpaEntity)` rồi phát đi. Điều này ràng buộc consumer với ORM, quan hệ lazy/eager, cấu trúc database và các trường có thể thay đổi mà không qua review hợp đồng.
+For example, `objectMapper.writeValueAsString(orderJpaEntity)` and publishing it. This couples consumers to ORM internals, lazy/eager relations, database tables, and unreviewed field edits.
 
-**Hướng cải thiện:** ánh xạ entity/domain state sang một integration-event DTO độc lập, có schema, tài liệu và kiểm thử hợp đồng.
+**Improvement:** map entity/domain state to an independent integration-event DTO backed by schemas, docs, and contract tests.
 
-### 14.2. Phát `EntityUpdated` cho mọi thay đổi
+### 14.2. Emitting `EntityUpdated` for Every Change
 
-Một sự kiện quá chung như `OrderUpdated` với `oldValue/newValue` không nói được một hành động nghiệp vụ có ý nghĩa nào đã xảy ra. Consumer có thể phải tự suy đoán bằng cách so sánh trạng thái trước/sau, khiến logic domain bị rò rỉ ra nhiều nơi.
+Generic events like `OrderUpdated` with `oldValue/newValue` fail to state what meaningful business action occurred. Consumers end up guessing intent by diffing before/after states, leaking domain logic everywhere.
 
-**Hướng cải thiện:** phát các sự thật có nghĩa như `OrderConfirmed`, `OrderCancelled` khi sự kiện đó thực sự tồn tại trong domain. Với nhu cầu đồng bộ kỹ thuật như CDC/search, có thể dùng feed thay đổi dữ liệu riêng với contract và phạm vi rõ.
+**Improvement:** emit meaningful facts like `OrderConfirmed` and `OrderCancelled` corresponding to real domain events. For technical synchronization like CDC/search, use a dedicated data-change feed with explicit contracts and scope.
 
-### 14.3. Event được thiết kế theo một consumer duy nhất
+### 14.3. Designing Events Around a Single Consumer
 
-Ví dụ `OrderEmailPayloadReady` mang toàn bộ HTML và dữ liệu để Notification gửi thư, trong khi producer là Ordering. Ordering đã biết quá nhiều về cách Notification hiển thị. Nếu đó là một **command rõ chủ sở hữu** thì cần định nghĩa như command; nếu là event nghiệp vụ thì mô tả điều đã xảy ra và để consumer sở hữu cách phản ứng.
+For example, `OrderEmailPayloadReady` carrying full HTML and templates from Ordering for Notification to send. Ordering knows far too much about Notification's presentation layer. If it is an **explicitly owned command**, define it as a command; if a business event, describe what occurred and let consumers own their reactions.
 
-### 14.4. Bắt mọi consumer tự đi tìm tất cả dữ liệu
+### 14.4. Forcing Every Consumer to Fetch Everything
 
-Event chỉ có `orderId`, nhưng mọi consumer lập tức gọi Ordering để tải 50 trường và truy vấn bổ sung. Hệ thống từ coupling schema chuyển sang phụ thuộc runtime, gây fan-out và làm mất một phần lợi ích bất đồng bộ.
+Events carry only `orderId`, causing every consumer to call Ordering immediately for 50 fields and extra queries. Schema coupling turns into runtime dependency, causing fan-out storms and undermining async benefits.
 
-**Hướng cải thiện:** xác định một tập trường ổn định, an toàn, đủ cho nhiều phản ứng chính, hoặc thiết kế read model/feed riêng để đồng bộ thông tin cần thiết.
+**Improvement:** publish a stable, safe set of fields covering primary reactions, or provide dedicated read models/feeds for synchronization.
 
-### 14.5. Dùng tên event mang nghĩa sai
+### 14.5. Misleading Event Names
 
-`PaymentSucceeded` chỉ hợp lý khi điều kiện “succeeded” được định nghĩa rõ. Nếu thực tế mới chỉ gửi yêu cầu tới đối tác, nên dùng tên như `PaymentRequested` hoặc `PaymentAuthorizationStarted` theo domain. Consumer không nên dựa vào sự kiện mơ hồ để giao hàng hoặc ghi doanh thu.
+`PaymentSucceeded` is valid only when "succeeded" is strictly defined. If the producer merely sent a request to a partner, name it `PaymentRequested` or `PaymentAuthorizationStarted` per domain language. Consumers must never ship goods or book revenue based on ambiguous event names.
 
-### 14.6. Dùng JSON không version vì “broker đã lưu message”
+### 14.6. Unversioned JSON Because "The Broker Stores Messages"
 
-Broker lưu byte, không bảo đảm consumer mới hiểu event cũ. Schema phải có chiến lược thay đổi và replay. Ngay cả khi dùng schema registry, quy tắc semantic vẫn cần được quản lý riêng.
+Brokers store bytes without guaranteeing new consumers parse old formats. Schemas need evolution and replay strategies. Even with a schema registry, semantic rules must be governed separately.
 
-## 15. Quy trình thiết kế một integration event
+## 15. Process for Designing an Integration Event
 
-Một phiên thiết kế có thể diễn ra theo các bước sau.
+A design session can follow these steps:
 
-**Bước 1 — Mô tả business fact.** Viết một câu ngắn bằng ngôn ngữ domain: “Đơn hàng được xác nhận sau khi đã thỏa điều kiện X”. Nêu rõ trigger và bất biến.
+**Step 1 — State the business fact.** Write one concise domain sentence: "An order is confirmed after satisfying conditions X." Specify triggers and invariants.
 
-**Bước 2 — Xác định producer authoritative.** Service nào sở hữu sự thật đó và có quyền công bố? Tránh để service trung gian phát đi trạng thái mà nó chỉ suy đoán.
+**Step 2 — Identify the authoritative producer.** Which service owns that truth and has authority to publish it? Avoid intermediaries emitting states they only inferred.
 
-**Bước 3 — Liệt kê consumers và hành vi dự kiến.** Notification muốn gửi email, Analytics muốn ghi chỉ số, Loyalty muốn tính điểm. Đừng thêm dữ liệu chỉ vì “có thể ai đó sẽ cần”.
+**Step 3 — List consumers and expected reactions.** Notification sends email, Analytics updates metrics, Loyalty evaluates points. Never add fields "just in case someone needs them."
 
-**Bước 4 — Chọn semantics và payload.** Tên event thì quá khứ, business ID ổn định, thời gian và những giá trị cần cho phản ứng. Phân biệt snapshot với dữ liệu hiện tại.
+**Step 4 — Choose semantics and payload.** Past-tense event name, stable business IDs, timestamps, and attributes needed to react. Separate snapshots from mutable current data.
 
-**Bước 5 — Định nghĩa event envelope.** Event ID, type, schema version, producer, correlation/causation ID và cách xử lý thứ tự khi cần.
+**Step 5 — Define the event envelope.** Event ID, type, schema version, producer, correlation/causation IDs, and ordering fields when needed.
 
-**Bước 6 — Phân loại dữ liệu.** Xóa thông tin triển khai, secrets và PII không cần thiết. Nếu dữ liệu hạn chế là bắt buộc, xác định topic/quyền truy cập hoặc kênh truyền riêng.
+**Step 6 — Classify data.** Strip implementation details, secrets, and unnecessary PII. If restricted data is mandatory, isolate topics/permissions or use dedicated lookup channels.
 
-**Bước 7 — Chốt hợp đồng lỗi.** Message có thể lặp, đến trễ, bị xử lý không thành công; producer/consumer cần outbox, idempotency, retry, DLQ và đối soát ở mức tương ứng.
+**Step 7 — Lock down failure contracts.** Messages can duplicate, arrive late, or fail; producers/consumers need matching outbox, idempotency, retries, DLQs, and reconciliation.
 
-**Bước 8 — Lập kế hoạch thay đổi schema.** Nêu cách add optional field, deprecate field, chuyển đổi v1/v2 và xử lý replay.
+**Step 8 — Plan schema evolution.** Document optional additions, deprecations, v1/v2 transitions, and replay handling.
 
-**Bước 9 — Đo hoạt động thật.** Quan sát publish lag, consumer lag, DLQ, duplicate, tỉ lệ event không hiểu, số API gọi lại nguồn, tải trên broker và độ trễ hội tụ của projection.
+**Step 9 — Measure live operations.** Track publish lag, consumer lag, DLQ rates, duplicates, unparseable events, callback API calls, broker load, and projection convergence delay.
 
-**Bước 10 — Xem lại sau khi domain thay đổi.** Nếu consumer mới luôn cần một bộ dữ liệu rất khác, có thể cần event mới, projection riêng hoặc một query API, thay vì nhồi mọi trường vào event cũ.
+**Step 10 — Revisit as domains evolve.** When new consumers need substantially different data, consider a new event, separate projection, or query API rather than bloating old events.
 
-## 16. Checklist kiểm tra hợp đồng thông điệp
+## 16. Message Contract Review Checklist
 
-| Câu hỏi | Kỳ vọng |
+| Question | Expectation |
 | --- | --- |
-| Tên có nêu sự thật nghiệp vụ hoặc command rõ ràng? | Không phụ thuộc thuật ngữ ORM/DB |
-| Producer có sở hữu sự thật được công bố? | Ranh giới bounded context rõ |
-| Consumer biết khi nào event được phát? | Trigger và bất biến được tài liệu hóa |
-| Payload có field chỉ phục vụ triển khai nội bộ không? | Đã bỏ hoặc tách khỏi contract công khai |
-| Có phát PII, secrets hoặc dữ liệu không cần thiết? | Phạm vi tối thiểu theo quyền truy cập |
-| Có định danh và thời điểm có nghĩa? | `eventId`, business ID, `occurredAt` theo quy ước |
-| Có cơ chế tương thích schema? | Versioning, contract tests, giai đoạn chuyển tiếp |
-| Có chống xử lý trùng? | Idempotency ở phạm vi tác dụng phụ |
-| Có đường xử lý lỗi và trễ? | Retry, DLQ, replay, reconciliation |
-| Có thể xây projection đúng không? | Hiểu snapshot, thứ tự, version, staleness |
-| Có observability? | Tracing/correlation, lag, error metrics |
-| Có tránh API chattiness sau event? | Payload/projection/query được cân bằng phù hợp |
+| Does the name express a clear business fact or command? | Free of ORM/DB terminology |
+| Does the producer own the published fact? | Clean bounded context boundaries |
+| Do consumers know when the event fires? | Triggers and invariants documented |
+| Does the payload contain internal implementation fields? | Removed or kept out of public contracts |
+| Does it expose PII, secrets, or unnecessary data? | Minimal scope aligned with access rights |
+| Are identities and timestamps meaningful? | `eventId`, business IDs, `occurredAt` by convention |
+| Is schema compatibility addressed? | Versioning, contract tests, transition windows |
+| Is duplicate processing prevented? | Idempotency scoped to side effects |
+| Are errors and delays handled? | Retries, DLQs, replay, reconciliation |
+| Can projections rebuild accurately? | Snapshots, ordering, versions, staleness understood |
+| Is observability built in? | Tracing/correlation, lag, error metrics |
+| Is post-event API chattiness avoided? | Payload/projection/query balanced properly |
 
-Checklist này hướng dẫn **thiết kế và vận hành**, không biến mọi trường thành bắt buộc cho mọi event. Một `PriceChanged` có payload khác `OrderConfirmed`, và một command chạy một lần cũng có contract khác một event dùng cho replay nhiều năm.
+This checklist guides **design and operations** rather than forcing every field onto every event. `PriceChanged` has a different payload than `OrderConfirmed`, and a one-off command has a different contract than an event replayed for years.
 
-## 17. Bài tập tình huống
+## 17. Case-Study Exercise
 
-Một hệ thống có OrderService, PaymentService, ShippingService và NotificationService. Hiện tại mỗi khi đơn hàng đổi trạng thái, OrderService phát `OrderEntityUpdated` chứa toàn bộ object graph: trạng thái đơn, địa chỉ giao hàng, email, thông tin thanh toán, từng dòng sản phẩm, trạng thái retry, audit log và liên kết database.
+A system comprises `OrderService`, `PaymentService`, `ShippingService`, and `NotificationService`. Currently, whenever an order changes state, `OrderService` emits `OrderEntityUpdated` containing the full object graph: order status, shipping address, email, payment info, every line item, retry flags, audit logs, and database foreign keys.
 
-Các nhóm báo cáo: mỗi lần đổi entity phải sửa consumer; event payload lớn; Notification đôi khi gửi hai email do redelivery; Shipping lấy `paymentStatus` từ bản copy của OrderService và có lúc đọc giá trị chậm.
+Teams report: every entity refactor breaks consumers; payloads are huge; Notification occasionally sends duplicate emails on redelivery; Shipping reads `paymentStatus` from `OrderService`'s copy and sometimes sees stale values.
 
-Hãy trả lời:
+Answer:
 
-1. Trong event hiện tại, trường nào là implementation detail, trường nào là PII, trường nào thực sự có ý nghĩa nghiệp vụ?
-2. Nên có những business events nào thay cho `OrderEntityUpdated`? Điều kiện phát của từng event là gì?
-3. Ordering có quyền cam kết trạng thái thanh toán không? Nếu không, event nào từ PaymentService cần được dùng?
-4. Notification có thể lấy thông tin liên hệ qua cơ chế nào mà không phát công khai email trên mọi topic?
-5. Nếu cần hiển thị lịch sử đơn, nên dùng snapshot tại thời điểm đặt hàng, read projection hay truy vấn dữ liệu hiện tại?
-6. `eventId` nên được dùng như thế nào để chống gửi email lặp? Nếu provider gửi email không hỗ trợ idempotency, còn giới hạn nào?
-7. Nếu Shipment đã được tạo nhưng `OrderConfirmed` đến sau một event khác, projection cần xử lý thứ tự ra sao?
-8. Cách nào để OrderService không commit đơn đã xác nhận mà lại mất hoàn toàn event cần phát?
-9. Khi consumer cũ và producer mới cùng chạy, kế hoạch tiến hóa schema nào có thể tránh lỗi trong giai đoạn chuyển tiếp?
-10. Bạn sẽ đo metrics nào để biết thiết kế mới giảm coupling và không tạo quá nhiều API calls ngược về producer?
+1. In the current event, which fields are implementation details, which are PII, and which hold genuine business meaning?
+2. Which specific business events should replace `OrderEntityUpdated`? What triggers each one?
+3. Does Ordering own authoritative payment status? If not, which event from `PaymentService` should be used?
+4. How can Notification fetch contact info without broadcasting emails on shared topics?
+5. To display order history, should the system rely on checkout-time snapshots, read projections, or live queries?
+6. How should `eventId` prevent duplicate emails? If the email provider lacks idempotency, what limitation remains?
+7. If a Shipment is created yet `OrderConfirmed` arrives out of order relative to another event, how should projections handle ordering?
+8. How can `OrderService` avoid committing a confirmed order while completely losing its outbound event?
+9. While old consumers and new producers run simultaneously, what schema evolution plan prevents errors during transition?
+10. Which metrics prove the new design reduced coupling without triggering excessive callback API traffic to the producer?
 
-### Gợi ý thiết kế
+### Design Hints
 
-Một sơ đồ quan hệ có thể là:
+One possible interaction map:
 
     Ordering
       |-- OrderConfirmed -----------------> Notification
@@ -588,17 +588,17 @@ Một sơ đồ quan hệ có thể là:
     Shipping
       '-- ShipmentDispatched ------------> Tracking/Notification
 
-Cần xác định trước hợp đồng nghiệp vụ của từng event, cách correlate cùng `orderId` và quyền truy cập data. Mọi sơ đồ trên chỉ minh họa ranh giới trách nhiệm; quy trình thực tế còn phụ thuộc mô hình đặt hàng và thanh toán được doanh nghiệp chấp nhận.
+Define each event's business contract, correlation via `orderId`, and data access rules upfront. Diagrams merely illustrate responsibility boundaries; actual flows depend on accepted business ordering and payment rules.
 
-## 18. Những điều cần ghi nhớ
+## 18. Key Takeaways
 
-1. **Thông điệp nghiệp vụ mô tả điều xảy ra hoặc điều được yêu cầu**, không chỉ là bản serialize của bảng hoặc class nội bộ.
-2. **Integration event là hợp đồng công khai**, có ownership, semantic, schema evolution, versioning và điều kiện phát rõ ràng.
-3. **Payload nên đủ dùng và có chủ đích.** Quá nhiều trường gây rò rỉ mô hình và dữ liệu; quá ít trường có thể tạo phụ thuộc API và tải không cần thiết.
-4. **Domain event, integration event, command và data-change feed không đồng nhất.** Chọn theo vai trò tương tác.
-5. **Bản sao dữ liệu có chọn lọc là hợp lệ** cho projection, analytics hoặc cache khi quyền sở hữu, nhất quán và bảo mật đã được xác định.
-6. **Broker không giải quyết tính đúng đắn ở mức nghiệp vụ.** Outbox, idempotency, thứ tự có phạm vi, retry, DLQ và reconciliation vẫn cần khi phù hợp.
-7. **Bảo vệ ranh giới service:** service phát sự kiện về điều nó thực sự sở hữu; consumer không suy diễn sự thật của một domain khác từ các field tình cờ có mặt.
-8. **Đo cả coupling thiết kế lẫn vận hành:** thay đổi một entity có còn phá consumer không, sự kiện có dễ replay không, consumer có phụ thuộc quá nhiều vào API nguồn không?
+1. **Business messages describe what occurred or what is requested**, not serialized internal tables or classes.
+2. **Integration events are public contracts** with clear ownership, semantics, schema evolution, versioning, and emission conditions.
+3. **Payloads should be sufficient and intentional.** Too many fields leak models and data; too few create API coupling and extra load.
+4. **Domain events, integration events, commands, and data-change feeds are distinct.** Choose based on interaction role.
+5. **Selective data replication is valid** for projections, analytics, or caches when ownership, consistency, and security are defined.
+6. **Brokers do not guarantee business correctness.** Outbox, idempotency, scoped ordering, retries, DLQs, and reconciliation are still needed where appropriate.
+7. **Protect service boundaries:** services emit events for truths they own; consumers never infer another domain's truth from incidental fields.
+8. **Measure both design and runtime coupling:** do entity refactors still break consumers, are events replayable, and do consumers over-call source APIs?
 
-Trong microservices, lựa chọn tốt không nằm ở việc phát một object thật lớn hay thật nhỏ. Nó nằm ở việc **công bố đúng sự thật nghiệp vụ, với dữ liệu cần thiết, bằng một hợp đồng ổn định và an toàn** để các năng lực có thể phát triển độc lập.
+In microservices, good design is neither broadcasting giant objects nor tiny IDs alone. It is **publishing the right business facts, with the necessary data, through a stable and secure contract** so capabilities evolve independently.

@@ -1,637 +1,637 @@
-# User story như công cụ hỗ trợ trao đổi về giá trị
+# User Stories as a Tool to Facilitate Value Conversations
 
-Một bên liên quan yêu cầu nhóm phát triển: “Hãy thêm nút **Lưu địa chỉ** ở màn hình thanh toán”. Lập trình viên có thể hoàn thành đúng chiếc nút, người kiểm thử có thể xác nhận nút hoạt động, và bảng công việc có thể chuyển sang trạng thái **Done**. Nhưng người mua vẫn phải nhập lại địa chỉ trong lần đặt hàng tiếp theo, hoặc không biết địa chỉ đã lưu có đang được sử dụng hay không.
+A stakeholder asks the development team: "Please add a **Save Address** button on the checkout screen." The developers can build that exact button, the testers can confirm the button works, and the work board can move to **Done**. Yet buyers still have to re-enter their address on their next order, or do not know whether their saved address is actually being used.
 
-Nếu chỉ nhìn yêu cầu như một danh sách tính năng, nhóm dễ **giao đúng thứ được yêu cầu nhưng chưa giải quyết đúng vấn đề**. User story giúp dịch cuộc trao đổi từ “xây nút gì?” sang “ai cần đạt kết quả nào, vì sao điều đó có giá trị và làm sao kiểm chứng?”. Nó là một công cụ giao tiếp trong phát triển Agile, không phải mẫu câu thần kỳ hay tài liệu đặc tả đầy đủ.
+If a team looks at requirements merely as a list of features, it is easy to **deliver exactly what was asked for without solving the right problem**. A user story shifts the conversation from "what button should we build?" to "who needs to achieve what outcome, why is that valuable, and how do we verify it?" It is a communication tool in Agile development, not a magic sentence template or a complete specification document.
 
-Bài học thuộc chương **User story** của mô-đun **AGILE_DEVELOPMENT**. Trọng tâm là sử dụng user story để tạo vòng phản hồi sớm, giao sản phẩm tăng dần và cải tiến liên tục, đồng thời thấy được cách story kết nối với backlog, Scrum, Kanban, XP và việc đo lường giá trị.
+This lesson belongs to the **User story** chapter of the **AGILE_DEVELOPMENT** module. The focus is on using user stories to create early feedback loops, deliver products incrementally, and continuously improve, while seeing how stories connect to the backlog, Scrum, Kanban, XP, and value measurement.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao user story trước hết là **lời mời trao đổi và tìm hiểu nhu cầu**, không chỉ là một câu theo khuôn mẫu.
-- Phân biệt **người dùng, nhu cầu, lợi ích mong đợi, giải pháp đề xuất** và **bằng chứng thành công**.
-- Sử dụng ba yếu tố **Card – Conversation – Confirmation (3C)** để trao đổi và kiểm chứng một story.
-- Viết một user story đủ rõ để bắt đầu thảo luận, rồi bổ sung ví dụ, câu hỏi và tiêu chí chấp nhận (*acceptance criteria*) phù hợp.
-- Dùng các gợi ý **INVEST** để nhìn lại chất lượng story, chia hạng mục lớn thành những lát cắt sản phẩm có giá trị.
-- Phân biệt user story với task kỹ thuật, epic, Product Backlog Item và một bản đặc tả yêu cầu chi tiết.
-- Nhận diện tác động của story đến Product Backlog, Scrum/Kanban, kiểm thử và kết quả sản phẩm, tránh đánh giá thành công chỉ bằng số story hoàn tất.
+- Explain why a user story is primarily **an invitation to discuss and understand a need**, not just a sentence following a template.
+- Distinguish between **users, needs, expected benefits, proposed solutions**, and **evidence of success**.
+- Use the three elements **Card – Conversation – Confirmation (3C)** to discuss and verify a story.
+- Write a user story clear enough to start a discussion, then add appropriate examples, questions, and *acceptance criteria*.
+- Use the **INVEST** guidelines to review story quality and split large items into valuable product slices.
+- Distinguish user stories from technical tasks, epics, Product Backlog Items, and detailed requirements specifications.
+- Recognize how stories affect the Product Backlog, Scrum/Kanban, testing, and product outcomes, avoiding judging success solely by the number of completed stories.
 
-## 2. Bản chất của user story
+## 2. The Nature of a User Story
 
-### 2.1. Một câu chuyện ngắn nhìn từ nhu cầu người sử dụng
+### 2.1. A Short Story Seen from the User's Need
 
-User story là cách mô tả ngắn gọn **một nhu cầu hoặc khả năng có giá trị** từ góc nhìn của người dùng hoặc bên thụ hưởng. Cấu trúc thường gặp:
+A user story is a concise way to describe **a valuable need or capability** from the perspective of a user or beneficiary. A common structure is:
 
-> **Là một** [vai trò/nhóm người dùng], **tôi muốn** [khả năng hoặc mục tiêu], **để** [nhận được lợi ích].
+> **As a** [role/user group], **I want** [capability or goal], **so that** [I receive a benefit].
 
-Ví dụ:
+Example:
 
-> Là một **khách hàng đã từng mua hàng**, tôi muốn **sử dụng lại địa chỉ giao hàng đã lưu** để **hoàn tất đơn tiếp theo nhanh hơn và tránh gõ sai**.
+> As a **returning customer**, I want to **reuse a saved shipping address** so that **I can complete my next order faster and avoid typing mistakes**.
 
-Ba phần không phải ba ô để điền cho xong. Chúng gợi ra những câu hỏi quan trọng:
+The three parts are not three boxes to fill out and be done with. They prompt important questions:
 
-| Thành phần | Câu hỏi cần làm rõ | Nguy cơ khi bỏ qua |
+| Component | Question to Clarify | Risk When Omitted |
 | --- | --- | --- |
-| **Ai?** | Người nào thực sự gặp vấn đề? Người mua quay lại, người mua lần đầu hay nhân viên chăm sóc khách hàng? | Giải pháp phù hợp với người viết yêu cầu nhưng không phù hợp người sử dụng |
-| **Muốn gì?** | Người dùng muốn đạt mục tiêu nào trong hành trình làm việc? | Chỉ mô tả màn hình, nút hoặc API mà không làm rõ hành vi |
-| **Vì sao?** | Lợi ích nào đáng nhận được? Tiết kiệm thời gian, giảm sai sót hay minh bạch chi phí? | Nhóm xây đúng hạng mục nhưng không có lý do để ưu tiên hoặc đánh giá kết quả |
+| **Who?** | Who actually experiences the problem? A returning buyer, a first-time buyer, or a customer support agent? | The solution fits the person who wrote the request, not the actual user |
+| **What?** | What goal does the user want to achieve in their workflow? | Only describing a screen, button, or API without clarifying behavior |
+| **Why?** | What benefit is worth achieving? Saving time, reducing errors, or clarifying costs? | The team builds the exact item but has no reason to prioritize or evaluate results |
 
-Khuôn mẫu hữu ích cho giao tiếp nhưng **không bắt buộc trong Agile hay Scrum**. Một story có thể được ghi bằng một câu, hình phác họa, ví dụ về hành vi, đoạn hội thoại hoặc định dạng khác nếu cách đó giúp nhóm hiểu nhau tốt hơn.
+The template is helpful for communication, but it is **not mandatory in Agile or Scrum**. A story can be captured as a sentence, a sketch, behavioral examples, a conversation note, or another format if that helps the team understand each other better.
 
-### 2.2. Story là lời hứa cùng trao đổi, không phải hợp đồng đầy đủ
+### 2.2. A Story Is a Promise for a Conversation, Not a Complete Contract
 
-Dòng chữ “sử dụng lại địa chỉ giao hàng” vẫn để ngỏ nhiều câu hỏi:
+The phrase "reuse a saved shipping address" still leaves many questions open:
 
-- Chỉ tài khoản đã đăng nhập hay cả khách vãng lai?
-- Người mua lưu địa chỉ ở bước nào?
-- Có thể có bao nhiêu địa chỉ? Có cần tên gợi nhớ không?
-- Địa chỉ được lấy làm mặc định khi nào và có thể sửa trước khi đặt không?
-- Đổi tỉnh thành thì phí vận chuyển có được tính lại?
-- Nếu địa chỉ không còn hợp lệ hoặc tài khoản bị xóa thì xử lý thế nào?
-- Dữ liệu địa chỉ được bảo vệ ra sao để không lộ sang tài khoản khác?
-- Người dùng có nhận ra mình đang dùng địa chỉ đã lưu hay không?
+- Only for logged-in accounts or guest users as well?
+- At which step does the buyer save the address?
+- How many addresses can they have? Is a label or nickname needed?
+- When is an address preselected as the default, and can it be edited before placing the order?
+- If the province/city changes, is the shipping fee recalculated?
+- What happens if an address is no longer valid or the account is deleted?
+- How is address data protected so it is never exposed to another account?
+- Can users tell whether they are using a saved address?
 
-**Câu story mở đầu cuộc trò chuyện; cuộc trò chuyện và ví dụ cụ thể biến nó thành sự hiểu biết chung.** Nếu chỉ chuyển một câu cho nhóm lập trình rồi mỗi người tự diễn giải, story có thể làm mơ hồ yêu cầu không khác gì một ticket đặt tên đẹp.
+**The story sentence starts the conversation; the conversation and concrete examples turn it into shared understanding.** Simply handing a one-line sentence to developers and letting each person interpret it on their own can leave requirements just as ambiguous as a nicely titled ticket.
 
-### 2.3. Từ giải pháp được đề xuất đến vấn đề cần giải quyết
+### 2.3. From Proposed Solution to Underlying Problem
 
-Một yêu cầu như “thêm một checkbox nhớ địa chỉ” chứa sẵn giải pháp. Người phụ trách sản phẩm có thể hỏi:
+A request like "add a remember-address checkbox" already embeds a solution. A product owner or product manager can ask:
 
-1. Người dùng nào đang cần checkbox này?
-2. Họ muốn làm điều gì mà hiện không làm được hoặc mất nhiều công sức?
-3. Có bằng chứng nào: phản hồi hỗ trợ, quan sát sử dụng, số liệu bỏ dở?
-4. Nếu đạt được kết quả mong muốn bằng cách khác, người dùng có còn cần đúng checkbox không?
-5. Đâu là thử nghiệm nhỏ nhất giúp biết hướng này có ích?
+1. Which users need this checkbox?
+2. What are they trying to do that they currently cannot do or that takes too much effort?
+3. What evidence exists: support feedback, usability observations, drop-off metrics?
+4. If the desired outcome were achieved another way, would users still need that exact checkbox?
+5. What is the smallest experiment that helps us learn whether this direction is useful?
 
-Có thể dẫn đến story: “Là người mua quay lại, tôi muốn chọn nhanh một địa chỉ từng dùng để hoàn tất đơn không phải nhập lại thông tin”. **Nút hay checkbox chỉ là một trong nhiều phương án giao diện.**
+This may lead to the story: "As a returning buyer, I want to quickly select a previously used address so that I can complete my order without re-entering information." **A button or checkbox is just one of many UI options.**
 
-Ngược lại, nếu sản phẩm có yêu cầu pháp lý hoặc kỹ thuật phải thể hiện một control cụ thể, vẫn phải ghi nhận ràng buộc đó. Tư duy story không có nghĩa bỏ qua những điều kiện bắt buộc.
+Conversely, if the product has a legal or technical requirement to display a specific control, that constraint must still be recorded. Story thinking does not mean ignoring mandatory conditions.
 
-## 3. Ba chữ C: Card, Conversation, Confirmation
+## 3. The Three Cs: Card, Conversation, Confirmation
 
-Ron Jeffries thường gắn user story với ba yếu tố **Card – Conversation – Confirmation (3C)**. Cách diễn đạt này giúp nhắc rằng **văn bản ngắn chỉ là điểm bắt đầu**, còn việc trao đổi và xác nhận sự hiểu biết mới giúp nhóm xây đúng thứ có ích.
+Ron Jeffries often associates user stories with three elements: **Card – Conversation – Confirmation (3C)**. This framing reminds us that **short text is only the starting point**, while ongoing discussion and confirmation of understanding are what help the team build something genuinely useful.
 
-| Thành tố | Vai trò | Ví dụ |
+| Element | Role | Example |
 | --- | --- | --- |
-| **Card — thẻ nhắc nhớ** | Dòng mô tả ngắn đủ để gọi đúng nhu cầu và ưu tiên trong backlog | “Người mua quay lại sử dụng địa chỉ đã lưu” |
-| **Conversation — trao đổi** | Những cuộc hội thoại tiếp diễn về bối cảnh, quy tắc, ngoại lệ, lựa chọn thiết kế và tác động | Product Owner, Developers, người kiểm thử và hỗ trợ khách hàng cùng làm rõ tình huống địa chỉ đã xóa |
-| **Confirmation — xác nhận** | Các ví dụ/điều kiện có thể kiểm tra để xác nhận giải pháp đáp ứng nhu cầu đã thống nhất | Khi chọn địa chỉ đã lưu ở tỉnh khác, phí vận chuyển được cập nhật trước khi xác nhận thanh toán |
+| **Card** | A short description sufficient to name the need and prioritize it in the backlog | "Returning buyer uses a saved address" |
+| **Conversation** | Ongoing discussions about context, rules, exceptions, design options, and impact | Product Owner, Developers, testers, and customer support clarify how deleted addresses are handled |
+| **Confirmation** | Testable examples/conditions that confirm the solution meets the agreed need | When selecting a saved address in a different province, the shipping fee updates before payment confirmation |
 
-Ba chữ C **không bắt buộc thành ba tài liệu riêng** hoặc ba cuộc họp cố định. Chúng đại diện cho ba chức năng mà nhóm cần bảo đảm.
+The Three Cs **do not have to become three separate documents** or three fixed meetings. They represent three functions the team needs to ensure.
 
-### 3.1. Card giữ câu chuyện ngắn, có chủ đích
+### 3.1. Card Keeps the Story Short and Intentional
 
-Một “card” tốt đủ thông tin để người đọc nhận ra đối tượng và giá trị, đồng thời còn chỗ cho người thực hiện hỏi lại. Nó không nhất thiết ghi đủ câu trả lời cho hàng chục câu hỏi ngay từ lúc hình thành.
+A good "card" contains enough information for readers to recognize the target user and the value, while leaving room for implementers to ask questions. It does not need to answer dozens of questions the moment it is created.
 
-Ví dụ card:
+Example card:
 
-> **Sử dụng địa chỉ giao hàng đã lưu**
+> **Use a saved shipping address**
 >
-> Người dùng: khách hàng có tài khoản và từng đặt hàng.
+> User: customers with an account who have ordered before.
 >
-> Giá trị giả định: đặt hàng tiếp nhanh hơn, giảm lỗi nhập địa chỉ.
+> Assumed value: faster repeat ordering, fewer address entry errors.
 
-Hai dòng bên dưới giúp giữ bối cảnh nhưng vẫn chưa phải bản đặc tả hoàn chỉnh.
+The two lines underneath preserve context without turning into a complete specification.
 
-### 3.2. Conversation diễn ra nhiều lần, với đúng người
+### 3.2. Conversation Happens Repeatedly, with the Right People
 
-Trao đổi có thể bắt đầu khi khám phá vấn đề, tiếp tục trong backlog refinement, lúc triển khai hoặc ngay sau khi quan sát phản hồi thật. Những vai trò thường đóng góp khác nhau:
+Conversations can begin during problem discovery, continue in backlog refinement, during implementation, or right after observing real feedback. Different perspectives typically contribute in different ways:
 
-- **Người dùng hoặc đại diện người dùng** cho biết tác vụ, điểm đau và tiêu chí “dễ dùng”.
-- **Product Owner / người chịu trách nhiệm sản phẩm** giúp xác định lợi ích, ưu tiên và ràng buộc kinh doanh.
-- **Developers** làm rõ tính khả thi, tác động thiết kế, bảo mật, phụ thuộc và khả năng giao phần nhỏ.
-- **Người kiểm thử/đảm bảo chất lượng** đặt câu hỏi về ngoại lệ, dữ liệu ranh giới và cách xác minh.
-- **Vận hành, hỗ trợ, bảo mật hoặc pháp chế** bổ sung những rủi ro có liên quan đến hệ thống hoặc người dùng.
+- **Users or user representatives** share tasks, pain points, and what "easy to use" means.
+- **Product Owner / product lead** helps clarify benefits, priorities, and business constraints.
+- **Developers** clarify feasibility, design impact, security, dependencies, and options for delivering small slices.
+- **Testers / quality assurance** ask about exceptions, boundary data, and verification approaches.
+- **Operations, support, security, or legal** surface risks relevant to the system or users.
 
-Trong Scrum, *Developers* là nhóm chịu trách nhiệm tạo Increment, có thể bao gồm các năng lực như kiểm thử và thiết kế; danh sách vai trò trên nói về **góc nhìn chuyên môn**, không áp đặt thêm vai trò bắt buộc vào Scrum Team.
+In Scrum, *Developers* are the people responsible for creating a usable Increment, which may include testing and design capabilities; the list above refers to **areas of expertise**, not extra mandatory roles imposed on the Scrum Team.
 
-Một phiên trao đổi hữu ích có thể chỉ 15–30 phút nếu vấn đề nhỏ, người cần thiết đã có mặt và ví dụ đủ rõ. Không có số phút chuẩn cho mọi story.
+A useful conversation might take only 15–30 minutes if the problem is small, the needed people are present, and examples are clear. There is no standard number of minutes for every story.
 
-### 3.3. Confirmation kiểm chứng sự hiểu biết, không chỉ kiểm tra code
+### 3.3. Confirmation Validates Understanding, Not Just Code
 
-“Confirmation” thường được thể hiện qua **ví dụ về hành vi và acceptance criteria**. Nó giúp phát hiện người tham gia đang tưởng tượng những kết quả khác nhau.
+"Confirmation" is often expressed through **behavioral examples and acceptance criteria**. It exposes when participants are imagining different outcomes.
 
-Ví dụ, câu “sử dụng lại địa chỉ đã lưu” có thể bị hiểu theo hai cách:
+For instance, "reuse a saved address" might be interpreted in two ways:
 
-- A: hệ thống tự đặt một địa chỉ cũ làm mặc định, người dùng không cần thao tác.
-- B: hệ thống cho phép chọn trong danh sách các địa chỉ cũ, mặc định để trống.
+- A: the system automatically sets a previous address as default, requiring no action from the user.
+- B: the system lets the user pick from a list of previous addresses, leaving the selection blank by default.
 
-Hai cách đều có thể phù hợp với câu story ban đầu. Một câu hỏi ngắn cùng ví dụ sẽ làm rõ lựa chọn cần thực hiện. Sau đó đội kiểm tra giải pháp thực tế theo điều đã thống nhất.
+Both could fit the initial story sentence. A brief question with examples clarifies which choice to implement. The team then checks the actual solution against what was agreed.
 
-**Confirmation không chứng minh sản phẩm tạo ra giá trị ngoài đời.** Nó xác nhận cách triển khai thỏa điều kiện đã định; muốn biết người dùng có thao tác nhanh hơn hay không cần quan sát kết quả thật.
+**Confirmation does not prove the product creates value in the real world.** It verifies that the implementation satisfies the agreed conditions; knowing whether users actually check out faster requires observing real outcomes.
 
-## 4. Vì sao “giá trị” là điểm tựa của cuộc trao đổi?
+## 4. Why Is "Value" the Anchor of the Conversation?
 
-### 4.1. Phân biệt đầu ra, kết quả và tác động
+### 4.1. Distinguishing Output, Outcome, and Impact
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Output — đầu ra** | Đội đã giao thứ gì? | Màn hình chọn địa chỉ cũ và API lưu địa chỉ |
-| **Outcome — kết quả** | Hành vi hoặc trải nghiệm người dùng thay đổi thế nào? | Người mua quay lại hoàn tất thanh toán nhanh hơn, ít sửa lỗi địa chỉ hơn |
-| **Impact — tác động** | Giá trị dài hạn cho khách hàng/tổ chức là gì? | Người dùng tin tưởng hơn, mua lại thuận tiện, giảm chi phí hỗ trợ |
+| **Output** | What did the team deliver? | The saved-address picker screen and the save-address API |
+| **Outcome** | How does user behavior or experience change? | Returning buyers complete checkout faster and make fewer address corrections |
+| **Impact** | What is the long-term value for customers or the organization? | Higher user trust, smoother repeat purchases, lower support costs |
 
-Story giúp nhóm **phát biểu một giả thuyết giá trị**; một story hoàn thành chỉ chứng minh đã giao đầu ra theo tiêu chí kỹ thuật, chưa chắc chứng minh outcome hay impact.
+A story helps the team **state a value hypothesis**; completing a story only proves that an output was delivered according to technical criteria, not necessarily that outcome or impact occurred.
 
-Ví dụ, sau khi phát hành, 70% người mua quay lại có thể sử dụng tính năng nhưng thời gian thanh toán không giảm vì bước nhập mã giảm giá vẫn gây khó khăn. Đội cần học từ kết quả và cân nhắc điều chỉnh backlog, không kết luận “story đã Done nên vấn đề đã được giải quyết”.
+For example, after release, 70% of returning buyers might use the feature, yet checkout duration stays the same because the promo-code step still causes friction. The team needs to learn from the result and consider adjusting the backlog, rather than concluding "the story is Done, so the problem is solved."
 
-### 4.2. Giá trị không nhất thiết là một tính năng nhìn thấy được
+### 4.2. Value Does Not Have to Be a Visible Feature
 
-Trong sản phẩm phần mềm, giá trị còn là:
+In software products, value also includes:
 
-- **Giảm rủi ro:** chặn truy cập trái phép vào dữ liệu địa chỉ.
-- **Tăng độ tin cậy:** giảm lỗi giao dịch hoặc cải thiện phục hồi sau sự cố.
-- **Khả năng tiếp cận:** người dùng bàn phím có thể hoàn tất luồng đặt hàng.
-- **Khả năng vận hành:** hệ thống phát hiện nhanh lỗi tính phí bất thường.
-- **Tuân thủ:** đáp ứng quy định liên quan đến lưu giữ hoặc xóa dữ liệu.
-- **Khả năng thay đổi:** giảm phụ thuộc kỹ thuật khiến lần sửa tiếp theo an toàn và nhanh hơn.
+- **Risk reduction:** blocking unauthorized access to address data.
+- **Higher reliability:** reducing transaction failures or improving incident recovery.
+- **Accessibility:** keyboard users can complete the checkout flow.
+- **Operability:** the system quickly detects abnormal fee-calculation errors.
+- **Compliance:** meeting regulations around data retention or deletion.
+- **Changeability:** reducing technical coupling so future changes are safer and faster.
 
-Không phải hạng mục giá trị nào cũng nên ép vào câu “Là một người dùng, tôi muốn…”. Công việc kỹ thuật, sửa lỗi, thử nghiệm rủi ro hoặc nhiệm vụ bắt buộc có thể được mô tả theo cách trực tiếp hơn. Tên gọi **user story** chỉ phù hợp nếu nó giúp biểu đạt một nhu cầu thực và hướng cuộc trao đổi đến lợi ích.
+Not every valuable item should be forced into "As a user, I want...". Technical work, bug fixes, risk-reduction spikes, or mandatory tasks can be described more directly. The label **user story** is appropriate only when it helps express a real need and steers the conversation toward benefit.
 
-### 4.3. Giá trị là giả thuyết cần học hỏi
+### 4.3. Value Is a Hypothesis to Learn From
 
-Nếu chưa có dữ liệu, nên nói “chúng ta **giả định** lưu địa chỉ sẽ rút ngắn thời gian đặt hàng” thay vì “tính năng này chắc chắn làm tăng doanh thu”.
+Without data yet, say "we **assume** saving addresses will shorten checkout time" rather than "this feature will definitely increase revenue."
 
-Nhóm có thể ghi lại:
+The team can record:
 
-> **Giả thuyết:** Người mua đã từng đặt hàng thường mất thời gian nhập lại địa chỉ.
+> **Hypothesis:** Customers who have ordered before often spend extra time re-entering their address.
 >
-> **Thay đổi:** Cho họ chọn một địa chỉ đã lưu một cách rõ ràng và an toàn.
+> **Change:** Let them select a saved address clearly and securely.
 >
-> **Kỳ vọng:** Giảm thời gian hoàn tất phần nhập địa chỉ và số lần sửa địa chỉ.
+> **Expectation:** Reduce time spent on the address step and reduce address edits.
 >
-> **Bằng chứng:** Quan sát tác vụ và số liệu phù hợp sau khi người dùng được tiếp cận tính năng.
+> **Evidence:** Observe task completion and relevant metrics after users gain access to the feature.
 
-Một story tốt không loại bỏ bất định. Nó **làm cho bất định có thể được trao đổi và kiểm chứng sớm**.
+A good story does not eliminate uncertainty. It **makes uncertainty visible so it can be discussed and tested early**.
 
-## 5. Ví dụ xuyên suốt: từ một yêu cầu mơ hồ đến story có thể giao
+## 5. End-to-End Example: From a Vague Request to a Deliverable Story
 
-Giả sử đội sản phẩm thương mại điện tử nhận được phản hồi: “Quá phiền khi lần nào mua cũng phải nhập địa chỉ”. Đội chưa biết bao nhiêu người gặp vấn đề hoặc giải pháp chính xác là gì.
+Suppose an e-commerce product team receives feedback: "It is annoying to type my address every time I buy something." The team does not yet know how many people face this issue or what the exact solution should be.
 
-### 5.1. Bước 1 — Quan sát nhu cầu trước khi ghi story
+### 5.1. Step 1 — Observe the Need Before Writing a Story
 
-Các câu hỏi khám phá:
+Discovery questions:
 
-- Người mua gặp khó ở bước nào: nhập địa chỉ, tìm mã bưu chính hay chọn phương thức vận chuyển?
-- Vấn đề xuất hiện với khách mới, khách quay lại hay cả hai?
-- Người dùng có lo ngại dữ liệu địa chỉ được lưu không?
-- Bao nhiêu giao dịch bị bỏ dở ở bước nhập địa chỉ, và kết luận này đáng tin đến đâu?
-- Có những yêu cầu kỹ thuật, bảo mật, dữ liệu hoặc giao diện bắt buộc nào?
+- Where do buyers struggle: typing the address, finding the postal code, or choosing a shipping method?
+- Does the problem affect new buyers, returning buyers, or both?
+- Are users concerned about their address data being stored?
+- How many transactions are abandoned at the address step, and how reliable is that finding?
+- What technical, security, data, or UI constraints are mandatory?
 
-Đội có thể dùng phỏng vấn ngắn, quan sát người dùng, dữ liệu hỗ trợ và phân tích hành trình. Nếu bằng chứng chưa đủ, **nghiên cứu thêm** có thể là công việc được ưu tiên thay vì lập tức xây chức năng.
+The team can use brief interviews, user observation, support logs, and journey analysis. If evidence is insufficient, **further discovery** may take priority over immediately building a feature.
 
-### 5.2. Bước 2 — Viết card thể hiện giá trị
+### 5.2. Step 2 — Write a Value-Focused Card
 
-> **Story S1 — Chọn địa chỉ giao hàng từng sử dụng**
+> **Story S1 — Select a previously used shipping address**
 >
-> Là người mua đã đăng nhập và từng đặt hàng, tôi muốn chọn lại địa chỉ giao hàng của mình để đặt đơn tiếp theo nhanh hơn mà vẫn kiểm soát được nơi nhận.
+> As a logged-in buyer who has ordered before, I want to reselect my shipping address so that I can place my next order faster while keeping control over where it is delivered.
 
-Câu story không cần mô tả từng thành phần UI. Những điểm còn chưa rõ sẽ chuyển sang conversation.
+The story does not need to describe every UI component. Open questions move into the conversation.
 
-### 5.3. Bước 3 — Trao đổi bằng tình huống thực
+### 5.3. Step 3 — Discuss Using Real Scenarios
 
-| Tình huống | Câu hỏi | Kết quả cần thống nhất |
+| Scenario | Question | Outcome to Agree On |
 | --- | --- | --- |
-| Người mua chỉ có một địa chỉ cũ | Hệ thống tự chọn hay cho người dùng xác nhận? | Cách chọn hiển thị rõ, có thể thay đổi trước khi đặt |
-| Người mua có nhiều địa chỉ | Hiển thị tất cả hay một tập hợp có giới hạn? | Quy tắc hiển thị và cách chọn thuận tiện |
-| Người mua thay tỉnh/thành phố | Phí vận chuyển cập nhật khi nào? | Tổng tiền được tính lại trước khi xác nhận |
-| Địa chỉ không còn được hỗ trợ giao hàng | Có cho xác nhận đơn không? | Báo rõ vấn đề và hướng sửa |
-| Người dùng khác đăng nhập trên cùng thiết bị | Có nhìn thấy địa chỉ tài khoản trước không? | Dữ liệu được cách ly theo tài khoản |
-| Khách vãng lai | Tính năng có áp dụng không? | Chọn phạm vi phát hành ban đầu; không tự ý lưu dữ liệu cá nhân |
-| Địa chỉ có ký tự đặc biệt hoặc trường dài | Hệ thống lưu/hiển thị ra sao? | Đảm bảo dữ liệu không bị cắt hoặc diễn giải sai |
-| Lần phát hành đầu | Có cần quản lý, đổi tên, xóa nhiều địa chỉ ngay không? | Quyết định phần nhỏ nhất đủ dùng để học |
+| Buyer has only one previous address | Should the system auto-select it or ask for confirmation? | Selection is clearly displayed and can be changed before ordering |
+| Buyer has multiple addresses | Show all of them or a limited set? | Display rules and a convenient way to pick |
+| Buyer changes province/city | When does the shipping fee update? | Total cost is recalculated before confirmation |
+| Address is no longer deliverable | Can the order still be confirmed? | Clearly explain the issue and how to fix it |
+| Another user logs in on the same device | Can they see the previous account's addresses? | Data is strictly isolated per account |
+| Guest buyer | Does this feature apply? | Define initial release scope; do not save personal data without basis |
+| Address contains special characters or long fields | How does the system store and display it? | Ensure data is not truncated or misinterpreted |
+| First release | Do we need managing, renaming, and deleting multiple addresses right away? | Decide on the smallest useful slice to learn from |
 
-Chính **bảng trao đổi** này giúp nhóm khám phá yêu cầu quan trọng hơn việc hoàn thiện câu “Là…, tôi muốn…, để…” cho đẹp.
+It is this **conversation table** that helps the team uncover requirements—more important than polishing the phrasing of "As a..., I want..., so that...".
 
-### 5.4. Bước 4 — Tách lát cắt nhỏ có thể dùng
+### 5.4. Step 4 — Split into Small Usable Slices
 
-Một phương án phát hành tăng dần:
+One incremental delivery option:
 
-| Lát cắt | Giá trị kiểm chứng được | Phạm vi gợi ý |
+| Slice | Verifiable Value | Suggested Scope |
 | --- | --- | --- |
-| **S1a — Dùng lại một địa chỉ gần nhất** | Người mua quay lại không phải nhập lại toàn bộ địa chỉ | Hiển thị địa chỉ gần nhất, cho xác nhận hoặc sửa, tính lại phí và bảo vệ dữ liệu |
-| **S1b — Chọn một trong nhiều địa chỉ** | Người mua có thể nhanh chóng chọn nơi nhận phù hợp | Danh sách địa chỉ của chính tài khoản, quy tắc lựa chọn và các trường hợp trống |
-| **S1c — Quản lý địa chỉ đã lưu** | Người mua chủ động đổi tên, cập nhật, xóa địa chỉ | Chỉnh sửa, xóa, phản hồi khi địa chỉ được dùng ở đơn cũ |
-| **S1d — Địa chỉ mặc định tùy chọn** | Người mua tiết kiệm thêm thao tác ở lần sau | Cấu hình mặc định rõ ràng, có thể đổi và hủy |
+| **S1a — Reuse the most recent address** | Returning buyer does not have to re-type their full address | Display most recent address, allow confirm or edit, recalculate fee, protect data |
+| **S1b — Choose from multiple addresses** | Buyer can quickly pick the right delivery destination | Account-owned address list, selection rules, and empty states |
+| **S1c — Manage saved addresses** | Buyer can rename, update, or delete addresses | Edit, delete, and handle addresses referenced by past orders |
+| **S1d — Optional default address** | Buyer saves extra clicks on future orders | Clear default setting that can be changed or cleared |
 
-**S1a vẫn phải hoàn chỉnh theo chiều dọc**: có trải nghiệm sử dụng, xử lý nghiệp vụ, dữ liệu, kiểm thử và chính sách bảo mật cần thiết. “Chỉ làm giao diện trước, backend sau” có thể là cách phân công kỹ thuật, nhưng chưa tạo phần sản phẩm sử dụng được để nhận phản hồi thực tế.
+**S1a must still be vertically complete**: it includes the user experience, business logic, data handling, testing, and required security policies. "Build the UI first, backend later" might be a technical task breakdown, but it does not yet produce a usable product increment for real feedback.
 
-Đội cũng có thể chọn thứ tự hoặc lát cắt khác dựa trên nghiên cứu; đây là ví dụ minh họa, không phải lịch trình cố định.
+The team may also choose a different order or different slices based on research; this is an illustrative example, not a fixed schedule.
 
-### 5.5. Bước 5 — Thống nhất xác nhận cho lát cắt đầu
+### 5.5. Step 5 — Agree on Confirmation for the First Slice
 
-Có thể ghi các acceptance criteria:
+Acceptance criteria could be written as:
 
-1. Khi khách hàng đã đăng nhập có địa chỉ hợp lệ từng dùng, hệ thống cung cấp cách chọn lại địa chỉ ấy ở luồng thanh toán.
-2. Khách hàng có thể xác nhận hoặc sửa địa chỉ trước khi đặt đơn.
-3. Sau khi chọn hoặc sửa địa chỉ, phí vận chuyển và tổng tiền hiển thị được tính lại đúng.
-4. Không tài khoản nào có thể xem hoặc dùng địa chỉ lưu của tài khoản khác nếu không được phép.
-5. Nếu địa chỉ không được hỗ trợ giao hàng, hệ thống giải thích vấn đề và ngăn xác nhận đơn với phí không hợp lệ.
-6. Khách vãng lai không bị tự động lưu thông tin cá nhân khi chưa có cơ sở phù hợp.
+1. When a logged-in customer has a valid previously used address, the system offers a way to reselect that address in the checkout flow.
+2. The customer can confirm or edit the address before placing the order.
+3. After selecting or editing the address, the shipping fee and displayed total are recalculated accurately.
+4. No account can view or use another account's saved addresses without authorization.
+5. If the address is outside the supported delivery area, the system explains the issue and prevents order confirmation with an invalid fee.
+6. Guest buyers do not have personal information automatically saved without an appropriate basis.
 
-Các tiêu chí vẫn cần làm rõ bằng ví dụ dữ liệu và chính sách sản phẩm. Điểm quan trọng là chúng **có thể kiểm chứng**, liên quan đến hành vi và rủi ro; không chỉ ghi “giao diện thân thiện” hoặc “chạy đúng”.
+These criteria still need to be clarified with example data and product policies. The key is that they are **verifiable** and tied to behavior and risk, rather than saying "user-friendly UI" or "works properly."
 
-### 5.6. Bước 6 — Giao sản phẩm và kiểm tra giả thuyết giá trị
+### 5.6. Step 6 — Deliver and Test the Value Hypothesis
 
-Sau khi phần sản phẩm đáp ứng tiêu chuẩn chất lượng, đội có thể phát hành trong phạm vi phù hợp và quan sát:
+Once the product slice meets quality standards, the team can release it to an appropriate scope and observe:
 
-- Phần trăm người mua đủ điều kiện đã thực sự chọn lại địa chỉ.
-- Thời gian hoàn tất bước địa chỉ của nhóm người dùng liên quan.
-- Tỷ lệ phải sửa địa chỉ và báo lỗi giao hàng.
-- Tỷ lệ hoàn tất thanh toán, lỗi tính phí hoặc sự cố quyền truy cập.
-- Phản hồi định tính: dễ hiểu không, có cảm thấy kiểm soát được thông tin cá nhân không.
+- Percentage of eligible buyers who actually select a saved address.
+- Time spent completing the address step for the target user group.
+- Rate of address edits and delivery-error reports.
+- Checkout completion rate, fee-calculation errors, or access-control incidents.
+- Qualitative feedback: is it easy to understand, and do users feel in control of their personal information?
 
-Các chỉ số đo phải có định nghĩa về **người dùng đủ điều kiện, mốc thời gian và phạm vi quan sát**. Không thể kết luận tính năng gây ra thay đổi chỉ từ việc số liệu tăng sau một lần phát hành; có thể cần so sánh theo nhóm phù hợp và xem yếu tố bên ngoài.
+Metrics must define **eligible users, time window, and observation scope**. You cannot conclude a feature caused a change solely because a metric rose after a release; comparing appropriate cohorts and examining external factors may be needed.
 
-Nếu người dùng dùng tính năng nhưng trải nghiệm vẫn chậm, backlog nên được điều chỉnh theo nguyên nhân tìm thấy. **Đó mới là vòng phản hồi Agile**, thay vì coi việc đóng story là điểm kết thúc mọi cuộc trao đổi.
+If users adopt the feature yet the experience remains slow, the backlog should be adapted around the root cause discovered. **That is the Agile feedback loop**, rather than treating closing a story as the end of all conversation.
 
-## 6. Acceptance criteria: từ “hiểu giống nhau” đến “kiểm chứng được”
+## 6. Acceptance Criteria: From "Shared Understanding" to "Verifiable"
 
-### 6.1. Tiêu chí chấp nhận nên nói về hành vi
+### 6.1. Acceptance Criteria Should Describe Behavior
 
-Có nhiều cách viết acceptance criteria. Một cách phổ biến là kịch bản **Given – When – Then**, đặc biệt hữu ích cho những quy tắc có đầu vào và kết quả rõ.
+There are several ways to write acceptance criteria. One popular format is **Given – When – Then** scenarios, especially useful for rules with clear inputs and outcomes.
 
 ```gherkin
-Feature: Sử dụng địa chỉ giao hàng đã lưu
+Feature: Use a saved shipping address
 
-  Scenario: Chọn địa chỉ cũ cập nhật tổng tiền
-    Given khách hàng đã đăng nhập và có địa chỉ A đã lưu
-    And giỏ hàng đủ điều kiện đặt
-    When khách hàng chọn địa chỉ A tại bước thanh toán
-    Then địa chỉ nhận hàng hiển thị là địa chỉ A
-    And phí vận chuyển được tính theo địa chỉ A
-    And tổng tiền xác nhận khớp với phí mới
+  Scenario: Selecting a previous address updates the order total
+    Given a customer is logged in and has saved address A
+    And the cart is eligible for checkout
+    When the customer selects address A at checkout
+    Then the displayed shipping address is address A
+    And the shipping fee is calculated for address A
+    And the confirmation total matches the updated fee
 
-  Scenario: Không thể truy cập địa chỉ của tài khoản khác
-    Given khách hàng B đã đăng nhập
-    And địa chỉ A thuộc tài khoản khác
-    When khách hàng B gửi yêu cầu sử dụng địa chỉ A
-    Then hệ thống từ chối yêu cầu không được phép
-    And dữ liệu riêng của địa chỉ A không bị trả về
+  Scenario: Cannot access another account's address
+    Given customer B is logged in
+    And address A belongs to another account
+    When customer B submits a request to use address A
+    Then the system rejects the unauthorized request
+    And private data from address A is not returned
 ```
 
-Các dòng là **đặc tả hành vi minh họa**, chưa phải tập test tự động chạy được trong mọi dự án. Muốn tự động hóa cần gắn với mã thực thi, fixture dữ liệu và môi trường phù hợp.
+These lines are **illustrative behavioral specifications**, not ready-to-run automated tests in every project. Automation requires binding them to executable code, test fixtures, and an appropriate environment.
 
-### 6.2. Tập trung vào ví dụ làm lộ sự khác biệt
+### 6.2. Focus on Examples That Surface Ambiguity
 
-Chỉ có kịch bản “happy path” chưa đủ. Hãy trao đổi những nơi dễ hiểu khác nhau:
+A "happy path" alone is not enough. Discuss places where people easily interpret things differently:
 
-| Loại ví dụ | Câu hỏi |
+| Example Type | Question |
 | --- | --- |
-| **Điển hình** | Người mua có một địa chỉ hợp lệ; thao tác ra sao? |
-| **Ranh giới** | Địa chỉ vừa bị xóa, giới hạn ký tự, thay đổi tỉnh/thành? |
-| **Bất thường** | Dịch vụ phí vận chuyển tạm không phản hồi thì làm gì? |
-| **Phân quyền/bảo mật** | Tài khoản khác đoán được ID của địa chỉ thì sao? |
-| **Dữ liệu cũ** | Địa chỉ từ đơn hàng cũ thiếu trường mới thì xử lý thế nào? |
-| **Trạng thái chuyển tiếp** | Người dùng đổi địa chỉ sau khi có báo giá vận chuyển? |
-| **Trải nghiệm** | Người dùng có nhận ra địa chỉ được chọn và cách đổi không? |
+| **Typical** | Buyer has one valid address; how does the flow work? |
+| **Boundary** | Address was just deleted, character limits, province/city change? |
+| **Failure / Exceptional** | What happens if the shipping-fee service temporarily fails to respond? |
+| **Authorization / Security** | What if another account guesses an address ID? |
+| **Legacy Data** | How are addresses from older orders missing new fields handled? |
+| **State Transition** | User changes the address after receiving a shipping quote? |
+| **Usability / Experience** | Can users tell which address is selected and how to change it? |
 
-Các ví dụ này không nhất thiết phải viết đủ ngay khi tạo story. Nên bổ sung đến mức **đủ để giảm rủi ro và hỗ trợ quyết định tiếp theo**, tiếp tục làm rõ khi có thông tin mới.
+You do not need to write all of these examples the moment a story is created. Add enough to **reduce risk and support the next decision**, continuing to refine as new information arrives.
 
-### 6.3. Acceptance criteria khác Definition of Done
+### 6.3. Acceptance Criteria Differ from Definition of Done
 
-| Nội dung | Giải quyết câu hỏi | Ví dụ |
+| Concept | Question Addressed | Example |
 | --- | --- | --- |
-| **Acceptance criteria (AC)** | Story cụ thể phải thể hiện hành vi gì? | Khi đổi địa chỉ, phí vận chuyển được tính lại |
-| **Definition of Done (DoD)** | Mức chất lượng chung nào khiến Increment được coi là hoàn thành? | Kiểm thử liên quan đạt; dữ liệu và bảo mật được kiểm tra; tích hợp an toàn |
-| **Mục tiêu sản phẩm/outcome** | Vì sao nên giao và người dùng có thực sự được lợi không? | Người mua quay lại đặt hàng thuận tiện hơn |
-| **Test case** | Cách thực hiện một phép kiểm chứng cụ thể? | Chuẩn bị giỏ hàng, đăng nhập, đổi địa chỉ và so sánh kết quả |
+| **Acceptance criteria (AC)** | What specific behavior must this story exhibit? | Changing the address recalculates the shipping fee |
+| **Definition of Done (DoD)** | What shared quality standard makes an Increment considered complete? | Relevant tests pass; data and security checked; safely integrated |
+| **Product Goal / Outcome** | Why deliver this, and do users actually benefit? | Returning buyers place orders more conveniently |
+| **Test case** | How do we execute a specific check? | Prepare cart, log in, change address, and compare result |
 
-Trong **Scrum Guide 2020**, DoD là mô tả chính thức về trạng thái Increment khi đáp ứng những yêu cầu chất lượng. Scrum **không bắt buộc Product Backlog Item phải được viết dưới dạng user story** và cũng không quy định một mẫu acceptance criteria duy nhất.
+In the **Scrum Guide 2020**, the DoD is a formal description of the state of the Increment when it meets the quality measures required for the product. Scrum **does not require Product Backlog Items to be written as user stories**, nor does it mandate a single acceptance criteria template.
 
-Một story có thể thỏa AC nhưng chưa đạt DoD nếu bỏ qua kiểm tra phân quyền hoặc tích hợp. Ngược lại, một Increment đạt DoD về kỹ thuật chưa chứng minh outcome đã tăng; đội vẫn cần học từ người sử dụng.
+A story can pass its AC yet still fail DoD if authorization checks or integration are skipped. Conversely, an Increment that meets DoD technically does not prove the outcome improved; the team still needs to learn from users.
 
-## 7. INVEST: gợi ý kiểm tra story có thể trao đổi và giao giá trị
+## 7. INVEST: Guidelines to Check If a Story Is Negotiable and Valuable
 
-Bill Wake phổ biến bộ gợi ý **INVEST** khi xem xét chất lượng user story:
+Bill Wake popularized the **INVEST** guidelines for reviewing user story quality:
 
-| Chữ | Ý nghĩa | Câu hỏi giúp trao đổi |
+| Letter | Meaning | Question to Prompt Discussion |
 | --- | --- | --- |
-| **I — Independent** | Tương đối độc lập | Có thể chọn thứ tự, phát triển và kiểm chứng mà ít phụ thuộc không cần thiết? |
-| **N — Negotiable** | Có thể thương lượng | Story mở ra cuộc trao đổi về cách đạt giá trị, hay đã khóa mọi chi tiết thực hiện? |
-| **V — Valuable** | Có giá trị | Người dùng/bên thụ hưởng nhận được lợi ích nào và vì sao đáng ưu tiên? |
-| **E — Estimable** | Có thể ước lượng ở mức hữu ích | Nhóm đã hiểu đủ để trao đổi quy mô/rủi ro chưa? Nếu chưa, cần học gì? |
-| **S — Small** | Đủ nhỏ | Có thể hoàn thành, kiểm chứng và nhận phản hồi trong một khoảng thời gian phù hợp? |
-| **T — Testable** | Có thể kiểm chứng | Có ví dụ hoặc tiêu chí nào cho biết khả năng đó hoạt động đúng? |
+| **I — Independent** | Relatively independent | Can it be ordered, developed, and verified with minimal unnecessary dependencies? |
+| **N — Negotiable** | Open to negotiation | Does the story invite discussion on how to achieve value, or lock down every implementation detail? |
+| **V — Valuable** | Delivers value | Who receives what benefit, and why is it worth prioritizing? |
+| **E — Estimable** | Estimable at a useful level | Does the team understand enough to discuss size/risk? If not, what do we need to learn? |
+| **S — Small** | Small enough | Can it be completed, verified, and reviewed within a reasonable timeframe? |
+| **T — Testable** | Verifiable | Are there examples or criteria showing that the capability works properly? |
 
-**INVEST là gợi ý trao đổi, không phải chứng nhận chất lượng hay luật cứng.** Một story có thể cần phụ thuộc vào cơ sở dữ liệu hoặc chính sách nền tảng; không vì thế mà không được làm. Mục tiêu là nhận biết phụ thuộc và tìm cách giảm chúng nếu có thể.
+**INVEST is a conversation aid, not a quality certification or rigid rule.** A story may genuinely depend on a database or platform policy; that alone does not disqualify it. The goal is to spot dependencies and reduce them where possible.
 
-### 7.1. Nhìn lại một story kém hữu ích
+### 7.1. Reviewing an Unhelpful Story
 
-> “Là một developer, tôi muốn refactor toàn bộ backend để kiến trúc sạch hơn.”
+> "As a developer, I want to refactor the entire backend so the architecture is cleaner."
 
-Câu này có thể phản ánh nhu cầu kỹ thuật thật nhưng chưa làm rõ:
+This sentence may reflect a real technical need, but it fails to clarify:
 
-- Phần nào đang gây rủi ro hoặc chi phí thay đổi?
-- Ai bị ảnh hưởng: người dùng, nhóm vận hành hay đội phát triển?
-- Lợi ích kỳ vọng được kiểm chứng ra sao?
-- Có thể cải thiện từng phần thay vì “toàn bộ backend” không?
+- Which part is currently causing risk or high change cost?
+- Who is affected: users, operations, or the development team?
+- How will the expected benefit be verified?
+- Can it be improved incrementally instead of "the entire backend"?
 
-Một cách ghi hạng mục trực tiếp và rõ hơn:
+A more direct and clear way to write the backlog item:
 
-> **Giảm rủi ro sai phí vận chuyển:** Hiện quy tắc phí đang được sao chép ở ba đường xử lý, đã gây lỗi không nhất quán. Hợp nhất quy tắc về một thành phần có kiểm thử ranh giới để thay đổi chính sách phí mới an toàn hơn.
+> **Reduce shipping-fee calculation error risk:** Fee rules are currently duplicated across three execution paths, which has caused inconsistent totals. Consolidate the rules into a single component with boundary tests so future fee policy changes are safer.
 
-Đây có thể là **Product Backlog Item kỹ thuật**, không cần ép thành một user story giả tạo. Dạng mô tả nào tốt nhất là dạng giúp các bên hiểu rủi ro, giá trị và điều kiện hoàn thành.
+This can be a **technical Product Backlog Item**, without forcing it into a contrived user story. The best format is whichever helps stakeholders understand the risk, value, and completion criteria.
 
-### 7.2. “Có thể ước lượng” không đồng nghĩa phải có story point
+### 7.2. "Estimable" Does Not Mean Story Points Are Required
 
-INVEST nhắc đến *Estimable* để chỉ khả năng nhóm có đủ thông tin đánh giá quy mô/rủi ro nhằm đưa ra quyết định. Nó **không bắt buộc dùng story point**, Fibonacci hoặc velocity.
+INVEST mentions *Estimable* to indicate whether the team has enough information to gauge size and risk in order to make decisions. It **does not require story points**, Fibonacci numbers, or velocity.
 
-Nếu chưa thể đánh giá vì chưa biết API đối tác có hỗ trợ idempotency, có thể làm một **spike giới hạn thời gian** để kiểm tra hợp đồng API và cập nhật backlog. Khi bất định giảm, đội xem lại cách chia và ưu tiên công việc.
+If you cannot assess an item because you do not know whether a partner API supports idempotency, you can run a **timeboxed spike** to check the API contract and update the backlog. Once uncertainty drops, the team revisits splitting and prioritizing the work.
 
-## 8. Chia nhỏ story nhưng giữ nguyên giá trị
+## 8. Splitting Stories While Preserving Value
 
-Một story lớn có thể chứa nhiều hành vi, quy tắc và nhánh ngoại lệ. Nếu chia theo tầng kỹ thuật đơn thuần, mỗi phần có thể không tạo ra trải nghiệm kiểm chứng được.
+A large story may contain multiple behaviors, rules, and exception branches. If you split purely by technical layers, each piece may fail to produce a verifiable user experience.
 
-### 8.1. Chia theo hành vi, quy tắc và kịch bản
+### 8.1. Splitting by Behavior, Rules, and Scenarios
 
-| Cách chia thường hữu ích | Ví dụ cho địa chỉ giao hàng |
+| Useful Splitting Angle | Shipping Address Example |
 | --- | --- |
-| **Theo kịch bản người dùng** | Dùng lại một địa chỉ → chọn trong nhiều địa chỉ → quản lý địa chỉ |
-| **Theo quy tắc nghiệp vụ** | Địa chỉ trong vùng được hỗ trợ → xử lý địa chỉ ngoài vùng |
-| **Theo nhóm dữ liệu có ý nghĩa** | Tài khoản có địa chỉ hợp lệ → tài khoản với địa chỉ lịch sử thiếu trường |
-| **Theo hành trình hoặc công đoạn giá trị** | Chọn lại địa chỉ khi thanh toán → cập nhật địa chỉ trước khi đặt |
-| **Theo mức độ phức tạp có thể hoãn** | Trường hợp thường gặp trước → ngoại lệ ít gặp khi rủi ro cho phép |
-| **Theo mức độ kiểm chứng giả thuyết** | Bản đơn giản đủ đo giảm nhập lại → nâng cao khi có phản hồi thực |
+| **By user scenario** | Reuse one address → pick from multiple addresses → manage addresses |
+| **By business rule** | Address in supported region → handle out-of-area address |
+| **By meaningful data group** | Account with valid addresses → account with legacy address missing fields |
+| **By workflow or value step** | Reselect address at checkout → edit address before ordering |
+| **By deferrable complexity** | Common cases first → rare edge cases when risk permits |
+| **By hypothesis validation level** | Simple version sufficient to measure reduced re-entry → enhancements based on real feedback |
 
-Cần phân biệt **hoãn độ phức tạp tùy chọn** với **hoãn yêu cầu an toàn bắt buộc**. Không thể giao một bản cho phép đọc địa chỉ của người khác rồi nói sẽ bổ sung phân quyền ở story sau.
+Distinguish between **deferring optional complexity** and **deferring mandatory safety requirements**. You cannot ship a version that lets users read someone else's address and say authorization will be added in a later story.
 
-### 8.2. Chia ngang theo lớp kỹ thuật thường làm phản hồi chậm
+### 8.2. Horizontal Splitting by Technical Layer Slows Feedback
 
-Ví dụ cách chia:
+Example split:
 
-- Story A: tạo bảng lưu địa chỉ.
-- Story B: viết API địa chỉ.
-- Story C: làm giao diện chọn địa chỉ.
-- Story D: viết test cho toàn bộ tính năng.
+- Story A: create address storage table.
+- Story B: build address API.
+- Story C: build address selection UI.
+- Story D: write tests for the whole feature.
 
-Đây là các **task kỹ thuật** hỗ trợ phát triển, nhưng nếu mỗi phần được coi là một user story độc lập, người dùng chưa nhận được giá trị sau A hoặc B. Các thành phần có thể cần được triển khai riêng trong thực tế, song **đơn vị giao và đánh giá giá trị** nên ưu tiên một lát cắt xuyên suốt có thể sử dụng.
+These are **technical tasks** supporting development, but if each part is treated as an independent user story, users receive zero value after A or B. Components may need to be implemented separately in practice, yet the **unit of delivery and value evaluation** should prioritize an end-to-end usable slice.
 
 ```mermaid
 flowchart LR
-    A["Nhu cầu: đặt hàng lại thuận tiện"] --> B["Lát cắt S1a: dùng địa chỉ gần nhất"]
-    B --> C["Giao diện + nghiệp vụ + dữ liệu + kiểm thử"]
-    C --> D["Người dùng sử dụng được"]
-    D --> E["Phản hồi và dữ liệu thực"]
-    E --> F["Quyết định lát cắt tiếp theo"]
+    A["Need: convenient repeat ordering"] --> B["Slice S1a: use most recent address"]
+    B --> C["UI + business logic + data + testing"]
+    C --> D["Usable by real users"]
+    D --> E["Real feedback and data"]
+    E --> F["Decide on next slice"]
     F --> A
 ```
 
-### 8.3. Chia nhỏ không có nghĩa mất ngữ cảnh chung
+### 8.3. Splitting Small Does Not Mean Losing the Bigger Picture
 
-Nếu tách story thành nhiều phần, nên duy trì liên kết với **mục tiêu sản phẩm, journey hoặc epic** để tránh tối ưu cục bộ. Story nhỏ phải có lý do tồn tại và điều kiện hoàn thành; story map hoặc một sơ đồ hành trình đơn giản có thể giúp nhóm nhìn lại toàn cảnh.
+If you break a story into multiple parts, keep the link to the **product goal, user journey, or epic** to avoid local optimization. Small stories must have a clear reason to exist and clear completion criteria; a story map or simple journey diagram helps the team keep sight of the whole picture.
 
-## 9. Story map: tạo cuộc trao đổi về hành trình và thứ tự giá trị
+## 9. Story Maps: Driving Conversations Around the Journey and Value Order
 
-**User story mapping**, được phổ biến rộng rãi bởi Jeff Patton, tổ chức các hoạt động của người dùng theo trình tự trải nghiệm và đặt các story chi tiết dưới mỗi hoạt động. Nó giúp nhóm thảo luận **điều người dùng muốn hoàn thành trọn vẹn**, không chỉ xếp một danh sách ticket.
+**User story mapping**, popularized by Jeff Patton, arranges user activities in sequence across the experience and places detailed stories beneath each activity. It helps the team discuss **what the user wants to accomplish end-to-end**, rather than just sorting a flat list of tickets.
 
-Ví dụ hành trình đặt hàng:
+Example ordering journey:
 
-| Hoạt động chính | Chọn hàng | Chuẩn bị đơn | Chọn địa chỉ | Thanh toán | Theo dõi |
+| Major Activity | Select Items | Prepare Order | Choose Address | Pay | Track |
 | --- | --- | --- | --- | --- | --- |
-| **Mục tiêu người dùng** | Tìm sản phẩm phù hợp | Kiểm tra số lượng/giá | Xác định nơi nhận | Hoàn tất giao dịch | Biết trạng thái đơn |
-| **Lát cắt đầu** | Xem giỏ hàng | Sửa số lượng | Dùng địa chỉ gần nhất | Xác nhận và trả phí | Xem mã đơn |
-| **Lát cắt tiếp theo** | Danh sách yêu thích | Mã ưu đãi | Nhiều địa chỉ, mặc định | Nhiều phương thức | Theo dõi theo mốc vận chuyển |
+| **User Goal** | Find suitable products | Check quantity/price | Set delivery destination | Complete transaction | Know order status |
+| **First Slice** | View cart | Edit quantity | Use most recent address | Confirm and pay | View order ID |
+| **Next Slices** | Wishlist | Promo codes | Multiple addresses, default | Multiple payment methods | Milestone shipping tracking |
 
-Bảng trên là minh họa giản lược, không phải bản story map hoàn chỉnh cho mọi sản phẩm. Khi mapping, đội cần mời người hiểu hành trình thật, tìm chỗ rủi ro, xác định việc tối thiểu để hoàn thành **một hành trình có ý nghĩa** và liên tục cập nhật theo điều vừa học.
+The table above is a simplified illustration, not a complete story map for every product. When mapping, invite people who understand the real journey, identify risky spots, determine the minimum work needed to complete **a meaningful journey**, and continually update the map with what you learn.
 
-**Story map không thay thế Product Backlog**, nhưng có thể giúp quyết định thứ tự backlog và làm rõ tại sao một story được chọn trước một story khác.
+**A story map does not replace the Product Backlog**, but it helps decide backlog order and clarifies why one story is chosen before another.
 
-## 10. User story, epic, task, backlog và các tài liệu khác
+## 10. User Stories, Epics, Tasks, Backlog, and Other Artifacts
 
-Để tránh đồng nhất khái niệm:
+To avoid conflating concepts:
 
-| Thuật ngữ | Vai trò chủ yếu | Ví dụ |
+| Term | Primary Role | Example |
 | --- | --- | --- |
-| **User story** | Lời mời trao đổi về một nhu cầu có giá trị từ góc nhìn người sử dụng | Dùng lại địa chỉ giao hàng để đặt hàng nhanh hơn |
-| **Epic** | Nhóm công việc/mục tiêu lớn cần chia nhỏ; cách dùng từ có thể khác giữa các tổ chức | Cải thiện trải nghiệm thanh toán |
-| **Task kỹ thuật** | Việc cụ thể để xây hoặc kiểm chứng một hạng mục | Thêm bảng lưu địa chỉ và test quyền truy cập |
-| **Product Backlog Item (PBI)** | Hạng mục của Product Backlog trong Scrum, thuộc tập hợp công việc cần để cải thiện sản phẩm | Story người dùng, lỗi cần sửa, cải tiến nền tảng hoặc hạng mục nghiên cứu |
-| **Product Backlog** | Danh sách có thứ tự, phát triển dần, gắn với Product Goal | Các PBI cho sản phẩm thanh toán, được sắp theo ưu tiên |
-| **Acceptance criteria** | Điều kiện cụ thể giúp xác nhận hạng mục thỏa hành vi đã thống nhất | Đổi tỉnh thành làm phí vận chuyển cập nhật |
-| **Definition of Done** | Tiêu chuẩn chất lượng chung để Increment được coi là hoàn thành | Kiểm thử và kiểm tra bảo mật liên quan đạt |
+| **User story** | An invitation to discuss a valuable need from the user's perspective | Reuse shipping address to order faster |
+| **Epic** | A large body of work or goal needing breakdown; exact usage varies across organizations | Improve checkout experience |
+| **Technical task** | Specific work to build or verify an item | Add address table and access-control tests |
+| **Product Backlog Item (PBI)** | An item in the Scrum Product Backlog representing work needed to improve the product | User story, bug fix, platform improvement, or research item |
+| **Product Backlog** | An ordered, emergent list tied to the Product Goal | PBIs for checkout, ordered by priority |
+| **Acceptance criteria** | Specific conditions confirming an item meets agreed behavior | Changing province updates the shipping fee |
+| **Definition of Done** | Shared quality standard for an Increment to be considered complete | Relevant tests and security checks pass |
 
-**Không phải mọi PBI đều là user story; không phải mọi story đều phải được chia thành task theo cùng một mẫu.** Trong Scrum, Product Owner chịu trách nhiệm tối đa hóa giá trị và quản lý Product Backlog hiệu quả, còn Developers chịu trách nhiệm lập kế hoạch công việc trong Sprint để tạo Increment đáp ứng DoD.
+**Not every PBI is a user story; not every story must be broken into tasks following the exact same template.** In Scrum, the Product Owner is accountable for maximizing value and effective Product Backlog management, while Developers are accountable for planning work within the Sprint to create an Increment that meets the DoD.
 
-Có những tình huống mà **use case, đặc tả hợp đồng API, sơ đồ trạng thái, bảng quy tắc hoặc yêu cầu tuân thủ** cần chi tiết hơn câu story. Có thể dùng chúng để bổ sung hiểu biết, không xem chúng là “không Agile” chỉ vì không viết theo mẫu “Là…, tôi muốn…”.
+There are situations where **use cases, API contract specs, state diagrams, decision tables, or compliance requirements** need more detail than a story sentence. Use them to supplement understanding rather than dismissing them as "not Agile" just because they are not written in "As a..., I want..." form.
 
-## 11. Cách story kết nối với Scrum, Kanban và XP
+## 11. How Stories Connect to Scrum, Kanban, and XP
 
-### 11.1. Trong Scrum
+### 11.1. In Scrum
 
-- **Product Backlog:** PBI có thể được diễn đạt bằng user story nếu cách này hỗ trợ hiểu giá trị.
-- **Backlog refinement:** nhóm chia nhỏ và làm rõ PBI theo nhu cầu. Refinement là hoạt động liên tục, **không phải một sự kiện Scrum bắt buộc có timebox riêng**.
-- **Sprint Planning:** Developers chọn các PBI phù hợp, xây Sprint Goal và kế hoạch thực hiện. Story hỗ trợ trao đổi về điều gì có thể hoàn thành để tiến gần mục tiêu.
-- **Trong Sprint:** tiếp tục trao đổi khi thấy bất định; Sprint Backlog có thể được điều chỉnh khi học thêm, nhưng thay đổi không được làm nguy hại Sprint Goal.
-- **Sprint Review:** xem Increment và phản hồi để điều chỉnh hướng đi, không chỉ kiểm tra story đã tick Done.
-- **Definition of Done:** đảm bảo Increment đạt tiêu chuẩn chất lượng; user story không thay thế điều kiện này.
+- **Product Backlog:** PBIs can be expressed as user stories when that helps clarify value.
+- **Backlog refinement:** the team splits and clarifies PBIs as needed. Refinement is an ongoing activity, **not a mandatory Scrum event with a separate timebox**.
+- **Sprint Planning:** Developers select appropriate PBIs, craft a Sprint Goal, and build an actionable plan. Stories support discussions about what can be completed toward the goal.
+- **During the Sprint:** keep conversing when uncertainty arises; the Sprint Backlog can be adapted as the team learns, provided changes do not endanger the Sprint Goal.
+- **Sprint Review:** inspect the Increment and gather feedback to adapt direction, rather than merely checking off stories as Done.
+- **Definition of Done:** ensures the Increment meets quality standards; user stories do not replace it.
 
-Ví dụ Product Goal là giảm khó khăn khi người mua quay lại. Sprint Goal có thể là “giúp người mua đã đăng nhập sử dụng lại địa chỉ gần nhất trong thanh toán”. Một số PBI và task góp phần đạt mục tiêu ấy. Nếu nhóm phát hiện người dùng còn bị mắc ở bước chọn phương thức vận chuyển, Sprint Review là nơi xem xét lại kế hoạch tiếp theo.
+For example, suppose the Product Goal is reducing friction for returning buyers. A Sprint Goal might be "enable logged-in buyers to reuse their most recent address at checkout." Several PBIs and tasks contribute to this goal. If the team discovers buyers also get stuck choosing a shipping method, the Sprint Review is the place to adapt upcoming plans.
 
-### 11.2. Trong Kanban
+### 11.2. In Kanban
 
-Một đội quản lý công việc theo luồng liên tục có thể dùng story như **đơn vị nhu cầu có giá trị**. Bảng giúp hiển thị trạng thái, còn việc làm rõ điều kiện kéo việc, WIP limit và chính sách hoàn thành giúp giữ luồng ổn định.
+A team managing work as a continuous flow can use stories as **units of valuable demand**. The board visualizes state, while explicit pull policies, WIP limits, and completion criteria keep flow steady.
 
-Ví dụ:
+Example:
 
 ```text
 Options → Ready → In progress → Review → Verify → Done
                          WIP 2      WIP 2
 ```
 
-Dòng trên chỉ minh họa trạng thái và giới hạn WIP, **không phải một workflow chuẩn bắt buộc**. Khi story bị chặn bởi câu hỏi nghiệp vụ, cần công khai trạng thái chờ, ai sẽ làm rõ và điều gì cho phép tiếp tục. Không nên để story ở trạng thái “đang làm” chỉ vì không ai dám hỏi Product Owner.
+This line merely illustrates states and WIP limits; it is **not a mandatory standard workflow**. When a story is blocked by a business question, make the waiting state, owner of clarification, and unblocking condition explicit. Never leave a story sitting in "In progress" just because nobody wants to ask the Product Owner.
 
-Có thể theo dõi **work item age, cycle time, throughput và WIP** để tìm nút thắt. Những chỉ số này đo dòng công việc, không trực tiếp đo giá trị người dùng. Việc chia story nhỏ hơn có thể khiến throughput tăng mà tổng giá trị không đổi.
+Teams can track **work item age, cycle time, throughput, and WIP** to spot bottlenecks. These metrics measure work flow, not user value directly. Splitting stories smaller can increase throughput without increasing total value delivered.
 
-### 11.3. Trong Extreme Programming (XP)
+### 11.3. In Extreme Programming (XP)
 
-XP nhấn mạnh trao đổi gần với khách hàng và các thực hành kỹ thuật như **test-first/TDD, pair programming, tích hợp liên tục, thiết kế đơn giản, refactoring và phát hành nhỏ**. Story tạo bối cảnh nghiệp vụ cho công việc kỹ thuật; các ví dụ xác nhận giúp viết kiểm thử, còn thực hành kỹ thuật hỗ trợ đổi hướng an toàn khi phản hồi đến.
+XP emphasizes close customer collaboration and engineering practices such as **test-first/TDD, pair programming, continuous integration, simple design, refactoring, and small releases**. Stories provide business context for technical work; confirmation examples guide tests, while engineering practices make it safe to pivot when feedback arrives.
 
-Giả sử story “dùng lại địa chỉ” dẫn đến quy tắc “mỗi tài khoản chỉ xem địa chỉ của chính mình”. Nhóm có thể:
+Suppose the "reuse address" story yields the rule "each account can only view its own addresses." The team can:
 
-1. Nêu ví dụ về tài khoản A/B và trường hợp truy cập trái phép.
-2. Viết test đơn vị hoặc tích hợp liên quan phân quyền, tùy ranh giới cần kiểm chứng.
-3. Hiện thực hành vi tối thiểu để các kiểm tra đạt.
-4. Refactor cấu trúc mà giữ nguyên hành vi.
-5. Tích hợp, phát hành và quan sát hành vi thật.
+1. Write examples with accounts A/B and unauthorized access attempts.
+2. Write unit or integration tests covering authorization, depending on the boundary being verified.
+3. Implement the minimal behavior to make checks pass.
+4. Refactor structure while preserving behavior.
+5. Integrate, release, and observe real behavior.
 
-Nhóm vẫn cần kiểm tra rủi ro hệ thống như cách ly dữ liệu và xác thực; **unit test một hàm riêng lẻ không đủ bảo đảm an toàn toàn bộ luồng**.
+The team must still verify system-wide risks like data isolation and authentication; **unit testing a single function is not enough to guarantee security across the entire flow**.
 
-## 12. Trò chuyện ba bên: biến cách hiểu riêng thành hiểu biết chung
+## 12. Three Amigos Conversations: Turning Individual Assumptions into Shared Understanding
 
-Một thực hành hữu ích là để **sản phẩm/nghiệp vụ, phát triển và kiểm thử** cùng khám phá một story (thường gọi là *Three Amigos*). Đây là cách phối hợp thực dụng, **không phải bộ vai trò bắt buộc của Scrum**.
+A helpful practice is having **product/business, development, and testing** explore a story together (often called *Three Amigos*). This is a pragmatic collaboration technique, **not a mandatory set of Scrum roles**.
 
-### 12.1. Một phiên trao đổi mẫu
+### 12.1. A Sample Conversation
 
-**Bối cảnh:** Story “Chọn địa chỉ đã lưu” sắp được làm.
+**Context:** The "Select a saved address" story is about to be worked on.
 
-> **Sản phẩm:** “Mục tiêu là giúp người mua quay lại ít phải nhập lại thông tin. Tôi nghĩ chỉ cần địa chỉ gần nhất trong lần đầu.”
+> **Product:** "The goal is to help returning buyers avoid re-entering info. I think only the most recent address is needed for the first release."
 >
-> **Phát triển:** “Nếu địa chỉ gần nhất nằm ở tỉnh khác, hệ thống tính lại phí trước khi xác nhận nhé? Tôi cũng cần biết khi địa chỉ không còn hợp lệ thì có cho chọn không.”
+> **Developer:** "If that latest address is in a different province, should the system recalculate the fee before confirmation? I also need to know whether an invalid address can still be selected."
 >
-> **Kiểm thử:** “Tôi muốn xác nhận thêm: người dùng A có thể lấy ID địa chỉ của người dùng B qua API không? Và khi người mua chưa đăng nhập thì trạng thái nào được hiển thị?”
+> **Tester:** "I want to confirm: could user A fetch user B's address ID via the API? And what state should be shown if the buyer isn't logged in?"
 >
-> **Sản phẩm:** “Ta chỉ phát hành cho tài khoản đã đăng nhập; người dùng chọn/sửa địa chỉ và xem lại tổng tiền. Không cho dùng địa chỉ của tài khoản khác. Tôi sẽ xác nhận quy tắc địa chỉ không hợp lệ với vận hành.”
+> **Product:** "Let's launch only for logged-in accounts; users can confirm/edit the address and review the total. Never allow using another account's address. I'll confirm the invalid-address rule with operations."
 >
-> **Phát triển:** “Vậy tôi đề xuất một lát cắt chỉ hỗ trợ địa chỉ gần nhất, có kiểm tra phân quyền và cập nhật phí. Ta sẽ xem nhu cầu nhiều địa chỉ sau khi nhận phản hồi.”
+> **Developer:** "Then I suggest a slice supporting only the most recent address, with authorization checks and fee updates. We can look at multiple addresses after getting feedback."
 
-Sau 15–30 phút, đầu ra có thể là story được làm rõ hơn, vài ví dụ kiểm chứng, một câu hỏi mở có người phụ trách và lựa chọn giảm phạm vi. **Chất lượng cuộc hội thoại quan trọng hơn độ dài tài liệu tạo ra.**
+After 15–30 minutes, the output may be a clarified story, a few verification examples, an open question with an owner, and a scope reduction option. **The quality of the conversation matters more than the length of the document produced.**
 
-### 12.2. Những câu hỏi đáng mang vào refinement
+### 12.2. Questions Worth Bringing to Refinement
 
-- Ai đang thực hiện tác vụ, trong bối cảnh nào?
-- Người dùng muốn đạt kết quả gì và vì sao?
-- Giả định nào chưa có bằng chứng?
-- Điều gì cho thấy giải pháp đang hoạt động đúng? Điều gì cho thấy nó có giá trị?
-- Có trường hợp ranh giới, bảo mật hoặc dữ liệu nào dễ bỏ qua?
-- Phạm vi nhỏ nhất vẫn tạo trải nghiệm có thể sử dụng là gì?
-- Story phụ thuộc vào quyết định hoặc hệ thống nào? Ai có thể giúp gỡ?
-- Nếu phản hồi bác bỏ giả thuyết, nhóm sẵn sàng đổi hướng đến đâu?
+- Who is performing the task, and in what context?
+- What outcome does the user want to achieve, and why?
+- Which assumptions still lack evidence?
+- What shows the solution works properly? What shows it creates value?
+- Are there boundary, security, or data cases easily overlooked?
+- What is the smallest scope that still delivers a usable experience?
+- What decisions or systems does the story depend on? Who can help unblock them?
+- If feedback disproves our hypothesis, how ready is the team to pivot?
 
-Một cuộc trao đổi thiếu người có hiểu biết cần thiết có thể kết thúc bằng danh sách câu hỏi cần xác minh. **Không nên giả vờ story đã rõ chỉ để chuyển trạng thái.**
+A conversation missing someone with necessary knowledge can end with a list of questions to verify. **Do not pretend a story is clear just to move its status.**
 
-## 13. Đo lường: story giúp học gì về giá trị?
+## 13. Measurement: What Do Stories Help Us Learn About Value?
 
-### 13.1. Story là đơn vị trao đổi, không phải đơn vị giá trị cố định
+### 13.1. A Story Is a Unit of Conversation, Not a Fixed Unit of Value
 
-Hai story cùng được đánh dấu Done có thể mang lại ảnh hưởng rất khác nhau: một story giảm tỷ lệ lỗi thanh toán rõ rệt, story khác chỉ thay đổi một lựa chọn hiếm người dùng. Vì vậy:
+Two stories marked Done can have vastly different impact: one sharply reduces checkout error rates, while another changes an option few users touch. Therefore:
 
-- **Story count** là số hạng mục hoàn thành theo quy ước của đội.
-- **Story point**, nếu đội chọn dùng, là đơn vị ước lượng tương đối trong bối cảnh của đội.
-- **Velocity**, nếu sử dụng, có thể giúp đội hiểu xu hướng lập kế hoạch trong chính bối cảnh đó.
+- **Story count** is simply the number of items completed by the team's convention.
+- **Story points**, if a team chooses to use them, are a relative estimation unit within that team's context.
+- **Velocity**, if used, can help that team understand planning trends in its own context.
 
-Không có đại lượng nào trong ba số trên đo trực tiếp giá trị người dùng hoặc dùng đáng tin để so sánh năng suất giữa hai nhóm khác nhau.
+None of these three numbers directly measures user value or serves as a reliable way to compare productivity across two different teams.
 
-### 13.2. Đo outcome gắn với giả thuyết
+### 13.2. Measuring Outcomes Tied to Hypotheses
 
-Ví dụ đội muốn kiểm tra việc dùng lại địa chỉ giúp hoàn tất thanh toán thuận tiện hơn:
+Suppose the team wants to test whether reusing addresses makes completing checkout more convenient:
 
-| Câu hỏi | Tín hiệu có thể đo | Chú ý diễn giải |
+| Question | Measurable Signal | Interpretation Note |
 | --- | --- | --- |
-| Người dùng có tiếp cận và dùng tính năng? | Tỷ lệ người mua đủ điều kiện chọn địa chỉ đã lưu | Cần xác định mẫu số rõ; không lẫn khách mới vào nhóm |
-| Họ có tiết kiệm thời gian? | Thời gian từ bước địa chỉ đến xác nhận đơn | Loại trừ/giải thích các luồng khác biệt; xem phân bố chứ không chỉ trung bình |
-| Họ có ít sai sót? | Số lần chỉnh địa chỉ, khiếu nại giao sai | Có thể phát hiện vấn đề muộn hơn thời điểm thanh toán |
-| Trải nghiệm có tốt hơn? | Hoàn thành tác vụ trong usability test, phản hồi định tính | Số người thử ít không đại diện cho mọi nhóm khách |
-| Có tác dụng phụ? | Sai phí, lỗi phân quyền, tỷ lệ lỗi API, sự cố sau phát hành | Cần xem như chỉ số bảo vệ, không được đánh đổi bừa bãi |
+| Do users notice and use the feature? | Percentage of eligible buyers selecting a saved address | Define the denominator clearly; do not mix new buyers into the cohort |
+| Do they save time? | Time from address step to order confirmation | Exclude or explain divergent flows; examine distribution, not just average |
+| Do they make fewer mistakes? | Address edit frequency, wrong-delivery complaints | Issues may surface later than checkout time |
+| Is the experience better? | Task completion in usability tests, qualitative feedback | Small test cohorts do not represent all customer segments |
+| Are there side effects? | Fee errors, authorization bugs, API error rates, post-release incidents | Treat as guardrail metrics; never trade them off recklessly |
 
-Nếu dữ liệu chưa đủ cho kết luận định lượng, có thể dùng quan sát và phỏng vấn để giảm bất định trước. Không nên phát biểu “story làm tăng chuyển đổi” chỉ vì tỷ lệ thay đổi sau một lần phát hành; cần xét nhóm so sánh, thời điểm và các yếu tố đồng thời.
+If data is insufficient for quantitative conclusions, start with observation and interviews to reduce uncertainty. Never declare "the story increased conversion" solely because conversion shifted after a release; consider comparison groups, timing, and concurrent factors.
 
-### 13.3. Đo thời gian chảy qua luồng để cải thiện việc giao
+### 13.3. Measuring Flow Time to Improve Delivery
 
-Khi nhiều story phải chờ hỏi lại yêu cầu, chờ review hay kiểm thử, đội có thể quan sát:
+When many stories wait on requirements clarification, review, or testing, the team can observe:
 
-- **WIP:** số hạng mục đang làm tại một thời điểm theo ranh giới được chọn.
-- **Cycle time:** thời gian từ lúc bắt đầu xử lý đến khi hoàn thành theo định nghĩa của đội.
-- **Lead time:** thời gian từ một mốc yêu cầu/cam kết đến khi hoàn thành theo định nghĩa của hệ thống đo.
-- **Throughput:** số hạng mục hoàn thành trong một khoảng thời gian.
-- **Work item age:** thời gian hạng mục hiện đang xử lý đã nằm trong luồng.
+- **WIP:** number of items in progress at a given point within defined boundaries.
+- **Cycle time:** time from starting work to completion as defined by the team.
+- **Lead time:** time from a request/commitment point to completion as defined by the measurement system.
+- **Throughput:** number of items completed within a time period.
+- **Work item age:** how long an item currently in progress has been in the flow.
 
-Các mốc có thể khác theo tổ chức, nên công bố rõ điểm đầu/cuối trước khi so sánh. Ví dụ nếu đa số story mất 2 ngày làm và 6 ngày chờ làm rõ, **thêm lập trình viên chưa chắc giải quyết được nút thắt**; câu chuyện về giá trị và sự tham gia sớm của người có thông tin có thể quan trọng hơn.
+Boundaries vary by organization, so publish start/end definitions clearly before comparing. For instance, if most stories spend 2 days in active work and 6 days waiting for clarification, **adding more developers probably won't fix the bottleneck**; clearer value conversations and earlier participation by knowledgeable stakeholders matter more.
 
-## 14. Những nhầm lẫn thường gặp
+## 14. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng hơn |
+| Misconception | More Accurate Understanding |
 | --- | --- |
-| “Mọi user story bắt buộc viết theo mẫu Là… tôi muốn… để…” | Định dạng là gợi ý; điều quan trọng là hiểu nhu cầu, lợi ích và có cuộc trao đổi đủ tốt. |
-| “Story là tài liệu yêu cầu đầy đủ, chỉ cần chuyển cho lập trình viên.” | Story là điểm mở đầu; conversation và confirmation cần tiếp tục trong quá trình phát triển. |
-| “Chỉ cần thêm chữ ‘người dùng’ vào một task kỹ thuật là thành user story.” | Vai trò và lợi ích phải có ý nghĩa thực; nhiều việc kỹ thuật nên được mô tả trực tiếp theo rủi ro/giá trị. |
-| “Story viết càng dài càng chính xác.” | Quá nhiều chi tiết sớm có thể khóa giả định; nên ghi đủ để trao đổi và kiểm chứng theo mức bất định. |
-| “Story phải độc lập tuyệt đối.” | INVEST khuyến khích giảm phụ thuộc để dễ chọn thứ tự; phụ thuộc thực vẫn có và cần quản lý rõ. |
-| “Mọi story đều phải có story point.” | Scrum Guide không bắt buộc story point hay khuôn mẫu user story. |
-| “Nghiệp vụ đã đưa AC thì không cần tiếp tục trao đổi.” | AC phản ánh sự hiểu biết tại thời điểm đó; có thể xuất hiện rủi ro và phản hồi mới. |
-| “Các story giao diện, backend, test riêng lẻ đều tạo giá trị người dùng.” | Đây thường là task kỹ thuật; nên giữ một lát cắt xuyên suốt để kiểm chứng hành vi có ích. |
-| “Story Done nghĩa là người dùng đã được lợi.” | Done nói về hoàn thành theo tiêu chuẩn; giá trị cần quan sát qua outcome và phản hồi. |
-| “Scrum chỉ làm việc bằng user story.” | Scrum dùng Product Backlog Item với định dạng thích hợp; user story là một kỹ thuật tùy chọn. |
-| “INVEST là tiêu chí bắt buộc, phải đạt đủ sáu chữ trước khi bắt đầu.” | INVEST là công cụ phản tư; quyết định phụ thuộc mức bất định và tình huống thật. |
-| “Đếm nhiều story cho thấy đội có năng suất hơn.” | Kích thước hạng mục và cách chia khác nhau; giá trị, chất lượng và dòng chảy quan trọng hơn số lượng đơn thuần. |
+| "Every user story must follow 'As a... I want... so that...'." | The format is a prompt; what matters is understanding the need, benefit, and having a solid conversation. |
+| "A story is a complete requirements spec to hand off to developers." | A story is a starting point; conversation and confirmation continue throughout development. |
+| "Just adding 'user' to a technical task makes it a user story." | Role and benefit must be genuine; many technical tasks are better described directly by risk/value. |
+| "Longer stories are more accurate." | Too much upfront detail locks in assumptions; capture enough to discuss and test given current uncertainty. |
+| "Stories must be 100% independent." | INVEST encourages minimizing dependencies for easier ordering; real dependencies still exist and must be managed explicitly. |
+| "Every story must have story points." | The Scrum Guide requires neither story points nor the user story format. |
+| "Once business provides AC, no further discussion is needed." | AC reflects current understanding; new risks and feedback can still emerge. |
+| "Separate UI, backend, and test stories each deliver user value." | Those are usually technical tasks; keep end-to-end slices to verify useful behavior. |
+| "Story Done means users already benefited." | Done refers to meeting quality standards; value must be observed via outcomes and feedback. |
+| "Scrum only works with user stories." | Scrum uses Product Backlog Items in any appropriate format; user stories are an optional technique. |
+| "INVEST is a mandatory gate; all six letters must pass before starting." | INVEST is a reflection tool; decisions depend on uncertainty and real context. |
+| "Completing more stories proves a team is more productive." | Item size and splitting styles vary; value, quality, and flow matter more than raw counts. |
 
-## 15. Một quy trình thực hành để đưa story vào công việc
+## 15. A Practical Workflow for Bringing Stories into Work
 
-Có thể bắt đầu với một tình huống người dùng và tiến dần qua các bước sau.
+You can start from a user situation and progress through the following steps.
 
-1. **Chọn vấn đề đáng quan tâm.** Viết một câu mô tả người dùng gặp trở ngại gì, thay vì bắt đầu từ một nút hoặc màn hình muốn xây.
-2. **Tìm bằng chứng tối thiểu.** Dữ liệu sử dụng, phản hồi hỗ trợ, quan sát tác vụ, yêu cầu tuân thủ hoặc rủi ro vận hành nào cho thấy vấn đề có thật?
-3. **Viết card ngắn.** Nêu ai, muốn đạt điều gì, vì sao có giá trị; gắn với mục tiêu sản phẩm khi có.
-4. **Mời conversation đa góc nhìn.** Trao đổi với người hiểu nghiệp vụ, kỹ thuật, kiểm thử, vận hành hoặc người dùng liên quan; làm rõ điều còn chưa biết.
-5. **Tạo confirmation.** Chọn ví dụ điển hình, ranh giới, ngoại lệ và tiêu chí chấp nhận; ghi điều chưa rõ có người chịu trách nhiệm.
-6. **Chia thành lát cắt nhỏ.** Ưu tiên lát cắt có thể sử dụng/kiểm chứng; bảo đảm tiêu chuẩn chất lượng và ràng buộc bắt buộc ngay từ lần giao đầu.
-7. **Đưa vào backlog và phối hợp thực hiện.** Sắp thứ tự theo giá trị, rủi ro, phụ thuộc và khả năng học; dùng Scrum, Kanban hay cách phối hợp phù hợp.
-8. **Kiểm chứng hoạt động và chất lượng.** Sử dụng test, review, CI và Definition of Done nếu áp dụng; xác minh những điều đã cam kết.
-9. **Quan sát outcome và cập nhật.** Đo tín hiệu người dùng, kiểm tra giả thuyết, xem tác dụng phụ và sửa thứ tự backlog theo phản hồi thật.
+1. **Pick a problem worth caring about.** Write a sentence describing what obstacle users face, instead of starting from a button or screen you want to build.
+2. **Gather minimal evidence.** What usage data, support feedback, task observation, compliance requirement, or operational risk shows the problem is real?
+3. **Write a concise card.** State who, what they want to achieve, and why it is valuable; link to a product goal when applicable.
+4. **Invite multi-perspective conversation.** Discuss with business, engineering, testing, operations, or relevant users; surface unknowns.
+5. **Create confirmation.** Choose typical, boundary, exception examples and acceptance criteria; record open questions with owners.
+6. **Split into small slices.** Prioritize usable, verifiable slices; uphold quality standards and mandatory constraints from the first delivery.
+7. **Bring into backlog and collaborate.** Order by value, risk, dependencies, and learning potential; use Scrum, Kanban, or a fitting cadence.
+8. **Verify behavior and quality.** Use tests, reviews, CI, and Definition of Done if applicable; verify all commitments.
+9. **Observe outcomes and adapt.** Measure user signals, test the hypothesis, check guardrails, and reorder the backlog based on real feedback.
 
-**Không cần biến chín bước thành một quy trình cứng cho mọi story.** Một sửa đổi nhỏ có thể làm rõ trong vài phút; một thay đổi rủi ro cao cần khám phá và kiểm chứng kỹ hơn. Mục tiêu luôn là rút ngắn vòng học mà không đánh đổi chất lượng.
+**Do not turn these nine steps into a rigid process for every story.** A tiny change might be clarified in minutes; a high-risk change warrants deeper discovery and verification. The goal is always shortening the learning loop without sacrificing quality.
 
-### 15.1. Checklist hội thoại cho một story đang chuẩn bị làm
+### 15.1. Conversation Checklist for an Upcoming Story
 
-| Kiểm tra | Câu hỏi |
+| Check | Question |
 | --- | --- |
-| **Giá trị** | Ai có lợi, lợi ích nào, dựa trên giả định hay bằng chứng? |
-| **Ngữ cảnh** | Người dùng đang làm gì, ở thời điểm nào, với điều kiện gì? |
-| **Tính nhỏ gọn** | Có lát cắt đầu nào tự nó có thể dùng và kiểm chứng? |
-| **Trao đổi** | Những người cần hiểu câu chuyện đã cùng bàn chưa? |
-| **Ví dụ** | Có trường hợp điển hình, ranh giới, lỗi và quyền truy cập phù hợp? |
-| **Chất lượng** | Những tiêu chuẩn nào phải đạt để phần giao có thể sử dụng an toàn? |
-| **Bất định** | Điều chưa biết được ghi rõ, có người xác minh và cách kiểm tra? |
-| **Phản hồi** | Sau khi giao, tín hiệu nào giúp biết giả thuyết có ích hay không? |
+| **Value** | Who benefits, what is the benefit, and is it based on evidence or assumption? |
+| **Context** | What is the user doing, when, and under what conditions? |
+| **Smallness** | Is there a first slice that can be used and verified on its own? |
+| **Conversation** | Have the people who need to understand the story discussed it together? |
+| **Examples** | Are typical, boundary, error, and access-control cases covered appropriately? |
+| **Quality** | What standards must be met so the delivered slice can be used safely? |
+| **Uncertainty** | Are unknowns explicitly noted with an owner and verification plan? |
+| **Feedback** | After delivery, what signal tells us whether the hypothesis helped? |
 
-Checklist này giúp mở thảo luận. Không nên biến nó thành biểu mẫu dài bắt buộc khiến chuyện nhỏ mất nhiều thời gian hơn giá trị mà nó tạo ra.
+This checklist opens discussion. Do not turn it into a mandatory long form where small items consume more time than the value they create.
 
-## 16. Bài tập áp dụng
+## 16. Practice Exercises
 
-### Bài tập 1 — Phân biệt tính năng với giá trị
+### Exercise 1 — Distinguish Features from Value
 
-Một bên liên quan nói: “Làm dashboard gồm 12 biểu đồ cho quản lý cửa hàng”.
+A stakeholder says: "Build a dashboard with 12 charts for store managers."
 
-Hãy trả lời:
+Answer:
 
-1. Người quản lý cần ra **quyết định** gì và đang thiếu thông tin nào?
-2. Nếu chỉ giao một biểu đồ trước, biểu đồ nào có thể giúp người quản lý thử ra quyết định thật?
-3. Viết một user story thể hiện người dùng, nhu cầu và lợi ích, tránh khóa sẵn “12 biểu đồ”.
-4. Nêu hai cách xác minh việc dashboard giúp ích, ngoài việc kiểm tra biểu đồ render đúng.
+1. What **decisions** do store managers need to make, and what information are they missing?
+2. If you only delivered one chart first, which chart could help a manager make a real decision?
+3. Write a user story expressing user, need, and benefit without locking in "12 charts."
+4. Name two ways to verify the dashboard actually helps, beyond checking that charts render correctly.
 
-### Bài tập 2 — Thực hành 3C
+### Exercise 2 — Practice 3C
 
-Chọn story “Là người học, tôi muốn tiếp tục bài đang học dở để không phải tìm lại vị trí trước đó”.
+Take the story: "As a learner, I want to resume my unfinished lesson so that I do not have to search for my previous spot."
 
-- **Card:** Viết mô tả trong tối đa hai câu.
-- **Conversation:** Nêu ít nhất năm câu hỏi, gồm trường hợp học trên thiết bị khác, mất kết nối và quyền truy cập.
-- **Confirmation:** Viết ba ví dụ kiểm chứng hành vi, ít nhất một trường hợp ngoại lệ.
-- **Giá trị:** Nêu một outcome có thể đo sau khi giao, phân biệt với số lần nhấp nút “Tiếp tục”.
+- **Card:** Write a description in at most two sentences.
+- **Conversation:** List at least five questions, covering cross-device learning, connection loss, and access permissions.
+- **Confirmation:** Write three behavioral verification examples, including at least one exception case.
+- **Value:** Name one measurable outcome after release, distinct from click counts on the "Resume" button.
 
-### Bài tập 3 — Chia nhỏ một story
+### Exercise 3 — Split a Story
 
-Story ban đầu: “Người dùng có thể quản lý toàn bộ thông tin giao hàng, nhiều địa chỉ, lựa chọn mặc định, lịch sử, đồng bộ đối tác vận chuyển và thông báo trạng thái”.
+Original story: "Users can manage all delivery information, multiple addresses, default selection, history, carrier sync, and status notifications."
 
-Hãy đề xuất **ba lát cắt theo trải nghiệm người dùng**. Với mỗi lát cắt, nói rõ giá trị, ranh giới và điều bắt buộc không được hoãn. Tránh tách thành ba nhóm “database/backend/frontend” thuần túy.
+Propose **three slices based on user experience**. For each slice, state its value, boundaries, and what mandatory conditions cannot be deferred. Avoid splitting purely into "database/backend/frontend."
 
-### Bài tập 4 — Story và rủi ro kỹ thuật
+### Exercise 4 — Stories and Technical Risk
 
-Đội thấy quy tắc tính phí giao hàng bị nhân bản ở ba nơi và đã gây lỗi sai tổng tiền. Có nhất thiết viết “Là một người dùng, tôi muốn đội refactor…” không? Hãy đề xuất một **Product Backlog Item kỹ thuật** rõ ràng về tác động, phạm vi nhỏ nhất và cách kiểm chứng kết quả.
+The team finds shipping-fee calculation rules duplicated in three places, causing total-amount bugs. Do we have to write "As a user, I want the team to refactor..."? Propose a **technical Product Backlog Item** clearly stating impact, minimal scope, and how to verify the result.
 
-### Bài tập 5 — Phân biệt AC, DoD và outcome
+### Exercise 5 — Distinguish AC, DoD, and Outcome
 
-Với tính năng sử dụng lại địa chỉ cũ, hãy đưa ra:
+For the reuse-saved-address feature, provide:
 
-1. Hai **acceptance criteria** thể hiện hành vi người mua.
-2. Hai điều kiện **Definition of Done** liên quan chất lượng triển khai.
-3. Hai tín hiệu **outcome** sau phát hành.
-4. Một chỉ số bảo vệ giúp phát hiện tác dụng phụ.
+1. Two **acceptance criteria** describing buyer behavior.
+2. Two **Definition of Done** conditions related to implementation quality.
+3. Two post-release **outcome** signals.
+4. One guardrail metric to detect side effects.
 
-## 17. Tóm tắt kiến thức cốt lõi
+## 17. Key Takeaways
 
-**User story là công cụ hỗ trợ đối thoại về giá trị.** Dạng câu “Là…, tôi muốn…, để…” giúp nhắc người viết về đối tượng, nhu cầu và lợi ích, nhưng không thể thay thế việc tìm hiểu vấn đề thật.
+**A user story is a tool to support conversations about value.** The "As a..., I want..., so that..." pattern reminds writers of target user, need, and benefit, but cannot replace investigating the real problem.
 
-Ba chữ **Card – Conversation – Confirmation** cho thấy cấu trúc toàn diện: thẻ ngắn giữ ngữ cảnh, cuộc trao đổi tạo hiểu biết chung và ví dụ xác nhận giúp kiểm chứng hành vi. **INVEST** hỗ trợ nhìn lại sự độc lập tương đối, khả năng thương lượng, giá trị, khả năng ước lượng, kích thước và tính kiểm chứng của hạng mục, nhưng không phải bộ luật cứng.
+The three Cs—**Card – Conversation – Confirmation**—show the complete structure: a short card preserves context, conversation builds shared understanding, and confirmation examples verify behavior. **INVEST** helps review an item's relative independence, negotiability, value, estimability, size, and testability, but is not a rigid rulebook.
 
-Khi story được chia thành **lát cắt nhỏ có giá trị**, đặt vào backlog theo ưu tiên, thực hiện với chất lượng phù hợp và kiểm tra outcome sau phát hành, nhóm có thể **giao sản phẩm tăng dần, nhận phản hồi sớm và thích ứng**. Đó là mục tiêu của Agile, bất kể đội dùng Scrum, Kanban, XP hay phối hợp các thực hành theo bối cảnh.
+When stories are split into **small valuable slices**, prioritized in the backlog, built with appropriate quality, and evaluated against post-release outcomes, teams can **deliver incrementally, get early feedback, and adapt**. That is the goal of Agile—whether the team uses Scrum, Kanban, XP, or combines practices to fit its context.
 
-## Tài liệu tham khảo
+## References
 
-1. [Agile Alliance — User Stories](https://agilealliance.org/glossary/user-stories/) — khái niệm user story như mô tả nhu cầu và công cụ trao đổi trong phát triển Agile.
-2. Ron Jeffries, *Card, Conversation, Confirmation* — khái niệm ba chữ C nhấn mạnh trao đổi và xác nhận thay vì chỉ viết một thẻ yêu cầu.
-3. Mike Cohn, *User Stories Applied: For Agile Software Development* (2004) — vai trò, cách viết, thảo luận, ước lượng và sử dụng user story.
-4. Bill Wake, *INVEST in Good Stories, and SMART Tasks* (2003) — sáu gợi ý xem xét chất lượng story.
-5. Jeff Patton và Peter Economy, *User Story Mapping: Discover the Whole Story, Build the Right Product* (2014) — sử dụng bản đồ hành trình và story để tìm lát cắt sản phẩm có giá trị.
-6. [Manifesto for Agile Software Development](https://agilemanifesto.org/) và [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — giá trị cộng tác, phần mềm hoạt động, phản hồi và phát triển tăng dần.
-7. [The Scrum Guide](https://scrumguides.org/scrum-guide.html) (2020) — Product Backlog, Product Goal, Sprint Goal, Increment, Definition of Done và các cơ chế kiểm tra/thích ứng.
+1. [Agile Alliance — User Stories](https://agilealliance.org/glossary/user-stories/) — concept of user stories as need descriptions and conversation tools in Agile development.
+2. Ron Jeffries, *Card, Conversation, Confirmation* — the Three Cs framing emphasizing conversation and confirmation over writing a standalone requirement card.
+3. Mike Cohn, *User Stories Applied: For Agile Software Development* (2004) — roles, writing, discussing, estimating, and using user stories.
+4. Bill Wake, *INVEST in Good Stories, and SMART Tasks* (2003) — six guidelines for reviewing story quality.
+5. Jeff Patton and Peter Economy, *User Story Mapping: Discover the Whole Story, Build the Right Product* (2014) — using journey maps and stories to find valuable product slices.
+6. [Manifesto for Agile Software Development](https://agilemanifesto.org/) and [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — values of collaboration, working software, feedback, and incremental delivery.
+7. [The Scrum Guide](https://scrumguides.org/scrum-guide.html) (2020) — Product Backlog, Product Goal, Sprint Goal, Increment, Definition of Done, and inspection/adaptation mechanisms.

@@ -1,78 +1,78 @@
-# Idempotency cho event gửi lại
+# Idempotency for Redelivered Events
 
-## 1. Vì sao webhook cần idempotency?
+## 1. Why do webhooks require idempotency?
 
-Webhook provider gửi HTTP request đến endpoint của ứng dụng khi một sự kiện xảy ra, chẳng hạn thanh toán thành công, đơn hàng được giao hoặc subscription thay đổi. Mạng có thể mất kết nối, response có thể bị thất lạc, server có thể timeout sau khi đã xử lý xong, hoặc provider không nhận được mã `2xx`. Trong những trường hợp đó, provider thường gửi lại cùng event.
+A webhook provider sends an HTTP request to your application's endpoint when an event occurs, such as a successful payment, a shipped order, or a subscription change. Networks can drop connections, responses can get lost, servers can time out after finishing work, or the provider might fail to receive a `2xx` status code. In such cases, the provider typically retries delivering the same event.
 
-Vì vậy, webhook delivery thường có ngữ nghĩa **at-least-once**: một event có thể được gửi một hoặc nhiều lần cho đến khi provider nhận được xác nhận hoặc hết chính sách retry. Ứng dụng phải dự kiến duplicate delivery và bảo đảm cùng một event không tạo tác dụng phụ nghiệp vụ nhiều lần.
+Consequently, webhook delivery generally follows **at-least-once** semantics: an event may be delivered one or more times until the provider receives an acknowledgement or exhausts its retry policy. The application must anticipate duplicate deliveries and guarantee that the same event never produces duplicate business side effects.
 
-Ví dụ, provider gửi event `payment.succeeded` cho payment `pay-123`. Ứng dụng đã ghi nhận thanh toán nhưng response `200` bị mất trên đường truyền. Provider gửi lại event. Nếu handler cộng số dư hoặc tạo đơn giao hàng mỗi lần nhận request, khách hàng có thể bị ghi nhận thanh toán hai lần hoặc nhận hai lệnh giao hàng.
+For example, a provider sends a `payment.succeeded` event for payment `pay-123`. The application records the payment, yet the `200` response is lost in transit. The provider retries the event. If the handler credits a balance or creates a shipment on every received request, the customer could be credited twice or receive duplicate shipping orders.
 
-**Idempotency** là thuộc tính mà việc xử lý lặp lại cùng một logical operation không làm thay đổi kết quả cuối nhiều hơn một lần. Với webhook, điều này thường được thực hiện bằng event identity ổn định, lưu dấu đã nhận/xử lý một cách bền vững và bảo vệ các side effect trong cùng ranh giới transaction hoặc bằng cơ chế phối hợp tương đương.
+**Idempotency** is the property where repeatedly processing the same logical operation changes the final outcome no more than once. For webhooks, this is typically implemented using a stable event identity, durable persistence of receipt/processing state, and protection of side effects within the same transaction boundary or an equivalent coordination mechanism.
 
-Không nên giả định webhook chỉ đến một lần, đến đúng thứ tự hoặc chỉ retry khi handler chưa chạy. Server có thể đã xử lý thành công nhưng response bị thất lạc; đó là tình huống duplicate phổ biến.
+Never assume webhooks arrive only once, arrive in order, or only retry when the handler has not run. The server may have already succeeded while the response was lost; that is a classic duplicate delivery scenario.
 
-## 2. Phân biệt delivery attempt, event và business operation
+## 2. Distinguishing delivery attempt, event, and business operation
 
-Ba khái niệm cần được tách biệt:
+Three concepts must be kept distinct:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Event | Một sự kiện logic do provider phát ra. | `evt_789` biểu thị payment đã thành công. |
-| Delivery attempt | Một lần provider gửi event qua HTTP. | Lần gửi thứ nhất timeout, lần thứ hai nhận `200`. |
-| Business operation | Tác động nghiệp vụ mà ứng dụng thực hiện khi xử lý event. | Đánh dấu invoice đã thanh toán và phát lệnh fulfillment. |
+| Event | A logical event emitted by the provider. | `evt_789` representing a completed payment. |
+| Delivery attempt | A single HTTP transmission attempt by the provider. | First attempt times out; second attempt receives `200`. |
+| Business operation | The business effect executed by the application when handling the event. | Marking an invoice paid and issuing a fulfillment command. |
 
-Một event có thể có nhiều delivery attempt nhưng chỉ nên tạo một business operation tương ứng. Ngược lại, hai event khác ID có thể mô tả hai sự kiện riêng biệt và hợp lệ ngay cả khi payload giống nhau.
+One event can have multiple delivery attempts, yet should trigger only one corresponding business operation. Conversely, two events with different IDs may describe two separate, valid occurrences even if their payloads look identical.
 
-Không dùng hash của toàn bộ payload làm idempotency key mặc định. Hai event hợp lệ có thể có payload giống nhau, ví dụ hai lần cập nhật cùng trạng thái hoặc hai giao dịch có cùng amount. Nếu dedupe bằng payload hash, ứng dụng có thể bỏ qua một sự kiện hợp lệ. Hãy dùng event ID do provider cấp hoặc một khóa logic ổn định được định nghĩa trong contract.
+Do not use a hash of the entire payload as the default idempotency key. Two valid events can share identical payloads—such as two status updates or two transactions for the same amount. Deduplicating by payload hash could cause the application to drop a legitimate event. Always use a provider-issued event ID or a stable logical key defined in the contract.
 
-## 3. Chọn idempotency key ổn định và có phạm vi
+## 3. Choosing a stable, scoped idempotency key
 
-Ưu tiên event identifier do provider cấp, ví dụ `event_id`, `delivery_id` hoặc ID tương đương. Khóa nên được định danh trong phạm vi provider/account/endpoint để tránh trùng giữa các nguồn.
+Prefer provider-supplied event identifiers such as `event_id`, `delivery_id`, or an equivalent ID. The key should be scoped to the provider/account/endpoint to avoid collisions across sources.
 
-Một khóa deduplication có thể gồm:
+A deduplication key might look like:
 
 ```text
 provider_id + provider_account_id + event_id
 ```
 
-Nếu cùng provider có nhiều môi trường, tenant hoặc endpoint subscription, cần quyết định scope theo semantics của provider. Đừng thêm delivery attempt ID vào khóa dedupe nếu mỗi lần retry có attempt ID khác nhau; làm vậy sẽ khiến mỗi lần gửi lại trông như event mới.
+If the same provider has multiple environments, tenants, or endpoint subscriptions, decide the scope according to provider semantics. Do not include a delivery attempt ID in the deduplication key if each retry receives a new attempt ID; doing so would make every retry look like a brand-new event.
 
-| Nguồn khóa | Đánh giá |
+| Key source | Assessment |
 |---|---|
-| Event ID ổn định từ provider | Lựa chọn ưu tiên nếu contract bảo đảm ID không đổi qua retry. |
-| Business object ID + event type + version | Dùng khi provider không có event ID, nhưng phải bảo đảm phân biệt được các thay đổi hợp lệ trên cùng object. |
-| Client-generated key trong event đã ký | Có thể dùng nếu provider contract định nghĩa rõ uniqueness và retry semantics. |
-| Timestamp + payload hash | Không nên dùng đơn lẻ; timestamp có thể thay đổi, payload giống nhau có thể là hai event hợp lệ. |
-| Delivery attempt ID | Không phù hợp để nhận diện event nếu mỗi retry có ID khác. |
+| Stable Event ID from provider | Preferred choice when the contract guarantees the ID does not change across retries. |
+| Business object ID + event type + version | Useful when the provider lacks an event ID, provided valid distinct transitions on the same object remain distinguishable. |
+| Client-generated key inside signed event | Viable if the provider contract clearly defines uniqueness and retry semantics. |
+| Timestamp + payload hash | Avoid using alone; timestamps may change, and identical payloads can represent two distinct valid events. |
+| Delivery attempt ID | Unsuitable for event identification if each retry generates a new ID. |
 
-Nếu provider không cung cấp ID ổn định, hãy xác định một khóa nghiệp vụ dựa trên dữ liệu có semantics rõ ràng, chẳng hạn `provider + payment_id + transition_version`. Cần phối hợp với provider để biết event có thể được phát lại, sửa đổi hoặc phát nhiều lần cho cùng một object hay không.
+If the provider does not supply a stable ID, define a business key grounded in clear data semantics, such as `provider + payment_id + transition_version`. Coordinate with the provider to understand whether events can be replayed, modified, or emitted multiple times for the same object.
 
-## 4. Xác minh chữ ký trước khi tin event
+## 4. Verifying the signature before trusting the event
 
-Idempotency không thay thế authentication. Kẻ tấn công có thể tự gửi request với event ID đã từng thấy hoặc ID mới. Handler cần xác minh nguồn event trước khi lưu hoặc xử lý.
+Idempotency does not replace authentication. An attacker could send fabricated requests with previously seen or newly invented event IDs. The handler must authenticate the event origin before storing or processing it.
 
-Một luồng webhook điển hình:
+A typical webhook workflow:
 
-1. Nhận raw HTTP body và các signature headers.
-2. Xác minh chữ ký theo đúng thuật toán, secret/public key, timestamp và format mà provider quy định.
-3. Kiểm tra timestamp/replay window theo clock skew cho phép.
-4. Parse envelope và kiểm tra các trường bắt buộc, provider account, event ID và event type.
-5. Kiểm tra event có thuộc integration/tenant mà endpoint đang phục vụ không.
-6. Ghi nhận event bền vững bằng idempotency key.
-7. Chỉ trả `2xx` sau khi event đã được lưu bền vững hoặc xử lý đồng bộ thành công theo thiết kế.
+1. Receive raw HTTP body and signature headers.
+2. Verify the signature according to the provider's exact algorithm, secret/public key, timestamp, and format.
+3. Check the timestamp/replay window accounting for allowed clock skew.
+4. Parse the envelope and validate required fields, provider account, event ID, and event type.
+5. Verify that the event belongs to the integration/tenant served by this endpoint.
+6. Durably record the event using the idempotency key.
+7. Return `2xx` only after the event is durably persisted or synchronously processed per design.
 
-Với HMAC signature, thường phải tính chữ ký trên đúng raw bytes và timestamp/header theo contract của provider. Không parse JSON rồi serialize lại trước khi xác minh nếu provider ký raw body; thay đổi whitespace, thứ tự field hoặc encoding có thể làm chữ ký khác. So sánh chữ ký theo constant-time comparison khi tự triển khai, hoặc ưu tiên SDK chính thức đã được kiểm chứng.
+With HMAC signatures, the signature must typically be computed over the exact raw bytes and timestamp/headers specified by the provider's contract. Never parse JSON and re-serialize it before verification if the provider signs raw bodies; changing whitespace, field order, or encoding breaks the signature. Use constant-time comparison when implementing verification yourself, or prefer vetted official SDKs.
 
-Timestamp signature giúp giới hạn việc phát lại request cũ trong một khoảng thời gian, nhưng không thay thế event deduplication. Một delivery hợp lệ có thể được provider retry trong thời gian sau đó bằng timestamp/chữ ký mới nhưng cùng event ID. Vì vậy cần cả replay-window validation lẫn idempotency record bền vững.
+Timestamp signatures bound how long old requests can be replayed, yet they do not replace event deduplication. A valid delivery can be retried later by the provider with a fresh timestamp and signature while carrying the same event ID. Thus, both replay-window validation and durable idempotency records are required.
 
-Không ghi webhook secret, signature đầy đủ hoặc raw payload nhạy cảm vào log. Hỗ trợ rotation secret/key theo contract provider và có thể chấp nhận key cũ/mới trong một giai đoạn chuyển tiếp có giới hạn.
+Never log webhook secrets, full signatures, or sensitive raw payloads. Support secret/key rotation per the provider contract, allowing both old and new keys within a bounded transition window.
 
-## 5. Lưu event đã nhận bằng unique constraint
+## 5. Persisting received events with a unique constraint
 
-Deduplication phải được thực hiện nguyên tử ở nơi lưu trữ dùng chung giữa mọi instance. Một map trong RAM hoặc cache cục bộ không đủ: hai instance có thể nhận cùng event đồng thời, hoặc ứng dụng khởi động lại sẽ mất trạng thái.
+Deduplication must execute atomically in a shared datastore accessible to all instances. An in-memory map or local cache is insufficient: two instances can receive the same event concurrently, and a restart wipes state.
 
-Ví dụ bảng inbox trong PostgreSQL:
+Example inbox table in PostgreSQL:
 
 ```sql
 CREATE TABLE webhook_inbox (
@@ -93,9 +93,9 @@ CREATE TABLE webhook_inbox (
 );
 ```
 
-Unique constraint là lớp bảo vệ quyết định trước race condition. Không thực hiện `SELECT` để kiểm tra event có tồn tại rồi mới `INSERT` như hai thao tác tách biệt; hai request đồng thời có thể cùng thấy “chưa tồn tại” và cùng xử lý. Hãy dùng unique index/constraint và thao tác insert nguyên tử.
+A unique constraint is the decisive defense against race conditions. Never perform a `SELECT` to check if an event exists followed by a separate `INSERT`; two concurrent requests can both observe "not found" and both run processing. Use a unique index/constraint and an atomic insert.
 
-Ví dụ insert không làm lỗi transaction khi duplicate:
+Example insert that avoids failing the transaction on duplicates:
 
 ```sql
 INSERT INTO webhook_inbox (
@@ -121,41 +121,41 @@ DO NOTHING
 RETURNING id;
 ```
 
-Nếu insert trả về một row, event mới đã được ghi nhận. Nếu không có row, khóa đã tồn tại và đây là duplicate theo scope đã chọn. Có thể đọc record hiện tại để kiểm tra trạng thái và payload fingerprint.
+If the insert returns a row, a new event has been recorded. If no row is returned, the key already exists and this is a duplicate under the chosen scope. Read the existing record to inspect its status and payload fingerprint.
 
-Nếu cùng event ID nhưng payload hash khác, không âm thầm coi là duplicate bình thường. Đây có thể là lỗi provider, key scope sai, event ID bị tái sử dụng hoặc dấu hiệu giả mạo. Ghi security/operational alert, lưu bằng chứng an toàn và xử lý theo contract. Không ghi raw payload nhạy cảm vào alert.
+If the same event ID arrives with a different payload hash, do not silently treat it as a normal duplicate. It may indicate a provider bug, misconfigured key scope, event ID reuse, or spoofing attempt. Raise a security/operational alert, preserve safe evidence, and handle per contract. Never put sensitive raw payloads into alerts.
 
-## 6. Hai chiến lược xử lý: đồng bộ và inbox bất đồng bộ
+## 6. Two processing strategies: synchronous vs. asynchronous inbox
 
-### Xử lý đồng bộ trong một transaction
+### Synchronous processing in a single transaction
 
-Phù hợp khi công việc ngắn, chỉ tác động đến cùng database và có thể hoàn tất trong thời gian request hợp lý.
+Suitable when the work is short, affects only the same database, and finishes within a reasonable request timeout.
 
-1. Xác minh chữ ký.
-2. Bắt đầu transaction.
-3. Insert event ID vào bảng inbox với unique constraint.
-4. Nếu duplicate đã hoàn tất, trả kết quả thành công mà không lặp side effect.
-5. Nếu mới, cập nhật domain state và đánh dấu event processed trong cùng transaction.
-6. Commit; chỉ sau commit mới trả `2xx`.
+1. Verify the signature.
+2. Start a database transaction.
+3. Insert the event ID into the inbox table with a unique constraint.
+4. If an already-completed duplicate is encountered, return success without repeating side effects.
+5. If new, update domain state and mark the event processed in the same transaction.
+6. Commit; return `2xx` only after commit.
 
-Nếu transaction rollback, cả inbox row và domain change đều rollback; provider có thể retry. Nếu transaction commit nhưng response bị mất, retry tiếp theo gặp unique constraint và không lặp tác dụng phụ.
+If the transaction rolls back, both the inbox row and domain changes roll back, allowing the provider to retry. If the transaction commits yet the response is lost, the subsequent retry hits the unique constraint and avoids repeating side effects.
 
-### Nhận event rồi xử lý bất đồng bộ
+### Receiving events for asynchronous processing
 
-Phù hợp khi cần gọi service ngoài, xử lý file, gửi email hoặc thực hiện công việc lâu. HTTP handler chỉ xác minh và lưu event vào inbox bền vững; worker xử lý sau.
+Suitable when calling external services, processing files, sending emails, or running long tasks. The HTTP handler only verifies and persists the event into a durable inbox; a worker processes it afterward.
 
-1. Xác minh chữ ký và envelope.
-2. Insert inbox row và thông tin cần thiết trong transaction.
-3. Nếu insert mới thành công, commit.
-4. Sau commit, trả `2xx` cho provider.
-5. Worker claim event chưa xử lý, thực hiện business operation idempotently và cập nhật trạng thái.
-6. Lỗi tạm thời được retry nội bộ; lỗi không thể khắc phục được đưa vào dead-letter/manual review.
+1. Verify signature and envelope.
+2. Insert the inbox row and required metadata within a transaction.
+3. On successful new insert, commit.
+4. After commit, return `2xx` to the provider.
+5. A worker claims unprocessed events, executes business operations idempotently, and updates status.
+6. Transient errors are retried internally; unrecoverable errors move to dead-letter/manual review.
 
-Không trả `2xx` trước khi event đã được ghi bền vững. Nếu process chết sau khi trả `2xx` nhưng trước khi lưu event, provider sẽ không gửi lại và event bị mất. Nếu cần phát tín hiệu cho worker, dùng transactional outbox hoặc cơ chế queue được ghi cùng transaction với inbox row.
+Never return `2xx` before the event is durably stored. If the process crashes after returning `2xx` but before persisting the event, the provider will stop retrying and the event will be lost. To signal workers reliably, use a transactional outbox or enqueue within the same transaction as the inbox row.
 
-## 7. Trạng thái xử lý và concurrency
+## 7. Processing states and concurrency
 
-Một event có thể đi qua các trạng thái như:
+An event may transition through states such as:
 
 ```text
 RECEIVED -> PROCESSING -> PROCESSED
@@ -163,91 +163,91 @@ RECEIVED -> PROCESSING -> PROCESSED
                     \-> DEAD_LETTER
 ```
 
-Ý nghĩa:
+Meanings:
 
-- `RECEIVED`: event đã được xác minh và lưu bền vững.
-- `PROCESSING`: worker đã claim event; có lease/lock để tránh worker khác xử lý đồng thời.
-- `RETRY_WAIT`: lỗi tạm thời, chờ thời điểm retry.
-- `PROCESSED`: business operation đã commit thành công.
-- `DEAD_LETTER`: hết retry hoặc gặp lỗi không thể xử lý tự động; cần cảnh báo/đối soát.
+- `RECEIVED`: event is verified and durably persisted.
+- `PROCESSING`: a worker has claimed the event with a lease/lock to prevent concurrent processing by another worker.
+- `RETRY_WAIT`: transient error encountered; waiting for next retry time.
+- `PROCESSED`: business operation committed successfully.
+- `DEAD_LETTER`: retries exhausted or non-retryable error encountered; requires alerting/reconciliation.
 
-Với nhiều worker, claim event bằng row lock (`SELECT ... FOR UPDATE SKIP LOCKED`), atomic status transition hoặc queue visibility timeout. Cần lease timeout để phục hồi khi worker chết giữa chừng. Worker chỉ được chuyển sang `PROCESSED` sau khi business state và các outbox records liên quan đã commit.
+With multiple workers, claim events using row locks (`SELECT ... FOR UPDATE SKIP LOCKED`), atomic status transitions, or queue visibility timeouts. Enforce a lease timeout to recover if a worker crashes mid-flight. A worker must transition to `PROCESSED` only after business state and any related outbox records have committed.
 
-Nếu worker chết sau side effect nhưng trước khi ghi `PROCESSED`, event có thể được claim lại. Vì vậy, status lock đơn thuần không bảo đảm idempotency; domain operation hoặc downstream call vẫn phải có idempotency key/unique constraint.
+If a worker crashes after triggering an external side effect but before writing `PROCESSED`, the event may be claimed again. Consequently, a status lock alone does not guarantee idempotency; domain operations or downstream calls still need idempotency keys or unique constraints.
 
-## 8. Bảo vệ business side effect
+## 8. Protecting business side effects
 
-Ghi event ID vào inbox chỉ ngăn cùng event được nhận nhiều lần theo khóa đó. Nó chưa bảo đảm mọi side effect đều chỉ xảy ra một lần, nhất là khi xử lý có nhiều hệ thống.
+Recording an event ID in the inbox only prevents the same event from being ingested multiple times under that key. It does not guarantee every side effect runs once, especially across multiple systems.
 
-### Database update
+### Database updates
 
-Nếu domain update nằm trong cùng database transaction với inbox state, hãy commit cả hai cùng nhau. Có thể lưu `source_event_id` với unique constraint trên bảng business operation để bảo vệ thêm ở tầng domain.
+If domain updates reside in the same database transaction as the inbox state, commit both together. You can also store `source_event_id` with a unique constraint on the business operation table as an additional domain-level safeguard.
 
-### Gửi email, tạo invoice hoặc phát message
+### Sending emails, generating invoices, or publishing messages
 
-Không thể gộp transaction database với SMTP, HTTP API hoặc queue bên ngoài theo cách ACID thông thường. Dùng transactional outbox:
+Database transactions cannot span SMTP, external HTTP APIs, or external queues under standard ACID semantics. Use the transactional outbox pattern:
 
-1. Trong transaction xử lý event, cập nhật domain state và insert một outbox record có operation ID duy nhất.
-2. Commit transaction.
-3. Dispatcher đọc outbox và gửi tới hệ thống ngoài.
-4. Đánh dấu đã gửi hoặc retry khi lỗi.
-5. Consumer/downstream cũng dedupe theo operation ID.
+1. In the event-processing transaction, update domain state and insert an outbox record with a unique operation ID.
+2. Commit the transaction.
+3. A dispatcher reads the outbox and delivers to the external system.
+4. Mark sent or retry on failure.
+5. The consumer/downstream system also deduplicates by operation ID.
 
-Outbox dispatcher có thể gửi cùng message nhiều lần nếu crash sau khi downstream nhận nhưng trước khi đánh dấu `SENT`. Consumer phải idempotent hoặc hỗ trợ idempotency key. Outbox cung cấp bảo đảm không mất ý định gửi khi domain transaction commit; nó không tự tạo exactly-once delivery xuyên hệ thống.
+An outbox dispatcher can send the same message multiple times if it crashes after downstream receipt but before marking `SENT`. Consumers must be idempotent or support idempotency keys. An outbox guarantees no intent to send is lost once the domain transaction commits; it does not magically deliver across systems exactly once.
 
-### Gọi API thanh toán hoặc đối tác
+### Calling payment or partner APIs
 
-Nếu downstream hỗ trợ `Idempotency-Key`, dùng một key ổn định cho cùng business operation, ví dụ `refund:{internal_refund_id}`. Không tạo key mới mỗi lần retry. Lưu mapping giữa event ID, internal operation ID và downstream idempotency key để có thể điều tra.
+If the downstream API supports `Idempotency-Key`, supply a deterministic key tied to the business operation, such as `refund:{internal_refund_id}`. Never generate a new key on each retry. Persist the mapping between event ID, internal operation ID, and downstream idempotency key for investigation.
 
-Nếu downstream không hỗ trợ idempotency, cần thiết kế reconciliation/query trạng thái trước khi retry một thao tác có thể tạo tác dụng phụ. Không giả định timeout nghĩa là downstream chưa thực hiện.
+If a downstream API lacks idempotency support, design status reconciliation/querying before retrying any side-effecting call. Never assume a timeout means the downstream system did not execute the request.
 
-## 9. Event ordering và event đến trễ
+## 9. Event ordering and late-arriving events
 
-Idempotency xử lý duplicate, không bảo đảm event được xử lý đúng thứ tự. Provider có thể gửi `subscription.updated` trước `subscription.created`, hoặc event cũ đến sau event mới do retry và network delay.
+Idempotency handles duplicates; it does not guarantee in-order processing. A provider may emit `subscription.updated` before `subscription.created`, or an older event may arrive after a newer one due to retries and network delays.
 
-Nếu thứ tự quan trọng:
+When ordering matters:
 
-- Dùng sequence number, object version hoặc event timestamp có semantics được provider xác nhận.
-- Lưu version hiện tại của aggregate và chỉ áp dụng event nếu version mới hơn theo contract.
-- Nếu phát hiện gap, lấy trạng thái hiện tại từ provider qua API đáng tin cậy hoặc đưa event vào hàng đợi chờ.
-- Không dựa vào timestamp đơn thuần nếu clock/provider semantics không bảo đảm thứ tự.
-- Xử lý event trễ theo domain rule; một trạng thái cũ không được ghi đè trạng thái mới hơn.
+- Use sequence numbers, object versions, or event timestamps with provider-confirmed semantics.
+- Store the aggregate's current version and apply an event only if its version is newer per contract.
+- If a gap is detected, fetch current state from the provider via an authenticated API or place the event into a holding queue.
+- Never rely solely on timestamps if clock/provider semantics do not guarantee ordering.
+- Handle late events via domain rules; older states must never overwrite newer states.
 
-Ví dụ, order version 12 đã ở `SHIPPED`. Một event version 10 đến trễ báo `PAID`. Không nên ghi đè order về trạng thái cũ; cần xác minh transition hợp lệ và version.
+For example, an order at version 12 is already `SHIPPED`. A late version 10 event arrives reporting `PAID`. Do not regress the order back to an earlier state; validate allowed state transitions and versions.
 
-Nếu provider gửi snapshot hiện tại thay vì event delta, có thể xử lý theo cách cập nhật trạng thái mới nhất sau khi xác minh version. Contract cần nói rõ event là delta, snapshot hay notification để consumer chọn đúng semantics.
+If the provider sends full current state snapshots rather than deltas, you can update to the latest state after verifying versions. The contract must clearly define whether events represent deltas, snapshots, or thin notifications so consumers apply the proper semantics.
 
-## 10. Retry và acknowledgement với provider
+## 10. Provider retries and acknowledgements
 
-Provider thường retry khi nhận timeout, lỗi mạng hoặc mã response thuộc nhóm được cấu hình retry. Chính sách khác nhau theo provider; cần đọc contract và không giả định mọi provider retry cùng status code.
+Providers typically retry on timeouts, network failures, or configured response status codes. Policies differ across providers; read the contract rather than assuming all providers retry on the exact same status codes.
 
-Các nguyên tắc:
+Guidelines:
 
-- Trả `2xx` sau khi đã xử lý đồng bộ thành công hoặc đã lưu event bền vững vào inbox.
-- Trả `5xx`/timeout khi không thể lưu event và muốn provider retry theo contract.
-- Với event duplicate đã được lưu bền vững, thường trả `2xx` để dừng retry; không xử lý lại side effect.
-- Không trả `2xx` chỉ vì request đã đến controller nếu chưa commit durable record.
-- Đặt timeout xử lý ngắn ở webhook endpoint; công việc dài chuyển sang worker.
-- Ghi nhận delivery attempt và provider request ID để điều tra, nhưng không dùng attempt ID thay event ID.
+- Return `2xx` after synchronous processing succeeds or the event is durably persisted to the inbox.
+- Return `5xx`/timeout when the event cannot be persisted and you want the provider to retry per contract.
+- For already-persisted duplicate events, typically return `2xx` to stop retries without repeating side effects.
+- Never return `2xx` merely because the request reached the controller before committing a durable record.
+- Keep webhook endpoint timeouts short; offload long-running work to background workers.
+- Record delivery attempts and provider request IDs for debugging, but never substitute attempt IDs for event IDs.
 
-Retry của provider thường dùng exponential backoff, có thể kèm jitter và giới hạn thời gian/số lần. Consumer nội bộ cũng cần backoff, jitter, retry budget và circuit breaker để tránh retry storm. Không retry lỗi validation/chữ ký sai như lỗi tạm thời; phản hồi phù hợp theo contract và tạo security alert khi cần.
+Provider retries commonly use exponential backoff, often with jitter and total time/attempt caps. Internal consumers also need backoff, jitter, retry budgets, and circuit breakers to prevent retry storms. Do not retry validation or invalid-signature errors as transient failures; respond appropriately per contract and raise security alerts when needed.
 
-## 11. Retention của idempotency record
+## 11. Retention of idempotency records
 
-Không xóa deduplication record quá sớm. Nếu provider có thể retry event trong 7 ngày nhưng ứng dụng chỉ giữ event ID 24 giờ, một retry muộn có thể chạy side effect lần nữa.
+Do not purge deduplication records too early. If a provider retries events for up to 7 days while the application purges event IDs after 24 hours, a late retry could execute side effects a second time.
 
-Retention nên dài hơn:
+Retention must exceed:
 
-- Thời gian retry tối đa của provider.
-- Khoảng thời gian provider cho phép replay/redelivery thủ công.
-- Độ trễ xử lý nội bộ và thời gian phục hồi sau outage.
-- Thời gian cần thiết cho audit, reconciliation hoặc yêu cầu pháp lý.
+- The provider's maximum retry duration.
+- Any window during which the provider permits manual replays/redeliveries.
+- Internal processing delays and outage recovery durations.
+- Periods required for auditing, reconciliation, or regulatory compliance.
 
-Với nghiệp vụ tài chính, có thể cần lưu business operation ID lâu dài hơn inbox payload. Có thể xóa payload nhạy cảm theo data retention policy nhưng giữ tombstone gồm provider/account/event ID, kết quả và thời điểm xử lý để tiếp tục dedupe. Bảo vệ bảng inbox như dữ liệu nhạy cảm: giới hạn quyền đọc, mã hóa khi cần và không log payload đầy đủ.
+For financial workflows, business operation IDs may need much longer retention than inbox payloads. You can purge sensitive payloads per data retention policies while retaining a tombstone containing provider/account/event ID, outcome, and processing timestamp to sustain deduplication. Protect the inbox table as sensitive data: restrict read privileges, encrypt where needed, and avoid logging full payloads.
 
-## 12. Ví dụ triển khai với Spring Boot
+## 12. Spring Boot implementation example
 
-Ví dụ controller dưới đây minh họa thứ tự xử lý. Phần xác minh chữ ký nên dùng SDK/logic theo contract provider; `rawBody` phải là đúng bytes đã nhận nếu chữ ký được tính trên raw body.
+The controller example below illustrates the processing order. Signature verification should use SDKs/logic matching the provider's contract; `rawBody` must be the exact received bytes if signatures are computed over the raw body.
 
 ```java
 @RestController
@@ -271,14 +271,14 @@ public class ProviderWebhookController {
         VerifiedWebhook event = signatureVerifier.verify(rawBody, signature);
         InboxResult result = inboxService.storeIfNew(event);
 
-        // NEW: đã lưu bền vững để worker xử lý.
-        // DUPLICATE: event đã được ghi nhận, không tạo side effect lần nữa.
+        // NEW: durably persisted for worker processing.
+        // DUPLICATE: event already recorded; do not repeat side effects.
         return ResponseEntity.ok().build();
     }
 }
 ```
 
-Service lưu inbox trong transaction:
+Transactional inbox service:
 
 ```java
 @Service
@@ -311,89 +311,89 @@ public class WebhookInboxService {
             return InboxResult.NEW;
         }
 
-        // Production: đọc fingerprint/status hiện tại để phát hiện
-        // cùng event ID nhưng payload khác; không xử lý lại duplicate.
+        // Production: read existing fingerprint/status to detect
+        // same event ID with differing payload; do not reprocess duplicate.
         return InboxResult.DUPLICATE;
     }
 }
 ```
 
-Đây là ví dụ rút gọn cho PostgreSQL/JDBC. Cần triển khai `VerifiedWebhook` chỉ sau khi chữ ký, timestamp, event schema và provider/account binding đã được xác minh. Không tin `providerId`/`accountId` do payload tự khai báo nếu chúng chưa được ràng buộc với endpoint/credential đã xác thực. Nếu transaction insert thất bại, exception phải khiến request không trả `2xx` để provider có thể retry.
+This is a condensed example for PostgreSQL/JDBC. Construct `VerifiedWebhook` only after verifying signature, timestamp, event schema, and provider/account binding. Never trust self-declared `providerId`/`accountId` fields in the payload unless bound to the authenticated endpoint/credentials. If the insert transaction fails, let exceptions prevent returning `2xx` so the provider can retry.
 
-Trong thực tế, `storeIfNew` nên trả trạng thái phân biệt `NEW`, `DUPLICATE_SAME_PAYLOAD` và `DUPLICATE_DIFFERENT_PAYLOAD`. Worker cần claim row nguyên tử, cập nhật domain và outbox trong transaction, rồi đánh dấu `PROCESSED`. Không thực hiện HTTP call hoặc gửi email trực tiếp trong transaction database dài.
+In production, `storeIfNew` should return distinct states distinguishing `NEW`, `DUPLICATE_SAME_PAYLOAD`, and `DUPLICATE_DIFFERENT_PAYLOAD`. Workers should claim rows atomically, update domain state and outbox records inside a transaction, and then mark `PROCESSED`. Never make HTTP calls or send emails directly inside long-running database transactions.
 
-## 13. Các anti-pattern thường gặp
+## 13. Common anti-patterns
 
-| Anti-pattern | Rủi ro | Cách khắc phục |
+| Anti-pattern | Risk | Mitigation |
 |---|---|---|
-| Giả định provider chỉ gửi một lần | Duplicate tạo side effect lặp. | Thiết kế at-least-once và dedupe bền vững. |
-| Dedupe bằng payload hash | Hai event hợp lệ có payload giống nhau bị gộp. | Dùng event ID ổn định và scope provider/account. |
-| Dùng delivery attempt ID | Mỗi retry có ID mới nên duplicate không bị phát hiện. | Dùng logical event ID theo contract. |
-| SELECT rồi INSERT không atomic | Request đồng thời cùng xử lý event. | Unique constraint và insert nguyên tử. |
-| Lưu event ID trong memory/cache local | Restart hoặc nhiều instance làm mất dedupe. | Durable shared datastore với retention đủ dài. |
-| Trả 2xx trước khi lưu bền vững | Process chết có thể làm mất event vĩnh viễn. | Commit inbox/outbox trước acknowledgement. |
-| Chỉ đánh dấu processed sau HTTP call | Crash sau side effect có thể gọi lại side effect. | Downstream idempotency key, outbox và reconciliation. |
-| Tin event ID mà không verify signature | Attacker giả mạo event hoặc chiếm khóa dedupe. | Verify signature/timestamp trước khi nhận event. |
-| Coi timestamp replay window là dedupe | Retry hợp lệ có timestamp mới vẫn chạy lại. | Tách replay protection và event idempotency. |
-| Xóa dedupe record quá sớm | Retry muộn chạy lại nghiệp vụ. | Retention theo provider retry/replay và business audit. |
-| Xử lý mọi lỗi bằng retry vô hạn | Retry storm, queue backlog và duplicate side effect. | Phân loại lỗi, retry budget, backoff và DLQ. |
-| Giả định event đến đúng thứ tự | Event cũ ghi đè trạng thái mới. | Version/sequence và domain transition checks. |
+| Assuming provider delivers once | Duplicates cause repeated side effects. | Design for at-least-once delivery and durable deduplication. |
+| Deduplicating by payload hash | Two valid events with identical payloads get collapsed. | Use stable event IDs scoped by provider/account. |
+| Using delivery attempt ID | Each retry has a new ID so duplicates go undetected. | Use logical event ID per contract. |
+| Non-atomic SELECT then INSERT | Concurrent requests both process the event. | Unique constraints and atomic inserts. |
+| Storing event IDs in local memory/cache | Restarts or multiple instances lose deduplication state. | Durable shared datastore with sufficient retention. |
+| Returning 2xx before durable persistence | Process crash permanently drops events. | Commit inbox/outbox prior to acknowledgement. |
+| Marking processed only after HTTP call | Crash after side effect causes repeat calls. | Downstream idempotency keys, outbox, and reconciliation. |
+| Trusting event ID without verifying signature | Attacker spoofs events or poisons deduplication keys. | Verify signature/timestamp before accepting events. |
+| Treating timestamp replay window as dedupe | Valid retries with fresh timestamps still re-run. | Separate replay protection from event idempotency. |
+| Purging dedupe records too early | Late retries re-execute business logic. | Align retention with provider retry/replay windows and audit needs. |
+| Handling all failures with infinite retries | Retry storms, queue backlogs, and duplicate side effects. | Classify errors, enforce retry budgets, backoff, and DLQs. |
+| Assuming events arrive in order | Older events overwrite newer states. | Enforce versions/sequences and domain transition checks. |
 
-## 14. Kiểm thử idempotency và redelivery
+## 14. Testing idempotency and redelivery
 
-Kiểm thử cần xác nhận cả trạng thái dữ liệu lẫn side effect. Chỉ kiểm tra response `200` không chứng minh event được xử lý đúng một lần.
+Tests must verify both persisted state and downstream side effects. Checking only for a `200` response does not prove an event ran only once.
 
-| Ca kiểm thử | Thao tác | Kết quả mong đợi |
+| Test case | Action | Expected result |
 |---|---|---|
-| Event lần đầu | Gửi event ID mới với signature hợp lệ. | Inbox có một record; event được xử lý theo flow. |
-| Duplicate tuần tự | Gửi lại cùng provider/account/event ID và payload. | Trả acknowledgement; không lặp domain update hoặc side effect. |
-| Duplicate đồng thời | Gửi cùng event qua nhiều request/instance cùng lúc. | Unique constraint chỉ tạo một record; chỉ một logical processing path. |
-| Response bị mất | Handler commit xong nhưng client/provider không nhận response; gửi lại. | Retry được nhận diện duplicate và không xử lý lại. |
-| Crash trước commit | Dừng process trước khi transaction commit. | Không có trạng thái nửa chừng; provider retry có thể được xử lý. |
-| Crash sau commit trước response | Dừng process sau commit. | Retry được dedupe; event không mất và side effect không lặp. |
-| Crash sau downstream success | Downstream đã nhận operation nhưng worker chưa đánh dấu processed. | Retry dùng cùng downstream idempotency key hoặc reconciliation để không lặp. |
-| Same ID, different payload | Gửi cùng event ID nhưng payload khác. | Không xử lý âm thầm; tạo alert/incident record. |
-| Invalid signature | Thay body/header hoặc dùng secret sai. | Bị từ chối trước khi tạo inbox record. |
-| Stale signature timestamp | Gửi signed request ngoài replay window. | Bị từ chối theo policy; không tạo side effect. |
-| Out-of-order event | Gửi version cũ sau version mới. | Domain state không bị rollback trái phép. |
-| Retention boundary | Gửi lại event gần/cuối thời hạn retention. | Dedupe vẫn hoạt động theo chính sách đã định. |
-| Poison event | Event hợp lệ nhưng dữ liệu nghiệp vụ không xử lý được. | Retry có giới hạn rồi DLQ/manual review; không chặn toàn bộ queue. |
-| Provider/account collision | Hai account có cùng event ID. | Scope composite key phân biệt đúng hai event. |
+| First-time event | Send new event ID with valid signature. | Single inbox record created; event processed through workflow. |
+| Sequential duplicate | Resend same provider/account/event ID and payload. | Acknowledgement returned; no duplicate domain updates or side effects. |
+| Concurrent duplicate | Send same event across multiple concurrent requests/instances. | Unique constraint creates one record; single logical processing path. |
+| Lost response | Handler commits, but client/provider misses response and resends. | Retry detected as duplicate and not reprocessed. |
+| Crash before commit | Kill process prior to transaction commit. | No partial state; subsequent provider retry succeeds cleanly. |
+| Crash after commit before response | Kill process after commit. | Retry deduplicated; event not lost and side effects not repeated. |
+| Crash after downstream success | Downstream executes operation, worker crashes before marking processed. | Retry uses same downstream idempotency key or reconciliation to avoid duplication. |
+| Same ID, different payload | Send same event ID with altered payload. | Not silently processed; alert/incident record created. |
+| Invalid signature | Alter body/header or use wrong secret. | Rejected before creating any inbox record. |
+| Stale signature timestamp | Send signed request outside replay window. | Rejected per policy; no side effects. |
+| Out-of-order event | Send older version after newer version. | Domain state does not illegally regress. |
+| Retention boundary | Resend event near/at retention limit. | Deduplication still works per defined policy. |
+| Poison event | Valid event whose business data fails processing. | Bounded retries then DLQ/manual review; does not block entire queue. |
+| Provider/account collision | Two accounts emit identical event ID. | Scoped composite key distinguishes both events properly. |
 
-Kiểm tra số lần email được gửi, invoice được tạo, payment/refund được gọi, message được phát, row được cập nhật và audit event được ghi. Dùng test với nhiều thread/instance để phát hiện race condition; chạy test crash/retry ở các điểm sau commit và trước acknowledgement.
+Assert exact counts of sent emails, created invoices, payment/refund calls, published messages, updated rows, and recorded audit events. Run multi-threaded/multi-instance tests to expose race conditions, and simulate crashes after commit and before acknowledgement.
 
-## 15. Giám sát và xử lý sự cố
+## 15. Monitoring and incident handling
 
-Theo dõi các metric và audit field:
+Track these metrics and audit fields:
 
-- Số event mới, duplicate, duplicate payload mismatch và event bị signature reject.
-- Tỷ lệ delivery attempt theo provider/account/event type.
-- Inbox backlog, tuổi event lâu nhất, processing latency và retry count.
-- Worker lease timeout, lock contention, dead-letter count và queue lag.
-- Downstream idempotency conflict, timeout, duplicate operation và reconciliation mismatch.
-- Event đến sai thứ tự, version gap hoặc event quá cũ.
-- Thay đổi signature key, secret rotation và lỗi xác minh.
+- Counts of new events, duplicates, duplicate payload mismatches, and signature-rejected events.
+- Delivery attempt rates by provider/account/event type.
+- Inbox backlog, oldest event age, processing latency, and retry counts.
+- Worker lease timeouts, lock contention, dead-letter counts, and queue lag.
+- Downstream idempotency conflicts, timeouts, duplicate operations, and reconciliation mismatches.
+- Out-of-order events, version gaps, and stale events.
+- Signature key updates, secret rotations, and verification errors.
 
-Log nên chứa provider/account ID đã xác minh, event ID, event type, trạng thái, attempt/correlation ID, thời điểm nhận/xử lý và lỗi đã chuẩn hóa. Không log webhook secret, access token, signature đầy đủ hoặc payload nhạy cảm. Có thể lưu payload fingerprint để phát hiện cùng ID nhưng nội dung khác.
+Logs should include verified provider/account IDs, event ID, event type, status, attempt/correlation ID, received/processed timestamps, and normalized error codes. Never log webhook secrets, access tokens, full signatures, or sensitive payloads. Store payload fingerprints to detect same-ID content mismatches.
 
-Khi duplicate tăng bất thường, kiểm tra provider retry policy, endpoint latency, response delivery, network errors và các lỗi transaction. Khi phát hiện event bị xử lý lặp, dừng consumer/side effect liên quan nếu cần, xác định danh sách business operation bị ảnh hưởng, đối soát với provider/downstream và khắc phục dữ liệu bằng quy trình có audit. Không xóa inbox record để “cho chạy lại” nếu chưa xác định tác động; dùng replay có kiểm soát với operation ID và trạng thái rõ ràng.
+When duplicates spike abnormally, inspect provider retry policies, endpoint latency, response delivery, network errors, and transaction failures. If duplicate business processing is discovered, pause affected consumers/side effects if needed, identify impacted business operations, reconcile with providers/downstream systems, and remediate via an audited process. Never delete inbox records to "force a re-run" without evaluating the impact; use controlled replay with explicit operation IDs and statuses.
 
-## 16. Checklist triển khai webhook idempotency
+## 16. Webhook idempotency implementation checklist
 
-- [ ] Provider contract xác định event ID ổn định qua các lần redelivery?
-- [ ] Dedupe key có scope provider/account/endpoint phù hợp và không dùng attempt ID?
-- [ ] Chữ ký, timestamp và provider identity được xác minh trước khi tin payload?
-- [ ] Replay-window protection được tách khỏi event deduplication?
-- [ ] Inbox lưu bền vững trong datastore dùng chung và có unique constraint?
-- [ ] Insert/dedupe được thực hiện nguyên tử để chống duplicate đồng thời?
-- [ ] Event chỉ được acknowledge sau durable commit hoặc xử lý đồng bộ hoàn tất?
-- [ ] Worker có trạng thái, claim/lease và recovery khi process chết?
-- [ ] Domain update và inbox status được commit nhất quán?
-- [ ] External side effect dùng outbox và downstream idempotency/reconciliation?
-- [ ] Event ordering/version và event đến trễ được xử lý theo domain rule?
-- [ ] Retention dài hơn retry/replay window và đáp ứng audit requirement?
-- [ ] Có retry budget, backoff/jitter, dead-letter và quy trình manual replay?
-- [ ] Có test duplicate tuần tự/đồng thời, crash window, signature fail và side effect count?
-- [ ] Có metric, alert và runbook cho duplicate spike, backlog, mismatch và reconciliation?
+- [ ] Provider contract guarantees stable event IDs across redeliveries?
+- [ ] Deduplication key uses proper provider/account/endpoint scoping and excludes attempt IDs?
+- [ ] Signature, timestamp, and provider identity are verified before trusting payloads?
+- [ ] Replay-window protection is kept distinct from event deduplication?
+- [ ] Inbox is durably persisted in a shared datastore with a unique constraint?
+- [ ] Inserts/deduplication execute atomically to prevent concurrent duplicates?
+- [ ] Events are acknowledged only after durable commit or completed synchronous processing?
+- [ ] Workers track states, leases/claims, and recover from process crashes?
+- [ ] Domain updates and inbox status commit consistently?
+- [ ] External side effects use outbox and downstream idempotency/reconciliation?
+- [ ] Event ordering/versioning and late arrivals follow domain rules?
+- [ ] Retention exceeds retry/replay windows and satisfies audit requirements?
+- [ ] Retry budgets, backoff/jitter, dead-letter handling, and manual replay procedures exist?
+- [ ] Tests cover sequential/concurrent duplicates, crash windows, signature failures, and side-effect counts?
+- [ ] Metrics, alerts, and runbooks cover duplicate spikes, backlogs, mismatches, and reconciliation?
 
-Webhook cần được thiết kế theo giả định event có thể được gửi lại. Event ID ổn định, xác minh chữ ký, unique constraint, durable inbox, transaction và idempotent downstream operation giúp một event tạo đúng tác dụng nghiệp vụ dù có nhiều delivery attempt. Outbox, retry có giới hạn, xử lý ordering và reconciliation hoàn thiện độ tin cậy của toàn bộ luồng; không nên tuyên bố exactly-once chỉ vì handler đã lưu event ID.
+Webhooks must be engineered under the assumption that events can be redelivered. Stable event IDs, signature verification, unique constraints, durable inboxes, transactions, and idempotent downstream operations ensure an event produces the intended business effect once despite multiple delivery attempts. Outboxes, bounded retries, ordering checks, and reconciliation complete end-to-end reliability; never claim exactly-once processing merely because a handler stores event IDs.

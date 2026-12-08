@@ -1,18 +1,18 @@
-# Mã hóa khi truyền, khi lưu và quản lý khóa trong Microservices
+# Encryption in Transit, Encryption at Rest, and Key Management in Microservices
 
-Trong kiến trúc microservices, dữ liệu nhạy cảm có thể đi qua trình duyệt, API Gateway, nhiều service, message broker, database, cache, object storage, hệ thống log và bản sao lưu. Một kết nối nội bộ hoặc một ổ đĩa được đặt trong mạng riêng **không mặc nhiên an toàn**. Thiết kế bảo mật cần bảo vệ dữ liệu khi di chuyển, khi được lưu trữ, và đặc biệt là bảo vệ những khóa có thể giải mã dữ liệu đó.
+In a microservices architecture, sensitive data may travel across browsers, an API Gateway, multiple services, message brokers, databases, caches, object storage, logging pipelines, and backups. An internal connection or a disk inside a private network **is not secure by default**. A security design must protect data while moving, while stored, and especially protect the keys capable of decrypting that data.
 
-Ba thành phần cần đi cùng nhau:
+Three pillars must work together:
 
-1. **Encryption in transit** — mã hóa dữ liệu trên đường truyền, chủ yếu bằng TLS; dùng mTLS khi cần xác thực hai chiều giữa các thành phần.
-2. **Encryption at rest** — mã hóa dữ liệu trên đĩa, trong cơ sở dữ liệu, backup hoặc trường dữ liệu nhạy cảm tùy mô hình đe dọa.
-3. **Key management** — sinh, cấp quyền sử dụng, lưu giữ, luân chuyển, thu hồi, giám sát và hủy khóa đúng thời điểm. Nếu kẻ tấn công lấy được cả dữ liệu mã hóa lẫn khóa giải mã, phần lớn giá trị bảo vệ của mã hóa sẽ mất đi.
+1. **Encryption in transit** — encrypting data on the wire, primarily via TLS; using mTLS when bilateral component authentication is required.
+2. **Encryption at rest** — encrypting data on disk, in databases, in backups, or in sensitive fields depending on the threat model.
+3. **Key management** — generating, authorizing access to, storing, rotating, revoking, monitoring, and destroying keys at the right time. If an attacker obtains both encrypted data and decryption keys, most encryption protection is lost.
 
-Bài học này tập trung vào cách kết hợp ba lớp trong hệ thống phân tán, đặc biệt là các ranh giới giữa service, các thành phần vận hành và vòng đời khóa.
+This lesson focuses on combining all three layers in distributed systems, particularly across service boundaries, operational components, and key lifecycles.
 
-## 1. Bắt đầu từ mô hình đe dọa và mục tiêu bảo vệ
+## 1. Starting from the Threat Model and Protection Goals
 
-Giả sử hệ thống thương mại điện tử có Order Service, Customer Service, Payment Service, Inventory Service và Notification Service. Dữ liệu đi qua nhiều ranh giới:
+Suppose an e-commerce system includes Order Service, Customer Service, Payment Service, Inventory Service, and Notification Service. Data crosses many boundaries:
 
 ~~~text
 Browser / Mobile App
@@ -36,195 +36,195 @@ Browser / Mobile App
 Order Service -----TLS-----> Message Broker ----TLS-----> Notification Service
         |
   KMS / Key Service
-  (cấp hoặc mở khóa DEK theo chính sách truy cập)
+  (issues or unwraps DEK per access policy)
 ~~~
 
-Các tình huống cần xem xét:
+Scenarios to examine:
 
-- Kẻ tấn công nghe lén hoặc thay đổi lưu lượng giữa client và gateway, giữa các service, hoặc giữa service và database.
-- File backup, snapshot, volume hoặc bản xuất dữ liệu rơi vào tay người không được phép.
-- Một service bị xâm nhập, cố yêu cầu giải mã dữ liệu của service khác.
-- Khóa bị lộ qua mã nguồn, biến môi trường, log, image container, CI/CD hoặc máy người vận hành.
-- Chứng chỉ hết hạn, KMS không khả dụng, khóa bị vô hiệu hoặc dữ liệu được mã hóa bằng phiên bản khóa cũ.
+- An attacker eavesdrops on or alters traffic between client and gateway, between services, or between service and database.
+- Backup files, snapshots, volumes, or data exports fall into unauthorized hands.
+- A compromised service tries to request decryption of another service's data.
+- Keys leak through source code, environment variables, logs, container images, CI/CD, or operator workstations.
+- Certificates expire, KMS becomes unavailable, keys are disabled, or data is encrypted under older key versions.
 
-**Mã hóa bảo vệ tính bí mật**; những cơ chế như TLS và AEAD còn kiểm tra tính toàn vẹn của thông điệp trong phạm vi tương ứng. Tuy nhiên, mã hóa không thay thế xác thực người dùng, phân quyền, kiểm tra dữ liệu đầu vào, chống SQL injection hay bảo vệ máy chủ đã bị chiếm quyền. Một service có quyền giải mã hợp lệ mà bị xâm nhập vẫn có thể làm lộ plaintext.
+**Encryption protects confidentiality**; mechanisms like TLS and AEAD also verify message integrity within their scope. However, encryption does not replace user authentication, authorization, input validation, SQL injection defenses, or hardening hosts against compromise. A compromised service holding legitimate decryption permissions can still expose plaintext.
 
-| Tài sản hoặc luồng | Cơ chế bảo vệ thường dùng | Giới hạn cần nhớ |
+| Asset or Flow | Common Protective Mechanism | Limitations to Remember |
 | --- | --- | --- |
-| Browser → API Gateway | HTTPS/TLS, chứng chỉ hợp lệ | HTTPS không chứng minh người dùng có quyền truy cập API |
-| Service → Service | TLS, thường kết hợp mTLS và chính sách định danh | Có mTLS vẫn phải phân quyền từng hành động |
-| Service → DB/Redis/Broker | TLS với xác thực chứng chỉ | Private network không đủ thay thế TLS |
-| DB volume, block storage | Mã hóa ở tầng đĩa hoặc dịch vụ lưu trữ | Không ngăn truy vấn trái phép qua ứng dụng đã có quyền |
-| Trường dữ liệu nhạy cảm | Application-level AEAD và khóa tách biệt | Ảnh hưởng truy vấn, tìm kiếm, indexing |
-| Snapshot/backup/export | Mã hóa riêng và quản lý quyền truy cập | Backup có thể có chính sách khóa và vòng đời khác dữ liệu chính |
-| Khóa và private key | KMS/HSM/secret manager phù hợp; IAM, audit | Khóa mất hoặc bị hủy sớm có thể làm dữ liệu không thể khôi phục |
+| Browser → API Gateway | HTTPS/TLS, valid certificates | HTTPS does not prove the user is authorized for the API |
+| Service → Service | TLS, often paired with mTLS and identity policies | With mTLS, each action still requires authorization |
+| Service → DB/Redis/Broker | TLS with certificate verification | Private networks do not substitute for TLS |
+| DB volumes, block storage | Disk- or storage-layer encryption | Does not block unauthorized queries via an already-permitted app |
+| Sensitive data fields | Application-level AEAD and isolated keys | Affects querying, searching, and indexing |
+| Snapshots/backups/exports | Separate encryption and access control | Backups may have different key policies and lifecycles than primary data |
+| Keys and private keys | Appropriate KMS/HSM/secret manager; IAM, audits | Lost or prematurely destroyed keys can render data unrecoverable |
 
-## 2. Mã hóa khi truyền: TLS bảo vệ một kết nối
+## 2. Encryption in Transit: TLS Protects a Connection
 
-**TLS (Transport Layer Security)** thiết lập kênh truyền được mã hóa giữa hai endpoint đã xác thực theo cách cấu hình. Nó giúp ngăn nghe lén và phát hiện thay đổi dữ liệu trong quá trình truyền.
+**TLS (Transport Layer Security)** establishes an encrypted channel between two configured, authenticated endpoints. It prevents eavesdropping and detects tampering in transit.
 
-Một kết nối TLS đúng cần:
+A proper TLS connection requires:
 
-- **Phiên bản và bộ mật mã hiện đại:** ưu tiên TLS 1.3, có thể duy trì TLS 1.2 với cấu hình mạnh khi cần tương thích; loại bỏ giao thức và bộ mật mã đã lỗi thời.
-- **Xác minh chuỗi chứng chỉ:** endpoint phải kiểm tra CA được tin cậy, thời hạn hiệu lực và các ràng buộc chứng chỉ phù hợp.
-- **Xác minh danh tính máy chủ:** tên DNS/IP đích phải phù hợp với SAN của chứng chỉ theo chính sách xác minh danh tính.
-- **Không vô hiệu hóa kiểm tra chứng chỉ:** không dùng trust-all hoặc bỏ hostname verification để “sửa” lỗi kết nối trong production.
-- **Quản lý chứng chỉ:** phát hành, phân phối, giám sát hạn sử dụng, thay mới trước khi hết hạn và có cách thu hồi.
-- **Bảo vệ toàn bộ các chặng:** nếu TLS kết thúc ở load balancer, chặng từ load balancer đến service cần được đánh giá riêng; không suy ra end-to-end encryption chỉ từ biểu tượng HTTPS của trình duyệt.
+- **Modern versions and cipher suites:** prefer TLS 1.3; retain strongly configured TLS 1.2 where compatibility demands; disable deprecated protocols and weak ciphers.
+- **Certificate chain verification:** endpoints must verify trusted CAs, validity windows, and applicable certificate constraints.
+- **Server identity verification:** target DNS name/IP must match the certificate's SAN under the identity verification policy.
+- **Never disable certificate checks:** never use trust-all or skip hostname verification to "fix" connection failures in production.
+- **Certificate management:** issuance, distribution, expiry monitoring, proactive renewal before expiry, and revocation handling.
+- **End-to-end hop coverage:** if TLS terminates at a load balancer, evaluate the hop from load balancer to service separately; never infer end-to-end encryption solely from the browser's HTTPS lock icon.
 
-Trong microservices, cần kiểm kê **north–south traffic** (người dùng/đối tác vào hệ thống) và **east–west traffic** (service gọi service). Ngoài HTTP, kết nối gRPC, JDBC, Redis, Kafka, message broker, object storage và dịch vụ quản trị cũng cần chính sách mã hóa phù hợp.
+In microservices, inventory both **north–south traffic** (users/partners entering the system) and **east–west traffic** (service-to-service). Beyond HTTP, connections to gRPC, JDBC, Redis, Kafka, message brokers, object storage, and management services all need appropriate encryption policies.
 
-### TLS không phải là phân quyền
+### TLS Is Not Authorization
 
-TLS có thể cho biết client đã kết nối đến endpoint đúng; mTLS còn có thể xác minh danh tính workload phía gọi. Nhưng sau bước xác thực, service vẫn phải kiểm tra: “Danh tính này có được xem hồ sơ khách hàng X hay gọi lệnh thanh toán Y không?”.
+TLS confirms the client connected to the right endpoint; mTLS also verifies the calling workload's identity. Yet after authentication, the service must still ask: "Is this identity allowed to view customer X's profile or invoke payment command Y?".
 
-Ví dụ: Order Service có chứng chỉ hợp lệ để gọi Customer Service không đồng nghĩa nó được đọc tất cả hồ sơ hoặc xuất mọi dữ liệu cá nhân. Quyền phải giới hạn theo API, dữ liệu, phạm vi nghiệp vụ và nguyên tắc **least privilege**.
+For instance, Order Service holding a valid certificate to call Customer Service does not entitle it to read every profile or export all personal data. Permissions must be bounded by API, data, business scope, and **least privilege**.
 
-## 3. mTLS giữa các microservice
+## 3. mTLS Between Microservices
 
-**Mutual TLS (mTLS)** yêu cầu cả hai phía cung cấp và xác minh chứng chỉ phù hợp. Đây là cơ chế phổ biến để xác thực định danh service/workload, nhất là trong môi trường nhiều service thay đổi địa chỉ theo thời gian.
+**Mutual TLS (mTLS)** requires both sides to present and verify valid certificates. It is a common mechanism for service/workload identity authentication, especially in dynamic environments where service addresses change over time.
 
 ~~~text
 Order Service                         Payment Service
     |                                       |
-    |----- ClientHello / bắt tay TLS ------>|
-    |<---- Chứng chỉ của server ------------|
-    |----- Chứng chỉ của client ----------->|
-    |<---- Xác minh danh tính hai chiều ---->|
-    |======= Kênh TLS được bảo vệ =========>|
-    |      Gửi yêu cầu được phân quyền      |
+    |----- ClientHello / TLS handshake ---->|
+    |<---- Server certificate --------------|
+    |----- Client certificate ------------->|
+    |<---- Mutual identity verification --->|
+    |======= Protected TLS channel ========>|
+    |      Send authorized requests         |
 ~~~
 
-Trình tự thực tế của handshake phụ thuộc phiên bản TLS và thư viện; sơ đồ chỉ thể hiện các trách nhiệm chính.
+Exact handshake sequences depend on TLS version and library; this diagram illustrates core responsibilities.
 
-Có hai mô hình triển khai phổ biến:
+Two deployment models are common:
 
-**Trong ứng dụng:** mỗi service tự cấu hình TLS trust store, key store, kiểm tra peer và chứng chỉ. Cách này cho phép ứng dụng kiểm soát trực tiếp nhưng đòi hỏi đồng bộ cấu hình cho nhiều ngôn ngữ/thư viện.
+**Inside the application:** each service configures its own TLS trust store, key store, peer checks, and certificates. Gives applications direct control, yet requires keeping configs consistent across languages and libraries.
 
-**Qua service mesh hoặc proxy:** sidecar/proxy xử lý mTLS và luân chuyển workload certificate. Ứng dụng vẫn cần chính sách xác thực/phân quyền đúng và phải xác định rõ vị trí kết thúc TLS. Không coi cấu hình mesh là bằng chứng mọi cổng hoặc kết nối ngoài mesh đều đã được bảo vệ.
+**Via a service mesh or proxy:** sidecars/proxies handle mTLS and rotate workload certificates. Applications still need sound authentication/authorization policies and explicit awareness of where TLS terminates. Never treat mesh settings as proof that every port or off-mesh connection is covered.
 
-Thiết kế vận hành mTLS cần trả lời:
+Operational mTLS design must answer:
 
-1. Ai phát hành chứng chỉ và CA nào được tin cậy?
-2. Danh tính workload gắn với service account, namespace hoặc service identity ra sao?
-3. Ai được gọi ai, trên endpoint nào? Có chính sách ủy quyền tương ứng không?
-4. Chứng chỉ được thay mới tự động ra sao; nếu bị lộ hoặc hết hạn sẽ xử lý thế nào?
-5. Với chuyển đổi dần sang mTLS bắt buộc, làm sao phát hiện kết nối vẫn còn plaintext mà không gây sự cố hàng loạt?
+1. Who issues certificates and which CAs are trusted?
+2. How does workload identity bind to service accounts, namespaces, or service identities?
+3. Who may call whom, on which endpoints? Are matching authorization policies enforced?
+4. How are certificates renewed automatically, and how are compromises or expirations handled?
+5. During gradual rollout to mandatory mTLS, how are lingering plaintext links detected without causing broad outages?
 
-Không đưa private key vào Docker image, repository hoặc hệ thống log. Khóa riêng và chứng chỉ cần được cấp phát cho đúng workload, đúng phạm vi và có thể xoay vòng.
+Never bake private keys into Docker images, repositories, or log pipelines. Private keys and certificates must be provisioned per workload, tightly scoped, and rotatable.
 
-## 4. Mã hóa khi lưu: chọn đúng lớp bảo vệ
+## 4. Encryption at Rest: Picking the Right Protection Layer
 
-**Encryption at rest** áp dụng cho dữ liệu nằm trên phương tiện lưu trữ. Có nhiều lớp, giải quyết các rủi ro khác nhau.
+**Encryption at rest** applies to persisted data. Multiple layers address distinct risks.
 
-### 4.1. Mã hóa ổ đĩa, volume và lưu trữ được quản lý
+### 4.1. Disk, Volume, and Managed Storage Encryption
 
-Các dịch vụ block/object storage và managed database thường hỗ trợ mã hóa storage. Đây là nền tảng quan trọng để giảm thiệt hại khi thất lạc ổ đĩa, snapshot hoặc bản sao vật lý. Cần xác nhận mặc định thực tế, phạm vi áp dụng và khóa được quản lý bởi ai.
+Block/object storage and managed databases commonly support storage-level encryption. This provides an essential baseline reducing damage when physical disks, snapshots, or physical replicas are lost. Confirm actual defaults, coverage scope, and who manages the keys.
 
-Giới hạn: khi database đang hoạt động và ứng dụng có quyền đọc, engine có thể giải mã trong suốt cho truy vấn hợp lệ. Kẻ tấn công dùng thông tin đăng nhập DB hoặc khai thác ứng dụng vẫn có thể đọc dữ liệu. Mã hóa đĩa cũng không tự bảo đảm tất cả **database dump, export, log, temporary file, backup và replica** được bảo vệ.
+Limitations: while the database is running and an application holds read rights, the engine decrypts transparently for valid queries. Attackers using DB credentials or exploiting the app can still read plaintext. Disk encryption also does not automatically protect **database dumps, exports, logs, temp files, backups, and replicas**.
 
-### 4.2. Mã hóa ở tầng cơ sở dữ liệu
+### 4.2. Database-Layer Encryption
 
-Transparent Data Encryption (TDE) mã hóa dữ liệu lưu trên đĩa theo cơ chế của database, thường ít ảnh hưởng đến ứng dụng. TDE hữu ích cho file dữ liệu và một số dạng log/backup theo khả năng của hệ quản trị.
+Transparent Data Encryption (TDE) encrypts on-disk database files transparently to applications. TDE helps protect data files and certain logs/backups per DBMS capabilities.
 
-TDE vẫn có giới hạn tương tự ở tầng truy vấn: người dùng hoặc ứng dụng có quyền SELECT sẽ có thể nhận plaintext. Nếu cần ngăn quản trị viên hạ tầng hoặc người truy cập database thô đọc một trường nhạy cảm, phải xem xét mã hóa ở tầng ứng dụng.
+TDE carries similar query-layer limits: users or apps with `SELECT` rights still receive plaintext. When infrastructure admins or raw DB readers must be prevented from reading a sensitive field, evaluate application-layer encryption.
 
-### 4.3. Mã hóa ở tầng ứng dụng hoặc từng trường
+### 4.3. Application-Layer or Field-Level Encryption
 
-Ứng dụng mã hóa số định danh nhạy cảm, thông tin liên hệ hoặc trường bí mật **trước khi ghi vào database**, và chỉ giải mã khi một use case được phép yêu cầu.
+The application encrypts sensitive identifiers, contact info, or secret fields **before writing to the database**, decrypting only when an authorized use case requires it.
 
-Ưu điểm:
+Advantages:
 
-- Dữ liệu được mã hóa trước khi đi vào database; bản sao DB, dump và nhiều bản backup chỉ chứa ciphertext của trường đó.
-- Có thể phân tách quyền dùng khóa giữa service và người quản trị database.
-- Có thể áp dụng khóa theo tenant, loại dữ liệu hoặc miền nghiệp vụ.
+- Data is encrypted before entering the database; DB replicas, dumps, and many backups contain only ciphertext for those fields.
+- Key usage permissions can be separated between the service and database administrators.
+- Keys can be isolated by tenant, data classification, or business domain.
 
-Đổi lại:
+Trade-offs:
 
-- Không thể tìm kiếm, sắp xếp hoặc lập chỉ mục tùy ý trên ciphertext ngẫu nhiên như với plaintext.
-- Phải quản lý metadata, khóa, phiên bản định dạng, quyền giải mã và quá trình migrate dữ liệu.
-- Nếu service có quyền giải mã bị xâm nhập, dữ liệu mà service đó có quyền truy xuất vẫn có nguy cơ lộ.
-- Bản plaintext vẫn có thể xuất hiện ở memory, logs, trace, response hoặc hệ thống downstream nếu không kiểm soát.
+- Cannot arbitrarily search, sort, or index random ciphertext like plaintext.
+- Requires managing metadata, keys, format versions, decryption permissions, and data migrations.
+- If the service holding decryption access is compromised, data accessible to that service remains exposed.
+- Plaintext can still appear in memory, logs, traces, responses, or downstream systems if left uncontrolled.
 
-**Không tự xây cơ chế mã hóa xác định/deterministic encryption để “search cho tiện”**. Nó có thể làm lộ mẫu lặp, tần suất và các quan hệ giữa giá trị. Nếu cần tra cứu, phải thiết kế tokenization, chỉ mục riêng, blind index hoặc công nghệ tìm kiếm trên dữ liệu mã hóa với đánh giá an ninh cụ thể. Không dùng hash đơn giản của dữ liệu đoán được như email/CMND để coi như ẩn danh.
+**Never invent deterministic encryption schemes just "to make search easy"**. They leak equality patterns, frequencies, and correlations across values. If lookups are needed, design tokenization, separate indexes, blind indexes, or searchable encryption under dedicated security review. Never treat plain hashes of guessable fields like emails or national IDs as anonymization.
 
-### 4.4. Kiểm kê dữ liệu bị bỏ quên
+### 4.4. Inventory Overlooked Data Copies
 
-Bảng chính được mã hóa chưa đủ. Cần xem cả:
+Encrypting the main table is not enough. Account for:
 
-- Backup/snapshot, replica, file tạm, export CSV/Excel/PDF, tệp đính kèm và object storage.
-- Queue, dead-letter queue (DLQ), event payload, outbox, cache và search index.
-- Application log, audit log, distributed trace, APM, crash dump và debug endpoint.
-- Pipeline dữ liệu, môi trường staging/test, dữ liệu sao chép phục vụ phân tích.
-- Ổ đĩa laptop nhân viên, file tải xuống và đường truyền khi chuyển dữ liệu giữa vùng hoặc tài khoản.
+- Backups/snapshots, replicas, temp files, CSV/Excel/PDF exports, attachments, and object storage.
+- Queues, dead-letter queues (DLQs), event payloads, outboxes, caches, and search indexes.
+- Application logs, audit logs, distributed traces, APM, crash dumps, and debug endpoints.
+- Data pipelines, staging/test environments, and copies replicated for analytics.
+- Employee laptop disks, downloaded files, and cross-region or cross-account transfers.
 
-Với mỗi bản sao, xác định chủ sở hữu, thời gian lưu, quyền truy cập, nhu cầu khôi phục, mã hóa và kế hoạch xóa.
+For every copy, define owner, retention period, access controls, recovery needs, encryption, and deletion plan.
 
-## 5. Chọn nguyên thủy mật mã phù hợp
+## 5. Choosing Appropriate Cryptographic Primitives
 
-Không cần tự phát minh thuật toán. Hãy dùng thư viện được duy trì, API chuẩn, cấu hình đã được kiểm chứng và cơ chế quản lý khóa được hỗ trợ.
+Do not invent algorithms. Use actively maintained libraries, standard APIs, vetted configurations, and supported key management mechanisms.
 
-### Mã hóa dữ liệu: ưu tiên AEAD
+### Encrypting Data: Prefer AEAD
 
-**Authenticated Encryption with Associated Data (AEAD)** cung cấp tính bí mật và kiểm tra tính toàn vẹn cho ciphertext. Các lựa chọn phổ biến gồm **AES-GCM** hoặc **ChaCha20-Poly1305** khi hệ thống/thư viện hỗ trợ và chính sách cho phép.
+**Authenticated Encryption with Associated Data (AEAD)** provides both confidentiality and integrity verification for ciphertext. Common choices include **AES-GCM** or **ChaCha20-Poly1305** where supported by systems/libraries and permitted by policy.
 
-Với AES-GCM:
+With AES-GCM:
 
-- Khóa AES phải được sinh ngẫu nhiên bằng nguồn ngẫu nhiên mật mã và có độ dài hợp lệ (thường 128 hoặc 256 bit).
-- **Nonce/IV cần duy nhất cho mỗi lần mã hóa dưới cùng một khóa**. Cách thông dụng là nonce 96 bit được sinh bằng CSPRNG, nhưng phải đánh giá nguy cơ trùng với lưu lượng và vòng đời khóa thực tế.
-- GCM dùng authentication tag, thông dụng 128 bit. Khi tag không hợp lệ, phải coi là **giải mã thất bại**; không lấy plaintext “một phần” làm kết quả.
-- **AAD** là thông tin không mã hóa nhưng được xác thực, chẳng hạn tenant ID, loại bản ghi, record ID hoặc phiên bản schema. AAD phải được tái tạo theo định dạng ổn định và lấy từ ngữ cảnh đáng tin cậy.
-- Không tái sử dụng cùng cặp **(key, nonce)**; nguy cơ này đặc biệt nghiêm trọng với GCM.
-- Cần lưu nonce, tag/ciphertext, phiên bản thuật toán, key ID và thông tin cần thiết để giải mã. Nonce không phải bí mật, nhưng không được thay đổi tùy ý.
+- AES keys must be generated via cryptographically secure randomness with valid lengths (typically 128 or 256 bits).
+- **The nonce/IV must be unique per encryption under the same key.** A common approach uses 96-bit CSPRNG nonces, evaluating collision risk against real traffic volume and key lifetimes.
+- GCM uses an authentication tag, commonly 128 bits. When tag verification fails, treat it as a **decryption failure**; never return "partial" plaintext.
+- **AAD** binds unencrypted yet authenticated context—such as tenant ID, record type, record ID, or schema version. AAD must be reconstructed deterministically from trusted context.
+- Never reuse a **(key, nonce)** pair; nonce reuse is catastrophic for GCM.
+- Store nonce, tag/ciphertext, algorithm version, key ID, and required decryption metadata. Nonces are not secret, yet must not be altered arbitrarily.
 
-Với hệ thống dữ liệu cực lớn hoặc mô hình sinh nonce khó bảo đảm, việc chọn sơ đồ mã hóa phải được chuyên gia mật mã đánh giá; không “sửa” GCM bằng cách dùng timestamp hoặc ID đoán được làm nonce.
+For ultra-high-volume systems or environments where nonce uniqueness is hard to guarantee, have a cryptography specialist review the scheme; never "patch" GCM by using timestamps or predictable IDs as nonces.
 
-### Hash, chữ ký và mã hóa là ba việc khác nhau
+### Hashing, Signatures, and Encryption Are Three Different Things
 
-| Nhu cầu | Cơ chế |
+| Need | Mechanism |
 | --- | --- |
-| Giữ bí mật dữ liệu và giải mã khi có quyền | Encryption như AEAD |
-| Lưu mật khẩu người dùng | **Password hashing** có salt và chi phí tính toán thích hợp (ví dụ Argon2id; thuật toán thay thế tùy hệ thống) |
-| Kiểm tra thông điệp do chủ thể được phép ký | Digital signature/MAC theo mô hình tin cậy |
-| Đối chiếu toàn vẹn file công khai | Hash mật mã, thường đi với chữ ký nếu cần xác thực nguồn |
+| Keep data confidential and decrypt when authorized | Encryption such as AEAD |
+| Store user passwords | Salted **password hashing** with appropriate work factor (e.g., Argon2id; alternatives per system) |
+| Verify a message signed by an authorized party | Digital signature / MAC per trust model |
+| Check integrity of public files | Cryptographic hash, paired with signatures when origin proof is needed |
 
-Mật khẩu không nên được “mã hóa rồi giải mã lại” để xác thực. Dùng password hashing phù hợp; mỗi mật khẩu có salt ngẫu nhiên riêng và chính sách tăng chi phí theo thời gian.
+Passwords must never be "encrypted and decrypted" for authentication. Use proper password hashing with unique per-password random salts and upgradable work factors.
 
-Một JWT được **ký (JWS)** không có nghĩa payload đã được mã hóa. Không đưa dữ liệu bí mật vào payload chỉ vì token có chữ ký hoặc đang chạy trong mạng riêng; khi truyền vẫn cần TLS.
+A **signed JWT (JWS)** does not mean its payload is encrypted. Never place secrets inside JWT payloads merely because the token is signed or travels inside a private network; transport still requires TLS.
 
-## 6. Tại sao quản lý khóa quyết định hiệu quả mã hóa?
+## 6. Why Key Management Determines Encryption Effectiveness
 
-Khóa mã hóa là tài sản có mức nhạy cảm cao. Những sai lầm thường khiến mã hóa trở nên vô nghĩa gồm:
+Encryption keys are high-sensitivity assets. Common mistakes that nullify encryption include:
 
-- Lưu khóa trong cùng bảng chứa ciphertext hoặc trong repository.
-- Dùng một khóa chung cho tất cả service, tenant, môi trường và loại dữ liệu.
-- Cấp quyền giải mã rộng hơn nhu cầu nghiệp vụ.
-- Không lưu phiên bản khóa, không biết bản ghi nào dùng khóa nào.
-- Không có quy trình xoay khóa, xử lý lộ khóa hoặc phục hồi dữ liệu từ backup.
-- Ghi khóa, token, plaintext hoặc payload nhạy cảm vào log khi có lỗi.
+- Storing keys in the same table as ciphertext or inside source repositories.
+- Sharing a single key across all services, tenants, environments, and data classes.
+- Granting decryption permissions broader than business need.
+- Omitting key versions, leaving no record of which key encrypted which row.
+- Lacking rotation procedures, compromise playbooks, or backup key recovery.
+- Logging keys, tokens, plaintext, or sensitive payloads on error.
 
-Các trách nhiệm điển hình của **KMS** (Key Management Service) và **HSM** (Hardware Security Module) gồm bảo vệ key material, kiểm soát truy cập, hỗ trợ thao tác mật mã hoặc bọc/mở khóa, lưu audit và chính sách vòng đời. HSM cung cấp ranh giới bảo vệ khóa bằng phần cứng với những thuộc tính phụ thuộc thiết bị/dịch vụ. Không phải mọi KMS đều có cùng API, giới hạn, SLA hoặc chế độ export khóa.
+Core responsibilities of a **KMS** (Key Management Service) and **HSM** (Hardware Security Module) include protecting key material, access control, performing cryptographic operations or key wrapping/unwrapping, auditing, and lifecycle policies. HSMs provide hardware-enforced key boundaries whose exact properties vary by device/service. Not every KMS shares identical APIs, quotas, SLAs, or key-export rules.
 
-**Secret manager** phù hợp lưu trữ/phân phối nhiều loại bí mật vận hành như DB credential, API key và private key theo cơ chế có kiểm soát. Không đánh đồng nó với khóa mã hóa dữ liệu: khóa mã hóa cần thêm phiên bản, chính sách cryptographic usage, rotation, recovery và định dạng ciphertext.
+A **Secret Manager** suits storing/distributing operational secrets like DB credentials, API keys, and private keys under access control. Do not confuse it with data-encryption key management: encryption keys also require versioning, cryptographic usage policies, rotation, recovery, and ciphertext formatting.
 
-### Phân quyền theo trách nhiệm
+### Separating Key Permissions by Responsibility
 
-Ví dụ:
+Example:
 
-- Order Service có quyền **mã hóa và giải mã** một tập trường đơn hàng mà nó sở hữu.
-- Notification Service chỉ nhận thông tin cần gửi thông báo, không có quyền giải mã toàn bộ hồ sơ thanh toán.
-- Nhân viên vận hành có thể theo dõi tình trạng KMS nhưng không có quyền xuất hoặc sử dụng khóa để đọc plaintext.
-- Quyền sửa chính sách khóa, quyền dùng khóa và quyền xóa khóa được tách biệt; thao tác nhạy cảm cần audit.
+- Order Service has **encrypt and decrypt** permissions only on order fields it owns.
+- Notification Service receives only the data required to dispatch alerts, holding no permission to decrypt full payment records.
+- Operators can monitor KMS health without holding permission to export keys or read plaintext.
+- Rights to edit key policies, use keys, and schedule key deletion are separated; sensitive actions are audited.
 
-Quyền truy cập KMS chỉ là một lớp. Ứng dụng vẫn phải xác thực người dùng và kiểm tra quyền ở mức record/use case **trước khi yêu cầu giải mã**.
+KMS permissions are only one layer. The application must still authenticate users and authorize record/use-case access **before requesting decryption**.
 
-## 7. Envelope encryption: phân tách khóa dữ liệu và khóa bảo vệ khóa
+## 7. Envelope Encryption: Separating Data Keys from Key-Protecting Keys
 
-**Envelope encryption** là mẫu rất hữu ích trong microservices.
+**Envelope encryption** is a highly effective pattern in microservices.
 
-- **DEK (Data Encryption Key)**: khóa dùng để mã hóa dữ liệu thực tế, ví dụ AES-256-GCM.
-- **KEK (Key Encryption Key)**: khóa bảo vệ/bọc DEK, thường được giữ và kiểm soát bởi KMS.
-- **Wrapped DEK**: bản DEK đã được bọc bằng KEK, có thể lưu cùng ciphertext nếu chính sách cho phép.
+- **DEK (Data Encryption Key):** key encrypting the actual data, e.g., AES-256-GCM.
+- **KEK (Key Encryption Key):** key wrapping/protecting DEKs, typically retained and governed inside the KMS.
+- **Wrapped DEK:** the DEK encrypted under the KEK, which may be stored alongside ciphertext if allowed by policy.
 
 ~~~text
                   KMS / KEK
@@ -241,30 +241,30 @@ Quyền truy cập KMS chỉ là một lớp. Ứng dụng vẫn phải xác th�
                      |
                    Storage
 
-Giải mã:
-Đọc envelope -> KMS unwrap DEK theo quyền -> AES-GCM decrypt
-             -> Kiểm tra authentication tag/AAD -> Plaintext
+Decrypt:
+Read envelope -> KMS unwraps DEK per policy -> AES-GCM decrypt
+              -> Verify authentication tag/AAD -> Plaintext
 ~~~
 
-Một luồng ghi điển hình:
+Typical write flow:
 
-1. Service đã xác thực và được phân quyền cho thao tác ghi.
-2. Service yêu cầu một DEK hoặc nhận DEK qua cơ chế KMS hỗ trợ.
-3. Service mã hóa plaintext bằng AEAD với nonce duy nhất, AAD ổn định.
-4. Service ghi ciphertext, nonce, key ID, wrapped DEK, phiên bản định dạng và metadata bắt buộc vào storage.
-5. Service hạn chế thời gian plaintext/DEK tồn tại trong bộ nhớ và không đưa chúng vào log.
+1. Service authenticates and authorizes the write operation.
+2. Service requests a DEK or obtains one via KMS-supported APIs.
+3. Service encrypts plaintext with AEAD, a unique nonce, and stable AAD.
+4. Service persists ciphertext, nonce, key ID, wrapped DEK, format version, and required metadata.
+5. Service minimizes plaintext/DEK lifetime in memory and keeps both out of logs.
 
-Một luồng đọc:
+Typical read flow:
 
-1. Kiểm tra người gọi có quyền đọc đúng dữ liệu và có nhu cầu giải mã.
-2. Đọc envelope; xác thực version/algorithm/metadata theo chính sách.
-3. Gọi KMS unwrap DEK với định danh workload có thẩm quyền.
-4. Giải mã bằng AEAD và AAD đúng ngữ cảnh; tag sai phải thất bại.
-5. Chỉ sử dụng plaintext trong phạm vi cần thiết, không đẩy sang log/trace hoặc service không có quyền.
+1. Verify caller is authorized to read the record and decryption is needed.
+2. Read envelope; validate version/algorithm/metadata per policy.
+3. Call KMS to unwrap the DEK under authorized workload identity.
+4. Decrypt with AEAD and context-matched AAD; invalid tags must fail.
+5. Use plaintext strictly within needed scope, never forwarding to logs/traces or unauthorized services.
 
-Envelope encryption giảm nhu cầu đưa KEK ra khỏi miền quản lý khóa; cũng cho phép thay KEK và **rewrap DEK** trong những điều kiện phù hợp mà không nhất thiết phải giải mã toàn bộ dữ liệu bằng khóa dữ liệu mới. Tuy nhiên, **đổi KEK không đồng nghĩa đổi DEK**. Nếu DEK đã lộ thì chỉ rewrap chưa xử lý rủi ro: phải tạo DEK mới và mã hóa lại dữ liệu chịu ảnh hưởng.
+Envelope encryption avoids exporting the KEK outside key management boundaries and permits rotating the KEK and **rewrapping DEKs** under suitable conditions without immediately re-encrypting all underlying data. However, **rotating a KEK does not rotate a DEK**. If a DEK itself leaked, rewrapping alone does not mitigate exposure: mint a new DEK and re-encrypt affected data.
 
-Một cấu trúc lưu trữ minh họa:
+Illustrative storage layout:
 
 ~~~json
 {
@@ -278,11 +278,11 @@ Một cấu trúc lưu trữ minh họa:
 }
 ~~~
 
-Chuỗi trong dấu ngoặc nhọn chỉ là placeholder, không phải khóa thật. Trong hệ thống thực tế có thể dùng khóa chung một cấp, DEK theo bản ghi hoặc DEK theo nhóm dữ liệu; lựa chọn phụ thuộc độ nhạy, giới hạn gọi KMS, quy mô, yêu cầu tách tenant, chi phí và chính sách xoay khóa.
+Bracketed strings are placeholders, not real keys. Real systems may use shared single-tier keys, per-record DEKs, or per-group DEKs; the choice depends on sensitivity, KMS call limits, scale, tenant isolation, cost, and rotation policy.
 
-## 8. Ví dụ Java: mã hóa trường dữ liệu bằng AES-GCM
+## 8. Java Example: Field-Level Encryption with AES-GCM
 
-Ví dụ sau minh họa primitive mã hóa/giải mã. **SecretKey phải đến từ dịch vụ quản lý khóa hoặc lớp cung cấp DEK được tin cậy**; mã không sinh một khóa cố định, không nhúng khóa vào source và không tự triển khai KMS.
+The example below illustrates encryption/decryption primitives. **The `SecretKey` must come from a KMS or trusted DEK provider**; production code must never hardcode keys, embed keys in source, or roll its own KMS.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -370,21 +370,21 @@ public final class FieldEncryption {
 }
 ~~~
 
-Ví dụ giả định DEK là **khóa AES 256 bit** được KMS cấp và ánh xạ đúng với keyVersion. Java thường gắn authentication tag vào phần cuối ciphertext trả bởi doFinal đối với GCM.
+This example assumes the DEK is a **256-bit AES key** provisioned by KMS and accurately mapped to `keyVersion`. Java appends the GCM authentication tag at the end of the byte array returned by `doFinal`.
 
-Khi tích hợp thật:
+In real integrations:
 
-- **Không truyền keyVersion do client tùy ý chọn** để có thể ép hệ thống dùng khóa yếu hoặc khóa khác miền. Service phải chọn khóa theo chính sách và ghi phiên bản đã dùng.
-- Cấu trúc EncryptedField chỉ minh họa; envelope hoàn chỉnh còn cần wrapped DEK hoặc cơ chế tra cứu khóa an toàn, version định dạng và các trường metadata.
-- AAD nên gắn với ngữ cảnh bản ghi được xác thực, ví dụ tenant ID + loại trường + record ID. Định dạng byte phải có quy ước rõ ràng để tránh nhập nhằng.
-- Khi chuyển bản ghi sang tenant/record khác, AAD cũ sẽ không còn khớp: đây là bảo vệ có chủ đích. Việc migrate dữ liệu cần giải mã và mã hóa lại theo chính sách.
-- Ciphertext bị sửa, AAD sai hoặc DEK không đúng sẽ khiến xác thực GCM thất bại. **Không thử giải mã bằng chế độ bỏ qua authentication tag và không trả plaintext mặc định.**
-- Validate Base64, kích thước payload, metadata và format version ở biên API; bắt và ánh xạ ngoại lệ phù hợp nhưng không tiết lộ plaintext hoặc thông tin khóa trong response.
-- Trong hệ thống lớn, sử dụng SDK/thư viện envelope encryption có hỗ trợ KMS, version, rotation và memory handling; đoạn code trên là minh họa về API AEAD, chưa phải một dịch vụ mã hóa production hoàn chỉnh.
+- **Never accept a client-chosen `keyVersion`** that could force weak keys or cross-domain keys. The service selects keys by policy and records which version was used.
+- `EncryptedField` here is illustrative; a full envelope also stores a wrapped DEK or secure key lookup, format version, and metadata fields.
+- AAD should bind verified record context, e.g., tenant ID + field type + record ID, using an unambiguous byte encoding.
+- Moving a record across tenants or record IDs invalidates the old AAD—this is intentional protection. Data migration requires decrypting and re-encrypting under policy.
+- Tampered ciphertext, wrong AAD, or wrong DEK fails GCM verification. **Never attempt decryption ignoring authentication tags or return default plaintext.**
+- Validate Base64, payload sizes, metadata, and format versions at API boundaries; catch and map exceptions without exposing plaintext or key internals.
+- In larger systems, adopt envelope-encryption SDKs/libraries supporting KMS, versioning, rotation, and memory handling; this snippet illustrates AEAD API usage rather than a full production cryptography service.
 
-### Ràng buộc AAD với đúng tenant và bản ghi
+### Binding AAD to the Right Tenant and Record
 
-Ví dụ Order Service tạo AAD từ các giá trị **đã được xác thực ở backend**:
+For example, Order Service builds AAD from **backend-verified values**:
 
 ~~~java
 byte[] aad = (
@@ -394,75 +394,75 @@ byte[] aad = (
 ).getBytes(StandardCharsets.UTF_8);
 ~~~
 
-Không tạo AAD từ tenant ID do client gửi mà chưa xác thực; nếu không, kẻ tấn công có thể thử tráo dữ liệu giữa các phạm vi truy cập. AAD không được mã hóa, nên chỉ đặt metadata phù hợp và không coi AAD là nơi giấu bí mật.
+Never construct AAD from an unverified client-sent tenant ID; otherwise attackers could swap ciphertexts across access scopes. AAD is not encrypted, so include only appropriate metadata and never place secrets inside AAD.
 
-## 9. Vòng đời khóa: tạo, dùng, luân chuyển, thu hồi, hủy
+## 9. Key Lifecycle: Creation, Usage, Rotation, Revocation, Destruction
 
-Một khóa không chỉ có trạng thái “có/không”. Nên quản lý vòng đời rõ ràng:
+A key is more than "present or absent". Manage its full lifecycle explicitly:
 
-| Giai đoạn | Quyết định cần có |
+| Phase | Decisions Required |
 | --- | --- |
-| Tạo khóa | Ai được tạo? Thuật toán, độ dài và nguồn ngẫu nhiên nào? Dùng cho tenant/miền dữ liệu nào? |
-| Kích hoạt | Workload nào được encrypt/decrypt? Có tách production khỏi test không? |
-| Sử dụng | Có audit, hạn mức, kiểm soát truy cập và version trong ciphertext không? |
-| Luân chuyển | Khi nào ngừng mã hóa dữ liệu mới bằng khóa cũ? Dữ liệu cũ được rewrap hay re-encrypt? |
-| Ngừng dùng để ghi | Khóa cũ có còn được decrypt trong thời gian chuyển tiếp/khôi phục backup không? |
-| Thu hồi do sự cố | Phạm vi dữ liệu ảnh hưởng, chính sách ngắt truy cập, thay khóa, kiểm toán và thông báo ra sao? |
-| Hủy cuối cùng | Đã hết retention và không còn bản backup/dữ liệu phụ thuộc khóa chưa? Ai phê duyệt? |
+| Creation | Who may create? Which algorithm, key length, and randomness source? For which tenant/data domain? |
+| Activation | Which workloads may encrypt/decrypt? Are production and test separated? |
+| Usage | Are audits, quotas, access controls, and ciphertext versioning enforced? |
+| Rotation | When to stop encrypting new data with old keys? Will old data be rewrapped or re-encrypted? |
+| Retire from write | May old keys still decrypt during transition or backup restores? |
+| Incident revocation | Blast radius, access-cutoff rules, key replacement, auditing, and notifications? |
+| Final destruction | Have retention windows expired with no backups/data still needing the key? Who approves? |
 
-### Rotation khác với re-encryption
+### Rotation vs. Re-Encryption
 
-**Rotate KEK:** chuyển sang key version mới cho việc bọc DEK; các wrapped DEK cũ có thể cần rewrap theo khả năng KMS, mô hình khóa và chính sách của hệ thống. Cơ chế tự động luân chuyển của nhà cung cấp không mặc nhiên cập nhật metadata hoặc mọi ciphertext ứng dụng đã lưu.
+**Rotate KEK:** switch to a new key version for wrapping DEKs; existing wrapped DEKs may require rewrapping per KMS capabilities, key model, and policy. Automatic provider rotation does not automatically update application metadata or stored ciphertexts.
 
-**Rotate DEK:** tạo khóa dữ liệu mới và mã hóa lại các bản ghi hoặc nhóm bản ghi theo phạm vi tương ứng. Đây là hoạt động có thể nặng về I/O và cần migration theo lô, retry an toàn, giới hạn tải, khả năng tiếp tục sau gián đoạn và quan sát tiến độ.
+**Rotate DEK:** generate a fresh data key and re-encrypt records or record batches within scope. This can be I/O-heavy, requiring batched migrations, safe retries, throttling, resumability, and progress telemetry.
 
-**Rotate TLS certificate/private key:** phát hành cặp khóa/chứng chỉ mới, phân phối trust chain hợp lệ, cho phép giai đoạn chuyển tiếp và loại bỏ chứng chỉ cũ khi client đã cập nhật. Không để certificate expiry biến thành outage toàn hệ thống.
+**Rotate TLS certificates/private keys:** issue a new keypair/certificate, distribute valid trust chains, maintain an overlap period, and retire old certs once clients update. Never let certificate expiration cause a fleet-wide outage.
 
-**Thu hồi do lộ khóa:** đánh giá xem plaintext có khả năng bị truy xuất hay không; khóa đã lộ vẫn có thể giải mã dữ liệu lịch sử nếu ciphertext cũ còn tồn tại. Chỉ đổi key ID hoặc thay KEK trong khi DEK cũ bị lộ sẽ không đủ.
+**Revocation upon compromise:** assess whether plaintext could have been read; an exposed key can still decrypt historical data wherever old ciphertexts survive. Changing only a key ID or swapping KEKs while an exposed DEK persists is insufficient.
 
-**Hủy khóa / crypto-shredding:** có thể làm dữ liệu không thể giải mã, nhưng đây là hành động khó đảo ngược. Phải tính cả backup, retention, pháp lý và khả năng phục hồi. Không xóa khóa trước khi chắc chắn dữ liệu cần lưu đã được chuyển và kiểm chứng.
+**Key destruction / crypto-shredding:** renders data undecryptable, yet is virtually irreversible. Account for backups, retention rules, legal holds, and recovery requirements. Never destroy keys before confirming retained data has been migrated and verified.
 
-### Chiến lược đổi khóa không gián đoạn
+### Zero-Downtime Key Rollout Strategy
 
-Một mẫu rollout thường dùng:
+A common rollout pattern:
 
-1. Tạo và phê duyệt phiên bản khóa mới.
-2. Bắt đầu **ghi mới bằng khóa mới**, vẫn có quyền đọc dữ liệu bằng khóa cũ.
-3. Migrate/rewrap/re-encrypt dữ liệu cũ theo lô có checkpoint.
-4. Đo số bản ghi còn tham chiếu khóa cũ, kiểm tra khôi phục từ backup.
-5. Chuyển khóa cũ sang chỉ-đọc/không dùng cho encrypt mới.
-6. Chỉ hủy khi hết mọi phụ thuộc và đáp ứng chính sách retention.
+1. Create and approve the new key version.
+2. Start **writing new records with the new key**, keeping read rights for the old key.
+3. Migrate/rewrap/re-encrypt historical records in checkpointed batches.
+4. Measure remaining records referencing the old key and test backup restoration.
+5. Transition the old key to read-only / disallow new encryptions.
+6. Destroy only after all dependencies expire and retention policies are satisfied.
 
-Cần lưu key ID/version và định dạng envelope trên từng bản ghi hoặc một catalog đáng tin cậy. Không dựa vào giả định “mọi bản ghi đều dùng khóa mới nhất”.
+Store key ID/version and envelope format on every record or in a trusted catalog. Never assume "all records use the latest key".
 
-## 10. Phân tách khóa và ranh giới tin cậy trong microservices
+## 10. Key Isolation and Trust Boundaries in Microservices
 
-Nếu mọi service đều nhận cùng một khóa, xâm nhập một service có thể mở rộng thành sự cố toàn bộ dữ liệu. Thiết kế nên chia khóa theo **miền dữ liệu, môi trường, mức nhạy cảm và ranh giới quản trị**.
+If every service receives the same key, compromising one service exposes all data across the system. Partition keys by **data domain, environment, sensitivity, and administrative boundary**.
 
-Một phương án minh họa:
+Illustrative layout:
 
-| Thành phần | Dữ liệu cần giữ bí mật | Quyền khóa phù hợp |
+| Component | Data to Keep Confidential | Appropriate Key Access |
 | --- | --- | --- |
-| Customer Service | Hồ sơ và thông tin liên hệ khách hàng | Chỉ khóa/dữ liệu thuộc miền Customer |
-| Payment Service | Token/cấu phần thanh toán được phép lưu | Chỉ khóa/dữ liệu thuộc miền Payment; tuân thủ tiêu chuẩn thanh toán áp dụng |
-| Order Service | Ghi chú hoặc nội dung đơn hàng nhạy cảm | Chỉ khóa/dữ liệu thuộc miền Order |
-| Notification Service | Nội dung tối thiểu để gửi thông báo | Không có quyền mở khóa hồ sơ thanh toán |
-| Analytics Service | Dữ liệu đã giảm thiểu danh tính/tổng hợp | Quyền theo tập dữ liệu được phê duyệt, tránh mặc định toàn quyền giải mã |
+| Customer Service | Customer profiles and contact details | Keys/data in the Customer domain only |
+| Payment Service | Permitted payment tokens/components | Keys/data in the Payment domain only; adhere to payment standards |
+| Order Service | Sensitive order notes or contents | Keys/data in the Order domain only |
+| Notification Service | Minimal details needed to dispatch alerts | No permission to unlock payment records |
+| Analytics Service | Minimized/aggregated datasets | Scoped to approved datasets; avoid blanket decryption rights |
 
-Khi service cần chia sẻ dữ liệu với service khác, ưu tiên API đã phân quyền, tokenization hoặc sự kiện đã giảm thiểu thông tin nhạy cảm. Tránh chia sẻ DEK cho nhiều service chỉ để giảm số lời gọi API.
+When one service needs another service's data, prefer authorized APIs, tokenization, or minimized events. Avoid sharing DEKs across multiple services merely to save API calls.
 
-Các yếu tố cần bảo vệ bên cạnh KMS policy:
+Surrounding controls alongside KMS policies:
 
-- Identity của workload và cơ chế cấp credential ngắn hạn.
-- IAM/role trên service, KMS, database, object storage và backup.
-- Network policy hạn chế endpoint có thể gọi.
-- Không dùng tài khoản quản trị chung cho mọi môi trường.
-- Audit tất cả thao tác nhạy cảm như đổi policy, vô hiệu khóa, decrypt bất thường.
-- Quy trình break-glass có phê duyệt, thời hạn, ghi nhận lý do và hậu kiểm.
+- Workload identity and short-lived credential issuance.
+- IAM/roles on services, KMS, databases, object storage, and backups.
+- Network policies restricting reachable endpoints.
+- No shared admin accounts across environments.
+- Audits on all sensitive operations: policy edits, key disabling, anomalous decrypts.
+- Break-glass procedures with approval, time bounds, documented reason, and post-review.
 
-## 11. Tích hợp với Spring Boot và vận hành service
+## 11. Spring Boot Integration and Service Operations
 
-Với ứng dụng Java/Spring Boot, có thể tách các trách nhiệm:
+In Java/Spring Boot services, separate responsibilities clearly:
 
 ~~~text
 Controller / API Handler
@@ -481,122 +481,122 @@ Secrets/certificates --> Runtime secret delivery / rotation
 Logs/Metrics/Tracing --> Sanitized telemetry
 ~~~
 
-**Data Protection component** nhận yêu cầu mã hóa/giải mã ở ranh giới nghiệp vụ, biết schema và AAD; **Key Provider** quản lý việc lấy DEK/unwrap theo key ID và môi trường; **Repository** lưu ciphertext/envelope. Cách phân tách này giảm việc mỗi controller tự thao tác với Cipher hoặc tự đọc bí mật từ file.
+The **Data Protection component** handles encrypt/decrypt at business boundaries, owning schemas and AAD; the **Key Provider** handles fetching/unwrapping DEKs by key ID and environment; the **Repository** persists ciphertexts/envelopes. This separation prevents individual controllers from calling `Cipher` directly or reading secrets off disk.
 
-Ứng dụng cần cấu hình và kiểm thử:
+Applications should configure and test:
 
-- HTTPS/TLS inbound và TLS outbound đến từng phụ thuộc; trust store không chứa CA không cần thiết.
-- Hostname verification luôn bật; certificate validation phải thất bại khi gặp peer sai.
-- Chứng chỉ/client private key được cấp phát an toàn ở runtime; password của key store không được nằm trong mã nguồn.
-- Tự động làm mới chứng chỉ và kiểm thử handshake sau thay khóa/chứng chỉ.
-- Timeout, connection pool, retry có giới hạn và chính sách fail-safe khi KMS không khả dụng.
-- Thông báo lỗi rõ cho client khi chức năng cốt lõi không thể thực hiện; không ghi stack trace chứa bí mật.
+- Inbound HTTPS/TLS and outbound TLS to every dependency; trust stores free of unnecessary CAs.
+- Hostname verification always enabled; certificate validation must fail on invalid peers.
+- Client certs/private keys delivered securely at runtime; key store passwords never checked into source.
+- Automated certificate renewal and handshake verification after key/cert updates.
+- Timeouts, connection pools, bounded retries, and fail-safe behavior when KMS is unavailable.
+- Clear error reporting when core functions cannot run; never write stack traces exposing secrets.
 
-Bí mật trong environment variable có thể là phương thức cấp tạm, nhưng vẫn có nguy cơ lộ qua dump, công cụ vận hành hoặc log. Với production, ưu tiên cơ chế cấp bí mật ở runtime có kiểm soát quyền và luân chuyển; tuyệt đối không đưa giá trị bí mật vào application.yml đã commit.
+Secrets in environment variables may serve as temporary injection, yet still risk leaking in process dumps, ops tools, or logs. For production, prefer runtime secret delivery with access control and rotation; never place secrets in committed `application.yml`.
 
-## 12. Khi TLS, KMS hoặc quá trình giải mã gặp lỗi
+## 12. When TLS, KMS, or Decryption Fails
 
-Cơ chế bảo mật phải có hành vi lỗi rõ ràng. “Cho phép plaintext để hệ thống tiếp tục chạy” thường là lỗi thiết kế nghiêm trọng.
+Security mechanisms need explicit failure behavior. "Falling back to plaintext so the system keeps running" is usually a severe design flaw.
 
-| Sự cố | Hành vi an toàn nên chọn |
+| Incident | Safe Behavior to Choose |
 | --- | --- |
-| TLS certificate hết hạn hoặc sai tên | Từ chối kết nối; phát cảnh báo và khôi phục chứng chỉ |
-| Peer certificate không thuộc trust domain | Không bỏ qua kiểm tra; điều tra cấu hình hoặc danh tính |
-| KMS tạm không khả dụng khi cần encrypt/decrypt | Dừng thao tác cần dữ liệu nhạy cảm, trả lỗi có kiểm soát hoặc giữ tác vụ chờ nếu đã nhận bền vững |
-| KMS từ chối vì thiếu quyền | Không dùng khóa dự phòng rộng quyền; ghi audit và sửa policy qua quy trình chuẩn |
-| Ciphertext bị sửa, tag GCM sai hoặc AAD không khớp | Coi dữ liệu không xác thực; từ chối giải mã, điều tra nguồn |
-| Khóa cũ không tìm thấy khi đọc backup | Kích hoạt quy trình phục hồi khóa/backup theo chính sách; không đoán khóa khác |
-| Xác nhận khóa đã lộ | Khoanh vùng, thu hồi quyền, đổi khóa liên quan, đánh giá dữ liệu lịch sử |
-| Chuyển khóa mới nhưng còn service cũ | Duy trì cơ chế đọc tương thích có giới hạn; rollout và migrate theo phiên bản |
+| Expired or hostname-mismatched TLS cert | Refuse connection; alert and restore certificate |
+| Peer cert outside trust domain | Never skip verification; investigate config or identity |
+| KMS temporarily unavailable for encrypt/decrypt | Halt sensitive operation, return controlled error, or park reliably persisted async work |
+| KMS denies due to missing permission | Never use a broader fallback key; audit and fix policy via normal change flow |
+| Modified ciphertext, bad GCM tag, or AAD mismatch | Treat as unauthenticated data; fail decryption and investigate source |
+| Old key missing during backup restore | Run key/backup recovery workflow per policy; never guess keys |
+| Confirmed key compromise | Contain, revoke permissions, rotate affected keys, assess historical data |
+| Rolled out new key while old services remain | Maintain bounded backward-read compatibility; roll out and migrate by version |
 
-Có thể dùng cache DEK ngắn hạn trong bộ nhớ ở một số mô hình để giảm độ trễ và số lượt gọi KMS, nhưng cần đánh giá **quyền truy cập, phạm vi cache, thời gian tồn tại, phương án thu hồi và rủi ro khi service bị xâm nhập**. Không cache khóa plaintext ra disk hoặc chia sẻ một key cache toàn cluster tùy tiện.
+Short-lived in-memory DEK caching can reduce latency and KMS call volume in some designs, provided you evaluate **access control, cache scope, lifetime, eviction/revocation, and compromise impact**. Never cache plaintext keys to disk or share one cluster-wide key cache indiscriminately.
 
-Với tác vụ thanh toán hoặc thay đổi dữ liệu quan trọng, nếu không thể thực hiện mã hóa/giải mã cần thiết, chọn **fail closed** hoặc trạng thái chờ đã được ghi bền vững. Không âm thầm lưu plaintext, không dùng khóa tạm cố định, không tự động chuyển sang cấu hình “insecure”.
+For payments or critical data mutations, if required encryption/decryption cannot execute, choose **fail closed** or a durably persisted pending state. Never silently write plaintext, fall back to hardcoded keys, or auto-switch to `"insecure"` mode.
 
-## 13. Quan sát, cảnh báo và khả năng kiểm toán
+## 13. Observability, Alerting, and Auditability
 
-Mã hóa đúng về thuật toán nhưng quản lý kém vẫn dễ gây sự cố. Các tín hiệu cần theo dõi gồm:
+Algorithmically sound encryption still fails under poor operations. Signals to track include:
 
-- **TLS:** số handshake failures, lỗi xác minh chứng chỉ, chứng chỉ sắp hết hạn, tỉ lệ kết nối dùng phiên bản/giao thức không đáp ứng chính sách.
-- **mTLS:** tỷ lệ lưu lượng giữa service được bảo vệ, kết nối không có workload identity hợp lệ, sự kiện cấp/luân chuyển chứng chỉ.
-- **KMS:** độ trễ encrypt/decrypt/unwrap, lỗi từ chối quyền, giới hạn tốc độ, unavailable, số lượng yêu cầu bất thường theo service hoặc loại thao tác.
-- **Encryption at rest:** tỷ lệ dữ liệu/backup được mã hóa, số bản ghi còn dùng key version cũ, lỗi migrate/rewrap.
-- **Data protection:** thất bại kiểm tra AEAD tag, lỗi AAD/schema, truy cập trái phép vào trường nhạy cảm, sự kiện lộ bí mật cần xử lý.
+- **TLS:** handshake failures, certificate validation errors, expiring certificates, connections using non-compliant protocols/ciphers.
+- **mTLS:** share of inter-service traffic protected, connections lacking valid workload identity, cert issuance/rotation events.
+- **KMS:** encrypt/decrypt/unwrap latency, permission denials, throttling, unavailability, anomalous call spikes per service or operation type.
+- **Encryption at rest:** coverage percentage across data/backups, records still on old key versions, migration/rewrap errors.
+- **Data protection:** AEAD tag verification failures, AAD/schema mismatches, unauthorized accesses to sensitive fields, secret exposure incidents.
 
-Tín hiệu phải đủ để vận hành mà **không ghi plaintext, mật khẩu, token, DEK, private key hoặc payload nhạy cảm**. Key ID có thể dùng cho audit theo chính sách; không đưa giá trị có cardinality rất cao hoặc thông tin định danh không cần thiết vào metric labels.
+Telemetry must suffice for operations **without logging plaintext, passwords, tokens, DEKs, private keys, or sensitive payloads**. Key IDs may appear in audits per policy; avoid high-cardinality values or unnecessary identifiers in metric labels.
 
-Cảnh báo nên phân biệt hai nhóm: sự cố có thể ngăn kết nối/giải mã hợp lệ và sự kiện có khả năng xâm phạm bảo mật. Thiết lập runbook cho các tình huống chứng chỉ hết hạn, KMS không khả dụng, quyền key bị đổi sai, phát hiện decrypt bất thường, xóa khóa nhầm và khôi phục dữ liệu mã hóa từ backup.
+Alerts should distinguish operational outages blocking legitimate traffic/decryption from potential security breaches. Maintain runbooks for expired certs, KMS outages, misconfigured key policies, anomalous decryption spikes, accidental key deletion, and restoring encrypted backups.
 
-## 14. Kiểm thử bảo mật và khả năng phục hồi
+## 14. Security and Resilience Testing
 
-Kiểm thử không chỉ có trường hợp encrypt rồi decrypt trả lại dữ liệu ban đầu. Các kịch bản quan trọng:
+Testing goes beyond encrypting and decrypting back to the original string. Critical test scenarios:
 
-1. **TLS server sai SAN hoặc CA không tin cậy:** client từ chối kết nối.
-2. **mTLS không có client certificate hoặc dùng identity sai:** chỉ endpoint theo chính sách mới cho phép.
-3. **TLS kết thúc ở gateway:** xác nhận các chặng còn lại được bảo vệ theo thiết kế.
-4. **Thay nonce, ciphertext, tag hoặc AAD:** giải mã thất bại; không trả plaintext phần còn lại.
-5. **Chép ciphertext sang tenant khác:** ứng dụng từ chối theo phân quyền và kiểm tra AAD.
-6. **KMS chặn quyền decrypt:** service không dùng credential quyền cao hơn để vượt qua.
-7. **KMS timeout/quota:** không tự ghi plaintext; deadline và retry không làm cạn tài nguyên.
-8. **Rotation:** dữ liệu mới dùng key version mới, dữ liệu lịch sử vẫn đọc được trong thời gian chuyển tiếp.
-9. **Khôi phục từ backup cũ:** key version tương ứng vẫn còn theo retention và quyền truy cập hợp lệ.
-10. **Rò rỉ log:** trace, exception, debug và audit không lộ dữ liệu nhạy cảm.
-11. **Lưu dữ liệu vào cache/queue/export:** các bản sao tuân thủ chính sách mã hóa và vòng đời.
-12. **Tải lớn:** giới hạn yêu cầu KMS, pool kết nối và thiết kế cache không gây thắt cổ chai.
+1. **TLS server wrong SAN or untrusted CA:** client refuses connection.
+2. **mTLS missing client cert or wrong identity:** only policy-permitted endpoints allow access.
+3. **TLS terminated at gateway:** verify downstream hops remain protected per design.
+4. **Modify nonce, ciphertext, tag, or AAD:** decryption fails; never returns partial plaintext.
+5. **Copy ciphertext to another tenant:** application denies via authorization and AAD checks.
+6. **KMS denies decrypt permission:** service cannot escalate using higher-privilege credentials.
+7. **KMS timeout/quota:** never falls back to plaintext; deadlines and retries do not exhaust resources.
+8. **Rotation:** new data uses new key version while historical data remains readable during transition.
+9. **Restore from old backup:** matching key versions remain available per retention and access rules.
+10. **Log leaks:** traces, exceptions, debug output, and audits expose no sensitive data.
+11. **Copies in caches/queues/exports:** copies adhere to encryption and lifecycle rules.
+12. **High load:** KMS call budgets, connection pools, and caches avoid bottlenecks.
 
-Với crypto primitives, ưu tiên test vector từ nguồn đáng tin cậy và thư viện được kiểm chứng; với hệ thống, dùng integration test và fault injection có kiểm soát để xác nhận chính sách quyền, lỗi và khôi phục.
+For cryptographic primitives, rely on trusted test vectors and vetted libraries; for systems, run integration tests and controlled fault injection to verify permissions, failure modes, and recovery.
 
-## 15. Những ngộ nhận thường gặp
+## 15. Common Misconceptions
 
-**“Có HTTPS ở Gateway nghĩa là toàn bộ hệ thống được mã hóa.”** TLS bảo vệ từng chặng. Nếu gateway gửi HTTP đến service phía sau, chặng sau không được hưởng bảo vệ của kết nối HTTPS ban đầu.
+**"HTTPS at the Gateway means the whole system is encrypted."** TLS protects one hop at a time. If the gateway sends plain HTTP to backend services, that hop lacks the initial HTTPS protection.
 
-**“Nội bộ Kubernetes/VPC thì không cần TLS.”** Mạng riêng là một lớp giảm rủi ro, không bảo đảm không có workload bị xâm nhập, sai cấu hình hay lưu lượng bị quan sát.
+**"Inside Kubernetes/VPC means no TLS is needed."** Private networks reduce risk yet do not guarantee absence of compromised workloads, misconfigurations, or traffic sniffing.
 
-**“Có mTLS nghĩa là service gọi được mọi API.”** mTLS xác thực workload, không thay thế chính sách ủy quyền theo hành động hoặc dữ liệu.
+**"Having mTLS means a service can call any API."** mTLS authenticates the workload; it does not replace action- or data-level authorization.
 
-**“Bật TDE thì DBA hoặc ứng dụng có quyền truy vấn không thể đọc dữ liệu.”** TDE chủ yếu bảo vệ tầng lưu trữ; ứng dụng được quyền đọc vẫn nhận plaintext.
+**"Enabling TDE means DBAs or apps with query rights cannot read the data."** TDE primarily protects storage files; authorized readers still receive plaintext.
 
-**“Mã hóa mật khẩu rồi lưu khóa riêng là đủ.”** Xác thực mật khẩu cần password hashing với salt và tham số phù hợp, không cần khả năng giải mã mật khẩu gốc.
+**"Encrypting passwords and storing the private key securely is enough."** Password verification needs salted password hashing with proper cost parameters, never reversible decryption.
 
-**“Chỉ cần đổi key ID là đã rotate khóa.”** Rotation phải thay vật liệu khóa hoặc cơ chế bảo vệ đúng, quản lý dữ liệu cũ và kiểm soát thời gian lưu.
+**"Changing the key ID rotates the key."** Rotation must change underlying key material or wrapping properly, manage historical data, and govern retention.
 
-**“Ciphertext luôn có thể giải mã với khóa mới nhất.”** Dữ liệu lịch sử thường gắn với key version cụ thể; cần metadata và khả năng truy xuất phiên bản tương ứng.
+**"Ciphertext can always be decrypted with the latest key."** Historical data is normally bound to specific key versions; retain metadata and access to matching versions.
 
-**“Mất KMS thì tạm tắt mã hóa.”** Đây là fail-open làm hỏng cam kết bảo mật; khi không thể bảo vệ dữ liệu, không được lưu hoặc truyền plaintext như một phương án dự phòng mặc định.
+**"If KMS goes down, temporarily disable encryption."** Failing open violates security guarantees; when data cannot be protected, never store or transmit plaintext as a default fallback.
 
-**“AES-GCM chỉ cần nonce ngẫu nhiên, có trùng cũng không sao.”** Trùng nonce dưới cùng khóa có thể phá vỡ an toàn của GCM; phải quản lý nonce, phạm vi và vòng đời khóa nghiêm túc.
+**"AES-GCM just needs random nonces; occasional collisions don't matter."** Reusing a nonce under the same key can break GCM security; manage nonces, scope, and key lifecycles strictly.
 
-## 16. Quy trình triển khai vào một microservice mới
+## 16. Rollout Workflow for a New Microservice
 
-Một trình tự thực tế:
+A practical sequence:
 
-1. **Phân loại dữ liệu.** Xác định bí mật, dữ liệu cá nhân, token, metadata, thời hạn lưu và quy định áp dụng.
-2. **Vẽ data flow.** Liệt kê mọi chặng truyền, chỗ lưu, bản sao, backup và bên nhận dữ liệu.
-3. **Định nghĩa threat model.** Ai có thể lấy lưu lượng, storage, credential hoặc xâm nhập service? Mức bảo vệ kỳ vọng là gì?
-4. **Bật TLS tại mọi điểm cần thiết.** Kiểm chứng peer identity, CA, SAN và cipher policy; áp dụng mTLS cho workload khi thiết kế cần.
-5. **Chọn lớp at-rest.** Mã hóa storage/DB làm nền; dùng application-level encryption với dữ liệu cần ranh giới bảo vệ sâu hơn.
-6. **Chọn AEAD và schema envelope.** Định nghĩa algorithm, version, nonce, tag, AAD, key version và cách lưu.
-7. **Thiết kế chính sách khóa.** KMS/HSM, DEK/KEK, tách tenant/service/environment, quyền, audit, backup và quy trình break-glass.
-8. **Thiết kế rotation và recovery.** Quy định thời hạn, khả năng rewrap/re-encrypt, thao tác với dữ liệu lịch sử và điều kiện hủy khóa.
-9. **Thiết kế fail-safe.** KMS lỗi, chứng chỉ sai, ciphertext bị sửa, khóa không tồn tại đều có phản hồi rõ và không làm lộ dữ liệu.
-10. **Kiểm thử và quan sát.** Chạy thử việc từ chối kết nối, cấm quyền, đổi khóa, khôi phục backup và cảnh báo chứng chỉ.
-11. **Đánh giá trước khi vận hành.** Kiểm tra cả logs, queues, exports, cache và dữ liệu test; cập nhật runbook và trách nhiệm từng nhóm.
+1. **Classify data.** Identify secrets, personal data, tokens, metadata, retention periods, and applicable regulations.
+2. **Draw data flows.** List every transmission hop, storage point, copy, backup, and data consumer.
+3. **Define the threat model.** Who could capture traffic, storage, or credentials, or compromise a service? What assurance level is expected?
+4. **Enable TLS everywhere required.** Verify peer identity, CA, SAN, and cipher policy; apply mTLS for workloads when designed.
+5. **Choose at-rest layers.** Storage/DB encryption as baseline; application-level encryption where deeper boundaries are needed.
+6. **Pick AEAD and envelope schema.** Define algorithm, version, nonce, tag, AAD, key version, and storage format.
+7. **Design key policies.** KMS/HSM, DEK/KEK, tenant/service/environment isolation, permissions, audits, backups, and break-glass procedures.
+8. **Design rotation and recovery.** Set lifetimes, rewrap/re-encrypt paths, historical data handling, and destruction criteria.
+9. **Design fail-safe behavior.** KMS failures, invalid certs, tampered ciphertext, or missing keys must yield clear handling without exposing data.
+10. **Test and observe.** Test connection rejections, permission denials, key rotation, backup restores, and certificate alerts.
+11. **Pre-launch review.** Inspect logs, queues, exports, caches, and test fixtures; update runbooks and team ownership.
 
-## 17. Tình huống thực hành
+## 17. Applied Scenario
 
-Hệ thống có ba service: Customer, Order và Notification. Customer lưu số điện thoại; Order cần hiển thị một phần số điện thoại cho nhân viên được phân quyền; Notification gửi SMS qua nhà cung cấp bên ngoài. Tất cả chạy trong một cụm Kubernetes, dùng chung database và có backup hằng ngày.
+A system has three services: Customer, Order, and Notification. Customer stores phone numbers; Order needs to display masked phone numbers to authorized staff; Notification sends SMS via an external provider. All run inside one Kubernetes cluster, share a database server, and take daily backups.
 
-Hãy đề xuất:
+Propose:
 
-- Những kết nối nào cần TLS/mTLS? Nếu API Gateway terminate TLS, cần kiểm tra điều gì ở chặng phía sau?
-- Nên mã hóa số điện thoại tại storage, tại application hay cả hai? Phần nào vẫn có khả năng nhìn thấy plaintext?
-- Service nào nên có quyền gọi KMS decrypt? Có cần chia sẻ cùng một DEK giữa ba service không?
-- Cách giới hạn dữ liệu gửi cho Notification và nhà cung cấp SMS như thế nào?
-- Khi Customer rotate key, làm sao Order vẫn đọc được dữ liệu cũ trong thời gian chuyển đổi?
-- Nếu KMS ngừng hoạt động, hành vi nào là an toàn cho thao tác xem và gửi thông báo?
+- Which connections need TLS/mTLS? If the API Gateway terminates TLS, what must be checked on the hop behind it?
+- Should phone numbers be encrypted at storage, application layer, or both? Which components can still see plaintext?
+- Which service should hold KMS decrypt permissions? Should one DEK be shared across all three services?
+- How do you minimize data sent to Notification and the SMS provider?
+- When Customer rotates keys, how does Order keep reading older data during transition?
+- If KMS goes down, what is the safe behavior for viewing and sending notifications?
 
-**Hướng giải minh họa:** TLS bảo vệ mọi chặng bên ngoài và giữa các service theo chính sách; mTLS xác thực workload nếu được áp dụng. Storage encryption bảo vệ volume/backup, còn application-level AEAD giúp giảm quyền đọc số điện thoại từ database thô. Customer sở hữu quyền giải mã và có thể cung cấp API trả số điện thoại đã che bớt cho Order; Notification chỉ nhận thông tin tối thiểu được phép để gửi SMS, với kênh truyền bảo vệ và hợp đồng dữ liệu rõ. Rotation lưu key ID/version, thực hiện ghi khóa mới và đọc khóa cũ tạm thời; khi KMS không khả dụng, không tự bỏ mã hóa hoặc trả dữ liệu không được xác thực, mà từ chối an toàn hoặc xử lý chờ theo một luồng đã được thiết kế.
+**Illustrative solution:** TLS protects all external hops and inter-service hops per policy; mTLS authenticates workloads where applied. Storage encryption protects volumes/backups, while application-level AEAD restricts reading phone numbers from raw database tables. Customer owns decryption rights and can expose an API returning masked numbers to Order; Notification receives only minimal permitted details to dispatch SMS over protected channels under an explicit data contract. Rotation stores key ID/version, writing under the new key while temporarily reading under the old key; when KMS is unavailable, never drop encryption or return unauthenticated data—fail safely or hold work in a pre-designed durable queue.
 
 ---
 
-**Điểm cần nhớ:** Bảo mật dữ liệu trong microservices là một hệ thống các ranh giới tin cậy. **TLS bảo vệ đường truyền; mã hóa at rest bảo vệ các bản sao được lưu; quản lý khóa kiểm soát ai có thể biến ciphertext thành plaintext.** Chỉ khi cả ba lớp được thiết kế cùng định danh, phân quyền, khả năng vận hành và vòng đời dữ liệu thì mã hóa mới mang lại hiệu quả bảo vệ thực tế.
+**Key takeaway:** Data security in microservices is a system of trust boundaries. **TLS protects transit; encryption at rest protects stored copies; key management governs who can turn ciphertext back into plaintext.** Only when all three layers are designed alongside identity, authorization, operability, and data lifecycles does encryption deliver real-world protection.

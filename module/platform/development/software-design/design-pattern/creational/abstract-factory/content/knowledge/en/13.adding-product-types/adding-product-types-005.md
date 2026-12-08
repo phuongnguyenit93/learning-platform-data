@@ -1,23 +1,23 @@
-# Cân nhắc tách factory theo năng lực khi một số họ không hỗ trợ sản phẩm mới
+# Considering Capability-Based Factory Splitting When Some Families Do Not Support a New Product
 
-Trong **Abstract Factory**, một interface chung khai báo các phương thức tạo **những loại sản phẩm liên quan**; mỗi concrete factory tạo một **họ sản phẩm tương thích**. Thiết kế này rất thuận tiện khi bổ sung *một biến thể mới* với đủ các loại sản phẩm đã có. Nhưng khi cần bổ sung *một loại sản phẩm mới*, tình hình khác hẳn: nếu thêm phương thức vào Abstract Factory, các concrete factory hiện có đều phải đối mặt với hợp đồng mới.
+In **Abstract Factory**, a shared interface declares methods for creating **related product types**; each concrete factory creates a **compatible product family**. This design is very convenient when adding *a new variant* with all existing product types. However, when adding *a new product type*, the situation is quite different: if you add a method to the Abstract Factory, all existing concrete factories must confront the new contract.
 
-Vấn đề đặc biệt rõ khi sản phẩm mới chỉ có ý nghĩa với **một số họ**. Ví dụ, ứng dụng chạy trên Windows, macOS và trình duyệt đều cần nút bấm và ô chọn; nhưng chỉ bản desktop mới sử dụng **thanh menu gốc của hệ điều hành** (*native menu bar*). Nếu buộc Web factory tạo thanh menu gốc, ta sẽ phải phát minh hành vi “không hỗ trợ”, làm yếu hợp đồng và tăng gánh nặng bảo trì.
+The problem becomes especially clear when the new product only makes sense for **some families**. For example, an application running on Windows, macOS, and browsers all need buttons and checkboxes; yet only desktop builds use an **operating system native menu bar**. If you force the Web factory to create a native menu bar, you end up inventing "unsupported" behavior, weakening the contract and increasing maintenance burden.
 
-Bài thuộc chương **Thêm loại sản phẩm** của module `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY`, trong lộ trình **Học về abstract factory trong design pattern**. Mục tiêu là đưa ra một cách suy xét có hệ thống: **khi nào nên giữ chung factory, khi nào nên tách interface theo năng lực và làm sao vẫn giữ tính nhất quán của họ sản phẩm**.
+This lesson belongs to the **Adding Product Types** chapter of the `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` module, in the **Learning about Abstract Factory in Design Patterns** track. The goal is to provide a systematic way of thinking: **when to keep a shared factory, when to split interfaces by capability, and how to still preserve product-family consistency**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **thêm họ**, **thêm loại sản phẩm** và **bổ sung một năng lực chỉ có ở một số họ**.
-- Nhận ra vì sao trả `null` hoặc ném `UnsupportedOperationException` trong factory chung thường là dấu hiệu của hợp đồng sai ranh giới.
-- So sánh hai cách tách: **factory năng lực độc lập** và **interface factory chuyên biệt kế thừa interface chung**.
-- Viết Java để mã khách hàng chỉ yêu cầu những năng lực nó thực sự dùng.
-- Xác định nguy cơ trộn sản phẩm từ hai biến thể khi tách factory và cách ngăn ngừa.
-- Lập kế hoạch thay đổi interface, composition root và unit test khi nâng cấp hệ thống đang hoạt động.
+- Distinguish **adding a family**, **adding a product type**, and **adding a capability present in only some families**.
+- Recognize why returning `null` or throwing `UnsupportedOperationException` in a shared factory is often a symptom of a poorly bounded contract.
+- Compare two splitting approaches: **independent capability factories** and **specialized factory interfaces extending a shared interface**.
+- Write Java so client code requests only the capabilities it actually uses.
+- Identify the risk of mixing products from two variants when splitting factories and how to prevent it.
+- Plan changes to interfaces, composition root, and unit tests when upgrading a live system.
 
-## 1. Làm rõ ba chiều thay đổi
+## 1. Clarifying the three dimensions of change
 
-Hãy xét thiết kế ban đầu:
+Consider the initial design:
 
 ~~~java
 interface GUIFactory {
@@ -26,34 +26,34 @@ interface GUIFactory {
 }
 ~~~
 
-Ứng dụng có ba concrete factory: `WindowsGUIFactory`, `MacGUIFactory` và `WebGUIFactory`.
+The application has three concrete factories: `WindowsGUIFactory`, `MacGUIFactory`, and `WebGUIFactory`.
 
-| Thay đổi | Ví dụ | Tác động thường gặp |
+| Change | Example | Typical impact |
 | --- | --- | --- |
-| **Thêm họ sản phẩm** | Thêm Linux với `LinuxButton` và `LinuxCheckbox` | Thêm implementation và concrete factory; chữ ký `GUIFactory` có thể giữ nguyên |
-| **Thêm loại sản phẩm chung** | Mọi nền tảng đều cần `TextField` | Thêm `createTextField()` và hiện thực ở mọi concrete factory |
-| **Thêm năng lực cho một tập con** | Windows/macOS cần `NativeMenuBar`, Web không có sản phẩm tương đương | Cần xem lại ranh giới factory; không nhất thiết mở rộng `GUIFactory` |
+| **Add a product family** | Add Linux with `LinuxButton` and `LinuxCheckbox` | Add implementations and a concrete factory; `GUIFactory` signature can stay unchanged |
+| **Add a shared product type** | Every platform needs `TextField` | Add `createTextField()` and implement in every concrete factory |
+| **Add a capability for a subset** | Windows/macOS need `NativeMenuBar`, Web has no equivalent product | Re-examine factory boundaries; do not necessarily extend `GUIFactory` |
 
-Đừng đánh đồng **họ sản phẩm** với **loại sản phẩm**. Trong ví dụ, Windows/macOS/Web là *họ*; `Button`, `Checkbox` và `NativeMenuBar` là *loại*. Hệ thống phát triển không đồng đều khi các họ không còn cùng hỗ trợ một tập loại sản phẩm.
+Do not conflate **product family** with **product type**. In the example, Windows/macOS/Web are *families*; `Button`, `Checkbox`, and `NativeMenuBar` are *types*. A system evolves unevenly when families no longer support the exact same set of product types.
 
-### Ma trận năng lực là điểm bắt đầu
+### The capability matrix is the starting point
 
-| Năng lực cần tạo sản phẩm | Windows | macOS | Web |
+| Product-creation capability | Windows | macOS | Web |
 | --- | :---: | :---: | :---: |
-| `Button` | Có | Có | Có |
-| `Checkbox` | Có | Có | Có |
-| `NativeMenuBar` | Có | Có | Không áp dụng |
+| `Button` | Yes | Yes | Yes |
+| `Checkbox` | Yes | Yes | Yes |
+| `NativeMenuBar` | Yes | Yes | Not applicable |
 
-**“Không áp dụng”** khác **“chưa hiện thực”**:
+**"Not applicable"** differs from **"not yet implemented"**:
 
-- *Chưa hiện thực*: nền tảng cần cung cấp sản phẩm theo hợp đồng nhưng nhóm chưa viết code; phải xem đó là việc còn thiếu.
-- *Không áp dụng*: nền tảng không có khái niệm sản phẩm tương đương và client của nền tảng ấy không cần nó; không nên ép implementation mô phỏng chức năng chỉ để đủ chữ ký.
+- *Not yet implemented*: the platform must provide the product under the contract, but the team has not written the code yet; treat it as unfinished work.
+- *Not applicable*: the platform has no equivalent product concept and clients on that platform do not need it; do not force an implementation to fake functionality just to satisfy a signature.
 
-Trước khi sửa interface, nhóm phát triển phải thống nhất một ô “không áp dụng” có thật sự là thiếu năng lực, hay có thể định nghĩa lại sản phẩm ở mức trừu tượng hơn mà **mọi họ đều hỗ trợ có ý nghĩa**.
+Before editing an interface, the team must agree on whether a "not applicable" cell is truly a missing capability, or whether the product can be redefined at a higher abstraction level that **every family can meaningfully support**.
 
-## 2. Điều gì xảy ra nếu cứ thêm phương thức vào `GUIFactory`?
+## 2. What happens if you just add the method to `GUIFactory`?
 
-Thử mở rộng hợp đồng chung:
+Try extending the shared contract:
 
 ~~~java
 interface GUIFactory {
@@ -63,46 +63,46 @@ interface GUIFactory {
 }
 ~~~
 
-Windows và macOS có thể tạo sản phẩm thực, nhưng `WebGUIFactory` phải chọn một trong các cách sau:
+Windows and macOS can create real products, but `WebGUIFactory` has to pick one of the following:
 
 ~~~java
-// Cách 1: trả null
+// Option 1: return null
 @Override
 public NativeMenuBar createNativeMenuBar() {
     return null;
 }
 
-// Cách 2: ném ngoại lệ khi được gọi
+// Option 2: throw an exception when called
 @Override
 public NativeMenuBar createNativeMenuBar() {
     throw new UnsupportedOperationException("No native menu bar on Web");
 }
 
-// Cách 3: trả sản phẩm giả không thực hiện gì
+// Option 3: return a dummy product that does nothing
 @Override
 public NativeMenuBar createNativeMenuBar() {
     return new NoOpNativeMenuBar();
 }
 ~~~
 
-Các đoạn trên là **ba phương án minh họa riêng biệt**, không phải ba phương thức được đặt cạnh nhau trong cùng một lớp. `NoOpNativeMenuBar` là lớp giả định.
+The snippets above are **three separate illustrative alternatives**, not three methods placed side by side in the same class. `NoOpNativeMenuBar` is a hypothetical class.
 
-| Cách xử lý | Nguy cơ |
+| Handling approach | Risk |
 | --- | --- |
-| Trả `null` | Caller tin có sản phẩm sẽ phải kiểm tra `null` ở mọi nơi; dễ gặp `NullPointerException` |
-| Ném `UnsupportedOperationException` | Interface quảng bá phương thức mà một concrete factory không hỗ trợ; lỗi chuyển từ compile time sang runtime |
-| Trả đối tượng no-op | Có thể báo thành công dù tính năng không hoạt động, che giấu lỗi trong trải nghiệm người dùng |
-| Cố tạo sản phẩm Web tương tự | Có nguy cơ đánh tráo ý nghĩa: menu HTML trong trang chưa chắc tương đương *native* menu bar của OS |
+| Return `null` | Callers expecting a product must check for `null` everywhere; prone to `NullPointerException` |
+| Throw `UnsupportedOperationException` | Interface advertises a method that one concrete factory does not support; errors shift from compile time to runtime |
+| Return a no-op object | May report success even though the feature does not work, hiding bugs in the user experience |
+| Try to create a similar Web product | Risks substituting the wrong semantics: an in-page HTML menu is not necessarily equivalent to an OS *native* menu bar |
 
-**Không phải mọi no-op đều sai.** Nếu hợp đồng sản phẩm **chủ đích** định nghĩa thao tác tùy chọn và không hành động là kết quả hợp lệ, một Null Object có thể hữu ích. Nhưng với nhu cầu “khởi tạo thanh menu gốc của hệ điều hành”, đối tượng giả thường không đáp ứng ý nghĩa mà client kỳ vọng.
+**Not every no-op is wrong.** If a product contract **intentionally** defines an operation as optional and doing nothing is a valid outcome, a Null Object can be helpful. Yet for the requirement "initialize an operating system native menu bar," a dummy object usually fails to meet what clients expect.
 
-Thêm phương thức trừu tượng vào interface còn kéo theo các thay đổi ngoài mã chạy: factory hiện có, adapter, lớp giả dùng trong test, tài liệu API và các plugin biên dịch độc lập có thể phải nâng cấp. Ở Java, lớp triển khai cũ chưa có phương thức mới có thể tạo vấn đề tương thích khi phương thức được gọi trong runtime; cần đánh giá theo cách đóng gói/phát hành thực tế.
+Adding an abstract method to an interface also triggers changes beyond runtime code: existing factories, adapters, test fakes, API documentation, and independently compiled plugins may need upgrading. In Java, legacy implementing classes lacking the new method can cause compatibility issues when the method is called at runtime; evaluate according to actual packaging/release practices.
 
-**Câu hỏi cốt lõi**: “Mọi implementation của `GUIFactory` có cam kết tạo được `NativeMenuBar` đúng nghĩa không?” Nếu câu trả lời là *không*, hãy cân nhắc tách hợp đồng theo năng lực.
+**Core question**: "Does every `GUIFactory` implementation commit to creating a meaningful `NativeMenuBar`?" If the answer is *no*, consider splitting contracts by capability.
 
-## 3. Phương án A — Tách một factory năng lực độc lập
+## 3. Option A — Split out an independent capability factory
 
-Giữ nguyên phần sản phẩm chung:
+Keep the shared product portion unchanged:
 
 ~~~java
 interface GUIFactory {
@@ -115,7 +115,7 @@ interface NativeMenuBarFactory {
 }
 ~~~
 
-Những họ có khả năng tạo menu gốc có thể triển khai **cả hai interface**:
+Families capable of creating a native menu can implement **both interfaces**:
 
 ~~~java
 final class WindowsGUIFactory implements GUIFactory, NativeMenuBarFactory {
@@ -136,7 +136,7 @@ final class WindowsGUIFactory implements GUIFactory, NativeMenuBarFactory {
 }
 ~~~
 
-Trong khi đó, Web chỉ cần hợp đồng phù hợp với mình:
+Meanwhile, Web only needs the contract that fits it:
 
 ~~~java
 final class WebGUIFactory implements GUIFactory {
@@ -152,9 +152,9 @@ final class WebGUIFactory implements GUIFactory {
 }
 ~~~
 
-Các kiểu sản phẩm `WindowsButton`, `WebCheckbox`, `NativeMenuBar`… sẽ được định nghĩa đầy đủ ở ví dụ tự chứa phía dưới. Đoạn này trước hết minh họa **cách tổ chức interface**.
+Product types such as `WindowsButton`, `WebCheckbox`, `NativeMenuBar`, etc. will be fully defined in the self-contained example below. This snippet first illustrates **how to organize the interfaces**.
 
-Mã màn hình chung phụ thuộc `GUIFactory`. Thành phần chuyên trách menu gốc phụ thuộc `NativeMenuBarFactory`:
+Common screen code depends on `GUIFactory`. Components dedicated to the native menu depend on `NativeMenuBarFactory`:
 
 ~~~java
 final class NativeMenuController {
@@ -171,13 +171,13 @@ final class NativeMenuController {
 }
 ~~~
 
-**Lợi ích:** các họ không hỗ trợ thanh menu gốc không phải implement phương thức giả. Code client chung chỉ có các phương thức mà mọi họ đều đáp ứng; code chuyên biệt công bố năng lực nó cần ngay tại constructor.
+**Benefits:** families without native menu bar support do not have to implement dummy methods. Shared client code sees only methods that all families satisfy; specialized code declares the capabilities it needs right in its constructor.
 
-**Đánh đổi quan trọng:** nếu composition root truyền `new WindowsGUIFactory()` cho màn hình và `new MacGUIFactory()` cho `NativeMenuController`, màn hình Windows có thể bị ghép với menu macOS. Hai interface tách biệt **không tự bảo đảm** các dependency được lấy từ cùng họ. Đội ngũ phải giữ quy tắc ghép cặp ở nơi khởi tạo, trong cấu hình DI hoặc một đối tượng “bundle” rõ ràng.
+**Important trade-off:** if the composition root passes `new WindowsGUIFactory()` to the screen and `new MacGUIFactory()` to `NativeMenuController`, a Windows screen could be paired with a macOS menu. Two separate interfaces **do not automatically guarantee** that dependencies come from the same family. The team must enforce pairing rules at initialization, in DI configuration, or via an explicit "bundle" object.
 
-## 4. Phương án B — Tạo interface cho một tập họ có cùng năng lực
+## 4. Option B — Create an interface for a subset of families sharing a capability
 
-Nếu toàn bộ nhóm **desktop** đều cần cả nút, ô chọn và thanh menu gốc, ta có thể biểu diễn hợp đồng rộng hơn bằng **interface kế thừa**:
+If the entire **desktop** group needs buttons, checkboxes, and a native menu bar, you can express the broader contract using an **extended interface**:
 
 ~~~java
 interface GUIFactory {
@@ -190,7 +190,7 @@ interface DesktopGUIFactory extends GUIFactory {
 }
 ~~~
 
-Khi ấy:
+Then:
 
 ~~~java
 final class WindowsGUIFactory implements DesktopGUIFactory {
@@ -211,9 +211,9 @@ final class WindowsGUIFactory implements DesktopGUIFactory {
 }
 ~~~
 
-`MacGUIFactory` cũng implement `DesktopGUIFactory`, trong khi `WebGUIFactory` **chỉ implement `GUIFactory`**.
+`MacGUIFactory` also implements `DesktopGUIFactory`, while `WebGUIFactory` **only implements `GUIFactory`**.
 
-Nhờ kiểu `DesktopGUIFactory`, màn hình desktop có thể tạo cả ba loại sản phẩm qua **chính một factory**:
+Thanks to `DesktopGUIFactory`, desktop screens can create all three product types through **a single factory**:
 
 ~~~java
 final class DesktopScreen {
@@ -231,25 +231,25 @@ final class DesktopScreen {
 }
 ~~~
 
-Với thiết kế này, `new DesktopScreen(new WebGUIFactory())` **không biên dịch**: `WebGUIFactory` không implement `DesktopGUIFactory`. Đây là lợi ích của việc thể hiện năng lực bắt buộc bằng **kiểu dữ liệu**, thay vì để client gọi rồi chờ `UnsupportedOperationException`.
+With this design, `new DesktopScreen(new WebGUIFactory())` **does not compile**: `WebGUIFactory` does not implement `DesktopGUIFactory`. This is the benefit of expressing mandatory capabilities through **the type system**, rather than letting clients call a method and wait for `UnsupportedOperationException`.
 
-Mặt khác, kiểu này gắn **tập năng lực desktop** với cùng một abstraction. Nó phù hợp khi đó là một nhóm có ý nghĩa và ổn định, không phù hợp nếu trong thực tế có những nền tảng desktop không có menu gốc hoặc ứng dụng chỉ cần menu mà không cần các thành phần khác.
+On the other hand, this binds the **desktop capability set** to one abstraction. It works when that is a meaningful and stable grouping, and works poorly if in practice some desktop platforms lack native menus or the application only needs a menu without the other components.
 
-### Khi nào chọn A, khi nào chọn B?
+### When to choose A vs. when to choose B?
 
-| Tiêu chí | Factory năng lực độc lập | Interface chuyên biệt kế thừa |
+| Criterion | Independent capability factory | Specialized inherited interface |
 | --- | --- | --- |
-| Mức độ độc lập của năng lực mới | Cao, có thể dùng riêng | Gắn với hợp đồng của nhóm đặc thù |
-| Client chỉ cần thanh menu gốc | Nhận `NativeMenuBarFactory` | Có thể phải nhận `DesktopGUIFactory` rộng hơn nhu cầu |
-| Client cần đồng thời nút, ô chọn, menu cùng họ | Composition root phải ghép nhất quán | Một `DesktopGUIFactory` cấp cả bộ |
-| Một họ không thuộc desktop nhưng vẫn có menu gốc | Dễ implement năng lực | Phân loại `DesktopGUIFactory` có thể không đúng |
-| Chi phí quản lý | Thêm interface và dây nối dependency | Thêm phân cấp interface và xác định tập họ thuộc nhóm |
+| Independence of the new capability | High; can be used standalone | Tied to the specialized group's contract |
+| Client needing only the native menu bar | Receives `NativeMenuBarFactory` | May have to accept `DesktopGUIFactory`, broader than needed |
+| Client needing button, checkbox, and menu of the same family simultaneously | Composition root must pair consistently | One `DesktopGUIFactory` supplies the whole suite |
+| A non-desktop family that still has a native menu bar | Easy to implement the capability | Naming/classifying as `DesktopGUIFactory` may be inaccurate |
+| Management overhead | Adds an interface and dependency wiring | Adds an interface hierarchy and requires defining which families belong to the group |
 
-Hai cách không loại trừ nhau: có thể tạo `NativeMenuBarFactory` riêng và sau đó khai báo `DesktopGUIFactory extends GUIFactory, NativeMenuBarFactory`. Như vậy **client chỉ cần menu** nhận interface nhỏ, còn **client cần toàn bộ bộ sản phẩm desktop** nhận một hợp đồng gộp mạnh hơn.
+The two approaches are not mutually exclusive: you can create `NativeMenuBarFactory` separately and then declare `DesktopGUIFactory extends GUIFactory, NativeMenuBarFactory`. That way **clients needing only menus** take the smaller interface, while **clients needing the complete desktop suite** take a stronger combined contract.
 
-## 5. Phương án kết hợp: vừa tách năng lực, vừa giữ tính nhất quán của họ
+## 5. Combined approach: splitting capabilities while preserving family consistency
 
-Một thiết kế khá linh hoạt:
+A fairly flexible design:
 
 ~~~java
 interface GUIFactory {
@@ -262,15 +262,15 @@ interface NativeMenuBarFactory {
 }
 
 interface DesktopGUIFactory extends GUIFactory, NativeMenuBarFactory {
-    // Kế thừa đủ ba phương thức; không cần khai báo lại.
+    // Inherits all three methods; no need to redeclare.
 }
 ~~~
 
-Đây là **một hợp đồng kết hợp**, không phải phiên bản thứ ba tạo thêm loại sản phẩm. Mỗi interface có vai trò:
+This is **a combined contract**, not a third version adding extra product types. Each interface has a clear role:
 
-- `GUIFactory`: phần cơ bản dùng ở mọi nền tảng.
-- `NativeMenuBarFactory`: năng lực tùy nền tảng, có thể dùng riêng.
-- `DesktopGUIFactory`: lời hứa một factory tạo được **cả họ sản phẩm desktop** gồm ba loại.
+- `GUIFactory`: the baseline part used across all platforms.
+- `NativeMenuBarFactory`: a platform-dependent capability that can be used standalone.
+- `DesktopGUIFactory`: a promise that one factory can create **an entire desktop product family** consisting of all three types.
 
 ~~~mermaid
 classDiagram
@@ -296,11 +296,11 @@ classDiagram
     GUIFactory <|.. WebGUIFactory
 ~~~
 
-Khi cần cả ba sản phẩm thuộc một biến thể, client chỉ nhận **một** `DesktopGUIFactory`. Như vậy giảm nguy cơ trộn Windows button với Mac native menu do lắp ráp hai factory độc lập sai cách. Tuy nhiên, hợp đồng kiểu dữ liệu vẫn **không thể ngăn một implementation viết sai** (ví dụ `WindowsGUIFactory.createNativeMenuBar()` lại trả đối tượng Mac); phải dùng unit test để kiểm tra quy tắc tương thích.
+When all three products from one variant are needed, the client receives only **one** `DesktopGUIFactory`. This reduces the risk of mixing a Windows button with a Mac native menu by miswiring two independent factories. Still, the type contract **cannot prevent a buggy implementation** (e.g., `WindowsGUIFactory.createNativeMenuBar()` returning a Mac object); unit tests must verify compatibility rules.
 
-## 6. Ví dụ Java hoàn chỉnh, chạy bằng Java 8+
+## 6. Complete Java example, runnable on Java 8+
 
-Để tự quan sát, có thể đặt toàn bộ đoạn dưới vào `Demo.java` và chạy bằng JDK 8 trở lên. Ví dụ mô phỏng sản phẩm GUI bằng chuỗi; không cần thư viện UI ngoài. Chỉ `Demo` được khai báo `public` nên các lớp khác có thể cùng ở một file. Các đoạn code ở mục 2–5 là **phương án minh họa**, không ghép chung với file này vì có các interface trùng tên.
+To observe this yourself, place the entire snippet below into `Demo.java` and run with JDK 8 or later. The example simulates GUI products with strings; no external UI library is needed. Only `Demo` is declared `public`, so the other classes can reside in the same file. The code snippets in Sections 2–5 are **illustrative alternatives** and should not be merged into this file because their interface names collide.
 
 ~~~java
 import java.util.Objects;
@@ -478,7 +478,7 @@ final class WebGUIFactory implements GUIFactory {
     }
 }
 
-// Client chung dùng đúng hai loại sản phẩm phổ biến.
+// Shared client uses exactly the two common product types.
 final class CommonScreen {
     private final GUIFactory factory;
 
@@ -496,7 +496,7 @@ final class CommonScreen {
     }
 }
 
-// Client desktop yêu cầu đủ ba sản phẩm cùng một họ.
+// Desktop client requires all three products from the same family.
 final class DesktopScreen {
     private final DesktopGUIFactory factory;
 
@@ -521,7 +521,7 @@ public final class Demo {
 }
 ~~~
 
-**Đầu ra dự kiến:**
+**Expected output:**
 
 ~~~text
 Windows Button
@@ -534,46 +534,46 @@ Web Button
 Web Checkbox
 ~~~
 
-Chú ý:
+Note:
 
-1. `CommonScreen` chỉ biết `GUIFactory` và không cần thao tác menu gốc.
-2. `DesktopScreen` nhận `DesktopGUIFactory`, nên từ kiểu tham số đã thể hiện yêu cầu “ba loại sản phẩm cùng được hỗ trợ”.
-3. `WebGUIFactory` không có phương thức `createNativeMenuBar()` và không bị buộc viết implementation giả.
-4. `Platform platform()` trên sản phẩm là API minh họa để unit test quan sát nguồn gốc họ sản phẩm. Hệ thống thật có thể xác minh bằng hành vi hoặc hợp đồng khác.
-5. Các phương thức `render()` và `show()` trả chuỗi mô phỏng; chúng không vẽ giao diện thật.
+1. `CommonScreen` knows only `GUIFactory` and does not need to interact with native menus.
+2. `DesktopScreen` takes `DesktopGUIFactory`, so its parameter type expresses the requirement "all three product types are supported together."
+3. `WebGUIFactory` does not have a `createNativeMenuBar()` method and is not forced to write a dummy implementation.
+4. `Platform platform()` on products is an illustrative API for unit tests to observe product family origin. Real systems may verify via behavior or another contract.
+5. `render()` and `show()` return simulated strings; they do not draw a real UI.
 
-### Đặt điểm chọn factory ở đâu?
+### Where to place the factory selection point?
 
-Ví dụ `Demo.main()` trực tiếp tạo ba trường hợp để minh họa. Trong ứng dụng thực tế, composition root có thể đọc cấu hình hệ điều hành, profile hoặc ngữ cảnh yêu cầu rồi chọn factory. Chỉ nhánh desktop mới tạo `DesktopScreen`; nhánh Web tạo `CommonScreen`. Việc phát hiện năng lực và quyết định cấp dependency nằm **ở ranh giới khởi tạo**, không nên rải `if (platform == ...)` trong từng nút bấm hoặc màn hình.
+The example `Demo.main()` directly instantiates three cases for illustration. In a real application, the composition root can read OS configuration, profile, or request context and select the factory. Only the desktop branch constructs `DesktopScreen`; the Web branch constructs `CommonScreen`. Capability detection and dependency provisioning belong **at the initialization boundary**; do not scatter `if (platform == ...)` inside individual buttons or screens.
 
-Nếu biến thể đổi trong runtime, cần xác định vòng đời và nơi thay factory: chọn một lần khi khởi động không phản ánh được thay đổi của từng request.
+If variants change at runtime, you must determine the lifecycle and where to swap factories: choosing once at startup cannot reflect per-request changes.
 
-## 7. Nhìn lại nguyên tắc thay thế và phân tách interface
+## 7. Revisiting substitution and interface segregation principles
 
-Hai nguyên tắc thiết kế giải thích vì sao giải pháp này hữu ích:
+Two design principles explain why this solution is helpful:
 
-**Interface Segregation Principle (ISP).** Client chỉ nên phụ thuộc vào những phương thức nó thật sự cần. Một màn hình Web không sử dụng native menu bar không có lý do phải phụ thuộc một `GUIFactory` bắt buộc có phương thức đó.
+**Interface Segregation Principle (ISP).** Clients should depend only on the methods they actually need. A Web screen that does not use a native menu bar has no reason to depend on a `GUIFactory` that forces that method upon it.
 
-**Liskov Substitution Principle (LSP).** Nếu một factory được trình bày như implementation của hợp đồng cho phép client tạo native menu bar, client có lý do kỳ vọng lời gọi ấy hoạt động theo đúng quy định. Một `WebGUIFactory` luôn ném ngoại lệ cho phương thức vốn được quảng bá như khả năng bình thường có thể vi phạm kỳ vọng thay thế. Nếu ngay từ đầu **hợp đồng công khai mô tả phương thức tùy chọn** và quy định cách xử lý rõ ràng thì đánh giá khác; không nên gán nhãn vi phạm LSP mà bỏ qua nội dung hợp đồng.
+**Liskov Substitution Principle (LSP).** If a factory is presented as an implementation of a contract allowing clients to create a native menu bar, clients have reason to expect that call to work as specified. A `WebGUIFactory` that always throws an exception for a method advertised as a normal capability can violate substitutability expectations. If from the start **the public contract documents the method as optional** and specifies clear handling rules, the assessment differs; do not label something an LSP violation while ignoring the contract's terms.
 
-Các interface tách biệt giúp **thể hiện ranh giới năng lực tại compile time**, nhưng không thay thế mọi phép kiểm tra runtime: ví dụ một factory vẫn có thể tạo sản phẩm sai biến thể hoặc trả `null`, và Java type system không tự phát hiện.
+Segregated interfaces help **express capability boundaries at compile time**, yet they do not replace all runtime checks: for instance, a factory could still create a wrong-variant product or return `null`, and the Java type system will not catch that automatically.
 
-## 8. Tránh hai cực đoan khi mở rộng factory
+## 8. Avoiding two extremes when extending factories
 
-### Cực đoan A: gom mọi năng lực vào một interface
+### Extreme A: stuffing every capability into a single interface
 
 ~~~java
 interface EverythingGUIFactory {
     Button createButton();
     Checkbox createCheckbox();
     NativeMenuBar createNativeMenuBar();
-    // Ngoài ra còn nhiều phương thức chỉ vài nền tảng hỗ trợ...
+    // Plus many methods supported by only a few platforms...
 }
 ~~~
 
-Kết quả thường là các factory chứa nhiều method giả, nhiều nhánh kiểm tra tính năng, test double phình to. Mỗi lần thêm một loại sản phẩm riêng của một họ lại yêu cầu cập nhật tất cả implementation.
+The usual result is factories bloated with dummy methods, numerous feature-check branches, and oversized test doubles. Every time a family-specific product type is added, all implementations must be updated.
 
-### Cực đoan B: tách từng sản phẩm thành factory riêng bất chấp quan hệ họ
+### Extreme B: splitting every product into its own factory regardless of family relationships
 
 ~~~java
 interface ButtonFactory {
@@ -589,53 +589,53 @@ interface NativeMenuBarFactory {
 }
 ~~~
 
-Nếu mọi màn hình đều cần button và checkbox **phải cùng nền tảng**, việc chia tách quá nhỏ khiến nơi lắp ráp phải bảo toàn quan hệ đó thủ công. Một `GUIFactory` chung cho bộ sản phẩm thực sự luôn đi cùng nhau vẫn có ích.
+If every screen needs buttons and checkboxes **that must share the same platform**, over-splitting forces the assembly layer to preserve that relationship manually. A shared `GUIFactory` for a product set that genuinely always travels together remains useful.
 
-Vì vậy, mục tiêu không phải *càng ít* hay *càng nhiều* factory càng tốt, mà là **mỗi hợp đồng phải diễn tả một tập năng lực có ý nghĩa đối với những client sử dụng nó**.
+Therefore, the goal is not *as few* or *as many* factories as possible, but rather that **each contract expresses a meaningful capability set for the clients that use it**.
 
-## 9. Quy trình quyết định khi có yêu cầu sản phẩm mới
+## 9. Decision workflow when a new product is requested
 
-Khi có đề xuất thêm phương thức `createNewProduct()` vào một Abstract Factory, hãy tiến hành:
+When someone proposes adding `createNewProduct()` to an Abstract Factory, proceed as follows:
 
-1. **Định nghĩa sản phẩm mới bằng yêu cầu hành vi.** Sản phẩm phải làm được gì? Có ý nghĩa giống nhau trên mọi họ không, hay là tính năng đặc thù của một nền tảng?
-2. **Lập ma trận sản phẩm × họ.** Với từng họ, ghi “có thể tạo”, “dự kiến tạo”, “không áp dụng”, “chưa xác định”. Không đoán từ tên lớp hoặc nền tảng.
-3. **Xác định client cần gì.** Client nào dùng loại sản phẩm mới? Client có đồng thời cần sản phẩm chung và yêu cầu chúng thuộc cùng một họ không?
-4. **Kiểm tra sự thật về tính tùy chọn.** Nếu có thể thiếu sản phẩm, client có được phép hoạt động thiếu nó không? “Không có” là trường hợp hợp lệ hay lỗi cấu hình?
-5. **So sánh phương án mở rộng interface chung với tách capability.** Tính số concrete factory, adapter, test double, cấu hình DI và nơi khởi tạo phải sửa.
-6. **Đánh giá cách ghép cùng họ.** Nếu chia hai factory độc lập, xác định cách ràng buộc Windows với Windows, Mac với Mac. Nếu cần hợp đồng gộp, cân nhắc interface chuyên biệt kế thừa.
-7. **Ghi rõ cách chuyển đổi.** Hệ thống đang có plugin/client bên ngoài cần phân kỳ phiên bản hay không? Có thể giữ interface cũ và chuyển client dần không?
-8. **Viết test theo hợp đồng mới.** Các factory chung vẫn phải đáp ứng sản phẩm chung; các factory hỗ trợ capability mới cần test riêng và test tính nhất quán của bộ sản phẩm.
+1. **Define the new product by behavioral requirements.** What must it do? Does it mean the same thing across all families, or is it a platform-specific feature?
+2. **Build a product × family matrix.** For each family, mark "can create," "planned to create," "not applicable," or "undetermined." Do not guess from class names or platforms.
+3. **Identify what clients need.** Which clients use the new product type? Do those clients also need the shared products and require them to belong to the same family?
+4. **Verify whether optionality is real.** If the product can be absent, is the client allowed to operate without it? Is "absent" a valid case or a configuration error?
+5. **Compare extending the shared interface vs. splitting capabilities.** Count how many concrete factories, adapters, test doubles, DI configs, and initialization sites must change.
+6. **Evaluate how same-family pairing is preserved.** If splitting into two independent factories, decide how to enforce Windows-with-Windows and Mac-with-Mac. If a combined contract is needed, consider an inherited specialized interface.
+7. **Specify the migration path.** Does the system have external plugins/clients needing version staging? Can the old interface be kept while clients migrate gradually?
+8. **Write tests against the new contract.** Shared factories must still satisfy shared products; factories supporting the new capability need dedicated tests and suite-consistency tests.
 
-Một sơ đồ lựa chọn:
+A decision flowchart:
 
 ~~~mermaid
 flowchart TD
-    A["Cần thêm loại sản phẩm"] --> B{"Mọi họ có cung cấp sản phẩm này theo cùng hợp đồng?"}
-    B -->|Có| C["Xem xét thêm phương thức vào Abstract Factory chung"]
-    B -->|Không| D{"Đây là năng lực có ý nghĩa với một tập họ cụ thể?"}
-    D -->|Có| E["Tách capability thành interface riêng"]
-    E --> F{"Client cần cả năng lực mới và bộ sản phẩm chung cùng họ?"}
-    F -->|Có| G["Cân nhắc interface gộp kế thừa cả hai"]
-    F -->|Không| H["Tiêm interface capability nhỏ"]
-    D -->|Chưa rõ| I["Làm rõ yêu cầu và tính tương đương của sản phẩm"]
-    C --> J["Đánh giá số factory/test/API phải cập nhật"]
+    A["Need to add a product type"] --> B{"Do all families provide this product under the same contract?"}
+    B -->|Yes| C["Consider adding method to shared Abstract Factory"]
+    B -->|No| D{"Is this a meaningful capability for a specific subset of families?"}
+    D -->|Yes| E["Split capability into a separate interface"]
+    E --> F{"Do clients need both the new capability and shared products from the same family?"}
+    F -->|Yes| G["Consider a combined interface extending both"]
+    F -->|No| H["Inject the small capability interface"]
+    D -->|Unclear| I["Clarify requirements and product equivalence"]
+    C --> J["Evaluate how many factories/tests/APIs must update"]
     G --> J
     H --> J
 ~~~
 
-Không có nhánh nào tự động dẫn đến một cấu trúc duy nhất. Một ứng dụng nhỏ với hai biến thể thường có chi phí cấu hình khác hệ thống plugin hàng chục nhà cung cấp được phát hành độc lập.
+No branch automatically leads to a single structure. A small app with two variants typically has different configuration overhead than a plugin ecosystem with dozens of independently released providers.
 
-## 10. So sánh chi phí thay đổi bằng một tình huống giả định
+## 10. Comparing change cost with a hypothetical scenario
 
-Giả sử có **năm** họ GUI, nhưng chỉ **hai** họ hỗ trợ native menu bar. Có ba hướng cần cân nhắc:
+Suppose there are **five** GUI families, yet only **two** support a native menu bar. Three directions are worth weighing:
 
-| Hướng | Công việc chính | Chi phí/rủi ro đặc trưng |
+| Direction | Main work | Characteristic cost/risk |
 | --- | --- | --- |
-| Thêm `createNativeMenuBar()` vào `GUIFactory` | Cập nhật interface và cả 5 concrete factory | 3 factory không áp dụng vẫn phải xử lý phương thức; client phải hiểu ngoại lệ |
-| Tách `NativeMenuBarFactory` riêng | Thêm interface, cập nhật 2 họ hỗ trợ và nơi lắp ráp client | Cần bảo toàn cặp factory cùng họ nếu client nhận hai dependency riêng |
-| Tách capability và thêm `DesktopGUIFactory` gộp | Thêm hai interface nhỏ, cập nhật 2 họ hỗ trợ, cấp đúng type cho client desktop | Thêm mức abstraction và cần quy ước rõ thế nào là “desktop” |
+| Add `createNativeMenuBar()` to `GUIFactory` | Update the interface and all 5 concrete factories | 3 non-applicable factories still must handle the method; clients must understand the exception |
+| Split out `NativeMenuBarFactory` separately | Add interface, update 2 supporting families and client wiring | Must preserve same-family factory pairing if a client takes two separate dependencies |
+| Split capability and add combined `DesktopGUIFactory` | Add two small interfaces, update 2 supporting families, pass right type to desktop clients | Adds an abstraction layer and requires clear conventions for what "desktop" means |
 
-**Số factory liên quan là chỉ số ban đầu, không phải tổng chi phí.** Có thể ước lượng:
+**The number of involved factories is a starting indicator, not total cost.** You can approximate:
 
 \[
 C_{\text{change}} \approx C_{\text{API}}
@@ -645,64 +645,64 @@ C_{\text{change}} \approx C_{\text{API}}
   + C_{\text{release}}
 \]
 
-Chi phí `C_{\text{API}}` gồm thiết kế/chuyển đổi hợp đồng; tổng `C_{\text{affected factory}}` bao gồm thời gian viết, sửa mock và kiểm tra implementation; `C_{\text{integration}}` là wiring, DI, ghép cùng họ; `C_{\text{release}}` là phối hợp phiên bản/module nếu có.
+The cost `C_{\text{API}}` covers contract design/migration; the sum `C_{\text{affected factory}}` covers writing, updating mocks, and verifying implementations; `C_{\text{integration}}` covers wiring, DI, and same-family pairing; `C_{\text{release}}` covers version/module coordination if applicable.
 
-**Số liệu giả định minh họa**, không phải kết quả đo đạc:
+**Hypothetical illustrative figures**, not measured benchmarks:
 
-| Khoản việc | Mở rộng chung | Tách capability + interface gộp |
+| Work item | Shared extension | Capability split + combined interface |
 | --- | ---: | ---: |
-| Thiết kế hợp đồng | 1 giờ | 3 giờ |
-| Sửa factory hỗ trợ (2 họ) | 4 giờ | 4 giờ |
-| Sửa factory không hỗ trợ (3 họ) | 3 giờ | 0 giờ |
-| Test và test double | 3 giờ | 2 giờ |
-| Điều chỉnh điểm khởi tạo | 1 giờ | 2 giờ |
-| **Tổng giả định** | **12 giờ** | **11 giờ** |
+| Contract design | 1 hour | 3 hours |
+| Update supporting factories (2 families) | 4 hours | 4 hours |
+| Update non-supporting factories (3 families) | 3 hours | 0 hours |
+| Tests and test doubles | 3 hours | 2 hours |
+| Adjust initialization sites | 1 hour | 2 hours |
+| **Hypothetical total** | **12 hours** | **11 hours** |
 
-Chênh lệch một giờ chưa đủ để kết luận trong mọi dự án. Nếu các họ tiếp tục phát triển không đồng đều, chi phí thay đổi interface chung có thể lặp lại ở các đợt sau. Ngược lại, nếu hầu hết họ sắp hỗ trợ sản phẩm mới, việc tách có thể chỉ khiến architecture phức tạp hơn. Hãy ghi lại giả định và cập nhật khi xuất hiện dữ liệu từ những thay đổi thực tế.
+A one-hour difference is not enough to generalize across all projects. If families continue diverging, the cost of modifying the shared interface may repeat in future iterations. Conversely, if most families are about to support the new product, splitting may merely complicate the architecture. Record your assumptions and update them as real change data emerges.
 
-## 11. Những cách thay thế cần cân nhắc
+## 11. Alternatives to consider
 
-### 11.1. Mọi họ đều có một năng lực tương đương ở mức abstraction cao hơn
+### 11.1. Every family has an equivalent capability at a higher abstraction level
 
-Đôi khi tên `NativeMenuBar` quá gắn với desktop. Nếu yêu cầu thực sự là “cung cấp điểm điều hướng chính”, cả Web và desktop có thể cung cấp `NavigationComponent` với hình thức khác nhau. Khi đó, **mọi họ** có thể triển khai một loại sản phẩm chung có ý nghĩa.
+Sometimes the name `NativeMenuBar` is overly tied to desktop. If the actual requirement is "provide a primary navigation anchor," both Web and desktop can provide a `NavigationComponent` in different forms. Then **every family** can meaningfully implement a shared product type.
 
-Tuy nhiên, không nên đổi tên chỉ để buộc các hành vi rất khác nhau vào cùng interface. Cần chứng minh client có thể dùng `NavigationComponent` mà không phải viết lại nhiều `instanceof` hoặc phân nhánh theo nền tảng.
+However, do not rename things just to force very different behaviors into one interface. You must demonstrate that clients can use `NavigationComponent` without writing lots of `instanceof` checks or platform branches.
 
-### 11.2. Chỉ một client cần capability, không cần cả bộ sản phẩm
+### 11.2. Only one client needs the capability, not the entire product suite
 
-Nếu một dịch vụ chuyên tạo native menu chỉ cần `NativeMenuBar`, tiêm `NativeMenuBarFactory` độc lập có thể đủ. Không cần buộc dịch vụ ấy biết `Button` và `Checkbox` thông qua `DesktopGUIFactory`.
+If a dedicated service for creating native menus only needs `NativeMenuBar`, injecting an independent `NativeMenuBarFactory` may suffice. Do not force that service to know about `Button` and `Checkbox` via `DesktopGUIFactory`.
 
-### 11.3. Capability phát hiện được ở runtime
+### 11.3. Capability discoverable at runtime
 
-Với plugin được cài động, đôi khi không biết khả năng tại compile time. Có thể có registry/cơ chế tìm `NativeMenuBarFactory` và trả về `Optional<NativeMenuBarFactory>` ở ranh giới điều phối. Cách này có thêm trách nhiệm xử lý “không tìm thấy” nhưng không bắt mỗi `GUIFactory` giả hỗ trợ menu. Nếu một client không thể hoạt động thiếu menu, hãy từ chối cấu hình sớm thay vì im lặng bỏ qua.
+With dynamically installed plugins, capabilities are sometimes unknown at compile time. You can have a registry or lookup mechanism for `NativeMenuBarFactory` returning `Optional<NativeMenuBarFactory>` at the orchestration boundary. This adds responsibility for handling "not found" without forcing every `GUIFactory` to fake menu support. If a client cannot operate without a menu, reject the configuration early rather than silently ignoring it.
 
-### 11.4. Một số nền tảng có fallback đúng nghĩa
+### 11.4. Some platforms have a genuine fallback
 
-Ví dụ ứng dụng yêu cầu “hiển thị menu điều hướng”, không nhất thiết là native. Nếu fallback Web menu có hành vi đáp ứng cùng một hợp đồng sản phẩm, việc tạo sản phẩm Web hợp lệ có thể tốt hơn tách capability. Yếu tố quyết định là **hợp đồng chức năng**, không phải tên hệ điều hành.
+For example, the app requires "displaying a navigation menu," not strictly a native one. If a Web menu fallback behaves in a way that satisfies the same product contract, creating a valid Web product may be better than splitting capabilities. The deciding factor is the **functional contract**, not the operating system name.
 
-### 11.5. Không nhất thiết áp dụng Abstract Factory cho một năng lực duy nhất
+### 11.5. Abstract Factory is not mandatory for a single capability
 
-Nếu chỉ có **một loại sản phẩm độc lập**, một provider, DI binding hoặc factory đơn giản có thể rõ hơn. Abstract Factory có giá trị nhất khi thiết kế cần **tạo một nhóm loại sản phẩm liên quan** và chuyển giữa các họ một cách nhất quán.
+If there is only **one independent product type**, a provider, DI binding, or simple factory may be clearer. Abstract Factory shines brightest when the design needs to **create a group of related product types** and switch between families consistently.
 
-## 12. Kế hoạch chuyển đổi từ factory chung đã phình to
+## 12. Migration plan from an overgrown shared factory
 
-Giả sử codebase đã thêm `createNativeMenuBar()` vào `GUIFactory` và Web đang ném `UnsupportedOperationException`. Một hướng refactor có kiểm soát:
+Suppose the codebase already added `createNativeMenuBar()` to `GUIFactory` and Web is throwing `UnsupportedOperationException`. A controlled refactoring path:
 
-1. **Xác nhận cách dùng thực tế:** tìm mọi caller của `createNativeMenuBar()`; ghi nơi nào phụ thuộc vào interface chung, nơi nào chỉ hoạt động trên desktop.
-2. **Định nghĩa contract capability:** thêm `NativeMenuBarFactory` và, nếu hữu ích, `DesktopGUIFactory`. Ghi rõ kết quả khác `null` và khả năng hỗ trợ.
-3. **Cho các factory desktop implement contract mới:** Windows/macOS trả sản phẩm phù hợp; giữ code gọi chung hiện tại khi đang chuyển đổi.
-4. **Chuyển client theo năng lực:** màn hình chung chỉ nhận `GUIFactory`, màn hình desktop nhận `DesktopGUIFactory`, client menu độc lập nhận `NativeMenuBarFactory`.
-5. **Cập nhật composition root và DI:** cấp cùng một concrete desktop factory cho client cần một bộ sản phẩm nhất quán; không tạo cặp Windows/Mac lệch nhau.
-6. **Viết test hợp đồng:** mọi `GUIFactory` vẫn tạo `Button` và `Checkbox`; mọi `DesktopGUIFactory` tạo thêm `NativeMenuBar` đúng họ.
-7. **Loại bỏ method sai ranh giới khỏi interface chung** sau khi không còn caller lệ thuộc và đã đánh giá yêu cầu tương thích phiên bản/module. Với API công khai, có thể cần adapter hoặc kỳ phát hành breaking change.
+1. **Confirm actual usage:** find all callers of `createNativeMenuBar()`; note which depend on the shared interface and which run only on desktop.
+2. **Define capability contracts:** add `NativeMenuBarFactory` and, if useful, `DesktopGUIFactory`. Document non-`null` results and support semantics.
+3. **Have desktop factories implement the new contract:** Windows/macOS return matching products; keep existing shared callers intact during transition.
+4. **Migrate clients by capability:** common screens accept only `GUIFactory`, desktop screens accept `DesktopGUIFactory`, and standalone menu clients accept `NativeMenuBarFactory`.
+5. **Update the composition root and DI:** provide the same concrete desktop factory to clients needing a consistent product suite; never pair mismatched Windows/Mac instances.
+6. **Write contract tests:** every `GUIFactory` still creates `Button` and `Checkbox`; every `DesktopGUIFactory` additionally creates a same-family `NativeMenuBar`.
+7. **Remove the misplaced method from the shared interface** once no callers depend on it and module/version compatibility requirements have been evaluated. For public APIs, an adapter or breaking-change release window may be necessary.
 
-Điểm then chốt là **đổi cả hợp đồng và cách các client lấy dependency**. Chỉ tạo thêm `NativeMenuBarFactory` nhưng vẫn để mọi màn hình gọi `GUIFactory.createNativeMenuBar()` thì chưa giải quyết được vấn đề gốc.
+The key point is **changing both the contract and how clients obtain dependencies**. Simply creating `NativeMenuBarFactory` while leaving screens calling `GUIFactory.createNativeMenuBar()` does not solve the root issue.
 
-## 13. Kiểm thử sau khi tách factory theo năng lực
+## 13. Testing after splitting factories by capability
 
-Nên có hai lớp kiểm tra: **hợp đồng sản phẩm chung** và **khả năng desktop**.
+There should be two test layers: **shared product contract** and **desktop capability**.
 
-Các kiểm tra JUnit Jupiter dưới đây dựa trên các class trong file `Demo.java` ở mục 6. Trong dự án thật, đặt test cùng package với các kiểu package-private hoặc tách kiểu cần dùng ra file `public` thích hợp.
+The JUnit Jupiter tests below are based on the classes in `Demo.java` from Section 6. In a real project, place the test in the same package as package-private types or extract the needed types into appropriate `public` files.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -747,60 +747,60 @@ class FactoryCapabilityTest {
 }
 ~~~
 
-Test này cố tình **không gọi `createNativeMenuBar()` trên `WebGUIFactory`**: đó không phải phần của hợp đồng mà Web cam kết. Sự phân tách này giúp test tránh phát minh phương thức giả hoặc kỳ vọng ngoại lệ để kiểm tra điều vốn không áp dụng.
+This test intentionally **does not call `createNativeMenuBar()` on `WebGUIFactory`**: that is not part of the contract Web promises. This separation spares tests from inventing dummy methods or expecting exceptions to test something that does not apply.
 
-Hãy kiểm tra thêm **đặc tính của sản phẩm**, không chỉ biến thể gắn nhãn. Ví dụ một menu Windows thật cần hoạt động cùng cơ chế giao diện Windows, và các sản phẩm không được chia sẻ trạng thái không an toàn giữa các màn hình. `platform()` ở ví dụ chỉ là phương tiện quan sát, chưa đủ chứng minh mọi tương tác thực tế đúng.
+Also test **product properties**, not just labeled variants. For example, a real Windows menu must work with the Windows UI mechanism, and products must not share unsafe mutable state across screens. `platform()` in the example is merely an observation aid, insufficient to prove all real interactions work properly.
 
-### Kiểm thử trường hợp ghép nhầm họ
+### Testing for mismatched-family pairing
 
-Với phương án tách hai factory độc lập, unit test của từng factory **không phát hiện** composition root chọn Windows cho nút nhưng Mac cho menu. Cần có kiểm thử tích hợp điểm lắp ráp, hoặc sử dụng `DesktopGUIFactory` như phương án gộp nếu client luôn cần bộ sản phẩm cùng họ.
+With two independent split factories, unit tests on each factory **do not catch** a composition root picking Windows for buttons and Mac for menus. You need wiring integration tests, or use `DesktopGUIFactory` as a combined contract if clients always require a same-family product suite.
 
-Ngược lại, `DesktopGUIFactory` không ngăn lập trình viên **viết sai một concrete factory**. Vẫn phải kiểm tra từng concrete factory tạo đúng các thành viên trong họ.
+Conversely, `DesktopGUIFactory` does not stop a developer from **implementing a concrete factory incorrectly**. You must still verify that each concrete factory creates the right members of its family.
 
-## 14. Bài tập phân tích
+## 14. Analysis exercises
 
-### Tình huống A — Tính năng đặc thù theo nền tảng
+### Scenario A — Platform-specific feature
 
-Một `DocumentFactory` chung tạo `Editor` và `Viewer` cho Windows, Web và Android. Chỉ Android cần thêm `ShareSheet` gốc của hệ điều hành.
+A shared `DocumentFactory` creates `Editor` and `Viewer` for Windows, Web, and Android. Only Android needs an OS-native `ShareSheet`.
 
-**Yêu cầu:** lập ma trận sản phẩm × nền tảng và giải thích vì sao `createShareSheet()` có thể thuộc `AndroidShareFactory` riêng. Client nào nên nhận factory năng lực? Nếu một màn hình Android cần cả `Editor` và `ShareSheet` cùng cấu hình, có nên tạo interface gộp không?
+**Task:** build a product × platform matrix and explain why `createShareSheet()` could belong to a separate `AndroidShareFactory`. Which client should receive the capability factory? If an Android screen needs both `Editor` and `ShareSheet` from the same configuration, should a combined interface be created?
 
-### Tình huống B — Khả năng thiếu do chưa làm xong
+### Scenario B — Missing capability due to unfinished work
 
-Một nhóm muốn tách `createTextField()` ra vì Web chưa kịp triển khai, mặc dù yêu cầu sản phẩm quy định **mọi nền tảng đều phải có text field**.
+A team wants to split out `createTextField()` because Web has not implemented it yet, even though product requirements state **every platform must have a text field**.
 
-**Yêu cầu:** phân biệt **thiếu implementation** và **không có khả năng**. Trong trường hợp này, giữ `createTextField()` trong `GUIFactory` có thể tạo động lực hoàn tất hợp đồng đúng cho mọi họ.
+**Task:** distinguish **missing implementation** from **lack of capability**. In this case, keeping `createTextField()` in `GUIFactory` can incentivize completing the proper contract for every family.
 
-### Tình huống C — Chọn interface cho client
+### Scenario C — Choosing interfaces for clients
 
-Cho ba client: `SimpleScreen` chỉ cần `Button` và `Checkbox`; `TrayMenuService` chỉ cần native menu; `DesktopShell` phải tạo cả ba loại sản phẩm cùng nền tảng.
+Given three clients: `SimpleScreen` needs only `Button` and `Checkbox`; `TrayMenuService` needs only a native menu; `DesktopShell` must create all three product types for the same platform.
 
-**Yêu cầu:** chọn tham số constructor cho mỗi client trong số `GUIFactory`, `NativeMenuBarFactory` và `DesktopGUIFactory`. Giải thích trường hợp nào có nguy cơ trộn hai họ nếu nhận hai factory độc lập.
+**Task:** choose the constructor parameter for each client from `GUIFactory`, `NativeMenuBarFactory`, and `DesktopGUIFactory`. Explain which case risks mixing two families if given two independent factories.
 
-### Tình huống D — Phát hiện lỗi định nghĩa hợp đồng
+### Scenario D — Spotting a contract-definition bug
 
-Một concrete factory Web implement `createNativeMenuBar()` bằng cách trả `null`; client gọi `factory.createNativeMenuBar().show()`.
+A Web concrete factory implements `createNativeMenuBar()` by returning `null`; the client calls `factory.createNativeMenuBar().show()`.
 
-**Yêu cầu:** nêu lỗi runtime có thể gặp, chi phí khi caller phải kiểm tra `null`, và cách thay đổi interface để client Web không bao giờ được hứa có native menu bar.
+**Task:** identify the runtime error that can occur, the cost of forcing callers to check for `null`, and how to change the interface so Web clients are never promised a native menu bar.
 
-### Tình huống E — Nguy cơ tách quá mức
+### Scenario E — Risk of over-splitting
 
-Tất cả năm nền tảng của ứng dụng đều cần `Button`, `Checkbox` và `TextField`, và các sản phẩm phải theo cùng theme. Một nhóm đề xuất ba factory độc lập vì “interface càng nhỏ càng tốt”.
+All five platforms of an application need `Button`, `Checkbox`, and `TextField`, and products must match the same theme. One team proposes three independent factories because "smaller interfaces are always better."
 
-**Yêu cầu:** giải thích vì sao một `GUIFactory` chung vẫn có thể phù hợp hơn nếu nó thể hiện một họ sản phẩm thống nhất; chỉ ra chi phí bảo toàn tính tương thích khi chia tách.
+**Task:** explain why a shared `GUIFactory` may still be more appropriate when it represents a unified product family; point out the cost of preserving compatibility when splitting them up.
 
-## 15. Checklist trước khi chọn phương án
+## 15. Checklist before choosing an option
 
-- [ ] Đã xác định rõ sản phẩm mới là **loại sản phẩm chung** hay **năng lực chỉ một tập họ hỗ trợ**.
-- [ ] Đã phân biệt **không áp dụng** với **chưa hiện thực** trong ma trận họ sản phẩm.
-- [ ] Không buộc factory thiếu năng lực phải trả `null`, no-op hoặc ném ngoại lệ chỉ để đáp ứng một interface quá rộng.
-- [ ] Đã mô tả đúng hợp đồng chức năng; không đổi tên sản phẩm để che giấu sự khác biệt thực chất.
-- [ ] Client chung phụ thuộc phần `GUIFactory` thực sự có ở mọi họ.
-- [ ] Client chuyên biệt nhận factory nhỏ theo năng lực mà nó sử dụng.
-- [ ] Nếu client cần cả sản phẩm chung và riêng **cùng họ**, đã có cách lắp ráp nhất quán hoặc interface gộp `DesktopGUIFactory`.
-- [ ] Đã ước lượng số concrete factory, adapter, mock/test double, client và cấu hình triển khai chịu tác động.
-- [ ] Đã xác định cách xử lý tương thích API khi thay đổi interface đang được dùng ở nhiều module.
-- [ ] Có kiểm thử cho **hợp đồng chung**, **hợp đồng capability** và **tính nhất quán sản phẩm của từng concrete factory**.
-- [ ] Đã cân nhắc chi phí abstraction mới so với nhu cầu phát triển hiện tại và tương lai.
+- [ ] Clearly determined whether the new product is a **shared product type** or a **capability supported by only a subset of families**.
+- [ ] Distinguished **not applicable** from **not yet implemented** in the product-family matrix.
+- [ ] Not forcing factories lacking a capability to return `null`, no-op, or throw exceptions just to satisfy an overly broad interface.
+- [ ] Described the functional contract accurately; did not rename a product to hide substantive differences.
+- [ ] Shared clients depend on the `GUIFactory` part actually present across all families.
+- [ ] Specialized clients receive the small factory matching the capability they use.
+- [ ] If a client needs both shared and specialized products **from the same family**, ensured consistent wiring or a combined `DesktopGUIFactory` interface.
+- [ ] Estimated the number of affected concrete factories, adapters, mocks/test doubles, clients, and deployment configs.
+- [ ] Determined how to handle API compatibility when modifying an interface used across multiple modules.
+- [ ] Included tests for **the shared contract**, **capability contracts**, and **product consistency within each concrete factory**.
+- [ ] Weighed the cost of new abstractions against current and future evolution needs.
 
-**Ghi nhớ:** Khi thêm một loại sản phẩm vào Abstract Factory, **hãy hỏi trước liệu tất cả họ có thật sự cần và có thể tạo ra sản phẩm đó theo cùng một hợp đồng hay không**. Nếu chỉ một tập họ có năng lực ấy, việc tách factory theo năng lực giúp interface chính xác hơn và tránh kéo các implementation không liên quan vào thay đổi. Khi nhiều sản phẩm phải luôn thuộc cùng biến thể, có thể dùng một interface factory chuyên biệt **gộp các năng lực cần thiết** để bảo toàn ý nghĩa của Abstract Factory.
+**Takeaway:** When adding a product type to Abstract Factory, **first ask whether every family truly needs and can create that product under the same contract**. If only a subset of families has that capability, splitting factories by capability keeps interfaces accurate and avoids dragging unrelated implementations into changes. When multiple products must always belong to the same variant, a specialized factory interface **combining the required capabilities** preserves the core intent of Abstract Factory.

@@ -1,89 +1,89 @@
-# Thứ tự advice trong trường hợp có nhiều lớp can thiệp
+# Advice Ordering When Multiple Interception Layers Exist
 
-Khi chỉ có một advice ở một điểm nối (join point), ta có thể hình dung đơn giản: mã **before** chạy trước nghiệp vụ, mã **after** chạy sau nghiệp vụ. Nhưng trong lập trình hướng khía cạnh (**Aspect-Oriented Programming – AOP**), một join point có thể được nhiều aspect hoặc nhiều advice cùng chọn. Lúc đó, câu hỏi quan trọng không còn chỉ là “advice nào chạy?” mà còn là **“chạy theo thứ tự nào, cái nào bao ngoài cái nào, và kết quả sẽ ra sao nếu một lớp chặn, ném lỗi hoặc thay đổi kết quả?”**.
+When there is only one advice at a join point, it is easy to picture: **before** code runs prior to business logic, and **after** code runs after business logic. However, in Aspect-Oriented Programming (**AOP**), a single join point can be selected by multiple aspects or multiple advices simultaneously. Then the critical question is no longer merely "which advice runs?" but also **"in what order do they run, which one wraps which, and what happens if one layer blocks, throws an error, or changes the result?"**.
 
-Đây không chỉ là vấn đề thứ tự dòng log. Thứ tự có thể quyết định kiểm tra quyền xảy ra trước hay sau khi mở giao dịch, phép đo thời gian có bao gồm kiểm tra quyền không, ngoại lệ có đi tới lớp rollback không, và dữ liệu nào được ghi lại khi nghiệp vụ thất bại.
+This is not just an issue of log line ordering. Ordering can decide whether access checks occur before or after opening a transaction, whether timing measurements include authorization checks, whether exceptions reach the rollback layer, and what data gets recorded when business logic fails.
 
-Bài viết trình bày các quy tắc tư duy tổng quát, dùng mô hình advice lồng nhau và ví dụ Java 17 có thể chạy độc lập. **Không tồn tại một thứ tự mặc định phổ quát cho mọi hệ thống AOP.** Cú pháp khai báo độ ưu tiên, cách kết hợp advice, xử lý trường hợp đồng mức và một số ngữ nghĩa phụ thuộc vào mô hình join point/weaving của công cụ cụ thể.
+This article presents general reasoning principles using a nested-advice model and a standalone runnable Java 17 example. **There is no universal default order across all AOP systems.** Precedence declaration syntax, how advices combine, tie-breaking rules, and certain semantics depend on the specific tool's join point and weaving model.
 
-## 1. Từ một advice đến nhiều lớp can thiệp
+## 1. From one advice to multiple interception layers
 
-Trong AOP:
+In AOP:
 
-- **Join point** là một điểm thực thi được mô hình hỗ trợ can thiệp, chẳng hạn method call hoặc method execution.
-- **Pointcut** chọn tập join point mà một advice/aspect quan tâm.
-- **Advice** là xử lý bổ sung trước, sau hoặc bao quanh điểm đó.
-- **Aspect** nhóm các pointcut, advice và trạng thái liên quan tới một mối quan tâm cắt ngang.
-- **Weaving/combination** quyết định cách hành vi bổ sung được kết hợp với luồng nghiệp vụ.
+- **Join point** is an execution point where the model supports interception, such as a method call or method execution.
+- **Pointcut** selects the set of join points an advice/aspect cares about.
+- **Advice** is additional processing before, after, or around that point.
+- **Aspect** groups pointcuts, advice, and state related to a cross-cutting concern.
+- **Weaving/combination** determines how additional behavior is combined with the business flow.
 
-Giả sử thao tác `pay()` đồng thời chịu ba mối quan tâm:
+Suppose operation `pay()` is simultaneously subject to three concerns:
 
-1. **Kiểm soát quyền:** từ chối yêu cầu không có quyền thanh toán.
-2. **Giao dịch:** chuẩn bị tài nguyên, commit khi thành công, rollback khi thất bại.
-3. **Quan sát:** ghi log và đo độ trễ.
+1. **Access control:** reject requests lacking payment permission.
+2. **Transaction:** prepare resources, commit on success, roll back on failure.
+3. **Observability:** write logs and measure latency.
 
-Nếu cả ba cùng áp dụng tại một điểm, việc “có cả ba” chưa đủ bảo đảm đúng. Một thứ tự là kiểm tra quyền **trước** khi mở tài nguyên giao dịch; một thứ tự khác là mở giao dịch rồi mới kiểm tra quyền. Cả hai đều có thể được một cơ chế kết hợp tạo ra, nhưng chi phí và ngữ nghĩa khác nhau.
+If all three apply at one point, simply "having all three" is insufficient to guarantee correctness. One order checks authorization **before** opening transaction resources; another order opens the transaction and then checks authorization. Both can be produced by a composition mechanism, yet their costs and semantics differ.
 
-Điều đầu tiên cần xác định là **tập advice thực sự áp dụng**. Hai advice chỉ có thể tranh thứ tự tại một lần thực thi nếu pointcut của chúng đều khớp join point đang xét và cơ chế thật sự can thiệp được tại điểm đó. Quy tắc chọn điểm và quy tắc sắp xếp là **hai trách nhiệm riêng**.
+The first thing to identify is **the set of advices that actually apply**. Two advices can only contend for ordering at an execution if both of their pointcuts match the join point under consideration and the mechanism actually intercepts at that point. Point selection rules and ordering rules are **two separate responsibilities**.
 
-## 2. Tư duy chính: các lớp lồng nhau
+## 2. Core mental model: nested layers
 
-Với các xử lý kiểu **around** có quyền tiếp tục gọi hành vi kế tiếp, một cách hiểu trực quan là tạo các lớp bọc:
+For **around**-style handlers authorized to proceed to the next behavior, an intuitive way to think is creating wrapping layers:
 
 ~~~text
-Bên gọi
+Caller
   |
   v
-[OUTER: kiểm tra quyền]
+[OUTER: access check]
   |
   v
-[MIDDLE: giao dịch]
+[MIDDLE: transaction]
   |
   v
-[INNER: ghi log]
+[INNER: logging]
   |
   v
-[NGHIỆP VỤ]
+[BUSINESS]
   |
   v
-[INNER: kết thúc ghi log]
+[INNER: finish logging]
   |
   v
-[MIDDLE: kết thúc giao dịch]
+[MIDDLE: finish transaction]
   |
   v
-[OUTER: kết thúc]
+[OUTER: finish]
   |
   v
-Bên gọi nhận kết quả/ngoại lệ
+Caller receives result/exception
 ~~~
 
-Đây là **một thứ tự lồng nhau do ta lựa chọn để minh họa**, không phải thứ tự bắt buộc của bất kỳ nền tảng nào.
+This is **one nesting order we chose for illustration**, not a mandatory order on any platform.
 
-Một lớp bao ngoài thường **đi vào trước** lớp bên trong; khi các lớp cho phép gọi tiếp và thực thi bình thường, quá trình kết thúc diễn ra theo chiều **ngược lại**:
+An outer layer generally **enters before** an inner layer; when layers allow proceeding and execute normally, completion unfolds in the **reverse** direction:
 
-- **Đi vào:** Outer → Middle → Inner → nghiệp vụ.
-- **Đi ra:** nghiệp vụ → Inner → Middle → Outer.
+- **Entry:** Outer → Middle → Inner → business.
+- **Exit:** business → Inner → Middle → Outer.
 
-Mẫu này tương tự các lời gọi hàm lồng nhau và cơ chế ngăn xếp (stack), thường được gọi là “vào trước, ra sau” trong cách tổ chức wrapper.
+This pattern mirrors nested function calls and stack mechanics, often called "first in, last out" in wrapper organization.
 
-Tuy nhiên, đừng suy rộng rằng **mọi advice before/after đều được triển khai bằng wrapper**. Hệ thống AOP có thể weave advice ở các điểm trước/sau cụ thể hoặc áp dụng quy tắc ưu tiên riêng. Mô hình lồng nhau ở đây giúp phân tích hành vi; với nền tảng thật, phải xác minh thứ tự theo hợp đồng của nó.
+However, do not overgeneralize that **every before/after advice is implemented as a wrapper**. An AOP system may weave advice at specific pre/post points or apply dedicated precedence rules. The nesting model here helps analyze behavior; on a real platform, verify ordering against its contract.
 
-## 3. Các loại advice và thứ tự trong mỗi nhánh
+## 3. Advice kinds and order in each branch
 
-Các dạng phổ biến theo ý nghĩa:
+Common conceptual forms:
 
-| Advice | Thời điểm | Khi nhiều lớp lồng nhau |
+| Advice | Timing | When multiple layers nest |
 | --- | --- | --- |
-| **Before** | Trước khi phần được can thiệp bắt đầu | Ở mô hình wrapper: outer trước inner |
-| **After returning / success** | Sau khi phần được can thiệp kết thúc bình thường | Inner xử lý thành công rồi outer |
-| **After throwing / error** | Sau khi phần được can thiệp kết thúc bằng ngoại lệ | Inner quan sát lỗi rồi outer, nếu lỗi được truyền tiếp |
-| **After / finally** | Khi thoát phạm vi dù thành công hay thất bại | Inner kết thúc/cleanup trước outer |
-| **Around** | Bao lấy phần thực thi kế tiếp | Có thể thực hiện trước/sau, gọi tiếp, chặn hoặc xử lý kết quả và lỗi |
+| **Before** | Before the intercepted part begins | In wrapper model: outer before inner |
+| **After returning / success** | After the intercepted part ends normally | Inner handles success, then outer |
+| **After throwing / error** | After the intercepted part ends with an exception | Inner observes error, then outer, if error propagates |
+| **After / finally** | When exiting scope whether success or failure | Inner finishes/cleans up before outer |
+| **Around** | Surrounds next execution | Can perform pre/post work, proceed, block, or handle results and errors |
 
-Các tên và khả năng chính xác khác nhau theo cơ chế AOP. Đặc biệt, **after returning không đồng nghĩa finally**; nhánh thành công không chạy khi phần được bao quanh kết thúc bằng ngoại lệ. **After throwing** cũng không được xem như đoạn chạy bắt buộc sau mọi lời gọi; nó gắn với đường lỗi theo hợp đồng.
+Exact names and capabilities vary by AOP mechanism. In particular, **after returning is not synonymous with finally**; the success branch does not run when the enclosed part ends with an exception. **After throwing** should also not be treated as a mandatory block running after every call; it is tied to the error path per contract.
 
-### 3.1 Nhánh thành công
+### 3.1 Success branch
 
 ~~~text
 OUTER before
@@ -98,9 +98,9 @@ OUTER after-success
 OUTER finally
 ~~~
 
-Nếu các lớp cùng có xử lý success và finally, thứ tự cụ thể của **success trước finally** trong đoạn mô tả trên đến từ cấu trúc `try/catch/finally` minh họa ở phần ví dụ. Không tự lấy sơ đồ này làm tuyên bố về ưu tiên giữa các loại advice được khai báo độc lập trong mọi công cụ.
+If layers have both success and finally handling, the specific order **success before finally** in the description above comes from the illustrative `try/catch/finally` structure in the example section. Do not treat this diagram as a claim about precedence among independently declared advice kinds across all tools.
 
-### 3.2 Nhánh thất bại
+### 3.2 Failure branch
 
 ~~~text
 OUTER before
@@ -116,47 +116,47 @@ OUTER finally
 CALLER receives error
 ~~~
 
-Nếu lớp trong **nuốt ngoại lệ và trả về một kết quả bình thường**, lớp ngoài có thể thấy **thành công**, chứ không còn thấy lỗi. Nếu lớp trong ném **ngoại lệ mới**, lớp ngoài thấy ngoại lệ mới. Như vậy, **thứ tự và khả năng thay đổi luồng điều khiển của advice ảnh hưởng trực tiếp tới các nhánh chạy**.
+If an inner layer **swallows the exception and returns a normal result**, an outer layer may see **success**, no longer seeing the error. If an inner layer throws a **new exception**, the outer layer sees the new exception. Thus, **advice ordering and ability to alter control flow directly affect which branches run**.
 
-### 3.3 Vì sao finally có giá trị?
+### 3.3 Why is `finally` valuable?
 
-Các việc như dừng đồng hồ, xóa ngữ cảnh tạm, trả tài nguyên hoặc ghi nhận kết thúc nên được đặt ở cơ chế **được bảo đảm thực thi lúc rời phạm vi tương ứng**. Trong Java, `finally` là một công cụ diễn đạt hành vi này. Tuy nhiên, một lỗi mới ném trong `finally` vẫn có thể che mất ngoại lệ ban đầu hoặc thay đổi kết quả; mã cleanup cần được thiết kế cẩn thận.
+Tasks such as stopping timers, clearing temporary context, releasing resources, or recording completion should be placed in a mechanism **guaranteed to execute when exiting the corresponding scope**. In Java, `finally` is a construct expressing this behavior. Still, a new error thrown inside `finally` can mask the original exception or alter the outcome; cleanup code must be designed carefully.
 
-## 4. Thứ tự trước không nhất thiết trùng thứ tự sau
+## 4. Before order does not necessarily match after order
 
-Một nhầm lẫn phổ biến là:
+A common misconception is:
 
-> “Nếu A chạy trước B, thì A cũng phải chạy trước B ở phần after.”
+> "If A runs before B, then A must also run before B in the after part."
 
-Điều này không đúng với **cấu trúc lồng nhau**. Nếu A bao B, A có thể chạy trước B ở lúc vào, nhưng khi kết thúc thì B chạy phần after/finally trước A.
+This is false in **nested structures**. If A wraps B, A may run before B on entry, yet upon completion B runs its after/finally part before A.
 
 ~~~text
 A.before
   B.before
-    nghiệp vụ
+    business
   B.after
 A.after
 ~~~
 
-Nếu đọc log mà chỉ nhìn các dòng before rồi kết luận thứ tự after phải giống như vậy, người học có thể tưởng rằng công cụ chạy sai. Thực tế, đảo chiều khi thoát là hệ quả thông thường của việc **A bao ngoài B**.
+If someone reads logs looking only at the `before` lines and concludes the `after` order must match, they may think the tool is malfunctioning. In fact, reversing on exit is the natural consequence of **A wrapping B**.
 
-Nên phân biệt hai định nghĩa về ưu tiên:
+Distinguish two definitions of precedence:
 
-- **Thứ tự vào (entry/outer precedence):** A ở ngoài B nên mã trước trong A chạy sớm hơn B.
-- **Thứ tự thoát (exit/unwind order):** A nhận kết quả sau khi B đã hoàn thành phần hậu xử lý.
+- **Entry order (entry/outer precedence):** A is outside B, so pre-logic in A runs earlier than B.
+- **Exit order (exit/unwind order):** A receives control after B has completed its post-processing.
 
-Một số mô hình AOP định nghĩa quan hệ ưu tiên theo kiểu **lớp nào có precedence cao hơn sẽ bao ngoài**; các mô hình khác có thể đặt quy tắc cụ thể cho từng loại advice. Chỉ khi biết chính xác mô hình của nền tảng mới kết luận thứ tự từng phần.
+Some AOP models define precedence as **higher-precedence layers wrap outside lower-precedence ones**; other models define specific rules per advice type. Only when you know the exact platform model can you conclude the order of each part.
 
-## 5. Ví dụ Java 17 chạy độc lập: ba lớp advice
+## 5. Standalone runnable Java 17 example: three advice layers
 
-Chương trình sau **tự tổ chức các lớp bọc bằng Java** nhằm mô phỏng *ngữ nghĩa nhiều around advice* mà không cần một thư viện AOP cụ thể. Nó minh họa:
+The following program **manually composes Java wrapper layers** to simulate *multiple-around-advice semantics* without needing a specific AOP library. It demonstrates:
 
-- Thứ tự đi vào `SEC → TX → LOG`.
-- Thứ tự đi ra `LOG → TX → SEC`.
-- Sự khác nhau giữa đường thành công và đường ném ngoại lệ.
-- `finally` của từng lớp vẫn chạy khi phần nằm trong nó ném lỗi.
+- Entry order `SEC → TX → LOG`.
+- Exit order `LOG → TX → SEC`.
+- Differences between the success path and the exception path.
+- Each layer's `finally` still running when what lies inside it throws an error.
 
-Lưu thành file `AdviceOrderDemo.java`:
+Save as file `AdviceOrderDemo.java`:
 
 ~~~java
 public class AdviceOrderDemo {
@@ -212,14 +212,14 @@ public class AdviceOrderDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng Java 17+:
+Compile and run with Java 17+:
 
 ~~~bash
 javac AdviceOrderDemo.java
 java AdviceOrderDemo
 ~~~
 
-Stdout chính xác theo đoạn mã:
+Exact stdout from this code:
 
 ~~~text
 CASE good
@@ -248,55 +248,55 @@ SEC FINALLY
 CALLER bad request
 ~~~
 
-### 5.1 Vì sao thứ tự ra lại đảo chiều?
+### 5.1 Why is the exit order reversed?
 
-Trong `run`, `layer("LOG", business)` là lớp trong cùng; `layer("TX", withLog)` bọc ngoài nó; và `layer("SEC", withTransaction)` là lớp ngoài cùng. Gọi `withSecurity.call()` thực hiện:
+In `run`, `layer("LOG", business)` is the innermost layer; `layer("TX", withLog)` wraps outside it; and `layer("SEC", withTransaction)` is the outermost layer. Calling `withSecurity.call()` executes:
 
-1. In `SEC BEFORE`.
-2. Gọi tiếp vào `TX`, in `TX BEFORE`.
-3. Gọi tiếp vào `LOG`, in `LOG BEFORE`.
-4. Gọi phần `business`.
-5. Phần `LOG` nhận kết quả hoặc lỗi, chạy khối `finally`.
-6. Phần `TX` nhận kết quả hoặc lỗi từ `LOG`, chạy `finally`.
-7. Phần `SEC` nhận kết quả hoặc lỗi từ `TX`, chạy `finally`.
+1. Prints `SEC BEFORE`.
+2. Calls into `TX`, printing `TX BEFORE`.
+3. Calls into `LOG`, printing `LOG BEFORE`.
+4. Calls `business`.
+5. `LOG` receives the result or error and runs `finally`.
+6. `TX` receives the result or error from `LOG` and runs `finally`.
+7. `SEC` receives the result or error from `TX` and runs `finally`.
 
-Đây là **ngăn xếp các lời gọi**. Khi xảy ra ngoại lệ, các `catch` và `finally` tương ứng được xử lý từ phạm vi trong ra ngoài, trừ khi một lớp đã bắt và biến đổi lỗi.
+This is the **call stack**. When an exception occurs, the corresponding `catch` and `finally` blocks run from the inner scope outward, unless a layer catches and transforms the error.
 
-### 5.2 Ví dụ không có một cơ chế kiểm tra quyền hay giao dịch thật
+### 5.2 The example has no real permission check or transaction mechanism
 
-Các tên `SEC` và `TX` chỉ đặt nhãn cho lớp bọc để người đọc nhìn thấy thứ tự. Chương trình **không xác thực quyền**, **không mở/commit/rollback giao dịch**. Muốn tạo aspect thật cho những chức năng đó phải có chính sách, tài nguyên và các ranh giới thực thi cụ thể.
+The names `SEC` and `TX` are merely labels on wrapper layers so readers can see the order. The program **does not authenticate permissions** and **does not open/commit/roll back transactions**. Building real aspects for those functions requires policies, resources, and concrete execution boundaries.
 
-Chương trình cũng không đăng ký pointcut, không tự weave bytecode và không chứng minh thứ tự mặc định của bất kỳ nền tảng AOP nào. Mô hình wrapper này minh họa rõ một **thứ tự do người thiết kế chủ động ghép**, để phân tích hành vi trước khi chuyển sang cú pháp công cụ thật.
+Nor does the program register pointcuts, automatically weave bytecode, or prove the default order of any AOP platform. This wrapper model clearly illustrates an **order intentionally composed by the designer**, to analyze behavior before moving to real tool syntax.
 
-## 6. Nếu thay thứ tự các lớp thì điều gì thay đổi?
+## 6. What changes if layer order is changed?
 
-Giả sử giữ cùng ba xử lý, nhưng đổi từ:
+Suppose we keep the same three handlers, but change from:
 
 ~~~text
 SEC → TX → LOG → BUSINESS
 ~~~
 
-sang:
+to:
 
 ~~~text
 LOG → TX → SEC → BUSINESS
 ~~~
 
-Sự khác nhau không chỉ ở thứ tự in:
+The difference is not merely print order:
 
-- Nếu **SEC ở ngoài cùng** và có thể từ chối trước khi gọi tiếp, yêu cầu không hợp lệ có thể dừng **trước khi TX mở giao dịch**.
-- Nếu **TX ở ngoài SEC**, tài nguyên giao dịch có thể được mở rồi mới bị từ chối, dẫn đến chi phí và nhánh rollback/cleanup phát sinh sớm hơn.
-- Nếu **LOG ở ngoài SEC**, một số lần từ chối có thể được ghi log từ lớp ngoài (nếu lớp log xử lý được lỗi trả về).
-- Nếu **LOG ở trong SEC**, khi SEC từ chối và **không gọi tiếp**, LOG bên trong có thể **không chạy**, nên bộ đếm nằm trong LOG có thể không thấy các lần từ chối.
-- Nếu advice đo thời gian nằm **ngoài TX**, phép đo có thể gồm cả thời gian mở/đóng giao dịch; nằm **trong TX** thì phạm vi đo hẹp hơn.
+- If **SEC is outermost** and can reject before forwarding, invalid requests can stop **before TX opens a transaction**.
+- If **TX is outside SEC**, transaction resources may be opened and then rejected, incurring cost and triggering rollback/cleanup earlier.
+- If **LOG is outside SEC**, rejections can be logged by the outer layer (if the log layer handles the returned error).
+- If **LOG is inside SEC**, when SEC rejects and **does not proceed**, the inner LOG may **not run**, so counters inside LOG may miss rejections.
+- If timing advice sits **outside TX**, measurements may include transaction open/close time; **inside TX**, the measured scope is narrower.
 
-Một thiết kế cần nói rõ **muốn tính những hoạt động nào vào phép đo/log** và **muốn lớp nào có quyền từ chối trước lớp nào**. Thứ tự chỉ có thể được đánh giá là đúng khi gắn với mục tiêu nghiệp vụ và vận hành.
+A design must state **which activities should be included in measurements/logs** and **which layer has authority to reject before which other layer**. Ordering can only be judged correct relative to business and operational goals.
 
-## 7. Before/after riêng rẽ và around không thể gộp máy móc
+## 7. Separate before/after and around cannot be merged mechanically
 
-Trong mô hình wrapper, `before`, `after-success`, `after-error` và `finally` chỉ là các điểm mã nằm trước/sau lệnh gọi tiếp. Nhưng trong một hệ thống AOP thật, chúng có thể là những **advice độc lập** với quy tắc ưu tiên khác nhau.
+In the wrapper model, `before`, `after-success`, `after-error`, and `finally` are simply code spots before/after the forward call. In a real AOP system, however, they can be **independent advices** with different precedence rules.
 
-Ví dụ diễn tả mong muốn:
+Example expressing desired intent:
 
 ~~~text
 Before(Security)
@@ -306,19 +306,19 @@ AfterReturning(Audit)
 AfterFinally(Security)
 ~~~
 
-Đây là **một trình tự mong muốn**, không phải cú pháp/đầu ra mặc định. Ta chưa thể biết nó có đúng với công cụ đang dùng hay không cho tới khi xác nhận:
+This is **a desired sequence**, not default syntax/output. We cannot know whether it holds for the tool in use until we confirm:
 
-1. Security và Audit có cùng khớp điểm đang xét?
-2. Cơ chế có hỗ trợ before, after returning, finally tại loại join point đó?
-3. Có khai báo precedence hay thứ tự advice nào được công cụ hỗ trợ?
-4. Thứ tự áp dụng giữa **các aspect khác nhau** và **nhiều advice trong cùng một aspect** có được định nghĩa riêng không?
-5. Nếu cùng độ ưu tiên hoặc thiếu quan hệ precedence, hành vi có xác định không?
+1. Do Security and Audit match the same point under consideration?
+2. Does the mechanism support before, after returning, and finally at that join point kind?
+3. What precedence or advice ordering declarations does the tool support?
+4. Are ordering rules between **different aspects** and **multiple advices within the same aspect** defined separately?
+5. If priorities tie or no precedence relation exists, is behavior deterministic?
 
-**Đừng suy thứ tự chạy chỉ từ thứ tự dòng source code, thứ tự định nghĩa aspect, thứ tự tên file hoặc thứ tự liệt kê trong Reflection.** Chỉ khi hợp đồng công cụ nêu rõ chúng mới có thể được dùng làm quy tắc.
+**Never infer execution order solely from source line order, aspect definition order, file name order, or Reflection listing order.** Only when the tool's contract explicitly specifies them can they serve as rules.
 
-## 8. Cách chỉ định thứ tự khi nền tảng có hỗ trợ
+## 8. How to specify order when supported by the platform
 
-Các mô hình AOP có thể cung cấp cơ chế **priority**, **precedence**, **ordering**, hoặc quan hệ **trước–sau** giữa aspect/advice. Tên cú pháp và cách diễn giải khác nhau, nên ví dụ dưới dùng giả mã ý định:
+AOP models may offer **priority**, **precedence**, **ordering**, or **before–after** relations between aspects/advices. Syntax names and interpretations vary, so the example below uses intent pseudocode:
 
 ~~~text
 outermost: Security
@@ -329,89 +329,89 @@ effective nesting:
 Security( Transaction( Observability( Business ) ) )
 ~~~
 
-Trình tự này thể hiện thứ tự **lồng nhau**. Nếu một nền tảng dùng số thứ tự, phải đọc kỹ **số lớn hay nhỏ có ưu tiên cao**. Nếu dùng danh sách hoặc quan hệ thứ tự, phải đọc xem nó điều khiển **entry order**, **precedence**, **execution order của before**, hay một ý nghĩa riêng.
+This sequence expresses **nesting** order. If a platform uses numeric order values, read carefully whether **larger or smaller numbers have higher priority**. If it uses lists or ordering relations, verify whether it governs **entry order**, **precedence**, **before execution order**, or a tool-specific meaning.
 
-### 8.1 Quan hệ thứ tự bộ phận và những trường hợp đồng mức
+### 8.1 Partial orders and ties
 
-Không phải mọi mối quan tâm đều cần một thứ tự tổng quát. Ví dụ có thể chỉ bắt buộc `Security` bao ngoài `Transaction`, còn một aspect đo lường độc lập có thể đặt ngoài cả hai hoặc trong tùy mục tiêu. Khi không định nghĩa đầy đủ các quan hệ liên quan, nền tảng có thể có cơ chế tie-break riêng hoặc không bảo đảm thứ tự.
+Not every concern needs a total global order. For instance, you might only require `Security` to wrap `Transaction`, while an independent metrics aspect could sit outside both or inside depending on the goal. When relevant relations are under-specified, the platform may apply its own tie-breaking or leave order unspecified.
 
-Vì vậy nên thiết kế **những quan hệ thứ tự thật sự có ý nghĩa**, và kiểm thử nơi còn khả năng thay đổi.
+Therefore, specify **ordering relations that genuinely matter**, and test where order could still vary.
 
-### 8.2 Tránh yêu cầu vòng mâu thuẫn
+### 8.2 Avoid conflicting circular requirements
 
-Các quy tắc như `A trước B`, `B trước C`, nhưng `C trước A` tạo ra chu trình. Một thứ tự tuyến tính không thể thỏa cả ba. Hệ thống có thể phát hiện lỗi, từ chối cấu hình hoặc áp dụng quy tắc khác; không nên tự suy kết quả. Khi thứ tự aspect ngày càng nhiều, nên vẽ đồ thị phụ thuộc để tránh mâu thuẫn.
+Rules like `A before B`, `B before C`, yet `C before A` form a cycle. A linear order cannot satisfy all three. The system may detect an error, reject configuration, or apply another rule; do not guess the outcome. As aspect ordering grows, draw a dependency graph to avoid contradictions.
 
-### 8.3 Thứ tự ổn định khi thay đổi mã
+### 8.3 Stable ordering as code evolves
 
-Thêm một aspect mới có thể làm thay đổi thứ tự có hiệu lực tại một join point, ngay cả khi mã nghiệp vụ không đổi. Các bài kiểm thử nên kiểm tra **quan hệ chức năng quan trọng** thay vì chỉ so sánh một tập tên advice. Ví dụ: “quyền được kiểm tra trước khi tạo tác dụng phụ” quan trọng hơn “Security có số ưu tiên 10”.
+Adding a new aspect can alter the effective order at a join point even when business code is unchanged. Tests should assert **important functional relationships** rather than merely comparing a static list of advice names. For example, "permissions are checked before side effects occur" matters more than "Security has priority number 10."
 
-## 9. Nhiều advice của cùng một aspect
+## 9. Multiple advices in the same aspect
 
-Một aspect có thể chứa nhiều advice, thậm chí nhiều advice cùng thuộc một loại (ví dụ hai before). Không nên mặc định thứ tự nguồn khai báo của chúng là thứ tự chạy.
+A single aspect can contain multiple advices, even multiple advices of the same kind (e.g., two before advices). Do not assume their source declaration order equals execution order.
 
-Có thể gặp các tình huống:
+Possible cases:
 
-- Mô hình công bố thứ tự trong cùng aspect riêng với thứ tự giữa các aspect.
-- Mô hình cho phép sắp xếp rõ nhiều advice.
-- Thứ tự khi đồng hạng không được bảo đảm, hoặc phụ thuộc cách weaving.
-- Một advice khớp ở call join point, advice khác khớp ở execution join point: trông như cùng một thao tác nghiệp vụ nhưng thực ra tác động tại **hai điểm nối khác nhau**.
+- The model specifies ordering within the same aspect separately from ordering across aspects.
+- The model permits explicitly ordering multiple advices.
+- Tie order is unspecified, or depends on how weaving occurs.
+- One advice matches at a call join point while another matches at an execution join point: looking like the same business operation, yet actually acting at **two distinct join points**.
 
-Nếu hai advice phải nối tiếp có phụ thuộc dữ liệu chặt chẽ, chẳng hạn bước B buộc phải đọc trạng thái do A vừa khởi tạo, đôi khi **gom chúng thành một advice với thứ tự nội bộ rõ ràng** dễ duy trì hơn việc dựa vào thứ tự tình cờ giữa hai advice độc lập.
+If two sequential advices have tight data dependencies—for instance, step B must read state just initialized by A—sometimes **combining them into one advice with explicit internal ordering** is easier to maintain than relying on incidental ordering between two independent advices.
 
-Trường hợp mã xử lý cần logic cụ thể theo trạng thái kết quả, cân nhắc gom nó vào một cấu trúc `try/catch/finally` rõ ràng nếu mô hình hiện tại không đưa ra bảo đảm về thứ tự.
+Where handling logic depends specifically on result states, consider consolidating it into a clear `try/catch/finally` structure if the current model offers no ordering guarantees.
 
-## 10. Các kịch bản làm thứ tự thay đổi luồng thực thi
+## 10. Scenarios where ordering changes execution flow
 
-### 10.1 Before advice ném lỗi hoặc chặn tiếp tục
+### 10.1 Before advice throws or blocks continuation
 
-Một before advice có thể phát hiện dữ liệu sai hoặc không đủ quyền rồi ném ngoại lệ. Khi đó:
+A before advice may detect invalid data or insufficient permissions and throw an exception. In that case:
 
-- Nghiệp vụ chưa chắc được chạy.
-- Những advice nằm **sau điểm từ chối trên đường đi vào** có thể chưa chạy.
-- Các lớp bao ngoài có xử lý lỗi/finally có thể vẫn quan sát được việc từ chối.
-- Không được giả định một `after returning` liên quan đến nghiệp vụ sẽ chạy khi nghiệp vụ chưa thực sự diễn ra.
+- Business logic might never run.
+- Advices sitting **after the rejection point on the entry path** might not run.
+- Outer layers with error/finally handling can still observe the rejection.
+- Do not assume a business-related `after returning` runs when the business logic never actually ran.
 
-Mục tiêu kiểm soát quyền thường yêu cầu việc từ chối diễn ra **trước tác dụng phụ cần bảo vệ**, và mọi lối vào thích hợp đều chịu kiểm tra. Thứ tự advice không thay thế việc xác định đúng phạm vi join point.
+Access-control goals typically require rejection to occur **before protected side effects**, and every valid entry point to be checked. Advice ordering does not substitute for defining the right join point scope.
 
-### 10.2 Around advice bỏ qua `proceed`
+### 10.2 Around advice skips `proceed`
 
-Một around advice có thể quyết định không gọi tiếp (nếu cơ chế cho phép). Khi đó các lớp bên trong và nghiệp vụ không chạy. Điều này có thể được dùng cho caching, circuit breaking hoặc một chính sách bỏ qua có chủ đích, nhưng phải tuân thủ hợp đồng phương thức và không vô tình bỏ qua kiểm tra bắt buộc.
+An around advice can decide not to call proceed (if allowed by the mechanism). Then inner layers and business logic do not run. This can be used for caching, circuit breaking, or an intentional skip policy, yet must respect the method contract and not accidentally bypass mandatory checks.
 
-Nếu lớp cache nằm **ngoài** kiểm tra quyền và trả cache hit mà không gọi tiếp, lớp kiểm tra quyền bên trong sẽ không chạy. Thiết kế đó có thể tạo lỗ hổng nếu dữ liệu cache phải được bảo vệ theo người dùng. Vì vậy cần phân tích rõ **lớp nào có thể short-circuit lớp nào**.
+If a caching layer sits **outside** authorization and returns a cache hit without proceeding, the inner authorization layer will not run. Such a design can open a security hole if cached data must be protected per user. Clearly analyze **which layer can short-circuit which layer**.
 
-### 10.3 Around advice gọi tiếp nhiều lần
+### 10.3 Around advice proceeds multiple times
 
-Khi cơ chế cho phép gọi `proceed` nhiều lần, các advice bên trong và nghiệp vụ có thể thực thi nhiều lần. Điều này có thể hợp lệ cho retry, nhưng có thể tạo tác dụng phụ lặp lại: thanh toán hai lần, tăng counter hai lần hoặc gửi thông báo trùng.
+When the mechanism allows calling `proceed` multiple times, inner advices and business logic can execute multiple times. This can be valid for retries, yet can produce duplicate side effects: charging twice, incrementing counters twice, or sending duplicate notifications.
 
-Một lớp đo lường ở ngoài retry có thể đếm **một yêu cầu logic**, còn lớp ở trong có thể đếm **nhiều lần thử**. Hai phép đo đều có thể đúng, nhưng đơn vị đo khác nhau. Cần ghi rõ tên metrics: `requests` khác `attempts`.
+A metrics layer outside retry may count **one logical request**, whereas a layer inside may count **multiple attempts**. Both measurements can be valid, yet their units differ. Name metrics clearly: `requests` differs from `attempts`.
 
-### 10.4 Advice chuyển đổi ngoại lệ
+### 10.4 Advice transforms exceptions
 
-Giả sử nghiệp vụ ném `IOException`, inner advice bắt rồi trả một đối tượng kết quả thất bại thay vì ném tiếp. Khi đó:
+Suppose business logic throws `IOException`, and an inner advice catches it and returns a failure result object instead of rethrowing. Then:
 
-- Inner advice có thể đi qua nhánh lỗi rồi chuyển thành giá trị bình thường.
-- Outer advice có thể nhìn thấy **lần gọi trả về bình thường**, chạy xử lý success.
-- Một transaction wrapper bên ngoài có thể hiểu đây là thành công nếu nó chỉ rollback khi có ngoại lệ.
+- Inner advice travels through the error branch and converts it into a normal value.
+- Outer advice may observe a **normally returning call**, running its success handler.
+- An outer transaction wrapper may treat this as success if it only rolls back on exceptions.
 
-Vì vậy, khi gắn advice với giao dịch, **không được chỉ dựa vào tên after-error**. Cần biết một lớp có thể nuốt lỗi, đổi loại lỗi hoặc trả dữ liệu thất bại dưới dạng giá trị thường hay không.
+Therefore, when pairing advice with transactions, **do not rely solely on the name after-error**. Know whether any layer can swallow errors, change error types, or return failure data as a normal value.
 
-### 10.5 Advice tự ném ngoại lệ trong phần after/finally
+### 10.5 Advice itself throws in after/finally
 
-Một lỗi phát sinh **sau khi nghiệp vụ thành công** trong inner advice có thể khiến outer advice nhìn thấy lỗi. Ngược lại, một lỗi trong `finally` có thể che mất ngoại lệ gốc. Hệ thống ghi log/metrics và cleanup nên hạn chế các tác dụng phụ gây lỗi, có chính sách rõ việc giữ và báo lỗi thứ cấp, tránh làm sai hợp đồng nghiệp vụ.
+An error raised **after business succeeds** inside an inner advice can cause outer advice to see an error. Conversely, an error in `finally` can mask the original exception. Logging/metrics and cleanup systems should minimize error-prone side effects and establish clear policies for preserving and reporting secondary errors to avoid breaking business contracts.
 
-## 11. Quan sát log và trace không được suy thành thứ tự nghiệp vụ
+## 11. Log and trace observation must not be conflated with business order
 
-Một hệ thống có nhiều luồng, tác vụ bất đồng bộ và bộ ghi log không đồng bộ có thể hiển thị dòng log theo thứ tự khác với **quan hệ happens-before** của một chuỗi xử lý cụ thể. Ngay cả khi wrapper chạy đúng thứ tự, việc lưu/truyền log sang hệ thống ngoài có thể được xếp lịch độc lập.
+A system with multiple threads, async tasks, and asynchronous loggers can display log lines in a different order from the **happens-before relationship** of a concrete processing chain. Even when wrappers execute in the right order, shipping/storing logs to external systems can be scheduled independently.
 
-Do đó:
+Therefore:
 
-- Dùng **correlation ID** hoặc trace ID để nhóm các sự kiện thuộc cùng lần chạy.
-- Khi cần chứng minh thứ tự advice, ghi sự kiện trực tiếp vào một danh sách tuần tự trong một phép thử đồng bộ, thay vì suy từ log của nhiều thread.
-- Phân biệt thứ tự **bắt đầu xử lý**, thứ tự **kết thúc callback**, và thứ tự **dữ liệu hiện ra trên hệ thống log**.
-- Không cho rằng after returning của phương thức trả về `Future`/`CompletionStage` có nghĩa công việc bất đồng bộ đã hoàn tất. Advice sau-return có thể chỉ chạy khi phương thức **trả về đối tượng đại diện kết quả**, trước khi tác vụ hoàn tất. Muốn xử lý lúc hoàn tất cần móc đúng tín hiệu hoàn thành theo cơ chế phù hợp.
-- Không mặc định context gắn với thread tự truyền qua mọi thread hoặc tác vụ nền.
+- Use a **correlation ID** or trace ID to group events belonging to the same run.
+- When proving advice order, record events directly into a sequential list in a synchronous test rather than inferring from multithreaded logs.
+- Distinguish the order of **processing start**, **callback completion**, and **data appearing in the log system**.
+- Do not assume after-returning on a method returning `Future`/`CompletionStage` means the async work finished. After-return advice may run when the method **returns the result handle**, before the task finishes. To act on completion, hook the completion signal via an appropriate mechanism.
+- Do not assume thread-bound context automatically propagates across every thread or background task.
 
-### 11.1 Đo thời gian đặt ở lớp nào?
+### 11.1 Where to place duration timing?
 
 ~~~text
 METRICS(
@@ -423,11 +423,11 @@ METRICS(
 )
 ~~~
 
-Nếu metrics bao ngoài tất cả, thời gian đo có thể bao gồm kiểm tra quyền và xử lý giao dịch. Nếu metrics đặt ngay quanh business, nó có thể **không tính** phần đó. Lúc yêu cầu bị từ chối trước business, metrics bên trong business không chạy, còn metrics bên ngoài có thể ghi độ trễ từ chối. Phạm vi đo cần được **đặt tên chính xác**, không gọi mọi thời gian đo là “thời gian nghiệp vụ”.
+If metrics wraps everything on the outside, measured time may include authorization checks and transaction handling. If metrics wraps right around business logic, it may **exclude** those parts. When a request is rejected before business logic, metrics inside business will not run, whereas outer metrics can record rejection latency. The measured scope must be **named accurately**; do not call every measurement "business time."
 
-## 12. Hệ quả của pointcut và nhiều join point
+## 12. Consequences of pointcuts and multiple join points
 
-Một method call thường dẫn tới một method execution, nhưng không thể luôn coi chúng là **một join point**. Nếu một aspect chọn **call** còn một aspect khác chọn **execution**, cả hai có thể tác động trên cùng thao tác ở hai vị trí khác nhau.
+A method call usually leads to a method execution, yet you cannot always treat them as **one join point**. If one aspect selects **call** and another aspect selects **execution**, both can act on the same operation at two different locations.
 
 ~~~text
 Caller
@@ -439,55 +439,55 @@ Caller
                   +--> method body
 ~~~
 
-Sơ đồ chỉ là trường hợp khái niệm đơn giản. Sự có mặt và thứ tự thực tế phụ thuộc weaving, dispatch, loại lời gọi và những điểm mà mô hình hỗ trợ.
+The diagram is only a simple conceptual case. Actual presence and order depend on weaving, dispatch, call kind, and the points supported by the model.
 
-Các ví dụ dễ gây bất ngờ:
+Examples that often surprise developers:
 
-- Một lời gọi đến nhiều phương thức lồng nhau làm sinh thêm nhiều execution join point.
-- Một advice ghi log gọi helper; helper lại thỏa pointcut, gây **tự can thiệp/đệ quy advice**.
-- Proxy chỉ chặn lời gọi qua proxy; self-invocation trên đối tượng gốc có thể bỏ qua advice proxy.
-- Bridge/synthetic methods hoặc mã sinh có thể xuất hiện trong class file, nhưng một bộ AOP có thể bỏ qua chúng hoặc có quy tắc khác. Không mặc định mọi phương thức có trong Reflection đều tạo execution advice.
-- Constructor, field access, exception handler và các điểm đặc biệt khác chỉ có khi mô hình AOP hỗ trợ chúng.
+- Calling nested methods generates additional execution join points.
+- A logging advice calls a helper; the helper also matches the pointcut, causing **self-interception/advice recursion**.
+- Proxies only intercept calls going through the proxy; self-invocation on the target object can bypass proxy advice.
+- Bridge/synthetic methods or generated code may appear in class files, yet an AOP engine may skip them or apply different rules. Do not assume every method visible via Reflection produces execution advice.
+- Constructors, field access, exception handlers, and other special points exist only when supported by the AOP model.
 
-Một kết luận đúng về thứ tự tại **cùng một điểm và cùng một tập advice** không tự động áp dụng cho các chuỗi điểm nối khác nhau.
+A conclusion valid for ordering at **one point with one set of advices** does not automatically transfer to different join point chains.
 
-## 13. Xử lý nhiều aspect: thiết kế theo bất biến thay vì tên gọi
+## 13. Handling multiple aspects: design by invariants rather than names
 
-### 13.1 Bảo mật và tài nguyên giao dịch
+### 13.1 Security and transaction resources
 
-Bất biến cần giữ: *một yêu cầu bị từ chối không được thực hiện tác dụng phụ được bảo vệ*. Từ đó suy ra cần kiểm tra quyền tại điểm đủ sớm và không bị bỏ qua bởi cache, retry hoặc proxy bypass.
+Invariant to uphold: *a rejected request must not execute protected side effects*. This implies checking permissions early enough and ensuring it cannot be bypassed by caching, retries, or proxy bypass.
 
-Thứ tự mở giao dịch trước/sau kiểm tra quyền tùy mục đích và hợp đồng, nhưng thông thường muốn tránh khởi tạo tài nguyên không cần thiết trước khi biết yêu cầu được phép xử lý. Tuy nhiên, nếu bản thân quá trình kiểm tra quyền yêu cầu một ngữ cảnh giao dịch nhất quán, cần thiết kế ranh giới riêng; không nên áp đặt một thứ tự duy nhất cho mọi hệ thống.
+Whether transactions open before or after permission checks depends on goals and contracts, though normally you avoid allocating unnecessary resources before knowing whether the request is permitted. However, if permission checking itself requires a consistent transactional context, design boundaries specifically; do not impose a single universal order on every system.
 
-### 13.2 Giao dịch và retry
+### 13.2 Transactions and retries
 
-Nếu retry nằm **ngoài transaction**, mỗi lần thử có thể được thực hiện trong giao dịch riêng, nếu cơ chế và cách cấu hình thực sự tạo giao dịch mới cho mỗi attempt. Nếu retry ở **trong cùng một transaction**, nhiều lần thử có thể chia sẻ trạng thái đã bị lỗi, dẫn đến hành vi khác.
+If retry sits **outside the transaction**, each attempt can run in its own transaction, provided the mechanism and configuration actually create a new transaction per attempt. If retry sits **inside the same transaction**, multiple attempts may share already-faulted state, leading to different behavior.
 
-Điều quan trọng là **xác định ranh giới giao dịch và ranh giới lần thử**, không đơn giản chỉ ghi “Retry ưu tiên cao hơn Transaction”. Các lỗi chỉ định rollback, cách đánh dấu transaction không dùng được và tính idempotent của nghiệp vụ phải được xử lý theo hợp đồng thật.
+What matters is **defining transaction boundaries and attempt boundaries**, not merely writing "Retry has higher priority than Transaction." Rollback-triggering errors, marking transactions rollback-only, and business idempotency must be handled per real contract.
 
-### 13.3 Ghi log và bảo mật dữ liệu
+### 13.3 Logging and data security
 
-Đặt logging ngoài kiểm tra quyền có thể giúp quan sát từ chối, nhưng cũng có thể vô tình ghi dữ liệu chưa được phép công bố. Đặt logging trong lớp kiểm tra quyền có thể bảo vệ dữ liệu tốt hơn, nhưng mất sự kiện từ chối. Có thể thiết kế **audit từ chối** với dữ liệu tối thiểu ở phạm vi ngoài và **log nghiệp vụ** ở phạm vi sau xác thực, thay vì cố dùng một advice duy nhất cho mọi nhu cầu.
+Placing logging outside authorization helps observe rejections, yet can also accidentally log unauthorized/unvalidated data. Placing logging inside authorization protects data better, yet misses rejection events. Consider designing a **rejection audit** with minimal data on the outside and **business logging** after authentication, rather than forcing one advice to satisfy every need.
 
-## 14. Kiểm thử thứ tự advice
+## 14. Testing advice ordering
 
-Không nên chỉ kiểm tra “mỗi advice đều đã chạy”. Phải kiểm tra cả **thứ tự, số lần, nhánh và tác dụng quan sát được**.
+Do not only test "every advice ran." Test **order, counts, branches, and observable effects**.
 
-| Kịch bản | Điều cần kiểm chứng |
+| Scenario | What to verify |
 | --- | --- |
-| Nghiệp vụ thành công | Các lớp vào và ra theo thứ tự kỳ vọng; kết quả không bị thay đổi trái ý |
-| Nghiệp vụ ném lỗi | Nhánh error/finally đúng; ngoại lệ được truyền tiếp hoặc chuyển đổi theo hợp đồng |
-| Before chặn | Những lớp bên trong không chạy; cleanup lớp ngoài thực hiện nếu cần |
-| Around không gọi tiếp | Không tự giả định nghiệp vụ/advice bên trong đã chạy |
-| Retry gọi tiếp nhiều lần | Đếm đúng số attempt và số request logic |
-| Inner nuốt lỗi | Outer nhìn đúng tín hiệu success hoặc trạng thái lỗi đã chuyển đổi |
-| After/finally ném lỗi | Không vô tình che lỗi ban đầu ngoài chính sách |
-| Hai advice đồng ưu tiên | Nếu nền tảng không bảo đảm thứ tự, không đặt bất biến phụ thuộc vào thứ tự đó |
-| Nhiều join point | Biết đây là call hay execution và phạm vi weave có bao phủ tất cả đường gọi không |
-| Bất đồng bộ | Phân biệt lúc trả về handle và lúc hoàn thành thật |
-| Thay thứ tự | Quan sát sự khác biệt đúng mục đích về transaction, security, logging hoặc timing |
+| Business succeeds | Layers enter and exit in expected order; result is not altered unintentionally |
+| Business throws | Error/finally branches match expectations; exception propagates or transforms per contract |
+| Before blocks | Inner layers do not run; outer cleanup runs as needed |
+| Around does not proceed | Do not assume inner business/advice ran |
+| Retry proceeds multiple times | Accurately counts attempts and logical requests |
+| Inner swallows error | Outer sees proper success signal or transformed error state |
+| After/finally throws | Does not accidentally mask original error outside policy |
+| Two equal-priority advices | If platform does not guarantee order, do not rely on invariants depending on it |
+| Multiple join points | Know whether it is call or execution and whether weaving covers all call paths |
+| Asynchrony | Distinguish returning handle from actual completion |
+| Changing order | Observe intended differences in transaction, security, logging, or timing |
 
-Một kỹ thuật hữu ích là kiểm thử bằng **danh sách sự kiện tuần tự**:
+A useful technique is testing with a **sequential event list**:
 
 ~~~text
 expected = [
@@ -504,67 +504,67 @@ expected = [
 ]
 ~~~
 
-Đây là dạng dữ liệu giả mã phục vụ assertion, không phải cú pháp của một bộ AOP cụ thể. Danh sách này tương ứng với **mô hình lồng nhau đã chọn** và nhánh thành công; với hệ thống khác phải tạo expected theo hợp đồng thực tế.
+This is pseudocode data for assertions, not syntax of a specific AOP framework. This list corresponds to the **chosen nesting model** and success branch; on another system, build `expected` per its actual contract.
 
-Để tránh kiểm thử giòn, nên phân biệt **ràng buộc thứ tự bắt buộc** (ví dụ Security trước tác dụng phụ) với thứ tự không quan trọng (ví dụ hai phép đo độc lập). Nếu thứ tự hai advice đồng mức không được định nghĩa, hãy tách chúng hoặc cấu hình precedence rõ ràng thay vì phụ thuộc vào kết quả tình cờ của một lần chạy.
+To avoid brittle tests, separate **mandatory ordering constraints** (such as Security before side effects) from non-essential order (such as two independent metrics). If ordering between two equal-priority advices is undefined, separate them or configure explicit precedence instead of relying on incidental run output.
 
-## 15. Các lỗi hiểu sai phổ biến
+## 15. Common misconceptions
 
-1. **“Advice khai báo đầu tiên luôn chạy trước.”** Không có quy tắc chung như vậy; phải đọc hợp đồng ordering/precedence của nền tảng.
-2. **“Before nào chạy trước thì after của nó cũng chạy trước.”** Không đúng với lớp bọc lồng nhau, vì phần ra thường đảo chiều.
-3. **“After chạy ngay cả khi lỗi.”** Phải phân biệt after-success, after-error và finally.
-4. **“Có nhiều advice nên tất cả đều chắc chắn chạy.”** Before có thể ném lỗi, around có thể không gọi tiếp hoặc điểm không được weave.
-5. **“Chỉ cần sắp xếp là bảo đảm kiểm soát quyền.”** Nếu pointcut không bao phủ đường vào hoặc advice bị short-circuit từ bên ngoài, thứ tự không đủ bảo vệ.
-6. **“Outer advice luôn thấy lỗi nguyên gốc.”** Inner advice có thể chuyển đổi, nuốt hoặc thay ngoại lệ.
-7. **“Chạy một lần phương thức tức mỗi advice chạy đúng một lần.”** Retry, multiple join points, bridge/proxy hoặc một cơ chế weave cụ thể có thể tạo các số lần khác nhau.
-8. **“Log ra theo thứ tự này chứng minh mọi thread đều chạy vậy.”** Bản thân log và xử lý bất đồng bộ có thể ảnh hưởng thứ tự hiển thị.
-9. **“Số thứ tự nhỏ luôn có ưu tiên cao hơn.”** Quy ước số và ý nghĩa priority phụ thuộc mô hình; không được đoán.
-10. **“Chỉ có một thứ tự đúng cho Security–Transaction–Logging.”** Thứ tự phải được thiết kế từ các bất biến cụ thể và phạm vi quan sát/chi phí mong muốn.
+1. **"The advice declared first always runs first."** There is no general rule like that; read the platform's ordering/precedence contract.
+2. **"Whichever before runs first, its after also runs first."** False for nested wrappers, because the exit path normally reverses.
+3. **"After runs even on errors."** Distinguish after-success, after-error, and finally.
+4. **"Since multiple advices exist, all of them are guaranteed to run."** Before can throw, around can skip proceeding, or the point may not be woven.
+5. **"Ordering alone guarantees access control."** If pointcuts fail to cover an entry path or an outer advice short-circuits, ordering alone is insufficient protection.
+6. **"Outer advice always sees the original exception."** Inner advice may transform, swallow, or replace the exception.
+7. **"Running a method once means each advice runs once."** Retries, multiple join points, bridges/proxies, or specific weaving mechanisms can produce different counts.
+8. **"Logs appearing in this order prove every thread runs that way."** Logging itself and async execution can affect display order.
+9. **"Smaller order numbers always mean higher priority."** Number conventions and priority meaning depend on the model; never guess.
+10. **"There is only one right order for Security–Transaction–Logging."** Ordering must be designed from specific invariants and desired observation scope/cost.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-check exercises
 
-### Bài 1: Thứ tự bọc
+### Exercise 1: Wrapping order
 
-Cho ba lớp `A(B(C(Business)))`, mỗi lớp in `before`, sau đó gọi lớp trong, in `success` khi trả về và `finally` ở mọi nhánh.
+Given three layers `A(B(C(Business)))`, each printing `before`, then calling the inner layer, printing `success` on return, and `finally` on all branches.
 
-Nếu nghiệp vụ thành công, thứ tự nào là đúng?
+If business succeeds, what is the right order?
 
-**Đáp:** `A.before → B.before → C.before → Business → C.success → C.finally → B.success → B.finally → A.success → A.finally`.
+**Answer:** `A.before → B.before → C.before → Business → C.success → C.finally → B.success → B.finally → A.success → A.finally`.
 
-### Bài 2: Chặn từ lớp ngoài
+### Exercise 2: Blocking from an outer layer
 
-Vẫn cấu trúc trên, nhưng `A` phát hiện không đủ quyền rồi ném ngoại lệ **trước khi gọi B**. Có thể khẳng định `B.before`, `C.before` và `Business` chạy không?
+In the same structure, `A` detects insufficient permissions and throws an exception **before calling B**. Can we assert that `B.before`, `C.before`, and `Business` run?
 
-**Đáp:** không. Chúng không được gọi trong đường xử lý này. Những xử lý catch/finally của phạm vi *đã được vào* có thể chạy theo cách được tổ chức. Cần thiết kế logging từ chối ở một phạm vi thực sự nhìn thấy lỗi đó.
+**Answer:** No. They are not invoked along this execution path. Catch/finally handlers of scopes *already entered* may run as structured. Design rejection logging in a scope that actually sees that error.
 
-### Bài 3: Lỗi bị chuyển thành thành công
+### Exercise 3: Error converted to success
 
-`C` bắt ngoại lệ từ nghiệp vụ rồi trả giá trị dự phòng. `B` và `A` có bắt buộc chạy nhánh after-error không?
+`C` catches an exception from business logic and returns a fallback value. Must `B` and `A` run their after-error branches?
 
-**Đáp:** không. Nếu chúng nhận một giá trị bình thường từ C, chúng có thể chạy nhánh success. Vì vậy không được phụ thuộc đơn độc vào ngoại lệ để rollback khi một lớp bên trong có thể chuyển đổi lỗi.
+**Answer:** No. If they receive a normal value from `C`, they can run their success branches. Therefore, never rely solely on exceptions to roll back when an inner layer might transform errors.
 
-### Bài 4: Đo latency
+### Exercise 4: Latency measurement
 
-Muốn đo toàn bộ thời gian từ khi yêu cầu vào lớp kiểm tra quyền đến khi trả kết quả. Nên đặt lớp đo thời gian ngoài hay trong lớp kiểm tra quyền?
+You want to measure total time from when a request enters the permission-check layer until a result is returned. Should the timing layer sit outside or inside the permission-check layer?
 
-**Đáp:** đặt bao ngoài phạm vi cần đo để phép đo bao gồm phần đó; sau đó xác minh cả nhánh từ chối. Nếu chỉ muốn đo phần nghiệp vụ, đặt trong phạm vi đã qua kiểm tra. Không có “vị trí tốt nhất” khi chưa xác định đại lượng.
+**Answer:** Place it outside the scope to be measured so the measurement includes that part; then verify the rejection branch too. If you only want to measure business processing, place it inside the post-check scope. There is no "best position" without first defining the quantity being measured.
 
-### Bài 5: Hai loại điểm nối
+### Exercise 5: Two join point kinds
 
-Một advice chọn method call, advice khác chọn method execution của cùng phương thức. Có thể lấy cùng quy tắc precedence giữa hai advice ở *một join point* để chắc chắn toàn bộ chương trình có thứ tự giống nhau không?
+One advice selects method call, another selects method execution of the same method. Can you take the same precedence rule between two advices at *one join point* to guarantee the whole program has identical ordering?
 
-**Đáp:** không thể suy như vậy. Đó là hai loại điểm nối và có thể xảy ra ở hai vị trí khác nhau. Cần hiểu cơ chế weave và đường gọi thực tế.
+**Answer:** You cannot infer that. Those are two different join point kinds and may occur at two distinct locations. You must understand the weaving mechanism and actual call paths.
 
-## 17. Checklist áp dụng thực tế
+## 17. Practical application checklist
 
-Khi một nhóm dự định thêm aspect mới vào hệ thống đang có nhiều advice, nên ghi nhận:
+When a team plans to add a new aspect to a system with multiple advices, document:
 
-- **Các join point thật sự liên quan**, pointcut nào khớp ở mỗi điểm.
-- **Loại advice** (before, after-success, after-error, finally, around) và khả năng tiếp tục/chặn/đổi lỗi.
-- **Quan hệ bao ngoài–bên trong** mong muốn; thứ tự lúc vào và lúc thoát.
-- **Bất biến bắt buộc:** xác thực trước tác dụng phụ, rollback khi cần, cleanup không rò tài nguyên, không đếm trùng.
-- **Cấu hình ordering theo nền tảng:** quy tắc ưu tiên, tie-break, trường hợp mâu thuẫn, khác biệt giữa nhiều aspect và advice trong một aspect.
-- **Nhánh biên:** ngoại lệ, retry, cache hit, short-circuit, bất đồng bộ, self-invocation và phương thức không thuộc phạm vi weaving.
-- **Bài kiểm thử thứ tự:** một vài trace mong đợi rõ ràng trên các trường hợp thành công, từ chối và lỗi, cộng với kiểm thử tính đúng đắn nghiệp vụ.
+- **The join points actually involved**, and which pointcuts match at each point.
+- **Advice kinds** (before, after-success, after-error, finally, around) and abilities to proceed/block/alter errors.
+- **Desired outer–inner nesting relationships**; entry order and exit order.
+- **Mandatory invariants:** authentication before side effects, rollback as needed, leak-free cleanup, no double counting.
+- **Platform ordering configuration:** precedence rules, tie-breakers, conflicts, differences between multiple aspects and advices within one aspect.
+- **Edge branches:** exceptions, retries, cache hits, short-circuits, asynchrony, self-invocation, and methods outside weaving scope.
+- **Ordering tests:** several clear expected traces covering success, rejection, and error cases, plus business correctness tests.
 
-**Kết luận:** Trong mô hình nhiều lớp can thiệp, thứ tự advice phải được hiểu như **một quan hệ bao ngoài–bên trong có thể thay đổi luồng điều khiển**, chứ không chỉ là thứ tự khai báo. Với lớp bọc lồng nhau, xử lý trước thường đi **ngoài → trong**, còn xử lý sau/tháo ngăn xếp thường đi **trong → ngoài**. Tuy nhiên, cách xác định thứ tự, nhóm advice và join point phụ thuộc nền tảng AOP; thiết kế đúng phải dựa trên hợp đồng cụ thể, nhánh thành công/lỗi và các bất biến nghiệp vụ được kiểm thử.
+**Conclusion:** In a multi-layer interception model, advice ordering must be understood as **an outer–inner nesting relationship capable of altering control flow**, not merely declaration order. With nested wrappers, pre-processing typically runs **outer → inner**, while post-processing/stack unwinding typically runs **inner → outer**. However, how ordering, advice groups, and join points are determined depends on the AOP platform; sound design must rest on explicit contracts, success/error branches, and tested business invariants.

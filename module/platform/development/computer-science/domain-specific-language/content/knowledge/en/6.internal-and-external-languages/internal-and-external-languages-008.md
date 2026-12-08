@@ -1,16 +1,16 @@
-# So sánh chi phí công cụ
+# Comparing Tooling Costs
 
-Khi lựa chọn cách triển khai một DSL (*Domain-Specific Language* – ngôn ngữ chuyên biệt theo miền), chi phí công cụ là một phần quan trọng của quyết định. Một DSL có thể được nhúng vào ngôn ngữ lập trình chủ (*internal/embedded DSL*) hoặc được xây dựng như ngôn ngữ độc lập (*external DSL*). Hai cách này tạo ra những nhu cầu khác nhau về parser, compiler, IDE, kiểm tra lỗi, tài liệu, tích hợp và bảo trì.
+When choosing an implementation approach for a DSL (*Domain-Specific Language*), tooling costs are a major part of the decision. A DSL can be embedded into a host programming language (*internal/embedded DSL*) or built as an independent language (*external DSL*). These two approaches create different needs for parsers, compilers, IDEs, error checking, documentation, integration, and maintenance.
 
-Không nên chỉ so sánh chi phí viết cú pháp ban đầu. Cần tính cả chi phí để người dùng tạo, đọc, kiểm tra, chạy, gỡ lỗi, nâng cấp và duy trì các chương trình DSL trong suốt vòng đời hệ thống.
+You should not compare only the cost of writing the initial syntax. You must account for the cost for users to create, read, validate, run, debug, upgrade, and maintain DSL programs across the system's entire lifecycle.
 
-## 1. Hai hình thức DSL và bộ công cụ đi kèm
+## 1. Two DSL Forms and Their Accompanying Toolsets
 
-### 1.1. DSL nhúng (internal hoặc embedded DSL)
+### 1.1. Embedded DSL (Internal or Embedded DSL)
 
-DSL nhúng được biểu diễn bên trong một ngôn ngữ chủ (*host language*) như Kotlin, Java, Scala, Ruby hoặc Python. Nó tận dụng cú pháp, hàm, đối tượng, kiểu dữ liệu và công cụ phát triển của ngôn ngữ chủ để tạo cách diễn đạt phù hợp với miền.
+An embedded DSL is expressed inside a host language (*host language*) such as Kotlin, Java, Scala, Ruby, or Python. It leverages the syntax, functions, objects, data types, and development tools of the host language to create expressions suited to the domain.
 
-Ví dụ, Gradle Kotlin DSL cho phép khai báo tác vụ build bằng Kotlin:
+For example, Gradle Kotlin DSL allows declaring build tasks in Kotlin:
 
 ```kotlin
 tasks.register("compileApp") {
@@ -20,23 +20,23 @@ tasks.register("compileApp") {
 }
 ```
 
-Người dùng viết một cấu trúc hướng đến miền build, nhưng vẫn dùng cú pháp Kotlin. Parser, compiler, hệ thống kiểu và phần lớn hỗ trợ IDE đến từ hệ sinh thái Kotlin và Gradle.
+Users write a construct oriented toward the build domain, yet still use Kotlin syntax. The parser, compiler, type system, and most IDE support come from the Kotlin and Gradle ecosystem.
 
-Một bộ công cụ cho DSL nhúng thường gồm:
+A toolset for an embedded DSL typically includes:
 
-- Ngôn ngữ chủ, compiler hoặc runtime của ngôn ngữ đó.
-- Thư viện/API cung cấp từ vựng và hành vi của miền.
-- IDE, formatter, debugger và công cụ kiểm tra của ngôn ngữ chủ.
-- Bộ kiểm thử cho các quy tắc nghiệp vụ được cài đặt trong thư viện DSL.
-- Công cụ build, quản lý dependency và phát hành phiên bản.
+- The host language, its compiler, or its runtime.
+- A library/API providing domain vocabulary and behavior.
+- The host language's IDE, formatter, debugger, and checking tools.
+- A test suite for business rules implemented in the DSL library.
+- Build, dependency management, and version release tools.
 
-Nhà phát triển DSL vẫn phải thiết kế API, bảo vệ quy tắc miền, viết tài liệu và duy trì tương thích. Tuy nhiên, họ thường không cần tự xây dựng một parser hoàn chỉnh cho cú pháp mới.
+DSL developers still must design APIs, guard domain rules, write documentation, and maintain compatibility. However, they typically do not need to build a complete parser from scratch for a new syntax.
 
-### 1.2. DSL bên ngoài (external DSL)
+### 1.2. External DSL
 
-DSL bên ngoài có cú pháp độc lập với ngôn ngữ lập trình chủ. Người dùng viết chương trình bằng một ngôn ngữ riêng, thường lưu trong tệp có phần mở rộng riêng hoặc được nạp vào một công cụ chuyên biệt.
+An external DSL has syntax independent of a host programming language. Users write programs in a dedicated language, usually saved in files with a custom extension or loaded into a specialized tool.
 
-Ví dụ, một DSL cấu hình triển khai giả định có thể viết:
+For example, a hypothetical deployment configuration DSL might be written as:
 
 ```text
 service "catalog" {
@@ -46,118 +46,118 @@ service "catalog" {
 }
 ```
 
-Đây là cú pháp minh họa, không phải cú pháp của một sản phẩm cụ thể. Công cụ của DSL phải đọc tệp, phân tích cấu trúc, kiểm tra trường và quy tắc miền, sau đó tạo kế hoạch hoặc cấu hình cho nền tảng đích.
+This is illustrative syntax, not the syntax of any specific product. The DSL's tooling must read the file, parse the structure, check fields and domain rules, and then generate a plan or configuration for the target platform.
 
-Một bộ công cụ cho DSL bên ngoài thường gồm:
+A toolset for an external DSL typically includes:
 
-- Đặc tả grammar và lexer/parser hoặc framework phân tích cú pháp.
-- AST, bộ phân tích ngữ nghĩa, kiểm tra kiểu hoặc validator.
-- Interpreter, runtime, compiler hoặc code generator.
-- Thông báo lỗi, formatter, syntax highlighting và hỗ trợ IDE.
-- Công cụ kiểm thử, tài liệu, quản lý phiên bản và cơ chế tương thích.
-- Cách tích hợp với ngôn ngữ chủ, hệ thống build và môi trường triển khai nếu cần.
+- A grammar specification and lexer/parser or parsing framework.
+- An AST, semantic analyzer, type checker, or validator.
+- An interpreter, runtime, compiler, or code generator.
+- Error messages, formatter, syntax highlighting, and IDE support.
+- Testing tools, documentation, version management, and compatibility mechanisms.
+- Integration paths with host languages, build systems, and deployment environments if needed.
 
-Không phải DSL bên ngoài nào cũng cần một compiler lớn. Một tệp cấu hình đơn giản có thể dùng parser có sẵn cho JSON, YAML hoặc TOML rồi thêm bước kiểm tra schema. Chi phí phụ thuộc vào mức độ riêng biệt và độ phức tạp của ngôn ngữ.
+Not every external DSL needs a large compiler. A simple configuration file can use an existing parser for JSON, YAML, or TOML and add a schema validation step. Cost depends on the degree of customization and language complexity.
 
-## 2. Các nhóm chi phí cần so sánh
+## 2. Cost Categories to Compare
 
-Chi phí công cụ có thể được chia thành nhiều nhóm. Một lựa chọn rẻ ở giai đoạn đầu có thể tạo ra chi phí lớn hơn khi số người dùng, số chương trình và số môi trường triển khai tăng lên.
+Tooling costs can be broken down into several categories. An option that appears cheap early on can create larger costs as the number of users, programs, and deployment environments grows.
 
-### 2.1. Chi phí thiết kế và xây dựng ban đầu
+### 2.1. Initial Design and Build Cost
 
-Với DSL nhúng, phần tốn công thường là thiết kế API có từ vựng rõ ràng, tổ chức các abstraction, xử lý kiểu và bảo vệ quy tắc miền. Nhóm phát triển cần tránh tạo ra một tập hàm rời rạc khó đọc hoặc một API phụ thuộc quá nhiều vào chi tiết của ngôn ngữ chủ.
+With an embedded DSL, the main effort is usually designing an API with clear vocabulary, organizing abstractions, handling types, and protecting domain rules. The development team must avoid creating a fragmented set of hard-to-read functions or an API overly tied to host-language internals.
 
-Với DSL bên ngoài, nhóm cần xác định grammar, quy tắc cú pháp, AST, cách phân giải tên, kiểm tra ngữ nghĩa và đường đi đến runtime hoặc backend. Nếu cú pháp phức tạp, việc xây dựng parser, thông báo lỗi và các công cụ hỗ trợ có thể chiếm phần đáng kể công sức.
+With an external DSL, the team must define the grammar, syntax rules, AST, name resolution, semantic checks, and path to the runtime or backend. If the syntax is complex, building the parser, error reporting, and supporting tools can take a substantial share of effort.
 
-| Hạng mục ban đầu | DSL nhúng | DSL bên ngoài |
+| Initial Item | Embedded DSL | External DSL |
 |---|---|---|
-| Cú pháp | Tận dụng ngôn ngữ chủ; thiết kế API và cấu trúc lời gọi | Đặc tả và duy trì grammar riêng |
-| Parser | Thường dùng parser của ngôn ngữ chủ | Cần parser riêng hoặc parser của định dạng nền |
-| Kiểu dữ liệu | Có thể tận dụng hệ kiểu của ngôn ngữ chủ | Cần xác định và kiểm tra kiểu theo khả năng DSL |
-| Ngữ nghĩa miền | Cài đặt trong thư viện/API | Cài đặt trong semantic analyzer, validator hoặc runtime |
-| Thực thi | Thường chạy qua runtime của ngôn ngữ chủ và thư viện DSL | Cần interpreter, code generator hoặc engine phù hợp |
-| IDE ban đầu | Có thể dùng IDE của ngôn ngữ chủ | Cần cấu hình hoặc xây dựng hỗ trợ riêng |
+| Syntax | Leverages host language; designs API and call structure | Specifies and maintains a custom grammar |
+| Parser | Usually uses the host language's parser | Needs a custom parser or a parser for the underlying format |
+| Data types | Can leverage the host language's type system | Must define and check types per DSL capabilities |
+| Domain semantics | Implemented in the library/API | Implemented in semantic analyzer, validator, or runtime |
+| Execution | Usually runs via host language runtime and DSL library | Needs an interpreter, code generator, or suitable engine |
+| Initial IDE support | Can use the host language's IDE | Must configure or build dedicated support |
 
-DSL nhúng thường có lợi thế khi nhóm đã quen ngôn ngữ chủ và công cụ hiện có. DSL bên ngoài có thể cần đầu tư ban đầu lớn hơn, đặc biệt khi muốn có trải nghiệm phát triển hoàn chỉnh. Tuy nhiên, nếu DSL bên ngoài chỉ là một schema nhỏ dựa trên định dạng chuẩn, chi phí ban đầu có thể rất thấp.
+Embedded DSLs typically have an advantage when the team already knows the host language and existing tools. External DSLs may require larger upfront investment, especially when a full development experience is desired. However, if an external DSL is merely a small schema built on a standard format, the initial cost can be very low.
 
-### 2.2. Chi phí công cụ cho người viết DSL
+### 2.2. Tooling Cost for DSL Authors
 
-Người viết cần một môi trường để tạo, định dạng, kiểm tra và gỡ lỗi chương trình.
+Authors need an environment to create, format, check, and debug programs.
 
-Với DSL nhúng, họ thường cần cài đặt ngôn ngữ chủ, SDK, thư viện, plugin IDE và công cụ build. Khi môi trường đó đã có sẵn trong tổ chức, chi phí bổ sung có thể thấp. Nếu người dùng chỉ là chuyên gia nghiệp vụ không quen lập trình, yêu cầu học ngôn ngữ chủ có thể làm tăng chi phí đào tạo.
+With an embedded DSL, they usually need to install the host language, SDK, libraries, IDE plugins, and build tools. When that environment is already available in the organization, incremental cost can be low. If users are solely business experts unfamiliar with programming, the requirement to learn the host language can raise training costs.
 
-Với DSL bên ngoài, người viết có thể chỉ cần một trình soạn thảo văn bản nếu cú pháp đơn giản. Tuy nhiên, để có trải nghiệm tốt, nhóm thường phải cung cấp syntax highlighting, gợi ý, kiểm tra lỗi trực tiếp, formatter, tài liệu cú pháp và công cụ chạy thử. Nếu thiếu các công cụ đó, lỗi chỉ xuất hiện khi chạy và việc tìm nguyên nhân có thể tốn thời gian.
+With an external DSL, authors might only need a text editor if the syntax is simple. However, for a good experience, teams typically must provide syntax highlighting, suggestions, live error checking, a formatter, syntax documentation, and a test-run tool. Without those tools, errors only surface at execution time and diagnosing root causes can be time-consuming.
 
-### 2.3. Chi phí parser, kiểm tra và chẩn đoán lỗi
+### 2.3. Cost of Parsing, Checking, and Error Diagnostics
 
-DSL nhúng thường nhận được lỗi cú pháp và lỗi kiểu từ compiler của ngôn ngữ chủ. Ví dụ, IDE có thể phát hiện sai kiểu đối số hoặc tên hàm không tồn tại. Tuy vậy, quy tắc nghiệp vụ vẫn cần được kiểm tra trong thư viện DSL; compiler không tự hiểu rằng một tài nguyên chỉ được phép có một vùng triển khai.
+Embedded DSLs usually receive syntax and type errors from the host language's compiler. For instance, the IDE can catch mismatched argument types or non-existent function names. Still, business rules must be checked inside the DSL library; the compiler does not inherently know that a resource is only permitted a single deployment region.
 
-DSL bên ngoài cần xác định rõ các lớp lỗi:
+External DSLs must explicitly define error categories:
 
-- Lỗi từ vựng, như ký tự hoặc chuỗi không hợp lệ.
-- Lỗi cú pháp, như thiếu dấu đóng hoặc sai thứ tự khai báo.
-- Lỗi ngữ nghĩa, như tham chiếu đến tài nguyên không tồn tại.
-- Lỗi kiểu hoặc quy tắc miền, như truyền sai loại giá trị hoặc vi phạm điều kiện nghiệp vụ.
-- Lỗi khi thực thi, như dịch vụ đích từ chối cấu hình.
+- Lexical errors, such as invalid characters or strings.
+- Syntax errors, such as missing closing delimiters or out-of-order declarations.
+- Semantic errors, such as referencing a non-existent resource.
+- Type or domain rule errors, such as passing the wrong value kind or violating a business condition.
+- Execution errors, such as the target service rejecting a configuration.
 
-Parser generator và framework có thể giảm công sức xây dựng parser, nhưng không tự động giải quyết mọi vấn đề ngữ nghĩa, thông báo lỗi thân thiện hoặc tích hợp IDE. Cần tính chi phí để duy trì toàn bộ trải nghiệm kiểm tra và chẩn đoán.
+Parser generators and frameworks can reduce the effort of building a parser, yet they do not automatically solve all semantic checks, friendly error messages, or IDE integration. You must account for the cost of maintaining the entire checking and diagnostics experience.
 
-### 2.4. Chi phí IDE và trải nghiệm phát triển
+### 2.4. Cost of IDE and Developer Experience
 
-IDE có thể cung cấp tô màu cú pháp, tự hoàn thành, điều hướng đến khai báo, kiểm tra lỗi, định dạng và tái cấu trúc mã.
+An IDE can provide syntax highlighting, autocompletion, go-to-declaration, error checking, formatting, and code refactoring.
 
-DSL nhúng được hưởng lợi từ hỗ trợ ngôn ngữ chủ, nhưng đôi khi cấu trúc DSL bị giới hạn bởi cú pháp của host language. Gợi ý mã có thể tốt ở cấp hàm và kiểu, nhưng không phải lúc nào cũng hiểu được ngữ cảnh nghiệp vụ.
+Embedded DSLs benefit from host-language support, though DSL structure is sometimes constrained by host syntax. Code suggestions may be good at the function and type level, yet may not always understand business context.
 
-DSL bên ngoài có thể tạo trải nghiệm gần với chuyên gia miền hơn, nhưng cần plugin hoặc Language Server Protocol (LSP) để cung cấp những tính năng như completion, diagnostics, hover và go-to-definition. Việc xây dựng một language server chất lượng có thể là khoản đầu tư đáng kể.
+External DSLs can create an experience closer to domain experts, yet require plugins or a Language Server Protocol (LSP) implementation to provide features such as completion, diagnostics, hover, and go-to-definition. Building a high-quality language server can be a substantial investment.
 
-Không nhất thiết phải xây dựng mọi tính năng IDE ngay từ đầu. Một formatter, validator dòng lệnh và thông báo lỗi có vị trí nguồn tốt đôi khi đã đủ cho DSL nhỏ.
+It is not necessary to build every IDE feature from day one. A formatter, command-line validator, and error messages with accurate source locations are sometimes enough for a small DSL.
 
-### 2.5. Chi phí tích hợp và triển khai
+### 2.5. Integration and Deployment Cost
 
-DSL nhúng thường tích hợp trực tiếp với chương trình của ngôn ngữ chủ. Nó có thể gọi thư viện, dùng kiểu miền, truy cập hệ thống logging, kiểm thử và quản lý dependency hiện có. Đổi lại, ứng dụng phải quản lý phiên bản host language và thư viện DSL tương thích với nhau.
+Embedded DSLs usually integrate directly with host-language programs. They can call libraries, use domain types, and access existing logging, testing, and dependency management systems. In return, the application must keep host-language and DSL library versions compatible.
 
-DSL bên ngoài cần một đường tích hợp: ứng dụng đọc tệp DSL, gọi công cụ xử lý, nhận IR hoặc kết quả rồi chuyển tiếp đến hệ thống đích. Nếu DSL sinh mã, cần quản lý mã sinh và toolchain đích. Nếu DSL có runtime riêng, cần đóng gói, triển khai và giám sát runtime đó.
+External DSLs require an integration path: the application reads DSL files, invokes the processor, receives an IR or results, and forwards them to target systems. If the DSL generates code, generated code and the target toolchain must be managed. If the DSL has its own runtime, that runtime must be packaged, deployed, and monitored.
 
-Các chi phí tích hợp có thể gồm:
+Integration costs can include:
 
-- Kết nối với hệ thống build, CI/CD và quản lý cấu hình.
-- Phân phối compiler, CLI, runtime hoặc plugin.
-- Quản lý credential, quyền truy cập và môi trường chạy.
-- Tương thích với API và dịch vụ bên ngoài.
-- Quan sát, logging, tracing và xử lý lỗi khi thực thi.
+- Connecting with build systems, CI/CD, and configuration management.
+- Distributing the compiler, CLI, runtime, or plugins.
+- Managing credentials, access permissions, and runtime environments.
+- Compatibility with external APIs and services.
+- Observability, logging, tracing, and runtime error handling.
 
-### 2.6. Chi phí bảo trì và nâng cấp
+### 2.6. Maintenance and Upgrade Cost
 
-DSL nhúng chịu ảnh hưởng từ vòng đời của ngôn ngữ chủ, compiler, thư viện và framework. Khi host language thay đổi cú pháp hoặc hệ kiểu, DSL có thể cần điều chỉnh API và ví dụ. Khi thư viện miền thay đổi, các chương trình DSL hiện có có thể cần nâng cấp dependency.
+Embedded DSLs are affected by the lifecycle of the host language, compiler, libraries, and frameworks. When the host language changes syntax or type rules, the DSL may need API and example updates. When domain libraries change, existing DSL programs may need dependency upgrades.
 
-DSL bên ngoài có quyền kiểm soát grammar và ngữ nghĩa riêng, nhưng nhóm phải tự duy trì tương thích. Thay đổi cú pháp, kiểu hoặc ý nghĩa của một câu lệnh có thể làm hỏng tệp cấu hình đã được triển khai ở nhiều nơi. Cần chính sách phiên bản, deprecation, migration và kiểm thử tương thích.
+External DSLs have control over their own grammar and semantics, yet the team must maintain compatibility themselves. Changing syntax, types, or statement meaning can break configuration files deployed across many places. Versioning, deprecation, migration policies, and compatibility tests are required.
 
-Trong cả hai hình thức, chi phí bảo trì còn bao gồm sửa lỗi, cập nhật tài liệu, đào tạo người dùng, hỗ trợ môi trường mới và duy trì các ví dụ thực tế.
+In both forms, maintenance costs also include bug fixes, updating documentation, user training, supporting new environments, and maintaining real-world examples.
 
-## 3. Bảng so sánh tổng thể
+## 3. Overall Comparison Table
 
-| Tiêu chí | DSL nhúng | DSL bên ngoài |
+| Criterion | Embedded DSL | External DSL |
 |---|---|---|
-| Tận dụng công cụ sẵn có | Cao nếu host language đã được tổ chức sử dụng | Phụ thuộc định dạng, parser framework và công cụ riêng |
-| Chi phí xây dựng parser | Thường thấp vì dùng parser host | Thường cao hơn nếu có grammar riêng |
-| Kiểm tra kiểu | Có thể tận dụng hệ kiểu host | Cần thiết kế kiểm tra kiểu riêng hoặc dùng schema |
-| IDE và refactoring | Thường có nền tảng tốt từ host IDE | Cần đầu tư plugin/LSP hoặc chấp nhận hỗ trợ hạn chế |
-| Tự do thiết kế cú pháp | Bị giới hạn bởi host language | Cao hơn, có thể thiết kế sát ngôn ngữ miền |
-| Đối tượng người dùng | Thuận tiện cho lập trình viên quen host language | Có thể phù hợp hơn với chuyên gia miền nếu cú pháp được thiết kế tốt |
-| Tích hợp với ứng dụng | Thường trực tiếp trong cùng runtime | Thường cần parser/runtime/CLI hoặc giao diện tích hợp |
-| Phụ thuộc nền tảng | Phụ thuộc host language và thư viện | Phụ thuộc parser, runtime và công cụ riêng |
-| Kiểm soát phiên bản ngôn ngữ | Chia sẻ nhiều quy tắc tương thích với host | Chủ động định nghĩa phiên bản DSL và migration |
-| Chi phí dài hạn | Tăng theo phụ thuộc host và độ phức tạp API | Tăng theo số công cụ riêng và cam kết tương thích |
+| Leveraging existing tools | High if the host language is already used by the organization | Depends on format, parser framework, and custom tooling |
+| Parser build cost | Usually low because it uses the host parser | Usually higher if it has a custom grammar |
+| Type checking | Can leverage the host type system | Must design custom type checking or use a schema |
+| IDE and refactoring | Usually has a strong foundation from the host IDE | Requires investing in plugins/LSP or accepting limited support |
+| Freedom of syntax design | Constrained by the host language | Higher; can be designed close to domain language |
+| Target users | Convenient for programmers familiar with the host language | Can better suit domain experts if syntax is well designed |
+| Application integration | Usually direct within the same runtime | Usually needs a parser/runtime/CLI or integration interface |
+| Platform dependency | Depends on host language and libraries | Depends on its own parser, runtime, and tools |
+| Language version control | Shares many compatibility rules with the host | Proactively defines DSL versions and migrations |
+| Long-term cost | Grows with host dependencies and API complexity | Grows with number of custom tools and compatibility commitments |
 
-Đây là xu hướng, không phải kết luận cố định. Một DSL bên ngoài dựa trên YAML và JSON Schema có thể rẻ hơn một DSL nhúng có API phức tạp. Ngược lại, một DSL bên ngoài có grammar riêng, nhiều backend và IDE chuyên dụng có thể cần đội ngũ duy trì đáng kể.
+These are general trends, not fixed conclusions. An external DSL based on YAML and JSON Schema can be cheaper than an embedded DSL with a complex API. Conversely, an external DSL with a custom grammar, multiple backends, and dedicated IDE support may require a substantial maintenance team.
 
-## 4. Ví dụ so sánh cùng một bài toán
+## 4. Example Comparing the Same Problem
 
-Giả sử nhóm phát triển cần mô tả tác vụ build gồm hai bước: biên dịch ứng dụng và đóng gói sản phẩm. Có thể biểu diễn theo hai cách.
+Suppose a development team needs to describe a build task with two steps: compiling the application and packaging the product. This can be expressed in two ways.
 
-### 4.1. Dùng DSL nhúng
+### 4.1. Using an Embedded DSL
 
-Ví dụ Kotlin DSL:
+Kotlin DSL example:
 
 ```kotlin
 tasks.register("packageApp") {
@@ -168,11 +168,11 @@ tasks.register("packageApp") {
 }
 ```
 
-Nhóm có thể tận dụng compiler Kotlin, Gradle, IDE và cơ chế dependency. Chi phí riêng tập trung vào việc thiết kế các task, plugin và quy tắc build của dự án. Người viết cần hiểu Kotlin DSL và mô hình Gradle.
+The team can leverage the Kotlin compiler, Gradle, IDE, and dependency mechanisms. Dedicated effort focuses on designing tasks, plugins, and project build rules. Authors need to understand Kotlin DSL and Gradle's model.
 
-### 4.2. Dùng DSL bên ngoài
+### 4.2. Using an External DSL
 
-Ví dụ cú pháp giả định:
+Hypothetical syntax example:
 
 ```text
 task "packageApp" {
@@ -181,19 +181,19 @@ task "packageApp" {
 }
 ```
 
-Để thực thi, nhóm phải có công cụ đọc tệp, phân tích các khai báo, kiểm tra tên task, xây dựng đồ thị phụ thuộc và chạy lệnh tương ứng. Một CLI nhỏ có thể đủ cho bản đầu tiên. Nếu muốn hỗ trợ completion, diagnostics trực tiếp và tài liệu tương tác, cần đầu tư thêm công cụ.
+To execute this, the team must have a tool that reads files, parses declarations, checks task names, builds a dependency graph, and runs corresponding commands. A small CLI may suffice for the first version. Supporting completion, live diagnostics, and interactive documentation requires further tooling investment.
 
-### 4.3. Nhìn vào chi phí trong tình huống này
+### 4.3. Looking at Cost in This Scenario
 
-Nếu toàn bộ người dùng là lập trình viên đã sử dụng Gradle và Kotlin, DSL nhúng thường tận dụng tốt công cụ sẵn có. Nếu người dùng là nhóm vận hành hoặc chuyên gia build chỉ cần mô tả tác vụ bằng một cú pháp rất nhỏ, DSL bên ngoài có thể giảm phần kiến thức host language phải học, nhưng tổ chức cần chịu chi phí xây dựng và vận hành công cụ riêng.
+If all users are programmers already using Gradle and Kotlin, an embedded DSL leverages existing tools well. If users are an operations team or build specialists who only need to describe tasks with a tiny syntax, an external DSL can reduce how much host-language knowledge they must learn, though the organization bears the cost of building and operating dedicated tooling.
 
-Điểm quyết định không chỉ là số dòng cú pháp. Cần tính tổng thời gian của người xây dựng DSL, người viết cấu hình, người sửa lỗi và nhóm chịu trách nhiệm duy trì công cụ.
+The decision point is not just the number of syntax lines. You must total the time of the DSL builders, configuration authors, debuggers, and the team responsible for maintaining the tools.
 
-## 5. Tổng chi phí sở hữu (TCO) của công cụ DSL
+## 5. Total Cost of Ownership (TCO) of DSL Tooling
 
-Để so sánh thực tế, có thể dùng mô hình tổng chi phí sở hữu (*Total Cost of Ownership – TCO*) trong một khoảng thời gian xác định.
+For a realistic comparison, you can use a Total Cost of Ownership (*TCO*) model over a defined timeframe.
 
-Một cách biểu diễn đơn giản:
+A simple representation:
 
 ```text
 TCO = C_build
@@ -205,149 +205,149 @@ TCO = C_build
     + C_migration
 ```
 
-Trong đó:
+Where:
 
-- `C_build`: chi phí thiết kế và xây dựng DSL, thư viện, parser hoặc runtime.
-- `C_tooling`: chi phí IDE, formatter, validator, debugger, CLI và tài liệu công cụ.
-- `C_training`: chi phí đào tạo và thời gian người dùng làm quen.
-- `C_integration`: chi phí kết nối với ứng dụng, CI/CD, hệ thống và nền tảng đích.
-- `C_operations`: chi phí đóng gói, triển khai, giám sát và hỗ trợ khi chạy.
-- `C_maintenance`: chi phí sửa lỗi, cập nhật dependency, bảo trì công cụ và hỗ trợ người dùng.
-- `C_migration`: chi phí thay đổi phiên bản, chuyển đổi cú pháp và duy trì tương thích.
+- `C_build`: cost of designing and building the DSL, library, parser, or runtime.
+- `C_tooling`: cost of IDE, formatter, validator, debugger, CLI, and tool documentation.
+- `C_training`: cost of training and user onboarding time.
+- `C_integration`: cost of connecting with applications, CI/CD, systems, and target platforms.
+- `C_operations`: cost of packaging, deploying, monitoring, and runtime support.
+- `C_maintenance`: cost of bug fixes, dependency updates, tool maintenance, and user support.
+- `C_migration`: cost of version changes, syntax conversion, and maintaining compatibility.
 
-Đây là mô hình ước lượng, không phải công thức kế toán bắt buộc. Một nhóm có thể bổ sung chi phí giấy phép, hạ tầng, hỗ trợ nhà cung cấp hoặc rủi ro gián đoạn nếu chúng có ý nghĩa trong dự án.
+This is an estimation model, not a mandatory accounting formula. A team can add licensing, infrastructure, vendor support, or disruption risk costs if they are material to the project.
 
-### 5.1. Ước lượng bằng thời gian và nguồn lực
+### 5.1. Estimating by Time and Resources
 
-Đối với dự án nội bộ, có thể ước lượng mỗi nhóm chi phí bằng số giờ công nhân với chi phí trung bình theo vai trò. Ví dụ, chi phí thiết kế parser, xây dựng language server và đào tạo người dùng nên được ước lượng riêng vì cần kỹ năng và thời gian khác nhau.
+For internal projects, each cost category can be estimated in labor hours multiplied by average cost per role. For example, the cost of designing a parser, building a language server, and training users should be estimated separately because they require different skills and time.
 
-Không nên chỉ tính giờ của nhóm xây dựng công cụ. Nếu DSL giúp người dùng viết cấu hình nhanh hơn, lợi ích đó cũng cần được đo; ngược lại, nếu người dùng phải học một ngôn ngữ mới hoặc chờ công cụ sửa lỗi, chi phí vận hành hằng ngày cần được tính vào.
+Do not count only the hours of the tool-building team. If a DSL helps users write configurations faster, that benefit should also be measured; conversely, if users have to learn a new language or wait on tool bug fixes, daily operational cost must be included.
 
-### 5.2. So sánh theo quy mô sử dụng
+### 5.2. Comparing by Usage Scale
 
-Một DSL chỉ có ba người dùng và vài chục tệp cấu hình có thể không cần IDE riêng. Khi có hàng trăm người dùng và hàng nghìn cấu hình, chi phí thiếu formatter, validator và migration có thể tăng mạnh.
+A DSL with only three users and a few dozen configuration files may not need a custom IDE. With hundreds of users and thousands of configurations, the cost of lacking a formatter, validator, and migration tools can escalate sharply.
 
-Vì vậy, TCO cần gắn với quy mô dự kiến:
+Therefore, TCO must be tied to projected scale:
 
-- Số người viết và số người đọc DSL.
-- Số chương trình hoặc tệp cấu hình đang được duy trì.
-- Số dự án và môi trường cần hỗ trợ.
-- Số backend hoặc nền tảng đích.
-- Tần suất thay đổi cú pháp và quy tắc miền.
-- Thời gian hỗ trợ và xử lý sự cố.
+- Number of DSL authors and readers.
+- Number of programs or configuration files maintained.
+- Number of projects and environments to support.
+- Number of target backends or platforms.
+- Frequency of syntax and domain rule changes.
+- Time spent on support and incident resolution.
 
-## 6. Những yếu tố làm thay đổi lựa chọn chi phí
+## 6. Factors That Shift the Cost Choice
 
-### 6.1. Mức độ quen thuộc với ngôn ngữ chủ
+### 6.1. Familiarity with the Host Language
 
-Nếu tổ chức đã có compiler, IDE, quy trình build và đội ngũ thành thạo một ngôn ngữ, DSL nhúng có thể tận dụng khoản đầu tư hiện hữu. Nếu người dùng không biết ngôn ngữ chủ, chi phí đào tạo và hỗ trợ có thể xóa đi lợi thế đó.
+If the organization already has compilers, IDEs, build pipelines, and teams proficient in a language, an embedded DSL can capitalize on existing investments. If users do not know the host language, training and support costs can erase that advantage.
 
-### 6.2. Mức độ chuyên biệt của cú pháp
+### 6.2. Specialization of Syntax
 
-Nếu miền chỉ cần một số cấu trúc đơn giản, DSL nhúng hoặc schema trên định dạng chuẩn có thể đủ. Nếu miền cần cách diễn đạt rất khác với host language, DSL bên ngoài có thể đem lại trải nghiệm tốt hơn dù tốn chi phí công cụ.
+If the domain only needs a few simple constructs, an embedded DSL or a schema over a standard format may suffice. If the domain needs expressions very different from the host language, an external DSL can deliver a better experience despite tooling costs.
 
-### 6.3. Số lượng backend
+### 6.3. Number of Backends
 
-Nếu chỉ chạy trong một ứng dụng dùng host language, DSL nhúng thường dễ tích hợp. Nếu cùng một mô tả cần chạy trên nhiều nền tảng, IR và backend độc lập của DSL bên ngoài có thể giúp tách phần mô tả khỏi môi trường thực thi. Tuy nhiên, việc hỗ trợ nhiều backend cũng tạo chi phí kiểm thử và tương thích.
+If it runs inside a single application using the host language, an embedded DSL is usually easy to integrate. If the same description must run on multiple platforms, an external DSL's independent IR and backends can decouple descriptions from execution environments. However, supporting multiple backends also incurs testing and compatibility costs.
 
-### 6.4. Yêu cầu kiểm soát và an toàn
+### 6.4. Control and Safety Requirements
 
-DSL bên ngoài có thể giới hạn tập lệnh và thao tác được phép, phù hợp với cấu hình hoặc quy tắc do nhiều nhóm cung cấp. Nhưng nếu DSL cho phép gọi mã tùy ý hoặc plugin không tin cậy, runtime vẫn cần kiểm soát quyền, tài nguyên và sandbox.
+An external DSL can restrict allowed commands and operations, fitting configurations or rules supplied by many teams. Yet if the DSL allows calling arbitrary code or untrusted plugins, the runtime still must enforce permissions, resource limits, and sandboxing.
 
-DSL nhúng chạy trong ngôn ngữ chủ có thể truy cập nhiều khả năng của host. Điều này thuận tiện cho lập trình viên, nhưng cần thiết kế API và quyền truy cập cẩn thận nếu người viết DSL không được phép thực hiện mọi thao tác của ứng dụng.
+An embedded DSL running in a host language can access many host capabilities. That is convenient for programmers, yet requires careful API and access design if DSL authors are not permitted to perform every application operation.
 
-### 6.5. Yêu cầu về vòng đời và tương thích
+### 6.5. Lifecycle and Compatibility Requirements
 
-Nếu cấu hình được lưu lâu dài, được chia sẻ giữa nhiều tổ chức hoặc cần tái hiện sau nhiều năm, chi phí quản lý phiên bản trở nên quan trọng. DSL bên ngoài cần migration cho grammar và schema; DSL nhúng cần quản lý phiên bản thư viện và host language. Cả hai đều cần kiểm thử các chương trình cũ khi nâng cấp.
+If configurations are stored long-term, shared across organizations, or need reproducibility years later, versioning costs become critical. External DSLs need migrations for grammars and schemas; embedded DSLs need library and host-language version management. Both must test old programs on upgrades.
 
-## 7. Chiến lược giảm chi phí công cụ
+## 7. Strategies for Reducing Tooling Costs
 
-Không nhất thiết phải xây dựng một bộ công cụ hoàn chỉnh ngay từ đầu. Có thể triển khai theo từng mức nhu cầu.
+It is not necessary to build a complete toolset from the beginning. You can roll out capabilities based on actual need.
 
-### 7.1. Tận dụng định dạng và công cụ có sẵn
+### 7.1. Leverage Existing Formats and Tools
 
-Nếu nhu cầu chủ yếu là cấu hình, hãy xem xét JSON, YAML hoặc TOML cùng schema validator. Nếu nhu cầu là truy vấn, có thể dùng SQL hoặc một thư viện truy vấn hiện có. Nếu DSL nhúng đã có IDE tốt, hãy tận dụng formatter, debugger và hệ thống kiểm tra của host language.
+If the primary need is configuration, consider JSON, YAML, or TOML with a schema validator. If the need is querying, you might use SQL or an existing query library. If an embedded DSL already has a good IDE, leverage the host language's formatter, debugger, and checking system.
 
-### 7.2. Xây dựng công cụ tối thiểu có giá trị
+### 7.2. Build a Minimum Viable Toolset
 
-Với DSL bên ngoài, bản đầu tiên có thể chỉ cần parser, validator, CLI và thông báo lỗi có vị trí nguồn. Khi có nhu cầu thực tế, mới bổ sung formatter, LSP, debugger hoặc công cụ trực quan.
+For an external DSL, the first version might only need a parser, validator, CLI, and error messages with source locations. Add a formatter, LSP, debugger, or visual tools only when real demand arises.
 
-Với DSL nhúng, nên bắt đầu từ một API nhỏ, có kiểu rõ ràng và tài liệu tốt. Tránh xây dựng một lớp trừu tượng lớn trước khi biết người dùng thực sự cần những cấu trúc nào.
+For an embedded DSL, start with a small, clearly typed API and solid documentation. Avoid building a large abstraction layer before knowing which constructs users truly need.
 
-### 7.3. Tái sử dụng parser generator hoặc framework
+### 7.3. Reuse Parser Generators or Frameworks
 
-Nếu cần grammar riêng, parser generator hoặc framework parsing có thể giảm công sức xử lý token và cú pháp. Cần tính cả thời gian học framework, phụ thuộc phiên bản, chất lượng thông báo lỗi và khả năng tích hợp công cụ.
+If a custom grammar is needed, a parser generator or parsing framework can reduce token and syntax handling work. Account for framework learning time, version dependencies, error message quality, and tool integration capabilities.
 
-### 7.4. Dùng schema và metadata để tự động hóa
+### 7.4. Use Schemas and Metadata to Automate
 
-Từ schema của DSL, hệ thống có thể sinh tài liệu, completion, kiểm tra trường và mẫu cấu hình. Cách này giúp giảm trùng lặp giữa grammar, validator, tài liệu và IDE. Tuy nhiên, schema cần đủ biểu đạt các quy tắc thực tế; những quy tắc phức tạp vẫn cần logic riêng.
+From a DSL schema, the system can generate documentation, completion, field validation, and configuration templates. This reduces duplication across grammar, validator, documentation, and IDE. However, the schema must be expressive enough for real rules; complex rules still require custom logic.
 
-### 7.5. Quản lý phiên bản ngay từ đầu
+### 7.5. Manage Versioning from Day One
 
-Định nghĩa cách đánh phiên bản, deprecation, migration và thông báo lỗi khi gặp cú pháp cũ. Điều này giảm chi phí nâng cấp hàng loạt và giúp nhóm tránh những thay đổi phá vỡ không được kiểm soát.
+Define versioning, deprecation, migration, and error messages when old syntax is encountered. This lowers bulk upgrade costs and helps teams avoid uncontrolled breaking changes.
 
-### 7.6. Đo chi phí sử dụng thực tế
+### 7.6. Measure Actual Usage Costs
 
-Theo dõi thời gian người dùng viết một cấu hình, số lỗi trước khi chạy, thời gian tìm nguyên nhân, số lần cần hỗ trợ và thời gian nâng cấp. Dữ liệu này giúp xác định khoản đầu tư công cụ nào đem lại hiệu quả rõ nhất.
+Track how long users take to write a configuration, errors caught before running, time to find root causes, support requests, and upgrade time. This data shows which tooling investments deliver the clearest return.
 
-## 8. Chọn DSL nhúng hay DSL bên ngoài theo tình huống
+## 8. Choosing an Embedded or External DSL by Scenario
 
-| Tình huống | Hướng thường phù hợp | Lý do |
+| Scenario | Typically Suitable Direction | Reason |
 |---|---|---|
-| DSL chỉ dùng bởi lập trình viên của một ứng dụng | DSL nhúng | Tận dụng host language, kiểu và IDE hiện có |
-| Cần mô tả quy tắc nghiệp vụ bằng cú pháp riêng | DSL bên ngoài | Có thể thiết kế từ vựng gần với chuyên gia miền |
-| Chỉ cần cấu hình tài nguyên với vài trường | Định dạng chuẩn + schema | Giảm chi phí xây parser và công cụ riêng |
-| Cần nhiều backend cho cùng một mô tả | DSL bên ngoài có IR hoặc kiến trúc tách backend | Giảm phụ thuộc mô tả vào một runtime cụ thể |
-| Người dùng đã quen một ngôn ngữ và framework | DSL nhúng | Chi phí đào tạo và triển khai thấp hơn |
-| Cần giới hạn mạnh các thao tác được phép | DSL bên ngoài hoặc API nhúng được giới hạn | Có thể định nghĩa bề mặt thao tác nhỏ, kiểm soát rõ |
+| DSL used solely by programmers of one application | Embedded DSL | Leverages existing host language, types, and IDE |
+| Need to describe business rules with dedicated syntax | External DSL | Can design vocabulary close to domain experts |
+| Only need resource configuration with a few fields | Standard format + schema | Reduces cost of building a custom parser and tools |
+| Need multiple backends for the same description | External DSL with IR or decoupled backend architecture | Reduces coupling of descriptions to one runtime |
+| Users already familiar with a language and framework | Embedded DSL | Lower training and deployment costs |
+| Need strong restriction of allowed operations | External DSL or restricted embedded API | Can define a small, clearly controlled operation surface |
 
-Các lựa chọn trên là gợi ý ban đầu. Cần xác nhận bằng quy mô người dùng, độ phức tạp miền, kỹ năng của nhóm và chi phí bảo trì dự kiến.
+The choices above are initial suggestions. Confirm them against user scale, domain complexity, team skills, and projected maintenance costs.
 
-## 9. Quy trình đánh giá chi phí cho một dự án
+## 9. Cost Evaluation Process for a Project
 
-Một quy trình thực tế có thể gồm các bước:
+A practical process can include these steps:
 
-1. **Xác định người dùng và công việc:** ai sẽ viết DSL, họ cần mô tả những quy tắc nào và tần suất sử dụng ra sao?
-2. **Xác định mức độ riêng của ngôn ngữ:** có thể dùng API, schema hoặc định dạng có sẵn hay cần grammar riêng?
-3. **Liệt kê công cụ cần có:** parser, validator, IDE, formatter, debugger, CLI, runtime, backend và tài liệu.
-4. **Đánh giá tài sản hiện có:** host language, IDE, framework, parser generator, CI/CD và đội ngũ có thể tái sử dụng đến đâu?
-5. **Ước lượng TCO theo vòng đời:** tính xây dựng, đào tạo, tích hợp, vận hành, bảo trì và migration trong cùng một khoảng thời gian.
-6. **Làm thử một lát cắt nhỏ:** triển khai một trường hợp sử dụng đại diện ở cả hai hướng nếu chưa rõ lựa chọn.
-7. **Đo kết quả:** so sánh thời gian viết, số lỗi, thời gian debug, công sức nâng cấp và mức độ hài lòng của người dùng.
-8. **Chọn phương án và xác định lộ trình:** bắt đầu với mức công cụ cần thiết, ghi rõ trách nhiệm bảo trì và điều kiện xem xét mở rộng.
+1. **Identify users and tasks:** who will write the DSL, which rules must they describe, and how frequently will they use it?
+2. **Determine language specialization:** can existing APIs, schemas, or formats work, or is a custom grammar needed?
+3. **List required tools:** parser, validator, IDE, formatter, debugger, CLI, runtime, backends, and documentation.
+4. **Assess existing assets:** how much of the host language, IDE, frameworks, parser generators, CI/CD, and team skills can be reused?
+5. **Estimate lifecycle TCO:** include build, training, integration, operations, maintenance, and migration over the same timeframe.
+6. **Prototype a thin slice:** implement a representative use case in both directions if the choice is unclear.
+7. **Measure results:** compare authoring time, error counts, debugging time, upgrade effort, and user satisfaction.
+8. **Select approach and define roadmap:** start with the necessary tooling level, assign maintenance ownership, and set criteria for reviewing expansion.
 
-Một thử nghiệm nhỏ có thể phát hiện chi phí ẩn mà ước lượng trên giấy không thể hiện, chẳng hạn việc IDE không hỗ trợ completion cho cú pháp nhúng hoặc việc DSL bên ngoài cần quá nhiều công sức để tạo thông báo lỗi dễ hiểu.
+A small trial can uncover hidden costs that paper estimates miss—such as IDE completion failing on embedded syntax, or an external DSL requiring too much effort to produce understandable error messages.
 
-## 10. Những hiểu nhầm thường gặp
+## 10. Common Misconceptions
 
-**DSL nhúng không miễn phí công cụ.** Nó tận dụng parser, compiler và IDE của host language, nhưng vẫn cần API miền, tài liệu, kiểm thử, versioning và bảo trì.
+**Embedded DSLs do not have zero tooling cost.** They leverage the host language's parser, compiler, and IDE, yet still require domain APIs, documentation, testing, versioning, and maintenance.
 
-**DSL bên ngoài không luôn đắt hơn.** Nếu dựa trên định dạng phổ biến và schema đơn giản, chi phí có thể thấp. Chi phí tăng khi cần cú pháp riêng, nhiều backend và trải nghiệm IDE đầy đủ.
+**External DSLs are not always more expensive.** If built on common formats and simple schemas, costs can be low. Costs rise when custom syntax, multiple backends, and full IDE experiences are needed.
 
-**Có parser không đồng nghĩa có công cụ DSL hoàn chỉnh.** Người dùng còn cần kiểm tra ngữ nghĩa, thông báo lỗi, tài liệu, formatter, khả năng chạy thử và cách nâng cấp.
+**Having a parser does not mean having complete DSL tooling.** Users also need semantic checking, error messages, documentation, a formatter, dry-run capabilities, and an upgrade path.
 
-**Chi phí ban đầu thấp không bảo đảm TCO thấp.** Một API dễ viết nhưng khó đọc hoặc một tệp cấu hình thiếu validator có thể làm tăng thời gian hỗ trợ và xử lý sự cố.
+**Low initial cost does not guarantee low TCO.** An API that is easy to write yet hard to read, or a configuration file lacking a validator, can inflate support and troubleshooting time.
 
-**Không phải mọi DSL đều cần IDE riêng.** Công cụ nên được đầu tư theo nhu cầu và quy mô. CLI cùng validator tốt có thể đủ cho một DSL nhỏ.
+**Not every DSL needs a dedicated IDE.** Tooling should be invested according to need and scale. A CLI with a good validator may suffice for a small DSL.
 
-**Không nên so sánh chỉ bằng số dòng code.** Cần tính thời gian của người xây dựng, người sử dụng và người duy trì, cùng chi phí tích hợp và rủi ro tương thích.
+**Do not compare solely by lines of code.** Account for the time of builders, users, and maintainers, along with integration costs and compatibility risks.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-- DSL nhúng tận dụng cú pháp và công cụ của ngôn ngữ chủ; DSL bên ngoài có cú pháp và thường có công cụ phân tích riêng.
-- DSL nhúng thường giảm chi phí parser và IDE nếu host language đã được tổ chức sử dụng, nhưng tạo phụ thuộc vào host và yêu cầu người dùng biết ngôn ngữ đó.
-- DSL bên ngoài cho phép thiết kế cú pháp sát miền và tách khỏi host language, nhưng có thể cần parser, validator, runtime, formatter và hỗ trợ IDE riêng.
-- Chi phí công cụ gồm xây dựng, sử dụng, đào tạo, tích hợp, vận hành, bảo trì và migration.
-- Tổng chi phí sở hữu phải tính cả thời gian của người viết DSL, người dùng và nhóm duy trì công cụ.
-- Nên tận dụng công cụ có sẵn, bắt đầu từ bộ tính năng tối thiểu và mở rộng dựa trên nhu cầu đo được.
+- Embedded DSLs leverage host language syntax and tools; external DSLs have dedicated syntax and usually dedicated parsing tools.
+- Embedded DSLs typically reduce parser and IDE costs if the host language is already used by the organization, yet create host dependencies and require users to know that language.
+- External DSLs allow syntax close to the domain and decoupling from a host language, yet may require dedicated parsers, validators, runtimes, formatters, and IDE support.
+- Tooling costs include build, usage, training, integration, operations, maintenance, and migration.
+- Total cost of ownership must account for the time of DSL authors, users, and the tool-maintaining team.
+- Leverage existing tools, start with a minimal feature set, and expand based on measured demand.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. DSL nhúng tận dụng được những công cụ nào của ngôn ngữ chủ?
-2. Vì sao một DSL bên ngoài thường cần đầu tư cho parser và thông báo lỗi?
-3. Trong trường hợp nào DSL bên ngoài dựa trên YAML và schema có thể rẻ hơn DSL nhúng?
-4. Nêu ít nhất năm thành phần cần được tính vào TCO của một DSL.
-5. Vì sao chi phí đào tạo người dùng có thể làm thay đổi quyết định giữa DSL nhúng và DSL bên ngoài?
-6. Một tổ chức đã dùng Kotlin và Gradle rộng rãi, người dùng DSL đều là lập trình viên. Hướng nào có thể tận dụng tài sản hiện có tốt hơn? Vì sao?
-7. Một nhóm vận hành cần khai báo quy tắc đơn giản bằng ngôn ngữ gần nghiệp vụ. Những chi phí công cụ nào cần cân nhắc nếu xây DSL bên ngoài?
-8. Hãy đề xuất một thử nghiệm nhỏ để so sánh chi phí của hai cách triển khai cho cùng một bài toán.
+1. Which host-language tools can an embedded DSL leverage?
+2. Why does an external DSL usually require investment in a parser and error messages?
+3. Under what circumstances can an external DSL based on YAML and a schema be cheaper than an embedded DSL?
+4. Name at least five components that must be included in the TCO of a DSL.
+5. Why can user training costs shift the decision between an embedded DSL and an external DSL?
+6. An organization already uses Kotlin and Gradle widely, and all DSL users are programmers. Which approach leverages existing assets better? Why?
+7. An operations team needs to declare simple rules in a language close to business terminology. What tooling costs should be weighed if building an external DSL?
+8. Propose a small experiment to compare the costs of both implementation approaches for the same problem.

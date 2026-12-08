@@ -1,10 +1,10 @@
-# Xây dựng workflow Gradle trên GitHub Actions
+# Building Gradle Workflows on GitHub Actions
 
-GitHub Actions là hệ thống tự động hóa được kích hoạt bởi sự kiện trong GitHub. Gradle là công cụ mô hình hóa và thực thi công việc build, test, packaging, publishing của dự án. Kết hợp hai công cụ đúng cách giúp một pull request tự động được biên dịch và kiểm thử bằng môi trường có thể tái tạo, trả status check cho người review, giữ báo cáo test khi lỗi, đóng gói artifact khi thành công và hạn chế nguy cơ truy cập secrets trong các pull request không đáng tin.
+GitHub Actions is an automation system triggered by events in GitHub. Gradle is a tool for modeling and executing a project's build, test, packaging, and publishing tasks. Combining both tools properly allows a pull request to be compiled and tested automatically in a reproducible environment, return status checks for reviewers, preserve test reports on failure, package artifacts on success, and limit the risk of secret access in untrusted pull requests.
 
-Bài Knowledge thuộc phần **Tích hợp CI/CD** của *Build Tool Gradle*, tập trung vào đề bài **“Xây dựng workflow Gradle trên GitHub Actions”**. Nội dung dùng **Java 17, Gradle Kotlin DSL, Gradle Wrapper, JUnit 5 và GitHub-hosted Ubuntu runner**, kèm file YAML đầy đủ, output dự kiến, lệnh chạy local, cache policy, artifact upload, dependency submission, matrix, release security, lỗi phổ biến và bài tập. GitHub Actions versions được đối chiếu theo tài liệu hiện hành tháng 11/2026: `actions/checkout@v7`, `actions/setup-java@v6`, `gradle/actions/setup-gradle@v6`, `actions/upload-artifact@v7`, `gradle/actions/dependency-submission@v6`. Với production, ưu tiên **pin full verified commit SHA** hoặc GitHub Actions dependency lockfile thay vì phụ thuộc vô điều kiện vào major tags.
+This Knowledge lesson belongs to the **CI/CD Integration** section of *Gradle Build Tool*, focusing on **"Building Gradle Workflows on GitHub Actions"**. The content uses **Java 17, Gradle Kotlin DSL, Gradle Wrapper, JUnit 5, and GitHub-hosted Ubuntu runners**, complete with full YAML files, expected outputs, local commands, cache policies, artifact uploads, dependency submission, matrices, release security, common pitfalls, and exercises. GitHub Actions versions reflect documentation as of November 2026: `actions/checkout@v7`, `actions/setup-java@v6`, `gradle/actions/setup-gradle@v6`, `actions/upload-artifact@v7`, `gradle/actions/dependency-submission@v6`. For production, prefer **pinning full verified commit SHAs** or using a GitHub Actions dependency lockfile rather than relying unconditionally on major tags.
 
-## 1. Kiến trúc CI: GitHub điều phối, Gradle thực thi task
+## 1. CI Architecture: GitHub Orchestrates, Gradle Executes Tasks
 
 ~~~text
 Push to main / Pull request / Manual trigger
@@ -15,7 +15,7 @@ Push to main / Pull request / Manual trigger
                   |
                   v
 Job "build" on ubuntu-24.04
-  actions/checkout  -> tải code
+  actions/checkout  -> fetch code
   actions/setup-java -> JDK 17
   gradle/actions/setup-gradle -> Wrapper checks + cache
                   |
@@ -36,27 +36,27 @@ Job "build" on ubuntu-24.04
       PR status check / branch protection
 ~~~
 
-Một GitHub Actions **workflow** là một YAML file trong `.github/workflows/`. Nó có event triggers, một hoặc nhiều **jobs**, mỗi job chạy trên **runner** với nhiều **steps**. Step có thể dùng một reusable **action** (`uses: ...`) hoặc shell command (`run: ...`).
+A GitHub Actions **workflow** is a YAML file under `.github/workflows/`. It defines event triggers and one or more **jobs**, with each job running on a **runner** across multiple **steps**. A step can invoke a reusable **action** (`uses: ...`) or a shell command (`run: ...`).
 
-Một **Gradle task** khác với một GitHub Actions job. `:test` là task trong Gradle build; `build` là job name trong YAML. Job có thể gọi nhiều Gradle tasks, còn Gradle quản lý dependencies/order giữa các tasks.
+A **Gradle task** differs from a GitHub Actions job. `:test` is a task within the Gradle build; `build` is a job name in YAML. A job can invoke multiple Gradle tasks, while Gradle manages dependencies/ordering among tasks.
 
-| Tầng | Ví dụ | Trách nhiệm |
+| Layer | Example | Responsibility |
 | --- | --- | --- |
-| GitHub event | `pull_request` | Khi nào kiểm thử code |
+| GitHub event | `pull_request` | When code is tested |
 | GitHub job | `jobs.build` | Runner, permissions, steps |
-| Action step | `actions/setup-java@v6` | Cài và chọn JDK |
-| Shell step | `run: ./gradlew build` | Gọi công cụ build |
-| Gradle Wrapper | `./gradlew` | Chọn Gradle distribution của repo |
-| Gradle task | `test`, `distZip` | Biên dịch, test, package |
-| Workflow artifact | Uploaded ZIP/report | Lưu tệp để download hoặc chuyển giữa jobs |
+| Action step | `actions/setup-java@v6` | Installs and selects JDK |
+| Shell step | `run: ./gradlew build` | Invokes the build tool |
+| Gradle Wrapper | `./gradlew` | Selects the repo's Gradle distribution |
+| Gradle task | `test`, `distZip` | Compiles, tests, packages |
+| Workflow artifact | Uploaded ZIP/report | Retains files for download or inter-job transfer |
 
-**Không nên viết lại chuỗi `javac`/`java`/JUnit command dài trong workflow nếu Gradle đã mô tả chúng.** Khi đó local và CI sẽ có hai cấu hình classpath/test khác nhau, khó tái lập lỗi.
+**Do not rewrite long sequences of `javac`/`java`/JUnit commands in the workflow if Gradle already models them.** Doing so creates two separate classpath/test configurations locally and in CI, making failures hard to reproduce.
 
-## 2. Chuẩn bị dự án Java 17 đủ để kiểm thử pipeline
+## 2. Preparing a Java 17 Project Suitable for Pipeline Testing
 
-Trước khi viết CI, cần biết `./gradlew build` đã chạy được ở máy phát triển. Ví dụ sau gồm application và hai unit tests thật, để GitHub Actions có một kết quả có ý nghĩa.
+Before writing CI, verify that `./gradlew build` already runs on a developer machine. The following example includes an application and two real unit tests so GitHub Actions produces a meaningful result.
 
-### Cây thư mục
+### Directory Tree
 
 ~~~text
 hello-actions/
@@ -79,7 +79,7 @@ hello-actions/
         └── gradle-ci.yml
 ~~~
 
-Dự án yêu cầu JDK 17 toolchain và Gradle Wrapper tương thích. Maven Central cần truy cập ở lần resolve JUnit dependencies đầu tiên. Không tạo thủ công `gradle-wrapper.jar`; Wrapper phải được Gradle tạo và kiểm tra nguồn gốc.
+The project requires a JDK 17 toolchain and a compatible Gradle Wrapper. Maven Central access is needed on the first resolution of JUnit dependencies. Do not craft `gradle-wrapper.jar` manually; the Wrapper must be generated by Gradle and checked for provenance.
 
 ### `settings.gradle.kts`
 
@@ -87,7 +87,7 @@ Dự án yêu cầu JDK 17 toolchain và Gradle Wrapper tương thích. Maven Ce
 rootProject.name = "hello-actions"
 ~~~
 
-### `build.gradle.kts` — toàn bộ file
+### `build.gradle.kts` — Complete File
 
 ~~~kotlin
 plugins {
@@ -122,9 +122,9 @@ application {
 }
 ~~~
 
-`application` là core Gradle plugin; nó áp dụng Java plugin, tạo các tasks `run`, `distZip`, `distTar` và Java lifecycle. `java.toolchain` yêu cầu JDK 17 cho Java tasks. JUnit BOM `5.14.3` quản lý các phiên bản JUnit Jupiter/Platform nhất quán, `junit-platform-launcher` được dùng khi thực thi tests qua Gradle, còn `useJUnitPlatform()` kích hoạt test engine phù hợp.
+`application` is a core Gradle plugin; it applies the Java plugin, creates `run`, `distZip`, `distTar`, and sets up the Java lifecycle. `java.toolchain` requires JDK 17 for Java tasks. JUnit BOM `5.14.3` aligns JUnit Jupiter/Platform versions consistently, `junit-platform-launcher` is used when executing tests through Gradle, and `useJUnitPlatform()` enables the appropriate test engine.
 
-`mavenCentral()` là **repository để tải dependencies**, không phải đích upload artifact. Application plugin tạo distribution ZIP, không tự tạo một GitHub Release hay Maven publication.
+`mavenCentral()` is **a repository for downloading dependencies**, not an artifact upload target. The Application plugin builds a distribution ZIP; it does not create a GitHub Release or Maven publication by itself.
 
 ### `src/main/java/demo/app/Greeting.java`
 
@@ -189,9 +189,9 @@ public final class GreetingTest {
 }
 ~~~
 
-Hai tests có assertions thực. Một test bảo đảm kết quả của public API, một test xác nhận đầu vào sai bị từ chối.
+Both tests have real assertions. One verifies the output of the public API, and the other confirms invalid input is rejected.
 
-### Kiểm tra trên máy phát triển
+### Verifying on a Developer Machine
 
 Linux/macOS:
 
@@ -211,13 +211,13 @@ Windows PowerShell:
 .\gradlew.bat build distZip
 ~~~
 
-**Stdout đúng do Java Main in ra:**
+**Exact stdout printed by Java `Main`:**
 
 ~~~text
 Hello, Actions!
 ~~~
 
-Gradle sẽ có task logs riêng; chỉ chuỗi trên là output từ `Main.main()`. Khi build PASS, kiểm tra các output dự kiến:
+Gradle produces its own task logs; only the string above is output from `Main.main()`. When the build PASSES, check the expected outputs:
 
 ~~~text
 build/libs/hello-actions-1.0.0.jar
@@ -226,55 +226,55 @@ build/reports/tests/test/index.html
 build/test-results/test/TEST-demo.app.GreetingTest.xml
 ~~~
 
-Paths trên là **đường dẫn dự kiến** với demo này. `distZip` chứa scripts và libraries cho distribution; main JAR riêng chưa chắc chạy được bằng `java -jar` vì Application plugin không tự bảo đảm runnable fat JAR/manifest cho mọi cấu hình.
+These paths are **expected paths** for this demo. `distZip` contains scripts and libraries for the distribution; the main JAR alone may not run via `java -jar` because the Application plugin does not guarantee a runnable fat JAR/manifest across all configurations.
 
-## 3. Gradle Wrapper là source of truth của CI
+## 3. Gradle Wrapper Is CI's Source of Truth
 
-Hai lệnh khác nhau:
+Two different commands:
 
 ~~~bash
 gradle build
 ./gradlew build
 ~~~
 
-Lệnh đầu sử dụng Gradle installation trên `PATH`. Lệnh sau chạy Wrapper script từ repository và tải/chọn Gradle distribution đã chỉ định trong `gradle/wrapper/gradle-wrapper.properties`.
+The first uses the Gradle installation on `PATH`. The second runs the Wrapper script from the repository and downloads/selects the Gradle distribution specified in `gradle/wrapper/gradle-wrapper.properties`.
 
-Với CI, ưu tiên **`./gradlew`**:
-- Local và runner dùng cùng Gradle version.
-- PR nâng Gradle Wrapper có thể được review rõ.
-- Không phụ thuộc phiên bản Gradle mặc định của runner.
-- Có thể kiểm chứng Wrapper JAR và distribution checksums.
+For CI, prefer **`./gradlew`**:
+- Local and runner use the same Gradle version.
+- PRs upgrading the Gradle Wrapper can be reviewed explicitly.
+- Independent of the runner's default Gradle version.
+- Wrapper JAR and distribution checksums can be verified.
 
-Bốn Wrapper files quan trọng thường cần commit: `gradlew`, `gradlew.bat`, `gradle/wrapper/gradle-wrapper.jar` và `gradle/wrapper/gradle-wrapper.properties`.
+Four key Wrapper files usually need to be committed: `gradlew`, `gradlew.bat`, `gradle/wrapper/gradle-wrapper.jar`, and `gradle/wrapper/gradle-wrapper.properties`.
 
-Nếu chưa có Wrapper, dùng Gradle đã cài phù hợp để bootstrap một lần:
+If no Wrapper exists yet, use an appropriately installed Gradle to bootstrap once:
 
 ~~~bash
 gradle wrapper --gradle-version 9.9.0 --distribution-type bin
 ~~~
 
-Sau đó chạy `./gradlew --version`, kiểm tra những file do Gradle tạo và commit. Đây là **bước tạo Wrapper tại local**, không phải step CI tự viết wrapper JAR.
+Then run `./gradlew --version`, inspect the generated files, and commit them. This is a **local Wrapper creation step**, not a CI step that fabricates a wrapper JAR.
 
-### Executable bit trên Linux
+### Executable Bit on Linux
 
-Nếu CI báo `./gradlew: Permission denied`, file có thể chưa được lưu executable bit vào Git. Tạm thời, workflow có thể dùng:
+If CI reports `./gradlew: Permission denied`, the file's executable bit may not be tracked in Git. Temporarily, the workflow can run:
 
 ~~~bash
 chmod +x ./gradlew
 ~~~
 
-Giải pháp bền vững là sửa permission của `gradlew` trong Git, không dùng `sudo` hoặc cấp root cho build chỉ vì thiếu executable bit.
+The durable fix is updating `gradlew`'s permission in Git, never using `sudo` or giving builds root privileges just for a missing executable bit.
 
-### Hai lớp xác minh Wrapper
+### Two Layers of Wrapper Verification
 
-- **Wrapper JAR validation**: kiểm tra `gradle-wrapper.jar` có checksum chính thống. `gradle/actions/setup-gradle@v6` tự làm mặc định.
-- **Gradle distribution ZIP validation**: dùng `distributionSha256Sum` trong `gradle-wrapper.properties` nếu được cấu hình, với SHA-256 thực lấy từ nguồn phát hành Gradle đáng tin.
+- **Wrapper JAR validation**: verifies `gradle-wrapper.jar` has an authentic checksum. `gradle/actions/setup-gradle@v6` does this automatically by default.
+- **Gradle distribution ZIP validation**: uses `distributionSha256Sum` in `gradle-wrapper.properties` if configured, with a real SHA-256 from a trusted Gradle release source.
 
-Hai việc khác nhau; không bịa SHA-256 và không giả định chỉ sửa `distributionUrl` là đủ để upgrade Wrapper an toàn.
+These are two separate actions; do not fabricate a SHA-256 and do not assume changing `distributionUrl` alone suffices to upgrade the Wrapper safely.
 
-## 4. Workflow tối thiểu
+## 4. Minimal Workflow
 
-Tạo `.github/workflows/gradle-ci.yml`:
+Create `.github/workflows/gradle-ci.yml`:
 
 ~~~yaml
 name: Gradle CI
@@ -299,15 +299,15 @@ jobs:
       - run: ./gradlew build
 ~~~
 
-Đây là workflow YAML tối thiểu, chạy khi có `push` hoặc `pull_request`, cài Temurin 17, thiết lập Gradle và gọi Wrapper.
+This is a minimal YAML workflow that runs on `push` or `pull_request`, installs Temurin 17, sets up Gradle, and invokes the Wrapper.
 
-`setup-gradle` **không tự chạy `build`**: bạn vẫn cần bước `run`. Đồng thời `setup-java` chỉ cấp JDK cho runner; Gradle toolchain và Java build vẫn được kiểm soát trong `build.gradle.kts`.
+`setup-gradle` **does not automatically run `build`**: you still need a `run` step. Likewise, `setup-java` only provides the JDK on the runner; the Gradle toolchain and Java build remain controlled by `build.gradle.kts`.
 
-Bản tối thiểu đủ thử nhưng chưa có least privilege, cache policy, report upload hay hủy các PR runs cũ. Phần kế tiếp là bản phù hợp hơn để bắt đầu CI thật.
+The minimal version works for quick testing, but lacks least privilege, cache policy, report uploads, or cancellation of stale PR runs. The next section shows a better starting point for real CI.
 
-## 5. Workflow hoàn chỉnh: build, test, report, distribution
+## 5. Complete Workflow: Build, Test, Report, Distribution
 
-Đây là **nội dung đầy đủ** của `.github/workflows/gradle-ci.yml` cho demo Java ở phần 2:
+Here is the **full content** of `.github/workflows/gradle-ci.yml` for the Java demo in section 2:
 
 ~~~yaml
 name: Java Gradle CI
@@ -382,76 +382,76 @@ jobs:
           retention-days: 14
 ~~~
 
-Lưu ý: `main` là branch name dùng trong bài; nếu repository dùng branch khác, đổi đúng tên. GitHub Actions interpolation trong YAML có dạng `$` theo sau biểu thức trong hai cặp dấu ngoặc nhọn (ví dụ `if:` và `concurrency.group` ở trên); đây là **GitHub Actions expression**, không phải Kotlin DSL.
+Note: `main` is the branch name used in this lesson; if the repository uses a different branch, adjust accordingly. GitHub Actions interpolation in YAML uses `$` followed by an expression inside double curly braces (for example `if:` and `concurrency.group` above); this is a **GitHub Actions expression**, not Kotlin DSL.
 
-### Từng nhóm bước giải quyết vấn đề gì?
+### What Does Each Group of Steps Solve?
 
-**Trigger:** `push` trên main, `pull_request` nhắm main và `workflow_dispatch` cho người có quyền chạy thủ công. `pull_request` thích hợp kiểm thử code chưa merge theo cơ chế hạn chế secrets của GitHub.
+**Triggers:** `push` on `main`, `pull_request` targeting `main`, and `workflow_dispatch` for authorized manual runs. `pull_request` is appropriate for testing unmerged code under GitHub's secret-restriction model.
 
-**Permissions:** `contents: read` là mức tối thiểu cho checkout/test. Không cấp `packages: write`, `id-token: write` hoặc `contents: write` cho job PR build nếu không có nhu cầu thực.
+**Permissions:** `contents: read` is the minimum needed for checkout/testing. Do not grant `packages: write`, `id-token: write`, or `contents: write` to PR build jobs unless genuinely needed.
 
-**Concurrency:** hủy runs cũ trên cùng PR ref để tiết kiệm runner minutes. Với push main, biểu thức trên không tự hủy một build đang chạy; policy có thể điều chỉnh.
+**Concurrency:** cancels older runs on the same PR ref to save runner minutes. For `push` to `main`, the expression above does not automatically cancel an in-progress build; policy can be adjusted.
 
-**Checkout:** `persist-credentials: false` tránh lưu lại checkout token trong Git configuration sau step, giảm rủi ro một task không mong muốn sử dụng token đó.
+**Checkout:** `persist-credentials: false` avoids storing the checkout token in Git configuration after the step, reducing the risk of an unintended task using that token.
 
-**JDK:** setup-java chọn Temurin 17, đặt `JAVA_HOME`/`PATH`. Gradle `java.toolchain=17` vẫn là contract tại build script.
+**JDK:** `setup-java` selects Temurin 17 and sets `JAVA_HOME`/`PATH`. Gradle's `java.toolchain=17` remains the contract in the build script.
 
-**Gradle action:** `setup-gradle@v6` thiết lập môi trường/cache và mặc định validate Gradle Wrapper JAR.
+**Gradle action:** `setup-gradle@v6` sets up environment/caching and validates the Gradle Wrapper JAR by default.
 
-**Build:** `./gradlew --no-daemon build distZip --stacktrace` chạy Gradle lifecycle. `--no-daemon` hạn chế daemon reuse, nhưng Gradle vẫn có thể dùng single-use daemon nếu JVM args yêu cầu. Nó không tắt Gradle Build Cache.
+**Build:** `./gradlew --no-daemon build distZip --stacktrace` runs the Gradle lifecycle. `--no-daemon` limits daemon reuse, though Gradle may still spawn a single-use daemon if JVM args require it. It does not disable the Gradle Build Cache.
 
-**JUnit reports:** `if: always()` giúp upload report nếu `test` fail sau khi tạo XML/HTML. `if-no-files-found: ignore` tránh thêm lỗi upload nếu build đã fail trước khi test chạy. Reports có thể chứa stacktraces/đường dẫn nội bộ, nên cân nhắc privacy ở public repository.
+**JUnit reports:** `if: always()` ensures reports upload even if `test` fails after generating XML/HTML. `if-no-files-found: ignore` avoids adding an upload error if the build failed before tests ran. Reports can contain stack traces/internal paths, so consider privacy on public repositories.
 
-**Distribution ZIP:** chỉ upload khi job đến đây trong trạng thái thành công; `if-no-files-found: error` bảo đảm output thiếu không bị bỏ qua. ZIP là **workflow artifact**, không phải Maven publication hay GitHub Release asset.
+**Distribution ZIP:** uploads only when the job reaches this step in a successful state; `if-no-files-found: error` ensures missing outputs are not silently ignored. The ZIP is a **workflow artifact**, not a Maven publication or GitHub Release asset.
 
-## 6. Vì sao các actions version trong ví dụ là v7/v6?
+## 6. Why Are the Action Versions in the Example v7/v6?
 
-Tại thời điểm biên soạn cuối năm 2026, tài liệu chính thức của Gradle sử dụng `gradle/actions/setup-gradle@v6`; tài liệu hiện hành của các GitHub-maintained actions giới thiệu `actions/checkout@v7`, `actions/setup-java@v6`, `actions/upload-artifact@v7`.
+At the time of writing in late 2026, official Gradle documentation uses `gradle/actions/setup-gradle@v6`; current documentation for GitHub-maintained actions presents `actions/checkout@v7`, `actions/setup-java@v6`, and `actions/upload-artifact@v7`.
 
-Các phiên bản action có thể phụ thuộc **Node runtime trên GitHub Actions runner**. GitHub-hosted runners được cập nhật, nhưng **self-hosted runner** có thể phải upgrade để dùng các action major mới. Đừng thay tag ngẫu nhiên khi một job fail: xem action release notes, runner version và chính sách GHES trước.
+Action versions can depend on the **Node runtime on the GitHub Actions runner**. GitHub-hosted runners are updated automatically, but **self-hosted runners** may need upgrades to run newer major action versions. Do not swap tags randomly when a job fails: inspect action release notes, runner version, and GHES policies first.
 
-**Security:** major tag như `@v7` có thể được cập nhật. GitHub có cơ chế Actions dependency lockfiles và khuyến nghị pin verified full commit SHA nếu chưa dùng lockfile. Với tutorial, major tags giúp đọc ngắn; với production, review/trust action source và pin theo policy.
+**Security:** major tags like `@v7` can be moved. GitHub provides Actions dependency lockfiles and recommends pinning verified full commit SHAs if not using a lockfile. For tutorials, major tags keep examples readable; for production, review/trust action sources and pin per policy.
 
-## 7. Caching trong GitHub Actions khác caching trong Gradle
+## 7. Caching in GitHub Actions Differs from Caching in Gradle
 
-Đây là điểm dễ gây ngộ nhận nhất.
+This is the most common source of confusion.
 
-| Tầng cache | Tác dụng | Ai quản lý? |
+| Cache Layer | Effect | Managed By? |
 | --- | --- | --- |
-| GitHub Actions cache | Khôi phục Gradle User Home cache giữa runners/jobs | GitHub cache + `setup-gradle` |
-| Gradle dependency cache | Lưu artifact và dependency metadata được resolve | Gradle |
-| Gradle Build Cache | Lưu/phục hồi **cacheable task outputs** | Gradle |
-| Gradle up-to-date checks | Skip task action khi local inputs/outputs hợp lệ | Gradle |
-| Gradle Configuration Cache | Reuse configured task graph/configuration state | Gradle |
-| GitHub uploaded artifact | Lưu ZIP/JUnit report để download | GitHub Actions Artifact service |
+| GitHub Actions cache | Restores Gradle User Home cache across runners/jobs | GitHub cache + `setup-gradle` |
+| Gradle dependency cache | Stores resolved artifacts and dependency metadata | Gradle |
+| Gradle Build Cache | Stores/restores **cacheable task outputs** | Gradle |
+| Gradle up-to-date checks | Skips task action when local inputs/outputs are valid | Gradle |
+| Gradle Configuration Cache | Reuses configured task graph/configuration state | Gradle |
+| GitHub uploaded artifact | Stores ZIP/JUnit reports for download | GitHub Actions Artifact service |
 
-`gradle/actions/setup-gradle` cache một số nội dung `GRADLE_USER_HOME` như distribution, dependencies và build-cache files theo provider/cache policy. Điều đó **không tự làm `test` hay `compileJava` báo `UP-TO-DATE`** trên một ephemeral runner chưa có `build/` tại workspace.
+`gradle/actions/setup-gradle` caches selected `GRADLE_USER_HOME` contents such as distributions, dependencies, and build-cache files per provider/cache policy. That **does not automatically make `test` or `compileJava` report `UP-TO-DATE`** on an ephemeral runner that does not yet have `build/` in its workspace.
 
-Để Gradle sử dụng task output caching có chủ đích:
+To have Gradle use task output caching intentionally:
 
 ~~~properties
 # gradle.properties
 org.gradle.caching=true
 ~~~
 
-hoặc:
+or:
 
 ~~~bash
 ./gradlew build --build-cache
 ~~~
 
-Chỉ tasks có cacheability đúng mới có thể `FROM-CACHE`; task `UP-TO-DATE` nghĩa local output hiện có phù hợp, không cần restore cache. `test` cũng có thể chạy vì inputs khác nhau. Không đưa toàn bộ `build/` vào GitHub cache để ép Gradle “nhận output cũ”; hãy để Gradle quản lý task outputs qua Build Cache.
+Only tasks with proper cacheability can report `FROM-CACHE`; `UP-TO-DATE` means existing local outputs are valid and no cache restore is needed. `test` may also run if inputs differ. Do not put all of `build/` into GitHub cache to force Gradle to "accept old outputs"; let Gradle manage task outputs through the Build Cache.
 
-### Enhanced và Basic cache providers trong setup-gradle@v6
+### Enhanced and Basic Cache Providers in `setup-gradle@v6`
 
-Gradle Actions v6 cung cấp:
+Gradle Actions v6 offers:
 
-- `cache-provider: enhanced`: backend enhanced, mặc định trong các release v6 hiện hành; có licensing/privacy/availability policy tùy loại repository.
-- `cache-provider: basic`: đường open-source dựa trên GitHub Actions cache.
+- `cache-provider: enhanced`: enhanced backend, default in current v6 releases; subject to licensing/privacy/availability policies depending on repository type.
+- `cache-provider: basic`: open-source path backed by GitHub Actions cache.
 
-Workflow mẫu dùng `basic` để rõ ràng và không phụ thuộc lựa chọn enhanced tier. Team có thể benchmark enhanced sau khi xem chính sách. Không mặc định rằng enhanced tier luôn có cùng điều kiện cho mọi private repo.
+The sample workflow uses `basic` for clarity and independence from the enhanced tier choice. Teams can benchmark enhanced after reviewing its policy. Do not assume the enhanced tier always carries the same terms for every private repo.
 
-### Cache read-only cho PR
+### Read-Only Cache for PRs
 
 ~~~yaml
 with:
@@ -459,13 +459,13 @@ with:
   cache-read-only: ${{ github.event_name == 'pull_request' }}
 ~~~
 
-Ý định là PR jobs có thể **đọc** cache mà không cập nhật trusted cache entries. `setup-gradle` cũng có default policy chỉ cho default-branch jobs ghi cache trong trường hợp phổ biến. Matrix jobs có thể chọn một canonical writer, các legs còn lại read-only.
+The intent is that PR jobs can **read** the cache without updating trusted cache entries. `setup-gradle` also defaults to allowing only default-branch jobs to write caches in common scenarios. Matrix jobs can designate one canonical writer while remaining legs stay read-only.
 
-**Cache miss không được làm build sai**. Nếu thiếu cache mà CI fail vì cần một file không được khai báo nguồn, đó là vấn đề correctness của build, không phải lý do vô hiệu hóa kiểm tra.
+**A cache miss must never break a build.** If lacking cache causes CI to fail due to a missing file without a declared source, that is a build correctness bug, not a reason to disable checks.
 
-## 8. Không cache Gradle User Home hai lần
+## 8. Do Not Cache Gradle User Home Twice
 
-`actions/setup-java@v6` cũng hỗ trợ:
+`actions/setup-java@v6` also supports:
 
 ~~~yaml
 - uses: actions/setup-java@v6
@@ -475,27 +475,27 @@ with:
     cache: gradle
 ~~~
 
-Đây là **phương án caching thay thế**, không nên ghép thêm nguyên xi với `setup-gradle` đã bật caching. Gradle Actions docs khuyến nghị tránh hai actions cùng restore/save `~/.gradle`, cũng tránh tự `actions/cache` cùng directories khi chưa hiểu cache ownership.
+This is an **alternative caching approach** and should not be stacked verbatim with `setup-gradle` caching enabled. Gradle Actions docs recommend avoiding two actions both restoring/saving `~/.gradle`, as well as manually using `actions/cache` on the same directories without understanding cache ownership.
 
-Nếu muốn setup-java làm cache owner và vẫn dùng setup-gradle để validate Wrapper, có thể đặt trong setup-gradle:
+If you want `setup-java` to own caching while still using `setup-gradle` to validate the Wrapper, you can set in `setup-gradle`:
 
 ~~~yaml
 with:
   cache-provider: external
 ~~~
 
-Đây là **mảnh cấu hình** cho tình huống cache đã được cơ chế bên ngoài quản lý; phải xem action version và chính sách project. Mặc định đơn giản cho Gradle repository là **setup-java cài JDK, setup-gradle quản lý Gradle cache**.
+This is a **configuration fragment** for situations where caching is managed externally; check the action version and project policy. The simple default for Gradle repositories is **`setup-java` installs the JDK, `setup-gradle` manages Gradle caching**.
 
-## 9. Configuration Cache có lưu xuyên GitHub runs không?
+## 9. Does Configuration Cache Persist Across GitHub Runs?
 
-Configuration Cache lưu trạng thái **configuration phase**, khác Build Cache lưu task outputs. Thử local:
+Configuration Cache stores **configuration phase** state, unlike Build Cache which stores task outputs. Test locally:
 
 ~~~bash
 ./gradlew help --configuration-cache
 ./gradlew help --configuration-cache
 ~~~
 
-Với plugin/build script tương thích và inputs không đổi, lần sau có thể reuse configuration entry. Nhưng ở CI ephemeral runners, muốn **persist configuration cache** qua action cache cần đọc Gradle Actions docs về `cache-encryption-key` và secret security. Ví dụ **mảnh opt-in**:
+With compatible plugins/build scripts and unchanged inputs, subsequent runs can reuse the configuration entry. However, on ephemeral CI runners, **persisting the configuration cache** via action caching requires reading Gradle Actions docs on `cache-encryption-key` and secret security. Example **opt-in fragment**:
 
 ~~~yaml
 - uses: gradle/actions/setup-gradle@v6
@@ -504,13 +504,13 @@ Với plugin/build script tương thích và inputs không đổi, lần sau có
     cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
 ~~~
 
-Không paste fragment này vào workflow mẫu nếu chưa có key đúng định dạng/base64 AES và secret management. **Fork PR thường không nhận repository secrets**; đừng nâng quyền PR để cache config entry. Một CI đúng phải vẫn build thành công không có configuration cache.
+Do not paste this fragment into the sample workflow without a properly formatted base64 AES key and secret management. **Fork PRs generally do not receive repository secrets**; never elevate PR privileges just to cache config entries. A proper CI setup must still build successfully without Configuration Cache.
 
-Không nhầm: `--configuration-cache` không bảo đảm mọi tasks `FROM-CACHE`, và `--build-cache` không bảo đảm Gradle sẽ reuse configuration phase.
+Do not confuse: `--configuration-cache` does not guarantee all tasks report `FROM-CACHE`, and `--build-cache` does not guarantee Gradle will reuse the configuration phase.
 
-## 10. Wrapper validation và supply-chain security
+## 10. Wrapper Validation and Supply-Chain Security
 
-Gradle Wrapper là mã được chạy **trước** build logic. Trong CI, `gradle/actions/setup-gradle@v6` mặc định kiểm tra checksum của `gradle-wrapper.jar`. Nếu một repository không dùng setup-gradle, có thể dùng standalone action:
+The Gradle Wrapper is code executed **before** build logic. In CI, `gradle/actions/setup-gradle@v6` verifies the checksum of `gradle-wrapper.jar` by default. If a repository does not use `setup-gradle`, a standalone action can be used:
 
 ~~~yaml
 name: Gradle Wrapper Integrity
@@ -530,51 +530,51 @@ jobs:
       - uses: gradle/actions/wrapper-validation@v6
 ~~~
 
-Workflow trên **đầy đủ**, nhưng không nhất thiết cần chạy thêm trong cùng job đã dùng setup-gradle để tránh validation trùng. Với monorepo có nhiều Wrapper JARs, standalone action tìm và kiểm tra chúng theo tài liệu.
+The workflow above is **complete**, though it is unnecessary to run it additionally in a job that already uses `setup-gradle` to avoid duplicate validation. In a monorepo with multiple Wrapper JARs, the standalone action locates and verifies them per documentation.
 
-**Wrapper JAR checksum** khác với `distributionSha256Sum` của Gradle distribution ZIP. Cả hai không thay thế cho việc review Gradle Wrapper upgrades và third-party plugins/dependencies.
+The **Wrapper JAR checksum** differs from `distributionSha256Sum` of the Gradle distribution ZIP. Neither replaces reviewing Gradle Wrapper upgrades or third-party plugins/dependencies.
 
-### Actions pinning
+### Actions Pinning
 
-Do actions là executable code trên runner, lựa chọn tag/SHA/lockfile là một quyết định supply-chain security. Với production, ưu tiên lockfile hoặc verified full-length commit SHA; major tags dễ đọc trong tutorial nhưng không đảm bảo bất biến.
+Because actions are executable code on the runner, choosing tags/SHAs/lockfiles is a supply-chain security decision. For production, prefer lockfiles or verified full-length commit SHAs; major tags are easier to read in tutorials but do not guarantee immutability.
 
-## 11. Khi test fail, job phải fail
+## 11. When Tests Fail, the Job Must Fail
 
-Với Java demo:
+With the Java demo:
 
 ~~~bash
 ./gradlew test
 ~~~
 
-JUnit `test` task chạy hai tests. Nếu `Greeting.message("Actions")` trả giá trị khác `"Hello, Actions!"`, `assertEquals` fail, Gradle task fail và shell command trả nonzero. GitHub job được báo **FAILED**.
+The JUnit `test` task runs two tests. If `Greeting.message("Actions")` returns anything other than `"Hello, Actions!"`, `assertEquals` fails, the Gradle task fails, and the shell command returns non-zero. The GitHub job is reported as **FAILED**.
 
-Nếu người viết workflow dùng:
+If a workflow author writes:
 
 ~~~yaml
 - run: ./gradlew test
   continue-on-error: true
 ~~~
 
-trong required CI job, workflow có thể **không phản ánh thất bại** theo cách team mong đợi. Đừng thêm `continue-on-error` chỉ để "làm xanh" một test flaky. Cần sửa test, quarantine có quy trình hoặc tách nonblocking experimental checks.
+in a required CI job, the workflow may **fail to reflect failures** as expected by the team. Do not add `continue-on-error` just to "turn a flaky test green". Fix the test, quarantine it with a defined process, or separate non-blocking experimental checks.
 
-### Test report ở đâu?
+### Where Are Test Reports?
 
-Với Java plugin thường là:
+With the Java plugin, typically:
 
 ~~~text
 build/reports/tests/test/index.html
 build/test-results/test/TEST-<test class>.xml
 ~~~
 
-HTML cho người xem; JUnit XML cho CI tool/report aggregator. Nếu test fail sau khi chạy, `if: always()` vẫn cho upload reports, nhưng upload sẽ không tìm thấy file nếu build đã fail trước khi tới `test`. Vì vậy `if-no-files-found: ignore` hợp lý với **diagnostic report**, còn distribution release artifact nên dùng `error`.
+HTML is for human viewers; JUnit XML is for CI tools/report aggregators. If a test fails after running, `if: always()` still allows uploading reports, though the upload will find no files if the build failed before reaching `test`. Thus `if-no-files-found: ignore` makes sense for **diagnostic reports**, while distribution release artifacts should use `error`.
 
-### Required status checks
+### Required Status Checks
 
-YAML tạo job name, nhưng **không tự bật branch protection**. Maintainer vào GitHub Settings → Branches/Rulesets đặt job `verify-java17` hoặc check phù hợp thành required check. Nếu required check được cấu hình nhầm hoặc workflow bị path-filter skip, PR có thể bị chặn hoặc không được bảo vệ như mong muốn. Kiểm tra bằng một PR test có failure thật.
+YAML defines job names, yet **does not automatically enable branch protection**. Maintainers go to GitHub Settings → Branches/Rulesets to set job `verify-java17` or the appropriate check as a required check. If required checks are misconfigured or a workflow is skipped by a path filter, PRs may be blocked or left unprotected. Verify with a test PR containing a real failure.
 
-## 12. GitHub workflow artifact khác Gradle artifact và Maven publication
+## 12. GitHub Workflow Artifact Differs from Gradle Artifact and Maven Publication
 
-Ví dụ:
+Example:
 
 ~~~yaml
 - uses: actions/upload-artifact@v7
@@ -584,22 +584,22 @@ Ví dụ:
     if-no-files-found: error
 ~~~
 
-`upload-artifact` tạo một file download tại GitHub Actions run. Nó **không upload Maven GAV** tới Maven Central, không tạo GitHub Release và không đồng nghĩa `maven-publish`.
+`upload-artifact` creates a downloadable file on the GitHub Actions run. It **does not upload a Maven GAV** to Maven Central, does not create a GitHub Release, and is not equivalent to `maven-publish`.
 
-- **Gradle output artifact**: file do Gradle task tạo, ví dụ `hello-actions-1.0.0.zip`.
-- **GitHub workflow artifact**: bản sao/lưu file cho run, dùng để download/đưa sang job khác.
-- **Maven publication**: một module có GAV/POM/artifacts được đưa vào Maven repository qua `publishing`.
-- **Release asset**: file gắn với GitHub Release/tag, có release policy riêng.
+- **Gradle output artifact**: file created by a Gradle task, e.g., `hello-actions-1.0.0.zip`.
+- **GitHub workflow artifact**: copy/retained file for a run, used to download or pass to another job.
+- **Maven publication**: a module with GAV/POM/artifacts published to a Maven repository via `publishing`.
+- **Release asset**: file attached to a GitHub Release/tag, governed by its own release policy.
 
-GitHub upload-artifact v7 có quy tắc **artifact names phải unique khi nhiều jobs cùng upload**; không cho các jobs độc lập append vào cùng artifact name như workflow cũ. Với matrix, gắn thêm matrix dimension; với re-run, có thể gắn `github.run_attempt`.
+GitHub `upload-artifact` v7 enforces that **artifact names must be unique when multiple jobs upload**; independent jobs cannot append to the same artifact name as in older workflows. In matrices, include the matrix dimension; across re-runs, you can include `github.run_attempt`.
 
-### Retention và security
+### Retention and Security
 
-`retention-days: 7` giảm lưu trữ report tạm. Không upload `~/.gradle`, plaintext credentials, signing keys hoặc cả source workspace không cần thiết. Trong public repo, logs/reports có thể phơi bày tên nội bộ, stacktraces và environment details; xem policy trước khi công khai.
+`retention-days: 7` reduces storage of temporary reports. Never upload `~/.gradle`, plaintext credentials, signing keys, or unnecessary full source workspaces. In public repos, logs/reports can expose internal names, stack traces, and environment details; review policy before making public.
 
-## 13. Workflow có nhiều jobs: `needs` không chuyển files
+## 13. Multi-Job Workflows: `needs` Does Not Transfer Files
 
-Một workflow có `verify` và `package`:
+A workflow with `verify` and `package`:
 
 ~~~yaml
 jobs:
@@ -619,13 +619,13 @@ jobs:
       - run: ./gradlew distZip
 ~~~
 
-Đoạn trên là **cấu trúc minh họa**, chưa runnable đầy đủ vì thiếu setup-java/setup-gradle và `on`/workflow name. Nó cho thấy **mỗi job có runner/workspace riêng**. `needs: verify` là dependency về thứ tự/trạng thái, **không chuyển `build/` từ job verify sang package**.
+The snippet above is an **illustrative structure**, not fully runnable because it omits `setup-java`/`setup-gradle`, `on`, and workflow name. It demonstrates that **each job has its own runner/workspace**. `needs: verify` is an ordering/status dependency and **does not transfer `build/` from `verify` to `package`**.
 
-Nếu job package cần dùng binary đã tạo tại verify, upload tại verify, dùng `actions/download-artifact` trong package rồi verify artifact provenance. Hoặc build lại với source commit/Gradle Wrapper giống nhau. Đừng coi upload artifact từ untrusted PR là trusted release input.
+If `package` needs the binary already built in `verify`, upload it in `verify`, use `actions/download-artifact` in `package`, and verify artifact provenance. Or rebuild from the exact same source commit and Gradle Wrapper. Never treat an artifact uploaded from an untrusted PR as trusted release input.
 
-## 14. Matrix: thử nhiều JDK runtimes
+## 14. Matrix: Testing Multiple JDK Runtimes
 
-Một dự án có thể muốn chạy Gradle trên JDK 17 và 21, nhưng vẫn compile Java source bằng **Java17 toolchain**. Mảnh thay thế `jobs.build`:
+A project might want to run Gradle on JDK 17 and 21 while still compiling Java sources with a **Java 17 toolchain**. Fragment replacing `jobs.build`:
 
 ~~~yaml
 jobs:
@@ -655,25 +655,25 @@ jobs:
       - run: ./gradlew --no-daemon build
 ~~~
 
-Đây là **mảnh job minh họa**, không thay thế toàn bộ `gradle-ci.yml` mà không bổ sung workflow name/events/permissions.
+This is an **illustrative job fragment**, not a drop-in replacement for the entire `gradle-ci.yml` without adding workflow name/events/permissions.
 
-`setup-java` hỗ trợ nhiều JDK versions; JDK cuối trong danh sách thường là default `JAVA_HOME`/`PATH`. Vì JDK17 được cài cả trong leg21, Gradle Java17 toolchain vẫn có compiler17. Khi matrix là 17, có thể xảy ra việc liệt kê version17 hai lần; chỉ là cấu hình thừa, không phải hai loại JDK khác nhau.
+`setup-java` supports multiple JDK versions; the last JDK in the list typically becomes the default `JAVA_HOME`/`PATH`. Because JDK 17 is also installed in the leg 21 job, the Gradle Java 17 toolchain still has compiler 17. When the matrix value is 17, version 17 gets listed twice; that is merely redundant configuration, not two different JDK types.
 
-**Chạy Gradle bằng JDK21 không đồng nghĩa compile bytecode Java21** nếu project có toolchain17. Muốn kiểm tra **ứng dụng runtime trên JDK21**, cần một bước chạy/test thực sự dùng JDK21, chứ không chỉ đổi JDK chạy Gradle.
+**Running Gradle on JDK 21 does not mean compiling Java 21 bytecode** if the project defines toolchain 17. To test **the application runtime on JDK 21**, a step must explicitly run/test using JDK 21, rather than merely changing the JDK running Gradle.
 
-### Artifact name trong matrix
+### Artifact Names in a Matrix
 
-Nếu mỗi leg upload ZIP:
+If each leg uploads a ZIP:
 
 ~~~yaml
 name: app-jdk${{ matrix.gradleJvm }}-${{ github.run_id }}
 ~~~
 
-Tên có matrix dimension để tránh collisions.
+The name includes the matrix dimension to prevent collisions.
 
-## 15. Monorepo: working directory và build roots
+## 15. Monorepo: Working Directory and Build Roots
 
-Một repository có:
+A repository containing:
 
 ~~~text
 repo/
@@ -683,7 +683,7 @@ repo/
 └── services/payment/gradlew
 ~~~
 
-Không có root `./gradlew`, nên workflow phải chọn đúng Gradle build:
+There is no root `./gradlew`, so the workflow must select the right Gradle build:
 
 ~~~yaml
 defaults:
@@ -703,15 +703,15 @@ steps:
   - run: ./gradlew build
 ~~~
 
-**Đây là mảnh jobs configuration**, không phải file hoàn chỉnh; nó chỉ minh họa cách chọn path. `defaults.run.working-directory` ảnh hưởng tới **run steps**, không tự đổi working directory của `uses` actions. `build-root-directory` là input riêng của Gradle action.
+**This is a job configuration fragment**, not a complete file; it only illustrates path selection. `defaults.run.working-directory` affects **`run` steps** and does not automatically change the working directory of `uses` actions. `build-root-directory` is a dedicated input of the Gradle action.
 
-Với một **multi-project build** có root settings + `include("app", "library")`, có thể chạy `./gradlew build` hoặc task paths như `:app:build`, `:library:test`. Cẩn thận khi dùng GitHub `paths` filter: thay đổi `gradle/libs.versions.toml`, `build-logic`, root Wrapper hoặc shared Gradle scripts có thể ảnh hưởng **nhiều modules** chứ không chỉ folder vừa sửa.
+With a **multi-project build** having root settings + `include("app", "library")`, you can run `./gradlew build` or task paths like `:app:build`, `:library:test`. Be careful when using GitHub `paths` filters: edits to `gradle/libs.versions.toml`, `build-logic`, root Wrapper, or shared Gradle scripts can affect **multiple modules**, not just the edited folder.
 
-## 16. Dependency graph và Dependabot: tách quyền ghi
+## 16. Dependency Graph and Dependabot: Separating Write Permissions
 
-Gradle Actions cung cấp `gradle/actions/dependency-submission@v6` để resolve Gradle dependency graph và gửi snapshot vào GitHub Dependency Submission API. Điều đó hỗ trợ Dependency Graph/Dependabot alerts nếu repository settings đã bật phù hợp.
+Gradle Actions provides `gradle/actions/dependency-submission@v6` to resolve the Gradle dependency graph and submit a snapshot to the GitHub Dependency Submission API. This feeds Dependency Graph/Dependabot alerts if repository settings are enabled accordingly.
 
-**Không cấp `contents: write` cho mọi PR build chỉ vì muốn submit graph**. Với `setup-gradle@v6`, dependency graph submission **không phải mặc định tự động**; có thể dùng action riêng.
+**Do not grant `contents: write` to every PR build just to submit the graph**. With `setup-gradle@v6`, dependency graph submission is **not automatic by default**; a dedicated action can be used.
 
 File `.github/workflows/gradle-dependencies.yml`:
 
@@ -743,21 +743,21 @@ jobs:
       - uses: gradle/actions/dependency-submission@v6
 ~~~
 
-Đây là một **workflow đầy đủ**, nhưng cần repository cho phép GitHub Dependency Graph/API và đủ quyền token. `contents: write` gắn với **trusted main push/manual workflow**, không mang sang `pull_request` của fork.
+This is a **complete workflow**, though the repository must enable GitHub Dependency Graph/API and grant sufficient token permissions. `contents: write` is restricted to **trusted `main` push/manual workflows**, never carried over to fork `pull_request` runs.
 
-Nếu dự án có private dependency repositories, graph submission action cũng cần resolve dependencies; chỉ cấp credentials vào trusted jobs với secret restrictions phù hợp. Action có filters cho subprojects/configurations khi monorepo quá lớn hoặc có configurations không nên xuất.
+If the project uses private dependency repositories, the graph submission action also needs to resolve dependencies; provide credentials only to trusted jobs with proper secret restrictions. The action supports filters for subprojects/configurations when a monorepo is too large or contains configurations that should not be exported.
 
-## 17. CI và CD không nên chung một quyền
+## 17. CI and CD Should Not Share the Same Permissions
 
-CI build/test dùng `contents: read`. CD publish Maven package/release cần quyền khác:
+CI build/test uses `contents: read`. CD publishing a Maven package/release requires different permissions:
 
-- `packages: write` khi publish tới GitHub Packages qua `GITHUB_TOKEN`.
-- `id-token: write` nếu release job dùng OIDC nhận short-lived credentials từ cloud provider.
-- Secrets riêng khi registry chỉ hỗ trợ username/token.
-- Protected tags/branches và GitHub Environment approval khi release production.
-- Version/tag/repository ownership, signing, immutable release policy.
+- `packages: write` when publishing to GitHub Packages via `GITHUB_TOKEN`.
+- `id-token: write` if the release job uses OIDC to obtain short-lived credentials from a cloud provider.
+- Separate secrets when the registry only supports username/token.
+- Protected tags/branches and GitHub Environment approvals for production releases.
+- Version/tag/repository ownership, signing, and immutable release policies.
 
-Một **fragment** cho job publish:
+A **fragment** for a publish job:
 
 ~~~yaml
 jobs:
@@ -788,36 +788,36 @@ jobs:
         run: ./gradlew publish
 ~~~
 
-Đây là **mảnh CD job, không chạy được trên demo Java nếu chưa khai báo `maven-publish`/`publishing.repositories` và registry credential mapping**. Workflow chứa job này cần trigger tags/release phù hợp, Gradle MavenPublication, đúng registry URL và GitHub security approvals. Đừng cho rằng dùng `./gradlew publish` là tự lên Maven Central hoặc GitHub Release.
+This is a **CD job fragment and will not run on the Java demo without declaring `maven-publish`/`publishing.repositories` and registry credential mapping**. A workflow containing this job needs appropriate tag/release triggers, Gradle `MavenPublication`, a valid registry URL, and GitHub security approvals. Do not assume `./gradlew publish` automatically publishes to Maven Central or creates a GitHub Release.
 
-**Không dùng một untrusted PR artifact làm đầu vào thực thi trực tiếp trong job có production secrets**. GitHub docs gọi kiểu nâng quyền chạy code PR không tin cậy này là “pwn request”.
+**Never use an untrusted PR artifact as direct executable input in a job holding production secrets**. GitHub docs refer to this pattern of executing untrusted PR code in a privileged context as a "pwn request".
 
-## 18. Pull request security: `pull_request` khác `pull_request_target`
+## 18. Pull Request Security: `pull_request` Differs from `pull_request_target`
 
-Build scripts trong PR là **mã chạy được**. Một PR độc hại có thể sửa `build.gradle.kts`, tests hoặc plugins để đọc `System.getenv` hoặc gửi token qua network.
+Build scripts in a PR are **executable code**. A malicious PR can modify `build.gradle.kts`, tests, or plugins to read `System.getenv` or exfiltrate tokens over the network.
 
-`pull_request` thường chạy code PR trong trust model hạn chế: token read-only cho fork PR, secrets không được cấp; GitHub còn có fork approval policies. Nó phù hợp để chạy compile/test không cần secrets.
+`pull_request` generally runs PR code under a restricted trust model: read-only token for fork PRs, no secrets supplied; GitHub also enforces fork approval policies. It is suitable for running compilation/tests that need no secrets.
 
-`pull_request_target` chạy workflow từ base repository với trust cao hơn, có thể nhận base repo token/secrets. **Không được checkout untrusted fork head rồi chạy `./gradlew build` trong privileged job**. Hãy dùng event phù hợp, tách metadata-only tasks (label/comment) khỏi code execution và dùng GitHub security docs để kiểm tra.
+`pull_request_target` runs the workflow from the base repository with elevated trust and can receive base repo tokens/secrets. **Never check out an untrusted fork head and run `./gradlew build` in a privileged job**. Use the appropriate event, separate metadata-only tasks (labeling/commenting) from code execution, and consult GitHub security docs to verify.
 
-Tương tự, `workflow_run` có thể chạy trong privileged context; nếu tải và thực thi artifact từ một untrusted PR run mà không có trust validation, đó là lối vòng nguy hiểm.
+Similarly, `workflow_run` can run in a privileged context; downloading and executing artifacts from an untrusted PR run without trust validation creates a dangerous bypass.
 
-Các nguyên tắc:
+Principles:
 
-1. Dùng `permissions: contents: read` ở PR CI.
-2. Không cung cấp registry deploy keys/signing keys cho PR workflows.
-3. Cấp `packages: write` và `id-token: write` chỉ cho trusted release jobs khi cần.
-4. Dùng GitHub Environments với required reviewers cho production.
-5. Với third-party actions, review source và pin SHA/lockfile.
-6. Không nhúng untrusted PR title/branch name trực tiếp vào shell `run` expression; dùng env/action inputs có kiểm soát.
-7. Self-hosted runners cho PR không đáng tin phải cô lập/ephemeral, không mở private network tùy ý.
-8. Không upload toàn bộ `~/.gradle` hoặc credential files vào artifacts.
+1. Use `permissions: contents: read` in PR CI.
+2. Never provide registry deploy keys/signing keys to PR workflows.
+3. Grant `packages: write` and `id-token: write` only to trusted release jobs when needed.
+4. Use GitHub Environments with required reviewers for production.
+5. For third-party actions, review sources and pin SHAs/lockfiles.
+6. Never interpolate untrusted PR titles/branch names directly into shell `run` expressions; use controlled env vars/action inputs.
+7. Self-hosted runners for untrusted PRs must be isolated/ephemeral and never exposed to private networks arbitrarily.
+8. Never upload full `~/.gradle` or credential files into artifacts.
 
-## 19. GitHub Actions caching và Build Scans
+## 19. GitHub Actions Caching and Build Scans
 
-`setup-gradle` có thể đưa Gradle invocation summary vào GitHub job summary. Nếu build có publish Build Scan và tổ chức cho phép, summary có thể chứa link để phân tích task performance.
+`setup-gradle` can add a Gradle invocation summary to the GitHub job summary. If the build publishes a Build Scan and the organization allows it, the summary can include a link for task performance analysis.
 
-Để bật **Build Scan publish** có chủ đích:
+To intentionally enable **Build Scan publishing**:
 
 ~~~yaml
 - uses: gradle/actions/setup-gradle@v6
@@ -827,66 +827,66 @@ Các nguyên tắc:
     build-scan-terms-of-use-agree: "yes"
 ~~~
 
-Đây là **mảnh opt-in**, không nằm trong workflow mẫu; xem điều khoản, privacy và loại dữ liệu trước khi bật. Với private Develocity server, sử dụng access key và policy riêng. Không giả định mọi build có `setup-gradle` đều tự gửi Build Scan lên server công khai.
+This is an **opt-in fragment**, not part of the sample workflow; review the terms, privacy, and data types before enabling. With a private Develocity server, use an access key and dedicated policy. Do not assume every build using `setup-gradle` automatically sends Build Scans to a public server.
 
-Nếu PR build chậm, đo:
-- Runner startup và Java/Gradle download time.
+If PR builds are slow, measure:
+- Runner startup and Java/Gradle download time.
 - Dependency resolution.
 - Gradle configuration vs task execution.
 - Task `UP-TO-DATE`/`FROM-CACHE`/`EXECUTED`.
 - JUnit test duration.
 - Artifact compression/upload time.
-- Matrix fanout và concurrency cancellation.
+- Matrix fanout and concurrency cancellation.
 
-Không tắt tests, wrapper validation hay secret protections để tăng tốc.
+Never disable tests, wrapper validation, or secret protections for speed.
 
-## 20. Các flags Gradle trong workflow và ý nghĩa thật
+## 20. Gradle Flags in Workflows and Their Real Meaning
 
-| Flag/task | Có ý nghĩa gì | Không có nghĩa |
+| Flag/Task | What It Means | What It Does NOT Mean |
 | --- | --- | --- |
-| `--no-daemon` | Hạn chế Gradle daemon reuse | Không tắt Build Cache hoặc single-use daemon mọi trường hợp |
-| `--stacktrace` | In stacktrace khi lỗi | Không tự sửa lỗi |
-| `--info` | Chi tiết diagnostic về tasks/dependencies | Không nên public log không được lọc |
-| `--build-cache` | Bật task output cache | Không khiến mọi task cacheable |
-| `--configuration-cache` | Bật/reuse configuration state khi hỗ trợ | Không lưu task outputs thay Build Cache |
-| `--rerun-tasks` | Ép rerun tasks, bỏ skip/cache thông thường | Không sửa thiếu input/output declarations |
-| `clean` | Xóa build outputs | Không nên dùng trong mọi warm-cache benchmark |
-| `test` | Chạy Test task nếu plugin/source set đã đăng ký | Không tự tạo custom integrationTest |
-| `build` | Lifecycle của plugin: check + assemble | Không có nghĩa deploy lên môi trường |
-| `distZip` | Đóng Application distribution ZIP | Không publish Maven module |
-| `publish` | Publishing tasks do plugin/config đã khai báo | Không tự tạo GitHub Release |
+| `--no-daemon` | Limits Gradle daemon reuse | Does not disable Build Cache or single-use daemons in all cases |
+| `--stacktrace` | Prints stack trace on error | Does not automatically fix errors |
+| `--info` | Diagnostic details on tasks/dependencies | Should not be logged publicly unfiltered |
+| `--build-cache` | Enables task output cache | Does not make every task cacheable |
+| `--configuration-cache` | Enables/reuses configuration state when supported | Does not store task outputs instead of Build Cache |
+| `--rerun-tasks` | Forces tasks to rerun, bypassing normal skips/cache | Does not fix missing input/output declarations |
+| `clean` | Deletes build outputs | Should not be used in every warm-cache benchmark |
+| `test` | Runs `Test` task if plugin/source set registered | Does not automatically create custom `integrationTest` |
+| `build` | Plugin lifecycle: `check` + `assemble` | Does not mean deploy to an environment |
+| `distZip` | Builds Application distribution ZIP | Does not publish a Maven module |
+| `publish` | Publishing tasks declared by plugins/config | Does not automatically create a GitHub Release |
 
-**Không viết `./gradlew --scan` trong mọi PR job rồi mặc định cho Build Scan được public** nếu chưa đồng ý policy. Với Gradle v9, xem docs về Develocity/Build Scan configuration và Gradle Actions setup.
+**Do not put `./gradlew --scan` in every PR job assuming Build Scans stay private** without checking policy approval. For Gradle v9, consult docs on Develocity/Build Scan configuration and Gradle Actions setup.
 
-## 21. Debug workflow theo từng tầng
+## 21. Debugging Workflows Layer by Layer
 
-| Triệu chứng | Khả năng nguyên nhân | Kiểm tra/sửa |
+| Symptom | Possible Cause | Check/Fix |
 | --- | --- | --- |
-| Không thấy workflow | YAML path/trigger | File ở `.github/workflows`, branch filters, Actions enabled |
-| Job đang chờ runner | Runner/quota/policy | `runs-on` label, limits, self-hosted capacity |
-| `Action not found` | Action tag/policy | Verified action refs, organization allowed-actions |
+| Workflow does not appear | YAML path/trigger | File under `.github/workflows`, branch filters, Actions enabled |
+| Job waiting for runner | Runner/quota/policy | `runs-on` label, limits, self-hosted capacity |
+| `Action not found` | Action tag/policy | Verified action refs, organization `allowed-actions` |
 | `./gradlew: Permission denied` | Executable bit | `chmod +x`, commit executable file mode |
-| `./gradlew: not found` | Sai directory | Checkout, wrapper files, working-directory |
-| Wrapper validation fails | JAR checksum không hợp lệ | Tạo lại từ official Wrapper và review |
+| `./gradlew: not found` | Wrong directory | Checkout, wrapper files, `working-directory` |
+| Wrapper validation fails | Invalid JAR checksum | Regenerate from official Wrapper and review |
 | Gradle download fails | URL/proxy/TLS | Distribution URL, network, certificates |
 | Wrong Java version | `setup-java`/toolchain | `java -version`, `./gradlew --version`, `javaToolchains` |
 | `Unsupported class file major version` | Gradle/JDK/plugin incompatibility | Compatibility matrix, update Wrapper/plugin |
-| JUnit 0 tests | Launcher/engine/source set | `useJUnitPlatform` và test dependencies |
-| Test pass local, fail Ubuntu | OS-specific behavior | Paths/case, timezone, locale, encoding |
-| `distZip` not found | Application plugin chưa áp dụng | `tasks --all`, plugin/root project đúng |
-| Artifact upload no files | Wrong path, task missing | `build/distributions`, `if-no-files-found` |
-| Report upload skipped | Step `if` không đúng | `if: always()` và thứ tự steps |
-| Artifact name collision | Matrix/jobs trùng tên | Thêm matrix dim, job/run ID |
-| Cache never hits | Scope/keys/branch read-only | setup-gradle cache logs, input changes |
-| `FROM-CACHE` không xuất hiện | Task output locally up to date hoặc cache disabled | Gradle `--info`, cacheability, task outputs |
-| Dependency resolution 401 | Private repository auth | Only trusted job secrets, Gradle repositories |
-| Dependency submission 403 | API permission/settings | `contents: write` trong trusted job, graph enabled |
+| JUnit 0 tests | Launcher/engine/source set | `useJUnitPlatform` and test dependencies |
+| Test passes locally, fails on Ubuntu | OS-specific behavior | Paths/case, timezone, locale, encoding |
+| `distZip` not found | Application plugin not applied | `tasks --all`, right plugin/root project |
+| Artifact upload finds no files | Wrong path, missing task | `build/distributions`, `if-no-files-found` |
+| Report upload skipped | Wrong step `if` | `if: always()` and step ordering |
+| Artifact name collision | Matrix/jobs share name | Add matrix dimension, job/run ID |
+| Cache never hits | Scope/keys/read-only branch | `setup-gradle` cache logs, input changes |
+| `FROM-CACHE` never appears | Task output locally up to date or cache disabled | Gradle `--info`, cacheability, task outputs |
+| Dependency resolution 401 | Private repository auth | Trusted job secrets only, Gradle repositories |
+| Dependency submission 403 | API permission/settings | `contents: write` in trusted job, graph enabled |
 | Publishing 403 | Registry credentials | `packages: write`/token scopes, registry URL |
-| Self-hosted action Node error | Runner cũ | Upgrade runner per action release notes |
+| Self-hosted action Node error | Outdated runner | Upgrade runner per action release notes |
 
-Nếu build thất bại, phân loại: **GitHub trigger**, **runner setup**, **Gradle wrapper**, **JDK**, **dependency resolution**, **Gradle task**, **JUnit assertion**, **artifact upload**, hay **permission/security**. Cùng một dòng `exit code 1` không đủ để xác định nguyên nhân.
+When a build fails, classify it: **GitHub trigger**, **runner setup**, **Gradle wrapper**, **JDK**, **dependency resolution**, **Gradle task**, **JUnit assertion**, **artifact upload**, or **permission/security**. The same `exit code 1` line alone is not enough to pinpoint the cause.
 
-### Lệnh hữu ích tại CI hoặc local
+### Useful Commands in CI or Locally
 
 ~~~bash
 java -version
@@ -897,7 +897,7 @@ java -version
 ./gradlew dependencies --configuration testRuntimeClasspath
 ~~~
 
-Nếu cần tra dependency cụ thể:
+To inspect a specific dependency:
 
 ~~~bash
 ./gradlew dependencyInsight \
@@ -905,151 +905,151 @@ Nếu cần tra dependency cụ thể:
   --dependency junit-jupiter
 ~~~
 
-Dấu `\` nối dòng là ví dụ cho Bash; PowerShell có syntax khác, tốt nhất chạy trên một dòng. Không paste output chứa credentials hoặc internal repository URLs lên public issue mà chưa lọc.
+Line continuation `\` is a Bash example; PowerShell uses different syntax, so running on one line is best. Never paste unfiltered output containing credentials or internal repository URLs onto public issues.
 
-## 22. Quy trình CI review trước khi merge
+## 22. Pre-Merge CI Review Process
 
-1. **Local correctness:** `./gradlew clean build distZip` PASS và Java stdout đúng.
-2. **Wrapper integrity:** commit đủ files, đúng Gradle version, validate Wrapper JAR/distribution checksums.
-3. **Workflow syntax:** file YAML đặt đúng path, events, indent, steps/permissions hợp lệ.
-4. **Trusted actions:** version/SHA/lockfile theo policy; self-hosted runners tương thích action runtime.
-5. **JDK compatibility:** JDK17 có mặt cho toolchain; Gradle daemon có thể chạy trên JDK được hỗ trợ.
-6. **Test quality:** test thực sự chạy, có failure case, không `continue-on-error`.
-7. **Report retention:** test XML/HTML được upload nếu fail; không upload secrets.
-8. **Output artifact:** `distZip` tạo ZIP; missing ZIP làm fail.
-9. **Cache ownership:** một action quản lý Gradle User Home, PR read-only.
-10. **Build Cache:** task outputs portable/correct, không ép cache project `build/`.
-11. **Configuration Cache:** chỉ bật sau compatibility tests; secret key không lộ.
-12. **Permissions:** CI read-only, dependency submission write trong trusted job riêng, release scopes riêng.
-13. **PR security:** không chạy fork PR head trong privileged workflow.
-14. **Monorepo:** build roots/paths filters bao gồm shared Gradle configs.
-15. **GitHub ruleset:** required checks chỉ đúng tên job và được kích hoạt ở các PR tương ứng.
-16. **CI cold-start:** build phải PASS khi cache trống và trên clean runner.
-17. **Regression:** cố tình làm một unit test fail trên PR thử để chắc chắn job đỏ và report có thể download.
-18. **Release policy:** tag/approval/registry creds/publishing setup đầy đủ trước khi bật deploy.
+1. **Local correctness:** `./gradlew clean build distZip` PASSES and Java stdout is exact.
+2. **Wrapper integrity:** all files committed, right Gradle version, Wrapper JAR/distribution checksums validated.
+3. **Workflow syntax:** YAML file at the right path, valid events, indentation, steps/permissions.
+4. **Trusted actions:** versions/SHAs/lockfiles per policy; self-hosted runners compatible with action runtime.
+5. **JDK compatibility:** JDK 17 present for toolchain; Gradle daemon runs on a supported JDK.
+6. **Test quality:** tests actually run, have failure cases, no `continue-on-error`.
+7. **Report retention:** test XML/HTML uploaded on failure; no secrets uploaded.
+8. **Output artifact:** `distZip` produces a ZIP; missing ZIP fails the job.
+9. **Cache ownership:** single action manages Gradle User Home; PRs are read-only.
+10. **Build Cache:** task outputs are portable/correct; do not force-cache project `build/`.
+11. **Configuration Cache:** enable only after compatibility tests; secret key unexposed.
+12. **Permissions:** CI read-only, dependency submission write in separate trusted job, release scopes isolated.
+13. **PR security:** never run fork PR heads in privileged workflows.
+14. **Monorepo:** build roots/`paths` filters cover shared Gradle configs.
+15. **GitHub ruleset:** required checks reference exact job names and are enabled on target PRs.
+16. **CI cold-start:** build must PASS with empty cache on a clean runner.
+17. **Regression:** intentionally break a unit test on a test PR to confirm the job turns red and reports are downloadable.
+18. **Release policy:** tags/approvals/registry creds/publishing setup complete before enabling deploy.
 
-## 23. Bài tập thực hành
+## 23. Hands-On Exercises
 
-### Bài A — Làm test fail để chứng minh CI không “xanh giả”
+### Exercise A — Break a Test to Prove CI Is Not "Falsely Green"
 
-Trong `GreetingTest.formatsGreeting`, tạm đổi expected string:
+In `GreetingTest.formatsGreeting`, temporarily change the expected string:
 
 ~~~java
 assertEquals("Hello, Wrong!", Greeting.message("Actions"));
 ~~~
 
-Đây là **một sửa đổi cố ý tạo lỗi**, chỉ dùng trên branch thực hành, không merge vào main. Chạy:
+This is an **intentional failure modification**, used only on a practice branch and never merged to `main`. Run:
 
 ~~~bash
 ./gradlew test
 ~~~
 
-JUnit phải fail. Đưa branch lên PR: GitHub check `verify-java17` phải fail, test report được upload nhờ `always()`, distribution upload phải không chạy. Khôi phục assertion đúng và push lại để kiểm tra check xanh. Nếu workflow vẫn xanh khi JUnit fail, tìm `continue-on-error`, `-x test` hoặc custom lifecycle chưa nối tasks.
+JUnit must fail. Push the branch to a PR: GitHub check `verify-java17` must fail, test reports must upload via `always()`, and distribution upload must not run. Restore the correct assertion and push again to verify the check turns green. If the workflow stays green when JUnit fails, look for `continue-on-error`, `-x test`, or a custom lifecycle with unwired tasks.
 
-### Bài B — So sánh cache
+### Exercise B — Compare Caches
 
-Chạy hai lần:
+Run twice:
 
 ~~~bash
 ./gradlew build --no-build-cache
 ./gradlew build --no-build-cache
 ~~~
 
-Quan sát `UP-TO-DATE` khi output còn nguyên. Sau đó bật `--build-cache`, thử clean build và xem tasks có thể `FROM-CACHE` khi có cache entry. **Không giả định tất cả tasks đều FROM-CACHE**.
+Observe `UP-TO-DATE` while outputs remain intact. Then enable `--build-cache`, run a clean build, and see tasks report `FROM-CACHE` when a cache entry exists. **Do not assume every task reports `FROM-CACHE`**.
 
-### Bài C — Matrix Java 17/21
+### Exercise C — Java 17/21 Matrix
 
-Áp dụng matrix snippet trong phần 14 và giải thích vì sao cài cả JDK17 khi Gradle JVM leg là 21. Quan sát `./gradlew --version` và toolchain compile result, phân biệt runtime JDK với target bytecode version.
+Apply the matrix snippet from section 14 and explain why JDK 17 is still installed when the Gradle JVM leg is 21. Inspect `./gradlew --version` and toolchain compilation results, distinguishing the runtime JDK from the target bytecode version.
 
-### Bài D — Nhận diện permission sai
+### Exercise D — Identify Incorrect Permissions
 
-So sánh `permissions: contents: read` của PR job với `contents: write` của dependency-submission job. Tại sao không cấp token write cho mọi PR build? Trả lời dựa trên khả năng Gradle build script là code thực thi.
+Compare `permissions: contents: read` on the PR job with `contents: write` on the dependency-submission job. Why not grant write tokens to all PR builds? Answer based on the fact that Gradle build scripts are executable code.
 
-### Bài E — Monorepo đúng path
+### Exercise E — Correct Monorepo Paths
 
-Cho `services/order` có Wrapper riêng. Sửa `defaults.run.working-directory`, `setup-gradle.build-root-directory` và artifact upload paths để workflow chạy đúng. Tránh path filter bỏ qua thay đổi shared `build-logic`.
+Suppose `services/order` has its own Wrapper. Adjust `defaults.run.working-directory`, `setup-gradle.build-root-directory`, and artifact upload paths so the workflow runs properly. Avoid path filters that skip changes to shared `build-logic`.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-**1. `setup-gradle` có tự thực thi `./gradlew build` không?** Không; phải có `run` step.
+**1. Does `setup-gradle` execute `./gradlew build` automatically?** No; a `run` step is required.
 
-**2. Vì sao dùng Wrapper thay vì system Gradle?** Để pin Gradle distribution và tái lập local/CI.
+**2. Why use the Wrapper instead of system Gradle?** To pin the Gradle distribution and reproduce builds locally and in CI.
 
-**3. `setup-java` và Gradle Java Toolchain khác nhau thế nào?** Setup-java cài/chọn JDK trên runner; Gradle toolchain chọn JDK cho compiler/tasks theo project contract.
+**3. How do `setup-java` and Gradle Java Toolchain differ?** `setup-java` installs/selects JDKs on the runner; Gradle toolchain selects the JDK for compiler/tasks per the project contract.
 
-**4. `build` có tự upload ZIP lên GitHub Actions artifacts?** Không; cần `actions/upload-artifact`.
+**4. Does `build` automatically upload the ZIP to GitHub Actions artifacts?** No; `actions/upload-artifact` is needed.
 
-**5. Vì sao test report upload dùng `always()`?** Để giữ diagnostics ngay khi Gradle test task fail.
+**5. Why does test report upload use `always()`?** To preserve diagnostics even when the Gradle test task fails.
 
-**6. `if-no-files-found: error` phù hợp khi nào?** Khi artifact bắt buộc phải có, ví dụ distribution ZIP sau `distZip`.
+**6. When is `if-no-files-found: error` appropriate?** When an artifact is mandatory, such as the distribution ZIP after `distZip`.
 
-**7. Có nên dùng cả `setup-java cache: gradle` và `setup-gradle` cache?** Không mặc định; tránh hai owners cho cùng Gradle User Home.
+**7. Should both `setup-java cache: gradle` and `setup-gradle` caching be used together?** Not by default; avoid two owners for the same Gradle User Home.
 
-**8. GitHub Actions cache hit có nghĩa `test` UP-TO-DATE không?** Không; Gradle tự xét inputs/outputs và cacheability.
+**8. Does a GitHub Actions cache hit mean `test` is `UP-TO-DATE`?** No; Gradle evaluates inputs/outputs and cacheability independently.
 
-**9. `cache-provider: basic` có mục đích gì?** Chọn caching path open-source qua GitHub Actions cache thay enhanced backend.
+**9. What is the purpose of `cache-provider: basic`?** Selects the open-source caching path via GitHub Actions cache instead of the enhanced backend.
 
-**10. Vì sao PR job chỉ có `contents: read`?** Nó cần checkout/build/test, không cần ghi packages/repository.
+**10. Why does a PR job only need `contents: read`?** It needs to check out/build/test, not write packages/repository contents.
 
-**11. `pull_request_target` chạy code của fork với secrets có an toàn không?** Không; nguy cơ privileged code execution/pwn request.
+**11. Is `pull_request_target` running fork code with secrets safe?** No; it risks privileged code execution ("pwn request").
 
-**12. Tại sao dependency submission có workflow riêng?** Nó cần quyền `contents: write` và trusted context, không nên nâng toàn bộ PR CI.
+**12. Why does dependency submission have its own workflow?** It needs `contents: write` and a trusted context, rather than elevating all PR CI jobs.
 
-**13. `needs` có chuyển `build/distributions` từ job A sang job B không?** Không; jobs có workspaces riêng, cần artifact transfer hoặc build lại.
+**13. Does `needs` transfer `build/distributions` from job A to job B?** No; jobs have separate workspaces and require artifact transfer or rebuilding.
 
-**14. Làm sao xác định CI đã chạy JUnit tests thật?** Xem `test` outcome, test reports và thử một assertion cố tình fail.
+**14. How do you verify CI ran real JUnit tests?** Check the `test` outcome, inspect test reports, and test an intentionally failing assertion.
 
-**15. Vì sao `distZip` không tương đương Maven publication?** ZIP là Gradle output; Maven publication cần GAV/metadata/repository qua publishing plugin.
+**15. Why is `distZip` not equivalent to a Maven publication?** The ZIP is a Gradle output; a Maven publication requires GAV/metadata/repository via the publishing plugin.
 
-**16. Có nên tạo GitHub Release từ mọi PR artifact?** Không; release cần trusted commit/tag/approval, checks, signing/policy.
+**16. Should a GitHub Release be created from every PR artifact?** No; releases need trusted commits/tags/approvals, checks, and signing/policy.
 
-**17. Khi nào dùng Configuration Cache encryption key?** Khi muốn persist Configuration Cache trong GitHub cache theo Gradle Actions requirements; bảo quản key bằng GitHub secrets.
+**17. When is the Configuration Cache encryption key used?** When persisting Configuration Cache in GitHub cache per Gradle Actions requirements; protect the key in GitHub secrets.
 
-**18. Vì sao matrix cần artifact names khác nhau?** GitHub Actions artifact names phải unique khi nhiều jobs cùng upload.
+**18. Why does a matrix need distinct artifact names?** GitHub Actions artifact names must be unique when multiple jobs upload.
 
-## 25. Checklist cuối cùng
+## 25. Final Checklist
 
-- [ ] Workflow ở `.github/workflows/gradle-ci.yml` và trigger đúng branch.
-- [ ] Job `build` có `runs-on` runner có thể dùng và timeout hợp lý.
-- [ ] `permissions: contents: read` cho PR CI.
-- [ ] `actions/checkout` dùng revision phù hợp, không giữ credential nếu không cần.
-- [ ] `actions/setup-java` chọn Temurin 17 và toolchain Gradle tương thích.
-- [ ] Wrapper JAR/scripts/properties đầy đủ, có executable bit đúng.
-- [ ] `gradle/actions/setup-gradle@v6` validate Wrapper và quản lý caching.
-- [ ] Không dùng duplicate Gradle User Home cache owners.
-- [ ] `cache-read-only` phù hợp với PR/non-primary matrix legs.
-- [ ] `./gradlew build distZip` chạy từ đúng working directory.
-- [ ] `useJUnitPlatform()`, JUnit runtime launcher và tests được cấu hình đúng.
-- [ ] Test failure làm check fail; test report vẫn được upload.
-- [ ] Distribution ZIP được upload chỉ khi build pass và path đúng.
-- [ ] Artifact names không trùng giữa jobs/matrix/retries.
-- [ ] Build Cache/Configuration Cache/Actions cache được phân biệt.
-- [ ] Không đưa secrets vào logs, test artifacts hoặc cache.
-- [ ] Dependency Submission chạy trong trusted context và chỉ nó có `contents: write`.
-- [ ] Release job được tách scope/secrets/approval, không chạy trên untrusted PR.
-- [ ] Workflow action dependencies pin SHA/lockfile theo tổ chức.
-- [ ] Self-hosted runners đã upgrade tương thích với action Node runtime.
-- [ ] Branch protection yêu cầu đúng status check.
-- [ ] Cold build trên runner không có cache vẫn thành công.
-- [ ] Không upload toàn bộ `~/.gradle` làm downloadable artifact.
-- [ ] Build Scan chỉ publish nếu đã duyệt privacy/terms.
+- [ ] Workflow resides at `.github/workflows/gradle-ci.yml` and triggers on the right branches.
+- [ ] `build` job has an available `runs-on` runner and sensible timeout.
+- [ ] `permissions: contents: read` for PR CI.
+- [ ] `actions/checkout` uses an appropriate revision, not persisting credentials unnecessarily.
+- [ ] `actions/setup-java` selects Temurin 17 and a compatible Gradle toolchain.
+- [ ] Wrapper JAR/scripts/properties are complete with proper executable bit.
+- [ ] `gradle/actions/setup-gradle@v6` validates the Wrapper and manages caching.
+- [ ] No duplicate Gradle User Home cache owners.
+- [ ] `cache-read-only` suits PRs/non-primary matrix legs.
+- [ ] `./gradlew build distZip` runs from the right working directory.
+- [ ] `useJUnitPlatform()`, JUnit runtime launcher, and tests are properly configured.
+- [ ] Test failures fail the check; test reports are still uploaded.
+- [ ] Distribution ZIP uploads only when the build passes and paths match.
+- [ ] Artifact names do not collide across jobs/matrices/retries.
+- [ ] Build Cache, Configuration Cache, and Actions cache are distinguished.
+- [ ] No secrets appear in logs, test artifacts, or caches.
+- [ ] Dependency Submission runs in a trusted context and only it receives `contents: write`.
+- [ ] Release job has isolated scope/secrets/approvals and never runs on untrusted PRs.
+- [ ] Workflow action dependencies pin SHAs/lockfiles per organization policy.
+- [ ] Self-hosted runners are upgraded to support the action Node runtime.
+- [ ] Branch protection requires the exact status check.
+- [ ] Cold builds on cache-free runners still succeed.
+- [ ] Full `~/.gradle` is never uploaded as a downloadable artifact.
+- [ ] Build Scans publish only if privacy/terms are approved.
 
-## 26. Tài liệu chính thức
+## 26. Official Documentation
 
-- [Gradle — Gradle on GitHub Actions](https://docs.gradle.org/current/userguide/github-actions.html): setup-gradle v6, wrapper validation, dependency graph, caching, matrix và Build Scan.
+- [Gradle — Gradle on GitHub Actions](https://docs.gradle.org/current/userguide/github-actions.html): `setup-gradle` v6, wrapper validation, dependency graph, caching, matrix, and Build Scan.
 - [Gradle Actions repository](https://github.com/gradle/actions): action IDs, cache providers, wrapper and dependency-submission actions.
-- [Gradle Actions setup-gradle guide](https://github.com/gradle/actions/blob/main/docs/setup-gradle.md): cache-read-only, basic/enhanced/external providers và Configuration Cache key.
-- [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): version, executable scripts, distribution checksum và upgrade.
-- [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): JDK selection và compiler/runtime compatibility.
+- [Gradle Actions setup-gradle guide](https://github.com/gradle/actions/blob/main/docs/setup-gradle.md): `cache-read-only`, basic/enhanced/external providers, and Configuration Cache key.
+- [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): version, executable scripts, distribution checksum, and upgrades.
+- [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): JDK selection and compiler/runtime compatibility.
 - [Gradle — Testing in Java](https://docs.gradle.org/current/userguide/java_testing.html): Test task, reports, JUnit Platform.
 - [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): task output cache.
-- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): configuration state reuse và requirements.
+- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): configuration state reuse and requirements.
 - [GitHub — Workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax): events, jobs, permissions, concurrency, expressions, matrix, needs.
 - [GitHub — Building and testing Java with Gradle](https://docs.github.com/en/actions/tutorials/build-and-test-code/java-with-gradle): CI pattern.
-- [GitHub — actions/checkout](https://github.com/actions/checkout): checkout action và revision policy.
+- [GitHub — actions/checkout](https://github.com/actions/checkout): checkout action and revision policy.
 - [GitHub — actions/setup-java](https://github.com/actions/setup-java): JDK and dependency caching options.
-- [GitHub — actions/upload-artifact](https://github.com/actions/upload-artifact): immutability, retention và file missing policy.
-- [GitHub — Securely using pull_request_target](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target): untrusted PR code và secret handling.
-- [GitHub — Security for GitHub Actions](https://docs.github.com/en/actions/how-tos/secure-your-work): action dependencies lockfiles, pinning, OIDC.
+- [GitHub — actions/upload-artifact](https://github.com/actions/upload-artifact): immutability, retention, and missing-file policy.
+- [GitHub — Securely using pull_request_target](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target): untrusted PR code and secret handling.
+- [GitHub — Security for GitHub Actions](https://docs.github.com/en/actions/how-tos/secure-your-work): action dependency lockfiles, pinning, OIDC.
 - [GitHub — Dependency Submission API](https://docs.github.com/en/code-security/supply-chain-security/understanding-your-software-supply-chain/using-the-dependency-submission-api): dependency snapshots.
 - [JUnit 5.14.3 User Guide](https://docs.junit.org/5.14.3/user-guide/): Jupiter assertions/test engine/launcher.

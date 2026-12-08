@@ -1,39 +1,39 @@
-# Quản lý addon và tương thích phiên bản cluster
+# Managing Add-Ons and Cluster Version Compatibility
 
-Một cụm **Container Service for Kubernetes (ACK)** không chỉ gồm `kube-apiserver`, `kubelet` và các Pod ứng dụng. Để cấp IP cho Pod, tạo volume từ ESSD/NAS, phân giải DNS, mở Ingress, thu thập log, cung cấp metrics cho HPA hay kiểm tra bảo mật, cluster còn phụ thuộc vào nhiều **add-on**. Một thay đổi phiên bản **Kubernetes control plane** có thể khiến component cũ không còn tương thích với API mới; ngược lại, một add-on vừa nâng cấp có thể ngừng hoạt động nếu node, container runtime, CRD hoặc RAM permissions chưa đáp ứng yêu cầu.
+A **Container Service for Kubernetes (ACK)** cluster consists of more than `kube-apiserver`, `kubelet`, and application Pods. To assign Pod IPs, provision ESSD/NAS volumes, resolve DNS, expose Ingress, collect logs, feed metrics to HPA, or enforce security, the cluster relies on numerous **add-ons**. Changing the **Kubernetes control plane** version can break an older component against new APIs; conversely, upgrading an add-on can fail if nodes, container runtime, CRDs, or RAM permissions do not meet its prerequisites.
 
-Trong **Alibaba Cloud ACK**, công việc quản trị add-on bao gồm **kiểm kê**, xác định **chủ sở hữu và chế độ quản lý**, đối chiếu **ma trận tương thích**, kiểm tra **phụ thuộc**, lập kế hoạch **cài đặt/nâng cấp**, theo dõi health, có đường **khôi phục**, kiểm soát chi phí và ghi nhận thay đổi. Đây không phải thao tác bấm nút Upgrade rồi mặc định mọi thứ sẽ ổn.
+In **Alibaba Cloud ACK**, add-on governance spans **inventorying**, identifying **owners and management modes**, checking **compatibility matrices**, verifying **dependencies**, planning **install/upgrade** steps, monitoring health, preparing **recovery paths**, controlling costs, and recording changes. It is never a matter of clicking Upgrade and assuming everything stays fine.
 
-Bài thuộc chương **Nền tảng container ACK** của module **CLOUD_PROVIDERS_ALIBABA**. Người học tìm hiểu cách xây dựng, bảo mật và vận hành ứng dụng trên Alibaba Cloud, từ tài khoản/RAM, VPC, ECS, OSS, cơ sở dữ liệu đến container, serverless và tích hợp sự kiện. Bài này tập trung thực hành quản lý thành phần trong **ACK managed clusters**; những giới hạn khác biệt của **ACK Serverless, ACK Edge, ACK Lingjun** và cluster chuyên dụng được nêu rõ khi cần.
+This lesson belongs to the **ACK Container Platform** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. Learners explore building, securing, and operating applications on Alibaba Cloud—from accounts/RAM, VPC, ECS, OSS, and databases to containers, serverless, and event integration. This lesson focuses on component management in **ACK managed clusters**; distinct limits of **ACK Serverless, ACK Edge, ACK Lingjun**, and dedicated clusters are noted where relevant.
 
-> **Lưu ý phiên bản:** thông tin minh họa dựa trên tài liệu Alibaba Cloud công bố đến **tháng 11/2026**. Phạm vi hỗ trợ, phiên bản, hình thức managed/unmanaged, API, giới hạn region và trình tự nâng cấp có thể đổi. **ACK Console, báo cáo pre-check, release notes của Kubernetes mục tiêu và changelog chính component** mới là căn cứ quyết định cho một cluster cụ thể. Các lệnh thí nghiệm bên dưới chủ yếu chỉ đọc.
+> **Version note:** illustrative data reflects Alibaba Cloud documentation published up to **November 2026**. Support scope, versions, managed/unmanaged modes, APIs, region limits, and upgrade order may change. **ACK Console, pre-check reports, release notes of the target Kubernetes version, and component changelogs** are the authoritative source for any live cluster. Lab commands below are primarily read-only.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi hoàn thành bài học, người học có thể:
+After completing this lesson, learners can:
 
-1. Giải thích khác nhau giữa **system component**, **ACK add-on**, **Helm chart tự quản**, operator/CRD và workload thông thường.
-2. Kiểm kê cluster version, node/kubelet/container runtime, các component đang cài, phiên bản và trạng thái bằng **ACK Console**, `kubectl` và `helm`.
-3. Xây dựng **compatibility matrix** giữa **Kubernetes API/control plane**, **kubelet**, **CNI**, **CSI**, **DNS**, **Ingress**, observability và extensions.
-4. Trình bày quy trình **pre-check → đánh giá rủi ro → canary/staging → upgrade → kiểm chứng → hoàn tất hoặc khôi phục**, tách rollback của add-on khỏi nâng cấp control plane không thể rollback.
-5. Xác định đúng rủi ro từ **deprecated APIs**, CRD version/conversion webhook, admission webhook, node OS/containerd, RAM role và quyền truy cập cloud resources.
-6. Lập lịch nâng cấp nhóm mạng/lưu trữ có phụ thuộc, không tháo nhầm thành phần đang phục vụ cluster.
-7. Theo dõi **DNS, Pod networking, PVC/CSI, Ingress, HPA và log/metrics** sau nâng cấp bằng phép thử end-to-end.
-8. Tính ảnh hưởng đến **SLO, chi phí ALB/CLB, SLS/ARMS/Prometheus**, khả dụng và rủi ro backup/DR.
-9. Hoàn thành lab audit tương thích và đề xuất thay đổi **mà không sửa tài nguyên production**.
+1. Explain differences among **system components**, **ACK add-ons**, **self-managed Helm charts**, operators/CRDs, and regular workloads.
+2. Inventory cluster version, node/kubelet/container runtime, installed components, versions, and states using **ACK Console**, `kubectl`, and `helm`.
+3. Build a **compatibility matrix** across **Kubernetes API/control plane**, **kubelet**, **CNI**, **CSI**, **DNS**, **Ingress**, observability, and extensions.
+4. Explain the flow **pre-check → risk assessment → canary/staging → upgrade → verification → completion or recovery**, separating add-on rollbacks from non-rollbackable control plane upgrades.
+5. Identify risks from **deprecated APIs**, CRD versions/conversion webhooks, admission webhooks, node OS/containerd, RAM roles, and cloud access permissions.
+6. Schedule upgrades for interdependent networking/storage groups without accidentally uninstalling live cluster dependencies.
+7. Verify **DNS, Pod networking, PVC/CSI, Ingress, HPA, and logs/metrics** post-upgrade via end-to-end checks.
+8. Estimate impacts on **SLOs, ALB/CLB/SLS/ARMS/Prometheus costs**, availability, and backup/DR risks.
+9. Complete a compatibility audit lab and propose a change plan **without modifying production resources**.
 
-## 2. ACK cluster gồm những tầng nào?
+## 2. What Layers Make Up an ACK Cluster?
 
-Trong một ACK managed cluster, **Alibaba Cloud quản lý control plane** theo edition/gói dịch vụ. Các node ECS, CNI, CSI và nhiều add-on khác có thể hoạt động trong cluster hoặc được ACK quản lý như dịch vụ nền tảng. Mô hình chia sẻ trách nhiệm phụ thuộc chế độ cài đặt từng component.
+In an ACK managed cluster, **Alibaba Cloud manages the control plane** per edition/plan. ECS nodes, CNI, CSI, and many add-ons run inside the cluster or are managed by ACK as platform services. The shared responsibility boundary depends on how each component is installed.
 
 ~~~mermaid
 flowchart TB
-  U["Operator / GitOps / ACK Console"] --> API["Kubernetes API server do ACK quản lý"]
+  U["Operator / GitOps / ACK Console"] --> API["ACK-managed Kubernetes API server"]
   API --> CTRL["Control plane: scheduler / controller manager"]
   API --> ADD["Add-ons / extensions"]
   subgraph NODE["ECS node pools"]
     K["kubelet + containerd"]
-    NET["Terway hoặc Flannel CNI"]
+    NET["Terway or Flannel CNI"]
     CSI["CSI node plugin"]
     APP["Application Pods"]
     K --> APP
@@ -49,50 +49,50 @@ flowchart TB
   STORE --> EBS["ESSD / NAS / OSS"]
 ~~~
 
-**Một add-on thường có nhiều thành phần**: Deployment/DaemonSet, ServiceAccount, ClusterRole, CRD, webhook, ConfigMap, Secret, Service và đôi khi tài nguyên **Alibaba Cloud bên ngoài cluster**. Việc xóa Deployment không đồng nghĩa xóa đúng add-on; việc uninstall add-on sai thứ tự có thể để lại ALB, CLB, EIP, disk, PV hoặc CRD và tiếp tục phát sinh phí.
+**One add-on often spans multiple objects**: Deployments/DaemonSets, ServiceAccounts, ClusterRoles, CRDs, webhooks, ConfigMaps, Secrets, Services, and sometimes **external Alibaba Cloud resources**. Deleting a Deployment does not cleanly uninstall an add-on; uninstalling add-ons out of order can leave behind billable ALBs, CLBs, EIPs, disks, PVs, or CRDs.
 
-### Những thuật ngữ cần phân biệt
+### Terms to Distinguish
 
-| Thuật ngữ | Nội dung | Ai nên thao tác? |
+| Term | Meaning | Who should touch it? |
 |---|---|---|
-| **System component** | Thành phần nền tảng ACK, thường được cài mặc định | Theo đường hỗ trợ của ACK |
-| **ACK add-on** | Thành phần có card quản lý trên trang Add-ons, có install/upgrade/uninstall/configure theo loại | Platform operator thông qua Console/API được hỗ trợ |
-| **Managed component** | ACK chịu trách nhiệm triển khai/duy trì một số Pod hoặc control-plane logic | Không tự ý `kubectl edit` tài nguyên do ACK quản lý |
-| **Unmanaged/self-managed add-on** | Pod/config thường nằm trong cluster, tổ chức tham gia O&M | Platform team quản lý nhưng cần giữ tương thích với ACK |
-| **Helm release bên thứ ba** | Chart tự triển khai, không nhất thiết xuất hiện ở ACK Add-ons | Chủ release/ GitOps team |
-| **Operator** | Controller mở rộng Kubernetes qua CRD/reconciliation | Chủ operator, theo version API/CRD |
-| **CRD và webhook** | Định nghĩa resource mở rộng và admission/conversion API | Chủ operator; thay đổi có thể ảnh hưởng cả cluster |
+| **System component** | Core ACK foundation component, typically installed by default | Via ACK-supported paths only |
+| **ACK add-on** | Component with a management card on the Add-ons page supporting install/upgrade/uninstall/configure | Platform operator via supported Console/API |
+| **Managed component** | ACK deploys and maintains certain Pods or control-plane logic | Never `kubectl edit` ACK-managed resources manually |
+| **Unmanaged/self-managed add-on** | Pods/configs live inside the cluster, org participates in O&M | Platform team manages while keeping ACK compatibility |
+| **Third-party Helm release** | Self-deployed chart, not necessarily visible in ACK Add-ons | Release owner / GitOps team |
+| **Operator** | Controller extending Kubernetes via CRDs/reconciliation | Operator owner, aligned with API/CRD versions |
+| **CRD and webhook** | Extended resource definitions and admission/conversion APIs | Operator owner; changes can impact the entire cluster |
 
-**Không mặc định card Add-ons và kết quả `helm list -A` là cùng một inventory**. Managed component có thể không xuất hiện trong `kube-system` hoặc Helm; Helm chart cài tay có thể không hiện trong Console Add-ons. Cần hợp nhất nhiều nguồn.
+**Do not assume the Add-ons page and `helm list -A` produce identical inventories.** Managed components may be hidden from `kube-system` or Helm; manually installed Helm charts may not appear in Console Add-ons. Combine multiple sources.
 
-## 3. Các nhóm add-on thường gặp trên ACK
+## 3. Common Add-On Groups on ACK
 
-Theo danh mục ACK managed cluster, component được chia thành các nhóm mạng, lưu trữ, bảo mật, observability, ứng dụng và mở rộng tài nguyên.
+Per ACK managed cluster catalogs, components fall into networking, storage, security, observability, application, and resource-extension groups.
 
-| Nhóm | Component thường thấy | Vai trò | Ảnh hưởng nếu lỗi |
+| Group | Common components | Role | Impact if broken |
 |---|---|---|---|
-| **DNS** | `coredns`, `node-local-dns` | Resolve Service và hostname nội bộ/ngoài | Pod không tìm được RDS/Redis/Service |
-| **CNI** | `terway` hoặc `flannel` | Pod IP/networking và route | Pod không có IP, request timeout |
-| **Cloud integration** | `cloud-controller-manager` | Đồng bộ LoadBalancer, node và tài nguyên cloud | Service type LoadBalancer không reconcile |
-| **Storage CSI** | `storage-operator`, `csi-plugin`, `csi-provisioner` | Provision/mount/detach ESSD, NAS, OSS volume | PVC Pending, Pod ContainerCreating |
-| **Ingress** | `alb-ingress-controller`, `nginx-ingress-controller`, MSE Ingress | Route HTTP/HTTPS, chứng chỉ, backend | 404/502, mất traffic công khai |
-| **Monitoring** | `metrics-server`, `ack-arms-prometheus`, `ack-onepilot` | HPA, metrics và tracing | HPA không lấy metric, mất cảnh báo |
-| **Logging** | `logtail-ds` / SLS integrations | Log container/pod/node | Mất truy vết sự cố |
-| **Security/IAM** | `ack-pod-identity-webhook`, `ack-ram-authenticator`, `gatekeeper` | RRSA, authentication, policy | Pod thiếu credential hoặc admission bị chặn |
-| **Scaling/scheduling** | CronHPA, Vertical Pod Autoscaler, ACK virtual node | Thay đổi replicas/resources/compute | Không scale hoặc scheduling failure |
-| **App management** | `ack-kruise`, migrate-controller | Advanced rollout/backup/migration | Deploy/migrate sai trạng thái |
+| **DNS** | `coredns`, `node-local-dns` | Resolves Services and internal/external hostnames | Pods fail to locate RDS/Redis/Services |
+| **CNI** | `terway` or `flannel` | Pod IP/networking and routing | Pods get no IPs, request timeouts |
+| **Cloud integration** | `cloud-controller-manager` | Syncs LoadBalancers, nodes, and cloud resources | `Service type: LoadBalancer` stops reconciling |
+| **Storage CSI** | `storage-operator`, `csi-plugin`, `csi-provisioner` | Provisions/mounts/detaches ESSD, NAS, OSS volumes | PVCs Pending, Pods stuck ContainerCreating |
+| **Ingress** | `alb-ingress-controller`, `nginx-ingress-controller`, MSE Ingress | HTTP/HTTPS routing, certs, backends | 404/502, loss of public traffic |
+| **Monitoring** | `metrics-server`, `ack-arms-prometheus`, `ack-onepilot` | HPA, metrics, and tracing | HPA loses metrics, blind alerts |
+| **Logging** | `logtail-ds` / SLS integrations | Container/pod/node logs | Loss of incident forensics |
+| **Security/IAM** | `ack-pod-identity-webhook`, `ack-ram-authenticator`, `gatekeeper` | RRSA, authentication, policy enforcement | Pods lack credentials or admission blocked |
+| **Scaling/scheduling** | CronHPA, Vertical Pod Autoscaler, ACK virtual node | Adjusts replicas/resources/compute | Scaling stops or scheduling fails |
+| **App management** | `ack-kruise`, migrate-controller | Advanced rollouts/backups/migrations | Broken deployment/migration state |
 
-**CNI không phải add-on có thể tháo bất kỳ lúc nào.** Một cluster được tạo bằng **Terway** hoặc **Flannel** có các ràng buộc network mode, vSwitch, policy và cách cấp IP riêng. Không uninstall CNI đang chạy rồi cài plugin khác như thử đổi theme; migration mạng cần một kế hoạch được sản phẩm hỗ trợ.
+**CNI is not an add-on you can casually remove anytime.** Clusters created with **Terway** or **Flannel** have deep network mode, vSwitch, policy, and IP allocation dependencies. Never uninstall a live CNI to try installing another like swapping themes; network migration requires a product-supported plan.
 
-### Managed vs unmanaged trong thực tế
+### Managed vs. Unmanaged in Practice
 
-Một ví dụ là `csi-provisioner`: tài liệu CSI năm 2026 cho biết **các cluster mới mặc định sử dụng managed mode**; Pod của provisioner có thể **không xuất hiện ở `kube-system`**, trong khi bản unmanaged từng chạy như Deployment. Khi audit, **không kết luận component thiếu** chỉ vì `kubectl get deploy -n kube-system` không thấy tên mong đợi; xem phiên bản/card ở Console và chế độ cài đặt.
+Take `csi-provisioner`: 2026 CSI docs state **new clusters use managed mode by default**; provisioner Pods may **not appear in `kube-system`**, unlike older unmanaged Deployment setups. During audits, **do not report a component missing** just because `kubectl get deploy -n kube-system` omits it; inspect the Console Add-ons card/version and deployment mode.
 
-Tương tự, CoreDNS có managed và unmanaged edition; mức độ tùy chỉnh và ai chịu trách nhiệm availability khác nhau. Trước khi viết lệnh đổi ConfigMap/Deployment, xác định edition chính xác.
+Similarly, CoreDNS has managed and unmanaged editions, differing in customizability and who guarantees availability. Identify the exact edition before editing ConfigMaps or Deployments.
 
-## 4. Tương thích phiên bản không chỉ là Kubernetes minor
+## 4. Version Compatibility Goes Beyond Kubernetes Minor Versions
 
-### 4.1. Các trục version phải xem cùng nhau
+### 4.1. Version Axes That Must Be Evaluated Together
 
 ~~~mermaid
 flowchart LR
@@ -109,77 +109,77 @@ flowchart LR
   CSI --> PV["PV/PVC/StorageClass"]
 ~~~
 
-Một component có thể tương thích với Kubernetes API 1.35 nhưng không tương thích với **node OS**, **containerd**, phiên bản **CRD**, tính năng **admission webhook** hoặc chính sách **RAM** hiện có. Vì vậy ma trận tối thiểu phải gồm:
+A component may support Kubernetes API 1.35 yet break on your **node OS**, **containerd**, **CRD** version, **admission webhook**, or **RAM** policy. A minimal matrix must cover:
 
-| Trục | Câu hỏi cần xác minh |
+| Axis | Verification question |
 |---|---|
-| Control plane | Kubernetes version là gì? Bản ACK patch là gì? |
-| Nodes | Kubelet phiên bản nào? Node pools đang đồng nhất hay lệch minor? |
-| Runtime | `containerd` version có được ACK và add-on hỗ trợ? |
-| Node OS/CPU | Alibaba Cloud Linux/ContainerOS, amd64/arm64, kernel/eBPF/NVMe hợp lệ? |
-| Component version | Installed và target version, changelog, supported K8s range |
-| Cloud integration | Có dùng CLB/ALB/OSS/ESSD/ENI resource type được hỗ trợ? |
-| API/CRD | Đã dùng removed API hoặc CRD schema cũ? Webhook còn hoạt động? |
-| IAM | RAM role, OIDC/RRSA, image registry, API permissions có phù hợp? |
-| Topology | VPC/vSwitch/zone, IPv4/IPv6, ENI quota, DNS và service CIDR |
-| Operations | Có canary, rollback window, PDB, quota, monitoring và owner không? |
+| Control plane | What is the Kubernetes version and ACK patch build? |
+| Nodes | Which kubelet versions? Are node pools uniform or skewed across minors? |
+| Runtime | Is the `containerd` version supported by ACK and add-ons? |
+| Node OS/CPU | Alibaba Cloud Linux/ContainerOS, amd64/arm64, compatible kernel/eBPF/NVMe? |
+| Component version | Installed vs. target version, changelog, supported K8s range |
+| Cloud integration | Using supported CLB/ALB/OSS/ESSD/ENI resource types? |
+| API/CRD | Any removed APIs or legacy CRD schemas? Do webhooks still work? |
+| IAM | Are RAM roles, OIDC/RRSA, image registries, and API permissions aligned? |
+| Topology | VPC/vSwitch/zones, IPv4/IPv6, ENI quotas, DNS, and Service CIDR |
+| Operations | Canary, rollback window, PDBs, quotas, monitoring, and owner assigned? |
 
-Một số addon có image version dạng `v1.17.6`, số khác dạng `v1.14.5-release.1` hoặc hash build. **Không so sánh lexicographic một phần version string của component này với component khác**; chỉ đối chiếu **component-specific changelog**.
+Some add-ons version images like `v1.17.6`, others like `v1.14.5-release.1` or build hashes. **Never compare version strings lexicographically across different components**; check each **component-specific changelog**.
 
-### 4.2. Phiên bản Kubernetes ACK và vòng đời hỗ trợ
+### 4.2. ACK Kubernetes Versions and Support Lifecycle
 
-Theo bảng hỗ trợ ACK managed clusters cập nhật **15/09/2026**:
+Per ACK managed cluster support tables updated **15/09/2026**:
 
-| Minor | ACK release | End of support theo bảng công bố | Ý nghĩa tại 29/11/2026 |
+| Minor | ACK release | Published End of Support | Status as of 29/11/2026 |
 |---|---|---|---|
-| **1.36** | 05/2026 | **30/05/2027** | Trong giai đoạn được hỗ trợ theo bảng |
-| **1.35** | 02/2026 | **28/02/2027** | Trong giai đoạn được hỗ trợ theo bảng |
-| **1.34** | 09/2025 | **30/09/2026** | Đã quá mốc hỗ trợ trong bảng |
+| **1.36** | 05/2026 | **30/05/2027** | Within published support window |
+| **1.35** | 02/2026 | **28/02/2027** | Within published support window |
+| **1.34** | 09/2025 | **30/09/2026** | Past published support cutoff |
 
-Đây là **snapshot tài liệu**, không phải danh sách bất biến; khi mở bài này ở thời điểm khác phải xem **Kubernetes versions supported by ACK** trong tài liệu và Console. ACK thường cho phép tạo cluster ở **ba minor gần nhất**, nhưng danh sách eligible thay đổi theo release/region và cluster type.
+This is a **documentation snapshot**, not a static list; always check live **Kubernetes versions supported by ACK** docs and Console when reading later. ACK typically lets users create clusters on the **three most recent minors**, though eligibility varies by release, region, and cluster type.
 
-ACK version có định dạng như `1.36.2-aliyun.1`: phần Kubernetes semver và patch build của ACK là các tầng thông tin khác nhau. **Hết hỗ trợ** có thể dẫn đến rủi ro security, thiếu hỗ trợ kỹ thuật và thông báo nâng cấp bắt buộc theo policy.
+ACK versions look like `1.36.2-aliyun.1`: upstream Kubernetes semver and ACK's patch build carry distinct information. Running **past end-of-support** risks unpatched security gaps, limited technical support, and forced-upgrade notices under policy.
 
-### 4.3. Kubelet và container runtime skew
+### 4.3. Kubelet and Container Runtime Skew
 
-ACK nâng cấp cluster theo thứ tự **control plane** rồi **node pools**, nhưng cần bảo đảm node version tuân thủ giới hạn skew của ACK. Tài liệu 10/2026 cho biết đối với cluster chạy **Kubernetes 1.30 trở lên**, control plane có thể cao hơn phiên bản kubelet thấp nhất nhiều nhất **hai minor versions** trong điều kiện quy định; đừng mặc định toàn bộ tổ hợp lùi 2 minor đều được cho mọi add-on.
+ACK upgrades clusters in order: **control plane** then **node pools**, while enforcing ACK's version skew limits. October 2026 docs state that on clusters running **Kubernetes 1.30 or later**, the control plane may sit up to **two minor versions** ahead of the oldest kubelet under specified conditions; do not assume every 2-minor skew combination works for every add-on.
 
-Kubernetes **1.24+** không còn Docker là **built-in container runtime** trong ACK; node cần dùng **containerd** theo quy trình migration. Plugin như CNI/CSI hoặc runtime security agent có thể phụ thuộc kernel, metadata API và runtime socket. Nếu cluster còn node Docker cũ, phải xử lý runtime trước khi nhảy minor không tương thích.
+Kubernetes **1.24+** dropped Docker as a **built-in container runtime** in ACK; nodes must use **containerd** per migration guides. Plugins like CNI/CSI or runtime security agents depend on kernel features, metadata APIs, and runtime sockets. Clusters with legacy Docker nodes must resolve runtime migration before jumping incompatible minors.
 
-### 4.4. Cần xem release notes đúng phiên bản mục tiêu
+### 4.4. Always Read Target-Version Release Notes
 
-Ví dụ **ACK Kubernetes 1.36 release notes** liệt kê các component core và khuyến nghị CSI theo phiên bản phù hợp; Terway cần đáp ứng version tối thiểu theo tài liệu release và loại cluster. Khi target là 1.36, đừng lấy một chart Terway cũ chỉ vì nó đã chạy trên 1.31.
+For example, **ACK Kubernetes 1.36 release notes** list required core component versions and CSI recommendations; Terway must meet minimum versions specified for that release and cluster type. When targeting 1.36, never pull an old Terway chart merely because it ran on 1.31.
 
-**Chính sách:** không chọn target bằng trực giác “component mới nhất trên GitHub”. ACK có bản build và patch được kiểm thử riêng; cần ưu tiên **version do ACK Add-ons đề xuất và release notes của ACK**.
+**Policy:** never pick target versions by guessing "latest on GitHub." ACK tests and ships customized builds and patches; follow **ACK Add-ons recommendations and ACK release notes**.
 
-## 5. Kiểm kê trạng thái trước khi quyết định nâng cấp
+## 5. Inventorying State Before Deciding to Upgrade
 
-### 5.1. Kiểm kê từ ACK Console
+### 5.1. Inventory from ACK Console
 
-Trên **ACK Console**:
+In **ACK Console**:
 
-1. Chọn account/region đúng môi trường và vào **Clusters**.
-2. Mở cluster; ghi **Cluster ID**, **type/edition**, **Kubernetes version**, **region**, **node pools**, số node.
-3. Vào **Add-ons** (một số UI ghi **Components and Add-ons**).
-4. Theo các thẻ **Networking, Volumes/Storage, Security, Logs and Monitoring...**, ghi component name, installed version, available version, trạng thái và loại managed.
-5. Bấm xem changelog/upgrade notes cho từng component có thể nâng cấp; **chưa bấm Upgrade**.
-6. Mở **Inspections and Diagnostics → Cluster Check** để xem các pre-check phù hợp (đường dẫn có thể thay đổi theo edition).
+1. Select the environment's account/region and open **Clusters**.
+2. Open the cluster; record **Cluster ID**, **type/edition**, **Kubernetes version**, **region**, **node pools**, and node counts.
+3. Open **Add-ons** (shown in some UIs as **Components and Add-ons**).
+4. Across **Networking, Volumes/Storage, Security, Logs and Monitoring...**, record component names, installed versions, available versions, status, and managed mode.
+5. Open changelogs/upgrade notes for each upgradable component; **do not click Upgrade yet**.
+6. Open **Inspections and Diagnostics → Cluster Check** to review applicable pre-checks (menu path may vary by edition).
 
-**ACK quản lý nhiều component qua Console.** Không dùng trực tiếp Helm để nâng cấp release mà ACK đang quản lý nếu tài liệu sản phẩm không hướng dẫn cách này, vì ACK có thể ghi đè hoặc từ chối cấu hình ngoài ý muốn.
+**ACK manages many components via Console.** Never upgrade an ACK-managed release directly with Helm unless product docs instruct it, as ACK may overwrite or reject conflicting changes.
 
-### 5.2. Các lệnh chỉ đọc qua kubectl
+### 5.2. Read-Only Commands via kubectl
 
-Sử dụng kubeconfig đúng cluster và quyền RAM/RBAC **chỉ đọc** được cấp hợp lệ. Trước khi thao tác, xác minh context:
+Use a kubeconfig pointing to the right cluster with authorized **read-only** RAM/RBAC permissions. Verify context first:
 
 ~~~bash
 kubectl config current-context
 kubectl cluster-info
 kubectl version --client
 
-# Thông tin server do client truy vấn theo khả năng và quyền đang có.
+# Server version queried per client capabilities and permissions.
 kubectl version
 
-# Node pools, OS image và kubelet version.
+# Node pools, OS images, and kubelet versions.
 kubectl get nodes -o wide
 kubectl get nodes -o custom-columns=\
 NAME:.metadata.name,\
@@ -187,157 +187,157 @@ KUBELET:.status.nodeInfo.kubeletVersion,\
 RUNTIME:.status.nodeInfo.containerRuntimeVersion,\
 OS:.status.nodeInfo.osImage
 
-# Tình trạng các workload hệ thống có thể nhìn thấy qua API.
+# Health of visible system workloads via API.
 kubectl get pods -n kube-system -o wide
 kubectl get deployments,daemonsets,statefulsets -n kube-system
 
-# Các extension API và tài nguyên cần quản lý tương thích.
+# Extension APIs and resources needing compatibility tracking.
 kubectl get apiservices
 kubectl get crds
 kubectl get ingressclasses
 kubectl get storageclasses
 ~~~
 
-Các lệnh trên **không thay cấu hình**. Một số đối tượng không xuất hiện vì **managed mode** hoặc không đủ quyền RBAC; phân biệt kết quả `Forbidden` với `NotFound` hay một danh sách thực sự rỗng.
+These commands **make zero changes**. Some objects may not appear due to **managed mode** or limited RBAC; distinguish `Forbidden` from `NotFound` or an actually empty list.
 
-### 5.3. Inventory Helm và trạng thái GitOps
+### 5.3. Helm Inventory and GitOps State
 
-Nếu có quyền xem release của team:
+If permitted to view team releases:
 
 ~~~bash
-# Chỉ liệt kê Helm releases đang tồn tại.
+# List existing Helm releases only.
 helm list -A
 
-# Chỉ đọc metadata lịch sử của một release do team quản lý.
+# Read revision metadata for a team-managed release only.
 helm history demo-controller -n platform-system
 
-# Kiểm tra workload theo namespace của controller đã biết.
+# Inspect workloads in a known controller namespace.
 kubectl get pods -n platform-system
 ~~~
 
-Không kết luận mọi resource Helm release tạo đều chỉ thuộc một namespace; chart có thể có **ClusterRole, CRD và webhook** phạm vi cluster. Inventory còn cần danh sách app owner, chart source, digest/version, Git commit và phương thức quản lý (ACK Console, Helm, Argo CD, Flux hoặc operator).
+Never assume every resource created by a Helm release stays in one namespace; charts may install cluster-scoped **ClusterRoles, CRDs, and webhooks**. Inventory should also track app owners, chart sources, digests/versions, Git commits, and management tool (ACK Console, Helm, Argo CD, Flux, or operator).
 
-### 5.4. Bảng mẫu inventory
+### 5.4. Sample Inventory Table
 
-| Component | Installed | Chủ sở hữu | Loại | Rủi ro | Trạng thái kiểm tra |
+| Component | Installed | Owner | Type | Risk | Check status |
 |---|---|---|---|---|---|
-| Terway | Ghi từ Console | ACK/network team | CNI | Không cấp Pod IP | ... |
-| CoreDNS | Ghi từ Console | ACK/platform | DNS | Service resolution lỗi | ... |
-| csi-plugin | Ghi từ Console | ACK/storage | CSI DaemonSet | PV không mount | ... |
-| csi-provisioner | Ghi từ Console | ACK/storage | CSI controller | PVC không provision | ... |
-| ALB Ingress Controller | Ghi từ Console | Platform/edge | Ingress | HTTP/HTTPS gián đoạn | ... |
-| ack-arms-prometheus | Ghi từ Console | Observability | Metrics | Mất alert | ... |
-| Operator của team | Chart + Git commit | App team | Self-managed | CRD/conversion lỗi | ... |
+| Terway | Record from Console | ACK/network team | CNI | Pod IP exhaustion | ... |
+| CoreDNS | Record from Console | ACK/platform | DNS | Service resolution failure | ... |
+| csi-plugin | Record from Console | ACK/storage | CSI DaemonSet | PVs fail to mount | ... |
+| csi-provisioner | Record from Console | ACK/storage | CSI controller | PVCs fail to provision | ... |
+| ALB Ingress Controller | Record from Console | Platform/edge | Ingress | HTTP/HTTPS outage | ... |
+| ack-arms-prometheus | Record from Console | Observability | Metrics | Lost alerts | ... |
+| Team operator | Chart + Git commit | App team | Self-managed | CRD/conversion failure | ... |
 
-## 6. Quy trình cài, cấu hình, nâng và gỡ add-on
+## 6. Installing, Configuring, Upgrading, and Uninstalling Add-Ons
 
-### 6.1. Vào đúng trang quản lý
+### 6.1. Using the Proper Management Page
 
-Theo hướng dẫn chính thức của ACK managed clusters:
+Per official ACK managed cluster guidance:
 
 1. **ACK Console → Clusters → cluster → Add-ons**.
-2. Tìm component card theo nhóm.
-3. Nếu chưa cài: **Install** theo prerequisite.
-4. Nếu đang có phiên bản cũ được phép nâng: **Upgrade** (khi có nút).
-5. Với loại hỗ trợ: **Configure** parameters.
-6. Chỉ **Uninstall** nếu đã xác minh không còn workload/tài nguyên phụ thuộc.
+2. Locate the component card under its category.
+3. If uninstalled: **Install** after checking prerequisites.
+4. If an older upgradable version exists: **Upgrade** (when button is offered).
+5. Where supported: **Configure** parameters.
+6. **Uninstall** only after verifying zero workloads/resources still depend on it.
 
-Các thao tác trong Console thường có pre-check và log/progress riêng. **Không coi nút Upgrade xuất hiện là phê duyệt triển khai production**; phải có change plan, khoảng bảo trì và xác định rollback.
+Console actions have built-in pre-checks and progress logs. **Never treat an enabled Upgrade button as production approval**; ensure a change plan, maintenance window, and recovery plan exist.
 
-### 6.2. Checklist trước khi Install
+### 6.2. Pre-Install Checklist
 
-| Kiểm tra | Ví dụ cần xác nhận |
+| Check | Examples to verify |
 |---|---|
-| Cluster type | Add-on có hỗ trợ ACK managed/Serverless/Edge/Lingjun? |
-| Kubernetes | Target version có tương thích không? |
+| Cluster type | Does the add-on support ACK managed/Serverless/Edge/Lingjun? |
+| Kubernetes | Is the target version compatible? |
 | Node platform | OS/kernel/amd64-arm64/CRI/ENI, node capacity |
-| Dependencies | CRD, storage-operator, CNI, external ALB/CLB/OSS |
-| Network | VPC/vSwitch/IP quota, image registry, DNS endpoint |
-| RAM/RBAC | ServiceAccount/RRSA/managed role có quyền phù hợp |
-| Helm/CRD collision | Đã có release khác dùng cùng resource name/CRD không? |
-| Security | Admission webhooks, policy, secrets, network policies |
-| Availability | Số replica, readiness, anti-affinity, PDB |
-| Cost | ALB/CLB/EIP, logs, Prometheus, storage ngoài cluster |
+| Dependencies | CRDs, storage-operator, CNI, external ALB/CLB/OSS |
+| Network | VPC/vSwitch/IP quotas, image registry, DNS endpoints |
+| RAM/RBAC | ServiceAccount/RRSA/managed role has required permissions |
+| Helm/CRD collision | Does another release already claim the same resource names/CRDs? |
+| Security | Admission webhooks, policies, secrets, network policies |
+| Availability | Replica counts, readiness, anti-affinity, PDBs |
+| Cost | ALB/CLB/EIP, logs, Prometheus, external storage |
 
-Ví dụ, cài ALB Ingress Controller có thể tạo hoặc quản lý **ALB instance**; nếu tạo AlbConfig theo cấu hình mà không dọn khi gỡ, ALB có thể còn tồn tại và phát sinh chi phí.
+For example, installing ALB Ingress Controller can create or manage **ALB instances**; uninstalling it without cleaning up `AlbConfig` per procedure can leave ALBs running and accruing fees.
 
-### 6.3. Cẩn thận với Configure/Uninstall
+### 6.3. Caution with Configure and Uninstall
 
-- **Configure** có thể làm controller restart hoặc rollout; readme/changelog cần chỉ ra tham số nào được phép sửa. Không sửa trực tiếp managed Pod template mà không có hướng dẫn.
-- **Uninstall CSI/CNI/DNS** có thể làm Pod mất mạng/volume/DNS; cấm coi là thao tác dọn cache.
-- **Xóa CRD** có nguy cơ xóa toàn bộ Custom Resources tương ứng, bao gồm đối tượng cấu hình routing hoặc policy. Không xóa CRD chỉ để thử cài lại.
-- **Xóa StorageClass, PV hoặc PVC** không an toàn nếu không hiểu reclaim policy và trạng thái dữ liệu.
-- **Gỡ Ingress controller** có thể để lại cloud Load Balancer, rule, certificate hoặc endpoint DNS có phí.
+- **Configure** may trigger controller restarts or rollouts; readmes/changelogs indicate which parameters are safe to change. Never hand-edit managed Pod templates without official instructions.
+- **Uninstalling CSI/CNI/DNS** can cut Pod networking, volumes, or DNS cluster-wide; never treat it as "clearing cache."
+- **Deleting CRDs** risks deleting all matching Custom Resources, including routing or policy objects. Never delete CRDs just to try a clean reinstall.
+- **Deleting StorageClasses, PVs, or PVCs** is unsafe without verifying reclaim policies and data status.
+- **Uninstalling Ingress controllers** can orphan billable cloud Load Balancers, rules, certificates, or DNS endpoints.
 
-## 7. Cluster pre-check và component pre-check
+## 7. Cluster Pre-Checks and Component Pre-Checks
 
-ACK cung cấp **cluster check** cho upgrade, migration, addon install/upgrade và node pools. Các bài kiểm tra bắt lỗi thông thường **trước khi hệ thống bị thay đổi**, nhưng không bao quát mọi tùy biến và API của application.
+ACK offers **cluster checks** for upgrades, migrations, add-on installs/upgrades, and node pools. Checks catch common issues **before mutating the system**, yet cannot cover every custom app API or extension.
 
-### 7.1. Các nhóm check
+### 7.1. Check Categories
 
-| Pre-check | Phát hiện điển hình |
+| Pre-check | Typical findings |
 |---|---|
-| **Cluster resources** | ECS, VPC, SLB, disk, quota, cluster/node state |
-| **Components** | Controller unhealthy, version mismatch, config tùy chỉnh trái kỳ vọng |
-| **Deprecated API** | Manifest hoặc CRD còn dùng API bị loại ở Kubernetes target |
-| **CSI** | Node NotReady, annotations/CSI driver/StorageClass mismatch |
-| **CCM** | Nâng cấp có thể ảnh hưởng SLB hoặc bản CCM bị chặn |
-| **Ingress** | Controller Deployment, ConfigMap, LB Service, ingress rules không phù hợp |
-| **Monitoring/IAM** | RAM role thiếu quyền hoặc agent không khởi tạo được |
+| **Cluster resources** | ECS, VPC, SLB, disks, quotas, cluster/node states |
+| **Components** | Unhealthy controllers, version skew, unexpected custom configs |
+| **Deprecated API** | Manifests or CRDs using APIs removed in target Kubernetes |
+| **CSI** | NotReady nodes, annotation/CSI driver/StorageClass mismatches |
+| **CCM** | Upgrades impacting SLB or blocked CCM versions |
+| **Ingress** | Controller Deployment, ConfigMap, LB Service, or ingress rule issues |
+| **Monitoring/IAM** | RAM roles lacking permissions or agents failing startup |
 
-Kết quả **Normal/Warning/Abnormal** phải được giải thích theo ảnh hưởng và khuyến nghị. Đừng tự xử lý **Abnormal** bằng cách sửa core resource hoặc xóa add-on chỉ để check “xanh”.
+Interpret **Normal/Warning/Abnormal** findings by impact and remediation advice. Never silence an **Abnormal** check by hacking core resources or uninstalling add-ons just to turn the check "green."
 
-### 7.2. Pre-check PASS không chứng minh application compatibility
+### 7.2. Passing Pre-Check Does Not Prove Application Compatibility
 
-ACK có thể báo các component đáp ứng điều kiện nâng cấp, nhưng không thể tự kiểm tra mọi:
+ACK checks component readiness, yet cannot automatically validate every:
 
-- Endpoint API/HTTP logic của ứng dụng.
-- Scheduler plugin hoặc operator do team tự triển khai.
-- Client dùng API Kubernetes bị xóa.
-- Custom admission webhook hoặc conversion webhook.
-- Runtime dependencies, `HostPath` và native libraries.
-- Ảnh hưởng đến TLS, DNS caching, network policies hoặc database sessions.
+- Application HTTP/API endpoint behavior.
+- Custom scheduler plugins or in-house operators.
+- External clients calling removed Kubernetes APIs.
+- Custom admission webhooks or conversion webhooks.
+- Runtime dependencies, `HostPath`, and native libraries.
+- Subtle impacts on TLS, DNS caching, network policies, or DB sessions.
 
-Cần chạy **staging/canary + test nghiệp vụ** cùng pre-check. Pre-check chỉ là **điều kiện cần**, không phải bằng chứng SLA.
+Run **staging/canary + business tests** alongside pre-checks. Passing pre-check is **necessary, not sufficient** for SLA compliance.
 
-### 7.3. Ví dụ diễn giải kết quả
+### 7.3. Example Result Interpretation
 
 ~~~text
-Cluster: ack-orders-prod (ví dụ)
+Cluster: ack-orders-prod (example)
 Current: Kubernetes 1.35.x-aliyun.y
 Target: 1.36.x-aliyun.z
 
 Check A - deprecated APIs: WARNING
-  Ingress controller của nhóm ứng dụng dùng API bị loại.
-  Action: sửa manifest/changelog, triển khai staging, scan lại.
+  Team's ingress controller uses a deprecated API.
+  Action: update manifest/changelog, deploy to staging, re-scan.
 
 Check B - CSI plugin: ABNORMAL
-  Có node NotReady.
-  Action: khôi phục node, kiểm tra CSI và PV trước upgrade.
+  Node NotReady detected.
+  Action: restore node health, verify CSI and PVs before upgrade.
 
 Check C - ALB: NORMAL
-  Action: vẫn cần thử HTTPS routing, không kết luận toàn app đã PASS.
+  Action: still test HTTPS routing; do not declare the whole app PASS.
 ~~~
 
-Đây là **dữ liệu mô phỏng**. Không dùng trạng thái trong ví dụ để quyết định nâng cấp cluster thật.
+These are **simulated outputs**. Never use sample results here to decide live cluster upgrades.
 
-## 8. Deprecated APIs, CRDs và admission webhooks
+## 8. Deprecated APIs, CRDs, and Admission Webhooks
 
-Kubernetes thường **ngừng phục vụ API version cũ** sau các chu kỳ deprecation. Một add-on viết cho API cũ có thể tạo Custom Resources, watch/list hoặc gọi admission endpoint qua version không còn tồn tại khi control plane lên phiên bản mới.
+Kubernetes periodically **removes older API versions** after deprecation windows. An add-on written for an older API can fail to create Custom Resources, watch/list objects, or serve admission calls once the control plane advances.
 
-### 8.1. Các ví dụ phổ biến
+### 8.1. Common Examples
 
-| Loại | API nên dùng trong hệ thống hiện đại | Đường lỗi thường gặp |
+| Resource | Modern API to use | Common failure pattern |
 |---|---|---|
-| Ingress | `networking.k8s.io/v1` | Manifest dùng `extensions/v1beta1` hoặc `networking.k8s.io/v1beta1` |
-| PodDisruptionBudget | `policy/v1` | Manifest/chart cũ dùng `policy/v1beta1` |
-| CronJob | `batch/v1` | Manifest dùng `batch/v1beta1` |
-| HPA | `autoscaling/v2` | Chart/operator dùng version cũ hoặc metric schema khác |
-| CRD | `apiextensions.k8s.io/v1` | CRD v1beta1 không hợp lệ ở cluster mới |
+| Ingress | `networking.k8s.io/v1` | Manifest still uses `extensions/v1beta1` or `networking.k8s.io/v1beta1` |
+| PodDisruptionBudget | `policy/v1` | Old manifests/charts use `policy/v1beta1` |
+| CronJob | `batch/v1` | Manifest uses `batch/v1beta1` |
+| HPA | `autoscaling/v2` | Charts/operators use old versions or metric schemas |
+| CRD | `apiextensions.k8s.io/v1` | `v1beta1` CRDs rejected on newer clusters |
 
-Đây là các ví dụ về **chuyển API cũ sang API được hỗ trợ**, không phải bảng đầy đủ của target version. Để biết chính xác, đọc release notes Kubernetes/ACK và báo cáo deprecated API của cluster.
+These illustrate **migrating deprecated APIs to supported ones**, not an exhaustive list for your target version. Check Kubernetes/ACK release notes and your cluster's deprecated API audit report.
 
-### 8.2. Ví dụ Ingress v1 hợp lệ
+### 8.2. Valid Ingress v1 Example
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -360,155 +360,155 @@ spec:
                   number: 8080
 ~~~
 
-**IngressClass `alb` chỉ là ví dụ.** Trong ACK cluster thật, phải xác minh `kubectl get ingressclass` và controller/AlbConfig. Manifest `api.example.com` không tự cấp certificate hoặc tạo ALB mà không có hạ tầng đã cấu hình.
+**IngressClass `alb` is illustrative.** On a live ACK cluster, inspect `kubectl get ingressclass` and your controller/AlbConfig. A manifest for `api.example.com` does not automatically provision TLS certificates or ALBs without configured infrastructure.
 
-### 8.3. CRD conversion và webhook
+### 8.3. CRD Conversion and Webhooks
 
-Khi upgrade operator, cần kiểm tra:
+Before upgrading an operator, check:
 
-1. CRD có version `served`/`storage` gì? Có conversion webhook không?
-2. Webhook Service endpoint và TLS certificate còn hợp lệ không?
-3. Controller target có hiểu các đối tượng CRD hiện tại không?
-4. Nếu CRD schema thay đổi, **backup Custom Resources** và lập kế hoạch migration.
-5. Webhook `failurePolicy: Fail` nếu lỗi có thể **chặn tạo/đổi nhiều workload**.
-6. Helm uninstall/upgrade có xóa CRD, finalizer hoặc resource không?
+1. Which `served`/`storage` versions does the CRD declare? Is a conversion webhook active?
+2. Are webhook Service endpoints and TLS certificates valid?
+3. Can the target controller parse existing CRD objects?
+4. If CRD schemas change, **back up Custom Resources** and plan schema migration.
+5. If a webhook uses `failurePolicy: Fail`, breaking it **blocks creation/updates of many workloads**.
+6. Will `helm uninstall/upgrade` delete CRDs, finalizers, or resources?
 
-**Không xóa ValidatingWebhookConfiguration/MutatingWebhookConfiguration tùy tiện để "qua pre-check"**: có thể vô hiệu hóa kiểm soát bảo mật. Hãy tìm owner của webhook và nâng cấp controller/CA đúng cách.
+**Never delete `ValidatingWebhookConfiguration` or `MutatingWebhookConfiguration` arbitrarily just to pass pre-check**: doing so can disable critical security controls. Identify the webhook owner and upgrade its controller/CA properly.
 
-## 9. CNI: Terway, Flannel và rủi ro cập nhật mạng
+## 9. CNI: Terway, Flannel, and Network Upgrade Risks
 
-### 9.1. Hai mô hình network cần phân biệt
+### 9.1. Two Network Models to Distinguish
 
-**Terway** gắn với Alibaba Cloud ENI/IPAM, hỗ trợ các chế độ networking như ENI/trunk và eBPF theo version. **Flannel** cung cấp networking theo CNI mode được ACK hỗ trợ. Một CNI gắn sâu với cách Pod nhận IP và đi qua VPC; không thể thay như chart frontend.
+**Terway** integrates with Alibaba Cloud ENI/IPAM, supporting ENI/trunk and eBPF modes depending on version. **Flannel** provides ACK-supported CNI routing. CNI is tightly coupled to Pod IP allocation and VPC routing; it cannot be swapped casually like a frontend chart.
 
-| Vấn đề | Điều cần đánh giá |
+| Concern | What to assess |
 |---|---|
-| Pod IP / ENI | IP còn đủ trong vSwitch? ENI/secondary IP quota đủ? |
-| CNI version | Tương thích target Kubernetes, node OS/kernel, container runtime? |
-| NetworkPolicy | Policy có hoạt động sau update? Có dependency eBPF/iptables? |
-| IPv6 | Chế độ dual-stack, prefix management, kernel phù hợp? |
-| DNS | Pod vẫn query được CoreDNS/NodeLocal DNSCache? |
-| Node replacement | CNI daemon tạo route/ENI đúng trên node mới? |
-| Cross-node traffic | Có packet loss/timeout bất thường sau rollout? |
+| Pod IPs / ENIs | Are enough free IPs left in vSwitches and ENI/secondary IP quotas? |
+| CNI version | Compatible with target Kubernetes, node OS/kernel, container runtime? |
+| NetworkPolicy | Do policies keep enforcing post-update? Any eBPF/iptables dependencies? |
+| IPv6 | Dual-stack mode, prefix management, kernel support? |
+| DNS | Can Pods still query CoreDNS/NodeLocal DNSCache? |
+| Node replacement | Does the CNI daemon configure routes/ENIs cleanly on fresh nodes? |
+| Cross-node traffic | Any unusual packet loss or timeouts after rollout? |
 
-### 9.2. Release notes Terway là nguồn quyết định
+### 9.2. Terway Release Notes Are Authoritative
 
-Theo tài liệu **Terway release notes** được cập nhật tháng 8/2026, dòng Terway `v1.10+` hỗ trợ Kubernetes `1.31+` và Terway `v1.9` hỗ trợ `1.30+` ở phạm vi được nêu; release notes Kubernetes 1.36 còn có điều kiện **Terway/TerwayControlplane phiên bản tối thiểu riêng**. Điều đó minh họa tại sao **một dòng “>= x” chung không thay thế matrix của Kubernetes minor mục tiêu**.
+Per **Terway release notes** updated August 2026, Terway `v1.10+` supports Kubernetes `1.31+` and Terway `v1.9` supports `1.30+` within documented ranges; Kubernetes 1.36 release notes also specify **distinct minimum versions for Terway/TerwayControlplane**. This shows why **a generic ">= x" rule cannot replace the compatibility matrix of your exact target Kubernetes minor**.
 
-Không tự chọn image Terway mới nhất trong registry rồi thay trực tiếp image của DaemonSet; dùng **ACK component upgrade path** và xem impact/reboot/rollout theo changelog.
+Never grab the newest Terway image from a registry and patch the DaemonSet image manually; always use the **ACK component upgrade path** and inspect impact/reboot/rollout notes in the changelog.
 
-### 9.3. Kiểm tra sau nâng cấp CNI
+### 9.3. Post-CNI-Upgrade Verification
 
 ~~~bash
-# Quan sát (read-only) tình trạng node và Pod.
+# Read-only checks on node and Pod state.
 kubectl get nodes -o wide
 kubectl get pods -A -o wide
 
-# Chỉ sử dụng nếu daemonset/component tồn tại và RBAC cho phép.
+# Run only if daemonsets/components exist and RBAC allows.
 kubectl -n kube-system get daemonsets
 
-# Xem event lỗi tạo sandbox, cấp IP, scheduling.
+# Check events for sandbox creation, IP allocation, scheduling errors.
 kubectl get events -A --sort-by=.lastTimestamp
 ~~~
 
-**Không lấy tình trạng Pod `Running` làm bằng chứng đủ**: cần thử truy cập Service trong cluster, tới RDS/OSS qua mạng nội bộ, network policy allow/deny, DNS resolution và connectivity giữa các zone theo topology.
+**Do not treat `Running` Pods as sufficient proof**: test Service reachability, internal VPC calls to RDS/OSS, NetworkPolicy allow/deny paths, DNS resolution, and cross-zone connectivity.
 
-## 10. CSI: csi-plugin, csi-provisioner và storage-operator
+## 10. CSI: csi-plugin, csi-provisioner, and storage-operator
 
-CSI quản lý vòng đời PersistentVolumes/PVC liên kết với **ESSD cloud disks, NAS và OSS**. Một lỗi tương thích CSI có thể gây Pod `ContainerCreating`, PVC `Pending` hoặc lỗi detach/attach và mất khả năng tạo volume mới.
+CSI manages the lifecycle of PersistentVolumes/PVCs backed by **ESSD cloud disks, NAS, and OSS**. CSI incompatibilities can cause Pods stuck in `ContainerCreating`, PVCs stuck in `Pending`, detach/attach failures, or inability to provision new volumes.
 
-### 10.1. Vai trò từng component
+### 10.1. Role of Each Component
 
-| Component | Vai trò | Hậu quả nếu lỗi |
+| Component | Role | Impact if broken |
 |---|---|---|
-| **storage-operator** | Quản lý lifecycle và capability của các thành phần storage | Config/reconcile hệ lưu trữ không còn thống nhất |
-| **csi-plugin** | Driver ở node: mount, unmount, node-level volume ops | Pod không mount được PV |
-| **csi-provisioner** | Controller: cấp phát/xóa/resize/snapshot theo chức năng | PVC mới không được bind/volume không tạo |
-| **csi-compatible-controller** | Hỗ trợ giai đoạn migration FlexVolume → CSI | Có dependency/legacy migration cần giải quyết |
+| **storage-operator** | Manages lifecycle and capabilities of storage components | Storage configs/reconciliation lose consistency |
+| **csi-plugin** | Node driver: mount, unmount, node-level volume ops | Pods cannot mount PVs |
+| **csi-provisioner** | Controller: provisioning/deletion/resizing/snapshots per capabilities | New PVCs stay unbound / volumes fail to provision |
+| **csi-compatible-controller** | Supports FlexVolume → CSI migration phase | Unresolved legacy migration dependencies |
 
-**Managed mode của csi-provisioner** có thể không hiển thị controller Pod trong kube-system. Tránh khắc phục nhầm bằng cách tự tạo thêm một Deployment csi-provisioner không được ACK quản lý.
+**Managed `csi-provisioner`** may show no controller Pod in `kube-system`. Avoid compounding issues by manually creating an unmanaged `csi-provisioner` Deployment alongside it.
 
-### 10.2. Thứ tự nâng cấp: kiểm tra tài liệu đúng thao tác
+### 10.2. Upgrade Order: Always Check the Exact Operation Docs
 
-Các tài liệu Alibaba Cloud năm 2026 có một **điểm khác biệt cần xác minh**:
+2026 Alibaba Cloud documentation contains an **important discrepancy to verify**:
 
-- Trang **Upgrade clusters** cập nhật **30/10/2026** ghi **`storage-operator → csi-plugin → csi-provisioner`**.
-- Trang **Manage the csi-plugin and csi-provisioner components** cập nhật **21/09/2026** ghi **`storage-operator → csi-provisioner → csi-plugin`**.
+- The **Upgrade clusters** page updated **30/10/2026** lists **`storage-operator → csi-plugin → csi-provisioner`**.
+- The **Manage the csi-plugin and csi-provisioner components** page updated **21/09/2026** lists **`storage-operator → csi-provisioner → csi-plugin`**.
 
-Vì thứ tự phụ thuộc component/phiên bản và tài liệu công bố chưa thống nhất, **không tự tuyên bố một thứ tự duy nhất luôn đúng**. Trước khi nâng cấp storage trên cluster thật:
+Because component dependencies, versions, and published docs are not fully uniform here, **never claim one fixed order is universally right**. Before upgrading storage on a real cluster:
 
-1. Xác định cluster ID, Kubernetes version, component version, managed mode và FlexVolume migration.
-2. Chạy **component pre-check** trong Console.
-3. Đọc **changelog của bản target và hướng dẫn CSI chính xác trong Console**.
-4. Xác nhận thứ tự được ACK đề xuất cho bản đó; nếu có mâu thuẫn như trên, **yêu cầu Alibaba Cloud Support làm rõ trước khi triển khai production**.
-5. Nâng từng thành phần, kiểm tra PVC/Pod và dừng khi phát hiện bất thường.
+1. Record cluster ID, Kubernetes version, component versions, managed mode, and FlexVolume migration state.
+2. Run the **component pre-check** in the Console.
+3. Read the **target release changelog and exact CSI guide inside the Console**.
+4. Confirm the ACK-recommended order for that exact version; if conflicting docs apply to your setup, **confirm with Alibaba Cloud Support before touching production**.
+5. Upgrade one component at a time, check PVCs/Pods, and halt immediately on anomalies.
 
-Không dùng thứ tự “nhớ từ bài học” để sửa hệ storage production. Đây là minh họa thực tế cho việc **lifecycle management cần nguồn đúng phiên bản**.
+Never rely on "an order remembered from a lesson" to modify production storage. This is a practical reminder of why **lifecycle management requires version-exact sources**.
 
-### 10.3. Kiểm tra trước và sau nâng cấp CSI
+### 10.3. Pre- and Post-CSI-Upgrade Checks
 
 ~~~bash
-# Các lệnh đọc trạng thái, không tạo/xóa PV.
+# Read-only status checks; creates or deletes no PVs.
 kubectl get storageclasses
 kubectl get pv
 kubectl get pvc -A
 kubectl get volumeattachments
 kubectl get csidrivers
 
-# Kiểm tra pod có sự cố mount.
+# Inspect Pods with mount failures.
 kubectl get pods -A -o wide
 kubectl get events -A --sort-by=.lastTimestamp
 ~~~
 
-Theo tài liệu CSI, upgrade có thể bị chặn khi:
+Per CSI docs, upgrades may be blocked when:
 
-- Node `NotReady`.
-- FlexVolume và CSI còn coexist/migration chưa hoàn tất.
-- Các **default StorageClass** do ACK tạo đã bị sửa `provisioner/parameters`.
-- Driver không truy cập được **instance metadata service** do security hardening.
-- RAM permissions hoặc số node Ready chưa đủ cho managed controller.
+- Nodes are `NotReady`.
+- FlexVolume and CSI coexist with incomplete migration.
+- ACK-created **default StorageClasses** had `provisioner`/`parameters` modified.
+- The driver cannot reach **instance metadata service** due to security hardening.
+- RAM permissions or Ready node counts are insufficient for managed controllers.
 
-**Không xóa default StorageClass hoặc FlexVolume trong production chỉ vì thấy thủ thuật trên một trang FAQ.** Phải đối chiếu PV/PVC và theo kịch bản remediation được duyệt; những thao tác này có thể ảnh hưởng dữ liệu và ứng dụng.
+**Never delete default StorageClasses or FlexVolume in production just from reading a generic FAQ tip.** Audit PV/PVC dependencies and follow approved remediation steps to avoid data or workload impact.
 
-### 10.4. Test dữ liệu thật nhưng không phá dữ liệu
+### 10.4. Non-Destructive Real Data Verification
 
-Sau upgrade, kiểm tra ít nhất:
+After upgrading, verify at least:
 
-- Một Pod hiện tại vẫn mount PV và đọc file.
-- Một PVC **lab** được provision thành công (khi cho phép tạo), Pod ghi/đọc file sample, rồi cleanup có review.
-- Với ESSD zonal PV, Pod được schedule đúng zone.
-- Với NAS/OSS, mount credentials/RRSA và network vẫn phù hợp.
-- Snapshot/backup và reclaim policy không thay đổi ngoài ý muốn.
+- An existing Pod still mounts its PV and reads files cleanly.
+- A **lab** PVC provisions successfully (if allowed), a test Pod writes/reads a sample file, then cleans up under review.
+- Zonal ESSD PVs still schedule Pods into the matching zone.
+- NAS/OSS mount credentials/RRSA and networking still work.
+- Snapshots/backups and reclaim policies remain unchanged.
 
-Chỉ có trạng thái `csi-plugin Ready` chưa đủ để đảm bảo ứng dụng StatefulSet không gặp I/O error sau rolling upgrade.
+`csi-plugin Ready` alone does not prove StatefulSet workloads are safe from I/O errors after a rolling upgrade.
 
-## 11. CoreDNS, NodeLocal DNSCache và metrics-server
+## 11. CoreDNS, NodeLocal DNSCache, and metrics-server
 
-### 11.1. CoreDNS có tầm ảnh hưởng toàn cluster
+### 11.1. CoreDNS Has Cluster-Wide Blast Radius
 
-Hầu hết Pod gọi các tên như `orders-api.orders.svc.cluster.local`, `mysql.private.example` hoặc endpoint OSS/RDS cần DNS. Nếu CoreDNS rollout lỗi, nhiều workload đang chạy vẫn có thể `Running` nhưng request bắt đầu timeout.
+Almost every Pod calling `orders-api.orders.svc.cluster.local`, `mysql.private.example`, or OSS/RDS endpoints needs DNS. If a CoreDNS rollout breaks, running Pods stay `Running` while requests begin timing out.
 
-Với **unmanaged CoreDNS**, tài liệu ACK yêu cầu đọc upgrade notes và **backup ConfigMap `kube-system/coredns`** trước nâng cấp. Với **managed CoreDNS**, availability và điểm điều chỉnh theo giới hạn ACK; không tự sửa Pod YAML.
+For **unmanaged CoreDNS**, ACK docs mandate reading upgrade notes and **backing up the `kube-system/coredns` ConfigMap** before upgrading. For **managed CoreDNS**, availability and tuning follow ACK-managed boundaries; never edit Pod YAML manually.
 
-### 11.2. Kiểm tra DNS sau upgrade
+### 11.2. Post-Upgrade DNS Checks
 
 ~~~bash
-# Chỉ đọc thông tin CoreDNS hiện có.
+# Read-only inspection of current CoreDNS config.
 kubectl -n kube-system get svc
 kubectl -n kube-system get configmap coredns -o yaml
 
-# Quan sát CoreDNS Pods (nếu edition cho phép nhìn thấy).
+# Inspect CoreDNS Pods (if edition exposes them).
 kubectl -n kube-system get pods -o wide
 
-# Kiểm tra DNS config của một Pod test có sẵn, nếu đã được phép:
+# Inspect DNS settings on an existing authorized test Pod:
 kubectl -n orders get pod
 ~~~
 
-**Không chạy `kubectl delete pod coredns-...` để “reload DNS”** trên production; thao tác này có thể gây gián đoạn DNS. Nếu cần restart phải dùng đường quản lý ACK/Deployment đúng edition, có change window.
+**Never run `kubectl delete pod coredns-...` to "reload DNS"** in production; doing so risks DNS blackouts. Restarts must follow edition-appropriate ACK/Deployment procedures inside a change window.
 
-### 11.3. metrics-server và HPA
+### 11.3. metrics-server and HPA
 
-`metrics-server` cung cấp Kubernetes **Metrics API** để HPA lấy CPU/memory utilization khi cấu hình đúng. Một lần upgrade metrics-server lỗi có thể làm HPA hiện tình trạng `unknown` hoặc không điều chỉnh replica.
+`metrics-server` serves the Kubernetes **Metrics API** used by HPA for CPU/memory utilization. A broken `metrics-server` upgrade can leave HPA showing `unknown` and stop scaling replicas.
 
 ~~~bash
 kubectl top nodes
@@ -517,43 +517,43 @@ kubectl get hpa -A
 kubectl get apiservice v1beta1.metrics.k8s.io
 ~~~
 
-Nếu `kubectl top` trả lỗi, đừng tự tăng replica của mọi ứng dụng. Kiểm tra Metrics API, metrics-server edition, RBAC/TLS giữa apiserver và kubelet, resource requests của Pod và monitoring stack.
+If `kubectl top` fails, do not blindly scale all deployments manually. Check the Metrics API, `metrics-server` edition, RBAC/TLS between apiserver and kubelet, Pod resource requests, and the monitoring stack.
 
-## 12. Ingress: ALB, NGINX và MSE khác nhau
+## 12. Ingress: ALB, NGINX, and MSE Differ
 
-### 12.1. Chọn Ingress theo kiến trúc
+### 12.1. Choosing Ingress by Architecture
 
-| Controller | Đường dữ liệu | Điều cần kiểm tra |
+| Controller | Data path | What to verify |
 |---|---|---|
-| **ALB Ingress Controller** | Quản lý **Alibaba Cloud ALB** cho Layer 7 | AlbConfig, IngressClass, backend/HTTPS listener, RAM role và ALB phí |
-| **NGINX Ingress Controller** | Controller và NGINX data plane thường là Pod trong cluster, trước đó là SLB | ConfigMap/annotation, version path semantics, LB Service, rollout |
-| **MSE Ingress Controller** | Quản lý cloud-native gateway theo sản phẩm MSE | Edition, gateway rules, cert, account/region và phí |
-| **Gateway API** | Tập Kubernetes APIs/controller tương ứng | CRDs GatewayClass/Gateway/HTTPRoute, version và implementation support |
+| **ALB Ingress Controller** | Manages **Alibaba Cloud ALB** for Layer 7 | AlbConfig, IngressClass, backend/HTTPS listeners, RAM role, ALB fees |
+| **NGINX Ingress Controller** | Controller and NGINX data plane run as cluster Pods behind SLB | ConfigMaps/annotations, path semantics, LB Service, rollouts |
+| **MSE Ingress Controller** | Manages cloud-native gateway per MSE product | Edition, gateway rules, certs, account/region, fees |
+| **Gateway API** | Kubernetes Gateway API resources/controllers | `GatewayClass`/`Gateway`/`HTTPRoute` CRDs, versions, implementation support |
 
-Không mặc định **Ingress resource chuẩn** có cùng ý nghĩa với **AlbConfig**, **ALB Ingress**, **MSE Ingress** hoặc **Gateway API HTTPRoute**; mỗi controller có feature matrix và annotation/CRD riêng.
+Do not assume a standard **Ingress resource** behaves identically across **AlbConfig**, **ALB Ingress**, **MSE Ingress**, and **Gateway API HTTPRoute**; each controller has distinct feature matrices, annotations, and CRDs.
 
-### 12.2. NGINX Ingress năm 2026: rủi ro vòng đời
+### 12.2. NGINX Ingress in 2026: Lifecycle Risk
 
-Theo thông báo ACK và tài liệu nâng cấp NGINX Ingress cập nhật **02/11/2026**, dự án **community ingress-nginx đã ngừng bảo trì sau tháng 03/2026**, và ACK có thông báo ngừng duy trì component này. Vì vậy với hệ thống mới nên **đánh giá ALB Ingress hoặc MSE Ingress** theo nhu cầu thay vì xây dependency dài hạn lên NGINX chưa có kế hoạch thay thế.
+Per ACK notices and NGINX Ingress upgrade docs updated **02/11/2026**, the **community `ingress-nginx` project ended maintenance after March 2026**, and ACK announced end-of-maintenance for this component. New systems should **evaluate ALB Ingress or MSE Ingress** instead of building long-term dependencies on NGINX without a replacement plan.
 
-Với hệ thống đang dùng NGINX:
+For existing NGINX users:
 
-- Đọc compatibility matrix giữa **controller version** và **Kubernetes minor**.
-- Đọc release notes của bản cụ thể; một số bản cũ có khác biệt **path prefix match, annotation, webhook**.
-- Theo tài liệu upgrade, ACK hỗ trợ **phased upgrade** cho NGINX: **pre-check → verification/canary Pod → release/rolling → confirm**.
-- **Rollback có thể được hỗ trợ khi tiến trình còn ở các pha tạm dừng**, nhưng **sau khi upgrade hoàn tất không thể mặc định downgrade về bản cũ**.
-- Có thể cần xóa **HPA của chính NGINX controller** trước upgrade theo hướng dẫn và tạo lại sau đó; không tùy tiện xóa HPA của business workload.
-- Kiểm tra còn đủ node để schedule **canary Pod** của controller.
+- Check compatibility matrices between **controller version** and **Kubernetes minor**.
+- Read version-specific release notes; older versions differ in **path prefix matching, annotations, and webhooks**.
+- Per upgrade docs, ACK supports **phased upgrades** for NGINX: **pre-check → verification/canary Pod → release/rolling → confirm**.
+- **Rollback may be supported while paused in intermediate phases**, yet **once the upgrade completes, downgrading to the old version is not guaranteed**.
+- You may need to delete the **NGINX controller's own HPA** before upgrading per instructions and recreate it afterward; never delete business workload HPAs casually.
+- Ensure enough node capacity exists to schedule the controller's **canary Pod**.
 
-**Đừng diễn giải “rollback NGINX addon trong tiến trình” thành “rollback Kubernetes control plane”.** Đây là hai cơ chế khác nhau.
+**Never equate "rolling back an in-progress NGINX add-on upgrade" with "rolling back the Kubernetes control plane."** They are completely different mechanisms.
 
-### 12.3. ALB Ingress và vòng đời cloud resources
+### 12.3. ALB Ingress and Cloud Resource Lifecycle
 
-Nếu dùng ALB Ingress Controller, ACK có tài liệu cài/nâng/gỡ cụ thể. Đặc biệt, **gỡ controller khi `AlbConfig` vẫn tồn tại có thể khiến ALB instance không được giải phóng**, tiếp tục tính phí. Quy trình thường yêu cầu **xóa AlbConfig theo hướng dẫn trước khi uninstall controller**, nhưng đây là thao tác hủy tài nguyên network và phải có kế hoạch chuyển traffic/DNS.
+ACK documents install/upgrade/uninstall steps specifically for ALB Ingress Controller. Notably, **uninstalling the controller while `AlbConfig` still exists can leave the ALB instance un-released**, continuing to incur fees. Procedures typically require **deleting `AlbConfig` per instructions before uninstalling the controller**, which destroys network resources and requires a traffic/DNS cutover plan first.
 
-Nếu controller chưa tương thích một target Kubernetes, không nên gỡ nó để “qua check”; nên đánh giá **upgrade controller** hoặc migration sang IngressClass khác trong staging.
+If the controller is incompatible with a target Kubernetes version, never uninstall it just to "pass pre-check"; plan a **controller upgrade** or migrate to another `IngressClass` in staging.
 
-### 12.4. Kiểm tra Ingress sau upgrade
+### 12.4. Post-Upgrade Ingress Checks
 
 ~~~bash
 kubectl get ingressclass
@@ -561,215 +561,215 @@ kubectl get ingress -A
 kubectl get services -A
 kubectl get endpointslices -A
 
-# Chỉ đọc các nguồn đặc thù khi CRD đã cài và được cấp quyền:
+# Read custom resources only if CRD is installed and authorized:
 kubectl get albconfigs -A
 ~~~
 
-Dùng client ngoài cluster thử **HTTPS hostname, SNI/certificate, 2xx/3xx, path routing, login/API, WebSocket nếu có**, rồi đối chiếu ALB metrics/log và controller logs. Không kết luận route OK chỉ vì Deployment controller có Pod Ready.
+Use an external client to test **HTTPS hostnames, SNI/certificates, 2xx/3xx responses, path routing, auth/APIs, and WebSockets if used**, then correlate ALB metrics/logs with controller logs. Never declare routing healthy solely because Deployment Pods are Ready.
 
-## 13. Observability, logging, security và tính tương thích
+## 13. Observability, Logging, Security, and Compatibility
 
-### 13.1. Monitoring add-on cũng cần nâng cấp
+### 13.1. Monitoring Add-Ons Must Be Upgraded Too
 
-`ack-arms-prometheus` tích hợp với **Managed Service for Prometheus**; `logtail-ds` gửi container logs tới **SLS**; `ack-onepilot` hỗ trợ application instrumentation. Khi upgrade cluster:
+`ack-arms-prometheus` integrates with **Managed Service for Prometheus**; `logtail-ds` ships container logs to **SLS**; `ack-onepilot` provides application instrumentation. During cluster upgrades:
 
-- Kiểm tra add-on tương thích với target K8s API, node runtime, RBAC và CRD.
-- Kiểm tra **metrics vẫn có dữ liệu mới**, label/cardinality không thay đổi đáng kể.
-- Kiểm tra **HPA không mất metrics**.
-- Kiểm tra SLS ingestion, parsing, log fields và retention.
-- Dự toán phí Prometheus/SLS/ARMS nếu bật collector mới hoặc tăng scrape targets.
+- Verify add-on compatibility with target K8s APIs, node runtime, RBAC, and CRDs.
+- Confirm **fresh metrics arrive** without unexpected label/cardinality shifts.
+- Confirm **HPA retains metrics**.
+- Verify SLS ingestion, parsing, log fields, and retention.
+- Estimate Prometheus/SLS/ARMS costs if enabling new collectors or expanding scrape targets.
 
-Một add-on monitoring bị uninstall có thể làm hệ thống **vừa mất metric vừa mất chứng cứ sự cố**. Không tắt mọi collector trong lúc nâng cấp production chỉ để giảm resource sử dụng.
+Uninstalling a monitoring add-on during upgrades strips both **metrics and incident evidence**. Never disable all collectors during production upgrades merely to save node resources.
 
-### 13.2. Security add-ons và IAM
+### 13.2. Security Add-Ons and IAM
 
-Ví dụ `ack-pod-identity-webhook` liên quan **RRSA/OIDC**, `ack-ram-authenticator` liên quan mapping **RAM ↔ Kubernetes RBAC**, `gatekeeper` áp dụng policy, `aliyun-acr-credential-helper` hỗ trợ pull image theo quyền.
+For instance, `ack-pod-identity-webhook` handles **RRSA/OIDC**, `ack-ram-authenticator` maps **RAM ↔ Kubernetes RBAC**, `gatekeeper` enforces policies, and `aliyun-acr-credential-helper` automates authorized image pulls.
 
-Các rủi ro điển hình:
+Typical risks:
 
-| Rủi ro | Biểu hiện |
+| Risk | Symptom |
 |---|---|
-| RAM role thiếu permission sau nâng cấp | Controller gọi OpenAPI Alibaba Cloud bị `403` |
-| RRSA/OIDC token mapping sai | Pod không lấy temporary credentials, OSS/RDS access lỗi |
-| Registry helper cấu hình sai | `ImagePullBackOff` trên node mới |
-| Gatekeeper webhook fail-closed | Tạo Deployment/Pod/PVC bị chặn |
-| Certificate webhook hết hạn | Admission/CRD conversion trả x509 error |
-| NetworkPolicy mới nghiêm hơn | Collector không scrape, CSI không gọi metadata service |
+| RAM role missing permissions post-upgrade | Controller calls to Alibaba Cloud OpenAPI return `403` |
+| Broken RRSA/OIDC token mapping | Pods fail to fetch temporary credentials, OSS/RDS access breaks |
+| Misconfigured registry helper | `ImagePullBackOff` on new nodes |
+| Gatekeeper webhook fail-closed | Creating Deployments/Pods/PVCs blocked |
+| Expired webhook certificate | Admission/CRD conversions throw x509 errors |
+| Tighter NetworkPolicy | Collectors fail to scrape, CSI blocked from metadata service |
 
-**Quyền cluster-admin không tự giải quyết IAM OpenAPI** và ngược lại. Phải phân biệt quyền **Kubernetes RBAC**, **RAM cloud API**, **ServiceAccount identity** và **network policy**.
+**Kubernetes `cluster-admin` does not solve IAM OpenAPI errors**, and vice versa. Separate **Kubernetes RBAC**, **RAM cloud API permissions**, **ServiceAccount identity**, and **network policies**.
 
-### 13.3. Bảo vệ nguồn image và supply chain
+### 13.3. Securing Image Sources and Supply Chain
 
-Khi cài Helm chart/third-party add-on:
+When installing Helm charts/third-party add-ons:
 
-1. Pin **chart version** và image digest khi pipeline có hỗ trợ.
-2. Đối chiếu changelog, repository, image signing/vulnerability scans.
-3. Không dùng tag `latest` trên production.
-4. Hạn chế HostPath, privileged container, hostNetwork và quyền cluster-wide.
-5. Review CRDs, admission webhooks và init containers.
-6. Dùng GitOps review thay vì `helm upgrade` thủ công trên cluster production nếu tổ chức đã có GitOps controller.
+1. Pin **chart versions** and image digests where supported by pipelines.
+2. Review changelogs, source repositories, and image signing/vulnerability scans.
+3. Never use `latest` tags in production.
+4. Restrict `hostPath`, privileged containers, `hostNetwork`, and cluster-wide permissions.
+5. Audit CRDs, admission webhooks, and init containers.
+6. Use GitOps reviews instead of manual `helm upgrade` on production clusters when GitOps is adopted.
 
-ACK Console và GitOps **không nên đồng thời tự ý điều khiển cùng một resource set** nếu thiếu phân định ownership: hai reconciler có thể liên tục ghi đè nhau.
+ACK Console and GitOps **should not manage the exact same resource set simultaneously** without clear ownership: competing reconcilers will continuously overwrite one another.
 
-## 14. Lập kế hoạch nâng cấp cluster và add-on
+## 14. Planning Cluster and Add-On Upgrades
 
-### 14.1. Tại sao không “upgrade Kubernetes trước, addon tính sau”?
+### 14.1. Why Not "Upgrade Kubernetes First, Worry About Add-Ons Later"?
 
-ACK nâng cấp một số core components như kube-apiserver/scheduler/controller-manager cùng control plane. Nhưng **đa số add-on khác không được tự động nâng khi nâng cấp Kubernetes cluster**. Theo hướng dẫn 30/10/2026, nếu pre-check cảnh báo component version quá thấp, vào **Add-ons** và nâng component phù hợp trước; sau upgrade cluster kiểm tra lại các addon đã cần update.
+ACK upgrades certain core control plane components (`kube-apiserver`, `scheduler`, `controller-manager`) alongside the control plane. However, **most other add-ons do not upgrade automatically with the Kubernetes cluster**. Per guidance updated 30/10/2026, if pre-checks flag an outdated component version, open **Add-ons** and upgrade eligible components beforehand; after the cluster upgrade, re-verify add-ons needing post-upgrade updates.
 
-**Control plane Kubernetes upgrade không hỗ trợ rollback** theo tài liệu ACK. Vì vậy trước khi nâng minor phải có staging/backup, kế hoạch tương thích và chuyển traffic nếu cần; không dựa vào lệnh downgrade cluster khi production bị lỗi.
+**Kubernetes control plane upgrades cannot be rolled back** per ACK documentation. Therefore, minor upgrades require staging tests, backups, compatibility verification, and traffic-migration plans—never rely on a cluster downgrade command if production breaks.
 
-### 14.2. Quy trình thay đổi tiêu chuẩn
+### 14.2. Standard Change Workflow
 
 ~~~mermaid
 flowchart TD
-  A["Inventory cluster/add-on và versions"] --> B["Đọc release notes + compatibility matrix"]
-  B --> C{"Pre-check và staging PASS?"}
-  C -->|"Chưa"| FIX["Sửa API/CRD/permission, chạy lại check"]
+  A["Inventory cluster/add-ons and versions"] --> B["Read release notes + compatibility matrix"]
+  B --> C{"Pre-check and staging PASS?"}
+  C -->|"No"| FIX["Fix APIs/CRDs/permissions, re-run checks"]
   FIX --> C
-  C -->|"Có"| D["Backup manifests/critical data + change approval"]
-  D --> E["Nâng từng add-on có prerequisite"]
-  E --> F["Kiểm tra DNS/CNI/CSI/Ingress/metrics"]
-  F --> G{"Health / SLO đạt?"}
-  G -->|"Không"| R["Dừng rollout, rollback nếu loại add-on hỗ trợ; khôi phục theo runbook"]
-  G -->|"Có"| H["Cluster control plane upgrade (nếu được lên lịch)"]
-  H --> I["Node pool upgrade theo batch/PDB"]
-  I --> J["Regression test + cost/audit"]
+  C -->|"Yes"| D["Back up manifests/critical data + change approval"]
+  D --> E["Upgrade add-ons with prerequisites"]
+  E --> F["Verify DNS/CNI/CSI/Ingress/metrics"]
+  F --> G{"Health / SLOs met?"}
+  G -->|"No"| R["Halt rollout, roll back add-on if supported; recover per runbook"]
+  G -->|"Yes"| H["Cluster control plane upgrade (if scheduled)"]
+  H --> I["Node pool upgrades by batch/PDB"]
+  I --> J["Regression tests + cost/audit"]
 ~~~
 
-Đây là **đề xuất trình tự**, không hàm ý mọi add-on cần nâng trước control plane. Với từng addon, changelog có thể yêu cầu **Kubernetes mới trước**, hoặc hỗ trợ cả hai version trong giai đoạn chuyển tiếp. Cần lập **dependency plan riêng** thay vì nâng đồng loạt tùy ý.
+This is a **recommended pattern**, not implying every add-on always upgrades before the control plane. Individual add-on changelogs may require **upgrading Kubernetes first**, or support both versions during a transition window. Build a **component-specific dependency plan** rather than upgrading everything blindly at once.
 
-### 14.3. Bảng thay đổi và điều kiện dừng
+### 14.3. Change Gates and Stop Conditions
 
-| Giai đoạn | Bằng chứng cần có | Điều kiện dừng |
+| Stage | Required evidence | Stop condition |
 |---|---|---|
-| Inventory | Versions đầy đủ, owner, target và risk class | Không biết ai sở hữu component |
-| Pre-check | Cluster/component checks PASS hoặc exception được duyệt | Abnormal ảnh hưởng data/network |
-| Staging | Workload/PV/Ingress test và backup hoạt động | Test nghiệp vụ lỗi |
-| Canary | Replica mới Ready, traffic mẫu tốt | 5xx/DNS timeout/PV error tăng |
-| Production rollout | Metrics/log đủ và số node/PDB an toàn | Không schedule đủ Pod, SLO suy giảm |
-| Post-check | Pods Healthy, PVC Bound, ingress OK, HPA có metric | Data plane không khôi phục |
-| Handover | Change ticket, version inventory, cost impact | Không có chủ sở hữu sau triển khai |
+| Inventory | Complete versions, owners, targets, and risk classes | Unclear component ownership |
+| Pre-check | Cluster/component checks PASS or approved exceptions | Abnormal affecting data/networking |
+| Staging | Workload/PV/Ingress tests and backups verified | Business tests fail |
+| Canary | New replicas Ready, sample traffic clean | Rising 5xx/DNS timeouts/PV errors |
+| Production rollout | Metrics/logs intact and node/PDB headroom safe | Pods fail to schedule, SLOs degrade |
+| Post-check | Pods Healthy, PVCs Bound, Ingress OK, HPA receiving metrics | Data plane fails to recover |
+| Handover | Change ticket, updated version inventory, cost impact | No post-deployment owner |
 
-**Thứ tự kỹ thuật nâng cấp** và **thứ tự triển khai trong change window** phải xét phụ thuộc. Nếu csi-provisioner target không thể chạy với control plane hiện tại, không cố nâng nó ngay; có thể cần bước trung gian hoặc mở ticket hỗ trợ.
+**Technical upgrade order** and **execution order inside a change window** must respect dependencies. If target `csi-provisioner` cannot run on the current control plane, do not force-upgrade it; plan an intermediate step or consult Support.
 
-## 15. Phương án rollback và giới hạn
+## 15. Rollback Options and Limitations
 
-### 15.1. Phân biệt bốn trường hợp
+### 15.1. Distinguishing Four Cases
 
-| Loại thay đổi | Có thể rollback? | Cách xử lý được khuyến nghị |
+| Change type | Rollback possible? | Recommended approach |
 |---|---|---|
-| **Helm chart tự quản** | `helm rollback` có thể dùng nếu chart/CRD/schema cho phép | Restore values/chart version, kiểm tra CRD/data migrations |
-| **ACK-managed add-on** | Tùy sản phẩm, phase và Console; có thể không hỗ trợ downgrade | Dừng giữa phase, dùng rollback nếu Console cung cấp, hoặc Support |
-| **NGINX Ingress staged upgrade** | Có rollback trong verification/release pause theo hướng dẫn 2026 | Giữ canary metrics, chỉ Confirm sau test |
-| **Kubernetes control plane/node runtime upgrade** | **Không hỗ trợ rollback phiên bản qua ACK** | Staging trước, chuyển workload/DR hoặc tạo cluster khác nếu cần |
+| **Self-managed Helm chart** | `helm rollback` possible if chart/CRD/schema allow | Restore values/chart version; verify CRD/data migrations |
+| **ACK-managed add-on** | Depends on product, phase, and Console; downgrades may be unsupported | Pause mid-phase, use Console rollback if offered, or contact Support |
+| **NGINX Ingress staged upgrade** | Rollback supported during verification/release pause per 2026 guide | Watch canary metrics; Confirm only after testing |
+| **Kubernetes control plane/node runtime upgrade** | **Version rollback unsupported via ACK** | Test staging first, shift traffic/DR or build a new cluster if needed |
 
-**Helm rollback không phải universal undo.** Helm có thể phục hồi manifest của một release, nhưng không bảo đảm đảo ngược **CRD conversion**, schema database, PV data, thay đổi cloud resources hoặc controller images bên ngoài. Đặc biệt với operator, trước khi rollback phải xem compatibility cả CRD và persisted objects.
+**`helm rollback` is not a universal undo.** Helm restores release manifests, yet cannot guarantee reversing **CRD conversions**, database schemas, PV data, or external cloud resources. For operators especially, check compatibility of both CRDs and persisted objects before rolling back.
 
-### 15.2. Kế hoạch khi không thể rollback control plane
+### 15.2. Fallback Plan When Control Plane Cannot Roll Back
 
-- Dùng **cluster staging** có topology gần production và dữ liệu giả.
-- Chốt **API deprecations, upgrade prerequisites** và runbook.
-- Giữ **backup của application manifests/GitOps state, persistent data và secrets recovery** theo chính sách.
-- Có phương án **cluster mới với Kubernetes tương thích**, chuyển traffic bằng DNS/ALB/Ingress và restore dữ liệu nếu cần.
-- Đánh giá **RTO/RPO** trước khi cắt chuyển; không dựa vào snapshot node như một bản backup hoàn chỉnh của cluster state.
-- Ghi rõ owner/đầu mối Alibaba Cloud Support và thời điểm quyết định rollback migration.
+- Maintain a **staging cluster** mirroring production topology with synthetic data.
+- Resolve **API deprecations, upgrade prerequisites**, and runbooks upfront.
+- Keep **backups of application manifests/GitOps state, persistent data, and secret recovery** per policy.
+- Prepare a **new compatible Kubernetes cluster** option with DNS/ALB/Ingress traffic shift and data restore.
+- Validate **RTO/RPO** before cutover; never treat node snapshots as full cluster-state backups.
+- Record owners, Alibaba Cloud Support contacts, and the decision cutoff for migration rollback.
 
-**Việc tạo cluster mới không tức thì di chuyển được PV zonal, Service IP, LB rules hay credentials.** Phải thử DR trước sự cố.
+**Creating a new cluster does not instantaneously move zonal PVs, Service IPs, LB rules, or credentials.** Rehearse DR before incidents strike.
 
-## 16. Kiểm thử tác động và SLO sau nâng cấp
+## 16. Post-Upgrade Impact and SLO Testing
 
-Không chỉ nhìn trạng thái add-on. Mỗi lớp cần có một phép thử thể hiện **dịch vụ nghiệp vụ vẫn hoạt động**:
+Do not stop at checking add-on status. Every layer needs a test proving **business services still work**:
 
-| Lớp | Test nên thực hiện | Metric/SLO |
+| Layer | Recommended test | Metric/SLO |
 |---|---|---|
-| **Control plane** | Read-only `kubectl get`, watch/CRD API | API errors, scheduler latency |
+| **Control plane** | Read-only `kubectl get`, watch/CRD APIs | API errors, scheduler latency |
 | **CNI** | Pod-to-Service, cross-node/zone connectivity | Packet loss, Pod IP allocation errors |
-| **DNS** | Resolve `*.svc.cluster.local` và external hostname | DNS query latency/failure |
-| **CSI** | Mount PV đang dùng; PVC lab provision và read/write khi được phép | VolumeAttach failures, mount errors |
-| **Ingress** | HTTPS/SNI, path routing, auth, WebSocket | ALB 5xx, p95 latency, connection errors |
-| **HPA/metrics** | `kubectl top`, HPA target metrics | Unknown metrics, missing scrape |
-| **Logging** | SLS có log mới với namespace/pod labels | Ingestion delay, dropped logs |
-| **RAM/RRSA** | Workload truy cập OSS/registry theo role | 403/STS errors |
-| **Stateful app** | DB transaction/readiness và restore check | Data integrity, replica health |
+| **DNS** | Resolve `*.svc.cluster.local` and external hostnames | DNS query latency/failures |
+| **CSI** | Mount existing PVs; provision and read/write lab PVC if allowed | VolumeAttach failures, mount errors |
+| **Ingress** | HTTPS/SNI, path routing, auth, WebSockets | ALB 5xx, p95 latency, connection errors |
+| **HPA/metrics** | `kubectl top`, HPA target metrics | Unknown metrics, missing scrapes |
+| **Logging** | New SLS logs with namespace/pod labels | Ingestion lag, dropped logs |
+| **RAM/RRSA** | Workload calls OSS/registry via assigned role | 403/STS errors |
+| **Stateful app** | DB transaction/readiness and restore check | Data integrity, replica health |
 
-Đối với production, cần quan sát **trước và sau mỗi phase** trong một cửa sổ đủ dài. Nếu một release note nói “upgrade không ảnh hưởng workload”, đó là kết quả đánh giá của nhà cung cấp trong điều kiện hỗ trợ; hệ thống có custom CNI/ingress/NetworkPolicy vẫn cần test độc lập.
+For production, observe **before and after each phase** over a wide enough window. Even when release notes state "zero workload impact," that reflects provider tests under standard conditions; clusters with custom CNIs, Ingress, or NetworkPolicies still require independent verification.
 
-### Cảnh báo nên có
+### Alerts to Enable
 
-- CoreDNS error rate tăng / service DNS timeout.
-- Terway Pod IP allocation fail hoặc Pod sandbox creation fail.
-- csi-plugin mount error và số PVC Pending tăng.
-- Ingress HTTP `5xx` và ALB healthy backend count giảm.
+- CoreDNS error rate spike / service DNS timeouts.
+- Terway Pod IP allocation failures or Pod sandbox creation errors.
+- `csi-plugin` mount errors and rising Pending PVCs.
+- Ingress HTTP `5xx` and drop in ALB healthy backend count.
 - HPA Metrics API unavailable.
-- Prometheus/SLS agent mất targets và không có log/metric mới.
-- Tài nguyên cloud ngoài cluster tăng bất thường sau cài addon.
-- Nodes NotReady, Pod eviction/PDB unavailable và quota thiếu.
+- Prometheus/SLS agents losing targets or halting log/metric ingestion.
+- Unexpected external cloud resource creation after add-on installs.
+- NotReady nodes, Pod evictions/PDB `disruptionsAllowed = 0`, and quota exhaustion.
 
-## 17. Chi phí và quản trị thay đổi
+## 17. Cost and Change Governance
 
-Nhiều addon không thu phí cài đặt riêng, nhưng chúng **kích hoạt dịch vụ Alibaba Cloud có phí**:
+Many add-ons charge no standalone install fee, yet **provision billable Alibaba Cloud services**:
 
-| Add-on/chức năng | Tài nguyên chi phí có thể phát sinh |
+| Add-on/feature | Cloud resources that may incur cost |
 |---|---|
-| ALB Ingress Controller | ALB instances/LCU, traffic, HTTPS certificates theo dịch vụ |
+| ALB Ingress Controller | ALB instances/LCU, traffic, HTTPS certificates per service |
 | NGINX Ingress Controller | Node CPU/RAM, CLB/public bandwidth, SLS |
 | csi-plugin/csi-provisioner | ESSD/NAS/OSS volumes, snapshots, backups |
 | ack-arms-prometheus | Managed Prometheus metrics/retention, ARMS |
-| logtail-ds | SLS ingest, storage, index, query/retention |
-| RRSA/security agents | KMS, image registry, dịch vụ bảo mật theo cấu hình |
+| logtail-ds | SLS ingestion, storage, indexing, queries/retention |
+| RRSA/security agents | KMS, image registry, security services per config |
 | ACK virtual node/elasticity | ECI/ACS compute resources |
-| Monitoring/diagnostics | CloudMonitor/SLS/các dịch vụ đo, dữ liệu lưu |
+| Monitoring/diagnostics | CloudMonitor/SLS/telemetry and data storage |
 
-Khi uninstall, cần **truy tìm cả tài nguyên bên ngoài cluster** do addon tạo, ví dụ ALB/CLB và disk. Không xóa production resource chỉ để “hết phí” mà chưa biết tài nguyên còn phục vụ ứng dụng nào.
+When uninstalling, **track down external cloud resources** created by add-ons, such as ALBs/CLBs and disks. Never delete production resources just to "stop billing" without confirming no active application depends on them.
 
-### Bằng chứng kiểm toán: ActionTrail và Kubernetes API audit
+### Audit Evidence: ActionTrail and Kubernetes API Audit
 
-Để xác định **ai đã bắt đầu nâng component, đổi node pool hoặc thay cấu hình cluster**, dùng **ActionTrail** cho các thao tác **ACK OpenAPI/Console** mà dịch vụ ghi nhận. Ví dụ danh mục ACK auditable events có các sự kiện như `CancelComponentUpgrade` và `CancelClusterUpgrade`. Nếu cần xem **ai đã sửa Deployment, CRD, ConfigMap hoặc RBAC qua Kubernetes API**, bật **Cluster Auditing** của ACK và truy vấn audit events trong **SLS** theo hướng dẫn. Hai luồng audit này **không thay thế nhau**: thay đổi trong Kubernetes API không tự đồng nghĩa có ActionTrail management event tương ứng.
+To verify **who initiated a component upgrade, changed a node pool, or edited cluster settings**, check **ActionTrail** for **ACK OpenAPI/Console** events logged by the service—for example `CancelComponentUpgrade` and `CancelClusterUpgrade`. To inspect **who edited a Deployment, CRD, ConfigMap, or RBAC via the Kubernetes API**, enable ACK **Cluster Auditing** and query audit events in **SLS** per docs. These two audit streams **do not replace each other**: Kubernetes API changes do not automatically generate ActionTrail management events.
 
-Trước production upgrade cần chốt **change ticket, actor/RAM role, ClusterId, component/installed/target version, UTC timestamp, request/task ID, kết quả pre-check và nguồn log audit**. Cần kiểm tra audit đã thực sự bật và đủ thời hạn lưu; cluster auditing có thể làm phát sinh phí SLS. Không đưa Secret, kubeconfig hoặc token vào ticket/screenshot. Sau triển khai, đối chiếu audit với các chỉ số SLO và lịch sử rollout để bảo đảm truy vết được biến cố.
+Before production upgrades, record **change ticket, actor/RAM role, ClusterId, component/installed/target versions, UTC timestamp, request/task ID, pre-check results, and audit log source**. Confirm auditing is enabled with sufficient retention; cluster auditing can incur SLS fees. Never attach Secrets, kubeconfigs, or tokens to tickets or screenshots. Post-rollout, correlate audit trails with SLOs and rollout history for full traceability.
 
-### Ma trận trách nhiệm
+### Responsibility Matrix
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Platform owner** | Cluster upgrade, compatibility matrix, pre-check, control-plane/node runbook |
-| **Network owner** | CNI, Ingress, ALB/CLB, VPC/ENI/NetworkPolicy |
-| **Storage owner** | CSI, PV/PVC, backup và dữ liệu stateful |
-| **Security owner** | RAM/RBAC, webhook/policy, image scanning và audit |
-| **Observability owner** | Metrics/SLS, dashboards/alerts và retention |
-| **Application owner** | Business regression tests, API clients, PDB, RTO/RPO |
-| **Finance/FinOps** | Theo dõi resource creation và ngân sách |
+| **Platform owner** | Cluster upgrades, compatibility matrix, pre-checks, control-plane/node runbooks |
+| **Network owner** | CNI, Ingress, ALB/CLB, VPC/ENI/NetworkPolicies |
+| **Storage owner** | CSI, PV/PVC, backups, and stateful data |
+| **Security owner** | RAM/RBAC, webhooks/policies, image scanning, and auditing |
+| **Observability owner** | Metrics/SLS, dashboards/alerts, and retention |
+| **Application owner** | Business regression tests, API clients, PDBs, RTO/RPO |
+| **Finance/FinOps** | Resource creation tracking and budget control |
 
-**Tạo một add-on là tạo thêm nghĩa vụ vận hành:** owner, vòng đời, cập nhật CVE, logs, resource limits, monitoring, support path và cleanup plan. Không cài addon vì “có sẵn trong Console” khi chưa có trường hợp sử dụng rõ ràng.
+**Installing an add-on creates ongoing operational duties:** owner, lifecycle, CVE updates, logs, resource limits, monitoring, support path, and cleanup plan. Never install add-ons "because they're in the Console" without a clear use case.
 
-## 18. Thực hành tổng hợp: audit tương thích trước nâng cấp ACK
+## 18. Capstone Lab: Compatibility Audit Before an ACK Upgrade
 
-**Tình huống:** cluster `ack-orders-prod` đang chạy Kubernetes `1.35.x`, có Terway, CoreDNS, CSI, ALB Ingress Controller, logtail-ds và ack-arms-prometheus. Đội dự kiến nâng lên `1.36.x` trong quý sau. Mục tiêu của lab là lập bản báo cáo **pre-upgrade** và kế hoạch thay đổi an toàn; không tạo hoặc nâng cấp cluster thật.
+**Scenario:** cluster `ack-orders-prod` runs Kubernetes `1.35.x` with Terway, CoreDNS, CSI, ALB Ingress Controller, `logtail-ds`, and `ack-arms-prometheus`. The team plans to upgrade to `1.36.x` next quarter. The lab goal is producing a **pre-upgrade audit report** and safe change plan—without creating or upgrading any live cluster.
 
-**Nguyên tắc lab:** dùng quyền **read-only** nếu cluster đã có; nếu chưa có quyền, dùng danh sách phiên bản và check report giả lập. **Không chạy `kubectl apply/delete`, `helm upgrade`, `helm rollback`, `aliyun cs UpgradeCluster` hoặc bấm Upgrade trên Console production**.
+**Lab rules:** use **read-only** permissions if an authorized cluster exists; otherwise use simulated version lists and check reports. **Never run `kubectl apply/delete`, `helm upgrade`, `helm rollback`, `aliyun cs UpgradeCluster`, or click Upgrade on a production Console.**
 
-### Phần A — Thu thập inventory
+### Part A — Gather Inventory
 
-Từ Console và `kubectl`, điền:
+From Console and `kubectl`, populate:
 
-| Tài nguyên | Installed version | Managed mode | Target/changelog | Owner |
+| Resource | Installed version | Managed mode | Target/changelog | Owner |
 |---|---|---|---|---|
-| Cluster control plane | ... | ACK-managed | 1.36.x (kiểm tra Console) | Platform |
-| Node pool kubelet | ... | Node pool | Theo skew được hỗ trợ | Platform |
-| containerd/OS | ... | Node image | Theo node compatibility | Platform |
-| Terway | ... | ACK Add-ons | Changelog và target K8s | Network |
+| Cluster control plane | ... | ACK-managed | 1.36.x (verify in Console) | Platform |
+| Node pool kubelet | ... | Node pool | Within supported skew | Platform |
+| containerd/OS | ... | Node image | Per node compatibility | Platform |
+| Terway | ... | ACK Add-ons | Changelog and target K8s | Network |
 | CoreDNS | ... | Managed/Unmanaged | Changelog/CoreDNS matrix | Platform |
-| storage-operator | ... | ACK Add-ons | Theo CSI dependency | Storage |
-| csi-plugin | ... | ACK Add-ons | Theo CSI dependency | Storage |
-| csi-provisioner | ... | Managed/Unmanaged | Theo CSI dependency | Storage |
+| storage-operator | ... | ACK Add-ons | Per CSI dependency | Storage |
+| csi-plugin | ... | ACK Add-ons | Per CSI dependency | Storage |
+| csi-provisioner | ... | Managed/Unmanaged | Per CSI dependency | Storage |
 | ALB Ingress Controller | ... | ACK Add-ons | Release notes | Network |
 | logtail-ds | ... | ACK Add-ons | SLS/cluster version | Observability |
 | ack-arms-prometheus | ... | ACK Add-ons | Target monitoring version | Observability |
 
-Nếu kết quả không có `csi-provisioner` trong Pod list, kiểm tra managed mode trước khi kết luận thiếu.
+If `csi-provisioner` does not appear in Pod listings, check managed mode before marking it absent.
 
-### Phần B — Chạy bộ lệnh chỉ đọc
+### Part B — Run the Read-Only Command Suite
 
 ~~~bash
 kubectl config current-context
@@ -787,9 +787,9 @@ kubectl get hpa -A
 kubectl get events -A --sort-by=.lastTimestamp
 ~~~
 
-Điền **mốc thời gian UTC**, cluster ID/account/region, Kubernetes version, các node NotReady, PV/PVC Pending và đường Ingress đang phục vụ. Chỉ chụp/sao chép thông tin kỹ thuật được phép chia sẻ; không lộ Secret, token, kubeconfig hay địa chỉ nội bộ nhạy cảm.
+Record **UTC timestamp**, cluster ID/account/region, Kubernetes version, NotReady nodes, Pending PVs/PVCs, and active Ingress routes. Capture only shareable technical metadata; never leak Secrets, tokens, kubeconfigs, or sensitive internal addresses.
 
-### Phần C — Phân tích báo cáo pre-check giả lập
+### Part C — Analyze Simulated Pre-Check Report
 
 ~~~text
 Cluster: ack-orders-prod
@@ -797,24 +797,24 @@ Current Kubernetes: 1.35.x
 Proposed: 1.36.x
 Run mode: PLANNING ONLY
 
-WARN: CRD operator còn dùng API bị loại ở target.
-  Action: liên hệ owner, thử upgrade chart/operator trong staging.
+WARN: CRD operator still uses an API removed in target.
+  Action: contact owner, test upgrading chart/operator in staging.
 
-ABNORMAL: csi-plugin check báo node NotReady.
-  Action: sửa node/CSI, bảo đảm không lỗi PV trước thay đổi.
+ABNORMAL: csi-plugin check reports NotReady node.
+  Action: fix node/CSI, ensure no PV errors before proceeding.
 
-WARN: Ingress Controller đã cũ và có đổi annotation behavior.
-  Action: kiểm tra changelog, test HTTP path & HTTPS certificate.
+WARN: Ingress Controller is outdated with annotation behavior changes.
+  Action: read changelog, test HTTP paths & HTTPS certificates.
 
 NORMAL: CoreDNS healthy.
-  Action: vẫn phải test DNS service/external resolution sau upgrade.
+  Action: still test service/external DNS resolution post-upgrade.
 ~~~
 
-Giải thích vì sao **không được nâng cấp production** khi vẫn còn lỗi blocking ở CSI/Node, và vì sao Normal CoreDNS không loại trừ lỗi ứng dụng.
+Explain why **production upgrades must stop** while blocking CSI/Node errors exist, and why a Normal CoreDNS check does not rule out application failures.
 
-### Phần D — Lập dependency graph
+### Part D — Build a Dependency Graph
 
-Điền các quan hệ:
+Populate relationships:
 
 ~~~mermaid
 flowchart TD
@@ -829,27 +829,27 @@ flowchart TD
   T --> Z["Pod networking smoke test"]
 ~~~
 
-Chỉ sau khi có **version compatibility confirmation** cho mỗi nhánh mới đề xuất thứ tự nâng cấp. Với CSI, nêu **sự khác nhau giữa hai nguồn tài liệu** và cách lấy xác nhận từ Console/Support.
+Only propose an upgrade sequence after obtaining **version compatibility confirmation** for each branch. For CSI, explicitly note **the discrepancy between the two official doc pages** and how to verify via Console/Support.
 
-### Phần E — Kế hoạch test và tiêu chí thoát
+### Part E — Test Plan and Exit Criteria
 
-| Test | Trước | Sau mỗi phase | Exit criteria |
+| Test | Before | After each phase | Exit criteria |
 |---|---|---|---|
-| Node Ready | ... | ... | Tất cả node thuộc phạm vi đều Ready |
-| Pod DNS | ... | ... | Service và external resolve hoạt động |
-| CNI connectivity | ... | ... | Pod IP và network policy đúng |
-| PVC mount | ... | ... | Stateful workload không lỗi I/O |
-| HTTPS API | ... | ... | p95/5xx không vượt SLO |
-| HPA metrics | ... | ... | Metrics API có dữ liệu mới |
-| SLS logs | ... | ... | Không đứt ingestion |
-| Controller events | ... | ... | Không có warning nghiêm trọng mới |
-| Cloud resource bill | ... | ... | Không có ALB/disk thừa không rõ owner |
+| Node Ready | ... | ... | All in-scope nodes Ready |
+| Pod DNS | ... | ... | Service and external resolution succeed |
+| CNI connectivity | ... | ... | Pod IPs and network policies intact |
+| PVC mount | ... | ... | Stateful workloads have zero I/O errors |
+| HTTPS API | ... | ... | p95/5xx within SLO |
+| HPA metrics | ... | ... | Metrics API returns fresh data |
+| SLS logs | ... | ... | No ingestion gap |
+| Controller events | ... | ... | Zero new critical warnings |
+| Cloud resource bill | ... | ... | Zero orphaned ALBs/disks lacking owners |
 
-### Phần F — Change record mẫu
+### Part F — Sample Change Record
 
 ~~~text
 Service: CLOUD_PROVIDERS_ALIBABA
-Topic: Quản lý addon và tương thích phiên bản cluster
+Topic: Add-on management and cluster version compatibility
 Cluster ID / Account / Region / Type:
 Current & target Kubernetes versions:
 Node pool / container runtime:
@@ -868,92 +868,92 @@ Alert & cost review:
 Approvers and audit change ticket:
 ~~~
 
-**Tiêu chí đạt:** người học không cần thực hiện upgrade thật, nhưng phải có **inventory, compatibility matrix, release-note evidence, pre-check analysis, sơ đồ phụ thuộc, kiểm thử sau nâng cấp và phương án khôi phục**. Không được kết luận “an toàn” chỉ dựa trên một nút Upgrade có sẵn.
+**Passing criteria:** learners do not need to run a live upgrade, yet must deliver **inventory, compatibility matrix, release-note evidence, pre-check analysis, dependency graph, post-upgrade tests, and recovery plans**. Never declare an upgrade "safe" merely because an Upgrade button is clickable.
 
-## 19. Tình huống sự cố và hướng điều tra
+## 19. Incident Scenarios and Investigation Paths
 
-| Triệu chứng | Nghi vấn | Kiểm tra an toàn |
+| Symptom | Suspected issue | Safe check |
 |---|---|---|
-| Add-on Upgrade bị từ chối | Pre-check, component version, RAM/cluster type | Console check report và changelog |
-| Pod `Pending`/`ContainerCreating` mới sau nâng K8s | CNI IP/quota, CSI mount, scheduler, node taint | Events, node Ready, daemonsets, PVC |
-| Service DNS lookup fail | CoreDNS, NodeLocal DNSCache, network policy | CoreDNS health, Service endpoints và client DNS test |
-| PVC mới Pending | csi-provisioner lỗi, default StorageClass bị sửa, quota disk | PVC events, StorageClass, Console CSI |
-| PV cũ không mount | csi-plugin node issue, node metadata access | Node condition, volumeattachment, CSI logs |
-| HTTPS trả 502 sau nâng Ingress | AlbConfig/controller, backend health, forwarding rule | ALB metrics, ingress events, pod readiness |
-| HPA Unknown | metrics-server/Prometheus hoặc metrics API | `kubectl top`, `kubectl get apiservice` |
-| `ImagePullBackOff` chỉ trên node mới | ACR helper, RRSA/RAM, network registry | Pod events, imagePullSecret/role policy |
-| Admission timeout | Validating/Mutating webhook service lỗi | APIService/webhook configuration, logs, cert |
-| CRD request `no matches for kind` | CRD không được cài hoặc API version bị loại | `kubectl get crds`, manifest/changelog |
-| Terway DaemonSet không Ready | Kernel/OS/ENI quota/instance metadata | Terway logs, node image, IP pool |
-| Data plane ổn nhưng bill tăng | ALB/CLB/Prometheus/SLS được tạo thêm | Billing resources theo owner/tags |
+| Add-on upgrade rejected | Pre-check, component version, RAM/cluster type | Console check report and changelog |
+| New `Pending`/`ContainerCreating` Pods post-K8s upgrade | CNI IP/quota, CSI mount, scheduler, node taint | Events, node Ready, daemonsets, PVCs |
+| Service DNS lookup fails | CoreDNS, NodeLocal DNSCache, network policies | CoreDNS health, Service endpoints, client DNS test |
+| New PVCs stuck Pending | `csi-provisioner` error, edited default StorageClass, disk quota | PVC events, StorageClass, Console CSI |
+| Existing PVs fail to mount | `csi-plugin` node issue, node metadata access | Node conditions, VolumeAttachments, CSI logs |
+| HTTPS returns 502 after Ingress upgrade | AlbConfig/controller, backend health, forwarding rules | ALB metrics, ingress events, pod readiness |
+| HPA Unknown | `metrics-server`/Prometheus or Metrics API | `kubectl top`, `kubectl get apiservice` |
+| `ImagePullBackOff` only on new nodes | ACR helper, RRSA/RAM, registry networking | Pod events, imagePullSecret/role policies |
+| Admission timeout | Failing Validating/Mutating webhook service | APIService/webhook config, logs, certs |
+| CRD request `no matches for kind` | CRD uninstalled or API version removed | `kubectl get crds`, manifests/changelogs |
+| Terway DaemonSet not Ready | Kernel/OS/ENI quota/instance metadata | Terway logs, node image, IP pool |
+| Data plane fine yet bill spikes | Extra ALBs/CLBs/Prometheus/SLS spawned | Billing resources by owner/tags |
 
-**Trình tự ưu tiên khi mất dịch vụ:** bảo vệ dữ liệu và dừng thay đổi tiếp → xác nhận blast radius → theo dõi lỗi phía client → kiểm tra network/DNS/storage/ingress → xử lý bằng runbook sản phẩm. Không thử uninstall CNI/CSI để “reset” khi chưa có phương án phục hồi.
+**Priority order during outage:** protect data and halt further changes → bound blast radius → track client-facing errors → inspect networking/DNS/storage/ingress → remediate via product runbooks. Never uninstall CNI/CSI to "reset" without a tested recovery path.
 
-## 20. Những ngộ nhận cần tránh
+## 20. Misconceptions to Avoid
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate reality |
 |---|---|
-| “Nâng Kubernetes sẽ nâng tất cả add-ons.” | ACK chỉ nâng một số core components; phần lớn add-on có lifecycle riêng. |
-| “Add-on mới nhất luôn chạy được ở mọi minor.” | Phải xem supported Kubernetes range, node OS/runtime và cloud dependencies. |
-| “`kubectl get deploy` không thấy csi-provisioner nghĩa là bị xóa.” | Managed CSI provisioner có thể không có Pod trong kube-system. |
-| “Nâng add-on và control plane đều có nút rollback.” | Control-plane upgrade không được rollback; addon tùy product/phase. |
-| “Helm rollback sẽ phục hồi cả CRD và cloud resource.” | Không bảo đảm schema/data/external resources được đảo ngược. |
-| “CNI chỉ là chart mạng có thể gỡ/cài lại.” | Networking/IPAM gắn sâu vào VPC và workload. |
-| “CSI upgrade chỉ ảnh hưởng Pod mới.” | Có thể ảnh hưởng mount/detach/snapshot của cả stateful workloads. |
-| “Pre-check PASS nghĩa mọi API của app chạy tốt.” | Pre-check không bao trùm toàn bộ custom app/webhook. |
-| “Có Pod Ready thì HTTP/DNS/PVC đều tốt.” | Cần kiểm thử data plane và app SLO thực tế. |
-| “HPA bị lỗi thì cứ tăng CPU request.” | Có thể Metrics API bị lỗi do metrics-server/add-on. |
-| “Thay image của managed DaemonSet là cách nâng cấp chuẩn.” | Dùng ACK Add-ons và hướng dẫn được hỗ trợ. |
-| “Gỡ ALB controller sẽ tự xóa mọi ALB không còn dùng.” | AlbConfig có thể giữ ALB tính phí; phải kiểm tra lifecycle. |
-| “Tất cả add-ons của ACK đều giống nhau trên Serverless/Edge/Lingjun.” | Khác nhau theo cluster type, runtime, edition và region. |
-| “Chạy trên node K8s mới nghĩa API không còn deprecated.” | Operator/chart/app vẫn có thể dùng API đã bị loại. |
-| “Thứ tự nâng CSI tôi nhớ từ một tài liệu luôn là chuẩn.” | Cần xác minh từ target changelog/Console; các tài liệu 2026 có điểm không thống nhất. |
+| "Upgrading Kubernetes upgrades all add-ons." | ACK upgrades certain core components; most add-ons have separate lifecycles. |
+| "The latest add-on always works on any minor." | Check supported Kubernetes range, node OS/runtime, and cloud dependencies. |
+| "`kubectl get deploy` missing `csi-provisioner` means it was deleted." | Managed CSI provisioner may have no Pod in `kube-system`. |
+| "Both add-on and control-plane upgrades have a rollback button." | Control-plane upgrades cannot roll back; add-on rollback varies by product/phase. |
+| "`helm rollback` restores CRDs and cloud resources too." | Schema/data/external resource reversals are not guaranteed. |
+| "CNI is just a network chart you can uninstall/reinstall." | Networking/IPAM ties deeply into VPC and running workloads. |
+| "CSI upgrades affect only new Pods." | Can impact mounts/detaches/snapshots for running stateful workloads. |
+| "Passing pre-check means all app APIs will work." | Pre-check does not test custom app logic or webhooks. |
+| "Ready Pods guarantee HTTP/DNS/PVC work." | Real data plane and business SLO tests are still needed. |
+| "HPA broke so raise CPU requests." | Metrics API may be broken due to `metrics-server`/add-ons. |
+| "Swapping a managed DaemonSet image is standard upgrading." | Use ACK Add-ons and supported workflows. |
+| "Uninstalling ALB controller deletes all unused ALBs." | Existing `AlbConfig` can leave billable ALBs behind; verify lifecycle. |
+| "All ACK add-ons behave identically on Serverless/Edge/Lingjun." | Behavior varies by cluster type, runtime, edition, and region. |
+| "Running newer K8s nodes means no deprecated APIs remain." | Operators/charts/apps may still call removed APIs. |
+| "A CSI upgrade order remembered from one doc is always right." | Verify target changelog/Console; 2026 docs show discrepancies. |
 
-## 21. Câu hỏi tự đánh giá
+## 21. Self-Assessment Questions
 
-1. Phân biệt **system component**, **ACK add-on**, **managed component** và Helm release tự quản.
-2. Vì sao nâng control plane Kubernetes 1.35 → 1.36 cần kiểm tra Terway, CSI và Ingress trước?
-3. Tại sao số version trong danh sách Node không đủ để xác định cluster API compatibility?
-4. Kubelet có thể thấp hơn control plane bao nhiêu minor trong điều kiện được ACK hỗ trợ, và vì sao phải đọc đúng release notes?
-5. Vì sao Kubernetes 1.24+ làm thay đổi yêu cầu container runtime trên node ACK?
-6. Một Pod dùng PVC đang Running nhưng sau nâng CSI PVC mới Pending. Nên kiểm tra thành phần nào?
-7. Vì sao `csi-provisioner` có thể không hiện trong kube-system nhưng vẫn đang hoạt động?
-8. Hai trang tài liệu CSI đưa ra thứ tự nâng khác nhau: người vận hành production nên làm gì?
-9. Tại sao pod network test cần thực hiện cả **cross-node/zone** và **network policy**?
-10. Nếu CoreDNS unhealthy, những workload nào có thể bị ảnh hưởng dù Pod đều Running?
-11. HPA không scale dù CPU thật cao. Có thể do component nào và câu lệnh đọc-only nào giúp xác minh?
-12. NGINX Ingress controller sau 03/2026 có những rủi ro lifecycle nào? Khi nào cần cân nhắc ALB/MSE Ingress?
-13. Tại sao NGINX upgrade hỗ trợ rollback trong một phase nhưng Kubernetes minor upgrade không?
-14. Tại sao uninstall ALB Ingress Controller khi AlbConfig còn tồn tại có thể làm phát sinh phí?
-15. Một CRD conversion webhook mất TLS certificate sau upgrade: tác động nào tới việc list/update custom resources?
-16. Vì sao pre-check PASS chưa chứng minh được p95 latency/API SLO sau upgrade?
-17. Nếu một chart tự quản bị rollback, có cần kiểm tra dữ liệu hoặc CRD schema không?
-18. Khi upgrade node pool thay system disk, vì sao `HostPath` trỏ tới system disk có nguy cơ mất data?
-19. Sau nâng cluster, mọi Pod Healthy nhưng SLS không còn nhận logs; cần kiểm tra gì?
-20. Hãy nêu tối thiểu 5 trường phải ghi trong **compatibility matrix** trước change review.
+1. Distinguish **system component**, **ACK add-on**, **managed component**, and self-managed Helm release.
+2. Why should Terway, CSI, and Ingress be checked before upgrading a Kubernetes control plane from 1.35 → 1.36?
+3. Why isn't checking Node versions alone enough to confirm cluster API compatibility?
+4. How many minors behind the control plane can kubelet lag under ACK-supported rules, and why must exact release notes still be read?
+5. Why did Kubernetes 1.24+ alter container runtime requirements on ACK nodes?
+6. A Pod with a PVC stays Running yet new PVCs stick Pending after a CSI upgrade. Which component should you check?
+7. Why might `csi-provisioner` be absent from `kube-system` while still actively provisioning volumes?
+8. Two CSI doc pages list different upgrade orders: what should a production operator do?
+9. Why must Pod networking tests cover both **cross-node/zone** paths and **network policies**?
+10. If CoreDNS becomes unhealthy, which workloads suffer even while Pods remain `Running`?
+11. HPA stops scaling despite high real CPU. Which component might be failing, and which read-only commands check it?
+12. What lifecycle risks apply to NGINX Ingress Controller after 03/2026? When should ALB/MSE Ingress be evaluated?
+13. Why does an NGINX upgrade support rollback during one phase while a Kubernetes minor upgrade does not?
+14. Why can uninstalling ALB Ingress Controller while `AlbConfig` still exists generate ongoing costs?
+15. A CRD conversion webhook loses its TLS certificate post-upgrade: how does this affect listing/updating custom resources?
+16. Why doesn't a passing pre-check prove post-upgrade p95 latency/API SLOs will hold?
+17. When rolling back a self-managed chart, why inspect persisted data and CRD schemas?
+18. When a node pool upgrade replaces system disks, why does `HostPath` pointing to the system disk risk data loss?
+19. Post-upgrade, all Pods are Healthy yet SLS stops receiving logs; what should you inspect?
+20. Name at least 5 fields required in a **compatibility matrix** before change review.
 
-## 22. Tài liệu Alibaba Cloud chính thức
+## 22. Official Alibaba Cloud Documentation
 
-Danh sách ưu tiên những nguồn cập nhật trong năm **2026**. Trước khi thao tác production cần đọc **phiên bản mới nhất của đúng sản phẩm/cluster type** và đối chiếu Console; link nguồn là tài liệu, **không phải lệnh thực thi**.
+This list prioritizes sources updated in **2026**. Before touching production, read the **latest version for your exact product/cluster type** and cross-check the Console; source links are documentation, **not executable steps**.
 
-1. [ACK — Manage ACK cluster components](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/component-overview): phân loại system/add-on, Console install/upgrade/configure và danh mục CNI/CSI/DNS/Ingress/observability.
-2. [ACK — Kubernetes versions supported](https://www.alibabacloud.com/help/en/ack/product-overview/release-notes-for-kubernetes-versions): vòng đời phiên bản, ngày kết thúc hỗ trợ và danh sách supported.
-3. [ACK — Kubernetes version overview and policy](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/support-for-kubernetes-versions/): version naming, minor/skew và lộ trình nâng cấp.
-4. [ACK — Upgrade clusters](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/upgrade-clusters/): upgrade control plane/node, pre-check, không rollback, phụ thuộc add-on.
-5. [ACK — Cluster check items and remediation](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/cluster-check-items-and-suggestions-on-how-to-fix-cluster-issues): các hạng mục check component, node, API, storage và lỗi thường gặp.
-6. [ACK — Use cluster check](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/work-with-cluster-check/): thao tác kiểm tra và đọc báo cáo.
-7. [ACK — Release notes for Kubernetes 1.36](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/kubernetes-1-36): core components, CNI/CSI minimums và thay đổi API.
-8. [ACK — Terway release notes](https://www.alibabacloud.com/help/en/ack/product-overview/terway): tương thích CNI, changelog và impact.
-9. [ACK — Manage csi-plugin and csi-provisioner](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/install-and-upgrade-the-csi-plug-in): managed/unmanaged CSI, pre-check, thứ tự nâng, FlexVolume và StorageClass.
-10. [ACK — CoreDNS release notes](https://www.alibabacloud.com/help/en/ack/product-overview/coredns): managed/unmanaged CoreDNS, phiên bản và sao lưu ConfigMap.
-11. [ACK — Upgrade NGINX Ingress Controller](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/update-the-nginx-ingress-controller): phased/canary verification, rollback khi đang trong tiến trình, compatibility.
-12. [ACK — NGINX Ingress controller release notes](https://www.alibabacloud.com/help/en/ack/product-overview/nginx-ingress-controller): support matrix và thông báo ngừng bảo trì.
-13. [ACK — ALB Ingress Controller release notes](https://www.alibabacloud.com/help/en/ack/product-overview/alb-ingress-controller): cập nhật controller và Gateway API changes.
-14. [ACK — Manage ALB Ingress Controller](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/manage-the-alb-ingress-controller-1): install/upgrade/uninstall và AlbConfig lifecycle.
-15. [ACK — Prometheus monitoring](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/use-managed-service-for-prometheus-to-monitor-an-ack-cluster): quản lý version ack-arms-prometheus và kiểm tra agent.
-16. [ACK — Component checks on serverless clusters](https://www.alibabacloud.com/help/en/ack/serverless-kubernetes/user-guide/cluster-check-items-and-repair-scheme-1): minh họa điều kiện phụ thuộc theo cluster type.
-17. [ACK — Manually upgrade an ACK cluster](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/update-the-kubernetes-version-of-an-ack-cluster): điều kiện và các bước control plane/node upgrade.
-18. [ActionTrail — Auditable events of ACK](https://www.alibabacloud.com/help/en/actiontrail/product-overview/auditable-events-of-container-service-for-kubernetes): sự kiện ACK OpenAPI/Console phục vụ audit thay đổi cluster và component.
-19. [ACK — Cluster auditing](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/security-and-compliance/work-with-cluster-auditing): Kubernetes API server audit, SLS, truy vấn theo actor/resource và chi phí lưu log.
+1. [ACK — Manage ACK cluster components](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/component-overview): system/add-on classification, Console install/upgrade/configure, and CNI/CSI/DNS/Ingress/observability catalogs.
+2. [ACK — Kubernetes versions supported](https://www.alibabacloud.com/help/en/ack/product-overview/release-notes-for-kubernetes-versions): version lifecycle, end-of-support dates, and supported lists.
+3. [ACK — Kubernetes version overview and policy](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/support-for-kubernetes-versions/): version naming, minors/skew, and upgrade paths.
+4. [ACK — Upgrade clusters](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/upgrade-clusters/): control plane/node upgrades, pre-checks, non-rollbackability, add-on dependencies.
+5. [ACK — Cluster check items and remediation](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/cluster-check-items-and-suggestions-on-how-to-fix-cluster-issues): component, node, API, storage checks and common fixes.
+6. [ACK — Use cluster check](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/work-with-cluster-check/): running checks and reading reports.
+7. [ACK — Release notes for Kubernetes 1.36](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/kubernetes-1-36): core components, CNI/CSI minimums, and API changes.
+8. [ACK — Terway release notes](https://www.alibabacloud.com/help/en/ack/product-overview/terway): CNI compatibility, changelogs, and impact.
+9. [ACK — Manage csi-plugin and csi-provisioner](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/install-and-upgrade-the-csi-plug-in): managed/unmanaged CSI, pre-checks, upgrade order, FlexVolume, and StorageClasses.
+10. [ACK — CoreDNS release notes](https://www.alibabacloud.com/help/en/ack/product-overview/coredns): managed/unmanaged CoreDNS, versions, and ConfigMap backups.
+11. [ACK — Upgrade NGINX Ingress Controller](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/update-the-nginx-ingress-controller): phased/canary verification, in-progress rollback, compatibility.
+12. [ACK — NGINX Ingress controller release notes](https://www.alibabacloud.com/help/en/ack/product-overview/nginx-ingress-controller): support matrix and end-of-maintenance notices.
+13. [ACK — ALB Ingress Controller release notes](https://www.alibabacloud.com/help/en/ack/product-overview/alb-ingress-controller): controller updates and Gateway API changes.
+14. [ACK — Manage ALB Ingress Controller](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/manage-the-alb-ingress-controller-1): install/upgrade/uninstall and AlbConfig lifecycle.
+15. [ACK — Prometheus monitoring](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/use-managed-service-for-prometheus-to-monitor-an-ack-cluster): managing `ack-arms-prometheus` versions and checking agents.
+16. [ACK — Component checks on serverless clusters](https://www.alibabacloud.com/help/en/ack/serverless-kubernetes/user-guide/cluster-check-items-and-repair-scheme-1): illustrating cluster-type-specific dependency conditions.
+17. [ACK — Manually upgrade an ACK cluster](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/update-the-kubernetes-version-of-an-ack-cluster): prerequisites and control plane/node upgrade steps.
+18. [ActionTrail — Auditable events of ACK](https://www.alibabacloud.com/help/en/actiontrail/product-overview/auditable-events-of-container-service-for-kubernetes): ACK OpenAPI/Console events for auditing cluster and component changes.
+19. [ACK — Cluster auditing](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/security-and-compliance/work-with-cluster-auditing): Kubernetes API server auditing, SLS, actor/resource queries, and log storage costs.
 
-**Kết luận:** quản lý addon ACK là công việc quản lý **phụ thuộc phiên bản** và **rủi ro dữ liệu/mạng** chứ không phải cài extension tùy ý. Một kế hoạch tốt cần biết **cluster đang có gì, add-on nào do ACK quản lý, version mục tiêu hỗ trợ gì, pre-check ra sao, component nào phụ thuộc nhau, rollback có thật sự khả thi và phép thử nào chứng minh ứng dụng vẫn hoạt động**. Khi đã có bằng chứng tương thích và kế hoạch kiểm soát rủi ro, mới thực hiện nâng cấp trong change window được phê duyệt.
+**Conclusion:** ACK add-on governance is about managing **version dependencies** and **data/network risk**, not installing extensions casually. A solid plan establishes **what runs in the cluster, which add-ons are ACK-managed, what the target version supports, what pre-checks flag, how components depend on each other, whether rollback is genuinely feasible, and which tests prove applications stay healthy**. Only with verified compatibility evidence and risk controls in place should upgrades proceed within an approved change window.

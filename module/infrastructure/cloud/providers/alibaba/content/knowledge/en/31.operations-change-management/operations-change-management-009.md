@@ -1,64 +1,64 @@
-# Bàn giao vận hành và tiêu chí sẵn sàng hỗ trợ sản xuất
+# Operational Handover and Production Support Readiness Criteria
 
-## 1. Bối cảnh: triển khai thành công chưa đồng nghĩa vận hành sẵn sàng
+## 1. Context: successful deployment does not equal operational readiness
 
-Trong mô-đun **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng ứng dụng trên Alibaba Cloud từ tài khoản và RAM, VPC, ECS, OSS, cơ sở dữ liệu, ACK, container, serverless đến tích hợp sự kiện. Kiến trúc có thể mở rộng, an toàn, giám sát được và kiểm soát chi phí là mục tiêu xuyên suốt. Ở chương **Vận hành và quản lý thay đổi**, một hệ thống chỉ được coi là sẵn sàng cho sản xuất (*production ready*) nếu **đội tiếp nhận có thể duy trì và khôi phục dịch vụ trong giới hạn được cam kết**, kể cả khi người viết hệ thống không có mặt.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners build Alibaba Cloud applications spanning accounts and RAM, VPC, ECS, OSS, databases, ACK, containers, serverless, and event integration. Scalable, secure, observable, and cost-controlled architecture is the overarching goal. Within the **Operations and Change Management** chapter, a system is considered *production ready* only if **the receiving team can sustain and restore the service within agreed bounds**, even when the original builders are unavailable.
 
-Tình huống xuyên suốt: nhóm phát triển vừa hoàn tất `orders-api` bằng Java/Spring Boot, build image lên **Alibaba Cloud Container Registry (ACR)** và triển khai ba replica trên **Container Service for Kubernetes (ACK)**. API nhận traffic qua **Application Load Balancer (ALB)**, sử dụng **ApsaraDB RDS/PolarDB**, lưu chứng từ ở **Object Storage Service (OSS)** và gửi sự kiện tới **ApsaraMQ**. Kiểm thử chức năng và `kubectl rollout status` đều báo thành công. Tuy nhiên:
+End-to-end scenario: a development team just finished `orders-api` in Java/Spring Boot, pushed container images to **Alibaba Cloud Container Registry (ACR)**, and deployed three replicas on **Container Service for Kubernetes (ACK)**. The API receives traffic via **Application Load Balancer (ALB)**, uses **ApsaraDB RDS/PolarDB**, stores receipts in **Object Storage Service (OSS)**, and emits events to **ApsaraMQ**. Functional tests and `kubectl rollout status` both pass. Yet:
 
-- Không ai biết kênh trực khi p99 latency vượt ngưỡng lúc nửa đêm.
-- Alert đến email của một developer đã chuyển nhóm; chưa có escalation.
-- Có backup database hằng ngày nhưng chưa từng **thử restore**.
-- Workflow deployment có thể rollback image nhưng migration schema không tương thích với bản cũ.
-- Runbook chỉ viết “kiểm tra logs”, không nêu log group, dashboard, quyền truy cập hoặc cách giảm ảnh hưởng.
-- Tài khoản cloud và gateway vẫn có rủi ro hết quota, vượt budget hoặc hết hạn chứng chỉ mà không có người chịu trách nhiệm.
+- Nobody knows who is on call when p99 latency spikes at midnight.
+- Alerts route solely to the email of a developer who switched teams, with no escalation.
+- Daily database backups exist, yet **nobody has ever tested a restore**.
+- Deployment workflows can roll back images, yet schema migrations are incompatible with older releases.
+- Runbooks say only "check logs", omitting log groups, dashboards, access permissions, or mitigation steps.
+- Cloud accounts and gateways risk quota exhaustion, budget overruns, or certificate expiration with zero named owners.
 
-Đó là một **lỗ hổng bàn giao vận hành**. Nó khác với lỗi code đơn thuần. Bài này cung cấp cách đánh giá **operational readiness**, xây bộ tài liệu và thực hành bàn giao, tổ chức hỗ trợ sản xuất, lập tiêu chí **Go/No-Go** và kiểm chứng bằng diễn tập.
+That is an **operational handover gap**, distinct from ordinary code bugs. This lesson covers assessing **operational readiness**, building handover artifacts and practices, organizing production support, establishing **Go/No-Go** gates, and validating readiness through drills.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **readiness review**, **bàn giao vận hành**, **go-live**, **hypercare** và **steady-state support**.
-2. Lập **service catalog** theo owner, vùng, tài nguyên, luồng dữ liệu, phụ thuộc, runbook và mức độ quan trọng.
-3. Định nghĩa **SLI/SLO, error budget**, ngưỡng cảnh báo, lịch trực, RACI và escalation được kiểm tra.
-4. Thiết kế dashboard, logs, metrics, traces, alerts và xử lý **No data** trên Alibaba Cloud.
-5. Chứng minh pipeline triển khai có quyền tối thiểu, thay đổi có phê duyệt, **rollback được kiểm chứng**.
-6. Đánh giá backup, restore, RPO/RTO, khu vực lỗi, disaster recovery, bảo mật, quota và chi phí.
-7. Xây một **runbook có lệnh kiểm chứng an toàn**, mẫu incident/change record, checklist nghiệm thu và kế hoạch hypercare.
-8. Thực hiện diễn tập production-like, phân biệt **giấy tờ đầy đủ** với **năng lực ứng cứu đã chứng minh**.
+1. Distinguish **readiness review**, **operational handover**, **go-live**, **hypercare**, and **steady-state support**.
+2. Build a **service catalog** capturing owners, regions, resources, data flows, dependencies, runbooks, and criticality.
+3. Define **SLIs/SLOs, error budgets**, alert thresholds, on-call schedules, RACI, and verified escalations.
+4. Design dashboards, logs, metrics, traces, alerts, and **No data** handling on Alibaba Cloud.
+5. Prove deployment pipelines enforce least privilege, approved changes, and **tested rollbacks**.
+6. Assess backups, restores, RPO/RTO, failure domains, disaster recovery, security, quotas, and costs.
+7. Author a **runbook with safe verification commands**, incident/change templates, acceptance checklists, and a hypercare plan.
+8. Execute production-like drills, separating **complete paperwork** from **proven operational capability**.
 
-Các dịch vụ, edition, chức năng console và SLA cloud có thể thay đổi theo **region, tài khoản, phiên bản và thời điểm**; những số phút, ngưỡng và hạn bàn giao dưới đây là **mẫu học tập để hiệu chỉnh**, không phải cam kết của Alibaba Cloud hoặc của tổ chức.
+Cloud services, editions, console features, and SLAs vary by **region, account, version, and time**; the minutes, thresholds, and handover timelines below are **learning templates to calibrate**, not commitments by Alibaba Cloud or any organization.
 
-## 2. Các mốc bàn giao: ai nhận trách nhiệm, vào thời điểm nào?
+## 2. Handover milestones: who owns what, and when?
 
-| Mốc | Ý nghĩa | Đầu ra bắt buộc |
+| Milestone | Meaning | Mandatory deliverables |
 | --- | --- | --- |
-| **Design/operability review** | Kiểm tra kiến trúc có thể quan sát, cô lập lỗi, khôi phục, phân quyền và kiểm soát chi phí không | ADR, threat model, runbook draft, dependency map, SLO ban đầu. |
-| **Pre-production readiness review** | Đánh giá bằng chứng trước khi mở traffic thật | Readiness checklist, test results, DR drill evidence, on-call test, go/no-go risks. |
-| **Go-live / cutover** | Chuyển lưu lượng hoặc kích hoạt chức năng cho người dùng thật | Change ticket, người phê duyệt, cửa sổ thay đổi, baseline, rollback trigger, người trực. |
-| **Hypercare** | Giai đoạn giám sát tăng cường sau release lớn, có team dev phối hợp trực tiếp | Dashboard theo dõi, nhật ký lỗi, hotfix route, quyết định kết thúc hypercare. |
-| **Steady-state support** | Đội vận hành nhận điều phối sự cố/lịch trực và thay đổi thường nhật | Owner rõ ràng, runbook được diễn tập, alert đã test, backlog công việc mở có ngày hạn. |
-| **Decommission** | Hệ thống ngừng phục vụ, dọn quyền/tài nguyên an toàn | Data retention, xóa secret/role, archive audit, kế hoạch dừng billing. |
+| **Design/operability review** | Verify architecture supports observability, fault isolation, recovery, access control, and cost control | ADRs, threat model, draft runbook, dependency map, initial SLOs. |
+| **Pre-production readiness review** | Evaluate evidence before opening live customer traffic | Readiness checklist, test results, DR drill evidence, on-call test, go/no-go risks. |
+| **Go-live / cutover** | Shift traffic or enable feature for real users | Change ticket, approver, change window, baseline, rollback triggers, on-call coverage. |
+| **Hypercare** | Heightened post-launch monitoring period with active dev collaboration | Tracking dashboard, error log, hotfix path, hypercare exit decision. |
+| **Steady-state support** | Operations team takes over incident coordination/on-call and routine changes | Clear owners, rehearsed runbooks, tested alerts, dated open-item backlog. |
+| **Decommission** | Service retired; permissions and resources cleaned safely | Data retention, secret/role removal, audit archive, billing shutdown plan. |
 
-**Bàn giao không đồng nghĩa “developer không còn trách nhiệm”.** Có thể có mô hình SRE/DevOps cùng sở hữu: platform giữ hạ tầng chung, service team chịu mã nghiệp vụ và on-call theo thỏa thuận. Phải làm rõ **điều gì được chuyển giao**, người nhận đã thử thao tác nào, và cách quay lại người xây dựng khi runbook chưa đủ.
+**Handover does not mean "developers have zero responsibility".** Shared SRE/DevOps ownership models are common: platform maintains shared infrastructure while service teams own business logic and agreed on-call duties. Make clear **what is transferred**, which actions receivers tested, and how to re-engage builders if runbooks fall short.
 
-### 2.1. Hai loại chấp thuận phải tách biệt
+### 2.1. Two separate approvals
 
-- **Chấp thuận release:** tính năng có đáp ứng yêu cầu nghiệp vụ, tests và kiểm soát thay đổi để mở traffic?
-- **Chấp thuận hỗ trợ sản xuất:** ai chịu pager, có dữ liệu để phát hiện và khôi phục trong SLO, hệ thống dữ liệu có thể restore và quyền truy cập đã cấp đúng?
+- **Release approval:** does the feature satisfy business requirements, tests, and change controls to receive traffic?
+- **Production support approval:** who holds the pager, is telemetry sufficient to detect and recover within SLO, can data stores actually restore, and are access permissions provisioned?
 
-Một bản build có đủ test và scan image nhưng thiếu on-call hoặc kế hoạch restore **vẫn có thể bị No-Go**. Ngược lại, đội vận hành đã trực đầy đủ nhưng chức năng chưa được nghiệp vụ nghiệm thu cũng chưa đủ điều kiện phát hành.
+A build passing all tests and image scans **can still receive a No-Go** if on-call coverage or restore plans are missing. Conversely, a fully staffed operations team cannot launch a feature lacking business sign-off.
 
-## 3. Phạm vi hệ thống và bản đồ phụ thuộc
+## 3. System scope and dependency map
 
-Điểm khởi đầu của bàn giao là xác định ranh giới dịch vụ. Với `orders-api`, một yêu cầu tạo đơn có thể đi qua:
+Handover begins by defining service boundaries. For `orders-api`, an order-creation request traverses:
 
 ```mermaid
 flowchart LR
     C["Web/mobile client"] --> A["ALB / WAF"]
-    A --> I["Ingress / Service trên ACK"]
-    I --> P["Spring Boot orders-api<br/>3 Pod"]
+    A --> I["Ingress / Service on ACK"]
+    I --> P["Spring Boot orders-api<br/>3 Pods"]
     P --> R["RDS / PolarDB<br/>transactions"]
     P --> O["OSS<br/>invoice artifacts"]
     P --> M["ApsaraMQ / MQ"]
@@ -71,60 +71,60 @@ flowchart LR
     SL --> ON
 ```
 
-**Bản đồ phụ thuộc phải ghi cả upstream và downstream.** Nếu ApsaraMQ nhận message nhưng consumer ngừng xử lý, API có thể vẫn trả `202` rất nhanh trong khi đơn hàng chưa được hoàn tất. Nếu RDS hoặc OSS lỗi, đội trực cần biết nên trả lỗi, tạm dừng ghi hay chuyển sang queue, và có được phép dùng dữ liệu cũ không.
+**Dependency maps must capture both upstream and downstream paths.** If ApsaraMQ accepts messages while consumers stall, the API may return `202` swiftly even though orders never complete. If RDS or OSS fails, responders must know whether to return errors, pause writes, queue requests, or allow stale reads.
 
-### 3.1. Bảng phụ thuộc và failure mode
+### 3.1. Dependency and failure-mode table
 
-| Thành phần | Vai trò | Failure mode cần bàn giao | Câu hỏi khi ứng cứu |
+| Component | Role | Failure modes to hand over | Responder questions |
 | --- | --- | --- | --- |
-| ALB/WAF | Tiếp nhận HTTP và routing | 5xx edge, TLS expiration, unhealthy targets | Client bị ảnh hưởng toàn bộ hay chỉ một listener/zone? |
-| ACK nodes/Pods | Chạy ứng dụng | OOMKilled, CrashLoopBackOff, HPA sai, node pressure | Số Pod Ready, image digest, requests/limits và events? |
-| ACR | Cung cấp image đã duyệt | Không pull được image hoặc registry token hết hạn | Pod mới có `ImagePullBackOff` không? Digest/tag nào? |
-| RDS/PolarDB | Nguồn dữ liệu giao dịch | Connection exhaustion, slow SQL, locks, failover | RPO/RTO mục tiêu, backup/PITR, số kết nối, phiên bản schema? |
-| OSS | Lưu file | AccessDenied, sai endpoint, quota, object mất | Dữ liệu có versioning/retention? Bản ghi DB tham chiếu object nào? |
-| ApsaraMQ | Giao tiếp bất đồng bộ | Backlog, retry, DLQ, duplicate | Idempotency/dedupe, age of oldest message, replay có an toàn? |
-| RAM/KMS Secrets Manager | Cấp quyền/secret | AccessDenied, secret rotation và cache cũ | App có dùng identity đúng không, còn hạn credential không? |
-| CloudMonitor/ARMS/SLS | Khả năng quan sát | Missing targets/logs, alert route hỏng | Monitoring bị mù hay dịch vụ thật đang lỗi? |
+| ALB/WAF | HTTP ingress and routing | Edge 5xx, TLS expiration, unhealthy targets | Are all clients impacted or only one listener/zone? |
+| ACK nodes/Pods | Runs application workloads | `OOMKilled`, `CrashLoopBackOff`, bad HPA, node pressure | Ready Pod counts, image digest, requests/limits, events? |
+| ACR | Serves approved images | Image pull failures or expired registry tokens | Are new Pods in `ImagePullBackOff`? Which digest/tag? |
+| RDS/PolarDB | Transactional data store | Connection exhaustion, slow SQL, locks, failover | Target RPO/RTO, backups/PITR, connection counts, schema version? |
+| OSS | Object storage | `AccessDenied`, wrong endpoint, quota, missing objects | Versioning/retention enabled? Which objects do DB rows reference? |
+| ApsaraMQ | Asynchronous messaging | Backlog, retries, DLQ, duplicates | Idempotency/dedup, oldest message age, safe replay? |
+| RAM/KMS Secrets Manager | AuthZ/secrets | `AccessDenied`, secret rotation and stale caches | Is the app using the right identity and valid credentials? |
+| CloudMonitor/ARMS/SLS | Observability | Missing targets/logs, broken alert routes | Is monitoring blind or is the service genuinely failing? |
 
-Tránh viết “RDS có HA” như một bằng chứng đủ: cần biết **instance/edition**, vùng, kiểu HA, chế độ backup, giới hạn kết nối, cách failover và ứng dụng có retry/idempotency đúng hay không. **Managed service giảm công vận hành, không chuyển hết trách nhiệm dữ liệu và ứng dụng cho nhà cung cấp**.
+Never write "RDS has HA" as sufficient proof: document **instance/edition**, zones, HA mode, backup policy, connection limits, failover behavior, and whether app retries/idempotency work cleanly. **Managed services reduce operational toil; they do not outsource data and application accountability to the cloud vendor.**
 
-### 3.2. Chốt failure domain và dữ liệu chủ đạo
+### 3.2. Pinning down failure domains and data ownership
 
-Đối với mỗi dependency, ghi:
+For every dependency, record:
 
-- Region và zone, VPC/vSwitch/security groups, đường đi public/private, hostname và TLS ownership.
-- Ranh giới **availability zone** và **region**: một kiến trúc multi-zone vẫn có thể bị ảnh hưởng bởi sự cố cả region.
-- Data owner, phân loại PII, nơi giữ dữ liệu, retention, encryption key/secret.
-- Timeout/retry/circuit breaker/bulkhead; có thể fallback hay chỉ fail closed?
-- RPO/RTO kỳ vọng **cho hệ thống đầu cuối**, không chỉ backup của một RDS instance.
-- Người hỗ trợ và escalation: nội bộ hay Alibaba Cloud support ticket.
+- Region and zones, VPC/vSwitches/security groups, public/private paths, hostnames, and TLS ownership.
+- **Availability zone** and **region** boundaries: multi-zone designs still face region-wide risks.
+- Data owner, PII classification, storage location, retention, and encryption keys/secrets.
+- Timeouts/retries/circuit breakers/bulkheads; graceful fallback vs. fail-closed behavior.
+- Expected **end-to-end** RPO/RTO, not just single-RDS backup specs.
+- Escalation contacts: internal teams vs. Alibaba Cloud support tickets.
 
-## 4. Service catalog: bản ghi bàn giao tối thiểu
+## 4. Service catalog: minimum handover record
 
-Một service catalog nên tra được trong vòng vài phút, **không phụ thuộc trí nhớ của một cá nhân**:
+A service catalog should be lookup-ready within minutes without relying on **tribal memory**:
 
-| Thuộc tính | Ví dụ `orders-api` | Bằng chứng/đường dẫn cần có |
+| Attribute | `orders-api` example | Required evidence/links |
 | --- | --- | --- |
-| Tên và mức trọng yếu | `orders-api` / Critical Tier 1 | Trang service, tác động giao dịch, owner. |
-| Business owner | Người phụ trách luồng đặt hàng | SLA/SLO đã được phê duyệt. |
-| Engineering owner | Nhóm phát triển Orders | Source, ADR, schema/API contract. |
-| Production owner | Nhóm Platform/SRE và trực ứng dụng | Pager schedule, escalation, runbook. |
-| Environment | Prod/Staging, region và account | Account ID đã được bảo vệ, resource group/tags. |
-| Workload | ACK cluster/namespace, image digest, replicas | Manifest GitOps, ACR repository, rollout record. |
-| Entry points | ALB DNS, listener và routes | Runbook của ALB, TLS certificate owner. |
-| Dependencies | RDS/PolarDB, OSS, ApsaraMQ, RAM/KMS | Dependency map và contact tương ứng. |
-| Observability | ARMS dashboard, Prometheus, SLS, ALB logs | URLs theo scope, alert list, last tested. |
-| Data protection | Backup job, restore drill, RPO/RTO | Report drill, backup location, retention. |
-| Release/rollback | CI/CD pipeline và GitOps repo | Runbook, permissions, last successful rollback test. |
-| Security | RAM roles, image scan, secret rotation, network policy | Access review, exceptions, owner. |
-| Cost/capacity | Budget owner, quotas, autoscale limits | Cost dashboard, alert thresholds. |
-| Lifecycle | Go-live date, next readiness review | Sign-off record và open risks. |
+| Name and tier | `orders-api` / Critical Tier 1 | Service page, transaction impact, owner. |
+| Business owner | Order flow owner | Approved SLA/SLO. |
+| Engineering owner | Orders dev team | Source repo, ADRs, schema/API contracts. |
+| Production owner | Platform/SRE + app on-call | Pager schedule, escalation, runbooks. |
+| Environment | Prod/Staging, region, and account | Protected account ID, resource groups/tags. |
+| Workload | ACK cluster/namespace, image digest, replicas | GitOps manifests, ACR repo, rollout history. |
+| Entry points | ALB DNS, listeners, and routes | ALB runbook, TLS cert owner. |
+| Dependencies | RDS/PolarDB, OSS, ApsaraMQ, RAM/KMS | Dependency map and owner contacts. |
+| Observability | ARMS dashboard, Prometheus, SLS, ALB logs | Scoped URLs, alert list, last test date. |
+| Data protection | Backup jobs, restore drills, RPO/RTO | Drill report, backup location, retention. |
+| Release/rollback | CI/CD pipelines and GitOps repo | Runbook, permissions, last verified rollback test. |
+| Security | RAM roles, image scans, secret rotation, net policies | Access reviews, exceptions, owners. |
+| Cost/capacity | Budget owner, quotas, autoscale caps | Cost dashboard, alert thresholds. |
+| Lifecycle | Go-live date, next readiness review | Sign-off record and open risks. |
 
-**Catalog không chứa credentials.** Chỉ đưa **secret name/reference**, role name hoặc link tới quy trình truy cập được phân quyền. Không đặt token, kubeconfig, AccessKey Secret, password hoặc dữ liệu khách hàng vào trang bàn giao.
+**Catalogs must never store credentials.** Store only **secret names/references**, role names, or links to access-controlled procedures. Never put tokens, kubeconfigs, AccessKey Secrets, passwords, or customer data on handover pages.
 
-### 4.1. Mẫu metadata trong Git
+### 4.1. Sample Git metadata
 
-Một file minh họa (không cần thay đổi master/menu của tài liệu này):
+Illustrative file (without altering module navigation/menus):
 
 ```yaml
 service: orders-api
@@ -155,70 +155,70 @@ recoveryObjectives:
 reviewedAt: "2026-11-29"
 ```
 
-Các domain `example.invalid`, team names và RPO/RTO đều **giả định**. Các giá trị RPO/RTO phải được phê duyệt và chứng minh qua diễn tập, không ghi mặc định cho đẹp. Cần tránh chứa thông tin tài khoản nhạy cảm trong Git public; dùng repository nội bộ và phân quyền review.
+The `example.invalid` domains, team names, and RPO/RTO figures are **hypothetical**. RPO/RTO targets must be approved and proven via drills rather than copied as boilerplate. Keep sensitive account info out of public Git repos; use private repositories with review gates.
 
-## 5. RACI, lịch trực và tuyến hỗ trợ
+## 5. RACI, on-call schedules, and support tiers
 
-**RACI** giúp xác định ai thực hiện (*Responsible*), ai chịu trách nhiệm cuối cùng (*Accountable*), ai được tham vấn (*Consulted*) và ai cần được thông báo (*Informed*). Mỗi hoạt động nên có một **A rõ ràng**, không phải mọi team cùng nhận chữ A.
+**RACI** clarifies who executes (*Responsible*), who holds final accountability (*Accountable*), who advises (*Consulted*), and who stays updated (*Informed*). Every activity needs **one clear A**, never every team marked A.
 
-| Hoạt động | Dev/Service team | SRE/Platform | Security | DBA/Data | Business owner |
+| Activity | Dev/Service team | SRE/Platform | Security | DBA/Data | Business owner |
 | --- | --- | --- | --- | --- | --- |
-| Điều tra p99/5xx trong API | **R** | **A/R** | I | C | I |
-| Sửa logic code, hotfix | **A/R** | C | C | C | I |
-| Deployment/change window | **R** | **A/R** | C | C | I |
-| Phục hồi RDS và tính đúng dữ liệu | C | R | C | **A/R** | I |
-| IAM/secret incident | R | R | **A/R** | C | I |
-| Chấp thuận RPO/RTO và tác động nghiệp vụ | C | R | C | C | **A** |
-| Budget/quota và tối ưu cloud | C | **A/R** | C | C | I |
-| Quyết định mở/đóng traffic cho release lớn | R | R | C | C | **A** |
+| Investigate API p99/5xx | **R** | **A/R** | I | C | I |
+| Code fixes, hotfixes | **A/R** | C | C | C | I |
+| Deployments/change windows | **R** | **A/R** | C | C | I |
+| RDS recovery and data accuracy | C | R | C | **A/R** | I |
+| IAM/secret incidents | R | R | **A/R** | C | I |
+| Approve RPO/RTO and business impact | C | R | C | C | **A** |
+| Budget/quotas and cloud optimization | C | **A/R** | C | C | I |
+| Major release traffic go/no-go | R | R | C | C | **A** |
 
-Đây chỉ là **ma trận mẫu**: một tổ chức có thể để service owner chịu A cho sự cố API và SRE chịu A cho platform. Quan trọng là thỏa thuận được chấp nhận và thể hiện trong lịch trực, ticket, incident bridge, không suy từ chức danh.
+This is an **example matrix**: organizations may assign service owners A for API faults and SREs A for platform faults. What matters is explicit agreement reflected in schedules, tickets, and bridges rather than guessing from job titles.
 
-### 5.1. Cấu hình on-call thực sự
+### 5.1. Live on-call configuration
 
-Alibaba Cloud **ARMS Alert Management** hỗ trợ **on-call schedule**, **notification policy** và **escalation policy**. Lịch trực có thể chọn người nhận hiện tại; notification policy lọc alert theo labels/severity và gửi điện thoại/SMS/email/DingTalk hoặc kênh khác được hỗ trợ; escalation policy đưa cảnh báo chưa xử lý đến người/tuyến kế tiếp. Xem [ARMS Schedule Management](https://www.alibabacloud.com/help/en/arms/alarm-operation-center/create-scheduling-policies).
+Alibaba Cloud **ARMS Alert Management** supports **on-call schedules**, **notification policies**, and **escalation policies**. Schedules select active responders; notification policies route alerts by labels/severity across phone/SMS/email/DingTalk or supported channels; escalation policies forward unacknowledged alerts to backup tiers. See [ARMS Schedule Management](https://www.alibabacloud.com/help/en/arms/alarm-operation-center/create-scheduling-policies).
 
-Gói bàn giao bắt buộc xác nhận:
+Mandatory handover checks:
 
-1. Người trực chính, trực dự phòng và quản lý escalation; giờ làm/ngoài giờ, timezone, người thay thế khi nghỉ.
-2. Mỗi cảnh báo P1 có **đúng owner**, đúng kênh nhận và **đã thử gửi thật** đến người trực, không chỉ test nút “Send”.
-3. Sau một khoảng **chưa acknowledge** theo chính sách, cảnh báo được nâng tuyến; kiểm tra lịch, số điện thoại/email và quyền nhận.
-4. Silence bảo trì có phạm vi/thời hạn; không silence toàn hệ thống vô hạn. Theo [ARMS Notification Policies](https://www.alibabacloud.com/help/en/arms/alarm-operation-center/create-and-manage-notification-policies), **silence policy được xét ưu tiên trước notification policy**.
-5. Alert có service, environment, severity, dấu hiệu, dashboard link và **runbook URL**; không gửi nội dung log/PII không cần thiết qua kênh thông báo.
-6. Có chương trình chuyển giao ca: unresolved incidents, open changes, capacity risks, người được gọi khi cần.
+1. Primary, backup, and escalation contacts; business/after-hours rules, timezones, and PTO coverage.
+2. Every P1 alert has **the right owner**, valid channels, and a **live end-to-end delivery test** to the responder—not just clicking a generic "Send" test button.
+3. Unacknowledged alerts escalate automatically after the policy timeout; verify schedules, phone/email validity, and receiving rights.
+4. Maintenance silences carry narrow scope and expiry—never global indefinite silences. Per [ARMS Notification Policies](https://www.alibabacloud.com/help/en/arms/alarm-operation-center/create-and-manage-notification-policies), **silence policies take precedence over notification policies**.
+5. Alerts include service, environment, severity, symptom, dashboard link, and **runbook URL**, omitting unnecessary raw logs or PII.
+6. Shift handoffs follow a checklist: unresolved incidents, open changes, capacity risks, and escalation contacts.
 
-Một lịch trực chỉ tồn tại trong bảng Excel nhưng chưa kiểm tra số liên lạc và quyền ARMS **không đạt readiness**.
+An on-call roster sitting in Excel without tested ARMS contacts and permissions **fails readiness**.
 
-### 5.2. Mức độ sự cố và mục tiêu phản hồi
+### 5.2. Incident tiers and response targets
 
-| Severity nội bộ | Ví dụ | Mục tiêu phản hồi minh họa | Tuyến xử lý |
+| Internal severity | Examples | Illustrative response target | Escalation path |
 | --- | --- | --- | --- |
-| **SEV-1** | API đặt hàng không thể xử lý, mất dữ liệu hoặc nghi compromise | Acknowledge ≤5 phút | Incident commander + primary/secondary + business owner. |
-| **SEV-2** | 5xx/p99 vượt SLO phần lớn traffic, database mất hiệu năng | Acknowledge ≤15 phút | Primary on-call + service engineer + DBA khi cần. |
-| **SEV-3** | Một khu vực chức năng lỗi có workaround | Theo giờ trực/ticket | Service team, ưu tiên theo impact. |
-| **SEV-4** | Cải tiến/hardening hoặc cảnh báo không ảnh hưởng người dùng | Theo backlog | Owner nhóm. |
+| **SEV-1** | Ordering API unavailable, data loss, or suspected compromise | Acknowledge ≤5 minutes | Incident commander + primary/secondary + business owner. |
+| **SEV-2** | 5xx/p99 breaching SLO for major traffic, DB performance loss | Acknowledge ≤15 minutes | Primary on-call + service engineer + DBA if needed. |
+| **SEV-3** | Localized feature degradation with workaround | Within on-call hours / ticket | Service team, prioritized by impact. |
+| **SEV-4** | Hardening improvements or non-user-facing alerts | Backlog | Owning team. |
 
-Những ngưỡng này là **ví dụ của đội học tập**, không phải SLA Alibaba Cloud. Đặc biệt, **thời gian acknowledge** khác **thời gian xử lý/khôi phục**; không gọi việc nhấn “ack” là sự cố đã kết thúc.
+These targets are **learning examples**, not Alibaba Cloud SLAs. Critically, **time to acknowledge** differs from **time to resolve**; clicking "ack" does not end an incident.
 
-## 6. SLO, SLI và error budget trước go-live
+## 6. SLOs, SLIs, and error budgets before go-live
 
-**Service Level Indicator (SLI)** là phép đo mức độ tốt của dịch vụ theo quan điểm người dùng. **Service Level Objective (SLO)** là mục tiêu có thể đo. **Error budget** là phần được phép không đạt trước khi tiêu hết mục tiêu của kỳ đo. SLO phải do business và engineering thỏa thuận, không lấy trực tiếp KPI CPU từ dashboard làm đại diện trải nghiệm người dùng.
+A **Service Level Indicator (SLI)** measures service quality from the user's perspective. A **Service Level Objective (SLO)** is a measurable target. An **error budget** is the allowable unreliability before exhausting the period's target. Business and engineering must agree on SLOs rather than treating raw CPU KPIs as user experience.
 
-### 6.1. Ví dụ contract dịch vụ
+### 6.1. Example service contract
 
-Đối với `POST /api/orders` (giao dịch đặt hàng):
+For `POST /api/orders` (order placement):
 
-- **Availability SLI:** tỷ lệ request hợp lệ được xử lý thành công theo quy tắc nghiệp vụ; phân biệt lỗi client 4xx mong đợi và 5xx.
-- **Latency SLI:** tỷ lệ **request thành công** có end-to-end duration ≤800 ms.
-- **SLO minh họa:** ít nhất 99,9% yêu cầu hợp lệ thành công và trong 800 ms trong cửa sổ 30 ngày.
-- **Completeness SLI** với MQ: tỷ lệ đơn hàng accepted được downstream xử lý hoàn tất trước deadline nghiệp vụ, không chỉ tỷ lệ HTTP `202`.
-- **Freshness SLI** nếu có read model bất đồng bộ: độ trễ đồng bộ dữ liệu đến truy vấn khách hàng.
+- **Availability SLI:** share of valid requests succeeding per business rules, separating expected 4xx client errors from 5xx.
+- **Latency SLI:** share of **successful requests** completing end-to-end within ≤800 ms.
+- **Illustrative SLO:** at least 99.9% of valid requests succeed within 800 ms over a 30-day rolling window.
+- **Completeness SLI** for MQ: share of accepted orders completing downstream fulfillment before business deadlines, not just HTTP `202`.
+- **Freshness SLI** for async read models: sync lag before updates appear in customer queries.
 
-**Không cộng p95 các dependency** để ra p95 đầu cuối và không lấy trung bình p99 các Pod làm p99 của toàn service; dùng histogram phù hợp hoặc hệ phân phối có số mẫu. Nếu hệ thống chỉ có 10 request/giờ, 99,9% theo ngày gần như không có ý nghĩa kiểm định, cần thống kê đủ mẫu và chọn cửa sổ/kỹ thuật SLO phù hợp.
+**Never sum p95s across dependencies** to estimate end-to-end p95, and never average Pod p99s for service p99; use proper histograms or raw distributions. At 10 requests/hour, a daily 99.9% SLO lacks statistical validity—ensure adequate sample counts and matching evaluation windows.
 
-### 6.2. Tính error budget
+### 6.2. Calculating error budget
 
-Giả sử có **1.000.000 request hợp lệ trong 30 ngày**, SLO success 99,9% thì budget theo request là:
+Given **1,000,000 valid requests over 30 days** and a 99.9% success SLO, the request-based error budget is:
 
 ```text
 Allowed bad requests ≈ 1,000,000 × (1 - 0.999) = 1,000
@@ -226,62 +226,62 @@ Observed bad requests = 650
 Remaining budget ≈ 350 bad requests
 ```
 
-Đây là budget **theo số request**; không được tự đổi thành 43,2 phút downtime nếu request phân bổ không đều. Với SLO latency riêng, cần tính budget của những request vượt 800 ms theo đúng **denominator** đã định nghĩa; một request có thể vi phạm nhiều SLI cùng lúc.
+This is a **request-count budget**; never blindly convert it to 43.2 minutes of downtime when traffic varies across hours. For a separate latency SLO, calculate budget over requests exceeding 800 ms using the defined **denominator**; one request can breach multiple SLIs at once.
 
-### 6.3. Những alert tối thiểu cần đạt
+### 6.3. Minimum required alerts
 
-| SLI/đối tượng | Alert thực sự hữu ích | Cần đối chiếu |
+| SLI/target | Actionable alert | Corroborating checks |
 | --- | --- | --- |
-| Availability/error budget | Error budget burn rate cao ở cửa sổ nhanh và chậm | Request rate, 5xx, status và loại trừ lỗi client hợp lệ. |
-| Latency | p95/p99 HTTP tăng kéo dài, nhất là ở route trọng yếu | ALB `request_time`, ARMS traces, DB client time và traffic. |
-| ACK availability | Ready replicas thấp hơn min, Pod CrashLoop/OOMKilled | Kube-state metrics, Pod events, rollout status. |
-| DB | RDS CPU/connection saturation, slow SQL/lock wait hoặc backup failure | ApsaraDB/DAS, HikariCP metrics và backup job status. |
-| Message processing | Queue depth/age, retries/DLQ tăng | ApsaraMQ console/metrics, consumer logs, idempotency. |
-| Storage/data | OSS 4xx/5xx, disk/capacity/certificate/quota gần hạn | CloudMonitor, access logs, cost/quota dashboard. |
-| Observability | Scrape target mất, SLS ingestion gián đoạn, trace sampling hỏng | Target discovery, log volume, alert pipeline health. |
+| Availability/error budget | High error-budget burn rate across fast and slow windows | Request rate, 5xx, status codes excluding valid client errors. |
+| Latency | Sustained HTTP p95/p99 elevation on critical routes | ALB `request_time`, ARMS traces, DB client time, traffic. |
+| ACK availability | Ready replicas below minimum, Pod CrashLoop/OOMKilled | Kube-state metrics, Pod events, rollout status. |
+| DB | RDS CPU/connection saturation, slow SQL/lock waits, or backup failures | ApsaraDB/DAS, HikariCP metrics, backup job status. |
+| Message processing | Rising queue depth/age, retries/DLQ | ApsaraMQ console/metrics, consumer logs, idempotency. |
+| Storage/data | OSS 4xx/5xx, disk/capacity/certificate/quota nearing limits | CloudMonitor, access logs, cost/quota dashboards. |
+| Observability | Lost scrape targets, stalled SLS ingestion, broken trace sampling | Target discovery, log volume, alert pipeline health. |
 
-**Các loại lỗi có severity và route khác nhau**; một alert có tính kỹ thuật nhưng không gây tác động người dùng ngay có thể gửi ticket thay vì đánh thức người trực. Tránh alert fatigue bằng grouping, deduplication, notification policy và theo dõi tỷ lệ false alert.
+**Different fault classes carry different severities and routes**: technical warnings without immediate user impact can route to tickets instead of waking responders. Curb alert fatigue via grouping, deduplication, notification policies, and tracking false-alert rates.
 
-## 7. Khả năng quan sát: người mới nhận ca phải truy vết được trong vài phút
+## 7. Observability: a new responder must trace faults within minutes
 
-Ở Alibaba Cloud, một bộ quan sát thường gồm:
+On Alibaba Cloud, an observability stack commonly spans:
 
-| Lớp | Công cụ | Dấu hiệu / yêu cầu |
+| Layer | Tool | Signals / requirements |
 | --- | --- | --- |
-| Application request/trace | **ARMS Application Monitoring / Trace Explorer** | Route, p95/p99, error count, slow trace, downstream spans, service/version tags. |
-| App/JVM và container | **Managed Service for Prometheus + Grafana** | QPS, histogram latency, GC pauses, heap, Hikari pending, Pod Ready, CPU throttle. |
+| App requests/traces | **ARMS Application Monitoring / Trace Explorer** | Routes, p95/p99, error counts, slow traces, downstream spans, service/version tags. |
+| App/JVM & containers | **Managed Service for Prometheus + Grafana** | QPS, latency histograms, GC pauses, heap, Hikari pending, Ready Pods, CPU throttling. |
 | Cloud resources | **CloudMonitor** | ECS/ALB/RDS/OSS metrics, quota/capacity events, availability. |
-| Logs | **SLS** (và ALB/Ingress logs khi bật) | Correlation trace ID, exception class, timestamp UTC, request status, không log secrets. |
+| Logs | **SLS** (plus ALB/Ingress logs if enabled) | Correlated trace IDs, exception classes, UTC timestamps, request status, zero secrets. |
 | DB diagnostics | RDS/PolarDB monitoring, DAS/slow SQL | Active sessions, locks, slow queries, buffer/connection pressure. |
-| Event/change | ACK events, release log, **ActionTrail**, GitOps history | Rollout time, role action, configuration change, restart/scale. |
-| Operations cases | **CloudOps Orchestration Service (OOS) Operation Center** | Theo dõi OpsItems và automation theo quyền, liên kết với issue owner. |
+| Events/changes | ACK events, release logs, **ActionTrail**, GitOps history | Rollout timestamps, role actions, config edits, restarts/scaling. |
+| Operations cases | **CloudOps Orchestration Service (OOS) Operation Center** | Track OpsItems and scoped automation linked to issue owners. |
 
-OOS có **Operation Center** để quản lý OpsItems theo trạng thái và nguồn tài nguyên; OOS templates có thể tự động hóa thao tác lặp lại, nhưng cần quyền/approval và thử nghiệm trước. Việc có OOS không thay thế runbook ứng cứu hoặc change review. Xem [OOS Operation Center](https://www.alibabacloud.com/help/en/oos/user-guide/operation-and-maintenance-center/) và [tổng quan OOS](https://www.alibabacloud.com/help/en/oos/product-overview/introduction-to-oos).
+OOS provides **Operation Center** to manage OpsItems by status and resource; OOS templates automate repetitive operations under approvals and prior testing. Having OOS does not replace incident runbooks or change reviews. See [OOS Operation Center](https://www.alibabacloud.com/help/en/oos/user-guide/operation-and-maintenance-center/) and [OOS overview](https://www.alibabacloud.com/help/en/oos/product-overview/introduction-to-oos).
 
-### 7.1. Dashboard tối thiểu cho API Java
+### 7.1. Minimum dashboard for a Java API
 
-Đặt panel chính trong một trang `orders-api / production`:
+Place primary panels on one `orders-api / production` page:
 
-1. **SLO bar:** request rate, error rate, p95 và p99 latency, số request bị ảnh hưởng.
-2. **Rollout state:** image digest, release version, desired/ready replicas, HPA scaling và deploy annotations.
-3. **Saturation:** CPU cores/quota throttling, container memory/OOM, GC pause, worker thread và Hikari active/pending/max.
-4. **Dependencies:** DB SQL/lock/connection, OSS errors, ApsaraMQ backlog/age.
-5. **Edge:** ALB health/target 5xx, upstream response time và request time.
-6. **Observability health:** metrics scrape `up`/series count, SLS log ingestion, alert delivery status.
+1. **SLO bar:** request rate, error rate, p95 and p99 latency, affected request counts.
+2. **Rollout state:** image digest, release version, desired/ready replicas, HPA scaling, deploy annotations.
+3. **Saturation:** CPU cores/quota throttling, container memory/OOM, GC pauses, worker threads, Hikari active/pending/max.
+4. **Dependencies:** DB SQL/locks/connections, OSS errors, ApsaraMQ backlog/age.
+5. **Edge:** ALB health/target 5xx, upstream response time, request time.
+6. **Observability health:** scrape `up`/series count, SLS log ingestion, alert delivery status.
 
-Một panel CPU dưới 50% **không chứng minh API không nghẽn**: request có thể chờ RDS/connection pool, external API hoặc MQ. Đặt **service experience** ở đầu dashboard, sau đó mới drill-down các resource metrics.
+CPU under 50% **does not prove the API is unblocked**: requests may be stalling on RDS/connection pools, external APIs, or MQ. Put **user-facing service experience** at the top before drilling down into resource metrics.
 
-### 7.2. PromQL minh họa
+### 7.2. Illustrative PromQL
 
-Với Spring Boot Actuator/Micrometer Prometheus classic histogram, metric thực có thể mang dạng `http_server_requests_seconds_*`. Cần kiểm tra exporter, labels và histogram buckets trước khi dùng câu sau; ARMS/OpenTelemetry có thể dùng tên khác.
+With Spring Boot Actuator/Micrometer Prometheus classic histograms, metrics often appear as `http_server_requests_seconds_*`. Verify exporter versions, labels, and histogram buckets first; ARMS/OpenTelemetry may emit different metric names.
 
 ```promql
-# Request/giây, giả định có nhãn application=orders-api:
+# Requests/second, assuming label application=orders-api:
 sum(rate(http_server_requests_seconds_count{
   application="orders-api"
 }[5m]))
 
-# Tỷ lệ 5xx (%):
+# 5xx percentage:
 100 *
 sum(rate(http_server_requests_seconds_count{
   application="orders-api",status=~"5.."
@@ -291,7 +291,7 @@ clamp_min(sum(rate(http_server_requests_seconds_count{
   application="orders-api"
 }[5m])), 1e-9)
 
-# p95 giây, tổng hợp từ histogram qua nhiều Pod:
+# p95 seconds, aggregated across Pods from histogram buckets:
 histogram_quantile(
   0.95,
   sum by (le) (
@@ -302,11 +302,11 @@ histogram_quantile(
 )
 ```
 
-Định nghĩa ratio ở trên là **HTTP 5xx**; nếu API trả HTTP `200` dù nghiệp vụ thất bại, cần một business SLI riêng. Với traffic thưa, p95 5 phút có thể dao động lớn; xem `_count` và log/trace đối chứng.
+This ratio tracks **HTTP 5xx**; if an API returns HTTP `200` on business failures, add a dedicated business SLI. During sparse traffic, 5-minute p95 swings widely; check `_count` alongside logs/traces.
 
-### 7.3. Correlation và kiểm tra giám sát
+### 7.3. Correlation and monitoring verification
 
-Chuẩn hóa log fields:
+Standardized log fields:
 
 ```json
 {
@@ -322,15 +322,15 @@ Chuẩn hóa log fields:
 }
 ```
 
-Chỉ là dữ liệu giả. Không đưa token, header Authorization, password, request body có PII hoặc full SQL parameters vào SLS/trace. **Trace ID** dùng để tra trong logs/tracing, không đặt làm Prometheus label (cardinality rất cao).
+Dummy data only. Keep tokens, `Authorization` headers, passwords, PII payloads, and full SQL parameters out of SLS/traces. Use **Trace ID** for log/trace correlation—never as a Prometheus label (cardinality explosion).
 
-Readiness đòi một bài test **có chủ đích**: gửi request test có trace ID, nhìn thấy trên ALB/ARMS/SLS (nếu instrumentation/sampling cho phép), và tạo một alert test để xác minh người trực nhận đúng. Nếu metrics **No data**, phải kiểm tra pipeline/target discovery trước khi kết luận dịch vụ khỏe.
+Readiness demands an **intentional test**: send a traced test request, verify it appears across ALB/ARMS/SLS (within instrumentation/sampling settings), and fire a test alert confirming on-call receipt. If metrics show **No data**, inspect pipeline/target discovery rather than assuming the service is healthy.
 
-## 8. Bàn giao quy trình deployment, thay đổi và rollback
+## 8. Handing over deployment, change, and rollback workflows
 
-Một production release phải có **source of truth**, người phê duyệt, changelog, quy trình canary, tiêu chí quan sát và rollback. Với ACK có thể dùng GitOps/Argo CD hoặc CI/CD có kiểm soát; hai cách đều phải ghi lại **image digest** và state đã phê duyệt.
+Every production release needs a **source of truth**, approver, changelog, canary strategy, observation criteria, and rollback path. On ACK, GitOps/Argo CD or controlled CI/CD both must record **image digests** and approved states.
 
-### 8.1. Mô hình triển khai có kiểm soát
+### 8.1. Controlled deployment model
 
 ```mermaid
 flowchart TD
@@ -347,93 +347,93 @@ flowchart TD
     I --> J["Post-deploy validation + hypercare"]
 ```
 
-### 8.2. Change record mẫu
+### 8.2. Sample change record
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| Change ID/owner | `CHG-2026-1129-ORDERS`, người điều phối và người thực thi |
-| Scope | `orders-api`, ACK namespace `orders`, region và đường tác động |
+| Change ID/owner | `CHG-2026-1129-ORDERS`, coordinator and executor |
+| Scope | `orders-api`, ACK namespace `orders`, region, and impact paths |
 | Diff | Git commit, image digest, manifest diff, DB migration ID |
-| Why | Business reason, CVE patch, hiệu năng hoặc tính năng |
-| Risk | Dependency, blast radius, data compatibility, migration lock |
-| Preconditions | SLO baseline, backups đã kiểm tra, đủ replica/DB connection, on-call ready |
-| Rollout | Canary 5% → 25% → 100% theo khoảng giám sát và approval đã thỏa thuận |
-| Stop conditions | 5xx, p99, DB errors, backlog hoặc business invariant vi phạm |
-| Rollback | Digest trước, manifest commit, cách xử lý schema/data sau migration |
-| Verification | Dashboard/trace/SLS links, kiểm tra đặt đơn giả, số Pod Ready |
-| Communication | Stakeholder/CSKH, bridge, start/end timestamps UTC |
-| Decision | Người duyệt, chấp nhận rủi ro còn lại, post-deploy sign-off |
+| Why | Business reason, CVE patch, performance fix, or feature |
+| Risk | Dependencies, blast radius, data compatibility, migration locks |
+| Preconditions | SLO baselines, verified backups, spare replicas/DB connections, on-call ready |
+| Rollout | Canary 5% → 25% → 100% across agreed watch windows and approvals |
+| Stop conditions | Breached 5xx, p99, DB errors, backlog, or business invariants |
+| Rollback | Prior digest, manifest commit, schema/data handling post-migration |
+| Verification | Dashboard/trace/SLS links, synthetic order checks, Ready Pod counts |
+| Communication | Stakeholders/support, bridge, UTC start/end timestamps |
+| Decision | Approver, accepted residual risk, post-deploy sign-off |
 
-**Tỷ lệ canary là ví dụ**, không mặc định ALB/Ingress luôn hỗ trợ chuyển traffic chính xác theo %. Nếu hệ thống chỉ hỗ trợ rolling update theo replica, dùng điều kiện phù hợp và đo thực. **Rollback image không rollback database data**; phải có backward-compatible migration, feature flag hoặc phương án data repair/restore.
+**Canary percentages are illustrative**; do not assume ALB/Ingress always supports exact percentage splits. Where only replica-based rolling updates apply, define matching gates and measure live results. **Image rollbacks never undo database writes**; rely on backward-compatible migrations, feature flags, or data-repair plans.
 
-### 8.3. Các lệnh đọc trạng thái an toàn trên ACK
+### 8.3. Safe read-only status commands on ACK
 
 ```bash
-# Chỉ dùng khi đã có kubeconfig đọc đúng cluster/namespace và quyền cần thiết.
+# Run only with read kubeconfig scoped to the target cluster/namespace and required RBAC.
 kubectl -n orders get deploy orders-api -o wide
 kubectl -n orders rollout status deployment/orders-api --timeout=5m
 kubectl -n orders get pods -l app=orders-api -o wide
 kubectl -n orders describe deploy orders-api
 kubectl -n orders get events --sort-by=.lastTimestamp
 
-# Xác minh image digest thực tế tại container runtime:
+# Verify live image digest in container runtime:
 kubectl -n orders get pods -l app=orders-api \
   -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.containerStatuses[*].imageID}{"\n"}{end}'
 ```
 
-Các lệnh trên mang tính **chẩn đoán**. Với GitOps, không tự `kubectl rollout undo` vào production khi Argo CD có thể lập tức reconcile trở lại; thực hiện rollback tại **Git source of truth** hoặc theo break-glass change được duyệt. Nếu image digest cũ bị CVE khai thác, không rollback mù quáng về artifact không còn an toàn; cần hotfix hoặc mitigation được security chấp nhận.
+These commands are **diagnostic**. Under GitOps, avoid running raw `kubectl rollout undo` in production when Argo CD will immediately reconcile back; perform rollbacks in the **Git source of truth** or via approved break-glass procedures. If the older image digest carries an exploited CVE, never blindly revert to vulnerable bits—prepare a hotfix or security-approved mitigation.
 
-### 8.4. Runbook rollback tối thiểu
+### 8.4. Minimum rollback runbook
 
-1. Dừng rollout/traffic shift theo công cụ triển khai; thông báo incident commander nếu impact đang tăng.
-2. Xác nhận lỗi là **release-induced** bằng telemetry trước/sau, trừ các nguyên nhân DB/provider đang sự cố.
-3. Xem schema compatibility, backlog, writes đã thực hiện và external side effects: có thể rollback mà không mất dữ liệu không?
-4. Chọn **digest/manifest đã duyệt** hoặc vô hiệu feature flag; không truy xuất tag `latest` mutable.
-5. Thực thi theo cơ chế đúng (GitOps revert/rolling rollout), theo dõi Pod readiness/ALB target health.
-6. Kiểm tra business workflows: tạo đơn, đọc đơn, publish MQ, object OSS; kiểm tra 5xx/p99 và dữ liệu không trùng.
-7. Ghi dấu thời gian, người thực thi, phạm vi tác động và kết quả; tạo follow-up để sửa nguyên nhân gốc.
+1. Halt rollout/traffic shifts via the deployment tool; alert the incident commander if impact grows.
+2. Confirm the fault is **release-induced** using before/after telemetry, ruling out concurrent DB/provider incidents.
+3. Verify schema compatibility, queues, completed writes, and external side effects: can we roll back without losing data?
+4. Select an **approved digest/manifest** or disable a feature flag; never pull mutable `latest` tags.
+5. Execute via the authoritative path (GitOps revert/rolling rollout), watching Pod readiness and ALB target health.
+6. Test business flows: create order, read order, MQ publish, OSS object; check 5xx/p99 and zero duplicates.
+7. Log timestamps, operator, impact scope, and outcomes; file follow-ups for root cause.
 
-**Rollback plan chưa được thực hành** chỉ là giả thuyết; ít nhất cần diễn tập trên staging/prod-like với phiên bản DB schema và đường đi thực tế.
+An **unrehearsed rollback plan** is only a hypothesis; practice at least on staging/prod-like clusters with realistic DB schemas and routing.
 
-## 9. Backup, restore và disaster recovery: phải chứng minh bằng một lần phục hồi
+## 9. Backups, restores, and disaster recovery: prove it with a restore test
 
-**Recovery Point Objective (RPO)** là mức mất dữ liệu tối đa được chấp nhận, tính theo khoảng thời gian từ dữ liệu cuối cùng được bảo vệ đến lúc sự cố. **Recovery Time Objective (RTO)** là thời gian tối đa để khôi phục **năng lực phục vụ** đến mức đã định nghĩa. Hai mục tiêu có thể khác nhau cho một dịch vụ: bản ghi đặt hàng yêu cầu RPO rất ngắn, nhưng file báo cáo tái tạo được có thể chấp nhận lâu hơn.
+**Recovery Point Objective (RPO)** is the maximum acceptable data loss measured backward in time from an incident to the last protected state. **Recovery Time Objective (RTO)** is the maximum tolerable time to restore **service capability** to agreed levels. Targets may differ within one service: order transactions demand tight RPO, whereas regenerable report files tolerate longer windows.
 
-**Backup completed không đồng nghĩa restore succeeded.** Một bản sao lưu bị lỗi key, thiếu binlog, hết hạn retention hoặc chưa bao gồm các phụ thuộc có thể không giúp khôi phục hệ thống.
+**Backup completed does not equal restore succeeded.** Backups missing keys, binlogs, retention, or upstream dependencies can fail when recovery matters most.
 
-### 9.1. Ma trận bảo vệ dữ liệu
+### 9.1. Data protection matrix
 
-| Dữ liệu/tài nguyên | Phương án bảo vệ | Cần diễn tập điều gì? |
+| Data/resource | Protection strategy | What must be rehearsed? |
 | --- | --- | --- |
-| RDS/PolarDB transaction records | Automated full/log backups, PITR theo edition và policy | Restore vào instance **mới/test**, kiểm tra quyền, schema, dữ liệu và thời gian hoàn tất. |
-| OSS hóa đơn/chứng từ | Bucket versioning, retention/lifecycle, replication khi có yêu cầu | Restore phiên bản object trước, đối chiếu metadata và tham chiếu DB. |
-| ACK manifests/CRDs | GitOps repo + ACK Backup Center cho resource/PVC cần thiết | Tạo resource/app ở namespace/cluster thử nghiệm, sửa endpoints/identities an toàn. |
-| PVC/disk/stateful workload | Snapshot/Cloud Backup theo storage type | PVC mount được, app startup, consistency và dữ liệu sau restore đúng. |
-| MQ events | Durable storage, retries, DLQ, offset/ack policy | Replay không tạo duplicate nghiệp vụ và không mất order. |
-| Config, secret references, KMS | IaC + Secrets Manager, key recovery policies | Re-provision config/roles, app đọc đúng credential, không export plaintext. |
-| ACR artifact | Tag/digest immutable, replication/retention, signed image | Pull được image đã duyệt ở địa điểm khôi phục. |
+| RDS/PolarDB transaction records | Automated full/log backups, PITR per edition and policy | Restore into a **new/test** instance; verify permissions, schema, data, and duration. |
+| OSS invoices/receipts | Bucket versioning, retention/lifecycle, replication if required | Restore prior object version; verify metadata and DB links. |
+| ACK manifests/CRDs | GitOps repo + ACK Backup Center for cluster resources/PVCs | Restore resources/app in test namespace/cluster; safely remap endpoints/identities. |
+| PVCs/disks/stateful workloads | Snapshots/Cloud Backup per storage class | Mount PVC, start app, verify consistency and restored records. |
+| MQ events | Durable storage, retries, DLQs, offset/ack policies | Replay without duplicate business writes or dropped orders. |
+| Configs, secret refs, KMS | IaC + Secrets Manager, key recovery policies | Re-provision configs/roles; verify app reads secrets without plaintext exports. |
+| ACR artifacts | Immutable tags/digests, replication/retention, signed images | Pull approved image in recovery region. |
 
-### 9.2. Đặc điểm cần xác minh trên Alibaba Cloud
+### 9.2. Alibaba Cloud specifics to verify
 
-**ACK Backup Center** hỗ trợ backup/restore Kubernetes application resources và volumes với công nghệ phù hợp loại storage. Khi restore, ACK có các hạn chế và điều kiện về cluster/Kubernetes version, CSI và resources tồn tại; hướng dẫn hiện hành lưu ý **restore không ghi đè tài nguyên trùng tên đã tồn tại**. Vì vậy trước khi kích hoạt DR, cần biết namespace đích, conflicts và storage/network endpoints. [Tài liệu ACK: Back up and restore applications](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/back-up-and-restore-applications-in-an-ack-cluster).
+**ACK Backup Center** supports backing up and restoring Kubernetes app resources and volumes matching storage capabilities. Restores face limits around cluster/Kubernetes versions, CSI drivers, and pre-existing objects; current guides note **restores do not overwrite existing same-named resources**. Know your target namespace, naming conflicts, and storage/network endpoints before declaring DR. [ACK Docs: Back up and restore applications](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/back-up-and-restore-applications-in-an-ack-cluster).
 
-**ApsaraDB RDS for MySQL** hỗ trợ các lựa chọn restore dữ liệu đã sao lưu. Đối với PITR, cần **data backup và log backup/PITR** có thời gian giữ phù hợp. Quy trình restore full data thường tạo **RDS instance mới**, không tự ghi đè data đang chạy; sau khi phục hồi phải tính phương án đồng bộ dữ liệu, kết nối ứng dụng và cutover. [Tài liệu RDS: Restore full data](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/restore-full-data-of-an-apsaradb-rds-for-mysql-instance).
+**ApsaraDB RDS for MySQL** offers multiple backup restore options. PITR requires retaining both **data backups and log backups/PITR** over the target window. Full-data restores normally provision a **new RDS instance** rather than overwriting live production; plan post-restore data sync, app reconfiguration, and cutover. [RDS Docs: Restore full data](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/restore-full-data-of-an-apsaradb-rds-for-mysql-instance).
 
-**OSS versioning** giữ phiên bản object cũ khi bị overwrite/delete, nhưng **mặc định có thể chưa bật**. Versioning làm tăng lưu trữ/billing; lifecycle policy có thể xóa các phiên bản cũ vĩnh viễn. Kiểm tra cả quyền restore, object version ID, encryption key và retention. [Tài liệu OSS: Versioning](https://www.alibabacloud.com/help/en/oss/user-guide/overview-78/).
+**OSS versioning** preserves prior object versions across overwrites/deletes, yet **may be disabled by default**. Versioning increases storage/billing, and lifecycle rules can permanently purge old versions. Check restore permissions, version IDs, encryption keys, and retention. [OSS Docs: Versioning](https://www.alibabacloud.com/help/en/oss/user-guide/overview-78/).
 
-**Không tuyên bố RPO/RTO chỉ từ tính năng cloud**: chưa có DR drill thì đó là mục tiêu chưa được chứng minh. Cần đo từ thời điểm kích hoạt incident đến khi người dùng thực hiện được một luồng nghiệp vụ thành công với dữ liệu đúng.
+**Never claim RPO/RTO purely from cloud product brochures**: without a DR drill, targets remain unproven hypotheses. Measure from incident declaration until a user completes an end-to-end transaction against accurate data.
 
-### 9.3. Mẫu bài kiểm tra restore
+### 9.3. Sample restore drill
 
-1. Chọn một **restore point** trên dữ liệu giả hoặc bộ dữ liệu đã ẩn danh, ghi timestamp UTC và số lượng bản ghi/hash kiểm tra.
-2. Restore RDS vào instance **test mới**, không dùng dữ liệu thật/không ghi đè production.
-3. Restore/triển khai workload ACK test từ manifests và PVC backup; xác minh image digest, registry pull, secrets/RAM role và network paths.
-4. Khôi phục một object OSS có version ID cũ và bảo đảm liên kết DB ↔ OSS hợp lệ.
-5. Gửi một request tạo/đọc đơn thử; kiểm tra queue/message processing, tính nhất quán và không tạo duplicate.
-6. Đo **time to recover** và **data loss window** thực; đối chiếu RTO/RPO đã duyệt.
-7. Ghi các bước thủ công, quyền thiếu, data reconciliation, chi phí phát sinh và hành động khắc phục.
+1. Pick a **restore point** on dummy or anonymized data; record UTC timestamp and checksum/row counts.
+2. Restore RDS into an **isolated test instance**, never touching live data or overwriting production.
+3. Restore/deploy test ACK workloads from manifests and PVC backups; verify image digests, registry pulls, secrets/RAM roles, and network routes.
+4. Recover a versioned OSS object and verify DB ↔ OSS linkage.
+5. Send test order create/read calls; verify MQ processing, consistency, and zero duplicates.
+6. Measure actual **time to recover** and **data loss window**; compare against approved RTO/RPO.
+7. Document manual steps, missing permissions, data reconciliation, incurred costs, and fixes.
 
-Ví dụ biên bản:
+Sample drill report:
 
 ```text
 Drill ID: DR-ORDERS-2026-11
@@ -450,45 +450,45 @@ Failure modes / blockers: ...
 Evidence location and approvers: ...
 ```
 
-Không lưu password, connection strings chứa secrets hoặc dữ liệu khách hàng vào bản ghi drill. Phải **dọn instance test** sau khi hoàn thành vì restore có thể phát sinh phí instance/storage.
+Keep passwords, connection strings with secrets, and customer data out of drill logs. Always **clean up test instances** afterward because restores incur instance and storage charges.
 
-## 10. Bảo mật và kiểm soát truy cập trước bàn giao
+## 10. Security and access control before handover
 
-Mục tiêu không phải “cấp quyền admin để hỗ trợ cho nhanh” mà là **đủ quyền cho tác vụ đã định nghĩa**, có đường break-glass riêng khi xảy ra incident.
+The goal is not "grant admin so support moves faster", but **least-privilege access for defined tasks**, paired with a dedicated break-glass path for emergencies.
 
-| Kiểm soát | Bằng chứng cần có | Red flag |
+| Control | Required evidence | Red flag |
 | --- | --- | --- |
-| RAM role/STS | Danh sách roles, resource-scoped permissions, access review | CI dùng permanent AccessKey của root/account chủ. |
-| KMS Secrets Manager | Secret name/owner, rotate policy, thử refresh | Password trong Git/ConfigMap plaintext hoặc image layer. |
-| ACK RBAC/ServiceAccount | Quyền theo namespace, `kubectl auth can-i` | Mọi developer/runner đều `cluster-admin`. |
-| ACR image security | Scan result gắn digest, SBOM/signing theo policy | Deploy bằng `latest` không biết digest, chưa scan. |
-| Network isolation | VPC, private endpoint, security groups, ingress/egress rules | RDS port mở public không có nhu cầu. |
-| TLS/certificates | Domain owner, expiry monitoring, renewal/rollback procedure | Certificate sẽ hết hạn mà không có alert/owner. |
-| Logs/data privacy | Mask tokens/PII, SLS retention, restricted access | Log nguyên Authorization header hoặc request chứa thông tin cá nhân. |
-| Audit/change history | ActionTrail, Git commit, deployment audit, approval trail | Không xác định được ai sửa policy hoặc đổi image. |
-| Vulnerability response | Patch SLA, exception expiry, owner | Critical CVE có đường khai thác nhưng chưa triage. |
+| RAM roles/STS | Role list, resource-scoped policies, access reviews | CI using permanent root/owner AccessKeys. |
+| KMS Secrets Manager | Secret names/owners, rotation policies, refresh tests | Plaintext passwords in Git/ConfigMaps or image layers. |
+| ACK RBAC/ServiceAccounts | Namespace-scoped rights, `kubectl auth can-i` checks | Every developer/runner holds `cluster-admin`. |
+| ACR image security | Digest-linked scan reports, SBOM/signing per policy | Deploying `latest` with unknown digest and no scan. |
+| Network isolation | VPC, private endpoints, security groups, ingress/egress | RDS port exposed publicly without justification. |
+| TLS/certificates | Domain owners, expiry monitoring, renewal/rollback plan | Certificates approaching expiry with no alerts/owners. |
+| Logs/data privacy | Masked tokens/PII, SLS retention, restricted access | Logging raw `Authorization` headers or PII payloads. |
+| Audit/change history | ActionTrail, Git commits, deploy audits, approval trails | Unable to trace who edited policies or images. |
+| Vulnerability response | Patch SLAs, expiring exceptions, owners | Exploitable Critical CVEs left untriaged. |
 
-**Break-glass** là tài khoản/quyền được kích hoạt theo incident nghiêm trọng, phải có approval hoặc kiểm soát phù hợp, logging, giới hạn thời gian, rotation/revoke sau sử dụng và review hậu sự cố. Quyền break-glass không nên được gắn vào pipeline thường ngày hoặc ghi mật khẩu trong tài liệu bàn giao.
+**Break-glass** accounts/roles activate solely during severe incidents under proper approval/controls, full logging, strict expiry, post-use rotation/revocation, and post-incident review. Never wire break-glass access into daily pipelines or print passwords in handover docs.
 
-### 10.1. Kiểm tra đường truy cập của người trực
+### 10.1. Testing responder access paths
 
-Trong điều kiện bình thường, người trực cần đọc được dashboards, logs, events, deployment state, database diagnostics và ticket. Khi thực thi thao tác ảnh hưởng sản xuất như restart Pod, đổi ALB listener hoặc kích hoạt restore, cần role tạm/cơ chế phê duyệt rõ.
+In normal operations, on-call responders need read access to dashboards, logs, events, deployment states, DB diagnostics, and tickets. Executing production changes—restarting Pods, editing ALB listeners, or triggering restores—requires explicit temporary elevation or approval gates.
 
-Một bài test có ích: để người trực mới **truy cập và điều tra bằng tài khoản của chính họ**, không mượn tài khoản developer. Nếu không nhìn thấy logs do IAM/RBAC hoặc console region sai thì readiness **chưa đạt**, ngay cả khi tài liệu có đường link đúng.
+Useful readiness test: have the incoming on-call engineer **access and diagnose a scenario using their own account**, without borrowing a developer's credentials. If IAM/RBAC or wrong console regions block log access, readiness **fails** even when documentation contains accurate links.
 
-## 11. Incident response: quy trình xử lý khi người dùng bị ảnh hưởng
+## 11. Incident response: repeatable handling when users are impacted
 
-Người vận hành cần quy trình xử lý có thể lặp lại:
+Responders need a repeatable workflow:
 
 ```mermaid
 flowchart TD
-    A["Alert hoặc user report"] --> B["Triage: impact, time, route, region"]
-    B --> C{"Mức độ SEV?"}
+    A["Alert or user report"] --> B["Triage: impact, time, route, region"]
+    B --> C{"SEV level?"}
     C -->|SEV-1/2| D["Declare incident + commander + bridge"]
-    C -->|SEV-3/4| E["Assign owner, ticket và SLA"]
+    C -->|SEV-3/4| E["Assign owner, ticket, and SLA"]
     D --> F["Stabilize / mitigate blast radius"]
     F --> G["Investigate metrics + traces + logs"]
-    G --> H{"Mitigation có hiệu quả?"}
+    G --> H{"Mitigation effective?"}
     H -->|No| I["Escalate to owner/DBA/provider"]
     I --> G
     H -->|Yes| J["Verify user journey + data integrity"]
@@ -496,27 +496,27 @@ flowchart TD
     K --> L["Postmortem + action items"]
 ```
 
-### 11.1. Các vai trò tối thiểu khi xử lý SEV-1
+### 11.1. Minimum roles during SEV-1
 
-- **Incident commander (IC):** sở hữu quá trình, severity, ưu tiên và quyết định điều phối; không cần là người sửa code.
-- **Technical lead:** khoanh vùng, chọn mitigation, phân công thao tác an toàn.
-- **Communications lead:** cập nhật business, CSKH, stakeholder và thông tin khách hàng khi cần.
-- **Scribe/timeline owner:** ghi mốc UTC, hypotheses, actions, approvals và kết quả.
-- **Service/DB/platform/security SMEs:** tham gia đúng lớp có dấu hiệu, không kéo toàn bộ team vào cầu thoại.
+- **Incident commander (IC):** owns process, severity, priorities, and coordination; does not need to write code fixes.
+- **Technical lead:** scopes fault, chooses mitigation, delegates safe changes.
+- **Communications lead:** updates business, support, stakeholders, and customers when needed.
+- **Scribe/timeline owner:** records UTC timestamps, hypotheses, actions, approvals, and outcomes.
+- **Service/DB/platform/security SMEs:** join per symptom layer rather than dragging the whole org onto the bridge.
 
-Với team nhỏ, một người có thể kiêm nhiệm nhiều vai trò nhưng **không được bỏ trống trách nhiệm**. Cần ghi rõ cách chuyển lãnh đạo khi IC hết ca hoặc bị gián đoạn.
+Small teams may combine roles, yet **no role may go unassigned**. Document explicit command handoff procedures when an IC's shift ends or they drop off.
 
-### 11.2. Quy trình bảy bước trong một incident
+### 11.2. Seven-step incident workflow
 
-1. **Acknowledge:** xác nhận người trực nhận sự kiện, tránh 5 người làm trùng thao tác.
-2. **Scope:** ai bị ảnh hưởng, route nào, khu vực nào, từ lúc nào, 5xx/p99/business failures và tổng traffic.
-3. **Stabilize:** giảm traffic hoặc tắt feature flag có kiểm soát, dừng rollout xấu, ngăn retry storm. Không ưu tiên tìm root cause khi hệ thống vẫn đang mất dữ liệu.
-4. **Investigate:** đối chiếu ALB, ACK, ARMS, SLS, RDS/PolarDB, OSS và ApsaraMQ. Nêu **giả thuyết có thể bác bỏ** bằng metric và trace.
-5. **Escalate:** gọi đúng database owner/platform/security hoặc tạo ticket Alibaba Cloud kèm region/resource ID/error time và bằng chứng đã che dữ liệu.
-6. **Validate:** kiểm tra luồng nghiệp vụ thật sau mitigation, tính đúng dữ liệu, queue backlog và error budget; không đóng incident chỉ vì CPU giảm.
-7. **Learn:** viết postmortem không đổ lỗi, action item có owner/deadline, cập nhật runbook và alert theo nguyên nhân.
+1. **Acknowledge:** confirm responder ownership so five engineers do not duplicate commands.
+2. **Scope:** who is impacted, which routes/regions, since when, 5xx/p99/business failures vs. total traffic.
+3. **Stabilize:** shed traffic or toggle feature flags safely, pause bad rollouts, stop retry storms. Never prioritize root-cause hunting while data loss continues.
+4. **Investigate:** correlate ALB, ACK, ARMS, SLS, RDS/PolarDB, OSS, and ApsaraMQ. Form **falsifiable hypotheses** backed by metrics and traces.
+5. **Escalate:** engage DB/platform/security owners or open Alibaba Cloud support tickets with region, resource IDs, error times, and sanitized diagnostics.
+6. **Validate:** verify real business journeys post-mitigation, data integrity, queue backlogs, and error budgets; never close just because CPU dropped.
+7. **Learn:** publish a blameless postmortem with owned/dated action items and update runbooks and alerts.
 
-### 11.3. Mẫu thông báo sự cố
+### 11.3. Sample incident notice
 
 ```text
 [SEV-2] orders-api production, 2026-11-29 10:15 UTC
@@ -529,38 +529,38 @@ Evidence: dashboard, trace and logs (restricted URLs).
 No credential or customer personal data in this notice.
 ```
 
-Không ghi “đã khắc phục” trước khi xác nhận transaction success và dữ liệu. Nếu không biết nguyên nhân, nói rõ **đang điều tra**, không đoán chắc “do RDS/Alibaba Cloud”.
+Never announce "resolved" before verifying transaction success and data accuracy. When root cause is unknown, state **investigating** rather than guessing "RDS/Alibaba Cloud fault".
 
-### 11.4. Chuẩn hóa runbook bằng OOS
+### 11.4. Standardizing runbooks with OOS
 
-**CloudOps Orchestration Service (OOS)** có thể biến các thao tác lặp lại thành **templates** và quản lý OpsItems theo trạng thái. Ví dụ kiểm tra ECS/ACK inventory, thu thập diagnostics được phép, hoặc chạy quy trình có bước phê duyệt. Những thao tác nguy hiểm (restart hàng loạt, delete, restore, mở network) cần guardrail, approval và dry-run/canary; không tự động restart ECS chỉ vì CPU vượt 85% nếu điều đó làm mất giao dịch hoặc phá vỡ quorum.
+**CloudOps Orchestration Service (OOS)** turns recurring operations into **templates** and tracks OpsItems by state—for example, checking ECS/ACK inventory, collecting approved diagnostics, or running approval-gated workflows. High-risk actions (fleet restarts, deletes, restores, network openings) demand guardrails, approvals, and dry-runs/canaries; never auto-restart ECS nodes whenever CPU crosses 85% if doing so drops transactions or breaks quorum.
 
-OOS không thay thế change ticket. Template phải ghi **ai chạy, lúc nào, với quyền gì, input/output và cách rollback**. Nếu chưa đủ bằng chứng an toàn, giữ bước xác nhận bằng người thay vì tự chạy remediation trên mọi tài nguyên.
+OOS does not replace change tickets. Templates must record **who ran them, when, under what permissions, inputs/outputs, and rollback paths**. Until safety is proven, keep human confirmation gates instead of running automated remediation everywhere.
 
-## 12. Capacity, hiệu năng, quota và FinOps
+## 12. Capacity, performance, quotas, and FinOps
 
-Một hệ thống “chạy ổn” ở traffic thử nghiệm nhưng **chưa được load test** cho peak traffic không đáp ứng tiêu chí vận hành production.
+A system running smoothly under test traffic without **peak load testing** is not production-ready.
 
-### 12.1. Capacity model tối thiểu
+### 12.1. Minimum capacity model
 
-Đo một workload với dataset/diện tích phụ thuộc thực:
+Measure workloads with realistic datasets and dependency footprints:
 
-| Tài nguyên | Baseline | Ngưỡng cảnh báo và hành động |
+| Resource | Baseline | Alert thresholds and actions |
 | --- | --- | --- |
-| HTTP throughput | QPS và peak burst, tỉ lệ request/route | Khi error budget burn cao hoặc queue tăng, giảm tải/scale có kiểm soát. |
-| ACK CPU/memory | Requests/limits, p95 CPU, GC, throttling | Khi Pod gần quota, xác minh CPU-bound hay dependency wait trước khi scale. |
-| HPA/cluster | Min/max replicas, scale-out latency, node allocatable | Kiểm tra quota ECS/instance/GPU inventory, thời gian Pod Ready. |
-| RDS/PolarDB | Connections, TPS, slow SQL, lock waits, storage | Giới hạn tổng `Pod × Hikari maximumPoolSize` theo DB capacity. |
-| OSS | Object size/count, request rate, egress cost | Xem retry, versioning/lifecycle, traffic từ vùng khác. |
-| MQ | Producer/consumer rate, backlog age, DLQ | Idempotency và backpressure trước khi thêm consumers. |
-| ALB/TLS | Healthy targets, 4xx/5xx, network bytes, cert expiry | Kiểm tra backend readiness và giới hạn listener. |
-| Observability | Series count, scrape interval, SLS retention | Đừng làm bùng nổ metric cardinality/log volume khi tăng traffic. |
+| HTTP throughput | QPS, peak bursts, per-route mix | On high error-budget burn or rising queues, shed load or scale safely. |
+| ACK CPU/memory | Requests/limits, p95 CPU, GC, throttling | Near Pod quota, check CPU-bound vs. dependency wait before scaling. |
+| HPA/cluster | Min/max replicas, scale-out latency, allocatable node space | Check ECS/instance/GPU quotas and Pod Ready lead times. |
+| RDS/PolarDB | Connections, TPS, slow SQL, lock waits, storage | Bound total `Pods × Hikari maximumPoolSize` within DB limits. |
+| OSS | Object sizes/counts, request rates, egress costs | Watch retries, versioning/lifecycle, cross-region traffic. |
+| MQ | Producer/consumer rates, backlog age, DLQ | Enforce idempotency and backpressure before scaling consumers. |
+| ALB/TLS | Healthy targets, 4xx/5xx, network bytes, cert expiry | Watch backend readiness and listener caps. |
+| Observability | Series count, scrape interval, SLS retention | Avoid metric cardinality or log volume explosions under peak traffic. |
 
-### 12.2. Little's Law và hàng đợi
+### 12.2. Little's Law and queuing
 
-Ở trạng thái gần ổn định, **concurrency trung bình ≈ throughput trung bình × latency trung bình**. Ví dụ một API nhận 200 request/giây với latency trung bình 0,25 giây thì có khoảng 50 request đồng thời trong hệ thống. Đây là quan hệ **giá trị trung bình**, không áp với p99. Nếu dependency bão hòa, tăng Pod Java có thể làm nhiều request hơn chờ ở RDS, khiến latency xấu hơn.
+Near steady state, **average concurrency ≈ average throughput × average latency**. An API receiving 200 requests/second at 0.25 s average latency holds roughly 50 concurrent requests in flight. This relationship governs **averages**, not p99. When a dependency saturates, scaling more Java Pods simply queues more requests against RDS, worsening latency.
 
-### 12.3. Mẫu giới hạn autoscaling
+### 12.3. Sample autoscaling bounds
 
 ```yaml
 apiVersion: autoscaling/v2
@@ -584,53 +584,53 @@ spec:
           averageUtilization: 65
 ```
 
-Đây là **mẫu minh họa**, yêu cầu containers có CPU requests và metrics pipeline hoạt động. CPU scaling không kiểm soát đầy đủ DB/queue saturation: cần theo dõi connection pool, max sessions, queue age và p99. Không bật HPA khi chưa có **quota/node capacity** và chiến lược duy trì readiness trong zone failure.
+This is an **illustrative example** requiring container CPU requests and a working metrics pipeline. CPU scaling alone misses DB/queue saturation; monitor connection pools, max sessions, queue age, and p99. Never enable HPA without **quota/node capacity headroom** and single-zone-failure readiness plans.
 
-### 12.4. Chứng minh kiểm soát chi phí
+### 12.4. Proving cost governance
 
-Trước bàn giao, cần có:
+Before handover, verify:
 
-- Tag/resource group theo service, environment, owner và cost center; chi phí ALB/ACK/ECS/RDS/OSS/ARMS/SLS có người chịu trách nhiệm.
-- Budget và cảnh báo tăng chi phí bất thường; biết cách xem hóa đơn theo region, service, nhãn khi được hỗ trợ.
-- Cảnh báo **quota, disk, retention, subscription renewal** nếu có; cấp quyền view billing đúng người.
-- Chính sách xử lý **orphan resources** (test RDS restore, snapshots, OSS versions, idle ECS, image digests) an toàn, không tự xóa tài nguyên đang phục vụ audit/DR.
-- Review hàng tháng về hiệu quả: mức sử dụng theo peak/baseline, chi phí/1.000 requests và lỗi vượt SLO.
+- Tags/resource groups by service, environment, owner, and cost center; ALB/ACK/ECS/RDS/OSS/ARMS/SLS spend assigned to accountable owners.
+- Budgets and anomaly alerts; teams know how to inspect bills by region, service, and tags where supported.
+- Alerts on **quotas, disk, retention, and subscription renewals**; billing view permissions granted to right owners.
+- Safe policies for **orphan resources** (test RDS restores, snapshots, OSS versions, idle ECS, image digests) without deleting audit/DR assets.
+- Monthly efficiency reviews: peak vs. baseline utilization, cost per 1,000 requests, and SLO breaches.
 
-Các khoản **backup/restore và game day** có thể phát sinh phí RDS instance mới, OSS storage, egress và công cụ monitoring; phải dự toán riêng thay vì giả định “dịch vụ backup miễn phí”.
+**Backups/restores and game days** generate charges for temporary RDS instances, OSS storage, egress, and monitoring; budget for them explicitly rather than assuming "backups are free".
 
 ## 13. Operational readiness gate: Go / Conditional Go / No-Go
 
-Một bộ tiêu chí có giá trị khi có **bằng chứng kiểm chứng được, owner và hạn khắc phục**. Bảng dưới chia ba mức:
+Gates matter only with **verifiable evidence, owners, and due dates**. Three severity tiers:
 
-- **P0 / Hard gate:** thiếu điều kiện sẽ không được mở production traffic, trừ khi có quy trình exception khẩn cấp được cấp có thẩm quyền phê duyệt và kiểm soát rủi ro cụ thể.
-- **P1 / Required:** phải đạt trước khi kết thúc hypercare; chỉ Conditional Go nếu business/security/platform cùng chấp nhận rủi ro, có workaround và deadline.
-- **P2 / Improvement:** có thể hoàn thiện theo kế hoạch sau launch, nhưng vẫn phải có owner và ngày review.
+- **P0 / Hard gate:** missing item blocks production traffic unless an authorized formal emergency exception grants specific risk controls.
+- **P1 / Required:** must pass before exiting hypercare; allows Conditional Go only if business/security/platform accept residual risk with a workaround and deadline.
+- **P2 / Improvement:** may complete post-launch on schedule, still requiring an owner and review date.
 
-| Nhóm kiểm tra | Tiêu chí nghiệm thu | Mức ví dụ | Bằng chứng |
+| Check category | Acceptance criterion | Example tier | Evidence |
 | --- | --- | --- | --- |
-| **Ownership** | Có engineering owner, business owner, production owner và người trực dự phòng | P0 | Service catalog + on-call roster đã test |
-| **Business acceptance** | User journey, API contract, data integrity và sign-off nghiệp vụ | P0 | Test report/UAT |
-| **Monitoring** | Có dashboard SLI, logs, trace, cảnh báo service-down/5xx và alert test thật | P0 | Dashboard link + alert delivery evidence |
-| **Incident handling** | SEV classification, escalation và runbook xử lý sự cố chính | P0 | Game day record + contact test |
-| **Deployment safety** | Artifact/digest được scan, change plan, canary, rollback từng thử | P0 | Pipeline evidence + rollout/rollback drill |
-| **Data protection** | Backup đủ phạm vi, restore drill thành công trong RPO/RTO đã phê duyệt | P0 | Backup/restore report |
-| **Security** | RAM/RBAC ít quyền, secret management, TLS, không còn critical finding mở chưa xử lý | P0 | Access review + scan report |
-| **Dependency readiness** | RDS/MQ/OSS failure mode, timeouts, retry/backpressure/idempotency rõ | P0 | Fault injection results/runbooks |
-| **Capacity** | Load test peak, replica/quota headroom, autoscaling tested | P1 | Load test, HPA/DB capacity report |
-| **Runbook quality** | Người trực mới chạy được diagnostic path bằng quyền của họ | P1 | Shadow/on-call drill evidence |
-| **Change management** | Lịch change, phê duyệt, release notes, freeze và communication | P1 | Change ticket + approval log |
+| **Ownership** | Engineering, business, production owners, and backup on-call assigned | P0 | Service catalog + tested on-call roster |
+| **Business acceptance** | User journeys, API contracts, data integrity, and business sign-off | P0 | Test/UAT report |
+| **Monitoring** | SLI dashboards, logs, traces, service-down/5xx alerts, live alert test | P0 | Dashboard links + alert delivery proof |
+| **Incident handling** | SEV matrix, escalation, and core incident runbooks | P0 | Game day log + contact test |
+| **Deployment safety** | Scanned artifacts/digests, change plan, canary, tested rollback | P0 | Pipeline logs + rollout/rollback drill |
+| **Data protection** | Scoped backups; restore drill passed within approved RPO/RTO | P0 | Backup/restore drill report |
+| **Security** | Least-privilege RAM/RBAC, secret management, TLS, zero open criticals | P0 | Access review + scan report |
+| **Dependency readiness** | RDS/MQ/OSS failure modes, timeouts, retry/backpressure/idempotency clear | P0 | Fault-injection results/runbooks |
+| **Capacity** | Peak load test, replica/quota headroom, autoscaling tested | P1 | Load test, HPA/DB capacity report |
+| **Runbook quality** | New on-call executes diagnostic steps using own permissions | P1 | Shadow/on-call drill evidence |
+| **Change management** | Change schedule, approvals, release notes, freezes, comms | P1 | Change ticket + approval log |
 | **Cost ownership** | Budget owner, quota/renewal alerts, resource tags | P1 | Cost dashboard |
-| **Hypercare** | Lịch hỗ trợ tăng cường, điều kiện thoát, chuyển giao backlog | P1 | Handover plan |
-| **Documentation** | ADR, dependency graph, API/schema, dashboard, runbooks liên kết | P1 | Document repository review |
-| **Continuous improvements** | Recording rules, automation OOS, chaos drills định kỳ | P2 | Backlog và owner |
+| **Hypercare** | Heightened support roster, exit criteria, backlog handover | P1 | Handover plan |
+| **Documentation** | ADRs, dependency graph, APIs/schemas, dashboards, linked runbooks | P1 | Doc repository review |
+| **Continuous improvements** | Recording rules, OOS automation, recurring chaos drills | P2 | Owned backlog |
 
-### 13.1. Quy tắc ra quyết định
+### 13.1. Decision rules
 
 ```mermaid
 flowchart TD
-    A["Readiness review"] --> B{"Có hard gate P0 FAIL?"}
+    A["Readiness review"] --> B{"Any P0 hard gate FAIL?"}
     B -->|Yes| N["NO-GO / escalate formal exception"]
-    B -->|No| C{"Có P1 FAIL?"}
+    B -->|No| C{"Any P1 FAIL?"}
     C -->|No| G["GO: approve with evidence"]
     C -->|Yes| D{"Risk accepted + mitigation<br/>owner + deadline + extra monitoring?"}
     D -->|No| N
@@ -638,56 +638,56 @@ flowchart TD
     E --> F["Review open risks on deadline"]
 ```
 
-**Không biến Conditional Go thành No-Go bị né tránh:** ngoại lệ chỉ hợp lệ khi xác định rõ impact, thời hạn và người có thẩm quyền phê duyệt; một P0 như không có người ứng cứu hoặc không thể restore dữ liệu quan trọng không nên được bỏ qua chỉ vì deadline kinh doanh.
+**Never turn Conditional Go into a disguised No-Go bypass:** exceptions require explicit impact, expiry, and executive sign-off; P0 gaps like zero on-call coverage or unrestorable critical data must not be waived merely for launch deadlines.
 
-### 13.2. Dấu hiệu chứng minh readiness thay vì checklist trên giấy
+### 13.2. Signals proving readiness beyond paper checklists
 
-- Người **không tham gia phát triển** chẩn đoán được sự cố bằng quyền được cấp và runbook.
-- Gửi một alert test, primary nhận và acknowledge; khi không xử lý thì secondary/escalation nhận theo quy tắc.
-- Deploy canary có người theo dõi, stop/rollback đúng trigger và xác nhận dữ liệu không hỏng.
-- Restore thử vào môi trường cô lập, đo thời gian và mất dữ liệu **bằng số liệu**.
-- Business owner xác nhận luồng giao dịch khôi phục và không bị duplicate/queue sai.
-- Một OpsItem/change ticket có owner, trạng thái, time stamps, phê duyệt và lịch theo dõi.
+- An engineer **outside the dev team** diagnoses a fault using only their granted permissions and the runbook.
+- A test alert fires, primary receives and acks, and non-ack escalates to secondary per rules.
+- Canary deployment runs with live watch, trips stop/rollback on trigger, and leaves data uncorrupted.
+- Isolated restore drill runs, measuring recovery duration and data loss **quantitatively**.
+- Business owner confirms transactions recover with zero duplicates or stuck queues.
+- OpsItem/change tickets carry owners, timestamps, approvals, and follow-up dates.
 
-## 14. Quy trình bàn giao theo giai đoạn
+## 14. Phased handover workflow
 
-### 14.1. Chuẩn bị trước buổi bàn giao
+### 14.1. Pre-handover preparation
 
-Service team hoàn thiện service catalog, dependency map, dashboards, SLO, runbooks, change/rollback, backup/restore, cost/ownership và security evidence. SRE/platform kiểm tra quyền truy cập thật; business owner xác nhận mức độ ảnh hưởng và RPO/RTO. Không đặt buổi “training” thành hoạt động thay cho kiểm thử.
+The service team completes the service catalog, dependency map, dashboards, SLOs, runbooks, change/rollback docs, backup/restore drills, cost/ownership tags, and security evidence. SRE/platform verifies live access rights; business owners confirm impact tiers and RPO/RTO. Never let a passive "training slide deck" substitute for hands-on testing.
 
-### 14.2. Walkthrough và shadowing
+### 14.2. Walkthrough and shadowing
 
-Một trình tự minh họa:
+Illustrative sequence:
 
-| Mốc | Hoạt động | Ai chịu trách nhiệm |
+| Milestone | Activity | Owner |
 | --- | --- | --- |
-| T−14 ngày | Freeze cấu trúc runbook, đo SLO baseline, lập danh sách P0/P1 | Service lead |
-| T−10 ngày | Review architecture, IAM/RBAC, database/queue dependencies | Service + SRE + Security |
-| T−7 ngày | Restore drill và rollback canary trên staging | SRE + DBA + Dev |
-| T−5 ngày | On-call/alert routing test, shadow incident exercise | Production owner |
-| T−3 ngày | Review các findings P0/P1, quota/budget, support tickets | Go-live committee |
-| T−1 ngày | Chốt change window, baseline, contacts và decision log | Incident/change coordinator |
-| T0 | Go-live theo approval, theo dõi SLO và nghiệp vụ | Release commander |
-| T+1 đến T+7 | Hypercare, theo dõi incidents, thu thập regression | Service + SRE |
-| T+7 | Exit hypercare nếu tiêu chí đạt, chuyển sang support thường nhật | Production owner + Business owner |
+| T−14 days | Freeze runbook structure, baseline SLOs, list P0/P1 items | Service lead |
+| T−10 days | Review architecture, IAM/RBAC, DB/queue dependencies | Service + SRE + Security |
+| T−7 days | Restore drill and canary rollback on staging | SRE + DBA + Dev |
+| T−5 days | On-call/alert routing test, shadow incident drill | Production owner |
+| T−3 days | Review P0/P1 findings, quotas/budgets, support tickets | Go-live committee |
+| T−1 day | Lock change window, baselines, contacts, decision log | Incident/change coordinator |
+| T0 | Approved Go-live, track SLOs and business metrics | Release commander |
+| T+1 to T+7 | Hypercare, incident watch, collect regressions | Service + SRE |
+| T+7 | Exit hypercare if criteria met; transition to steady-state support | Production owner + Business owner |
 
-Các mốc thời gian là **ví dụ**, không phải quy định chung. Với hệ thống critical hoặc migration dữ liệu phức tạp có thể cần diễn tập dài hơn; với thay đổi nhỏ có thể áp quy trình rút gọn có kiểm soát.
+Timelines are **examples**, not universal rules. Critical systems or complex data migrations need longer drills; minor releases may use streamlined controlled paths.
 
-### 14.3. Hypercare: hỗ trợ tăng cường có điểm kết thúc
+### 14.3. Hypercare: time-bounded heightened support with clear exit criteria
 
-Trong hypercare:
+During hypercare:
 
-- Có kênh làm việc và trực dev/SRE chung; cập nhật incident từng ngày hoặc theo mức độ tác động.
-- Theo dõi p95/p99, 5xx, MQ backlog, DB connection/locks, crash loops, cost spikes và feedback nghiệp vụ.
-- Ghi nhận **tất cả vấn đề còn mở** bằng ticket, owner, severity, workaround, due date.
-- Review đầu ra thực: số đơn hợp lệ, trạng thái thanh toán/fulfillment, tính nhất quán với OSS artifacts.
-- Giảm dần quyền can thiệp của người không trực, chuyển ownership sang các nhóm đã nhận.
+- Maintain a shared dev/SRE war channel and roster; summarize incidents daily or by impact.
+- Watch p95/p99, 5xx, MQ backlog, DB connections/locks, crash loops, cost spikes, and business feedback.
+- Track **every open issue** via ticket, owner, severity, workaround, and due date.
+- Audit real outputs: valid orders, payment/fulfillment states, and OSS artifact consistency.
+- Taper off non-on-call intervention rights as ownership transfers cleanly to steady-state teams.
 
-**Tiêu chí thoát hypercare** là kết quả đo và sự đồng thuận rõ ràng, ví dụ: không còn P0/P1 chưa mitigated, SLO đạt trong cửa sổ quan sát đã thỏa thuận, runbooks/alerts được cập nhật, on-call duy trì được mà không cần người triển khai trực tiếp; không đơn giản dựa vào “đã qua bảy ngày”.
+**Hypercare exit criteria** rely on measured data and explicit sign-off—zero unmitigated P0/P1s, SLOs met across the agreed window, updated runbooks/alerts, and on-call self-sufficiency without original builders—never merely "seven days elapsed".
 
-## 15. Bộ mẫu hồ sơ bàn giao thực tế
+## 15. Practical handover document templates
 
-### 15.1. Mẫu phiếu chấp thuận hỗ trợ sản xuất
+### 15.1. Production support acceptance form
 
 ```yaml
 handover:
@@ -721,12 +721,12 @@ handover:
     businessApprover: "<role>"
 ```
 
-**Đây là hồ sơ giả định**. Giá trị `internal://` chỉ là placeholder, không phải URI được hệ thống xử lý. Không lưu token, RDS credentials, kubeconfig hoặc dữ liệu khách hàng trong bản ghi chấp thuận. Cần có chữ ký/approval và lịch sử thay đổi thật trong hệ thống quản lý ticket/phê duyệt.
+**This is a hypothetical record**. `internal://` values are placeholders, not actionable URIs. Keep tokens, RDS credentials, kubeconfigs, and customer data out of sign-off records. Capture genuine approvals and audit history in your ticketing/governance tool.
 
-### 15.2. Mẫu runbook hoàn chỉnh cho một triệu chứng
+### 15.2. Complete symptom-driven runbook template
 
 ```markdown
-# Runbook: orders-api 5xx tăng sau deployment
+# Runbook: orders-api 5xx increase after deployment
 
 Owner: SRE Orders (primary), Team Orders (SME)
 Severity: SEV-2; raise to SEV-1 if >50% of valid requests fail
@@ -763,118 +763,118 @@ call vendor support with masked diagnostics when relevant.
 Link incident, timeline, mitigation, postmortem and runbook revision.
 ```
 
-**Tài liệu runbook cần tránh lệnh phá hủy không có guardrail.** Có thể kèm `kubectl get`, truy vấn read-only hoặc thao tác OOS đã được phê duyệt. Lệnh thay đổi traffic, scale xuống 0, restore hoặc xóa dữ liệu phải có precondition/approval, rollback và audit.
+**Runbooks must exclude unguarded destructive commands.** Include `kubectl get`, read-only queries, or approved OOS actions. Commands shifting traffic, scaling to zero, restoring, or deleting data require preconditions, approvals, rollbacks, and audit trails.
 
-### 15.3. Mẫu bảng bằng chứng và quyết định
+### 15.3. Evidence and decision tracker template
 
-| ID | Tiêu chí | Trạng thái | Bằng chứng | Owner | Ngày đến hạn |
+| ID | Criterion | Status | Evidence | Owner | Due date |
 | --- | --- | --- | --- | --- | --- |
-| RDY-01 | On-call alert delivery và escalation PASS | PASS | `INC-TEST-001` | SRE Orders | — |
-| RDY-02 | RDS restore trong RTO/RPO | PASS | `DR-TEST-004` | DBA | — |
+| RDY-01 | On-call alert delivery and escalation PASS | PASS | `INC-TEST-001` | SRE Orders | — |
+| RDY-02 | RDS restore within RTO/RPO | PASS | `DR-TEST-004` | DBA | — |
 | RDY-03 | ACK rollback + schema compatibility | PASS | `CHG-TEST-014` | Team Orders | — |
-| RDY-04 | MQ backlog alert và playbook | OPEN/P1 | `OPS-024` | SRE Orders | 2026-12-05 |
+| RDY-04 | MQ backlog alert and playbook | OPEN/P1 | `OPS-024` | SRE Orders | 2026-12-05 |
 | RDY-05 | Critical CVE/secret scan | PASS | `SEC-REV-006` | Security | — |
 
-Trong hệ thống thật, trạng thái phải được **liên kết tới artifact và bài kiểm tra có thể kiểm chứng**, không chỉ chữ PASS do người tạo checklist tự đánh dấu.
+In real systems, statuses must **link to verifiable artifacts and test runs**, not just self-checked PASS text.
 
-## 16. Bài thực hành và diễn tập
+## 16. Hands-on exercises and drills
 
-Các bài thực hành chỉ chạy trên **ACK/RDS/OSS/ApsaraMQ thử nghiệm** có quyền hợp lệ. Không tạo lỗi cố ý trên production, không lộ dữ liệu thật, không tự kích hoạt restore/cắt traffic hoặc thay IAM thực mà chưa có phê duyệt. Kiểm tra phí tài nguyên phát sinh và dọn môi trường lab sau khi hoàn tất.
+Run exercises strictly in **sandbox ACK/RDS/OSS/ApsaraMQ environments** under valid permissions. Never inject faults into production, expose real data, or execute unapproved restores, traffic cuts, or IAM changes. Watch resource costs and clean up lab environments afterward.
 
-### Bài A — Viết service catalog và RACI
+### Exercise A — Draft service catalog and RACI
 
-1. Vẽ đường đi request từ ALB tới Java API, RDS/PolarDB, OSS và ApsaraMQ; đánh dấu region/zone/VPC.
-2. Điền bảng catalog (owner, tier, dependencies, SLO, runbooks, links, image digest, data protection).
-3. Lập RACI cho incident SEV-1, normal release, DB restore, security incident và quota/budget.
-4. Cho một người **không tham gia làm bài** tìm đúng dashboard/logs và chủ sở hữu trong vòng 5 phút; ghi lại thiếu sót.
-5. Đảm bảo tài liệu không chứa credentials hoặc dữ liệu khách hàng.
+1. Trace request flow from ALB to Java API, RDS/PolarDB, OSS, and ApsaraMQ; label region/zones/VPC.
+2. Fill the catalog table (owners, tier, dependencies, SLOs, runbooks, links, image digest, data protection).
+3. Build a RACI for SEV-1 incidents, normal releases, DB restores, security incidents, and quotas/budgets.
+4. Ask someone **uninvolved in building it** to find the right dashboards/logs and owners within 5 minutes; note gaps.
+5. Confirm zero credentials or customer data appear in the docs.
 
-### Bài B — Kiểm chứng alert/on-call
+### Exercise B — Verify alerting and on-call
 
-1. Trên môi trường test, cấu hình ARMS/Prometheus alert phù hợp với service demo và on-call schedule giả lập.
-2. Tạo một điều kiện test (ví dụ endpoint trả 5xx có kiểm soát) và đo **MTTD** (time to detect), **MTTA** (time to acknowledge).
-3. Cố ý để primary không acknowledge trong bài diễn tập; xác minh alert escalation đến secondary theo policy.
-4. Tắt điều kiện lỗi, kiểm tra recovery notification và kết thúc incident đúng cách.
-5. Nếu cố tình tắt monitoring, xác minh có cảnh báo **mất target/no data**, không cho rằng dashboard trống nghĩa dịch vụ khỏe.
+1. In test, configure ARMS/Prometheus alerts for a demo service and a mock on-call schedule.
+2. Trigger a controlled test fault (e.g., 5xx endpoint) and measure **MTTD** (time to detect) and **MTTA** (time to acknowledge).
+3. Intentionally leave primary unacknowledged during the drill and verify escalation reaches secondary per policy.
+4. Clear the fault, verify recovery notifications, and close the incident cleanly.
+5. Intentionally halt monitoring and verify **missing target/no-data** alerts fire rather than treating blank charts as healthy.
 
-### Bài C — Diễn tập deploy và rollback
+### Exercise C — Deploy and rollback drill
 
-1. Build hai image an toàn, tag theo commit và ghi digest trên ACR; tạo manifest staging và service API có business smoke test.
-2. Deploy canary version B với đường lỗi có thể bật bằng test config, đo error rate/p99 và business success.
-3. Khi vượt rollback trigger, thực thi rollback **qua nguồn GitOps** hoặc quy trình release đã duyệt; kiểm tra Pod imageID và data schema compatibility.
-4. Ghi thời gian dừng rollout, thời gian khôi phục SLI và các trường hợp message đã gửi/DB đã commit không được “undo” bằng image.
-5. Đánh giá liệu người trực mới có thể xử lý theo runbook mà không cần developer hướng dẫn riêng hay không.
+1. Build two safe images, tag by commit, record ACR digests, and prepare staging manifests plus business smoke tests.
+2. Deploy canary version B with a toggleable test fault; measure error rate/p99 and business success.
+3. Upon tripping rollback triggers, execute rollback **through GitOps** or approved release process; verify Pod `imageID` and schema compatibility.
+4. Measure rollout halt time, SLI recovery time, and identify sent messages or committed DB writes not undone by image rollback.
+5. Evaluate whether a new responder can run the recovery purely from the runbook without developer coaching.
 
-### Bài D — Backup và restore có đo RPO/RTO
+### Exercise D — Backup and restore measuring RPO/RTO
 
-1. Tạo vài đơn hàng và object OSS giả có timestamp/checksum, sao lưu RDS/PVC theo môi trường test.
-2. Restore RDS vào **instance cô lập** từ backup phù hợp, restore ACK manifests/PVC vào namespace test.
-3. Nếu OSS versioning bật, khôi phục một object từ previous version và đo khả năng đọc lại.
-4. Kiểm tra order record, attachment, MQ processing, data consistency; đo actual RPO/RTO.
-5. Xác định các bước thủ công, quyền thiếu, DB schema/version mismatch hoặc chi phí phát sinh. Không ghi PASS khi chưa xác minh nghiệp vụ.
+1. Seed dummy orders and OSS objects with timestamps/checksums; back up RDS/PVCs in test.
+2. Restore RDS into an **isolated instance** from backup; restore ACK manifests/PVCs into a test namespace.
+3. With OSS versioning on, recover a previous object version and verify readability.
+4. Check order records, attachments, MQ processing, and data consistency; record measured RPO/RTO.
+5. Document manual steps, missing permissions, DB schema/version mismatches, and extra costs. Never mark PASS before verifying business integrity.
 
-### Bài E — Game day sự cố ngoài giờ
+### Exercise E — After-hours game day
 
-1. Giả lập lúc 02:00 UTC người dùng báo **đặt hàng treo** dù API HTTP trả `202`. Tạo queue backlog trong môi trường test.
-2. Cho người trực kiểm tra API p99, MQ queue age/DLQ, consumer errors, DB locks và recent release.
-3. Yêu cầu IC phân loại severity theo tác động **nghiệp vụ**, không chỉ HTTP success.
-4. Đề xuất mitigation: tạm giảm nhận đơn, tăng consumer có kiểm soát, pause retry storm, dead-letter/manual reconciliation; không replay bừa gây duplicate.
-5. Ghi incident timeline, update stakeholder, các action items và chỉnh sửa runbook dựa trên lỗi diễn tập.
+1. Simulate users reporting **orders hanging at 02:00 UTC** even as HTTP returns `202`. Seed a test queue backlog.
+2. Have on-call inspect API p99, MQ queue age/DLQ, consumer errors, DB locks, and recent releases.
+3. Require the IC to classify severity by **business impact**, not HTTP status alone.
+4. Propose mitigations: temporarily throttle order intake, scale consumers safely, stop retry storms, handle DLQ/manual reconciliation without reckless duplicate replays.
+5. Log timeline, stakeholder updates, action items, and runbook edits discovered during the drill.
 
-### Tiêu chí nghiệm thu bài thực hành
+### Exercise acceptance checklist
 
-- [ ] Có service catalog và bản đồ failure domains, đầy đủ owner/RACI/escalation.
-- [ ] Có SLO và dashboard với request rate, error, latency, Pod, DB và MQ; người trực tra cứu được.
-- [ ] Alert test được nhận bởi đúng người và escalated khi quá hạn; có bằng chứng.
-- [ ] Rollback được thực hiện trên staging/prod-like theo đúng source of truth, không làm hỏng dữ liệu/schema.
-- [ ] Có restore test với RPO/RTO **đo được** và xác nhận nghiệp vụ sau restore.
-- [ ] Có runbook an toàn, rõ quyền, thao tác đầu tiên, lệnh đọc, escalation và tiêu chí đóng.
-- [ ] Có review RAM/RBAC/secrets/image digest, capacity/quotas và budget owner.
-- [ ] Có quyết định GO/NO-GO hoặc CONDITIONAL GO với risks/owners/approval, không bỏ qua P0 tùy tiện.
-- [ ] Người tiếp nhận độc lập thực hiện được ít nhất một scenario mà không được nhắc riêng.
-- [ ] Tài nguyên và credentials test được dọn/thu hồi; audit và postmortem có link.
+- [ ] Service catalog and failure-domain map complete with owners/RACI/escalation.
+- [ ] SLOs and dashboards track request rate, errors, latency, Pods, DB, and MQ; verified navigable by on-call.
+- [ ] Test alerts delivered to right responders and escalated on timeout with evidence.
+- [ ] Staging/prod-like rollback executed via source of truth without breaking data/schemas.
+- [ ] Restore test executed with **measured** RPO/RTO and business-flow validation.
+- [ ] Runbook is safe, explicit on permissions, initial checks, read commands, escalation, and closure criteria.
+- [ ] RAM/RBAC/secrets/image digests, capacity/quotas, and budget owners reviewed.
+- [ ] GO/NO-GO or CONDITIONAL GO decision recorded with risks/owners/approvals, waiving zero P0s arbitrarily.
+- [ ] Independent receiver completes at least one scenario unassisted.
+- [ ] Test resources/credentials cleaned up; audits and postmortem linked.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-1. Vì sao `kubectl rollout status` thành công không đủ chứng minh hệ thống production ready?
-2. Bàn giao vận hành và business release acceptance khác nhau thế nào? Ai nên approve từng phần?
-3. Một developer nghỉ phép nhưng mọi alert chỉ gửi email người đó: bảng RACI đầy đủ có giải quyết lỗi này chưa?
-4. Khi API trả `202` thành công nhưng hàng nghìn đơn chưa xử lý, SLI nào cần có ngoài HTTP availability?
-5. SLO 99,9% trên một triệu request cho phép bao nhiêu request xấu? Vì sao không tự đổi số này thành thời gian downtime?
-6. Nếu p99 tăng, CPU chỉ 40%, bạn nên xem thêm những bảng điều khiển nào trên ACK/ARMS/RDS?
-7. Vì sao P0 “không có bài test restore” không nên trở thành Conditional Go không thời hạn?
-8. RTO khác RPO ở đâu? Một backup daily có bảo đảm RPO 15 phút không?
-9. ACK Backup Center có thể restore Kubernetes manifests, nhưng vì sao cần kiểm tra RDS/OSS/MQ và network endpoints riêng?
-10. Trong GitOps, vì sao dùng `kubectl rollout undo` thủ công có thể không phải rollback bền vững?
-11. Tại sao schema migration và event side effects làm rollback khó hơn việc đổi image digest?
-12. Nếu alert `up=0` không xuất hiện vì target biến mất khỏi discovery, cần kiểm tra thêm gì?
-13. Vì sao không nên cấp `cluster-admin` cho mọi người trực dù có tình huống ứng cứu khẩn cấp?
-14. Những thông tin nào cần có trong bản thông báo SEV-1, và vì sao không nên đưa raw logs chứa PII?
-15. Hypercare kết thúc sau bảy ngày có đủ chưa? Hãy nêu các tiêu chí dựa trên dữ liệu.
-16. Hãy phân biệt runbook hành động an toàn với script tự động restart mọi ECS khi CPU vượt ngưỡng.
-17. Một đợt DR restore mất 90 phút trong khi RTO là 60 phút: bạn ghi “PASS” hay “FAIL”, và những việc cần làm gì?
-18. Một cảnh báo 5xx đã gửi đến on-call nhưng không có notification recovery: nhóm vận hành phải kiểm tra đâu?
-19. Tại sao RDS restore thành công vẫn chưa chứng minh hệ thống đặt hàng đã phục hồi hoàn toàn?
-20. Một service có owner, dashboards và backup, nhưng không có người được cấp quyền đọc SLS/ARMS trong ca đêm: readiness bị thiếu ở hạng mục nào?
+1. Why is passing `kubectl rollout status` insufficient proof of production readiness?
+2. How do operational handover and business release acceptance differ, and who approves each?
+3. A developer goes on leave while all alerts email only them: does a complete RACI matrix fix this?
+4. When an API returns `202` yet thousands of orders sit unprocessed, what SLI is missing beyond HTTP availability?
+5. How many bad requests does a 99.9% SLO over one million requests permit, and why not blindly convert it to downtime minutes?
+6. If p99 spikes while CPU sits at 40%, which ACK/ARMS/RDS panels should you inspect next?
+7. Why should a P0 "missing restore test" never become an open-ended Conditional Go?
+8. How do RTO and RPO differ? Can a daily backup satisfy a 15-minute RPO?
+9. ACK Backup Center restores Kubernetes manifests, so why check RDS/OSS/MQ and network endpoints separately?
+10. Under GitOps, why is manual `kubectl rollout undo` rarely a durable rollback?
+11. Why do schema migrations and event side effects complicate rollbacks beyond swapping image digests?
+12. If `up=0` fails to fire because a target vanished from discovery, what else must be checked?
+13. Why should responders not receive `cluster-admin` even for emergencies?
+14. What belongs in a SEV-1 notice, and why omit raw logs containing PII?
+15. Is ending hypercare simply after seven days enough? List data-driven exit criteria.
+16. Contrast a safe operational runbook with a script auto-restarting every ECS whenever CPU crosses a threshold.
+17. A DR restore takes 90 minutes against a 60-minute RTO: mark "PASS" or "FAIL", and what actions follow?
+18. A 5xx alert paged on-call, yet no recovery notification arrived: where should operations investigate?
+19. Why does a successful RDS restore still leave end-to-end order placement unproven?
+20. A service has owners, dashboards, and backups, yet nobody has SLS/ARMS read permissions on night shifts: which readiness area failed?
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-Tham khảo các nguồn chính thức theo **edition, region, phiên bản SDK/ACK và thời điểm triển khai**:
+Consult official documentation tailored to **edition, region, SDK/ACK version, and deployment timing**:
 
-1. [Alibaba Cloud ARMS — Application monitoring](https://www.alibabacloud.com/help/en/arms/application-monitoring/user-guide/application/) — application health, trace, JVM, slow SQL và diagnostics.
-2. [Alibaba Cloud ARMS — Schedule Management](https://www.alibabacloud.com/help/en/arms/alarm-operation-center/create-scheduling-policies) — on-call schedule và route tới người trực.
-3. [Alibaba Cloud ARMS — Notification policies](https://www.alibabacloud.com/help/en/arms/alarm-operation-center/create-and-manage-notification-policies) — matching, silence, grouping và escalation.
-4. [Alibaba Cloud SLS — Alert OpsCenter](https://www.alibabacloud.com/help/en/sls/overview-of-alert-opscenter) — incident management và alert routing.
-5. [Alibaba Cloud OOS — What is OOS?](https://www.alibabacloud.com/help/en/oos/product-overview/introduction-to-oos) — Operations as Code và tasks/templates.
-6. [Alibaba Cloud OOS — Operation Center](https://www.alibabacloud.com/help/en/oos/user-guide/operation-and-maintenance-center/) — OpsItems, triage và trạng thái công việc.
-7. [Alibaba Cloud OOS — Monitoring and alerting](https://www.alibabacloud.com/help/en/oos/user-guide/application-management-monitoring-alarm-best-practices) — CloudMonitor application groups và alert.
-8. [Alibaba Cloud ACK — Application troubleshooting FAQ](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/faq-about-applications) — debug Pods/Deployments, events và logs.
-9. [Alibaba Cloud ACK — Application backup and restore](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/back-up-and-restore-applications-in-an-ack-cluster) — điều kiện và giới hạn khôi phục.
-10. [Alibaba Cloud ACK — Backup Center overview](https://www.alibabacloud.com/help/en/ack/distributed-cloud-container-platform-for-kubernetes/user-guide/backup-center-overview) — YAML/PVC/volume backups, migration và DR.
-11. [Alibaba Cloud ACK — Backup Center FAQ](https://www.alibabacloud.com/help/en/ack/distributed-cloud-container-platform-for-kubernetes/user-guide/faq-about-the-backup-center) — restore restrictions và network/SLB.
-12. [Alibaba Cloud RDS for MySQL — Restore full data](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/restore-full-data-of-an-apsaradb-rds-for-mysql-instance) — data/log backups và PITR.
-13. [Alibaba Cloud OSS — Versioning overview](https://www.alibabacloud.com/help/en/oss/user-guide/overview-78/) — bảo vệ object versions và billing.
-14. [Alibaba Cloud OSS — Lifecycle for object versions](https://www.alibabacloud.com/help/en/oss/user-guide/configure-lifecycle-rules-to-manage-object-versions) — retention và permanently deleted versions.
-15. [Kubernetes — Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) — rolling updates, rollout history và readiness.
-16. [Google SRE — Service Level Objectives](https://sre.google/workbook/implementing-slos/) — SLI/SLO, error budget và alerting.
-17. [Google SRE — Incident response](https://sre.google/workbook/incident-response/) — incident roles, triage, communication và postmortem.
+1. [Alibaba Cloud ARMS — Application monitoring](https://www.alibabacloud.com/help/en/arms/application-monitoring/user-guide/application/) — application health, traces, JVM, slow SQL, and diagnostics.
+2. [Alibaba Cloud ARMS — Schedule Management](https://www.alibabacloud.com/help/en/arms/alarm-operation-center/create-scheduling-policies) — on-call schedules and routing.
+3. [Alibaba Cloud ARMS — Notification policies](https://www.alibabacloud.com/help/en/arms/alarm-operation-center/create-and-manage-notification-policies) — matching, silences, grouping, and escalation.
+4. [Alibaba Cloud SLS — Alert OpsCenter](https://www.alibabacloud.com/help/en/sls/overview-of-alert-opscenter) — incident management and alert routing.
+5. [Alibaba Cloud OOS — What is OOS?](https://www.alibabacloud.com/help/en/oos/product-overview/introduction-to-oos) — Operations as Code and tasks/templates.
+6. [Alibaba Cloud OOS — Operation Center](https://www.alibabacloud.com/help/en/oos/user-guide/operation-and-maintenance-center/) — OpsItems, triage, and work statuses.
+7. [Alibaba Cloud OOS — Monitoring and alerting](https://www.alibabacloud.com/help/en/oos/user-guide/application-management-monitoring-alarm-best-practices) — CloudMonitor application groups and alerts.
+8. [Alibaba Cloud ACK — Application troubleshooting FAQ](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/faq-about-applications) — debugging Pods/Deployments, events, and logs.
+9. [Alibaba Cloud ACK — Application backup and restore](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/back-up-and-restore-applications-in-an-ack-cluster) — restore conditions and limitations.
+10. [Alibaba Cloud ACK — Backup Center overview](https://www.alibabacloud.com/help/en/ack/distributed-cloud-container-platform-for-kubernetes/user-guide/backup-center-overview) — YAML/PVC/volume backups, migration, and DR.
+11. [Alibaba Cloud ACK — Backup Center FAQ](https://www.alibabacloud.com/help/en/ack/distributed-cloud-container-platform-for-kubernetes/user-guide/faq-about-the-backup-center) — restore restrictions and network/SLB details.
+12. [Alibaba Cloud RDS for MySQL — Restore full data](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/restore-full-data-of-an-apsaradb-rds-for-mysql-instance) — data/log backups and PITR.
+13. [Alibaba Cloud OSS — Versioning overview](https://www.alibabacloud.com/help/en/oss/user-guide/overview-78/) — protecting object versions and billing.
+14. [Alibaba Cloud OSS — Lifecycle for object versions](https://www.alibabacloud.com/help/en/oss/user-guide/configure-lifecycle-rules-to-manage-object-versions) — retention and permanently deleted versions.
+15. [Kubernetes — Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) — rolling updates, rollout history, and readiness.
+16. [Google SRE — Service Level Objectives](https://sre.google/workbook/implementing-slos/) — SLIs/SLOs, error budgets, and alerting.
+17. [Google SRE — Incident response](https://sre.google/workbook/incident-response/) — incident roles, triage, communication, and postmortems.

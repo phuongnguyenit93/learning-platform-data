@@ -1,605 +1,605 @@
-# Cộng tác và lãnh đạo: Chia sẻ kiến thức để giảm phụ thuộc vào một cá nhân
+# Collaboration and Leadership: Sharing Knowledge to Reduce Single-Person Dependency
 
-Một nhóm phát triển có thể giao phần mềm đều đặn trong nhiều Sprint nhưng vẫn rất dễ bị gián đoạn: chỉ một người biết cách khôi phục dịch vụ, hiểu một quy tắc nghiệp vụ quan trọng, có thể duyệt thay đổi vào thành phần cốt lõi hoặc nắm toàn bộ lịch sử của quyết định kiến trúc. Khi người đó nghỉ phép, chuyển dự án hoặc bận xử lý sự cố, các công việc còn lại phải chờ. Đây là **rủi ro phụ thuộc tri thức vào một cá nhân**.
+A development team can ship software steadily for many Sprints yet remain fragile: only one person knows how to recover a service, understands a critical business rule, can approve changes to a core component, or holds the full history of architectural decisions. When that person takes leave, rotates off, or gets tied up in an incident, remaining work stalls. This is **single-person knowledge dependency risk**.
 
-Trong mô-đun **AGILE_DEVELOPMENT**, Agile hướng đến thích ứng bằng phản hồi sớm, bàn giao phần mềm có giá trị theo từng phần và cải tiến liên tục. Điều đó đòi hỏi nhóm có thể **hiểu, thay đổi, kiểm thử và vận hành** sản phẩm ngay cả khi một thành viên không sẵn sàng. Chia sẻ kiến thức làm giảm điểm nghẽn, hỗ trợ phối hợp trong Scrum/Kanban, mở rộng kỹ năng thực hành XP và duy trì khả năng giao hàng. Mục tiêu không phải biến mọi người thành chuyên gia của mọi lĩnh vực; mục tiêu là loại bỏ những điểm phụ thuộc nguy hiểm, giữ trách nhiệm rõ ràng và giúp kiến thức thiết yếu được sử dụng bởi nhiều người.
+In the **AGILE_DEVELOPMENT** module, Agile aims for adaptability through early feedback, incremental delivery of valuable software, and continuous improvement. That requires a team capable of **understanding, changing, testing, and operating** the product even when a member is unavailable. Knowledge sharing cuts bottlenecks, strengthens coordination in Scrum/Kanban, expands XP engineering skills, and protects delivery flow. The goal is not turning everyone into a master of every field; the goal is removing dangerous single points of failure, keeping accountability clear, and making essential knowledge usable by multiple people.
 
-Bài này tập trung vào cách nhận diện, ưu tiên và giảm phụ thuộc tri thức bằng những thực hành có thể kiểm chứng, từ lập bản đồ kiến thức đến lập trình cặp, tài liệu vận hành, diễn tập chuyển giao và đo hiệu quả.
+This lesson focuses on identifying, prioritizing, and reducing knowledge dependency through verifiable practices—from knowledge mapping to pairing, operational runbooks, handover drills, and measuring impact.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao kiến thức tập trung ở một người có thể làm chậm phản hồi, kéo dài thời gian giao phần mềm và tạo rủi ro vận hành.
-2. Phân biệt **người chịu trách nhiệm** với **người duy nhất có khả năng thực hiện**, cũng như kiến thức đã được ghi lại với năng lực thực sự đã được thực hành.
-3. Lập bản đồ các luồng công việc quan trọng, đánh giá điểm phụ thuộc và ưu tiên chia sẻ kiến thức dựa trên tác động.
-4. Chọn cách chia sẻ phù hợp: pairing, review mang tính hướng dẫn, cùng xử lý sự cố, tài liệu ngắn, hướng dẫn thao tác, diễn tập và luân phiên nhiệm vụ.
-5. Thiết kế kế hoạch chuyển giao tăng dần gắn với user story, Definition of Done, Scrum, Kanban và thực hành kỹ thuật XP.
-6. Kiểm chứng rằng nhóm đã **giảm thời gian chờ và tăng khả năng tự xử lý** mà vẫn giữ chất lượng, quyền truy cập phù hợp và nhịp làm việc bền vững.
+1. Explain why knowledge concentrated in one person slows feedback, stretches delivery times, and creates operational risk.
+2. Distinguish **the accountable owner** from **the only person able to execute**, as well as written documentation from genuinely practiced capability.
+3. Map critical workflows, assess dependency hotspots, and prioritize knowledge sharing by impact.
+4. Choose suitable sharing methods: pairing, instructional reviews, co-handling incidents, concise docs, runbooks, drills, and task rotation.
+5. Design an incremental handover plan tied to user stories, Definition of Done, Scrum, Kanban, and XP engineering practices.
+6. Verify that the team **reduced wait times and boosted self-sufficiency** while preserving quality, least-privilege access, and sustainable pace.
 
-## 2. Vấn đề: một chuyên gia trở thành điểm nghẽn như thế nào?
+## 2. The Problem: How One Expert Becomes a Bottleneck
 
-Hãy hình dung nhóm có năm người xây nền tảng đặt hàng. Một kỹ sư lâu năm hiểu chi tiết quá trình thanh toán; mỗi pull request liên quan thanh toán đều cần người này giải thích, review hoặc triển khai. Lúc bình thường, nhóm vẫn giao tính năng đều đặn. Nhưng khi người này vắng mặt:
+Picture a five-person team building an ordering platform. One veteran engineer knows payment flows inside out; every payment pull request needs them to explain, review, or deploy. Normally, the team ships steadily. Yet whenever they are away:
 
-- Một bug liên quan giao dịch bị chặn vì không ai biết tái hiện tình huống hoàn tiền.
-- Một story đã viết xong chờ review nhiều ngày.
-- Nhóm trực vận hành không xác định được sự kiện nào an toàn để xử lý lại.
-- Product Owner phải dời lịch thử tính năng với khách vì chưa thể chứng minh luồng thanh toán đã hoạt động đúng.
+- A transaction bug stalls because nobody knows how to reproduce refund edge cases.
+- Finished stories sit waiting days for review.
+- On-call ops cannot tell which failed events are safe to replay.
+- The Product Owner delays customer trials because no one can verify the payment flow works end to end.
 
-Vấn đề nằm ở **hệ thống chia sẻ năng lực**, không phải ở việc chuyên gia đó làm việc tốt hay kém. Người giỏi thường trở thành nơi mọi người tìm đến vì họ đã giải quyết nhiều vấn đề trước đây. Nếu nhóm và tổ chức không tạo điều kiện để tri thức lan rộng, thành công trước đó vô tình tạo thành nút cổ chai.
+The root cause lies in the **capability-sharing system**, not whether the specialist works well or poorly. Capable people naturally become go-to contacts because they solved past problems. If the team and organization fail to spread knowledge, past success unintentionally builds a bottleneck.
 
-### 2.1. Những dạng kiến thức có thể tập trung
+### 2.1. Types of Knowledge That Can Concentrate
 
-| Loại kiến thức | Ví dụ | Điều có thể xảy ra nếu chỉ một người nắm giữ |
+| Knowledge Type | Example | What Happens If Only One Person Holds It |
 | --- | --- | --- |
-| **Nghiệp vụ** | Quy tắc xác nhận/hoàn tiền, điều kiện hủy đơn, trường hợp ngoại lệ | Nhóm sửa đúng mã nhưng sai ý nghĩa nghiệp vụ; yêu cầu phải chờ giải đáp |
-| **Kiến trúc và lịch sử quyết định** | Vì sao tách một dịch vụ, điều kiện tương thích API | Nhóm lặp lại giải pháp từng thất bại hoặc thay đổi gây tác dụng phụ |
-| **Mã nguồn và kiểm thử** | Vị trí xử lý retry, cách tái hiện lỗi hiếm | Story phụ thuộc một người để debug và review |
-| **Vận hành** | Cách kiểm tra log, giám sát, khôi phục và rollback | Sự cố kéo dài vì không ai biết thao tác an toàn |
-| **Hệ thống và công cụ** | Quy trình build, cấu hình pipeline, dependency đặc biệt | Không thể triển khai hoặc tạo môi trường thử |
-| **Quan hệ và phối hợp** | Ai phê duyệt thay đổi nghiệp vụ, kênh nhận phản hồi khách hàng | Quyết định chậm, các bên trao đổi thiếu bối cảnh |
+| **Business rules** | Approval/refund rules, cancellation conditions, exceptions | Team writes syntactically clean code with wrong business logic; work pauses waiting for answers |
+| **Architecture & decision history** | Why a service was split, API compatibility constraints | Team repeats failed approaches or triggers side effects |
+| **Codebase & testing** | Where retries happen, how to reproduce rare bugs | Stories depend on one person to debug and review |
+| **Operations** | How to read logs, monitor, recover, and roll back | Incidents drag on because no one knows safe recovery steps |
+| **Systems & tooling** | Build steps, pipeline config, special dependencies | Cannot deploy or spin up test environments |
+| **Relationships & coordination** | Who approves business changes, customer feedback channels | Slow decisions; parties talk past each other without context |
 
-Không phải loại kiến thức nào cũng cần nhân rộng đến toàn nhóm. Tuy nhiên, các thao tác **cần thực hiện thường xuyên**, **liên quan đến an toàn/đúng đắn**, hoặc **khó trì hoãn khi sự cố xảy ra** thường nên có người dự phòng và nguồn hướng dẫn đáng tin cậy.
+Not every piece of knowledge needs spreading to the whole team. However, operations that are **performed frequently**, **affect safety/correctness**, or **cannot wait during incidents** generally warrant trained backups and trustworthy guides.
 
-### 2.2. Phân biệt các khái niệm dễ nhầm
+### 2.2. Distinguishing Easily Confused Concepts
 
-| Khái niệm | Ý nghĩa | Lưu ý |
+| Concept | Meaning | Note |
 | --- | --- | --- |
-| **Chuyên môn sâu** | Có một người hiểu lĩnh vực tốt hơn nhiều người khác | Là tài sản quý, không cần làm mất vai trò chuyên gia |
-| **Trách nhiệm rõ ràng** | Có người chịu trách nhiệm chính cho kết quả/quyết định | Không đồng nghĩa chỉ người đó được phép hiểu hay thực hiện |
-| **Phụ thuộc tri thức** | Người khác không thể tiến lên nếu thiếu lời giải thích hoặc kỹ năng của một cá nhân | Cần đánh giá theo công việc cụ thể và khả năng thực hành |
-| **Tài liệu hóa** | Kiến thức đã được ghi ra để tra cứu | Chưa bảo đảm người khác có thể làm đúng trong thực tế |
-| **Chia sẻ kiến thức hiệu quả** | Người khác hiểu bối cảnh và có thể áp dụng, giải thích, sửa hoặc vận hành an toàn | Cần cơ hội làm thử và kiểm chứng |
-| **Tính linh hoạt của nhóm** | Nhóm có thể phối hợp và chuyển hướng khi ưu tiên thay đổi | Không yêu cầu mọi thành viên thành thạo mọi công nghệ |
+| **Deep expertise** | One person understands a domain far deeper than peers | A valuable asset; no need to erase specialist roles |
+| **Clear accountability** | Someone bears primary ownership for outcomes/decisions | Does not mean only that person may understand or execute |
+| **Knowledge dependency** | Others cannot move forward without one individual's explanation or skill | Must be assessed by concrete tasks and hands-on capability |
+| **Documentation** | Knowledge written down for reference | Does not prove others can execute accurately in reality |
+| **Effective knowledge sharing** | Others grasp context and can safely apply, explain, fix, or operate | Requires hands-on practice and verification |
+| **Team flexibility** | Team can coordinate and pivot when priorities shift | Does not require every member to master every technology |
 
-Thuật ngữ **bus factor** (còn gọi **truck factor**) thường mô tả rủi ro một dự án bị gián đoạn nghiêm trọng nếu mất đi một số rất ít người giữ kiến thức quan trọng. Đây là cách nói gợi mở để thảo luận, **không phải thước đo chuẩn xác duy nhất**: việc “có hai người từng đọc tài liệu” chưa chứng minh hệ thống đã an toàn khi một người vắng mặt.
+The term **bus factor** (or **truck factor**) describes the risk of severe disruption if a few key people leave or become unavailable. It is a conversation starter, **not a sole exact metric**: "two people once read the wiki" never proves the system stays safe when someone is out.
 
-## 3. Nhận diện phụ thuộc trước khi chọn giải pháp
+## 3. Identify Dependencies Before Picking Solutions
 
-Không nên bắt đầu bằng yêu cầu “mỗi người viết thêm mười trang wiki”. Trước hết, cần hiểu **công việc nào bị chặn, vì sao, với tác động lớn đến đâu**.
+Do not start by demanding "everyone write ten more wiki pages." First understand **what work stalls, why, and how big the impact is**.
 
-### 3.1. Vẽ bản đồ luồng công việc quan trọng
+### 3.1. Map Critical Workflows
 
-Chọn ba đến năm luồng ảnh hưởng trực tiếp đến khả năng giao giá trị, ví dụ:
+Pick three to five flows directly affecting value delivery, such as:
 
-1. Sửa và phát hành chức năng đăng nhập.
-2. Xử lý giao dịch thanh toán lỗi.
-3. Tạo môi trường kiểm thử cho bản phát hành.
-4. Triển khai và quay lại phiên bản trước khi có sự cố.
-5. Giải thích điều kiện nghiệp vụ để viết tiêu chí chấp nhận cho story.
+1. Fixing and releasing login features.
+2. Handling failed payment transactions.
+3. Spinning up test environments for releases.
+4. Deploying and rolling back during incidents.
+5. Clarifying business conditions to write story acceptance criteria.
 
-Với từng luồng, ghi: **đầu vào, các bước chính, vị trí mã/công cụ, rủi ro, người từng thực hiện, người có thể dự phòng và bằng chứng**.
+For each flow, record: **inputs, key steps, code/tool locations, risks, who has done it, potential backups, and verification evidence**.
 
-Ví dụ bản đồ ban đầu của nhóm đặt hàng:
+Example initial map for an ordering team:
 
-| Luồng công việc | Người đang xử lý chính | Khả năng dự phòng hiện tại | Dấu hiệu phụ thuộc | Tác động khi gián đoạn |
+| Workflow | Primary Handler | Current Backup Readiness | Signs of Dependency | Impact If Disrupted |
 | --- | --- | --- | --- | --- |
-| Kiểm tra lỗi webhook thanh toán | Mai | Nam chỉ từng xem demo | Câu hỏi và bug đều đợi Mai | Cao: khách có thể gặp sai trạng thái đơn |
-| Phát hành ứng dụng web | Linh | Mai từng cùng thao tác | Runbook cũ, có thao tác thủ công | Trung bình: trễ lịch phát hành |
-| Viết tiêu chí chấp nhận cho hoàn tiền | Đại diện nghiệp vụ | Product Owner hiểu một phần | Quy tắc ngoại lệ chủ yếu trao đổi miệng | Cao: nguy cơ sai nghiệp vụ |
-| Cập nhật giao diện lịch sử đơn | Nam | Linh có thể xử lý | Có test và hướng dẫn tương đối đủ | Thấp: nhóm dễ phối hợp |
+| Inspecting payment webhook errors | Mai | Nam only watched demos | Questions and bugs all wait on Mai | High: customers risk wrong order statuses |
+| Releasing the web app | Linh | Mai co-executed once | Outdated runbook with manual steps | Medium: release schedule slips |
+| Writing refund acceptance criteria | Business rep | Product Owner knows part of it | Edge cases mostly discussed verbally | High: risk of wrong business logic |
+| Updating order history UI | Nam | Linh can handle it | Adequate tests and guides exist | Low: team coordinates smoothly |
 
-Đây là bản đồ **tình huống giả định** để luyện phương pháp. Với hệ thống thật, cần xác minh bằng sự kiện thực tế thay vì suy ra khả năng từ chức danh hoặc thâm niên.
+This map uses a **hypothetical scenario** to practice the method. On real systems, verify via actual events rather than guessing capability from job titles or tenure.
 
-### 3.2. Dùng ma trận năng lực để phát hiện khoảng trống, không chấm điểm con người
+### 3.2. Use a Capability Matrix to Spot Gaps, Not Grade People
 
-Một ma trận đơn giản có thể dùng bốn mức cho **một tác vụ cụ thể**:
+A simple matrix can use four levels for **a specific task**:
 
-- **Mức 0 – Chưa tiếp cận:** chưa được hướng dẫn hoặc chưa thực hành.
-- **Mức 1 – Có thể làm cùng người hướng dẫn:** hiểu đường đi chính nhưng cần hỗ trợ để tránh sai.
-- **Mức 2 – Có thể tự thực hiện an toàn:** đã xử lý tình huống tương ứng, biết điểm cần kiểm tra và khi nào phải xin trợ giúp.
-- **Mức 3 – Có thể hướng dẫn và đánh giá:** giải thích được các đánh đổi, trường hợp lỗi và cách chuyển giao cho người khác.
+- **Level 0 – No exposure:** not yet guided or practiced.
+- **Level 1 – Can perform with guidance:** grasps main path yet needs help to avoid errors.
+- **Level 2 – Can execute safely independently:** has handled similar cases, knows what to check and when to escalate.
+- **Level 3 – Can guide and review:** can explain trade-offs, failure modes, and how to hand over to others.
 
-Ví dụ:
+Example:
 
-| Tác vụ | Mai | Nam | Linh | Mức dự phòng hiện tại |
+| Task | Mai | Nam | Linh | Current Backup Status |
 | --- | ---: | ---: | ---: | --- |
-| Tái hiện và sửa lỗi webhook | 3 | 1 | 0 | Chưa có người độc lập thứ hai |
-| Triển khai phiên bản web | 1 | 1 | 3 | Cần tập cho người thứ hai |
-| Kiểm thử quy tắc không hoàn tiền hai lần | 3 | 1 | 1 | Đã có người hỗ trợ nhưng chưa tự làm |
-| Sửa giao diện lịch sử đơn | 1 | 2 | 2 | Có ít nhất hai người tự làm được |
+| Reproduce and fix webhook bugs | 3 | 1 | 0 | No second independent owner yet |
+| Deploy web release | 1 | 1 | 3 | Need to train a second person |
+| Test idempotent refund rules | 3 | 1 | 1 | Support exists, not yet independent |
+| Update order history UI | 1 | 2 | 2 | At least two independent owners |
 
-Mức năng lực nên được tự đánh giá và **kiểm chứng bằng thực hành**. Người mới làm thử trong môi trường an toàn rồi được chuyên gia phản hồi; tránh công khai ma trận như bảng xếp hạng, gắn lương thưởng hoặc quy kết năng lực cá nhân. Mục tiêu là quyết định **cần học chung việc gì tiếp theo**.
+Skill levels should be self-assessed and **verified through practice**. Learners try in safe environments with expert feedback; avoid publishing matrices as leaderboards, tying them to pay, or judging personal worth. The purpose is deciding **what to learn together next**.
 
-### 3.3. Ưu tiên theo tác động và độ khó chuyển giao
+### 3.3. Prioritize by Impact and Handover Difficulty
 
-Ba câu hỏi giúp chọn hạng mục:
+Three questions help prioritize items:
 
-1. Nếu người biết việc vắng mặt một tuần, điều gì bị chậm hoặc có thể mất an toàn?
-2. Có ai khác đã từng **thực hiện và xử lý trường hợp lỗi** của luồng đó chưa?
-3. Nhóm cần đầu tư bao nhiêu để tạo khả năng dự phòng đáng tin cậy?
+1. If the knowledgeable person is out for a week, what slows down or turns unsafe?
+2. Has anyone else ever **executed and handled failure cases** for that flow?
+3. How much investment is needed to build reliable backup capability?
 
-Một buổi chia sẻ kiến trúc 30 phút có thể giúp cả nhóm hiểu bối cảnh, nhưng hiếm khi đủ để người khác xử lý sự cố production phức tạp. Với rủi ro cao, cần kết hợp **tài liệu, thực hành có giám sát, kiểm thử và diễn tập**.
+A 30-minute architecture talk gives helpful context, yet rarely prepares someone to resolve complex production incidents alone. For high risks, combine **docs, supervised practice, tests, and drills**.
 
 ~~~mermaid
 flowchart TD
-    A[Liệt kê luồng có ảnh hưởng cao] --> B{Đã có người thứ hai thực hiện an toàn?}
-    B -->|Có| C[Giữ tài liệu và diễn tập định kỳ]
-    B -->|Chưa| D[Chọn một nhiệm vụ thật, phạm vi nhỏ]
-    D --> E[Hướng dẫn + cùng thực hiện + kiểm tra]
-    E --> F[Người học tự làm trong môi trường an toàn]
-    F --> G{Đã giải thích và xử lý được tình huống lỗi?}
-    G -->|Chưa| E
-    G -->|Có| H[Cập nhật khả năng dự phòng và cách làm chuẩn]
+    A[List high-impact workflows] --> B{Has a second person executed it safely?}
+    B -->|Yes| C[Maintain docs and periodic drills]
+    B -->|No| D[Pick a real, small-scope task]
+    D --> E[Guide + co-execute + verify]
+    E --> F[Learner practices independently in safe environment]
+    F --> G{Can explain and handle failure cases?}
+    G -->|No| E
+    G -->|Yes| H[Update backup readiness and standard guides]
     H --> C
 ~~~
 
-## 4. Chia sẻ kiến thức là một phần của công việc phát triển
+## 4. Knowledge Sharing as Part of Development Work
 
-Agile ưu tiên **cá nhân và tương tác**, **phần mềm chạy được**, **hợp tác với khách hàng** và **thích ứng với thay đổi**. Chia sẻ kiến thức hỗ trợ cả bốn: con người trao đổi dễ dàng hơn, nhóm tự tạo Increment khi cần, nhiều người hiểu phản hồi nghiệp vụ và việc thay đổi ít bị dồn vào một chuyên gia.
+Agile values **individuals and interactions**, **working software**, **customer collaboration**, and **responding to change**. Knowledge sharing reinforces all four: people converse smoothly, teams build Increments when needed, more members grasp business feedback, and changes don't jam behind one specialist.
 
-### 4.1. Nguyên tắc thực hành
+### 4.1. Practical Principles
 
-- **Học trên công việc thật:** ưu tiên một story hoặc lỗi có phạm vi vừa phải để người học cùng giải quyết, thay vì chỉ nghe trình bày lý thuyết.
-- **Luân phiên người chủ động thực hiện:** người học được thao tác và quyết định dưới sự hỗ trợ, không chỉ ngồi nhìn chuyên gia chia sẻ màn hình.
-- **Để kiến thức tồn tại ngoài trí nhớ:** ghi lại đường đi chính, ngoại lệ, lý do quyết định, nơi tìm mã/quan sát hệ thống và điểm cần xin hỗ trợ.
-- **Kiểm chứng bằng tình huống:** yêu cầu người khác giải thích lại, thực hiện lại hoặc xử lý mô phỏng để biết điều gì còn thiếu.
-- **Học theo rủi ro:** ưu tiên luồng sản phẩm/khả năng khôi phục quan trọng; không dàn đều thời gian cho mọi phần mã.
-- **Bảo vệ chất lượng và an toàn:** không chuyển giao bằng cách chia sẻ mật khẩu, quyền quản trị chung hoặc để người chưa sẵn sàng thao tác một mình trên hệ thống thật.
-- **Tạo thời gian chính thức:** tính pairing, review hướng dẫn và cập nhật runbook vào kế hoạch năng lực; tránh kỳ vọng mọi người chỉ học thêm ngoài giờ.
+- **Learn on real work:** pick a moderately scoped story or bug for the learner to solve alongside an expert rather than passive lectures.
+- **Rotate who drives:** the learner operates and decides with guidance instead of merely watching screen-shares.
+- **Move knowledge out of memory:** capture main paths, exceptions, decision rationales, where code/telemetry live, and escalation triggers.
+- **Verify via scenarios:** ask others to explain back, re-execute, or run simulations to uncover missing pieces.
+- **Prioritize by risk:** focus on key product and recovery flows; avoid spreading effort thinly over every line of code.
+- **Protect quality and safety:** never transfer knowledge by sharing passwords, shared admin logins, or letting unready staff run solo production changes.
+- **Allocate explicit time:** factor pairing, instructional reviews, and runbook updates into capacity plans instead of expecting unpaid after-hours study.
 
-Một chuyên gia giỏi không cần trả lời mọi câu hỏi mãi mãi. Vai trò của họ có thể chuyển dần từ **người xử lý duy nhất** thành **người thiết kế cách làm, hướng dẫn và kiểm tra năng lực dự phòng**.
+A strong expert need not answer every question forever. Their role can gradually shift from **sole responder** to **process designer, coach, and backup verifier**.
 
-### 4.2. Trách nhiệm của lãnh đạo và nhóm
+### 4.2. Leadership and Team Responsibilities
 
-**Người lãnh đạo/điều phối** tạo điều kiện để nhóm học: bảo vệ thời gian làm việc chung, giúp người mới được phép đặt câu hỏi, tránh đánh giá cá nhân theo số task hoàn tất và ghi nhận đóng góp đào tạo người khác.
+**Leaders/facilitators** create room for learning: protect collaborative time, make asking questions safe for newcomers, avoid evaluating individuals solely by ticket counts, and recognize mentoring contributions.
 
-**Người có chuyên môn** chủ động giải thích bối cảnh, cho người khác thực hành, ghi quyết định quan trọng và nhận phản hồi về điểm khó hiểu. Họ vẫn có thể giữ trách nhiệm kiến trúc hoặc nghiệp vụ; việc chia sẻ khả năng thực hiện không loại bỏ trách nhiệm đó.
+**Domain experts** proactively share context, hand over hands-on execution, record key decisions, and welcome feedback on confusing areas. They can still retain architectural or business accountability; sharing execution ability does not erase that ownership.
 
-**Người học** chuẩn bị câu hỏi, thực hiện lại thao tác, ghi điều hiểu được và trả lời ngược: “Nếu bước này lỗi, tôi kiểm tra gì trước? Khi nào phải dừng và nhờ hỗ trợ?”. Việc học là trách nhiệm hai chiều.
+**Learners** prepare questions, repeat tasks hands-on, note takeaways, and check back: "If this step fails, what do I inspect first? When must I stop and escalate?" Learning is a two-way duty.
 
-**Cả nhóm** xem sự phụ thuộc như một rủi ro hệ thống cần giảm dần. Khi một thành viên xin nghỉ, nhóm chuẩn bị trước các thao tác quan trọng nhưng không biến kỳ nghỉ thành tình huống phải trực điện thoại ngoài giờ.
+**The whole team** treats single-person dependency as a systemic risk to shrink steadily. When someone requests leave, prepare key operations beforehand—never turn vacations into after-hours on-call obligations.
 
-## 5. Các kỹ thuật chia sẻ kiến thức và thời điểm sử dụng
+## 5. Knowledge-Sharing Techniques and When to Use Them
 
-Không có một kỹ thuật duy nhất phù hợp mọi loại tri thức. Có thể phối hợp nhiều cách, bắt đầu bằng phương pháp tạo năng lực thực hành nhanh nhất cho vấn đề đang chặn nhóm.
+No single method fits every kind of knowledge. Combine approaches, starting with whatever builds hands-on capability fastest for the active bottleneck.
 
-| Cách làm | Phù hợp khi | Minh chứng đã chuyển giao | Hạn chế cần quản lý |
+| Method | Best Suited When | Proof Transfer Succeeded | Limits to Manage |
 | --- | --- | --- | --- |
-| **Pair programming** | Sửa mã quan trọng, debug, học kỹ thuật và bối cảnh | Người học giải thích, tự viết test/sửa lỗi tương tự | Cần luân phiên vai, tránh một người làm mọi thứ |
-| **Ensemble/mob programming** | Vấn đề phức tạp cần nhiều góc nhìn, cả nhóm cần hiểu quyết định | Nhóm cùng thống nhất cách tiếp cận; nhiều người có thể tiếp tục | Tốn năng lực cả nhóm, không dùng cho mọi việc |
-| **Code review mang tính hướng dẫn** | Đọc mã và giải thích quyết định, kiểm tra kiến thức | Nhận xét nêu lý do, người học sửa và giải thích tác động | Nếu một chuyên gia duyệt hết, chính review thành điểm nghẽn |
-| **Shadowing → reverse shadowing** | Vận hành, triển khai, xử lý sự cố | Người học tự thao tác khi chuyên gia chỉ quan sát và can thiệp lúc cần | Phải chọn môi trường và quyền phù hợp |
-| **Runbook/README thao tác** | Quy trình có bước rõ, cần lặp lại, có rủi ro khi quên | Người khác làm theo từ đầu đến cuối và phát hiện bước thiếu | Tài liệu dễ lỗi thời nếu không được dùng và cập nhật |
-| **ADR/nhật ký quyết định** | Kiến trúc, trade-off, quy tắc khó đoán từ mã | Người mới giải thích được lý do và hệ quả của quyết định | Tránh viết dài, khó tìm hoặc ghi những điều không còn hiệu lực |
-| **Story mapping/refinement chung** | Tri thức nghiệp vụ nằm ở một người | Nhiều người viết được tiêu chí chấp nhận và ví dụ biên | Cần xác nhận lại với người có thẩm quyền nghiệp vụ |
-| **Diễn tập sự cố/khôi phục** | Hệ thống cần phản ứng nhanh và chính xác khi lỗi | Người dự phòng xử lý mô phỏng đúng quy trình | Không thử thao tác rủi ro trên production thiếu kiểm soát |
-| **Brown bag/tech talk ngắn** | Cần tạo nhận thức chung hoặc giới thiệu bối cảnh | Người tham dự đặt được câu hỏi, biết nơi tra cứu | Nghe một buổi không tương đương tự vận hành được |
-| **Luân phiên phạm vi nhiệm vụ** | Có thể giao các lát cắt vừa sức ở nhiều phần sản phẩm | Nhiều người hoàn thành việc tương tự đạt DoD | Không chuyển việc quá đột ngột khiến chất lượng suy giảm |
+| **Pair programming** | Changing critical code, debugging, learning tech and context | Learner explains, writes tests/fixes similar bugs alone | Must rotate roles; avoid one person doing everything |
+| **Ensemble / mob programming** | Complex issues needing multiple views; whole team needs decision context | Team aligns on approach; multiple people can carry on | Uses whole team capacity; don't apply to routine tasks |
+| **Instructional code review** | Reading code, explaining choices, checking comprehension | Comments explain why; learner fixes and explains impact | If one expert approves everything, review itself bottlenecks |
+| **Shadowing -> reverse shadowing** | Ops, deployments, incident handling | Learner runs steps while expert only observes and steps in if needed | Requires safe environment and proper scoped permissions |
+| **Operational runbooks / READMEs** | Clear repeatable steps where omissions carry risk | Someone else follows end to end and spots missing steps | Docs rot fast if never used or updated |
+| **ADRs / decision logs** | Architecture, trade-offs, rules not obvious from code | Newcomer can explain rationale and consequences of choices | Avoid bloated prose or stale obsolete notes |
+| **Joint story mapping / refinement** | Business rules sit inside one person's head | Multiple members draft acceptance criteria and edge cases | Confirm accuracy with accountable business owner |
+| **Incident / recovery drills** | System needs fast, accurate response under failure | Backups follow simulation accurately per protocol | Never test risky moves directly on unguarded production |
+| **Brown bags / short tech talks** | Building shared awareness or introducing context | Attendees ask good questions and know where to look | Listening to one talk does not equal operating solo |
+| **Rotating task areas** | Right-sized slices exist across different product areas | Multiple members finish similar items meeting DoD | Avoid abrupt swaps that hurt quality |
 
-### 5.1. Pair programming: cùng suy nghĩ, luân phiên thao tác
+### 5.1. Pair Programming: Thinking Together, Rotating Hands
 
-Trong một phiên pairing đơn giản:
+In a straightforward pairing session:
 
-1. Chọn **mục tiêu rõ**: chẳng hạn sửa lỗi webhook không cập nhật đơn khi sự kiện đến trễ.
-2. Chuyên gia kể ngắn gọn bối cảnh và chỉ ra kiểm thử hiện có.
-3. Người học làm **driver** (viết mã/điều khiển máy); chuyên gia làm **navigator** (xem chiến lược, hỏi về trường hợp biên và chất lượng).
-4. Luân phiên vai sau một khoảng thời gian phù hợp để cả hai thực sự suy nghĩ và thao tác.
-5. Cuối phiên, người học tóm tắt quy tắc nghiệp vụ, nguyên nhân lỗi, cách kiểm tra và viết lại một ghi chú ngắn nếu phát hiện khoảng trống.
+1. Pick a **clear goal**: e.g., fixing a webhook bug failing to update orders when events arrive late.
+2. Expert briefly explains context and points out existing tests.
+3. Learner acts as **driver** (writes code/controls keyboard); expert acts as **navigator** (watches strategy, asks about edge cases and quality).
+4. Swap roles periodically so both genuinely think and type.
+5. At session end, learner summarizes business rules, bug root cause, verification steps, and jots a brief note on gaps found.
 
-Nếu chuyên gia luôn là driver và người còn lại chỉ xem, buổi pairing dễ biến thành demo. Muốn giảm phụ thuộc, **người học cần được phép thử, sai trong môi trường an toàn và tự sửa**.
+If the expert stays driver forever while the partner watches, pairing turns into a demo. To cut dependency, **learners must try, err safely, and fix things themselves**.
 
-### 5.2. Review hướng dẫn và sở hữu mã chung có trách nhiệm
+### 5.2. Instructional Reviews and Responsible Shared Code Ownership
 
-Review nên nêu **vì sao một thay đổi an toàn**, các giả định quan trọng và nơi có nguy cơ phát sinh lỗi. Ví dụ:
+Reviews should explain **why a change is safe**, critical assumptions, and failure risks. For example:
 
-> “Webhook có thể được gửi nhiều lần. Em bổ sung kiểm thử idempotency để bảo đảm cùng một mã sự kiện không tạo hai lần hoàn tiền nhé. Trong thiết kế hiện tại, khóa nhận diện sự kiện được lưu ở đây.”
+> "Webhooks can arrive multiple times. Please add an idempotency test ensuring the same event ID never triggers two refunds. In the current design, the deduplication key is stored here."
 
-Nhóm có thể thống nhất ít nhất một người dự phòng được review các thay đổi đã học, đồng thời vẫn duy trì quy tắc phê duyệt phù hợp với mức rủi ro. **Collective code ownership** theo tinh thần XP khuyến khích mọi thành viên có năng lực cải thiện mã chung; nó không có nghĩa bỏ quyền truy cập, bỏ review hay cho phép thay đổi ngoài chuyên môn mà không kiểm tra.
+Teams can authorize trained backups to review familiar changes while keeping risk-appropriate approval rules. **Collective code ownership** in XP encourages capable members to improve shared code; it never means removing access controls, skipping reviews, or altering unfamiliar areas unchecked.
 
-### 5.3. Tài liệu nhỏ, đúng lúc và được thử bằng người đọc mới
+### 5.3. Concise, Timely Docs Tested by Fresh Readers
 
-Một tài liệu tốt thường trả lời đủ:
+Good documentation answers:
 
-- **Mục đích:** luồng này phục vụ hành vi hoặc ràng buộc nghiệp vụ nào?
-- **Điểm bắt đầu:** repository, module, endpoint, job, dashboard hoặc lệnh cần tìm ở đâu?
-- **Các bước chính:** có thể triển khai, xác minh và xử lý lỗi ra sao?
-- **Ngoại lệ/rủi ro:** dấu hiệu bất thường nào phải dừng và liên hệ người có trách nhiệm?
-- **Lý do:** tại sao có quyết định kỹ thuật khó hiểu; nếu thay đổi điều đó thì hệ quả là gì?
-- **Dấu hiệu đúng:** kết quả mong đợi, log/metric/test nào xác nhận?
-- **Người và thời điểm cập nhật:** tài liệu được ai sở hữu và đã được kiểm chứng gần nhất khi nào?
+- **Purpose:** which user behavior or business constraint does this flow serve?
+- **Entry points:** where to find the repo, module, endpoint, job, dashboard, or commands?
+- **Main steps:** how to deploy, verify, and handle failures?
+- **Exceptions / risks:** what anomalies require stopping and contacting owners?
+- **Rationale:** why non-obvious technical choices exist, and consequences of changing them?
+- **Healthy signals:** expected outcomes, logs, metrics, or tests confirming correctness?
+- **Owner & freshness:** who maintains the doc and when was it last verified?
 
-Không nên biến tài liệu thành bản chép lại mọi dòng code. Kiến thức dễ mất nhất thường là **bối cảnh, quyết định, quy tắc ngoại lệ và cách xử lý sự cố**. Có thể liên kết tới mã và test làm nguồn sự thật kỹ thuật, thay vì sao chép logic tạo ra hai nơi phải sửa.
+Never turn docs into a line-by-line paraphrase of code. The easiest knowledge to lose is **context, rationale, edge rules, and incident response**. Link directly to code and tests as technical truth instead of duplicating logic in two places.
 
-### 5.4. Chuyển giao một thao tác vận hành bằng ba mức
+### 5.4. Three-Stage Operational Handover
 
-**Mức 1 – Quan sát:** người học xem chuyên gia thực hiện, hỏi vì sao mỗi bước cần thiết, ghi nhận cách xác minh an toàn.
+**Stage 1 – Observe:** learner watches the expert execute, asks why each step matters, and notes safe verification checks.
 
-**Mức 2 – Cùng thực hiện:** người học chủ động làm trên môi trường thử hoặc thao tác rủi ro thấp, chuyên gia hướng dẫn và cùng kiểm tra.
+**Stage 2 – Co-execute:** learner drives in staging or low-risk steps while the expert guides and co-verifies.
 
-**Mức 3 – Tự thực hiện có kiểm chứng:** người học thực hiện lại tình huống được giao bằng runbook, nêu cách dừng/khôi phục, chuyên gia quan sát hoặc kiểm tra kết quả; sau đó cập nhật hướng dẫn theo chỗ vướng thật.
+**Stage 3 – Verified solo execution:** learner runs an assigned scenario using the runbook, states stop/rollback triggers, while the expert observes or checks results; then updates docs wherever friction appeared.
 
-Một buổi chia sẻ chỉ được xem là tạo **năng lực dự phòng** khi đã có bằng chứng ở mức cần thiết cho công việc; ký tên tham dự chưa đủ.
+A sharing session only creates **backup capability** once verified at the needed work level; signing an attendance sheet proves nothing.
 
-## 6. Tình huống xuyên suốt: thanh toán bị phụ thuộc vào một người
+## 6. End-to-End Scenario: Payments Dependent on One Person
 
-### 6.1. Hiện trạng
+### 6.1. Current State
 
-Nhóm phát triển một ứng dụng bán vé workshop. Dịch vụ nhận sự kiện thanh toán từ đối tác qua webhook; cùng một sự kiện có thể đến nhiều lần hoặc đến không đúng thứ tự. **Mai** là người thiết kế luồng này từ đầu và hiện là người duy nhất giải thích được:
+A team builds a workshop ticketing app. Its service receives payment webhooks from a partner; duplicate or out-of-order events can arrive. **Mai** designed the flow from day one and is currently the only person who can explain:
 
-- Quy tắc chuyển trạng thái từ “chờ thanh toán” sang “đã thanh toán”.
-- Cách chống xử lý trùng sự kiện và kiểm tra tính xác thực webhook.
-- Cách phân biệt lỗi tạm thời với lỗi phải can thiệp thủ công.
-- Cách đối chiếu giao dịch và chạy quy trình hỗ trợ khi có sự cố.
+- State transition rules from "pending payment" to "paid."
+- Webhook deduplication and signature verification.
+- Distinguishing transient errors from failures needing manual intervention.
+- Reconciling transactions and running support recovery steps.
 
-**Nam** và **Linh** đã đọc mã nhưng chưa từng tự chẩn đoán lỗi. Trong hai tuần gần đây (số liệu **giả định**), có bốn hạng mục chờ Mai review, ba lần nhóm phải dừng việc khác để hỏi bối cảnh và một yêu cầu bị hoãn bàn giao khi Mai nghỉ phép.
+**Nam** and **Linh** have read the code yet never diagnosed an error alone. Over the past two weeks (**hypothetical** data), four items waited on Mai's review, work paused three times to ask her context, and one release slipped during Mai's vacation.
 
-Nhu cầu trước mắt không phải “mọi người hiểu hệ thống thanh toán 100%”, mà là **ít nhất hai người khác đủ khả năng tái hiện lỗi thường gặp, sửa và kiểm thử thay đổi an toàn trong phạm vi đã xác định**, đồng thời biết khi nào phải dừng để xin hỗ trợ.
+The immediate goal is not "everyone understands 100% of payments," but **at least two other people can reproduce common bugs, apply and test safe fixes within defined bounds**, and know when to stop and escalate.
 
-### 6.2. Chọn lát cắt kiến thức có giá trị nhất
+### 6.2. Selecting the Highest-Value Knowledge Slice
 
-Thay vì tổ chức một buổi thuyết trình ba giờ về kiến trúc thanh toán, nhóm chọn user story kỹ thuật gắn với giá trị:
+Instead of a three-hour lecture on payment architecture, the team picks a value-linked technical user story:
 
-> Là nhân viên vận hành, tôi muốn trạng thái thanh toán không bị cập nhật trùng khi webhook gửi lại, để khách không nhận thông tin sai và nhóm có thể xử lý sự cố an toàn.
+> As an operations staff member, I want payment statuses not to double-update when webhooks replay, so customers never see wrong data and the team can handle incidents safely.
 
-Các tiêu chí chấp nhận minh họa:
+Illustrative acceptance criteria:
 
 ~~~gherkin
-Tình huống: Nhận lại cùng một sự kiện thanh toán
-  Cho trước hệ thống đã xử lý thành công sự kiện có mã E123
-  Khi webhook cùng mã E123 được nhận lại
-  Thì hệ thống không ghi nhận thêm một lần thanh toán cho đơn hàng
-  Và trả kết quả xử lý phù hợp với hợp đồng tích hợp
+Scenario: Receiving the same payment event again
+  Given the system has already successfully processed event E123
+  When a webhook with the same event ID E123 arrives again
+  Then the system does not record another payment for the order
+  And returns a response matching the integration contract
 
-Tình huống: Sự kiện không có chữ ký hợp lệ
-  Cho trước hệ thống yêu cầu xác minh chữ ký sự kiện
-  Khi nhận webhook có chữ ký không hợp lệ
-  Thì hệ thống không cập nhật trạng thái thanh toán
-  Và ghi nhận tín hiệu cần kiểm tra theo chính sách quan sát an toàn
+Scenario: Event lacks a valid signature
+  Given the system requires verifying event signatures
+  When a webhook arrives with an invalid signature
+  Then the system does not update payment status
+  And logs an alert signal per safe observability policy
 ~~~
 
-Trong hệ thống thật, nhóm cần đối chiếu với **hợp đồng API của đối tác**, quy tắc nghiệp vụ và cách vận hành đang áp dụng. Hai tình huống trên là ví dụ học tập; không tự suy đoán cách phản hồi webhook, khóa idempotency, thời gian retry hoặc yêu cầu bảo mật của một nhà cung cấp cụ thể.
+In production systems, verify against the **partner's real API contract**, business rules, and live operations. These two scenarios are learning examples—never guess a specific provider's webhook responses, idempotency keys, retry windows, or security specs.
 
-### 6.3. Pairing trên một thay đổi thực sự cần giao
+### 6.3. Pairing on Real Deliverable Changes
 
-Nhóm tổ chức hai phiên ngắn:
+The team runs two short sessions:
 
-**Phiên thứ nhất – Mai cùng Nam:**
+**Session 1 – Mai with Nam:**
 
-1. Mai giải thích luồng nhận sự kiện và các quyết định quan trọng, nêu vị trí test, log và cách chạy môi trường thử.
-2. Nam thực hiện một kiểm thử chứng minh webhook trùng không được ghi nhận hai lần.
-3. Cả hai kiểm tra đường đi lỗi; Nam sửa mã và chạy các bài kiểm thử liên quan.
-4. Nam ghi lại quy tắc chống trùng, vị trí cần kiểm tra log và điều kiện phải dừng.
+1. Mai explains the ingestion flow and key choices, showing tests, logs, and staging setup.
+2. Nam writes a test proving duplicate webhooks do not record twice.
+3. Both inspect error paths; Nam updates code and runs relevant test suites.
+4. Nam documents deduplication rules, log check locations, and stop conditions.
 
-**Phiên thứ hai – Nam cùng Linh:**
+**Session 2 – Nam with Linh:**
 
-1. Nam chủ động giải thích luồng bằng lời của mình.
-2. Linh đóng vai người sẽ tiếp quản, đưa trường hợp biên mới: hai sự kiện đến gần như đồng thời.
-3. Cả hai xác minh thiết kế bảo vệ được bất biến nghiệp vụ dưới tình huống đồng thời; nếu chưa, bổ sung kiểm thử và trao đổi với Mai.
-4. Linh cập nhật runbook theo câu hỏi thực tế còn thiếu, rồi cùng xác nhận kết quả.
+1. Nam explains the flow in his own words.
+2. Linh acts as next-in-line owner, raising a new edge case: two events arriving near-simultaneously.
+3. Both verify whether the design protects business invariants under concurrency; if not, add tests and consult Mai.
+4. Linh updates the runbook with missing practical questions, then both verify outcomes.
 
-Cách lan truyền này cho phép người vừa học **trở thành người hướng dẫn tiếp**. Nếu Nam chưa trả lời được trường hợp biên, đó là tín hiệu cần kiểm tra thêm, không phải lý do để che giấu khoảng trống.
+This cascading model lets a recent learner **become the next teacher**. If Nam cannot answer an edge case yet, that signals a gap to verify—not a reason to hide weakness.
 
-### 6.4. Tạo runbook có thể dùng khi vắng chuyên gia
+### 6.4. Building a Runbook Usable Without the Expert
 
-Một bản runbook ngắn cho tình huống thanh toán cần mô tả **quy trình an toàn** ở mức phù hợp, không ghi khóa bí mật hoặc mật khẩu trong tài liệu:
+A concise payment runbook covers **safe procedures** at the right detail level, never embedding secrets or passwords:
 
 ~~~text
-RUNBOOK: Kiểm tra giao dịch có webhook lặp hoặc trạng thái bất thường
+RUNBOOK: Inspecting transactions with duplicate webhooks or abnormal state
 
-1. Xác định mã đơn hàng và mã sự kiện theo dữ liệu được phép truy cập.
-2. Kiểm tra trạng thái hiện tại và dấu vết xử lý trên dashboard/log đã phê duyệt.
-3. Đối chiếu các sự kiện đã ghi nhận; phân biệt gửi lặp với giao dịch mới.
-4. Xem kiểm thử và quy tắc nghiệp vụ về chuyển trạng thái, idempotency.
-5. Không chạy lại thao tác thay đổi dữ liệu trên môi trường thật khi chưa đủ quyền
-   và chưa có phương án kiểm tra tác động.
-6. Nếu có dấu hiệu sai lệch tài chính/bảo mật: dừng thao tác, báo người phụ trách
-   theo quy trình sự cố, lưu lại thông tin tối thiểu cần thiết.
-7. Khi xử lý xong: xác minh đơn hàng và các tín hiệu liên quan; cập nhật ticket.
-8. Ghi lại điều còn thiếu trong runbook và liên kết thay đổi/test giúp tránh lặp lỗi.
+1. Identify order ID and event ID using authorized data access.
+2. Check current state and processing trace on approved dashboards/logs.
+3. Compare recorded events; distinguish replay from a new transaction.
+4. Review tests and business rules on state transitions and idempotency.
+5. Never rerun data-mutating actions in production without proper clearance
+   and an impact verification plan.
+6. If financial/security mismatch appears: halt action, notify owners
+   per incident protocol, and save minimal required evidence.
+7. Once resolved: verify order state and related signals; update the ticket.
+8. Record runbook gaps and link code/test changes to prevent recurrence.
 ~~~
 
-Runbook nên được **người không viết nó thử đọc và thực hiện trong môi trường an toàn**. Các quyền truy cập phải được cấp riêng cho vai trò phù hợp theo nguyên tắc quyền tối thiểu; tài liệu chỉ nêu cách lấy quyền qua quy trình cho phép, không lưu credential dùng chung.
+Have **someone who didn't write the runbook test reading and executing it in a safe environment**. Issue access rights individually to proper roles under least-privilege rules; docs explain how to request authorized access, never sharing credentials.
 
-### 6.5. Kiểm tra việc chuyển giao, không chỉ kiểm tra tài liệu
+### 6.5. Testing the Handover, Not Just the Docs
 
-Cuối vòng làm việc, nhóm chuẩn bị hai tình huống mô phỏng:
+At cycle end, the team prepares two simulations:
 
-- **Tình huống A:** webhook bị gửi lại nhưng trạng thái thanh toán đã đúng. Nam cần chứng minh hệ thống xử lý idempotent, xác minh test và giải thích các bước.
-- **Tình huống B:** một giao dịch cần kiểm tra vì sự kiện thiếu chữ ký hợp lệ. Linh cần chỉ ra hệ thống không cập nhật dữ liệu, nơi kiểm tra tín hiệu và bước báo sự cố.
+- **Scenario A:** a webhook replays when payment is already valid. Nam must prove idempotency, verify tests, and explain steps.
+- **Scenario B:** a transaction needs checking due to invalid event signature. Linh must show the system did not mutate data, where to inspect signals, and escalation steps.
 
-Người quan sát có thể đánh dấu:
+Observers score:
 
-| Tiêu chí | Chưa đạt | Đạt |
+| Criterion | Not Yet Met | Met |
 | --- | --- | --- |
-| Giải thích đúng mục tiêu và bất biến nghiệp vụ | Chỉ mô tả code, không rõ hậu quả | Nêu được vì sao cần tránh xử lý trùng/sai trạng thái |
-| Tìm được mã, test và log cần thiết | Phải nhờ người khác chỉ từng bước | Tự xác định được vị trí và cách dùng phù hợp |
-| Thao tác an toàn trong tình huống đã chọn | Bỏ qua quyền, xác minh hoặc điểm dừng | Dùng đúng môi trường/quy trình, biết khi nào cần nâng mức hỗ trợ |
-| Kiểm tra kết quả | Chỉ dựa vào “chạy được trên máy tôi” | Có test và quan sát xác nhận hành vi mong muốn |
-| Cập nhật tài liệu từ điều đã học | Không ghi lại khoảng trống | Runbook/ghi chú bối cảnh phản ánh lỗi và câu hỏi vừa gặp |
+| Explains goal and business invariants | Describes code only, misses consequences | States why duplicate/wrong state updates must be blocked |
+| Locates needed code, tests, and logs | Needs step-by-step prompting | Finds locations and uses tools independently |
+| Operates safely in chosen scenario | Skips permissions, checks, or stop triggers | Uses right environment/process; knows when to escalate |
+| Verifies results | Relies only on "works on my machine" | Confirms expected behavior via tests and telemetry |
+| Updates docs from lessons learned | Leaves gaps unrecorded | Runbook/notes capture errors and questions just faced |
 
-Nếu người dự phòng chưa đạt, nhóm chưa nên ghi “đã không còn phụ thuộc Mai”. Kết quả kiểm tra được dùng để chọn một lát cắt học tiếp theo.
+If a backup has not met criteria yet, do not claim "Mai dependency is gone." Use test results to pick the next learning slice.
 
-## 7. Kế hoạch giảm phụ thuộc theo từng vòng ngắn
+## 7. Short-Cycle Dependency Reduction Plan
 
-Nhóm có thể dành ba tuần thử một kế hoạch nhỏ, điều chỉnh theo công việc thực tế. Đây là **lịch minh họa**, không phải quy định Agile:
+A team can pilot a three-week mini-plan adapted to real work. This is an **illustrative schedule**, not an Agile rule:
 
-| Thời điểm | Công việc gắn với bàn giao sản phẩm | Hoạt động chia sẻ kiến thức | Bằng chứng hoàn thành |
+| Timing | Delivery-Linked Work | Knowledge-Sharing Activity | Proof of Completion |
 | --- | --- | --- | --- |
-| **Tuần 1** | Chọn lỗi hoặc story nhỏ liên quan webhook | Lập bản đồ điểm phụ thuộc, pairing Mai–Nam, ghi runbook nháp | Nam giải thích luồng, viết test và thực hiện được tình huống chính |
-| **Tuần 2** | Giao lát cắt đã đạt Definition of Done | Pair Nam–Linh, hướng dẫn review, cập nhật ADR nếu có quyết định mới | Linh xử lý được tình huống biên trên môi trường thử |
-| **Tuần 3** | Xử lý một thay đổi tiếp theo không phụ thuộc hoàn toàn vào Mai | Diễn tập sự cố, để người dự phòng chủ động xử lý, Mai chỉ kiểm tra ở mốc an toàn | Ít nhất hai người ngoài Mai xử lý được tác vụ trong phạm vi đã xác minh |
+| **Week 1** | Pick a small webhook bug or story | Map dependencies, pair Mai–Nam, draft runbook | Nam explains flow, writes tests, executes main scenario |
+| **Week 2** | Deliver slice meeting Definition of Done | Pair Nam–Linh, guide reviews, update ADR if new choices arise | Linh handles edge scenario in staging |
+| **Week 3** | Handle next change without full reliance on Mai | Incident drill; backup drives while Mai checks safety checkpoints | At least two people besides Mai execute verified task scope |
 
-Ở cuối mỗi tuần, nhóm phải hỏi hai câu: **Phần mềm đã tạo ra kết quả gì cho người dùng?** và **Khả năng tự xử lý của nhóm đã thực sự tăng ở tác vụ nào?** Nếu chỉ tạo thêm tài liệu nhưng story vẫn tắc vì chờ một người, cách chuyển giao cần điều chỉnh.
+At the end of each week, ask two questions: **What user value did the software create?** and **In which tasks did the team's self-sufficiency genuinely rise?** If docs grow while stories still stall on one person, change the handover approach.
 
-### 7.1. Đưa việc chia sẻ kiến thức vào backlog và Definition of Done
+### 7.1. Embedding Knowledge Sharing in Backlog and Definition of Done
 
-Một số hạng mục có thể xuất hiện trong backlog dưới dạng công việc giúp sản phẩm an toàn và dễ duy trì: thêm kiểm thử cho quy tắc khó, viết runbook khôi phục, loại bỏ thao tác triển khai thủ công gây phụ thuộc. Tuy nhiên, **không cần tạo một user story giả** chỉ để hợp thức hóa mọi buổi hướng dẫn. Pairing và review có thể là phương pháp thực hiện của chính story đang giao.
+Some items belong in the backlog as work making the product safer and maintainable: adding tests for tricky rules, writing recovery runbooks, automating manual deploy steps causing dependencies. Still, **never invent fake user stories** just to justify every coaching chat. Pairing and reviews are simply how real stories get built.
 
-Với hạng mục rủi ro cao, nhóm có thể thống nhất bổ sung vào Definition of Done hoặc tiêu chí hoàn tất phù hợp:
+For high-risk items, teams can add appropriate checks to their Definition of Done or completion criteria:
 
-- Test cho hành vi chính và các trường hợp biên có ý nghĩa đã chạy đạt.
-- Hướng dẫn vận hành/bối cảnh quyết định được cập nhật nếu thay đổi làm chúng lỗi thời.
-- Có người khác tham gia review hoặc có bằng chứng đã cùng thực hành.
-- Phương án xử lý sự cố và quyền thực hiện được xác định ở mức cần thiết.
+- Meaningful behavior and edge-case tests pass.
+- Runbooks/decision context updated if changes obsolete them.
+- Peer review or co-practice evidence exists.
+- Incident steps and execution permissions are scoped appropriately.
 
-Definition of Done là chuẩn chất lượng chung và nên minh bạch, khả thi. Không nên thêm yêu cầu hình thức khiến mọi thay đổi dù đơn giản cũng phải có cuộc họp hoặc tài liệu không cần thiết.
+Definition of Done is a shared quality bar and should stay transparent and practical. Avoid bureaucratic rules forcing pointless meetings or docs on tiny changes.
 
-### 7.2. Duy trì nhịp học khi có việc phát sinh
+### 7.2. Sustaining Learning When Urgent Work Interrupts
 
-Khi Sprint hoặc dòng công việc bị gián đoạn bởi lỗi gấp, nhóm vẫn có thể chọn một phần việc để **swarm** (cùng tập trung gỡ tắc) thay vì giao toàn bộ cho chuyên gia. Trong lúc đó, phân biệt việc khẩn cấp phải ưu tiên khôi phục dịch vụ với khoảng thời gian sau sự cố dùng để giải thích, cải tiến test và cập nhật runbook. Đừng biến sự cố nghiêm trọng thành buổi thử nghiệm thiếu giám sát cho người mới.
+When Sprints or workflows get interrupted by urgent bugs, teams can **swarm** on parts instead of tossing everything to one expert. Even then, separate emergency service restoration from post-incident time used to explain, improve tests, and update runbooks. Never turn severe outages into unsupervised training exercises for beginners.
 
-## 8. Scrum, Kanban và XP hỗ trợ chia sẻ kiến thức như thế nào?
+## 8. How Scrum, Kanban, and XP Support Knowledge Sharing
 
-### 8.1. Scrum: cùng sở hữu mục tiêu và xây dựng năng lực nhóm
+### 8.1. Scrum: Shared Goal Ownership and Team Capability
 
-Trong Scrum, **Scrum Team** có các trách nhiệm **Product Owner**, **Scrum Master** và **Developers**, cùng hướng đến Product Goal. Nhóm liên chức năng có năng lực cần thiết để tạo ra Increment và tự quản lý công việc của mình. Điều này không đòi hỏi mọi thành viên có kỹ năng giống nhau, nhưng khuyến khích họ phối hợp để hoàn thành mục tiêu chung thay vì bảo vệ “phần việc của tôi” bằng ranh giới cứng nhắc.
+In Scrum, the **Scrum Team** holds **Product Owner**, **Scrum Master**, and **Developers** accountabilities aligned on the Product Goal. A cross-functional team has all skills needed to build Increments and self-manages its work. This doesn't demand identical skills from everyone, yet encourages teaming up on shared goals instead of guarding "my task" behind rigid silos.
 
-Có thể tích hợp chia sẻ kiến thức vào các sự kiện:
+Embed sharing into Scrum events:
 
-| Hoạt động | Cơ hội giảm phụ thuộc |
+| Event / Activity | Opportunity to Cut Dependency |
 | --- | --- |
-| **Sprint Planning** | Nhận diện story chỉ một người hiểu; lên kế hoạch pairing ở lát cắt rủi ro cao; cân đối năng lực |
-| **Daily Scrum** | Developers thấy hạng mục chờ review/giải đáp; chủ động điều chỉnh kế hoạch, cùng tháo gỡ cản trở |
-| **Backlog refinement** (hoạt động liên tục) | Cùng hiểu quy tắc nghiệp vụ và tiêu chí chấp nhận; giảm lệ thuộc vào một người giải thích |
-| **Sprint Review** | Người tham gia trình bày Increment, giải thích điều học được từ phản hồi khách hàng; cập nhật ưu tiên |
-| **Sprint Retrospective** | Xem việc chờ chuyên gia kéo dài ở đâu, chọn một cải tiến chuyển giao và kiểm tra kết quả Sprint sau |
+| **Sprint Planning** | Spot stories understood by only one person; plan pairing on high-risk slices; balance capacity |
+| **Daily Scrum** | Developers spot items waiting on review/answers; adapt plans and clear blockers together |
+| **Backlog refinement** (ongoing) | Build shared grasp of rules and acceptance criteria; reduce reliance on one explainer |
+| **Sprint Review** | Participants present the Increment, explain customer feedback takeaways, and adjust priorities |
+| **Sprint Retrospective** | Inspect where expert waits stretched; pick one handover improvement and check results next Sprint |
 
-Ví dụ câu hỏi Retrospective hữu ích: “Trong Sprint vừa rồi, bao nhiêu hạng mục phải chờ một người duy nhất? Chúng ta nên cùng làm việc nào trong Sprint sau để giảm rủi ro lớn nhất?”. Câu trả lời cần là một hành động kiểm chứng được, không chỉ “mọi người hãy chia sẻ nhiều hơn”.
+Useful Retrospective question: "Last Sprint, how many items waited on a single person? Which task should we co-work next Sprint to cut the biggest risk?" Answers must be verifiable actions, not "everyone share more."
 
-### 8.2. Kanban: làm lộ điểm nghẽn và ưu tiên hoàn tất
+### 8.2. Kanban: Exposing Bottlenecks and Prioritizing Completion
 
-Kanban giúp trực quan hóa công việc, xác định chính sách chuyển trạng thái, giới hạn **WIP (work in progress)** và quan sát các hạng mục bị tắc. Nếu nhiều thẻ nằm ở cột “Chờ review của Mai”, nhóm có bằng chứng về ràng buộc hệ thống.
+Kanban visualizes work, sets explicit transition policies, limits **WIP (work in progress)**, and spots stalled items. If cards pile up in "Waiting on Mai's review," the board provides hard evidence of a system constraint.
 
-Ví dụ:
-
-~~~text
-Sẵn sàng → Đang làm (WIP 3) → Review (WIP 2) → Kiểm thử → Hoàn tất
-                                ↑
-                      3 hạng mục chờ một người
-~~~
-
-Nhóm có thể thử chính sách **ưu tiên giải quyết các hạng mục đang chờ** và dùng review cùng nhau để tăng năng lực người dự phòng, thay vì kéo thêm việc mới. Sau đó đo thời gian chờ review, tuổi hạng mục, cycle time và tỷ lệ lỗi. Nếu nhóm chỉ đổi tên cột hoặc di chuyển thẻ trước khi review thật, bảng sẽ đẹp hơn mà luồng công việc không cải thiện.
-
-### 8.3. XP: đưa học tập vào thực hành kỹ thuật
-
-Các thực hành XP hỗ trợ giảm phụ thuộc theo cách trực tiếp:
-
-- **Pair programming:** truyền bối cảnh và kỹ năng xử lý qua thao tác chung.
-- **Collective code ownership:** khuyến khích hiểu và cải thiện mã của cả nhóm theo quy tắc chất lượng chung.
-- **Test-driven development (TDD):** chuyển một phần hiểu biết về hành vi mong muốn thành kiểm thử có thể chạy lại.
-- **Continuous integration (CI):** phát hiện lỗi tích hợp sớm, giảm tri thức “bí mật” về cách ghép các thay đổi.
-- **Refactoring:** làm cấu trúc dễ hiểu hơn trong khi giữ hành vi, giảm gánh nặng giải thích của tác giả ban đầu.
-- **Thiết kế đơn giản, tiêu chuẩn mã chung:** giúp người mới dễ đọc, kiểm tra và thay đổi an toàn hơn.
-
-Không nên hiểu “đã có test và CI” đồng nghĩa mọi người đã hiểu nghiệp vụ. Test bảo vệ các hành vi được mã hóa; kiến thức về **vì sao** quy tắc tồn tại và **khi nào** cần trao đổi với bên liên quan vẫn phải được chia sẻ qua cộng tác và ghi quyết định.
-
-## 9. Đo hiệu quả bằng khả năng tự chủ và dòng công việc
-
-Không nên đánh giá việc chia sẻ kiến thức bằng **số slide, số buổi đào tạo hoặc số trang tài liệu**. Những con số đó chỉ cho biết hoạt động đã diễn ra.
-
-### 9.1. Các tín hiệu nên kết hợp
-
-| Tín hiệu | Cách quan sát | Cách diễn giải thận trọng |
-| --- | --- | --- |
-| **Mức độ dự phòng của luồng quan trọng** | Có bao nhiêu người đã tự thực hiện một nhiệm vụ cụ thể trong môi trường phù hợp? | Đọc tài liệu hoặc xem demo chưa phải đã sẵn sàng làm độc lập |
-| **Hạng mục bị chặn vì chờ một người** | Ghi lý do chờ và thời điểm bắt đầu/kết thúc chờ | Cần phân biệt chờ kiến thức, chờ phê duyệt bắt buộc và phụ thuộc ngoài nhóm |
-| **Thời gian chờ review/giải đáp** | Theo dõi thời gian nằm ở trạng thái đã thống nhất | Đừng đánh đổi chất lượng bằng cách bỏ review |
-| **Cycle time và work item age** | Đo thời gian hoàn tất và tuổi các hạng mục đang làm | Cần xem loại/cỡ công việc và bối cảnh; tránh quy lỗi cá nhân |
-| **Khả năng xử lý khi chuyên gia vắng** | Diễn tập hoặc quan sát đợt vắng mặt có kế hoạch | Chỉ kết luận cho phạm vi tác vụ đã kiểm chứng |
-| **Lỗi sau thay đổi và khả năng phục hồi** | Kiểm thử, sự cố, lỗi lặp lại, kết quả diễn tập | Nhanh hơn nhưng lỗi tăng không phải cải tiến thành công |
-| **Chất lượng hiểu biết chung** | Teach-back, người học giải thích và thực hiện lại tình huống biên | Tự tin chủ quan chưa đủ; cần minh chứng bằng thao tác |
-
-Một chỉ số minh họa cho nhóm là **tỷ lệ luồng quan trọng có người dự phòng đã kiểm chứng**:
-
-> Tỷ lệ dự phòng = số luồng quan trọng có ít nhất hai người đủ khả năng xử lý trong phạm vi định nghĩa / tổng số luồng quan trọng đang theo dõi.
-
-Giả sử nhóm có 10 luồng quan trọng và mới kiểm chứng được người dự phòng ở 4 luồng, tỷ lệ minh họa là **4/10 = 40%**. Nếu sau vài vòng đạt **7/10 = 70%**, đó là dấu hiệu phạm vi dự phòng tăng. Nhưng cần xem các luồng còn thiếu có độ rủi ro cao hay không; 70% không tự động đồng nghĩa an toàn hơn trong mọi kịch bản.
-
-### 9.2. So sánh trước–sau có ngữ cảnh
-
-Ví dụ dữ liệu **giả định** trong hai khoảng thời gian có tính chất công việc gần tương đồng:
-
-| Tín hiệu | Trước chuyển giao | Sau ba tuần thử |
-| --- | ---: | ---: |
-| Luồng quan trọng có ít nhất hai người đã thực hành đạt yêu cầu | 2/8 | 5/8 |
-| Hạng mục bị chặn vì chờ duy nhất một chuyên gia | 7 | 3 |
-| Thời gian chờ review trung vị của nhóm hạng mục theo dõi | 2 ngày | 1 ngày |
-| Lỗi nghiêm trọng phát sinh từ các thay đổi thử | 0 | 0 |
-| Tình huống diễn tập mà người dự phòng xử lý an toàn | 1/4 | 3/4 |
-
-Nhóm có thể nhận xét **trong phạm vi thử nghiệm**, người dự phòng đã thực hành được nhiều luồng hơn, số việc chờ có dấu hiệu giảm và chất lượng chưa xuất hiện sự cố nghiêm trọng được ghi nhận. Tuy nhiên, dữ liệu ít, mức khó của hạng mục có thể khác và việc không ghi nhận lỗi không chứng minh không còn rủi ro. Cần tiếp tục kiểm tra theo thời gian, xem những luồng quan trọng còn thiếu và cải thiện hai tình huống diễn tập chưa đạt.
-
-### 9.3. Dùng phép đo để ra quyết định
-
-Nếu sau hai tuần pairing, số buổi chia sẻ tăng nhưng **vẫn chỉ một người thực hiện được deployment**, nhóm nên đổi cách: cho người dự phòng thực hiện triển khai trên staging, hoàn thiện runbook, làm bài diễn tập rollback có kiểm soát rồi kiểm chứng lại.
-
-Nếu thời gian review giảm nhưng lỗi tăng, nhóm phải xem lại chính sách review và kiểm thử trước khi mở rộng người phê duyệt.
-
-Đừng biến các chỉ số dự phòng thành mục tiêu cạnh tranh giữa cá nhân. Mục đích là quan sát khả năng của **nhóm**, phát hiện rủi ro và ra quyết định cho vòng cải tiến tiếp theo.
-
-## 10. Xây dựng môi trường cộng tác không phụ thuộc “người hùng”
-
-### 10.1. An toàn tâm lý và cách đặt câu hỏi
-
-Người mới thường ngại hỏi vì sợ làm lộ điều mình chưa biết. Chuyên gia đôi khi ngại chia sẻ vì mọi người đang kỳ vọng họ xử lý nhanh nhất. Lãnh đạo và nhóm cần tạo môi trường **được hỏi, được giải thích và được nhận phản hồi** mà không quy kết.
-
-Những hành vi giúp ích:
-
-- Trong review, đặt câu hỏi về **bất biến nghiệp vụ, test và phương án khôi phục** thay vì đánh giá năng lực cá nhân.
-- Khi có lỗi, xem quy trình và thông tin còn thiếu trước khi tìm người để đổ lỗi.
-- Công nhận người dành thời gian giúp đồng đội tự làm được việc, không chỉ người xử lý nhiều ticket nhất.
-- Có người hỗ trợ rõ ràng khi người mới nhận một tác vụ khó, nhưng cho họ quyền thực hành.
-- Không xem việc một chuyên gia nghỉ phép là lý do mặc định để liên hệ họ ngoài lịch làm việc.
-
-Một câu hỏi hỗ trợ tốt hơn “Sao em chưa biết cái này?” là **“Chỗ nào trong code, tài liệu hoặc quy trình khiến em chưa thể tự kiểm tra? Chúng ta có thể sửa điểm đó thế nào?”**
-
-### 10.2. Giao tiếp bất đồng bộ và nhóm phân tán
-
-Khi các thành viên làm việc ở múi giờ khác nhau, việc mọi câu hỏi phải được trả lời trực tiếp bởi một chuyên gia càng dễ gây chậm. Hãy ghi các quyết định vào kênh tra cứu chung, liên kết ticket với PR/test, tóm tắt kết quả pairing và đặt rõ người thay thế cho thao tác quan trọng.
-
-Một bản ghi ngắn có thể gồm:
+Example:
 
 ~~~text
-Chủ đề: Webhook gửi lại cùng mã sự kiện
-Vấn đề: Có nguy cơ xử lý trùng khi sự kiện được gửi lại
-Quy tắc nghiệp vụ: Một giao dịch chỉ được ghi nhận một lần theo khóa đã thống nhất
-Quyết định kỹ thuật: [liên kết ADR/PR nếu có]
-Kiểm thử minh họa: [đường dẫn đến test]
-Runbook quan sát sự cố: [đường dẫn nội bộ]
-Điều còn chưa rõ: [câu hỏi và người cần xác nhận]
-Người đã thực hành: [vai trò/phạm vi tác vụ; không phải bảng xếp hạng]
-Ngày kiểm tra lại: [ngày]
+Ready -> In Progress (WIP 3) -> Review (WIP 2) -> Testing -> Done
+                                  ^
+                      3 items waiting on one person
 ~~~
 
-Thông tin nhạy cảm, dữ liệu khách hàng và thông tin xác thực phải lưu tại hệ thống được cấp phép, không sao chép vào kênh chat công khai chỉ để việc tra cứu thuận tiện hơn.
+The team can pilot a policy **prioritizing stalled waiting items** and co-reviewing to grow backup reviewers instead of pulling new work. Then track review wait time, item age, cycle time, and defect rate. Merely renaming columns or moving cards before real reviews finishes nothing—boards look prettier while flow stays broken.
 
-### 10.3. Cân bằng chia sẻ và chuyên sâu
+### 8.3. XP: Baking Learning into Engineering Practices
 
-Không nên ép mọi người luân phiên mọi công việc theo lịch cứng nhắc. Các lĩnh vực khó như bảo mật, tính toán tài chính hay vận hành hạ tầng có thể cần chuyên gia chịu trách nhiệm ra quyết định hoặc kiểm tra cuối. Nhóm có thể chia sẻ **khả năng quan sát, nhận diện rủi ro, tái hiện lỗi, thao tác thường quy trong phạm vi rõ ràng và cách gọi hỗ trợ** trước khi mở rộng quyền xử lý.
+XP engineering practices directly shrink dependencies:
 
-Mục tiêu thực tế là **nhiều người hiểu đủ để tiến hành công việc an toàn và phối hợp hiệu quả**, đồng thời chuyên gia giữ không gian đào sâu các vấn đề mới.
+- **Pair programming:** transfers context and troubleshooting skills through joint work.
+- **Collective code ownership:** encourages understanding and improving shared code under common quality standards.
+- **Test-driven development (TDD):** turns behavioral knowledge into repeatable automated checks.
+- **Continuous integration (CI):** catches integration breaks early, cutting "secret tribal knowledge" on merging changes.
+- **Refactoring:** clarifies structure while preserving behavior, lowering explanation burdens on original authors.
+- **Simple design & shared coding standards:** helps newcomers read, check, and change code safely.
 
-## 11. Các sai lầm phổ biến và cách sửa
+Never mistake "we have tests and CI" for "everyone understands the business domain." Tests guard encoded behavior; knowing **why** rules exist and **when** to consult stakeholders still requires collaboration and recorded decisions.
 
-| Cách làm chưa hiệu quả | Vì sao chưa giảm phụ thuộc | Cách cải thiện |
+## 9. Measuring Effectiveness via Autonomy and Workflow
+
+Never judge knowledge sharing by **slide counts, training sessions held, or wiki pages written**. Those numbers prove only that activities occurred.
+
+### 9.1. Signals to Combine
+
+| Signal | How to Observe | Cautious Interpretation |
 | --- | --- | --- |
-| Chuyên gia viết wiki một lần rồi không ai dùng | Tài liệu dễ lỗi thời; người khác chưa thực hành | Để người dự phòng làm theo, ghi chỗ thiếu; cập nhật khi thay đổi hành vi |
-| Tổ chức nhiều buổi trình bày nhưng không có tác vụ thực hành | Người nghe biết thuật ngữ nhưng không giải quyết được vấn đề | Gắn buổi chia sẻ với một story, bug hoặc diễn tập cụ thể |
-| Pair programming nhưng chuyên gia luôn cầm bàn phím | Người học ít cơ hội xử lý | Cho người học làm driver, luân phiên vai và kiểm tra lại bằng teach-back |
-| Chia việc theo thành phần kỹ thuật cố định mãi mãi | Mỗi phần mã lại có một người duy nhất hiểu | Luân phiên các lát cắt phù hợp, review chéo, cùng làm các phần rủi ro |
-| Ép mọi người biết tất cả mọi thứ | Quá tải, mất chiều sâu, tốn chi phí học không tương xứng | Ưu tiên luồng quan trọng và tạo dự phòng theo phạm vi |
-| Chỉ “cho quyền truy cập” là coi như đã chuyển giao | Có quyền nhưng chưa đủ năng lực, không rõ cách thao tác an toàn | Huấn luyện, môi trường thử, runbook và diễn tập có kiểm chứng |
-| Bỏ review để giảm thời gian chờ | Dòng việc có vẻ nhanh nhưng chất lượng dễ suy giảm | Chia sẻ năng lực review, tăng test và giữ tiêu chuẩn chất lượng |
-| Người mới mắc lỗi bị chỉ trích công khai | Giảm động lực học và khiến kiến thức tiếp tục tập trung | Phản hồi về cách làm, hỗ trợ an toàn, cải tiến quy trình |
-| Đo hiệu quả bằng số giờ đào tạo | Hoạt động không chứng minh kết quả | Đo khả năng tự làm, thời gian chờ và chất lượng sau chuyển giao |
-| Mọi câu hỏi vẫn gửi riêng cho một chuyên gia | Không tạo tri thức chung; câu trả lời khó tìm lại | Dùng kênh chung phù hợp, tóm tắt quyết định và liên kết tài liệu |
+| **Backup coverage of critical flows** | How many people independently executed a concrete task in an appropriate environment? | Reading docs or watching demos does not prove solo readiness |
+| **Items blocked waiting on one person** | Log wait reasons and block start/end timestamps | Separate knowledge waits from mandatory approvals and external dependencies |
+| **Review / clarification wait time** | Track duration spent in agreed waiting states | Never trade quality away by skipping reviews |
+| **Cycle time & work item age** | Measure completion duration and age of open items | Account for item size/type and context; avoid personal blame |
+| **Handling expert absences** | Run drills or observe planned vacations | Conclude only for the task scope actually tested |
+| **Post-change defects & recovery** | Tests, incidents, repeat bugs, drill scores | Moving faster with rising defects is no improvement |
+| **Shared comprehension quality** | Teach-back, learners explaining and handling edge scenarios | Subjective confidence isn't enough; verify via execution |
 
-## 12. Bài thực hành nhóm: giảm điểm phụ thuộc trong hai Sprint
+One illustrative metric is **backup-covered critical flow rate**:
 
-### 12.1. Bối cảnh
+> Backup rate = critical flows with at least two verified capable handlers within defined scope / total tracked critical flows.
 
-Một nhóm bốn người quản lý ứng dụng đặt workshop. Chỉ một kỹ sư biết cách khôi phục khi dịch vụ gửi email xác nhận bị lỗi. Nhóm thường xuyên phải nhờ người đó kiểm tra hàng đợi, xem log và chạy lại tác vụ. Trong Sprint trước, hai story bị chậm vì người này bận xử lý việc khác.
+Suppose a team tracks 10 critical flows and has verified backups for 4, an illustrative rate of **4/10 = 40%**. Reaching **7/10 = 70%** after several cycles signals wider coverage. Still inspect whether the remaining gaps carry extreme risk; 70% does not automatically mean safe across all scenarios.
 
-Nhóm có hai Sprint để cải thiện. Người học đóng vai **Product Owner**, **người phụ trách phối hợp**, **chuyên gia hệ thống** và **người dự phòng**. Đây là phân vai cho bài tập, không áp đặt chức danh hoặc cấu trúc tổ chức phải có ngoài đời.
+### 9.2. Contextual Before-and-After Comparison
 
-### 12.2. Nhiệm vụ
+**Hypothetical** example data across two periods with roughly comparable work:
 
-**Nhiệm vụ A – Nhận diện rủi ro (15 phút):**
-
-1. Liệt kê ba loại kiến thức cần có để xử lý email xác nhận lỗi: nghiệp vụ, kỹ thuật và vận hành.
-2. Chỉ ra luồng nào sẽ tắc nếu chuyên gia vắng một tuần.
-3. Đánh giá điểm phụ thuộc theo tác động và mức độ sẵn sàng của người dự phòng.
-
-**Nhiệm vụ B – Chọn thực hành (20 phút):**
-
-1. Chọn một story/bug nhỏ có thể cùng giải quyết để vừa tạo giá trị vừa học.
-2. Thiết kế một phiên pairing với người học làm driver.
-3. Liệt kê nội dung runbook cần ghi, các test quan trọng và quyền cần có để thử an toàn.
-4. Chọn một buổi diễn tập để người dự phòng thực hiện lại công việc.
-
-**Nhiệm vụ C – Lập kế hoạch (15 phút):**
-
-1. Lên kế hoạch hai Sprint: ai cùng thực hiện, phần việc nào được hoàn thành và thời điểm kiểm tra.
-2. Xác định tiêu chí đạt cho **năng lực dự phòng**, không chỉ tiêu chí “tham dự buổi đào tạo”.
-3. Dự tính cách phối hợp khi khẩn cấp để không thử nghiệm nguy hiểm trên production.
-
-**Nhiệm vụ D – Đo lường và điều chỉnh (15 phút):**
-
-Đọc dữ liệu **giả định** sau:
-
-| Chỉ số | Sprint 1 | Sprint 2 |
+| Signal | Before Handover | After Three-Week Trial |
 | --- | ---: | ---: |
-| Hạng mục phải chờ chuyên gia quá một ngày | 4 | 2 |
-| Thời gian chờ review trung vị | 2,5 ngày | 1,5 ngày |
-| Người có thể xử lý kịch bản gửi lại email bị lỗi trên môi trường thử | 1 | 3 |
-| Số lỗi nghiêm trọng từ những thay đổi liên quan | 0 | 1 |
+| Critical flows with >= 2 verified practitioners | 2/8 | 5/8 |
+| Items blocked waiting solely on one specialist | 7 | 3 |
+| Median review wait time on tracked items | 2 days | 1 day |
+| Severe defects from trial changes | 0 | 0 |
+| Drill scenarios handled safely by backups | 1/4 | 3/4 |
 
-Nhóm cần trả lời:
+Within **trial bounds**, backups gained hands-on coverage across more flows, wait counts showed decline, and no severe incidents surfaced. Still, sample size is small, task difficulty varies, and zero logged bugs never proves zero risk. Keep monitoring over time, close remaining critical gaps, and fix the two unmet drill scenarios.
 
-- Có tín hiệu nào cho thấy phụ thuộc giảm?
-- Chỉ số nào cảnh báo không nên tuyên bố đã thành công hoàn toàn?
-- Lỗi nghiêm trọng ở Sprint 2 cần được điều tra ra sao, và quyết định chuyển giao có cần điều chỉnh?
-- Một thử nghiệm cải tiến cho Sprint 3 là gì, ai phụ trách và đo bằng cách nào?
+### 9.3. Using Metrics to Drive Action
 
-Một câu trả lời hợp lý phải nhắc cả **năng lực dự phòng tăng** và **chất lượng có dấu hiệu cần kiểm tra**. Không được kết luận việc chia sẻ kiến thức trực tiếp gây ra lỗi nghiêm trọng chỉ từ một bảng số liệu; cần phân tích phạm vi thay đổi, nguyên nhân sự cố, chất lượng test và bối cảnh.
+If after two weeks of pairing, session counts rise yet **only one person can still deploy**, change tactics: let backups deploy to staging, refine the runbook, run a controlled rollback drill, and re-verify.
 
-### 12.3. Sản phẩm đầu ra và tiêu chí đánh giá
+If review wait time drops while defects climb, revisit review rules and test depth before expanding approver lists.
 
-Nhóm bàn giao:
+Never turn backup metrics into personal competition. The point is seeing **team capability**, spotting risk, and picking the next improvement step.
 
-1. **Bản đồ phụ thuộc** cho một đến ba luồng công việc quan trọng.
-2. **Kế hoạch chia sẻ** với ít nhất một phiên pairing và một nhiệm vụ reverse shadowing/diễn tập.
-3. **Runbook ngắn** có mục tiêu, bước kiểm tra, điểm dừng an toàn và cách xác minh kết quả.
-4. **Tiêu chí đạt** cho một người dự phòng, có bài thực hành chứng minh.
-5. **Quyết định cải tiến Sprint tiếp theo** có bằng chứng và chỉ số bảo vệ chất lượng.
+## 10. Building a Collaboration Culture Without "Heroes"
 
-Tự đánh giá theo ba mức:
+### 10.1. Psychological Safety and Asking Questions
 
-| Năng lực | Chưa đạt | Đạt | Vững |
+Newcomers hesitate to ask for fear of exposing gaps. Experts sometimes hesitate to share when everyone expects them to be the fastest fixer. Leaders and teams must build space **to ask, explain, and receive feedback** without judgment.
+
+Helpful behaviors:
+
+- In reviews, ask about **business invariants, tests, and recovery paths** instead of judging personal skill.
+- When defects happen, inspect missing processes and context before hunting for someone to blame.
+- Recognize people who invest time helping peers become self-reliant, not only whoever closes the most tickets.
+- Pair newcomers clearly with mentors on hard tasks while letting them actually drive.
+- Never treat an expert's vacation as fair game for off-hours contact by default.
+
+A far better question than "Why don't you know this yet?" is **"What in the code, docs, or process stopped you from checking this yourself? How can we fix that gap?"**
+
+### 10.2. Asynchronous Communication and Distributed Teams
+
+Across time zones, requiring synchronous answers from one expert slows everything down. Capture decisions in shared channels, link tickets to PRs/tests, summarize pairing notes, and name explicit backups for vital operations.
+
+A short log template:
+
+~~~text
+Topic: Webhook replaying the same event ID
+Issue: Risk of duplicate processing on replayed events
+Business rule: One transaction recorded once per agreed deduplication key
+Technical choice: [link to ADR/PR if any]
+Illustrative tests: [path to tests]
+Incident runbook: [internal link]
+Open questions: [question and confirming owner]
+Practiced by: [roles/task scope; never a leaderboard]
+Revisit date: [date]
+~~~
+
+Sensitive info, customer data, and credentials belong strictly in authorized systems—never pasted into public chat channels merely for convenience.
+
+### 10.3. Balancing Sharing with Deep Specialization
+
+Avoid forcing everyone to rotate through every task on a rigid schedule. Complex domains like security, financial calculations, or infrastructure operations may still require specialists for final calls or sign-off. Teams can share **observability, risk spotting, bug reproduction, routine operations within clear bounds, and escalation paths** before widening modification rights.
+
+The practical goal is **enough people understanding enough to work safely and collaborate smoothly**, while specialists retain space to explore tough new problems.
+
+## 11. Common Pitfalls and How to Fix Them
+
+| Ineffective Habit | Why It Fails to Cut Dependency | How to Improve |
+| --- | --- | --- |
+| Expert writes a wiki once and nobody touches it | Docs rot fast; others never practiced | Have backups follow it, log missing steps; update whenever behavior changes |
+| Many presentations without hands-on tasks | Listeners learn buzzwords without solving real issues | Tie sharing directly to a story, bug, or drill |
+| Pairing where the expert keeps the keyboard | Learner gets little chance to act | Let learner drive, rotate roles, verify via teach-back |
+| Permanently splitting work by fixed code area | Each area stays owned by one sole person | Rotate suitable slices, cross-review, co-work risky changes |
+| Forcing everyone to know everything | Overload, shallow skills, disproportionate learning cost | Prioritize critical flows and build scoped backups |
+| Calling "granted access" a handover | Having rights without skill risks unsafe moves | Coach, test environments, runbooks, and verified drills |
+| Dropping reviews to cut wait time | Flow speeds up briefly while quality erodes | Spread review skill, strengthen tests, keep quality bars |
+| Publicly criticizing newcomers for mistakes | Kills learning motivation; knowledge stays siloed | Critique the approach, support safely, fix the process |
+| Measuring success by training hours | Activity proves zero capability transfer | Track solo execution, wait times, and post-handover quality |
+| Sending every question privately to one expert | Builds zero shared memory; answers get lost | Use shared channels, summarize choices, link docs |
+
+## 12. Team Workshop: Cutting a Dependency in Two Sprints
+
+### 12.1. Context
+
+A four-person team maintains a workshop booking app. Only one engineer knows how to recover when confirmation-email delivery breaks. The team constantly relies on them to inspect queues, check logs, and replay jobs. Last Sprint, two stories slipped while they handled other work.
+
+The team has two Sprints to improve. Participants play **Product Owner**, **coordination lead**, **system expert**, and **backup**. These are exercise roles, not fixed real-world titles or org structures.
+
+### 12.2. Tasks
+
+**Task A – Spot Risks (15 min):**
+
+1. List three types of knowledge needed to handle broken confirmation emails: business, technical, operational.
+2. Identify which flows stall if the expert is away for a week.
+3. Rate dependency hotspots by impact and backup readiness.
+
+**Task B – Choose Practices (20 min):**
+
+1. Pick one small story/bug to co-solve for both value and learning.
+2. Design a pairing session with the learner driving.
+3. List runbook contents, key tests, and permissions required for safe trials.
+4. Pick one drill where the backup executes recovery end to end.
+
+**Task C – Plan It Out (15 min):**
+
+1. Plan two Sprints: who co-works, what finishes, and verification checkpoints.
+2. Define passing criteria for **backup readiness**, not "attended training."
+3. Plan emergency coordination so nobody experiments recklessly on production.
+
+**Task D – Measure and Adapt (15 min):**
+
+Inspect this **hypothetical** dataset:
+
+| Metric | Sprint 1 | Sprint 2 |
+| --- | ---: | ---: |
+| Items waiting > 1 day on the expert | 4 | 2 |
+| Median review wait time | 2.5 days | 1.5 days |
+| People able to handle failed-email resend in staging | 1 | 3 |
+| Severe defects from related changes | 0 | 1 |
+
+Team must answer:
+
+- What signals show dependency dropped?
+- Which metric warns against declaring total success?
+- How should Sprint 2's severe bug be investigated, and should handover rules adjust?
+- What is one improvement experiment for Sprint 3, who owns it, and how will it be measured?
+
+A sound answer notes both **growing backup capability** and **quality warning signs needing checks**. Never blame knowledge sharing directly for the severe bug from one table alone; analyze change scope, incident causes, test quality, and context.
+
+### 12.3. Deliverables and Evaluation Criteria
+
+Team delivers:
+
+1. **Dependency map** for one to three critical workflows.
+2. **Sharing plan** with at least one pairing session and one reverse-shadowing/drill task.
+3. **Concise runbook** covering goal, checks, safe stop triggers, and verification.
+4. **Passing criteria** for a backup, proven by hands-on practice.
+5. **Next-Sprint improvement decision** backed by evidence and quality guardrails.
+
+Self-assess across three levels:
+
+| Capability | Not Yet Met | Met | Strong |
 | --- | --- | --- | --- |
-| Nhận diện phụ thuộc | Chỉ nêu tên người “giữ việc” | Chỉ ra được luồng rủi ro và hệ quả | Ưu tiên theo tác động, độ cấp bách và khả năng chuyển giao |
-| Chọn phương pháp | Chỉ họp chia sẻ một chiều | Có hoạt động thực hành và tài liệu phù hợp | Phối hợp nhiều cách, có kiểm tra tình huống biên |
-| Kiểm chứng chuyển giao | Chỉ đếm số người tham dự | Người dự phòng tự xử lý một tình huống an toàn | Người dự phòng giải thích được quyết định và cách xử lý ngoại lệ |
-| Kết nối với Agile | Chia sẻ tách khỏi công việc sản phẩm | Gắn với story, DoD và phản hồi | Dùng kết quả cải tiến backlog, dòng việc, chất lượng qua nhiều vòng |
-| Đánh giá kết quả | Chỉ đếm số tài liệu | Đo thời gian chờ và khả năng dự phòng | Cân đối thêm chất lượng, rủi ro và giới hạn của dữ liệu |
+| Spotting dependencies | Only names who "holds the work" | Maps risky flows and consequences | Prioritizes by impact, urgency, and transferability |
+| Choosing methods | One-way presentation meetings only | Pairs hands-on work with suitable docs | Combines methods and checks edge scenarios |
+| Verifying handover | Counts attendance only | Backup handles one safe scenario solo | Backup explains rationale and exception handling |
+| Connecting to Agile | Sharing disconnected from product work | Tied to stories, DoD, and feedback | Feeds results back into backlog, flow, and quality over cycles |
+| Evaluating results | Counts docs written only | Tracks wait times and backup readiness | Weighs quality, risk, and data limitations too |
 
-## 13. Mẫu sử dụng ngay trong nhóm
+## 13. Ready-to-Use Team Templates
 
-### 13.1. Thẻ rủi ro tri thức
-
-~~~text
-LUỒNG / NHIỆM VỤ QUAN TRỌNG: ______________________
-Giá trị nghiệp vụ bị ảnh hưởng khi gián đoạn: ________
-Điều người thực hiện cần biết: _______________________
-Người đang xử lý được: ______________________________
-Người dự phòng đã thực hành được: ____________________
-Dấu hiệu phụ thuộc: __________________________________
-Tác động và tình huống xấu cần tránh: ________________
-Lát cắt nên chuyển giao trước: _______________________
-Hình thức: pairing / review / runbook / diễn tập / khác
-Môi trường và giới hạn an toàn: _______________________
-Điều kiện xác nhận chuyển giao: ______________________
-Người hỗ trợ và ngày kiểm tra lại: ____________________
-~~~
-
-### 13.2. Mẫu ghi chú sau một phiên chia sẻ
+### 13.1. Knowledge Risk Card
 
 ~~~text
-Mục tiêu công việc: __________________________________
-Người tham gia và vai trò: ____________________________
-Điều đã thực hành (không chỉ đã nghe): _______________
-Các quy tắc quan trọng và vì sao: ____________________
-Test / PR / ADR / runbook liên quan: __________________
-Tình huống lỗi hoặc ngoại lệ đã kiểm tra: ____________
-Điều còn chưa hiểu: __________________________________
-Người sẽ thử làm lại: _________________________________
-Khi nào và bằng chứng nào xác nhận đã làm được: ______
+CRITICAL FLOW / TASK: ________________________________
+Business value affected if disrupted: ________________
+What the handler must know: __________________________
+Current capable handlers: ____________________________
+Practiced backups: ___________________________________
+Signs of dependency: _________________________________
+Impact & worst-case scenarios to avoid: ______________
+First slice to transfer: _____________________________
+Format: pairing / review / runbook / drill / other
+Safe environment & bounds: ___________________________
+Handover verification criteria: ______________________
+Supporter & revisit date: ____________________________
 ~~~
 
-### 13.3. Checklist đánh giá khả năng giảm phụ thuộc
+### 13.2. Post-Sharing Session Note
 
-- [ ] Nhóm biết những luồng quan trọng nào sẽ bị chặn nếu một thành viên vắng mặt.
-- [ ] Đã phân biệt rõ trách nhiệm chính, chuyên môn sâu và rủi ro “người duy nhất làm được”.
-- [ ] Các rủi ro được ưu tiên theo tác động đến người dùng, chất lượng và khả năng giao hàng.
-- [ ] Có thời gian chính thức cho hoạt động học trên story hoặc sự cố thật.
-- [ ] Người học được tự thao tác trong phạm vi an toàn, không chỉ xem chuyên gia trình bày.
-- [ ] Kiến thức khó suy ra từ mã được ghi ngắn gọn, dễ tìm và cập nhật khi thay đổi.
-- [ ] Các luồng vận hành quan trọng có runbook và đường nâng mức hỗ trợ rõ ràng.
-- [ ] Người dự phòng đã thực hiện thành công tình huống phù hợp, kể cả kiểm tra lỗi/điểm dừng.
-- [ ] Quyền truy cập, dữ liệu nhạy cảm và thao tác production được kiểm soát theo vai trò.
-- [ ] Nhóm theo dõi thời gian chờ, hạng mục bị chặn, khả năng dự phòng và chất lượng.
-- [ ] Retrospective hoặc nhịp cải tiến có quyết định cụ thể và ngày xem lại tác động.
-- [ ] Việc chia sẻ không khiến chuyên gia phải luôn sẵn sàng ngoài giờ hoặc khiến người học sợ hỏi.
+~~~text
+Work goal: ___________________________________________
+Participants & roles: ________________________________
+What was practiced (not just heard): _________________
+Key rules & rationale: _______________________________
+Related test / PR / ADR / runbook: ___________________
+Failure cases or exceptions checked: _________________
+Still unclear: _______________________________________
+Who will retry independently: ________________________
+When & what evidence confirms readiness: _____________
+~~~
 
-Khi một người vắng mặt mà nhóm vẫn **hiểu được vấn đề, tiếp tục công việc trong phạm vi an toàn, kiểm tra được chất lượng và biết khi nào cần hỗ trợ**, kiến thức đã được chia sẻ theo cách có giá trị thực tế. Đó là một năng lực cộng tác và lãnh đạo quan trọng trong Agile: giúp cả nhóm giao sản phẩm tăng dần, đón nhận thay đổi và cải tiến liên tục mà không đặt sự bền vững của công việc lên vai một cá nhân duy nhất.
+### 13.3. Checklist for Assessing Dependency Reduction
+
+- [ ] The team knows which critical flows stall if any single member is absent.
+- [ ] Primary accountability, deep expertise, and "sole-handler" risk are clearly distinguished.
+- [ ] Risks are prioritized by user impact, quality, and delivery capability.
+- [ ] Explicit time exists for learning on real stories or incidents.
+- [ ] Learners drive hands-on within safe bounds instead of merely watching experts present.
+- [ ] Knowledge hard to infer from code is kept concise, discoverable, and updated with changes.
+- [ ] Critical operational flows have runbooks and clear escalation paths.
+- [ ] Backups have successfully executed realistic scenarios, including error checks and stop points.
+- [ ] Access rights, sensitive data, and production actions follow role-based controls.
+- [ ] The team tracks wait times, blocked items, backup coverage, and quality.
+- [ ] Retrospectives or improvement cycles yield concrete choices and impact-review dates.
+- [ ] Sharing never forces experts to stay on call off-hours or makes learners afraid to ask.
+
+When someone is away and the team still **understands the problem, progresses safely within bounds, verifies quality, and knows when to ask for help**, knowledge has been shared meaningfully. That is a core Agile collaboration and leadership capability: enabling the whole team to deliver increments, embrace change, and continuously improve without resting sustainability on a single pair of shoulders.

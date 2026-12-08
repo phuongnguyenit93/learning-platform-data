@@ -1,156 +1,156 @@
-# Đánh giá độ gắn kết và khác biệt năng lực trước khi gom các dịch vụ vào một họ
+# Evaluating Cohesion and Capability Gaps Before Grouping Services Into a Family
 
-Một sai lầm khi học **Abstract Factory** là thấy vài dịch vụ cùng thuộc một nền tảng rồi lập tức đặt chúng dưới một factory. Ví dụ: vì có `CloudEmailService`, `CloudCacheService` và `CloudPaymentService`, ta tạo `CloudServiceFactory` để sinh cả ba. Việc chúng cùng chạy trên cloud **chưa chứng minh chúng là một họ sản phẩm có ý nghĩa**.
+A common mistake when learning **Abstract Factory** is seeing a few services on the same platform and immediately placing them under one factory. For example, because you have `CloudEmailService`, `CloudCacheService`, and `CloudPaymentService`, you create `CloudServiceFactory` to instantiate all three. The fact that they all run in the cloud **does not prove they form a meaningful product family**.
 
-Trong chương **Tình huống ứng dụng** của module **Học về abstract factory trong design pattern**, bài này tập trung vào một quyết định kiến trúc phải có **trước khi viết interface factory**: các dịch vụ có thật sự gắn kết với nhau về mục tiêu, khả năng phối hợp và vòng đời hay không; các biến thể có đủ năng lực để tuân thủ cùng hợp đồng hay không.
+In the **Application Scenarios** chapter of the **Learning about Abstract Factory in Design Patterns** module, this lesson focuses on an architectural decision required **before writing a factory interface**: whether the services truly cohere in purpose, collaboration capability, and lifecycle; and whether the variants possess sufficient capability to honor the same contract.
 
-Abstract Factory có ích khi client cần **một bộ sản phẩm liên quan, tương thích, có thể thay bằng bộ khác mà không sửa logic dùng chung**. Nếu gom các dịch vụ có khả năng và nhịp thay đổi không liên quan, factory sẽ trở thành nơi chứa quá nhiều trách nhiệm, che lấp khác biệt thực tế và khiến mỗi thay đổi nhỏ tác động tới nhiều phần hệ thống.
+Abstract Factory is useful when a client needs **a set of related, compatible products that can be swapped for another set without modifying shared logic**. Grouping services with unrelated capabilities and rates of change turns the factory into a catch-all dumping ground, obscures real differences, and causes small changes to ripple across many parts of the system.
 
-## 1. Định nghĩa đúng “họ sản phẩm”
+## 1. Properly Defining a "Product Family"
 
-Trong Abstract Factory có hai chiều phân loại:
+Abstract Factory has two classification dimensions:
 
-- **Loại sản phẩm (product type):** vai trò mà client cần, ví dụ `HeaderRenderer`, `TableRenderer`, `ReportAssembler`.
-- **Họ sản phẩm (product family):** một bộ triển khai tương thích cho các loại đó, ví dụ bộ xuất báo cáo HTML hoặc bộ xuất báo cáo văn bản thuần.
+- **Product type:** a role needed by the client, such as `HeaderRenderer`, `TableRenderer`, `ReportAssembler`.
+- **Product family:** a compatible set of implementations for those types, such as the HTML report export suite or the plain-text report export suite.
 
-| Thành phần | Họ HTML | Họ văn bản thuần |
+| Component | HTML Family | Plain-Text Family |
 | --- | --- | --- |
 | `HeaderRenderer` | `HtmlHeaderRenderer` | `TextHeaderRenderer` |
 | `TableRenderer` | `HtmlTableRenderer` | `TextTableRenderer` |
 | `ReportAssembler` | `HtmlReportAssembler` | `TextReportAssembler` |
 | Factory | `HtmlReportFactory` | `TextReportFactory` |
 
-Ba loại sản phẩm cùng tham gia **một quy trình xuất báo cáo**. Các mảnh kết quả từ header và table phải có định dạng mà assembler hiểu. Nếu lấy HTML header rồi ghép với text assembler, đầu ra có thể không hợp lệ. Đó là **nhu cầu phối hợp thực sự**, một dấu hiệu đáng cân nhắc Abstract Factory.
+All three product types participate in **one report export workflow**. Fragments produced by header and table must be in a format the assembler understands. Taking an HTML header and combining it with a text assembler can produce invalid output. That is a **genuine collaboration requirement**, a strong indicator to consider Abstract Factory.
 
-Ngược lại, `EmailSender`, `CacheClient` và `PaymentGateway` có thể được triển khai bởi những nhà cung cấp khác nhau mà vẫn hoạt động đúng. Nếu không tồn tại ràng buộc cần chuyển đổi **cả bộ cùng lúc**, đưa tất cả vào một factory chỉ vì “cùng nhà cung cấp” sẽ tạo ra một họ thiếu gắn kết.
+Conversely, `EmailSender`, `CacheClient`, and `PaymentGateway` can be implemented by different providers and still function properly. If no constraint requires switching **all of them together**, placing all of them into one factory merely because they share "the same provider" creates a poorly cohesive family.
 
-**Quy tắc đầu tiên:** Một họ phải được xác định bởi **quan hệ tương thích và mục tiêu sử dụng**, không chỉ bởi tên nhà cung cấp, thư mục mã nguồn hoặc công nghệ mà các lớp cùng dùng.
+**First rule:** A family must be defined by **compatibility relationships and usage goals**, not merely by provider name, source folder, or shared underlying technology.
 
-## 2. Độ gắn kết cần được đánh giá theo những chiều nào?
+## 2. Across Which Dimensions Should Cohesion Be Evaluated?
 
-Đừng chỉ hỏi “Các dịch vụ có cùng chủ đề không?”. Hãy khảo sát một luồng nghiệp vụ cụ thể và tìm bằng chứng cho các mối quan hệ:
+Do not merely ask, "Do these services share a theme?". Examine a concrete business flow and look for evidence of relationships:
 
-| Chiều đánh giá | Câu hỏi quan sát | Dấu hiệu gắn kết mạnh |
+| Evaluation Dimension | Diagnostic Question | Sign of Strong Cohesion |
 | --- | --- | --- |
-| **Mục đích nghiệp vụ** | Các sản phẩm có cùng phục vụ một tác vụ của client? | Header, table và assembler cùng tạo một báo cáo |
-| **Tương thích giữa sản phẩm** | Có quy tắc bắt buộc chúng dùng cùng định dạng/giao thức/context? | Assembler HTML nhận các fragment HTML |
-| **Thay thế đồng bộ** | Khi chuyển biến thể, client cần đổi cả nhóm? | Đổi từ báo cáo HTML sang text phải đổi cả renderer và assembler |
-| **Vòng đời và cấu hình** | Có chia sẻ một phiên xử lý, locale, schema hoặc session? | Các renderer dùng cùng cấu hình xuất báo cáo |
-| **Hợp đồng hành vi** | Mọi họ có thể đáp ứng cùng các thao tác cơ bản với ngữ nghĩa giống nhau? | Đều tạo tiêu đề, bảng dữ liệu và kết quả báo cáo |
-| **Nhịp thay đổi** | Các loại sản phẩm có thường thay đổi cùng nhau vì một yêu cầu? | Thay cấu trúc report có thể tác động header, table và assembler |
+| **Business purpose** | Do the products together serve a single client task? | Header, table, and assembler together build one report |
+| **Cross-product compatibility** | Is there a rule requiring them to share format/protocol/context? | HTML assembler accepts HTML fragments |
+| **Synchronized substitution** | When switching variants, must the client swap the whole group? | Switching from HTML to text reports requires swapping both renderers and assembler |
+| **Lifecycle and configuration** | Do they share a processing session, locale, schema, or session context? | Renderers share the same report export configuration |
+| **Behavioral contract** | Can every family fulfill the same core operations with matching semantics? | All produce a header, data table, and assembled report |
+| **Rate of change** | Do product types often change together for one requirement? | Changing report structure can impact header, table, and assembler |
 
-Không nhất thiết mọi chiều đều mạnh. **Tương thích bắt buộc** và **khả năng thay thế đồng bộ** thường là hai tín hiệu cốt lõi: nếu từng dịch vụ có thể chọn độc lập và không cần phối hợp qua một hợp đồng chung, lợi ích của Abstract Factory giảm đáng kể.
+Not every dimension needs to be strong. **Mandatory compatibility** and **synchronized substitutability** are typically the two core signals: if individual services can be selected independently and need no coordination through a shared contract, the benefit of Abstract Factory drops sharply.
 
-### 2.1. Xem xét dependency bằng một luồng sử dụng
+### 2.1. Examining dependencies through a usage flow
 
-Ví dụ ứng dụng lập báo cáo:
+Example reporting application:
 
 ```mermaid
 flowchart TD
-    U["Người dùng chọn định dạng báo cáo"] --> C["ReportClient"]
+    U["User selects report format"] --> C["ReportClient"]
     C --> F["ReportFactory"]
     F --> H["HeaderRenderer"]
     F --> T["TableRenderer"]
     F --> A["ReportAssembler"]
-    H --> P["Fragment tiêu đề"]
-    T --> Q["Fragment bảng"]
+    H --> P["Header fragment"]
+    T --> Q["Table fragment"]
     P --> A
     Q --> A
-    A --> R["Báo cáo hoàn chỉnh"]
+    A --> R["Complete report"]
 ```
 
-Header và table không chỉ “cùng là renderer”. Kết quả của chúng phải khớp với **quy tắc định dạng** mà assembler mong đợi. Việc chuyển từ HTML sang text vì thế là quyết định ở cấp toàn bộ pipeline.
+Header and table are not merely "both renderers." Their outputs must match the **formatting rules** expected by the assembler. Switching from HTML to text is therefore a pipeline-wide decision.
 
-### 2.2. Kiểm tra một câu hỏi loại trừ
+### 2.2. Running an elimination check
 
-Hãy hỏi: **Nếu thay riêng một dịch vụ sang nhà cung cấp khác trong khi giữ nguyên các dịch vụ còn lại, hệ thống có còn đúng mà không cần adapter hoặc điều kiện đặc biệt không?**
+Ask: **If we swap just one service to a different provider while keeping the rest unchanged, does the system still work correctly without extra adapters or special conditionals?**
 
-- Nếu **không**, vì có ràng buộc chặt về định dạng, transaction, resource context hoặc giao thức, gom chúng vào một họ có cơ sở.
-- Nếu **có**, và thay từng dịch vụ độc lập còn là nhu cầu thường gặp, nên cân nhắc factory riêng, Strategy hoặc dependency injection theo từng dịch vụ.
+- If **no**, because of tight constraints on format, transaction, resource context, or protocol, grouping them into a family has a sound basis.
+- If **yes**, and swapping individual services independently is also a common need, consider separate factories, Strategy, or per-service dependency injection.
 
-Đây là phép thử kiến trúc để tìm quan hệ phối hợp, **không phải chứng minh toán học** rằng nhất thiết phải sử dụng Abstract Factory.
+This is an architectural test to uncover collaboration relationships, **not a mathematical proof** that Abstract Factory must be used.
 
-## 3. Ma trận năng lực: Cùng một interface có thực sự phù hợp?
+## 3. Capability Matrix: Does One Interface Truly Fit?
 
-Hai họ cùng cung cấp `TableRenderer` nhưng có thể **khác nhau về năng lực**. Với báo cáo HTML và text, ma trận ban đầu có thể là:
+Two families both providing `TableRenderer` may **differ in capability**. For HTML and text reports, an initial matrix might look like:
 
-| Năng lực | HTML | Văn bản thuần | Xử lý thiết kế |
+| Capability | HTML | Plain Text | Design Decision |
 | --- | --- | --- | --- |
-| Hiển thị tiêu đề | Có | Có | Đưa vào hợp đồng chung |
-| Hiển thị danh sách dòng dữ liệu | Có | Có | Đưa vào hợp đồng chung |
-| Ghép một báo cáo hoàn chỉnh | Có | Có | Đưa vào hợp đồng chung |
-| Định dạng nhấn mạnh văn bản | Có, bằng thẻ/CSS | Giới hạn bởi môi trường text | Chỉ chuẩn hóa ý nghĩa cần thiết hoặc giữ riêng |
-| Tương tác DOM/JavaScript | Có thể hỗ trợ | Không | Giữ ngoài hợp đồng chung hoặc tách capability |
-| Liên kết có thể nhấp trong trình duyệt | Có thể hỗ trợ | Phụ thuộc nơi hiển thị text | Không cam kết chung khi chưa có cùng ngữ nghĩa |
-| Kết quả là HTML markup | Có | Không | Chi tiết của họ, client chung không giả định |
+| Render title | Yes | Yes | Include in shared contract |
+| Render list of data rows | Yes | Yes | Include in shared contract |
+| Assemble a complete report | Yes | Yes | Include in shared contract |
+| Emphasize text formatting | Yes, via tags/CSS | Limited by text medium | Standardize only needed semantics or keep separate |
+| DOM/JavaScript interactivity | Can be supported | No | Keep outside shared contract or split capability |
+| Clickable links in browser | Can be supported | Depends on text viewer | Do not make a shared promise without shared semantics |
+| Output is HTML markup | Yes | No | Family detail; shared client makes no assumption |
 
-Nếu đưa `renderInteractiveChart()` vào `TableRenderer` chung, lớp text có thể buộc phải ném `UnsupportedOperationException`. Đó là tín hiệu interface đã được thiết kế theo năng lực của **một biến thể**, không phải giao điểm hành vi của các họ.
+If `renderInteractiveChart()` is put onto the shared `TableRenderer`, the text class may be forced to throw `UnsupportedOperationException`. That signals the interface was designed around **one variant's capabilities**, not the intersection of the families' behaviors.
 
-Có ba kiểu khác biệt cần phân biệt:
+Three types of differences must be distinguished:
 
-1. **Khác cách thực hiện cùng một khả năng:** HTML dùng `<table>`, text dùng các dòng có dấu đầu dòng. Hai cách có thể thỏa hợp đồng “biểu diễn danh sách hàng”.
-2. **Thiếu một khả năng tùy chọn:** HTML hỗ trợ chart tương tác, text không hỗ trợ. Nên cân nhắc capability interface riêng, feature negotiation hoặc dịch vụ chuyên biệt nếu client cần tính năng đó.
-3. **Khác ngữ nghĩa cốt lõi:** một họ yêu cầu dữ liệu được lưu bền vững, họ kia chỉ ghi vào bộ nhớ nhưng cả hai cùng khẳng định `persist()` có tính bền vững như nhau. Khi ấy **không có hợp đồng chung trung thực**; cần đổi abstraction hoặc không gom chúng vào cùng một họ.
+1. **Different ways to deliver the same capability:** HTML uses `<table>`, text uses bulleted lines. Both can satisfy the contract "represent a list of rows."
+2. **Missing an optional capability:** HTML supports interactive charts, text does not. Consider a separate capability interface, feature negotiation, or a specialized service if the client needs that feature.
+3. **Different core semantics:** one family persists data durably while another writes only in memory, yet both claim `persist()` provides equal durability. In that case **no honest shared contract exists**; change the abstraction or do not group them into the same family.
 
-**Điểm quan trọng:** Khả năng cùng thực hiện một interface trong Java chỉ chứng minh **tương thích chữ ký phương thức**, chưa chứng minh tương thích **ngữ nghĩa và kỳ vọng của người dùng**.
+**Key point:** Implementing the same Java interface only proves **method signature compatibility**, not compatibility of **semantics and user expectations**.
 
-## 4. Quy trình ra quyết định trước khi tạo factory
+## 4. Decision Process Before Creating a Factory
 
-### Bước 1 — Chọn một hành trình người dùng cụ thể
+### Step 1 — Choose a concrete user journey
 
-Viết một câu như: “Người dùng chọn định dạng HTML hoặc text, sau đó ứng dụng dựng tiêu đề, bảng và ghép chúng thành một báo cáo”. Xác định đầu vào, đầu ra, điều gì được phép khác và điều gì phải giữ nguyên.
+Write a sentence such as: "The user selects HTML or text format, then the application builds a header, table, and assembles them into one report." Identify inputs, outputs, what is allowed to vary, and what must remain invariant.
 
-Không nên bắt đầu từ danh sách class hiện có rồi cố tìm tên factory đủ rộng để chứa chúng.
+Do not start from an existing list of classes and try to invent a factory name broad enough to hold them all.
 
-### Bước 2 — Vẽ ma trận **loại sản phẩm × họ sản phẩm**
+### Step 2 — Draw the **product type × product family** matrix
 
-Với mỗi họ dự định hỗ trợ, liệt kê đủ từng loại sản phẩm mà client dùng chung sẽ yêu cầu:
+For each planned family, list every product type that the shared client will request:
 
-| Loại sản phẩm bắt buộc | HTML | Text | Kết luận |
+| Required Product Type | HTML | Text | Conclusion |
 | --- | --- | --- | --- |
-| Header | Có | Có | Đủ |
-| Table | Có | Có | Đủ |
-| Assembler | Có | Có | Đủ |
-| Interactive chart (nếu đưa vào core) | Có thể có | Không | Không thuộc core chung |
+| Header | Yes | Yes | Complete |
+| Table | Yes | Yes | Complete |
+| Assembler | Yes | Yes | Complete |
+| Interactive chart (if put in core) | Optional | No | Does not belong in shared core |
 
-Nếu một factory không thể cung cấp loại sản phẩm cốt lõi mà không trả `null`, tạo đối tượng giả hoặc ném `UnsupportedOperationException`, cần **xem lại ranh giới của họ hoặc interface**.
+If a factory cannot supply a core product type without returning `null`, creating a dummy object, or throwing `UnsupportedOperationException`, you need to **revisit the family or interface boundaries**.
 
-### Bước 3 — Ghi rõ bất biến phối hợp
+### Step 3 — State the coordination invariant explicitly
 
-Ví dụ: “Mọi fragment trong một lần export phải được tạo theo cùng định dạng mà assembler có thể xử lý”. Với hệ thống khác, bất biến có thể là cùng database connection, cùng schema version, cùng tenant context hoặc cùng giao thức truyền.
+For example: "Every fragment in one export run must be generated in the same format the assembler can process." In other systems, the invariant might be the same database connection, schema version, tenant context, or transport protocol.
 
-Một bất biến cụ thể có thể được bảo vệ bằng việc client nhận một factory đã chọn, kết hợp kiểm tra ở ranh giới lắp ráp hoặc contract/integration tests.
+A concrete invariant can be protected by having the client accept one chosen factory, combined with assembly-boundary checks or contract/integration tests.
 
-### Bước 4 — Xác định giao điểm năng lực và phần tùy chọn
+### Step 4 — Identify the capability intersection and optional parts
 
-Tạo hai danh sách: khả năng **mọi họ đều cam kết** và khả năng **chỉ một số họ có**. Chỉ đưa danh sách thứ nhất vào product interfaces cơ bản. Với phần thứ hai, quyết định rõ liệu cần capability negotiation, specialized interface, một luồng nghiệp vụ khác hay không.
+Create two lists: capabilities **every family commits to** and capabilities **only some families have**. Put only the first list into the base product interfaces. For the second list, explicitly decide whether capability negotiation, specialized interfaces, or a separate business flow is needed.
 
-### Bước 5 — Kiểm tra nhịp thay đổi và quyền sở hữu
+### Step 5 — Check rate of change and ownership
 
-Nếu bổ sung một loại sản phẩm mới vào abstract factory, **mọi concrete factory** thường phải thay đổi để thực hiện phương thức mới. Vì vậy, mẫu này phù hợp nhất khi danh sách loại sản phẩm tương đối ổn định còn số họ dự kiến thay đổi.
+If adding a new product type to the abstract factory, **every concrete factory** usually must change to implement the new method. Thus the pattern fits best when the list of product types is relatively stable while the number of families is expected to change.
 
-Nếu các nhóm dịch vụ thay đổi theo roadmap độc lập, việc buộc một nhóm khác phải sửa cho mỗi sản phẩm mới là chi phí đáng kể. Trước khi gom, kiểm tra xem chúng có thật sự được xây dựng, triển khai và kiểm thử như một bộ hay không.
+If service groups evolve on independent roadmaps, forcing another team to make edits for every new product carries high cost. Before grouping, check whether they are genuinely built, deployed, and tested as one suite.
 
-### Bước 6 — Chọn cấu trúc nhỏ nhất thỏa yêu cầu
+### Step 6 — Pick the smallest structure meeting requirements
 
 ```mermaid
 flowchart TD
-    A["Các dịch vụ dự định gom"] --> B{"Có bất biến phối hợp<br/>hoặc thay cả bộ cùng lúc?"}
-    B -->|"Không"| C["Các interface riêng / DI / Strategy"]
-    B -->|"Có"| D{"Mọi họ cung cấp đủ<br/>các vai trò cốt lõi?"}
-    D -->|"Không"| E["Thu hẹp core, tách capability<br/>hoặc thay lại ranh giới"]
-    D -->|"Có"| F{"Các hợp đồng có<br/>cùng ngữ nghĩa?"}
-    F -->|"Không"| E
-    F -->|"Có"| G["Cân nhắc Abstract Factory<br/>và contract tests"]
+    A["Services considered for grouping"] --> B{"Is there a coordination invariant<br/>or whole-suite swap?"}
+    B -->|"No"| C["Separate interfaces / DI / Strategy"]
+    B -->|"Yes"| D{"Does every family provide<br/>all core roles?"}
+    D -->|"No"| E["Narrow core, split capabilities<br/>or redraw boundaries"]
+    D -->|"Yes"| F{"Do contracts share<br/>the same semantics?"}
+    F -->|"No"| E
+    F -->|"Yes"| G["Consider Abstract Factory<br/>and contract tests"]
 ```
 
-Sơ đồ là hướng dẫn thảo luận. Có hệ thống chỉ cần một factory đơn giản hoặc một đối tượng cấu hình, dù các điều kiện có vẻ phù hợp; mẫu thiết kế chỉ nên xuất hiện khi giảm được phụ thuộc và chi phí thay đổi thực tế.
+The flowchart is a discussion guide. Some systems only need a simple factory or configuration object even when conditions look favorable; a design pattern should appear only when it reduces real coupling and change costs.
 
-## 5. Ví dụ Java 17: Hai họ dịch vụ xuất báo cáo
+## 5. Java 17 Example: Two Report Export Service Families
 
-Ví dụ sau cố ý dùng **HTML** và **text** thay vì giả lập một file PDF thật. Mọi thành phần hoạt động được bằng Java thuần: `HeaderRenderer` và `TableRenderer` trả về fragment; `ReportAssembler` kiểm tra định dạng và ghép báo cáo. Trong hệ thống sản xuất, bộ renderer có thể được thay bằng thư viện render tương ứng.
+The following example intentionally uses **HTML** and **text** instead of mocking a real PDF file. Every piece works with plain Java: `HeaderRenderer` and `TableRenderer` return fragments; `ReportAssembler` checks formats and assembles the report. In production systems, the renderers can be swapped for corresponding rendering libraries.
 
-### 5.1. Hợp đồng và cấu trúc
+### 5.1. Contracts and structure
 
 ```java
 interface HeaderRenderer {
@@ -172,11 +172,11 @@ interface ReportFactory {
 }
 ```
 
-Client nhận đúng một `ReportFactory` rồi dùng cả ba loại sản phẩm từ cùng factory. `Fragment` là kiểu dữ liệu trung lập biểu diễn kết quả trung gian, mang một `Format` để assembler có thể phát hiện lỗi trộn họ.
+The client receives exactly one `ReportFactory` and uses all three product types from the same factory. `Fragment` is a neutral data type representing intermediate output, carrying a `Format` so the assembler can detect family-mixing bugs.
 
-### 5.2. Mã có thể chạy
+### 5.2. Runnable code
 
-Lưu toàn bộ đoạn sau vào `Demo.java`:
+Save the full code below into `Demo.java`:
 
 ```java
 import java.util.List;
@@ -196,7 +196,7 @@ public final class Demo {
         }
     }
 
-    // Kiểu dữ liệu chung; Format ở đây dùng để phát hiện trộn định dạng.
+    // Shared data type; Format here is used to detect format mixing.
     public record Fragment(Format format, String content) {
         public Fragment {
             Objects.requireNonNull(format, "format");
@@ -204,7 +204,7 @@ public final class Demo {
         }
     }
 
-    // Các product interfaces chỉ diễn tả năng lực có ở cả hai họ.
+    // Product interfaces express only capabilities present in both families.
     public interface HeaderRenderer {
         Fragment render(String title);
     }
@@ -223,7 +223,7 @@ public final class Demo {
         ReportAssembler createAssembler();
     }
 
-    // Nơi cấu hình chọn họ; các lớp triển khai nằm sau interface.
+    // Configuration selects the family; implementations sit behind interfaces.
     public static ReportFactory forFormat(Format format) {
         return switch (Objects.requireNonNull(format, "format")) {
             case HTML -> new HtmlReportFactory();
@@ -311,7 +311,7 @@ public final class Demo {
         }
     }
 
-    // Client không phụ thuộc HtmlReportFactory hoặc TextReportFactory.
+    // Client does not depend on HtmlReportFactory or TextReportFactory.
     public static String buildReport(
         ReportFactory factory, ReportData report
     ) {
@@ -333,15 +333,15 @@ public final class Demo {
             ? Format.HTML : Format.TEXT;
 
         ReportData sample = new ReportData(
-            "Báo cáo tháng 11",
-            List.of("Khách <VIP>", "Đơn hàng: 42")
+            "November Report",
+            List.of("Customer <VIP>", "Orders: 42")
         );
         System.out.println(buildReport(forFormat(format), sample));
     }
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 Demo.java
@@ -349,28 +349,28 @@ java Demo html
 java Demo text
 ```
 
-Với `java Demo html`, đầu ra là markup (ký tự đặc biệt trong dữ liệu đã được escape):
+With `java Demo html`, the output is markup (special characters in data are escaped):
 
 ```html
 <main>
-<h1>Báo cáo tháng 11</h1>
-<table><tr><td>Khách &lt;VIP&gt;</td></tr><tr><td>Đơn hàng: 42</td></tr></table>
+<h1>November Report</h1>
+<table><tr><td>Customer &lt;VIP&gt;</td></tr><tr><td>Orders: 42</td></tr></table>
 </main>
 ```
 
-Với `java Demo text`:
+With `java Demo text`:
 
 ```text
-=== Báo cáo tháng 11 ===
-- Khách <VIP>
-- Đơn hàng: 42
+=== November Report ===
+- Customer <VIP>
+- Orders: 42
 ```
 
-Hai họ có **cùng năng lực cốt lõi**: xây tiêu đề, liệt kê các hàng và ghép kết quả. Chúng khác cách mã hóa đầu ra; Client `buildReport` không kiểm tra `instanceof Html...` hay tự chọn một renderer cho từng phần.
+Both families share the **same core capability**: building a title, listing rows, and assembling the result. They differ in output encoding; the `buildReport` client does not check `instanceof Html...` or pick a renderer per section.
 
-### 5.3. Có thể trộn họ dù chữ ký vẫn đúng
+### 5.3. Families can still be mixed despite matching signatures
 
-Xét một factory cài đặt sai: lấy header từ HTML, table từ text và assembler từ HTML. Java vẫn chấp nhận vì ba phương thức trả về đúng interface:
+Consider a misimplemented factory: taking the header from HTML, the table from text, and the assembler from HTML. Java accepts it because all three methods return the right interfaces:
 
 ```java
 Demo.ReportFactory mixed = new Demo.ReportFactory() {
@@ -388,15 +388,15 @@ Demo.ReportFactory mixed = new Demo.ReportFactory() {
 };
 ```
 
-Khi gọi `Demo.buildReport(mixed, sample)`, assembler HTML sẽ ném `IllegalArgumentException` vì phần bảng có `Format.TEXT`. Ví dụ cho thấy **nhãn format và guard chỉ là một kiểm tra runtime có chủ đích**, không phải bảo đảm có sẵn của Abstract Factory.
+When calling `Demo.buildReport(mixed, sample)`, the HTML assembler throws `IllegalArgumentException` because the table part has `Format.TEXT`. The example shows that **format tags and guards are intentional runtime checks**, not built-in guarantees of Abstract Factory.
 
-Một factory còn có thể cố tình gắn nhãn `HTML` cho nội dung text; guard không tự chứng minh nội dung thật sự tương thích. Với một hệ thống render thực, cần thêm kiểm thử định dạng, tính đúng đắn của output và khả năng phối hợp giữa các product.
+A factory could even deliberately tag text content as `HTML`; guards do not automatically prove content is genuinely compatible. For a real rendering system, you also need format tests, output validity checks, and product collaboration checks.
 
-## 6. Kiểm thử năng lực chung và ranh giới họ
+## 6. Testing Shared Capabilities and Family Boundaries
 
-Để kiểm tra thiết kế sau khi chọn Abstract Factory, nên bắt đầu từ **hành vi được cam kết**: cùng dữ liệu có thể tạo báo cáo đúng về nội dung trên cả hai họ, HTML escape các ký tự có ý nghĩa với HTML, và một bộ bị trộn không bị chấp nhận.
+To verify the design after choosing Abstract Factory, start from **committed behavior**: the same data produces content-accurate reports across both families, HTML escapes HTML-significant characters, and a mixed suite is rejected.
 
-Ví dụ JUnit Jupiter 5 cho `Demo.java` ở trên:
+JUnit Jupiter 5 example for `Demo.java` above:
 
 ```java
 import java.util.List;
@@ -406,7 +406,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class DemoTest {
     private static Demo.ReportData sample() {
         return new Demo.ReportData(
-            "Báo cáo tháng 11", List.of("Khách <VIP>", "Đơn hàng: 42")
+            "November Report", List.of("Customer <VIP>", "Orders: 42")
         );
     }
 
@@ -416,8 +416,8 @@ class DemoTest {
             Demo.forFormat(Demo.Format.HTML), sample()
         );
 
-        assertTrue(output.contains("<h1>Báo cáo tháng 11</h1>"));
-        assertTrue(output.contains("Khách &lt;VIP&gt;"));
+        assertTrue(output.contains("<h1>November Report</h1>"));
+        assertTrue(output.contains("Customer &lt;VIP&gt;"));
         assertTrue(output.contains("<table>"));
     }
 
@@ -427,9 +427,9 @@ class DemoTest {
             Demo.forFormat(Demo.Format.TEXT), sample()
         );
 
-        assertTrue(output.contains("Báo cáo tháng 11"));
-        assertTrue(output.contains("- Khách <VIP>"));
-        assertTrue(output.contains("- Đơn hàng: 42"));
+        assertTrue(output.contains("November Report"));
+        assertTrue(output.contains("- Customer <VIP>"));
+        assertTrue(output.contains("- Orders: 42"));
     }
 
     @Test
@@ -460,13 +460,13 @@ class DemoTest {
 }
 ```
 
-Kiểm thử này là ví dụ về **contract tests** và kiểm tra ranh giới. Để dùng trong dự án, cần cấu hình thư viện JUnit Jupiter phù hợp. Việc chỉ khớp nhãn định dạng trong một bài test chưa đủ để bảo đảm tính hợp lệ của một tài liệu HTML thực hay khả năng tương tác khi trình duyệt chạy JavaScript.
+These tests illustrate **contract tests** and boundary checks. To run in a project, configure the appropriate JUnit Jupiter dependency. Matching format labels in a test alone is not enough to guarantee validity of a real HTML document or interactivity when a browser runs JavaScript.
 
-## 7. Khi chênh lệch năng lực khiến Abstract Factory không còn phù hợp
+## 7. When Capability Gaps Make Abstract Factory No Longer Suitable
 
-Giả sử roadmap chuyển từ “xuất bảng đơn giản” sang “xây dashboard có chart tương tác, filter và cập nhật liên tục”. HTML có thể đáp ứng các chức năng này, còn text không thể thể hiện cùng ngữ nghĩa.
+Suppose the roadmap shifts from "export simple tables" to "build dashboards with interactive charts, filters, and live updates." HTML can fulfill these features, while text cannot represent the same semantics.
 
-Một thiết kế yếu sẽ mở rộng:
+A weak design would extend:
 
 ```java
 interface ReportAssembler {
@@ -475,104 +475,104 @@ interface ReportAssembler {
 }
 ```
 
-Rồi cho `TextReportAssembler.renderInteractiveChart()` ném `UnsupportedOperationException`. Client đã mất khả năng tin tưởng vào hợp đồng chung: gọi phương thức hợp lệ về kiểu nhưng thất bại chỉ vì họ được chọn.
+And then make `TextReportAssembler.renderInteractiveChart()` throw `UnsupportedOperationException`. The client can no longer trust the shared contract: calling a type-valid method fails solely because of which family was selected.
 
-Các lựa chọn tốt hơn tùy nhu cầu:
+Better options depending on need:
 
-- **Giữ core chung nhỏ:** `ReportAssembler` chỉ lắp nội dung mà mọi họ có thể cung cấp; chart tương tác được triển khai ở một luồng chức năng khác.
-- **Tách capability chuyên biệt:** `InteractiveDashboardRenderer` hoặc một dịch vụ dashboard chỉ được inject khi tính năng đó thực sự cần. Client chung không ép kiểu product để tìm khả năng.
-- **Tách factory theo miền trách nhiệm:** `ReportFactory` cho xuất báo cáo cơ bản và `DashboardFactory` cho trải nghiệm tương tác nếu chúng có nhịp thay đổi độc lập.
-- **Feature negotiation nếu yêu cầu phù hợp:** trong hệ thống plugin, có thể cung cấp metadata `Capabilities` rồi kiểm tra trước khi triển khai tính năng. Cần xác định rõ fallback và trường hợp không hỗ trợ, thay vì ném lỗi bất ngờ giữa luồng người dùng.
+- **Keep the shared core small:** `ReportAssembler` only assembles content every family can supply; interactive charts live in a separate feature flow.
+- **Split specialized capabilities:** `InteractiveDashboardRenderer` or a dashboard service is injected only when that feature is actually needed. Shared clients do not cast products to probe capabilities.
+- **Split factories by domain responsibility:** `ReportFactory` for basic report export and `DashboardFactory` for interactive experiences if they evolve independently.
+- **Feature negotiation if requirements fit:** in plugin systems, expose `Capabilities` metadata and check before enabling features. Explicitly define fallbacks and unsupported cases instead of throwing unexpected errors mid-flow.
 
-**Không nên** mở rộng product interfaces bằng mọi tính năng đặc biệt của từng họ hoặc đặt nhiều tham số `isHtml`, `isPdf`, `isText` trong một phương thức chung. Càng nhiều nhánh điều kiện theo họ ở Client, lý do dùng Abstract Factory càng yếu.
+**Do not** bloat product interfaces with every family-specific feature or add multiple `isHtml`, `isPdf`, `isText` flags to a shared method. The more family-based branches the client has, the weaker the case for Abstract Factory becomes.
 
-## 8. Ba tình huống đối chiếu ngoài bài toán báo cáo
+## 8. Three Comparison Scenarios Outside Reporting
 
-### 8.1. Có cơ sở gom: dịch vụ kết nối cơ sở dữ liệu
+### 8.1. Justified to group: database connection services
 
-Một thư viện cung cấp `Transaction` và `Statement` có thể cần bảo đảm chúng hoạt động cùng connection/context. Factory tạo cả hai trong cùng phiên giao dịch có lý do gắn kết rõ ràng. Tuy nhiên, SQL dialect, isolation level và kiểu rollback của các hệ quản trị có thể khác; cần kiểm tra **hành vi chung có thể cam kết** và tách phần khả năng đặc thù.
+A library providing `Transaction` and `Statement` may need to ensure they operate on the same connection/context. A factory creating both within the same transaction session has a clear cohesion reason. However, SQL dialects, isolation levels, and rollback behavior across database engines may differ; inspect **shared behavior that can be guaranteed** and separate engine-specific capabilities.
 
-### 8.2. Cần thận trọng: bộ dịch vụ email và SMS
+### 8.2. Proceed with caution: email and SMS service suites
 
-Hai kênh có thể cùng cần composer và sender. Nếu `EmailComposer` tạo nội dung HTML/attachment còn SMS chỉ chấp nhận văn bản với giới hạn độ dài, câu hỏi là liệu giao điểm khả năng có đủ phục vụ client dùng chung không. Có thể chỉ cần `MessageSender` ở tầng chung, còn composer đặc thù kênh nằm trong những luồng riêng. **Tên “notification” không đủ để kết luận mọi sản phẩm thuộc một họ thay thế tương đương.**
+Both channels may need a composer and sender. If `EmailComposer` produces HTML content/attachments while SMS accepts only plain text with length limits, ask whether the capability intersection adequately serves a shared client. You may only need `MessageSender` at the shared layer, while channel-specific composers stay in separate flows. **The label "notification" is not enough to conclude every product belongs to an equivalently substitutable family.**
 
-### 8.3. Không nên gom mặc định: mọi dịch vụ của một nhà cung cấp cloud
+### 8.3. Do not group by default: all services of a cloud provider
 
-`CloudStorage`, `CloudEmail`, `CloudAnalytics` thường có API, vòng đời, SLA và yêu cầu thay thế khác nhau. Chúng không tự trở thành một họ chỉ vì cùng nhà cung cấp. Nếu hệ thống cần thay riêng storage mà giữ email, một `CloudEverythingFactory` sẽ biến thay đổi độc lập thành thay đổi xuyên miền.
+`CloudStorage`, `CloudEmail`, and `CloudAnalytics` typically have different APIs, lifecycles, SLAs, and replacement requirements. They do not automatically become a family merely by sharing a vendor. If the system needs to swap storage independently while keeping email, a `CloudEverythingFactory` turns independent changes into cross-cutting edits.
 
-Chỉ khi tồn tại **quy tắc phải chuyển cả bộ** (ví dụ chính sách tenant yêu cầu cùng provider/context, và mỗi biến thể cung cấp đủ các product contracts) thì một factory cấp cao mới đáng cân nhắc; cần ghi rõ bất biến đó thay vì suy từ nhãn “cloud”.
+Only when **a whole-suite switching rule** exists (e.g., tenant policy requires the same provider/context, and each variant provides all product contracts) is a higher-level factory worth considering; document that invariant explicitly rather than inferring it from the "cloud" label.
 
-## 9. So sánh các lựa chọn thiết kế
+## 9. Comparing Design Alternatives
 
-| Cấu trúc | Phù hợp khi | Rủi ro nếu dùng sai |
+| Structure | Fits When | Risk If Misused |
 | --- | --- | --- |
-| **Abstract Factory** | Có nhiều loại sản phẩm liên quan; cần thay cả bộ theo họ | Thêm loại sản phẩm mới ảnh hưởng mọi concrete factory |
-| **Strategy** | Thay một thuật toán/hành vi độc lập, như cách nén dữ liệu | Biến một việc đơn lẻ thành cả họ không cần thiết |
-| **Dependency Injection theo interface** | Các dịch vụ thay độc lập, client chỉ cần hợp đồng riêng từng dịch vụ | Không tự bảo đảm các dịch vụ có cùng context nếu điều đó là bắt buộc |
-| **Adapter** | Nhiều API không giống nhau nhưng có thể quy về một hợp đồng có ngữ nghĩa chung | Adapter không thể tạo ra năng lực mà dịch vụ gốc hoàn toàn thiếu |
-| **Facade** | Muốn đơn giản hóa một luồng điều phối giữa nhiều dịch vụ | Không nhất thiết giải quyết việc lựa chọn nhiều họ triển khai |
-| **Factory đơn giản** | Chỉ cần che logic tạo một sản phẩm hoặc một đối tượng cấu hình | Không biểu đạt đầy đủ quan hệ giữa nhiều loại sản phẩm |
+| **Abstract Factory** | Multiple related product types exist; entire suite must swap by family | Adding a new product type impacts every concrete factory |
+| **Strategy** | Swapping an independent algorithm/behavior, such as compression | Turns a single task into an unnecessary family |
+| **Interface-based Dependency Injection** | Services swap independently; client only needs individual contracts | Does not automatically enforce shared context if required |
+| **Adapter** | Disparate APIs can be unified under a contract with shared semantics | Adapter cannot invent capabilities the underlying service lacks entirely |
+| **Facade** | Simplifying an orchestration flow across multiple services | Does not necessarily solve selecting among implementation families |
+| **Simple Factory** | Only hiding creation logic of one product or configuration object | Does not fully express relationships among multiple product types |
 
-Có thể kết hợp những cấu trúc này. Ví dụ Abstract Factory chọn bộ renderer HTML, nhưng từng renderer lại dùng Strategy để quyết định cách căn chỉnh hoặc định dạng dữ liệu. Không cần biến mọi quyết định nhỏ thành một phương thức tạo trên abstract factory.
+These structures can be combined. For example, Abstract Factory picks the HTML renderer suite, while individual renderers use Strategy to decide alignment or data formatting. There is no need to turn every minor decision into a creation method on the abstract factory.
 
-## 10. Những dấu hiệu cảnh báo trước khi gom dịch vụ
+## 10. Warning Signs Before Grouping Services
 
-| Dấu hiệu trong thiết kế dự kiến | Điều cần xem lại |
+| Sign in Proposed Design | What to Revisit |
 | --- | --- |
-| Một factory có hàng chục phương thức `createX()` không liên quan | Ranh giới trách nhiệm quá rộng |
-| Một concrete factory phải trả `null` cho vài phương thức | Họ không cung cấp đầy đủ product types |
-| Một implementation ném `UnsupportedOperationException` với hành vi cốt lõi | Giao điểm năng lực được định nghĩa sai |
-| Client thường xuyên kiểm tra loại factory rồi phân nhánh | Không thật sự có khả năng thay thế qua hợp đồng |
-| Thay dịch vụ A khiến phải sửa factory của các dịch vụ B, C không liên quan | Gắn kết nhân tạo, nhịp thay đổi lệch |
-| Factory chứa tham số `createThing(String provider)` cho từng sản phẩm | Client có thể trộn họ; quyết định chọn họ chưa tập trung |
-| Không viết được một bất biến phối hợp cụ thể | Có thể chỉ đang gom vì tên gọi hoặc công nghệ |
-| Các họ có quy tắc lỗi, độ bền dữ liệu hoặc bảo mật mâu thuẫn nhau | Không nên giả định cùng interface là đủ tương thích |
+| A factory has dozens of unrelated `createX()` methods | Responsibility boundary is too broad |
+| A concrete factory must return `null` for some methods | The family does not supply all product types |
+| An implementation throws `UnsupportedOperationException` for core behavior | Capability intersection was defined incorrectly |
+| Clients frequently inspect factory type and branch | True substitutability through contracts is missing |
+| Changing service A forces edits to factories of unrelated services B, C | Artificial coupling, mismatched rates of change |
+| Factory methods take `createThing(String provider)` per product | Clients can mix families; family selection is not centralized |
+| Cannot state a concrete coordination invariant | Likely grouping only by naming or technology |
+| Families have conflicting error, durability, or security semantics | Do not assume matching interfaces imply compatibility |
 
-Khi gặp những dấu hiệu này, hãy sửa mô hình **trước khi thêm nhiều concrete factory**. Chi phí tái cấu trúc sau khi hàng chục client đã phụ thuộc một factory lớn sẽ cao hơn.
+When you encounter these signs, fix the model **before adding more concrete factories**. The cost of refactoring after dozens of clients depend on a bloated factory is much higher.
 
-## 11. Bảng đánh giá nhanh cho một quyết định kiến trúc
+## 11. Quick Evaluation Sheet for an Architectural Decision
 
-Một nhóm phát triển có thể dùng biểu mẫu ngắn sau trong buổi review. Mỗi dòng cần **bằng chứng cụ thể**, không chỉ đánh dấu “có”:
+A development team can use the short form below during design reviews. Every row requires **concrete evidence**, not just a "yes" checkmark:
 
-| Tiêu chí | Bằng chứng từ bài toán báo cáo | Đánh giá |
+| Criterion | Evidence From Reporting Problem | Assessment |
 | --- | --- | --- |
-| Có luồng nghiệp vụ chung | Cùng dựng và xuất một báo cáo | Đạt |
-| Có bất biến phối hợp | Fragment phải khớp định dạng assembler | Đạt |
-| Có nhu cầu đổi cả bộ | Người dùng chọn HTML hoặc text cho toàn báo cáo | Đạt |
-| Các product types đủ ở mọi họ | Header, table, assembler đều hiện diện | Đạt |
-| Cùng hợp đồng cốt lõi | Đều biểu diễn tiêu đề và danh sách dòng | Đạt |
-| Năng lực riêng được phân tách | Chart tương tác không nằm trong core | Cần quy định khi mở rộng |
-| Vòng đời và context rõ ràng | Factory được chọn cho một lần xuất | Đạt |
-| Có kiểm thử chứng minh khả năng thay thế | Test HTML/text và test bộ trộn | Có thể triển khai |
+| Shared business flow | Build and export one report together | Pass |
+| Coordination invariant | Fragments must match assembler format | Pass |
+| Whole-suite substitution need | User selects HTML or text for entire report | Pass |
+| All product types present in every family | Header, table, assembler all exist | Pass |
+| Shared core contract | All represent a title and list of rows | Pass |
+| Specialized capabilities separated | Interactive charts excluded from core | Define when extending |
+| Clear lifecycle and context | Factory chosen for one export run | Pass |
+| Tests proving substitutability | HTML/text tests and mixed-suite test | Ready to implement |
 
-Nếu một hệ thống thất bại ở tiêu chí **đủ product types** hoặc **cùng ngữ nghĩa cốt lõi**, đừng cố “chữa” bằng các phương thức giả hay cast kiểu. Hãy điều chỉnh lại loại sản phẩm, chia factory thành nhiều nhóm, hoặc sử dụng kiểu thiết kế khác.
+If a system fails the **complete product types** or **shared core semantics** criteria, do not try to "patch" it with stub methods or type casts. Adjust product types, split factories into smaller groups, or use a different design structure.
 
-Đây là bảng ra quyết định dựa trên bối cảnh, **không phải thang điểm tuyệt đối**. Hai dịch vụ có rất ít điểm chung nhưng ràng buộc transaction rất mạnh vẫn có thể cần một ranh giới chung; ngược lại nhiều dịch vụ có tên giống nhau nhưng được thay độc lập thì không nên ép thành một họ.
+This is a context-based decision sheet, **not an absolute scorecard**. Two services with little in common yet bound by a strict transaction constraint might still need a shared boundary; conversely, many similarly named services swapped independently should not be forced into one family.
 
-## 12. Bài tập vận dụng
+## 12. Practice Exercises
 
-### Bài tập 1 — Có nên gom một bộ dịch vụ thanh toán?
+### Exercise 1 — Should a payment service suite be grouped?
 
-Ứng dụng có `CardTokenizer`, `PaymentAuthorizer` và `RefundProcessor`. Nhà cung cấp A hỗ trợ token hóa, authorize và refund một phần; nhà cung cấp B hỗ trợ authorize và refund toàn phần nhưng không cho token hóa trực tiếp.
+An application has `CardTokenizer`, `PaymentAuthorizer`, and `RefundProcessor`. Provider A supports tokenization, authorization, and partial refunds; Provider B supports authorization and full refunds but does not allow direct tokenization.
 
-Hãy lập ma trận **loại dịch vụ × nhà cung cấp**, nêu bất biến về token/context và xét xem `PaymentFactory` có thể khai báo ba phương thức bắt buộc hay không. Đề xuất cách thiết kế không buộc nhà cung cấp B giả lập tokenization hoặc ném `UnsupportedOperationException`. Giải thích khi nào nên tách capability và khi nào cần giữ các thao tác thuộc cùng một provider.
+Create the **service type × provider** matrix, state token/context invariants, and assess whether `PaymentFactory` can declare all three methods as mandatory. Propose a design that avoids forcing Provider B to fake tokenization or throw `UnsupportedOperationException`. Explain when to split capabilities and when operations must remain bound to the same provider.
 
-### Bài tập 2 — Tìm “họ giả”
+### Exercise 2 — Spot the "false family"
 
-Một nhóm muốn tạo `EnterpriseFactory` với `createEmailSender()`, `createCache()`, `createPdfExporter()`, `createSearchClient()`. Hãy chỉ ra ít nhất ba câu hỏi về tương thích, vòng đời và khả năng thay đổi độc lập cần được trả lời trước khi chấp nhận cấu trúc này. Đề xuất phương án thay thế bằng interface và DI nếu không tìm được bất biến chung.
+A team wants to create `EnterpriseFactory` with `createEmailSender()`, `createCache()`, `createPdfExporter()`, `createSearchClient()`. Identify at least three questions about compatibility, lifecycle, and independent evolution that must be answered before accepting this design. Propose an alternative using interfaces and DI if no shared invariant is found.
 
-### Bài tập 3 — Mở rộng ví dụ Java
+### Exercise 3 — Extend the Java example
 
-Từ `Demo.java`, thêm khả năng xử lý một danh sách hàng rỗng theo quy tắc đã thống nhất. Viết cùng một contract test cho HTML và text để xác minh **kết quả vẫn là một báo cáo hợp lệ**. Sau đó thử thêm yêu cầu chart tương tác chỉ có ở HTML. Thiết kế một capability interface riêng thay vì thêm phương thức bắt buộc vào `ReportAssembler` chung.
+Starting from `Demo.java`, add handling for an empty row list according to an agreed rule. Write the same contract test for HTML and text to verify **the result remains a valid report**. Then try adding an HTML-only interactive chart requirement. Design a separate capability interface instead of adding a mandatory method to the shared `ReportAssembler`.
 
-### Bài tập 4 — Phản biện thiết kế
+### Exercise 4 — Design critique
 
-Giả sử một nhà cung cấp báo cáo thứ ba chỉ có `HeaderRenderer` và `TableRenderer`, không có khả năng tự ghép nội dung thành báo cáo hoàn chỉnh. Bạn sẽ:
+Suppose a third report provider has only `HeaderRenderer` and `TableRenderer` and lacks the ability to assemble content into a complete report itself. Would you:
 
-1. Viết một adapter assembler **nếu có thể bảo toàn ngữ nghĩa chung**?
-2. Tách assembler ra khỏi họ nếu nó không thực sự cần thay theo định dạng?
-3. Hay từ chối coi nhà cung cấp này là một họ thay thế hoàn chỉnh?
+1. Write an assembler adapter **if shared semantics can be preserved**?
+2. Separate the assembler from the family if it does not actually need to vary by format?
+3. Or reject treating this provider as a complete drop-in family?
 
-Trình bày điều kiện để mỗi lựa chọn hợp lý. Tránh chọn giải pháp chỉ nhằm làm cho code biên dịch.
+State the conditions under which each option is justified. Avoid choosing a solution solely to make the code compile.
 
-**Ghi nhớ:** Trước khi gom dịch vụ vào một họ của Abstract Factory, phải đánh giá **mức độ cùng phục vụ một luồng**, **bất biến tương thích**, **nhu cầu thay thế đồng bộ** và **giao điểm năng lực giữa các biến thể**. Chỉ giữ trong product interfaces những hành vi có cùng ý nghĩa ở mọi họ; đưa khả năng riêng vào ranh giới thích hợp. Một factory tốt làm rõ sự phối hợp vốn đã tồn tại trong nghiệp vụ, thay vì tạo phụ thuộc giả giữa những dịch vụ độc lập.
+**Takeaway:** Before grouping services into an Abstract Factory family, evaluate **how tightly they serve one workflow**, **compatibility invariants**, **whole-suite substitution needs**, and **the capability intersection across variants**. Keep in product interfaces only behaviors sharing the same meaning across all families; place specialized capabilities at appropriate boundaries. A good factory makes coordination that already exists in the domain explicit, rather than creating artificial coupling between independent services.

@@ -1,23 +1,23 @@
-# Đánh giá khi nào nên hợp nhất lại dịch vụ
+# Evaluating When to Re-Consolidate Services
 
-> **Chủ đề:** Software Design · System Architecture · Microservices  
-> **Nhóm kiến thức:** Chuyển đổi kiến trúc  
-> **Mục tiêu:** Xác định khi nào nên hợp nhất các microservices thành một đơn vị triển khai lớn hơn hoặc một modular monolith, cách đánh giá lợi ích và rủi ro, và cách chuyển đổi an toàn mà vẫn giữ ranh giới domain, quyền sở hữu dữ liệu và khả năng phục hồi cần thiết.
+> **Topic:** Software Design · System Architecture · Microservices  
+> **Knowledge Area:** Architecture Modernization  
+> **Goal:** Determine when to consolidate microservices back into a larger deployment unit or a modular monolith, how to weigh benefits and risks, and how to transition safely while preserving domain boundaries, data ownership, and required resilience.
 
-## 1. Vì sao đôi khi cần hợp nhất lại dịch vụ?
+## 1. Why Is Re-Consolidating Services Sometimes Necessary?
 
-Microservices thường được tách ra để các nhóm có thể phát triển, triển khai và mở rộng độc lập. Tuy nhiên, theo thời gian, ranh giới ban đầu có thể không còn phù hợp:
+Microservices are typically split so teams can develop, deploy, and scale independently. Over time, however, initial boundaries may stop making sense:
 
-- Một nhóm tạo quá nhiều service nhỏ, mỗi service chỉ có vài endpoint và một ít logic.
-- Các service thường xuyên gọi nhau qua mạng để hoàn thành một thao tác đơn giản.
-- Một thay đổi nghiệp vụ phải sửa và phát hành cùng lúc nhiều service.
-- Các service dùng chung database hoặc cùng thay đổi một tập dữ liệu, khiến quyền sở hữu mơ hồ.
-- Một service không thể chạy thử nếu thiếu bốn hoặc năm service khác.
-- Chi phí CI/CD, dashboards, secrets, certificates, deployment manifests và on-call tăng nhanh hơn giá trị độc lập.
-- Các service có cùng owner, cùng nhịp release, cùng SLO và cùng quy mô tải.
-- Đội ngũ dành nhiều thời gian điều tra lỗi mạng, version mismatch và distributed tracing hơn là phát triển nghiệp vụ.
+- A team creates too many tiny services, each holding only a few endpoints and minimal logic.
+- Services chatter constantly over the network to finish one simple operation.
+- A single business change requires editing and releasing multiple services simultaneously.
+- Services share a database or mutate the same dataset, blurring ownership.
+- One service cannot be tested without running four or five other services.
+- CI/CD, dashboards, secrets, certificates, deployment manifests, and on-call overhead grow faster than the value of independence.
+- Services share the same owner, same release cadence, same SLOs, and same load profile.
+- Teams spend more time debugging network errors, version mismatches, and distributed traces than building business features.
 
-Ví dụ một luồng tạo đơn:
+Example order creation flow:
 
 ~~~text
 Checkout API
@@ -38,9 +38,9 @@ Order Persistence Service
 Order Event Service
 ~~~
 
-Nếu năm service trên đều thuộc cùng một bounded context, cùng nhóm phát triển, thường xuyên deploy cùng nhau và gọi nhau trong cùng một request, việc tách chúng thành năm process có thể tạo nhiều chi phí hơn lợi ích.
+If all five services belong to one bounded context, share one team, frequently deploy together, and invoke one another within every request, splitting them into five processes creates more overhead than value.
 
-Một cách tổ chức khác có thể là:
+An alternative organization:
 
 ~~~text
 Order Module
@@ -54,33 +54,33 @@ Order Module
      Other bounded contexts
 ~~~
 
-Order Module có thể nằm trong một modular monolith hoặc một service triển khai thống nhất, nhưng các module nội bộ vẫn giữ trách nhiệm và API rõ ràng.
+`Order Module` can live inside a modular monolith or a unified deployment service while internal modules retain explicit responsibilities and APIs.
 
-**Hợp nhất lại dịch vụ là một quyết định thiết kế ranh giới và vận hành.** Nó có thể giảm giao tiếp phân tán, giảm số deployment units và giúp giao dịch nghiệp vụ đơn giản hơn. Nếu làm sai, nó có thể tạo một service quá lớn, một blast radius rộng hoặc làm mất khả năng scale và release độc lập.
+**Re-consolidating services is a boundary-design and operational decision.** It can cut distributed communication, shrink deployment unit counts, and simplify business transactions. Done poorly, it creates an oversized service, a broad blast radius, or forfeits independent scaling and release capability.
 
-## 2. Phân biệt hợp nhất deployment với hợp nhất domain
+## 2. Distinguishing Deployment Consolidation from Domain Consolidation
 
-Có ít nhất ba mức thay đổi thường bị gọi chung là “merge services”:
+At least three levels of change are often lumped together as "merging services":
 
-| Mức | Thay đổi | Kết quả |
+| Level | Change | Outcome |
 |---|---|---|
-| **Hợp nhất triển khai** | Nhiều process/container được đóng gói và phát hành cùng một đơn vị | Giảm deployment/operational overhead; module có thể vẫn tách |
-| **Hợp nhất runtime và giao tiếp** | Logic được chuyển vào cùng process, thay network calls bằng in-process calls | Giảm network hops và distributed failure points |
-| **Hợp nhất domain/data ownership** | Gộp trách nhiệm nghiệp vụ, mô hình dữ liệu hoặc nguồn sự thật | Thay đổi bounded context, quyền sở hữu và semantics |
+| **Deployment consolidation** | Multiple processes/containers packaged and released as one unit | Reduces deployment/operational overhead; modules may stay separated |
+| **Runtime and communication consolidation** | Logic moves into the same process, replacing network calls with in-process calls | Cuts network hops and distributed failure points |
+| **Domain/data ownership consolidation** | Merging business responsibilities, data models, or sources of truth | Alters bounded contexts, ownership, and semantics |
 
-Ba mức này không bắt buộc xảy ra cùng lúc.
+These three levels do not have to happen together.
 
-Ví dụ, hai module cùng bounded context có thể được deploy trong một container nhưng vẫn giữ package/API boundary. Một service có thể được hợp nhất runtime với service khác nhưng vẫn giữ hai schema hoặc hai module dữ liệu cho tới khi migration hoàn tất.
+For instance, two modules in the same bounded context can deploy inside one container while preserving package/API boundaries. One service can merge runtimes with another while keeping two schemas or two data modules until migration completes.
 
-Ngược lại, gộp hai database vào cùng một cluster không tự động có nghĩa hai domain đã được hợp nhất. Cần phân biệt **hạ tầng vật lý**, **ranh giới logic** và **quyền sở hữu nghiệp vụ**.
+Conversely, placing two databases onto the same physical cluster does not automatically merge two domains. Distinguish **physical infrastructure**, **logical boundaries**, and **business ownership**.
 
-## 3. Microservice, modular monolith và distributed monolith
+## 3. Microservices, Modular Monoliths, and Distributed Monoliths
 
-**Microservice có ranh giới tốt** thường có domain ownership rõ, giao tiếp qua contract, dữ liệu được sở hữu và thay đổi có kiểm soát, có thể triển khai độc lập khi cần.
+**Well-bounded microservices** typically feature clear domain ownership, contracted communication, owned data, controlled changes, and independent deployability when needed.
 
-**Modular monolith** là một đơn vị triển khai nhưng bên trong có các module với trách nhiệm, dependency và API nội bộ rõ ràng. Nó có thể giảm chi phí mạng và triển khai mà vẫn giữ cấu trúc domain.
+A **modular monolith** is a single deployment unit whose internals maintain explicit modules with clear responsibilities, dependencies, and internal APIs. It lowers network and deployment overhead while preserving domain structure.
 
-**Distributed monolith** là nhiều service/process nhưng phụ thuộc chặt chẽ: phải deploy đồng thời, thay đổi schema đồng thời, gọi nhau đồng bộ dày đặc và không thể hoạt động độc lập. Nó chịu cả chi phí phân tán lẫn sự phụ thuộc của monolith.
+A **distributed monolith** consists of multiple tightly coupled services/processes: forced simultaneous deployments, synchronized schema changes, dense synchronous chattering, and inability to operate independently. It pays both distributed system costs and monolithic coupling costs.
 
 ~~~text
 Well-bounded microservices:
@@ -102,157 +102,157 @@ Distributed monolith:
        +------------- lockstep release ----------+
 ~~~
 
-Mục tiêu của việc hợp nhất thường là chuyển một cụm service đang hoạt động như distributed monolith sang **một runtime có module boundary tốt**, hoặc tái thiết kế thành những service có ranh giới thực sự độc lập.
+The goal of consolidation is usually transforming a cluster of services behaving like a distributed monolith into **a single runtime with strong module boundaries**, or redesigning into genuinely independent services.
 
-Không nên mặc định modular monolith là bước lùi. Đây là một lựa chọn kiến trúc hợp lệ, đặc biệt khi quy mô đội ngũ, workload và domain chưa cần phân tán.
+Never assume a modular monolith is a step backward. It is a valid architectural choice, especially when team scale, workloads, and domains do not yet warrant distribution.
 
-## 4. Những tín hiệu cho thấy nên đánh giá việc hợp nhất
+## 4. Signals That Warrant Evaluating Consolidation
 
-### 4.1. Service quá nhỏ và ít trách nhiệm độc lập
+### 4.1. Overly Tiny Services with Little Independent Responsibility
 
-Một service có thể chỉ:
+A service might only:
 
-- Chuyển tiếp request sang service khác.
-- Ánh xạ một vài field mà không có logic domain riêng.
-- Đọc cùng database với service gọi nó.
-- Chỉ được deploy khi service cha thay đổi.
-- Không có owner hoặc SLO riêng.
-- Không có nhu cầu scale hay bảo mật riêng.
+- Forward requests to another service.
+- Map a handful of fields without distinct domain logic.
+- Read the same database as its caller.
+- Deploy only when a parent service changes.
+- Lack a dedicated owner or SLO.
+- Lack distinct scaling or security needs.
 
-Một service nhỏ không tự động là sai. Điều cần đánh giá là **chi phí tạo một ranh giới mạng có tương xứng với giá trị độc lập mà ranh giới đó mang lại không**.
+A small service is not automatically wrong. Evaluate **whether the cost of a network boundary is justified by the independence it provides**.
 
-### 4.2. Giao tiếp nội bộ quá dày
+### 4.2. Excessive Internal Communication
 
-Dấu hiệu:
+Signals:
 
-- Một request cần nhiều HTTP/gRPC hops trong cùng một domain workflow.
-- Các service gọi nhau tuần tự, khiến latency cộng dồn.
-- Nhiều RPC chỉ để lấy dữ liệu mà cùng một transaction đã có thể truy cập.
-- Retry và timeout ở nhiều tầng làm luồng khó dự đoán.
-- Trace cho thấy một phần lớn thời gian nằm ở network overhead hoặc queueing giữa các service.
+- A single request requires many HTTP/gRPC hops within one domain workflow.
+- Services call each other sequentially, compounding latency.
+- Multiple RPCs exist solely to fetch data a single local transaction could read.
+- Multi-layered retries and timeouts make flows unpredictable.
+- Traces show significant time spent in network overhead or inter-service queueing.
 
-Ví dụ:
+Example:
 
 ~~~text
 A → B → C → D
 ~~~
 
-Nếu A, B, C, D cùng thuộc một domain và mọi request đều đi qua đủ bốn bước, chuyển một số lời gọi thành in-process module calls có thể giảm latency và failure points.
+If A, B, C, and D share one domain and every request traverses all four hops, converting some calls to in-process module calls cuts latency and failure points.
 
-### 4.3. Thường xuyên phải phát hành đồng bộ
+### 4.3. Frequent Synchronized Releases
 
-Nếu một thay đổi đơn giản buộc phải:
+If a simple change forces:
 
-1. Phát hành service A.
-2. Chờ service B tương thích.
-3. Phát hành service B.
-4. Chờ service C.
-5. Cập nhật config của cả ba.
-6. Rollback cùng lúc khi một bước thất bại.
+1. Releasing service A.
+2. Waiting for service B compatibility.
+3. Releasing service B.
+4. Waiting for service C.
+5. Updating configs across all three.
+6. Rolling back all together if one fails.
 
-thì ranh giới hiện tại có thể không tạo được deployment independence như mong đợi.
+then current boundaries fail to provide expected deployment independence.
 
-Tuy nhiên, **một lần deploy phối hợp vì migration lớn** chưa đủ kết luận nên merge. Hãy xem tần suất, nguyên nhân và thời gian coupling tồn tại.
+However, **one coordinated deployment for a major migration** does not suffice to conclude a merge is needed. Examine frequency, root causes, and duration of the coupling.
 
-### 4.4. Dữ liệu và transaction thường xuyên bị chia cắt
+### 4.4. Fragmented Data and Transactions
 
-Các dấu hiệu:
+Signals:
 
-- Hai service cùng ghi các bảng thuộc một nghiệp vụ.
-- Một thao tác cần distributed transaction hoặc saga phức tạp dù logic thực chất rất cục bộ.
-- Các service liên tục đọc dữ liệu nội bộ của nhau qua API.
-- Không xác định được service nào là source of truth.
-- Mỗi thay đổi schema buộc nhiều team sửa đồng thời.
+- Two services write to tables belonging to one business operation.
+- An operation needs distributed transactions or complex sagas despite essentially local logic.
+- Services continually read each other's internal data over APIs.
+- Nobody can tell which service is the source of truth.
+- Every schema change forces multiple teams to edit concurrently.
 
-Nếu dữ liệu thuộc cùng một bounded context và cần atomicity thường xuyên, hợp nhất runtime hoặc quyền sở hữu có thể đơn giản hóa mô hình. Nhưng nếu dữ liệu đại diện cho hai domain độc lập, chỉ vì muốn dùng một transaction SQL không đủ lý do để gộp domain.
+If data belongs to one bounded context and frequently needs atomicity, consolidating runtimes or ownership simplifies the model. Yet if data represents two independent domains, wanting a single SQL transaction alone is insufficient reason to merge domains.
 
-### 4.5. Chi phí vận hành vượt giá trị độc lập
+### 4.5. Operational Costs Exceed the Value of Independence
 
-Đo các chi phí:
+Measure costs:
 
-- Số deployment units, pipelines, manifests và secrets.
-- Số dashboards, alerts, certificates, service accounts.
-- Số on-call handoffs và incident tickets do inter-service failures.
-- Chi phí compute tối thiểu của các service ít tải.
-- Chi phí observability và network transfer.
-- Thời gian build, test, release và troubleshoot.
-- Thời gian đội ngũ dành cho coordination thay vì domain work.
+- Number of deployment units, pipelines, manifests, and secrets.
+- Number of dashboards, alerts, certificates, and service accounts.
+- On-call handoffs and incident tickets from inter-service failures.
+- Baseline compute cost of low-traffic services.
+- Observability and network transfer costs.
+- Build, test, release, and troubleshooting time.
+- Engineering time spent coordinating rather than doing domain work.
 
-Một service có ít traffic vẫn có thể xứng đáng tồn tại nếu nó giữ một trust boundary hoặc failure domain quan trọng. Cost thấp không phải tiêu chí duy nhất.
+A low-traffic service can still earn its keep if it guards a critical trust boundary or failure domain. Low cost is not the sole criterion.
 
-## 5. Những tín hiệu cho thấy không nên hợp nhất
+## 5. Signals Against Consolidating
 
-Có những ranh giới cần giữ dù việc vận hành nhiều service tốn thêm chi phí.
+Some boundaries must remain even when running multiple services costs extra.
 
-### 5.1. Khác bounded context và ngôn ngữ nghiệp vụ
+### 5.1. Different Bounded Contexts and Business Languages
 
-Payment, Order và Inventory có những khái niệm, trạng thái và invariants khác nhau. Gộp chúng chỉ vì một màn hình cần đọc dữ liệu từ cả ba có thể làm mờ ownership và tạo một mô hình domain khổng lồ.
+Payment, Order, and Inventory have distinct concepts, states, and invariants. Merging them merely because one screen displays data from all three blurs ownership and breeds a bloated domain model.
 
-### 5.2. Khác yêu cầu bảo mật hoặc compliance
+### 5.2. Different Security or Compliance Requirements
 
-Một service xử lý thông tin thanh toán, dữ liệu định danh nhạy cảm hoặc tác vụ quản trị đặc quyền có thể cần:
+A service handling payment details, sensitive identity data, or privileged admin tasks may need:
 
-- Quyền truy cập riêng.
-- Network isolation riêng.
-- Audit và retention khác.
-- Quy trình release/approval khác.
-- Giới hạn truy cập production riêng.
+- Dedicated access privileges.
+- Separate network isolation.
+- Distinct auditing and retention.
+- Separate release/approval workflows.
+- Separate production access restrictions.
 
-Hợp nhất có thể làm trust boundary rộng hơn và tăng blast radius khi credential hoặc process bị xâm nhập.
+Consolidating can widen trust boundaries and enlarge the blast radius if a credential or process is compromised.
 
-### 5.3. Khác SLO, tải và khả năng scale
+### 5.3. Different SLOs, Loads, and Scaling Profiles
 
-Ví dụ Notification worker xử lý hàng triệu message nền trong khi Order API cần latency thấp. Nếu gộp cùng process và resource pool, batch workload có thể chiếm CPU, memory, connections hoặc threads của request-serving path.
+For example, a Notification worker processes millions of background messages while Order API requires low latency. Sharing a process and resource pool lets batch workloads starve CPU, memory, connections, or threads on the request-serving path.
 
-### 5.4. Cần fault isolation
+### 5.4. Required Fault Isolation
 
-Một service có thể cố ý được tách để lỗi của nó không làm sập luồng khác. Nếu gộp runtime mà không có bulkhead, resource limits và failure isolation, một lỗi cục bộ có thể ảnh hưởng toàn bộ ứng dụng.
+A service may intentionally be isolated so its crashes never take down other flows. Merging runtimes without bulkheads, resource limits, and failure isolation lets a local bug knock out the whole application.
 
-### 5.5. Khác ownership và nhịp phát triển
+### 5.5. Different Ownership and Development Cadences
 
-Hai nhóm có lịch phát hành, kỹ năng, mục tiêu và trách nhiệm khác nhau có thể cần ranh giới triển khai độc lập. Gộp codebase mà không giải quyết ownership dễ tạo tranh chấp và tăng coordination.
+Two teams with distinct release schedules, skills, goals, and accountabilities may need separate deployment boundaries. Merging codebases without resolving ownership invites contention and coordination friction.
 
-**Không merge chỉ vì service ít traffic.** Hãy xác định service đó đang bảo vệ một ranh giới có giá trị nào.
+**Never merge solely because a service has low traffic.** Identify which valuable boundary that service protects.
 
-## 6. Decision criteria: Đánh giá theo nhiều chiều
+## 6. Decision Criteria: Multi-Dimensional Evaluation
 
-Một quyết định hợp nhất nên xem xét ít nhất các chiều sau:
+Consolidation decisions should weigh at least these dimensions:
 
-| Tiêu chí | Nghiêng về hợp nhất khi | Nghiêng về giữ riêng khi |
+| Criterion | Favors consolidating when | Favors keeping separate when |
 |---|---|---|
-| Domain | Cùng bounded context, cùng invariants | Khác ngôn ngữ/nghiệp vụ |
-| Cohesion | Logic thường xuyên thay đổi cùng nhau | Thay đổi độc lập |
-| Coupling | Gọi đồng bộ dày, lockstep release | Contract ổn định, ít phụ thuộc |
-| Data ownership | Cùng owner và cần atomicity | Mỗi service có source of truth riêng |
-| Scaling | Tải và resource profile gần nhau | Một bên cần scale khác hẳn |
-| Availability | Có thể cùng failure domain | Cần fault isolation riêng |
-| Security | Cùng trust level | Khác dữ liệu/quyền/compliance |
-| Team | Cùng team, cùng lifecycle | Khác owner, release autonomy quan trọng |
-| Operations | Nhiều overhead không đem lại giá trị | Tách giúp on-call/rollout độc lập |
-| Cost | Tiết kiệm đo được sau khi tính migration | Chi phí hợp nhất và coupling cao hơn |
-| Latency | Network hops tạo bottleneck | Boundary network có giá trị và ít tốn kém |
-| Evolution | Thường xuyên đổi cùng contract | Contract cần ổn định lâu dài |
+| Domain | Same bounded context, shared invariants | Different languages/domains |
+| Cohesion | Logic frequently changes together | Changes independently |
+| Coupling | Dense synchronous calls, lockstep releases | Stable contracts, loose coupling |
+| Data ownership | Same owner and atomicity required | Each service has its own source of truth |
+| Scaling | Similar load and resource profiles | One side needs distinct scaling |
+| Availability | Can share a failure domain | Needs dedicated fault isolation |
+| Security | Identical trust level | Differing data/permissions/compliance |
+| Team | Same team, same lifecycle | Different owners, release autonomy matters |
+| Operations | High overhead without commensurate value | Separation aids independent on-call/rollout |
+| Cost | Measurable savings after migration costs | Consolidation and coupling costs exceed savings |
+| Latency | Network hops create bottlenecks | Network boundary adds value cheaply |
+| Evolution | Frequently changing identical contracts | Contracts need long-term stability |
 
-Không dùng một tiêu chí đơn lẻ. Ví dụ cùng team và cùng database là tín hiệu, nhưng không đủ chứng minh cùng domain.
+Never rely on one criterion alone. Sharing a team and a database is a clue, yet not proof of sharing a domain.
 
-## 7. Đo cohesion và coupling trước khi quyết định
+## 7. Measuring Cohesion and Coupling Before Deciding
 
-**Cohesion** phản ánh các phần trong một service/module có cùng phục vụ một mục đích nghiệp vụ hay không.
+**Cohesion** reflects whether parts inside a service/module serve a unified business purpose.
 
-**Coupling** phản ánh mức độ một phần phụ thuộc vào thay đổi hoặc trạng thái của phần khác.
+**Coupling** reflects how strongly one part depends on changes or state in another.
 
-Có thể thu thập:
+Collect:
 
-- Số lần service A gọi service B trên mỗi business transaction.
-- Tỷ lệ request phải đi qua nhiều service cùng bounded context.
-- Số lần hai service cùng được sửa trong một change set.
-- Số lần phải deploy phối hợp.
-- Số shared database tables hoặc cross-service writes.
-- Số contract changes tạo consumer failures.
-- Tỷ lệ incident có nguyên nhân từ dependency chain.
-- Số service owners phải tham gia một thay đổi đơn giản.
+- Number of times Service A calls Service B per business transaction.
+- Percentage of requests traversing multiple services in the same bounded context.
+- Frequency two services are edited in the same change set.
+- Frequency of coordinated deployments.
+- Number of shared database tables or cross-service writes.
+- Number of contract changes causing consumer failures.
+- Share of incidents rooted in dependency chains.
+- Number of service owners involved in a simple change.
 
-Một biểu đồ dependency:
+Dependency graph example:
 
 ~~~text
 Checkout
@@ -263,57 +263,57 @@ Checkout
   └── Event Publisher
 ~~~
 
-Nếu mọi node luôn được thay đổi cùng nhau và không có nhu cầu scaling/security độc lập, cụm này là ứng viên đánh giá hợp nhất. Nếu Tax Calculation được nhiều domain khác sử dụng với semantics/ownership riêng, nó có thể cần giữ boundary.
+If every node always changes together without independent scaling/security needs, this cluster is a consolidation candidate. If Tax Calculation serves many other domains with distinct semantics/ownership, keeping its boundary makes sense.
 
-**Đừng đếm số HTTP calls rồi merge theo ngưỡng cứng.** Một call cross-domain có thể là ranh giới tốt; một trăm calls giữa các module cùng domain có thể là thiết kế chưa tốt.
+**Do not count HTTP calls and merge by a rigid threshold.** One cross-domain call can be a clean boundary; a hundred calls between modules in the same domain suggest poor design.
 
-## 8. Dùng dữ liệu vận hành thay cho cảm giác
+## 8. Use Operational Data Instead of Gut Feel
 
-Trước khi quyết định, lấy baseline trong một khoảng thời gian đại diện:
+Before deciding, gather a baseline over a representative window:
 
-- Request rate, peak và seasonality.
-- p50/p95/p99 latency theo dependency.
-- Số network hops và bytes per transaction.
-- Retry, timeout, circuit-breaker và bulkhead rejections.
-- CPU/memory/GC và connection pool usage.
-- Queue lag và background workload.
-- Deployment frequency và lead time.
-- Change failure rate và rollback frequency.
-- Incident count, MTTR và dependency-related incidents.
-- Chi phí compute, network, broker, storage và observability.
-- Team coordination và on-call burden.
+- Request rates, peaks, and seasonality.
+- p50/p95/p99 latencies by dependency.
+- Network hops and bytes per transaction.
+- Retries, timeouts, circuit-breaker trips, and bulkhead rejections.
+- CPU/memory/GC and connection pool usage.
+- Queue lag and background workloads.
+- Deployment frequency and lead time.
+- Change failure rate and rollback frequency.
+- Incident counts, MTTR, and dependency-related incidents.
+- Compute, network, broker, storage, and observability costs.
+- Team coordination and on-call burden.
 
-So sánh **chi phí hiện tại** với **chi phí mục tiêu sau hợp nhất**, có tính cả:
+Compare **current cost** against **projected post-consolidation cost**, factoring in:
 
-1. Runtime tiết kiệm được.
-2. Network calls và transfer giảm.
-3. Pipelines/monitoring/secrets giảm.
-4. Resource pooling có hiệu quả hơn hay gây contention.
-5. Migration và data movement.
+1. Saved runtime overhead.
+2. Reduced network calls and transfers.
+3. Reduced pipelines/monitoring/secrets.
+4. Whether resource pooling improves efficiency or triggers contention.
+5. Migration and data movement effort.
 6. Test/release coordination.
-7. Rủi ro blast radius và downtime.
-8. Chi phí quay lại hoặc tách ra nếu quyết định sai.
+7. Blast-radius and downtime risks.
+8. Cost to revert or re-split if the decision proves wrong.
 
-Nếu không có baseline, không thể chứng minh hợp nhất đã cải thiện kiến trúc.
+Without a baseline, you cannot prove consolidation improved the architecture.
 
-## 9. Mô hình đánh giá định lượng
+## 9. Quantitative Evaluation Model
 
-Có thể chấm mỗi chiều theo thang 1–5, nhưng điểm số chỉ hỗ trợ thảo luận, không thay quyết định kỹ thuật:
+Each dimension can be scored 1–5, though scores guide discussion rather than replacing engineering judgment:
 
-| Chiều đánh giá | Điểm 1 | Điểm 5 |
+| Dimension | Score 1 | Score 5 |
 |---|---|---|
-| Cùng bounded context | Domain độc lập rõ | Cùng một domain/invariants |
-| Thay đổi cùng nhau | Hiếm khi | Gần như luôn |
-| Giao tiếp nội bộ | Ít, async/contract ổn định | Dày, synchronous, chatty |
-| Data ownership | Ranh giới rõ | Shared writes/ownership mơ hồ |
-| Scaling profile | Rất khác nhau | Gần như giống nhau |
-| Release independence | Rất cần | Không có giá trị đáng kể |
-| Security boundary | Cần cô lập | Cùng trust level |
-| Operational overhead | Thấp | Cao so với giá trị nhận được |
+| Shared bounded context | Clearly independent domains | Single domain/invariants |
+| Co-change frequency | Rarely | Almost always |
+| Internal communication | Sparse, async/stable contracts | Dense, synchronous, chatty |
+| Data ownership | Clear boundaries | Shared writes/ambiguous ownership |
+| Scaling profile | Vastly different | Nearly identical |
+| Release independence | Essential | Minimal practical value |
+| Security boundary | Isolation required | Identical trust level |
+| Operational overhead | Low | High relative to received value |
 
-Có thể dùng một bảng trọng số theo criticality của tổ chức, nhưng không nên cộng cơ học thành một “merge score” rồi tự động hợp nhất. Một điều kiện hard-stop như **khác trust boundary** hoặc **cần fault isolation** có thể quan trọng hơn tổng điểm.
+Weighted tables tailored to organizational criticality can help, yet never mechanically sum a "merge score" to auto-merge. A hard-stop rule like **differing trust boundaries** or **needed fault isolation** outweighs any total score.
 
-Một mẫu decision record:
+Sample decision record:
 
 ~~~text
 Candidate services:
@@ -348,11 +348,11 @@ Review after:
   two release cycles and one peak-load test
 ~~~
 
-Các giá trị là minh họa. Quyết định thật phải kèm trace, deployment history, cost data và owner.
+Values above are illustrative. Real decisions require traces, deployment history, cost data, and owners.
 
-## 10. Phân biệt service boundary với code module boundary
+## 10. Distinguishing Service Boundaries from Code Module Boundaries
 
-Khi hợp nhất runtime, vẫn nên giữ module boundary:
+When consolidating runtimes, preserve module boundaries:
 
 ~~~text
 order-api/
@@ -368,77 +368,77 @@ order-api/
   event-publishing/
 ~~~
 
-Các nguyên tắc:
+Principles:
 
-- Module chỉ truy cập dữ liệu module khác qua interface được công bố.
-- Không truy cập repository/private tables xuyên module tùy tiện.
-- Domain types không bị chia sẻ toàn cục thành một model khổng lồ.
-- Dependency direction rõ: application/domain không phụ thuộc infrastructure cụ thể.
-- Không circular dependencies.
-- Có module-level tests và contract tests nội bộ.
-- Package/module ownership được phân công rõ.
-- Việc tách lại thành service sau này có thể dựa vào interface đã có.
+- Modules access another module's data only via published interfaces.
+- Never access private repositories/tables across modules arbitrarily.
+- Never collapse domain types globally into one giant model.
+- Maintain clear dependency direction: application/domain must not depend on concrete infrastructure.
+- Zero circular dependencies.
+- Keep module-level tests and internal contract tests.
+- Assign clear package/module ownership.
+- Keep future re-extraction feasible via existing interfaces.
 
-**Hợp nhất process không phải giấy phép bỏ encapsulation.** Nếu mọi module cùng sửa mọi bảng và gọi mọi class, modular monolith sẽ nhanh chóng trở thành big ball of mud.
+**Consolidating processes is not a license to abandon encapsulation.** If every module edits every table and calls every class, a modular monolith decays rapidly into a big ball of mud.
 
-## 11. Chọn mục tiêu: Modular monolith hay một service lớn hơn?
+## 11. Choosing the Target: Modular Monolith or a Larger Service?
 
-### Modular monolith
+### Modular Monolith
 
-Phù hợp khi:
+Fits when:
 
-- Nhiều capability cùng bounded context.
-- Một team hoặc nhóm phối hợp chặt chẽ sở hữu.
-- Cần transaction nội bộ thường xuyên.
-- Tải chưa đòi hỏi scale độc lập.
-- Một release unit là chấp nhận được.
-- Muốn giảm distributed operations nhưng vẫn giữ module boundaries.
+- Multiple capabilities share a bounded context.
+- One team or tightly aligned group owns them.
+- Frequent internal transactions are needed.
+- Workloads do not yet require independent scaling.
+- A single release unit is acceptable.
+- You want lower distributed ops overhead while keeping module boundaries.
 
-### Consolidated service
+### Consolidated Service
 
-Phù hợp khi:
+Fits when:
 
-- Vẫn cần service boundary và network API với các domain khác.
-- Một số service nhỏ cùng một domain có thể thành một process/deployment.
-- Muốn giữ API/service identity ở cấp domain nhưng giảm số process.
-- Có nhu cầu triển khai độc lập với các domain khác.
+- A service boundary and network API toward other domains remain necessary.
+- Several tiny services inside one domain fit nicely as one process/deployment.
+- You want to preserve domain-level API/service identity while cutting process count.
+- Independent deployment from other domains remains valuable.
 
-### Giữ microservices riêng
+### Keep Separate Microservices
 
-Phù hợp khi:
+Fits when:
 
-- Có bounded context và ownership độc lập.
-- Scaling profiles khác nhau rõ.
-- Security/compliance/fault isolation yêu cầu tách.
-- Contract ổn định, ít lockstep changes.
-- Team có năng lực vận hành độc lập và lợi ích đã được chứng minh.
+- Independent bounded contexts and ownership exist.
+- Scaling profiles diverge clearly.
+- Security/compliance/fault isolation demand separation.
+- Contracts are stable with few lockstep changes.
+- Teams have independent operational maturity and benefits are evidenced.
 
-Có thể có cấu trúc lai: một modular monolith cho Order domain, một Payment service riêng, một Inventory service riêng và Notification workers bất đồng bộ.
+Hybrid topologies work well: a modular monolith for the Order domain, a separate Payment service, a separate Inventory service, and async Notification workers.
 
-## 12. Chi phí cần tính khi hợp nhất
+## 12. Costs to Calculate When Consolidating
 
-Hợp nhất có thể giảm:
+Consolidating can reduce:
 
-- Số Pod tối thiểu và tài nguyên idle.
-- Load balancers, service discovery records và certificates.
-- Network transfer và proxy hops.
-- Số pipelines, manifests, secrets.
-- Broker messages dùng chỉ để giao tiếp nội bộ không cần thiết.
-- Logs/traces và operational overhead của service-to-service calls.
-- Coordination và release management.
+- Minimum pod counts and idle resources.
+- Load balancers, service discovery records, and certificates.
+- Network transfers and proxy hops.
+- Pipelines, manifests, and secrets.
+- Broker messages used solely for unnecessary internal chatter.
+- Logs/traces and service-to-service ops overhead.
+- Release coordination and management.
 
-Nhưng có thể tăng:
+Yet it can increase:
 
-- CPU/RAM do process lớn hơn.
-- Build time và test scope.
+- Per-process CPU/RAM footprint.
+- Build times and test scopes.
 - Shared runtime contention.
-- Blast radius khi memory leak hoặc process crash.
-- Rollout duration và risk.
-- Khó scale một module nặng độc lập.
-- Khó tách quyền truy cập nội bộ.
-- Chi phí tổ chức nếu team ownership không được thiết kế lại.
+- Blast radius from memory leaks or process crashes.
+- Rollout duration and risk.
+- Difficulty scaling one heavy module independently.
+- Difficulty isolating internal access privileges.
+- Organizational friction if team ownership is not redesigned.
 
-Mô hình:
+Model:
 
 ~~~text
 Net value of consolidation
@@ -451,11 +451,11 @@ Net value of consolidation
   - lost independent scaling/release value
 ~~~
 
-Không nên chỉ so tổng số Pod trước và sau. Một service gộp cần 8 CPU/16 GB và phải scale theo peak của một module có thể đắt hơn ba service nhỏ có resource profiles khác nhau.
+Do not just compare total pod counts before and after. One merged service needing 8 CPU/16 GB and scaling to one module's peak can cost more than three small services with distinct resource profiles.
 
-## 13. Transaction boundary là một lý do mạnh, nhưng không phải lý do duy nhất
+## 13. Transaction Boundaries Are a Strong Reason, Not the Only Reason
 
-Giả sử Order Validation, Pricing và Persistence đều thuộc một transaction nghiệp vụ:
+Suppose Order Validation, Pricing, and Persistence share a single business transaction:
 
 ~~~text
 BEGIN
@@ -465,33 +465,33 @@ BEGIN
 COMMIT
 ~~~
 
-Nếu chúng nằm trong các process khác nhau, có thể phải dùng saga hoặc nhiều bước ghi bù dù tất cả đều thuộc một domain và không có nhu cầu độc lập.
+Across separate processes, they might need sagas or compensating writes despite sharing one domain and needing no independence.
 
-Đưa chúng về cùng runtime có thể:
+Moving them into one runtime enables:
 
-- Dùng một transaction database phù hợp.
-- Giảm network timeouts giữa các bước.
-- Đơn giản hóa rollback và exception handling.
-- Giảm trạng thái trung gian và reconciliation nội bộ.
+- Using an appropriate local database transaction.
+- Eliminating network timeouts between steps.
+- Simplifying rollbacks and exception handling.
+- Reducing intermediate states and internal reconciliation.
 
-Nhưng **không nên gộp Payment vào Order chỉ để có một database transaction** nếu Payment có ledger, provider side effects và yêu cầu audit độc lập. Giao dịch với external provider vẫn không thể được bảo đảm atomic chỉ bằng local DB transaction.
+Yet **never merge Payment into Order solely to share one database transaction** if Payment has a ledger, provider side effects, and independent audit requirements. Calls to external payment providers still cannot become atomic via a local DB transaction.
 
-Cần phân biệt:
+Distinguish:
 
-- Transaction nội bộ trong một bounded context.
-- Transaction phân tán giữa nhiều bounded contexts.
-- External side effects như charge, email, shipment.
-- Eventual consistency có chủ đích.
+- Internal transactions within one bounded context.
+- Distributed transactions across multiple bounded contexts.
+- External side effects like charges, emails, and shipments.
+- Intentional eventual consistency.
 
-Hợp nhất giúp đơn giản transaction khi ranh giới cũ chia cắt một nghiệp vụ thực sự thuộc cùng owner; nó không loại bỏ nhu cầu saga ở ranh giới domain thực.
+Consolidating simplifies transactions when old boundaries artificially split logic belonging to one owner; it does not eliminate sagas across real domain boundaries.
 
-## 14. Data ownership và database sau khi hợp nhất
+## 14. Data Ownership and Databases After Consolidation
 
-Có ba lựa chọn thường gặp:
+Three common options:
 
-1. **Giữ schema/tables tách theo module:** ít migration rủi ro hơn, dễ nhận diện ownership, có thể dùng chung DB engine/cluster.
-2. **Gộp schema và model dữ liệu:** phù hợp nếu domain thực sự thống nhất, nhưng cần migration và quyền sở hữu mới.
-3. **Cùng runtime, vẫn giữ database riêng:** giảm network giữa một số logic nhưng giữ persistence/failure boundaries riêng; có thể vẫn cần network tới DB.
+1. **Keep schemas/tables separated by module:** lower migration risk, clearer ownership, can share one DB engine/cluster.
+2. **Merge schemas and data models:** suitable when domains truly unify, requiring migrations and new ownership.
+3. **Share runtime while keeping separate databases:** removes inter-service network calls for logic while retaining separate persistence/failure boundaries; DB network hops still remain.
 
 ~~~text
 Consolidated application
@@ -500,21 +500,21 @@ Consolidated application
   └── Rules module ----> rules schema
 ~~~
 
-Dù dùng chung một database instance, nên giữ:
+Even on a shared database instance, preserve:
 
 - Table/schema ownership.
 - Migration ownership.
 - Access policies.
 - Naming conventions.
-- Data retention và classification.
+- Data retention and classification.
 - Query boundaries.
 - Audit semantics.
 
-Không cho module A tự join/update tables của module B chỉ vì cùng process. Nếu một module cần dữ liệu khác, dùng module API hoặc query/read model được công bố.
+Never let Module A join/update Module B's tables simply because they share a process. When a module needs outside data, use module APIs or published queries/read models.
 
-## 15. API và event contracts sau khi hợp nhất
+## 15. API and Event Contracts Post-Consolidation
 
-Khi hai service trở thành một process, các internal HTTP APIs có thể được thay bằng module interfaces. Tuy nhiên, những contracts được external consumers sử dụng phải được giữ ổn định hoặc có migration rõ.
+Once two services share a process, internal HTTP APIs can become module interfaces. However, contracts used by external consumers must remain stable or follow explicit migrations.
 
 ~~~text
 Before:
@@ -530,147 +530,147 @@ After:
   Pricing repository
 ~~~
 
-Các điều kiện:
+Prerequisites:
 
-- Xác định API nào public, internal và deprecated.
-- Giữ behavior của external API trong giai đoạn chuyển tiếp.
-- Chuyển consumer nội bộ theo từng bước.
-- Không xóa event contracts nếu consumers bên ngoài vẫn cần.
-- Giữ event IDs, ordering và idempotency semantics.
-- Không phát cùng một event từ cả service cũ và module mới nếu chưa có dedup/ownership rõ.
-- Version schema và data transformations theo contract.
-- Cập nhật service catalog, dependency graph và runbooks.
+- Classify APIs as public, internal, or deprecated.
+- Preserve external API behavior during transition.
+- Migrate internal consumers step by step.
+- Never drop event contracts external consumers still rely on.
+- Preserve event IDs, ordering, and idempotency semantics.
+- Avoid publishing duplicate events from both the old service and new module without clear dedup/ownership.
+- Version schemas and data transformations per contract.
+- Update service catalogs, dependency graphs, and runbooks.
 
-**Giảm một network hop không có nghĩa bỏ contract.** Module boundary vẫn cần một interface có semantics và test.
+**Removing a network hop does not mean removing contracts.** Module boundaries still need semantic interfaces and tests.
 
-## 16. Quyền sở hữu và tổ chức đội ngũ
+## 16. Team Ownership and Organization
 
-Một cụm service cùng thuộc một team thường dễ hợp nhất hơn nếu lifecycle cũng trùng nhau. Nhưng cấu trúc team không phải bằng chứng duy nhất về bounded context.
+Services owned by one team are generally easier to merge when lifecycles align. Yet team structure alone is not proof of bounded contexts.
 
-Trước khi merge, làm rõ:
+Before merging, clarify:
 
-- Ai sở hữu code/module sau hợp nhất?
-- Ai review thay đổi từng module?
-- Ai on-call cho lỗi runtime chung?
-- Ai phê duyệt schema và migration?
-- Ai có quyền truy cập production data?
-- Một team có thể phát hành phần module khác mà không cần review không?
-- Có thể phân chia code ownership và CODEOWNERS theo module không?
-- Khi một module cần scale riêng, ai quyết định tách lại?
+- Who owns code/modules post-consolidation?
+- Who reviews changes per module?
+- Who handles on-call for shared runtime failures?
+- Who approves schemas and migrations?
+- Who accesses production data?
+- Can one team release changes to its module without blocking on another?
+- Can code ownership and `CODEOWNERS` split by module?
+- When one module needs separate scaling, who decides to re-split?
 
-Nếu hai team có trách nhiệm nghiệp vụ khác nhau, cần thống nhất ownership trước khi gom deployment. Nếu không, một runtime lớn sẽ trở thành điểm tranh chấp chung.
+If two teams hold distinct business responsibilities, align ownership before merging deployments. Otherwise a single large runtime becomes shared turf for conflicts.
 
-## 17. Scaling: Hợp nhất có thể làm tăng chi phí
+## 17. Scaling: Consolidation Can Raise Costs
 
-Giả sử:
+Suppose:
 
-- Pricing module cần 1 CPU.
-- Reporting module cần 8 CPU.
-- Cả hai chạy riêng, Pricing có thể giữ 2 replicas và Reporting scale theo batch.
-- Sau hợp nhất, mọi replica đều chứa cả hai module.
+- Pricing module needs 1 CPU.
+- Reporting module needs 8 CPU.
+- Running separately, Pricing stays at 2 replicas while Reporting scales with batches.
+- Post-consolidation, every replica bundles both modules.
 
-Nếu Reporting cần 10 replicas vào giờ cao điểm, có thể phải chạy 10 bản Pricing dù Pricing không cần scale. Nếu batch workload dùng nhiều memory, Order API có thể chịu GC pressure.
+If Reporting needs 10 replicas at peak, you may end up running 10 Pricing instances unnecessarily. If batch workloads allocate heavy memory, Order API suffers GC pressure.
 
-Giải pháp nếu vẫn muốn hợp nhất:
+Mitigations if still consolidating:
 
-- Tách worker workload khỏi request-serving process.
-- Dùng resource pools/bulkheads và bounded concurrency.
-- Không chạy batch nặng trên cùng executor với request path.
-- Dùng feature flags hoặc deployment profiles có kiểm soát nếu module không cần chạy ở mọi replica.
-- Theo dõi cost per request và saturation sau merge.
-- Giữ khả năng tách runtime nếu scaling divergence tăng.
+- Keep worker workloads out of request-serving processes.
+- Use resource pools/bulkheads and bounded concurrency.
+- Never run heavy batches on request-path executors.
+- Use controlled feature flags or deployment profiles if a module need not run on every replica.
+- Track cost per request and saturation post-merge.
+- Keep runtime separation feasible if scaling profiles diverge further.
 
-**Scaling independence là một giá trị kiến trúc thật.** Đừng loại bỏ nó nếu tiết kiệm service count nhưng phải nhân tài nguyên cho mọi module theo peak của module nặng nhất.
+**Scaling independence is real architectural value.** Do not trade it away if lowering service counts forces scaling every module to the heaviest module's peak.
 
-## 18. Fault isolation và blast radius
+## 18. Fault Isolation and Blast Radius
 
-Khi nhiều service được gộp vào cùng process:
+When multiple services share one process:
 
-- Một crash có thể làm tất cả module ngừng phục vụ.
-- Memory leak trong một module có thể ảnh hưởng toàn process.
-- Deadlock hoặc thread starvation có thể chặn nhiều endpoint.
-- Một deploy lỗi có thể tác động toàn bộ capability.
-- Một credential bị lộ có thể truy cập rộng hơn nếu quyền không được tách.
+- One crash can bring down all modules.
+- A memory leak in one module affects the entire process.
+- Deadlocks or thread starvation can block multiple endpoints.
+- A bad deploy impacts all bundled capabilities.
+- A leaked credential grants broader access unless privileges stay separated.
 
-Có thể giảm rủi ro bằng:
+Reduce risk with:
 
 - Bounded thread/connection pools.
-- Bulkheads cho workload nặng.
-- Timeouts và cancellation.
+- Bulkheads for heavy workloads.
+- Timeouts and cancellation.
 - Resource limits/quotas.
-- Separate worker deployments cho jobs dài.
-- Feature flags/canary và rollback.
-- Process-level isolation cho module có risk khác biệt.
-- Least privilege ở DB/schema/secret và API boundaries.
+- Separate worker deployments for long jobs.
+- Feature flags/canaries and rollbacks.
+- Process-level isolation for modules with distinct risk profiles.
+- Least privilege at DB/schema/secret and API boundaries.
 
-Tuy nhiên, bulkhead trong cùng process không tương đương hoàn toàn process isolation. Nếu một module có yêu cầu fault containment mạnh, giữ nó ở service riêng có thể hợp lý.
+Still, in-process bulkheads are not identical to process isolation. If a module requires strict fault containment, keeping it in its own service makes sense.
 
-## 19. Security boundary khi hợp nhất
+## 19. Security Boundaries When Consolidating
 
-Trước khi merge, xem xét:
+Before merging, evaluate:
 
-- Có dữ liệu nhạy cảm chỉ một service được phép truy cập?
-- Có workload identity riêng với scope nhỏ?
-- Có network policy hoặc egress restriction riêng?
-- Có audit trail theo actor/domain không?
-- Có secrets/certificates riêng cần giữ?
-- Có yêu cầu data residency hoặc compliance khác nhau?
-- Có một module được phép thao tác admin mà module khác không?
-- Có thể giữ authorization checks ở module boundary?
+- Is there sensitive data only one service may access?
+- Are there dedicated workload identities with narrow scopes?
+- Are there distinct network policies or egress restrictions?
+- Are actor/domain audit trails required?
+- Must separate secrets/certificates remain isolated?
+- Are there differing data residency or compliance requirements?
+- Does one module perform privileged admin actions others must not?
+- Can authorization checks stay enforced at module boundaries?
 
-Một process chung có thể làm tăng quyền mặc định của mọi code trong process nếu tất cả dùng chung credentials. Có thể dùng DB roles/schema permissions và service-level policy, nhưng không phải mọi ngôn ngữ/runtime đều cung cấp sandbox mạnh giữa các module.
+A shared process can elevate effective privileges across all in-process code if everything shares one credential. DB roles/schema grants and module-level policies help, yet few languages/runtimes strongly sandbox modules inside one process.
 
-**Nếu hợp nhất làm giảm khả năng tách quyền hoặc audit, chi phí đó phải được coi là rủi ro kiến trúc.**
+**If consolidation weakens privilege separation or auditing, treat that loss as an architectural risk.**
 
-## 20. Latency và network: Lợi ích cần đo
+## 20. Latency and Networking: Measure Real Gains
 
-Giả sử một request hiện đi qua ba service tuần tự:
+Suppose a request traverses three sequential services:
 
 ~~~text
 A → B: 25 ms
 B → C: 30 ms
 C → D: 20 ms
 Processing: 40 ms
-Total: khoảng 115 ms chưa tính queue/retry
+Total: ~115 ms excluding queueing/retries
 ~~~
 
-Nếu B, C và D cùng domain và được chuyển vào một process, có thể giảm network hops và connection management. Tuy nhiên, tổng thời gian vẫn phụ thuộc database queries, locks, CPU và thuật toán.
+Moving B, C, and D into one process within the same domain removes network hops and connection management. Total latency still depends on database queries, locks, CPU, and algorithms.
 
-Không lấy tổng p95 của từng hop để suy ra p95 end-to-end bằng phép cộng đơn giản nếu các phân phối và tương quan khác nhau. Dùng distributed traces để xác định critical path.
+Never estimate end-to-end p95 by summing individual hop p95s when distributions and correlations vary. Use distributed traces to examine critical paths.
 
-Sau merge, đo:
+Post-merge, measure:
 
-- p50/p95/p99 end-to-end.
-- CPU time và DB time.
+- End-to-end p50/p95/p99.
+- CPU time and DB time.
 - Network calls/bytes.
-- GC pauses và thread contention.
-- Lock wait và connection pool saturation.
-- Error rate và rollback frequency.
+- GC pauses and thread contention.
+- Lock waits and connection pool saturation.
+- Error rates and rollback frequency.
 
-Nếu latency không cải thiện đáng kể, lý do merge có thể nằm ở giảm operational cost hoặc đơn giản hóa ownership. Ghi nhận đúng mục tiêu thay vì tuyên bố performance đã tốt hơn khi chưa có bằng chứng.
+If latency barely improves, consolidation value may lie in lower operational cost or simpler ownership. Record accurate goals instead of claiming unproven performance wins.
 
-## 21. Migration strategy: Hợp nhất theo từng bước
+## 21. Migration Strategy: Consolidating Step by Step
 
-Không cần chuyển mọi service trong một lần. Một lộ trình:
+You do not need to merge everything at once. A phased roadmap:
 
-1. **Baseline:** đo dependency, traffic, deploy history, cost và SLO.
-2. **Target boundary:** xác định modules, public contracts, data ownership và failure boundaries.
-3. **Create target module:** đưa code vào module mới nhưng chưa thay traffic.
-4. **Characterization tests:** ghi nhận behavior hiện tại, gồm lỗi và edge cases.
-5. **Compatibility adapter:** giữ API hiện tại trong lúc chuyển consumers.
-6. **Data plan:** giữ schema, migrate hoặc consolidate có checkpoint.
-7. **Shadow validation:** chạy logic mới trên input đại diện và so output, không phát side effects.
-8. **Canary routing:** chuyển một phần traffic hoặc một nhóm use cases.
-9. **Expand:** chuyển dần consumers, workers và scheduled jobs.
-10. **Decommission:** dừng service cũ sau khi chứng minh không còn traffic/dependency.
-11. **Observe:** đo SLO, cost, incidents và resource contention sau merge.
-12. **Review:** quyết định giữ cấu trúc, điều chỉnh module hoặc tách lại nếu evidence cho thấy cần.
+1. **Baseline:** measure dependencies, traffic, deploy history, costs, and SLOs.
+2. **Target boundary:** define modules, public contracts, data ownership, and failure boundaries.
+3. **Create target module:** bring code into the new module without shifting traffic yet.
+4. **Characterization tests:** lock in current behavior, including errors and edge cases.
+5. **Compatibility adapters:** keep existing APIs running while migrating consumers.
+6. **Data plan:** retain schemas, migrate, or consolidate with checkpoints.
+7. **Shadow validation:** run new logic on representative inputs and compare outputs without side effects.
+8. **Canary routing:** shift a slice of traffic or a group of use cases.
+9. **Expand:** gradually move consumers, workers, and scheduled jobs.
+10. **Decommission:** shut down old services once zero traffic/dependencies are proven.
+11. **Observe:** track SLOs, costs, incidents, and resource contention post-merge.
+12. **Review:** decide whether to keep the layout, adjust modules, or re-split if evidence dictates.
 
-Cần chọn bước chuyển có thể rollback và không tạo hai nơi cùng có quyền ghi source of truth.
+Select reversible steps and never let two places hold simultaneous write authority over the source of truth.
 
-## 22. Strangler pattern khi đưa logic về service hợp nhất
+## 22. Strangler Pattern When Moving Logic into a Consolidated Service
 
-Có thể dùng façade/router để chuyển từng capability:
+Use a facade/router to shift capabilities incrementally:
 
 ~~~text
 External API
@@ -683,23 +683,23 @@ Compatibility Facade
      +---- new route ----> Consolidated Module
 ~~~
 
-Theo thời gian, traffic chuyển sang module mới. Facade giữ contract bên ngoài trong giai đoạn migration.
+Over time, traffic shifts to the new module while the facade preserves external contracts during migration.
 
-Cần lưu ý:
+Guidelines:
 
-- Routing phải ổn định theo request/tenant/operation, không chia ngẫu nhiên khi consistency cần.
-- Không cho hai implementation cùng ghi cùng source of truth.
-- Có correlation ID để đối chiếu.
-- Shadow mode không được gọi external side effects.
-- Rollback route phải hiểu dữ liệu đã được ghi bởi phiên bản nào.
-- Giữ compatibility đủ lâu cho consumers cũ.
-- Xóa facade chỉ sau khi usage telemetry xác nhận không còn consumers.
+- Routing must remain deterministic per request/tenant/operation; never split randomly when consistency is needed.
+- Never allow both implementations to write to the same source of truth.
+- Carry correlation IDs for comparison.
+- Shadow mode must never fire external side effects.
+- Rollback routes must understand which version wrote existing data.
+- Maintain compatibility long enough for legacy consumers.
+- Delete the facade only once usage telemetry confirms zero remaining consumers.
 
-## 23. Data migration: Tránh dual-write không kiểm soát
+## 23. Data Migration: Avoiding Uncontrolled Dual-Writes
 
-Nếu hợp nhất database/schema, rủi ro lớn nhất thường là dữ liệu thay đổi trong khi chuyển.
+When merging databases/schemas, the biggest risk is data changing mid-move.
 
-Một quy trình an toàn có thể là:
+A safe workflow:
 
 ~~~text
 Old source of truth
@@ -724,105 +724,105 @@ Controlled write cutover
 Verify and retire old writer
 ~~~
 
-Các nguyên tắc:
+Principles:
 
-- Có stable keys, mapping và version.
-- Backfill có checkpoint, retry và idempotency.
-- So sánh count, aggregate totals, keyed records và business invariants.
-- Chốt write authority tại một thời điểm rõ.
-- Có cách xử lý events/transactions đến trong cutover window.
-- Có backup và rollback/compensation plan.
-- Không giữ hai nguồn ghi song song vô hạn.
+- Use stable keys, mappings, and versions.
+- Ensure backfills have checkpoints, retries, and idempotency.
+- Compare counts, aggregate totals, keyed records, and business invariants.
+- Transfer write authority at an explicit point.
+- Handle events/transactions arriving inside the cutover window.
+- Maintain backups and rollback/compensation plans.
+- Never keep two parallel writers indefinitely.
 
-**Dual-write** tới hai database độc lập dễ tạo trạng thái một bên thành công, bên kia thất bại. Nếu cần dual-write trong thời gian chuyển, phải có outbox/change log, retry, reconciliation và cơ chế chọn nguồn có thẩm quyền.
+**Dual-writing** two independent databases risks one succeeding while the other fails. When temporary dual-write is unavoidable, require outbox/change logs, retries, reconciliation, and authoritative source rules.
 
-## 24. Event migration và consumer safety
+## 24. Event Migration and Consumer Safety
 
-Khi hai service cũ phát event, sau merge có thể một module mới đảm nhiệm publish. Cần tránh:
+When two legacy services emitted events, post-merge a single module may publish them. Avoid:
 
-- Event bị phát hai lần từ cả old và new service.
-- Event mất do outbox chưa được chuyển.
-- Thứ tự event thay đổi theo partition key.
-- Consumer không đọc được schema mới.
-- Replay từ offset cũ tạo side effects trùng.
-- Trace/correlation context bị mất.
+- Duplicate events fired by both old and new services.
+- Dropped events from an unmigrated outbox.
+- Changed event ordering from altered partition keys.
+- Consumers failing to parse new schemas.
+- Replays from old offsets causing duplicate side effects.
+- Lost trace/correlation context.
 
-Một kế hoạch:
+A migration plan:
 
-1. Chỉ định publisher authority theo từng event type.
-2. Giữ eventId và aggregateId semantics.
-3. Dùng outbox của target runtime hoặc cơ chế delivery đã kiểm chứng.
-4. Chuyển consumer contract độc lập với internal module calls.
-5. Theo dõi old/new publisher metrics.
-6. Có cutover watermark và reconciliation.
-7. Chỉ tắt publisher cũ sau khi xác nhận target đã phát đủ event.
-8. Kiểm tra consumer lag và DLQ sau chuyển đổi.
+1. Assign publisher authority per event type.
+2. Preserve `eventId` and `aggregateId` semantics.
+3. Use the target runtime's outbox or verified delivery path.
+4. Keep consumer contracts independent of internal module calls.
+5. Track old/new publisher metrics.
+6. Establish cutover watermarks and reconciliation.
+7. Disable old publishers only after verifying target emits complete events.
+8. Monitor consumer lag and DLQs post-cutover.
 
-Không xóa topic hoặc giảm retention trước khi xác nhận consumers và DR/replay requirements.
+Never delete topics or shorten retention before confirming consumer and DR/replay needs.
 
-## 25. Compatibility và versioning trong giai đoạn chuyển
+## 25. Compatibility and Versioning During Transition
 
-External consumers có thể vẫn gọi endpoint cũ sau khi logic được chuyển vào module mới. Hãy giữ facade/adapters tương thích:
+External consumers may keep calling old endpoints after logic moves into the new module. Keep compatible facades/adapters:
 
-- Giữ method/path và response shape.
-- Giữ error code/status behavior.
-- Giữ authorization/audience và tenant semantics.
-- Giữ idempotency keys và retry behavior.
-- Giữ pagination/order guarantees.
-- Giữ event schema và delivery semantics.
-- Có deprecation schedule cho endpoint không còn cần.
-- Track consumer versions và actual traffic.
+- Preserve methods/paths and response shapes.
+- Preserve error codes/statuses.
+- Preserve authorization/audiences and tenant semantics.
+- Preserve idempotency keys and retry behavior.
+- Preserve pagination/ordering guarantees.
+- Preserve event schemas and delivery semantics.
+- Maintain deprecation schedules for obsolete endpoints.
+- Track consumer versions and actual traffic.
 
-Internal APIs có thể dần trở thành module interfaces, nhưng **consumer-facing contracts** chỉ nên thay đổi theo policy versioning và migration.
+Internal APIs can gradually turn into module interfaces, while **consumer-facing contracts** change strictly under versioning and migration policies.
 
-## 26. Test strategy cho hợp nhất
+## 26. Testing Strategy for Consolidation
 
-Cần kiểm tra nhiều cấp:
+Verify across multiple levels:
 
-### Unit/module tests
+### Unit/Module Tests
 
-- Domain invariants và state transitions.
-- Module interfaces và dependency direction.
+- Domain invariants and state transitions.
+- Module interfaces and dependency direction.
 - Data access ownership.
-- Validation và error mapping.
+- Validation and error mapping.
 
-### Contract tests
+### Contract Tests
 
-- External APIs vẫn tương thích.
-- Events có schema/semantics đúng.
-- Consumers hiện hành vẫn hoạt động.
-- Idempotency và retry behavior giữ nguyên.
+- External APIs remain compatible.
+- Events preserve valid schemas/semantics.
+- Existing consumers keep passing.
+- Idempotency and retry behaviors hold.
 
-### Integration tests
+### Integration Tests
 
-- Database transactions và migrations.
-- Outbox/consumer flow.
+- Database transactions and migrations.
+- Outbox/consumer flows.
 - Authentication/authorization.
-- Cấu hình, secrets và external adapters.
+- Configs, secrets, and external adapters.
 
-### Performance/load tests
+### Performance/Load Tests
 
-- Peak traffic và burst.
-- Resource contention giữa modules.
-- DB connection pool và thread pool.
-- GC/heap và startup time.
-- Latency so với baseline.
+- Peak traffic and bursts.
+- Resource contention between modules.
+- DB connection pools and thread pools.
+- GC/heap and startup times.
+- Latency vs. baseline.
 - Scale-up/scale-down behavior.
 
-### Resilience tests
+### Resilience Tests
 
-- Database/network timeout.
-- Broker outage và backlog.
-- Một module nặng hoặc lỗi.
-- Process restart và deployment rollback.
-- Dependency unavailable.
-- Failover/restore nếu phạm vi bị ảnh hưởng.
+- Database/network timeouts.
+- Broker outages and backlogs.
+- One heavy or failing module.
+- Process restarts and deployment rollbacks.
+- Dependency unavailability.
+- Failover/restore if scope is impacted.
 
-**Test không chỉ chứng minh app mới chạy.** Nó phải chứng minh các behavior và SLO quan trọng vẫn đạt sau khi ranh giới runtime thay đổi.
+**Tests must prove more than just that the new app boots.** They must prove critical behaviors and SLOs still pass under the changed runtime boundaries.
 
-## 27. Rollout và rollback
+## 27. Rollout and Rollback
 
-Một rollout có kiểm soát:
+A controlled rollout:
 
 ~~~text
 Build target application
@@ -853,49 +853,49 @@ Compare SLO and business outcomes
                   decommission old units
 ~~~
 
-Rollback cần trả lời:
+Rollback must answer:
 
-- Database đã được migrate hoặc ghi bằng schema mới chưa?
-- Phiên bản cũ còn đọc được dữ liệu mới không?
-- Events đã phát ra có consumer cũ hiểu không?
-- Có side effects bên ngoài đã xảy ra không?
-- Có thể route lại traffic mà không duplicate writes?
-- Cần forward-fix hoặc compensating transaction thay vì restore DB không?
+- Has the database already migrated or written under new schemas?
+- Can the old version still read new data?
+- Can old consumers understand emitted events?
+- Did external side effects already fire?
+- Can traffic route back without duplicating writes?
+- Is forward-fix or a compensating transaction required instead of DB restore?
 
-Một deployment rollback không tự đảo ngược data migration. **Rollback code và rollback dữ liệu là hai kế hoạch khác nhau.**
+Rolling back a deployment does not automatically undo data migrations. **Code rollback and data rollback are two separate plans.**
 
-## 28. Các dấu hiệu hợp nhất thành công
+## 28. Signs Consolidation Succeeded
 
-Sau khi merge, kiểm tra:
+Post-merge, check:
 
-- Network hops và internal RPC calls giảm như dự kiến.
-- p95/p99 latency có cải thiện hoặc ít nhất không xấu đi ngoài SLO.
-- Deployment units/pipelines/secrets/alerts giảm thực chất.
-- Team release coordination đơn giản hơn.
-- Data ownership và module APIs rõ hơn.
-- Không tăng incident do process chung hoặc resource contention.
-- Module tests và contract tests vẫn dễ chạy.
-- Một module có thể thay đổi mà không sửa mọi module khác.
-- Chi phí compute/network/observability giảm hoặc có lợi ích rõ.
-- Rollback và recovery vẫn khả thi.
-- Không có consumer hoặc job cũ âm thầm gọi service đã decommission.
+- Network hops and internal RPC calls dropped as planned.
+- p95/p99 latency improved or stayed within SLOs.
+- Deployment units/pipelines/secrets/alerts genuinely decreased.
+- Team release coordination became simpler.
+- Data ownership and module APIs became clearer.
+- Incidents from shared processes or resource contention did not increase.
+- Module tests and contract tests remain fast and easy to run.
+- One module can change without touching every other module.
+- Compute/network/observability costs dropped or yielded clear net benefits.
+- Rollback and recovery remain viable.
+- No legacy consumers or jobs quietly call decommissioned services.
 
-Không đánh giá thành công chỉ bằng việc số service giảm từ 8 xuống 3. Số service là một chỉ số cấu trúc, không phải business outcome.
+Do not measure success solely by reducing service count from 8 to 3. Service count is a structural metric, not a business outcome.
 
-## 29. Ví dụ: Hợp nhất các service nhỏ trong Order domain
+## 29. Example: Consolidating Small Services in the Order Domain
 
-Giả sử có bốn service:
+Suppose four services exist:
 
-| Service | Trách nhiệm hiện tại | Quan sát |
+| Service | Current responsibility | Observation |
 |---|---|---|
-| Order Validation | Kiểm tra input và trạng thái | Chỉ dùng trong Order |
-| Order Pricing Adapter | Điều phối tính giá | Gọi Pricing Rules qua mạng |
-| Order Persistence | Ghi Order DB | Chỉ phục vụ Order |
-| Order Event Publisher | Đọc outbox và phát event | Cùng owner/lifecycle |
+| Order Validation | Validates inputs and states | Used only inside Order |
+| Order Pricing Adapter | Orchestrates pricing | Calls Pricing Rules over network |
+| Order Persistence | Writes Order DB | Serves only Order |
+| Order Event Publisher | Reads outbox and emits events | Same owner/lifecycle |
 
-Chúng có cùng team, cùng deploy cadence, cùng SLO và thường xuyên thay đổi cùng nhau. Luồng checkout gọi tuần tự qua các service này.
+They share one team, deploy cadence, and SLOs, and frequently change together. Checkout calls these services sequentially.
 
-Một quyết định có thể là hợp nhất thành **Order API** với các module:
+A sound decision may consolidate them into **Order API** containing modules:
 
 ~~~text
 Order API
@@ -905,44 +905,44 @@ Order API
   └── Outbox publisher module
 ~~~
 
-Lợi ích dự kiến:
+Expected benefits:
 
-- Bớt network hops trong cùng domain.
-- Có thể dùng local transaction cho order state + outbox.
-- Ít deployment units và secrets.
-- Dễ chạy integration tests.
-- Một nhóm chịu trách nhiệm end-to-end.
+- Fewer network hops within the same domain.
+- Local transactions for order state + outbox.
+- Fewer deployment units and secrets.
+- Simpler integration tests.
+- End-to-end ownership by one team.
 
-Điều kiện giữ:
+Boundaries preserved:
 
-- Pricing Rules có thể vẫn là domain service riêng nếu nhiều domain khác sử dụng.
-- Payment vẫn độc lập vì ledger/provider side effects và security boundary.
-- Outbox publisher vẫn có worker/process riêng nếu tải nền cần scale khác.
-- Module APIs và table ownership vẫn rõ.
-- Không gộp mọi schema thành một bảng chung.
+- Pricing Rules may stay an independent domain service if shared by multiple domains.
+- Payment stays independent for ledger/provider side effects and security boundaries.
+- Outbox publisher can keep a separate worker/process if background load scales differently.
+- Module APIs and table ownership remain explicit.
+- Schemas are not collapsed into one shared table.
 
-## 30. Ví dụ: Không nên hợp nhất Payment và Order chỉ vì cùng một màn hình
+## 30. Example: Never Merge Payment and Order Simply Because They Share a Screen
 
-Checkout cần biết trạng thái Payment để hiển thị đơn hàng. Điều đó không có nghĩa Order và Payment cùng domain.
+Checkout needs Payment status to display order state. That does not put Order and Payment in the same domain.
 
-Payment có thể cần:
+Payment may require:
 
-- Ledger append-only.
-- Reconciliation với provider.
-- PCI/security controls tùy phạm vi xử lý.
-- Quyền và audit riêng.
-- Idempotency cho charge/refund.
-- SLO và incident response khác.
-- Tích hợp nhiều payment providers.
-- Independent release cho compliance/security patches.
+- An append-only ledger.
+- Provider reconciliation.
+- PCI/security controls depending on processing scope.
+- Dedicated privileges and audits.
+- Idempotency for charges/refunds.
+- Different SLOs and incident responses.
+- Multiple payment provider integrations.
+- Independent releases for compliance/security patches.
 
-Order có thể sở hữu lifecycle đơn hàng và giữ một **projection/reference** của trạng thái thanh toán. Hai service giao tiếp qua contract/event phù hợp.
+Order can own the order lifecycle and hold a **projection/reference** of payment status. Both services communicate via appropriate contracts/events.
 
-Hợp nhất chỉ để tránh một HTTP call có thể làm mất boundary bảo vệ tiền và tăng blast radius. Có thể cải thiện latency bằng read model hoặc API composition mà vẫn giữ Payment độc lập.
+Merging just to save one HTTP call breaks the boundary protecting money and enlarges blast radius. Latency can be improved with read models or API composition while keeping Payment independent.
 
-## 31. Ví dụ: Hợp nhất service nhưng giữ worker riêng
+## 31. Example: Consolidating Services While Keeping Dedicated Workers
 
-Giả sử Order Validation và Order Calculation cùng được hợp nhất vào Order API, nhưng PDF generation chạy nhiều CPU và mất vài giây.
+Suppose Order Validation and Order Calculation merge into Order API, yet PDF generation is CPU-heavy and takes several seconds.
 
 ~~~text
 Order Application
@@ -958,47 +958,47 @@ Order Application
           - bounded queue
 ~~~
 
-Cùng domain không bắt buộc cùng process. Workload có resource profile khác nhau có thể giữ deployment riêng, trong khi code/domain modules vẫn nằm trong cùng repository hoặc cùng bounded context.
+Sharing a domain does not force sharing one process. Workloads with distinct resource profiles can retain separate deployments while code/domain modules live in the same repository or bounded context.
 
-**Ranh giới runtime nên phản ánh nhu cầu scaling và fault isolation**, không chỉ ranh giới source code.
+**Runtime boundaries should mirror scaling and fault-isolation needs**, not merely source-code boundaries.
 
-## 32. Rủi ro khi tạo một service quá lớn
+## 32. Risks of Creating an Oversized Service
 
-Sau hợp nhất, cần theo dõi:
+Post-consolidation, watch for:
 
-- Build/test time tăng.
-- Startup và readiness chậm.
-- Heap/GC pressure tăng.
-- Một lỗi làm nhiều capability ngừng.
-- Resource pools dùng chung và starvation.
-- Deploy cần nhiều nhóm phối hợp.
-- Security permissions rộng.
-- Code ownership không rõ.
-- Module dependency bị phá vỡ.
-- Scaling toàn bộ app theo workload lớn nhất.
-- Rollback phức tạp vì nhiều schema và consumers.
+- Growing build/test times.
+- Slow startup and readiness.
+- Rising heap/GC pressure.
+- One bug taking down multiple capabilities.
+- Shared resource pools and starvation.
+- Deployments requiring multi-team coordination.
+- Overly broad security permissions.
+- Blurred code ownership.
+- Eroded module dependencies.
+- Scaling the entire app to the heaviest workload.
+- Complex rollbacks spanning multiple schemas and consumers.
 
-Nếu các dấu hiệu này xuất hiện, có thể cần tách một phần trở lại. Mục tiêu không phải giảm service count bằng mọi giá; mục tiêu là có ranh giới phù hợp với domain, team, scaling và failure model.
+If these symptoms emerge, re-extracting a slice may be warranted. The goal is not minimizing service counts at all costs; it is matching boundaries to domains, teams, scaling, and failure models.
 
-## 33. Khi nào nên tách lại sau khi đã hợp nhất?
+## 33. When to Re-Split After Consolidation?
 
-Quyết định hợp nhất có thể đúng ở thời điểm hiện tại và không còn đúng khi hệ thống phát triển.
+Consolidating may be right today and stop fitting as the system evolves.
 
-Nên đánh giá tách lại khi:
+Re-evaluate splitting when:
 
-- Một module cần scale độc lập rõ rệt.
-- Một module có SLO hoặc availability requirement khác.
-- Một team/domain cần release cadence riêng.
-- Security/compliance yêu cầu trust boundary riêng.
-- Module có dependency graph đủ độc lập và contract ổn định.
-- Shared runtime gây contention hoặc blast radius không chấp nhận được.
-- Module cần ngôn ngữ/runtime/platform khác vì lý do kỹ thuật có bằng chứng.
+- One module clearly needs independent scaling.
+- One module has divergent SLO or availability requirements.
+- One team/domain needs its own release cadence.
+- Security/compliance demands an isolated trust boundary.
+- A module has a sufficiently independent dependency graph and stable contracts.
+- Shared runtime contention or blast radius becomes unacceptable.
+- A module has evidenced technical reasons for a different language/runtime/platform.
 
-Quy trình tách lại tương tự migration ngược: xác định module boundary, tạo API/event contract, chuyển data ownership, instrument, canary và decommission code nội bộ cũ.
+Re-splitting follows the inverse migration flow: verify module boundaries, build API/event contracts, transfer data ownership, instrument, canary, and retire old internal code.
 
-**Đừng coi việc tách lại là thất bại.** Kiến trúc nên thay đổi khi workload, team và yêu cầu nghiệp vụ thay đổi.
+**Never view re-splitting as failure.** Architecture should evolve as workloads, teams, and business demands evolve.
 
-## 34. Architecture Decision Record mẫu
+## 34. Sample Architecture Decision Record
 
 ~~~text
 Title:
@@ -1044,115 +1044,115 @@ Review:
   Date or trigger after peak-load / release cycles
 ~~~
 
-ADR phải ghi bằng chứng và trade-offs thực tế, không chỉ “đội ngũ thấy đơn giản hơn”.
+ADRs must document real evidence and trade-offs, not merely "the team thinks it feels simpler."
 
-## 35. Những anti-pattern cần tránh
+## 35. Anti-Patterns to Avoid
 
-**1. Merge vì muốn giảm số service.** Service count thấp hơn không tự động làm kiến trúc tốt hơn.
+**1. Merging just to lower service count.** Fewer services do not automatically yield better architecture.
 
-**2. Merge theo team ownership mà bỏ qua bounded contexts.** Một team có thể sở hữu nhiều domain cần tách.
+**2. Merging by team ownership while ignoring bounded contexts.** One team may own multiple domains that belong apart.
 
-**3. Gộp Payment vào Order để tránh network call.** Có thể phá ledger ownership, audit và security boundary.
+**3. Folding Payment into Order to save a network call.** Risks breaking ledger ownership, audits, and security boundaries.
 
-**4. Hợp nhất mọi module vào một process nhưng dùng chung mọi thread/connection pool.** Một workload nặng có thể làm đói các request khác.
+**4. Merging modules into one process while sharing every thread/connection pool.** Heavy workloads starve interactive requests.
 
-**5. Gộp deployment rồi bỏ module boundaries.** Code nhanh chóng thành một khối khó thay đổi.
+**5. Merging deployments and erasing module boundaries.** Code rapidly degrades into an unchangeable tangle.
 
-**6. Hợp nhất database trước khi xác định source of truth.** Có thể tạo duplicate writes và semantics mâu thuẫn.
+**6. Merging databases before establishing sources of truth.** Causes duplicate writes and conflicting semantics.
 
-**7. Dual-write vô thời hạn.** Một phía thành công, phía kia thất bại và không có cơ chế reconcile rõ.
+**7. Indefinite dual-write.** One side succeeds while the other fails without clear reconciliation.
 
-**8. Chuyển traffic toàn bộ trong một lần.** Khó xác định lỗi và rollback.
+**8. Switching 100% traffic in one shot.** Hard to isolate defects and roll back.
 
-**9. Chạy shadow traffic có side effects.** Có thể tạo charge, email hoặc shipment trùng.
+**9. Running shadow traffic with side effects.** Triggers duplicate charges, emails, or shipments.
 
-**10. Decommission service trước khi kiểm tra consumers.** Một job hoặc client cũ có thể âm thầm phụ thuộc.
+**10. Decommissioning services before auditing consumers.** Hidden jobs or old clients break silently.
 
-**11. Bỏ contract tests sau khi chuyển sang in-process calls.** Module boundary vẫn cần kiểm chứng.
+**11. Deleting contract tests after switching to in-process calls.** Module boundaries still need verification.
 
-**12. Chỉ benchmark happy path.** Không thấy queueing, GC, DB locks và peak traffic.
+**12. Benchmarking only happy paths.** Misses queueing, GC, DB locks, and peak loads.
 
-**13. Bỏ qua resource profile khác nhau.** Một module batch có thể kéo cả API phải scale.
+**13. Ignoring divergent resource profiles.** A batch module forces the whole API to over-scale.
 
-**14. Giữ secrets và permissions rộng hơn sau merge.** Tăng blast radius của credential.
+**14. Leaving broader secrets and permissions post-merge.** Expands credential blast radius.
 
-**15. Rollback code nhưng quên data migration.** Version cũ có thể không đọc được schema mới.
+**15. Rolling back code while forgetting data migrations.** Older versions cannot read newer schemas.
 
-**16. Coi shared database là bằng chứng domain đã hợp nhất.** Physical co-location không xác định ownership.
+**16. Treating a shared database as proof domains merged.** Physical co-location does not determine ownership.
 
-**17. Đưa mọi module vào một repository rồi gọi đó là modular monolith.** Monolith cần dependency rules và boundaries thực.
+**17. Dumping all modules into one repo and calling it a modular monolith.** A modular monolith needs real dependency rules and boundaries.
 
-**18. Không có owner sau merge.** Incident và migration bị đẩy qua lại giữa các nhóm.
+**18. No clear owner post-merge.** Incidents and migrations get bounced between teams.
 
-## 36. Checklist quyết định có nên hợp nhất không
+## 36. Checklist for Deciding Whether to Consolidate
 
-1. Các service có thuộc cùng bounded context và cùng business invariants không?
-2. Có một owner chịu trách nhiệm end-to-end không?
-3. Các service thường xuyên thay đổi và release cùng nhau đến mức nào?
-4. Có nhiều synchronous network calls không cần thiết giữa chúng?
-5. Có transaction nội bộ thường xuyên bị chia cắt?
-6. Có shared writes hoặc source of truth mơ hồ?
-7. Các workload có cùng scaling profile và resource needs?
-8. Có cần security, compliance hoặc fault isolation riêng?
-9. Team có thực sự cần release/deploy independence?
-10. Chi phí compute/network/broker/observability hiện tại đã đo?
-11. Chi phí migration, test và vận hành sau merge đã ước lượng?
-12. Module boundaries sau hợp nhất có thể giữ rõ?
-13. API/event contracts bên ngoài có được bảo toàn?
-14. Data migration có checkpoint, idempotency, reconciliation và rollback?
-15. Có kế hoạch không tạo hai nơi cùng phát side effects?
-16. Có test peak load, dependency failure và resource contention?
-17. Có canary và traffic rollback?
-18. Có owner/approver cho thay đổi dữ liệu và security?
-19. Có tiêu chí thành công và thời điểm review sau merge?
-20. Có khả năng tách lại nếu scaling, team hoặc security requirements thay đổi?
+1. Do the services belong to the same bounded context and business invariants?
+2. Is there a single end-to-end accountable owner?
+3. How often do these services change and release together?
+4. Are there excessive unnecessary synchronous network calls between them?
+5. Are internal transactions frequently fragmented?
+6. Are there shared writes or ambiguous sources of truth?
+7. Do workloads share scaling profiles and resource needs?
+8. Are separate security, compliance, or fault isolation boundaries required?
+9. Do teams genuinely need release/deployment independence?
+10. Are current compute/network/broker/observability costs measured?
+11. Are post-merge migration, testing, and ops costs estimated?
+12. Can module boundaries remain clear post-consolidation?
+13. Are external API/event contracts preserved?
+14. Does data migration include checkpoints, idempotency, reconciliation, and rollback?
+15. Is there a plan preventing two places from firing duplicate side effects?
+16. Are peak loads, dependency failures, and resource contention tested?
+17. Are canary and traffic rollback paths ready?
+18. Are data and security change owners/approvers designated?
+19. Are success criteria and post-merge review dates set?
+20. Is re-splitting feasible if scaling, team, or security needs change?
 
-## 37. Checklist sau khi hợp nhất
+## 37. Post-Consolidation Checklist
 
-- [ ] Module boundaries và dependency rules được enforce.
-- [ ] Không còn internal traffic gọi nhầm service cũ.
-- [ ] External API/event contracts vẫn tương thích.
-- [ ] Database/table ownership rõ và không có cross-module writes trái policy.
-- [ ] Outbox, event delivery và idempotency được xác nhận.
-- [ ] Secrets, workload identity và authorization vẫn least privilege.
-- [ ] p95/p99, throughput và error rates trong SLO.
-- [ ] CPU, memory, GC, threads và DB connections không bão hòa.
-- [ ] Batch/background workloads không ảnh hưởng request path.
-- [ ] Deployment, canary và rollback được thử.
-- [ ] Dashboards, alerts, service catalog và runbooks cập nhật.
-- [ ] Owners và on-call rotations đã nhận trách nhiệm.
-- [ ] Old services không còn traffic và có thể decommission an toàn.
-- [ ] Cost before/after được đối chiếu với baseline.
-- [ ] ADR có review trigger và lessons learned.
+- [ ] Module boundaries and dependency rules enforced.
+- [ ] No internal traffic mistakenly calls old services.
+- [ ] External API/event contracts remain compatible.
+- [ ] Database/table ownership clear with zero policy-violating cross-module writes.
+- [ ] Outbox, event delivery, and idempotency verified.
+- [ ] Secrets, workload identities, and authorization remain least privilege.
+- [ ] p95/p99, throughput, and error rates within SLOs.
+- [ ] CPU, memory, GC, threads, and DB connections unsaturated.
+- [ ] Batch/background workloads isolated from request paths.
+- [ ] Deployment, canary, and rollback tested.
+- [ ] Dashboards, alerts, service catalogs, and runbooks updated.
+- [ ] Owners and on-call rotations assumed accountability.
+- [ ] Old services receive zero traffic and can decommission safely.
+- [ ] Before/after costs reconciled against baseline.
+- [ ] ADR records review triggers and lessons learned.
 
-## 38. Câu hỏi tự kiểm tra
+## 38. Self-Check Questions
 
-**Tình huống:** Một hệ thống có bốn service nhỏ trong Order domain. Mỗi checkout gọi cả bốn service tuần tự. Chúng có cùng owner, cùng database cluster, thường xuyên release cùng nhau và không cần scale độc lập. Payment Service lại có ledger, external provider integrations và audit riêng.
+**Scenario:** A system has four small services in the Order domain. Every checkout invokes all four sequentially. They share one owner, one database cluster, release together frequently, and need no independent scaling. Payment Service, however, maintains its own ledger, external provider integrations, and audits.
 
-Hãy trả lời:
+Answer:
 
-1. Bốn service Order có nên trở thành một modular monolith hoặc một deployment unit không? Bằng chứng nào cần thu thập?
-2. Module boundary nào cần giữ để tránh shared code/data coupling?
-3. Payment có nên được hợp nhất chỉ để giảm một network hop? Vì sao?
-4. Nếu chuyển Order data sang schema mới, làm sao giữ một write authority và tránh dual-write?
-5. Contract/API nào phải tiếp tục tương thích với clients hiện tại?
-6. Cần test gì để chứng minh latency, cost và fault isolation sau merge?
-7. Điều kiện nào sẽ khiến team quyết định tách một module trở lại?
+1. Should the four Order services become a modular monolith or one deployment unit? Which evidence must be gathered?
+2. Which module boundaries must remain to prevent shared code/data coupling?
+3. Should Payment be consolidated just to eliminate one network hop? Why or why not?
+4. If migrating Order data into a new schema, how do you preserve a single write authority and avoid dual-write?
+5. Which contracts/APIs must remain compatible for existing clients?
+6. Which tests prove latency, cost, and fault isolation post-merge?
+7. What conditions would lead the team to split a module back out later?
 
-Một câu trả lời tốt phải chỉ rõ **domain ownership, operational evidence, failure/security boundaries, data migration và rollback**, không chỉ dựa trên số lượng service.
+A strong answer explicitly addresses **domain ownership, operational evidence, failure/security boundaries, data migration, and rollback**, rather than counting services alone.
 
-## 39. Kết luận
+## 39. Conclusion
 
-**Hợp nhất lại dịch vụ là lựa chọn hợp lý khi ranh giới phân tán hiện tại tạo nhiều chi phí hơn giá trị độc lập mà nó mang lại.** Các tín hiệu mạnh thường là cùng bounded context, thay đổi cùng nhau, giao tiếp nội bộ dày, transaction bị chia cắt và không có nhu cầu scale/security/release độc lập.
+**Re-consolidating services makes sense when current distributed boundaries create more cost than the value of independence they deliver.** Strong signals include shared bounded contexts, co-changing lifecycles, dense internal chattering, fragmented transactions, and lack of independent scaling/security/release needs.
 
-Một quyết định bền vững cần:
+A durable decision requires:
 
-- **Bằng chứng:** traces, deployment history, data ownership, cost và workload measurements.
-- **Ranh giới đúng:** giữ module APIs, domain semantics và security boundaries có giá trị.
-- **Migration an toàn:** compatibility, checkpoint, idempotency, reconciliation, canary và rollback.
-- **Kiểm chứng:** SLO, performance, resilience, cost và developer workflow sau hợp nhất.
-- **Khả năng thay đổi:** theo dõi tín hiệu để tách lại khi nhu cầu độc lập xuất hiện.
+- **Evidence:** traces, deployment history, data ownership, costs, and workload measurements.
+- **Right boundaries:** preserving valuable module APIs, domain semantics, and security boundaries.
+- **Safe migration:** compatibility, checkpoints, idempotency, reconciliation, canaries, and rollbacks.
+- **Verification:** post-merge SLOs, performance, resilience, costs, and developer workflows.
+- **Adaptability:** watching signals to re-split once genuine independence needs arise.
 
-**Câu hỏi cốt lõi:** *Nếu hai service thường xuyên thay đổi cùng nhau, gọi nhau trong mọi request và không cần scale độc lập, việc giữ chúng ở hai process còn đem lại lợi ích nào có thể đo được; và nếu gộp, ranh giới dữ liệu, quyền truy cập, fault isolation và khả năng tách lại được bảo vệ ra sao?*
+**Core question:** *If two services routinely change together, call each other on every request, and do not need to scale independently, what measurable value does keeping them in two processes still provide—and if merged, how are data boundaries, access privileges, fault isolation, and re-split readiness protected?*
 
-Một kiến trúc tốt không tối đa hóa số microservices. Nó chọn **ranh giới phù hợp với domain, team, workload và failure model ở thời điểm hiện tại**, đồng thời giữ khả năng điều chỉnh khi các điều kiện đó thay đổi.
+Good architecture does not maximize microservice count. It picks **boundaries matching domains, teams, workloads, and failure models today**, while staying adaptable when those conditions change.

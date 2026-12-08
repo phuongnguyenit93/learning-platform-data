@@ -1,16 +1,16 @@
-# Truy vấn tiền nhiệm, kế nhiệm và phần tử nhỏ nhất theo miền số
+# Predecessor, Successor, and Minimum Queries Over an Integer Universe
 
-## 1. Bài toán truy vấn trên khóa số nguyên
+## 1. Query Problems on Integer Keys
 
-Nhiều hệ thống lưu khóa là số nguyên không âm và cần trả lời các câu hỏi theo thứ tự:
+Many systems store non-negative integer keys and need to answer order-based queries:
 
-- Phần tử nhỏ nhất hiện có là bao nhiêu?
-- Phần tử lớn nhất là bao nhiêu?
-- Trong các khóa nhỏ hơn x, khóa lớn nhất là khóa nào?
-- Trong các khóa lớn hơn x, khóa nhỏ nhất là khóa nào?
-- Thêm hoặc xóa một khóa khỏi tập.
+- What is the smallest element currently present?
+- What is the largest element?
+- Among keys smaller than x, which is the largest?
+- Among keys larger than x, which is the smallest?
+- Insert or delete a key from the set.
 
-Hai truy vấn ở giữa thường được gọi là **tiền nhiệm (predecessor)** và **kế nhiệm (successor)**:
+The middle two queries are commonly called **predecessor** and **successor**:
 
 \[
 pred(x)=\max\{y\in S\mid y<x\}
@@ -20,144 +20,144 @@ pred(x)=\max\{y\in S\mid y<x\}
 succ(x)=\min\{y\in S\mid y>x\}.
 \]
 
-Nếu không có phần tử thỏa điều kiện, kết quả là không tồn tại. Trong bài này, predecessor và successor là truy vấn **nghiêm ngặt**: nếu x đang có trong tập thì pred(x) vẫn nhỏ hơn x, còn succ(x) vẫn lớn hơn x.
+If no element satisfies the condition, the result does not exist. In this lesson, predecessor and successor are **strict** queries: even if x is currently in the set, pred(x) is still strictly less than x, and succ(x) is still strictly greater than x.
 
-Một cây tìm kiếm cân bằng có thể trả lời các truy vấn này trong O(log n). Nhưng khi khóa là số nguyên nằm trong một miền hữu hạn đã biết, ta có thêm thông tin về **kích thước miền khóa** để thiết kế cấu trúc nhanh hơn.
+A balanced search tree can answer these queries in O(log n). However, when keys are integers lying in a known finite universe, we also have information about the **key universe size** to design a faster structure.
 
-Ký hiệu:
+Notation:
 
-- U: kích thước miền khóa.
-- Miền khóa: các số nguyên từ 0 đến U − 1.
-- n: số khóa đang được lưu, với 0 ≤ n ≤ U.
+- U: key universe size.
+- Key universe: integers from 0 to U − 1.
+- n: number of stored keys, with 0 ≤ n ≤ U.
 
-**Van Emde Boas tree (vEB tree)** khai thác biểu diễn nhị phân của khóa để hỗ trợ minimum, maximum, predecessor, successor, insert và delete trong O(log log U) thời gian. Đổi lại, phiên bản đầy đủ có thể dùng O(U) bộ nhớ.
+A **van Emde Boas tree (vEB tree)** exploits the binary representation of keys to support minimum, maximum, predecessor, successor, insert, and delete in O(log log U) time. In return, the full version can use O(U) space.
 
-Trong module **COMPUTER_SCIENCE_DATA_STRUCTURES**, người học xây dựng nền tảng qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; trọng tâm là bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài thuộc chương **Khóa số nguyên** này tập trung vào truy vấn thứ tự trên miền số nguyên hữu hạn và cách chọn cấu trúc theo U và n.
+In the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, learners build a foundation across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; the focus is on invariants, operations, and time/space complexity to select appropriate structures. This lesson in the **Integer Keys** chapter focuses on order queries over a finite integer universe and choosing structures based on U and n.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Định nghĩa minimum, maximum, predecessor và successor.
-2. So sánh direct addressing, bitset, balanced BST và van Emde Boas tree.
-3. Phân rã miền khóa thành phần cao và phần thấp.
-4. Giải thích vai trò của minimum, maximum, summary và clusters.
-5. Cài đặt các thao tác cơ bản của vEB tree.
-6. Xử lý miền U không phải lũy thừa của hai bằng cách đệm miền nội bộ.
-7. Phân tích đánh đổi O(log log U) thời gian với O(U) bộ nhớ.
+1. Define minimum, maximum, predecessor, and successor.
+2. Compare direct addressing, bitsets, balanced BSTs, and van Emde Boas trees.
+3. Decompose the key universe into high and low parts.
+4. Explain the roles of minimum, maximum, summary, and clusters.
+5. Implement the core operations of a vEB tree.
+6. Handle non-power-of-two universe sizes U by internal universe padding.
+7. Analyze the trade-off between O(log log U) time and O(U) memory.
 
-## 2. Miền khóa hữu hạn và thứ tự
+## 2. Finite Key Universes and Ordering
 
-Một cấu trúc dữ liệu cho khóa số nguyên thường cần biết phạm vi hợp lệ. Ví dụ:
+A data structure for integer keys typically needs to know the valid range. Examples:
 
-| Miền khóa | U | Ví dụ ứng dụng |
+| Key Universe | U | Example Application |
 | --- | ---: | --- |
-| 0 đến 255 | 256 | Mã byte |
-| 0 đến 65.535 | 65.536 | ID 16 bit |
-| 0 đến 1.000.000 | 1.000.001 | Mã trạng thái hữu hạn |
-| 0 đến 2³² − 1 | 2³² | Không gian ID 32 bit |
+| 0 to 255 | 256 | Byte codes |
+| 0 to 65,535 | 65,536 | 16-bit IDs |
+| 0 to 1,000,000 | 1,000,001 | Finite status codes |
+| 0 to 2³² − 1 | 2³² | 32-bit ID space |
 
-Khác với cây tìm kiếm tổng quát, vEB tree dựa vào việc khóa là số nguyên trong một miền có thể phân rã bằng bit. Nó không trực tiếp hỗ trợ khóa chuỗi hoặc khóa tùy ý nếu chưa ánh xạ chúng sang số nguyên.
+Unlike general search trees, a vEB tree relies on keys being integers in a universe that can be decomposed by bits. It does not directly support string keys or arbitrary keys unless they are mapped to integers first.
 
-### 2.1. Tập hay đa tập?
+### 2.1. Set or Multiset?
 
-Bài này xây dựng **ordered set**:
+This lesson builds an **ordered set**:
 
-- Một khóa chỉ xuất hiện tối đa một lần.
-- Insert khóa đã có không làm tăng số phần tử.
-- Delete khóa không tồn tại không làm thay đổi cấu trúc.
+- A key appears at most once.
+- Inserting an existing key does not increase the element count.
+- Deleting a nonexistent key does not change the structure.
 
-Nếu ứng dụng cần lưu nhiều bản ghi có cùng khóa, hãy lưu danh sách ID ở mỗi khóa hoặc dùng một cấu trúc đa tập riêng. vEB tree trong bài chỉ quản lý sự tồn tại của khóa nguyên.
+If an application needs to store multiple records with the same key, store a list of IDs per key or use a separate multiset structure. The vEB tree in this lesson tracks only the presence of integer keys.
 
-### 2.2. Quy ước truy vấn
+### 2.2. Query Conventions
 
-Với tập:
+For the set:
 
 ~~~text
 S = {2, 5, 8, 13, 21}
 ~~~
 
-| Truy vấn | Kết quả | Giải thích |
+| Query | Result | Explanation |
 | --- | ---: | --- |
-| minimum | 2 | Khóa nhỏ nhất |
-| maximum | 21 | Khóa lớn nhất |
-| predecessor(8) | 5 | Khóa lớn nhất nhỏ hơn 8 |
-| successor(8) | 13 | Khóa nhỏ nhất lớn hơn 8 |
-| predecessor(10) | 8 | 10 không cần tồn tại trong tập |
-| successor(10) | 13 | 10 không cần tồn tại trong tập |
-| predecessor(2) | không có | 2 là khóa nhỏ nhất |
-| successor(21) | không có | 21 là khóa lớn nhất |
+| minimum | 2 | Smallest key |
+| maximum | 21 | Largest key |
+| predecessor(8) | 5 | Largest key strictly less than 8 |
+| successor(8) | 13 | Smallest key strictly greater than 8 |
+| predecessor(10) | 8 | 10 does not need to be in the set |
+| successor(10) | 13 | 10 does not need to be in the set |
+| predecessor(2) | none | 2 is the smallest key |
+| successor(21) | none | 21 is the largest key |
 
-Predecessor và successor vẫn có ý nghĩa khi x không nằm trong tập. Điều kiện là kết quả phải nhỏ hơn hoặc lớn hơn x theo đúng định nghĩa.
+Predecessor and successor remain meaningful even when x is not in the set. The requirement is that the result must be strictly less than or strictly greater than x according to the definition.
 
-## 3. Các cách đơn giản để trả lời truy vấn
+## 3. Simpler Ways to Answer These Queries
 
-Trước khi dùng vEB tree, hãy xem các lựa chọn đơn giản hơn.
+Before using a vEB tree, consider simpler alternatives.
 
-### 3.1. Mảng đã sắp xếp
+### 3.1. Sorted Array
 
-Lưu khóa trong một mảng tăng dần:
+Store keys in an ascending array:
 
-- Minimum: đọc phần tử đầu, O(1).
-- Maximum: đọc phần tử cuối, O(1).
+- Minimum: read the first element, O(1).
+- Maximum: read the last element, O(1).
 - Predecessor/successor: binary search, O(log n).
-- Insert/delete: tìm vị trí O(log n), nhưng dịch phần tử O(n).
+- Insert/delete: find position in O(log n), but shift elements in O(n).
 
-Phù hợp khi dữ liệu ít thay đổi hoặc chủ yếu đọc.
+Suitable when data rarely changes or is mostly read.
 
 ### 3.2. Balanced BST
 
-AVL hoặc Red-black tree lưu khóa theo thứ tự:
+An AVL or Red-black tree stores keys in order:
 
 - Search, insert, delete: O(log n).
-- Minimum/maximum: O(log n), hoặc O(1) nếu duy trì con trỏ cực trị.
+- Minimum/maximum: O(log n), or O(1) if extremum pointers are maintained.
 - Predecessor/successor: O(log n).
-- Bộ nhớ: O(n).
+- Space: O(n).
 
-Balanced BST không cần biết trước U và thường là lựa chọn tổng quát tốt.
+A balanced BST requires no prior knowledge of U and is usually a strong general-purpose choice.
 
-### 3.3. Direct addressing và bitset
+### 3.3. Direct Addressing and Bitset
 
-Với miền nhỏ, có thể dùng một mảng hoặc bitset có U vị trí. Bit i bằng 1 khi khóa i tồn tại.
+For a small universe, use an array or bitset of U positions. Bit i is 1 when key i exists.
 
-- Insert/delete: O(1) thao tác trên một bit.
+- Insert/delete: O(1) operation on a single bit.
 - Membership: O(1).
-- Minimum/maximum: tìm bit 1 đầu/cuối.
-- Predecessor/successor: quét bit hoặc word chứa bit.
-- Bộ nhớ: U bit nếu dùng bitset.
+- Minimum/maximum: find the first/last 1-bit.
+- Predecessor/successor: scan bits or words containing bits.
+- Space: U bits if using a bitset.
 
-Nếu dùng machine word w bit, có thể quét từng word và dùng phép tìm bit thấp/cao nhất khác 0. Với miền nhỏ, đây thường là giải pháp rất hiệu quả.
+Using a w-bit machine word, you can scan word by word and find the lowest/highest nonzero bit. For small universes, this is often a very effective solution.
 
-### 3.4. Vì sao cần van Emde Boas tree?
+### 3.4. Why Do We Need a van Emde Boas Tree?
 
-Bitset dùng ít nhất O(U) bit nhưng predecessor/successor có thể phải quét nhiều word nếu không có tầng chỉ mục. Balanced BST dùng O(n) bộ nhớ nhưng truy vấn O(log n). vEB tree khai thác cấu trúc bit của miền để đạt O(log log U) thời gian, với chi phí bộ nhớ phụ thuộc cách cấp phát.
+A bitset uses at least O(U) bits, but predecessor/successor may have to scan many words without an index layer. A balanced BST uses O(n) memory, but queries take O(log n). A vEB tree exploits the bit structure of the universe to achieve O(log log U) time, with memory cost depending on the allocation strategy.
 
-## 4. Phân rã miền khóa thành hai phần
+## 4. Decomposing the Key Universe into Two Parts
 
-vEB tree hoạt động tốt nhất khi U là lũy thừa của hai:
+A vEB tree works best when U is a power of two:
 
 \[
 U=2^b.
 \]
 
-Mỗi khóa x có b bit. Ta chia b bit thành hai nhóm:
+Each key x has b bits. We split the b bits into two groups:
 
-- Phần cao (high): xác định cluster.
-- Phần thấp (low): xác định vị trí bên trong cluster.
+- High part (high): identifies the cluster.
+- Low part (low): identifies the position inside the cluster.
 
-Đặt:
+Let:
 
 \[
 lower=\left\lfloor\frac{b}{2}\right\rfloor,\qquad
 upper=b-lower.
 \]
 
-Kích thước hai miền con:
+Sizes of the two sub-universes:
 
 \[
 u_{low}=2^{lower},\qquad
 u_{high}=2^{upper}.
 \]
 
-Các phép ánh xạ:
+The mapping functions:
 
 \[
 high(x)=\left\lfloor\frac{x}{u_{low}}\right\rfloor
@@ -171,19 +171,19 @@ low(x)=x\bmod u_{low}
 index(h,l)=h\cdot u_{low}+l.
 \]
 
-Một vEB node có:
+A vEB node has:
 
-- Một summary lưu những chỉ số cluster đang không rỗng.
-- Một cluster cho mỗi giá trị high.
-- Mỗi cluster là một vEB node có miền u_low.
-- Hai trường min và max lưu cực trị của toàn node.
+- A `summary` storing which cluster indices are currently non-empty.
+- One cluster for each `high` value.
+- Each cluster is a vEB node with universe `u_low`.
+- Two fields `min` and `max` storing the extrema of the entire node.
 
-### 4.1. Ví dụ với U = 16
+### 4.1. Example with U = 16
 
-U = 16 = 2⁴ nên b = 4. Chia 2 bit cao và 2 bit thấp:
+U = 16 = 2⁴ so b = 4. Split into 2 high bits and 2 low bits:
 
 ~~~text
-Khóa x = 1101₂ = 13
+Key x = 1101₂ = 13
 
 high(x) = 11₂ = 3
 low(x)  = 01₂ = 1
@@ -191,7 +191,7 @@ low(x)  = 01₂ = 1
 index(3, 1) = 3 * 4 + 1 = 13
 ~~~
 
-Miền được chia thành 4 cluster, mỗi cluster có 4 vị trí:
+The universe is divided into 4 clusters, each with 4 positions:
 
 ~~~text
 Cluster 0:  0  1  2  3
@@ -200,11 +200,11 @@ Cluster 2:  8  9 10 11
 Cluster 3: 12 13 14 15
 ~~~
 
-Khóa 13 nằm ở cluster 3, vị trí thấp 1. Summary lưu cluster nào đang có ít nhất một khóa.
+Key 13 resides in cluster 3, low position 1. Summary tracks which clusters currently hold at least one key.
 
-## 5. Cấu trúc và bất biến của một vEB node
+## 5. Structure and Invariants of a vEB Node
 
-Một node có universe size u lưu:
+A node with universe size u stores:
 
 ~~~text
 VEBNode
@@ -215,175 +215,175 @@ VEBNode
   clusters[]
 ~~~
 
-Trong node có u > 2:
+In a node with u > 2:
 
-- min là khóa nhỏ nhất của node.
-- max là khóa lớn nhất của node.
-- Các khóa còn lại (không gồm min) được lưu trong clusters.
-- summary chứa high index của mọi cluster không rỗng.
+- `min` is the smallest key of the node.
+- `max` is the largest key of the node.
+- Remaining keys (excluding `min`) are stored in `clusters`.
+- `summary` contains the high index of every non-empty cluster.
 
-Điểm quan trọng: **min được lưu riêng và không lặp lại trong cluster**. max được lưu riêng để truy vấn nhanh, nhưng nếu max khác min thì max vẫn được lưu trong cluster như một khóa bình thường.
+Important point: **`min` is stored separately and not duplicated inside a cluster**. `max` is also stored separately for fast queries, but if `max` differs from `min`, `max` is still stored inside its cluster as a normal key.
 
-### 5.1. Bất biến summary
+### 5.1. Summary Invariant
 
-Với mọi cluster i:
+For every cluster i:
 
 \[
-cluster[i]\text{ không rỗng}
+cluster[i]\text{ is non-empty}
 \iff
-i\text{ có trong summary}.
+i\text{ is in }summary.
 \]
 
-Nếu cluster vừa chuyển từ rỗng sang có phần tử, thêm i vào summary. Nếu cluster vừa trở thành rỗng sau delete, xóa i khỏi summary.
+If a cluster transitions from empty to non-empty, insert i into `summary`. If a cluster becomes empty after deletion, remove i from `summary`.
 
-### 5.2. Bất biến min/max
+### 5.2. min/max Invariants
 
-- Node rỗng: min = max = None.
-- Node có đúng một khóa: min = max.
-- Node có ít nhất hai khóa: min < max.
-- Mọi khóa được lưu trong node nằm trong [min, max].
+- Empty node: `min = max = None`.
+- Node with exactly one key: `min = max`.
+- Node with at least two keys: `min < max`.
+- Every key stored in the node lies in `[min, max]`.
 
-Với u = 2, node chỉ có hai khóa 0 và 1; có thể xử lý trực tiếp mà không cần summary hoặc cluster.
+For u = 2, the node has only two keys 0 and 1; it can be handled directly without `summary` or `clusters`.
 
-### 5.3. Tại sao lưu min riêng?
+### 5.3. Why Store min Separately?
 
-Nếu min cũng được lưu trong cluster, các thao tác đệ quy sẽ phức tạp hơn và dễ tạo vòng lặp ở trường hợp cơ sở. Lưu min riêng giúp:
+If `min` were also stored in a cluster, recursive operations would be more complex and prone to infinite recursion at base cases. Storing `min` separately allows:
 
-- Minimum trả về trong O(1).
-- Khi chèn khóa nhỏ hơn min, chỉ cần hoán đổi min và đưa min cũ vào cluster.
-- Khi xóa min, lấy khóa nhỏ nhất tiếp theo từ cluster đầu tiên.
+- Returning minimum in O(1).
+- When inserting a key smaller than `min`, simply swapping it with `min` and pushing the old `min` down into a cluster.
+- When deleting `min`, promoting the next smallest key from the first non-empty cluster.
 
-## 6. Truy vấn minimum và maximum
+## 6. Minimum and Maximum Queries
 
-Hai trường min và max được lưu trực tiếp tại mỗi node:
+The `min` and `max` fields are stored directly at each node:
 
 \[
 minimum(T)=T.min,\qquad maximum(T)=T.max.
 \]
 
-Do đó:
+Therefore:
 
 - Minimum: O(1).
 - Maximum: O(1).
 
-Đây là một lợi thế quan trọng so với cây tìm kiếm tổng quát nếu ứng dụng hỏi cực trị thường xuyên.
+This is an important advantage over general search trees if the application queries extrema frequently.
 
-Node rỗng trả None. Không được dùng 0 làm dấu hiệu rỗng vì 0 là một khóa hợp lệ trong miền số.
+An empty node returns `None`. Never use 0 as an empty sentinel because 0 is a valid key in the integer universe.
 
-## 7. Truy vấn successor
+## 7. Successor Query
 
-Muốn tìm khóa nhỏ nhất lớn hơn x trong một node T:
+To find the smallest key greater than x in a node T:
 
-1. Nếu node rỗng, không có successor.
-2. Nếu x < T.min, successor chính là T.min.
-3. Tách x thành high và low.
-4. Nếu cluster high có phần tử lớn hơn low, successor nằm trong cùng cluster.
-5. Nếu không, tìm cluster kế tiếp có phần tử bằng summary.successor(high).
-6. Kết quả là phần tử nhỏ nhất của cluster kế tiếp.
+1. If the node is empty, there is no successor.
+2. If x < T.min, the successor is T.min.
+3. Split x into `high` and `low`.
+4. If cluster `high` contains an element greater than `low`, the successor lies in the same cluster.
+5. Otherwise, find the next non-empty cluster using `summary.successor(high)`.
+6. The result is the minimum element of that next cluster.
 
-### 7.1. Đi trong cùng cluster
+### 7.1. Staying Within the Same Cluster
 
-Nếu:
+If:
 
 \[
 cluster[high(x)].max>low(x),
 \]
 
-thì cluster hiện tại có khóa lớn hơn low. Ta gọi successor đệ quy trong cluster đó rồi ghép lại:
+then the current cluster has a key larger than `low`. We recursively call `successor` within that cluster and reconstruct the key:
 
 \[
 index(high(x), successor(cluster[high(x)],low(x))).
 \]
 
-### 7.2. Đi sang cluster kế tiếp
+### 7.2. Moving to the Next Cluster
 
-Nếu cluster hiện tại không có khóa lớn hơn low(x), tìm:
+If the current cluster has no key larger than `low(x)`, find:
 
 \[
 j=successor(summary,high(x)).
 \]
 
-Nếu j tồn tại, khóa successor là:
+If j exists, the successor key is:
 
 \[
 index(j,minimum(cluster[j])).
 \]
 
-Nếu summary không có cluster kế tiếp, node không có successor.
+If `summary` has no next cluster, the node has no successor.
 
-### 7.3. Ví dụ
+### 7.3. Example
 
-Với U = 16 và tập:
+With U = 16 and set:
 
 ~~~text
 S = {1, 3, 4, 8, 11, 13}
 ~~~
 
-Truy vấn successor(4):
+Query `successor(4)`:
 
 - high(4) = 1, low(4) = 0.
-- Cluster 1 có khóa 4 nhưng không có khóa cùng cluster lớn hơn 4.
-- Summary tìm cluster kế tiếp là 2.
-- Minimum của cluster 2 là 8.
-- Kết quả successor(4) = 8.
+- Cluster 1 has key 4, but no key in the same cluster is greater than 4.
+- Summary finds the next cluster is 2.
+- Minimum of cluster 2 is 8.
+- Result: `successor(4) = 8`.
 
-Truy vấn successor(9):
+Query `successor(9)`:
 
 - high(9) = 2, low(9) = 1.
-- Cluster 2 có khóa 8 và 11; có khóa lớn hơn 9 trong cùng cluster.
-- Kết quả là 11.
+- Cluster 2 has keys 8 and 11; there is a key greater than 9 in the same cluster.
+- Result is 11.
 
-## 8. Truy vấn predecessor
+## 8. Predecessor Query
 
-Predecessor đối xứng với successor:
+Predecessor is symmetric to successor:
 
-1. Nếu node rỗng, không có predecessor.
-2. Nếu x > T.max, predecessor là T.max.
-3. Tách x thành high và low.
-4. Nếu cluster high có phần tử nhỏ hơn low, tìm predecessor trong cluster đó.
-5. Nếu không, tìm cluster trước có phần tử bằng summary.predecessor(high).
-6. Nếu không có cluster trước, kiểm tra min của node.
-7. Nếu có cluster trước, lấy maximum của cluster đó.
+1. If the node is empty, there is no predecessor.
+2. If x > T.max, the predecessor is T.max.
+3. Split x into `high` and `low`.
+4. If cluster `high` has an element smaller than `low`, find the predecessor in that cluster.
+5. Otherwise, find the previous non-empty cluster using `summary.predecessor(high)`.
+6. If there is no previous cluster, check the node's `min`.
+7. If there is a previous cluster, take the maximum of that cluster.
 
-Nếu:
+If:
 
 \[
 cluster[high(x)].min<low(x),
 \]
 
-predecessor nằm trong cùng cluster.
+the predecessor lies in the same cluster.
 
-Nếu không, tìm:
+Otherwise, find:
 
 \[
 j=predecessor(summary,high(x)).
 \]
 
-Nếu j tồn tại, kết quả:
+If j exists, the result is:
 
 \[
 index(j,maximum(cluster[j])).
 \]
 
-Nếu không có cluster trước, min của node là predecessor khi x > min; nếu x = min thì không tồn tại.
+If there is no previous cluster, the node's `min` is the predecessor when x > min; if x = min, none exists.
 
-## 9. Chèn khóa
+## 9. Inserting a Key
 
-Khi chèn x vào node:
+When inserting x into a node:
 
-1. Nếu node rỗng, đặt min = max = x.
-2. Nếu x trùng min hoặc max, không thay đổi.
-3. Nếu x < min, hoán đổi x với min; khóa min cũ cần được đưa xuống các cluster.
-4. Nếu u > 2, tính high và low.
-5. Nếu cluster high đang rỗng, thêm high vào summary.
-6. Chèn low vào cluster high.
-7. Nếu x > max hiện tại, cập nhật max = x.
+1. If the node is empty, set `min = max = x`.
+2. If x equals `min` or `max`, do nothing.
+3. If x < min, swap x with `min`; the old `min` must be pushed down into the clusters.
+4. If u > 2, compute `high` and `low`.
+5. If cluster `high` is empty, insert `high` into `summary`.
+6. Insert `low` into cluster `high`.
+7. If x > current max, update `max = x`.
 
-Vì min được lưu riêng, khi một khóa mới nhỏ hơn min, ta giữ khóa mới tại min và chuyển min cũ vào cấu trúc con.
+Because `min` is stored separately, when a new key is smaller than `min`, we keep the new key in `min` and move the old `min` into the child structure.
 
-### 9.1. Ví dụ
+### 9.1. Example
 
-Ban đầu:
+Initially:
 
 ~~~text
 S = {5, 9, 14}
@@ -391,79 +391,79 @@ min = 5
 max = 14
 ~~~
 
-Chèn 2:
+Insert 2:
 
-- 2 nhỏ hơn min, nên min mới = 2.
-- Khóa min cũ 5 được đưa vào cluster tương ứng.
-- max vẫn là 14.
+- 2 is smaller than `min`, so the new `min = 2`.
+- The old `min` 5 is inserted into the corresponding cluster.
+- `max` remains 14.
 
-Tập mới là {2, 5, 9, 14}.
+The new set is {2, 5, 9, 14}.
 
-## 10. Xóa khóa
+## 10. Deleting a Key
 
-Delete cần xử lý riêng các trường hợp:
+Deletion must handle several cases specifically:
 
-- Node chỉ có một khóa.
-- Universe có kích thước 2.
-- Khóa cần xóa chính là min.
-- Cluster vừa trở thành rỗng.
-- Khóa cần xóa chính là max.
+- The node has only one key.
+- Universe size is 2.
+- The key to delete is `min`.
+- A cluster becomes empty.
+- The key to delete is `max`.
 
-### 10.1. Xóa khi node chỉ có một khóa
+### 10.1. Deleting When the Node Has Only One Key
 
-Nếu min = max, xóa khóa đó sẽ làm node rỗng:
+If `min = max`, deleting that key makes the node empty:
 
 \[
 min=max=None.
 \]
 
-### 10.2. Xóa min ở node lớn hơn
+### 10.2. Deleting min in a Larger Node
 
-Nếu xóa min:
+When deleting `min`:
 
-1. Lấy cluster đầu tiên không rỗng: i = summary.min.
-2. Lấy khóa nhỏ nhất trong cluster i.
-3. Ghép i và low để tạo khóa mới.
-4. Đặt khóa đó làm min mới.
-5. Xóa low vừa lấy khỏi cluster i.
-6. Nếu cluster i rỗng, xóa i khỏi summary.
+1. Get the first non-empty cluster: `i = summary.min`.
+2. Get the smallest key in cluster i.
+3. Combine i and `low` to form the new key.
+4. Set that key as the new `min`.
+5. Delete the extracted `low` from cluster i.
+6. If cluster i becomes empty, delete i from `summary`.
 
-Đây là cách đưa phần tử nhỏ nhất tiếp theo từ cluster lên trường min.
+This promotes the next smallest element from a cluster into the `min` field.
 
-### 10.3. Cập nhật max
+### 10.3. Updating max
 
-Nếu khóa bị xóa là max:
+If the deleted key was `max`:
 
-- Nếu summary rỗng sau khi xóa, max mới bằng min.
-- Nếu summary còn cluster, lấy cluster có chỉ số lớn nhất và maximum của cluster đó để ghép thành max mới.
+- If `summary` is empty after deletion, the new `max` equals `min`.
+- If `summary` still has clusters, take the largest-indexed cluster and its maximum to reconstruct the new `max`.
 
-Nếu xóa một khóa không phải max, trường max giữ nguyên.
+If a key other than `max` is deleted, `max` stays unchanged.
 
-## 11. Trường hợp cơ sở U = 2
+## 11. Base Case U = 2
 
-Khi universe chỉ có hai khóa 0 và 1, không cần phân rã tiếp:
+When the universe has only two keys 0 and 1, no further decomposition is needed:
 
-- Node rỗng: min = max = None.
-- Có một khóa: min = max bằng khóa đó.
-- Có cả hai khóa: min = 0, max = 1.
+- Empty node: `min = max = None`.
+- One key: `min = max` equal to that key.
+- Both keys: `min = 0, max = 1`.
 
-Insert và delete chỉ cập nhật hai trường. Successor(0) là 1 nếu 1 tồn tại; predecessor(1) là 0 nếu 0 tồn tại.
+Insert and delete only update two fields. `successor(0)` is 1 if 1 exists; `predecessor(1)` is 0 if 0 exists.
 
-Đây là điểm dừng của đệ quy. Mỗi lần phân rã, kích thước universe của các node con giảm theo căn bậc hai, nên số tầng là O(log log U).
+This is the recursion base case. At each decomposition step, child node universe sizes shrink by a square root, so the number of levels is O(log log U).
 
-## 12. Cài đặt van Emde Boas tree bằng Python
+## 12. Implementing a van Emde Boas Tree in Python
 
-Ta triển khai một ordered set cho miền [0, U):
+We implement an ordered set over [0, U):
 
-- U là số nguyên dương do người dùng cung cấp.
-- Miền nội bộ được đệm lên lũy thừa của hai gần nhất nếu cần.
-- Các khóa đệm không được phép chèn hoặc truy vấn qua API công khai.
-- Mỗi node cấp phát đầy đủ summary và các cluster con.
-- Minimum và maximum được lưu riêng; minimum không bị lặp trong cluster.
+- U is a positive integer supplied by the user.
+- The internal universe is padded up to the nearest power of two if necessary.
+- Padded keys are not allowed to be inserted or queried through the public API.
+- Every node eagerly allocates its `summary` and child `clusters`.
+- Minimum and maximum are stored separately; minimum is never duplicated in a cluster.
 
-Phiên bản này ưu tiên làm rõ thuật toán. Việc cấp phát đầy đủ giúp cấu trúc và chứng minh đơn giản, nhưng giới hạn U thực tế trong Python.
+This version prioritizes algorithmic clarity. Eager allocation keeps the structure and proofs simple, though it limits practical U in Python.
 
-### 12.1. Lớp node
+### 12.1. The Node Class
 
 ~~~python
 class _VEBNode:
@@ -471,7 +471,7 @@ class _VEBNode:
         if universe_size < 1 or (
             universe_size & (universe_size - 1)
         ) != 0:
-            raise ValueError("universe_size nội bộ phải là lũy thừa của hai")
+            raise ValueError("internal universe_size must be a power of two")
 
         self.u = universe_size
         self.min = None
@@ -649,14 +649,14 @@ class _VEBNode:
             if node.u <= 2:
                 if node.min is None:
                     if node.max is not None:
-                        raise AssertionError("node rỗng có max")
+                        raise AssertionError("empty node has max")
                     return []
                 if node.min == node.max:
                     if not 0 <= node.min < node.u:
-                        raise AssertionError("khóa cơ sở ngoài miền")
+                        raise AssertionError("base key out of range")
                     return [node.min]
                 if node.u != 2 or (node.min, node.max) != (0, 1):
-                    raise AssertionError("node U=2 sai min/max")
+                    raise AssertionError("U=2 node has invalid min/max")
                 return [0, 1]
 
             summary_values = inspect(node.summary)
@@ -673,37 +673,37 @@ class _VEBNode:
                     )
 
             if summary_values != nonempty_clusters:
-                raise AssertionError("summary không khớp cluster")
+                raise AssertionError("summary does not match clusters")
 
             if node.min is None:
                 if node.max is not None or values:
-                    raise AssertionError("node rỗng có dữ liệu con")
+                    raise AssertionError("empty node has child data")
                 return []
 
             if node.max is None:
-                raise AssertionError("node có min nhưng thiếu max")
+                raise AssertionError("node has min but lacks max")
 
             all_values = [node.min] + values
             if any(value < 0 or value >= node.u for value in all_values):
-                raise AssertionError("khóa nằm ngoài universe của node")
+                raise AssertionError("key outside node universe")
             if min(all_values) != node.min:
-                raise AssertionError("min không phải khóa nhỏ nhất")
+                raise AssertionError("min is not the smallest key")
             if max(all_values) != node.max:
-                raise AssertionError("max không phải khóa lớn nhất")
+                raise AssertionError("max is not the largest key")
             if any(value <= node.min for value in values):
-                raise AssertionError("min bị lưu lặp trong cluster")
+                raise AssertionError("min duplicated inside cluster")
             return sorted(all_values)
 
         return inspect(self)
 ~~~
 
-### 12.2. Lớp API công khai
+### 12.2. The Public API Class
 
 ~~~python
 class VanEmdeBoasTree:
     def __init__(self, universe_size):
         if type(universe_size) is not int or universe_size < 1:
-            raise ValueError("universe_size phải là số nguyên dương")
+            raise ValueError("universe_size must be a positive integer")
 
         self.universe_size = universe_size
         self.internal_universe = 1 << (universe_size - 1).bit_length()
@@ -712,9 +712,9 @@ class VanEmdeBoasTree:
 
     def _check_key(self, key):
         if type(key) is not int:
-            raise TypeError("key phải là số nguyên")
+            raise TypeError("key must be an integer")
         if not 0 <= key < self.universe_size:
-            raise ValueError("key nằm ngoài miền [0, U)")
+            raise ValueError("key outside [0, U)")
 
     def __len__(self):
         return self._size
@@ -758,26 +758,26 @@ class VanEmdeBoasTree:
     def validate(self):
         values = self._root.validate()
         if len(values) != self._size:
-            raise AssertionError("size không khớp số khóa")
+            raise AssertionError("size does not match key count")
         if any(
             value < 0 or value >= self.universe_size
             for value in values
         ):
-            raise AssertionError("khóa đệm lọt vào miền người dùng")
+            raise AssertionError("padded key leaked into user universe")
         if len(self) == 0:
             if self.minimum is not None or self.maximum is not None:
-                raise AssertionError("tree rỗng có cực trị")
+                raise AssertionError("empty tree has extrema")
         elif (
             self.minimum != values[0]
             or self.maximum != values[-1]
         ):
-            raise AssertionError("min/max công khai không khớp tập khóa")
+            raise AssertionError("public min/max do not match key set")
         return True
 ~~~
 
-Lớp công khai kiểm tra miền khóa trước khi gọi node nội bộ. Nhờ đó, các vị trí đệm khi U không phải lũy thừa của hai không bao giờ xuất hiện trong tập người dùng.
+The public class checks key bounds before calling the internal node. Thus, padded positions when U is not a power of two never appear in the user set.
 
-## 13. Ví dụ sử dụng
+## 13. Usage Example
 
 ~~~python
 tree = VanEmdeBoasTree(universe_size=16)
@@ -794,14 +794,14 @@ assert tree.successor(4) == 8
 assert tree.predecessor(9) == 8
 assert tree.successor(9) == 11
 
-# Truy vấn khóa không tồn tại vẫn hợp lệ.
+# Querying a nonexistent key is still valid.
 assert tree.contains(9) is False
 
-# Insert trùng không tăng kích thước.
+# Duplicate insert does not increase size.
 assert tree.insert(8) is False
 assert len(tree) == 6
 
-# Xóa min, max và khóa ở giữa.
+# Delete min, max, and an interior key.
 assert tree.delete(1) is True
 assert tree.delete(13) is True
 assert tree.delete(4) is True
@@ -809,14 +809,14 @@ assert tree.minimum == 3
 assert tree.maximum == 11
 assert tree.validate()
 
-# Xóa khóa không tồn tại không đổi tập.
+# Deleting a nonexistent key leaves the set unchanged.
 assert tree.delete(4) is False
 assert len(tree) == 3
 ~~~
 
-### 13.1. Miền không phải lũy thừa của hai
+### 13.1. Non-Power-of-Two Universe
 
-Nếu U = 10, miền công khai là [0, 10). Cấu trúc nội bộ được đệm lên 16, nhưng khóa 10 đến 15 vẫn không hợp lệ:
+If U = 10, the public domain is [0, 10). The internal structure is padded to 16, yet keys 10 through 15 remain invalid:
 
 ~~~python
 small = VanEmdeBoasTree(universe_size=10)
@@ -834,12 +834,12 @@ try:
 except ValueError:
     pass
 else:
-    raise AssertionError("khóa bằng U phải bị từ chối")
+    raise AssertionError("key equal to U must be rejected")
 ~~~
 
-Đệm universe không làm thay đổi định nghĩa của miền người dùng. Nó chỉ giúp các phép high/low hoạt động trên số bit cân đối.
+Padding the universe does not alter the user universe definition. It only keeps `high`/`low` bit splits balanced.
 
-Với U = 1, miền chỉ có khóa 0 và node gốc là trường hợp cơ sở:
+For U = 1, the universe contains only key 0 and the root node is the base case:
 
 ~~~python
 single = VanEmdeBoasTree(universe_size=1)
@@ -853,9 +853,9 @@ assert single.delete(0) is True
 assert single.validate()
 ~~~
 
-## 14. Kiểm tra bằng mô hình set chính xác
+## 14. Testing Against an Exact Set Oracle
 
-Trong kiểm thử, một Python set là oracle đơn giản để xác minh mọi truy vấn. Ta có thể tạo chuỗi thao tác và so sánh kết quả:
+In testing, a Python `set` serves as a simple oracle to verify every query. We can generate operation sequences and compare results:
 
 ~~~python
 def check_against_set(universe_size, operations):
@@ -892,42 +892,42 @@ def check_against_set(universe_size, operations):
         assert tree.validate()
 ~~~
 
-Đoạn kiểm thử dùng phép quét trên set nên chậm hơn cấu trúc được kiểm tra; điều đó không quan trọng vì nó chỉ là oracle cho test. Nên tạo thao tác bao gồm xóa min, xóa max, xóa khóa duy nhất, chèn lại khóa đã xóa và truy vấn predecessor/successor ở biên.
+The test uses linear scans on a set and is therefore slower than the tested structure; that does not matter because it is only a test oracle. Generate operation sequences covering deleting `min`, deleting `max`, deleting the sole key, re-inserting deleted keys, and boundary predecessor/successor queries.
 
-## 15. Vì sao thời gian là O(log log U)?
+## 15. Why Is Time O(log log U)?
 
-Mỗi node có universe size u. Sau khi phân rã, summary và mỗi cluster có universe size xấp xỉ \(\sqrt{u}\).
+Each node has universe size u. After decomposition, `summary` and every `cluster` have universe size approximately \(\sqrt{u}\).
 
-Số lần phân rã cho tới khi universe còn tối đa 2:
+The universe sizes across decomposition steps until reaching at most 2:
 
 \[
 u,\sqrt{u},u^{1/4},u^{1/8},\ldots
 \]
 
-Đặt \(u=2^b\). Số tầng là số lần chia đôi số bit b cho tới khi còn một bit:
+Let \(u=2^b\). The number of levels is the number of times bit count b is halved until one bit remains:
 
 \[
 O(\log b)=O(\log\log u).
 \]
 
-### 15.1. Vì sao một thao tác chỉ đi theo một nhánh đệ quy?
+### 15.1. Why Does an Operation Follow Only One Recursive Branch?
 
-Đây là điểm quan trọng trong phân tích:
+This is a key point in the analysis:
 
-- Insert: nếu cluster đang rỗng, thao tác chèn chỉ số cluster vào summary có thể đệ quy; bản thân cluster rỗng nhận phần low trong O(1). Nếu cluster không rỗng, không cần cập nhật summary và chỉ insert đệ quy vào cluster.
-- Delete: nếu cluster trở thành rỗng, cluster vừa xóa chỉ có một khóa nên xóa trong O(1), còn summary được cập nhật đệ quy. Nếu cluster vẫn còn khóa, chỉ delete đệ quy trong cluster.
-- Successor: nếu có đáp án trong cùng cluster, đi đệ quy vào cluster; nếu không, tìm cluster kế tiếp trong summary.
-- Predecessor: đối xứng với successor.
+- Insert: if the cluster is empty, inserting the cluster index into `summary` may recurse; the empty cluster itself accepts the low part in O(1). If the cluster is non-empty, `summary` does not need updating and only the cluster insert recurses.
+- Delete: if the cluster becomes empty, the deleted cluster held only a single key so deleting it is O(1), while `summary` is updated recursively. If the cluster still holds keys, only the cluster delete recurses.
+- Successor: if the answer lies in the same cluster, recurse into the cluster; otherwise, query `summary` for the next cluster.
+- Predecessor: symmetric to successor.
 
-Vì mỗi tầng chỉ có một lời gọi đệ quy không hằng số, ta có:
+Because each level makes at most one non-constant recursive call, we have:
 
 \[
 T(u)=T(\sqrt{u})+O(1)=O(\log\log u).
 \]
 
-Do đó, với U là universe size:
+Therefore, with universe size U:
 
-| Thao tác | Thời gian worst-case |
+| Operation | Worst-Case Time |
 | --- | --- |
 | Minimum | O(1) |
 | Maximum | O(1) |
@@ -937,145 +937,145 @@ Do đó, với U là universe size:
 | Successor | O(log log U) |
 | Predecessor | O(log log U) |
 
-Đây là cận worst-case của vEB tree chuẩn với universe phân rã như trên; không phải O(log log n). Khi tập rất thưa nhưng U rất lớn, log log U vẫn phụ thuộc miền khóa.
+This is the worst-case bound for a standard vEB tree with this universe decomposition; it is not O(log log n). When the set is very sparse yet U is huge, `log log U` still depends on the key universe.
 
-## 16. Bộ nhớ và chi phí khởi tạo
+## 16. Space and Initialization Cost
 
-Phiên bản trong bài cấp phát tất cả cluster con ở mọi node. Tổng số node trong toàn cấu trúc là O(U), vì:
+The implementation in this lesson allocates all child clusters at every node. The total number of nodes across the entire structure is O(U), because:
 
-- Mỗi node có summary và các cluster.
-- Tổng số vị trí ở các tầng phân rã được chặn bởi một hằng số nhân với U.
-- Mỗi node chỉ giữ một lượng metadata hằng số ngoài các liên kết con.
+- Each node has a `summary` and child `clusters`.
+- The total number of slots across decomposition levels is bounded by a constant multiple of U.
+- Each node keeps only constant metadata beyond child links.
 
-Vì vậy:
+Thus:
 
-- Bộ nhớ: O(U).
-- Thời gian khởi tạo phiên bản dense: O(U).
-- Thao tác cập nhật/truy vấn: O(log log U).
+- Space: O(U).
+- Dense initialization time: O(U).
+- Updates/queries: O(log log U).
 
-Đây là đánh đổi lớn nhất. Nếu U = 2³², cấp phát toàn bộ cấu trúc trong Python là không thực tế dù n có thể chỉ vài nghìn khóa.
+This is the biggest trade-off. If U = 2³², allocating the entire structure in Python is impractical even if n is only a few thousand keys.
 
-### 16.1. Vì sao không thể chỉ nhìn n?
+### 16.1. Why Can't We Look Only at n?
 
-Giả sử có 1.000 khóa:
+Suppose there are 1,000 keys:
 
-- Nếu khóa nằm trong [0, 4.096), vEB dense có thể là lựa chọn hợp lý.
-- Nếu khóa nằm trong [0, 2³²), cùng n nhưng universe lớn hơn rất nhiều; cấp phát O(U) không phù hợp.
+- If keys lie in [0, 4,096), dense vEB can be a reasonable choice.
+- If keys lie in [0, 2³²), n is the same yet the universe is vastly larger; O(U) allocation is unsuitable.
 
-Khi miền khóa rộng và tập thưa, balanced BST hoặc y-fast trie thường thực tế hơn.
+When the universe is wide and the set is sparse, a balanced BST or y-fast trie is usually more practical.
 
-### 16.2. Sparse vEB và y-fast trie
+### 16.2. Sparse vEB and y-Fast Trie
 
-Có các biến thể dùng cấp phát lười (lazy allocation) để không tạo cluster rỗng. Chúng giảm chi phí thực tế khi tập thưa, nhưng phải quản lý vòng đời node và metadata phức tạp hơn; không nên gán luôn cận O(U) của bản dense cho chúng.
+Variants exist using lazy allocation so empty clusters are not created upfront. They reduce practical memory for sparse sets, at the cost of more complex node lifecycle and metadata management; do not blindly apply the dense O(U) bound to them without separate analysis.
 
-**Y-fast trie** kết hợp trie trên đại diện với các cấu trúc nhỏ trong bucket để đạt O(log log U) thời gian kỳ vọng và O(n) bộ nhớ trong mô hình chuẩn. Đây là lựa chọn đáng cân nhắc khi cần tốc độ theo miền số nhưng không thể trả O(U) bộ nhớ.
+A **y-fast trie** combines a trie over representatives with small bucket structures to achieve O(log log U) expected time and O(n) space in the standard model. This is worth considering when universe-speed queries are needed without paying O(U) memory.
 
-## 17. So sánh các cấu trúc cho predecessor/successor
+## 17. Comparing Structures for Predecessor/Successor
 
-| Cấu trúc | Minimum/maximum | Predecessor/successor | Bộ nhớ |
+| Structure | Minimum/Maximum | Predecessor/Successor | Memory |
 | --- | --- | --- | --- |
-| Mảng chưa sắp xếp | O(n) | O(n) | O(n) |
-| Mảng đã sắp xếp | O(1) | O(log n) | O(n) |
-| Balanced BST | O(log n), hoặc O(1) với con trỏ cực trị | O(log n) | O(n) |
-| Bitset/direct addressing | Tìm bit/word | Quét bit hoặc word; có thể tăng tốc bằng tầng chỉ mục | O(U) bit |
-| vEB dense | O(1) | O(log log U) | O(U) node/metadata |
-| Y-fast trie | O(log log U) theo cấu hình chuẩn | O(log log U) kỳ vọng | O(n) |
+| Unsorted array | O(n) | O(n) | O(n) |
+| Sorted array | O(1) | O(log n) | O(n) |
+| Balanced BST | O(log n), or O(1) with extremum pointers | O(log n) | O(n) |
+| Bitset/direct addressing | Find bit/word | Scan bits or words; can be accelerated with index layers | O(U) bits |
+| Dense vEB | O(1) | O(log log U) | O(U) nodes/metadata |
+| Y-fast trie | O(log log U) in standard config | O(log log U) expected | O(n) |
 
-Không có cấu trúc tốt nhất trong mọi tình huống:
+No single structure wins in every scenario:
 
-- U nhỏ và đặc: bitset rất đơn giản và nhanh.
-- Cần hỗ trợ khóa tổng quát, U không biết trước: balanced BST.
-- U hữu hạn, đủ nhỏ để cấp phát và cần predecessor/successor nhanh: vEB.
-- U rất lớn nhưng n nhỏ: y-fast trie hoặc cấu trúc thưa phù hợp.
+- Small and dense U: a bitset is very simple and fast.
+- General keys or unknown U: balanced BST.
+- Finite U small enough to allocate, needing fast predecessor/successor: vEB.
+- Huge U with small n: y-fast trie or an appropriate sparse structure.
 
-## 18. Những điểm cần cẩn thận khi triển khai
+## 18. Implementation Considerations
 
-### 18.1. Integer âm
+### 18.1. Negative Integers
 
-vEB chuẩn trong bài chỉ nhận khóa không âm. Nếu miền gốc là [L, R], có thể ánh xạ:
+Standard vEB in this lesson accepts only non-negative keys. If the original universe is [L, R], map keys via:
 
 \[
 key'=key-L
 \]
 
-với universe size \(U=R-L+1\). Cần kiểm tra tràn số nếu dùng kiểu số nguyên có độ rộng cố định.
+with universe size \(U=R-L+1\). Check for integer overflow when using fixed-width integer types.
 
-### 18.2. U không phải lũy thừa của hai
+### 18.2. Non-Power-of-Two U
 
-Đệm lên lũy thừa hai tiếp theo giúp phân rã bit đơn giản. API phải giữ U gốc để từ chối mọi khóa ngoài [0, U), như lớp wrapper đã làm.
+Padding up to the next power of two keeps bit decomposition simple. The API must retain the original U to reject any keys outside [0, U), as the wrapper class does.
 
-### 18.3. Truy vấn khóa ngoài miền
+### 18.3. Out-of-Universe Queries
 
-Trong cài đặt này, predecessor/successor yêu cầu x nằm trong miền [0, U). Nếu ứng dụng muốn hỏi predecessor(U) hoặc successor(-1), hãy mở rộng hợp đồng API và xử lý hai trường hợp biên rõ ràng thay vì đưa giá trị ngoài miền vào phép high/low.
+In this implementation, predecessor/successor require x to lie in [0, U). If an application wants to query `predecessor(U)` or `successor(-1)`, extend the API contract and handle those boundary cases explicitly instead of feeding out-of-range values into `high`/`low`.
 
-### 18.4. Khóa trùng
+### 18.4. Duplicate Keys
 
-vEB tree quản lý tập khóa. Insert trùng trả False; delete khóa vắng mặt trả False. Nếu bỏ kiểm tra trùng ở wrapper, thao tác nội bộ có thể làm sai giả định về min riêng và cluster.
+A vEB tree manages a set of keys. Duplicate inserts return `False`; deleting an absent key returns `False`. Omitting duplicate checks in the wrapper could let internal operations break assumptions about separate `min` and `clusters`.
 
-### 18.5. Python và giới hạn cấp phát
+### 18.5. Python and Allocation Limits
 
-Mặc dù U = 2³² hợp lệ về mặt toán học, phiên bản dense không thể tạo hàng tỷ node Python. Cần đánh giá memory trước khi khởi tạo, hoặc dùng cấu trúc thưa/y-fast trie/thư viện chuyên dụng.
+Although U = 2³² is mathematically valid, the dense version cannot instantiate billions of Python nodes. Estimate memory before initialization, or use a sparse structure, y-fast trie, or dedicated library.
 
-## 19. Ứng dụng thực tế
+## 19. Practical Applications
 
-### 19.1. Quản lý ID khả dụng
+### 19.1. Available ID Management
 
-Một dịch vụ cấp ID trong một miền hữu hạn cần tìm ID trống kế tiếp hoặc ID đã cấp gần nhất trước một mốc. Predecessor/successor giúp tìm vị trí trống hoặc phần tử lân cận theo thứ tự.
+An ID allocation service over a finite universe needs to find the next free ID or the most recently allocated ID before a threshold. Predecessor/successor helps locate free slots or adjacent elements in order.
 
-### 19.2. Lịch và slot thời gian rời rạc
+### 19.2. Schedules and Discrete Time Slots
 
-Nếu thời gian được ánh xạ thành số slot nguyên, hệ thống có thể tìm slot đã đặt gần nhất trước/sau một slot, hoặc slot khả dụng nhỏ nhất. Với U nhỏ, bitset có thể đủ; với yêu cầu truy vấn nhanh trên miền lớn, có thể cân nhắc vEB.
+If time is mapped to integer slot numbers, a system can find the nearest booked slot before/after a slot, or the smallest available slot. For small U, a bitset may suffice; for fast queries on larger universes, vEB can be considered.
 
-### 19.3. Bộ cấp phát tài nguyên
+### 19.3. Resource Allocators
 
-Một pool tài nguyên có ID nguyên hữu hạn có thể cần tìm ID nhỏ nhất đang rảnh hoặc predecessor/successor để duyệt các vùng ID liên tiếp. Cấu trúc được chọn phải cân nhắc mật độ sử dụng và khả năng mở rộng U.
+A resource pool with finite integer IDs may need the lowest free ID or predecessor/successor to traverse contiguous ID blocks. The chosen structure must weigh utilization density and U scalability.
 
-### 19.4. Sự kiện theo timestamp nguyên
+### 19.4. Integer-Timestamped Events
 
-Nếu timestamp đã được lượng tử hóa thành tick nguyên trong một khoảng hữu hạn, predecessor/successor có thể tìm sự kiện trước/sau một tick. Nếu timestamp là số 64 bit rất thưa, balanced BST hoặc y-fast trie thường phù hợp hơn dense vEB.
+If timestamps are quantized into integer ticks within a bounded interval, predecessor/successor can locate events before/after a tick. If timestamps are very sparse 64-bit numbers, a balanced BST or y-fast trie is usually more suitable than dense vEB.
 
-## 20. Các lỗi thường gặp
+## 20. Common Pitfalls
 
-| Lỗi | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 | --- | --- | --- |
-| Nhầm predecessor/successor bao gồm chính x | Trả lại x khi x tồn tại | Ghi rõ truy vấn strict hay inclusive |
-| Không kiểm tra miền khóa | Index cluster ngoài phạm vi | Kiểm tra 0 ≤ x < U ở API |
-| Dùng 0 làm dấu hiệu node rỗng | Không lưu được khóa 0 | Dùng None hoặc cờ rỗng riêng |
-| Lưu min cả ở node và cluster | Dễ trùng khóa, sai delete | Giữ min riêng theo bất biến vEB |
-| Quên thêm cluster vào summary khi cluster rỗng | Successor/predecessor bỏ sót cluster | Cập nhật summary ở chuyển trạng thái rỗng/nonempty |
-| Quên xóa cluster khỏi summary khi cluster rỗng | Summary trỏ tới cluster rỗng | Xóa summary entry sau delete cuối cùng |
-| Xóa min nhưng không lấy min cluster đầu tiên | Mất cực trị hoặc min sai | Nâng cluster đầu tiên lên trường min |
-| Xóa max mà không tính lại | Maximum sai | Lấy max của cluster cuối hoặc min |
-| Xử lý sai universe 2 | Lỗi đệ quy vô hạn hoặc cực trị sai | Dùng trường hợp cơ sở riêng |
-| Chia bit sai khi số bit lẻ | high/low không phủ đúng miền | Tính lower_bits và upper_bits riêng |
-| Cho rằng O(log log U) là O(log log n) | Dự toán sai với tập thưa | Phân biệt universe U và số khóa n |
-| Bỏ qua O(U) bộ nhớ của bản dense | Cạn RAM khi U lớn | Chọn bitset, BST, sparse vEB hoặc y-fast |
-| Cho phép khóa đệm sau padding | Tập chứa khóa ngoài miền gốc | Wrapper phải kiểm tra U ban đầu |
+| Treating predecessor/successor as inclusive of x | Returns x itself when x exists | Specify strict vs. inclusive query semantics clearly |
+| Failing to check key bounds | Out-of-range cluster indexing | Check 0 ≤ x < U at the API boundary |
+| Using 0 as the empty-node sentinel | Cannot store key 0 | Use `None` or a dedicated empty flag |
+| Storing `min` in both the node and a cluster | Duplicate keys, broken deletion | Keep `min` separate per the vEB invariant |
+| Forgetting to add a cluster to `summary` when empty becomes non-empty | Successor/predecessor skips the cluster | Update `summary` on empty/non-empty transitions |
+| Forgetting to remove an emptied cluster from `summary` | `summary` points to an empty cluster | Remove the summary entry after deleting its last key |
+| Deleting `min` without promoting the first cluster's `min` | Lost extremum or wrong `min` | Promote the first cluster's `min` to the `min` field |
+| Deleting `max` without recomputing it | Wrong `maximum` | Take the last cluster's `max`, or `min` if none remain |
+| Mishandling universe size 2 | Infinite recursion or wrong extrema | Use a dedicated base case |
+| Splitting bits unevenly with odd bit widths | `high`/`low` do not cover the universe cleanly | Compute `lower_bits` and `upper_bits` separately |
+| Assuming O(log log U) is O(log log n) | Misestimates sparse sets | Distinguish universe U from element count n |
+| Ignoring O(U) space of the dense version | Exhausts RAM when U is large | Choose bitset, BST, sparse vEB, or y-fast trie |
+| Allowing padded keys past padding | Set includes keys outside original universe | Wrapper must enforce the original U |
 
-## 21. Mini project: bộ quản lý slot nguyên
+## 21. Mini Project: Integer Slot Manager
 
-**Bối cảnh:** Một hệ thống đặt lịch chia ngày thành các slot nguyên từ 0 đến U − 1. Hệ thống cần đánh dấu slot đã sử dụng, tìm slot đã đặt gần nhất trước một mốc, tìm slot kế tiếp sau một mốc và xóa slot khi hủy đặt.
+**Context:** A scheduling system divides a day into integer slots from 0 to U − 1. The system needs to mark used slots, find the nearest booked slot before a point, find the next booked slot after a point, and free a slot on cancellation.
 
-### 21.1. Yêu cầu
+### 21.1. Requirements
 
-- Khởi tạo universe U.
-- Insert một slot đã đặt.
-- Delete slot khi hủy.
-- Trả slot nhỏ nhất và lớn nhất đã đặt.
-- Tìm predecessor/successor của một slot.
-- Từ chối slot ngoài [0, U).
-- Xử lý chèn trùng và xóa slot vắng mặt.
+- Initialize universe U.
+- Insert a booked slot.
+- Delete a slot on cancellation.
+- Return the smallest and largest booked slots.
+- Find predecessor/successor of a slot.
+- Reject slots outside [0, U).
+- Handle duplicate inserts and deleting absent slots.
 
-### 21.2. Bất biến
+### 21.2. Invariants
 
-- Mỗi slot chỉ xuất hiện một lần.
-- min/max của mỗi node đúng với các slot trong node.
-- min được lưu riêng, không nằm trong cluster.
-- Summary chứa đúng chỉ số các cluster không rỗng.
-- Khi cluster rỗng, nó không còn trong summary.
-- Các khóa nội bộ đều thuộc miền padded universe; khóa công khai phải thuộc U gốc.
+- Each slot appears at most once.
+- `min`/`max` of each node match the slots inside that node.
+- `min` is stored separately, not inside `clusters`.
+- `summary` holds exact indices of non-empty clusters.
+- When a cluster becomes empty, it is removed from `summary`.
+- Internal keys lie in the padded universe; public keys must lie in the original U.
 
-### 21.3. Dữ liệu thử
+### 21.3. Test Data
 
 ~~~python
 slots = VanEmdeBoasTree(universe_size=96)
@@ -1093,164 +1093,164 @@ assert slots.successor(31) == 72
 assert slots.validate()
 ~~~
 
-### 21.4. Tiêu chí hoàn thành
+### 21.4. Completion Criteria
 
-Project đạt yêu cầu khi mọi truy vấn khớp với một set tham chiếu, min/max luôn đúng sau insert/delete, summary đồng bộ với cluster và báo cáo nêu rõ bộ nhớ O(U) của bản dense.
+The project meets requirements when every query matches a reference set, `min`/`max` stay accurate after inserts/deletes, `summary` stays synchronized with `clusters`, and the report explicitly documents the O(U) space of the dense version.
 
-## 22. Bài tập tự luyện và gợi ý
+## 22. Practice Exercises and Hints
 
-### Bài 1 — Định nghĩa predecessor
+### Exercise 1 — Definition of Predecessor
 
-Với S = {2, 5, 8, 13}, predecessor(8) là gì?
+With S = {2, 5, 8, 13}, what is predecessor(8)?
 
-**Gợi ý:** 5.
+**Hint:** 5.
 
-### Bài 2 — Định nghĩa successor
+### Exercise 2 — Definition of Successor
 
-Với S = {2, 5, 8, 13}, successor(8) là gì?
+With S = {2, 5, 8, 13}, what is successor(8)?
 
-**Gợi ý:** 13.
+**Hint:** 13.
 
-### Bài 3 — Khóa không tồn tại
+### Exercise 3 — Nonexistent Key
 
-Với S = {2, 5, 8, 13}, successor(6) là gì?
+With S = {2, 5, 8, 13}, what is successor(6)?
 
-**Gợi ý:** 8.
+**Hint:** 8.
 
-### Bài 4 — Cực trị
+### Exercise 4 — Extrema
 
-Minimum và maximum của tập rỗng được biểu diễn thế nào trong bài?
+How are the minimum and maximum of an empty set represented in this lesson?
 
-**Gợi ý:** None.
+**Hint:** None.
 
-### Bài 5 — Miền khóa
+### Exercise 5 — Key Universe
 
-Nếu U = 100, khóa hợp lệ lớn nhất là bao nhiêu?
+If U = 100, what is the largest valid key?
 
-**Gợi ý:** 99.
+**Hint:** 99.
 
-### Bài 6 — Phân rã bit
+### Exercise 6 — Bit Decomposition
 
-Với U = 16, có bao nhiêu bit và chia high/low thế nào?
+With U = 16, how many bits are there and how are `high`/`low` split?
 
-**Gợi ý:** 4 bit, 2 bit high và 2 bit low.
+**Hint:** 4 bits: 2 high bits and 2 low bits.
 
-### Bài 7 — Ghép khóa
+### Exercise 7 — Reconstructing a Key
 
-Với lower_size = 4, high = 3, low = 1, index là bao nhiêu?
+With `lower_size = 4`, `high = 3`, `low = 1`, what is the index?
 
-**Gợi ý:** 3 × 4 + 1 = 13.
+**Hint:** 3 × 4 + 1 = 13.
 
-### Bài 8 — Summary
+### Exercise 8 — Summary
 
-Summary lưu thông tin gì?
+What information does `summary` store?
 
-**Gợi ý:** Các chỉ số cluster đang không rỗng.
+**Hint:** The indices of clusters that are currently non-empty.
 
-### Bài 9 — Min riêng
+### Exercise 9 — Separate min
 
-Vì sao min không được lưu lặp trong cluster?
+Why is `min` not duplicated inside a cluster?
 
-**Gợi ý:** Giúp truy vấn cực trị và xử lý insert/delete đơn giản, tránh trùng khóa.
+**Hint:** Keeps extremum queries and insert/delete logic simpler and avoids duplicate keys.
 
-### Bài 10 — Insert min
+### Exercise 10 — Inserting a New min
 
-Nếu chèn khóa nhỏ hơn min hiện tại, điều gì xảy ra?
+If a key smaller than the current `min` is inserted, what happens?
 
-**Gợi ý:** Khóa mới thành min; min cũ được đưa vào cluster.
+**Hint:** The new key becomes `min`; the old `min` is pushed down into a cluster.
 
-### Bài 11 — Delete min
+### Exercise 11 — Deleting min
 
-Làm sao tìm min mới sau khi xóa min?
+How is the new `min` found after deleting `min`?
 
-**Gợi ý:** Lấy min của cluster đầu tiên không rỗng.
+**Hint:** Take the `min` of the first non-empty cluster.
 
-### Bài 12 — Delete max
+### Exercise 12 — Deleting max
 
-Nếu cluster chứa max vừa rỗng, lấy max mới ở đâu?
+If the cluster containing `max` becomes empty, where is the new `max` taken from?
 
-**Gợi ý:** Cluster cuối còn trong summary; nếu không có cluster, max = min.
+**Hint:** The last cluster remaining in `summary`; if no cluster remains, `max = min`.
 
-### Bài 13 — Universe cơ sở
+### Exercise 13 — Base Universe
 
-Với U = 2, successor(0) là gì khi cả 0 và 1 tồn tại?
+With U = 2, what is `successor(0)` when both 0 and 1 are present?
 
-**Gợi ý:** 1.
+**Hint:** 1.
 
-### Bài 14 — Độ sâu
+### Exercise 14 — Depth
 
-Vì sao số tầng vEB là O(log log U)?
+Why does a vEB tree have O(log log U) levels?
 
-**Gợi ý:** Mỗi tầng giảm số bit của universe khoảng một nửa.
+**Hint:** Each level cuts the universe's bit count roughly in half.
 
-### Bài 15 — Thời gian
+### Exercise 15 — Time
 
-Successor trong vEB tree có worst-case time bao nhiêu?
+What is the worst-case time complexity of `successor` in a vEB tree?
 
-**Gợi ý:** O(log log U).
+**Hint:** O(log log U).
 
-### Bài 16 — Bộ nhớ
+### Exercise 16 — Memory
 
-Phiên bản dense vEB tree dùng bao nhiêu bộ nhớ?
+How much memory does a dense vEB tree use?
 
-**Gợi ý:** O(U).
+**Hint:** O(U).
 
-### Bài 17 — Universe và cardinality
+### Exercise 17 — Universe vs. Cardinality
 
-U và n khác nhau thế nào?
+How do U and n differ?
 
-**Gợi ý:** U là số khóa có thể có; n là số khóa đang được lưu.
+**Hint:** U is the number of possible keys; n is the number of keys currently stored.
 
-### Bài 18 — Tập thưa
+### Exercise 18 — Sparse Set of Keys
 
-Nếu U = 2³² nhưng chỉ có 100 khóa, dense vEB có phù hợp không?
+If U = 2³² yet there are only 100 keys, is dense vEB suitable?
 
-**Gợi ý:** Không, vì bộ nhớ O(U); cân nhắc balanced BST hoặc y-fast trie.
+**Hint:** No, because space is O(U); consider a balanced BST or y-fast trie.
 
-### Bài 19 — Padding
+### Exercise 19 — Padding
 
-Nếu U = 10, internal universe được đệm lên bao nhiêu?
+If U = 10, what is the internal universe padded up to?
 
-**Gợi ý:** 16; nhưng khóa 10–15 vẫn bị API từ chối.
+**Hint:** 16; however, keys 10–15 are still rejected by the API.
 
-### Bài 20 — Chọn cấu trúc
+### Exercise 20 — Choosing a Structure
 
-Khi nào bitset là lựa chọn đơn giản hơn vEB?
+When is a bitset a simpler choice than vEB?
 
-**Gợi ý:** Khi U nhỏ và có thể chấp nhận O(U) bit với thao tác bit/word nhanh.
+**Hint:** When U is small and O(U) bits with fast bit/word operations are acceptable.
 
-## 23. Checklist và tổng kết
+## 23. Checklist and Summary
 
-Trước khi chọn hoặc triển khai cấu trúc truy vấn trên miền số, hãy kiểm:
+Before selecting or implementing an integer-universe query structure, verify:
 
-1. **Universe:** U có hữu hạn và được xác định rõ?
-2. **Domain:** khóa có thuộc [0, U)?
-3. **Semantics:** predecessor/successor là strict hay inclusive?
-4. **Duplicates:** cấu trúc là set hay multiset?
-5. **Decomposition:** high/low có ghép lại đúng khóa ban đầu?
-6. **Base case:** U = 1 và U = 2 có xử lý riêng?
-7. **Minimum:** min có được lưu riêng và không lặp trong cluster?
-8. **Summary:** summary có đúng tập cluster không rỗng?
-9. **Insert:** cluster chuyển rỗng sang có dữ liệu có cập nhật summary?
-10. **Delete:** cluster chuyển có dữ liệu sang rỗng có xóa summary?
-11. **Extrema:** min/max có đúng sau mọi cập nhật?
-12. **Padding:** khóa đệm có bị chặn ở API?
-13. **Complexity:** có phân biệt O(log log U) với O(log log n)?
-14. **Memory:** O(U) của bản dense có phù hợp?
-15. **Alternative:** bitset, balanced BST hoặc y-fast trie có phù hợp hơn?
-16. **Testing:** đã đối chiếu predecessor/successor với set chính xác?
+1. **Universe:** Is U finite and clearly bounded?
+2. **Domain:** Do keys belong to [0, U)?
+3. **Semantics:** Are predecessor/successor strict or inclusive?
+4. **Duplicates:** Is the structure a set or a multiset?
+5. **Decomposition:** Do `high`/`low` reconstruct the exact original key?
+6. **Base case:** Are U = 1 and U = 2 handled properly?
+7. **Minimum:** Is `min` stored separately and omitted from `clusters`?
+8. **Summary:** Does `summary` hold the exact set of non-empty clusters?
+9. **Insert:** Does an empty-to-nonempty cluster transition update `summary`?
+10. **Delete:** Does a nonempty-to-empty cluster transition remove the cluster from `summary`?
+11. **Extrema:** Are `min`/`max` accurate after every update?
+12. **Padding:** Are padded keys blocked at the API?
+13. **Complexity:** Are you distinguishing O(log log U) from O(log log n)?
+14. **Memory:** Is the dense version's O(U) space acceptable?
+15. **Alternative:** Would a bitset, balanced BST, or y-fast trie fit better?
+16. **Testing:** Have predecessor/successor been checked against an exact set oracle?
 
-### Những điểm cần nhớ
+### Key Points to Remember
 
-- Predecessor(x) là khóa lớn nhất nhỏ hơn x; successor(x) là khóa nhỏ nhất lớn hơn x.
-- vEB tree phù hợp với khóa nguyên trong universe hữu hạn.
-- Mỗi node lưu min/max, summary và các cluster.
-- Khóa được tách thành high và low; summary theo dõi cluster không rỗng.
-- Minimum được lưu riêng, không lặp trong cluster.
-- Insert/delete phải đồng bộ summary khi cluster chuyển rỗng/nonempty.
-- Minimum và maximum O(1); predecessor, successor, insert, delete và contains O(log log U).
-- Bản dense dùng O(U) bộ nhớ và O(U) thời gian khởi tạo.
-- Khi U rất lớn nhưng n nhỏ, cân nhắc balanced BST, sparse variant hoặc y-fast trie.
-- Padding chỉ phục vụ phân rã nội bộ; API vẫn phải chặn khóa ngoài miền gốc.
+- `predecessor(x)` is the largest key strictly less than x; `successor(x)` is the smallest key strictly greater than x.
+- A vEB tree suits integer keys over a finite universe.
+- Each node stores `min`/`max`, `summary`, and `clusters`.
+- Keys are split into `high` and `low`; `summary` tracks non-empty clusters.
+- Minimum is stored separately, not duplicated inside `clusters`.
+- Insert/delete must synchronize `summary` whenever a cluster switches between empty and non-empty.
+- Minimum and maximum are O(1); predecessor, successor, insert, delete, and contains are O(log log U).
+- The dense version uses O(U) memory and O(U) initialization time.
+- When U is huge while n is small, consider a balanced BST, sparse variant, or y-fast trie.
+- Padding serves only internal decomposition; the API must still reject keys outside the original universe.
 
-**Kết luận:** Truy vấn tiền nhiệm, kế nhiệm và cực trị tận dụng được miền khóa số nguyên hữu hạn để chạy nhanh hơn cây tìm kiếm tổng quát. Van Emde Boas tree phân rã khóa thành phần high/low, dùng summary theo dõi cluster không rỗng và lưu min/max trực tiếp ở mỗi node. Nhờ mỗi thao tác chỉ đi theo một nhánh đệ quy ở mỗi tầng, các truy vấn và cập nhật đạt O(log log U), còn minimum/maximum đạt O(1). Phiên bản dense đổi tốc độ lấy O(U) bộ nhớ, vì vậy quyết định cuối cùng phải dựa trên cả kích thước miền U lẫn số khóa thực tế n.
+**Conclusion:** Predecessor, successor, and extremum queries leverage finite integer key universes to run faster than general-purpose search trees. A van Emde Boas tree splits keys into `high`/`low` parts, uses `summary` to track non-empty clusters, and caches `min`/`max` directly at every node. Because each operation follows only one recursive branch per level, queries and updates achieve O(log log U), while minimum/maximum achieve O(1). The dense implementation trades O(U) space for speed, so the final choice must consider both universe size U and actual key count n.

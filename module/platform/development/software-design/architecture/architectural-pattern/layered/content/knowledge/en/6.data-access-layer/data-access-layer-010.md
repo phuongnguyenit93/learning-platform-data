@@ -1,53 +1,53 @@
-# Quản lý thay đổi lược đồ và ngăn truy cập trực tiếp dữ liệu ngoài ranh giới
+# Managing Schema Changes and Preventing Direct Data Access Outside Boundaries
 
-Trong chương **Tầng truy cập dữ liệu**, bài học này tập trung vào hai trách nhiệm gắn liền với độ bền vững của dữ liệu: quản lý thay đổi lược đồ cơ sở dữ liệu có kiểm soát và bảo vệ ranh giới truy cập dữ liệu của ứng dụng. Với module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED**, mục tiêu là tổ chức phần mềm theo kiến trúc phân tầng, trong đó mỗi tầng có trách nhiệm rõ ràng và tầng truy cập dữ liệu che giấu cơ chế lưu trữ cụ thể khỏi các phần còn lại.
+In the **Data Access Layer** chapter, this lesson focuses on two responsibilities tied closely to data durability: managing database schema changes in a controlled way and protecting the application's data access boundaries. Within the module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED**, the goal is to organize software with layered architecture, where each layer has clear responsibilities and the data access layer hides concrete storage mechanisms from the rest of the system.
 
-Lược đồ cơ sở dữ liệu luôn thay đổi khi sản phẩm phát triển: thêm thuộc tính, đổi quy tắc ràng buộc, tách bảng, tạo chỉ mục hoặc chuyển đổi dữ liệu cũ. Nếu thay đổi được thực hiện thủ công, không có lịch sử và không phối hợp với phiên bản ứng dụng, môi trường phát triển, kiểm thử và production có thể dần khác nhau. Đồng thời, nếu controller, tầng nghiệp vụ hoặc module khác tự mở kết nối và truy vấn các bảng tùy ý, cấu trúc lưu trữ sẽ rò rỉ ra toàn hệ thống. Một thay đổi nhỏ trong schema khi đó có thể buộc nhiều thành phần không liên quan phải sửa.
+Database schemas evolve continuously as a product grows: adding attributes, changing constraint rules, splitting tables, creating indexes, or migrating legacy data. If changes are applied manually without history or coordination with application versions, development, testing, and production environments can gradually drift apart. At the same time, if controllers, business logic, or other modules open connections and query arbitrary tables directly, storage structure leaks across the entire system. A small schema change can then force many unrelated components to be modified.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Quản lý schema bằng migration có phiên bản, được lưu cùng mã nguồn và áp dụng có thể kiểm soát.
-- Lập kế hoạch thay đổi tương thích giữa phiên bản ứng dụng đang chạy và schema mới.
-- Phân biệt migration schema, migration dữ liệu và thay đổi mô hình nghiệp vụ.
-- Đặt truy vấn, mapping và thao tác lưu trữ sau hợp đồng của tầng truy cập dữ liệu.
-- Dùng quyền cơ sở dữ liệu, cấu trúc module và kiểm thử kiến trúc để ngăn truy cập trực tiếp ngoài ranh giới.
-- Kiểm thử migration, chuẩn bị triển khai và xử lý sự cố thay đổi schema.
+- Manage schemas using versioned migrations stored alongside source code and applied in a controlled manner.
+- Plan compatible changes between currently running application versions and new schemas.
+- Distinguish schema migrations, data migrations, and business model changes.
+- Place queries, mappings, and persistence operations behind data access layer contracts.
+- Use database permissions, module structure, and architecture tests to prevent direct access outside boundaries.
+- Test migrations, prepare deployments, and handle schema change incidents.
 
-## 1. Vì sao schema cần được quản lý như một phần của mã nguồn?
+## 1. Why Should Schemas Be Managed Like Part of Source Code?
 
-Schema mô tả cấu trúc và các quy tắc được cơ sở dữ liệu bảo đảm, chẳng hạn:
+A schema describes the structure and rules enforced by the database, such as:
 
-- Bảng, cột, kiểu dữ liệu, giá trị mặc định và khả năng nhận `NULL`.
-- Khóa chính, khóa ngoại, ràng buộc duy nhất và ràng buộc kiểm tra.
-- Chỉ mục, view, sequence, trigger và các đối tượng phụ trợ khác.
-- Quan hệ giữa dữ liệu, quy tắc toàn vẹn và một số chính sách lưu trữ.
+- Tables, columns, data types, default values, and `NULL` allowability.
+- Primary keys, foreign keys, unique constraints, and check constraints.
+- Indexes, views, sequences, triggers, and other auxiliary objects.
+- Relationships between data, integrity rules, and certain storage policies.
 
-Khi một ứng dụng chuyển từ `customer.name` sang lưu riêng `first_name` và `last_name`, thay đổi không chỉ nằm ở câu lệnh SQL. Nó ảnh hưởng đến dữ liệu hiện có, mã Java, truy vấn báo cáo, API nội bộ, job nền và có thể cả các ứng dụng khác đang đọc cùng database. Cần biết thay đổi nào đã được áp dụng ở từng môi trường, thứ tự thực hiện và phiên bản ứng dụng nào tương thích với schema đó.
+When an application changes from `customer.name` to storing `first_name` and `last_name` separately, the change is not limited to an SQL statement. It affects existing data, Java code, reporting queries, internal APIs, background jobs, and possibly other applications reading the same database. You need to know which changes have been applied in each environment, their execution order, and which application versions are compatible with that schema.
 
-Quản lý migration trong repository giúp mỗi thay đổi có lịch sử, được review và có thể chạy lại một cách nhất quán trên môi trường mới. Đây là cách biến schema thành một phần có thể kiểm soát của quá trình phát triển phần mềm thay vì một tài sản chỉ được sửa bằng thao tác thủ công trên từng database.
+Managing migrations in the repository ensures every change has history, goes through review, and can be replayed consistently on fresh environments. This turns the schema into a controlled part of software development rather than an asset edited manually on individual databases.
 
-Migration không thay thế việc sao lưu, giám sát hoặc quy trình phát hành. Nó cung cấp cách mô tả và áp dụng thay đổi; việc triển khai vẫn phải tính đến dữ liệu thực tế, tải hệ thống, khóa bảng, thời gian chạy và khả năng tương thích.
+Migrations do not replace backups, monitoring, or release procedures. They provide a way to describe and apply changes; deployment still has to account for live data, system load, table locks, runtime duration, and compatibility.
 
-## 2. Trách nhiệm của tầng truy cập dữ liệu
+## 2. Responsibilities of the Data Access Layer
 
-Tầng truy cập dữ liệu chịu trách nhiệm chuyển yêu cầu đọc/ghi của ứng dụng thành thao tác trên cơ chế lưu trữ cụ thể. Tùy hệ thống, nó có thể chứa:
+The data access layer is responsible for translating application read/write requests into operations on a concrete storage mechanism. Depending on the system, it may contain:
 
-- Repository hoặc DAO thực hiện truy vấn và cập nhật dữ liệu.
-- Adapter triển khai các cổng (port) mà tầng ứng dụng sử dụng.
-- Mapping giữa mô hình ứng dụng/nghiệp vụ với entity hoặc record lưu trữ.
-- Câu SQL, cấu hình ORM, kết nối, phân trang và tối ưu truy vấn.
-- Thành phần đọc dữ liệu chuyên biệt, chẳng hạn query adapter hoặc read model.
-- Công cụ migration schema và dữ liệu, cùng quy trình áp dụng chúng.
+- Repositories or DAOs executing queries and data updates.
+- Adapters implementing ports used by the application layer.
+- Mappings between application/business models and persistence entities or records.
+- SQL statements, ORM configurations, connections, pagination, and query optimizations.
+- Specialized read components, such as query adapters or read models.
+- Schema and data migration tools, along with their application processes.
 
-Không phải mọi dự án đều phải có đúng một package mang tên `data-access`. Một ứng dụng nhỏ có thể đặt repository cùng module nghiệp vụ; một hệ thống lớn có thể tách adapter theo database hoặc bounded context. Điều quan trọng là xác định nơi sở hữu thao tác lưu trữ và kiểm soát những thành phần được phép phụ thuộc vào chi tiết đó.
+Not every project has to have a single package named `data-access`. A small application can keep repositories inside a business module; a larger system can separate adapters by database or bounded context. What matters is establishing who owns persistence operations and controlling which components may depend on those details.
 
-Tầng trình bày không nên tự tạo SQL để đọc bảng đơn hàng. Tầng nghiệp vụ không nên biết tên cột hoặc cách cấu hình Hibernate. Một module khác không nên truy cập trực tiếp bảng nội bộ của module này chỉ vì database cho phép. Những thành phần đó nên sử dụng hợp đồng do chủ sở hữu dữ liệu công bố, chẳng hạn một ca sử dụng, repository port, API hoặc read model được thiết kế cho mục đích chia sẻ.
+The presentation layer should not write SQL to read an orders table. The business layer should not know column names or Hibernate configuration. Another module should not directly access this module's internal tables just because the database allows it. Those components should use contracts published by the data owner, such as a use case, repository port, API, or read model designed for sharing.
 
-## 3. Migration có phiên bản
+## 3. Versioned Migrations
 
-Migration là một thay đổi có tên và thứ tự xác định, mô tả cách chuyển schema hoặc dữ liệu từ trạng thái trước sang trạng thái sau. Các công cụ như Flyway và Liquibase hỗ trợ quản lý lịch sử migration, phát hiện thay đổi đã áp dụng và thực hiện migration theo quy tắc cấu hình.
+A migration is a named, ordered change describing how to transition a schema or data from a prior state to a next state. Tools such as Flyway and Liquibase track migration history, detect already-applied changes, and execute migrations according to configured rules.
 
-Với Flyway, migration dạng SQL thường được đặt tên theo phiên bản, ví dụ:
+With Flyway, SQL-based migrations are typically version-named, for example:
 
 ~~~text
 src/main/resources/db/migration/
@@ -56,7 +56,7 @@ src/main/resources/db/migration/
   V003__create_customer_email_index.sql
 ~~~
 
-Một migration có phiên bản có thể chứa SQL như sau:
+A versioned migration might contain SQL like this:
 
 ~~~sql
 -- V002__add_customer_status.sql
@@ -71,91 +71,91 @@ ALTER TABLE customer
     ALTER COLUMN status SET NOT NULL;
 ~~~
 
-Ví dụ này minh họa một thay đổi nhỏ trên PostgreSQL; cú pháp và mức độ khóa phụ thuộc hệ quản trị cơ sở dữ liệu. Với bảng lớn, việc thêm cột, cập nhật toàn bộ dữ liệu và đặt `NOT NULL` trong một migration có thể tạo khóa hoặc tải lớn. Khi đó nên chia thành nhiều bước triển khai an toàn hơn, thay vì áp dụng nguyên ví dụ này cho mọi quy mô.
+This example illustrates a small change on PostgreSQL; exact syntax and locking impact depend on the database engine. On large tables, adding a column, updating every row, and setting `NOT NULL` in a single migration can cause heavy locking or load. In those cases, break it into safer multi-step deployments instead of applying this example verbatim at every scale.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-1. Migration phải được lưu trong kiểm soát phiên bản và review như mã nguồn.
-2. Mỗi migration có thứ tự ổn định và mô tả một thay đổi có ý nghĩa.
-3. Migration đã áp dụng ở môi trường dùng chung nên được xem là bất biến. Nếu cần sửa, tạo migration mới để tiến schema lên trạng thái đúng.
-4. Không sửa lịch sử migration để làm cho một môi trường cá biệt chạy được; hãy tìm nguyên nhân sai lệch và bổ sung thay đổi có kiểm soát.
-5. Kiểm tra công cụ migration báo thành công và lịch sử schema ghi nhận đúng phiên bản.
+1. Migrations must be stored in version control and reviewed like source code.
+2. Each migration has a stable sequence order and describes a meaningful change.
+3. Migrations already applied in shared environments should be treated as immutable. If a fix is needed, create a new migration to move the schema forward to the right state.
+4. Do not edit migration history just to make a single environment run; find the root cause of divergence and add a controlled change.
+5. Verify the migration tool reports success and schema history records the expected version.
 
-Flyway thường lưu lịch sử trong bảng `flyway_schema_history`. Liquibase có cơ chế theo dõi change set riêng. Không nên đồng thời để nhiều công cụ hoặc nhiều pipeline không phối hợp cùng quản lý một schema vì chúng có thể không hiểu trạng thái của nhau.
+Flyway normally stores history in the `flyway_schema_history` table. Liquibase uses its own changeset tracking mechanism. Avoid having multiple uncoordinated tools or pipelines manage the same schema simultaneously, as they will not understand each other's state.
 
-### Cấu hình áp dụng migration
+### Configuring Migration Execution
 
-Trong ứng dụng Spring Boot, Flyway có thể tự động áp dụng migration khi ứng dụng khởi động nếu dependency và cấu hình được bật. Một số hệ thống chọn chạy migration thành bước riêng trong pipeline phát hành để kiểm soát quyền, thứ tự và thời gian thực hiện. Ví dụ cấu hình tối giản:
+In a Spring Boot application, Flyway can automatically apply migrations on startup if the dependency and configuration are enabled. Some systems run migrations as a separate step in the release pipeline to control privileges, ordering, and execution timing. Minimal reference configuration:
 
 ~~~properties
 spring.flyway.enabled=true
 spring.flyway.locations=classpath:db/migration
 ~~~
 
-Đây là cấu hình tham khảo. Việc bật migration trong mọi instance ứng dụng có thể không phù hợp nếu nhiều instance khởi động đồng thời, cần tài khoản database đặc quyền riêng hoặc migration kéo dài. Với production, nhiều nhóm tách tài khoản migration có quyền DDL khỏi tài khoản runtime chỉ có quyền cần thiết để đọc/ghi dữ liệu.
+This is a reference configuration. Running migrations inside every application instance may be unsuitable when multiple instances start concurrently, separate privileged database accounts are needed, or migrations take a long time. In production, many teams separate a migration account with DDL privileges from a runtime account granted only the permissions needed to read/write data.
 
-## 4. Thay đổi schema và dữ liệu theo từng giai đoạn
+## 4. Phased Schema and Data Changes
 
-Thay đổi schema có thể phá vỡ phiên bản ứng dụng đang chạy. Ví dụ, ứng dụng cũ đọc cột `name`, trong khi phiên bản mới muốn dùng `display_name`. Nếu xóa `name` trước khi tất cả instance cũ ngừng chạy, request đang xử lý hoặc instance chưa được cập nhật có thể lỗi.
+Schema changes can break currently running application versions. For instance, an older version reads the `name` column while the new version wants `display_name`. Dropping `name` before all old instances stop running will break in-flight requests or un-updated instances.
 
-Một kỹ thuật hữu ích là **expand–migrate–contract**:
+A useful technique is **expand–migrate–contract**:
 
-1. **Expand – mở rộng schema:** thêm cấu trúc mới theo cách vẫn tương thích với ứng dụng hiện tại, ví dụ thêm cột `display_name` có thể nhận `NULL`.
-2. **Migrate – chuyển dữ liệu và ứng dụng:** cập nhật dữ liệu cũ sang cấu trúc mới; phát hành ứng dụng có thể đọc/ghi theo giai đoạn chuyển tiếp. Nếu cần, tạm thời ghi đồng thời hai cột hoặc đọc cột mới rồi fallback cột cũ.
-3. **Contract – thu hẹp schema:** sau khi xác nhận không còn phiên bản hoặc consumer nào dùng cột cũ, ngừng ghi cột cũ rồi mới xóa cột và mã tương thích.
+1. **Expand:** add the new structure in a way still compatible with the current application, such as adding a nullable `display_name` column.
+2. **Migrate:** update old data into the new structure; roll out an application version capable of reading/writing during the transition. If needed, temporarily dual-write both columns or read the new column with fallback to the old one.
+3. **Contract:** once confirmed that no old version or consumer uses the old column, stop writing the old column and only then drop the old column and compatibility code.
 
-Ví dụ thay `customer.name` bằng `customer.display_name` có thể triển khai như sau:
+Replacing `customer.name` with `customer.display_name` can be rolled out as follows:
 
-| Giai đoạn | Schema | Ứng dụng |
+| Phase | Schema | Application |
 |---|---|---|
-| Ban đầu | Chỉ có `name` | Phiên bản cũ đọc/ghi `name`. |
-| Expand | Thêm `display_name`, giữ `name` | Phiên bản cũ vẫn chạy; phiên bản mới có thể ghi cả hai. |
-| Migrate | Hai cột cùng tồn tại, dữ liệu được backfill | Phiên bản mới ưu tiên `display_name`, xử lý fallback nếu cần. |
-| Contract | Sau khi mọi consumer đã chuyển, bỏ `name` | Mã mới chỉ dùng `display_name`. |
+| Initial | Only `name` exists | Old version reads/writes `name`. |
+| Expand | Add `display_name`, keep `name` | Old version still runs; new version can dual-write both. |
+| Migrate | Both columns exist, data is backfilled | New version prefers `display_name`, falls back if needed. |
+| Contract | After all consumers have migrated, drop `name` | New code uses only `display_name`. |
 
-Không phải thay đổi nào cũng cần cả ba giai đoạn. Một thay đổi chỉ thêm chỉ mục hoặc thêm bảng mới chưa được sử dụng có thể đơn giản hơn. Nhưng khi đổi tên, đổi kiểu, xóa cột, thay khóa hoặc biến đổi dữ liệu đang được nhiều phiên bản ứng dụng sử dụng, cần nghĩ đến thời gian tồn tại đồng thời của các phiên bản.
+Not every change needs all three phases. Adding an index or adding a brand-new unused table can be simpler. However, when renaming, changing types, dropping columns, replacing keys, or transforming data used by multiple application versions, account for overlapping version lifetimes.
 
-### Backfill dữ liệu lớn
+### Backfilling Large Datasets
 
-Một lệnh `UPDATE` toàn bảng có thể phù hợp với bảng nhỏ, nhưng trên bảng lớn có thể gây transaction dài, khóa kéo dài, tăng log giao dịch và ảnh hưởng truy vấn đang chạy. Có thể chuyển dữ liệu theo batch với giới hạn kích thước, theo khóa tăng dần hoặc theo phạm vi thời gian. Quy trình backfill cần:
+A full-table `UPDATE` may work on small tables, but on large tables it can trigger long transactions, prolonged locks, heavy transaction logs, and degradation for live queries. Data can be migrated in size-bounded batches, by ascending keys, or by time ranges. A backfill process should:
 
-- Có thể tiếp tục từ checkpoint sau khi bị dừng.
-- Xử lý được bản ghi mới phát sinh trong lúc backfill.
-- Có cách phát hiện và sửa các bản ghi chưa chuyển thành công.
-- Có thống kê số lượng, tỷ lệ lỗi và thời gian thực hiện.
-- Chỉ cho phép bước contract sau khi dữ liệu và consumer đã được xác minh.
+- Resume from a checkpoint after interruption.
+- Handle new records created while backfilling is underway.
+- Detect and repair records not yet migrated successfully.
+- Report counts, error rates, and execution duration.
+- Permit the contract phase only after data and consumers have been verified.
 
-Nếu backfill được thực hiện bởi job ứng dụng thay vì migration DDL, cần ghi nhận rõ bước nào chạy trước/sau và cách xác định rằng backfill đã hoàn tất. Không nên để bước xóa dữ liệu cũ phụ thuộc vào một giả định không được kiểm tra.
+If backfilling is executed by an application job rather than a DDL migration, document clearly which steps run before/after and how completion is verified. Never let dropping old data depend on an unverified assumption.
 
-## 5. Thiết kế migration an toàn
+## 5. Designing Safe Migrations
 
-Migration có thể thay đổi cấu trúc, chuyển dữ liệu hoặc bổ sung ràng buộc. Mỗi loại có rủi ro khác nhau.
+Migrations can alter structures, move data, or add constraints. Each type carries different risks.
 
-### Thêm cột và ràng buộc
+### Adding Columns and Constraints
 
-Khi thêm trường bắt buộc vào bảng đang có dữ liệu, cần xác định giá trị cho các bản ghi cũ. Một cách triển khai an toàn thường là thêm cột nullable, cập nhật dữ liệu, xác nhận không còn giá trị thiếu rồi mới đặt `NOT NULL`. Với hệ quản trị hỗ trợ cách thêm constraint chưa kiểm tra toàn bộ dữ liệu ngay, có thể dùng để giảm thời gian khóa; cú pháp cụ thể cần theo tài liệu của database đang dùng.
+When adding a required field to a table with existing rows, determine values for legacy records. A safe rollout usually adds the column as nullable, populates values, verifies no missing values remain, and then adds `NOT NULL`. On engines supporting adding constraints without immediately validating all existing rows, that feature can reduce lock duration; follow the documentation for your database engine.
 
-Không nên thêm giá trị mặc định chỉ để migration qua được nếu giá trị đó không đúng về mặt nghiệp vụ. Dữ liệu mặc định sai có thể tạo ra trạng thái hợp lệ về mặt SQL nhưng sai nghĩa trong ứng dụng.
+Do not add a dummy default value just to make a migration pass if that value is wrong in business terms. Wrong default data can create SQL-valid rows that carry invalid business meaning in the application.
 
-### Đổi kiểu hoặc thu hẹp dữ liệu
+### Changing Types or Narrowing Data
 
-Trước khi đổi `VARCHAR(200)` thành `VARCHAR(50)`, cần đo độ dài dữ liệu hiện tại và xác định cách xử lý giá trị vượt giới hạn. Trước khi đổi số thập phân sang số nguyên hoặc thay đơn vị đo, cần định nghĩa quy tắc chuyển đổi và sai số được chấp nhận. Không nên dựa vào việc database tự ép kiểu mà không xác minh ý nghĩa dữ liệu.
+Before changing `VARCHAR(200)` to `VARCHAR(50)`, measure existing data lengths and decide how to handle values exceeding the limit. Before converting decimals to integers or changing units of measurement, define conversion rules and acceptable precision loss. Never rely on implicit database casting without verifying data meaning.
 
-### Chỉ mục và ràng buộc duy nhất
+### Indexes and Unique Constraints
 
-Chỉ mục giúp tăng tốc truy vấn nhưng có chi phí ghi và lưu trữ. Trước khi thêm chỉ mục, xác định truy vấn nào cần hỗ trợ, thứ tự cột, độ chọn lọc và tác động trên workload thực tế. Một số database hỗ trợ tạo chỉ mục đồng thời để giảm chặn ghi, nhưng thao tác có thể không chạy được bên trong transaction thông thường; cần kiểm tra yêu cầu của công cụ migration và hệ quản trị.
+Indexes speed up reads but carry write and storage costs. Before adding an index, identify which queries need it, column order, selectivity, and impact on real workloads. Some databases support concurrent index creation to avoid blocking writes, though that operation often cannot run inside a normal transaction; check your migration tool and database engine requirements.
 
-Ràng buộc duy nhất có thể thất bại nếu dữ liệu hiện tại đã có trùng lặp. Trước khi thêm constraint, hãy tìm và giải quyết dữ liệu vi phạm. Không nên xóa bản ghi trùng một cách tự động nếu chưa xác định quy tắc chọn bản ghi chính xác.
+A unique constraint will fail if existing data already contains duplicates. Before adding the constraint, locate and resolve conflicting rows. Do not delete duplicate records automatically without a defined rule for selecting the authoritative record.
 
-### Khóa ngoại và xóa dữ liệu
+### Foreign Keys and Deleting Data
 
-Khóa ngoại giúp bảo đảm tham chiếu hợp lệ. Khi thêm khóa ngoại cho bảng lớn, cần xác định tác động khóa và chiến lược kiểm tra dữ liệu cũ. Các hành vi `ON DELETE CASCADE`, `SET NULL` hoặc `RESTRICT` có ý nghĩa nghiệp vụ khác nhau; không chọn cascade chỉ vì nó tiện khi xóa.
+Foreign keys help enforce valid references. When adding a foreign key to a large table, assess locking impact and strategies for validating legacy data. Behaviors like `ON DELETE CASCADE`, `SET NULL`, or `RESTRICT` carry distinct business meanings; never pick cascade merely because it makes deletion convenient.
 
-Xóa cột hoặc bảng thường là bước rủi ro cao hơn thêm mới. Hãy xác minh không còn ứng dụng, báo cáo, job, view, trigger hoặc consumer nào phụ thuộc trước khi loại bỏ. Trong môi trường có nhiều phiên bản chạy đồng thời, cần chờ hết thời gian chuyển tiếp trước khi contract.
+Dropping columns or tables is usually far higher risk than adding them. Verify no application, report, job, view, trigger, or consumer still depends on them before removal. When multiple application versions run concurrently, wait out the transition window before contracting.
 
-## 6. Ngăn truy cập dữ liệu trực tiếp ngoài ranh giới
+## 6. Preventing Direct Data Access Outside Boundaries
 
-Giả sử controller thực hiện truy vấn như sau:
+Suppose a controller executes a query like this:
 
 ~~~java
 import java.util.Map;
@@ -181,9 +181,9 @@ class CustomerController {
 }
 ~~~
 
-Đoạn code này khiến tầng trình bày biết tên bảng, tên cột và công nghệ JDBC. Nếu schema đổi hoặc cách lưu trữ được thay bằng JPA hay một dịch vụ khác, controller phải sửa. Các truy vấn tương tự có thể xuất hiện trong nhiều nơi, dẫn đến logic đọc/ghi phân tán, quyền truy cập khó kiểm soát và kiểm thử phụ thuộc vào database.
+This code exposes table names, column names, and JDBC technology to the presentation layer. If the schema changes or storage moves to JPA or another service, the controller has to change. Similar queries tend to multiply across many places, spreading read/write logic, weakening access control, and coupling tests to the database.
 
-Có thể đặt thao tác sau một hợp đồng ứng dụng và một adapter dữ liệu:
+The operation can sit behind an application contract and a data adapter:
 
 ~~~java
 import java.util.Optional;
@@ -217,110 +217,110 @@ class FindCustomerService implements FindCustomer {
 }
 ~~~
 
-Adapter JPA hoặc JDBC triển khai `CustomerReader` và chịu trách nhiệm chuyển đổi dữ liệu lưu trữ thành kiểu mà tầng ứng dụng sử dụng. Controller chỉ gọi `FindCustomer`, sau đó chuyển `CustomerView` thành response HTTP. Cấu trúc cụ thể có thể khác, nhưng consumer không cần biết câu SQL hoặc entity ORM.
+A JPA or JDBC adapter implements `CustomerReader` and converts stored data into types used by the application layer. The controller simply calls `FindCustomer` and converts `CustomerView` into an HTTP response. Exact class layout may vary, but consumers do not need to know SQL statements or ORM entities.
 
-Không phải mọi truy vấn đều bắt buộc phải đi qua một interface mới. Nếu module nhỏ và repository hiện có đã là ranh giới công khai hợp lý, có thể dùng trực tiếp repository đó từ tầng ứng dụng. Mục tiêu là ngăn các tầng không sở hữu dữ liệu truy cập tùy ý vào chi tiết lưu trữ, không phải tạo thêm lớp trung gian cho mọi câu lệnh.
+Not every query must pass through a brand-new interface. If a module is small and an existing repository is already a sensible public boundary, the application layer can use that repository directly. The goal is to stop layers that do not own data from reaching arbitrarily into storage details, not to invent extra indirection for every single statement.
 
-## 7. Kiểm soát quyền sở hữu và quyền truy cập dữ liệu
+## 7. Controlling Data Ownership and Access Privileges
 
-Ranh giới trong mã nguồn cần được củng cố bằng quy tắc sở hữu và quyền thực thi:
+Source-code boundaries should be reinforced by ownership rules and runtime permissions:
 
-### Quyền sở hữu schema
+### Schema Ownership
 
-Mỗi module hoặc dịch vụ nên có trách nhiệm rõ ràng với các bảng mà nó sở hữu. Module khác không nên tự ý thay đổi schema của chủ sở hữu. Nếu cần dữ liệu, hãy sử dụng API, sự kiện, read model được công bố hoặc một hợp đồng tích hợp có chủ đích.
+Each module or service should have clear responsibility for the tables it owns. Other modules should not arbitrarily alter the owner's schema. When data is needed, use published APIs, events, read models, or an intentional integration contract.
 
-Một số hệ thống dùng chung một database cho nhiều module để đơn giản vận hành. Điều đó không có nghĩa tất cả module được phép sửa mọi bảng. Có thể phân vùng theo schema, tài khoản database hoặc quy ước sở hữu. Nếu nhiều module cùng ghi một bảng, cần có một chủ sở hữu chịu trách nhiệm về schema, quy tắc toàn vẹn và thay đổi tương thích.
+Some systems share a single database across multiple modules for operational simplicity. That does not mean every module can modify every table. You can partition by schema, database account, or ownership conventions. If multiple modules write to the same table, designate a single owner responsible for its schema, integrity rules, and compatible changes.
 
-### Quyền database tối thiểu
+### Least-Privilege Database Permissions
 
-Tài khoản runtime của ứng dụng thường chỉ cần quyền đọc/ghi trên các bảng hoặc schema cần thiết. Quyền tạo bảng, xóa bảng, sửa cấu trúc và quản lý role nên thuộc tài khoản migration hoặc quy trình triển khai riêng. Giảm quyền giúp ngăn một lỗi ở ứng dụng vô tình thực hiện DDL hoặc truy cập bảng không thuộc phạm vi.
+The application's runtime account usually only needs read/write permissions on the required tables or schemas. Permissions to create tables, drop tables, alter structures, and manage roles should belong to a dedicated migration account or deployment process. Restricting permissions prevents an application bug from accidentally executing DDL or accessing out-of-scope tables.
 
-Tài khoản database riêng theo module hoặc dịch vụ có thể giúp giới hạn phạm vi ảnh hưởng. Tuy nhiên, cần cân nhắc chi phí quản trị connection, secret và vận hành. Quyền database là lớp phòng vệ bổ sung; nó không thay thế việc thiết kế hợp đồng và kiểm soát phụ thuộc trong mã nguồn.
+Separate database accounts per module or service can help contain blast radius. However, weigh the administrative overhead of managing connections, secrets, and operations. Database permissions are an extra defense layer; they complement rather than replace proper contracts and dependency control in code.
 
-### Cấu trúc package/module
+### Package/Module Structure
 
-Có thể giới hạn truy cập bằng package-private, module Java, dependency rule hoặc quy ước module. Ví dụ, entity JPA và repository triển khai được giữ trong package adapter; chỉ hợp đồng ứng dụng hoặc service được công bố ra ngoài. Một bài kiểm tra kiến trúc có thể phát hiện controller phụ thuộc trực tiếp vào package `persistence` hoặc `infra`.
+Access can be restricted using package-private visibility, Java modules, dependency rules, or module conventions. For example, keep JPA entities and repository implementations inside adapter packages and expose only application contracts or services. Architecture tests can detect controllers depending directly on `persistence` or `infra` packages.
 
-Không nên chỉ dựa vào tên package để khẳng định ranh giới đã được bảo vệ. Nếu mọi lớp đều `public`, mọi module đều có thể import repository và mọi tài khoản đều có quyền DDL, ranh giới chỉ tồn tại trên tài liệu. Hãy kết hợp cấu trúc mã nguồn, kiểm thử kiến trúc, review và quyền database phù hợp.
+Do not rely solely on package names to claim boundaries are enforced. If every class is `public`, any module can import repositories, and every account holds DDL privileges, the boundary exists only on paper. Combine source-code structure, architecture tests, code review, and proper database privileges.
 
-## 8. Chia sẻ dữ liệu giữa module và hệ thống
+## 8. Sharing Data Between Modules and Systems
 
-Một nhu cầu phổ biến là module A cần đọc dữ liệu mà module B sở hữu. Truy cập trực tiếp bảng của B có vẻ nhanh, nhưng tạo phụ thuộc vào schema và chu kỳ phát hành của B. Khi B đổi tên cột hoặc tách bảng, A có thể hỏng dù hợp đồng nghiệp vụ không thay đổi.
+A common requirement is Module A needing to read data owned by Module B. Querying B's tables directly looks fast, but couples A to B's schema and release cycle. When B renames a column or splits a table, A can break even when the business contract has not changed.
 
-Các lựa chọn thường gặp:
+Common options:
 
-| Cách chia sẻ | Khi phù hợp | Điểm cần cân nhắc |
+| Sharing approach | When appropriate | Considerations |
 |---|---|---|
-| Gọi API/hợp đồng ứng dụng của chủ sở hữu | Cần hành vi hoặc dữ liệu mới nhất theo quy tắc của module sở hữu | Có chi phí gọi, độ trễ và phụ thuộc tính sẵn sàng. |
-| Sự kiện và read model riêng | Consumer cần dữ liệu đọc rộng hoặc cập nhật bất đồng bộ | Cần xử lý eventual consistency, thứ tự và message trùng. |
-| View hoặc truy vấn báo cáo được công bố | Cần đọc phục vụ báo cáo và hai bên thống nhất hợp đồng dữ liệu | Cần chủ sở hữu duy trì view và quy tắc tương thích. |
-| Truy cập trực tiếp bảng nội bộ | Chỉ trong trường hợp được thiết kế và quản trị rõ ràng | Phụ thuộc schema mạnh; cần chủ sở hữu, quyền và chính sách thay đổi cụ thể. |
+| Calling the owner's API/application contract | Need behavior or up-to-date data governed by the owning module's rules | Call overhead, latency, and availability coupling. |
+| Events and dedicated read models | Consumer needs broad read data or asynchronous updates | Must handle eventual consistency, ordering, and duplicate messages. |
+| Published views or reporting queries | Reporting reads where both sides agree on a data contract | Owner must maintain the view and compatibility rules. |
+| Direct access to internal tables | Only when explicitly designed and governed | Strong schema coupling; requires clear ownership, permissions, and change policies. |
 
-Không có một lựa chọn phù hợp cho mọi tình huống. Điều quan trọng là không để việc truy cập trực tiếp phát sinh tự phát. Hãy xác định ai sở hữu dữ liệu, ai chịu trách nhiệm thay đổi schema, mức nhất quán cần thiết và cách consumer được thông báo khi hợp đồng thay đổi.
+No single option fits every scenario. What matters is preventing ad-hoc direct access from springing up informally. Define who owns the data, who is responsible for schema changes, what consistency level is required, and how consumers are notified when contracts change.
 
-## 9. Quy trình triển khai migration
+## 9. Migration Deployment Process
 
-Một quy trình phát hành migration có thể gồm các bước:
+A migration release process can include these steps:
 
-1. Viết migration mới cùng mã nguồn và mô tả tác động đến schema, dữ liệu, khóa và thời gian dự kiến.
-2. Review SQL và kiểm thử migration trên database tạm hoặc môi trường tích hợp có phiên bản engine tương thích.
-3. Chạy thử nâng cấp từ schema của phiên bản đang dùng, không chỉ tạo database mới từ đầu.
-4. Kiểm tra dữ liệu đại diện, truy vấn quan trọng và tương thích với phiên bản ứng dụng cũ/mới.
-5. Chuẩn bị backup hoặc phương án phục hồi phù hợp với mức độ rủi ro; xác định cách theo dõi tiến trình và điều kiện dừng.
-6. Chạy migration theo thứ tự phát hành đã định, với quyền và khóa điều phối phù hợp để tránh nhiều pipeline cùng sửa schema.
-7. Xác nhận migration history, tính toàn vẹn dữ liệu, lỗi ứng dụng, độ trễ và tải database sau triển khai.
-8. Chỉ thực hiện bước contract sau khi đã xác nhận không còn consumer cần schema cũ.
+1. Author the new migration alongside code changes and document its impact on schemas, data, locks, and expected runtime.
+2. Review SQL and test the migration against a temporary database or integration environment with a matching engine version.
+3. Test upgrading from the currently deployed schema version, not only creating a fresh database from scratch.
+4. Check representative data, critical queries, and compatibility with both old and new application versions.
+5. Prepare backups or recovery plans matched to risk level; define progress monitoring and abort conditions.
+6. Run migrations in the planned release order with appropriate privileges and coordination locks to prevent concurrent pipelines from editing the schema.
+7. Verify migration history, data integrity, application errors, latency, and database load post-deployment.
+8. Execute the contract phase only after confirming no consumer still requires the old schema.
 
-Migration có thể không rollback an toàn sau khi đã chuyển đổi dữ liệu hoặc xóa thông tin. Với nhiều thay đổi, cách khôi phục tốt hơn có thể là migration tiến về phía trước để sửa lỗi (forward fix), khôi phục backup hoặc chuyển ứng dụng về phiên bản tương thích với schema hiện tại. Hãy quyết định trước cách phục hồi; không mặc định mọi migration đều có thể đảo ngược chỉ bằng một câu lệnh `down`.
+A migration may not roll back safely after transforming data or dropping information. For many changes, a safer recovery path is a forward-fix migration, restoring from backup, or reverting the application to a version compatible with the current schema. Decide the recovery plan ahead of time; never assume every migration can be reversed with a simple `down` script.
 
-### Tránh chạy migration cạnh tranh
+### Avoiding Competing Migration Runs
 
-Nếu mỗi instance ứng dụng tự chạy migration khi khởi động, công cụ cần cơ chế khóa hoặc điều phối để tránh hai tiến trình cùng thực hiện. Dù công cụ có hỗ trợ khóa, pipeline vẫn cần bảo đảm chỉ một luồng phát hành chịu trách nhiệm thay đổi schema tại một thời điểm. Migration dài nên được thực hiện như một bước triển khai có giám sát thay vì để nhiều instance cùng khởi động và chờ.
+If every application instance runs migrations on startup, the tool needs locking or coordination to keep two processes from executing simultaneously. Even when the tool supports locking, the pipeline must ensure only one release flow is responsible for altering the schema at a time. Long-running migrations should run as a monitored deployment step rather than having multiple instances wait on startup.
 
-## 10. Kiểm thử migration và ranh giới dữ liệu
+## 10. Testing Migrations and Data Boundaries
 
-Kiểm thử nên bao gồm cả việc schema chuyển đúng trạng thái và việc ứng dụng chỉ truy cập dữ liệu qua ranh giới đã định:
+Testing should cover both that the schema transitions properly and that the application only accesses data through defined boundaries:
 
-| Loại kiểm thử | Nội dung | Ví dụ |
+| Test type | Focus | Example |
 |---|---|---|
-| Migration test | Schema cũ được nâng cấp thành công | Khởi tạo database ở phiên bản trước, chạy migration và xác nhận bảng/cột/constraint mới. |
-| Fresh install test | Có thể dựng schema mới từ đầu | Chạy toàn bộ migration trên database rỗng. |
-| Data migration test | Dữ liệu cũ được chuyển đúng | Tạo bản ghi có nhiều dạng dữ liệu, chạy backfill và xác nhận kết quả theo quy tắc. |
-| Repository integration test | Adapter đọc/ghi đúng trên database thực tế | Lưu và truy vấn qua JPA/JDBC với cùng engine hoặc engine tương thích. |
-| Architecture test | Không có phụ thuộc ngoài ranh giới | Controller không import package repository/JPA; module consumer không phụ thuộc entity nội bộ. |
-| Compatibility test | Phiên bản ứng dụng chuyển tiếp vẫn hoạt động | Kiểm tra ứng dụng cũ với schema sau expand và ứng dụng mới trong giai đoạn chuyển tiếp. |
+| Migration test | Old schema upgrades cleanly | Initialize database at the previous version, apply migration, and verify new tables/columns/constraints. |
+| Fresh install test | Schema can be built from scratch | Run all migrations on an empty database. |
+| Data migration test | Legacy data transforms accurately | Seed records across diverse edge cases, run backfill, and verify results against rules. |
+| Repository integration test | Adapter reads/writes properly on a real database | Persist and query through JPA/JDBC using the same or compatible engine. |
+| Architecture test | No out-of-boundary dependencies | Controllers do not import repository/JPA packages; consumer modules do not depend on internal entities. |
+| Compatibility test | Transitional application versions still operate | Test the old application against the post-expand schema and the new application during rollout. |
 
-H2 hoặc database giả lập có thể hữu ích cho kiểm thử nhanh, nhưng không bảo đảm tương thích hoàn toàn với PostgreSQL, MySQL hoặc engine production. Với migration phụ thuộc cú pháp, kiểu dữ liệu, index hoặc locking riêng của engine, nên kiểm thử trên đúng hệ quản trị hoặc một môi trường tương thích đủ gần.
+H2 or mocked databases can help for fast feedback, but do not guarantee full compatibility with PostgreSQL, MySQL, or production engines. For migrations relying on engine-specific syntax, types, indexes, or locking, test on the real database engine or a closely compatible environment.
 
-Không nên chỉ kiểm tra rằng migration chạy không lỗi. Cần xác nhận dữ liệu sau migration, constraint, index, thời gian thực hiện và hành vi truy vấn quan trọng. Với bảng lớn, dùng lượng dữ liệu đại diện để ước lượng thời gian và tải; database rỗng không thể bộc lộ mọi vấn đề khóa hoặc backfill.
+Do not check merely that a migration finishes without error. Verify post-migration data, constraints, indexes, execution time, and key query behavior. For large tables, test with representative data volumes to estimate timing and load; an empty database will not reveal locking or backfill bottlenecks.
 
-## 11. Các dấu hiệu ranh giới dữ liệu đang bị phá vỡ
+## 11. Signs Data Boundaries Are Being Violated
 
-- Controller hoặc service nghiệp vụ tự inject `JdbcTemplate`, `EntityManager` hay `DataSource` để truy vấn bảng nội bộ.
-- Nhiều module dùng chung entity JPA hoặc phụ thuộc vào tên bảng/cột của nhau.
-- Một thay đổi schema buộc sửa nhiều controller hoặc service không sở hữu dữ liệu.
-- Migration được chạy thủ công ở production nhưng không có lịch sử tương ứng trong repository.
-- Tài khoản runtime có quyền tạo/xóa bảng dù ứng dụng không cần.
-- Migration xóa hoặc đổi tên cột ngay trong một lần phát hành khi các phiên bản ứng dụng có thể còn chạy đồng thời.
-- Kiểm thử chỉ dựng database rỗng, không nâng cấp từ phiên bản schema trước hoặc không xác minh dữ liệu sau backfill.
+- Controllers or business services inject `JdbcTemplate`, `EntityManager`, or `DataSource` directly to query internal tables.
+- Multiple modules share JPA entities or depend on each other's table and column names.
+- A single schema change forces edits across multiple controllers or services that do not own the data.
+- Migrations are run manually in production without matching history in the repository.
+- Runtime accounts hold permissions to create/drop tables even though the application does not need them.
+- A migration drops or renames a column in a single release while multiple application versions may still run concurrently.
+- Tests only build empty databases without testing upgrades from prior schema versions or validating data after backfills.
 
-Khi gặp các dấu hiệu này, hãy xác định chủ sở hữu dữ liệu và nơi nên đặt thao tác lưu trữ, sau đó công bố hợp đồng phù hợp. Nếu cần thay schema, lập kế hoạch migration theo thời gian sống của các consumer thay vì chỉ sửa SQL và triển khai một lần.
+When you spot these signs, identify the data owner and where persistence operations belong, then publish appropriate contracts. When schema changes are needed, plan migrations around consumer lifetimes instead of simply editing SQL and deploying in one shot.
 
-## 12. Tự rà soát trước khi thay đổi schema
+## 12. Self-Review Before Changing a Schema
 
-Trước khi merge hoặc phát hành một migration, hãy trả lời:
+Before merging or releasing a migration, answer:
 
-1. Migration thay đổi đối tượng nào và module/dịch vụ nào sở hữu chúng?
-2. Dữ liệu hiện tại có đáp ứng constraint hoặc kiểu dữ liệu mới không? Nếu chưa, quy tắc chuyển đổi là gì?
-3. Ứng dụng cũ và mới có thể cùng chạy trong thời gian triển khai không?
-4. Có thể chia thay đổi thành expand, migrate và contract không?
-5. Migration có thể gây khóa, transaction dài, tăng dung lượng hoặc ảnh hưởng truy vấn nào?
-6. Có thể tiếp tục hoặc khôi phục nếu backfill/migration dừng giữa chừng không?
-7. Tài khoản chạy migration và tài khoản runtime có quyền tối thiểu phù hợp không?
-8. Các tầng và module khác có đang truy cập trực tiếp schema nội bộ không?
-9. Đã kiểm thử nâng cấp từ phiên bản trước, cài mới và dữ liệu đại diện chưa?
-10. Có chỉ số và điều kiện xác nhận thành công sau triển khai không?
+1. Which objects does the migration change, and which module/service owns them?
+2. Does existing data satisfy the new constraints or data types? If not, what are the conversion rules?
+3. Can old and new application versions run concurrently during deployment?
+4. Can the change be split into expand, migrate, and contract phases?
+5. Could the migration cause locks, long transactions, storage growth, or query regressions?
+6. Can backfill/migration resume or recover if interrupted partway through?
+7. Do the migration account and runtime account have appropriate least-privilege permissions?
+8. Are other layers or modules accessing internal schemas directly?
+9. Have upgrades from the previous version, fresh installs, and representative data been tested?
+10. Are metrics and post-deployment verification criteria defined?
 
-## Kết luận
+## Conclusion
 
-Quản lý schema bằng migration có phiên bản giúp thay đổi cơ sở dữ liệu có lịch sử, có thể review và đồng bộ giữa các môi trường. Những thay đổi có nguy cơ phá vỡ tương thích nên được triển khai theo giai đoạn, chuyển dữ liệu có kiểm soát và chỉ loại bỏ cấu trúc cũ sau khi consumer đã chuyển. Đồng thời, tầng truy cập dữ liệu cần giữ quyền sở hữu truy vấn, mapping và cơ chế lưu trữ; các tầng khác sử dụng hợp đồng được công bố thay vì truy cập tùy ý vào bảng nội bộ. Kết hợp migration, quyền database, cấu trúc module và kiểm thử kiến trúc giúp schema phát triển mà không làm ranh giới của ứng dụng mất tác dụng.
+Managing schemas through versioned migrations gives database changes history, peer review, and consistency across environments. Changes that risk breaking compatibility should roll out in phases, migrate data carefully, and remove old structures only after consumers have moved on. Meanwhile, the data access layer retains ownership of queries, mappings, and storage mechanisms; other layers rely on published contracts instead of reaching arbitrarily into internal tables. Combining migrations, database permissions, module structure, and architecture tests allows schemas to evolve without eroding the application's boundaries.

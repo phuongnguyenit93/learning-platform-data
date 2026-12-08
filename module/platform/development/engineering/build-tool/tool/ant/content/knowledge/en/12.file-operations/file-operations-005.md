@@ -1,19 +1,19 @@
-# Ghép nội dung bằng concat và cập nhật dấu thời gian bằng touch
+# Concatenating Content with `concat` and Updating Timestamps with `touch`
 
-Trong Apache Ant, nhiều quy trình build cần ghép các tệp văn bản thành một tệp đầu ra: ghép các phần tài liệu, nối các đoạn cấu hình, tạo danh sách nguồn hoặc tổng hợp báo cáo. Sau khi tạo tệp, build cũng có thể cần cập nhật dấu thời gian (last modified time) của một tệp hoặc một nhóm tệp để các công cụ khác nhận biết thời điểm dữ liệu được tạo hoặc cập nhật.
+In Apache Ant, many build workflows need to concatenate text files into a single output file: combining documentation sections, merging configuration fragments, generating source lists, or aggregating reports. After creating files, the build may also need to update the timestamp (last modified time) of a file or group of files so other tools recognize when data was created or updated.
 
-Ant cung cấp hai task cho hai công việc này:
+Ant provides two tasks for these two jobs:
 
-- **concat** đọc nội dung từ một hoặc nhiều resource theo thứ tự và ghi chúng nối tiếp vào đầu ra.
-- **touch** tạo tệp nếu chưa có hoặc cập nhật thời điểm sửa đổi cuối cùng của tệp hiện có.
+- **concat** reads content from one or more resources in order and writes them sequentially to the output.
+- **touch** creates a file if it does not exist yet or updates the last modified time of an existing file.
 
-Concat làm việc với **nội dung**. Touch làm việc với **metadata thời gian** của filesystem. Hiểu sự khác nhau này giúp chọn đúng task khi tạo artifact và điều phối các bước build.
+Concat operates on **content**. Touch operates on filesystem **time metadata**. Understanding this difference helps you choose the right task when producing artifacts and orchestrating build steps.
 
-## 1. Ghép nhiều tệp bằng concat
+## 1. Concatenating Multiple Files with `concat`
 
-Task **concat** nhận các resource collection lồng bên trong và nối nội dung của chúng theo thứ tự. Kết quả thường được ghi vào một tệp đích thông qua thuộc tính **destfile**.
+The **concat** task accepts nested resource collections and concatenates their contents in order. The result is usually written to a destination file via the **destfile** attribute.
 
-Ví dụ cơ bản:
+Basic example:
 
 ~~~xml
 <concat destfile="build/all-notes.txt">
@@ -22,9 +22,9 @@ Ví dụ cơ bản:
 </concat>
 ~~~
 
-Ant đọc lần lượt ba tệp trong FileList rồi nối nội dung vào **build/all-notes.txt**. FileList phù hợp khi thứ tự ghép đã được xác định rõ, chẳng hạn phần mở đầu phải đứng trước nội dung chính và phần kết thúc.
+Ant reads the three files in the FileList in sequence and appends their contents into **build/all-notes.txt**. FileList is suitable when the concatenation order is explicitly defined—for example, an introduction must precede the main content and conclusion.
 
-Có thể hình dung kết quả:
+You can visualize the result:
 
 ~~~text
 01-intro.txt
@@ -37,25 +37,25 @@ Có thể hình dung kết quả:
 build/all-notes.txt
 ~~~
 
-Nếu các tệp nguồn chứa:
+If the source files contain:
 
 ~~~text
 # Introduction
 Welcome to the project.
 ~~~
 
-và:
+and:
 
 ~~~text
 # Setup
 Install the required tools.
 ~~~
 
-thì đầu ra là nội dung của tệp thứ nhất nối tiếp nội dung tệp thứ hai. Concat không tự hiểu cấu trúc tài liệu hay tiêu đề; nó thực hiện phép nối dữ liệu theo cấu hình.
+then the output is the content of the first file followed immediately by the content of the second file. Concat does not interpret document structure or headings; it performs raw data concatenation as configured.
 
-### Dùng FileSet để chọn tệp theo pattern
+### Using FileSet to Select Files by Pattern
 
-Nếu cần ghép tất cả tệp có cùng phần mở rộng trong một thư mục, có thể dùng FileSet:
+If you need to concatenate all files with the same extension in a directory, you can use a FileSet:
 
 ~~~xml
 <concat destfile="build/all-config.txt">
@@ -66,13 +66,13 @@ Nếu cần ghép tất cả tệp có cùng phần mở rộng trong một thư
 </concat>
 ~~~
 
-FileSet chọn các tệp properties phù hợp với include và loại các tệp nằm dưới thư mục **local**. Thứ tự các resource do collection cung cấp quyết định thứ tự ghép. Nếu thứ tự nội dung có ý nghĩa đối với kết quả, nên dùng FileList với danh sách tệp được sắp xếp tường minh thay vì phụ thuộc vào thứ tự quét thư mục.
+The FileSet selects properties files matching the include rule and excludes files under any **local** directory. The order of resources supplied by the collection determines the concatenation order. If content order matters for the result, use a FileList with an explicitly ordered list of files rather than relying on directory scan order.
 
-## 2. Kiểm soát tệp đích và chế độ append
+## 2. Controlling the Destination File and Append Mode
 
-Thuộc tính **destfile** xác định tệp đầu ra. Khi chạy concat, nội dung được ghi vào tệp này.
+The **destfile** attribute specifies the output file. When concat runs, content is written to this file.
 
-Thuộc tính **append** quyết định có nối thêm vào tệp đích đã tồn tại hay không:
+The **append** attribute determines whether to append to an existing destination file:
 
 ~~~xml
 <concat destfile="build/history.txt" append="true">
@@ -80,12 +80,12 @@ Thuộc tính **append** quyết định có nối thêm vào tệp đích đã 
 </concat>
 ~~~
 
-- **append="false"** là chế độ mặc định: nội dung đầu ra thay thế nội dung cũ của tệp đích.
-- **append="true"**: nội dung mới được thêm vào cuối tệp đích nếu tệp đã tồn tại.
+- **append="false"** is the default mode: output content replaces the existing content of the destination file.
+- **append="true"**: new content is added to the end of the destination file if it already exists.
 
-Nếu task chạy lặp lại với **append="true"**, nội dung nguồn có thể được thêm nhiều lần. Vì vậy, chỉ dùng append khi thực sự muốn tích lũy dữ liệu qua nhiều lượt build, ví dụ tạo nhật ký tổng hợp. Với artifact cần tái tạo giống nhau từ cùng đầu vào, nên dùng chế độ ghi đè mặc định.
+If the task runs repeatedly with **append="true"**, source content may be added multiple times. Therefore, only use append when you genuinely want to accumulate data across multiple build runs, such as building a cumulative log. For artifacts that must be reproduced identically from the same inputs, use the default overwrite mode.
 
-Tạo thư mục cha trước khi ghi tệp đích nếu thư mục đó chưa tồn tại:
+Create the parent directory before writing the destination file if it does not yet exist:
 
 ~~~xml
 <target name="merge-docs">
@@ -97,16 +97,16 @@ Tạo thư mục cha trước khi ghi tệp đích nếu thư mục đó chưa t
 </target>
 ~~~
 
-## 3. Encoding và line ending khi ghép văn bản
+## 3. Encoding and Line Endings When Concatenating Text
 
-Khi ghép tệp văn bản, cần chú ý encoding của đầu vào và đầu ra. Các tệp có thể được lưu bằng UTF-8, Windows-1252 hoặc encoding khác. Nếu Ant đọc tệp bằng encoding không đúng, ký tự tiếng Việt hoặc ký tự ngoài ASCII có thể bị sai.
+When concatenating text files, pay attention to input and output encodings. Files may be saved in UTF-8, Windows-1252, or another encoding. If Ant reads a file with the wrong encoding, Vietnamese or non-ASCII characters can become corrupted.
 
-Concat có hai thuộc tính quan trọng:
+Concat has two important attributes:
 
-- **encoding**: encoding dùng để đọc các resource đầu vào.
-- **outputencoding**: encoding dùng để ghi kết quả.
+- **encoding**: encoding used to read input resources.
+- **outputencoding**: encoding used to write the output.
 
-Ví dụ, nếu mọi tệp nguồn và đầu ra đều là UTF-8:
+For example, if all source files and the output are UTF-8:
 
 ~~~xml
 <concat destfile="build/guide.txt"
@@ -117,31 +117,31 @@ Ví dụ, nếu mọi tệp nguồn và đầu ra đều là UTF-8:
 </concat>
 ~~~
 
-Nếu không chỉ định, Ant dùng encoding mặc định của JVM hoặc môi trường cho thao tác tương ứng. Khi build chạy trên nhiều máy, không nên dựa vào mặc định nếu nội dung có tiếng Việt hoặc ký tự đặc biệt. Hãy thống nhất encoding của nguồn và đầu ra.
+If unspecified, Ant uses the JVM's or environment's default encoding for the respective operation. When builds run across multiple machines, do not rely on defaults if contents include Vietnamese or special characters. Standardize the encoding for both sources and output.
 
-### Đảm bảo mỗi phần kết thúc bằng newline
+### Ensuring Each Part Ends with a Newline
 
-Một tệp văn bản có thể không có ký tự xuống dòng ở cuối. Khi nối tệp tiếp theo, dòng cuối của tệp trước có thể dính liền với dòng đầu của tệp sau.
+A text file might not have a trailing newline character at the end. When concatenating the next file, the last line of the previous file can run directly into the first line of the next file.
 
-Ví dụ, tệp đầu tiên không kết thúc bằng newline:
+For example, the first file does not end with a newline:
 
 ~~~text
 server.port=8080
 ~~~
 
-Tệp tiếp theo bắt đầu bằng:
+The next file starts with:
 
 ~~~text
 spring.application.name=inventory
 ~~~
 
-Nếu nối nguyên trạng, kết quả có thể thành:
+If concatenated verbatim, the result can become:
 
 ~~~text
 server.port=8080spring.application.name=inventory
 ~~~
 
-Dùng **fixlastline="true"** để đảm bảo mỗi resource đầu vào kết thúc bằng ký tự xuống dòng trước khi nối resource kế tiếp:
+Use **fixlastline="true"** to ensure each input resource ends with a newline before appending the next resource:
 
 ~~~xml
 <concat destfile="build/application.properties"
@@ -153,7 +153,7 @@ Dùng **fixlastline="true"** để đảm bảo mỗi resource đầu vào kết
 </concat>
 ~~~
 
-Thuộc tính **eol** cho phép chỉ định kiểu kết thúc dòng trong đầu ra. Các giá trị thường dùng gồm **lf**, **crlf**, **cr**, **unix**, **dos**, **mac** và **asis**. Ví dụ tạo tệp văn bản với line ending LF:
+The **eol** attribute lets you specify the line ending style in the output. Common values include **lf**, **crlf**, **cr**, **unix**, **dos**, **mac**, and **asis**. Example creating a text file with LF line endings:
 
 ~~~xml
 <concat destfile="build/combined.txt"
@@ -167,13 +167,13 @@ Thuộc tính **eol** cho phép chỉ định kiểu kết thúc dòng trong đ�
 </concat>
 ~~~
 
-Hãy chọn line ending theo yêu cầu của công cụ tiêu thụ tệp. LF thường được dùng trong môi trường Unix-like và repository; CRLF thường gặp trong tệp văn bản Windows. Nếu cần giữ nguyên line ending của nguồn, dùng **asis** và không yêu cầu chuẩn hóa.
+Choose the line ending required by the tool consuming the file. LF is commonly used in Unix-like environments and repositories; CRLF is common in Windows text files. If you need to preserve source line endings untouched, use **asis** and omit normalization.
 
-## 4. Ghép văn bản và dữ liệu nhị phân
+## 4. Concatenating Text vs. Binary Data
 
-Mặc định, concat xử lý nội dung như văn bản: đọc theo encoding, có thể chuẩn hóa line ending và hỗ trợ các cơ chế lọc văn bản. Với dữ liệu nhị phân, việc chuyển đổi encoding hoặc chèn ký tự xuống dòng sẽ làm hỏng nội dung.
+By default, concat processes content as text: reading with an encoding, optionally normalizing line endings, and supporting text filtering mechanisms. For binary data, encoding conversion or newline insertion will corrupt the content.
 
-Concat có thuộc tính **binary** để ghép dữ liệu nhị phân mà không xử lý như văn bản:
+Concat provides the **binary** attribute to concatenate binary data without treating it as text:
 
 ~~~xml
 <concat destfile="build/payload.bin" binary="true">
@@ -182,13 +182,13 @@ Concat có thuộc tính **binary** để ghép dữ liệu nhị phân mà khô
 </concat>
 ~~~
 
-Chỉ dùng cách này khi định dạng dữ liệu được thiết kế để nối các phần byte theo đúng thứ tự. Không thể tùy tiện nối hai tệp JAR, ZIP, PNG hoặc các định dạng có header, directory hay offset nội bộ rồi kỳ vọng thu được một tệp hợp lệ. Việc ghép byte chỉ đúng khi giao thức hoặc định dạng của dữ liệu quy định cách ghép như vậy.
+Only use this when the data format is specifically designed to concatenate byte chunks in order. You cannot arbitrarily concatenate two JAR, ZIP, or PNG files—or formats with headers, directories, or internal offsets—and expect a valid file. Byte concatenation only works when the protocol or data format defines such concatenation.
 
-Không dùng các thiết lập xử lý văn bản như encoding, filter chain hoặc line ending cho dữ liệu nhị phân. Khi xử lý tệp nhị phân, hãy xác định rõ **binary="true"** để tránh chuyển đổi nội dung.
+Do not use text-processing settings such as encoding, filter chains, or line endings on binary data. When processing binary files, explicitly specify **binary="true"** to prevent content transformation.
 
-## 5. Các resource collection và thứ tự ghép
+## 5. Resource Collections and Concatenation Order
 
-Concat có thể nhận nhiều loại resource collection như FileSet, FileList hoặc Path. Ví dụ:
+Concat can accept multiple types of resource collections such as FileSet, FileList, or Path. Example:
 
 ~~~xml
 <concat destfile="build/combined.txt" encoding="UTF-8">
@@ -199,16 +199,16 @@ Concat có thể nhận nhiều loại resource collection như FileSet, FileLis
 </concat>
 ~~~
 
-Các collection được khai báo theo thứ tự trong XML; các resource trong mỗi collection được xử lý theo thứ tự mà collection cung cấp. Nếu nội dung phụ thuộc vào thứ tự chính xác, nên khai báo một FileList tường minh hoặc chia từng phần thành các collection có thứ tự dễ kiểm soát.
+Collections are processed in the order declared in the XML; resources within each collection are processed in the order provided by that collection. If content depends on an exact order, declare an explicit FileList or split parts into collections with controllable ordering.
 
-FileList phù hợp với một danh sách hữu hạn, đã biết tên và thứ tự:
+FileList is suited for a finite list whose names and order are known:
 
 ~~~xml
 <filelist dir="sql"
           files="001-schema.sql,002-data.sql,003-indexes.sql"/>
 ~~~
 
-FileSet phù hợp với tập tệp được chọn theo pattern:
+FileSet is suited for a set of files selected by pattern:
 
 ~~~xml
 <fileset dir="sql">
@@ -216,11 +216,11 @@ FileSet phù hợp với tập tệp được chọn theo pattern:
 </fileset>
 ~~~
 
-Nếu thứ tự migration hoặc thứ tự các đoạn cấu hình quan trọng, không nên dựa vào thứ tự quét của FileSet. Hãy quy định thứ tự bằng tên có tiền tố số và/hoặc dùng FileList.
+If migration order or configuration fragment order matters, do not rely on FileSet scan order. Enforce order using numeric filename prefixes and/or a FileList.
 
-## 6. Dùng header, footer và filter chain khi cần
+## 6. Using Header, Footer, and Filter Chains When Needed
 
-Concat có thể thêm nội dung đầu và cuối thông qua các phần tử lồng **header** và **footer**. Điều này hữu ích khi tạo một tệp tổng hợp có phần tiêu đề hoặc phần kết thúc chung.
+Concat can prepend and append content via nested **header** and **footer** elements. This is useful when generating a combined file with a shared title or closing section.
 
 ~~~xml
 <concat destfile="build/combined-report.txt"
@@ -241,9 +241,9 @@ Concat có thể thêm nội dung đầu và cuối thông qua các phần tử 
 </concat>
 ~~~
 
-Nội dung header được ghi trước các resource, footer được ghi sau các resource. Thuộc tính **trim** điều khiển việc loại bỏ khoảng trắng ở đầu/cuối phần văn bản header/footer theo cấu hình. Khi cần biến đổi nội dung đầu vào trước khi ghép, có thể dùng filter chain hoặc filter set được hỗ trợ bởi task concat.
+Header content is written before the resources; footer content is written after the resources. The **trim** attribute controls stripping leading/trailing whitespace from the header/footer text as configured. When input content needs to be transformed prior to concatenation, you can use a filter chain or filter set supported by the concat task.
 
-Ví dụ, filter chain có thể chuẩn hóa hoặc biến đổi văn bản theo từng dòng:
+For example, a filter chain can normalize or transform text line by line:
 
 ~~~xml
 <concat destfile="build/normalized.txt" encoding="UTF-8">
@@ -256,37 +256,37 @@ Ví dụ, filter chain có thể chuẩn hóa hoặc biến đổi văn bản th
 </concat>
 ~~~
 
-Các bộ lọc có thể làm thay đổi nội dung, do đó cần dùng đúng với mục đích. Nếu chỉ cần ghép nguyên văn, không thêm filter chain hoặc filter set.
+Filters modify content, so use them intentionally. If you only need verbatim concatenation, do not add filter chains or filter sets.
 
-## 7. Cập nhật dấu thời gian bằng touch
+## 7. Updating Timestamps with `touch`
 
-Task **touch** cập nhật thời điểm sửa đổi cuối cùng (last modified time) của tệp. Nếu tệp chưa tồn tại, task tạo một tệp rỗng.
+The **touch** task updates the last modified time of a file. If the file does not yet exist, the task creates an empty file.
 
-Cú pháp đơn giản:
+Simple syntax:
 
 ~~~xml
 <touch file="build/generated.stamp"/>
 ~~~
 
-Lệnh này tạo tệp **generated.stamp** nếu chưa có; nếu đã tồn tại, nó cập nhật timestamp của tệp theo thời điểm hiện tại.
+This creates **generated.stamp** if it does not exist; if it already exists, it updates the file's timestamp to the current time.
 
-Có thể chỉ định thư mục cha được tạo tự động bằng **mkdirs="true"**:
+You can automatically create parent directories using **mkdirs="true"**:
 
 ~~~xml
 <touch file="build/markers/compile.stamp" mkdirs="true"/>
 ~~~
 
-Điều này hữu ích khi chỉ cần tạo marker file để ghi nhận một bước đã hoàn tất hoặc một trạng thái đã được xác lập.
+This is useful when you simply need a marker file to record that a step completed or a state was established.
 
-**Touch không thay đổi nội dung của tệp đã tồn tại.** Nó cập nhật metadata thời gian của filesystem. Tuy nhiên, nhiều công cụ build dựa vào timestamp để quyết định có cần chạy lại một bước hay không, nên việc thay đổi timestamp có thể ảnh hưởng đến hành vi incremental build.
+**Touch does not alter the content of an existing file.** It updates filesystem time metadata. However, many build tools rely on timestamps to decide whether to rerun a step, so changing timestamps can affect incremental build behavior.
 
-## 8. Chọn thời điểm bằng datetime hoặc millis
+## 8. Specifying a Time with `datetime` or `millis`
 
-Mặc định, touch dùng thời điểm hiện tại. Khi cần một timestamp xác định, có thể dùng thuộc tính **datetime** hoặc **millis**.
+By default, touch uses the current time. When you need a deterministic timestamp, you can use the **datetime** or **millis** attribute.
 
-### Dùng datetime
+### Using `datetime`
 
-**datetime** nhận một chuỗi ngày giờ; **pattern** xác định định dạng để phân tích chuỗi đó:
+**datetime** accepts a date/time string; **pattern** specifies the format for parsing that string:
 
 ~~~xml
 <touch file="build/release.marker"
@@ -294,24 +294,24 @@ Mặc định, touch dùng thời điểm hiện tại. Khi cần một timestam
        pattern="yyyy-MM-dd HH:mm:ss"/>
 ~~~
 
-Trong ví dụ, timestamp được đặt theo ngày giờ đã chỉ định. Pattern sử dụng cú pháp định dạng ngày giờ của Java SimpleDateFormat. Việc diễn giải timezone theo timezone mặc định của JVM nếu chuỗi không chứa thông tin múi giờ.
+In this example, the timestamp is set to the specified date and time. Pattern uses Java's `SimpleDateFormat` syntax. Timezone interpretation follows the JVM's default timezone if the string contains no timezone information.
 
-### Dùng millis
+### Using `millis`
 
-**millis** nhận số mili giây tính từ Unix epoch (01-01-1970 UTC):
+**millis** accepts milliseconds since the Unix epoch (01-01-1970 UTC):
 
 ~~~xml
 <touch file="build/fixed-time.marker"
        millis="1794475800000"/>
 ~~~
 
-Cách này hữu ích khi timestamp được cung cấp từ một hệ thống khác dưới dạng số. Cần bảo đảm giá trị có đơn vị mili giây, không phải giây.
+This is useful when a timestamp is supplied by another system as a number. Make sure the value is in milliseconds, not seconds.
 
-Không nên truyền đồng thời **datetime** và **millis** trong cùng một cấu hình. Hãy chọn một cách biểu diễn để tránh mơ hồ. Nếu không cần thời điểm cố định, để task dùng thời gian hiện tại sẽ đơn giản hơn.
+Do not pass both **datetime** and **millis** in the same configuration. Choose one representation to avoid ambiguity. If a fixed time is not needed, letting the task use the current time is simpler.
 
-## 9. Touch nhiều tệp bằng resource collection
+## 9. Touching Multiple Files with a Resource Collection
 
-Touch có thể nhận resource collection lồng bên trong để cập nhật timestamp cho một nhóm tệp. Ví dụ:
+Touch can accept nested resource collections to update timestamps across a group of files. Example:
 
 ~~~xml
 <touch>
@@ -321,7 +321,7 @@ Touch có thể nhận resource collection lồng bên trong để cập nhật 
 </touch>
 ~~~
 
-Ant cập nhật thời gian sửa đổi của các tệp được chọn trong FileSet. Có thể dùng include/exclude để giới hạn phạm vi:
+Ant updates the modification time of the files selected by the FileSet. You can use include/exclude to narrow the scope:
 
 ~~~xml
 <touch>
@@ -332,7 +332,7 @@ Ant cập nhật thời gian sửa đổi của các tệp được chọn trong
 </touch>
 ~~~
 
-Khi dùng timestamp cố định, có thể đặt thuộc tính trên task:
+When using a fixed timestamp, place the attributes on the task:
 
 ~~~xml
 <touch datetime="2026-11-12 09:30:00"
@@ -343,11 +343,11 @@ Khi dùng timestamp cố định, có thể đặt thuộc tính trên task:
 </touch>
 ~~~
 
-Cần thận trọng khi touch một tập tệp rộng. Việc cập nhật timestamp của nhiều tệp có thể khiến công cụ downstream nhận thấy chúng đã thay đổi và chạy lại công việc tương ứng, dù nội dung không đổi.
+Be cautious when touching a broad set of files. Updating the timestamps of many files can cause downstream tools to treat them as changed and rerun their work, even though file contents did not change.
 
-## 10. Kết hợp concat và touch trong một quy trình
+## 10. Combining `concat` and `touch` in One Workflow
 
-Một quy trình thường gặp là ghép nhiều đoạn văn bản thành một tệp tổng hợp, sau đó tạo marker để biểu thị bước tổng hợp đã hoàn tất.
+A common workflow is concatenating multiple text fragments into one combined file, then creating a marker indicating the assembly step has finished.
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -363,7 +363,7 @@ Một quy trình thường gặp là ghép nhiều đoạn văn bản thành m�
     </target>
 
     <target name="assemble" depends="prepare"
-            description="Ghép tài liệu và ghi marker hoàn tất">
+            description="Concatenate documentation and write completion marker">
 
         <concat destfile="${combined.file}"
                 encoding="UTF-8"
@@ -382,33 +382,33 @@ Một quy trình thường gặp là ghép nhiều đoạn văn bản thành m�
 </project>
 ~~~
 
-Khi chạy **ant assemble**:
+When running **ant assemble**:
 
-1. Target **prepare** tạo thư mục build.
-2. Task **concat** đọc ba tệp theo đúng thứ tự đã khai báo.
-3. Nội dung được đọc và ghi bằng UTF-8; nếu một phần không có newline cuối, task bổ sung theo cấu hình.
-4. Tệp **guide.txt** được tạo hoặc ghi đè.
-5. Task **touch** tạo hoặc cập nhật **guide.stamp** sau khi concat hoàn tất.
-6. Thông điệp được in để người dùng biết đầu ra và marker đã được cập nhật.
+1. The **prepare** target creates the build directory.
+2. The **concat** task reads the three files in the exact declared order.
+3. Content is read and written using UTF-8; if a part lacks a trailing newline, the task adds one as configured.
+4. The **guide.txt** file is created or overwritten.
+5. The **touch** task creates or updates **guide.stamp** after concat finishes.
+6. Messages are printed to inform the user that the output and marker have been updated.
 
-Marker là một tệp riêng, không chứa nội dung tài liệu. Nó chỉ ghi nhận thời điểm task touch được thực hiện. Nếu concat thất bại, các task phía sau trong cùng target thông thường không chạy, do đó marker không được cập nhật như thể bước ghép đã thành công.
+The marker is a separate file containing no documentation content. It only records when the touch task ran. If concat fails, subsequent tasks in the same target normally do not run, so the marker is not updated as though the concatenation had succeeded.
 
-## 11. Timestamp và incremental build
+## 11. Timestamps and Incremental Builds
 
-Nhiều công cụ xác định đầu vào đã cũ hay chưa bằng cách so sánh thời gian sửa đổi. Ví dụ, nếu tệp nguồn mới hơn tệp đầu ra, công cụ có thể tạo lại đầu ra.
+Many tools determine whether inputs are stale by comparing modification times. For example, if a source file is newer than an output file, the tool may regenerate the output.
 
-Touch có thể tác động đến so sánh đó:
+Touch can influence that comparison:
 
-- Touch tệp nguồn làm timestamp của nó mới hơn, có thể khiến bước xử lý downstream chạy lại.
-- Touch tệp đầu ra có thể làm nó trông mới hơn các nguồn, khiến công cụ dựa trên timestamp bỏ qua việc tái tạo.
-- Touch marker sau khi tạo artifact có thể giúp một bước khác biết lần chạy gần nhất đã hoàn thành.
-- Touch timestamp về một thời điểm quá khứ hoặc tương lai có thể làm sai lệch kết quả so sánh.
+- Touching a source file makes its timestamp newer, which can trigger downstream steps to rerun.
+- Touching an output file can make it appear newer than the sources, causing timestamp-based tools to skip regeneration.
+- Touching a marker after generating an artifact can tell another step that the latest run completed.
+- Setting timestamps to a past or future time can skew comparisons.
 
-Vì vậy, không nên dùng touch để che giấu đầu ra lỗi thời. Marker chỉ có ý nghĩa khi nó được cập nhật sau khi công việc tạo đầu ra thành công và quy tắc incremental build thực sự dùng marker đó.
+Therefore, do not use touch to mask stale outputs. A marker is meaningful only when updated after output generation succeeds and when incremental build rules actually consult that marker.
 
-Nếu cần quyết định một đầu ra có còn mới so với nhiều tệp nguồn hay không, hãy cân nhắc task **uptodate** hoặc cơ chế phụ thuộc thích hợp. Touch chỉ thay đổi timestamp; nó không tự so sánh nội dung hoặc phát hiện tệp nào đã thay đổi.
+If you need to decide whether an output is still up to date relative to multiple source files, consider the **uptodate** task or an appropriate dependency mechanism. Touch only changes timestamps; it does not compare contents or detect which files changed.
 
-Ví dụ, **uptodate** có thể đặt property khi tệp đích không cũ hơn các tệp nguồn:
+For example, **uptodate** can set a property when the target file is no older than the source files:
 
 ~~~xml
 <uptodate property="guide.current"
@@ -419,32 +419,31 @@ Ví dụ, **uptodate** có thể đặt property khi tệp đích không cũ hơ
 </uptodate>
 ~~~
 
-Sau đó có thể dùng property để quyết định target có cần chạy hay không. Hãy thiết kế marker và điều kiện cập nhật đồng nhất để không bỏ qua thay đổi thực sự của nguồn.
+You can then use the property to decide whether a target needs to run. Design markers and update conditions consistently so real source changes are never skipped.
 
-## 12. Các lỗi thường gặp và cách xử lý
+## 12. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Nội dung hai tệp dính trên cùng một dòng | Tệp trước không có newline cuối | Dùng **fixlastline="true"** hoặc chuẩn hóa nguồn |
-| Ký tự tiếng Việt bị lỗi | Encoding đầu vào hoặc đầu ra không đúng | Khai báo **encoding** và **outputencoding** phù hợp, thường là UTF-8 |
-| Kết quả ghép thay đổi thứ tự | Dùng FileSet trong khi thứ tự resource không được quy định rõ | Dùng FileList với thứ tự tường minh |
-| Nội dung cũ vẫn còn ở cuối tệp | Dùng **append="true"** qua nhiều lần build | Dùng chế độ ghi đè nếu cần tái tạo đầu ra |
-| Tệp nhị phân bị hỏng | Ghép như văn bản hoặc chuẩn hóa line ending | Dùng **binary="true"** nếu định dạng cho phép nối byte |
-| Touch không tạo được tệp | Thư mục cha chưa tồn tại hoặc đường dẫn/quyền ghi không hợp lệ | Tạo thư mục trước hoặc dùng **mkdirs="true"**; kiểm tra quyền |
-| Bước build khác chạy lại bất thường | Timestamp bị cập nhật không đúng thời điểm | Kiểm tra nơi dùng touch và logic so sánh timestamp |
-| Marker mới hơn nhưng artifact không hợp lệ | Marker được cập nhật trước khi xác nhận bước tạo artifact thành công | Chỉ touch marker sau khi task tạo đầu ra hoàn tất |
+| Contents of two files stick together on one line | Previous file lacks a trailing newline | Use **fixlastline="true"** or normalize sources |
+| Vietnamese characters are corrupted | Incorrect input or output encoding | Declare appropriate **encoding** and **outputencoding**, typically UTF-8 |
+| Concatenation output changes order | Using a FileSet when resource order is unspecified | Use a FileList with an explicit order |
+| Old content remains at the end of the file | **append="true"** used across multiple builds | Use overwrite mode when reproducing output |
+| Binary file is corrupted | Concatenated as text or line endings normalized | Use **binary="true"** if the format permits byte concatenation |
+| Touch fails to create file | Parent directory does not exist or invalid path/write permissions | Create the directory first or use **mkdirs="true"**; verify permissions |
+| Another build step reruns unexpectedly | Timestamp updated at the wrong time | Check where touch is used and timestamp comparison logic |
+| Marker is newer while artifact is invalid | Marker updated before confirming artifact generation succeeded | Only touch the marker after the output-generating task finishes |
 
-## 13. Nguyên tắc sử dụng
+## 13. Usage Guidelines
 
-- Dùng **concat** để ghép nội dung từ các resource collection vào một tệp đầu ra.
-- Dùng **FileList** khi thứ tự ghép có ý nghĩa; dùng **FileSet** khi cần chọn theo pattern.
-- Chỉ bật **append** khi muốn tích lũy nội dung giữa nhiều lượt chạy.
-- Chỉ định encoding rõ ràng cho văn bản đa ngôn ngữ và chọn line ending phù hợp.
-- Dùng **fixlastline** để tránh các đoạn văn bản bị dính nhau khi nguồn không có newline cuối.
-- Chỉ dùng **binary** khi định dạng dữ liệu cho phép nối byte trực tiếp.
-- Dùng **touch** để tạo marker hoặc cập nhật timestamp; nhớ rằng nội dung tệp hiện có không bị thay đổi.
-- Cập nhật marker sau khi bước tạo đầu ra thành công và tránh thay đổi timestamp nguồn một cách tùy tiện.
-- Dùng **uptodate** hoặc cơ chế kiểm tra đầu vào/đầu ra khi cần quyết định có phải chạy lại build hay không.
+- Use **concat** to merge content from resource collections into one output file.
+- Use **FileList** when concatenation order matters; use **FileSet** when selecting by pattern.
+- Only enable **append** when accumulating content across multiple runs.
+- Specify encodings explicitly for multilingual text and choose appropriate line endings.
+- Use **fixlastline** to prevent text sections from running together when sources lack trailing newlines.
+- Only use **binary** when the data format permits direct byte concatenation.
+- Use **touch** to create markers or update timestamps; remember existing file content is not altered.
+- Update markers after output generation succeeds and avoid arbitrarily modifying source timestamps.
+- Use **uptodate** or input/output checks when deciding whether to rerun a build.
 
-Concat và Touch bổ sung cho nhau trong quy trình xử lý tệp: concat tạo nội dung tổng hợp từ các phần đầu vào, còn touch ghi nhận mốc thời gian của tệp hoặc nhóm tệp. Khi kiểm soát thứ tự resource, encoding, line ending và thời điểm cập nhật marker, build Ant sẽ tạo đầu ra dễ dự đoán và phối hợp tốt hơn với các bước build dựa trên timestamp.
-
+Concat and Touch complement each other in file-processing workflows: concat produces combined content from input parts, while touch records timestamps for a file or group of files. By controlling resource order, encoding, line endings, and when markers are updated, Ant builds produce predictable outputs and integrate better with timestamp-based build steps.

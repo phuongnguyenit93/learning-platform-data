@@ -1,38 +1,38 @@
-# Cây AVL: chiều cao và hệ số cân bằng
+# AVL Trees: Height and Balance Factor
 
-## 1. Vì sao cây tìm kiếm cần tự cân bằng?
+## 1. Why Do Search Trees Need Self-Balancing?
 
-Cây tìm kiếm nhị phân (**Binary Search Tree — BST**) lưu khóa theo quan hệ thứ tự. Khi tìm một khóa, ta so sánh với nút hiện tại rồi đi sang cây con trái hoặc phải. Nếu cây có hình dạng cân đối, mỗi bước có thể loại bỏ một phần đáng kể vùng tìm kiếm.
+A binary search tree (**Binary Search Tree — BST**) stores keys according to an ordering relation. When searching for a key, we compare against the current node and branch into the left or right subtree. If the tree has a balanced shape, each step can eliminate a substantial portion of the search space.
 
-Nhưng BST thông thường không tự bảo đảm hình dạng đó. Chèn lần lượt các khóa tăng dần như `10, 20, 30, 40, 50` có thể tạo thành một chuỗi nghiêng về phải. Khi ấy, tìm kiếm gần như phải đi qua từng nút.
+However, a plain BST does not guarantee that shape on its own. Inserting ascending keys such as `10, 20, 30, 40, 50` sequentially can produce a chain leaning to the right. Searching then has to step through nearly every node.
 
-**Cây AVL** là một BST tự cân bằng. Ngoài bất biến thứ tự của BST, nó giữ thêm bất biến về chiều cao: tại mỗi nút, chiều cao hai cây con chỉ được chênh nhau tối đa một. Nếu một lần chèn hoặc xóa làm bất biến bị phá vỡ, thuật toán dùng các **phép xoay** để phục hồi.
+An **AVL tree** is a self-balancing BST. In addition to the BST ordering invariant, it maintains a height invariant: at every node, the heights of its two subtrees may differ by at most one. If an insertion or deletion breaks the invariant, the algorithm uses **rotations** to restore it.
 
-Bài học tập trung vào hai đại lượng cốt lõi:
+This lesson focuses on two core quantities:
 
-- **Chiều cao** (*height*): độ dài đường đi dài nhất từ một nút xuống lá.
-- **Hệ số cân bằng** (*balance factor*): chênh lệch chiều cao giữa cây con trái và phải.
+- **Height**: the length of the longest path from a node down to a leaf.
+- **Balance factor**: the height difference between the left and right subtrees.
 
-Trong chương **Cây tìm kiếm cân bằng** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**, hai đại lượng này giải thích vì sao AVL giữ được thao tác theo khóa ở mức logarithm. Chúng cũng cho thấy cách một cấu trúc dữ liệu duy trì bất biến sau cập nhật, tương tự cách mảng, danh sách liên kết, stack, queue, bảng băm, heap và đồ thị cần bảo toàn quy tắc riêng.
+In the **Balanced Search Trees** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, these two quantities explain why AVL keeps key-based operations logarithmic. They also illustrate how a data structure preserves invariants after updates, much as arrays, linked lists, stacks, queues, hash tables, heaps, and graphs must uphold their own rules.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you can:**
 
-1. Tính chiều cao và hệ số cân bằng của từng nút theo một quy ước nhất quán.
-2. Phát biểu điều kiện AVL tại mọi nút trong cây.
-3. Giải thích vì sao điều kiện AVL giới hạn chiều cao ở `O(log n)`.
-4. Nhận diện bốn trường hợp mất cân bằng LL, RR, LR và RL.
-5. Theo dõi việc cập nhật chiều cao trước và sau phép xoay.
-6. Phân tích chi phí tìm kiếm, chèn, xóa và bộ nhớ phụ của AVL.
+1. Compute the height and balance factor of every node under a consistent convention.
+2. State the AVL condition at every node in a tree.
+3. Explain why the AVL condition bounds height to `O(log n)`.
+4. Identify the four imbalance cases: LL, RR, LR, and RL.
+5. Trace height updates before and after rotations.
+6. Analyze the cost of AVL search, insertion, deletion, and auxiliary space.
 
-## 2. Quy ước chiều cao phải được xác định trước
+## 2. Height Convention Must Be Defined First
 
-Trong bài này, chiều cao được tính bằng **số cạnh** trên đường dài nhất từ nút tới một lá:
+In this lesson, height is measured by the **number of edges** on the longest path from a node to a leaf:
 
-- Cây rỗng có chiều cao `-1`.
-- Nút lá có chiều cao `0`.
-- Nút có con có chiều cao bằng `1 + max(height(left), height(right))`.
+- An empty tree has height `-1`.
+- A leaf node has height `0`.
+- A node with children has height `1 + max(height(left), height(right))`.
 
-Ta định nghĩa:
+We define:
 
 \[
 h(\varnothing)=-1
@@ -42,83 +42,83 @@ h(\varnothing)=-1
 \boxed{h(v)=1+\max(h(v.left),h(v.right))}
 \]
 
-Với quy ước này, cây chỉ có một nút có chiều cao 0; cây có gốc nối tới một lá bằng một cạnh có chiều cao 1.
+Under this convention, a single-node tree has height 0; a tree whose root connects to a leaf by one edge has height 1.
 
-Ví dụ:
+Examples:
 
 ```text
-Cây rỗng:       chiều cao = -1
+Empty tree:     height = -1
 
-    A           chiều cao = 0
+    A           height = 0
 
-    A           chiều cao = 1
+    A           height = 1
    /
   B
 
-    A           chiều cao = 2
+    A           height = 2
    /
   B
  /
 C
 ```
 
-Một số tài liệu dùng chiều cao tính bằng **số nút**: cây rỗng bằng 0, nút lá bằng 1. Khi đó mọi chiều cao của cây không rỗng tăng thêm 1, nhưng **hiệu hai chiều cao** không đổi. Vì hệ số cân bằng là hiệu chiều cao, điều kiện AVL không phụ thuộc vào việc chọn quy ước cạnh hay nút, miễn là dùng nhất quán.
+Some references measure height by **number of nodes**: empty tree is 0, leaf node is 1. Every non-empty tree height then increases by 1, but the **difference between two heights** stays unchanged. Since the balance factor is a height difference, the AVL condition does not depend on choosing the edge or node convention, provided it is used consistently.
 
-### 2.1. Tính chiều cao từ dưới lên
+### 2.1. Computing Height Bottom-Up
 
-Để tính chiều cao của một nút, phải biết chiều cao hai cây con trước:
+To compute a node's height, you must know the heights of its two subtrees first:
 
 ```text
 HEIGHT(node):
-    nếu node rỗng:
-        trả về -1
+    if node is empty:
+        return -1
     left_h  = HEIGHT(node.left)
     right_h = HEIGHT(node.right)
     node.height = 1 + max(left_h, right_h)
-    trả về node.height
+    return node.height
 ```
 
-Đây là cách tính theo thứ tự **postorder**: xử lý các con trước, sau đó mới tính nút cha. Mỗi nút chỉ cần đọc chiều cao hai con và thực hiện một phép max.
+This is a **postorder** computation: process the children first, then compute the parent. Each node only reads the heights of its two children and takes a maximum.
 
-Trong một AVL được cập nhật đúng, chiều cao thường được **lưu ngay trong nút** để không phải duyệt lại toàn bộ cây mỗi khi tính hệ số cân bằng. Sau khi thay đổi con hoặc xoay, ta cập nhật metadata trên đường đi ngược lên.
+In a properly maintained AVL tree, height is usually **stored directly in each node** so you do not have to traverse the entire tree every time you compute a balance factor. After modifying a child or rotating, you update metadata on the path back upward.
 
-## 3. Hệ số cân bằng (balance factor)
+## 3. Balance Factor
 
-Trong bài, ta chọn quy ước:
+In this lesson, we adopt the convention:
 
 \[
 \boxed{BF(v)=h(v.left)-h(v.right)}
 \]
 
-Nghĩa là:
+This means:
 
-- `BF = +1`: cây con trái cao hơn cây con phải một cạnh.
-- `BF = 0`: hai cây con có cùng chiều cao.
-- `BF = -1`: cây con phải cao hơn cây con trái một cạnh.
+- `BF = +1`: the left subtree is taller than the right subtree by one edge.
+- `BF = 0`: both subtrees have the same height.
+- `BF = -1`: the right subtree is taller than the left subtree by one edge.
 
-Một số tài liệu định nghĩa `BF = height(right) - height(left)`, tức dấu ngược lại. Cả hai quy ước đều hợp lệ; điều quan trọng là **không trộn công thức với tên trường hợp xoay của hai quy ước**.
+Some references define `BF = height(right) - height(left)`, reversing the sign. Both conventions are valid; what matters is **not mixing the formula of one convention with the rotation-case table of the other**.
 
-### 3.1. Điều kiện cân bằng AVL
+### 3.1. AVL Balance Condition
 
-Một nút được cân bằng khi:
+A node is balanced when:
 
 \[
 |BF(v)|\le 1.
 \]
 
-Một cây là AVL khi điều kiện trên đúng **tại mọi nút**, đồng thời cây vẫn thỏa bất biến thứ tự BST.
+A tree is an AVL tree when that condition holds **at every node**, while the tree also satisfies the BST ordering invariant.
 
-Vì vậy:
+Therefore:
 
-- BF thuộc `{-1, 0, +1}`: nút cân bằng.
-- `BF = +2`: cây con trái cao hơn quá nhiều.
-- `BF = -2`: cây con phải cao hơn quá nhiều.
+- BF in `{-1, 0, +1}`: balanced node.
+- `BF = +2`: left subtree is too tall.
+- `BF = -2`: right subtree is too tall.
 
-Trong một lần chèn vào AVL hợp lệ, nút mất cân bằng đầu tiên thường có `BF = +2` hoặc `BF = -2`. Khi xóa, độ cao cây con có thể giảm; thuật toán cũng phải kiểm tra và phục hồi các nút tổ tiên.
+During an insertion into a valid AVL tree, the first unbalanced node typically has `BF = +2` or `BF = -2`. During deletion, a subtree's height can decrease; the algorithm must also inspect and repair ancestor nodes.
 
-### 3.2. Ví dụ tính chiều cao và BF
+### 3.2. Example of Computing Height and BF
 
-Xét cây:
+Consider the tree:
 
 ```text
               30
@@ -128,9 +128,9 @@ Xét cây:
         10    25
 ```
 
-Tính từ lá lên:
+Computing from leaves upward:
 
-| Nút | Chiều cao trái | Chiều cao phải | Chiều cao nút | BF = trái − phải |
+| Node | Left height | Right height | Node height | BF = left − right |
 | --- | ---: | ---: | ---: | ---: |
 | `10` | -1 | -1 | 0 | 0 |
 | `25` | -1 | -1 | 0 | 0 |
@@ -138,26 +138,26 @@ Tính từ lá lên:
 | `20` | 0 | 0 | 1 | 0 |
 | `30` | 1 | 0 | 2 | +1 |
 
-Mọi nút có `|BF| ≤ 1`, nên cây thỏa điều kiện cân bằng AVL.
+Every node has `|BF| ≤ 1`, so the tree satisfies the AVL balance condition.
 
-**Lưu ý:** BF của một nút không phải là số con, cũng không phải số nút ở mỗi phía. Nó chỉ là **hiệu chiều cao** của hai cây con.
+**Note:** A node's BF is neither its child count nor the number of nodes on each side. It is strictly the **height difference** between its two subtrees.
 
-## 4. Vì sao AVL giữ chiều cao logarithm?
+## 4. Why Does AVL Keep Height Logarithmic?
 
-Điều kiện cân bằng cục bộ giới hạn mức độ một nhánh có thể dài hơn nhánh còn lại. Để tìm chiều cao lớn nhất có thể với `n` nút, ta xét trường hợp cây AVL có **ít nút nhất ở một chiều cao cho trước**.
+The local balance condition limits how much longer one branch can be than the other. To find the maximum possible height for `n` nodes, we consider the AVL tree with the **fewest nodes for a given height**.
 
-Gọi `N(h)` là số nút tối thiểu của một cây AVL có chiều cao đúng `h` theo số cạnh.
+Let `N(h)` be the minimum number of nodes in an AVL tree of exact height `h` measured in edges.
 
-### 4.1. Công thức truy hồi số nút tối thiểu
+### 4.1. Recurrence for Minimum Node Count
 
-Với chiều cao `h`:
+For height `h`:
 
-- Một cây rỗng có chiều cao `-1`, chứa 0 nút.
-- Cây có chiều cao 0 cần ít nhất một nút.
-- Để gốc có chiều cao `h`, cây con cao nhất phải có chiều cao `h-1`.
-- Vì AVL, cây con còn lại phải cao ít nhất `h-2`.
+- An empty tree has height `-1` and contains 0 nodes.
+- A tree of height 0 needs at least one node.
+- For the root to have height `h`, the taller subtree must have height `h-1`.
+- By the AVL property, the other subtree must have height at least `h-2`.
 
-Do đó:
+Thus:
 
 \[
 N(-1)=0,\qquad N(0)=1
@@ -167,9 +167,9 @@ N(-1)=0,\qquad N(0)=1
 \boxed{N(h)=1+N(h-1)+N(h-2)\quad (h\ge1)}
 \]
 
-Các giá trị đầu:
+Initial values:
 
-| `h` | `N(h)` tối thiểu |
+| `h` | Minimum `N(h)` |
 | ---: | ---: |
 | -1 | 0 |
 | 0 | 1 |
@@ -181,36 +181,36 @@ Các giá trị đầu:
 | 6 | 33 |
 | 7 | 54 |
 
-Ví dụ một cây AVL cao 4 cạnh cần ít nhất 12 nút. Nếu chỉ có 7 nút, chiều cao tối đa là 3 cạnh.
+For example, an AVL tree of height 4 edges needs at least 12 nodes. With only 7 nodes, the maximum possible height is 3 edges.
 
-### 4.2. Liên hệ với dãy Fibonacci
+### 4.2. Connection to the Fibonacci Sequence
 
-Đặt dãy Fibonacci:
+Define the Fibonacci sequence:
 
 \[
 F_0=0,\quad F_1=1,\quad F_k=F_{k-1}+F_{k-2}.
 \]
 
-Từ công thức truy hồi của `N(h)`, ta có:
+From the recurrence for `N(h)`, we have:
 
 \[
 \boxed{N(h)=F_{h+3}-1}.
 \]
 
-Dãy Fibonacci tăng theo hàm mũ với cơ số vàng `φ ≈ 1.618`. Vì `n` phải ít nhất bằng `N(h)`, chiều cao `h` chỉ có thể tăng theo logarithm của số nút:
+The Fibonacci sequence grows exponentially with the golden ratio base `φ ≈ 1.618`. Because `n` must be at least `N(h)`, the height `h` can only grow logarithmically with the number of nodes:
 
 \[
 \boxed{h=O(\log n)}.
 \]
 
-Đây là nền tảng toán học của bảo đảm AVL. Cây không cần hoàn hảo hoặc có mọi lá ở cùng độ sâu; chỉ cần điều kiện chênh chiều cao tại từng nút được duy trì.
+This is the mathematical foundation of the AVL guarantee. The tree does not need to be perfect or have all leaves at the same depth; maintaining the height-difference condition at each node suffices.
 
-### 4.3. Điều kiện AVL mạnh hơn việc “gốc nhìn cân”
+### 4.3. The AVL Condition Is Stronger Than "The Root Looks Balanced"
 
-Một cây có gốc cân bằng nhưng một cây con sâu bên trong mất cân bằng vẫn **không phải AVL**.
+A tree whose root looks balanced while a deep internal subtree is unbalanced is still **not an AVL tree**.
 
 ```text
-Ví dụ minh họa:
+Illustrative example:
 
                  50
                /    \
@@ -222,23 +222,23 @@ Ví dụ minh họa:
        /          /          \
       2          60           97
 
-Hai cây con của 50 đều cao 3 cạnh, nên BF(50) = 0.
-Nhưng các nút sâu trên nhánh trái và phải có thể mất cân bằng.
+Both subtrees of 50 have height 3 edges, so BF(50) = 0.
+Yet deep nodes on the left and right branches may be unbalanced.
 ```
 
-Phải kiểm tra `|BF(v)| ≤ 1` cho **từng nút**, không chỉ gốc. Một cây có chiều cao nhỏ ở gốc nhưng cây con vi phạm vẫn không thỏa định nghĩa AVL.
+You must check `|BF(v)| ≤ 1` for **every node**, not just the root. A tree with small height difference at the root but a violating subtree still fails the AVL definition.
 
-## 5. Lưu chiều cao trong mỗi nút
+## 5. Storing Height in Each Node
 
-Để tính BF nhanh, một nút AVL thường lưu:
+To compute BF quickly, an AVL node typically stores:
 
-- `key`: khóa.
-- `left`, `right`: liên kết tới hai cây con.
-- `height`: chiều cao hiện tại của nút.
+- `key`: the key.
+- `left`, `right`: links to the two subtrees.
+- `height`: the current height of the node.
 
-Có thể lưu thêm `parent`, `size`, hoặc metadata khác nếu ứng dụng cần, nhưng mỗi trường bổ sung làm tăng bộ nhớ và yêu cầu cập nhật sau phép xoay.
+Additional fields such as `parent`, `size`, or other metadata may be stored if needed by the application, though each extra field increases memory usage and requires updating after rotations.
 
-Ví dụ lớp Python:
+Python class example:
 
 ```python
 class AVLNode:
@@ -246,7 +246,7 @@ class AVLNode:
         self.key = key
         self.left = None
         self.right = None
-        self.height = 0  # Nút lá cao 0 theo số cạnh.
+        self.height = 0  # A leaf node has height 0 by edge count.
 
 
 def node_height(node):
@@ -266,37 +266,37 @@ def balance_factor(node):
     return node_height(node.left) - node_height(node.right)
 ```
 
-Các hàm `node_height` và `balance_factor` đều chạy `O(1)` vì chiều cao đã được lưu. Nếu thay `node_height` bằng một hàm duyệt toàn cây con để tính lại chiều cao, việc kiểm tra cân bằng ở nhiều nút có thể tốn thời gian lớn hơn đáng kể.
+Both `node_height` and `balance_factor` run in `O(1)` because height is stored. If you replaced `node_height` with a traversal of the entire subtree to recompute height, checking balance across many nodes would become substantially slower.
 
-### 5.1. Bất biến metadata
+### 5.1. Metadata Invariant
 
-Ngoài bất biến BST và cân bằng, mỗi nút phải giữ đúng:
+Beyond the BST and balance invariants, every node must preserve:
 
 \[
 node.height=1+\max(h(node.left),h(node.right)).
 \]
 
-Một cây có BF đúng nhưng trường `height` bị cũ vẫn có thể khiến lần cập nhật tiếp theo chọn sai phép xoay. Vì vậy, **chiều cao lưu trong nút là một phần của trạng thái phải được bảo toàn**.
+A tree with valid BFs yet a stale `height` field can cause subsequent updates to select the wrong rotation. Therefore, **the height stored in each node is part of the state that must be preserved**.
 
-## 6. Bốn trường hợp mất cân bằng
+## 6. Four Imbalance Cases
 
-Khi một nút `z` có `|BF(z)| = 2`, ta xem hướng của nhánh cao hơn và hướng mà lần cập nhật làm cây con đó cao lên. Có bốn trường hợp:
+When a node `z` has `|BF(z)| = 2`, we inspect the direction of the taller branch and the direction in which the update made that subtree taller. There are four cases:
 
-| Trường hợp | Hình dạng | Cách phục hồi |
+| Case | Shape | Recovery |
 | --- | --- | --- |
-| LL | Trái của trái | Xoay phải tại `z` |
-| RR | Phải của phải | Xoay trái tại `z` |
-| LR | Phải của trái | Xoay trái tại con trái, rồi xoay phải tại `z` |
-| RL | Trái của phải | Xoay phải tại con phải, rồi xoay trái tại `z` |
+| LL | Left of left | Right-rotate at `z` |
+| RR | Right of right | Left-rotate at `z` |
+| LR | Right of left | Left-rotate at left child, then right-rotate at `z` |
+| RL | Left of right | Right-rotate at right child, then left-rotate at `z` |
 
-Tên LL/RR/LR/RL mô tả **đường đi từ nút mất cân bằng tới vùng vừa thay đổi** trong trường hợp chèn. Với xóa, việc chọn trường hợp còn phải xét BF của con, kể cả khi BF con bằng 0.
+The names LL/RR/LR/RL describe **the path from the unbalanced node to the modified region** in the insertion case. For deletion, selecting the case also requires examining the child's BF, including when the child's BF is 0.
 
-## 7. Trường hợp LL: xoay phải
+## 7. LL Case: Right Rotation
 
-Chèn các khóa `30, 20, 10` vào BST thường:
+Insert keys `30, 20, 10` into a plain BST:
 
 ```text
-Trước khi cân bằng:
+Before rebalancing:
 
        30
       /
@@ -307,10 +307,10 @@ Trước khi cân bằng:
 BF(30) = +2
 ```
 
-Nhánh trái của nút trái cao lên. Ta **xoay phải tại 30**:
+The left branch of the left child grew taller. We **right-rotate at 30**:
 
 ```text
-Sau xoay phải:
+After right rotation:
 
        20
       /  \
@@ -319,9 +319,9 @@ Sau xoay phải:
 BF(20) = 0
 ```
 
-Nút `20` trở thành gốc cây con. Thứ tự inorder vẫn là `10, 20, 30`, nên bất biến BST được giữ.
+Node `20` becomes the subtree root. The inorder sequence remains `10, 20, 30`, so the BST invariant is preserved.
 
-### 7.1. Cấu trúc xoay phải tổng quát
+### 7.1. General Right Rotation Structure
 
 ```text
         z                 y
@@ -330,23 +330,23 @@ Nút `20` trở thành gốc cây con. Thứ tự inorder vẫn là `10, 20, 30`
      / \                   / \
     T1 T3                 T3 T4
 
-Trước: y là con trái của z.
-Sau:   z trở thành con phải của y.
-       T3 chuyển thành con trái của z.
+Before: y is left child of z.
+After:  z becomes right child of y.
+        T3 moves to become left child of z.
 ```
 
-`T1, T3, T4` đại diện các cây con có thứ tự khóa phù hợp. Cây con `T3` được chuyển vị trí nhưng thứ tự toàn cục vẫn là:
+`T1, T3, T4` represent subtrees with compatible key ordering. Subtree `T3` changes position, yet the global ordering remains:
 
 \[
 T1 < y < T3 < z < T4.
 \]
 
-## 8. Trường hợp RR: xoay trái
+## 8. RR Case: Left Rotation
 
-Chèn `10, 20, 30`:
+Insert `10, 20, 30`:
 
 ```text
-Trước:
+Before:
 
    10
      \
@@ -357,17 +357,17 @@ Trước:
 BF(10) = -2
 ```
 
-Xoay trái tại `10`:
+Left-rotate at `10`:
 
 ```text
-Sau:
+After:
 
        20
       /  \
      10   30
 ```
 
-Cấu trúc tổng quát:
+General structure:
 
 ```text
     z                     y
@@ -376,15 +376,15 @@ Cấu trúc tổng quát:
      / \               / \
     T3 T4             T1 T3
 
-Thứ tự khóa vẫn là T1 < z < T3 < y < T4.
+Key order remains T1 < z < T3 < y < T4.
 ```
 
-## 9. Trường hợp LR: xoay trái rồi xoay phải
+## 9. LR Case: Left Rotation Then Right Rotation
 
-Chèn `30, 10, 20`:
+Insert `30, 10, 20`:
 
 ```text
-Trước:
+Before:
 
        30
       /
@@ -396,13 +396,13 @@ BF(30) = +2
 BF(10) = -1
 ```
 
-Nhánh trái của `30` cao, nhưng phần cao nằm ở **bên phải của nút con trái**. Xoay phải trực tiếp sẽ không đưa cây về cân bằng. Ta thực hiện hai bước:
+The left branch of `30` is taller, but the tall part lies on the **right side of the left child**. Rotating right directly will not bring the tree back into balance. We perform two steps:
 
-1. Xoay trái tại nút `10`.
-2. Xoay phải tại nút `30`.
+1. Left-rotate at node `10`.
+2. Right-rotate at node `30`.
 
 ```text
-Bước 1: xoay trái tại 10
+Step 1: left-rotate at 10
 
        30
       /
@@ -410,19 +410,19 @@ Bước 1: xoay trái tại 10
     /
    10
 
-Bước 2: xoay phải tại 30
+Step 2: right-rotate at 30
 
        20
       /  \
      10   30
 ```
 
-## 10. Trường hợp RL: xoay phải rồi xoay trái
+## 10. RL Case: Right Rotation Then Left Rotation
 
-Chèn `10, 30, 20`:
+Insert `10, 30, 20`:
 
 ```text
-Trước:
+Before:
 
    10
      \
@@ -434,13 +434,13 @@ BF(10) = -2
 BF(30) = +1
 ```
 
-Nhánh phải của `10` cao, nhưng phần cao nằm ở **bên trái của nút con phải**. Thực hiện:
+The right branch of `10` is taller, but the tall part lies on the **left side of the right child**. Perform:
 
-1. Xoay phải tại nút `30`.
-2. Xoay trái tại nút `10`.
+1. Right-rotate at node `30`.
+2. Left-rotate at node `10`.
 
 ```text
-Bước 1: xoay phải tại 30
+Step 1: right-rotate at 30
 
    10
      \
@@ -448,53 +448,53 @@ Bước 1: xoay phải tại 30
         \
          30
 
-Bước 2: xoay trái tại 10
+Step 2: left-rotate at 10
 
        20
       /  \
      10   30
 ```
 
-### 10.1. Bảng nhận diện nhanh
+### 10.1. Quick Identification Table
 
-Theo quy ước `BF = height(left) - height(right)`:
+Under the convention `BF = height(left) - height(right)`:
 
-| Điều kiện tại `z` | Điều kiện ở con cao hơn | Trường hợp | Xử lý |
+| Condition at `z` | Condition at taller child | Case | Action |
 | --- | --- | --- | --- |
-| `BF(z) = +2` | `BF(z.left) >= 0` | LL (khi chèn) | Xoay phải `z` |
-| `BF(z) = +2` | `BF(z.left) < 0` | LR | Xoay trái con trái, xoay phải `z` |
-| `BF(z) = -2` | `BF(z.right) <= 0` | RR (khi chèn) | Xoay trái `z` |
-| `BF(z) = -2` | `BF(z.right) > 0` | RL | Xoay phải con phải, xoay trái `z` |
+| `BF(z) = +2` | `BF(z.left) >= 0` | LL (on insert) | Right-rotate `z` |
+| `BF(z) = +2` | `BF(z.left) < 0` | LR | Left-rotate left child, right-rotate `z` |
+| `BF(z) = -2` | `BF(z.right) <= 0` | RR (on insert) | Left-rotate `z` |
+| `BF(z) = -2` | `BF(z.right) > 0` | RL | Right-rotate right child, left-rotate `z` |
 
-Trong thao tác **chèn**, khóa mới có thể được dùng để xác định đường LL/RR/LR/RL. Cách tổng quát hơn là nhìn BF của nút con như bảng trên. Trong **xóa**, điều kiện bằng 0 ở con là trường hợp có thể xảy ra và cần được xử lý đúng.
+During **insertion**, the newly inserted key can be used to determine the LL/RR/LR/RL path. A more general approach is checking the child node's BF as in the table above. During **deletion**, a child BF of 0 can occur and must be handled properly.
 
-## 11. Cài đặt phép xoay và thứ tự cập nhật chiều cao
+## 11. Implementing Rotations and Height Update Order
 
-Phép xoay thay đổi một số liên kết, không tạo hay xóa khóa. Do đó:
+Rotations alter links without creating or deleting keys. Therefore:
 
-- Thứ tự inorder phải không đổi.
-- Mỗi nút vẫn xuất hiện đúng một lần.
-- Các cây con được gắn vào vị trí có khoảng khóa phù hợp.
-- Metadata chiều cao phải được cập nhật theo cấu trúc **mới**.
+- The inorder sequence must remain unchanged.
+- Each node still appears exactly once.
+- Subtrees are attached to positions with valid key ranges.
+- Height metadata must be updated for the **new** structure.
 
-### 11.1. Xoay phải
+### 11.1. Right Rotation
 
 ```python
 def rotate_right(z):
     y = z.left
     middle = y.right
 
-    # Đổi liên kết.
+    # Reassign links.
     y.right = z
     z.left = middle
 
-    # Cập nhật nút thấp trước, nút gốc mới sau.
+    # Update the lower node first, then the new root.
     update_height(z)
     update_height(y)
     return y
 ```
 
-### 11.2. Xoay trái
+### 11.2. Left Rotation
 
 ```python
 def rotate_left(z):
@@ -509,53 +509,53 @@ def rotate_left(z):
     return y
 ```
 
-**Vì sao cập nhật `z` trước `y`?** Sau xoay, `z` nằm thấp hơn và chiều cao mới của nó phụ thuộc các cây con mới. `y` trở thành gốc cây con và chiều cao của `y` phụ thuộc chiều cao vừa cập nhật của `z`. Nếu cập nhật `y` trước, nó có thể đọc metadata cũ của `z`.
+**Why update `z` before `y`?** After rotation, `z` sits lower and its new height depends on its new subtrees. `y` becomes the subtree root and `y`'s height depends on the newly updated height of `z`. Updating `y` first could read stale metadata from `z`.
 
-## 12. Chèn AVL và phục hồi cân bằng
+## 12. AVL Insertion and Rebalancing
 
-Chèn AVL gồm ba giai đoạn:
+AVL insertion has three phases:
 
-1. Tìm vị trí và chèn khóa như BST thông thường.
-2. Khi đệ quy quay ngược lên, cập nhật chiều cao mỗi nút trên đường đi.
-3. Tính BF; nếu nút mất cân bằng, áp dụng phép xoay tương ứng và trả về gốc cây con mới.
+1. Find the insertion spot and insert the key as in a standard BST.
+2. As recursion unwinds upward, update the height of each node along the path.
+3. Compute BF; if a node is unbalanced, apply the corresponding rotation and return the new subtree root.
 
-### 12.1. Mã giả
+### 12.1. Pseudocode
 
 ```text
 AVL_INSERT(node, key):
-    nếu node rỗng:
-        trả về nút mới(key)
+    if node is empty:
+        return new_node(key)
 
-    nếu key < node.key:
+    if key < node.key:
         node.left = AVL_INSERT(node.left, key)
-    nếu key > node.key:
+    if key > node.key:
         node.right = AVL_INSERT(node.right, key)
-    nếu tương đương:
-        xử lý trùng; trả node
+    if equal:
+        handle duplicate; return node
 
-    cập nhật node.height
+    update node.height
     bf = height(node.left) - height(node.right)
 
-    nếu bf > 1 và key < node.left.key:
-        trả về ROTATE_RIGHT(node)          # LL
+    if bf > 1 and key < node.left.key:
+        return ROTATE_RIGHT(node)          # LL
 
-    nếu bf < -1 và key > node.right.key:
-        trả về ROTATE_LEFT(node)            # RR
+    if bf < -1 and key > node.right.key:
+        return ROTATE_LEFT(node)            # RR
 
-    nếu bf > 1 và key > node.left.key:
+    if bf > 1 and key > node.left.key:
         node.left = ROTATE_LEFT(node.left)
-        trả về ROTATE_RIGHT(node)           # LR
+        return ROTATE_RIGHT(node)           # LR
 
-    nếu bf < -1 và key < node.right.key:
+    if bf < -1 and key < node.right.key:
         node.right = ROTATE_RIGHT(node.right)
-        trả về ROTATE_LEFT(node)            # RL
+        return ROTATE_LEFT(node)            # RL
 
-    trả node
+    return node
 ```
 
-### 12.2. Cài đặt Python hoàn chỉnh cho chèn và bỏ qua khóa trùng
+### 12.2. Complete Python Implementation for Insertion Ignoring Duplicate Keys
 
-Đoạn code dưới đây dùng chính sách **mỗi khóa chỉ có một nút**; nếu khóa đã có, thao tác trả `inserted=False` và không tạo nút mới.
+The code below follows a **one node per key** policy; if the key already exists, the operation returns `inserted=False` without creating a new node.
 
 ```python
 class AVLNode:
@@ -616,26 +616,26 @@ def avl_insert(node, key):
     elif key > node.key:
         node.right, inserted = avl_insert(node.right, key)
     else:
-        # Chính sách set: khóa trùng không tạo nút mới.
+        # Set policy: duplicate keys do not create a new node.
         return node, False
 
     update_height(node)
     bf = balance_factor(node)
 
-    # LL: trái của trái.
+    # LL: left of left.
     if bf > 1 and key < node.left.key:
         return rotate_right(node), inserted
 
-    # RR: phải của phải.
+    # RR: right of right.
     if bf < -1 and key > node.right.key:
         return rotate_left(node), inserted
 
-    # LR: phải của trái.
+    # LR: right of left.
     if bf > 1 and key > node.left.key:
         node.left = rotate_left(node.left)
         return rotate_right(node), inserted
 
-    # RL: trái của phải.
+    # RL: left of right.
     if bf < -1 and key < node.right.key:
         node.right = rotate_right(node.right)
         return rotate_left(node), inserted
@@ -660,11 +660,11 @@ inorder_keys(root, keys)
 print(keys)  # [4, 5, 10, 20, 25, 27, 28, 30]
 ```
 
-Khi một lời gọi con trả về, nó có thể trả **gốc cây con mới sau xoay**. Vì vậy câu lệnh gán vào `node.left` hoặc `node.right` là cần thiết để nối lại cây. Ở mức ngoài cùng, cũng phải gán lại `root` vì phép xoay có thể thay đổi gốc toàn cây.
+When a recursive child call returns, it may return **a new subtree root after rotation**. Thus assigning to `node.left` or `node.right` is essential to reattach the tree. At the outermost level, you must also reassign `root` because a rotation may change the root of the entire tree.
 
-### 12.3. Kiểm tra bất biến AVL
+### 12.3. Validating AVL Invariants
 
-Một validator có thể đồng thời kiểm tra thứ tự BST, chiều cao đã lưu và hệ số cân bằng:
+A validator can simultaneously check BST ordering, stored heights, and balance factors:
 
 ```python
 def validate_avl(root):
@@ -675,23 +675,23 @@ def validate_avl(root):
             return -1
 
         if id(node) in seen:
-            raise AssertionError("Cấu trúc có chu trình hoặc nút được dùng bởi nhiều cha")
+            raise AssertionError("Structure has a cycle or node shared by multiple parents")
         seen.add(id(node))
 
         if lower is not None and not (lower < node.key):
-            raise AssertionError("Vi phạm giới hạn khóa dưới")
+            raise AssertionError("Lower key bound violated")
         if upper is not None and not (node.key < upper):
-            raise AssertionError("Vi phạm giới hạn khóa trên")
+            raise AssertionError("Upper key bound violated")
 
         left_h = check(node.left, lower, node.key)
         right_h = check(node.right, node.key, upper)
 
         expected_h = 1 + max(left_h, right_h)
         if node.height != expected_h:
-            raise AssertionError("Chiều cao lưu trong nút bị sai")
+            raise AssertionError("Stored height in node is incorrect")
 
         if abs(left_h - right_h) > 1:
-            raise AssertionError("Nút vi phạm điều kiện AVL")
+            raise AssertionError("Node violates AVL condition")
 
         return expected_h
 
@@ -702,146 +702,146 @@ def validate_avl(root):
 assert validate_avl(root)
 ```
 
-Ví dụ validator dùng `None` để biểu diễn giới hạn không tồn tại, nên không hỗ trợ `None` làm khóa. Một triển khai tổng quát có thể dùng sentinel riêng và comparator được truyền vào.
+The example validator uses `None` to represent absent bounds, so it does not support `None` as a key. A general implementation can use a dedicated sentinel and pass in a comparator.
 
-## 13. Vì sao chỉ cần phục hồi ở nút mất cân bằng thấp nhất khi chèn?
+## 13. Why Does Insertion Only Need to Rebalance at the Lowest Unbalanced Node?
 
-Khi chèn vào một AVL hợp lệ, chiều cao chỉ có thể tăng trên **đường từ gốc tới vị trí chèn**. Ta cập nhật chiều cao khi quay lui từ dưới lên.
+When inserting into a valid AVL tree, height can only increase along the **path from the root to the insertion site**. We update heights while backtracking from the bottom up.
 
-Giả sử `z` là tổ tiên sâu nhất (gần vị trí chèn nhất) đầu tiên có `|BF(z)| = 2`. Sau phép xoay LL, RR, LR hoặc RL:
+Suppose `z` is the deepest (closest to the insertion site) ancestor that first has `|BF(z)| = 2`. After an LL, RR, LR, or RL rotation:
 
-- BST giữ nguyên thứ tự inorder.
-- Cây con gốc mới được cân bằng.
-- Chiều cao cây con sau xoay trở về chiều cao của cây con `z` **trước lần chèn**.
+- The BST preserves its inorder sequence.
+- The subtree rooted at the new root is balanced.
+- The subtree's height after rotation returns to the height of `z`'s subtree **before the insertion**.
 
-Vì chiều cao nhánh đó không còn tăng so với trước khi chèn, các tổ tiên phía trên không bị tăng chênh lệch chiều cao bởi lần chèn này. Với **chèn AVL chuẩn**, chỉ cần phục hồi tại nút mất cân bằng thấp nhất đầu tiên rồi kết thúc việc cân bằng; vẫn phải nối gốc cây con mới về cha và bảo đảm metadata của các nút liên quan đúng.
+Because that branch's height no longer exceeds its pre-insertion height, ancestors above it suffer no height-difference increase from this insertion. In **standard AVL insertion**, you only need to rebalance at the first lowest unbalanced node and then stop rebalancing; you must still reattach the new subtree root to its parent and ensure relevant node metadata is accurate.
 
-Đây là khác biệt đáng nhớ với **xóa AVL**: sau xóa và xoay, chiều cao cây con có thể tiếp tục giảm so với trước thao tác. Vì vậy cần tiếp tục kiểm tra các tổ tiên phía trên; một lần xóa có thể cần nhiều phép xoay trên đường về gốc.
+This is a notable difference from **AVL deletion**: after deletion and rotation, a subtree's height can continue to decrease relative to before the operation. Therefore ancestors higher up must continue to be checked; a single deletion may require multiple rotations on the path back to the root.
 
-## 14. Độ phức tạp của AVL
+## 14. AVL Complexity
 
-Gọi `n` là số nút và `h` là chiều cao theo cạnh.
+Let `n` be the number of nodes and `h` be the height by edges.
 
-Nhờ bất biến AVL, `h = O(log n)` trong mọi trạng thái hợp lệ:
+Because of the AVL invariant, `h = O(log n)` in every valid state:
 
-| Thao tác | Độ phức tạp trường hợp xấu | Giải thích |
+| Operation | Worst-case complexity | Explanation |
 | --- | --- | --- |
-| Tìm kiếm | `O(log n)` | Đi theo một đường từ gốc xuống |
-| Chèn | `O(log n)` | Tìm vị trí và cập nhật trên đường quay lui |
-| Xóa | `O(log n)` | Tìm nút, xử lý BST và phục hồi cân bằng trên đường lên |
-| Tìm min/max | `O(log n)` | Đi theo nhánh trái/phải |
-| Duyệt toàn cây | `O(n)` | Mỗi nút được thăm một lần |
-| Xoay một lần | `O(1)` | Chỉ đổi số liên kết hằng số và cập nhật chiều cao |
+| Search | `O(log n)` | Follows one path from root downward |
+| Insertion | `O(log n)` | Finds position and updates along return path |
+| Deletion | `O(log n)` | Finds node, handles BST removal, and rebalances upward |
+| Find min/max | `O(log n)` | Follows leftmost/rightmost branch |
+| Full-tree traversal | `O(n)` | Each node is visited once |
+| Single rotation | `O(1)` | Reassigns a constant number of links and updates heights |
 
-### 14.1. Chi phí bộ nhớ
+### 14.1. Memory Cost
 
-- Cây có `n` nút: `O(n)` bộ nhớ lưu nút.
-- Mỗi nút lưu thêm một trường chiều cao: `O(1)` metadata mỗi nút, tổng vẫn `O(n)`.
-- Chèn đệ quy: call stack `O(h) = O(log n)`.
-- Chèn lặp: có thể dùng `O(1)` biến phụ nếu nút có liên kết cha hoặc thuật toán cập nhật theo cách phù hợp; nếu phải lưu đường đi, stack phụ có thể `O(h)`.
-- Duyệt DFS đệ quy: `O(h) = O(log n)` stack, không tính đầu ra.
+- Tree with `n` nodes: `O(n)` memory for storing nodes.
+- Each node stores one extra height field: `O(1)` metadata per node, still `O(n)` total.
+- Recursive insertion: `O(h) = O(log n)` call stack.
+- Iterative insertion: can use `O(1)` auxiliary variables if nodes have parent links or the algorithm updates accordingly; if the path must be saved, an auxiliary stack can take `O(h)`.
+- Recursive DFS traversal: `O(h) = O(log n)` stack, excluding output.
 
-Phép xoay có thời gian `O(1)` nhưng không có nghĩa toàn bộ thao tác chèn chỉ tốn `O(1)`: phải tìm vị trí và cập nhật các tổ tiên, tổng là `O(log n)`.
+A rotation takes `O(1)` time, but that does not mean the entire insertion operation costs `O(1)`: finding the position and updating ancestors totals `O(log n)`.
 
-## 15. AVL và BST thường khác nhau thế nào?
+## 15. How Do AVL and Plain BST Differ?
 
-| Tiêu chí | BST thường | AVL |
+| Criterion | Plain BST | AVL |
 | --- | --- | --- |
-| Bất biến thứ tự BST | Có | Có |
-| Bất biến chiều cao | Không bắt buộc | `|BF(v)| ≤ 1` ở mọi nút |
-| Chiều cao trường hợp xấu | `O(n)` | `O(log n)` |
-| Tìm/chèn/xóa trường hợp xấu | `O(n)` | `O(log n)` |
-| Metadata | Thường chỉ khóa và liên kết | Thường lưu thêm chiều cao hoặc BF |
-| Cập nhật | Không cần xoay | Có thể cần xoay và cập nhật chiều cao |
-| Phù hợp | Đơn giản, dữ liệu/hình dạng được kiểm soát | Cần bảo đảm tìm kiếm theo thứ tự trong trường hợp xấu |
+| BST ordering invariant | Yes | Yes |
+| Height invariant | Not enforced | `|BF(v)| ≤ 1` at every node |
+| Worst-case height | `O(n)` | `O(log n)` |
+| Worst-case search/insert/delete | `O(n)` | `O(log n)` |
+| Metadata | Usually just key and links | Usually stores height or BF |
+| Updates | No rotations needed | May require rotations and height updates |
+| Suitability | Simple, controlled data/shapes | Needs worst-case ordered search guarantees |
 
-AVL duy trì cân bằng chặt hơn một số cây tìm kiếm cân bằng khác. Điều đó thường giúp chiều cao thấp, nhưng cập nhật có thể cần phục hồi cân bằng và quản lý metadata. Red–Black Tree dùng bất biến màu khác, thường cho phép cây cao hơn một chút nhưng có quy tắc cân bằng và chi phí cập nhật riêng.
+AVL maintains tighter balance than some other balanced search trees. That typically keeps height low, though updates require rebalancing and metadata management. Red–Black Trees use a different color invariant, typically allowing slightly taller trees with their own balancing rules and update costs.
 
-Không nên kết luận AVL luôn nhanh hơn trong mọi ứng dụng: cache locality, cấp phát nút, tần suất tìm/chèn/xóa, kích thước khóa và cách cài đặt đều ảnh hưởng thời gian thực tế.
+You should not conclude AVL is always faster in every application: cache locality, node allocation, search/insert/delete frequencies, key sizes, and implementation details all affect actual runtime.
 
-## 16. Những lỗi thường gặp khi tính chiều cao và BF
+## 16. Common Pitfalls When Computing Height and BF
 
-### Lỗi 1 — Dùng hai quy ước chiều cao trong cùng một cây
+### Pitfall 1 — Mixing Two Height Conventions in the Same Tree
 
-Nếu `height(None) = -1`, nút lá có chiều cao 0. Nếu dùng `height(None) = 0`, lá có chiều cao 1. Chọn một quy ước và dùng xuyên suốt.
+If `height(None) = -1`, a leaf node has height 0. If using `height(None) = 0`, a leaf has height 1. Pick one convention and use it throughout.
 
-### Lỗi 2 — Đảo dấu hệ số cân bằng
+### Pitfall 2 — Flipping the Sign of the Balance Factor
 
-Bài này dùng `BF = height(left) - height(right)`. Nếu dùng quy ước ngược, dấu LL/RR cũng đảo. Ghi rõ công thức trước khi áp dụng bảng xoay.
+This lesson uses `BF = height(left) - height(right)`. Under the opposite convention, the signs for LL/RR also flip. Write down the formula clearly before applying a rotation table.
 
-### Lỗi 3 — Chỉ kiểm tra BF ở gốc
+### Pitfall 3 — Checking BF Only at the Root
 
-AVL đòi hỏi mọi nút đều có `|BF| ≤ 1`. Cây con có thể mất cân bằng dù gốc đang có BF bằng 0.
+AVL requires every node to satisfy `|BF| ≤ 1`. A subtree can be unbalanced even when the root's BF is 0.
 
-### Lỗi 4 — Quên cập nhật chiều cao sau thay đổi liên kết
+### Pitfall 4 — Forgetting to Update Height After Link Changes
 
-Sau khi gắn nút hoặc xoay, metadata cũ có thể làm BF sai và dẫn tới chọn phép xoay không phù hợp.
+After attaching a node or rotating, stale metadata can make BF wrong and lead to choosing an inappropriate rotation.
 
-### Lỗi 5 — Cập nhật chiều cao theo thứ tự ngược sau xoay
+### Pitfall 5 — Updating Heights in Reverse Order After Rotation
 
-Trong xoay trái/phải, cập nhật nút thấp trước rồi tới gốc cây con mới. Gốc mới cần đọc chiều cao mới của nút thấp.
+In left/right rotation, update the lower node first, then the new subtree root. The new root needs to read the updated height of the lower node.
 
-### Lỗi 6 — Nghĩ xoay làm thay đổi thứ tự khóa
+### Pitfall 6 — Thinking Rotations Alter Key Order
 
-Xoay thay đổi hình dạng nhưng phải giữ thứ tự inorder. Nếu thứ tự khóa thay đổi, liên kết cây con đã được gắn sai.
+Rotations change shape while preserving the inorder sequence. If key order changed, subtree links were attached incorrectly.
 
-### Lỗi 7 — Nhầm chiều cao với số nút
+### Pitfall 7 — Confusing Height with Node Count
 
-Với quy ước cạnh, đường có `h` cạnh có `h+1` nút. Khi phân tích số frame, số lời gọi có thể gần `h+1`, không phải `h`.
+Under the edge convention, a path of `h` edges has `h+1` nodes. When analyzing frame counts, the number of calls may be close to `h+1`, not `h`.
 
-### Lỗi 8 — Cho rằng một lần chèn có thể làm mọi tổ tiên mất cân bằng
+### Pitfall 8 — Assuming One Insertion Can Leave Every Ancestor Unbalanced
 
-Chiều cao chỉ thay đổi trên đường tìm kiếm. Trong chèn AVL chuẩn, sau khi phục hồi tại nút mất cân bằng thấp nhất đầu tiên, chiều cao cây con trở lại mức trước chèn nên không cần tiếp tục xoay các tổ tiên phía trên.
+Height only changes along the search path. In standard AVL insertion, after rebalancing at the first lowest unbalanced node, the subtree height returns to its pre-insertion value, so no rotations are needed at higher ancestors.
 
-### Lỗi 9 — Áp dụng quy tắc dừng của chèn cho xóa
+### Pitfall 9 — Applying Insertion's Stopping Rule to Deletion
 
-Sau xóa, chiều cao cây con có thể tiếp tục giảm qua nhiều tầng. Phải kiểm tra và có thể phục hồi tại nhiều tổ tiên.
+After deletion, subtree height can continue decreasing across multiple levels. You must inspect and potentially rebalance at multiple ancestors.
 
-### Lỗi 10 — Dùng chiều cao lưu trong nút mà không xác minh
+### Pitfall 10 — Trusting Stored Node Height Without Verification
 
-Một trường `height` bị lỗi làm mọi BF phía trên có thể sai. Validator nên tính chiều cao thật từ lá lên và so với metadata lưu.
+One corrupted `height` field can invalidate every BF above it. A validator should recompute true height from the leaves upward and compare against stored metadata.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-**Bài 1 — Tính chiều cao.** Một nút có cây con trái cao 3 và cây con phải cao 1. Theo quy ước đếm cạnh, chiều cao nút là bao nhiêu? Hệ số cân bằng theo quy ước của bài là bao nhiêu?
+**Exercise 1 — Computing height.** A node has left subtree height 3 and right subtree height 1. Under the edge-counting convention, what is the node's height? What is its balance factor under this lesson's convention?
 
-**Bài 2 — Kiểm tra AVL.** Một nút có `height(left)=2`, `height(right)=0`. Nút có thỏa điều kiện AVL không? Cần chênh lệch tối đa bao nhiêu?
+**Exercise 2 — AVL check.** A node has `height(left)=2`, `height(right)=0`. Does the node satisfy the AVL condition? What is the maximum allowed difference?
 
-**Bài 3 — Tính từ lá lên.** Cho cây `A` có hai con `B, C`; `B` có con trái `D`; `D` có con trái `E`. Tính chiều cao và BF của từng nút.
+**Exercise 3 — Bottom-up computation.** Given tree `A` with two children `B, C`; `B` has left child `D`; `D` has left child `E`. Compute the height and BF of each node.
 
-**Bài 4 — Truy hồi.** Tính `N(0)` tới `N(5)` theo công thức số nút tối thiểu của AVL. Vì sao số nút tối thiểu tăng gần Fibonacci?
+**Exercise 4 — Recurrence.** Compute `N(0)` through `N(5)` using the minimum node count formula for AVL. Why does the minimum node count grow roughly like Fibonacci?
 
-**Bài 5 — Nhận diện LL.** Chèn `30, 20, 10` vào BST. Nút nào mất cân bằng? BF của nó bằng bao nhiêu? Dùng phép xoay nào?
+**Exercise 5 — Identifying LL.** Insert `30, 20, 10` into a BST. Which node becomes unbalanced? What is its BF? Which rotation is used?
 
-**Bài 6 — Nhận diện RR.** Chèn `10, 20, 30`. Nút nào mất cân bằng và cần xoay theo hướng nào?
+**Exercise 6 — Identifying RR.** Insert `10, 20, 30`. Which node becomes unbalanced and in which direction must it rotate?
 
-**Bài 7 — Nhận diện LR.** Chèn `30, 10, 20`. Vì sao một lần xoay phải tại 30 chưa đủ? Hãy ghi thứ tự hai phép xoay.
+**Exercise 7 — Identifying LR.** Insert `30, 10, 20`. Why is a single right rotation at 30 not enough? Write the order of the two rotations.
 
-**Bài 8 — Nhận diện RL.** Chèn `10, 30, 20`. Hãy ghi thứ tự hai phép xoay và cây sau cùng.
+**Exercise 8 — Identifying RL.** Insert `10, 30, 20`. Write the order of the two rotations and the final tree.
 
-**Bài 9 — Cập nhật metadata.** Sau một phép xoay trái, vì sao phải cập nhật chiều cao nút cũ trước rồi mới cập nhật chiều cao gốc mới?
+**Exercise 9 — Metadata update.** After a left rotation, why must the old node's height be updated before the new root's height?
 
-**Bài 10 — Độ phức tạp.** Một AVL có một triệu nút. Chiều cao tăng theo `O(n)` hay `O(log n)`? Tìm kiếm và chèn trường hợp xấu có độ phức tạp nào?
+**Exercise 10 — Complexity.** An AVL tree has one million nodes. Does height grow as `O(n)` or `O(log n)`? What is the worst-case complexity of search and insertion?
 
-**Bài 11 — Chèn và xóa.** Vì sao sau chèn chỉ cần phục hồi ở nút mất cân bằng thấp nhất đầu tiên, còn sau xóa có thể phải tiếp tục kiểm tra nhiều tổ tiên?
+**Exercise 11 — Insertion vs. deletion.** Why does insertion only need to rebalance at the first lowest unbalanced node, whereas deletion may need to check multiple ancestors?
 
-**Bài 12 — Kiểm thử.** Nêu ít nhất bốn bất biến mà một validator AVL nên kiểm tra ngoài việc xác nhận inorder tăng dần.
+**Exercise 12 — Testing.** Name at least four invariants an AVL validator should check beyond confirming that inorder traversal is increasing.
 
-### Gợi ý đáp án chọn lọc
+### Selected Answer Hints
 
-- **Bài 1:** chiều cao `1 + max(3, 1) = 4`; `BF = 3 - 1 = +2`.
-- **Bài 2:** không; chênh lệch là 2, trong khi AVL cho phép tối đa 1.
-- **Bài 3:** `E=0`, `D=1`, `B=2`, `C=0`, `A=3`; BF lần lượt tại `D=+1`, `B=+2`, `C=0`, `A=+2` theo cấu trúc đã cho. Cây này không phải AVL.
-- **Bài 4:** `N(0)=1`, `N(1)=2`, `N(2)=4`, `N(3)=7`, `N(4)=12`, `N(5)=20`.
-- **Bài 5:** nút 30 có BF `+2`; xoay phải tại 30.
-- **Bài 6:** nút 10 có BF `-2`; xoay trái tại 10.
-- **Bài 7:** cây cao ở trái của 30 nhưng lệch phải tại 10; xoay trái tại 10, rồi xoay phải tại 30.
-- **Bài 8:** xoay phải tại 30, rồi xoay trái tại 10; gốc cây con mới là 20.
-- **Bài 9:** nút cũ nằm thấp hơn và quyết định chiều cao của gốc mới; cập nhật ngược thứ tự sẽ đọc metadata cũ.
-- **Bài 10:** `O(log n)`; tìm kiếm và chèn trường hợp xấu đều `O(log n)`.
-- **Bài 11:** sau chèn, phép xoay ở nút mất cân bằng thấp nhất khôi phục chiều cao cây con về mức trước chèn; sau xóa, chiều cao có thể tiếp tục giảm ở các tầng trên.
-- **Bài 12:** kiểm tra thứ tự BST với giới hạn tổ tiên, chiều cao lưu đúng, `|BF|≤1` tại mọi nút, số nút/khóa duy nhất và liên kết không tạo chu trình hoặc nút nhiều cha.
+- **Exercise 1:** height `1 + max(3, 1) = 4`; `BF = 3 - 1 = +2`.
+- **Exercise 2:** no; the difference is 2, whereas AVL allows at most 1.
+- **Exercise 3:** `E=0`, `D=1`, `B=2`, `C=0`, `A=3`; BFs are `D=+1`, `B=+2`, `C=0`, `A=+2` for the given structure. This tree is not an AVL tree.
+- **Exercise 4:** `N(0)=1`, `N(1)=2`, `N(2)=4`, `N(3)=7`, `N(4)=12`, `N(5)=20`.
+- **Exercise 5:** node 30 has BF `+2`; right-rotate at 30.
+- **Exercise 6:** node 10 has BF `-2`; left-rotate at 10.
+- **Exercise 7:** the tree is tall on the left of 30 but leans right at 10; left-rotate at 10, then right-rotate at 30.
+- **Exercise 8:** right-rotate at 30, then left-rotate at 10; the new subtree root is 20.
+- **Exercise 9:** the old node sits lower and determines the new root's height; updating in reverse order reads stale metadata.
+- **Exercise 10:** `O(log n)`; both worst-case search and insertion are `O(log n)`.
+- **Exercise 11:** after insertion, rotating at the lowest unbalanced node restores the subtree height to its pre-insertion value; after deletion, height may continue to decrease at higher levels.
+- **Exercise 12:** verify BST order against ancestor bounds, accurate stored heights, `|BF|≤1` at every node, unique node/key counts, and links forming no cycles or multi-parent nodes.
 
-## 18. Ghi nhớ
+## 18. Takeaways
 
-Cây AVL là BST giữ bất biến cân bằng tại **mọi nút**: chênh lệch chiều cao hai cây con không quá một. Bài này dùng chiều cao theo số cạnh (`height(null)=-1`, lá bằng 0) và `BF = height(left) - height(right)`, nên một nút hợp lệ có BF thuộc `{-1, 0, +1}`. Điều kiện cân bằng dẫn tới truy hồi số nút tối thiểu gần Fibonacci và bảo đảm chiều cao `O(log n)`. Khi chèn hoặc xóa làm BF vượt giới hạn, các phép xoay LL, RR, LR và RL phục hồi hình dạng mà vẫn giữ thứ tự BST; sau xoay phải cập nhật chiều cao nút thấp trước rồi mới cập nhật gốc cây con mới. Nhờ đó tìm kiếm, chèn và xóa AVL có thời gian `O(log n)` trong trường hợp xấu, đổi lại phải lưu metadata và duy trì bất biến sau mỗi cập nhật.
+An AVL tree is a BST that maintains a balance invariant at **every node**: the height difference between its two subtrees is at most one. This lesson measures height in edges (`height(null)=-1`, leaf is 0) and defines `BF = height(left) - height(right)`, so a valid node has BF in `{-1, 0, +1}`. The balance condition leads to a Fibonacci-like minimum-node recurrence and guarantees `O(log n)` height. When insertion or deletion pushes BF out of bounds, the LL, RR, LR, and RL rotations restore shape while preserving BST order; after rotating, you must update the lower node's height first and then the new subtree root's height. As a result, AVL search, insertion, and deletion run in `O(log n)` worst-case time, at the cost of storing metadata and maintaining the invariant on every update.

@@ -1,208 +1,208 @@
-# Partial refund policy: hoàn tiền một phần theo quyền lợi và số tiền thực thu
+# Partial refund policy: partial refunds by entitlement and actual collected amount
 
-## 1. Hoàn tiền một phần là một chính sách, không chỉ là một số tiền
+## 1. A partial refund is a policy, not just an amount
 
-**Partial refund** là hoàn lại một phần tiền của giao dịch đã được thu, trong khi phần còn lại vẫn gắn với hàng hóa, dịch vụ hoặc nghĩa vụ được giữ nguyên. Chính sách hoàn một phần xác định ai được yêu cầu, trường hợp nào được hoàn, thành phần nào được hoàn và tổng các lần hoàn được giới hạn ra sao.
+A **partial refund** returns part of the funds from a captured transaction, while the remainder stays tied to retained goods, services, or obligations. A partial refund policy defines who may request, which cases are eligible, which components are refundable, and how cumulative refunds are bounded.
 
-Trong chương Refund Rules, đây là một điểm quan trọng của bảo mật logic nghiệp vụ. Một endpoint nhận `orderId` và `amount` rồi gọi nhà cung cấp thanh toán có thể bị lạm dụng để hoàn vượt tiền đã thu, hoàn cùng một mặt hàng nhiều lần, bỏ qua phê duyệt hoặc biến tiền khuyến mãi thành tiền mặt.
+In the Refund Rules chapter, this is a critical point of business logic security. An endpoint that takes `orderId` and `amount` and calls the payment provider can be abused to refund more than was captured, refund the same item multiple times, bypass approval, or turn promotional discounts into cash.
 
-Ví dụ, đơn có ba sản phẩm nhưng khách chỉ trả lại một sản phẩm. Số tiền hoàn không nhất thiết bằng giá niêm yết hiện tại của sản phẩm đó: đơn gốc có thể dùng coupon, có thuế, phí giao hàng và nhiều phương tiện thanh toán. Ngoài ra, một khoản hoàn khác có thể đang xử lý mà chưa có kết quả cuối.
+For example, an order contains three items, yet the customer returns only one. The refund amount does not necessarily equal the item's current listed price: the original order may have used coupons, included taxes, shipping fees, and multiple payment instruments. Furthermore, another refund may already be processing without a final outcome.
 
-Mục tiêu bài học là thiết kế chính sách hoàn một phần có business invariants rõ ràng, liên kết với state machine, quyền theo đối tượng, transaction, idempotency và kiểm thử các tình huống tấn công logic.
+The goal of this lesson is to design a partial refund policy with clear business invariants connected to state machines, object-level permissions, transactions, idempotency, and testing logic attack scenarios.
 
-### Phân biệt các nghiệp vụ liên quan
+### Distinguishing related operations
 
-| Nghiệp vụ | Ý nghĩa | Không nên suy diễn thành |
+| Operation | Meaning | Must not be inferred as |
 |---|---|---|
-| Return request | Yêu cầu trả hàng hoặc xử lý sản phẩm | Tiền đã được hoàn |
-| Refund assessment | Đánh giá điều kiện và số tiền có thể hoàn | Nhà cung cấp đã chấp nhận trả tiền |
-| Refund approval | Người hoặc chính sách có quyền cho phép hoàn | Giao dịch hoàn đã thành công |
-| Refund operation | Thao tác hoàn một phần tiền từ giao dịch nguồn | Một khoản thanh toán mới đến người nhận tùy ý |
-| Credit hoặc compensation | Tín dụng, ưu đãi hoặc khoản bồi hoàn theo chính sách riêng | Luôn là refund của tiền đã thu |
+| Return request | Request to return goods or handle an item | Money has been refunded |
+| Refund assessment | Evaluating eligibility and refundable amount | Provider has agreed to pay out |
+| Refund approval | Person or policy authorized to permit the refund | Refund transaction has succeeded |
+| Refund operation | Operation returning part of the funds from the source transaction | A new payout to an arbitrary recipient |
+| Credit or compensation | Store credit, promotion, or compensation under a separate policy | Always a refund of collected money |
 
-Không phải mọi khoản hoàn đều đòi hỏi khách trả hàng, chẳng hạn điều chỉnh dịch vụ hoặc chênh lệch được chấp nhận theo chính sách. Nhưng việc miễn trả hàng phải là quyết định nghiệp vụ có căn cứ, không phải một cờ `returnNotRequired` mà client tự gửi để được bỏ qua điều kiện.
+Not every refund requires the customer to return goods, such as service adjustments or price differences accepted per policy. However, waiving return must be a grounded business decision, not a `returnNotRequired` flag sent by the client to skip conditions.
 
-## 2. Những bất biến cần giữ ở nhiều phạm vi
+## 2. Invariants to preserve across multiple scopes
 
-### 2.1. Phạm vi đối tượng và điều kiện quyền lợi
+### 2.1. Object scope and entitlement conditions
 
-- Refund thuộc đúng tenant, order và giao dịch nguồn mà người gọi có quyền thao tác.
-- Mặt hàng, số lượng và lý do được đánh giá từ dữ liệu server; quyền yêu cầu không đồng nghĩa quyền phê duyệt hoặc thực hiện hoàn.
-- Một phần quyền lợi không được dùng lại qua nhiều hồ sơ để nhận hoàn trùng.
-- Điều kiện trả hàng, nghiệm thu, hủy dịch vụ hoặc ngoại lệ được kiểm tra theo loại yêu cầu và version chính sách áp dụng.
-- Số tiền, phương thức nhận và phạm vi được duyệt phải khớp quyết định thực hiện; thay đổi nội dung cần đánh giá lại quyền và phê duyệt.
+- The refund belongs to the right tenant, order, and source transaction the caller is authorized to operate on.
+- Items, quantities, and reasons are evaluated from server data; permission to request does not equate to permission to approve or execute a refund.
+- An entitlement portion cannot be reused across multiple cases to receive duplicate refunds.
+- Return, acceptance, service-cancellation, or exception conditions are checked by request type and applicable policy version.
+- Approved amount, receiving method, and scope must match the execution decision; content changes require re-evaluating permissions and approval.
 
-### 2.2. Phạm vi tiền và giao dịch nguồn
+### 2.2. Funds and source transaction scope
 
-Trong mô hình đơn giản, một capture thành công, một tiền tệ và không có khoản điều chỉnh khác:
+In a simple model—one succeeded capture, one currency, and no other adjustments:
 
 ```text
-C = tiền đã capture được xác minh
-R = tổng tiền refund đã thành công
-P = tổng tiền đang được giữ cho refund chưa có kết quả cuối
+C = verified captured funds
+R = total succeeded refund amount
+P = total amount reserved for refunds without a final outcome
 
 remainingCapacity = C − R − P
 
-Điều kiện cấp khoản hoàn mới A:
+Condition to grant a new refund A:
     A > 0
     A <= remainingCapacity
 ```
 
-Không chỉ tính `C − R`. Các khoản đã được chấp nhận để xử lý hoặc chưa rõ kết quả cũng đang chiếm khả năng hoàn tiền, vì chúng có thể đã hoặc sẽ làm tiền rời giao dịch nguồn.
+Do not compute only `C − R`. Items accepted for processing or with unknown outcomes also occupy refund capacity, because they may already have caused or will cause funds to leave the source transaction.
 
-Đây là điều kiện cấp mới của hệ thống, không phải lý do từ chối lưu sự thật tài chính ngoài hệ thống. Nếu một khoản hoàn từ cổng quản trị nhà cung cấp hoặc một điều chỉnh khác làm số liệu thực tế không còn khớp, phải lưu giao dịch, chặn cấp thêm khi cần và đối soát.
+This is the system's admission condition for new grants, not a reason to refuse recording external financial facts. If a refund from the provider's admin portal or another adjustment causes actual figures to diverge, record the transaction, block further issuance as needed, and reconcile.
 
-### 2.3. Phạm vi từng thành phần của đơn
+### 2.3. Individual order component scope
 
-Tổng tiền còn được hoàn không đủ chứng minh một yêu cầu cụ thể hợp lệ. Một đơn còn 500.000 VND khả năng hoàn cũng không cho phép hoàn lần thứ hai cho cùng sản phẩm đã được xử lý xong.
+Total remaining refundable funds are insufficient to prove a specific request valid. An order with 500,000 VND of remaining capacity still does not allow a second refund for the same item already processed.
 
-Cần kiểm soát đồng thời:
+Simultaneously control:
 
-- Ngân sách tiền theo capture hoặc nguồn thanh toán.
-- Quyền lợi theo dòng hàng, đơn vị hoặc phần dịch vụ được hoàn.
-- Phần thuế, phí và vận chuyển đã được hoàn hoặc đang giữ.
-- Các giới hạn và phê duyệt tích lũy theo hồ sơ, order hoặc phạm vi chính sách.
+- Monetary budget per capture or payment source.
+- Entitlements per line item, unit, or refunded service portion.
+- Tax, fee, and shipping portions already refunded or reserved.
+- Cumulative limits and approvals per case, order, or policy scope.
 
-Các phép cộng/trừ phải dùng biểu diễn tiền chính xác, cùng tiền tệ và đơn vị; không dùng `double` để quyết định số tiền hoàn. Cần giới hạn miền giá trị và phát hiện tràn số trong tính toán.
+Addition and subtraction must use exact monetary representations in the same currency and unit; never use `double` to decide refund amounts. Constrain value domains and detect arithmetic overflow.
 
-## 3. Nguồn tính tiền: giao dịch gốc và chính sách có version
+## 3. Calculation sources: original transaction and versioned policy
 
-Một refund quote đáng tin cần dựa vào các dữ liệu có thẩm quyền:
+A trustworthy refund quote must rely on authoritative data:
 
-| Nguồn dữ liệu | Nội dung sử dụng | Rủi ro nếu lấy sai nguồn |
+| Data source | Content used | Risk if taken from wrong source |
 |---|---|---|
-| Snapshot giá đã chấp nhận | Đơn giá, số lượng, giảm giá, thuế, phí và tiền tệ | Hoàn theo giá catalog mới thay vì khoản đã mua |
-| Capture đã xác minh | Số tiền thực thu và giao dịch nguồn có thể hoàn | Hoàn cả phần chỉ mới authorize hoặc chưa thu được |
-| Allocation gốc | Phân bổ coupon, thuế và tiền thanh toán theo phần quyền lợi | Hoàn vượt phần thực trả hoặc biến ưu đãi thành tiền |
-| Return/service case | Phần hàng hoặc dịch vụ đủ điều kiện và căn cứ xác minh | Dùng lại cùng một lần trả hàng cho nhiều refund |
-| Refund ledger/reservations | Khoản đã hoàn, đang giữ và chưa rõ kết quả | Cấp chồng ngân sách cho các yêu cầu đồng thời |
-| Policy version và quyết định phê duyệt | Quy tắc tính, thành phần được hoàn, quyền xử lý | Thay chính sách hoặc số tiền sau khi đã được duyệt |
+| Accepted price snapshot | Unit price, quantity, discount, tax, fees, and currency | Refunding at new catalog price instead of purchased amount |
+| Verified capture | Actual collected amount and refundable source transaction | Refunding amounts only authorized or never collected |
+| Original allocation | Allocation of coupons, taxes, and payments across entitlement units | Refunding more than actually paid or turning promotions into cash |
+| Return/service case | Eligible goods/services and verified evidence | Reusing the same return event for multiple refunds |
+| Refund ledger/reservations | Refunded, reserved, and unknown-outcome amounts | Over-allocating budget across concurrent requests |
+| Policy version and approval decision | Calculation rules, refundable components, handling authority | Changing policy or amount after approval |
 
-Chính sách cần xác định version nào áp dụng: điều kiện gắn với giao dịch gốc, quy tắc xử lý được phê duyệt hiện hành hoặc một ngoại lệ có căn cứ. Không tự chạy bản mới nhất của bộ quy tắc rồi coi đó đương nhiên là quyền lợi của giao dịch cũ.
+Policy must specify which version applies: terms tied to the original transaction, current approved handling rules, or a grounded exception. Do not automatically run the newest rule set and treat it as the entitlement of an old transaction.
 
-Lưu refund quote hoặc calculation snapshot gồm phần được yêu cầu, các thành phần tính toán, khoản khấu trừ hợp lệ, tổng được hoàn, version đầu vào và chính sách. Khi thực hiện, kiểm tra quote vẫn khớp; nếu quyền lợi hoặc khả năng hoàn đã thay đổi thì đánh giá lại thay vì dùng một con số cũ tùy ý.
+Store a refund quote or calculation snapshot containing the requested portion, calculation components, valid deductions, total refundable, input versions, and policy. Upon execution, verify the quote still matches; if entitlements or capacity changed, re-evaluate instead of arbitrarily using a stale figure.
 
-## 4. Ví dụ tính hoàn một sản phẩm từ đơn có giảm giá và thuế
+## 4. Example: calculating refund for one item from a discounted and taxed order
 
-Giả sử một đơn dùng VND có ba đơn vị của cùng sản phẩm. Giá chưa gồm thuế; mức thuế 8% dưới đây chỉ là dữ liệu giả định để minh họa phép tính. Chính sách ví dụ cho hoàn phần hàng và phần thuế tương ứng, còn phí giao hàng không hoàn trong trường hợp đang xét.
+Suppose an order uses VND with three units of the same product. Prices exclude tax; the 8% tax rate below is hypothetical data to illustrate the calculation. The example policy refunds the item portion and corresponding tax, while shipping fees are non-refundable in the case under consideration.
 
-| Thành phần của đơn gốc | Số tiền |
+| Original order component | Amount |
 |---|---:|
-| Ba sản phẩm, mỗi sản phẩm 100.000 VND | 300.000 VND |
-| Giảm giá đã phân bổ cho dòng hàng | 30.000 VND |
-| Giá sau giảm | 270.000 VND |
-| Thuế minh họa 8% trên giá sau giảm | 21.600 VND |
-| Phí giao hàng | 15.000 VND |
-| Tổng đã thu | 306.600 VND |
+| Three items, 100,000 VND each | 300,000 VND |
+| Discount allocated to line item | 30,000 VND |
+| Post-discount price | 270,000 VND |
+| Illustrative 8% tax on post-discount price | 21,600 VND |
+| Shipping fee | 15,000 VND |
+| Total captured | 306,600 VND |
 
-Allocation gốc cho mỗi đơn vị trong ví dụ:
-
-```text
-Giá trước giảm:       100.000
-Giảm giá phân bổ:      10.000
-Giá thực trả của hàng: 90.000
-Thuế phân bổ:           7.200
-Phần có thể hoàn:      97.200 VND
-```
-
-Khách trả một đơn vị đủ điều kiện, nên khoản hoàn được tính là 97.200 VND. Hoàn 108.000 VND theo giá trước giảm cộng thuế sẽ trả lại nhiều hơn phần thực trả của đơn vị đó.
-
-Sau lần hoàn thứ nhất thành công, phần tiền còn lại trong giao dịch là 209.400 VND, gồm hai đơn vị đã mua và phí giao hàng. Nếu hai đơn vị còn lại sau đó cũng được hoàn theo cùng chính sách, tổng tiền hàng và thuế được hoàn là 291.600 VND; 15.000 VND phí giao hàng vẫn được giữ lại trong ví dụ này.
-
-Không suy ra rằng mọi chính sách đều không hoàn vận chuyển. Điểm cần giữ là kết quả phải giải thích được từ thành phần gốc và điều kiện áp dụng, thay vì trừ hoặc cộng phí theo một mặc định không được xác định.
-
-## 5. Phân bổ giảm giá, thuế, vận chuyển và các khoản khấu trừ
-
-### 5.1. Giảm giá phải theo phần thực trả
-
-Coupon áp dụng cấp order cần được phân bổ xuống các phần quyền lợi có thể hoàn theo quy tắc xác định. Nếu không lưu hoặc tái tạo được allocation đáng tin, người dùng có thể chọn hoàn các món có lợi nhất để nhận về nhiều hơn phần tiền đã chi cho chúng.
-
-Ví dụ riêng, không có thuế và phí: ba đơn vị cùng giá 100.000 VND được giảm tổng 10.000 VND. Có thể phân bổ khoản giảm thành 3.334, 3.333 và 3.333 VND theo một quy tắc cố định. Khi đó phần thực trả tương ứng là 96.666, 96.667 và 96.667 VND, tổng đúng 290.000 VND.
-
-Nếu mọi lần hoàn đều tự làm tròn phần thực trả thành 96.667 VND, ba lần sẽ hoàn dư 1 VND. Cần lưu allocation theo đơn vị hoặc cơ chế phần dư ổn định, cùng cách chọn phần đã dùng, để nhiều lần hoàn vẫn khớp tổng gốc.
-
-Không mặc định coupon luôn được trả lại thành tiền. Một mã giảm giá không phải nguồn tiền đã thu; việc cấp lại coupon hoặc điểm là nghiệp vụ riêng và cũng cần chống lặp.
-
-### 5.2. Điều kiện ưu đãi sau hoàn cần được định nghĩa trước
-
-Một chương trình có thể đặt điều kiện theo tổng giỏ hoặc tổ hợp sản phẩm. Nếu hoàn một phần làm thay đổi điều kiện ưu đãi, hệ thống phải áp dụng chính sách đã được xác định cho giao dịch, hiển thị rõ phép tính và giữ căn cứ version.
-
-Không tự tính lại phần hàng còn giữ theo giá catalog hiện tại để lấy phần chênh rồi trừ vào refund. Nếu có cơ chế điều chỉnh ưu đãi, nó phải là một thành phần tính có quy tắc rõ, không bị dùng để thu phí tùy ý hoặc cho phép client chọn cách phân bổ có lợi sau khi mua.
-
-### 5.3. Thuế không được tính lại một cách tùy tiện
-
-Tính phần thuế được hoàn từ dữ liệu và quy tắc được áp dụng cho giao dịch, theo cấp tính phù hợp như đơn vị, dòng hoặc chứng từ. Giá đã gồm thuế và giá chưa gồm thuế cần cách phân rã khác nhau.
-
-Không nhân đơn giá hiện tại với một thuế suất mới rồi coi đó là thuế của hàng đã mua. Tổng phần thuế được hoàn qua nhiều lần cũng cần khớp phần đủ điều kiện của giao dịch gốc, bao gồm xử lý phần dư làm tròn.
-
-### 5.4. Phí giao hàng và phí khác có ngân sách riêng
-
-Chính sách có thể phân biệt trả một phần vì khách đổi ý, thiếu hàng, lỗi giao nhận hoặc dịch vụ không được thực hiện. Một số thành phần phí có thể chỉ được hoàn trong những điều kiện nhất định.
-
-Nếu phí vận chuyển chỉ được hoàn một lần khi đạt điều kiện tổng thể, cần một claim hoặc allocation riêng cho khoản phí đó. Không để mỗi yêu cầu hoàn từng sản phẩm đều lấy lại toàn bộ phí giao hàng.
-
-Phí mà nhà cung cấp thanh toán thu của người bán không tự trở thành khoản được phép trừ của khách. Nếu nghiệp vụ có khoản khấu trừ hoặc phí xử lý áp dụng, phải có căn cứ chính sách, quyền thực hiện và phép tính rõ ràng. Khoản cần thu thêm hoặc bồi hoàn vượt tiền gốc phải có loại nghiệp vụ riêng, không biểu diễn bằng refund âm hoặc vượt giới hạn nguồn.
-
-## 6. Giữ ngân sách cho khoản đang hoàn và kết quả chưa rõ
-
-Giả sử một capture đã thu 1.000.000 VND:
+Original allocation per unit in the example:
 
 ```text
-Đã hoàn thành công R:        300.000
-Đang giữ để xử lý P:         200.000
-Khả năng còn cấp mới:        500.000 VND
+Pre-discount price:        100,000
+Allocated discount:         10,000
+Actual item price paid:     90,000
+Allocated tax:               7,200
+Refundable portion:         97,200 VND
 ```
 
-Nếu hai request đồng thời đều đọc 500.000 VND rồi mỗi request xin 400.000 VND, kiểm tra từng request bằng `amount <= remaining` ngoài transaction sẽ cho cả hai qua. Tổng tiền đã hoàn và được giữ sẽ vượt tiền đã thu.
+The customer returns one eligible unit, so the calculated refund is 97,200 VND. Refunding 108,000 VND based on pre-discount price plus tax would return more than that unit's actual paid share.
 
-Cần cấp reservation bằng thao tác nguyên tử, chẳng hạn khóa số dư của capture rồi kiểm tra và giữ tiền, hoặc cập nhật có điều kiện theo version và số dư. Quyền lợi theo sản phẩm/đơn vị cũng phải được giữ tương ứng để hai request không chiếm cùng một phần hàng.
+After the first refund succeeds, the remaining amount in the transaction is 209,400 VND, comprising two purchased units and the shipping fee. If the remaining two units are later refunded under the same policy, total item and tax refunded is 291,600 VND; the 15,000 VND shipping fee remains retained in this example.
 
-Reservation có thể có vòng đời:
+Do not infer that all policies exclude shipping refunds. The requirement to preserve is that results must be explainable from original components and applicable rules, rather than subtracting or adding fees via an unspecified default.
+
+## 5. Allocating discounts, taxes, shipping, and deductions
+
+### 5.1. Discounts must follow actual paid shares
+
+Order-level coupons must be allocated down to refundable entitlement units using deterministic rules. If reliable allocations are not stored or reproducible, users could selectively refund the most favorable items to receive back more money than they spent on them.
+
+Separate example, without tax and fees: three units each priced at 100,000 VND share a total discount of 10,000 VND. The discount can be allocated as 3,334, 3,333, and 3,333 VND by a fixed rule. The corresponding actual paid portions are 96,666, 96,667, and 96,667 VND, totaling exactly 290,000 VND.
+
+If every refund independently rounds the actual paid share to 96,667 VND, three refunds would over-refund by 1 VND. Store per-unit allocations or a deterministic remainder mechanism, along with which unit is consumed, so multiple refunds still match the original total.
+
+Do not assume coupons are always refunded as cash. A discount code is not collected money; reissuing coupons or points is a separate business operation and also requires duplicate prevention.
+
+### 5.2. Post-refund promotional conditions must be predefined
+
+A campaign may impose conditions on cart total or item bundles. If a partial refund alters promotional conditions, the system must apply the policy defined for the transaction, display the calculation clearly, and keep the policy version basis.
+
+Do not recompute retained items at current catalog prices to take the difference and deduct it from the refund. If a promotion-adjustment mechanism exists, it must be a calculation component with clear rules, never used to charge arbitrary fees or let clients pick a favorable allocation post-purchase.
+
+### 5.3. Tax must not be recomputed arbitrarily
+
+Compute refundable tax from data and rules applied to the transaction, at the appropriate calculation level such as unit, line, or document. Tax-inclusive and tax-exclusive pricing require different breakdowns.
+
+Do not multiply the current unit price by a new tax rate and treat that as tax on previously purchased goods. Total tax refunded across multiple refunds must also match the eligible portion of the original transaction, including handling rounding remainders.
+
+### 5.4. Shipping and other fees have separate budgets
+
+Policy may distinguish partial returns due to customer change of mind, missing items, delivery errors, or unfulfilled services. Certain fee components may be refundable only under specific conditions.
+
+If shipping is refundable only once when an overall condition is met, maintain a separate claim or allocation for that fee. Do not allow every item-level refund request to reclaim the entire shipping fee.
+
+Fees charged to the merchant by the payment provider do not automatically become deductible from the customer. If business rules impose deductions or processing fees, they require clear policy grounds, execution authority, and formulas. Amounts needing extra collection or compensation exceeding original funds must have separate business operation types, not negative refunds or exceeding source limits.
+
+## 6. Reserving budget for in-progress and unknown-outcome refunds
+
+Suppose a capture collected 1,000,000 VND:
 
 ```text
-HELD → SETTLED: nguồn xác nhận refund thành công
-HELD → RELEASED: xác định thao tác không còn có thể hoàn tiền
+Succeeded refunds R:          300,000
+Reserved for processing P:    200,000
+Remaining new capacity:       500,000 VND
 ```
 
-Khi thành công số tiền A, chuyển A từ phần đang giữ sang phần đã hoàn trong cùng transaction local. Không vừa giữ nguyên reservation vừa cộng hoàn thành công làm giảm khả năng hai lần. Khi thất bại cuối cùng được xác minh, giải phóng đúng phần đã giữ bằng thao tác idempotent.
+If two concurrent requests both read 500,000 VND and each requests 400,000 VND, checking each request with `amount <= remaining` outside a transaction will let both pass. Total refunded and reserved funds will exceed captured funds.
 
-Timeout không đủ để giải phóng reservation. Nhà cung cấp có thể đã hoàn tiền nhưng response chưa về. Hết ngân sách retry hoặc hết thời gian chờ giao diện cũng không chứng minh khoản đó sẽ không được thực hiện.
+Grant reservations via atomic operations, such as locking the capture balance before checking and reserving, or conditional updates by version and balance. Item/unit entitlements must be reserved correspondingly so two requests do not claim the same item portion.
 
-Nếu cần hủy một khoản chưa gửi, phải bảo đảm worker không còn có thể gửi operation đó sau khi reservation được giải phóng. Nếu đã gửi hoặc chưa rõ có gửi thành công hay không, cần đối soát hoặc hủy theo hợp đồng nguồn trước khi coi ngân sách đã an toàn để dùng lại.
+Reservations may follow a lifecycle:
 
-## 7. State machine và phê duyệt gắn với nội dung hoàn
+```text
+HELD → SETTLED: source confirms refund succeeded
+HELD → RELEASED: confirmed operation can no longer refund
+```
+
+When amount A succeeds, move A from reserved to refunded within the same local transaction. Do not both keep the reservation intact and add succeeded amount, reducing capacity twice. When final failure is verified, release the exact reserved portion via an idempotent operation.
+
+Timeout is insufficient to release a reservation. The provider may have already refunded while the response was lost. Exhausted retry budgets or UI timeouts likewise do not prove the item will not be executed.
+
+If an unsent item must be cancelled, ensure workers can no longer dispatch that operation after the reservation is released. If already sent or uncertain whether dispatch succeeded, reconcile or cancel under the source contract before considering the budget safe to reuse.
+
+## 7. State machine and approvals bound to refund content
 
 ```mermaid
 stateDiagram-v2
     [*] --> REQUESTED
-    REQUESTED --> ASSESSED: Đánh giá điều kiện và tính tiền
-    ASSESSED --> APPROVAL_PENDING: Cần phê duyệt
-    ASSESSED --> APPROVED_RESERVED: Tự động duyệt theo chính sách và giữ ngân sách
-    APPROVAL_PENDING --> APPROVED_RESERVED: Duyệt hợp lệ và giữ ngân sách
-    APPROVAL_PENDING --> REJECTED: Không chấp nhận
-    APPROVED_RESERVED --> SUBMITTING: Gửi operation đã cố định
-    SUBMITTING --> PROCESSING: Nguồn đang xử lý
-    SUBMITTING --> UNKNOWN: Không rõ kết quả lần gửi
-    SUBMITTING --> SUCCEEDED: Xác minh hoàn thành công
-    SUBMITTING --> FAILED_FINAL: Xác minh thất bại cuối cùng
-    PROCESSING --> SUCCEEDED: Có kết quả thành công
-    PROCESSING --> FAILED_FINAL: Có kết quả thất bại cuối cùng
-    UNKNOWN --> PROCESSING: Đối soát thấy đang xử lý
-    UNKNOWN --> SUCCEEDED: Đối soát thấy đã hoàn
-    UNKNOWN --> FAILED_FINAL: Xác định không thể thực hiện
+    REQUESTED --> ASSESSED: Evaluate conditions and calculate amount
+    ASSESSED --> APPROVAL_PENDING: Needs approval
+    ASSESSED --> APPROVED_RESERVED: Auto-approved per policy and reserve budget
+    APPROVAL_PENDING --> APPROVED_RESERVED: Valid approval and reserve budget
+    APPROVAL_PENDING --> REJECTED: Not accepted
+    APPROVED_RESERVED --> SUBMITTING: Dispatch fixed operation
+    SUBMITTING --> PROCESSING: Source processing
+    SUBMITTING --> UNKNOWN: Dispatch outcome unclear
+    SUBMITTING --> SUCCEEDED: Verified completion succeeded
+    SUBMITTING --> FAILED_FINAL: Verified final failure
+    PROCESSING --> SUCCEEDED: Succeeded outcome
+    PROCESSING --> FAILED_FINAL: Final failure outcome
+    UNKNOWN --> PROCESSING: Reconciliation shows processing
+    UNKNOWN --> SUCCEEDED: Reconciliation shows refunded
+    UNKNOWN --> FAILED_FINAL: Confirmed impossible to execute
 ```
 
-Sơ đồ gộp phê duyệt đủ điều kiện thực hiện và giữ ngân sách vào `APPROVED_RESERVED`. Một hệ thống tách hai trạng thái phải làm rõ rằng được duyệt về mặt quyền không đồng nghĩa vẫn còn đủ ngân sách lúc thực hiện.
+The diagram combines execution eligibility approval and budget reservation into `APPROVED_RESERVED`. A system that separates these two states must clarify that permission approval does not guarantee sufficient budget still remains at execution time.
 
-Quyết định phê duyệt nên gắn với refund case revision, danh sách quyền lợi, tổng tiền, nguồn tiền và calculation/policy version. Nếu số tiền hoặc nội dung thay đổi sau đó, không tiếp tục dùng chữ ký phê duyệt cũ cho nội dung mới.
+Approval decisions should bind to refund case revision, entitlement list, total amount, source of funds, and calculation/policy version. If amount or content changes afterward, do not continue using an old approval signature for new content.
 
-Với quy tắc người đề xuất không tự duyệt, cần kiểm tra danh tính thực tế và quyền đại diện, không chỉ so hai trường `requestedBy`/`approvedBy` do request tự khai. Với ngưỡng phê duyệt, xét phạm vi tích lũy phù hợp để không thể chia một khoản lớn thành nhiều khoản nhỏ nhằm đi vòng.
+For the rule that proposers cannot self-approve, verify actual identity and delegation authority, rather than merely comparing two self-declared `requestedBy`/`approvedBy` fields in the request. For approval thresholds, evaluate appropriate cumulative scopes so a large amount cannot be split into multiple small ones to bypass controls.
 
-`SUCCEEDED` có nghĩa nguồn đã xác nhận hiệu ứng hoàn theo hợp đồng, không nhất thiết khách đã nhìn thấy tiền trên mọi giao diện ngân hàng ngay lập tức. Approval, gửi yêu cầu và thành công cần có tên trạng thái và thông báo riêng.
+`SUCCEEDED` means the source confirmed the refund effect per contract, not necessarily that the customer immediately sees funds in every bank interface. Approval, dispatch, and success must have distinct status names and messages.
 
-## 8. Ví dụ Java: đánh giá và giữ khoản hoàn trong transaction
+## 8. Java example: assessing and reserving a refund in a transaction
 
-Đoạn mã sau mô tả các cổng nghiệp vụ; không phải lớp có thể biên dịch độc lập. Ví dụ dùng một capture, một tiền tệ và database local chứa refund balance, case, allocation, reservation, operation, command và outbox. Không gọi nhà cung cấp thanh toán trong transaction này.
+The following snippet describes business ports; it is not a standalone compilable class. The example uses one capture, one currency, and a local database holding refund balance, case, allocation, reservation, operation, command, and outbox. Do not call the payment provider inside this transaction.
 
 ```java
 RefundView reserveRefund(RefundCommand command, AuthenticatedActor actor) {
@@ -259,136 +259,136 @@ RefundView reserveRefund(RefundCommand command, AuthenticatedActor actor) {
 }
 ```
 
-Những điều kiện bắt buộc khi triển khai ví dụ:
+Mandatory conditions when implementing this example:
 
-- Mọi đường cấp hoàn, gồm job và công cụ quản trị, phải dùng cùng cơ chế bảo vệ ngân sách và allocation.
-- Khóa phải có thứ tự nhất quán; việc dùng nhiều capture hoặc nhiều order cần mở rộng giao thức khóa để tránh deadlock và kiểm tra thiếu phạm vi.
-- Quan hệ tenant, order, case và capture phải được xác minh; tham chiếu dùng để tìm dữ liệu không tự là bằng chứng quyền truy cập.
-- `reserveIfVersionMatches` kiểm tra số dòng cập nhật đúng một và gây rollback khi xung đột hoặc không đủ khả năng hoàn. Không bỏ qua kết quả cập nhật.
-- Kiểm tra phê duyệt tích lũy cũng cần bảo vệ trước cạnh tranh; hai request không được cùng vượt ngưỡng chỉ vì đọc cùng tổng cũ.
-- Allocation và balance được giữ cùng transaction, không chỉ khóa một bên rồi để bên còn lại có thể bị chiếm trùng.
-- `claimOrRead` dùng unique và kiểm tra fingerprint. Cùng khóa khác ý định bị từ chối; hai khóa khác nhau vẫn chịu giới hạn ngân sách và quyền lợi.
-- Plan, amount, currency, nguồn giao dịch và provider key bất biến sau khi operation được tạo để gửi. Lỗi ở bất kỳ bước ghi local nào phải rollback toàn bộ reservation.
+- Every refund-granting path, including jobs and admin tools, must use the same budget and allocation protection mechanisms.
+- Locks must have a consistent order; using multiple captures or multiple orders requires extending the locking protocol to avoid deadlocks and missing scope checks.
+- Tenant, order, case, and capture relationships must be verified; a reference used to look up data is not by itself proof of access permission.
+- `reserveIfVersionMatches` verifies affected row count is exactly one and triggers rollback on conflict or insufficient capacity. Never ignore update results.
+- Cumulative approval checks also require concurrency protection; two requests must not both exceed the threshold merely by reading the same stale total.
+- Allocation and balance are reserved in the same transaction, rather than locking only one side and leaving the other open to duplicate claims.
+- `claimOrRead` uses uniqueness and checks fingerprints. Same key with different intent is rejected; different keys still face budget and entitlement limits.
+- Plan, amount, currency, source transaction, and provider key are immutable once the operation is created for dispatch. Failure at any local write step must roll back the entire reservation.
 
-Việc đã giữ ngân sách không cho phép bỏ qua điều kiện thực hiện còn hiệu lực như phong tỏa rủi ro hoặc trạng thái nguồn. Nếu phát sinh điều kiện mới trước gửi, cần trạng thái giữ/chờ/hủy có quy tắc rõ; không sửa số tiền trong operation đã chốt rồi vẫn dùng phê duyệt cũ.
+Having reserved budget does not allow bypassing still-valid execution conditions such as risk holds or source status. If new conditions arise before dispatch, apply clear rules for hold/wait/cancel states; do not edit the amount on a finalized operation and still use the old approval.
 
-## 9. Gửi refund, retry và xử lý kết quả nguồn
+## 9. Sending refunds, retries, and handling source outcomes
 
-Mỗi operation hoàn có khóa idempotency ổn định tại nhà cung cấp. Retry cùng operation giữ nguyên giao dịch nguồn, số tiền, tiền tệ và khóa; không tạo refund mới chỉ vì timeout.
+Each refund operation has a stable idempotency key at the provider. Retrying the same operation keeps the same source transaction, amount, currency, and key; do not create a new refund solely due to a timeout.
 
 ```text
 Commit plan + reservation + operation + outbox
-  → worker gửi bằng provider key đã lưu
-  → response/webhook/truy vấn được xác minh và đối chiếu
-  → áp dụng kết quả theo một luồng chung
+  → worker dispatches with stored provider key
+  → response/webhook/query is verified and reconciled
+  → outcome applied through a single shared flow
 ```
 
-Khi nguồn xác nhận thành công, trong ranh giới local phù hợp:
+When the source confirms success, within the appropriate local boundary:
 
-1. Deduplicate quan sát và nhận diện hiệu ứng refund nguồn.
-2. Kiểm tra provider account, capture, operation, amount và currency.
-3. Ghi monetary record hoặc refund ledger theo định danh hiệu ứng nguồn.
-4. Chuyển reservation từ giữ sang đã quyết toán và allocation sang đã hoàn, không đếm hai lần.
-5. Cập nhật trạng thái refund, history và outbox cho các tác động sau đó.
+1. Deduplicate the observation and identify the source refund effect.
+2. Verify provider account, capture, operation, amount, and currency.
+3. Record monetary record or refund ledger keyed by source effect identifier.
+4. Transition reservation from reserved to settled and allocation to refunded, without double-counting.
+5. Update refund state, history, and outbox for subsequent effects.
 
-Response đồng bộ và webhook có thể cùng nói về một refund. Chống lặp theo ID message chưa đủ nếu hai message khác nhau cùng chỉ một hiệu ứng tiền. Cần định danh giao dịch refund trong phạm vi nguồn thích hợp và quy tắc áp dụng idempotent.
+Synchronous responses and webhooks may report on the same refund. Deduplicating by message ID is insufficient if two different messages refer to the same monetary effect. A refund transaction identifier within the appropriate source scope and idempotent application rules are required.
 
-Nếu kết quả chưa rõ, tiếp tục giữ reservation và đối soát. Chỉ giải phóng khi có căn cứ rằng operation không còn có thể hoàn, không chỉ vì một lỗi HTTP hoặc số lần thử đã hết. Khoảng bảo đảm idempotency của nguồn cũng cần được xét trước khi gửi lại một operation cũ.
+If the outcome is unclear, keep holding the reservation and reconcile. Release only when there are grounds that the operation can no longer refund, not merely because of an HTTP error or exhausted retry attempts. The source's idempotency guarantee window must also be considered before resending an old operation.
 
-Nhà cung cấp có thể áp dụng giới hạn số lần hoàn, mức tối thiểu, phần dư hoặc khả năng hoàn của một giao dịch theo hợp đồng riêng. Adapter phải kiểm tra điều kiện phù hợp và lưu kết quả cuối thật; không tự thay amount thành phần nguồn có thể chấp nhận mà không có plan/phê duyệt mới.
+Providers may enforce limits on refund counts, minimum amounts, remainders, or transaction refundability under their specific contracts. Adapters must check applicable conditions and save true final outcomes; do not automatically alter the amount to what the source accepts without a new plan/approval.
 
-## 10. Nhiều capture, nhiều phương tiện và tín dụng cửa hàng
+## 10. Multiple captures, multiple instruments, and store credit
 
-### 10.1. Giới hạn theo từng capture
+### 10.1. Limits per capture
 
-Một order có thể được thu qua nhiều capture. Khả năng hoàn tổng của order không đồng nghĩa một capture bất kỳ đủ để hoàn toàn bộ yêu cầu.
+An order may be collected across multiple captures. Total order refund capacity does not mean any single capture can fund the entire request.
 
-Ví dụ, capture C1 thu 400.000 VND và C2 thu 600.000 VND. Nếu C1 đã hoàn hết 400.000 VND, một yêu cầu mới 200.000 VND không thể tiếp tục gắn vào C1 dù order tổng còn tiền. Plan phải chọn và giữ phần tương ứng trên nguồn hợp lệ.
+For example, capture C1 collected 400,000 VND and C2 collected 600,000 VND. If C1 has already refunded all 400,000 VND, a new request for 200,000 VND cannot continue attaching to C1 even though the order overall still has funds. The plan must select and reserve corresponding shares on valid sources.
 
-Nếu một refund nghiệp vụ chia thành nhiều operation nguồn, cần theo dõi trạng thái từng phần. Một phần thành công và phần khác chưa rõ không được báo toàn bộ đã hoàn, cũng không giải phóng tất cả reservation như thể chưa có phần nào thực hiện.
+If one business refund splits into multiple source operations, track per-part status. One part succeeding while another is unclear must not report everything refunded, nor release all reservations as if nothing executed.
 
-### 10.2. Không đổi nguồn tiền thành tiền mặt tùy ý
+### 10.2. Do not arbitrarily convert funding sources into cash
 
-Một đơn dùng thẻ và gift card hoặc ví tín dụng cần chính sách phân bổ nguồn khi hoàn. Không tự hoàn toàn bộ giá trị hàng về thẻ nếu một phần giao dịch vốn được trả bằng tín dụng không rút được thành tiền.
+An order using a card and a gift card or credit wallet requires a source-allocation policy upon refund. Do not automatically refund the entire item value to the card if part of the transaction was paid with non-withdrawable credit.
 
-Phải phân biệt:
+Distinguish:
 
-- Giảm giá/coupon: phần giá chưa từng được thu.
-- Số dư ví hoặc gift card đã dùng: nguồn giá trị cần hoàn theo chính sách riêng.
-- Tiền thu qua thẻ/chuyển khoản: nguồn tiền có giao dịch gốc để đối chiếu.
-- Điểm hoặc tín dụng bồi hoàn cấp thêm: một hiệu ứng nghiệp vụ khác với hoàn tiền gốc.
+- Discounts/coupons: price portions never collected.
+- Used wallet balance or gift card: stored-value sources to be refunded under dedicated policy.
+- Funds collected via card/bank transfer: money sources with an original transaction to reconcile.
+- Additional granted points or compensation credits: a different business effect from refunding original funds.
 
-Tổng plan cần khớp các phần theo nguồn và không vượt quyền lợi hoặc ngân sách từng nguồn. Việc hoàn về phương thức gốc nên theo chính sách và khả năng tích hợp; nếu phải đổi đích nhận thì đó là luồng ngoại lệ có xác minh người hưởng, quyền và audit riêng, không phải một `bankAccount` tùy ý trong request refund.
+The plan total must match per-source portions and not exceed each source's entitlements or budget. Refunding to the original method should follow policy and integration capabilities; if changing destination is required, that is an exception flow with separate beneficiary verification, permissions, and audit, not an arbitrary `bankAccount` field in the refund request.
 
-### 10.3. Không cộng các tiền tệ khác nhau như số nguyên cùng đơn vị
+### 10.3. Do not sum different currencies as same-unit integers
 
-Nếu giao dịch có nhiều tiền tệ hoặc chuyển đổi, lưu rõ nghĩa vụ và giao dịch nguồn theo từng tiền tệ, cùng quy tắc/tỷ giá được áp dụng khi cần. Không tính khả năng hoàn bằng cách cộng trực tiếp VND với USD, hoặc lấy tỷ giá hiện tại để làm như đó là số tiền gốc đã thu.
+If a transaction involves multiple currencies or conversion, explicitly store obligations and source transactions per currency, along with applicable rules/rates when needed. Do not compute refund capacity by directly adding VND and USD, or using the current exchange rate as if it were the original captured amount.
 
-## 11. Các đường lạm dụng thường gặp
+## 11. Common abuse paths
 
-| Tình huống | Lỗi nghiệp vụ | Điểm chặn |
+| Scenario | Business logic flaw | Control point |
 |---|---|---|
-| Sửa `amount` trong request | Client tự quyết định số tiền được hoàn | Server tính plan hoặc xác minh khoản điều chỉnh theo chính sách và quyền riêng |
-| Đổi orderId/captureId | Hoàn từ tiền của người hoặc tenant khác | Quyền theo đối tượng và kiểm tra quan hệ order–capture–case |
-| Hoàn cùng đơn vị qua nhiều hồ sơ | Không giữ và tiêu thụ quyền lợi theo phần hàng | Claim/allocation có định danh và kiểm soát cạnh tranh |
-| Chỉ trừ refund đã thành công | Bỏ sót khoản đang xử lý hoặc chưa rõ | Reservation được tính vào khả năng còn cấp mới |
-| Chia nhỏ để né duyệt | Ngưỡng chỉ xét từng request | Đánh giá tích lũy theo phạm vi chính sách, gồm phần đang giữ |
-| Sửa plan sau phê duyệt | Phê duyệt không ràng buộc nội dung thực thi | Revision/fingerprint của plan và duyệt lại khi thay đổi |
-| Hoàn theo giá niêm yết | Không trừ coupon hoặc dùng giá mới | Snapshot và allocation giao dịch gốc |
-| Hoàn phí giao hàng nhiều lần | Không coi phí là một phần quyền lợi riêng | Ngân sách/claim cho từng thành phần phí |
-| Chuyển sang tài khoản mới | Refund trở thành đường rút tiền tùy ý | Nguồn/đích theo chính sách; ngoại lệ có xác minh và quyền riêng |
-| Timeout rồi giải phóng | Refund cũ vẫn có thể thành công trong khi khoản mới đã được cấp | Giữ reservation đến khi có kết quả đủ căn cứ |
-| Dùng vai trò hỗ trợ để tự hoàn | Quyền xem hoặc tạo case bị hiểu là quyền thực hiện | Tách quyền yêu cầu, duyệt, gửi và xử lý ngoại lệ |
+| Edit `amount` in request | Client decides refundable amount | Server computes plan or verifies adjustment under separate policy and permission |
+| Swap orderId/captureId | Refund from another user's or tenant's money | Object-level permissions and order–capture–case relationship checks |
+| Refund same unit across multiple cases | Not reserving and consuming entitlement by item portion | Identified claim/allocation with concurrency control |
+| Subtract only succeeded refunds | Omitting processing or unknown items | Reservations counted toward remaining new capacity |
+| Split to evade approval | Threshold checks only per request | Cumulative evaluation by policy scope, including reserved amounts |
+| Edit plan after approval | Approval not bound to execution content | Plan revision/fingerprint and re-approval upon change |
+| Refund at listed price | Not subtracting coupons or using new prices | Original transaction snapshot and allocations |
+| Refund shipping fee repeatedly | Not treating fee as a separate entitlement portion | Dedicated budget/claim per fee component |
+| Redirect to new account | Refund becomes arbitrary cash-out channel | Policy-defined source/destination; exceptions separately verified and authorized |
+| Timeout then release | Old refund may still succeed while new one is granted | Keep reservation until well-grounded outcome |
+| Use support role to self-refund | View or case-creation permission treated as execution permission | Separate request, approval, dispatch, and exception permissions |
 
-Không nên chặn mọi request có số tiền do người dùng đề xuất nếu sản phẩm có nghiệp vụ điều chỉnh số tiền thủ công. Nhưng số tiền đề xuất chỉ là đầu vào: server vẫn xác minh lý do, ngân sách, quyền hạn, người hưởng và phê duyệt phù hợp. Một trường hợp hỗ trợ hợp lệ không được trở thành đường đi vòng cho tất cả refund.
+Do not block every request containing a user-proposed amount if the product has a manual amount-adjustment workflow. However, the proposed amount is only an input: the server still verifies reason, budget, authority, beneficiary, and appropriate approval. A valid support case must not become a bypass for all refunds.
 
-## 12. Tranh chấp, điều chỉnh ngoài hệ thống và sửa sai
+## 12. Disputes, out-of-band adjustments, and error correction
 
-Một capture có thể bị refund từ công cụ của nhà cung cấp, bị đảo giao dịch hoặc đi vào tranh chấp. Khả năng hoàn local phải được đối soát với các hiệu ứng đó; không giả định mọi thay đổi tiền đều xuất phát từ service nội bộ.
+A capture may be refunded from the provider's tool, reversed, or enter a dispute. Local refund capacity must reconcile with those effects; do not assume all money changes originate from internal services.
 
-Khi mở rộng công thức khả năng hoàn, phải định nghĩa các khoản giảm và phong tỏa không chồng lặp. Không trừ vừa khoản tranh chấp đang giữ vừa khoản giảm cuối cùng của chính khoản đó như hai dòng độc lập. Ngược lại, cũng không bỏ qua một hạn chế nguồn chỉ vì order vẫn đang `PAID`.
+When extending the capacity formula, define non-overlapping deductions and holds. Do not subtract both a held dispute and the finalized deduction of that exact item as two independent lines. Conversely, do not ignore a source restriction merely because the order is still `PAID`.
 
-Nếu sự kiện bên ngoài làm số dư khả dụng âm hoặc không nhất quán với reservation hiện có, giữ sự thật nguồn, ngừng cấp thêm theo chính sách và xử lý xung đột. Không sửa số tiền capture gốc hoặc xóa refund thành công để ép bảng số dư quay về một bất biến giả.
+If an external event makes available balance negative or inconsistent with existing reservations, preserve source reality, stop further issuance per policy, and resolve the conflict. Do not edit the original capture amount or delete succeeded refunds to force the balance table back into a fake invariant.
 
-Refund đã thành công không được “hủy” bằng cách đổi status local thành `CANCELLED` rồi hoàn lại lần nữa. Nếu cần xử lý một khoản hoàn nhầm, phải dùng nghiệp vụ có căn cứ và quyền riêng; không giả định có thể thu lại từ khách chỉ bằng đảo một cờ trong database.
+A succeeded refund must not be "cancelled" by setting local status to `CANCELLED` and refunding again. If an erroneous refund must be handled, use a grounded business operation with separate authority; do not assume money can be recovered from a customer simply by flipping a flag in the database.
 
-Thay đổi chính sách hoặc sửa lỗi tính toán cũng cần có lịch sử. Calculation snapshot cũ phải tiếp tục giải thích được vì sao đã hoàn con số đó; khoản điều chỉnh sau này có tham chiếu tới quyết định trước và được xét trong ngân sách còn lại hoặc loại bồi hoàn riêng phù hợp.
+Policy changes or calculation bug fixes also require history. Old calculation snapshots must continue explaining why that figure was refunded; subsequent adjustment items reference the prior decision and are evaluated within remaining budget or an appropriate separate compensation type.
 
-## 13. Kiểm thử theo quyền lợi, tiền và cạnh tranh
+## 13. Testing by entitlement, funds, and concurrency
 
-| Tình huống | Thiết lập và hành động | Kết quả cần chứng minh |
+| Scenario | Setup and action | Outcome to prove |
 |---|---|---|
-| Luồng chuẩn | Dùng đơn ví dụ, hoàn một sản phẩm đủ điều kiện | Plan 97.200 VND, phân rã khớp và reservation đúng nguồn |
-| Catalog thay đổi | Đổi giá sản phẩm sau khi mua | Refund vẫn dựa vào snapshot/policy được áp dụng, không lấy giá catalog mới |
-| Giảm giá và thuế | Hoàn lần lượt các đơn vị có allocation | Tổng phần hàng/thuế không vượt phần đủ điều kiện gốc |
-| Phần dư làm tròn | Hoàn ba đơn vị của ví dụ coupon 10.000 VND | Tổng 290.000 VND, không tăng thêm 1 VND qua nhiều lần |
-| Phí vận chuyển | Gửi nhiều case cho cùng order có phí chỉ được hoàn một lần | Không hoàn lặp toàn bộ phí ở từng case |
-| Request giả | Sửa amount, approvedBy, nguồn giao dịch hoặc cờ miễn trả hàng | Dữ liệu client không quyết định quyền và kết quả chuẩn |
-| Quyền theo đối tượng | Đổi tenant/order/capture hoặc dùng tài khoản chỉ có quyền xem | Không tạo, thực hiện hay đọc refund ngoài phạm vi |
-| Phê duyệt cũ | Duyệt plan rồi đổi số lượng hoặc tiền | Không gửi operation mới bằng phê duyệt của nội dung cũ |
-| Chia nhỏ khoản hoàn | Nhiều request riêng lẻ dưới ngưỡng cùng order/case | Kiểm tra tích lũy và cạnh tranh không cho đi vòng ngưỡng |
-| Hoàn trùng sản phẩm | Hai case cùng chiếm một unit allocation | Chỉ một quyền lợi được giữ/tiêu thụ, dù tổng tiền order còn nhiều |
-| Ngân sách cạnh tranh | Hai request 400.000 VND tranh phần còn 500.000 VND | Không cấp thành công cả hai; không có reservation vượt khả năng |
-| Khoản đang chờ | Có 200.000 VND đang giữ rồi xin thêm | Khả năng mới đã trừ phần đang giữ, không chỉ phần thành công |
-| Timeout sau khi nguồn hoàn | Nguồn thực hiện xong nhưng response mất | Giữ reservation, retry/đối soát cùng operation, không cấp chồng |
-| Thất bại cuối cùng | Xác minh operation không còn có thể hoàn | Giải phóng đúng tiền và quyền lợi một lần theo chính sách |
-| Hủy cạnh tranh worker | Cố giải phóng reservation khi worker có thể gửi | Giao thức ngăn gửi sau giải phóng hoặc giữ chờ đối soát khi chưa an toàn |
-| Message lặp | Response, webhook và retry cùng báo một refund | Một hiệu ứng ledger, reservation được quyết toán một lần |
-| Khác client key | Gửi hai khóa cho cùng quyền lợi hoặc khả năng | Bất biến allocation/balance vẫn ngăn hoàn trùng |
-| Nhiều nguồn | Một phần đã hoàn trên C1, nguồn khác còn tiền | Không hoàn vượt từng nguồn; tổng plan khớp các operation |
-| Thực hiện một phần | Refund chia hai nguồn, một nguồn thành công, nguồn kia timeout | Trạng thái và reservation từng phần đúng, không báo toàn bộ thành công/thất bại giả |
-| Gift card/coupon | Đơn kết hợp tiền và ưu đãi | Không biến phần chưa thu bằng tiền thành khoản hoàn tiền mặt tùy ý |
-| Lỗi transaction | Gây lỗi khi ghi operation/outbox sau bước giữ balance | Balance, allocation, reservation và command rollback nhất quán |
-| Hoàn ngoài hệ thống | Nhập quan sát refund từ công cụ nhà cung cấp | Lưu dòng tiền, cập nhật/đối soát khả năng và ngăn cấp thêm sai |
+| Normal flow | Use example order, refund one eligible item | Plan 97,200 VND, matching breakdown, and accurate source reservation |
+| Catalog change | Change product price after purchase | Refund still relies on applied snapshot/policy, not new catalog price |
+| Discount and tax | Refund units sequentially with allocations | Total item/tax does not exceed original eligible portion |
+| Rounding remainder | Refund three units of 10,000 VND coupon example | Total 290,000 VND, does not gain 1 VND across multiple rounds |
+| Shipping fee | Submit multiple cases for same order with once-refundable fee | Entire fee not refunded repeatedly across cases |
+| Spoofed request | Modify amount, approvedBy, source transaction, or return-waiver flag | Client data does not decide authority or canonical result |
+| Object-level permissions | Swap tenant/order/capture or use read-only account | Cannot create, execute, or read out-of-scope refunds |
+| Stale approval | Approve plan then change quantity or amount | Cannot dispatch new operation using approval of old content |
+| Refund splitting | Multiple individual requests below threshold on same order/case | Cumulative and concurrency checks prevent bypassing threshold |
+| Duplicate item refund | Two cases claiming the same unit allocation | Only one entitlement reserved/consumed, even if order still has money |
+| Budget contention | Two 400,000 VND requests competing for 500,000 VND left | Both cannot succeed; no reservation exceeds capacity |
+| Pending item | 200,000 VND reserved then request more | New capacity already subtracts reserved amount, not only succeeded |
+| Timeout after source refund | Source completed but response lost | Keep reservation, retry/reconcile same operation, no double grant |
+| Final failure | Verify operation can no longer refund | Exact money and entitlement released once per policy |
+| Worker cancel race | Attempt to release reservation while worker may dispatch | Protocol prevents post-release dispatch or holds for reconciliation when unsafe |
+| Duplicate messages | Response, webhook, and retry report same refund | Single ledger effect, reservation settled once |
+| Different client keys | Send two keys for same entitlement or capacity | Allocation/balance invariants still prevent duplicate refund |
+| Multiple sources | Part already refunded on C1, other source has funds | Does not exceed any single source; plan total matches operations |
+| Partial execution | Refund split across two sources, one succeeds, other times out | Per-part status and reservation accurate, no false all-succeeded/failed |
+| Gift card/coupon | Order combining cash and promotions | Does not turn uncollected portion into arbitrary cash refund |
+| Transaction failure | Inject failure writing operation/outbox after holding balance | Balance, allocation, reservation, and command roll back consistently |
+| Out-of-band refund | Ingest refund observation from provider tool | Cash flow recorded, capacity updated/reconciled, wrong extra issuance blocked |
 
-Kiểm thử phải quan sát plan, allocation, balance/reservation, các operation nguồn và hiệu ứng tiền, không chỉ mã HTTP. Với race condition, dùng điểm đồng bộ để các request cùng đi vào vùng kiểm tra/cấp ngân sách; chạy tuần tự không kiểm tra được lỗi đọc cùng số dư cũ.
+Tests must observe plan, allocation, balance/reservation, source operations, and monetary effects, not just HTTP status codes. For race conditions, use synchronization points so requests enter the check/reserve region together; sequential runs do not test stale-balance-read bugs.
 
-Với timeout, nhà cung cấp giả lập cần thật sự tạo refund rồi mới làm mất response. Với rollback, gây lỗi đúng sau bước giữ tiền hoặc giữ quyền lợi để chứng minh không có dữ liệu bị kẹt ngoài transaction đã thiết kế.
+For timeouts, the simulated provider must actually create the refund before dropping the response. For rollbacks, inject failures right after holding funds or entitlements to prove no data is stranded outside the designed transaction.
 
-## 14. Audit và cách giải thích một khoản hoàn một phần
+## 14. Audit and explaining a partial refund
 
-Mỗi refund nên liên kết được order, capture và các nguồn tiền, case/return evidence, phần quyền lợi được hoàn, calculation snapshot, policy version, người yêu cầu, người duyệt, reservation và operation gửi đi. Không đưa bí mật thanh toán hoặc dữ liệu cá nhân dư thừa vào audit.
+Every refund should link to the order, capture and funding sources, case/return evidence, refunded entitlement portion, calculation snapshot, policy version, requester, approver, reservation, and dispatched operation. Do not put payment secrets or excessive personal data into audit logs.
 
-Theo dõi các dấu hiệu như nhiều refund nhỏ sát ngưỡng duyệt, cùng sản phẩm xuất hiện trong nhiều case, reservation chưa rõ kéo dài, phí bị hoàn nhiều lần, điều chỉnh thủ công tăng bất thường và chênh lệch giữa ledger nội bộ với nhà cung cấp.
+Monitor indicators such as multiple small refunds near approval thresholds, the same product appearing in multiple cases, long-lived unknown reservations, fees refunded multiple times, unusually rising manual adjustments, and discrepancies between internal ledger and providers.
 
-Khi xem một khoản hoàn, cần trả lời được: khách có quyền lợi nào, số tiền được suy ra từ giao dịch gốc ra sao, phần đó đã từng được hoàn hoặc giữ chưa, ai cho phép và tiền thực sự đi qua nguồn nào. Khi các câu trả lời gắn với dữ liệu có thẩm quyền và thao tác nguyên tử, partial refund mới không trở thành lối tắt vượt qua quy tắc nghiệp vụ.
+When reviewing a refund, you must be able to answer: which entitlement the customer held, how the amount was derived from the original transaction, whether that portion was already refunded or reserved, who authorized it, and which source the money actually flowed through. Only when the answers tie to authoritative data and atomic operations will partial refunds avoid becoming a shortcut past business rules.

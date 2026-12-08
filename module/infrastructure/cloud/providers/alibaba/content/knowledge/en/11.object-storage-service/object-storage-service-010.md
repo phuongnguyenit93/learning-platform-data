@@ -1,149 +1,149 @@
-# Lifecycle rule và chuyển lớp lưu trữ trên Alibaba Cloud OSS
+# Lifecycle Rules and Storage Class Transitions on Alibaba Cloud OSS
 
-> **Chương:** Object Storage Service
+> **Chapter:** Object Storage Service
 >
 > **Module:** `CLOUD_PROVIDERS_ALIBABA`
 >
-> **Bối cảnh học tập:** Tìm hiểu cách xây dựng và vận hành ứng dụng trên Alibaba Cloud, từ tài khoản, phân quyền, VPC, ECS, OSS và cơ sở dữ liệu đến container, serverless và tích hợp sự kiện. Người học thực hành thiết kế hạ tầng an toàn, có khả năng mở rộng, giám sát và kiểm soát chi phí.
+> **Learning Context:** Learning how to build and operate applications on Alibaba Cloud—from accounts, authorization, VPC, ECS, OSS, and databases to containers, serverless, and event integration. Learners practice designing secure, scalable, observable, and cost-controlled infrastructure.
 
-Một ứng dụng Spring Boot lưu ảnh sản phẩm, tài liệu học tập và file log trên **Alibaba Cloud Object Storage Service (OSS)**. Ảnh mới được truy cập thường xuyên, tài liệu của khóa học đã kết thúc ít người mở lại, còn log cũ chủ yếu phục vụ kiểm toán. Giữ mọi object ở lớp **Standard** mãi mãi dễ làm chi phí lưu trữ tăng, nhưng chuyển tất cả sang **Deep Cold Archive** có thể làm API không còn phục vụ file ngay lập tức và phát sinh phí khôi phục lớn.
+A Spring Boot application stores product images, course materials, and log files on **Alibaba Cloud Object Storage Service (OSS)**. Fresh images are accessed constantly, materials for completed courses are reopened occasionally, and old logs serve mostly for audits. Keeping every object in **Standard** forever inflates storage bills, yet moving everything to **Deep Cold Archive** breaks real-time API responses and triggers high restore fees.
 
-**Lifecycle rule** giải quyết việc quản lý **đường đời của object**: sau một khoảng thời gian kể từ khi ghi hoặc truy cập cuối, OSS có thể chuyển object sang lớp lưu trữ phù hợp, xóa bản hết hạn hoặc dọn những phần còn dang dở của multipart upload. Một rule tốt phải đồng thời đáp ứng **tần suất truy cập, thời gian truy xuất tối đa, yêu cầu lưu giữ, versioning, mức chi phí và phương án phục hồi**.
+**Lifecycle rules** automate **object lifecycle management**: after a specified period since last modification or last access, OSS can transition objects to suitable storage classes, expire aged objects, or clean up incomplete multipart upload parts. A sound rule simultaneously balances **access frequency, maximum retrieval latency, retention mandates, versioning, cost, and recovery workflows**.
 
-Bài này dùng bucket và dữ liệu giả định. Mọi lệnh cấu hình/expiration đều chỉ là ví dụ học tập; **không áp dụng quy tắc xóa lên bucket production** trước khi có kiểm kê, đánh giá bảo tồn dữ liệu và xác nhận của người chịu trách nhiệm.
+This lesson uses hypothetical buckets and datasets. All configuration and expiration commands are strictly educational examples; **never apply deletion rules to production buckets** without an inventory, data-preservation review, and sign-off from responsible owners.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **bucket, object, key, prefix, tag, storage class, lifecycle rule, transition, expiration, multipart parts**.
-2. So sánh năm lớp OSS: **Standard**, **Infrequent Access (IA)**, **Archive**, **Cold Archive** và **Deep Cold Archive**.
-3. Lập sơ đồ chuyển lớp theo vòng đời, tính đến thời hạn lưu trữ tối thiểu và thời gian restore.
-4. Phân biệt **last modified time** với **last access time** và biết khi nào cần bật access tracking.
-5. Giới hạn một rule theo **prefix, object tag, object size**, không nhầm prefix với thư mục thật hoặc regex.
-6. Hiểu ảnh hưởng của **versioning, noncurrent versions, delete markers** và các phần multipart upload chưa hoàn tất.
-7. Tạo và xác minh rule qua OSS console hoặc `ossutil`, tránh ghi đè toàn bộ cấu hình hiện có.
-8. Thiết kế ứng dụng Spring Boot khi object chuyển sang lớp lạnh: trả trạng thái cần restore, kiểm thử và giới hạn quyền.
-9. Ước tính chi phí storage, request, retrieval, phí lưu chưa đủ thời hạn và rủi ro chuyển lớp quá sớm.
-10. Vận hành an toàn: thử trên bucket riêng, theo dõi kết quả, chuẩn bị rollback và kiểm tra khả năng đọc dữ liệu thực tế.
+1. Explain **buckets, objects, keys, prefixes, tags, storage classes, lifecycle rules, transitions, expirations, and multipart parts**.
+2. Compare the five OSS classes: **Standard**, **Infrequent Access (IA)**, **Archive**, **Cold Archive**, and **Deep Cold Archive**.
+3. Diagram lifecycle tier transitions accounting for minimum storage durations and restore times.
+4. Distinguish **last modified time** from **last access time** and know when access tracking must be enabled.
+5. Scope rules using **prefixes, object tags, and object sizes**, without mistaking prefixes for real directories or regexes.
+6. Understand the impact of **versioning, noncurrent versions, delete markers**, and incomplete multipart upload parts.
+7. Create and verify rules via the OSS Console or `ossutil` without overwriting the entire existing configuration.
+8. Design Spring Boot applications to handle cold objects: returning restore-required status, testing, and restricting permissions.
+9. Estimate storage, request, retrieval, and early-deletion charges along with risks of premature tiering.
+10. Operate safely: pilot on isolated buckets, verify outcomes, prepare rollbacks, and test live data readability.
 
-## 2. Từ bài toán nghiệp vụ đến chính sách lưu trữ
+## 2. From Business Problems to Storage Policies
 
-Giả sử nền tảng học trực tuyến có ba nhóm dữ liệu:
+Suppose an online learning platform holds three data groups:
 
-| Nhóm object | Đường dẫn trong bucket | Cách truy cập | Yêu cầu ban đầu |
-|---|---|---|---|
-| Ảnh đại diện khóa học đang mở | `courses/live/` | Người học xem liên tục qua API/CDN | Đọc ngay, độ trễ thấp |
-| Video/tài liệu khóa học đã đóng | `courses/completed/` | Thỉnh thoảng mở lại | Có thể giảm phí, nhưng phải biết SLA lấy lại dữ liệu |
-| Log kiểm toán đã kết thúc kỳ xử lý | `audit/exported/` | Rất hiếm truy cập | Giữ đúng thời hạn quy định, xóa khi hợp lệ |
+| Object Group | Bucket Path | Access Pattern | Initial Requirement |
+| --- | --- | --- | --- |
+| Active course cover images | `courses/live/` | Viewed continuously via API/CDN | Instant reads, low latency |
+| Videos/docs for completed courses | `courses/completed/` | Reopened occasionally | Cut storage cost while honoring retrieval SLA |
+| Closed-period audit logs | `audit/exported/` | Very rarely accessed | Retain for mandated duration; expire when permitted |
 
-Một thiết kế có chủ đích có thể là:
+An intentional design could be:
 
-- `courses/live/` ở **Standard**; giữ đủ tốc độ cho người học.
-- `courses/completed/` sau 60 ngày không đổi chuyển sang **IA**; nếu thật sự hiếm truy cập, chuyển tiếp sang **Archive** khi đáp ứng yêu cầu.
-- `audit/exported/` có quy trình lưu giữ riêng. Chỉ chuyển **Cold/Deep Cold Archive** nếu quy định cho phép chờ nhiều giờ khi cần xem lại.
-- `tmp/uploads/` gồm multipart upload dang dở: dọn **parts chưa hoàn thành** sau một số ngày, không nhầm với object đã upload thành công.
+- `courses/live/` in **Standard**, keeping latency low for learners.
+- `courses/completed/` transitioning to **IA** after 60 days without changes; if genuinely rarely accessed, moving onward to **Archive** when requirements allow.
+- `audit/exported/` follows a dedicated retention process. Transition to **Cold/Deep Cold Archive** only if compliance permits hours-long waits when inspected.
+- `tmp/uploads/` containing abandoned multipart uploads: purge **incomplete parts** after several days without confusing them with completed objects.
 
-Quyết định **không xuất phát chỉ từ file extension**. Một video `mp4` đang được học viên xem hàng ngày có thể cần Standard, còn một file `txt` lưu hồ sơ pháp lý có thể phải giữ hàng năm. Do đó cần phân loại **theo mức quan trọng và tần suất truy cập**, sau đó mới chọn prefix/tag hoặc điều kiện khác để triển khai policy.
+Decisions **must not depend solely on file extensions**. An `.mp4` video watched daily needs Standard, while a `.txt` legal record may require multi-year retention. Classify by **business criticality and access frequency** first, then pick prefixes, tags, or size filters to implement the policy.
 
-### 2.1. Sơ đồ vòng đời
+### 2.1. Lifecycle Flowchart
 
 ```mermaid
 flowchart LR
-    Put["Ứng dụng upload object\nStandard"] --> Hot["Giai đoạn đang dùng\nĐọc ngay"]
-    Hot -->|"Đủ ngày / không truy cập"| IA["Infrequent Access\nĐọc ngay + phí retrieval"]
-    IA -->|"Đủ điều kiện"| Archive["Archive\nDirect read hoặc restore tùy mode"]
-    Archive -->|"Rất ít đọc"| Cold["Cold Archive\nCần restore trước"]
-    Cold -->|"Lưu dài hạn"| Deep["Deep Cold Archive\nRestore lâu hơn"]
-    Deep -->|"Hết hạn hợp pháp"| Delete["Expiration / Xóa"]
-    Hot -.->|"Tùy nhóm dữ liệu"| Delete
-    IA -.->|"Hết hạn hợp pháp"| Delete
-    Archive -.->|"Hết hạn hợp pháp"| Delete
+    Put["App uploads object\nStandard"] --> Hot["Active phase\nInstant reads"]
+    Hot -->|"Age / idle threshold met"| IA["Infrequent Access\nInstant reads + retrieval fee"]
+    IA -->|"Eligible"| Archive["Archive\nDirect read or restore depending on mode"]
+    Archive -->|"Rarely read"| Cold["Cold Archive\nRestore required first"]
+    Cold -->|"Long-term archive"| Deep["Deep Cold Archive\nLonger restore"]
+    Deep -->|"Legally expired"| Delete["Expiration / Delete"]
+    Hot -.->|"Depends on dataset"| Delete
+    IA -.->|"Legally expired"| Delete
+    Archive -.->|"Legally expired"| Delete
 ```
 
-Sơ đồ thể hiện **những lựa chọn**, không phải bắt buộc mọi object đi qua đủ năm lớp. Một rule có thể chuyển **Standard trực tiếp sang Archive/Cold/Deep Cold** theo cấu hình và giới hạn sản phẩm. Quy trình xóa chỉ được thêm khi có retention và quyền xóa rõ ràng.
+This illustrates **options**, not a mandate that every object pass through all five tiers. A rule can transition **Standard straight to Archive/Cold/Deep Cold** per product rules and limits. Add deletion rules only with explicit retention sign-off and deletion authority.
 
-**Không đồng nhất lifecycle với backup:** khi lifecycle xóa object hoặc noncurrent version vĩnh viễn, đó là thao tác phá hủy. Versioning, backup độc lập, replication, Object Lock/WORM và chính sách bảo vệ chống ransomware là các vấn đề liên quan nhưng **không được thay bằng một rule chuyển lớp**.
+**Do not equate lifecycle with backups:** when lifecycle permanently expires an object or noncurrent version, it is destructive. Versioning, independent backups, replication, Object Lock/WORM, and anti-ransomware controls are related topics that **cannot be replaced by tier-transition rules**.
 
-## 3. Năm lớp lưu trữ OSS và sự đánh đổi
+## 3. The Five OSS Storage Classes and Their Trade-Offs
 
-OSS có năm storage classes; giá, mức độ sẵn sàng và hỗ trợ theo Region/redundancy cần đối chiếu lại tại thời điểm triển khai.
+OSS offers five storage classes; verify pricing, availability, and Region/redundancy support at deployment time.
 
-| Lớp lưu trữ | Mẫu truy cập | Đọc dữ liệu | Thời hạn lưu trữ tối thiểu | Kích thước tính phí tối thiểu |
-|---|---|---|---:|---:|
-| **Standard** | Thường xuyên, thay đổi liên tục | Ngay | Không áp dụng | Dung lượng thực |
-| **Infrequent Access (IA)** | Ít hơn khoảng một lần/tháng | Ngay, có thể phát sinh phí truy xuất | **30 ngày** | **64 KiB** |
-| **Archive** | Ít hơn khoảng một lần/90 ngày | Có thể direct read nếu tính năng phù hợp hoặc restore trước; thời gian restore tham khảo khoảng **1 phút** | **60 ngày** | **64 KiB** |
-| **Cold Archive** | Rất hiếm, cỡ hàng năm | **Phải restore**, thường **1–12 giờ** tùy mode/dữ liệu | **180 ngày** | **64 KiB** |
-| **Deep Cold Archive** | Cực hiếm, lưu rất lâu | **Phải restore**, mode thường **12 hoặc 48 giờ** | **180 ngày** | **64 KiB** |
+| Storage Class | Access Pattern | Data Retrieval | Minimum Storage Duration | Minimum Billable Size |
+|---|---|---|---|---:|
+| **Standard** | Frequent, continuously changing | Immediate | None | Actual size |
+| **Infrequent Access (IA)** | Less than ~once/month | Immediate; retrieval fee may apply | **30 days** | **64 KiB** |
+| **Archive** | Less than ~once/90 days | Direct read if enabled, or restore first (~**1 minute** reference) | **60 days** | **64 KiB** |
+| **Cold Archive** | Very rare, yearly scale | **Must restore**, typically **1–12 hours** depending on mode/data | **180 days** | **64 KiB** |
+| **Deep Cold Archive** | Extremely rare, long-term archival | **Must restore**, standard modes **12 or 48 hours** | **180 days** | **64 KiB** |
 
-**Ý nghĩa của minimum storage duration:** lưu ở IA rồi đổi/xóa quá sớm có thể phát sinh phí phần thời gian lưu chưa đủ 30 ngày; Archive là 60 ngày; Cold và Deep Cold là 180 ngày. Đây là quy tắc tính phí, **không** nhất thiết là lệnh API bị từ chối khi xóa sớm.
+**What minimum storage duration means:** deleting or moving out of IA before 30 days incurs shortfall charges for the remaining days; Archive is 60 days; Cold and Deep Cold are 180 days. This is a billing rule—**not** necessarily an API block preventing early deletion.
 
-**Ý nghĩa của 64 KiB:** một object 1 KiB lưu ở IA/Archive/Cold/Deep Cold có thể bị tính dung lượng lưu **như 64 KiB**. Với hàng triệu object rất nhỏ, tiền lưu trữ và phí request có thể vượt phần chênh lệch giá/GB tiết kiệm được.
+**What 64 KiB means:** a 1 KiB object in IA/Archive/Cold/Deep Cold is billed as **64 KiB**. Across millions of tiny objects, minimum-size storage and transition requests can outweigh per-GB savings.
 
-### 3.1. Standard và IA: đọc ngay nhưng giá đọc khác nhau
+### 3.1. Standard vs. IA: Both Immediate, Different Read Economics
 
-- **Standard:** thích hợp cho ảnh/JS/CSS/file đang phục vụ trực tiếp, dữ liệu được truy xuất thường xuyên hoặc chưa rõ mẫu truy cập.
-- **IA:** có giá lưu trữ thấp hơn nhưng **đọc trực tiếp vẫn có retrieval fee** và nhiều điều kiện tính phí khác. Ứng dụng vẫn dùng `GetObject` bình thường nếu được cấp quyền; không cần một job restore riêng như Cold Archive.
+- **Standard:** suits live images/JS/CSS/assets, frequently read files, or uncertain access patterns.
+- **IA:** lower storage rate, yet **direct reads incur retrieval fees** and distinct billing rules. Apps still call normal `GetObject` when authorized—no separate restore job like Cold Archive is needed.
 
-Không dùng IA chỉ vì thấy object “cũ hơn 30 ngày” nếu người dùng vẫn download nhiều lần. Thống kê từ **OSS access logs/metrics**, yêu cầu từ CDN và hành vi ứng dụng mới là bằng chứng phù hợp để chọn lớp.
+Do not move objects to IA simply because they are "older than 30 days" if users still download them frequently. Check **OSS access logs/metrics**, CDN misses, and app telemetry before switching classes.
 
-### 3.2. Archive: cần biết direct read và restore
+### 3.2. Archive: Understanding Direct Read and Restore
 
-Archive hỗ trợ **archive direct read** hoặc phục hồi trước khi đọc, tùy chế độ/cấu hình và khả năng sản phẩm. Đừng viết code giả định mọi object Archive luôn trả bytes ngay hoặc ngược lại, bắt buộc đợi giờ đồng hồ.
+Archive supports **Archive Direct Read** or restore-before-read depending on bucket mode and product capabilities. Never hardcode assumptions that Archive always serves bytes instantly—or conversely always takes hours.
 
-- Kiểm tính năng **real-time access** có được bật cho bucket/truy vấn không.
-- Với luồng restore, ứng dụng cần xác định trạng thái và xử lý thời gian chờ; việc restore có thể phát sinh request/retrieval fees.
-- Nếu dùng OSS làm origin của CDN, cần xác minh hành vi CDN khi file đã Archive; không mặc định CDN có thể lấy file ngay ở mọi cấu hình.
+- Verify whether **real-time access** is enabled for the bucket/workload.
+- For restore workflows, apps must check status and handle delays; restores can incur request and retrieval charges.
+- When OSS serves as a CDN origin, verify CDN behavior on Archived objects—do not assume CDNs fetch frozen files seamlessly across all settings.
 
-### 3.3. Cold/Deep Cold: thiết kế bất đồng bộ
+### 3.3. Cold/Deep Cold: Asynchronous Design Required
 
-Cold và Deep Cold thường không thể đáp ứng một request đồng bộ cần kết quả trong vài giây. Khi business yêu cầu tải một video lưu trữ lâu năm:
+Cold and Deep Cold cannot fulfill synchronous HTTP requests expecting responses in seconds. When business users request an archived video:
 
-1. Kiểm object tồn tại và `StorageClass`.
-2. Nếu đã cold, gửi yêu cầu **RestoreObject** theo retrieval mode hỗ trợ.
-3. Lưu trạng thái công việc vào hệ thống ứng dụng, trả phản hồi **đã nhận yêu cầu**.
-4. Poll/truy vấn trạng thái restore theo nhịp hợp lý; không giữ HTTP request chờ hàng giờ.
-5. Khi object đã readable, cấp URL download có thời hạn/đường phân phối phù hợp.
-6. Thu dọn bản phục hồi tạm và tính phí truy xuất/capacity tạm thời.
+1. Verify the object exists and inspect `StorageClass`.
+2. If cold, submit **`RestoreObject`** with a supported retrieval mode.
+3. Persist job state in the app and return an **accepted/queued** response.
+4. Poll restore status at reasonable intervals—never block HTTP requests for hours.
+5. Once readable, issue a time-limited download URL or authorized stream.
+6. Manage temporary replica expiration and track retrieval/temporary capacity costs.
 
-**Không chọn Cold/Deep Cold cho object đang dùng như source ảnh tức thời trong API Spring Boot** nếu chưa có mô hình request-restore-then-download rõ ràng.
+**Never place Cold/Deep Cold objects directly behind real-time Spring Boot image APIs** without an explicit request-restore-then-download workflow.
 
-### 3.4. LRS và ZRS khi chuyển lớp lạnh
+### 3.4. LRS and ZRS When Cooling Down
 
-- **LRS (Locally Redundant Storage):** dữ liệu được lưu trong phạm vi một Zone theo tính chất sản phẩm.
-- **ZRS (Zone-Redundant Storage):** tăng khả năng chịu lỗi đa Zone cho các lớp lưu trữ hỗ trợ.
-- **Cold Archive và Deep Cold Archive hỗ trợ LRS**, nên chuyển từ Standard/IA/Archive ZRS sang Cold/Deep Cold có thể **thay đổi mô hình redundancy** theo quy tắc OSS.
+- **LRS (Locally Redundant Storage):** data stored within a single Zone per product design.
+- **ZRS (Zone-Redundant Storage):** improves multi-Zone fault tolerance on supported classes.
+- **Cold Archive and Deep Cold Archive support LRS**, so transitioning Standard/IA/Archive ZRS objects to Cold/Deep Cold can **alter redundancy** per OSS rules.
 
-Nếu dữ liệu có yêu cầu không phụ thuộc một Zone, không lựa chọn lớp lạnh chỉ theo giá; cần xem phương án copy sang Region/backup độc lập và SLA. Đánh giá đúng các class và Region hỗ trợ ZRS trước khi thiết lập rule.
+If data must never depend on a single Zone, never pick a cold tier purely on unit price; evaluate cross-Region copies, independent backups, and SLAs. Check which classes and Regions support ZRS before saving rules.
 
-## 4. Cấu trúc một lifecycle rule
+## 4. Anatomy of a Lifecycle Rule
 
-Một lifecycle rule trong bucket thường có ba phần:
+A bucket lifecycle rule typically has three parts:
 
-1. **Filter/scope:** object nào phù hợp — prefix, tag, điều kiện kích thước hoặc tổ hợp được hỗ trợ.
-2. **Action:** transition storage class, expiration (xóa), cleanup unfinished multipart upload, hoặc actions cho noncurrent versions.
-3. **Time condition:** bao nhiêu ngày sau **last modified**, bao nhiêu ngày không truy cập (**last access**) hoặc mốc ngày cụ thể.
+1. **Filter/scope:** which objects match—prefix, tags, size thresholds, or supported combinations.
+2. **Action:** storage class transition, expiration (deletion), incomplete multipart upload cleanup, or noncurrent version actions.
+3. **Time condition:** days after **last modified**, days without access (**last access**), or exact date cutoffs.
 
-| Thành phần cấu hình | Ý nghĩa | Ví dụ |
+| Configuration Element | Meaning | Example |
 |---|---|---|
-| `ID` | Tên duy nhất cho rule, phục vụ kiểm toán | `tier-completed-courses-v1` |
-| `Status` | `Enabled` hoặc `Disabled` | `Disabled` khi mới review |
-| `Prefix` | Chuỗi đứng đầu object key | `courses/completed/` |
-| `Tag` | Điều kiện key/value tag | `retention=long` |
-| `Filter/Not` | Loại trừ các key/tag được hỗ trợ | Bỏ qua prefix `legal-hold/` |
-| `ObjectSize` | Giới hạn kích thước nếu cấu hình hỗ trợ | Chỉ object lớn hơn 64 KiB |
-| `Transition` | Thời điểm chuyển class | Ngày 60 → IA |
-| `Expiration` | Xóa object theo điều kiện tuổi | Ngày 730 → xóa **nếu được phép** |
-| `NoncurrentVersionTransition` | Chuyển class các phiên bản cũ | Version không còn hiện hành |
-| `NoncurrentVersionExpiration` | Xóa vĩnh viễn phiên bản cũ | Sau N ngày không còn hiện hành |
-| `AbortMultipartUpload` | Dọn các phần multipart chưa ghép thành object | Sau 7 ngày |
+| `ID` | Unique rule identifier for auditing | `tier-completed-courses-v1` |
+| `Status` | `Enabled` or `Disabled` | `Disabled` while reviewing |
+| `Prefix` | Starting string of object keys | `courses/completed/` |
+| `Tag` | Key/value tag filter | `retention=long` |
+| `Filter/Not` | Excludes supported keys/tags | Exclude prefix `legal-hold/` |
+| `ObjectSize` | Size filter where supported | Only objects > 64 KiB |
+| `Transition` | When to change class | Day 60 → IA |
+| `Expiration` | Age-based deletion | Day 730 → delete **if permitted** |
+| `NoncurrentVersionTransition` | Tier older versions | Versions no longer current |
+| `NoncurrentVersionExpiration` | Permanently delete old versions | N days after becoming noncurrent |
+| `AbortMultipartUpload` | Purge unmerged multipart parts | After 7 days |
 
-Không phải mọi trường đều kết hợp được trong cùng một rule; các tùy chọn **NOT, object size, tag, multipart cleanup, delete markers** có ràng buộc kết hợp theo tài liệu API/console. Hãy xây và thử cấu hình phù hợp, đừng giả định mọi tổ hợp đều hợp lệ.
+Not every field combines freely inside a single rule; **`NOT`, object size, tags, multipart cleanup, and delete markers** carry combination constraints per API/console docs. Build and validate configurations rather than assuming every combination works.
 
-### 4.1. Prefix không phải wildcard hoặc regex
+### 4.1. Prefixes Are Not Wildcards or Regexes
 
-OSS object key là chuỗi, ví dụ:
+OSS object keys are flat strings, for example:
 
 ```text
 courses/completed/2026/lesson.mp4
@@ -153,41 +153,41 @@ logs/app/2026-11-29.json
 logs/application/2026-11-29.json
 ```
 
-Nếu đặt prefix `courses/completed`, nó có thể khớp **cả** `courses/completed-not-verified/...`. Nếu chỉ muốn một nhánh logic, dùng `courses/completed/` có dấu `/` ở cuối.
+Setting prefix `courses/completed` matches **`courses/completed-not-verified/...` too**. To isolate a logical subtree, include a trailing slash: `courses/completed/`.
 
-- Prefix **`logs/app/`** khác **`logs/app`**.
-- Không có ký tự `*`, biểu thức `.*`, suffix `.mp4` hoặc regex trong điều kiện prefix lifecycle.
-- Đối tượng “folder” chỉ là **quy ước trong key**, không phải filesystem directory có inode.
-- Prefix không bắt đầu bằng `/` hoặc `\\` theo yêu cầu cấu hình OSS.
+- Prefix **`logs/app/`** differs from **`logs/app`**.
+- No `*`, `.*`, `.mp4` suffixes, or regexes exist in lifecycle prefix filters.
+- "Folders" are purely **key conventions**, not POSIX directories with inodes.
+- Prefixes must not start with `/` or `\` per OSS rules.
 
-Để lọc “tất cả file mp4”, ứng dụng có thể gắn tag `mediaType=video` lúc upload hoặc quy hoạch riêng prefix `videos/`. Đừng đặt `*.mp4` rồi kỳ vọng lifecycle tự hiểu là glob.
+To match "all mp4 files," tag them `mediaType=video` at upload or standardize a `videos/` prefix. Never write `*.mp4` expecting glob matching.
 
-### 4.2. Tags và kích thước object
+### 4.2. Tags and Object Sizes
 
-Tags hữu ích khi đường dẫn không thể phản ánh chính sách lưu giữ. Ví dụ:
+Tags shine when paths cannot express retention cleanly. Example:
 
-| Object key | Tag | Chính sách |
+| Object Key | Tag | Policy |
 |---|---|---|
-| `docs/2026/a.pdf` | `retention=standard` | Không thuộc rule lạnh |
-| `docs/2026/b.pdf` | `retention=archive` | Thuộc rule Archive sau N ngày |
-| `docs/2026/c.pdf` | `legalHold=true` | Tránh rule xóa; áp chính sách WORM/retention riêng |
-| `tmp/reports/part-01` | Không gắn tag | Rule dọn tệp tạm theo prefix |
+| `docs/2026/a.pdf` | `retention=standard` | Excluded from cold tiering |
+| `docs/2026/b.pdf` | `retention=archive` | Eligible for Archive after N days |
+| `docs/2026/c.pdf` | `legalHold=true` | Protected from expiration; governed by WORM/retention |
+| `tmp/reports/part-01` | Untagged | Temp cleanup rule by prefix |
 
-Khi kết hợp prefix và tags, object chỉ khớp khi thỏa **các điều kiện đồng thời** theo cấu hình. Tag thay đổi có thể khiến object bắt đầu hoặc ngừng khớp rule; cần rà soát script upload/copy/tagging và những metadata ít được quản trị để không đẩy nhầm dữ liệu.
+When combining prefix and tags, objects match only when **all conditions** hold concurrently. Editing tags can abruptly pull objects into or out of rules—audit upload/copy/tagging scripts so data isn't misrouted.
 
-**Bộ lọc kích thước** rất quan trọng: object nhỏ hơn 64 KiB nếu chuyển xuống IA hoặc thấp hơn vẫn bị tính tối thiểu 64 KiB. Chọn rule áp dụng cho file lớn hoặc gộp file nhỏ trước khi archive, nhưng chỉ làm vậy nếu việc gộp không phá cách đọc/khôi phục dữ liệu.
+**Size filters** matter too: objects under 64 KiB moved to IA or colder still bill at 64 KiB minimum. Restrict rules to larger files or bundle tiny files prior to archiving—only if bundling preserves read/restore requirements.
 
-## 5. Khi nào lifecycle thực thi? Không phải tác vụ thời gian thực
+## 5. When Does Lifecycle Execute? Not in Real Time
 
-Alibaba Cloud OSS lifecycle thực hiện **bất đồng bộ**:
+Alibaba Cloud OSS lifecycle runs **asynchronously**:
 
-- Sau khi tạo hoặc sửa rule, OSS cần khoảng **tối đa 24 giờ** để nạp cấu hình.
-- Sau khi nạp, công việc được kích hoạt theo đợt hàng ngày, thường **sau 00:00 UTC** (08:00 UTC+8).
-- Việc xử lý có thể kéo dài trên những bucket có rất nhiều object, tags, versions hoặc ghi mới liên tục.
-- Rule điều kiện “sau 30 ngày” **không** bảo đảm object chuyển class chính xác tại giây đầu tiên của ngày thứ 30.
-- Với object đã đủ tuổi khi rule mới được bật, OSS có thể xử lý chúng trong những lần quét tiếp theo; phải tính cả backlog và phí.
+- After creating or editing a rule, OSS takes up to **roughly 24 hours** to load the configuration.
+- Once loaded, background jobs sweep daily, typically **after 00:00 UTC** (08:00 UTC+8).
+- Execution can stretch across buckets with huge object counts, tags, versions, or heavy write churn.
+- A "30 days" rule **does not** guarantee transitions occur at the exact first second of day 30.
+- Objects already past the threshold when a rule turns on are caught in subsequent sweeps; account for backlog and fees.
 
-Sơ đồ quan sát:
+Sequence overview:
 
 ```mermaid
 sequenceDiagram
@@ -197,88 +197,88 @@ sequenceDiagram
     participant Obj as OSS Object
     CI->>API: PutBucketLifecycle / Console save
     API-->>CI: Rule accepted
-    Note over API,Scan: Nạp rule bất đồng bộ, có thể tới 24h
-    Scan->>API: Đọc các rule Enabled
-    Scan->>Obj: Quét object theo prefix/tag/size
-    Scan->>Scan: Đánh giá tuổi, version, action ưu tiên
+    Note over API,Scan: Async rule load, up to ~24h
+    Scan->>API: Read Enabled rules
+    Scan->>Obj: Scan objects by prefix/tag/size
+    Scan->>Scan: Evaluate age, versions, action precedence
     Scan->>Obj: Transition / Expire / Abort parts
-    Obj-->>CI: StorageClass/trạng thái đổi ở thời điểm thực thi
+    Obj-->>CI: StorageClass/state updates at execution time
 ```
 
-**Không có đảm bảo SLA theo từng object chỉ từ câu “rule saved successfully”.** Khi cần một object đổi class ngay để phục vụ nghiệp vụ, xem khả năng chuyển **thủ công bằng CopyObject** hoặc thao tác API tương ứng, lưu ý phí và ảnh hưởng đến versioning.
+**"Rule saved successfully" gives no per-object real-time SLA.** When an object must change classes immediately for business reasons, check manual conversion via **`CopyObject`** or equivalent APIs, accounting for fees and versioning effects.
 
-### 5.1. Hai loại mốc thời gian thường gặp
+### 5.1. Two Common Time Bases
 
-| Điều kiện | Ý nghĩa | Dữ liệu phù hợp |
+| Condition | Meaning | Suitable Data |
 |---|---|---|
-| **Last-Modified-Time** | Tuổi kể từ lần thay đổi cuối của object/version | Log, backup định kỳ, hồ sơ có lịch xử lý rõ |
-| **Last-Access-Time** | Thời gian từ lần truy cập cuối được OSS ghi nhận | Thư viện media có người truy cập lại thất thường |
+| **Last-Modified-Time** | Age since object/version was last modified | Logs, periodic backups, fixed-schedule records |
+| **Last-Access-Time** | Time since OSS recorded the last access | Media libraries with unpredictable repeat access |
 
-Không dùng thời điểm cuối cùng một học viên **xem qua CDN** làm đồng nghĩa LastAccessTime trên OSS: nếu CDN trả bản cache mà không gọi origin, OSS có thể không thấy `GetObject` mới. Trong hệ thống CDN, dùng số liệu ở tầng ứng dụng/CDN để phân loại độ nóng thay vì dựa duy nhất vào access tracking ở origin.
+Never treat the last time a student **viewed a file through CDN** as equivalent to OSS `LastAccessTime`: when CDN serves a cache HIT without hitting origin, OSS sees no `GetObject`. Behind CDNs, combine CDN/app metrics rather than relying solely on origin access tracking.
 
-## 6. Thiết kế lịch transition an toàn với minimum duration
+## 6. Designing Transition Schedules Around Minimum Durations
 
-### 6.1. Quy tắc giữ đủ ngày
+### 6.1. Meeting Day Thresholds
 
-Để tránh phí “stored for less than minimum duration”, trước khi chuyển tiếp hoặc xóa hãy xét:
+To avoid "stored for less than minimum duration" fees before moving onward or deleting:
 
-- **IA:** 30 ngày tối thiểu.
-- **Archive:** 60 ngày tối thiểu.
-- **Cold Archive:** 180 ngày tối thiểu.
-- **Deep Cold Archive:** 180 ngày tối thiểu.
+- **IA:** 30-day minimum.
+- **Archive:** 60-day minimum.
+- **Cold Archive:** 180-day minimum.
+- **Deep Cold Archive:** 180-day minimum.
 
-Mốc thời gian được tính theo **quy tắc billing của từng class và loại transition**. Với nhiều chuyển đổi tự động theo Last-Modified, thời gian tính phí của IA/Archive có thể được tính từ **LastModified của object**, không đơn giản là “bắt đầu đếm lại từ ngày chuyển” trong mọi trường hợp. Tuy nhiên cách quy hoạch an toàn là **giữ khoảng cách giữa các mốc chuyển class đủ dài**, rồi kiểm lại hướng dẫn billing cho chuyển đổi cụ thể.
+Time calculation follows **each class's billing rules and transition type**. For many Last-Modified transitions, minimum duration accounting can tie back to **object `LastModified`** rather than simply resetting a clean clock on every transition. Safely space transitions with **generous intervals** and cross-check billing rules for your exact path.
 
-### 6.2. Ví dụ đường đời log với mốc expiration ngày 780
+### 6.2. Example Log Lifecycle Ending with Expiration at Day 780
 
-Giả sử mỗi object `logs/app/` được ghi một lần rồi không sửa, đặt chuỗi mốc kể từ LastModified:
+Suppose `logs/app/` objects are write-once, with milestones measured from `LastModified`:
 
-| Mốc | Hành động | Khoảng thời gian từ mốc trước |
+| Milestone | Action | Duration Since Previous Milestone |
 |---|---|---:|
-| Ngày 0 | Upload Standard | — |
-| Ngày 60 | Standard → IA | 60 ngày ở Standard |
-| Ngày 150 | IA → Archive | 90 ngày kể từ chuyển IA |
-| Ngày 300 | Archive → Cold Archive | 150 ngày kể từ chuyển Archive |
-| Ngày 510 | Cold Archive → Deep Cold Archive | 210 ngày kể từ chuyển Cold Archive |
-| Ngày 780 | Deep Cold Archive → Expiration | 270 ngày kể từ chuyển Deep Cold Archive |
+| Day 0 | Upload Standard | — |
+| Day 60 | Standard → IA | 60 days in Standard |
+| Day 150 | IA → Archive | 90 days since IA transition |
+| Day 300 | Archive → Cold Archive | 150 days since Archive transition |
+| Day 510 | Cold Archive → Deep Cold Archive | 210 days since Cold Archive transition |
+| Day 780 | Deep Cold Archive → Expiration | 270 days since Deep Cold Archive transition |
 
-Các khoảng 90/150/210/270 ngày đều vượt các ngưỡng tối thiểu tương ứng **30/60/180/180**. Bảng dùng **mốc tuổi object từ LastModified** và giả định các transition thực sự diễn ra gần những mốc đã đặt, object không bị overwrite, không phát sinh backlog kéo dài. Nếu một transition bị thực thi muộn đáng kể, khoảng thời gian thực lưu ở class trước có thể ngắn hơn dự kiến; khi có yêu cầu tránh mọi early deletion fee, cần tính buffer và giám sát kết quả thực tế.
+The 90/150/210/270-day spans all exceed the **30/60/180/180-day** minimums. This table assumes **`LastModified` age anchors**, transitions firing close to schedule, no overwrites, and no prolonged backlogs. If a transition lags significantly, actual residency in the prior tier shrinks; add buffers and watch billing if early-deletion charges must be avoided strictly.
 
-**Đây chỉ là policy phân tầng log lab/thiết kế.** Ngày xóa phải dựa trên retention bắt buộc của tổ chức. Không tự đặt ngày 780 cho hồ sơ cần giữ 7 năm.
+**This is purely a lab/design log tiering example.** Expiration days must reflect organizational retention mandates—never put day 780 on records requiring 7-year retention.
 
-### 6.3. Một policy đơn giản hơn đôi khi tốt hơn
+### 6.3. Simpler Policies Are Often Better
 
-Với ảnh cũ nhưng vẫn có lượt truy cập thỉnh thoảng, chính sách đơn giản:
+For older images still viewed occasionally, a simple policy:
 
 ```text
-Standard (0-90 ngày)
-    → IA (từ ngày 90)
-    → không tự xóa / không chuyển lạnh sâu
+Standard (days 0-90)
+    → IA (from day 90)
+    → no auto-expiration / no deep cold tiering
 ```
 
-Có thể tiết kiệm đủ mà vẫn đọc ngay. Mỗi transition và restore bổ sung có thể phát sinh request/retrieval fees. **Ít rule hơn, sát hành vi thực tế hơn** thường vận hành dễ và ít lỗi hơn một chuỗi năm cấp.
+saves meaningful money while keeping instant reads. Every extra transition and restore adds request/retrieval fees. **Fewer rules aligned with real traffic** are easier to run and less error-prone than five-stage cascades.
 
-## 7. Lifecycle dựa trên Last-Modified
+## 7. Lifecycle Based on Last-Modified
 
-### 7.1. Phù hợp với dữ liệu có vòng đời rõ
+### 7.1. Best for Predictable Lifespans
 
-Điển hình:
+Typical workloads:
 
-- Log hệ thống xuất ra mỗi ngày, ít ai sửa lại.
-- File báo cáo lưu theo năm, được truy xuất hiếm sau khi đóng kỳ.
-- Backup archive có mốc hoàn tất.
-- File cache tạm đã có quy định thời hạn xóa.
+- Daily system logs rarely modified after creation.
+- Annual report files seldom queried after period close.
+- Completed backup archives.
+- Temporary caches with fixed retention windows.
 
-Đặc điểm:
+Key behaviors:
 
-1. Khi một object bị overwrite bằng upload mới, LastModified của **version hiện hành** thay đổi theo thao tác.
-2. Rule dựa trên LastModified không biết người dùng vừa **đọc** một file cũ, nên vẫn có thể chuyển file được xem nhiều sang IA/Archive.
-3. Các phiên bản cũ có mốc **NoncurrentDays** khác với tuổi của current version.
-4. Hành động chuyển lớp do background job chạy, không phải thực thi khi upload.
+1. Overwriting an object with a new upload updates the **current version's `LastModified`**.
+2. LastModified rules ignore **reads**, so frequently viewed old files can still get cooled to IA/Archive.
+3. Noncurrent versions measure **`NoncurrentDays`** separately from current version age.
+4. Transitions run via background jobs, not synchronously at upload time.
 
-### 7.2. Mô tả rule theo nghiệp vụ trước khi cấu hình
+### 7.2. Business Rule Spec Before Configuring
 
-Ví dụ rule không xóa:
+Example non-deleting rule:
 
 ```text
 Rule ID       = tier-completed-videos-v1
@@ -291,23 +291,23 @@ Expiration    = Disabled
 Multipart     = Disabled
 ```
 
-Nếu file được upload lại dưới cùng key, quy tắc tính tuổi current version thay đổi. Với dữ liệu cần bảo tồn, cân nhắc bật versioning/retention phù hợp, nhưng nhớ **các noncurrent versions cũng có phí và lifecycle riêng**.
+Re-uploading to the same key resets current-version age. For preserved datasets, consider versioning/retention—remembering **noncurrent versions carry their own charges and lifecycle rules**.
 
-## 8. Lifecycle dựa trên Last-Access và tự động trở lại Standard
+## 8. Lifecycle Based on Last-Access and Auto-Return to Standard
 
-**Last-access-time lifecycle** dùng access tracking để phân loại dữ liệu nóng/lạnh dựa trên các hoạt động truy cập được OSS ghi nhận.
+**Last-access-time lifecycle** uses access tracking to tier hot/cold data based on OSS-observed access activity.
 
-Đặc điểm quan trọng từ tài liệu OSS 2026:
+Important facts from 2026 OSS documentation:
 
-- Phải **bật Enable Access Tracking** cho bucket trước khi rule dựa trên LastAccessTime có hiệu lực.
-- Khi mới bật tracking, OSS khởi tạo **LastAccessTime của các object hiện có bằng thời điểm bật tracking**, chứ không lập tức biết lịch sử truy cập từ nhiều năm trước.
-- LastAccessTime được cập nhật **bất đồng bộ**, thường hoàn thành trong 24 giờ.
-- Nếu một object được truy cập nhiều lần trong cùng 24 giờ, OSS có thể ghi lại **lần truy cập đầu tiên** của khoảng đó, không từng lượt riêng.
-- Rule dựa trên LastAccessTime chủ yếu dùng cho **transition**, **không dùng điều kiện last-access để xóa dữ liệu**.
-- Chỉ hoạt động `GetObject` và các thao tác được tài liệu liệt kê mới ảnh hưởng tracking; không suy ra mọi HEAD/LIST/CDN HIT đều cập nhật thời gian.
-- Bật tracking có mô hình **object monitoring/management fees**; tài liệu hiện ghi chưa thu khoản này, nhưng chính sách phí có thể thay đổi và request/transition vẫn có phí.
+- You must **Enable Access Tracking** on the bucket before `LastAccessTime` rules take effect.
+- When tracking starts, OSS initializes **existing objects' `LastAccessTime` to the enablement timestamp**—it cannot retroactively read years of past history.
+- `LastAccessTime` updates **asynchronously**, usually within 24 hours.
+- Multiple reads within one 24-hour window may record only the **first access** in that period, not every single GET.
+- `LastAccessTime` rules are primarily for **transitions**—**do not rely on last-access conditions to delete data**.
+- Only `GetObject` and documented operations update tracking; do not assume HEAD, LIST, or CDN HITs update it.
+- Tracking carries an **object monitoring/management fee model**; while docs may note current fee waivers, pricing can change and requests/transitions still incur charges.
 
-### 8.1. Ví dụ chuyển Standard → IA sau 90 ngày không có access
+### 8.1. Example: Standard → IA After 90 Days Idle
 
 ```text
 Zone/Prefix: media/library/
@@ -316,78 +316,78 @@ Transition:  Standard -> IA
 Option:      ReturnToStdWhenVisit = true
 ```
 
-Nếu bật **ReturnToStdWhenVisit**, object được chuyển về **Standard khi được GetObject** theo cơ chế được hỗ trợ, thay vì duy trì IA lâu dài. Việc trở lại Standard có thể phát sinh thêm phí và phải xét thời hạn tối thiểu của IA. Đừng bật chỉ vì muốn dữ liệu “nóng thì tự động rẻ”: truy xuất nhiều lần sau chuyển cấp có thể làm chi phí tăng và làm mức class liên tục thay đổi.
+With **`ReturnToStdWhenVisit`** enabled, an IA object automatically promotes back to **Standard upon `GetObject`** per supported mechanics instead of staying IA. Promoting back to Standard can incur fees and must respect IA minimum durations. Do not enable it assuming "hot data automatically gets cheaper": repeated churn up and down tiers raises costs.
 
-### 8.2. Chuyển xuống Archive/Cold/Deep theo LastAccessTime
+### 8.2. Transitioning to Archive/Cold/Deep via LastAccessTime
 
-Theo tài liệu 2026, để dùng **last-access-based lifecycle** chuyển từ Standard hoặc IA xuống **Archive, Cold Archive hoặc Deep Cold Archive** có thể cần **gửi ticket xin quyền**. Không mặc định chỉ việc bật tracking là mọi class khả dụng. Kiểm Region, tính năng, ticket approval và các giới hạn trước.
+Per 2026 documentation, using **last-access-based lifecycle** to transition from Standard or IA down to **Archive, Cold Archive, or Deep Cold Archive** may require **submitting a support ticket for permission**. Never assume enabling tracking unlocks every class automatically. Verify Region, feature support, ticket approval, and constraints first.
 
-**Khác biệt chiến lược:** với tài liệu học trực tuyến đã đóng nhưng vẫn có vài lượt truy cập bất kỳ thời điểm nào, IA theo LastAccessTime có thể hợp lý. Với log bắt buộc lưu đúng 3 năm, LastModifiedTime kết hợp retention policy thường dễ audit hơn.
+**Strategy contrast:** for completed course files with sporadic reads, IA by `LastAccessTime` makes sense. For logs requiring strict 3-year retention, `LastModifiedTime` paired with retention policies is far easier to audit.
 
-### 8.3. Không lạm dụng last-access khi có CDN
+### 8.3. Don't Over-Rely on Last-Access Behind a CDN
 
-Giả sử 10.000 người xem một ảnh qua CDN nhưng CDN trả 9.999 HIT, OSS chỉ nhận một origin request. Theo ghi nhận của OSS, object có thể không được xem là “đang nóng” tương ứng lưu lượng khách hàng thực. Nếu cần quyết định dựa trên hành vi người dùng, hãy kết hợp log CDN/SLS và dữ liệu ứng dụng, không suy từ OSS access tracking đơn độc.
+If 10,000 users view an image via CDN and get 9,999 cache HITs, OSS logs only one origin fetch. OSS tracking may mark that wildly popular object "cold." When CDNs front your bucket, derive hotness from CDN/SLS logs and app analytics rather than OSS access tracking alone.
 
-## 9. Versioning, delete marker và các phiên bản cũ
+## 9. Versioning, Delete Markers, and Historical Versions
 
-Một bucket bật **versioning** giữ lại các phiên bản khi object bị overwrite hoặc xóa mà không chỉ rõ version ID. Đây là công cụ hữu ích cho phục hồi nhầm xóa, nhưng lifecycle có thể thay đổi hành vi theo version.
+A **versioning-enabled** bucket retains versions on overwrites or unversioned deletes. That guards against accidental erasure, while changing how lifecycle actions behave per version.
 
-### 9.1. Current version và noncurrent version
+### 9.1. Current Version vs. Noncurrent Version
 
 ```text
 key: documents/contract.pdf
 
-v1  (01/09)   - noncurrent
-v2  (15/10)   - noncurrent
-v3  (29/11)   - current
+v1  (09/01)   - noncurrent
+v2  (10/15)   - noncurrent
+v3  (11/29)   - current
 
-Lifecycle có thể áp policy khác nhau cho v3 và v1/v2.
+Lifecycle can apply distinct rules to v3 versus v1/v2.
 ```
 
-**Current version:** phiên bản được trả khi truy vấn key không chỉ định version ID.
+**Current version:** returned by unversioned key lookups.
 
-**Noncurrent version:** phiên bản cũ. Các điều kiện `NoncurrentVersionTransition` và `NoncurrentVersionExpiration` tính thời gian theo trạng thái **không còn hiện hành**, chứ không đơn giản lấy ngày upload đầu tiên.
+**Noncurrent version:** superseded revision. `NoncurrentVersionTransition` and `NoncurrentVersionExpiration` count days since becoming **noncurrent**, not from initial upload date.
 
-### 9.2. Khi Expiration tác động lên current version
+### 9.2. When Expiration Hits the Current Version
 
-Với bucket versioning **Enabled**:
+In a **Versioning-Enabled** bucket:
 
-- Khi current version đến hạn `Expiration`, OSS thường **tạo delete marker mới** làm current version thay vì xóa vĩnh viễn version nội dung ngay.
-- Version nội dung vừa bị thay thế trở thành **noncurrent** và vẫn tính phí theo lớp/dung lượng của version đó cho tới khi có cơ chế xử lý thích hợp.
-- Nếu có rule `NoncurrentVersionExpiration`, các phiên bản cũ đến hạn có thể bị **xóa vĩnh viễn**.
+- When the current version hits `Expiration`, OSS normally **inserts a new delete marker** as current rather than immediately erasing content bytes.
+- The displaced content version becomes **noncurrent** and continues accruing storage charges per its class/size until handled.
+- If a `NoncurrentVersionExpiration` rule applies, aged historical versions are **permanently deleted**.
 
-Với bucket versioning **Suspended**, các version có `null version ID` và delete marker có hành vi khác với Enabled; cần kiểm chính xác trước khi thay đổi policy.
+In a **Versioning-Suspended** bucket, `null` version IDs and delete markers behave differently from Enabled; verify exact semantics before modifying policies.
 
-**Nguy cơ kinh điển:** bật versioning để chống xóa nhầm, sau đó thêm expiration current versions mà không dọn noncurrent. Kết quả người dùng không thấy object nhưng phí storage **chưa giảm như mong đợi**. Ngược lại, dọn noncurrent quá sớm có thể xóa mất bản khôi phục cuối cùng.
+**Classic trap:** enabling versioning for safety, adding current-version expiration, and forgetting noncurrent cleanup. Users see objects vanish while storage bills **fail to drop as expected**. Conversely, overly short noncurrent expiration wipes out the very revisions needed for recovery.
 
-### 9.3. Delete marker và rollback
+### 9.3. Delete Markers and Rollbacks
 
-Delete marker là một phiên bản đánh dấu object đã bị xóa ở góc nhìn truy vấn thông thường. Khôi phục có thể bằng cách gỡ marker hợp lệ hoặc copy version cũ thành current theo OSS API/console.
+A delete marker marks an object logically deleted in standard listings. Recovery removes the marker safely or copies a prior version to current via OSS API/Console.
 
-Nếu rule được cấu hình **ExpiredObjectDeleteMarker** để dọn marker không cần thiết, kiểm kỹ điều kiện: **không tự xóa markers trong bucket quan trọng mà chưa hiểu đang còn bao nhiêu phiên bản**. Việc dọn marker hay noncurrent versions có thể gây thay đổi truy vấn và mất khả năng rollback.
+When configuring **`ExpiredObjectDeleteMarker`** to clean stray markers, verify conditions carefully: **never auto-purge markers on critical buckets without understanding how many data versions remain**. Purging markers or noncurrent versions alters query results and rollback options.
 
-### 9.4. Rule theo version phải được xét độc lập
+### 9.4. Scope Version Rules Independently
 
-| Tình huống | Đối tượng được tác động | Điều phải kiểm |
+| Scenario | Target Affected | What to Check |
 |---|---|---|
-| `Transition` | Current object/version | Class mới, chi phí và khả năng đọc |
-| `Expiration` với versioning Enabled | Current version | Có thể tạo delete marker và biến content thành noncurrent |
-| `NoncurrentVersionTransition` | Previous versions | Thời điểm trở thành noncurrent, class đích |
-| `NoncurrentVersionExpiration` | Previous versions | **Xóa vĩnh viễn** phiên bản cũ |
-| Cleanup expired delete marker | Delete markers đáp ứng điều kiện | Không làm mất trạng thái/khả năng khôi phục ngoài ý định |
+| `Transition` | Current object/version | Target class, fees, and readability |
+| `Expiration` with versioning Enabled | Current version | Can insert delete marker and demote content to noncurrent |
+| `NoncurrentVersionTransition` | Previous versions | Time since becoming noncurrent, target class |
+| `NoncurrentVersionExpiration` | Previous versions | **Permanently deletes** historical versions |
+| Cleanup expired delete markers | Eligible delete markers | Ensure state and recovery paths aren't lost |
 
-Một bucket chứa tài liệu pháp lý cần thêm **Object Lock/WORM/retention** theo yêu cầu, không tin rằng versioning sẽ tự đảm bảo giữ mãi.
+Buckets storing legal records need **Object Lock/WORM/retention** rather than assuming versioning protects forever.
 
-## 10. Incomplete multipart uploads: phần dữ liệu dễ bị bỏ quên
+## 10. Incomplete Multipart Uploads: Easily Forgotten Waste
 
-Khi upload tệp lớn, OSS có cơ chế multipart upload:
+Large uploads use OSS multipart uploads:
 
-1. `InitiateMultipartUpload` tạo upload ID.
-2. Client gửi nhiều parts.
-3. `CompleteMultipartUpload` ghép thành object hoàn chỉnh.
-4. Nếu client lỗi/bỏ cuộc và không complete/abort, các **parts chưa hoàn tất** có thể tiếp tục chiếm storage và phát sinh phí.
+1. `InitiateMultipartUpload` allocates an upload ID.
+2. Client uploads parts.
+3. `CompleteMultipartUpload` merges parts into the final object.
+4. If the client crashes/abandons without completing or aborting, **unmerged parts** keep occupying storage and generating bills.
 
-Lifecycle có action **AbortMultipartUpload** để xóa parts thuộc các upload dang dở sau N ngày. Ví dụ:
+Lifecycle's **`AbortMultipartUpload`** purges parts from unfinished uploads after N days. Example:
 
 ```text
 Prefix                = tmp/uploads/
@@ -396,135 +396,135 @@ Expiration object     = Disabled
 Transition object     = Disabled
 ```
 
-**Không nhầm:** action này **không xóa object đã complete** chỉ vì file lớn hơn 7 ngày. Nó xử lý các parts của những phiên upload vẫn chưa hoàn thành. Nếu ứng dụng có upload chậm kéo dài nhiều ngày, phải chọn threshold đủ lớn để tránh lifecycle abort một upload hợp lệ đang diễn ra.
+**Do not confuse this:** it **never deletes completed objects** older than 7 days—it targets only parts of uncompleted multipart sessions. If legitimate slow uploads span multiple days, set a generous threshold so lifecycle never aborts active transfers.
 
-Với Spring Boot xử lý upload lên OSS:
+In Spring Boot upload services:
 
-- Thiết kế retry/resume/abort rõ ràng.
-- Ghi upload ID và thời điểm vào log có kiểm soát, không lộ thông tin xác thực.
-- Chỉ trả “upload thành công” sau khi CompleteMultipartUpload và xác nhận object.
-- Chạy cleanup lifecycle như một lớp dọn rác, không thay xử lý lỗi trong ứng dụng.
+- Implement explicit retry, resume, and abort handling.
+- Log upload IDs and timestamps safely without leaking credentials.
+- Report "upload succeeded" only after `CompleteMultipartUpload` and object verification.
+- Treat lifecycle cleanup as a safety net, not a replacement for application error handling.
 
-## 11. Nhiều rule cùng khớp: ưu tiên và rủi ro overlap
+## 11. Multiple Matching Rules: Precedence and Overlap Risks
 
-Một bucket có thể có nhiều lifecycle rules; giới hạn số rule theo tài liệu hiện hành khoảng **1.000 rule/bucket**.
+A bucket supports multiple lifecycle rules—up to roughly **1,000 rules/bucket** per current documentation.
 
-Nếu **nhiều hành động cùng áp dụng cho một object cùng ngày**, OSS sử dụng thứ tự ưu tiên:
+When **multiple actions apply to the same object on the same day**, OSS resolves ties in this priority order:
 
 1. **Delete/Expiration**
 2. **Transition → Deep Cold Archive**
 3. **Transition → Cold Archive**
 4. **Transition → Archive**
 5. **Transition → IA**
-6. **Transition từ IA về Standard do truy cập lại** (khi chức năng được bật)
+6. **Promote IA back to Standard on access** (when enabled)
 
-Ví dụ:
-
-```text
-Rule A: logs/  -> IA sau 365 ngày
-Rule B: logs/  -> xóa sau 365 ngày
-```
-
-Ngày hai action đồng thời có hiệu lực, **xóa thắng**, nên object không trải qua pha IA mà có thể bị xóa. Nếu muốn chuyển trước và xóa sau, khoảng cách ngày phải rõ ràng.
-
-### 11.1. Cùng hành động nhưng khác prefix
-
-Rule `logs/` và `logs/2026/` cùng action expiration có thể gặp xung đột overlap tùy lựa chọn **Allow Overlapped Prefixes**. OSS console có thể yêu cầu bật tùy chọn overlap theo chính sách phù hợp; không mặc định mọi rule chồng lấn đều được lưu.
-
-### 11.2. PutBucketLifecycle là thao tác thay thế toàn bộ cấu hình
-
-**Điểm an toàn quan trọng:** `PutBucketLifecycle` qua API/SDK/`ossutil` **ghi đè toàn bộ lifecycle configuration của bucket**, không chỉ “thêm một rule mới”.
-
-Nếu bucket đang có Rule A mà pipeline submit payload chỉ chứa Rule B:
+Example:
 
 ```text
-Trước: [Rule A]
-Payload PUT: [Rule B]
-Sau:   [Rule B]        <- Rule A đã mất
+Rule A: logs/  -> IA after 365 days
+Rule B: logs/  -> expire after 365 days
 ```
 
-Để thêm rule một cách an toàn:
+When both trigger on the same day, **delete wins**, skipping IA and deleting the object directly. To transition first and expire later, separate the day thresholds cleanly.
 
-1. `GetBucketLifecycle` để lấy **toàn bộ rules** hiện hành.
-2. Lưu bản sao cấu hình vào nơi được phép quản lý (không chứa secrets).
-3. Kiểm trùng ID, prefix overlap, rules dành cho versions và parts.
-4. Gộp Rule A + Rule B trong một cấu hình đầy đủ.
-5. `PutBucketLifecycle` toàn bộ tập rules đã gộp.
-6. Gọi `GetBucketLifecycle` để đọc lại, so sánh ID, scope và action.
-7. Kiểm object mẫu sau khi executor có thời gian thực thi.
+### 11.1. Same Action, Overlapping Prefixes
 
-**Đừng thử “rollback” bằng cách gọi DeleteBucketLifecycle**: thao tác đó xóa **toàn bộ** lifecycle configuration, có thể làm mất chính sách bảo tồn/dọn rác đang phục vụ các hệ thống khác. Muốn hoàn tác một rule, restore cấu hình trước đó có kiểm soát hoặc Disable đúng rule.
+Rules for `logs/` and `logs/2026/` both expiring objects may collide depending on the **Allow Overlapped Prefixes** setting. The Console may require explicit overlap opt-in per policy; never assume overlapping rules save smoothly.
 
-## 12. Thực hành 1 — Tạo lifecycle rule qua OSS console
+### 11.2. `PutBucketLifecycle` Replaces the Entire Configuration
 
-### 12.1. Chuẩn bị môi trường an toàn
+**Critical safety rule:** calling `PutBucketLifecycle` via API/SDK/`ossutil` **overwrites the bucket's entire lifecycle configuration**, rather than appending one rule.
 
-Tài nguyên:
+If the bucket holds Rule A and a pipeline submits a payload containing only Rule B:
 
-- Một Alibaba Cloud account/Region được phép dùng cho lab.
-- Một bucket OSS **private**, độc lập với production, tên duy nhất toàn cục (ví dụ `oss-lifecycle-lab-<unique>`).
-- Một số object thử nghiệm không nhạy cảm dưới `lab/archive/` và `lab/keep/`.
-- Quyền RAM tạo/list/edit lifecycle **chỉ trên bucket lab**.
-- Kế hoạch dọn bucket, versions, multipart parts và tài nguyên phát sinh phí sau lab.
-- Bảng ghi nhận kích thước object, LastModified, StorageClass và tags trước thay đổi.
+```text
+Before:      [Rule A]
+PUT payload: [Rule B]
+After:       [Rule B]        <- Rule A is wiped out
+```
 
-**Không dùng file thật của học viên/khách hàng hoặc log chứa PII.** Đối với rule có expiration, bắt đầu bằng `Disabled` và để người chịu trách nhiệm kiểm tra trước khi bật.
+To add a rule safely:
 
-### 12.2. Bước 1 — Phân loại và upload mẫu
+1. Run `GetBucketLifecycle` to fetch **all existing rules**.
+2. Back up the current config in controlled storage (without secrets).
+3. Check for duplicate IDs, overlapping prefixes, version rules, and part rules.
+4. Merge Rule A + Rule B into one complete payload.
+5. Submit the merged set with `PutBucketLifecycle`.
+6. Call `GetBucketLifecycle` again to verify IDs, scopes, and actions.
+7. Verify a sample object after the executor runs.
 
-Tạo ba loại object:
+**Never "roll back" by calling `DeleteBucketLifecycle`:** that wipes **every** lifecycle rule on the bucket, breaking retention and cleanup for other systems. Roll back by restoring the full prior configuration or disabling the offending rule.
 
-| Key | Size mẫu | Tag | Mục tiêu |
+## 12. Lab 1 — Creating a Lifecycle Rule via OSS Console
+
+### 12.1. Safe Environment Prep
+
+Resources:
+
+- An authorized Alibaba Cloud lab account/Region.
+- A **private** OSS bucket isolated from production with a globally unique name (e.g., `oss-lifecycle-lab-<unique>`).
+- Non-sensitive test objects under `lab/archive/` and `lab/keep/`.
+- RAM rights to view/edit lifecycle **scoped strictly to the lab bucket**.
+- Cleanup plan for the bucket, versions, multipart parts, and billed resources after lab.
+- Baseline log of object sizes, `LastModified`, `StorageClass`, and tags before changes.
+
+**Never use real student/customer files or PII logs.** For rules involving expiration, start `Disabled` and require owner sign-off before enabling.
+
+### 12.2. Step 1 — Classify and Upload Samples
+
+Create three test objects:
+
+| Key | Sample Size | Tag | Purpose |
 |---|---:|---|---|
-| `lab/archive/video-01.bin` | 1 MiB | `tier=archive` | Ứng viên transition |
-| `lab/archive/tiny.txt` | 1 KiB | `tier=archive` | Để thấy tác động 64 KiB billing |
-| `lab/keep/config.txt` | 1 KiB | `tier=hot` | Phải nằm ngoài scope |
+| `lab/archive/video-01.bin` | 1 MiB | `tier=archive` | Transition candidate |
+| `lab/archive/tiny.txt` | 1 KiB | `tier=archive` | Demonstrates 64 KiB minimum billing |
+| `lab/keep/config.txt` | 1 KiB | `tier=hot` | Must remain excluded from rule |
 
-Khi mới upload, lưu loại Standard để minh họa chuyển lớp qua lifecycle. Nếu bucket có default storage class khác, phải ghi lại class thực tế; không mặc định tất cả mọi bucket luôn tạo object Standard.
+Upload as Standard to demonstrate lifecycle transitions. If the bucket uses another default class, record the actual initial class rather than assuming Standard.
 
-### 12.3. Bước 2 — Tạo rule hạn chế prefix, không xóa
+### 12.3. Step 2 — Create a Narrow-Prefix, Non-Deleting Rule
 
-Trên **OSS console → Buckets → chọn bucket lab → Data Management → Lifecycle → Create Rule**:
+In **OSS Console → Buckets → lab bucket → Data Management → Lifecycle → Create Rule**:
 
-1. Đặt **Rule ID**: `lab-transition-to-ia-v1`.
-2. Chọn **Status = Enabled** nếu bài lab chỉ transition và đã chấp nhận chi phí; dùng `Disabled` nếu còn cần review.
-3. Chọn **Specified Prefix**, nhập `lab/archive/`.
-4. Có thể thêm tag `tier=archive` theo khả năng console; kiểm object đã có tag.
-5. Chọn **Last Modified Time**, transition vào **IA sau 30 ngày**.
-6. Để **Expiration = Disabled** và **Part Lifecycle = Disabled** trong bài thử ban đầu.
-7. Kiểm phạm vi object, tần suất truy cập và chi phí IA (30 ngày tối thiểu/64 KiB).
-8. Save, chụp lại **rule ID** và thời gian thao tác (không lộ thông tin tài khoản nhạy cảm).
+1. Set **Rule ID**: `lab-transition-to-ia-v1`.
+2. Choose **Status = Enabled** if transition-only and cost-approved; use `Disabled` if awaiting review.
+3. Select **Specified Prefix** and enter `lab/archive/`.
+4. Optionally add tag `tier=archive` if supported by Console UI; verify object tags.
+5. Choose **Last Modified Time**, transitioning to **IA after 30 days**.
+6. Keep **Expiration = Disabled** and **Part Lifecycle = Disabled** in this initial test.
+7. Review object scope, read patterns, and IA pricing (30-day minimum / 64 KiB floor).
+8. Save and record **Rule ID** and timestamp (never exposing sensitive account IDs).
 
-**Vì sao không thấy thay đổi ngay?** Object mới upload chưa đủ 30 ngày và lifecycle chạy bất đồng bộ. Không được sửa metadata/LastModified bằng cách tự suy đoán rằng có thể “đẩy thời gian” về quá khứ. Để quan sát thực tế sớm, chỉ dùng các object lab vốn đã đủ tuổi hoặc chờ đúng thời gian, không mở rộng rule sang bucket khác.
+**Why don't classes change immediately?** Newly uploaded objects aren't 30 days old yet, and lifecycle runs asynchronously. Never attempt to spoof `LastModified` backward into the past. To observe real transitions early, use pre-aged lab objects or wait out the window—never widen rules onto other buckets.
 
-### 12.4. Bước 3 — Đọc lại và quan sát
+### 12.4. Step 3 — Re-Read and Observe
 
-Kiểm:
+Check:
 
-- Rule có đúng prefix `lab/archive/` và status?
-- `lab/keep/config.txt` có bị khớp nhầm không?
-- `lab/archive/tiny.txt` có nằm trong rule không; nếu có, giá tối thiểu có đáng chuyển?
-- Sau khi đủ tuổi và executor đã chạy, class của `lab/archive/video-01.bin` có đổi sang IA không?
-- App vẫn `GetObject` được file IA, nhưng request/retrieval billing có thể khác Standard.
-- Nếu rule không chạy, kiểm **LastModified, status, prefix/tag, thời gian nạp rule, Region, loại class, overlap và versioning**.
+- Does the rule show the exact prefix `lab/archive/` and Status?
+- Was `lab/keep/config.txt` untouched?
+- Did `lab/archive/tiny.txt` match, and if so, does the 64 KiB minimum make transitioning worthwhile?
+- Once aged and swept by the executor, did `lab/archive/video-01.bin` transition to IA?
+- Can the app still `GetObject` the IA file, noting different request/retrieval charges?
+- If the rule didn't fire, check **`LastModified`, Status, prefix/tag, rule load window, Region, class rules, overlaps, and versioning**.
 
-Không yêu cầu thay đổi class ngay khi nhấn Save; đó không phải cam kết của lifecycle.
+Never expect class changes the moment you click Save; lifecycle makes no synchronous guarantee.
 
-### 12.5. Bước 4 — Nâng cao: thử last-access tracking
+### 12.5. Step 4 — Advanced: Try Last-Access Tracking
 
-Trên bucket lab **không chứa production data**:
+In a lab bucket **free of production data**:
 
-1. Bật **Enable Access Tracking** nếu tài khoản/Region hỗ trợ; ghi thời điểm bật.
-2. Tạo rule riêng với last access `90 ngày`, Standard → IA cho `lab/media/`.
-3. Nếu tính năng hỗ trợ, thử lựa chọn quay lại Standard khi truy cập; ghi phí/đường đi.
-4. Ghi nhận LastAccessTime có thể mất đến 24 giờ để cập nhật và ban đầu được tính từ lúc bật tracking.
-5. Chỉ so sánh sau khoảng thời gian đủ để hệ thống ghi nhận; không kỳ vọng một request vừa chạy lập tức đổi class.
+1. Enable **Access Tracking** if supported by your account/Region; log the activation timestamp.
+2. Add a rule moving `lab/media/` from Standard → IA after `90 days` without access.
+3. If supported, test the option to auto-return to Standard on read; note fees and paths.
+4. Observe that `LastAccessTime` can take up to 24 hours to update and starts at the enablement timestamp.
+5. Evaluate only after waiting long enough for tracking updates—never expect a single GET to flip classes instantly.
 
-**Mục tiêu của bước này là hiểu cấu hình và semantics**, không nhất thiết làm object chuyển sang IA ngay trong một buổi thực hành.
+**Goal of this step:** understand configuration and semantics, not force an IA transition inside one lab sitting.
 
-## 13. Thực hành 2 — XML lifecycle và ossutil có kiểm soát
+## 13. Lab 2 — Controlled Lifecycle XML and `ossutil`
 
-Một ví dụ XML **không có expiration**, dùng cho bucket lab chưa có rules khác:
+An XML example **without expiration**, meant for a lab bucket holding no other rules:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -541,35 +541,35 @@ Một ví dụ XML **không có expiration**, dùng cho bucket lab chưa có rul
 </LifecycleConfiguration>
 ```
 
-Đặt nội dung trên vào file `lifecycle-configuration.xml` **trên máy thực hành của bạn** (không tạo hoặc gửi secrets trong file). Kiểm XML khớp format Alibaba Cloud OSS API đang dùng.
+Save this to `lifecycle-configuration.xml` **on your lab machine** (never storing or sending secrets inside). Verify XML matches current Alibaba Cloud OSS API formatting.
 
-### 13.1. Lệnh đọc trước và ghi sau
+### 13.1. Read-Before-Write Commands
 
-Lệnh theo **ossutil v2 `api` subcommands**, minh họa:
+Illustrative **`ossutil` v2 `api` subcommands**:
 
 ```bash
-# Chỉ xem cấu hình hiện có, không thay đổi bucket
+# Inspect current configuration only; makes no bucket changes
 ossutil api get-bucket-lifecycle \
   --bucket oss-lifecycle-lab-REPLACE_ME
 
-# CẢNH BÁO: lệnh này REPLACE toàn bộ lifecycle configuration!
-# Chỉ dùng trên bucket lab hoặc payload đã gộp tất cả rules hiện có.
+# WARNING: this command REPLACES the entire lifecycle configuration!
+# Run only on lab buckets or with a payload merging all existing rules.
 ossutil api put-bucket-lifecycle \
   --bucket oss-lifecycle-lab-REPLACE_ME \
   --lifecycle-configuration file://lifecycle-configuration.xml
 
-# Đọc lại để xác nhận rules được giữ đúng
+# Re-read to confirm rules persisted properly
 ossutil api get-bucket-lifecycle \
   --bucket oss-lifecycle-lab-REPLACE_ME
 ```
 
-**Không chạy nguyên xi**: thay bucket bằng tên thực thuộc quyền bạn quản lý, cấu hình OSS credentials qua RAM role/STS/`ossutil config` theo môi trường, kiểm các lệnh và version `ossutil`. Nếu bucket đã có rules, phải **Get → Merge → Review → Put → Get**. Không bỏ qua bước đọc lại sau PUT.
+**Do not run verbatim:** swap in your authorized bucket name, configure OSS credentials via RAM role/STS/`ossutil config`, and verify your `ossutil` version and flags. If the bucket already holds rules, strictly follow **Get → Merge → Review → Put → Get**. Never skip the verification read after PUT.
 
-Với nhiều rules, XML cần chứa **tất cả** các phần tử `<Rule>` tương ứng trong một `<LifecycleConfiguration>`. Đừng tạo 2 file riêng và PUT lần lượt như thể hệ thống tự cộng dồn.
+With multiple rules, the XML must include **all** `<Rule>` elements inside a single `<LifecycleConfiguration>`. Never keep two separate XML files and PUT them one after another thinking OSS appends them.
 
-### 13.2. Ví dụ multi-stage policy không có xóa
+### 13.2. Multi-Stage Policy Example Without Deletion
 
-Dành cho LRS object có nhu cầu lưu rất lâu, chỉ là **kế hoạch mẫu**:
+For long-lived LRS objects, **template only**:
 
 ```xml
 <LifecycleConfiguration>
@@ -597,11 +597,11 @@ Dành cho LRS object có nhu cầu lưu rất lâu, chỉ là **kế hoạch m�
 </LifecycleConfiguration>
 ```
 
-**Đây không phải khuyến nghị bật ngay cho toàn bộ logs.** Trước khi sử dụng, xác nhận class đích có hỗ trợ trên bucket/Region, redundancy hợp lệ, retention yêu cầu của logs, năng lực restore và khoản phí còn thiếu thời hạn tối thiểu; chọn khoảng cách có buffer nếu việc executor bị trì hoãn.
+**This is not a blanket recommendation for all logs.** Before enabling, confirm target classes are supported in your bucket/Region, redundancy aligns, log retention rules permit it, restore capacity suffices, and early-deletion buffers absorb executor delays.
 
-### 13.3. API/JSON theo phiên bản
+### 13.3. Version-Specific API/JSON
 
-`ossutil api put-bucket-lifecycle` hỗ trợ payload **XML hoặc JSON** theo định dạng của công cụ. Một ví dụ JSON cấu hình **một rule**:
+`ossutil api put-bucket-lifecycle` accepts **XML or JSON** payloads per tool formatting. Example **single-rule** JSON:
 
 ```json
 {
@@ -621,54 +621,54 @@ Dành cho LRS object có nhu cầu lưu rất lâu, chỉ là **kế hoạch m�
 }
 ```
 
-Tùy CLI/SDK, dạng `Rule`, `Transition` có thể là object hoặc mảng và có các trường optional khác. **Không lấy ví dụ này làm JSON mà mọi SDK đều dùng như nhau**; đối chiếu lệnh `ossutil api put-bucket-lifecycle` và `PutBucketLifecycle` của phiên bản thật.
+Depending on CLI/SDK, `Rule` and `Transition` may be objects or arrays with extra optional fields. **Never assume this JSON shape works identically across every SDK**; check your exact `ossutil api put-bucket-lifecycle` and `PutBucketLifecycle` specs.
 
-### 13.4. Test thay đổi cấu hình không làm mất rules khác
+### 13.4. Testing Edits Without Dropping Existing Rules
 
-Sau PUT:
+After PUT:
 
-- Số rules và IDs đúng như trước + rule mới.
-- Không mất các rule dành cho noncurrent versions, legal retention hoặc multipart parts.
-- Prefix/Tags/Status/Days đúng, không tự mở rộng sang whole bucket.
-- OSS console hiển thị thời gian/kết quả dự kiến; sau một ngày kiểm object sample.
-- Có bản config trước đó và thao tác rollback **Put đầy đủ cấu hình cũ**, không dùng xóa hết để hoàn tác.
-- Các pipeline chạy song song cùng bucket phải có quy trình khóa/duyệt thay đổi để không ghi đè bản cập nhật mới của nhau.
+- Rule count and IDs equal prior rules plus the new rule.
+- Noncurrent-version, legal-retention, and multipart cleanup rules remain intact.
+- Prefixes/Tags/Status/Days match without leaking across the whole bucket.
+- Console displays expected schedules; inspect sample objects after one day.
+- Keep a backup of the prior config to **PUT back the full previous config** on rollback rather than wiping all rules.
+- Parallel CI pipelines touching the same bucket must lock or review edits so they never clobber one another's changes.
 
-## 14. Khi object đã lạnh: phục hồi và luồng ứng dụng Spring Boot
+## 14. When Objects Turn Cold: Restoring and Spring Boot Flows
 
-Một ứng dụng không nên chỉ gọi `GetObject` và xem mọi lỗi là “OSS down”. Phải phân biệt:
+Apps must never call `GetObject` and treat every error as "OSS is down." Distinguish:
 
-- Không có object / permission denied.
-- Object tồn tại nhưng đang ở lớp chưa thể đọc tức thì.
-- Restore request đã gửi, đang xử lý.
-- Object đã restore và có thời gian readable tạm thời.
-- Cache/CDN đang phục vụ bản sao khác với trạng thái origin.
+- Missing object or permission denied.
+- Object exists yet sits in a class not immediately readable.
+- Restore request submitted and in flight.
+- Object restored with a temporary readable window.
+- CDN/cache serving an edge copy out of sync with origin state.
 
-### 14.1. Quy trình API bất đồng bộ đề xuất
+### 14.1. Recommended Asynchronous API Flow
 
 ```mermaid
 flowchart TD
-    Client["Người dùng yêu cầu tải file cũ"] --> API["Spring Boot API"]
+    Client["User requests old file"] --> API["Spring Boot API"]
     API --> HEAD["HeadObject / metadata\nStorageClass + Restore status"]
-    HEAD --> Decision{"Class và trạng thái?"}
-    Decision -->|"Standard / IA / Archive direct-read được"| Ready["GetObject / presigned URL an toàn"]
-    Decision -->|"Cold / Deep, chưa restored"| Restore["RestoreObject với mode phù hợp"]
-    Restore --> Accepted["Lưu jobId + objectKey + state\nHTTP 202 Accepted"]
-    Accepted --> Worker["Worker kiểm restore status\nBackoff có giới hạn"]
-    Worker --> Check{"Đã readable?"}
-    Check -->|"Chưa"| Worker
-    Check -->|"Rồi"| Ready
-    Decision -->|"Không có quyền / không tồn tại"| Error["403 / 404 / lỗi nghiệp vụ"]
+    HEAD --> Decision{"Class & state?"}
+    Decision -->|"Standard / IA / Direct-read Archive"| Ready["GetObject / safe presigned URL"]
+    Decision -->|"Cold / Deep, unrestored"| Restore["RestoreObject with suited mode"]
+    Restore --> Accepted["Save jobId + objectKey + state\nHTTP 202 Accepted"]
+    Accepted --> Worker["Worker polls restore status\nBounded backoff"]
+    Worker --> Check{"Readable yet?"}
+    Check -->|"No"| Worker
+    Check -->|"Yes"| Ready
+    Decision -->|"Unauthorized / missing"| Error["403 / 404 / business error"]
     Ready --> Client
 ```
 
-Đây là mẫu kiến trúc. Với Archive có chế độ direct read, nhánh truy cập nhanh chỉ được áp dụng khi tính năng đã bật và phí/giới hạn phù hợp; nếu không, đi theo nhánh restore.
+This is an architectural pattern. For Archive with Direct Read, take the fast path only if enabled and within cost/limit policies; otherwise route through restore.
 
-**Không giữ thread HTTP, transaction RDS hoặc một request API chờ hàng giờ.** Khi dữ liệu cold cần phục hồi, Spring Boot nên gửi task vào hàng đợi/worker (EventBridge/Function Compute/worker riêng nếu phù hợp), lưu trạng thái trong database, thông báo cho user khi sẵn sàng.
+**Never block HTTP threads, RDS transactions, or API requests for hours.** For cold restores, Spring Boot should enqueue a background worker task (EventBridge/Function Compute/worker), persist DB state, and notify the user when ready.
 
-### 14.2. Contract ứng dụng mẫu
+### 14.2. Sample Application Contracts
 
-Khi file cần restore:
+When restore is needed:
 
 ```json
 {
@@ -676,11 +676,11 @@ Khi file cần restore:
   "storageClass": "ColdArchive",
   "state": "RESTORE_REQUESTED",
   "downloadReady": false,
-  "message": "Tai lieu dang duoc khoi phuc, vui long thu lai sau."
+  "message": "Document is being restored, please try again later."
 }
 ```
 
-Khi file đã readable:
+When readable:
 
 ```json
 {
@@ -692,15 +692,15 @@ Khi file đã readable:
 }
 ```
 
-Đây là **response contract tự thiết kế của ứng dụng**, không phải JSON trả trực tiếp bởi OSS. URL tải thực tế phải là **presigned URL ngắn hạn** hoặc đường truy cập được bảo vệ khác, không mặc định object/bucket trở thành public sau restore.
+These are **custom application response contracts**, not raw OSS JSON. The actual download link must be a **short-lived presigned URL** or protected stream—never assume restoring makes an object or bucket public.
 
-### 14.3. Pseudocode Java (minh họa logic)
+### 14.3. Java Pseudocode (Illustrating Logic)
 
 ```java
-// Pseudocode, không phải mã SDK có thể copy chạy ngay.
-// Implement bằng OSS Java SDK phù hợp (v2 hoặc v1) và STS/RAM instance role.
+// Pseudocode, NOT copy-pasteable SDK code.
+// Implement using the appropriate OSS Java SDK (v2 or v1) and STS/RAM instance role.
 DownloadDecision requestDocument(String bucket, String key, User user) {
-    authorizeUserForObject(user, key);        // Quyền nghiệp vụ, không chỉ RAM
+    authorizeUserForObject(user, key);        // Business permission, not just RAM
     ObjectMeta meta = oss.headObject(bucket, key);
 
     if (meta.isImmediatelyReadable()) {
@@ -709,7 +709,7 @@ DownloadDecision requestDocument(String bucket, String key, User user) {
     }
 
     if (meta.isColdStorage() && !meta.isRestored()) {
-        // Dùng idempotency key để tránh gửi RestoreObject lặp vô hạn.
+        // Use an idempotency key to avoid spamming duplicate RestoreObject calls.
         ensureRestoreJobQueued(bucket, key, meta.versionId());
         return DownloadDecision.accepted("RESTORE_REQUESTED");
     }
@@ -723,22 +723,22 @@ DownloadDecision requestDocument(String bucket, String key, User user) {
 }
 ```
 
-Các hàm là abstraction. Trong triển khai thật cần xử lý `OSSException`, eventual status propagation, throttling, retry/backoff, restore timeout, object version, byte range, phí retrieval, audit và kiểm chứng owner của object. Không đưa OSS AccessKey vào `application.yml`; dùng **RAM role/STS temporary credentials**.
+Functions shown are abstractions. Production code must handle `OSSException`, eventual state propagation, throttling, retries/backoff, restore timeouts, object versions, byte ranges, retrieval fees, auditing, and object ownership. Keep OSS AccessKeys out of `application.yml`; use **RAM roles / STS temporary credentials**.
 
-### 14.4. OSS + CDN: hai lớp caching và lifecycle độc lập
+### 14.4. OSS + CDN: Two Independent Caching and Lifecycle Layers
 
-Một file đang được CDN cache có thể tiếp tục được người dùng đọc, ngay cả khi object origin chuyển sang lớp lạnh, **cho tới khi CDN cần origin fetch lại**. Khi đó CDN có thể nhận lỗi từ origin nếu object chưa restore.
+A CDN-cached file stays readable even after its OSS origin cools down—**until the CDN needs to re-fetch from origin**, at which point origin fetches fail if the object isn't restored.
 
-Vì vậy:
+Therefore:
 
-1. Không chuyển object làm CDN origin sang Cold/Deep khi đang được phục vụ liên tục.
-2. Kiểm **cache TTL / purge / prefetch** và nhu cầu CDN MISS, không coi cache HIT là bảo đảm dữ liệu luôn truy xuất được.
-3. Với phiên bản media cũ, cân nhắc chuyển về IA để vẫn GetObject trực tiếp, hoặc cung cấp flow **request restore trước khi cấp link**.
-4. Dữ liệu thay đổi tại origin sau restore có thể cần cập nhật cache key/URL version ở CDN; lifecycle không phải purge.
+1. Never transition active CDN origin objects to Cold/Deep while continuously served.
+2. Monitor **cache TTL, purges, prefetches**, and CDN MISS rates—never mistake cache HITs for guaranteed origin availability.
+3. For older media variants, keep them in IA for direct `GetObject`, or build a **restore-before-link** flow.
+4. Origin updates after restore may require CDN cache-key/URL versioning—lifecycle does not purge CDNs.
 
-## 15. Mô hình chi phí để chọn class và ngày chuyển
+## 15. Cost Model for Selecting Classes and Transition Days
 
-Chi phí thực tế không chỉ là “giá mỗi GB-tháng”. Một mô hình định hướng:
+Real cost goes beyond "$/GB-month." A guiding model:
 
 ```text
 TotalCost =
@@ -752,55 +752,55 @@ TotalCost =
   + MonitoringAndOperationalCosts
 ```
 
-Đơn vị và bảng giá thực tế do OSS tính theo cách riêng của từng loại request/class và Region. Giá chuyển lớp, truy xuất và độ ưu tiên restore có thể khác nhau; không gộp chúng vào một con số `GB-month`.
+OSS meters units per request type, storage class, and Region. Transition, retrieval, and restore-priority rates differ; never collapse them into one `GB-month` number.
 
-### 15.1. Ví dụ object nhỏ: tiết kiệm hay tốn hơn?
+### 15.1. Small Objects Example: Savings or Extra Cost?
 
-Giả sử có **100.000 object**, mỗi object **1 KiB**:
+Suppose **100,000 objects** at **1 KiB** each:
 
-- Dung lượng dữ liệu thực: 100.000 KiB, khoảng **0,095 GiB**.
-- Chuyển sang IA/Archive/Cold/Deep có ngưỡng 64 KiB/object: dung lượng tính tối thiểu khoảng **6,10 GiB**.
-- Chưa kể **100.000 lần transition** có thể làm tăng số request tính phí.
+- Actual stored bytes: 100,000 KiB ≈ **0.095 GiB**.
+- Moving to IA/Archive/Cold/Deep with a 64 KiB/object floor: minimum billed capacity ≈ **6.10 GiB**.
+- Plus **100,000 transition requests** adding request charges.
 
-Đây là phép tính dung lượng minh họa, không phải hóa đơn. Không nên tự chuyển toàn bộ object 1 KiB xuống class lạnh chỉ vì giá/GiB-tháng thấp hơn.
+This is an illustrative capacity check, not a bill. Never move hordes of 1 KiB objects into colder tiers purely because the per-GiB rate looks cheaper.
 
-### 15.2. Ví dụ file lớn theo retention
+### 15.2. Large File Retention Example
 
-Giả sử một object 2 GiB được truy cập rất ít, policy cho IA ở ngày 90, Archive ngày 180, xóa ngày 730 theo yêu cầu nghiệp vụ.
+Suppose a 2 GiB object is rarely read; policy moves it to IA at day 90, Archive at day 180, and expires at day 730 per business rules.
 
-Cách ra quyết định:
+Decision steps:
 
-1. So sánh phí Standard trong 730 ngày với **90 ngày Standard + 90 ngày IA + 550 ngày Archive**.
-2. Cộng phí **hai lần transition** và mọi yêu cầu truy xuất/restore dự kiến.
-3. Kiểm minimum durations: 90 ngày IA và 550 ngày Archive vượt 30/60 ngày.
-4. Nếu file cần khôi phục trong vài giây, không chuyển sang class có luồng restore chậm.
-5. Xem data transfer và phí đọc qua Internet/CDN khi khách vẫn truy cập.
-6. Kiểm giá/Region/loại redundancy từ OSS Pricing Calculator hoặc Billing Console, không dùng đơn giá tưởng tượng làm quyết định production.
+1. Compare 730 days of Standard against **90 days Standard + 90 days IA + 550 days Archive**.
+2. Add **two transitions** plus projected retrieval/restore operations.
+3. Verify minimum durations: 90 days IA and 550 days Archive exceed 30/60-day thresholds.
+4. If recovery must take seconds, avoid slow-restore tiers.
+5. Include Internet/CDN egress if users still download the file.
+6. Pull exact Region/redundancy rates from OSS Pricing Calculator or Billing Console—never base production plans on guessed prices.
 
-### 15.3. Rủi ro chuyển/xóa sớm
+### 15.3. Risk of Early Transition or Deletion
 
-Nếu dữ liệu vừa chuyển IA được 5 ngày rồi bị xóa, hệ thống có thể tính phần ngày còn thiếu của thời gian tối thiểu 30 ngày. Nếu chuyển Cold Archive và xóa sau 2 tuần, phần phí chưa đủ mốc 180 ngày có thể lớn so với tiền lưu trong 14 ngày.
+Deleting an object 5 days after moving to IA can trigger shortfall charges for the rest of the 30-day minimum. Moving to Cold Archive and deleting 2 weeks later can generate a 180-day shortfall bill dwarfing 14 days of savings.
 
-**Điều kiện “Days = 30” không có nghĩa object luôn sống đúng 30 ngày ở từng class.** Rule based-on-LastModified dùng mốc tuổi object và chuyển class bất đồng bộ. Kiểm tra các mốc cạnh nhau và việc thay đổi chính sách theo thời gian.
+**"`Days = 30`" does not guarantee every object sits exactly 30 days in each tier.** `LastModified`-based rules anchor to object age and run asynchronously. Check adjacent transition gaps and rule edits over time.
 
-## 16. Bảo mật và quản trị lifecycle: quyền nhỏ, tác động lớn
+## 16. Lifecycle Security and Governance: Small Permissions, Big Impact
 
-Lifecycle tác động dữ liệu tự động, bao gồm **xóa không thể hoàn nguyên**. Mỗi rule phải được xem như một thay đổi hạ tầng có thể ảnh hưởng tính toàn vẹn dữ liệu.
+Lifecycle mutates data automatically, including **irreversible deletion**. Treat every rule edit as a critical infrastructure change impacting data integrity.
 
-### 16.1. IAM/RAM tối thiểu
+### 16.1. Least-Privilege IAM/RAM
 
-Các quyền liên quan:
+Relevant permissions:
 
-| Action RAM | Mục đích | Cách cấp |
+| RAM Action | Purpose | Who Should Hold It |
 |---|---|---|
-| `oss:GetBucketLifecycle` | Đọc lifecycle configuration | Operator/auditor trong scope bucket |
-| `oss:PutBucketLifecycle` | Tạo/sửa **toàn bộ** lifecycle configuration | Backup/storage admin có quy trình duyệt |
-| `oss:DeleteBucketLifecycle` | Xóa mọi lifecycle rules trong bucket | Rất hạn chế; không cấp cho pipeline thông thường |
-| `oss:PutBucketVersioning` | Thay đổi versioning | Quyền quản trị độc lập, cần xem tác động |
-| `oss:RestoreObject` | Phục hồi object lạnh | Chỉ ứng dụng/worker có lý do nghiệp vụ |
-| `oss:DeleteObject` và `oss:DeleteObjectVersion` | Xóa object/version | Cấp rất hẹp, audit và bảo vệ retention |
+| `oss:GetBucketLifecycle` | Read lifecycle config | Operators/auditors scoped to bucket |
+| `oss:PutBucketLifecycle` | Create/replace **entire** lifecycle config | Backup/storage admins via approval workflow |
+| `oss:DeleteBucketLifecycle` | Wipe all bucket lifecycle rules | Strictly restricted; omit from normal pipelines |
+| `oss:PutBucketVersioning` | Modify versioning | Independent admin permission with review |
+| `oss:RestoreObject` | Thaw cold objects | Only apps/workers with business justification |
+| `oss:DeleteObject` & `oss:DeleteObjectVersion` | Delete objects/versions | Narrowly scoped, audited, retention-protected |
 
-Một RAM policy minh họa **chỉ đọc/sửa lifecycle trên bucket lab**:
+Illustrative RAM policy to **read/edit lifecycle on a lab bucket only**:
 
 ```json
 {
@@ -818,178 +818,178 @@ Một RAM policy minh họa **chỉ đọc/sửa lifecycle trên bucket lab**:
 }
 ```
 
-Đây là cấu hình **tham khảo**, phải đối chiếu RAM authorization cho thao tác bucket-level ở phiên bản hiện hành; thay bucket mẫu, kiểm thử `ALLOW/DENY` bằng role thật. Với API cần quyền dependent actions hoặc resource scope khác, bổ sung đúng quyền được tài liệu yêu cầu — không tự nâng thành AdministratorAccess.
+This is a **reference example**—verify bucket-level RAM authorization in current docs, swap in your real bucket, and test `ALLOW/DENY` with the actual role. If dependent actions or extra resource scopes are needed, add only those documented rather than escalating to `AdministratorAccess`.
 
-**Không cho service Spring Boot nhận upload có quyền `PutBucketLifecycle`.** App upload và pipeline điều chỉnh lifecycle là hai vai trò khác nhau. Dùng RAM role/STS, MFA/approval và ActionTrail để truy vết thay đổi.
+**Never grant `PutBucketLifecycle` to an upload-handling Spring Boot service.** Upload apps and lifecycle-admin pipelines are separate roles. Enforce RAM roles/STS, MFA/approvals, and ActionTrail change tracking.
 
-### 16.2. Tách quyền theo trách nhiệm
+### 16.2. Separation of Duties
 
-- **Data owner:** quyết định thời gian lưu, điều kiện legal hold, RPO/RTO.
-- **Storage operator:** đề xuất rule và thực thi thay đổi sau khi được duyệt.
-- **Security/compliance:** kiểm dữ liệu cần giữ, quyền xóa, encryption và yêu cầu log.
-- **Developer:** đảm bảo ứng dụng xử lý được class mới và flow restore.
-- **FinOps:** kiểm hóa đơn, storage class mix, phí request/retrieval, lệch chi phí bất thường.
+- **Data owner:** sets retention duration, legal holds, and RPO/RTO.
+- **Storage operator:** drafts rules and applies approved changes.
+- **Security/compliance:** validates preservation rules, deletion limits, encryption, and logging.
+- **Developer:** ensures apps handle cold classes and restore workflows.
+- **FinOps:** audits bills, class mix, request/retrieval fees, and cost anomalies.
 
-Một rule tự động xóa có thể vô tình phá bằng chứng kiểm toán, log sự cố hoặc dữ liệu cần lưu để đáp ứng luật. Yêu cầu retention **phải đến trước** thiết kế expiration.
+An automatic deletion rule can accidentally wipe audit evidence, incident logs, or legally mandated records. Retention mandates **must precede** expiration design.
 
-### 16.3. Encryption, versioning và Object Lock
+### 16.3. Encryption, Versioning, and Object Lock
 
-- OSS có encryption của object/bucket và tích hợp KMS theo lựa chọn; chuyển class **không** làm dữ liệu trở nên công khai.
-- Nếu tạo file tạm trong lúc restore, cần kiểm quyền đọc object và không mở bucket ACL public.
-- Versioning hỗ trợ khôi phục các bản cũ **cho đến khi** chúng bị noncurrent expiration xóa.
-- Object Lock/WORM/retention đáp ứng một số nhu cầu bất biến; phải kiểm tính năng/Region và chính sách trước khi kết hợp lifecycle.
-- Log thay đổi cấu hình bằng ActionTrail và lưu bản snapshot cấu hình rule (không chứa credentials) trong kho kiểm soát thay đổi.
+- OSS supports object/bucket encryption and KMS integration; changing storage classes **never** makes private data public.
+- During restores, preserve strict object read permissions and never open bucket ACLs publicly.
+- Versioning helps recover revisions **only until** `NoncurrentVersionExpiration` purges them.
+- Object Lock/WORM/retention enforces immutability; verify regional/feature support and policies before pairing with lifecycle.
+- Audit config edits via ActionTrail and store rule snapshots (free of credentials) in change-controlled Git repos.
 
-## 17. Quan sát và xử lý sự cố
+## 17. Observability and Troubleshooting
 
-### 17.1. Những thứ cần đo
+### 17.1. What to Measure
 
-| Metric hoặc nguồn quan sát | Mục tiêu |
+| Metric or Observation Source | Objective |
 |---|---|
-| Dung lượng theo storage class | Standard/IA/Archive/Cold/Deep đang thay đổi ra sao |
-| Số object và kích thước trung bình | Phát hiện chuyển class sai cho nhiều object nhỏ |
-| Tăng trưởng noncurrent versions | Versioning khiến chi phí lưu trữ không giảm |
-| Incomplete multipart parts | Tốn phí do upload không hoàn tất |
-| Request/transition/retrieval costs | Chi phí phát sinh ngoài storage fee |
-| LastModified/LastAccessTime của object mẫu | Rule đã đủ điều kiện hay chưa |
-| Lifecycle config IDs/Status | Phát hiện rule bị disable/ghi đè |
-| OSS access logs/SLS và app logs | Người dùng bị lỗi khi object đã cold |
-| Restore requests/completion time | Có đáp ứng yêu cầu đọc dữ liệu lạnh hay không |
-| ActionTrail events | Ai đã thay đổi/xóa lifecycle policy |
+| Capacity by storage class | Track Standard/IA/Archive/Cold/Deep mix over time |
+| Object count & average size | Catch tiny-object mis-tiering early |
+| Noncurrent version growth | Detect versioning preventing expected storage drops |
+| Incomplete multipart parts | Catch uncleaned staging costs |
+| Request/transition/retrieval costs | Track non-storage OSS charges |
+| Sample `LastModified`/`LastAccessTime` | Verify whether objects qualify for rules |
+| Lifecycle config IDs/Status | Spot disabled or overwritten rules |
+| OSS access logs/SLS & app logs | Catch user errors when objects cool down |
+| Restore requests / completion times | Verify cold-data retrieval meets SLAs |
+| ActionTrail events | Identify who altered or wiped lifecycle policies |
 
-Kiểm tra một **tập mẫu object** theo prefix/tag/class, không chỉ nhìn hóa đơn tổng. Một rule có thể vận hành đúng trên 99% object nhưng vô tình làm hỏng nhóm dữ liệu quan trọng còn lại.
+Inspect **representative sample objects** per prefix/tag/class rather than staring solely at aggregate bills. A rule can work cleanly on 99% of objects while quietly wrecking the critical remaining 1%.
 
-### 17.2. Bảng chẩn đoán
+### 17.2. Diagnostic Table
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm |
+| Symptom | Possible Cause | Checks |
 |---|---|---|
-| Lưu rule thành công nhưng file chưa chuyển class | Chưa đủ tuổi, rule chưa nạp, executor chưa chạy | Kiểm Status, Days, thời điểm tạo và chờ chu kỳ |
-| Prefix `logs/app` làm ảnh hưởng `logs/application/` | So khớp tiền tố chuỗi, thiếu dấu `/` | Dùng `logs/app/` và kiểm sample keys |
-| Rule bất ngờ xóa object | Overlap; expiration ưu tiên hơn transition | Kiểm toàn bộ rules, ưu tiên và retention |
-| Rule mới làm rule cũ biến mất | `PutBucketLifecycle` thay **toàn bộ config** | Get–merge–put full config, khôi phục bản trước |
-| Chuyển IA nhưng hóa đơn cao hơn | 64 KiB min, retrieval/transition fees, minimum duration | Đếm object nhỏ, đọc số liệu billing |
-| Object đọc ngay trước đây, nay không tải được | Bị chuyển Cold/Deep; cần RestoreObject | Head metadata, restore state, app async flow |
-| File qua CDN vẫn xem được dù OSS đã cold | CDN còn cache HIT, origin chưa được gọi | Kiểm OSS origin fetch và CDN MISS |
-| LastAccessTime không phản ánh lượt xem | Tracking chưa bật, cập nhật async hoặc CDN cache | Kiểm tracking và log OSS/CDN |
-| Last-access rule không chuyển xuống Deep Cold | Chưa được cấp quyền/tính năng/Region | Kiểm support ticket/quotas |
-| Bucket versioning bật, expiration không giảm storage | Current thành delete marker, versions còn lưu | List object versions, noncurrent rules |
-| Noncurrent version biến mất vĩnh viễn | Rule `NoncurrentVersionExpiration` | Kiểm rule, ActionTrail và backup khác |
-| Incomplete multipart vẫn phát sinh phí | Không có AbortMultipartUpload hoặc rule không khớp | Kiểm upload ID, prefix, số ngày, parts |
-| Không thể chọn Cold Archive trên ZRS như kỳ vọng | Class đích hỗ trợ LRS và chuyển redundancy | Kiểm class/redundancy/Region |
-| Object bị xóa trước minimum duration | Expiration/transition quá sớm | Kiểm Days, billing và rule overlap |
-| Rule đã Disabled nhưng object vẫn đổi class | Tác vụ đã chạy trước đó, độ trễ xử lý | Ghi timeline, quan sát executor và metadata |
-| Không thể xóa/expire object | Object Lock, quyền, cấu hình retention hoặc lỗi dịch vụ | Kiểm WORM/legal hold/IAM và trạng thái |
+| Rule saved yet objects haven't changed class | Not old enough, rule still loading, sweep hasn't run | Inspect Status, Days, creation time, wait a cycle |
+| Prefix `logs/app` hits `logs/application/` | String prefix match missing trailing `/` | Use `logs/app/` and test sample keys |
+| Rule unexpectedly deleted objects | Overlap; expiration beat transition | Inspect full rule set, precedence, and retention |
+| New rule wiped out old rules | `PutBucketLifecycle` replaces **entire config** | Get–merge–put full config; restore backup |
+| Moved to IA yet bill went up | 64 KiB floor, retrieval/transition fees, minimum duration | Count tiny objects, review billing breakdown |
+| Previously instant object fails to read | Transitioned to Cold/Deep; needs `RestoreObject` | HEAD metadata, restore state, async app flow |
+| File still loads via CDN despite cold OSS | CDN still serving cache HIT | Check OSS origin fetches and CDN MISSes |
+| `LastAccessTime` ignores views | Tracking disabled, async lag, or CDN cache | Verify tracking and OSS/CDN logs |
+| Last-access rule won't cool to Deep Cold | Missing permission/feature/Region support | Check support ticket / quotas |
+| Versioning enabled, expiration doesn't cut bytes | Current became delete marker; versions remain | List object versions, check noncurrent rules |
+| Noncurrent versions vanished permanently | `NoncurrentVersionExpiration` active | Check rules, ActionTrail, external backups |
+| Incomplete multipart parts still billed | Missing `AbortMultipartUpload` or rule mismatch | Check upload IDs, prefix, day threshold, parts |
+| Cannot pick Cold Archive on ZRS as expected | Target class supports LRS and alters redundancy | Check class/redundancy/Region compatibility |
+| Object deleted before minimum duration | Premature expiration/transition | Inspect Days, billing, and overlapping rules |
+| Rule Disabled yet objects still transitioned | Sweep started earlier or processing lag | Check timeline, executor runs, and metadata |
+| Cannot delete/expire object | Object Lock, permissions, retention lock, or service error | Check WORM/legal hold/IAM and status |
 
-### 17.3. Quy trình điều tra theo tầng
+### 17.3. Layered Investigation Steps
 
-1. **Đúng bucket và Region?** Xác nhận tên bucket, endpoint, môi trường và object key.
-2. **Đúng scope?** Prefix có dấu `/`, tags/size matching, exclusions và version ID.
-3. **Đúng time basis?** LastModified hay LastAccess, tracking đã bật và timestamp đúng.
-4. **Đúng status và thời gian thực thi?** Rule Enabled, đã được nạp và executor có thời gian quét.
-5. **Đúng action cuối?** Có overlapping rules, expiration xung đột hoặc rule khác lạnh hơn?
-6. **Đúng storage class và quyền đọc?** Metadata, restore state, RAM/bucket policy.
-7. **Đúng chi phí?** Minimum duration, 64 KiB, request/retrieval fees, multipart/versions.
-8. **Đúng yêu cầu nghiệp vụ?** Nếu khách không thể đọc, cần sửa policy/restore workflow chứ không chỉ chờ batch tiếp theo.
+1. **Right bucket and Region?** Confirm bucket name, endpoint, environment, and object key.
+2. **Right scope?** Trailing `/` on prefixes, tag/size matching, exclusions, and version IDs.
+3. **Right time basis?** `LastModified` vs. `LastAccess`, tracking enabled, and timestamps.
+4. **Right status and execution window?** Rule Enabled, loaded, and sweep completed.
+5. **Right winning action?** Overlapping rules, conflicting expirations, or colder rules.
+6. **Right storage class and read rights?** Metadata, restore state, RAM/bucket policies.
+7. **Right cost math?** Minimum duration, 64 KiB floor, request/retrieval fees, multipart/versions.
+8. **Right business behavior?** If users cannot read data, fix the policy/restore workflow instead of waiting blindly for the next sweep.
 
-## 18. Bài thực hành tổng hợp: thiết kế vòng đời tài liệu học tập
+## 18. Capstone Exercise: Designing a Learning Material Lifecycle
 
-**Tình huống:** một nền tảng học trực tuyến dùng Spring Boot trên ECS/ACK, lưu video và hồ sơ khóa học trong OSS, phân phối nội dung nóng qua CDN. Công ty muốn giảm chi phí dữ liệu lịch sử, nhưng vẫn cần trả lại tài liệu khi học viên yêu cầu và phải giữ log kiểm toán theo chính sách tổ chức.
+**Scenario:** An online learning platform runs Spring Boot on ECS/ACK, stores videos and course records in OSS, and serves hot media via CDN. The company wants to cut historical storage costs while still serving materials on student demand and keeping audit logs per policy.
 
-### 18.1. Yêu cầu nghiệp vụ
+### 18.1. Business Requirements
 
-- Video của khóa học đang diễn ra được xem nhiều lần mỗi ngày.
-- Sau khi khóa học kết thúc, trong 3 tháng đầu đôi khi còn xem lại.
-- Sau một năm có thể chờ nhiều giờ để lấy lại một số tài liệu thuộc diện archive.
-- Log kỹ thuật có thể xóa theo retention sau khi được bộ phận quản trị dữ liệu duyệt.
-- Hồ sơ thuộc legal hold **không được xóa**.
-- Dữ liệu có versioning và các bản cũ phải được quản lý riêng.
-- Mọi thao tác thay lifecycle phải có khả năng rollback cấu hình và được ghi audit.
-- Mục tiêu là giảm **tổng chi phí**, không chỉ giảm giá lưu trữ mỗi GiB.
+- Active course videos are watched heavily every day.
+- For 3 months after a course ends, occasional replays still occur.
+- After one year, hours-long restore delays are acceptable for certain archived materials.
+- Technical logs may expire per retention once approved by data governance.
+- Records under legal hold **must never be deleted**.
+- Data uses versioning, so historical revisions need dedicated management.
+- Every lifecycle change must be auditable and cleanly reversible.
+- Objective is cutting **total cost**, not merely GiB storage unit price.
 
-### 18.2. Nhiệm vụ
+### 18.2. Tasks
 
-1. Phân loại key prefixes `courses/live/`, `courses/completed/`, `audit/exported/`, `tmp/uploads/` và nhóm object có legal hold.
-2. Chọn lớp Standard, IA, Archive hoặc Cold phù hợp theo độ trễ đọc tối đa; giải thích vì sao không chuyển toàn bộ video trực tiếp sang Deep Cold.
-3. Xây bảng ngày chuyển class kể từ LastModified, đủ minimum durations và buffer khi executor trễ.
-4. Đề xuất trường hợp dùng LastAccessTime; nêu hạn chế khi CDN trả cache HIT.
-5. Chọn prefix/tags/object size để tránh chuyển file 1 KiB sang lớp có 64 KiB min billing.
-6. Xác định có nên bật versioning; mô tả current/noncurrent version và delete marker khi expiration.
-7. Tạo rule **không xóa** trên bucket lab, kiểm rule config bằng console hoặc GetBucketLifecycle.
-8. Minh họa payload XML/JSON và cách Get–merge–put để không ghi đè rules cũ.
-9. Thiết kế AbortMultipartUpload cho các upload dang dở, không xóa object đã Complete.
-10. Mô tả API Spring Boot cho người dùng yêu cầu file Cold Archive và trạng thái restore bất đồng bộ.
-11. Ước tính storage + request + retrieval + phí minimum duration, đối chiếu cả tình huống object nhỏ.
-12. Lập kế hoạch audit/alert khi chuyển class lệch, object bị xóa sớm, noncurrent storage tăng và restore lỗi.
-13. Xây runbook xử lý sai rule: disable/khôi phục config, kiểm object bị tác động, phục hồi versions/backup khi có.
-14. Thực hiện ma trận test bên dưới bằng dữ liệu lab, ghi rõ test nào chỉ mô phỏng do lifecycle chạy theo ngày.
+1. Classify prefixes `courses/live/`, `courses/completed/`, `audit/exported/`, `tmp/uploads/`, and legal-hold objects.
+2. Assign Standard, IA, Archive, or Cold based on max read latency; explain why all videos shouldn't jump straight to Deep Cold.
+3. Build a `LastModified` transition schedule satisfying minimum durations with buffer for executor delays.
+4. Propose where `LastAccessTime` fits, noting limitations when CDN serves cache HITs.
+5. Select prefixes/tags/object-size filters to keep 1 KiB files out of 64 KiB-minimum classes.
+6. Decide on versioning and describe current/noncurrent versions plus delete markers under expiration.
+7. Configure a **non-deleting** rule on a lab bucket and inspect it via Console or `GetBucketLifecycle`.
+8. Demonstrate XML/JSON payloads and the Get–merge–put flow to protect existing rules.
+9. Design `AbortMultipartUpload` for stale uploads without touching completed objects.
+10. Sketch the Spring Boot API for Cold Archive requests and async restore states.
+11. Estimate storage + requests + retrievals + minimum-duration fees, including tiny-object impact.
+12. Plan audits/alerts for mis-tiering, premature deletions, noncurrent growth, and restore errors.
+13. Write a bad-rule runbook: disable/restore config, audit affected objects, recover versions/backups where available.
+14. Execute the test matrix below using lab data, marking which checks are simulated due to daily batch sweeps.
 
-### 18.3. Ma trận kiểm thử
+### 18.3. Test Matrix
 
-| ID | Đầu vào/điều kiện | Mong đợi |
+| ID | Input / Condition | Expected |
 |---|---|---|
-| T1 | Object mới Standard dưới `courses/live/` | Không chuyển do rule chỉ khớp completed |
-| T2 | Object dưới `courses/completed/`, đủ tuổi và tags | Chuyển theo policy sau khi executor chạy |
-| T3 | Object dưới `courses/completed-not-approved/` | Không khớp prefix `courses/completed/` |
-| T4 | Object 1 KiB được chọn chuyển IA | Ghi rõ rủi ro tính tối thiểu 64 KiB |
-| T5 | Object có tag `retention=standard` | Nằm ngoài rule chỉ khớp `retention=archive` |
-| T6 | Rule mới tạo chưa qua đợt quét | Không yêu cầu chuyển class ngay |
-| T7 | Chuyển IA, sau đó truy xuất file | `GetObject` được nếu đủ quyền, có thể có retrieval fee |
-| T8 | File Cold/Deep chưa restored | App trả trạng thái cần restore, không bắt HTTP chờ hàng giờ |
-| T9 | Restore Cold/Deep hoàn tất | App cho download có hạn và đúng quyền |
-| T10 | LastAccess tracking vừa bật | Không suy được toàn bộ lịch sử cũ từ trước khi bật |
-| T11 | CDN HIT nhiều, OSS không nhận GET | LastAccessTime ở OSS không phản ánh lượt xem cuối |
-| T12 | Two rules cùng ngày: IA vs Expiration | Expiration được ưu tiên |
-| T13 | API PUT chỉ chứa rule mới | **Rủi ro xóa toàn bộ rules cũ**; test đọc lại và kiểm diff |
-| T14 | Bucket bật versioning, Expiration current | Có thể sinh delete marker và chuyển current thành noncurrent |
-| T15 | NoncurrentVersionExpiration đủ ngày | Version cũ có thể bị xóa vĩnh viễn |
-| T16 | Multipart upload chưa complete đã quá ngưỡng | Parts có thể được dọn theo AbortMultipartUpload |
-| T17 | Dữ liệu có legal hold / WORM retention | Không được tự đưa vào rule xóa trái chính sách |
-| T18 | ZRS object chuyển Cold/Deep | Phải xét thay đổi sang LRS và tính sẵn sàng |
-| T19 | Đã xóa thủ công một object IA quá sớm | Có thể phát sinh early-deletion fee |
-| T20 | Đổi policy và disable rule | Tác vụ đã chạy không tự đảo ngược; cần runbook |
-| T21 | Tag và prefix match cùng lúc | Chỉ các object thỏa điều kiện tương ứng mới được xử lý |
-| T22 | Upload mới ở URL mà CDN có bản cache | Lifecycle không tự purge CDN hoặc browser cache |
+| T1 | New Standard object under `courses/live/` | Unchanged because rule targets completed only |
+| T2 | Object under `courses/completed/`, meeting age & tags | Transitions per policy after executor sweep |
+| T3 | Object under `courses/completed-not-approved/` | Does not match prefix `courses/completed/` |
+| T4 | 1 KiB object selected for IA | Document 64 KiB minimum billing risk |
+| T5 | Object tagged `retention=standard` | Excluded from rule requiring `retention=archive` |
+| T6 | Newly saved rule before sweep | Do not expect instant class change |
+| T7 | Transitioned to IA, then downloaded | `GetObject` succeeds if authorized; retrieval fee may apply |
+| T8 | Unrestored Cold/Deep file | App returns restore-needed status without blocking HTTP for hours |
+| T9 | Cold/Deep restore finishes | App grants time-limited authorized download |
+| T10 | LastAccess tracking newly turned on | Cannot infer historical reads before activation |
+| T11 | Heavy CDN HITs, zero OSS GETs | OSS `LastAccessTime` misses real user views |
+| T12 | Two rules same day: IA vs. Expiration | Expiration takes precedence |
+| T13 | API PUT submits only new rule | **Risk of wiping old rules**; test readback and diff |
+| T14 | Versioning-enabled bucket, current Expiration | Inserts delete marker and demotes current to noncurrent |
+| T15 | `NoncurrentVersionExpiration` reached | Old versions permanently deleted |
+| T16 | Incomplete multipart past threshold | Parts cleaned by `AbortMultipartUpload` |
+| T17 | Legal hold / WORM retention data | Never placed into policy-violating delete rules |
+| T18 | ZRS object moves to Cold/Deep | Account for shift to LRS and availability |
+| T19 | Manually deleted IA object early | Early-deletion fee may apply |
+| T20 | Policy edited and rule disabled | Already-executed actions don't auto-revert; runbook needed |
+| T21 | Combined tag and prefix filters | Only objects meeting all conditions are processed |
+| T22 | New upload at URL cached by CDN | Lifecycle does not purge CDN or browser caches |
 
-**Sản phẩm cần nộp:** sơ đồ lifecycle, bảng classes và retention, ít nhất hai rules dạng console/XML, phân tích versioning và multipart, thiết kế luồng restore, mô hình chi phí và biên bản kiểm thử có phản hồi từ object metadata thực tế.
+**Deliverables:** lifecycle diagram, class/retention table, at least two Console/XML rules, versioning and multipart analysis, restore flow design, cost model, and test report showing live object metadata outputs.
 
-**Tiêu chí đạt:** không có rule xóa ngoài phạm vi; thời gian chuyển lớp hợp lý; biết ưu tiên khi rule chồng lấn; có phân biệt last modified/access; có bằng chứng Get–merge–Put; ứng dụng không phục vụ Cold Archive như file Standard; có kế hoạch quyền, chi phí và rollback.
+**Pass criteria:** zero out-of-scope deletions; valid transition spacing; clear precedence understanding; clear last-modified/last-access distinction; Get–merge–Put evidence; app never treats Cold Archive like Standard; documented permissions, cost, and rollback plans.
 
-### 18.4. Câu hỏi tự kiểm tra
+### 18.4. Self-Check Questions
 
-1. **Lifecycle rule có chạy tức thì khi object vừa đủ 30 ngày không?** Không. OSS nạp rule và thực thi theo đợt bất đồng bộ.
-2. **Prefix `logs/app` có tương đương `logs/app/` không?** Không; `logs/app` còn có thể khớp `logs/application`.
-3. **IA có cần restore nhiều giờ trước khi đọc không?** Không; IA hỗ trợ truy xuất tức thời, nhưng có thể phát sinh phí retrieval.
-4. **Cold/Deep Cold có thích hợp làm origin cho API thời gian thực không?** Không nếu chưa có restore workflow và chấp nhận độ trễ.
-5. **Standard có thời hạn lưu trữ tối thiểu không?** Không; các lớp IA/Archive/Cold/Deep có ngưỡng riêng.
-6. **Xóa object IA sau 5 ngày có thể phát sinh khoản phí gì?** Phí phần thời gian lưu chưa đủ 30 ngày.
-7. **Chuyển 100.000 file 1 KiB sang IA có chắc rẻ hơn?** Không; ngưỡng 64 KiB/object và transition requests có thể vượt lợi ích.
-8. **LastAccessTime có biết mọi lượt xem ảnh qua CDN không?** Không; CDN HIT có thể không truy cập OSS origin.
-9. **Rule LastAccessTime có dùng trực tiếp để xóa object không?** Không theo cơ chế đã mô tả; dùng expiration dựa trên điều kiện tương ứng.
-10. **Trong bucket versioning Enabled, Expiration current version luôn xóa bytes ngay?** Không; thường tạo delete marker, nội dung thành noncurrent.
-11. **`PutBucketLifecycle` có thêm riêng một rule hay thay toàn bộ?** Thay toàn bộ lifecycle configuration.
-12. **Hai rules cùng ngày: chuyển IA và xóa, hành động nào thắng?** Xóa.
-13. **AbortMultipartUpload xóa file upload đã Complete không?** Không; nó dọn parts chưa hoàn thành.
-14. **Chuyển sang Deep Cold có luôn giữ ZRS không?** Không; lớp đó hỗ trợ LRS theo tính năng hiện hành.
-15. **Rollback một rule có tự khôi phục file đã bị Expiration xóa vĩnh viễn không?** Không; cần previous versions/backup nếu còn hợp lệ.
+1. **Do lifecycle rules trigger the instant an object hits day 30?** No. OSS loads rules and runs sweeps asynchronously in batches.
+2. **Is prefix `logs/app` equivalent to `logs/app/`?** No; `logs/app` also matches `logs/application`.
+3. **Does IA need hours to restore before reading?** No; IA reads immediately, though retrieval fees may apply.
+4. **Do Cold/Deep Cold make good origins for real-time APIs?** No, unless an async restore workflow and delay tolerance exist.
+5. **Does Standard enforce a minimum storage duration?** No; IA/Archive/Cold/Deep enforce distinct minimums.
+6. **What fee can trigger if an IA object is deleted after 5 days?** Shortfall charges for the unmet portion of the 30-day minimum.
+7. **Is moving 100,000 1 KiB files to IA guaranteed cheaper?** No; the 64 KiB/object floor and transition requests can outweigh savings.
+8. **Does `LastAccessTime` track every image view served by a CDN?** No; CDN HITs bypass the OSS origin.
+9. **Can `LastAccessTime` rules directly expire objects?** Not per described mechanics; expiration uses age-based conditions.
+10. **In a Versioning-Enabled bucket, does current-version Expiration erase bytes immediately?** No; it normally creates a delete marker and leaves content as noncurrent.
+11. **Does `PutBucketLifecycle` append one rule or replace all rules?** It replaces the entire lifecycle configuration.
+12. **Two rules on the same day: transition to IA vs. delete—which wins?** Delete.
+13. **Does `AbortMultipartUpload` delete completed uploaded files?** No; it cleans only unfinished multipart parts.
+14. **Does moving to Deep Cold always preserve ZRS?** No; that class currently uses LRS.
+15. **Does rolling back a rule restore files permanently deleted by Expiration?** No; recovery relies on prior versions or independent backups if available.
 
-## 19. Tài liệu Alibaba Cloud chính thức
+## 19. Official Alibaba Cloud Documentation
 
-Các nguồn tham khảo sau ưu tiên tài liệu OSS có cập nhật đến **tháng 10/2026**. Kiểm lại giới hạn/giá theo Region, storage redundancy, loại bucket và thời điểm trước khi áp dụng production:
+The references below prioritize OSS documentation updated through **October 2026**. Verify limits/pricing by Region, redundancy, bucket type, and date before production rollout:
 
-1. [OSS — Lifecycle overview](https://www.alibabacloud.com/help/en/oss/user-guide/overview-54/): cách hoạt động, lịch thực thi, scope, ưu tiên rule và phí.
-2. [OSS — Overview of storage classes](https://www.alibabacloud.com/help/en/oss/user-guide/overview-53/): Standard, IA, Archive, Cold, Deep Cold, kích thước/thời hạn tối thiểu.
-3. [OSS — Convert storage classes](https://www.alibabacloud.com/help/en/oss/user-guide/convert-storage-classes): các hướng chuyển class, LRS/ZRS và quy tắc theo LastModified/LastAccess.
-4. [OSS — Lifecycle rules based on last modified time](https://www.alibabacloud.com/help/en/oss/user-guide/lifecycle-rules-based-on-the-last-modified-time): cách tạo, prefix, expiration và part cleanup.
-5. [OSS — Lifecycle rules based on last access time](https://www.alibabacloud.com/help/en/oss/user-guide/lifecycle-rules-based-on-the-last-access-time): access tracking, chuyển lớp, tự về Standard và các giới hạn.
+1. [OSS — Lifecycle overview](https://www.alibabacloud.com/help/en/oss/user-guide/overview-54/): mechanics, sweep schedule, scope, rule precedence, and fees.
+2. [OSS — Overview of storage classes](https://www.alibabacloud.com/help/en/oss/user-guide/overview-53/): Standard, IA, Archive, Cold, Deep Cold, minimum sizes and durations.
+3. [OSS — Convert storage classes](https://www.alibabacloud.com/help/en/oss/user-guide/convert-storage-classes): permitted transition paths, LRS/ZRS, and LastModified/LastAccess rules.
+4. [OSS — Lifecycle rules based on last modified time](https://www.alibabacloud.com/help/en/oss/user-guide/lifecycle-rules-based-on-the-last-modified-time): creation, prefixes, expiration, and part cleanup.
+5. [OSS — Lifecycle rules based on last access time](https://www.alibabacloud.com/help/en/oss/user-guide/lifecycle-rules-based-on-the-last-access-time): access tracking, tiering, return-to-Standard, and limits.
 6. [OSS — Lifecycle configuration elements](https://www.alibabacloud.com/help/en/oss/user-guide/configuration-elements): XML, JSON, Prefix/Tag/Filter, Transition/Expiration/Abort.
-7. [OSS API — PutBucketLifecycle](https://www.alibabacloud.com/help/en/oss/developer-reference/putbucketlifecycle): payload và semantics thay toàn bộ rules.
-8. [OSS CLI — put-bucket-lifecycle](https://www.alibabacloud.com/help/en/oss/developer-reference/put-bucket-lifecycle): `ossutil api put-bucket-lifecycle`, XML/JSON file và giới hạn.
-9. [OSS — Lifecycle examples](https://www.alibabacloud.com/help/en/oss/user-guide/configuration-examples): multi-stage, filters, versioned buckets và parts.
-10. [OSS — Manage object versions with lifecycle](https://www.alibabacloud.com/help/en/oss/user-guide/configure-lifecycle-rules-to-manage-object-versions): current, noncurrent, delete markers và phục hồi version.
-11. [OSS — Lifecycle rule priorities](https://www.alibabacloud.com/help/en/oss/user-guide/priority-of-lifecycle-rules): deletion và storage-class priority khi trùng điều kiện.
-12. [OSS — Best practices for Deep Cold Archive](https://www.alibabacloud.com/help/en/oss/user-guide/deep-cold-archive-storage-usage-best-practices): minimum durations, chuyển và xóa bằng lifecycle.
-13. [OSS — Avoid early deletion fees](https://www.alibabacloud.com/help/en/oss/how-can-i-avoid-the-cost-of-insufficient-storage): cách tính phí khi chưa đủ thời gian lưu.
-14. [OSS — Intelligent tiering through LastAccessTime](https://www.alibabacloud.com/help/en/oss/user-guide/intelligent-tiering-through-lifecycle-rules-based-on-last-access-time): quy trình access tracking và chuyển lớp theo truy cập.
-15. [OSS — Bucket storage class and redundancy](https://www.alibabacloud.com/help/en/oss/user-guide/create-a-bucket-4): bucket settings và giới hạn chuyển storage class.
+7. [OSS API — PutBucketLifecycle](https://www.alibabacloud.com/help/en/oss/developer-reference/putbucketlifecycle): payload and replace-all semantics.
+8. [OSS CLI — put-bucket-lifecycle](https://www.alibabacloud.com/help/en/oss/developer-reference/put-bucket-lifecycle): `ossutil api put-bucket-lifecycle`, XML/JSON files, and limits.
+9. [OSS — Lifecycle examples](https://www.alibabacloud.com/help/en/oss/user-guide/configuration-examples): multi-stage rules, filters, versioned buckets, and parts.
+10. [OSS — Manage object versions with lifecycle](https://www.alibabacloud.com/help/en/oss/user-guide/configure-lifecycle-rules-to-manage-object-versions): current, noncurrent, delete markers, and version recovery.
+11. [OSS — Lifecycle rule priorities](https://www.alibabacloud.com/help/en/oss/user-guide/priority-of-lifecycle-rules): deletion and class-transition precedence on overlapping conditions.
+12. [OSS — Best practices for Deep Cold Archive](https://www.alibabacloud.com/help/en/oss/user-guide/deep-cold-archive-storage-usage-best-practices): minimum durations, lifecycle tiering, and expiration.
+13. [OSS — Avoid early deletion fees](https://www.alibabacloud.com/help/en/oss/how-can-i-avoid-the-cost-of-insufficient-storage): how insufficient-duration fees are calculated.
+14. [OSS — Intelligent tiering through LastAccessTime](https://www.alibabacloud.com/help/en/oss/user-guide/intelligent-tiering-through-lifecycle-rules-based-on-last-access-time): access tracking workflow and access-driven transitions.
+15. [OSS — Bucket storage class and redundancy](https://www.alibabacloud.com/help/en/oss/user-guide/create-a-bucket-4): bucket settings and storage-class conversion limits.
 
-**Ghi nhớ:** lựa chọn lifecycle không chỉ là “cũ thì chuyển lạnh, đủ ngày thì xóa”. Hãy **phân loại dữ liệu → xác định SLA truy xuất/retention → chọn class và thời điểm → kiểm versioning/multipart → thử rule trên bucket lab → quan sát chi phí và khả năng restore**. Một chính sách thành công phải giảm **tổng chi phí** mà vẫn bảo vệ khả năng truy cập và khôi phục dữ liệu nghiệp vụ.
+**Key takeaway:** Lifecycle design is not just "cool old files, delete later." Follow **classify data → define retrieval/retention SLAs → pick classes and days → check versioning/multipart → pilot in a lab bucket → observe billing and restore readiness**. A successful policy reduces **total cost** while safeguarding data accessibility and recoverability.

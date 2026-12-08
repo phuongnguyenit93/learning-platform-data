@@ -1,30 +1,30 @@
-# Phân biệt cấu hình lúc build với cấu hình ứng dụng lúc chạy trong Maven
+# Distinguishing Build-Time Configuration from Runtime Application Configuration in Maven
 
-## 1. Hai giai đoạn khác nhau trong một ứng dụng Java
+## 1. Two Different Stages in a Java Application
 
-Khi dùng Maven để làm một ứng dụng Java, chúng ta gặp hai nhóm thiết lập dễ bị nhầm: **cấu hình tại thời điểm build** và **cấu hình tại thời điểm chạy chương trình**.
+When using Maven to build a Java application, we encounter two groups of settings that are easily confused: **build-time configuration** and **runtime configuration**.
 
-- **Build time:** Maven đọc `pom.xml`, parent POM, profiles, `settings.xml`, tham số CLI và môi trường build; sau đó chạy plugin để biên dịch, kiểm thử, xử lý resources, đóng gói JAR/WAR và tạo artifact.
-- **Runtime:** Một tiến trình JVM thực thi mã Java đã được build. Ứng dụng có thể đọc JVM system properties, environment variables, tham số dòng lệnh, file bên ngoài JAR, dịch vụ cấu hình hoặc secret manager.
+- **Build time:** Maven reads `pom.xml`, parent POMs, profiles, `settings.xml`, CLI parameters, and the build environment; it then runs plugins to compile, test, process resources, package JAR/WAR files, and produce artifacts.
+- **Runtime:** A JVM process executes the built Java code. The application can read JVM system properties, environment variables, command-line arguments, files external to the JAR, configuration services, or secret managers.
 
-Hai hoạt động liên quan nhưng không đồng nhất: **`mvn -Pprod package` không tự khiến mọi chương trình Java chạy với runtime mode `prod`**, và **`java -Dapp.mode=qa ...` không chạy Maven hay biên dịch lại JAR**.
+These two activities are related but not identical: **`mvn -Pprod package` does not automatically make any Java program run in `prod` runtime mode**, and **`java -Dapp.mode=qa ...` does not invoke Maven or recompile the JAR**.
 
-Bài này thuộc phần Maven Profile. Ta sẽ dùng Maven 3.x, JDK 17+ và một ứng dụng Java thuần để phân biệt hai giai đoạn bằng các lệnh và output có thể kiểm chứng. Sau khi học, bạn có thể xác định một giá trị nằm **bên trong artifact** hay đến từ **môi trường chạy**, biết khi nào cần rebuild/restart và tránh nhúng bí mật vào JAR.
+This lesson belongs to the Maven Profiles module. We will use Maven 3.x, JDK 17+, and a plain Java application to distinguish the two stages with verifiable commands and outputs. After completing it, you will be able to tell whether a value lives **inside the artifact** or comes from the **runtime environment**, know when to rebuild vs. restart, and avoid embedding secrets into JARs.
 
-## 2. Bảng so sánh build configuration và runtime configuration
+## 2. Comparison Table: Build Configuration vs. Runtime Configuration
 
-| Tiêu chí | Cấu hình build | Cấu hình runtime |
+| Criterion | Build Configuration | Runtime Configuration |
 | --- | --- | --- |
-| Ai sử dụng? | Maven Core, Maven plugins, compiler, test plugins, CI. | JVM, mã Java và framework ứng dụng. |
-| Nguồn thường gặp | `pom.xml`, `<profiles>`, `mvn -P...`, Maven user property `-D...`, `settings.xml`, build environment. | JVM `java -D...`, environment variables, arguments, file cấu hình ngoài JAR, config/secret service. |
-| Tác động thường gặp | Java release, dependency, plugin execution, file resources được lọc, các lớp/đầu ra đã đóng gói. | URL dịch vụ, timeout, log level, cổng, feature flag, môi trường nghiệp vụ, credential. |
-| Khi thay đổi | Có thể cần tạo lại artifact nếu thay đổi đầu ra build. | Thường có thể dùng cùng artifact ở lần chạy tiếp theo với thiết lập mới. |
-| Cách xác minh | Maven log, active profiles, effective POM, `target/classes`, JAR. | Lệnh chạy JVM, startup validation, logs an toàn, process environment/config source. |
-| Rủi ro nổi bật | Artifact khác nhau dưới cùng version, cấu hình môi trường bị đóng đinh, secret bị đưa vào JAR. | Giá trị bị thiếu, sai thứ tự ưu tiên, sai quyền đọc file/secret, nhầm phiên bản tiến trình. |
+| Who consumes it? | Maven Core, Maven plugins, compiler, test plugins, CI. | JVM, Java code, and application frameworks. |
+| Common sources | `pom.xml`, `<profiles>`, `mvn -P...`, Maven user properties `-D...`, `settings.xml`, build environment. | JVM `java -D...`, environment variables, arguments, external config files outside JAR, config/secret services. |
+| Typical effects | Java release, dependencies, plugin executions, filtered resource files, packaged classes/outputs. | Service URLs, timeouts, log levels, ports, feature flags, business environments, credentials. |
+| When changed | May require regenerating the artifact if build output changes. | Often allows reusing the same artifact on the next launch with new settings. |
+| How to verify | Maven logs, active profiles, effective POM, `target/classes`, JAR. | JVM launch command, startup validation, safe logs, process environment/config sources. |
+| Notable risks | Different artifacts under the same version, hard-coded environment config, secrets baked into JARs. | Missing values, wrong precedence order, file/secret permission errors, stale running processes. |
 
-Cùng một tên thuộc tính có thể tồn tại ở hai nơi mà không có kết nối tự động. Ví dụ `app.mode` trong Maven POM và `app.mode` trong `System.getProperty("app.mode")` là hai nguồn dữ liệu khác nhau, dù cùng chuỗi ký tự.
+The same property name can exist in both places with no automatic link. For example, `app.mode` in a Maven POM and `app.mode` in `System.getProperty("app.mode")` are two separate data sources, even though they share the exact same character string.
 
-### Sơ đồ cơ chế
+### Mechanism Diagram
 
 ~~~text
 pom.xml + Maven profile + source/resource
@@ -43,14 +43,14 @@ java -Dapp.mode=local   java -Dapp.mode=cloud
            │                  │
            ▼                  ▼
   runtime mode=local   runtime mode=cloud
-      cùng một JAR        cùng một JAR
+       same JAR            same JAR
 ~~~
 
-Để hiểu kết quả, phải hỏi: giá trị đã được **ghi thành byte vào sản phẩm build** chưa, hay ứng dụng **đọc nó khi JVM khởi động**?
+To understand the output, ask: was the value **written as bytes into the build artifact**, or does the application **read it when the JVM starts**?
 
-## 3. Maven profile là cơ chế của build, không phải runtime profile
+## 3. A Maven Profile Is a Build Mechanism, Not a Runtime Profile
 
-Trong `pom.xml`, một Maven profile có thể định nghĩa properties hoặc điều chỉnh cách Maven giải quyết dependency, plugin và resource. Ví dụ **mảnh XML đặt dưới `<project>`**:
+In `pom.xml`, a Maven profile can define properties or adjust how Maven resolves dependencies, plugins, and resources. Example **XML snippet placed under `<project>`**:
 
 ~~~xml
 <profiles>
@@ -69,40 +69,40 @@ Trong `pom.xml`, một Maven profile có thể định nghĩa properties hoặc 
 </profiles>
 ~~~
 
-Khi chọn:
+When selecting:
 
 ~~~bash
 mvn -Pdev clean package
 mvn -Pprod clean package
 ~~~
 
-Maven xây dựng model hiệu lực tương ứng với profile đã kích hoạt. **Nhưng việc định nghĩa property chưa chắc làm thay đổi artifact:** một plugin, bước filtering hay cấu hình build phải thực sự sử dụng `build.channel`.
+Maven builds the effective model matching the activated profile. **However, defining a property does not guarantee the artifact changes:** a plugin, filtering step, or build configuration must actually consume `build.channel`.
 
-Điều Maven **không tự thực hiện** chỉ vì bạn gọi `-Pprod`:
+Things Maven **does not do automatically** just because you invoked `-Pprod`:
 
-1. Tự chuyển một ứng dụng Java sang chế độ production.
-2. Tự truyền `-Dapp.mode=prod` hoặc `-Dspring.profiles.active=prod` cho JVM được chạy sau đó.
-3. Tự tạo/đọc file application config ở runtime.
-4. Tự cấp quyền vào database, repository hoặc dịch vụ production.
-5. Tự bảo đảm nội dung JAR từ profile `prod` giống JAR từ profile `dev`.
+1. Automatically switch a Java application into production mode.
+2. Automatically pass `-Dapp.mode=prod` or `-Dspring.profiles.active=prod` to a JVM launched later.
+3. Automatically create or read runtime application config files.
+4. Automatically grant access to production databases, repositories, or services.
+5. Automatically guarantee JAR contents from the `prod` profile match the JAR from `dev`.
 
-### Profile trong POM và trong settings khác nhau
+### POM Profiles and Settings Profiles Differ
 
-| Vị trí profile | Thường dùng để làm gì? | Phạm vi cấu hình |
+| Profile Location | Typical Purpose | Configuration Scope |
 | --- | --- | --- |
-| `pom.xml` / parent POM | Điều chỉnh build chia sẻ cho dự án: properties, plugin/dependencies và các cấu hình hợp lệ của POM profile. | Theo project, đi cùng source code. |
-| `settings.xml` | Cung cấp property/repository/pluginRepository theo môi trường Maven của người dùng/CI. | Theo người dùng, máy hoặc CI, không thay thế đầy đủ build/plugins trong POM. |
+| `pom.xml` / parent POM | Shared project build adjustments: properties, plugins/dependencies, and allowed POM profile configs. | Per project, travels with source code. |
+| `settings.xml` | Supplying properties/repositories/pluginRepositories for the user/CI Maven environment. | Per user, machine, or CI; does not replace full `build/plugins` in POM. |
 
-`settings.xml` còn có `activeProfiles` để chọn profile cần áp dụng, hoặc có thể chọn qua `-P`. Settings profile có phạm vi cấu hình hạn chế hơn POM profile. Cả hai đều là cơ chế **Maven build**; không nên đồng nhất với Spring profiles hay runtime environment của Java.
+`settings.xml` also has `activeProfiles` to select profiles to apply, or they can be selected via `-P`. Settings profiles have a narrower configuration scope than POM profiles. Both are **Maven build** mechanisms; do not equate them with Spring profiles or Java runtime environments.
 
-## 4. Thực hành: một giá trị nhúng vào JAR và một giá trị lấy từ JVM
+## 4. Hands-On: One Value Embedded in the JAR and One Read from the JVM
 
-Ta tạo dự án `build-runtime-demo` có hai giá trị độc lập:
+We create a `build-runtime-demo` project with two independent values:
 
-- **`build.channel`** do Maven profile quyết định và được **resource filtering** ghi vào file `build-info.properties` bên trong JAR.
-- **`app.mode`** do JVM system property hoặc biến môi trường `APP_MODE` cung cấp khi chạy. Nếu thiếu cả hai, chương trình chọn `local`.
+- **`build.channel`** determined by a Maven profile and written via **resource filtering** into `build-info.properties` inside the JAR.
+- **`app.mode`** provided at runtime via a JVM system property or the `APP_MODE` environment variable. If both are absent, the program chooses `local`.
 
-Cây thư mục:
+Directory tree:
 
 ~~~text
 build-runtime-demo/
@@ -117,7 +117,7 @@ build-runtime-demo/
             └── build-info.properties
 ~~~
 
-Tạo thư mục bằng IDE hoặc terminal. Ví dụ Bash:
+Create the directories using your IDE or terminal. Bash example:
 
 ~~~bash
 mkdir -p build-runtime-demo/src/main/java/com/example
@@ -125,7 +125,7 @@ mkdir -p build-runtime-demo/src/main/resources
 cd build-runtime-demo
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 New-Item -ItemType Directory -Force -Path "build-runtime-demo\src\main\java\com\example" | Out-Null
@@ -133,11 +133,11 @@ New-Item -ItemType Directory -Force -Path "build-runtime-demo\src\main\resources
 Set-Location build-runtime-demo
 ~~~
 
-Lưu nội dung ba tệp theo các đoạn dưới đây bằng UTF-8. Các lệnh tạo thư mục không tự tạo nội dung tệp.
+Save the contents of the three files below as UTF-8. Directory-creation commands do not create file contents automatically.
 
-### 4.1. POM hoàn chỉnh cho Java 17
+### 4.1. Complete POM for Java 17
 
-Tạo `pom.xml`:
+Create `pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -202,39 +202,39 @@ Tạo `pom.xml`:
 </project>
 ~~~
 
-POM này có các chi tiết đáng chú ý:
+Notable details in this POM:
 
-- `maven.compiler.release=17` chốt Java target, tránh phụ thuộc vào phiên bản compiler plugin mặc định.
-- `build.channel=dev` cấp giá trị **dự phòng ở model gốc**. Profile `prod` thay giá trị đó khi active.
-- Resource filtering được bật **chỉ cho file `.properties`**. Với `<resources>` đã tùy chỉnh, các loại tài nguyên khác cần được khai báo nếu muốn copy vào artifact.
-- Các plugin có phiên bản cụ thể để ví dụ dễ đối chiếu; không ngụ ý đây là những phiên bản mới nhất.
-- `mvn -Pprod` thay dữ liệu đầu vào cho Maven Resources Plugin, chứ bản thân profile không trực tiếp sửa file Java.
+- `maven.compiler.release=17` fixes the Java target, avoiding reliance on default compiler plugin behavior.
+- `build.channel=dev` supplies a **fallback value in the base model**. Profile `prod` replaces it when active.
+- Resource filtering is enabled **only for `.properties` files**. With a customized `<resources>` block, other resource types must be explicitly included if they need to be copied into the artifact.
+- Plugins specify concrete versions for easy reproducibility, without implying they are the latest versions.
+- `mvn -Pprod` alters the input data for the Maven Resources Plugin; the profile itself does not edit Java files directly.
 
-### 4.2. Tệp resource để lọc lúc build
+### 4.2. Resource File Filtered at Build Time
 
-Tạo `src/main/resources/build-info.properties`:
+Create `src/main/resources/build-info.properties`:
 
 ~~~properties
 build.channel=@build.channel@
 ~~~
 
-`@build.channel@` là placeholder Maven Resources Plugin có thể thay bằng property `build.channel`. Sau khi build bằng profile `dev`, kết quả tại `target/classes/build-info.properties` dự kiến:
+`@build.channel@` is a placeholder the Maven Resources Plugin can replace with the `build.channel` property. After building with the `dev` profile, `target/classes/build-info.properties` is expected to contain:
 
 ~~~properties
 build.channel=dev
 ~~~
 
-Sau khi build bằng profile `prod`:
+After building with the `prod` profile:
 
 ~~~properties
 build.channel=prod
 ~~~
 
-**Tệp nguồn vẫn là** `build.channel=@build.channel@`. Maven thay placeholder **trong bản sao output**, và bản sao này được đóng gói vào JAR.
+**The source file remains** `build.channel=@build.channel@`. Maven replaces the placeholder **in the output copy**, and that copy is packaged into the JAR.
 
-### 4.3. Java 17 đọc cả hai nguồn dữ liệu
+### 4.3. Java 17 Reading Both Data Sources
 
-Tạo `src/main/java/com/example/App.java`:
+Create `src/main/java/com/example/App.java`:
 
 ~~~java
 package com.example;
@@ -276,20 +276,20 @@ public final class App {
 }
 ~~~
 
-Chương trình hợp lệ với Java 17 và không cần dependency bên ngoài JDK.
+The program is valid Java 17 and needs no dependencies outside the JDK.
 
-- `getResourceAsStream("/build-info.properties")` đọc tài nguyên classpath dù chạy từ `target/classes` hay JAR. Nếu không tồn tại, chương trình báo lỗi rõ ràng.
-- `InputStreamReader(..., UTF_8)` đọc resource với charset được chỉ định. Cách này tránh nhầm `Properties.load(InputStream)` là API tự nhận diện mọi file UTF-8.
-- `System.getProperty("app.mode")` đọc JVM system property lúc chạy.
-- `System.getenv("APP_MODE")` đọc environment variable cấp cho tiến trình Java.
-- `isBlank()` giúp bỏ qua giá trị rỗng/toàn khoảng trắng.
-- **Thứ tự ưu tiên là do mã của ứng dụng định nghĩa:** JVM property > environment variable > `local`. Đây **không phải** precedence mặc định của mọi thư viện Java hoặc Spring.
+- `getResourceAsStream("/build-info.properties")` reads the classpath resource whether running from `target/classes` or a JAR. If missing, it throws a clear error.
+- `InputStreamReader(..., UTF_8)` reads the resource with an explicit charset. This avoids mistaking `Properties.load(InputStream)` for an API that auto-detects arbitrary UTF-8 files.
+- `System.getProperty("app.mode")` reads the JVM system property at runtime.
+- `System.getenv("APP_MODE")` reads the environment variable supplied to the Java process.
+- `isBlank()` skips empty or whitespace-only values.
+- **The precedence order is defined by our application code:** JVM property > environment variable > `local`. This is **not** a universal default across all Java libraries or Spring.
 
-Không có lời gọi `mvn`, `settings.xml` hoặc `-P` trong class `App`. Thông tin build đến từ resource đã được đóng gói, còn runtime mode đến từ JVM/process hiện tại.
+There are no calls to `mvn`, `settings.xml`, or `-P` in `App`. Build info comes from the packaged resource, while runtime mode comes from the current JVM/process.
 
-## 5. Thử nghiệm A: build `dev`, thay runtime mode mà không rebuild
+## 5. Experiment A: Build `dev`, Change Runtime Mode Without Rebuilding
 
-Trong thư mục dự án, kiểm tra công cụ và build:
+In the project directory, check tools and build:
 
 ~~~bash
 mvn --version
@@ -297,7 +297,7 @@ java -version
 mvn -Pdev clean package
 ~~~
 
-Khi Maven hoàn tất, `target/` thường có:
+Once Maven finishes, `target/` typically contains:
 
 ~~~text
 target/
@@ -307,41 +307,41 @@ target/
 └── build-runtime-demo-1.0-SNAPSHOT.jar
 ~~~
 
-Đây là cây rút gọn. Kiểm tra file `target/classes/build-info.properties` để thấy `build.channel=dev`.
+This is an abbreviated tree. Inspect `target/classes/build-info.properties` to verify `build.channel=dev`.
 
-Chạy lần đầu với system property tường minh:
+Run first with an explicit system property:
 
 ~~~bash
 java -Dapp.mode=local -cp target/build-runtime-demo-1.0-SNAPSHOT.jar com.example.App
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 Build channel: dev
 Runtime mode: local
 ~~~
 
-Vì đã truyền JVM property tường minh, kết quả không phụ thuộc `APP_MODE` còn tồn tại trong shell hay không. POM chưa khai báo manifest `Main-Class`, nên lệnh được chạy bằng `-cp` thay vì giả định `java -jar` hoạt động.
+Because the JVM property was passed explicitly, the result does not depend on whether `APP_MODE` exists in your shell. The POM does not declare a `Main-Class` manifest entry, so the command uses `-cp` instead of assuming `java -jar` works.
 
-Bây giờ **giữ nguyên JAR**, đổi JVM property:
+Now **keep the exact same JAR** and change the JVM property:
 
 ~~~bash
 java -Dapp.mode=staging -cp target/build-runtime-demo-1.0-SNAPSHOT.jar com.example.App
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 Build channel: dev
 Runtime mode: staging
 ~~~
 
-`Build channel` không thay vì đã ghi vào JAR lúc build. `Runtime mode` thay vì một tiến trình Java mới nhận giá trị `staging`.
+`Build channel` does not change because it was written into the JAR at build time. `Runtime mode` changes because a new Java process received `staging`.
 
-### Dùng environment variable
+### Using an Environment Variable
 
-Trên Bash (Linux/macOS), không truyền `java -Dapp.mode`:
+On Bash (Linux/macOS), without passing `java -Dapp.mode`:
 
 ~~~bash
 APP_MODE=cloud java -cp target/build-runtime-demo-1.0-SNAPSHOT.jar com.example.App
@@ -354,7 +354,7 @@ Build channel: dev
 Runtime mode: cloud
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 $env:APP_MODE = "cloud"
@@ -362,52 +362,52 @@ java -cp target/build-runtime-demo-1.0-SNAPSHOT.jar com.example.App
 Remove-Item Env:APP_MODE
 ~~~
 
-Nếu `APP_MODE` có giá trị trước khi thử, hãy lưu lại giá trị đó để khôi phục thay vì xóa. Đặc điểm của ví dụ: khi truyền **cả** `java -Dapp.mode=local` và `APP_MODE=cloud`, kết quả runtime là `local`, vì Java code kiểm tra system property trước.
+If `APP_MODE` already had a value before testing, save and restore it instead of deleting it. Note the example's behavior: when passing **both** `java -Dapp.mode=local` and `APP_MODE=cloud`, runtime mode becomes `local` because the Java code checks the system property first.
 
-### Vị trí chính xác của `-D` với Java launcher
+### Exact Placement of `-D` with the Java Launcher
 
-Cú pháp hợp lệ:
+Valid syntax:
 
 ~~~bash
 java -Dapp.mode=qa -cp target/build-runtime-demo-1.0-SNAPSHOT.jar com.example.App
 ~~~
 
-Nếu viết:
+If written as:
 
 ~~~bash
 java -cp target/build-runtime-demo-1.0-SNAPSHOT.jar com.example.App -Dapp.mode=qa
 ~~~
 
-chuỗi `-Dapp.mode=qa` ở sau tên class chính sẽ trở thành **tham số trong `String[] args`**; nó **không tự đặt JVM system property**. Chương trình `App` không xử lý `args`, nên mode vẫn lấy từ nguồn khác hoặc mặc định.
+`-Dapp.mode=qa` after the main class name becomes **an argument in `String[] args`**; it **does not set a JVM system property**. `App` does not inspect `args`, so the mode comes from another source or the default.
 
-## 6. Thử nghiệm B: build `prod`, giữ runtime `local`
+## 6. Experiment B: Build `prod`, Keep Runtime `local`
 
-Chạy lại Maven với profile khác:
+Run Maven again with a different profile:
 
 ~~~bash
 mvn -Pprod clean package
 ~~~
 
-Giờ file `target/classes/build-info.properties` chứa:
+Now `target/classes/build-info.properties` contains:
 
 ~~~properties
 build.channel=prod
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 java -Dapp.mode=local -cp target/build-runtime-demo-1.0-SNAPSHOT.jar com.example.App
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 Build channel: prod
 Runtime mode: local
 ~~~
 
-Build profile đã đổi thông tin nhúng vào JAR, nhưng runtime mode vẫn là `local`. Nếu chạy tiếp:
+The build profile changed the data embedded in the JAR, while runtime mode remains `local`. If you next run:
 
 ~~~bash
 java -Dapp.mode=production -cp target/build-runtime-demo-1.0-SNAPSHOT.jar com.example.App
@@ -420,77 +420,77 @@ Build channel: prod
 Runtime mode: production
 ~~~
 
-Hai build có thể tạo tệp **cùng đường dẫn** `target/build-runtime-demo-1.0-SNAPSHOT.jar` nhưng byte khác nhau. Lần build sau có thể thay thế sản phẩm cũ trong workspace. Khi phát hành artifact thật, không nên để **cùng tọa độ release** trỏ tới hai nội dung tùy môi trường: hãy cố định quy trình build, lưu provenance/checksum và quản lý phiên bản nhất quán.
+Both builds can produce a file at the **same path** `target/build-runtime-demo-1.0-SNAPSHOT.jar` with different bytes. The later build replaces the earlier artifact in the workspace. When publishing real artifacts, never let the **same release coordinates** point to different environment-dependent contents: standardize the build process, store provenance/checksums, and manage versions consistently.
 
-## 7. `mvn -D...` và `java -D...` không phải cùng một property
+## 7. `mvn -D...` and `java -D...` Are Not the Same Property
 
-Hai công cụ cùng chấp nhận dạng tham số có tiền tố `-D`, nhưng mục đích khác:
+Both tools accept arguments prefixed with `-D`, but their purposes differ:
 
-| Lệnh | Ai xử lý `-D`? | Kết quả |
+| Command | Who Processes `-D`? | Result |
 | --- | --- | --- |
-| `mvn -Dbuild.channel=test clean package` | Maven CLI/user property trong build. | Có thể được Maven plugin/resource filtering dùng khi tạo artifact. |
-| `mvn -Pprod clean package` | Maven chọn profile rồi dựng model. | Profile có thể thay các property và plugin execution của build. |
-| `java -Dapp.mode=qa -cp ... com.example.App` | Java launcher/JVM. | `System.getProperty("app.mode")` trong Java đọc được `qa`. |
-| `APP_MODE=qa java -cp ... com.example.App` | Shell cấp biến môi trường cho Java process. | `System.getenv("APP_MODE")` đọc được `qa`. |
+| `mvn -Dbuild.channel=test clean package` | Maven CLI/user property during the build. | Can be used by Maven plugins/resource filtering when building the artifact. |
+| `mvn -Pprod clean package` | Maven selects profile and constructs the model. | Profile can alter build properties and plugin executions. |
+| `java -Dapp.mode=qa -cp ... com.example.App` | Java launcher/JVM. | `System.getProperty("app.mode")` in Java reads `qa`. |
+| `APP_MODE=qa java -cp ... com.example.App` | Shell supplies environment variable to the Java process. | `System.getenv("APP_MODE")` reads `qa`. |
 
-Ví dụ sai kỳ vọng:
+Example of a mistaken expectation:
 
 ~~~bash
 mvn -Dapp.mode=qa package
 java -cp target/build-runtime-demo-1.0-SNAPSHOT.jar com.example.App
 ~~~
 
-Không có cơ chế nào trong chương trình mẫu chuyển Maven property `app.mode` thành JVM system property. Lệnh `mvn` chạy trước và quá trình Java chạy sau là **hai invocation khác nhau**.
+There is no mechanism in the sample program converting a Maven `app.mode` property into a JVM system property. The `mvn` command running earlier and the Java process launched afterward are **two separate invocations**.
 
-Có thể cấu hình plugin như Surefire hoặc Exec truyền properties khi chạy test/chương trình qua Maven, hoặc dùng filtering nhúng property vào artifact. Nhưng đó là **cầu nối được thiết kế và cấu hình**, không phải quy tắc tự động giữa mọi lệnh Maven và Java.
+Plugins like Surefire or Exec can be configured to forward properties when running tests/programs via Maven, or filtering can bake properties into artifacts. However, that is an **explicitly designed and configured bridge**, not an automatic rule across all Maven and Java commands.
 
-Một Maven property được nhúng qua resource filtering cũng **không còn tự thay đổi** khi bạn truyền `java -Dbuild.channel=prod`, trừ khi Java code chủ động đọc system property cùng tên để override resource.
+A Maven property baked in via resource filtering also **cannot be changed automatically** by passing `java -Dbuild.channel=prod`, unless Java code explicitly checks a system property of the same name to override the resource.
 
-## 8. Maven profile `prod` và Spring profile `prod` khác nhau
+## 8. Maven Profile `prod` and Spring Profile `prod` Are Different
 
-Trong ứng dụng dùng Spring Boot, có cơ chế cấu hình ứng dụng riêng, thường liên quan `spring.profiles.active`, `SPRING_PROFILES_ACTIVE` và các nguồn cấu hình Spring Environment. Nó chủ yếu phục vụ **runtime configuration** của Spring.
+In Spring Boot applications, there is a separate application configuration mechanism, usually involving `spring.profiles.active`, `SPRING_PROFILES_ACTIVE`, and Spring Environment property sources. It primarily serves Spring's **runtime configuration**.
 
-So sánh về ý nghĩa:
+Compare their meanings:
 
 ~~~bash
 mvn -Pprod clean package
 ~~~
 
-Lệnh này kích hoạt **Maven POM profile** `prod` nếu dự án định nghĩa nó. Còn:
+This command activates the **Maven POM profile** `prod` if the project defines it. Meanwhile:
 
 ~~~bash
 java -Dspring.profiles.active=prod -jar spring-app.jar
 ~~~
 
-là một lệnh minh họa khởi động **Spring Boot executable JAR đã được đóng gói đúng** và cung cấp JVM system property cho Spring. Tệp `spring-app.jar` ở đây chỉ là tên ví dụ, không phải artifact của project `build-runtime-demo`.
+is an illustrative command launching a **properly packaged Spring Boot executable JAR** and supplying a JVM system property to Spring. `spring-app.jar` here is just an example filename, not an artifact of the `build-runtime-demo` project.
 
-**Không có ánh xạ bắt buộc:** Maven `-Pprod` không tự biến thành Spring `spring.profiles.active=prod`. Một nhóm có thể thiết kế cơ chế nối hai cấu hình, nhưng phải nêu rõ plugin, resources, thứ tự ưu tiên và kiểm thử. Sự trùng tên `dev`/`prod` không có ý nghĩa kỹ thuật nếu thiếu cầu nối.
+**No mandatory mapping exists:** Maven `-Pprod` does not automatically become Spring `spring.profiles.active=prod`. A team can design a bridge connecting the two, but plugins, resources, precedence, and tests must be explicitly specified. Sharing the name `dev`/`prod` carries no technical effect without an explicit bridge.
 
-Tương tự, một số framework khác có quy ước profile/environment riêng. Hãy kiểm tra đúng tài liệu framework và phiên bản, không áp dụng mặc định cơ chế Maven cho chương trình ứng dụng.
+Similarly, other frameworks have their own profile/environment conventions. Always consult the exact framework and version docs rather than assuming Maven's mechanism carries over to runtime.
 
-## 9. Cấu hình nào nên quyết định ở build, cấu hình nào để runtime?
+## 9. Which Configurations Should Be Decided at Build Time vs. Runtime?
 
-Một nguyên tắc hữu ích là: **những thứ quyết định cấu trúc artifact thường là build-time; những thứ phụ thuộc nơi triển khai nên ưu tiên runtime**.
+A useful rule of thumb is: **settings that define the artifact's structure belong at build time; settings that depend on the deployment target should default to runtime**.
 
-| Tham số | Thời điểm thường phù hợp | Lý do |
+| Parameter | Usually Suitable Stage | Reason |
 | --- | --- | --- |
-| Java target release, compiler flags | Build | Quyết định bytecode/compatibility. |
-| Dependency version, plugin version | Build | Ảnh hưởng nội dung và tính tái hiện. |
-| Test/report/annotation processing | Build | Chạy trong pipeline tạo artifact. |
-| Commit SHA, build version | Build | Metadata truy vết artifact. |
-| Maven dependency repository/proxy | Build | Phục vụ download dependency/plugin. |
-| URL database hoặc downstream API | Runtime | Khác theo dev/staging/prod. |
-| Timeout, pool size, log level | Runtime nếu app hỗ trợ | Có thể tinh chỉnh theo môi trường. |
-| Feature flag triển khai | Runtime nếu được thiết kế an toàn | Tránh build JAR khác cho từng môi trường. |
-| Password, API token, private key | Runtime qua secret management | Không nhúng vào artifact hoặc log build. |
+| Java target release, compiler flags | Build | Determines bytecode/compatibility. |
+| Dependency versions, plugin versions | Build | Affects contents and reproducibility. |
+| Tests/reports/annotation processing | Build | Runs inside the artifact-producing pipeline. |
+| Commit SHA, build version | Build | Artifact traceability metadata. |
+| Maven dependency repository/proxy | Build | Serves dependency/plugin downloads. |
+| Database URL or downstream API URL | Runtime | Varies across dev/staging/prod. |
+| Timeouts, pool size, log level | Runtime if supported by app | Can be tuned per environment. |
+| Deployment feature flags | Runtime if designed safely | Avoids building a different JAR per environment. |
+| Passwords, API tokens, private keys | Runtime via secret management | Never embed in artifacts or build logs. |
 
-**Khuyến nghị phổ biến:** build một lần, triển khai **cùng artifact** qua staging và production, cung cấp runtime config riêng tại nơi triển khai. Cách này giúp giảm nguy cơ “đã test một JAR nhưng deploy một JAR khác”. Nếu hệ thống thực sự cần artifact riêng theo nền tảng/cấu hình build, phải quản lý version, classifier hoặc nguồn gốc artifact rõ ràng.
+**Common recommendation:** build once, promote **the exact same artifact** through staging and production, supplying environment-specific runtime configuration at deployment. This reduces the risk of "tested one JAR, deployed a different JAR". If a system genuinely needs separate artifacts by platform or build flavor, manage distinct versions, classifiers, or provenance clearly.
 
-Đừng nhầm “runtime configuration” với “tự thay đổi trong tiến trình đang chạy”: nhiều ứng dụng đọc cấu hình **một lần lúc khởi động**. Thay biến môi trường ở shell khác không nhất thiết thay đổi giá trị trong JVM đã chạy. Có thể cần restart hoặc cơ chế hot-reload được thiết kế rõ.
+Do not confuse "runtime configuration" with "live updates inside a running process": many applications read configuration **once at startup**. Changing an environment variable in another shell will not necessarily update values inside an already-running JVM. A restart or a well-designed hot-reload mechanism may be required.
 
-## 10. Resource filtering và rủi ro đóng đinh cấu hình môi trường
+## 10. Resource Filtering and the Risk of Hard-Coding Environment Config
 
-Trong ví dụ, Maven Resources Plugin xử lý:
+In the example, the Maven Resources Plugin performs:
 
 ~~~text
 src/main/resources/build-info.properties
@@ -506,33 +506,33 @@ target/classes/build-info.properties
 JAR entry: build-info.properties
 ~~~
 
-Đây là **build-time transformation**. JVM ở máy khác không quay lại POM hay resource nguồn để tính lại property.
+This is a **build-time transformation**. A JVM on another machine does not go back to the POM or source resource to recompute the property.
 
-Các lỗi thường gặp:
+Common mistakes:
 
-- Quên bật `<filtering>true</filtering>` nên placeholder nằm nguyên trong JAR.
-- Profile chưa active hoặc property sai tên nên không được thay.
-- Build chưa chạy lại sau khi đổi property.
-- File không khớp `<includes>` hoặc bị exclude.
-- Bật filtering cho file nhị phân khiến ảnh, file nén, font hoặc PDF bị hỏng.
-- Charset không nhất quán giữa file nguồn, Maven Resources Plugin và cách Java đọc.
-- Nhúng thông tin chỉ đúng trong môi trường staging vào JAR rồi dùng chính JAR đó cho production.
+- Forgetting `<filtering>true</filtering>`, leaving placeholders intact inside the JAR.
+- Profile not active or property misspelled, leaving the placeholder unsubstituted.
+- Forgetting to rebuild after changing a property.
+- File not matched by `<includes>` or excluded.
+- Enabling filtering on binary files, corrupting images, archives, fonts, or PDFs.
+- Mismatched charsets between the source file, Maven Resources Plugin, and Java reader.
+- Embedding staging-only values into a JAR and later promoting that same JAR to production.
 
-**Bí mật là trường hợp đặc biệt nghiêm trọng.** Không viết:
+**Secrets are an especially serious case.** Never write:
 
 ~~~properties
 database.password=@database.password@
 ~~~
 
-nếu Maven có thể thay chuỗi đó bằng mật khẩu thật. Một file JAR thường có thể được giải nén, sao chép, cache và lưu trong artifact repository; bí mật có thể tồn tại ở đó lâu sau khi build. Hãy dùng secret manager, môi trường runtime, quyền truy cập file an toàn hoặc cơ chế cấp bí mật đã được phê duyệt.
+if Maven could substitute the real password. A JAR can be unpacked, copied, cached, and archived in artifact repositories; secrets can persist there long after the build. Use a secret manager, runtime environment, secure file permissions, or an approved secret-injection mechanism.
 
-Không đưa token vào `pom.xml`, `settings.xml` được commit lên Git, stdout, báo cáo công khai hay log `mvn -X`.
+Never put tokens in `pom.xml`, Git-committed `settings.xml`, stdout, public reports, or `mvn -X` logs.
 
-## 11. File cấu hình ở ngoài JAR: runtime config thực sự
+## 11. External Config Files Outside the JAR: Real Runtime Config
 
-Nhiều hệ thống cung cấp YAML/JSON/properties ở máy triển khai thay vì gắn mọi giá trị vào JAR. Java thuần không tự đọc một file `application.properties` nằm cạnh JAR; bạn hoặc framework phải viết/cấu hình cơ chế nạp.
+Many systems supply YAML/JSON/properties on the deployment host instead of baking everything into the JAR. Plain Java does not automatically read an `application.properties` file sitting next to the JAR; you or a framework must implement/configure the loading logic.
 
-Ví dụ **đoạn mã minh họa, không phải chương trình độc lập**, đặt trong một phương thức xử lý `IOException`:
+Example **illustrative code snippet, not a standalone program**, placed inside a method handling `IOException`:
 
 ~~~java
 String path = System.getProperty("app.config");
@@ -540,59 +540,59 @@ if (path != null && !path.isBlank()) {
     java.nio.file.Path configFile = java.nio.file.Path.of(path);
     String text = java.nio.file.Files.readString(
             configFile, java.nio.charset.StandardCharsets.UTF_8);
-    // Phân tích nội dung text theo định dạng ứng dụng hỗ trợ.
+    // Parse text according to the format supported by the application.
 }
 ~~~
 
-Khi ứng dụng thực sự tích hợp logic tương ứng, người vận hành có thể dùng dạng lệnh:
+Once the application actually integrates corresponding logic, operators can run a command such as:
 
 ~~~bash
 java -Dapp.config=/etc/example/app.properties -cp app.jar com.example.App
 ~~~
 
-Đường dẫn và JAR ở lệnh này chỉ minh họa. **Class `App` hoàn chỉnh ở mục 4 không có tính năng đọc `app.config`**, nên thêm `-Dapp.config` vào demo ban đầu không tạo ra hiệu ứng nào. Cần code parser, xử lý file không tồn tại, validation dữ liệu và kiểm soát quyền mới có chức năng đó.
+The path and JAR in this command are illustrative. **The complete `App` class in Section 4 has no `app.config` loading feature**, so passing `-Dapp.config` to the initial demo has no effect. You would need parser code, missing-file handling, data validation, and access controls to support that feature.
 
-Một chính sách cấu hình runtime có thể chọn thứ tự như: **JVM property > environment variable > external config file > safe default**. Nhưng thứ tự **không mặc định giống nhau** ở mọi framework; hãy viết rõ trong tài liệu dự án và kiểm tra bằng test.
+A runtime configuration policy might choose an order such as: **JVM property > environment variable > external config file > safe default**. However, this order is **not identical by default** across all frameworks; document it in project docs and verify with tests.
 
-### Cấu hình được đọc lúc startup hay cập nhật liên tục?
+### Is Configuration Read at Startup or Updated Continuously?
 
-Chương trình mẫu đọc `System.getenv` và `System.getProperty` trong `main` khi tiến trình khởi động. Nếu bạn cần đổi cấu hình của một process Java đang chạy, không thể chỉ sửa file hoặc biến môi trường trong terminal khác rồi mặc định JVM cập nhật. Ứng dụng phải hỗ trợ reload, polling, watch hoặc dịch vụ dynamic configuration. “Không cần build lại” **không đồng nghĩa** “không cần restart”.
+The sample program reads `System.getenv` and `System.getProperty` in `main` when the process starts. To change configuration of a running Java process, editing a file or environment variable in another terminal does not automatically update the JVM. The application must explicitly support reloading, polling, file watching, or a dynamic configuration service. "No rebuild required" **does not mean** "no restart required".
 
-## 12. CI/CD: một artifact và nhiều môi trường
+## 12. CI/CD: One Artifact and Multiple Environments
 
-Mô hình triển khai thường được ưa chuộng:
+A widely preferred deployment model:
 
 ~~~text
 Git commit
     │
     ▼
 CI: mvn clean verify
-    │ kiểm tra compiler/dependencies/tests
+    │ verifies compiler/dependencies/tests
     ▼
-Artifact JAR + metadata nguồn gốc/checksum
+Artifact JAR + provenance metadata/checksum
     │
     ├─ deploy staging: APP_MODE=staging + staging endpoints/secrets
     │
     └─ deploy production: APP_MODE=production + prod endpoints/secrets
 ~~~
 
-Trong sơ đồ này, **cùng artifact đã kiểm thử** được đưa tới các môi trường. Maven profile như `ci` có thể điều chỉnh test/report cho pipeline, nhưng không trở thành runtime profile nếu thiếu cầu nối.
+In this diagram, **the exact same tested artifact** is promoted across environments. A Maven profile like `ci` can tailor tests/reports for the pipeline, yet does not become a runtime profile without an explicit bridge.
 
-Để tránh sai lệch:
+To prevent drift:
 
-1. Ghi commit, JDK, Maven, dependency và plugin versions cho build.
-2. Ghi nhận active Maven profiles dùng trong CI; tránh thay profile giữa kiểm thử và tạo release nếu không được thiết kế.
-3. Xác minh artifact, checksum và metadata nguồn gốc.
-4. Để endpoint, port, log level, secret phụ thuộc môi trường ở runtime khi thích hợp.
-5. Kiểm tra startup validation: thiếu config bắt buộc thì lỗi rõ nhưng không lộ dữ liệu nhạy cảm.
-6. Viết test cho cách đọc runtime settings và thứ tự ưu tiên.
-7. Cân nhắc cách restart/reload để thay đổi runtime settings an toàn.
+1. Record the commit, JDK, Maven, dependency, and plugin versions for the build.
+2. Record active Maven profiles used in CI; avoid switching profiles between testing and release creation unless designed intentionally.
+3. Verify artifacts, checksums, and provenance metadata.
+4. Keep environment-specific endpoints, ports, log levels, and secrets at runtime where appropriate.
+5. Test startup validation: missing mandatory config should fail clearly without leaking sensitive values.
+6. Write tests for runtime config loading and precedence order.
+7. Plan safe restart/reload procedures when updating runtime settings.
 
-Nếu cùng version release có thể sinh hai JAR khác nhau chỉ vì CI chạy `-Pdev` rồi `-Pprod`, tính bất biến và việc truy vết bản phát hành sẽ yếu đi. Hãy quyết định một quy trình artifact nhất quán trước khi deploy.
+If the same release version can produce two different JARs simply because CI ran `-Pdev` then `-Pprod`, immutability and release traceability break down. Establish a consistent artifact workflow before deploying.
 
-## 13. Công cụ kiểm tra cấu hình của hai thời điểm
+## 13. Tools to Inspect Configuration at Both Stages
 
-### 13.1. Xem Maven profile, property và effective POM
+### 13.1. Inspecting Maven Profiles, Properties, and Effective POM
 
 ~~~bash
 mvn -Pprod help:active-profiles
@@ -600,94 +600,94 @@ mvn -Pprod help:evaluate -Dexpression=build.channel -q -DforceStdout
 mvn -Pprod help:effective-pom -Doutput=effective-pom.xml
 ~~~
 
-Lệnh `help:evaluate` ở giữa trên POM mẫu dự kiến trả:
+The middle `help:evaluate` command on the sample POM is expected to output:
 
 ~~~text
 prod
 ~~~
 
-Lệnh `help:active-profiles` liệt kê các profile thực sự active. `help:effective-pom` cho thấy model đã kết hợp từ POM, parent và profiles. Chúng là các lệnh riêng; output có thể có log Maven khác nhau. Maven Help Plugin có thể cần tải về lần đầu nếu cache chưa có.
+`help:active-profiles` lists profiles actually active. `help:effective-pom` displays the model merged from POM, parent, and profiles. These are separate commands; outputs may differ in Maven logging. The Maven Help Plugin may need to be downloaded on first run if not cached.
 
-Nếu Maven dùng `settings.xml` của doanh nghiệp, repository mirror, active profiles hoặc properties từ settings cũng có thể tác động đến kết quả. Cần kiểm tra settings đúng môi trường nhưng không chia sẻ credential hay log nhạy cảm lên nơi công cộng.
+If Maven uses a corporate `settings.xml`, repository mirrors, active profiles, or properties from settings can also affect results. Inspect environment-specific settings without posting credentials or sensitive logs publicly.
 
-### 13.2. Xem artifact thực tế
+### 13.2. Inspecting the Actual Artifact
 
 ~~~bash
 mvn -Pdev clean package
 jar tf target/build-runtime-demo-1.0-SNAPSHOT.jar
 ~~~
 
-`jar tf` liệt kê entry; nó **không cho biết nội dung resource**. Hãy xem `target/classes/build-info.properties` để xác nhận đã filtering. Nếu muốn kiểm tra nội dung trong JAR, dùng công cụ giải nén có kiểm soát vào thư mục riêng, tránh `jar xf` vô tình ghi đè tệp nguồn cùng tên.
+`jar tf` lists entries; it **does not show resource contents**. Inspect `target/classes/build-info.properties` to verify filtering. To inspect contents inside the JAR, extract carefully into a separate temporary directory rather than running `jar xf` where it might overwrite matching source files.
 
-### 13.3. Xem runtime process
+### 13.3. Inspecting the Runtime Process
 
-Sau khi tạo artifact với profile `prod`:
+After building the artifact with profile `prod`:
 
 ~~~bash
 java -Dapp.mode=qa -cp target/build-runtime-demo-1.0-SNAPSHOT.jar com.example.App
 ~~~
 
-Output chính xác:
+Exact output:
 
 ~~~text
 Build channel: prod
 Runtime mode: qa
 ~~~
 
-Nếu không truyền JVM property và không có `APP_MODE`, code mẫu dùng fallback `local`. Đây là default **do ta lập trình**, không phải mặc định của Maven, Java hay hệ điều hành.
+If neither the JVM property nor `APP_MODE` is passed, the sample code falls back to `local`. That default is **defined by our code**, not by Maven, Java, or the operating system.
 
-## 14. Những lỗi thường gặp
+## 14. Common Errors
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `mvn -Pprod package` nhưng `Runtime mode: local` | Profile Maven không đặt JVM runtime property. | Truyền `java -Dapp.mode=production` hoặc `APP_MODE` theo cơ chế app. |
-| Đặt `APP_MODE=cloud` nhưng Java vẫn in `local` | Có system property `-Dapp.mode=local` đang ưu tiên; hoặc chạy tiến trình/JAR khác. | Kiểm tra đúng lệnh, nguồn config và process. |
-| `build.channel=@build.channel@` không được thay | Filtering chưa bật, property thiếu, profile chưa active hoặc file bị loại. | Kiểm tra `<resources>`, `help:evaluate`, `target/classes`. |
-| `-Pdev` và `-Pprod` cho kết quả giống nhau | Property chưa được plugin sử dụng hoặc đang chạy JAR cũ. | Kiểm tra resource output và artifact path sau clean build. |
-| Maven báo không nhận diện profile | ID trong `-P` không tồn tại/không được đọc. | Kiểm tra `pom.xml`, settings, `help:active-profiles`. |
-| `java -D...` viết sau tên main class | Đây là argument của ứng dụng, không phải option JVM. | Đặt `-D` trước main class. |
-| `mvn -Dapp.mode=qa` không đổi chế độ JVM | Hai lệnh hoạt động trong hai process khác nhau. | Tạo cầu nối nếu cần hoặc truyền runtime settings riêng. |
-| Resource file nguồn vẫn chứa placeholder | Filtering tạo bản sao output, không sửa file nguồn. | Xem `target/classes` và nội dung JAR. |
-| Secret bị lộ trong JAR | Build đã nhúng secret vào resource. | Thu hồi/rotate secret và thay pipeline để cấp tại runtime. |
-| JAR khác nhau dù cùng tọa độ | Khác build profile, dependency hoặc môi trường build. | Cố định quy trình release, kiểm tra provenance/checksum. |
-| File runtime config thay đổi nhưng JVM không cập nhật | Chương trình chỉ đọc tại startup, không có hot reload. | Restart hoặc triển khai refresh mechanism được kiểm chứng. |
-| Chạy Java không tìm thấy resource | Resource không được đóng gói hoặc truy cập filesystem path của source. | Kiểm tra `jar tf` và dùng classpath stream. |
+| `mvn -Pprod package` yet `Runtime mode: local` | Maven profile does not set JVM runtime properties. | Pass `java -Dapp.mode=production` or `APP_MODE` per app design. |
+| Set `APP_MODE=cloud` yet Java prints `local` | System property `-Dapp.mode=local` takes precedence, or a different process/JAR is running. | Check exact command, config sources, and running process. |
+| `build.channel=@build.channel@` stays unsubstituted | Filtering disabled, missing property, inactive profile, or file excluded. | Check `<resources>`, `help:evaluate`, `target/classes`. |
+| `-Pdev` and `-Pprod` produce identical outputs | Property not consumed by plugin or running a stale JAR. | Inspect filtered resource output and artifact path after clean build. |
+| Maven reports unrecognized profile | ID in `-P` does not exist or is unreadable. | Check `pom.xml`, settings, `help:active-profiles`. |
+| `java -D...` placed after main class name | Treated as an application argument, not a JVM option. | Place `-D` before the main class name. |
+| `mvn -Dapp.mode=qa` does not alter JVM mode | Both commands run in two separate processes. | Build an explicit bridge if needed or pass runtime settings separately. |
+| Source resource file still shows placeholder | Filtering writes the output copy, never modifying source files. | Inspect `target/classes` and JAR contents. |
+| Secret leaked inside JAR | Build baked the secret into a resource. | Revoke/rotate the secret and update the pipeline to supply it at runtime. |
+| JARs differ despite identical coordinates | Different build profiles, dependencies, or build environments. | Standardize release pipeline and verify provenance/checksums. |
+| Runtime config file edited yet JVM ignores it | Program reads config once at startup without hot reload. | Restart or implement a verified refresh mechanism. |
+| Java fails to find resource at runtime | Resource was not packaged or code used source filesystem path. | Check `jar tf` and load via classpath stream. |
 
-Khi gặp lỗi, đừng sửa ngẫu nhiên cả POM và JVM flags. Hãy truy theo chiều:
+When an error occurs, do not randomly tweak both the POM and JVM flags. Trace along the split:
 
 ~~~text
-Giá trị không đúng
+Wrong value
      │
-     ├─ Nằm trong artifact?
-     │    └─ Kiểm tra Maven profile, filtering, plugin, target/classes, JAR.
+     ├─ Embedded in the artifact?
+     │    └─ Check Maven profile, filtering, plugins, target/classes, JAR.
      │
-     └─ Được đọc khi ứng dụng chạy?
-          └─ Kiểm tra JVM -D, env vars, file ngoài, precedence, process.
+     └─ Read when the application runs?
+          └─ Check JVM -D, env vars, external files, precedence, process.
 ~~~
 
-Đây là cách tìm đúng **thời điểm cấu hình** và tránh xử lý sai lớp.
+This locates the right **configuration stage** and prevents fixing the wrong layer.
 
-## 15. Bài tập tự đánh giá
+## 15. Self-Assessment Exercises
 
-1. Tạo `build-runtime-demo` với POM, `App.java` và `build-info.properties` đúng ví dụ.
-2. Chạy `mvn -Pdev clean package`, xác nhận `target/classes/build-info.properties` chứa `build.channel=dev`.
-3. Chạy `java -Dapp.mode=local -cp target/build-runtime-demo-1.0-SNAPSHOT.jar com.example.App`; kiểm tra hai dòng stdout.
-4. Không rebuild, đổi sang `-Dapp.mode=staging` khi chạy Java. Giải thích vì sao Build channel không đổi.
-5. Chạy `mvn -Pprod clean package`, sau đó Java với `-Dapp.mode=local`. Giải thích vì sao Build channel đổi thành prod nhưng Runtime mode vẫn local.
-6. Dùng `APP_MODE=cloud` mà không truyền JVM `-Dapp.mode`; chứng minh thứ tự ưu tiên do Java code quy định.
-7. Chạy `mvn -Pprod help:evaluate -Dexpression=build.channel -q -DforceStdout` và kiểm tra resource đã được lọc.
-8. Thử `java -cp ... com.example.App -Dapp.mode=qa`, giải thích vì sao cách viết sau main class không tự tạo system property.
-9. Phân loại các tham số: JDK target, dependency version, database host, API password, timeout và build commit vào build-time/runtime, giải thích lý do.
+1. Create `build-runtime-demo` with the exact POM, `App.java`, and `build-info.properties` from the example.
+2. Run `mvn -Pdev clean package` and verify `target/classes/build-info.properties` contains `build.channel=dev`.
+3. Run `java -Dapp.mode=local -cp target/build-runtime-demo-1.0-SNAPSHOT.jar com.example.App`; check both lines of stdout.
+4. Without rebuilding, switch to `-Dapp.mode=staging` when running Java. Explain why Build channel stays unchanged.
+5. Run `mvn -Pprod clean package`, then run Java with `-Dapp.mode=local`. Explain why Build channel changed to prod while Runtime mode stayed local.
+6. Set `APP_MODE=cloud` without passing JVM `-Dapp.mode`; demonstrate the precedence defined by the Java code.
+7. Run `mvn -Pprod help:evaluate -Dexpression=build.channel -q -DforceStdout` and inspect the filtered resource.
+8. Try `java -cp ... com.example.App -Dapp.mode=qa` and explain why placing it after the main class does not set a system property.
+9. Classify these parameters into build-time vs. runtime and explain why: JDK target, dependency version, database host, API password, timeout, and build commit.
 
-**Câu hỏi tổng kết:** `mvn -Pprod` có tự chọn Spring profile prod không? `mvn -Dfoo=bar` có tự truyền `-Dfoo=bar` cho JVM lần chạy sau không? Khi nào cần build lại? Tại sao nên giữ secret ngoài JAR? Thay runtime config có nhất thiết cập nhật ngay trong process đã chạy không?
+**Summary questions:** Does `mvn -Pprod` automatically select Spring's `prod` profile? Does `mvn -Dfoo=bar` automatically pass `-Dfoo=bar` to a JVM run later? When is a rebuild required? Why keep secrets out of the JAR? Does changing runtime config automatically update a running process?
 
-### Ghi nhớ
+### Key Takeaway
 
-**Build time quyết định artifact được tạo như thế nào; runtime quyết định artifact hoạt động ra sao trong môi trường triển khai.** Profile và user property của Maven phục vụ quá trình build; system properties, environment variables và external files chỉ ảnh hưởng tới ứng dụng khi chương trình/framework thực sự đọc chúng.
+**Build time determines how an artifact is produced; runtime determines how that artifact behaves in its deployment environment.** Maven profiles and user properties serve the build process; system properties, environment variables, and external files affect the application only when the program or framework explicitly reads them.
 
-Với từng tham số, hãy tài liệu hóa **nguồn giá trị, thứ tự ưu tiên, thời điểm đọc, mức độ nhạy cảm và yêu cầu rebuild/restart**. Làm rõ những điều này quan trọng hơn việc đặt tên cả Maven profile lẫn runtime mode giống nhau.
+For every parameter, document its **value source, precedence order, time of evaluation, sensitivity level, and rebuild/restart requirements**. Clarifying these details matters far more than giving both a Maven profile and a runtime mode the same name.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - Apache Maven — Introduction to Build Profiles: https://maven.apache.org/guides/introduction/introduction-to-profiles.html
 - Apache Maven — POM Reference: https://maven.apache.org/pom.html

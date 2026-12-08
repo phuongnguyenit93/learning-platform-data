@@ -1,24 +1,24 @@
-# JAVA_HOME, PATH và cách xác định JDK thực tế được sử dụng
+# JAVA_HOME, PATH, and How to Determine the Actual JDK Being Used
 
-Một máy tính có thể cài nhiều phiên bản Java cùng lúc: JDK 17 cho một dự án cũ, JDK 21 cho dự án mới, hoặc một bản JDK do IDE hay công cụ quản lý phiên bản cung cấp. Vì vậy, câu hỏi “máy đã cài Java chưa?” chưa đủ để xác định một lần build sẽ dùng JDK nào. Cần biết shell tìm thấy lệnh Java ở đâu, biến môi trường `JAVA_HOME` đang trỏ đến đâu, và build tool hoặc IDE có lựa chọn JDK riêng hay không.
+A computer can have multiple Java versions installed at the same time: JDK 17 for an older project, JDK 21 for a newer project, or a JDK provided by an IDE or version manager. Therefore, asking "is Java installed on this machine?" is not enough to determine which JDK a build will use. You need to know where the shell finds Java commands, where the `JAVA_HOME` environment variable points, and whether the build tool or IDE has its own JDK selection.
 
-Hai thành phần thường gặp nhất là `JAVA_HOME` và `PATH`. Chúng có liên quan nhưng giữ hai vai trò khác nhau: `JAVA_HOME` cho biết một thư mục JDK mà nhiều công cụ có thể sử dụng; `PATH` giúp hệ điều hành tìm chương trình khi người dùng gõ tên lệnh như `java` hoặc `javac`. Việc hiểu cách hai biến này phối hợp sẽ giúp xác định đúng JDK mà terminal, Maven, Gradle, IDE và CI đang sử dụng.
+The two most common components are `JAVA_HOME` and `PATH`. They are related but play two different roles: `JAVA_HOME` specifies a JDK directory that many tools can use; `PATH` helps the operating system find programs when a user types a command name such as `java` or `javac`. Understanding how these two variables work together helps determine the exact JDK being used by the terminal, Maven, Gradle, IDEs, and CI.
 
-## 1. Phân biệt JDK, Java runtime và các lệnh Java
+## 1. Distinguishing JDK, Java Runtime, and Java Commands
 
-**JDK (Java Development Kit)** là bộ công cụ dành cho phát triển Java. Một JDK hiện đại thường bao gồm JVM và các công cụ như:
+**JDK (Java Development Kit)** is the toolkit for Java development. A modern JDK typically includes the JVM and tools such as:
 
-- `java`: khởi chạy ứng dụng Java.
-- `javac`: biên dịch mã nguồn `.java` thành bytecode `.class`.
-- `jar`: tạo và thao tác với tệp JAR.
-- `javadoc`: tạo tài liệu API từ mã nguồn.
-- Các công cụ chẩn đoán và phát triển khác.
+- `java`: launches Java applications.
+- `javac`: compiles `.java` source code into `.class` bytecode.
+- `jar`: creates and manipulates JAR files.
+- `javadoc`: generates API documentation from source code.
+- Other diagnostic and development tools.
 
-JVM (Java Virtual Machine) thực thi bytecode Java. Lệnh `java` là launcher để khởi động JVM; bản thân lệnh `java` không phải trình biên dịch. Muốn biên dịch mã nguồn Java bằng bộ công cụ dòng lệnh thông thường, cần có `javac` từ một JDK tương thích.
+The JVM (Java Virtual Machine) executes Java bytecode. The `java` command is a launcher to start the JVM; the `java` command itself is not a compiler. To compile Java source code using the standard command-line toolset, `javac` from a compatible JDK is required.
 
-Ngày nay, JDK thường cung cấp đầy đủ môi trường chạy ứng dụng cùng công cụ phát triển. Vì vậy, trong môi trường build, cách cấu hình phổ biến là trỏ `JAVA_HOME` đến thư mục gốc của JDK.
+Today, a JDK usually provides the full runtime environment along with development tools. Therefore, in build environments, the common configuration is to point `JAVA_HOME` to the root directory of the JDK.
 
-Ví dụ một JDK trên Windows:
+Example of a JDK on Windows:
 
 ```text
 C:\Program Files\Eclipse Adoptium\jdk-21.0.5.11-hotspot\
@@ -32,63 +32,63 @@ C:\Program Files\Eclipse Adoptium\jdk-21.0.5.11-hotspot\
 └── lib\
 ```
 
-Với cấu trúc này, `JAVA_HOME` phải trỏ đến thư mục `jdk-21.0.5.11-hotspot`, tức thư mục chứa `bin`, `conf`, `include` và `lib`. Nó không trỏ trực tiếp đến thư mục `bin`.
+With this structure, `JAVA_HOME` must point to `jdk-21.0.5.11-hotspot`, i.e., the directory containing `bin`, `conf`, `include`, and `lib`. It must not point directly to the `bin` directory.
 
-## 2. JAVA_HOME là gì?
+## 2. What Is JAVA_HOME?
 
-`JAVA_HOME` là biến môi trường thường được các công cụ Java dùng để xác định thư mục cài đặt JDK. Maven, Gradle Wrapper, máy chủ ứng dụng, script build và nhiều công cụ khác có thể đọc biến này để tìm bộ công cụ Java.
+`JAVA_HOME` is an environment variable commonly used by Java tools to locate the JDK installation directory. Maven, Gradle Wrapper, application servers, build scripts, and many other tools can read this variable to find the Java toolset.
 
-Ví dụ trên Windows:
+Example on Windows:
 
 ```text
 JAVA_HOME=C:\Program Files\Eclipse Adoptium\jdk-21.0.5.11-hotspot
 ```
 
-Trên Linux:
+On Linux:
 
 ```text
 JAVA_HOME=/usr/lib/jvm/temurin-21-jdk
 ```
 
-Trên macOS, đường dẫn có thể nằm trong thư mục cài đặt JDK của nhà cung cấp hoặc được xác định bằng tiện ích hệ thống `java_home`.
+On macOS, the path may reside inside a vendor's JDK installation directory or be determined using the system utility `java_home`.
 
-`JAVA_HOME` là một quy ước được nhiều công cụ Java hiểu; nó không phải biến bắt buộc do bản thân JVM yêu cầu trong mọi trường hợp. Nếu lệnh `java` đã nằm trong `PATH`, bạn có thể chạy `java` dù `JAVA_HOME` chưa được thiết lập. Tuy nhiên, một số launcher hoặc build tool yêu cầu hoặc ưu tiên `JAVA_HOME`, nên môi trường build thường nên khai báo biến này rõ ràng.
+`JAVA_HOME` is a convention understood by many Java tools; it is not a mandatory variable required by the JVM itself in all cases. If the `java` command is already in `PATH`, you can run `java` even if `JAVA_HOME` is not set. However, some launchers or build tools require or prefer `JAVA_HOME`, so build environments should generally declare this variable explicitly.
 
-### JAVA_HOME phải trỏ đến đâu?
+### Where Must JAVA_HOME Point?
 
-Giá trị đúng là thư mục gốc của JDK:
+The correct value is the JDK root directory:
 
 ```text
 JAVA_HOME=C:\Java\jdk-21
 ```
 
-Giá trị sai thường gặp là trỏ thẳng vào thư mục `bin`:
+A common mistake is pointing directly to the `bin` directory:
 
 ```text
 JAVA_HOME=C:\Java\jdk-21\bin
 ```
 
-Nhiều công cụ tự nối `bin\java.exe`, `bin\javac.exe` hoặc đường dẫn công cụ khác vào `JAVA_HOME`. Nếu biến đã chứa `bin`, công cụ có thể tìm nhầm `bin\bin\java.exe` và không khởi động được.
+Many tools automatically append `bin\java.exe`, `bin\javac.exe`, or other tool paths to `JAVA_HOME`. If the variable already contains `bin`, the tool may mistakenly look for `bin\bin\java.exe` and fail to start.
 
-Không cần đặt dấu ngoặc kép bao quanh giá trị lưu trong biến môi trường. Dấu cách trong đường dẫn được xử lý khi công cụ sử dụng biến đó. Ví dụ:
+You do not need to put quotation marks around the value stored in the environment variable. Spaces in paths are handled when tools use the variable. Example:
 
 ```text
 C:\Program Files\Java\jdk-21
 ```
 
-## 3. PATH là gì và cách hệ điều hành tìm lệnh
+## 3. What Is PATH and How the Operating System Finds Commands
 
-`PATH` là biến môi trường chứa danh sách các thư mục mà shell hoặc hệ điều hành sẽ tìm khi người dùng nhập tên chương trình mà không ghi đầy đủ đường dẫn.
+`PATH` is an environment variable containing a list of directories that the shell or operating system searches when a user enters a program name without a full path.
 
-Ví dụ, khi gõ:
+For example, when typing:
 
 ```powershell
 java -version
 ```
 
-shell cần tìm tệp thực thi `java` trong các thư mục có trong `PATH`. Trên Windows, các thư mục thường được phân cách bằng dấu chấm phẩy (`;`). Trên Linux và macOS, các thư mục được phân cách bằng dấu hai chấm (`:`).
+the shell must find the `java` executable in the directories listed in `PATH`. On Windows, directories are usually separated by semicolons (`;`). On Linux and macOS, directories are separated by colons (`:`).
 
-Một `PATH` trên Windows có thể chứa:
+A `PATH` on Windows might contain:
 
 ```text
 C:\Java\jdk-21\bin;
@@ -96,41 +96,41 @@ C:\Windows\System32;
 C:\Windows;
 ```
 
-Khi `C:\Java\jdk-21\bin` xuất hiện trước các thư mục chứa bản Java khác, lệnh `java` thường được tìm thấy ở JDK 21 trước. Nếu có nhiều thư mục chứa `java.exe`, thứ tự tìm kiếm có thể quyết định phiên bản được chạy.
+When `C:\Java\jdk-21\bin` appears before directories containing other Java installations, the `java` command is usually found in JDK 21 first. If multiple directories contain `java.exe`, the search order can determine which version is run.
 
-### Mối quan hệ giữa JAVA_HOME và PATH
+### Relationship Between JAVA_HOME and PATH
 
-Hai biến thường được cấu hình kết hợp:
+The two variables are commonly configured together:
 
 ```text
 JAVA_HOME = C:\Java\jdk-21
 PATH      = %JAVA_HOME%\bin;...
 ```
 
-`JAVA_HOME` xác định thư mục JDK. `PATH` chứa thư mục `bin` của JDK để shell có thể tìm các lệnh Java bằng tên ngắn.
+`JAVA_HOME` identifies the JDK directory. `PATH` includes the JDK's `bin` directory so the shell can locate Java commands by their short names.
 
-Hai biến có thể không trỏ đến cùng một JDK. Ví dụ:
+The two variables do not always point to the same JDK. For example:
 
 ```text
 JAVA_HOME = C:\Java\jdk-21
 PATH      = C:\Java\jdk-17\bin;...
 ```
 
-Trong tình huống này, shell có thể chạy `java.exe` của JDK 17 vì thư mục JDK 17 đứng trước trong `PATH`, trong khi một công cụ đọc `JAVA_HOME` có thể chọn JDK 21. Do đó, chỉ kiểm tra một trong hai biến chưa đủ để kết luận toàn bộ môi trường đang dùng phiên bản nào.
+In this situation, the shell may run `java.exe` from JDK 17 because the JDK 17 directory comes first in `PATH`, while a tool reading `JAVA_HOME` may pick JDK 21. Therefore, checking only one of the two variables is not enough to conclude which version the entire environment is using.
 
-## 4. Cách kiểm tra trên Windows
+## 4. How to Check on Windows
 
-Các ví dụ dưới đây sử dụng PowerShell. Nếu đang dùng Command Prompt (`cmd.exe`), cú pháp đọc biến môi trường sẽ khác.
+The examples below use PowerShell. If you are using Command Prompt (`cmd.exe`), the syntax for reading environment variables differs.
 
-### Bước 1: xem JAVA_HOME
+### Step 1: Check JAVA_HOME
 
 ```powershell
 $env:JAVA_HOME
 ```
 
-Lệnh in ra giá trị `JAVA_HOME` trong tiến trình PowerShell hiện tại. Nếu kết quả rỗng, biến chưa được đặt trong môi trường của shell này.
+This prints the value of `JAVA_HOME` in the current PowerShell process. If the output is empty, the variable is not set in this shell's environment.
 
-Có thể kiểm tra thư mục có tồn tại và chứa lệnh Java hay không:
+You can check whether the directory exists and contains Java commands:
 
 ```powershell
 if ([string]::IsNullOrWhiteSpace($env:JAVA_HOME)) {
@@ -142,53 +142,53 @@ if ([string]::IsNullOrWhiteSpace($env:JAVA_HOME)) {
 }
 ```
 
-Kết quả `True` cho hai đường dẫn executable cho biết thư mục đang trỏ đến có cả launcher và compiler tương ứng.
+A `True` result for both executable paths indicates that the pointed directory contains both the corresponding launcher and compiler.
 
-### Bước 2: xem các thư mục trong PATH
+### Step 2: View Directories in PATH
 
 ```powershell
 $env:Path -split ';'
 ```
 
-Lệnh tách `PATH` thành từng thư mục để dễ đọc. Tìm các mục có chứa `Java`, `jdk`, `jre`, thư mục `bin` hoặc đường dẫn của công cụ quản lý phiên bản Java.
+This splits `PATH` into individual directories for readability. Look for entries containing `Java`, `jdk`, `jre`, `bin` folders, or paths from a Java version manager.
 
-### Bước 3: tìm lệnh java mà PowerShell sẽ gọi
+### Step 3: Find Which java Command PowerShell Will Call
 
 ```powershell
 Get-Command java -All
 Get-Command javac -All
 ```
 
-`Get-Command` cho biết PowerShell nhận diện các lệnh có tên tương ứng ở đâu. Tùy cấu hình, kết quả có thể gồm executable, alias, function hoặc shim do một công cụ quản lý phiên bản tạo ra.
+`Get-Command` shows where PowerShell resolves commands with that name. Depending on configuration, results may include executables, aliases, functions, or shims created by a version manager.
 
-Để xem các tệp thực thi tìm thấy theo cơ chế tìm kiếm của Windows, dùng `where.exe`:
+To see the executables found using Windows' search mechanism, use `where.exe`:
 
 ```powershell
 where.exe java
 where.exe javac
 ```
 
-`where.exe` có thể trả về nhiều đường dẫn. Đường dẫn đầu tiên thường là ứng viên được chọn khi gọi lệnh bằng tên ngắn trong môi trường đó. Nếu kết quả chứa thư mục của nhiều JDK, cần xem lại thứ tự `PATH` và cấu hình của công cụ đang chạy.
+`where.exe` may return multiple paths. The first path is usually the candidate chosen when calling the command by short name in that environment. If the output contains directories from multiple JDKs, review the order of `PATH` and the configuration of the running tool.
 
-### Bước 4: kiểm tra phiên bản runtime và compiler
+### Step 4: Check Runtime and Compiler Versions
 
 ```powershell
 java -version
 javac -version
 ```
 
-Hai lệnh kiểm tra phiên bản của `java` và `javac` mà shell đang tìm thấy. Nếu `java` chạy được nhưng `javac` không được nhận diện, `PATH` có thể đang trỏ đến một runtime không có compiler, hoặc thư mục JDK chưa được thêm đúng cách.
+These two commands check the versions of `java` and `javac` found by the shell. If `java` runs but `javac` is not recognized, `PATH` may point to a runtime without a compiler, or the JDK directory may not have been added properly.
 
-Để kiểm tra trực tiếp JDK được chỉ định bởi `JAVA_HOME`, gọi executable bằng đường dẫn đầy đủ:
+To directly check the JDK specified by `JAVA_HOME`, invoke the executable by its full path:
 
 ```powershell
 & "$env:JAVA_HOME\bin\java.exe" -version
 & "$env:JAVA_HOME\bin\javac.exe" -version
 ```
 
-Cách này bỏ qua việc tìm lệnh `java` hoặc `javac` trong `PATH`, nhờ đó có thể so sánh JDK tại `JAVA_HOME` với JDK mà shell đang gọi.
+This bypasses searching for `java` or `javac` in `PATH`, allowing you to compare the JDK at `JAVA_HOME` with the JDK invoked by the shell.
 
-### Cú pháp tương ứng trong Command Prompt
+### Equivalent Syntax in Command Prompt
 
 ```bat
 echo %JAVA_HOME%
@@ -199,11 +199,11 @@ java -version
 javac -version
 ```
 
-Trong Command Prompt, `where` là lệnh tìm executable. Trong PowerShell, tên `where` thường là alias của `Where-Object`, vì vậy nên viết rõ `where.exe` khi cần gọi chương trình Windows.
+In Command Prompt, `where` is the command to find executables. In PowerShell, the name `where` is usually an alias for `Where-Object`, so write `where.exe` explicitly when invoking the Windows utility.
 
-## 5. Cách kiểm tra trên Linux và macOS
+## 5. How to Check on Linux and macOS
 
-Trong shell kiểu POSIX như Bash hoặc Zsh, có thể kiểm tra biến và lệnh như sau:
+In POSIX-style shells like Bash or Zsh, you can inspect variables and commands as follows:
 
 ```bash
 printf '%s\n' "$JAVA_HOME"
@@ -216,33 +216,33 @@ java -version
 javac -version
 ```
 
-`command -v` cho biết shell sẽ phân giải tên lệnh thành đường dẫn hoặc đối tượng nào. `type -a` liệt kê các cách phân giải được tìm thấy, hữu ích khi có nhiều JDK hoặc có shim đứng trước executable thật.
+`command -v` shows what path or object the shell resolves the command name to. `type -a` lists all found resolutions, which is useful when there are multiple JDKs or a shim precedes the real executable.
 
-Trên Linux, `PATH` thường được phân cách bằng dấu `:`. Có thể in mỗi thư mục trên một dòng bằng:
+On Linux, `PATH` is usually separated by `:`. You can print each directory on a separate line with:
 
 ```bash
 printf '%s\n' "$PATH" | tr ':' '\n'
 ```
 
-Trên macOS, tiện ích `/usr/libexec/java_home` có thể liệt kê các JDK đã được hệ thống nhận diện:
+On macOS, the `/usr/libexec/java_home` utility can list JDKs recognized by the system:
 
 ```bash
 /usr/libexec/java_home -V
 /usr/libexec/java_home -v 21
 ```
 
-Lệnh thứ hai trả về đường dẫn JDK phù hợp với phiên bản 21 nếu đã cài và được hệ thống nhận diện. Có thể dùng kết quả này để đặt `JAVA_HOME` trong phiên shell hiện tại:
+The second command returns a JDK path matching version 21 if installed and recognized by the system. You can use this result to set `JAVA_HOME` in the current shell session:
 
 ```bash
 export JAVA_HOME="$(/usr/libexec/java_home -v 21)"
 export PATH="$JAVA_HOME/bin:$PATH"
 ```
 
-## 6. Thiết lập JAVA_HOME và PATH
+## 6. Setting JAVA_HOME and PATH
 
-### Thiết lập tạm thời trên PowerShell
+### Temporary Setup in PowerShell
 
-Để thử một JDK trong cửa sổ PowerShell hiện tại:
+To test a JDK in the current PowerShell window:
 
 ```powershell
 $env:JAVA_HOME = 'C:\Java\jdk-21'
@@ -252,9 +252,9 @@ java -version
 javac -version
 ```
 
-Các phép gán `$env:` chỉ thay đổi môi trường của tiến trình PowerShell hiện tại và các tiến trình con được khởi chạy từ nó. Chúng không tự cập nhật biến môi trường lâu dài của tài khoản Windows.
+`$env:` assignments only modify the environment of the current PowerShell process and child processes launched from it. They do not automatically update persistent environment variables for the Windows account.
 
-### Thiết lập tạm thời trên Command Prompt
+### Temporary Setup in Command Prompt
 
 ```bat
 set "JAVA_HOME=C:\Java\jdk-21"
@@ -264,9 +264,9 @@ java -version
 javac -version
 ```
 
-Lệnh `set` chỉ thay đổi môi trường của cửa sổ Command Prompt hiện tại và các tiến trình con.
+The `set` command only changes the environment of the current Command Prompt window and its child processes.
 
-### Thiết lập tạm thời trên Linux
+### Temporary Setup on Linux
 
 ```bash
 export JAVA_HOME=/opt/jdk-21
@@ -276,70 +276,70 @@ java -version
 javac -version
 ```
 
-### Lưu cấu hình lâu dài
+### Saving Persistent Configuration
 
-Trên Windows, có thể mở phần quản lý Environment Variables trong System Properties, thêm biến `JAVA_HOME` ở phạm vi User hoặc System, sau đó thêm `%JAVA_HOME%\bin` vào `Path` tương ứng. Chọn phạm vi User nếu chỉ tài khoản hiện tại cần JDK đó; chọn phạm vi System khi máy cần cấu hình dùng chung và bạn có quyền quản trị phù hợp.
+On Windows, you can open Environment Variables in System Properties, add `JAVA_HOME` at the User or System scope, and then add `%JAVA_HOME%\bin` to the corresponding `Path`. Choose User scope if only the current account needs that JDK; choose System scope when the machine needs a shared configuration and you have appropriate administrative privileges.
 
-Trên Linux hoặc macOS, cấu hình thường được đặt trong tệp khởi tạo shell phù hợp, chẳng hạn `~/.bashrc`, `~/.bash_profile` hoặc `~/.zshrc`, tùy shell và cách đăng nhập. Ví dụ:
+On Linux or macOS, configuration is typically placed in the appropriate shell initialization file, such as `~/.bashrc`, `~/.bash_profile`, or `~/.zshrc`, depending on the shell and login method. Example:
 
 ```bash
 export JAVA_HOME=/opt/jdk-21
 export PATH="$JAVA_HOME/bin:$PATH"
 ```
 
-Sau khi thay đổi cấu hình lâu dài, mở terminal mới hoặc nạp lại tệp cấu hình tương ứng. Mỗi tiến trình chỉ nhận môi trường tại thời điểm nó được khởi chạy; terminal hoặc IDE đang mở có thể vẫn giữ giá trị cũ.
+After changing persistent configuration, open a new terminal or reload the corresponding configuration file. Each process only inherits its environment at the time it is launched; already-open terminals or IDEs may still hold old values.
 
-## 7. Vì sao thay đổi JAVA_HOME nhưng Java vẫn chạy phiên bản cũ?
+## 7. Why Does Java Still Run the Old Version After Changing JAVA_HOME?
 
-Đây là tình huống thường gặp khi máy cài nhiều JDK. Có một số nguyên nhân cần phân biệt:
+This is a common situation when multiple JDKs are installed on a machine. Several causes must be distinguished:
 
-**PATH vẫn ưu tiên JDK cũ.** `JAVA_HOME` đã đổi sang JDK 21 nhưng thư mục `C:\Java\jdk-17\bin` vẫn đứng trước `%JAVA_HOME%\bin` trong `PATH`. Khi gõ `java`, shell vẫn tìm thấy JDK 17 trước.
+**PATH still prioritizes the old JDK.** `JAVA_HOME` was changed to JDK 21, but `C:\Java\jdk-17\bin` still precedes `%JAVA_HOME%\bin` in `PATH`. When typing `java`, the shell still finds JDK 17 first.
 
-**Terminal chưa nhận môi trường mới.** Một terminal được mở trước khi cập nhật biến môi trường có thể tiếp tục giữ bản sao cũ của `PATH` và `JAVA_HOME`. Hãy mở terminal mới rồi kiểm tra lại.
+**The terminal has not picked up the new environment.** A terminal opened before updating environment variables can continue to hold the old copy of `PATH` and `JAVA_HOME`. Open a new terminal and check again.
 
-**IDE đã được khởi chạy từ trước.** IDE là một tiến trình riêng và thường giữ môi trường được kế thừa khi khởi động. Đóng rồi mở lại IDE nếu muốn nó nhận môi trường mới; đồng thời kiểm tra JDK được cấu hình trực tiếp trong IDE.
+**The IDE was already launched earlier.** An IDE is a separate process and usually retains the environment inherited at startup. Close and reopen the IDE if you want it to pick up the new environment; also check the JDK configured directly inside the IDE.
 
-**Công cụ dùng cấu hình riêng.** Gradle, Maven, IDE hoặc script có thể chọn JDK từ một thiết lập khác. Khi đó, thay đổi `JAVA_HOME` trong terminal chưa chắc thay đổi JVM hoặc compiler mà công cụ sử dụng.
+**The tool uses its own configuration.** Gradle, Maven, an IDE, or a script may select a JDK from another setting. In that case, changing `JAVA_HOME` in the terminal may not change the JVM or compiler the tool uses.
 
-**Lệnh Java được cung cấp bởi shim hoặc trình quản lý phiên bản.** Các công cụ như SDKMAN, jenv, asdf hoặc những trình quản lý JDK trên Windows có thể đặt một shim vào `PATH`. Shim sẽ chọn JDK theo cấu hình riêng của nó. Kết quả `command -v`, `type -a`, `Get-Command` hoặc `where.exe` giúp nhận diện tình huống này.
+**The Java command is provided by a shim or version manager.** Tools like SDKMAN, jenv, asdf, or Windows JDK managers may place a shim into `PATH`. The shim selects a JDK according to its own configuration. Output from `command -v`, `type -a`, `Get-Command`, or `where.exe` helps identify this situation.
 
-## 8. Xác định JDK mà Gradle thực tế sử dụng
+## 8. Determining the JDK Gradle Actually Uses
 
-Khi làm việc với Gradle, cần phân biệt ít nhất ba lựa chọn:
+When working with Gradle, distinguish at least three choices:
 
-1. **JDK chạy Gradle client:** JVM được dùng để khởi động Gradle Wrapper hoặc lệnh `gradle`.
-2. **JDK chạy Gradle daemon:** JVM thực hiện phần lớn công việc của build. Nó có thể chịu ảnh hưởng của cấu hình Gradle như `org.gradle.java.home`, cấu hình daemon JVM hoặc thiết lập của IDE.
-3. **JDK toolchain:** JDK mà các task biên dịch, kiểm thử hoặc chạy ứng dụng sử dụng khi dự án khai báo Java toolchain. Toolchain có thể khác JDK chạy Gradle.
+1. **JDK running the Gradle client:** the JVM used to launch the Gradle Wrapper or the `gradle` command.
+2. **JDK running the Gradle daemon:** the JVM performing most of the build work. It can be affected by Gradle configuration such as `org.gradle.java.home`, daemon JVM settings, or IDE settings.
+3. **JDK toolchain:** the JDK used by compilation, testing, or application-running tasks when the project declares a Java toolchain. The toolchain can differ from the JDK running Gradle.
 
-### Kiểm tra JVM chạy Gradle
+### Checking the JVM Running Gradle
 
-Trên Windows:
+On Windows:
 
 ```powershell
 .\gradlew.bat -version
 ```
 
-Trên Linux hoặc macOS:
+On Linux or macOS:
 
 ```bash
 ./gradlew -version
 ```
 
-Kết quả hiển thị phiên bản Gradle cùng thông tin JVM/Java home liên quan đến launcher và daemon. Đọc các dòng `Launcher JVM` và `Daemon JVM` nếu phiên bản Gradle đang dùng hiển thị cả hai. Chúng giúp xác định JVM mà Gradle client và daemon sử dụng.
+The output shows the Gradle version along with JVM/Java home information related to the launcher and daemon. Read the `Launcher JVM` and `Daemon JVM` lines if your Gradle version displays both. They help identify the JVMs used by the Gradle client and daemon.
 
-Nếu hai giá trị khác nhau, hãy kiểm tra cấu hình Gradle và môi trường khởi chạy. Một nguồn ghi đè phổ biến là thuộc tính `org.gradle.java.home` trong `gradle.properties`, có thể nằm ở thư mục dự án hoặc Gradle User Home. IDE cũng có thể có thiết lập Gradle JVM riêng.
+If the two values differ, check Gradle configuration and the launch environment. A common source of overrides is the `org.gradle.java.home` property in `gradle.properties`, which may be in the project directory or Gradle User Home. IDEs may also have a separate Gradle JVM setting.
 
-Ví dụ cấu hình trong `gradle.properties`:
+Example configuration in `gradle.properties`:
 
 ```properties
 org.gradle.java.home=C:/Java/jdk-21
 ```
 
-Đường dẫn cần trỏ đến thư mục JDK. Cấu hình này cho Gradle biết Java home dùng cho tiến trình build/daemon theo cơ chế của Gradle. Khi kiểm tra, cần xem cả cấu hình cấp dự án lẫn cấu hình trong Gradle User Home vì chúng có thể ảnh hưởng đến kết quả.
+The path must point to a JDK directory. This setting tells Gradle which Java home to use for the build/daemon process according to Gradle's mechanism. When checking, inspect both project-level configuration and configuration in Gradle User Home because both can affect the outcome.
 
-### Kiểm tra JDK toolchain
+### Checking the Toolchain JDK
 
-Một dự án có thể yêu cầu compiler JDK 21 dù Gradle daemon đang chạy bằng JDK khác. Ví dụ:
+A project may require a JDK 21 compiler even if the Gradle daemon is running on a different JDK. Example:
 
 ```groovy
 java {
@@ -349,96 +349,96 @@ java {
 }
 ```
 
-Khai báo này yêu cầu Gradle chọn Java toolchain có phiên bản ngôn ngữ 21 cho các task được tích hợp với toolchain. Nó không có nghĩa JVM đang chạy Gradle tự động đổi thành JDK 21.
+This declaration instructs Gradle to select a Java toolchain with language version 21 for tasks integrated with toolchains. It does not mean the JVM running Gradle automatically changes to JDK 21.
 
-Với Gradle có hỗ trợ task báo cáo toolchain, có thể chạy:
+With a Gradle version supporting the toolchain reporting task, you can run:
 
 ```powershell
 .\gradlew.bat javaToolchains
 ```
 
-Hoặc:
+Or:
 
 ```bash
 ./gradlew javaToolchains
 ```
 
-Task này giúp xem các toolchain Gradle phát hiện được, vị trí cài đặt và thông tin liên quan. Khi cần xác định compiler được chọn cho một task cụ thể, hãy đối chiếu khai báo `java.toolchain` hoặc `javaCompiler` trong build logic với log của task đó.
+This task helps inspect the toolchains Gradle detects, their installation locations, and related details. When you need to determine which compiler was chosen for a specific task, compare the `java.toolchain` or `javaCompiler` declaration in the build logic with that task's logs.
 
-### Phân biệt toolchain với phiên bản bytecode đích
+### Distinguishing Toolchain from Target Bytecode Version
 
-Các cấu hình như `sourceCompatibility`, `targetCompatibility` hoặc tùy chọn `--release` mô tả mức ngôn ngữ, bytecode hoặc API đích mà quá trình biên dịch cần tuân theo. Chúng không tự xác định JVM dùng để chạy Gradle và cũng không nhất thiết chọn một JDK cài đặt cụ thể.
+Settings such as `sourceCompatibility`, `targetCompatibility`, or the `--release` option describe the target language, bytecode, or API level that compilation must adhere to. They do not themselves determine the JVM used to run Gradle, nor do they necessarily pick a specific installed JDK.
 
-Ví dụ, một build có thể chạy Gradle trên JDK 21, dùng compiler toolchain JDK 21, nhưng yêu cầu tạo đầu ra tương thích Java 17 bằng cấu hình release phù hợp. Đây là ba quyết định riêng: JVM chạy build, compiler được chọn và nền tảng Java mà sản phẩm hướng tới.
+For example, a build can run Gradle on JDK 21, use a JDK 21 compiler toolchain, yet request Java 17-compatible output with an appropriate release setting. These are three separate decisions: the JVM running the build, the selected compiler, and the Java platform the product targets.
 
-## 9. Xác định JDK mà Maven thực tế sử dụng
+## 9. Determining the JDK Maven Actually Uses
 
-Để xem Maven đang chạy bằng Java nào, dùng:
+To see which Java Maven is running with, use:
 
 ```powershell
 mvn -version
 ```
 
-Hoặc trên Linux/macOS:
+Or on Linux/macOS:
 
 ```bash
 mvn -version
 ```
 
-Kết quả thường hiển thị phiên bản Maven, phiên bản Java, nhà cung cấp Java và `Java home`. Đây là thông tin quan trọng để biết JVM đang chạy tiến trình Maven.
+The output typically displays the Maven version, Java version, Java vendor, and `Java home`. This is essential information for knowing which JVM is running the Maven process.
 
-Nếu sử dụng Maven Wrapper, có thể chạy:
+If using the Maven Wrapper, you can run:
 
 ```powershell
 .\mvnw.cmd -version
 ```
 
-hoặc:
+or:
 
 ```bash
 ./mvnw -version
 ```
 
-Wrapper cố định phiên bản Maven cho dự án, nhưng bản thân Maven vẫn cần một JDK để chạy. Vì vậy, Wrapper không đồng nghĩa với việc dự án tự mang theo một JDK.
+The Wrapper pins the Maven version for the project, but Maven itself still needs a JDK to run. Therefore, the Wrapper does not mean the project bundles its own JDK.
 
 ### Maven Toolchains
 
-Maven cũng có cơ chế Toolchains để một plugin như Maven Compiler Plugin sử dụng JDK được chọn riêng. Khi cấu hình này được dùng, JDK chạy Maven và JDK dùng để biên dịch có thể khác nhau.
+Maven also has a Toolchains mechanism so that a plugin such as Maven Compiler Plugin can use a separately selected JDK. When this configuration is used, the JDK running Maven and the JDK used for compilation can differ.
 
-Thông tin toolchain có thể được khai báo trong `~/.m2/toolchains.xml`, sau đó dự án hoặc plugin lựa chọn toolchain phù hợp. Vì thế, `mvn -version` xác nhận Java home của tiến trình Maven, nhưng chưa đủ để chứng minh compiler plugin đang dùng cùng JDK nếu dự án có cấu hình Toolchains.
+Toolchain details can be declared in `~/.m2/toolchains.xml`, after which the project or plugin selects a matching toolchain. Therefore, `mvn -version` confirms the Java home of the Maven process, but is not enough to prove the compiler plugin is using the same JDK if the project configures Toolchains.
 
-Khi điều tra, hãy xem:
+When investigating, inspect:
 
-- Kết quả `mvn -version` để biết JVM chạy Maven.
-- Cấu hình `~/.m2/toolchains.xml` nếu dự án sử dụng Maven Toolchains.
-- Cấu hình Maven Compiler Plugin và log thực thi khi cần xác nhận compiler được chọn.
+- Output of `mvn -version` to know the JVM running Maven.
+- Configuration in `~/.m2/toolchains.xml` if the project uses Maven Toolchains.
+- Maven Compiler Plugin configuration and execution logs when needing to confirm the selected compiler.
 
-## 10. IDE có thể dùng JDK khác terminal
+## 10. IDEs May Use a Different JDK Than the Terminal
 
-IDE thường có nhiều lựa chọn Java độc lập. Một dự án có thể đồng thời có:
+IDEs often have multiple independent Java selections. A project may simultaneously have:
 
-- **Project SDK/JDK:** JDK mà IDE dùng để phân tích mã nguồn và hỗ trợ dự án.
-- **JDK chạy Maven hoặc Gradle:** JVM dùng khi IDE khởi chạy build tool.
-- **JDK compiler/toolchain:** JDK được chọn để biên dịch mã nguồn.
-- **JRE/JDK của cấu hình chạy:** Java executable dùng khi chạy một ứng dụng hoặc test configuration cụ thể.
+- **Project SDK/JDK:** the JDK the IDE uses to analyze source code and support the project.
+- **JDK running Maven or Gradle:** the JVM used when the IDE launches the build tool.
+- **Compiler/toolchain JDK:** the JDK selected to compile source code.
+- **Run configuration JRE/JDK:** the Java executable used when running a specific application or test configuration.
 
-Ví dụ, IntelliJ IDEA có Project SDK và Gradle JVM riêng. Project SDK là lựa chọn của dự án trong IDE; Gradle JVM là lựa chọn cho tiến trình Gradle được IDE khởi chạy. Chọn JDK 21 ở một mục không tự động bảo đảm tất cả các mục còn lại cũng là JDK 21.
+For example, IntelliJ IDEA has separate Project SDK and Gradle JVM settings. Project SDK is the project's selection inside the IDE; Gradle JVM is the selection for the Gradle process launched by the IDE. Choosing JDK 21 in one place does not automatically guarantee all other settings also use JDK 21.
 
-VS Code và các IDE khác cũng có thể lưu lựa chọn runtime hoặc build tool riêng trong workspace, user settings hoặc cấu hình extension. Khi terminal tích hợp hiển thị một phiên bản nhưng nút Build/Run trong IDE dùng phiên bản khác, hãy kiểm tra thiết lập của IDE và build tool tương ứng.
+VS Code and other IDEs can also store separate runtime or build tool selections in workspace settings, user settings, or extension configurations. When the integrated terminal shows one version while the IDE's Build/Run button uses another, check the corresponding IDE and build tool settings.
 
-## 11. CI và môi trường chạy tự động
+## 11. CI and Automated Execution Environments
 
-Trên CI, không nên suy luận JDK đang dùng chỉ từ máy phát triển. Mỗi job chạy trong một môi trường riêng, có thể là máy runner, container hoặc image đã được cấu hình sẵn.
+On CI, do not infer the JDK being used solely from a developer machine. Each job runs in its own environment, which may be a runner machine, container, or preconfigured image.
 
-Các nguồn quyết định JDK trên CI thường gồm:
+Sources that determine the JDK on CI commonly include:
 
-- Image/container được chọn cho job.
-- Bước cài đặt hoặc thiết lập JDK của pipeline.
-- `JAVA_HOME` và `PATH` được runner cung cấp.
-- Gradle/Maven configuration hoặc Java toolchain của dự án.
-- JDK được cấu hình riêng trong script khởi chạy.
+- The image/container chosen for the job.
+- The pipeline's JDK installation or setup step.
+- `JAVA_HOME` and `PATH` provided by the runner.
+- The project's Gradle/Maven configuration or Java toolchain.
+- A JDK configured explicitly in a startup script.
 
-Để chẩn đoán, thêm các lệnh chỉ đọc vào bước log của pipeline:
+To diagnose, add read-only commands to the pipeline's logging step:
 
 ```bash
 echo "JAVA_HOME=$JAVA_HOME"
@@ -448,28 +448,28 @@ java -version
 javac -version
 ```
 
-Nếu job dùng Gradle hoặc Maven, in thêm thông tin của chính build tool:
+If the job uses Gradle or Maven, also print details from the build tool itself:
 
 ```bash
 ./gradlew -version
 mvn -version
 ```
 
-Trên Windows runner, dùng cú pháp PowerShell tương ứng như `$env:JAVA_HOME`, `Get-Command java -All`, `where.exe java` và `java -version`.
+On Windows runners, use the corresponding PowerShell syntax such as `$env:JAVA_HOME`, `Get-Command java -All`, `where.exe java`, and `java -version`.
 
-Log cần được tạo trong đúng job và đúng bước đang gặp vấn đề. Một bước cài JDK có thể đặt biến cho các bước tiếp theo nhưng không thay đổi tiến trình đã chạy trước đó. Tương tự, một container có `JAVA_HOME` riêng không nhất thiết dùng cùng JDK với máy host.
+Logs should be generated in the exact job and step experiencing the issue. A JDK setup step can set variables for subsequent steps but does not change processes that ran earlier. Similarly, a container with its own `JAVA_HOME` does not necessarily use the same JDK as the host machine.
 
-## 12. Quy trình chẩn đoán khi build dùng sai JDK
+## 12. Diagnostic Process When a Build Uses the Wrong JDK
 
-Khi build thất bại do sai phiên bản Java hoặc báo `invalid source release`, `Unsupported class file major version`, thiếu compiler hay không tìm thấy Java, hãy xác định từng lớp lựa chọn thay vì chỉ đổi `JAVA_HOME` một cách phỏng đoán.
+When a build fails due to the wrong Java version or reports `invalid source release`, `Unsupported class file major version`, missing compiler, or Java not found, inspect each selection layer rather than blindly changing `JAVA_HOME`.
 
-### Bước 1: xác nhận JDK mong muốn
+### Step 1: Confirm the Desired JDK
 
-Đọc yêu cầu của dự án: phiên bản JDK tối thiểu/tối đa mà build tool hỗ trợ, phiên bản toolchain được khai báo và phiên bản Java đích của sản phẩm. Không mặc định phiên bản Java trong `PATH` là yêu cầu của dự án.
+Read the project's requirements: minimum/maximum JDK versions supported by the build tool, declared toolchain version, and target Java version of the product. Do not assume the Java version in `PATH` is the project's requirement.
 
-### Bước 2: kiểm tra môi trường shell
+### Step 2: Check the Shell Environment
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 $env:JAVA_HOME
@@ -479,7 +479,7 @@ java -version
 javac -version
 ```
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```bash
 printf '%s\n' "$JAVA_HOME"
@@ -489,81 +489,81 @@ java -version
 javac -version
 ```
 
-Ghi lại đường dẫn và phiên bản thực tế, sau đó so sánh với JDK mong muốn.
+Record the actual paths and versions, then compare them with the desired JDK.
 
-### Bước 3: kiểm tra build tool
+### Step 3: Check the Build Tool
 
-Với Gradle:
+For Gradle:
 
 ```powershell
 .\gradlew.bat -version
 ```
 
-Với Maven:
+For Maven:
 
 ```powershell
 mvn -version
 ```
 
-So sánh Java home của build tool với kết quả kiểm tra shell. Nếu khác nhau, xem biến môi trường tại thời điểm khởi chạy, `org.gradle.java.home`, Gradle JVM của IDE hoặc cấu hình Maven Toolchains.
+Compare the build tool's Java home with the shell check results. If they differ, check environment variables at launch time, `org.gradle.java.home`, the IDE's Gradle JVM, or Maven Toolchains configuration.
 
-### Bước 4: kiểm tra compiler/toolchain của dự án
+### Step 4: Check the Project's Compiler/Toolchain
 
-Tìm cấu hình `java.toolchain`, `javaCompiler`, Maven Toolchains hoặc cấu hình compiler tương ứng. Một build tool có thể chạy trên JDK A nhưng biên dịch bằng JDK B. Cần xác định đúng compiler được task sử dụng.
+Look for `java.toolchain`, `javaCompiler`, Maven Toolchains, or corresponding compiler configuration. A build tool can run on JDK A while compiling with JDK B. Identify the exact compiler used by the task.
 
-### Bước 5: kiểm tra tiến trình và daemon cũ
+### Step 5: Check Old Processes and Daemons
 
-Nếu vừa đổi JDK, hãy mở terminal mới và khởi động lại IDE nếu cần. Gradle có thể tái sử dụng daemon đã chạy với JVM trước đó. Có thể dừng daemon Gradle bằng:
+If you just changed JDKs, open a new terminal and restart the IDE if needed. Gradle may reuse a daemon that was already running with the previous JVM. You can stop Gradle daemons with:
 
 ```powershell
 .\gradlew.bat --stop
 ```
 
-Hoặc:
+Or:
 
 ```bash
 ./gradlew --stop
 ```
 
-Sau đó chạy lại lệnh kiểm tra `-version`. Lệnh `--stop` dừng các Gradle daemon thuộc phiên bản Gradle tương ứng; nó không thay đổi cấu hình JDK. Cần xác nhận lại JVM được chọn sau khi daemon khởi động lại.
+Then run the `-version` check again. The `--stop` command stops Gradle daemons for the corresponding Gradle version; it does not change JDK configuration. Reconfirm the selected JVM after the daemon restarts.
 
-### Bước 6: kiểm tra lại từ đúng nơi chạy build
+### Step 6: Re-check from the Exact Place Where the Build Runs
 
-Nếu lỗi xảy ra khi nhấn nút Build trong IDE, hãy xác nhận bằng cấu hình IDE. Nếu lỗi chỉ xảy ra trên CI, hãy xem log của job CI. Kết quả từ một terminal độc lập không chứng minh rằng IDE hoặc CI dùng cùng môi trường.
+If the error occurs when clicking Build in the IDE, verify using the IDE configuration. If the error occurs only on CI, inspect the CI job logs. Output from a standalone terminal does not prove that the IDE or CI uses the same environment.
 
-## 13. Bảng phân biệt các nguồn chọn JDK
+## 13. Table Distinguishing JDK Selection Sources
 
-| Thành phần | Vai trò | Cách kiểm tra thường dùng |
+| Component | Role | Common Ways to Check |
 |---|---|---|
-| `JAVA_HOME` | Thư mục JDK mà công cụ có thể tham chiếu | `$env:JAVA_HOME` hoặc `echo "$JAVA_HOME"` |
-| `PATH` | Danh sách thư mục dùng để tìm lệnh | `$env:Path -split ';'` hoặc `printf '%s\n' "$PATH"` |
-| `java` | Launcher được shell phân giải | `Get-Command java -All`, `command -v java`, `java -version` |
-| `javac` | Compiler được shell phân giải | `Get-Command javac -All`, `command -v javac`, `javac -version` |
-| Gradle JVM | JVM chạy Gradle client/daemon | `gradlew -version`, cấu hình Gradle JVM và `org.gradle.java.home` |
-| Gradle toolchain | JDK cho task tích hợp với toolchain | `javaToolchains`, `java.toolchain`, log task |
-| Maven JVM | JVM chạy tiến trình Maven | `mvn -version` |
-| Maven toolchain | JDK plugin Maven chọn riêng | `~/.m2/toolchains.xml` và cấu hình plugin |
-| IDE SDK/Runtime | JDK do IDE hoặc cấu hình chạy chọn | Project SDK, Gradle JVM, Maven runner, Run Configuration |
-| CI runtime | JDK của job/container | Log `JAVA_HOME`, `PATH`, `java -version` và build tool |
+| `JAVA_HOME` | JDK directory that tools may reference | `$env:JAVA_HOME` or `echo "$JAVA_HOME"` |
+| `PATH` | Directory list used to locate commands | `$env:Path -split ';'` or `printf '%s\n' "$PATH"` |
+| `java` | Launcher resolved by the shell | `Get-Command java -All`, `command -v java`, `java -version` |
+| `javac` | Compiler resolved by the shell | `Get-Command javac -All`, `command -v javac`, `javac -version` |
+| Gradle JVM | JVM running Gradle client/daemon | `gradlew -version`, Gradle JVM settings, and `org.gradle.java.home` |
+| Gradle toolchain | JDK for toolchain-integrated tasks | `javaToolchains`, `java.toolchain`, task logs |
+| Maven JVM | JVM running the Maven process | `mvn -version` |
+| Maven toolchain | JDK separately selected by Maven plugins | `~/.m2/toolchains.xml` and plugin configuration |
+| IDE SDK/Runtime | JDK selected by the IDE or run configuration | Project SDK, Gradle JVM, Maven runner, Run Configuration |
+| CI runtime | Job/container JDK | `JAVA_HOME`, `PATH`, `java -version`, and build tool logs |
 
-Không có một lệnh duy nhất luôn xác định được mọi JDK trong mọi tầng. Cần kiểm tra đúng thành phần thực hiện công việc đang được điều tra.
+No single command always identifies every JDK across all layers. Inspect the exact component performing the work under investigation.
 
-## 14. Ví dụ thực tế: máy có JDK 17 và JDK 21
+## 14. Practical Example: Machine with JDK 17 and JDK 21
 
-Giả sử máy Windows có hai thư mục:
+Suppose a Windows machine has two directories:
 
 ```text
 C:\Java\jdk-17
 C:\Java\jdk-21
 ```
 
-Bạn đặt:
+You set:
 
 ```text
 JAVA_HOME=C:\Java\jdk-21
 ```
 
-Nhưng `PATH` lại có thứ tự:
+But `PATH` has the order:
 
 ```text
 C:\Java\jdk-17\bin
@@ -571,15 +571,15 @@ C:\Java\jdk-17\bin
 ...
 ```
 
-Khi chạy:
+When running:
 
 ```powershell
 java -version
 ```
 
-shell có thể gọi JDK 17 vì thư mục của JDK 17 xuất hiện trước. Trong khi đó, nếu một launcher ưu tiên `JAVA_HOME`, nó có thể khởi chạy bằng JDK 21.
+the shell may invoke JDK 17 because the JDK 17 directory appears first. Meanwhile, if a launcher prioritizes `JAVA_HOME`, it may launch with JDK 21.
 
-Để làm môi trường shell nhất quán với `JAVA_HOME`, đưa `%JAVA_HOME%\bin` lên trước thư mục JDK cũ trong `PATH`, hoặc loại bỏ mục cũ nếu không còn cần. Sau khi cập nhật, mở terminal mới và kiểm tra lại:
+To make the shell environment consistent with `JAVA_HOME`, move `%JAVA_HOME%\bin` ahead of the old JDK directory in `PATH`, or remove the old entry if no longer needed. After updating, open a new terminal and verify again:
 
 ```powershell
 $env:JAVA_HOME
@@ -589,30 +589,30 @@ java -version
 javac -version
 ```
 
-Tiếp theo, chạy `.\gradlew.bat -version` hoặc `mvn -version` để kiểm tra build tool. Nếu dự án có toolchain, kiểm tra thêm cấu hình toolchain. Khi đó, bạn có thể phân biệt được shell đang gọi JDK nào, build tool đang chạy trên JDK nào và compiler đang được chọn từ JDK nào.
+Next, run `.\gradlew.bat -version` or `mvn -version` to check the build tool. If the project uses a toolchain, also check the toolchain configuration. That way, you can tell which JDK the shell invokes, which JDK the build tool runs on, and which JDK the compiler is selected from.
 
-## 15. Những hiểu lầm thường gặp
+## 15. Common Misconceptions
 
-| Hiểu lầm | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 |---|---|
-| Đặt `JAVA_HOME` là đủ để lệnh `java` đổi phiên bản | Shell thường tìm lệnh theo `PATH`; `PATH` có thể vẫn ưu tiên JDK khác. |
-| `JAVA_HOME` phải trỏ đến thư mục `bin` | Thông thường nó trỏ đến thư mục gốc JDK; công cụ tự tìm executable bên trong `bin`. |
-| `java -version` cho biết JDK mà mọi công cụ đang dùng | Lệnh chỉ cho biết launcher mà shell hiện tại phân giải; IDE và build tool có thể chọn JDK riêng. |
-| `java -version` chạy được nghĩa là có thể biên dịch Java | Cần kiểm tra thêm `javac -version` hoặc compiler toolchain. |
-| JDK chạy Gradle luôn là JDK biên dịch dự án | Java toolchain có thể chọn compiler JDK khác JVM chạy Gradle. |
-| Maven Wrapper tự cung cấp JDK | Wrapper cố định phiên bản Maven; JVM chạy Maven vẫn đến từ môi trường hoặc cấu hình được chọn. |
-| Đổi biến môi trường sẽ cập nhật mọi terminal và IDE đang mở | Tiến trình đang chạy thường giữ môi trường đã nhận lúc khởi động. |
-| `targetCompatibility` hoặc `--release` chọn JDK chạy build | Chúng mô tả mức tương thích đầu ra; JVM chạy build và compiler toolchain là lựa chọn riêng. |
+| Setting `JAVA_HOME` is enough to change the `java` command version | Shells usually search commands via `PATH`; `PATH` may still prioritize another JDK. |
+| `JAVA_HOME` must point to the `bin` directory | Normally it points to the JDK root directory; tools look for executables inside `bin`. |
+| `java -version` shows the JDK every tool is using | It only shows the launcher resolved by the current shell; IDEs and build tools can select separate JDKs. |
+| Working `java -version` means Java can be compiled | Also check `javac -version` or the compiler toolchain. |
+| The JDK running Gradle is always the JDK compiling the project | Java toolchains can select a compiler JDK different from the JVM running Gradle. |
+| Maven Wrapper provides a JDK itself | The Wrapper pins the Maven version; the JVM running Maven still comes from the environment or chosen configuration. |
+| Changing environment variables updates all open terminals and IDEs | Running processes typically retain the environment received at startup. |
+| `targetCompatibility` or `--release` chooses the JDK running the build | They describe output compatibility levels; the build JVM and compiler toolchain are separate choices. |
 
-## 16. Checklist xác định JDK thực tế
+## 16. Checklist for Identifying the Actual JDK
 
-Khi cần ghi nhận môi trường build, hãy lưu lại các thông tin sau:
+When documenting a build environment, record the following information:
 
-1. Giá trị `JAVA_HOME` trong đúng terminal hoặc job đang chạy build.
-2. Đường dẫn mà shell phân giải cho `java` và `javac`.
-3. Kết quả `java -version` và `javac -version`.
-4. Kết quả `gradlew -version` hoặc `mvn -version` của đúng wrapper/lệnh được sử dụng.
-5. Cấu hình Gradle/Maven toolchain và JDK do IDE chọn, nếu có.
-6. Môi trường CI/container, nếu lỗi chỉ xuất hiện trong pipeline.
+1. Value of `JAVA_HOME` in the exact terminal or job running the build.
+2. Paths resolved by the shell for `java` and `javac`.
+3. Output of `java -version` and `javac -version`.
+4. Output of `gradlew -version` or `mvn -version` for the exact wrapper/command used.
+5. Gradle/Maven toolchain configuration and IDE-selected JDKs, if applicable.
+6. CI/container environment, if the error only appears in the pipeline.
 
-Khi các thông tin này được ghi nhận cùng nhau, có thể lần theo chính xác tầng nào đang chọn JDK khác mong đợi. Đây là nền tảng để xử lý các lỗi build liên quan đến phiên bản Java mà không nhầm lẫn giữa môi trường shell, JVM của build tool và compiler của dự án.
+When this information is recorded together, you can trace precisely which layer is selecting an unexpected JDK. This is the foundation for resolving Java version-related build errors without confusing the shell environment, the build tool's JVM, and the project's compiler.

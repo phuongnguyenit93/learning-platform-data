@@ -1,32 +1,32 @@
-# Bộ nhớ do chương trình quản lý và bộ nhớ được thu gom tự động
+# Program-Managed Memory and Automatically Garbage-Collected Memory
 
-Khi một chương trình tạo biến, cấu trúc dữ liệu hoặc đối tượng, nó cần vùng nhớ để lưu trạng thái. Vùng nhớ đó phải tồn tại đủ lâu để chương trình sử dụng và cần được thu hồi khi không còn cần thiết. Nếu thu hồi quá sớm, chương trình có thể truy cập vùng nhớ không còn hợp lệ. Nếu không thu hồi, bộ nhớ đã cấp phát sẽ tiếp tục chiếm chỗ và làm chương trình tiêu thụ tài nguyên ngày càng nhiều.
+When a program creates variables, data structures, or objects, it needs memory to hold their state. That memory must remain alive long enough for the program to use it and must be reclaimed when no longer needed. If reclaimed too early, the program may access invalid memory. If never reclaimed, allocated memory continues occupying space and causes the program to consume ever more resources.
 
-Các ngôn ngữ lập trình giải quyết vòng đời bộ nhớ bằng nhiều cách. Với **quản lý bộ nhớ tường minh**, chương trình hoặc lập trình viên chịu trách nhiệm yêu cầu và giải phóng vùng nhớ. Với **thu gom rác (garbage collection, GC)**, môi trường chạy theo dõi các đối tượng còn có thể được sử dụng và thu hồi những đối tượng không còn truy cập được. Một số ngôn ngữ dùng cơ chế sở hữu và kiểm tra lúc biên dịch để tự động giải phóng bộ nhớ khi phạm vi sử dụng kết thúc.
+Programming languages handle memory lifetimes in several ways. With **explicit memory management**, the program or programmer is responsible for requesting and releasing memory. With **garbage collection (GC)**, the runtime environment tracks which objects are still reachable and reclaims unreachable ones. Some languages use ownership systems and compile-time checks to automatically free memory when a usage scope ends.
 
-Hiểu các cơ chế này giúp giải thích vì sao chương trình có thể rò rỉ bộ nhớ, truy cập vùng nhớ đã giải phóng, bị gián đoạn bởi hoạt động thu gom rác hoặc tiêu thụ nhiều bộ nhớ dù không còn xử lý nhiều dữ liệu.
+Understanding these mechanisms explains why programs leak memory, access freed memory, experience pauses from garbage collection, or consume large amounts of memory even when no longer processing much data.
 
-## 1. Vòng đời của một vùng nhớ
+## 1. The Lifecycle of a Memory Allocation
 
-Một vùng nhớ được sử dụng thường trải qua ba giai đoạn:
+Memory used by a program typically passes through three stages:
 
-1. **Cấp phát:** chương trình hoặc môi trường chạy dành một vùng nhớ có kích thước phù hợp.
-2. **Sử dụng:** chương trình đọc, ghi dữ liệu trong thời gian vùng nhớ còn hợp lệ.
-3. **Thu hồi:** vùng nhớ được trả lại cho bộ cấp phát để có thể phục vụ những lần sử dụng khác.
+1. **Allocation:** the program or runtime reserves a memory block of an appropriate size.
+2. **Use:** the program reads from and writes to the memory while it remains valid.
+3. **Reclamation:** the memory is returned to the allocator so it can serve future uses.
 
-Ví dụ, một chương trình xử lý ảnh có thể cấp phát một mảng để lưu các điểm ảnh, ghi dữ liệu đã giải mã vào mảng, rồi giải phóng mảng sau khi hoàn tất thao tác. Nếu mảng bị giải phóng trước khi bộ mã hóa đọc xong, chương trình có thể gặp lỗi. Nếu mảng không được giải phóng dù không còn được dùng, bộ nhớ bị lãng phí.
+For example, an image-processing program may allocate an array for pixels, decode image data into the array, and free the array once finished. If the array is freed before the decoder finishes reading it, the program can fail. If it is never freed despite no longer being used, memory is wasted.
 
-Hai khái niệm thường gặp là **stack** và **heap**. Stack thường lưu các khung gọi hàm và dữ liệu cục bộ có thời gian sống gắn với lời gọi hàm. Heap thường phục vụ các vùng nhớ có thời gian sống linh hoạt, chẳng hạn đối tượng được tạo trong lúc chương trình chạy. Đây là cách tổ chức phổ biến, nhưng không nên đồng nhất vị trí lưu trữ với quyền sở hữu: một biến con trỏ nằm trên stack có thể trỏ đến vùng nhớ trên heap, và nhiều biến có thể cùng tham chiếu một đối tượng.
+Two familiar concepts are the **stack** and the **heap**. The stack typically holds call frames and local data whose lifetime is tied to a function invocation. The heap typically serves allocations with flexible lifetimes, such as objects created dynamically at runtime. While this organization is common, storage location should not be conflated with ownership: a pointer variable on the stack can point to memory on the heap, and multiple variables can reference the same object.
 
-Trong C, biến cục bộ thông thường có thời gian lưu trữ tự động: vùng nhớ của biến được thu hồi khi luồng điều khiển rời khỏi phạm vi của biến. Ngược lại, vùng nhớ lấy từ `malloc` tồn tại cho đến khi chương trình gọi `free` hoặc tiến trình kết thúc. Vì vậy, “tự động” trong bài học này chủ yếu nói đến việc hệ thống quản lý vòng đời đối tượng, đặc biệt là thu gom rác, chứ không chỉ nói đến biến cục bộ trên stack.
+In C, ordinary local variables have automatic storage duration: their memory is reclaimed when control leaves their scope. In contrast, memory obtained from `malloc` persists until the program calls `free` or the process exits. Therefore, "automatic" in this lesson primarily refers to system-managed object lifetimes—especially garbage collection—rather than merely stack-allocated local variables.
 
-## 2. Quản lý bộ nhớ tường minh
+## 2. Explicit Memory Management
 
-Trong mô hình tường minh, mã chương trình quyết định khi nào cấp phát và khi nào giải phóng vùng nhớ. Cung cấp quyền kiểm soát này giúp lập trình viên chủ động về thời điểm thu hồi, nhưng cũng tạo ra trách nhiệm phải quản lý chính xác vòng đời của từng vùng nhớ.
+In the explicit model, program code decides when to allocate and when to free memory. Giving programmers this control lets them manage reclamation timing directly, while also imposing the responsibility to manage every allocation's lifetime accurately.
 
-### 2.1. Cấp phát và giải phóng trong C
+### 2.1. Allocation and Deallocation in C
 
-Hàm `malloc` yêu cầu một vùng nhớ có kích thước tính bằng byte. Hàm trả về con trỏ đến vùng nhớ hoặc `NULL` nếu không cấp phát được. Khi không còn sử dụng vùng nhớ, chương trình gọi `free` để trả nó về bộ cấp phát.
+`malloc` requests a memory region sized in bytes. It returns a pointer to the memory or `NULL` if allocation fails. When the memory is no longer needed, the program calls `free` to return it to the allocator.
 
 ```c
 #include <stdlib.h>
@@ -50,29 +50,29 @@ int main(void) {
 }
 ```
 
-Đoạn mã thực hiện các bước sau:
+This snippet performs the following steps:
 
-- Yêu cầu đủ chỗ cho bốn phần tử `int`.
-- Kiểm tra kết quả cấp phát trước khi truy cập vùng nhớ.
-- Ghi dữ liệu trong giới hạn chỉ số từ `0` đến `count - 1`.
-- Gọi `free` đúng một lần cho vùng nhớ đã được cấp phát.
-- Gán con trỏ cục bộ thành `NULL` sau khi giải phóng để tránh vô tình dùng lại chính biến con trỏ đó.
+- Requests enough space for four `int` elements.
+- Checks the allocation result before accessing the memory.
+- Writes data within bounds from index `0` to `count - 1`.
+- Calls `free` exactly once for the allocated block.
+- Sets the local pointer to `NULL` after freeing to avoid accidentally reusing that pointer variable.
 
-Việc gán `values = NULL` không làm các bản sao con trỏ khác tự động mất hiệu lực. Nếu một biến khác đã lưu địa chỉ cũ, biến đó vẫn là con trỏ treo sau khi vùng nhớ được giải phóng.
+Setting `values = NULL` does not automatically invalidate other copies of the pointer. If another variable saved the old address, that variable remains a dangling pointer after the memory is freed.
 
-### 2.2. Quyền sở hữu và các lỗi thường gặp
+### 2.2. Ownership and Common Errors
 
-Một quy tắc quan trọng của quản lý tường minh là phải xác định ai chịu trách nhiệm giải phóng vùng nhớ. Khi nhiều phần của chương trình cùng giữ một con trỏ, cần có hợp đồng rõ ràng: bên nào sở hữu vùng nhớ, bên nào chỉ mượn để đọc hoặc ghi, và vùng nhớ còn hợp lệ đến thời điểm nào.
+A core rule of explicit management is deciding who is responsible for freeing each block of memory. When multiple parts of a program hold a pointer, there must be a clear contract: who owns the memory, who merely borrows it to read or write, and until when it remains valid.
 
-| Lỗi | Nguyên nhân | Hậu quả có thể xảy ra |
+| Error | Cause | Possible Consequence |
 |---|---|---|
-| Rò rỉ bộ nhớ (memory leak) | Đã cấp phát nhưng mất khả năng truy cập hoặc quên giải phóng | Mức sử dụng bộ nhớ tăng dần |
-| Con trỏ treo (dangling pointer) | Con trỏ vẫn giữ địa chỉ sau khi vùng nhớ đã bị giải phóng | Truy cập dữ liệu không còn hợp lệ |
-| Sử dụng sau giải phóng (use-after-free) | Đọc hoặc ghi qua con trỏ sau `free` | Dữ liệu sai, lỗi khó tái hiện hoặc lỗ hổng bảo mật |
-| Giải phóng hai lần (double free) | Gọi `free` nhiều lần cho cùng một vùng nhớ | Làm hỏng trạng thái bộ cấp phát, có thể khiến chương trình dừng |
-| Giải phóng sai địa chỉ | Truyền cho `free` một địa chỉ không phải địa chỉ trả về từ thao tác cấp phát tương ứng | Hành vi không xác định trong C |
+| Memory leak | Allocated memory becomes unreachable or is never freed | Memory consumption grows steadily |
+| Dangling pointer | Pointer still holds an address after its memory was freed | Accesses invalid memory |
+| Use-after-free | Reading or writing through a pointer after `free` | Corrupted data, hard-to-reproduce bugs, or security vulnerabilities |
+| Double free | Calling `free` multiple times on the same allocation | Corrupts allocator state, potentially crashing the program |
+| Freeing an invalid pointer | Passing `free` an address not returned by the matching allocation call | Undefined behavior in C |
 
-Ví dụ sau có lỗi vì chương trình tiếp tục đọc vùng nhớ sau khi giải phóng:
+The following example has a bug because the program reads memory after freeing it:
 
 ```c
 #include <stdlib.h>
@@ -86,36 +86,36 @@ int main(void) {
     *number = 42;
     free(number);
 
-    /* Lỗi: vùng nhớ không còn thuộc quyền sử dụng của chương trình. */
+    /* Bug: the memory is no longer owned by the program. */
     /* printf("%d\n", *number); */
 
     return EXIT_SUCCESS;
 }
 ```
 
-Để tránh nhóm lỗi này, cần xây dựng quy ước sở hữu nhất quán, giới hạn phạm vi con trỏ, giải phóng trên mọi nhánh kết thúc phù hợp và ưu tiên cấu trúc dữ liệu có vòng đời rõ ràng. Với dữ liệu có kích thước thay đổi, cần kiểm tra cả kích thước yêu cầu và kết quả cấp phát trước khi sử dụng.
+To avoid this class of bugs, establish consistent ownership conventions, limit pointer scope, free allocations on all exit paths, and prefer data structures with clear lifetimes. For dynamically sized data, validate both the requested size and the allocation result before use.
 
-## 3. Thu gom rác tự động
+## 3. Automatic Garbage Collection
 
-Trong môi trường có GC, chương trình thường tạo đối tượng mà không phải gọi hàm giải phóng cho từng đối tượng. Bộ thu gom rác chạy trong môi trường thực thi để xác định đối tượng nào còn có thể được chương trình truy cập. Những đối tượng không còn đường tham chiếu từ các điểm bắt đầu được xem là không thể truy cập và có thể được thu hồi.
+In garbage-collected environments, programs generally create objects without calling a free function for each one. A garbage collector runs inside the execution environment to determine which objects remain reachable by the program. Objects with no reference path from starting roots are considered unreachable and eligible for reclamation.
 
-Các điểm bắt đầu này thường được gọi là **GC roots**, có thể bao gồm biến cục bộ đang hoạt động, tham chiếu tĩnh và các tham chiếu được môi trường chạy giữ trong thanh ghi hoặc cấu trúc nội bộ. Chi tiết cụ thể phụ thuộc vào ngôn ngữ và bộ thu gom rác.
+These starting points are commonly called **GC roots**, and may include active local variables, static references, and references held by the runtime in registers or internal structures. Exact details depend on the language and collector.
 
-### 3.1. Khả năng truy cập của đối tượng
+### 3.1. Object Reachability
 
-Giả sử một ứng dụng có tham chiếu từ một biến đang hoạt động đến đối tượng phiên làm việc, rồi từ đối tượng phiên làm việc đến hồ sơ người dùng. Cả ba đối tượng đều còn có thể truy cập. Nếu một đối tượng khác không có đường tham chiếu nào từ các GC roots, bộ thu gom rác có thể xem đối tượng đó là không còn cần thiết.
+Suppose an application has a reference from an active variable to a session object, and from the session object to a user profile. All three objects are reachable. If another object has no reference path from any GC root, the collector can treat it as no longer needed.
 
 ```mermaid
 flowchart TD
-    R[GC root: biến đang hoạt động] --> S[Đối tượng phiên làm việc]
-    S --> P[Hồ sơ người dùng]
-    X[Đối tượng không còn đường tham chiếu]
+    R[GC root: active variable] --> S[Session object]
+    S --> P[User profile]
+    X[Unreachable object]
     style X stroke-dasharray: 5 5
 ```
 
-GC không nhất thiết thu hồi đối tượng ngay tại thời điểm tham chiếu cuối cùng biến mất. Đối tượng lúc đó chỉ trở thành **đủ điều kiện để thu gom**. Bộ thu gom có thể chờ đến chu kỳ phù hợp để thực hiện công việc, tùy chính sách của môi trường chạy.
+A GC does not necessarily reclaim an object the moment its last reference disappears. At that point, the object merely becomes **eligible for collection**. The collector may wait for an appropriate cycle depending on runtime policies.
 
-Ví dụ trong Java:
+Java example:
 
 ```java
 import java.util.ArrayList;
@@ -129,37 +129,37 @@ class MemoryExample {
         cache.add(block);
         block = null;
 
-        // Mảng vẫn có thể truy cập qua cache.
+        // The array is still reachable via cache.
         cache.clear();
 
-        // Nếu không còn tham chiếu nào khác, mảng đủ điều kiện để GC thu gom.
+        // If no other references remain, the array becomes eligible for GC.
     }
 }
 ```
 
-Gán `block = null` chưa làm mảng mất khả năng truy cập vì danh sách `cache` vẫn giữ tham chiếu. Sau khi danh sách được xóa, nếu không còn tham chiếu nào khác thì mảng có thể được thu gom. Thời điểm thu gom do môi trường chạy quyết định.
+Assigning `block = null` does not make the array unreachable because the `cache` list still holds a reference. Once the list is cleared, if no other references exist, the array can be collected. Collection timing is decided by the runtime.
 
-### 3.2. Các cách triển khai GC phổ biến
+### 3.2. Common GC Implementation Techniques
 
-Không có một thuật toán thu gom rác duy nhất phù hợp với mọi chương trình. Các bộ thu gom thường kết hợp nhiều kỹ thuật để cân bằng thông lượng, mức sử dụng bộ nhớ và độ trễ.
+No single garbage collection algorithm fits every program. Collectors often combine multiple techniques to balance throughput, memory footprint, and latency.
 
-**Đánh dấu và quét (mark-and-sweep):** bộ thu gom bắt đầu từ GC roots, lần theo các tham chiếu và đánh dấu đối tượng có thể truy cập. Sau đó, nó quét vùng quản lý và thu hồi các đối tượng không được đánh dấu. Cách này xử lý được các nhóm đối tượng tham chiếu vòng tròn nếu cả nhóm không còn đường đi từ roots. Tuy nhiên, vùng nhớ có thể bị phân mảnh tùy cách triển khai.
+**Mark-and-sweep:** the collector starts from GC roots, traverses references, and marks reachable objects. It then sweeps the managed heap and reclaims unmarked objects. This handles circular references naturally if the entire cycle has no path from roots. However, memory can become fragmented depending on the implementation.
 
-**Sao chép (copying):** bộ thu gom chuyển các đối tượng còn sống từ vùng này sang vùng khác, cập nhật các tham chiếu rồi tái sử dụng vùng cũ. Cách này có thể tạo vùng nhớ liên tục và giảm phân mảnh, nhưng cần không gian dự phòng để sao chép.
+**Copying:** the collector moves live objects from one region to another, updates references, and reclaims the old region wholesale. This compacts live memory into contiguous space and reduces fragmentation, yet requires spare space for copying.
 
-**Thu gom theo thế hệ (generational):** bộ thu gom chia đối tượng theo thời gian tồn tại, thường có thế hệ trẻ và thế hệ già. Vì nhiều đối tượng trong ứng dụng chỉ sống trong thời gian ngắn, bộ thu gom có thể kiểm tra vùng đối tượng trẻ thường xuyên hơn và kiểm tra đối tượng lâu năm ít thường xuyên hơn. Chiến lược này tận dụng đặc điểm vòng đời đối tượng phổ biến, nhưng cần cơ chế theo dõi tham chiếu giữa các thế hệ.
+**Generational collection:** the collector partitions objects by age, typically into young and old generations. Because many application objects are short-lived, the collector inspects the young generation more frequently and older generations less often. This exploits common object lifetime patterns, while requiring mechanisms to track cross-generation references.
 
-**Đếm tham chiếu (reference counting):** mỗi đối tượng duy trì số lượng tham chiếu đang trỏ đến nó. Khi số đếm giảm về không, vùng nhớ của đối tượng có thể được thu hồi ngay. Cách này có thể thu hồi khá kịp thời, nhưng tham chiếu vòng tròn tạo ra vấn đề: hai đối tượng chỉ trỏ đến nhau vẫn giữ số đếm lớn hơn không dù không còn được phần còn lại của chương trình truy cập. Một số môi trường kết hợp đếm tham chiếu với bộ phát hiện chu trình để xử lý trường hợp đó.
+**Reference counting:** each object tracks the number of references pointing to it. When the count drops to zero, the object's memory can be reclaimed immediately. While timely, reference cycles pose a problem: two objects pointing only to each other keep positive counts even though the rest of the program cannot reach them. Some runtimes pair reference counting with cycle detectors to handle this.
 
-Các kỹ thuật có thể được kết hợp. Bộ thu gom hiện đại còn có thể thực hiện một phần công việc đồng thời với chương trình hoặc chia công việc thành nhiều giai đoạn để giảm thời gian tạm dừng. Điều đó làm tăng độ phức tạp của bộ thu gom và không có nghĩa là mọi chu kỳ GC đều không gây ảnh hưởng đến độ trễ.
+Techniques are often combined. Modern collectors may also perform parts of their work concurrently with the program or split work into phases to reduce pause times. This increases collector complexity and does not guarantee every GC cycle has zero latency impact.
 
-## 4. Quản lý tự động bằng phạm vi và quyền sở hữu
+## 4. Automatic Management via Scope and Ownership
 
-Thu gom rác không phải cách duy nhất để tránh việc lập trình viên phải gọi giải phóng thủ công cho từng đối tượng. Một số ngôn ngữ dùng phạm vi, bộ hủy và hệ thống quyền sở hữu để xác định thời điểm thu hồi ngay trong quá trình biên dịch hoặc khi chương trình rời khỏi phạm vi.
+Garbage collection is not the only way to avoid manually freeing every object. Some languages use scopes, destructors, and ownership systems to determine reclamation points at compile time or when execution leaves a scope.
 
-### 4.1. RAII trong C++
+### 4.1. RAII in C++
 
-RAII (Resource Acquisition Is Initialization) gắn thời gian sở hữu tài nguyên với thời gian sống của đối tượng. Khi đối tượng rời khỏi phạm vi, hàm hủy của nó được gọi và tài nguyên được giải phóng. Cơ chế này hoạt động với bộ nhớ và nhiều loại tài nguyên khác.
+RAII (Resource Acquisition Is Initialization) binds resource ownership to an object's lifetime. When the object leaves scope, its destructor runs and releases the resource. This works for memory as well as many other resource types.
 
 ```cpp
 #include <vector>
@@ -168,91 +168,91 @@ int main() {
     std::vector<int> values(4);
     values[0] = 42;
 
-    // Khi rời khỏi phạm vi main, values bị hủy và bộ nhớ của nó được trả lại.
+    // Upon leaving main's scope, values is destroyed and its memory is returned.
     return 0;
 }
 ```
 
-`std::vector` quản lý vùng nhớ của mảng bên trong. Người viết chương trình có thể thêm, xóa phần tử qua giao diện của container mà không cần tự gọi `free`. Với vùng nhớ đơn lẻ, `std::unique_ptr` biểu diễn quyền sở hữu độc quyền và tự giải phóng đối tượng khi chủ sở hữu bị hủy.
+`std::vector` manages its internal array allocation. Programmers can add and remove elements through the container interface without calling `free` directly. For single objects, `std::unique_ptr` expresses exclusive ownership and automatically frees the object when its owner is destroyed.
 
-RAII có thời điểm giải phóng xác định theo vòng đời đối tượng. Nó cũng giúp xử lý các đường thoát sớm và ngoại lệ tốt hơn so với việc rải các lệnh giải phóng thủ công ở nhiều nhánh.
+RAII gives deterministic release timing tied to object lifetimes. It also handles early returns and exceptions more reliably than scattering manual free calls across multiple branches.
 
-### 4.2. Quyền sở hữu trong Rust
+### 4.2. Ownership in Rust
 
-Rust dùng hệ thống ownership và borrowing để kiểm tra cách chương trình sử dụng dữ liệu. Mỗi giá trị có một chủ sở hữu chính; khi chủ sở hữu kết thúc phạm vi hoặc quyền sở hữu được chuyển đi, giá trị được xử lý theo quy tắc của kiểu dữ liệu. Trình biên dịch kiểm tra các quy tắc mượn để ngăn nhiều dạng tham chiếu không hợp lệ.
+Rust uses an ownership and borrowing system to verify how programs use data. Every value has a primary owner; when the owner goes out of scope or transfers ownership, the value is handled per its type's rules. The compiler enforces borrowing rules to prevent many classes of invalid references.
 
 ```rust
 fn main() {
     {
         let values = vec![10, 20, 30];
         println!("{}", values[0]);
-    } // values hết phạm vi và bộ nhớ của vector được thu hồi.
+    } // values leaves scope and the vector's memory is reclaimed.
 }
 ```
 
-Ví dụ này không cần một bộ thu gom rác theo dõi khả năng truy cập của vector. Việc thu hồi gắn với quyền sở hữu và thời điểm kết thúc phạm vi. Vì vậy, cần phân biệt **quản lý tự động theo quyền sở hữu** với **thu gom rác lúc chạy**: cả hai đều giảm công việc giải phóng thủ công, nhưng sử dụng cơ chế và có đặc tính thời gian khác nhau.
+This example needs no runtime garbage collector tracing reachability of the vector. Reclamation is tied to ownership and scope exit. One should therefore distinguish **ownership-based automatic management** from **runtime garbage collection**: both reduce manual deallocation burden, yet rely on distinct mechanisms and exhibit different timing properties.
 
-## 5. So sánh các mô hình quản lý bộ nhớ
+## 5. Comparing Memory Management Models
 
-| Tiêu chí | Quản lý tường minh | Thu gom rác | Quyền sở hữu và phạm vi |
+| Criterion | Explicit Management | Garbage Collection | Ownership and Scope |
 |---|---|---|---|
-| Ai xác định thời điểm thu hồi? | Mã chương trình hoặc lập trình viên | Bộ thu gom trong môi trường chạy | Quy tắc ngôn ngữ và vòng đời đối tượng |
-| Khả năng dự đoán thời điểm | Có thể xác định nếu quy ước được tuân thủ | Không nhất thiết biết chính xác chu kỳ thu gom | Thường xác định theo phạm vi hoặc thời điểm chuyển quyền sở hữu |
-| Trách nhiệm của người viết mã | Cao; phải quản lý cấp phát, giải phóng và bí danh con trỏ | Thấp hơn với vòng đời bộ nhớ đối tượng được GC quản lý | Phải thiết kế quyền sở hữu và cách mượn dữ liệu |
-| Lỗi đặc trưng | Rò rỉ, giải phóng hai lần, dùng sau giải phóng | Giữ tham chiếu không cần thiết, tăng bộ nhớ, độ trễ do GC | Khó thiết kế mô hình sở hữu; một số cách chia sẻ có thể phức tạp |
-| Đặc điểm hiệu năng | Kiểm soát chi tiết, nhưng chi phí và lỗi phụ thuộc cách triển khai | Có chi phí theo dõi và thu gom; có thể phát sinh tạm dừng | Thường tránh được chu kỳ GC toàn heap, nhưng vẫn có chi phí cấp phát và hủy |
+| Who determines reclamation time? | Program code or programmer | Runtime collector | Language rules and object lifetimes |
+| Timing predictability | Deterministic if conventions are followed | Exact collection cycles not guaranteed | Typically deterministic at scope exit or ownership transfer |
+| Programmer responsibility | High; must manage allocation, freeing, and pointer aliasing | Lower for GC-managed object lifetimes | Must design ownership and borrowing relationships |
+| Characteristic bugs | Leaks, double free, use-after-free | Retaining unneeded references, heap growth, GC pauses | Designing ownership models; some sharing patterns are trickier |
+| Performance profile | Fine-grained control, though cost and bugs depend on implementation | Tracking and collection overhead; potential pauses | Avoids full-heap GC cycles, though allocation/drop costs remain |
 
-Không có mô hình nào luôn nhanh nhất hoặc phù hợp nhất. Kết quả phụ thuộc vào kích thước dữ liệu, tần suất cấp phát, thời gian sống của đối tượng, yêu cầu độ trễ, khả năng của môi trường chạy và chất lượng triển khai.
+No model is universally fastest or best. Results depend on data sizes, allocation rates, object lifetimes, latency constraints, runtime capabilities, and implementation quality.
 
-### 5.1. Ưu điểm và giới hạn trong thực tế
+### 5.1. Practical Strengths and Limitations
 
-Quản lý tường minh hữu ích khi chương trình cần kiểm soát sát thời điểm cấp phát và thu hồi, chẳng hạn một số thành phần hệ điều hành, thư viện hiệu năng cao hoặc phần mềm nhúng. Tuy nhiên, lỗi vòng đời bộ nhớ có thể gây sự cố khó tái hiện và tạo ra lỗ hổng bảo mật.
+Explicit management is valuable when a program needs tight control over allocation and reclamation timing, such as OS kernels, high-performance libraries, or embedded systems. However, memory lifetime bugs can cause elusive crashes and security vulnerabilities.
 
-GC giúp mã nguồn tập trung hơn vào quan hệ giữa các đối tượng, đặc biệt với cấu trúc dữ liệu có nhiều nhánh hoặc tham chiếu vòng. Đổi lại, bộ thu gom cần tài nguyên để theo dõi và thu hồi đối tượng. Chu kỳ thu gom có thể làm tăng độ trễ hoặc khiến mức sử dụng bộ nhớ tăng tạm thời. Chương trình vẫn có thể rò rỉ bộ nhớ nếu vô tình giữ tham chiếu đến dữ liệu không còn hữu ích, chẳng hạn lưu mọi yêu cầu cũ vào một danh sách toàn cục.
+GC lets code focus more on object relationships, especially with heavily branched data structures or reference cycles. In return, the collector consumes CPU and memory to trace and reclaim objects. Collection cycles can increase latency or temporarily inflate memory footprint. Programs can still leak memory by accidentally holding references to obsolete data, such as appending every historical request to a global list.
 
-Quản lý theo quyền sở hữu cho phép thu hồi có thời điểm rõ ràng mà không yêu cầu gọi giải phóng cho từng giá trị. Đổi lại, người viết chương trình cần hiểu quan hệ sở hữu và mượn. Một cấu trúc chia sẻ dữ liệu phức tạp có thể cần thiết kế kỹ hơn để thể hiện đúng vòng đời.
+Ownership-based management achieves deterministic reclamation without manual free calls for every value. In return, developers must understand ownership and borrowing semantics. Complex shared data structures may require more careful design to express lifetimes cleanly.
 
-## 6. Bộ nhớ và các tài nguyên khác
+## 6. Memory and Other Resources
 
-Thu hồi bộ nhớ của một đối tượng không đồng nghĩa mọi tài nguyên mà đối tượng sử dụng đều được giải phóng đúng lúc. Tệp đang mở, socket mạng, khóa đồng bộ và kết nối cơ sở dữ liệu có vòng đời riêng. Một đối tượng Java không còn tham chiếu có thể đủ điều kiện để GC thu gom, nhưng chương trình vẫn nên đóng tệp hoặc kết nối theo quy trình xác định.
+Reclaiming an object's memory does not automatically ensure other resources held by that object are released on time. Open files, network sockets, synchronization locks, and database connections have their own lifecycles. An unreachable Java object may become eligible for GC, yet the program should still close files or connections deterministically.
 
-Vì vậy, cần phân biệt hai trách nhiệm:
+Therefore, distinguish two responsibilities:
 
-- **Quản lý bộ nhớ:** bảo đảm vùng nhớ được cấp phát, sử dụng và thu hồi đúng cách.
-- **Quản lý tài nguyên:** bảo đảm tài nguyên bên ngoài bộ nhớ được đóng hoặc trả lại khi hoàn tất.
+- **Memory management:** ensuring memory regions are properly allocated, used, and reclaimed.
+- **Resource management:** ensuring external resources are closed or returned when finished.
 
-Các cơ chế như RAII trong C++, `try-with-resources` trong Java và `with` trong Python giúp gắn việc đóng tài nguyên với một phạm vi thực thi. Không nên dựa vào thời điểm GC chạy để đóng tệp hoặc giải phóng kết nối.
+Constructs such as RAII in C++, `try-with-resources` in Java, and `with` in Python tie resource closing to an execution scope. Do not rely on GC timing to close files or release connections.
 
-## 7. Chọn và kiểm tra mô hình quản lý bộ nhớ
+## 7. Selecting and Testing a Memory Management Model
 
-Khi thiết kế một thành phần, hãy xem xét vòng đời dữ liệu trước khi chọn cơ chế:
+When designing a component, analyze data lifetimes before selecting a mechanism:
 
-1. Xác định dữ liệu được tạo ở đâu, ai có quyền sở hữu và dữ liệu cần tồn tại đến khi nào.
-2. Xác định dữ liệu có được chia sẻ giữa nhiều thành phần hay không; nếu có, làm rõ cách kết thúc quyền truy cập.
-3. Xem xét yêu cầu về độ trễ, thông lượng, mức sử dụng bộ nhớ và khả năng dự đoán thời điểm thu hồi.
-4. Ưu tiên container, kiểu dữ liệu và cơ chế quản lý tài nguyên chuẩn của ngôn ngữ trước khi tự xây dựng bộ cấp phát riêng.
-5. Đo mức sử dụng bộ nhớ trong tải thực tế và kiểm tra các đường xử lý lỗi, kết thúc sớm hoặc ngoại lệ.
+1. Identify where data is created, who owns it, and how long it must live.
+2. Determine whether data is shared across components; if so, clarify how access ends.
+3. Evaluate latency, throughput, memory budget, and reclamation predictability requirements.
+4. Prefer standard language containers, types, and resource-management constructs before building custom allocators.
+5. Measure memory usage under realistic loads and test error paths, early returns, and exceptions.
 
-Với chương trình C hoặc C++, công cụ phân tích bộ nhớ như AddressSanitizer hoặc Valgrind có thể giúp phát hiện một số lỗi truy cập và giải phóng. Với ứng dụng dùng GC, cần theo dõi heap, đường tham chiếu giữ đối tượng và tần suất thu gom. Trong cả hai trường hợp, cần phân biệt mức dùng bộ nhớ cao do dữ liệu đang thực sự được sử dụng với mức dùng cao do đối tượng hoặc vùng nhớ không còn cần thiết.
+For C or C++ programs, memory analyzers such as AddressSanitizer or Valgrind help detect access and deallocation bugs. For GC-based applications, monitor heap size, reference chains retaining objects, and collection frequency. In both cases, distinguish high memory usage from genuinely live data versus retained garbage or leaked allocations.
 
-### Tình huống minh họa: bộ nhớ của máy chủ xử lý yêu cầu
+### Illustrative Scenario: Request-Handling Server Memory
 
-Một máy chủ nhận yêu cầu từ nhiều máy khách. Mỗi yêu cầu tạo ra một đối tượng chứa thông tin đầu vào và kết quả xử lý. Sau khi gửi phản hồi, dữ liệu tạm của yêu cầu không còn cần thiết.
+A server receives requests from many clients. Each request creates an object holding input data and processing results. After sending the response, temporary request data is no longer needed.
 
-- Trong C, thành phần xử lý phải giải phóng các vùng nhớ tạm trên mọi đường kết thúc, kể cả khi yêu cầu không hợp lệ hoặc xử lý gặp lỗi.
-- Trong Java, các đối tượng tạm có thể được GC thu gom sau khi không còn tham chiếu. Tuy nhiên, nếu một bộ nhớ đệm toàn cục vẫn giữ chúng, chúng tiếp tục tồn tại và có thể làm heap tăng liên tục.
-- Trong C++ dùng RAII, các đối tượng cục bộ và container tự giải phóng tài nguyên khi phạm vi xử lý yêu cầu kết thúc.
-- Trong Rust, quyền sở hữu của dữ liệu yêu cầu có thể được chuyển giữa các hàm; khi chủ sở hữu cuối cùng kết thúc vòng đời, dữ liệu được thu hồi theo quy tắc của kiểu.
+- In C, the handler must free temporary buffers along every exit path, including malformed requests and error cases.
+- In Java, temporary objects can be collected by the GC once unreferenced. However, if a global cache keeps referencing them, they stay alive and cause continuous heap growth.
+- In C++ using RAII, local objects and containers release resources automatically when the request-handling scope exits.
+- In Rust, ownership of request data can be transferred across functions; when the final owner's lifetime ends, the data is reclaimed per type rules.
 
-Tình huống này cho thấy việc chọn cơ chế quản lý bộ nhớ cần gắn với kiến trúc xử lý yêu cầu và cách dữ liệu được chia sẻ. Dù dùng cơ chế nào, chương trình vẫn cần tránh giữ dữ liệu lâu hơn thời gian cần thiết.
+This scenario shows that memory management choices must align with request architecture and data sharing. Regardless of the model, programs must avoid retaining data longer than needed.
 
-## 8. Những điểm cần ghi nhớ
+## 8. Key Takeaways
 
-- Mọi vùng nhớ đều có vòng đời cấp phát, sử dụng và thu hồi.
-- Với quản lý tường minh, chương trình phải bảo đảm giải phóng đúng vùng nhớ, đúng thời điểm và đúng số lần.
-- GC thu gom đối tượng không còn khả năng truy cập từ các GC roots; đối tượng đủ điều kiện thu gom không nhất thiết được thu hồi ngay lập tức.
-- GC không loại bỏ mọi dạng rò rỉ bộ nhớ: tham chiếu không cần thiết vẫn có thể giữ đối tượng sống.
-- RAII và ownership tự động quản lý vòng đời theo phạm vi hoặc quyền sở hữu; chúng khác với GC theo dõi khả năng truy cập lúc chạy.
-- Bộ nhớ và tài nguyên như tệp, socket hoặc kết nối cần được quản lý theo vòng đời phù hợp của từng loại.
+- Every allocation has a lifecycle of allocation, use, and reclamation.
+- With explicit management, programs must ensure the right memory is freed at the right time and exactly once.
+- GC collects objects no longer reachable from GC roots; objects eligible for collection are not necessarily reclaimed immediately.
+- GC does not eliminate all memory leaks: unneeded references can still keep objects alive.
+- RAII and ownership manage lifetimes automatically via scopes or ownership; they differ from runtime reachability-based GC.
+- Memory and external resources such as files, sockets, or connections each require lifecycle management suited to their kind.
 
-Khi đọc hoặc thiết kế một chương trình, hãy lần theo một đối tượng từ lúc được tạo, qua các nơi giữ tham chiếu hoặc quyền sở hữu, đến lúc không còn được sử dụng. Nếu xác định được đường đi này, bạn sẽ dễ đánh giá chương trình có thể giải phóng vùng nhớ đúng cách hay không và chọn được mô hình quản lý phù hợp.
+When reading or designing a program, trace an object from creation, through every place holding a reference or ownership, until it is no longer used. Tracing that path makes it much easier to verify proper memory reclamation and choose the right management model.

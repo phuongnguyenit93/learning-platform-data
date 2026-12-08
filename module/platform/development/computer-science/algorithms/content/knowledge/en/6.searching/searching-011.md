@@ -1,91 +1,91 @@
-# Tìm kiếm trong dãy xoay có thứ tự và các giả thiết áp dụng
+# Searching in a Rotated Sorted Array and Applicable Assumptions
 
-## 1. Bài toán và thuật ngữ
+## 1. Problem and terminology
 
-Giả sử một mảng đã được **sắp xếp tăng không giảm** rồi cắt tại một vị trí và đổi chỗ hai đoạn. Ví dụ:
-
-~~~text
-Dãy đã sắp xếp:          [0, 1, 2, 4, 5, 6, 7]
-Cắt trước giá trị 4:     [0, 1, 2] | [4, 5, 6, 7]
-Dãy sau khi xoay:        [4, 5, 6, 7, 0, 1, 2]
-                                   ^ điểm giảm
-~~~
-
-Bài toán: cho mảng đã xoay a và giá trị cần tìm target, hãy tìm vị trí một phần tử bằng target mà không phải sắp xếp lại mảng. Đây là biến thể của tìm kiếm nhị phân; thường được gọi là **search in rotated sorted array**.
-
-“Xoay” ở đây là **xoay vòng các phần tử**, không đảo ngược thứ tự nội bộ: nếu dãy gốc là s[0..n), ta có thể viết a = s[k..n) nối với s[0..k), với một chỉ số k hợp lệ. Xoay 0 vị trí cũng được phép. Dãy gốc tăng **không giảm** nghĩa là cho phép phần tử bằng nhau; nếu yêu cầu tất cả phần tử **phân biệt** thì đó là giả thiết mạnh hơn, ảnh hưởng trực tiếp tới độ phức tạp.
-
-Ví dụ hợp lệ khi cho phép lặp:
+Suppose an array was **sorted in nondecreasing order**, then cut at some index and the two segments were swapped. For example:
 
 ~~~text
-[3, 3, 0, 0, 1, 1]  // xoay từ [0, 0, 1, 1, 3, 3]
-[1, 1, 1, 1]        // đã tăng không giảm, xoay thế nào cũng vậy
-[1, 2, 3, 4]        // chưa xoay (xoay 0 vị trí)
-[]                  // đầu vào rỗng, không tìm thấy phần tử
+Sorted sequence:         [0, 1, 2, 4, 5, 6, 7]
+Cut before value 4:      [0, 1, 2] | [4, 5, 6, 7]
+Rotated sequence:        [4, 5, 6, 7, 0, 1, 2]
+                                   ^ drop point
 ~~~
 
-Dãy [2, 1, 3] **không** phải là một phép xoay của dãy tăng không giảm: dù nhìn theo chiều trái sang phải có một lần giảm, không có vị trí cắt vòng nào làm toàn bộ các phần tử trở thành dãy tăng không giảm.
+Problem: given a rotated array `a` and a search value `target`, find the index of an element equal to `target` without re-sorting the array. This is a binary search variant commonly known as **search in rotated sorted array**.
 
-Mục tiêu của bài là xác định **khi nào có thể chia đôi**, vì sao bản có phần tử phân biệt đạt O(log n), vì sao phần tử trùng có thể làm suy biến O(n), và tại sao phải nêu rõ tiền điều kiện của đầu vào.
+"Rotation" here means **circular shift of elements**, not reversing internal order: if the original sorted sequence is `s[0..n)`, we can write `a = s[k..n)` concatenated with `s[0..k)` for some valid index `k`. Rotating by 0 positions is also allowed. Saying the original sequence is **nondecreasing** permits equal elements; requiring all elements to be **distinct** is a stronger assumption that directly affects time complexity.
 
-## 2. Hợp đồng đầu vào và đầu ra
+Valid examples when duplicates are permitted:
 
-Ta xác định một hợp đồng rõ ràng cho hàm tìm kiếm:
+~~~text
+[3, 3, 0, 0, 1, 1]  // rotated from [0, 0, 1, 1, 3, 3]
+[1, 1, 1, 1]        // already nondecreasing under any rotation
+[1, 2, 3, 4]        // unrotated (0-position rotation)
+[]                  // empty input, no element found
+~~~
 
-| Thuộc tính | Quy ước |
+Sequence `[2, 1, 3]` is **not** a rotation of a nondecreasing sequence: even though scanning left to right shows only one drop, no circular cut makes the entire sequence nondecreasing.
+
+This lesson aims to determine **when halving is valid**, why the distinct-element version achieves O(log n), why duplicates can degrade it to O(n), and why input preconditions must be stated explicitly.
+
+## 2. Input and output contract
+
+We define a clear contract for the search function:
+
+| Property | Convention |
 | --- | --- |
-| Đầu vào | Mảng số nguyên a (không null), giá trị nguyên target |
-| Tiền điều kiện | a là một phép xoay của **một** mảng tăng không giảm |
-| Phần tử trùng | Có thể xuất hiện, kể cả ở hai đầu sau khi xoay |
-| Đầu ra | **Bất kỳ** chỉ số i thỏa 0 ≤ i < n và a[i] == target; trả −1 nếu không có |
-| Mảng rỗng | Hợp lệ, kết quả −1 |
-| Mảng null | Ném NullPointerException trong ví dụ Java |
-| Tác động phụ | Không sửa nội dung hoặc thứ tự mảng |
-| Độ phức tạp | O(log n) khi các phần tử phân biệt; O(n) trường hợp tệ nhất nếu có phần tử lặp |
-| Tính ổn định đầu vào | Mảng không bị thay đổi bởi tác nhân khác trong lúc tìm kiếm |
+| Input | Non-null integer array `a`, integer `target` |
+| Precondition | `a` is a rotation of **one** nondecreasing array |
+| Duplicates | Allowed, including wrapping across both ends after rotation |
+| Output | **Any** index `i` satisfying `0 ≤ i < n` and `a[i] == target`; returns `−1` if absent |
+| Empty array | Valid, result `−1` |
+| Null array | Throws `NullPointerException` in the Java example |
+| Side effects | Does not modify array contents or order |
+| Complexity | O(log n) when elements are distinct; O(n) worst case when duplicates are allowed |
+| Input stability | Array is not mutated concurrently during the search |
 
-**Tìm bất kỳ vị trí khác tìm vị trí đầu tiên.** Ví dụ, trong [3, 1, 1, 2, 3], target = 3 có hai đáp án chỉ số 0 và 4. Hợp đồng này chấp nhận cả hai. Nếu yêu cầu “chỉ số nhỏ nhất”, cần thay đổi hậu điều kiện và lựa chọn thuật toán hoặc thực hiện công đoạn bổ sung. Đặc biệt các phần tử bằng nhau có thể nằm ở hai đầu mảng sau xoay, nên không thể tùy ý áp dụng cách tìm lower bound trên mảng tăng bình thường.
+**Finding any position differs from finding the first position.** For instance, in `[3, 1, 1, 2, 3]`, `target = 3` has two valid answers: indices 0 and 4. This contract accepts either. If the **smallest index** is required, you must change the postcondition and adjust the algorithm or add an extra phase. In particular, equal elements can wrap across both ends after rotation, so standard ascending-array `lowerBound` cannot be applied blindly.
 
-Hợp đồng dùng −1 an toàn vì **chỉ số hợp lệ luôn không âm**. Không dùng chính giá trị phần tử làm mã “không tìm thấy”: target có thể là −1 hoặc bất kỳ số nguyên nào.
+Returning `−1` is safe because **valid indices are always nonnegative**. Never use an element value as the "not found" sentinel: `target` could be `−1` or any other integer.
 
-Phương thức tìm kiếm ở ví dụ cuối bài **tin vào tiền điều kiện đã công bố**. Nó không quét trước toàn mảng để kiểm tra mảng thực sự là phép xoay; nếu làm vậy, ngay cả với phần tử phân biệt, tổng thời gian sẽ bao gồm một lượt O(n) và không còn bảo đảm O(log n) end-to-end.
+The search method at the end of this lesson **relies on the stated precondition**. It does not pre-scan the array to verify that it is truly a rotation; doing so would incur an O(n) pass even with distinct elements and lose the end-to-end O(log n) guarantee.
 
-## 3. Vì sao vẫn dùng được tìm kiếm nhị phân?
+## 3. Why does binary search still work?
 
-Trong mảng tăng thuần túy, so sánh target với a[mid] cho phép bỏ một nửa vì các phần tử hai phía đã có thứ tự. Trong mảng đã xoay, **toàn bộ** khoảng đang xét có thể không tăng, nhưng với các phần tử **phân biệt**, ít nhất một trong hai nửa [left, mid] hoặc [mid, right] vẫn tăng.
+In a purely ascending array, comparing `target` with `a[mid]` discards one half because both sides are ordered. In a rotated array, the **entire** interval under consideration may not be ascending, yet with **distinct** elements, at least one of the two halves `[left, mid]` or `[mid, right]` remains sorted.
 
-Ví dụ:
+Example:
 
 ~~~text
 [4, 5, 6, 7, 0, 1, 2]
  L        M        R
 
-[left, mid] = [4, 5, 6, 7] tăng
-[mid, right] = [7, 0, 1, 2] không tăng
+[left, mid] = [4, 5, 6, 7] is ascending
+[mid, right] = [7, 0, 1, 2] is not ascending
 ~~~
 
-Nếu target = 0, nó không nằm trong khoảng giá trị [4, 7], nên ta bỏ nửa trái và xét phần bên phải. Khi khoảng thu nhỏ, ta lại kiểm tra nửa nào chắc chắn có thứ tự để quyết định.
+If `target = 0`, it does not lie in the value interval `[4, 7]`, so we discard the left half and inspect the right half. As the interval shrinks, we keep checking which half is guaranteed ordered to decide.
 
-Với các phần tử phân biệt, tại một vòng lặp khi a[mid] chưa bằng target:
+With distinct elements, in an iteration where `a[mid]` does not yet equal `target`:
 
-- Nếu **a[left] ≤ a[mid]**, nửa trái [left, mid] tăng. Nếu **a[left] ≤ target < a[mid]**, target (nếu tồn tại) thuộc phần trái nên đặt right = mid − 1. Ngược lại đặt left = mid + 1.
-- Nếu **a[left] > a[mid]**, nửa phải [mid, right] tăng. Nếu **a[mid] < target ≤ a[right]**, đặt left = mid + 1. Ngược lại đặt right = mid − 1.
+- If **`a[left] ≤ a[mid]`**, the left half `[left, mid]` is ascending. If **`a[left] ≤ target < a[mid]`**, `target` (if present) belongs to the left part, so set `right = mid − 1`. Otherwise set `left = mid + 1`.
+- If **`a[left] > a[mid]`**, the right half `[mid, right]` is ascending. If **`a[mid] < target ≤ a[right]`**, set `left = mid + 1`. Otherwise set `right = mid − 1`.
 
-Các điều kiện ranh giới không đối xứng hoàn toàn vì đã kiểm tra **a[mid] == target** trước: trong nửa trái, bỏ mid nên dùng target < a[mid]; trong nửa phải, bỏ mid nên dùng a[mid] < target.
+The boundary inequalities are slightly asymmetric because **`a[mid] == target`** was checked first: in the left half, excluding `mid` uses `target < a[mid]`; in the right half, excluding `mid` uses `a[mid] < target`.
 
-### Ví dụ truy vết với phần tử phân biệt
+### Trace with distinct elements
 
-Tìm 0 trong [4, 5, 6, 7, 0, 1, 2], chỉ số 0-based:
+Find `0` in `[4, 5, 6, 7, 0, 1, 2]`, 0-based indexing:
 
-| Bước | left | mid | right | a[mid] | Nhận xét và cập nhật |
+| Step | left | mid | right | a[mid] | Observation and update |
 | ---: | ---: | ---: | ---: | ---: | --- |
-| 1 | 0 | 3 | 6 | 7 | Nửa trái [4,5,6,7] tăng, 0 không thuộc [4,7]; left=4 |
-| 2 | 4 | 5 | 6 | 1 | Nửa trái [0,1] tăng, 0 nằm trong [0,1); right=4 |
-| 3 | 4 | 4 | 4 | 0 | Bằng target; trả chỉ số 4 |
+| 1 | 0 | 3 | 6 | 7 | Left half `[4,5,6,7]` sorted, `0` not in `[4,7]`; `left=4` |
+| 2 | 4 | 5 | 6 | 1 | Left half `[0,1]` sorted, `0` lies in `[0,1)`; `right=4` |
+| 3 | 4 | 4 | 4 | 0 | Equals target; return index 4 |
 
-Chỉ cần ba lần chọn mid. Đây là kết quả cho **bộ dữ liệu cụ thể** chứ không phải số bước cố định cho mọi n.
+Only three midpoint probes were needed. That is for this **specific dataset**, not a fixed step count for all `n`.
 
-## 4. Mã giả khi mọi phần tử phân biệt
+## 4. Pseudocode when all elements are distinct
 
 ~~~text
 searchDistinct(a, target):
@@ -98,12 +98,12 @@ searchDistinct(a, target):
         if a[mid] == target:
             return mid
 
-        if a[left] <= a[mid]:          // nửa trái có thứ tự
+        if a[left] <= a[mid]:          // left half is sorted
             if a[left] <= target < a[mid]:
                 right = mid - 1
             else:
                 left = mid + 1
-        else:                          // nửa phải có thứ tự
+        else:                          // right half is sorted
             if a[mid] < target <= a[right]:
                 left = mid + 1
             else:
@@ -112,13 +112,13 @@ searchDistinct(a, target):
     return -1
 ~~~
 
-Công thức mid = left + (right − left) / 2 tránh nguy cơ tràn số nguyên nếu viết (left + right) / 2 với chỉ số lớn. Với Java, đây là phép chia nguyên khi left và right là số nguyên; left ≤ right bảo đảm hiệu không âm.
+The formula `mid = left + (right − left) / 2` avoids integer overflow compared to `(left + right) / 2` on large indices. In Java this performs integer division when `left` and `right` are integers; `left ≤ right` ensures the difference is nonnegative.
 
-Điểm cần nhớ: so sánh trực tiếp a[mid] với target rồi tăng hay giảm left/right **như trên mảng tăng thuần** là sai, bởi mảng đã xoay có một đoạn giá trị lớn rồi quay về đoạn giá trị nhỏ.
+Remember: comparing `a[mid]` directly with `target` and shifting `left`/`right` **as on a plain sorted array** is wrong, because a rotated array has a segment of larger values followed by smaller values.
 
-## 5. Phần tử trùng làm mất thông tin như thế nào?
+## 5. How do duplicate elements destroy information?
 
-Khi cho phép các giá trị lặp, phép so sánh ở biên có thể **không tiết lộ nửa nào tăng**. Xem:
+When repeated values are allowed, boundary comparisons may **fail to reveal which half is sorted**. Look at:
 
 ~~~text
 a = [1, 1, 1, 1, 0, 1]
@@ -128,9 +128,9 @@ target = 0
 a[left] = a[mid] = a[right] = 1
 ~~~
 
-Ba giá trị biên bằng nhau, nhưng một giá trị khác (0) vẫn có thể nằm sâu trong khoảng. Chỉ nhìn a[left], a[mid], a[right] không đủ biết đoạn xoay nằm bên trái hay bên phải. Nếu tự nhận nửa trái hoặc nửa phải là hoàn toàn tăng và loại một nửa mà không có bằng chứng, có nguy cơ bỏ mất target.
+All three boundary values are equal, yet a different value (`0`) can still sit inside the interval. Looking only at `a[left]`, `a[mid]`, and `a[right]` is not enough to tell whether the rotation drop lies on the left or right. Assuming one half is strictly sorted and discarding a half without proof risks dropping `target`.
 
-Vì đã kiểm tra a[mid] != target, trong trường hợp **a[left] == a[mid] == a[right]**, ta biết chắc a[left] và a[right] đều **không** bằng target. Do đó có thể loại **chính hai đầu mút này**:
+Since we already verified `a[mid] != target`, when **`a[left] == a[mid] == a[right]`** we know for sure that `a[left]` and `a[right]` are both **not** equal to `target`. Hence we can safely discard **those two endpoints**:
 
 ~~~text
 if a[left] == a[mid] && a[mid] == a[right]:
@@ -139,24 +139,24 @@ if a[left] == a[mid] && a[mid] == a[right]:
     continue
 ~~~
 
-Quy tắc này luôn an toàn: nếu target tồn tại, nó không nằm ở hai đầu vừa bỏ. Sau khi thu hẹp, tiếp tục dùng cùng cách chia đôi với phần còn lại.
+This rule is always safe: if `target` exists, it does not sit at either discarded endpoint. After shrinking, we continue applying halving to the remaining interval.
 
-Chỉ được bỏ cả hai đầu sau khi đã kiểm tra mid không phải target và cả ba giá trị bằng nhau. Không được tùy ý bỏ một đoạn lớn chỉ vì “nhiều phần tử giống nhau”.
+Discard both endpoints only after confirming `mid` is not `target` and all three values match. Never arbitrarily discard a large chunk just because "many elements look the same".
 
-### Truy vết trường hợp mơ hồ
+### Trace of the ambiguous case
 
-Với a = [1, 1, 1, 1, 0, 1], target = 0:
+With `a = [1, 1, 1, 1, 0, 1]`, `target = 0`:
 
-| Bước | [left, right] | mid, a[mid] | Quyết định |
+| Step | [left, right] | mid, a[mid] | Decision |
 | ---: | --- | --- | --- |
-| 1 | [0, 5] | 2, 1 | a[left] = a[mid] = a[right] = 1 khác target; bỏ hai biên → [1, 4] |
-| 2 | [1, 4] | 2, 1 | Nửa trái [1,1] tăng nhưng target không ở đó; còn [3,4] |
-| 3 | [3, 4] | 3, 1 | Nửa trái chỉ có 1, target không ở đó; còn [4,4] |
-| 4 | [4, 4] | 4, 0 | Tìm thấy, trả 4 |
+| 1 | [0, 5] | 2, 1 | `a[left] = a[mid] = a[right] = 1 != target`; trim endpoints → [1, 4] |
+| 2 | [1, 4] | 2, 1 | Left half `[1,1]` sorted, target not there; leaves `[3,4]` |
+| 3 | [3, 4] | 3, 1 | Left half has only `1`, target not there; leaves `[4,4]` |
+| 4 | [4, 4] | 4, 0 | Found, return 4 |
 
-Việc bỏ từng đầu có thể kéo dài. Ví dụ [1,1,1,1,1,1] tìm target = 2: rất nhiều vòng chỉ có thể loại 2 phần tử, dẫn tới số vòng tỷ lệ với n. Vì vậy **có trùng lặp thì thời gian tệ nhất là O(n)**, mặc dù nhiều đầu vào có trùng vẫn xử lý nhanh.
+Trimming one endpoint pair at a time can drag on. For example, `[1,1,1,1,1,1]` searching for `target = 2`: many iterations remove at most 2 elements, yielding a step count proportional to `n`. Thus **with duplicates, the worst-case time is O(n)**, even though many duplicate inputs still finish quickly.
 
-## 6. Mã giả tổng quát có phần tử trùng
+## 6. General pseudocode allowing duplicates
 
 ~~~text
 searchRotated(a, target):
@@ -188,94 +188,94 @@ searchRotated(a, target):
     return -1
 ~~~
 
-Đây là một cách triển khai thống nhất, chạy được cả khi các phần tử phân biệt lẫn khi có giá trị trùng, dưới tiền điều kiện dãy là phép xoay của dãy tăng không giảm. Nhánh xử lý trùng xuất hiện **sau** kiểm tra bằng target, nên nó không vô tình bỏ đáp án ở mid.
+This is a unified implementation working both when elements are distinct and when duplicates occur, under the precondition that the sequence is a rotation of a nondecreasing sequence. The duplicate branch runs **after** checking equality with `target`, so it never accidentally discards an answer at `mid`.
 
-Không bắt buộc phải tìm “điểm xoay” trước. Nếu tách bài thành tìm pivot rồi tìm nhị phân trên nửa tương ứng, vẫn cần xử lý đúng sự mơ hồ của giá trị trùng khi xác định pivot. Một thuật toán tìm pivot giả định giá trị phân biệt có thể thất bại khi chuyển sang đầu vào cho phép lặp.
+Finding the "rotation point" first is not mandatory. If you split the problem into finding the pivot and then binary searching the appropriate half, you still must handle the ambiguity of duplicates when locating the pivot. A pivot-finding algorithm that assumes distinct values can fail on inputs allowing duplicates.
 
-## 7. Bất biến và chứng minh tính đúng
+## 7. Invariant and correctness proof
 
-Chứng minh cần tách phần “không bỏ đáp án” khỏi phần “vòng lặp kết thúc”.
+The proof should separate "never dropping an answer" from "the loop terminates".
 
-### 7.1. Bất biến của khoảng tìm kiếm
+### 7.1. Search-interval invariant
 
-Tại đầu mỗi lượt, nếu target tồn tại trong toàn bộ mảng và chưa được trả về, thì **tồn tại một vị trí chứa target trong khoảng [left, right]**. Các vị trí bị loại ở những vòng trước không chứa lời giải mà thuật toán cần giữ lại.
+At the start of every iteration, if `target` exists anywhere in the array and has not yet been returned, then **an index containing `target` exists within `[left, right]`**. Positions discarded in earlier iterations do not contain the only remaining solution the algorithm needs.
 
-Cơ sở: ban đầu [left, right] = [0, n−1], bao trùm tất cả chỉ số. Nếu n=0 thì left=0, right=−1 và vòng lặp không chạy, đúng vì không có phần tử.
+Base case: initially `[left, right] = [0, n−1]`, covering all indices. When `n=0`, `left=0, right=−1` and the loop does not execute, which is right since no elements exist.
 
-Bước duy trì:
+Maintenance step:
 
-1. Nếu a[mid] bằng target, trả ngay một chỉ số hợp lệ.
-2. Nếu a[left] = a[mid] = a[right] nhưng khác target, hai đầu đều không chứa target, nên thu hẹp [left+1, right−1] vẫn giữ mọi vị trí có thể là đáp án.
-3. Ở nhánh còn lại, tính chất “mảng là phép xoay của một dãy tăng không giảm” và phép so sánh giá trị biên cho phép xác định phần đã được chứng minh có thứ tự. Nếu target nằm trong khoảng giá trị của nửa ấy, chỉ phần ấy còn khả năng chứa target; nếu không, bỏ nửa ấy và tiếp tục ở phần kia. Tính chất này áp dụng cả với mảng có trùng sau khi đã loại trường hợp ba giá trị biên bằng nhau gây mơ hồ.
+1. If `a[mid]` equals `target`, return a valid index immediately.
+2. If `a[left] = a[mid] = a[right]` yet differs from `target`, neither endpoint holds `target`, so shrinking to `[left+1, right−1]` preserves all possible answers.
+3. In the remaining branches, the property "the array is a rotation of a nondecreasing sequence" plus endpoint comparisons identify the half proven to be ordered. If `target` falls within that half's value range, only that half can contain `target`; otherwise, discarding that half and continuing in the other half preserves the answer. This holds for arrays with duplicates as well once the ambiguous equal-triple case has been excluded.
 
-Vì mỗi lần loại một phần ta chỉ bỏ những vị trí chắc chắn không cần thiết, bất biến tiếp tục đúng. Nếu hết vòng lặp mà không tìm thấy, left > right và khoảng rỗng. Bất biến khi ấy cho biết target không có trong mảng, nên trả −1 là đúng.
+Because every elimination discards only positions guaranteed unnecessary, the invariant remains true. If the loop exits without finding `target`, `left > right` and the interval is empty. The invariant then implies `target` is absent from the array, so returning `−1` is correct.
 
-### 7.2. Vòng lặp luôn kết thúc
+### 7.2. The loop always terminates
 
-Khi chưa trả kết quả, mỗi nhánh đều **thu nhỏ nghiêm ngặt** số chỉ số trong [left, right]:
+Whenever a result is not yet returned, every branch **strictly reduces** the number of indices in `[left, right]`:
 
-- left = mid + 1 bỏ ít nhất một vị trí;
-- right = mid − 1 bỏ ít nhất một vị trí;
-- left++ và right-- bỏ ít nhất một đầu, có thể cả hai.
+- `left = mid + 1` discards at least one position;
+- `right = mid − 1` discards at least one position;
+- `left++` and `right--` discard at least one endpoint, possibly both.
 
-Do số vị trí còn lại hữu hạn và không thể âm, vòng lặp kết thúc. Kết hợp với bất biến, đây là lý do hàm đáp ứng hậu điều kiện với mọi đầu vào đúng tiền điều kiện.
+Since the remaining index count is finite and cannot turn negative, the loop terminates. Combined with the invariant, this proves the function meets its postcondition on every input satisfying the precondition.
 
-**Lưu ý về điều kiện tiên quyết:** nếu a không phải là phép xoay của dãy tăng không giảm, cơ sở lập luận “một phần có thứ tự nên loại được phần kia” không còn bảo đảm. Chương trình vẫn có thể chạy và trả một chỉ số tình cờ đúng hoặc −1, nhưng **không có bảo đảm tìm thấy mọi phần tử hiện diện**. Đó là lý do kiểm tra đầu vào và thực hiện tìm kiếm là hai nhiệm vụ cần phân biệt.
+**Note on preconditions:** if `a` is not a rotation of a nondecreasing sequence, the reasoning "one part is ordered so the other can be dropped" no longer holds. The program may still run and return an accidentally right index or `−1`, yet **has no guarantee of finding every present element**. That is why validating inputs and executing the search are two separate responsibilities.
 
-## 8. Độ phức tạp: O(log n) có điều kiện
+## 8. Complexity: conditional O(log n)
 
-Gọi n là số phần tử của mảng, giả định việc truy cập một phần tử và so sánh hai số nguyên là O(1).
+Let `n` be the array length, assuming element access and integer comparison take O(1).
 
-| Tình huống | Best case | Worst case | Bộ nhớ phụ |
+| Scenario | Best case | Worst case | Auxiliary space |
 | --- | --- | --- | --- |
-| Mảng xoay hợp lệ, **mọi giá trị phân biệt** | Θ(1) nếu gặp ngay ở mid | Θ(log n) với n đủ lớn | Θ(1) |
-| Mảng xoay hợp lệ, **cho phép trùng lặp** | Θ(1) | O(n), thực tế có họ ví dụ Θ(n) | Θ(1) |
-| Quét xác minh đầu vào rồi tìm kiếm | Không còn chỉ là chi phí tìm kiếm | O(n) cho cả trường hợp phân biệt | Θ(1) nếu kiểm tra trực tiếp bằng biến đếm |
+| Valid rotated array, **all distinct values** | Θ(1) if hit right at `mid` | Θ(log n) for sufficiently large `n` | Θ(1) |
+| Valid rotated array, **duplicates allowed** | Θ(1) | O(n), with concrete Θ(n) families | Θ(1) |
+| Scan to verify input then search | No longer just search cost | O(n) even for distinct elements | Θ(1) if checked directly with a counter |
 
-Với giá trị phân biệt, mỗi vòng loại khoảng một nửa số phần tử, nên số vòng tăng theo log₂ n. Với giá trị trùng, nhánh a[left] = a[mid] = a[right] có thể chỉ giảm kích thước khoảng đi 2, dẫn đến hệ thức gần T(n) = T(n−2) + O(1), tức Θ(n) ở trường hợp tệ nhất. Vì thế lời khẳng định “tìm trong mọi mảng xoay bằng O(log n) kể cả có trùng” là **không đúng** cho thuật toán này.
+With distinct values, each iteration eliminates about half the elements, so iterations scale as log₂ n. With duplicates, the `a[left] = a[mid] = a[right]` branch may shrink the interval by only 2, giving a recurrence near T(n) = T(n−2) + O(1), i.e., Θ(n) in the worst case. Thus claiming "searching any rotated array is O(log n) even with duplicates" is **false** for this algorithm.
 
-Dù tệ nhất là O(n) với phần tử lặp, bộ nhớ phụ vẫn Θ(1): chỉ dùng left, right, mid và một vài biến; không cấp phát mảng phụ. Thời gian thực đo còn phụ thuộc kích thước, phân phối dữ liệu, CPU, cache, JVM và các lần so sánh. Big-O là cận tăng trưởng dưới mô hình chi phí, không phải số milli giây của một lần chạy.
+Even with O(n) worst-case time under duplicates, auxiliary space remains Θ(1): only `left`, `right`, `mid`, and a few scalars are used, with no auxiliary arrays allocated. Actual wall-clock time also depends on size, data distribution, CPU, cache, JVM, and comparison counts. Big-O measures growth bounds under a cost model, not milliseconds of a single run.
 
-### Khi nào phải đổi giải pháp?
+### When must you change approaches?
 
-Nếu yêu cầu luôn O(log n) trong trường hợp tệ nhất, cần một giả thiết hoặc cấu trúc dữ liệu mạnh hơn, chẳng hạn **các giá trị phân biệt**, thông tin pivot đáng tin cậy được lưu sẵn, hoặc chỉ mục được duy trì ngoài mảng. Với mảng xoay bất kỳ chứa nhiều bản sao và chỉ có quyền truy cập các giá trị bằng phép so sánh, các trường hợp mơ hồ có thể buộc phải kiểm tra tuyến tính.
+If worst-case O(log n) is strictly mandatory, you need a stronger assumption or data structure, such as **distinct values**, reliable pre-stored pivot metadata, or an index maintained outside the array. For an arbitrary rotated array with many duplicates accessed solely by value comparisons, ambiguous cases can force linear inspection.
 
-Nếu có nhiều truy vấn trên cùng dữ liệu, có thể cân nhắc chi phí tiền xử lý và chỉ mục. Nếu chỉ có một truy vấn hoặc dãy ngắn, quét tuyến tính O(n) đôi khi đơn giản và phù hợp hơn. Lựa chọn phụ thuộc yêu cầu đúng, dữ liệu thực tế và tổng chi phí của toàn quy trình.
+With many queries on the same data, consider preprocessing and indexing costs. With a single query or a short sequence, an O(n) linear scan is sometimes simpler and more appropriate. The choice depends on correctness requirements, real data, and total workflow cost.
 
-## 9. Kiểm tra xem mảng có thật sự là “dãy xoay có thứ tự”
+## 9. Checking whether an array is truly a "rotated sorted array"
 
-Có hai tình huống khác nhau:
+There are two different situations:
 
-1. **Hợp đồng đã bảo đảm đầu vào hợp lệ:** phương thức tìm kiếm có thể chạy trực tiếp, giữ được cận O(log n) khi các giá trị phân biệt.
-2. **Đầu vào không đáng tin:** có thể chủ động xác minh cấu trúc trước khi tìm, nhưng phải tính thêm chi phí O(n).
+1. **The contract guarantees valid input:** the search method can run directly, keeping the O(log n) bound when values are distinct.
+2. **Untrusted input:** you can actively verify the structure before searching, though an O(n) cost must be added.
 
-Một đặc điểm hữu ích của dãy xoay từ dãy tăng không giảm là: khi đi theo **vòng tròn** từ a[0] tới a[n−1] rồi trở về a[0], số cặp kề nhau có **giảm nghiêm ngặt** a[i] > a[(i+1) mod n] không quá 1. Với mảng không rỗng, điều kiện ấy cũng đủ để tồn tại một vị trí bắt đầu sao cho vòng đọc từ đó là dãy tăng không giảm. Nếu không có lần giảm nghiêm ngặt nào trên vòng tròn thì mọi phần tử bằng nhau.
+A helpful property of a rotated nondecreasing array is: traversing **circularly** from `a[0]` to `a[n−1]` and back to `a[0]`, the number of adjacent pairs with a **strict decrease** `a[i] > a[(i+1) mod n]` is at most 1. For nonempty arrays, that condition is also sufficient for there to exist a starting position whose circular read is nondecreasing. If there are zero strict decreases around the circle, all elements are equal.
 
-Ví dụ:
+Examples:
 
 ~~~text
 a = [4, 5, 6, 7, 0, 1, 2]
-Có đúng một lần giảm 7 -> 0: hợp lệ.
+Exactly one decrease 7 -> 0: valid.
 
 a = [3, 3, 0, 0, 1, 1]
-Có đúng một lần giảm 3 -> 0: hợp lệ.
+Exactly one decrease 3 -> 0: valid.
 
 a = [2, 1, 3]
-Có hai lần giảm theo vòng: 2 -> 1 và 3 -> 2: không hợp lệ.
+Two circular decreases: 2 -> 1 and 3 -> 2: invalid.
 ~~~
 
-Chỉ đếm giảm trong **n−1 cặp kề tuyến tính** là chưa đủ: [2,1,3] chỉ có một lần giảm nội bộ nhưng không phải xoay của dãy tăng không giảm. Phải tính cả cặp nối **cuối → đầu**. Đối với dãy rỗng hoặc một phần tử, coi là hợp lệ theo quy ước hợp đồng.
+Counting decreases solely across the **n−1 linear adjacent pairs** is not enough: `[2,1,3]` has only one internal decrease yet is not a rotation of a nondecreasing sequence. You must include the wrap-around pair **last → first**. Empty or single-element sequences are valid by contract convention.
 
-Bài kiểm tra có O(n) thời gian và O(1) bộ nhớ phụ. Nó chỉ dùng khi thật sự cần xác thực dữ liệu; thêm nó vào mỗi lượt tìm kiếm khiến chi phí chung trở thành O(n) ngay cả trong trường hợp mảng có các phần tử phân biệt.
+The check takes O(n) time and O(1) auxiliary space. Use it only when data validation is actually required; running it inside every search call makes total cost O(n) even for distinct arrays.
 
-## 10. Cài đặt Java 17+ đầy đủ, chạy độc lập
+## 10. Full standalone Java 17+ implementation
 
-Ví dụ sau chứa hai phương thức tách biệt:
+The example below separates two methods:
 
-- search: tìm **một** chỉ số bằng target hoặc −1, giả định mảng xoay tăng không giảm hợp lệ; hỗ trợ cả trùng lặp.
-- isRotationOfNondecreasing: kiểm tra cấu trúc xoay khi cần, mất O(n). Không tự động gọi phương thức này trong search.
+- `search`: finds **one** index matching `target` or `−1`, assuming a valid nondecreasing rotated array; supports duplicates.
+- `isRotationOfNondecreasing`: checks the rotation structure when needed, taking O(n). Not called automatically inside `search`.
 
-Lưu chương trình tên **RotatedSortedSearch.java**:
+Save the program as **`RotatedSortedSearch.java`**:
 
 ~~~java
 import java.util.Arrays;
@@ -383,14 +383,14 @@ public final class RotatedSortedSearch {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or newer:
 
 ~~~bash
 javac RotatedSortedSearch.java
 java RotatedSortedSearch
 ~~~
 
-Stdout dự kiến chính xác:
+Exact expected stdout:
 
 ~~~text
 Distinct: [4, 5, 6, 7, 0, 1, 2], target=0, index=4
@@ -404,85 +404,85 @@ Valid [2, 1, 3]: false
 Null: NullPointerException
 ~~~
 
-Trong ví dụ Wrapped, a[0] và a[4] đều bằng 3, nhưng thuật toán trả **4**. Đó là kết quả đúng vì hợp đồng chỉ yêu cầu **bất kỳ** chỉ số hợp lệ, không yêu cầu chỉ số đầu tiên. Nếu thay đổi cách xử lý các trường hợp hòa, một cài đặt khác cũng có thể trả 0.
+In the Wrapped example, `a[0]` and `a[4]` both equal 3, yet the algorithm returns **4**. That is valid because the contract asks only for **any** valid index, not the first index. Changing tie handling in another implementation could also return 0.
 
-**Ghi chú triển khai:** có thể dùng long hoặc kiểm tra riêng nếu bài toán thao tác trên chỉ số hoặc phép tính ngoài phạm vi int; riêng việc lấy mid ở đây an toàn nhờ left + (right−left)/2. Các phép so sánh trực tiếp a[i] với target không thực hiện trừ hai giá trị int, nên tránh được lỗi tràn do so sánh bằng phép trừ.
+**Implementation note:** `long` or explicit checks may be needed if a problem operates on indices or arithmetic outside `int` range; here computing `mid` is safe via `left + (right−left)/2`. Direct comparisons between `a[i]` and `target` avoid subtracting two `int` values, preventing subtraction overflow.
 
-## 11. Kiểm thử theo hợp đồng
+## 11. Contract-based testing
 
-Không đủ nếu chỉ thử một mảng xoay không có phần tử trùng. Nên có ít nhất các nhóm sau:
+Testing only a single rotated array without duplicates is insufficient. Include at least these categories:
 
-| Dãy a | target | Kết quả hợp lệ | Điều kiểm tra |
+| Array `a` | `target` | Valid result | What it tests |
 | --- | ---: | --- | --- |
-| [] | 9 | −1 | Mảng rỗng |
-| [7] | 7 | 0 | Một phần tử, tìm thấy |
-| [7] | 8 | −1 | Một phần tử, không thấy |
-| [1, 2, 3, 4] | 3 | 2 | Không xoay |
-| [4, 5, 6, 7, 0, 1, 2] | 0 | 4 | Xoay, không trùng |
-| [4, 5, 6, 7, 0, 1, 2] | 3 | −1 | Không tìm thấy trong mảng xoay |
-| [1, 1, 1, 1, 0, 1] | 0 | 4 | Ba biên bằng nhau, phải loại dần |
-| [3, 1, 1, 2, 3] | 3 | 0 hoặc 4 | Nhiều vị trí, không bắt buộc vị trí đầu |
-| [2, 2, 2, 2] | 3 | −1 | Mọi giá trị giống nhau, không tìm thấy |
-| [2, 2, 2, 2] | 2 | Một chỉ số từ 0 đến 3 | Mọi giá trị giống nhau, tìm thấy |
-| [-1, 0, 2, -5, -3] | -5 | 3 | Số âm và xoay |
-| [Integer.MIN_VALUE, Integer.MAX_VALUE] | Integer.MAX_VALUE | 1 | Cực trị kiểu int |
-| null | 1 | NullPointerException | Đầu vào không hợp lệ |
+| [] | 9 | −1 | Empty array |
+| [7] | 7 | 0 | Single element, found |
+| [7] | 8 | −1 | Single element, absent |
+| [1, 2, 3, 4] | 3 | 2 | Unrotated |
+| [4, 5, 6, 7, 0, 1, 2] | 0 | 4 | Rotated, distinct |
+| [4, 5, 6, 7, 0, 1, 2] | 3 | −1 | Missing in rotated array |
+| [1, 1, 1, 1, 0, 1] | 0 | 4 | Three equal bounds, must shrink |
+| [3, 1, 1, 2, 3] | 3 | 0 or 4 | Multiple matches, first not required |
+| [2, 2, 2, 2] | 3 | −1 | All equal, not found |
+| [2, 2, 2, 2] | 2 | Any index from 0 to 3 | All equal, found |
+| [-1, 0, 2, -5, -3] | -5 | 3 | Negative numbers and rotation |
+| [Integer.MIN_VALUE, Integer.MAX_VALUE] | Integer.MAX_VALUE | 1 | `int` extremes |
+| null | 1 | NullPointerException | Invalid input |
 
-Để kiểm thử tổng quát, sinh nhiều mảng **đã sắp xếp tăng không giảm**, chọn ngẫu nhiên điểm cắt k và xoay để tạo mảng hợp lệ. Với mỗi target, dùng một lần quét tuyến tính làm **oracle**:
+For general testing, generate many **nondecreasing sorted arrays**, pick random cut points `k`, and rotate them to produce valid arrays. For each `target`, use a linear scan as an **oracle**:
 
 ~~~text
-expectedExists = có tồn tại i mà a[i] == target?
+expectedExists = does there exist i with a[i] == target?
 result = search(a, target)
 
-Nếu expectedExists:
-    kiểm tra 0 <= result < a.length
-    kiểm tra a[result] == target
-Nếu không:
-    kiểm tra result == -1
+If expectedExists:
+    check 0 <= result < a.length
+    check a[result] == target
+Else:
+    check result == -1
 ~~~
 
-Không nên đòi result phải bằng chỉ số mà oracle tìm được nếu phần tử xuất hiện nhiều lần, vì hai thuật toán có thể chọn các chỉ số khác nhau mà đều đúng.
+Do not require `result` to equal the exact index found by the oracle when duplicates exist, since both algorithms may legitimately return different matching indices.
 
-Cũng kiểm tra **tính bất biến theo xoay**: đối với cùng một đa tập phần tử, xoay ở những điểm cắt khác nhau không làm thay đổi sự tồn tại của target, dù vị trí tìm thấy có thể đổi. Trước và sau lời gọi, nội dung mảng phải trùng nhau.
+Also test **rotation invariance**: for the same multiset of elements, rotating at different cut points does not alter the existence of `target`, even though the returned index can change. Before and after the call, array contents must remain identical.
 
-Khi kiểm tra riêng phương thức isRotationOfNondecreasing, nên có:
+When testing `isRotationOfNondecreasing` separately, include:
 
-- Dãy tăng bình thường → true.
-- Dãy tăng đã xoay đúng → true.
-- Dãy toàn phần tử bằng nhau → true.
-- [2, 1, 3] → false (hai lần giảm trên vòng).
-- [] và [5] → true theo quy ước.
+- Plain ascending sequence → true.
+- Properly rotated ascending sequence → true.
+- All-equal sequence → true.
+- `[2, 1, 3]` → false (two circular decreases).
+- `[]` and `[5]` → true by contract.
 
-Ví dụ về **kiểm thử theo thuộc tính** hữu ích hơn việc đo thời gian một lần: trước hết phải chứng minh hàm trả đúng kết quả trên miền đầu vào, sau đó mới so sánh hiệu năng với quét tuyến tính hoặc các cách tìm khác.
+This kind of **property-based testing** is more informative than a one-off timing run: first prove the function returns right results across valid inputs, and only then compare speed against linear scan or other search strategies.
 
-## 12. Các lỗi thường gặp
+## 12. Common mistakes
 
-1. **Quên tiền điều kiện mảng xoay có thứ tự.** Không thể tự áp dụng thuật toán này cho dãy bất kỳ. Nếu không chắc đầu vào hợp lệ, cần xác minh hoặc chọn phương pháp khác.
-2. **Dùng tìm kiếm nhị phân thông thường trên mảng đã xoay.** Không phải mọi phần tử phía trái mid đều nhỏ hơn mid; quy tắc bỏ nửa sẽ sai.
-3. **Khẳng định O(log n) dù có trùng lặp.** Ba giá trị biên bằng nhau có thể buộc thu hẹp từng đầu, làm worst case thành O(n).
-4. **Loại nửa mảng khi không xác định được nửa tăng.** Với a[left] == a[mid] == a[right] nhưng khác target, chỉ được chắc chắn loại các đầu mút đã kiểm tra; không suy đoán pivot ở phía nào.
-5. **Dùng dấu < và ≤ sai.** Sau khi đã kiểm tra a[mid] == target, các điều kiện giữ nửa có dạng a[left] ≤ target < a[mid] hoặc a[mid] < target ≤ a[right].
-6. **Dùng (left + right) / 2 trong ngữ cảnh chỉ số lớn.** Tổng hai chỉ số int có thể tràn; dùng left + (right−left)/2.
-7. **Nhầm bất kỳ vị trí với vị trí đầu tiên.** Mảng có phần tử trùng sau xoay có thể đặt cùng một giá trị ở hai đầu.
-8. **Tìm pivot bằng giả thiết giá trị phân biệt rồi áp dụng cho dữ liệu có trùng.** Quy tắc chọn nửa khi nhiều giá trị bằng nhau cần phân tích lại.
-9. **Đánh giá hợp lệ chỉ bằng số lần giảm trên các cặp kề tuyến tính.** Phải xét vòng nối phần tử cuối với phần tử đầu; [2,1,3] là phản ví dụ.
-10. **Bỏ qua chi phí xác minh hoặc chuẩn bị dữ liệu.** Nếu quét kiểm tra mảng O(n) trước mỗi truy vấn, toàn bộ quy trình không còn O(log n) khi xét thời gian tổng thể.
-11. **Đổi thứ tự phần tử để tiện tìm nhưng vẫn trả chỉ số cũ.** Sắp xếp làm thay đổi chỉ số; nếu cần trả chỉ số trong mảng gốc thì phải bảo toàn ánh xạ.
-12. **Không kiểm thử mảng rỗng, một phần tử, toàn phần tử trùng và target vắng mặt.** Những trường hợp này dễ làm lộ lỗi điều kiện dừng hoặc xử lý biên.
+1. **Forgetting the rotated sorted precondition.** You cannot apply this algorithm blindly to arbitrary sequences. If input validity is uncertain, validate or pick another method.
+2. **Using standard binary search on a rotated array.** Not every element left of `mid` is smaller than `mid`; standard half-elimination fails.
+3. **Claiming O(log n) even with duplicates.** Three equal boundaries can force endpoint-by-endpoint shrinking, making the worst case O(n).
+4. **Discarding half the array when the sorted half cannot be determined.** When `a[left] == a[mid] == a[right]` and differs from `target`, you can only safely drop the checked endpoints; never guess which side holds the pivot.
+5. **Getting `<` and `≤` signs wrong.** After checking `a[mid] == target`, half-retention conditions take the form `a[left] ≤ target < a[mid]` or `a[mid] < target ≤ a[right]`.
+6. **Using `(left + right) / 2` with large indices.** Adding two `int` indices can overflow; use `left + (right−left)/2`.
+7. **Confusing any position with the first position.** Rotated arrays with duplicates can place the same value at both ends.
+8. **Finding the pivot assuming distinct values and applying it to duplicates.** Halving rules when many values match must be re-analyzed.
+9. **Checking validity only via drops across linear adjacent pairs.** You must include the wrap-around pair from last to first element; `[2,1,3]` is the counterexample.
+10. **Ignoring verification or preprocessing costs.** If scanning the array in O(n) before every query, the overall pipeline is no longer O(log n).
+11. **Reordering elements for easier lookup yet returning new indices.** Sorting alters indices; if original array indices are required, keep an index mapping.
+12. **Failing to test empty, single-element, all-duplicate, and absent-target cases.** Those cases quickly expose stopping-condition or boundary bugs.
 
-## 13. Khi nào nên áp dụng?
+## 13. When should this be applied?
 
-Thuật toán thích hợp khi dữ liệu là **một phép xoay của dãy tăng không giảm**, cần tìm một giá trị trong mảng, và không muốn sắp xếp lại để giữ các chỉ số ban đầu. Nếu mọi phần tử phân biệt, phương pháp có cận O(log n) thời gian và O(1) bộ nhớ phụ. Nếu có trùng, giải pháp vẫn đúng nhưng phải chấp nhận O(n) trường hợp tệ nhất.
+This algorithm fits when data is **a rotation of a nondecreasing sequence**, you need to find a value in the array, and you want to avoid re-sorting in order to preserve existing indices. If all elements are distinct, it achieves O(log n) time and O(1) auxiliary space. If duplicates exist, it remains correct provided you accept O(n) worst-case time.
 
-Trước khi dùng trong một hệ thống thực tế, xác nhận:
+Before using it in a real system, confirm:
 
-- [ ] Dãy thực sự là phép xoay của **một dãy tăng không giảm**, không phải mảng bất kỳ có một đoạn giảm.
-- [ ] Có cho phép phần tử trùng không, và có cần bảo đảm O(log n) trong worst case không?
-- [ ] Kết quả yêu cầu chỉ số bất kỳ, đầu tiên, cuối cùng hay tất cả vị trí?
-- [ ] Mảng rỗng, null và target không xuất hiện được xử lý đúng hợp đồng?
-- [ ] So sánh giá trị và ranh giới dùng dấu <, ≤ đúng?
-- [ ] Đã tính chi phí xác minh, tiền xử lý, xây chỉ mục nếu có?
-- [ ] Kết quả kiểm thử được so với sự tồn tại của target, không ép trùng một chỉ số khi dữ liệu có lặp?
-- [ ] Mảng giữ nguyên nội dung trong lúc chạy và sau lời gọi?
+- [ ] The sequence is truly a rotation of **a nondecreasing sequence**, not an arbitrary array with one drop.
+- [ ] Are duplicates allowed, and is worst-case O(log n) strictly required?
+- [ ] Does the output require any index, the first, the last, or all positions?
+- [ ] Are empty arrays, null inputs, and absent targets handled per contract?
+- [ ] Do value comparisons and range boundaries use `<` and `≤` properly?
+- [ ] Have verification, preprocessing, or index-building costs been counted if applicable?
+- [ ] Do tests verify target existence rather than demanding one fixed index when duplicates appear?
+- [ ] Does the array remain unmodified during and after the call?
 
-**Nguyên tắc kết luận:** trên dãy xoay có thứ tự, ta vẫn tìm nhị phân được bằng cách xác định một nửa còn tăng. Khi các biên trùng nhau làm mất thông tin, thu hẹp an toàn từng đầu là cần thiết; đổi lại, cận thời gian tệ nhất có thể trở thành tuyến tính. Mọi tuyên bố về tính đúng và tốc độ đều phải gắn với **giả thiết đầu vào** đã nêu.
+**Closing principle:** on a rotated ordered sequence, we can still binary search by identifying one half that remains sorted. When matching boundary values obscure that information, trimming endpoints safely is necessary; in exchange, worst-case time becomes linear. Every claim about correctness and speed must stay tied to the stated **input assumptions**.

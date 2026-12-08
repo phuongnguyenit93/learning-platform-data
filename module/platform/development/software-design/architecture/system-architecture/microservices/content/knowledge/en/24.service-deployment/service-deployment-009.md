@@ -1,19 +1,19 @@
-# Phân biệt triển khai độc lập với vận hành hoàn toàn không có phụ thuộc
+# Distinguishing Independent Deployment from Zero Operational Dependencies
 
-## 1. Bối cảnh: “deploy riêng được” không có nghĩa “tồn tại một mình”
+## 1. Context: "Deployable Independently" Does Not Mean "Exists in Isolation"
 
-Trong kiến trúc microservices, một trong những lý do tách hệ thống thành nhiều dịch vụ là mỗi nhóm có thể phát triển, kiểm thử và phát hành thay đổi của dịch vụ mình mà không phải đồng thời phát hành toàn bộ ứng dụng. Khả năng này thường được gọi là **independent deployability** — khả năng triển khai độc lập.
+In microservices architecture, a major motivation for splitting a system into services is allowing each team to develop, test, and release changes to its service without releasing the entire application simultaneously. This capability is commonly called **independent deployability**.
 
-Tuy nhiên, một service có thể được triển khai độc lập mà vẫn phải gọi service khác, kết nối database, xác thực qua Identity Provider, tải secret, sử dụng message broker và phụ thuộc vào DNS, mạng, container platform hoặc ingress để phục vụ yêu cầu. Những quan hệ đó là **operational dependencies** — phụ thuộc vận hành. Hai khái niệm này thuộc hai chiều khác nhau của thiết kế.
+However, a service can be independently deployable while still calling peer services, connecting to databases, authenticating through an Identity Provider, fetching secrets, using message brokers, and relying on DNS, networking, container platforms, or ingress to serve requests. Those runtime relationships are **operational dependencies**. These two concepts lie on orthogonal design dimensions.
 
-Ví dụ:
+For example:
 
 ```text
-                     [Người dùng]
-                           |
-                        Gateway
-                           |
-                           v
+                       [Users]
+                          |
+                       Gateway
+                          |
+                          v
                       Order API
                       /   |   \
                      /    |    \
@@ -21,75 +21,75 @@ Ví dụ:
                 |        |
               Redis   Payment Provider
                            |
-                (Nền chung: DNS, TLS, IdP,
-                 Kubernetes, Secret Manager,
-                 mạng, logging, monitoring)
+              (Shared base: DNS, TLS, IdP,
+               Kubernetes, Secret Manager,
+               networking, logging, monitoring)
 ```
 
-Order API có thể được build thành Docker image riêng, deploy theo pipeline riêng và rollback độc lập. Nhưng nếu Order API bắt buộc gọi Payment đồng bộ để hoàn tất checkout, độ sẵn sàng của checkout vẫn phụ thuộc vào Payment. Nếu PostgreSQL mất kết nối, Order API có thể đang chạy và trả `/health` thành công nhưng nghiệp vụ tạo đơn thất bại.
+Order API can build into its own Docker image, deploy through its own pipeline, and roll back independently. Yet if Order API must synchronously call Payment to complete checkout, checkout availability still depends on Payment. If PostgreSQL drops connectivity, Order API may keep running and returning `/health = 200` while order creation fails.
 
-**Ý chính:** “triển khai độc lập” nói về *khả năng thay đổi phiên bản và đưa phiên bản đó vào hoạt động mà không buộc triển khai đồng thời các thành phần khác*; “không có phụ thuộc vận hành” là một tuyên bố rất mạnh về *hành vi khi các thành phần khác không khả dụng*. Trong một hệ thống thực tế, các dịch vụ thường còn nhiều phụ thuộc cần được quản lý.
+**Core takeaway:** "independent deployment" describes *the ability to change a version and put it into service without forcing simultaneous deployments of other components*; "zero operational dependencies" is a much stronger claim about *behavior when other components become unavailable*. In real systems, services retain many dependencies that must be actively managed.
 
-Sau bài học, bạn có thể:
-- Định nghĩa ranh giới build, release, deploy, runtime và failure.
-- Giải thích vì sao một service deploy độc lập vẫn cần phụ thuộc vận hành.
-- Xác định phụ thuộc trực tiếp, gián tiếp, đồng bộ, bất đồng bộ, dữ liệu và hạ tầng.
-- Thiết kế contract và rollout có khả năng chạy hỗn hợp phiên bản.
-- Đưa ra hành vi suy giảm khi một downstream lỗi thay vì giả định “service nào cũng tự sống được”.
-- Đo mức độ độc lập bằng bằng chứng triển khai, runtime và phản ứng sự cố.
+After this lesson, you will be able to:
+- Define boundaries across build, release, deploy, runtime, and failure domains.
+- Explain why an independently deployable service still relies on operational dependencies.
+- Classify direct, transitive, synchronous, asynchronous, data, and infrastructure dependencies.
+- Design contracts and rollouts supporting mixed-version execution.
+- Define graceful degradation behaviors when downstreams fail instead of assuming "every service survives on its own."
+- Measure true independence using deployment, runtime, and incident-response evidence.
 
-## 2. Các từ khóa phải phân biệt
+## 2. Key Terms to Distinguish
 
-| Khái niệm | Câu hỏi nó trả lời | Ví dụ |
+| Concept | Question It Answers | Example |
 | --- | --- | --- |
-| **Independent development** | Nhóm A có thể sửa chức năng A mà không phải sửa source B không? | Orders chỉ sửa rule phí giao hàng trong repo/module của Orders |
-| **Independent build** | Có thể compile, test và package artifact A riêng không? | `orders:bootJar` hoặc image Orders build độc lập |
-| **Independent release** | Có thể publish một phiên bản A riêng không? | Orders `2.7.1` được publish mà Payments vẫn `3.4.0` |
-| **Independent deployment** | Có thể đưa A vào môi trường chạy mà không cần đồng thời triển khai B không? | Rollout Orders với Payments hiện hành vẫn tương thích |
-| **Independent rollback** | Có thể quay A về phiên bản trước một cách an toàn không? | Orders rollback nhưng vẫn đọc được schema/event hiện tại |
-| **Runtime dependency** | Khi xử lý yêu cầu, A cần B hoặc hạ tầng nào? | Orders gọi Inventory và PostgreSQL |
-| **Failure isolation** | Khi B lỗi, phạm vi hỏng của A có được giới hạn không? | Order history vẫn xem được trong khi Recommendations bị lỗi |
-| **Operational autonomy** | A có thể được vận hành, quan sát, mở rộng và khôi phục trong phạm vi trách nhiệm rõ không? | Team Orders có on-call, SLO, dashboard, runbook riêng |
+| **Independent development** | Can Team A change feature A without editing B's codebase? | Orders updates shipping fee rules solely inside Orders' repo/module |
+| **Independent build** | Can artifact A compile, test, and package separately? | `orders:bootJar` or the Orders image builds standalone |
+| **Independent release** | Can a distinct version of A be published alone? | Orders `2.7.1` publishes while Payments stays at `3.4.0` |
+| **Independent deployment** | Can A roll into production without deploying B simultaneously? | Orders rolls out compatibly with running Payments |
+| **Independent rollback** | Can A safely revert to its prior version alone? | Orders rolls back and still reads current schemas/events |
+| **Runtime dependency** | Which peers or infrastructure does A need to serve a request? | Orders calls Inventory and PostgreSQL |
+| **Failure isolation** | When B fails, is A's blast radius contained? | Order history still loads while Recommendations is down |
+| **Operational autonomy** | Can A be operated, observed, scaled, and recovered with clear ownership? | Orders team owns dedicated on-call, SLOs, dashboards, runbooks |
 
-Các thuộc tính trên **không suy ra lẫn nhau**. Một repository chứa nhiều service vẫn có thể hỗ trợ independent deployment. Nhiều repository riêng chưa chắc đem lại independent deployment nếu service dùng chung database schema và yêu cầu release đúng thứ tự.
+These properties **do not automatically imply one another**. A single repository holding multiple services can still support independent deployment. Conversely, separate repositories do not guarantee independent deployment if services share database tables and require lockstep releases.
 
-Cũng không nên đánh đồng *có container riêng* với *có failure boundary thật*: một ứng dụng bị chia thành nhiều process nhưng tất cả đều cần cùng một database transaction hoặc một endpoint trung tâm cho mọi request có thể phát sinh điểm lỗi chung nghiêm trọng.
+Likewise, never equate *separate containers* with *real failure boundaries*: splitting an application into separate processes that all require the same database transaction or single central endpoint can still leave a severe shared point of failure.
 
-## 3. Định nghĩa độc lập triển khai theo hành vi có thể kiểm chứng
+## 3. Defining Independent Deployment Through Verifiable Behavior
 
-Một service S được xem là có khả năng triển khai tương đối độc lập nếu một thay đổi hợp lệ của S có thể đi qua chu trình:
+A service `S` is considered reasonably independently deployable if a valid change to `S` can traverse this lifecycle:
 
 ```text
-S sửa source
+S modifies source
     |
     v
-S build + test + publish artifact
+S builds + tests + publishes artifact
     |
     v
-S deploy/canary phiên bản mới
+S deploys/canaries new version
     |
     v
-S đạt health/SLO và tương thích với các dependency đang chạy
+S passes health/SLOs and stays compatible with running dependencies
     |
     v
-S ổn định hoặc rollback theo hợp đồng
+S stabilizes or rolls back per contract
 ```
 
-Trong chu trình đó, các service khác **không bị bắt buộc** phải rebuild/redeploy cùng một thời điểm chỉ vì S thay đổi. Tuy nhiên, những kiểm tra tương thích, cập nhật contract và thay đổi hạ tầng cần thiết vẫn có thể phải thực hiện theo kế hoạch.
+Throughout this cycle, peer services **are not forced** to rebuild or redeploy at the same time simply because `S` changed. Still, scheduled compatibility checks, contract updates, and planned infrastructure changes may remain necessary.
 
-Các dấu hiệu kiểm chứng:
-1. S có artifact/version/immutable image digest nhận diện được.
-2. Pipeline có target build/test/deploy riêng cho S.
-3. S vẫn tương thích với phiên bản các service khác đang chạy, kể cả giai đoạn canary/rolling deployment.
-4. Thay đổi database/event/API dùng chiến lược mở rộng trước, loại bỏ sau khi các consumer đã chuyển.
-5. S có thể scale, restart hoặc rollback trong giới hạn không gây hỏng hợp đồng và trạng thái dữ liệu.
-6. Việc triển khai S có trách nhiệm owner, monitor và rollback criteria riêng.
+Verifiable indicators:
+1. `S` has an identifiable artifact, version, and immutable image digest.
+2. Pipelines target build/test/deploy specifically for `S`.
+3. `S` remains compatible with currently running versions of other services, including during canary/rolling windows.
+4. Database/event/API changes expand first and contract only after consumers migrate.
+5. `S` can scale, restart, or roll back within bounds without breaking contracts or corrupting data state.
+6. Deploying `S` has dedicated ownership, monitoring, and rollback criteria.
 
-Chỉ nhìn thấy nút “Deploy Orders” trong CI chưa đủ để kết luận độc lập. Nếu nhấn nút này khiến service khác nhận dữ liệu không tương thích hoặc bắt buộc thay schema ngay, independent deployment mới tồn tại trên giao diện vận hành, chưa tồn tại trong kiến trúc.
+Merely seeing a "Deploy Orders" button in CI does not prove independence. If clicking that button feeds incompatible data to another service or requires immediate coordinated schema changes, independent deployment exists only in the CI UI, not in the architecture.
 
-## 4. Vì sao vẫn có phụ thuộc vận hành?
+## 4. Why Do Operational Dependencies Still Exist?
 
-Giả sử mỗi service được triển khai độc lập:
+Suppose each service deploys completely on its own:
 
 ```text
 orders-image:v4   → deployment/orders
@@ -97,44 +97,44 @@ payments-image:v9 → deployment/payments
 stock-image:v3    → deployment/inventory
 ```
 
-Các image độc lập không loại bỏ yêu cầu nghiệp vụ:
-- Orders cần tồn kho chính xác để xác nhận đơn.
-- Payments cần gateway thanh toán để thu tiền.
-- Users cần Identity Provider hoặc khả năng xác minh token.
-- Mọi service dùng DNS/networking để tìm dependency và TLS/CA để xác thực.
-- Consumer cần broker để nhận sự kiện hoặc một cơ chế khác để tiếp tục xử lý.
+Independent images do not erase business requirements:
+- Orders needs accurate inventory to confirm purchases.
+- Payments needs a payment gateway to collect funds.
+- Users need an Identity Provider or token verification capability.
+- Every service relies on DNS/networking to locate peers and TLS/CAs to authenticate.
+- Consumers rely on brokers to receive events or alternative mechanisms to proceed.
 
-Đó là **quan hệ phụ thuộc theo khả năng cung cấp chức năng**. Trong thiết kế tốt, mỗi quan hệ phải có hợp đồng và trạng thái lỗi dự kiến. Một service không cần loại bỏ mọi dependency; cần biết **cái nào bắt buộc cho chức năng nào, khi nào fail fast, khi nào chờ và khi nào dùng fallback**.
+These are **functional capability dependencies**. In sound design, every dependency has an explicit contract and expected failure modes. Services do not aim to delete all dependencies; they need to know **which ones are mandatory for which operations, when to fail fast, when to wait, and when to fall back**.
 
-Phân biệt “ứng dụng còn chạy” với “khả năng nghiệp vụ còn phục vụ”:
+Distinguish "process is up" from "business capability is available":
 
 ```text
 Order process UP        ≠ Checkout available
 Readiness PASS          ≠ Payment path healthy
 All pods Running        ≠ User transaction succeeds
-HTTP 200 from Gateway   ≠ Đơn hàng đã được xác nhận
+HTTP 200 from Gateway   ≠ Order confirmed
 ```
 
-Một tổ hợp service có thể chạy bình thường ở mức process nhưng thất bại tại đường nghiệp vụ quan trọng.
+A group of services can appear completely healthy at the process level while failing on a core business path.
 
-## 5. Bản đồ phụ thuộc theo loại và tính bắt buộc
+## 5. Mapping Dependencies by Type and Criticality
 
-| Loại phụ thuộc | Ví dụ | Ảnh hưởng khi lỗi |
+| Dependency Type | Example | Impact on Failure |
 | --- | --- | --- |
-| **Đồng bộ bắt buộc** | Orders gọi Inventory để reserve ngay | Request có thể timeout/fail; ảnh hưởng trực tiếp latency |
-| **Đồng bộ tùy chọn** | Orders gọi Recommendations để gợi ý thêm | Có thể bỏ phần gợi ý và tiếp tục trả kết quả |
-| **Bất đồng bộ** | Orders publish `OrderPlaced` qua broker | Lưu lượng có thể tích tụ; kết quả đến chậm |
-| **Dữ liệu** | PostgreSQL, Redis, object storage | Read/write có thể bị chặn hoặc suy giảm |
-| **Identity và security** | IdP, token introspection, CA, secrets | Có thể không đăng nhập được, không kết nối được; policy phải rõ |
-| **Control plane** | Kubernetes API, service mesh control plane | Deploy/scale/cấp cert có thể ảnh hưởng; data plane có thể vẫn chạy một thời gian |
-| **Network/discovery** | DNS, ingress, load balancer, service discovery | Không tìm được endpoint hoặc route sai |
-| **Shared resource** | Database cluster, node pool, message broker | Tải một tenant/service có thể làm ảnh hưởng service khác |
-| **External partner** | Payment gateway, shipping provider | Nghiệp vụ có thể pending, fail hoặc chờ reconciliation |
-| **Con người/quy trình** | Phê duyệt thay đổi contract, on-call, release window | Lead time hoặc khôi phục có thể bị trì hoãn |
+| **Mandatory synchronous** | Orders calls Inventory to reserve stock immediately | Requests may time out/fail; directly impacts latency |
+| **Optional synchronous** | Orders calls Recommendations for extra suggestions | Can drop suggestions and still return core response |
+| **Asynchronous** | Orders publishes `OrderPlaced` via broker | Backlog builds up; downstream completion delays |
+| **Data** | PostgreSQL, Redis, object storage | Reads/writes blocked or degraded |
+| **Identity and security** | IdP, token introspection, CA, secrets | Logins or connections fail; policy must be explicit |
+| **Control plane** | Kubernetes API, service mesh control plane | Deploys/scaling/cert renewal stall; data plane may keep serving briefly |
+| **Network/discovery** | DNS, ingress, load balancers, service discovery | Unreachable endpoints or misrouting |
+| **Shared resources** | Database clusters, node pools, message brokers | Load from one tenant/service degrades peers |
+| **External partners** | Payment gateways, shipping providers | Business state enters pending, failed, or awaits reconciliation |
+| **People/processes** | Contract approvals, on-call, release windows | Lead time or recovery slows down |
 
-**Bắt buộc hay tùy chọn** không phải thuộc tính cố định của cả service. Inventory có thể bắt buộc cho hành động “xác nhận mua hàng”, nhưng không bắt buộc khi người dùng chỉ xem lại hóa đơn đã tạo. Cần phân loại theo từng **operation** và mỗi cấp chất lượng dịch vụ.
+**Mandatory vs. optional** is not a fixed property of an entire service. Inventory may be mandatory for "confirm purchase" yet optional when viewing an already finalized invoice. Classify dependencies per **operation** and service-quality tier.
 
-Một bảng dependency nên thể hiện:
+A dependency map should express:
 
 ```text
 Operation: POST /checkout
@@ -145,15 +145,15 @@ Operation: POST /checkout
 
 Operation: GET /orders/{id}
   -> Orders database      REQUIRED
-  -> Recommendations     NOT REQUIRED
-  -> Payment             NOT REQUIRED nếu trạng thái đã được lưu phù hợp
+  -> Recommendations      NOT REQUIRED
+  -> Payment              NOT REQUIRED if status already persisted properly
 ```
 
-Việc đánh dấu này giúp tránh một downstream tùy chọn trở thành điểm lỗi chung cho toàn bộ service.
+Explicit classification prevents an optional downstream from becoming a single point of failure for the entire service.
 
-## 6. Phụ thuộc trực tiếp và phụ thuộc bắc cầu
+## 6. Direct and Transitive Dependencies
 
-Trong hệ thống phân tán, team sở hữu Orders có thể chỉ biết Orders gọi Payments, nhưng Payments còn gọi Risk Service và một external provider:
+In distributed systems, the Orders team may know Orders calls Payments, unaware that Payments calls Risk Service and an external processor:
 
 ```text
 Checkout → Orders → Payments → Risk
@@ -161,38 +161,38 @@ Checkout → Orders → Payments → Risk
                            +→ External Processor
 ```
 
-Nếu Risk lỗi, Payment timeout; Orders timeout; Checkout báo lỗi. Đây là **transitive dependency** (phụ thuộc bắc cầu). Mức ảnh hưởng ở upstream có thể lớn hơn vẻ ngoài của một sơ đồ gọi trực tiếp.
+If Risk fails, Payment times out; Orders times out; Checkout fails. This is a **transitive dependency**. Upstream blast radius can exceed what direct call graphs suggest.
 
-Khi vẽ đồ thị phụ thuộc:
-1. Ghi lại edge service-to-service thực tế từ traces/traffic, không chỉ đọc source và cấu hình.
-2. Gắn operation và lý do mỗi edge là bắt buộc hay tùy chọn.
-3. Ghi đồng bộ/bất đồng bộ, timeout, retry, deadline và circuit breaker.
-4. Ghi owner, SLO, change/deprecation policy của endpoint/topic.
-5. Ghi nguồn dữ liệu, quyền truy cập và shared infrastructure.
-6. Chỉ ra **shared failure domain**: các service khác nhau nhưng dùng cùng cluster, availability zone, node pool, broker hoặc secret issuer.
+When mapping dependencies:
+1. Capture real service-to-service edges from live traces/traffic, not just source code or configs.
+2. Tag operations and explain why each edge is mandatory or optional.
+3. Record sync/async mode, timeouts, retries, deadlines, and circuit breakers.
+4. Record owners, SLOs, and endpoint/topic change/deprecation policies.
+5. Document data stores, access permissions, and shared infrastructure.
+6. Highlight **shared failure domains**: distinct services sharing a cluster, availability zone, node pool, broker, or secret issuer.
 
-Sơ đồ topology cần được cập nhật từ telemetry và service catalog. Một dependency đã không còn trong code chính vẫn có thể hiện diện trong scheduled job hoặc luồng xử lý lỗi.
+Keep topology maps updated from telemetry and service catalogs. A dependency deleted from main handlers may still lurk inside scheduled jobs or error-recovery paths.
 
-## 7. Hệ quả lên độ sẵn sàng của đường nghiệp vụ
+## 7. Impact on End-to-End Business Availability
 
-Giả sử một yêu cầu bắt buộc ba dịch vụ hoạt động nối tiếp và giả định xác suất sẵn sàng độc lập, mỗi dịch vụ đều có availability 99,9% trong cùng phạm vi đo. Khả năng cả ba cùng sẵn sàng tại một thời điểm là:
+Suppose a request requires three sequential services, assuming independent availability probabilities of 99.9% each over the same window. The chance all three are up simultaneously is:
 
 ```text
-P(success) = 0,999 × 0,999 × 0,999
-           ≈ 0,997003 = 99,7003%
+P(success) = 0.999 × 0.999 × 0.999
+           ≈ 0.997003 = 99.7003%
 ```
 
-Ví dụ chỉ minh họa phép nhân **khi các sự kiện độc lập**; thực tế có thể có lỗi chung (DNS, network, identity, cloud region) khiến giả định độc lập không đúng. Ngoài ra, khả năng hoàn thành yêu cầu còn phụ thuộc latency, retry, fallback, thiết kế giao dịch và định nghĩa success.
+This illustrates multiplication **only under independence**; in reality, correlated faults (DNS, networking, identity, cloud regions) invalidate strict independence. Request completion also depends on latency, retries, fallbacks, transaction design, and success definitions.
 
-Kết luận quan trọng không phải con số cụ thể mà là: **một user journey đồng bộ bắt buộc nhiều thành phần có thể có độ sẵn sàng thấp hơn từng thành phần riêng lẻ**.
+The key takeaway is not the exact number, but the principle: **a synchronous user journey requiring multiple mandatory components can have lower availability than any individual component**.
 
-Nếu Recommendations là tùy chọn và bị lỗi, trang sản phẩm vẫn có thể tải. Nhưng nếu Checkout bắt buộc có tồn kho và thanh toán, sự cố ở một trong hai có thể làm hành trình checkout thất bại hoặc chuyển vào trạng thái pending.
+If Recommendations is optional and fails, product pages still load. Yet if Checkout requires both inventory and payment, a failure in either fails checkout or shifts it into a pending state.
 
-Do đó cần định nghĩa SLO cho **user journey** (tạo đơn thành công, hoàn tất thanh toán đúng, truy xuất trạng thái đơn) song song với SLO theo service.
+Therefore, define SLOs for **user journeys** (order creation, payment completion, order status lookup) alongside per-service SLOs.
 
-## 8. Tương thích phiên bản mới là điều kiện của triển khai độc lập
+## 8. Version Compatibility Is a Prerequisite for Independent Deployment
 
-Khi Orders triển khai phiên bản mới, những phiên bản khác có thể vẫn đang chạy trong hàng giờ hoặc hàng ngày:
+When Orders deploys a new version, peer versions stay running for hours or days:
 
 ```text
 Time T0:
@@ -208,22 +208,22 @@ Time T3:
   Orders v2 → Inventory v2 → Payment v2
 ```
 
-Nếu Orders v2 chỉ hoạt động với Inventory v2, ở thời điểm T1 người dùng sẽ gặp lỗi. Mẫu “đổi mọi service cùng một lúc” loại bỏ mục tiêu độc lập và rất khó rollback khi rollout từng phần.
+If Orders v2 works only with Inventory v2, users suffer errors at T1. "Upgrade every service together" destroys independence and makes partial rollbacks risky.
 
-Một **compatibility matrix** có thể mô tả:
+A **compatibility matrix** specifies:
 
-| Consumer | Provider | Hành vi bắt buộc |
+| Consumer | Provider | Required Behavior |
 | --- | --- | --- |
-| Orders v1 | Inventory v1 | Đang hỗ trợ |
-| Orders v2 | Inventory v1 | Phải hoạt động trong migration, nếu yêu cầu deploy Orders trước |
-| Orders v1 | Inventory v2 | Phải hoạt động nếu provider deploy trước |
-| Orders v2 | Inventory v2 | Hành vi mục tiêu |
+| Orders v1 | Inventory v1 | Currently supported |
+| Orders v2 | Inventory v1 | Must work during migration if Orders can deploy first |
+| Orders v1 | Inventory v2 | Must work if provider deploys first |
+| Orders v2 | Inventory v2 | Target behavior |
 
-Không phải mọi tổ hợp version lịch sử đều phải được hỗ trợ vô hạn. Tổ chức cần chính sách **support window**: những version có thể đồng thời tồn tại, contract nào có thể bị deprecate và khi nào thực sự an toàn để remove field/endpoint.
+You do not need to support every historical version forever. Establish a **support window** policy: which versions coexist, which contracts enter deprecation, and when fields/endpoints can safely be removed.
 
-### Ví dụ đổi response HTTP
+### Example HTTP Response Evolution
 
-Inventory v1 trả:
+Inventory v1 returns:
 
 ```json
 {
@@ -232,7 +232,7 @@ Inventory v1 trả:
 }
 ```
 
-Inventory v2 muốn thêm `reserved`:
+Inventory v2 wants to add `reserved`:
 
 ```json
 {
@@ -242,22 +242,22 @@ Inventory v2 muốn thêm `reserved`:
 }
 ```
 
-Thêm field optional thường dễ tương thích hơn đổi kiểu của `available` hoặc xóa field cũ, nhưng phải kiểm tra policy deserialization của consumer. Một consumer cấu hình từ chối unknown properties có thể hỏng ngay cả khi thêm field.
+Adding optional fields is generally safer than changing `available`'s type or dropping existing fields, though you must check consumer deserialization policies. Consumers configured to reject unknown properties break even on additive fields.
 
-Để deploy độc lập, contract tests phải bảo vệ **những consumer version còn được hỗ trợ**, không chỉ version mới nhất trong Git.
+To preserve independent deployment, contract tests must guard **all currently supported consumer versions**, not just HEAD in Git.
 
-## 9. Expand–migrate–contract khi thay API hoặc event
+## 9. Expand–Migrate–Contract for APIs and Events
 
-Quy trình thay hợp đồng an toàn:
+Safe contract evolution workflow:
 
-1. **Expand:** provider thêm cách hiểu hoặc định dạng mới trong khi vẫn hỗ trợ định dạng cũ.
-2. **Verify:** consumer/provider contract tests xác nhận tổ hợp phiên bản dự kiến cùng tồn tại.
-3. **Migrate consumers:** deploy consumer mới, sử dụng khả năng mới nhưng xử lý được dữ liệu cũ trong khoảng chuyển tiếp.
-4. **Switch producer:** bắt đầu phát định dạng/giá trị mới khi những consumer cần thiết đã sẵn sàng.
-5. **Observe:** đo tỷ lệ sử dụng đường cũ, kiểm tra backlog/message còn nằm trong broker.
-6. **Contract:** gỡ field/endpoint/schema cũ khi không còn consumer cần nó và đủ điều kiện dữ liệu lịch sử.
+1. **Expand:** provider supports the new format/semantics while preserving the old format.
+2. **Verify:** consumer/provider contract tests confirm expected coexisting combinations pass.
+3. **Migrate consumers:** deploy updated consumers capable of using new features while tolerating old data during transition.
+4. **Switch producer:** start emitting new formats/values once required consumers are ready.
+5. **Observe:** track legacy path usage and check broker backlogs/retained messages.
+6. **Contract:** drop old fields/endpoints/schemas once zero consumers rely on them and retention windows clear.
 
-Ví dụ Payments thêm trạng thái `PENDING_REVIEW` vào event. Nếu Orders chưa biết trạng thái này, producer không nên phát nó ngay cho toàn hệ thống sau khi merge source. Có thể deploy consumer hỗ trợ trạng thái mới trước; sau đó bật phát trạng thái mới bằng feature flag với owner và thời hạn rõ.
+For example, Payments adds `PENDING_REVIEW` to an event enum. Until Orders recognizes it, the producer should not emit it broadly right upon code merge. Deploy consumers supporting the new state first, then enable emission via a feature flag with an explicit owner and sunset date.
 
 ```text
 Provider supports OLD + NEW
@@ -275,491 +275,491 @@ Historical messages / old deployments drained
 Provider stops supporting OLD
 ```
 
-Mỗi bước là một thay đổi riêng có điều kiện tiến tiếp và rollback phù hợp. **Một commit code duy nhất không làm các phiên bản đã triển khai đổi đồng thời.**
+Each phase is a separate change with clear promotion and rollback criteria. **A single code commit does not switch deployed versions everywhere simultaneously.**
 
-## 10. Phụ thuộc dữ liệu: sở hữu database không đồng nghĩa không cần dữ liệu từ nơi khác
+## 10. Data Dependencies: Owning a Database Does Not Mean Needing No Data from Elsewhere
 
-Một đặc tính quan trọng của microservices là dịch vụ có **quyền sở hữu dữ liệu** và không để service khác tùy ý đọc/ghi schema nội bộ. Nhưng khi Orders cần trạng thái thanh toán từ Payments, Orders vẫn có phụ thuộc nghiệp vụ vào thông tin của Payments.
+A core microservices principle is **data ownership**: preventing other services from reading or writing internal schemas directly. Still, when Orders needs payment status from Payments, Orders has a business dependency on Payments' data.
 
-Các cách trao đổi:
-- API đồng bộ: Orders hỏi Payment khi cần; dữ liệu mới nhưng tăng phụ thuộc availability và latency.
-- Sự kiện bất đồng bộ: Payments phát `PaymentAuthorized`, Orders duy trì local projection; giảm phụ thuộc đồng bộ nhưng chấp nhận eventual consistency.
-- Query model/read projection: cập nhật dữ liệu phục vụ đọc từ events hoặc change feed có hợp đồng.
-- Workflow/Saga: quản lý chuỗi thao tác phân tán bằng state transitions và compensation thay vì transaction chung kéo dài qua nhiều service.
+Integration patterns:
+- Synchronous API: Orders queries Payment on demand; data is fresh, yet availability and latency coupling increase.
+- Asynchronous events: Payments emits `PaymentAuthorized`, Orders maintains a local projection; reduces synchronous coupling while accepting eventual consistency.
+- Query models/read projections: maintain read views from contracted events or change feeds.
+- Workflows/Sagas: coordinate distributed steps via state transitions and compensations instead of spanning distributed ACID locks.
 
-**Tránh shared database tables như API ngầm.** Khi Orders và Payments cùng truy cập trực tiếp một bảng, thay schema có thể buộc release lockstep và làm độc lập triển khai trở nên giả tạo. Chia database theo service không nhất thiết luôn cần hạ tầng DB vật lý riêng, nhưng ownership của schema và quyền đọc/ghi cần rõ ràng.
+**Avoid shared database tables acting as hidden APIs.** When Orders and Payments query the same table directly, schema edits force lockstep releases and turn independent deployment into an illusion. Service-owned data does not always require separate physical DB servers, yet schema ownership and read/write boundaries must be strictly enforced.
 
-### Schema migration phải hỗ trợ phiên bản cũ
+### Schema Migrations Must Support Older Versions
 
-Giả sử Orders v2 muốn đổi `customer_name` thành `buyer_display_name`:
+Suppose Orders v2 renames `customer_name` to `buyer_display_name`:
 
 ```text
-Release A: thêm buyer_display_name (nullable / có default phù hợp)
-Release B: ứng dụng ghi cả hai hoặc cung cấp compatibility layer
-Release C: backfill và deploy reader mới
-Release D: xác nhận không còn consumer đọc customer_name
-Release E: bỏ cột cũ trong change riêng
+Release A: add buyer_display_name (nullable or safe default)
+Release B: app writes both or provides a compatibility layer
+Release C: backfill and deploy new readers
+Release D: confirm zero consumers still read customer_name
+Release E: drop old column in a separate change
 ```
 
-Thứ tự và khả năng dual-write phụ thuộc schema, transaction, lượng dữ liệu và cơ chế migration. Không xóa cột cũ trong cùng release với code mới nếu instances v1 vẫn đang chạy hoặc rollback v1 vẫn là phương án khôi phục.
+Exact ordering and dual-write mechanics depend on schema constraints, transactions, data size, and migration tooling. Never drop an old column in the same release as new code while v1 instances remain running or v1 rollback stays open.
 
-Tương tự, migration làm data không tương thích ngược có thể khiến **rollback artifact độc lập** trở thành không an toàn. Vì vậy independent deployment luôn cần xét vòng đời dữ liệu.
+Likewise, backward-incompatible data migrations can render **independent artifact rollback** unsafe. Thus independent deployment always encompasses data lifecycles.
 
-## 11. Phụ thuộc bất đồng bộ vẫn là phụ thuộc
+## 11. Asynchronous Dependencies Are Still Dependencies
 
-Chuyển HTTP đồng bộ thành Kafka/RabbitMQ không xóa sự phụ thuộc; nó thay hình thức và thời điểm ảnh hưởng.
+Replacing synchronous HTTP with Kafka or RabbitMQ does not eliminate dependency; it alters its shape and timing.
 
 ```text
 Order Service  --->  Broker  --->  Payment Consumer
       |                             |
       v                             v
-  Lưu order                  Xử lý payment
+  Save order                 Process payment
       |
       v
-  Trạng thái PENDING, sau đó CONFIRMED/FAILED
+Status PENDING, later CONFIRMED/FAILED
 ```
 
-Khi Payment Consumer bị lỗi:
-- Order API có thể vẫn nhận request mới và trả `PENDING` theo hợp đồng.
-- Broker backlog tăng và thời gian hoàn tất nghiệp vụ kéo dài.
-- Người dùng chưa thể coi đơn đã thanh toán.
-- Consumer hồi phục có thể nhận lại thông điệp trùng.
-- Nếu queue retention đầy/hết hạn hoặc DLQ không được xử lý, có thể mất tiến trình nghiệp vụ.
+When Payment Consumer fails:
+- Order API may still accept requests and return `PENDING` per contract.
+- Broker backlogs climb and business completion slows down.
+- Users cannot yet treat the order as paid.
+- On recovery, consumers may receive duplicate redeliveries.
+- If retention fills/expires or DLQs go unhandled, business progress can stall or drop.
 
-Vậy nên “asynchronous decoupling” thường mang nghĩa **giảm coupling thời gian cho request path**, chứ không phải miễn yêu cầu về kết quả nghiệp vụ.
+Thus "asynchronous decoupling" mainly means **temporal decoupling on the request path**, not immunity from business outcomes.
 
-Muốn vận hành an toàn cần:
-1. Durable messaging, acknowledgment và retention đủ cho nhu cầu.
-2. Transactional outbox hoặc cơ chế tương đương nếu phải đảm bảo thao tác ghi DB và phát event không bị lệch không kiểm soát.
-3. Consumer idempotent, operation ID, xử lý duplicate delivery.
-4. Retry có giới hạn, backoff và dead-letter handling.
-5. Kiểm soát backlog, consumer lag, age của message và thời gian hoàn tất workflow.
-6. Reconciliation cho trạng thái pending quá hạn.
-7. Contract/versioning cho event lịch sử và consumer cũ.
+Safe async operation requires:
+1. Durable messaging, acknowledgements, and adequate retention.
+2. Transactional outboxes or equivalents to keep DB writes and event emissions consistent.
+3. Idempotent consumers, operation IDs, and duplicate handling.
+4. Bounded retries, backoff, and dead-letter handling.
+5. Monitoring backlogs, consumer lag, message age, and workflow completion times.
+6. Reconciliation for overdue pending states.
+7. Contract/versioning for historical events and older consumers.
 
-Service có thể tự deploy trong khi vẫn yêu cầu broker, consumer và quy trình xử lý bất đồng bộ để hoàn tất nghĩa vụ nghiệp vụ.
+A service can deploy on its own while still depending on brokers, consumers, and async pipelines to fulfill business obligations.
 
-## 12. Tách “hard dependency” và “soft dependency” theo operation
+## 12. Separating "Hard" and "Soft" Dependencies per Operation
 
-**Hard dependency** là thành phần bắt buộc để thực hiện một chức năng đúng hợp đồng. **Soft dependency** là thành phần có thể lỗi mà chức năng vẫn cung cấp kết quả chấp nhận được.
+A **hard dependency** is mandatory to complete an operation per its contract. A **soft dependency** can fail while the operation still delivers an acceptable outcome.
 
-Ví dụ API xem đơn hàng:
+Example order-view API:
 
 ```text
 GET /orders/83
    |
    +-- Orders DB: REQUIRED
    |
-   +-- Customer Profile service: OPTIONAL nếu có snapshot được phép
+   +-- Customer Profile service: OPTIONAL if permitted snapshot exists
    |
    +-- Recommendations: OPTIONAL
    |
-   +-- Audit: chính sách ghi log có thể là bắt buộc cho hành động nhạy cảm
+   +-- Audit: logging policy may be mandatory for sensitive actions
 ```
 
-Một hành vi suy giảm có chủ đích:
-- Recommendations lỗi → bỏ gợi ý, giữ thông tin đơn.
-- Profile chậm → hiển thị tên đã lưu trong order nếu contract cho phép.
-- DB Orders lỗi → không thể trả order chính xác nếu không có cache hợp lệ.
-- IdP không truy cập được → token JWT vẫn có thể kiểm tra cục bộ nếu thiết kế dùng public key được cache, nhưng chính sách thu hồi và thời hạn token phải được xử lý đúng.
-- Payment bị timeout → không tự ý báo “thất bại, chưa trừ tiền”; có thể trả `PENDING_RECONCILIATION` rồi truy vấn kết quả.
+Intentional degradation behaviors:
+- Recommendations fails → omit recommendations, return order details.
+- Profile is slow → display cached customer name stored on the order if contract permits.
+- Orders DB fails → cannot serve accurate order unless a valid cache policy covers it.
+- IdP unreachable → JWTs can still validate locally using cached public keys, provided revocation and token expiration rules remain respected.
+- Payment times out → never falsely report "failed, not charged"; enter `PENDING_RECONCILIATION` and query actual status.
 
-Không dùng fallback bằng cách **đưa ra dữ liệu giả như dữ liệu thật**. Ví dụ tồn kho không xác định không thể mặc định bằng “còn hàng” nếu hệ thống sẽ chấp nhận thanh toán và bán vượt tồn.
+Never fall back by **presenting fabricated data as real**. Unknown stock cannot safely default to "in stock" if checkout proceeds to charge and oversell.
 
-Bảng quyết định nên gắn với SLO và nghiệp vụ, không chỉ lỗi HTTP.
+Decision matrices must align with SLOs and business invariants, not just HTTP status codes.
 
-## 13. Bảo vệ vòng lỗi: timeout, retry budget, circuit breaker và bulkhead
+## 13. Preventing Cascading Failures: Timeouts, Retry Budgets, Circuit Breakers, and Bulkheads
 
-Một runtime dependency lỗi có thể tạo sự cố dây chuyền nếu các upstream chờ vô hạn hoặc retry lồng nhau.
+One slow runtime dependency can trigger cascading outages if upstreams wait indefinitely or nest retries.
 
 ```text
-Payment chậm
+Payment slows down
     |
     v
-Checkout timeout / retry
+Checkout times out / retries
     |
     v
-Payment bị gọi nhiều hơn
+Payment receives even higher load
     |
     v
-Thread/connection pool cạn
+Thread/connection pools exhaust
     |
     v
-Orders và Gateway cũng chậm
+Orders and Gateway slow down too
 ```
 
-Các cơ chế cốt lõi:
+Core protections:
 
-| Cơ chế | Bài toán giải quyết |
+| Mechanism | Problem Solved |
 | --- | --- |
-| Timeout từng lần gọi | Không chờ một downstream quá lâu |
-| Deadline end-to-end | Không cho các tầng tự bắt đầu lại đồng hồ và giữ công việc quá thời gian còn hữu ích |
-| Bounded retries + jitter | Chỉ thử lại lỗi thoáng qua với độ trễ phân tán |
-| Retry budget | Giới hạn tổng lưu lượng bổ sung do retry |
-| Circuit breaker | Ngừng gọi tạm thời khi phụ thuộc lỗi nặng, kiểm tra phục hồi có giới hạn |
-| Bulkhead / concurrency limit | Một dependency chậm không chiếm hết thread/connection của mọi chức năng |
-| Load shedding | Từ chối sớm request khi quá tải thay vì xếp hàng không giới hạn |
-| Idempotency | Lặp yêu cầu không nhân đôi tác dụng phụ nghiệp vụ |
-| Cache/fallback đúng hợp đồng | Duy trì một phần chức năng khi dependency không sẵn sàng |
+| Per-call timeout | Avoid waiting too long on one downstream |
+| End-to-end deadline | Prevent layers from resetting timers and doing useless expired work |
+| Bounded retries + jitter | Retry only transient faults with spread delays |
+| Retry budget | Cap total extra traffic generated by retries |
+| Circuit breaker | Fail fast on degraded dependencies and probe recovery carefully |
+| Bulkhead / concurrency cap | Prevent one slow dependency from starving all threads/connections |
+| Load shedding | Reject excess load early instead of queueing unboundedly |
+| Idempotency | Ensure repeated requests never duplicate business side effects |
+| Contracted cache/fallback | Preserve partial capability when dependencies degrade |
 
-Với luồng Gateway → Orders → Payments, nếu cả ba tầng đều tối đa ba attempts thì một request có thể tạo tới `3 × 3 × 3 = 27` lời gọi tại điểm cuối trong kịch bản mọi lần đều thất bại và có retry lồng nhau. Cần chỉ rõ chủ sở hữu retry, max attempts, budget và deadline; không bật retry mặc định vô thức ở gateway, SDK và service cùng lúc.
+In a `Gateway → Orders → Payments` chain, if every layer retries up to 3 attempts, one failing user request can generate `3 × 3 × 3 = 27` calls at the leaf under nested retries. Assign clear retry ownership, max attempts, budgets, and deadlines—never blindly stack default retries across gateways, SDKs, and services.
 
-Khi một dependency là bắt buộc, các cơ chế bảo vệ không biến nó thành tùy chọn; chúng chỉ giữ **phạm vi lỗi và mức tiêu hao tài nguyên** trong giới hạn dự kiến.
+When a dependency is mandatory, these safeguards do not turn it optional; they keep **failure blast radius and resource burn** bounded.
 
-## 14. Phụ thuộc hạ tầng chung và shared failure domain
+## 14. Shared Infrastructure Dependencies and Failure Domains
 
-Các service khác nhau có thể triển khai độc lập nhưng dùng chung:
-- Kubernetes cluster, node pool, availability zone hoặc region.
-- DNS resolver, service discovery, ingress, API Gateway.
-- Service mesh control plane, certificate authority, trust bundle.
-- Identity Provider, token verifier, Secret Manager.
-- Database/broker cluster, connection gateway, NAT hoặc egress proxy.
-- Object storage, registry artifact hoặc cấu hình điều phối.
-- Monitoring/alerting và hệ thống incident communication.
+Independently deployed services often share:
+- Kubernetes clusters, node pools, availability zones, or regions.
+- DNS resolvers, service discovery, ingress, API Gateways.
+- Service mesh control planes, certificate authorities, trust bundles.
+- Identity Providers, token verifiers, Secret Managers.
+- Database/broker clusters, connection gateways, NAT or egress proxies.
+- Object storage, artifact registries, or orchestration configs.
+- Monitoring/alerting and incident communication platforms.
 
-Ví dụ Payments và Orders chạy trên hai Deployment riêng nhưng cùng node pool. Khi node pool hết tài nguyên, cả hai có thể mất năng lực phục vụ. Việc deploy riêng không tạo **resource isolation** nếu CPU/memory, connection limits hoặc quota dùng chung không được phân bổ hợp lý.
+For instance, Payments and Orders run as separate Deployments on the same node pool. If the node pool runs out of capacity, both lose serving capacity. Separate deployments do not create **resource isolation** unless CPU/memory, connection limits, and shared quotas are explicitly bounded.
 
-Không phải control plane outage nào cũng làm data plane dừng ngay. Ví dụ một số workload vẫn phục vụ request với cấu hình đã có khi Kubernetes API tạm không truy cập được; tuy vậy deploy/scale/renew cert có thể bị gián đoạn. Hành vi thật phụ thuộc công nghệ và cấu hình, cần được thử nghiệm và ghi nhận.
+Control plane outages do not always halt the data plane immediately. Some workloads keep serving requests with cached configs when the Kubernetes API blips, though deploys, scaling, and certificate renewals stall. Actual behavior depends on your stack and configuration—test and document it.
 
-Một bản đồ failure domain nên gắn:
+A failure-domain map should link:
 - Service → compute cluster/node pool/region.
 - Service → network/DNS/ingress.
 - Service → database/broker/secret issuer.
-- Critical journey → tập các dependency bắt buộc.
-- On-call owner và runbook cho từng thành phần chung.
+- Critical user journey → mandatory dependency set.
+- On-call owner and runbook for every shared component.
 
-**Dịch vụ khác nhau trong sơ đồ logic không bảo đảm chúng tách failure domain về vật lý.**
+**Separate boxes on a logical diagram do not guarantee physically isolated failure domains.**
 
-## 15. Bảo mật cũng tạo ranh giới phụ thuộc vận hành
+## 15. Security Also Establishes Operational Dependency Boundaries
 
-Một service có thể cần:
-- Access token hợp lệ cho API của nó.
-- Chứng chỉ mTLS để gọi downstream.
-- IAM role để lấy secret hoặc gọi database.
-- Key rotation/JWKS cập nhật từ hệ thống định danh.
-- Chính sách mạng cho phép route đúng giữa service.
+A service may require:
+- Valid access tokens for incoming API calls.
+- mTLS certificates to call downstreams.
+- IAM roles to fetch secrets or connect to databases.
+- Updated key rotations/JWKS from the identity system.
+- Network policies permitting valid service-to-service routes.
 
-Nếu certificate của service hết hạn, image đang chạy có thể không còn kết nối được. Nếu IdP đổi signing key trước khi các resource server cập nhật public key, request có thể bị 401 hàng loạt. Nếu Secret Manager tạm unavailable trong lúc instance restart, ứng dụng có thể không nạp được credential dù các instance cũ vẫn đang phục vụ.
+If certificates expire, running images stop communicating. If an IdP rotates signing keys before resource servers refresh public keys, requests fail with mass 401s. If Secret Manager is temporarily down when an instance restarts, new instances fail to boot even while existing ones keep serving.
 
-Quy tắc:
-1. Service phải có identity và quyền tối thiểu của **workload** riêng.
-2. Phân biệt workload identity với quyền của user cuối.
-3. Mỗi resource service vẫn xác thực và phân quyền theo audience, scope, tenant/resource.
-4. Có kế hoạch rotation cert/secret với thời gian overlap hoặc cutover kiểm soát.
-5. Runbook nêu hành vi khi issuer, CA, secret store hoặc policy engine không sẵn sàng.
-6. Không “fix” sự cố phụ thuộc bằng cách tắt TLS verification hoặc bỏ authorization.
+Rules:
+1. Each service needs a dedicated **workload identity** with least privilege.
+2. Distinguish workload identity from end-user permissions.
+3. Every resource service must still validate and authorize by audience, scope, and tenant/resource.
+4. Plan cert/secret rotations with overlap windows or controlled cutovers.
+5. Maintain runbooks covering unavailable issuers, CAs, secret stores, or policy engines.
+6. Never "fix" dependency incidents by disabling TLS verification or authorization checks.
 
-Operational autonomy gồm khả năng quản lý và hồi phục các phụ thuộc bảo mật, không có nghĩa bỏ chúng khỏi đường yêu cầu.
+Operational autonomy includes managing and recovering security dependencies—never bypassing them.
 
-## 16. Deploy độc lập nhưng cần phối hợp phát hành contract
+## 16. Independent Deployment Still Requires Coordinated Contract Releases
 
-“Không cần deploy đồng thời” khác “không cần nói chuyện với nhóm khác”.
+"No simultaneous deployment required" does not mean "no communication across teams."
 
-Một thay đổi trong Orders có thể cần:
-- Thống nhất version mới của Payment API.
-- Provider hỗ trợ cả contract cũ/mới một thời gian.
-- Client SDK được publish có version.
-- Các consumer deploy theo thứ tự an toàn.
-- Mỗi team biết khi nào có thể gỡ đường cũ.
-- Một test liên service hoặc synthetic journey xác nhận tích hợp.
+A change in Orders may require:
+- Agreeing on a new Payment API version.
+- Provider supporting both old and new contracts temporarily.
+- Publishing versioned client SDKs.
+- Consumers deploying in safe order.
+- Teams knowing when legacy paths can safely retire.
+- Cross-service integration tests or synthetic journeys confirming end-to-end compatibility.
 
-Ví dụ release phối hợp:
-
-```text
-Thay đổi: Payment thêm response field authorizationRef
-
-1) Payment mở rộng response, giữ field cũ
-2) Provider contract verification PASS
-3) Orders deploy bản có khả năng đọc authorizationRef
-4) Orders bắt đầu sử dụng field mới khi đã nhận đủ
-5) Theo dõi error và phiên bản consumer
-6) Xóa compatibility path cũ sau khi đã chuyển xong
-```
-
-Có thể triển khai từng service riêng lẻ trong từng bước, nhưng **lộ trình release** vẫn là công việc liên nhóm. Đó là sự phối hợp chủ động giúp giữ độc lập về thời điểm triển khai.
-
-Nếu nhóm phải phát hành đồng thời mỗi tuần chỉ để sửa DTO hoặc shared database table, đó là dấu hiệu coupling cần điều tra, không phải đặc điểm hiển nhiên không thể tránh của microservices.
-
-## 17. Phụ thuộc vào môi trường triển khai và pipeline
-
-Dù mỗi service có CI/CD riêng, deployment vẫn có thể bị chặn bởi một phụ thuộc chung:
-- Container registry mất kết nối.
-- Runner hoặc signing service không hoạt động.
-- Shared Helm chart hoặc GitOps controller lỗi.
-- Namespace quota không cho tạo pod mới.
-- Schema migration job chưa xong.
-- Feature flag service hoặc config source chưa cung cấp phiên bản mong đợi.
-- Admission webhook từ chối manifest vì policy thay đổi.
-
-Các yếu tố này là **deployment-time dependencies**, khác với **request-time dependencies** nhưng đều ảnh hưởng khả năng phát hành.
-
-Một pipeline tốt nên:
-- Build artifact immutable và có provenance.
-- Kiểm tra contract/migration compatibility trước deploy.
-- Dùng canary/rolling rollout và readiness đúng nghiệp vụ.
-- Có timeout/rollback gate khi hạ tầng không phản hồi.
-- Không rebuild tất cả service khi chỉ một service thay đổi, trừ trường hợp dependency graph yêu cầu.
-- Không đánh dấu “deploy thành công” chỉ vì controller đã chấp nhận manifest; cần kiểm tra rollout và tín hiệu hệ thống.
-- Giữ audit về service version, image digest, config version và database schema state.
-
-Independent deployment có nghĩa **không buộc triển khai đồng thời các service khác**; nó không miễn việc chờ infrastructure hoặc kiểm tra an toàn trước release.
-
-## 18. Readiness, liveness và trạng thái nghiệp vụ
-
-Một service cần phân biệt ba loại tín hiệu:
-
-**Liveness:** tiến trình còn sống hay rơi vào trạng thái cần restart? Không nên làm liveness phụ thuộc quá sâu vào mọi downstream, vì một outage nhỏ có thể gây vòng restart đồng loạt.
-
-**Readiness:** instance có thể nhận request mới một cách an toàn không? Khi service hoàn toàn không thể đáp ứng chức năng cốt lõi, readiness có thể phản ánh điều đó. Nhưng nếu readiness buộc mọi dependency tùy chọn phải khỏe, sự cố một service phụ sẽ làm rút toàn bộ instance khỏi load balancer.
-
-**Business/SLI health:** user journey có hoàn tất trong giới hạn thời gian và kết quả mong đợi không? Đây là nơi cần đo theo operation: checkout, xem đơn, hoàn tiền, tra cứu lịch sử.
-
-Ví dụ:
+Example coordinated release:
 
 ```text
-GET /actuator/health/liveness  → process sống
-GET /actuator/health/readiness → instance sẵn sàng nhận lưu lượng
-Synthetic checkout journey   → kiểm tra tích hợp nghiệp vụ có kiểm soát
+Change: Payment adds response field authorizationRef
+
+1) Payment expands response while retaining legacy fields
+2) Provider contract verification PASSES
+3) Orders deploys code capable of reading authorizationRef
+4) Orders begins using the new field once safely adopted
+5) Monitor errors and active consumer versions
+6) Remove legacy compatibility path after migration completes
 ```
 
-Các endpoint trên là cách đặt tên quen thuộc trong hệ Spring Boot với actuator/probes khi đã cấu hình; mapping thực tế có thể khác. Không nhúng thanh toán thực hoặc hành động gây side effect lớn vào một health probe được gọi liên tục.
+Each step deploys independently, yet the **release roadmap** remains cross-team work. Proactive coordination is precisely what preserves deploy-time independence.
 
-SLO theo nghiệp vụ phải được quan sát độc lập với `Running`/`Ready` của pod.
+If teams must deploy together every week just to change DTOs or shared database tables, investigate that coupling—it is a design smell, not an unavoidable price of microservices.
 
-## 19. Một ma trận dependency cho vận hành
+## 17. Deployment-Time and Pipeline Dependencies
 
-Ví dụ bảng trách nhiệm cho Order Service:
+Even with isolated CI/CD pipelines, deployments can be blocked by shared infrastructure:
+- Container registry unreachable.
+- Build runners or artifact signing services down.
+- Shared Helm charts or GitOps controllers broken.
+- Namespace quotas blocking new Pods.
+- Incomplete schema migration jobs.
+- Feature flag services or config stores missing expected versions.
+- Admission webhooks rejecting manifests after policy updates.
 
-| Operation | Dependency | Bắt buộc? | Timeout/failure behavior | Owner |
+These are **deployment-time dependencies**—distinct from **request-time dependencies**, yet equally capable of halting releases.
+
+Strong pipelines should:
+- Build immutable artifacts with provenance.
+- Validate contract/migration compatibility pre-deploy.
+- Use canary/rolling rollouts and business-aware readiness.
+- Enforce timeout/rollback gates when infrastructure stalls.
+- Avoid rebuilding every service when only one changed unless dependency graphs demand it.
+- Never declare "deploy succeeded" merely because a controller accepted manifests; verify rollout progression and live health signals.
+- Audit service versions, image digests, config versions, and database schema states.
+
+Independent deployment means **not forcing peer services to deploy at the same time**; it does not skip infrastructure readiness or pre-release safety checks.
+
+## 18. Readiness, Liveness, and Business Health
+
+Services must separate three signal levels:
+
+**Liveness:** is the process healthy or stuck requiring a restart? Never tie liveness deeply to all downstreams, or a minor outage triggers fleet-wide restart loops.
+
+**Readiness:** can the instance safely receive new requests? If core capabilities are completely broken, readiness may reflect that—yet forcing every optional dependency into readiness pulls all healthy instances out of load balancers whenever a secondary service blips.
+
+**Business/SLI health:** do user journeys complete within expected latency and correctness bounds? Measure per operation: checkout, order view, refunds, history lookup.
+
+Example:
+
+```text
+GET /actuator/health/liveness  → process alive
+GET /actuator/health/readiness → instance ready for traffic
+Synthetic checkout journey     → controlled business-integration check
+```
+
+These paths follow common Spring Boot Actuator conventions when configured; actual mappings may vary. Never trigger real charges or heavy side effects inside continuously polled health probes.
+
+Track business SLOs separately from Pod `Running`/`Ready` states.
+
+## 19. An Operational Dependency Matrix
+
+Example ownership table for Order Service:
+
+| Operation | Dependency | Mandatory? | Timeout/Failure Behavior | Owner |
 | --- | --- | --- | --- | --- |
-| `POST /orders` | Orders DB | Có | Thất bại có kiểm soát; không nhận đơn giả | Orders |
-| `POST /checkout` | Inventory reserve | Có | Có deadline; thông báo không thể xác nhận nếu hết tồn/không rõ kết quả | Inventory |
-| `POST /checkout` | Payment authorization | Có theo contract | Pending/reconcile khi kết quả không xác định | Payments |
-| `GET /orders/{id}` | Orders DB | Có | Trả lỗi có ngữ nghĩa phù hợp | Orders |
-| `GET /orders/{id}` | Recommendations | Không | Bỏ recommendation, giữ order details | Recommendations |
-| `OrderPlaced` publish | Broker | Tùy workflow | Durable outbox hoặc error/pending theo thiết kế | Platform/Orders |
-| Service startup | Secret Manager | Theo cơ chế cấp secret | Dừng startup, retry có giới hạn hoặc cache credential còn hợp lệ theo policy | Platform |
-| Mọi request authenticated | Token validation | Có | Fail closed đúng chính sách; phân biệt JWKS cache hợp lệ với issuer outage | Identity |
+| `POST /orders` | Orders DB | Yes | Controlled failure; never confirm fake orders | Orders |
+| `POST /checkout` | Inventory reserve | Yes | Enforce deadline; report inability to confirm on stockout/unknown | Inventory |
+| `POST /checkout` | Payment authorization | Conditional per contract | Enter pending/reconcile on indeterminate outcomes | Payments |
+| `GET /orders/{id}` | Orders DB | Yes | Return semantically accurate error | Orders |
+| `GET /orders/{id}` | Recommendations | No | Omit recommendations, keep order details | Recommendations |
+| `OrderPlaced` publish | Broker | Workflow-dependent | Durable outbox or pending/error per design | Platform/Orders |
+| Service startup | Secret Manager | Per provisioning design | Halt startup, bounded retry, or use valid cached creds per policy | Platform |
+| All authenticated calls | Token validation | Yes | Fail closed per policy; separate cached JWKS from issuer outage | Identity |
 
-Các cột bổ sung có thể gồm SLO, version contract, retry budget, circuit breaker threshold, trace/metrics, phương án rollback, criticality và escalation.
+Optional extra columns: SLOs, contract versions, retry budgets, circuit breaker thresholds, trace/metric links, rollback plans, criticality, and escalation paths.
 
-Ma trận là tài liệu sống: dữ liệu thực tế từ distributed tracing và dependency registry giúp phát hiện những call ngoài bản đồ thiết kế.
+Keep this matrix living: real distributed traces and dependency registries routinely uncover calls omitted from design docs.
 
-## 20. Sự cố điển hình: service deploy riêng, nhưng hoạt động vẫn gãy
+## 20. Typical Incidents: Independently Deployed, Yet Operations Still Break
 
-### Tình huống A — Payments timeout trong checkout
+### Scenario A — Payments Time Out During Checkout
 
-Orders và Payments chạy hai pipeline riêng. Payment gateway bên ngoài chậm; Orders retry ba lần; Gateway cũng retry. Lưu lượng tăng, connection pool Orders bị giữ quá lâu.
+Orders and Payments run separate pipelines. An external payment gateway slows down; Orders retries three times; Gateway retries too. Under load spikes, Orders' connection pools exhaust.
 
-**Bài học:** deployment autonomy không tự ngăn cascading failure. Cần end-to-end deadline, bounded retry, breaker, backpressure và trạng thái không xác định được xử lý theo nghiệp vụ. Một số chức năng Orders như xem lịch sử đơn vẫn có thể phục vụ nếu tách resource pool/operation hợp lý.
+**Lesson:** deployment autonomy does not prevent cascading failures. Enforce end-to-end deadlines, bounded retries, breakers, backpressure, and business handling for indeterminate states. Isolating resource pools/operations lets read-only Order functions like history lookup stay online.
 
-### Tình huống B — Producer đổi enum event
+### Scenario B — Producer Changes Event Enum
 
-Inventory v2 phát event `StockStatus=RESERVED_PENDING`, Orders v1 chỉ hiểu `AVAILABLE` và `OUT_OF_STOCK`. Cả hai deploy độc lập, nhưng Orders consumer bị lỗi khi đọc event mới.
+Inventory v2 emits `StockStatus=RESERVED_PENDING`, while Orders v1 understands only `AVAILABLE` and `OUT_OF_STOCK`. Both deploy independently, yet Orders consumers crash parsing the new event.
 
-**Bài học:** event schema và semantics cần compatibility tests, chính sách unknown enum và rollout producer/consumer đúng thứ tự.
+**Lesson:** event schemas and semantics require compatibility tests, unknown-enum handling policies, and ordered producer/consumer rollouts.
 
-### Tình huống C — Shared DB migration
+### Scenario C — Shared DB Migration
 
-Orders v2 xóa cột `status_code`; Orders v1 còn đọc cột đó trong canary rollout. Pod cũ bị lỗi SQL.
+Orders v2 drops column `status_code` while Orders v1 still reads it during a canary rollout. Old Pods throw SQL errors.
 
-**Bài học:** database schema cũng có vòng đời version. Expand/contract giúp hỗ trợ mixed versions, independent deployment và rollback.
+**Lesson:** database schemas have versioned lifecycles. Expand/contract enables mixed versions, independent deployment, and safe rollbacks.
 
-### Tình huống D — Control plane gặp lỗi
+### Scenario D — Control Plane Fails
 
-Không thể deploy Payments do GitOps controller unavailable; Payments v1 vẫn phục vụ bình thường. Orders cần hotfix nhưng chart dùng chung lại phụ thuộc vào controller đó.
+Payments cannot deploy because the GitOps controller is unavailable, yet Payments v1 keeps serving normally. Orders needs a hotfix whose shared chart depends on that same controller.
 
-**Bài học:** phân biệt runtime availability của phiên bản hiện hành với khả năng deploy bản mới. Hai loại dependency phải có runbook riêng.
+**Lesson:** separate runtime availability of running versions from the ability to deploy new ones. Each dependency class needs its own runbook.
 
-### Tình huống E — Shared resource saturation
+### Scenario E — Shared Resource Saturation
 
-Orders và Reports nằm trên cùng DB cluster. Report query lớn làm cạn connection limit, khiến Orders không tạo được đơn dù không có request trực tiếp tới Reports.
+Orders and Reports share one DB cluster. A massive reporting query exhausts connection limits, blocking Orders from creating orders despite zero direct traffic to Reports.
 
-**Bài học:** phụ thuộc gián tiếp qua tài nguyên chung phải được giải quyết bằng quota, pool, workload isolation và capacity management.
+**Lesson:** indirect dependencies through shared resources require quotas, isolated pools, workload isolation, and capacity governance.
 
-### Tình huống F — IdP/JWKS rotation
+### Scenario F — IdP/JWKS Rotation
 
-Identity Provider phát token bằng key mới nhưng API chưa refresh key set. Gateway và service đồng loạt trả 401.
+The Identity Provider signs tokens with a new key before APIs refresh their key sets. Gateways and services return mass 401s.
 
-**Bài học:** secret/key/certificate distribution là phụ thuộc vận hành của toàn bộ chuỗi và cần rotation có overlap/kiểm thử.
+**Lesson:** secret/key/certificate distribution is a chain-wide operational dependency requiring overlapping rotations and testing.
 
-## 21. Kiểm thử độc lập triển khai và kiểm thử phụ thuộc vận hành
+## 21. Testing Independent Deployment vs. Testing Operational Dependencies
 
-Hai thuộc tính cần bộ bằng chứng khác nhau.
+These two properties require distinct verification suites.
 
-### 21.1 Kiểm thử khả năng triển khai độc lập
+### 21.1 Testing Independent Deployability
 
-- Build, test, package một service và publish image digest riêng.
-- Deploy Orders v2 trong khi Payments/Inventory giữ version đang chạy.
-- Kiểm tra consumer/provider contracts cho phiên bản mới và cũ cùng tồn tại.
-- Thử canary 10% traffic, quan sát lỗi rồi nâng dần; tỷ lệ chỉ là ví dụ.
-- Rollback Orders về v1 sau khi một số dữ liệu đã được ghi bởi v2; xác minh khả năng đọc và trạng thái.
-- Kiểm tra schema migration theo từng pha, không thay đổi phá vỡ ngay lúc deploy.
-- Xác minh không có pipeline ẩn tự deploy hàng loạt các service không liên quan.
+- Build, test, package one service, and publish its standalone image digest.
+- Deploy Orders v2 while keeping Payments/Inventory on current versions.
+- Run consumer/provider contract tests across coexisting old and new versions.
+- Canary 10% traffic, watch errors, then ramp (percentage is illustrative).
+- Roll back Orders to v1 after v2 wrote rows; verify readability and state consistency.
+- Verify phased schema migrations with zero breaking changes at deploy time.
+- Confirm no hidden pipeline triggers bulk redeployments of unrelated services.
 
-### 21.2 Kiểm thử phụ thuộc vận hành
+### 21.2 Testing Operational Dependencies
 
-- Tắt hoặc làm chậm dependency tùy chọn: response còn đủ dữ liệu cốt lõi không?
-- Tắt downstream bắt buộc: response có deadline, status và retry budget đúng không?
-- Mất DNS hoặc network tạm thời: client có xử lý lỗi, không tạo bão reconnect không?
-- Tạm ngưng broker: outbox/backlog, pending và reconciliation hoạt động thế nào?
-- Làm mất kết nối DB trong môi trường kiểm soát: pool/circuit breaker/saturation ra sao?
-- Renew certificate, xoay secret, thay JWKS trong khi pod cũ/mới cùng chạy.
-- Làm lỗi một availability zone/node pool để kiểm chứng shared failure domain khi điều kiện thử nghiệm cho phép.
-- Tăng tải ở một service dùng tài nguyên chung để đánh giá mức cách ly thực tế.
+- Disable or slow an optional dependency: do responses still carry core data?
+- Disable a mandatory downstream: do deadlines, status codes, and retry budgets hold?
+- Inject temporary DNS or network loss: do clients fail cleanly without reconnect storms?
+- Pause the broker: how do outboxes/backlogs, pending states, and reconciliation behave?
+- Drop DB connectivity in a controlled test: verify pools, circuit breakers, and saturation.
+- Rotate certificates, secrets, and JWKS while old and new Pods coexist.
+- Fail an availability zone/node pool where permitted to test shared failure domains.
+- Spike load on a co-tenant sharing infrastructure to measure real isolation.
 
-Test dưới điều kiện lỗi phải chạy trong môi trường được phép và có giới hạn rõ. Để tránh flaky, các assert bất đồng bộ cần chờ trạng thái có deadline, không tin vào khoảng ngủ cố định.
+Fault tests must run only in authorized environments with explicit blast-radius bounds. To avoid flaky async assertions, poll with deadlines rather than fixed sleeps.
 
-**Một bài test “Orders deploy thành công” không chứng minh “Orders vẫn phục vụ checkout khi Payment chết”.** Cần ghi mục tiêu của mỗi test trước khi chạy.
+**A test proving "Orders deploys cleanly" does not prove "Orders still handles checkout when Payment fails."** State the objective of each test before running it.
 
-## 22. Thiết kế observability theo user journey và dependency
+## 22. Designing Observability Around User Journeys and Dependencies
 
-Các chỉ số đáng theo dõi:
+Key metrics to track:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `service_deployment_version` hoặc image digest | Biết phiên bản đang chạy từng service |
-| `deployment_success_rate` | Khả năng rollout riêng thành công |
-| `request_success_rate` theo operation | Xác minh chức năng cốt lõi |
-| `request_duration_seconds` (p95/p99) | Đo độ trễ người dùng và dependency |
-| `downstream_error_rate` theo dependency | Xác định lỗi đến từ đâu |
-| `retry_attempts_total` | Phát hiện khuếch đại tải |
-| `circuit_breaker_state` | Biết dependency đang bị tạm ngắt |
-| `connection_pool_pending` | Phát hiện nghẽn tài nguyên |
-| `queue_lag` và `oldest_message_age` | Đánh giá backlog bất đồng bộ |
-| `business_workflow_pending_age` | Phát hiện giao dịch quá lâu chưa kết thúc |
-| `deployment_rollback_count` | Ghi nhận khả năng hồi phục sau release |
-| `contract_compatibility_failures` | Phát hiện vỡ hợp đồng trước/sau deploy |
+| `service_deployment_version` or image digest | Identifies running code per service |
+| `deployment_success_rate` | Tracks standalone rollout reliability |
+| `request_success_rate` by operation | Measures core capability health |
+| `request_duration_seconds` (p95/p99) | Tracks user and dependency latency |
+| `downstream_error_rate` by dependency | Pinpoints failure sources |
+| `retry_attempts_total` | Catches load amplification |
+| `circuit_breaker_state` | Shows tripped dependencies |
+| `connection_pool_pending` | Surfaces resource contention |
+| `queue_lag` and `oldest_message_age` | Gauges async backlogs |
+| `business_workflow_pending_age` | Catches stalled long-pending transactions |
+| `deployment_rollback_count` | Tracks post-release recovery frequency |
+| `contract_compatibility_failures` | Detects contract breaks pre/post-deploy |
 
-Đừng chỉ đếm service uptime rồi suy ra business availability. Với checkout, cần SLI đo số lần hoàn tất hoặc đi vào trạng thái được hợp đồng công nhận, theo cửa sổ thời gian rõ ràng. Trạng thái pending kéo dài không nên bị tính là thành công cuối cùng nếu người dùng cần thanh toán hoàn tất.
+Never infer business availability solely from process uptime. For checkout, define SLIs measuring transactions completing—or entering contracted valid states—within explicit time bounds. Lingering pending transactions should not count as final success when users expect completed payments.
 
-Trace phân tán nên liên kết Gateway → Orders → Payments → provider, kèm outcome/deadline và correlation ID. Ghi log đủ để truy vết lỗi, nhưng không đưa bearer token, payment credential hoặc dữ liệu cá nhân không cần thiết vào span.
+Distributed traces should connect `Gateway → Orders → Payments → provider` with outcomes, deadlines, and correlation IDs. Log enough context to debug without writing bearer tokens, payment credentials, or unnecessary PII into spans.
 
-### Hai câu hỏi riêng khi xem dashboard
+### Two Distinct Questions When Reading Dashboards
 
-1. **Release question:** phiên bản Orders mới có thể rollout/rollback mà không làm các service khác phải triển khai đồng thời không?
-2. **Runtime question:** khi Payment hoặc một shared dependency suy giảm, những chức năng Orders nào vẫn được cung cấp, ở mức chất lượng nào và trong bao lâu?
+1. **Release question:** can a new Orders version roll out and roll back without forcing simultaneous deployments elsewhere?
+2. **Runtime question:** when Payment or a shared dependency degrades, which Orders capabilities remain available, at what quality, and for how long?
 
-Hai câu hỏi đòi các phép đo khác nhau, nhưng cần được xem chung trong đánh giá độ tin cậy.
+Both require separate measurements yet belong together in reliability reviews.
 
-## 23. Trách nhiệm vận hành và on-call
+## 23. Operational Ownership and On-Call
 
-Một service có owner riêng không đồng nghĩa owner đó có thể khắc phục mọi sự cố mà không cần người khác. Khi checkout lỗi, có thể cần:
-- Orders team xác minh request/timeout/idempotency.
-- Payments team kiểm tra consumer, provider và giao dịch chưa rõ kết quả.
-- Platform team xử lý DNS, broker, ingress, TLS hoặc cluster.
-- Security/Identity owner xác minh credential, policy và token.
-- SRE/Incident commander điều phối khi lỗi lan nhiều service.
+Having a dedicated service owner does not mean that owner can resolve every incident alone. When checkout breaks:
+- Orders team verifies requests, timeouts, and idempotency.
+- Payments team checks consumers, providers, and indeterminate transactions.
+- Platform team handles DNS, brokers, ingress, TLS, or clusters.
+- Security/Identity owners verify credentials, policies, and tokens.
+- SRE/Incident commanders coordinate multi-service outages.
 
-Nên xác định **service ownership** và **incident coordination** song song:
+Define **service ownership** alongside **incident coordination**:
 
 ```text
 Order Service owner:
-  API contract, business logic, DB, deploy, dashboards, runbook
+  API contract, business logic, DB, deploys, dashboards, runbooks
 
 Payment Service owner:
   payment contract, external provider integration, reconciliation
 
 Platform owner:
-  shared network, broker, cert infrastructure, CI/CD, observability
+  shared networking, brokers, cert infrastructure, CI/CD, observability
 
 Incident response:
-  lead + affected service owners + shared dependency owner
+  incident lead + affected service owners + shared dependency owners
 ```
 
-Một dependency quan trọng thiếu owner/on-call là rủi ro đáng kể dù các service khác đều deploy độc lập. Runbook nên ghi:
-- Cách phân biệt lỗi của service mình với lỗi dependency.
-- Cách tạm giảm traffic, breaker, retry hoặc feature.
-- Cách thực hiện rollback an toàn khi data/event đã thay đổi.
-- Cách xác minh hồi phục và xử lý backlog/pending.
-- Tên team/đường escalation của dependency.
+Any critical dependency lacking an owner/on-call rotation poses major risk regardless of how independently services deploy. Runbooks should document:
+- How to distinguish internal service bugs from dependency faults.
+- How to shed traffic or tune breakers, retries, and feature flags temporarily.
+- How to safely roll back when data/events have mutated.
+- How to verify recovery and drain backlogs/pending workflows.
+- Owning teams and escalation paths for each dependency.
 
-## 24. Anti-patterns cần nhận diện
+## 24. Anti-Patterns to Recognize
 
-**“Mỗi service có repo và pipeline riêng nên không còn coupling.”** Coupling có thể tồn tại trong API, schema, shared DB, synchronous calls và vận hành.
+**"Each service has its own repo and pipeline, so there's zero coupling."** Coupling hides in APIs, schemas, shared DBs, synchronous calls, and operations.
 
-**“Mọi service đều trả health 200 nên checkout khỏe.”** Health của process không thay thế user journey test.
+**"Every service returns health 200, so checkout is healthy."** Process health never replaces user-journey verification.
 
-**“Dùng event bus thì không còn phụ thuộc.”** Broker, schema, consumer lẫn backlog trở thành phụ thuộc cần kiểm soát.
+**"Using an event bus eliminates dependencies."** Brokers, schemas, consumers, and backlogs simply become different dependencies to manage.
 
-**“Để đảm bảo ổn định, release mọi service cùng một phiên bản.”** Cách này có thể đơn giản trong giai đoạn đầu, nhưng nếu trở thành yêu cầu cố định thì khó có independent deployability. Với thay đổi cần phối hợp, nên chuyển thành contract/versioned rollout.
+**"For stability, release every service at the exact same version."** While simple early on, locking into coordinated releases forfeits independent deployability. Transition toward contract/versioned rollouts instead.
 
-**“Chỉ cần retry là downstream sẽ khỏe.”** Retry không giới hạn có thể khuếch đại sự cố và làm quá tải thành lỗi dây chuyền.
+**"Just add retries and downstreams will recover."** Unbounded retries amplify outages into cascading collapses.
 
-**“Có circuit breaker thì có thể bỏ Payment.”** Breaker giúp fail fast, không thay thế điều kiện nghiệp vụ thanh toán thành công.
+**"With a circuit breaker, we can do without Payment."** Breakers fail fast; they do not fulfill mandatory payment business logic.
 
-**“Rollback image chắc chắn đảo ngược migration.”** Data schema, event và giao dịch đã commit thường không tự quay theo image.
+**"Rolling back the image reverts the migration."** Data schemas, emitted events, and committed transactions do not follow image rollbacks automatically.
 
-**“Một service không phụ thuộc service khác vì nó chỉ đọc chung database.”** Shared DB chính là phụ thuộc rất mạnh, thường khó version độc lập hơn API rõ ràng.
+**"A service has zero dependencies on peers because it only reads the shared database."** Shared DBs create the tightest coupling—far harder to version independently than explicit APIs.
 
-**“Không phụ thuộc gì” là mục tiêu tối ưu.** Trong hệ thống thực, mục tiêu tốt hơn là **phụ thuộc có hợp đồng, có đo lường, có cách ly và có đường hồi phục rõ**.
+**"Zero dependencies is the ideal goal."** In real systems, the true goal is **contracted, measurable, isolated dependencies with clear recovery paths**.
 
-## 25. Mô hình quyết định kiến trúc cho từng dependency
+## 25. Architecture Decision Checklist per Dependency
 
-Khi thêm một lời gọi từ service A tới B, hãy trả lời theo thứ tự:
+Whenever adding a call from service A to B, answer in order:
 
-1. **Có cần gọi B trong request path không?** Nếu không, cân nhắc event/queue hoặc local projection.
-2. **B cung cấp dữ liệu duy nhất hay chỉ trang trí?** Xác định hard/soft dependency theo operation.
-3. **Có thể dùng cache/snapshot không?** Đánh giá độ mới chấp nhận được, quyền truy cập và tính đúng đắn.
-4. **Nếu B timeout, kết quả nghiệp vụ là gì?** Fail, pending, compensation hay fallback có giới hạn?
-5. **Deadline và retry budget?** Tránh retry lồng nhau, đặt giới hạn theo toàn luồng.
-6. **B có thể thay contract độc lập không?** Thỏa thuận version và contract tests.
-7. **Dữ liệu nào thuộc về ai?** Không tạo shared DB hoặc distributed transaction ngầm.
-8. **Ai chịu trách nhiệm incident và SLO?** Đặt owner và runbook.
-9. **Có shared infrastructure nào làm cả A và B cùng ngừng?** Xác định failure domain.
-10. **Thay đổi A có thể deploy và rollback riêng?** Kiểm tra cả runtime mixed versions.
+1. **Must B be called synchronously on the request path?** If not, consider events/queues or local projections.
+2. **Does B supply critical truth or decorative enrichment?** Classify hard vs. soft dependency per operation.
+3. **Can a cache/snapshot suffice?** Evaluate acceptable staleness, permissions, and correctness.
+4. **If B times out, what is the business outcome?** Fail, pending, compensation, or bounded fallback?
+5. **What are the deadlines and retry budgets?** Prevent nested retries and bound total chain latency.
+6. **Can B evolve its contract independently?** Agree on versioning and contract tests.
+7. **Who owns which data?** Prevent shared DBs or hidden distributed transactions.
+8. **Who owns incidents and SLOs?** Assign owners and runbooks.
+9. **Does shared infrastructure cause A and B to fail together?** Map failure domains.
+10. **Can A deploy and roll back independently?** Verify mixed-version runtime behavior.
 
-Nếu chưa trả lời được câu 4 hoặc 6, việc tách A và B thành hai deployment chưa tạo ra lợi ích độ tin cậy và độc lập phát hành như kỳ vọng.
+If questions 4 or 6 have no answers, splitting A and B into two deployments has not yet delivered true reliability or release autonomy.
 
-## 26. Bài tập thực hành
+## 26. Practice Exercises
 
-### Bài 1 — Phân loại ranh giới
+### Exercise 1 — Boundary Classification
 
-Một ứng dụng có Orders, Payments và Inventory ở ba container, nhưng cả ba đọc/ghi cùng bảng `orders`. Mỗi container được deploy riêng qua CI. Hãy phân loại independent build, deployment, rollback, runtime/data dependency và nêu lý do việc đổi schema có thể buộc rollout đồng thời.
+An app places Orders, Payments, and Inventory in three separate containers, all reading/writing the same `orders` table. Each deploys via its own CI pipeline. Classify independent build, deployment, rollback, and runtime/data dependencies, and explain why schema edits can force simultaneous rollouts.
 
-### Bài 2 — Bản đồ hard/soft dependency
+### Exercise 2 — Hard/Soft Dependency Map
 
-Vẽ request path `GET /orders/{id}` và `POST /checkout`. Ghi dependency nào bắt buộc, nào có thể fallback; đề xuất response khi Recommendations, Inventory hoặc Payment bị lỗi.
+Trace request paths for `GET /orders/{id}` and `POST /checkout`. Label mandatory vs. fallback-capable dependencies, and propose exact responses when Recommendations, Inventory, or Payment fail.
 
-### Bài 3 — Mixed-version rollout
+### Exercise 3 — Mixed-Version Rollout
 
-Inventory v2 thêm trạng thái `RESERVED_PENDING`. Orders v1 chưa hiểu. Lập thứ tự thay consumer, provider, contract test, feature flag và rollback để Inventory v2 có thể deploy riêng mà vẫn phục vụ Orders v1.
+Inventory v2 adds status `RESERVED_PENDING`, which Orders v1 does not recognize. Sequence consumer, provider, contract-test, feature-flag, and rollback steps so Inventory v2 deploys independently while still serving Orders v1.
 
-### Bài 4 — Tính availability minh họa
+### Exercise 4 — Illustrative Availability Math
 
-Ba downstream bắt buộc có availability lần lượt là 99,95%, 99,9% và 99,8%. Giả định độc lập chỉ trong bài toán, tính availability lý thuyết của đường gọi đồng bộ cần cả ba. Giải thích vì sao lỗi chung hoặc caching khiến công thức đó không mô tả đủ hành vi thực tế.
+Three mandatory downstreams have availabilities of 99.95%, 99.9%, and 99.8%. Assuming strict independence for this exercise, compute theoretical availability of a synchronous path needing all three. Explain why shared faults or caching keep this formula from fully capturing real behavior.
 
-### Bài 5 — Chọn cơ chế xử lý sự cố
+### Exercise 5 — Failure Handling Design
 
-Payment provider timeout sau khi đã ghi nhận giao dịch; Orders chưa nhận response. Thiết kế operation ID, trạng thái pending/reconciliation, idempotency và deadline. Nêu lý do không thể mặc định “thất bại rồi thanh toán lại bằng request mới”.
+A payment provider times out after recording a transaction; Orders receives no response. Design operation IDs, pending/reconciliation states, idempotency, and deadlines. Explain why you cannot default to "treat as failed and retry with a fresh charge request."
 
-### Bài 6 — Triển khai riêng nhưng phụ thuộc platform
+### Exercise 6 — Independent Deploy Blocked by Platform
 
-Cluster không thể tạo pod mới vì admission webhook hỏng, trong khi các pod đang chạy vẫn phục vụ. Phân biệt deployment-time và runtime dependency; đề xuất monitoring, runbook và điều kiện xác nhận khôi phục.
+A cluster cannot schedule new Pods due to a broken admission webhook while running Pods keep serving. Distinguish deployment-time from runtime dependencies; propose monitoring, runbooks, and recovery verification criteria.
 
-### Bài 7 — Kiểm thử khả năng chịu lỗi
+### Exercise 7 — Resilience Testing
 
-Sử dụng môi trường thử nghiệm để mô phỏng broker unavailable 10 phút. Xác định backlog, outbox, consumer idempotency, retention, tuổi message và điều kiện nghiệp vụ nào vẫn được xem là thành công; phân biệt với test deploy image mới.
+Use a test environment to simulate a 10-minute broker outage. Specify backlog, outbox, consumer idempotency, retention, message age, and which business states still count as successful, contrasting this with a basic image-deploy test.
 
-### Bài 8 — Thiết kế dashboard
+### Exercise 8 — Dashboard Design
 
-Liệt kê tối thiểu bốn SLI cho Order Service và ba SLI cho hành trình checkout. Gắn mỗi SLI với nguồn telemetry, owner và một hành động khi vi phạm threshold.
+List at least four SLIs for Order Service and three SLIs for the checkout user journey. Map each SLI to its telemetry source, owner, and automated or operational response upon threshold breach.
 
-## 27. Ghi nhớ
+## 27. Key Takeaways
 
-- **Independent deployment là khả năng nâng phiên bản một service mà không bắt các service khác deploy cùng thời điểm.**
-- **Operational dependency là quan hệ về chức năng, dữ liệu, hạ tầng và con người khi service đang chạy; nó không biến mất vì mỗi service có image/repo/pipeline riêng.**
-- **Độc lập triển khai cần compatibility theo thời gian**, vì trong rolling/canary deployment luôn có nguy cơ cùng lúc tồn tại phiên bản cũ và mới.
-- **Không có “zero dependencies” trong phần lớn hệ thống thực.** Hãy biết dependency nào bắt buộc cho operation nào và fail behavior đã được chấp nhận.
-- **Event-driven giảm coupling thời gian**, nhưng vẫn có broker, backlog, schema và consumer dependency.
-- **Shared database, chung tài nguyên và hạ tầng nền** có thể tạo điểm lỗi chung dù service được đóng gói riêng.
-- **Timeout, retry budget, breaker, bulkhead, idempotency và recovery** giúp giảm khuếch đại lỗi, không thay thế logic nghiệp vụ.
-- **Đo deploy autonomy và runtime resilience bằng hai bộ kiểm tra khác nhau**, đồng thời đánh giá SLO của hành trình người dùng.
-- **Ownership và phối hợp incident** phải rõ: độc lập phát hành không có nghĩa mỗi team tự sửa được mọi dependency khi sự cố lan rộng.
+- **Independent deployment means upgrading one service without forcing peer services to deploy at the exact same time.**
+- **Operational dependencies span functionality, data, infrastructure, and people at runtime; separate images, repos, or pipelines do not erase them.**
+- **Independent deployment requires temporal compatibility**, because rolling/canary rollouts naturally produce mixed-version overlap windows.
+- **Almost no real system has "zero dependencies."** Know which dependencies are mandatory per operation and define acceptable failure modes.
+- **Event-driven messaging reduces temporal coupling**, yet still creates dependencies on brokers, backlogs, schemas, and consumers.
+- **Shared databases, shared resources, and common infrastructure** introduce shared failure domains despite separate packaging.
+- **Timeouts, retry budgets, breakers, bulkheads, idempotency, and recovery** contain error amplification without replacing core business logic.
+- **Verify deployment autonomy and runtime resilience with distinct test suites**, and track user-journey SLOs.
+- **Ownership and incident coordination** must be explicit: independent releases do not mean each team can fix every cascading dependency alone.
 
-Một thiết kế microservices tốt **trao quyền cho mỗi service thay đổi theo nhịp phù hợp**, đồng thời **thừa nhận và quản lý các phụ thuộc đang tồn tại** bằng hợp đồng, khả năng tương thích, cách ly lỗi, quan sát và quy trình vận hành.
+Strong microservices architecture **empowers each service to evolve at its own pace** while **explicitly acknowledging and governing remaining dependencies** through contracts, compatibility, fault isolation, observability, and operational discipline.
 
-### Đọc thêm
+### Further Reading
 
 - Martin Fowler — Microservices: https://martinfowler.com/articles/microservices.html
 - Martin Fowler — Microservice Prerequisites: https://martinfowler.com/bliki/MicroservicePrerequisites.html
@@ -769,4 +769,4 @@ Một thiết kế microservices tốt **trao quyền cho mỗi service thay đ�
 - Kubernetes — Deployments: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/
 - OpenTelemetry — Distributed Traces: https://opentelemetry.io/docs/concepts/signals/traces/
 
-Các công thức, giá trị availability, phiên bản dịch vụ và quy trình rollout trong bài là ví dụ minh họa. Hành vi thực tế phải được kiểm chứng với hợp đồng, hạ tầng và SLO của hệ thống đang vận hành.
+Formulas, availability figures, service versions, and rollout workflows in this lesson are illustrative examples. Real behavior must always be verified against the contracts, infrastructure, and SLOs of your operating system.

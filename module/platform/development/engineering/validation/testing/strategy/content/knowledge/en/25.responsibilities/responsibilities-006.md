@@ -1,520 +1,520 @@
-# Thiết kế kênh phản hồi nhanh khi yêu cầu hoặc kết quả chưa rõ
+# Designing Fast Feedback Channels When Requirements or Results Are Unclear
 
-Trong hoạt động kiểm thử, nhiều quyết định bị chậm không phải vì thiếu người làm mà vì một câu hỏi quan trọng chưa được giải đáp. Yêu cầu có thể dùng từ mơ hồ như “nhanh”, “an toàn” hoặc “đúng định dạng”; tiêu chí chấp nhận có thể mâu thuẫn; kết quả kiểm thử có thể thất bại nhưng chưa rõ do sản phẩm, test hay môi trường. Nếu câu hỏi nằm trong email dài, chat rời rạc hoặc cuộc họp không có người quyết định, nhóm dễ tiếp tục dựa trên giả định và phát hiện sai lệch muộn.
+In testing activities, many decisions are delayed not due to a lack of people doing the work, but because an important question goes unanswered. Requirements may use vague terms such as "fast", "secure", or "properly formatted"; acceptance criteria may conflict; a test may fail while it remains unclear whether the cause lies in the product, the test, or the environment. If questions sit inside long emails, fragmented chats, or meetings without a decision maker, teams easily proceed on assumptions and discover discrepancies late.
 
-Thiết kế kênh phản hồi nhanh là thiết lập cách để câu hỏi được gửi đến đúng người, kèm đủ ngữ cảnh và bằng chứng, được phản hồi trong thời gian phù hợp và để lại quyết định có thể truy nguyên. Mục tiêu không phải tạo thêm nhiều cuộc họp hoặc nhóm chat. Mục tiêu là giảm thời gian từ lúc nhận ra sự chưa rõ đến lúc có câu trả lời đủ tin cậy để tiếp tục công việc.
+Designing fast feedback channels means establishing ways for questions to reach the right person with sufficient context and evidence, receive responses within an appropriate timeframe, and leave behind traceable decisions. The goal is not to create more meetings or chat groups. The goal is to reduce the time from recognizing an ambiguity to obtaining a sufficiently reliable answer to move forward.
 
-## 1. Nhận diện khi nào cần phản hồi
+## 1. Recognizing When Feedback Is Needed
 
-Không phải mọi câu hỏi đều cần escalation. Tuy nhiên, nhóm cần có tín hiệu rõ để nhận biết khi một điểm chưa rõ có thể làm thay đổi thiết kế, kết quả kiểm thử, mức rủi ro hoặc quyết định phát hành.
+Not every question requires escalation. However, teams need clear signals to recognize when an ambiguity can alter design, test outcomes, risk levels, or release decisions.
 
-Các tình huống thường cần phản hồi:
+Situations commonly requiring feedback:
 
-- **Yêu cầu mơ hồ:** chưa rõ thuật ngữ, phạm vi, điều kiện đầu vào, hành vi ngoại lệ hoặc mức chất lượng cần đạt.
-- **Tiêu chí chấp nhận thiếu hoặc mâu thuẫn:** tài liệu nói một điều, API hoặc người đại diện nghiệp vụ lại diễn giải khác.
-- **Kết quả kiểm thử không rõ:** test thất bại nhưng chưa xác định expected result, trạng thái dữ liệu hoặc nguyên nhân.
-- **Bằng chứng chưa đủ:** test bị chặn, môi trường không đại diện, thiếu dữ liệu hoặc chưa kiểm tra một nhánh quan trọng.
-- **Rủi ro chưa có chủ sở hữu:** nhóm biết có thể xảy ra tác động nhưng chưa rõ ai đánh giá hoặc chấp nhận.
-- **Phụ thuộc bị chặn:** cần quyết định từ nhóm khác, nhà cung cấp, vận hành hoặc người phê duyệt.
-- **Thay đổi khẩn cấp:** yêu cầu hoặc cấu hình thay đổi sát thời điểm kiểm thử/phát hành, làm mất hiệu lực giả định trước đó.
+- **Ambiguous requirements:** Unclear terminology, scope, entry conditions, exception behavior, or required quality level.
+- **Missing or conflicting acceptance criteria:** Documentation says one thing while an API or business representative interprets another.
+- **Unclear test results:** A test fails, yet the expected result, data state, or root cause has not been determined.
+- **Insufficient evidence:** Tests are blocked, environments are unrepresentative, data is missing, or a critical branch has not been verified.
+- **Unowned risk:** The team sees potential impact but does not know who evaluates or accepts it.
+- **Blocked dependency:** A decision is needed from another team, vendor, operations, or an approver.
+- **Urgent change:** Requirements or configurations change right before testing/release, invalidating prior assumptions.
 
-Đặt câu hỏi sớm khi một giả định có thể ảnh hưởng đến kết quả. Ví dụ, nếu không rõ “đơn hàng được xem là hoàn tất” là khi API trả `202 Accepted`, khi thanh toán thành công hay khi kho đã giữ hàng, nhóm không nên tự chọn một mốc rồi viết test. Cần làm rõ chủ sở hữu nghiệp vụ và trạng thái nào là bằng chứng hoàn tất.
+Ask early when an assumption could affect outcomes. For instance, if it is unclear whether "order is considered complete" means when the API returns `202 Accepted`, when payment succeeds, or when inventory is reserved, the team should not arbitrarily pick one milestone and write tests. Clarify the business owner and which state serves as completion evidence.
 
-## 2. Nguyên tắc thiết kế kênh phản hồi
+## 2. Principles for Designing Feedback Channels
 
-Một kênh phản hồi hữu ích cần đáp ứng các nguyên tắc:
+A useful feedback channel must satisfy these principles:
 
-1. **Đúng người:** câu hỏi đến người có kiến thức hoặc thẩm quyền trả lời, không chỉ người dễ liên hệ nhất.
-2. **Đúng ngữ cảnh:** người nhận hiểu sản phẩm, phiên bản, yêu cầu, môi trường và tác động liên quan.
-3. **Đúng mức khẩn cấp:** vấn đề chặn release cần được xử lý nhanh hơn câu hỏi cải thiện tài liệu không ảnh hưởng tiến độ.
-4. **Có bằng chứng:** câu hỏi đi kèm ví dụ, log, kết quả thực tế, tiêu chí hoặc liên kết nguồn.
-5. **Có chủ sở hữu:** luôn biết ai đang theo dõi câu hỏi đến khi được giải quyết.
-6. **Có thời hạn phản hồi:** người hỏi biết khi nào cần câu trả lời hoặc khi nào phải chuyển cấp.
-7. **Có quyết định được lưu:** câu trả lời ảnh hưởng đến yêu cầu, test hoặc phát hành phải được ghi ở nơi nhóm có thể tra cứu.
-8. **Ít ma sát:** kênh dễ sử dụng, không yêu cầu người hỏi lặp lại thông tin đã có và không tạo thêm thủ tục không cần thiết.
+1. **Right person:** Questions reach someone with knowledge or authority to answer, not merely whoever is easiest to reach.
+2. **Right context:** Recipients understand the relevant product, version, requirement, environment, and impact.
+3. **Right urgency:** Release-blocking issues receive faster handling than documentation-improvement questions that do not affect schedule.
+4. **Evidence-backed:** Questions include examples, logs, actual results, criteria, or source links.
+5. **Owned:** It is always clear who tracks the question until resolved.
+6. **Time-bound response:** Askers know when an answer is needed or when to escalate.
+7. **Recorded decisions:** Answers affecting requirements, tests, or releases must be stored where the team can look them up.
+8. **Low friction:** The channel is easy to use, does not force askers to repeat existing information, and adds no unnecessary ceremony.
 
-Phản hồi nhanh không có nghĩa là trả lời vội khi chưa đủ dữ liệu. Nếu chưa thể kết luận, người nhận nên nói rõ điều đã biết, điều chưa biết, ai cần tham gia và thời điểm cập nhật tiếp theo.
+Fast feedback does not mean rushing an answer before enough data is available. If unable to conclude yet, the recipient should state what is known, what is unknown, who needs to engage, and when the next update will arrive.
 
-## 3. Phân loại câu hỏi trước khi chọn kênh
+## 3. Classifying Questions Before Selecting a Channel
 
-Câu hỏi khác nhau cần người nhận và hình thức trao đổi khác nhau. Có thể phân thành các nhóm:
+Different questions require different recipients and communication formats. They can be grouped into categories:
 
-| Loại câu hỏi | Ví dụ | Người thường cần tham gia | Kết quả cần có |
+| Question type | Example | Typically needed participants | Required outcome |
 | --- | --- | --- | --- |
-| Làm rõ nghiệp vụ | “Hủy đơn” có hoàn tiền tự động không? | Product owner, business analyst, chuyên gia nghiệp vụ | Quy tắc được xác nhận và ví dụ cụ thể |
-| Làm rõ yêu cầu kỹ thuật | API có bảo đảm thứ tự sự kiện không? | Tech lead, kiến trúc sư, service owner | Hợp đồng hoặc quyết định kỹ thuật |
-| Làm rõ kết quả kiểm thử | Trạng thái thực tế khác expected; expected lấy từ đâu? | QA/test lead, product owner, developer | Oracle đúng và kết luận pass/fail/unknown |
-| Điều tra lỗi | Failure có tái hiện trên build trước không? | Developer, QA, platform/CI | Phân loại nguyên nhân và hành động |
-| Đánh giá rủi ro | Có thể phát hành giới hạn khi thiếu một bằng chứng không? | Risk owner, security, vận hành, release authority | Quyết định trong đúng thẩm quyền |
-| Phụ thuộc hoặc blocker | Sandbox nhà cung cấp không hoạt động | Service owner, vendor contact, platform | Người xử lý, ETA và phương án thay thế |
+| Business clarification | Does "cancel order" trigger automatic refund? | Product owner, business analyst, domain expert | Confirmed rule and concrete examples |
+| Technical clarification | Does the API guarantee event ordering? | Tech lead, architect, service owner | Contract or technical decision |
+| Test result clarification | Actual state differs from expected; where does expected come from? | QA/test lead, product owner, developer | Correct oracle and pass/fail/unknown conclusion |
+| Defect investigation | Does the failure reproduce on the previous build? | Developer, QA, platform/CI | Root-cause classification and action |
+| Risk assessment | Can we release with limited scope when one piece of evidence is missing? | Risk owner, security, operations, release authority | Decision within proper authority |
+| Dependency or blocker | Vendor sandbox is down | Service owner, vendor contact, platform | Handler, ETA, and workaround |
 
-Tránh gửi mọi câu hỏi vào một kênh chung rồi mong người phù hợp tự tìm thấy. Kênh chung có thể dùng để tiếp nhận và điều phối, nhưng cần định tuyến rõ tới người chịu trách nhiệm.
+Avoid sending every question into one general channel hoping the right person notices. A general channel may serve for intake and coordination, yet clear routing to the accountable party is required.
 
-## 4. Chọn kênh theo mức khẩn cấp và độ phức tạp
+## 4. Choosing Channels by Urgency and Complexity
 
-Các kênh có thể gồm ticket, công cụ quản lý yêu cầu, chat, cuộc họp ngắn, phiên triage, dashboard, tài liệu quyết định và giờ tư vấn cố định. Mỗi kênh có ưu điểm riêng.
+Channels can include tickets, requirement management tools, chat, short huddles, triage sessions, dashboards, decision logs, and scheduled office hours. Each channel has strengths.
 
-| Kênh | Phù hợp khi | Điểm cần lưu ý |
+| Channel | Suitable when | Notes |
 | --- | --- | --- |
-| Ticket hoặc issue có cấu trúc | Câu hỏi cần theo dõi, có chủ sở hữu, thời hạn hoặc liên quan defect/release | Ghi đầy đủ bối cảnh, trạng thái và liên kết; tránh tạo ticket trùng |
-| Chat nhóm hoặc thread | Cần xác nhận nhanh, câu hỏi ngắn, cần điều phối người tham gia | Đưa kết luận quan trọng về ticket hoặc decision log; chat dễ bị trôi |
-| Trao đổi trực tiếp/huddle ngắn | Có nhiều cách hiểu, cần tương tác để làm rõ hoặc điều tra chung | Chuẩn bị câu hỏi và kết thúc bằng quyết định, người phụ trách, hạn |
-| Phiên triage định kỳ | Có nhiều failure hoặc câu hỏi cần ưu tiên chung | Không chờ phiên định kỳ nếu vấn đề đang chặn công việc khẩn cấp |
-| Dashboard/test report | Cần xem trạng thái, xu hướng, bằng chứng và khoảng trống | Chỉ hữu ích khi dữ liệu cập nhật, định nghĩa chỉ số rõ và có chủ sở hữu |
-| Tài liệu yêu cầu/decision log | Cần một nguồn chuẩn để nhóm tham chiếu lâu dài | Ghi phiên bản, người quyết định và ngày hiệu lực |
-| Office hours hoặc kênh tư vấn | Câu hỏi lặp lại, cần tiếp cận chuyên gia theo lịch | Nêu rõ phạm vi, thời gian và cách gửi câu hỏi trước |
+| Structured ticket or issue | Question needs tracking, owner, deadline, or relates to a defect/release | Record full context, status, and links; avoid duplicate tickets |
+| Group chat or thread | Quick confirmation needed, short question, coordinating participants | Move key conclusions back into tickets or decision logs; chat scrolls away easily |
+| Direct discussion / short huddle | Multiple interpretations exist, interactive clarification or joint debugging needed | Prepare questions and end with decision, owner, and deadline |
+| Scheduled triage session | Multiple failures or questions need joint prioritization | Do not wait for scheduled triage if an issue blocks urgent work |
+| Dashboard / test report | Need visibility into status, trends, evidence, and gaps | Useful only when data is fresh, metric definitions are clear, and an owner exists |
+| Requirements doc / decision log | Need a canonical reference source long-term | Record version, decision maker, and effective date |
+| Office hours or advisory channel | Recurring questions needing scheduled specialist access | State scope, hours, and how to submit questions in advance |
 
-### Ma trận chọn kênh
+### Channel Selection Matrix
 
 ```text
-Mức khẩn cấp thấp + câu hỏi đơn giản
-    -> Ticket hoặc tài liệu, phản hồi theo thời hạn thông thường
+Low urgency + simple question
+    -> Ticket or document, response within normal timeline
 
-Mức khẩn cấp cao + câu hỏi đơn giản
-    -> Chat/alert tới đúng người, sau đó ghi nhận kết quả vào ticket
+High urgency + simple question
+    -> Chat/alert to the right person, then log outcome in a ticket
 
-Mức khẩn cấp thấp + câu hỏi phức tạp
-    -> Tài liệu có ngữ cảnh và phiên trao đổi được lên lịch
+Low urgency + complex question
+    -> Document with context and a scheduled discussion session
 
-Mức khẩn cấp cao + câu hỏi phức tạp
-    -> Huddle/triage ngay với người có thẩm quyền,
-       ghi quyết định và hành động ngay sau phiên
+High urgency + complex question
+    -> Immediate huddle/triage with authorized decision makers,
+       record decision and actions right after the session
 ```
 
-Không nên dùng chat như nơi lưu duy nhất của một quyết định quan trọng. Ngược lại, không nên bắt người hỏi tạo một tài liệu dài cho một câu hỏi nhỏ có thể trả lời ngay. Chọn kênh theo khả năng giải quyết và nhu cầu truy nguyên.
+Do not use chat as the sole storage location for an important decision. Conversely, do not force askers to write a lengthy document for a small question answerable immediately. Choose the channel based on resolution capability and traceability needs.
 
-## 5. Thiết lập đầu mối và quyền sở hữu câu hỏi
+## 5. Establishing Intake Contacts and Question Ownership
 
-Một câu hỏi thường cần nhiều người đóng góp, nhưng phải có một người chịu trách nhiệm điều phối đến khi có kết quả.
+A question often requires multiple contributors, yet one person must be accountable for coordinating it until resolved.
 
-Các trách nhiệm nên được xác định:
+Responsibilities to define:
 
-- **Người nêu câu hỏi:** mô tả điểm chưa rõ, cung cấp bối cảnh và bằng chứng, phản hồi khi cần bổ sung.
-- **Người tiếp nhận/triage:** xác định loại câu hỏi, mức khẩn cấp, người trả lời và kênh phù hợp.
-- **Người trả lời chuyên môn:** làm rõ nội dung trong phạm vi hiểu biết và nêu giả định hoặc giới hạn.
-- **Người quyết định:** đưa ra quyết định khi có nhiều phương án hoặc cần chấp nhận trade-off.
-- **Người điều phối:** theo dõi câu hỏi, nhắc thời hạn, ghi nhận kết quả và đóng vòng phản hồi.
+- **Asker:** Describes the ambiguity, supplies context and evidence, and responds if additions are needed.
+- **Intake/triage owner:** Identifies question type, urgency, responder, and suitable channel.
+- **Subject-matter responder:** Clarifies content within their expertise and states assumptions or limits.
+- **Decision maker:** Makes the decision when multiple options exist or trade-offs must be accepted.
+- **Coordinator:** Tracks the question, reminds on deadlines, logs outcomes, and closes the feedback loop.
 
-Trong nhóm nhỏ, một người có thể giữ nhiều vai trò. Tuy nhiên, người trả lời chuyên môn không phải lúc nào cũng có quyền quyết định nghiệp vụ hoặc chấp nhận rủi ro. Cần chuyển tới đúng người nếu câu hỏi vượt phạm vi.
+In a small team, one person may hold multiple roles. However, a subject-matter responder does not always hold authority to make business decisions or accept risk. Route to the right person if the question exceeds scope.
 
-### Xác định người trả lời theo chủ đề
+### Identifying Responders by Topic
 
-| Chủ đề | Đầu mối chính thường gặp | Người cần tham vấn khi phù hợp |
+| Topic | Common primary contact | Consulted when appropriate |
 | --- | --- | --- |
-| Mục tiêu và quy tắc nghiệp vụ | Product owner/business analyst | Người dùng đại diện, vận hành, pháp chế |
-| Hợp đồng API/sự kiện | Service owner/tech lead | Consumer/provider, kiến trúc sư |
-| Kết quả test và test oracle | QA/test lead | Product owner, developer |
-| Build, runner, môi trường CI | Platform/CI owner | QA, developer, service owner |
-| Dữ liệu và quyền truy cập | Data owner/steward | Security, privacy, custodian |
-| Rủi ro bảo mật | Security owner | Product, engineering, privacy |
-| Khả năng vận hành | Service owner/SRE/operations | QA, support, release manager |
-| Quyết định phát hành | Release authority | Các chủ sở hữu rủi ro và nhóm kiểm soát bắt buộc |
+| Business goals and rules | Product owner/business analyst | User representatives, operations, legal |
+| API/event contracts | Service owner/tech lead | Consumers/providers, architects |
+| Test results and test oracles | QA/test lead | Product owner, developers |
+| Builds, runners, CI environments | Platform/CI owner | QA, developers, service owners |
+| Data and access rights | Data owner/steward | Security, privacy, custodian |
+| Security risks | Security owner | Product, engineering, privacy |
+| Operability | Service owner/SRE/operations | QA, support, release manager |
+| Release decisions | Release authority | Risk owners and mandatory control teams |
 
-Không định tuyến câu hỏi chỉ theo chức danh. Hãy dùng ma trận trách nhiệm của dự án để xác định người có thẩm quyền thực tế và người thay thế khi họ vắng mặt.
+Do not route questions by job title alone. Use the project's responsibility matrix to identify actual authorities and backups when they are away.
 
-## 6. Chuẩn hóa nội dung yêu cầu phản hồi
+## 6. Standardizing Feedback Request Content
 
-Người nhận có thể phản hồi nhanh hơn nếu câu hỏi được trình bày rõ. Một yêu cầu làm rõ nên có:
+Recipients can respond faster when questions are clearly structured. A clarification request should contain:
 
-1. **Tiêu đề nêu điểm cần quyết định:** ví dụ “Xác nhận trạng thái hoàn tất của đơn hàng bất đồng bộ”.
-2. **Bối cảnh:** tính năng, yêu cầu, phiên bản, môi trường và luồng nghiệp vụ.
-3. **Điểm chưa rõ:** trích dẫn chính xác câu chữ hoặc mô tả hai cách hiểu đang tồn tại.
-4. **Bằng chứng:** test result, log, API response, screenshot đã làm sạch dữ liệu hoặc liên kết tài liệu.
-5. **Tác động nếu chậm:** test nào bị chặn, release nào bị ảnh hưởng, rủi ro nào có thể tăng.
-6. **Câu hỏi cụ thể:** điều gì cần người nhận xác nhận hoặc quyết định?
-7. **Phương án nếu có:** lựa chọn A/B cùng hệ quả và khuyến nghị của người hỏi.
-8. **Thời điểm cần phản hồi:** thời hạn và lý do của thời hạn.
-9. **Người theo dõi:** ai chịu trách nhiệm cập nhật trạng thái và đóng câu hỏi?
+1. **Title stating the decision point:** e.g., "Confirm completion state of asynchronous order".
+2. **Context:** Feature, requirement, version, environment, and business flow.
+3. **Ambiguity:** Exact quote of wording or description of the two existing interpretations.
+4. **Evidence:** Test results, logs, API responses, sanitized screenshots, or document links.
+5. **Impact if delayed:** Which tests are blocked, which release is affected, which risk may increase.
+6. **Specific question:** What exactly must the recipient confirm or decide?
+7. **Options if available:** Choice A/B with consequences and asker's recommendation.
+8. **Response deadline:** Timeframe and reason for the deadline.
+9. **Tracker:** Who is responsible for updating status and closing the question?
 
-### Ví dụ yêu cầu chưa rõ và yêu cầu tốt
+### Example of an Unclear Request vs. a Good Request
 
-**Chưa đủ thông tin:**
+**Insufficient information:**
 
-> API thanh toán không rõ, nhờ xem giúp sớm.
+> Payment API is unclear, please check soon.
 
-**Có thể xử lý:**
+**Actionable:**
 
-> **Câu hỏi:** Xác nhận thời điểm đơn hàng được xem là `PAID` trong luồng thanh toán bất đồng bộ.  
-> **Bối cảnh:** Sau khi nhận `PaymentSucceeded`, Order Service cập nhật trạng thái và phát `OrderConfirmed`.  
-> **Điểm chưa rõ:** Tài liệu nghiệp vụ nói “thanh toán thành công”, nhưng API hiện trả `202 Accepted` trước khi consumer cập nhật đơn.  
-> **Tác động:** Test E2E chưa xác định được điểm kết thúc; hai kịch bản hồi quy đang bị chặn.  
-> **Cần xác nhận:** Assertion nên kiểm tra trạng thái `PAID` trong Order Service hay chỉ kiểm tra việc yêu cầu thanh toán được chấp nhận?  
-> **Đề xuất:** Dùng trạng thái `PAID` làm kết quả nghiệp vụ; `202` chỉ xác nhận yêu cầu đã được tiếp nhận.  
-> **Cần phản hồi trước:** 15:00 ngày làm việc hôm nay để hoàn tất test plan.  
-> **Người theo dõi:** QA lead.
+> **Question:** Confirm when an order is considered `PAID` in the asynchronous payment flow.  
+> **Context:** After receiving `PaymentSucceeded`, Order Service updates state and emits `OrderConfirmed`.  
+> **Ambiguity:** Business documentation says "payment succeeds", yet the API returns `202 Accepted` before the consumer updates the order.  
+> **Impact:** E2E tests cannot determine the completion point; two regression scenarios are blocked.  
+> **Needs confirmation:** Should assertions check for `PAID` state in Order Service or only verify the payment request was accepted?  
+> **Proposal:** Use `PAID` state as the business outcome; `202` only confirms request intake.  
+> **Response needed by:** 15:00 today to finalize the test plan.  
+> **Tracker:** QA lead.
 
-Ví dụ cho thấy câu hỏi có thể được trả lời trực tiếp mà không cần người nhận tự tìm lại bối cảnh.
+This example shows the question can be answered directly without forcing the recipient to hunt down context.
 
-## 7. Thiết lập mức độ ưu tiên và thời gian phản hồi
+## 7. Setting Priorities and Response Times
 
-Không phải mọi câu hỏi đều cần phản hồi tức thì. Nhóm nên thống nhất mức ưu tiên và thời gian phản hồi mục tiêu dựa trên tác động, mức khẩn cấp và công việc đang bị chặn.
+Not every question requires an immediate answer. Teams should align on priority levels and target response times based on impact, urgency, and blocked work.
 
-Ví dụ một quy ước nội bộ:
+Example internal convention:
 
-| Mức | Tình huống | Phản hồi ban đầu mục tiêu | Cách xử lý |
+| Level | Situation | Target initial response | Handling approach |
 | --- | --- | --- | --- |
-| P0 – Khẩn cấp | Sự cố đang ảnh hưởng production, nguy cơ mất dữ liệu hoặc vi phạm nghiêm trọng | Ngay theo quy trình incident/on-call | Kích hoạt incident response và thông báo vai trò có thẩm quyền |
-| P1 – Chặn release | Cổng bắt buộc thất bại, rủi ro cao chưa được quyết định, blocker ảnh hưởng release gần | Trong vòng 1 giờ làm việc hoặc theo lịch trực đã thống nhất | Triage trực tiếp, chỉ định người quyết định và cập nhật thường xuyên |
-| P2 – Chặn công việc | Một nhóm không thể hoàn tất test/design nhưng chưa ảnh hưởng ngay tới release | Trong cùng ngày làm việc | Ticket có owner và thời hạn giải quyết |
-| P3 – Làm rõ thông thường | Câu hỏi tài liệu, cải thiện hoặc trường hợp chưa chặn công việc | Trong 2 ngày làm việc | Trả lời async, cập nhật tài liệu khi cần |
+| P0 – Urgent | Active production incident, data loss risk, or severe violation | Immediate per incident/on-call procedure | Trigger incident response and notify authorized roles |
+| P1 – Release-blocking | Mandatory gate failed, high risk undecided, blocker affecting imminent release | Within 1 business hour or per agreed on-call schedule | Live triage, assign decision maker, and provide frequent updates |
+| P2 – Work-blocking | A team cannot complete testing/design without immediate release impact | Within same business day | Ticket with owner and resolution deadline |
+| P3 – Standard clarification | Documentation, improvement, or non-blocking cases | Within 2 business days | Async reply, update docs when needed |
 
-Các thời gian trên chỉ là ví dụ để thiết kế quy ước; nhóm phải thống nhất theo múi giờ, lịch làm việc, độ phủ on-call và mức rủi ro. Không được trình bày chúng như SLA phổ quát.
+These timings are only examples for designing conventions; teams must align on timezones, work schedules, on-call coverage, and risk levels. Do not present them as universal SLAs.
 
-### Phân biệt phản hồi ban đầu và giải quyết cuối cùng
+### Distinguishing Initial Response from Final Resolution
 
-Thời gian phản hồi ban đầu là lúc người nhận xác nhận đã tiếp nhận, chỉ định người xử lý và nêu bước tiếp theo. Thời gian giải quyết là lúc câu hỏi có câu trả lời hoặc quyết định được ghi nhận. Hai mốc này khác nhau.
+Initial response time is when the recipient acknowledges receipt, assigns a handler, and states next steps. Resolution time is when the question receives an answer or recorded decision. These two milestones are different.
 
-Nếu chưa thể giải quyết trong thời hạn, phản hồi ban đầu vẫn nên nêu:
+If unable to resolve within the target window, the initial response should still state:
 
-- Ai đang điều tra hoặc cần tham gia?
-- Còn thiếu bằng chứng nào?
-- Khi nào sẽ có cập nhật tiếp theo?
-- Có phương án tạm thời nào được phép dùng không?
-- Có cần chặn test, merge hoặc release trong lúc chờ không?
+- Who is investigating or needs to join?
+- Which evidence is still missing?
+- When will the next update arrive?
+- Is any interim workaround permitted?
+- Should testing, merging, or releasing pause while waiting?
 
-Không nên trả lời “đang xem” nhiều lần mà không có mốc cập nhật hoặc hành động cụ thể.
+Avoid replying "looking into it" repeatedly without an update milestone or concrete action.
 
-## 8. Thiết kế luồng tiếp nhận, triage và đóng câu hỏi
+## 8. Designing the Intake, Triage, and Closure Flow
 
-Một luồng phản hồi rõ ràng có thể gồm các bước:
+A clear feedback flow can include these steps:
 
-1. **Tiếp nhận:** câu hỏi được gửi qua kênh đã công bố và có mã hoặc nơi theo dõi.
-2. **Kiểm tra thông tin:** xác nhận câu hỏi có bối cảnh, bằng chứng, tác động và thời hạn.
-3. **Phân loại:** nghiệp vụ, kỹ thuật, test result, môi trường, rủi ro hoặc release.
-4. **Định tuyến:** gán người trả lời và người có quyền quyết định nếu cần.
-5. **Chọn hình thức:** trả lời async, trao đổi ngắn, triage hoặc escalation.
-6. **Phản hồi:** cung cấp câu trả lời, yêu cầu bổ sung hoặc cập nhật thời điểm giải quyết.
-7. **Ghi quyết định:** cập nhật ticket, acceptance criteria, test plan, defect hoặc decision log.
-8. **Xác nhận hiểu đúng:** người hỏi phản hồi rằng câu trả lời giải quyết điểm chưa rõ; nếu còn mâu thuẫn, tiếp tục làm rõ.
-9. **Đóng:** ghi kết quả, người quyết định, ngày hiệu lực và liên kết liên quan.
+1. **Intake:** Question is submitted through a published channel with an ID or tracking location.
+2. **Information check:** Confirm the question has context, evidence, impact, and deadline.
+3. **Classification:** Business, technical, test result, environment, risk, or release.
+4. **Routing:** Assign responder and decision maker if needed.
+5. **Format selection:** Async reply, short discussion, triage, or escalation.
+6. **Response:** Provide answer, request additions, or update resolution ETA.
+7. **Record decision:** Update ticket, acceptance criteria, test plan, defect, or decision log.
+8. **Confirm understanding:** Asker confirms the answer resolves the ambiguity; if conflicts persist, clarify further.
+9. **Close:** Record outcome, decision maker, effective date, and related links.
 
-Luồng có thể được mô tả:
+The flow can be illustrated as:
 
 ```mermaid
 flowchart TD
-    A[Phát hiện yêu cầu hoặc kết quả chưa rõ] --> B[Tạo câu hỏi kèm ngữ cảnh và bằng chứng]
-    B --> C[Phân loại mức độ và tác động]
-    C --> D[Định tuyến tới đúng chuyên gia/chủ sở hữu]
-    D --> E{Có thể trả lời async?}
-    E -->|Có| F[Trả lời trên ticket/thread]
-    E -->|Không| G[Huddle hoặc triage có người quyết định]
-    F --> H[Ghi quyết định vào nguồn chuẩn]
+    A[Unclear requirement or test result detected] --> B[Create question with context and evidence]
+    B --> C[Classify severity and impact]
+    C --> D[Route to right specialist/owner]
+    D --> E{Can it be answered async?}
+    E -->|Yes| F[Reply on ticket/thread]
+    E -->|No| G[Huddle or triage with decision makers]
+    F --> H[Record decision in canonical source]
     G --> H
-    H --> I{Người hỏi đã hiểu và đủ căn cứ tiếp tục?}
-    I -->|Chưa| D
-    I -->|Rồi| J[Đóng câu hỏi và theo dõi hành động]
+    H --> I{Asker understands and has basis to proceed?}
+    I -->|No| D
+    I -->|Yes| J[Close question and track actions]
 ```
 
-### Không để câu hỏi biến mất
+### Preventing Questions from Disappearing
 
-Ticket cần có trạng thái rõ như New, Triaged, Waiting for information, In progress, Decision needed, Answered, Verified và Closed. Trạng thái cụ thể tùy công cụ, nhưng phải cho biết câu hỏi đang chờ ai và bước tiếp theo là gì.
+Tickets need clear statuses such as New, Triaged, Waiting for information, In progress, Decision needed, Answered, Verified, and Closed. Exact statuses depend on tooling, yet they must show whom the question is waiting on and what the next step is.
 
-Với câu hỏi đang chờ bên ngoài hoặc nhà cung cấp, ghi người theo dõi nội bộ và thời điểm nhắc lại. Không để trách nhiệm biến mất chỉ vì đang chờ phản hồi từ bên khác.
+For questions awaiting external parties or vendors, record an internal tracker and follow-up time. Do not let accountability vanish simply because the team is waiting on an outside reply.
 
-## 9. Phản hồi nhanh khi yêu cầu chưa rõ
+## 9. Fast Feedback When Requirements Are Unclear
 
-Khi yêu cầu mơ hồ, người phản hồi cần giúp biến mong muốn thành hành vi có thể kiểm tra. Không chỉ hỏi “ý bạn là gì?”; nên đưa ra cách hiểu và ví dụ cụ thể để người có thẩm quyền xác nhận.
+When requirements are ambiguous, responders should help turn intent into testable behavior. Do not merely ask "what do you mean?"; present interpretations and concrete examples for an authorized person to confirm.
 
-Các câu hỏi hữu ích:
+Useful questions:
 
-- Ai là người dùng hoặc hệ thống thực hiện hành động?
-- Điều kiện đầu vào và trạng thái ban đầu là gì?
-- Hành vi nào phải xảy ra khi thành công?
-- Điều gì phải xảy ra khi dữ liệu thiếu, sai, trùng hoặc đến muộn?
-- Quy tắc nào áp dụng khi hai hành động xảy ra đồng thời?
-- Hệ thống cần phản hồi ngay hay có thể hoàn tất bất đồng bộ?
-- Trường hợp nào nằm ngoài phạm vi hoặc cần xử lý riêng?
-- Có tiêu chí định lượng nào cho hiệu năng, độ tin cậy hoặc bảo mật không?
+- Which user or system performs the action?
+- What are the entry conditions and initial state?
+- What behavior must occur on success?
+- What must occur when data is missing, invalid, duplicated, or late?
+- Which rules apply when two actions occur concurrently?
+- Must the system respond immediately or can it complete asynchronously?
+- Which cases are out of scope or require separate handling?
+- Are there quantitative criteria for performance, reliability, or security?
 
-### Dùng ví dụ và phản ví dụ
+### Using Examples and Counterexamples
 
-Ví dụ cụ thể giúp phát hiện cách hiểu khác nhau nhanh hơn câu mô tả trừu tượng.
+Concrete examples uncover differing interpretations faster than abstract descriptions.
 
-Ví dụ:
+Example:
 
-- Yêu cầu: “Người dùng có thể hủy đơn trước khi giao hàng.”
-- Cần làm rõ: đơn đã thanh toán nhưng chưa giao có được hủy không? Đơn đã bàn giao cho vận chuyển thì sao? Hủy có hoàn tiền tự động hay tạo yêu cầu hoàn tiền? Nếu yêu cầu hủy đến đồng thời với sự kiện giao hàng thì trạng thái cuối nào hợp lệ?
+- Requirement: "Users can cancel an order before delivery."
+- Needs clarification: Can a paid order not yet shipped be canceled? What if handed over to the carrier? Does cancellation trigger automatic refund or create a refund request? If a cancellation request arrives concurrently with a delivery event, which final state is valid?
 
-Nhóm có thể ghi bảng ví dụ/ phản ví dụ để product owner xác nhận. Khi đã thống nhất, chuyển kết quả vào acceptance criteria hoặc đặc tả nguồn; không để câu trả lời chỉ tồn tại trong cuộc trò chuyện.
+Teams can record an example/counterexample table for product owner confirmation. Once agreed, move outcomes into acceptance criteria or canonical specs; do not let answers exist only inside conversations.
 
-### Khi có nhiều cách hiểu hợp lý
+### When Multiple Reasonable Interpretations Exist
 
-Liệt kê các cách hiểu và hệ quả:
+List interpretations and consequences:
 
-| Cách hiểu | Hệ quả kiểm thử | Cần ai quyết định? |
+| Interpretation | Testing consequence | Who needs to decide? |
 | --- | --- | --- |
-| Hủy trước khi tạo vận đơn | Có thể giải phóng tồn kho và bắt đầu hoàn tiền | Product owner và chủ sở hữu nghiệp vụ |
-| Hủy sau khi tạo vận đơn | Có thể cần quy trình thu hồi hoặc chặn giao hàng | Product owner, Shipping owner, Operations |
-| Hủy sau khi giao thành công | Có thể là trả hàng thay vì hủy | Product owner, Finance/Support |
+| Cancel before shipping label created | Can release inventory and initiate refund | Product owner and business owner |
+| Cancel after shipping label created | May require recall or delivery interception flow | Product owner, Shipping owner, Operations |
+| Cancel after successful delivery | May be a return rather than cancellation | Product owner, Finance/Support |
 
-Tester có thể khuyến nghị dựa trên rủi ro và tính nhất quán, nhưng không nên tự quyết định quy tắc nghiệp vụ nếu không được ủy quyền.
+Testers can recommend based on risk and consistency, yet should not unilaterally decide business rules unless authorized.
 
-## 10. Phản hồi nhanh khi kết quả kiểm thử chưa rõ
+## 10. Fast Feedback When Test Results Are Unclear
 
-Khi test thất bại, cần phân biệt điều đã quan sát với kết luận về nguyên nhân. Kênh phản hồi nên giúp người nhận tái dựng sự kiện.
+When tests fail, distinguish observations from conclusions about root cause. The feedback channel should enable recipients to reconstruct the event.
 
-Một báo cáo failure tốt gồm:
+A good failure report includes:
 
-- Tên test, job, build, commit và môi trường.
-- Dữ liệu, vai trò và trạng thái ban đầu.
-- Bước thực hiện và thời điểm.
-- Expected result và nguồn xác định expected.
-- Actual result, log, trace, request ID hoặc screenshot đã làm sạch.
-- Tần suất tái hiện và kết quả chạy lại.
-- Phạm vi bị ảnh hưởng và mức độ chặn công việc.
-- Giả thuyết nguyên nhân, được gắn nhãn là giả thuyết.
-- Câu hỏi cụ thể cần người khác trả lời.
+- Test name, job, build, commit, and environment.
+- Data, role, and initial state.
+- Execution steps and timestamp.
+- Expected result and the source defining it.
+- Actual result, logs, traces, request IDs, or sanitized screenshots.
+- Reproduction rate and rerun results.
+- Affected scope and work-blocking level.
+- Root-cause hypothesis, explicitly labeled as a hypothesis.
+- Specific questions needing answers from others.
 
-Ví dụ:
+Example:
 
-> **Quan sát:** `PaymentRetryTest` tạo hai bản ghi charge sau khi cùng một yêu cầu được gửi lại.  
-> **Kỳ vọng:** cùng khóa idempotency chỉ tạo một giao dịch logic.  
-> **Môi trường:** build `checkout-5.2.1`, integration test, broker test v3.  
-> **Bằng chứng:** hai charge ID, cùng idempotency key, trace ID và trạng thái database sau lần chạy.  
-> **Chưa rõ:** consumer xử lý trùng hay fixture tạo hai khóa khác nhau?  
-> **Cần hỗ trợ:** Payments owner kiểm tra logic idempotency; QA xác minh dữ liệu fixture.  
-> **Tác động:** cổng thanh toán integration đang bị chặn.
+> **Observation:** `PaymentRetryTest` created two charge records after the same request was resent.  
+> **Expected:** Same idempotency key creates only one logical transaction.  
+> **Environment:** Build `checkout-5.2.1`, integration test, test broker v3.  
+> **Evidence:** Two charge IDs, same idempotency key, trace ID, and database state post-run.  
+> **Unclear:** Did the consumer process duplicates or did the fixture generate two different keys?  
+> **Support needed:** Payments owner checks idempotency logic; QA verifies fixture data.  
+> **Impact:** Integration payment gate is currently blocked.
 
-Thông tin này giúp developer và QA điều tra song song. Khi có kết luận, cập nhật loại lỗi, nguyên nhân và hành động vào defect hoặc test issue.
+This information helps developers and QA investigate in parallel. Once concluded, update bug category, root cause, and action in the defect or test issue.
 
-### Trạng thái chưa đủ bằng chứng
+### Statuses for Insufficient Evidence
 
-Không nên ép mọi kết quả vào Pass hoặc Fail. Có thể dùng:
+Do not force every result into Pass or Fail. You can use:
 
-- **Pass:** điều kiện hợp lệ và kết quả đáp ứng tiêu chí.
-- **Fail:** có bằng chứng kết quả vi phạm tiêu chí.
-- **Blocked:** không thể chạy do thiếu quyền, môi trường, dữ liệu hoặc phụ thuộc.
-- **Inconclusive/Unknown:** đã có quan sát nhưng chưa đủ bằng chứng để kết luận.
-- **Flaky/Unstable:** kết quả thay đổi giữa các lần chạy tương đương và cần điều tra.
+- **Pass:** Valid conditions and results meet criteria.
+- **Fail:** Evidence shows results violate criteria.
+- **Blocked:** Cannot execute due to missing permissions, environment, data, or dependencies.
+- **Inconclusive/Unknown:** Observations exist, yet insufficient evidence to conclude.
+- **Flaky/Unstable:** Results vary across equivalent runs and require investigation.
 
-Khi chưa rõ, phản hồi cần nêu phần nào đã xác minh, phần nào chưa, ai đang điều tra và khi nào cập nhật. Không biến Blocked hoặc Unknown thành Pass để giữ pipeline xanh.
+When unclear, feedback must state what was verified, what was not, who is investigating, and when updates arrive. Do not turn Blocked or Unknown into Pass just to keep pipelines green.
 
-## 11. Kênh phản hồi trong các giai đoạn phát triển và kiểm thử
+## 11. Feedback Channels Across Development and Testing Stages
 
-Kênh nên được bố trí xuyên suốt vòng đời, không chỉ xuất hiện khi gần release.
+Channels should operate throughout the lifecycle, not appear only right before release.
 
-| Giai đoạn | Câu hỏi thường gặp | Kênh phản hồi phù hợp |
+| Stage | Common questions | Appropriate feedback channel |
 | --- | --- | --- |
-| Phân tích yêu cầu | Thuật ngữ, ngoại lệ, tiêu chí chưa rõ | Review requirement, ticket clarification, workshop ngắn |
-| Thiết kế | Hợp đồng API, trạng thái, ranh giới dịch vụ | Design review, architecture decision record, trao đổi service owner |
-| Phát triển | Hành vi khác acceptance criteria, mock/fixture chưa thống nhất | Pull request thread, chat chuyên môn, pairing |
-| CI và kiểm thử tích hợp | Failure, runner, dữ liệu, dependency | Pipeline annotation, ticket triage, kênh CI/platform |
-| Kiểm thử hệ thống/E2E | Trạng thái bất đồng bộ, kết quả khác giữa dịch vụ | Triage có QA, developer, service owner và nghiệp vụ |
-| UAT/chấp nhận | Người dùng chưa hiểu kết quả hoặc chưa đồng ý tiêu chí | Phiên phản hồi người dùng, issue theo kịch bản, decision log |
-| Release | Rủi ro còn lại, blocker, quyền phê duyệt | Release readiness review và escalation theo thẩm quyền |
-| Sau phát hành | Sự cố, phản hồi người dùng, chỉ số vượt ngưỡng | Incident channel, support ticket, dashboard và post-incident review |
+| Requirement analysis | Unclear terms, exceptions, criteria | Requirement review, clarification ticket, short workshop |
+| Design | API contracts, states, service boundaries | Design review, architecture decision record, service owner sync |
+| Development | Behavior differing from acceptance criteria, misaligned mocks/fixtures | Pull request thread, domain chat, pairing |
+| CI and integration testing | Failures, runners, data, dependencies | Pipeline annotation, triage ticket, CI/platform channel |
+| System/E2E testing | Async states, differing results across services | Triage with QA, developers, service owners, and business |
+| UAT/acceptance | Users unclear on results or disagreeing with criteria | User feedback session, scenario-based issues, decision log |
+| Release | Residual risks, blockers, approval authority | Release readiness review and authorized escalation |
+| Post-release | Incidents, user feedback, breached thresholds | Incident channel, support tickets, dashboards, post-incident review |
 
-Đặt kênh tại nơi công việc diễn ra giúp giảm thời gian chuyển ngữ cảnh. Ví dụ, câu hỏi về expected result nên gắn với test hoặc requirement liên quan; failure pipeline nên có liên kết trực tiếp tới job và artifact.
+Placing channels where work happens reduces context-switching time. For instance, expected-result questions should attach to the relevant test or requirement; pipeline failures should link directly to the job and artifacts.
 
-## 12. Tổ chức triage ngắn và hiệu quả
+## 12. Running Short, Effective Triage Sessions
 
-Phiên triage có ích khi nhiều câu hỏi liên quan cần ưu tiên hoặc có nhiều bên phải cùng giải quyết. Một phiên ngắn nên có cấu trúc:
+Triage sessions help when multiple related questions require prioritization or joint resolution across parties. A short session should be structured:
 
-**Trước phiên:**
+**Before the session:**
 
-- Gửi danh sách câu hỏi và bằng chứng trước.
-- Chỉ mời người cần cung cấp thông tin hoặc có quyền quyết định.
-- Đánh dấu vấn đề chặn release, rủi ro cao và câu hỏi có thể xử lý async.
-- Xác định người điều phối và người ghi quyết định.
+- Send the list of questions and evidence in advance.
+- Invite only people needed to provide info or holding decision authority.
+- Flag release blockers, high risks, and questions answerable async.
+- Designate a facilitator and a decision recorder.
 
-**Trong phiên:**
+**During the session:**
 
-1. Nêu câu hỏi và tác động trong một phút.
-2. Xác nhận dữ kiện và điểm chưa biết.
-3. So sánh các phương án và hệ quả.
-4. Xác định người có thẩm quyền quyết định.
-5. Chốt quyết định hoặc hành động điều tra tiếp.
-6. Ghi owner, deadline và thời điểm cập nhật.
+1. State the question and impact in one minute.
+2. Confirm facts and unknowns.
+3. Compare options and consequences.
+4. Identify the authorized decision maker.
+5. Lock in the decision or next investigation action.
+6. Record owner, deadline, and next update time.
 
-**Sau phiên:**
+**After the session:**
 
-- Đăng quyết định vào nguồn chuẩn.
-- Gán các hành động và cập nhật trạng thái.
-- Thông báo cho người bị ảnh hưởng.
-- Kiểm tra câu hỏi có thực sự được giải quyết hay chỉ được chuyển sang cuộc họp khác.
+- Publish decisions to the canonical source.
+- Assign actions and update statuses.
+- Notify affected people.
+- Check whether questions were truly resolved or merely pushed to another meeting.
 
-Không nên biến triage thành buổi đọc từng ticket. Những câu hỏi đã có đủ thông tin và người trả lời có thể xử lý async. Phiên trực tiếp nên dành cho vấn đề cần thảo luận hoặc quyết định chung.
+Do not turn triage into reading every ticket aloud. Questions already having sufficient info and responders can be handled async. Reserve live sessions for issues requiring joint discussion or collective decision.
 
-## 13. Thiết kế cơ chế escalation
+## 13. Designing Escalation Mechanisms
 
-Escalation là chuyển vấn đề tới cấp hoặc vai trò có khả năng giải quyết khi kênh thông thường không đủ. Cần có tiêu chí rõ:
+Escalation means routing an issue to a higher tier or capable role when normal channels do not suffice. Clear criteria are needed:
 
-- Câu hỏi vượt quá thời gian phản hồi mục tiêu.
-- Công việc quan trọng hoặc cổng release bị chặn.
-- Rủi ro vượt giới hạn ủy quyền của người đang xử lý.
-- Có bất đồng giữa các nhóm về yêu cầu hoặc bằng chứng.
-- Vấn đề có thể ảnh hưởng production, dữ liệu, bảo mật hoặc nghĩa vụ bắt buộc.
-- Phụ thuộc bên ngoài không phản hồi và đã ảnh hưởng mốc quan trọng.
+- Question exceeds target response time.
+- Critical work or a release gate is blocked.
+- Risk exceeds the current handler's delegated authority.
+- Cross-team disagreement on requirements or evidence.
+- Issue could impact production, data, security, or mandatory obligations.
+- External dependency is unresponsive and has impacted key milestones.
 
-Quy trình escalation nên nêu:
+The escalation procedure should specify:
 
-1. Ai có quyền kích hoạt và qua kênh nào?
-2. Người hoặc vai trò tiếp nhận ở cấp tiếp theo?
-3. Bằng chứng tối thiểu phải đính kèm?
-4. Thời gian phản hồi và nhịp cập nhật?
-5. Quyết định tạm thời nào được phép trong khi chờ?
-6. Điều kiện nào buộc dừng kiểm thử, merge hoặc release?
+1. Who can trigger it and via which channel?
+2. Which person or role receives it at the next tier?
+3. Minimum evidence that must be attached?
+4. Response time and update cadence?
+5. Which interim decisions are allowed while waiting?
+6. Which conditions mandate halting testing, merging, or releasing?
 
-Escalation không phải là phàn nàn hoặc gửi thông điệp cho nhiều quản lý cùng lúc. Mục tiêu là đưa quyết định tới đúng cấp, với thông tin đủ để hành động.
+Escalation is not complaining or blasting messages to multiple managers at once. The goal is moving a decision to the right authority with enough information to act.
 
-### Ví dụ escalation
+### Escalation Example
 
-Giả sử kiểm thử phát hiện người dùng thuộc tenant A có thể truy cập đơn của tenant B. Đây là vấn đề phân quyền và cô lập dữ liệu có tác động cao.
+Suppose testing discovers a user in tenant A can access tenant B's orders. This is a high-impact authorization and data-isolation issue.
 
-- QA lưu request/response đã làm sạch, tài khoản thử, tenant ID giả lập và bước tái hiện.
-- Security owner và service owner được thông báo qua kênh incident/security đã quy định.
-- Release owner được thông báo rằng cổng bảo mật đang bị chặn.
-- Nhóm không tự chấp nhận rủi ro hoặc mở rộng phát hành trong khi chưa có quyết định của thẩm quyền phù hợp.
-- Sau khi sửa, QA xác nhận bản sửa và chạy hồi quy phân quyền; Security đánh giá bằng chứng theo quy trình.
+- QA saves sanitized request/response, test accounts, synthetic tenant IDs, and reproduction steps.
+- Security owner and service owner are notified via the designated incident/security channel.
+- Release owner is informed that the security gate is blocked.
+- The team does not self-accept risk or expand rollout without a decision from the proper authority.
+- After fixing, QA verifies the fix and runs authorization regression; Security reviews evidence per procedure.
 
-## 14. Ghi nhận quyết định và duy trì một nguồn thông tin chuẩn
+## 14. Recording Decisions and Maintaining a Canonical Source
 
-Khi một câu hỏi được giải đáp, kết quả cần được lưu ở nơi người khác có thể tìm thấy. Tùy loại câu hỏi, nguồn chuẩn có thể là:
+Once a question is answered, the outcome must be stored where others can find it. Depending on question type, the canonical source may be:
 
-- Requirement hoặc acceptance criteria cho quy tắc nghiệp vụ.
-- API schema, contract hoặc tài liệu thiết kế cho giao diện kỹ thuật.
-- Defect hoặc test issue cho kết quả lỗi và hành động sửa.
-- Test plan hoặc test case cho điều kiện kiểm thử đã thống nhất.
-- Architecture Decision Record cho lựa chọn kiến trúc.
-- Risk register hoặc release decision record cho chấp nhận rủi ro và phát hành.
+- Requirements or acceptance criteria for business rules.
+- API schemas, contracts, or design docs for technical interfaces.
+- Defects or test issues for bug outcomes and fix actions.
+- Test plans or test cases for agreed test conditions.
+- Architecture Decision Records for architectural choices.
+- Risk registers or release decision records for risk acceptance and releases.
 
-Một quyết định nên ghi:
+A decision record should capture:
 
-- Câu hỏi ban đầu và các cách hiểu đã xem xét.
-- Quyết định cuối cùng và lý do.
-- Người quyết định, người tham vấn và ngày hiệu lực.
-- Phạm vi áp dụng, giả định và trường hợp chưa được bao phủ.
-- Tác động đến requirement, test, dữ liệu, cấu hình hoặc release.
-- Hành động tiếp theo, chủ sở hữu và hạn nếu còn việc.
+- Original question and considered interpretations.
+- Final decision and rationale.
+- Decision maker, consulted parties, and effective date.
+- Scope of applicability, assumptions, and uncovered cases.
+- Impact on requirements, tests, data, configuration, or release.
+- Follow-up actions, owners, and deadlines if work remains.
 
-Chat hoặc email có thể là nơi trao đổi, nhưng không nên là nguồn chuẩn duy nhất cho quyết định ảnh hưởng lâu dài. Khi cập nhật tài liệu nguồn, thêm liên kết tới thread hoặc ticket để giữ ngữ cảnh.
+Chat or email may serve for discussion, yet should not be the sole canonical source for lasting decisions. When updating source docs, link back to the thread or ticket to preserve context.
 
-## 15. Bảo đảm phản hồi an toàn và tôn trọng dữ liệu
+## 15. Keeping Feedback Secure and Respecting Data
 
-Kênh nhanh không được làm giảm bảo vệ thông tin. Khi chia sẻ bằng chứng:
+Fast channels must not weaken information protection. When sharing evidence:
 
-- Che token, cookie, mật khẩu, khóa API và thông tin xác thực.
-- Dùng mã định danh giả hoặc dữ liệu tổng hợp thay cho thông tin cá nhân khi có thể.
-- Không đưa dump database hoặc log chứa dữ liệu nhạy cảm vào chat/ticket không được phép.
-- Chỉ mời người cần thiết vào thread hoặc cuộc họp.
-- Dùng kho artifact và quyền truy cập theo chính sách.
-- Ghi liên kết tới nguồn được kiểm soát thay vì sao chép dữ liệu sang nhiều nơi.
+- Mask tokens, cookies, passwords, API keys, and credentials.
+- Use synthetic identifiers or dummy data instead of personal info whenever possible.
+- Do not paste database dumps or logs containing sensitive data into unauthorized chats/tickets.
+- Invite only necessary participants to threads or meetings.
+- Use artifact stores and access controls per policy.
+- Link to controlled sources instead of copying data to multiple places.
 
-Nếu phát hiện đã chia sẻ nhầm, báo theo quy trình sự cố, thu hồi quyền/liên kết khi được phép và giữ bằng chứng phục vụ điều tra. Không tự xóa log cần thiết hoặc gửi thêm dữ liệu nhạy cảm để giải thích.
+If accidental exposure is discovered, report via incident procedures, revoke access/links where permitted, and preserve evidence for investigation. Do not delete needed logs unilaterally or send additional sensitive data while explaining.
 
-## 16. Đo hiệu quả của kênh phản hồi
+## 16. Measuring Feedback Channel Effectiveness
 
-Kênh phản hồi cần được xem xét định kỳ để biết nó có giảm thời gian chờ và cải thiện chất lượng quyết định không.
+Feedback channels should be reviewed periodically to verify they reduce wait time and improve decision quality.
 
-Các chỉ số tham khảo:
+Reference metrics:
 
-- **Thời gian phản hồi đầu tiên:** từ lúc gửi câu hỏi đến khi có người tiếp nhận và nêu bước tiếp theo.
-- **Thời gian giải quyết:** từ lúc mở câu hỏi đến khi quyết định hoặc câu trả lời được xác nhận.
-- **Tỷ lệ câu hỏi quá hạn:** số câu hỏi vượt thời gian mục tiêu trên tổng số câu hỏi thuộc phạm vi.
-- **Tỷ lệ mở lại:** câu hỏi đã đóng nhưng phải mở lại vì trả lời thiếu hoặc hiểu sai.
-- **Thời gian blocker tồn tại:** thời gian một vấn đề chặn test, merge hoặc release.
-- **Tỷ lệ quyết định có nguồn chuẩn:** phần quyết định quan trọng được ghi vào requirement, decision log hoặc ticket.
-- **Tỷ lệ định tuyến đúng:** số câu hỏi được chuyển tới đúng người ngay lần đầu.
+- **First response time:** From question submission to acknowledgment and stated next step.
+- **Resolution time:** From opening the question to confirmed decision or answer.
+- **Overdue question rate:** Questions exceeding target time divided by total scoped questions.
+- **Reopen rate:** Closed questions reopened due to incomplete answers or misunderstanding.
+- **Blocker duration:** Time an issue blocks testing, merging, or releasing.
+- **Canonical capture rate:** Share of key decisions recorded in requirements, decision logs, or tickets.
+- **First-time routing accuracy:** Questions routed to the right person on the first attempt.
 
-Không nên tối ưu thời gian phản hồi bằng cách trả lời nhanh nhưng thiếu căn cứ. Kết hợp tốc độ với tỷ lệ mở lại, chất lượng bằng chứng và mức độ hài lòng của người sử dụng kênh. Một câu hỏi được đóng nhanh nhưng phải mở lại nhiều lần cho thấy quy trình chưa hiệu quả.
+Do not optimize response time by giving quick answers lacking basis. Pair speed with reopen rates, evidence quality, and channel user satisfaction. A question closed fast yet reopened multiple times indicates an ineffective process.
 
-### Đánh giá định tính
+### Qualitative Evaluation
 
-Trong review định kỳ, hỏi:
+In periodic reviews, ask:
 
-- Người hỏi có biết gửi câu hỏi ở đâu không?
-- Có dễ xác định người trả lời và người quyết định không?
-- Các câu hỏi quan trọng có được phản hồi trước khi trở thành blocker không?
-- Quyết định có thể tìm lại sau vài tuần hoặc khi thành viên thay đổi không?
-- Kênh có quá nhiều thông báo hoặc cuộc họp không cần thiết không?
-- Có nhóm nào thường xuyên bị bỏ sót hoặc không có đầu mối không?
+- Do askers know where to send questions?
+- Is it easy to identify responders and decision makers?
+- Are critical questions answered before becoming blockers?
+- Can decisions be found weeks later or when members change?
+- Do channels generate excessive noise or unnecessary meetings?
+- Is any team routinely missed or lacking a contact?
 
-Điều chỉnh kênh dựa trên dữ liệu và phản hồi thực tế. Nếu chat tạo quá nhiều nhiễu, dùng thread và quy tắc định tuyến; nếu ticket bị tồn đọng, bổ sung triage owner hoặc giờ tư vấn; nếu quyết định bị thất lạc, cải thiện nguồn chuẩn và liên kết.
+Tune channels based on data and real feedback. If chat gets noisy, use threads and routing rules; if tickets pile up, add triage owners or office hours; if decisions get lost, improve canonical sources and linking.
 
-## 17. Ví dụ tổng hợp: làm rõ tiêu chí và kết quả kiểm thử trước release
+## 17. Comprehensive Example: Clarifying Criteria and Test Results Before Release
 
-Giả sử nhóm phát triển một tính năng hoàn tiền. Requirement ghi “hoàn tiền ngay sau khi hủy”, nhưng API trả `202 Accepted` và việc hoàn tiền thực tế được xử lý bất đồng bộ. Test E2E đang thất bại vì kiểm tra số dư ngay sau phản hồi.
+Suppose a team builds a refund feature. The requirement says "refund immediately upon cancellation", yet the API returns `202 Accepted` and actual refunding runs asynchronously. E2E tests are failing because they check account balance immediately after the response.
 
-### Điểm chưa rõ
+### Unclear Points
 
-- “Ngay” nghĩa là trong cùng request hay trong một khoảng thời gian mục tiêu?
-- Hủy đơn có luôn đồng nghĩa với hoàn tiền hay còn điều kiện?
-- Trạng thái nào được xem là hoàn tất: `REFUND_REQUESTED`, `REFUND_PROCESSING` hay `REFUNDED`?
-- Nếu nhà cung cấp timeout nhưng đã nhận yêu cầu, hệ thống xử lý retry và đối soát ra sao?
+- Does "immediately" mean within the same request or within a target duration?
+- Does order cancellation always trigger a refund or are there conditions?
+- Which state counts as complete: `REFUND_REQUESTED`, `REFUND_PROCESSING`, or `REFUNDED`?
+- If the provider times out after accepting the request, how do retries and reconciliation work?
 
-### Thiết kế kênh phản hồi
+### Designing the Feedback Flow
 
-1. QA tạo ticket làm rõ, liên kết requirement, test report và trace đã loại bỏ dữ liệu nhạy cảm.
-2. Ticket được phân loại là câu hỏi nghiệp vụ kết hợp hợp đồng API, mức P1 vì đang chặn release.
-3. Product owner xác nhận quy tắc nghiệp vụ; Payments service owner xác nhận trạng thái kỹ thuật; vận hành góp ý về thời gian xử lý và giám sát.
-4. Vì các cách hiểu ảnh hưởng đến tiêu chí phát hành, nhóm tổ chức huddle ngắn với đúng người quyết định.
-5. Nhóm thống nhất: `202` chỉ xác nhận yêu cầu được tiếp nhận; trạng thái `REFUNDED` là kết quả nghiệp vụ cuối; thời gian hoàn tất mục tiêu và điều kiện lỗi được ghi trong tiêu chí.
-6. QA cập nhật test oracle và test plan; product owner cập nhật requirement; service owner cập nhật hợp đồng nếu cần.
-7. Nhóm chạy lại test xác nhận, kiểm thử tích hợp timeout/retry và E2E chờ theo điều kiện có thời hạn.
-8. Release owner nhận trạng thái mới cùng các bằng chứng và khoảng trống còn lại.
+1. QA creates a clarification ticket linking requirements, test report, and sanitized traces.
+2. The ticket is classified as a combined business and API contract question, P1 since it blocks release.
+3. Product owner confirms business rules; Payments service owner confirms technical states; operations advises on processing times and monitoring.
+4. Because interpretations affect release criteria, the team holds a short huddle with the exact decision makers.
+5. They agree: `202` confirms only request intake; `REFUNDED` is the final business outcome; target completion time and failure conditions are documented in criteria.
+6. QA updates test oracles and test plans; product owner updates requirements; service owner updates contracts if needed.
+7. The team reruns confirmation tests, timeout/retry integration tests, and bounded polling E2E tests.
+8. Release owner receives updated status with evidence and remaining gaps.
 
-### Kết quả cần lưu
+### Decisions to Record
 
-- Quyết định về ý nghĩa của “hoàn tiền ngay”.
-- Trạng thái API và trạng thái nghiệp vụ cuối.
-- Thời hạn mục tiêu và nguồn đo.
-- Cách xử lý timeout, retry và giao dịch chưa rõ trạng thái.
-- Người quyết định, người thực hiện và ngày hiệu lực.
-- Liên kết tới test đã cập nhật và kết quả xác minh.
+- Meaning of "immediate refund".
+- API status versus final business status.
+- Target timeframe and measurement source.
+- Handling of timeouts, retries, and indeterminate transactions.
+- Decision makers, executors, and effective date.
+- Links to updated tests and verification results.
 
-Ví dụ này cho thấy kênh phản hồi nhanh có thể ngăn nhóm viết test dựa trên giả định sai, đồng thời giữ quyết định nghiệp vụ, kỹ thuật và phát hành nhất quán.
+This example shows how fast feedback channels prevent teams from writing tests on wrong assumptions while keeping business, technical, and release decisions aligned.
 
-## 18. Những sai lầm thường gặp
+## 18. Common Mistakes
 
-- **Chỉ có một kênh chung cho mọi câu hỏi:** thông tin quan trọng bị trôi và không có người chịu trách nhiệm.
-- **Gửi câu hỏi không có bối cảnh:** người nhận phải tự tìm build, yêu cầu và bằng chứng.
-- **Không phân biệt người trả lời với người quyết định:** câu trả lời chuyên môn bị hiểu nhầm thành phê duyệt.
-- **Chỉ trao đổi bằng chat:** quyết định biến mất khi thread bị trôi hoặc thành viên rời nhóm.
-- **Tổ chức họp cho mọi vấn đề:** tăng thời gian chờ và làm gián đoạn công việc.
-- **Không đặt thời gian phản hồi:** người hỏi không biết khi nào cần nhắc hoặc chuyển cấp.
-- **Đóng câu hỏi khi mới có phản hồi đầu tiên:** chưa xác nhận người hỏi hiểu đúng hoặc tài liệu nguồn được cập nhật.
-- **Không cho phép trạng thái unknown:** nhóm bị ép chọn pass/fail dù thiếu bằng chứng.
-- **Escalation quá muộn:** blocker chỉ được chuyển cấp khi release đã sát giờ.
-- **Gửi dữ liệu nhạy cảm qua kênh nhanh:** tốc độ trao đổi làm tăng nguy cơ lộ thông tin.
-- **Đo tốc độ mà bỏ chất lượng:** phản hồi nhanh nhưng bị mở lại nhiều lần hoặc tạo quyết định mâu thuẫn.
+- **Single general channel for every question:** Important information scrolls away with no accountable owner.
+- **Sending questions without context:** Recipients must hunt for builds, requirements, and evidence.
+- **Not distinguishing responders from decision makers:** Technical answers are mistaken for approvals.
+- **Chat-only discussions:** Decisions vanish when threads scroll past or members leave.
+- **Holding meetings for everything:** Increases wait times and interrupts work.
+- **No response targets:** Askers do not know when to nudge or escalate.
+- **Closing questions on the first reply:** Failing to verify asker understanding or update source docs.
+- **Disallowing unknown status:** Teams are forced to pick pass/fail despite missing evidence.
+- **Escalating too late:** Blockers only escalate right before release time.
+- **Sending sensitive data over fast channels:** Speed increases information exposure risk.
+- **Measuring speed without quality:** Fast replies that get reopened or create conflicting decisions.
 
-## 19. Checklist thiết kế kênh phản hồi
+## 19. Feedback Channel Design Checklist
 
-- [ ] Các loại câu hỏi thường gặp và tín hiệu cần phản hồi được xác định.
-- [ ] Có kênh phù hợp cho câu hỏi đơn giản, phức tạp, khẩn cấp và cần truy nguyên.
-- [ ] Mỗi loại câu hỏi có đầu mối chuyên môn và người quyết định rõ.
-- [ ] Có người điều phối theo dõi câu hỏi đến khi đóng.
-- [ ] Mẫu yêu cầu phản hồi có bối cảnh, bằng chứng, tác động, câu hỏi và thời hạn.
-- [ ] Mức ưu tiên và thời gian phản hồi ban đầu/giải quyết được thống nhất.
-- [ ] Có trạng thái để biết câu hỏi đang chờ ai và bước tiếp theo.
-- [ ] Có cơ chế triage và escalation khi blocker hoặc rủi ro vượt thẩm quyền.
-- [ ] Quyết định được cập nhật vào nguồn chuẩn và liên kết với trao đổi ban đầu.
-- [ ] Kết quả chưa đủ bằng chứng được giữ ở trạng thái Blocked/Unknown/Inconclusive.
-- [ ] Kênh và artifact tuân thủ quy tắc bảo vệ dữ liệu.
-- [ ] Có chỉ số và review định kỳ về tốc độ, chất lượng và khả năng truy nguyên.
+- [ ] Common question types and feedback signals are defined.
+- [ ] Suitable channels exist for simple, complex, urgent, and traceable questions.
+- [ ] Every question type has a clear specialist contact and decision maker.
+- [ ] A coordinator tracks questions through closure.
+- [ ] Request template includes context, evidence, impact, specific question, and deadline.
+- [ ] Priority levels and initial/resolution response targets are aligned.
+- [ ] Statuses show whom the question is waiting on and next steps.
+- [ ] Triage and escalation mechanisms handle blockers or risks exceeding authority.
+- [ ] Decisions are updated in canonical sources and linked to initial threads.
+- [ ] Results lacking sufficient evidence remain Blocked/Unknown/Inconclusive.
+- [ ] Channels and artifacts follow data protection rules.
+- [ ] Metrics and periodic reviews track speed, quality, and traceability.
 
-## 20. Những điểm cần ghi nhớ
+## 20. Key Takeaways
 
-- Kênh phản hồi nhanh giúp giảm thời gian từ khi phát hiện điểm chưa rõ đến khi có câu trả lời hoặc quyết định đáng tin cậy.
-- Câu hỏi phải đến đúng người, có đủ ngữ cảnh, bằng chứng, mức khẩn cấp và thời hạn.
-- Chọn ticket, chat, huddle, triage, dashboard hoặc decision log theo độ phức tạp và nhu cầu truy nguyên.
-- Phân biệt người tiếp nhận, người trả lời chuyên môn, người quyết định và người điều phối.
-- Đặt thời gian phản hồi ban đầu và thời gian giải quyết riêng; nếu chưa có câu trả lời cuối, phải nêu bước tiếp theo và mốc cập nhật.
-- Yêu cầu mơ hồ cần được làm rõ bằng ví dụ, phản ví dụ và tiêu chí có thể kiểm tra.
-- Kết quả test chưa rõ cần có expected/actual, build, môi trường, dữ liệu và bằng chứng; không ép Unknown thành Pass.
-- Escalation phải có tiêu chí, đầu mối và quyền quyết định; không phải gửi thông điệp hàng loạt.
-- Quyết định quan trọng cần được ghi vào nguồn chuẩn, không chỉ lưu trong chat hoặc cuộc họp.
-- Đo cả tốc độ, chất lượng phản hồi, tỷ lệ mở lại, blocker và khả năng truy nguyên.
+- Fast feedback channels reduce time from spotting ambiguity to obtaining reliable answers or decisions.
+- Questions must reach the right person with context, evidence, urgency, and deadlines.
+- Choose tickets, chat, huddles, triage, dashboards, or decision logs based on complexity and traceability needs.
+- Distinguish intake owners, subject-matter responders, decision makers, and coordinators.
+- Separate initial response time from final resolution time; when still inconclusive, state next steps and update timing.
+- Ambiguous requirements should be clarified with examples, counterexamples, and verifiable criteria.
+- Unclear test results need expected/actual results, build, environment, data, and evidence; never force Unknown into Pass.
+- Escalation requires clear criteria, contacts, and decision authority; it is not mass messaging.
+- Important decisions belong in canonical sources, not solely in chats or meetings.
+- Measure speed alongside reply quality, reopen rates, blocker duration, and traceability.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Những tín hiệu nào cho thấy một yêu cầu hoặc kết quả kiểm thử cần được làm rõ trước khi tiếp tục?
-2. Vì sao không nên gửi mọi câu hỏi vào một kênh chat chung?
-3. Hãy phân biệt người tiếp nhận, người trả lời chuyên môn, người quyết định và người điều phối.
-4. Một câu hỏi làm rõ tốt cần những thông tin nào để người nhận có thể phản hồi nhanh?
-5. Khi nào nên dùng ticket, chat, huddle hoặc triage? Hãy nêu một ví dụ cho mỗi kênh.
-6. Phân biệt thời gian phản hồi ban đầu với thời gian giải quyết cuối cùng. Nếu chưa thể kết luận, người nhận cần cung cấp gì?
-7. Khi một test thất bại nhưng chưa rõ expected result, nhóm cần thu thập bằng chứng và định tuyến câu hỏi như thế nào?
-8. Khi nào cần escalation và thông tin nào phải đi kèm?
-9. Vì sao quyết định quan trọng cần được ghi vào nguồn chuẩn sau khi trao đổi qua chat hoặc cuộc họp?
-10. Hãy thiết kế luồng phản hồi nhanh cho một blocker đang ảnh hưởng release, nêu kênh, người nhận, thời hạn, quyết định và cách truy nguyên.
+1. What signals indicate a requirement or test result needs clarification before proceeding?
+2. Why should all questions not be dumped into one general chat channel?
+3. Distinguish between intake owner, subject-matter responder, decision maker, and coordinator.
+4. What information does a good clarification question need so recipients can respond quickly?
+5. When should tickets, chat, huddles, or triage be used? Give one example for each channel.
+6. Distinguish initial response time from final resolution time. If still inconclusive, what must the recipient provide?
+7. When a test fails and the expected result is unclear, how should the team gather evidence and route the question?
+8. When is escalation needed and what information must accompany it?
+9. Why should important decisions be recorded in canonical sources after chat or meeting discussions?
+10. Design a fast feedback flow for a release-blocking issue, specifying channel, recipient, deadline, decision, and traceability.

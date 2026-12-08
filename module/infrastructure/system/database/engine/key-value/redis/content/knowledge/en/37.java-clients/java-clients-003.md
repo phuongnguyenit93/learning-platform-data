@@ -1,56 +1,56 @@
-# Lệnh đồng bộ, bất đồng bộ và luồng phản ứng
+# Synchronous, Asynchronous, and Reactive Commands
 
-## Mục tiêu và phạm vi
+## Scope and Objectives
 
-Trong chương **Java và máy khách**, bài này giải thích ba cách gọi Redis từ Java: đồng bộ, bất đồng bộ và reactive. Khác biệt chính nằm ở cách chờ kết quả, ghép các bước, truyền lỗi và kiểm soát lượng công việc đang chạy. Chúng không làm thay đổi semantics của các lệnh Redis như `GET`, `SET`, `INCR` hay `XADD`.
+In the **Java and Clients** chapter, this lesson explains the three ways to call Redis from Java: synchronous, asynchronous, and reactive. The main differences lie in how results are awaited, how steps are composed, how errors propagate, and how in-flight work is controlled. They do not change the semantics of Redis commands such as `GET`, `SET`, `INCR`, or `XADD`.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Chọn kiểu API phù hợp với mô hình thực thi của ứng dụng.
-- Phân biệt việc tạo một future, tạo một publisher và thực sự gửi lệnh.
-- Nối các lệnh có phụ thuộc mà không chặn event loop.
-- Xử lý giá trị thiếu, lỗi, timeout, retry và vòng đời connection đúng phạm vi.
-- Giới hạn concurrency thay vì tạo vô hạn request đang chờ.
+- Choose an API style that fits your application's execution model.
+- Distinguish between creating a future, creating a publisher, and actually sending a command.
+- Chain dependent commands without blocking the event loop.
+- Handle missing values, errors, timeouts, retries, and connection lifecycles within the right scope.
+- Bound concurrency instead of creating unlimited pending requests.
 
-Ví dụ thống nhất dùng **Lettuce**, một Java client hỗ trợ cả ba kiểu API. Nhờ vậy, có thể so sánh mô hình thực thi mà không đồng thời đổi thư viện. Các client khác hoặc framework như Spring Data Redis có lớp trừu tượng riêng, cần đối chiếu API tương ứng. Xem [Lettuce guide](https://redis.io/docs/latest/develop/clients/lettuce/).
+Examples consistently use **Lettuce**, a Java client that supports all three API styles. This allows comparing execution models without switching libraries at the same time. Other clients or frameworks such as Spring Data Redis have their own abstractions and require checking the corresponding APIs. See the [Lettuce guide](https://redis.io/docs/latest/develop/clients/lettuce/).
 
-## 1. Cùng một GET, ba cách nhận kết quả
+## 1. The Same GET, Three Ways to Receive the Result
 
-Giả sử Redis chứa tên người dùng ở khóa `demo:{profile}:42:name`.
+Suppose Redis stores a user's name at key `demo:{profile}:42:name`.
 
-| Kiểu API | Dạng kết quả điển hình | Luồng gọi có chờ kết quả không? | Cách ghép bước tiếp theo |
+| API Style | Typical Return Type | Does the Calling Thread Wait for the Result? | How to Compose the Next Step |
 |---|---|---|---|
-| Đồng bộ | `String`, `Long`, collection | Có | Câu lệnh Java tiếp theo |
-| Bất đồng bộ | `RedisFuture<T>`, `CompletionStage<T>` | Không, nếu không gọi phương thức chờ | `thenApply`, `thenCompose`, `thenCombine` |
-| Reactive | `Mono<T>`, `Flux<T>` | Không, nếu giữ chuỗi không blocking | `map`, `flatMap`, `then`, `concatMap` |
+| Synchronous | `String`, `Long`, collection | Yes | Next Java statement |
+| Asynchronous | `RedisFuture<T>`, `CompletionStage<T>` | No, unless a waiting method is called | `thenApply`, `thenCompose`, `thenCombine` |
+| Reactive | `Mono<T>`, `Flux<T>` | No, if the chain is kept non-blocking | `map`, `flatMap`, `then`, `concatMap` |
 
 ```text
-Đồng bộ:
-caller -> gửi GET -> chờ phản hồi -> nhận String -> tiếp tục
+Synchronous:
+caller -> send GET -> wait for response -> receive String -> continue
 
-Bất đồng bộ:
-caller -> gọi GET -> nhận future -> làm việc khác
-                            -> khi hoàn tất, chạy bước phụ thuộc
+Asynchronous:
+caller -> call GET -> receive future -> do other work
+                            -> when complete, run dependent step
 
 Reactive:
-caller -> dựng publisher -> trả publisher cho tầng gọi
-subscriber -> đăng ký và tạo demand -> thực hiện -> nhận tín hiệu kết quả
+caller -> build publisher -> return publisher to caller
+subscriber -> subscribe and request demand -> execute -> receive result signals
 ```
 
-Cả ba vẫn phải qua encoding, connection, network, Redis và decoding. Bất đồng bộ không làm một lệnh xử lý nặng trên Redis tự biến thành nhẹ. Reactive cũng không đồng nghĩa mọi phép biến đổi đều chạy trên thread mới.
+All three still go through encoding, connection, network, Redis, and decoding. Being asynchronous does not automatically turn a heavy command on Redis into a light one. Reactive also does not mean every transformation runs on a new thread.
 
-### Hai loại blocking khác nhau
+### Two Different Types of Blocking
 
-- **Blocking ở caller:** `sync.get(...)`, `future.get()`, `join()` hoặc `Mono.block()` giữ luồng gọi để chờ.
-- **Lệnh blocking ở Redis:** `BLPOP`, `BLMOVE`, `XREAD ... BLOCK` có thể giữ connection chờ điều kiện tại server.
+- **Caller-side blocking:** `sync.get(...)`, `future.get()`, `join()`, or `Mono.block()` holds the calling thread to wait.
+- **Redis-side blocking commands:** `BLPOP`, `BLMOVE`, `XREAD ... BLOCK` can hold the connection waiting for a condition on the server.
 
-Gọi `BLPOP` bằng async API tránh chặn caller trong lúc chờ, nhưng connection vẫn đang phục vụ một lệnh blocking. Các lệnh khác trên connection đó có thể bị ảnh hưởng. Không dùng hai nghĩa “blocking” thay thế cho nhau.
+Calling `BLPOP` via the async API avoids blocking the caller while waiting, but the connection is still serving a blocking command. Other commands on that connection may be affected. Do not use the two meanings of "blocking" interchangeably.
 
-## 2. Môi trường và cách lấy API
+## 2. Environment and Obtaining the APIs
 
-### 2.1. Mốc thư viện minh họa
+### 2.1. Illustrative Library Versions
 
-Các ví dụ sử dụng Java 17 trở lên và API Lettuce 7.9.0.RELEASE. Phần reactive dùng Reactor Core; dưới đây là một mốc dependency được pin để minh họa, không phải yêu cầu luôn dùng phiên bản này cho mọi dự án:
+The examples use Java 17 or higher and the Lettuce 7.9.0.RELEASE API. The reactive section uses Reactor Core; below is a pinned dependency baseline for illustration, not a requirement to always use these versions for every project:
 
 ```xml
 <dependencies>
@@ -67,11 +67,11 @@ Các ví dụ sử dụng Java 17 trở lên và API Lettuce 7.9.0.RELEASE. Ph�
 </dependencies>
 ```
 
-Nếu dự án dùng BOM của framework, chọn bộ phiên bản tương thích theo BOM và kiểm tra dependency tree thay vì ghi đè rời rạc. Ví dụ API được đối chiếu với [hướng dẫn Lettuce](https://redis.io/docs/latest/develop/clients/lettuce/) và [nguồn cấu hình dự án Lettuce](https://raw.githubusercontent.com/redis/lettuce/7.9.0.RELEASE/pom.xml).
+If the project uses a framework BOM, pick the compatible version set from the BOM and inspect the dependency tree rather than overriding versions piecemeal. API examples are verified against the [Lettuce guide](https://redis.io/docs/latest/develop/clients/lettuce/) and the [Lettuce project build configuration](https://raw.githubusercontent.com/redis/lettuce/7.9.0.RELEASE/pom.xml).
 
-Từ Lettuce 7.8, accessor `reactive()` được đánh dấu deprecated, thay bằng `commands(RedisReactiveCommands.factory())`. Các ví dụ trong bài dùng cách mới; xem [Lettuce Reactive API](https://redis.github.io/lettuce/user-guide/reactive-api/).
+From Lettuce 7.8, the `reactive()` accessor is marked deprecated and replaced by `commands(RedisReactiveCommands.factory())`. The examples in this lesson use the new approach; see [Lettuce Reactive API](https://redis.github.io/lettuce/user-guide/reactive-api/).
 
-### 2.2. Một connection, các giao diện khác nhau
+### 2.2. One Connection, Different Interfaces
 
 ```java
 RedisCommands<String, String> sync = connection.sync();
@@ -80,13 +80,13 @@ RedisReactiveCommands<String, String> reactive =
     connection.commands(RedisReactiveCommands.factory());
 ```
 
-Lấy một giao diện không có nghĩa mở thêm connection. Đây là các cách tương tác với connection đã có. Không suy ra rằng dùng cả sync và reactive sẽ tạo hai đường mạng độc lập. Tham chiếu API nằm trong [StatefulRedisConnection](https://raw.githubusercontent.com/redis/lettuce/7.9.0.RELEASE/src/main/java/io/lettuce/core/api/StatefulRedisConnection.java).
+Obtaining an interface does not mean opening an extra connection. These are views for interacting with an existing connection. Do not infer that using both sync and reactive creates two independent network paths. The API reference is in [StatefulRedisConnection](https://raw.githubusercontent.com/redis/lettuce/7.9.0.RELEASE/src/main/java/io/lettuce/core/api/StatefulRedisConnection.java).
 
-Đối với lệnh thông thường, Lettuce hỗ trợ chia sẻ connection theo thiết kế của thư viện. Các thao tác có trạng thái như transaction, đổi database, điều khiển flush và lệnh Redis blocking cần cách ly hoặc điều phối riêng. Xem [Lettuce Asynchronous API](https://redis.github.io/lettuce/user-guide/async-api/).
+For regular commands, Lettuce supports connection sharing according to the library's design. Stateful operations such as transactions, database switching, flush control, and Redis blocking commands require isolation or separate coordination. See [Lettuce Asynchronous API](https://redis.github.io/lettuce/user-guide/async-api/).
 
-## 3. API đồng bộ: dễ theo dõi dòng điều khiển
+## 3. Synchronous API: Easy-to-Follow Control Flow
 
-### 3.1. Gọi lệnh và kiểm tra kết quả
+### 3.1. Calling Commands and Checking Results
 
 ```java
 String status = sync.set(
@@ -97,58 +97,58 @@ String status = sync.set(
 
 String name = sync.get("demo:{profile}:42:name");
 if (name == null) {
-    System.out.println("Không có dữ liệu");
+    System.out.println("No data");
 } else {
     System.out.println(name);
 }
 ```
 
-`SET` kèm `EX` ghi giá trị và đặt TTL trong cùng một lệnh. Không cần tách `SET` và `EXPIRE` rồi để một lỗi giữa hai lệnh tạo khóa không hết hạn. Semantics của tùy chọn được mô tả tại [SET](https://redis.io/docs/latest/commands/set/).
+`SET` with `EX` writes the value and sets the TTL in a single command. There is no need to split `SET` and `EXPIRE` and risk an error between them leaving a key without expiration. Option semantics are described at [SET](https://redis.io/docs/latest/commands/set/).
 
-Luồng gọi chờ từng kết quả, nên dễ viết theo trình tự: kiểm tra đầu vào, gọi Redis, xử lý kết quả và bắt exception. Đây có thể là lựa chọn tốt cho công cụ quản trị, batch vừa phải hoặc ứng dụng imperative.
+The calling thread waits for each result, making it straightforward to write sequentially: validate input, call Redis, handle result, and catch exceptions. This can be a good choice for admin tools, moderate batches, or imperative applications.
 
-### 3.2. Chi phí chờ không chỉ là thời gian Redis chạy lệnh
+### 3.2. Waiting Cost Is Not Just Redis Execution Time
 
-Thời gian caller bị giữ có thể gồm:
+The time the caller is held can consist of:
 
 ```text
-chờ tài nguyên ở client
-+ encode và gửi
+waiting for client resource
++ encode and send
 + network
-+ chờ và thực thi tại Redis
-+ nhận và decode
-+ lập lịch đánh thức caller
++ queue and execution on Redis
++ receive and decode
++ scheduling caller wakeup
 ```
 
-Vòng lặp đồng bộ gọi một GET rồi mới gọi GET kế tiếp không chồng lấp thời gian chờ của các request đó. Tuy nhiên, không nên chỉ vì vậy mà đổi mọi thứ sang async: đôi khi dùng lệnh nhiều giá trị như `MGET`, đổi mô hình dữ liệu hoặc giảm số round trip đã đủ. Với Redis Cluster, còn phải xem giới hạn nhiều key và cách client phân phối lệnh. Xem [MGET](https://redis.io/docs/latest/commands/mget/).
+A synchronous loop calling one GET and then waiting before calling the next GET does not overlap the wait times of those requests. However, do not switch everything to async for that reason alone: sometimes using multi-key commands like `MGET`, changing the data model, or reducing round trips is enough. With Redis Cluster, you also need to consider multi-key constraints and how the client routes commands. See [MGET](https://redis.io/docs/latest/commands/mget/).
 
-### 3.3. Khi nào cách đồng bộ phù hợp?
+### 3.3. When Is the Synchronous Approach Appropriate?
 
-Nếu tầng ứng dụng vốn đã chờ theo mô hình imperative và tải không gây cạn tài nguyên, sync thường dễ đọc và dễ vận hành. Với Java 21 trở lên, virtual thread có thể giảm chi phí giữ platform thread trong một số thiết kế, nhưng không giảm số lệnh, số byte hay tải lên Redis. Vẫn cần giới hạn concurrency và thời gian chờ.
+If the application layer already waits in an imperative model and the load does not exhaust resources, sync is often easy to read and operate. With Java 21 or later, virtual threads can reduce the cost of holding platform threads in some designs, though they do not reduce command counts, bytes, or load on Redis. Concurrency and wait-time limits are still required.
 
-Không gọi sync API ngay trên event loop của một hệ thống nonblocking rồi kỳ vọng rằng client bên dưới dùng Netty sẽ tự bảo vệ luồng gọi. Sync API có chủ đích chờ kết quả.
+Do not call the sync API directly on the event loop of a non-blocking system expecting that Netty underneath will protect the calling thread automatically. The sync API is intentionally designed to wait for the result.
 
-## 4. API bất đồng bộ: nhận handle trước, ghép kết quả sau
+## 4. Asynchronous API: Receive a Handle First, Compose Results Later
 
-### 4.1. RedisFuture là gì?
+### 4.1. What Is `RedisFuture`?
 
 ```java
 RedisFuture<String> future = async.get("demo:{profile}:42:name");
 ```
 
-Với async API, gọi phương thức tạo và dispatch công việc qua client mà không chờ phản hồi Redis. `RedisFuture<T>` cung cấp khả năng chờ và ghép bước theo `CompletionStage<T>`. Không cần gọi `get()` để “khởi động” lệnh. Xem [Lettuce Asynchronous API](https://redis.github.io/lettuce/user-guide/async-api/).
+With the async API, calling the method creates and dispatches the work through the client without waiting for Redis's response. `RedisFuture<T>` provides waiting and step composition via `CompletionStage<T>`. You do not need to call `get()` to "start" the command. See [Lettuce Asynchronous API](https://redis.github.io/lettuce/user-guide/async-api/).
 
-Nếu ngay sau đó viết:
+If immediately afterward you write:
 
 ```java
 String name = future.get();
 ```
 
-caller lại bị chặn. Cách dùng này có thể có chủ đích ở ranh giới batch hoặc chương trình dòng lệnh, nhưng không còn giữ luồng gọi nonblocking tại chỗ đó.
+the caller is blocked again. This usage can be intentional at batch boundaries or in command-line tools, but it no longer keeps the calling thread non-blocking at that point.
 
-### 4.2. Nối các lệnh có phụ thuộc bằng thenCompose
+### 4.2. Chaining Dependent Commands with `thenCompose`
 
-Muốn ghi xong rồi mới đọc:
+To write first and read only after completion:
 
 ```java
 CompletionStage<String> savedName = async.set(
@@ -159,11 +159,11 @@ CompletionStage<String> savedName = async.set(
     .thenCompose(ignored -> async.get("demo:{profile}:42:name"));
 ```
 
-`thenCompose` dùng khi bước tiếp theo cũng trả về một stage. Nếu dùng `thenApply` để trả về một future, kiểu kết quả sẽ bị lồng, chẳng hạn `CompletionStage<RedisFuture<String>>`, và việc ghép lỗi hoặc hoàn tất trở nên khác với điều thường mong muốn.
+`thenCompose` is used when the next step also returns a stage. If you use `thenApply` to return a future, the result type becomes nested, such as `CompletionStage<RedisFuture<String>>`, and error or completion composition behaves differently than usually intended.
 
-Chuỗi trên điều khiển phụ thuộc ở client. Nó không làm `SET` và `GET` thành transaction: một client khác vẫn có thể ghi vào key giữa hai lệnh.
+The chain above coordinates dependency on the client side. It does not make `SET` and `GET` a transaction: another client can still write to the key between the two commands.
 
-### 4.3. Ghép các lệnh độc lập
+### 4.3. Combining Independent Commands
 
 ```java
 RedisFuture<String> nameFuture =
@@ -177,91 +177,91 @@ CompletionStage<String> summary = nameFuture.thenCombine(
 );
 ```
 
-Hai lệnh được gọi trước khi chờ kết quả. Điều này cho phép có nhiều request đang bay, thường liên quan tới pipelining. Nó không chứng minh hai lệnh Redis được thực thi song song trên server và cũng không tạo một snapshot nguyên tử của hai giá trị.
+Both commands are invoked before waiting for results. This allows multiple in-flight requests, often related to pipelining. It does not prove the two Redis commands execute in parallel on the server, nor does it create an atomic snapshot of the two values.
 
-Dùng `thenCombine` khi hai kết quả độc lập cùng cần để tính kết quả tiếp theo. Nếu bước B phải dựa vào giá trị của A, dùng chuỗi phụ thuộc thay vì phát B quá sớm.
+Use `thenCombine` when two independent results are both needed to compute the next result. If step B must depend on A's value, use a dependent chain instead of firing B prematurely.
 
-### 4.4. Callback có thể chạy trên thread xử lý I/O
+### 4.4. Callbacks Can Run on I/O Threads
 
-Lettuce thường hoàn tất future từ Netty event loop. Các callback không có hậu tố `Async` có thể chạy ngay trên thread hoàn tất hoặc, tùy thời điểm đăng ký, trên thread đang gắn callback. Không giả định mỗi callback có một worker riêng.
+Lettuce typically completes futures from the Netty event loop. Callbacks without the `Async` suffix may run directly on the completing thread or, depending on registration timing, on the thread attaching the callback. Do not assume every callback has its own worker.
 
-Một thao tác biến đổi nhỏ có thể dùng `thenApply`. Công việc blocking hoặc kéo dài cần executor phù hợp:
+A small transformation can use `thenApply`. Blocking or long-running work needs an appropriate executor:
 
 ```java
 CompletionStage<Profile> profile = async.get(key)
     .thenApplyAsync(this::decodeAndValidate, applicationExecutor);
 ```
 
-`Profile`, `decodeAndValidate` và `applicationExecutor` là thành phần ứng dụng trong ví dụ. Executor cần có giới hạn và được quản lý vòng đời. Không mặc định common pool là nơi phù hợp cho mọi lời gọi database, file hoặc HTTP blocking.
+`Profile`, `decodeAndValidate`, and `applicationExecutor` are application components in the example. The executor must be bounded and lifecycle-managed. Do not assume the common pool is appropriate for all blocking database, file, or HTTP calls.
 
-Ngữ nghĩa của các bước `Async` và executor được mô tả trong [CompletableFuture](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CompletableFuture.html).
+The semantics of `Async` stages and executors are described in [CompletableFuture](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CompletableFuture.html).
 
-### 4.5. Tránh chờ lồng trong callback
+### 4.5. Avoid Nested Waiting Inside Callbacks
 
-Cách dễ gây tắc hoặc deadlock trong ngữ cảnh event loop:
+A pattern that easily causes stalls or deadlocks in an event-loop context:
 
 ```java
 CompletionStage<String> wrong = async.get(keyA)
     .thenApply(value -> async.get(keyB).toCompletableFuture().join());
 ```
 
-Callback đang giữ một thread cần để xử lý phản hồi tiếp theo. Thay bằng nối stage:
+The callback holds a thread needed to process subsequent responses. Replace it by chaining stages:
 
 ```java
 CompletionStage<String> better = async.get(keyA)
     .thenCompose(value -> async.get(keyB));
 ```
 
-Nếu kết quả B cần giữ cả A, có thể chuyển thành một record hoặc một đối tượng chứa hai giá trị trong chuỗi; không cần chặn để lấy B.
+If result B also needs to carry A along, you can pass a record or an object holding both values down the chain; there is no need to block to fetch B.
 
-## 5. Reactive: kết quả được biểu diễn bằng luồng tín hiệu
+## 5. Reactive: Results Represented as Signal Streams
 
-### 5.1. Mono và Flux
+### 5.1. `Mono` and `Flux`
 
-- `Mono<T>` biểu diễn tối đa một phần tử, hoàn tất rỗng hoặc lỗi.
-- `Flux<T>` biểu diễn một chuỗi từ không đến nhiều phần tử, có thể hữu hạn hoặc tiếp diễn.
+- `Mono<T>` represents at most one element, completing empty or with an error.
+- `Flux<T>` represents a sequence of zero to many elements, either finite or ongoing.
 
-Reactive Streams có các tín hiệu `onNext`, `onComplete`, `onError` cùng cơ chế demand từ subscriber. Xem [Mono](https://projectreactor.io/docs/core/release/reference/coreFeatures/mono.html) và [Flux](https://projectreactor.io/docs/core/release/reference/coreFeatures/flux.html).
+Reactive Streams have `onNext`, `onComplete`, and `onError` signals along with subscriber demand. See [Mono](https://projectreactor.io/docs/core/release/reference/coreFeatures/mono.html) and [Flux](https://projectreactor.io/docs/core/release/reference/coreFeatures/flux.html).
 
-Đối với GET của Lettuce:
+For Lettuce GET:
 
 ```java
 Mono<String> name = reactive.get("demo:{profile}:42:name");
 ```
 
-Việc tạo publisher của các lệnh thông thường là lazy: cần subscription và demand phù hợp để lệnh được thực thi. Không thấy tác động sau khi chỉ dựng chuỗi có thể là do chưa có ai subscribe.
+Creating publishers for regular commands is lazy: a subscription and appropriate demand are required for the command to execute. Seeing no effect after merely assembling a chain may be because nothing subscribed yet.
 
-Lưu ý phạm vi: không phải mọi publisher trong hệ sinh thái đều cold. Pub/Sub có nguồn sự kiện hot và semantics riêng. Không áp dụng quy tắc của GET cho mọi nguồn reactive mà không kiểm tra.
+Scope note: not every publisher in the ecosystem is cold. Pub/Sub has hot event sources and different semantics. Do not apply GET's rules to all reactive sources without checking.
 
-### 5.2. Giá trị không tồn tại là hoàn tất rỗng
+### 5.2. Missing Values Complete Empty
 
-| API GET | Không có key |
+| GET API | Missing Key |
 |---|---|
-| Sync | Trả về `null` |
-| Async | Future hoàn tất với `null` |
-| Reactive | `Mono` hoàn tất không có `onNext` |
+| Sync | Returns `null` |
+| Async | Future completes with `null` |
+| Reactive | `Mono` completes without `onNext` |
 
-Reactive Streams không dùng một phần tử `null` để biểu diễn thiếu dữ liệu. Với reactive GET, không viết logic chờ `map(value -> value == null)` để xử lý cache miss; `map` không được gọi khi Mono rỗng. Semantics giá trị thiếu được mô tả trong [Lettuce Reactive API](https://redis.github.io/lettuce/user-guide/reactive-api/).
+Reactive Streams do not use a `null` element to represent missing data. With reactive GET, do not write logic expecting `map(value -> value == null)` to handle a cache miss; `map` is not called when the Mono is empty. Missing-value semantics are described in [Lettuce Reactive API](https://redis.github.io/lettuce/user-guide/reactive-api/).
 
-Dùng giá trị mặc định:
+Provide a default value:
 
 ```java
 Mono<String> displayedName = reactive.get(key)
     .defaultIfEmpty("<missing>");
 ```
 
-Hoặc chuyển sang nguồn khác:
+Or switch to another source:
 
 ```java
 Mono<String> name = reactive.get(key)
     .switchIfEmpty(Mono.defer(() -> loadNameFromDatabase(key)));
 ```
 
-`loadNameFromDatabase` ở đây phải trả về `Mono<String>` theo hợp đồng ứng dụng. `defer` trì hoãn việc gọi hàm tạo fallback đến khi thực sự cần subscribe vào fallback.
+Here `loadNameFromDatabase` must return `Mono<String>` per the application contract. `defer` postpones calling the fallback-creating function until subscribing to the fallback is actually needed.
 
-### 5.3. Nối phụ thuộc và chọn operator
+### 5.3. Chaining Dependencies and Choosing Operators
 
-Ghi xong rồi đọc:
+Write then read:
 
 ```java
 Mono<String> savedName = reactive.set(
@@ -272,22 +272,22 @@ Mono<String> savedName = reactive.set(
     .then(reactive.get(key));
 ```
 
-`then` chờ hoàn tất thành công của bước trước và chuyển sang publisher sau. Nếu bước ghi lỗi, bước đọc không chạy trong chuỗi này. Publisher GET được dựng trước nhưng vẫn cold, nên việc dựng nó chưa phải gửi GET.
+`then` waits for successful completion of the prior step and switches to the next publisher. If the write step errors, the read step does not run in this chain. The GET publisher is constructed beforehand but remains cold, so constructing it has not yet sent GET.
 
-| Operator | Mục đích |
+| Operator | Purpose |
 |---|---|
-| `map` | Biến đổi đồng bộ một giá trị thành giá trị khác |
-| `flatMap` | Từ giá trị sang publisher và ghép kết quả |
-| `then` | Bỏ giá trị trước, chờ hoàn tất rồi chạy bước sau |
-| `switchIfEmpty` | Chuyển nguồn khi upstream hoàn tất rỗng |
-| `onErrorResume` | Chọn một nguồn thay thế khi có lỗi |
-| `doOnNext`, `doOnError` | Quan sát tín hiệu, không thay thế xử lý chính |
+| `map` | Synchronously transform one value into another |
+| `flatMap` | Map a value to a publisher and merge results |
+| `then` | Discard previous value, wait for completion, then run the next step |
+| `switchIfEmpty` | Switch source when upstream completes empty |
+| `onErrorResume` | Choose a fallback source on error |
+| `doOnNext`, `doOnError` | Observe signals without replacing main handling |
 
-Đừng dùng `map` rồi trả về một `Mono` nếu muốn kết quả phẳng; điều đó tạo một lớp publisher lồng giống vấn đề nested future.
+Do not use `map` and return a `Mono` when you want a flat result; that creates a nested publisher layer similar to the nested future problem.
 
-### 5.4. Ai subscribe?
+### 5.4. Who Subscribes?
 
-Trong một ứng dụng reactive, tầng service thường trả `Mono` hoặc `Flux` cho tầng gọi. Framework hoặc ranh giới ứng dụng chịu trách nhiệm subscribe.
+In a reactive application, the service layer typically returns `Mono` or `Flux` to the caller. The framework or application boundary is responsible for subscribing.
 
 ```java
 public Mono<String> findName(String userId) {
@@ -295,13 +295,13 @@ public Mono<String> findName(String userId) {
 }
 ```
 
-Không cần subscribe bên trong service rồi trả một kết quả giả trước khi công việc hoàn tất. Manual subscribe phù hợp tại một ranh giới có ownership rõ về lỗi, hủy và vòng đời, không phải cách mặc định để nối các service.
+Do not subscribe inside the service and return a dummy result before the work completes. Manual subscribe fits a boundary with clear ownership of errors, cancellation, and lifecycle, not as the default way to connect services.
 
-Một reactive pipeline không tự tạo thread riêng cho mỗi bước. Vị trí thực thi phụ thuộc source và scheduler; xem [Reactor Threading and Schedulers](https://projectreactor.io/docs/core/release/reference/coreFeatures/schedulers.html).
+A reactive pipeline does not automatically spawn a separate thread per step. Execution location depends on the source and schedulers; see [Reactor Threading and Schedulers](https://projectreactor.io/docs/core/release/reference/coreFeatures/schedulers.html).
 
-## 6. Một chương trình so sánh cả ba kiểu API
+## 6. One Program Comparing All Three API Styles
 
-Ví dụ sau dùng Redis local không xác thực để học trên môi trường riêng. Hệ thống thật cần cấu hình địa chỉ, TLS, quyền và bí mật theo môi trường triển khai.
+The following example uses unauthenticated local Redis for learning in a private environment. Real systems must configure addresses, TLS, permissions, and secrets according to the deployment environment.
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -340,7 +340,7 @@ public final class ApiStylesDemo {
                     key, "async", SetArgs.Builder.ex(60))
                 .thenCompose(ignored -> async.get(key));
 
-            // Chờ tại ranh giới main để ví dụ không đóng connection quá sớm.
+            // Wait at the main boundary so the example does not close the connection too early.
             String asyncValue = asyncResult.toCompletableFuture()
                 .get(3, TimeUnit.SECONDS);
             System.out.println("async: " + asyncValue);
@@ -349,7 +349,7 @@ public final class ApiStylesDemo {
                     key, "reactive", SetArgs.Builder.ex(60))
                 .then(reactive.get(key));
 
-            // block chỉ dùng tại ranh giới chương trình dòng lệnh này.
+            // block is used only at the boundary of this command-line program.
             String reactiveValue = reactiveResult.block(Duration.ofSeconds(3));
             System.out.println("reactive: " + reactiveValue);
         } finally {
@@ -359,23 +359,23 @@ public final class ApiStylesDemo {
 }
 ```
 
-Nếu không có client khác đổi key trong lúc chạy, kết quả dự kiến lần lượt là `sync`, `async` và `reactive`. Chương trình cố ý chờ ở `main` để giữ tài nguyên sống đến khi ví dụ hoàn tất. Nó minh họa ba cách gọi, không phải một benchmark và không phải hướng dẫn gọi `block()` trong request reactive.
+If no other client changes the key while running, the expected output is `sync`, `async`, and `reactive` in order. The program intentionally waits in `main` to keep resources alive until the example completes. It illustrates three calling styles, not a benchmark and not guidance to call `block()` inside a reactive request.
 
-Không tạo và hủy `RedisClient` cho từng request trong ứng dụng server. Thông thường client và các tài nguyên dùng chung được quản lý theo vòng đời ứng dụng. Đồng thời, không mở connection trong `try` rồi trả một future hoặc Mono ra ngoài khiến `try` kết thúc trước công việc bất đồng bộ.
+Do not create and destroy a `RedisClient` per request in a server application. Typically the client and shared resources are managed across the application lifecycle. Likewise, do not open a connection inside `try` and return a future or Mono outside so that `try` finishes before the asynchronous work completes.
 
-## 7. Backpressure và giới hạn công việc đang bay
+## 7. Backpressure and Bounding In-Flight Work
 
-### 7.1. Async không tự giới hạn số future
+### 7.1. Async Does Not Automatically Bound Futures
 
-Một vòng lặp phát hàng triệu GET mà không giới hạn có thể tạo rất nhiều đối tượng future, command và bộ đệm. Caller không chờ không có nghĩa hệ thống không tích lũy công việc.
+A loop firing millions of GETs without limits can create huge numbers of future, command, and buffer objects. Not blocking the caller does not mean the system is not accumulating work.
 
-Có thể dùng batch có giới hạn, semaphore hoặc cơ chế admission control phù hợp. Khi hết năng lực, cần quyết định chờ, từ chối hoặc giảm tốc ở đâu. Đừng tạo một queue không giới hạn để che áp lực.
+You can use bounded batches, semaphores, or an appropriate admission-control mechanism. When capacity is exhausted, decide where to wait, reject, or slow down. Do not create an unbounded queue to hide pressure.
 
-Lettuce có các lựa chọn liên quan tới request queue và hành vi khi mất kết nối; cần đối chiếu đúng phiên bản và cấu hình. Xem [Lettuce Client Options](https://redis.github.io/lettuce/advanced-usage/client-options/).
+Lettuce has options related to request queues and disconnected behavior; check your exact version and configuration. See [Lettuce Client Options](https://redis.github.io/lettuce/advanced-usage/client-options/).
 
-### 7.2. Reactive cung cấp demand nhưng vẫn cần thiết kế concurrency
+### 7.2. Reactive Provides Demand but Still Requires Concurrency Design
 
-Ví dụ một danh sách key được đọc với số inner publisher đang hoạt động có giới hạn:
+Example reading a list of keys with bounded active inner publishers:
 
 ```java
 Flux<String> rows = Flux.fromIterable(keys)
@@ -388,22 +388,22 @@ Flux<String> rows = Flux.fromIterable(keys)
     );
 ```
 
-`keys` là collection của ứng dụng; biến `reactive` là giao diện đã được cấp. `16` giới hạn concurrency của các inner publisher trong operator này, còn `8` là tham số prefetch. Các số chỉ minh họa; cần đo theo workload. Chúng không phải giới hạn toàn hệ thống nếu có nhiều request, connection hoặc pipeline khác cùng hoạt động.
+`keys` is an application collection; `reactive` is an already-obtained command interface. `16` limits the concurrency of inner publishers in this operator, and `8` is the prefetch parameter. These numbers are illustrative; measure against your workload. They are not a system-wide limit if many other requests, connections, or pipelines run concurrently.
 
-`flatMap` có thể làm kết quả xuất hiện theo thứ tự khác với đầu vào. Nếu cần tuần tự từng publisher, xem `concatMap`. Nếu cần giữ thứ tự kết quả nhưng vẫn chạy nhiều inner publisher, xem `flatMapSequential`; việc giữ thứ tự phát kết quả không làm các tác động bên trong thành tuần tự. Semantics cụ thể nằm trong [Flux API](https://projectreactor.io/docs/core/release/api/reactor/core/publisher/Flux.html).
+`flatMap` can emit results in a different order than the input. If each publisher must run sequentially, look at `concatMap`. If you need to preserve result order while still running multiple inner publishers, look at `flatMapSequential`; preserving emission order does not make the inner side effects sequential. Specific semantics are in the [Flux API](https://projectreactor.io/docs/core/release/api/reactor/core/publisher/Flux.html).
 
-Backpressure không chia một phản hồi Redis rất lớn thành vô hạn phần nhỏ an toàn. Một lệnh tải một collection hoặc payload lớn vẫn có chi phí phía server, network và client. Cần chọn lệnh, kích thước dữ liệu và cách phân trang phù hợp.
+Backpressure does not safely split a huge Redis response into infinitely small pieces. A command loading a large collection or payload still carries cost on the server, network, and client. Choose appropriate commands, data sizes, and pagination.
 
-### 7.3. Publisher từ future có thể đã “nóng” trước khi subscribe
+### 7.3. A Publisher from a Future May Already Be "Hot" Before Subscribe
 
 ```java
 RedisFuture<String> alreadyStarted = async.get(key);
 Mono<String> wrapped = Mono.fromCompletionStage(alreadyStarted);
 ```
 
-Lệnh async đã được gọi trước khi Mono được tạo. Việc chưa subscribe `wrapped` không quay ngược thời điểm dispatch đó.
+The async command was already invoked before the Mono was created. Not subscribing to `wrapped` yet does not rewind that dispatch time.
 
-Muốn trì hoãn việc gọi async API đến lúc subscribe:
+To defer invoking the async API until subscription:
 
 ```java
 Mono<String> deferred = Mono.defer(
@@ -411,11 +411,11 @@ Mono<String> deferred = Mono.defer(
 );
 ```
 
-Cách này vẫn cần hiểu cancellation, timeout và retry của cả hai lớp. Khi đã có reactive API native của client, thường không cần tự bọc mọi lệnh theo cách này.
+This approach still requires understanding cancellation, timeouts, and retries across both layers. When the client's native reactive API is available, there is usually no need to wrap every command manually like this.
 
-## 8. Nhiều subscription và retry có thể thực hiện lệnh nhiều lần
+## 8. Multiple Subscriptions and Retries Can Execute a Command Multiple Times
 
-Các publisher lệnh thông thường của Lettuce là cold. Mỗi subscription có thể thực thi lệnh mới. Ví dụ trên một key counter thử nghiệm:
+Lettuce's regular command publishers are cold. Each subscription can execute a new command. Example on a test counter key:
 
 ```java
 Mono<Long> increment = reactive.incr("demo:{api-styles}:counter");
@@ -424,119 +424,119 @@ Long first = increment.block(Duration.ofSeconds(3));
 Long second = increment.block(Duration.ofSeconds(3));
 ```
 
-Hai lần block tạo hai subscription, vì vậy có thể tăng counter hai lần. Đây không phải một future đã hoàn tất được đọc lại hai lần. Xem phần hot/cold trong [Lettuce Reactive API](https://redis.github.io/lettuce/user-guide/reactive-api/).
+The two `block` calls create two subscriptions, so the counter can increment twice. This is not a completed future being read twice. See the hot/cold section in [Lettuce Reactive API](https://redis.github.io/lettuce/user-guide/reactive-api/).
 
-`retry` và `retryWhen` hoạt động bằng cách subscribe lại upstream. Với thao tác ghi, đó có thể là gửi lại lệnh. `cache()` có thể chia sẻ một kết quả theo semantics của operator, nhưng không phải cơ chế khử trùng bền cho tác động nghiệp vụ sau restart.
+`retry` and `retryWhen` work by resubscribing upstream. For writes, that can mean resending the command. `cache()` can share a result according to the operator's semantics, but it is not a durable deduplication mechanism for business side effects across restarts.
 
-| Lệnh hoặc thao tác | Điều phải xem trước retry |
+| Command or Operation | What to Check Before Retrying |
 |---|---|
-| `GET` | Giá trị đọc lại có thể thay đổi, nhưng không tăng tác động ghi |
-| `SET` cùng giá trị | Cần tính cả TTL, điều kiện ghi và các writer khác |
-| `INCR`, `LPUSH` | Thực thi lại có thể tăng hoặc thêm phần tử lần nữa |
-| `XADD ... *` | Có thể tạo entry mới cho cùng sự kiện nghiệp vụ |
-| Script có tác động | Phải biết có marker hoặc quy tắc idempotency hay chưa |
+| `GET` | Read value may have changed, but no extra write side effects |
+| `SET` with same value | Must consider TTL, write conditions, and other writers |
+| `INCR`, `LPUSH` | Re-execution can increment or append elements again |
+| `XADD ... *` | Can create a new entry for the same business event |
+| Scripts with side effects | Must know whether a marker or idempotency rule exists |
 
-Nếu server đã thực hiện lệnh nhưng phản hồi bị mất, timeout không cho biết chắc lệnh chưa chạy. Giữ event ID hoặc request ID ổn định khi hợp đồng cần khử trùng. Cơ chế reconnect và delivery của client cũng cần được đánh giá; xem [Lettuce Command Execution Reliability](https://redis.github.io/lettuce/advanced-usage/command-execution-reliability/).
+If the server executed the command but the response was lost, a timeout does not tell you for sure that the command did not run. Keep a stable event ID or request ID when the contract requires deduplication. Client reconnect and delivery mechanics must also be evaluated; see [Lettuce Command Execution Reliability](https://redis.github.io/lettuce/advanced-usage/command-execution-reliability/).
 
-## 9. Timeout, cancellation và xử lý lỗi
+## 9. Timeouts, Cancellation, and Error Handling
 
-### 9.1. Có nhiều thời hạn khác nhau
+### 9.1. There Are Multiple Different Deadlines
 
-Một hệ thống có thể có timeout của request HTTP, connection, command Lettuce, chờ future và reactive pipeline. Phải xác định thời hạn nào bao phủ thời gian chờ queue và thời hạn nào chỉ tác động tại một tầng.
+A system may have timeouts for the HTTP request, connection, Lettuce command, future wait, and reactive pipeline. Determine which deadline covers queue wait time and which acts only at a single layer.
 
 ```java
 Mono<String> result = reactive.get(key)
     .timeout(Duration.ofMillis(500));
 ```
 
-Timeout Reactor làm pipeline báo lỗi theo điều kiện của operator. Nó không phải rollback Redis. Tương tự, `future.cancel(...)` hoặc subscriber cancel không bảo đảm server dừng một lệnh đã nhận.
+A Reactor timeout makes the pipeline signal an error per the operator's condition. It does not roll back Redis. Similarly, `future.cancel(...)` or subscriber cancellation does not guarantee the server stops a command it has already received.
 
-Nếu request đã hết thời gian, ứng dụng cần quản lý tài nguyên còn lại và kết quả đến muộn. Không suy từ việc caller đã bỏ chờ rằng một thao tác ghi không có tác động.
+If a request times out, the application must manage remaining resources and late-arriving results. Do not infer from the caller abandoning its wait that a write operation had no effect.
 
-### 9.2. Phân biệt thiếu dữ liệu với lỗi
+### 9.2. Distinguishing Missing Data from Errors
 
-Cache miss là một kết quả hợp lệ của GET. Mất mạng, timeout, lỗi ACL hoặc `WRONGTYPE` là lỗi khác. Trả cùng một chuỗi rỗng cho tất cả có thể làm hệ thống hiểu sai dữ liệu và tạo tải lớn lên nguồn dự phòng.
+A cache miss is a valid result of GET. Network loss, timeouts, ACL errors, or `WRONGTYPE` are different errors. Returning the same empty string for everything can cause the system to misinterpret data and generate heavy load on the fallback source.
 
 ```java
 Mono<String> result = reactive.get(key)
     .switchIfEmpty(Mono.just("<missing>"));
 ```
 
-Đoạn trên chỉ xử lý hoàn tất rỗng. Lỗi vẫn truyền xuống. Nếu dùng `onErrorResume`, cần chọn loại lỗi và chính sách fallback có chủ đích, kèm quan sát và giới hạn tải.
+The snippet above only handles empty completion. Errors still propagate downstream. If using `onErrorResume`, select error types and fallback policies deliberately, accompanied by observability and load limits.
 
-Reactive errors là tín hiệu kết thúc nhánh upstream. `onErrorResume` thay thế bằng nguồn khác, không làm nguồn lỗi tự tiếp tục ở đúng chỗ cũ. Xem [Reactor error handling](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html).
+Reactive errors are terminal signals for the upstream branch. `onErrorResume` substitutes another source; it does not make the failed source resume from the exact point where it stopped. See [Reactor error handling](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html).
 
-### 9.3. Truyền lỗi đến nơi có trách nhiệm
+### 9.3. Propagating Errors to Where Responsibility Lies
 
-Với async, trả `CompletionStage` cho tầng gọi và quan sát hoàn tất đặc biệt. Với reactive, trả publisher có lỗi được truyền đúng. Nếu dùng manual subscribe tại ranh giới, phải có đường xử lý `onError`.
+With async, return the `CompletionStage` to the caller and observe exceptional completions. With reactive, return the publisher with errors properly propagated. If using manual subscribe at a boundary, include an `onError` handler.
 
-`doOnError` chỉ quan sát lỗi; nó không biến lỗi thành thành công. Tương tự, thêm log rồi bỏ mất future không tạo ra một cơ chế retry hay xác nhận hoàn tất.
+`doOnError` only observes errors; it does not turn an error into a success. Likewise, logging and dropping a future does not create a retry mechanism or completion confirmation.
 
-## 10. Kết hợp nguồn blocking và reactive một cách rõ ràng
+## 10. Combining Blocking and Reactive Sources Explicitly
 
-Cách sai về thời điểm thực thi:
+Wrong approach regarding execution timing:
 
 ```java
 Mono<String> wrong = Mono.just(sync.get(key));
 ```
 
-`sync.get(key)` đã chạy và chặn trước khi `Mono.just` nhận giá trị. Nếu kết quả là `null`, cách dựng Mono này cũng không phải cách biểu diễn cache miss phù hợp. Thêm `subscribeOn` phía sau không đảo ngược lần gọi đã xảy ra.
+`sync.get(key)` already ran and blocked before `Mono.just` received the value. If the result is `null`, constructing the Mono this way is also not an appropriate way to represent a cache miss. Appending `subscribeOn` afterward does not undo the call that already happened.
 
-Nếu phải bọc một nguồn blocking hiện có:
+If you must wrap an existing blocking source:
 
 ```java
 Mono<String> adapted = Mono.fromCallable(() -> sync.get(key))
     .subscribeOn(Schedulers.boundedElastic());
 ```
 
-Lời gọi được trì hoãn đến subscription và chuyển sang scheduler phù hợp cho blocking. Nếu callable trả `null`, Mono hoàn tất rỗng. Đây là mẫu được hướng dẫn tại [Reactor FAQ về blocking call](https://projectreactor.io/docs/core/release/reference/faq.html).
+The call is deferred until subscription and shifted to a scheduler suitable for blocking. If the callable returns `null`, the Mono completes empty. This pattern is guided in the [Reactor FAQ on blocking calls](https://projectreactor.io/docs/core/release/reference/faq.html).
 
-Cách bọc không biến giao thức blocking thành nonblocking thật sự: vẫn có một worker chờ. Scheduler có giới hạn cũng cần được tính vào ngân sách tải. Khi có Lettuce reactive API, dùng trực tiếp thường tránh được lớp worker chờ không cần thiết.
+Wrapping does not make a blocking protocol truly non-blocking: a worker still waits. Bounded schedulers must also be factored into the load budget. When Lettuce's reactive API is available, using it directly usually avoids an unnecessary waiting worker layer.
 
-Nếu xử lý CPU nặng sau Redis, chọn executor hoặc scheduler phù hợp và giới hạn tải. Không chuyển mọi phép `map` nhỏ sang pool khác theo thói quen vì bản thân chuyển thread cũng có chi phí.
+For CPU-heavy processing after Redis, pick an appropriate executor or scheduler and bound load. Do not shift every small `map` to another pool out of habit, because thread switching itself has overhead.
 
-## 11. Lựa chọn kiểu API theo ứng dụng
+## 11. Choosing an API Style for Your Application
 
-| Bối cảnh | Hướng lựa chọn |
+| Context | Selection Direction |
 |---|---|
-| CLI, thao tác quản trị, luồng imperative đơn giản | Sync thường rõ ràng; đặt timeout và quản lý tài nguyên |
-| Ứng dụng đã dùng `CompletionStage` cho các phụ thuộc | Async giúp ghép mà không đổi toàn bộ sang Reactor |
-| Server reactive với luồng xử lý nonblocking xuyên suốt | Reactive giúp nối kết quả, lỗi, demand và cancellation |
-| Batch nhiều lệnh độc lập | So lệnh gộp, pipelining và concurrency có giới hạn |
-| Nguồn phụ thuộc chỉ có blocking API | Giữ imperative hoặc bọc tại ranh giới có executor phù hợp |
-| Luồng nghiệp vụ cần transaction hoặc thao tác nguyên tử | Chọn cơ chế Redis phù hợp; đổi kiểu API không tự giải quyết |
+| CLI, admin operations, simple imperative flow | Sync is usually clear; set timeouts and manage resources |
+| Application already using `CompletionStage` for dependencies | Async helps compose without converting everything to Reactor |
+| Reactive server with end-to-end non-blocking processing | Reactive helps connect results, errors, demand, and cancellation |
+| Batch of many independent commands | Compare bulk commands, pipelining, and bounded concurrency |
+| Dependency only exposes a blocking API | Keep imperative or wrap at the boundary with an appropriate executor |
+| Business flow needing transactions or atomic operations | Pick the right Redis mechanism; changing API style alone does not solve it |
 
-Không chọn reactive chỉ vì tên gọi nghe hiện đại. Chi phí học, debugging, tracing và vận hành cần tương xứng với nhu cầu. Ngược lại, không chèn `block()` vào giữa request reactive chỉ để giữ phong cách imperative của một hàm nhỏ.
+Do not pick reactive just because the name sounds modern. Learning curve, debugging, tracing, and operational costs must be commensurate with the need. Conversely, do not insert `block()` in the middle of a reactive request just to keep an imperative style for one small function.
 
-Có thể dùng nhiều kiểu API ở các ranh giới khác nhau nếu ownership và semantics rõ. Điều quan trọng là không làm mất tín hiệu hoàn tất, không chờ trên event loop và không mở vô hạn công việc.
+Multiple API styles can be used across different boundaries if ownership and semantics are clear. What matters is not dropping completion signals, not waiting on the event loop, and not spawning unbounded work.
 
-## 12. Quan sát và thực hành
+## 12. Observability and Practice
 
-### 12.1. Đo đúng mốc
+### 12.1. Measure the Right Milestones
 
-Cần đo từ lúc ứng dụng yêu cầu công việc tới lúc stage hoặc publisher hoàn tất, không chỉ thời gian phương thức async trả về. Thời gian trả về một future rất ngắn không chứng minh GET đã hoàn tất nhanh.
+Measure from when the application requests the work until the stage or publisher completes, not just the time it takes the async method to return. Returning a future very quickly does not prove GET finished fast.
 
-Các chỉ số nên gồm:
+Metrics should include:
 
-- Latency đầu cuối, timeout và lỗi theo loại lệnh.
-- Số request in-flight và độ dài queue ở client/executor.
-- Thời gian xử lý callback và độ trễ event loop.
-- Reconnect, retry và số lần thực hiện thao tác ghi.
-- Throughput, kích thước payload và mức sử dụng tài nguyên.
+- End-to-end latency, timeouts, and errors by command type.
+- In-flight request count and queue depth in client/executors.
+- Callback processing time and event loop lag.
+- Reconnects, retries, and write execution counts.
+- Throughput, payload sizes, and resource utilization.
 
-Một ước lượng trong trạng thái ổn định là `in-flight trung bình ≈ tốc độ hoàn tất × thời gian hoàn tất trung bình`. Ví dụ giả định 5.000 lệnh/giây với trung bình 4 ms tương ứng khoảng 20 lệnh đang bay trung bình. Đây không phải giới hạn concurrency khuyến nghị: burst, phân bố đuôi trễ và tài nguyên đích vẫn cần được đo.
+A steady-state estimate is `average in-flight ≈ completion rate × average completion time`. For example, a hypothetical 5,000 commands/second at 4 ms average corresponds to roughly 20 average in-flight commands. This is not a recommended concurrency limit: bursts, latency tail distribution, and target resources still need to be measured.
 
-### 12.2. Bài thực hành
+### 12.2. Hands-On Exercises
 
-Trên namespace thử nghiệm:
+On a test namespace:
 
-1. Chạy cùng GET bằng ba kiểu API, thử key tồn tại và key thiếu. Ghi lại `null` so với hoàn tất rỗng.
-2. Dựng một reactive SET nhưng chưa subscribe. Kiểm tra key từ một connection khác, rồi subscribe và kiểm tra lại.
-3. Dùng một Mono INCR với hai subscription để quan sát việc thực thi lại.
-4. So chuỗi `SET -> GET` với hai GET độc lập; giải thích tại sao dùng `thenCompose` hoặc `thenCombine`.
-5. Đọc một danh sách key bằng concurrency có giới hạn. Thử kết quả không theo thứ tự và lựa chọn operator phù hợp.
-6. Giả lập lỗi kết nối để xem cache miss khác lỗi như thế nào. Kiểm tra lỗi có truyền tới tầng gọi.
-7. Thử đóng connection trước khi future hoặc publisher hoàn tất trong một chương trình riêng để nhận ra lỗi vòng đời.
-8. Đánh giá một retry của INCR hoặc XADD khi kết quả gửi chưa rõ; mô tả cách thiết kế idempotency thay vì chỉ tăng số retry.
+1. Run the same GET with all three API styles, testing both an existing key and a missing key. Note `null` versus empty completion.
+2. Build a reactive SET without subscribing yet. Check the key from another connection, then subscribe and check again.
+3. Use one Mono INCR with two subscriptions to observe repeated execution.
+4. Compare a `SET -> GET` chain with two independent GETs; explain why `thenCompose` or `thenCombine` is used.
+5. Read a list of keys with bounded concurrency. Test out-of-order results and choose the right operator.
+6. Simulate a connection failure to see how cache miss differs from error. Verify that errors propagate to the caller.
+7. Try closing the connection before a future or publisher completes in a separate program to recognize lifecycle errors.
+8. Evaluate a retry of INCR or XADD when the send outcome is uncertain; describe how to design idempotency instead of merely increasing retry counts.
 
-Kết quả cần nắm là: kiểu API quyết định cách ứng dụng phối hợp thời gian và tài nguyên; tính nguyên tử, lưu bền, thứ tự và chống lặp tác động vẫn phải được thiết kế theo lệnh Redis và hợp đồng nghiệp vụ.
+The key takeaway is: API style governs how the application coordinates time and resources; atomicity, durability, ordering, and deduplication of side effects must still be designed around Redis commands and business contracts.

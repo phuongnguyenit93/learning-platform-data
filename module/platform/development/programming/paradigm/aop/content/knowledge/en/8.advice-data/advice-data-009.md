@@ -1,165 +1,165 @@
-# Tách trích xuất ngữ cảnh khỏi xử lý nghiệp vụ của aspect trong AOP
+# Separating Context Extraction from Aspect Processing Logic in AOP
 
-> **Mục tiêu:** Thiết kế advice theo hướng tách biệt **cách thu thập, chuẩn hóa và kiểm tra dữ liệu tại join point** với **quy tắc xử lý mà aspect thực hiện trên dữ liệu đó**. Người học cần biết ranh giới của join point context, cách tạo bản chụp dữ liệu an toàn, cách triển khai một tầng trích xuất độc lập có thể kiểm thử, cách advice phối hợp trước/sau/ngoại lệ và những giới hạn về weaving, hiệu năng, riêng tư, trạng thái đồng thời.
+> **Objective:** Design advice by separating **how data is collected, normalized, and validated at a join point** from the **processing rules the aspect performs on that data**. Learners must understand join point context boundaries, how to build safe data snapshots, how to implement an independent testable extraction layer, how advice coordinates before/after/exception phases, and limitations around weaving, performance, privacy, and concurrent state.
 
-## 1. Vấn đề: một advice làm quá nhiều việc
+## 1. The Problem: One Advice Doing Too Much
 
-Giả sử có một aspect quan sát hoạt động thanh toán. Tại mỗi lời gọi, advice cần xác định tên phương thức, đọc đối số, che dữ liệu tài khoản, kiểm tra có phải thao tác đáng theo dõi không, tạo mã sự kiện, ghi log và xử lý lỗi. Cách viết “mọi thứ trong một advice” dễ tạo đoạn mã kiểu sau:
+Suppose an aspect observes payment operations. On every call, the advice needs to determine the method name, read arguments, mask account data, check if the operation should be tracked, generate an event code, write logs, and handle errors. Writing "everything inside one advice" easily produces code like this:
 
 ~~~text
 around selectedPaymentOperation:
-    đọc chữ ký
-    đọc đối số
-    tìm tên tài khoản và số tiền
-    chuyển đổi / che các giá trị nhạy cảm
-    quyết định loại sự kiện cần ghi
-    khởi tạo logger, formatter, metrics
-    ghi lời gọi bắt đầu
+    read signature
+    read arguments
+    locate account name and amount
+    convert / mask sensitive values
+    decide which event type to log
+    initialize logger, formatter, metrics
+    log call started
     try:
-        kết quả = proceed()
-        đọc kết quả để quyết định trạng thái
-        ghi lời gọi hoàn tất
-        return kết quả
+        result = proceed()
+        read result to decide status
+        log call completed
+        return result
     catch error:
-        đọc ngoại lệ
-        ghi lỗi
+        read exception
+        log error
         throw error
 ~~~
 
-Đây là **pseudocode độc lập công cụ**, không phải cú pháp của một ngôn ngữ aspect cụ thể.
+This is **tool-independent pseudocode**, not the syntax of a specific aspect language.
 
-Đoạn mã trên trộn ít nhất ba trách nhiệm:
+The snippet mixes at least three responsibilities:
 
-1. **Đọc và diễn giải join point:** nơi lấy chữ ký, target, đối số, metadata, kết quả và lỗi.
-2. **Áp dụng quy tắc của mối quan tâm xuyên suốt:** sự kiện nào được ghi, ở mức nào, đếm như thế nào, xử lý loại lỗi nào.
-3. **Điều phối luồng thực thi:** gọi tiếp hành vi gốc, bảo toàn return value/exception, chạy xử lý trước/sau đúng lúc.
+1. **Reading and interpreting the join point:** retrieving signature, target, arguments, metadata, results, and errors.
+2. **Applying cross-cutting concern rules:** which events get logged, at what level, how they are counted, and how error types are handled.
+3. **Coordinating execution flow:** forwarding to original behavior, preserving return values/exceptions, and running before/after logic at the right times.
 
-Sự trộn lẫn gây khó kiểm thử, khó thay công cụ AOP và có thể vô tình biến việc đọc ngữ cảnh thành một thao tác nghiệp vụ nguy hiểm. Một thiết kế vững hơn tách những phần này thành các đơn vị với giao diện và trách nhiệm rõ ràng.
+Mixing them makes testing difficult, makes switching AOP tools hard, and can accidentally turn context reading into a dangerous business operation. A stronger design separates these into units with clear interfaces and responsibilities.
 
-**Ý chính:** advice là **điểm phối hợp**; extractor là **bộ chuyển đổi ngữ cảnh**; policy của aspect là **bộ quyết định và xử lý mối quan tâm xuyên suốt**. Không nên để mọi policy phải biết trực tiếp đối tượng join point đặc thù của một cơ chế weaving.
+**Main idea:** advice is the **coordination point**; the extractor is the **context adapter/transformer**; the aspect policy is the **decision-maker and handler for the cross-cutting concern**. Policies should not have to depend directly on join point objects specific to one weaving mechanism.
 
-## 2. Hiểu đúng “xử lý nghiệp vụ của aspect”
+## 2. Understanding "Aspect Processing Logic" Correctly
 
-Trong bài này, cụm **“xử lý nghiệp vụ của aspect”** không có nghĩa copy logic thanh toán, đặt hàng hay tính phí từ ứng dụng vào aspect. Nó chỉ **quy tắc của mối quan tâm mà aspect đang đảm nhận**.
+In this lesson, **"aspect processing logic"** does not mean copying payment, ordering, or billing logic from the application into the aspect. It refers to the **rules of the concern that the aspect itself owns**.
 
-Ví dụ với aspect quan sát:
+For example, with an observability aspect:
 
-- Trích xuất ngữ cảnh: xác định `PaymentApi.pay(String,int)`, tên lớp đích, giá trị amount được phép dùng, loại kết thúc.
-- Quy tắc aspect: với thao tác thanh toán, ghi một sự kiện `STARTED` và một sự kiện `FINISHED`; chỉ lưu tên ngoại lệ, không lưu message nhạy cảm.
-- Nghiệp vụ gốc: quyết định việc thanh toán hợp lệ hay không, tạo kết quả, lưu trạng thái, gọi hệ thống bên ngoài.
+- Context extraction: identifies `PaymentApi.pay(String,int)`, target class name, permissible amount value, and completion kind.
+- Aspect rules: for payment operations, emit one `STARTED` event and one `FINISHED` event; record only the exception class name, not sensitive messages.
+- Original business logic: decides whether the payment is valid, computes results, persists state, and calls external systems.
 
-Ba nhóm này khác nhau.
+These three groups are distinct.
 
-Một aspect kiểm toán không nên tự quyết định “thanh toán thành công” chỉ vì method trả về bình thường, nếu phương thức trả về một đối tượng nghiệp vụ biểu thị thất bại. Một aspect đo thời gian không nên mở/đóng tài nguyên nghiệp vụ mà nó không sở hữu.
+An auditing aspect should not decide "payment succeeded" merely because a method returned normally if the method returns a business object indicating decline. A timing aspect should not open/close business resources it does not own.
 
-**Mục đích tách lớp không phải chuyển nghiệp vụ gốc vào aspect, mà là tránh để logic của aspect gắn chặt với cách lấy dữ liệu từ một join point cụ thể.**
+**The purpose of layering is not moving core business logic into aspects, but preventing aspect logic from being tightly coupled to how data is pulled from a concrete join point.**
 
-## 3. Cấu trúc khuyến nghị: adapter → extractor → context → policy
+## 3. Recommended Structure: Adapter → Extractor → Context → Policy
 
-Một mô hình kiến trúc khái niệm:
+A conceptual architecture model:
 
 ~~~text
-                      Join point được chọn
-                               |
-                               v
-                    +----------------------+
-                    | Advice / Adapter     |
-                    | before/around/after  |
-                    +----------------------+
-                      |               ^
-                      v               |
-               +--------------+       | kết quả/ngoại lệ
-               | Context      |       | của phần tiếp tục
-               | Extractor    |       |
-               +--------------+       |
-                      |               |
-                      v               |
-               +--------------+       |
-               | Context      |       |
-               | Snapshot     |       |
-               +--------------+       |
-                      |               |
-                      v               |
-               +--------------+       |
-               | Aspect       |       |
-               | Policy       |       |
-               +--------------+       |
-                      |               |
-                      v               |
-               +--------------+       |
-               | Event Sink / |       |
-               | Observer     |       |
-               +--------------+       |
-                                      |
-                     proceed / next --+
-                                      |
-                               Phần gốc
+                       Selected join point
+                                |
+                                v
+                     +----------------------+
+                     | Advice / Adapter     |
+                     | before/around/after  |
+                     +----------------------+
+                       |               ^
+                       v               |
+                +--------------+       | continuation
+                | Context      |       | result/exception
+                | Extractor    |       |
+                +--------------+       |
+                       |               |
+                       v               |
+                +--------------+       |
+                | Context      |       |
+                | Snapshot     |       |
+                +--------------+       |
+                       |               |
+                       v               |
+                +--------------+       |
+                | Aspect       |       |
+                | Policy       |       |
+                +--------------+       |
+                       |               |
+                       v               |
+                +--------------+       |
+                | Event Sink / |       |
+                | Observer     |       |
+                +--------------+       |
+                                       |
+                      proceed / next --+
+                                       |
+                                Original body
 ~~~
 
-Sơ đồ chỉ minh họa **các trách nhiệm**; thứ tự gọi thực tế phụ thuộc loại advice và thời điểm lấy dữ liệu. Nếu policy cần biết kết quả/ngoại lệ, advice có thể phát sự kiện sau khi `proceed` trả về hoặc ném lỗi.
+The diagram illustrates **responsibilities**; actual call ordering depends on advice kind and when data is read. If policy needs results/exceptions, advice can emit events after `proceed` returns or throws.
 
-### 3.1. Advice/adapter làm gì?
+### 3.1. What Does the Advice/Adapter Do?
 
-- Nhận quyền điều khiển tại join point do pointcut chọn.
-- Lấy dữ liệu được mô hình AOP cung cấp và chuyển cho extractor.
-- Gọi policy ở mốc phù hợp: trước, sau thành công, sau lỗi hoặc finally.
-- Với around advice, quyết định tiếp tục bằng `proceed` hoặc cơ chế tương đương **theo hợp đồng đã định**.
-- Bảo toàn kết quả và ngoại lệ gốc nếu aspect chỉ có chức năng quan sát.
-- Giữ phần phối hợp ngắn, không thực hiện parse/format phức tạp trong thân advice.
+- Receives control at join points selected by the pointcut.
+- Retrieves data provided by the AOP model and passes it to the extractor.
+- Invokes the policy at appropriate milestones: before, after success, after error, or finally.
+- For around advice, decides to continue via `proceed` or an equivalent mechanism **per the defined contract**.
+- Preserves original results and exceptions when the aspect is purely observational.
+- Keeps coordination concise without complex parsing/formatting in the advice body.
 
-### 3.2. Context extractor làm gì?
+### 3.2. What Does the Context Extractor Do?
 
-- Nhận dữ liệu thô có cấu trúc từ join point.
-- Chỉ lấy những trường được phép/được yêu cầu.
-- Chuẩn hóa tên hoạt động, chữ ký, kiểu và giá trị cho mục tiêu quan sát.
-- Che hoặc loại thông tin nhạy cảm.
-- Tạo một **context snapshot** không phụ thuộc trực tiếp vào API của công cụ AOP.
-- Có thể trả lỗi/thiếu dữ liệu theo hợp đồng rõ, không tự làm thay đổi nghiệp vụ gốc.
+- Receives structured raw data from the join point.
+- Extracts only permitted/required fields.
+- Normalizes operation name, signature, types, and values for observation goals.
+- Masks or removes sensitive information.
+- Produces a **context snapshot** independent of the AOP tool's direct API.
+- Returns errors or missing-data representations per an explicit contract without altering core business logic.
 
-### 3.3. Aspect policy làm gì?
+### 3.3. What Does the Aspect Policy Do?
 
-- Nhận context theo một schema ổn định.
-- Áp dụng các quy tắc của mối quan tâm xuyên suốt: ghi loại sự kiện nào, tạo metric nào, phân loại thành công/thất bại kỹ thuật ra sao.
-- Gửi sự kiện tới sink/logger/collector qua giao diện riêng.
-- Không cần dùng `Method`, `Field`, `proceed` hoặc đối tượng join point cụ thể nếu policy không có nhu cầu đó.
+- Receives context adhering to a stable schema.
+- Applies cross-cutting rules: which events to emit, which metrics to record, how to classify technical success/failure.
+- Dispatches events to sinks/loggers/collectors via a separate interface.
+- Needs no `Method`, `Field`, `proceed`, or tool-specific join point objects unless required by the policy itself.
 
-### 3.4. Context snapshot là gì?
+### 3.4. What Is a Context Snapshot?
 
-Một **bản chụp nhỏ** mô tả một lần quan sát: operation, loại điểm, lớp đích, các trường an toàn, correlation ID nếu có, timestamp nếu cần. Nó không nhất thiết là “bản sao toàn bộ trạng thái ứng dụng”.
+A **small snapshot** describing a single observation: operation, point kind, target class, safe fields, correlation ID if present, and timestamp if needed. It is not a "copy of the entire application state".
 
-Nên ưu tiên cấu trúc **bất biến** để dễ truyền giữa các bước và tránh một policy vô tình sửa dữ liệu mà policy khác đang sử dụng.
+Prefer **immutable** structures so passing between steps is safe and one policy cannot accidentally mutate data used by another.
 
-## 4. Điểm can thiệp có những dữ liệu gì?
+## 4. What Data Exists at an Interception Point?
 
-Không phải join point nào cũng cung cấp các trường giống nhau.
+Not every join point provides the same fields.
 
-| Nhóm dữ liệu | Ví dụ | Lưu ý khi tách extractor |
+| Data Group | Examples | Notes When Separating Extractor |
 |---|---|---|
-| **Loại join point** | Method call, method execution, constructor execution | Phụ thuộc join point model |
-| **Signature** | Tên, declaring type, parameter types | Thường là thông tin cấu trúc |
-| **Metadata khai báo** | Modifier, annotation nếu truy cập được | Nguồn interface/implementation có thể khác |
-| **Đối tượng liên quan** | Target, receiver, `this` | Có thể khác nhau trong proxy và các mô hình AOP |
-| **Đối số runtime** | Mã đơn hàng, số lượng, cờ ưu tiên | Thay đổi mỗi lần gọi, có thể nhạy cảm |
-| **Kết quả** | Giá trị trả về khi hoàn tất bình thường | Chưa có trước khi phần gốc chạy |
-| **Ngoại lệ** | Lỗi đi ra khỏi ranh giới quan sát | Lỗi nội bộ đã được bắt có thể không xuất hiện |
-| **Source location** | File, dòng mã nguồn nếu cung cấp | Không chắc có hoặc ổn định |
-| **Ngữ cảnh liên kết** | Correlation ID, thông tin theo tác vụ/luồng | Phải xác định nguồn và quy tắc truyền |
+| **Join point kind** | Method call, method execution, constructor execution | Depends on join point model |
+| **Signature** | Name, declaring type, parameter types | Usually structural info |
+| **Declared metadata** | Modifiers, annotations if accessible | Interface/implementation sources may differ |
+| **Involved objects** | Target, receiver, `this` | May differ in proxies and across AOP models |
+| **Runtime arguments** | Order ID, quantity, priority flag | Changes per call, may be sensitive |
+| **Result** | Return value on normal completion | Does not exist before original code runs |
+| **Exception** | Error exiting the observation boundary | Internally caught errors may not surface |
+| **Source location** | File, source line number if provided | Not guaranteed to exist or remain stable |
+| **Correlated context** | Correlation ID, task/thread info | Must identify source and propagation rules |
 
-**Không được tự giả định extractor có thể đọc mọi trường ở mọi loại advice.** Advice chạy trước không biết trước kết quả. Method execution và method call có ranh giới khác; một công cụ chỉ dùng proxy interface không có mọi join point của constructor hay field access.
+**Do not assume an extractor can read every field in every advice kind.** Before advice does not know results ahead of time. Method execution and method call have different boundaries; a tool using only interface proxies lacks constructor or field-access join points.
 
-Một extractor tốt có **hợp đồng đầu vào rõ ràng**: những dữ liệu nào có, những dữ liệu nào có thể thiếu, và thiếu thì làm gì.
+A good extractor has an **explicit input contract**: which data is present, which may be missing, and what to do when absent.
 
-## 5. Phân biệt dữ liệu tĩnh và dữ liệu của mỗi lần gọi
+## 5. Distinguishing Static Data from Per-Call Data
 
-Với phương thức Java:
+For a Java method:
 
 ~~~java
 String pay(String accountId, int amount);
 ~~~
 
-*Đây là khai báo minh họa, không phải chương trình độc lập.*
+*This is an illustrative declaration, not a standalone program.*
 
-**Thông tin cấu trúc** thường có thể dùng lại:
+**Structural information** can usually be reused:
 
 ~~~text
 declaringType = PaymentApi
@@ -168,20 +168,20 @@ parameterType = [String, int]
 returnType    = String
 ~~~
 
-**Thông tin động** thay đổi giữa các lần:
+**Dynamic information** changes across calls:
 
 ~~~text
-Lần 1: accountId="acct-1", amount=120
-Lần 2: accountId="acct-2", amount=0
+Call 1: accountId="acct-1", amount=120
+Call 2: accountId="acct-2", amount=0
 ~~~
 
-Không nên cache **giá trị đối số** theo chữ ký phương thức. Có thể cache **cách trình bày chữ ký**, khi khóa cache và vòng đời lớp phù hợp, nhưng một context snapshot của mỗi invocation nên được tạo theo dữ liệu của chính lần đó.
+Do not cache **argument values** by method signature. You may cache **signature formatting** when the cache key and class lifecycle match, yet a context snapshot for each invocation should be built from that exact call's data.
 
-Một policy quan sát cần thông tin cấp hoạt động (operation name) có thể không cần lưu đối số. Giới hạn thông tin ở ngay tầng extractor làm giảm rủi ro rò rỉ và chi phí xử lý.
+An observation policy needing only operation-level info (`operationName`) may not need to store arguments at all. Limiting information right at the extractor layer reduces leakage risk and processing cost.
 
-## 6. Thiết kế context DTO có hợp đồng rõ
+## 6. Designing a Context DTO with an Explicit Contract
 
-Trong Java 17, **record** phù hợp với nhiều bản chụp dữ liệu nhỏ, chẳng hạn:
+In Java 17, **`record`** fits many small data snapshots, such as:
 
 ~~~java
 record InvocationSnapshot(
@@ -195,35 +195,35 @@ record InvocationSnapshot(
 }
 ~~~
 
-Đây là **mảnh mã Java minh họa**, có thể đặt bên trong một class/file Java phù hợp.
+This is an **illustrative Java snippet**, suitable inside an appropriate class/file.
 
-Ưu điểm:
+Advantages:
 
-- **Tên trường mang ý nghĩa cụ thể:** operation, targetType, safeArguments.
-- **Chỉ lưu thông tin tối thiểu:** không lưu toàn bộ join point/proxy/target.
-- **Bất biến theo bề mặt API:** record không cho thay các thành phần sau khi khởi tạo; `List.copyOf` tạo danh sách không cho sửa trực tiếp.
-- **Không gắn với công cụ AOP:** policy có thể được unit test bằng cách tự tạo record.
+- **Explicitly meaningful field names:** `operation`, `targetType`, `safeArguments`.
+- **Stores minimal information:** does not store the full join point, proxy, or target.
+- **Immutable at the API surface:** `record` prevents reassigning components after creation; `List.copyOf` yields an unmodifiable list.
+- **Decoupled from AOP tools:** policies can be unit-tested simply by constructing the record.
 
-**Cẩn thận về “deep immutability”:** record chỉ giữ reference bất biến. Nếu một trường tham chiếu tới đối tượng mutable, nội dung đối tượng đó vẫn có thể bị thay đổi. Vì vậy ưu tiên primitive, `String`, enum, những record bất biến khác và bản sao an toàn của collection.
+**Caution on "deep immutability":** a `record` holds only immutable references. If a field points to a mutable object, that object's contents can still change. Therefore prefer primitives, `String`, enums, other immutable records, and safe copies of collections.
 
-Không nên đặt trực tiếp một `Object[] args` mutable vào DTO chỉ vì nó sẵn có. Array có thể bị sửa; các object bên trong còn có thể mang dữ liệu nhạy cảm hoặc trạng thái biến đổi sau khi advice kết thúc.
+Do not place a mutable `Object[] args` directly into the DTO merely because it is handy. Arrays can be mutated, and objects inside can carry sensitive data or state that changes after the advice finishes.
 
-## 7. Extractor nên nhận gì và trả gì?
+## 7. What Should an Extractor Accept and Return?
 
-Có hai hướng thiết kế thường thấy.
+Two common design directions exist.
 
-### 7.1. Extractor nhận đối tượng join point thô
+### 7.1. Extractor Accepts Raw Join Point Object
 
 ~~~text
 extract(RawJoinPoint) -> InvocationSnapshot
 ~~~
 
-Ưu điểm: adapter ít dòng. Nhược điểm: extractor bị gắn với API AOP cụ thể, khó kiểm thử độc lập hoặc chuyển sang cơ chế weaving khác.
+Advantage: fewer lines in the adapter. Disadvantage: extractor becomes coupled to a specific AOP API, harder to unit-test independently or migrate to another weaving mechanism.
 
-### 7.2. Adapter chuyển dữ liệu sang mô hình đầu vào trung lập
+### 7.2. Adapter Maps Data to a Neutral Input Model
 
 ~~~text
-Advice đọc:
+Advice reads:
     kind, memberDescriptor, target, arguments
 
 ContextExtractor.extract:
@@ -231,19 +231,19 @@ ContextExtractor.extract:
         -> InvocationSnapshot
 ~~~
 
-Ưu điểm: extractor ít phụ thuộc cơ chế AOP; kiểm thử có thể tự tạo dữ liệu đầu vào. Nhược điểm: adapter phải ánh xạ dữ liệu chính xác, không được làm mất khác biệt quan trọng giữa method call và method execution.
+Advantage: extractor depends minimally on the AOP mechanism; tests can construct inputs directly. Disadvantage: adapter must map data accurately without losing critical differences between method call and method execution.
 
-Không có một lựa chọn tốt cho mọi trường hợp. Một cách cân bằng:
+Neither choice is universally best for every case. A balanced approach:
 
-- **Adapter** chịu trách nhiệm phụ thuộc vào công cụ và thu thập các trường đã được cung cấp.
-- **Extractor** chịu trách nhiệm **biến đổi/kiểm tra/chọn dữ liệu** theo hợp đồng.
-- **Policy** chỉ biết mô hình trung lập và quy tắc của aspect.
+- **Adapter** owns tool coupling and gathers provided fields.
+- **Extractor** owns **transforming/validating/selecting data** per contract.
+- **Policy** knows only the neutral model and aspect rules.
 
-Nếu extractor cần khả năng đặc thù như metadata annotation, có thể đưa thông tin ấy qua một descriptor trung lập thay vì truyền toàn bộ đối tượng runtime đặc thù vào policy.
+If the extractor needs specialized info such as annotation metadata, pass it through a neutral descriptor rather than handing tool-specific runtime objects down to policy.
 
-## 8. Interface của các trách nhiệm nên được phân định thế nào?
+## 8. How Should Responsibilities Be Separated in Interfaces?
 
-Pseudocode độc lập công cụ:
+Tool-independent pseudocode:
 
 ~~~text
 interface ContextExtractor:
@@ -268,25 +268,25 @@ around selectedJoinPoint:
         throw error
 ~~~
 
-Phần trên minh họa trách nhiệm. **Không nên triển khai nguyên xi** nếu cơ chế AOP có cách xử lý lỗi, outcome, invocation hoặc return/throw khác; cần tuân thủ hợp đồng của công cụ.
+The above illustrates responsibilities. **Do not copy it verbatim** if the AOP mechanism handles errors, outcomes, invocations, or returns/throws differently; obey the tool's contract.
 
-Một extractor **không nên tự gọi `proceed`**. Nếu có `proceed` bên trong extractor, tầng chuyển đổi dữ liệu đã nắm quyền điều khiển nghiệp vụ; việc test hay dùng lại trở nên khó và có thể làm phần gốc chạy nhầm số lần.
+An extractor **must never call `proceed` itself**. If `proceed` lives inside the extractor, the data-transformation layer has seized business control; testing and reuse become difficult and the original code may run the wrong number of times.
 
-Một policy quan sát thông thường cũng **không nên gọi trực tiếp phương thức đích bằng reflection**. Những thao tác đó thuộc vòng đời tiếp tục của adapter/around advice, không phải trách nhiệm quyết định nội dung log.
+Nor should normal observational policy **call target methods directly via reflection**. Those operations belong to the adapter/around advice's continuation lifecycle, not the responsibility of deciding log content.
 
-## 9. Ví dụ Java 17 đầy đủ: advice adapter, extractor và policy độc lập
+## 9. Complete Java 17 Example: Independent Advice Adapter, Extractor, and Policy
 
-Để học cách tách ba trách nhiệm, ví dụ dưới đây dùng **Java Dynamic Proxy** như một **ranh giới can thiệp minh họa**. Nó không tự weaving mọi join point và không đại diện cho đầy đủ ngữ nghĩa của một công cụ AOP bất kỳ.
+To learn how to separate the three responsibilities, the example below uses **Java Dynamic Proxy** as an **illustrative interception boundary**. It does not weave all join points and does not represent the full semantics of any specific AOP tool.
 
-Thiết kế:
+Design:
 
-- `InvocationSnapshot` là DTO bất biến chỉ chứa thông tin an toàn.
-- `ContextExtractor` biến `Method`, target và đối số thành snapshot.
-- `AuditPolicy` chỉ nhận snapshot và kết quả hoàn tất, không biết reflection/proxy.
-- `AdviceBridge` là adapter phối hợp, chuyển lời gọi tới nghiệp vụ và bảo toàn kết quả/ngoại lệ gốc trong các đường chạy minh họa.
-- `PaymentService` là nghiệp vụ thực tế; nó không biết aspect.
+- `InvocationSnapshot` is an immutable DTO holding only safe info.
+- `ContextExtractor` converts `Method`, target, and arguments into a snapshot.
+- `AuditPolicy` receives only the snapshot and completion status, knowing nothing about reflection/proxies.
+- `AdviceBridge` is the coordinating adapter, forwarding calls to business code and preserving original results/exceptions across the demo paths.
+- `PaymentService` is the actual business logic; it knows nothing about the aspect.
 
-Lưu tệp **`SeparatedAdviceDemo.java`**:
+Save the file **`SeparatedAdviceDemo.java`**:
 
 ~~~java
 import java.lang.reflect.InvocationHandler;
@@ -339,7 +339,7 @@ public class SeparatedAdviceDemo {
                 Method method, Object target, Object[] arguments) {
             List<String> safe = new ArrayList<>();
 
-            // Chỉ công khai trường được phép trong hợp đồng.
+            // Expose only fields permitted by the contract.
             if (method.getName().equals("pay")
                     && method.getParameterCount() == 2
                     && arguments != null && arguments.length == 2) {
@@ -440,14 +440,14 @@ public class SeparatedAdviceDemo {
 }
 ~~~
 
-Biên dịch và chạy với **JDK 17 trở lên**:
+Compile and run with **JDK 17 or higher**:
 
 ~~~bash
 javac SeparatedAdviceDemo.java
 java SeparatedAdviceDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 [aspect] enter PaymentApi.pay target=PaymentService args=[account=***, amount=120]
@@ -464,92 +464,92 @@ java SeparatedAdviceDemo
 [caller] READY
 ~~~
 
-### 9.1. Nghiệp vụ và aspect không phụ thuộc lẫn nhau
+### 9.1. Business Logic and Aspect Do Not Depend on Each Other
 
-`PaymentService` thực hiện kiểm tra `amount` và trả chuỗi kết quả. Nó **không** gọi extractor, không ghi sự kiện audit và không biết proxy.
+`PaymentService` checks `amount` and returns the result string. It **never** calls the extractor, logs audit events, or knows about proxies.
 
-`AuditPolicy` nhận `InvocationSnapshot` cùng loại hoàn tất và một chi tiết an toàn. Nó **không** biết `Method.invoke`, `InvocationTargetException`, tên account thật hoặc tham chiếu đối tượng đích.
+`AuditPolicy` receives `InvocationSnapshot` along with the completion kind and a safe detail string. It **never** knows about `Method.invoke`, `InvocationTargetException`, real account names, or the target object reference.
 
-Đây là tác dụng cốt lõi của việc tách lớp: thay đổi cách thu thập metadata **không buộc viết lại chính sách audit**, và thay đổi định dạng audit **không buộc thay cách gọi nghiệp vụ**.
+This is the core benefit of layering: changing how metadata is gathered **does not force rewriting the audit policy**, and changing audit formatting **does not force changing business invocation**.
 
-### 9.2. Vì sao snapshot che tài khoản?
+### 9.2. Why Does the Snapshot Mask the Account?
 
-Ở `pay`, extractor cố ý biến mọi account ID thành `"account=***"`. Policy không bao giờ nhận giá trị nguyên bản nên khó vô tình ghi nó ra log. Trường amount được chọn để minh họa dữ liệu không bị che theo **quy ước riêng của ví dụ**.
+In `pay`, the extractor intentionally replaces every account ID with `"account=***"`. The policy never receives the raw value, making accidental logging unlikely. The `amount` field is chosen to illustrate unmasked data under the **example's own convention**.
 
-Trong ứng dụng thật, ngay cả số tiền cũng có thể là thông tin nhạy cảm. Danh sách trường được phép ghi và cách masking phải xuất phát từ hợp đồng dữ liệu và yêu cầu riêng tư cụ thể.
+In real applications, even monetary amounts can be sensitive. The list of permissible fields and masking rules must derive from concrete data contracts and privacy requirements.
 
-### 9.3. Vì sao không dùng `arguments.toString()`?
+### 9.3. Why Not Use `arguments.toString()`?
 
-`Object[]` không có cách `toString()` trực tiếp cho nội dung theo ý muốn, còn `Arrays.toString(arguments)` có thể in thông tin nhạy cảm hoặc gọi `toString()` của những đối tượng phức tạp. Extractor không nên serialize cả mảng đối số một cách tùy tiện.
+`Object[]` does not have a `toString()` that prints contents usefully, and `Arrays.toString(arguments)` can print sensitive info or trigger `toString()` on complex objects. The extractor must not serialize the argument array arbitrarily.
 
-Ở đây extractor dùng **allowlist minh họa**: chỉ với phương thức `pay` hai tham số thì lấy amount, mọi tham số khác sẽ được che. Cách nhận diện bằng tên/số tham số phù hợp với demo nhỏ, nhưng trong hệ thật nên xét **chữ ký, metadata hoặc descriptor chính xác** để tránh nhầm những overload trùng tên.
+Here the extractor uses an **illustrative allowlist**: only for the two-parameter `pay` method does it read `amount`; all other parameters are hidden. Matching by name/parameter count works for a small demo, yet in real systems inspect the **exact signature, metadata, or descriptor** to avoid confusing same-named overloads.
 
-### 9.4. Vì sao result không được lưu trong context đầu vào?
+### 9.4. Why Is `result` Not Stored in the Entry Context?
 
-Snapshot được tạo **trước khi gọi phần gốc** nên chưa có return value. Khi phần gốc hoàn tất, `AdviceBridge` tạo dữ liệu hoàn tất `Completion.RETURNED` hoặc `Completion.THREW` để đưa cho policy.
+The snapshot is created **before invoking the original body**, so no return value exists yet. Once the body finishes, `AdviceBridge` passes `Completion.RETURNED` or `Completion.THREW` to the policy.
 
-Giữ **bản chụp đầu vào** và **sự kiện hoàn tất** riêng giúp tránh ghi một trường `result` vào context lúc chưa biết giá trị, hoặc làm một DTO mutable đổi trạng thái từ “chưa hoàn tất” sang “đã hoàn tất”.
+Keeping the **entry snapshot** and **completion event** separate avoids putting a `result` field into context while unknown, or mutating a DTO from "incomplete" to "completed".
 
-### 9.5. Vì sao cần gỡ `InvocationTargetException`?
+### 9.5. Why Unwrap `InvocationTargetException`?
 
-Khi gọi `method.invoke(target, arguments)`, lỗi do phần gốc ném có thể được bọc bởi `InvocationTargetException`. Adapter giải lớp bọc để policy phân loại **loại lỗi gốc** rồi ném lại chính nguyên nhân.
+When invoking `method.invoke(target, arguments)`, errors thrown by the original body get wrapped in `InvocationTargetException`. The adapter unwraps it so the policy classifies the **original error type** and rethrows the cause itself.
 
-Đây là một đặc điểm của **reflection trong ví dụ**, không phải cú pháp bắt buộc của mọi around advice. Những cơ chế weaving khác có thể cho return/throw đi qua continuation trực tiếp.
+This is a characteristic of **reflection in the example**, not mandatory syntax for every around advice. Other weaving mechanisms may pass returns/throws directly through continuations.
 
-### 9.6. Phạm vi ví dụ không bao phủ mọi lỗi của adapter
+### 9.6. The Example's Scope Does Not Cover All Adapter Failures
 
-Ví dụ minh họa xử lý đường **method trả bình thường** và **method đích ném qua `InvocationTargetException`**. Nếu **extractor, policy hoặc chính hạ tầng reflection** ném lỗi khác, mã adapter có thể chưa ghi sự kiện exit và lỗi của chính aspect có thể ảnh hưởng caller.
+The example illustrates handling **normal method returns** and **target throws wrapped in `InvocationTargetException`**. If the **extractor, policy, or reflection infrastructure itself** throws another error, the adapter code may not emit an exit event and aspect errors could impact callers.
 
-Điều này **không được xem là thiết kế production hoàn chỉnh**. Phần sau phân tích chiến lược lỗi và cách kiểm thử trường hợp hạ tầng/aspect gặp sự cố. Quan trọng là không che đi giới hạn của một chương trình chỉ nhằm học kiến trúc tách lớp.
+This **must not be treated as a complete production design**. Later sections analyze error strategies and testing for infrastructure/aspect failures. It is important not to hide the limits of a program designed purely to teach layered architecture.
 
-## 10. Tiêu chí của một ContextExtractor tốt
+## 10. Criteria for a Good `ContextExtractor`
 
-Một extractor chuyên trách nên có những phẩm chất sau.
+A dedicated extractor should have these qualities:
 
-### 10.1. Có đầu vào và đầu ra rõ ràng
+### 10.1. Clear Inputs and Outputs
 
-Giao diện khai báo rõ đọc dữ liệu nào và trả kiểu gì; không âm thầm truy cập một biến toàn cục hoặc log thẳng.
+Its interface explicitly declares which data it reads and what type it returns; it does not silently access global variables or log directly.
 
-### 10.2. Ít tác dụng phụ
+### 10.2. Minimal Side Effects
 
-Lý tưởng, extractor là một phép biến đổi dữ liệu: cùng dữ liệu đầu vào hợp lệ tạo cùng snapshot (bỏ qua metadata động được khai báo là một phần input). Không thực hiện I/O mạng, ghi database hay gọi lại nghiệp vụ.
+Ideally, the extractor is a pure data transformation: identical valid inputs yield identical snapshots (aside from dynamic metadata declared as part of the input). It performs no network I/O, database writes, or callbacks into business logic.
 
-### 10.3. Không điều khiển proceed
+### 10.3. Never Controls `proceed`
 
-Chỉ advice/adapter phối hợp `proceed` hoặc cơ chế tương đương. Extractor không tự chạy phần nghiệp vụ, không retry, không short-circuit.
+Only the advice/adapter coordinates `proceed` or equivalents. The extractor never runs business code, retries, or short-circuits.
 
-### 10.4. Không làm lộ dữ liệu không cần thiết
+### 10.4. Does Not Expose Unnecessary Data
 
-Áp dụng allowlist và masking **trước khi** đưa dữ liệu đến policy hoặc sink. Hạn chế cả những dữ liệu trung gian bị giữ quá lâu.
+Applies allowlists and masking **before** handing data to policy or sinks. Also limits intermediate data retained too long.
 
-### 10.5. Có cách xử lý thiếu dữ liệu
+### 10.5. Handles Missing Data Gracefully
 
-Nếu source location không có, giá trị target là null hoặc model không cung cấp tên tham số, extractor cần trả một dạng `unknown`/optional theo schema hoặc xử lý theo hợp đồng. Không tự đoán những trường chưa được quan sát.
+If source location is unavailable, target is `null`, or the model provides no parameter names, the extractor returns an `unknown`/optional representation per schema or handles it per contract. Never guess unobserved fields.
 
-### 10.6. Chi phí có thể dự đoán
+### 10.6. Predictable Cost
 
-Tránh truy cập dữ liệu lớn, gọi `toString()` tùy ý, lập bản sao sâu quá mức hoặc dùng reflection lặp lại đắt đỏ mà không có nhu cầu.
+Avoids traversing large payloads, calling `toString()` indiscriminately, excessive deep copying, or expensive repeated reflection when unnecessary.
 
-### 10.7. Có thể kiểm thử độc lập
+### 10.7. Independently Testable
 
-Có thể gọi extractor bằng dữ liệu giả lập mà không cần kích hoạt AOP thực, sau đó so khớp snapshot. Đây là ưu điểm trực tiếp của việc tách trách nhiệm.
+Can be invoked with mocked data without activating real AOP, then checked against the snapshot. This is a direct benefit of separating responsibilities.
 
-## 11. Kiểm thử extractor riêng không cần chạy cả aspect
+## 11. Unit-Testing the Extractor Without Running the Whole Aspect
 
-Một extractor tốt nên được kiểm thử như một hàm chuyển đổi. Ví dụ các ca cho `ContextExtractor` của chương trình Java 17 ở trên:
+A well-designed extractor should be tested as a transformation function. Example cases for `ContextExtractor` in the Java 17 program above:
 
-| Đầu vào | Kỳ vọng |
+| Input | Expectation |
 |---|---|
-| `PaymentApi.pay("acct-123",120)` | Operation `PaymentApi.pay`; target `PaymentService`; args chỉ `account=***`, `amount=120` |
-| `PaymentApi.pay("acct-999",0)` | Tài khoản vẫn bị che; amount là `0` |
-| `PaymentApi.status()` | Operation `PaymentApi.status`; args là danh sách trống |
-| Một method khác có đối số | Mỗi đối số bị che bằng placeholder |
-| Mảng đối số gốc bị thay đổi sau khi trích xuất | Snapshot không tự biến đổi vì chỉ giữ chuỗi an toàn và `List.copyOf` |
-| Tên chữ ký không phù hợp chính sách allowlist | Không tự tiết lộ giá trị chưa được phép |
+| `PaymentApi.pay("acct-123",120)` | Operation `PaymentApi.pay`; target `PaymentService`; args only `account=***`, `amount=120` |
+| `PaymentApi.pay("acct-999",0)` | Account still masked; amount is `0` |
+| `PaymentApi.status()` | Operation `PaymentApi.status`; args is empty list |
+| Another method with arguments | Every argument masked with placeholder |
+| Original argument array mutated after extraction | Snapshot unchanged because it stores only safe strings and `List.copyOf` |
+| Signature not matching allowlist policy | Does not leak unapproved values |
 
-### 11.1. Một phép kiểm thử Java 17 tối giản
+### 11.1. A Minimal Java 17 Test
 
-Giả sử các lớp nằm trong cùng chương trình `SeparatedAdviceDemo`, ta có thể bổ sung **một phương thức kiểm thử** dưới đây trong class đó (đây là **mảnh mã để gắn vào ví dụ**, không phải tệp chạy độc lập):
+Assuming the classes reside in `SeparatedAdviceDemo`, we can add **a verification method** below inside that class (this is a **snippet to embed in the example**, not a standalone runnable file):
 
 ~~~java
 static void verifyExtractor() throws Exception {
@@ -575,13 +575,13 @@ static void verifyExtractor() throws Exception {
 }
 ~~~
 
-Muốn chạy phép kiểm thử này trong ví dụ, gọi `verifyExtractor()` từ `main` hoặc từ một bộ kiểm thử Java tương thích. Vì phương thức không in gì nếu thành công, stdout minh họa của `main` **không đổi** khi gắn nó và gọi ở đầu `main`.
+To run this verification in the example, call `verifyExtractor()` from `main` or from a compatible Java test suite. Since the method prints nothing on success, `main`'s illustrative stdout **remains unchanged** when embedded and called at the start of `main`.
 
-Điểm chính là **không cần tạo proxy** mới xác minh được việc che dữ liệu. Bộ kiểm thử AOP/integration vẫn cần ở tầng khác để xác minh extractor thực sự được gọi tại các join point như kỳ vọng.
+The key point is that **you do not need to create a proxy** to verify data masking. AOP/integration tests are still needed at another layer to verify the extractor is actually invoked at the expected join points.
 
-## 12. Kiểm thử policy riêng bằng context giả
+## 12. Testing Policy Independently with Mock Context
 
-Tương tự, policy không nên bắt buộc có một đối tượng join point thật để chạy.
+Likewise, policy should not require a real join point object to run.
 
 Pseudocode:
 
@@ -603,28 +603,28 @@ assert sink.events == [
 ]
 ~~~
 
-Đây là mã **minh họa kiến trúc**, không phải cú pháp Java độc lập.
+This is **architecture-illustrative code**, not standalone Java syntax.
 
-Việc dùng **fake sink** giúp test không ghi vào log thật hoặc gọi dịch vụ ngoài. Kiểm thử policy chỉ quan tâm quyết định phát sự kiện; nó không cần biết `Method`, `Proxy` hay cách engine AOP bind tham số.
+Using a **fake sink** keeps tests from writing real logs or calling external services. Policy testing focuses solely on event emission decisions; it needs no `Method`, `Proxy`, or knowledge of how the AOP engine binds parameters.
 
-Để làm được điều này trong chương trình production, tách `AuditPolicy` khỏi `System.out` bằng giao diện `EventSink` là một bước hữu ích. Demo dùng `System.out` trực tiếp chỉ để stdout dễ quan sát.
+To achieve this in production code, separating `AuditPolicy` from `System.out` via an `EventSink` interface is a valuable step. The demo uses `System.out` directly only so stdout is easy to inspect.
 
-## 13. Phân biệt kiểm thử extractor, policy và advice adapter
+## 13. Distinguishing Extractor, Policy, and Advice Adapter Tests
 
-Ba tầng nên có bộ kiểm thử riêng:
+The three layers should each have separate tests:
 
-| Tầng | Cần kiểm thử | Không cần giả định |
+| Layer | What to Test | What Not to Assume |
 |---|---|---|
-| **Extractor unit test** | Mapping metadata, masking, chuẩn hóa, xử lý null/thiếu trường | Không cần weaving |
-| **Policy unit test** | Quy tắc chọn loại sự kiện, phân loại completion, gọi sink | Không cần đối tượng join point của công cụ |
-| **Adapter/integration test** | Pointcut khớp, adapter được gọi, proceed đúng một lần, return/throw bảo toàn | Không chỉ dựa vào test `extract()` |
-| **System/observability test** | Sự kiện có tới sink đúng trong môi trường chạy, giới hạn riêng tư và số lần ghi | Không suy từ stdout demo |
+| **Extractor unit test** | Metadata mapping, masking, normalization, null/missing-field handling | Does not need weaving |
+| **Policy unit test** | Rules for picking event types, completion classification, calling sink | Does not need tool join point objects |
+| **Adapter/integration test** | Pointcut matches, adapter invoked, `proceed` once, return/throw preserved | Do not rely solely on `extract()` tests |
+| **System/observability test** | Events reach sink properly at runtime, privacy limits and emit counts | Do not extrapolate from demo stdout |
 
-**Unit test extractor PASS không chứng minh pointcut bao phủ tất cả đường gọi cần thiết.** Ngược lại, integration test nhìn thấy một dòng log cũng không chứng minh extractor không rò rỉ dữ liệu ở các overload và tình huống lỗi khác.
+**Passing extractor unit tests does not prove the pointcut covers all required call paths.** Conversely, an integration test showing a log line does not prove the extractor leaks no data across other overloads and failure modes.
 
-## 14. Sai lầm: để extractor phụ thuộc vào policy
+## 14. Mistake: Letting the Extractor Depend on Policy
 
-Một thiết kế kém:
+A poor design:
 
 ~~~text
 extract(joinPoint):
@@ -634,26 +634,26 @@ extract(joinPoint):
     return rawArguments
 ~~~
 
-Bộ phận mang tên extractor ở đây vừa **đọc** ngữ cảnh, vừa **thực thi chính sách**. Hệ quả:
+Here the component named extractor both **reads** context and **executes policy**. Consequences:
 
-- Không thể kiểm thử mapping mà không làm phát sinh log.
-- Đổi quy tắc audit buộc sửa mã đọc join point.
-- Dùng lại extractor cho metrics có thể tạo log không mong muốn.
-- Một lần trích xuất nhiều lần có thể tạo nhiều sự kiện sai.
-- Dữ liệu raw được trả ra policy, tăng nguy cơ rò rỉ.
+- Impossible to test mapping without emitting logs.
+- Changing audit rules forces editing join point extraction code.
+- Reusing the extractor for metrics can trigger unwanted logs.
+- Calling extraction multiple times can emit duplicate wrong events.
+- Raw data is returned to policy, increasing leakage risk.
 
-Cách tách:
+How to split:
 
 ~~~text
 snapshot = extractor.extract(joinPoint)
 policy.recordStart(snapshot)
 ~~~
 
-Extractor chỉ trả một snapshot an toàn; policy quyết định có phát sự kiện hay không. Nếu cần nhiều policy, tất cả có thể dùng cùng schema nhưng phải có hợp đồng rõ về thứ tự và quyền truy cập.
+The extractor returns only a safe snapshot; policy decides whether to emit events. If multiple policies are needed, they can share a schema while maintaining clear contracts on ordering and access permissions.
 
-## 15. Sai lầm ngược: đẩy mọi quyết định ngữ cảnh vào advice
+## 15. Opposite Mistake: Pushing All Context Decisions into Advice
 
-Một thiết kế khác cũng khó bảo trì:
+Another design that is hard to maintain:
 
 ~~~text
 around selected:
@@ -666,9 +666,9 @@ around selected:
     policy.handle(account, amount, declaringClass, ...)
 ~~~
 
-Lúc này advice trở thành một extractor khổng lồ. Khi thêm overload, method call, constructor hoặc dữ liệu ngữ cảnh mới, phần điều phối `proceed` có nguy cơ bị sửa sai trong lúc cập nhật mapping.
+Here the advice becomes a giant extractor. When adding overloads, method calls, constructors, or new context fields, `proceed` coordination risks breaking while updating mappings.
 
-Giải pháp là đưa khối ánh xạ/chuẩn hóa dữ liệu vào **một hàm có tên và hợp đồng riêng**. Advice đọc dễ hơn:
+The solution is moving data mapping/normalization into **a named function with its own contract**. Advice becomes much cleaner:
 
 ~~~text
 snapshot = extractor.extract(joinPointContext)
@@ -676,26 +676,26 @@ policy.before(snapshot)
 return proceed()
 ~~~
 
-Nếu policy cần kết quả/ngoại lệ, advice đưa sự kiện hoàn tất vào policy sau `proceed` mà không hòa trộn mã phân tích chữ ký với mã điều khiển luồng.
+If policy needs results/exceptions, advice passes completion events to policy after `proceed` without mixing signature-parsing code and flow-control code.
 
-## 16. Vì sao không truyền trực tiếp RawJoinPoint xuống mọi tầng?
+## 16. Why Not Pass `RawJoinPoint` Directly Down Through Every Layer?
 
-Một đối tượng join point thô có thể có quyền truy cập rộng:
+A raw join point object can hold broad access:
 
-- Danh sách đối số gốc chứa dữ liệu nhạy cảm.
-- Tham chiếu target cho phép chạm trạng thái mutable.
-- Dữ liệu của công cụ weaving/proxy gắn với vòng đời invocation hiện tại.
-- Các API `proceed`, `getThis`, `getTarget`, `getArgs` hoặc tương đương có semantics phụ thuộc công cụ.
+- Original argument list containing sensitive data.
+- Target reference permitting access to mutable state.
+- Weaving/proxy engine data tied to the current invocation lifecycle.
+- APIs like `proceed`, `getThis`, `getTarget`, `getArgs`, or equivalents with tool-dependent semantics.
 
-Nếu truyền trực tiếp nó qua nhiều tầng, các policy trở nên **phụ thuộc vào công cụ**, dễ đọc dữ liệu thừa hoặc gọi nhầm phần gốc. Nếu giữ join point sau khi invocation kết thúc, có thể vi phạm hợp đồng vòng đời của cơ chế.
+Passing it directly across many layers makes policies **tool-dependent**, makes reading excess data easy, and risks misinvoking the original target. Retaining the join point after the invocation finishes can violate the mechanism's lifecycle contract.
 
-Một context snapshot nhỏ là ranh giới **giảm quyền**: chỉ cung cấp những trường cần và không cho policy nắm quyền điều khiển lời gọi nghiệp vụ.
+A small context snapshot acts as a **least-privilege** boundary: providing only needed fields and denying policies control over the business call.
 
-**Ngoại lệ có chủ đích:** một số aspect thực sự cần khả năng đặc thù của join point ở policy (ví dụ chính sách có phép biến đổi đối số). Khi đó phải định nghĩa một giao diện năng lực hẹp, tách riêng khỏi extractor quan sát, thay vì giả định mọi policy đều có quyền điều khiển `proceed`.
+**Intentional exception:** some aspects genuinely require specialized join-point capabilities in policy (e.g., a policy permitted to transform arguments). In that case, define a narrow capability interface separate from the observational extractor rather than assuming all policies control `proceed`.
 
-## 17. Chữ ký, metadata và đối tượng đích: mapping đúng nguồn
+## 17. Signatures, Metadata, and Target Objects: Mapping the Right Sources
 
-Với Java:
+In Java:
 
 ~~~java
 interface PaymentApi {
@@ -709,121 +709,121 @@ final class PaymentService implements PaymentApi {
 }
 ~~~
 
-Đây là **mã khai báo minh họa**, không phải chương trình độc lập.
+These are **illustrative declarations**, not a standalone program.
 
-Một proxy của `PaymentApi` có thể cung cấp `Method` được khai báo trên interface. Vì thế:
+A proxy for `PaymentApi` may provide the `Method` declared on the interface. Therefore:
 
-- `method.getDeclaringClass()` có thể là `PaymentApi`.
-- `target.getClass()` là `PaymentService`.
+- `method.getDeclaringClass()` can be `PaymentApi`.
+- `target.getClass()` is `PaymentService`.
 
-Đây là **hai thông tin đúng nhưng khác mục đích**. Extractor không nên đổi nhầm declaring type thành runtime target type hoặc ngược lại.
+These are **two accurate pieces of info for different purposes**. The extractor must not mistake declaring type for runtime target type or vice versa.
 
-Tương tự, annotation có thể được khai báo trên interface hoặc implementation. Một phương thức reflection của interface **không tự mang mọi annotation của phương thức implementation**. Nếu policy dựa trên annotation, extractor/adapter phải xác định rõ nguồn metadata và quy tắc tra cứu của công cụ.
+Similarly, annotations may be declared on the interface or implementation. A reflection method from the interface **does not automatically carry all annotations from the implementation method**. If policy relies on annotations, the extractor/adapter must specify the metadata source and tool lookup rules explicitly.
 
-### 17.1. Generic, overload và biến thể chữ ký
+### 17.1. Generics, Overloads, and Signature Variants
 
-Một method `submit(String)` khác `submit(String,int)`. Một extractor chọn chính sách chỉ bằng tên có thể nhầm overload. Với generic Java, các type argument có thể bị **type erasure** trong bytecode; không tự coi `List<String>` và `List<Integer>` là hai chữ ký runtime phân biệt.
+Method `submit(String)` differs from `submit(String,int)`. An extractor picking policies solely by name can confuse overloads. With Java generics, type arguments can undergo **type erasure** in bytecode; do not treat `List<String>` and `List<Integer>` as two distinct runtime signatures.
 
-Để an toàn, có thể dùng một **operation descriptor** đã được xác định rõ: loại join point, declaring type, method name, parameter types và các metadata cần thiết, thay vì phụ thuộc một tên ngắn.
+To stay safe, use a well-defined **operation descriptor**: join point kind, declaring type, method name, parameter types, and necessary metadata, rather than relying on a short name.
 
-## 18. Lỗi trích xuất ngữ cảnh phải được xử lý thế nào?
+## 18. How Should Context Extraction Errors Be Handled?
 
-Có hai loại lỗi khác nhau:
+There are two distinct error kinds:
 
-1. **Lỗi nghiệp vụ gốc:** phần xử lý được quan sát ném ngoại lệ.
-2. **Lỗi của aspect/extractor/policy/sink:** thao tác đọc metadata, masking, format hoặc ghi nhận gặp lỗi.
+1. **Original business error:** the observed processing throws an exception.
+2. **Aspect/extractor/policy/sink error:** reading metadata, masking, formatting, or recording fails.
 
-Nếu aspect **chỉ quan sát**, một yêu cầu thường gặp là không để lỗi telemetry làm thất bại thao tác nghiệp vụ vốn sẽ thành công. Nhưng nếu aspect thực thi **một bảo đảm bắt buộc** (ví dụ kiểm tra chính sách tại ranh giới được thiết kế), chọn “bỏ qua mọi lỗi và tiếp tục” có thể là sai về tính đúng đắn/an toàn.
+If the aspect is **observation-only**, a common requirement is not letting telemetry errors fail a business operation that would otherwise succeed. Yet if the aspect enforces **a mandatory guarantee** (such as policy verification at a designed boundary), choosing "ignore all errors and proceed" can violate correctness/security.
 
-Cần phân loại chính sách:
+Classify policies clearly:
 
-| Loại mối quan tâm | Hướng xử lý lỗi thường cần cân nhắc |
+| Concern Kind | Error-Handling Direction to Consider |
 |---|---|
-| Metrics best-effort | Hạn chế ảnh hưởng nghiệp vụ; ghi dấu mất metrics bằng kênh thích hợp |
-| Log chẩn đoán best-effort | Có chiến lược fallback/gộp hoặc bỏ bản ghi an toàn |
-| Audit bắt buộc | Xác định rõ hợp đồng fail-closed/fail-open, độ bền lưu trữ và cách thông báo lỗi |
-| Kiểm soát an toàn | Không tự bỏ qua lỗi của kiểm tra bắt buộc |
-| Dọn ngữ cảnh bắt buộc | Phải cân nhắc giữ lỗi chính và báo lỗi cleanup |
+| Best-effort metrics | Minimize business impact; mark dropped metrics through appropriate channels |
+| Best-effort diagnostic logs | Have safe fallback/aggregation or drop strategies |
+| Mandatory audit | Define explicit fail-closed/fail-open contracts, storage durability, and error reporting |
+| Security control | Never silently ignore errors in mandatory checks |
+| Mandatory context cleanup | Must preserve primary error while reporting cleanup errors |
 
-### 18.1. Nếu extractor lỗi trước proceed
+### 18.1. If Extractor Fails Before `proceed`
 
-Một around advice gọi extractor **trước** `proceed`. Nếu extractor ném lỗi, phần nghiệp vụ có thể **chưa chạy**. Đó có thể là lựa chọn có chủ đích đối với chính sách bắt buộc, nhưng là rủi ro không mong muốn với logging best-effort.
+An around advice calls the extractor **before** `proceed`. If the extractor throws, business code may **never execute**. That may be intentional for mandatory policies, yet is an unwanted risk for best-effort logging.
 
-Có thể thiết kế wrapper an toàn quanh extractor để tạo snapshot tối thiểu hoặc báo tình trạng thiếu dữ liệu, **chỉ khi chính sách cho phép**. Không nên tự dùng chuỗi `"unknown"` cho mọi lỗi rồi ngầm giả vờ thông tin quan sát đầy đủ.
+You can wrap the extractor safely to emit a minimal snapshot or report missing data, **only when policy allows**. Do not blindly substitute `"unknown"` on every error and silently pretend observation data is complete.
 
-### 18.2. Nếu policy lỗi sau proceed
+### 18.2. If Policy Fails After `proceed`
 
-Nghiệp vụ có thể đã hoàn tất, nhưng policy/sink ghi kết quả tự ném lỗi. Caller có nguy cơ nhìn thấy lỗi từ aspect dù nghiệp vụ gốc thành công.
+Business work may have finished, yet the policy/sink recording the result throws an error. Callers risk seeing an aspect error even though the business operation succeeded.
 
-Nếu nghiệp vụ gốc đã ném lỗi và cleanup/policy cũng ném lỗi, lỗi aspect có thể **che nguyên nhân gốc**. Muốn bảo toàn lỗi gốc, cần hợp đồng riêng khi nhiều ngoại lệ đồng thời xuất hiện.
+If business logic already threw an error and cleanup/policy also throws, the aspect error can **mask the original cause**. To preserve original errors, define explicit contracts when simultaneous exceptions arise.
 
-### 18.3. Đừng tự ném return/exception trong finally
+### 18.3. Never Throw or Return Inside `finally`
 
-Trong Java, `return` hoặc `throw` trong `finally` có thể thay thế kết quả hoặc ngoại lệ đang chờ. Mã dọn dẹp ở advice nên tránh hành vi này trừ khi đang triển khai một chính sách chuyển đổi có chủ đích và đã được kiểm thử.
+In Java, `return` or `throw` inside `finally` can overwrite a pending return value or exception. Cleanup code in advice should avoid this unless implementing an intentional, tested transformation policy.
 
-## 19. Bản chụp khi vào và sự kiện khi thoát
+## 19. Entry Snapshots and Exit Events
 
-Một mô hình tách lớp tốt thường có **hai thời điểm**:
+A well-layered model often has **two milestones**:
 
 ~~~text
-Vào join point:
+Entering join point:
     entry = extractor.extractEntry(rawContext)
     policy.onEntry(entry)
 
     result = proceed()
 
-Thoát bình thường:
+Normal exit:
     completion = extractor.extractReturn(entry, result)
     policy.onCompletion(completion)
 
-Thoát ngoại lệ:
+Exceptional exit:
     completion = extractor.extractFailure(entry, error)
     policy.onCompletion(completion)
     throw error
 ~~~
 
-Đây là pseudocode, không phải cú pháp công cụ AOP.
+This is pseudocode, not AOP tool syntax.
 
-Vì return value và exception chưa tồn tại lúc bắt đầu, hãy cân nhắc hai kiểu record:
+Because return values and exceptions do not exist at entry, consider two record types:
 
 ~~~text
 EntrySnapshot(operation, safeArguments, correlation)
 CompletionSnapshot(entryId, completionKind, safeResultOrErrorType)
 ~~~
 
-Điều này tránh tạo một object mutable có các trường lúc đầu null, sau đó thay đổi; những policy cần quan sát đồng thời cũng không phải lo có thread khác sửa snapshot sau khi nhận.
+This avoids creating a mutable object with initially `null` fields mutated later; concurrent policies observing it also do not have to worry about another thread modifying the snapshot after receipt.
 
-### 19.1. “Method return” không đồng nghĩa “nghiệp vụ thành công”
+### 19.1. "Method Return" Does Not Mean "Business Success"
 
-Một method có thể trả về bình thường một kết quả `DECLINED`. Completion kind `RETURNED` nói rằng không có ngoại lệ thoát khỏi ranh giới method. Trạng thái nghiệp vụ cần được diễn giải từ **hợp đồng kết quả** nếu chính sách thật sự cần nó, và chỉ khi được phép đọc.
+A method can normally return a `DECLINED` result. Completion kind `RETURNED` states that no exception escaped the method boundary. Business status must be interpreted from the **result contract** if policy genuinely needs it, and only when permitted to read it.
 
-### 19.2. “Method return” không đồng nghĩa tác vụ bất đồng bộ hoàn tất
+### 19.2. "Method Return" Does Not Mean Asynchronous Task Completion
 
-Một method có thể trả một `CompletionStage` hoặc handle của công việc đang chạy. Nếu policy cần quan sát thời điểm tác vụ hoàn tất, phải có extractor/adapter của **sự kiện hoàn tất đó** hoặc cơ chế callback tương ứng. Advice quanh method trả về chỉ quan sát ranh giới method.
+A method can return a `CompletionStage` or handle to running work. If policy needs to observe when the task completes, you need an extractor/adapter for **that completion event** or an appropriate callback mechanism. Advice around the returning method observes only the method boundary.
 
-## 20. Lưu ý về đồng thời, lồng nhau và vòng đời context
+## 20. Concurrency, Nesting, and Context Lifecycle Notes
 
-### 20.1. Không dùng biến toàn cục làm snapshot của lần gọi
+### 20.1. Do Not Use Global Variables as Invocation Snapshots
 
-Nếu advice đặt `currentOperation` vào một biến static dùng chung, hai thread hoặc hai lời gọi lồng nhau có thể ghi đè. Thay vào đó, giữ snapshot trong **biến cục bộ của invocation** hoặc trong một cơ chế ngữ cảnh được thiết kế rõ cho từng lần gọi.
+If advice writes `currentOperation` into a shared static variable, two threads or two nested calls can overwrite each other. Instead, keep snapshots in **per-invocation local variables** or a context mechanism explicitly designed per call.
 
-### 20.2. Context theo thread cần lưu-phục hồi
+### 20.2. Thread-Bound Context Needs Save-Restore
 
-Một `ThreadLocal` dùng cho correlation có thể phù hợp với lời gọi đồng bộ, nhưng khi advice lồng nhau, giá trị mới cần **phục hồi giá trị cũ** thay vì xóa sạch. Nếu không, advice bên trong có thể làm mất context của advice bên ngoài.
+A `ThreadLocal` used for correlation can fit synchronous calls, yet with nested advice, setting a new value requires **restoring the old value** instead of clearing unconditionally. Otherwise, inner advice wipes out outer advice's context.
 
-### 20.3. Không giữ RawJoinPoint để xử lý về sau
+### 20.3. Do Not Retain `RawJoinPoint` for Later Processing
 
-Nếu cần gửi sự kiện bất đồng bộ tới queue, nên gửi **snapshot bất biến, tối thiểu**, không gửi đối tượng join point thô cùng tham chiếu target và argument array mutable. Context gốc có thể chỉ có ý nghĩa trong vòng đời invocation.
+When sending events asynchronously to a queue, send a **minimal, immutable snapshot**, not a raw join point holding target references and mutable argument arrays. The original context may only be meaningful within the invocation's lifetime.
 
-### 20.4. Bounded data
+### 20.4. Bounded Data
 
-Một argument có thể chứa tập dữ liệu lớn. Snapshot nên giữ các trường cần thiết, kích thước giới hạn hoặc mã tham chiếu an toàn, thay vì sao chép toàn bộ object graph rồi đẩy qua nhiều queue.
+An argument can hold large datasets. Snapshots should keep only necessary fields, bounded sizes, or safe reference codes, rather than copying entire object graphs through queues.
 
-## 21. Mở rộng cho nhiều loại join point
+## 21. Extending to Multiple Join Point Kinds
 
-Nếu hệ AOP hỗ trợ **method call**, **method execution**, **constructor execution**, **field get/set**, các loại điểm đó có thông tin mô tả khác nhau. Không nên thiết kế extractor giả định luôn có `Method` và `Object[] args`.
+If an AOP system supports **method call**, **method execution**, **constructor execution**, and **field get/set**, those point kinds carry different descriptive info. Do not design the extractor assuming `Method` and `Object[] args` always exist.
 
-Một cách mở rộng:
+One way to extend:
 
 ~~~text
 sealed ContextDescriptor:
@@ -835,44 +835,44 @@ Extractor:
     extract(descriptor, runtimeData) -> ContextSnapshot
 ~~~
 
-Đây là pseudocode nêu kiến trúc. Một hệ thống Java 17 có thể biểu diễn hierarchy đóng bằng `sealed interface` và các record implement phù hợp.
+This is architecture-illustrating pseudocode. A Java 17 system can express a closed hierarchy using a `sealed interface` and implementing records.
 
-**Không nhất thiết mọi loại join point đều cần cùng schema.** Ví dụ field set có giá trị gán, field get có giá trị đọc; constructor execution không có kiểu trả về như method. Có thể dùng các context type chuyên biệt để tránh nhiều trường null và những phép ép kiểu thiếu an toàn.
+**Not every join point kind needs the exact same schema.** For instance, field-set has an assigned value, field-get has a read value; constructor execution has no method-style return type. Specialized context types can avoid lots of `null` fields and unsafe casts.
 
-### 21.1. Method call và method execution không thể gộp mù quáng
+### 21.1. Method Call and Method Execution Cannot Be Blindly Merged
 
-Call site là nơi caller yêu cầu gọi; execution là nơi phần đích chạy. Nếu policy quan sát “được gọi từ module nào”, thông tin call site cần được thu ở một loại join point có ngữ nghĩa phù hợp. Nếu extractor chỉ có metadata của method execution, không thể tự suy chính xác caller từ method signature.
+The call site is where the caller initiates the call; execution is where the target runs. If policy observes "called from which module", call-site info must be captured at a join point kind with appropriate semantics. If an extractor has only method execution metadata, it cannot reliably infer the caller from the method signature.
 
-### 21.2. Khả năng đọc metadata khác khả năng can thiệp
+### 21.2. Reading Metadata Differs from Interception Capability
 
-Java Reflection đọc được `Method`, `Constructor`, `Field`. Điều đó **không chứng minh** một công cụ AOP hỗ trợ advice trên mọi method call, constructor hay field access. Cần xác minh join point model, phạm vi weaving và runtime path trước khi triển khai extractor của loại điểm đó.
+Java Reflection can read `Method`, `Constructor`, and `Field`. That **does not prove** an AOP tool supports advice on every method call, constructor, or field access. Verify the join point model, weaving scope, and runtime paths before implementing extractors for those point kinds.
 
-## 22. Điều kiện pointcut thuộc tầng nào?
+## 22. Which Layer Do Pointcut Conditions Belong To?
 
-Pointcut quyết định **điểm nào** được chọn. Extractor quyết định **dữ liệu nào** được lấy ở một điểm đã vào adapter. Hai khái niệm khác nhau.
+Pointcuts decide **which points** get selected. Extractors decide **which data** gets pulled once inside the adapter. The two concepts are distinct.
 
-Ví dụ:
+Example:
 
 ~~~text
 Pointcut:
-    chọn method execution thuộc nhóm thao tác thanh toán
+    select method execution in the payment operation group
 
 Extractor:
-    tạo snapshot gồm operation, targetType và amount an toàn
+    build snapshot with operation, targetType, and safe amount
 
 Policy:
-    ghi enter / exit cho tất cả điểm phù hợp
+    log enter / exit for all matching points
 ~~~
 
-Nếu một phần điều kiện phụ thuộc đối số lúc chạy, ngôn ngữ AOP có thể có **dynamic pointcut**. Không được tùy tiện chuyển toàn bộ logic chọn điểm sang extractor rồi coi như hiệu ứng tương đương: với cách đó, advice có thể đã được kích hoạt và tiêu tốn chi phí trước khi extractor quyết định bỏ qua.
+If part of a condition depends on runtime arguments, an AOP language may offer **dynamic pointcuts**. Do not arbitrarily move all selection logic into the extractor pretending the effect is equivalent: that way, advice has already been triggered and paid overhead before the extractor decides to skip.
 
-Ngược lại, không nên nhét mọi quy tắc format và masking vào pointcut. Pointcut nên mô tả tập điểm, còn extractor nên cung cấp dữ liệu sạch để policy xử lý.
+Conversely, do not cram all formatting and masking rules into the pointcut. Pointcuts should describe the point set, while extractors provide clean data for policies to act on.
 
-**Một ranh giới dễ bảo trì:** pointcut chọn *nơi* cần quan sát, extractor chọn *dữ liệu* cần mang theo, policy chọn *phản ứng* tương ứng.
+**A maintainable boundary:** pointcuts choose *where* to observe, extractors choose *which data* to carry, and policies choose *how to react*.
 
-## 23. Khi nào extractor cần biết chính sách?
+## 23. When Should an Extractor Know About Policy?
 
-Không phải mọi hệ thống đều muốn một extractor “không biết gì” về mục tiêu. Để chọn trường an toàn, extractor có thể nhận **cấu hình** như:
+Not every system wants an extractor completely "oblivious" to goals. To select safe fields, an extractor may accept **configuration** such as:
 
 ~~~text
 ExtractionPolicy:
@@ -881,214 +881,214 @@ ExtractionPolicy:
     maxStringLength = 120
 ~~~
 
-Điều đó khác với việc extractor tự quyết định có ghi audit hay gửi metrics không.
+That differs from the extractor itself deciding whether to write audits or emit metrics.
 
-- **Cấu hình trích xuất** mô tả tập dữ liệu đầu ra hợp lệ và cách bảo vệ dữ liệu.
-- **Aspect policy** mô tả hành động trên snapshot đã trích xuất.
-- **Sink policy** mô tả nơi, định dạng và độ bền khi phát sự kiện.
+- **Extraction configuration** describes permissible output fields and data protection rules.
+- **Aspect policy** describes actions taken on extracted snapshots.
+- **Sink policy** describes destinations, formats, and durability when emitting events.
 
-Tách biệt trách nhiệm **không nhất thiết** đòi hỏi mỗi class không có cấu hình. Điều quan trọng là không tạo vòng phụ thuộc khiến thay đổi logging buộc thay đổi mã reflection ở mọi advice.
+Separation of concerns **does not necessarily** mean every class is configuration-free. What matters is avoiding circular dependencies where changing logging forces editing reflection code in every advice.
 
-## 24. Hiệu năng: tách lớp không được biến thành sao chép vô hạn
+## 24. Performance: Separation Must Not Become Unbounded Copying
 
-Việc tạo một DTO cho mỗi join point có chi phí. Nhưng trộn mọi thứ trong advice cũng không miễn phí. Hãy đo các chi phí chính:
+Allocating a DTO per join point has a cost. Yet mixing everything inside advice is not free either. Measure the main costs:
 
-1. Truy xuất signature/annotation ở các điểm tần suất cao.
-2. Sao chép hoặc định dạng đối số.
-3. Chuẩn hóa, masking, serialize dữ liệu.
-4. Tạo DTO và sự kiện.
-5. Gửi sink đồng bộ hoặc bất đồng bộ.
-6. Kiểm tra điều kiện động.
-7. Logging trong đường nóng.
+1. Retrieving signatures/annotations on high-frequency paths.
+2. Copying or formatting arguments.
+3. Normalizing, masking, and serializing data.
+4. Allocating DTOs and events.
+5. Synchronous or asynchronous sink emission.
+6. Evaluating dynamic conditions.
+7. Logging on hot paths.
 
-Các cách giảm chi phí có thể có:
+Possible cost reductions:
 
-- Pointcut đủ hẹp để không chặn những điểm không cần quan sát.
-- Cache **metadata tĩnh** theo định danh phù hợp và vòng đời class loader.
-- Không cache **đối số runtime** như dữ liệu tĩnh.
-- Chỉ trích xuất trường policy thật sự cần.
-- Hạn chế `toString()` trên object không rõ nguồn.
-- Dùng schema/snapshot nhẹ, có kích thước giới hạn.
-- Nếu dùng queue, thiết kế giới hạn dung lượng, backpressure và chính sách mất sự kiện rõ ràng.
+- Keep pointcuts narrow enough not to intercept points needing no observation.
+- Cache **static metadata** by appropriate identifiers and class loader lifecycles.
+- Never cache **runtime arguments** as static data.
+- Extract only fields actually required by policy.
+- Limit `toString()` calls on objects of unknown origin.
+- Use lightweight, size-bounded schemas/snapshots.
+- If queuing, design capacity bounds, backpressure, and explicit drop policies.
 
-Không được mặc định một implementation AOP sẽ tối ưu hóa các bước theo cùng cách. Việc đo phải thực hiện trong cơ chế, pointcut và workload thực tế.
+Do not assume every AOP implementation optimizes steps the same way. Measure using the actual mechanism, pointcuts, and realistic workloads.
 
-## 25. Những lỗi thường gặp và cách sửa
+## 25. Common Mistakes and Fixes
 
-### 25.1. “Extractor” vừa ghi log vừa gọi phần gốc
+### 25.1. "Extractor" Both Logs and Calls Target Code
 
-**Lỗi:** bộ phận chuyển dữ liệu có side effect và quyền điều khiển luồng.
+**Mistake:** the data-transformation component has side effects and flow control.
 
-**Cách sửa:** extractor trả snapshot; adapter chịu trách nhiệm proceed; policy/sink chịu trách nhiệm ghi sự kiện.
+**Fix:** extractor returns snapshots; adapter handles `proceed`; policy/sink handles event emission.
 
-### 25.2. Policy nhận trực tiếp đối tượng join point của công cụ
+### 25.2. Policy Receives the Tool's Raw Join Point Object Directly
 
-**Lỗi:** policy phụ thuộc API AOP, khó unit test và có quyền đọc raw arguments không cần thiết.
+**Mistake:** policy becomes coupled to the AOP API, hard to unit-test, and able to read raw arguments unnecessarily.
 
-**Cách sửa:** truyền context DTO trung lập; giữ phụ thuộc công cụ ở adapter.
+**Fix:** pass a neutral context DTO; confine tool dependencies to the adapter.
 
-### 25.3. Context giữ `Object[]` mà không snapshot
+### 25.3. Context Holds `Object[]` Without Snapshotting
 
-**Lỗi:** đối số là mảng mutable và có thể chứa object nhạy cảm; thay đổi sau khi event phát sẽ làm dữ liệu không nhất quán.
+**Mistake:** arguments are a mutable array that may hold sensitive objects; mutations after event emission create inconsistent data.
 
-**Cách sửa:** sao chép dữ liệu được phép vào kiểu bất biến/đã chuẩn hóa.
+**Fix:** copy permissible data into immutable/normalized types.
 
-### 25.4. Gọi `toString()` trên mọi đối số
+### 25.4. Calling `toString()` on All Arguments
 
-**Lỗi:** lộ dữ liệu bí mật, tạo log lớn hoặc kích hoạt tác dụng phụ.
+**Mistake:** leaks secrets, produces huge logs, or triggers side effects.
 
-**Cách sửa:** allowlist, masking, giới hạn kích thước; không serialize object tùy tiện.
+**Fix:** allowlists, masking, size limits; never serialize arbitrary objects.
 
-### 25.5. Phụ thuộc tên method mà bỏ chữ ký
+### 25.5. Relying on Method Name While Ignoring Signature
 
-**Lỗi:** overload cùng tên có hợp đồng đối số khác nhau.
+**Mistake:** same-named overloads have different parameter contracts.
 
-**Cách sửa:** dùng descriptor có kiểu khai báo, tên và kiểu tham số; kiểm thử overload.
+**Fix:** use descriptors with declaring type, name, and parameter types; test overloads.
 
-### 25.6. Nhầm kiểu khai báo với kiểu runtime
+### 25.6. Confusing Declared Type with Runtime Type
 
-**Lỗi:** xem declaring type của method interface là class thực của target.
+**Mistake:** treating the interface method's declaring type as the target's actual class.
 
-**Cách sửa:** tách `declaringType` và `targetType`, chỉ lấy cái cần thiết.
+**Fix:** separate `declaringType` and `targetType`, capturing only what is needed.
 
-### 25.7. Bắt lỗi aspect rồi luôn cho phép thao tác
+### 25.7. Catching Aspect Errors and Always Letting Operations Proceed
 
-**Lỗi:** với chính sách bắt buộc, fail-open có thể vi phạm yêu cầu an toàn.
+**Mistake:** for mandatory policies, fail-open can violate security requirements.
 
-**Cách sửa:** định nghĩa chính sách lỗi theo mức độ bắt buộc của aspect, không theo sự tiện lợi của code.
+**Fix:** define error policies based on how mandatory the aspect is, not coding convenience.
 
-### 25.8. Lỗi logging che ngoại lệ nghiệp vụ
+### 25.8. Logging Errors Mask Business Exceptions
 
-**Lỗi:** advice ném ngoại lệ mới khi đang xử lý lỗi gốc.
+**Mistake:** advice throws a new exception while handling the original error.
 
-**Cách sửa:** có chính sách lỗi quan sát và bảo toàn nguyên nhân gốc theo hợp đồng; kiểm thử lỗi kép.
+**Fix:** define observation error policies and preserve original causes per contract; test double failures.
 
-### 25.9. Dùng `ThreadLocal` mà không phục hồi
+### 25.9. Using `ThreadLocal` Without Restoring
 
-**Lỗi:** context lồng nhau sai hoặc dữ liệu rò sang tác vụ khác trên thread pool.
+**Mistake:** nested contexts break or data leaks to subsequent tasks on thread pools.
 
-**Cách sửa:** lưu giá trị cũ, restore trong `finally`, thiết kế truyền context cho async riêng.
+**Fix:** save old values, restore in `finally`, and design async context handoff separately.
 
-### 25.10. Giữ context thô sau khi method kết thúc
+### 25.10. Keeping Raw Context After the Method Finishes
 
-**Lỗi:** vòng đời invocation có thể đã kết thúc; tham chiếu tới target hoặc args vẫn mutable.
+**Mistake:** invocation lifetime may have ended; references to targets or `args` remain mutable.
 
-**Cách sửa:** tạo snapshot tối thiểu trước khi gửi qua queue/callback.
+**Fix:** build a minimal snapshot before queuing or handing off to callbacks.
 
-### 25.11. Để policy quyết định thành công nghiệp vụ bằng exception đơn thuần
+### 25.11. Letting Policy Judge Business Success Solely by Exceptions
 
-**Lỗi:** method có thể trả về trạng thái từ chối bình thường hoặc trả một handle tác vụ chưa hoàn tất.
+**Mistake:** a method can normally return a decline status or a handle to incomplete work.
 
-**Cách sửa:** phân biệt completion kỹ thuật và outcome nghiệp vụ; lấy từ đúng hợp đồng và đúng điểm quan sát.
+**Fix:** distinguish technical completion from business outcome; read from the right contract and observation point.
 
-### 25.12. Coi một unit test extractor là đủ cho toàn hệ
+### 25.12. Treating One Extractor Unit Test as Sufficient for the Whole System
 
-**Lỗi:** phần trích xuất đúng nhưng pointcut không khớp hoặc lời gọi đi ngoài weaving.
+**Mistake:** extraction works, yet the pointcut fails to match or calls bypass weaving.
 
-**Cách sửa:** kết hợp test extractor, policy, adapter và runtime integration với đường gọi dương/âm.
+**Fix:** combine extractor, policy, adapter, and runtime integration tests with positive and negative call paths.
 
-## 26. Kịch bản nâng cao: nhiều policy dùng chung một snapshot
+## 26. Advanced Scenario: Multiple Policies Sharing One Snapshot
 
-Một hệ thống có thể có nhiều mối quan tâm:
+A system can have multiple concerns:
 
-- Metrics chỉ cần operation và completion.
-- Audit cần operation, correlation ID và một số trường được cho phép.
-- Tracing cần operation, span context và mốc thời gian.
-- Chẩn đoán cần thêm metadata khi mức debug được bật.
+- Metrics need only operation and completion.
+- Audits need operation, correlation ID, and a few permitted fields.
+- Tracing needs operation, span context, and timestamps.
+- Diagnostics need extra metadata when debug mode is enabled.
 
-Một snapshot chung quá rộng dễ mang dữ liệu thừa tới tất cả policy. Có thể chọn:
+A single overly broad shared snapshot easily exposes excess data to every policy. You can choose:
 
-1. **Một context cơ sở tối thiểu**, sau đó extractor chuyên biệt tạo các phần mở rộng theo quyền.
-2. **Các DTO khác nhau theo mục đích**, ví dụ `MetricContext`, `AuditContext`.
-3. **Một descriptor cấu trúc dùng chung**, cộng phần runtime trích xuất có điều kiện.
+1. **A minimal base context**, with specialized extractors producing extensions per privilege.
+2. **Purpose-specific DTOs**, such as `MetricContext` and `AuditContext`.
+3. **A shared structural descriptor**, plus conditionally extracted runtime parts.
 
-Đánh đổi: quá nhiều DTO gây phức tạp, một DTO quá rộng gây rủi ro. Chọn giải pháp dựa trên mức nhạy cảm và khả năng thay đổi của từng mối quan tâm.
+Trade-off: too many DTOs add complexity; one overly broad DTO adds risk. Choose based on sensitivity and rate of change of each concern.
 
-**Không nên cấp toàn bộ raw arguments cho mọi policy chỉ vì nó làm API tiện hơn.**
+**Do not hand all raw arguments to every policy merely because it makes the API more convenient.**
 
-## 27. Checklist thiết kế một aspect có tầng trích xuất riêng
+## 27. Checklist for Designing an Aspect with a Dedicated Extraction Layer
 
-1. Tôi đã xác định **loại join point** và vùng weaving thật sự được hỗ trợ chưa?
-2. Pointcut chọn điểm nào, bao gồm/loại trừ các trường hợp nào?
-3. Advice có chỉ làm nhiệm vụ **điều phối** và bảo toàn return/throw không?
-4. Extractor có giao diện dữ liệu đầu vào/đầu ra rõ không?
-5. Snapshot có phân biệt metadata cấu trúc với dữ liệu runtime không?
-6. Snapshot có bất biến, kích thước giới hạn và không lưu tham chiếu thô không cần thiết không?
-7. Có allowlist/redaction cho đối số hoặc giá trị kết quả không?
-8. Policy có thể chạy unit test mà không cần engine AOP không?
-9. Có fake sink để xác minh số lượng/loại sự kiện không?
-10. Lỗi của extractor/policy/sink được xử lý theo chính sách bắt buộc hoặc best-effort rõ ràng chưa?
-11. Thứ tự advice, lời gọi lồng nhau và đồng thời có được kiểm chứng?
-12. Một lần method return có bị nhầm thành task async đã hoàn tất không?
-13. Có thử cả ca **success**, **exception**, **pointcut không khớp** và **đường ngoài weaving** không?
-14. Có xác minh không rò dữ liệu nhạy cảm trong log, exception message và những trường dự phòng?
-15. Phần trích xuất có bị lặp ở nhiều advice không, và có thể chuẩn hóa thành một lớp chung đúng phạm vi không?
+1. Have I verified which **join point kinds** and weaving scope are actually supported?
+2. Which points does the pointcut select, and which cases are included/excluded?
+3. Does the advice strictly handle **coordination** and preserve returns/throws?
+4. Does the extractor have an explicit input/output data interface?
+5. Does the snapshot separate structural metadata from runtime data?
+6. Is the snapshot immutable, size-bounded, and free of unnecessary raw references?
+7. Are allowlists/redaction applied to arguments and return values?
+8. Can the policy be unit-tested without an AOP engine?
+9. Is there a fake sink to verify event counts and types?
+10. Are extractor/policy/sink errors handled under explicit mandatory or best-effort rules?
+11. Are advice ordering, nested calls, and concurrency verified?
+12. Is a method return ever mistaken for an async task having completed?
+13. Were **success**, **exception**, **non-matching pointcut**, and **unwoven path** cases all tested?
+14. Was absence of sensitive data verified in logs, exception messages, and fallback fields?
+15. Is extraction logic duplicated across advice, and can it be standardized in a properly scoped class?
 
-## 28. Bài tập tự kiểm tra
+## 28. Self-Check Exercises
 
-### Bài 1: Phân trách nhiệm
+### Exercise 1: Separating Responsibilities
 
-Một advice trực tiếp gọi `joinPoint.getArgs()`, format JSON, gửi thông điệp audit, quyết định kết quả `proceed` và tự làm retry. Hãy xác định đâu là ba trách nhiệm đang bị trộn.
+An advice directly calls `joinPoint.getArgs()`, formats JSON, sends audit messages, evaluates `proceed` results, and performs retries itself. Identify the three responsibilities being mixed.
 
-**Đáp án:** đọc/chuyển đổi ngữ cảnh; chính sách audit và sink; điều phối luồng phần gốc bằng continuation. Retry lại là một chính sách điều khiển có hợp đồng riêng, không nên vô tình bị gộp vào extractor.
+**Answer:** reading/transforming context; audit policy and sink emission; coordinating original flow via continuation. Retry itself is a control policy with its own contract and should not be accidentally folded into an extractor.
 
-### Bài 2: Dữ liệu nào không nên đưa vào snapshot?
+### Exercise 2: Which Data Should Not Enter the Snapshot?
 
-Tầng metrics chỉ cần loại thao tác và thời lượng. Có cần giữ toàn bộ `Object[] args` để “sau này tiện tra cứu” không?
+The metrics layer needs only operation kind and duration. Should it retain the entire `Object[] args` "for convenient lookup later"?
 
-**Đáp án:** không. Chỉ giữ các trường cần; lưu raw arguments làm tăng rủi ro quyền riêng tư, chi phí và tính mutable.
+**Answer:** no. Keep only required fields; storing raw arguments increases privacy risks, cost, and mutability hazards.
 
-### Bài 3: Policy có cần `Method`?
+### Exercise 3: Does Policy Need `Method`?
 
-Một policy chỉ quyết định in `STARTED` hoặc `FINISHED` theo operation. Có cần nhận `java.lang.reflect.Method` không?
+A policy only decides whether to log `STARTED` or `FINISHED` by operation. Does it need to receive `java.lang.reflect.Method`?
 
-**Đáp án:** thường không. Một `InvocationSnapshot` có operation đã chuẩn hóa và completion là đủ. `Method` nên thuộc adapter/extractor khi cần metadata.
+**Answer:** usually no. An `InvocationSnapshot` with a normalized operation and completion is enough. `Method` belongs in the adapter/extractor when metadata is needed.
 
-### Bài 4: Lỗi của extractor
+### Exercise 4: Extractor Error
 
-Một extractor logging best-effort ném lỗi trước khi advice gọi `proceed`. Điều gì có thể xảy ra?
+A best-effort logging extractor throws an exception before advice calls `proceed`. What can happen?
 
-**Đáp án:** phần gốc có thể không chạy, dù chính sách chỉ muốn quan sát. Cần thiết kế lỗi ở ranh giới aspect rõ ràng và kiểm thử tình huống đó.
+**Answer:** the original business code may never execute, even though the policy was meant only to observe. Aspect boundary errors must be designed explicitly and tested for that scenario.
 
-### Bài 5: Return bình thường nhưng nghiệp vụ thất bại
+### Exercise 5: Normal Return Yet Business Failure
 
-Một method trả `PaymentResult.declined()` và không ném ngoại lệ. Snapshot completion nên ghi gì nếu chỉ quan sát ranh giới method?
+A method returns `PaymentResult.declined()` without throwing an exception. What should the completion snapshot record if observing only the method boundary?
 
-**Đáp án:** `RETURNED` hoặc trạng thái tương đương. Việc thanh toán từ chối là **outcome nghiệp vụ**, không tự đồng nghĩa exceptional completion.
+**Answer:** `RETURNED` or an equivalent status. Payment decline is a **business outcome**, not automatically an exceptional completion.
 
-### Bài 6: Context với async
+### Exercise 6: Context with Async
 
-Advice đưa `RawJoinPoint` chứa target và args vào queue xử lý sau. Vấn đề có thể là gì?
+An advice puts a `RawJoinPoint` holding target and `args` onto a queue for deferred processing. What could go wrong?
 
-**Đáp án:** object mutable, vòng đời join point, rò dữ liệu/giữ tham chiếu lớn; cần snapshot an toàn, nhỏ và đủ thông tin.
+**Answer:** mutable objects, join point lifecycle expiration, data leaks, and retaining large references; a safe, small, sufficient snapshot is needed instead.
 
-### Bài 7: Overload
+### Exercise 7: Overloads
 
-Extractor che tài khoản cho phương thức tên `pay`, nhưng thêm overload `pay(Account, String)`. Dùng chỉ `method.getName().equals("pay")` có đủ không?
+An extractor masks accounts for a method named `pay`, then an overload `pay(Account, String)` is added. Is checking only `method.getName().equals("pay")` enough?
 
-**Đáp án:** không. Phải kiểm tra descriptor/chữ ký thích hợp hoặc metadata hợp đồng để mapping đúng đối số theo từng overload.
+**Answer:** no. You must inspect an appropriate descriptor/signature or contract metadata to map arguments accurately per overload.
 
-### Bài 8: Kiểm thử ranh giới
+### Exercise 8: Boundary Testing
 
-Extractor và policy đều pass unit test, nhưng lời gọi `target.pay(...)` trực tiếp không có audit khi dùng proxy interface. Do lớp nào gây ra?
+Both extractor and policy pass unit tests, yet calling `target.pay(...)` directly emits no audit when using an interface proxy. Which layer causes this?
 
-**Đáp án:** ranh giới runtime/weaving của adapter proxy. Unit test hai lớp kia không chứng minh mọi đường gọi đã đi qua proxy.
+**Answer:** the runtime/weaving boundary of the proxy adapter. Unit tests of those two layers do not prove all call paths went through the proxy.
 
-### Bài 9: Nhiều policy
+### Exercise 9: Multiple Policies
 
-Metrics cần operation, audit cần account đã che, tracing cần correlation. Nên phát cho cả ba raw arguments rồi để mỗi policy tự lọc không?
+Metrics need the operation, audits need the masked account, and tracing needs correlation. Should all three receive raw arguments and filter them independently?
 
-**Đáp án:** không nên mặc định. Tốt hơn dùng dữ liệu tối thiểu theo quyền, extractor chung hoặc chuyên biệt với schema rõ và masking trước khi truyền.
+**Answer:** not by default. Better to use least-privilege minimal data, via a shared or specialized extractor with explicit schemas and masking prior to delivery.
 
-## 29. Ghi nhớ
+## 29. Takeaways
 
-- **Advice/adapter** chịu trách nhiệm đi qua ranh giới AOP và phối hợp continuation, return, exception.
-- **Context extractor** chịu trách nhiệm chuyển dữ liệu join point thành **snapshot tối thiểu, an toàn, dễ kiểm thử**.
-- **Aspect policy** chịu trách nhiệm quy tắc quan sát/kiểm toán/đo lường; không cần hiểu cơ chế phản chiếu hoặc weaving nếu không cần.
-- **Event sink** là phụ thuộc riêng cho việc gửi/ghi sự kiện; policy có thể được test bằng fake sink.
-- **Metadata cấu trúc** như chữ ký khác với **đối số/kết quả/ngoại lệ** của từng lần xuất hiện động.
-- Không truyền dữ liệu thô rộng quyền hoặc mutable qua nhiều tầng khi chỉ cần một vài trường đã chuẩn hóa.
-- Tách lớp không xóa bỏ trách nhiệm kiểm chứng **pointcut, join point model, weaving scope và runtime path**.
-- Một aspect quan sát tốt phải có hợp đồng rõ về **lỗi của chính nó**, quyền riêng tư, đồng thời và hoàn tất bất đồng bộ.
+- **Advice/adapter** is responsible for crossing the AOP boundary and coordinating continuations, returns, and exceptions.
+- **Context extractor** is responsible for converting join point data into a **minimal, safe, testable snapshot**.
+- **Aspect policy** is responsible for observation/audit/measurement rules; it does not need to understand reflection or weaving mechanisms unless required.
+- **Event sink** is a separate dependency for emitting/writing events; policies can be tested with fake sinks.
+- **Structural metadata** such as signatures differs from **arguments/results/exceptions** of each dynamic occurrence.
+- Never pass broad-privilege or mutable raw data across layers when only a few normalized fields are needed.
+- Layering does not remove the duty to verify **pointcuts, join point models, weaving scope, and runtime paths**.
+- A well-designed observational aspect has explicit contracts for **its own errors**, privacy, concurrency, and asynchronous completion.
 
-Cách tự kiểm tra đơn giản: **“Nếu ngày mai thay cơ chế AOP nhưng giữ nguyên chính sách audit, tôi phải sửa phần đọc join point/adapter hay buộc viết lại toàn bộ chính sách?”** Nếu policy chỉ nhận một context rõ nghĩa, bất biến và trung lập, việc thay đổi sẽ được cô lập tốt hơn, đồng thời bộ kiểm thử trở nên đơn giản và đáng tin hơn.
+A simple self-test: **"If tomorrow I swap the AOP mechanism while keeping the same audit policy, do I only edit the join-point reader/adapter, or am I forced to rewrite the entire policy?"** If policy receives only a well-defined, immutable, neutral context, changes stay better isolated, while tests become simpler and far more trustworthy.

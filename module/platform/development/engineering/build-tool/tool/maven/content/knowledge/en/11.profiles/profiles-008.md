@@ -1,54 +1,54 @@
-# Dùng help:active-profiles và effective POM để chẩn đoán profile Maven
+# Using help:active-profiles and Effective POM to Diagnose Maven Profiles
 
-## 1. Vấn đề: cùng một dự án, vì sao hai máy build khác nhau?
+## 1. Problem: Same Project, Why Do Two Machines Build Differently?
 
-Maven profile cho phép thay đổi một phần cấu hình build theo môi trường. Nhờ profile, cùng một `pom.xml` có thể dùng property, repository, plugin hoặc thiết lập build khác nhau trên máy phát triển, CI và một môi trường kiểm thử. Nhưng đây cũng là nguồn gây lỗi khó tìm:
+Maven profiles allow modifying part of the build configuration by environment. With profiles, the same `pom.xml` can use different properties, repositories, plugins, or build settings on a developer machine, CI, and a test environment. However, this is also a source of hard-to-find bugs:
 
-- Máy A build thành công, máy B lại dùng phiên bản dependency hoặc cấu hình plugin khác.
-- Lệnh `mvn package` tạo ra resource có giá trị `LOCAL`, còn CI cho ra `CI`.
-- Người viết POM tin rằng profile `dev` luôn bật, nhưng profile đó bị tắt khi một profile khác kích hoạt.
-- Profile nằm trong user `settings.xml` của một máy, nên đồng đội không thấy trong POM.
-- Một dự án nhiều module có cấu hình hiệu lực khác nhau giữa parent và từng module.
-- Người dùng chạy `-Pci` nhưng không xác định được nó có thực sự được Maven áp dụng hay không.
+- Machine A builds successfully, while Machine B uses a different dependency version or plugin configuration.
+- `mvn package` produces a resource with `LOCAL`, while CI produces `CI`.
+- The POM author believes profile `dev` is always on, yet it gets disabled when another profile activates.
+- A profile resides in one machine's user `settings.xml`, so teammates do not see it in the POM.
+- A multi-module project has different effective configurations between the parent and individual modules.
+- A user passes `-Pci` without knowing whether Maven actually applied it.
 
-Cách chẩn đoán hiệu quả nhất là **tách hai câu hỏi**:
+The most effective diagnostic approach is to **separate two questions**:
 
-1. **Profile nào đang active?** Dùng `mvn help:active-profiles`.
-2. **Cấu hình POM thực tế sau khi áp dụng các profile là gì?** Dùng `mvn help:effective-pom`.
+1. **Which profiles are active?** Run `mvn help:active-profiles`.
+2. **What is the actual POM configuration after applying those profiles?** Run `mvn help:effective-pom`.
 
-Hai goal này thuộc **Maven Help Plugin**. Chúng là công cụ *đọc/giải thích mô hình build*; bản thân việc gọi chúng không tương đương với chạy compile/test/package và không tự sửa POM.
+Both goals belong to the **Maven Help Plugin**. They are tools for *reading/explaining the build model*; invoking them is not equivalent to running compile/test/package and does not modify the POM.
 
-## 2. So sánh nhanh các lệnh chẩn đoán
+## 2. Quick Comparison of Diagnostic Commands
 
-| Lệnh | Trả lời câu hỏi | Điểm cần hiểu |
+| Command | Question Answered | Key Thing to Understand |
 | --- | --- | --- |
-| `mvn help:active-profiles` | Profile nào được kích hoạt ở lần gọi Maven hiện tại? | Liệt kê ID/profile source, không trình bày toàn bộ cấu hình mà profile đóng góp |
-| `mvn help:all-profiles` | Có những profile nào được khai báo/khả dụng trong ngữ cảnh project? | Hữu ích khi profile mong đợi không active |
-| `mvn help:effective-pom` | Project POM hiệu lực trông như thế nào sau inheritance, defaults và active profiles? | Dùng để kiểm tra `properties`, `dependencies`, `build/plugins`, repository... |
-| `mvn help:effective-pom -Dverbose=true` | Có thể truy vết nhiều phần tử hiệu lực tới tệp/vị trí nguồn không? | Với Help Plugin hỗ trợ `verbose`, thêm comment XML về nguồn của phần tử |
-| `mvn help:evaluate -Dexpression=app.mode -q -DforceStdout` | Biểu thức/property cụ thể được Maven đánh giá thành giá trị nào? | Nhanh hơn đọc cả effective POM khi chỉ cần một giá trị |
-| `mvn help:effective-settings` | Cấu hình settings đã hợp nhất là gì? | Khác effective POM; có thể chứa dữ liệu riêng, phải bảo vệ |
-| `mvn -version` | Maven, JVM, Java home, OS đang được dùng? | Cần thiết khi nghi profile kích hoạt theo JDK/OS |
+| `mvn help:active-profiles` | Which profiles are activated in the current Maven invocation? | Lists profile IDs/sources; does not show the full configuration contributed by each profile |
+| `mvn help:all-profiles` | Which profiles are declared/available in the project context? | Useful when an expected profile is not active |
+| `mvn help:effective-pom` | What does the effective project POM look like after inheritance, defaults, and active profiles? | Used to inspect `properties`, `dependencies`, `build/plugins`, repositories, etc. |
+| `mvn help:effective-pom -Dverbose=true` | Can effective elements be traced back to source files/locations? | On Help Plugin versions supporting `verbose`, adds XML comments indicating element sources |
+| `mvn help:evaluate -Dexpression=app.mode -q -DforceStdout` | What value does Maven evaluate for a specific expression/property? | Faster than reading the full effective POM when only one value is needed |
+| `mvn help:effective-settings` | What is the merged settings configuration? | Distinct from effective POM; may contain private data that must be protected |
+| `mvn -version` | Which Maven, JVM, Java home, and OS are in use? | Essential when suspecting JDK/OS-based profile activation |
 
-Lưu ý cách gọi: `help:active-profiles` và `help:effective-pom` là **goal** của plugin, không phải phase trong default lifecycle như `test` hay `verify`. Muốn chẩn đoán đúng cấu hình của một lần build cụ thể, phải dùng cùng POM, settings, JDK, user properties và các tùy chọn `-P`, `-D` liên quan với lần build đó.
+Note on invocation: `help:active-profiles` and `help:effective-pom` are plugin **goals**, not default lifecycle phases like `test` or `verify`. To accurately diagnose a specific build's configuration, use the exact same POM, settings, JDK, user properties, and relevant `-P`/`-D` options as that build.
 
-## 3. Profile được định nghĩa và kích hoạt ở đâu?
+## 3. Where Are Profiles Defined and Activated?
 
-Một số nguồn profile phổ biến:
+Common profile sources:
 
-| Nguồn | Nơi định nghĩa | Điều dễ nhầm |
+| Source | Where Defined | Common Pitfall |
 | --- | --- | --- |
-| Project profile | `<profiles>` trong `pom.xml` | Có trong file không có nghĩa nó đang active |
-| User settings profile | `~/.m2/settings.xml` | Chỉ tác động trên môi trường đọc settings đó |
-| Global settings profile | `conf/settings.xml` của bản Maven tương ứng | Dễ khác nhau giữa máy hoặc Maven Wrapper |
-| Parent POM profile | Profile trong một POM cha | Các profile không được kế thừa nguyên dạng; phần cấu hình **đã được profile active áp dụng** có thể đi vào mô hình kế thừa |
-| CLI | `-Pprofile-id` | Kích hoạt tường minh theo ID nếu profile có trong ngữ cảnh phù hợp |
+| Project profile | `<profiles>` in `pom.xml` | Existing in the file does not mean it is active |
+| User settings profile | `~/.m2/settings.xml` | Applies only in environments reading those settings |
+| Global settings profile | `conf/settings.xml` of the Maven installation | Easily differs across machines or Maven Wrapper |
+| Parent POM profile | Profile in a parent POM | Profiles are not inherited verbatim; configurations **applied by active profiles** can enter the inherited model |
+| CLI | `-Pprofile-id` | Explicitly activates by ID if the profile exists in the applicable context |
 
-Ngoài `-P`, Maven hỗ trợ kích hoạt theo các điều kiện `<activation>` như `activeByDefault`, JDK, OS, system/CLI property và sự tồn tại của file. Profile trong settings còn có thể được chọn qua `<activeProfiles>`.
+Beyond `-P`, Maven supports `<activation>` conditions such as `activeByDefault`, JDK, OS, system/CLI properties, and file existence. Profiles in settings can also be selected via `<activeProfiles>`.
 
-**Profile active không đồng nghĩa mọi module đều nhận cùng một kết quả.** Mỗi POM có ngữ cảnh kế thừa, tính toán property và cách áp dụng profile riêng. Khi so sánh multi-module, cần đọc mô hình của đúng module đang có vấn đề.
+**An active profile does not mean every module receives the same result.** Each POM has its own inheritance context, property evaluation, and profile application. When comparing multi-module builds, inspect the model of the exact module having the issue.
 
-### 3.1. Ví dụ profile bật mặc định
+### 3.1. Example Default-Enabled Profile
 
 ~~~xml
 <profile>
@@ -62,9 +62,9 @@ Ngoài `-P`, Maven hỗ trợ kích hoạt theo các điều kiện `<activation
 </profile>
 ~~~
 
-`activeByDefault` là trạng thái mặc định **trong container profile của POM đó**. Khi một profile khác trong cùng POM được kích hoạt (qua CLI hoặc activation phù hợp), profile `local` ở chế độ active-by-default thường bị vô hiệu hóa. Đây là nguyên nhân phổ biến khiến giá trị mặc định biến mất khi chạy `-Pci`.
+`activeByDefault` is the default state **within that POM's profile container**. When another profile in the same POM is activated (via CLI or matching activation), the `local` profile in active-by-default mode is typically deactivated. This is a common reason default values disappear when running `-Pci`.
 
-### 3.2. Ví dụ kích hoạt khi có CLI property
+### 3.2. Example Activation When a CLI Property Is Present
 
 ~~~xml
 <profile>
@@ -81,13 +81,13 @@ Ngoài `-P`, Maven hỗ trợ kích hoạt theo các điều kiện `<activation
 </profile>
 ~~~
 
-Cấu hình này cho phép bật profile `ci` bằng `-Dbuild.ci=true`, **không cần** `-Pci`. Nếu chỉ gõ `-Dbuild.ci=false`, điều kiện `value=true` không đạt nên profile này không được kích hoạt theo điều kiện property đó.
+This configuration allows enabling `ci` with `-Dbuild.ci=true`, **without** `-Pci`. If `-Dbuild.ci=false` is passed, `value=true` is not satisfied, so this profile is not activated by that property condition.
 
-Ngược lại, nếu dùng `-Pci`, profile `ci` được yêu cầu kích hoạt tường minh; giá trị `build.ci` không bắt buộc phải tồn tại để thỏa điều kiện implicit activation.
+Conversely, passing `-Pci` requests explicit activation of `ci`; `build.ci` does not need to exist to satisfy implicit activation.
 
-## 4. Dự án thực hành Java 17: thấy rõ thay đổi của profile
+## 4. Java 17 Hands-On Project: Seeing Profile Changes Clearly
 
-Tạo thư mục dự án:
+Create the project directory:
 
 ~~~text
 profile-diagnostics/
@@ -98,9 +98,9 @@ profile-diagnostics/
         └── filtered-resources/build.properties
 ~~~
 
-Ta muốn file `build.properties` được Maven biến đổi lúc build, để Java đọc cấu hình đã được profile chọn. Bài này dùng delimiter `@name@` trong resource filtering nhằm tránh nhầm giữa ký hiệu Maven ở lúc build với placeholder của framework ở runtime.
+We want Maven to transform `build.properties` at build time so Java reads the configuration selected by the profile. This lesson uses the `@name@` delimiter in resource filtering to avoid confusion between build-time Maven tokens and runtime framework placeholders.
 
-### 4.1. Toàn bộ `pom.xml`
+### 4.1. Complete `pom.xml`
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -177,17 +177,17 @@ Ta muốn file `build.properties` được Maven biến đổi lúc build, để
 </project>
 ~~~
 
-Giải thích:
+Explanation:
 
-- Các property `app.banner=BASE` và `app.mode=base` ở cấp project là fallback khi không profile nào ghi đè.
-- `local` bật mặc định và đặt `LOCAL/local`; `ci` đặt `CI/ci` khi kích hoạt.
-- `<maven.compiler.release>17</maven.compiler.release>` chọn ngôn ngữ/API target Java 17 cho Compiler Plugin. Cần JDK 17+ và Maven tương thích.
-- Resources Plugin chỉ lọc đúng file text `build.properties`; nó không tự thay literal string trong Java. Các phiên bản plugin được khai báo rõ để ví dụ ổn định, không ngụ ý là phiên bản mới nhất.
-- `app.mode` là property do project đặt tên, không phải một chế độ chạy được Maven tự hiểu; ứng dụng chỉ đọc giá trị đã được lọc.
+- Project-level `app.banner=BASE` and `app.mode=base` act as fallbacks when no profile overrides them.
+- `local` activates by default and sets `LOCAL/local`; `ci` sets `CI/ci` when activated.
+- `<maven.compiler.release>17</maven.compiler.release>` selects Java 17 language/API target for the Compiler Plugin. Requires JDK 17+ and a compatible Maven version.
+- The Resources Plugin filters only `build.properties`; it does not rewrite literal strings inside Java code. Plugin versions are pinned to keep the example stable, without implying they are the latest releases.
+- `app.mode` is a project-named property, not a built-in Maven execution mode; the application simply reads the filtered value.
 
-### 4.2. Tệp tài nguyên trước khi Maven lọc
+### 4.2. Resource File Before Maven Filtering
 
-Tạo `src/main/filtered-resources/build.properties`:
+Create `src/main/filtered-resources/build.properties`:
 
 ~~~properties
 banner=@app.banner@
@@ -195,9 +195,9 @@ mode=@app.mode@
 version=@project.version@
 ~~~
 
-Trong file nguồn, đây là các placeholder. Khi Maven chạy pha `process-resources` hoặc pha sau nó như `package`, plugin tạo `target/classes/build.properties` sau filtering. `@project.version@` được thay bởi version của project hiện hành.
+In the source file, these are placeholders. When Maven runs `process-resources` or a later phase such as `package`, the plugin writes `target/classes/build.properties` after filtering. `@project.version@` is replaced by the current project version.
 
-Nếu build không có profile `ci`, file đích dự kiến là:
+If built without `ci`, the expected target file is:
 
 ~~~properties
 banner=LOCAL
@@ -205,7 +205,7 @@ mode=local
 version=1.0.0
 ~~~
 
-Nếu kích hoạt `ci`, file đích dự kiến là:
+If `ci` is activated, the expected target file is:
 
 ~~~properties
 banner=CI
@@ -213,9 +213,9 @@ mode=ci
 version=1.0.0
 ~~~
 
-### 4.3. Java 17 đọc resource đã được lọc
+### 4.3. Java 17 Reading the Filtered Resource
 
-Tạo `src/main/java/example/ProfileApp.java`:
+Create `src/main/java/example/ProfileApp.java`:
 
 ~~~java
 package example;
@@ -251,44 +251,44 @@ public final class ProfileApp {
 }
 ~~~
 
-Sử dụng `Properties.load(Reader)` với UTF-8 là cách chủ động kiểm soát encoding; overload nhận `InputStream` truyền thống có quy tắc giải mã khác. Ở ví dụ này toàn bộ output là ASCII, nhưng cách đọc vẫn phù hợp nếu sau này banner có dấu tiếng Việt.
+Using `Properties.load(Reader)` with UTF-8 explicitly controls encoding; the legacy `InputStream` overload uses different decoding rules. In this example all output is ASCII, yet this approach remains safe if the banner later contains Unicode characters.
 
-Ứng dụng không gọi Maven để hỏi profile nào active. Nó chỉ nhìn thấy file đã được Maven tạo trong classpath. Vì vậy kết quả chạy Java giúp kiểm tra **artifact/resource nhận cấu hình gì**, còn `help:active-profiles` và `effective-pom` giúp xác định **Maven đã chọn gì khi build**.
+The application never queries Maven about active profiles. It only sees the file Maven generated on the classpath. Thus running Java checks **which configuration reached the artifact/resource**, whereas `help:active-profiles` and `effective-pom` determine **what Maven selected during the build**.
 
-## 5. Lượt 1: chẩn đoán build mặc định
+## 5. Run 1: Diagnosing the Default Build
 
-Đứng ở thư mục chứa `pom.xml` và chạy:
+From the directory containing `pom.xml`, run:
 
 ~~~bash
 mvn -version
 mvn -B -ntp help:active-profiles
 ~~~
 
-Với POM ví dụ, trong điều kiện không có settings/CLI nào kích hoạt profile khác, hãy tìm profile ID **`local`** trong kết quả `help:active-profiles`. Tên project, các dòng INFO và định dạng thông báo phụ thuộc Maven Help Plugin, vì vậy không học thuộc trích đoạn log theo số dòng.
+With the sample POM and assuming no settings/CLI activate other profiles, look for profile ID **`local`** in the `help:active-profiles` output. Project name, INFO lines, and message formatting depend on the Maven Help Plugin, so do not memorize log excerpts by line number.
 
-Tiếp theo tạo POM hiệu lực vào file:
+Next, write the effective POM to a file:
 
 ~~~bash
 mvn -B -ntp help:effective-pom -Doutput=effective-local.xml
 ~~~
 
-Mở `effective-local.xml` và tìm `<properties>`; kỳ vọng thấy property kết quả đại loại:
+Open `effective-local.xml` and locate `<properties>`; expect to find result properties like:
 
 ~~~xml
 <app.banner>LOCAL</app.banner>
 <app.mode>local</app.mode>
 ~~~
 
-Đây là **trích đoạn** của effective POM, không phải XML độc lập. File effective POM thường dài hơn POM gốc nhiều vì có cả super POM, parent inheritance, defaults và plugin configuration mà Maven đã tính.
+This is an **excerpt** of the effective POM, not standalone XML. An effective POM is typically much longer than the source POM because it includes the Super POM, parent inheritance, defaults, and plugin configurations resolved by Maven.
 
-Sau đó chạy build và chương trình:
+Then build and run the program:
 
 ~~~bash
 mvn -B -ntp clean package
 java -cp target/classes example.ProfileApp
 ~~~
 
-**Stdout chính xác của riêng lệnh `java` ở cấu hình mặc định trong ví dụ**:
+**Exact stdout of just the `java` command under the default setup in the example**:
 
 ~~~text
 banner=LOCAL
@@ -296,11 +296,11 @@ mode=local
 version=1.0.0
 ~~~
 
-`mvn package` không tự gọi `main` của `ProfileApp`. Dấu vết cần đối chiếu là profile `local` đang active, effective POM có `LOCAL/local`, resource đã lọc cùng giá trị và Java in ra đúng hai giá trị đó.
+`mvn package` does not invoke `ProfileApp.main`. The evidence to cross-check is that `local` is active, the effective POM shows `LOCAL/local`, the filtered resource contains matching values, and Java prints those exact two values.
 
-## 6. Lượt 2: kích hoạt `-Pci` và so sánh
+## 6. Run 2: Activating `-Pci` and Comparing
 
-Chạy cùng ngữ cảnh project, chỉ thêm cờ `-Pci`:
+In the same project context, just add `-Pci`:
 
 ~~~bash
 mvn -B -ntp -Pci help:active-profiles
@@ -309,12 +309,12 @@ mvn -B -ntp -Pci clean package
 java -cp target/classes example.ProfileApp
 ~~~
 
-Kỳ vọng khi không có profile khác được kích hoạt ngoài ý muốn:
+Expected results when no other profiles are unintentionally activated:
 
-- `help:active-profiles` liệt kê **`ci`**, không còn `local` active-by-default trong cùng POM.
-- `effective-ci.xml` có `app.banner=CI` và `app.mode=ci` ở mô hình hiệu lực.
-- Maven tạo lại `target/classes/build.properties` sau `clean package` với `CI/ci`.
-- Java in chính xác:
+- `help:active-profiles` lists **`ci`**, and no longer lists `local` as active-by-default in the same POM.
+- `effective-ci.xml` has `app.banner=CI` and `app.mode=ci` in the effective model.
+- Maven regenerates `target/classes/build.properties` after `clean package` with `CI/ci`.
+- Java prints exactly:
 
 ~~~text
 banner=CI
@@ -322,13 +322,13 @@ mode=ci
 version=1.0.0
 ~~~
 
-**Điểm cần tránh:** nếu chỉ chạy `mvn -Pci help:active-profiles` rồi sau đó `mvn package` **không có `-Pci`**, việc xem profile ở lệnh thứ nhất **không làm profile đó được ghi nhớ cho lệnh thứ hai**. Cờ `-P` áp dụng cho tiến trình Maven được gọi, không tự thay `pom.xml` hay tạo trạng thái cố định cho terminal.
+**Pitfall to avoid:** if you run `mvn -Pci help:active-profiles` and then `mvn package` **without `-Pci`**, inspecting profiles in the first command **does not save that profile for the second command**. The `-P` flag applies only to the invoked Maven process; it does not modify `pom.xml` or create persistent terminal state.
 
-Do đó khi debug một build CI, hãy lấy **chính command line mà CI đã chạy** và dùng cùng `-P`, `-D`, `-s` cho lệnh Help Plugin.
+Therefore, when debugging a CI build, take **the exact command line CI ran** and pass the same `-P`, `-D`, and `-s` flags to the Help Plugin commands.
 
-## 7. Lượt 3: profile được bật bởi `-D`, không cần `-P`
+## 7. Run 3: Profile Enabled by `-D`, Without `-P`
 
-Trong ví dụ, profile `ci` có điều kiện:
+In the example, the `ci` profile has the condition:
 
 ~~~xml
 <activation>
@@ -339,7 +339,7 @@ Trong ví dụ, profile `ci` có điều kiện:
 </activation>
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 mvn -B -ntp -Dbuild.ci=true help:active-profiles
@@ -348,7 +348,7 @@ mvn -B -ntp -Dbuild.ci=true clean package
 java -cp target/classes example.ProfileApp
 ~~~
 
-Kết quả dự kiến là `ci` active, `local` bị vô hiệu do một profile khác trong cùng POM được kích hoạt, và Java lại in:
+Expected result: `ci` is active, `local` is disabled because another profile in the same POM activated, and Java again prints:
 
 ~~~text
 banner=CI
@@ -356,146 +356,146 @@ mode=ci
 version=1.0.0
 ~~~
 
-Đổi `-Dbuild.ci=true` thành `-Dbuild.ci=false` rồi kiểm tra lại, profile `ci` không được kích hoạt bằng điều kiện `value=true`; nếu không có điều kiện khác, `local` trở lại.
+Change `-Dbuild.ci=true` to `-Dbuild.ci=false` and check again: `ci` is not activated by the `value=true` condition; assuming no other triggers, `local` returns.
 
-**Phân biệt rất rõ:**
+**Distinguish clearly:**
 
-- `-Pci`: yêu cầu Maven chọn **profile có ID `ci`**.
-- `-Dbuild.ci=true`: đặt **user property**; profile `ci` trong ví dụ tình cờ dùng property này làm điều kiện kích hoạt.
-- `-Dapp.banner=CLI`: đặt một property; nó **không tự động** kích hoạt profile `ci` vì POM không có activation condition nào kiểm tra `app.banner`.
+- `-Pci`: instructs Maven to select the **profile with ID `ci`**.
+- `-Dbuild.ci=true`: sets a **user property**; the `ci` profile in this example happens to use this property as its activation condition.
+- `-Dapp.banner=CLI`: sets a property; it **does not automatically** activate `ci` because the POM has no activation condition checking `app.banner`.
 
-Với một profile kích hoạt theo property, hãy kiểm tra đúng **tên key và giá trị** trong phần `<activation>`, không chỉ tìm tên profile.
+For a property-activated profile, check the exact **key name and value** inside `<activation>`, not just the profile name.
 
-## 8. `help:active-profiles`: cách đọc kết quả cho đúng
+## 8. `help:active-profiles`: How to Read the Output Correctly
 
-Mục tiêu của goal là liệt kê các profile **đang active cho lần build hiện tại**, có thể có thông tin về nguồn khai báo. Một mẫu đầu ra đơn giản hóa:
+The goal lists profiles **currently active for the present build**, often with information about declaration source. A simplified sample output:
 
 ~~~text
 The following profiles are active:
  - ci (source: ...)
 ~~~
 
-Dòng trên chỉ là **minh họa định dạng**, không cam kết Maven nào cũng in đúng văn bản. Khi đọc kết quả, hãy trả lời:
+The lines above only **illustrate format**, with no guarantee every Maven version prints the exact same text. When reading the output, answer:
 
-1. **ID nào đang active?** Ví dụ `local`, `ci` hoặc profile từ settings.
-2. **Profile có nguồn nào?** Project POM, settings, hoặc source được Help Plugin trình bày. Cùng ID xuất hiện ở hai nơi có thể không đồng nghĩa cùng cấu hình.
-3. **Mình đã tái hiện đúng lệnh chưa?** So sánh `-P`, `-D`, `-s`, JDK, working directory và các profile settings.
-4. **Lệnh có chạy ở đúng module không?** Ở multi-module, `help:active-profiles` là goal kiểu aggregator; phải chú ý output theo project/context chứ không được mặc nhiên suy rằng mọi module có cùng profile active.
-5. **Profile mong đợi có tồn tại không?** Nếu không thấy, dùng `mvn help:all-profiles` và kiểm tra file cấu hình liên quan.
+1. **Which IDs are active?** E.g., `local`, `ci`, or a profile from settings.
+2. **Where does each profile come from?** Project POM, settings, or the source reported by the Help Plugin. The same ID appearing in two places may not mean identical configuration.
+3. **Did I reproduce the exact command?** Compare `-P`, `-D`, `-s`, JDK, working directory, and settings profiles.
+4. **Did the command run on the right module?** In multi-module builds, `help:active-profiles` behaves as an aggregator-style goal; pay attention to output per project/context rather than assuming all modules share the same active profiles.
+5. **Does the expected profile exist?** If missing, run `mvn help:all-profiles` and inspect relevant config files.
 
-Có thể lưu output thay vì chỉ đọc màn hình. Goal `active-profiles` của Maven Help Plugin có tham số `output`:
+You can save the output instead of only reading stdout. The Help Plugin's `active-profiles` goal accepts an `output` parameter:
 
 ~~~bash
 mvn -B -ntp -Pci help:active-profiles -Doutput=active-ci.txt
 ~~~
 
-File `active-ci.txt` hữu ích khi so sánh hai lần chạy hoặc gửi bug report đã rà soát. Dù đây chủ yếu là danh sách profile, tên project, đường dẫn hoặc thông tin hạ tầng trong ngữ cảnh log vẫn có thể là dữ liệu nội bộ.
+`active-ci.txt` is handy for comparing two runs or filing a reviewed bug report. Even though it mainly lists profile IDs, project names, paths, or infrastructure details in surrounding logs may still be internal data.
 
-**Không kết luận một profile “không hoạt động” chỉ vì giá trị cuối trùng với mặc định.** Nó có thể active nhưng không override property bạn đang xem, hoặc một profile khác đã override kết quả. Ngược lại, không kết luận profile active chỉ vì có property giống tên profile. Hãy dùng output `help:active-profiles` để xác nhận ID trực tiếp.
+**Do not conclude a profile "did not activate" just because the final value matches the default.** It might be active without overriding the property you checked, or another profile might have overridden it. Conversely, do not conclude a profile is active just because a property has a similar name. Use `help:active-profiles` output to confirm the ID directly.
 
-## 9. `help:effective-pom`: quan sát cấu hình thực tế
+## 9. `help:effective-pom`: Observing the Actual Configuration
 
-Một lệnh cơ bản:
+Basic command:
 
 ~~~bash
 mvn help:effective-pom
 ~~~
 
-Maven tính **effective POM** theo mô hình dự án: POM hiện hành, parent, super POM, plugin/dependency management, các profile active và nhiều mặc định. Tài liệu của Help Plugin mô tả goal là hiển thị effective POM của lần build, có tính đến các profile đang kích hoạt.
+Maven computes the **effective POM** from the project model: current POM, parent, Super POM, plugin/dependency management, active profiles, and defaults. The Help Plugin docs describe this goal as displaying the effective POM for the build, factoring in active profiles.
 
-Để đọc dễ hơn, xuất ra file:
+For easier reading, write it to a file:
 
 ~~~bash
 mvn -B -ntp -Pci help:effective-pom -Doutput=effective-ci.xml
 ~~~
 
-Không nên copy một file effective POM vào `pom.xml` rồi coi đó là bản sửa cuối: nó là **đầu ra chẩn đoán**, chứa nhiều cấu hình phát sinh từ kế thừa và defaults, có thể khác theo môi trường.
+Do not copy an effective POM back into `pom.xml` as a final edit: it is a **diagnostic output** containing expanded defaults and inherited configurations that vary by environment.
 
-### 9.1. Những phần nên kiểm tra trong effective POM
+### 9.1. Sections to Inspect in the Effective POM
 
-| Triệu chứng | Phần XML nên tìm | Câu hỏi |
+| Symptom | XML Section to Inspect | Question |
 | --- | --- | --- |
-| App nhận sai property | `<properties>` | `<app.mode>`, `<app.banner>` có giá trị nào? |
-| Build dùng Java version không đúng | `<properties>`, `<build><plugins>` | `maven.compiler.release`, compiler plugin configuration có đúng? |
-| Plugin execution chỉ có ở CI | `<build><plugins><plugin><executions>` | Execution và goal thực sự có trong mô hình hiệu lực không? |
-| Dependency dùng version lạ | `<dependencies>`, `<dependencyManagement>` | Version đến từ khai báo trực tiếp, parent hay BOM? |
-| Repository bị đổi | `<repositories>`, `<pluginRepositories>` | Có repository nào được thêm bởi profile/settings không? |
-| Tham số test bị thay | `<plugin><configuration>`, property skip | `skipTests` hoặc config của Surefire/Failsafe có đúng? |
-| Resource filtering không xảy ra | `<build><resources>`, Resources Plugin | Directory, filtering và delimiter có thực sự được áp dụng? |
+| App gets wrong property | `<properties>` | What values do `<app.mode>` and `<app.banner>` have? |
+| Build uses wrong Java version | `<properties>`, `<build><plugins>` | Are `maven.compiler.release` and compiler plugin config right? |
+| Plugin execution exists only on CI | `<build><plugins><plugin><executions>` | Are the execution and goal actually present in the effective model? |
+| Dependency uses strange version | `<dependencies>`, `<dependencyManagement>` | Does the version come from direct declaration, parent, or BOM? |
+| Repository changed | `<repositories>`, `<pluginRepositories>` | Did a profile/settings add a repository? |
+| Test parameters changed | `<plugin><configuration>`, skip properties | Are `skipTests` or Surefire/Failsafe configs accurate? |
+| Resource filtering did not happen | `<build><resources>`, Resources Plugin | Are directory, filtering, and delimiters actually applied? |
 
-**Giới hạn của effective POM:** mô hình hiệu lực không phải nhật ký các goal đã thực thi. Ví dụ thấy plugin declaration không chứng minh goal kiểm tra đã chạy; phải xem lifecycle binding, execution, build log và report thực tế. Effective POM cũng không phải bản dump hoàn chỉnh của mọi giá trị do CLI, môi trường, transport hay plugin tính ra lúc thực thi.
+**Limitations of the effective POM:** the effective model is not a log of executed goals. Seeing a plugin declaration does not prove a check goal ran; check lifecycle bindings, executions, build logs, and actual reports. Nor is the effective POM a complete dump of all values computed dynamically by CLI, environment, transport, or plugins at execution time.
 
-### 9.2. Dùng `-Dverbose=true` để truy vết nguồn
+### 9.2. Using `-Dverbose=true` to Trace Origins
 
-Theo Maven Help Plugin, `verbose` thêm comment về nguồn của các phần tử XML:
+Per Maven Help Plugin docs, `verbose` adds comments indicating the source of XML elements:
 
 ~~~bash
 mvn -B -ntp -Pci help:effective-pom -Dverbose=true -Doutput=effective-ci-verbose.xml
 ~~~
 
-Với Help Plugin hỗ trợ tham số `verbose` (tài liệu mục tiêu của phiên bản 3.5.2 có tham số này), comment trong XML có thể chỉ ra phần tử đến từ POM hiện hành, parent hoặc nguồn mặc định. Đây là **trợ giúp truy nguồn**, không phải bằng chứng rằng profile active do một lý do duy nhất hay mọi property được override đúng.
+On Help Plugin versions supporting `verbose` (version 3.5.2 docs list this parameter), XML comments can point out whether an element originated from the current POM, parent, or default sources. This is a **source-tracing aid**, not proof that a profile activated for a single reason or that every property overrode properly.
 
-Nếu cần độ lặp lại cao, có thể gọi plugin với version rõ ràng:
+For high reproducibility, invoke the plugin with an explicit version:
 
 ~~~bash
 mvn -B -ntp -Pci org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom -Dverbose=true -Doutput=effective-ci-verbose.xml
 ~~~
 
-Điểm cộng của cách này là không phụ thuộc việc Maven resolve alias `help` thành phiên bản plugin khác nhau giữa hai môi trường; tuy nhiên vẫn cần so JDK, Maven, settings, parent/dependencies và các input khác.
+The advantage here is independence from how Maven resolves the `help` prefix across environments; however, you still need to compare JDK, Maven, settings, parent/dependencies, and other inputs.
 
-Không dùng `-Dverbose=true` như một flag toàn cục để buộc **mọi** plugin khác in debug. Ở ví dụ, nó là tham số `verbose` được Help Plugin xử lý. Muốn debug quá trình Maven, `-X` là một mục đích khác và có rủi ro lộ dữ liệu trong log.
+Do not treat `-Dverbose=true` as a global flag forcing **all** plugins to print debug output. In this example, it is a `verbose` parameter handled by the Help Plugin. To debug Maven itself, `-X` serves a different purpose and risks exposing sensitive data in logs.
 
-## 10. Khi chỉ cần một giá trị: `help:evaluate`
+## 10. When You Only Need One Value: `help:evaluate`
 
-Để kiểm tra một property, đôi khi không cần đọc hàng nghìn dòng XML. Ví dụ với dự án trên:
+To inspect a single property, you often do not need to read thousands of lines of XML. On the project above:
 
 ~~~bash
 mvn -q -Pci help:evaluate -Dexpression=app.mode -DforceStdout
 ~~~
 
-Đầu ra chính dự kiến cho biểu thức là:
+Expected main output for the expression:
 
 ~~~text
 ci
 ~~~
 
-Với cấu hình mặc định:
+Under the default configuration:
 
 ~~~bash
 mvn -q help:evaluate -Dexpression=app.mode -DforceStdout
 ~~~
 
-Kết quả dự kiến:
+Expected result:
 
 ~~~text
 local
 ~~~
 
-Có thể kiểm tra các giá trị tích hợp trong mô hình:
+You can also inspect built-in model values:
 
 ~~~bash
 mvn -q help:evaluate -Dexpression=project.version -DforceStdout
 mvn -q help:evaluate -Dexpression=project.artifactId -DforceStdout
 ~~~
 
-Ở ví dụ này, lần lượt là `1.0.0` và `profile-diagnostics`. Hãy chạy hai lệnh **riêng biệt**; câu trả lời của mỗi lần là một giá trị. Tùy phiên bản Help Plugin, log tải plugin lần đầu và cách hiển thị khi bật quiet có thể ảnh hưởng console, nên tập trung vào giá trị thực được đánh giá.
+In this example, they return `1.0.0` and `profile-diagnostics` respectively. Run the two commands **separately**; each invocation answers one expression. Depending on the Help Plugin version, initial plugin download logs and quiet-mode behavior may affect console output, so focus on the evaluated value.
 
-Một property được đánh giá đúng chưa chứng minh plugin sử dụng nó. Để chẩn đoán đầu ra của chương trình, hãy đối chiếu `help:evaluate` → `effective-pom` → file `target/classes/build.properties` → Java runtime như ở ví dụ.
+A correctly evaluated property does not prove a plugin used it. To diagnose program output, trace `help:evaluate` → `effective-pom` → `target/classes/build.properties` → Java runtime as shown in the example.
 
-## 11. Phân biệt effective POM và effective settings
+## 11. Distinguishing Effective POM from Effective Settings
 
-Một lỗi thường gặp: effective POM đã đúng nhưng Maven vẫn lấy artifact từ repository khác hoặc dùng credentials không mong đợi. Nguyên nhân có thể nằm ở **settings**, không chỉ POM.
+A common mistake: the effective POM looks right, yet Maven still downloads artifacts from another repository or uses unexpected credentials. The cause may lie in **settings**, not just the POM.
 
-- `help:effective-pom` giải thích **mô hình project**: properties, dependencies, build, plugin, profile effects...
-- `help:effective-settings` giải thích **settings được hợp nhất**: mirrors, servers, proxies, activeProfiles và cấu hình từ user/global settings.
+- `help:effective-pom` explains the **project model**: properties, dependencies, build, plugins, profile effects, etc.
+- `help:effective-settings` explains **merged settings**: mirrors, servers, proxies, activeProfiles, and user/global settings configuration.
 
-Lệnh:
+Command:
 
 ~~~bash
 mvn help:effective-settings
 ~~~
 
-Nếu dùng một settings file riêng cho CI:
+If CI uses a dedicated settings file:
 
 ~~~bash
 mvn -s path/to/ci-settings.xml help:effective-settings
@@ -503,17 +503,17 @@ mvn -s path/to/ci-settings.xml -Pci help:active-profiles
 mvn -s path/to/ci-settings.xml -Pci help:effective-pom -Doutput=effective-with-ci-settings.xml
 ~~~
 
-Với ba lệnh này, Maven được yêu cầu dùng **cùng user settings**. Nếu không truyền `-s` khi chẩn đoán mà CI đã truyền, kết quả so sánh có thể đánh lạc hướng.
+In all three commands, Maven is instructed to use the **same user settings**. If you omit `-s` during diagnostics when CI passed `-s`, the comparison will be misleading.
 
-**Bảo mật:** `effective-settings` và file `settings.xml` có thể chứa repository nội bộ, server ID, tên tài khoản và dữ liệu nhạy cảm. Một số phiên bản Help Plugin mặc định che password, nhưng **không thể mặc nhiên coi toàn bộ output là an toàn để công khai**. Đừng bật `showPasswords=true`, đừng gửi nguyên file settings và đừng dán token trong log. Nếu cần hỗ trợ, chỉ chia sẻ phần đã được rà soát, che host/path/credential khi chúng thuộc thông tin riêng.
+**Security:** `effective-settings` and `settings.xml` can contain internal repositories, server IDs, account names, and sensitive data. Some Help Plugin versions mask passwords by default, yet **you cannot assume the entire output is safe to publish**. Never enable `showPasswords=true`, never share raw settings files, and never paste tokens in logs. When asking for help, share only reviewed excerpts and redact internal hosts/paths/credentials.
 
-## 12. Các kiểu kích hoạt profile cần rà soát
+## 12. Profile Activation Types to Review
 
-`help:active-profiles` cho biết kết quả; để hiểu **vì sao** profile active, phải xem điều kiện activation và môi trường.
+`help:active-profiles` shows the result; to understand **why** a profile activated, inspect activation conditions and the environment.
 
-### 12.1. Theo JDK
+### 12.1. By JDK
 
-Đoạn profile minh họa **không phải một file POM đầy đủ**:
+Illustrative profile snippet (**not a complete POM file**):
 
 ~~~xml
 <profile>
@@ -527,9 +527,9 @@ Với ba lệnh này, Maven được yêu cầu dùng **cùng user settings**. N
 </profile>
 ~~~
 
-Range `[17,)` nghĩa là JDK 17 trở lên. Để kiểm tra JDK đang chạy Maven, xem `mvn -version`; `JAVA_HOME`, Maven Toolchains và JDK dùng để chạy compiler có thể tạo ra sự khác biệt cần phân tích. Activation theo `jdk` xét JDK chạy Maven, không phải chỉ mức `maven.compiler.release` trong POM.
+Range `[17,)` means JDK 17 or newer. To check the JDK running Maven, run `mvn -version`; `JAVA_HOME`, Maven Toolchains, and the compiler JDK can introduce differences to analyze. `jdk` activation checks the JDK running Maven, not merely `maven.compiler.release` in the POM.
 
-### 12.2. Theo OS
+### 12.2. By OS
 
 ~~~xml
 <profile>
@@ -545,9 +545,9 @@ Range `[17,)` nghĩa là JDK 17 trở lên. Để kiểm tra JDK đang chạy Ma
 </profile>
 ~~~
 
-Hãy kiểm tra hệ điều hành và tên profile bằng `mvn -version` cùng `help:active-profiles`. Các môi trường CI Linux/Windows có thể kích hoạt profile khác nhau dù POM và source code không đổi.
+Check the OS and active profile names with `mvn -version` and `help:active-profiles`. Linux and Windows CI runners can activate different profiles even with identical POM and source code.
 
-### 12.3. Theo property
+### 12.3. By Property
 
 ~~~xml
 <profile>
@@ -563,11 +563,11 @@ Hãy kiểm tra hệ điều hành và tên profile bằng `mvn -version` cùng 
 </profile>
 ~~~
 
-Với cấu hình này, `-Danalyze` có thể kích hoạt profile bởi **sự tồn tại** của property, khác với yêu cầu value chính xác `true` trong ví dụ `build.ci`.
+With this setup, `-Danalyze` activates the profile based on **property presence**, unlike the exact `true` value check in the `build.ci` example.
 
-Không nên dùng các property do chính POM khai báo bên trong `<properties>` làm cơ chế kích hoạt vòng tròn. Property activation được Maven đánh giá từ những nguồn điều kiện phù hợp ở giai đoạn sớm (như system/CLI property), không phải cứ khai báo một key trong profile rồi profile đó tự bật.
+Do not use properties declared inside the POM's own `<properties>` as a circular self-activation mechanism. Maven evaluates property activation early from eligible sources (like system/CLI properties), rather than activating a profile simply because a key is declared inside it.
 
-### 12.4. Theo sự tồn tại của file
+### 12.4. By File Existence
 
 ~~~xml
 <profile>
@@ -583,19 +583,19 @@ Không nên dùng các property do chính POM khai báo bên trong `<properties>
 </profile>
 ~~~
 
-Đoạn trên minh họa một file marker mà người dùng tự quản lý. Nếu file có mặt ở nơi Maven đánh giá điều kiện, profile có thể active; nếu không, nó sẽ không active bởi điều kiện ấy. Việc chẩn đoán cần xem đường dẫn tương đối/absolute, cách CI checkout/cleanup, tên file và chính sách file permission. Không suy diễn rằng Maven tự tạo `local.build.flag`.
+This snippet illustrates a user-managed marker file. If the file exists where Maven evaluates the condition, the profile activates; otherwise, it stays inactive under that condition. Diagnostics must check relative/absolute paths, CI checkout/cleanup behavior, filenames, and file permissions. Do not assume Maven creates `local.build.flag` itself.
 
-**Cảnh báo về interpolation khi kích hoạt file:** ở bước kích hoạt profile, nhiều property của POM chưa có sẵn; không nên phụ thuộc vào `${project.build.directory}` trong `<activation><file>` để tính đường dẫn. Khi cần sự ổn định, dùng đường dẫn rõ ràng hoặc nguồn biến mà tài liệu Maven cho phép.
+**Warning about interpolation in file activation:** at profile activation time, many POM properties are not yet available; do not rely on `${project.build.directory}` inside `<activation><file>` to compute paths. For stability, use explicit paths or variable sources documented by Maven.
 
-### 12.5. Profile mặc định, nhiều profile và thứ tự khai báo
+### 12.5. Default Profiles, Multiple Profiles, and Declaration Order
 
-Nếu profile `local` dùng `activeByDefault=true` rồi `ci` active trong **cùng POM**, profile mặc định bị tắt. Nếu hai profile **cùng active** và cùng đặt một property, Maven có quy tắc thứ tự/ưu tiên riêng cho phần tử khi merge; thứ tự khai báo của profile trong cùng nguồn có thể ảnh hưởng giá trị cuối. Đừng đoán bằng cảm giác “-P đặt sau nên thắng”: hãy kiểm tra `help:active-profiles` và `effective-pom` với cùng lệnh.
+If `local` uses `activeByDefault=true` and `ci` activates in the **same POM**, the default profile turns off. If two profiles **are both active** and set the same property, Maven follows ordering/precedence rules when merging; declaration order within the same source can dictate the final value. Do not guess with intuition like "later `-P` flag wins": verify with `help:active-profiles` and `effective-pom` using the exact same command.
 
-Khi nhiều profile active, chúng được **kết hợp** vào mô hình project, không nhất thiết có nghĩa profile sau thay toàn bộ profile trước. Từng loại phần tử (property, plugin, repository) có quy tắc hợp nhất tương ứng.
+When multiple profiles are active, they are **merged** into the project model; a later profile does not necessarily erase the entire prior profile. Each element category (properties, plugins, repositories) has its own merge rules.
 
-## 13. Kích hoạt trong settings và sự khác nhau giữa các máy
+## 13. Settings Activation and Cross-Machine Differences
 
-User settings có thể chứa:
+User settings may contain:
 
 ~~~xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -616,11 +616,11 @@ User settings có thể chứa:
 </settings>
 ~~~
 
-Đây là file **minh họa**; URL `repo.example.org` chỉ đại diện cho repository nội bộ, không thể sử dụng để build thực nếu không thay bằng server hoạt động. Một settings profile có thể thêm repository, pluginRepository và properties theo các phần Maven cho phép. Nó không có toàn bộ khả năng sửa POM như project profile; ví dụ không thể tùy ý nhét một cấu trúc `<build>` hoàn chỉnh vào settings profile theo ý muốn.
+This is an **illustrative** file; `repo.example.org` only represents an internal repository and cannot be used for a live build without substituting a working server. A settings profile can add repositories, pluginRepositories, and properties within Maven's allowed scope. It cannot edit the entire POM like a project profile; for instance, you cannot arbitrarily put a complete `<build>` section into a settings profile.
 
-Khi máy A dùng user settings chứa profile `corp-repo`, máy B không có, cả hai có thể dùng repository khác nhau dù cùng checkout một commit.
+When Machine A uses user settings containing `corp-repo` and Machine B does not, both can resolve from different repositories despite checking out the same commit.
 
-Cách kiểm tra:
+Verification commands:
 
 ~~~bash
 mvn help:active-profiles
@@ -628,11 +628,11 @@ mvn help:effective-settings
 mvn help:effective-pom -Doutput=effective.xml
 ~~~
 
-Nếu CI có settings riêng, lặp lại với `-s` đúng file. Không giả định file `settings.xml` ở dự án là user settings đang được Maven tự đọc; vị trí mặc định thường là `~/.m2/settings.xml`, trừ khi có `-s`.
+If CI uses a separate settings file, repeat with `-s` pointing to that file. Never assume a `settings.xml` inside the repository is automatically read as user settings; the default path is usually `~/.m2/settings.xml` unless `-s` is passed.
 
-## 14. Trong dự án nhiều module: kiểm tra đúng POM
+## 14. In Multi-Module Projects: Inspect the Right POM
 
-Giả sử:
+Suppose:
 
 ~~~text
 company-project/
@@ -643,26 +643,26 @@ company-project/
     └── pom.xml
 ~~~
 
-Parent POM có `<modules>`, mỗi module có thể khai báo parent và profile của riêng mình. Một profile `ci` định nghĩa trong parent **không nhất thiết tồn tại như một profile có thể kích hoạt trong các POM con** chỉ vì các POM đó kế thừa parent. Maven xử lý profile sớm và có thể kế thừa **tác động** của profile active, chứ không kế thừa nguyên khối định nghĩa profile.
+The parent POM has `<modules>`, and each module can declare its own parent and profiles. A `ci` profile defined in the parent **does not automatically exist as an independently activatable profile in child POMs** simply because they inherit from the parent. Maven processes profiles early and can inherit the **effects** of active profiles, not monolithic profile definitions.
 
-Hãy phân biệt hai câu hỏi:
+Separate two questions:
 
-1. “Profile ID `ci` có đang active trong project/module cần kiểm tra không?”
-2. “Module `service` cuối cùng có plugin/property gì sau inheritance và profile effects?”
+1. "Is profile ID `ci` active in the target project/module?"
+2. "What plugins/properties does module `service` end up with after inheritance and profile effects?"
 
-Ví dụ kiểm tra từ project root:
+Example check from project root:
 
 ~~~bash
 mvn -f service/pom.xml -Pci help:effective-pom -Doutput=service-effective.xml
 ~~~
 
-Lệnh này chỉ **minh họa chọn đúng POM đích**; cần bảo đảm parent path/dependency có thể resolve, profile `ci` tồn tại trong ngữ cảnh hợp lệ và môi trường tương tự build thực tế. Khi build Reactor với `-pl service` hoặc `-am`, tùy chọn chọn module và profile cũng có thể ảnh hưởng phạm vi; không đánh đồng `help:active-profiles` chạy ở aggregator root với mọi kết quả trong từng module.
+This command only **illustrates targeting a specific POM**; ensure parent paths/dependencies are resolvable, profile `ci` exists in a valid context, and the environment matches the real build. In reactor builds using `-pl service` or `-am`, module selection and profile options also affect scope; do not equate `help:active-profiles` run at the aggregator root with results inside every module.
 
-Nếu dùng `-f service/pom.xml`, các path `-Doutput=...` và thư mục làm việc cần được kiểm tra thực tế; đừng suy ra vị trí file output từ trực giác khi Maven đổi ngữ cảnh project. Đọc log hoặc chỉ định đường dẫn rõ ràng khi cần.
+When using `-f service/pom.xml`, check actual `-Doutput=...` paths and the working directory; do not guess output file locations intuitively when Maven changes the project context. Read logs or specify explicit paths when needed.
 
-## 15. Kỹ thuật đối chiếu hai effective POM
+## 15. Technique for Diffing Two Effective POMs
 
-Một lỗi phổ biến là “CI có dependency khác local”. Quy trình có thể tái lập:
+A common issue is "CI resolves different dependencies than local". A reproducible workflow:
 
 ~~~bash
 mvn -B -ntp help:active-profiles -Doutput=profiles-local.txt
@@ -672,120 +672,120 @@ mvn -B -ntp -Pci help:active-profiles -Doutput=profiles-ci.txt
 mvn -B -ntp -Pci help:effective-pom -Doutput=effective-ci.xml
 ~~~
 
-Sau đó so sánh:
+Then compare:
 
-- **Danh sách ID active** trong `profiles-local.txt` với `profiles-ci.txt`.
-- **`<properties>`**: các key liên quan tới Java, dependency/plugin versions và môi trường.
-- **`<dependencies>` / `<dependencyManagement>`**: phụ thuộc có được khai báo và version quản lý khác nhau?
-- **`<build><plugins>`**: plugin/execution/configuration đã đổi ra sao?
-- **`<repositories>` / `<pluginRepositories>`**: có profile nào thêm nguồn tải riêng?
-- **`<build><resources>`**: đường dẫn, filtering và delimiter có đổi?
-- **`<profiles>`** trong file nguồn: điều kiện kích hoạt có khác với giả định không?
+- **Active ID lists** in `profiles-local.txt` vs. `profiles-ci.txt`.
+- **`<properties>`**: keys for Java, dependency/plugin versions, and environment.
+- **`<dependencies>` / `<dependencyManagement>`**: whether declared dependencies or managed versions differ.
+- **`<build><plugins>`**: how plugins/executions/configurations changed.
+- **`<repositories>` / `<pluginRepositories>`**: whether any profile added extra download sources.
+- **`<build><resources>`**: whether paths, filtering, or delimiters changed.
+- **`<profiles>`** in source files: whether activation conditions differ from assumptions.
 
-Dùng công cụ diff của hệ điều hành hoặc IDE để so hai XML. Do effective POM có thể bổ sung comment và nhiều mặc định, tập trung vào **phần tử liên quan lỗi**, không đòi hai file phải giống tuyệt đối nếu mục tiêu build khác nhau.
+Use your OS or IDE diff tool to compare the two XMLs. Because the effective POM includes comments and defaults, focus on **elements relevant to the bug** rather than expecting identical files when build targets differ.
 
-Nếu muốn biết một trường lấy từ đâu, xuất bản verbose:
+To trace where a field came from, export the verbose version:
 
 ~~~bash
 mvn -B -ntp -Pci help:effective-pom -Dverbose=true -Doutput=effective-ci-verbose.xml
 ~~~
 
-Một điểm quan trọng: **effective POM chỉ phản ánh mô hình tại lần gọi đó**. Nếu lần build thật có `-DskipTests`, `-Dmaven.compiler.release=21` hoặc Maven `settings.xml` khác, diff ở đây chưa đủ cho kết luận. Ghi lại chính xác toàn bộ yếu tố có thể tác động, nhưng phải che secret trước khi lưu/chia sẻ.
+One crucial caveat: **the effective POM only reflects the model for that invocation**. If the actual build included `-DskipTests`, `-Dmaven.compiler.release=21`, or a different Maven `settings.xml`, diffing without those inputs is inconclusive. Record all affecting factors, redacting secrets before saving or sharing.
 
-## 16. Cách chẩn đoán từng triệu chứng thường gặp
+## 16. Diagnosing Common Symptoms
 
-### 16.1. Lệnh `-Pci` không làm config đổi
+### 16.1. `-Pci` Does Not Change Configuration
 
-1. Chạy `mvn -Pci help:active-profiles` để xác nhận ID.
-2. Chạy `mvn help:all-profiles` nếu nghi sai tên profile hoặc profile ở file khác.
-3. Mở `effective-ci.xml` để tìm property/plugin thực sự bị thay.
-4. Nếu ID active nhưng config không đổi, kiểm tra liệu profile có khai báo phần tử muốn đổi không, có bị profile khác override không, hoặc config có được build/plugin dùng tới không.
-5. Kiểm tra command build thật cũng có `-Pci`.
+1. Run `mvn -Pci help:active-profiles` to confirm the ID.
+2. Run `mvn help:all-profiles` if you suspect a typo or profile in another file.
+3. Open `effective-ci.xml` to see which properties/plugins actually changed.
+4. If the ID is active yet config did not change, verify whether the profile actually declares the target element, whether another profile overrides it, or whether any build/plugin consumes it.
+5. Check that the actual build command also includes `-Pci`.
 
-### 16.2. Local dùng `local`, CI lại dùng `ci`
+### 16.2. Local Uses `local`, CI Uses `ci`
 
-1. So sánh `-P`, `-Dbuild.ci=true`, environment và settings.
-2. Kiểm tra `<activeByDefault>` của `local` và `<activation>` của `ci`.
-3. Chạy `help:active-profiles` trong cả hai môi trường, **không chỉ chạy một máy rồi suy ra máy kia**.
-4. Xuất effective POM cùng input và so property/plugin liên quan.
+1. Compare `-P`, `-Dbuild.ci=true`, environment, and settings.
+2. Check `local`'s `<activeByDefault>` and `ci`'s `<activation>`.
+3. Run `help:active-profiles` in both environments; **do not run on one machine and guess the other**.
+4. Export effective POMs with identical inputs and compare relevant properties/plugins.
 
-### 16.3. Profile active nhưng file JAR vẫn chứa giá trị cũ
+### 16.3. Profile Is Active Yet the JAR Still Contains Old Values
 
-1. Đọc `help:effective-pom` để xác nhận property cuối.
-2. Chạy `mvn clean package` **với đúng các cờ profile** nhằm loại bỏ artifact cũ.
-3. Kiểm tra `target/classes/build.properties` là file được filtering.
-4. Kiểm tra resource directory, `<filtering>true</filtering>` và delimiter `@...@`.
-5. Kiểm tra đúng classpath/JAR đang được chạy; đừng chạy một bản artifact cũ.
-6. Xem stdout chương trình; với ví dụ, phải có `banner=CI` khi build `-Pci`.
+1. Read `help:effective-pom` to confirm the final property value.
+2. Run `mvn clean package` **with the exact profile flags** to clear old artifacts.
+3. Verify `target/classes/build.properties` is the filtered file.
+4. Check resource directory, `<filtering>true</filtering>`, and `@...@` delimiters.
+5. Verify you are executing the right classpath/JAR rather than an older artifact.
+6. Inspect stdout; in the example, `banner=CI` should appear when built with `-Pci`.
 
-### 16.4. Dependency hoặc plugin version khác nhau
+### 16.4. Dependency or Plugin Versions Differ
 
-1. Xem `<properties>`, `<dependencyManagement>` và `<pluginManagement>` ở effective POM.
-2. Chú ý parent/BOM và profile trong POM hiện tại hoặc settings.
-3. Xác định dependency version **được khai báo** khác với dependency version cuối **được resolve**. Khi cần đồ thị thực tế, dùng công cụ như Maven Dependency Plugin `dependency:tree`; chỉ nhìn effective POM không nói hết xung đột dependency transitives.
-4. Kiểm tra plugin execution thật qua build log và report tương ứng.
+1. Inspect `<properties>`, `<dependencyManagement>`, and `<pluginManagement>` in the effective POM.
+2. Check parents/BOMs and profiles in the current POM or settings.
+3. Distinguish the **declared** dependency version from the final **resolved** version. For the actual graph, use tools like Maven Dependency Plugin `dependency:tree`; the effective POM alone does not reveal all transitive dependency conflicts.
+4. Inspect actual plugin executions via build logs and corresponding reports.
 
-### 16.5. Profile theo JDK hoặc OS bật sai
+### 16.5. JDK or OS Profile Activates Incorrectly
 
-1. Chạy `mvn -version` trong chính shell/container/runner gặp lỗi.
-2. Đối chiếu `<activation><jdk>` hoặc `<activation><os>` với thông tin thật.
-3. Đừng giả định `<maven.compiler.release>17</maven.compiler.release>` làm profile `<jdk>[17,)</jdk>` active nếu Maven đang chạy dưới một JVM khác.
-4. Nếu Toolchains được dùng, kiểm tra cả JDK dùng để build theo toolchain và JVM chạy Maven.
+1. Run `mvn -version` inside the exact failing shell/container/runner.
+2. Compare `<activation><jdk>` or `<activation><os>` against real system info.
+3. Do not assume `<maven.compiler.release>17</maven.compiler.release>` activates `<jdk>[17,)</jdk>` if Maven runs on another JVM.
+4. If Toolchains are used, check both the toolchain JDK used to build and the JVM running Maven.
 
-### 16.6. Mirror và repositories khó hiểu
+### 16.6. Confusing Mirrors and Repositories
 
-1. Xem `help:effective-pom` để biết repositories được mô hình project đóng góp.
-2. Xem `help:effective-settings` để biết mirrors, activeProfiles, servers và proxy ở cấu hình môi trường.
-3. Nhớ mirror có thể thay đổi nơi request thực sự đi tới, dù effective POM vẫn hiển thị repository gốc.
-4. Kiểm tra trong log đã che dữ liệu nhạy cảm, repository ID nào được chọn.
-5. Không tự sửa credential hoặc tắt TLS khi chưa xác định rõ nguyên nhân.
+1. Inspect `help:effective-pom` to see repositories contributed by the project model.
+2. Inspect `help:effective-settings` to see mirrors, activeProfiles, servers, and proxies in environment config.
+3. Remember a mirror can redirect where requests actually go, even though the effective POM still shows the original repository.
+4. Check sanitized logs to see which repository ID was selected.
+5. Do not alter credentials or disable TLS before identifying the root cause.
 
-## 17. Phân biệt “có profile”, “profile active” và “kết quả đã áp dụng”
+## 17. Distinguishing "Profile Exists", "Profile Is Active", and "Effect Applied"
 
-Ba mức xác minh thường bị trộn lẫn:
+Three verification levels are frequently confused:
 
-| Mức | Bằng chứng chính | Điều chưa chắc |
+| Level | Primary Evidence | What Remains Unproven |
 | --- | --- | --- |
-| **Được khai báo** | Có phần tử `<profile><id>ci</id>` hoặc `help:all-profiles` liệt kê | Chưa biết profile đang active |
-| **Đã kích hoạt** | `help:active-profiles` liệt kê `ci` | Chưa biết property/plugin cuối bị override như thế nào |
-| **Đã góp vào mô hình hiệu lực** | `effective-pom` có cấu hình mong đợi | Chưa biết goal đã chạy hoặc artifact runtime chứa đúng giá trị |
-| **Đã được thực thi/đóng gói** | Build log, test report, filtered resources, artifact thực tế | Chưa chứng minh mọi kịch bản production đều đúng |
+| **Declared** | `<profile><id>ci</id>` exists or `help:all-profiles` lists it | Does not prove the profile is active |
+| **Activated** | `help:active-profiles` lists `ci` | Does not show how final properties/plugins were merged or overridden |
+| **Entered effective model** | `effective-pom` shows the expected configuration | Does not prove goals executed or runtime artifacts contain the right values |
+| **Executed/Packaged** | Build log, test reports, filtered resources, actual artifact | Does not prove all production scenarios pass |
 
-Khi debug, nên đi theo đúng thứ tự. Nếu chỉ nhìn POM nguồn mà bỏ qua active-profiles, rất dễ quy lỗi cho một profile thực tế chưa bao giờ được kích hoạt. Nếu chỉ nhìn active-profiles mà không xem effective-pom, lại không biết trường nào đang thắng khi nhiều profile cùng góp cấu hình.
+When debugging, proceed in order. Reading only the source POM and skipping `active-profiles` can easily blame a profile that never activated. Reading only `active-profiles` without `effective-pom` hides which field won when multiple profiles contributed configuration.
 
-## 18. Những lỗi phổ biến và cách tránh
+## 18. Common Pitfalls and How to Avoid Them
 
-| Lỗi suy luận | Vì sao sai | Cách làm đúng |
+| Reasoning Error | Why It Is Wrong | Right Approach |
 | --- | --- | --- |
-| “Profile có trong POM nên đã bật” | Profile có thể inactive | `help:active-profiles` |
-| “`activeByDefault` chắc chắn luôn bật” | Bị tắt khi profile khác trong cùng POM active | Xem activation + kết quả thực tế |
-| “Chạy Help Plugin một lần sẽ nhớ profile cho các lệnh sau” | `-P`/`-D` chỉ áp dụng cho invocation đó | Truyền đủ cờ ở từng lần chạy |
-| “Effective POM là POM gốc cần commit lại” | Là output hợp nhất dùng để chẩn đoán | Giữ POM nguồn, sửa đúng phần cần thiết |
-| “Effective POM giống nhau thì build chắc chắn giống nhau” | JDK, settings, environment, CLI và repositories còn ảnh hưởng | Ghi nhận đầy đủ điều kiện |
-| “`help:active-profiles` cho biết plugin nào đã chạy” | Nó chỉ liệt kê profile active | Xem build log/executions |
-| “Profile parent được con kế thừa nguyên định nghĩa” | Maven chỉ có thể kế thừa tác động profile đã áp dụng | Xem effective POM module con |
-| “`-Dbuild.ci=false` vẫn kích hoạt điều kiện `value=true`” | Điều kiện có so khớp giá trị | Xem activation XML |
-| “Resource tự thay nếu `app.banner` đúng” | Resource cần filtering phù hợp | Xem `<resources>` và `target/classes` |
-| “Có thể gửi nguyên effective settings khi hỏi lỗi” | Output có thể chứa dữ liệu riêng | Rà soát và ẩn trước khi chia sẻ |
+| "Profile is in the POM so it's enabled" | Profile may be inactive | `help:active-profiles` |
+| "`activeByDefault` is guaranteed always on" | Turns off when another profile in the same POM activates | Check activation + real output |
+| "Running Help Plugin once remembers the profile for later commands" | `-P`/`-D` apply only to that invocation | Pass all flags on every invocation |
+| "Effective POM is the source POM to commit" | It is a merged diagnostic output | Keep source POM; edit only needed parts |
+| "Identical effective POMs guarantee identical builds" | JDK, settings, environment, CLI, and repositories still affect it | Record all conditions |
+| "`help:active-profiles` shows which plugins ran" | It only lists active profiles | Check build logs/executions |
+| "Parent profile definitions are inherited verbatim by children" | Maven only inherits applied effects of active profiles | View child module's effective POM |
+| "`-Dbuild.ci=false` still triggers `value=true`" | Condition checks value equality | Inspect activation XML |
+| "Resource updates automatically if `app.banner` is right" | Resource requires proper filtering | Check `<resources>` and `target/classes` |
+| "Can paste raw effective settings when asking for help" | Output may contain private data | Review and redact before sharing |
 
-Một lỗi tinh vi khác là **profile ID trùng nhau ở các nguồn khác nhau**. Đừng kết luận theo tên ID: profile settings và profile project không có cùng khả năng khai báo mọi trường; cần xem nguồn và hiệu quả cuối trong model.
+A subtler pitfall is **identical profile IDs across different sources**. Do not conclude from the ID name: settings profiles and project profiles cannot declare the same fields; inspect both the source and final effect in the model.
 
-## 19. Quy trình chẩn đoán chuẩn cho một lỗi build liên quan profile
+## 19. Standard Diagnostic Workflow for a Profile-Related Build Failure
 
-Có thể dùng quy trình sau trong buổi pair programming hoặc khi điều tra CI:
+You can follow this workflow during pair programming or CI debugging:
 
-1. **Ghi nhận triệu chứng cụ thể:** module, file output, plugin, dependency hoặc test nào khác kỳ vọng.
-2. **Chốt bối cảnh:** commit/source revision, `mvn -version`, Maven Wrapper (nếu có), working directory, `-f`, `-pl`, `-am`, `-P`, `-D` và `-s`.
-3. **Xác định profile active:** chạy `help:active-profiles` với **đúng** các cờ của lần build lỗi.
-4. **Xác định profile sẵn có:** dùng `help:all-profiles` nếu cần.
-5. **Tìm cấu hình cuối:** chạy `help:effective-pom -Doutput=...`, thêm `-Dverbose=true` nếu cần truy nguồn.
-6. **Đánh giá key cụ thể:** dùng `help:evaluate` nếu một property là trọng tâm.
-7. **Kiểm tra settings nếu repository/credential/mirror liên quan:** dùng `help:effective-settings` một cách bảo mật.
-8. **Đối chiếu với build thật:** xem plugin execution, test report, filtered file và artifact. Không chỉ dựa vào mô hình.
-9. **Sửa nguyên nhân tại nguồn:** profile activation, property, parent, plugin configuration, settings hoặc lệnh CI.
-10. **Chạy lại cùng điều kiện:** bảo đảm kết quả đã thay đổi ở cả hai lớp — model và output thực tế.
+1. **Record the concrete symptom:** which module, output file, plugin, dependency, or test differs from expectations.
+2. **Capture context:** commit/source revision, `mvn -version`, Maven Wrapper (if any), working directory, `-f`, `-pl`, `-am`, `-P`, `-D`, and `-s`.
+3. **Identify active profiles:** run `help:active-profiles` with the **exact** flags of the failing build.
+4. **Identify available profiles:** run `help:all-profiles` if needed.
+5. **Inspect final configuration:** run `help:effective-pom -Doutput=...`, adding `-Dverbose=true` if tracing sources.
+6. **Evaluate specific keys:** run `help:evaluate` if a particular property is central.
+7. **Inspect settings if repositories/credentials/mirrors are involved:** run `help:effective-settings` securely.
+8. **Cross-check with the real build:** examine plugin executions, test reports, filtered files, and artifacts. Do not rely solely on the model.
+9. **Fix the root cause at the source:** profile activation, properties, parent, plugin configuration, settings, or CI command.
+10. **Re-run under the same conditions:** confirm results changed at both layers — model and actual output.
 
-Mẫu lệnh với project ví dụ, khi vấn đề xảy ra ở profile `ci`:
+Sample commands on the example project when an issue occurs in profile `ci`:
 
 ~~~bash
 mvn -version
@@ -796,56 +796,56 @@ mvn -B -ntp -Pci clean package
 java -cp target/classes example.ProfileApp
 ~~~
 
-Đặt file chẩn đoán ngoài thư mục bị `clean` xóa nếu muốn giữ chúng sau khi build. `-B` là batch mode, `-ntp` tắt tiến độ truyền tải; chúng không chọn profile thay cho `-P`.
+Save diagnostic files outside directories deleted by `clean` if you want to keep them after building. `-B` is batch mode and `-ntp` suppresses transfer progress; they do not select profiles in place of `-P`.
 
-## 20. Giới hạn và an toàn khi dùng công cụ chẩn đoán
+## 20. Limitations and Safety When Using Diagnostic Tools
 
-`help:effective-pom` có thể phát sinh XML lớn; `help:effective-settings` có thể chứa repository/mirror hostname, user name và cấu hình riêng. Trong tổ chức có hạ tầng nội bộ:
+`help:effective-pom` can generate large XML files; `help:effective-settings` can contain repository/mirror hostnames, usernames, and private configuration. In organizations with internal infrastructure:
 
-- Chỉ chia sẻ **đoạn phù hợp** với lỗi, không dán toàn bộ file nếu không cần.
-- Che URL/token, đường dẫn nội bộ, username và dữ liệu nhạy cảm theo chính sách.
-- Không bật flag hiển thị password trong các công cụ settings.
-- Nếu phải dùng `-X`, nhớ log debug có thể lộ thông tin hơn log thường; rà soát trước khi gửi.
-- Không commit các file `effective-*.xml` hoặc settings dump do CI tạo, trừ khi đã chắc chắn nội dung được phép công bố.
-- Tránh đưa secret vào đối số `-Dsecret=...` vì có thể lộ qua shell history, process list và log.
-- Hãy coi outputs chẩn đoán là snapshot của **lần gọi Maven cụ thể**, không phải chứng nhận cấu hình của mọi lần chạy sau đó.
+- Share only **relevant excerpts**, not entire files unnecessarily.
+- Redact URLs/tokens, internal paths, usernames, and sensitive data per policy.
+- Never enable password-display flags in settings tools.
+- If `-X` must be used, remember debug logs expose much more info than normal logs; review before sharing.
+- Do not commit `effective-*.xml` or settings dumps generated by CI unless explicitly cleared for publication.
+- Avoid passing secrets in `-Dsecret=...` arguments as they can leak via shell history, process lists, and logs.
+- Treat diagnostic outputs as snapshots of **a specific Maven invocation**, not guarantees about subsequent runs.
 
-Với profile mới không tìm thấy, Maven 4 có quy tắc chặt hơn về yêu cầu `-P` tới một ID không thể resolve; nó có cơ chế đánh dấu profile tùy chọn bằng dấu `?` trong danh sách ID. Không mang cú pháp này sang mọi bản Maven 3 rồi giả định hỗ trợ giống hệt. Khi điều tra, xem chính phiên bản Maven đang chạy và tài liệu tương ứng.
+For missing profiles, Maven 4 enforces stricter rules when `-P` references an unresolvable ID; it provides `?` syntax in the ID list to mark optional profiles. Do not port this syntax to all Maven 3 versions assuming identical support. When investigating, check the exact Maven version running and its corresponding docs.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. **Lệnh nào giúp biết profile `ci` có thực sự bật?** `mvn -Pci help:active-profiles`.
-2. **Muốn biết `app.mode` hiệu lực là `local` hay `ci`, dùng gì?** `help:effective-pom` hoặc `help:evaluate -Dexpression=app.mode` với cùng cờ build.
-3. **Vì sao `local` active-by-default tắt khi chạy `-Pci`?** Vì một profile khác trong cùng POM đã active.
-4. **Lệnh `-Dbuild.ci=true` khác `-Pci` thế nào?** Lệnh đầu tạo user property đáp ứng điều kiện activation; lệnh sau yêu cầu bật profile theo ID.
-5. **Vì sao chạy `mvn -Pci help:active-profiles` rồi `mvn package` vẫn ra `LOCAL`?** Lần package không truyền `-Pci`, nên trở lại activation mặc định.
-6. **`effective-pom` có cho biết một goal test đã thực thi hay chưa?** Không đầy đủ; phải xem log và report.
-7. **Có nên chẩn đoán CI bằng settings local khi CI dùng `-s ci-settings.xml`?** Không; cần dùng cùng settings để tái hiện.
-8. **Vì sao Java in `banner=CI` sau `-Pci clean package`?** Maven filtering đã thay `@app.banner@` trong resource trước khi Java đọc từ classpath.
-9. **Profile được định nghĩa ở parent có tự trở thành định nghĩa profile của mọi module con?** Không; Maven áp dụng profile sớm và chỉ các tác động phù hợp được kế thừa.
-10. **Khi `help:active-profiles` đúng nhưng artifact sai, bước tiếp theo?** Kiểm tra effective POM, resource filtering, plugin execution, đúng JAR/classpath và build lại với cùng cờ.
+1. **Which command reveals whether the `ci` profile is actually enabled?** `mvn -Pci help:active-profiles`.
+2. **To know whether effective `app.mode` is `local` or `ci`, what should you use?** `help:effective-pom` or `help:evaluate -Dexpression=app.mode` with the same build flags.
+3. **Why does `local` active-by-default turn off when running `-Pci`?** Because another profile in the same POM became active.
+4. **How does `-Dbuild.ci=true` differ from `-Pci`?** The first creates a user property satisfying an activation condition; the second requests activating a profile by ID.
+5. **Why does running `mvn -Pci help:active-profiles` followed by `mvn package` still yield `LOCAL`?** The `package` invocation omitted `-Pci`, reverting to default activation.
+6. **Does `effective-pom` prove whether a test goal actually ran?** Not completely; inspect build logs and test reports.
+7. **Should you diagnose CI using local settings when CI runs `-s ci-settings.xml`?** No; use the same settings to reproduce.
+8. **Why does Java print `banner=CI` after `-Pci clean package`?** Maven filtering replaced `@app.banner@` in the resource before Java read it from the classpath.
+9. **Does a profile defined in the parent automatically become a profile definition in every child module?** No; Maven applies profiles early and only applicable effects are inherited.
+10. **When `help:active-profiles` is right yet the artifact is wrong, what is the next step?** Inspect effective POM, resource filtering, plugin executions, the exact JAR/classpath, and rebuild cleanly with the same flags.
 
-## 22. Checklist trước khi kết luận nguyên nhân
+## 22. Checklist Before Concluding the Root Cause
 
-- [ ] Đã kiểm tra `mvn -version`, JDK, working directory, project/module và lệnh thật.
-- [ ] Đã liệt kê profile active với `help:active-profiles` ở đúng ngữ cảnh.
-- [ ] Nếu thiếu profile, đã xem `help:all-profiles` và điều kiện activation.
-- [ ] Đã xuất `help:effective-pom` với cùng `-P`, `-D`, `-s` và xem các phần tử liên quan.
-- [ ] Khi cần truy nguồn parent/profile, đã bật `-Dverbose=true` cho Help Plugin hỗ trợ.
-- [ ] Đã phân biệt POM profile, settings profile và chỉ các **tác động** được kế thừa.
-- [ ] Đã kiểm tra giá trị cụ thể bằng `help:evaluate` khi phù hợp.
-- [ ] Đã so sánh settings hiệu lực nếu có mirror/repository/credential.
-- [ ] Đã xác nhận goal/build thật chạy và artifact/resource/test report mới.
-- [ ] Không chia sẻ secret hoặc toàn bộ output nội bộ không cần thiết.
-- [ ] Đã sửa đúng nguồn cấu hình và chạy lại trong điều kiện tái hiện.
+- [ ] Checked `mvn -version`, JDK, working directory, project/module, and exact command.
+- [ ] Listed active profiles with `help:active-profiles` in the right context.
+- [ ] If a profile is missing, checked `help:all-profiles` and activation conditions.
+- [ ] Exported `help:effective-pom` with the exact `-P`, `-D`, `-s` flags and inspected relevant elements.
+- [ ] When tracing parent/profile origins, enabled `-Dverbose=true` on a supported Help Plugin.
+- [ ] Distinguished POM profiles, settings profiles, and inherited **effects** only.
+- [ ] Checked specific values with `help:evaluate` where appropriate.
+- [ ] Compared effective settings if mirrors/repositories/credentials are involved.
+- [ ] Verified actual goal/build execution and fresh artifacts/resources/test reports.
+- [ ] Avoided sharing secrets or unnecessary internal output.
+- [ ] Fixed the actual configuration source and re-ran under reproducible conditions.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Apache Maven Help Plugin — active-profiles](https://maven.apache.org/plugins/maven-help-plugin/active-profiles-mojo.html): goal liệt kê profile active, tham số `output`.
-- [Apache Maven Help Plugin — effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html): effective POM, `output`, `verbose` và nguồn phần tử.
-- [Apache Maven — Introduction to Build Profiles](https://maven.apache.org/guides/introduction/introduction-to-profiles.html): nguồn profile, activation, inheritance, activeByDefault và lưu ý nhiều profile.
-- [Apache Maven Help Plugin — Plugin Details](https://maven.apache.org/plugins/maven-help-plugin/plugin-info.html): vai trò `active-profiles`, `all-profiles`, `effective-pom`, `effective-settings`, `evaluate`.
-- [Apache Maven — Introduction to the POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html): project model, inheritance và cách Maven hình thành POM hiệu lực.
-- [Apache Maven — Guide to Filtering Resources](https://maven.apache.org/guides/mini/guide-filtering-resources.html): đưa property build vào tệp resource có kiểm soát.
+- [Apache Maven Help Plugin — active-profiles](https://maven.apache.org/plugins/maven-help-plugin/active-profiles-mojo.html): goal listing active profiles and `output` parameter.
+- [Apache Maven Help Plugin — effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html): effective POM, `output`, `verbose`, and element sources.
+- [Apache Maven — Introduction to Build Profiles](https://maven.apache.org/guides/introduction/introduction-to-profiles.html): profile sources, activation, inheritance, activeByDefault, and multi-profile notes.
+- [Apache Maven Help Plugin — Plugin Details](https://maven.apache.org/plugins/maven-help-plugin/plugin-info.html): roles of `active-profiles`, `all-profiles`, `effective-pom`, `effective-settings`, `evaluate`.
+- [Apache Maven — Introduction to the POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html): project model, inheritance, and how Maven forms the effective POM.
+- [Apache Maven — Guide to Filtering Resources](https://maven.apache.org/guides/mini/guide-filtering-resources.html): injecting build properties into resource files in a controlled way.
 
-**Ghi nhớ:** `help:active-profiles` trả lời **“Maven đã bật những profile nào?”**; `help:effective-pom` trả lời **“Các profile đó cùng parent/defaults tạo ra cấu hình project cuối như thế nào?”**. Muốn chẩn đoán hoàn chỉnh, hãy đối chiếu tiếp với **lệnh build thật, report và artifact thực tế** — luôn sử dụng cùng bối cảnh môi trường ở mọi bước.
+**Remember:** `help:active-profiles` answers **"Which profiles did Maven enable?"**; `help:effective-pom` answers **"How do those profiles together with parent/defaults form the final project configuration?"**. For a complete diagnosis, continue cross-checking against **actual build commands, reports, and the real artifact** — always using the exact same environment context at every step.

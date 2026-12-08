@@ -1,76 +1,76 @@
-# Private Network Access — bảo vệ kết nối từ web công cộng vào mạng nội bộ
+# Private Network Access — Protecting Connections from Public Web to Internal Networks
 
-> **Chương:** CORS nâng cao  
-> **Mục tiêu:** Hiểu mối đe dọa khi một website công cộng dùng trình duyệt của người dùng để gửi request vào router, thiết bị LAN hoặc dịch vụ localhost; nắm mô hình Private Network Access (PNA) và preflight headers lịch sử; phân biệt cách tiếp cận Local Network Access (LNA) hiện được Chrome triển khai; biết kiểm tra quyền, CORS, secure context và hành vi thực tế.
+> **Chapter:** Advanced CORS  
+> **Goal:** Understand the threat when a public website uses a user's browser to send requests to a router, LAN device, or localhost service; grasp the Private Network Access (PNA) model and historical preflight headers; distinguish the Local Network Access (LNA) approach currently implemented by Chrome; and know how to verify permissions, CORS, secure contexts, and actual behavior.
 
-## 1. Vấn đề: một website công cộng có thể chạm tới mạng riêng của người dùng
+## 1. The Problem: A Public Website Can Reach the User's Private Network
 
-Khi người dùng mở một website, JavaScript của trang có thể thực hiện một số request đến các địa chỉ mạng mà máy tính người dùng truy cập được. Những địa chỉ này không chỉ là máy chủ công khai trên Internet. Máy người dùng có thể đồng thời kết nối tới:
+When a user opens a website, the page's JavaScript can make requests to network addresses reachable from the user's machine. Those addresses are not limited to public servers on the Internet. The user's computer may simultaneously have connectivity to:
 
-- Router hoặc modem tại mạng gia đình, ví dụ `192.168.1.1`.
-- Máy in, camera, NAS hoặc thiết bị IoT trong LAN.
-- Trang quản trị nội bộ của doanh nghiệp.
-- Dịch vụ đồng hành chạy trên máy người dùng, ví dụ một agent tại `127.0.0.1`.
-- Máy chủ phát triển hoặc dashboard chỉ có thể truy cập trong mạng riêng.
+- A router or modem on a home network, such as `192.168.1.1`.
+- Printers, cameras, NAS devices, or IoT devices on the LAN.
+- Internal corporate administration pages.
+- Companion services running on the user's machine, such as an agent at `127.0.0.1`.
+- Development servers or dashboards accessible only within a private network.
 
-Hãy tưởng tượng người dùng đăng nhập router trong một tab, rồi mở một website độc hại ở tab khác. Website độc hại có thể thử gửi request đến router, dò các cổng hoặc endpoint quen thuộc, hoặc kích hoạt một hành động quản trị nếu router chấp nhận request dựa trên cookie hay trạng thái đăng nhập sẵn có.
+Imagine a user logs into their router in one tab, then opens a malicious website in another tab. The malicious website could attempt to send requests to the router, probe common ports or endpoints, or trigger an administrative action if the router accepts requests based on existing cookies or login state.
 
-Website công cộng có thể không đọc được response vì Same-Origin Policy hoặc CORS. Tuy vậy, **chỉ gửi được request cũng có thể gây tác động** nếu thiết bị đích thực hiện lệnh. Đây là lý do CORS đơn thuần không đủ để ngăn mọi cuộc tấn công nhắm vào mạng nội bộ.
+The public website might not be able to read the response due to the Same-Origin Policy or CORS. Nevertheless, **merely being able to send the request can cause an impact** if the target device executes the command. That is why CORS alone is insufficient to prevent all attacks targeting internal networks.
 
-**Private Network Access (PNA)** được đề xuất nhằm tạo thêm ranh giới cho những request đi từ không gian địa chỉ ít riêng tư hơn đến không gian riêng tư hơn. Mục tiêu là giảm khả năng website công cộng lợi dụng trình duyệt như một “đại diện mạng” để tấn công thiết bị nội bộ hoặc dò cấu trúc mạng.
+**Private Network Access (PNA)** was proposed to add a boundary for requests traveling from a less private address space to a more private address space. The goal is to reduce the ability of public websites to abuse the browser as a "network proxy" to attack internal devices or probe network topology.
 
-## 2. Threat model: trình duyệt trở thành confused deputy
+## 2. Threat Model: The Browser Becomes a Confused Deputy
 
-Trong mô hình này, trình duyệt có kết nối mạng tới cả Internet và LAN. Website độc hại không cần tự có đường đi vào mạng LAN; nó chỉ cần khiến **trình duyệt của nạn nhân** gửi request thay mình.
+In this model, the browser has network connectivity to both the Internet and the LAN. A malicious website does not need its own route into the LAN; it only needs to make **the victim's browser** send requests on its behalf.
 
-Ví dụ một trang công cộng có thể thử:
+For example, a public page can try to:
 
-1. Gửi GET hoặc POST tới giao diện quản trị router.
-2. Thử nhiều địa chỉ IP riêng để suy đoán thiết bị nào đang hoạt động.
-3. Gửi request tới dịch vụ localhost để kích hoạt chức năng của ứng dụng đồng hành.
-4. Dựa vào thời gian phản hồi, lỗi mạng hoặc trạng thái tải tài nguyên để suy luận thông tin về mạng nội bộ.
-5. Tận dụng cookie hoặc thông tin xác thực mà trình duyệt có thể tự đính kèm vào request.
+1. Send GET or POST requests to a router's admin interface.
+2. Probe multiple private IP addresses to infer which devices are active.
+3. Send requests to a localhost service to trigger functionality in a companion app.
+4. Rely on response timing, network errors, or resource-load status to infer details about the internal network.
+5. Leverage cookies or credentials that the browser may automatically attach to requests.
 
-Các tác động cần phòng vệ gồm **CSRF nhắm tới router/thiết bị**, dò quét mạng, fingerprinting mạng nội bộ và lạm dụng dịch vụ chạy trên máy người dùng.
+Impacts requiring defense include **CSRF targeting routers/devices**, network scanning, internal network fingerprinting, and abuse of services running on the user's machine.
 
-PNA/LNA tập trung vào request **đi tới địa chỉ đích có mức riêng tư cao hơn**. Chúng không thay thế xác thực trên thiết bị, kiểm tra CSRF, phân đoạn mạng, firewall hay bảo vệ ứng dụng khỏi XSS.
+PNA/LNA focuses on requests **targeting a destination address with a higher privacy level**. They do not replace device authentication, CSRF checks, network segmentation, firewalls, or protecting applications against XSS.
 
-## 3. Address space: public, private và local
+## 3. Address Spaces: Public, Private, and Local
 
-Thiết kế PNA ban đầu phân loại đích theo các address space. Cách gọi và chi tiết phân loại đã thay đổi trong quá trình phát triển, vì vậy cần phân biệt mô hình PNA lịch sử với mô hình Local Network Access (LNA) hiện hành trong Chromium.
+The original PNA design classified targets by address space. Naming and classification details have evolved during development, so it is important to distinguish the historical PNA model from the current Local Network Access (LNA) model in Chromium.
 
-### Mô hình PNA lịch sử
+### Historical PNA Model
 
-PNA dùng các nhóm khái niệm **public**, **private** và **local** để biểu diễn mức độ riêng tư của địa chỉ. Request từ public sang private/local hoặc từ private sang local là những hướng đi vào vùng riêng tư hơn cần được xem xét.
+PNA used the conceptual groups **public**, **private**, and **local** to represent address privacy levels. Requests from public to private/local or from private to local were the directions entering more private zones that needed scrutiny.
 
-### Mô hình LNA hiện hành trong Chrome
+### Current LNA Model in Chrome
 
-Hướng dẫn Chrome hiện tại mô tả một lattice ba mức:
+Current Chrome guidance describes a three-level lattice:
 
 ```text
 public  →  local  →  loopback
-ít riêng tư hơn              riêng tư hơn
+less private             more private
 ```
 
-| Address space LNA | Ví dụ địa chỉ | Ý nghĩa |
+| LNA Address Space | Address Examples | Meaning |
 | --- | --- | --- |
-| **public** | Địa chỉ Internet thông thường | Đích công khai |
-| **local** | IPv4 RFC1918: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`; link-local `169.254.0.0/16`; IPv6 ULA `fc00::/7`, link-local `fe80::/10`; hostname mDNS `.local` | Thiết bị trong mạng nội bộ hoặc mạng cục bộ |
-| **loopback** | IPv4 `127.0.0.0/8`, IPv6 `::1/128`, `localhost` | Dịch vụ chạy trên chính máy người dùng |
+| **public** | Ordinary Internet addresses | Public targets |
+| **local** | IPv4 RFC1918: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`; link-local `169.254.0.0/16`; IPv6 ULA `fc00::/7`, link-local `fe80::/10`; `.local` mDNS hostnames | Devices on an internal or local network |
+| **loopback** | IPv4 `127.0.0.0/8`, IPv6 `::1/128`, `localhost` | Services running on the user's own machine |
 
-LNA kiểm tra khi request đi từ vùng ít riêng tư hơn tới vùng riêng tư hơn, ví dụ:
+LNA checks when a request goes from a less private zone to a more private zone, for example:
 
-- Public origin → local address space: cần quyền `local-network`.
-- Public origin → loopback address space: cần quyền `loopback-network`.
-- Local origin → loopback address space: cần quyền `loopback-network`.
+- Public origin → local address space: requires `local-network` permission.
+- Public origin → loopback address space: requires `loopback-network` permission.
+- Local origin → loopback address space: requires `loopback-network` permission.
 
-Không phải mọi địa chỉ có vẻ “không công khai” đều được phân loại theo suy đoán của ứng dụng. Browser xác định address space theo quy tắc địa chỉ và kết quả phân giải hostname. Tham khảo bảng trong [Local Network Access specification](https://wicg.github.io/local-network-access/).
+Not every address that looks "non-public" is classified by application guesswork. The browser determines address space based on address rules and hostname resolution results. Refer to the table in the [Local Network Access specification](https://wicg.github.io/local-network-access/).
 
-## 4. PNA preflight: mô hình giao thức ban đầu
+## 4. PNA Preflight: The Original Protocol Model
 
-PNA từng đề xuất một bước kiểm tra trước khi gửi request từ address space ít riêng tư hơn sang address space riêng tư hơn. Bước này được gọi là **Private Network Access preflight**.
+PNA once proposed a pre-check step before sending requests from a less private address space to a more private address space. This step was called **Private Network Access preflight**.
 
-Trong mô hình lịch sử, browser gửi một request OPTIONS có header:
+In the historical model, the browser sent an `OPTIONS` request containing:
 
 ```http
 OPTIONS /admin/status HTTP/1.1
@@ -80,9 +80,9 @@ Access-Control-Request-Method: GET
 Access-Control-Request-Private-Network: true
 ```
 
-Thiết kế PNA dự định yêu cầu bước kiểm tra này cả khi request vốn là CORS-safelisted và không cần preflight CORS thông thường. Nhờ đó, một request GET đơn giản tới router cũng phải qua bước opt-in trước khi browser gửi request thực tế.
+The PNA design intended to require this check even when a request was CORS-safelisted and would not need a normal CORS preflight. As a result, even a simple GET request to a router would have to pass an opt-in check before the browser sent the actual request.
 
-Thiết bị đích phải thể hiện rõ sự đồng ý với request đi vào mạng riêng bằng response:
+The target device had to explicitly express consent for requests entering a private network with a response:
 
 ```http
 HTTP/1.1 204 No Content
@@ -91,86 +91,86 @@ Access-Control-Allow-Methods: GET
 Access-Control-Allow-Private-Network: true
 ```
 
-Nếu request cần các request header không đơn giản, response preflight còn phải cho phép chúng qua `Access-Control-Allow-Headers`. Nếu response thật cần được JavaScript đọc, response thực tế cũng phải đáp ứng CORS bình thường.
+If the request needed non-simple request headers, the preflight response also had to allow them via `Access-Control-Allow-Headers`. If JavaScript needed to read the actual response, the actual response also had to satisfy normal CORS rules.
 
-### Ý nghĩa của hai header PNA
+### Meaning of the Two PNA Headers
 
-| Header | Hướng | Ý nghĩa |
+| Header | Direction | Meaning |
 | --- | --- | --- |
-| `Access-Control-Request-Private-Network: true` | Browser gửi trong OPTIONS | Thông báo request muốn đi tới address space riêng tư hơn |
-| `Access-Control-Allow-Private-Network: true` | Server trả trong preflight response | Server thể hiện đồng ý với loại request PNA trong mô hình cũ |
+| `Access-Control-Request-Private-Network: true` | Sent by browser in OPTIONS | Signals the request wants to reach a more private address space |
+| `Access-Control-Allow-Private-Network: true` | Returned by server in preflight response | Server expresses opt-in for this PNA request type under the legacy model |
 
-Preflight này là một **opt-in của server/thiết bị đích**. Nó không phải cookie, không phải token đăng nhập và không chứng minh người dùng có quyền thực hiện hành động quản trị.
+This preflight is an **opt-in by the target server/device**. It is not a cookie, not a login token, and does not prove the user is authorized to perform administrative actions.
 
-### Preflight không mang credentials
+### Preflights Do Not Carry Credentials
 
-Giống preflight CORS thông thường, request OPTIONS kiểm tra trước không mang cookie phiên hay HTTP credentials của request thực tế. Server cần cho phép xử lý OPTIONS mà không đòi session cookie.
+Like normal CORS preflights, the pre-check `OPTIONS` request does not carry session cookies or HTTP credentials from the actual request. The server must allow `OPTIONS` handling without requiring a session cookie.
 
-Request thực tế sau đó vẫn chịu chính sách credentials, cookie và CORS. Nếu request thực tế dùng credentials và JavaScript cần đọc response, server vẫn phải trả `Access-Control-Allow-Origin` cụ thể và `Access-Control-Allow-Credentials: true` theo quy tắc CORS.
+The actual request afterward remains subject to credentials, cookie, and CORS policies. If the actual request uses credentials and JavaScript needs to read the response, the server must still return a specific `Access-Control-Allow-Origin` and `Access-Control-Allow-Credentials: true` per CORS rules.
 
-## 5. PNA và CORS giải quyết hai lớp khác nhau
+## 5. PNA and CORS Solve Two Different Layers
 
-Không nên gộp PNA preflight với CORS thông thường:
+Do not conflate PNA preflight with regular CORS:
 
-| Cơ chế | Câu hỏi chính | Phạm vi |
+| Mechanism | Primary Question | Scope |
 | --- | --- | --- |
-| **CORS preflight** | Server có cho phép origin gửi request với method/header dự kiến không? | Chia sẻ tài nguyên cross-origin |
-| **PNA preflight (mô hình cũ)** | Server đích có opt-in cho request đi vào address space riêng tư hơn không? | Bảo vệ vùng mạng riêng |
-| **CORS response check** | JavaScript có được đọc response cross-origin không? | Quyền đọc response |
-| **LNA permission (mô hình Chrome hiện tại)** | Người dùng có cho website này kết nối tới local network hoặc loopback không? | Quyền gửi request tới vùng mạng cục bộ |
+| **CORS preflight** | Does the server allow the origin to send a request with the intended method/headers? | Cross-origin resource sharing |
+| **PNA preflight (legacy model)** | Does the target server opt in to requests entering a more private address space? | Private network protection |
+| **CORS response check** | Is JavaScript allowed to read the cross-origin response? | Response read permission |
+| **LNA permission (current Chrome model)** | Does the user allow this website to connect to the local network or loopback? | Permission to send requests to local network zones |
 
-Một request có thể vượt qua một lớp nhưng thất bại ở lớp khác. Ví dụ:
+A request can pass one layer yet fail at another. For example:
 
-- API cho phép CORS nhưng browser chặn request vì người dùng chưa cấp quyền LNA.
-- Người dùng đã cấp LNA nhưng server không trả CORS phù hợp nên JavaScript không đọc được response.
-- CORS và LNA đều cho phép request, nhưng thiết bị trả `401` hoặc `403` vì không có quyền nghiệp vụ.
+- The API allows CORS, but the browser blocks the request because the user has not granted LNA permission.
+- The user has granted LNA, but the server fails to return valid CORS headers so JavaScript cannot read the response.
+- Both CORS and LNA allow the request, yet the device returns `401` or `403` due to missing business permissions.
 
-**CORS không phải authorization**, và quyền LNA cũng không thay thế đăng nhập hoặc xác thực của thiết bị.
+**CORS is not authorization**, and LNA permission does not replace device login or authentication.
 
-## 6. Tình trạng hiện nay: LNA thay thế hướng PNA preflight trong Chrome
+## 6. Current Status: LNA Replaces the PNA Preflight Direction in Chrome
 
-Đây là điểm quan trọng khi đọc tài liệu PNA cũ.
+This is an important point when reading older PNA documentation.
 
-Chrome từng thử nghiệm PNA bằng các CORS preflight header `Access-Control-Request-Private-Network` và `Access-Control-Allow-Private-Network`. Tuy nhiên, rollout PNA đã được đặt ở trạng thái hold. Chrome chuyển sang **Local Network Access (LNA)**, yêu cầu quyền người dùng trước khi website kết nối tới mạng cục bộ hoặc loopback.
+Chrome previously experimented with PNA using the CORS preflight headers `Access-Control-Request-Private-Network` and `Access-Control-Allow-Private-Network`. However, the PNA rollout was placed on hold. Chrome transitioned to **Local Network Access (LNA)**, requiring user permission before a website connects to the local network or loopback.
 
-Theo hướng dẫn Chrome cập nhật 2026-10-07, PNA preflight chưa từng được thực thi như một yêu cầu blocking bắt buộc trong Chrome; chúng đã bị deprecated và không cần triển khai như fallback. Server hoặc firmware cũ có thể tiếp tục trả `Access-Control-Allow-Private-Network: true` mà không gây hại, nhưng không nên thêm xử lý này cho code mới.
+According to Chrome guidance updated on 2026-10-07, PNA preflights were never enforced as a mandatory blocking requirement in Chrome; they have been deprecated and do not need to be implemented as a fallback. Legacy servers or firmware can continue returning `Access-Control-Allow-Private-Network: true` harmlessly, but you should not add this handling to new code.
 
-Theo tài liệu Chrome:
+According to Chrome documentation:
 
-- LNA permission prompt bắt đầu triển khai trong Chrome 142.
-- Chrome 145 tách quyền thành `local-network` và `loopback-network` để người dùng kiểm soát chi tiết hơn.
-- Hướng dẫn Chrome cập nhật ngày 2026-10-07 khuyên **không thêm PNA preflight headers vào code mới**; các header cũ có thể được server/firmware giữ lại mà không cần coi đó là cơ chế bảo vệ hiện hành.
+- The LNA permission prompt began rolling out in Chrome 142.
+- Chrome 145 split the permission into `local-network` and `loopback-network` for finer-grained user control.
+- Chrome guidance updated on 2026-10-07 advises **not adding PNA preflight headers to new code**; legacy servers/firmware can keep existing headers without treating them as a current protection mechanism.
 
-Vì vậy, bài học này vẫn giải thích PNA preflight để hiểu thiết kế và hệ thống cũ, nhưng khi phát triển ứng dụng mới cần kiểm tra **LNA và khả năng hỗ trợ của browser mục tiêu**. Các trình duyệt khác có thể có cơ chế, tiến độ triển khai hoặc giao diện quyền khác nhau.
+Therefore, this lesson still explains PNA preflight to help understand the design and legacy systems, but when building new applications you must check **LNA and target browser support**. Other browsers may have different mechanisms, rollout timelines, or permission UIs.
 
-Nguồn đọc tiếp:
+Further reading:
 
-- [Chrome: New permission prompt for Local Network Access](https://developer.chrome.com/blog/local-network-access) — giải thích vì sao Chrome chuyển từ PNA sang LNA.
-- [Chrome Modern Web Guidance: Local Network Access](https://developer.chrome.google.cn/docs/modern-web-guidance/guides/security/local-network-access?hl=en) — hướng dẫn triển khai, permission, `targetAddressSpace` và Permissions Policy; cập nhật 2026-10-07.
-- [Chrome Enterprise release notes](https://support.google.com/chrome/a/answer/10314655?hl=en) — theo dõi thay đổi quyền và chính sách quản trị theo phiên bản.
+- [Chrome: New permission prompt for Local Network Access](https://developer.chrome.com/blog/local-network-access) — explains why Chrome moved from PNA to LNA.
+- [Chrome Modern Web Guidance: Local Network Access](https://developer.chrome.google.cn/docs/modern-web-guidance/guides/security/local-network-access?hl=en) — implementation guide, permissions, `targetAddressSpace`, and Permissions Policy; updated 2026-10-07.
+- [Chrome Enterprise release notes](https://support.google.com/chrome/a/answer/10314655?hl=en) — track permission changes and administrative policies by version.
 
-## 7. LNA: quyền người dùng cho local network và loopback
+## 7. LNA: User Permissions for Local Network and Loopback
 
-Trong mô hình LNA của Chrome, request từ website public tới mạng nội bộ hoặc dịch vụ loopback được kiểm soát bằng permission prompt. Quyền chỉ có thể được yêu cầu từ **secure context**.
+In Chrome's LNA model, requests from a public website to a local network or loopback service are gated by a permission prompt. Permissions can only be requested from a **secure context**.
 
-Hai permission hiện hành:
+Two current permissions:
 
-| Permission | Dùng khi | Ví dụ |
+| Permission | Used When | Examples |
 | --- | --- | --- |
-| `local-network` | Kết nối từ public origin tới local address space | Router `192.168.1.1`, máy in LAN, thiết bị `printer.local` |
-| `loopback-network` | Kết nối từ public hoặc local origin tới loopback | `127.0.0.1`, `[::1]`, `localhost` |
+| `local-network` | Connecting from a public origin to the local address space | Router `192.168.1.1`, LAN printer, `printer.local` device |
+| `loopback-network` | Connecting from a public or local origin to loopback | `127.0.0.1`, `[::1]`, `localhost` |
 
-Quyền thường có ba trạng thái:
+Permissions generally have three states:
 
-- `granted`: browser đã cho phép origin sử dụng vùng địa chỉ tương ứng.
-- `prompt`: chưa có quyết định; ứng dụng cần giải thích nhu cầu và để người dùng chủ động kích hoạt kết nối.
-- `denied`: người dùng hoặc chính sách đã từ chối; ứng dụng cần hiển thị hướng dẫn sửa quyền trong Site settings.
+- `granted`: the browser has allowed the origin to use the corresponding address zone.
+- `prompt`: no decision yet; the application should explain the need and let the user explicitly trigger the connection.
+- `denied`: the user or policy has denied it; the application should show instructions to change permissions in Site settings.
 
-Không nên gửi request local network tự động ngay khi trang vừa tải nếu trạng thái là `prompt`. Trước tiên giải thích vì sao cần kết nối và kích hoạt request từ thao tác rõ ràng của người dùng, ví dụ nhấn nút “Kết nối máy in”.
+Do not automatically fire local network requests on page load when the state is `prompt`. First explain why the connection is needed and trigger the request from an explicit user gesture, such as clicking a "Connect printer" button.
 
-### Kiểm tra trạng thái permission
+### Checking Permission State
 
-Ví dụ dưới đây dùng các permission name granular:
+The example below uses the granular permission names:
 
 ```js
 async function getLocalNetworkPermission(name) {
@@ -182,7 +182,7 @@ async function getLocalNetworkPermission(name) {
     const status = await navigator.permissions.query({ name });
     return status.state;
   } catch {
-    // Browser chưa hỗ trợ PermissionName này.
+    // Browser does not support this PermissionName yet.
     return "prompt";
   }
 }
@@ -193,18 +193,18 @@ const loopbackState = await getLocalNetworkPermission("loopback-network");
 console.log({ localState, loopbackState });
 ```
 
-Đây là ví dụ progressive enhancement. Không nên truy vấn tên permission cũ `local-network-access` để làm fallback: tài liệu Chrome cảnh báo tên cũ có hành vi không an toàn ở một số phiên bản cũ. Hãy kiểm tra hỗ trợ của browser mục tiêu và bắt lỗi khi PermissionName chưa được nhận diện.
+This is a progressive enhancement example. Do not query the legacy permission name `local-network-access` as a fallback: Chrome documentation warns that the old name exhibits unsafe behavior in some older versions. Check target browser support and catch errors when a `PermissionName` is unrecognized.
 
-## 8. Gọi thiết bị local bằng Fetch và targetAddressSpace
+## 8. Calling Local Devices with Fetch and `targetAddressSpace`
 
-Khi trang HTTPS gọi một endpoint HTTP trên LAN hoặc loopback, browser cần biết đích thuộc address space nào. Trong Chrome LNA hiện tại, Fetch/Request có tùy chọn `targetAddressSpace`:
+When an HTTPS page calls an HTTP endpoint on a LAN or loopback, the browser needs to know which address space the destination belongs to. In current Chrome LNA, Fetch/Request has the `targetAddressSpace` option:
 
-| Giá trị | Dùng cho |
+| Value | Used For |
 | --- | --- |
-| `local` | Đích trong mạng LAN, RFC1918, ULA, link-local hoặc hostname `.local` |
-| `loopback` | `localhost`, `127.0.0.1` hoặc `::1` |
+| `local` | Targets on the LAN, RFC1918, ULA, link-local, or `.local` hostnames |
+| `loopback` | `localhost`, `127.0.0.1`, or `::1` |
 
-Ví dụ kết nối máy in trong LAN:
+Example connecting to a LAN printer:
 
 ```js
 async function readPrinterStatus() {
@@ -219,13 +219,13 @@ async function readPrinterStatus() {
 
   const response = await fetch(request);
   if (!response.ok) {
-    throw new Error("Printer trả HTTP " + response.status);
+    throw new Error("Printer returned HTTP " + response.status);
   }
   return response.json();
 }
 ```
 
-Ví dụ kết nối dịch vụ đồng hành trên máy người dùng:
+Example connecting to a companion service on the user's machine:
 
 ```js
 async function readCompanionStatus() {
@@ -240,47 +240,47 @@ async function readCompanionStatus() {
 
   const response = await fetch(request);
   if (!response.ok) {
-    throw new Error("Companion service trả HTTP " + response.status);
+    throw new Error("Companion service returned HTTP " + response.status);
   }
   return response.json();
 }
 ```
 
-`targetAddressSpace` không cấp quyền cho request. Nó khai báo vùng địa chỉ dự kiến; browser vẫn kiểm tra permission và xác minh IP sau khi DNS phân giải. Nếu hostname được khai báo là `local` nhưng lại phân giải thành IP public, browser có thể hủy request thay vì tiếp tục với phân loại không khớp.
+`targetAddressSpace` does not grant permission to the request. It declares the expected address zone; the browser still checks permissions and verifies the IP after DNS resolution. If a hostname declared as `local` resolves to a public IP, the browser can abort the request rather than continuing with a mismatched classification.
 
-### Tại sao targetAddressSpace còn liên quan Mixed Content?
+### Why Does `targetAddressSpace` Also Relate to Mixed Content?
 
-Một trang HTTPS gọi endpoint HTTP thường gặp Mixed Content blocking. Browser kiểm tra Mixed Content trước khi DNS phân giải. Khi ứng dụng biết endpoint thực sự nằm trong LAN/loopback, khai báo `targetAddressSpace` hoặc dùng hostname/IP mà browser nhận diện rõ có thể giúp browser áp dụng ngoại lệ Mixed Content dành cho local network sau khi quyền được cấp.
+An HTTPS page calling an HTTP endpoint normally hits Mixed Content blocking. The browser checks Mixed Content before DNS resolution. When an application knows the endpoint actually resides on the LAN/loopback, declaring `targetAddressSpace` or using a hostname/IP the browser clearly recognizes can allow the browser to apply the local-network Mixed Content exception once permission is granted.
 
-Không khai báo `local` cho hostname công khai chỉ vì bạn hy vọng nó sẽ phân giải tới LAN. Nếu địa chỉ sau DNS không thuộc address space đã khai báo, request có thể bị hủy. Chỉ dùng ngoại lệ này cho thiết bị và dịch vụ nội bộ mà ứng dụng thực sự cần truy cập.
+Never declare `local` for a public hostname merely hoping it resolves to the LAN. If the post-DNS address does not belong to the declared address space, the request can be aborted. Use this exception only for internal devices and services the application genuinely needs to access.
 
-## 9. Permission cần thao tác người dùng và xử lý lỗi rõ ràng
+## 9. Permissions Require User Interaction and Clear Error Handling
 
-Một giao diện tốt nên nói rõ:
+A good UI should clearly state:
 
-- Ứng dụng muốn kết nối tới thiết bị nào hoặc dịch vụ nào.
-- Mục đích của kết nối là gì, ví dụ tìm máy in hoặc đọc trạng thái thiết bị.
-- Dữ liệu nào được gửi/nhận và có được lưu lại không.
-- Người dùng có thể từ chối hoặc thu hồi quyền ở đâu.
+- Which device or service the application wants to connect to.
+- What the purpose of the connection is, such as discovering a printer or reading device status.
+- What data is sent/received and whether it is stored.
+- Where the user can deny or revoke permission.
 
-Ví dụ luồng UI:
+Example UI flow:
 
 ```mermaid
 flowchart TD
-  A["Người dùng mở trang"] --> B["Kiểm tra permission state"]
-  B -->|granted| C["Hiển thị nút kết nối"]
-  B -->|prompt| D["Giải thích mục đích và chờ thao tác người dùng"]
-  B -->|denied| E["Hiển thị hướng dẫn Site settings"]
-  D -->|Click kết nối| F["Gửi request local/loopback"]
-  C -->|Click kết nối| F
-  F --> G{"Request thành công?"}
-  G -->|Có| H["Hiển thị trạng thái thiết bị"]
-  G -->|Không| I["Thông báo permission, mạng, CORS hoặc thiết bị"]
+  A["User opens page"] --> B["Check permission state"]
+  B -->|granted| C["Show connect button"]
+  B -->|prompt| D["Explain purpose and wait for user action"]
+  B -->|denied| E["Show Site settings instructions"]
+  D -->|Click connect| F["Send local/loopback request"]
+  C -->|Click connect| F
+  F --> G{"Request succeeded?"}
+  G -->|Yes| H["Display device status"]
+  G -->|No| I["Report permission, network, CORS, or device error"]
 ```
 
-Không tự kích hoạt lần đầu từ `DOMContentLoaded` khi quyền còn ở trạng thái prompt. Theo hướng dẫn Chrome, Service Worker và Shared Worker không có Document gắn kèm để mở prompt; request đầu tiên từ worker sẽ thất bại nếu permission chưa được cấp. Hãy kích hoạt permission từ trang có giao diện người dùng trước.
+Do not auto-trigger on first visit from `DOMContentLoaded` while permission is still in the `prompt` state. Per Chrome guidance, Service Workers and Shared Workers have no attached Document to open a prompt; an initial request from a worker will fail if permission has not already been granted. Trigger the permission from a page with a user interface first.
 
-Mẫu xử lý:
+Handling pattern:
 
 ```js
 async function connectFromUserAction() {
@@ -289,11 +289,11 @@ async function connectFromUserAction() {
 
     if (state === "denied") {
       throw new Error(
-        "Quyền Local Network đang bị chặn. Hãy kiểm tra Site settings."
+        "Local Network permission is blocked. Please check Site settings."
       );
     }
 
-    // Gọi hàm này từ click handler sau khi giải thích nhu cầu cho người dùng.
+    // Call this from a click handler after explaining the need to the user.
     const result = await readPrinterStatus();
     renderPrinterStatus(result);
   } catch (error) {
@@ -305,13 +305,13 @@ document.querySelector("#connect-printer")
   .addEventListener("click", connectFromUserAction);
 ```
 
-Trong sản phẩm thực, kiểm tra permission riêng theo address space cần dùng; ví dụ thiết bị LAN cần `local-network`, daemon localhost cần `loopback-network`. Bắt lỗi network và permission, đồng thời cung cấp hướng dẫn khôi phục mà không yêu cầu người dùng tắt toàn bộ bảo vệ trình duyệt.
+In production products, check the specific permission for the required address space; e.g., LAN devices need `local-network`, localhost daemons need `loopback-network`. Catch network and permission errors, and provide recovery instructions without asking users to disable all browser protections.
 
-## 10. CORS vẫn cần thiết sau khi người dùng cấp LNA
+## 10. CORS Is Still Required After the User Grants LNA
 
-LNA quyết định website có được phép **gửi request tới vùng mạng cục bộ** hay không. Nếu request là cross-origin và JavaScript cần đọc response, server thiết bị vẫn phải đáp ứng CORS.
+LNA determines whether a website is allowed to **send requests to the local network zone**. If the request is cross-origin and JavaScript needs to read the response, the device server must still satisfy CORS.
 
-Ví dụ thiết bị có thể trả:
+For example, the device may return:
 
 ```http
 Access-Control-Allow-Origin: https://portal.example.com
@@ -321,46 +321,46 @@ Content-Type: application/json
 {"status":"ready"}
 ```
 
-Nếu thiết bị yêu cầu cookie hoặc credentials, còn phải áp dụng các quy tắc CORS credentialed response: origin cụ thể và `Access-Control-Allow-Credentials: true`; cookie phải đủ điều kiện gửi. Nhưng permission LNA không thay thế đăng nhập vào thiết bị.
+If the device requires cookies or credentials, credentialed CORS response rules also apply: a specific origin and `Access-Control-Allow-Credentials: true`; cookies must be eligible to be sent. Yet LNA permission does not replace logging into the device.
 
-Một thiết bị nội bộ không nên trả CORS wildcard cho dữ liệu quản trị chỉ vì nó nằm trong LAN. Máy trong LAN có thể vẫn chứa thông tin nhạy cảm. Hãy dùng authentication phù hợp, chống CSRF và giới hạn origin cần truy cập.
+An internal device should not return wildcard CORS for administrative data just because it sits on a LAN. Machines on a LAN may still hold sensitive information. Use proper authentication, CSRF protection, and restrict allowed origins.
 
-## 11. Ủy quyền LNA cho iframe khác origin
+## 11. Delegating LNA to Cross-Origin Iframes
 
-Theo hướng dẫn Chrome hiện hành, các permission `local-network` và `loopback-network` mặc định có allowlist `'self'`. Một iframe khác origin không tự động được phép thực hiện request local/loopback chỉ vì trang cha có quyền.
+Under current Chrome guidance, `local-network` and `loopback-network` permissions default to an allowlist of `'self'`. A cross-origin iframe is not automatically allowed to make local/loopback requests simply because the parent page has permission.
 
-Nếu widget đối tác thật sự cần kết nối thiết bị, trang cha phải ủy quyền rõ bằng `allow` trên iframe và/hoặc response header Permissions Policy của tài liệu top-level.
+If a partner widget genuinely needs to connect to a device, the parent page must explicitly delegate via `allow` on the iframe and/or a `Permissions-Policy` response header on the top-level document.
 
-Ví dụ:
+Example:
 
 ```html
 <iframe
   src="https://setup.partner.example/device-bridge"
-  title="Kết nối thiết bị"
+  title="Device connection"
   allow="local-network; loopback-network"
 ></iframe>
 ```
 
-Response header trên trang cha có thể giới hạn origin được ủy quyền:
+A response header on the parent page can restrict the delegated origins:
 
 ```http
 Permissions-Policy: local-network=(self "https://setup.partner.example"), loopback-network=(self "https://setup.partner.example")
 ```
 
-Header Permissions Policy cần được gửi bởi **tài liệu top-level đang nhúng iframe**. Hãy chỉ ủy quyền origin đối tác đã xác minh, không mở rộng cho mọi iframe. Quyền người dùng và các điều kiện browser khác vẫn được áp dụng.
+The `Permissions-Policy` header must be sent by **the top-level document embedding the iframe**. Delegate only to verified partner origins, never open it to every iframe. User permissions and other browser conditions still apply.
 
-## 12. WebSocket, WebTransport và các giao thức khác
+## 12. WebSocket, WebTransport, and Other Protocols
 
-Kết nối local network không chỉ dùng Fetch. Ứng dụng có thể dùng WebSocket hoặc WebTransport để giao tiếp thời gian thực với thiết bị hay companion service.
+Local network connections do not use Fetch exclusively. Applications may use WebSocket or WebTransport for real-time communication with devices or companion services.
 
-Theo hướng dẫn Chrome hiện tại:
+Per current Chrome guidance:
 
-- LNA cũng áp dụng permission cho kết nối WebSocket tới địa chỉ local/loopback mà browser nhận diện.
-- Constructor WebSocket nhận URL và danh sách subprotocol; không truyền object `{ targetAddressSpace }` vào tham số thứ hai.
-- Với custom hostname không phải `.local` trỏ tới endpoint local, hướng dẫn Chrome khuyến nghị dùng `wss://`.
-- WebTransport sử dụng `https://` và browser kiểm tra address space/permission trong quá trình kết nối; API không nhận tùy chọn `targetAddressSpace` như Fetch.
+- LNA also applies permissions to WebSocket connections to local/loopback addresses recognized by the browser.
+- The `WebSocket` constructor accepts a URL and a subprotocol list; do not pass an object `{ targetAddressSpace }` as the second argument.
+- For custom non-`.local` hostnames pointing to local endpoints, Chrome guidance recommends using `wss://`.
+- WebTransport uses `https://` and the browser checks address space/permissions during connection; the API does not accept a `targetAddressSpace` option like Fetch.
 
-Ví dụ WebSocket:
+WebSocket example:
 
 ```js
 const socket = new WebSocket(
@@ -369,21 +369,21 @@ const socket = new WebSocket(
 );
 
 socket.addEventListener("open", () => {
-  console.log("Đã kết nối thiết bị");
+  console.log("Device connected");
 });
 
 socket.addEventListener("error", () => {
-  console.error("Không thể kết nối; kiểm tra quyền và trạng thái thiết bị");
+  console.error("Unable to connect; check permissions and device status");
 });
 ```
 
-Phạm vi hỗ trợ của LNA đối với WebSocket, WebTransport và các API mạng khác thay đổi theo browser và phiên bản. Kiểm tra hướng dẫn cập nhật và thử nghiệm trên browser mục tiêu; không suy ra rằng mọi API đều có cùng giao diện hoặc cùng thời điểm kiểm tra permission.
+LNA support across WebSocket, WebTransport, and other networking APIs varies by browser and version. Check current documentation and test on target browsers; do not assume all APIs share the same interface or permission-check timing.
 
-## 13. Kiểm thử PNA lịch sử và LNA hiện hành
+## 13. Testing Legacy PNA and Current LNA
 
-### Thí nghiệm A — đọc hiểu PNA preflight cũ
+### Experiment A — Understanding Legacy PNA Preflights
 
-Trong một môi trường lab cô lập, xem lại request OPTIONS:
+In an isolated lab environment, review the `OPTIONS` request:
 
 ```http
 OPTIONS /device/status HTTP/1.1
@@ -392,7 +392,7 @@ Access-Control-Request-Method: GET
 Access-Control-Request-Private-Network: true
 ```
 
-Và response opt-in:
+And the opt-in response:
 
 ```http
 HTTP/1.1 204 No Content
@@ -401,81 +401,81 @@ Access-Control-Allow-Methods: GET
 Access-Control-Allow-Private-Network: true
 ```
 
-Đây là mô hình lịch sử giúp hiểu tài liệu cũ và firmware hiện có. **Không dùng các header này làm giải pháp mới cho Chrome LNA hiện hành.** Tài liệu Chrome hiện tại nói rõ PNA preflight đã deprecated; server cũ có thể giữ header mà không cần thêm xử lý mới.
+This is a historical model to help understand older docs and existing firmware. **Do not use these headers as a new solution for current Chrome LNA.** Current Chrome docs clearly state PNA preflights are deprecated; legacy servers can retain the headers without adding new handling.
 
-### Thí nghiệm B — kiểm tra Local Network Access trong Chrome
+### Experiment B — Testing Local Network Access in Chrome
 
-Thực hiện trên thiết bị và mạng lab do bạn quản lý:
+Conduct this on lab devices and networks you manage:
 
-1. Phục vụ trang thử nghiệm từ **HTTPS secure context**.
-2. Chuẩn bị endpoint giả lập ở một IP LAN hoặc một dịch vụ loopback; không dùng router hay thiết bị production.
-3. Thêm một nút “Kết nối thiết bị” để request chỉ phát sinh sau thao tác click.
-4. Kiểm tra permission bằng `navigator.permissions.query({ name: "local-network" })` hoặc `loopback-network` tùy đích.
-5. Gửi Fetch với `targetAddressSpace: "local"` hoặc `"loopback"` phù hợp; bắt lỗi và hiển thị trạng thái.
-6. Quan sát prompt, chọn Allow/Block trong môi trường lab, rồi thử lại sau khi đổi permission ở Site settings.
-7. Nếu response cross-origin cần được JavaScript đọc, cấu hình CORS riêng trên endpoint thiết bị.
+1. Serve the test page from an **HTTPS secure context**.
+2. Prepare a mock endpoint on a LAN IP or a loopback service; do not use production routers or devices.
+3. Add a "Connect device" button so the request is triggered only after a click.
+4. Check permission using `navigator.permissions.query({ name: "local-network" })` or `"loopback-network"` depending on target.
+5. Send Fetch with the appropriate `targetAddressSpace: "local"` or `"loopback"`; catch errors and display status.
+6. Observe the prompt, choose Allow/Block in the lab environment, then re-test after toggling the permission in Site settings.
+7. If JavaScript needs to read a cross-origin response, configure CORS separately on the device endpoint.
 
-### Vì sao localhost dev server có thể không tạo prompt?
+### Why Might a Localhost Dev Server Not Trigger a Prompt?
 
-`http://localhost` và loopback IP đã thuộc loopback address space. Nếu trang thử nghiệm cũng được phục vụ từ localhost, nó không mô phỏng đầy đủ tình huống public origin truy cập mạng riêng. Hãy dùng một secure public origin thử nghiệm trỏ tới thiết bị lab, hoặc sử dụng cơ chế address-space override dành cho kiểm thử trong Chromium theo hướng dẫn chính thức.
+`http://localhost` and loopback IPs already belong to the loopback address space. If the test page itself is served from localhost, it does not fully simulate a public origin accessing a private network. Use a test secure public origin pointing to a lab device, or use Chromium's official address-space override mechanisms for testing per official guidance.
 
-Không tắt bảo vệ của browser hoặc thử quét mạng thật. Mục tiêu là quan sát quyền của một request cụ thể trong một mạng được kiểm soát.
+Never disable browser protections or attempt to scan real networks. The goal is to observe permissions for a single specific request in a controlled network.
 
-## 14. Phân biệt lỗi LNA, CORS, Mixed Content và lỗi thiết bị
+## 14. Distinguishing LNA Errors, CORS Errors, Mixed Content, and Device Errors
 
-| Dấu hiệu | Lớp có thể liên quan | Cách điều tra |
+| Symptom | Potentially Involved Layer | Investigation Steps |
 | --- | --- | --- |
-| Browser báo permission denied hoặc request không được phép tới local network | LNA permission | Kiểm tra secure context, permission state, Site settings và thao tác người dùng |
-| Request đã tới thiết bị nhưng JavaScript báo CORS | CORS | Kiểm tra response `Access-Control-Allow-Origin` và credentials nếu có |
-| HTTPS page bị chặn khi gọi HTTP endpoint | Mixed Content hoặc khai báo address space | Xác định đích có phải local/loopback; xem hướng dẫn `targetAddressSpace` của browser |
-| Request trả 401/403 | Authentication/authorization ở thiết bị | Kiểm tra session, token, quyền người dùng và log thiết bị |
-| Request timeout hoặc connection refused | Mạng/thiết bị | Kiểm tra IP, port, firewall, thiết bị đang bật và cùng mạng |
-| Hostname phân giải thành address space khác với khai báo | DNS/address-space validation | Kiểm tra DNS, targetAddressSpace và cấu hình endpoint |
-| Iframe đối tác không thể truy cập local network | Permissions Policy / iframe delegation | Kiểm tra header top-level và thuộc tính `allow` |
+| Browser reports permission denied or request to local network disallowed | LNA permission | Check secure context, permission state, Site settings, and user gesture |
+| Request reached device but JavaScript reports CORS error | CORS | Inspect response `Access-Control-Allow-Origin` and credentials if applicable |
+| HTTPS page blocked calling HTTP endpoint | Mixed Content or address space declaration | Confirm whether target is local/loopback; check browser `targetAddressSpace` guidance |
+| Request returns 401/403 | Device authentication/authorization | Check session, token, user privileges, and device logs |
+| Request times out or connection refused | Network/device | Check IP, port, firewall, device powered on and on same network |
+| Hostname resolves to different address space than declared | DNS/address-space validation | Check DNS, `targetAddressSpace`, and endpoint configuration |
+| Partner iframe cannot access local network | Permissions Policy / iframe delegation | Check top-level header and `allow` attribute |
 
-Lỗi CORS có thể che response của thiết bị nhưng không chứng minh request chưa được gửi. Lỗi LNA là quyết định quyền truy cập mạng; lỗi 401/403 là quyết định của ứng dụng đích. Chẩn đoán đúng tầng sẽ tránh việc nới chính sách sai chỗ.
+A CORS error can obscure a device's response without proving the request was never sent. An LNA error is a network-access permission decision; a 401/403 error is a target application decision. Diagnosing the right layer prevents loosening policies in the wrong place.
 
-## 15. Giới hạn bảo vệ: PNA/LNA không thay thế bảo mật thiết bị
+## 15. Protection Limits: PNA/LNA Do Not Replace Device Security
 
-Ngay cả khi browser yêu cầu người dùng cấp quyền local network, thiết bị đích vẫn cần tự bảo vệ:
+Even when the browser requires the user to grant local network permission, the target device still needs to protect itself:
 
-- **Authentication:** không coi mọi request từ LAN là đáng tin; yêu cầu thông tin xác thực cho chức năng nhạy cảm.
-- **Authorization:** giới hạn từng hành động và từng tài nguyên theo người dùng/thiết bị.
-- **CSRF protection:** dùng token hoặc cơ chế phù hợp; kiểm tra origin/fetch metadata khi thích hợp.
-- **Không dùng GET để thay đổi trạng thái:** request đọc không được khởi động lại router, mở khóa cửa hoặc thay đổi cấu hình.
-- **Giảm bề mặt dịch vụ:** chỉ mở endpoint/port cần thiết, cập nhật firmware và tắt giao diện quản trị không dùng.
-- **Chống DNS rebinding và Host confusion:** xác minh Host/Origin phù hợp, không tin hostname chỉ vì nó phân giải tới IP nội bộ.
-- **Giới hạn CORS:** chỉ cho origin cần thiết đọc response; không trả dữ liệu nhạy cảm cho mọi website.
-- **Phân đoạn mạng:** firewall và ACL vẫn là ranh giới quan trọng giữa guest Wi-Fi, thiết bị IoT, máy trạm và hệ thống quản trị.
+- **Authentication:** do not treat every LAN request as trustworthy; require credentials for sensitive functions.
+- **Authorization:** restrict each action and resource per user/device.
+- **CSRF protection:** use tokens or suitable mechanisms; validate origin/fetch metadata where appropriate.
+- **Do not use GET for state changes:** read requests must never reboot routers, unlock doors, or alter configurations.
+- **Reduce attack surface:** expose only needed endpoints/ports, update firmware, and disable unused admin interfaces.
+- **Prevent DNS rebinding and Host confusion:** verify Host/Origin appropriately; do not trust a hostname merely because it resolves to an internal IP.
+- **Restrict CORS:** allow only necessary origins to read responses; never return sensitive data to every website.
+- **Network segmentation:** firewalls and ACLs remain critical boundaries between guest Wi-Fi, IoT devices, workstations, and management systems.
 
-LNA giảm khả năng website tự ý gửi request tới mạng cục bộ nếu chưa có quyền người dùng. Nó không biến một thiết bị có API quản trị yếu thành thiết bị an toàn, và không thay thế firewall hay xác thực.
+LNA reduces the ability of websites to send requests to local networks arbitrarily without user consent. It does not turn a device with weak admin APIs into a secure device, and it does not replace firewalls or authentication.
 
-## 16. Checklist thiết kế ứng dụng cần truy cập thiết bị nội bộ
+## 16. Design Checklist for Apps Accessing Internal Devices
 
-- Xác định rõ endpoint là public, local hay loopback; không suy luận chỉ từ hostname.
-- Chỉ yêu cầu local-network/loopback-network khi tính năng thực sự cần.
-- Phục vụ ứng dụng từ secure context và kiểm tra browser/version mục tiêu.
-- Giải thích mục đích truy cập trước khi hiển thị permission prompt.
-- Chỉ khởi tạo lần đầu từ thao tác rõ ràng của người dùng khi permission đang prompt.
-- Kiểm tra trạng thái permission phù hợp; xử lý trường hợp browser chưa hỗ trợ PermissionName.
-- Với Fetch/Request trong Chrome LNA, khai báo `targetAddressSpace` đúng với endpoint và xử lý mismatch sau DNS.
-- Dùng CORS riêng nếu script cần đọc response cross-origin; không coi LNA permission là CORS grant.
-- Với iframe khác origin, ủy quyền bằng Permissions Policy và `allow` ở mức tối thiểu.
-- Bảo vệ thiết bị bằng authentication, authorization, CSRF và kiểm tra Host/Origin.
-- Không thêm PNA preflight headers vào code mới chỉ để tương thích một bài hướng dẫn cũ; phân biệt rõ server firmware lịch sử với LNA hiện hành.
-- Kiểm thử trên các browser/version mà sản phẩm hỗ trợ; ghi nhận khác biệt và cung cấp fallback rõ ràng.
+- Clearly classify endpoints as public, local, or loopback; do not infer solely from hostname.
+- Request `local-network`/`loopback-network` only when the feature genuinely needs it.
+- Serve the app from a secure context and check target browsers/versions.
+- Explain the access purpose before triggering the permission prompt.
+- Initiate the first request only from an explicit user gesture while permission is `prompt`.
+- Check appropriate permission states; handle browsers that do not yet support the `PermissionName`.
+- For Fetch/Request in Chrome LNA, declare the right `targetAddressSpace` for the endpoint and handle post-DNS mismatches.
+- Configure CORS separately if scripts need to read cross-origin responses; do not treat LNA permission as a CORS grant.
+- For cross-origin iframes, delegate minimally using `Permissions-Policy` and `allow`.
+- Protect devices with authentication, authorization, CSRF defenses, and Host/Origin checks.
+- Do not add PNA preflight headers to new code just to follow an outdated guide; clearly distinguish legacy server firmware from current LNA.
+- Test across supported browsers/versions; document differences and provide clear fallbacks.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Vì sao một website public có thể gây hại cho router dù JavaScript không đọc được response của router?
-2. PNA preflight ban đầu dùng hai header nào để yêu cầu và chấp nhận truy cập private network?
-3. Vì sao không nên xem `Access-Control-Allow-Private-Network: true` là giải pháp mới cho Chrome hiện hành?
-4. LNA phân biệt quyền `local-network` và `loopback-network` như thế nào?
-5. Vì sao LNA yêu cầu secure context và thao tác người dùng rõ ràng?
-6. `targetAddressSpace` có cấp quyền truy cập hay chỉ khai báo/kiểm tra address space dự kiến?
-7. Vì sao cấp LNA permission chưa chắc JavaScript đọc được response?
-8. Vì sao preflight PNA lịch sử không thay thế authentication, authorization hoặc CSRF protection?
-9. Khi một iframe đối tác cần truy cập thiết bị LAN, cần cấu hình thêm lớp nào?
-10. Vì sao một trang localhost không phải lúc nào cũng mô phỏng được request từ public origin vào loopback?
+1. Why can a public website harm a router even when JavaScript cannot read the router's response?
+2. Which two headers did the original PNA preflight use to request and approve private network access?
+3. Why should `Access-Control-Allow-Private-Network: true` not be treated as a new solution for current Chrome?
+4. How does LNA distinguish `local-network` and `loopback-network` permissions?
+5. Why does LNA require a secure context and an explicit user gesture?
+6. Does `targetAddressSpace` grant access permission or only declare/validate the expected address space?
+7. Why might granting LNA permission still not allow JavaScript to read the response?
+8. Why does historical PNA preflight not replace authentication, authorization, or CSRF protection?
+9. When a partner iframe needs access to a LAN device, what additional layer must be configured?
+10. Why can a localhost page not always simulate requests from a public origin to loopback?
 
-**Ghi nhớ:** PNA là thiết kế bảo vệ request đi từ vùng mạng ít riêng tư hơn vào vùng riêng tư hơn; mô hình lịch sử dùng preflight với `Access-Control-Request-Private-Network` và `Access-Control-Allow-Private-Network`. Chrome đã chuyển hướng sang **Local Network Access (LNA)** với quyền người dùng cho `local-network` và `loopback-network`, yêu cầu secure context và có thể cần `targetAddressSpace` cho Fetch tới HTTP local/loopback. CORS vẫn kiểm soát việc đọc response, còn thiết bị vẫn phải xác thực, phân quyền và chống CSRF. Luôn kiểm tra browser/version mục tiêu và dùng tài liệu hiện hành trước khi triển khai.
+**Takeaway:** PNA is a design protecting requests traveling from less private network zones to more private zones; the historical model used preflights with `Access-Control-Request-Private-Network` and `Access-Control-Allow-Private-Network`. Chrome has shifted toward **Local Network Access (LNA)** with user permissions for `local-network` and `loopback-network`, requiring a secure context and potentially `targetAddressSpace` for Fetch requests to HTTP local/loopback targets. CORS still governs response reading, while devices still need authentication, authorization, and CSRF protection. Always check target browsers/versions and consult current documentation before implementation.

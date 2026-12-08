@@ -1,17 +1,17 @@
 # REPL
 
-REPL là viết tắt của **Read-Eval-Print Loop**: đọc đầu vào, đánh giá hoặc thực thi, in kết quả rồi lặp lại. Đây là công cụ tương tác cho phép người dùng nhập từng biểu thức, lệnh hoặc đoạn chương trình và nhận phản hồi ngay mà không cần tạo một tệp hoàn chỉnh rồi chạy toàn bộ quy trình build. Với ngôn ngữ miền chuyên biệt (Domain-Specific Language, DSL), REPL giúp thử nhanh cú pháp, kiểm tra giá trị, khám phá mô hình miền, chạy truy vấn hoặc thao tác với một môi trường mô phỏng.
+REPL stands for **Read-Eval-Print Loop**: read input, evaluate or execute it, print the result, and repeat. It is an interactive tool that lets users enter individual expressions, commands, or code snippets and receive immediate feedback without creating a full file and running the entire build process. For a Domain-Specific Language (DSL), a REPL makes it easy to quickly test syntax, inspect values, explore the domain model, run queries, or interact with a simulated environment.
 
-Một REPL tốt không chỉ là vòng lặp đọc chuỗi rồi gọi parser. Nó cần quản lý phiên làm việc, trạng thái và phạm vi tên, nhận biết đầu vào chưa hoàn chỉnh, hiển thị diagnostics dễ hiểu, hỗ trợ lịch sử và hoàn thành lệnh, đồng thời kiểm soát các hiệu ứng có thể xảy ra khi đánh giá. Nếu DSL có khả năng thay đổi cấu hình, tạo tài nguyên hoặc gọi dịch vụ bên ngoài, REPL còn cần phân biệt thao tác thử nghiệm với thao tác có tác động thật.
+A good REPL is more than a loop reading strings and calling a parser. It must manage sessions, state, and name scopes, recognize incomplete input, display clear diagnostics, support history and command completion, and control side effects during evaluation. If the DSL can alter configurations, create resources, or call external services, the REPL must also distinguish experimental operations from actions with real-world impact.
 
-## 1. REPL là gì?
+## 1. What is a REPL?
 
-Một REPL thực hiện lặp lại bốn bước:
+A REPL repeatedly executes four steps:
 
-1. **Read:** đọc biểu thức hoặc lệnh từ người dùng.
-2. **Eval:** phân tích, kiểm tra và đánh giá đầu vào trong một môi trường.
-3. **Print:** hiển thị kết quả, diagnostics hoặc thông tin trạng thái.
-4. **Loop:** chờ đầu vào tiếp theo cho đến khi người dùng thoát hoặc phiên bị kết thúc.
+1. **Read:** read an expression or command from the user.
+2. **Eval:** parse, validate, and evaluate the input within an environment.
+3. **Print:** display the result, diagnostics, or status information.
+4. **Loop:** wait for the next input until the user exits or the session terminates.
 
 ~~~mermaid
 flowchart TD
@@ -27,7 +27,7 @@ flowchart TD
     B -->|Exit command| I[Close session]
 ~~~
 
-Với một DSL biểu thức đơn giản, người dùng có thể nhập:
+With a simple expression DSL, a user might type:
 
 ~~~text
 > 2 + 3 * 4
@@ -36,7 +36,7 @@ Với một DSL biểu thức đơn giản, người dùng có thể nhập:
 "HELLO"
 ~~~
 
-Với DSL cấu hình, REPL có thể cho phép truy vấn mô hình:
+With a configuration DSL, the REPL might allow querying the model:
 
 ~~~text
 dsl> service "catalog" { replicas = 3 }
@@ -45,41 +45,41 @@ dsl> get service "catalog".replicas
 3
 ~~~
 
-Cú pháp thực tế phụ thuộc DSL. Một số REPL chỉ nhận biểu thức; một số cho phép khai báo, câu lệnh nhiều dòng và lệnh quản trị phiên.
+The exact syntax depends on the DSL. Some REPLs accept only expressions; others allow declarations, multi-line statements, and session management commands.
 
-## 2. REPL khác gì với CLI và script runner?
+## 2. How Does a REPL Differ from a CLI and a Script Runner?
 
-Các công cụ này có thể dùng chung parser và evaluator nhưng phục vụ cách tương tác khác nhau.
+These tools may share a parser and evaluator, yet serve different interaction styles.
 
-| Công cụ | Cách dùng | Đặc điểm |
+| Tool | Usage | Characteristics |
 |---|---|---|
-| REPL | Nhập từng đoạn và nhận kết quả ngay | Có phiên, prompt và trạng thái tương tác |
-| CLI command | Gọi một lệnh với tham số | Thường thực hiện một tác vụ rồi kết thúc |
-| Script runner | Đọc tệp chương trình và chạy | Có đầu vào đầy đủ, thường không cần prompt |
-| Debugger console | Đánh giá biểu thức trong context đang dừng | Có quyền truy cập trạng thái chương trình/debug session |
-| Notebook | Chạy từng cell có kết quả lưu lại | Thường giữ lịch sử cell và output phong phú |
+| REPL | Enter fragments and get immediate results | Has session, prompt, and interactive state |
+| CLI command | Invoke a command with arguments | Usually performs one task and exits |
+| Script runner | Read a program file and execute | Has complete input, usually needs no prompt |
+| Debugger console | Evaluate expressions in a paused context | Has access to program/debug session state |
+| Notebook | Run individual cells with saved outputs | Often retains cell history and rich outputs |
 
-Một REPL có thể được triển khai như một chế độ của CLI. Ví dụ, chạy lệnh dsl không có đối số sẽ mở prompt; lệnh dsl run file.dsl chạy script; lệnh dsl validate file.dsl kiểm tra một tệp. Dùng chung frontend giúp cú pháp và quy tắc ngữ nghĩa nhất quán.
+A REPL can be implemented as a CLI mode. For example, running `dsl` with no arguments opens a prompt; `dsl run file.dsl` executes a script; `dsl validate file.dsl` checks a file. Sharing the frontend keeps syntax and semantic rules consistent.
 
-## 3. Khi nào DSL cần REPL?
+## 3. When Does a DSL Need a REPL?
 
-REPL hữu ích khi người dùng cần khám phá hoặc thử nghiệm nhanh:
+A REPL is useful when users need rapid exploration or experimentation:
 
-- Thử biểu thức và toán tử của DSL.
-- Kiểm tra hàm thư viện hoặc built-in.
-- Tạo một mô hình miền nhỏ để xem kết quả.
-- Thử truy vấn hoặc bộ lọc.
-- Khám phá giá trị mặc định và kiểu suy luận.
-- Thử một quy tắc trước khi đưa vào tệp chính thức.
-- Tương tác với môi trường mô phỏng hoặc sandbox.
-- Học cú pháp bằng phản hồi tức thì.
-- Điều tra lỗi mà không phải chạy toàn bộ dự án.
+- Testing DSL expressions and operators.
+- Inspecting library or built-in functions.
+- Building a small domain model to view results.
+- Testing queries or filters.
+- Exploring default values and inferred types.
+- Trying out a rule before placing it in an official file.
+- Interacting with a simulated environment or sandbox.
+- Learning syntax through instant feedback.
+- Investigating errors without running the entire project.
 
-REPL không nhất thiết phù hợp với mọi DSL. Một DSL chỉ mô tả toàn bộ deployment graph hoặc workflow cần nhiều tệp phụ thuộc có thể khó đánh giá từng dòng độc lập. Khi đó, REPL có thể cung cấp lệnh truy vấn, validate hoặc tạo fragment trong một workspace tạm thay vì thực thi từng khai báo riêng lẻ.
+A REPL is not necessarily suited to every DSL. A DSL that describes only full deployment graphs or workflows requiring many dependent files may be difficult to evaluate line by line. In such cases, the REPL can provide query, validation, or fragment-creation commands within a temporary workspace rather than executing isolated declarations.
 
-## 4. Kiến trúc của một REPL cho DSL
+## 4. Architecture of a DSL REPL
 
-Nên tách phần giao diện terminal khỏi parser, semantic analyzer và evaluator. Cấu trúc khái niệm:
+Separate the terminal interface from the parser, semantic analyzer, and evaluator. Conceptual architecture:
 
 ~~~mermaid
 flowchart TD
@@ -98,58 +98,58 @@ flowchart TD
     J --> K
 ~~~
 
-Các thành phần thường có:
+Typical components:
 
-- **Input reader:** nhận dòng, phím điều khiển hoặc cell.
-- **Input buffer:** tích lũy nhiều dòng cho đến khi biểu thức hoàn chỉnh.
-- **REPL controller:** điều phối vòng lặp và lệnh đặc biệt.
-- **Lexer/parser:** dùng grammar chính của DSL.
-- **Semantic services:** phân giải tên, kiểm tra kiểu và quy tắc miền.
-- **Evaluator:** tính giá trị hoặc thực hiện câu lệnh.
-- **Session environment:** giữ biến, khai báo và trạng thái của phiên.
-- **Renderer:** định dạng kết quả, lỗi, cảnh báo và trợ giúp.
-- **History/completion service:** lưu lịch sử và gợi ý đầu vào.
-- **Execution policy:** giới hạn quyền, thời gian và hiệu ứng.
+- **Input reader:** reads lines, control keys, or cells.
+- **Input buffer:** accumulates multiple lines until an expression is complete.
+- **REPL controller:** coordinates the loop and special commands.
+- **Lexer/parser:** uses the DSL's primary grammar.
+- **Semantic services:** resolves names, checks types, and enforces domain rules.
+- **Evaluator:** computes values or executes statements.
+- **Session environment:** stores session variables, declarations, and state.
+- **Renderer:** formats results, errors, warnings, and help.
+- **History/completion service:** stores history and suggests input.
+- **Execution policy:** restricts permissions, time, and side effects.
 
-Không nên viết lại parser riêng chỉ cho REPL nếu DSL đã có parser dùng cho tệp. Hai parser khác nhau dễ dẫn đến tình huống một câu lệnh chạy được trong REPL nhưng không hợp lệ trong file, hoặc ngược lại.
+Do not write a separate parser just for the REPL if the DSL already has a file parser. Two different parsers easily lead to situations where a statement works in the REPL but is invalid in a file, or vice versa.
 
-## 5. Chu trình Read-Eval-Print-Loop chi tiết
+## 5. The Read-Eval-Print-Loop Cycle in Detail
 
 ### 5.1. Read
 
-Reader lấy dữ liệu từ terminal. Ở chế độ đơn giản, nó đọc từng dòng. Với input nhiều dòng, reader có thể tiếp tục đọc khi parser xác định cấu trúc chưa hoàn chỉnh.
+The reader takes data from the terminal. In simple mode, it reads line by line. For multi-line input, the reader can keep reading when the parser determines a construct is incomplete.
 
-Một dòng trống có thể có nghĩa kết thúc input, bỏ qua hoặc chèn newline tùy chế độ. Không nên tự coi mọi dòng trống là kết thúc khối nếu DSL cho phép chuỗi nhiều dòng hoặc block rỗng.
+A blank line may end input, be ignored, or insert a newline depending on the mode. Avoid treating every blank line as a block terminator if the DSL allows multi-line strings or empty blocks.
 
 ### 5.2. Eval
 
-Eval thường gồm nhiều bước:
+Evaluation typically includes multiple steps:
 
-1. Lex và parse input.
-2. Kiểm tra input đã hoàn chỉnh hay còn thiếu delimiter.
-3. Phân giải tên trong session environment.
-4. Kiểm tra kiểu và quy tắc miền.
-5. Xác định có thể đánh giá an toàn hay không.
-6. Thực thi hoặc tính giá trị.
-7. Cập nhật session state nếu câu lệnh tạo thay đổi.
+1. Lex and parse the input.
+2. Check whether input is complete or missing delimiters.
+3. Resolve names in the session environment.
+4. Check types and domain rules.
+5. Determine whether it is safe to evaluate.
+6. Execute or compute the value.
+7. Update session state if the statement introduces changes.
 
-Biểu thức thuần như 2 + 3 có thể được đánh giá trực tiếp. Câu lệnh khai báo như let total = 5 có thể cập nhật môi trường. Lệnh có tác dụng ngoài như deploy cần policy riêng.
+Pure expressions like `2 + 3` can be evaluated directly. Declarations like `let total = 5` can update the environment. Side-effecting commands like `deploy` require dedicated policies.
 
 ### 5.3. Print
 
-Renderer hiển thị kết quả theo kiểu dữ liệu và ngữ cảnh. Một giá trị số có thể in trực tiếp; một object miền có thể in dưới dạng bảng hoặc cấu trúc rút gọn; một danh sách lớn có thể bị giới hạn số phần tử hiển thị.
+The renderer displays results according to data type and context. Numbers can print directly; domain objects can print as tables or compact summaries; large lists can cap the number of displayed elements.
 
-Khi có lỗi, cần phân biệt lỗi cú pháp, lỗi tên, lỗi kiểu, lỗi validation và lỗi runtime. Thông báo nên có vị trí trong input hiện tại hoặc tên tệp nguồn nếu REPL đang thao tác trên workspace.
+When errors occur, distinguish syntax errors, name errors, type errors, validation errors, and runtime errors. Messages should include the location within the current input or the source filename if the REPL operates on a workspace.
 
 ### 5.4. Loop
 
-Sau khi hiển thị kết quả, REPL đưa ra prompt tiếp theo. Nó cần tiếp tục hoạt động sau lỗi thông thường. Một exception trong evaluator không nên làm sập toàn bộ tiến trình REPL nếu lỗi đó có thể được bắt và chuyển thành diagnostic.
+After displaying results, the REPL presents the next prompt. It must continue operating after ordinary errors. An exception in the evaluator should not crash the entire REPL process if that error can be caught and converted into a diagnostic.
 
-## 6. Prompt và chế độ nhập nhiều dòng
+## 6. Prompts and Multi-Line Input Mode
 
-Prompt chính thường cho biết REPL sẵn sàng nhận một câu lệnh mới. Prompt phụ (continuation prompt) cho biết input hiện tại chưa hoàn chỉnh.
+The primary prompt indicates that the REPL is ready for a new statement. A secondary prompt (continuation prompt) indicates that the current input is still incomplete.
 
-Ví dụ:
+For example:
 
 ~~~text
 dsl> service "catalog" {
@@ -160,15 +160,15 @@ Service(name="catalog", replicas=3, port=8080)
 dsl>
 ~~~
 
-Parser có thể trả về ba trạng thái:
+The parser can return three statuses:
 
-- **Complete:** input tạo thành một cấu trúc cú pháp hoàn chỉnh.
-- **Incomplete:** input có thể hợp lệ nếu người dùng nhập thêm, ví dụ thiếu dấu } hoặc dấu nháy đóng.
-- **Invalid:** input đã vi phạm grammar theo cách không thể giải quyết chỉ bằng cách thêm văn bản ở cuối.
+- **Complete:** input forms a complete syntactic structure.
+- **Incomplete:** input could become valid if the user types more, e.g., missing a `}` or closing quote.
+- **Invalid:** input already violates the grammar in a way that appending text at the end cannot fix.
 
-Việc phân biệt incomplete với invalid rất quan trọng. Nếu parser báo lỗi ngay khi người dùng mới gõ dấu mở ngoặc, REPL sẽ liên tục hiển thị lỗi dù người dùng chỉ đang nhập dở.
+Distinguishing incomplete from invalid is critical. If the parser reports an error the moment the user types an opening brace, the REPL will constantly show errors even though the user is merely mid-entry.
 
-Một kiểu kết quả:
+An illustrative result model:
 
 ~~~java
 sealed interface ParseStatus {
@@ -178,27 +178,27 @@ sealed interface ParseStatus {
 }
 ~~~
 
-Đây là mô hình minh họa. Parser có thể dùng trạng thái riêng hoặc exception chuyên biệt, nhưng REPL cần nhận biết input chưa hoàn chỉnh để tiếp tục đọc.
+This is an illustrative model. A parser may use dedicated statuses or specialized exceptions, but the REPL must detect incomplete input to keep reading.
 
-## 7. Xác định input đã hoàn chỉnh
+## 7. Detecting Complete Input
 
-Một cách đơn giản là đếm delimiter mở/đóng như {}, [] và (). Tuy nhiên, cách này không đủ nếu dấu ngoặc xuất hiện bên trong chuỗi hoặc comment.
+A simple approach is counting opening/closing delimiters like `{}`, `[]`, and `()`. However, that fails when brackets appear inside strings or comments.
 
-Ví dụ:
+For example:
 
 ~~~text
 message = "text with } inside"
 ~~~
 
-Dấu } trong chuỗi không đóng block. Vì vậy, cách đáng tin cậy hơn là dùng lexer/parser của DSL để xác định trạng thái cú pháp.
+The `}` inside the string does not close a block. Therefore, using the DSL's lexer/parser to determine syntactic state is more reliable.
 
-Parser có thể cung cấp expected token set tại EOF. Nếu parser kết thúc vì thiếu }, ), ], hoặc dấu nháy đóng, REPL có thể yêu cầu thêm dòng. Nếu gặp token không thể hợp lệ trong ngữ cảnh hiện tại, nó có thể báo lỗi và reset buffer.
+The parser can report the expected token set at EOF. If the parser ends due to a missing `}`, `)`, `]`, or closing quote, the REPL can request another line. If it encounters a token that cannot be valid in the current context, it can report an error and reset the buffer.
 
-Cần có cách hủy input nhiều dòng, chẳng hạn Ctrl+C hoặc lệnh reset, để người dùng không bị mắc kẹt trong một block chưa đóng.
+There must be a way to abort multi-line input, such as Ctrl+C or a reset command, so users do not get stuck inside an unclosed block.
 
-## 8. Session và môi trường thực thi
+## 8. Sessions and Execution Environments
 
-REPL thường duy trì session environment giữa các lần nhập. Ví dụ:
+A REPL usually maintains a session environment across inputs. For example:
 
 ~~~text
 dsl> let base = 10
@@ -209,46 +209,46 @@ dsl> base + tax
 12
 ~~~
 
-Môi trường có thể chứa:
+The environment can contain:
 
-- Biến và giá trị.
-- Hàm do người dùng định nghĩa.
-- Khai báo kiểu hoặc schema.
-- Namespace và import.
-- Đối tượng miền đang được thao tác.
-- Cấu hình phiên.
-- Lịch sử hoặc metadata phục vụ công cụ.
+- Variables and values.
+- User-defined functions.
+- Type or schema declarations.
+- Namespaces and imports.
+- Domain objects under manipulation.
+- Session configuration.
+- History or tooling metadata.
 
-Một môi trường có thể được biểu diễn bằng symbol table hoặc scope chain. Khi người dùng khai báo biến mới, REPL cần xác định phạm vi tồn tại của nó: toàn session, block hiện tại hay module tạm.
+An environment can be represented by a symbol table or scope chain. When a user declares a new variable, the REPL must define its lifetime: whole session, current block, or temporary module.
 
-### 8.1. Khai báo trùng
+### 8.1. Duplicate Declarations
 
-Nếu người dùng nhập lại:
+If the user enters again:
 
 ~~~text
 dsl> let count = 1
 dsl> let count = 2
 ~~~
 
-REPL cần có quy tắc rõ: từ chối khai báo trùng, cho phép shadowing trong scope mới, hay cho phép gán lại bằng cú pháp assignment. Không nên âm thầm thay giá trị nếu ngữ nghĩa DSL phân biệt declaration và assignment.
+The REPL needs a clear rule: reject duplicate declarations, allow shadowing in a new scope, or allow reassignment via assignment syntax. Do not silently overwrite values if DSL semantics distinguish declaration from assignment.
 
-### 8.2. Reset session
+### 8.2. Resetting the Session
 
-Lệnh reset có thể xóa biến và khai báo do người dùng tạo, đưa environment về trạng thái ban đầu. Nó cần xác định có giữ history, import, cấu hình và kết nối hay không.
+A reset command can clear user-created variables and declarations, returning the environment to its initial state. It must specify whether history, imports, settings, and connections are preserved.
 
-Một session có thể hỗ trợ nhiều mức reset:
+A session can support multiple reset levels:
 
-- Reset toàn bộ biến và khai báo tạm.
-- Reset một namespace.
-- Xóa một biến cụ thể.
-- Khởi tạo lại workspace context.
-- Thoát và tạo session mới.
+- Reset all temporary variables and declarations.
+- Reset a single namespace.
+- Remove a specific variable.
+- Reinitialize the workspace context.
+- Exit and start a new session.
 
-## 9. Phạm vi tên và shadowing
+## 9. Name Scoping and Shadowing
 
-REPL có thể có nhiều scope: built-in, workspace/module, session và block tạm. Quy tắc tra cứu nên nhất quán với DSL khi chạy trong tệp.
+A REPL may have several scopes: built-in, workspace/module, session, and temporary block. Lookup rules should match the DSL when run from files.
 
-Ví dụ:
+For example:
 
 ~~~text
 dsl> let rate = 0.1
@@ -261,19 +261,19 @@ dsl> rate
 0.1
 ~~~
 
-Nếu DSL hỗ trợ lexical scope, block mới tạo scope con và có thể shadow tên ở scope ngoài. Khi block kết thúc, tên cục bộ không còn được nhìn thấy.
+If the DSL supports lexical scoping, a new block creates a child scope and can shadow outer names. Once the block ends, local names are no longer visible.
 
-Cần xác định khai báo trong REPL có được export ra workspace hay chỉ tồn tại trong session. Một khai báo tạm không nên vô tình trở thành module global hoặc làm thay đổi file nguồn.
+Clarify whether declarations in the REPL are exported to the workspace or exist only in the session. A temporary declaration should not accidentally become a module global or modify source files.
 
-## 10. Biểu thức, câu lệnh và lệnh đặc biệt
+## 10. Expressions, Statements, and Meta-Commands
 
-REPL thường nhận ba loại đầu vào:
+A REPL typically accepts three kinds of input:
 
-1. **Expression:** tính giá trị và in kết quả.
-2. **Statement/declaration:** thực hiện hành động hoặc cập nhật environment.
-3. **Meta-command:** điều khiển chính REPL, ví dụ help, history, reset hoặc quit.
+1. **Expression:** evaluates to a value and prints the result.
+2. **Statement/declaration:** performs an action or updates the environment.
+3. **Meta-command:** controls the REPL itself, e.g., help, history, reset, or quit.
 
-Ví dụ:
+For example:
 
 ~~~text
 dsl> 2 * 21
@@ -286,46 +286,46 @@ dsl> :help
 Available commands: :help, :type, :history, :reset, :quit
 ~~~
 
-Meta-command thường có tiền tố riêng như dấu hai chấm để không xung đột với grammar DSL. Cú pháp chính xác tùy sản phẩm. Một lựa chọn khác là dùng lệnh DSL như help() hoặc typeOf(...), nhưng khi đó chúng thuộc ngữ nghĩa ngôn ngữ và có thể bị shadowing.
+Meta-commands often use a dedicated prefix like a colon so they do not conflict with DSL grammar. Exact syntax varies by product. An alternative is DSL functions like `help()` or `typeOf(...)`, though those become part of language semantics and can be shadowed.
 
-Nên phân biệt meta-command với câu lệnh của DSL trong parser hoặc controller. Không nên dùng chuỗi prefix đơn giản nếu nó có thể xuất hiện hợp lệ trong chuỗi hoặc identifier.
+Distinguish meta-commands from DSL statements in the parser or controller. Avoid a simple prefix check if that character sequence can appear validly in strings or identifiers.
 
-## 11. Thiết kế tập lệnh REPL hữu ích
+## 11. Designing a Useful REPL Command Set
 
-Một bộ lệnh nhỏ có thể gồm:
+A compact command set might include:
 
-| Lệnh | Mục đích |
+| Command | Purpose |
 |---|---|
-| :help | Hiển thị trợ giúp |
-| :quit hoặc :exit | Kết thúc phiên |
-| :history | Xem lịch sử nhập |
-| :clear | Xóa màn hình terminal |
-| :reset | Đặt lại session environment |
-| :type expr | Hiển thị kiểu của biểu thức |
-| :ast | Hiển thị AST của input gần nhất |
-| :env | Liệt kê biến và khai báo trong session |
-| :load path | Nạp một tệp vào workspace/session theo policy |
-| :save path | Lưu trạng thái session nếu được hỗ trợ |
-| :undo | Hoàn tác thao tác có thể đảo ngược |
-| :set key value | Thay đổi cấu hình phiên |
+| `:help` | Display help |
+| `:quit` or `:exit` | End the session |
+| `:history` | View input history |
+| `:clear` | Clear the terminal screen |
+| `:reset` | Reset the session environment |
+| `:type expr` | Show the type of an expression |
+| `:ast` | Show the AST of the latest input |
+| `:env` | List variables and declarations in the session |
+| `:load path` | Load a file into the workspace/session per policy |
+| `:save path` | Save session state if supported |
+| `:undo` | Undo a reversible operation |
+| `:set key value` | Change session settings |
 
-Không nhất thiết phải triển khai tất cả. Lệnh cần thiết phụ thuộc vào use case. Ví dụ, REPL chỉ dùng để tính biểu thức có thể không cần load/save workspace; REPL cho DSL cấu hình có thể cần inspect model, validate và export.
+Not all commands are necessary. Required commands depend on the use case. For instance, an expression-evaluation REPL may not need workspace load/save; a configuration DSL REPL may need model inspection, validation, and export.
 
-## 12. Hiển thị kết quả theo kiểu dữ liệu
+## 12. Rendering Results by Data Type
 
-Kết quả REPL cần dễ đọc và không làm terminal quá tải.
+REPL output should be readable without flooding the terminal.
 
-Các kiểu hiển thị thường gặp:
+Common display styles:
 
-- Số và boolean: hiển thị giá trị trực tiếp.
-- Chuỗi: có thể hiển thị dấu quote để phân biệt với text thường.
-- List: hiển thị số phần tử và một số phần tử đầu.
-- Map/object: hiển thị tên trường và giá trị.
-- Domain object: hiển thị dạng rút gọn với định danh chính.
-- Diagnostic: mã lỗi, vị trí, severity và thông điệp.
-- Future/async result: hiển thị trạng thái đang chạy hoặc kết quả khi hoàn tất.
+- Numbers and booleans: display values directly.
+- Strings: display with quotes to distinguish them from plain text.
+- Lists: show item count and the first few elements.
+- Maps/objects: show field names and values.
+- Domain objects: show a compact form with primary identifiers.
+- Diagnostics: error code, location, severity, and message.
+- Futures/async results: show running status or the value once completed.
 
-Ví dụ:
+For example:
 
 ~~~text
 dsl> services()
@@ -336,13 +336,13 @@ dsl> services()
 2 items
 ~~~
 
-Với dữ liệu lớn, renderer nên có giới hạn số dòng hoặc độ sâu. Người dùng có thể gọi lệnh inspect hoặc show để xem chi tiết. Không nên in toàn bộ object graph nếu nó có vòng tham chiếu hoặc chứa dữ liệu nhạy cảm.
+For large datasets, the renderer should cap line count or depth. Users can invoke an `inspect` or `show` command for details. Avoid printing an entire object graph if it contains cycles or sensitive data.
 
-## 13. Diagnostics trong REPL
+## 13. Diagnostics in the REPL
 
-Thông báo lỗi nên cho biết người dùng cần sửa gì và ở đâu. Vì input có thể gồm nhiều dòng, REPL nên hiển thị line/column tương đối với đoạn nhập hiện tại.
+Error messages should tell the user what to fix and where. Because inputs can span multiple lines, the REPL should report line/column coordinates relative to the current input block.
 
-Ví dụ:
+For example:
 
 ~~~text
 dsl> service "catalog" {
@@ -354,49 +354,49 @@ Expected an expression after '='.
                ^
 ~~~
 
-Các nhóm lỗi nên được phân biệt:
+Error categories to distinguish:
 
-- Lexical error: ký tự hoặc escape không hợp lệ.
-- Syntax error: cấu trúc không khớp grammar.
-- Incomplete input: cần thêm dòng.
-- Name resolution error: tên chưa được khai báo.
-- Type error: kiểu không tương thích.
-- Domain validation error: vi phạm bất biến miền.
-- Runtime error: lỗi khi đánh giá.
-- Permission/policy error: thao tác không được phép.
+- Lexical error: invalid character or escape.
+- Syntax error: structure does not match grammar.
+- Incomplete input: more lines needed.
+- Name resolution error: undeclared name.
+- Type error: incompatible types.
+- Domain validation error: domain invariant violated.
+- Runtime error: error during evaluation.
+- Permission/policy error: disallowed operation.
 
-Nếu REPL chạy trong workspace, diagnostics có thể chứa cả vị trí input tạm và vị trí file được load. Renderer cần phân biệt hai nguồn để người dùng không nhầm line 2 của prompt với line 2 của tệp.
+If the REPL runs inside a workspace, diagnostics may refer to both temporary input positions and loaded file positions. The renderer must separate both sources so users do not confuse prompt line 2 with file line 2.
 
-## 14. History và điều hướng dòng
+## 14. History and Line Navigation
 
-History lưu những lệnh đã nhập để người dùng có thể gọi lại bằng phím mũi tên hoặc lệnh history. Một history hữu ích cần quyết định:
+History stores previously entered commands so users can recall them with arrow keys or a history command. A useful history system must decide:
 
-- Có lưu input lỗi không.
-- Có lưu input nhiều dòng thành một entry không.
-- Có loại bỏ lệnh nhạy cảm không.
-- Lịch sử được lưu trong bộ nhớ hay trên đĩa.
-- Có giới hạn số entry không.
-- Có tách history theo project hoặc user không.
+- Whether erroneous inputs are saved.
+- Whether multi-line inputs are saved as one entry.
+- Whether sensitive commands are excluded.
+- Whether history is stored in memory or on disk.
+- Whether entry count is bounded.
+- Whether history is separated per project or user.
 
-Không nên lưu password, token, secret hoặc dữ liệu nhạy cảm vào history. Nếu DSL có lệnh nhập credential, cần dùng prompt bảo mật hoặc cơ chế secret store thay vì ghi nội dung vào file lịch sử.
+Never save passwords, tokens, secrets, or sensitive data in history. If the DSL has credential-entry commands, use secure prompts or a secret store instead of writing them to a history file.
 
-Input nhiều dòng nên được lưu thành một entry hoàn chỉnh, không phải từng dòng rời rạc, để khi gọi lại không làm sai cấu trúc.
+Multi-line inputs should be stored as a single complete entry rather than fragmented lines so recalling them preserves structure.
 
-## 15. Tab completion và gợi ý ngữ cảnh
+## 15. Tab Completion and Context Suggestions
 
-Completion giúp người dùng khám phá DSL mà không cần nhớ mọi tên. REPL có thể gợi ý:
+Completion helps users explore the DSL without memorizing every name. A REPL can suggest:
 
-- Từ khóa hợp lệ tại vị trí hiện tại.
-- Tên biến và hàm trong session.
-- Thuộc tính của object miền.
-- Tên module hoặc namespace đã import.
-- Meta-command.
-- Đường dẫn file sau lệnh load.
-- Giá trị enum hoặc option hợp lệ.
+- Valid keywords at the current cursor position.
+- Variables and functions in the session.
+- Properties of domain objects.
+- Imported module or namespace names.
+- Meta-commands.
+- File paths after a load command.
+- Valid enum values or options.
 
-Completion cần dùng parser hoặc context analyzer để biết vị trí hiện tại đang mong đợi loại token nào. Một danh sách từ khóa tĩnh có thể gợi ý sai trong chuỗi, comment hoặc biểu thức con.
+Completion must use the parser or context analyzer to know what token kinds are expected at the current position. A static keyword list can misfire inside strings, comments, or subexpressions.
 
-Ví dụ:
+For example:
 
 ~~~text
 dsl> service "catalog" {
@@ -404,65 +404,65 @@ dsl> service "catalog" {
 replicas
 ~~~
 
-Với tên miền, cần tôn trọng scope và visibility. Không nên gợi ý secret hoặc tài nguyên mà người dùng không có quyền truy cập.
+For domain names, respect scope and visibility. Do not suggest secrets or resources the user lacks permission to access.
 
-## 16. History, completion và input terminal
+## 16. History, Completion, and Terminal Input
 
-Terminal có thể hỗ trợ line editing, history, completion và signal như Ctrl+C. Một số runtime Java dùng thư viện terminal như JLine để có các khả năng này. Nếu không dùng thư viện, có thể triển khai reader cơ bản nhưng cần hiểu rằng console chuẩn của Java không cung cấp đầy đủ trải nghiệm tương tác trên mọi terminal.
+Terminals can support line editing, history, completion, and signals like Ctrl+C. Some Java runtimes use terminal libraries like JLine for these features. Without a library, a basic reader can be built, though standard Java consoles do not provide a full interactive experience across all terminals.
 
-Các yếu tố cần xem xét:
+Factors to consider:
 
-- Terminal hỗ trợ ANSI color hay không.
-- Môi trường không tương tác như CI hoặc pipe.
-- Windows Terminal, PowerShell và Unix shell.
-- Unicode và độ rộng ký tự hiển thị.
-- Paste nhiều dòng.
-- Ctrl+C và Ctrl+D hoặc EOF.
-- Resize terminal.
+- Whether the terminal supports ANSI colors.
+- Non-interactive environments like CI or pipes.
+- Windows Terminal, PowerShell, and Unix shells.
+- Unicode and display character widths.
+- Multi-line pasting.
+- Ctrl+C and Ctrl+D or EOF.
+- Terminal resizing.
 - Input redirection.
 
-Nếu stdin không phải terminal tương tác, REPL có thể chuyển sang chế độ batch hoặc báo rằng interactive mode không khả dụng. Không nên in prompt vào output khi dữ liệu đang được pipe qua công cụ khác.
+If stdin is not an interactive terminal, the REPL can switch to batch mode or report that interactive mode is unavailable. Do not print prompts into output when data is being piped to another tool.
 
-## 17. Tác dụng phụ và transaction trong session
+## 17. Side Effects and Transactions in Sessions
 
-Không phải mọi câu lệnh đều chỉ tính toán một giá trị. Một DSL có thể cho phép:
+Not every statement merely computes a value. A DSL may allow:
 
-- Tạo hoặc sửa đối tượng miền.
-- Ghi file.
-- Gọi API.
-- Khởi chạy tác vụ.
-- Triển khai tài nguyên.
-- Gửi thông điệp hoặc phát event.
+- Creating or modifying domain objects.
+- Writing files.
+- Calling APIs.
+- Launching jobs.
+- Provisioning resources.
+- Sending messages or emitting events.
 
-REPL nên phân loại thao tác theo mức tác động. Có thể cung cấp môi trường mặc định an toàn, trong đó thao tác bên ngoài bị mô phỏng hoặc cần xác nhận.
+The REPL should categorize operations by impact level. It can provide a safe default environment in which external operations are simulated or require confirmation.
 
-Với các thay đổi chỉ nằm trong session, có thể dùng transaction:
+For changes confined to the session, transactions can be used:
 
-1. Bắt đầu một evaluation context tạm.
-2. Thực hiện các thay đổi trên bản sao hoặc transaction.
-3. Nếu thành công, commit vào session.
-4. Nếu lỗi, rollback thay đổi của câu lệnh.
+1. Start a temporary evaluation context.
+2. Perform changes on a copy or transaction.
+3. If successful, commit to the session.
+4. On error, roll back the statement's changes.
 
-Cần phân biệt rollback trạng thái bộ nhớ với rollback tác dụng ngoài. Một API call hoặc email đã gửi thường không thể hoàn tác chỉ bằng cách khôi phục biến session. Vì vậy, các thao tác không thể đảo ngược cần được kiểm soát riêng.
+Distinguish rolling back in-memory state from rolling back external side effects. An API call or sent email usually cannot be undone just by restoring session variables. Therefore, irreversible operations must be governed separately.
 
-## 18. Undo và lịch sử thay đổi
+## 18. Undo and Change History
 
-Undo có thể hữu ích khi REPL cho phép cập nhật mô hình. Một cách triển khai là lưu snapshot trước mỗi command hoặc lưu command log có khả năng đảo ngược.
+Undo can be helpful when the REPL allows mutating a model. One implementation saves a snapshot before each command or maintains a log of reversible commands.
 
-Các chiến lược:
+Strategies:
 
-- **Snapshot:** lưu bản sao environment trước thao tác.
-- **Command undo:** mỗi command cung cấp hành động đảo ngược.
-- **Transaction log:** ghi các thay đổi và trạng thái commit.
-- **Persistent data structure:** tạo phiên bản environment mới mà không sửa phiên bản cũ.
+- **Snapshot:** save a copy of the environment before each action.
+- **Command undo:** each command provides an inverse action.
+- **Transaction log:** record changes and commit states.
+- **Persistent data structures:** create a new version of the environment without mutating the old one.
 
-Snapshot dễ hiểu nhưng có thể tốn bộ nhớ nếu mô hình lớn. Command undo tiết kiệm hơn nhưng mỗi thao tác cần định nghĩa inverse chính xác. Không phải hành động nào cũng đảo ngược được, nhất là khi gọi hệ thống bên ngoài.
+Snapshots are straightforward but can consume significant memory for large models. Command undo is leaner but requires an exact inverse for every operation. Not all actions are reversible, especially external system calls.
 
-Nếu không thể undo một lệnh, REPL cần nói rõ thay vì giả vờ đã hoàn tác. Có thể cung cấp undo chỉ cho nhóm thao tác được hỗ trợ.
+If a command cannot be undone, the REPL must say so explicitly rather than pretending it reverted. Undo can be offered solely for supported operations.
 
-## 19. Load và save trong REPL
+## 19. Load and Save in the REPL
 
-Một REPL cho DSL có thể cho phép nạp tệp vào session:
+A DSL REPL can allow loading files into the session:
 
 ~~~text
 dsl> :load config/dev.dsl
@@ -471,22 +471,22 @@ dsl> :validate
 No errors.
 ~~~
 
-Lệnh load cần xác định nội dung được nạp vào scope nào, có ghi đè khai báo hiện có không và xử lý import như thế nào. Nếu file có lỗi, session có thể từ chối toàn bộ, nạp phần hợp lệ trong chế độ preview hoặc tạo workspace tạm. Policy phải rõ.
+The load command must specify which scope receives the contents, whether existing declarations are overwritten, and how imports are resolved. If a file has errors, the session can reject the whole file, load valid parts in preview mode, or create a temporary workspace. The policy must be clear.
 
-Lệnh save có thể ghi session model thành DSL hoặc định dạng khác:
+A save command can write the session model to DSL or another format:
 
 ~~~text
 dsl> :save session.dsl
 Wrote session.dsl
 ~~~
 
-Trước khi ghi, cần kiểm chứng mô hình, xác nhận đường dẫn và bảo vệ tệp hiện có. Nếu serializer không thể biểu diễn một phần trạng thái session, phải báo lỗi thay vì bỏ dữ liệu âm thầm.
+Before writing, validate the model, verify paths, and protect existing files. If the serializer cannot represent part of the session state, report an error instead of dropping data silently.
 
-## 20. Context workspace và import module
+## 20. Workspace Context and Module Imports
 
-Một REPL có thể hoạt động độc lập hoặc gắn với workspace. Trong workspace mode, nó có thể dùng cùng module resolution, schema và symbol index với project.
+A REPL can run standalone or attached to a workspace. In workspace mode, it can share module resolution, schemas, and symbol indexes with the project.
 
-Ví dụ:
+For example:
 
 ~~~text
 dsl> :workspace open ./sample-project
@@ -496,42 +496,42 @@ dsl> service "catalog"
 Service(name="catalog", replicas=3)
 ~~~
 
-Workspace context cần được tách khỏi session-local declarations. Một biến tạm không nên được ghi vào module nguồn trừ khi người dùng thực hiện thao tác save hoặc export rõ ràng.
+Workspace context should remain separate from session-local declarations. Temporary variables should not be written into source modules unless the user runs an explicit save or export action.
 
-Nếu workspace thay đổi từ bên ngoài trong lúc REPL mở, cần cập nhật index và xác định các giá trị session nào còn hợp lệ. Có thể giữ snapshot workspace cho phiên hiện tại hoặc refresh theo lệnh tường minh.
+If the workspace changes externally while the REPL is open, update indexes and determine which session values remain valid. You can keep a workspace snapshot for the current session or refresh on an explicit command.
 
-## 21. Bảo mật và sandbox
+## 21. Security and Sandboxing
 
-REPL có thể là giao diện rất mạnh vì nó cho phép thực thi biểu thức tùy ý trong môi trường. Nếu DSL có file I/O, network, process execution, reflection hoặc plugin, người dùng có thể gây tác động lớn.
+A REPL can be a powerful interface because it evaluates arbitrary expressions within an environment. If the DSL allows file I/O, networking, process execution, reflection, or plugins, users can exert major impact.
 
-Các biện pháp cần cân nhắc:
+Measures to consider:
 
-- Chạy trong sandbox hoặc process cô lập khi input không tin cậy.
-- Chỉ cấp các capability cần thiết.
-- Mặc định tắt thao tác phá hủy hoặc yêu cầu xác nhận.
-- Giới hạn thời gian thực thi và số bước.
-- Giới hạn bộ nhớ, kích thước output và độ sâu đệ quy.
-- Hạn chế truy cập file theo workspace root.
-- Kiểm soát network và external process.
-- Không hiển thị hoặc lưu secret trong output/history.
-- Kiểm tra quyền ở runtime cho mỗi hành động.
-- Có cơ chế hủy lệnh đang chạy.
+- Run inside a sandbox or isolated process for untrusted inputs.
+- Grant only necessary capabilities.
+- Disable destructive actions by default or require confirmation.
+- Limit execution time and step counts.
+- Limit memory, output size, and recursion depth.
+- Restrict file access to the workspace root.
+- Control network and external process access.
+- Never display or save secrets in output/history.
+- Check runtime permissions for every action.
+- Provide a cancellation mechanism for running commands.
 
-Một DSL an toàn về cú pháp không tự động an toàn khi thực thi. Validation tĩnh không thay thế sandbox hoặc kiểm soát quyền. Nếu REPL kết nối môi trường production, cần tách rõ read-only inspection và các thao tác thay đổi trạng thái.
+A syntactically safe DSL is not automatically safe at runtime. Static validation does not replace sandboxing or authorization checks. If a REPL connects to a production environment, clearly separate read-only inspection from state-mutating actions.
 
-## 22. Timeout, cancellation và lệnh chạy lâu
+## 22. Timeouts, Cancellation, and Long-Running Commands
 
-Một biểu thức có thể chạy vô hạn, gọi API chậm hoặc chờ một tác vụ không hoàn tất. REPL cần có cơ chế giới hạn:
+An expression may loop infinitely, call a slow API, or wait on an incomplete task. The REPL needs limiting mechanisms:
 
-- Timeout theo command.
-- Cancellation token.
-- Giới hạn số bước evaluator.
-- Giới hạn đệ quy hoặc độ sâu.
-- Giới hạn output.
-- Giới hạn số tác vụ song song.
-- Hiển thị trạng thái đang chạy.
+- Per-command timeouts.
+- Cancellation tokens.
+- Evaluator step limits.
+- Recursion or depth limits.
+- Output limits.
+- Concurrency limits on tasks.
+- Running status indicators.
 
-Ví dụ:
+For example:
 
 ~~~text
 dsl> deploy "production"
@@ -539,20 +539,20 @@ Running... (Ctrl+C to cancel)
 Deployment cancelled.
 ~~~
 
-Cancellation chỉ có tác dụng nếu evaluator và các dịch vụ được gọi hỗ trợ hủy hợp tác. Nếu thao tác bên ngoài đã commit, việc hủy client không đảm bảo hành động đó được đảo ngược.
+Cancellation only works if the evaluator and invoked services support cooperative cancellation. If an external operation has already committed, cancelling on the client does not guarantee the action is rolled back.
 
-## 23. REPL cho DSL khai báo và DSL mệnh lệnh
+## 23. REPLs for Declarative vs. Imperative DSLs
 
-DSL khai báo thường mô tả trạng thái mong muốn thay vì yêu cầu từng bước thực thi. REPL cho loại DSL này có thể:
+Declarative DSLs typically describe desired state rather than step-by-step execution. A REPL for this kind of DSL can:
 
-- Nhận fragment khai báo.
-- Ghép fragment vào mô hình tạm.
-- Validate toàn mô hình.
-- Hiển thị diff hoặc kế hoạch áp dụng.
-- Chạy mô phỏng.
-- Export cấu hình.
+- Accept declarative fragments.
+- Merge fragments into a temporary model.
+- Validate the whole model.
+- Display a diff or execution plan.
+- Run a simulation.
+- Export configurations.
 
-Ví dụ:
+For example:
 
 ~~~text
 dsl> service "catalog" { replicas = 3 }
@@ -563,13 +563,13 @@ dsl> :validate
 No errors.
 ~~~
 
-DSL mệnh lệnh có thể đánh giá từng biểu thức hoặc câu lệnh tuần tự. REPL cần duy trì biến và trạng thái thực thi, đồng thời xác định semantics của lỗi giữa chuỗi lệnh.
+Imperative DSLs can evaluate individual expressions or sequential statements. The REPL needs to maintain variables and execution state while defining error semantics within command sequences.
 
-Với DSL khai báo, việc đánh giá một fragment riêng lẻ có thể không đủ vì quy tắc miền phụ thuộc toàn mô hình. Khi đó, mỗi lần nhập có thể cập nhật model tạm rồi validate toàn bộ.
+For declarative DSLs, evaluating an isolated fragment may be insufficient because domain rules depend on the entire model. Each entry can update the temporary model and revalidate the whole.
 
-## 24. REPL và kiểu dữ liệu
+## 24. REPLs and Data Types
 
-Một REPL hữu ích có thể cung cấp lệnh xem kiểu hoặc giá trị suy luận:
+A helpful REPL can provide commands to inspect inferred types or values:
 
 ~~~text
 dsl> let timeout = 30s
@@ -580,20 +580,20 @@ dsl> timeout + 5s
 35s
 ~~~
 
-Type inspection giúp người dùng hiểu literal, overload, generic hoặc kiểu miền. Nếu DSL hỗ trợ type inference, REPL có thể hiển thị kiểu suy luận cùng nguồn gốc:
+Type inspection helps users understand literals, overloads, generics, and domain types. If the DSL supports type inference, the REPL can show the inferred type along with its provenance:
 
 ~~~text
 dsl> [1, 2, 3]
 List<Integer>
 ~~~
 
-Kết quả type nên dùng cùng type checker với compiler. Nếu REPL tự suy luận theo một bộ quy tắc khác, người dùng sẽ gặp hành vi không nhất quán giữa thử nghiệm và build.
+Type results should use the same type checker as the compiler. If the REPL infers types with a separate set of rules, users will encounter inconsistent behavior between experiments and builds.
 
-## 25. REPL và hàm built-in
+## 25. REPLs and Built-In Functions
 
-DSL có thể cung cấp built-in functions cho xử lý chuỗi, số, ngày giờ, collection hoặc mô hình miền.
+DSLs can offer built-in functions for strings, numbers, dates/times, collections, or domain models.
 
-Ví dụ:
+For example:
 
 ~~~text
 dsl> length("catalog")
@@ -604,38 +604,38 @@ dsl> now()
 2026-11-15T...
 ~~~
 
-Các hàm phụ thuộc thời gian, random hoặc môi trường có thể làm kết quả không deterministic. Cần xác định chúng có được phép trong cấu hình tĩnh hay chỉ dùng trong REPL/runtime. Nếu build cần tái lập, hàm đọc thời gian hiện tại có thể cần clock được inject thay vì truy cập trực tiếp system clock.
+Functions depending on time, randomness, or environment can make outputs non-deterministic. Clarify whether they are allowed in static configurations or restricted to REPL/runtime. If builds need reproducibility, time-reading functions may require an injected clock instead of reading the system clock directly.
 
-## 26. Tích hợp REPL với Language Server và IDE
+## 26. Integrating the REPL with Language Servers and IDEs
 
-REPL có thể chạy độc lập trong terminal hoặc tích hợp vào IDE như một console. Khi tích hợp, nó có thể dùng language server để cung cấp:
+A REPL can run standalone in a terminal or inside an IDE as a console. When integrated, it can leverage the language server to provide:
 
-- Completion và hover trong dòng đang nhập.
+- Completion and hover on the input line.
 - Syntax highlighting.
-- Diagnostics trước khi chạy.
-- Hiển thị kiểu suy luận.
-- Điều hướng đến khai báo.
-- Chạy selection hoặc expression từ editor.
-- Chuyển diagnostics runtime về source span.
+- Diagnostics before running.
+- Inferred type display.
+- Navigation to declarations.
+- Running a selection or expression from the editor.
+- Mapping runtime diagnostics back to source spans.
 
-Console và editor cần chia sẻ cùng định nghĩa language version, schema, module path và position encoding. Tuy nhiên, session state của REPL thường khác workspace state của editor. Một biến khai báo trong console có thể không tồn tại trong tệp và ngược lại.
+The console and editor must share the same language version, schemas, module paths, and position encoding. However, the REPL's session state usually differs from the editor's workspace state. A variable declared in the console may not exist in a file, and vice versa.
 
-Nếu REPL dùng chung language server, cần xác định một virtual document URI cho input tạm hoặc một session context riêng. Không nên giả vờ input console là một file thật nếu điều đó làm file watcher hoặc workspace index xử lý sai.
+If the REPL shares the language server, assign a virtual document URI for temporary input or a separate session context. Do not pretend console input is a real file if doing so misleads file watchers or workspace indexes.
 
-## 27. Ghi log và khả năng quan sát
+## 27. Logging and Observability
 
-REPL có thể ghi lại:
+A REPL can record:
 
-- Thời điểm bắt đầu/kết thúc command.
-- Loại command và thời gian đánh giá.
-- Mã lỗi hoặc kết quả.
-- Session ID và workspace revision.
-- Cancellation và timeout.
-- Tài nguyên sử dụng ở mức tổng hợp.
+- Command start/end timestamps.
+- Command types and evaluation duration.
+- Error codes or outcomes.
+- Session ID and workspace revision.
+- Cancellations and timeouts.
+- Aggregate resource usage.
 
-Không nên ghi toàn bộ input mặc định nếu input có thể chứa secret hoặc dữ liệu riêng tư. Nếu cần audit, nên có policy rõ về nội dung nào được lưu, ai có quyền xem và thời gian lưu.
+Do not log full inputs by default if inputs may contain secrets or private data. If auditing is required, establish clear policies on what is stored, who can access it, and retention periods.
 
-Một command có thể hiển thị thời gian:
+A command can display timing:
 
 ~~~text
 dsl> :time 2 + 3
@@ -643,11 +643,11 @@ dsl> :time 2 + 3
 Completed in 0.4 ms
 ~~~
 
-Thông tin thời gian có thể hữu ích khi khám phá hiệu năng, nhưng không nên xem số đo của một lần chạy đơn lẻ là benchmark đáng tin cậy. JIT, cache và hoạt động nền có thể ảnh hưởng kết quả.
+Timing info can be helpful when exploring performance, though single-run measurements should not be treated as reliable benchmarks. JIT compilation, caches, and background activity can affect results.
 
-## 28. Ví dụ triển khai vòng lặp REPL bằng Java
+## 28. Example REPL Loop Implementation in Java
 
-Một vòng lặp đơn giản có thể dùng BufferedReader và một interface evaluator:
+A simple loop can use `BufferedReader` and an evaluator interface:
 
 ~~~java
 interface Evaluator {
@@ -719,20 +719,20 @@ final class Repl {
 }
 ~~~
 
-Đây là ví dụ kiến trúc giản lược. Một evaluator thực tế cần phân biệt incomplete input với invalid input; nếu invalid, REPL thường phải hiển thị diagnostics và reset buffer thay vì tiếp tục tích lũy vô hạn. Lệnh meta-command cũng cần được phân tích trước hoặc qua một parser riêng. Ngoài ra, code production cần xử lý Ctrl+C, history, completion, encoding và cancellation.
+This is a simplified architectural example. A production evaluator must distinguish incomplete input from invalid input; when invalid, the REPL typically renders diagnostics and resets the buffer rather than accumulating indefinitely. Meta-commands must also be parsed beforehand or handled via a dedicated parser. Production code must also address Ctrl+C, history, completion, encoding, and cancellation.
 
-## 29. Tách parser khỏi evaluator
+## 29. Separating the Parser from the Evaluator
 
-Parser nên trả AST hoặc trạng thái parse, không nên tự thực thi câu lệnh trong lúc nhận token. Tách biệt giúp REPL:
+The parser should return an AST or parse status rather than executing statements while consuming tokens. Separating them enables the REPL to:
 
-- Kiểm tra cú pháp trước khi chạy.
-- Hiển thị AST hoặc kiểu suy luận.
-- Tạo preview.
-- Từ chối lệnh theo execution policy.
-- Dùng cùng parser cho file và REPL.
-- Thực hiện transaction hoặc rollback quanh evaluator.
+- Check syntax before running.
+- Display ASTs or inferred types.
+- Generate previews.
+- Reject commands per execution policy.
+- Share the same parser for files and the REPL.
+- Wrap evaluation in transactions or rollbacks.
 
-Một pipeline có thể là:
+A pipeline can look like:
 
 ~~~text
 Input
@@ -746,87 +746,87 @@ Input
   -> Result renderer
 ~~~
 
-Nếu DSL hỗ trợ meta-command, controller có thể nhận diện chúng trước pipeline ngôn ngữ. Tuy nhiên, lệnh xem kiểu có thể cần parse phần biểu thức phía sau bằng parser DSL để dùng đúng grammar.
+If the DSL supports meta-commands, the controller can recognize them prior to the language pipeline. However, a type inspection command may need to parse the trailing expression with the DSL parser so it follows the exact grammar.
 
-## 30. Kiểm thử REPL
+## 30. Testing a REPL
 
-Kiểm thử REPL cần bao gồm vòng lặp, session state, parser và tương tác terminal ở mức phù hợp.
+Testing a REPL should cover the loop, session state, parser, and terminal interactions at appropriate levels.
 
-### 30.1. Kiểm thử chu trình cơ bản
+### 30.1. Testing the Basic Cycle
 
-- Nhập một biểu thức hợp lệ và nhận kết quả.
-- Nhập nhiều biểu thức liên tiếp.
-- Nhập câu lệnh khai báo rồi dùng biến ở câu lệnh sau.
-- Thoát bằng lệnh quit hoặc EOF.
-- Lỗi một câu lệnh không làm dừng toàn bộ REPL.
+- Enter a valid expression and receive the result.
+- Enter multiple expressions consecutively.
+- Enter a declaration and use the variable in a subsequent command.
+- Exit via quit command or EOF.
+- Errors in one statement do not terminate the whole REPL.
 
-### 30.2. Kiểm thử input nhiều dòng
+### 30.2. Testing Multi-Line Input
 
-- Block mở và đóng qua nhiều dòng.
-- Chuỗi nhiều dòng.
-- Comment có delimiter.
-- Input incomplete rồi tiếp tục.
-- Input invalid và reset buffer.
-- Hủy input bằng phím điều khiển.
+- Blocks opened and closed across multiple lines.
+- Multi-line strings.
+- Comments containing delimiters.
+- Incomplete input followed by continuation.
+- Invalid input and buffer reset.
+- Aborting input via control keys.
 
-### 30.3. Kiểm thử session
+### 30.3. Testing Sessions
 
-- Biến tồn tại qua nhiều lệnh.
-- Scope cục bộ kết thúc đúng.
-- Khai báo trùng theo policy.
-- Reset xóa đúng trạng thái.
-- Import module và workspace context hoạt động đúng.
-- Lỗi evaluation không để lại trạng thái dở dang nếu transaction được yêu cầu.
+- Variables persist across commands.
+- Local scopes end properly.
+- Duplicate declarations follow policy.
+- Reset clears state correctly.
+- Module imports and workspace context work properly.
+- Evaluation errors leave no partial state if transactions are required.
 
-### 30.4. Kiểm thử output và diagnostics
+### 30.4. Testing Output and Diagnostics
 
-- Giá trị số, chuỗi, list và object.
-- Lỗi syntax, name, type và runtime.
-- Vị trí dòng/cột nhiều dòng.
-- Output lớn được giới hạn.
-- Secret không xuất hiện trong history hoặc log.
+- Numbers, strings, lists, and objects.
+- Syntax, name, type, and runtime errors.
+- Multi-line row/column positions.
+- Large outputs are bounded.
+- Secrets never appear in history or logs.
 
-### 30.5. Kiểm thử an toàn
+### 30.5. Safety Testing
 
-- Lệnh vượt timeout.
+- Commands exceeding timeout.
 - Cancellation.
-- Truy cập file ngoài workspace.
-- Network hoặc process execution bị policy chặn.
-- Output và memory limit.
-- Nhiều session không chia sẻ trạng thái ngoài ý muốn.
+- File access outside the workspace.
+- Network or process execution blocked by policy.
+- Output and memory limits.
+- Multiple sessions do not inadvertently share state.
 
-## 31. Quy trình xây dựng REPL cho DSL
+## 31. Process for Building a DSL REPL
 
-Có thể triển khai theo trình tự:
+Implementation can proceed in order:
 
-1. **Xác định use case:** REPL để học cú pháp, tính biểu thức, khám phá model hay thao tác workspace.
-2. **Tái sử dụng frontend:** dùng lexer, parser, type checker và diagnostics của DSL.
-3. **Định nghĩa input model:** expression, statement, declaration và meta-command.
-4. **Xử lý incomplete input:** parser phải cho biết khi nào cần dòng tiếp theo.
-5. **Thiết kế Session:** quản lý scope, biến, import và trạng thái tạm.
-6. **Xây evaluator:** tách đánh giá khỏi parser và kiểm soát side effect.
-7. **Thiết kế renderer:** hiển thị giá trị, lỗi, kiểu và object miền dễ đọc.
-8. **Thêm history/completion:** dùng context parser và tránh lưu secret.
-9. **Quản lý lệnh chạy lâu:** timeout, cancellation và giới hạn tài nguyên.
-10. **Xác định policy:** sandbox, quyền file/network và thao tác cần xác nhận.
-11. **Tích hợp workspace/IDE:** đồng bộ language version và source locations.
-12. **Kiểm thử lifecycle:** lỗi, multiline, reset, concurrency và trạng thái session.
+1. **Define use cases:** whether the REPL is for learning syntax, evaluating expressions, exploring models, or manipulating workspaces.
+2. **Reuse the frontend:** use the DSL's lexer, parser, type checker, and diagnostics.
+3. **Define the input model:** expressions, statements, declarations, and meta-commands.
+4. **Handle incomplete input:** the parser must report when another line is needed.
+5. **Design Session:** manage scopes, variables, imports, and temporary state.
+6. **Build the evaluator:** separate evaluation from parsing and control side effects.
+7. **Design the renderer:** display values, errors, types, and domain objects legibly.
+8. **Add history/completion:** use context-aware parsing and avoid saving secrets.
+9. **Manage long-running commands:** timeouts, cancellation, and resource limits.
+10. **Define policies:** sandboxing, file/network permissions, and actions requiring confirmation.
+11. **Integrate workspace/IDE:** synchronize language versions and source locations.
+12. **Test the lifecycle:** errors, multi-line input, reset, concurrency, and session state.
 
-## 32. Nguyên tắc thiết kế
+## 32. Design Principles
 
-- **Dùng chung frontend với compiler:** tránh khác biệt grammar giữa REPL và file.
-- **Phân biệt incomplete và invalid:** cho phép nhập block nhiều dòng tự nhiên.
-- **Giữ session state có chủ đích:** xác định scope và thời gian tồn tại của khai báo.
-- **Tách meta-command khỏi grammar:** tránh xung đột cú pháp và xử lý lệnh rõ ràng.
-- **Tách parse khỏi evaluate:** có thể kiểm tra, preview và áp dụng policy trước khi chạy.
-- **Bảo vệ trạng thái khi lỗi:** dùng transaction hoặc snapshot cho thay đổi có thể rollback.
-- **Hiển thị diagnostics theo nguồn:** phân biệt input tạm với file trong workspace.
-- **Giữ history an toàn:** không lưu secret và giới hạn dung lượng.
-- **Completion theo ngữ cảnh:** gợi ý tên và từ khóa hợp lệ tại vị trí hiện tại.
-- **Kiểm soát side effect:** read-only, simulation hoặc xác nhận trước hành động quan trọng.
-- **Giới hạn tài nguyên:** timeout, cancellation, memory và output limit.
-- **Tách session khỏi workspace:** biến tạm không tự động ghi vào dự án.
-- **Hỗ trợ phục hồi:** lỗi một lệnh không làm sập phiên.
-- **Kiểm thử như một công cụ tương tác:** bao gồm terminal, Unicode, multiline và nhiều phiên.
+- **Share the frontend with the compiler:** avoid grammar divergence between the REPL and files.
+- **Distinguish incomplete from invalid:** allow natural entry of multi-line blocks.
+- **Keep session state intentional:** define scope and lifetime for declarations.
+- **Separate meta-commands from grammar:** prevent syntactic conflicts and handle commands cleanly.
+- **Separate parsing from evaluation:** validate, preview, and enforce policies before running.
+- **Protect state on errors:** use transactions or snapshots for rollbackable changes.
+- **Report diagnostics by source:** separate temporary input from workspace files.
+- **Keep history secure:** never store secrets and bound storage size.
+- **Context-aware completion:** suggest names and keywords valid at the current position.
+- **Control side effects:** enforce read-only, simulation, or confirmation before critical actions.
+- **Limit resources:** enforce timeouts, cancellation, memory, and output caps.
+- **Isolate session from workspace:** temporary variables must not auto-write to project files.
+- **Support recovery:** an error in one command must not crash the session.
+- **Test as an interactive tool:** cover terminals, Unicode, multi-line input, and multiple sessions.
 
-REPL biến DSL thành một môi trường có thể khám phá và thử nghiệm từng bước. Khi vòng lặp đọc-phân tích-đánh giá-hiển thị được tổ chức rõ, parser nhận biết input chưa hoàn chỉnh, session quản lý trạng thái nhất quán và evaluator được giới hạn bởi policy phù hợp, người dùng có thể học cú pháp, kiểm tra mô hình và điều tra vấn đề nhanh chóng mà vẫn giữ được tính đúng đắn và an toàn của hệ thống.
+A REPL turns a DSL into an environment that can be explored and tested incrementally. When the read-parse-evaluate-print loop is cleanly organized, the parser recognizes incomplete input, sessions manage state consistently, and the evaluator is bounded by proper policies, users can learn syntax, inspect models, and investigate issues rapidly while preserving system correctness and safety.

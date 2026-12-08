@@ -1,71 +1,71 @@
-# Task Test và mối quan hệ với test, check, build trong Gradle
+# The Test Task and Its Relationship with test, check, and build in Gradle
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong một dự án Java dùng Gradle, lập trình viên thường chạy ba lệnh `./gradlew test`, `./gradlew check` và `./gradlew build`. Ba lệnh này liên quan chặt chẽ nhưng **không đồng nghĩa**. `test` là task thực thi bộ test được cấu hình; `check` là điểm tập hợp các hoạt động kiểm tra chất lượng; còn `build` là điểm tập hợp cả việc tạo artifact lẫn kiểm tra. Hiểu rõ sự khác biệt giúp tránh tình huống CI báo thành công khi chưa chạy test, hoặc tưởng rằng gọi `test` là đã đóng gói ứng dụng để phát hành.
+In a Java project using Gradle, developers often run three commands: `./gradlew test`, `./gradlew check`, and `./gradlew build`. These three commands are closely related, yet **not synonymous**. `test` is the task that executes the configured test suite; `check` is the aggregation point for quality verification activities; and `build` is the aggregation point for both artifact creation and verification. Understanding the difference helps avoid situations where CI reports success without running tests, or assuming that invoking `test` has already packaged the application for release.
 
-Bài thuộc nhóm **Kiểm thử** của chủ đề **Build Tool Gradle**. Ví dụ chính sử dụng **Gradle Kotlin DSL**, Java 17 và JUnit Jupiter (JUnit 5), có thể áp dụng tương tự khi dự án dùng Groovy DSL.
+This lesson belongs to the **Testing** group under the **Gradle Build Tool** topic. The primary examples use **Gradle Kotlin DSL**, Java 17, and JUnit Jupiter (JUnit 5), and can be applied similarly when a project uses Groovy DSL.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt task kiểu `Test` với task lifecycle `test`, `check`, `assemble`, `build`.
-2. Giải thích mặc định quan hệ `check -> test`, `build -> check + assemble` khi dùng Java plugin, và vì sao đây là **task dependencies**, không phải quy tắc thứ tự cố định giữa `assemble` và `check`.
-3. Tạo dự án Java 17 với JUnit 5, chạy `test`, `check`, `build` và kiểm tra test reports.
-4. Xác định `compileTestJava`, `processTestResources`, `testClasses` và classpath test nằm trong đường chạy task nào.
-5. Hiểu `Test.useJUnitPlatform()`, `testImplementation`, `testRuntimeOnly`, JUnit TestEngine và Launcher.
-6. Chạy một test class/method cụ thể bằng `--tests`, sử dụng test logging và lọc tags.
-7. Giải thích hành vi khi một test fail, test bị skip, task `UP-TO-DATE`, `FROM-CACHE`, `NO-SOURCE`, hoặc lệnh `-x test`.
-8. Tách compiler JVM, Gradle Daemon JVM và **forked JVM thực thi test**.
-9. Tích hợp một test suite bổ sung vào `check` bằng cấu hình rõ ràng, thay vì tưởng rằng Gradle tự gom mọi `Test` task.
-10. Thiết kế những lệnh phù hợp cho local development và CI, cùng cách chẩn đoán lỗi test.
+1. Distinguish a `Test`-type task from the lifecycle tasks `test`, `check`, `assemble`, and `build`.
+2. Explain the default relationships `check -> test` and `build -> check + assemble` when using the Java plugin, and why these are **task dependencies** rather than a fixed ordering rule between `assemble` and `check`.
+3. Create a Java 17 project with JUnit 5, run `test`, `check`, and `build`, and inspect test reports.
+4. Identify which task execution path includes `compileTestJava`, `processTestResources`, `testClasses`, and the test classpath.
+5. Understand `Test.useJUnitPlatform()`, `testImplementation`, `testRuntimeOnly`, JUnit TestEngine, and Launcher.
+6. Run a specific test class or method using `--tests`, use test logging, and filter tags.
+7. Explain the behavior when a test fails, a test is skipped, or a task is `UP-TO-DATE`, `FROM-CACHE`, `NO-SOURCE`, or excluded via `-x test`.
+8. Separate the compiler JVM, the Gradle Daemon JVM, and the **forked JVM executing tests**.
+9. Integrate an additional test suite into `check` using explicit configuration, rather than assuming Gradle automatically collects every `Test` task.
+10. Design appropriate commands for local development and CI, along with how to diagnose test failures.
 
-**Phạm vi:** Mô tả mặc định của Java plugin và Base plugin, cộng những cấu hình minh họa có chủ đích. Kết quả trong một dự án cụ thể có thể thay đổi do plugins khác, custom task dependencies, điều kiện skip, multi-project setup hoặc các tối ưu build cache.
+**Scope:** Describes the default behavior of the Java plugin and Base plugin, plus intentional illustrative configurations. Results in a specific project may vary due to other plugins, custom task dependencies, skip conditions, multi-project setups, or build cache optimizations.
 
-## 2. Phân biệt Test task và lifecycle task
+## 2. Distinguishing Test Tasks from Lifecycle Tasks
 
-Trong Gradle, một **task** là một đơn vị công việc thuộc task graph. Một task có thể có **actions** (biên dịch, chạy test, tạo JAR) hoặc chỉ đóng vai trò **lifecycle/aggregation**, tức kéo những task khác vào cùng graph bằng `dependsOn(...)`.
+In Gradle, a **task** is a unit of work belonging to the task graph. A task may have **actions** (compiling, running tests, building a JAR) or merely act as a **lifecycle/aggregation** task—pulling other tasks into the same graph via `dependsOn(...)`.
 
-| Task | Kiểu / vai trò | Chức năng khi dùng Java plugin |
+| Task | Type / Role | Function when using the Java plugin |
 | --- | --- | --- |
-| `compileJava` | `JavaCompile` | Biên dịch source Java production |
-| `processResources` | `ProcessResources`/`Copy` | Chép resources của source set main |
-| `classes` | Lifecycle | Chuẩn bị classes/resources main |
-| `jar` | `Jar` | Tạo JAR từ production outputs |
-| `compileTestJava` | `JavaCompile` | Biên dịch source Java của test |
-| `processTestResources` | Copy | Chuẩn bị resources test |
-| `testClasses` | Lifecycle | Chuẩn bị classes/resources test |
-| `test` | **`Test`** | Thực thi tests với framework/launcher và classpath đã cấu hình |
-| `check` | **Lifecycle** | Chạy các kiểm tra được gắn vào nó; mặc định Java plugin gắn `test` |
-| `assemble` | **Lifecycle** | Tạo artifacts; mặc định Java plugin gắn `jar` |
-| `build` | **Lifecycle** | Kết hợp `assemble` và `check` |
-| `clean` | `Delete` (do Base plugin) | Dọn build output, không tự chạy trước mọi build |
+| `compileJava` | `JavaCompile` | Compiles production Java sources |
+| `processResources` | `ProcessResources`/`Copy` | Copies resources of the `main` source set |
+| `classes` | Lifecycle | Prepares main classes/resources |
+| `jar` | `Jar` | Creates a JAR from production outputs |
+| `compileTestJava` | `JavaCompile` | Compiles test Java sources |
+| `processTestResources` | Copy | Prepares test resources |
+| `testClasses` | Lifecycle | Prepares test classes/resources |
+| `test` | **`Test`** | Executes tests with the configured framework/launcher and classpath |
+| `check` | **Lifecycle** | Runs verification tasks attached to it; by default the Java plugin attaches `test` |
+| `assemble` | **Lifecycle** | Produces artifacts; by default the Java plugin attaches `jar` |
+| `build` | **Lifecycle** | Combines `assemble` and `check` |
+| `clean` | `Delete` (from Base plugin) | Cleans build outputs; does not automatically run before every build |
 
-**Điểm mấu chốt:** `test` là một task thực thi có test classes, runtime classpath và kết quả kiểm thử. `check` và `build` thường **không tự chạy test logic bằng task action riêng**; chúng chọn các task phụ thuộc cần thực thi.
+**Key takeaway:** `test` is an executable task with test classes, a runtime classpath, and test results. `check` and `build` usually **do not run test logic via their own task actions**; they select dependent tasks to execute.
 
-Các lifecycle tasks `assemble`, `check`, `build` do Base plugin cung cấp và Java plugin bổ sung quan hệ mặc định. Với một project chỉ áp dụng Base plugin mà không có Java testing setup, không được giả định đã có task `test`.
+The lifecycle tasks `assemble`, `check`, and `build` are provided by the Base plugin, and the Java plugin adds default relationships. For a project that only applies the Base plugin without a Java testing setup, you must not assume a `test` task exists.
 
-### 2.1. Câu hỏi “chạy check có chạy test không?”
+### 2.1. Question: “Does running check run test?”
 
-**Có, theo mặc định khi áp dụng Java plugin**, vì Java plugin khai báo `check` phụ thuộc vào `test`. Tuy nhiên, test có thể không có source hoặc bị vô hiệu hóa, điều kiện thực thi có thể không thỏa, hay user đã loại task qua `-x test`.
+**Yes, by default when applying the Java plugin**, because the Java plugin declares `check` as depending on `test`. However, tests might have no sources or be disabled, execution conditions might not be satisfied, or the user might have excluded the task via `-x test`.
 
-Do đó, “`check` được thực thi” **không đồng nghĩa** chắc chắn đã có N bài test chạy. Muốn xác nhận chất lượng, cần đọc test reports, số lượng tests thực thi và chính sách CI.
+Therefore, “`check` was executed” **does not necessarily mean** N tests actually ran. To confirm quality, you need to inspect test reports, executed test counts, and CI policy.
 
-### 2.2. Câu hỏi “chạy build có chạy test không?”
+### 2.2. Question: “Does running build run test?”
 
-**Thông thường có**, vì `build` phụ thuộc `check` và `assemble`, còn `check` phụ thuộc `test`. Một test fail mặc định sẽ làm `test` fail và khiến `check`/`build` fail theo task graph.
+**Usually yes**, because `build` depends on `check` and `assemble`, and `check` depends on `test`. By default, a failing test causes `test` to fail and causes `check`/`build` to fail along the task graph.
 
-Nhưng một số plugin có thể sửa phụ thuộc, hoặc lệnh `./gradlew build -x test` cố ý loại test. Vì thế không thể lấy tên task `build` làm bảo đảm tuyệt đối nếu không kiểm tra graph và settings.
+However, some plugins may alter dependencies, or the command `./gradlew build -x test` intentionally excludes tests. Thus, you cannot treat the task name `build` as an absolute guarantee without checking the graph and settings.
 
-## 3. Task graph mặc định: test, check, assemble, build
+## 3. Default Task Graph: test, check, assemble, build
 
-Một hình dung tối giản cho một project có Java plugin:
+A minimal illustration for a project with the Java plugin:
 
 ~~~text
 :build                      (lifecycle)
   |
   +-- :assemble             (lifecycle)
   |     |
-  |     +-- :jar             (sinh JAR)
+  |     +-- :jar             (produces JAR)
   |           |
   |           +-- :classes
   |                 +-- :compileJava
@@ -73,48 +73,48 @@ Một hình dung tối giản cho một project có Java plugin:
   |
   +-- :check                (lifecycle)
         |
-        +-- :test           (task kiểu Test)
+        +-- :test           (Test-type task)
               |
               +-- :testClasses
               |     +-- :compileTestJava
               |     +-- :processTestResources
               |
-              +-- runtimeClasspath của test
-                    gồm production outputs, test classes
-                    và test dependencies
+              +-- test runtimeClasspath
+                    includes production outputs, test classes,
+                    and test dependencies
 ~~~
 
-Sơ đồ diễn giải **quan hệ phụ thuộc**, không phải lời hứa chính xác về danh sách task hoặc trình tự in log ở mọi Gradle version. Những task có `NO-SOURCE` có thể được đánh dấu tương ứng. Plugins tạo thêm compile/resource/verification/packaging tasks có thể làm graph lớn hơn.
+This diagram illustrates **dependency relationships**, not an exact promise of the task list or log printing order across all Gradle versions. Tasks with `NO-SOURCE` may be marked accordingly. Plugins that add compile/resource/verification/packaging tasks may make the graph larger.
 
-### 3.1. Các quy tắc quan trọng
+### 3.1. Important Rules
 
-- `test` cần **compiled test classes** và các artifacts trên test runtime classpath. Gradle tự xác định những producers của classpath cần chạy trước.
-- `check.dependsOn(test)` theo convention của Java plugin.
-- `assemble.dependsOn(jar)` theo convention của Java plugin.
-- `build.dependsOn(assemble, check)` theo Base plugin.
-- `build` không nhất thiết chạy `assemble` rồi **sau đó** mới chạy `check`. Nếu hai nhánh độc lập, Gradle có thể chọn thứ tự hoặc chạy song song theo task graph/`--parallel`/plugins.
-- Một task xuất hiện ở cả hai nhánh không bị thực thi hai lần trong cùng invocation chỉ vì có nhiều đường phụ thuộc đến nó.
+- `test` requires **compiled test classes** and the artifacts on the test runtime classpath. Gradle automatically determines which classpath producers must run first.
+- `check.dependsOn(test)` by Java plugin convention.
+- `assemble.dependsOn(jar)` by Java plugin convention.
+- `build.dependsOn(assemble, check)` by the Base plugin.
+- `build` does not necessarily run `assemble` and **then** `check`. If the two branches are independent, Gradle may choose the order or run them in parallel depending on the task graph, `--parallel`, and plugins.
+- A task appearing in both branches is not executed twice in the same invocation simply because multiple dependency paths lead to it.
 
-Không nhầm dấu `dependsOn` với `mustRunAfter`/`shouldRunAfter`: `dependsOn` **đưa task phụ thuộc vào graph**; `mustRunAfter` và `shouldRunAfter` chỉ định **thứ tự khi các task đã nằm trong graph**, không tự kéo task mới vào.
+Do not confuse `dependsOn` with `mustRunAfter`/`shouldRunAfter`: `dependsOn` **brings the dependent task into the graph**; `mustRunAfter` and `shouldRunAfter` only specify **ordering when the tasks are already in the graph**, without pulling new tasks in.
 
-### 3.2. Chạy mỗi lệnh thì điều gì xảy ra?
+### 3.2. What Happens When Running Each Command?
 
-| Lệnh | Công việc theo convention Java plugin | Không nên mặc định suy ra |
+| Command | Work by Java plugin convention | What should not be assumed by default |
 | --- | --- | --- |
-| `./gradlew test` | Biên dịch nguồn/test cần thiết và chạy `Test` task | Không nhất thiết tạo JAR cuối hoặc chạy mọi quality checks |
-| `./gradlew check` | Chạy `test` cùng các verification tasks gắn vào `check` | Không nhất thiết đóng gói JAR |
-| `./gradlew assemble` | Tạo artifacts như JAR | Không nhất thiết chạy tests |
-| `./gradlew build` | Tạo artifacts và chạy các verification tasks | Không bảo đảm mọi test suite ngoài mặc định đã được gắn vào `check` |
-| `./gradlew clean build` | Dọn output rồi dựng lại full build | Không làm cache/download biến mất hoàn toàn; cũng không thay kiểm tra test thực tế |
-| `./gradlew build -x test` | Chạy build nhưng **loại task test** | Không đủ điều kiện coi là bản build đã qua unit tests |
+| `./gradlew test` | Compiles required sources/tests and runs the `Test` task | Does not necessarily produce the final JAR or run all quality checks |
+| `./gradlew check` | Runs `test` along with verification tasks attached to `check` | Does not necessarily package the JAR |
+| `./gradlew assemble` | Produces artifacts such as the JAR | Does not necessarily run tests |
+| `./gradlew build` | Produces artifacts and runs verification tasks | Does not guarantee every non-default test suite is attached to `check` |
+| `./gradlew clean build` | Cleans outputs then rebuilds a full build | Does not wipe caches/downloads completely; also does not replace actual test verification |
+| `./gradlew build -x test` | Runs build while **excluding the test task** | Does not qualify the build as having passed unit tests |
 
-Các phần dưới đây minh họa bằng code thật để người học tự kiểm tra.
+The sections below illustrate this with real code so learners can verify it themselves.
 
-## 4. Ví dụ dự án Java 17 hoàn chỉnh với JUnit 5
+## 4. Complete Java 17 Project Example with JUnit 5
 
-Tạo project Java đơn giản có lớp `Calculator` và bộ unit test. Chúng ta sẽ chạy lần lượt `test`, `check`, `assemble` và `build`, rồi quan sát task graph/báo cáo.
+Create a simple Java project with a `Calculator` class and a unit test suite. We will run `test`, `check`, `assemble`, and `build` in turn, then observe the task graph and reports.
 
-### 4.1. Cấu trúc project
+### 4.1. Project Structure
 
 ~~~text
 test-lifecycle-demo/
@@ -138,7 +138,7 @@ test-lifecycle-demo/
         └── gradle-wrapper.properties
 ~~~
 
-Đây là bài lab cần **Gradle Wrapper hợp lệ**. Nếu project mới hoàn toàn chưa có Wrapper, tạo Wrapper theo quy trình chuẩn của môi trường trước khi chạy `./gradlew`. Cần có/provision được JDK 17 cho Java toolchain và truy cập repository được phép để tải JUnit.
+This lab requires a **valid Gradle Wrapper**. If a brand-new project does not yet have a Wrapper, generate the Wrapper using your environment's standard procedure before running `./gradlew`. JDK 17 must be available or provisioned for the Java toolchain, along with access to an allowed repository to download JUnit.
 
 ### 4.2. settings.gradle.kts
 
@@ -146,7 +146,7 @@ test-lifecycle-demo/
 rootProject.name = "test-lifecycle-demo"
 ~~~
 
-### 4.3. build.gradle.kts hoàn chỉnh
+### 4.3. Complete build.gradle.kts
 
 ~~~kotlin
 plugins {
@@ -164,38 +164,38 @@ java {
 }
 
 dependencies {
-    // BOM phối hợp phiên bản giữa các module JUnit.
+    // BOM coordinates versions across JUnit modules.
     testImplementation(platform("org.junit:junit-bom:5.10.2"))
 
-    // JUnit Jupiter API + engine thông qua aggregate module.
+    // JUnit Jupiter API + engine via the aggregate module.
     testImplementation("org.junit.jupiter:junit-jupiter")
 
-    // Launcher được khai báo tường minh trên test runtime classpath.
+    // Launcher declared explicitly on the test runtime classpath.
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
 tasks.test {
-    // Kích hoạt JUnit Platform để tìm/chạy JUnit Jupiter tests.
+    // Enable JUnit Platform to discover/run JUnit Jupiter tests.
     useJUnitPlatform()
 
-    // Khi kiểm tra ví dụ, hiển thị các test events.
+    // While verifying the example, display test events.
     testLogging {
         events("passed", "skipped", "failed")
     }
 }
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. Java plugin tạo source sets `main` và `test`, các task `compileJava`, `compileTestJava`, `test`, cùng lifecycle tasks liên quan.
-2. `testImplementation` dùng cho compile/runtime classpath của test source; nó không tự đẩy JUnit vào JAR production.
-3. `platform("org.junit:junit-bom:5.10.2")` thêm BOM constraints để chọn version tương thích của các module JUnit.
-4. `org.junit.jupiter:junit-jupiter` là aggregate dependency cung cấp những module JUnit Jupiter cần thiết, gồm test engine tương ứng.
-5. `junit-platform-launcher` có trên `testRuntimeClasspath`, giúp tránh dựa vào internal launcher dependencies của Gradle; điều này đặc biệt quan trọng với các bản Gradle hiện đại.
-6. `useJUnitPlatform()` chọn framework runner của Test task. Không nên chỉ thêm JUnit dependencies mà quên cấu hình test framework.
-7. `testLogging.events(...)` giúp thấy pass/skip/fail theo quy định logging; **không ảnh hưởng việc test được thực thi hay kết quả assertion**.
+1. The Java plugin creates the `main` and `test` source sets, the `compileJava`, `compileTestJava`, and `test` tasks, and related lifecycle tasks.
+2. `testImplementation` is used for the compile/runtime classpath of test sources; it does not push JUnit into the production JAR.
+3. `platform("org.junit:junit-bom:5.10.2")` adds BOM constraints to select compatible versions of JUnit modules.
+4. `org.junit.jupiter:junit-jupiter` is an aggregate dependency providing the required JUnit Jupiter modules, including the corresponding test engine.
+5. Having `junit-platform-launcher` on `testRuntimeClasspath` avoids relying on Gradle's internal launcher dependencies; this is especially important with modern Gradle versions.
+6. `useJUnitPlatform()` selects the framework runner for the `Test` task. Do not add JUnit dependencies and forget to configure the test framework.
+7. `testLogging.events(...)` displays pass/skip/fail according to logging settings; **it does not affect whether tests are executed or assertion results**.
 
-JUnit version `5.10.2` là một **phiên bản minh họa**, không phải khẳng định nó mới nhất hoặc mặc định nên dùng khi phát hành production. Không cần dùng BOM nếu dự án đã có một cơ chế version alignment khác tương đương.
+JUnit version `5.10.2` is an **illustrative version**, not a claim that it is the latest or default version recommended for production releases. You do not need a BOM if the project already uses an equivalent version alignment mechanism.
 
 ### 4.4. src/main/java/demo/Calculator.java
 
@@ -212,7 +212,7 @@ public final class Calculator {
 }
 ~~~
 
-Lớp không có external dependency; nó nhận hai số nguyên và trả tổng.
+This class has no external dependencies; it takes two integers and returns their sum.
 
 ### 4.5. src/main/java/demo/Main.java
 
@@ -259,9 +259,9 @@ class CalculatorTest {
 }
 ~~~
 
-Đây là ba unit tests có assertions thật, không phải ba câu lệnh `println` giả lập kiểm thử. Mỗi method có annotation `@Test` để JUnit Jupiter nhận diện.
+These are three unit tests with real assertions, not three `println` statements simulating tests. Each method has the `@Test` annotation so JUnit Jupiter discovers it.
 
-### 4.7. Chạy test
+### 4.7. Running the Tests
 
 macOS/Linux:
 
@@ -275,13 +275,13 @@ Windows PowerShell:
 .\gradlew.bat clean test --console=plain
 ~~~
 
-**Kết quả mong đợi:** Sau khi biên dịch, Gradle thực thi 3 test methods thành công, tạo test result files và HTML report. Log có thể gồm các dòng task `compileJava`, `compileTestJava`, `test`; với `testLogging`, có thể thấy tên từng test và trạng thái `PASSED`.
+**Expected result:** After compilation, Gradle executes 3 test methods successfully and generates test result files and an HTML report. The log may include task lines for `compileJava`, `compileTestJava`, and `test`; with `testLogging`, you may see each test name and `PASSED` status.
 
-Tuy nhiên, **không có một đoạn stdout Gradle cố định** cho mọi phiên bản, shell và môi trường. `CalculatorTest` không in ra `System.out`; điều cần xác minh là **3 tests, 0 failures, 0 errors** trong test report.
+However, **there is no single fixed Gradle stdout snippet** across all versions, shells, and environments. `CalculatorTest` does not print to `System.out`; what needs to be verified is **3 tests, 0 failures, 0 errors** in the test report.
 
-### 4.8. Chạy Java main độc lập và đối chiếu stdout
+### 4.8. Running Java Main Standalone and Comparing Stdout
 
-Java plugin không tạo `run` task theo mặc định như Application plugin. Sau khi biên dịch production classes:
+The Java plugin does not create a `run` task by default like the Application plugin does. After compiling production classes:
 
 ~~~bash
 ./gradlew classes --console=plain
@@ -295,17 +295,17 @@ Windows PowerShell:
 java -cp build\classes\java\main demo.Main
 ~~~
 
-**Stdout chính xác của Java chương trình:**
+**Exact stdout of the Java program:**
 
 ~~~text
 2 + 3 = 5
 ~~~
 
-Điều này tách rõ hai công việc: `classes` **biên dịch source**, còn `test` **chạy JUnit assertions**. Dòng stdout của `Main` không chứng minh rằng ba unit tests đã chạy; muốn kiểm tra test phải chạy `test` và đọc report.
+This clearly separates two jobs: `classes` **compiles sources**, while `test` **runs JUnit assertions**. The stdout line from `Main` does not prove that the three unit tests ran; to verify tests, you must run `test` and read the report.
 
-### 4.9. Biên dịch Java thuần bằng JDK 17
+### 4.9. Compiling Plain Java with JDK 17
 
-Vì `Calculator`/`Main` không phụ thuộc JUnit, bạn cũng có thể chạy:
+Because `Calculator` and `Main` do not depend on JUnit, you can also run:
 
 ~~~bash
 mkdir -p out
@@ -315,19 +315,19 @@ javac -encoding UTF-8 -d out \
 java -cp out demo.Main
 ~~~
 
-Lệnh in `2 + 3 = 5`. Để biên dịch `CalculatorTest` bằng `javac` thuần, bạn còn cần JUnit JARs trên compile/runtime classpath và JUnit Platform launcher; **không** thể chạy JUnit tests chỉ bằng `java demo.CalculatorTest`. Gradle xử lý các dependencies/launcher giúp bạn.
+The command prints `2 + 3 = 5`. To compile `CalculatorTest` with plain `javac`, you also need the JUnit JARs on the compile/runtime classpath and the JUnit Platform launcher; you **cannot** run JUnit tests simply with `java demo.CalculatorTest`. Gradle handles those dependencies and the launcher for you.
 
-## 5. Dùng cùng project để so sánh test, check, build
+## 5. Using the Same Project to Compare test, check, and build
 
-Giữ các file ở phần 4, chạy lần lượt các lệnh sau.
+Keep the files from Section 4 and run the following commands in order.
 
-### 5.1. Chỉ test
+### 5.1. Only test
 
 ~~~bash
 ./gradlew test --console=plain
 ~~~
 
-Công việc chính: chuẩn bị test classes, resolve runtime classpath và chạy `Test` task khi cần. Một lần chạy sau có thể `UP-TO-DATE`, bởi source và các task inputs không thay đổi.
+Main work: prepares test classes, resolves the runtime classpath, and runs the `Test` task when needed. A subsequent run may be `UP-TO-DATE`, because sources and task inputs have not changed.
 
 ### 5.2. Check
 
@@ -335,9 +335,9 @@ Công việc chính: chuẩn bị test classes, resolve runtime classpath và ch
 ./gradlew check --console=plain
 ~~~
 
-Theo Java plugin, `check` phụ thuộc `test`; vì vậy Gradle chọn `test` vào graph. Nhưng nếu vừa chạy `test` thành công với inputs không đổi, task có thể hiện `UP-TO-DATE` hoặc `FROM-CACHE`, không nhất thiết thực thi lại test process.
+Under the Java plugin, `check` depends on `test`; therefore Gradle includes `test` in the graph. However, if `test` just succeeded with unchanged inputs, the task may show `UP-TO-DATE` or `FROM-CACHE`, and does not necessarily re-execute the test process.
 
-Không nên hiểu `check` là “luôn chạy lại hết test”; nó là **lifecycle aggregation**.
+Do not think of `check` as “always re-run all tests”; it is **lifecycle aggregation**.
 
 ### 5.3. Assemble
 
@@ -345,13 +345,13 @@ Không nên hiểu `check` là “luôn chạy lại hết test”; nó là **li
 ./gradlew assemble --console=plain
 ~~~
 
-Theo Java plugin, `assemble` kéo vào `jar`. Kiểm tra file JAR thường ở:
+Under the Java plugin, `assemble` pulls in `jar`. Check the JAR file, usually at:
 
 ~~~text
 build/libs/test-lifecycle-demo.jar
 ~~~
 
-Tên thực tế có thể bao gồm project version hoặc cấu hình `archiveFileName` nếu dự án thay đổi. **Assemble không có quan hệ mặc định bắt buộc phải chạy `test`.**
+The actual name may include the project version or `archiveFileName` configuration if the project changes it. **Assemble has no default requirement to run `test`.**
 
 ### 5.4. Build
 
@@ -359,34 +359,34 @@ Tên thực tế có thể bao gồm project version hoặc cấu hình `archive
 ./gradlew build --console=plain
 ~~~
 
-Theo Base/Java plugin, `build` kéo cả `assemble` và `check`, nên theo convention nó bao gồm việc tạo JAR và kiểm tra tests.
+Under the Base/Java plugins, `build` pulls in both `assemble` and `check`, so by convention it includes producing the JAR and running test verifications.
 
-Nếu bạn muốn quan sát **mọi task actions được thực thi lại** trong bài lab:
+If you want to observe **every task action being re-executed** in the lab:
 
 ~~~bash
 ./gradlew clean build --console=plain
 ~~~
 
-`clean` xóa build outputs trong project; Gradle vẫn có thể sử dụng dependency cache và những cơ chế cache khác. “Clean build” không có nghĩa tải lại mọi dependency từ internet.
+`clean` deletes build outputs in the project; Gradle can still use the dependency cache and other caching mechanisms. A “clean build” does not mean re-downloading every dependency from the internet.
 
-### 5.5. Xem task graph mà không chạy task actions
+### 5.5. Viewing the Task Graph Without Running Task Actions
 
 ~~~bash
 ./gradlew build --dry-run --console=plain
 ~~~
 
-`--dry-run` cho biết những task nằm trong task graph dự kiến, thường ghi các task `SKIPPED` vì **không chạy actions**. Nó không kiểm tra assertions và không chứng minh tests pass.
+`--dry-run` shows which tasks are in the planned task graph, usually printing tasks as `SKIPPED` because **actions are not executed**. It does not check assertions and does not prove tests pass.
 
-**Khác biệt cần ghi nhớ:**
-- `--dry-run`: không thực thi các task actions.
-- `--test-dry-run`: chế độ Test task mô phỏng selection/execution theo Gradle Test API và tạo test reports mô phỏng; không chạy body của test cases.
-- `--tests`: chọn lọc tests nhưng vẫn thực thi các test được chọn.
+**Differences to remember:**
+- `--dry-run`: does not execute task actions.
+- `--test-dry-run`: a `Test` task mode simulating selection/execution per the Gradle Test API and generating simulated test reports; does not run test case bodies.
+- `--tests`: filters tests while still executing the selected tests.
 
-Không dùng `--dry-run` trong một CI stage nhằm chứng minh code đã được test.
+Do not use `--dry-run` in a CI stage to prove that code has been tested.
 
-## 6. Khi một test fail, check và build phản ứng thế nào?
+## 6. When a Test Fails, How Do check and build React?
 
-Để thử, tạm đổi một assertion của `CalculatorTest`:
+To test this, temporarily change one assertion in `CalculatorTest`:
 
 ~~~java
 @Test
@@ -395,53 +395,53 @@ void addsTwoPositiveNumbers() {
 }
 ~~~
 
-`Calculator.add(2, 3)` trả **5**, nên test này **fail** khi nó thực sự được thực thi.
+`Calculator.add(2, 3)` returns **5**, so this test **fails** when it is actually executed.
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew clean test --console=plain
 ~~~
 
-Kết quả mong đợi:
+Expected result:
 
-1. `compileJava` và `compileTestJava` có thể thành công.
-2. Task `test` chạy JUnit, thấy assertion expected 6 nhưng actual 5.
-3. `:test` được đánh dấu **FAILED** theo mặc định.
-4. Gradle trả **exit code khác 0**.
-5. Test reports chứa failure details và stack trace.
+1. `compileJava` and `compileTestJava` can succeed.
+2. The `test` task runs JUnit and sees expected 6 but actual 5.
+3. `:test` is marked **FAILED** by default.
+4. Gradle returns a **non-zero exit code**.
+5. Test reports contain failure details and a stack trace.
 
-Nếu chạy:
+If you run:
 
 ~~~bash
 ./gradlew clean check --console=plain
 ~~~
 
-thì `check` không hoàn thành thành công vì task phụ thuộc `test` fail.
+then `check` does not complete successfully because its dependent task `test` failed.
 
-Nếu chạy:
+If you run:
 
 ~~~bash
 ./gradlew clean build --console=plain
 ~~~
 
-thì `build` cũng thất bại. Những tasks thuộc nhánh `assemble` có thể đã hoặc chưa hoàn thành tại thời điểm lỗi, tùy task scheduling. **Không suy luận task `jar` chắc chắn chưa chạy chỉ vì `test` fail**, hoặc ngược lại.
+then `build` also fails. Tasks in the `assemble` branch may or may not have completed at the time of failure, depending on task scheduling. **Do not infer that the `jar` task definitely did not run just because `test` failed**, or vice versa.
 
-**Khôi phục assertion `assertEquals(5, ...)`** sau bài thử để ba unit tests lại pass.
+**Restore the assertion `assertEquals(5, ...)`** after the experiment so the three unit tests pass again.
 
-### 6.1. Gradle tiếp tục gì khi một task fail?
+### 6.1. What Does Gradle Continue When a Task Fails?
 
-Mặc định Gradle dừng các task chưa chạy không còn thích hợp sau failure. Với:
+By default, Gradle stops remaining ineligible tasks after a failure. With:
 
 ~~~bash
 ./gradlew build --continue --console=plain
 ~~~
 
-Gradle cố chạy **những task khác không phụ thuộc vào task thất bại**, rồi vẫn trả build failure. `--continue` hữu ích khi muốn thu thập nhiều lỗi trong một CI run; nó **không đổi test failure thành success**.
+Gradle attempts to run **other tasks that do not depend on the failed task**, and then still returns a build failure. `--continue` is useful when you want to collect multiple errors in a single CI run; it **does not turn a test failure into success**.
 
-### 6.2. `ignoreFailures` có nghĩa gì?
+### 6.2. What Does `ignoreFailures` Mean?
 
-Có thể cấu hình Test task:
+You can configure the `Test` task:
 
 ~~~kotlin
 tasks.test {
@@ -449,23 +449,23 @@ tasks.test {
 }
 ~~~
 
-Đoạn này chỉ để **giải thích rủi ro**, không nên áp cho CI bắt buộc pass test. Khi bật, Gradle có thể tiếp tục build và báo thành công ở cấp task/build dù có test cases thất bại; test reports vẫn ghi failures.
+This snippet is only to **explain the risk**, and should not be applied to CI that requires tests to pass. When enabled, Gradle can continue the build and report success at the task/build level even when test cases fail; test reports still record the failures.
 
-Nếu đội ngũ cần một quality gate, hãy giữ `ignoreFailures = false` (mặc định) hoặc một policy tương đương. `test`/`check`/`build` chỉ đáng tin khi không bị biến thành “bỏ qua failures”.
+If your team needs a quality gate, keep `ignoreFailures = false` (the default) or an equivalent policy. `test`/`check`/`build` are only trustworthy when they are not turned into “ignore failures”.
 
-### 6.3. `-x test` không phải test pass
+### 6.3. `-x test` Is Not a Passing Test Run
 
 ~~~bash
 ./gradlew build -x test
 ~~~
 
-`-x`/`--exclude-task` loại `test` khỏi task graph, và có thể loại những dependencies chỉ phục vụ `test` nếu không còn task nào cần. Đây không phải một test result `SKIPPED` theo nghĩa mỗi test method bị skip, mà là **task không được chọn chạy**.
+`-x`/`--exclude-task` excludes `test` from the task graph, and may exclude dependencies that only serve `test` if no other task needs them. This is not a `SKIPPED` test result in the sense of each test method being skipped; rather, **the task was not selected to run**.
 
-Dùng cho trường hợp phát triển nhanh có chủ đích; **không gọi output từ lệnh này là build đã vượt qua unit tests**.
+Use it for intentional fast development loops; **never call the output of this command a build that has passed unit tests**.
 
-## 7. Cấu hình Test task trong Gradle Kotlin DSL
+## 7. Configuring the Test Task in Gradle Kotlin DSL
 
-Trong project Java plugin, có thể cấu hình trực tiếp:
+In a Java plugin project, you can configure it directly:
 
 ~~~kotlin
 tasks.test {
@@ -482,17 +482,17 @@ tasks.test {
 }
 ~~~
 
-Đây là **mảnh mở rộng** cho `build.gradle.kts` của project phần 4, không phải file script độc lập.
+This is an **extension snippet** for the `build.gradle.kts` of the project in Section 4, not a standalone script file.
 
-- `useJUnitPlatform()`: chạy test engines trên JUnit Platform.
-- `maxHeapSize`: giới hạn heap cho **JVM chạy test**, không phải Gradle Daemon.
-- `systemProperty`: cung cấp một Java system property cho test process.
-- `testLogging`: cấu hình điều gì được ghi ra console. `showStandardStreams = true` cho phép xem output/error streams của test (có thể rất ồn).
-- Nếu test dùng resources, environment hay external services, phải cấu hình chúng riêng; Gradle không tự dựng database cho integration tests.
+- `useJUnitPlatform()`: runs test engines on JUnit Platform.
+- `maxHeapSize`: limits the heap for the **JVM running tests**, not the Gradle Daemon.
+- `systemProperty`: provides a Java system property to the test process.
+- `testLogging`: configures what is written to the console. `showStandardStreams = true` lets you view the test's stdout/stderr streams (which can be very noisy).
+- If tests use resources, environment variables, or external services, you must configure them separately; Gradle does not automatically spin up databases for integration tests.
 
-### 7.1. Cấu hình mọi Test tasks
+### 7.1. Configuring All Test Tasks
 
-Nếu build có nhiều test suites:
+If the build has multiple test suites:
 
 ~~~kotlin
 import org.gradle.api.tasks.testing.Test
@@ -506,13 +506,13 @@ tasks.withType<Test>().configureEach {
 }
 ~~~
 
-`configureEach` là cách cấu hình lazy; những `Test` tasks được tạo thêm sau đó vẫn có thể nhận policy này.
+`configureEach` is a lazy configuration approach; `Test` tasks created later will also receive this policy.
 
-**Phân biệt rõ:** `tasks.test {}` chỉ cấu hình task tên `test` mặc định; `withType<Test>().configureEach` cấu hình **mọi task kiểu Test** trong project, kể cả `integrationTest` nếu nó có kiểu đó.
+**Distinguish clearly:** `tasks.test {}` only configures the default task named `test`; `withType<Test>().configureEach` configures **every task of type `Test`** in the project, including `integrationTest` if it has that type.
 
-### 7.2. Test JVM là process khác
+### 7.2. The Test JVM Is a Separate Process
 
-Gradle thường chạy tests trong một JVM **forked**, độc lập với Gradle Daemon. Điều này giúp tránh classpath pollution và cho phép cấu hình memory/JVM args riêng:
+Gradle normally runs tests in a **forked** JVM, independent of the Gradle Daemon. This prevents classpath pollution and allows separate memory/JVM arguments configuration:
 
 ~~~kotlin
 tasks.test {
@@ -522,11 +522,11 @@ tasks.test {
 }
 ~~~
 
-Đây là cấu hình **JVM test runtime**. Nó **không thay** `JavaCompile.options.compilerArgs`, không đổi Java source encoding và không thay `org.gradle.jvmargs` cho Daemon.
+This configures the **test runtime JVM**. It **does not change** `JavaCompile.options.compilerArgs`, does not change Java source encoding, and does not change `org.gradle.jvmargs` for the Daemon.
 
-Khi test dùng charset mặc định, cần cân nhắc behavior của JDK version và hệ điều hành; với file IO có yêu cầu tái lập, nên truyền charset tường minh trong code thay vì dựa hoàn toàn vào `-Dfile.encoding`.
+When tests rely on the default charset, consider the behavior of the JDK version and operating system; for file I/O requiring reproducibility, pass the charset explicitly in code instead of relying solely on `-Dfile.encoding`.
 
-### 7.3. Điều chỉnh số fork
+### 7.3. Tuning the Fork Count
 
 ~~~kotlin
 tasks.test {
@@ -535,15 +535,15 @@ tasks.test {
 }
 ~~~
 
-- `maxParallelForks=2`: cho phép tối đa hai test JVM processes chạy song song đối với Test task (khi có đủ test classes).
-- `forkEvery=0`: không áp số test classes tối đa trước khi thay JVM process theo tùy chọn này.
-- Tăng parallel forks có thể giảm thời gian nhưng gây race condition khi tests cùng thao tác file, database, port hoặc shared static state.
+- `maxParallelForks=2`: allows up to two test JVM processes to run concurrently for the `Test` task (when enough test classes exist).
+- `forkEvery=0`: imposes no maximum number of test classes before replacing the JVM process under this option.
+- Increasing parallel forks can reduce runtime but cause race conditions when tests share files, databases, ports, or external shared state.
 
-Không đặt forks quá số CPU/RAM được cấp trong CI. Với những test cần cô lập file tạm, Gradle cung cấp system property `org.gradle.test.worker` để phân biệt worker process khi phù hợp.
+Do not set forks higher than the CPU/RAM allocated in CI. For tests needing temporary file isolation, Gradle provides the `org.gradle.test.worker` system property to distinguish worker processes when appropriate.
 
 ### 7.4. Fail-fast
 
-Một số Test tasks hỗ trợ:
+Some `Test` tasks support:
 
 ~~~kotlin
 tasks.test {
@@ -551,28 +551,28 @@ tasks.test {
 }
 ~~~
 
-Khi có failure, Test task cố dừng sớm thay vì chạy tất cả tests. Báo cáo chỉ bao gồm những tests thực sự đã chạy. Đây là trade-off giữa phản hồi nhanh và thu thập đủ failures.
+When a failure occurs, the `Test` task attempts to stop early instead of running all remaining tests. Reports only include tests that actually ran. This is a trade-off between fast feedback and collecting all failures.
 
-Có thể dùng CLI `--fail-fast` cho Test task được hỗ trợ. Với CI cần báo cáo đầy đủ tất cả failures, giữ mặc định `failFast = false`.
+You can use the `--fail-fast` CLI flag for supported `Test` tasks. For CI that needs a complete report of all failures, keep the default `failFast = false`.
 
-## 8. Các dependency của test task
+## 8. Dependencies of the Test Task
 
-Khi dùng Java plugin, Gradle tạo những configurations thông dụng:
+When using the Java plugin, Gradle creates common configurations:
 
-| Configuration | Vai trò |
+| Configuration | Role |
 | --- | --- |
-| `implementation` | Dependencies của source production |
-| `testImplementation` | Dependencies cần compile/run test |
-| `testCompileOnly` | Dependencies chỉ dùng ở lúc compile test |
-| `testRuntimeOnly` | Dependencies chỉ cần khi chạy test |
-| `testCompileClasspath` | Resolvable compile classpath của test |
-| `testRuntimeClasspath` | Resolvable runtime classpath của test |
+| `implementation` | Dependencies of production sources |
+| `testImplementation` | Dependencies needed to compile and run tests |
+| `testCompileOnly` | Dependencies used only at test compile time |
+| `testRuntimeOnly` | Dependencies needed only when running tests |
+| `testCompileClasspath` | Resolvable compile classpath for tests |
+| `testRuntimeClasspath` | Resolvable runtime classpath for tests |
 
-Project test code thường có thể truy cập production classes và dependencies nhờ Java plugin thiết lập source set/classpath. Test libraries như JUnit không cần đặt trong `implementation` của production.
+Project test code can normally access production classes and dependencies because the Java plugin sets up the source sets and classpaths. Test libraries like JUnit do not need to be placed in production `implementation`.
 
-### 8.1. Vì sao có `testRuntimeOnly` cho JUnit Launcher?
+### 8.1. Why `testRuntimeOnly` for JUnit Launcher?
 
-Trong Gradle 9 hiện đại, không nên dựa vào chuyện test runtime classpath vô tình nhận launcher từ Gradle internal dependencies. Nếu dùng JUnit Jupiter:
+In modern Gradle 9, you should not rely on the test runtime classpath accidentally receiving the launcher from Gradle's internal dependencies. If using JUnit Jupiter:
 
 ~~~kotlin
 dependencies {
@@ -582,9 +582,9 @@ dependencies {
 }
 ~~~
 
-JUnit Jupiter bao gồm API và engine cần thiết; launcher phụ thuộc vào runtime test. BOM đặt version constraints cho các module JUnit. Nếu project dùng test suite DSL, `useJUnitJupiter()` của **suite** tự cấu hình framework dependencies và Test task theo cơ chế khác; đừng trộn hai cách không có chủ đích.
+JUnit Jupiter includes the necessary API and engine; the launcher is required on the test runtime. The BOM sets version constraints for JUnit modules. If a project uses the Test Suite DSL, the **suite's** `useJUnitJupiter()` configures framework dependencies and the `Test` task via a different mechanism; do not mix the two approaches unintentionally.
 
-### 8.2. Cách xem runtime classpath
+### 8.2. How to Inspect the Runtime Classpath
 
 ~~~bash
 ./gradlew dependencies \
@@ -592,23 +592,23 @@ JUnit Jupiter bao gồm API và engine cần thiết; launcher phụ thuộc và
   --console=plain
 ~~~
 
-Nếu Gradle báo không tìm được class của test engine/launcher, hãy xem graph, repository và versions trước khi thêm arbitrary dependencies.
+If Gradle reports that it cannot find a test engine or launcher class, inspect the dependency graph, repositories, and versions before adding arbitrary dependencies.
 
-### 8.3. Unit test và integration test cần dependencies khác nhau
+### 8.3. Unit Tests and Integration Tests Need Different Dependencies
 
-Unit test thường nhanh, không cần network. Integration test có thể cần database container, messaging service, fixture và timeout khác. Không nên đưa toàn bộ integrations vào `src/test` rồi hy vọng task `test` tự phân loại đúng, hoặc tạo một task `Test` mới mà quên source set và runtime classpath.
+Unit tests are usually fast and do not need the network. Integration tests may need database containers, messaging services, fixtures, and different timeouts. Do not put all integration tests into `src/test` hoping the `test` task will classify them properly, or create a new `Test` task while forgetting its source set and runtime classpath.
 
-Gradle cung cấp JVM Test Suite plugin để mô hình hóa những nhóm test khác nhau; xem phần 12.
+Gradle provides the JVM Test Suite plugin to model distinct test groups; see Section 12.
 
-## 9. Chỉ chạy một test class hoặc một method
+## 9. Running Only One Test Class or One Method
 
-Trong bài lab, có thể chạy:
+In the lab, you can run:
 
 ~~~bash
 ./gradlew test --tests demo.CalculatorTest --console=plain
 ~~~
 
-Chạy duy nhất method cụ thể:
+Run only a specific method:
 
 ~~~bash
 ./gradlew test \
@@ -622,9 +622,9 @@ PowerShell:
 .\gradlew.bat test --tests demo.CalculatorTest.addsTwoPositiveNumbers --console=plain
 ~~~
 
-Khi có nhiều patterns, bạn có thể truyền nhiều `--tests`. Bộ lọc được khai báo trong build script (nếu có) vẫn có thể giới hạn tập test. Đừng dùng command line selection quá rộng và tự cho rằng toàn bộ suite được kiểm tra.
+When you have multiple patterns, you can pass multiple `--tests` flags. Filters declared in the build script (if any) can still restrict the test set. Do not use an overly broad command-line selection and assume the entire suite was verified.
 
-### 9.1. Lọc trong build script
+### 9.1. Filtering in the Build Script
 
 ~~~kotlin
 tasks.test {
@@ -634,11 +634,11 @@ tasks.test {
 }
 ~~~
 
-Đoạn này cố định filter cho những lần chạy `test`, kể cả khi được gọi qua `check`/`build`. Nếu chỉ muốn chạy nhanh lúc debug, **ưu tiên `--tests` trên command line** thay vì commit filter khiến CI không còn chạy các test khác.
+This fixes the filter for `test` runs, even when invoked via `check`/`build`. If you only want a quick run while debugging, **prefer `--tests` on the command line** instead of committing a filter that prevents CI from running other tests.
 
-### 9.2. Lọc theo JUnit Tags
+### 9.2. Filtering by JUnit Tags
 
-Một ví dụ khi test method có `@Tag("fast")`:
+An example when a test method has `@Tag("fast")`:
 
 ~~~java
 package demo;
@@ -655,7 +655,7 @@ class TaggedExampleTest {
 }
 ~~~
 
-Trong Test task:
+In the `Test` task:
 
 ~~~kotlin
 tasks.test {
@@ -665,17 +665,17 @@ tasks.test {
 }
 ~~~
 
-Nếu dùng tag filter, chỉ những JUnit tests phù hợp tags sẽ được chạy. Không giữ cấu hình `includeTags("fast")` trong build chính nếu đội ngũ kỳ vọng `build` bao phủ mọi tests.
+When using a tag filter, only JUnit tests matching the tags are executed. Do not keep `includeTags("fast")` in the main build configuration if the team expects `build` to cover all tests.
 
-### 9.3. Lỗi No tests found for given includes
+### 9.3. The “No tests found for given includes” Error
 
-Nếu user chạy `--tests demo.UnknownTest` mà không có test match, Gradle có thể báo lỗi “No tests found for given includes” thay vì cho rằng test đã pass. Hãy kiểm tra package/class/method, JUnit version và test discovery.
+If a user runs `--tests demo.UnknownTest` and no test matches, Gradle can fail with “No tests found for given includes” rather than assuming the tests passed. Check the package/class/method, JUnit version, and test discovery.
 
-Đừng tắt kiểm tra không tìm thấy test trong CI chỉ để có trạng thái xanh; việc không chạy test cần được phân biệt với chạy và pass.
+Do not disable the no-tests-found check in CI just to get a green status; running no tests must be distinguished from running and passing.
 
-## 10. Test reports, XML và HTML: kiểm chứng điều gì đã chạy?
+## 10. Test Reports, XML, and HTML: Verifying What Actually Ran
 
-Theo cấu hình mặc định phổ biến của Gradle Test task, báo cáo nằm tại:
+With the common default configuration of the Gradle `Test` task, reports are located at:
 
 ~~~text
 build/
@@ -689,27 +689,27 @@ build/
         └── binary/
 ~~~
 
-Các đường dẫn là **mẫu mặc định** đối với task `test`, có thể khác nếu project thay `reporting.baseDirectory`, `java.testResultsDir` hoặc cấu hình reports/output paths.
+These paths are **default patterns** for the `test` task and may differ if the project changes `reporting.baseDirectory`, `java.testResultsDir`, or report/output paths.
 
-- **HTML:** người đọc mở để xem số tests, thời gian, failures và stack traces.
-- **XML JUnit-compatible:** CI servers (Jenkins, GitLab, GitHub Actions qua actions khác, ...) có thể đọc để hiển thị kết quả.
-- **Binary results:** được Gradle dùng cho report generation/aggregation.
+- **HTML:** opened by readers to inspect test counts, durations, failures, and stack traces.
+- **JUnit-compatible XML:** parsed by CI servers (Jenkins, GitLab, GitHub Actions via third-party actions, etc.) to display results.
+- **Binary results:** used by Gradle for report generation and aggregation.
 
-### 10.1. Không đánh giá kết quả chỉ dựa vào BUILD SUCCESSFUL
+### 10.1. Do Not Judge Results Based Solely on BUILD SUCCESSFUL
 
-`BUILD SUCCESSFUL` cho thấy những task thực thi theo invocation đã thành công theo Gradle policy. Nó **không cho biết** có bao nhiêu test methods được chạy, liệu task `test` có `NO-SOURCE`, bị `-x test`, hoặc có `ignoreFailures=true`.
+`BUILD SUCCESSFUL` indicates that the tasks executed for that invocation succeeded according to Gradle policy. It **does not tell you** how many test methods ran, or whether the `test` task was `NO-SOURCE`, excluded via `-x test`, or configured with `ignoreFailures=true`.
 
-Để có quality gate tin cậy, CI nên kiểm tra:
+For a trustworthy quality gate, CI should verify:
 
-1. Task test phù hợp có được chọn không.
-2. Có ít nhất số tests kỳ vọng hoặc một cơ chế phát hiện thiếu test phù hợp.
-3. Report XML/HTML có số failures/errors bằng 0.
-4. Không có flags skip/filter tạm thời trên release pipeline.
-5. Những test suites quan trọng ngoài mặc định đã được gắn vào `check`.
+1. The appropriate test tasks were selected.
+2. At least the expected number of tests ran, or an appropriate missing-tests detection mechanism is in place.
+3. XML/HTML reports show 0 failures and 0 errors.
+4. No temporary skip/filter flags exist on the release pipeline.
+5. Important non-default test suites are attached to `check`.
 
-### 10.2. Vì sao test stdout không tự hiện?
+### 10.2. Why Doesn't Test Stdout Appear Automatically?
 
-Gradle có thể capture `System.out`/`System.err` của test để đưa vào reports thay vì luôn in console. Nếu test cố ý in diagnostic:
+Gradle may capture the test's `System.out`/`System.err` for reports instead of always printing to the console. If a test intentionally prints diagnostics:
 
 ~~~kotlin
 tasks.test {
@@ -719,69 +719,69 @@ tasks.test {
 }
 ~~~
 
-Chỉ bật khi cần vì output ồn, chậm hoặc chứa thông tin nhạy cảm. Không đưa credentials hoặc dữ liệu khách hàng vào `println` trong test.
+Enable this only when needed because output can be noisy, slow, or contain sensitive data. Never print credentials or customer data with `println` in tests.
 
-### 10.3. Report của test suite khác
+### 10.3. Reports of Other Test Suites
 
-Với task `integrationTest`, report thường nằm ở đường riêng như `build/reports/tests/integrationTest/index.html`. Không tìm vào `build/reports/tests/test/index.html` và kết luận integration tests không chạy khi task có report riêng.
+For an `integrationTest` task, reports are typically in a separate path such as `build/reports/tests/integrationTest/index.html`. Do not look at `build/reports/tests/test/index.html` and conclude integration tests did not run when that task has its own report.
 
-Trong multi-project build, các paths tương ứng nằm dưới `module-name/build/...`.
+In a multi-project build, the corresponding paths are located under `module-name/build/...`.
 
-## 11. Test task có thể UP-TO-DATE, FROM-CACHE hoặc NO-SOURCE
+## 11. Test Tasks Can Be UP-TO-DATE, FROM-CACHE, or NO-SOURCE
 
-Gradle theo dõi inputs/outputs của Test task, gồm test classes, classpath và các cấu hình được đánh dấu làm input. Một invocation không nhất thiết mở test JVM nếu không cần.
+Gradle tracks the inputs and outputs of a `Test` task, including test classes, the classpath, and configured properties marked as inputs. An invocation does not necessarily launch a test JVM if unnecessary.
 
-| Trạng thái task | Diễn giải | Có thể kết luận 3 tests vừa chạy lại không? |
+| Task Status | Interpretation | Can we conclude the 3 tests just re-ran? |
 | --- | --- | --- |
-| Không có hậu tố, task executed | Test task thực thi actions trong run hiện tại | Thường có, nhưng cần report |
-| `UP-TO-DATE` | Task outputs/inputs vẫn hợp lệ theo Gradle | Không, Gradle tái sử dụng output |
-| `FROM-CACHE` | Restore outputs từ build cache hợp lệ | Không, test body không nhất thiết chạy |
-| `NO-SOURCE` | Không có test classes/source hợp lệ | Không, có thể chưa có test nào |
-| `SKIPPED` | Task được bỏ qua do điều kiện/onlyIf hoặc chế độ khác | Không |
-| `FAILED` | Test task hoặc test process thất bại | Có thể đã chạy một phần hoặc nhiều tests; xem report |
+| No suffix, task executed | The `Test` task executed its actions in the current run | Usually yes, though check the report |
+| `UP-TO-DATE` | Task outputs/inputs are still valid according to Gradle | No, Gradle reused local outputs |
+| `FROM-CACHE` | Restored outputs from a valid build cache | No, test bodies did not necessarily run |
+| `NO-SOURCE` | No valid test classes/sources found | No, there may be no tests yet |
+| `SKIPPED` | Task was skipped due to a condition/`onlyIf` or another mode | No |
+| `FAILED` | Test task or test process failed | Some or many tests may have run; inspect the report |
 
-Gradle có thể phục hồi kết quả test từ cache khi inputs tương ứng và policy cho phép; với integration tests phụ thuộc database/network thay đổi liên tục, cần cấu hình inputs/outputs và caching policy phù hợp, không tin cache một cách mù quáng.
+Gradle can restore test results from the cache when matching inputs and policy allow; for integration tests depending on a continuously changing database/network, configure appropriate inputs/outputs and caching policies rather than blindly trusting the cache.
 
-### 11.1. `clean test` khác `--rerun-tasks`
+### 11.1. `clean test` Differs from `--rerun-tasks`
 
 ~~~bash
 ./gradlew clean test --console=plain
 ~~~
 
-xóa build outputs trước khi test (vẫn có thể sử dụng cache tùy cấu hình).
+deletes build outputs before testing (and may still use the build cache depending on configuration).
 
 ~~~bash
 ./gradlew test --rerun-tasks --console=plain
 ~~~
 
-yêu cầu các tasks được chọn thực thi lại thay vì coi là up-to-date; không cần xóa mọi build artifacts.
+requests that selected tasks re-execute instead of being treated as up-to-date; it does not need to delete all build artifacts.
 
-Nếu mục tiêu là chẩn đoán test process thật và tránh cache, có thể kết hợp các tùy chọn phù hợp như `--no-build-cache` tùy chính sách. Không bắt developer chạy lại toàn bộ test suite mỗi invocation khi Gradle có thể tái sử dụng results hợp lệ.
+If the goal is to diagnose the real test process and bypass the cache, you can combine appropriate options such as `--no-build-cache` depending on policy. Do not force developers to re-run the entire test suite on every invocation when Gradle can reuse valid results.
 
-### 11.2. Test không có source
+### 11.2. Tests Without Sources
 
-Nếu project không có `src/test/java` hoặc không có test classes hợp lệ, `test` có thể bị `NO-SOURCE`/skip. `check` và `build` vẫn có thể hoàn thành thành công vì không có test thực tế để fail.
+If a project has no `src/test/java` or no valid test classes, `test` may be `NO-SOURCE`/skipped. `check` and `build` can still complete successfully because there are no actual tests to fail.
 
-Không coi điều này là bug của Gradle; nếu dự án **bắt buộc phải có tests**, bổ sung test count/coverage policy hoặc CI check nhằm phát hiện modules bị thiếu tests.
+Do not treat this as a Gradle bug; if a project **must have tests**, add a test-count/coverage policy or a CI check to detect modules missing tests.
 
-### 11.3. Test bị @Disabled hoặc @Ignore
+### 11.3. Tests Marked @Disabled or @Ignore
 
-JUnit có cơ chế skip test method/classes bằng `@Disabled` hoặc cơ chế tương đương. Khi nhiều tests bị disabled, task `test` có thể thành công trong khi chất lượng kiểm thử giảm. Báo cáo test cần thể hiện skipped count; nên kiểm tra tỷ lệ và lý do disabled tests.
+JUnit provides mechanisms to skip test methods or classes via `@Disabled` or equivalents. When many tests are disabled, the `test` task can succeed while test quality drops. Test reports should display the skipped count; review the ratio and reasons for disabled tests.
 
-## 12. Thêm integrationTest bằng JVM Test Suite plugin
+## 12. Adding integrationTest with the JVM Test Suite Plugin
 
-Các unit tests mặc định là một phần của `check`, nhưng một suite bổ sung **không tự động** trở thành dependency của `check`. Trong Gradle hiện đại, Java plugin tích hợp JVM Test Suite plugin, có `testing` extension và built-in suite tên `test`.
+Default unit tests are part of `check`, whereas an additional suite does **not automatically** become a dependency of `check`. In modern Gradle, the Java plugin integrates the JVM Test Suite plugin, providing the `testing` extension and a built-in suite named `test`.
 
-Vì sao cần suite khác?
+Why do we need another suite?
 
-- Unit tests dùng mock và chạy nhanh.
-- Integration tests có thể tương tác nhiều modules, database hoặc network sandbox.
-- Functional/e2e tests có thể chậm và chỉ phù hợp stage CI riêng.
-- Mỗi suite có dependencies, source directory, timeout và reporting khác nhau.
+- Unit tests use mocks and run fast.
+- Integration tests may interact with multiple modules, databases, or network sandboxes.
+- Functional/E2E tests may be slow and fit only in a dedicated CI stage.
+- Each suite has different dependencies, source directories, timeouts, and reporting.
 
-### 12.1. Cấu hình ví dụ thay thế cho project Java
+### 12.1. Alternative Configuration Example for a Java Project
 
-Đây là **mảnh cấu hình bổ sung** cần project đang áp dụng Java plugin, với test sources phù hợp. Nếu sử dụng thay cách khai báo JUnit ở phần 4, cần chọn **một cơ chế rõ ràng** để quản lý framework dependencies thay vì copy cả hai không kiểm soát.
+This is an **additional configuration snippet** requiring a project that already applies the Java plugin, with appropriate test sources. If used instead of the JUnit declaration in Section 4, choose **one clear mechanism** to manage framework dependencies rather than copying both unchecked.
 
 ~~~kotlin
 import org.gradle.api.plugins.jvm.JvmTestSuite
@@ -793,11 +793,11 @@ testing {
         }
 
         register<JvmTestSuite>("integrationTest") {
-            // Dùng JUnit Jupiter cho suite riêng.
+            // Use JUnit Jupiter for the separate suite.
             useJUnitJupiter()
 
             dependencies {
-                // Suite mới cần dependency tới production code.
+                // The new suite needs a dependency on production code.
                 implementation(project())
             }
 
@@ -812,23 +812,23 @@ testing {
     }
 }
 
-// Tác động quan trọng: gắn suite bổ sung vào lifecycle check.
+// Important effect: attach the additional suite to the check lifecycle.
 tasks.named("check") {
     dependsOn(testing.suites.named("integrationTest"))
 }
 ~~~
 
-Đây là cách dựa trên JVM Test Suite model; có thể dùng task name `integrationTest` ở CLI. `useJUnitJupiter()` ở suite cấp thêm framework dependencies/engine và cấu hình Test task theo convention của suite. Không nhầm với `tasks.test { useJUnitPlatform() }`, vốn chỉ chọn framework trên Test task mà **không tự thêm toàn bộ dependencies**.
+This approach relies on the JVM Test Suite model; you can use the task name `integrationTest` on the CLI. At the suite level, `useJUnitJupiter()` adds framework dependencies/engine and configures the `Test` task according to suite conventions. Do not confuse it with `tasks.test { useJUnitPlatform() }`, which only selects the framework on the `Test` task without **automatically adding all dependencies**.
 
-### 12.2. Integration test source và ví dụ Java
+### 12.2. Integration Test Source and Java Example
 
-Với suite tên `integrationTest`, source directory quy ước:
+With a suite named `integrationTest`, the conventional source directory is:
 
 ~~~text
 src/integrationTest/java/demo/CalculatorIntegrationTest.java
 ~~~
 
-Nội dung:
+Contents:
 
 ~~~java
 package demo;
@@ -848,9 +848,9 @@ class CalculatorIntegrationTest {
 }
 ~~~
 
-Test này minh họa source set và dependency vào production class, không cần external database. Trong dự án thật, integration tests thường cần thêm môi trường/tài nguyên khác. Không gọi một bài kiểm tra đơn giản là đủ để chứng minh integration của hệ thống lớn.
+This test illustrates the source set and dependency on a production class without needing an external database. In real projects, integration tests typically need additional environments or resources. Do not treat one simple test as sufficient proof of a large system's integration.
 
-### 12.3. Các lệnh chạy
+### 12.3. Running Commands
 
 ~~~bash
 ./gradlew integrationTest --console=plain
@@ -858,14 +858,14 @@ Test này minh họa source set và dependency vào production class, không c�
 ./gradlew build --console=plain
 ~~~
 
-Sau khi thêm `dependsOn(testing.suites.named("integrationTest"))`:
+After adding `dependsOn(testing.suites.named("integrationTest"))`:
 
-- Gọi `integrationTest` chỉ chạy suite đó cùng dependencies cần thiết.
-- Gọi `check` chạy built-in `test` **và** `integrationTest`.
-- Gọi `build` chạy `check` gồm hai suite **cùng** các assemble tasks.
-- `shouldRunAfter(unitTestSuite)` sắp xếp khi cả hai suite có mặt, nhưng không kéo `test` vào graph nếu chỉ gọi `integrationTest`.
+- Invoking `integrationTest` runs only that suite along with its required dependencies.
+- Invoking `check` runs the built-in `test` **and** `integrationTest`.
+- Invoking `build` runs `check` (including both suites) **along with** assemble tasks.
+- `shouldRunAfter(unitTestSuite)` orders them when both suites are present, without pulling `test` into the graph if only `integrationTest` is invoked.
 
-### 12.4. shouldRunAfter không phải dependsOn
+### 12.4. shouldRunAfter Is Not dependsOn
 
 ~~~kotlin
 testTask.configure {
@@ -873,27 +873,27 @@ testTask.configure {
 }
 ~~~
 
-Chỉ là ràng buộc **thứ tự ưu tiên** khi tasks cùng nằm trong graph. Nó không buộc integrationTest phụ thuộc trực tiếp vào test. Quan hệ `check.dependsOn(testing.suites.named("integrationTest"))` mới thực sự **đưa integration tests vào check**.
+This is merely a **preferred ordering** constraint when both tasks are in the graph. It does not force `integrationTest` to depend directly on `test`. The `check.dependsOn(testing.suites.named("integrationTest"))` relationship is what actually **pulls integration tests into check**.
 
-Dùng `shouldRunAfter` thay vì `mustRunAfter` khi muốn Gradle có linh hoạt về scheduling, nếu thứ tự không bắt buộc về tính đúng của hệ thống.
+Use `shouldRunAfter` instead of `mustRunAfter` when you want Gradle to retain scheduling flexibility, provided the order is not strictly required for system correctness.
 
-### 12.5. Đặc điểm của extra suites
+### 12.5. Characteristics of Extra Suites
 
-Một extra suite **không tự có production dependency** như built-in `test` suite, nên cần `implementation(project())` trong suite dependencies để truy cập main output và API của project.
+An extra suite **does not automatically have a production dependency** like the built-in `test` suite, so `implementation(project())` is needed in suite dependencies to access the project's main output and API.
 
-Mặc định một extra suite có conventions về framework và source set; nếu môi trường yêu cầu framework version cụ thể, hãy khai báo rõ và review graph. API JVM Test Suite còn được Gradle ghi nhận là **incubating**; kiểm tra DSL theo Gradle Wrapper trước khi dùng cho convention plugin dài hạn.
+By default, an extra suite follows framework and source set conventions; if the environment requires a specific framework version, declare it explicitly and review the graph. The JVM Test Suite API is still marked **incubating** by Gradle; check the DSL against your Gradle Wrapper before adopting it in long-term convention plugins.
 
-## 13. Nếu không dùng JVM Test Suite plugin thì sao?
+## 13. What If You Don't Use the JVM Test Suite Plugin?
 
-Một hướng khác là tự tạo source set và task `Test`:
+Another approach is to manually create a source set and a `Test` task:
 
-1. Tạo source set, ví dụ `intTest`.
-2. Khai báo dependencies cho `intTestImplementation` và `intTestRuntimeOnly`.
-3. Cấu hình compile/runtime classpaths đúng.
-4. Đăng ký task `Test` có `testClassesDirs`, `classpath` và `useJUnitPlatform()`.
-5. Gắn task đó vào `check` nếu muốn nó chạy trong full build.
+1. Create a source set, e.g. `intTest`.
+2. Declare dependencies for `intTestImplementation` and `intTestRuntimeOnly`.
+3. Configure the compile and runtime classpaths properly.
+4. Register a `Test` task with `testClassesDirs`, `classpath`, and `useJUnitPlatform()`.
+5. Attach that task to `check` if you want it to run during a full build.
 
-Một **mảnh mô hình** minh họa bước task (giả định `intTest` đã được tạo/cấu hình đúng):
+A **model snippet** illustrating the task step (assuming `intTest` has already been created and configured):
 
 ~~~kotlin
 import org.gradle.api.tasks.testing.Test
@@ -915,21 +915,21 @@ tasks.named("check") {
 }
 ~~~
 
-**Mảnh này không phải file build.gradle.kts độc lập**: cần Java plugin, source set `intTest` tồn tại, dependencies và test engine được cấu hình tương ứng. Với Gradle 9+, custom Test task không mặc định được cấu hình để dùng built-in `test` source set; phải đặt `testClassesDirs` và `classpath` tường minh.
+**This snippet is not a standalone `build.gradle.kts` file**: it requires the Java plugin, the `intTest` source set to exist, and dependencies plus the test engine to be configured accordingly. In Gradle 9+, a custom `Test` task is not configured by default to use the built-in `test` source set; `testClassesDirs` and `classpath` must be set explicitly.
 
-Với project mới, **ưu tiên JVM Test Suite plugin** khi tính năng incubating được cho phép. Mẫu thủ công chủ yếu hữu ích để hiểu các inputs quan trọng của một Test task.
+For new projects, **prefer the JVM Test Suite plugin** when incubating features are permitted. The manual pattern is mainly useful for understanding the key inputs of a `Test` task.
 
-### 13.1. Tại sao không tạo tasks.register<Test> rồi để trống?
+### 13.1. Why Can't You Create an Empty `tasks.register<Test>`?
 
-Một custom `Test` task không biết classes nào được biên dịch hay library nào nằm trong runtime classpath nếu bạn không cấu hình. Chỉ đặt `useJUnitPlatform()` không làm nó tự tìm được source set.
+A custom `Test` task does not know which classes are compiled or which libraries are on the runtime classpath unless you configure them. Simply setting `useJUnitPlatform()` does not make it discover a source set automatically.
 
-Tương tự, `tasks.register<Test>("integrationTest")` **không tự gắn vào `check`**; đây là bước độc lập cần thể hiện bằng `dependsOn(...)`.
+Similarly, `tasks.register<Test>("integrationTest")` **does not automatically attach itself to `check`**; that is an independent step that must be expressed with `dependsOn(...)`.
 
-## 14. Thêm verification task khác vào check
+## 14. Adding Other Verification Tasks to check
 
-`check` không chỉ dành cho JUnit. Nếu dùng Checkstyle, PMD, SpotBugs hoặc policy checks, plugin có thể gắn những tasks tương ứng vào lifecycle `check`. Cấu hình thực tế tùy plugin.
+`check` is not just for JUnit. If you use Checkstyle, PMD, SpotBugs, or policy checks, plugins can attach those tasks to the `check` lifecycle. Actual configuration depends on the plugin.
 
-Bạn cũng có thể tạo một verification task không phải Test. Mẫu minh họa tối giản:
+You can also create a non-Test verification task. Minimal illustrative example:
 
 ~~~kotlin
 val verifyProjectRules = tasks.register("verifyProjectRules") {
@@ -949,13 +949,13 @@ tasks.named("check") {
 }
 ~~~
 
-**Đây là ví dụ về wiring**, không phải quality check có giá trị sản xuất. Trong build thực tế, hãy viết các validation tasks có inputs/outputs rõ và tránh truy cập `project` trong task action nếu cấu hình cần tương thích Configuration Cache/Isolated Projects. Một plugin/convention task kiểu chuyên biệt thường phù hợp hơn.
+**This is a wiring example**, not a production-value quality check. In real builds, write validation tasks with explicit inputs/outputs and avoid accessing `project` inside task actions if Configuration Cache / Isolated Projects compatibility is required. A dedicated plugin or convention task is usually more appropriate.
 
-### 14.1. Không đưa mọi task vào build tùy tiện
+### 14.1. Do Not Attach Everything to `build` Arbitrarily
 
-Nếu muốn thêm một công việc **tạo artifact**, hãy gắn vào `assemble`. Nếu muốn thêm **validation**, gắn vào `check`. `build` đã phụ thuộc cả hai, nên không cần `build.dependsOn(...)` cho mọi task một cách tùy tiện.
+If you want to add an **artifact-producing** task, attach it to `assemble`. If you want to add **validation**, attach it to `check`. `build` already depends on both, so there is no need to call `build.dependsOn(...)` arbitrarily for every task.
 
-Ví dụ logic:
+Logical pattern:
 
 ~~~text
 New JAR/package producer  -> assemble
@@ -963,11 +963,11 @@ New verification task     -> check
 Both together             -> build
 ~~~
 
-Cách này giữ `check` có thể dùng cho quality gate mà không bắt tạo artifact, và `assemble` có thể dùng để tạo artifact nhanh trong vòng lặp phát triển.
+This keeps `check` usable as a quality gate without forcing artifact creation, and keeps `assemble` usable for fast packaging during development loops.
 
-## 15. JaCoCo và các quality gates không tự hoạt động như tưởng tượng
+## 15. JaCoCo and Quality Gates Do Not Work Automatically as Imagined
 
-Nếu áp dụng JaCoCo plugin:
+If you apply the JaCoCo plugin:
 
 ~~~kotlin
 plugins {
@@ -976,18 +976,18 @@ plugins {
 }
 ~~~
 
-Gradle thêm task `jacocoTestReport` và `jacocoTestCoverageVerification` theo những cấu hình plugin phù hợp.
+Gradle adds the `jacocoTestReport` and `jacocoTestCoverageVerification` tasks according to the plugin's conventions.
 
-**Nhưng không được suy ra** chỉ chạy `./gradlew build` là có HTML coverage report mới hoặc đã enforce một coverage threshold.
+**However, do not infer** that simply running `./gradlew build` generates a fresh HTML coverage report or enforces a coverage threshold.
 
-Theo Java/JaCoCo convention:
+Under Java/JaCoCo conventions:
 
-- `test` có thể thu thập coverage execution data khi JaCoCo được áp dụng.
-- `jacocoTestReport` **không tự phụ thuộc vào `test`** theo mặc định.
-- `jacocoTestCoverageVerification` **không mặc định là dependency của `check`**.
-- Muốn enforce coverage ở CI, phải định nghĩa rule và quan hệ task tương ứng.
+- `test` can collect coverage execution data when JaCoCo is applied.
+- `jacocoTestReport` **does not automatically depend on `test`** by default.
+- `jacocoTestCoverageVerification` **is not a dependency of `check` by default**.
+- To enforce coverage in CI, you must define the rules and the corresponding task relationships.
 
-Ví dụ wiring cho report:
+Example wiring for the report:
 
 ~~~kotlin
 tasks.test {
@@ -999,13 +999,13 @@ tasks.jacocoTestReport {
 }
 ~~~
 
-Phần này là **mảnh bổ sung** vào build đã áp dụng `jacoco`. `finalizedBy` giúp report task chạy sau test task khi được chọn; `dependsOn(test)` giúp gọi riêng report có test results sẵn. Chi tiết phát sinh reports khi test fail tùy outputs và plugin. Không xem report trống hoặc test `NO-SOURCE` là pass về coverage.
+This is an **extension snippet** for a build that already applies `jacoco`. `finalizedBy` runs the report task after the test task when `test` is selected; `dependsOn(test)` ensures invoking the report directly prepares test results. Details of report generation when tests fail depend on outputs and the plugin. Do not treat an empty report or `NO-SOURCE` tests as passing coverage.
 
-Nếu muốn coverage threshold làm `check` fail, cần cấu hình `jacocoTestCoverageVerification` với violation rules và gắn tường minh vào `check`; đừng giả định chỉ apply plugin là đủ.
+If you want a coverage threshold to fail `check`, configure `jacocoTestCoverageVerification` with violation rules and attach it explicitly to `check`; do not assume applying the plugin alone is enough.
 
-## 16. Multi-project build: tên task có scope
+## 16. Multi-Project Builds: Task Names Are Scoped
 
-Với dự án có nhiều module:
+With a multi-module project:
 
 ~~~text
 root/
@@ -1018,7 +1018,7 @@ root/
     └── build.gradle.kts
 ~~~
 
-Và Settings:
+And Settings:
 
 ~~~kotlin
 rootProject.name = "multi-project-demo"
@@ -1026,7 +1026,7 @@ rootProject.name = "multi-project-demo"
 include(":core", ":api", ":app")
 ~~~
 
-Gradle task paths có prefix module:
+Gradle task paths have a module prefix:
 
 ~~~text
 :core:test
@@ -1038,40 +1038,40 @@ Gradle task paths có prefix module:
 :app:build
 ~~~
 
-Lệnh:
+The command:
 
 ~~~bash
 ./gradlew :app:test
 ~~~
 
-nhắm task **test của app project**, cộng những prerequisites cần thiết từ modules phụ thuộc. Nó **không tự có nghĩa chạy :core:test và :api:test**. Nếu app phụ thuộc core, Gradle có thể chạy `:core:compileJava` hoặc `:core:jar` để cung cấp artifact, nhưng điều đó không chứng minh core unit tests đã chạy.
+targets the **`test` task of the `app` project**, plus any prerequisites needed from dependent modules. It **does not automatically mean running `:core:test` and `:api:test`**. If `app` depends on `core`, Gradle may run `:core:compileJava` or `:core:jar` to provide the artifact, which does not prove `core` unit tests ran.
 
-Lệnh:
+The command:
 
 ~~~bash
 ./gradlew :app:build
 ~~~
 
-nhắm lifecycle build của app và những task dependencies tương ứng. Nếu CI cần test/quality gate của **tất cả modules**, cần task selection phù hợp, ví dụ `./gradlew build` từ root trong convention đa module hoặc một aggregate task đã khai báo.
+targets the `build` lifecycle of `app` and its task dependencies. If CI needs tests/quality gates for **all modules**, use appropriate task selection, such as `./gradlew build` from the root in a multi-module convention or a declared aggregate task.
 
-**Hãy kiểm tra task paths thực tế**, vì cách `gradle build` từ root chọn các task có tên matching trong subprojects phụ thuộc cấu trúc multi-project và invocation context.
+**Inspect the actual task paths**, because how `gradle build` from the root selects matching task names across subprojects depends on the multi-project structure and invocation context.
 
-### 16.1. Module chưa có Java plugin
+### 16.1. Modules Without the Java Plugin
 
-Một subproject không có Java plugin sẽ không có cùng bộ `test`, `compileTestJava`, `jar` tasks như project Java. Không nên viết scripts cho mọi module mà giả định task `:module:test` tồn tại.
+A subproject without the Java plugin will not have the same set of `test`, `compileTestJava`, and `jar` tasks as a Java project. Do not write scripts iterating over every module assuming `:module:test` exists.
 
-### 16.2. Test report nằm dưới build directory mỗi module
+### 16.2. Test Reports Live Under Each Module's Build Directory
 
 ~~~text
 core/build/reports/tests/test/index.html
 app/build/reports/tests/test/index.html
 ~~~
 
-Không mở root `build/reports/tests/test` rồi kết luận mọi module đã có kết quả.
+Do not open the root `build/reports/tests/test` and conclude all modules have results.
 
-## 17. Groovy DSL tương đương
+## 17. Groovy DSL Equivalent
 
-Trong project dùng `build.gradle` Groovy DSL, mẫu cấu hình JUnit Jupiter:
+In a project using `build.gradle` Groovy DSL, the JUnit Jupiter configuration pattern is:
 
 ~~~groovy
 plugins {
@@ -1103,9 +1103,9 @@ tasks.named('test', Test) {
 }
 ~~~
 
-Với ba Java source files ở phần 4, các lệnh `gradlew test`, `gradlew check`, `gradlew build` có cùng ý nghĩa task graph. Không cần giữ đồng thời `build.gradle` và `build.gradle.kts` trong một project.
+With the three Java source files from Section 4, the commands `gradlew test`, `gradlew check`, and `gradlew build` have the same task graph meaning. Do not keep both `build.gradle` and `build.gradle.kts` in the same project.
 
-### 17.1. Groovy: gắn custom verification vào check
+### 17.1. Groovy: Attaching Custom Verification to check
 
 ~~~groovy
 tasks.register('verifyProjectRules') {
@@ -1120,25 +1120,25 @@ tasks.named('check') {
 }
 ~~~
 
-Đây là demo wiring, không phải production-ready validation, và cần xem Configuration Cache compliance trước khi áp dụng cho dự án lớn.
+This is a wiring demo, not production-ready validation, and Configuration Cache compliance should be reviewed before applying it to large projects.
 
-## 18. CI: chọn test hay check hay build?
+## 18. CI: Choosing test, check, or build?
 
-Không có một lệnh duy nhất đúng cho mọi stage. Dưới đây là cách suy nghĩ theo yêu cầu đầu ra.
+There is no single right command for every stage. Here is how to reason based on required outputs.
 
-| Stage | Lệnh thường dùng | Lý do |
+| Stage | Common Command | Reason |
 | --- | --- | --- |
-| Dev sửa unit test | `./gradlew test --tests ...` | Phản hồi nhanh đúng test đang sửa |
-| Dev chạy tất cả unit tests | `./gradlew test` | Không cần JAR package nếu chỉ xác nhận logic |
-| PR verification | `./gradlew check` | Bao gồm unit tests và quality gates đã gắn vào `check` |
-| PR full build | `./gradlew build` | Vừa sản xuất artifacts vừa chạy checks |
-| Release pipeline | `./gradlew clean build` cùng release-specific checks | Tạo artifact và xác thực test/quality gates trước publish |
-| Quick packaging | `./gradlew assemble` | Tạo artifact; **không đủ để tuyên bố tests pass** |
-| Chẩn đoán task graph | `./gradlew build --dry-run` | Xem selected tasks, không thực thi test |
+| Dev editing a unit test | `./gradlew test --tests ...` | Fast feedback on the exact test being edited |
+| Dev running all unit tests | `./gradlew test` | No JAR packaging needed when only verifying logic |
+| PR verification | `./gradlew check` | Includes unit tests and quality gates attached to `check` |
+| PR full build | `./gradlew build` | Both produces artifacts and runs checks |
+| Release pipeline | `./gradlew clean build` plus release-specific checks | Produces artifacts and verifies test/quality gates before publishing |
+| Quick packaging | `./gradlew assemble` | Produces artifacts; **not sufficient to claim tests pass** |
+| Task graph diagnosis | `./gradlew build --dry-run` | Inspects selected tasks without executing tests |
 
-Trong CI thực tế, **lệnh là một phần của policy**, không thay thế việc kiểm tra results. Nếu team yêu cầu integration tests, security scan, static analysis hoặc coverage, cần gắn explicit vào `check` hoặc thêm stage riêng theo chủ đích.
+In real CI, **the command is only part of the policy**, not a substitute for checking results. If the team requires integration tests, security scans, static analysis, or coverage, attach them explicitly to `check` or add dedicated stages intentionally.
 
-### 18.1. Một đoạn CI shell đơn giản
+### 18.1. A Simple CI Shell Snippet
 
 ~~~bash
 set -e
@@ -1147,78 +1147,78 @@ set -e
 ./gradlew clean build --console=plain
 ~~~
 
-Nếu unit test fail, exit code khác 0 khiến shell job fail. CI nên giữ và xuất bản reports XML/HTML theo chính sách, nhưng không cần chạy lệnh `test` rồi ngay sau đó `build` nếu chỉ muốn cùng một bộ test: `build` đã kéo `check` -> `test` theo convention.
+If a unit test fails, a non-zero exit code causes the shell job to fail. CI should retain and publish XML/HTML reports per policy, but does not need to run `test` immediately followed by `build` for the same test set: `build` already pulls `check` -> `test` by convention.
 
-### 18.2. Chạy test và build trong cùng một Gradle invocation
+### 18.2. Running test and build in the Same Gradle Invocation
 
 ~~~bash
 ./gradlew test build --console=plain
 ~~~
 
-Đây thường là dư thừa với Java plugin vì `build` đã phụ thuộc `test`, nhưng Gradle sẽ không thực thi `test` hai lần trong **cùng task graph** chỉ vì task được yêu cầu trực tiếp và gián tiếp. Có thể đơn giản hóa thành `./gradlew build` nếu không có lý do đặc biệt.
+This is usually redundant with the Java plugin because `build` already depends on `test`, though Gradle will not execute `test` twice in the **same task graph** just because it was requested both directly and indirectly. It can be simplified to `./gradlew build` unless there is a special reason.
 
-### 18.3. Không để `-x test` lọt vào release pipeline
+### 18.3. Never Let `-x test` Slip Into Release Pipelines
 
-`./gradlew build -x test` có thể hữu ích khi developer chỉ kiểm tra packaging trong vòng lặp nhanh. Nhưng nếu lệnh này được copy vào CI release, artifact có thể được phát hành **không có unit test gate**. Cần rà soát commands của CI và rules về skipped tests.
+`./gradlew build -x test` can be useful when a developer only checks packaging in a quick loop. However, if this command is copied into release CI, an artifact could be released **without a unit test gate**. Audit CI commands and rules regarding skipped tests.
 
-### 18.4. CI fail nhưng developer máy cá nhân pass
+### 18.4. CI Fails While Developer's Local Machine Passes
 
-Những nguyên nhân thường gặp:
+Common causes:
 
-- JDK toolchain, locale, timezone khác.
-- Test runtime classpath hoặc repository khác.
-- Test chia sẻ file/port/database tạo race condition.
-- `maxParallelForks` hoặc workers khác.
-- Test phụ thuộc time/clock/network không được kiểm soát.
-- Gradle cache làm local không thực thi test lại, trong khi CI chạy trên clean worker.
-- Test suite chưa được gắn vào `check` ở một môi trường hoặc plugin version khác.
+- Different JDK toolchain, locale, or timezone.
+- Different test runtime classpath or repositories.
+- Tests sharing files, ports, or databases causing race conditions.
+- Different `maxParallelForks` or worker counts.
+- Tests depending on uncontrolled time/clock/network.
+- Gradle cache preventing local re-execution while CI runs on a clean worker.
+- A test suite not attached to `check` in another environment or plugin version.
 
-Đừng bắt đầu bằng `ignoreFailures=true` hoặc tắt test; hãy tái hiện với `clean test`, đọc reports và kiểm soát environment.
+Do not start with `ignoreFailures=true` or disabling tests; reproduce with `clean test`, inspect reports, and control the environment.
 
-## 19. Những nhầm lẫn phổ biến về vòng đời test
+## 19. Common Misconceptions About the Test Lifecycle
 
-| Nhầm lẫn | Thực tế | Hướng xử lý |
+| Misconception | Reality | How to Handle |
 | --- | --- | --- |
-| `test`, `check`, `build` là ba tên của cùng một task | Một task Test + hai lifecycle aggregators | Xem `dependsOn` và `--dry-run` |
-| Gọi `test` luôn tạo JAR | Test chủ yếu chuẩn bị/test classes và runtime deps | Dùng `assemble`/`build` để tạo artifact |
-| Gọi `assemble` luôn chạy unit tests | Java plugin không gắn `test` mặc định vào assemble | Dùng `check`/`build` |
-| Gọi `check` luôn chạy lại test bodies | Task có thể `UP-TO-DATE`/`FROM-CACHE` | Đọc reports, rerun có chủ đích |
-| Gọi `build` luôn chạy integrationTest mới tạo | Extra suite không mặc định nối check | `check.dependsOn(...)` |
-| `shouldRunAfter(test)` khiến test được chọn | Ordering rule không phải dependency | Dùng `dependsOn` nếu muốn kéo task vào graph |
-| Gradle Test tự thêm JUnit Engine chỉ vì `useJUnitPlatform` | Test task selection không tự thêm mọi framework libs | Khai báo test dependencies hoặc dùng suite DSL |
-| `testImplementation` giống production `implementation` | Chỉ áp cho test classpaths | Không đưa JUnit vào production runtime |
-| `BUILD SUCCESSFUL` đảm bảo có tests | Có thể NO-SOURCE/skip/ignoreFailures | Kiểm tra test counts và settings |
-| `-x test` chỉ đánh dấu mọi test SKIPPED | Loại task khỏi graph | Không coi là test pass |
-| Test fail thì chắc chắn không có JAR | Nhánh assemble có thể đã chạy | Xem task graph, không suy diễn thứ tự |
-| Test task làm mọi quality checks | Checkstyle/JaCoCo/integration tùy wiring | Gắn đúng tasks vào check |
-| JaCoCo coverage verification tự là check dependency | Không mặc định | Cấu hình rules và dependsOn rõ |
-| Test stdout không hiện nghĩa test không chạy | Output có thể được capture | Đọc report hoặc bật testLogging |
-| Chạy `:app:build` chắc chắn test tất cả subprojects | Task paths theo project | Chạy đúng module tasks/gates |
-| Custom Test task tự biết source set | Không phải luôn, nhất là Gradle 9+ | Set testClassesDirs/classpath hoặc dùng Test Suite |
-| Test fail khi lọc --tests | Filter không match/classpath/JUnit discovery | Kiểm tra package/method/launcher |
-| Dùng nhiều fork luôn nhanh hơn | Tests có thể tranh chấp shared resources | Benchmark, cô lập resources |
-| Test `NO-SOURCE` là một bài test pass | Không có test class được chạy | Bổ sung tests và policy phát hiện |
+| `test`, `check`, and `build` are three names for the same task | One `Test` task + two lifecycle aggregators | Inspect `dependsOn` and `--dry-run` |
+| Calling `test` always creates the JAR | `test` primarily prepares test classes and runtime deps | Use `assemble`/`build` to produce artifacts |
+| Calling `assemble` always runs unit tests | The Java plugin does not attach `test` to `assemble` by default | Use `check`/`build` |
+| Calling `check` always re-runs test bodies | The task can be `UP-TO-DATE`/`FROM-CACHE` | Read reports; rerun intentionally |
+| Calling `build` always runs newly created `integrationTest` | Extra suites are not attached to `check` by default | `check.dependsOn(...)` |
+| `shouldRunAfter(test)` causes `test` to be selected | Ordering rule, not a dependency | Use `dependsOn` if you want to pull the task into the graph |
+| Gradle Test automatically adds JUnit Engine because of `useJUnitPlatform` | Test framework selection does not auto-add all framework libs | Declare test dependencies or use the suite DSL |
+| `testImplementation` is the same as production `implementation` | Applies only to test classpaths | Keep JUnit out of production runtime |
+| `BUILD SUCCESSFUL` guarantees tests ran | Could be `NO-SOURCE`/skipped/`ignoreFailures` | Verify test counts and settings |
+| `-x test` just marks all tests `SKIPPED` | Excludes the task from the graph | Do not treat as passing tests |
+| If `test` fails, no JAR could possibly exist | The `assemble` branch may already have run | Inspect the task graph; do not assume ordering |
+| The `test` task performs all quality checks | Checkstyle/JaCoCo/integration depend on wiring | Attach the right tasks to `check` |
+| JaCoCo coverage verification is automatically a `check` dependency | Not by default | Configure rules and `dependsOn` explicitly |
+| No test stdout means the test did not run | Output may be captured | Read reports or enable `testLogging` |
+| Running `:app:build` definitely tests all subprojects | Task paths are project-scoped | Run the right module tasks/gates |
+| A custom `Test` task knows its source set automatically | Not always, especially in Gradle 9+ | Set `testClassesDirs`/`classpath` or use Test Suite |
+| Test fails when filtering with `--tests` | Unmatched filter / classpath / JUnit discovery | Check package/method/launcher |
+| Using more forks is always faster | Tests may contend on shared resources | Benchmark and isolate resources |
+| A `NO-SOURCE` test is a passing test | No test classes were executed | Add tests and detection policies |
 
-## 20. Quy trình xử lý một lỗi test task
+## 20. Troubleshooting Workflow for a Test Task Failure
 
-Khi nhận lỗi `Execution failed for task ':test'`, nên đi từ nguyên nhân có thể kiểm chứng.
+When encountering `Execution failed for task ':test'`, work from verifiable causes.
 
-### Bước 1. Xác định test task nào fail
+### Step 1. Identify Which Test Task Failed
 
-Trong multi-project, `:app:test` khác `:core:test` và khác `:app:integrationTest`. Đọc task path từ thông báo lỗi, không chỉ nhìn chữ “test”.
+In a multi-project build, `:app:test` differs from `:core:test` and from `:app:integrationTest`. Read the task path from the error message rather than just looking at the word “test”.
 
-### Bước 2. Mở test report
+### Step 2. Open the Test Report
 
-Với Java project mặc định:
+With a default Java project:
 
 ~~~text
 build/reports/tests/test/index.html
 build/test-results/test/
 ~~~
 
-Đọc test class/method, assertion, stack trace và số skipped tests. Nếu task fail trước khi có report vì JVM không khởi động, xem stack trace của Gradle/test worker.
+Read the test class/method, assertion, stack trace, and skipped test count. If the task fails before a report is generated because the JVM could not start, check the Gradle/test worker stack trace.
 
-### Bước 3. Chạy lại đúng test
+### Step 3. Re-run the Exact Test
 
 ~~~bash
 ./gradlew test \
@@ -1226,13 +1226,13 @@ build/test-results/test/
   --console=plain
 ~~~
 
-Nếu cần loại cache/up-to-date trong điều tra:
+If you need to bypass cache/up-to-date during investigation:
 
 ~~~bash
 ./gradlew clean test --console=plain
 ~~~
 
-### Bước 4. Kiểm tra test runtime classpath
+### Step 4. Inspect the Test Runtime Classpath
 
 ~~~bash
 ./gradlew dependencies \
@@ -1240,119 +1240,119 @@ Nếu cần loại cache/up-to-date trong điều tra:
   --console=plain
 ~~~
 
-Nếu test engine hoặc launcher thiếu, kiểm tra `testImplementation`, `testRuntimeOnly`, `useJUnitPlatform()` và JUnit versions.
+If the test engine or launcher is missing, inspect `testImplementation`, `testRuntimeOnly`, `useJUnitPlatform()`, and JUnit versions.
 
-### Bước 5. Kiểm tra environment
+### Step 5. Check the Environment
 
-Test worker có đúng JDK, timezone, encoding, system properties, network isolation, database fixture và quyền file hay không? Nếu dùng `maxParallelForks > 1`, thử giảm fork và cô lập shared files để tìm race conditions.
+Does the test worker have the right JDK, timezone, encoding, system properties, network isolation, database fixture, and file permissions? If `maxParallelForks > 1` is used, try reducing forks and isolating shared files to look for race conditions.
 
-### Bước 6. Kiểm tra task wiring
+### Step 6. Inspect Task Wiring
 
-Nếu `integrationTest` không xuất hiện khi chạy `check`, xem cấu hình `dependsOn`. Nếu task custom báo no source, xem `testClassesDirs` và `classpath`. Nếu `build` không chạy test, kiểm tra `-x test`, `enabled=false`, `onlyIf` và `ignoreFailures`.
+If `integrationTest` does not appear when running `check`, inspect the `dependsOn` configuration. If a custom task reports no source, check `testClassesDirs` and `classpath`. If `build` does not run tests, check `-x test`, `enabled=false`, `onlyIf`, and `ignoreFailures`.
 
-### Bước 7. Sửa nguyên nhân, không che failure
+### Step 7. Fix the Root Cause, Do Not Mask Failures
 
-Không thay assertion expected sai, tắt kiểm tra, bỏ test khỏi graph hoặc bật ignoreFailures chỉ để CI xanh. Nếu test thực sự flaky, cô lập external dependencies, dùng stable fixtures và thu thập đủ diagnostics trước khi áp dụng retry policy.
+Do not change an expected assertion to a wrong value, disable checks, remove tests from the graph, or enable `ignoreFailures` just to make CI green. If a test is genuinely flaky, isolate external dependencies, use stable fixtures, and collect sufficient diagnostics before applying any retry policy.
 
-## 21. Bài tập tự kiểm tra và đáp án
+## 21. Self-Check Exercises and Answers
 
-**Câu 1.** `./gradlew test` có mặc định chạy task `check` không?
+**Q1.** Does `./gradlew test` run the `check` task by default?
 
-**Đáp án:** Không. Theo Java plugin convention, `check` phụ thuộc `test`, chứ `test` không phụ thuộc ngược lại vào `check`. Gọi `test` không tự chạy tất cả quality checks gắn ở `check`.
+**Answer:** No. By Java plugin convention, `check` depends on `test`, rather than `test` depending back on `check`. Invoking `test` does not automatically run all quality checks attached to `check`.
 
-**Câu 2.** `./gradlew check` có tạo JAR như `assemble` không?
+**Q2.** Does `./gradlew check` produce a JAR like `assemble`?
 
-**Đáp án:** Không mặc định. `check` tập trung validation; nhánh tạo artifact thuộc `assemble`.
+**Answer:** Not by default. `check` focuses on validation; artifact creation belongs to the `assemble` branch.
 
-**Câu 3.** `./gradlew build` phụ thuộc vào những lifecycle tasks nào?
+**Q3.** Which lifecycle tasks does `./gradlew build` depend on?
 
-**Đáp án:** `assemble` và `check`; với Java plugin, `check` còn phụ thuộc `test`, `assemble` phụ thuộc `jar`.
+**Answer:** `assemble` and `check`; with the Java plugin, `check` also depends on `test` and `assemble` depends on `jar`.
 
-**Câu 4.** Nếu `test` fail, lệnh `build` có thể báo thành công không?
+**Q4.** If `test` fails, can the `build` command still report success?
 
-**Đáp án:** Bình thường không. Tuy nhiên có thể có cấu hình làm nhẹ hoặc bỏ qua failure như `ignoreFailures=true`, `-x test`, `enabled=false` hoặc quality gate bị chỉnh; cần kiểm tra.
+**Answer:** Normally no. However, relaxed or failure-ignoring configurations such as `ignoreFailures=true`, `-x test`, `enabled=false`, or modified quality gates can cause that; verify your build configuration.
 
-**Câu 5.** `--dry-run` có thực thi unit tests không?
+**Q5.** Does `--dry-run` execute unit tests?
 
-**Đáp án:** Không. Nó mô phỏng task graph và bỏ qua task actions, khác `--test-dry-run` chuyên cho dry-run selection của Test task.
+**Answer:** No. It simulates the task graph and skips task actions, unlike `--test-dry-run` which is specifically for dry-run selection of a `Test` task.
 
-**Câu 6.** `build -x test` có được coi là build đã qua tests?
+**Q6.** Can `build -x test` be considered a build that passed tests?
 
-**Đáp án:** Không. `test` bị loại khỏi graph, nên không có unit test result mới bảo đảm.
+**Answer:** No. `test` was excluded from the graph, so there is no guarantee of fresh unit test results.
 
-**Câu 7.** Vì sao lần thứ hai chạy `check` thấy `test UP-TO-DATE`?
+**Q7.** Why does a second run of `check` show `test UP-TO-DATE`?
 
-**Đáp án:** Gradle thấy inputs/outputs của Test task phù hợp với lần trước, nên có thể dùng kết quả cũ. Không có nghĩa `check` đã bỏ quan hệ phụ thuộc test.
+**Answer:** Gradle sees that the `Test` task's inputs and outputs match the previous run, so it can reuse the previous result. It does not mean `check` dropped its dependency on `test`.
 
-**Câu 8.** JUnit 5 test có `@Test` nhưng Gradle không phát hiện. Cần xem gì?
+**Q8.** A JUnit 5 test has `@Test`, but Gradle does not discover it. What should you check?
 
-**Đáp án:** Test source directory, `testImplementation` JUnit Jupiter, runtime engine/launcher, `tasks.test { useJUnitPlatform() }`, package/class name và filters.
+**Answer:** Test source directory, `testImplementation` for JUnit Jupiter, runtime engine/launcher, `tasks.test { useJUnitPlatform() }`, package/class names, and filters.
 
-**Câu 9.** Khi tạo `integrationTest` suite mới, có tự được `check` chạy không?
+**Q9.** When creating a new `integrationTest` suite, does `check` run it automatically?
 
-**Đáp án:** Không. Cần nối `check.dependsOn(testing.suites.named("integrationTest"))` hoặc dependency tới test task tương ứng.
+**Answer:** No. You need to wire `check.dependsOn(testing.suites.named("integrationTest"))` or a dependency on the corresponding test task.
 
-**Câu 10.** `shouldRunAfter(test)` và `dependsOn(test)` khác nhau thế nào?
+**Q10.** How do `shouldRunAfter(test)` and `dependsOn(test)` differ?
 
-**Đáp án:** `shouldRunAfter` chỉ đề xuất thứ tự khi cả hai đã được chọn; `dependsOn` đưa test vào task graph làm prerequisite.
+**Answer:** `shouldRunAfter` only suggests ordering when both are already selected; `dependsOn` pulls `test` into the task graph as a prerequisite.
 
-**Câu 11.** Chạy `./gradlew :app:test` có chạy `:core:test` không?
+**Q11.** Does running `./gradlew :app:test` run `:core:test`?
 
-**Đáp án:** Không tự động chỉ vì app phụ thuộc core. Nó có thể chạy compile/JAR của core phục vụ classpath, nhưng không cần chạy core unit tests nếu không được wiring rõ.
+**Answer:** Not automatically just because `app` depends on `core`. It may run compilation/JAR of `core` for the classpath, but does not need to run `core` unit tests unless wired explicitly.
 
-**Câu 12.** HTML test report nằm ở đâu?
+**Q12.** Where is the HTML test report located?
 
-**Đáp án:** Thường là `build/reports/tests/test/index.html` của project chứa task `test`; vị trí có thể được tùy biến.
+**Answer:** Typically at `build/reports/tests/test/index.html` of the project containing the `test` task; the location can be customized.
 
-**Câu 13.** `testLogging.events("passed")` có làm assertions khác đi không?
+**Q13.** Does `testLogging.events("passed")` change assertions?
 
-**Đáp án:** Không. Nó thay đổi **logging events** ở console, không đổi JUnit discovery hoặc test behavior.
+**Answer:** No. It changes **logging events** on the console, not JUnit discovery or test behavior.
 
-**Câu 14.** Vì sao Java plugin dùng Test task trong forked JVM?
+**Q14.** Why does the Java plugin run the `Test` task in a forked JVM?
 
-**Đáp án:** Để cô lập tests khỏi Gradle Daemon, giảm classpath contamination, cho phép memory/JVM args độc lập và hỗ trợ parallel forks.
+**Answer:** To isolate tests from the Gradle Daemon, reduce classpath contamination, allow independent memory/JVM args, and support parallel forks.
 
-**Câu 15.** Có nên bật `ignoreFailures = true` trong CI để pipeline không chặn release?
+**Q15.** Should `ignoreFailures = true` be enabled in CI so the pipeline does not block releases?
 
-**Đáp án:** Không nếu release yêu cầu test pass. Nó có thể che failure ở cấp task/build; CI cần coi lỗi test là blocker hoặc có exception policy được phê duyệt rõ.
+**Answer:** No, if the release requires tests to pass. It can hide failures at the task/build level; CI should treat test failures as blockers or require an explicitly approved exception policy.
 
-**Câu 16.** Chỉ áp JaCoCo plugin có tự làm `build` kiểm tra coverage threshold không?
+**Q16.** Does merely applying the JaCoCo plugin cause `build` to enforce a coverage threshold?
 
-**Đáp án:** Không. Coverage verification không mặc định được nối vào `check`; phải định nghĩa threshold và task dependency rõ.
+**Answer:** No. Coverage verification is not attached to `check` by default; you must define thresholds and task dependencies explicitly.
 
-## 22. Checklist áp dụng thực tế
+## 22. Practical Adoption Checklist
 
-1. Xác định project có Java plugin hay không; chỉ Base plugin không tự có `test`.
-2. Đặt Java code trong source set main, JUnit tests trong source set test.
-3. Khai báo framework dependencies và launcher rõ ràng; bật `useJUnitPlatform()` khi dùng Jupiter.
-4. Chạy `./gradlew test` khi cần phản hồi nhanh cho unit tests.
-5. Chạy `./gradlew check` khi muốn tất cả validations đã được gắn vào check.
-6. Chạy `./gradlew assemble` để tạo artifact và biết rằng nó không mặc định test.
-7. Chạy `./gradlew build` để tạo artifact cùng check, không suy luận thứ tự assemble/check.
-8. Dùng `--dry-run` để xem graph, nhưng không coi kết quả là quality proof.
-9. Đọc HTML/XML reports, kiểm tra số test methods pass/fail/skip.
-10. Với extra suites, gắn rõ `check.dependsOn(integrationTest)` và cấu hình classpath/framework.
-11. Trong multi-project, dùng task paths như `:app:test`, `:core:check` đúng scope.
-12. Không đưa `-x test`, `ignoreFailures=true` hoặc filters tạm thời vào release CI một cách vô ý.
-13. Cân nhắc memory/parallel forks dựa trên resource CI và mức độ cô lập của tests.
-14. Dùng Gradle Wrapper và JDK toolchain phù hợp; không trộn test runtime JVM với Gradle Daemon.
-15. Đối chiếu version-specific Gradle docs, nhất là khi dùng JVM Test Suite API incubating hoặc Gradle 9+ custom Test tasks.
+1. Verify whether the project applies the Java plugin; the Base plugin alone does not provide `test`.
+2. Place Java production code in the `main` source set and JUnit tests in the `test` source set.
+3. Declare framework dependencies and launcher explicitly; enable `useJUnitPlatform()` when using Jupiter.
+4. Run `./gradlew test` when you need fast feedback for unit tests.
+5. Run `./gradlew check` when you want all validations attached to `check`.
+6. Run `./gradlew assemble` to produce artifacts and remember it does not run tests by default.
+7. Run `./gradlew build` to produce artifacts along with `check`, without assuming a fixed `assemble`/`check` order.
+8. Use `--dry-run` to inspect the graph, but never treat its output as proof of quality.
+9. Read HTML/XML reports and check passed/failed/skipped test method counts.
+10. For extra suites, attach `check.dependsOn(integrationTest)` explicitly and configure classpaths/frameworks.
+11. In multi-project builds, use scoped task paths like `:app:test` and `:core:check`.
+12. Do not let `-x test`, `ignoreFailures=true`, or temporary filters enter release CI unintentionally.
+13. Size memory and parallel forks based on CI resources and test isolation.
+14. Use the Gradle Wrapper and an appropriate JDK toolchain; do not confuse the test runtime JVM with the Gradle Daemon.
+15. Cross-reference version-specific Gradle docs, especially when using the incubating JVM Test Suite API or Gradle 9+ custom `Test` tasks.
 
-**Công thức nhớ nhanh:**
+**Quick-reference cheat sheet:**
 
 ~~~text
-test       -> chạy test cases được cấu hình
-check      -> test + các verification tasks khác đã được nối vào
-assemble   -> tạo artifact, không mặc định chạy unit tests
+test       -> runs configured test cases
+check      -> test + other verification tasks wired into it
+assemble   -> builds artifacts, does not run unit tests by default
 build      -> assemble + check
--x test    -> loại test khỏi graph, không phải "đã pass"
-integrationTest (custom) -> chỉ vào check nếu cấu hình dependsOn
+-x test    -> excludes test from the graph, NOT "passed"
+integrationTest (custom) -> runs in check only if dependsOn is configured
 ~~~
 
-## 23. Tài liệu chính thức
+## 23. Official Documentation
 
 1. Gradle — Testing in Java & JVM projects: https://docs.gradle.org/current/userguide/java_testing.html
-2. Gradle — Java Plugin, source sets và lifecycle tasks: https://docs.gradle.org/current/userguide/java_plugin.html
+2. Gradle — Java Plugin, source sets and lifecycle tasks: https://docs.gradle.org/current/userguide/java_plugin.html
 3. Gradle — Base Plugin, assemble/check/build: https://docs.gradle.org/current/userguide/base_plugin.html
 4. Gradle — JVM Test Suite Plugin: https://docs.gradle.org/current/userguide/jvm_test_suite_plugin.html
 5. Gradle — Test Task API: https://docs.gradle.org/current/javadoc/org/gradle/api/tasks/testing/Test.html
@@ -1362,4 +1362,4 @@ integrationTest (custom) -> chỉ vào check nếu cấu hình dependsOn
 9. Gradle — Java Toolchains: https://docs.gradle.org/current/userguide/toolchains.html
 10. JUnit 5 — User Guide: https://junit.org/junit5/docs/current/user-guide/
 
-Các liên kết `current` có thể mô tả bản Gradle mới hơn Wrapper của project đang dùng. Với một repository thật, cần đối chiếu **Gradle Wrapper version**, JDK, testing framework versions, các plugins đang áp dụng và task graph thực tế trước khi xác nhận lệnh `build`/`check` có đủ mọi quality gates theo yêu cầu của tổ chức.
+The `current` links may describe a newer Gradle release than the Wrapper used by your project. For a real repository, verify the **Gradle Wrapper version**, JDK, testing framework versions, applied plugins, and actual task graph before confirming that `build`/`check` covers all required organizational quality gates.

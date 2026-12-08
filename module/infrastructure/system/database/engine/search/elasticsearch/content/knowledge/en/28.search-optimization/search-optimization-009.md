@@ -1,21 +1,21 @@
-# Tối ưu phản hồi, nén HTTP và thời gian truyền dữ liệu
+# Optimizing Responses, HTTP Compression, and Data Transfer Time
 
-Một truy vấn Elasticsearch có thể chạy nhanh ở phía máy chủ nhưng người dùng vẫn phải chờ lâu nếu phản hồi chứa quá nhiều dữ liệu hoặc phải đi qua một đường truyền có độ trễ cao. Ngược lại, bật nén HTTP có thể rút ngắn thời gian tải JSON nhưng không làm truy vấn tìm kiếm hay fetch nhanh hơn. Muốn cải thiện thời gian phản hồi đầu cuối, cần đo riêng thời gian xử lý trong Elasticsearch, kích thước payload, chi phí nén và thời gian truyền qua mạng.
+An Elasticsearch query can execute quickly on the server side while users still wait a long time if the response carries too much data or travels over a high-latency link. Conversely, enabling HTTP compression can shrink JSON download time without speeding up query execution or fetching. Improving end-to-end response time requires measuring Elasticsearch processing time, payload size, compression cost, and network transfer time separately.
 
-Bài học này thuộc module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn lập chỉ mục, tìm kiếm toàn văn và phân tích dữ liệu document, từ mapping, analyzer, Query DSL và relevance scoring đến aggregation, vector search; đồng thời thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java hoặc Spring Data Elasticsearch. Trong phạm vi chương **Tối ưu tìm kiếm**, bài này tập trung vào cách Elasticsearch tạo phản hồi REST, cách giảm dữ liệu cần trả về, cách bật nén HTTP và cách xác định độ trễ phát sinh ở đâu.
+This lesson belongs to the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module covers indexing, full-text search, and document analysis—from mappings, analyzers, Query DSL, and relevance scoring to aggregations and vector search—along with shard administration, query optimization, security, backups, and Java or Spring Data Elasticsearch integration. Within the **Search Optimization** chapter, this lesson focuses on how Elasticsearch constructs REST responses, how to shrink returned payloads, how to enable HTTP compression, and how to pinpoint where latency arises.
 
-## 1. Hiểu các thành phần của thời gian phản hồi
+## 1. Understanding Components of Response Time
 
-Thời gian người dùng quan sát được là tổng của nhiều khoảng thời gian:
+User-observed time is the sum of several intervals:
 
-1. Client chuẩn bị request, lấy kết nối và thực hiện DNS hoặc TLS handshake nếu cần.
-2. Request đi qua mạng, proxy hoặc load balancer tới node Elasticsearch.
-3. Elasticsearch điều phối request tới các shard, thực thi query và thu thập kết quả.
-4. Elasticsearch chạy fetch phase, dựng nội dung document và serialize phản hồi JSON.
-5. Node có thể nén phản hồi, sau đó gửi dữ liệu qua mạng.
-6. Client nhận dữ liệu, giải nén, parse JSON và chuyển kết quả cho ứng dụng.
+1. The client prepares the request, acquires a connection, and performs DNS or TLS handshakes if needed.
+2. The request traverses the network, proxies, or load balancers to an Elasticsearch node.
+3. Elasticsearch coordinates the request across shards, executes the query, and collects results.
+4. Elasticsearch runs the fetch phase, constructs document content, and serializes the JSON response.
+5. The node may compress the response and transmit it over the network.
+6. The client receives the bytes, decompresses, parses JSON, and hands results to the application.
 
-Có thể biểu diễn gần đúng:
+This can be approximated as:
 
 \[
 T_{\text{end-to-end}} =
@@ -27,28 +27,28 @@ T_{\text{network/response}} +
 T_{\text{client/parse}}
 \]
 
-Các thành phần có thể chồng lấp trong một số kiến trúc, vì vậy công thức này dùng để phân loại nguyên nhân chứ không phải phép cộng chính xác cho mọi hệ thống.
+Components can overlap in certain architectures, so this formula serves to classify causes rather than act as an exact additive equation for every system.
 
-Elasticsearch trả trường **took** trong phản hồi search. Giá trị này biểu thị thời gian xử lý request ở phía Elasticsearch, tính bằng mili giây. Nó không đại diện cho toàn bộ thời gian mà ứng dụng quan sát: thời gian DNS, kết nối, truyền dữ liệu qua mạng và parse JSON ở client không nằm trong phép đo này.
+Elasticsearch returns the **`took`** field in search responses. This value represents request processing time on the Elasticsearch side in milliseconds. It does not capture the full time observed by the application: DNS lookup, connection setup, network transfer, and client JSON parsing are excluded from this metric.
 
-Ví dụ, nếu took là 35 ms nhưng ứng dụng mất 420 ms mới hiển thị kết quả, cần điều tra payload, mạng, proxy, kết nối và xử lý ở client. Nếu took đã là 380 ms, trước tiên cần xem query, shard, fetch phase và tải của cluster. Cả hai trường hợp đều có thể đồng thời xảy ra.
+For instance, if `took` is 35 ms while the application waits 420 ms to render results, investigate payload size, networking, proxies, connection reuse, and client processing. If `took` itself is 380 ms, first examine the query, shards, fetch phase, and cluster load. Both issues can also occur together.
 
-Khi đo hiệu năng, nên ghi nhận ít nhất:
+When measuring performance, capture at least:
 
-- took từ phản hồi Elasticsearch.
-- Thời gian từ lúc ứng dụng gửi request đến byte đầu tiên (time to first byte, TTFB).
-- Tổng thời gian request ở client.
-- Kích thước phản hồi sau khi truyền và kích thước sau giải nén nếu công cụ đo cung cấp cả hai.
-- Số document, số bucket aggregation và số trường được trả về.
-- Các percentile p50, p95 và p99 dưới tải thực tế, thay vì chỉ nhìn thời gian trung bình.
+- `took` from the Elasticsearch response.
+- Time from when the application sends the request to the first byte received (time to first byte, TTFB).
+- Total client-side request duration.
+- Transferred response size and uncompressed size if your measurement tool reports both.
+- Returned document count, aggregation bucket count, and returned field count.
+- p50, p95, and p99 percentiles under realistic load rather than relying solely on averages.
 
-## 2. Giảm lượng dữ liệu Elasticsearch phải trả về
+## 2. Reducing the Amount of Data Elasticsearch Returns
 
-Giảm payload thường là bước đầu tiên vì nó đồng thời giảm công việc fetch, serialize, nén, truyền và parse ở client. Hãy thiết kế phản hồi theo đúng dữ liệu màn hình hoặc tác vụ đang cần.
+Shrinking payloads is often the first step because it simultaneously cuts fetch, serialization, compression, network transfer, and client parsing work. Tailor responses to the exact data the screen or task requires.
 
-### Giới hạn số hit
+### Limiting Returned Hits
 
-Tham số **size** quyết định số hit tối đa được trả về. Nếu giao diện chỉ hiển thị một trang 20 sản phẩm, không nên tải hàng nghìn document rồi mới cắt danh sách ở ứng dụng.
+The **`size`** parameter sets the maximum number of hits returned. If a UI displays a page of 20 products, do not fetch thousands of documents only to slice the list in application code.
 
 ~~~json
 GET products/_search
@@ -62,13 +62,13 @@ GET products/_search
 }
 ~~~
 
-Đặt size phù hợp giúp giảm số document trong fetch phase và giảm kích thước JSON. Kích thước trang cần được chọn theo trải nghiệm người dùng và giới hạn tài nguyên của cluster.
+Choosing an appropriate `size` reduces documents processed in the fetch phase and shrinks JSON size. Pick page sizes based on user experience and cluster resource limits.
 
-### Chỉ lấy các trường cần thiết từ _source
+### Fetching Only Needed Fields From `_source`
 
-Mặc định, search response thường chứa toàn bộ nội dung _source của mỗi hit. Với document có nhiều trường lớn như mô tả dài, nội dung HTML, lịch sử thay đổi hoặc dữ liệu nhúng, việc trả toàn bộ _source có thể làm payload tăng đáng kể.
+By default, a search response returns the full `_source` of each hit. For documents with large fields—such as long descriptions, HTML content, change histories, or embedded payloads—returning all of `_source` inflates payload size dramatically.
 
-Dùng danh sách includes để chỉ lấy những trường ứng dụng cần:
+Use an `includes` list to return only fields the application needs:
 
 ~~~json
 GET products/_search
@@ -87,7 +87,7 @@ GET products/_search
 }
 ~~~
 
-Có thể dùng cấu hình đối tượng để kết hợp includes và excludes:
+You can use an object configuration to combine `includes` and `excludes`:
 
 ~~~json
 GET articles/_search
@@ -111,13 +111,13 @@ GET articles/_search
 }
 ~~~
 
-Việc lọc _source làm giảm dữ liệu cần trả về. Nó không có nghĩa Elasticsearch bỏ qua mọi chi phí đọc document: fetch phase vẫn phải lấy thông tin cần thiết để tạo kết quả. Hãy đo trên mapping và workload thực tế, đặc biệt khi _source lớn.
+`_source` filtering shrinks the returned payload. It does not mean Elasticsearch avoids all document-reading work: the fetch phase must still read and extract the required fields. Measure on real mappings and workloads, especially when `_source` is large.
 
-### Dùng fields hoặc docvalue_fields cho dữ liệu có kiểu phù hợp
+### Using `fields` or `docvalue_fields` for Appropriately Typed Data
 
-Khi chỉ cần một số trường scalar đã được mapping phù hợp, có thể cân nhắc **fields** hoặc **docvalue_fields**. Doc values là cấu trúc dữ liệu theo cột được Elasticsearch dùng cho các thao tác như sort và aggregation; nhiều kiểu field như keyword, số và ngày có doc values theo mặc định.
+When you only need a few scalar fields with suitable mappings, consider **`fields`** or **`docvalue_fields`**. Doc values are columnar data structures used by Elasticsearch for operations like sorting and aggregations; many types such as `keyword`, numeric types, and `date` enable doc values by default.
 
-Ví dụ:
+Example:
 
 ~~~json
 GET orders/_search
@@ -136,11 +136,11 @@ GET orders/_search
 }
 ~~~
 
-Chỉ dùng cách này khi các trường được hỗ trợ doc values và định dạng giá trị trả về phù hợp với ứng dụng. Với object phức tạp hoặc trường cần nguyên cấu trúc JSON, _source có thể phù hợp hơn. Không nên chuyển toàn bộ truy vấn sang docvalue_fields chỉ vì tên gọi của nó; hãy so sánh thời gian fetch và kích thước phản hồi trên dữ liệu thật.
+Use this only when the fields support doc values and the returned value format fits the application. For complex objects or fields needing their original JSON structure, `_source` may be a better fit. Do not switch every query to `docvalue_fields` based solely on its name; compare fetch times and payload sizes on real data.
 
-### Tránh tính tổng hit chính xác khi không cần
+### Avoiding Exact Total Hit Counts When Unnecessary
 
-Mặc định, Elasticsearch có thể tính tổng số hit phù hợp. Với truy vấn có lượng kết quả lớn, việc tính tổng chính xác có thể tăng chi phí. Nếu giao diện chỉ cần biết còn kết quả để xem tiếp hay không, hãy cân nhắc:
+By default, Elasticsearch can count matching hits up to a threshold. On queries with huge match sets, computing exact totals increases cost. If the UI only needs to know whether more results exist to paginate forward, consider:
 
 ~~~json
 GET products/_search
@@ -155,13 +155,13 @@ GET products/_search
 }
 ~~~
 
-Nếu cần tổng số hit nhưng chấp nhận giới hạn, có thể đặt track_total_hits thành một ngưỡng số nguyên. Khi tắt hoặc giới hạn việc đếm, ứng dụng phải chấp nhận rằng total có thể không phải con số chính xác cho toàn bộ tập kết quả.
+If a total count is needed up to a cap, set `track_total_hits` to an integer threshold. When disabling or capping exact counting, the application must handle the fact that `total` may not reflect the exact count across the entire dataset.
 
-### Giảm dữ liệu phụ trong hit và aggregation
+### Trimming Auxiliary Hit and Aggregation Data
 
-Các tính năng như highlight, inner_hits, explain và script_fields có thể làm phản hồi lớn hơn hoặc tăng chi phí tạo kết quả. Chỉ bật chúng ở màn hình thực sự cần.
+Features such as `highlight`, `inner_hits`, `explain`, and `script_fields` enlarge responses and add result-building work. Enable them only on screens that truly require them.
 
-Với truy vấn chỉ phục vụ aggregation, đặt **size: 0** để không trả danh sách hit:
+For aggregation-only queries, set **`size: 0`** to omit hit lists:
 
 ~~~json
 GET sales/_search
@@ -186,11 +186,11 @@ GET sales/_search
 }
 ~~~
 
-Giới hạn số bucket theo nhu cầu. Aggregation có nhiều bucket, nhiều tầng hoặc nhiều giá trị có thể tạo phản hồi lớn dù không có hit nào được trả về.
+Bound bucket counts to match requirements. Aggregations with many buckets, deep nesting, or many values can produce huge responses even when zero hits are returned.
 
-## 3. Lọc cấu trúc phản hồi bằng filter_path
+## 3. Filtering Response Structure With `filter_path`
 
-Tham số **filter_path** cho phép chọn những nhánh cần giữ lại trong JSON response. Ví dụ, một client nội bộ chỉ cần took, tổng hit và một vài trường của từng hit:
+The **`filter_path`** parameter retains only selected branches of the JSON response. For example, an internal client needing only `took`, total hits, and a couple of hit fields:
 
 ~~~http
 POST /products/_search?filter_path=took,hits.total,hits.hits._id,hits.hits._source.name,hits.hits._source.price
@@ -208,24 +208,24 @@ Content-Type: application/json
 }
 ~~~
 
-filter_path hữu ích khi API trả nhiều metadata mà client không dùng. Tuy nhiên, nó chủ yếu lọc cấu trúc JSON đầu ra; không nên xem nó như cách thay thế cho việc tối ưu query hoặc giới hạn fetch. Nếu Elasticsearch đã phải tìm và dựng một lượng lớn dữ liệu trước khi lọc, chi phí xử lý chính vẫn còn. Hãy kết hợp filter_path với size, _source filtering và cấu trúc aggregation hợp lý.
+`filter_path` helps when the API returns response metadata that the client ignores. However, it primarily filters the serialized output JSON; it should not be viewed as a substitute for optimizing queries or limiting fetches. If Elasticsearch already searched and materialized large volumes of data before filtering output, the main processing cost remains. Pair `filter_path` with `size`, `_source` filtering, and bounded aggregations.
 
-## 4. Bật nén HTTP cho REST API
+## 4. Enabling HTTP Compression for the REST API
 
-JSON thường có nhiều tên trường lặp lại, dấu ngoặc và chuỗi ký tự. GZIP có thể nén loại dữ liệu này khá hiệu quả, giúp giảm số byte phải truyền qua mạng. Đổi lại, Elasticsearch phải tiêu tốn CPU để nén và client phải giải nén.
+JSON commonly contains repeating field names, braces, and string values. GZIP compresses this kind of payload effectively, cutting bytes sent over the wire. In return, Elasticsearch spends CPU compressing and the client spends CPU decompressing.
 
-Trong cấu hình node Elasticsearch, có thể cấu hình nén HTTP như sau:
+In Elasticsearch node configuration, HTTP compression can be configured as:
 
 ~~~yaml
 http.compression: true
 http.compression_level: 3
 ~~~
 
-**http.compression** bật nén HTTP. **http.compression_level** điều chỉnh mức nén; mức cao hơn thường giảm kích thước dữ liệu thêm nhưng tiêu tốn CPU nhiều hơn. Giá trị mặc định và phạm vi hợp lệ có thể phụ thuộc phiên bản Elasticsearch, vì vậy hãy kiểm tra tài liệu đúng phiên bản đang triển khai trước khi thay đổi. Đây là cấu hình ở tầng HTTP của node; áp dụng thay đổi theo quy trình cấu hình và khởi động node của môi trường.
+**`http.compression`** enables HTTP compression. **`http.compression_level`** tunes the compression level; higher levels typically shrink payloads further while consuming more CPU. Default values and valid ranges may depend on Elasticsearch version, so check documentation for your deployed version before changing them. This is an HTTP-layer node setting; apply changes using your environment's node configuration and restart workflow.
 
-Client cần thông báo rằng nó chấp nhận nội dung nén thông qua header **Accept-Encoding**. Khi thương lượng thành công, phản hồi có thể chứa **Content-Encoding: gzip**. Client HTTP phổ biến thường tự giải nén nếu đã bật hỗ trợ compression.
+Clients must advertise support for compressed responses via the **`Accept-Encoding`** header. When negotiated successfully, responses include **`Content-Encoding: gzip`**. Common HTTP clients automatically decompress responses when compression support is enabled.
 
-Ví dụ dùng curl để yêu cầu nội dung nén và tự giải nén khi đọc response:
+Example using `curl` to request compressed content and automatically decompress when reading the response:
 
 ~~~bash
 curl --compressed -sS -D - \
@@ -244,31 +244,31 @@ curl --compressed -sS -D - \
   -w '\nTTFB=%{time_starttransfer}s total=%{time_total}s bytes=%{size_download}\n'
 ~~~
 
-Tùy chọn --compressed khiến curl gửi header Accept-Encoding phù hợp và tự giải nén phản hồi; -D - hiển thị header để kiểm tra Content-Encoding. Khi benchmark, chạy cùng một request có và không có --compressed trong điều kiện tương đương. Không dùng riêng size_download làm số byte trên đường truyền khi client tự giải nén; hãy đối chiếu metric ở tầng mạng hoặc proxy để xác nhận byte thực truyền. Đồng thời ghi nhận thời gian và mức sử dụng CPU của node.
+`--compressed` tells `curl` to send an appropriate `Accept-Encoding` header and decompress the body; `-D -` prints headers so you can inspect `Content-Encoding`. When benchmarking, run the identical request with and without `--compressed` under matching conditions. Do not treat `size_download` alone as wire bytes when the client auto-decompresses; cross-check network or proxy metrics to confirm actual bytes transferred. Also record elapsed times and node CPU utilization.
 
-Nén HTTP có lợi nhất khi response lớn và có nhiều nội dung văn bản lặp lại. Với response nhỏ, dữ liệu đã nén hoặc workload bị giới hạn CPU, phần CPU dành cho nén có thể lớn hơn lợi ích tiết kiệm băng thông. Vì vậy, hãy đo p95/p99 và CPU dưới tải thay vì chỉ so sánh tỷ lệ nén của một response riêng lẻ.
+HTTP compression helps most when responses are large and contain repetitive text. For tiny responses, already-compressed payloads, or CPU-saturated workloads, compression CPU overhead can outweigh bandwidth savings. Therefore, measure p95/p99 and CPU under load rather than comparing the compression ratio of a single response.
 
-Nén HTTP áp dụng cho lưu lượng REST qua HTTP. Nó không phải cơ chế nén dữ liệu lưu trữ trong index và cũng không đồng nghĩa với cấu hình nén của giao thức transport giữa các node Elasticsearch.
+HTTP compression applies to REST traffic over HTTP. It is neither index storage compression nor transport-layer compression between Elasticsearch nodes.
 
-## 5. Giảm độ trễ truyền dữ liệu ở client và mạng
+## 5. Reducing Data Transfer Latency on the Client and Network
 
-Ngay cả khi payload đã nhỏ, mỗi request vẫn có thể mất nhiều thời gian vì phải tạo kết nối hoặc đi qua mạng có độ trễ cao.
+Even with small payloads, requests can take a long time if they repeatedly establish new connections or traverse high-latency links.
 
-**Tái sử dụng kết nối HTTP.** Dùng HTTP keep-alive và connection pool của client Elasticsearch để tái sử dụng kết nối. Tạo kết nối TCP và TLS mới cho từng truy vấn làm tăng chi phí handshake và số lượng socket. Cấu hình pool đủ cho mức đồng thời của ứng dụng, đồng thời đặt timeout phù hợp.
+**Reuse HTTP connections.** Use HTTP keep-alive and your Elasticsearch client's connection pool to reuse connections. Opening fresh TCP and TLS connections per query adds handshake latency and socket churn. Size the pool to match application concurrency and configure sensible timeouts.
 
-**Đặt ứng dụng gần cluster.** Nếu ứng dụng chạy ở một vùng địa lý khác với Elasticsearch, độ trễ mạng có thể chiếm phần đáng kể của thời gian phản hồi. Ưu tiên kết nối qua mạng riêng hoặc tuyến mạng ổn định được kiến trúc triển khai hỗ trợ. Đo riêng thời gian tới load balancer và node để phát hiện proxy hoặc gateway gây chậm.
+**Place the application close to the cluster.** If the application runs in a different geographic region from Elasticsearch, network RTT can dominate response time. Prefer private networking or stable network paths supported by your deployment architecture. Measure hops to load balancers and nodes separately to catch slow proxies or gateways.
 
-**Giới hạn số request nhỏ liên tiếp.** Nếu ứng dụng cần nhiều truy vấn độc lập, nhiều round trip có thể cộng dồn độ trễ. Với các trường hợp phù hợp, API multi-search có thể gom nhiều truy vấn vào một request HTTP. Việc gom request giảm số lần đi qua mạng nhưng không làm tổng công việc tìm kiếm biến mất; cần giới hạn số truy vấn trong mỗi batch để tránh tạo request quá lớn hoặc dồn tải đột ngột.
+**Limit chains of small sequential requests.** If an application issues multiple independent queries, round trips accumulate latency. Where appropriate, the multi-search API can batch multiple queries into one HTTP call. Batching cuts network round trips without eliminating total search work; cap batch sizes to avoid huge payloads or sudden load spikes.
 
-**Phân trang có kiểm soát.** Không tải một lượng lớn hit trong một response chỉ để người dùng cuộn qua nhiều trang. Với phân trang sâu, dùng search_after kết hợp point in time (PIT) khi cần duy trì một góc nhìn ổn định trên tập dữ liệu. Cách này tránh việc tăng from lên rất lớn và giảm nhu cầu truyền một response khổng lồ. Mỗi trang vẫn nên có kích thước vừa phải.
+**Paginate with discipline.** Do not fetch massive hit counts in one response merely for scrolling through many pages. For deep pagination, use `search_after` with Point in Time (PIT) when a consistent snapshot view is needed. This avoids large `from` offsets and eliminates giant transfers while keeping individual pages moderately sized.
 
-**Kiểm tra proxy và load balancer.** Một tầng trung gian có thể giới hạn kích thước response, thay đổi header, kết thúc TLS hoặc thêm thời gian buffering. So sánh phép đo gọi trực tiếp endpoint được phép truy cập với phép đo qua đường đi thực tế của ứng dụng. Chỉ thay đổi tuyến mạng khi phù hợp với kiến trúc và chính sách bảo mật của hệ thống.
+**Inspect proxies and load balancers.** Intermediaries may enforce response size caps, alter headers, terminate TLS, or add buffering delays. Compare measurements hitting an authorized direct endpoint against measurements along the application's live path. Only alter network paths in accordance with system architecture and security policy.
 
-## 6. Đo và chẩn đoán theo từng lớp
+## 6. Measuring and Diagnosing Layer by Layer
 
-Dùng cùng một truy vấn và cùng điều kiện dữ liệu để so sánh trước và sau tối ưu. Không thay đổi đồng thời query, kích thước trang, cấu hình nén và vị trí client, vì khi đó khó xác định yếu tố nào tạo ra cải thiện.
+Use the exact same query and dataset conditions when comparing before and after optimizations. Avoid changing the query, page size, compression config, and client location simultaneously, as you will not know which change produced the improvement.
 
-Có thể bắt đầu bằng cách ghi lại took và đo thời gian ở client:
+Start by capturing `took` alongside client timings:
 
 ~~~bash
 curl -sS -D - \
@@ -278,58 +278,57 @@ curl -sS -D - \
   -w '\nTTFB=%{time_starttransfer}s total=%{time_total}s bytes=%{size_download}\n'
 ~~~
 
-Sau đó lặp lại với --compressed và cùng request. Ghi nhận cả header phản hồi, đặc biệt là Content-Encoding. Công cụ đo ở tầng ứng dụng nên bổ sung thời gian lấy kết nối, TLS handshake, đọc body, giải nén và parse JSON nếu cần phân tích sâu.
+Then repeat with `--compressed` using the identical request. Record response headers, especially `Content-Encoding`. Application instrumentation should also break down connection acquisition, TLS handshake, body download, decompression, and JSON parsing if deeper analysis is needed.
 
-Bảng sau giúp khoanh vùng nguyên nhân:
+The following table helps isolate causes:
 
-| Dấu hiệu quan sát | Nguyên nhân có thể | Hướng kiểm tra |
+| Observed Signal | Possible Cause | Where to Check |
 |---|---|---|
-| took cao, payload nhỏ | Query, shard, aggregation hoặc fetch chậm | Profile query khi cần, kiểm tra shard và workload |
-| took thấp, tổng thời gian client cao | Mạng, TLS, proxy, tải body hoặc parse JSON | Đo TTFB, thời gian tải, kết nối và client parsing |
-| took thấp, payload lớn | size, _source, fields, highlight hoặc aggregation quá rộng | Giảm trường, hit và bucket được trả về |
-| Bật gzip giảm byte nhưng p95 tăng | Chi phí nén/giải nén hoặc CPU bị bão hòa | So sánh CPU node và client, thử mức nén thấp hơn |
-| Request đầu chậm, các request sau nhanh | DNS, TCP/TLS handshake hoặc cache khởi tạo | Kiểm tra connection pooling và keep-alive |
-| Chỉ chậm qua gateway | Buffering, TLS termination hoặc giới hạn ở tầng trung gian | Đo từng chặng trên đường đi của request |
+| High `took`, small payload | Slow query, shard, aggregation, or fetch | Profile query if needed; inspect shards and workload |
+| Low `took`, high total client time | Network, TLS, proxy, body download, or JSON parsing | Measure TTFB, download time, connections, and client parsing |
+| Low `took`, large payload | Overly broad `size`, `_source`, `fields`, `highlight`, or aggregations | Reduce returned fields, hits, and buckets |
+| Enabling gzip cuts bytes yet raises p95 | Compression/decompression cost or saturated CPU | Compare node and client CPU; test a lower compression level |
+| First request slow, subsequent ones fast | DNS, TCP/TLS handshake, or cache initialization | Check connection pooling and keep-alive |
+| Slow only through gateway | Buffering, TLS termination, or intermediary limits | Measure each hop along the request path |
 
-Khi dùng Profile API để phân tích query, hãy nhớ rằng profiling có overhead và kết quả không đại diện chính xác cho latency thông thường. Chỉ bật trong lúc điều tra có mục tiêu, sau đó đo lại bằng request bình thường.
+When using the Profile API to analyze queries, remember profiling adds overhead and does not reflect normal latency accurately. Enable it only for targeted investigations, then re-measure using normal requests.
 
-## 7. Quy trình tối ưu thực tế
+## 7. Practical Optimization Workflow
 
-Có thể áp dụng quy trình sau cho một endpoint search đang chậm:
+Apply this workflow to a slow search endpoint:
 
-1. **Thiết lập baseline:** lưu query, kích thước response, took, TTFB, tổng thời gian và p95/p99 dưới tải đại diện.
-2. **Xem payload:** xác định hit, trường _source, highlight, inner_hits và aggregation nào chiếm nhiều dữ liệu.
-3. **Thu gọn response:** chỉnh size, chọn _source fields, tắt total hit chính xác khi không cần và giới hạn bucket.
-4. **Đánh giá phân trang:** thay việc tải nhiều hit bằng các trang nhỏ; dùng search_after và PIT khi phân trang sâu.
-5. **Bật và đo nén HTTP:** xác nhận Accept-Encoding và Content-Encoding, so sánh byte truyền, latency và CPU.
-6. **Kiểm tra đường truyền:** tái sử dụng kết nối, xem vị trí client, TLS, proxy và load balancer.
-7. **Chạy lại benchmark:** giữ nguyên dữ liệu và tải, so sánh p50/p95/p99, took, byte truyền và CPU. Giữ cấu hình mới khi cải thiện có ý nghĩa mà không làm suy giảm các chỉ số khác.
+1. **Establish a baseline:** record the query, response size, `took`, TTFB, total duration, and p95/p99 under representative load.
+2. **Inspect the payload:** determine which hits, `_source` fields, highlights, `inner_hits`, or aggregations occupy the bulk of the data.
+3. **Trim the response:** tune `size`, select `_source` fields, disable exact total hit counting when unneeded, and cap buckets.
+4. **Review pagination:** replace large-hit fetches with small pages; use `search_after` and PIT for deep pagination.
+5. **Enable and measure HTTP compression:** confirm `Accept-Encoding` and `Content-Encoding`, and compare transferred bytes, latency, and CPU.
+6. **Check the network path:** verify connection reuse, client placement, TLS, proxies, and load balancers.
+7. **Re-benchmark:** hold data and load constant, comparing p50/p95/p99, `took`, transferred bytes, and CPU. Keep changes only when they meaningfully improve end-to-end behavior without degrading other metrics.
 
-Một thay đổi chỉ được xem là có ích khi nó cải thiện trải nghiệm đầu cuối trong tải thực tế. Ví dụ, gzip có thể giảm đáng kể byte truyền nhưng nếu CPU node đã gần bão hòa thì p99 có thể xấu đi. Tương tự, giảm size giúp response nhỏ hơn nhưng có thể buộc giao diện gọi nhiều trang hơn. Cần đánh giá cả hành vi ứng dụng và tải cluster.
+A change is beneficial only if it improves end-to-end user experience under realistic load. For example, gzip may shrink wire bytes substantially, yet worsen p99 if node CPU is already near saturation. Likewise, shrinking `size` reduces per-response payload but may force the UI to make more page calls. Evaluate both application behavior and cluster load together.
 
-## 8. Những lỗi thường gặp
+## 8. Common Mistakes
 
-- **Chỉ nhìn took để kết luận API nhanh:** took không bao gồm toàn bộ thời gian mạng và xử lý ở client.
-- **Bật mức nén cao nhất ngay lập tức:** tỷ lệ nén tốt hơn có thể đổi lấy CPU và latency cao hơn.
-- **Trả toàn bộ _source cho mọi màn hình:** nhiều endpoint chỉ cần vài trường ngắn.
-- **Dùng filter_path thay cho tối ưu truy vấn:** lọc JSON đầu ra không loại bỏ chi phí tìm kiếm và fetch đã phát sinh.
-- **Tắt track_total_hits nhưng vẫn hiển thị tổng chính xác:** giao diện và hợp đồng API phải phản ánh đúng độ chính xác của total.
-- **Tạo kết nối mới cho mỗi request:** handshake lặp lại làm tăng độ trễ và tải hệ thống.
-- **Benchmark bằng một request đơn lẻ:** kết quả không phản ánh cache, tải đồng thời hay p95/p99 trong vận hành.
-- **Bật profiling liên tục:** dữ liệu profiling hữu ích để điều tra nhưng bản thân thao tác này có overhead.
+- **Judging API speed solely by `took`:** `took` excludes network transfer and client-side processing.
+- **Setting the highest compression level right away:** better compression ratios often trade off higher CPU and latency.
+- **Returning full `_source` for every screen:** many endpoints only need a handful of short fields.
+- **Using `filter_path` instead of optimizing queries:** trimming output JSON does not eliminate search and fetch work already executed.
+- **Disabling `track_total_hits` while still showing exact totals:** UI displays and API contracts must accurately reflect total count precision.
+- **Opening a new connection per request:** repeated handshakes increase latency and system overhead.
+- **Benchmarking with a single isolated request:** one run fails to capture caches, concurrency, or operational p95/p99.
+- **Leaving profiling enabled continuously:** profiling is useful for diagnosis, but adds continuous overhead.
 
-## 9. Checklist trước khi đưa vào vận hành
+## 9. Pre-Production Checklist
 
-- [ ] Response chỉ chứa số hit, trường và bucket cần thiết.
-- [ ] Endpoint aggregation-only sử dụng size: 0.
-- [ ] track_total_hits được chọn theo yêu cầu chính xác của giao diện.
-- [ ] Phân trang sâu dùng chiến lược phù hợp như search_after và PIT.
-- [ ] Client tái sử dụng kết nối HTTP và có timeout rõ ràng.
-- [ ] Nén HTTP được kiểm chứng bằng header Content-Encoding.
-- [ ] Mức nén được đánh giá cùng CPU, byte truyền và p95/p99.
-- [ ] Đã đo riêng took, TTFB và tổng thời gian phía client.
-- [ ] Benchmark dùng cùng request, dữ liệu và mức tải đại diện.
-- [ ] Log và metric không làm lộ nội dung document hoặc dữ liệu nhạy cảm.
+- [ ] Responses return only required hits, fields, and buckets.
+- [ ] Aggregation-only endpoints use `size: 0`.
+- [ ] `track_total_hits` matches UI precision requirements.
+- [ ] Deep pagination uses appropriate strategies such as `search_after` and PIT.
+- [ ] Clients reuse HTTP connections and enforce explicit timeouts.
+- [ ] HTTP compression is verified via the `Content-Encoding` header.
+- [ ] Compression levels are evaluated alongside CPU, transferred bytes, and p95/p99.
+- [ ] `took`, TTFB, and total client time are measured separately.
+- [ ] Benchmarks use identical requests, datasets, and representative load levels.
+- [ ] Logs and metrics do not leak document contents or sensitive data.
 
-Khi kết hợp response gọn, nén HTTP có kiểm soát và kết nối mạng được tái sử dụng, ứng dụng có thể giảm đáng kể thời gian chờ mà người dùng cảm nhận. Hiệu quả cuối cùng phụ thuộc vào kích thước dữ liệu, đặc điểm query, CPU của node, chất lượng mạng và cách client tiêu thụ phản hồi; vì vậy mọi điều chỉnh cần được xác nhận bằng số liệu ở cả phía Elasticsearch lẫn ứng dụng.
-
+Combining lean responses, measured HTTP compression, and reused network connections can significantly cut user-perceived wait times. Final gains depend on payload size, query characteristics, node CPU headroom, network quality, and how clients consume responses; validate every adjustment with metrics on both Elasticsearch and the application side.

@@ -1,10 +1,10 @@
-# Build một lần và đưa đúng artifact qua các bước phát hành
+# Build Once and Promote the Exact Artifact Through Release Stages
 
-> **Nhóm: IDE và CI — Build Tool Maven.** Bài này trình bày nguyên tắc *build once, promote many*: biên dịch/kiểm thử một bản Maven artifact duy nhất, giữ nguyên **bytes** của artifact đó khi chuyển qua các cổng kiểm tra, repository và môi trường triển khai. Mục tiêu là chứng minh **thứ chạy ở production chính là thứ đã được kiểm thử và phê duyệt**, không chỉ có cùng tên hoặc version.
+> **Group: IDE and CI — Build Tool Maven.** This lesson presents the *build once, promote many* principle: compile and test a single Maven artifact, then preserve the exact **bytes** of that artifact as it moves across verification gates, repositories, and deployment environments. The goal is to prove **what runs in production is identical to what was tested and approved**, rather than merely sharing a name or version.
 
-## 1. Cùng version không đồng nghĩa cùng artifact
+## 1. Same Version Does Not Mean Same Artifact
 
-Giả sử ứng dụng Java có tọa độ Maven `dev.lesson:build-once-demo:1.0.0`. Một pipeline thiếu kiểm soát có thể:
+Suppose a Java application has Maven coordinates `dev.lesson:build-once-demo:1.0.0`. An uncontrolled pipeline might do:
 
 ```text
 Developer IDE           CI Build             Staging                  Production
@@ -14,17 +14,17 @@ mvn package             mvn verify           mvn package              mvn packag
 app-1.0.0.jar A          app-1.0.0.jar B     app-1.0.0.jar C         app-1.0.0.jar D
 ```
 
-Bốn tệp có cùng tên/GAV nhưng **không chắc có cùng bytes**. JDK/compiler version, plugin versions, dependency graph, môi trường, time, locale, resource filtering, profiles, build timestamp hoặc source revision có thể làm file khác nhau.
+All four files share the same filename and GAV, yet **are not guaranteed to have the same bytes**. JDK/compiler version, plugin versions, dependency graph, environment, clock, locale, resource filtering, profiles, build timestamps, or source revision can cause differences.
 
-QA đã test JAR B nhưng production chạy JAR D. Nếu hai file khác nhau, việc test B không tự chứng minh D có cùng hành vi.
+QA tested JAR B while production runs JAR D. If the two files differ, testing B does not prove D behaves identically.
 
-**Luồng nên dùng:**
+**Recommended flow:**
 
 ```text
-Git commit/tag đã được phê duyệt
+Approved Git commit/tag
                 |
                 v
-        CI Build & Test (một lần)
+        CI Build & Test (once)
                 |
                 v
        Immutable candidate
@@ -45,136 +45,136 @@ Git commit/tag đã được phê duyệt
          v             v
      Pre-production   Production
          |             |
-         +-- cùng artifact bytes/digest
+         +-- same artifact bytes/digest
 ```
 
-Khi artifact đã qua test, các bước sau **không chạy lại compiler/packager**. Chúng chỉ tải, xác minh, copy/publish/promote và triển khai file đã có. Đây chính là ý nghĩa của **“build một lần”**.
+Once the artifact passes tests, downstream steps **never re-run the compiler or packager**. They only download, verify, copy/publish/promote, and deploy the existing file. This is the essence of **"build once."**
 
-### Tại sao cách này quan trọng?
+### Why Does This Matter?
 
-- Cho phép trace từ Git commit đến artifact đã dùng để test và deploy.
-- Tránh staging/production tạo binary khác do environment.
-- Có thể rollback bằng artifact cũ đã lưu thay vì build lại tag cũ.
-- Giúp tách job build ít đặc quyền khỏi job publish có credentials.
-- Giảm duplicate builds và những lỗi do hai lần resolve dependency khác nhau.
-- Dễ gắn test reports, SBOM, chữ ký/provenance và approvals với một artifact cụ thể.
-- Có khả năng so sánh SHA-256 ở mọi điểm bàn giao.
+- Traces cleanly from the Git commit to the artifact tested and deployed.
+- Prevents staging/production environments from producing divergent binaries.
+- Enables rollbacks using the exact archived artifact instead of rebuilding an old tag.
+- Separates low-privilege build jobs from credentialed publish jobs.
+- Reduces duplicate builds and errors from differing dependency resolutions.
+- Ties test reports, SBOMs, signatures/provenance, and approvals to a single concrete artifact.
+- Allows SHA-256 verification at every handoff boundary.
 
-**Giới hạn:** cùng một JAR vẫn có thể hoạt động khác ở môi trường có cấu hình, JDK/runtime, database, network và secrets khác nhau. Build-once giữ **binary identity**, không thay thế integration tests hoặc kiểm tra môi trường.
+**Limitation:** the exact same JAR can still behave differently across environments with differing configurations, JDK/runtimes, databases, networks, and secrets. Build-once preserves **binary identity**; it does not replace integration tests or environment validation.
 
-## 2. Phân biệt các thuật ngữ dễ bị dùng lẫn
+## 2. Distinguishing Commonly Confused Terms
 
-| Thuật ngữ | Định nghĩa | Bằng chứng phù hợp |
+| Term | Definition | Appropriate evidence |
 | --- | --- | --- |
-| Build success | Maven goals kết thúc thành công | `BUILD SUCCESS` và reports |
-| Functional correctness | Tests thực thi hành vi và assertions được chọn | Unit/IT/contract/security reports |
-| Reproducible build | Có thể **rebuild** từ inputs tương đương để cho bytes giống nhau | Hai hash từ independent rebuild |
-| Build once | Một build tạo ra candidate được giữ lại | CI run ID và immutable artifact object |
-| Immutable artifact | Artifact không được sửa/ghi đè dưới cùng danh tính | Object digest, repository immutability |
-| Artifact promotion | Chuyển **file đã test** sang trạng thái/repository được cho phép | Hash trước–sau, approval/audit |
-| Maven artifact deploy | Upload JAR/POM/metadata vào Maven repository | GAV/registry metadata và checksum |
-| Runtime deployment | Đưa ứng dụng vào môi trường chạy | Deployment manifest, artifact digest/config version |
-| Provenance | Bằng chứng source/builder/inputs dẫn đến output | Build attestation/signature |
+| Build success | Maven goals finished without error | `BUILD SUCCESS` and reports |
+| Functional correctness | Tests verify intended behavior and assertions | Unit/IT/contract/security reports |
+| Reproducible build | Independent **rebuilds** from equivalent inputs yield identical bytes | Two matching hashes from independent rebuilds |
+| Build once | A single build produces a retained candidate | CI run ID and immutable artifact object |
+| Immutable artifact | An artifact cannot be modified/overwritten under the same identity | Object digest, repository immutability |
+| Artifact promotion | Moving **the tested file** to an approved status/repository | Before/after hash match, approval/audit |
+| Maven artifact deploy | Uploading JAR/POM/metadata to a Maven repository | GAV/registry metadata and checksums |
+| Runtime deployment | Delivering the app into a running environment | Deployment manifest, artifact digest/config revision |
+| Provenance | Evidence linking source/builder/inputs to outputs | Build attestation/signature |
 
-**Build tái lập** có nghĩa hai lần build độc lập *có thể* cho cùng kết quả byte. **Build-once** thì ngược lại: chỉ build một candidate, rồi chuyển **chính object đó**. Hai ý tưởng hỗ trợ nhau nhưng không đồng nghĩa.
+**Reproducible builds** mean two independent builds *can* yield the same bytes. **Build-once** takes the complementary approach: build a single candidate and promote **that exact object**. Both concepts reinforce each other without being synonyms.
 
-## 3. “Đúng artifact” phải xác định bởi nhiều trường
+## 3. "The Right Artifact" Must Be Identified by Multiple Fields
 
-Maven sử dụng tọa độ theo cấu trúc:
+Maven uses coordinates structured as:
 
 ```text
 groupId:artifactId:version[:type[:classifier]]
 ```
 
-Ví dụ:
+For example:
 
 ```text
 dev.lesson:build-once-demo:1.0.0:jar
 ```
 
-Tọa độ này giúp Maven dependency resolver chọn thư viện, nhưng nó **không phải fingerprint của bytes**. Nếu repository cho phép overwrite hoặc cache trỏ tới file khác, cùng GAV có thể không đảm bảo cùng binary.
+These coordinates let the Maven dependency resolver locate a library, yet they are **not a fingerprint of its bytes**. If a repository permits overwrites or a cache points elsewhere, the same GAV does not guarantee the same binary.
 
-Một release record nên có:
+A release record should capture:
 
-| Bằng chứng | Ý nghĩa |
+| Evidence | Meaning |
 | --- | --- |
-| Git commit SHA | Nguồn source được build |
-| Git release tag | Nhãn release đã phê duyệt |
-| Group/artifact/version/type/classifier | Định danh Maven package |
-| SHA-256 của JAR | Định danh byte của artifact chính |
-| SHA-256 của consumer POM | Bảo toàn dependency metadata |
-| SHA-256 của attached artifacts | Sources/Javadocs/signatures/SBOM nếu có |
-| CI run ID/job/attempt | Nguồn build và test reports |
-| Maven/JDK/toolchain/plugin versions | Khả năng audit cách tạo file |
-| Builder identity/provenance/signature | Xác minh người/hệ thống tạo output |
-| Repository object/version | Vị trí immutable được publish |
-| Environment/config revision | Biết runtime nào đang dùng file đó |
+| Git commit SHA | Source revision built |
+| Git release tag | Approved release label |
+| Group/artifact/version/type/classifier | Maven package identifier |
+| SHA-256 of JAR | Byte identity of the main artifact |
+| SHA-256 of consumer POM | Integrity of dependency metadata |
+| SHA-256 of attached artifacts | Sources/Javadocs/signatures/SBOM if any |
+| CI run ID/job/attempt | Origin of build and test reports |
+| Maven/JDK/toolchain/plugin versions | Auditability of how the file was produced |
+| Builder identity/provenance/signature | Verifies who/what produced the output |
+| Repository object/version | Immutable published location |
+| Environment/config revision | Which runtime consumes that file |
 
-**Đừng nhầm:** Git SHA nhận diện source revision, SHA-256 JAR nhận diện **binary**, còn digest do CI artifact service trả về có thể nhận diện **ZIP chứa nhiều files**. Ba thứ này không hoán đổi cho nhau.
+**Do not confuse:** Git SHA identifies source revision, JAR SHA-256 identifies the **binary**, and a digest returned by a CI artifact service may identify a **multi-file ZIP archive**. None of these three are interchangeable.
 
-### Một checksum có chứng minh an toàn không?
+### Does a Checksum Prove Security by Itself?
 
-Không. Hash chỉ chứng minh nội dung file so với một **giá trị tham chiếu đáng tin**. Nếu một đối tượng độc hại sửa đồng thời `app.jar` và `SHA256SUMS`, phép kiểm checksum nội bộ vẫn có thể xanh. Cần trust vào source CI run/identity, protection rules, repository permissions, chữ ký/provenance và approvals.
+No. A hash only verifies file contents against a **trusted reference value**. If a malicious actor alters both `app.jar` and `SHA256SUMS`, an internal checksum check still passes. Combine checksums with trusted CI run/identity, protection rules, repository permissions, signatures/provenance, and approvals.
 
-## 4. Maven lifecycle có thể âm thầm build lần thứ hai
+## 4. The Maven Lifecycle Can Silently Rebuild a Second Time
 
-Default lifecycle Maven có các mốc:
+Maven's default lifecycle milestones:
 
 ```text
 validate -> compile -> test -> package -> verify -> install -> deploy
 ```
 
-Khi chạy:
+Running:
 
 ```bash
 mvn -B -ntp clean verify
 ```
 
-Maven đi qua compile/test/package và quality checks đã cấu hình, thường tạo JAR tại `target/`.
+executes compile, test, package, and configured quality checks, typically producing the JAR under `target/`.
 
-Một lỗi pipeline phổ biến:
+A common pipeline bug:
 
 ```bash
-# Job kiểm thử:
+# Test job:
 mvn -B -ntp clean verify
 
-# Job phát hành chạy ở worker khác:
+# Publish job on another worker:
 mvn -B -ntp deploy
 ```
 
-**`mvn deploy` là phase của default lifecycle**, nên job publisher có thể chạy lại compile/test/package trước khi upload. Điều đó không bảo đảm JAR thứ hai trùng bytes với JAR được QA.
+**`mvn deploy` is a default lifecycle phase**, so the publisher job can re-run compile, test, and package before uploading. There is no guarantee the second JAR matches the bytes QA tested.
 
-Các lệnh `mvn package`, `mvn verify` hoặc `mvn install` ở bước staging cũng có cùng rủi ro nếu dùng để dựng lại binary.
+Running `mvn package`, `mvn verify`, or `mvn install` at a staging step carries the same risk of regenerating the binary.
 
-### `-DskipTests` không sửa được lỗi này
+### `-DskipTests` Does Not Fix This
 
 ```bash
 mvn deploy -DskipTests=true
 ```
 
-Cờ skip tests không biến `deploy` thành lệnh copy file. Maven vẫn có thể chạy compiler/resources/JAR/other goals. Vì vậy vẫn không đảm bảo **đúng JAR cũ**.
+Skipping tests does not turn `deploy` into a file-copy command. Maven still runs compiler, resources, JAR packaging, and other goals—still failing to guarantee **the exact prior JAR**.
 
-### Những cách publish không rebuild
+### Ways to Publish Without Rebuilding
 
-1. **Repository manager promotion:** dùng chức năng staging/close/release/promote của Nexus/Artifactory/nền tảng tương đương để chuyển object đã kiểm thử.
-2. **Maven Deploy Plugin `deploy:deploy-file`:** upload một JAR/POM **đã được tạo**, không chạy default lifecycle packaging.
-3. **Object storage:** upload immutable ZIP/JAR/TAR theo digest.
-4. **Container image registry:** promote/deploy theo OCI image digest `sha256:...`, tránh chạy lại `docker build` ở mỗi stage.
+1. **Repository manager promotion:** use staging/close/release/promote features in Nexus/Artifactory or equivalent to move the tested object.
+2. **Maven Deploy Plugin `deploy:deploy-file`:** uploads an **existing** JAR/POM without executing default lifecycle packaging.
+3. **Object storage:** upload immutable ZIP/JAR/TAR objects keyed by digest.
+4. **Container image registry:** promote/deploy by OCI image digest `sha256:...` instead of re-running `docker build` at every stage.
 
-Ở đây **`mvn deploy:deploy-file`** là **goal** có dấu hai chấm; **`mvn deploy`** là **phase**. Đây là khác biệt quyết định đối với “build một lần”.
+Note that **`mvn deploy:deploy-file`** is a **goal** (with a colon), whereas **`mvn deploy`** is a **phase**. That distinction is decisive for "build once."
 
-## 5. Vai trò IDE so với CI trong phát hành
+## 5. Role of the IDE vs. CI in Releases
 
-Developer có thể dùng IntelliJ IDEA, Eclipse hoặc VS Code để:
+Developers use IntelliJ IDEA, Eclipse, or VS Code to:
 
 - Import `pom.xml`.
-- Chạy unit tests, debug và thử local JAR.
-- Kiểm tra dependency tree/effective POM trong môi trường phát triển.
-- Phát hiện lỗi trước khi push.
+- Run unit tests, debug, and smoke-test a local JAR.
+- Inspect dependency trees and effective POMs during development.
+- Catch errors before pushing.
 
-Tuy nhiên artifact từ IDE không nhất thiết là **bản chính thức**. Laptop có thể dùng JDK khác, local Maven repo có SNAPSHOT riêng, environment variables/profile khác hoặc có uncommitted changes.
+However, an IDE-produced artifact is not an **official release**. A laptop may have a different JDK, private SNAPSHOTs in its local Maven repo, different environment variables/profiles, or uncommitted changes.
 
-Quy trình phù hợp hơn:
+A sounder workflow:
 
 ```text
 IDE -> source code/tests
@@ -186,13 +186,13 @@ IDE -> source code/tests
   -> deployment consumes artifact by immutable identity
 ```
 
-Nếu tổ chức cho phép release từ máy developer, cần thiết lập **cùng bằng chứng**: clean source revision, pinned toolchain, test results, provenance, hashes, upload audit. Không mặc định IDE artifact được miễn kiểm chứng.
+If an organization permits releases from developer workstations, it must still enforce **the same evidence**: clean source revision, pinned toolchain, test results, provenance, hashes, and upload audit. Never exempt IDE artifacts from verification.
 
-## 6. Dự án Java 17 minh họa hoàn chỉnh
+## 6. Complete Illustrative Java 17 Project
 
-Dùng project đơn module `build-once-demo` để học nguyên tắc đúng byte. JAR không có runtime dependency ngoài Java 17. Version `1.0.0` tương ứng tag `v1.0.0` trong workflow ví dụ.
+Use single-module `build-once-demo` to practice byte-level identity. The JAR has no runtime dependencies beyond Java 17. Version `1.0.0` aligns with tag `v1.0.0` in the sample workflow.
 
-### Cấu trúc
+### Structure
 
 ```text
 build-once-demo/
@@ -202,9 +202,9 @@ build-once-demo/
     └── test/java/dev/lesson/handoff/ArtifactAppTest.java
 ```
 
-`target` do Maven sinh, không commit vào Git.
+`target` is generated by Maven and never committed to Git.
 
-### `pom.xml` đầy đủ
+### Complete `pom.xml`
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -267,15 +267,15 @@ build-once-demo/
 </project>
 ```
 
-**Các quyết định thiết kế:**
+**Design decisions:**
 
-- Java 17, Compiler Plugin `3.13.0` và JAR Plugin `3.4.2` được pin.
-- JUnit Jupiter `5.11.4` + Surefire `3.5.2` cung cấp unit test gate.
-- `failIfNoTests=true` ngăn việc tình cờ chạy 0 tests rồi tuyên bố xanh.
-- `project.build.outputTimestamp` là giá trị cố định để giảm biến động ZIP/JAR entry timestamps. Đây là **mốc minh họa**, không phải yêu cầu mọi version phải dùng 2024.
-- JAR có `Main-Class`, chạy được bằng `java -jar`.
-- POM **không chứa credentials**, cũng không cần khai remote deployment URL cho phần build.
-- Project không có sources/Javadocs/SBOM/signatures: phần sau giải thích cách mở rộng artifact set nếu release thực cần.
+- Java 17, Compiler Plugin `3.13.0`, and JAR Plugin `3.4.2` are pinned.
+- JUnit Jupiter `5.11.4` + Surefire `3.5.2` provide the unit test gate.
+- `failIfNoTests=true` prevents accidentally running 0 tests and reporting green.
+- `project.build.outputTimestamp` sets a fixed timestamp to minimize ZIP/JAR entry timestamp drift. This is an **illustrative milestone**, not a requirement that every version use 2024.
+- The JAR specifies `Main-Class`, making it runnable via `java -jar`.
+- The POM **contains no credentials** and needs no remote deployment URL for the build step.
+- The project omits sources/Javadocs/SBOM/signatures; a later section explains expanding the artifact set for real releases.
 
 ### `src/main/java/dev/lesson/handoff/ArtifactApp.java`
 
@@ -297,7 +297,7 @@ public final class ArtifactApp {
 }
 ```
 
-Method `add` dùng Java `Math.addExact`. Phép cộng tràn `long` sẽ ném `ArithmeticException`. Code không đọc time, network hay variables; dễ smoke test nhất quán.
+Method `add` uses Java `Math.addExact`. `long` overflow throws `ArithmeticException`; we test both behaviors. The code reads no clock, network, or env vars, keeping smoke tests deterministic.
 
 ### `src/test/java/dev/lesson/handoff/ArtifactAppTest.java`
 
@@ -326,9 +326,9 @@ class ArtifactAppTest {
 }
 ```
 
-Hai test invocations chạy ở phase `test`. Đây chỉ là bài toán học tập; bộ test của dự án nghiệp vụ phải bao phủ yêu cầu, integration, security và edge cases theo rủi ro.
+Two tests run in `test`. This is solely a learning fixture; real production suites must cover requirements, integration, security, and risk-appropriate edge cases.
 
-### Build và chạy JAR
+### Building and Running the JAR
 
 ```bash
 mvn -version
@@ -337,24 +337,24 @@ mvn -B -ntp clean verify
 java -jar target/build-once-demo-1.0.0.jar
 ```
 
-**Stdout chính xác do ứng dụng in:**
+**Exact stdout printed by the application:**
 
 ```text
 HANDOFF_RESULT=5
 ```
 
-File đầu ra chính:
+Key output files:
 
 ```text
 target/build-once-demo-1.0.0.jar
 target/surefire-reports/
 ```
 
-Lệnh `clean verify` là **lần build được chọn làm candidate**. Sau bước này, những lệnh release/staging ở các mục sau **không build JAR thêm lần nào**.
+`clean verify` is the **single build chosen as the release candidate**. Subsequent staging/release commands in later sections **never build the JAR a second time**.
 
-## 7. Tạo gói bàn giao JAR + POM + source commit + checksum
+## 7. Creating the Handoff Bundle: JAR + POM + Source Commit + Checksums
 
-Để không phụ thuộc tên `target/*.jar` ở mỗi job, đưa mọi output release candidate vào một thư mục được định nghĩa rõ:
+To avoid relying on `target/*.jar` filenames across jobs, stage all release candidate outputs in a well-defined directory:
 
 ```text
 handoff/
@@ -364,21 +364,21 @@ handoff/
 └── SHA256SUMS
 ```
 
-- `app.jar`: **bản copy nguyên byte** từ `target/build-once-demo-1.0.0.jar`.
-- `pom.xml`: POM được chọn để publish cùng artifact, không lấy từ checkout khác.
-- `source-commit.txt`: full Git SHA của source commit được build.
-- `SHA256SUMS`: SHA-256 của các files ở trên để phát hiện tình trạng sai bytes khi chuyển.
+- `app.jar`: **byte-for-byte copy** of `target/build-once-demo-1.0.0.jar`.
+- `pom.xml`: the exact POM to publish alongside the artifact, not re-fetched from another checkout.
+- `source-commit.txt`: full Git SHA of the built commit.
+- `SHA256SUMS`: SHA-256 digests of the files above to detect byte drift in transit.
 
-**Không đưa vào bundle:** Maven settings có secrets, `~/.m2`, SSH private keys, Git tokens, cloud credentials hoặc log nhạy cảm.
+**Never include in the bundle:** Maven settings containing secrets, `~/.m2`, SSH private keys, Git tokens, cloud credentials, or sensitive logs.
 
-### Tạo handoff trên Linux
+### Creating the Handoff on Linux
 
 ```bash
 mkdir -p handoff
 cp target/build-once-demo-1.0.0.jar handoff/app.jar
 cp pom.xml handoff/pom.xml
 
-# Chỉ chạy khi project đã nằm trong Git checkout đúng commit:
+# Run only when the project is inside a Git checkout at the exact commit:
 git rev-parse HEAD > handoff/source-commit.txt
 
 (
@@ -388,11 +388,11 @@ git rev-parse HEAD > handoff/source-commit.txt
 )
 ```
 
-Nếu đang thử bằng project mới tạo chưa `git init`/commit, `git rev-parse HEAD` sẽ fail. Hãy tạo một Git repository sandbox của chính bạn và commit các files trước; **đừng bịa SHA**.
+If testing in a brand-new folder without `git init`/commit, `git rev-parse HEAD` will fail. Initialize a sandbox Git repo and commit the files first; **never fabricate a SHA**.
 
-### Trên macOS
+### On macOS
 
-Nếu máy không có `sha256sum`, dùng `shasum -a 256`:
+If `sha256sum` is unavailable, use `shasum -a 256`:
 
 ```bash
 (
@@ -402,7 +402,7 @@ Nếu máy không có `sha256sum`, dùng `shasum -a 256`:
 )
 ```
 
-### Trên Windows PowerShell
+### On Windows PowerShell
 
 ```powershell
 New-Item -ItemType Directory -Path handoff -Force | Out-Null
@@ -413,17 +413,17 @@ Get-FileHash -Algorithm SHA256 handoff\app.jar
 Get-FileHash -Algorithm SHA256 handoff\pom.xml
 ```
 
-Đoạn PowerShell đo hash, **không tạo `SHA256SUMS` dạng GNU**. Để chạy một workflow đa nền tảng, dùng cùng định dạng do script/tool chung quy định.
+The PowerShell snippet computes hashes without writing a GNU-style `SHA256SUMS`. In cross-platform workflows, standardize on one format via a shared script or tool.
 
-### POM cũng cần được kiểm tra
+### The POM Must Also Be Verified
 
-Đối với thư viện Maven, consumer tải POM để đọc dependencies, transitive dependencies và metadata. Nếu JAR đúng nhưng POM sai, bản phát hành vẫn có thể hỏng.
+For Maven libraries, consumers fetch the POM to resolve dependencies, transitives, and metadata. If the JAR is valid while the POM is wrong, consumers still break.
 
-**Lưu ý với CI-friendly versions:** nếu POM dùng `${revision}`/`${changelist}` hoặc Flatten Maven Plugin, POM publish có thể là **consumer POM đã được resolve/flatten**, không phải source `pom.xml`. Project demo dùng `1.0.0` tĩnh nên copy source POM phù hợp. Dự án thật cần thu/handover đúng POM mà build sẽ phát hành.
+**Note on CI-friendly versions:** if the POM uses `${revision}`/`${changelist}` or Flatten Maven Plugin, the published POM must be the **resolved/flattened consumer POM**, not the raw source `pom.xml`. The demo uses static `1.0.0`, so copying the source POM works. Production builds must hand off the exact publishable POM generated by the build.
 
-## 8. Ba cấp độ kiểm tra integrity và provenance
+## 8. Three Levels of Integrity and Provenance Verification
 
-### Cấp 1: file checksums
+### Level 1: File Checksums
 
 ```bash
 (
@@ -432,73 +432,73 @@ Get-FileHash -Algorithm SHA256 handoff\pom.xml
 )
 ```
 
-Lệnh này fail nếu bytes của file nào không khớp checksum đã ghi.
+This fails if any file's bytes diverge from the recorded checksum.
 
-### Cấp 2: origin của artifact bundle
+### Level 2: Origin of the Artifact Bundle
 
-Handoff phải đến từ **đúng build job và CI run đã được chấp thuận**, không phải một artifact bất kỳ được upload cùng tên. Cần kiểm:
+The handoff must originate from **the exact approved build job and CI run**, not an arbitrary artifact uploaded under the same name. Verify:
 
-- CI run ID, build job ID và source commit.
+- CI run ID, build job ID, and source commit.
 - Protected branch/tag rules.
-- Người/hệ thống có quyền upload/đổi artifact.
-- Artifact object ID và digest ở cấp CI storage.
-- Build workflow revision và toolchain configuration.
-- Artifact signing/attestation khi policy yêu cầu.
+- Who/what holds permissions to upload/modify artifacts.
+- Artifact object ID and digest at the CI storage layer.
+- Build workflow revision and toolchain configuration.
+- Artifact signing/attestation where required by policy.
 
-### Cấp 3: bytes ở repository và runtime
+### Level 3: Bytes at Repository and Runtime
 
-Sau khi publish:
+After publishing:
 
-- Đọc artifact từ repository đích và đo SHA-256.
-- Đối chiếu với JAR đã lưu ở handoff.
-- Xác nhận Maven GAV và consumer POM đúng.
-- Tại runtime, ghi nhận artifact digest/image digest, config version và deployment record.
+- Fetch the artifact from the target repository and compute SHA-256.
+- Compare against the JAR saved in the handoff.
+- Confirm Maven GAV and consumer POM match.
+- At runtime, record the artifact digest/image digest, config version, and deployment record.
 
-**Một checksum bằng nhau cho hai files cụ thể là bằng chứng byte identity**, nhưng không đồng nghĩa mọi người dùng đã tải đúng URL/cache hoặc mọi dữ liệu runtime đều hợp lệ.
+**Matching checksums between two specific files prove byte identity**, yet do not prove every consumer downloaded from the right URL/cache or that runtime configs are valid.
 
-## 9. CI artifact archive không phải JAR digest
+## 9. A CI Artifact Archive Digest Is Not the JAR Digest
 
-GitHub Actions `upload-artifact`/`download-artifact` truyền files giữa jobs. Artifact service có thể đóng các files thành một ZIP archive.
+GitHub Actions `upload-artifact`/`download-artifact` transfers files between jobs. The artifact service may wrap files into a ZIP archive.
 
-Do đó:
+Therefore:
 
 ```text
-JAR SHA-256           = digest của app.jar
-POM SHA-256           = digest của pom.xml
-CI artifact digest    = digest của archive chứa nhiều files
-Git commit SHA        = ID của source commit
+JAR SHA-256           = digest of app.jar
+POM SHA-256           = digest of pom.xml
+CI artifact digest    = digest of archive wrapping multiple files
+Git commit SHA        = ID of source commit
 ```
 
-Các giá trị này **có thể đều là hex hash** nhưng đo **những đối tượng khác nhau**.
+All of these values **may be hex hashes**, yet they measure **completely different objects**.
 
-Từ `upload-artifact` v4, GitHub mô tả artifacts là immutable objects. GitHub cũng bổ sung digest SHA-256 khi upload/download. Theo thông báo ngày 18/03/2025, khi phát hiện artifact digest mismatch, hệ thống có thể **cảnh báo mà không tự fail workflow** ở một số phiên bản. Vì vậy job publisher cần một kiểm tra `SHA256SUMS` riêng theo chính sách **fail-closed**.
+Starting with `upload-artifact` v4, GitHub treats artifacts as immutable objects and reports SHA-256 digests during upload/download. Per GitHub's March 18, 2025 announcement, when an artifact digest mismatch is detected, certain versions/flows may **warn without automatically failing the workflow**. Thus, publisher jobs should run an explicit **fail-closed** `SHA256SUMS` check.
 
-**Ghi chú:** Handoff checksum không phải chữ ký tin cậy nếu attacker có thể thay cả file và checksum. Kết hợp với protected tag, run identity, permission boundaries, signatures/provenance và environment approval.
+**Note:** handoff checksums cannot defeat an attacker who can tamper with both the file and the checksum. Pair them with protected tags, run identity, permission boundaries, signatures/provenance, and environment approvals.
 
-## 10. Publish đúng bytes bằng Maven Deploy Plugin
+## 10. Publishing Exact Bytes with Maven Deploy Plugin
 
-Apache Maven Deploy Plugin hỗ trợ goal:
+Apache Maven Deploy Plugin offers the goal:
 
 ```text
 org.apache.maven.plugins:maven-deploy-plugin:3.2.0:deploy-file
 ```
 
-Goal `deploy-file` dùng file hiện hữu làm đầu vào, có các tham số:
+`deploy-file` takes existing files as inputs with parameters:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| `-Dfile` | JAR artifact **đã tạo** |
-| `-DpomFile` | POM đã chọn để publish |
-| `-DrepositoryId` | Server ID ánh xạ với `settings.xml` |
-| `-Durl` | Maven repository destination |
-| `-DgroupId`/`-DartifactId`/`-Dversion` | Có thể suy từ `pomFile` nếu POM phù hợp |
-| `-Dfiles`, `-Dclassifiers`, `-Dtypes` | Side artifacts khi cần, phải khớp số lượng/loại |
+| `-Dfile` | **Already built** JAR artifact |
+| `-DpomFile` | Selected POM to publish |
+| `-DrepositoryId` | Server ID matching `settings.xml` |
+| `-Durl` | Destination Maven repository |
+| `-DgroupId`/`-DartifactId`/`-Dversion` | Can be inferred from `pomFile` if POM suffices |
+| `-Dfiles`, `-Dclassifiers`, `-Dtypes` | Side artifacts if needed; counts/types must match |
 
-**Điểm then chốt:** `deploy-file` không chạy lại default lifecycle `compile/test/package`. Nó upload **file đã có**. Trái lại, `mvn deploy` có thể build lại trước khi deploy.
+**Key takeaway:** `deploy-file` never re-runs default lifecycle `compile/test/package`. It uploads **the existing file**. By contrast, `mvn deploy` can rebuild before deploying.
 
-### Thử ở local file repository (không cần credentials thật)
+### Testing Against a Local File Repository (No Real Credentials Needed)
 
-Trên Linux/macOS có quyền ghi `/tmp` và một thư mục demo riêng:
+On Linux/macOS with write access to `/tmp` and a dedicated demo directory:
 
 ```bash
 (
@@ -514,7 +514,7 @@ mvn -B -ntp \
   -Durl=file:///tmp/build-once-demo-repository
 ```
 
-Kỳ vọng layout Maven repository:
+Expected Maven repository layout:
 
 ```text
 /tmp/build-once-demo-repository/
@@ -523,34 +523,34 @@ Kỳ vọng layout Maven repository:
     └── 1.0.0/
         ├── build-once-demo-1.0.0.jar
         ├── build-once-demo-1.0.0.pom
-        └── ...checksums/metadata (tùy plugin/repository)
+        └── ...checksums/metadata (depending on plugin/repository)
 ```
 
-Đường dẫn trên chỉ minh họa. **Không chạy đè lên một repository local đã chứa dữ liệu có giá trị hoặc một release trùng version**.
+The path above is illustrative. **Never overwrite a local repository holding valuable data or an existing release version.**
 
-Kiểm tra:
+Verify:
 
 ```bash
 sha256sum handoff/app.jar
 sha256sum /tmp/build-once-demo-repository/dev/lesson/build-once-demo/1.0.0/build-once-demo-1.0.0.jar
 ```
 
-**Hai hash phải trùng.** Nếu không, chưa thể tuyên bố đúng artifact đã được publish. Không bịa một hash cố định khi chưa thực sự đo bytes.
+**Both hashes must match.** If they don't, you cannot claim the right artifact was published. Never fabricate a fixed hash without measuring actual bytes.
 
-Với repository thật, thay `file:///tmp` bằng approved release repo URL và cấu hình credentials qua `settings.xml`/CI secret store, không nhúng password vào POM hoặc CLI URL.
+For a real repository, replace `file:///tmp` with an approved release repo URL and inject credentials via `settings.xml`/CI secret stores—never embed passwords in the POM or CLI URLs.
 
-### Tại sao không dùng cách này cho mọi multi-module reactor?
+### Why Doesn't This Single Call Fit Every Multi-Module Reactor?
 
-`deploy-file` phục vụ file cụ thể và optional side artifacts. Với reactor có nhiều modules, sources/Javadoc JARs, attached classifiers, GPG signatures, SBOM, staging repository metadata và lifecycle customizations, một lệnh upload **một JAR** là không đủ. Nên dùng repository-native promotion hoặc một publisher quản lý **toàn bộ artifact set đã được build và QA**.
+`deploy-file` targets one artifact plus optional side artifacts. In a reactor with many modules, sources/Javadoc JARs, attached classifiers, GPG signatures, SBOMs, staging repository metadata, and custom lifecycles, uploading **one JAR** is insufficient. Use repository-native promotion or a publisher that handles **the full tested and QA-approved artifact set**.
 
-## 11. Workflow GitHub Actions: build job không có quyền publish
+## 11. GitHub Actions Workflow: Build Job Lacks Publish Rights
 
-Mẫu workflow sau minh họa **một release version `1.0.0`**. Khi release version khác, phải thay tag filter/POM/expected filename có kiểm soát. Không mặc định dùng tag `v*` bất kỳ với POM vẫn là `1.0.0`.
+The sample workflow demonstrates **a single `1.0.0` release**. When releasing another version, update tag filters, POM, and expected filenames deliberately. Never accept an arbitrary `v*` tag while the POM remains at `1.0.0`.
 
-- Job **`build`** checkout tag và chạy **một lần** `mvn clean verify`; tập hợp handoff và kiểm checksum.
-- Job **`publish`** chỉ chạy sau `build`, dưới GitHub Environment `maven-releases`; **không checkout lại source và không build lại JAR**.
-- Job publisher nhận repository credentials **riêng**, không đưa secrets vào build job.
-- Cả hai job cùng một workflow run; publisher download đúng tên candidate của build job này.
+- Job **`build`** checks out the tag, runs `mvn clean verify` **once**, stages the handoff, and checks checksums.
+- Job **`publish`** runs only after `build`, inside GitHub Environment `maven-releases`; **it neither checks out source again nor rebuilds the JAR**.
+- The publisher job receives **separate** repository credentials, keeping secrets out of the build job.
+- Both jobs belong to the same workflow run; the publisher downloads the exact named candidate from that build job.
 
 ### `.github/workflows/release.yml`
 
@@ -670,36 +670,36 @@ jobs:
             "-Durl=$RELEASE_REPOSITORY_URL"
 ```
 
-### Điều kiện bắt buộc trước khi dùng workflow
+### Mandatory Preconditions Before Running This Workflow
 
-1. Tạo **GitHub Environment** `maven-releases`; cấu hình **required reviewers/protection rules**. Chỉ ghi `environment: maven-releases` trong YAML **không tự bật chế độ phê duyệt** nếu repository settings chưa có rule.
-2. Khai repository/environment **variable** `MAVEN_RELEASE_REPOSITORY_URL` là URL repository release thực và được phép publish.
-3. Khai đúng **secrets** `MAVEN_REPO_USERNAME` và `MAVEN_REPO_TOKEN` cho publisher environment.
-4. Bật tag protection/release branch rules và bảo đảm source tag đã được review.
-5. Tại publisher, `setup-java@v6` tạo `settings.xml` dùng **tên environment variables** `MAVEN_REPO_USERNAME`/`MAVEN_REPO_TOKEN`, không hardcode plaintext token vào POM.
-6. Chọn release repository **immutable**, chặn overwrite cùng `dev.lesson:build-once-demo:1.0.0`.
-7. Workflow ví dụ chạy trên GitHub-hosted Linux runner có Maven cài sẵn. Nếu dùng self-hosted runner, phải provision Maven/JDK và action runtime tương thích.
-8. Trong tổ chức yêu cầu supply-chain hardening, nên **pin GitHub Actions theo full commit SHA** đã kiểm tra; major tags `@v7`/`@v6`/`@v4` chỉ làm ví dụ dễ đọc.
-9. Mẫu chỉ publish một JAR và một POM tĩnh. Multi-module/artifact set đầy đủ cần workflow tương ứng.
-10. Không chạy repo upload khi thiếu quyền/phê duyệt; các secrets/URL ngoài environment không được suy đoán.
+1. Create **GitHub Environment** `maven-releases` and configure **required reviewers/protection rules**. Writing `environment: maven-releases` in YAML **does not enable approval gates** if repository settings lack rules.
+2. Define the repository/environment **variable** `MAVEN_RELEASE_REPOSITORY_URL` pointing to a real, authorized release repository URL.
+3. Define **secrets** `MAVEN_REPO_USERNAME` and `MAVEN_REPO_TOKEN` on the publisher environment.
+4. Enable tag protection/release branch rules and verify the source tag was reviewed.
+5. In the publisher, `setup-java@v6` writes `settings.xml` referencing **environment variable names** `MAVEN_REPO_USERNAME`/`MAVEN_REPO_TOKEN`, never embedding plaintext tokens in the POM.
+6. Use an **immutable** release repository that rejects overwriting `dev.lesson:build-once-demo:1.0.0`.
+7. The workflow assumes GitHub-hosted Linux runners with Maven preinstalled. On self-hosted runners, provision compatible Maven/JDK and action runtimes.
+8. Under strict supply-chain hardening, **pin GitHub Actions to audited full commit SHAs**; `@v7`/`@v6`/`@v4` major tags are shown for readability.
+9. This sample publishes a single JAR and static POM. Multi-module/full-artifact sets require corresponding workflows.
+10. Never execute repository uploads without authorization/approval; never guess external secrets or URLs.
 
-### Điều gì bảo đảm không build lại?
+### What Guarantees No Rebuild Occurred?
 
-Trong `build` chỉ có **một** lệnh Maven chạy default lifecycle tới `verify`. `publish` không có bước `actions/checkout` và không gọi `mvn package`/`mvn verify`/`mvn deploy`. Nó chỉ download handoff, xác minh checksum rồi gọi **pinned deploy-file goal**.
+In `build`, **only one** Maven command runs the default lifecycle up to `verify`. `publish` has no `actions/checkout` step and never runs `mvn package`, `mvn verify`, or `mvn deploy`. It downloads the handoff, checks checksums, and runs the **pinned `deploy-file` goal**.
 
-Plugin `deploy-file` có thể được Maven tải/khởi chạy ở publish job, nhưng nó **không chạy compile/package của project**. Maven repository vẫn có thể tạo/cập nhật metadata của repository, điều đó không có nghĩa JAR đã build lại.
+Maven may still download/start the `deploy-file` plugin in the publish job, yet it **never compiles or packages the project**. The Maven repository updates repository metadata, which does not mean the JAR was rebuilt.
 
-**Trust boundary:** publisher có secrets nhưng không chạy `java -jar handoff/app.jar`. Smoke test ứng dụng đã chạy ở job build ít đặc quyền. Với code PR/chưa được review, job build cũng phải chạy trong sandbox phù hợp; không cấp publisher token cho các PR workflows.
+**Trust boundary:** `publish` holds secrets and never executes `java -jar handoff/app.jar`. Smoke-testing the application already ran in the low-privilege build job. For PR or unreviewed code, the build job must also run inside an appropriate sandbox and never receive publisher tokens.
 
-### Hạn chế của ví dụ này
+### Limitations of This Example
 
-Checksum được gửi **cùng** bundle; nếu bundle origin không tin cậy hoặc cả JAR và SHA256SUMS bị thay thì checksum check không đủ xác thực. Phải kiểm source/CI run provenance, tag protection, environment approval và attestation nếu policy cần.
+Checksums travel **inside** the bundle; if the bundle origin is untrusted or both the JAR and `SHA256SUMS` are modified, checksum checks alone are insufficient. Combine with source/CI run provenance, tag protection, environment approvals, and attestations per policy.
 
-Job publisher cũng cần kiểm tra **GAV trong POM đã khớp tag** và policy repository; workflow demo hardcode `v1.0.0`/`1.0.0` nên dễ quan sát, nhưng không có quy tắc tự động đa phiên bản.
+Publisher jobs should also verify **POM GAV matches the tag** and repository policies; the demo hardcodes `v1.0.0`/`1.0.0` for clarity without general multi-version checks.
 
-## 12. Repository promotion khác runtime deployment
+## 12. Repository Promotion Differs from Runtime Deployment
 
-Một hệ thống production có thể gồm ba workflow riêng:
+A production system often separates three distinct workflows:
 
 ```text
 (A) CI BUILD:
@@ -712,50 +712,50 @@ candidate -> staging repository -> approve -> release repository
 read exact released GAV/digest -> stage env -> production env
 ```
 
-**`mvn deploy` của Maven** nói về upload Maven artifact vào repository, không tự triển khai ứng dụng vào Kubernetes, VM hay một ứng dụng đang chạy.
+**Maven's `mvn deploy`** uploads a Maven artifact to a repository; it does not deploy an application into Kubernetes, a VM, or a live runtime.
 
-Khi dùng repository manager như Nexus/Artifactory:
+With repository managers like Nexus or Artifactory:
 
-- Có thể upload candidate vào staging repository, kiểm tra và phê duyệt.
-- Sau đó **promote/copy/move** các object và metadata phù hợp lên release repository mà không tạo lại JAR.
-- API và tên thao tác khác nhau theo sản phẩm, phiên bản và edition; **không có một lệnh Maven CLI duy nhất chung cho mọi repository manager**.
-- Bảo đảm promotion chuyển đủ POM/JAR/side artifacts; không chọn thiếu classifiers/chữ ký.
-- Sau khi promotion, đọc lại JAR và so digest với candidate.
+- Upload candidates to a staging repository, inspect, and approve.
+- Then **promote/copy/move** the appropriate objects and metadata to the release repository without rebuilding the JAR.
+- APIs and action names vary by product, version, and edition; **there is no single Maven CLI command universal to all repository managers**.
+- Ensure promotion transfers the full POM/JAR/side-artifact set without dropping classifiers or signatures.
+- After promotion, read back the JAR and compare its digest against the candidate.
 
-Khi runtime deployment cần chọn version, ưu tiên **immutable GAV/object version** hoặc image digest. Không tải một mutable alias “latest” rồi cho rằng chắc chắn là release đã được QA.
+When runtime deployment selects a version, prefer **immutable GAV/object versions** or image digests. Never pull a mutable `"latest"` alias and assume it is the QA-verified release.
 
-## 13. Build một lần, cấu hình khác nhau khi chạy
+## 13. Build Once, Vary Configuration at Runtime
 
-Một codebase thường có:
+A codebase commonly needs:
 
-- Staging database URL khác production.
-- API endpoint, feature flags, timezone, locale và authentication config khác.
-- Secrets chỉ có ở environment, không có trong source artifact.
-- JDK runtime hoặc hạ tầng khác cần test compatibility.
+- Different staging vs. production database URLs.
+- Different API endpoints, feature flags, timezones, locales, and auth configs.
+- Environment-only secrets absent from build artifacts.
+- Different runtime JDKs or infrastructure targets to test compatibility.
 
-Cách làm **không hợp với build-once**:
+Approach that **breaks build-once**:
 
 ```bash
-# Phản ví dụ — mỗi môi trường tạo một JAR khác.
+# Anti-pattern — each environment produces a different JAR.
 mvn package -Pstaging
 mvn package -Pproduction
 ```
 
-Nếu Maven profiles làm resource filtering hay chọn code/config khác, đây là **hai artifacts**. Hãy dùng runtime configuration ở bên ngoài JAR: environment variables, ConfigMap/Secrets, file config từ deployment platform hoặc secret manager.
+When Maven profiles trigger resource filtering or swap code/configs, you create **two separate artifacts**. Instead, supply runtime configuration outside the JAR via environment variables, ConfigMaps/Secrets, deployment-platform config files, or secret managers.
 
 ```text
-Cùng SHA-256(app.jar)
+Same SHA-256(app.jar)
   + staging config revision S
   -> staging runtime
   + production config revision P
   -> production runtime
 ```
 
-Hai môi trường **được phép có cấu hình khác**, nhưng phải lưu lại **binary digest + config revision** trong deployment record để debug. Binary giống nhau không đồng nghĩa hành vi giống nhau với mọi dữ liệu/DB version.
+Environments **are allowed to differ in configuration**, provided deployment records track **both the binary digest and config revision** for debugging. Identical binaries do not guarantee identical behavior across differing data or DB versions.
 
-## 14. Artifact set: JAR không phải lúc nào cũng đủ
+## 14. Artifact Set: A JAR Alone Is Not Always Enough
 
-Với một library release, ngoài main JAR/POM còn có thể cần:
+For a library release, beyond the main JAR/POM you may need:
 
 ```text
 build-once-demo-1.0.0.jar
@@ -766,105 +766,105 @@ build-once-demo-1.0.0.jar.asc
 build-once-demo-1.0.0.pom.asc
 build-once-demo-1.0.0-sources.jar.asc
 build-once-demo-1.0.0-javadoc.jar.asc
-SBOM / provenance / checksums, theo chính sách
+SBOM / provenance / checksums, per policy
 ```
 
-Demo POM **không tạo** sources/Javadocs/signatures, nên danh sách trên là ví dụ về một release thực tế phức tạp hơn.
+The demo POM **does not generate** sources, Javadocs, or signatures, so the list above illustrates a fuller real-world release.
 
-### Đừng tạo lại Javadocs/sources ở publisher
+### Do Not Regenerate Javadocs/Sources at the Publisher
 
-Nếu release yêu cầu sources/Javadocs, tạo chúng trong **build job**, kiểm tra, hash, rồi chuyển cùng candidate. Nếu publisher chạy Javadoc plugin lần khác, generated docs có thể khác bytes do JDK/plugin/time.
+If a release requires sources/Javadocs, generate them in the **build job**, verify, hash, and promote them together with the candidate. Running the Javadoc plugin again in the publisher can yield different bytes due to JDK, plugin, or timestamp differences.
 
-### Consumer POM khác source POM
+### Consumer POM Differs from Source POM
 
-Với CI-friendly version placeholders `${revision}`, `${sha1}`, `${changelist}` và Flatten Maven Plugin, **consumer POM** publish có thể là file đã được flatten/resolve. Nếu publisher lấy source POM chưa xử lý, consumer Maven có thể không resolve đúng dependency graph. Handoff cần lấy đúng **publishable POM do build tạo** và xác minh metadata đó.
+With CI-friendly version placeholders `${revision}`, `${sha1}`, `${changelist}` and Flatten Maven Plugin, the published **consumer POM** is the flattened/resolved output. If the publisher copies an unprocessed source POM, downstream Maven consumers may fail to resolve dependencies properly. Handoffs must capture the exact **publishable POM generated by the build** and verify its metadata.
 
-### Signatures và attestation
+### Signatures and Attestations
 
-Chữ ký/attestation là các **artifact bằng chứng gắn với digest**, không phải lý do để thay bytes của JAR đã QA. Có thể tạo chữ ký sau approval bằng key được bảo vệ, nhưng điều đó tạo **file ký mới**, phải log/audit và kiểm với đúng hash. Không cấp signing key trong job build PR chưa tin cậy.
+Signatures and attestations are **evidence artifacts bound to a digest**, never a reason to modify the QA-tested JAR's bytes. Signing can happen post-approval using a protected key, producing **new signature files** logged, audited, and bound to the exact hash. Never supply signing keys to untrusted PR build jobs.
 
-## 15. Immutable release và SNAPSHOT khác nhau
+## 15. Immutable Releases vs. `SNAPSHOT`s
 
-Một cách đặt policy:
+Sound versioning policy:
 
 ```text
 dev.lesson:build-once-demo:1.0.0 -> immutable JAR A
-dev.lesson:build-once-demo:1.0.1 -> immutable JAR B (bản sửa)
+dev.lesson:build-once-demo:1.0.1 -> immutable JAR B (fix)
 ```
 
-Khi `1.0.0` đã được consumer cache, **không overwrite `1.0.0` bằng bytes khác**. Nếu có lỗi, hãy phát hành `1.0.1` hoặc một version mới theo policy.
+Once `1.0.0` is cached by consumers, **never overwrite `1.0.0` with different bytes**. If a bug is found, release `1.0.1` or a new version per policy.
 
-### SNAPSHOT không phải immutable release identity
+### `SNAPSHOT` Is Not an Immutable Release Identity
 
-`1.0.1-SNAPSHOT` có thể liên tục có nội dung mới, repository metadata/timestamped snapshot thay đổi. Việc staging tải “SNAPSHOT mới nhất” còn production tải một ngày sau **có thể nhận file khác**.
+`1.0.1-SNAPSHOT` can receive new uploads continuously, shifting repository metadata and timestamped snapshots. Staging fetching "the latest SNAPSHOT" while production fetches a day later **can pull two different files**.
 
-Nếu cần thử snapshot candidate, lưu **timestamped object/digest cụ thể**, hoặc chuyển sang unique immutable release version trước khi phê duyệt. Không dùng `latest`/version ranges để xác định bytes tại production.
+If you must promote a snapshot candidate, pin a **specific timestamped object/digest**, or cut a unique immutable release version before approval. Never use `latest` or open version ranges to determine production bytes.
 
-### Tại sao artifact retention quan trọng?
+### Why Does Artifact Retention Matter?
 
-CI artifact upload thường có retention giới hạn. Một bản release cần khả năng audit/rollback lâu dài hơn phải được giữ trong **immutable artifact repository/storage** theo retention policy, không chỉ ở archive tạm của workflow.
+CI artifact uploads have finite retention. Releases needing long-term auditability and rollback must reside in an **immutable artifact repository/storage** governed by retention policies, not merely temporary workflow archives.
 
-## 16. Xác minh ở đích cuối: không dừng tại “upload success”
+## 16. Verifying at the Final Destination: Don't Stop at "Upload Success"
 
-Sau khi publish:
+After publishing:
 
-1. Query đúng repository/version/path.
-2. Download **JAR thực tế** từ repository bằng phương pháp được phép.
-3. So SHA-256 download với artifact record đã phê duyệt.
-4. Xem POM publish có đúng GAV/dependency metadata.
-5. Nếu có attached files/signatures/SBOM, xác minh đủ số lượng và signatures.
-6. Chạy consumer integration test hoặc smoke test trên JAR tải từ **repository**, với quyền thấp.
-7. Ghi repository object digest, build run, commit/tag và approver.
-8. Khi production deploy, ghi đúng artifact digest đang thực sự được runner/container runtime sử dụng.
+1. Query the target repository, version, and path.
+2. Download the **actual JAR** from the repository via an authorized path.
+3. Compare the downloaded SHA-256 against the approved artifact record.
+4. Check that the published POM has the exact GAV and dependency metadata.
+5. Verify counts and signatures of any attached files/signatures/SBOMs.
+6. Run a consumer integration or smoke test against the JAR fetched from **the repository** using low privileges.
+7. Record the repository object digest, build run, commit/tag, and approver.
+8. On production deploy, record the exact artifact digest actually loaded by the runner/container runtime.
 
-**Lưu ý:** repository manager có thể tạo metadata/checksum side files bổ sung. Việc `maven-metadata.xml` thay đổi không tự đồng nghĩa **JAR bytes bị sửa**. Phạm vi cần giữ bất biến phải được quy định rõ.
+**Note:** repository managers may add supplementary metadata/checksum side files. `maven-metadata.xml` changing does not mean **JAR bytes were altered**. Define clearly which objects must remain immutable.
 
-## 17. Rollback: dùng artifact cũ, không rebuild source cũ
+## 17. Rollback: Redeploy the Archived Artifact, Do Not Rebuild Old Source
 
-Giả sử production dùng `1.0.0` và xảy ra incident. Rollback có thể:
+Suppose production runs `1.0.0` and suffers an incident. A rollback can:
 
-- Xem deployment manifest để biết artifact digest hiện tại.
-- Chọn một release cũ đã được kiểm chứng, ví dụ `0.9.9`.
-- Kiểm tra database/schema/config compatibility.
-- Deploy **chính artifact đã lưu** của `0.9.9`.
-- Xác minh health và ghi rollback audit record.
+- Check the deployment manifest for the current artifact digest.
+- Select a previously verified release, e.g., `0.9.9`.
+- Verify database/schema/config compatibility.
+- Deploy **the exact archived artifact** of `0.9.9`.
+- Verify health and log the rollback audit record.
 
-Không nên `git checkout v0.9.9 && mvn package` để “tạo lại” một JAR cũ rồi dùng ngay cho rollback. Dù reproducible build là mục tiêu tốt, không thể mặc định builder/dependency cache/toolchain ngày hôm nay tạo cùng bytes với bản `0.9.9` đã QA.
+Avoid running `git checkout v0.9.9 && mvn package` to "recreate" an old JAR on the spot for rollback. Even with reproducible builds as a goal, you cannot assume today's builder, dependency cache, or toolchain yields byte-identical output to the QA-tested `0.9.9`.
 
-**Ngoại lệ quan trọng:** rollback binary có thể không rollback được schema/data migrations. Nếu schema không backward-compatible, có thể cần forward fix hoặc quy trình database riêng.
+**Important caveat:** binary rollback does not automatically roll back schema or data migrations. If a schema is not backward-compatible, a forward fix or dedicated database procedure may be required.
 
-## 18. Tình huống sai thường gặp và cách sửa
+## 18. Common Mistakes and Fixes
 
-| Triệu chứng | Gốc vấn đề | Cách xử lý |
+| Symptom | Root issue | Fix |
 | --- | --- | --- |
-| Staging xanh, prod sai nhưng cùng version | Prod rebuild hoặc resolve object khác | Pin/digest artifact, không rebuild |
-| `mvn deploy` ở publisher tạo hash khác | Default lifecycle chạy lại | Repository promotion hoặc `deploy-file` |
-| `-DskipTests` vẫn tạo JAR mới | Skip tests không ngăn package | Loại bỏ lifecycle build ở publisher |
-| Git SHA giống nhưng artifact SHA khác | JDK/plugin/time/dependency khác | Khóa toolchain, audit reproducibility |
-| Artifact download nhầm run | Chỉ tra artifact theo tên, không theo run ID | Download từ đúng run/job, kiểm commit/digest |
-| CI artifact digest không khớp JAR digest | Một cái hash ZIP, cái kia hash JAR | Đo đúng từng object |
-| POM publish chứa `${revision}` | Copy source POM chưa flatten | Chọn đúng consumer POM |
-| JAR đúng nhưng thiếu sources/Javadocs | Handoff chỉ có một file | Chuyển toàn bộ release artifact set |
-| `401/403` khi upload | Repo ID, token, ACL sai | Khớp `repositoryId` với `settings.xml` và quyền server |
-| Registry từ chối redeploy 1.0.0 | Immutability policy hoạt động | Tạo version mới, không tắt policy |
-| Smoke test pass nhưng stage/prod khác | Runtime config/environment khác | Theo dõi config, integration tests |
-| SNAPSHOT tự thay giữa stages | Mutable metadata/version | Pin timestamped object/digest |
-| Release không thể rollback | Artifacts cũ đã bị xóa | Sửa retention/immutable storage |
-| Checksum pass dù candidate bị thay | JAR và checksum cùng nguồn không tin cậy | Signature/provenance, protected workflow/run |
-| Publisher chạy JAR với secrets | Trust boundary sai | Test ở job low-privilege, publisher chỉ chuyển file |
-| GAV JAR và POM lệch nhau | Handoff từ nhiều builds | Hash cả JAR/POM, validate metadata/tag |
-| Maven artifact publish nhưng app chưa chạy | `deploy` nghĩa repository, không runtime | Thêm runtime deployment job theo digest |
-| Build quality reports khác release | Reports từ một run, artifact từ run khác | Bind reports/approval với đúng immutable candidate |
+| Staging green, prod broken with same version | Prod rebuilt or pulled a different object | Pin/promote by digest; never rebuild |
+| `mvn deploy` in publisher produces new hash | Default lifecycle ran again | Use repository promotion or `deploy-file` |
+| `-DskipTests` still creates a new JAR | Skipping tests doesn't skip packaging | Remove lifecycle rebuild from publisher |
+| Same Git SHA yet different artifact SHA | Different JDK/plugins/clock/dependencies | Lock toolchain, audit reproducibility |
+| Downloaded artifact from wrong run | Queried by name only, not run ID | Download from exact run/job, check commit/digest |
+| CI artifact digest mismatches JAR digest | One hashed the ZIP, the other hashed the JAR | Measure each object accurately |
+| Published POM still contains `${revision}` | Copied unflattened source POM | Stage the flattened consumer POM |
+| JAR right yet missing sources/Javadocs | Handoff included only one file | Transfer the entire release artifact set |
+| `401/403` on upload | Wrong `repositoryId`, token, or ACL | Match `repositoryId` with `settings.xml` and server perms |
+| Registry rejects redeploy of `1.0.0` | Immutability policy working properly | Bump to a new version; never disable immutability |
+| Smoke test passes yet stage/prod differ | Different runtime config/environment | Track config revisions, run integration tests |
+| `SNAPSHOT` shifts between stages | Mutable metadata/version | Pin timestamped object/digest |
+| Cannot roll back release | Old artifacts were purged | Fix retention / immutable storage |
+| Checksum passes on altered candidate | JAR and checksum came from compromised source | Require signatures/provenance, protected workflows |
+| Publisher runs JAR while holding secrets | Broken trust boundary | Smoke-test in low-privilege job; publisher only transfers |
+| JAR and POM GAVs mismatch | Mixed outputs from multiple builds | Hash both JAR and POM, validate metadata/tag |
+| Maven artifact published yet app isn't live | `deploy` means repository upload, not runtime | Add digest-based runtime deployment job |
+| Quality reports don't match release | Reports from one run, artifact from another | Bind reports/approvals to the exact immutable candidate |
 
-### Cách debug thứ tự thực thi
+### Debugging Execution Order
 
-Đọc CI logs và tìm mọi lệnh `mvn package`, `mvn verify`, `mvn install`, `mvn deploy` hoặc plugin repackager chạy **sau** candidate. Nếu có, xác định chúng đang làm gì và đã tạo file mới hay chưa.
+Inspect CI logs for any `mvn package`, `mvn verify`, `mvn install`, `mvn deploy`, or repackager plugin executing **after** the candidate was built. If present, check what they did and whether new files were written.
 
-Kiểm container image pipeline: một Dockerfile có `RUN mvn package` ở bước staging sẽ build lại Java artifact, dù trước đó CI đã upload một JAR được QA. Mô hình đúng là **COPY JAR đã được kiểm chứng vào image** (và nếu tạo image ở bước này, sau đó pin/deploy đúng image digest), hoặc build image một lần rồi promote image digest.
+Inspect container image pipelines too: a Dockerfile running `RUN mvn package` during staging rebuilds the Java artifact even if CI previously uploaded a QA-tested JAR. The right pattern is **`COPY`ing the verified JAR into the image** (and pinning/deploying the resulting image digest), or building the image once and promoting its digest.
 
-## 19. Bài thực hành tại chỗ: local Maven repository
+## 19. Hands-On Exercise: Local Maven Repository
 
-Đứng trong project đã tạo:
+Inside the created project:
 
 ```bash
 mvn -B -ntp clean verify
@@ -892,97 +892,97 @@ sha256sum handoff/app.jar
 sha256sum /tmp/build-once-demo-repository/dev/lesson/build-once-demo/1.0.0/build-once-demo-1.0.0.jar
 ```
 
-**Lưu ý:** ví dụ dùng path local Linux/macOS được phép ghi, không xóa hay overwrite repository ngoài phạm vi thực hành. Không có tác vụ network publish trừ khi bạn thay URL. Nếu Maven chưa cache Deploy Plugin, invocation goal có thể cần tải plugin; nhưng JAR ứng dụng **không được compile/package lại**.
+**Note:** the example uses a writable local Linux/macOS path; do not delete or overwrite repositories outside the exercise scope. No network publishing occurs unless you change the URL. If Maven hasn't cached the Deploy Plugin yet, invoking the goal may download the plugin, while the application JAR **is never recompiled or repackaged**.
 
-Bạn cần thấy:
+You should observe:
 
 - Stdout `HANDOFF_RESULT=5`.
-- SHA-256 của `handoff/app.jar` **bằng** SHA-256 JAR được lưu ở local repo.
-- POM đi kèm có tọa độ đúng.
-- Không có Maven compile/package run thứ hai sau handoff.
+- SHA-256 of `handoff/app.jar` **equals** SHA-256 of the JAR stored in the local repo.
+- The accompanying POM has the right coordinates.
+- No second Maven compile/package run occurred after staging the handoff.
 
-**Bài học trọng tâm là identity của byte**, không phải việc chứng minh một ứng dụng nghiệp vụ đã sẵn sàng production.
+**The core lesson is byte identity**, not proving a business application is production-ready.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-**Câu 1:** `mvn clean verify` ở job test rồi `mvn deploy` ở publisher có phải build-once không?
+**Q1:** Is `mvn clean verify` in a test job followed by `mvn deploy` in a publisher job build-once?
 
-**Đáp án:** Không tự động. `deploy` là default lifecycle phase và có thể compile/package lại. Dùng repository promotion hoặc deploy-file trên bytes đã tạo.
+**Answer:** Not automatically. `deploy` is a default lifecycle phase that can recompile and repackage. Use repository promotion or `deploy-file` on the already built bytes.
 
-**Câu 2:** Hai files có tên `app-1.0.0.jar` có chắc trùng byte không?
+**Q2:** Are two files both named `app-1.0.0.jar` guaranteed to be byte-identical?
 
-**Đáp án:** Không. Cần so hash/digest từ file thực.
+**Answer:** No. Compare hashes/digests from the actual files.
 
-**Câu 3:** Git commit SHA có thể thay cho JAR SHA-256 không?
+**Q3:** Can a Git commit SHA substitute for a JAR's SHA-256?
 
-**Đáp án:** Không. Một cái xác định source, cái kia xác định artifact bytes.
+**Answer:** No. One identifies source; the other identifies artifact bytes.
 
-**Câu 4:** Vì sao không chỉ upload JAR mà còn POM?
+**Q4:** Why upload the POM in addition to the JAR?
 
-**Đáp án:** Consumer Maven cần POM để resolve dependency metadata đúng.
+**Answer:** Maven consumers require the POM to resolve dependency metadata accurately.
 
-**Câu 5:** Dấu `:` trong `deploy:deploy-file` quan trọng gì?
+**Q5:** Why does the colon `:` in `deploy:deploy-file` matter?
 
-**Đáp án:** Nó gọi goal upload file đã có. `mvn deploy` là phase và có thể tạo lại output.
+**Answer:** It invokes a plugin goal directly on existing files. `mvn deploy` invokes a lifecycle phase that can rebuild outputs.
 
-**Câu 6:** GitHub Actions artifact digest có bằng SHA-256 của JAR không?
+**Q6:** Does a GitHub Actions artifact digest equal the JAR's SHA-256?
 
-**Đáp án:** Không mặc định; CI có thể hash archive ZIP chứa JAR và các files khác.
+**Answer:** Not by default; CI may hash a ZIP archive wrapping the JAR and other files.
 
-**Câu 7:** Vì sao không nên chạy `java -jar` ở publisher có secrets?
+**Q7:** Why shouldn't you run `java -jar` inside a secret-bearing publisher job?
 
-**Đáp án:** Binary chưa tin cậy có thể thực thi mã có quyền của job. Nên smoke test ở job isolated/low-privilege trước approval.
+**Answer:** An untrusted binary could execute code with the job's privileges. Smoke-test in an isolated, low-privilege job before approval.
 
-**Câu 8:** Dùng cùng JAR ở staging/prod có bảo đảm hành vi giống tuyệt đối?
+**Q8:** Does deploying the exact same JAR to staging and prod guarantee identical runtime behavior?
 
-**Đáp án:** Không. Runtime config, database, JDK và các services có thể khác nhau.
+**Answer:** No. Runtime configs, databases, JDKs, and downstream services can still differ.
 
-**Câu 9:** Khi thiếu artifact sources/Javadocs/signatures, có thể chạy goal generate lại ở publish job không?
+**Q9:** If sources/Javadocs/signatures are missing, should the publish job generate them on the fly?
 
-**Đáp án:** Không lý tưởng. Cần tạo những files đó trong build candidate, QA và chuyển chúng đầy đủ.
+**Answer:** Not ideal. Generate, QA, and stage them in the candidate build so the entire set transfers intact.
 
-**Câu 10:** Vì sao không overwrite version `1.0.0` đã phát hành?
+**Q10:** Why never overwrite a published `1.0.0` version?
 
-**Đáp án:** Consumer caches/replicas có thể lưu bytes cũ và mới dưới cùng GAV, phá tính nhất quán/traceability.
+**Answer:** Consumer caches and mirrors could retain old and new bytes under the same GAV, breaking consistency and traceability.
 
-**Câu 11:** Một bundle có SHA256SUMS pass đã chứng minh ai tạo JAR chưa?
+**Q11:** Does a bundle passing `SHA256SUMS` prove who built the JAR?
 
-**Đáp án:** Chưa. Cần provenance/trusted CI identity/signature và approved source.
+**Answer:** Not by itself. You also need provenance, trusted CI identity, signatures, and approved sources.
 
-**Câu 12:** Rollback nên làm gì với artifact cũ?
+**Q12:** How should rollbacks handle older artifacts?
 
-**Đáp án:** Deploy lại đúng immutable artifact đã lưu và kiểm digest/config compatibility; tránh build lại tag cũ nếu không có lý do và kiểm chứng.
+**Answer:** Redeploy the exact archived immutable artifact after verifying digest and config/schema compatibility; avoid rebuilding old tags unnecessarily without verification.
 
-## 21. Checklist triển khai build-once trong IDE và CI
+## 21. Build-Once Implementation Checklist for IDE and CI
 
-- [ ] Xác định đúng Git commit/tag, GAV/version và source đã review.
-- [ ] Chỉ một build job chịu trách nhiệm compile/test/package release candidate.
-- [ ] Maven/JDK/plugin/dependency inputs được kiểm soát và ghi vào build record.
-- [ ] Unit/IT/security quality gates thực sự chạy trước khi approve.
-- [ ] Candidate JAR/POM/attachments có checksum từng file.
-- [ ] Handoff lưu source commit, CI run/job và provenance references.
-- [ ] Không đưa tokens/settings/passwords/private keys vào handoff bundle.
-- [ ] Phân biệt Git SHA, JAR SHA-256, CI archive digest.
-- [ ] Bước nhận file fail-closed nếu checksum/commit mismatch.
-- [ ] Quyền upload artifact được giới hạn ở đúng CI workflow/run.
-- [ ] Bước phát hành có environment approvals và credentials riêng.
-- [ ] Job publish không chạy `mvn package`, `mvn verify` hoặc `mvn deploy` tạo lại file.
-- [ ] Nếu dùng Maven Deploy Plugin, gọi pinned `deploy:deploy-file` với file/POM đã tồn tại.
-- [ ] Với multi-module/attached artifacts, promote **toàn bộ release set**.
-- [ ] Consumer POM được flatten/resolve nếu project dùng CI-friendly versioning.
-- [ ] Repository cấm overwrite immutable release GAV.
-- [ ] SNAPSHOT/aliases không được dùng như release identity bất biến.
-- [ ] Staging và production dùng đúng artifact digest đã approve.
-- [ ] Runtime config và secret management không thay bytes JAR.
-- [ ] Có so checksum ở registry/download/deployment endpoint khi cần.
-- [ ] Lưu artifact/version lâu đủ để rollback và audit.
-- [ ] Signatures/SBOM/provenance liên kết đúng digest.
-- [ ] Không cho code PR chưa review chạy trong publisher có secrets.
-- [ ] Có record đầy đủ: SHA, artifact, config, approver, môi trường và thời điểm.
+- [ ] Exact Git commit/tag, GAV/version, and reviewed source are identified.
+- [ ] Only one build job compiles, tests, and packages the release candidate.
+- [ ] Maven, JDK, plugin, and dependency inputs are controlled and recorded in the build record.
+- [ ] Unit/IT/security quality gates actually ran before approval.
+- [ ] Candidate JAR, POM, and attachments have per-file checksums.
+- [ ] Handoff records the source commit, CI run/job, and provenance references.
+- [ ] No tokens, settings, passwords, or private keys exist in the handoff bundle.
+- [ ] Git SHA, JAR SHA-256, and CI archive digest are kept clearly distinct.
+- [ ] Receiving steps fail closed on checksum or commit mismatch.
+- [ ] Artifact upload permissions are scoped to the specific CI workflow/run.
+- [ ] Publish steps enforce environment approvals and dedicated credentials.
+- [ ] Publish jobs never run `mvn package`, `mvn verify`, or `mvn deploy` to rebuild files.
+- [ ] When using Maven Deploy Plugin, invoke pinned `deploy:deploy-file` with existing files/POM.
+- [ ] For multi-module/attached artifacts, promote **the entire release set**.
+- [ ] Consumer POM is flattened/resolved if using CI-friendly versioning.
+- [ ] The repository blocks overwriting immutable release GAVs.
+- [ ] `SNAPSHOT`s and aliases are never used as immutable release identities.
+- [ ] Staging and production consume the exact approved artifact digest.
+- [ ] Runtime configs and secret management never alter JAR bytes.
+- [ ] Checksums are cross-checked at registry, download, and deployment endpoints where appropriate.
+- [ ] Artifacts/versions are retained long enough for rollback and audit.
+- [ ] Signatures, SBOMs, and provenance bind to the exact digest.
+- [ ] Unreviewed PR code never runs inside a secret-bearing publisher.
+- [ ] Complete records capture SHA, artifact, config, approver, environment, and timestamp.
 
-**Kết luận:** Trong Maven, “build một lần” là một quyết định **kiến trúc CI/CD**: tạo và kiểm thử **một bộ artifact xác định**, giữ nó bất biến, rồi chuyển **chính bộ byte đó** qua mọi cổng phát hành. `mvn deploy` là default lifecycle phase có thể chạy lại packaging; `deploy:deploy-file`/repository-native promotion cho phép sử dụng artifact đã tạo. GAV và Git tag giúp quản lý danh tính, còn SHA-256, provenance, approval và repository immutability giúp chứng minh **đúng file đã QA** đến được môi trường cuối.
+**Conclusion:** in Maven, "build once" is a **CI/CD architectural decision**: build and test **one deterministic artifact set**, keep it immutable, and promote **those exact bytes** through every release gate. `mvn deploy` is a default lifecycle phase capable of re-packaging; `deploy:deploy-file` and repository-native promotion let you reuse the already-built artifact. GAVs and Git tags manage identity, while SHA-256 digests, provenance, approvals, and repository immutability prove **the exact QA-tested file** reached the final environment.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html)
 - [Apache Maven Deploy Plugin — Introduction](https://maven.apache.org/plugins/maven-deploy-plugin/)
@@ -997,4 +997,4 @@ Bạn cần thấy:
 - [GitHub Actions — checkout](https://github.com/actions/checkout)
 - [GitHub Docs — Environments and Deployment Protection Rules](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
 
-*Các ví dụ sử dụng Java 17, Maven Compiler Plugin 3.13.0, Surefire 3.5.2, JAR Plugin 3.4.2, Deploy Plugin 3.2.0 và JUnit Jupiter 5.11.4. Workflow minh họa release một version cố định `v1.0.0`. Các lệnh chỉ xuất bản remote khi bạn tự cấu hình đúng repository URL, GitHub Environment và credentials đã được cấp quyền; nội dung bài không tuyên bố một release thật đã được chạy.*
+*Examples use Java 17, Maven Compiler Plugin 3.13.0, Surefire 3.5.2, JAR Plugin 3.4.2, Deploy Plugin 3.2.0, and JUnit Jupiter 5.11.4. The workflow illustrates releasing a fixed version `v1.0.0`. Commands publish remotely only once you configure a real repository URL, GitHub Environment, and authorized credentials; this article does not claim a live release was executed.*

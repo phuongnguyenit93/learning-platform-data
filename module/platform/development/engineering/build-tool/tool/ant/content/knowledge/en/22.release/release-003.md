@@ -1,22 +1,22 @@
-# Đóng gói script khởi động, cấu hình mẫu và tài liệu đi kèm
+# Packaging Startup Scripts, Sample Configuration, and Accompanying Documentation
 
-## 1. Thành phần của một gói phát hành
+## 1. Components of a Release Package
 
-Một ứng dụng Java có thể chạy tốt trên máy phát triển vì IDE đã cấu hình classpath, biến môi trường và thư mục làm việc. Người nhận artifact phát hành cần biết phải chạy lệnh nào, dùng JDK nào, đặt cấu hình ở đâu và tìm hướng dẫn tại vị trí nào.
+A Java application may run fine on a development machine because the IDE has configured the classpath, environment variables, and working directory. Recipients of a release artifact need to know which command to run, which JDK to use, where to place configuration, and where to find instructions.
 
-Một distribution thường gồm:
+A distribution typically consists of:
 
-- **Ứng dụng và dependency runtime**: JAR chính cùng các JAR cần thiết khi chạy.
-- **Script khởi động**: cung cấp cách chạy thống nhất trên những hệ điều hành được hỗ trợ.
-- **Cấu hình mẫu**: liệt kê các tùy chọn mà người triển khai cần thiết lập.
-- **Tài liệu**: hướng dẫn cài đặt, cấu hình, khởi động, nâng cấp và xử lý lỗi.
-- **Thông tin pháp lý và phiên bản**: license, notice của thư viện bên thứ ba, changelog và metadata phát hành khi cần.
+- **Application and runtime dependencies**: the main JAR along with JARs required at runtime.
+- **Startup scripts**: providing a uniform way to run across supported operating systems.
+- **Sample configuration**: listing options that deployers need to set.
+- **Documentation**: guides for installation, configuration, startup, upgrading, and troubleshooting.
+- **Legal and version information**: license, third-party library notices, changelog, and release metadata when needed.
 
-Apache Ant có thể tập hợp các thành phần này thành một thư mục phân phối rồi tạo archive ZIP hoặc TAR. Người nhận có thể giải nén gói và khởi chạy ứng dụng mà không cần biết source tree hoặc cách build nội bộ.
+Apache Ant can assemble these components into a distribution directory and then create a ZIP or TAR archive. Recipients can extract the package and launch the application without knowing the source tree or internal build steps.
 
-## 2. Thiết kế cấu trúc thư mục phát hành
+## 2. Designing the Release Directory Structure
 
-Một layout rõ ràng giúp script và tài liệu tham chiếu các thành phần bằng đường dẫn tương đối. Ví dụ:
+A clear layout allows scripts and documentation to reference components using relative paths. Example:
 
 ```text
 myapp-1.0.0/
@@ -37,23 +37,23 @@ myapp-1.0.0/
 └── README.md
 ```
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `bin/` | Script chạy ứng dụng hoặc tiện ích quản trị |
-| `conf/` | Cấu hình bên ngoài JAR |
-| `lib/` | JAR ứng dụng và dependency runtime |
-| `docs/` | Hướng dẫn cài đặt, cấu hình và nâng cấp |
-| `LICENSE` | Điều khoản cấp phép của dự án |
-| `NOTICE` | Thông báo bản quyền hoặc ghi nhận cần phân phối |
-| `README.md` | Giới thiệu nhanh và liên kết tới hướng dẫn chi tiết |
+| `bin/` | Scripts to run the application or administrative utilities |
+| `conf/` | Configuration external to the JAR |
+| `lib/` | Application JAR and runtime dependencies |
+| `docs/` | Installation, configuration, and upgrade guides |
+| `LICENSE` | Project licensing terms |
+| `NOTICE` | Copyright notices or attributions required for distribution |
+| `README.md` | Quick introduction and links to detailed guides |
 
-Không phải dự án nào cũng cần tất cả các tệp trên. Chỉ đưa những tài liệu và metadata thực sự áp dụng cho sản phẩm. Nếu ứng dụng không có dependency ngoài, thư mục `lib/` có thể chỉ chứa JAR chính.
+Not every project needs all of the files above. Include only the documentation and metadata that actually apply to the product. If the application has no external dependencies, the `lib/` directory may contain only the main JAR.
 
-Nên phân biệt source tree với distribution tree. Các thư mục như `src/main/java`, `build/classes` và file cấu hình của công cụ build là đầu vào hoặc sản phẩm trung gian. Người cài đặt không cần toàn bộ source tree nếu sản phẩm chỉ được phân phối dưới dạng binary.
+Distinguish the source tree from the distribution tree. Directories like `src/main/java`, `build/classes`, and build tool configuration files are inputs or intermediate products. Installers do not need the entire source tree if the product is distributed strictly in binary form.
 
-## 3. Chuẩn bị các thành phần đầu vào trong repository
+## 3. Preparing Input Components in the Repository
 
-Có thể lưu các file phân phối do nhóm duy trì trong các thư mục riêng:
+Team-maintained distribution files can be stored in dedicated directories:
 
 ```text
 project/
@@ -79,15 +79,15 @@ project/
 └── README.md
 ```
 
-Các file trong `dist-src/`, `conf/` và `docs/` là đầu vào để Ant copy vào distribution. Chúng không cần nằm trong JAR ứng dụng.
+Files in `dist-src/`, `conf/`, and `docs/` are inputs for Ant to copy into the distribution. They do not need to live inside the application JAR.
 
-Tách cấu hình mẫu khỏi cấu hình triển khai thực tế. Repository nên chứa `app.properties.example` với giá trị minh họa an toàn. Người cài đặt sao chép nó thành `app.properties` rồi chỉnh theo môi trường. File chứa mật khẩu, token, khóa riêng hoặc thông tin nội bộ không nên được đưa vào gói mẫu hay commit vào source control.
+Separate sample configuration from actual deployment configuration. The repository should contain `app.properties.example` with safe illustrative values. Installers copy it to `app.properties` and adjust it for their environment. Files containing passwords, tokens, private keys, or internal secrets should not be placed in the sample package or committed to source control.
 
-## 4. Script khởi động trên Linux và macOS
+## 4. Startup Scripts on Linux and macOS
 
-Script POSIX shell nên xác định vị trí của chính nó trước khi tìm JAR và file cấu hình. Nhờ vậy, người dùng có thể gọi script từ thư mục bất kỳ mà không phụ thuộc current working directory.
+A POSIX shell script should determine its own location before locating the JAR and configuration file. That way, users can invoke the script from any directory without depending on the current working directory.
 
-Ví dụ `dist-src/bin/run.sh`:
+Example `dist-src/bin/run.sh`:
 
 ```sh
 #!/bin/sh
@@ -127,28 +127,28 @@ exec "$JAVA" \
     -jar "$APP_JAR" "$@"
 ```
 
-Một số điểm cần chú ý:
+Points to note:
 
-- `SCRIPT_DIR` là thư mục `bin/`; `APP_HOME` là thư mục gốc của distribution.
-- `JAVA_HOME` cho phép chọn JDK cụ thể. Nếu không đặt, script dùng lệnh `java` tìm thấy qua `PATH`.
-- `exec` thay tiến trình shell bằng JVM, nhờ đó mã thoát và tín hiệu của ứng dụng được truyền trực tiếp hơn.
-- `"$@"` giữ nguyên từng đối số mà người dùng truyền cho script, kể cả đối số có khoảng trắng.
-- Script kiểm tra JAR và cấu hình trước khi khởi chạy để đưa ra thông báo dễ hiểu.
+- `SCRIPT_DIR` is the `bin/` directory; `APP_HOME` is the distribution root directory.
+- `JAVA_HOME` allows selecting a specific JDK. If unset, the script uses the `java` command found via `PATH`.
+- `exec` replaces the shell process with the JVM, allowing the application's exit code and signals to pass through more directly.
+- `"$@"` preserves each argument passed by the user to the script, including arguments with spaces.
+- The script checks the JAR and configuration before launching to provide clear error messages.
 
-Đánh dấu script có quyền thực thi trước khi chạy hoặc đóng gói trên Unix:
+Mark the script executable before running or packaging on Unix:
 
 ```bash
 chmod 755 bin/run.sh
 ./bin/run.sh
 ```
 
-Nếu script được lưu trong Git, có thể commit executable bit để checkout giữ đúng quyền. Khi tạo archive trên Windows, cần kiểm tra riêng permission trong archive; phần mở rộng `.sh` không tự làm file executable trên Linux.
+If the script is stored in Git, you can commit the executable bit so checkouts preserve the permission. When creating an archive on Windows, explicitly check permissions inside the archive; the `.sh` extension does not automatically make a file executable on Linux.
 
-Nếu muốn truyền thêm JVM options, hãy thiết kế cách cấu hình có quy tắc rõ ràng. Không dùng `eval` để thực thi nội dung biến môi trường. Chuỗi `JAVA_OPTS` có dấu cách và ký tự shell có thể được phân tích khác nhau giữa các shell; nếu cần hỗ trợ options tùy ý, hãy định nghĩa cú pháp và cách parse có kiểm soát hoặc dùng file JVM arguments theo yêu cầu ứng dụng.
+If you want to pass additional JVM options, design a clear configuration rule. Do not use `eval` to execute environment variable contents. A `JAVA_OPTS` string with spaces and shell characters can be parsed differently across shells; if arbitrary options must be supported, define controlled syntax and parsing or use a JVM arguments file per application requirements.
 
-## 5. Script khởi động trên Windows
+## 5. Startup Scripts on Windows
 
-Windows có thể dùng Command Prompt script với phần mở rộng `.bat`. Ví dụ `dist-src/bin/run.bat`:
+Windows can use a Command Prompt script with the `.bat` extension. Example `dist-src/bin/run.bat`:
 
 ```bat
 @echo off
@@ -181,15 +181,15 @@ if not exist "%APP_CONFIG%" (
 exit /b %ERRORLEVEL%
 ```
 
-`%~dp0` là thư mục chứa file batch. Từ đó, script xác định thư mục gốc của distribution. `setlocal` giới hạn các biến môi trường trong script, tránh để lại thay đổi trong cửa sổ Command Prompt gọi nó.
+`%~dp0` is the directory containing the batch file. From there, the script resolves the distribution root directory. `setlocal` scopes environment variables to the script, avoiding leftover changes in the calling Command Prompt window.
 
-`%*` chuyển các đối số nhận được tới ứng dụng. Nếu ứng dụng cần nhận đối số có quy tắc quoting phức tạp, hãy kiểm thử với Command Prompt và cách gọi thực tế trên Windows. Không tự nối các giá trị người dùng thành một chuỗi lệnh khác.
+`%*` forwards received arguments to the application. If the application needs to accept arguments with complex quoting rules, test with Command Prompt and real-world Windows invocations. Do not concatenate user values into another command string yourself.
 
-Hai script nên cung cấp cùng hành vi cơ bản: chọn Java, xác định thư mục ứng dụng, kiểm tra đầu vào bắt buộc và khởi chạy cùng JAR với cùng file cấu hình. Khác biệt về dấu phân cách đường dẫn và cú pháp shell được giữ trong từng script.
+Both scripts should provide the same core behavior: select Java, locate the application directory, check required inputs, and launch the same JAR with the same configuration file. Differences in path separators and shell syntax remain contained in each script.
 
-## 6. Cấu hình mẫu bên ngoài ứng dụng
+## 6. External Sample Configuration
 
-Ví dụ `conf/app.properties.example`:
+Example `conf/app.properties.example`:
 
 ```properties
 # Application configuration template.
@@ -203,7 +203,7 @@ logging.level=INFO
 data.directory=../data
 ```
 
-Ứng dụng có thể đọc đường dẫn file cấu hình từ system property `app.config`, được script truyền bằng tùy chọn `-Dapp.config=...`. Trong Java, có thể đọc system property và nạp file như sau:
+The application can read the configuration file path from the `app.config` system property, passed by the script using `-Dapp.config=...`. In Java, you can read the system property and load the file as follows:
 
 ```java
 import java.io.InputStream;
@@ -237,69 +237,69 @@ public final class AppConfig {
 }
 ```
 
-Ví dụ này dùng `Properties.load(InputStream)`, vốn đọc định dạng Java Properties truyền thống với quy tắc encoding ISO-8859-1 và escape Unicode. Nếu file cần lưu tiếng Việt hoặc ký tự Unicode trực tiếp, hãy chọn cách đọc UTF-8 tường minh, chẳng hạn `Files.newBufferedReader(path, StandardCharsets.UTF_8)` kết hợp `Properties.load(Reader)`, và ghi rõ encoding đó trong tài liệu cấu hình.
+This example uses `Properties.load(InputStream)`, which reads the traditional Java Properties format with ISO-8859-1 encoding rules and Unicode escapes. If the file needs to store Vietnamese or Unicode characters directly, choose explicit UTF-8 reading, such as `Files.newBufferedReader(path, StandardCharsets.UTF_8)` combined with `Properties.load(Reader)`, and document that encoding clearly in the configuration guide.
 
-Cấu hình bên ngoài JAR cho phép thay đổi port, log level hoặc đường dẫn dữ liệu mà không phải build lại ứng dụng. Khi nâng cấp, giữ file `app.properties` hiện tại và đối chiếu với file mẫu của phiên bản mới để bổ sung khóa mới. Script khởi động không nên tự ghi đè file cấu hình đã được người triển khai chỉnh sửa.
+Configuration external to the JAR allows changing the port, log level, or data directory without rebuilding the application. When upgrading, keep the existing `app.properties` file and compare it against the new version's sample file to add new keys. Startup scripts should never silently overwrite a configuration file already edited by the deployer.
 
-## 7. Viết tài liệu đi kèm
+## 7. Writing Accompanying Documentation
 
-Tài liệu phát hành nên hướng dẫn người dùng theo trình tự công việc:
+Release documentation should guide users in task order:
 
-- **README.md** giới thiệu sản phẩm, phiên bản, chức năng chính, JDK yêu cầu và cách bắt đầu nhanh. README liên kết tới hướng dẫn chi tiết.
-- **INSTALL.md** mô tả cách giải nén gói, cấu trúc thư mục, quyền chạy script, cách chọn Java và bước tạo cấu hình thực tế.
-- **CONFIGURATION.md** liệt kê từng khóa trong `app.properties`, ý nghĩa, kiểu giá trị, giá trị mặc định và phạm vi hợp lệ.
-- **CHANGELOG.md** ghi lại thay đổi theo phiên bản, đặc biệt các thay đổi cấu hình ảnh hưởng tới nâng cấp.
+- **README.md** introduces the product, version, main features, required JDK, and quick start. README links to detailed guides.
+- **INSTALL.md** describes package extraction, directory structure, script execution permissions, Java selection, and steps to create the real configuration.
+- **CONFIGURATION.md** lists each key in `app.properties`, its meaning, value type, default value, and valid range.
+- **CHANGELOG.md** records changes by version, especially configuration changes affecting upgrades.
 
-Một phần hướng dẫn cài đặt mẫu:
+Sample installation guide excerpt:
 
 ```markdown
-# Cài đặt My Application
+# Installing My Application
 
-## Yêu cầu
+## Requirements
 
-- JDK tương thích với phiên bản phát hành.
-- Quyền đọc thư mục cài đặt và quyền ghi vào các thư mục dữ liệu mà ứng dụng sử dụng.
+- A JDK compatible with the release version.
+- Read permission on the installation directory and write permission on data directories used by the application.
 
-## Chuẩn bị
+## Preparation
 
-1. Sao chép file cấu hình mẫu conf/app.properties.example thành conf/app.properties.
-2. Chỉnh các giá trị trong conf/app.properties.
-3. Kiểm tra Java bằng lệnh java -version.
+1. Copy the sample configuration file conf/app.properties.example to conf/app.properties.
+2. Edit the values in conf/app.properties.
+3. Verify Java with the command java -version.
 
-## Khởi chạy
+## Startup
 
-Trên Linux hoặc macOS:
+On Linux or macOS:
 
     chmod 755 bin/run.sh
     ./bin/run.sh
 
-Trên Windows:
+On Windows:
 
     bin\run.bat
 
-## Nâng cấp
+## Upgrading
 
-- Sao lưu file cấu hình và dữ liệu trước khi thay phiên bản.
-- Giữ lại conf/app.properties.
-- Đọc CHANGELOG và so sánh cấu hình mẫu của phiên bản mới.
-- Chỉ bổ sung hoặc thay đổi khóa cấu hình theo hướng dẫn.
+- Back up configuration files and data before replacing the version.
+- Keep conf/app.properties.
+- Read CHANGELOG and compare the new version's sample configuration.
+- Only add or change configuration keys as instructed.
 ```
 
-Tài liệu cấu hình nên có bảng dạng:
+Configuration documentation should include a table like:
 
-| Khóa | Ý nghĩa | Ví dụ | Ghi chú |
+| Key | Meaning | Example | Notes |
 |---|---|---|---|
-| `app.environment` | Môi trường chạy | `production` | Chọn theo môi trường |
-| `server.host` | Địa chỉ bind | `0.0.0.0` | Chỉ mở trên interface cần thiết |
-| `server.port` | Cổng dịch vụ | `8080` | Phải chưa bị tiến trình khác sử dụng |
-| `logging.level` | Mức log | `INFO` | Chọn theo chính sách vận hành |
-| `data.directory` | Thư mục dữ liệu | `../data` | Cần quyền ghi phù hợp |
+| `app.environment` | Runtime environment | `production` | Choose per environment |
+| `server.host` | Bind address | `0.0.0.0` | Open only on required interfaces |
+| `server.port` | Service port | `8080` | Must not already be in use by another process |
+| `logging.level` | Log level | `INFO` | Choose per operational policy |
+| `data.directory` | Data directory | `../data` | Requires appropriate write permission |
 
-Các giá trị trong bảng là ví dụ. Tài liệu thật phải khớp với những khóa mà ứng dụng thực sự đọc; không đưa khóa minh họa vào cấu hình sản phẩm nếu code không hỗ trợ.
+Values in the table are examples. Real documentation must match the keys the application actually reads; do not include illustrative keys in production configs if the code does not support them.
 
-## 8. Đóng gói distribution bằng Ant
+## 8. Packaging the Distribution With Ant
 
-Ant có thể tạo thư mục phân phối bằng các task `mkdir`, `copy`, `fileset`, `chmod` và `zip`. Ví dụ dưới đây giả định target `jar` đã tạo `build/lib/app.jar`, JAR phụ thuộc nằm trong `lib/`, còn script và tài liệu có trong source tree như cấu trúc đã nêu.
+Ant can create the distribution directory using `mkdir`, `copy`, `fileset`, `chmod`, and `zip` tasks. The example below assumes the `jar` target has created `build/lib/app.jar`, dependency JARs reside in `lib/`, and scripts and documentation are in the source tree as structured above.
 
 ```xml
 <project name="myapp" default="package-release" basedir=".">
@@ -309,7 +309,7 @@ Ant có thể tạo thư mục phân phối bằng các task `mkdir`, `copy`, `f
               value="${build.dir}/distribution/myapp-${app.version}"/>
     <property name="release.dir" value="${build.dir}/releases"/>
 
-    <!-- Target compile và jar của dự án được khai báo ở phần build tương ứng. -->
+    <!-- Project compile and jar targets are declared in the corresponding build section. -->
 
     <target name="stage-distribution" depends="jar">
         <delete dir="${dist.dir}"/>
@@ -363,127 +363,126 @@ Ant có thể tạo thư mục phân phối bằng các task `mkdir`, `copy`, `f
 </project>
 ```
 
-Các target thực hiện những việc sau:
+The targets perform these steps:
 
-1. `stage-distribution` tạo lại thư mục staging do build quản lý và copy các thành phần vào đúng vị trí.
-2. `set-launcher-permissions` chạy trên hệ Unix để đặt quyền thực thi cho `run.sh`. Trên hệ điều hành khác, target được bỏ qua.
-3. `package-release` tạo ZIP có thư mục gốc mang tên sản phẩm và phiên bản.
+1. `stage-distribution` recreates the build-managed staging directory and copies components into the right locations.
+2. `set-launcher-permissions` runs on Unix systems to set execute permission on `run.sh`. On other operating systems, the target is skipped.
+3. `package-release` creates a ZIP with a top-level directory bearing the product name and version.
 
-Task `delete` trong ví dụ chỉ xóa thư mục staging nằm dưới `build/`, vốn là sản phẩm trung gian được tạo lại. Không đặt cấu hình triển khai thực tế hoặc dữ liệu người dùng trong thư mục staging này. Nếu dự án dùng thư mục distribution có dữ liệu do người dùng quản lý, hãy dùng thư mục build mới hoặc chỉ dọn các file do Ant sở hữu.
+The `delete` task in the example only deletes the staging directory under `build/`, which is a regenerated intermediate product. Do not store actual deployment configuration or user data in this staging directory. If the project uses a distribution directory containing user-managed data, use a new build directory or clean only files owned by Ant.
 
-Các đường dẫn trong ví dụ tương đối với `basedir` của project. Nếu dự án có nhiều module hoặc chạy Ant từ thư mục khác, hãy khai báo rõ đường dẫn gốc và tránh phụ thuộc vào current working directory của shell.
+Paths in the example are relative to the project's `basedir`. If the project has multiple modules or runs Ant from another directory, declare root paths explicitly and avoid relying on the shell's current working directory.
 
-Nếu cần phát hành cả ZIP và TAR.GZ, có thể dùng task `tar` và `gzip` của Ant. Hãy kiểm tra quyền executable và cấu trúc archive sau khi tạo, đặc biệt khi artifact được build trên Windows nhưng cài đặt trên Linux.
+If both ZIP and TAR.GZ need to be released, use Ant's `tar` and `gzip` tasks. Verify executable permissions and archive structure after creation, especially when artifacts are built on Windows for installation on Linux.
 
-## 9. Giữ script, cấu hình và JAR nhất quán
+## 9. Keeping Scripts, Configuration, and JARs Consistent
 
-Một lỗi triển khai phổ biến là script trỏ tới một đường dẫn, trong khi Ant lại copy JAR hoặc cấu hình sang vị trí khác. Hãy thống nhất layout rồi dùng nó trong build file, script và tài liệu.
+A common deployment mistake is having a script point to one path while Ant copies the JAR or configuration to a different location. Agree on a single layout and use it across the build file, scripts, and documentation.
 
-| Thành phần | Đường dẫn trong distribution |
+| Component | Path in distribution |
 |---|---|
-| Script Linux/macOS | `bin/run.sh` |
-| Script Windows | `bin/run.bat` |
-| JAR chính | `lib/app.jar` |
+| Linux/macOS script | `bin/run.sh` |
+| Windows script | `bin/run.bat` |
+| Main JAR | `lib/app.jar` |
 | Dependency | `lib/gson-2.11.0.jar` |
-| Cấu hình thực tế | `conf/app.properties` |
-| Cấu hình mẫu | `conf/app.properties.example` |
+| Actual configuration | `conf/app.properties` |
+| Sample configuration | `conf/app.properties.example` |
 
-Nếu manifest của JAR khai báo dependency theo đường dẫn tương đối, đường dẫn đó được tính từ vị trí JAR chính. Với layout trên, manifest của `lib/app.jar` có thể tham chiếu `gson-2.11.0.jar` vì hai file cùng nằm trong `lib/`.
+If the JAR manifest declares dependencies using relative paths, those paths are resolved from the main JAR's location. With the layout above, `lib/app.jar`'s manifest can reference `gson-2.11.0.jar` because both files reside in `lib/`.
 
-Script nên tính `APP_HOME` từ vị trí script và truyền đường dẫn cấu hình tuyệt đối vào JVM. Cách này tránh việc chạy script từ thư mục khác làm ứng dụng tìm nhầm file cấu hình.
+Scripts should compute `APP_HOME` from the script's location and pass an absolute configuration path to the JVM. This prevents running the script from another directory from causing the application to look for the wrong config file.
 
-Không nên dựa vào biến môi trường chỉ có trên máy build để tìm dependency runtime. Mọi JAR cần thiết phải nằm trong distribution hoặc được khai báo rõ là do môi trường triển khai cung cấp.
+Do not rely on environment variables present only on the build machine to locate runtime dependencies. Every required JAR must reside inside the distribution or be explicitly documented as provided by the deployment environment.
 
-## 10. Bảo toàn cấu hình và dữ liệu khi nâng cấp
+## 10. Preserving Configuration and Data During Upgrades
 
-Cấu hình thực tế thường khác nhau giữa development, staging và production. Vì vậy, cấu hình triển khai cần được quản lý độc lập với artifact binary.
+Actual configuration usually differs across development, staging, and production. Therefore, deployment configuration should be managed independently from binary artifacts.
 
-Khi phát hành phiên bản mới:
+When releasing a new version:
 
-1. Giữ bản sao lưu của cấu hình và dữ liệu đang dùng.
-2. Giải nén artifact mới vào thư mục phiên bản mới hoặc thư mục staging.
-3. Đối chiếu `app.properties.example` mới với `app.properties` hiện tại.
-4. Bổ sung khóa mới theo hướng dẫn và xác minh giá trị.
-5. Chạy kiểm tra trước khi chuyển lưu lượng hoặc thay phiên bản đang hoạt động.
-6. Giữ đường lui về artifact và cấu hình phiên bản trước theo chính sách vận hành.
+1. Keep a backup of the active configuration and data.
+2. Extract the new artifact into a new version directory or staging directory.
+3. Compare the new `app.properties.example` against the current `app.properties`.
+4. Add new keys as instructed and verify values.
+5. Run checks before switching traffic or replacing the active version.
+6. Maintain a fallback path to the previous version's artifact and configuration per operational policy.
 
-Không để target đóng gói tự động xóa hoặc ghi đè cấu hình thực tế. Target staging có thể tạo thư mục mới sạch, nhưng thao tác cài đặt vào môi trường đang chạy cần có quy trình riêng và kiểm soát rõ file nào được thay thế.
+Do not let packaging targets automatically delete or overwrite real configuration. Staging targets can create a clean new directory, but installing into a running environment needs a separate procedure with strict control over which files are replaced.
 
-Nếu cấu hình có thay đổi không tương thích, ghi rõ trong changelog và hướng dẫn nâng cấp. Nếu có khóa đã bị loại bỏ, nêu cách chuyển đổi thay vì âm thầm bỏ qua.
+If configuration has breaking changes, state them clearly in the changelog and upgrade guide. If keys have been removed, explain how to migrate instead of silently ignoring them.
 
-## 11. Kiểm tra gói phát hành sau khi tạo
+## 11. Verifying the Release Package After Creation
 
-Sau khi Ant tạo archive, hãy xác nhận các thành phần bắt buộc có mặt:
+After Ant creates the archive, confirm required components are present:
 
 ```bash
 jar tf build/distribution/myapp-1.0.0/lib/app.jar
 unzip -l build/releases/myapp-1.0.0.zip
 ```
 
-Có thể kiểm tra nội dung manifest của JAR:
+You can inspect the JAR manifest contents:
 
 ```bash
 unzip -p build/distribution/myapp-1.0.0/lib/app.jar META-INF/MANIFEST.MF
 ```
 
-Kiểm tra thêm:
+Also verify:
 
-- Cả `run.sh` và `run.bat` có trong archive.
-- Script tham chiếu đúng `lib/app.jar` và `conf/app.properties`.
-- File cấu hình mẫu có trong `conf/`.
-- README, hướng dẫn cài đặt, cấu hình, changelog và thông tin license có mặt theo yêu cầu.
-- Mọi dependency runtime đều được copy và đường dẫn khớp với manifest.
-- `run.sh` giữ executable permission trong archive khi phát hành cho Unix.
-- Archive có thư mục gốc và tên phiên bản đúng quy ước.
-- Không có file cấu hình thực tế, secret, log, cache hoặc file tạm của máy build.
+- Both `run.sh` and `run.bat` are in the archive.
+- Scripts reference `lib/app.jar` and `conf/app.properties` accurately.
+- Sample configuration file is in `conf/`.
+- README, installation guide, configuration guide, changelog, and license info are present as required.
+- All runtime dependencies are copied and paths match the manifest.
+- `run.sh` retains executable permission inside the archive when releasing for Unix.
+- The archive has a top-level directory and version name following conventions.
+- There are no actual configuration files, secrets, logs, caches, or temporary files from the build machine.
 
-Kiểm tra cuối cùng nên được thực hiện bằng chính artifact đã giải nén vào một thư mục sạch, không dựa vào source tree. Thử khởi chạy bằng script tương ứng trên hệ điều hành được hỗ trợ. Điều này phát hiện dependency vô tình được cung cấp bởi IDE hoặc classpath cục bộ.
+Final verification should be performed with the actual artifact extracted into a clean directory, without relying on the source tree. Test launching via the corresponding script on supported operating systems. This catches dependencies accidentally supplied by an IDE or local classpath.
 
-## 12. Lỗi thường gặp
+## 12. Common Mistakes
 
-### Script chỉ chạy khi gọi từ thư mục dự án
+### Script Only Runs When Invoked From the Project Directory
 
-Script đang dùng đường dẫn tương đối theo current working directory. Hãy xác định thư mục script bằng `%~dp0` trên Windows hoặc `dirname "$0"` trên Unix rồi suy ra `APP_HOME`.
+The script is using relative paths based on the current working directory. Determine the script directory using `%~dp0` on Windows or `dirname "$0"` on Unix and derive `APP_HOME`.
 
-### Không tìm thấy Java
+### Java Not Found
 
-Kiểm tra `JAVA_HOME`, `PATH` và phiên bản JDK được hỗ trợ. Script cần báo lỗi rõ ràng nếu `JAVA_HOME` trỏ tới vị trí không tồn tại.
+Check `JAVA_HOME`, `PATH`, and supported JDK versions. The script should report a clear error if `JAVA_HOME` points to a non-existent location.
 
-### Không tìm thấy file cấu hình
+### Configuration File Not Found
 
-Đảm bảo người cài đặt đã copy file mẫu thành file cấu hình thực tế. Ghi rõ bước này trong INSTALL và không để script tự ghi đè cấu hình đã tồn tại.
+Ensure the installer has copied the sample file to the actual configuration file. Document this step clearly in INSTALL and do not let the script overwrite existing configuration.
 
-### Chạy được trên máy phát triển nhưng thiếu thư viện khi phát hành
+### Runs on Development Machine but Missing Libraries on Release
 
-Classpath IDE hoặc thư mục local có thể đang cung cấp dependency. Kiểm tra manifest, thư mục `lib/` và thử chạy artifact sau khi giải nén vào một thư mục sạch.
+The IDE classpath or a local directory may be providing dependencies. Check the manifest, the `lib/` directory, and test running the artifact after extracting it to a clean directory.
 
-### Script Unix không có quyền thực thi
+### Unix Script Lacks Execute Permission
 
-Đặt executable bit trong Git hoặc dùng `chmod 755` khi staging. Xác nhận permission của file trong archive trên môi trường Unix.
+Set the executable bit in Git or use `chmod 755` during staging. Confirm file permissions inside the archive on a Unix environment.
 
-### File cấu hình bị sai encoding
+### Configuration File Has Wrong Encoding
 
-Thống nhất encoding trong tài liệu và code đọc cấu hình. Với Java Properties, phân biệt `Properties.load(InputStream)` và `Properties.load(Reader)` để tránh lỗi ký tự Unicode.
+Standardize the encoding across documentation and config-reading code. For Java Properties, distinguish `Properties.load(InputStream)` from `Properties.load(Reader)` to avoid Unicode character issues.
 
-### Nâng cấp làm mất cấu hình
+### Upgrade Wipes Configuration
 
-Không copy file mẫu lên file cấu hình thực tế trong mỗi lần phát hành. Chỉ phân phối file `.example`; hướng dẫn người vận hành sao lưu và hợp nhất thay đổi.
+Do not copy the sample file over the real configuration file on every release. Distribute only the `.example` file; instruct operators to back up and merge changes.
 
-### Archive chứa file thừa hoặc thiếu tài liệu
+### Archive Contains Extra Files or Missing Documentation
 
-Dùng danh sách đầu vào rõ ràng cho distribution và kiểm tra nội dung archive. Tránh copy toàn bộ repository vào gói phát hành bằng một fileset quá rộng.
+Use an explicit input list for the distribution and inspect archive contents. Avoid copying the entire repository into the release package with an overly broad fileset.
 
-## 13. Nguyên tắc duy trì gói phát hành
+## 13. Principles for Maintaining Release Packages
 
-- Giữ layout distribution ổn định giữa các phiên bản để script và hướng dẫn không phải thay đổi vô cớ.
-- Đóng gói JAR, dependency runtime, launcher, cấu hình mẫu và tài liệu như các thành phần của cùng một artifact.
-- Tính đường dẫn từ vị trí script thay vì giả định người dùng đang đứng ở thư mục cài đặt.
-- Đặt quyền thực thi cho script Unix và kiểm tra quyền đó trong archive.
-- Tách cấu hình mẫu khỏi cấu hình thực tế; không đóng gói secret.
-- Ghi rõ JDK tối thiểu, lệnh khởi chạy, file cấu hình và quy trình nâng cấp.
-- Giữ license và thông báo của dependency theo yêu cầu phân phối.
-- Tạo archive từ thư mục staging sạch và kiểm tra bằng cách giải nén, chạy thử.
-- Dùng cùng một target Ant để tạo artifact có thể tái lập cho developer và CI.
+- Keep the distribution layout stable across versions so scripts and guides do not break unnecessarily.
+- Package the JAR, runtime dependencies, launchers, sample configuration, and documentation as parts of a single artifact.
+- Resolve paths from the script's location instead of assuming the user is in the installation directory.
+- Set execute permission on Unix scripts and verify that permission inside the archive.
+- Separate sample configuration from real configuration; never package secrets.
+- Specify minimum JDK, launch commands, config files, and upgrade procedures clearly.
+- Keep dependency licenses and notices as required for distribution.
+- Create archives from a clean staging directory and verify by extracting and test-running.
+- Use the same Ant target to produce reproducible artifacts for developers and CI.
 
-Một gói phát hành dễ sử dụng khi người nhận có đủ JAR, dependency, script, cấu hình mẫu và tài liệu trong một layout nhất quán. Ant đảm nhận việc dựng layout và tạo archive; script xác định Java, đường dẫn ứng dụng và cấu hình; tài liệu giải thích cách cài đặt và nâng cấp. Khi các phần này được quản lý cùng nhau, artifact có thể được kiểm tra và triển khai độc lập với môi trường phát triển.
-
+A release package is easy to use when the recipient gets the JAR, dependencies, scripts, sample configuration, and documentation in a consistent layout. Ant handles building the layout and creating the archive; scripts resolve Java, application paths, and configuration; documentation explains installation and upgrading. When these parts are managed together, artifacts can be verified and deployed independently of the development environment.

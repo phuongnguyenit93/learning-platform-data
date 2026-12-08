@@ -1,290 +1,290 @@
-# Luồng người dùng, luồng nhân và các mô hình ánh xạ
+# User-Level Threads, Kernel-Level Threads, and Mapping Models
 
-Một tiến trình có thể thực hiện nhiều công việc gần như đồng thời: giao diện tiếp tục phản hồi trong khi chương trình tải dữ liệu, một máy chủ xử lý nhiều yêu cầu, hoặc một ứng dụng tính toán trên nhiều lõi CPU. Để tổ chức các hoạt động đó, hệ điều hành và thư viện chạy sử dụng **luồng** (*thread*).
+A process can perform multiple tasks nearly simultaneously: a user interface stays responsive while the program loads data, a server handles multiple requests, or an application computes across multiple CPU cores. To organize such activities, operating systems and runtime libraries use **threads**.
 
-Có hai cách nhìn quan trọng về luồng. **Luồng người dùng** (*user-level thread*) được thư viện hoặc môi trường chạy quản lý trong không gian người dùng. **Luồng nhân** (*kernel-level thread*) được kernel nhận diện và quản lý như một đơn vị thực thi có thể lập lịch. Hai loại luồng có thể được kết hợp theo nhiều mô hình ánh xạ; cách kết hợp quyết định khả năng chạy song song, ảnh hưởng của thao tác chặn và chi phí quản lý luồng.
+There are two important perspectives on threads. A **user-level thread** is managed by a library or runtime environment in user space. A **kernel-level thread** is recognized and managed by the kernel as a schedulable unit of execution. The two types of threads can be combined under several mapping models; how they are combined determines parallel execution capability, the impact of blocking operations, and thread management overhead.
 
-Chủ đề này kết nối khái niệm tiến trình với bộ lập lịch CPU. Hiểu mô hình ánh xạ giúp giải thích vì sao một số chương trình có thể tạo rất nhiều tác vụ nhẹ, vì sao một lời gọi hệ thống chặn có thể ảnh hưởng đến các luồng khác, và vì sao số lượng luồng mà ứng dụng tạo ra không nhất thiết bằng số luồng kernel đang tồn tại.
+This topic bridges the concept of processes with the CPU scheduler. Understanding mapping models helps explain why some programs can create huge numbers of lightweight tasks, why a blocking system call can affect other threads, and why the number of threads an application creates does not necessarily equal the number of existing kernel threads.
 
-## 1. Nhắc lại: tiến trình và luồng
+## 1. Recap: Processes and Threads
 
-**Tiến trình** (*process*) là môi trường thực thi được hệ điều hành quản lý, thường có không gian địa chỉ và các tài nguyên như tệp đang mở, socket, thư mục làm việc và thông tin bảo mật. **Luồng** là một luồng điều khiển thực thi bên trong tiến trình.
+A **process** is an execution environment managed by the operating system, typically having an address space and resources such as open files, sockets, a working directory, and security credentials. A **thread** is an execution flow of control inside a process.
 
-Các luồng thuộc cùng một tiến trình thường chia sẻ:
+Threads belonging to the same process typically share:
 
-- Mã chương trình và vùng dữ liệu toàn cục.
-- Heap và các vùng nhớ được ánh xạ chung.
-- Tài nguyên cấp tiến trình như bảng tệp đang mở hoặc socket, tùy hệ điều hành.
+- Program code and global data segments.
+- The heap and shared memory-mapped regions.
+- Process-level resources such as the open file table or sockets, depending on the operating system.
 
-Mỗi luồng cần trạng thái thực thi riêng:
+Each thread needs its own execution state:
 
-- Bộ đếm chương trình (*program counter*) hoặc vị trí lệnh tiếp theo.
-- Bộ thanh ghi CPU và cờ trạng thái.
-- Ngăn xếp (*stack*) riêng để lưu biến cục bộ, tham số và địa chỉ trả về.
-- Trạng thái lập lịch, mức ưu tiên và thông tin đồng bộ liên quan.
+- A *program counter* or next instruction location.
+- CPU registers and status flags.
+- A private *stack* to store local variables, parameters, and return addresses.
+- Scheduling state, priority level, and related synchronization information.
 
-Ví dụ, một ứng dụng máy tính có thể dùng một luồng xử lý giao diện và một luồng tải dữ liệu. Hai luồng cùng truy cập dữ liệu của ứng dụng, nhưng mỗi luồng có vị trí thực thi và ngăn xếp riêng. Vì chúng chia sẻ bộ nhớ, chương trình phải phối hợp truy cập dữ liệu dùng chung bằng mutex, semaphore, biến điều kiện hoặc cơ chế đồng bộ phù hợp.
+For example, a desktop application might use one thread to handle the UI and another thread to load data. Both threads access the application's data, but each thread has its own execution position and private stack. Because they share memory, the program must coordinate access to shared data using mutexes, semaphores, condition variables, or other appropriate synchronization primitives.
 
-## 2. Luồng người dùng (ULT)
+## 2. User-Level Threads (ULT)
 
-**Luồng người dùng** (*user-level thread – ULT*) là luồng được quản lý bởi thư viện luồng hoặc runtime trong không gian người dùng. Thư viện có thể tạo, hủy, chuyển đổi và lập lịch các ULT mà không cần yêu cầu kernel tạo một đối tượng luồng kernel riêng cho từng ULT.
+A **user-level thread (ULT)** is a thread managed by a thread library or runtime in user space. The library can create, destroy, switch, and schedule ULTs without requiring the kernel to create a separate kernel thread object for each ULT.
 
-Kernel thường không nhìn thấy từng ULT. Từ góc nhìn kernel, nó chỉ thấy một hoặc một số luồng kernel đang thực thi mã của tiến trình. Khi thư viện chuyển từ ULT A sang ULT B trên cùng một luồng kernel, việc lưu và khôi phục ngữ cảnh ULT có thể diễn ra hoàn toàn trong không gian người dùng.
+The kernel is generally unaware of individual ULTs. From the kernel's perspective, it only sees one or a few kernel threads executing the process's code. When the library switches from ULT A to ULT B on the same kernel thread, saving and restoring ULT context can occur entirely in user space.
 
-Một thư viện ULT thường phải quản lý:
+A ULT library typically has to manage:
 
-- Ngữ cảnh CPU cần thiết để tạm dừng và tiếp tục từng ULT.
-- Stack và trạng thái của mỗi ULT.
-- Hàng đợi ULT sẵn sàng, đang chờ hoặc đã kết thúc.
-- Chính sách chọn ULT tiếp theo.
-- Các cơ chế đồng bộ và cách phối hợp với thao tác vào/ra.
+- The CPU context needed to pause and resume each ULT.
+- The stack and state of each ULT.
+- Queues of ready, waiting, or terminated ULTs.
+- The policy for selecting the next ULT.
+- Synchronization mechanisms and coordination with I/O operations.
 
-### Ưu điểm của ULT
+### Advantages of ULTs
 
-- **Tạo và kết thúc nhanh:** thư viện có thể quản lý nhiều thao tác mà không phải tạo một luồng kernel tương ứng cho mỗi thao tác.
-- **Chuyển đổi có thể nhẹ:** chuyển giữa hai ULT chạy trên cùng một luồng kernel thường tránh được một lần chuyển ngữ cảnh do kernel lập lịch giữa hai luồng kernel.
-- **Kiểm soát chính sách:** runtime có thể chọn cách lập lịch phù hợp với ứng dụng, chẳng hạn ưu tiên tác vụ tương tác hoặc chia thời gian cho các tác vụ nhỏ.
-- **Có thể hỗ trợ số lượng lớn tác vụ:** mỗi ULT thường có cấu trúc quản lý và stack riêng, nhưng chi phí có thể thấp hơn việc tạo một luồng kernel đầy đủ cho từng tác vụ.
+- **Fast creation and termination:** the library can manage many operations without creating a corresponding kernel thread for each one.
+- **Lightweight switching:** switching between two ULTs running on the same kernel thread generally avoids a kernel-scheduled context switch between two kernel threads.
+- **Policy control:** the runtime can choose a scheduling policy tailored to the application, such as prioritizing interactive tasks or time-slicing small tasks.
+- **Support for large task counts:** each ULT still needs management structures and a stack, but the overhead can be lower than creating a full kernel thread for every task.
 
-### Hạn chế của ULT
+### Limitations of ULTs
 
-- **Kernel không lập lịch riêng từng ULT:** kernel chỉ phân phối CPU cho luồng kernel bên dưới. Nếu một tiến trình chỉ có một luồng kernel, các ULT của nó không thể chạy song song trên nhiều lõi CPU.
-- **Thao tác chặn có thể chặn cả nhóm:** trong mô hình nhiều ULT cùng chạy trên một KLT, nếu một ULT gọi thao tác hệ thống chặn và KLT bị chặn, các ULT khác trên KLT đó cũng không được chạy trong thời gian chờ.
-- **Phối hợp với kernel phức tạp:** thư viện cần xử lý tín hiệu, vào/ra và trạng thái chờ sao cho kernel không làm đình trệ toàn bộ nhóm ULT.
-- **Không thể tận dụng song song đa lõi trong mô hình nhiều-một thuần túy:** muốn chạy song song phải có nhiều luồng kernel làm nền hoặc một cơ chế thực thi khác.
+- **The kernel does not individually schedule ULTs:** the kernel only allocates CPU time to the underlying kernel thread. If a process has only one kernel thread, its ULTs cannot run in parallel across multiple CPU cores.
+- **A blocking operation can block the whole group:** in a model where multiple ULTs share one KLT, if one ULT makes a blocking system call and the KLT blocks, the other ULTs on that KLT cannot run during the wait.
+- **Complex kernel coordination:** the library must handle signals, I/O, and wait states so the kernel does not stall the entire ULT group.
+- **Cannot exploit multi-core parallelism in a pure many-to-one model:** parallel execution requires multiple backing kernel threads or another execution mechanism.
 
-Một số runtime khắc phục ảnh hưởng của thao tác chặn bằng I/O bất đồng bộ, thao tác không chặn, hoặc bằng cách có nhiều luồng kernel để chạy các ULT. Những giải pháp này phụ thuộc nền tảng và không làm biến mất mọi chi phí phối hợp.
+Some runtimes mitigate the impact of blocking operations using asynchronous I/O, non-blocking operations, or a pool of multiple kernel threads to run ULTs. These solutions are platform-dependent and do not eliminate all coordination overhead.
 
-## 3. Luồng nhân (KLT)
+## 3. Kernel-Level Threads (KLT)
 
-**Luồng nhân** (*kernel-level thread – KLT*) là luồng được kernel quản lý và nhận diện. Kernel duy trì thông tin cần thiết để lập lịch, tạm dừng, tiếp tục và kết thúc luồng. Khi một KLT sẵn sàng chạy, bộ lập lịch kernel có thể chọn nó để thực thi trên một CPU logic.
+A **kernel-level thread (KLT)** is a thread managed and recognized by the kernel. The kernel maintains the information needed to schedule, suspend, resume, and terminate the thread. When a KLT is ready to run, the kernel scheduler can select it to execute on a logical CPU.
 
-Trong mô hình KLT, kernel có thể biết từng luồng của tiến trình. Vì thế, nếu một KLT bị chặn do chờ I/O, kernel vẫn có thể lập lịch KLT khác thuộc cùng tiến trình nếu luồng đó đang sẵn sàng.
+In the KLT model, the kernel is aware of each thread in the process. Therefore, if one KLT is blocked waiting on I/O, the kernel can still schedule another KLT belonging to the same process if that thread is ready.
 
-### Ưu điểm của KLT
+### Advantages of KLTs
 
-- **Lập lịch độc lập:** kernel có thể chọn từng KLT mà không phụ thuộc một bộ lập lịch ULT duy nhất trong tiến trình.
-- **Hỗ trợ chạy song song:** nhiều KLT của cùng tiến trình có thể chạy đồng thời trên nhiều lõi CPU nếu hệ thống có tài nguyên và lịch phù hợp.
-- **Chặn cục bộ:** một KLT chờ thao tác vào/ra không nhất thiết ngăn các KLT khác của tiến trình tiếp tục chạy.
-- **Tích hợp với cơ chế hệ điều hành:** kernel có thể áp dụng độ ưu tiên, chính sách lập lịch, tín hiệu và thống kê cho từng KLT.
+- **Independent scheduling:** the kernel can select each KLT without relying on a single user-space ULT scheduler inside the process.
+- **Parallel execution support:** multiple KLTs of the same process can run simultaneously on multiple CPU cores if the system has available resources and an appropriate schedule.
+- **Localized blocking:** a KLT waiting on an I/O operation does not inherently prevent other KLTs of the process from continuing to run.
+- **Integration with OS mechanisms:** the kernel can apply priorities, scheduling policies, signals, and accounting to individual KLTs.
 
-### Hạn chế của KLT
+### Limitations of KLTs
 
-- Tạo và hủy luồng thường cần kernel tham gia, nên có chi phí quản lý lớn hơn chuyển ULT thuần trong không gian người dùng.
-- Mỗi KLT cần tài nguyên kernel và tài nguyên thực thi như stack; tạo quá nhiều KLT có thể tăng bộ nhớ, chi phí lập lịch và tranh chấp CPU.
-- Chuyển ngữ cảnh giữa các KLT thường cần đi qua kernel và có thể làm tăng chi phí so với chuyển giữa các ULT trên cùng một KLT.
+- Creating and destroying threads typically involves the kernel, incurring higher management overhead than pure user-space ULT switching.
+- Each KLT consumes kernel resources and execution resources such as a stack; creating too many KLTs can increase memory usage, scheduling overhead, and CPU contention.
+- Context switching between KLTs typically passes through the kernel and can incur higher overhead than switching between ULTs on the same KLT.
 
-Trên Linux hiện đại, mô hình luồng phổ biến của thư viện pthreads là một-một: mỗi luồng POSIX được ánh xạ tới một luồng kernel. Kernel Linux lập lịch các thực thể luồng đó. Trên hệ điều hành khác, cách tổ chức nội bộ có thể khác dù ứng dụng dùng API luồng tương tự.
+On modern Linux, the common model for the pthreads library is one-to-one: each POSIX thread maps to a kernel thread. The Linux kernel schedules those thread entities. On other operating systems, the internal organization may differ even when applications use a similar threading API.
 
-## 4. Các mô hình ánh xạ ULT và KLT
+## 4. ULT-to-KLT Mapping Models
 
-Một chương trình có thể có nhiều ULT, nhiều KLT hoặc cả hai. **Mô hình ánh xạ** mô tả cách các ULT được ghép với KLT để thực thi.
+A program can have many ULTs, many KLTs, or both. The **mapping model** describes how ULTs are paired with KLTs for execution.
 
-### 4.1. Mô hình nhiều-một (Many-to-One)
+### 4.1. Many-to-One Model
 
-Nhiều ULT được ánh xạ lên một KLT:
+Many ULTs are mapped onto a single KLT:
 
     ULT A ─┐
     ULT B ─┼────> KLT 1 ─────> CPU
     ULT C ─┘
 
-Thư viện ULT tự chọn luồng nào chạy trên KLT duy nhất đó. Việc chuyển giữa ULT có thể nhanh vì thư viện tự lưu và khôi phục ngữ cảnh.
+The ULT library itself chooses which thread runs on that single KLT. Switching between ULTs can be fast because the library saves and restores context on its own.
 
-**Ưu điểm:**
+**Advantages:**
 
-- Quản lý ULT đơn giản ở tầng người dùng.
-- Chuyển đổi ULT có thể không cần kernel tham gia.
-- Có thể tạo nhiều ULT với chi phí thấp.
+- Simple ULT management in user space.
+- ULT switching can occur without kernel involvement.
+- Can create many ULTs at low cost.
 
-**Hạn chế:**
+**Limitations:**
 
-- Chỉ có một KLT nên tại một thời điểm chỉ một ULT trong nhóm thực thi trên CPU; mô hình này không tận dụng chạy song song trên nhiều lõi.
-- Nếu một ULT thực hiện system call chặn làm KLT bị chặn, các ULT khác cùng dựa vào KLT đó cũng không thể chạy.
-- Kernel không thể lập lịch độc lập hoặc phân phối riêng từng ULT.
+- With only one KLT, only one ULT in the group executes on a CPU at a time; this model does not utilize multi-core parallelism.
+- If one ULT performs a blocking system call that blocks the KLT, other ULTs relying on that KLT cannot run either.
+- The kernel cannot independently schedule or distribute individual ULTs.
 
-Mô hình nhiều-một phù hợp với môi trường mà tác vụ chủ yếu không chặn hoặc runtime kiểm soát được việc chờ. Nó không phù hợp khi một thao tác chặn có thể giữ KLT duy nhất trong thời gian dài.
+The many-to-one model suits environments where tasks are mostly non-blocking or the runtime controls waiting. It is unsuitable when a blocking operation can hold the single KLT for a long time.
 
-### 4.2. Mô hình một-một (One-to-One)
+### 4.2. One-to-One Model
 
-Mỗi ULT được ánh xạ tới một KLT:
+Each ULT is mapped to one KLT:
 
     ULT A ─────> KLT 1 ─────> CPU 1
     ULT B ─────> KLT 2 ─────> CPU 2
     ULT C ─────> KLT 3 ─────> CPU 3
 
-Trong sơ đồ, ba KLT có thể được lập lịch trên ba CPU logic nếu máy có đủ lõi hoặc CPU logic và không bị giới hạn bởi chính sách khác. Đây là khả năng chạy song song; việc thực tế có chạy đồng thời hay không vẫn phụ thuộc tải và bộ lập lịch.
+In the diagram, three KLTs can be scheduled across three logical CPUs if the machine has enough cores or logical CPUs and is not constrained by other policies. This enables parallelism; whether they actually execute simultaneously still depends on load and the scheduler.
 
-**Ưu điểm:**
+**Advantages:**
 
-- Một KLT bị chặn không nhất thiết làm dừng các KLT khác.
-- Kernel lập lịch từng luồng và có thể phân phối chúng trên nhiều lõi.
-- Mô hình tương đối trực tiếp, dễ tích hợp với API và cơ chế quản lý luồng của hệ điều hành.
+- One KLT blocking does not necessarily stall other KLTs.
+- The kernel schedules each thread and can distribute them across multiple cores.
+- Relatively straightforward model that integrates cleanly with OS threading APIs and management facilities.
 
-**Hạn chế:**
+**Limitations:**
 
-- Tạo nhiều luồng đồng nghĩa tạo nhiều KLT, tăng chi phí kernel và bộ nhớ.
-- Số lượng luồng quá lớn có thể gây tranh chấp, chuyển ngữ cảnh thường xuyên và giảm hiệu năng.
-- Ứng dụng phải chú ý đồng bộ dữ liệu dùng chung vì nhiều KLT có thể thực sự chạy đồng thời.
+- Creating many threads means creating many KLTs, increasing kernel and memory overhead.
+- Excessive thread counts can cause contention, frequent context switches, and degraded performance.
+- Applications must carefully synchronize shared data because multiple KLTs can genuinely execute simultaneously.
 
-Mô hình một-một được dùng rộng rãi trong các hệ điều hành hiện đại. Ví dụ, Linux với NPTL ánh xạ các luồng pthreads theo mô hình một-một.
+The one-to-one model is widely used in modern operating systems. For example, Linux with NPTL maps pthreads using a one-to-one model.
 
-### 4.3. Mô hình nhiều-nhiều (Many-to-Many)
+### 4.3. Many-to-Many Model
 
-Nhiều ULT được phân phối trên một tập KLT có số lượng nhỏ hơn hoặc bằng số ULT:
+Many ULTs are multiplexed across a set of KLTs whose count is less than or equal to the number of ULTs:
 
     ULT A ─┐        ┌────> KLT 1 ─────> CPU 1
     ULT B ─┼────────┤
     ULT C ─┤        └────> KLT 2 ─────> CPU 2
     ULT D ─┘
 
-Runtime chọn ULT nào chạy trên từng KLT. Kernel lập lịch các KLT, còn runtime quản lý các ULT và ghép chúng vào những KLT sẵn có. Nếu có nhiều KLT, nhiều ULT có thể chạy song song; nếu một KLT bị chặn, ULT khác vẫn có thể được chạy trên KLT khác còn hoạt động.
+The runtime chooses which ULT runs on each KLT. The kernel schedules the KLTs, while the runtime manages the ULTs and assigns them to available KLTs. With multiple KLTs, multiple ULTs can run in parallel; if one KLT blocks, other ULTs can still run on other active KLTs.
 
-**Ưu điểm:**
+**Advantages:**
 
-- Có thể quản lý số lượng ULT lớn mà không cần tạo một KLT cho mỗi ULT.
-- Có thể khai thác nhiều lõi CPU thông qua nhiều KLT.
-- Runtime kiểm soát lịch ULT, trong khi kernel vẫn phân phối KLT trên CPU.
-- Có thể giảm ảnh hưởng của một KLT bị chặn nếu còn KLT khác để chạy ULT.
+- Can manage a large number of ULTs without creating a KLT for every ULT.
+- Can exploit multiple CPU cores through multiple KLTs.
+- The runtime controls ULT scheduling while the kernel distributes KLTs across CPUs.
+- Can reduce the impact of a blocked KLT if other KLTs remain available to run ULTs.
 
-**Hạn chế:**
+**Limitations:**
 
-- Runtime và kernel phải phối hợp phức tạp hơn.
-- Cần xử lý việc ULT chờ, KLT bị chặn, đánh thức và phân phối lại công việc.
-- Khó thiết kế, gỡ lỗi và dự đoán hiệu năng hơn mô hình một-một đơn giản.
+- Coordination between the runtime and kernel is more complex.
+- Must handle waiting ULTs, blocked KLTs, wakeups, and work redistribution.
+- Harder to design, debug, and predict performance for than the simpler one-to-one model.
 
-Một số thiết kế lịch sử sử dụng cơ chế như *scheduler activations* để kernel thông báo cho runtime về sự kiện lập lịch và chặn. Các hệ thống hiện đại có thể dùng cơ chế khác; không nên xem scheduler activations là thành phần bắt buộc của mọi triển khai M:N.
+Some historical designs used mechanisms such as *scheduler activations* so the kernel could notify the runtime of scheduling and blocking events. Modern systems may use different mechanisms; scheduler activations should not be viewed as a mandatory component of every M:N implementation.
 
-### 4.4. Mô hình hai tầng (Two-Level Model)
+### 4.4. Two-Level Model
 
-Mô hình hai tầng là biến thể của nhiều-nhiều, cho phép một số ULT được **gắn cố định** (*bound*) với một KLT cụ thể, trong khi các ULT còn lại được lập lịch linh hoạt trên tập KLT dùng chung.
+The two-level model is a variant of many-to-many that allows some ULTs to be **bound** to a specific KLT, while the remaining ULTs are flexibly scheduled over a shared pool of KLTs.
 
-    ULT A ═════> KLT 1 ─────> CPU 1    (gắn cố định)
+    ULT A ═════> KLT 1 ─────> CPU 1    (bound)
 
     ULT B ─┐
-    ULT C ─┼────> KLT 2 ─────> CPU 2    (lập lịch dùng chung)
+    ULT C ─┼────> KLT 2 ─────> CPU 2    (shared scheduling)
     ULT D ─┘
 
-Gắn cố định có thể hữu ích khi một luồng cần định danh kernel ổn định, tương tác với một API hệ điều hành cụ thể hoặc cần được lập lịch độc lập. Các ULT khác vẫn được multiplex trên những KLT còn lại.
+Binding can be useful when a thread needs a stable kernel identity, interacts with a specific OS API, or requires independent scheduling. Other ULTs remain multiplexed across the remaining KLTs.
 
-Mô hình hai tầng không phải là một kiến trúc hoàn toàn tách biệt khỏi nhiều-nhiều; nó bổ sung lựa chọn ánh xạ cố định cho một số luồng. Mức hỗ trợ phụ thuộc thư viện và hệ điều hành.
+The two-level model is not an architecture completely separate from many-to-many; it adds a bound-mapping option for selected threads. Level of support depends on the library and operating system.
 
-## 5. Bảng so sánh các mô hình ánh xạ
+## 5. Comparison Table of Mapping Models
 
-| Mô hình | Quan hệ ULT : KLT | Chạy song song trên nhiều lõi | Khi một luồng bị chặn | Chi phí và độ phức tạp |
+| Model | ULT : KLT Relationship | Multi-Core Parallelism | When One Thread Blocks | Cost and Complexity |
 |---|---|---|---|---|
-| Nhiều-một | Nhiều ULT trên một KLT | Không qua KLT duy nhất | Có thể chặn toàn bộ ULT trên KLT đó | ULT nhẹ; hạn chế lớn về chặn và song song |
-| Một-một | Mỗi ULT có một KLT | Có thể | KLT khác vẫn có thể chạy | Kernel quản lý nhiều KLT; chi phí cao hơn khi số luồng lớn |
-| Nhiều-nhiều | Nhiều ULT trên một nhóm KLT | Có thể nếu có nhiều KLT | ULT khác có thể chạy trên KLT còn hoạt động | Linh hoạt nhưng runtime và kernel phối hợp phức tạp |
-| Hai tầng | Nhiều-nhiều, có thể gắn một số ULT với KLT | Có thể | Phụ thuộc KLT được gắn và nhóm KLT dùng chung | Linh hoạt hơn nhưng quản lý ánh xạ phức tạp |
+| Many-to-One | Many ULTs on one KLT | No, via the single KLT | Can block all ULTs on that KLT | Lightweight ULTs; major limits on blocking and parallelism |
+| One-to-One | Each ULT has one KLT | Possible | Other KLTs can still run | Kernel manages many KLTs; higher overhead at large thread counts |
+| Many-to-Many | Many ULTs over a pool of KLTs | Possible if multiple KLTs exist | Other ULTs can run on active KLTs | Flexible, but runtime-kernel coordination is complex |
+| Two-Level | Many-to-many, with ability to bind specific ULTs to KLTs | Possible | Depends on bound KLT and shared KLT pool | More flexible, but mapping management is complex |
 
-Không có mô hình luôn tốt nhất cho mọi chương trình. Lựa chọn phụ thuộc số lượng tác vụ, đặc điểm vào/ra, nhu cầu chạy song song, tài nguyên máy và khả năng của runtime.
+No single model is always best for every program. The choice depends on task counts, I/O characteristics, parallelism needs, machine resources, and runtime capabilities.
 
-## 6. Điều gì xảy ra khi một luồng thực hiện thao tác chặn?
+## 6. What Happens When a Thread Performs a Blocking Operation?
 
-Một điểm khác biệt quan trọng giữa các mô hình là cách chúng phản ứng khi một luồng chờ. Giả sử tiến trình có ba tác vụ A, B và C. Tác vụ A yêu cầu đọc dữ liệu từ đĩa và lời gọi đọc chặn cho đến khi dữ liệu sẵn sàng.
+An important distinction between models is how they react when a thread waits. Suppose a process has three tasks A, B, and C. Task A requests a disk read and the read call blocks until the data is ready.
 
-### Với nhiều-một
+### With Many-to-One
 
-Nếu A đang chạy trên KLT duy nhất và system call làm KLT bị chặn, kernel không còn KLT nào của tiến trình để chạy B hoặc C. Dù B và C đang ở trạng thái sẵn sàng trong hàng đợi của thư viện, chúng vẫn phải đợi KLT duy nhất được đánh thức.
+If A is running on the single KLT and the system call blocks that KLT, the kernel has no other KLT of the process on which to run B or C. Even though B and C are ready in the library's queue, they must wait until the single KLT wakes up.
 
-### Với một-một
+### With One-to-One
 
-Nếu A có KLT riêng và KLT đó bị chặn, kernel có thể tiếp tục lập lịch KLT của B hoặc C. Tác vụ bị chặn không nhất thiết ngăn các luồng khác của cùng tiến trình chạy.
+If A has its own KLT and that KLT blocks, the kernel can continue scheduling the KLTs of B or C. A blocked task does not inherently prevent other threads of the same process from running.
 
-### Với nhiều-nhiều
+### With Many-to-Many
 
-Nếu A làm KLT đang phục vụ nó bị chặn, runtime có thể phân phối ULT khác lên KLT còn hoạt động. Nếu nền tảng có cơ chế nhận biết và xử lý sự kiện chặn, runtime có thể điều chỉnh số KLT hoặc cách lập lịch. Hiệu quả phụ thuộc cách runtime phối hợp với kernel và loại thao tác I/O.
+If A blocks the KLT currently serving it, the runtime can schedule other ULTs onto remaining active KLTs. If the platform has a mechanism to detect and handle blocking events, the runtime can adjust the number of KLTs or scheduling decisions. Effectiveness depends on how the runtime coordinates with the kernel and the type of I/O operation.
 
-Điều này cũng giải thích vì sao nhiều runtime hiện đại sử dụng I/O bất đồng bộ hoặc cơ chế poller. Thay vì giữ một luồng kernel trong trạng thái chờ cho mỗi thao tác, runtime đăng ký sự kiện và tiếp tục chạy tác vụ khác. Khi dữ liệu sẵn sàng, runtime đánh thức tác vụ tương ứng.
+This also explains why many modern runtimes use asynchronous I/O or a poller mechanism. Instead of keeping a kernel thread waiting for each operation, the runtime registers the event and continues running other tasks. When the data is ready, the runtime wakes up the corresponding task.
 
-## 7. Concurrency và parallelism
+## 7. Concurrency and Parallelism
 
-Hai khái niệm thường đi cùng luồng nhưng không đồng nghĩa:
+Two concepts often mentioned alongside threads are not synonymous:
 
-- **Concurrency (đồng thời):** nhiều tác vụ có tiến độ thực thi xen kẽ trong cùng khoảng thời gian. Một CPU đơn lõi vẫn có thể tạo concurrency bằng cách luân phiên tác vụ.
-- **Parallelism (song song):** nhiều tác vụ thực sự thực thi cùng thời điểm trên các lõi CPU khác nhau.
+- **Concurrency:** multiple tasks making overlapping progress within the same time period. A single-core CPU can still achieve concurrency by alternating between tasks.
+- **Parallelism:** multiple tasks physically executing at the exact same instant on different CPU cores.
 
-Ví dụ, một lõi CPU có thể luân phiên A, B, C theo lát thời gian. Người dùng thấy các tác vụ cùng tiến triển, nhưng tại một thời điểm chỉ một tác vụ được thực thi trên lõi đó. Trên máy có nhiều lõi, A có thể chạy trên lõi 1 trong khi B chạy trên lõi 2.
+For example, a single CPU core can alternate between A, B, and C in time slices. Users observe the tasks making progress together, yet at any instant only one task executes on that core. On a multi-core machine, A can run on core 1 while B runs on core 2.
 
-Mô hình nhiều-một có thể hỗ trợ concurrency giữa ULT nhờ chuyển đổi trong thư viện, nhưng một KLT duy nhất không thể thực thi nhiều ULT song song. Mô hình một-một và nhiều-nhiều có thể tận dụng nhiều lõi nếu có nhiều KLT và tác vụ thực sự sẵn sàng.
+The many-to-one model can support concurrency among ULTs via switching inside the library, but a single KLT cannot execute multiple ULTs in parallel. One-to-one and many-to-many models can utilize multiple cores if multiple KLTs exist and tasks are actually ready.
 
-Ngay cả khi có nhiều luồng, tốc độ không nhất thiết tăng tuyến tính theo số lõi. Các luồng có thể tranh chấp khóa, cache, băng thông bộ nhớ hoặc tài nguyên I/O. Công việc tuần tự và chi phí phối hợp cũng giới hạn mức tăng tốc.
+Even with multiple threads, speed does not necessarily scale linearly with core count. Threads can contend over locks, caches, memory bandwidth, or I/O resources. Sequential portions of work and coordination overhead also limit speedup.
 
-## 8. Ví dụ từ các runtime phổ biến
+## 8. Examples from Popular Runtimes
 
-Tên API không luôn cho biết mô hình ánh xạ bên dưới. Cần phân biệt giao diện mà lập trình viên gọi với cách runtime và kernel thực thi.
+An API name does not always reveal the underlying mapping model. We must distinguish the interface programmers call from how the runtime and kernel execute it.
 
-### Pthreads trên Linux
+### Pthreads on Linux
 
-Pthreads là API luồng theo chuẩn POSIX. Chuẩn POSIX định nghĩa hành vi API chứ không bắt buộc mọi hệ điều hành dùng cùng một mô hình ánh xạ. Trên Linux hiện đại, thư viện pthreads thường dùng NPTL với mô hình một-một: mỗi pthread tương ứng với một thực thể luồng kernel có thể được kernel lập lịch.
+Pthreads is the POSIX standard threading API. The POSIX standard defines API behavior rather than mandating that every operating system use the same mapping model. On modern Linux, the pthreads library typically uses NPTL with a one-to-one model: each pthread corresponds to a kernel thread entity schedulable by the kernel.
 
-### Goroutine trong Go
+### Goroutines in Go
 
-Go cung cấp goroutine để biểu diễn các tác vụ đồng thời nhẹ. Go runtime lập lịch nhiều goroutine lên một tập luồng hệ điều hành. Đây là cách ánh xạ kiểu M:N ở mức khái niệm, thường được mô tả bằng các thành phần G (goroutine), M (OS thread) và P (quyền thực thi logic cần để chạy Go code).
+Go provides goroutines to represent lightweight concurrent tasks. The Go runtime schedules many goroutines onto a set of OS threads. Conceptually, this is an M:N mapping, often described using the components G (goroutine), M (OS thread), and P (logical execution context required to run Go code).
 
-Không nên đồng nhất goroutine với ULT cổ điển trong mọi chi tiết. Runtime Go có bộ lập lịch, cơ chế xử lý system call, network poller và quy tắc riêng để tránh một thao tác chặn làm dừng toàn bộ tiến trình. Một số lời gọi hệ thống hoặc thao tác cũ có thể khiến một M bị chặn; runtime có thể dùng M khác để tiếp tục chạy goroutine nếu còn P và tài nguyên phù hợp.
+Goroutines should not be equated with classical ULTs in every detail. The Go runtime has its own scheduler, system-call handling, network poller, and rules to prevent one blocking operation from stalling the entire process. Certain system calls or legacy operations may block an M; the runtime can use another M to keep running goroutines if a P and appropriate resources are available.
 
-### Virtual thread trong Java
+### Virtual Threads in Java
 
-Các virtual thread hiện đại của Java được runtime JVM lập lịch trên các platform thread, tức các luồng hệ điều hành. Nhiều virtual thread có thể được multiplex trên số lượng platform thread nhỏ hơn, nên mô hình này cũng gần với ánh xạ nhiều-nhiều. Chi tiết ghim (*pinning*) hoặc khả năng nhường carrier thread phụ thuộc phiên bản JVM, loại thao tác và cấu hình.
+Modern Java virtual threads are scheduled by the JVM runtime onto platform threads, i.e., OS threads. Many virtual threads can be multiplexed onto a smaller number of platform threads, making this model also close to a many-to-many mapping. Details of *pinning* or yielding a carrier thread depend on the JVM version, operation type, and configuration.
 
-Các ví dụ trên cho thấy một ứng dụng có thể cung cấp API luồng ở mức ngôn ngữ hoặc runtime, còn việc ánh xạ xuống kernel được thực hiện ở tầng thấp hơn.
+These examples show that an application can expose a threading API at the language or runtime level while the mapping down to the kernel happens at a lower layer.
 
-## 9. Lập lịch ở tầng người dùng và tầng kernel
+## 9. Scheduling at the User Level and Kernel Level
 
-Trong hệ thống có cả ULT và KLT, có thể tồn tại hai tầng quyết định:
+In a system with both ULTs and KLTs, two layers of decision-making can exist:
 
-1. **Bộ lập lịch người dùng:** chọn ULT nào sẽ chạy trên một KLT có sẵn. Nó biết các tác vụ logic của ứng dụng, trạng thái chờ theo mô hình runtime và có thể tối ưu theo đặc điểm công việc.
-2. **Bộ lập lịch kernel:** chọn KLT nào được chạy trên CPU logic. Nó quản lý tài nguyên toàn hệ thống và cân bằng các luồng kernel từ nhiều tiến trình.
+1. **User-level scheduler:** selects which ULT will run on an available KLT. It knows the application's logical tasks, runtime-level wait states, and can optimize for workload characteristics.
+2. **Kernel scheduler:** selects which KLT runs on a logical CPU. It manages system-wide resources and balances kernel threads across multiple processes.
 
-Hai tầng có mục tiêu khác nhau. Runtime có thể quyết định goroutine nào cần chạy tiếp, nhưng kernel mới quyết định luồng hệ điều hành nào được cấp CPU. Một ULT có thể sẵn sàng ở tầng runtime nhưng chưa được chạy vì KLT chứa nó chưa được kernel cấp CPU.
+The two layers have different goals. The runtime may decide which goroutine should run next, but the kernel decides which OS thread is granted CPU time. A ULT can be ready at the runtime layer yet not run because its backing KLT has not been given CPU time by the kernel.
 
-Điều này cũng tạo ra bài toán phối hợp: nếu runtime nghĩ KLT đang rảnh nhưng kernel đang chặn KLT đó, hoặc nếu runtime tạo quá nhiều KLT, hiệu năng có thể giảm. Runtime cần quan sát sự kiện, quản lý hàng đợi và chọn số lượng KLT hợp lý.
+This also creates a coordination challenge: if the runtime assumes a KLT is idle while the kernel has blocked it, or if the runtime spawns too many KLTs, performance can suffer. The runtime must observe events, manage queues, and choose an appropriate KLT count.
 
-## 10. Đồng bộ khi nhiều luồng chia sẻ dữ liệu
+## 10. Synchronization When Multiple Threads Share Data
 
-Các luồng trong cùng tiến trình thường chia sẻ vùng dữ liệu và heap. Khi nhiều luồng truy cập cùng một biến, thứ tự thực thi có thể ảnh hưởng kết quả. Đây là nguồn gốc của **race condition**.
+Threads in the same process typically share global data and the heap. When multiple threads access the same variable, execution order can affect the result. This is the source of a **race condition**.
 
-Ví dụ, biến counter ban đầu bằng 0. Hai luồng cùng thực hiện thao tác tăng:
+For example, a `counter` variable starts at 0. Two threads both perform an increment operation:
 
     counter = counter + 1
 
-Ở mức máy, thao tác này có thể gồm đọc giá trị, cộng một và ghi lại. Nếu cả hai luồng cùng đọc 0 trước khi một luồng ghi kết quả, cả hai có thể cùng ghi 1. Kết quả cuối cùng là 1 thay vì 2. Đây là cập nhật bị mất (*lost update*).
+At the machine level, this operation may consist of reading the value, adding one, and writing it back. If both threads read 0 before either writes the result, both may write 1. The final result is 1 instead of 2. This is a *lost update*.
 
-Mutex có thể bảo vệ đoạn mã tới hạn:
+A mutex can protect the critical section:
 
     lock(mutex)
     counter = counter + 1
     unlock(mutex)
 
-Khi một luồng giữ mutex, luồng khác phải chờ đến khi khóa được mở. Trong mô hình một-một, kernel có thể đưa KLT chờ vào trạng thái ngủ. Trong runtime ULT, việc chờ khóa có thể được runtime quản lý để nhường KLT cho ULT khác. Cách triển khai phụ thuộc thư viện đồng bộ.
+When one thread holds the mutex, another thread must wait until the lock is released. In a one-to-one model, the kernel can put the waiting KLT to sleep. In a ULT runtime, waiting on a lock may be managed by the runtime so the KLT can be yielded to another ULT. Implementation details depend on the synchronization library.
 
-Các nguyên tắc cần nhớ:
+Key principles to remember:
 
-- Dữ liệu chia sẻ có thể được truy cập từ nhiều luồng và cần có quy tắc đồng bộ.
-- Giữ khóa quá lâu làm giảm concurrency và có thể gây nghẽn.
-- Khóa lồng nhau không nhất quán có thể dẫn đến deadlock.
-- Biến nguyên tử (*atomic*) và cấu trúc dữ liệu đồng thời có thể giảm nhu cầu khóa trong một số trường hợp, nhưng cần hiểu mô hình bộ nhớ của ngôn ngữ và kiến trúc.
+- Shared data can be accessed from multiple threads and requires synchronization rules.
+- Holding a lock too long reduces concurrency and can cause bottlenecks.
+- Inconsistent nested locking can lead to deadlocks.
+- *Atomic* variables and concurrent data structures can reduce the need for locks in some cases, but require understanding the language and architecture memory models.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-- **ULT không phải là tiến trình riêng.** ULT thường chia sẻ không gian địa chỉ và tài nguyên của tiến trình chứa nó.
-- **KLT không đồng nghĩa với CPU core.** KLT là đơn vị thực thi được kernel lập lịch; một lõi có thể luân phiên nhiều KLT.
-- **Nhiều ULT không đồng nghĩa có thể chạy song song.** Mô hình nhiều-một chỉ có một KLT làm nền nên không chạy nhiều ULT đồng thời trên nhiều lõi.
-- **Một ULT bị chặn không phải lúc nào cũng chặn mọi luồng khác.** Kết quả phụ thuộc mô hình ánh xạ và cách runtime xử lý thao tác chặn.
-- **Pthreads không bắt buộc cùng một mô hình ánh xạ trên mọi nền tảng.** Linux hiện đại thường dùng một-một, nhưng API POSIX không quy định chi tiết đó.
-- **Concurrency và parallelism khác nhau.** Luân phiên tác vụ tạo concurrency; thực thi đồng thời trên nhiều lõi mới là parallelism.
-- **Tạo thêm luồng không luôn làm chương trình nhanh hơn.** Chi phí lập lịch, đồng bộ và tranh chấp tài nguyên có thể lớn hơn lợi ích.
+- **A ULT is not a separate process.** ULTs typically share the address space and resources of their containing process.
+- **A KLT is not synonymous with a CPU core.** A KLT is an execution unit scheduled by the kernel; a single core can time-share multiple KLTs.
+- **Many ULTs do not automatically mean parallel execution.** A many-to-one model has only one backing KLT, so it cannot run multiple ULTs simultaneously across multiple cores.
+- **One blocked ULT does not always block all other threads.** The outcome depends on the mapping model and how the runtime handles blocking operations.
+- **Pthreads does not mandate the same mapping model on every platform.** Modern Linux commonly uses one-to-one, but the POSIX API does not prescribe that implementation detail.
+- **Concurrency and parallelism are different.** Alternating tasks creates concurrency; simultaneous execution across multiple cores is parallelism.
+- **Creating more threads does not always make a program faster.** Scheduling overhead, synchronization, and resource contention can outweigh the benefits.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-1. ULT được quản lý ở tầng nào và kernel nhìn thấy điều gì khi nhiều ULT dùng chung một KLT?
-2. Vì sao một thao tác system call chặn có thể làm đình trệ toàn bộ ULT trong mô hình nhiều-một?
-3. Mô hình một-một hỗ trợ chạy song song như thế nào và phải trả thêm chi phí gì?
-4. Mô hình nhiều-nhiều kết hợp vai trò của runtime và kernel ra sao?
-5. Mô hình hai tầng khác nhiều-nhiều ở khả năng nào?
-6. Vì sao số lượng goroutine hoặc virtual thread có thể lớn hơn số lượng luồng hệ điều hành?
-7. Hãy phân biệt concurrency và parallelism bằng ví dụ máy đơn lõi và máy đa lõi.
-8. Vì sao các luồng cùng tiến trình vẫn cần mutex hoặc cơ chế đồng bộ khi cập nhật dữ liệu dùng chung?
+1. At what layer are ULTs managed, and what does the kernel see when multiple ULTs share a single KLT?
+2. Why can a blocking system call stall all ULTs in a many-to-one model?
+3. How does the one-to-one model support parallel execution, and what extra cost does it incur?
+4. How does the many-to-many model combine the roles of the runtime and the kernel?
+5. In what capability does the two-level model differ from many-to-many?
+6. Why can the number of goroutines or virtual threads exceed the number of OS threads?
+7. Distinguish concurrency and parallelism using single-core and multi-core machine examples.
+8. Why do threads in the same process still need mutexes or synchronization mechanisms when updating shared data?
 
-Khi trả lời được các câu hỏi này, người học có thể mô tả vai trò của ULT và KLT, giải thích bốn mô hình ánh xạ, dự đoán ảnh hưởng của thao tác chặn và đánh giá sự đánh đổi giữa chi phí quản lý, khả năng song song và mức kiểm soát của runtime.
+Once you can answer these questions, you can describe the roles of ULTs and KLTs, explain the four mapping models, predict the effect of blocking operations, and evaluate the trade-offs between management overhead, parallelism capability, and runtime control.

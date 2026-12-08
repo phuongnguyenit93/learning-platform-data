@@ -1,22 +1,22 @@
-# Kiểm chứng cấu hình JVM thực sự được áp dụng
+# Verifying That JVM Settings Are Actually Applied
 
-## 1. Tại sao “đã đặt JVM option” chưa có nghĩa “Tomcat đang dùng nó”?
+## 1. Why "Setting a JVM Option" Does Not Mean "Tomcat Is Using It"
 
-Khi vận hành Apache Tomcat cho ứng dụng web Java, đội kỹ thuật thường đặt `-Xmx`, `-Xms`, collector GC, system properties hoặc những tùy chọn chẩn đoán qua script, image container hay service manager. Dễ xảy ra trường hợp cấu hình trong repository trông đúng nhưng tiến trình thực tế chạy bằng **đường khởi động khác** hoặc nhận một tập tùy chọn khác.
+When operating Apache Tomcat for Java web applications, engineers often configure `-Xmx`, `-Xms`, GC collectors, system properties, or diagnostic flags in scripts, container images, or service managers. It is easy for a repository configuration to look right while the live process starts through a **different launch path** or receives a different set of options.
 
-Ví dụ, trong `setenv.sh` có:
+For example, `setenv.sh` might contain:
 
 ~~~bash
 CATALINA_OPTS="-Xms512m -Xmx2g -XX:+UseG1GC"
 ~~~
 
-Nhưng instance thật lại được systemd khởi động trực tiếp bằng `/usr/bin/java` với `-Xmx1024m`; hoặc image mới dùng `JAVA_TOOL_OPTIONS` do nền tảng inject, hoặc một Pod chỉ có memory limit 1 GiB. Kết quả: dòng cấu hình đã tồn tại **không chứng minh heap 2 GiB đang có hiệu lực**.
+Yet the live instance was launched directly by systemd calling `/usr/bin/java` with `-Xmx1024m`; or a new image injects `JAVA_TOOL_OPTIONS` from the platform; or the Pod only has a 1 GiB memory limit. Thus, seeing a line in a file **does not prove a 2 GiB heap is active**.
 
-Có ba lớp phải kiểm chứng:
+Three layers must be verified:
 
-1. **Ý định cấu hình (desired):** file, manifest hoặc deployment spec yêu cầu gì?
-2. **Tham số đưa vào tiến trình (actual input):** đúng Java process nhận những flags/environment nào khi được tạo?
-3. **Giá trị hiệu dụng và hành vi runtime (effective/observed):** JVM chọn heap, GC, container awareness, native memory và các giới hạn thực là gì?
+1. **Configuration intent (desired):** what do files, manifests, or deployment specs request?
+2. **Process inputs (actual input):** which flags and environment variables did the exact Java process receive at launch?
+3. **Effective values and runtime behavior (effective/observed):** what heap, GC, container awareness, native memory, and actual limits did the JVM pick?
 
 ~~~text
 Desired configuration
@@ -40,39 +40,39 @@ Observed process behavior
   - memory usage, GC pause, OOM, readiness
 ~~~
 
-Bài trong chương **Bộ nhớ và JVM** trình bày cách xác minh từng bước, sử dụng chính tiến trình Tomcat đang chạy thay vì chỉ đọc một file cấu hình. Mục tiêu là vận hành ổn định các Connector, Servlet, session, JDBC pool và ứng dụng WAR, đặc biệt khi chạy nhiều Tomcat instance, container hoặc Kubernetes.
+This lesson in the **Memory and JVM** chapter explains how to verify each layer using the live running Tomcat process rather than reading a single config file. The goal is stable operations for Connectors, Servlets, sessions, JDBC pools, and WARs—especially across multiple Tomcat instances, containers, or Kubernetes.
 
-## 2. Các nguồn cấu hình JVM có thể xếp chồng
+## 2. JVM Configuration Sources Can Stack
 
-Tùy cách khởi động, một Tomcat instance có thể nhận JVM options từ nhiều nguồn:
+Depending on startup method, a Tomcat instance can receive JVM options from many sources:
 
-| Nguồn | Ví dụ | Rủi ro phổ biến |
+| Source | Example | Common pitfalls |
 |---|---|---|
-| `$CATALINA_BASE/bin/setenv.sh` | `CATALINA_OPTS="-Xmx2g"` | Service không chạy qua `catalina.sh` |
-| `$CATALINA_HOME/bin/setenv.sh` | Flags chung | Nhầm instance khi có nhiều CATALINA_BASE |
-| `JAVA_OPTS` | Heap/system property | Bị dùng cả lúc chạy tác vụ Tomcat stop |
-| `CATALINA_OPTS` | Flags riêng khi chạy server | Không áp dụng nếu wrapper bỏ qua script |
-| `JDK_JAVA_OPTIONS` | Tùy chọn Java launcher của JDK mới | Bị inject từ môi trường ngoài script |
-| `JAVA_TOOL_OPTIONS` | JVM options cho công cụ/VM initialization | Bị quên khi đo command line hoặc thay môi trường |
-| `_JAVA_OPTIONS` | Tùy chọn riêng của một số JVM/HotSpot | Không bảo đảm tính di động |
-| systemd unit/drop-in | `EnvironmentFile`, `ExecStart` | Unit đã sửa nhưng chưa restart service |
-| Docker ENTRYPOINT/CMD | `java -Xmx...` | Container dùng command override |
-| Kubernetes Pod spec | `env`, `command`, `args` | Manifest mới chưa rollout tới Pod đang chạy |
-| Windows Tomcat service | procrun Java options | `setenv.bat` không điều khiển service |
-| Script do tổ chức tự viết | launch wrapper / CI variables | Thứ tự ghép flags khó nhìn thấy |
+| `$CATALINA_BASE/bin/setenv.sh` | `CATALINA_OPTS="-Xmx2g"` | Service doesn't launch via `catalina.sh` |
+| `$CATALINA_HOME/bin/setenv.sh` | Shared flags | Wrong instance when multiple `CATALINA_BASE` exist |
+| `JAVA_OPTS` | Heap/system properties | Also applied when running Tomcat stop commands |
+| `CATALINA_OPTS` | Server-only startup flags | Ignored if a wrapper bypasses scripts |
+| `JDK_JAVA_OPTIONS` | Modern JDK Java launcher options | Injected from environment outside scripts |
+| `JAVA_TOOL_OPTIONS` | Tool/VM initialization JVM options | Overlooked when checking command lines or swapping envs |
+| `_JAVA_OPTIONS` | Vendor/HotSpot-specific overrides | Portability not guaranteed |
+| systemd unit/drop-in | `EnvironmentFile`, `ExecStart` | Unit edited without restarting the service |
+| Docker `ENTRYPOINT`/`CMD` | `java -Xmx...` | Container overrides command |
+| Kubernetes Pod spec | `env`, `command`, `args` | New manifest hasn't rolled out to live Pods |
+| Windows Tomcat service | procrun Java options | `setenv.bat` does not control the service |
+| Custom org scripts | launch wrappers / CI variables | Flag concatenation order obscured |
 
-**Không kết luận thứ tự ưu tiên JVM flags chỉ từ bảng.** Java launcher, biến môi trường, wrapper và phiên bản JVM có các cách xử lý khác nhau; một số flags trùng có thể được ghi đè, một số flags xung đột khiến JVM từ chối khởi động. Cần kiểm tra **đầu vào cuối cùng và giá trị hiệu dụng của tiến trình thật**.
+**Never infer JVM flag precedence solely from a table.** Java launchers, environment variables, wrappers, and JVM versions differ in handling; duplicate flags may override each other, while conflicting flags can stop the JVM from starting. Check the **final inputs and effective values of the live process**.
 
-Không in công khai toàn bộ command line hoặc environment nếu chúng chứa password, truststore secret, token, endpoint nội bộ hoặc Java system properties nhạy cảm.
+Never print full command lines or environments publicly if they may contain passwords, truststore secrets, tokens, internal endpoints, or sensitive Java system properties.
 
-## 3. JAVA_OPTS khác CATALINA_OPTS
+## 3. `JAVA_OPTS` vs `CATALINA_OPTS`
 
-Trong các script chuẩn `catalina.sh`/`catalina.bat` của Tomcat, hai biến thường được dùng với mục đích khác nhau:
+In Tomcat's standard `catalina.sh`/`catalina.bat` scripts, the two variables serve distinct purposes:
 
-- `JAVA_OPTS` chứa tùy chọn Java được áp dụng trong nhiều thao tác do script khởi chạy, có thể gồm cả command hỗ trợ dừng server.
-- `CATALINA_OPTS` dành cho các lệnh khởi chạy Tomcat server như `run` và `start`; thích hợp cho heap, GC hoặc cấu hình chỉ server cần.
+- `JAVA_OPTS` holds Java options applied to most operations run by the script, potentially including server stop commands.
+- `CATALINA_OPTS` applies specifically to starting the Tomcat server (`run` and `start`); ideal for heap, GC, or server-only configs.
 
-Ví dụ `$CATALINA_BASE/bin/setenv.sh`:
+Example `$CATALINA_BASE/bin/setenv.sh`:
 
 ~~~bash
 #!/bin/sh
@@ -82,18 +82,18 @@ CATALINA_OPTS="$CATALINA_OPTS -Dapp.environment=staging"
 export CATALINA_OPTS
 ~~~
 
-Đây là cấu hình minh họa. `-Dapp.environment` chỉ nên chứa dữ liệu không nhạy cảm. Không chuyển secret vào `-Dpassword=...` vì có thể lộ qua command line, JMX, thread/heap diagnostic hoặc công cụ quản trị.
+This is an illustrative config. `-Dapp.environment` should hold only non-sensitive data. Never pass secrets via `-Dpassword=...` because they leak through command lines, JMX, thread/heap diagnostics, and management tools.
 
-Khi một unit systemd dùng chính `catalina.sh run`, `setenv.sh` có thể được đọc. Nếu unit gọi `java ... org.apache.catalina.startup.Bootstrap` trực tiếp, hai biến này **không tự động** được script Tomcat giải quyết.
+When a systemd unit invokes `catalina.sh run`, `setenv.sh` can be sourced. If the unit launches `java ... org.apache.catalina.startup.Bootstrap` directly, Tomcat scripts **never execute** to resolve those variables.
 
-Để biết hiệu lực thật, phải trả lời: “Tiến trình này được khởi động bằng **lệnh nào**, từ **script nào**, trong **môi trường nào**?” Sau đó đọc chính JVM flags đang có hiệu lực.
+To know real effect, answer: "By **which command**, from **which script**, and in **which environment** was this process launched?" Then read the JVM's actual effective flags.
 
-## 4. setenv.sh và nhiều Tomcat instances
+## 4. `setenv.sh` and Multiple Tomcat Instances
 
-Tomcat thường phân biệt:
+Tomcat commonly separates:
 
-- `CATALINA_HOME`: nơi cài đặt bản phân phối Tomcat, có thể dùng chung.
-- `CATALINA_BASE`: thư mục cấu hình, logs, work và webapps riêng của instance.
+- `CATALINA_HOME`: shared Tomcat distribution installation directory.
+- `CATALINA_BASE`: instance-specific config, logs, work, and webapps directory.
 
 ~~~text
 /opt/tomcat/                         CATALINA_HOME
@@ -107,31 +107,31 @@ Tomcat thường phân biệt:
     logs/
 ~~~
 
-Nếu mỗi instance có yêu cầu heap khác nhau, `setenv.sh` riêng trong `CATALINA_BASE/bin` có thể phù hợp. Script chuẩn kiểm tra các vị trí tương ứng theo logic của nó; không giả định một file cùng tên đặt tùy ý trong hệ thống sẽ được đọc.
+When each instance needs a different heap, placing `setenv.sh` under its own `CATALINA_BASE/bin` works well. Standard scripts check designated locations per their logic; do not assume a file placed arbitrarily elsewhere will be read.
 
-Ví dụ một node chạy hai Tomcat instances:
+Suppose one host runs two Tomcat instances:
 
-| Instance | CATALINA_BASE | Ý định heap |
+| Instance | `CATALINA_BASE` | Intended heap |
 |---|---|---|
 | Orders | `/srv/tomcat-orders` | `-Xmx2g` |
 | Reports | `/srv/tomcat-reports` | `-Xmx1g` |
 
-Việc kiểm chứng phải gắn **PID với instance** trước khi gọi `jcmd`. Nếu chạy `jcmd` nhầm PID Reports rồi thấy 1 GiB, không thể kết luận Orders không nhận `-Xmx2g`.
+Verification must match **PID to instance** before calling `jcmd`. Checking the Reports PID and seeing 1 GiB does not mean Orders missed `-Xmx2g`.
 
-Đừng chỉ chạy `java -version` từ shell cá nhân: lệnh đó có thể sử dụng một JDK khác với tiến trình Tomcat đang hoạt động.
+Also avoid checking just `java -version` from your personal shell: it may point to a different JDK than the running Tomcat process.
 
-## 5. Bước đầu tiên: xác định đúng PID và Java binary
+## 5. Step One: Verify Exact PID and Java Binary
 
-Trong môi trường Linux đã được cấp quyền quản trị, có thể bắt đầu bằng các lệnh đọc-only:
+On an authorized Linux host, start with read-only commands:
 
 ~~~bash
 ps -eo pid,ppid,user,etime,comm,args | grep '[o]rg.apache.catalina.startup.Bootstrap'
 jcmd -l
 ~~~
 
-`jcmd -l` có thể liệt kê các Java processes mà tài khoản/JDK công cụ được phép quan sát. Nó không phải công cụ khám phá chắc chắn mọi JVM trong mọi container/namespace.
+`jcmd -l` lists Java processes visible to your account/JDK tools. It is not guaranteed to discover every JVM across all containers/namespaces.
 
-Sau khi chọn PID đúng:
+Once you pick the right PID:
 
 ~~~bash
 PID=12345
@@ -139,27 +139,27 @@ readlink -f /proc/$PID/exe
 ps -p "$PID" -o pid,ppid,user,etime,args
 ~~~
 
-`12345` là PID ví dụ, **không phải PID của máy người học**. Trong Linux container, PID ở host và PID trong container có thể khác nhau. Phải thực hiện `jcmd` từ đúng PID namespace và tài khoản có quyền, hoặc dùng cơ chế attach được môi trường hỗ trợ.
+`12345` is an example PID, **not your system's real PID**. In Linux containers, host PIDs and container PIDs differ. Run `jcmd` inside the target PID namespace with proper permissions, or via supported attach tooling.
 
-Quan trọng:
+Key checks:
 
-- `/proc/<pid>/exe` cho biết Java executable đang được tiến trình sử dụng trên Linux.
-- `ps args` có thể cho thấy flags được truyền qua command line, nhưng **không bao quát mọi nguồn options từ môi trường**.
-- Command line có thể chứa secret: không paste nguyên output vào ticket/chat.
-- Cần xác nhận cổng Connector, CATALINA_BASE, service name hoặc deployment metadata để không nhầm instance.
-- Một số Java images tối giản không chứa `jcmd`; cần dùng công cụ phù hợp hoặc kênh monitoring an toàn.
+- `/proc/<pid>/exe` shows the actual Java executable used by the process on Linux.
+- `ps args` shows command-line flags, yet **misses environment-injected options**.
+- Command lines can hold secrets: never paste raw outputs into chats/tickets.
+- Confirm Connector ports, `CATALINA_BASE`, service names, or deploy metadata to avoid mixing instances.
+- Minimal Java images may omit `jcmd`; use authorized alternatives or secure monitoring channels.
 
-Nếu phát hiện process không phải Tomcat dự kiến, hãy dừng kiểm chứng tại đây. Các bước sau phải dùng **đúng JVM đang phục vụ ứng dụng**.
+If the process turns out not to be the expected Tomcat instance, stop and correct the PID. All subsequent checks must target the **exact live JVM serving the app**.
 
-## 6. Công cụ trọng tâm: jcmd VM.command_line
+## 6. Core Tool: `jcmd VM.command_line`
 
-Với HotSpot/OpenJDK hỗ trợ attach và quyền thích hợp:
+On HotSpot/OpenJDK with attach enabled and proper permissions:
 
 ~~~bash
 jcmd 12345 VM.command_line
 ~~~
 
-Output thực tế tùy JVM/version, nhưng thường thể hiện Java command, launcher arguments và một số JVM arguments. Ví dụ minh họa:
+Exact output varies by JVM/version, usually showing the Java command, launcher args, and JVM arguments. Illustrative output:
 
 ~~~text
 12345:
@@ -170,102 +170,102 @@ java_class_path (initial): ...
 Launcher Type: SUN_STANDARD
 ~~~
 
-Đây chỉ là **output giả lập** để giải thích, không phải kết quả được thu từ một hệ thống thật.
+This is **simulated output** for explanation, not real system output.
 
-Giá trị của lệnh:
+Value of this command:
 
-1. Xác nhận đối tượng Java process đang chạy là gì.
-2. Nhìn JVM arguments được đưa vào theo cách HotSpot báo cáo.
-3. Đối chiếu với ý định trong `setenv.sh`, service unit hay manifest.
-4. Phát hiện một số trường hợp option bị thiếu hoặc có nhiều bản trùng.
+1. Confirms what Java process is actually running.
+2. Shows JVM arguments passed in as reported by HotSpot.
+3. Cross-checks intent in `setenv.sh`, service units, or manifests.
+4. Spots missing or duplicated options.
 
-**Giới hạn:** command-line report không thay thế kiểm tra **effective VM flags**. Một số giá trị được JVM suy ra theo CPU/memory/container, các flags có thể bị biến môi trường/wrapper tác động, và output có thể mang dữ liệu nhạy cảm. Hãy kiểm tra cả `VM.flags` và runtime memory metrics.
+**Limitation:** command-line output does not replace checking **effective VM flags**. Some values are derived ergonomically from CPU/memory/container limits, modified by environment variables/wrappers, and outputs can hold sensitive data. Always inspect `VM.flags` and runtime memory metrics too.
 
-## 7. Công cụ trọng tâm: jcmd VM.flags
+## 7. Core Tool: `jcmd VM.flags`
 
-Để xem một tập flags hiện đang có hiệu lực:
+To inspect a set of currently active flags:
 
 ~~~bash
 jcmd 12345 VM.flags
 ~~~
 
-Để xem thêm thông tin theo khả năng của HotSpot/JDK version:
+For fuller details where supported by HotSpot/JDK version:
 
 ~~~bash
 jcmd 12345 VM.flags -all
 ~~~
 
-Một số flags quan trọng cần đối chiếu:
+Key flags to compare:
 
-| Nhóm | Flags/giá trị thường cần tìm |
+| Group | Typical flags/values to inspect |
 |---|---|
-| Heap | `InitialHeapSize`, `MaxHeapSize`, `MinHeapSize` khi có |
-| Heap sizing tự động | `InitialRAMPercentage`, `MaxRAMPercentage` |
-| Container awareness | `UseContainerSupport` trên các bản hỗ trợ |
-| GC | `UseG1GC`, `UseZGC`, `UseParallelGC`, `UseSerialGC` hoặc collector tương ứng |
+| Heap | `InitialHeapSize`, `MaxHeapSize`, `MinHeapSize` (if present) |
+| Auto heap sizing | `InitialRAMPercentage`, `MaxRAMPercentage` |
+| Container awareness | `UseContainerSupport` on supporting builds |
+| GC | `UseG1GC`, `UseZGC`, `UseParallelGC`, `UseSerialGC`, or active collector |
 | Metaspace | `MaxMetaspaceSize`, `MetaspaceSize` |
-| Direct buffers | `MaxDirectMemorySize` khi JVM hỗ trợ |
-| Thread stack | `ThreadStackSize` và cách xử lý `-Xss` |
-| Diagnostics | `NativeMemoryTracking` khi được bật |
-| JIT/code cache | `ReservedCodeCacheSize` và flags liên quan |
+| Direct buffers | `MaxDirectMemorySize` when supported by JVM |
+| Thread stack | `ThreadStackSize` and `-Xss` mapping |
+| Diagnostics | `NativeMemoryTracking` when enabled |
+| JIT/code cache | `ReservedCodeCacheSize` and related flags |
 
-`VM.flags -all` ở nhiều phiên bản HotSpot có thể cho thấy giá trị và dấu hiệu origin như command line, default hoặc ergonomic. Nhưng định dạng và tên flags có thể thay đổi giữa các JDK; trước khi parse tự động, hãy kiểm tra output thực tế.
+`VM.flags -all` on many HotSpot releases displays values plus origin markers (`command line`, `default`, `ergonomic`). Format and flag names vary across JDKs; verify real output before writing parsers.
 
-Mẹo quan trọng: `-Xmx2048m` thường xuất hiện trong effective flag dưới tên `MaxHeapSize` với **đơn vị byte**, không phải chuỗi `-Xmx2048m`. Đừng tìm literal `-Xmx` rồi kết luận thiếu nếu thấy MaxHeapSize đúng.
+Key tip: `-Xmx2048m` usually appears in effective flags as `MaxHeapSize` in **bytes**, not literally `-Xmx2048m`. Never grep solely for `-Xmx` and assume it's missing when `MaxHeapSize` is right.
 
-## 8. Phân biệt “input arguments” và “effective values”
+## 8. Distinguishing "Input Arguments" from "Effective Values"
 
-Không phải mọi flag JVM đều được truyền tường minh. Ví dụ nếu không khai báo `-Xmx`, JVM có thể tự chọn heap tối đa theo bộ nhớ khả dụng, container support và `MaxRAMPercentage`.
+Not every JVM setting is passed explicitly. Without `-Xmx`, the JVM may compute max heap from available memory, container support, and `MaxRAMPercentage`.
 
 ~~~text
 Requested:
   -XX:MaxRAMPercentage=50
 
 Observed effective:
-  MaxHeapSize = 1610612736 bytes  (ví dụ 1.5 GiB)
+  MaxHeapSize = 1610612736 bytes  (e.g. 1.5 GiB)
 
 Container memory:
   3 GiB
 ~~~
 
-Trong minh họa, MaxHeapSize gần 50% giới hạn 3 GiB. Tuy nhiên, kết quả thực có thể chịu quy tắc alignment, giới hạn tối thiểu/tối đa và implementation/version; không lấy phép nhân giản đơn làm bằng chứng duy nhất.
+Here `MaxHeapSize` sits near 50% of the 3 GiB cap. However, real results are subject to alignment rules, min/max bounds, and version differences; never rely on naive multiplication as sole proof.
 
-Nếu đồng thời có:
+If both appear together:
 
 ~~~text
 -Xmx2g
 -XX:MaxRAMPercentage=50
 ~~~
 
-Trong HotSpot thông dụng, `-Xmx` là giới hạn heap cụ thể, nên cấu hình phần trăm có thể **không quyết định MaxHeapSize**. Việc thấy `MaxRAMPercentage=50` trong output không chứng minh heap đang bằng 50% container.
+On standard HotSpot, `-Xmx` sets an explicit heap limit, so the percentage flag **does not determine `MaxHeapSize`**. Seeing `MaxRAMPercentage=50` in output does not mean heap equals 50% of container RAM.
 
-Hãy kiểm tra `MaxHeapSize` đang có hiệu lực và đối chiếu `-Xmx`, container memory limit cùng trạng thái memory usage.
+Check the effective `MaxHeapSize` and compare against `-Xmx`, container memory limits, and live memory usage.
 
-## 9. Đo heap hiện tại không chỉ đọc -Xmx
+## 9. Measuring Current Heap Instead of Reading `-Xmx` Alone
 
-Trên HotSpot có hỗ trợ:
+On supporting HotSpot JVMs:
 
 ~~~bash
 jcmd 12345 GC.heap_info
 ~~~
 
-Lệnh này đưa ra thông tin về heap/GC theo collector và JDK đang dùng. Nó không có định dạng hoàn toàn giống nhau giữa G1, ZGC và các phiên bản khác.
+This reports heap/GC info per active collector and JDK. Formatting differs across G1, ZGC, and versions.
 
-Cần tách:
+Separate:
 
-- **Heap used:** dữ liệu Java đang chiếm dụng tại thời điểm đo.
-- **Heap committed:** vùng heap mà JVM đã cam kết hoặc quản lý để sử dụng theo semantics của collector.
-- **Heap max:** giới hạn heap được phép mở rộng theo cấu hình/JVM.
-- **Process RSS:** resident memory của toàn process, gồm heap và các vùng native khác.
-- **Container memory usage:** mức dùng được cgroup tính, có thể bao gồm nhiều loại trang/bộ đệm và nhiều process tùy phạm vi.
+- **Heap used:** Java object data currently occupying the heap at measurement time.
+- **Heap committed:** heap space committed/managed by the JVM per collector semantics.
+- **Heap max:** maximum heap expansion allowed by config/JVM.
+- **Process RSS:** resident memory of the whole process (heap plus native regions).
+- **Container memory usage:** memory charged to the cgroup, potentially spanning caches/buffers and co-located processes.
 
-Một JVM có `MaxHeapSize=2 GiB` nhưng `heap used=600 MiB` không có nghĩa “còn chính xác 1,4 GiB memory của Pod”. Phần native như metaspace, code cache, direct buffers, thread stacks và GC structures cũng cần ngân sách.
+A JVM with `MaxHeapSize=2 GiB` and `heap used=600 MiB` does not mean "exactly 1.4 GiB of Pod memory remains." Off-heap areas—metaspace, code cache, direct buffers, thread stacks, GC structures—need budgets too.
 
-Đừng đồng nhất `heap committed` với `RSS`; đặc biệt với collector và cơ chế memory mapping hiện đại, hai đại lượng có thể khác nhau đáng kể.
+Never equate `heap committed` with `RSS`; especially with modern collectors and memory mappings, they can diverge sharply.
 
-## 10. Xác minh từ Java Management API
+## 10. Verifying via the Java Management API
 
-Với ứng dụng có quyền nội bộ và cần kiểm tra cấu hình trên chính JVM, có thể sử dụng Management API:
+Within an authorized internal component needing runtime checks inside the JVM, you can use the Management API:
 
 ~~~java
 import java.lang.management.ManagementFactory;
@@ -286,41 +286,41 @@ public final class JvmRuntimeCheck {
         System.out.println("Heap committed bytes: " + heap.getCommitted());
         System.out.println("Heap max bytes: " + heap.getMax());
 
-        // runtime.getInputArguments() có thể hữu ích
-        // nhưng KHÔNG in bừa vì có thể chứa secret.
+        // runtime.getInputArguments() can be useful
+        // yet NEVER print blindly as it may contain secrets.
     }
 }
 ~~~
 
-Mẫu chạy như Java class là minh họa API, không phải yêu cầu đưa thêm class vào WAR production. Java code muốn kiểm tra trong Tomcat phải chạy **trong process Tomcat**, ví dụ một component chẩn đoán nội bộ được bảo vệ; chạy class này bằng `java JvmRuntimeCheck` ở shell sẽ tạo **JVM mới**, nên giá trị không đại diện JVM Tomcat.
+This standalone Java class illustrates API usage, not a requirement to bundle extra classes into production WARs. Code inspecting Tomcat must execute **inside the Tomcat process** (such as a secured internal diagnostic bean); launching `java JvmRuntimeCheck` from a shell creates a **brand-new JVM** unrelated to Tomcat.
 
-`RuntimeMXBean.getInputArguments()` phản ánh một phần JVM input arguments, nhưng không bao gồm tất cả defaults/ergonomics. Nó cũng có thể chứa `-D...` nhạy cảm; tránh trả thẳng ra HTTP response hoặc log.
+`RuntimeMXBean.getInputArguments()` returns some JVM input args without defaults/ergonomics. It can also expose sensitive `-D...` flags; never dump it directly into HTTP responses or logs.
 
-## 11. Flag origin: tại sao cùng flag vẫn có nguồn khác nhau?
+## 11. Flag Origins: Why Can the Same Flag Come from Different Sources?
 
-Khi xem `VM.flags -all` hoặc công cụ HotSpot diagnostics, có thể có thông tin nguồn gốc giá trị:
+`VM.flags -all` and HotSpot diagnostics may print origin tags:
 
-- **Default:** giá trị mặc định của JVM.
-- **Command line/VM creation:** giá trị do lệnh khởi tạo JVM truyền vào.
-- **Environment:** giá trị xuất phát từ một số biến môi trường.
-- **Ergonomic:** JVM chọn dựa trên thông tin như CPU, memory, collector.
-- **Management:** có thể đã thay đổi qua cơ chế quản lý đối với những option writable.
-- **Config file/other:** tùy JVM/version và cơ chế khởi động.
+- **Default:** built-in JVM default.
+- **Command line/VM creation:** passed at JVM launch.
+- **Environment:** sourced from environment variables.
+- **Ergonomic:** chosen by JVM based on CPU, memory, and collector.
+- **Management:** modified dynamically via management APIs for writable flags.
+- **Config file/other:** dependent on JVM/version and launcher.
 
-Không phải mọi Java implementation/JDK hiển thị origin giống nhau, và origin chỉ cho biết **lớp nguồn**, không luôn trỏ tới filename cụ thể. Một flag có origin command line vẫn có thể được wrapper xây dựng từ `setenv.sh` hoặc systemd environment.
+Not every JDK displays origins identically, and origins indicate **source tier**, not exact filenames. A flag marked `command line` may still have been assembled by a wrapper from `setenv.sh` or a systemd environment file.
 
-Để chứng minh đầy đủ đường đi, dùng cả:
+To prove the full chain, cross-check:
 
-1. Manifest/service definition hiện hành.
-2. Process command line và môi trường được kiểm soát.
-3. Effective VM flags trên live JVM.
-4. Runtime memory/GC measurements.
+1. Current manifests/service definitions.
+2. Controlled process command lines and environments.
+3. Live JVM effective VM flags.
+4. Runtime memory/GC metrics.
 
-Nếu các nguồn mâu thuẫn, ưu tiên quan sát từ **live process** để xác định hiện trạng; sau đó sửa desired configuration và thực hiện một rollout an toàn để hai phía khớp nhau.
+If sources conflict, trust **the live process** to know current reality; then align desired configuration and perform a safe rollout so both match.
 
-## 12. Quy đổi byte/MiB/GiB trước khi so sánh
+## 12. Converting Bytes/MiB/GiB Before Comparing
 
-Các output JVM có thể tính bằng **bytes**, trong khi `-Xmx2g` dùng hậu tố kích thước:
+JVM outputs typically print **bytes**, while `-Xmx2g` uses size suffixes:
 
 ~~~text
 1 KiB = 1024 bytes
@@ -329,27 +329,27 @@ Các output JVM có thể tính bằng **bytes**, trong khi `-Xmx2g` dùng hậu
 2 GiB = 2147483648 bytes
 ~~~
 
-Giả sử `jcmd VM.flags` có:
+Suppose `jcmd VM.flags` prints:
 
 ~~~text
 -XX:MaxHeapSize=2147483648
 ~~~
 
-Đây là **2 GiB**, phù hợp với `-Xmx2g` trong ngữ cảnh JVM thường dùng ký hiệu binary size. Không so sánh nhầm 2.000.000.000 byte với 2 GiB rồi báo cấu hình lệch.
+That equals **2 GiB**, matching `-Xmx2g` in binary JVM sizing. Never compare decimal `2,000,000,000` bytes against 2 GiB and falsely flag config drift.
 
-Khi tạo automation, cần lấy giá trị byte, chuẩn hóa đơn vị rõ và có tolerance nếu VM làm tròn theo heap alignment. Với container limits, phân biệt MB thập phân và MiB nhị phân; đừng chỉ so chữ số.
+When automating checks, parse raw bytes, normalize units explicitly, and allow small rounding tolerances for VM heap alignment. For container limits, distinguish decimal `MB` from binary `MiB` rather than comparing raw digits.
 
-## 13. Không dùng java -XX:+PrintFlagsFinal để chứng minh Tomcat đang chạy
+## 13. Do Not Use `java -XX:+PrintFlagsFinal` to Prove Live Tomcat Settings
 
-Một lệnh thường được thấy:
+A commonly seen command is:
 
 ~~~bash
 java -XX:+PrintFlagsFinal -version
 ~~~
 
-Nó **khởi tạo JVM mới** trong shell đang dùng. Output cho thấy flags của JVM mới, với environment và resource limits của shell đó. Điều này hữu ích để khám phá defaults hoặc kiểm tra JDK, nhưng **không phải** bằng chứng rằng Tomcat đang chạy dùng cùng cấu hình.
+This **launches a new JVM** inside your current shell. Output reflects that fresh JVM under your shell's environment and resource limits. It is great for exploring JDK defaults yet **does not** prove what a running Tomcat uses.
 
-Sai lầm điển hình:
+Classic mistake:
 
 ~~~text
 Terminal java -version: JDK 21
@@ -359,15 +359,15 @@ Live Tomcat process: JDK 17
 Live Tomcat VM.flags: MaxHeapSize 2 GiB
 ~~~
 
-Có thể có nhiều JDK trên cùng máy; systemd, Docker image và Windows service có thể dùng binary khác với `PATH` của người đăng nhập.
+Hosts often hold multiple JDKs; systemd, Docker images, and Windows services may invoke a different binary than your interactive `PATH`.
 
-**Cách đúng:** xác định PID/Java binary thực, đọc `jcmd PID VM.command_line` và `jcmd PID VM.flags`, sau đó kiểm chứng heap usage/limits. Dùng `PrintFlagsFinal` của một JVM mới như **thử nghiệm đối chứng**, không phải nguồn sự thật duy nhất.
+**Right approach:** verify the live PID/Java binary, inspect `jcmd PID VM.command_line` and `jcmd PID VM.flags`, then check heap usage/limits. Use `PrintFlagsFinal` on a test JVM solely as a **control reference**, never the primary source of truth.
 
-## 14. systemd: desired unit và process đang chạy không nhất thiết trùng nhau
+## 14. systemd: Desired Unit File and Running Process May Diverge
 
-Trên Linux, Tomcat thường chạy bằng systemd unit. Một unit có thể gọi `catalina.sh run` hoặc khởi tạo JVM trực tiếp.
+On Linux, Tomcat often runs under a systemd unit calling `catalina.sh run` or launching the JVM directly.
 
-Ví dụ **minh họa** của một service sử dụng script Tomcat:
+**Illustrative** unit calling Tomcat's script:
 
 ~~~ini
 [Unit]
@@ -387,9 +387,9 @@ Restart=on-failure
 WantedBy=multi-user.target
 ~~~
 
-Nội dung `orders.env` có thể cung cấp `CATALINA_OPTS`; quyền truy cập file cần được giới hạn và không lưu credential bằng cách thiếu kiểm soát. Dấu trừ trước `EnvironmentFile` có nghĩa file có thể thiếu mà không khiến systemd coi đó là lỗi; với cấu hình JVM quan trọng, cần cân nhắc việc bỏ qua file thiếu có phù hợp hay không.
+`orders.env` can define `CATALINA_OPTS`; lock down file permissions and manage credentials carefully. The leading hyphen on `EnvironmentFile` allows startup if the file is missing without failing systemd; for critical JVM options, evaluate whether ignoring a missing file is desirable.
 
-Lệnh kiểm tra từ hệ thống đã được ủy quyền:
+Authorized inspection commands:
 
 ~~~bash
 systemctl status tomcat-orders
@@ -397,19 +397,19 @@ systemctl show tomcat-orders -p MainPID -p ExecStart
 systemctl cat tomcat-orders
 ~~~
 
-Chú ý:
+Notes:
 
-- `systemctl cat` cho thấy unit/drop-ins hiện có; nó **không chứng minh** service đã restart và nạp cấu hình mới.
-- `systemctl daemon-reload` nạp lại unit files vào systemd, **không tự restart JVM**.
-- `systemctl show -p MainPID` chỉ hữu ích nếu unit theo dõi đúng Java PID; khi dùng daemonizing script, main PID có thể phải được cấu hình tương ứng.
-- `ExecStart` và environment có thể chứa dữ liệu nhạy cảm; không chép nguyên output vào báo cáo.
-- Một `EnvironmentFile` bị thiếu hoặc bị process khởi động từ wrapper khác có thể làm flags không được áp dụng.
+- `systemctl cat` shows on-disk unit/drop-ins; it **does not prove** the service restarted to load them.
+- `systemctl daemon-reload` reloads unit definitions into systemd; it **never restarts the JVM**.
+- `systemctl show -p MainPID` helps only if the unit tracks the Java PID accurately (daemonizing scripts require matching PID configuration).
+- `ExecStart` and environment files can expose sensitive data; redact before sharing.
+- A missing `EnvironmentFile` or alternative wrapper script can prevent flags from applying.
 
-Sau khi thay service config và rollout theo quy trình, bắt buộc đọc lại `jcmd` trên **PID mới**. Đừng coi hành động sửa unit là bằng chứng JVM đã đổi heap.
+After changing unit configs and rolling out, always re-read `jcmd` on the **new PID**. Never treat editing a unit file as proof the JVM changed heap.
 
-## 15. Docker: ENTRYPOINT, CMD và environment override
+## 15. Docker: `ENTRYPOINT`, `CMD`, and Environment Overrides
 
-Khi dùng container, một Dockerfile có thể khởi động Tomcat qua script:
+In containers, a `Dockerfile` might launch Tomcat via script:
 
 ~~~dockerfile
 FROM tomcat:10.1-jdk17-temurin
@@ -420,34 +420,34 @@ COPY setenv.sh /usr/local/tomcat/bin/setenv.sh
 CMD ["catalina.sh", "run"]
 ~~~
 
-Đây chỉ là **ví dụ học thuật về quan hệ ENTRYPOINT/CMD**, không phải image đã hardening. Image tag và base distribution phải được chọn/ghim digest theo chính sách tổ chức.
+This is strictly an **academic example of `ENTRYPOINT`/`CMD`**, not a hardened production image. Pin image tags/digests per organizational policy.
 
-Nếu image dùng `catalina.sh run` đúng cách, `setenv.sh` có thể có tác dụng. Nhưng một deployment override `command`/`args` để chạy Java trực tiếp có thể bỏ qua `setenv.sh`.
+If the container properly executes `catalina.sh run`, `setenv.sh` applies. Yet overriding deployment `command`/`args` to run `java` directly bypasses `setenv.sh`.
 
-Mô hình khác:
+Another pattern:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre
 
-# Entrypoint tùy biến có thể không chạy catalina.sh.
+# Custom entrypoint might bypass catalina.sh.
 ENTRYPOINT ["java", "-Xmx1024m",
             "-cp", "/opt/tomcat/bin/bootstrap.jar",
             "org.apache.catalina.startup.Bootstrap", "start"]
 ~~~
 
-Fragment này **không phải hướng dẫn đóng gói Tomcat đầy đủ**: classpath và các system properties cần thiết của Tomcat chưa được cấu hình. Nó chỉ minh họa rằng một Java entrypoint trực tiếp không tự hiểu `CATALINA_OPTS`.
+This fragment is **not a complete Tomcat packaging guide**: required classpath entries and Tomcat system properties are omitted. It simply shows a direct `java` entrypoint ignores `CATALINA_OPTS`.
 
-Khi điều tra container thật, xem image/entrypoint/command/environment theo quyền được cấp, rồi kiểm tra JVM trong container. `docker inspect` có thể chứa biến môi trường và secret: hạn chế xuất log. Quan sát process/PID thực vẫn là bước quyết định.
+When inspecting real containers, inspect image/entrypoint/command/environment per permissions, then inspect the JVM inside the container. `docker inspect` may print secrets in environment variables: avoid dumping it to logs. Checking the live process/PID remains decisive.
 
-## 16. Kubernetes: manifest desired khác với Pod đang chạy
+## 16. Kubernetes: Desired Manifests Differ from Running Pods
 
-Trong Kubernetes, có ít nhất ba nơi cần xác nhận:
+In Kubernetes, verify at least three layers:
 
-1. **Deployment/StatefulSet template** đang được quản lý mong muốn điều gì?
-2. **ReplicaSet/Pod spec hiện hành** có đúng revision và environment không?
-3. **Java process** trong Pod thật đã nạp những flags nào?
+1. What does the managed **Deployment/StatefulSet template** desire?
+2. Does the live **ReplicaSet/Pod spec** have the right revision and environment?
+3. Which flags did the **Java process** inside the actual Pod load?
 
-Ví dụ fragment:
+Illustrative fragment:
 
 ~~~yaml
 spec:
@@ -466,9 +466,9 @@ spec:
           cpu: "2"
 ~~~
 
-Đây chỉ là **fragment Pod/Deployment**, không phải manifest hoàn chỉnh. Nó yêu cầu `CATALINA_OPTS` và memory limit, nhưng **không chứng minh entrypoint đang dùng biến**.
+This is only a **Pod/Deployment fragment**, not a complete manifest. It sets `CATALINA_OPTS` and memory limits, yet **does not prove the entrypoint reads the variable**.
 
-Lệnh kiểm tra theo quyền của team:
+Authorized team verification commands:
 
 ~~~bash
 kubectl get pod -n staging
@@ -476,38 +476,38 @@ kubectl describe pod -n staging orders-example-pod
 kubectl exec -n staging orders-example-pod -c tomcat -- jcmd 1 VM.flags
 ~~~
 
-`orders-example-pod` và PID 1 chỉ là ví dụ. Trong nhiều container Java là PID 1, nhưng không phải luôn đúng. Nếu có `tini`, shell wrapper hoặc sidecar, phải tìm đúng PID Java. Image JRE tối giản cũng có thể không có `jcmd`; không sửa image production vội chỉ để có tool chẩn đoán.
+`orders-example-pod` and PID `1` are examples. Java is often PID `1` in containers, though not always (`tini`, shell wrappers, or sidecars alter PIDs—find the real Java PID). Minimal JRE images may omit `jcmd`; never hot-patch production images casually just to add diagnostics.
 
-Pod spec có thể hiển thị dữ liệu environment nhạy cảm, kể cả values được khai báo trực tiếp. Không paste `kubectl describe`/`get -o yaml` đầy đủ vào nơi không được phép.
+Pod specs can reveal sensitive inline environment values. Never paste full `kubectl describe`/`get -o yaml` outputs into unauthorized channels.
 
-Sau khi thay Deployment template, Pod cũ có thể vẫn đang chạy nếu rollout chưa hoàn tất hoặc bị chặn readiness. Chỉ coi kết quả PASS khi **các Pod mục tiêu đang phục vụ traffic** có effective flags đúng.
+After updating a Deployment template, old Pods can linger if rollout stalled or readiness failed. Mark PASS only once **all traffic-serving target Pods** report the right effective flags.
 
-## 17. Windows Tomcat service có đường cấu hình riêng
+## 17. Windows Tomcat Services Have a Separate Config Path
 
-Trên Windows, Tomcat có thể chạy bằng script `catalina.bat` hoặc dưới dạng Windows Service qua Apache Commons Daemon **procrun**.
+On Windows, Tomcat runs either via `catalina.bat` or as a Windows Service through Apache Commons Daemon **procrun**.
 
-Nếu chạy bằng `catalina.bat`, `setenv.bat` có thể là nguồn options. Nhưng khi chạy dưới dạng Windows Service, các Java Options/Java Home/initial–maximum memory có thể được cấu hình trong **service wrapper**.
+Under `catalina.bat`, `setenv.bat` supplies options. Under a Windows Service, Java Options, Java Home, and initial/max memory live in the **service wrapper** config.
 
-Ví dụ công cụ GUI thường có tên theo nhánh cài đặt:
+Typical GUI configuration command matching the service install:
 
 ~~~text
 tomcat10w.exe //ES//Tomcat10
 ~~~
 
-Đây là cú pháp tham khảo cho một service tên `Tomcat10`; tên executable/service phải khớp cài đặt thực tế. Trong giao diện procrun, có thể kiểm tra JVM path, Java options và các giới hạn memory. Không tự cho rằng `setenv.bat` đang điều khiển service.
+This references a service named `Tomcat10`; match executable and service names to your actual installation. Inside the procrun GUI, inspect JVM path, Java options, and memory limits. Never assume `setenv.bat` controls the service.
 
-Quy trình:
+Workflow:
 
-1. Xác định service name và PID Java thực.
-2. Kiểm tra procrun configuration/Windows service arguments bằng công cụ quản trị được cấp phép.
-3. Kiểm tra JVM đang chạy bằng phương tiện JMX/diagnostics tương thích với cách procrun khởi chạy.
-4. Đối chiếu với heap/GC thực tế sau khi restart service có kiểm soát.
+1. Identify the service name and real Java PID.
+2. Inspect procrun config/Windows service arguments with authorized admin tools.
+3. Inspect the running JVM via JMX/diagnostics compatible with how procrun launches it.
+4. Cross-check actual heap/GC after a controlled service restart.
 
-Một số chế độ procrun có thể tạo JVM trong process wrapper, nên cách attach và tên process khác so với lệnh `java.exe` thông thường. Không kết luận thiếu JVM chỉ vì `tasklist` không thấy `java.exe`.
+Certain procrun modes load the JVM in-process inside the wrapper binary, differing from standalone `java.exe` attach/process names. Do not conclude no JVM is running merely because `tasklist` lacks `java.exe`.
 
-## 18. Container memory limit không phải Java heap max
+## 18. Container Memory Limits Are Not Max Java Heap
 
-Trong một Pod, bộ nhớ thực tế bao gồm cả Java heap và nhiều vùng native:
+Inside a Pod, real memory includes Java heap plus multiple native areas:
 
 ~~~text
 Pod memory limit = 3 GiB
@@ -523,65 +523,65 @@ Pod memory limit = 3 GiB
        +-- Other processes in container if present
 ~~~
 
-`-Xmx` giới hạn **Java heap**, không phải toàn bộ RSS/process memory. Nếu container limit là 3 GiB và đặt `-Xmx3g`, các vùng native có thể làm Pod vượt memory limit dù heap chưa chạm Xmx.
+`-Xmx` limits **Java heap**, not total RSS/process memory. With a 3 GiB container limit and `-Xmx3g`, native regions can push the Pod over limit even before heap reaches `-Xmx`.
 
-Một budget minh họa:
+Illustrative budget:
 
-| Vùng | Dự trù ví dụ |
+| Region | Example budget |
 |---|---:|
 | Heap max | 1.75 GiB |
-| Metaspace và code cache | 0.30 GiB |
+| Metaspace and code cache | 0.30 GiB |
 | Direct/native buffers | 0.30 GiB |
 | Thread stacks, GC/JNI/native | 0.35 GiB |
 | Headroom | 0.30 GiB |
-| **Tổng dự tính** | **3.00 GiB** |
+| **Total planned** | **3.00 GiB** |
 
-Các số trên **không phải baseline**. Native memory phụ thuộc JDK, GC, threads, TLS/NIO/JDBC, workload và libraries. Mục tiêu là thấy rằng cần đo **peak RSS/cgroup usage** và đặt headroom, không chỉ chia 3 GiB theo một tỷ lệ cố định.
+These numbers are **not a baseline**. Native memory varies by JDK, GC, threads, TLS/NIO/JDBC, workload, and libraries. Measure **peak RSS/cgroup usage** and maintain headroom rather than slicing 3 GiB by fixed ratios.
 
-Một ứng dụng WebSocket hoặc reverse-proxy backend có nhiều NIO/direct buffers có thể có profile khác ứng dụng xử lý batch object nhiều trên heap.
+A WebSocket app or reverse-proxy backend heavy on NIO/direct buffers has a very different profile from a heap-heavy batch app.
 
-## 19. JVM có đang nhận diện cgroup limits?
+## 19. Is the JVM Detecting Cgroup Limits?
 
-Trên các JDK hiện đại, HotSpot có container-aware ergonomics, thường liên quan flag `UseContainerSupport`. Mức hỗ trợ phụ thuộc **JDK distribution và update version**, nhất là Java 8 có nhiều backport; không nói chung “mọi Java 8 đều hỗ trợ container”.
+Modern HotSpot JDKs feature container-aware ergonomics tied to `UseContainerSupport`. Support levels depend on **JDK distribution and update version**—especially Java 8 with varying backports; never assume "all Java 8 builds are container-aware."
 
-Kiểm tra trong container đúng process:
+Inspect the live container process:
 
 ~~~bash
 jcmd 1 VM.flags -all
 jcmd 1 GC.heap_info
 ~~~
 
-Nếu có `UseContainerSupport`, kiểm tra giá trị hiệu dụng. Trên một số JDK, thông tin container còn có thể được quan sát qua diagnostic command được hỗ trợ như:
+Check the effective value of `UseContainerSupport` if present. On supporting JDKs, container info also appears in:
 
 ~~~bash
 jcmd 1 VM.info
 ~~~
 
-Output và mức thông tin container thay đổi theo JDK; không giả định có một trường giống nhau ở mọi version.
+Exact output and container details vary by JDK; never expect identical fields across every version.
 
-Về phía Linux cgroups, nếu có quyền và file phù hợp:
+On Linux cgroups, where authorized and accessible:
 
 ~~~bash
 cat /sys/fs/cgroup/memory.max
 cat /sys/fs/cgroup/memory.current
 ~~~
 
-Hai file trên thường liên quan **cgroup v2**; với cgroup v1 đường dẫn/filename khác (ví dụ `memory.limit_in_bytes`). Giá trị `max` trong `memory.max` có nghĩa không đặt hard limit tại cgroup đó; một số môi trường v1 có sentinel rất lớn để thể hiện unlimited.
+These two files correspond to **cgroup v2**; cgroup v1 uses different paths/names (e.g., `memory.limit_in_bytes`). `max` in `memory.max` means no hard cap at that cgroup level; v1 environments often use a huge sentinel integer for unlimited.
 
-Đừng tính theo tổng RAM của host nếu JVM đang bị cgroup giới hạn. Đồng thời không mặc định `-XX:+UseContainerSupport` đã nhận đúng quota nếu JDK quá cũ hoặc môi trường không được hỗ trợ; cần kiểm tra effective flags và memory behavior.
+Never size against host RAM if the JVM runs under a cgroup limit. Equally, never assume `-XX:+UseContainerSupport` read the quota properly on older JDKs or unusual setups; verify effective flags and memory behavior.
 
-## 20. Xmx, Xms, MaxRAMPercentage và MemoryLimit: thứ tự suy luận
+## 20. `Xmx`, `Xms`, `MaxRAMPercentage`, and `MemoryLimit`: Deduction Order
 
-Cách suy luận có kiểm chứng:
+Evidence-based verification steps:
 
-1. Tìm trên live JVM xem `-Xmx` có được cung cấp tường minh không.
-2. Đọc `MaxHeapSize` hiệu dụng.
-3. Đọc `InitialHeapSize` hoặc thông tin heap init.
-4. Nếu heap được chọn tự động, xem `MaxRAMPercentage`/`InitialRAMPercentage` và `UseContainerSupport` khi có.
-5. Kiểm tra container memory limit và active processor count.
-6. Đo RSS/container working set dưới workload thực.
+1. Check on the live JVM whether `-Xmx` was supplied explicitly.
+2. Read effective `MaxHeapSize`.
+3. Read `InitialHeapSize` or initial heap info.
+4. If heap is auto-sized, inspect `MaxRAMPercentage`/`InitialRAMPercentage` and `UseContainerSupport` if present.
+5. Verify container memory limits and active processor count.
+6. Measure RSS/container working set under real workload.
 
-Ví dụ:
+Example:
 
 ~~~text
 Kubernetes memory limit: 4096 MiB
@@ -594,7 +594,7 @@ Observed:
   MaxHeapSize roughly 2 GiB
 ~~~
 
-Nếu lại thấy:
+If instead you see:
 
 ~~~text
 Desired:
@@ -605,13 +605,13 @@ Observed:
   MaxHeapSize roughly 3 GiB
 ~~~
 
-Đó không phải lỗi bắt buộc: explicit `-Xmx` có thể đã quyết định giới hạn heap. Một flag phần trăm có mặt không đủ để chứng minh nó được dùng để tính heap.
+That is not a bug: explicit `-Xmx` governed the heap cap. Seeing a percentage flag on the command line does not prove it actually computed the heap size.
 
-Các tỷ lệ heap cần được điều chỉnh theo native memory, workload và SLO; đừng đặt 100% Pod memory cho Java heap. Với Java có container support, CPU limit và `ActiveProcessorCount` cũng có thể ảnh hưởng số GC/compile threads, vì thế cần kiểm tra CPU cùng memory khi thay Pod resources.
+Tune heap ratios around native memory, workload, and SLOs; never assign 100% of Pod memory to Java heap. With container support, CPU limits and `ActiveProcessorCount` also influence GC/compiler thread counts, so inspect CPU and memory together when resizing Pods.
 
-## 21. Metaspace và classloader khi triển khai WAR
+## 21. Metaspace and Classloaders in WAR Deployments
 
-Tomcat chứa nhiều classloader:
+Tomcat manages multiple classloaders:
 
 ~~~text
 Common classloader
@@ -626,69 +626,69 @@ Redeploy:
 Webapp classloader: orders v2
 ~~~
 
-Metaspace lưu metadata class. Khi một WAR bị redeploy, classloader cũ lý tưởng có thể được GC nếu không còn tham chiếu. Nhưng thread không dừng, static registry, JDBC driver, ThreadLocal, timer hoặc listener không được dọn có thể giữ classloader cũ, khiến metaspace tăng dần.
+Metaspace holds class metadata. On WAR redeploy, the old classloader becomes eligible for GC once unreferenced. Unstopped threads, static registries, JDBC drivers, `ThreadLocal`s, timers, or listeners can pin old classloaders, causing Metaspace to climb.
 
-Một số flags liên quan:
+Relevant flags:
 
-- `MetaspaceSize`: ngưỡng kích hoạt một số GC behavior liên quan metadata, **không phải hard max metaspace**.
-- `MaxMetaspaceSize`: giới hạn tối đa metaspace nếu được cấu hình theo JVM.
-- `CompressedClassSpaceSize`: giới hạn/vùng liên quan class metadata khi compressed class pointers được dùng.
+- `MetaspaceSize`: threshold triggering certain metadata GC cycles, **not a hard Metaspace ceiling**.
+- `MaxMetaspaceSize`: hard upper limit on Metaspace when configured.
+- `CompressedClassSpaceSize`: limit/region for compressed class pointers metadata when enabled.
 
-Nếu đặt `MaxMetaspaceSize` quá thấp, có thể nhận `OutOfMemoryError: Metaspace` dù heap còn nhiều chỗ. Nếu không đặt, metaspace vẫn chịu memory availability của process/container.
+Setting `MaxMetaspaceSize` too low triggers `OutOfMemoryError: Metaspace` despite free heap. Leaving it unset still leaves Metaspace bound by process/container memory.
 
-Để chẩn đoán, xem classloader metrics, số classes loaded/unloaded, metaspace usage, Tomcat logs và NMT (nếu được bật từ startup). Không vội tăng `-Xmx` để chữa một memory leak nằm ở classloader/metaspace.
+To diagnose, check classloader metrics, loaded/unloaded class counts, Metaspace usage, Tomcat logs, and NMT (if enabled at startup). Never blindly raise `-Xmx` to cure a classloader/Metaspace leak.
 
-## 22. Direct buffers và native memory của NIO/TLS
+## 22. Direct Buffers and NIO/TLS Native Memory
 
-Tomcat sử dụng NIO connectors, có thể dùng direct buffers và các cấu trúc native cho socket/TLS/transport. JDBC driver, HTTP client và thư viện ngoài cũng có thể phân bổ bộ nhớ không thuộc Java heap.
+Tomcat uses NIO Connectors that may allocate direct buffers and native socket/TLS/transport structures. JDBC drivers, HTTP clients, and external libraries also allocate outside the Java heap.
 
-Một số JVM có flag `MaxDirectMemorySize`, nhưng cách tính default và enforcement có thể phụ thuộc JDK/implementation. Không mặc định direct memory budget bằng một con số cố định chỉ từ `-Xmx`.
+Some JVMs accept `MaxDirectMemorySize`, though defaults and enforcement vary by JDK/implementation. Never assume a fixed direct memory budget solely from `-Xmx`.
 
-Dấu hiệu cần theo dõi:
+Signals to watch:
 
-- RSS hoặc cgroup memory tăng nhưng heap used ổn định.
-- NIO/direct buffer metrics tăng theo connection/throughput.
-- WebSocket/keep-alive/TLS connections tăng.
-- Native memory allocation tăng hoặc direct buffer OOM.
-- Worker threads và thread stacks lớn.
-- JVM/GC/native structures khác với dự kiến.
+- RSS or cgroup memory grows while heap used stays flat.
+- NIO/direct buffer metrics rise with connections/throughput.
+- WebSocket/keep-alive/TLS connections increase.
+- Native allocations climb or direct buffer OOMs occur.
+- Large worker thread counts and stacks.
+- Unexpected JVM/GC/native structures.
 
-Nếu RSS tăng mà heap metrics bình thường, đừng kết luận “heap leak”. Điều tra native allocations, direct buffers, file mappings và memory-accounting đúng phạm vi.
+If RSS climbs while heap metrics stay normal, never call it a "heap leak." Investigate native allocations, direct buffers, file mappings, and scope-accurate memory accounting.
 
-NMT có thể giúp nhìn một phần native memory của JVM, nhưng nó không thể giải thích chính xác **mọi byte RSS hoặc mọi allocation của mọi native library**.
+NMT illuminates part of JVM native memory, yet cannot explain **every byte of RSS or every allocation from external native libraries**.
 
-## 23. Thread stacks và Xss: tăng threads có chi phí RAM
+## 23. Thread Stacks and `-Xss`: More Threads Cost RAM
 
-Mỗi Java platform thread thường có native stack và metadata. Khi tăng `maxThreads` từ 200 lên 800, memory footprint có thể tăng dù heap max giữ nguyên.
+Every Java platform thread consumes a native stack and metadata. Raising `maxThreads` from 200 to 800 raises memory footprint even with unchanged max heap.
 
-`-Xss` quy định kích thước stack theo cơ chế JVM:
+`-Xss` configures stack size per JVM mechanics:
 
 ~~~text
 -Xss1m
 ~~~
 
-Đây chỉ là ví dụ. Stack size thích hợp tùy JDK, OS, call depth, thư viện và loại thread. Đặt quá thấp có thể làm `StackOverflowError`; đặt quá cao tăng native memory pressure khi có nhiều threads.
+Illustrative only. Ideal stack size depends on JDK, OS, call depth, libraries, and thread type. Too small triggers `StackOverflowError`; too large inflates native memory pressure at high thread counts.
 
-Cần cân nhắc:
+Account for:
 
 - Tomcat Connector/Executor worker threads.
 - JDBC/HTTP client/background workers.
 - Scheduler threads.
 - GC/JIT/compiler threads.
-- Native threads do libraries tạo.
-- Virtual threads nếu ứng dụng/JDK hỗ trợ: mô hình stack/cost khác platform threads, nhưng không loại bỏ mọi giới hạn concurrency.
+- Library-created native threads.
+- Virtual threads if supported by app/JDK: stack/cost model differs from platform threads, yet concurrency limits still apply.
 
-Đừng lấy phép tính `number_of_threads × Xss` như một mô hình hoàn chỉnh về process RSS, nhưng dùng nó để nhận ra native memory không miễn phí khi tăng thread count.
+Do not treat `number_of_threads × Xss` as a complete RSS formula, yet use it as a reminder that thread counts are never free in native memory.
 
-## 24. Xác minh GC collector thực tế
+## 24. Verifying the Active GC Collector
 
-Một cấu hình có thể yêu cầu:
+A configuration might request:
 
 ~~~text
 -XX:+UseG1GC
 ~~~
 
-hoặc một collector khác tùy JDK được hỗ trợ. Thay vì chỉ đọc flag mong muốn, kiểm tra:
+or another JDK-supported collector. Instead of reading only desired flags, inspect:
 
 ~~~bash
 jcmd 12345 VM.flags
@@ -696,123 +696,123 @@ jcmd 12345 VM.flags -all
 jcmd 12345 GC.heap_info
 ~~~
 
-Các flags như `UseG1GC`, `UseZGC`, `UseParallelGC`, `UseSerialGC` hoặc collector được chọn theo version cho biết hướng xác minh. Một số collector cũ đã bị loại bỏ hoặc thay đổi tên/behavior giữa các JDK.
+Flags like `UseG1GC`, `UseZGC`, `UseParallelGC`, `UseSerialGC`, or version-specific collector flags confirm what is active. Older collectors have been removed or renamed across JDK releases.
 
-Lưu ý:
+Notes:
 
-- Nếu không chọn collector, HotSpot có thể chọn theo ergonomic policy.
-- `PrintFlagsFinal` trên JVM mới có thể khác collector của process Tomcat.
-- Một JVM khởi động lỗi vì cờ GC không hỗ trợ sẽ không có live process tương ứng để đọc.
-- GC collector hiệu dụng cần được xem cùng GC logs, pauses và live metrics; chỉ thấy flag đúng không đủ kết luận GC tuning tốt.
-- Khi tăng Pod CPU quota hoặc heap, ergonomic GC threads/behavior có thể thay đổi.
+- Without an explicit collector flag, HotSpot picks ergonomically.
+- `PrintFlagsFinal` on a fresh JVM may differ from Tomcat's live collector.
+- A JVM failing startup due to an unsupported GC flag leaves no live process to inspect.
+- Verify the active collector alongside GC logs, pauses, and live metrics; flag presence alone does not guarantee good GC tuning.
+- Changing Pod CPU quotas or heap sizes can alter ergonomic GC threads/behavior.
 
-Không chuyển `UseG1GC` sang `UseZGC` chỉ vì đọc thấy collector mới; cần benchmark latency, throughput, native memory và compatibility trên chính workload.
+Never switch `UseG1GC` to `UseZGC` solely from reading about a newer collector; benchmark latency, throughput, native memory, and compatibility on your real workload.
 
-## 25. GC logging: chứng minh JVM có sinh dữ liệu theo cấu hình
+## 25. GC Logging: Proving the JVM Writes Data as Configured
 
-Trên JDK 9+ với Unified Logging, một ví dụ:
+On JDK 9+ with Unified Logging, an example:
 
 ~~~text
 -Xlog:gc*,safepoint:file=/var/log/tomcat/gc.log:time,uptime,level,tags:filecount=5,filesize=20m
 ~~~
 
-Đoạn này chỉ minh họa cú pháp cho HotSpot hỗ trợ Unified Logging; cần xác minh phiên bản, quyền thư mục và rotation policy.
+This illustrates syntax for HotSpot supporting Unified Logging; verify version, directory permissions, and rotation policies.
 
-Sau rollout:
+Post-rollout checks:
 
-1. Kiểm tra PID và effective JVM command line để xác nhận `-Xlog` đã được nạp.
-2. Xác nhận file log được tạo đúng `CATALINA_BASE`/volume mong muốn, không phải path khác.
-3. Kiểm tra timestamp và dữ liệu GC mới xuất hiện, không nhầm log cũ từ PID trước.
-4. Theo dõi GC pause, heap occupancy, allocation và full GC khi có.
-5. Bảo vệ log, dung lượng disk và rotation; GC logs có thể tiết lộ topology/memory behavior.
+1. Verify PID and effective JVM command line confirm `-Xlog` is loaded.
+2. Confirm log files appear under the intended `CATALINA_BASE`/volume, not elsewhere.
+3. Verify fresh timestamps and new GC entries appear rather than stale logs from an old PID.
+4. Monitor GC pauses, heap occupancy, allocations, and any Full GCs.
+5. Protect logs, disk quotas, and rotation; GC logs expose topology/memory behavior.
 
-Trên Java 8, GC logging thường dùng một bộ `-XX:+PrintGC...` flags và cách rotation khác; không copy nguyên `-Xlog` từ Java 17 sang Java 8.
+Java 8 uses `-XX:+PrintGC...` flags and separate rotation flags; never copy Java 17 `-Xlog` syntax onto Java 8.
 
-Đừng để log file chồng nhau giữa nhiều Tomcat instances, vì một instance có thể truncate/ghi chồng dữ liệu của instance khác. Cần naming/path riêng theo service hoặc instance.
+Never let multiple Tomcat instances share the same GC log file path, as one instance will truncate/overwrite another's data. Give each service/instance its own path/filename.
 
-## 26. Native Memory Tracking: phải bật từ lúc khởi động
+## 26. Native Memory Tracking: Must Be Enabled at Startup
 
-HotSpot **Native Memory Tracking (NMT)** có thể hỗ trợ phân loại một số native memory do JVM quản lý. NMT thường được kích hoạt bằng startup flag:
+HotSpot **Native Memory Tracking (NMT)** categorizes JVM-managed native memory. NMT normally requires a startup flag:
 
 ~~~text
 -XX:NativeMemoryTracking=summary
 ~~~
 
-hoặc chế độ chi tiết hơn khi cần và đã cân nhắc overhead:
+or detailed mode when justified after weighing overhead:
 
 ~~~text
 -XX:NativeMemoryTracking=detail
 ~~~
 
-Sau khi JVM chạy với NMT:
+Once running with NMT:
 
 ~~~bash
 jcmd 12345 VM.native_memory summary scale=MB
 ~~~
 
-Có thể đặt baseline, rồi xem chênh lệch trong cùng một process:
+Set a baseline and track deltas within the same process:
 
 ~~~bash
 jcmd 12345 VM.native_memory baseline
 jcmd 12345 VM.native_memory summary.diff scale=MB
 ~~~
 
-**Điểm cốt lõi:** Không thể kỳ vọng bật NMT từ một lệnh `jcmd` vào một JVM được khởi động với NMT off rồi lấy được toàn bộ lịch sử allocation. Nếu chưa bật đúng startup option, phải lên kế hoạch restart/rollout để có NMT theo chính sách.
+**Core rule:** do not expect a single `jcmd` call to enable NMT on a JVM started with NMT off and recover full allocation history. Plan a restart/rollout with the startup flag per policy.
 
-NMT có chi phí theo dõi và giới hạn phạm vi; không nên bật `detail` liên tục trên mọi node nếu chưa đo overhead. Các vùng native do thư viện bên ngoài phân bổ không phải lúc nào cũng được phân loại đầy đủ; NMT committed/reserved cũng không thể so sánh trực tiếp như RSS.
+NMT carries tracking overhead and scope limits; avoid leaving `detail` enabled everywhere without measuring overhead. External native libraries are not always fully tracked; NMT committed/reserved also cannot be equated directly to RSS.
 
-Khi thấy NMT output hợp lý mà container vẫn bị OOM, tiếp tục kiểm tra cgroup accounting, RSS, page cache, memory-mapped files và các process khác trong phạm vi limit.
+If NMT looks normal while containers still OOM, inspect cgroup accounting, RSS, page cache, memory-mapped files, and co-located processes sharing the limit.
 
-## 27. JVM OutOfMemoryError khác kernel OOM kill
+## 27. JVM `OutOfMemoryError` vs Kernel OOM Kill
 
-Cần phân biệt hai loại sự cố hay bị gộp chung thành “Tomcat hết RAM”:
+Distinguish two failure classes often lumped as "Tomcat ran out of RAM":
 
-| Tình huống | Nơi phát hiện | Dấu hiệu |
+| Situation | Where detected | Symptoms |
 |---|---|---|
-| `java.lang.OutOfMemoryError: Java heap space` | JVM | Không cấp phát được Java object trên heap |
-| `OutOfMemoryError: Metaspace` | JVM | Không cấp phát được class metadata theo giới hạn |
-| `OutOfMemoryError: Direct buffer memory` | Java/NIO | Không đáp ứng được yêu cầu direct buffer theo giới hạn/cơ chế |
-| `unable to create native thread` | JVM/OS | Không tạo được native thread do memory, process/thread limit hoặc tài nguyên |
-| Container OOMKilled | Kernel/cgroup/orchestrator | Process bị kill khi vượt memory limit theo cơ chế OS |
-| Host OOM killer | Kernel | OS giết một process để giải phóng memory ở mức host |
+| `java.lang.OutOfMemoryError: Java heap space` | JVM | Cannot allocate Java objects on heap |
+| `OutOfMemoryError: Metaspace` | JVM | Cannot allocate class metadata within cap |
+| `OutOfMemoryError: Direct buffer memory` | Java/NIO | Direct buffer request exceeds cap/mechanism |
+| `unable to create native thread` | JVM/OS | Cannot create native thread due to memory, process/thread limits, or resources |
+| Container `OOMKilled` | Kernel/cgroup/orchestrator | Process killed for exceeding OS-enforced memory limit |
+| Host OOM killer | Kernel | OS kills a process to free host-wide memory |
 
-Với Kubernetes, có thể kiểm tra trạng thái container sau khi bị kill:
+In Kubernetes, inspect container state after termination:
 
 ~~~bash
 kubectl describe pod -n staging orders-example-pod
 kubectl get pod -n staging orders-example-pod
 ~~~
 
-Trường `Last State` có thể báo `OOMKilled` cùng exit code phổ biến 137, nhưng **exit code 137 không phải bằng chứng duy nhất**: SIGKILL có thể phát sinh do nhiều nguyên nhân. Cần xem reason/event/cgroup/host logs và timeline.
+`Last State` may report `OOMKilled` with exit code `137`, yet **exit code 137 is not sole proof**: SIGKILL comes from multiple sources. Check reasons, events, cgroup/host logs, and timelines.
 
-Ngược lại, JVM ném `OutOfMemoryError` **không nhất thiết** bị kernel OOM kill ngay. Ứng dụng có thể rơi vào trạng thái lỗi, hoặc tiến trình có thể kết thúc tùy JVM flags và cách lỗi được xử lý.
+Conversely, a JVM throwing `OutOfMemoryError` **does not necessarily** get kernel OOM killed immediately. The app may stay degraded, or exit per JVM flags and exception handling.
 
-Đừng chỉ tăng `-Xmx` để chữa OOMKilled nếu chính heap đã chiếm gần toàn bộ container limit; có thể làm sự cố xảy ra sớm hơn do native memory không còn headroom.
+Never raise `-Xmx` blindly for `OOMKilled` if heap already eats nearly the entire container limit; starving native headroom can trigger kills even earlier.
 
-## 28. Heap dump khi OOM: hữu ích nhưng nhạy cảm
+## 28. Heap Dumps on OOM: Useful Yet Sensitive
 
-Một số tùy chọn HotSpot thường dùng trong quy trình chẩn đoán:
+Common HotSpot diagnostic flags:
 
 ~~~text
 -XX:+HeapDumpOnOutOfMemoryError
 -XX:HeapDumpPath=/var/lib/tomcat/diagnostics
 ~~~
 
-Heap dump có thể giúp xác định đối tượng chiếm bộ nhớ, reference chains và dấu hiệu leak. Tuy nhiên:
+Heap dumps help identify memory hogs, reference chains, and leak patterns. However:
 
-- Dump có thể rất lớn, cần dung lượng disk/PVC đủ và file permissions an toàn.
-- Dump thường chứa object/session/token/PII/credential trong heap. **Đây là artifact cực kỳ nhạy cảm.**
-- JVM có thể không có đủ thời gian hoặc tài nguyên để ghi dump khi bị **kernel OOM kill**.
-- Một số trường hợp OutOfMemoryError xảy ra ở vùng native hoặc metaspace mà heap dump không giải thích toàn bộ nguyên nhân.
-- Cấu hình chỉ có tác dụng nếu đã áp dụng vào đúng JVM trước thời điểm sự cố.
+- Dumps can be huge, requiring adequate disk/PVC space and strict file permissions.
+- Dumps often hold objects/sessions/tokens/PII/credentials. **Treat them as highly sensitive artifacts.**
+- The JVM may lack time or resources to write a dump during a **kernel OOM kill**.
+- Off-heap or Metaspace OOMEs may not be fully explained by a heap dump.
+- Flags take effect only if loaded into the right JVM prior to the incident.
 
-Không thiết lập heap dump path trong thư mục Tomcat webapps, không publish lên URL công khai và không tải lên ticket không được phép. Có chính sách retention, redaction, encryption và quyền truy cập phù hợp.
+Never set dump paths inside Tomcat `webapps`, expose them on public URLs, or attach them to unauthorized tickets. Enforce retention, redaction, encryption, and access controls.
 
-Các thao tác như `jcmd PID GC.heap_dump` có thể gây pause/IO pressure và lộ dữ liệu. Chỉ chạy trong quy trình incident đã được phê duyệt, có đánh giá rủi ro; không dùng nó như một health check định kỳ.
+Commands like `jcmd PID GC.heap_dump` cause pauses/I/O pressure and sensitive data risks. Run only under approved incident procedures after risk assessment, never as a periodic health check.
 
-## 29. Kiểm tra flags chẩn đoán có thực sự bật
+## 29. Confirming Diagnostic Flags Are Truly Active
 
-Ví dụ cấu hình dự kiến:
+Intended configuration:
 
 ~~~text
 -Xms512m
@@ -823,9 +823,9 @@ Ví dụ cấu hình dự kiến:
 -Xlog:gc*:file=/var/log/tomcat/gc.log:time,uptime,level,tags
 ~~~
 
-Trước hết đối chiếu Java version: `-Xlog` ở ví dụ áp dụng với các JDK hỗ trợ Unified Logging; không copy vào JDK 8.
+First check Java version: `-Xlog` applies to JDKs with Unified Logging; never copy it onto JDK 8.
 
-Kiểm tra:
+Verify:
 
 ~~~bash
 jcmd 12345 VM.command_line
@@ -834,32 +834,32 @@ jcmd 12345 VM.flags -all
 jcmd 12345 VM.native_memory summary scale=MB
 ~~~
 
-Sau đó kiểm tra **hệ quả quan sát**:
+Then verify **observable side effects**:
 
-- GC logs có timestamp mới và đúng instance.
-- NMT trả dữ liệu chứ không báo tracking disabled.
-- Heap dump path tồn tại và có quyền/không nằm ở vị trí công khai.
-- MBean/JMX heap max khớp `MaxHeapSize`.
-- PID vẫn đang chạy bằng JDK/Tomcat version được phê duyệt.
+- GC log contains fresh timestamps from the right instance.
+- NMT returns real data rather than reporting tracking disabled.
+- Heap dump path exists, is writable, and sits outside public paths.
+- MBean/JMX max heap matches `MaxHeapSize`.
+- PID runs the approved JDK/Tomcat version.
 
-Không chủ động tạo OOM trên production chỉ để xác minh heap dump flag. Có thể kiểm thử trong lab với giới hạn tài nguyên và dữ liệu giả, sau đó xác nhận runbook hoạt động.
+Never induce a real OOM in production just to test heap-dump flags. Test inside resource-capped labs with dummy data, then verify runbook readiness.
 
-## 30. System properties (-D) khác môi trường OS và Tomcat Context
+## 30. System Properties (`-D`) vs OS Env Vars vs Tomcat Context Params
 
-Java system property:
+A Java system property:
 
 ~~~text
 -Dapp.environment=production
 -Dfile.encoding=UTF-8
 ~~~
 
-khác với environment variable:
+differs from an OS environment variable:
 
 ~~~text
 APP_ENVIRONMENT=production
 ~~~
 
-và khác với Context parameter:
+and differs from a Context parameter:
 
 ~~~xml
 <Context>
@@ -869,51 +869,51 @@ và khác với Context parameter:
 </Context>
 ~~~
 
-Các nguồn có đường truy cập và vòng đời riêng. Một Java system property có thể được đọc qua `System.getProperty(...)`; env var qua `System.getenv(...)`; Context parameter qua cơ chế Servlet/Context.
+Each source has its own lookup API and lifecycle. System properties use `System.getProperty(...)`; env vars use `System.getenv(...)`; Context parameters use Servlet/Context APIs.
 
-Để kiểm tra system property từ process có thể dùng:
+To inspect live system properties:
 
 ~~~bash
 jcmd 12345 VM.system_properties
 ~~~
 
-**Cảnh báo:** lệnh này có thể in credential, truststore password, API key hoặc đường dẫn nội bộ. Không đưa output nguyên vẹn vào log/ticket/public chat. Nếu chỉ cần xác minh một property không nhạy cảm, dùng kênh nội bộ có lọc và quyền phù hợp, hoặc một diagnostic endpoint được bảo vệ trả chính xác một giá trị đã được phê duyệt.
+**Warning:** this can print credentials, truststore passwords, API keys, or internal paths. Never paste raw output into logs/tickets/public chats. If verifying one non-sensitive property, filter through secure internal channels or an authorized diagnostic endpoint returning only approved values.
 
-Đừng giả định đổi environment variable trong shell **sau khi process đã chạy** sẽ thay `System.getProperty` hoặc các biến môi trường mà JVM đã nạp khi khởi động.
+Never assume changing an environment variable in your shell **after the process started** alters `System.getProperty` or the environment captured by the JVM at launch.
 
-## 31. Dynamic flags: có thể thay đổi một số giá trị, nhưng không phải tất cả
+## 31. Dynamic Flags: Some Can Change Live, Most Cannot
 
-Một số HotSpot VM options có thể được đánh dấu manageable/writeable trong công cụ chẩn đoán. Tuy nhiên:
+A few HotSpot VM options are marked manageable/writable in diagnostic tools. However:
 
-- Nhiều tùy chọn quan trọng như `-Xmx`, `-Xms`, collector choice và NativeMemoryTracking mode là **startup-time configuration** trong ngữ cảnh thông thường.
-- Thay file `setenv.sh` không làm JVM đang chạy tự đổi heap.
-- Một số flag quản lý có thể đổi qua HotSpotDiagnosticMXBean, nhưng phải kiểm tra hỗ trợ và quyền theo phiên bản.
-- Chỉnh option live không thay thế việc sửa desired configuration; khi restart nó có thể trở lại giá trị cũ.
+- Core settings like `-Xmx`, `-Xms`, collector choice, and `NativeMemoryTracking` mode are normally **startup-time configurations**.
+- Editing `setenv.sh` does not change a running JVM's heap.
+- Writable flags can be toggled via `HotSpotDiagnosticMXBean`, subject to version support and permissions.
+- Live runtime tweaks never update desired persistent config; restarts revert them.
 
-Nếu phát hiện config drift, quy trình đáng tin cậy là sửa nguồn cấu hình có thẩm quyền, triển khai lại theo canary/rolling, xác minh PID mới và lưu kết quả.
+When spotting config drift, the reliable fix is updating the authoritative config source, rolling out via canary/rolling restart, verifying the new PID, and recording results.
 
-Không chạy thử `jcmd` để thay đổi flags trên production chỉ vì muốn hiểu cú pháp. Trong bài này ưu tiên **diagnostic commands đọc-only**.
+Never experiment with modifying flags live on production via `jcmd` just to test syntax. Stick to **read-only diagnostic commands** in verification workflows.
 
-## 32. Trường hợp jcmd không attach được
+## 32. When `jcmd` Fails to Attach
 
-Các lỗi thường gặp:
+Common errors:
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible causes | Remediation |
 |---|---|---|
-| `jcmd: command not found` | Image chỉ có JRE hoặc không có JDK tools | Dùng image/debug tooling phù hợp theo policy |
-| Không thấy PID | Khác namespace, user, JVM không hỗ trợ listing | Xác định PID thực và quyền attach |
-| Attach permission denied | User khác hoặc policy/hardening hạn chế | Dùng đúng UID và quyền được phép; không mở rộng quyền tùy tiện |
-| Attach bị tắt | JVM có option/policy tắt attach mechanism | Dùng JMX/MXBeans/metrics đã chuẩn bị, rollout kế hoạch diagnostics |
-| PID đúng nhưng VM.command_line thất bại | JVM/tool version hoặc socket attach bị lỗi | Kiểm tra JDK compatibility, filesystem, security context |
-| Process đã restart trong khi đo | PID cũ không còn, metrics bị reset | Lấy PID mới và đối chiếu deployment timestamp |
+| `jcmd: command not found` | Image contains only JRE or lacks JDK tools | Use approved debug image/tooling per policy |
+| PID not visible | Different namespace, user, or listing unsupported | Verify real PID and attach permissions |
+| Attach permission denied | Different user or hardening restriction | Use matching UID and authorized permissions; don't broaden privileges casually |
+| Attach disabled | JVM runs `-XX:+DisableAttachMechanism` or hardening | Rely on prepared JMX/MXBeans/metrics; plan diagnostics in rollout |
+| Right PID yet `VM.command_line` fails | JDK/tool mismatch or broken attach socket | Check JDK compatibility, `/tmp`/filesystem, security context |
+| Process restarted mid-check | Old PID gone, metrics reset | Grab new PID and align with deploy timestamps |
 
-Một số JVM có `-XX:+DisableAttachMechanism`. Nếu flag này được dùng như hardening, không nên gỡ trên production chỉ để lấy `jcmd`. Có thể chuẩn bị một endpoint/agent giám sát nội bộ được bảo vệ hoặc thu thập dữ liệu cần thiết qua JMX/MXBeans ngay từ đầu.
+Some hardened JVMs set `-XX:+DisableAttachMechanism`. Never strip hardening in production merely to run `jcmd`. Pre-build secured internal monitoring endpoints or JMX/MXBean pipelines up front.
 
-Nếu chính sách cấm attach, báo rằng **chưa thể chứng minh live effective flags bằng jcmd** và dùng phương pháp được phép khác; không đánh dấu PASS dựa vào mong muốn cấu hình.
+If policy prohibits attach, report **`jcmd` live verification blocked** and use approved alternatives; never mark PASS from desired config files alone.
 
-## 33. Sai lệch thường gặp giữa Java home ở shell và trong service
+## 33. Common Mismatch Between Shell `JAVA_HOME` and Service Java
 
-Một ví dụ:
+Example:
 
 ~~~text
 Interactive shell:
@@ -925,107 +925,107 @@ Systemd Tomcat service:
   Live JVM -> 17
 ~~~
 
-Điều này có thể ảnh hưởng:
+This impacts:
 
-- GC defaults/collectors và các flags hỗ trợ.
-- Container-aware ergonomics và memory limit detection.
+- Default/supported GC collectors and flags.
+- Container-aware ergonomics and memory-limit detection.
 - Metaspace/NMT/GC logging syntax.
-- TLS/ALPN và native libraries.
+- TLS/ALPN and native libraries.
 - Servlet framework/library compatibility.
-- Hiệu năng JIT, GC pause và footprint.
+- JIT performance, GC pauses, and footprint.
 
-Không so sánh `PrintFlagsFinal` từ JDK 21 ở terminal với Tomcat Java 17 rồi kết luận JVM không tôn trọng flag. Hãy truy đúng executable qua PID và lấy `RuntimeMXBean`/`VM.command_line` của tiến trình.
+Never compare `PrintFlagsFinal` from terminal JDK 21 against Java 17 Tomcat and claim the JVM ignored flags. Trace the exact binary from the live PID and read `RuntimeMXBean`/`VM.command_line`.
 
-Khi nâng Tomcat hoặc Java, phải đo cả **runtime version đang có hiệu lực** trên từng node, không chỉ version trong Dockerfile/Git.
+When upgrading Tomcat or Java, verify the **effective runtime version** on every node, not just Dockerfiles or Git manifests.
 
-## 34. Phát hiện drift giữa các replica Tomcat
+## 34. Detecting Config Drift Across Tomcat Replicas
 
-Một cluster có thể cùng dùng image tag nhưng chạy các revision hoặc resource limits khác nhau:
+A cluster sharing one image tag can still run mismatched revisions or resource limits:
 
-| Node | Desired heap | Effective heap | JDK | Trạng thái |
+| Node | Desired heap | Effective heap | JDK | Status |
 |---|---|---|---|---|
-| A | 2 GiB | 2 GiB | 17 | Khớp |
-| B | 2 GiB | 1 GiB | 17 | Lệch |
-| C | 2 GiB | 2 GiB | 21 | JDK khác |
-| D | 2 GiB | 2 GiB | 17 | Khớp |
+| A | 2 GiB | 2 GiB | 17 | Match |
+| B | 2 GiB | 1 GiB | 17 | Drift |
+| C | 2 GiB | 2 GiB | 21 | JDK mismatch |
+| D | 2 GiB | 2 GiB | 17 | Match |
 
-Bảng là dữ liệu giả. Một node lệch có thể gây GC thường xuyên, latency p99 cao hoặc OOM dù các node khác khỏe. Load balancer có thể vô tình dồn traffic vào node có cấu hình khác.
+Simulated table. One drifted node suffers frequent GCs, high p99 latency, or OOMs while siblings stay healthy. Load balancers might even route skewed traffic onto the misconfigured node.
 
-Thu thập metadata an toàn:
+Safely collect metadata:
 
-- Service/instance ID và deployment revision.
+- Service/instance ID and deployment revision.
 - Java vendor/version; Tomcat version.
-- MaxHeapSize, InitialHeapSize, collector hiệu dụng.
+- `MaxHeapSize`, `InitialHeapSize`, effective collector.
 - Container memory/CPU limits.
-- Process start time và PID.
-- Flag NMT/GC logging cần thiết; không ghi toàn bộ JVM args nếu có secret.
+- Process start time and PID.
+- Essential NMT/GC logging presence; omit full JVM args if secrets exist.
 
-Những nhãn này nên có cardinality thấp/kiểm soát. Khi có nhiều replicas, có thể tự động kiểm tra drift trong bước rollout thay vì phát hiện sau sự cố.
+Keep labels low-cardinality/controlled. Automate drift checks during rollout rather than discovering them post-incident.
 
-## 35. Một quy trình kiểm chứng sau deploy theo từng tầng
+## 35. Layered Post-Deploy Verification Workflow
 
 ~~~text
-1. Desired config được phê duyệt
+1. Desired config approved
        |
-2. Deployment/Service tạo process mới
+2. Deployment/Service starts new process
        |
-3. Xác nhận đúng Pod/instance và PID
+3. Confirm exact Pod/instance and PID
        |
-4. Xác nhận Java executable/version
+4. Confirm Java executable/version
        |
-5. Đọc live VM.command_line / effective VM.flags
+5. Read live VM.command_line / effective VM.flags
        |
-6. Đo heap/GC/native/container metrics
+6. Measure heap/GC/native/container metrics
        |
-7. Kiểm tra readiness và workload smoke test
+7. Verify readiness and workload smoke tests
        |
-8. So với policy và ghi kết quả PASS/FAIL
+8. Compare against policy and record PASS/FAIL
 ~~~
 
-Các câu hỏi kiểm chứng:
+Verification questions:
 
-1. PID nào đang nhận request từ backend pool?
-2. Process đó khởi động lúc nào và từ revision nào?
-3. Flag mong muốn đã được truyền vào chưa?
-4. `MaxHeapSize`/`InitialHeapSize`/collector có đúng không?
-5. Container memory/CPU limits có phù hợp?
-6. Native memory/headroom có đủ cho peak workload?
-7. GC logs, NMT hoặc diagnostics có thực sự hoạt động nếu được yêu cầu?
-8. Cấu hình trên **mọi replica đang phục vụ traffic** có khớp hay không?
+1. Which PID serves traffic from the backend pool?
+2. When did that process start and from which revision?
+3. Were the desired flags passed in?
+4. Do `MaxHeapSize`/`InitialHeapSize`/collector match expectations?
+5. Are container memory/CPU limits appropriate?
+6. Is native memory/headroom sufficient for peak workload?
+7. Are GC logs, NMT, or diagnostics actually active if required?
+8. Do **all traffic-serving replicas** match?
 
-Nếu một bước FAIL, ghi sự khác biệt và xử lý ở nguồn cấu hình. Không đánh dấu rollout thành công chỉ vì HTTP health endpoint trả 200.
+If any step FAILS, record the mismatch and fix it at the config source. Never declare a rollout successful solely because an HTTP health endpoint returns 200.
 
-## 36. Mẫu bảng kiểm trước/sau khi thay JVM flags
+## 36. Before/After Checklist Template for JVM Flag Changes
 
-| Hạng mục | Desired | Observed live | Kết luận |
+| Item | Desired | Observed live | Result |
 |---|---|---|---|
-| Instance/PID | Orders staging | PID và startup time thực | PASS/FAIL |
-| Java version | JDK được phê duyệt | VM name/version + binary | PASS/FAIL |
-| Xms | 512 MiB | InitialHeapSize/heap init | PASS/FAIL |
-| Xmx | 2048 MiB | MaxHeapSize (bytes) | PASS/FAIL |
+| Instance/PID | Orders staging | Actual PID and startup time | PASS/FAIL |
+| Java version | Approved JDK | VM name/version + binary | PASS/FAIL |
+| `Xms` | 512 MiB | `InitialHeapSize`/heap init | PASS/FAIL |
+| `Xmx` | 2048 MiB | `MaxHeapSize` (bytes) | PASS/FAIL |
 | Collector | G1 | Effective GC flag / heap info | PASS/FAIL |
 | Container memory limit | 3 GiB | Cgroup/Pod limit | PASS/FAIL |
-| GC log | Bật, đường dẫn riêng | Có file và entry mới | PASS/FAIL |
-| NMT | summary | VM.native_memory trả dữ liệu | PASS/FAIL |
-| MaxMetaspaceSize | Theo policy | VM.flags -all khi có | PASS/FAIL |
-| RSS/headroom | Dưới budget peak | Process/cgroup metrics | PASS/FAIL |
-| Readiness và smoke test | Đạt SLO tối thiểu | Probe và request nghiệp vụ | PASS/FAIL |
+| GC log | Enabled, dedicated path | File exists with fresh entries | PASS/FAIL |
+| NMT | `summary` | `VM.native_memory` returns data | PASS/FAIL |
+| `MaxMetaspaceSize` | Per policy | `VM.flags -all` where present | PASS/FAIL |
+| RSS/headroom | Under peak budget | Process/cgroup metrics | PASS/FAIL |
+| Readiness & smoke test | Meets minimum SLO | Probes and business requests | PASS/FAIL |
 
-Không dùng cột “PASS” chỉ vì đúng tên file. Bằng chứng phải gắn với **live process** và thời điểm sau restart/rollout. Nếu không đủ quyền xác minh, ghi `UNKNOWN` hoặc `BLOCKED` thay vì tự suy đoán.
+Never mark PASS just because a filename looks right. Tie evidence to the **live process** post-restart/rollout. If permissions block verification, record `UNKNOWN` or `BLOCKED` rather than guessing.
 
-## 37. Bài thực hành 1: hai instance với Xmx khác nhau
+## 37. Lab Exercise 1: Two Instances with Different `-Xmx`
 
-**Mục tiêu:** thấy rõ CATALINA_BASE, startup mechanism và JVM effective flags.
+**Goal:** observe `CATALINA_BASE`, startup mechanisms, and effective JVM flags clearly.
 
-### Chuẩn bị
+### Setup
 
-1. Có hai instance Tomcat trên staging/lab thuộc quyền quản trị.
-2. Mỗi instance có CATALINA_BASE và cổng Connector riêng.
-3. Dùng cùng Java version, nhưng đặt `-Xmx768m` cho instance A, `-Xmx1536m` cho instance B.
-4. Đảm bảo chúng thực sự dùng `catalina.sh run` hoặc wrapper đã biết.
-5. Không chạy benchmark tải lớn; chỉ kiểm tra cấu hình.
+1. Provision two staging/lab Tomcat instances under your admin control.
+2. Give each instance its own `CATALINA_BASE` and Connector port.
+3. Use the same Java version, setting `-Xmx768m` on instance A and `-Xmx1536m` on instance B.
+4. Confirm both start via `catalina.sh run` or a known wrapper.
+5. Skip heavy load benchmarks; inspect configuration only.
 
-### Kiểm tra
+### Verification
 
 ~~~bash
 jcmd -l
@@ -1035,21 +1035,21 @@ jcmd 23456 VM.command_line
 jcmd 23456 VM.flags
 ~~~
 
-Thay `12345`/`23456` bằng PID đã xác minh. Ghi:
+Replace `12345`/`23456` with verified PIDs. Record:
 
-- Instance nào có MaxHeapSize gần 768 MiB và 1536 MiB?
-- JVM startup command tương ứng chứa flags dự kiến không?
-- `jcmd GC.heap_info` cho biết heap used/committed/max ra sao?
-- Process start time có mới hơn thời điểm thay `setenv.sh`?
-- Nếu chạy `java -XX:+PrintFlagsFinal -version` ở terminal, kết quả khác hai Tomcat thế nào?
+- Which instance shows `MaxHeapSize` near 768 MiB vs 1536 MiB?
+- Does each JVM startup command contain the expected flags?
+- What does `jcmd GC.heap_info` show for used/committed/max?
+- Is process start time newer than the edit time of `setenv.sh`?
+- How does `java -XX:+PrintFlagsFinal -version` in the terminal differ from the two Tomcats?
 
-Không đặt hai instance chung logs/work/temp hoặc cùng Connector port. Không đưa production secret vào lab.
+Never let two instances share logs/work/temp directories or Connector ports. Keep production secrets out of the lab.
 
-## 38. Bài thực hành 2: container-aware heap sizing
+## 38. Lab Exercise 2: Container-Aware Heap Sizing
 
-**Mục tiêu:** phân biệt heap % và explicit Xmx trong một Pod staging.
+**Goal:** distinguish percentage sizing from explicit `-Xmx` in a staging Pod.
 
-Hai cấu hình giả định:
+Two hypothetical configs:
 
 ~~~text
 Case A:
@@ -1063,130 +1063,130 @@ Case B:
   -Xmx2560m
 ~~~
 
-Với mỗi Pod:
+For each Pod:
 
-1. Xác minh JDK distribution/version và khả năng container awareness.
-2. Xác minh process PID và các effective flags.
-3. Đọc memory limit cgroup và thông tin heap.
-4. So sánh MaxHeapSize giữa A và B.
-5. Tạo **workload an toàn giới hạn** trên staging và đo heap used, committed, RSS/cgroup usage, GC pauses.
-6. Xác nhận còn headroom native memory khi app hoạt động.
+1. Verify JDK distribution/version and container awareness.
+2. Verify process PID and effective flags.
+3. Read cgroup memory limit and heap info.
+4. Compare `MaxHeapSize` between A and B.
+5. Run a **bounded, safe workload** in staging measuring heap used, committed, RSS/cgroup usage, and GC pauses.
+6. Confirm native memory headroom remains while active.
 
-Không cố tình OOMKilled một Pod chung của nhóm khác. Không kết luận từ một phép nhân 50% đơn giản nếu JVM có alignment hoặc resource limit khác dự kiến.
+Never intentionally `OOMKill` a shared Pod belonging to another team. Never rely solely on simple 50% arithmetic if JVM alignment or resource limits yield a different figure.
 
-## 39. Bài thực hành 3: thay unit nhưng quên restart
+## 39. Lab Exercise 3: Editing a Unit Yet Forgetting to Restart
 
-**Tình huống giả định:**
+**Hypothetical scenario:**
 
 ~~~text
-09:00 Tomcat khởi động với -Xmx1024m
-10:00 Ops sửa setenv.sh thành -Xmx2048m
-10:01 Ops chạy systemctl daemon-reload
-10:02 Dashboard vẫn báo heap max gần 1 GiB
+09:00 Tomcat starts with -Xmx1024m
+10:00 Ops edits setenv.sh to -Xmx2048m
+10:01 Ops runs systemctl daemon-reload
+10:02 Dashboard still reports max heap near 1 GiB
 ~~~
 
-Câu hỏi: vì sao?
+Question: why?
 
-**Phân tích:** `daemon-reload` chỉ nạp lại unit configuration của systemd, không restart JVM đang chạy. Sửa `setenv.sh` không có tác dụng hồi tố. PID cũ vẫn dùng heap max cũ.
+**Analysis:** `daemon-reload` only reloads systemd unit definitions; it does not restart the running JVM. Editing `setenv.sh` has no retroactive effect. The old PID retains the old max heap.
 
-Cách kiểm chứng:
+Verification steps:
 
-1. Xác minh PID/start time.
-2. Đọc live `VM.flags` và `GC.heap_info`.
-3. Xác minh service khởi chạy qua script đọc `setenv.sh`.
-4. Lên lịch rolling restart theo policy nếu cần áp dụng heap mới.
-5. Sau restart, kiểm chứng PID mới và MaxHeapSize.
-6. Theo dõi p95/p99, GC và RSS; không xem heap max tăng là thành công nếu Pod OOMKilled.
+1. Check PID and start time.
+2. Read live `VM.flags` and `GC.heap_info`.
+3. Confirm the service launches via a script reading `setenv.sh`.
+4. Schedule a rolling restart per policy to apply the new heap.
+5. Post-restart, verify the new PID and `MaxHeapSize`.
+6. Monitor p95/p99, GC, and RSS; never treat larger max heap as success if Pods get `OOMKilled`.
 
-Nếu sau restart vẫn thấy 1 GiB, quay lại nguồn startup thực tế, environment overrides, service wrapper và container limits.
+If 1 GiB persists even after restart, trace the real startup path, environment overrides, service wrapper, and container limits.
 
-## 40. Troubleshooting theo triệu chứng
+## 40. Symptom-Based Troubleshooting
 
-| Triệu chứng | Nguyên nhân khả dĩ | Kiểm chứng |
+| Symptom | Possible causes | Verification |
 |---|---|---|
-| `setenv.sh` có Xmx mới nhưng JVM giữ Xmx cũ | Chưa restart hoặc không chạy `catalina.sh` | PID/start time, unit ExecStart, VM.flags |
-| `java -version` là 21, Tomcat là 17 | JAVA_HOME/PATH khác service | `/proc/PID/exe`, RuntimeMXBean |
-| Cùng image nhưng node B heap nhỏ hơn | Pod revision/env/entrypoint khác | Pod spec, VM.flags theo từng node |
-| Có MaxRAMPercentage nhưng heap không theo % | Explicit Xmx hoặc limits khác | VM.command_line, MaxHeapSize, cgroup |
-| Container OOMKilled khi heap chưa đầy | Native memory, RSS/cgroup budget | NMT, direct buffers, OS/cgroup metrics |
-| `OutOfMemoryError: Metaspace` | Classloader leak hoặc metaspace limit | Classloader/Metaspace, Tomcat logs |
-| Direct buffer OOM | NIO/client buffers hoặc direct memory constraints | Buffer metrics, NMT, network workload |
+| `setenv.sh` has new `Xmx` yet JVM keeps old `Xmx` | Missing restart or bypassed `catalina.sh` | PID/start time, unit `ExecStart`, `VM.flags` |
+| `java -version` shows 21, Tomcat runs 17 | Shell `JAVA_HOME`/`PATH` differs from service | `/proc/PID/exe`, `RuntimeMXBean` |
+| Same image yet node B has smaller heap | Different Pod revision/env/entrypoint | Pod spec, per-node `VM.flags` |
+| `MaxRAMPercentage` set yet heap doesn't match % | Explicit `Xmx` or differing limits | `VM.command_line`, `MaxHeapSize`, cgroup |
+| Container `OOMKilled` while heap not full | Native memory, RSS/cgroup budget | NMT, direct buffers, OS/cgroup metrics |
+| `OutOfMemoryError: Metaspace` | Classloader leak or metaspace cap | Classloaders/Metaspace, Tomcat logs |
+| Direct buffer OOM | NIO/client buffers or direct memory limits | Buffer metrics, NMT, network workload |
 | `unable to create native thread` | Native memory, PID/thread limit | Thread count, OS/cgroup limits |
-| GC pause vẫn dài dù G1 đã bật | Heap pressure, allocation hoặc CPU throttling | GC logs, JFR, workload |
-| NMT báo disabled | Chưa bật NativeMemoryTracking khi startup | Startup args và NMT flag |
-| Heap dump không có sau OOMKilled | Kernel kill không chạy JVM OOM handler | Pod Last State, events, disk/logs |
-| JMX heap max khác mong muốn | Đọc nhầm JVM hoặc flag bị override | PID, process name, VM.flags |
-| jcmd không tìm được process | Namespace/UID/JDK tool/attach disabled | Pod/user/PID, security policy |
-| Java options đúng nhưng ứng dụng lỗi startup | Option không hợp version hoặc non-VM issue | Catalina logs, Java version, stack trace |
-| Cùng Xmx nhưng memory footprint khác | GC, direct buffers, metaspace, threads | RSS/NMT/FD/GC metrics |
-| Đổi -Xlog nhưng file không xuất hiện | Không restart, sai JDK, quyền/path | PID/flags, GC log path |
-| Unit YAML đã đổi nhưng Pod không đổi | Rollout chưa hoàn tất hoặc replica cũ còn | Pod revision, creation timestamp |
+| GC pauses stay long despite G1 enabled | Heap pressure, allocations, or CPU throttling | GC logs, JFR, workload |
+| NMT reports disabled | `NativeMemoryTracking` not set at startup | Startup args and NMT flag |
+| No heap dump after `OOMKilled` | Kernel kill skipped JVM OOM handler | Pod `Last State`, events, disk/logs |
+| JMX max heap differs from expectation | Inspecting wrong JVM or flag overridden | PID, process name, `VM.flags` |
+| `jcmd` cannot find process | Namespace/UID/JDK tool/attach disabled | Pod/user/PID, security policy |
+| Java options right yet app fails startup | Unsupported option for version or non-VM bug | Catalina logs, Java version, stack trace |
+| Same `Xmx` yet different memory footprint | GC, direct buffers, metaspace, threads | RSS/NMT/FD/GC metrics |
+| Changed `-Xlog` yet no file appears | Missing restart, wrong JDK, permissions/path | PID/flags, GC log path |
+| Unit YAML changed yet Pod unchanged | Rollout incomplete or old replica lingers | Pod revision, creation timestamp |
 
-Trình tự điều tra nên là **đúng instance → đúng Java executable → đúng startup path → JVM arguments → effective flags → heap/native/container metrics → GC/logs → ứng dụng/dependency**. Không bắt đầu bằng việc tăng Xmx hoặc restart toàn cluster khi chưa xác định nguyên nhân.
+Follow the sequence: **right instance → right Java binary → right startup path → JVM arguments → effective flags → heap/native/container metrics → GC/logs → application/dependencies**. Never start by raising `-Xmx` or restarting the whole cluster blindly.
 
-## 41. Bảo mật quá trình xác minh cấu hình JVM
+## 41. Security During JVM Configuration Verification
 
-Công cụ diagnostics rất hữu ích nhưng cũng có thể làm lộ thông tin:
+Diagnostic tools are powerful yet can expose sensitive details:
 
-- Command line có thể chứa `-Ddb.password`, `-Djavax.net.ssl.trustStorePassword` hoặc token.
-- `VM.system_properties` có thể xuất toàn bộ system properties, trong đó có secret.
-- Environment dumps có thể lộ API keys và secret references.
-- Thread dump có thể lộ tên endpoint, query hoặc dữ liệu request.
-- Heap dump có thể chứa toàn bộ object session và dữ liệu nhạy cảm trong bộ nhớ.
-- JMX remote có thể có quyền gọi operations, không chỉ đọc.
-- Metrics labels có thể lộ hostname, environment hoặc user nếu thiết kế thiếu kiểm soát.
+- Command lines may hold `-Ddb.password`, `-Djavax.net.ssl.trustStorePassword`, or tokens.
+- `VM.system_properties` dumps all system properties, including secrets.
+- Environment dumps expose API keys and secret references.
+- Thread dumps expose endpoint names, queries, or request details.
+- Heap dumps hold entire session objects and sensitive in-memory data.
+- Remote JMX may grant write/invoke operations, not just read access.
+- Metric labels can leak hostnames, environments, or user identifiers if poorly bounded.
 
-Chính sách nên áp dụng:
+Policies to enforce:
 
-1. Dùng kênh quản trị nội bộ, tài khoản đúng quyền; không public attach/JMX/diagnostics.
-2. Chỉ thu thập những flags/giá trị cần thiết, mask/loại bỏ secrets.
-3. Không đưa raw command line, properties hoặc heap dumps vào ticket công khai.
-4. Mã hóa, phân quyền, gắn retention và audit cho diagnostic artifacts.
-5. Tách monitoring thông thường (heap metrics, GC pause) khỏi diagnostic sâu (heap dump/NMT detail).
-6. Khi sửa config drift, sử dụng release workflow có approval và rollback.
-7. Không thêm endpoint public có thể chạy `jcmd` hoặc execute commands theo user input.
+1. Use internal admin channels and least-privilege accounts; never expose attach/JMX/diagnostics publicly.
+2. Collect only needed flags/values and mask/redact secrets.
+3. Never paste raw command lines, properties, or heap dumps into public tickets.
+4. Encrypt, permission-restrict, retain-bound, and audit diagnostic artifacts.
+5. Separate routine monitoring (heap metrics, GC pauses) from deep diagnostics (heap dumps/NMT detail).
+6. Fix config drift via approved release workflows with rollback.
+7. Never build public endpoints executing `jcmd` or user-supplied commands.
 
-Cấu hình JVM đúng nhưng kênh quan sát bị phơi bày có thể tạo sự cố bảo mật nghiêm trọng hơn cả lỗi hiệu năng ban đầu.
+Perfect JVM settings paired with an exposed diagnostic channel create a worse security incident than the original performance issue.
 
-## 42. Checklist vận hành trước khi đánh dấu cấu hình đã áp dụng
+## 42. Operational Checklist Before Marking Settings Applied
 
-**Danh tính và nguồn startup**
+**Identity and Startup Source**
 
-- Xác nhận service, instance, Host/Pod, PID và process start time.
-- Xác nhận Java executable, vendor/version và Tomcat version.
-- Xác định `catalina.sh`, systemd, procrun, Docker entrypoint hoặc Kubernetes command đang dùng.
-- Xác nhận đúng CATALINA_BASE và `setenv.sh`/environment source.
-- Không coi file trong repository là bằng chứng live process.
+- Confirm service, instance, Host/Pod, PID, and process start time.
+- Confirm Java executable, vendor/version, and Tomcat version.
+- Confirm whether `catalina.sh`, systemd, procrun, Docker entrypoint, or Kubernetes command launched it.
+- Confirm exact `CATALINA_BASE` and `setenv.sh`/environment source.
+- Never treat repository files as proof of the live process.
 
-**JVM effective configuration**
+**JVM Effective Configuration**
 
-- Đọc `VM.command_line` trên đúng JVM khi được phép.
-- Đọc `VM.flags`/`VM.flags -all` để xác minh MaxHeapSize, InitialHeapSize, GC collector, metaspace và các flags cần thiết.
-- Phân biệt explicit Xmx với MaxRAMPercentage và JVM ergonomic defaults.
-- Kiểm tra container awareness, CPU/memory limits và version support.
-- Chuẩn hóa đơn vị byte/MiB/GiB khi đối chiếu.
-- Đối chiếu JMX/MemoryMXBean heap max để xác minh độc lập.
+- Read `VM.command_line` on the target JVM where permitted.
+- Read `VM.flags`/`VM.flags -all` to confirm `MaxHeapSize`, `InitialHeapSize`, GC collector, metaspace, and required flags.
+- Distinguish explicit `Xmx` from `MaxRAMPercentage` and JVM ergonomic defaults.
+- Verify container awareness, CPU/memory limits, and version support.
+- Normalize byte/MiB/GiB units when comparing.
+- Cross-check JMX/`MemoryMXBean` max heap for independent confirmation.
 
-**Bộ nhớ và ổn định**
+**Memory and Stability**
 
-- Theo dõi heap used/committed/max, process RSS và cgroup memory usage.
-- Kiểm tra metaspace/classloader, direct buffers, thread count và GC.
-- Xác nhận GC logging, NMT và heap dump path nếu chính sách yêu cầu.
-- Phân biệt JVM OutOfMemoryError với kernel OOMKilled.
-- Đảm bảo native memory headroom và capacity của node trong peak/rolling update.
-- Không dùng thông số Xmx như giới hạn RSS của process.
+- Monitor heap used/committed/max, process RSS, and cgroup memory usage.
+- Inspect metaspace/classloaders, direct buffers, thread counts, and GC.
+- Verify GC logging, NMT, and heap dump paths if required by policy.
+- Distinguish JVM `OutOfMemoryError` from kernel `OOMKilled`.
+- Verify native memory headroom and node capacity during peaks/rolling updates.
+- Never treat `Xmx` as a process RSS cap.
 
-**Rollout và bảo mật**
+**Rollout and Security**
 
-- Thực hiện canary/rolling restart theo chính sách, không thay JVM flags rồi bỏ qua restart.
-- Kiểm chứng trên **mọi replica đang nhận traffic**, không chỉ một Pod.
-- Ghi desired vs effective vs observed cùng deployment revision.
-- Có rollback cho Java options và Pod/container resource limits.
-- Không lưu raw JVM args, properties, environment hoặc heap dump vào nơi không được phép.
-- Đặt cảnh báo cho config drift, GC pauses, RSS/headroom và lỗi khởi tạo JVM.
+- Perform canary/rolling restarts per policy; never edit JVM flags and skip restarting.
+- Verify **every traffic-serving replica**, not just one Pod.
+- Log desired vs effective vs observed alongside deployment revision.
+- Keep rollback ready for Java options and Pod/container limits.
+- Never store raw JVM args, properties, environments, or heap dumps in unauthorized locations.
+- Alert on config drift, GC pauses, RSS/headroom, and JVM startup failures.
 
-## 43. Kết luận
+## 43. Conclusion
 
-**Cấu hình JVM chỉ thực sự được áp dụng khi tiến trình Java đang phục vụ Tomcat đã nhận và sử dụng nó.** Một dòng `-Xmx` trong `setenv.sh`, một value trong Kubernetes manifest hoặc một `-XX:+UseG1GC` trong Dockerfile chỉ thể hiện **ý định**, không phải bằng chứng runtime.
+**JVM settings are truly applied only when the live Java process serving Tomcat has received and activated them.** A `-Xmx` line in `setenv.sh`, a field in a Kubernetes manifest, or `-XX:+UseG1GC` in a Dockerfile expresses **intent**, not runtime proof.
 
-Quy trình đáng tin cậy là xác định **đúng PID và Java binary**, kiểm tra startup path, đọc `jcmd VM.command_line` và `VM.flags` khi được phép, đối chiếu `MaxHeapSize`/GC với JMX và đánh giá cả **heap, native memory, thread stacks, container limits và GC behavior**. Cuối cùng, sau canary/rolling restart phải xác minh lại trên những replicas đang nhận traffic, bảo vệ dữ liệu diagnostic và có rollback. Nhờ vậy, nhóm vận hành không chỉ biết “đã sửa cấu hình”, mà có thể **chứng minh Tomcat đang chạy với các giới hạn JVM mong muốn và vẫn còn đủ headroom để phục vụ production ổn định**.
+A reliable workflow verifies the **exact PID and Java binary**, traces the startup path, inspects `jcmd VM.command_line` and `VM.flags` where authorized, cross-checks `MaxHeapSize`/GC with JMX, and evaluates **heap, native memory, thread stacks, container limits, and GC behavior** together. Finally, after canary/rolling restarts, re-verify across all traffic-serving replicas, protect diagnostic outputs, and preserve rollback. That way operations teams don't just know "we edited the config"—they can **prove Tomcat is running with the intended JVM limits and enough headroom for stable production operation**.

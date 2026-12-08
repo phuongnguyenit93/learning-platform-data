@@ -1,62 +1,62 @@
-# Read replica, read/write splitting và tính nhất quán khi đọc
+# Read Replicas, Read/Write Splitting, and Read Consistency
 
-## 1. Tại sao thêm replica vẫn có thể khiến người dùng thấy dữ liệu cũ?
+## 1. Why Can Adding a Replica Still Show Users Stale Data?
 
-Một ứng dụng đặt hàng bằng Spring Boot chạy trên ACK ghi trạng thái đơn hàng thành công vào **ApsaraDB RDS for MySQL**, sau đó gọi API lấy chi tiết đơn hàng. Khi chỉ có primary, thao tác thường trả dữ liệu mới. Nhóm vận hành thêm **read-only instance** và bật **read/write splitting** để giảm CPU của primary. Kết quả: đơn hàng vừa thanh toán thỉnh thoảng vẫn hiện `PENDING`, dù API cập nhật đã trả `200` và transaction đã commit.
+A Spring Boot ordering application running on ACK successfully writes an order status to **ApsaraDB RDS for MySQL**, then calls an API to fetch the order details. With only a primary, this operation normally returns the latest data. The operations team adds a **read-only instance** and enables **read/write splitting** to lower primary CPU. Result: a newly paid order occasionally still shows `PENDING`, even though the update API returned `200` and the transaction committed.
 
-Lỗi này không nhất thiết là mất dữ liệu. Primary đã commit, nhưng **replica có thể chưa apply transaction mới**; một truy vấn `SELECT` được gửi tới replica sẽ tạm đọc bản cũ. Đây là đánh đổi kinh điển khi **mở rộng năng lực đọc** qua asynchronous replication.
+This bug is not necessarily data loss. The primary committed, yet **the replica may not have applied the new transaction yet**; a `SELECT` routed to the replica temporarily reads an older state. This is the classic trade-off when **scaling read capacity** via asynchronous replication.
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng và vận hành ứng dụng Alibaba Cloud từ tài khoản, RAM, VPC, ECS, OSS và cơ sở dữ liệu đến container, serverless, tích hợp sự kiện; thực hành kiến trúc an toàn, mở rộng, giám sát và tối ưu chi phí. Bài thuộc chương **Cơ sở dữ liệu quan hệ** này tập trung vào **read replica, read/write splitting và tính nhất quán khi đọc**, ưu tiên ví dụ **ApsaraDB RDS for MySQL**, đối chiếu **PolarDB for MySQL** và nêu các khác biệt cần lưu ý với **RDS for PostgreSQL**.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners build and operate Alibaba Cloud applications from accounts, RAM, VPC, ECS, OSS, and databases to containers, serverless, and event integration, practicing secure, scalable, observable, and cost-effective architectures. This lesson in the **Relational Databases** chapter focuses on **read replicas, read/write splitting, and read consistency**, prioritizing **ApsaraDB RDS for MySQL** examples while contrasting **PolarDB for MySQL** and noting key differences for **RDS for PostgreSQL**.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **HA standby**, **read-only replica**, **primary/RW node**, **database proxy endpoint** và bản sao backup.
-- Thiết kế đường truy vấn **primary cho ghi / replica cho đọc**, nhận diện các trường hợp không được đưa sang replica.
-- Mô tả **replication lag**, GTID, LSN, snapshot/transaction isolation và giới hạn của việc đo trễ bằng giây.
-- Phân biệt **eventual consistency**, **read-your-writes/session consistency**, **global consistency**, **monotonic reads** và tính nhất quán trong transaction.
-- Chọn chiến lược **proxy consistency level**, `/*FORCE_MASTER*/`, sticky-primary sau ghi hoặc tách datasource theo use case.
-- Xử lý connection pool, transaction splitting, read weights, load balancing, replica failover và timeout.
-- Đo stale reads bằng thử nghiệm trên môi trường test, quan sát proxy/replica lag, p99 latency và áp dụng runbook giảm sự cố.
+- Distinguish **HA standby**, **read-only replica**, **primary/RW node**, **database proxy endpoint**, and backup copies.
+- Design query paths (**primary for writes / replica for reads**) and recognize cases that must never go to a replica.
+- Describe **replication lag**, GTID, LSN, snapshot/transaction isolation, and the limits of measuring lag in seconds.
+- Distinguish **eventual consistency**, **read-your-writes/session consistency**, **global consistency**, **monotonic reads**, and in-transaction consistency.
+- Choose strategies: **proxy consistency levels**, `/*FORCE_MASTER*/`, sticky-primary after write, or separating datasources by use case.
+- Handle connection pools, transaction splitting, read weights, load balancing, replica failover, and timeouts.
+- Measure stale reads in test environments, monitor proxy/replica lag and p99 latency, and apply incident-mitigation runbooks.
 
-> **Giới hạn phiên bản:** Các tính năng theo RDS edition, MySQL minor version, database proxy engine version, region và billing method. Ví dụ dùng tên endpoint/table giả định; trước production cần xác minh đúng product edition và các setting trong console. Không áp tài liệu MySQL cho PostgreSQL/SQL Server/PolarDB mà chưa đối chiếu cơ chế riêng.
+> **Version boundaries:** Features vary by RDS edition, MySQL minor version, database proxy engine version, region, and billing method. Examples use hypothetical endpoint/table names; before production, verify the exact product edition and console settings. Do not apply MySQL docs to PostgreSQL/SQL Server/PolarDB without checking their specific mechanisms.
 
-## 2. Primary, standby và read replica khác nhau
+## 2. Primary, Standby, and Read Replicas Differ
 
 ```mermaid
 flowchart TB
     APP["Spring Boot API / worker / reporting"]
     PROXY["RDS Database Proxy<br/>Read/Write endpoint"]
     PRIMARY["Primary RDS MySQL<br/>writes + critical reads"]
-    STANDBY["HA standby<br/>failover, không phải read replica<br/>(HA Edition)"]
+    STANDBY["HA standby<br/>failover, not a read replica<br/>(HA Edition)"]
     RO1["Read-only instance #1"]
     RO2["Read-only instance #2"]
     SNAP["Backup / snapshot / PITR"]
     APP --> PROXY
     PROXY -->|"INSERT/UPDATE/DDL, critical SELECT"| PRIMARY
-    PROXY -->|"SELECT phù hợp"| RO1
-    PROXY -->|"SELECT phù hợp"| RO2
+    PROXY -->|"Eligible SELECT"| RO1
+    PROXY -->|"Eligible SELECT"| RO2
     PRIMARY -. "HA replication" .-> STANDBY
     PRIMARY -. "Binlog replication" .-> RO1
     PRIMARY -. "Binlog replication" .-> RO2
     PRIMARY -. "Backup policy" .-> SNAP
 ```
 
-Sơ đồ đại diện **RDS MySQL High-availability Edition**. Trong **RDS Cluster Edition**, secondary nodes có thể được dùng cho read requests qua proxy theo tính năng của edition; không suy ra mọi standby ở mọi edition đều đọc được. Với **PolarDB**, RW node và RO nodes cùng sử dụng kiến trúc shared storage và cơ chế physical replication; không mô tả chúng như bản sao RDS MySQL binlog truyền thống.
+The diagram represents **RDS MySQL High-availability Edition**. In **RDS Cluster Edition**, secondary nodes can serve read requests via proxy per edition capabilities; do not assume every standby in every edition is readable. With **PolarDB**, RW and RO nodes share a distributed storage architecture and physical replication mechanism; do not describe them like traditional RDS MySQL binlog replicas.
 
-| Thành phần | Vai trò | Có nhận ghi? | Có nhận đọc ứng dụng? | Dùng khi |
+| Component | Role | Accepts Writes? | Serves App Reads? | Used When |
 |---|---|---|---|---|
-Primary / RW | Nơi commit thay đổi chính | **Có** | Có | Transaction, đọc cần mới nhất, DDL |
-Standby trong RDS HA Edition | Dự phòng tự chuyển đổi khi primary lỗi | Không nhận ghi nghiệp vụ bình thường | **Không** theo kiến trúc HA Edition | High availability |
-Read-only instance (RO) | Bản sao dữ liệu nhận updates từ primary | **Không** với giao dịch ứng dụng | Có | Scale workload đọc |
-Cluster Edition readable secondary | Node phụ có thể phục vụ read theo edition/proxy | Ghi vẫn ở primary | Có khi chế độ hỗ trợ | Scale đọc trong cluster edition |
-Database proxy | Endpoint trung gian phân loại/định tuyến request | Không tự lưu dữ liệu | Điều phối tới backend | Read/write split, pooling, consistency policies |
-Backup / PITR | Điểm khôi phục dữ liệu theo lịch/binlogs | Không nhận traffic SQL trực tiếp | Sau restore | Phục hồi xóa nhầm, corruption, disaster recovery |
+Primary / RW | Main node committing changes | **Yes** | Yes | Transactions, freshest reads, DDL |
+Standby in RDS HA Edition | Standby for automatic failover when primary fails | No normal business writes | **No** per HA Edition architecture | High availability |
+Read-only instance (RO) | Data copy receiving updates from primary | **No** for app transactions | Yes | Scaling read workloads |
+Cluster Edition readable secondary | Secondary node able to serve reads per edition/proxy | Writes stay on primary | Yes when mode supports | Scaling reads in cluster edition |
+Database proxy | Intermediate endpoint classifying/routing requests | Does not store data itself | Routes to backends | Read/write splitting, pooling, consistency policies |
+Backup / PITR | Scheduled/binlog recovery points | No direct SQL traffic | After restore | Accidental deletion recovery, corruption, DR |
 
-**Read replica không đồng nghĩa HA standby và không phải backup.** Replica thường sao chép cả lệnh xóa nhầm hoặc cập nhật sai. Nếu malware chạy `DELETE FROM orders` trên primary, replica cuối cùng cũng phản ánh thay đổi đó; cần backup, PITR, retention, binlog và kiểm thử restore riêng.
+**A read replica is neither an HA standby nor a backup.** Replicas typically replicate accidental deletes or bad updates too. If malware runs `DELETE FROM orders` on the primary, the replica eventually reflects that deletion as well; you need independent backups, PITR, retention, binlogs, and restore testing.
 
-## 3. Cơ chế đồng bộ dữ liệu: commit không đồng nghĩa apply trên mọi replica
+## 3. Data Synchronization: Commit Does Not Mean Applied on Every Replica
 
-Với RDS for MySQL, read-only instances nhận thay đổi từ primary qua luồng replication dựa trên **binary log (binlog)**. Trình tự logic:
+In RDS for MySQL, read-only instances receive changes from the primary via a **binary log (binlog)** replication stream. Logical sequence:
 
 ```mermaid
 sequenceDiagram
@@ -68,76 +68,76 @@ sequenceDiagram
     U->>P: UPDATE order_status = 'PAID'
     P->>P: Commit transaction
     P-->>U: COMMIT OK
-    P->>LOG: Gửi transaction log
-    LOG-->>R: Replica nhận log
+    P->>LOG: Send transaction log
+    LOG-->>R: Replica receives log
     R->>R: Apply transaction
     U->>R: SELECT order_status
-    Note over U,R: Nếu SELECT trước khi apply xong -> có thể thấy PENDING
+    Note over U,R: If SELECT runs before apply finishes -> may see PENDING
 ```
 
-Việc primary đã trả `COMMIT OK` chỉ khẳng định transaction đã commit theo semantics của primary và chính sách durability; **không mặc định** bảo đảm mọi read-only instance đã apply transaction. Replication lag có thể xuất hiện do:
+The primary returning `COMMIT OK` confirms only that the transaction committed under the primary's semantics and durability policy; **it does not by default** guarantee every read-only instance has applied the transaction. Replication lag can occur due to:
 
-- Transaction quá lớn, nhiều row updates, bulk delete/import.
-- DDL tạo index, sửa schema hoặc lock ảnh hưởng apply.
-- Primary tạo binlog nhanh hơn replica nhận/apply.
-- Replica vCPU, memory, IOPS, throughput yếu hơn primary.
-- Replica đang chạy truy vấn báo cáo quá nặng, disk/cache pressure hoặc lock.
-- Network, replication worker, maintenance hoặc node availability.
+- Huge transactions, multi-row updates, bulk deletes/imports.
+- DDL creating indexes, altering schemas, or locks blocking apply.
+- Primary generating binlogs faster than the replica can receive/apply them.
+- Replica having lower vCPU, memory, IOPS, or throughput than the primary.
+- Replica running heavy reporting queries, disk/cache pressure, or locks.
+- Network, replication worker, maintenance, or node availability issues.
 
-Alibaba Cloud hướng dẫn theo dõi replica lag và lưu ý thông thường có thể nhỏ, nhưng **không được diễn giải bất kỳ giá trị “bình thường dưới 1 giây” như SLA đúng cho từng lần đọc**. Một stale read trong cửa sổ vài mili-giây đã đủ gây lỗi logic thanh toán.
+Alibaba Cloud guides monitoring replica lag and notes it is typically small, yet **never interpret any “normally under 1 second” figure as a per-read SLA**. A stale read within a few-millisecond window suffices to break payment logic.
 
-### 3.1. Replication lag có hai khía cạnh
+### 3.1. Replication Lag Has Two Dimensions
 
-1. **Transport lag:** log chưa tới replica hoặc chưa được ghi/nhận đầy đủ.
-2. **Apply lag:** log đã đến, nhưng SQL applier/replication worker chưa commit thay đổi vào bản sao.
+1. **Transport lag:** logs have not reached the replica or been fully received/persisted.
+2. **Apply lag:** logs arrived, yet the SQL applier/replication worker has not committed the changes onto the replica.
 
-Replica có thể nhận log nhanh mà vẫn áp dụng chậm. Vì vậy chỉ nhìn băng thông mạng không đủ kết luận dữ liệu đã mới.
+A replica can receive logs quickly yet apply them slowly. Checking network bandwidth alone is insufficient to conclude data is fresh.
 
-### 3.2. GTID và thứ tự transaction
+### 3.2. GTID and Transaction Ordering
 
-**Global Transaction Identifier (GTID)** gắn định danh cho transaction đã commit trong MySQL. Proxy RDS MySQL có hỗ trợ consistency levels từ những phiên bản xác định, có thể so sánh **GTID cần nhìn thấy** với `Executed_Gtid_Set` của read-only instance để chỉ chọn replica đã apply đủ transaction, hoặc chuyển đọc về primary khi chờ quá ngưỡng.
+**Global Transaction Identifier (GTID)** assigns a unique ID to committed transactions in MySQL. From eligible versions onward, RDS MySQL proxy consistency levels can compare the **required GTID** against a read-only instance's `Executed_Gtid_Set`, picking only replicas that have applied up to that transaction or falling back to primary if waiting exceeds a threshold.
 
 ```text
-Primary vừa commit transaction T=GTID-42.
+Primary just committed transaction T=GTID-42.
 
 Replica A:
-  Executed_Gtid_Set có T     -> đủ điều kiện đọc T.
+  Executed_Gtid_Set contains T -> eligible to read T.
 
 Replica B:
-  Executed_Gtid_Set thiếu T  -> SELECT có thể trả dữ liệu cũ.
+  Executed_Gtid_Set lacks T    -> SELECT may return stale data.
 
-Database proxy theo session/global consistency:
-  kiểm tra GTID tối thiểu -> đợi một khoảng -> hoặc dùng primary.
+Database proxy under session/global consistency:
+  checks minimum GTID -> waits briefly -> or falls back to primary.
 ```
 
-GTID là **vị trí áp dụng transaction**, không phải một đồng hồ “mọi thứ mới hơn X mili-giây”. Độ trễ đo bằng giây có thể bằng 0 theo độ phân giải metric trong khi một transaction rất mới chưa được apply. Với hệ thống quan trọng, đo **khả năng nhìn thấy bản ghi cụ thể** bên cạnh metric lag tổng.
+GTID represents a **transaction application position**, not a clock saying “everything newer than X milliseconds”. A lag metric rounded to seconds can report 0 while a very recent transaction has not yet been applied. For critical systems, measure **actual visibility of specific records** alongside aggregate lag metrics.
 
-### 3.3. PolarDB sử dụng LSN, không nên nhầm với RDS binlog
+### 3.3. PolarDB Uses LSN—Do Not Confuse with RDS Binlog
 
-PolarDB for MySQL theo tài liệu năm 2026 dùng asynchronous physical replication giữa RW/RO nodes; database proxy có thể theo dõi **Log Sequence Number (LSN)** được RO node đã apply, so sánh với **Session LSN** hoặc latest primary LSN theo consistency level. Cơ chế implementation khác RDS MySQL GTID/binlog, dù hậu quả nghiệp vụ "commit rồi đọc từ RO quá sớm" tương tự.
+Per 2026 docs, PolarDB for MySQL uses asynchronous physical replication between RW/RO nodes; its database proxy tracks the **Log Sequence Number (LSN)** applied by each RO node, comparing it with the **Session LSN** or latest primary LSN per consistency level. The implementation differs from RDS MySQL GTID/binlog, though the business symptom (“commit then read stale from RO”) is similar.
 
-## 4. Khi nào cần read replica, khi nào cần sửa bài toán khác?
+## 4. When Do You Need a Read Replica vs Fixing a Different Problem?
 
-| Tình huống | Read replica có phù hợp? | Lý do và thay thế cần xem |
+| Scenario | Is a Read Replica Suitable? | Rationale and Alternatives to Check |
 |---|---|---|
-Catalog sản phẩm 95% SELECT | **Có thể** | Đưa read-heavy queries sang RO để giải phóng primary |
-Dashboard báo cáo chạy truy vấn lớn | **Có thể** | Tách query/reporting, giới hạn độ trễ và tải trên RO |
-Primary quá tải vì INSERT/UPDATE | **Không trực tiếp** | Tối ưu write, batch, index, schema, sharding/scale-up |
-Checkout yêu cầu trạng thái tức thời sau thanh toán | **Không để đọc tùy ý** | Route primary hoặc dùng consistency level đủ mạnh |
-Một query SELECT chậm do thiếu index | **Không phải sửa gốc** | Index, query plan, pagination, cache, SQL profiling |
-Hàng triệu kết nối DB ngắn | **Chưa chắc** | Database proxy connection pooling, app pool/capacity |
-Lỗi AZ hoặc primary chết | Read replica **không thay** HA architecture | Standby/failover, endpoint, RTO/RPO và DR |
-Xóa nhầm dữ liệu trên primary | **Không** | Backup, PITR, restore |
-Search full-text/analytics nặng kéo dài | Có thể không tối ưu | OSS/analytic DB/search index/ETL tùy use case |
-RDS PostgreSQL hoặc SQL Server | Có tính năng theo engine/edition | Phải đọc hướng dẫn riêng, không copy hints của MySQL |
+Product catalog with 95% `SELECT` | **Likely yes** | Offload read-heavy queries to RO to free primary |
+Reporting dashboards running heavy queries | **Likely yes** | Isolate queries/reporting, bounding lag and RO load |
+Primary overloaded by `INSERT`/`UPDATE` | **Not directly** | Optimize writes, batching, indexes, schema, sharding/scale-up |
+Checkout requiring instant post-payment state | **Never read arbitrarily from RO** | Route to primary or use strong-enough consistency |
+Single `SELECT` slow due to missing index | **Not a root fix** | Indexes, query plans, pagination, cache, SQL profiling |
+Millions of short-lived DB connections | **Not necessarily** | Database proxy connection pooling, app pools/capacity |
+AZ failure or primary crash | Read replicas **do not replace** HA architecture | Standby/failover, endpoints, RTO/RPO, and DR |
+Accidental data deletion on primary | **No** | Backups, PITR, restore |
+Long-running full-text search/heavy analytics | Possibly suboptimal | OSS/analytic DB/search index/ETL per use case |
+RDS PostgreSQL or SQL Server | Feature availability varies by engine/edition | Read engine-specific docs; never copy MySQL hints |
 
-**Thêm replica chỉ làm tăng read capacity khi các SELECT phù hợp thật sự được route tới đó.** Nếu client vẫn kết nối trực tiếp primary endpoint, thêm 3 replicas không làm primary nhận ít truy vấn hơn.
+**Adding replicas only boosts read capacity if eligible `SELECT`s actually route to them.** If clients stay pointed straight at the primary endpoint, adding 3 replicas reduces primary queries by zero.
 
-## 5. Hai cách triển khai read/write splitting
+## 5. Two Ways to Implement Read/Write Splitting
 
-### 5.1. Dùng RDS database proxy — ít thay đổi application code
+### 5.1. Using RDS Database Proxy — Minimal App Code Changes
 
-App chỉ cần **một proxy endpoint** được cấu hình `Read/Write`; proxy nhận truy vấn và route tới primary hoặc RO theo câu lệnh, transaction state, read weights, consistency mode và rules của sản phẩm.
+The app needs only **one proxy endpoint** configured as `Read/Write`; the proxy accepts queries and routes to primary or RO based on statement type, transaction state, read weights, consistency mode, and product rules.
 
 ```mermaid
 flowchart LR
@@ -147,147 +147,147 @@ flowchart LR
     R1["RO #1"]
     R2["RO #2"]
     API --> END
-    END -->|"Writes / transaction/forced reads"| M
+    END -->|"Writes / transactions / forced reads"| M
     END -->|"Eligible SELECT"| R1
     END -->|"Eligible SELECT"| R2
 ```
 
-Ưu điểm: cấu hình routing tập trung, dễ thêm replica, cơ chế tự điều chỉnh khi replica unhealthy, consistency controls và features như connection pooling theo edition/version. Hạn chế: hành vi proxy với transactions, prepared statements, stored procedures, session variables hoặc temporary tables **không luôn giống “mọi SELECT sang replica”**; cần kiểm tra phiên bản proxy và tính năng. Proxy còn có chi phí riêng theo loại và capacity.
+Pros: centralized routing rules, easy replica additions, automatic health removal for unhealthy replicas, consistency controls, and connection pooling per edition/version. Cons: proxy behavior with transactions, prepared statements, stored procedures, session variables, or temporary tables **is not always “every `SELECT` goes to replica”**; check proxy version and features. Proxies also carry separate costs depending on type and capacity.
 
-### 5.2. Ứng dụng tự tách writer/reader DataSource
+### 5.2. Application-Level Writer/Reader DataSource Splitting
 
-App dùng **writer datasource** trỏ tới primary endpoint và **reader datasource** trỏ tới RO endpoint/readonly proxy endpoint. Service code quyết định đọc nào được stale và đọc nào phải vào primary.
+The app configures a **writer datasource** pointing to the primary endpoint and a **reader datasource** pointing to the RO endpoint/read-only proxy endpoint. Service code decides which reads tolerate staleness and which require primary.
 
 ```text
 Write path:
   Controller -> OrderCommandService -> Writer DataSource -> Primary
 
-Read path (có thể stale):
+Read path (staleness acceptable):
   Controller -> CatalogQueryService -> Reader DataSource -> RO/Read-only proxy
 
-Read path (bắt buộc mới nhất):
+Read path (must be latest):
   Controller -> OrderQueryService -> Writer DataSource -> Primary
 ```
 
-Ưu điểm: kiểm soát rõ nghiệp vụ, tách pool/timeout, đặt policy read-after-write theo use case. Hạn chế: thêm code/connection pools, failover/replica selection, consistency tracking và testing. Nếu mọi nghiệp vụ cần read-after-write mạnh, app-level splitting vô ý có thể tạo nhiều lỗi hơn lợi ích.
+Pros: explicit business control, separate pools/timeouts, per-use-case read-after-write policies. Cons: extra code/connection pools, failover/replica handling, consistency tracking, and testing. If almost every business flow needs strong read-after-write, app-level splitting carelessly applied can cause more bugs than benefits.
 
-### 5.3. Không cùng lúc routing hai lớp mà chưa kiểm soát
+### 5.3. Never Stack Two Routing Layers Unintentionally
 
-Nếu app vừa có `AbstractRoutingDataSource` (chọn reader khi `@Transactional(readOnly=true)`) **vừa** kết nối tới một **RDS Read/Write proxy**, có thể tạo routing khó hiểu: app nghĩ reader nhưng proxy lại gửi SELECT về primary vì global consistency hoặc transaction pinning. Quyết định một tầng routing chính, thêm exception rõ và đo thực tế backend requests.
+If an app combines `AbstractRoutingDataSource` (picking reader when `@Transactional(readOnly=true)`) **and** points at an **RDS Read/Write proxy**, routing becomes confusing: the app thinks it picked a reader while the proxy forwards `SELECT` back to primary due to global consistency or transaction pinning. Standardize on one primary routing layer, document clear exceptions, and measure real backend traffic.
 
-## 6. Đọc gì được đi replica, đọc gì phải bám primary?
+## 6. Which Reads Go to Replicas, Which Must Stay on Primary?
 
-| SQL/tác vụ | Route ưu tiên | Vì sao |
+| SQL / Operation | Preferred Route | Why |
 |---|---|---|
-`INSERT`, `UPDATE`, `DELETE`, DDL | Primary | Transaction ghi |
-`SELECT` catalog không cần mới tới từng mili-giây | Replica | Read-heavy, chấp nhận eventual |
-`SELECT` sau `UPDATE` trạng thái đặt hàng cần đúng tức thời | Primary hoặc proxy session/global đúng scope | Read-your-writes |
-`SELECT ... FOR UPDATE` | Primary | Lock hàng phục vụ thao tác ghi/đảm bảo exclusivity |
-`SELECT` trong một transaction có ghi | Primary theo rules hoặc consistency được test | Tránh đọc trạng thái cũ/sai transaction |
-Read trên bảng dùng temporary/session state | Primary/connection pinned | Session objects không giống giữa backends |
-Stored procedure, multi-statements, prepared statement phức tạp | Xem rules proxy | Có thể bị pin hoặc không route như SELECT bình thường |
-DB migration/DDL | Primary, có change window | Tránh schema khác nhau trong lúc replica catch-up |
-Audit xác nhận thanh toán, cấp quyền hoặc trừ tồn kho | Primary/strong path | Có thể làm sai quyết định nếu stale |
-Reports thống kê lịch sử, pagination catalog | Replica với lag guardrail | Có thể chấp nhận dữ liệu trễ có giới hạn |
+`INSERT`, `UPDATE`, `DELETE`, DDL | Primary | Write transactions |
+Catalog `SELECT` not needing millisecond freshness | Replica | Read-heavy, eventual consistency acceptable |
+`SELECT` right after `UPDATE` order status needing instant accuracy | Primary or properly scoped proxy session/global | Read-your-writes |
+`SELECT ... FOR UPDATE` | Primary | Row locking for writes/exclusivity |
+`SELECT` inside a write transaction | Primary per rules or tested consistency | Avoid reading stale/mismatched transaction state |
+Reads on temporary/session-state tables | Primary/pinned connection | Session objects are not shared across backends |
+Stored procedures, multi-statements, complex prepared statements | Check proxy rules | May pin connections or skip splitting |
+DB migrations/DDL | Primary, in change window | Avoid schema skew while replicas catch up |
+Payment confirmation audit, permission grants, stock deduction | Primary/strong path | Stale reads cause incorrect decisions |
+Historical stats reports, catalog pagination | Replica with lag guardrail | Bounded staleness is tolerable |
 
-Tại primary, `SELECT` sau khi commit có thể đọc dữ liệu mới **theo transaction isolation và snapshot semantics đang áp dụng**. Nếu cùng một transaction `REPEATABLE READ` đã tạo snapshot trước đó, câu lệnh tiếp theo trong transaction có thể không thấy commit từ transaction khác; **route primary không tự vượt qua MVCC isolation**. Phải phân biệt “đọc primary” với “bỏ qua mọi quy tắc transaction”.
+On the primary, a `SELECT` after commit sees new data **according to active transaction isolation and snapshot semantics**. If an already-started `REPEATABLE READ` transaction took an earlier snapshot, subsequent statements in that same transaction will not see commits from other transactions; **routing to primary does not bypass MVCC isolation**. Distinguish “reading primary” from “ignoring transaction rules”.
 
-## 7. Các loại tính nhất quán mà ứng dụng cần hiểu
+## 7. Consistency Models Applications Must Understand
 
-| Khái niệm | Bảo đảm mong muốn | Ví dụ |
+| Concept | Desired Guarantee | Example |
 |---|---|---|
-**Eventual consistency** | Khi không có ghi mới và replication khỏe, replica cuối cùng sẽ bắt kịp primary | Catalog thay đổi có thể hiển thị chậm ít giây |
-**Read-your-writes** | Sau khi user vừa ghi thành công, các lần đọc thuộc scope của user phải nhìn thấy ghi đó | Sau thanh toán, xem order mới ở trạng thái PAID |
-**Session consistency** | Proxy bảo đảm trong **một DB session** nhìn được các writes thuộc session theo implementation | `UPDATE` + `SELECT` trên cùng session/proxy |
-**Monotonic reads** | Một client không nên thấy dữ liệu quay ngược về version cũ sau khi đã đọc version mới | Refresh trang không từ PAID trở lại PENDING |
-**Global consistency** | Truy vấn ở nhiều DB sessions nhìn các commits đạt điều kiện global của proxy | Request B đọc sau request A đã ghi |
-**Strong / linearizable-style read** | Đọc phản ánh đúng các writes đã hoàn tất trước read trong phạm vi hệ thống được cam kết | Ledger balance, inventory allocation |
-**Transaction isolation** | Cách các reads/writes bên trong transaction tương tác với transaction khác | REPEATABLE READ, READ COMMITTED |
+**Eventual consistency** | Absent new writes and with healthy replication, replicas eventually catch up to primary | Catalog updates appear a few seconds later |
+**Read-your-writes** | After a user commits a write, subsequent reads in that user's scope see that write | After paying, viewing the order shows `PAID` |
+**Session consistency** | Proxy ensures reads within **one DB session** see writes from that session per implementation | `UPDATE` + `SELECT` on the same session/proxy |
+**Monotonic reads** | A client should never see data revert to an older version after observing a newer one | Page refresh never flips `PAID` back to `PENDING` |
+**Global consistency** | Queries across multiple DB sessions observe commits meeting the proxy's global rule | Request B reads after Request A wrote |
+**Strong / linearizable-style read** | Reads reflect all prior completed writes within the system's guaranteed scope | Ledger balance, inventory allocation |
+**Transaction isolation** | How reads/writes inside a transaction interact with concurrent transactions | `REPEATABLE READ`, `READ COMMITTED` |
 
-**Không đồng nhất “session consistency” với “user session” trên web.** Một user có thể gọi API A và API B, hai HTTP request được HikariCP cấp **hai JDBC connections khác nhau**. Proxy chỉ theo dõi GTID trong từng **DB session**, không mặc định nối kết hai kết nối đó thành một session logic. Nếu yêu cầu read-after-write qua nhiều requests, phải dùng **global consistency**, route critical read sang primary hoặc truyền một consistency token/watermark theo cơ chế được thiết kế và hỗ trợ.
+**Do not equate DB “session consistency” with a web “user session”.** One user can call API A and API B, and HikariCP may hand the two HTTP requests **two different JDBC connections**. The proxy tracks GTID per **DB session**, not across separate pooled connections. If read-after-write must span HTTP requests, use **global consistency**, route critical reads to primary, or pass a consistency token/watermark via an explicitly designed mechanism.
 
-## 8. Consistency levels của RDS MySQL database proxy
+## 8. Consistency Levels in RDS MySQL Database Proxy
 
-Tài liệu Alibaba Cloud **27/10/2026** mô tả **ba mức** với database proxy RDS for MySQL: `Eventual`, `Session`, `Global`. Tính năng không áp dụng cho mọi đời engine: tài liệu yêu cầu **database proxy engine 2.25.1+**, RDS MySQL 5.7 minor version **20210630+** hoặc MySQL 8.0 minor version **20210930+**, endpoint ở chế độ **Read/Write (Read/Write Splitting)**.
+Alibaba Cloud docs (**27/10/2026**) describe **three levels** for the RDS for MySQL database proxy: `Eventual`, `Session`, and `Global`. Availability depends on engine/proxy version: docs require **database proxy engine 2.25.1+**, RDS MySQL 5.7 minor **20210630+** or MySQL 8.0 minor **20210930+**, with the endpoint in **Read/Write (Read/Write Splitting)** mode.
 
-| Mode | Proxy yêu cầu replica đã theo kịp gì? | Khi replica chưa theo kịp | Phù hợp |
+| Mode | What Must the Replica Have Caught Up To? | When Replica Is Behind | Suitable For |
 |---|---|---|---|
-**Eventual** (default theo tài liệu 2026) | Không yêu cầu GTID mới nhất trước mỗi read | Có thể trả giá trị cũ nếu lag | Catalog, báo cáo, analytics chấp nhận trễ |
-**Session** | GTID commit mới nhất **của cùng DB session** | Đợi theo timeout; có thể fallback primary | Chuỗi ghi/đọc đi cùng connection/session |
-**Global** | GTID commit mới nhất toàn cluster tại thời điểm kiểm tra | Đợi; có thể fallback primary, tăng tải primary | Đọc cần nhất quán **giữa nhiều DB sessions** |
+**Eventual** (default per 2026 docs) | No latest-GTID requirement before reads | May return stale data if lagging | Catalogs, reports, analytics tolerating lag |
+**Session** | Latest committed GTID **of that same DB session** | Waits up to timeout; can fall back to primary | Write/read chains on the same connection/session |
+**Global** | Latest cluster-wide committed GTID at check time | Waits; can fall back to primary, raising primary load | Reads needing consistency **across multiple DB sessions** |
 
-### 8.1. Eventual: nhanh nhưng có cửa sổ dữ liệu cũ
+### 8.1. Eventual: Fast, With a Stale-Data Window
 
 ```sql
--- Giả sử primary đã commit:
+-- Suppose primary just committed:
 UPDATE orders SET status = 'PAID' WHERE id = 1001;
 
--- SELECT đi replica ngay sau commit có thể còn trạng thái PENDING.
+-- A SELECT hitting a replica right after commit may still see PENDING.
 SELECT status FROM orders WHERE id = 1001;
 ```
 
-Không có nghĩa mọi SELECT đều chậm; nhiều lần replica đã theo kịp ngay trong vài mili-giây. Nhưng **độ hiếm của lỗi không thay thế consistency guarantee**, nhất là nghiệp vụ nhạy cảm với một lần đọc sai.
+This does not mean every `SELECT` lags; replicas often catch up in milliseconds. Yet **rarity of failure does not substitute for a consistency guarantee**, especially on flows sensitive to a single misread.
 
-### 8.2. Session: bảo đảm read-your-writes trong cùng DB session
+### 8.2. Session: Read-Your-Writes Within One DB Session
 
-Proxy giữ GTID của transaction cuối cùng đã commit trong **DB connection/session** hiện tại, rồi tìm replica đã apply GTID đó. Nếu chưa có replica đủ điều kiện trong **read consistency timeout** (mặc định **10 ms** theo tài liệu), proxy có thể đưa SELECT sang primary.
+The proxy tracks the GTID of the last transaction committed in the current **DB connection/session** and picks a replica that has applied that GTID. If no replica qualifies within the **read consistency timeout** (default **10 ms** per docs), the proxy can fall back to the primary.
 
 ```mermaid
 flowchart TD
-    W["Session S ghi, commit GTID T"]
-    R["Session S gửi SELECT"]
-    CHECK{"Có RO đã apply T?"}
-    RO["Chọn RO phù hợp"]
-    WAIT["Đợi theo consistency timeout"]
-    P["Fallback đọc primary"]
+    W["Session S writes, commits GTID T"]
+    R["Session S sends SELECT"]
+    CHECK{"Does any RO have T applied?"}
+    RO["Select eligible RO"]
+    WAIT["Wait up to consistency timeout"]
+    P["Fall back to primary read"]
     W --> R --> CHECK
-    CHECK -- "Có" --> RO
-    CHECK -- "Không" --> WAIT
-    WAIT -->|"RO bắt kịp"| RO
-    WAIT -->|"Hết thời gian"| P
+    CHECK -- "Yes" --> RO
+    CHECK -- "No" --> WAIT
+    WAIT -->|"RO catches up"| RO
+    WAIT -->|"Timed out"| P
 ```
 
-**Bẫy connection pool:** write chạy trên JDBC connection X, một HTTP GET khác nhận connection Y. Proxy nhìn hai DB sessions khác nhau; **session consistency không bắt buộc Y nhìn thấy write của X**. Điều này khác với cảm nhận của người dùng rằng họ đang ở "cùng một phiên đăng nhập".
+**Connection pool trap:** the write executes on JDBC connection X, while a subsequent HTTP `GET` borrows connection Y. The proxy sees two distinct DB sessions; **session consistency does not force Y to see X's write**. This surprises teams assuming “the user is in the same login session”.
 
-### 8.3. Global: bảo đảm cross-session có chi phí
+### 8.3. Global: Cross-Session Guarantees Have a Cost
 
-Proxy kiểm tra GTID commit mới nhất toàn cluster trước read, rồi chỉ chọn replica đã áp dụng đủ vị trí đó; nếu chờ quá ngưỡng, đưa read về primary. Đây là lựa chọn cho luồng nghiệp vụ **request A ghi, request B đọc** qua nhiều kết nối.
+The proxy inspects the cluster's latest committed GTID before reads, choosing only replicas that applied up to that point, or falling back to primary past the timeout. This handles **Request A writes, Request B reads** across separate connections.
 
-Đánh đổi:
+Trade-offs:
 
-- Có thể tăng thời gian chờ đọc và latency p95/p99.
-- Khi RO lag, **nhiều SELECT bị fallback sang primary**, làm CPU/IO primary tăng.
-- Dù read/write split đã bật, tỷ lệ primary reads có thể cao hơn dự kiến.
-- Không thay thế việc thiết kế transaction isolation, cache invalidation, ordering ở queue hoặc idempotency.
+- Increases read wait times and p95/p99 latency.
+- When ROs lag, **many `SELECT`s fall back to primary**, spiking primary CPU/I/O.
+- Even with read/write splitting on, primary read share can exceed expectations.
+- Does not replace transaction isolation, cache invalidation, queue ordering, or idempotency.
 
-Nếu primary đã bận, bật Global cho toàn bộ SELECT có thể khiến nó quá tải, trong khi chỉ 5% queries cần mới nhất. Khi đó **hints/primary path cho truy vấn quan trọng** có thể tối ưu hơn.
+If primary is already busy, turning on Global for all `SELECT`s can overload it when only 5% of queries need latest data. Using **hints/primary paths for critical queries** is often more efficient.
 
-### 8.4. Hai ngưỡng không được nhầm
+### 8.4. Two Thresholds Not to Confuse
 
-Theo tài liệu RDS MySQL:
+Per RDS MySQL docs:
 
-- **Latency threshold**: ngưỡng lag của RO để proxy loại nó khỏi phân phối thông thường; mặc định **30 giây** ở trường hợp tài liệu mô tả, có thể cấu hình cho Eventual/Session.
-- **Read consistency timeout**: thời gian proxy đợi RO đạt GTID yêu cầu của Session/Global, mặc định **10 ms**.
+- **Latency threshold**: lag limit beyond which the proxy removes an RO from normal read distribution; default **30 seconds** in documented cases, configurable for Eventual/Session.
+- **Read consistency timeout**: max time the proxy waits for an RO to reach the required GTID under Session/Global, default **10 ms**.
 
-Một RO có lag 100 ms **chưa vượt latency threshold 30 giây**, nhưng một read cần GTID mới có thể **vượt timeout 10 ms** và fallback về primary. Hai ngưỡng kiểm soát **hai bài toán khác nhau** và giá trị ví dụ không nên dùng như SLA.
+An RO with 100 ms lag **has not crossed the 30-second latency threshold**, yet a read needing a brand-new GTID can **exceed the 10 ms timeout** and fall back to primary. These two settings govern **two separate problems**, and example defaults are not SLAs.
 
-## 9. PolarDB for MySQL: bốn consistency levels và LSN
+## 9. PolarDB for MySQL: Four Consistency Levels and LSN
 
-PolarDB cung cấp **eventual**, **session**, **global** và **global consistency (high-performance mode)** trên cluster/endpoint phù hợp. Đây **không phải** chính sách RDS MySQL có thể copy nguyên xi.
+PolarDB offers **eventual**, **session**, **global**, and **global consistency (high-performance mode)** on eligible clusters/endpoints. These are **not** interchangeable copy-paste settings for RDS MySQL.
 
-| PolarDB level | Bảo đảm / cơ chế | Trade-off |
+| PolarDB Level | Guarantee / Mechanism | Trade-off |
 |---|---|---|
-Eventual | Đọc RO ngay, không đợi LSN mới nhất | Stale reads có thể xảy ra |
-Session | So **Session LSN** với LSN RO đã apply | Đọc sau ghi trong cùng DB session |
-Global | So latest primary LSN trước read, chờ RO; timeout xử lý theo policy | Cross-session, có thể tăng primary load/latency |
-Global high-performance | Tính năng riêng dùng cơ chế PolarTrans/CTS/RDMA theo điều kiện engine | Strong consistency ở RO khi hỗ trợ, cần xác minh version và cấu hình |
+Eventual | Reads RO immediately without waiting for latest LSN | Stale reads possible |
+Session | Compares **Session LSN** with RO applied LSN | Read-your-writes within same DB session |
+Global | Checks latest primary LSN before read, waits for RO; timeout action per policy | Cross-session; can raise primary load/latency |
+Global high-performance | Dedicated feature using PolarTrans/CTS/RDMA per engine prerequisites | Strong consistency on RO where supported; verify version and config |
 
-Theo tài liệu tháng 10/2026:
+Per **10/2026** docs:
 
-- Phải có ít nhất **một RO node** để giao diện cấu hình mức consistency xuất hiện.
-- **Session consistency** thường được khuyến nghị cho nhiều workload vì cân bằng độ mới và hiệu năng.
-- Với **Global consistency**, `ConsistTimeout` có đơn vị mili-giây (mặc định **20 ms**) và `ConsistTimeoutAction` có thể fallback primary hoặc trả lỗi timeout tùy policy.
-- High-performance global mode có điều kiện theo **engine version/architecture**; ví dụ tài liệu nêu PolarDB for MySQL 5.7, 8.0.1, 8.0.2 khi cần strict strong consistency. Không khẳng định một cluster PolarDB bất kỳ sẽ có mode này.
+- At least **one RO node** must exist for consistency level settings to appear.
+- **Session consistency** is often recommended as a balanced starting point.
+- Under **Global consistency**, `ConsistTimeout` is in milliseconds (default **20 ms**) and `ConsistTimeoutAction` either falls back to primary or returns a timeout error per policy.
+- High-performance global mode has **engine version/architecture** prerequisites; e.g., docs cite PolarDB for MySQL 5.7, 8.0.1, 8.0.2 when strict strong consistency is needed. Never assume any arbitrary PolarDB cluster includes it.
 
 ```mermaid
 flowchart LR
@@ -304,61 +304,61 @@ flowchart LR
     RW -. "Physical replication" .-> ROB
 ```
 
-Đối với yêu cầu **zero-lag ở thời điểm đọc** hoặc tính nhất quán có ràng buộc cao, tài liệu PolarDB nhắc dùng **primary endpoint** cho cả read/write nếu cluster mode đang dùng không bảo đảm yêu cầu đó. Đừng đồng nhất "replication thường mất vài mili-giây" với "sẽ không bao giờ đọc cũ".
+For **zero-lag read requirements** or strict consistency constraints, PolarDB docs recommend using the **primary endpoint** for both reads and writes if the active cluster mode cannot guarantee it. Never equate “replication usually takes milliseconds” with “stale reads will never happen”.
 
-## 10. Read weights, điều phối truy vấn và replica isolation
+## 10. Read Weights, Query Routing, and Replica Isolation
 
-RDS MySQL proxy có **Read/Write** mode (write primary, eligible reads theo weights) và **Read-only** mode (chỉ phục vụ đọc, không nhận write). Khi dùng các RO để chạy báo cáo, Read-only proxy endpoint giúp tách đường traffic của reporting khỏi đường write của ứng dụng.
+RDS MySQL proxy supports **Read/Write** mode (writes to primary, eligible reads by weights) and **Read-only** mode (reads only, rejects writes). When dedicating ROs to reporting, a Read-only proxy endpoint isolates reporting traffic from application write paths.
 
-### 10.1. Weight không phải phần trăm cố định của mọi request
+### 10.1. Weights Are Not Fixed Per-Request Percentages
 
-Giả sử primary có read weight `0`, hai read-only instances có weights `100` và `200`:
+Suppose primary has read weight `0`, and two read-only instances have weights `100` and `200`:
 
 ```text
-Tổng RO weight: 100 + 200 = 300.
-Nếu load balancer theo tỷ trọng thuần:
-  RO-A: 100/300 ≈ 33,3% eligible reads
-  RO-B: 200/300 ≈ 66,7% eligible reads
+Total RO weight: 100 + 200 = 300.
+Under pure weighted balancing:
+  RO-A: 100/300 ≈ 33.3% of eligible reads
+  RO-B: 200/300 ≈ 66.7% of eligible reads
 
-Tỷ lệ thực tế có thể khác do:
+Actual ratios diverge due to:
   - Transactions / forced primary reads
   - Replica health, replication lag, temporary removal
-  - Active-request-aware routing và proxy engine version
+  - Active-request-aware routing and proxy engine version
   - SQL/connection state, session pinning, request duration
 ```
 
-Alibaba Cloud tài liệu **16/09/2026** nêu custom read weight trong khoảng **0–10.000** và có **Automatic Distribution** hoặc **Custom**. Trong Custom, **RO mới có thể bắt đầu với weight 0**, cần thiết lập rõ trước khi mong đợi nó nhận read traffic.
+Alibaba Cloud docs (**16/09/2026**) specify custom read weights in **0–10,000** with **Automatic Distribution** or **Custom**. Under Custom, **new ROs can start with weight 0**, so set weights explicitly before expecting them to receive read traffic.
 
-### 10.2. Active-request-aware routing
+### 10.2. Active-Request-Aware Routing
 
-Ở một số proxy versions mới (RDS MySQL 2.25.4+ theo tài liệu), có chế độ phân phối dựa trên tỷ lệ **active requests / node weight**, nhằm tránh dồn query vào node đang bận. Đây không phải round-robin số connections tuyệt đối. Do đó không nên khẳng định cứ 100 query thì chắc chắn RO-A nhận 33 và RO-B nhận 67.
+Newer proxy versions (RDS MySQL 2.25.4+ per docs) support distributing queries based on **active requests / node weight** to avoid piling onto busy nodes. This is not strict connection-count round-robin. Never assume every 100 queries will hit RO-A exactly 33 times and RO-B 67 times.
 
-### 10.3. Đặt weight 0 khi bảo trì
+### 10.3. Setting Weight to 0 During Maintenance
 
-Với read-only instance cần nâng cấp:
+For a read-only instance needing an upgrade:
 
-1. Đánh giá còn đủ RO khác và primary capacity dự phòng.
-2. Đặt weight của RO cần rút thành **0** theo console/API.
-3. Theo dõi active sessions/requests, đồng bộ cấu hình và đợi drain phù hợp.
-4. Rút instance theo quy trình chính thức; tránh xóa khi đang có truy vấn dài.
-5. Sau sửa, thêm lại với weight nhỏ, theo dõi query errors/lag, rồi tăng từng bước.
+1. Verify remaining ROs and primary reserve capacity are sufficient.
+2. Set the target RO's weight to **0** via console/API.
+3. Monitor active sessions/requests, sync config, and allow graceful draining.
+4. Remove/upgrade the instance per official workflow; avoid killing it mid-long-query.
+5. Afterward, re-add with a small weight, watch query errors/lag, and ramp up gradually.
 
-**Tác động tới connections đang tồn tại phụ thuộc proxy minor version và protocol**, không được coi weight 0 là cưỡng bức ngắt mọi session cũ ngay lập tức. RDS documentation phiên bản 2.8.41+ có các quy tắc riêng khi rút RO; kiểm tra phiên bản và hướng dẫn khi làm production.
+**Impact on active connections depends on proxy minor version and protocol**—do not assume weight `0` immediately drops existing sessions. RDS docs for version 2.8.41+ detail specific RO removal rules; check your exact version before production changes.
 
-### 10.4. Điều gì xảy ra nếu RO chết?
+### 10.4. What Happens If an RO Dies?
 
-| Proxy endpoint | RO gặp sự cố | Hành vi cần đánh giá |
+| Proxy Endpoint | RO Failure | Behavior to Evaluate |
 |---|---|---|
-Read/Write | Một RO lỗi | Proxy có thể route eligible reads sang RO khác hoặc primary |
-Read/Write | Tất cả RO lỗi/vượt lag threshold | RDS MySQL có thể **fallback primary** để tiếp tục đọc |
-Read-only | Không còn RO khỏe | Thường trả connection/query error thay vì chuyển sang primary |
-Ứng dụng kết nối trực tiếp một RO | RO đó lỗi | App cần retry/alternate endpoint theo thiết kế |
+Read/Write | One RO fails | Proxy can route eligible reads to another RO or primary |
+Read/Write | All ROs fail/exceed lag threshold | RDS MySQL can **fall back to primary** to keep reads alive |
+Read-only | No healthy RO remains | Typically returns connection/query errors instead of routing to primary |
+App connects directly to one RO | That RO fails | App must handle retries/alternate endpoints |
 
-Fallback primary giúp availability nhưng **tạo rủi ro thundering herd**: hàng nghìn report SELECT đổ về primary đúng lúc DB đang xử lý ghi. Dùng connection limits, read timeout, rate limiting, reporting quota và circuit breaker thích hợp, không chỉ bật read weights rồi bỏ qua failure test.
+Falling back to primary preserves availability yet **creates a thundering herd risk**: thousands of reporting `SELECT`s flooding the primary while it handles writes. Enforce connection limits, read timeouts, rate limiting, reporting quotas, and circuit breakers—never configure read weights and skip failure tests.
 
-## 11. Hints để route một câu SQL cần dữ liệu mới
+## 11. SQL Hints to Force Fresh Reads
 
-Với RDS MySQL database proxy và PolarDB endpoints có hỗ trợ SQL HINT, câu SQL:
+On RDS MySQL database proxy and PolarDB endpoints supporting SQL HINTs, the query:
 
 ```sql
 /*FORCE_MASTER*/ SELECT id, status, updated_at
@@ -366,26 +366,26 @@ FROM orders
 WHERE id = 1001;
 ```
 
-buộc query chạy trên **primary/RW node**, hữu ích cho truy vấn quan trọng sau thao tác ghi. **Hint không phải cú pháp MySQL chuẩn chung** và chỉ có tác dụng khi đi qua đúng proxy/endpoint hỗ trợ. Nếu kết nối trực tiếp MySQL không có proxy hỗ trợ, comment có thể chỉ bị bỏ qua.
+forces execution on the **primary/RW node**, useful for critical post-write reads. **Hints are not standard universal MySQL syntax** and work only through supporting proxies/endpoints. Connected straight to MySQL without a supporting proxy, the comment is simply ignored.
 
-### 11.1. Các hint khác có rủi ro
+### 11.1. Other Hints Carry Risks
 
-| Hint | Tác dụng theo sản phẩm hỗ trợ | Cảnh báo |
+| Hint | Effect on Supporting Products | Warning |
 |---|---|---|
-`/*FORCE_MASTER*/` | Force một statement về primary | Primary load tăng; chỉ dùng query cần mạnh |
-`/*FORCE_SLAVE*/` | Force read về replica | Có thể **bỏ qua consistency safeguards**, gây stale read |
-`/*force_node='...'*/` | Route tới node ID xác định | Node lỗi/đổi có thể làm query fail |
-`/*force_proxy_internal*/` | Ảnh hưởng nhiều statement trong session | Nguy cơ connection pinning và mất splitting |
+`/*FORCE_MASTER*/` | Forces one statement to primary | Increases primary load; reserve for critical queries |
+`/*FORCE_SLAVE*/` | Forces read to a replica | Can **bypass consistency safeguards**, causing stale reads |
+`/*force_node='...'*/` | Routes to a specific node ID | Node failure/change can fail the query |
+`/*force_proxy_internal*/` | Affects multiple statements in session | Risks connection pinning and losing splitting |
 
-**Không dùng FORCE_SLAVE cho quyết định thanh toán, inventory hoặc permission** chỉ để giảm CPU primary. Hints có ưu tiên routing cao và có thể vượt consistency/transaction rules như tài liệu PolarDB/RDS mô tả.
+**Never use `FORCE_SLAVE` for payment, inventory, or authorization checks** just to save primary CPU. Hints carry high routing precedence and can override consistency/transaction rules as noted in PolarDB/RDS docs.
 
-### 11.2. MySQL CLI cần giữ comments
+### 11.2. MySQL CLI Must Preserve Comments
 
-Khi thử hint qua `mysql` CLI, tài liệu RDS MySQL lưu ý thêm option `-c` để giữ comment:
+When testing hints via the `mysql` CLI, RDS MySQL docs note adding `-c` so comments are not stripped:
 
 ```bash
-# Minh họa endpoint TEST và câu SQL chỉ đọc.
-# -c giữ comments/hints trên CLI MySQL tương thích.
+# Illustrates a TEST endpoint and a read-only SQL query.
+# -c preserves comments/hints on compatible MySQL CLIs.
 mysql -c \
   -h <RDS_PROXY_ENDPOINT> \
   -P 3306 \
@@ -394,47 +394,47 @@ mysql -c \
   -e "/*FORCE_MASTER*/ SELECT id, status FROM orders WHERE id=1001;"
 ```
 
-Không đặt password trực tiếp trong command line hoặc lịch sử shell. **Không copy placeholder endpoint/user vào production**; dùng private VPC endpoint, TLS, credential qua secret manager/rotation phù hợp.
+Never place passwords directly on the command line or in shell history. **Never copy placeholder endpoints/users into production**; use private VPC endpoints, TLS, and credentials via a secrets manager with rotation.
 
-### 11.3. Hints có thể bị ORM/SQL parser xử lý
+### 11.3. ORMs and SQL Parsers May Strip Hints
 
-Hibernate/JPA, MyBatis, SQL builder hoặc proxy trung gian có thể rewrite/remove comments. Kiểm tra **câu SQL cuối cùng thật sự đến database** qua log an toàn và query behavior; không nghĩ việc viết comment trong repository là bảo đảm server đã nhận. Nếu cần độ tin cậy cao và khó xác minh hint, đường kết nối **writer datasource / primary endpoint** cho câu critical read có thể đơn giản hơn.
+Hibernate/JPA, MyBatis, SQL builders, or middleware proxies can rewrite or strip comments. Inspect the **final SQL actually reaching the database** via safe logs and query behavior rather than assuming comments in repository code arrive intact. When high reliability is needed and hints are hard to verify, routing critical reads through a **writer datasource / primary endpoint** is often cleaner.
 
-## 12. Transactions, locking và transaction splitting
+## 12. Transactions, Locking, and Transaction Splitting
 
-Không phải mọi `SELECT` đều nằm ngoài transaction. Khi transaction có ghi, xử lý read qua một RO khác có thể vi phạm tính toàn vẹn: nó không thấy rows vừa cập nhật chưa commit, lock/temporary state khác, và snapshot isolation lệch.
+Not every `SELECT` sits outside a transaction. Within a write transaction, sending reads to a separate RO can violate data integrity: the RO cannot see uncommitted updates, lock/temporary states differ, and snapshot isolation diverges.
 
-### 12.1. Quy tắc an toàn cơ bản
+### 12.1. Basic Safety Rules
 
-- Một transaction cập nhật order/inventory nên dùng **primary connection** xuyên suốt.
-- `SELECT ... FOR UPDATE` là locking read, phải chạy trên node có quyền và semantics lock phù hợp; không đưa vào RO.
-- Một transaction đã ghi thì các reads tiếp theo **cần cùng transactional context**.
-- Không tự mở writer transaction trên connection X rồi SELECT bằng reader connection Y và gọi đó là "cùng transaction".
-- Một outer `@Transactional` trong Spring không bao trùm hai DataSources khác nhau theo nghĩa atomic commit, trừ khi có distributed transaction thực sự được thiết kế; tránh nhầm propagation với XA.
+- An order/inventory write transaction should stay on a **primary connection** throughout.
+- `SELECT ... FOR UPDATE` is a locking read and must run on a node supporting write locks; never send it to an RO.
+- Once a transaction writes, subsequent reads **must share the same transactional context**.
+- Never open a writer transaction on connection X while reading via reader connection Y and pretend they are “the same transaction”.
+- An outer Spring `@Transactional` does not atomically commit across two different `DataSource`s unless true distributed transactions (XA) are configured; never confuse propagation with XA.
 
-### 12.2. Transaction splitting của RDS MySQL proxy
+### 12.2. Transaction Splitting in RDS MySQL Proxy
 
-RDS MySQL hỗ trợ **transaction splitting** để chuyển reads trước lần ghi đầu trong một transaction tới RO khi có điều kiện. Ví dụ theo tài liệu 2026:
+RDS MySQL supports **transaction splitting** to route reads occurring *before* the first write in a transaction to RO nodes when eligible. Example per 2026 docs:
 
 ```text
-Trong một transaction với autocommit disabled:
+Inside a transaction with autocommit disabled:
 
-SELECT product ...     -> Có thể route RO (trước ghi)
-SELECT category ...    -> Có thể route RO
-UPDATE order ...       -> Primary, transaction ghi bắt đầu
+SELECT product ...     -> Can route to RO (before first write)
+SELECT category ...    -> Can route to RO
+UPDATE order ...       -> Primary; write transaction starts
 SELECT order ...       -> Primary
 COMMIT                 -> Primary
 ```
 
-**Tính năng này không bảo đảm global consistency.** Nếu giao dịch yêu cầu nhiều câu SELECT có dữ liệu mới nhất *trước* lần ghi, transaction splitting có thể làm sai kỳ vọng. Tài liệu RDS MySQL nêu khác biệt hỗ trợ transaction explicit/implicit tùy instance được tạo **trước hay sau 31/07/2024** và isolation/setting; phải xác minh trong môi trường thật, không suy ra "mọi BEGIN đều luôn primary" hay "mọi SELECT đầu đều RO".
+**This feature does not guarantee global consistency.** If business logic requires several `SELECT`s to see the very latest state *before* the write, transaction splitting can break assumptions. RDS MySQL docs note differences in explicit/implicit transaction support depending on whether instances were created **before or after 31/07/2024**, plus isolation/settings; verify on your real instance rather than assuming “all `BEGIN`s stay primary” or “all early `SELECT`s hit RO”.
 
-### 12.3. PostgreSQL proxy không giống MySQL proxy
+### 12.3. PostgreSQL Proxy Differs from MySQL Proxy
 
-Theo tài liệu RDS for PostgreSQL 2026, transaction splitting khi bật proxy có quy tắc đặc thù: **explicit `BEGIN/START TRANSACTION` không được split**, và feature có thể được bật tự động, không có lựa chọn disable độc lập. Vì vậy một runbook giả định bật/tắt transaction splitting của MySQL **không được dùng** cho PostgreSQL. PostgreSQL còn có MVCC snapshots, replication status/functions và SQL features riêng.
+Per 2026 RDS for PostgreSQL docs, proxy transaction splitting follows distinct rules: **explicit `BEGIN/START TRANSACTION` blocks are not split**, and the feature may be enabled automatically without an independent disable toggle. Thus, runbooks assuming MySQL-style toggling **cannot be reused** for PostgreSQL. PostgreSQL also has its own MVCC snapshots, replication views/functions, and SQL features.
 
-### 12.4. `@Transactional(readOnly=true)` không tự tạo RDS read routing
+### 12.4. `@Transactional(readOnly=true)` Does Not Enable RDS Read Routing
 
-Trong Spring:
+In Spring:
 
 ```java
 @Transactional(readOnly = true)
@@ -443,16 +443,16 @@ public Product getProduct(long id) {
 }
 ```
 
-Annotation cung cấp **transaction metadata/hint cho framework/driver**, nhưng **không tự tạo replica, không tự bật RDS proxy, không tự chọn reader endpoint**. Nếu chỉ có một `DataSource` trỏ primary, câu SELECT vẫn ở primary; nếu trỏ proxy endpoint, routing do proxy quyết định theo SQL/transaction state. Nếu dùng dynamic `AbstractRoutingDataSource`, cần cẩn thận thời điểm Spring transaction manager lấy connection so với thời điểm chọn route.
+The annotation supplies **transaction metadata/hints to the framework/driver**, yet **does not create replicas, enable RDS proxy, or pick a reader endpoint on its own**. With a single `DataSource` pointing at primary, the `SELECT` stays on primary; pointed at a proxy endpoint, the proxy decides routing from SQL/transaction state. With dynamic `AbstractRoutingDataSource`, watch closely when Spring's transaction manager acquires the connection relative to when the routing key is resolved.
 
-## 13. Tích hợp Spring Boot/JDBC: một proxy datasource hay hai datasources?
+## 13. Spring Boot/JDBC Integration: Single Proxy DataSource vs Two DataSources
 
-### 13.1. Cách A — một datasource trỏ RDS Read/Write proxy
+### 13.1. Option A — One DataSource Pointing to RDS Read/Write Proxy
 
-Với database proxy của RDS for MySQL đã được cấu hình routing và consistency, Spring Boot có thể dùng một JDBC URL:
+With an RDS for MySQL database proxy configured for routing and consistency, Spring Boot can use a single JDBC URL:
 
 ```yaml
-# application.yml — placeholder, KHÔNG sử dụng trực tiếp.
+# application.yml — placeholders, DO NOT use directly.
 spring:
   datasource:
     url: jdbc:mysql://<RDS_PROXY_ENDPOINT>:3306/app_db?sslMode=VERIFY_IDENTITY
@@ -465,16 +465,16 @@ spring:
       max-lifetime: 1800000
 ```
 
-**Đây là mẫu cấu hình minh họa**, cần xác minh TLS CA/truststore, hostname/driver version và `sslMode` mà JDBC driver hỗ trợ. Không đặt plaintext password trong repository; `DB_PASSWORD` nên được injection từ KMS Secrets Manager hoặc cơ chế secret management được phê duyệt, có rotation/refresh kết nối. Kết nối phải dùng **DNS của proxy endpoint**, không pin IP hiện tại.
+**This is an illustrative template**; verify TLS CA/truststore, hostname/driver versions, and supported `sslMode`. Never place plaintext passwords in repositories; inject `DB_PASSWORD` from KMS Secrets Manager or an approved secret mechanism supporting rotation/refresh. Connections must use the **proxy endpoint DNS**, never pinning a current IP.
 
-Ưu điểm: app không phải tự cân bằng replicas; nhất quán quyết định bằng **consistency level của RDS proxy** và các critical reads có thể dùng writer path/hints. Nhược điểm: một nguồn config sai (eventual thay vì session/global) tác động tới nhiều endpoints; phải test consistency ở cả MyBatis/JPA và JDBC drivers.
+Pros: the app delegates replica balancing; consistency is governed by the **RDS proxy consistency level** with critical reads using writer paths/hints. Cons: one misconfigured setting (e.g., `Eventual` instead of `Session`/`Global`) impacts many endpoints; test consistency across MyBatis/JPA and JDBC drivers.
 
-### 13.2. Cách B — writer và reader DataSource rõ ràng
+### 13.2. Option B — Explicit Writer and Reader DataSources
 
-Nếu cần phân loại nghiệp vụ chặt và muốn có đường đọc primary không phụ thuộc hint SQL, cấu hình **hai pools riêng**:
+If strict business separation is needed and critical reads must hit primary without relying on SQL hints, configure **two separate pools**:
 
 ```yaml
-# application.yml — config tham khảo cho bean tùy biến.
+# application.yml — reference config for custom beans.
 app:
   database:
     writer:
@@ -489,22 +489,22 @@ app:
       maximum-pool-size: 16
 ```
 
-Spring Boot **không tự tạo hai DataSources** từ các key `app.database.*` ở trên. Muốn dùng cần cấu hình bean `@ConfigurationProperties`/HikariDataSource và hai `JdbcTemplate` hoặc framework repository được cấu hình tách biệt. Bảo mật TLS/truststore vẫn cần cấu hình. Đừng quên app pool size trên nhiều replica:
+Spring Boot **does not auto-create two DataSources** from custom `app.database.*` keys above. You must define `@ConfigurationProperties`/`HikariDataSource` beans and two separate `JdbcTemplate`s or repository configurations, plus TLS/truststore settings. Remember to sum pool sizes across replicas:
 
 ```text
 12 writer connections/pod × 10 API pods = 120 writer connections
 16 reader connections/pod × 10 API pods = 160 reader connections
 
-Tổng không bao gồm worker/job hoặc các kết nối backend proxy khác.
+Total excludes workers/jobs or other proxy backend connections.
 ```
 
-Connection pools là giới hạn **mỗi process**, không phải toàn cluster. Nếu HPA tăng từ 3 lên 30 Pods, số connections lý thuyết cũng tăng gấp 10. RDS proxy connection pooling có thể giảm một phần áp lực nhưng không thay thế budget kết nối và giới hạn transaction concurrency.
+Connection pools bound **each process**, not the cluster. If HPA scales from 3 to 30 Pods, theoretical connections jump 10x. RDS proxy connection pooling can cushion some load, yet does not eliminate connection budgets or transaction concurrency limits.
 
-### 13.3. Java minh họa chọn đường đọc theo nghiệp vụ
+### 13.3. Java Example Selecting Read Path by Use Case
 
 ```java
-// PSEUDOCODE về kiến trúc — minh họa wiring JDBC khi đã có hai JdbcTemplate.
-// Không phải nguyên một file Spring Boot build được ngay.
+// ARCHITECTURAL PSEUDOCODE — illustrates JDBC wiring once two JdbcTemplates exist.
+// Not a standalone buildable Spring Boot file.
 @Service
 public class OrderQueryService {
     private final JdbcTemplate writerJdbc;
@@ -517,12 +517,12 @@ public class OrderQueryService {
         this.readerJdbc = readerJdbc;
     }
 
-    // Client cần thấy giao dịch vừa commit: đọc từ primary.
+    // Client must see newly committed transaction: read from primary.
     public OrderSummary findForCheckoutConfirmation(long orderId) {
         return queryOrder(writerJdbc, orderId);
     }
 
-    // Danh sách báo cáo chấp nhận stale data: offload sang replica.
+    // Historical reporting list tolerates stale data: offload to replica.
     public OrderSummary findForHistoricalReport(long orderId) {
         return queryOrder(readerJdbc, orderId);
     }
@@ -539,14 +539,14 @@ public class OrderQueryService {
 }
 ```
 
-Trong code production phải định nghĩa `OrderSummary`, xử lý zero/multiple rows, các bean datasource/transaction managers, pool lifecycle và retry policy. Pseudocode cố tình **không** đặt annotation `@Transactional(readOnly=true)` rồi giả định nó tự chọn đúng reader; lựa chọn `JdbcTemplate` là **rõ ràng ngay ở method**.
+Production code must define `OrderSummary`, handle zero/multiple rows, configure datasource/transaction manager beans, pool lifecycles, and retry policies. This pseudocode intentionally **avoids** `@Transactional(readOnly=true)` magic and makes the `JdbcTemplate` choice **explicit at the method level**.
 
-### 13.4. Transaction writer phải thống nhất một datasource
+### 13.4. Writer Transactions Must Stay on One DataSource
 
-Ví dụ nghiệp vụ tạo đơn trừ tồn kho:
+Order-creation inventory-deduction example:
 
 ```java
-// PSEUDOCODE; transactionManager phải được cấu hình gắn writer DataSource.
+// PSEUDOCODE; transactionManager must be bound to the writer DataSource.
 @Transactional(transactionManager = "writerTxManager")
 public long placeOrder(Checkout checkout) {
     inventoryWriter.reserve(checkout.productId(), checkout.quantity());
@@ -554,23 +554,23 @@ public long placeOrder(Checkout checkout) {
 }
 ```
 
-**Không gọi reader JDBC** trong transaction này để xác nhận tồn kho sau khi giảm, vì reader dùng **một connection khác** và không nằm trong transaction writer. Tất cả điều kiện invariants/locking reads phải dùng primary trong transaction đó. `@Transactional(readOnly=true)` cũng không mặc định cưỡng chế DB user chỉ đọc; dùng tài khoản read-only và resource policy phù hợp để phòng vệ lớp thứ hai.
+**Never call reader JDBC** inside this transaction to verify remaining stock after reservation, because the reader uses **a separate connection** outside the writer transaction. All invariant checks and locking reads must stay on the primary inside that transaction. `@Transactional(readOnly=true)` also does not automatically enforce read-only DB users; use read-only DB accounts and resource policies as defense-in-depth.
 
-### 13.5. Dynamic routing và transaction interceptors có bẫy thời điểm
+### 13.5. Timing Traps in Dynamic Routing and Transaction Interceptors
 
-Một implementation `AbstractRoutingDataSource.determineCurrentLookupKey()` dựa vào `TransactionSynchronizationManager.isCurrentTransactionReadOnly()` **không phải lúc nào cũng chọn đúng route**, vì transaction manager có thể lấy JDBC connection **trước** khi read-only flag được set theo sequence nội bộ. Self-invocation cũng có thể bỏ qua Spring AOP proxy, khiến annotation không có hiệu lực.
+An `AbstractRoutingDataSource.determineCurrentLookupKey()` checking `TransactionSynchronizationManager.isCurrentTransactionReadOnly()` **does not always route accurately**, because the transaction manager may acquire the JDBC connection **before** the read-only flag is bound depending on internal execution order. Self-invocation also bypasses Spring AOP proxies, silently skipping annotations.
 
-Cách an toàn:
+Safer approaches:
 
-- Tách service/repository theo writer/reader beans.
-- Hoặc dùng routing annotation/aspect **chạy trước transaction interceptor** với cấu hình order được kiểm chứng.
-- Hoặc dùng middleware DB proxy và tận dụng consistency mode, không tự dynamic route.
+- Separate services/repositories by explicit writer/reader beans.
+- Or order a custom routing annotation/aspect **strictly before the transaction interceptor** and verify order with tests.
+- Or rely on the DB proxy middleware and its consistency modes instead of custom dynamic routing.
 
-Luôn viết **integration test kết nối RDS test thật** xác định backend của một câu `SELECT`, không chỉ unit test rằng annotation tồn tại.
+Always write **integration tests against a real test RDS** verifying which backend executed a `SELECT`, never just unit tests asserting annotations exist.
 
-## 14. Read-after-write trong luồng HTTP và chiến lược ứng dụng
+## 14. Read-After-Write in HTTP Flows and Application Strategies
 
-### 14.1. Ba tình huống khác nhau
+### 14.1. Three Distinct Scenarios
 
 ```mermaid
 sequenceDiagram
@@ -586,110 +586,110 @@ sequenceDiagram
     A-->>C: 200 PAID
     C->>B: GET /orders/1001
     B->>R: SELECT status
-    R-->>B: PENDING (nếu lag)
+    R-->>B: PENDING (if lagging)
     B-->>C: 200 PENDING
 ```
 
-Tình huống cần phân biệt:
+Distinguish:
 
-1. **Cùng JDBC transaction/connection:** có thể dùng session semantics hoặc writer transaction; query sau write trong cùng transaction nên đi primary.
-2. **Hai JDBC sessions khác nhau trên cùng Pod:** session consistency của proxy **không** tự giữ read-your-writes qua connection pool.
-3. **Hai HTTP requests qua hai Pods:** ngoài DB sessions khác nhau, còn có cache nội bộ hoặc distributed cache cần invalidation; phải thiết kế consistency ở **mức nghiệp vụ**.
+1. **Same JDBC transaction/connection:** can use session semantics or writer transaction; post-write queries inside the same transaction should use primary.
+2. **Two separate JDBC sessions on the same Pod:** proxy session consistency **does not** preserve read-your-writes across pooled connections.
+3. **Two HTTP requests across two Pods:** besides separate DB sessions, local or distributed caches need invalidation; consistency must be designed at the **business-flow level**.
 
-### 14.2. Chiến lược A — strong reads trên primary
+### 14.2. Strategy A — Strong Reads on Primary
 
-Với `GET /orders/{id}` ngay sau thanh toán, route primary bằng writer DataSource hoặc `/*FORCE_MASTER*/` qua RDS proxy nếu được hỗ trợ. Khi mọi critical read dùng primary, bạn có thể vẫn đưa catalog/reporting sang RO để hưởng read scaling.
+For `GET /orders/{id}` right after payment, route to primary via writer DataSource or `/*FORCE_MASTER*/` through a supported RDS proxy. Keeping critical reads on primary still lets you offload catalog/reporting to ROs for read scaling.
 
-Ưu điểm: dễ hiểu, giảm nguy cơ stale trong phạm vi primary+transaction isolation phù hợp. Nhược: tăng tải primary, phải phân loại endpoints; không bảo đảm cache ngoài DB đã cập nhật.
+Pros: easy to reason about, minimizes stale reads within primary isolation rules. Cons: adds primary load, requires classifying endpoints; does not guarantee external caches are fresh.
 
-### 14.3. Chiến lược B — session/global consistency ở proxy
+### 14.3. Strategy B — Proxy Session/Global Consistency
 
-RDS MySQL `Session` giúp trong cùng DB session, `Global` giúp xuyên sessions theo guarantee của proxy. PolarDB cũng có các levels riêng. Cần đo **read latency p99, primary fallback ratio và áp lực write** trước khi bật level mạnh cho toàn bộ queries.
+RDS MySQL `Session` helps within one DB session, while `Global` spans sessions per proxy guarantees. PolarDB provides its own levels. Measure **p99 read latency, primary fallback ratio, and write pressure** before enabling strong modes globally.
 
-Ưu điểm: ít sửa app. Nhược: consistency mode có chi phí đợi/route primary; một số SQL/transaction states vẫn cần xét riêng.
+Pros: minimal app changes. Cons: consistency waits/primary fallbacks add cost; certain SQL/transaction states still need special handling.
 
-### 14.4. Chiến lược C — sticky-primary có thời hạn sau ghi
+### 14.4. Strategy C — Time-Bounded Sticky-Primary After Write
 
-Ứng dụng có thể lưu một **freshness hint** ngắn hạn trong context của user hoặc token/cookie đã ký:
+The application can store a short-lived **freshness hint** in the user's context or a signed token/cookie:
 
 ```text
 POST /orders
-  -> COMMIT trên primary
-  -> API trả response kèm dấu hiệu "write vừa hoàn tất"
+  -> COMMIT on primary
+  -> API returns response with "recent write" marker
 
-GET /orders sau đó (trong TTL ngắn)
-  -> kiểm tra hint được ký và có scope cho chính user/resource
-  -> chọn primary cho read nhạy cảm
+Subsequent GET /orders (within short TTL)
+  -> verify signed hint scoped to that user/resource
+  -> route sensitive read to primary
 
-Sau TTL / khi replica đã bắt kịp
-  -> có thể chọn reader cho non-critical reads
+After TTL / once replica catches up
+  -> route non-critical reads to reader
 ```
 
-**TTL không phải chứng minh replica đã bắt kịp.** Nếu dùng TTL 2 giây mà replication lag 10 giây, GET sau 3 giây vẫn stale. Với nghiệp vụ bắt buộc đúng, không nên dựa duy nhất vào “ngủ 2 giây rồi đọc RO”. Sticky-primary là **tối ưu trải nghiệm** với dữ liệu chấp nhận trễ có giới hạn; strict correctness cần primary/GTID watermark hoặc mechanism tương đương.
+**A TTL does not prove the replica caught up.** With a 2-second TTL and 10-second replication lag, a `GET` after 3 seconds is still stale. For strict business correctness, never rely solely on “wait 2 seconds then read RO”. Sticky-primary is a **UX optimization** for bounded-staleness flows; strict correctness needs primary reads or GTID/version watermarks.
 
-### 14.5. Chiến lược D — watermark theo version/GTID có kiểm tra
+### 14.5. Strategy D — Checked Version/GTID Watermark
 
-Ứng dụng có thể lưu `version` tăng đơn điệu trong row/entity hoặc phát consistency token. Khi đọc, yêu cầu result `version >= minimumExpectedVersion`; nếu RO trả thấp hơn, fallback primary hoặc đợi có deadline.
+The app can maintain a monotonically increasing `version` column on the entity or issue a consistency token. On read, require `version >= minimumExpectedVersion`; if RO returns an older version, fall back to primary or wait within a bounded deadline.
 
 ```text
-Client giữ minVersion = 42 cho order 1001.
-Replica trả order version 41:
-  -> Không trả stale như thành công.
-  -> Retry bounded/fallback primary, hoặc trả 202 PENDING theo nghiệp vụ.
+Client holds minVersion = 42 for order 1001.
+Replica returns order version 41:
+  -> Do not return stale data as final success.
+  -> Bounded retry/fallback to primary, or return 202 PENDING per business flow.
 
-Replica trả version >= 42:
-  -> Đáp ứng read-your-writes cho đúng object/version này.
+Replica returns version >= 42:
+  -> Satisfies read-your-writes for this object/version.
 ```
 
-Cần thiết kế version generation và monotonicity chuẩn, tránh dùng `updated_at` có độ phân giải thấp hoặc clock skew như chứng cứ tuyệt đối. Một phiên bản của **một order** không chứng minh mọi bảng liên quan trong transaction đã đồng bộ trừ khi schema/transaction semantics tương thích. Nếu dùng trực tiếp GTID consistency token, cần backend/proxy/driver API hỗ trợ, không giả định mọi SDK của Alibaba tự expose GTID cho mỗi HTTP write.
+Design monotonic version generation cleanly—avoid using coarse `updated_at` timestamps subject to clock skew as absolute proof. One **order's** version does not prove unrelated tables in a transaction have synced unless schema/transaction semantics align. Using raw GTID tokens requires explicit backend/proxy/driver support; never assume every Alibaba SDK automatically exposes GTID on every HTTP write.
 
-### 14.6. Monotonic reads và cache
+### 14.6. Monotonic Reads and Caching
 
-Ngay cả khi proxy Global, một Redis cache TTL 30 giây có thể trả order `PENDING` sau khi DB đã `PAID`. Nếu client từng thấy `PAID` rồi request mới trả `PENDING` từ cache, đó là **monotonic read violation ở tầng ứng dụng** chứ không chỉ replica lag.
+Even with proxy Global consistency, a Redis cache with a 30-second TTL can serve order `PENDING` after the DB is `PAID`. If a client saw `PAID` and a later request serves `PENDING` from cache, that is an **application-level monotonic read violation**, not just replica lag.
 
-Biện pháp:
+Mitigations:
 
-- Cache invalidate/update sau transaction commit (tránh trước commit rồi rollback).
-- Dùng outbox/event-driven invalidation để giảm cửa sổ cache sai khi cần.
-- Cache keys/values có entity version và kiểm version tối thiểu.
-- Không để read replica cập nhật cache bằng bản cũ đè dữ liệu mới.
-- Phân loại dữ liệu: catalog chấp nhận eventual, thanh toán/balance cần strict path.
+- Invalidate/update caches *after* transaction commit (never before commit in case of rollback).
+- Use outbox/event-driven invalidation to shrink stale-cache windows.
+- Tag cached values with entity version and check minimum expected version.
+- Never let a read replica repopulate cache with stale rows overwriting newer data.
+- Classify data: catalogs tolerate eventual consistency, payments/balances need strict paths.
 
-## 15. Đo replica lag và đọc dữ liệu đã cập nhật
+## 15. Measuring Replica Lag and Data Freshness
 
-### 15.1. Metric trong Alibaba RDS
+### 15.1. Metrics in Alibaba RDS
 
-Với RDS MySQL, có thể xem tình trạng replication và latency trong **RDS console/read-only instance detail** hoặc CloudMonitor nếu account/edition có metric tương ứng. Các metric hữu ích:
+For RDS MySQL, check replication status and latency in the **RDS console / read-only instance details** or CloudMonitor if available for your account/edition. Useful metrics:
 
-| Metric | Nguồn | Giá trị sử dụng |
+| Metric | Source | Usefulness |
 |---|---|---|
-Replica synchronization latency | RDS/CloudMonitor | Nhận biết RO đang theo sau primary |
-Replica CPU, memory, IOPS, disk throughput | RDS/CloudMonitor | Tìm nguyên nhân apply chậm |
-Binlog generation/replication status | RDS và MySQL status nếu có quyền | Xem backlog transport/apply |
-Primary CPU/QPS/TPS | RDS/CloudMonitor | Phát hiện fallback reads làm primary quá tải |
-Proxy read/write QPS, active connections | RDS database proxy metrics | Xác minh read traffic đã offload |
-Read weight/RO health | RDS proxy endpoint | Tìm RO bị loại khỏi routing |
-Query p95/p99/slow SQL | DAS/ARMS/app metrics | Phân biệt lag với SQL chậm |
-Business stale-read mismatch | App-level test/counters | Kiểm chứng read-your-writes theo entity |
-DB connection errors/reconnect time | JDBC Hikari/driver metrics | Theo dõi failover/proxy cutover |
+Replica synchronization latency | RDS/CloudMonitor | Spot when RO falls behind primary |
+Replica CPU, memory, IOPS, disk throughput | RDS/CloudMonitor | Identify why apply is slow |
+Binlog generation/replication status | RDS and MySQL status if permitted | Check transport/apply backlog |
+Primary CPU/QPS/TPS | RDS/CloudMonitor | Spot fallback reads overloading primary |
+Proxy read/write QPS, active connections | RDS database proxy metrics | Verify read traffic actually offloaded |
+Read weight/RO health | RDS proxy endpoint | Spot ROs dropped from routing |
+Query p95/p99/slow SQL | DAS/ARMS/app metrics | Distinguish lag from slow SQL |
+Business stale-read mismatch | App-level tests/counters | Verify per-entity read-your-writes |
+DB connection errors/reconnect time | JDBC Hikari/driver metrics | Monitor failover/proxy cutover |
 
-Tùy MySQL version và privilege, một số SQL diagnostics như `SHOW REPLICA STATUS` hoặc `SHOW SLAVE STATUS` có thể bị hạn chế trên managed RDS. Không cấp SUPER/DB admin chỉ để lấy metric nếu console có dữ liệu tương đương.
+Depending on MySQL version and privileges, SQL diagnostics like `SHOW REPLICA STATUS` or `SHOW SLAVE STATUS` may be restricted on managed RDS. Never grant `SUPER`/DB admin just to fetch metrics if the console exposes equivalent data.
 
-### 15.2. MySQL replication status
+### 15.2. MySQL Replication Status
 
 ```sql
--- Chỉ chạy trên read-only test instance nếu được cấp quyền.
+-- Run only on a read-only test instance if authorized.
 SHOW REPLICA STATUS;
 
--- Trên các phiên bản/compatibility mode cũ:
+-- On older versions/compatibility modes:
 SHOW SLAVE STATUS;
 ```
 
-Các trường như `Seconds_Behind_Source`/`Seconds_Behind_Master`, `Replica_IO_Running`/`Slave_IO_Running`, `Replica_SQL_Running`/`Slave_SQL_Running` và trạng thái apply cho biết replication có hoạt động không. **Một số trường có thể NULL/không có** tùy engine, permission, managed service, hoặc replication mode. Không suy duy nhất từ một chỉ số là “dữ liệu chắc chắn mới” ở cấp từng transaction.
+Fields such as `Seconds_Behind_Source`/`Seconds_Behind_Master`, `Replica_IO_Running`/`Slave_IO_Running`, `Replica_SQL_Running`/`Slave_SQL_Running`, and apply state show replication health. **Some fields may be `NULL` or absent** depending on engine, permissions, managed service, or replication mode. Never treat a single metric as proof that every individual transaction is fresh.
 
-### 15.3. Đo thời gian thấy bản ghi bằng thử nghiệm test
+### 15.3. Measuring Record Visibility via Test Probe
 
-Trong test database, ta có thể tạo một bảng mô phỏng event marker:
+In a test database, create an event-marker table:
 
 ```sql
 CREATE TABLE IF NOT EXISTS replica_probe (
@@ -699,146 +699,146 @@ CREATE TABLE IF NOT EXISTS replica_probe (
 ) ENGINE=InnoDB;
 ```
 
-Quy trình:
+Procedure:
 
-1. Qua **primary endpoint**, tạo marker với `probe_id` riêng của test (tránh đụng dữ liệu người khác).
-2. Commit, ghi thời gian đo bởi cùng một client monotonic clock.
-3. Lặp `SELECT version` qua **read-only endpoint** có timeout và backoff nhỏ; đếm số lần đọc còn cũ cho tới khi thấy version mới.
-4. Ghi elapsed time **sau commit → replica nhìn thấy version**; đo p50/p95/p99 qua nhiều lần, lúc bình thường và lúc cao tải.
-5. Lặp test qua RDS proxy ở Eventual/Session/Global, tách **same JDBC session** và **different JDBC sessions**.
-6. Đối chiếu metric CloudMonitor và CPU/QPS primary; đo hiệu năng/chi phí consistency mạnh.
+1. Through the **primary endpoint**, write a marker with a dedicated test `probe_id` (avoid colliding with others).
+2. Commit and record the timestamp using a single client's monotonic clock.
+3. Poll `SELECT version` via the **read-only endpoint** with a short deadline and small backoff; count stale reads until the new version appears.
+4. Record elapsed time **post-commit → replica visibility**; collect p50/p95/p99 across multiple runs, idle and under load.
+5. Repeat through RDS proxy under Eventual/Session/Global, separating **same JDBC session** vs **different JDBC sessions**.
+6. Correlate with CloudMonitor metrics and primary CPU/QPS to measure the latency/cost of stronger consistency.
 
-Ví dụ SQL test minh họa, chỉ dùng trong database riêng:
+Illustrative test SQL, for a dedicated test DB only:
 
 ```sql
--- Thực hiện trên PRIMARY TEST endpoint và COMMIT.
+-- Run on PRIMARY TEST endpoint and COMMIT.
 INSERT INTO replica_probe(probe_id, version)
 VALUES (90001, 1)
 ON DUPLICATE KEY UPDATE
     version = VALUES(version),
     updated_at = CURRENT_TIMESTAMP(6);
 
--- Trên READ-ONLY TEST endpoint:
+-- On READ-ONLY TEST endpoint:
 SELECT version, updated_at
 FROM replica_probe
 WHERE probe_id = 90001;
 ```
 
-**Không** chạy write stress trên production hoặc dùng cùng một `probe_id` qua nhiều test workers nếu không quản lý isolation. Để đo thực sự **mức trễ**, nên dùng nhiều probe IDs và thời gian ghi/đọc do một process đo monotonic, không dùng timestamp server ở hai machines khác nhau làm thước đo trực tiếp nếu chưa đồng bộ clock.
+**Do not** run write stress tests on production or let concurrent test workers share one `probe_id` without isolation. To measure **true visibility lag**, use distinct probe IDs with timestamps measured by one monotonic process rather than comparing un-synchronized server clocks across two machines.
 
-### 15.4. Không dùng `sleep` cố định như một consistency guarantee
+### 15.4. Never Use Fixed `sleep` as a Consistency Guarantee
 
 ```text
 Bad:
   write(); Thread.sleep(1000); reader.select();
 
 Why:
-  replica có thể lag >1s khi có DDL/IO pressure,
-  hoặc sau một đợt failover,
-  nên "đợi một giây" không bảo đảm correctness.
+  replica lag can exceed 1s during DDL/I/O pressure,
+  or after a failover,
+  so "wait one second" does not guarantee correctness.
 
 Better:
   writer.readCritical();
-  hoặc proxy global consistency,
-  hoặc poll có kiểm tra version và deadline/fallback.
+  or proxy global consistency,
+  or bounded version polling with deadline/fallback.
 ```
 
-## 16. Failover, replica lag và tính sẵn sàng khi routing đọc
+## 16. Failover, Replica Lag, and Availability in Read Routing
 
-Read replica có thể lỗi độc lập, bị lag quá threshold hoặc tạm không đáp ứng khi bảo trì. Database proxy ở `Read/Write` có thể đưa read về primary để dịch vụ tiếp tục, nhưng phải tính **khả năng chịu tải** và chất lượng dữ liệu khi fallback.
+Read replicas can fail independently, lag past thresholds, or go offline during maintenance. A `Read/Write` database proxy can route reads back to primary to preserve availability, yet you must account for **capacity and data freshness** during fallback.
 
-### 16.1. Các trường hợp và hành động
+### 16.1. Scenarios and Required App Actions
 
-| Sự kiện | Kết quả có thể xảy ra | Ứng dụng cần làm |
+| Event | Possible Outcome | What the App Must Do |
 |---|---|---|
-Một RO chết | Proxy chọn RO khác hoặc primary | Retry bounded, metric RO health |
-Tất cả RO lag/vượt threshold | Read/Write proxy fallback primary | Giới hạn heavy queries, cảnh báo CPU primary |
-Read-only proxy mất RO | Không còn backend đọc | Có phương án chuyển reporting endpoint nếu được phép |
-Primary failover HA | Kết nối tạm rớt, role primary thay đổi | JDBC reconnect, retry an toàn, không pin IP |
-Transaction đang chạy khi failover | Thất bại hoặc trạng thái commit chưa rõ với client | Xác minh idempotency/transaction outcome |
-RO lag tăng khi chạy DDL lớn | Freshness giảm, proxy fallback, report stale | Lên lịch DDL, theo dõi lag/IO |
-Connection pool giữ backend cũ | Query errors, stale DNS/connection behavior | Pool validation, reconnect backoff |
-Thêm replica mới | Initial sync có thể lâu, chưa sẵn sàng nhận tải | Chỉ tăng weight sau replica healthy |
+One RO dies | Proxy routes to another RO or primary | Bounded retry, monitor RO health |
+All ROs lag/exceed threshold | Read/Write proxy falls back to primary | Shed heavy queries, alert on primary CPU |
+Read-only proxy loses all ROs | Zero read backends left | Have an approved alternate reporting endpoint or degrade |
+Primary HA failover | Brief disconnect, primary role moves | JDBC reconnect, safe retries, never pin IPs |
+In-flight transaction during failover | Fails or commit outcome unknown to client | Verify idempotency/transaction outcome |
+RO lag spikes during large DDL | Freshness drops, proxy fallback, stale reports | Schedule DDL, monitor lag/I/O |
+Connection pool retains old backend | Query errors, stale DNS/connections | Pool validation, reconnect backoff |
+New replica added | Initial sync takes time before ready | Raise weight only after replica is healthy |
 
-### 16.2. Commit outcome uncertainty
+### 16.2. Commit Outcome Uncertainty
 
-Nếu client gửi `COMMIT` rồi connection rớt, không thể tự kết luận transaction **chưa commit**. Retry `POST /orders` không idempotent có thể tạo hai đơn hoặc trừ tồn kho hai lần.
+If a client sends `COMMIT` and the connection drops, you cannot assume the transaction **rolled back**. Blindly retrying a non-idempotent `POST /orders` can create two orders or deduct stock twice.
 
-Thiết kế:
+Design:
 
-- Dùng **idempotency key** duy nhất theo yêu cầu nghiệp vụ và unique constraint.
-- Khi timeout sau ghi, tra lại bằng **primary strong read** trước khi retry side effect.
-- Đặt timeout/retry riêng cho SELECT idempotent và DML có side effect.
-- Với message consumers, dùng outbox, deduplication, xác nhận transaction states.
+- Enforce unique **idempotency keys** per business request with unique DB constraints.
+- On post-write timeout, verify state via a **primary strong read** before retrying side effects.
+- Configure distinct timeouts/retries for idempotent `SELECT`s vs side-effecting DML.
+- For message consumers, use outbox, deduplication, and transaction state checks.
 
-Replica chỉ giải quyết năng lực đọc, **không** giải quyết exactly-once business semantics khi mạng/failover.
+Replicas scale read throughput—they **do not** provide exactly-once business semantics across network/failover faults.
 
-### 16.3. Recovery sau failover không nên phụ thuộc IP
+### 16.3. Post-Failover Recovery Must Never Depend on IPs
 
-RDS proxy endpoint và primary endpoint là **DNS names** do cloud quản lý. Không pin IP từ một lần `nslookup` vào app config; địa chỉ có thể đổi khi maintenance/failover. Dùng driver hỗ trợ reconnect và TLS hostname validation. Khi pool connection bị lỗi, cho HikariCP loại/đổi connection theo cấu hình hợp lý, tránh vòng retry đồng loạt không backoff.
+RDS proxy endpoints and primary endpoints are cloud-managed **DNS names**. Never pin an IP from `nslookup` into app config; underlying addresses change during maintenance/failover. Use drivers supporting reconnection and TLS hostname validation. When pooled connections fail, let HikariCP evict/replace them safely without tight retry loops lacking backoff.
 
-## 17. An toàn dữ liệu và phân quyền ở kiến trúc tách đọc/ghi
+## 17. Data Security and Access Control in Read/Write Split Architectures
 
-### 17.1. Vai trò account database
+### 17.1. Database Account Roles
 
-Tách account theo nhu cầu ứng dụng:
+Separate accounts by workload:
 
-| DB principal | Quyền gợi ý | Không nên có |
+| DB Principal | Recommended Privileges | Should NOT Have |
 |---|---|---|
-Application writer | SELECT/INSERT/UPDATE/DELETE có giới hạn schema | SUPER, CREATE USER, DROP database không cần |
-Application reader | SELECT trên bảng/view cần đọc | INSERT, UPDATE, DELETE, DDL |
-Schema migration | ALTER/CREATE/DROP theo quy trình deploy | Dùng cho request runtime thường xuyên |
-Reporting reader | SELECT trên view/tập bảng báo cáo | Quyền đọc mọi bảng PII nếu không cần |
-Backup/maintenance | Quyền backup và monitoring cụ thể | Dùng lại thông tin xác thực cho API |
+Application writer | Schema-scoped `SELECT`/`INSERT`/`UPDATE`/`DELETE` | `SUPER`, `CREATE USER`, unnecessary `DROP DATABASE` |
+Application reader | `SELECT` on required tables/views | `INSERT`, `UPDATE`, `DELETE`, DDL |
+Schema migration | `ALTER`/`CREATE`/`DROP` per deploy workflow | Regular runtime request traffic |
+Reporting reader | `SELECT` on reporting views/tables | Access to all PII tables if unneeded |
+Backup/maintenance | Scoped backup and monitoring rights | Reused credentials in APIs |
 
-Một endpoint proxy ở chế độ Read-only có thể từ chối writes, nhưng **DB user chỉ đọc vẫn cần** để tăng phòng vệ. SQL injection trong một report query không nên biến thành UPDATE permission. Không nhầm RAM policy quản trị RDS (cloud API) với MySQL `GRANT` của database user.
+A proxy endpoint in Read-only mode may reject writes, yet a **read-only DB user is still required** for defense-in-depth so SQL injection in a reporting query cannot mutate data. Never confuse cloud RAM policies for RDS APIs with MySQL `GRANT` privileges.
 
-### 17.2. Kết nối private và TLS
+### 17.2. Private Connectivity and TLS
 
-- App trên ECS/ACK nên dùng **RDS private endpoint** trong VPC hoặc liên kết mạng được hỗ trợ; giới hạn nguồn IP/SG/whitelist của RDS.
-- Bật và **xác minh TLS certificate** theo MySQL connector/version; không dùng `useSSL=false` để chữa handshake lỗi mà chưa hiểu nguyên nhân.
-- DB password/connection string phải ở KMS Secrets Manager hoặc cơ chế secret tương đương, không commit trong `application.yml` thật.
-- Phân quyền cho read/write DB accounts tách biệt; rotate credentials và cập nhật connection pool theo runbook.
-- Kết nối đến proxy không thay thế business authorization ở Spring Boot: người dùng A không tự có quyền xem order B.
+- Apps on ECS/ACK should use the **RDS private endpoint** in a VPC or supported private link; restrict RDS source IP/SG/whitelists.
+- Enable and **verify TLS certificates** per MySQL connector/version; never set `useSSL=false` to silence handshake errors without fixing root cause.
+- Store DB passwords/connection strings in KMS Secrets Manager or equivalent, never committed in real `application.yml`.
+- Separate read/write DB credentials and rotate/reload pools per runbook.
+- Connecting via a proxy does not replace Spring Boot authorization: User A must never view User B's orders.
 
-### 17.3. Replica có thể chứa dữ liệu nhạy cảm giống primary
+### 17.3. Replicas Hold Sensitive Data Identical to Primary
 
-Read-only replica thường giữ bản sao của dữ liệu, kể cả thông tin khách hàng. Điều này làm tăng **số vị trí có dữ liệu** và các principal/network endpoint có khả năng đọc. Tăng read scale phải đi kèm kiểm soát truy cập, audit, encryption at rest/TDE theo dịch vụ, backup policy, retention và yêu cầu residency.
+Read-only replicas hold full copies of data, including customer PII. This increases the **number of data locations** and readable principals/endpoints. Scaling reads must include access controls, auditing, encryption at rest/TDE per service, backup/retention alignment, and data residency checks.
 
-### 17.4. Không chạy DDL không kiểm soát qua proxy
+### 17.4. Never Run Uncontrolled DDL Through the Proxy
 
-Schema migration phải đi qua writer/primary phù hợp, được orchestration theo deployment, có version compatibility giữa code cũ/mới. Khi RO chưa apply DDL, SELECT dùng column mới có thể lỗi dù primary đã thay schema. Với migration phức tạp, dùng **expand → backfill → switch → contract**, kiểm soát replication lag và rollback thay vì đổi schema phá tương thích ngay trước rolling deployment.
+Schema migrations must run against the writer/primary under deployment orchestration keeping backward compatibility across old/new code. While ROs have not yet applied DDL, `SELECT`s referencing new columns will fail even though primary updated. For complex changes, use **expand → backfill → switch → contract**, monitoring replication lag and rollback rather than breaking compatibility right before a rolling deploy.
 
-## 18. SLO và chiến lược điều khiển khi replica lag tăng
+## 18. SLOs and Control Policies When Replica Lag Rises
 
-### 18.1. Đặt mục tiêu theo từng nhóm câu lệnh
+### 18.1. Define Targets Per Query Class
 
-Một SLO duy nhất “mọi SELECT latency dưới 100 ms” không đủ để xác định đọc có đúng hay không. Nên tách ít nhất hai chiều:
+A single SLO like “all `SELECT`s under 100 ms” cannot tell you whether reads are *correct*. Track at least two dimensions:
 
-| Workload | Freshness SLO | Latency SLO | Chính sách |
+| Workload | Freshness SLO | Latency SLO | Policy |
 |---|---|---|---|
-Trang catalog | Chấp nhận vài giây tùy nghiệp vụ | p95/p99 thấp | Eventual RO + CDN/cache |
-Order vừa thanh toán | Không được hiện trạng thái trước commit khi request mới bắt đầu | p99 theo API checkout | Primary read hoặc global/session trong đúng scope |
-Số dư ví/ledger | Phải đáp ứng correctness tài chính | Không đánh đổi correctness lấy latency | Strong primary/transactional path |
-Dashboard vận hành | Ví dụ chấp nhận 5–15 giây | Report chạy vài giây | RO với lag threshold và nhãn “dữ liệu tới thời điểm” |
-BI/report lịch sử | Theo lịch ETL | Phút | Replica chuyên reporting hoặc analytic store |
-Xác minh thay đổi phân quyền | Không dùng bản phân quyền cũ sau revoke | p99 theo auth SLO | Primary/strong read; kiểm cache |
+Catalog pages | Few seconds acceptable per business | Low p95/p99 | Eventual RO + CDN/cache |
+Newly paid order | Must never show pre-commit state on new request | Checkout API p99 | Primary read or properly scoped global/session |
+Wallet/ledger balance | Strict financial correctness | Never trade correctness for latency | Strong primary/transactional path |
+Operations dashboard | E.g., 5–15 seconds acceptable | Reports run in seconds | RO with lag threshold and “as of” label |
+Historical BI/reports | Per ETL schedule | Minutes | Dedicated reporting replica or analytic store |
+Permission revocation check | Must not use stale permissions after revoke | Auth SLO p99 | Primary/strong read; check caches |
 
-Các ngưỡng trong bảng là **ví dụ cần chủ nghiệp vụ phê duyệt**, không phải cam kết của Alibaba Cloud. Freshness SLO phải nói rõ **entity/event nào** phải nhìn thấy, không chỉ con số trung bình replication lag.
+Thresholds in this table are **illustrative examples requiring business-owner sign-off**, not Alibaba Cloud guarantees. Freshness SLOs must state **which entity/event** must be visible, not just average replication lag.
 
-### 18.2. Graceful degradation khi read-only lag
+### 18.2. Graceful Degradation During Read-Only Lag
 
-Một hệ thống có thể chọn:
+A system can:
 
-1. Chấp nhận stale catalog trong vài giây và gắn `asOf` timestamp lên dashboard.
-2. Tạm thời chuyển **chỉ critical reads** về primary.
-3. Đối với report nặng, trả `202 Accepted` và đưa truy vấn vào job queue khi RO lag cao; không đẩy mọi BI query về primary.
-4. Tạm giảm số request/connection tới primary bằng rate limit, circuit breaker.
-5. Bật chế độ degraded với thông báo UI nếu dữ liệu đang chậm cập nhật, thay vì hiển thị thông tin tưởng là realtime.
+1. Accept seconds of catalog staleness and show an `asOf` timestamp on dashboards.
+2. Temporarily shift **critical reads only** to primary.
+3. For heavy reports, return `202 Accepted` and queue jobs when RO lag is high—never dump all BI queries onto primary.
+4. Apply rate limiting and circuit breakers to shed load on primary.
+5. Enter degraded UI mode warning users of delayed updates instead of presenting stale figures as real-time.
 
-### 18.3. Circuit breaker theo read route
+### 18.3. Route-Level Circuit Breakers
 
-Nếu reader datasource lỗi, app có thể fallback primary **cho những queries được phép**. Nhưng fallback phải giới hạn:
+If the reader datasource fails, the app can fall back to primary **only for permitted queries**. Bound fallback explicitly:
 
 ```text
 Critical order read:
@@ -846,226 +846,226 @@ Critical order read:
 
 Heavy reporting:
   reader error -> 503/202/report delayed
-  Không auto fallback 100 query lớn sang primary.
+  Never auto-fallback 100 heavy queries onto primary.
 
-Catalog lightweight:
-  reader error -> cache stale có kiểm soát,
-  hoặc primary khi đủ budget và SLO cho phép.
+Lightweight catalog:
+  reader error -> controlled stale cache,
+  or primary only if CPU budget and SLO allow.
 ```
 
-Đây là **routing policy theo use case**, không phải "catch Exception rồi gọi writer DB với mọi SELECT". Nếu reporter khiến primary quá tải, nó còn làm transaction checkout chậm hoặc thất bại.
+This is a **use-case routing policy**, not “catch Exception and hit writer DB for every `SELECT`”. If reporters overload the primary, checkout transactions slow down or fail.
 
-## 19. Capacity planning và tổng chi phí read scale
+## 19. Capacity Planning and Total Cost of Read Scaling
 
-Thêm RO tốn phí compute/storage, network theo cấu hình và có thể tốn thêm database proxy. Một **RDS read-only instance** thường có CPU, RAM và storage riêng; không nên chỉ so giá instance primary với tổng number of replicas.
+Adding ROs incurs compute/storage, networking per setup, and potentially database proxy costs. An **RDS read-only instance** typically has dedicated CPU, RAM, and storage; do not size cost merely by comparing primary price against replica count.
 
-| Chi phí / tài nguyên | Vì sao phát sinh? | Cách tối ưu |
+| Cost / Resource | Why It Arises | Optimization |
 |---|---|---|
-RDS read-only instance | Compute/RAM và storage per replica | Chọn size theo query/replication load |
-RDS database proxy | Proxy instances/vCPU hoặc tier theo billing | Sizing theo connections/QPS, tránh quá nhỏ |
-Primary fallback load | Consistency mode mạnh hoặc RO lag | Critical hints theo query, nâng RO/apply |
-Connection pools | Nhiều Spring Boot Pods × pool size | Giới hạn pools và DB max connections |
-Cross-zone/network | App↔DB/proxy/replica trong zone khác theo billing | AZ routing/nearest access khi có hỗ trợ |
-Monitoring/DAS/SLS | Slow query, logs, traces, metrics | Retention và sampling phù hợp |
-Backups/PITR | Backup/binary logs của primary và chính sách storage | RPO/RTO và retention hợp lý |
-Replication/DDL operations | IO/CPU khi replica catch-up | Giảm large transactions, tối ưu schema |
-Operational overhead | Thay weights, failover drill, testing | IaC/runbooks, cảnh báo và review quyền |
+RDS read-only instance | Compute/RAM and storage per replica | Size by query/replication load |
+RDS database proxy | Proxy instances/vCPU or billing tier | Size for connections/QPS without undersizing |
+Primary fallback load | Strong consistency or RO lag | Per-query critical hints, scale RO/apply speed |
+Connection pools | Many Spring Boot Pods × pool size | Bound pools and DB `max_connections` |
+Cross-zone/network | App↔DB/proxy/replica across zones per billing | AZ routing/nearest access where supported |
+Monitoring/DAS/SLS | Slow queries, logs, traces, metrics | Tune retention and sampling |
+Backups/PITR | Primary backups/binary logs and storage rules | Align RPO/RTO and retention |
+Replication/DDL operations | I/O/CPU during replica catch-up | Shrink large transactions, tune schemas |
+Operational overhead | Weight changes, failover drills, testing | IaC/runbooks, alerts, permission reviews |
 
-### 19.1. Bài toán throughput đơn giản
+### 19.1. Simple Throughput Exercise
 
-Giả định **tất cả số liệu chỉ là bài học**, không phải benchmark RDS:
+Assume **all figures are educational**, not RDS benchmarks:
 
 ```text
-Primary hiện tại:
-  1.500 write TPS
-  4.500 read QPS
-  Primary CPU ~85% trong peak
+Current primary:
+  1,500 write TPS
+  4,500 read QPS
+  Primary CPU ~85% at peak
 
-Mục tiêu offload 70% eligible reads:
-  4.500 × 70% = 3.150 read QPS đi replica
-  4.500 × 30% = 1.350 read QPS vẫn vào primary
+Target: offload 70% of eligible reads:
+  4,500 × 70% = 3,150 read QPS to replicas
+  4,500 × 30% = 1,350 read QPS remain on primary
 
-Nếu dùng hai replicas tương đương:
-  ~1.575 eligible read QPS / replica (ước lượng thô)
+With two equal replicas:
+  ~1,575 eligible read QPS / replica (rough estimate)
 ```
 
-Phép tính phải điều chỉnh bởi **transaction reads bị pin**, queries forced primary, global fallback, different query cost, weights, cache hit và SQL execution time. 1.000 truy vấn báo cáo quét 10 triệu rows có thể nặng hơn 10.000 SELECT theo primary key. **QPS không tự đủ để sizing** CPU/IO.
+Adjust estimates for **pinned transaction reads**, forced-primary queries, global fallbacks, unequal query costs, weights, cache hits, and SQL execution times. 1,000 reporting queries scanning 10 million rows outweigh 10,000 primary-key `SELECT`s. **QPS alone is insufficient to size CPU/I/O.**
 
-### 19.2. Khi consistency mode làm mất lợi ích read scale
+### 19.2. When Consistency Modes Undermine Read Scaling
 
-Nếu bật Global, replica lag thường xuyên và 60% SELECT fallback về primary, tổng CPU của primary có thể vẫn cao gần mức trước splitting. Trước khi mua thêm RO:
+If Global is enabled while replicas lag frequently and 60% of `SELECT`s fall back to primary, primary CPU can remain nearly as high as before splitting. Before buying more ROs:
 
-- Đo phân bố latency/GTID wait, primary fallback ratio.
-- Xem RO apply bottleneck có phải IOPS/CPU/DDL không.
-- Xem tỉ lệ critical reads thật sự cần global.
-- Cân nhắc session consistency/primary hints cho nhóm nhỏ và eventual cho nhóm khác.
-- Tối ưu SQL, cache hoặc báo cáo bất đồng bộ trước khi chỉ tăng phần cứng.
+- Measure latency/GTID-wait distributions and primary fallback ratios.
+- Check whether RO apply bottlenecks stem from IOPS/CPU/DDL.
+- Audit what share of reads truly needs global consistency.
+- Use session consistency/primary hints for the small critical subset and eventual for the rest.
+- Optimize SQL, caching, or async reporting before just adding hardware.
 
-### 19.3. RDS và PolarDB có bảng giá/kiến trúc khác nhau
+### 19.3. RDS and PolarDB Have Different Pricing/Architectures
 
-Không lập một spreadsheet chi phí dựa trên giả định “1 RO luôn bằng 100% chi phí primary”. PolarDB shared-storage và RDS read-only instances có cách định giá/khả năng scale khác. Lấy **pricing calculator của đúng product/edition/region**, kiểm tra proxy fee, RO capacity, backup, node storage và discount ở ngày triển khai.
+Do not build a spreadsheet assuming “1 RO always costs 100% of primary”. PolarDB shared-storage and RDS read-only instances have distinct billing/scaling models. Use the **pricing calculator for the exact product/edition/region**, verifying proxy fees, RO capacity, backups, node storage, and discounts on deployment day.
 
-## 20. Runbook bật RDS MySQL read/write splitting an toàn
+## 20. Runbook for Safely Enabling RDS MySQL Read/Write Splitting
 
-### 20.1. Trước khi thay đổi
+### 20.1. Pre-Change Checklist
 
-1. **Kiểm tra edition:** RDS High-availability hoặc Cluster Edition được hỗ trợ; Basic Edition không hỗ trợ database proxy trong phạm vi tài liệu 2026.
-2. **Kiểm tra version:** RDS MySQL minor engine, database proxy engine và các tính năng consistency/transaction splitting theo release notes.
-3. **Đo baseline:** primary/RO CPU, IOPS, memory, QPS/TPS, slow queries, active connections, app p95/p99, error rate.
-4. **Xác định critical reads:** order, payment, inventory, identity/authorization, session-related queries; lựa chọn primary/consistency policy rõ.
-5. **Chọn RO:** tạo ít nhất một RO (High-availability Edition), xác minh region/zone, storage class, vSwitch/IP, replica lag và kích thước đúng. Tài liệu tạo RDS MySQL RO cho HA Edition nêu giới hạn **tối đa 10 read-only instances** mỗi primary trong điều kiện đó; không áp cho mọi cluster engine khác.
-6. **Kiểm soát truy cập:** database account, RDS IP whitelist/security group, TLS, KMS secrets và connectivity từ ACK/ECS.
-7. **Lập rollback:** cấu hình DNS/connection strings cũ, pool retry, RTO chấp nhận và giờ maintenance; một số thao tác disable splitting có thể gây transient disconnect.
+1. **Check edition:** supported RDS High-availability or Cluster Edition; Basic Edition does not support database proxy per 2026 docs.
+2. **Check versions:** RDS MySQL minor engine, database proxy engine, and consistency/transaction splitting prerequisites per release notes.
+3. **Measure baseline:** primary/RO CPU, IOPS, memory, QPS/TPS, slow queries, active connections, app p95/p99, error rate.
+4. **Catalog critical reads:** orders, payments, inventory, identity/authorization, session queries; set explicit primary/consistency rules.
+5. **Provision RO:** create at least one RO (High-availability Edition), verifying region/zone, storage class, vSwitch/IP, replica lag, and proper sizing. Docs for HA Edition RDS MySQL RO note a limit of **up to 10 read-only instances** per primary under those conditions; do not apply to all other cluster engines.
+6. **Verify access controls:** DB accounts, RDS IP whitelist/SG, TLS, KMS secrets, and connectivity from ACK/ECS.
+7. **Prepare rollback:** keep old DNS/connection strings, pool retries, acceptable RTO, and maintenance window; disabling splitting can cause brief disconnects.
 
-### 20.2. Tạo và bật proxy
+### 20.2. Creating and Enabling the Proxy
 
-Trong **RDS Console**:
+In **RDS Console**:
 
-1. Mở **Instances**, chọn region và RDS for MySQL instance đúng.
-2. Trong **Read-only Instances**, tạo RO nếu edition yêu cầu; đợi initial sync và trạng thái healthy.
-3. Mở **Database Proxy**, enable database proxy theo instance spec và edition.
-4. Chọn proxy endpoint với **Read/Write (Read/Write Splitting)**.
-5. Cấu hình **read weights** system-assigned hoặc custom; nếu custom, kiểm RO mới không bị weight 0 ngoài ý muốn.
-6. Cấu hình **consistency level**: Eventual/Session/Global theo dữ liệu và yêu cầu RTO/latency.
-7. Thiết lập **latency threshold**, consistency timeout và transaction splitting theo phiên bản khi cần.
-8. Kiểm tra DNS endpoint, SSL và quyền đăng nhập; thử query với account least privilege.
+1. Open **Instances**, selecting the exact region and RDS for MySQL instance.
+2. Under **Read-only Instances**, create RO(s) if required by edition; wait for initial sync and healthy status.
+3. Open **Database Proxy**, enabling proxy per instance spec and edition.
+4. Select/create a proxy endpoint with **Read/Write (Read/Write Splitting)**.
+5. Configure **read weights** (system-assigned or custom); if custom, ensure new ROs do not stay at weight `0` accidentally.
+6. Configure **consistency level**: Eventual/Session/Global per data freshness and latency/RTO needs.
+7. Set **latency threshold**, consistency timeout, and transaction splitting per version as needed.
+8. Verify DNS endpoint, SSL, and login grants; test queries with a least-privilege account.
 
-**Quan trọng:** tên menu thay đổi theo sản phẩm/console; không giả định có consistency level selector trên mọi RDS MySQL instance. Nếu không có, kiểm edition, MySQL minor version và proxy engine. Không chuyển production chỉ vì proxy endpoint đã được tạo; phải thử behavior dưới tải.
+**Important:** menu names vary by product/console; do not assume every RDS MySQL instance shows a consistency selector. If missing, check edition, MySQL minor version, and proxy engine. Never cut production over solely because a proxy endpoint exists; test behavior under load first.
 
-### 20.3. Canary ứng dụng
+### 20.3. Application Canary
 
 ```mermaid
 flowchart TD
-    BASE["Đo primary-only baseline"]
-    RO["Tạo RO và kiểm replication"]
+    BASE["Measure primary-only baseline"]
+    RO["Create RO & check replication"]
     PR["Enable proxy & consistency"]
     TEST["Integration tests: write/critical read/report"]
-    CAN["Canary 1-5% API traffic qua proxy"]
-    OK{"Lag, 5xx, p99 và freshness đạt SLO?"}
-    EXP["Mở rộng traffic theo pha"]
-    RB["Chuyển canary về endpoint cũ + điều tra"]
+    CAN["Canary 1-5% API traffic via proxy"]
+    OK{"Lag, 5xx, p99 & freshness meet SLO?"}
+    EXP["Expand traffic in phases"]
+    RB["Revert canary to old endpoint + investigate"]
     BASE --> RO --> PR --> TEST --> CAN --> OK
-    OK -- "Đạt" --> EXP
-    OK -- "Không" --> RB --> TEST
+    OK -- "Pass" --> EXP
+    OK -- "Fail" --> RB --> TEST
 ```
 
-Hãy giữ một đường direct primary endpoint **trong ứng dụng test/operational tool được bảo vệ** để so sánh kết quả và khôi phục routing khi cần. Không công khai primary endpoint hoặc cấp tài khoản DB admin cho canary user.
+Maintain a direct primary endpoint path **inside protected test/ops tooling** to compare outputs and restore routing if needed. Never expose the primary endpoint publicly or grant DB admin credentials to canary users.
 
-### 20.4. Thay đổi read weights khi đã có traffic
+### 20.4. Adjusting Read Weights Under Live Traffic
 
-Mỗi lần chỉnh weight, ghi:
+For every weight change, record:
 
-- Before/after weights và version proxy.
-- RO lag/capacity của từng node.
-- Proxy read distribution và primary fallback.
-- DB connections/active transactions.
-- App latency p95/p99, 5xx, staleness tests.
+- Before/after weights and proxy version.
+- Per-node RO lag and capacity.
+- Proxy read distribution and primary fallback rate.
+- DB connections and active transactions.
+- App p95/p99 latency, 5xx rate, and staleness checks.
 
-Nếu một RO bị quá tải, giảm weight từ từ; đừng route hết sang primary mà không có ngân sách CPU. Đối với ROI/cost, tiếp tục đo sau vài ngày đủ chu kỳ tải, không kết luận từ 5 phút canary duy nhất.
+If one RO saturates, lower its weight gradually; never dump all traffic onto primary without CPU headroom. For ROI/cost validation, observe across several full daily load cycles rather than concluding from a 5-minute canary.
 
-### 20.5. Rollback không đồng nghĩa tắt proxy ngay
+### 20.5. Rollback Does Not Mean Disabling Proxy Immediately
 
-Trong sự cố, thường **ứng dụng chuyển lại primary endpoint hoặc policy dùng primary cho critical reads** có thể nhanh/ít rủi ro hơn disable proxy ngay lập tức. Một số shared-proxy modes có thể gây disconnection khi disable. Chọn chiến lược đã thử, làm trong change window nếu có thể và xác minh transaction state/idempotency.
+During an incident, **switching the app back to the primary endpoint or routing critical reads to primary** is often faster and safer than immediately disabling the proxy. Some shared-proxy modes can cause disconnects when disabled. Follow a tested rollback plan in a change window when possible and verify transaction states/idempotency.
 
-## 21. Chẩn đoán khi số liệu đọc không như mong đợi
+## 21. Troubleshooting When Read Metrics Look Wrong
 
-| Triệu chứng | Nguyên nhân có thể | Điều tra / xử lý |
+| Symptom | Possible Cause | Investigation / Fix |
 |---|---|---|
-Sau `POST /orders`, `GET` trả status cũ | RO lag, Eventual mode, hai DB sessions | Primary/Global path hoặc watermark; đo lag |
-Session consistency vẫn stale qua hai HTTP requests | Hikari cấp connection khác nhau | Global hoặc critical read primary |
-Đã tạo RO nhưng primary CPU không giảm | App vẫn trỏ primary endpoint, SQL bị pin/transaction reads | Check JDBC URL, proxy routing và read weights |
-RO CPU rất thấp | Weight 0, không có eligible SELECT, app chỉ dùng primary | Proxy config, transaction mode |
-Primary CPU tăng sau bật Global | GTID waits / fallback khi RO lag | Đo consistency timeout, RO lag, primary read QPS |
-Query p99 chậm sau proxy | Consistency waits, proxy capacity, extra hop | Proxy metrics, timeout, optimize routing |
-Read-only endpoint không nhận write | Đúng đặc tính read-only proxy | Dùng writer path, đừng nới quyền RO |
-`SELECT FOR UPDATE` lỗi/không lock | Query đi nhầm RO | Buộc primary và transaction boundary |
-Report SELECT bị timeout | RO quá tải hoặc slow query/no index | EXPLAIN, query tuning, RO capacity |
-Thêm RO nhưng một node nhận gần hết traffic | Weight, active-request algorithm, connections, pinned sessions | Xem proxy engine/mode và distribution |
-RO lag tăng sau DDL | Large transaction/index build, apply backlog | Bảo trì schema, đo apply rate |
-RO lag metrics thấp nhưng read-after-write vẫn stale | Độ phân giải metric/transaction thời điểm sát nhau | Dùng marker version/GTID-level check |
-`/*FORCE_MASTER*/` không có tác dụng | Không qua đúng proxy hoặc comment bị driver/CLI loại | Kiểm proxy endpoint, `mysql -c`, SQL thực gửi |
-Reader DataSource dùng sai transaction | Routing interceptor order/AOP, mix DataSources | Explicit service split; integration tests |
-Connection lỗi sau failover | Pool giữ stale connections, DNS/IP pinning | Reconnect/backoff/TLS endpoint |
-Ngày deploy mới xuất hiện lỗi column unknown trên RO | DDL chưa apply hết, routing quá sớm | Kiểm schema sync, expand/contract migration |
-Proxy read-only mất RO, API report lỗi | Không có backend đọc; thiếu degraded path | 202/report delay, circuit breaker |
-Lỗi SSL certificate | Wrong hostname/CA/driver SSL config | Sửa TLS trust, không disable verification bừa bãi |
+After `POST /orders`, `GET` returns stale status | RO lag, Eventual mode, two DB sessions | Primary/Global path or watermark; measure lag |
+Session consistency still stale across two HTTP requests | Hikari picked different connections | Global mode or primary for critical reads |
+RO created yet primary CPU unchanged | App still points to primary endpoint, pinned SQL/transaction reads | Check JDBC URL, proxy routing, and read weights |
+RO CPU very low | Weight `0`, no eligible `SELECT`s, app uses primary only | Check proxy config, transaction mode |
+Primary CPU rises after enabling Global | GTID waits / fallbacks when RO lags | Measure consistency timeout, RO lag, primary read QPS |
+Query p99 slows behind proxy | Consistency waits, proxy capacity, extra hop | Proxy metrics, timeouts, optimize routing |
+Read-only endpoint rejects writes | Expected behavior of read-only proxy | Use writer path; do not relax RO write locks |
+`SELECT FOR UPDATE` fails/doesn't lock | Query misrouted to RO | Force primary and keep inside transaction boundary |
+Report `SELECT` times out | Overloaded RO or slow query/missing index | `EXPLAIN`, query tuning, RO capacity |
+Added RO yet one node gets almost all traffic | Weights, active-request algorithm, connections, pinned sessions | Inspect proxy engine/mode and distribution |
+RO lag spikes after DDL | Large transaction/index build, apply backlog | Schedule schema changes, measure apply rate |
+RO lag metric low yet read-after-write still stale | Metric granularity vs back-to-back transaction timing | Use version marker/GTID-level checks |
+`/*FORCE_MASTER*/` has no effect | Bypassed proxy or comment stripped by driver/CLI | Check proxy endpoint, `mysql -c`, actual sent SQL |
+Reader DataSource used in wrong transaction | Routing interceptor/AOP order, mixed DataSources | Explicit bean split; integration tests |
+Connections fail after failover | Pool keeps stale connections, DNS/IP pinning | Reconnect/backoff/TLS endpoint |
+New deploy hits unknown-column errors on RO | DDL not yet applied on RO, routed too early | Check schema sync, expand/contract migrations |
+Read-only proxy loses all ROs, report API errors | No read backend left; missing degraded path | Return `202`/delayed report, circuit breaker |
+SSL certificate error | Wrong hostname/CA/driver SSL config | Fix TLS trust; never blindly disable verification |
 
-### 21.1. Thứ tự xác định lỗi stale read
+### 21.1. Order for Isolating Stale-Read Bugs
 
 ```mermaid
 flowchart TD
-    A["API trả dữ liệu cũ"]
-    B{"Primary direct endpoint có dữ liệu mới?"}
-    C["Kiểm transaction commit, cache, write failure"]
-    D{"Read đi RO/proxy hay primary?"}
-    E["Xem JDBC URL, hints, proxy weights"]
-    F{"RO đã apply transaction chưa?"}
-    G["Xem lag, GTID, replication status"]
-    H{"Session/global consistency có đúng scope?"}
-    I["Xem connection pool, session, fallback"]
-    J["Kiểm cache/CDN, MVCC isolation, client stale state"]
+    A["API returns stale data"]
+    B{"Does primary direct endpoint have fresh data?"}
+    C["Check transaction commit, cache, write failure"]
+    D{"Did read go to RO/proxy or primary?"}
+    E["Check JDBC URL, hints, proxy weights"]
+    F{"Has RO applied the transaction?"}
+    G["Check lag, GTID, replication status"]
+    H{"Are session/global consistency scopes right?"}
+    I["Check connection pool, sessions, fallback"]
+    J["Check cache/CDN, MVCC isolation, client stale state"]
     A --> B
-    B -- "Không" --> C
-    B -- "Có" --> D
-    D -- "Không rõ" --> E
+    B -- "No" --> C
+    B -- "Yes" --> D
+    D -- "Unclear" --> E
     D -- "RO" --> F
     D -- "Primary" --> J
-    F -- "Chưa" --> G
-    F -- "Rồi" --> H
+    F -- "No" --> G
+    F -- "Yes" --> H
     G --> H
     H --> I
     I --> J
 ```
 
-Không chữa mọi stale read bằng cách **tăng sleep trong API**. Nếu lỗi đến từ cache sai, route primary vẫn có thể bị cache che khuất. Nếu write chưa commit hoặc transaction rollback, đọc primary cũng không thể thấy thay đổi không tồn tại.
+Never fix stale reads by **adding `sleep` in the API**. If a stale cache is the culprit, even primary reads remain masked by the cache. If the write never committed or rolled back, reading primary will not reveal non-existent changes either.
 
-### 21.2. Cảnh báo gợi ý cho production
+### 21.2. Suggested Production Alerts
 
-- **Replica lag** > ngưỡng freshness SLO của nhóm reports trong thời gian có ý nghĩa; phân biệt p95/p99 và độ phân giải metric.
-- **Primary read QPS tăng đột ngột** sau chuyển consistency mode, trong khi proxy fallback ratio tăng.
-- **RO unavailable / replication stopped**, proxy read weights thay đổi ngoài change window.
-- **Critical stale-read mismatch** (version đọc thấp hơn expected) > 0, theo phân loại nghiệp vụ.
-- **App p99 + DB p99** tăng cùng lúc khi replica query load/IO gần trần.
-- **Connection errors** tăng trong failover và retry storm.
-- **Cost proxy/RO** tăng nhưng tỷ lệ read offload thấp.
+- **Replica lag** > reporting freshness SLO for a sustained interval; distinguish p95/p99 and metric resolution.
+- **Sudden jump in primary read QPS** after switching consistency modes, alongside rising proxy fallback ratios.
+- **RO unavailable / replication stopped**, or proxy read weights altered outside change windows.
+- **Critical stale-read mismatch** (read version < expected) > 0, per business classification.
+- **App p99 + DB p99** rising together as replica query load/I/O nears saturation.
+- **Connection errors** spiking during failovers and retry storms.
+- **Proxy/RO costs** rising while read-offload percentage stays low.
 
-Đặt alert theo metrics có thật của account/engine/version; nếu hệ thống không expose fallback ratio trực tiếp, ước lượng bằng app queries/primary metrics cùng khung thời gian và ghi mức bất định.
+Base alerts on metrics actually exposed by your account/engine/version; if fallback ratio isn't exposed directly, estimate by correlating app queries with primary metrics over the same window and note the uncertainty.
 
-## 22. Bài thực hành: mở rộng đọc mà không làm sai trạng thái đơn hàng
+## 22. Lab Exercise: Scaling Reads Without Corrupting Order Status
 
-### 22.1. Bối cảnh và mục tiêu
+### 22.1. Context and Objectives
 
-Một đội thương mại điện tử có **Spring Boot order-api** chạy trên ACK/ECS, dùng **ApsaraDB RDS for MySQL** trong account **test**. Catalog có 85% request đọc, nhưng checkout và order confirmation yêu cầu **read-after-write**. Đội dự kiến thêm RO instances, bật database proxy và quan sát hiệu quả.
+An e-commerce team runs a **Spring Boot `order-api`** on ACK/ECS backed by **ApsaraDB RDS for MySQL** in a **test** account. Catalog traffic is 85% reads, while checkout and order confirmation require **read-after-write**. The team plans to add RO instances, enable database proxy, and evaluate impact.
 
-Yêu cầu bài thực hành:
+Lab requirements:
 
-- Tách **read-heavy eventual workloads** khỏi **critical reads phải thấy commit**.
-- Xác minh một query gửi vào RO có thể stale mà không hiểu nhầm thành mất dữ liệu.
-- So sánh Eventual/Session/Global khi engine/proxy hỗ trợ, với **same DB session** và **different JDBC sessions**.
-- Đo CPU/QPS primary, query latency, replica lag, fallback và response correctness.
-- Xác minh fallback/rollback, tài khoản read-only và schema migration safety.
+- Separate **read-heavy eventual workloads** from **critical reads needing committed data**.
+- Demonstrate that a query routed to RO can return stale data without equating to data loss.
+- Compare Eventual/Session/Global where supported by engine/proxy, testing **same DB session** vs **different JDBC sessions**.
+- Measure primary CPU/QPS, query latency, replica lag, fallbacks, and response correctness.
+- Verify fallback/rollback, read-only accounts, and schema migration safety.
 
-**Môi trường:** chỉ dùng RDS/OSS/ACK thuộc **account test**, dữ liệu giả, quyền được phê duyệt. Tạo RO và proxy có thể phát sinh phí. **Không tắt hoặc chỉnh consistency của production để làm bài test**, không chạy transaction nặng/DDL cố tình gây lag trên RDS dùng chung và không xóa dữ liệu thật.
+**Environment:** use only RDS/OSS/ACK in a **test account**, dummy data, and approved permissions. Provisioning ROs and proxies incurs fees. **Never disable or alter production consistency for testing**, run heavy lag-inducing transactions/DDL on shared RDS, or delete real data.
 
-### 22.2. Chuẩn bị
+### 22.2. Preparation
 
-| Tài nguyên | Cấu hình / yêu cầu | Lưu ý |
+| Resource | Config / Requirement | Notes |
 |---|---|---|
-RDS MySQL primary | High-availability Edition hoặc edition hỗ trợ proxy | Kiểm engine/version, private endpoint |
-RO #1, RO #2 | Ít nhất một, thêm hai nếu có ngân sách | Cùng điều kiện storage/edition, replica healthy |
-RDS database proxy | Read/Write endpoint, metrics bật | Xác minh consistency levels được hỗ trợ |
-ACK/ECS app | Spring Boot test, HikariCP | Tách namespace/role và credentials |
-Database schema | `app_test`, bảng orders/replica_probe | Chỉ test data |
-DB users | Writer và read-only/report account | TLS, MySQL GRANT phù hợp |
-Metrics | CloudMonitor/RDS proxy + app latency logs | Không log password hoặc dữ liệu khách |
-SLO thử nghiệm | Critical read phải thấy version mới, p99 latency theo mục tiêu giả định | Được ghi lại trước khi test |
+RDS MySQL primary | High-availability Edition or proxy-supporting edition | Check engine/version, private endpoint |
+RO #1, RO #2 | At least one, add second if budget allows | Matching storage/edition, healthy replicas |
+RDS database proxy | Read/Write endpoint, metrics enabled | Verify supported consistency levels |
+ACK/ECS app | Test Spring Boot, HikariCP | Separate namespace/roles and credentials |
+Database schema | `app_test`, `orders`/`replica_probe` tables | Test data only |
+DB users | Writer and read-only/reporting accounts | TLS, proper MySQL `GRANT`s |
+Metrics | CloudMonitor/RDS proxy + app latency logs | Never log passwords or customer data |
+Test SLO | Critical reads must see latest version; hypothetical p99 target | Documented before running tests |
 
-### 22.3. Tạo dữ liệu test
+### 22.3. Create Test Data
 
-Ví dụ schema đơn giản:
+Simple example schema:
 
 ```sql
--- Chạy trên PRIMARY TEST, qua tài khoản/schema được phép.
+-- Run on PRIMARY TEST using an authorized account/schema.
 CREATE TABLE IF NOT EXISTS orders (
     id BIGINT PRIMARY KEY,
     status VARCHAR(32) NOT NULL,
@@ -1080,160 +1080,160 @@ ON DUPLICATE KEY UPDATE
     status = VALUES(status),
     version = VALUES(version);
 
--- Câu ghi chỉ chạy trên PRIMARY TEST:
+-- Write statement runs only on PRIMARY TEST:
 UPDATE orders
 SET status = 'PAID', version = version + 1
 WHERE id = 1001;
 
--- Sau commit: SELECT trên primary; ghi version thực tế.
+-- Post-commit: SELECT on primary; record actual version.
 SELECT id, status, version FROM orders WHERE id = 1001;
 ```
 
-Đây là thí nghiệm mức cơ sở, không có giao dịch thanh toán thật. Nếu nhiều người cùng làm lab, tạo `id` riêng từng người hoặc thêm namespace/test run ID để không ghi đè dữ liệu.
+This is a baseline experiment with no real payments. If multiple learners share a lab, use distinct `id`s or add a namespace/run ID to avoid overwriting each other's rows.
 
-### 22.4. Thí nghiệm A — đọc Eventual có thể stale
+### 22.4. Experiment A — Eventual Reads Can Be Stale
 
-1. Bật proxy read/write splitting ở **Eventual** trong môi trường test.
-2. Dùng một kết nối writer commit `version=N`.
-3. Ngay sau commit, dùng **connection khác** qua read-only endpoint hoặc proxy eventual để `SELECT version` nhiều lần trong một deadline nhỏ.
-4. Ghi đọc nào thấy `N-1`, đọc nào thấy `N`; nếu không tái hiện stale, **không** có nghĩa eventual đã có strong guarantee.
-5. Đối chiếu lag metrics; tăng tải chỉ trong mức quota/permission được cho phép.
+1. Set proxy read/write splitting to **Eventual** in the test environment.
+2. Using a writer connection, commit `version=N`.
+3. Immediately afterward, use **another connection** via the read-only endpoint or eventual proxy to run `SELECT version` repeatedly within a tight deadline.
+4. Record which reads see `N-1` vs `N`; failing to reproduce staleness **does not** prove Eventual has strong guarantees.
+5. Correlate with lag metrics; raise load only within approved quotas/permissions.
 
-### 22.5. Thí nghiệm B — session consistency không xuyên connection pool
+### 22.5. Experiment B — Session Consistency Does Not Cross Pooled Connections
 
-1. Cấu hình RDS MySQL proxy `Session` nếu version hỗ trợ.
-2. Trên **cùng JDBC connection**, commit một write và đọc tiếp; xác nhận đọc thấy transaction vừa commit.
-3. Trên **hai JDBC connections khác nhau**, thực hiện write rồi read; quan sát behavior. Việc kết quả thường đúng không có nghĩa proxy đang đảm bảo giữa sessions.
-4. Bật `Global` trên **proxy test** rồi lặp lại; đo độ mới của kết quả và read latency/fallback.
-5. Ghi khác biệt giữa consistency guarantee của proxy và sự trùng hợp do replica đã kịp đồng bộ.
+1. Configure RDS MySQL proxy **`Session`** mode if version supports it.
+2. On the **same JDBC connection**, commit a write and read immediately; confirm the read sees the commit.
+3. Across **two different JDBC connections**, perform a write then read; observe behavior. Getting the right result most of the time does not mean the proxy guarantees it across sessions.
+4. Enable **`Global`** on the **test proxy** and repeat; measure freshness, read latency, and fallback rate.
+5. Contrast proxy consistency guarantees against coincidence when replicas happen to keep up.
 
-**Không kết luận một hệ thống “globally consistent” chỉ vì chạy 10 request thành công.** Các phép thử cần xác minh config/version và chạy lặp dưới biến động tải được kiểm soát.
+**Never conclude a system is “globally consistent” because 10 test requests passed.** Verify configs/versions and repeat under controlled load spikes.
 
-### 22.6. Thí nghiệm C — đọc critical qua primary
+### 22.6. Experiment C — Critical Reads via Primary
 
-Trên đường API checkout, sau khi writer transaction commit:
+On the checkout API path, right after the writer transaction commits:
 
 ```sql
--- Query quan trọng qua RDS MySQL proxy có hỗ trợ HINT:
+-- Critical query via RDS MySQL proxy supporting HINT:
 /*FORCE_MASTER*/ SELECT status, version
 FROM orders
 WHERE id = 1001;
 ```
 
-So sánh kết quả với reader data source. Không dùng `FORCE_MASTER` cho toàn bộ hàng nghìn catalog SELECT nếu chỉ order confirmation cần bảo đảm mới.
+Compare results against the reader datasource. Do not apply `FORCE_MASTER` to thousands of catalog `SELECT`s when only order confirmation requires guaranteed freshness.
 
-### 22.7. Thí nghiệm D — read weights và read-only account
+### 22.7. Experiment D — Read Weights and Read-Only Account
 
-1. Đặt custom read weights `RO1=100`, `RO2=100`; primary weight `0` cho eligible reads, quan sát QPS distribution.
-2. Nếu RO2 lớn gấp đôi RO1, thử weights `RO1=100`, `RO2=200`; giải thích vì sao tỷ lệ thực không nhất thiết đúng 1:2 tuyệt đối.
-3. Thử SELECT bằng read-only DB account; xác nhận thành công trên reader path.
-4. Thử `UPDATE` hoặc `DELETE` trong **schema test bằng read-only account**; kỳ vọng **permission denied**. Không cấp write để “sửa test”.
-5. Đặt weight RO2 về 0, đợi drain/sessions theo version và kiểm read distribution trước khi rút RO2 khỏi endpoint test.
+1. Set custom read weights `RO1=100`, `RO2=100`; primary weight `0` for eligible reads; observe QPS distribution.
+2. If RO2 has double RO1's capacity, test `RO1=100`, `RO2=200`; explain why actual traffic split is not strictly 1:2.
+3. Run `SELECT` with the read-only DB account; verify success on the reader path.
+4. Attempt `UPDATE` or `DELETE` in the **test schema using the read-only account**; expect **permission denied**. Never grant write rights just to “make the test pass”.
+5. Set RO2 weight to `0`, wait for sessions to drain per version rules, and verify read distribution before removing RO2 from the test endpoint.
 
-### 22.8. Thí nghiệm E — sự cố RO không làm primary quá tải
+### 22.8. Experiment E — RO Outage Without Overloading Primary
 
-Thay vì cố ý tắt một instance production, trên **lab** với quyền phù hợp:
+Instead of killing a production instance, in the **lab** with proper authorization:
 
-1. Giảm weight hoặc tháo RO test khỏi proxy theo quy trình hỗ trợ.
-2. Đo read QPS và primary CPU khi số RO khỏe giảm.
-3. Xác minh critical reads vẫn đúng.
-4. Thử giới hạn/reporting quota hoặc circuit breaker cho queries nặng, tránh dồn toàn bộ report về primary.
-5. Quay lại cấu hình ban đầu và xác minh system ổn định.
+1. Lower weights or detach a test RO from the proxy using supported workflows.
+2. Measure read QPS and primary CPU as healthy RO count drops.
+3. Verify critical reads stay accurate.
+4. Test reporting quotas or circuit breakers on heavy queries to prevent flooding primary.
+5. Restore baseline configuration and verify system stability.
 
-### 22.9. Bảng kết quả nộp bài
+### 22.9. Lab Submission Matrix
 
-| Kịch bản | Evidence | Kỳ vọng |
+| Scenario | Evidence | Expected Outcome |
 |---|---|---|
-Primary write commit | DB log/test marker version, request ID | Version mới tồn tại trên primary |
-Eventual RO read | Time to see version, stale count | Có thể stale; hiểu cơ chế lag |
-Same-session read | Một connection, proxy Session mode | Read-your-writes đúng trong session |
-Cross-session read | Hai connections, proxy Session vs Global | Phân biệt guarantee khác nhau |
-Forced primary | `FORCE_MASTER` qua proxy | Query trả committed data phù hợp |
-Weight change | Before/after metrics RO QPS/active | Có thay đổi phân phối theo cấu hình |
-Replica unhealthy | Primary fallback/load; report status | Dịch vụ không gây overload không kiểm soát |
-DB reader account | Thử SELECT và UPDATE/DELETE | SELECT được phép, write bị deny |
-Schema compatibility | DDL deployment plan và RO lag | Không phát hành code phụ thuộc schema chưa apply |
-Cost | RDS RO + proxy + connections + logs | Có dự báo tháng và guardrail |
+Primary write commit | DB log/test marker version, request ID | New version exists on primary |
+Eventual RO read | Time to see version, stale count | Can be stale; lag mechanism understood |
+Same-session read | Single connection, proxy `Session` mode | Read-your-writes holds in session |
+Cross-session read | Two connections, proxy `Session` vs `Global` | Distinct guarantees demonstrated |
+Forced primary | `FORCE_MASTER` via proxy | Query returns matching committed data |
+Weight change | Before/after RO QPS/active metrics | Distribution shifts per configuration |
+Replica unhealthy | Primary fallback/load; report status | Service avoids uncontrolled overload |
+DB reader account | Attempt `SELECT` and `UPDATE`/`DELETE` | `SELECT` allowed, writes denied |
+Schema compatibility | DDL deploy plan and RO lag | No code released needing unapplied schema |
+Cost | RDS RO + proxy + connections + logs | Monthly estimate and guardrails |
 
-### 22.10. Đánh giá thành công
+### 22.10. Passing Evaluation
 
-Bài lab **đạt** khi người học giải thích được rằng:
+The lab **passes** when the learner clearly explains that:
 
-- **Mở rộng đọc không trực tiếp mở rộng ghi**.
-- **Commit trên primary** không mặc định xuất hiện tức thời trên mọi RO.
-- **Session consistency** chỉ bảo đảm theo **DB session**, không phải theo tài khoản đăng nhập website.
-- **Global consistency** có trade-off về latency/fallback/primary load.
-- **Critical reads** có đường đảm bảo đúng ngay cả khi replica lag.
-- Replica bị loại hoặc lag không làm các report queries vô hạn phá primary.
-- Credentials/ACL và backup/DR không bị xem nhẹ khi thêm bản sao dữ liệu.
+- **Scaling reads does not directly scale writes.**
+- **Commit on primary** does not imply instant visibility on every RO.
+- **Session consistency** binds to a **DB session**, not a website login session.
+- **Global consistency** trades latency/fallbacks/primary load.
+- **Critical reads** have a guaranteed path even during replica lag.
+- Unhealthy or lagging replicas do not let unbounded reporting queries crush the primary.
+- Credentials/ACLs and backup/DR are never relaxed when adding data copies.
 
-## 23. Những nhầm lẫn phổ biến
+## 23. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 |---|---|
-“Standby của RDS High-availability Edition chính là read replica.” | Standby HA dùng để failover; read-only instance riêng giúp scale đọc. |
-“Có RO là mọi SELECT tự sang RO.” | App phải dùng đúng proxy/read-only endpoint và queries đủ điều kiện. |
-“Read replica là bản backup chống xóa nhầm.” | Replica thường sao chép cả xóa/sửa sai; cần backup/PITR. |
-“Read-only instance xử lý được INSERT.” | Writes chạy primary; RO account/endpoint phải bảo vệ. |
-“Commit OK nghĩa là RO đã apply rồi.” | Replication bất đồng bộ, lag có thể còn. |
-“Lag metric bằng 0 tức là không bao giờ stale.” | Độ phân giải metric và thời điểm transaction khác nhau. |
-“Replica nhanh hơn primary vì chỉ đọc.” | Phụ thuộc size, IOPS/CPU, cache, query plan và backlog. |
-“Session consistency giữ đúng cho mọi HTTP request của một user.” | Scope là **DB connection/session**, connection pool có thể đổi connection. |
-“Global consistency miễn phí về latency.” | Có GTID/LSN check, waits, fallback và primary load. |
-“PolarDB và RDS MySQL đồng bộ giống hệt.” | PolarDB LSN/physical replication và modes riêng; RDS MySQL binlog/GTID. |
-“Bật proxy là giải quyết write bottleneck.” | Mọi writes vẫn ở primary/RW node. |
-“Weight 100 và 200 luôn đúng 1:2 trong từng giây.” | Active request routing, session pinning, lag, transaction và SQL cost làm khác. |
-“Primary weight 0 là không có SELECT nào tới primary.” | Critical hints, transaction và fallback vẫn có thể route primary. |
-“Read-only proxy luôn fallback primary khi RO chết.” | Read-only endpoint không nhận writes và có thể lỗi khi hết RO. |
-“Mọi SELECT trong transaction đều về RO nếu bật transaction splitting.” | Routing tùy thứ tự write, isolation, explicit/implicit và version. |
-“`@Transactional(readOnly=true)` sẽ tự chọn reader datasource.” | Annotation không tự cấu hình RDS routing. |
-“Dynamic DataSource chỉ cần check read-only flag trong Spring.” | Thời điểm lấy connection/AOP interceptor có thể chọn route sai. |
-“`FORCE_MASTER` là cú pháp portable cho mọi MySQL server.” | Hint phụ thuộc proxy/endpoint hỗ trợ; client có thể strip comment. |
-“`FORCE_SLAVE` luôn an toàn vì chỉ là SELECT.” | Có thể bỏ qua consistency requirements và đọc stale. |
-“Đặt `Thread.sleep(1000)` sau write là strong consistency.” | Lag có thể vượt thời gian ngủ tùy tải/sự cố. |
-“Đọc primary luôn bỏ qua mọi MVCC snapshot.” | Transaction isolation vẫn áp dụng; không có magic bypass. |
-“Proxy Global sửa cả cache stale.” | Cache ngoài DB cần version/invalidation riêng. |
-“Rút RO có weight 0 luôn ngắt tất cả sessions ngay.” | Depends on proxy version và connection behavior. |
-“Connection rớt trước response commit là transaction chắc rollback.” | Commit outcome có thể bất định; cần idempotency và xác minh trên primary. |
-“DB user được RAM quyền đọc là đủ.” | Cloud IAM và MySQL `GRANT` là hai tầng phân quyền khác nhau. |
-“Thêm replica không cần rà soát dữ liệu cá nhân.” | RO chứa bản sao dữ liệu nhạy cảm; cần TLS, encryption, ACL, audit. |
+“The standby in RDS High-availability Edition is a read replica.” | HA standby is for failover; separate read-only instances scale reads. |
+“Once ROs exist, all `SELECT`s automatically go to RO.” | Apps must use the right proxy/read-only endpoint and eligible queries. |
+“Read replicas serve as backups against accidental deletion.” | Replicas usually replicate bad deletes/updates too; you need backups/PITR. |
+“Read-only instances can process `INSERT`s.” | Writes go to primary; RO accounts/endpoints must guard against writes. |
+“Commit OK means ROs have already applied it.” | Replication is asynchronous; lag can still exist. |
+“Lag metric = 0 means reads are never stale.” | Metric resolution and exact transaction timing differ. |
+“Replicas are faster than primary because they only read.” | Depends on instance size, IOPS/CPU, cache, query plans, and backlog. |
+“Session consistency holds across all HTTP requests from one user.” | Scope is **DB connection/session**; connection pools rotate connections. |
+“Global consistency has zero latency cost.” | Involves GTID/LSN checks, waits, fallbacks, and primary load. |
+“PolarDB and RDS MySQL synchronize identically.” | PolarDB uses LSN/physical replication and distinct modes; RDS MySQL uses binlog/GTID. |
+“Enabling proxy fixes write bottlenecks.” | All writes still execute on the primary/RW node. |
+“Weights 100 and 200 guarantee an exact 1:2 split every second.” | Active-request routing, session pinning, lag, transactions, and SQL cost shift ratios. |
+“Primary weight 0 means zero `SELECT`s hit primary.” | Critical hints, transactions, and fallbacks still route to primary. |
+“Read-only proxy always falls back to primary if ROs die.” | Read-only endpoints reject writes and often fail when all ROs are gone. |
+“Every `SELECT` inside a transaction hits RO under transaction splitting.” | Routing depends on write order, isolation, explicit/implicit mode, and version. |
+“`@Transactional(readOnly=true)` automatically picks the reader datasource.” | The annotation does not configure RDS routing itself. |
+“Dynamic DataSource only needs to inspect Spring's read-only flag.” | Connection acquisition timing/AOP interceptor order can misroute. |
+“`FORCE_MASTER` is portable syntax across all MySQL servers.” | Hint relies on supporting proxies/endpoints; clients may strip comments. |
+“`FORCE_SLAVE` is always safe because it's just a `SELECT`.” | Can bypass consistency safeguards and read stale data. |
+“Adding `Thread.sleep(1000)` after write gives strong consistency.” | Lag can exceed sleep duration under load or incidents. |
+“Reading primary bypasses all MVCC snapshots.” | Transaction isolation still applies; no magic bypass exists. |
+“Proxy Global fixes stale caches too.” | External caches require separate versioning/invalidation. |
+“Draining an RO to weight 0 immediately disconnects all sessions.” | Depends on proxy version and connection state. |
+“Dropping connection before commit response guarantees rollback.” | Commit outcome is ambiguous; use idempotency and check primary. |
+“Granting RAM read permissions to a DB user is enough.” | Cloud IAM and MySQL `GRANT` are separate permission layers. |
+“Adding replicas needs no data-privacy review.” | ROs hold full copies of sensitive data; apply TLS, encryption, ACLs, and audits. |
 
-## 24. Câu hỏi ôn tập
+## 24. Review Questions
 
-1. Phân biệt primary, HA standby, read-only instance và database proxy trong RDS MySQL.
-2. Vì sao một replica nhận binlog nhanh vẫn có thể trả dữ liệu cũ?
-3. Replication lag khác gì với end-to-end HTTP request latency?
-4. GTID của MySQL và LSN của PolarDB được dùng trong consistency checks như thế nào?
-5. Khi nào read replica giảm CPU primary, khi nào nó không giải quyết bottleneck?
-6. So sánh app-level dual datasource và RDS database proxy.
-7. Phân biệt Eventual, Session, Global consistency về guarantee và cost.
-8. Vì sao session consistency không tự bảo đảm read-after-write qua hai HTTP requests nhận hai JDBC connections khác nhau?
-9. Một trang catalog và trang xác nhận thanh toán nên dùng consistency policy nào? Giải thích trade-off.
-10. RDS MySQL `latency threshold` và `read consistency timeout` giải quyết hai vấn đề khác nhau gì?
-11. Tại sao bật Global consistency có thể làm primary CPU tăng?
-12. PolarDB có thêm mode nào so với RDS MySQL và cần kiểm điều kiện gì?
-13. Read weights 100/200 không đảm bảo tỷ lệ 1:2 chính xác vì sao?
-14. Trường hợp nào `Read-only` proxy endpoint sẽ trả lỗi thay vì fallback primary?
-15. `/*FORCE_MASTER*/` có tác dụng gì? Vì sao phải kiểm endpoint/driver và comment retention?
-16. Vì sao không dùng `/*FORCE_SLAVE*/` để xác minh inventory sau khi trừ tồn kho?
-17. Read trong transaction có ghi nên dùng connection nào để giữ semantics?
-18. Transaction splitting đọc câu SELECT trước lần ghi đầu vào đâu, và giới hạn version/isolation là gì?
-19. Vì sao `@Transactional(readOnly=true)` không đủ để tự động bật replica routing?
-20. Với Spring Boot nhiều Pods, tính tổng số JDBC connections theo pool-size như thế nào?
-21. Cache có thể khiến user thấy PENDING sau PAID dù RDS Global consistency đúng không? Tại sao?
-22. Làm sao dùng entity version để phát hiện stale read trên RO có chọn lọc?
-23. Vì sao dùng sleep cố định sau write không đáp ứng strong read correctness?
-24. Làm thế nào đo thời gian replica nhìn thấy một transaction vừa commit mà không dùng dữ liệu production?
-25. Khi xóa RO đang có queries, cần xét weight/session drain/proxy version thế nào?
-26. Nếu primary failover giữa COMMIT và HTTP response, làm gì để tránh double charge/order duplicate?
-27. Khi RO lag làm mọi read fallback primary, chính sách nào bảo vệ primary khỏi reporting overload?
-28. Vì sao thêm RO cũng phải kiểm data privacy, least-privilege account và TLS?
-29. Mô tả cách triển khai canary read/write split với kiểm thử Eventual/Session/Global và rollback.
-30. Chọn metrics nào để chứng minh read scaling **có hiệu quả và không làm sai nghiệp vụ**?
+1. Distinguish primary, HA standby, read-only instance, and database proxy in RDS MySQL.
+2. Why can a replica receive binlogs quickly yet still serve stale data?
+3. How does replication lag differ from end-to-end HTTP request latency?
+4. How do MySQL GTID and PolarDB LSN support consistency checks?
+5. When does a read replica reduce primary CPU, and when does it fail to solve the bottleneck?
+6. Compare app-level dual datasources with RDS database proxy.
+7. Compare Eventual, Session, and Global consistency in terms of guarantees and costs.
+8. Why doesn't session consistency guarantee read-after-write across two HTTP requests using different pooled JDBC connections?
+9. Which consistency policy fits a catalog page vs a payment confirmation page? Explain the trade-offs.
+10. What two distinct problems do RDS MySQL `latency threshold` and `read consistency timeout` address?
+11. Why can enabling Global consistency raise primary CPU?
+12. Which extra mode does PolarDB offer beyond RDS MySQL, and what prerequisites must be checked?
+13. Why don't read weights 100/200 guarantee an exact 1:2 split?
+14. When does a `Read-only` proxy endpoint return an error instead of falling back to primary?
+15. What does `/*FORCE_MASTER*/` do? Why verify endpoints/drivers and comment retention?
+16. Why shouldn't `/*FORCE_SLAVE*/` be used to verify inventory right after deducting stock?
+17. Which connection should reads inside a write transaction use to preserve semantics?
+18. Where does transaction splitting route `SELECT`s before the first write, and what are its version/isolation limits?
+19. Why isn't `@Transactional(readOnly=true)` enough to turn on replica routing automatically?
+20. With Spring Boot running multiple Pods, how do you calculate total JDBC connections from pool size?
+21. Can caching make a user see `PENDING` after `PAID` even when RDS Global consistency works? Why?
+22. How can an entity `version` selectively catch stale reads on an RO?
+23. Why does a fixed `sleep` after writes fail to provide strong read correctness?
+24. How do you measure how long a replica takes to reflect a newly committed transaction without touching production data?
+25. When removing an RO with active queries, what weight/session-drain/proxy-version rules apply?
+26. If primary fails over between `COMMIT` and HTTP response, how do you prevent double charges or duplicate orders?
+27. When RO lag forces reads back to primary, what policies shield primary from reporting overload?
+28. Why do added ROs still require data privacy, least-privilege accounts, and TLS checks?
+29. Describe how to canary roll out read/write splitting testing Eventual/Session/Global and rollback.
+30. Which metrics prove read scaling **is effective without breaking business correctness**?
 
-## 25. Tài liệu tham khảo chính thức
+## 25. Official References
 
-Các nguồn sau được đối chiếu theo tài liệu Alibaba Cloud năm **2026**, ưu tiên RDS MySQL và PolarDB; triển khai thực tế phải xem lại **engine/edition, database proxy minor version, region, quota, hỗ trợ feature và giá**:
+The following sources were verified against **2026** Alibaba Cloud documentation, prioritizing RDS MySQL and PolarDB; real implementations must re-check **engine/edition, database proxy minor version, region, quotas, feature support, and pricing**:
 
 ### ApsaraDB RDS for MySQL
 
@@ -1251,7 +1251,7 @@ Các nguồn sau được đối chiếu theo tài liệu Alibaba Cloud năm **2
 - [RDS MySQL — Solve synchronization latency](https://www.alibabacloud.com/help/en/rds/support/what-do-i-do-if-my-read-only-apsaradb-rds-for-mysql-instance-synchronizes-data-from-its-primary-instance-at-a-latency)
 - [RDS MySQL — Ensure timeliness after write](https://www.alibabacloud.com/help/en/rds/support/how-do-i-ensure-the-timeliness-of-reading-data-on-an-apsaradb-rds-for-mysql-instance-when-the-read-or-write-splitting-feature-is-enabled)
 
-### PolarDB for MySQL và RDS PostgreSQL
+### PolarDB for MySQL and RDS PostgreSQL
 
 - [PolarDB MySQL — Read/write splitting](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/read-or-write-splitting-2)
 - [PolarDB MySQL — Consistency levels](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/consistency-levels)
@@ -1261,12 +1261,12 @@ Các nguồn sau được đối chiếu theo tài liệu Alibaba Cloud năm **2
 - [RDS PostgreSQL — Transaction splitting](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-postgresql/transaction-split)
 - [RDS PostgreSQL — Database proxy usage notes](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-postgresql/database-agent-considerations)
 
-### Ứng dụng và transaction
+### Application and Transactions
 
 - [Spring Framework — Transaction management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html)
 - [Spring Framework — AbstractRoutingDataSource](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/jdbc/datasource/lookup/AbstractRoutingDataSource.html)
 - [MySQL — InnoDB transaction isolation levels](https://dev.mysql.com/doc/refman/8.4/en/innodb-transaction-isolation-levels.html)
 
-**Thời điểm đối chiếu:** tháng 11/2026. Tài liệu RDS Consistency Levels cập nhật **27/10/2026**, Read Weights **16/09/2026**, PolarDB Consistency Levels **12/10/2026**, RDS proxy enable **09/10/2026**. Các ngưỡng latency/timeout/minor version trong bài cần được xác minh lại ở đúng instance/proxy; chúng **không phải cam kết đồng bộ mọi replica trong một số mili-giây cố định**.
+**Verification date:** November 2026. RDS Consistency Levels docs updated **27/10/2026**, Read Weights **16/09/2026**, PolarDB Consistency Levels **12/10/2026**, RDS proxy enable **09/10/2026**. Latency/timeout/minor-version thresholds in this lesson must be verified on your specific instance/proxy; they **do not guarantee synchronizing every replica within a fixed millisecond bound**.
 
-**Kết luận:** Read replica tăng năng lực xử lý **đọc**, database proxy giúp thực hiện **read/write splitting**, nhưng không tự biến asynchronous replication thành strong consistency. Thiết kế đúng phải xác định **SELECT nào chấp nhận stale và SELECT nào phải thấy commit**, chọn proxy consistency hoặc writer path tương ứng, kiểm transaction/connection pool, đo replication apply lag và read-after-write bằng version, kiểm failover và bảo vệ primary khi cần fallback. Một hệ thống chỉ thực sự mở rộng tốt khi **giảm tải đọc mà vẫn giữ đúng dữ liệu nghiệp vụ và đạt SLO**.
+**Conclusion:** Read replicas expand **read** capacity and database proxies facilitate **read/write splitting**, yet neither turns asynchronous replication into strong consistency automatically. Sound design classifies **which `SELECT`s tolerate staleness and which must see commits**, configures matching proxy consistency or writer paths, guards transaction/connection pools, measures replication apply lag and read-after-write via versions, tests failovers, and shields the primary during fallbacks. A system scales well only when it **offloads reads while preserving business correctness and SLOs**.

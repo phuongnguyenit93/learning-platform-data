@@ -1,16 +1,16 @@
-# Từ khóa
+# Keywords
 
-Trong ngôn ngữ chuyên biệt cho lĩnh vực (Domain-Specific Language — DSL), từ khóa là những từ hoặc chuỗi ký tự có ý nghĩa đặc biệt được ngôn ngữ quy định trước. Chúng thường dùng để biểu thị cấu trúc, thao tác, điều kiện hoặc khái niệm cốt lõi của miền. Ví dụ, trong một DSL truy vấn giả định, các từ khóa như `select`, `from` và `where` có thể xác định phần dữ liệu cần lấy, nguồn dữ liệu và điều kiện lọc.
+In a Domain-Specific Language (DSL), keywords are words or character sequences with special meanings predefined by the language. They are typically used to denote structures, operations, conditions, or core domain concepts. For example, in a hypothetical query DSL, keywords like `select`, `from`, and `where` might specify the data to retrieve, the data source, and the filtering condition.
 
-Từ khóa là một phần quan trọng của **từ vựng (lexicon)** và **phân tích từ vựng (lexical analysis)**. Chúng giúp người viết diễn đạt chương trình theo một quy ước thống nhất, đồng thời giúp bộ phân tích nhận diện cấu trúc của câu lệnh.
+Keywords are an important part of the **lexicon** and **lexical analysis**. They help authors express programs according to a unified convention, while helping the analyzer recognize statement structure.
 
-Tuy nhiên, từ khóa cần được thiết kế cẩn thận. Nếu có quá nhiều từ khóa, người dùng phải ghi nhớ nhiều quy tắc và dễ gặp xung đột tên. Nếu từ khóa quá ít hoặc ý nghĩa không rõ, cú pháp có thể trở nên khó đọc và khó phân tích. Một DSL tốt chọn tập từ khóa vừa đủ, dùng nhất quán và gắn với ngữ nghĩa rõ ràng của miền.
+However, keywords must be designed carefully. If there are too many keywords, users must memorize many rules and easily encounter naming conflicts. If there are too few keywords or their meanings are unclear, the syntax can become hard to read and hard to parse. A good DSL chooses an adequate set of keywords, uses them consistently, and ties them to clear domain semantics.
 
-## 1. Từ khóa là gì?
+## 1. What Is a Keyword?
 
-Từ khóa (keyword) là một token có dạng từ hoặc ký hiệu mà ngôn ngữ dành riêng cho một mục đích cú pháp hay ngữ nghĩa. Khi bộ phân tích gặp từ khóa trong vị trí phù hợp, nó hiểu từ đó theo vai trò đã định nghĩa.
+A keyword is a token in the form of a word or symbol that the language reserves for a syntactic or semantic purpose. When the analyzer encounters a keyword in an appropriate position, it interprets the word according to its defined role.
 
-Ví dụ, một DSL mô tả quy trình xử lý đơn hàng có thể dùng cú pháp giả định:
+For example, a DSL describing an order-processing workflow might use hypothetical syntax:
 
 ~~~text
 workflow processOrder {
@@ -20,30 +20,30 @@ workflow processOrder {
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- `workflow` mở đầu một khai báo quy trình.
-- `step` giới thiệu một bước.
-- `processOrder` là tên quy trình do người viết đặt.
-- `validateOrder`, `reserveInventory` và `chargePayment` là tên bước.
+- `workflow` opens a workflow declaration.
+- `step` introduces a step.
+- `processOrder` is a workflow name chosen by the author.
+- `validateOrder`, `reserveInventory`, and `chargePayment` are step names.
 
-`workflow` và `step` là từ khóa vì ngôn ngữ quy định sẵn ý nghĩa của chúng. Các tên còn lại là định danh (identifier), được người viết lựa chọn để đặt tên cho thành phần trong mô hình.
+`workflow` and `step` are keywords because the language predefines their meanings. The remaining names are identifiers chosen by the author to name elements in the model.
 
-Từ khóa có thể gồm một từ như `entity`, `contains`, `where` hoặc một chuỗi ký hiệu như `->`, tùy thiết kế ngôn ngữ. Trong nhiều DSL, các ký hiệu như dấu ngoặc, dấu phẩy và toán tử cũng là token đặc biệt, nhưng không phải tất cả đều được gọi là từ khóa theo nghĩa hẹp.
+A keyword can consist of a word such as `entity`, `contains`, `where`, or a sequence of symbols such as `->`, depending on language design. In many DSLs, symbols like brackets, commas, and operators are also special tokens, though not all of them are called keywords in the narrow sense.
 
-### 1.1. Từ khóa và định danh
+### 1.1. Keywords and identifiers
 
-Từ khóa và định danh có thể trông giống nhau vì cả hai thường được viết bằng chữ cái. Khác biệt nằm ở vai trò của chúng trong ngôn ngữ.
+Keywords and identifiers can look alike because both are typically written with letters. The difference lies in their roles in the language.
 
-| Đặc điểm | Từ khóa | Định danh |
+| Characteristic | Keyword | Identifier |
 | --- | --- | --- |
-| Nguồn gốc | Được ngôn ngữ quy định trước | Do người viết đặt theo quy tắc đặt tên |
-| Ý nghĩa | Có ý nghĩa cố định trong cú pháp hoặc ngữ nghĩa | Chỉ một thực thể, biến, kiểu, thuộc tính hoặc thành phần được khai báo |
-| Khả năng thay đổi tên | Thường không thể đổi tùy ý | Có thể đổi tên nếu cập nhật các tham chiếu |
-| Phạm vi | Thường áp dụng trên toàn ngôn ngữ hoặc trong một ngữ cảnh cú pháp | Có thể phụ thuộc phạm vi, mô-đun hoặc không gian tên |
-| Ví dụ | `entity`, `contains`, `when` | `Customer`, `Order`, `customerId` |
+| Origin | Predefined by the language | Named by the author following naming rules |
+| Meaning | Fixed meaning in syntax or semantics | Refers to a declared entity, variable, type, property, or component |
+| Renamability | Usually cannot be changed arbitrarily | Can be renamed if references are updated |
+| Scope | Usually applies language-wide or in a syntactic context | Can depend on scope, module, or namespace |
+| Examples | `entity`, `contains`, `when` | `Customer`, `Order`, `customerId` |
 
-Ví dụ:
+Example:
 
 ~~~text
 entity Customer {
@@ -52,117 +52,117 @@ entity Customer {
 }
 ~~~
 
-Trong cú pháp giả định này, `entity` và `field` là từ khóa. `Customer`, `customerId`, `Integer` và `name` là các định danh hoặc tên kiểu được khai báo trong mô hình. Tùy DSL, một số tên kiểu dựng sẵn có thể được xem là tên đặc biệt hoặc từ khóa; điều đó phải được quy định trong đặc tả.
+In this hypothetical syntax, `entity` and `field` are keywords. `Customer`, `customerId`, `Integer`, and `name` are identifiers or type names declared in the model. Depending on the DSL, some built-in type names may be treated as special names or keywords; that must be specified in the specification.
 
-Một quy tắc hữu ích là không nhầm “tên thường xuất hiện trong ví dụ” với “từ khóa”. Chỉ những từ mà ngôn ngữ dành riêng mới là từ khóa. Tên miền như Customer hay Order có thể xuất hiện rất thường xuyên nhưng vẫn là định danh.
+A useful rule is not to confuse "names that appear frequently in examples" with "keywords". Only words reserved by the language are keywords. Domain names like `Customer` or `Order` may appear very frequently yet still remain identifiers.
 
-### 1.2. Từ khóa và tên dựng sẵn
+### 1.2. Keywords and built-in names
 
-Một DSL có thể cung cấp sẵn tên hàm, kiểu dữ liệu hoặc hằng số như `String`, `Integer`, `sum`, `count`, `true`, `false` và `null`. Những tên này không nhất thiết đều là từ khóa.
+A DSL may provide built-in function names, data types, or constants such as `String`, `Integer`, `sum`, `count`, `true`, `false`, and `null`. Not all of these names are necessarily keywords.
 
-Ví dụ, `sum(total)` có thể là lời gọi hàm dựng sẵn. Trong trường hợp đó, `sum` được tra cứu như một tên hàm trong môi trường biểu tượng. Ngược lại, nếu grammar quy định `sum` là thành phần cú pháp đặc biệt chỉ xuất hiện sau `calculate`, nó có thể được xử lý như từ khóa.
+For example, `sum(total)` might be a built-in function call. In that case, `sum` is looked up as a function name in the symbol environment. Conversely, if the grammar specifies `sum` as a special syntactic element appearing only after `calculate`, it can be treated as a keyword.
 
-Việc phân biệt có ích khi thiết kế khả năng mở rộng. Tên hàm dựng sẵn có thể được thay thế hoặc mở rộng qua thư viện; từ khóa thường là một phần của grammar và khó thay đổi hơn vì ảnh hưởng đến cách phân tích chương trình.
+Making this distinction helps when designing extensibility. Built-in function names can be replaced or extended through libraries; keywords are typically part of the grammar and harder to change because they affect how programs are parsed.
 
-## 2. Vai trò của từ khóa trong phân tích từ vựng
+## 2. The Role of Keywords in Lexical Analysis
 
-Trước khi parser xây dựng cấu trúc chương trình, văn bản DSL thường được chuyển thành một chuỗi token. Bộ phân tích từ vựng (lexer hoặc scanner) đọc các ký tự và nhận diện những đơn vị có ý nghĩa như từ khóa, định danh, số, chuỗi, toán tử và dấu phân cách.
+Before the parser builds the program structure, DSL text is usually converted into a stream of tokens. The lexical analyzer (lexer or scanner) reads characters and recognizes meaningful units such as keywords, identifiers, numbers, strings, operators, and delimiters.
 
-Ví dụ, với câu lệnh:
+For example, given the statement:
 
 ~~~text
 select customerId from Customer where active == true
 ~~~
 
-Lexer có thể tạo ra chuỗi token khái quát:
+The lexer might produce an abstract token sequence:
 
-| Văn bản | Loại token |
+| Text | Token kind |
 | --- | --- |
-| `select` | Từ khóa SELECT |
-| `customerId` | Định danh |
-| `from` | Từ khóa FROM |
-| `Customer` | Định danh |
-| `where` | Từ khóa WHERE |
-| `active` | Định danh |
-| `==` | Toán tử so sánh |
-| `true` | Literal boolean hoặc từ khóa literal |
+| `select` | Keyword `SELECT` |
+| `customerId` | Identifier |
+| `from` | Keyword `FROM` |
+| `Customer` | Identifier |
+| `where` | Keyword `WHERE` |
+| `active` | Identifier |
+| `==` | Comparison operator |
+| `true` | Boolean literal or literal keyword |
 
-Parser nhận chuỗi token và kiểm tra chúng có tạo thành cấu trúc hợp lệ theo grammar hay không. Sau đó, bước phân tích ngữ nghĩa có thể xác định `customerId` có phải thuộc tính của Customer hay không, `active` có kiểu boolean hay không và phép so sánh có hợp lệ hay không.
+The parser receives the token stream and checks whether they form a valid structure according to the grammar. Afterward, semantic analysis can determine whether `customerId` is a property of `Customer`, whether `active` has a boolean type, and whether the comparison is valid.
 
-Luồng xử lý đơn giản:
+Simple processing flow:
 
 ~~~text
-Văn bản DSL
+DSL text
     |
     v
 Lexer / Scanner
     |
     v
-Chuỗi token
+Token stream
     |
     v
 Parser
     |
     v
-Cây cú pháp / AST
+Syntax tree / AST
     |
     v
-Kiểm tra ngữ nghĩa
+Semantic checking
     |
     v
-Mô hình hoặc chương trình có thể thực thi
+Executable model or program
 ~~~
 
-### 2.1. Nhận diện từ khóa
+### 2.1. Recognizing keywords
 
-Một cách phổ biến là lexer đọc một chuỗi ký tự theo quy tắc định danh trước, sau đó tra cứu chuỗi đó trong tập từ khóa.
+A common approach is for the lexer to read a character sequence under identifier rules first, and then look up that string in the keyword set.
 
-Ví dụ, nếu lexer đọc được chuỗi `workflow`:
+For example, if the lexer reads the string `workflow`:
 
-- Nếu `workflow` nằm trong bảng từ khóa, phát ra token WORKFLOW.
-- Nếu không, phát ra token IDENTIFIER với giá trị `workflow`.
+- If `workflow` is in the keyword table, emit token `WORKFLOW`.
+- Otherwise, emit token `IDENTIFIER` with value `workflow`.
 
-Cách làm này giúp lexer nhận diện từ khóa mà không cần viết một quy tắc ký tự riêng cho từng từ. Parser làm việc với loại token, còn thông tin tên có thể được giữ lại để báo lỗi hoặc xây dựng AST.
+This lets the lexer recognize keywords without writing a separate character-by-character rule for every word. The parser works with token kinds, while the name information can be retained for error reporting or AST construction.
 
-Một cách khác là grammar cho phép từ khóa xuất hiện trong các quy tắc cụ thể và parser xử lý trực tiếp. Tuy nhiên, với DSL có nhiều từ khóa, việc phân loại token rõ ràng thường giúp đặc tả và thông báo lỗi dễ hiểu hơn.
+Another approach is for the grammar to allow keywords in specific rules and have the parser handle them directly. However, for a DSL with many keywords, explicit token classification usually makes the specification and error messages easier to understand.
 
-### 2.2. Quy tắc khớp dài nhất
+### 2.2. Longest-match rule
 
-Nếu một DSL có các toán tử hoặc từ khóa có tiền tố giống nhau, lexer thường cần áp dụng quy tắc khớp dài nhất (maximal munch): chọn token hợp lệ dài nhất tại vị trí hiện tại.
+If a DSL has operators or keywords sharing prefixes, the lexer usually needs to apply the longest-match (maximal munch) rule: select the longest valid token at the current position.
 
-Ví dụ, nếu có các toán tử `=`, `==` và `=>`, chuỗi `==` cần được nhận diện thành một token so sánh bằng, không phải hai token `=`. Tương tự, nếu ngôn ngữ có `end` và `endIf`, lexer cần xác định ranh giới token theo quy tắc định danh và grammar, tránh cắt chuỗi một cách tùy tiện.
+For example, if there are operators `=`, `==`, and `=>`, the sequence `==` needs to be recognized as a single equality-comparison token, not two `=` tokens. Similarly, if the language has `end` and `endIf`, the lexer needs to determine token boundaries using identifier and grammar rules, avoiding arbitrary string splitting.
 
-Đối với từ khóa dạng chữ, việc nhận diện thường dựa trên ranh giới định danh. Nếu `if` là từ khóa thì `ifEnabled` vẫn nên được nhận diện là một định danh duy nhất, không phải token IF theo sau bởi IDENTIFIER `Enabled`.
+For word-like keywords, recognition usually relies on identifier boundaries. If `if` is a keyword, `ifEnabled` should still be recognized as a single identifier, not an `IF` token followed by `IDENTIFIER` `Enabled`.
 
-### 2.3. Từ khóa không tự bảo đảm câu lệnh hợp lệ
+### 2.3. Keywords alone do not guarantee a valid statement
 
-Lexer chỉ xác định được loại token. Một câu lệnh có thể chứa các từ khóa đúng nhưng vẫn sai cú pháp hoặc sai ngữ nghĩa.
+The lexer only determines token kinds. A statement can contain valid keywords yet still be syntactically or semantically invalid.
 
-Ví dụ:
+Example:
 
 ~~~text
 select from where
 ~~~
 
-Các từ `select`, `from` và `where` đều có thể là từ khóa hợp lệ, nhưng câu lệnh thiếu định danh và điều kiện cần thiết. Parser phải báo lỗi cú pháp.
+The words `select`, `from`, and `where` may all be valid keywords, but the statement lacks required identifiers and conditions. The parser must report a syntax error.
 
-Một ví dụ khác:
+Another example:
 
 ~~~text
 select unknownField from Customer
 ~~~
 
-Câu lệnh có thể đúng grammar, nhưng `unknownField` không tồn tại trong mô hình Customer. Đây là lỗi ngữ nghĩa hoặc lỗi kiểm tra tham chiếu, không phải lỗi nhận diện từ khóa.
+The statement may conform to the grammar, but `unknownField` does not exist in the `Customer` model. This is a semantic or reference-checking error, not a keyword-recognition error.
 
-## 3. Các loại từ khóa
+## 3. Categories of Keywords
 
-Không phải DSL nào cũng phân loại từ khóa theo cùng một cách. Một số phân biệt từ khóa dành riêng, từ khóa theo ngữ cảnh và literal. Các nhóm này giúp kiểm soát khả năng đặt tên và mở rộng cú pháp.
+Not every DSL classifies keywords the same way. Some distinguish reserved keywords, contextual keywords, and literals. These groups help control naming capabilities and syntax evolution.
 
-### 3.1. Từ khóa dành riêng (reserved keywords)
+### 3.1. Reserved keywords
 
-Từ khóa dành riêng là từ không được phép dùng làm định danh thông thường ở bất kỳ vị trí nào mà grammar cho phép định danh.
+A reserved keyword is a word that is not allowed as an ordinary identifier anywhere the grammar permits an identifier.
 
-Ví dụ, nếu `entity` là từ khóa dành riêng, đoạn sau không hợp lệ:
+For example, if `entity` is a reserved keyword, the following snippet is invalid:
 
 ~~~text
 entity entity {
@@ -170,27 +170,27 @@ entity entity {
 }
 ~~~
 
-Tên thực thể thứ hai trùng với từ khóa. Người viết cần chọn tên khác, chẳng hạn `EntityRecord`.
+The second entity name collides with the keyword. The author must choose another name, such as `EntityRecord`.
 
-Ưu điểm của từ khóa dành riêng:
+Advantages of reserved keywords:
 
-- Lexer và parser dễ nhận diện.
-- Grammar thường rõ ràng và ít mơ hồ.
-- Người đọc dễ phân biệt cấu trúc với tên do người dùng đặt.
+- Easy for the lexer and parser to recognize.
+- Grammar is usually clear and less ambiguous.
+- Easy for readers to distinguish language constructs from user-defined names.
 
-Nhược điểm:
+Disadvantages:
 
-- Giảm không gian đặt tên.
-- Một từ có thể trở thành từ khóa mới trong phiên bản sau và làm hỏng định danh cũ.
-- Người dùng có thể phải đổi tên khái niệm miền vốn đã quen thuộc.
+- Shrinks the naming space.
+- A word might become a new keyword in a later version and break old identifiers.
+- Users may have to rename familiar domain concepts.
 
-Ví dụ, nếu DSL ban đầu cho phép khai báo một entity có tên `Order` và sau đó bổ sung `order` thành từ khóa, cần xem xét chính sách phân biệt hoa thường và tương thích với mô hình cũ.
+For example, if a DSL initially allows declaring an entity named `Order` and later adds `order` as a keyword, case-sensitivity policy and compatibility with legacy models must be considered.
 
-### 3.2. Từ khóa theo ngữ cảnh (contextual keywords)
+### 3.2. Contextual keywords
 
-Từ khóa theo ngữ cảnh chỉ được xem là từ khóa trong một vị trí hoặc cấu trúc cụ thể. Ở vị trí khác, cùng chuỗi ký tự có thể được dùng làm định danh.
+A contextual keyword is treated as a keyword only in a specific position or construct. Elsewhere, the same character sequence can be used as an identifier.
 
-Ví dụ, trong DSL giả định:
+For example, in a hypothetical DSL:
 
 ~~~text
 entity Order {
@@ -202,15 +202,15 @@ query orders {
 }
 ~~~
 
-`where` có thể là từ khóa khi xuất hiện trong cấu trúc query, nhưng có thể được cho phép làm tên thuộc tính hoặc tên định danh trong ngữ cảnh khác nếu grammar quy định rõ.
+`where` can be a keyword when appearing inside a query construct, yet be allowed as a property name or identifier in another context if clearly specified by the grammar.
 
-Từ khóa theo ngữ cảnh giúp giảm số tên bị dành riêng và hỗ trợ mở rộng DSL mà ít ảnh hưởng đến định danh hiện có. Tuy nhiên, parser phức tạp hơn vì ý nghĩa token phụ thuộc vị trí.
+Contextual keywords reduce the number of reserved names and help evolve the DSL with minimal impact on existing identifiers. However, the parser becomes more complex because token meaning depends on position.
 
-Không nên biến mọi từ khóa thành contextual một cách tùy tiện. Nếu quá nhiều từ có thể vừa là từ khóa vừa là định danh, người đọc khó đoán cách phân tích và thông báo lỗi có thể khó giải thích.
+Do not turn every keyword into a contextual one arbitrarily. If too many words can act as both keywords and identifiers, readers struggle to predict how code is parsed and error messages can be hard to explain.
 
-### 3.3. Từ khóa literal
+### 3.3. Literal keywords
 
-Một số giá trị đặc biệt như boolean hoặc giá trị rỗng thường được biểu diễn bằng literal:
+Certain special values such as booleans or null are often represented as literals:
 
 ~~~text
 active = true
@@ -218,32 +218,32 @@ deleted = false
 description = null
 ~~~
 
-`true`, `false` và `null` có thể được lexer phát ra như token literal riêng, hoặc được xem là từ khóa đặc biệt trong grammar. Dù phân loại kỹ thuật nào được chọn, ngôn ngữ cần quy định rõ:
+`true`, `false`, and `null` may be emitted by the lexer as distinct literal tokens, or treated as special keywords in the grammar. Whichever technical classification is chosen, the language must clearly specify:
 
-- Có phân biệt chữ hoa và chữ thường không?
-- Literal có thể dùng làm định danh không?
-- Giá trị rỗng có khác với trường không được khai báo không?
-- Literal được chuyển thành kiểu dữ liệu nào?
+- Is it case-sensitive?
+- Can the literal be used as an identifier?
+- Is a null value different from an undeclared field?
+- Which data types do the literals convert to?
 
-Ví dụ, `null` thường biểu thị không có giá trị, trong khi việc bỏ qua một trường trong cấu hình có thể mang nghĩa “dùng mặc định”. Hai trường hợp này không nên bị đồng nhất nếu ngữ nghĩa của DSL phân biệt chúng.
+For example, `null` usually indicates the absence of a value, whereas omitting a field in configuration might mean "use default". These two cases should not be conflated if the DSL's semantics distinguish them.
 
-### 3.4. Từ khóa cấu trúc và từ khóa miền
+### 3.4. Structural and domain keywords
 
-Có thể phân loại từ khóa theo vai trò thiết kế:
+Keywords can be grouped by design role:
 
-- **Từ khóa cấu trúc:** định nghĩa khối, khai báo, phạm vi hoặc luồng điều khiển, chẳng hạn `entity`, `workflow`, `if`, `else`, `end`.
-- **Từ khóa thao tác:** chỉ định hành động, chẳng hạn `create`, `update`, `delete`, `select`.
-- **Từ khóa quan hệ:** mô tả liên kết hoặc phụ thuộc, chẳng hạn `hasMany`, `belongsTo`, `dependsOn`.
-- **Từ khóa ràng buộc:** mô tả điều kiện, chẳng hạn `required`, `unique`, `when`, `assert`.
-- **Từ khóa literal:** biểu diễn giá trị đặc biệt như `true`, `false` và `null`.
+- **Structural keywords:** define blocks, declarations, scopes, or control flow, such as `entity`, `workflow`, `if`, `else`, `end`.
+- **Action keywords:** specify operations, such as `create`, `update`, `delete`, `select`.
+- **Relation keywords:** describe links or dependencies, such as `hasMany`, `belongsTo`, `dependsOn`.
+- **Constraint keywords:** describe conditions, such as `required`, `unique`, `when`, `assert`.
+- **Literal keywords:** represent special values like `true`, `false`, and `null`.
 
-Đây là cách nhóm theo mục đích để thiết kế và tài liệu hóa, không phải hệ thống phân loại bắt buộc của mọi compiler.
+This is a purpose-based grouping for design and documentation, not a mandatory taxonomy for every compiler.
 
-## 4. Từ khóa trong grammar của DSL
+## 4. Keywords in a DSL Grammar
 
-Từ khóa là một phần của grammar. Grammar quy định cách các token được kết hợp thành câu lệnh, khai báo hoặc biểu thức.
+Keywords are part of the grammar. The grammar specifies how tokens combine into statements, declarations, or expressions.
 
-Ví dụ, grammar đơn giản cho khai báo entity có thể viết ở dạng EBNF:
+For example, a simple grammar for an entity declaration might be written in EBNF:
 
 ~~~text
 EntityDeclaration = "entity", Identifier, "{",
@@ -253,15 +253,15 @@ EntityDeclaration = "entity", Identifier, "{",
 FieldDeclaration  = "field", Identifier, ":", TypeName ;
 ~~~
 
-Theo grammar này:
+According to this grammar:
 
-- `entity` phải xuất hiện ở đầu một khai báo entity.
-- Sau nó là một Identifier.
-- Dấu ngoặc nhọn mở và đóng phạm vi khai báo.
-- Bên trong có thể có không hoặc nhiều FieldDeclaration.
-- Mỗi FieldDeclaration bắt đầu bằng `field`, sau đó là tên và kiểu.
+- `entity` must appear at the start of an entity declaration.
+- It is followed by an `Identifier`.
+- Curly braces open and close the declaration scope.
+- Inside there can be zero or more `FieldDeclaration` items.
+- Each `FieldDeclaration` begins with `field`, followed by a name and a type.
 
-Một khai báo hợp lệ:
+A valid declaration:
 
 ~~~text
 entity Customer {
@@ -270,7 +270,7 @@ entity Customer {
 }
 ~~~
 
-Một khai báo không hợp lệ:
+An invalid declaration:
 
 ~~~text
 entity {
@@ -278,11 +278,11 @@ entity {
 }
 ~~~
 
-Ví dụ thứ hai thiếu tên entity và dấu hai chấm giữa tên trường với kiểu. Từ khóa `entity` và `field` vẫn được nhận diện, nhưng chuỗi token không thỏa mãn grammar.
+The second example omits the entity name and the colon between the field name and type. The keywords `entity` and `field` are still recognized, but the token stream fails to satisfy the grammar.
 
-### 4.1. Từ khóa quyết định cấu trúc
+### 4.1. Keywords determine structure
 
-Các từ khóa như `entity`, `field`, `relation` và `constraint` có thể giúp parser xác định loại khai báo đang được đọc.
+Keywords such as `entity`, `field`, `relation`, and `constraint` help the parser identify what kind of declaration it is reading.
 
 ~~~text
 entity Customer {
@@ -299,11 +299,11 @@ constraint CustomerMustHaveName {
 }
 ~~~
 
-Từ khóa mở đầu mỗi khối giúp người đọc nhanh chóng hiểu mục đích của đoạn DSL. Khi thiết kế, nên chọn từ ngữ nhất quán và tránh dùng cùng một từ khóa cho nhiều cấu trúc không liên quan.
+The opening keyword of each block helps readers quickly grasp the purpose of a DSL snippet. When designing, choose consistent wording and avoid using the same keyword for multiple unrelated constructs.
 
-### 4.2. Từ khóa trong biểu thức
+### 4.2. Keywords in expressions
 
-Một DSL có thể có từ khóa cho toán tử logic hoặc điều kiện:
+A DSL may have keywords for logical operators or conditions:
 
 ~~~text
 query activeCustomers {
@@ -312,57 +312,57 @@ query activeCustomers {
 }
 ~~~
 
-Trong ví dụ, `where` giới thiệu điều kiện lọc; `and` kết hợp hai điều kiện. Nếu DSL hỗ trợ `or` và `not`, cần quy định độ ưu tiên và tính kết hợp của chúng.
+In the example, `where` introduces the filtering condition; `and` combines two conditions. If the DSL supports `or` and `not`, their precedence and associativity must be specified.
 
-Ví dụ, biểu thức:
+For example, the expression:
 
 ~~~text
 where active == true or country == "VN" and verified == true
 ~~~
 
-có thể được hiểu theo hai cách nếu không có quy tắc ưu tiên rõ ràng. Một grammar thông thường quy định `and` có độ ưu tiên cao hơn `or`, hoặc yêu cầu dùng ngoặc để tránh mơ hồ:
+can be interpreted in two ways without explicit precedence rules. A typical grammar gives `and` higher precedence than `or`, or requires parentheses to avoid ambiguity:
 
 ~~~text
 where (active == true or country == "VN")
   and verified == true
 ~~~
 
-Từ khóa logic không chỉ là tên dễ đọc; chúng cần có ngữ nghĩa chính xác trong biểu thức.
+Logical keywords are not just readable names; they need exact semantics in expressions.
 
-## 5. Quy tắc đặt tên và phân biệt chữ hoa, chữ thường
+## 5. Naming Rules and Case Sensitivity
 
-DSL phải quy định cách nhận diện từ khóa và định danh để người viết không gặp kết quả bất ngờ.
+A DSL must specify how keywords and identifiers are recognized so authors do not encounter surprises.
 
-### 5.1. Có phân biệt hoa thường không?
+### 5.1. Is it case-sensitive?
 
-Một số ngôn ngữ phân biệt chữ hoa và chữ thường (case-sensitive); một số khác không phân biệt (case-insensitive).
+Some languages are case-sensitive; others are case-insensitive.
 
-Nếu DSL phân biệt hoa thường, `entity` và `Entity` là hai chuỗi khác nhau. Khi đó, nếu chỉ `entity` là từ khóa, `Entity` có thể được xem là định danh.
+If the DSL is case-sensitive, `entity` and `Entity` are two different strings. Then, if only `entity` is a keyword, `Entity` can be treated as an identifier.
 
-Nếu DSL không phân biệt hoa thường, `entity`, `Entity` và `ENTITY` có thể được xem là cùng một từ khóa. Lexer cần chuẩn hóa cách so sánh, nhưng vẫn có thể giữ nguyên cách viết ban đầu để hiển thị.
+If the DSL is case-insensitive, `entity`, `Entity`, and `ENTITY` can all be treated as the same keyword. The lexer must normalize comparison, while possibly preserving the original spelling for display.
 
-Ví dụ:
+Example:
 
-| Cách viết | DSL phân biệt hoa thường | DSL không phân biệt hoa thường |
+| Spelling | Case-sensitive DSL | Case-insensitive DSL |
 | --- | --- | --- |
-| `entity` | Từ khóa | Từ khóa |
-| `Entity` | Có thể là định danh | Từ khóa |
-| `ENTITY` | Có thể là định danh | Từ khóa |
-| `myEntity` | Định danh | Định danh |
+| `entity` | Keyword | Keyword |
+| `Entity` | Can be an identifier | Keyword |
+| `ENTITY` | Can be an identifier | Keyword |
+| `myEntity` | Identifier | Identifier |
 
-Không có lựa chọn nào phù hợp với mọi DSL. Cần chọn theo thói quen người dùng, quy ước của ngôn ngữ chủ và mục tiêu tương thích. Quan trọng nhất là ghi rõ trong tài liệu và áp dụng nhất quán.
+No single choice fits every DSL. Choose based on user habits, host-language conventions, and compatibility goals. Most importantly, document it clearly and apply it consistently.
 
-### 5.2. Quy tắc tên định danh
+### 5.2. Identifier naming rules
 
-Nếu định danh dùng cùng hình thức chữ với từ khóa, cần có quy tắc tránh xung đột. Ví dụ:
+If identifiers share the same letter forms as keywords, rules are needed to avoid conflicts. For example:
 
-- Bắt đầu bằng chữ cái hoặc dấu gạch dưới.
-- Các ký tự tiếp theo có thể gồm chữ, số và dấu gạch dưới.
-- Không được trùng từ khóa dành riêng.
-- Không chứa khoảng trắng hoặc ký tự phân cách cú pháp.
-- Có quy tắc rõ ràng cho Unicode nếu cho phép tên không dùng bảng chữ cái Latin.
+- Start with a letter or underscore.
+- Subsequent characters can include letters, digits, and underscores.
+- Must not collide with reserved keywords.
+- Must not contain whitespace or syntactic delimiter characters.
+- Have clear rules for Unicode if non-Latin names are permitted.
 
-Ví dụ định danh hợp lệ theo một quy ước đơn giản:
+Valid identifiers under a simple convention:
 
 ~~~text
 Customer
@@ -371,7 +371,7 @@ _orderStatus
 OrderLine2
 ~~~
 
-Ví dụ không hợp lệ theo cùng quy ước:
+Invalid identifiers under the same convention:
 
 ~~~text
 2Customer
@@ -379,23 +379,23 @@ customer id
 where
 ~~~
 
-Các quy tắc trên chỉ là ví dụ. Đặc tả DSL phải nêu chính xác ký tự nào được phép và cách xử lý tên trùng.
+These rules are just examples. The DSL specification must state exactly which characters are permitted and how duplicate names are handled.
 
-### 5.3. Unicode và chuẩn hóa tên
+### 5.3. Unicode and name normalization
 
-Nếu DSL cho phép định danh Unicode, hai chuỗi có thể trông giống nhau nhưng được mã hóa bằng các chuỗi code point khác nhau. Điều này có thể gây nhầm lẫn khi tìm kiếm, so sánh hoặc kiểm soát trùng tên.
+If a DSL allows Unicode identifiers, two strings can look identical yet be encoded with different code point sequences. This can cause confusion when searching, comparing, or checking for duplicate names.
 
-Có thể quy định chuẩn hóa Unicode, giới hạn tập ký tự hoặc khuyến nghị một quy ước đặt tên. Với DSL dùng trong hệ thống nhiều ngôn ngữ, cần cân nhắc cả khả năng đọc, công cụ biên tập và nguy cơ ký tự đồng hình (homoglyph) gây nhầm lẫn.
+You can specify Unicode normalization, restrict the character set, or recommend a naming convention. For DSLs used in multilingual systems, consider readability, editor tooling, and homoglyph risks that cause confusion.
 
-Không nên âm thầm thay đổi tên người dùng nhập nếu việc chuẩn hóa có thể khiến hai định danh khác nhau trở thành một. Quy tắc chuẩn hóa cần được xác định trước và áp dụng nhất quán khi khai báo lẫn tra cứu.
+Do not silently alter user-entered names if normalization could merge two distinct identifiers into one. Normalization rules must be decided upfront and applied consistently during both declaration and lookup.
 
-## 6. Khi cần dùng từ khóa làm tên định danh
+## 6. When a Keyword Needs to Be Used as an Identifier
 
-Một khái niệm miền có thể trùng với từ khóa. Ví dụ, một hệ thống có thực thể tên `Order`, `Group`, `User` hoặc thuộc tính tên `type`, `value`. Nếu những tên này bị dành riêng, người dùng cần cách biểu diễn thay thế.
+A domain concept may collide with a keyword. For example, a system may have an entity named `Order`, `Group`, `User`, or properties named `type`, `value`. If those names are reserved, users need an alternative representation.
 
-### 6.1. Đổi tên định danh
+### 6.1. Renaming the identifier
 
-Cách đơn giản là chọn tên khác:
+The simplest approach is choosing a different name:
 
 ~~~text
 entity OrderRecord {
@@ -403,11 +403,11 @@ entity OrderRecord {
 }
 ~~~
 
-Cách này dễ đọc nhưng đôi khi làm thay đổi thuật ngữ nghiệp vụ. Nếu tên chính thức trong miền là Order, việc bắt người dùng gọi nó là OrderRecord có thể tạo ra sự khác biệt không cần thiết giữa mô hình và nghiệp vụ.
+This is easy to read, though it sometimes alters business terminology. If the official domain name is `Order`, forcing users to call it `OrderRecord` can create an unnecessary gap between the model and the business.
 
-### 6.2. Dùng tên có escape hoặc trích dẫn
+### 6.2. Using escaped or quoted names
 
-Một số DSL cho phép đặt tên đặc biệt trong dấu nháy hoặc ký hiệu escape:
+Some DSLs allow enclosing special names in quotes or escape markers:
 
 ~~~text
 entity `order` {
@@ -415,7 +415,7 @@ entity `order` {
 }
 ~~~
 
-Hoặc:
+Or:
 
 ~~~text
 entity "order" {
@@ -423,72 +423,72 @@ entity "order" {
 }
 ~~~
 
-Cú pháp minh họa này cho phép phân biệt một từ khóa với một định danh có cùng văn bản. Tuy nhiên, cần quy định rõ dấu nháy nào được hỗ trợ, cách escape ký tự nằm trong tên và cách hiển thị tên đó trong AST, thông báo lỗi hoặc mã được sinh ra.
+This illustrative syntax distinguishes a keyword from an identifier with the same text. However, you must clearly specify which quotes are supported, how to escape characters inside the name, and how the name is represented in the AST, error messages, or generated code.
 
-Dấu nháy cũng có thể mang ý nghĩa chuỗi literal. Vì vậy, không nên dùng cùng cú pháp cho tên định danh và giá trị chuỗi nếu không có cách phân biệt rõ ràng trong grammar.
+Quotes can also signify string literals. Therefore, do not use the exact same syntax for identifier names and string values unless the grammar provides an unambiguous way to tell them apart.
 
-### 6.3. Dùng contextual keyword
+### 6.3. Using contextual keywords
 
-Nếu một từ chỉ cần có ý nghĩa đặc biệt trong một vị trí, có thể dùng từ khóa theo ngữ cảnh để tránh cấm từ đó trong mọi nơi.
+If a word only needs special meaning in one position, a contextual keyword can avoid forbidding that word everywhere.
 
-Ví dụ, `where` chỉ được xem là từ khóa trong khai báo truy vấn, còn ở một vị trí tên trường hợp lệ nó có thể được dùng như định danh nếu grammar không gây mơ hồ.
+For example, `where` is only treated as a keyword in a query declaration, while in a valid field-name position it can be used as an identifier if the grammar causes no ambiguity.
 
-Cách này cần được cân nhắc cùng khả năng đọc và độ phức tạp của parser. Nếu quy tắc quá khó đoán, escape identifier có thể là giải pháp rõ ràng hơn.
+This approach must be weighed against readability and parser complexity. If the rules become too unpredictable, escaped identifiers may be a clearer solution.
 
-## 7. Thiết kế tập từ khóa cho DSL
+## 7. Designing a Keyword Set for a DSL
 
-Tập từ khóa cần phản ánh mô hình miền và công việc chính của ngôn ngữ. Không nên bắt đầu bằng cách thu thập thật nhiều từ tiếng Anh rồi biến chúng thành từ khóa.
+The keyword set should reflect the domain model and the main tasks of the language. Do not start by gathering lots of English words and turning them into keywords.
 
-### 7.1. Bắt đầu từ các cấu trúc cốt lõi
+### 7.1. Start from core constructs
 
-Xác định những cấu trúc người dùng cần biểu đạt thường xuyên:
+Identify the constructs users need to express frequently:
 
-- Khai báo khái niệm: entity, type, field.
-- Khai báo quan hệ: relation, has, belongsTo.
-- Truy vấn: select, from, where, groupBy.
-- Ràng buộc: require, unique, optional.
-- Điều khiển: if, else, for, while.
-- Quy trình: workflow, step, dependsOn.
-- Giá trị và trạng thái: true, false, null, enabled.
+- Concept declarations: `entity`, `type`, `field`.
+- Relation declarations: `relation`, `has`, `belongsTo`.
+- Queries: `select`, `from`, `where`, `groupBy`.
+- Constraints: `require`, `unique`, `optional`.
+- Control flow: `if`, `else`, `for`, `while`.
+- Workflows: `workflow`, `step`, `dependsOn`.
+- Values and states: `true`, `false`, `null`, `enabled`.
 
-Không phải DSL nào cũng cần tất cả các nhóm. Một DSL chỉ mô tả schema có thể không cần từ khóa điều khiển luồng; một DSL truy vấn có thể không cần workflow hay step.
+Not every DSL needs every group. A DSL solely describing schemas may not need control-flow keywords; a query DSL may not need `workflow` or `step`.
 
-### 7.2. Ưu tiên từ ngữ nhất quán
+### 7.2. Prefer consistent terminology
 
-Nếu dùng `entity` cho khái niệm miền, tránh dùng `object` cho cùng ý nghĩa ở một phần khác nếu không có khác biệt ngữ nghĩa. Tương tự, nếu dùng `field` để mô tả thuộc tính, hãy cân nhắc giữ cách gọi đó thay vì thay đổi giữa `field`, `property` và `attribute` mà không có lý do.
+If you use `entity` for a domain concept, avoid using `object` for the same meaning elsewhere unless there is a semantic difference. Likewise, if you use `field` to describe properties, consider sticking with it instead of alternating between `field`, `property`, and `attribute` without reason.
 
-Một bộ từ khóa nhất quán giúp:
+A consistent keyword set helps:
 
-- Người dùng dễ học và nhớ.
-- Tài liệu ít phải giải thích thuật ngữ trùng nghĩa.
-- Parser và công cụ hỗ trợ dễ duy trì.
-- Các phần mở rộng không tạo ra nhiều cách diễn đạt cùng một ý nghĩa.
+- Users learn and remember more easily.
+- Documentation avoids explaining synonymous terms.
+- Parsers and tooling stay easier to maintain.
+- Extensions avoid introducing multiple ways to express the same meaning.
 
-### 7.3. Hạn chế số lượng từ khóa
+### 7.3. Limit the number of keywords
 
-Mỗi từ khóa mới làm giảm không gian đặt tên và có thể tạo ra xung đột với cấu hình cũ. Chỉ nên thêm từ khóa khi nó giúp biểu đạt một cấu trúc hoặc ý nghĩa thực sự cần thiết.
+Every new keyword reduces the naming space and can conflict with legacy configurations. Add a keyword only when it expresses a truly necessary construct or semantic meaning.
 
-Nếu một khả năng có thể được biểu diễn rõ bằng tên hàm, tên kiểu hoặc thư viện, không nhất thiết phải đưa thêm từ khóa vào grammar.
+If a capability can be expressed clearly via a function name, type name, or library, there is no need to add another keyword to the grammar.
 
-Ví dụ, `sum` có thể là hàm dựng sẵn thay vì từ khóa. Khi đó, người thiết kế có thể mở rộng thư viện với `avg`, `min` và `max` mà không phải sửa grammar cho từng hàm.
+For example, `sum` can be a built-in function instead of a keyword. The designer can then extend the library with `avg`, `min`, and `max` without modifying the grammar for each function.
 
-### 7.4. Tránh từ khóa quá chung hoặc quá mơ hồ
+### 7.4. Avoid overly generic or vague keywords
 
-Các từ như `do`, `run`, `process` hoặc `handle` có thể có ý nghĩa rộng. Nếu dùng làm từ khóa, cần giải thích chính xác chúng thực hiện hoặc giới thiệu cấu trúc nào.
+Words like `do`, `run`, `process`, or `handle` can have broad meanings. If used as keywords, explain precisely what they execute or introduce.
 
-Tên từ khóa nên phản ánh vai trò trong DSL. Chẳng hạn, `dependsOn` mô tả quan hệ phụ thuộc rõ hơn `after` nếu ngôn ngữ cần biểu đạt đồ thị phụ thuộc thay vì chỉ thứ tự văn bản.
+Keyword names should reflect their role in the DSL. For instance, `dependsOn` describes a dependency relationship more clearly than `after` if the language models a dependency graph rather than mere textual order.
 
-### 7.5. Đặt từ khóa theo ngữ cảnh miền
+### 7.5. Choose keywords aligned with the domain context
 
-Từ khóa của DSL nên gần với ngôn ngữ chuyên môn của người dùng. Một DSL quản lý thư viện có thể dùng `borrow`, `return` và `reservation`; DSL phân tích dữ liệu có thể dùng `dataset`, `filter`, `groupBy` và `aggregate`.
+DSL keywords should stay close to the users' domain vocabulary. A library-management DSL might use `borrow`, `return`, and `reservation`; a data-analytics DSL might use `dataset`, `filter`, `groupBy`, and `aggregate`.
 
-Tuy vậy, không nên đưa thuật ngữ nghiệp vụ vào tập từ khóa chỉ vì chúng quan trọng. Tên như Book, Reader, Customer hay Product thường là định danh do mô hình cụ thể khai báo. Từ khóa nên dành cho cấu trúc chung của ngôn ngữ.
+Even so, do not place business-domain nouns into the keyword set just because they are important. Names like `Book`, `Reader`, `Customer`, or `Product` are usually identifiers declared by a specific model. Keywords should be reserved for general language constructs.
 
-## 8. Mở rộng từ khóa và tương thích phiên bản
+## 8. Extending Keywords and Version Compatibility
 
-Khi DSL phát triển, nhóm có thể cần bổ sung từ khóa. Đây là thay đổi có ảnh hưởng đến cú pháp và khả năng tương thích.
+As a DSL evolves, the team may need to add keywords. This is a change that affects syntax and compatibility.
 
-Giả sử phiên bản 1 cho phép định danh `group`. Ở phiên bản 2, nhóm muốn thêm từ khóa `group` để biểu thị phép nhóm dữ liệu. Cấu hình cũ có thể chứa:
+Suppose version 1 allows an identifier named `group`. In version 2, the team wants to add a `group` keyword to express data grouping. Legacy configurations might contain:
 
 ~~~text
 entity group {
@@ -496,50 +496,50 @@ entity group {
 }
 ~~~
 
-Nếu `group` trở thành từ khóa dành riêng, cấu hình cũ có thể không còn parse được. Vì vậy, cần có chính sách quản lý từ khóa.
+If `group` becomes a reserved keyword, legacy configurations may no longer parse. Therefore, a keyword management policy is needed.
 
-### 8.1. Một số chiến lược tương thích
+### 8.1. Compatibility strategies
 
-| Chiến lược | Cách làm | Ưu điểm | Đánh đổi |
+| Strategy | Approach | Advantages | Trade-offs |
 | --- | --- | --- | --- |
-| Từ khóa theo ngữ cảnh | Chỉ coi từ là từ khóa ở vị trí grammar cụ thể | Ít làm hỏng định danh cũ | Parser và grammar phức tạp hơn |
-| Escape identifier | Cho phép trích dẫn tên trùng từ khóa | Người dùng vẫn giữ tên miền chính xác | Cú pháp và quy tắc escape cần tài liệu |
-| Phiên bản grammar | Chọn tập từ khóa theo phiên bản tệp | Có thể giữ nguyên hành vi cũ | Phải duy trì nhiều phiên bản |
-| Alias hoặc tên thay thế | Cung cấp từ khóa mới nhưng vẫn hỗ trợ cách cũ | Chuyển đổi dần | Có thể kéo dài thời gian hỗ trợ |
-| Cảnh báo trước khi dành riêng | Đầu tiên cảnh báo, sau đó mới cấm trong phiên bản lớn | Người dùng có thời gian sửa | Cần quy trình phát hành và thông báo |
+| Contextual keyword | Treat the word as a keyword only in specific grammar positions | Minimizes breaking old identifiers | More complex parser and grammar |
+| Escape identifier | Allow quoting names that match keywords | Users keep exact domain names | Syntax and escape rules require documentation |
+| Grammar versioning | Select the keyword set by file version | Preserves old behavior exactly | Must maintain multiple versions |
+| Aliases or alternatives | Provide a new keyword while still supporting the old way | Gradual migration | May prolong support burden |
+| Warn before reserving | Warn first, then forbid in a major release | Gives users time to update | Requires release process and notices |
 
-Không có chiến lược duy nhất phù hợp cho mọi DSL. Với cấu hình được lưu lâu dài hoặc trao đổi giữa nhiều hệ thống, phiên bản hóa và công cụ di trú thường rất quan trọng.
+No single strategy fits all DSLs. For configurations stored long-term or exchanged across systems, versioning and migration tools are often critical.
 
-### 8.2. Không thay đổi ý nghĩa từ khóa âm thầm
+### 8.2. Do not silently change keyword meanings
 
-Nếu một từ khóa đang mang ý nghĩa A và phiên bản mới muốn dùng nó cho ý nghĩa B, thay đổi này có thể khiến cùng một cấu hình tạo ra hành vi khác nhau.
+If a keyword currently means A and a new version wants to use it for meaning B, this change can make the same configuration behave differently.
 
-Ví dụ, `optional` có thể ban đầu nghĩa là trường có thể vắng mặt, sau đó bị thay đổi thành “cho phép giá trị null”. Hai khái niệm này không luôn tương đương. Một trường không được cung cấp và một trường được cung cấp với giá trị null có thể có hành vi khác nhau.
+For example, `optional` might initially mean a field can be absent, and later be changed to "allows null". These two concepts are not always equivalent. An omitted field and a field supplied with `null` may have different behavior.
 
-Nếu cần đổi ngữ nghĩa, hãy cân nhắc từ khóa mới, phiên bản grammar mới hoặc quy tắc chuyển đổi tường minh.
+If semantics must change, consider a new keyword, a new grammar version, or explicit migration rules.
 
-### 8.3. Danh sách từ khóa được công bố
+### 8.3. Published keyword list
 
-Đặc tả DSL nên cung cấp danh sách từ khóa, mô tả ý nghĩa, phạm vi sử dụng và trạng thái phiên bản.
+The DSL specification should provide a list of keywords, describing their meaning, scope of use, and version status.
 
-Một bảng đơn giản:
+A simple table:
 
-| Từ khóa | Vai trò | Ngữ cảnh | Phiên bản |
+| Keyword | Role | Context | Version |
 | --- | --- | --- | --- |
-| `entity` | Bắt đầu khai báo thực thể | Cấp cao nhất | 1 |
-| `field` | Khai báo thuộc tính | Trong entity | 1 |
-| `relation` | Khai báo quan hệ | Cấp cao nhất | 1 |
-| `where` | Mở đầu điều kiện lọc | Trong query | 1 |
-| `groupBy` | Khai báo trường nhóm | Trong query | 1 |
-| `constraint` | Bắt đầu ràng buộc | Cấp cao nhất | 1 |
+| `entity` | Starts an entity declaration | Top level | 1 |
+| `field` | Declares a property | Inside `entity` | 1 |
+| `relation` | Declares a relation | Top level | 1 |
+| `where` | Introduces a filter condition | Inside `query` | 1 |
+| `groupBy` | Declares grouping fields | Inside `query` | 1 |
+| `constraint` | Starts a constraint | Top level | 1 |
 
-Danh sách này giúp người dùng biết tên nào được dành riêng, công cụ biên tập có thể tô màu đúng và nhóm phát triển có thể đánh giá tác động khi thêm từ khóa mới.
+This list helps users know which names are reserved, lets editors highlight accurately, and helps the development team assess impact when adding new keywords.
 
-## 9. Thông báo lỗi liên quan đến từ khóa
+## 9. Keyword-Related Error Messages
 
-Thông báo lỗi tốt giúp người dùng phân biệt lỗi từ khóa, lỗi cú pháp và lỗi định danh.
+Good error messages help users distinguish keyword errors, syntax errors, and identifier errors.
 
-Ví dụ, nếu DSL gặp từ khóa không được hỗ trợ:
+For example, if the DSL encounters an unsupported keyword:
 
 ~~~text
 entity Customer {
@@ -548,7 +548,7 @@ entity Customer {
 }
 ~~~
 
-Nếu `mandatory` chưa phải từ khóa hợp lệ trong vị trí đó, parser có thể báo:
+If `mandatory` is not a valid keyword in that position, the parser can report:
 
 ~~~text
 Syntax error at line 3, column 3:
@@ -556,7 +556,7 @@ Unexpected keyword 'mandatory'.
 Expected: 'field'.
 ~~~
 
-Nếu người dùng dùng từ khóa dành riêng làm tên:
+If a user uses a reserved keyword as a name:
 
 ~~~text
 entity where {
@@ -564,7 +564,7 @@ entity where {
 }
 ~~~
 
-Thông báo có thể là:
+The message can be:
 
 ~~~text
 Invalid identifier 'where':
@@ -572,25 +572,25 @@ the name is reserved by the DSL.
 Use a different name or quote the identifier.
 ~~~
 
-Thông báo nên chỉ ra:
+Messages should indicate:
 
-- Vị trí lỗi.
-- Token hoặc tên đã gặp.
-- Những token hoặc cấu trúc được mong đợi.
-- Lý do tên bị từ chối.
-- Cách sửa có thể áp dụng.
+- Error location.
+- Encountered token or name.
+- Expected tokens or constructs.
+- Reason the name was rejected.
+- Applicable fix.
 
-Không nên chỉ báo chung chung “Invalid syntax” nếu lexer hoặc parser có đủ thông tin để giải thích lỗi cụ thể.
+Do not simply emit a generic "Invalid syntax" if the lexer or parser has enough information to explain the specific error.
 
-## 10. Từ khóa trong công cụ biên tập và trải nghiệm người dùng
+## 10. Keywords in Editors and Developer Experience
 
-Tập từ khóa được thiết kế tốt còn giúp các công cụ hỗ trợ người viết DSL.
+A well-designed keyword set also helps tools support DSL authors.
 
 ### 10.1. Syntax highlighting
 
-Editor có thể tô màu từ khóa khác với định danh, literal và chuỗi. Điều này giúp người dùng nhận ra cấu trúc chương trình nhanh hơn.
+Editors can color keywords differently from identifiers, literals, and strings. This helps users recognize program structure faster.
 
-Ví dụ, trong đoạn:
+For example, in the snippet:
 
 ~~~text
 entity Customer {
@@ -599,36 +599,36 @@ entity Customer {
 }
 ~~~
 
-Editor có thể tô màu `entity` và `field` như từ khóa; Customer, name và active như định danh; String và Boolean theo kiểu dữ liệu; dấu ngoặc theo cấu trúc.
+The editor can highlight `entity` and `field` as keywords; `Customer`, `name`, and `active` as identifiers; `String` and `Boolean` as data types; and braces as structure.
 
-Màu sắc chỉ hỗ trợ đọc. Việc tô màu cần dựa trên parser hoặc lexer phù hợp, không nên chỉ dùng tìm kiếm chuỗi đơn giản vì từ khóa có thể xuất hiện trong comment hoặc chuỗi literal.
+Color only assists reading. Highlighting should rely on an appropriate parser or lexer, not simple string search, because keywords can appear inside comments or string literals.
 
 ### 10.2. Auto-completion
 
-Editor có thể gợi ý từ khóa hợp lệ dựa trên vị trí con trỏ. Sau `entity`, công cụ có thể gợi ý tên định danh; bên trong entity, sau `field` có thể gợi ý tên thuộc tính và kiểu.
+Editors can suggest valid keywords based on cursor position. After `entity`, the tool can suggest an identifier name; inside an entity, after `field`, it can suggest property names and types.
 
-Gợi ý theo ngữ cảnh giúp người dùng không phải ghi nhớ toàn bộ grammar. Để làm được điều này, công cụ cần hiểu trạng thái phân tích cú pháp hoặc sử dụng Language Server Protocol (LSP) nếu DSL có hệ sinh thái editor phù hợp.
+Context-aware suggestions prevent users from having to memorize the entire grammar. To achieve this, the tool needs to understand parse state or use the Language Server Protocol (LSP) if the DSL has a suitable editor ecosystem.
 
-### 10.3. Tài liệu và trợ giúp
+### 10.3. Documentation and hover help
 
-Mỗi từ khóa nên có mô tả ngắn, ví dụ hợp lệ, ngữ cảnh được phép và liên kết đến phần giải thích chi tiết. Khi người dùng đặt con trỏ lên từ khóa, editor có thể hiển thị tài liệu tương ứng.
+Each keyword should have a short description, valid examples, allowed context, and links to detailed explanations. When a user hovers over a keyword, the editor can display the corresponding documentation.
 
-Nếu một từ khóa đã bị đánh dấu deprecated, editor có thể hiển thị cảnh báo và gợi ý từ khóa thay thế.
+If a keyword has been marked deprecated, the editor can display a warning and suggest a replacement keyword.
 
-## 11. Ví dụ tổng hợp: thiết kế từ khóa cho DSL mô hình miền
+## 11. Comprehensive Example: Designing Keywords for a Domain-Modeling DSL
 
-Giả sử xây dựng DSL để mô tả thực thể, thuộc tính, quan hệ và ràng buộc. Một tập từ khóa ban đầu có thể gồm:
+Suppose we are building a DSL to describe entities, fields, relations, and constraints. An initial keyword set might include:
 
-| Nhóm | Từ khóa đề xuất | Mục đích |
+| Group | Proposed keywords | Purpose |
 | --- | --- | --- |
-| Khai báo | `entity`, `field` | Mô tả thực thể và thuộc tính |
-| Quan hệ | `relation`, `from`, `to` | Liên kết các thực thể |
-| Ràng buộc | `constraint`, `require`, `unique` | Mô tả điều kiện hợp lệ |
-| Truy vấn | `query`, `where`, `select` | Chọn và lọc dữ liệu |
-| Logic | `and`, `or`, `not` | Kết hợp điều kiện |
-| Literal | `true`, `false`, `null` | Biểu diễn giá trị đặc biệt |
+| Declaration | `entity`, `field` | Describe entities and properties |
+| Relation | `relation`, `from`, `to` | Link entities |
+| Constraint | `constraint`, `require`, `unique` | Describe validity conditions |
+| Query | `query`, `where`, `select` | Select and filter data |
+| Logic | `and`, `or`, `not` | Combine conditions |
+| Literal | `true`, `false`, `null` | Represent special values |
 
-Một mô hình ví dụ:
+An example model:
 
 ~~~text
 entity Customer {
@@ -652,43 +652,42 @@ constraint ActiveCustomerRequired {
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- `entity` mở đầu khai báo thực thể.
-- `field` khai báo thuộc tính.
-- `relation` mở đầu quan hệ.
-- `from` và `to` xác định hai đầu quan hệ.
-- `constraint` mở đầu ràng buộc.
-- `require` giới thiệu điều kiện phải thỏa mãn.
-- `true` là literal boolean.
+- `entity` opens an entity declaration.
+- `field` declares a property.
+- `relation` opens a relation.
+- `from` and `to` specify the two ends of the relation.
+- `constraint` opens a constraint.
+- `require` introduces a condition that must be satisfied.
+- `true` is a boolean literal.
 
-Các tên Customer, Order, places, id, name, active và status là định danh được khai báo. Integer, String và Boolean có thể là tên kiểu dựng sẵn. Nếu DSL muốn coi các kiểu dựng sẵn là từ khóa, cần ghi rõ trong đặc tả; cũng có thể xử lý chúng như các tên trong registry kiểu.
+The names `Customer`, `Order`, `places`, `id`, `name`, `active`, and `status` are declared identifiers. `Integer`, `String`, and `Boolean` may be built-in type names. If the DSL treats built-in types as keywords, state so in the specification; alternatively, they can be handled as names in a type registry.
 
-Từ khóa được chọn phản ánh cấu trúc chính của miền. Khi cần mở rộng, nhóm có thể bổ sung cú pháp cho enum, kế thừa, thuộc tính tùy chọn hoặc truy vấn, nhưng cần đánh giá xung đột với định danh đã tồn tại và tương thích phiên bản.
+The chosen keywords reflect the core constructs of the domain. When expansion is needed, the team can add syntax for enums, inheritance, optional properties, or queries, while evaluating conflicts with existing identifiers and version compatibility.
 
-## 12. Những lỗi thường gặp khi thiết kế từ khóa
+## 12. Common Mistakes When Designing Keywords
 
-**Dành riêng quá nhiều từ.** Việc biến mọi tên hàm, kiểu dữ liệu và thuật ngữ nghiệp vụ thành từ khóa làm giảm không gian đặt tên. Hãy dành từ khóa cho cấu trúc hoặc ngữ nghĩa cú pháp thật sự cần thiết.
+**Reserving too many words.** Turning every function name, data type, and business term into a keyword shrinks the naming space. Reserve keywords only for constructs or syntactic semantics that genuinely need them.
 
-**Không phân biệt từ khóa với định danh.** Khi tài liệu gọi mọi từ quan trọng là từ khóa, người dùng không biết tên nào có thể đổi hoặc mở rộng. Hãy công bố rõ danh sách từ khóa và các tên dựng sẵn.
+**Failing to distinguish keywords from identifiers.** When documentation calls every important word a keyword, users do not know which names can be changed or extended. Publish a clear list of keywords and built-in names.
 
-**Đặt tên không nhất quán.** Dùng nhiều từ gần nghĩa cho cùng một cấu trúc làm grammar khó học. Chọn một thuật ngữ chính và dùng nhất quán.
+**Inconsistent naming.** Using multiple near-synonyms for the same construct makes the grammar harder to learn. Pick one primary term and use it consistently.
 
-**Không xác định chữ hoa, chữ thường.** Người dùng có thể viết `Entity` ở một tệp và `entity` ở tệp khác rồi nhận kết quả khác nhau. Đặc tả phải quy định rõ chính sách so sánh.
+**Not defining case sensitivity.** Users might write `Entity` in one file and `entity` in another and get different results. The specification must explicitly define the comparison policy.
 
-**Không có cách escape từ khóa.** Một tên miền hợp lệ có thể trùng từ khóa. Nếu DSL dành riêng tên rộng rãi, hãy cung cấp cách đặt tên thay thế rõ ràng.
+**No way to escape keywords.** A valid domain name might collide with a keyword. If the DSL reserves names broadly, provide a clear alternative naming syntax.
 
-**Thêm từ khóa mà không xét tương thích.** Tên định danh cũ có thể trở thành từ khóa mới và khiến cấu hình không còn hợp lệ. Cần đánh giá dữ liệu đã lưu và có lộ trình chuyển đổi.
+**Adding keywords without considering compatibility.** Old identifier names can become new keywords and render legacy configurations invalid. Assess stored data and provide a migration path.
 
-**Dựa vào syntax highlighting để xác định cú pháp.** Editor tô màu không phải bằng chứng câu lệnh hợp lệ. Lexer và parser mới quyết định token và cấu trúc theo đặc tả.
+**Relying on syntax highlighting to determine syntax.** Editor coloring is not proof that a statement is valid. The lexer and parser determine tokens and structure according to the specification.
 
-**Để từ khóa có ý nghĩa không rõ.** Từ như `run` hoặc `process` cần được định nghĩa chính xác về đầu vào, kết quả, lỗi và tác động phụ. Nếu không, người dùng khó dự đoán hành vi.
+**Leaving keyword meanings vague.** Words like `run` or `process` must be precisely defined regarding inputs, outputs, errors, and side effects. Otherwise, users cannot easily predict behavior.
 
-## 13. Kết luận
+## 13. Conclusion
 
-Từ khóa là những từ hoặc ký hiệu được DSL dành cho các vai trò cú pháp hay ngữ nghĩa đã định nghĩa. Chúng giúp nhận diện cấu trúc, thao tác và quy tắc của miền, đồng thời hỗ trợ lexer, parser và công cụ biên tập. Cần phân biệt từ khóa với định danh, tên hàm dựng sẵn và literal để người dùng hiểu rõ quy tắc đặt tên.
+Keywords are words or symbols reserved by a DSL for defined syntactic or semantic roles. They help recognize constructs, operations, and domain rules while supporting the lexer, parser, and editor tooling. Keywords must be distinguished from identifiers, built-in function names, and literals so users clearly understand naming rules.
 
-Khi thiết kế từ khóa, hãy bắt đầu từ những cấu trúc cốt lõi của DSL, chọn thuật ngữ nhất quán, hạn chế số lượng từ khóa và quy định rõ cách phân biệt hoa thường, escape định danh, phạm vi ngữ cảnh và phiên bản. Khi bổ sung từ khóa, cần xem xét khả năng xung đột với tên đã tồn tại và cung cấp thông báo lỗi, tài liệu cũng như công cụ chuyển đổi phù hợp.
+When designing keywords, start from the DSL's core constructs, choose consistent terminology, keep the keyword count small, and explicitly define case sensitivity, identifier escaping, contextual scope, and versioning. When adding keywords, review potential conflicts with existing names and provide appropriate error messages, documentation, and migration tools.
 
-Một tập từ khóa tốt không cần thật lớn. Nó cần đủ để người dùng diễn đạt rõ công việc của miền, đủ ổn định để cấu hình có thể được duy trì qua nhiều phiên bản và đủ nhất quán để parser cũng như người đọc hiểu cùng một ý nghĩa.
-
+A good keyword set does not need to be large. It needs to be expressive enough for users to state domain tasks clearly, stable enough for configurations to be maintained across versions, and consistent enough for both the parser and human readers to arrive at the same meaning.

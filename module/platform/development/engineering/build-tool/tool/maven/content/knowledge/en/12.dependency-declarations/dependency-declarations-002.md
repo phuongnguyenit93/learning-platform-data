@@ -1,16 +1,16 @@
-# Phụ thuộc trực tiếp, bắc cầu và đồ thị Maven xây dựng
+# Direct Dependencies, Transitive Dependencies, and the Graph Maven Builds
 
-Một ứng dụng Java hiếm khi chỉ dùng các thư viện được liệt kê trực tiếp trong tệp `pom.xml`. Thư viện A có thể cần thư viện B; B lại cần C. Apache Maven đọc thông tin phụ thuộc của các artifact và tính ra **đồ thị phụ thuộc** (*dependency graph*) mà dự án thực sự dùng. Hiểu đồ thị này giúp giải thích vì sao một JAR xuất hiện trong classpath, vì sao Maven chọn phiên bản khác với dự đoán và vì sao build bị lỗi khi nâng cấp một dependency tưởng như không liên quan.
+A Java application rarely uses only the libraries listed directly in its `pom.xml` file. Library A may need library B; B in turn needs C. Apache Maven reads the dependency information of artifacts and computes the **dependency graph** that the project actually uses. Understanding this graph helps explain why a JAR appears on the classpath, why Maven picks a different version than expected, and why a build breaks when upgrading a seemingly unrelated dependency.
 
-Bài này phân biệt **phụ thuộc trực tiếp** (*direct dependency*) với **phụ thuộc bắc cầu** (*transitive dependency*), mô tả cách Maven thu thập, chọn lọc và hòa giải đồ thị, rồi thực hành với ví dụ Java 17 gồm ba module. Các vấn đề như `scope`, `optional`, `exclusions`, `dependencyManagement` và `dependency:tree` được giải thích trong phạm vi chúng ảnh hưởng tới đồ thị.
+This lesson distinguishes **direct dependencies** from **transitive dependencies**, describes how Maven collects, filters, and mediates the graph, and then walks through a practical Java 17 three-module example. Topics such as `scope`, `optional`, `exclusions`, `dependencyManagement`, and `dependency:tree` are explained insofar as they affect the graph.
 
-> Quy tắc nhớ nhanh: dependency được khai báo trong `<dependencies>` của POM hiện tại là trực tiếp; dependency đi vào qua POM của một dependency khác là bắc cầu. **Đồ thị được Maven sử dụng không nhất thiết giữ nguyên mọi nhánh và mọi phiên bản từng xuất hiện trong các POM nguồn.** Maven còn xét scope, tùy chọn optional, exclusions, quản lý phiên bản và hòa giải xung đột.
+> Quick rule of thumb: a dependency declared in `<dependencies>` of the current POM is direct; a dependency brought in through another dependency's POM is transitive. **The graph Maven uses does not necessarily keep every branch and every version that appeared in the source POMs.** Maven also considers scope, `optional`, exclusions, dependency management, and conflict mediation.
 
-## 1. Dependency Maven là gì?
+## 1. What Is a Maven Dependency?
 
-Trong Maven, phần lớn dependency được mô tả bằng tọa độ artifact, thường có ba thành phần chính `groupId:artifactId:version`. Khi cần còn có `type`, `classifier` và `scope`.
+In Maven, most dependencies are described by artifact coordinates, typically with the three main components `groupId:artifactId:version`. When needed, `type`, `classifier`, and `scope` are also included.
 
-Ví dụ một thư viện Java được dùng ở thời điểm biên dịch:
+Example of a Java library used at compile time:
 
 ```xml
 <dependencies>
@@ -23,28 +23,28 @@ Ví dụ một thư viện Java được dùng ở thời điểm biên dịch:
 </dependencies>
 ```
 
-Đây chỉ là **đoạn XML trong `<project>`**, chưa phải POM độc lập. `org.example:text-utils:2.4.0` là tọa độ minh họa, không khẳng định có artifact thật tại Maven Central.
+This is only an **XML snippet inside `<project>`**, not a standalone POM. `org.example:text-utils:2.4.0` is an illustrative coordinate and does not assert that a real artifact exists on Maven Central.
 
-Các thành phần quan trọng:
+Key elements:
 
-| Trường | Vai trò | Điểm cần nhớ |
+| Field | Role | Key Points to Remember |
 | --- | --- | --- |
-| `groupId` | Nhóm định danh. | Thường theo namespace tổ chức. |
-| `artifactId` | Tên artifact trong nhóm. | Dùng cùng groupId và version để xác định artifact. |
-| `version` | Phiên bản mong muốn hoặc được quản lý. | Có thể bị quy tắc quản lý/hòa giải ảnh hưởng đối với phụ thuộc bắc cầu. |
-| `type` | Kiểu artifact, thường mặc định `jar`. | Không phải dependency nào cũng là JAR. |
-| `classifier` | Biến thể artifact khi được công bố. | Ví dụ artifact nguồn hoặc bản chuyên biệt. |
-| `scope` | Phạm vi phụ thuộc khi compile, test, runtime và truyền qua các nhánh. | `compile` là scope mặc định nếu bỏ qua. |
-| `optional` | Đánh dấu dependency không tự truyền tiếp tới người tiêu thụ artifact này. | Có tác dụng đối với dự án phụ thuộc vào thư viện đó. |
-| `exclusions` | Ngăn một artifact đi qua nhánh dependency đã chỉ định. | Không tự loại bỏ artifact ở các nhánh khác. |
+| `groupId` | Group identifier. | Usually follows the organization namespace. |
+| `artifactId` | Artifact name within the group. | Used with `groupId` and `version` to identify the artifact. |
+| `version` | Desired or managed version. | May be affected by management/mediation rules for transitive dependencies. |
+| `type` | Artifact type, normally defaulting to `jar`. | Not every dependency is a JAR. |
+| `classifier` | Artifact variant when published. | For example, a sources artifact or a specialized build. |
+| `scope` | Dependency scope for compile, test, runtime, and propagation across branches. | `compile` is the default scope if omitted. |
+| `optional` | Marks a dependency not to be propagated automatically to consumers of this artifact. | Takes effect for projects depending on that library. |
+| `exclusions` | Prevents an artifact from passing through the specified dependency branch. | Does not automatically remove the artifact from other branches. |
 
-Maven không chỉ cần file JAR: để biết một thư viện phụ thuộc vào những gì, nó còn sử dụng **POM metadata** của artifact được giải quyết từ reactor/local repository/remote repository phù hợp. Vì vậy một JAR tồn tại trên ổ đĩa không có nghĩa Maven đã có thông tin dependency đúng nếu POM liên quan bị thiếu hoặc sai.
+Maven needs more than just the JAR file: to know what a library depends on, it also uses the artifact's **POM metadata** resolved from the reactor, local repository, or appropriate remote repository. Therefore, having a JAR on disk does not mean Maven has accurate dependency information if the associated POM is missing or incorrect.
 
-## 2. Phụ thuộc trực tiếp là gì?
+## 2. What Is a Direct Dependency?
 
-**Phụ thuộc trực tiếp** là artifact được dự án hiện tại liệt kê trong `<dependencies>` của mô hình POM có hiệu lực. Phụ thuộc cũng có thể được **kế thừa** từ `<dependencies>` của parent; khi đó nó nằm ở cấp trực tiếp của mô hình con dù dòng khai báo đến từ parent.
+A **direct dependency** is an artifact listed by the current project in `<dependencies>` of its effective POM model. A dependency can also be **inherited** from a parent's `<dependencies>`; in that case it sits at the direct level of the child model even though the declaration line comes from the parent.
 
-Giả sử dự án `shop-app` có:
+Suppose the `shop-app` project has:
 
 ```xml
 <dependencies>
@@ -56,112 +56,112 @@ Giả sử dự án `shop-app` có:
 </dependencies>
 ```
 
-Với dự án này, `order-service` là dependency trực tiếp. Maven có thể đưa artifact tương ứng lên classpath theo scope và lifecycle đang sử dụng.
+For this project, `order-service` is a direct dependency. Maven can place the corresponding artifact on the classpath according to the scope and lifecycle being executed.
 
-Điều này **không đồng nghĩa mã nguồn nhất thiết dùng lớp Java của mọi dependency trực tiếp**. Một dependency có thể chỉ cần lúc runtime; một khai báo cũ có thể không còn được sử dụng. Muốn biết lớp nào được dùng và dependency nào dư thừa, cần phân tích bytecode hoặc mã nguồn bằng công cụ phù hợp, thay vì nhìn riêng danh sách POM.
+This **does not mean the source code necessarily uses Java classes from every direct dependency**. A dependency might only be needed at runtime; an old declaration might no longer be used. To know which classes are used and which dependencies are redundant, you must analyze bytecode or source code with an appropriate tool rather than looking solely at the POM list.
 
-**Thực hành tốt:** nếu mã nguồn của một module trực tiếp `import` và sử dụng API của thư viện C, nên khai báo C là dependency trực tiếp, thay vì chỉ dựa vào việc thư viện B tình cờ mang C vào bằng phụ thuộc bắc cầu.
+**Best practice:** if a module's source code directly `import`s and uses APIs from library C, you should declare C as a direct dependency rather than relying on library B happening to bring C in as a transitive dependency.
 
-## 3. Phụ thuộc bắc cầu là gì?
+## 3. What Is a Transitive Dependency?
 
-**Phụ thuộc bắc cầu** là dependency được Maven tìm thấy khi lần theo dependency của một artifact đã được dự án sử dụng.
+A **transitive dependency** is a dependency Maven discovers when following the dependencies of an artifact already used by the project.
 
 ```text
 shop-app
     |
-    +-- order-service              (trực tiếp)
+    +-- order-service              (direct)
             |
-            +-- domain-model       (bắc cầu, cấp 2)
+            +-- domain-model       (transitive, level 2)
                     |
-                    +-- value-codec (bắc cầu, cấp 3)
+                    +-- value-codec (transitive, level 3)
 ```
 
-Nếu `shop-app` khai báo `order-service`, còn POM của `order-service` khai báo `domain-model`, Maven có thể đưa `domain-model` vào tập dependencies của `shop-app` mà không cần dòng khai báo thứ hai. Tương tự, `value-codec` có thể xuất hiện qua `domain-model`.
+If `shop-app` declares `order-service`, and `order-service`'s POM declares `domain-model`, Maven can bring `domain-model` into `shop-app`'s dependency set without needing a second declaration line. Similarly, `value-codec` can appear through `domain-model`.
 
-Một **cạnh** trong đồ thị biểu thị “artifact bên trái có dependency đến artifact bên phải”. Đồ thị có thể có nhiều đường dẫn tới cùng một artifact. Khi trình bày dạng **cây**, một nút có thể được lặp hoặc bị ẩn khi phiên bản khác bị loại; biểu diễn cây là một cách nhìn của đồ thị, không có nghĩa đồ thị thật luôn là một cây không có nhánh hội tụ.
+An **edge** in the graph represents "the artifact on the left has a dependency on the artifact on the right." The graph may have multiple paths to the same artifact. When displayed as a **tree**, a node may be repeated or hidden when another version is omitted; a tree display is one view of the graph, not proof that the true graph is always a tree with no converging branches.
 
-Các khái niệm:
+Key concepts:
 
-- **Root:** dự án đang phân tích, ví dụ `shop-app`.
-- **Node:** artifact hoặc project với tọa độ, scope và metadata liên quan.
-- **Edge:** một khai báo phụ thuộc.
-- **Depth (độ sâu):** số cạnh từ dự án gốc đến dependency theo một đường đi.
-- **Direct dependency:** thường ở độ sâu 1.
-- **Transitive dependency:** được tìm thấy qua đường đi từ độ sâu 2 trở lên.
-- **Resolved dependency graph:** đồ thị sau khi Maven áp dụng các quy tắc giải quyết, phạm vi và xung đột.
+- **Root:** the project being analyzed, e.g., `shop-app`.
+- **Node:** an artifact or project with coordinates, scope, and associated metadata.
+- **Edge:** a dependency declaration.
+- **Depth:** the number of edges from the root project to the dependency along a path.
+- **Direct dependency:** normally at depth 1.
+- **Transitive dependency:** discovered via a path of depth 2 or greater.
+- **Resolved dependency graph:** the graph after Maven applies resolution, scope, and conflict rules.
 
-Maven không có giới hạn số “tầng” bắc cầu cố định; nhưng nếu metadata tạo vòng phụ thuộc không hợp lệ, việc giải quyết có thể thất bại. Dependency graph là công cụ để tìm quan hệ giữa các artifact, không phải “bản đồ import từng lớp Java”.
+Maven has no fixed limit on transitive "levels"; however, if metadata creates an invalid dependency cycle, resolution may fail. The dependency graph is a tool for tracing relationships between artifacts, not a "per-Java-class import map."
 
-## 4. Maven hình thành đồ thị phụ thuộc như thế nào?
+## 4. How Does Maven Build the Dependency Graph?
 
-Ở mức khái niệm, quá trình giải quyết dependencies của một project có thể hiểu như sau:
+Conceptually, a project's dependency resolution process can be understood as follows:
 
 ```text
-                  POM hiện tại
-                      |
-                      v
-          Xây dựng effective POM
-           parent + profiles + ...
-                      |
-                      v
-         Lấy các dependencies gốc
-          và dependencyManagement
-                      |
-                      v
-           Giải quyết artifact/POM
-           của các dependency gốc
-                      |
-                      v
-          Lần theo dependency metadata
-          để thu thập những nút bắc cầu
-                      |
-                      v
-        Áp dụng scopes, optional, exclusions
-             và quản lý phiên bản
-                      |
-                      v
-          Hòa giải phiên bản cạnh tranh
-          và hoàn thiện đồ thị được dùng
-                      |
-                      v
-          Lập classpath theo từng mục tiêu
+                  Current POM
+                       |
+                       v
+           Build effective POM
+            parent + profiles + ...
+                       |
+                       v
+          Collect root dependencies
+           and dependencyManagement
+                       |
+                       v
+           Resolve artifacts/POMs
+            of root dependencies
+                       |
+                       v
+          Follow dependency metadata
+           to collect transitive nodes
+                       |
+                       v
+        Apply scopes, optional, exclusions
+             and version management
+                       |
+                       v
+          Mediate competing versions
+          and finalize the used graph
+                       |
+                       v
+          Build classpath per target
           compile / test / runtime / plugin
 ```
 
-Sơ đồ này là **mô hình giải thích**, không phải lời khẳng định về thứ tự từng phương thức nội bộ của Maven Resolver. Trong thực tế, các bước thu thập, biến đổi, hòa giải và chọn scope có quan hệ với nhau và có thể được thực hiện qua nhiều giai đoạn.
+This diagram is an **explanatory model**, not a claim about the internal method ordering inside Maven Resolver. In practice, collection, transformation, mediation, and scope selection are interrelated and may occur across multiple phases.
 
-Những đầu vào tác động mạnh tới kết quả:
+Inputs that strongly influence the result:
 
-1. **Effective POM:** dependencies khai báo trực tiếp và kế thừa từ parent, các profile đang kích hoạt, thông tin `dependencyManagement`.
-2. **POM của thư viện được tải:** mỗi artifact có thể có parent, dependencies, optional, exclusions và dependency management của chính nó.
-3. **Repository settings:** mirror, local cache, repository truy cập được, quyền và trạng thái mạng.
-4. **Scope/type/classifier:** cùng một artifactId có thể có loại hoặc biến thể khác nhau và không phải scope nào cũng được truyền bắc cầu.
-5. **Quy tắc chọn phiên bản:** khi có nhiều đường dẫn tới cùng artifact với các phiên bản cạnh tranh, Maven phải chọn một phiên bản được dùng.
-6. **Lệnh Maven/goal:** classpath cần cho compile, test và runtime không hoàn toàn giống nhau.
+1. **Effective POM:** directly declared and parent-inherited dependencies, active profiles, and `dependencyManagement` information.
+2. **POMs of downloaded libraries:** each artifact can have its own parent, dependencies, `optional`, exclusions, and dependency management.
+3. **Repository settings:** mirrors, local cache, accessible repositories, permissions, and network state.
+4. **Scope/type/classifier:** the same `artifactId` can have different types or variants, and not every scope propagates transitively.
+5. **Version selection rules:** when multiple paths lead to the same artifact with competing versions, Maven must select one version to use.
+6. **Maven command/goal:** the classpaths needed for compile, test, and runtime are not completely identical.
 
-Vì thế, nhìn một POM con **chưa đủ để liệt kê toàn bộ JAR cuối cùng**. Hãy chạy `mvn dependency:tree` trong đúng module và đúng profile của build thật để thấy kết quả Maven đã giải quyết.
+Therefore, looking at a child POM **is not enough to list all final JARs**. Run `mvn dependency:tree` in the right module and with the right profile of the real build to see what Maven has resolved.
 
-## 5. Ví dụ đầy đủ: ba module Java 17 và một nhánh bắc cầu
+## 5. Complete Example: Three Java 17 Modules and a Transitive Branch
 
-Dự án mẫu có ba module:
+The sample project has three modules:
 
-- `api-contract`: định nghĩa cách tạo thông điệp.
-- `business-service`: dùng `api-contract` để triển khai dịch vụ.
-- `cli-app`: gọi `business-service`.
+- `api-contract`: defines how to format a greeting message.
+- `business-service`: uses `api-contract` to implement the service.
+- `cli-app`: calls `business-service`.
 
-**Quan hệ dependency:**
+**Dependency relationships:**
 
 ```text
 cli-app
     |
-    +-- business-service      (trực tiếp với cli-app)
+    +-- business-service      (direct for cli-app)
              |
-             +-- api-contract (bắc cầu với cli-app)
+             +-- api-contract (transitive for cli-app)
 ```
 
-Từ góc nhìn `business-service`, `api-contract` lại là dependency **trực tiếp**. Tính trực tiếp/bắc cầu **luôn phụ thuộc dự án gốc đang được xét**.
+From `business-service`'s perspective, `api-contract` is a **direct** dependency. Directness/transitivity **always depends on the root project being examined**.
 
-### 5.1. Cây thư mục
+### 5.1. Directory Tree
 
 ```text
 dependency-graph-demo/
@@ -177,7 +177,7 @@ dependency-graph-demo/
     └── src/main/java/io/example/app/App.java
 ```
 
-Bốn tệp `pom.xml` hợp thành một Maven reactor có parent và ba module. Các tệp Java dưới `src/main/java` tương ứng đúng với package.
+The four `pom.xml` files form a Maven reactor with a parent and three modules. The Java files under `src/main/java` match their packages accurately.
 
 ### 5.2. Parent POM: `dependency-graph-demo/pom.xml`
 
@@ -224,9 +224,9 @@ Bốn tệp `pom.xml` hợp thành một Maven reactor có parent và ba module.
 </project>
 ```
 
-Ở đây `packaging=pom` phù hợp với parent/aggregator. `<modules>` quyết định những module nào được Maven reactor thu thập khi chạy từ root, còn `<parent>` trong mỗi module sẽ quyết định quan hệ kế thừa. Đó là **hai cơ chế khác nhau**.
+Here `packaging=pom` fits a parent/aggregator. `<modules>` decides which modules are collected by the Maven reactor when invoked from the root, whereas `<parent>` in each module determines the inheritance relationship. Those are **two different mechanisms**.
 
-Parent không khai báo dependency trực tiếp giữa các module, vì không phải mọi module đều dùng mọi thư viện khác. Quan hệ trực tiếp sẽ được đặt trong POM của module thực sự sử dụng.
+The parent does not declare direct dependencies between modules, because not every module uses every other library. Direct relationships are placed in the POM of the module that actually uses them.
 
 ### 5.3. Module C: `api-contract/pom.xml`
 
@@ -249,9 +249,9 @@ Parent không khai báo dependency trực tiếp giữa các module, vì không 
 </project>
 ```
 
-`api-contract` không khai báo dependency bên ngoài. Đây là nút cuối của đường dẫn phụ thuộc trong ví dụ.
+`api-contract` declares no external dependencies. It is the leaf node of the dependency path in this example.
 
-Tệp `api-contract/src/main/java/io/example/contract/GreetingContract.java`:
+File `api-contract/src/main/java/io/example/contract/GreetingContract.java`:
 
 ```java
 package io.example.contract;
@@ -266,7 +266,7 @@ public final class GreetingContract {
 }
 ```
 
-Lớp này không phụ thuộc thư viện ngoài JDK.
+This class does not depend on any library outside the JDK.
 
 ### 5.4. Module B: `business-service/pom.xml`
 
@@ -274,7 +274,8 @@ Lớp này không phụ thuộc thư viện ngoài JDK.
 <?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-         xsi:schemaLocation="http://maven.apache.org/xsd/maven-4.0.0.xsd">
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0
+                             https://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
     <parent>
@@ -296,9 +297,9 @@ Lớp này không phụ thuộc thư viện ngoài JDK.
 </project>
 ```
 
-`api-contract` là **trực tiếp** đối với `business-service`. Không khai báo `scope` nghĩa là `compile` theo mặc định.
+`api-contract` is **direct** for `business-service`. Omitting `scope` means `compile` by default.
 
-Tệp `business-service/src/main/java/io/example/service/BusinessService.java`:
+File `business-service/src/main/java/io/example/service/BusinessService.java`:
 
 ```java
 package io.example.service;
@@ -315,7 +316,7 @@ public final class BusinessService {
 }
 ```
 
-Dòng `import io.example.contract.GreetingContract;` thể hiện đúng việc module này dùng mã trong `api-contract`. Nó cần dependency trực tiếp để biên dịch.
+The line `import io.example.contract.GreetingContract;` shows that this module uses code in `api-contract`. It needs the direct dependency to compile.
 
 ### 5.5. Module A: `cli-app/pom.xml`
 
@@ -346,9 +347,9 @@ Dòng `import io.example.contract.GreetingContract;` thể hiện đúng việc 
 </project>
 ```
 
-POM này **không khai báo `api-contract`**. Nhưng metadata của `business-service` có dependency đến `api-contract`, vì vậy Maven có thể đưa `api-contract` vào đồ thị **bắc cầu** của `cli-app`.
+This POM **does not declare `api-contract`**. However, `business-service`'s metadata has a dependency on `api-contract`, so Maven can place `api-contract` into the **transitive** graph of `cli-app`.
 
-Tệp `cli-app/src/main/java/io/example/app/App.java`:
+File `cli-app/src/main/java/io/example/app/App.java`:
 
 ```java
 package io.example.app;
@@ -365,18 +366,18 @@ public final class App {
 }
 ```
 
-`App` trực tiếp dùng `BusinessService`; không có `import` tới `GreetingContract`. Nhưng khi chạy, `BusinessService` cần lớp từ `api-contract`, nên dependency bắc cầu đó vẫn cần nằm trong classpath runtime.
+`App` directly uses `BusinessService`; there is no `import` of `GreetingContract`. However, at runtime, `BusinessService` needs classes from `api-contract`, so that transitive dependency still needs to be on the runtime classpath.
 
-### 5.6. Biên dịch và chạy
+### 5.6. Compiling and Running
 
-Yêu cầu: JDK 17 trở lên, Maven tương thích và quyền tải các plugin Maven khi local cache chưa có. Đứng ở thư mục `dependency-graph-demo`:
+Requirements: JDK 17 or newer, compatible Maven, and permission to download Maven plugins if not already in the local cache. From the `dependency-graph-demo` directory:
 
 ```bash
 mvn -version
 mvn -B -ntp clean package
 ```
 
-Từ cùng thư mục root, chạy bằng classpath chứa cả ba module:
+From the same root directory, run with a classpath containing all three modules:
 
 Linux/macOS:
 
@@ -390,41 +391,41 @@ Windows PowerShell:
 java -cp "cli-app\target\classes;business-service\target\classes;api-contract\target\classes" io.example.app.App
 ```
 
-**Stdout của chương trình Java**, khi chạy với các file trên, là chính xác:
+The **stdout of the Java program**, when run with the files above, is exactly:
 
 ```text
 Hello, Maven!
 ```
 
-Dấu phân tách classpath là `:` trên Linux/macOS và `;` trên Windows. Lệnh trên dùng thư mục `target/classes` cho dễ quan sát; khi chạy ứng dụng thực tế, classpath cần chứa artifact và dependency runtime phù hợp. Maven đóng gói JAR mặc định **không tự tạo fat/uber JAR** chứa mọi dependency.
+The classpath separator is `:` on Linux/macOS and `;` on Windows. The command above uses `target/classes` directories for easy observation; when running a real application, the classpath needs to contain the artifacts and appropriate runtime dependencies. Maven's default JAR packaging **does not automatically create a fat/uber JAR** containing all dependencies.
 
-Nếu loại `api-contract` khỏi classpath thủ công nhưng vẫn gọi `BusinessService.greet`, chương trình có thể gặp `NoClassDefFoundError` hoặc lỗi nạp lớp liên quan. Đó là biểu hiện của một dependency runtime cần thiết bị thiếu.
+If you remove `api-contract` from the manual classpath while still calling `BusinessService.greet`, the program may encounter `NoClassDefFoundError` or a related class-loading error. That is the symptom of a missing required runtime dependency.
 
-### 5.7. Vì sao ví dụ có thể build dù POM của app không nhắc `api-contract`?
+### 5.7. Why Can the Example Build Even Though the App POM Does Not Mention `api-contract`?
 
-Maven thấy `cli-app -> business-service -> api-contract`. Do hai cạnh là `compile` scope mặc định, `api-contract` được truyền đến compile và runtime classpath của `cli-app`.
+Maven sees `cli-app -> business-service -> api-contract`. Because both edges use the default `compile` scope, `api-contract` is propagated to `cli-app`'s compile and runtime classpaths.
 
-Tuy nhiên, nếu `App.java` bắt đầu **import trực tiếp `io.example.contract.GreetingContract`**, nên thêm `api-contract` vào `<dependencies>` của `cli-app`. Lý do: mã nguồn app lúc này trực tiếp phụ thuộc API của contract; khai báo rõ giúp bảo vệ dự án nếu một ngày `business-service` thay đổi graph của nó.
+However, if `App.java` begins to **directly import `io.example.contract.GreetingContract`**, you should add `api-contract` to `<dependencies>` of `cli-app`. Reason: the app source code now directly depends on the contract API; declaring it explicitly protects the project if `business-service` changes its graph someday.
 
-## 6. Dùng `dependency:tree` để đọc đồ thị thực tế
+## 6. Using `dependency:tree` to Read the Actual Graph
 
-Maven Dependency Plugin có goal `dependency:tree`. Nó cho biết các dependency và đường đi từ project gốc, theo kết quả Maven giải quyết.
+The Maven Dependency Plugin has the `dependency:tree` goal. It shows the dependencies and paths from the root project, as resolved by Maven.
 
-Ở root ví dụ, chạy:
+At the example root, run:
 
 ```bash
 mvn -B -ntp clean install
 ```
 
-Lệnh `install` ở đây giúp đưa các artifact module được build vào **local Maven repository**, để sau đó chạy `dependency:tree` riêng cho POM app mà không phụ thuộc vào việc plugin có thể nhìn thấy artifact reactor ở một invocation độc lập. `install` sửa local repository của máy, **không phải deploy lên remote server**.
+Running `install` here places the built module artifacts into the **local Maven repository**, so that you can subsequently run `dependency:tree` specifically on the app POM without depending on whether the plugin can see reactor artifacts in a standalone invocation. `install` modifies the machine's local repository; it **does not deploy to a remote server**.
 
-Sau khi install thành công:
+After install succeeds:
 
 ```bash
 mvn -f cli-app/pom.xml dependency:tree
 ```
 
-Một **đoạn cây minh họa** của phần dependencies được chọn trông như sau; plugin có thể in thêm header, thông tin plugin và thời gian:
+An **illustrative tree snippet** of the selected dependencies looks like this; the plugin may print additional headers, plugin info, and timing:
 
 ```text
 io.example.training:cli-app:jar:1.0.0
@@ -432,65 +433,65 @@ io.example.training:cli-app:jar:1.0.0
    \- io.example.training:api-contract:jar:1.0.0:compile
 ```
 
-Độ thụt đầu dòng cho biết `business-service` nằm ngay dưới `cli-app`, còn `api-contract` đi qua `business-service`.
+Indentation indicates that `business-service` sits directly under `cli-app`, while `api-contract` comes through `business-service`.
 
-**Lưu ý:** đầu ra của `dependency:tree` là đồ thị phụ thuộc của **project đang chọn**, không phải toàn bộ biểu đồ tất cả module của một repository. Nếu chạy goal này ở một reactor nhiều module, Maven có thể chạy goal cho từng module và in nhiều cây khác nhau. Muốn phân tích `cli-app`, chỉ định đúng POM bằng `-f`.
+**Note:** the output of `dependency:tree` is the dependency graph of the **selected project**, not a combined chart of every module in a repository. If you run this goal on a multi-module reactor, Maven may run the goal for each module and print multiple separate trees. To analyze `cli-app`, specify its POM with `-f`.
 
-### 6.1. Tìm lý do một artifact có mặt
+### 6.1. Finding Why an Artifact Is Present
 
-Giả sử muốn biết `api-contract` xuất hiện vì nhánh nào:
+Suppose you want to know which branch brings in `api-contract`:
 
 ```bash
 mvn -f cli-app/pom.xml dependency:tree -Dincludes=io.example.training:api-contract
 ```
 
-Tham số `includes` của Dependency Plugin dùng bộ lọc theo tọa độ artifact. Kết quả có thể giữ các nút tổ tiên cần thiết để thể hiện đường đi; không nên mong toàn bộ subtree khác vẫn xuất hiện. Để tìm kiếm dạng phức tạp hơn, có thể dùng cú pháp `groupId:artifactId:type:version` với wildcard được plugin hỗ trợ.
+The Dependency Plugin's `includes` parameter filters by artifact coordinates. The output can preserve the ancestor nodes needed to show the path; do not expect other unrelated subtrees to still appear. For more complex searches, you can use `groupId:artifactId:type:version` syntax with wildcards supported by the plugin.
 
-Có thể giới hạn scope:
+You can restrict the scope:
 
 ```bash
 mvn -f cli-app/pom.xml dependency:tree -Dscope=runtime
 ```
 
-Cờ `scope` ở đây là **bộ lọc của plugin** cho cây được giải quyết, không sửa `scope` được khai báo trong POM. Kiểm tra command line và phiên bản plugin nếu đầu ra khác kỳ vọng.
+The `scope` flag here is a **plugin filter** on the resolved tree; it does not modify the `scope` declared in the POM. Check the command line and plugin version if the output differs from expectations.
 
-### 6.2. Xuất đồ thị thành file để phân tích
+### 6.2. Exporting the Graph to a File for Analysis
 
-Goal này hỗ trợ dạng `text` mặc định; các phiên bản plugin hiện đại còn hỗ trợ `dot`, `graphml`, `tgf` và `json` (JSON từ Dependency Plugin 3.7.0 trở lên).
+This goal supports the default `text` format; modern plugin versions also support `dot`, `graphml`, `tgf`, and `json` (JSON starting from Dependency Plugin 3.7.0).
 
-Ví dụ:
+Example:
 
 ```bash
 mvn -f cli-app/pom.xml dependency:tree -DoutputType=dot -DoutputFile=dependency-tree.dot
 ```
 
-Đây là **đầu ra DOT chứa dữ liệu đồ thị**, không phải hình PNG/SVG. Muốn xem dưới dạng hình có thể dùng Graphviz hoặc công cụ hỗ trợ DOT. File output nên được tạo ở nơi bạn quản lý; vị trí tương đối của file có thể phụ thuộc project base directory và cách goal xử lý output.
+This is **DOT output containing graph data**, not a PNG/SVG image. To view it visually, you can use Graphviz or a DOT-compatible tool. The output file should be created in a managed location; its relative path may depend on the project base directory and how the goal handles output.
 
-Nếu dùng JSON để xử lý tự động, cần plugin có hỗ trợ `outputType=json`:
+If using JSON for automated processing, you need a plugin version that supports `outputType=json`:
 
 ```bash
 mvn -f cli-app/pom.xml dependency:tree -DoutputType=json -DoutputFile=dependency-tree.json
 ```
 
-Không nên viết parser dựa vào khoảng trắng cố định của text output nếu cần tích hợp máy-máy ổn định. Các định dạng cấu trúc có thể thuận tiện hơn; dù vậy luôn kiểm tra phiên bản plugin, quy tắc scope và dữ liệu đang được giải quyết.
+Do not write a parser relying on fixed whitespace of text output if you need stable machine-to-machine integration. Structured formats can be more convenient; nevertheless, always verify the plugin version, scope rules, and the data being resolved.
 
-### 6.3. Thấy dependency nào bị bỏ khi xung đột?
+### 6.3. Seeing Which Dependencies Were Omitted During Conflicts
 
-Các bản Maven Dependency Plugin có tham số `verbose` để hiển thị thêm những nút bị bỏ (*omitted nodes*) do hòa giải trùng lặp hoặc xung đột, trong phạm vi plugin hỗ trợ:
+Maven Dependency Plugin versions provide the `verbose` parameter to additionally display omitted nodes dropped due to duplicate or conflict mediation, within what the plugin supports:
 
 ```bash
 mvn -f cli-app/pom.xml dependency:tree -Dverbose
 ```
 
-Khi đọc những dòng có chữ “omitted for conflict” hoặc “omitted for duplicate”, đó là lời giải thích vì sao một đường đi **không được giữ như một artifact riêng trong cây cuối**. Cú pháp dòng log có thể thay đổi theo phiên bản plugin; không suy ra Maven đang tải hai phiên bản cùng lúc chỉ vì cả hai từng xuất hiện trong phần chẩn đoán.
+When reading lines containing "omitted for conflict" or "omitted for duplicate", that is the explanation for why a path **was not kept as a separate artifact in the final tree**. Log line formatting can vary across plugin versions; do not infer that Maven is loading two versions simultaneously just because both appear in diagnostic output.
 
-Maven có thể cần tải POM/JAR từ remote repository khi local cache thiếu. Nếu goal báo `Could not resolve dependencies` thì đó là lỗi resolution thật, không phải bằng chứng rằng cây dependency không tồn tại.
+Maven may need to download POMs/JARs from remote repositories if the local cache lacks them. If the goal reports `Could not resolve dependencies`, that is a real resolution error, not proof that the dependency tree does not exist.
 
-## 7. Khi hai nhánh yêu cầu hai phiên bản của cùng một artifact
+## 7. When Two Branches Require Two Versions of the Same Artifact
 
-Đây là **dependency conflict** hay xung đột phiên bản. Một thư viện có thể yêu cầu `codec:1.0`, thư viện khác cần `codec:2.0`; Maven phải quyết định phiên bản nào được dùng trong đồ thị của project.
+This is a **dependency conflict**, or version conflict. One library may require `codec:1.0` while another needs `codec:2.0`; Maven must decide which version is used in the project's graph.
 
-Ví dụ (tọa độ giản lược, không phải output plugin):
+Example (abbreviated coordinates, not plugin output):
 
 ```text
 app
@@ -501,11 +502,11 @@ app
         └── codec:1.0
 ```
 
-Đường `app -> adapter-a -> codec` có **hai cạnh**; đường `app -> adapter-b -> helper -> codec` có **ba cạnh**. Với quy tắc hòa giải thông thường của Maven, **“nearest definition”** chọn phiên bản gần root hơn, ở đây là `codec:2.0`.
+The path `app -> adapter-a -> codec` has **two edges**; the path `app -> adapter-b -> helper -> codec` has **three edges**. Under Maven's standard mediation rule, **"nearest definition"** picks the version closer to the root, which here is `codec:2.0`.
 
-Điểm cần nhớ: Maven **không đơn giản chọn phiên bản lớn nhất hoặc mới nhất**. Khoảng cách từ root quan trọng hơn số version trong quy tắc mediation mặc định.
+Key takeaway: Maven **does not simply pick the highest or newest version**. Distance from the root matters more than the version number in the default mediation rule.
 
-### 7.1. Nếu độ sâu bằng nhau, khai báo đầu thắng
+### 7.1. When Depths Are Equal, the First Declaration Wins
 
 ```text
 app
@@ -515,13 +516,13 @@ app
     └── codec:1.0
 ```
 
-Hai đường đều dài hai cạnh. Với thứ tự dependency của app như trong sơ đồ, **khai báo đầu tiên thắng** khi độ sâu bằng nhau, nên `codec:2.0` có thể được chọn. Nếu đảo thứ tự các khai báo cùng độ sâu, kết quả mediation có thể đổi.
+Both paths are two edges long. With the app's dependency order as shown in the diagram, the **first declaration wins** at equal depth, so `codec:2.0` can be selected. Reversing the order of declarations at the same depth can change the mediation result.
 
-Vì vậy thứ tự dependency đôi khi ảnh hưởng kết quả khi có xung đột cùng độ sâu. Tuy nhiên **không nên dựa vào reorder như một cách quản lý version lâu dài**; lựa chọn phiên bản nên được khai báo rõ khi cần ổn định.
+Thus dependency order sometimes affects the outcome during equal-depth conflicts. However, **you should not rely on reordering as a long-term version management strategy**; version choices should be declared explicitly when stability is needed.
 
-### 7.2. Khai báo dependency trực tiếp để chọn phiên bản
+### 7.2. Declaring a Direct Dependency to Choose the Version
 
-Nếu app thực sự cần `codec:2.0`, có thể khai báo trực tiếp:
+If `app` truly needs `codec:2.0`, you can declare it directly:
 
 ```xml
 <dependencies>
@@ -533,13 +534,13 @@ Nếu app thực sự cần `codec:2.0`, có thể khai báo trực tiếp:
 </dependencies>
 ```
 
-Đây là đoạn XML minh họa. Đường trực tiếp `app -> codec:2.0` có độ sâu 1, thường gần hơn các đường bắc cầu. Nhưng **chọn 2.0 không chứng minh các thư viện ở đường khác tương thích API/ABI**. Phải build, test, và kiểm tra tương thích thực tế.
+This is an illustrative XML snippet. The direct path `app -> codec:2.0` has depth 1, usually closer than transitive paths. However, **choosing 2.0 does not prove that libraries on other paths are API/ABI compatible**. You must build, test, and verify actual compatibility.
 
-Một artifact dùng phiên bản cao hơn không tự động “tốt hơn” cho mọi thư viện. Sai khác giữa API mà từng dependency được biên dịch và API có trong classpath runtime có thể gây lỗi như `NoSuchMethodError`, `ClassNotFoundException` hoặc `NoClassDefFoundError`.
+A higher version of an artifact is not automatically "better" for every library. Differences between the API a dependency was compiled against and the API present on the runtime classpath can cause errors such as `NoSuchMethodError`, `ClassNotFoundException`, or `NoClassDefFoundError`.
 
-## 8. `dependencyManagement`: quản lý phiên bản mà không tự thêm dependency
+## 8. `dependencyManagement`: Managing Versions Without Automatically Adding Dependencies
 
-Có thể đặt quyết định phiên bản vào `<dependencyManagement>` của POM hiện tại hoặc parent:
+You can place version decisions in `<dependencyManagement>` of the current POM or parent POM:
 
 ```xml
 <dependencyManagement>
@@ -553,25 +554,25 @@ Có thể đặt quyết định phiên bản vào `<dependencyManagement>` củ
 </dependencyManagement>
 ```
 
-Đây là một **quy tắc quản lý**: khi `codec` được tham chiếu trong ngữ cảnh phù hợp (trực tiếp thiếu version hoặc bắc cầu), Maven có thể dùng version được quản lý. **Chỉ khai báo ở `dependencyManagement` không làm `codec` tự xuất hiện trong classpath** nếu không có dependency thực sự cần nó.
+This is a **management rule**: when `codec` is referenced in an appropriate context (directly without a version, or transitively), Maven can use the managed version. **Simply declaring it in `dependencyManagement` does not make `codec` appear on the classpath** if no dependency actually needs it.
 
-Phân biệt:
+Distinction:
 
-| Cơ chế | Tác động |
+| Mechanism | Effect |
 | --- | --- |
-| `<dependencies>` | Khai báo những dependency dự án thực sự sử dụng. |
-| `<dependencyManagement>` | Tập trung các quy tắc về version/scope/metadata dependency khi chúng được tham chiếu phù hợp. |
-| `<pluginManagement>` | Quản lý cấu hình phiên bản plugin khi plugin được sử dụng; không quản lý graph thư viện của dự án. |
-| `<modules>` | Thu thập các module vào Maven reactor; không tự tạo cạnh dependency giữa chúng. |
-| `<parent>` | Kế thừa mô hình POM cha; không có nghĩa parent là thư viện Java trên classpath. |
+| `<dependencies>` | Declares the dependencies the project actually uses. |
+| `<dependencyManagement>` | Centralizes rules for dependency version/scope/metadata when they are referenced appropriately. |
+| `<pluginManagement>` | Manages plugin version configuration when plugins are used; does not manage the project's library graph. |
+| `<modules>` | Collects modules into a Maven reactor; does not automatically create dependency edges between them. |
+| `<parent>` | Inherits the parent POM model; does not mean the parent is a Java library on the classpath. |
 
-Với **transitive dependencies**, `dependencyManagement` ở dự án root có thể ưu tiên hơn quy tắc nearest-definition trong việc xác định phiên bản. Nhưng đối với một dependency đã khai báo trực tiếp version rõ ràng, không nên mặc định rằng một mục trong `dependencyManagement` sẽ âm thầm ghi đè mọi khai báo trực tiếp. Kiểm tra effective POM và `dependency:tree`.
+For **transitive dependencies**, `dependencyManagement` in the root project can take precedence over the nearest-definition rule in determining the version. However, for a dependency that already declares an explicit direct version, do not assume an entry in `dependencyManagement` will silently override every direct declaration. Inspect the effective POM and `dependency:tree`.
 
-**Giới hạn quan trọng:** `dependencyManagement` dành cho **project dependencies**, không áp đặt phiên bản lên dependencies nội bộ của Maven plugins. Plugin classpath là một ngữ cảnh giải quyết riêng.
+**Important limitation:** `dependencyManagement` applies to **project dependencies**; it does not enforce versions on the internal dependencies of Maven plugins. The plugin classpath is a separate resolution context.
 
-### 8.1. Quản lý các module cùng một phiên bản
+### 8.1. Managing Modules at the Same Version
 
-Trong ví dụ đa module, parent có thể quản lý version các artifact nội bộ:
+In a multi-module example, the parent can manage internal artifact versions:
 
 ```xml
 <dependencyManagement>
@@ -590,11 +591,11 @@ Trong ví dụ đa module, parent có thể quản lý version các artifact n�
 </dependencyManagement>
 ```
 
-Đây là **đoạn thay thế/đề xuất cho parent POM**, không phải toàn bộ POM. Khi cả ba module có cùng version, module con có thể khai báo dependency tới `api-contract` hoặc `business-service` mà không lặp version nếu management phù hợp. **Nếu module được version độc lập**, dùng `${project.version}` của bên phụ thuộc có thể trỏ nhầm phiên bản; khi đó cần cơ chế quản lý version riêng.
+This is a **proposed/replacement snippet for the parent POM**, not a complete POM. When all three modules share the same version, child modules can declare dependencies on `api-contract` or `business-service` without repeating the version if management is properly configured. **If modules are versioned independently**, using the dependent module's `${project.version}` could point to the wrong version; in that case a separate version management mechanism is needed.
 
-## 9. Import BOM để quản lý tập phiên bản
+## 9. Importing a BOM to Manage a Set of Versions
 
-Một **BOM** (*Bill of Materials*) Maven thường là artifact đóng gói `pom` có `dependencyManagement` liệt kê các phiên bản tương thích. Project có thể import BOM trong `dependencyManagement`:
+A Maven **BOM** (*Bill of Materials*) is typically an artifact with `pom` packaging whose `dependencyManagement` lists compatible versions. A project can import a BOM inside `dependencyManagement`:
 
 ```xml
 <dependencyManagement>
@@ -610,71 +611,71 @@ Một **BOM** (*Bill of Materials*) Maven thường là artifact đóng gói `po
 </dependencyManagement>
 ```
 
-`org.example:example-bom:1.0.0` chỉ là tọa độ minh họa. `type=pom` và `scope=import` ở đây có nghĩa nhập danh sách managed dependencies từ BOM theo quy tắc Maven.
+`org.example:example-bom:1.0.0` is only an illustrative coordinate. `type=pom` and `scope=import` here mean importing the list of managed dependencies from the BOM according to Maven rules.
 
-**Import BOM không tự đưa tất cả thư viện trong BOM vào ứng dụng.** Từng module vẫn khai báo những dependencies cần sử dụng trong `<dependencies>`. BOM giúp các dependency đó nhận version phù hợp, giảm xung đột khi hệ sinh thái gồm nhiều artifact liên quan.
+**Importing a BOM does not automatically pull every library in the BOM into the application.** Each module still declares the dependencies it needs to use in `<dependencies>`. The BOM helps those dependencies receive coordinated versions, reducing conflicts when an ecosystem consists of many related artifacts.
 
-Khi import nhiều BOM có cùng mục version hoặc khai báo management ở POM hiện tại, quy tắc ưu tiên của Maven quan trọng. Không suy ra version cuối chỉ dựa vào BOM đầu tiên nhìn thấy; kiểm tra effective POM và dependency tree.
+When importing multiple BOMs that manage the same version entry, or when declaring management in the current POM, Maven's precedence rules matter. Do not infer the final version solely from the first BOM you see; verify with the effective POM and dependency tree.
 
-## 10. Scope quyết định những dependency nào đi qua các nhánh
+## 10. Scope Determines Which Dependencies Propagate Across Branches
 
-Mỗi dependency có `scope` để Maven xác định nó thuộc classpath nào và có truyền bắc cầu hay không.
+Each dependency has a `scope` so Maven knows which classpaths it belongs to and whether it propagates transitively.
 
-| Scope | Vai trò thông dụng | Tham gia classpath / khả năng truyền |
+| Scope | Common Role | Classpath Participation / Propagation |
 | --- | --- | --- |
-| `compile` (mặc định) | Cần để biên dịch và thường cả runtime. | Có mặt trong compile, test và runtime classpath; có thể truyền bắc cầu. |
-| `provided` | Cần để compile/test, nhưng container/JDK dự kiến cung cấp lúc chạy. | Không có trong runtime classpath của dự án; không truyền tiếp theo cách như compile. |
-| `runtime` | Chỉ cần khi chạy, không cần cho main compile. | Có trong runtime và test classpath; có thể truyền bắc cầu theo bảng. |
-| `test` | Chỉ dùng khi biên dịch/chạy tests. | Có trong test classpath của project; không truyền tiếp tới project phụ thuộc như compile. |
-| `system` | JAR chỉ định bằng đường dẫn máy cục bộ. | Cơ chế cũ, khó tái lập; Maven không tải JAR từ repository, không khuyến nghị. |
-| `import` | Chỉ dùng với dependency `type=pom` trong `dependencyManagement`. | Nhập managed dependencies, không tạo cạnh dependency JAR thông thường. |
+| `compile` (default) | Needed to compile and usually at runtime. | Present on compile, test, and runtime classpaths; can propagate transitively. |
+| `provided` | Needed to compile/test, but container/JDK is expected to supply at runtime. | Not on the project's runtime classpath; does not propagate the same way as `compile`. |
+| `runtime` | Only needed when running, not for main compilation. | Present on runtime and test classpaths; can propagate transitively per the table. |
+| `test` | Only used when compiling/running tests. | Present on the project's test classpath; does not propagate to dependent projects like `compile`. |
+| `system` | JAR specified by local machine path. | Legacy mechanism, hard to reproduce; Maven does not download the JAR from repositories, not recommended. |
+| `import` | Only used with `type=pom` dependencies in `dependencyManagement`. | Imports managed dependencies; does not create a normal JAR dependency edge. |
 
-Ví dụ `cli-app` có dependency trực tiếp `business-service` scope `compile`. Nếu `business-service` phụ thuộc `api-contract` scope `compile`, Maven đưa `api-contract` vào classpath compile/runtime của app. Nếu `business-service` phụ thuộc một thư viện chỉ scope `test`, dependency test này **không tự truyền tới app**.
+For example, `cli-app` has a direct dependency `business-service` with `compile` scope. If `business-service` depends on `api-contract` with `compile` scope, Maven brings `api-contract` onto the app's compile/runtime classpath. If `business-service` depends on a library only with `test` scope, this test dependency **does not automatically propagate to the app**.
 
-### 10.1. Bảng truyền scope qua hai cạnh
+### 10.1. Scope Propagation Table Across Two Edges
 
-Bảng quy tắc Maven được đọc như sau: A là dependency **trực tiếp** của project; B là dependency của A. Ô giao nhau cho biết **scope hiệu lực của B** trong project; dấu `—` nghĩa là B bị loại ở đường đi đó.
+The Maven guide's rule table is read as follows: A is a **direct** dependency of the project; B is a dependency of A. The intersecting cell shows the **effective scope of B** in the project; `—` means B is omitted along that path.
 
-| Scope của A ở project | B: compile | B: provided | B: runtime | B: test |
+| Scope of A in project | B: compile | B: provided | B: runtime | B: test |
 | --- | --- | --- | --- | --- |
 | `compile` | `compile` | — | `runtime` | — |
 | `provided` | `provided` | — | `provided` | — |
 | `runtime` | `runtime` | — | `runtime` | — |
 | `test` | `test` | — | `test` | — |
 
-Đây là bảng scope transitivity của hướng dẫn Maven. Phải đọc theo **thứ tự cạnh**, không chỉ nhìn scope của nút B một cách độc lập.
+This is the scope transitivity table from the Maven guide. It must be read in **edge order**, not by looking at node B's scope in isolation.
 
-Ví dụ:
+Example:
 
 ```text
 app --(compile)--> service --(runtime)--> jdbc-driver
 ```
 
-`jdbc-driver` có scope hiệu lực `runtime` trong `app`: không bắt buộc có trong main compile classpath nhưng cần trong runtime/test khi ứng dụng chạy hoặc kiểm thử.
+`jdbc-driver` has an effective scope of `runtime` in `app`: it is not required on the main compile classpath, but is needed at runtime/test when the application runs or is tested.
 
-Một trường hợp khác:
+Another case:
 
 ```text
 app --(compile)--> service --(test)--> junit
 ```
 
-`junit` từ test scope của service **không tự trở thành dependency của app**. Nếu app có test riêng cần JUnit, app phải khai báo dependency test của mình.
+`junit` from `service`'s test scope **does not automatically become a dependency of `app`**. If `app` has its own tests needing JUnit, `app` must declare its own test dependency.
 
-**Cẩn thận với provided:** Một thư viện khai báo `provided` với giả định môi trường chạy sẽ cung cấp nó. Chỉ thay scope để “làm cho build pass” có thể dẫn đến lỗi khi chạy ở môi trường thực tế.
+**Be careful with provided:** A library declares `provided` assuming the runtime environment will supply it. Simply changing scope to "make the build pass" can lead to errors when running in the real environment.
 
-### 10.2. Phạm vi compile, test và runtime không phải ba đồ thị giống nhau
+### 10.2. Compile, Test, and Runtime Scopes Are Not Three Identical Graphs
 
-Một dự án có thể có:
-- Thư viện API dùng lúc compile và runtime.
-- Driver database chỉ cần runtime.
-- Thư viện assertion chỉ cần trong test.
-- Servlet API được container cung cấp theo hợp đồng deployment.
+A project may have:
+- API libraries used at compile and runtime.
+- A database driver needed only at runtime.
+- Assertion libraries needed only in tests.
+- Servlet API supplied by the container under a deployment contract.
 
-Vì thế, một cây dependency được lọc theo scope không nhất thiết cho thấy tất cả artifact có thể được Maven giải quyết trong các bối cảnh khác. Khi debug `ClassNotFoundException` lúc chạy, hãy xem **runtime classpath**, không chỉ nhìn những gì compiler dùng.
+Therefore, a dependency tree filtered by one scope does not necessarily show all artifacts Maven can resolve in other contexts. When debugging `ClassNotFoundException` at runtime, inspect the **runtime classpath**, not just what the compiler uses.
 
-## 11. `optional`: dependency của thư viện nhưng không tự truyền tới consumer
+## 11. `optional`: A Library Dependency Not Automatically Propagated to Consumers
 
-Giả sử `business-service` hỗ trợ một tiện ích tùy chọn `advanced-formatter`:
+Suppose `business-service` supports an optional utility `advanced-formatter`:
 
 ```xml
 <dependencies>
@@ -687,22 +688,22 @@ Giả sử `business-service` hỗ trợ một tiện ích tùy chọn `advanced
 </dependencies>
 ```
 
-Đây là đoạn XML minh họa. Đối với chính `business-service`, dependency đó vẫn có thể cần khi compile/test những phần code tương ứng. Nhưng khi `cli-app` phụ thuộc vào `business-service`, Maven **không tự kéo `advanced-formatter` qua nhánh bắc cầu đó** chỉ vì nó được khai báo optional.
+This is an illustrative XML snippet. For `business-service` itself, that dependency may still be needed when compiling/testing the corresponding code. However, when `cli-app` depends on `business-service`, Maven **does not automatically pull `advanced-formatter` along that transitive branch** solely because it is declared optional.
 
-Nếu app thật sự cần tính năng tùy chọn, app có thể khai báo `advanced-formatter` là dependency trực tiếp của mình.
+If the app genuinely needs the optional feature, the app can declare `advanced-formatter` as its own direct dependency.
 
-`optional` không thay thế việc thiết kế API: nếu API công khai hoặc luồng thực thi mặc định của thư viện B luôn cần lớp C, đánh dấu C optional có thể làm app dùng B gặp lỗi thiếu lớp. Trước khi thêm optional, phải xem C có thực sự chỉ cần cho một tính năng tự chọn hay không.
+`optional` is no substitute for API design: if the public API or default execution path of library B always requires class C, marking C optional can cause apps using B to fail with missing-class errors. Before adding `optional`, evaluate whether C is genuinely only needed for an opt-in feature.
 
-**Phân biệt:**
+**Distinction:**
 
-- `optional=true` do **nhà phát triển thư viện B** đặt cho dependency C để nói với consumer của B rằng C không được tự truyền tiếp.
-- `exclusions` do **bên tiêu thụ A** khai báo trên nhánh A -> B để không nhận C qua nhánh đó.
+- `optional=true` is set by **the developer of library B** on dependency C to tell consumers of B that C is not propagated automatically.
+- `exclusions` is declared by **consumer A** on edge A -> B so as not to receive C through that branch.
 
-Hai cơ chế giải quyết hai nhu cầu khác nhau.
+The two mechanisms solve two different needs.
 
-## 12. `exclusions`: chặn một nhánh bắc cầu cụ thể
+## 12. `exclusions`: Blocking a Specific Transitive Branch
 
-Nếu `cli-app` không muốn nhận `api-contract` qua `business-service`, cú pháp minh họa là:
+If `cli-app` does not want to receive `api-contract` through `business-service`, the illustrative syntax is:
 
 ```xml
 <dependencies>
@@ -720,58 +721,58 @@ Nếu `cli-app` không muốn nhận `api-contract` qua `business-service`, cú 
 </dependencies>
 ```
 
-**Đây là ví dụ về cơ chế, không phải thay đổi khuyến nghị cho code mẫu ở mục 5.** Trong code thực hành, `BusinessService` gọi lớp `GreetingContract`, nên loại `api-contract` khỏi runtime classpath của app có thể khiến app lỗi khi chạy. Chỉ exclusion khi bạn đã xác minh thư viện bị loại không còn cần thiết hoặc có lựa chọn khác tương thích.
+**This is an example of the mechanism, not a recommended change for the sample code in Section 5.** In the hands-on code, `BusinessService` calls `GreetingContract`, so removing `api-contract` from the app's runtime classpath can cause the app to fail at runtime. Only use an exclusion when you have verified that the excluded library is no longer needed or that a compatible alternative is present.
 
-Các điểm quan trọng:
+Key points:
 
-1. `<exclusion>` thường nhận diện artifact bằng `groupId` và `artifactId`; không đặt `<version>` để biểu diễn “chỉ loại đúng một version” trong cú pháp exclusion tiêu chuẩn.
-2. Exclusion gắn vào **một cạnh dependency**. Nếu artifact C vẫn xuất hiện qua cạnh A -> D -> C, nó vẫn có thể được giữ.
-3. Nếu muốn buộc một phiên bản khác của C mà vẫn dùng C, `dependencyManagement` hoặc dependency trực tiếp thường phù hợp hơn việc exclusion rồi thêm JAR thủ công.
-4. Exclusion không xóa artifact khỏi remote repository hoặc local cache; nó thay đổi việc Maven đưa artifact vào đồ thị của **project này**.
-5. Không lạm dụng exclusion để “đánh bại” dependency convergence mà bỏ qua kiểm thử; có thể gây lỗi nạp lớp lúc runtime.
+1. `<exclusion>` normally identifies an artifact by `groupId` and `artifactId`; do not put `<version>` to mean "exclude only one specific version" in standard exclusion syntax.
+2. An exclusion attaches to **one dependency edge**. If artifact C still appears via edge A -> D -> C, it can still be kept.
+3. If you want to force a different version of C while still using C, `dependencyManagement` or a direct dependency is usually more appropriate than excluding and adding a JAR manually.
+4. An exclusion does not delete the artifact from remote repositories or the local cache; it changes whether Maven includes the artifact in **this project's** graph.
+5. Do not abuse exclusions to "defeat" dependency convergence while skipping testing; it can cause runtime class-loading errors.
 
-Ví dụ đồ thị có hai nhánh:
+Example graph with two branches:
 
 ```text
 app
 ├── web-adapter
-│   └── codec             <- nhánh bị exclude trên web-adapter
+│   └── codec             <- branch excluded on web-adapter
 └── batch-adapter
-    └── codec             <- nhánh này vẫn có thể còn
+    └── codec             <- this branch may still remain
 ```
 
-Nếu app thực sự không muốn `codec` xuất hiện, phải tìm và xử lý **mọi nhánh liên quan**, đồng thời đánh giá tính tương thích. `dependency:tree -Dincludes=...` giúp định vị đường đi.
+If `app` genuinely does not want `codec` to appear, you must find and handle **all relevant branches**, while evaluating compatibility. `dependency:tree -Dincludes=...` helps locate paths.
 
-## 13. Phân biệt dependency graph với reactor/build order
+## 13. Distinguishing the Dependency Graph from Reactor/Build Order
 
-Dự án Maven nhiều module có thể có hai loại quan hệ:
+A multi-module Maven project can have two kinds of relationships:
 
-1. **Aggregation:** POM root có `<modules>` liệt kê module nào thuộc reactor.
-2. **Artifact dependency:** POM của module A có `<dependency>` trỏ tới artifact của module B.
+1. **Aggregation:** the root POM has `<modules>` listing which modules belong to the reactor.
+2. **Artifact dependency:** module A's POM has a `<dependency>` pointing to module B's artifact.
 
-Trong ví dụ, root liệt kê `api-contract`, `business-service` và `cli-app`. Đây là aggregation. Còn `cli-app -> business-service -> api-contract` là graph phụ thuộc thực sự, được tạo từ `<dependencies>`.
+In the example, the root lists `api-contract`, `business-service`, and `cli-app`. That is aggregation. Meanwhile, `cli-app -> business-service -> api-contract` is the actual dependency graph, formed from `<dependencies>`.
 
-Maven reactor sử dụng những quan hệ dự án được nhận diện để xác định thứ tự build phù hợp. Thường cần build `api-contract` trước `business-service`, rồi `cli-app`. **Thứ tự thư mục và thứ tự `<module>` không thay thế cạnh dependency**; nếu app cần lớp của module khác, nó phải có dependency tương ứng (trực tiếp hoặc bắc cầu theo quy tắc).
+The Maven reactor uses recognized project relationships to determine the appropriate build order. Typically `api-contract` must be built before `business-service`, and then `cli-app`. **Directory order and `<module>` order do not replace dependency edges**; if `app` needs classes from another module, it must have the corresponding dependency (direct or transitive according to the rules).
 
-Ví dụ chọn một module và những upstream modules cần thiết:
+Example of selecting one module and its required upstream modules:
 
 ```bash
 mvn -pl :cli-app -am clean package
 ```
 
-`-pl` (*projects list*) chọn project trong reactor theo selector, `-am` (*also make*) thêm các module reactor mà project được chọn cần để build theo các quan hệ đã biết. Đây là cách build một phần reactor. Nếu chỉ dùng `-pl :cli-app` mà thiếu artifact upstream trong local repo, Maven có thể không giải quyết được dependency trong invocation đó.
+`-pl` (*projects list*) selects projects in the reactor by selector, `-am` (*also make*) adds the reactor modules that the selected project needs to build according to known relationships. This is how to build part of a reactor. If you use `-pl :cli-app` alone while upstream artifacts are missing from the local repo, Maven may fail to resolve dependencies in that invocation.
 
-**Không nhầm `dependency:tree` với danh sách module.** Một parent aggregator có thể liệt kê ba module nhưng không trực tiếp phụ thuộc các artifact JAR của chúng; graph dependencies của parent POM có thể gần như trống, còn graph của `cli-app` lại có hai thư viện.
+**Do not confuse `dependency:tree` with the module list.** A parent aggregator may list three modules without directly depending on their JAR artifacts; the parent POM's dependency graph may be nearly empty, whereas `cli-app`'s graph has two libraries.
 
-## 14. Khi nào nên khai báo bắc cầu thành trực tiếp?
+## 14. When Should a Transitive Dependency Be Declared Directly?
 
-Giả sử app trước đây chỉ gọi `BusinessService.greet`, nhưng giờ code bắt đầu dùng trực tiếp:
+Suppose the app previously only called `BusinessService.greet`, but now the code begins directly using:
 
 ```java
 import io.example.contract.GreetingContract;
 ```
 
-Đây là một dòng Java minh họa cần nằm trong lớp Java hợp lệ; nó không phải file độc lập. Nếu một thành phần app trực tiếp gọi API từ `GreetingContract`, nên khai báo `api-contract` trực tiếp trong POM app:
+This is an illustrative Java line that belongs inside a valid Java class; it is not a standalone file. If an app component directly calls APIs from `GreetingContract`, you should declare `api-contract` directly in the app POM:
 
 ```xml
 <dependency>
@@ -781,180 +782,180 @@ import io.example.contract.GreetingContract;
 </dependency>
 ```
 
-Lợi ích:
+Benefits:
 
-- POM thể hiện **sự phụ thuộc thật của mã nguồn app**, không che qua dịch vụ khác.
-- Nếu `business-service` bỏ hoặc thay dependency `api-contract`, app vẫn khai báo những gì chính mình cần.
-- Người bảo trì dễ hiểu lý do sử dụng artifact và thực hiện nâng cấp.
-- Công cụ phân tích dependency có thể kiểm tra các hiện tượng “used undeclared” và “unused declared”.
+- The POM reflects the **actual dependencies of the app's source code**, rather than hiding them behind another service.
+- If `business-service` removes or replaces its `api-contract` dependency, the app still declares what it itself needs.
+- Maintainers can easily understand why an artifact is used and perform upgrades.
+- Dependency analysis tools can check for "used undeclared" and "unused declared" cases.
 
-Goal hỗ trợ trong Maven Dependency Plugin:
+Supporting goal in the Maven Dependency Plugin:
 
 ```bash
 mvn -f cli-app/pom.xml dependency:analyze
 ```
 
-Nó phân tích các dependency đã biên dịch và cố phát hiện artifact được dùng nhưng chưa khai báo trực tiếp, hoặc được khai báo mà có vẻ không dùng. Tuy nhiên phân tích thường dựa trên bytecode/static inspection: dùng reflection, ServiceLoader, plugin framework hoặc tài nguyên runtime có thể khiến kết quả sai lệch. **Không tự động xóa mọi dependency bị báo unused** mà không kiểm tra cách ứng dụng sử dụng nó ở runtime.
+It analyzes compiled dependencies and attempts to detect artifacts that are used without being directly declared, or declared while appearing unused. However, analysis is usually based on bytecode/static inspection: using reflection, `ServiceLoader`, plugin frameworks, or runtime resources can skew the results. **Do not automatically delete every dependency reported as unused** without checking how the application uses it at runtime.
 
-Ngược lại, **không cần đưa toàn bộ dependency bắc cầu thành trực tiếp**: chỉ những artifact app thực sự phụ thuộc vào API/hành vi của chúng theo hợp đồng nên được khai báo trực tiếp. Việc nhân bản toàn bộ graph vào POM khiến quản lý khó và giảm lợi ích transitivity.
+Conversely, **there is no need to turn every transitive dependency into a direct one**: only artifacts whose APIs or behavior the app directly depends on by contract should be declared directly. Duplicating the entire graph into the POM makes maintenance harder and reduces the benefits of transitivity.
 
-## 15. Xung đột phiên bản và vấn đề ổn định build
+## 15. Version Conflicts and Build Stability Issues
 
-Khi một dự án lớn có nhiều nhánh transitive, quy tắc nearest-definition có thể chọn một version không đúng kỳ vọng nghiệp vụ. Nếu một thư viện được cập nhật và thay POM phụ thuộc của nó, graph của app có thể đổi **ngay cả khi POM app không sửa**.
+When a large project has many transitive branches, the nearest-definition rule may pick a version that does not match business expectations. If a library is updated and changes its own dependency POM, the app's graph can change **even when the app POM was not edited**.
 
-Một số hướng giảm rủi ro:
+Several ways to reduce risk:
 
-1. **Quản lý phiên bản quan trọng** bằng `dependencyManagement` và/hoặc BOM phù hợp để tránh selection ngẫu nhiên theo độ sâu.
-2. **Khai báo trực tiếp** những thư viện mà mã app dùng API.
-3. **Pin phiên bản** thay vì dùng ranges động thiếu kiểm soát khi yêu cầu reproducible build.
-4. **Kiểm tra dependency tree trước và sau khi nâng cấp** để biết artifact nào vào/ra, phiên bản nào thay đổi.
-5. **Chạy unit/integration tests** và, nếu cần, kiểm thử tính tương thích runtime.
-6. Dùng **Maven Enforcer Plugin** với quy tắc như `dependencyConvergence` hoặc `requireUpperBoundDeps` khi dự án cần chính sách nhất quán; cấu hình theo tổ chức và hiểu rõ trường hợp có ngoại lệ hợp lệ.
-7. **Quản lý bảo mật dependency** bằng công cụ inventory/SBOM và quét lỗ hổng tương thích với hệ thống; việc nhìn graph không tự chứng minh một dependency an toàn.
+1. **Manage important versions** using `dependencyManagement` and/or an appropriate BOM to avoid accidental depth-based selection.
+2. **Directly declare** libraries whose APIs the app code uses.
+3. **Pin versions** rather than using uncontrolled dynamic ranges when reproducible builds are required.
+4. **Inspect the dependency tree before and after upgrades** to see which artifacts enter/leave and which versions change.
+5. **Run unit/integration tests** and, if necessary, test runtime compatibility.
+6. Use the **Maven Enforcer Plugin** with rules such as `dependencyConvergence` or `requireUpperBoundDeps` when the project needs consistency policies; configure per organization and understand valid exceptions.
+7. **Manage dependency security** with inventory/SBOM tools and vulnerability scanners compatible with the system; inspecting the graph alone does not prove a dependency is safe.
 
-### 15.1. Vì sao không nên chọn “version lớn nhất” một cách máy móc?
+### 15.1. Why Shouldn't You Mechanically Pick the "Highest Version"?
 
-Phiên bản 3.0 của một thư viện có thể phá API so với 2.0. Nếu adapter A cần phương thức đã bị xóa, mediation chọn 3.0 có thể khiến build hoặc runtime thất bại. Việc chọn version phải dựa vào compatibility matrix và kiểm thử, không chỉ giá trị số trong `dependency:tree`.
+Version 3.0 of a library may break the API compared to 2.0. If adapter A needs a method that was removed, mediation picking 3.0 can cause build or runtime failures. Version choice must be based on compatibility matrices and testing, not just numeric values in `dependency:tree`.
 
-### 15.2. Có thể có duplicate hoặc omitted nodes
+### 15.2. Duplicate or Omitted Nodes Can Exist
 
-Một artifact cùng tọa độ/phiên bản có thể được yêu cầu theo nhiều nhánh. Maven thường tránh đưa nhiều bản sao tương đương vào graph classpath. Chế độ `-Dverbose` có thể hiển thị những nhánh đã được bỏ để chẩn đoán. Đừng hiểu nhầm rằng sự xuất hiện của một nút trong phần verbose có nghĩa nó luôn được đưa vào classpath cuối.
+An artifact with the same coordinates/version may be requested along multiple branches. Maven generally avoids putting multiple equivalent copies onto the classpath graph. `-Dverbose` mode can display omitted branches for diagnostics. Do not misunderstand the appearance of a node in verbose output as meaning it is always placed on the final classpath.
 
-### 15.3. Version range và SNAPSHOT
+### 15.3. Version Ranges and SNAPSHOTs
 
-Dependency khai báo version range có thể giải quyết khác theo repository metadata và thời điểm truy cập nếu không có cơ chế kiểm soát tốt. SNAPSHOT cũng có thể được cập nhật với cùng base version. Để build có thể tái lập, cần quy trình quản lý phiên bản và repository artifacts nhất quán; không chỉ dựa vào nội dung POM.
+Dependencies declaring version ranges can resolve differently depending on repository metadata and access time without proper controls. SNAPSHOTs can also be updated under the same base version. For reproducible builds, consistent version management and repository artifact practices are required, not just POM content alone.
 
-## 16. Các lỗi phổ biến khi đọc đồ thị Maven
+## 16. Common Mistakes When Reading a Maven Graph
 
-### Lỗi 1 — Cho rằng mọi dependency có trong POM thư viện đều được truyền bắc cầu
+### Mistake 1 — Assuming Every Dependency in a Library's POM Propagates Transitively
 
-`provided`, `test`, `optional` và `exclusions` có thể làm một artifact không xuất hiện. Kiểm tra graph sau khi giải quyết thay vì sao chép danh sách từ POM của thư viện.
+`provided`, `test`, `optional`, and `exclusions` can prevent an artifact from appearing. Inspect the resolved graph instead of copying lists from the library's POM.
 
-### Lỗi 2 — Tin Maven luôn chọn version mới nhất
+### Mistake 2 — Believing Maven Always Picks the Latest Version
 
-Maven dependency mediation thường chọn **nearest definition**; nếu cùng độ sâu, khai báo đầu tiên thắng. `dependencyManagement` còn có thể điều chỉnh version transitive. Không dùng “phiên bản lớn nhất” làm quy tắc dự đoán.
+Maven dependency mediation usually selects the **nearest definition**; at equal depth, the first declaration wins. `dependencyManagement` can also adjust transitive versions. Do not use "highest version" as a prediction rule.
 
-### Lỗi 3 — Nhầm `dependencyManagement` với `dependencies`
+### Mistake 3 — Confusing `dependencyManagement` with `dependencies`
 
-Chỉ có management không tự đưa JAR lên classpath. Phải có dependency thực sự được khai báo hoặc được thu thập qua đường đi thích hợp.
+Management alone does not put JARs onto the classpath. A dependency must actually be declared or collected along an eligible path.
 
-### Lỗi 4 — Exclude một dependency nhưng không kiểm tra runtime
+### Mistake 4 — Excluding a Dependency Without Checking Runtime
 
-Nếu code của thư viện B vẫn cần C mà A loại C khỏi đường bắc cầu duy nhất, ứng dụng có thể gặp lỗi nạp lớp. Test và xem runtime classpath sau exclusion.
+If library B's code still needs C and A excludes C from the only transitive path, the application may hit class-loading errors. Test and inspect the runtime classpath after an exclusion.
 
-### Lỗi 5 — Đánh dấu `optional` cho thư viện luôn cần khi chạy
+### Mistake 5 — Marking a Library Always Needed at Runtime as `optional`
 
-Optional không có nghĩa “tự tải khi dùng”. Consumer sẽ không tự nhận dependency optional; muốn sử dụng phải khai báo và cung cấp artifact phù hợp.
+Optional does not mean "download automatically when used." Consumers will not automatically receive an optional dependency; anyone wanting to use it must declare and provide the appropriate artifact.
 
-### Lỗi 6 — Dựa vào dependency transitive trong mã nguồn của chính project
+### Mistake 6 — Relying on a Transitive Dependency in the Project's Own Source Code
 
-Nếu mã app dùng trực tiếp lớp C nhưng chỉ khai báo B, một bản cập nhật B có thể làm app mất C. Khai báo C trực tiếp.
+If app code directly uses class C while declaring only B, an update to B can cause the app to lose C. Declare C directly.
 
-### Lỗi 7 — Chạy `dependency:tree` ở sai module
+### Mistake 7 — Running `dependency:tree` on the Wrong Module
 
-Một root POM `packaging=pom` có thể không có graph như module ứng dụng. Sử dụng `-f cli-app/pom.xml` hoặc module selector phù hợp.
+A root POM with `packaging=pom` may not have the same graph as an application module. Use `-f cli-app/pom.xml` or an appropriate module selector.
 
-### Lỗi 8 — Nhìn `<modules>` rồi cho rằng có dependency
+### Mistake 8 — Looking at `<modules>` and Assuming a Dependency Exists
 
-Aggregation không tự tạo classpath. Chỉ khai báo module trong aggregator không khiến module này tự import được lớp từ module khác.
+Aggregation does not create a classpath. Merely listing modules in an aggregator does not allow one module to import classes from another module.
 
-### Lỗi 9 — Cho rằng build thành công chứng minh runtime classpath đủ
+### Mistake 9 — Assuming a Successful Build Proves the Runtime Classpath Is Complete
 
-Một dependency `provided` có thể cần container cung cấp. Một dependency bị exclusion hoặc chỉ có khi test có thể khiến ứng dụng chạy độc lập lỗi. Xác minh runtime/packaging/deployment thực tế.
+A `provided` dependency may require container provisioning. An excluded or test-only dependency can cause standalone execution to fail. Verify actual runtime/packaging/deployment.
 
-### Lỗi 10 — Nhầm plugin dependency với project dependency
+### Mistake 10 — Confusing Plugin Dependencies with Project Dependencies
 
-Maven plugins có classpath/phụ thuộc riêng. `dependencyManagement` của project không điều khiển mọi phiên bản JAR được plugin sử dụng. Khi debug lỗi plugin, kiểm tra cấu hình và dependency của plugin đó.
+Maven plugins have their own classpath/dependencies. The project's `dependencyManagement` does not control every JAR version used by a plugin. When debugging plugin errors, check that plugin's configuration and dependencies.
 
-### Lỗi 11 — Không xem POM/metadata của artifact đã resolve
+### Mistake 11 — Not Checking the POM/Metadata of the Resolved Artifact
 
-Nếu dependency có metadata lỗi, POM không tải được, parent không giải quyết được hoặc repository yêu cầu xác thực, Maven có thể không xây dựng được graph hoàn chỉnh. Kiểm tra repository settings và log resolution, không chỉ danh sách `dependencies`.
+If a dependency has broken metadata, an undownloadable POM, an unresolvable parent, or a repository requiring authentication, Maven may fail to build the full graph. Inspect repository settings and resolution logs, not just the `<dependencies>` list.
 
-### Lỗi 12 — So sánh cây từ hai môi trường không cùng cấu hình
+### Mistake 12 — Comparing Trees from Two Differently Configured Environments
 
-Profile, version, repository, local cache hoặc lệnh khác nhau có thể dẫn tới graph khác nhau. Khi so sánh local với CI, dùng cùng POM, JDK/Maven, profile và chính sách repository để giảm sai lệch.
+Different profiles, versions, repositories, local caches, or commands can produce different graphs. When comparing local with CI, use the same POM, JDK/Maven, profiles, and repository policies to minimize discrepancies.
 
-## 17. Quy trình chẩn đoán dependency thực tế
+## 17. Practical Dependency Diagnostic Workflow
 
-**Bước 1. Xác định project và lệnh.** Xem root, module/POM, profile và phase mà CI thực thi. Một reactor có nhiều module sẽ có nhiều góc nhìn dependency khác nhau.
+**Step 1. Identify the project and command.** Inspect the root, module/POM, profiles, and phase that CI executes. A multi-module reactor has multiple dependency perspectives.
 
-**Bước 2. Kiểm tra tọa độ và dependency trực tiếp.** Xem `<dependencies>` trong effective POM, bao gồm phần kế thừa từ parent; xem các phiên bản/điều kiện được quản lý trong `dependencyManagement`.
+**Step 2. Check coordinates and direct dependencies.** Inspect `<dependencies>` in the effective POM, including parent-inherited entries; inspect managed versions/conditions in `dependencyManagement`.
 
-**Bước 3. Chạy `dependency:tree`.** Chọn đúng module, ví dụ:
+**Step 3. Run `dependency:tree`.** Select the right module, for example:
 
 ```bash
 mvn -f cli-app/pom.xml dependency:tree
 ```
 
-Nếu các module nội bộ chưa có trong local repo, chạy build reactor/install phù hợp trước khi phân tích riêng; hoặc chạy cùng reactor với lựa chọn `-pl`/`-am` phù hợp.
+If internal modules are not yet in the local repo, run an appropriate reactor/install build before analyzing standalone; or run within the reactor using appropriate `-pl`/`-am` selectors.
 
-**Bước 4. Tìm đúng nhánh.** Dùng `-Dincludes=groupId:artifactId` để tìm đường dẫn của một artifact đáng ngờ. Nhìn nhãn scope và độ sâu.
+**Step 4. Find the exact branch.** Use `-Dincludes=groupId:artifactId` to trace the path of a suspect artifact. Observe scope labels and depth.
 
-**Bước 5. Kiểm tra conflict, optional và exclusions.** Nếu version bị thay, xem mediation và dependencyManagement; nếu dependency biến mất, kiểm tra scope/optional/exclusion.
+**Step 5. Check conflicts, optional, and exclusions.** If a version changed, check mediation and `dependencyManagement`; if a dependency vanished, check scope/optional/exclusions.
 
-**Bước 6. Kiểm tra dependency thực sự được sử dụng.** Dùng `dependency:analyze` để có gợi ý về used undeclared/unused declared; đánh giá lại với kiến thức về runtime/reflection.
+**Step 6. Check actually used dependencies.** Use `dependency:analyze` for hints on used undeclared / unused declared; re-evaluate with knowledge of runtime/reflection.
 
-**Bước 7. Kiểm tra classpath/runtime.** Nếu gặp `ClassNotFoundException` hay `NoSuchMethodError`, xác định artifact và version có thực sự có ở môi trường chạy không. Một cây build thành công không đồng nghĩa đóng gói đã mang đủ runtime dependencies.
+**Step 7. Check classpath/runtime.** If encountering `ClassNotFoundException` or `NoSuchMethodError`, verify whether the artifact and version are actually present in the runtime environment. A successful build tree does not mean packaging includes all runtime dependencies.
 
-**Bước 8. Chốt version và chạy tests.** Điều chỉnh version/management/exclusions có chủ đích, so lại tree và xác minh chức năng ứng dụng. Với hệ thống phân phối, kiểm tra SBOM/security policy nếu được yêu cầu.
+**Step 8. Lock down versions and run tests.** Adjust versions/management/exclusions deliberately, re-compare the tree, and verify application functionality. For distributed systems, check SBOM/security policies if required.
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-Check Exercises
 
-**Câu 1.** POM A khai báo B. POM B khai báo C. Trong project A, đâu là dependency trực tiếp và đâu là dependency bắc cầu?
+**Question 1.** POM A declares B. POM B declares C. In project A, which is the direct dependency and which is the transitive dependency?
 
-**Đáp án:** B là dependency trực tiếp của A; C là dependency bắc cầu của A. Với B, C lại là trực tiếp.
+**Answer:** B is a direct dependency of A; C is a transitive dependency of A. For B, C is direct.
 
-**Câu 2.** Đường A -> B -> D:2.0 dài hai cạnh; đường A -> C -> E -> D:1.0 dài ba cạnh. Không có management hoặc khai báo trực tiếp khác. Maven thường chọn D phiên bản nào?
+**Question 2.** Path A -> B -> D:2.0 is two edges long; path A -> C -> E -> D:1.0 is three edges long. There is no management or other direct declaration. Which version of D does Maven usually choose?
 
-**Đáp án:** D:2.0 theo nguyên tắc nearest definition, vì đường đi ngắn hơn.
+**Answer:** D:2.0 by the nearest-definition principle, because the path is shorter.
 
-**Câu 3.** Hai đường A -> B -> D:2.0 và A -> C -> D:1.0 cùng độ sâu. B được khai báo trước C. Phiên bản D nào thường thắng khi không có management?
+**Question 3.** Two paths A -> B -> D:2.0 and A -> C -> D:1.0 have equal depth. B is declared before C. Which version of D usually wins without management?
 
-**Đáp án:** D:2.0 từ nhánh của B do khai báo đầu tiên thắng ở cùng độ sâu.
+**Answer:** D:2.0 from B's branch because the first declaration wins at equal depth.
 
-**Câu 4.** Parent có `dependencyManagement` quản lý `org.example:codec:2.0` nhưng app không khai báo hoặc nhận codec qua bất kỳ nhánh nào. Codec có tự nằm trong classpath không?
+**Question 4.** The parent has `dependencyManagement` managing `org.example:codec:2.0`, but the app neither declares nor receives `codec` along any branch. Is `codec` automatically on the classpath?
 
-**Đáp án:** Không. Management chỉ cung cấp quy tắc cho dependency khi nó được tham chiếu phù hợp; nó không tự tạo dependency.
+**Answer:** No. Management only supplies rules for a dependency when it is referenced appropriately; it does not create a dependency by itself.
 
-**Câu 5.** B có dependency C scope `test`. A phụ thuộc B scope `compile`. C có tự trở thành dependency của A không?
+**Question 5.** B has dependency C with `test` scope. A depends on B with `compile` scope. Does C automatically become a dependency of A?
 
-**Đáp án:** Không theo bảng truyền scope; dependency test của B không truyền sang A qua nhánh compile này.
+**Answer:** No, per the scope propagation table; B's test dependency does not propagate to A across this `compile` edge.
 
-**Câu 6.** B đánh dấu C `<optional>true</optional>`. A phụ thuộc B. A có tự nhận C không?
+**Question 6.** B marks C `<optional>true</optional>`. A depends on B. Does A automatically receive C?
 
-**Đáp án:** Không qua đường B -> C đó. Nếu A cần C, A tự khai báo dependency thích hợp.
+**Answer:** No, not through that B -> C path. If A needs C, A declares the appropriate dependency itself.
 
-**Câu 7.** A exclude C trên dependency B, nhưng A còn phụ thuộc D và D cũng phụ thuộc C. C có thể vẫn xuất hiện không?
+**Question 7.** A excludes C on dependency B, but A also depends on D and D also depends on C. Can C still appear?
 
-**Đáp án:** Có. Exclusion gắn vào nhánh A -> B; đường A -> D -> C vẫn có thể giữ C.
+**Answer:** Yes. The exclusion is attached to the A -> B edge; the path A -> D -> C can still keep C.
 
-**Câu 8.** App có `<modules>` liệt kê hai module nhưng không có `<dependency>` trỏ giữa chúng. Một module có tự dùng class của module kia không?
+**Question 8.** The app has `<modules>` listing two modules, with no `<dependency>` pointing between them. Can one module automatically use classes from the other?
 
-**Đáp án:** Không. Modules tạo aggregation, còn classpath cần quan hệ dependency.
+**Answer:** No. `<modules>` creates aggregation, while the classpath requires a dependency relationship.
 
-**Câu 9.** Trong ví dụ ba module, vì sao `cli-app` không trực tiếp khai báo `api-contract` mà Maven vẫn có thể cung cấp nó khi chạy?
+**Question 9.** In the three-module example, why does `cli-app` not directly declare `api-contract` yet Maven can still provide it at runtime?
 
-**Đáp án:** `cli-app` dùng `business-service` ở compile scope; `business-service` phụ thuộc `api-contract` ở compile scope. Maven truyền dependency theo đường bắc cầu phù hợp.
+**Answer:** `cli-app` uses `business-service` at `compile` scope; `business-service` depends on `api-contract` at `compile` scope. Maven propagates the dependency along the valid transitive path.
 
-**Câu 10.** Vì sao nhìn thấy `codec:1.0` trong log verbose không có nghĩa runtime dùng version 1.0?
+**Question 10.** Why does seeing `codec:1.0` in verbose logs not mean runtime uses version 1.0?
 
-**Đáp án:** Đó có thể là một nút “omitted for conflict”; Maven đã chọn một version khác cho graph classpath thực tế.
+**Answer:** That may be a node "omitted for conflict"; Maven chose another version for the actual classpath graph.
 
-**Câu 11.** Nếu app import trực tiếp một class thuộc dependency bắc cầu C, nên làm gì?
+**Question 11.** If the app directly imports a class belonging to transitive dependency C, what should you do?
 
-**Đáp án:** Khai báo C trực tiếp trong app để POM phản ánh sự phụ thuộc API thật và giảm rủi ro khi thư viện trung gian đổi graph.
+**Answer:** Declare C directly in the app so the POM reflects the real API dependency and reduces risk when intermediate libraries change their graphs.
 
-**Câu 12.** Muốn xem graph của đúng `cli-app` sau khi build tất cả module nội bộ, dùng lệnh nào?
+**Question 12.** To inspect the graph of just `cli-app` after building all internal modules, which commands can you run?
 
-**Đáp án:** Có thể chạy `mvn clean install` từ root dự án mẫu, rồi `mvn -f cli-app/pom.xml dependency:tree`. Đây là cách ví dụ bảo đảm các artifact nội bộ được cài vào local repository trước khi phân tích POM đơn lẻ.
+**Answer:** You can run `mvn clean install` from the sample project root, then `mvn -f cli-app/pom.xml dependency:tree`. This ensures the example's internal artifacts are installed into the local repository before analyzing the single POM.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Apache Maven – Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): transitive dependencies, nearest definition, scope, optional, exclusion, dependency management, BOM và bảng truyền scope.
-- [Apache Maven – POM Reference](https://maven.apache.org/pom.html): cấu trúc `<dependencies>`, `<dependencyManagement>`, `scope`, `optional` và `exclusions`.
-- [Apache Maven Dependency Plugin – dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html): goal, bộ lọc `includes`/`excludes`, `scope`, `verbose` và `outputType`.
-- [Apache Maven Dependency Plugin – Tree Output Formats](https://maven.apache.org/plugins/maven-dependency-plugin/examples/tree-mojo.html): ví dụ `dot`, `graphml`, `tgf`, `json`.
-- [Apache Maven Dependency Plugin – dependency:analyze](https://maven.apache.org/plugins/maven-dependency-plugin/analyze-mojo.html): gợi ý used undeclared/unused declared.
-- [Apache Maven – Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html): Maven reactor, lựa chọn modules và quan hệ dependency khi build.
-- [Apache Maven – Introduction to the POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html): inheritance, aggregation, effective POM và dependencies.
-- [Apache Maven Enforcer Plugin – Dependency Convergence](https://maven.apache.org/enforcer/enforcer-rules/dependencyConvergence.html): ví dụ quy tắc kiểm soát phiên bản dependency.
+- [Apache Maven – Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): transitive dependencies, nearest definition, scope, optional, exclusions, dependency management, BOMs, and scope propagation table.
+- [Apache Maven – POM Reference](https://maven.apache.org/pom.html): structure of `<dependencies>`, `<dependencyManagement>`, `scope`, `optional`, and `exclusions`.
+- [Apache Maven Dependency Plugin – dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html): goal, `includes`/`excludes` filters, `scope`, `verbose`, and `outputType`.
+- [Apache Maven Dependency Plugin – Tree Output Formats](https://maven.apache.org/plugins/maven-dependency-plugin/examples/tree-mojo.html): `dot`, `graphml`, `tgf`, and `json` examples.
+- [Apache Maven Dependency Plugin – dependency:analyze](https://maven.apache.org/plugins/maven-dependency-plugin/analyze-mojo.html): hints on used undeclared / unused declared dependencies.
+- [Apache Maven – Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html): Maven reactor, module selection, and dependency relationships during builds.
+- [Apache Maven – Introduction to the POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html): inheritance, aggregation, effective POM, and dependencies.
+- [Apache Maven Enforcer Plugin – Dependency Convergence](https://maven.apache.org/enforcer/enforcer-rules/dependencyConvergence.html): example rule for controlling dependency versions.

@@ -1,41 +1,41 @@
-# Cây thống kê thứ tự với kích thước cây con
+# Order-Statistic Tree with Subtree Size
 
-## 1. Vì sao cây tìm kiếm cần thêm thông tin?
+## 1. Why does a search tree need extra information?
 
-Cây tìm kiếm nhị phân (BST) lưu khóa theo thứ tự:
+A binary search tree (BST) stores keys in order:
 
-- Mọi khóa trong cây con trái nhỏ hơn khóa tại nút.
-- Mọi khóa trong cây con phải lớn hơn khóa tại nút.
+- Every key in the left subtree is smaller than the key at the node.
+- Every key in the right subtree is larger than the key at the node.
 
-Với BST cân bằng, tìm kiếm một khóa có chi phí O(log n). Nhưng nếu ứng dụng cần hỏi **phần tử nhỏ thứ k**, **một khóa đứng ở vị trí nào**, hoặc **có bao nhiêu khóa nhỏ hơn x**, việc chỉ lưu khóa và con trỏ trái/phải chưa đủ để trả lời hiệu quả.
+With a balanced BST, searching for a key costs O(log n). However, if an application needs to ask for **the k-th smallest element**, **what position a key occupies**, or **how many keys are smaller than x**, storing only keys and left/right pointers is not enough to answer efficiently.
 
-Ta có thể duyệt inorder để lấy toàn bộ khóa rồi đếm, nhưng cách đó tốn O(n) thời gian. Một cách tốt hơn là tăng cường mỗi nút bằng số lượng nút trong cây con của nó.
+We could perform an inorder traversal to collect all keys and count, but that takes O(n) time. A better approach is to augment each node with the number of nodes in its subtree.
 
-**Cây thống kê thứ tự (order-statistic tree)** lưu thêm trường subtree_size tại mỗi nút:
+An **order-statistic tree** stores an additional subtree_size field at each node:
 
 \[
 size(x)=1+size(x.left)+size(x.right).
 \]
 
-Quy ước cây rỗng có kích thước 0. Nhờ biết số nút bên trái, ta có thể quyết định phần tử cần tìm nằm ở cây con trái, chính nút hiện tại hay cây con phải.
+By convention, an empty tree has size 0. Knowing the number of nodes on the left allows us to decide whether the target element lies in the left subtree, at the current node, or in the right subtree.
 
-Trong module **COMPUTER_SCIENCE_DATA_STRUCTURES**, người học xây dựng nền tảng qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; trọng tâm là bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài thuộc chương **Cây tăng cường** này tập trung vào việc bổ sung kích thước cây con để hỗ trợ truy vấn thứ hạng và chọn phần tử theo thứ tự.
+In the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, learners build foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; the focus is on invariants, operations, and time/space complexity to select the right structure. This lesson in the **Augmented Trees** chapter focuses on adding subtree size to support rank and order-based selection queries.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích augmentation và bất biến subtree_size.
-2. Tính kích thước cây con sau khi thay đổi một nhánh.
-3. Cài đặt select(k) theo chỉ số bắt đầu từ 0.
-4. Cài đặt rank(key) để đếm số khóa nhỏ hơn một khóa.
-5. Duy trì metadata khi chèn, xóa và quay AVL.
-6. Phân tích vì sao rank/select chạy O(log n) trên cây cân bằng.
-7. Phân biệt chi phí của cây cân bằng với BST có thể suy biến.
+1. Explain augmentation and the subtree_size invariant.
+2. Compute subtree size after modifying a branch.
+3. Implement select(k) with 0-based indexing.
+4. Implement rank(key) to count keys smaller than a key.
+5. Maintain metadata on insertion, deletion, and AVL rotation.
+6. Analyze why rank/select run in O(log n) on a balanced tree.
+7. Distinguish the cost of a balanced tree from a potentially degenerate BST.
 
-## 2. Augmentation là gì?
+## 2. What is augmentation?
 
-Augmentation là kỹ thuật lưu thêm metadata tại mỗi nút để hỗ trợ truy vấn mới, trong khi vẫn giữ cấu trúc cơ sở và các bất biến của nó.
+Augmentation is the technique of storing additional metadata at each node to support new queries while preserving the base structure and its invariants.
 
-Một nút BST cơ bản thường có:
+A basic BST node typically has:
 
 ~~~text
 Node
@@ -44,7 +44,7 @@ Node
   right
 ~~~
 
-Nút trong order-statistic tree có thêm:
+A node in an order-statistic tree also has:
 
 ~~~text
 Node
@@ -56,27 +56,27 @@ Node
   subtree_size
 ~~~
 
-Trong bài này, height được dùng để giữ cân bằng AVL; subtree_size phục vụ truy vấn thống kê thứ tự.
+In this lesson, height is used to maintain AVL balance; subtree_size serves order-statistic queries.
 
-### 2.1. Metadata phải tính được từ nút và các con
+### 2.1. Metadata must be computable from the node and its children
 
-Một thuộc tính augmentation dễ duy trì thường có dạng:
+An easy-to-maintain augmentation property typically has the form:
 
 \[
 metadata(x)=F(metadata(x.left),metadata(x.right),data(x)).
 \]
 
-Với subtree size:
+For subtree size:
 
 \[
 size(x)=size(x.left)+1+size(x.right).
 \]
 
-Ta chỉ cần biết kích thước hai cây con và tính lại một số phép cộng hằng số. Không cần quét toàn bộ cây con mỗi khi cập nhật.
+We only need to know the sizes of the two subtrees and recompute a constant number of additions. There is no need to scan the entire subtree on every update.
 
-### 2.2. Bất biến là điều kiện bắt buộc
+### 2.2. The invariant is mandatory
 
-Mỗi nút phải luôn thỏa:
+Every node must always satisfy:
 
 ~~~text
 subtree_size(x)
@@ -85,11 +85,11 @@ subtree_size(x)
     + subtree_size(x.right)
 ~~~
 
-Nếu một phép quay thay đổi con trái/phải nhưng quên cập nhật subtree_size, cây vẫn có thể trông đúng khi duyệt inorder, nhưng rank và select sẽ trả kết quả sai.
+If a rotation changes left/right children but forgets to update subtree_size, the tree may still look valid under inorder traversal, yet rank and select will return wrong results.
 
-## 3. Ví dụ cây và kích thước cây con
+## 3. Example tree and subtree sizes
 
-Xét cây có các khóa 5, 10, 15, 20, 25, 30, 35:
+Consider a tree with keys 5, 10, 15, 20, 25, 30, 35:
 
 ~~~text
                   20 (size=7)
@@ -99,198 +99,198 @@ Xét cây có các khóa 5, 10, 15, 20, 25, 30, 35:
        5 (1)   15 (1)   25 (1)   35 (1)
 ~~~
 
-Tại nút 10:
+At node 10:
 
 \[
 size(10)=1+1+1=3.
 \]
 
-Tại nút 30:
+At node 30:
 
 \[
 size(30)=1+1+1=3.
 \]
 
-Tại gốc 20:
+At root 20:
 
 \[
 size(20)=1+3+3=7.
 \]
 
-### 3.1. Kích thước cây con trái cho biết vị trí của nút
+### 3.1. Left subtree size reveals the node's position
 
-Ở gốc 20, cây con trái có 3 nút. Theo thứ tự inorder:
+At root 20, the left subtree has 3 nodes. In inorder order:
 
-1. Ba phần tử đầu nằm trong cây con trái: 5, 10, 15.
-2. Phần tử tiếp theo là chính nút 20.
-3. Các phần tử còn lại nằm trong cây con phải: 25, 30, 35.
+1. The first three elements are in the left subtree: 5, 10, 15.
+2. The next element is node 20 itself.
+3. The remaining elements are in the right subtree: 25, 30, 35.
 
-Do đó:
+Therefore:
 
-- Chỉ số 0, 1, 2 thuộc cây con trái.
-- Chỉ số 3 là nút 20.
-- Chỉ số 4, 5, 6 thuộc cây con phải.
+- Indices 0, 1, 2 belong to the left subtree.
+- Index 3 is node 20.
+- Indices 4, 5, 6 belong to the right subtree.
 
-Đây là nền tảng của select(k).
+This is the foundation of select(k).
 
-## 4. Quy ước thứ hạng và chỉ số
+## 4. Rank and indexing conventions
 
-Trong bài này, select(k) dùng chỉ số bắt đầu từ 0:
+In this lesson, select(k) uses 0-based indexing:
 
-- select(0) trả khóa nhỏ nhất.
-- select(1) trả khóa nhỏ thứ hai.
-- select(n - 1) trả khóa lớn nhất.
+- select(0) returns the smallest key.
+- select(1) returns the second smallest key.
+- select(n - 1) returns the largest key.
 
-rank(key) trả số lượng khóa **nhỏ hơn nghiêm ngặt** key. Nếu key tồn tại, đây chính là vị trí zero-based của key trong thứ tự tăng dần. Nếu key không tồn tại, kết quả là vị trí chèn của key trong dãy đã sắp xếp.
+rank(key) returns the number of keys **strictly smaller than** key. If key exists, this is its zero-based position in ascending order. If key does not exist, the result is the insertion position of key in the sorted sequence.
 
-Ví dụ với các khóa:
+Example with keys:
 
 ~~~text
 5, 10, 15, 20, 25, 30, 35
 ~~~
 
-| Truy vấn | Kết quả | Ý nghĩa |
+| Query | Result | Meaning |
 | --- | --- | --- |
-| select(0) | 5 | Phần tử nhỏ nhất |
-| select(3) | 20 | Phần tử nhỏ thứ tư |
-| select(6) | 35 | Phần tử lớn nhất |
-| rank(5) | 0 | Không có khóa nào nhỏ hơn 5 |
-| rank(20) | 3 | Có 3 khóa nhỏ hơn 20 |
-| rank(22) | 4 | Có 4 khóa nhỏ hơn 22 |
-| rank(40) | 7 | Cả 7 khóa đều nhỏ hơn 40 |
+| select(0) | 5 | Smallest element |
+| select(3) | 20 | Fourth smallest element |
+| select(6) | 35 | Largest element |
+| rank(5) | 0 | No keys smaller than 5 |
+| rank(20) | 3 | 3 keys smaller than 20 |
+| rank(22) | 4 | 4 keys smaller than 22 |
+| rank(40) | 7 | All 7 keys are smaller than 40 |
 
-### 4.1. Phân biệt rank zero-based và thứ hạng one-based
+### 4.1. Distinguishing zero-based rank from one-based rank
 
-Một số tài liệu gọi phần tử nhỏ nhất là phần tử hạng 1. Khi đó:
+Some texts refer to the smallest element as rank 1. In that case:
 
 \[
 rank_{1-based}(key)=rank(key)+1
 \]
 
-nếu key tồn tại.
+if key exists.
 
-Ta dùng quy ước zero-based xuyên suốt để khớp với chỉ số mảng và Python. Nếu API cần thứ hạng one-based, hãy đổi ở lớp giao diện và ghi rõ hợp đồng.
+We use the zero-based convention throughout to match array and Python indexing. If an API needs one-based ranks, convert at the interface layer and document the contract clearly.
 
-## 5. Truy vấn select(k): chọn phần tử theo thứ tự
+## 5. Select(k) query: choosing the element by order
 
-Tại nút x, đặt:
+At node x, let:
 
 \[
 L=size(x.left).
 \]
 
-Trong thứ tự inorder:
+In inorder sequence:
 
-- L phần tử đầu tiên nằm trong cây con trái.
-- Nút x đứng tại chỉ số L tính trong cây con hiện tại.
-- Các phần tử có chỉ số lớn hơn L nằm trong cây con phải.
+- The first L elements lie in the left subtree.
+- Node x stands at index L within the current subtree.
+- Elements with index greater than L lie in the right subtree.
 
-Vì vậy:
+Therefore:
 
-1. Nếu k < L, đi sang trái; k không đổi.
-2. Nếu k = L, trả về x.
-3. Nếu k > L, đi sang phải với chỉ số mới k - L - 1.
+1. If k < L, go left; k stays unchanged.
+2. If k = L, return x.
+3. If k > L, go right with new index k - L - 1.
 
-### 5.1. Mã giả
+### 5.1. Pseudocode
 
 ~~~text
 select(x, k):
     L = size(x.left)
 
-    nếu k < L:
+    if k < L:
         return select(x.left, k)
 
-    nếu k == L:
+    if k == L:
         return x
 
     return select(x.right, k - L - 1)
 ~~~
 
-Ví dụ select(5) tại gốc 20:
+Example select(5) at root 20:
 
-- size cây con trái = 3.
-- 5 > 3, nên chuyển sang cây con phải với k mới = 5 − 3 − 1 = 1.
-- Tại nút 30, cây con trái có size 1.
-- k mới bằng 1, nên chọn nút 30.
+- left subtree size = 3.
+- 5 > 3, so move to the right subtree with new k = 5 − 3 − 1 = 1.
+- At node 30, left subtree has size 1.
+- New k equals 1, so choose node 30.
 
-Kết quả là 30, phần tử có chỉ số 5 trong dãy đã sắp xếp.
+The result is 30, the element at index 5 in the sorted sequence.
 
-### 5.2. Kiểm tra chỉ số
+### 5.2. Bounds checking
 
-Nếu cây có n nút, chỉ số hợp lệ là:
+If the tree has n nodes, valid indices are:
 
 \[
 0\le k<n.
 \]
 
-Nếu k âm hoặc k ≥ n, API nên báo lỗi chỉ số thay vì trả về một nút tùy ý.
+If k is negative or k ≥ n, the API should raise an index error rather than returning an arbitrary node.
 
-## 6. Truy vấn rank(key): đếm số khóa nhỏ hơn
+## 6. Rank(key) query: counting smaller keys
 
-Ta đi từ gốc xuống như tìm kiếm BST, đồng thời cộng kích thước những vùng chắc chắn nhỏ hơn key.
+We walk down from the root like a BST search, while adding the sizes of regions guaranteed to be smaller than key.
 
-Tại nút x:
+At node x:
 
-- Nếu key < x.key, mọi nút ở cây con phải và chính x đều lớn hơn key; đi trái.
-- Nếu x.key < key, toàn bộ cây con trái và chính x đều nhỏ hơn key; cộng size(x.left) + 1, rồi đi phải.
-- Nếu hai khóa tương đương theo comparator, cộng size(x.left) và kết thúc.
+- If key < x.key, every node in the right subtree and x itself are larger than key; go left.
+- If x.key < key, the entire left subtree and x itself are smaller than key; add size(x.left) + 1, then go right.
+- If the two keys are equivalent according to the comparator, add size(x.left) and finish.
 
-Nếu đi tới cây rỗng mà chưa gặp khóa, tổng đã cộng là số khóa nhỏ hơn key, tức vị trí chèn của key.
+If we reach an empty tree without encountering the key, the accumulated sum is the number of keys smaller than key, i.e., key's insertion position.
 
-### 6.1. Mã giả
+### 6.1. Pseudocode
 
 ~~~text
 rank(root, key):
     result = 0
     current = root
 
-    while current tồn tại:
-        nếu key < current.key:
+    while current exists:
+        if key < current.key:
             current = current.left
-        ngược lại nếu current.key < key:
+        else if current.key < key:
             result += size(current.left) + 1
             current = current.right
-        ngược lại:
+        else:
             return result + size(current.left)
 
     return result
 ~~~
 
-Ví dụ rank(22):
+Example rank(22):
 
-- Tại 20: 20 < 22, cộng size(left) + 1 = 3 + 1 = 4, đi phải.
-- Tại 30: 22 < 30, đi trái.
-- Tại 25: 22 < 25, đi trái.
-- Tới NIL, trả 4.
+- At 20: 20 < 22, add size(left) + 1 = 3 + 1 = 4, go right.
+- At 30: 22 < 30, go left.
+- At 25: 22 < 25, go left.
+- Reached NIL, return 4.
 
-Có bốn khóa nhỏ hơn 22: 5, 10, 15, 20.
+There are four keys smaller than 22: 5, 10, 15, 20.
 
-### 6.2. Rank của khóa không tồn tại
+### 6.2. Rank of a missing key
 
-Nếu key không có trong cây, thuật toán vẫn trả số khóa nhỏ hơn key. Đây là vị trí mà key sẽ được chèn để giữ thứ tự.
+If key is not in the tree, the algorithm still returns the number of keys smaller than key. This is the position where key would be inserted to preserve order.
 
-Ví dụ rank(22) = 4 dù 22 chưa được lưu.
+For example, rank(22) = 4 even though 22 is not stored.
 
-## 7. Từ BST sang cây cân bằng có augmentation
+## 7. From BST to an augmented balanced tree
 
-Nếu chỉ tăng cường một BST không cân bằng, rank và select vẫn đúng, nhưng đường đi có thể dài O(n). Muốn có O(log n), cần kết hợp augmentation với cây tự cân bằng.
+If we only augment an unbalanced BST, rank and select remain correct, but paths can be O(n) long. To achieve O(log n), augmentation must be combined with a self-balancing tree.
 
-Có thể tăng cường nhiều loại cây:
+Many types of trees can be augmented:
 
 - AVL tree.
 - Red-black tree.
 - Treap.
 
-Trong bài này, ta chọn **AVL tree** để minh họa. AVL giữ chênh lệch chiều cao hai cây con của mỗi nút không quá 1. Mỗi nút lưu cả height và subtree_size.
+In this lesson, we choose an **AVL tree** for illustration. AVL keeps the height difference between the two subtrees of every node at most 1. Each node stores both height and subtree_size.
 
-### 7.1. Metadata tại một nút AVL
+### 7.1. Metadata at an AVL node
 
-Quy ước:
+Conventions:
 
-- Cây rỗng có height = 0 và size = 0.
-- Nút lá có height = 1 và size = 1.
+- An empty tree has height = 0 and size = 0.
+- A leaf node has height = 1 and size = 1.
 
-Với nút x:
+For node x:
 
 \[
 height(x)=1+\max(height(x.left),height(x.right))
@@ -300,82 +300,82 @@ height(x)=1+\max(height(x.left),height(x.right))
 size(x)=1+size(x.left)+size(x.right).
 \]
 
-Hai metadata được tính lại trong cùng một hàm refresh.
+Both metadata fields are recomputed in the same refresh function.
 
 ### 7.2. Balance factor
 
-Định nghĩa:
+Definition:
 
 \[
 BF(x)=height(x.left)-height(x.right).
 \]
 
-AVL yêu cầu:
+AVL requires:
 
 \[
 -1\le BF(x)\le 1.
 \]
 
-Khi insert/delete làm mất cân bằng, cây quay để khôi phục điều kiện này. Sau mỗi thay đổi liên kết, phải cập nhật height và subtree_size theo đúng thứ tự.
+When insert/delete causes imbalance, the tree rotates to restore this condition. After any link change, height and subtree_size must be updated in the proper order.
 
-## 8. Cập nhật subtree_size khi chèn
+## 8. Updating subtree_size on insertion
 
-Khi chèn một khóa mới, trước hết đi theo quy tắc BST để tìm vị trí lá. Khi quay lui:
+When inserting a new key, first follow BST rules to find the leaf position. On backtracking:
 
-1. Cập nhật height từ hai con.
-2. Cập nhật subtree_size từ hai con.
-3. Kiểm tra balance factor.
-4. Nếu cần, quay AVL và cập nhật metadata ở các nút bị thay đổi.
+1. Update height from the two children.
+2. Update subtree_size from the two children.
+3. Check the balance factor.
+4. If needed, perform AVL rotation(s) and update metadata at modified nodes.
 
-Ví dụ thêm 17 vào cây ở mục 3:
+Example adding 17 to the tree in section 3:
 
-- 17 đi vào cây con phải của 15.
-- size(15) tăng từ 1 lên 2.
-- size(10) tăng từ 3 lên 4.
-- size(20) tăng từ 7 lên 8.
+- 17 enters the right subtree of 15.
+- size(15) increases from 1 to 2.
+- size(10) increases from 3 to 4.
+- size(20) increases from 7 to 8.
 
-Nếu không có quay, chỉ các nút trên đường từ vị trí chèn về gốc cần cập nhật.
+If no rotation occurs, only nodes on the path from the insertion point back to the root need updating.
 
-### 8.1. Chèn khóa đã tồn tại
+### 8.1. Inserting an existing key
 
-Cài đặt bên dưới dùng chính sách map:
+The implementation below uses map semantics:
 
-- Nếu key chưa có, tạo nút và tăng subtree_size trên đường đi.
-- Nếu key đã có, chỉ cập nhật value; số nút không đổi.
+- If key does not exist, create a node and increment subtree_size along the path.
+- If key already exists, only update value; the node count does not change.
 
-Vì vậy, duplicate update không làm tăng subtree_size.
+Thus, a duplicate update does not increase subtree_size.
 
-## 9. Cập nhật subtree_size khi xóa
+## 9. Updating subtree_size on deletion
 
-Khi xóa một nút:
+When deleting a node:
 
-- Nếu nút là lá, bỏ liên kết từ cha.
-- Nếu nút có một con, thay nút bằng cây con đó.
-- Nếu nút có hai con, tìm successor (nút nhỏ nhất ở cây con phải), chuyển successor lên vị trí nút bị xóa, rồi tái cân bằng.
+- If the node is a leaf, remove the link from its parent.
+- If the node has one child, replace the node with that subtree.
+- If the node has two children, find the successor (smallest node in the right subtree), move the successor into the deleted node's position, and rebalance.
 
-Trên đường quay lui, cập nhật lại height, subtree_size và cân bằng AVL.
+On the backtracking path, recompute height, subtree_size, and AVL balance.
 
-### 9.1. Vì sao xóa nút hai con cần cẩn thận?
+### 9.1. Why does deleting a two-child node require care?
 
-Giả sử xóa nút 20. Successor là nút nhỏ nhất trong cây con phải, ví dụ 25. Sau khi chuyển 25 lên vị trí 20:
+Suppose we delete node 20. The successor is the smallest node in the right subtree, say 25. After moving 25 into node 20's position:
 
-- Cây con trái của nút thay thế là cây con trái cũ của 20.
-- Cây con phải là cây con phải cũ sau khi đã lấy 25 ra.
-- subtree_size của nút thay thế phải được tính lại từ hai cây con mới.
+- The replacement node's left subtree is the old left subtree of 20.
+- The right subtree is the old right subtree after removing 25.
+- The replacement node's subtree_size must be recomputed from its two new subtrees.
 
-Không được giữ nguyên size cũ của successor vì kích thước cây con tại vị trí mới đã khác.
+Do not keep the successor's old size because the subtree size at its new position is different.
 
-### 9.2. Xóa khóa không tồn tại
+### 9.2. Deleting a missing key
 
-Nếu không tìm thấy key, cây không thay đổi:
+If key is not found, the tree does not change:
 
-- Không thay đổi subtree_size.
-- Không thay đổi height hoặc shape.
-- Không giảm số phần tử.
+- Do not change subtree_size.
+- Do not change height or shape.
+- Do not decrement element count.
 
-## 10. Phép quay AVL phải cập nhật metadata
+## 10. AVL rotations must update metadata
 
-Xét quay phải tại nút y:
+Consider a right rotation at node y:
 
 ~~~text
        y                 x
@@ -385,17 +385,17 @@ Xét quay phải tại nút y:
    A   B                 B   C
 ~~~
 
-Các liên kết thay đổi:
+Changed links:
 
-- y.left nhận B.
-- x.right trỏ tới y.
+- y.left receives B.
+- x.right points to y.
 
-Sau khi nối lại, thứ tự cập nhật metadata:
+After rewiring, metadata update order:
 
-1. Refresh y trước vì y trở thành nút con.
-2. Refresh x sau vì x trở thành gốc cây con mới.
+1. Refresh y first because y becomes a child node.
+2. Refresh x second because x becomes the new subtree root.
 
-### 10.1. Công thức
+### 10.1. Formula
 
 ~~~python
 y.left = x.right
@@ -404,22 +404,22 @@ refresh(y)
 refresh(x)
 ~~~
 
-Quay trái đối xứng: cập nhật nút cũ ở dưới trước, nút mới ở trên sau.
+Left rotation is symmetric: update the old lower node first, then the new upper node.
 
-Nếu refresh theo thứ tự ngược, x có thể đọc size cũ của y và lưu kết quả sai.
+If refreshed in reverse order, x can read y's stale size and store an incorrect result.
 
-## 11. Cài đặt OrderStatisticTree bằng AVL
+## 11. Implementing OrderStatisticTree with AVL
 
-Ta xây dựng một ordered map đơn giản:
+We build a simple ordered map:
 
-- key quyết định thứ tự.
-- value là dữ liệu đi kèm.
-- Mỗi key chỉ xuất hiện một lần.
-- Insert key trùng cập nhật value và không đổi số nút.
-- Select dùng chỉ số zero-based.
-- Rank đếm số key nhỏ hơn nghiêm ngặt.
+- key determines order.
+- value is associated data.
+- Each key appears at most once.
+- Inserting a duplicate key updates value without changing node count.
+- Select uses zero-based indexing.
+- Rank counts strictly smaller keys.
 
-Mỗi nút lưu:
+Each node stores:
 
 ~~~text
 Node
@@ -431,9 +431,9 @@ Node
   subtree_size
 ~~~
 
-Các hàm refresh và rebalance được gọi trên đường quay lui sau insert/delete và sau mỗi phép quay.
+The refresh and rebalance functions are called on the backtracking path after insert/delete and after every rotation.
 
-### 11.1. Node và các hàm metadata
+### 11.1. Node and metadata helpers
 
 ~~~python
 class Node:
@@ -471,9 +471,9 @@ class OrderStatisticTree:
         return self._height(node.left) - self._height(node.right)
 ~~~
 
-Refresh chạy O(1): chỉ đọc metadata của hai con và tính lại hai giá trị tại nút hiện tại.
+Refresh runs in O(1): it only reads the metadata of two children and recomputes two values at the current node.
 
-### 11.2. Phép quay
+### 11.2. Rotations
 
 ~~~python
     def _rotate_right(self, y):
@@ -499,9 +499,9 @@ Refresh chạy O(1): chỉ đọc metadata của hai con và tính lại hai gi�
         return y
 ~~~
 
-Nút cũ ở dưới được refresh trước, sau đó mới refresh nút gốc mới của cây con.
+The lower old node is refreshed first, followed by the new subtree root.
 
-### 11.3. Khôi phục cân bằng
+### 11.3. Restoring balance
 
 ~~~python
     def _rebalance(self, node):
@@ -521,16 +521,16 @@ Nút cũ ở dưới được refresh trước, sau đó mới refresh nút gố
         return node
 ~~~
 
-Hai trường hợp quay kép:
+The two double-rotation cases:
 
-- Left-Right: cây con trái nghiêng phải; quay trái tại con trái rồi quay phải tại nút hiện tại.
-- Right-Left: cây con phải nghiêng trái; quay phải tại con phải rồi quay trái tại nút hiện tại.
+- Left-Right: left subtree leans right; rotate left at the left child, then rotate right at the current node.
+- Right-Left: right subtree leans left; rotate right at the right child, then rotate left at the current node.
 
-Mọi phép quay đều dùng các hàm đã refresh metadata.
+All rotations use functions that already refresh metadata.
 
-## 12. Chèn khóa và cập nhật kích thước
+## 12. Inserting keys and updating sizes
 
-Hàm insert đệ quy trả về gốc cây con mới sau khi chèn và một cờ cho biết có tạo nút mới hay không.
+The recursive insert returns the new subtree root after insertion along with a flag indicating whether a new node was created.
 
 ~~~python
     def _insert(self, node, key, value):
@@ -551,19 +551,19 @@ Hàm insert đệ quy trả về gốc cây con mới sau khi chèn và một c�
 
     def insert(self, key, value):
         if key is None:
-            raise ValueError("None không được dùng làm key")
+            raise ValueError("None cannot be used as a key")
         self.root, inserted = self._insert(self.root, key, value)
         return inserted
 ~~~
 
-Khi key trùng, hàm trả ngay mà không đổi subtree_size. Khi tạo nút mới, mỗi tổ tiên trên đường đi được refresh và có thể quay để khôi phục AVL.
+When key is a duplicate, the function returns immediately without changing subtree_size. When a new node is created, each ancestor along the path is refreshed and possibly rotated to restore AVL balance.
 
-### 12.1. Tìm kiếm thông thường
+### 12.1. Standard search
 
 ~~~python
     def search(self, key):
         if key is None:
-            raise ValueError("None không được dùng làm key")
+            raise ValueError("None cannot be used as a key")
 
         current = self.root
         while current is not None:
@@ -576,14 +576,14 @@ Khi key trùng, hàm trả ngay mà không đổi subtree_size. Khi tạo nút m
         return False, None
 ~~~
 
-Search trả cặp (found, value), nên value bằng None vẫn không nhầm với trường hợp không tìm thấy.
+Search returns a (found, value) pair so that a value of None is not confused with a missing key.
 
-## 13. Chọn phần tử theo chỉ số
+## 13. Selecting an element by index
 
 ~~~python
     def select(self, k):
         if type(k) is not int or not 0 <= k < self._size(self.root):
-            raise IndexError("k nằm ngoài phạm vi")
+            raise IndexError("k is out of range")
 
         current = self.root
         while current is not None:
@@ -597,19 +597,19 @@ Search trả cặp (found, value), nên value bằng None vẫn không nhầm v�
                 k -= left_size + 1
                 current = current.right
 
-        raise AssertionError("subtree_size không nhất quán")
+        raise AssertionError("inconsistent subtree_size")
 ~~~
 
-Kiểm tra phạm vi ban đầu dùng size ở gốc. Mỗi vòng lặp chỉ đi xuống một nhánh; không cần tạo mảng inorder hoặc duyệt các nút đã đứng trước.
+The initial range check uses size at the root. Each loop iteration descends only one branch; there is no need to build an inorder array or traverse preceding nodes.
 
-## 14. Tính rank và đếm phần tử trong khoảng
+## 14. Computing rank and counting elements in a range
 
-### 14.1. Rank nghiêm ngặt
+### 14.1. Strict rank
 
 ~~~python
     def rank(self, key):
         if key is None:
-            raise ValueError("None không được dùng làm key")
+            raise ValueError("None cannot be used as a key")
 
         result = 0
         current = self.root
@@ -627,16 +627,16 @@ Kiểm tra phạm vi ban đầu dùng size ở gốc. Mỗi vòng lặp chỉ đ
         return result
 ~~~
 
-Khi đi sang phải, cây con trái và nút hiện tại đều nhỏ hơn key nên được cộng vào kết quả. Khi gặp key tương đương, chỉ cộng thêm cây con trái.
+When moving right, both the left subtree and the current node are smaller than key and are added to the result. When encountering an equivalent key, only the left subtree is added.
 
-### 14.2. Rank không vượt quá key
+### 14.2. Rank less than or equal to key
 
-Đôi khi ứng dụng cần đếm số khóa nhỏ hơn hoặc bằng key. Ta định nghĩa rank_le:
+Sometimes an application needs to count keys less than or equal to key. We define rank_le:
 
 ~~~python
     def rank_le(self, key):
         if key is None:
-            raise ValueError("None không được dùng làm key")
+            raise ValueError("None cannot be used as a key")
 
         result = 0
         current = self.root
@@ -649,9 +649,9 @@ Khi đi sang phải, cây con trái và nút hiện tại đều nhỏ hơn key 
         return result
 ~~~
 
-### 14.3. Đếm khóa trong đoạn đóng [low, high]
+### 14.3. Counting keys in closed interval [low, high]
 
-Với khóa duy nhất:
+With unique keys:
 
 \[
 count([low,high])=rank\_le(high)-rank(low).
@@ -660,23 +660,23 @@ count([low,high])=rank\_le(high)-rank(low).
 ~~~python
     def count_range(self, low, high):
         if low is None or high is None:
-            raise ValueError("None không được dùng làm key")
+            raise ValueError("None cannot be used as a key")
         if high < low:
             return 0
         return self.rank_le(high) - self.rank(low)
 ~~~
 
-Ví dụ các khóa 5, 10, 15, 20, 25, 30, 35:
+Example with keys 5, 10, 15, 20, 25, 30, 35:
 
 - rank(15) = 2.
 - rank_le(30) = 6.
 - count_range(15, 30) = 6 − 2 = 4.
 
-Các khóa trong đoạn là 15, 20, 25, 30.
+The keys in the interval are 15, 20, 25, 30.
 
-## 15. Xóa nút và lấy successor
+## 15. Deleting a node and taking the successor
 
-Để xóa nút có hai con, ta lấy nút nhỏ nhất ở cây con phải. Hàm pop_min trả về cây con sau khi bỏ nút nhỏ nhất và chính nút nhỏ nhất đó.
+To delete a node with two children, we take the smallest node in the right subtree. The pop_min helper returns the subtree after removing the smallest node along with that smallest node itself.
 
 ~~~python
     def _pop_min(self, node):
@@ -687,9 +687,9 @@ Các khóa trong đoạn là 15, 20, 25, 30.
         return self._rebalance(node), minimum
 ~~~
 
-Các tổ tiên của nút nhỏ nhất được refresh và cân bằng lại khi đệ quy quay lui.
+Ancestors of the smallest node are refreshed and rebalanced as the recursion unwinds.
 
-### 15.1. Xóa theo khóa
+### 15.1. Deleting by key
 
 ~~~python
     def _delete(self, node, key):
@@ -718,16 +718,16 @@ Các tổ tiên của nút nhỏ nhất được refresh và cân bằng lại k
 
     def delete(self, key):
         if key is None:
-            raise ValueError("None không được dùng làm key")
+            raise ValueError("None cannot be used as a key")
         self.root, deleted = self._delete(self.root, key)
         return deleted
 ~~~
 
-Khi nút có hai con, successor được tháo khỏi cây con phải trước. Sau đó nó nhận cây con trái cũ và cây con phải đã cập nhật. Hàm rebalance tính lại cả height lẫn subtree_size tại vị trí mới.
+When a node has two children, the successor is detached from the right subtree first. It then receives the old left subtree and the updated right subtree. Rebalance recomputes both height and subtree_size at the new position.
 
-Nếu khóa không tồn tại, deleted là False và các nút trên đường tìm kiếm được trả về nguyên trạng.
+If the key does not exist, deleted is False and nodes along the search path are returned unchanged.
 
-## 16. Duyệt inorder và kích thước cây
+## 16. Inorder traversal and tree size
 
 ~~~python
     def items(self):
@@ -747,11 +747,11 @@ Nếu khóa không tồn tại, deleted là False và các nút trên đường 
         return self._size(self.root)
 ~~~
 
-Duyệt inorder trả về các cặp key/value theo thứ tự tăng dần. Nó tốn O(n) thời gian; len dùng metadata tại gốc nên tốn O(1).
+Inorder traversal yields key/value pairs in ascending order. It takes O(n) time; len uses metadata at the root and thus takes O(1).
 
-## 17. Ví dụ sử dụng đầy đủ
+## 17. Complete usage example
 
-Các đoạn phương thức ở mục 11–16 nằm trong cùng class OrderStatisticTree. Sau khi ghép thành một lớp, có thể sử dụng:
+The method snippets in sections 11–16 belong to the same OrderStatisticTree class. Once combined into one class, it can be used as follows:
 
 ~~~python
 tree = OrderStatisticTree()
@@ -770,7 +770,7 @@ assert tree.rank(40) == 7
 assert tree.rank_le(30) == 6
 assert tree.count_range(15, 30) == 4
 
-# Khóa trùng chỉ cập nhật value, không tăng size.
+# Duplicate key only updates value, without increasing size.
 assert tree.insert(20, "twenty") is False
 assert len(tree) == 7
 assert tree.select(3) == (20, "twenty")
@@ -781,19 +781,19 @@ assert tree.delete(999) is False
 assert [key for key, _value in tree.items()] == [5, 10, 15, 25, 30, 35]
 ~~~
 
-Sau khi xóa 20, thứ tự các khóa còn lại không đổi và rank/select phải phản ánh kích thước mới.
+After deleting 20, the order of remaining keys stays unchanged and rank/select must reflect the new size.
 
-## 18. Kiểm tra bất biến của cây
+## 18. Validating tree invariants
 
-Một cây có thể duyệt inorder đúng nhưng metadata vẫn sai. Vì vậy, test cần kiểm tra riêng:
+A tree can pass inorder traversal while its metadata is still wrong. Therefore, tests need to check separately:
 
-1. Thứ tự BST: mọi khóa trái nhỏ hơn nút, mọi khóa phải lớn hơn nút.
-2. AVL: chênh lệch chiều cao hai cây con không vượt 1.
-3. Height: bằng 1 + max(height trái, height phải).
-4. Subtree size: bằng 1 + size trái + size phải.
-5. Kích thước tại gốc bằng số nút thật sự.
+1. BST ordering: all left keys smaller than node, all right keys larger than node.
+2. AVL: height difference of the two subtrees does not exceed 1.
+3. Height: equals 1 + max(left height, right height).
+4. Subtree size: equals 1 + left size + right size.
+5. Size at root equals the actual number of nodes.
 
-Thêm phương thức validate sau vào class OrderStatisticTree:
+Add the following validate method to the OrderStatisticTree class:
 
 ~~~python
     def validate(self):
@@ -805,19 +805,19 @@ Thêm phương thức validate sau vào class OrderStatisticTree:
             right_height, right_size, right_min, right_max = inspect(node.right)
 
             if left_max is not None and not left_max < node.key:
-                raise AssertionError("vi phạm thứ tự BST ở cây con trái")
+                raise AssertionError("BST order violation in left subtree")
             if right_min is not None and not node.key < right_min:
-                raise AssertionError("vi phạm thứ tự BST ở cây con phải")
+                raise AssertionError("BST order violation in right subtree")
 
             expected_height = 1 + max(left_height, right_height)
             expected_size = 1 + left_size + right_size
 
             if node.height != expected_height:
-                raise AssertionError("height metadata không đúng")
+                raise AssertionError("incorrect height metadata")
             if node.subtree_size != expected_size:
-                raise AssertionError("subtree_size metadata không đúng")
+                raise AssertionError("incorrect subtree_size metadata")
             if abs(left_height - right_height) > 1:
-                raise AssertionError("AVL balance factor vượt giới hạn")
+                raise AssertionError("AVL balance factor out of bounds")
 
             minimum = left_min if left_min is not None else node.key
             maximum = right_max if right_max is not None else node.key
@@ -825,13 +825,13 @@ Thêm phương thức validate sau vào class OrderStatisticTree:
 
         _height, actual_size, _minimum, _maximum = inspect(self.root)
         if actual_size != len(self):
-            raise AssertionError("size tại gốc không khớp")
+            raise AssertionError("root size mismatch")
         return True
 ~~~
 
-Hàm inspect duyệt mỗi nút một lần, nên validate tốn O(n) thời gian và O(log n) ngăn xếp đệ quy khi cây là AVL. Chỉ dùng nó trong test/debug, không gọi sau mọi truy vấn thông thường.
+The inspect function visits each node once, so validate takes O(n) time and O(log n) recursion stack when the tree is AVL. Use it only in tests/debugging, not after every routine query.
 
-### 18.1. Kiểm thử sau từng cập nhật
+### 18.1. Testing after each update
 
 ~~~python
 tree = OrderStatisticTree()
@@ -844,13 +844,13 @@ for key in [30, 5, 40, 999, 20]:
     assert tree.validate()
 ~~~
 
-Việc kiểm tra sau từng thao tác giúp khoanh vùng chính xác lần cập nhật đầu tiên làm sai height, subtree_size hoặc liên kết AVL.
+Checking after each operation pinpoints the exact first update that corrupts height, subtree_size, or AVL links.
 
-## 19. Phân tích độ phức tạp
+## 19. Complexity analysis
 
-Gọi n là số khóa phân biệt đang lưu và h là chiều cao cây.
+Let n be the number of distinct keys stored and h be the tree height.
 
-Với BST bất kỳ:
+For any BST:
 
 - Search: O(h).
 - Insert: O(h).
@@ -858,47 +858,47 @@ Với BST bất kỳ:
 - Rank: O(h).
 - Select: O(h).
 
-Nếu cây cân bằng AVL thì h = O(log n). Do đó:
+If balanced as an AVL tree, then h = O(log n). Thus:
 
-| Thao tác | AVL order-statistic tree | BST không cân bằng |
+| Operation | AVL order-statistic tree | Unbalanced BST |
 | --- | --- | --- |
-| Search | O(log n) worst-case | O(h), có thể O(n) |
-| Insert | O(log n) worst-case | O(h), có thể O(n) |
-| Delete | O(log n) worst-case | O(h), có thể O(n) |
-| Select(k) | O(log n) worst-case | O(h), có thể O(n) |
-| Rank(key) | O(log n) worst-case | O(h), có thể O(n) |
-| Rank_le(key) | O(log n) worst-case | O(h), có thể O(n) |
-| Count range | O(log n) worst-case | O(h), có thể O(n) |
-| Min/Max | O(log n) | O(h), có thể O(n) |
-| Duyệt inorder | O(n) | O(n) |
-| Lấy size toàn cây | O(1) | O(1) nếu có metadata ở gốc |
+| Search | O(log n) worst-case | O(h), can be O(n) |
+| Insert | O(log n) worst-case | O(h), can be O(n) |
+| Delete | O(log n) worst-case | O(h), can be O(n) |
+| Select(k) | O(log n) worst-case | O(h), can be O(n) |
+| Rank(key) | O(log n) worst-case | O(h), can be O(n) |
+| Rank_le(key) | O(log n) worst-case | O(h), can be O(n) |
+| Count range | O(log n) worst-case | O(h), can be O(n) |
+| Min/Max | O(log n) | O(h), can be O(n) |
+| Inorder traversal | O(n) | O(n) |
+| Get whole-tree size | O(1) | O(1) if metadata at root |
 
-Mỗi lần refresh hoặc quay AVL tốn O(1). Một thao tác insert/delete chỉ đi qua O(log n) nút và thực hiện số phép quay hằng số tại mỗi mức, nên tổng thời gian vẫn O(log n).
+Each refresh or AVL rotation takes O(1). One insert/delete operation traverses O(log n) nodes and performs a constant number of rotations per level, so total time remains O(log n).
 
-### 19.1. Bộ nhớ
+### 19.1. Memory
 
-- Mỗi nút lưu thêm một số nguyên subtree_size.
-- Cây AVL lưu thêm height.
-- Tổng số nút là n, nên bộ nhớ cấu trúc là O(n).
-- Ngăn xếp đệ quy của insert/delete/validate có chiều sâu O(log n) khi AVL invariant được giữ.
+- Each node additionally stores one integer subtree_size.
+- An AVL tree additionally stores height.
+- Total number of nodes is n, so structural memory is O(n).
+- The recursion stack of insert/delete/validate has depth O(log n) when the AVL invariant is maintained.
 
-Metadata subtree_size chỉ thêm O(1) trường cho mỗi nút; nó không làm tăng bậc bộ nhớ tiệm cận.
+The subtree_size metadata adds only O(1) fields per node; it does not increase the asymptotic memory order.
 
-### 19.2. So sánh với duyệt inorder
+### 19.2. Comparison with inorder traversal
 
-Nếu không lưu subtree_size:
+Without storing subtree_size:
 
-- Select(k) thường cần O(n) trong trường hợp xấu nhất nếu duyệt inorder.
-- Rank(key) cần tìm vị trí bằng cách duyệt hoặc đếm nhiều nút, cũng có thể O(n).
+- Select(k) typically requires O(n) in the worst case if traversing inorder.
+- Rank(key) needs to find the position by traversing or counting many nodes, which can also be O(n).
 
-Với subtree_size, mỗi quyết định chỉ cần đọc kích thước cây con trái và đi một nhánh. Cây cân bằng làm số quyết định là O(log n).
+With subtree_size, each decision only needs to read the left subtree size and follow one branch. A balanced tree keeps the number of decisions at O(log n).
 
-## 20. Vì sao augmentation vẫn đúng sau rotation?
+## 20. Why does augmentation stay valid after rotation?
 
-Phép quay AVL giữ nguyên thứ tự inorder. Ví dụ quay phải:
+AVL rotations preserve inorder order. Example right rotation:
 
 ~~~text
-Trước:                 Sau:
+Before:                After:
        y                   x
       / \                 / \
      x   C               A   y
@@ -906,108 +906,108 @@ Trước:                 Sau:
    A   B                   B   C
 ~~~
 
-Tập khóa và thứ tự inorder không đổi. Tuy nhiên, tập nút thuộc cây con gốc x và y thay đổi:
+The set of keys and inorder order do not change. However, the sets of nodes belonging to the subtrees rooted at x and y change:
 
-- Trước quay, y bao phủ A, x, B và C.
-- Sau quay, x bao phủ cùng toàn bộ tập nút đó.
-- Nút y sau quay chỉ bao phủ B và C.
+- Before rotation, y spans A, x, B, and C.
+- After rotation, x spans that entire same set of nodes.
+- After rotation, node y only spans B and C.
 
-Do đó, size của y phải được tính lại trước; sau đó size của x được tính từ size mới của y và A.
+Therefore, y's size must be recomputed first; then x's size is computed from the new size of y and A.
 
-Một phép quay đúng về con trỏ nhưng sai về metadata sẽ làm rank/select hỏng. Đây là lý do hàm rotate luôn gọi refresh theo thứ tự từ dưới lên.
+A rotation with correct pointers but wrong metadata will break rank/select. This is why rotate always calls refresh in bottom-up order.
 
-## 21. Mở rộng: lưu số lần xuất hiện thay vì chỉ khóa phân biệt
+## 21. Extension: storing multiplicities instead of only distinct keys
 
-Cài đặt chính dùng ordered map: mỗi key có tối đa một nút. Nếu bài toán cần multiset, một nút có thể lưu thêm count là số lần key xuất hiện.
+The main implementation uses an ordered map: each key has at most one node. If a problem needs a multiset, each node can additionally store count as the number of times the key appears.
 
-Khi đó metadata cần đếm **tổng số phần tử**, không chỉ số nút:
+In that case, metadata must count the **total number of elements**, not just the number of nodes:
 
 \[
 weight(x)=weight(x.left)+count(x)+weight(x.right).
 \]
 
-select(k) so sánh k với weight của cây con trái:
+select(k) compares k against the weight of the left subtree:
 
-- Nếu k nhỏ hơn left_weight, đi trái.
-- Nếu k nằm trong đoạn từ left_weight đến left_weight + count(x) − 1, trả key hiện tại.
-- Nếu lớn hơn, đi phải với k mới trừ left_weight và count(x).
+- If k is smaller than left_weight, go left.
+- If k lies in the range from left_weight to left_weight + count(x) − 1, return the current key.
+- If larger, go right with new k minus left_weight and count(x).
 
-rank(key) cộng left_weight khi đi sang phải. Chèn key trùng tăng count; xóa một lần xuất hiện giảm count, chỉ xóa nút khi count về 0.
+rank(key) adds left_weight when going right. Inserting a duplicate key increments count; deleting one occurrence decrements count, and only deletes the node when count reaches 0.
 
-Không được dùng subtree_size = số nút khi select cần tính theo số lần xuất hiện. Hãy đặt tên metadata rõ ràng như subtree_count hoặc subtree_weight để tránh nhầm.
+Do not use subtree_size = node count when select needs to count occurrences. Name the metadata clearly as subtree_count or subtree_weight to avoid confusion.
 
-## 22. Ứng dụng thực tế
+## 22. Practical applications
 
-### 22.1. Bảng xếp hạng
+### 22.1. Leaderboards
 
-Lưu điểm làm key hoặc lưu khóa kết hợp (score, user_id). Rank cho biết vị trí của một người trong thứ tự điểm; select(k) lấy người ở vị trí k.
+Store scores as keys or store a composite key (score, user_id). Rank gives a person's position in score order; select(k) retrieves the person at position k.
 
-Nếu điểm có thể trùng, khóa kết hợp tạo thứ tự xác định. Nếu muốn nhiều người cùng hạng, cần quy tắc rank theo nhóm điểm thay vì chỉ rank theo khóa duy nhất.
+If scores can tie, a composite key creates a deterministic order. If tied players should share the same rank, a rank-by-score-group rule is needed rather than just ranking by unique key.
 
-### 22.2. Thống kê phần tử trung vị
+### 22.2. Dynamic median statistics
 
-Với n phần tử và chỉ số zero-based:
+With n elements and zero-based indexing:
 
-- Nếu n lẻ, trung vị là select(n // 2).
-- Nếu n chẵn, hai phần tử giữa là select(n // 2 − 1) và select(n // 2).
+- If n is odd, the median is select(n // 2).
+- If n is even, the two middle elements are select(n // 2 − 1) and select(n // 2).
 
-Nếu dữ liệu thay đổi liên tục, cây cân bằng có subtree_size hỗ trợ tìm trung vị trong O(log n) sau mỗi lần cập nhật.
+If data changes continuously, a balanced tree with subtree_size supports finding the median in O(log n) after each update.
 
-### 22.3. Đếm phần tử trong khoảng
+### 22.3. Counting elements in a range
 
-Để đếm số khóa trong [low, high], dùng:
+To count keys in [low, high], use:
 
 \[
 rank\_le(high)-rank(low).
 \]
 
-Điều này hữu ích cho thống kê số giao dịch trong khoảng giá, số sự kiện trong khoảng timestamp hoặc số phiên bản trong một dải ID.
+This is useful for counting transactions in a price range, events in a timestamp interval, or versions in an ID range.
 
-### 22.4. Cấp phát theo thứ tự
+### 22.4. Order-based allocation
 
-Một hệ thống có thể cần chọn phần tử trống thứ k hoặc chọn tác vụ ở vị trí k trong một hàng đợi ưu tiên có thứ tự. Khi mỗi nút lưu số lượng phần tử trong cây con, truy vấn theo thứ tự không cần quét tất cả phần tử trước đó.
+A system may need to pick the k-th free slot or select the task at position k in an ordered priority queue. When each node stores the number of elements in its subtree, order-based queries do not need to scan all preceding elements.
 
-## 23. Các lỗi thường gặp
+## 23. Common mistakes
 
-| Lỗi | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 | --- | --- | --- |
-| Không cập nhật subtree_size sau insert | Rank/select tính sai | Refresh mọi tổ tiên trên đường đi |
-| Không cập nhật sau delete | Kích thước cây con bị dư | Refresh khi quay lui sau xóa |
-| Quay cây nhưng giữ metadata cũ | Nút có size sai dù thứ tự BST đúng | Refresh nút dưới trước, nút trên sau |
-| Dùng size cây trái sau rotation trước khi refresh | Select đi nhầm nhánh | Cập nhật metadata theo thứ tự phụ thuộc |
-| Select dùng chỉ số one-based nhưng API zero-based | Trả sai phần tử | Ghi rõ hợp đồng chỉ số |
-| Rank đếm cả key bằng key truy vấn | Sai định nghĩa rank nghiêm ngặt | Chỉ cộng left_size khi gặp key tương đương |
-| Rank khóa thiếu trả lỗi | Không lấy được insertion position | Trả số khóa nhỏ hơn dù key không tồn tại |
-| BST không cân bằng nhưng quảng bá O(log n) | Hiểu sai bảo đảm hiệu năng | Phân biệt O(h) và AVL O(log n) |
-| Duplicate làm tăng size dù chỉ update value | Metadata không khớp số khóa | Chọn rõ set/map/multiset |
-| Multiset chỉ đếm số nút | Select sai khi có khóa lặp | Dùng count và subtree weight |
-| Xóa nút hai con không cập nhật successor | Sai kích thước cây con | Lấy successor, gắn hai nhánh mới rồi refresh |
-| Dùng value để quyết định thứ tự | Thứ tự không ổn định | So sánh key theo comparator |
+| Not updating subtree_size after insert | Rank/select calculate wrongly | Refresh every ancestor along the path |
+| Not updating after delete | Subtree size is inflated | Refresh while unwinding after deletion |
+| Rotating tree while keeping old metadata | Nodes have wrong size despite valid BST order | Refresh lower node first, upper node second |
+| Using left subtree size after rotation before refresh | Select goes down the wrong branch | Update metadata in dependency order |
+| Select uses one-based indexing while API is zero-based | Returns wrong element | Document the indexing contract clearly |
+| Rank counts keys equal to query key | Violates strict rank definition | Only add left_size when encountering an equivalent key |
+| Rank of missing key raises error | Cannot obtain insertion position | Return number of smaller keys even when key is absent |
+| Unbalanced BST advertised as O(log n) | Misunderstands performance guarantee | Distinguish O(h) from AVL O(log n) |
+| Duplicate increments size even when only updating value | Metadata mismatches key count | Clearly choose set/map/multiset |
+| Multiset only counts nodes | Select is wrong with repeated keys | Use count and subtree weight |
+| Deleting two-child node without updating successor | Wrong subtree size | Pop successor, attach both new branches, then refresh |
+| Using value to decide ordering | Unstable ordering | Compare keys using the comparator |
 
-## 24. Mini project: bảng xếp hạng động
+## 24. Mini project: dynamic leaderboard
 
-**Bối cảnh:** Một nền tảng học tập lưu điểm của học viên. Hệ thống cần cập nhật điểm, tìm học viên đứng ở vị trí k, xác định thứ hạng của một học viên và đếm số học viên có điểm trong một khoảng.
+**Context:** A learning platform stores student scores. The system needs to update scores, find the student at position k, determine a student's rank, and count students with scores in a range.
 
-### 24.1. Yêu cầu
+### 24.1. Requirements
 
-- Mỗi học viên có ID duy nhất.
-- Khóa sắp xếp là (score, student_id), tạo thứ tự xác định khi điểm bằng nhau.
-- Value lưu tên học viên và thông tin phụ.
-- Insert/update điểm của một học viên.
-- Delete học viên khi rời hệ thống.
-- Select lấy học viên ở vị trí zero-based.
-- Rank trả số khóa đứng trước một khóa.
-- Count range đếm học viên trong một khoảng khóa.
+- Each student has a unique ID.
+- The sort key is (score, student_id), creating a deterministic order on score ties.
+- Value stores student name and auxiliary info.
+- Insert/update a student's score.
+- Delete a student when leaving the system.
+- Select retrieves the student at a zero-based position.
+- Rank returns the number of keys before a given key.
+- Count range counts students within a key range.
 
-### 24.2. Bất biến
+### 24.2. Invariants
 
-- Mỗi khóa kết hợp (score, student_id) chỉ có một nút.
-- Mỗi nút có subtree_size đúng bằng 1 + size trái + size phải.
-- Mọi nút giữ AVL balance factor trong [-1, 1].
-- Update điểm phải xóa khóa cũ và chèn khóa mới.
-- Select/rank luôn dùng cùng comparator của khóa kết hợp.
+- Each composite key (score, student_id) has a single node.
+- Each node has subtree_size equal to 1 + left size + right size.
+- Every node keeps AVL balance factor in [-1, 1].
+- Score updates must delete the old key and insert the new key.
+- Select/rank always use the same composite-key comparator.
 
-### 24.3. Dữ liệu thử
+### 24.3. Test data
 
 ~~~python
 ranking = OrderStatisticTree()
@@ -1024,165 +1024,164 @@ assert ranking.count_range((900, ""), (950, "zz")) == 2
 assert ranking.validate()
 ~~~
 
-Khi điểm của học viên thay đổi, cần xóa khóa cũ trước khi chèn khóa mới để không để lại một bản ghi xếp hạng lỗi thời.
+When a student's score changes, delete the old key before inserting the new key so no stale leaderboard record remains.
 
-### 24.4. Tiêu chí hoàn thành
+### 24.4. Completion criteria
 
-Project đạt yêu cầu khi rank/select đúng cả lúc điểm trùng, update không tạo bản ghi trùng, delete cập nhật size, validator luôn pass và các thao tác có chi phí O(log n) worst-case nhờ AVL.
+The project meets requirements when rank/select are accurate even on score ties, updates do not create duplicate records, deletions update size, the validator always passes, and operations run in O(log n) worst-case thanks to AVL.
 
-## 25. Bài tập tự luyện và gợi ý
+## 25. Practice exercises and hints
 
-### Bài 1 — Công thức subtree_size
+### Exercise 1 — subtree_size formula
 
-Một nút có cây con trái 4 nút và cây con phải 6 nút. subtree_size của nút là bao nhiêu?
+A node has a left subtree of 4 nodes and a right subtree of 6 nodes. What is the node's subtree_size?
 
-**Gợi ý:** 1 + 4 + 6 = 11.
+**Hint:** 1 + 4 + 6 = 11.
 
-### Bài 2 — Kích thước cây rỗng
+### Exercise 2 — Empty tree size
 
-Theo quy ước của bài, size của cây rỗng là bao nhiêu?
+By the convention of this lesson, what is the size of an empty tree?
 
-**Gợi ý:** 0.
+**Hint:** 0.
 
-### Bài 3 — Select chỉ số 0
+### Exercise 3 — Select index 0
 
-Trong cây có các khóa 5, 10, 15, select(0) trả khóa nào?
+In a tree with keys 5, 10, 15, which key does select(0) return?
 
-**Gợi ý:** 5, khóa nhỏ nhất.
+**Hint:** 5, the smallest key.
 
-### Bài 4 — Select tại gốc
+### Exercise 4 — Select at root
 
-Nếu cây con trái của gốc có 3 nút, gốc nằm ở chỉ số zero-based nào trong inorder của cây con đó?
+If the root's left subtree has 3 nodes, at what zero-based index does the root sit in that subtree's inorder traversal?
 
-**Gợi ý:** Chỉ số 3.
+**Hint:** Index 3.
 
-### Bài 5 — Đi sang phải
+### Exercise 5 — Moving right
 
-Tại nút x, left_size = 4 và k = 6. Nếu không chọn x, chỉ số mới khi đi sang phải là bao nhiêu?
+At node x, left_size = 4 and k = 6. If x is not chosen, what is the new index when moving right?
 
-**Gợi ý:** 6 − 4 − 1 = 1.
+**Hint:** 6 − 4 − 1 = 1.
 
-### Bài 6 — Rank nghiêm ngặt
+### Exercise 6 — Strict rank
 
-Có 4 khóa nhỏ hơn key. rank(key) bằng bao nhiêu?
+There are 4 keys smaller than key. What is rank(key)?
 
-**Gợi ý:** 4.
+**Hint:** 4.
 
-### Bài 7 — Rank khóa thiếu
+### Exercise 7 — Rank of a missing key
 
-Các khóa là 5, 10, 20. rank(15) trả gì?
+The keys are 5, 10, 20. What does rank(15) return?
 
-**Gợi ý:** 2, vì có hai khóa nhỏ hơn 15; đó cũng là vị trí chèn.
+**Hint:** 2, because there are two keys smaller than 15; that is also the insertion position.
 
-### Bài 8 — Rank bằng khóa
+### Exercise 8 — Rank equal to key
 
-Vì sao khi tìm thấy key tại nút x, rank cộng size(x.left) thay vì size(x.left) + 1?
+Why does rank add size(x.left) instead of size(x.left) + 1 when key is found at node x?
 
-**Gợi ý:** Rank đếm khóa nhỏ hơn nghiêm ngặt, không tính chính key.
+**Hint:** Rank counts strictly smaller keys, excluding key itself.
 
-### Bài 9 — Rank_le
+### Exercise 9 — Rank_le
 
-Khác biệt giữa rank(key) và rank_le(key) là gì?
+What is the difference between rank(key) and rank_le(key)?
 
-**Gợi ý:** rank đếm khóa nhỏ hơn; rank_le đếm khóa nhỏ hơn hoặc bằng.
+**Hint:** rank counts smaller keys; rank_le counts keys less than or equal.
 
-### Bài 10 — Count range
+### Exercise 10 — Count range
 
-Nếu rank(15) = 2 và rank_le(30) = 6, có bao nhiêu khóa trong đoạn [15,30]?
+If rank(15) = 2 and rank_le(30) = 6, how many keys are in [15,30]?
 
-**Gợi ý:** 6 − 2 = 4.
+**Hint:** 6 − 2 = 4.
 
-### Bài 11 — Duplicate update
+### Exercise 11 — Duplicate update
 
-Trong ordered map của bài, insert một key đã có làm subtree_size thay đổi không?
+In the ordered map of this lesson, does inserting an existing key change subtree_size?
 
-**Gợi ý:** Không; chỉ value được cập nhật.
+**Hint:** No; only the value is updated.
 
-### Bài 12 — Cập nhật khi chèn
+### Exercise 12 — Updating on insertion
 
-Sau khi thêm một lá mới, những nút nào cần refresh?
+After adding a new leaf, which nodes need refreshing?
 
-**Gợi ý:** Các tổ tiên trên đường từ vị trí chèn về gốc, cùng các nút tham gia rotation.
+**Hint:** Ancestors on the path from the insertion point back to the root, along with nodes involved in rotations.
 
-### Bài 13 — Cập nhật khi quay phải
+### Exercise 13 — Updating on right rotation
 
-Sau quay phải tại y, nên refresh nút nào trước?
+After a right rotation at y, which node should be refreshed first?
 
-**Gợi ý:** Refresh y (nút ở dưới) trước, rồi refresh x (gốc mới).
+**Hint:** Refresh y (the lower node) first, then refresh x (the new root).
 
-### Bài 14 — Xóa hai con
+### Exercise 14 — Deleting two children
 
-Successor của một nút là gì?
+What is a node's successor?
 
-**Gợi ý:** Nút có khóa nhỏ nhất trong cây con phải.
+**Hint:** The node with the smallest key in its right subtree.
 
-### Bài 15 — BST không cân bằng
+### Exercise 15 — Unbalanced BST
 
-Nếu BST có chiều cao h, rank/select tốn bao nhiêu?
+If a BST has height h, how much time do rank/select take?
 
-**Gợi ý:** O(h), có thể O(n).
+**Hint:** O(h), which can be O(n).
 
-### Bài 16 — AVL
+### Exercise 16 — AVL
 
-Vì sao AVL giúp rank/select có O(log n) worst-case?
+Why does AVL give rank/select O(log n) worst-case complexity?
 
-**Gợi ý:** AVL giữ chiều cao cây O(log n), mỗi truy vấn chỉ đi một đường từ gốc xuống.
+**Hint:** AVL keeps tree height O(log n), and each query follows a single path down from the root.
 
-### Bài 17 — Metadata
+### Exercise 17 — Metadata
 
-Một phép quay không cập nhật subtree_size có thể làm sai thao tác nào?
+Which operations can break if a rotation does not update subtree_size?
 
-**Gợi ý:** Rank, select và count_range.
+**Hint:** Rank, select, and count_range.
 
-### Bài 18 — Multiset
+### Exercise 18 — Multiset
 
-Nếu key xuất hiện 5 lần trong multiset, metadata cần đếm gì?
+If a key appears 5 times in a multiset, what must the metadata count?
 
-**Gợi ý:** Tổng số lần xuất hiện trong cây con, không chỉ số nút phân biệt.
+**Hint:** Total number of occurrences in the subtree, not just distinct nodes.
 
-### Bài 19 — Trung vị
+### Exercise 19 — Median
 
-Một tập có 9 phần tử, chỉ số zero-based của trung vị là bao nhiêu?
+For a set of 9 elements, what is the zero-based index of the median?
 
-**Gợi ý:** 9 // 2 = 4; lấy select(4).
+**Hint:** 9 // 2 = 4; take select(4).
 
-### Bài 20 — Kiểm thử
+### Exercise 20 — Testing
 
-Sau insert/delete, cần xác minh những bất biến nào ngoài thứ tự BST?
+After insert/delete, which invariants must be verified besides BST ordering?
 
-**Gợi ý:** AVL balance, height metadata, subtree_size metadata và size tại gốc.
+**Hint:** AVL balance, height metadata, subtree_size metadata, and root size.
 
-## 26. Checklist và tổng kết
+## 26. Checklist and summary
 
-Trước khi hoàn thiện order-statistic tree, hãy kiểm:
+Before finalizing an order-statistic tree, check:
 
-1. **Cấu trúc:** cây nền có giữ đúng thứ tự BST?
-2. **Cân bằng:** AVL có giữ balance factor trong [-1, 1]?
-3. **Kích thước:** mỗi nút có size = 1 + size trái + size phải?
-4. **Cây rỗng:** size và height có quy ước nhất quán?
-5. **Refresh:** height và subtree_size được cập nhật cùng nhau?
-6. **Rotation:** nút dưới được refresh trước nút trên?
-7. **Insert:** duplicate update có giữ nguyên size?
-8. **Delete:** successor có được lấy khỏi cây con phải và gắn đúng hai nhánh?
-9. **Select:** chỉ số có zero-based và được kiểm tra phạm vi?
-10. **Rank:** đếm khóa nhỏ hơn nghiêm ngặt?
-11. **Rank_le:** đếm khóa nhỏ hơn hoặc bằng?
-12. **Range:** count dùng rank_le(high) − rank(low)?
-13. **Duplicate:** set/map/multiset có hợp đồng rõ?
-14. **Complexity:** phân biệt BST O(h) với AVL O(log n)?
-15. **Test:** có kiểm tra metadata sau từng insert/delete/rotation?
+1. **Structure:** does the base tree preserve valid BST ordering?
+2. **Balance:** does AVL keep balance factor in [-1, 1]?
+3. **Size:** does every node have size = 1 + left size + right size?
+4. **Empty tree:** do size and height have consistent conventions?
+5. **Refresh:** are height and subtree_size updated together?
+6. **Rotation:** is the lower node refreshed before the upper node?
+7. **Insert:** do duplicate updates preserve size?
+8. **Delete:** is the successor popped from the right subtree and attached to both branches properly?
+9. **Select:** is the index zero-based and bounds-checked?
+10. **Rank:** does it count strictly smaller keys?
+11. **Rank_le:** does it count keys less than or equal?
+12. **Range:** does count use rank_le(high) − rank(low)?
+13. **Duplicates:** does set/map/multiset have a clear contract?
+14. **Complexity:** do you distinguish BST O(h) from AVL O(log n)?
+15. **Testing:** is metadata checked after every insert/delete/rotation?
 
-### Những điểm cần nhớ
+### Key points to remember
 
-- Order-statistic tree là cây tìm kiếm được tăng cường bằng kích thước cây con.
+- An order-statistic tree is a search tree augmented with subtree size.
 - subtree_size(x) = 1 + subtree_size(left) + subtree_size(right).
-- Select so sánh k với size của cây con trái để chọn đúng nhánh.
-- Rank cộng size(left) + 1 khi đi sang phải; khi gặp key, cộng size(left).
-- Rank của khóa không tồn tại vẫn cho biết vị trí chèn.
-- Insert, delete và rotation đều phải duy trì subtree_size.
-- Với AVL, rank/select/insert/delete đều O(log n) worst-case.
-- Với BST không cân bằng, các thao tác chỉ có O(h) và có thể suy biến thành O(n).
-- Multiset cần subtree weight tính theo số lần xuất hiện, không chỉ số nút.
+- Select compares k with the left subtree size to pick the right branch.
+- Rank adds size(left) + 1 when moving right; when finding key, it adds size(left).
+- Rank of a missing key still tells you its insertion position.
+- Insert, delete, and rotation must all maintain subtree_size.
+- With AVL, rank/select/insert/delete are all O(log n) worst-case.
+- With an unbalanced BST, operations are only O(h) and can degrade to O(n).
+- Multisets need subtree weight counting occurrences, not just node counts.
 
-**Kết luận:** Kích thước cây con là một augmentation nhỏ nhưng mạnh. Mỗi nút lưu số lượng phần tử trong cây con, cho phép cây trả lời rank và select bằng cách đi theo một đường từ gốc xuống. Khi kết hợp với AVL, các truy vấn thống kê thứ tự và thao tác cập nhật có O(log n) worst-case. Điều quan trọng nhất là duy trì subtree_size sau mọi thay đổi liên kết, đặc biệt trong các phép quay và khi xóa nút có hai con.
-
+**Conclusion:** Subtree size is a small yet powerful augmentation. Each node stores the number of elements in its subtree, enabling the tree to answer rank and select by following a single path down from the root. Combined with AVL, order-statistic queries and update operations run in O(log n) worst-case. The most important point is maintaining subtree_size after every link change, especially during rotations and when deleting a node with two children.

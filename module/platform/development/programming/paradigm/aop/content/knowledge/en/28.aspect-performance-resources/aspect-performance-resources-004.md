@@ -1,163 +1,163 @@
-# Ảnh hưởng của ghi nhật ký và tuần tự hóa tham số trong Aspect (AOP)
+# Impact of Logging and Parameter Serialization in Aspects (AOP)
 
-## Mục tiêu và phạm vi
+## Scope and Objectives
 
-Trong lập trình hướng khía cạnh (Aspect-Oriented Programming, AOP), một **aspect** có thể chèn hành vi ghi nhật ký vào nhiều **join point** như lúc gọi phương thức, lúc vào/ra phương thức hoặc khi phát sinh ngoại lệ, tùy khả năng của cơ chế weaving. Nhờ tách mối quan tâm quan sát hệ thống khỏi nghiệp vụ, logging dễ áp dụng đồng nhất; đồng thời, một lời gọi rất rẻ trước đó có thể phải trả thêm chi phí lấy metadata, tạo chuỗi, tuần tự hóa tham số và chuyển bản ghi tới nơi lưu trữ.
+In Aspect-Oriented Programming (AOP), an **aspect** can inject logging behavior at many **join points** such as method calls, method entry/exit, or when exceptions occur, depending on the capabilities of the weaving mechanism. Separating observability concerns from business logic makes logging easy to apply consistently; at the same time, a previously cheap call can suddenly incur costs for metadata extraction, string construction, parameter serialization, and shipping records to storage.
 
-Sau bài này, bạn cần phân biệt được **chi phí của cơ chế AOP**, **chi phí tạo nội dung log**, **chi phí tuần tự hóa**, và **chi phí phát log**; xác định nguyên nhân tăng độ trễ, CPU, bộ nhớ hoặc lưu lượng I/O; biết cách giảm tác động mà vẫn giữ thông tin chẩn đoán hữu ích.
+After this lesson, you should be able to distinguish **AOP mechanism cost**, **log-content construction cost**, **serialization cost**, and **log-emission cost**; diagnose causes of increased latency, CPU, memory, or I/O traffic; and reduce overhead while preserving useful diagnostic information.
 
-Bài viết nói về AOP theo nghĩa chung. Cách một join point được nhận diện và mã advice được chèn phụ thuộc vào cơ chế weaving và công cụ AOP cụ thể.
+This article discusses AOP in general terms. How a join point is identified and advice code is inserted depends on the specific weaving mechanism and AOP tool.
 
-## 1. Logging nằm ở đâu trong luồng AOP?
+## 1. Where Does Logging Sit in the AOP Flow?
 
-Các khái niệm cần phân biệt:
+Concepts to distinguish:
 
-- **Join point**: vị trí trong quá trình thực thi mà hành vi bổ sung có thể được áp dụng.
-- **Pointcut**: điều kiện chọn những join point cần quan tâm. Pointcut quá rộng sẽ làm advice chạy trên cả các thao tác rất nhỏ, thường xuyên.
-- **Advice**: mã chạy trước, sau hoặc bao quanh hành vi được chọn. Around advice có thể đo thời gian, ghi nhận kết quả và ngoại lệ.
-- **Weaving**: quá trình gắn advice vào luồng thực thi, có thể xảy ra tại thời điểm biên dịch, nạp lớp hoặc lúc chạy tùy công nghệ.
+- **Join point:** a point during execution where additional behavior can be applied.
+- **Pointcut:** condition selecting which join points matter. An overly broad pointcut causes advice to run even on tiny, frequent operations.
+- **Advice:** code running before, after, or around selected behavior. Around advice can measure duration and record results and exceptions.
+- **Weaving:** the process of attaching advice to the execution flow, which may occur at compile time, class-load time, or runtime depending on the technology.
 
-Ví dụ luồng một advice ghi nhật ký:
+Example flow of a logging advice:
 
 ```text
-Lời gọi nghiệp vụ
+Business call
     ↓
-Điểm chặn / mã đã được weave
+Interception point / woven code
     ↓
-Kiểm tra mức log, chính sách lấy mẫu
+Check log level, sampling policy
     ↓
-[Nếu cần] lấy metadata + chọn trường an toàn + tuần tự hóa tham số
+[If needed] fetch metadata + select safe fields + serialize parameters
     ↓
-Gửi bản ghi đến logger / hàng đợi / sink
+Send record to logger / queue / sink
     ↓
-Thực thi nghiệp vụ
+Execute business logic
     ↓
-[Nếu cần] ghi kết quả, thời gian, ngoại lệ
+[If needed] log result, duration, exception
     ↓
-Trả kết quả hoặc ném ngoại lệ gốc
+Return result or rethrow original exception
 ```
 
-Ngay cả khi ghi log bị tắt, vẫn có thể tồn tại chi phí của kiểm tra điều kiện, chuyển hướng lời gọi, lấy thời gian, tạo đối tượng advice hoặc tìm metadata. Phần chi phí cụ thể khác nhau đáng kể giữa weaving tĩnh, weaving lúc nạp lớp và cơ chế chặn lời gọi động. Không thể kết luận một loại luôn nhanh hơn mọi loại còn lại: cần đo trên đúng thao tác, tải và bản triển khai.
+Even when logging is disabled, costs may still exist for checking conditions, redirecting calls, reading timestamps, creating advice objects, or looking up metadata. Exact costs differ considerably across static weaving, load-time weaving, and dynamic interception mechanisms. One cannot conclude one type is always faster than all others: measure on the actual operations, load, and deployment.
 
-Một mô hình để *phân rã* độ trễ của một lời gọi đồng bộ:
+A model to *decompose* the latency of a synchronous call:
 
 \[
 T_{\text{observed}} \approx T_{\text{business}} + T_{\text{interception}} + T_{\text{format}} + T_{\text{serialization}} + T_{\text{enqueue/write}} + T_{\text{contention}}
 \]
 
-Đây là mô hình tư duy, không phải đẳng thức đo lường phổ quát: cache, JIT, GC, tranh chấp tài nguyên và các thao tác bất đồng bộ khiến các thành phần tác động qua lại. Nếu sink ghi không đồng bộ thì thời gian ghi xuống đĩa có thể nằm ngoài đường thực thi của lời gọi, nhưng CPU để tạo payload và cấp phát hàng đợi vẫn có thể xảy ra trước khi trả kết quả.
+This is a mental model, not a universal measurement identity: caches, JIT, GC, resource contention, and asynchronous operations cause components to interact. If the sink writes asynchronously, disk write time may sit off the call's execution path, yet CPU for payload construction and queue allocation can still happen before returning a result.
 
-## 2. Ghi nhật ký ảnh hưởng đến hiệu năng như thế nào?
+## 2. How Does Logging Affect Performance?
 
-### 2.1. Chi phí trước khi phát một bản ghi
+### 2.1. Costs Before Emitting a Record
 
-Một advice tưởng như chỉ có một câu lệnh log có thể làm nhiều việc:
+An advice that looks like a single log statement may perform many tasks:
 
-1. Xác định tên phương thức, tham số, kết quả hoặc ngoại lệ; tra cứu chữ ký và annotation bằng reflection nếu cần.
-2. Tạo thông điệp qua nối chuỗi, định dạng ngày giờ, stack trace hoặc thu thập context.
-3. Chuyển object sang dạng ký tự; gọi `toString()` cũng có thể thực thi logic tốn kém hoặc có tác dụng phụ.
-4. Mã hóa thông điệp, cấp phát buffer, thực hiện khóa hoặc đẩy vào hàng đợi.
-5. Gửi đến console, tệp, mạng hoặc bộ thu log, có thể chặn thread gọi khi nguồn nhận chậm.
+1. Resolve method name, parameters, result, or exception; look up signatures and annotations via reflection if needed.
+2. Build messages via string concatenation, timestamp formatting, stack traces, or context gathering.
+3. Convert objects to text; calling `toString()` may execute expensive logic or cause side effects.
+4. Encode the message, allocate buffers, acquire locks, or enqueue entries.
+5. Dispatch to console, file, network, or log collector, potentially blocking the caller thread when the downstream sink is slow.
 
-Với một phương thức nghiệp vụ chỉ mất vài microgiây, ngay cả vài microgiây cho advice cũng làm tỷ lệ overhead đáng kể. Với một thao tác mạng mất hàng trăm mili giây, cùng một chi phí tuyệt đối có thể ít đáng kể hơn, nhưng số lời gọi lớn vẫn làm tăng CPU và lưu lượng log.
+For a business method taking only microseconds, even a few microseconds of advice adds a large overhead ratio. For a network operation taking hundreds of milliseconds, the same absolute cost is smaller in proportion, yet high call volume still increases CPU usage and log bandwidth.
 
-### 2.2. Log đồng bộ và không đồng bộ
+### 2.2. Synchronous vs. Asynchronous Logging
 
-| Cách phát log | Chi phí trên luồng gọi | Rủi ro cần kiểm soát |
+| Log Emission Style | Cost on Caller Thread | Risks to Control |
 | --- | --- | --- |
-| Ghi đồng bộ | Có thể phải chờ khóa, flush, I/O hoặc sink | Độ trễ đuôi (`p95/p99`) tăng khi đĩa hoặc mạng chậm |
-| Đẩy vào hàng đợi để ghi bất đồng bộ | Thường giảm phần thời gian chờ sink | Chi phí tạo payload vẫn còn; hàng đợi có thể đầy, gây drop hoặc backpressure |
-| Bỏ qua khi log bị tắt | Rẻ nếu kiểm tra sớm và không tạo payload | Vẫn có chi phí chặn lời gọi nếu advice được kích hoạt |
-| Lấy mẫu một phần lời gọi | Giảm số bản ghi ở lưu lượng lớn | Có thể bỏ sót ca hiếm; cần giữ đường ghi lỗi quan trọng phù hợp |
+| Synchronous write | May wait on locks, flushing, I/O, or sink | Tail latency (`p95/p99`) spikes when disk or network slows down |
+| Enqueue for async write | Usually reduces sink wait time | Payload creation cost remains; queue can fill, causing drops or backpressure |
+| Skip when logging is off | Cheap if checked early without building payload | Interception cost still remains if advice is invoked |
+| Sample a fraction of calls | Reduces log volume under heavy traffic | Can miss rare cases; keep critical error logging paths intact |
 
-“Bất đồng bộ” không đồng nghĩa “không tốn tài nguyên”. Nếu request thread đã tuần tự hóa toàn bộ tham số thành JSON trước khi enqueue thì nó vẫn chịu phần lớn chi phí CPU và cấp phát. Một queue không giới hạn có thể biến đợt tăng đột biến thành nguy cơ cạn bộ nhớ; queue có giới hạn cần chính sách rõ ràng khi đầy: chờ, từ chối hoặc bỏ log ít quan trọng, kèm metric đếm số bản ghi bị mất.
+"Asynchronous" does not mean "zero resource cost". If the request thread already serialized all parameters into JSON before enqueuing, it still pays most of the CPU and allocation cost. An unbounded queue turns traffic spikes into out-of-memory risks; bounded queues need clear full-queue policies—block, reject, or drop low-priority logs—paired with dropped-record metrics.
 
-### 2.3. Khối lượng bản ghi tích lũy
+### 2.3. Cumulative Log Volume
 
-Giả sử một pointcut khớp **1.000 lời gọi/giây**, mỗi lời gọi tạo **2 bản ghi**, và trung bình mỗi bản ghi là **1.000 byte**:
+Suppose a pointcut matches **1,000 calls/second**, each call emits **2 records**, and each record averages **1,000 bytes**:
 
-- Thông lượng dữ liệu log: `1.000 × 2 × 1.000 = 2.000.000 byte/giây`, tức **2 MB/giây** theo đơn vị thập phân.
-- Sau một ngày: `2.000.000 × 86.400 = 172.800.000.000 byte`, tức **172,8 GB/ngày** trước metadata, index, replication và chính sách lưu trữ.
+- Log data throughput: `1,000 × 2 × 1,000 = 2,000,000 bytes/second`, i.e. **2 MB/second** in decimal units.
+- After one day: `2,000,000 × 86,400 = 172,800,000,000 bytes`, i.e. **172.8 GB/day** before metadata, indexing, replication, and retention policies.
 
-Vì vậy, log tại join point gọi rất thường xuyên có thể gây tác động lớn ngay cả khi thời gian tạo từng bản ghi trông nhỏ.
+Thus, logging at frequently invoked join points can have a huge impact even if creating each individual record seems fast.
 
-## 3. Tuần tự hóa tham số có những chi phí nào?
+## 3. What Are the Costs of Parameter Serialization?
 
-**Tuần tự hóa** là chuyển dữ liệu từ dạng object trong bộ nhớ sang một biểu diễn như JSON, XML hoặc byte stream. Trong logging AOP, mục đích thường là giúp đọc, tìm kiếm hoặc chuyển tiếp dữ liệu. Cần phân biệt ba thao tác:
+**Serialization** converts in-memory objects into a representation such as JSON, XML, or a byte stream. In AOP logging, the purpose is usually readability, searchability, or forwarding. Distinguish three operations:
 
-- **Lấy mảng tham số** tại join point: có thể chỉ là truy cập tham chiếu, chưa sao chép đồ thị object.
-- **Tạo bản tóm tắt tham số**: chọn vài trường nhỏ, ví dụ loại dữ liệu, kích thước, số phần tử hoặc định danh đã được cho phép.
-- **Tuần tự hóa toàn bộ object**: duyệt cấu trúc lồng nhau, lấy giá trị, escape chuỗi, xử lý kiểu dữ liệu và tạo buffer/ký tự đầu ra. Thao tác này thường tốn kém nhất.
+- **Accessing the parameter array** at the join point: may only access references without copying object graphs.
+- **Building a parameter summary:** picking a few small fields, such as data type, size, element count, or permitted identifiers.
+- **Serializing entire objects:** traversing nested structures, reading values, escaping strings, handling data types, and allocating output buffers/characters. This is typically the most expensive operation.
 
-### 3.1. CPU, allocation và kích thước dữ liệu
+### 3.1. CPU, Allocations, and Data Size
 
-Để tuần tự hóa một đồ thị object, bộ mã hóa có thể cần kiểm tra kiểu, truy cập trường/getter, duyệt collection/map, xử lý `null`, escape ký tự và mở rộng buffer. Nếu có \(n\) phần tử phải duyệt và \(b\) byte đầu ra, độ phức tạp thường phụ thuộc ít nhất vào lượng dữ liệu đã duyệt và xuất ra; không có công thức `O(n)` chung cho mọi serializer vì cách xử lý reflection, tham chiếu, vòng lặp hay adapter tùy triển khai.
+To serialize an object graph, an encoder may need type checks, field/getter accesses, collection/map iteration, `null` handling, character escaping, and buffer resizing. If there are \(n\) elements to traverse and \(b\) output bytes, complexity generally depends at least on the volume traversed and emitted; there is no universal `O(n)` formula across all serializers because handling reflection, references, cycles, or adapters varies by implementation.
 
-Một payload sâu hoặc rất lớn có thể tạo nhiều object trung gian, tăng allocation rate và khiến GC chạy thường xuyên hơn. Việc đọc object đang bị thread khác sửa có thể tạo snapshot không nhất quán hoặc phát sinh lỗi, tùy cấu trúc dữ liệu và serializer. Getters cũng có thể tính toán, truy cập trạng thái lazy hoặc ném ngoại lệ.
+Deep or very large payloads create many intermediate objects, increase allocation rate, and trigger more frequent GC. Reading objects concurrently modified by another thread can produce inconsistent snapshots or throw errors, depending on data structures and serializers. Getters may also compute values, access lazy state, or throw exceptions.
 
-### 3.2. Những ca thường gây vấn đề
+### 3.2. Common Problem Cases
 
-| Dữ liệu tại join point | Rủi ro | Hướng xử lý |
+| Data at Join Point | Risk | Mitigation |
 | --- | --- | --- |
-| Object chứa nhiều collection lồng nhau | CPU, chuỗi lớn, GC và dung lượng log | Giới hạn độ sâu, số phần tử, kích thước byte |
-| Đồ thị có tham chiếu vòng (`A → B → A`) | Lặp vô hạn hoặc lỗi nếu serializer thiếu cơ chế nhận diện | Dùng biểu diễn tóm tắt, giới hạn độ sâu hoặc cơ chế xử lý identity |
-| Stream, file, iterator, lazy data | Đọc có thể tiêu thụ dữ liệu, gây I/O hay thay đổi hành vi | Chỉ ghi loại, kích thước đã biết hoặc metadata an toàn |
-| Byte array, nội dung ảnh/tệp | Payload tăng mạnh khi mã hóa dạng văn bản | Chỉ ghi độ dài hoặc checksum được cho phép |
-| Exception/stack trace lớn | Tạo chuỗi tốn kém và nhiều log trùng nhau | Ghi loại lỗi, mã lỗi, stack trace khi cần |
-| Tham số có bí mật/dữ liệu cá nhân | Rò rỉ thông tin qua log và hệ thống tập trung | Allowlist trường, che hoặc loại bỏ trước khi serialize |
+| Objects with deeply nested collections | CPU, huge strings, GC, and log volume | Limit depth, element count, byte size |
+| Graphs with cyclic references (`A → B → A`) | Infinite loop or error if serializer lacks cycle detection | Use summary representations, depth caps, or identity tracking |
+| Streams, files, iterators, lazy data | Reading may consume data, trigger I/O, or alter behavior | Log only type, known size, or safe metadata |
+| Byte arrays, image/file contents | Payload explodes when text-encoded | Log only length or an approved checksum |
+| Large exceptions/stack traces | Expensive string building and duplicate log spam | Log error type, error code, and stack trace when needed |
+| Parameters with secrets/PII | Data leakage via logs and centralized storage | Field allowlists; mask or strip before serializing |
 
-Không nên xem `Object.toString()`, `Arrays.deepToString(...)` hoặc “serialize tất cả tham số” là mặc định an toàn: kết quả có thể lộ dữ liệu, sinh nhiều ký tự hoặc kích hoạt mã không mong muốn. Một object tùy biến có thể viết `toString()` theo cách tốn thời gian hoặc không bảo đảm thread safety.
+Do not treat `Object.toString()`, `Arrays.deepToString(...)`, or "serialize all arguments" as safe defaults: output can leak data, generate huge strings, or trigger unintended code. A custom object may implement `toString()` slowly or without thread safety.
 
-### 3.3. Lọc dữ liệu trước khi mã hóa
+### 3.3. Filtering Data Before Encoding
 
-Quy trình phù hợp hơn cho log có cấu trúc là:
+A better pipeline for structured logging is:
 
 ```text
 Join point
-  → quyết định có cần log không
-  → kiểm tra sampling / hạn mức
-  → chọn các trường được phép (allowlist)
-  → che/mã hóa định danh khi được phê duyệt
-  → giới hạn độ sâu, số phần tử và kích thước
-  → serialize một bản ghi nhỏ, có cấu trúc
-  → enqueue hoặc ghi
+  → decide whether logging is needed
+  → check sampling / rate limit
+  → select permitted fields (allowlist)
+  → mask/hash identifiers when approved
+  → enforce depth, element count, and size caps
+  → serialize a small, structured record
+  → enqueue or write
 ```
 
-Nếu đã tạo JSON đầy đủ rồi mới dùng biểu thức chính quy để che một vài giá trị thì **chi phí tuần tự hóa đầy đủ vẫn xảy ra** và rủi ro lộ trường không được nhận diện vẫn còn. Các trường như password, token, khóa truy cập, cookie, thông tin thanh toán và nội dung yêu cầu riêng tư cần bị loại khỏi dữ liệu đầu ra ngay từ bước chọn trường. Với dữ liệu nhạy cảm, ngay cả độ dài hoặc định danh hash cũng cần đánh giá xem có thể tiết lộ thông tin hay không.
+If full JSON is generated first and regexes are used afterward to mask a few fields, **the full serialization cost has already been paid** and the risk of leaking unrecognized fields remains. Fields like passwords, tokens, access keys, cookies, payment details, and private contents must be excluded right at field selection. For sensitive data, even lengths or hashed identifiers must be evaluated for potential information disclosure.
 
-## 4. Sai lầm thường gặp: tạo payload dù không cần log
+## 4. Common Mistake: Building Payloads When Logging Is Off
 
-**Ví dụ phản diện**, mã minh họa (các hàm do ứng dụng tự định nghĩa):
+**Anti-pattern**, illustrative code (application-defined helper functions):
 
 ```java
-// Minh họa, không phải chương trình Java độc lập.
-String payload = serializeAllArguments(args); // Luôn chạy!
+// Illustrative only, not a standalone Java program.
+String payload = serializeAllArguments(args); // Always runs!
 if (debugEnabled) {
     writeLog(payload);
 }
 ```
 
-Khi `debugEnabled == false`, quá trình duyệt object, cấp phát và tạo chuỗi vẫn diễn ra. Với lời gọi thường xuyên, đây có thể là nguồn CPU/GC đáng kể dù người vận hành tin rằng đã tắt debug log.
+When `debugEnabled == false`, object traversal, allocation, and string building still happen. For frequent calls, this can be a significant CPU/GC drain even though operators believe debug logging is turned off.
 
-**Cách tổ chức tốt hơn**:
+**Better organization**:
 
 ```java
-// Minh họa, không phải chương trình Java độc lập.
+// Illustrative only, not a standalone Java program.
 if (debugEnabled && shouldSample(callContext)) {
     SafeFields fields = selectAllowedFields(args);
     writeLog(serializeBounded(fields));
 }
 ```
 
-Trong đó `selectAllowedFields` chủ động bỏ trường nhạy cảm; `serializeBounded` có giới hạn độ sâu/số phần tử/dung lượng; `shouldSample` quyết định lấy mẫu trước khi tạo payload. Tránh gọi hàm định dạng như một đối số được tính háo hức cho logger mà không biết logger có hỗ trợ trì hoãn đánh giá hay không.
+Here `selectAllowedFields` proactively excludes sensitive fields; `serializeBounded` enforces depth/element/size bounds; `shouldSample` decides sampling before payload creation. Avoid passing formatting calls as eagerly evaluated arguments to a logger unless you know the logger supports lazy evaluation.
 
-Bên cạnh điều kiện bật log, nên giới hạn **độ phủ của pointcut** theo mục tiêu quan sát: chọn nghiệp vụ hoặc ranh giới hệ thống có giá trị chẩn đoán thay vì ghi mọi getter, constructor hay phương thức nhỏ. Nếu cùng một thao tác khớp nhiều aspect, kiểm soát thứ tự và tránh ghi trùng thông tin tại các tầng lồng nhau.
+Besides log-enablement checks, restrict **pointcut coverage** to observability goals: target business operations or system boundaries with diagnostic value instead of logging every getter, constructor, or tiny method. If multiple aspects match the same operation, control ordering and avoid duplicate logging across nested layers.
 
-## 5. Ví dụ Java 17+: advice mô phỏng bằng Dynamic Proxy
+## 5. Java 17+ Example: Simulated Advice Using Dynamic Proxy
 
-Java hỗ trợ `java.lang.reflect.Proxy` để chặn lời gọi thông qua **interface**. Đây là ví dụ minh họa tác động của logic chặn lời gọi và điều kiện logging; một proxy như vậy không đại diện cho toàn bộ khả năng join point hoặc mọi chiến lược weaving của AOP.
+Java provides `java.lang.reflect.Proxy` to intercept calls through an **interface**. This example illustrates the impact of call interception logic and conditional logging; such a proxy does not represent all join point capabilities or all AOP weaving strategies.
 
-Tạo tệp `AspectLoggingImpactDemo.java`:
+Create file `AspectLoggingImpactDemo.java`:
 
 ```java
 import java.lang.reflect.InvocationHandler;
@@ -203,7 +203,7 @@ public class AspectLoggingImpactDemo {
                 }
                 return result;
             } catch (InvocationTargetException exception) {
-                // Giữ nguyên nguyên nhân nghiệp vụ, tránh bọc thêm một tầng.
+                // Preserve original business cause without wrapping an extra layer.
                 throw exception.getCause();
             }
         }
@@ -218,12 +218,12 @@ public class AspectLoggingImpactDemo {
                 if (arg == null) {
                     parts.add("null");
                 } else if (arg instanceof String text) {
-                    // Không ghi nội dung chuỗi, chỉ ghi độ dài trong demo.
+                    // Do not log string content, only length in this demo.
                     parts.add("String(length=" + text.length() + ")");
                 } else if (arg instanceof Integer || arg instanceof Boolean) {
                     parts.add(String.valueOf(arg));
                 } else {
-                    // Không tự động gọi toString() trên object tùy ý.
+                    // Do not automatically call toString() on arbitrary objects.
                     parts.add(arg.getClass().getSimpleName());
                 }
             }
@@ -251,14 +251,14 @@ public class AspectLoggingImpactDemo {
 }
 ```
 
-Biên dịch/chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or higher:
 
 ```bash
 javac AspectLoggingImpactDemo.java
 java AspectLoggingImpactDemo
 ```
 
-Kết quả chuẩn:
+Expected output:
 
 ```text
 [before] process args=[String(length=6), 2]
@@ -267,75 +267,75 @@ loggedResult=12
 quietResult=12
 ```
 
-Trong ví dụ, cùng một phương thức nghiệp vụ trả về `12` ở cả hai trường hợp. Khi bật log, chương trình phải tạo danh sách tóm tắt và ghi hai dòng; khi tắt log, hai thao tác đó được bỏ qua. Tuy nhiên, `quiet` vẫn đi qua proxy và một lời gọi phản chiếu `method.invoke(...)`, nên đây **không phải phép đo chứng minh chi phí AOP bằng không khi tắt logging**. `safeSummary` chỉ là bản giản lược để học: chính sách thật có thể phải bỏ cả độ dài chuỗi, số nguyên hoặc tên kiểu, tùy mức độ nhạy cảm.
+In this example, the same business method returns `12` in both cases. When logging is enabled, the program builds a summary list and writes two lines; when disabled, those two operations are skipped. However, `quiet` still passes through the proxy and a reflective `method.invoke(...)` call, so this **does not prove AOP cost is zero when logging is off**. `safeSummary` is simplified for learning: real policies may need to omit even string lengths, integers, or type names depending on sensitivity.
 
-Code in thông điệp `[after]` chỉ khi gọi nghiệp vụ thành công. Nếu nghiệp vụ ném ngoại lệ, handler chuyển tiếp nguyên nhân gốc; một advice ghi lỗi thực tế nên ghi loại lỗi/mã lỗi an toàn nhưng **không thay đổi ngoại lệ nghiệp vụ**. Logging phụ trợ cũng cần được thiết kế để lỗi formatter/sink không vô tình che mất ngoại lệ gốc hoặc làm hỏng kết quả nghiệp vụ.
+The code prints `[after]` only when the business call succeeds. If business logic throws an exception, the handler propagates the original cause; a real error-logging advice should log safe error types/codes **without altering the business exception**. Auxiliary logging must also be designed so formatter/sink failures never accidentally mask the original exception or corrupt business results.
 
-## 6. Đo lường tác động một cách đáng tin
+## 6. Measuring Impact Reliably
 
-Một con số đo thời gian riêng lẻ, nhất là trong vòng lặp nhỏ, không đủ để kết luận mức overhead. JIT compilation, warm-up, inlining, GC, caching, buffering của sink và số thread đồng thời có thể làm kết quả khác xa tải thực tế.
+A single timing measurement, especially in a small loop, is insufficient to conclude overhead levels. JIT compilation, warm-up, inlining, GC, caching, sink buffering, and concurrent thread count can make results diverge sharply from real load.
 
-Nên so sánh **cùng một nghiệp vụ, cùng dữ liệu và cùng tải** trong các cấu hình:
+Compare **the same business logic, same data, and same load** across configurations:
 
-| Cấu hình | Điều cần cô lập |
+| Configuration | What to Isolate |
 | --- | --- |
-| A. Không có interception | Thời gian nền của nghiệp vụ |
-| B. Có interception, advice gần như rỗng | Chi phí chặn lời gọi/weaving |
-| C. Có advice, log tắt và guard đặt sớm | Chi phí kiểm tra và đường đi khi tắt |
-| D. Log bật, chỉ ghi trường scalar đã chọn | Chi phí tạo bản ghi nhỏ |
-| E. Log bật, payload lớn/nhiều object | Chi phí tuần tự hóa, allocation và GC |
-| F. Log bất đồng bộ với queue hữu hạn | Tác động lên latency, queue, drop và sink |
+| A. No interception | Business baseline time |
+| B. With interception, nearly empty advice | Interception/weaving overhead |
+| C. With advice, logging off and guard placed early | Guard check and disabled-path overhead |
+| D. Logging on, logging only selected scalar fields | Cost of creating a small record |
+| E. Logging on, large payload/many objects | Serialization, allocation, and GC costs |
+| F. Async logging with bounded queue | Impact on latency, queue, drops, and sink |
 
-Thu thập đồng thời:
+Collect simultaneously:
 
-- **Latency** `p50`, `p95`, `p99`; nếu ghi log trên luồng request, chú ý phần đuôi phân phối.
-- **Throughput** (lời gọi/giây), CPU, allocation (byte/lời gọi), tốc độ và thời gian GC.
-- **Kích thước bản ghi**, byte/giây, thời gian chờ sink, mức chiếm hàng đợi, số log bị drop hoặc bị chặn.
-- **Độ phủ advice**: số lần mỗi pointcut khớp, có chặn cả lời gọi lồng nhau hoặc cùng một thông tin nhiều lần không.
+- **Latency** `p50`, `p95`, `p99`; if logging on request threads, pay attention to tail percentiles.
+- **Throughput** (calls/sec), CPU, allocation (bytes/call), GC rate and duration.
+- **Record size**, bytes/sec, sink wait time, queue occupancy, dropped or blocked logs.
+- **Advice coverage:** how many times each pointcut matched, and whether nested calls or identical info were intercepted multiple times.
 
-Với microbenchmark Java, nên dùng công cụ đo chuyên dụng như JMH và cấu hình warm-up/iteration phù hợp; với mục tiêu vận hành, cần thêm load test ở mức hệ thống cùng loại sink, thiết bị lưu trữ và concurrency gần thực tế. Không dùng việc in liên tục ra console trong vòng lặp làm benchmark chuẩn của chi phí interception: phần console I/O dễ áp đảo mọi phần còn lại.
+For Java microbenchmarks, use dedicated harnesses like JMH with proper warm-up/iterations; for operational targets, add system-level load tests with realistic sinks, storage devices, and concurrency. Do not print continuously to the console in loops as a standard benchmark for interception cost: console I/O easily swamps everything else.
 
-Ví dụ khi báo cáo kết quả, cần nêu rõ **chi phí tuyệt đối** và **tỷ lệ overhead**: `overhead = (latency_with_advice - latency_baseline) / latency_baseline × 100%` ở điều kiện đo tương ứng. So sánh cùng percentile phải cẩn thận vì các percentile của tổng thời gian không cộng tuyến tính từ percentile từng thành phần. Không ngoại suy kết quả đo trên một thread sang môi trường có nhiều thread tranh chấp hàng đợi hoặc thiết bị I/O.
+When reporting results, state both **absolute cost** and **overhead percentage**: `overhead = (latency_with_advice - latency_baseline) / latency_baseline × 100%` under the matching measurement conditions. Compare percentiles carefully because percentiles of total time do not add linearly from component percentiles. Do not extrapolate single-thread measurements to multi-threaded environments contending on queues or I/O devices.
 
-## 7. Những nguy cơ về tính đúng đắn và bảo mật
+## 7. Correctness and Security Risks
 
-Logging là hành vi quan sát, nên về nguyên tắc không được thay đổi kết quả hoặc side effect của phương thức được quan sát. Các tình huống phải phòng tránh:
+Logging is an observational behavior, so in principle it must not alter results or side effects of the observed method. Situations to prevent:
 
-1. **Duyệt object có side effect**: getter tính toán, stream một lần, iterator hoặc `toString()` có thể đọc/tiêu thụ dữ liệu hoặc ném lỗi. Ưu tiên dữ liệu tóm tắt đã biết an toàn.
-2. **Dữ liệu thay đổi đồng thời**: serialize một collection đang sửa có thể không ổn định. Tránh sao chép sâu tùy tiện trên đường nóng; dùng snapshot được thiết kế rõ ràng khi thực sự cần.
-3. **Log injection**: tham số có newline/ký tự điều khiển có thể làm bản ghi văn bản giả dạng nhiều dòng. Đầu ra cấu trúc cần escape đúng và có giới hạn kích thước.
-4. **Rò rỉ dữ liệu**: không phát tán credential, token, cookie, bí mật nghiệp vụ hay toàn bộ request/response sang sink và hệ thống lưu trữ tập trung. Kiểm soát quyền truy cập và thời hạn lưu trữ log.
-5. **Đệ quy logging**: aspect áp dụng rộng có thể chặn cả chính hàm logger/formatter, gây vòng lặp hoặc tạo thêm bản ghi. Loại trừ đường logging và đặt ranh giới rõ ràng.
-6. **Lỗi trong advice**: ngoại lệ từ serializer, formatter, queue hoặc sink không nên che khuất lỗi nghiệp vụ. Chính sách fail-open/fail-closed phải theo yêu cầu hệ thống; metric lỗi logging phải độc lập, tránh tự gọi vòng lại cơ chế logging lỗi.
-7. **Context qua luồng/bất đồng bộ**: correlation ID, trace ID hoặc ngữ cảnh gắn với thread cần được truyền đúng khi công việc chuyển thread; không giả định mọi cơ chế lưu context theo thread tự động theo sang nơi thực thi khác.
+1. **Traversing objects with side effects:** computed getters, one-shot streams, iterators, or `toString()` may read/consume data or throw errors. Prefer summary data already known to be safe.
+2. **Concurrently modified data:** serializing a collection while it is being modified can be unstable. Avoid arbitrary deep copying on hot paths; use explicitly designed snapshots when truly necessary.
+3. **Log injection:** parameters with newlines/control characters can forge multi-line text log entries. Structured output must escape properly and enforce size limits.
+4. **Data leakage:** never emit credentials, tokens, cookies, business secrets, or full requests/responses to sinks and centralized log stores. Enforce access controls and log retention periods.
+5. **Logging recursion:** overly broad aspects can intercept the logger/formatter itself, causing loops or extra log entries. Exclude logging paths and establish clear boundaries.
+6. **Errors inside advice:** exceptions from serializers, formatters, queues, or sinks must not obscure business errors. Fail-open/fail-closed policies must follow system requirements; logging error metrics must be independent to avoid re-entering the failing logger.
+7. **Context across threads/async boundaries:** correlation IDs, trace IDs, or thread-bound context must be propagated properly when work switches threads; never assume thread-local storage automatically follows across execution boundaries.
 
-Ở join point có lưu lượng lớn, **cardinality** cũng quan trọng: không gắn dữ liệu không giới hạn như ID duy nhất hay payload dài làm nhãn metric. Log và metric có mục đích khác nhau; định danh dùng để truy vết nên nằm trong trường log có kiểm soát thay vì tạo vô số chuỗi thời gian metric.
+At high-traffic join points, **cardinality** also matters: never attach unbounded values like unique IDs or long payloads as metric labels. Logs and metrics serve different purposes; tracing identifiers belong in controlled log fields rather than creating infinite metric time series.
 
-## 8. Tối ưu theo thứ tự ưu tiên
+## 8. Prioritized Optimization Steps
 
-1. **Chọn đúng join point/pointcut**: ưu tiên ranh giới có giá trị quan sát; loại phương thức gọi dày đặc không cần log chi tiết.
-2. **Kiểm tra mức log và lấy mẫu trước khi làm việc nặng**: đặt guard trước reflection không cần thiết, formatter và serializer; dành chính sách riêng cho lỗi nghiêm trọng.
-3. **Chọn trường bằng allowlist**: ghi tên thao tác, trạng thái, thời lượng, correlation ID, mã lỗi an toàn; thường không cần toàn bộ object.
-4. **Giới hạn payload**: giới hạn byte, độ sâu, số phần tử, chiều dài chuỗi; áp dụng che dữ liệu trước serialization.
-5. **Tái sử dụng metadata ổn định khi thích hợp**: cache tên/chữ ký phương thức hoặc schema nếu công nghệ hỗ trợ, nhưng không cache dữ liệu nhạy cảm hay tham số theo lời gọi.
-6. **Chọn sink và queue theo SLO**: đánh giá ghi đồng bộ/bất đồng bộ, backpressure, khả năng mất bản ghi và nhu cầu audit. Dữ liệu audit bắt buộc có yêu cầu độ bền khác log debug tùy chọn.
-7. **Theo dõi chính đường logging**: đo số lần advice chạy, tỷ lệ lấy mẫu, thời gian format/serialize, độ dài queue, log drop và lỗi sink.
-8. **Kiểm chứng dưới tải thật**: xem throughput, `p99`, CPU, GC và byte log sau từng thay đổi; điều chỉnh dựa trên mục tiêu hệ thống.
+1. **Choose the right join points/pointcuts:** favor boundaries with diagnostic value; exclude high-frequency methods not needing detailed logs.
+2. **Check log level and sampling before heavy work:** place guards ahead of unnecessary reflection, formatters, and serializers; keep a separate policy for critical errors.
+3. **Select fields via allowlist:** log operation name, status, duration, correlation ID, safe error code; usually whole objects are unnecessary.
+4. **Cap payloads:** bound bytes, depth, element counts, string lengths; apply masking before serialization.
+5. **Reuse stable metadata where appropriate:** cache method names/signatures or schemas if supported, without caching sensitive data or per-call parameters.
+6. **Choose sink and queue per SLO:** evaluate synchronous vs. asynchronous writes, backpressure, record-loss tolerance, and audit needs. Mandatory audit data has different durability requirements than optional debug logs.
+7. **Monitor the logging pipeline itself:** track advice invocations, sampling rate, format/serialize duration, queue depth, dropped logs, and sink errors.
+8. **Verify under real load:** check throughput, `p99`, CPU, GC, and log bytes after each change; tune based on system goals.
 
-### Chọn mức chi tiết theo tình huống
+### Choosing Detail Level by Scenario
 
-| Tình huống | Logging phù hợp để bắt đầu |
+| Scenario | Appropriate Starting Point for Logging |
 | --- | --- |
-| Hàm nhỏ chạy hàng triệu lần | Tắt log từng lời gọi; dùng tổng hợp hoặc lấy mẫu rất thấp |
-| Ranh giới gọi dịch vụ ngoài | Tên thao tác, trạng thái, thời lượng, correlation ID, mã lỗi |
-| Lỗi hiếm, khó tái hiện | Log lỗi có cấu trúc, stack trace có kiểm soát và trường an toàn |
-| Object lớn hoặc chứa bí mật | Chỉ log metadata được phép, kích thước đã kiểm soát hoặc mã định danh an toàn |
-| Hệ thống cần audit | Thiết kế luồng audit có yêu cầu độ bền/đúng đủ riêng và đánh giá chi phí rõ ràng |
+| Tiny function called millions of times | Disable per-call logging; use aggregation or very low sampling |
+| External service call boundary | Operation name, status, duration, correlation ID, error code |
+| Rare, hard-to-reproduce failures | Structured error log, controlled stack trace, and safe fields |
+| Large objects or objects with secrets | Log only permitted metadata, bounded sizes, or safe identifiers |
+| Systems requiring auditing | Design a dedicated audit pipeline with explicit durability/completeness guarantees and cost evaluation |
 
-## 9. Những kết luận cần nhớ
+## 9. Key Takeaways to Remember
 
-- **Interception, formatting, serialization và ghi log là các nhóm chi phí khác nhau.** Tắt sink chưa chắc đã loại bỏ chi phí nếu payload được tạo trước.
-- **Serialize toàn bộ tham số tại mọi join point thường là quyết định tốn kém và nhiều rủi ro.** Chọn dữ liệu an toàn, giới hạn kích thước rồi mới mã hóa.
-- **Bất đồng bộ chuyển bớt I/O khỏi đường gọi nhưng không làm mất chi phí CPU, allocation hay vấn đề queue.**
-- **Đo theo tải và percentile thực tế.** Thay đổi phải được đánh giá đồng thời về tính đúng đắn, bảo mật, tài nguyên và khả năng chẩn đoán.
-- **Aspect tốt phải phục vụ quan sát mà không làm thay đổi ngữ nghĩa nghiệp vụ.** Chính sách logging, thứ tự advice, xử lý lỗi và phạm vi pointcut cần được thiết kế có chủ đích.
+- **Interception, formatting, serialization, and log emission are distinct cost groups.** Disabling the sink does not eliminate cost if payloads are built beforehand.
+- **Serializing all parameters at every join point is usually expensive and risky.** Pick safe data, bound sizes, and only then encode.
+- **Async shifts some I/O off the call path without eliminating CPU, allocations, or queue issues.**
+- **Measure under realistic load and percentiles.** Changes must be evaluated simultaneously for correctness, security, resources, and diagnosability.
+- **A good aspect serves observability without altering business semantics.** Logging policies, advice ordering, error handling, and pointcut scope must be designed intentionally.

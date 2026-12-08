@@ -1,12 +1,12 @@
-# Đọc hits, total, _score, took và thông tin shard thất bại
+# Reading hits, total, _score, took, and failed shard information
 
-Một request tìm kiếm Elasticsearch không chỉ trả về danh sách document. Response còn cho biết **có bao nhiêu kết quả khớp**, mỗi hit được xếp hạng thế nào, Elasticsearch mất bao lâu để xử lý và các shard có hoàn thành truy vấn hay không. Nếu ứng dụng chỉ đọc `hits.hits` rồi bỏ qua metadata, nó có thể hiển thị sai số lượng kết quả, hiểu nhầm điểm relevance hoặc coi một response thiếu dữ liệu là kết quả đầy đủ.
+An Elasticsearch search request does not just return a list of documents. The response also tells you **how many results matched**, how each hit is ranked, how long Elasticsearch took to process the request, and whether all shards completed the query. If an application only reads `hits.hits` and ignores metadata, it can display an incorrect result count, misinterpret relevance scores, or treat an incomplete response as a full result.
 
-Bài học thuộc chương **Kết quả và phân trang** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Nội dung giải thích cấu trúc Search API response, `hits`, `total`, `_score`, `max_score`, `took`, `_shards`, lỗi shard và partial results. Các ví dụ giúp ứng dụng Java/Spring Data Elasticsearch phân biệt kết quả chính xác, cận dưới, kết quả bị timeout và kết quả có shard thất bại.
+This lesson belongs to the **Search Results and Pagination** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The content explains the Search API response structure, `hits`, `total`, `_score`, `max_score`, `took`, `_shards`, shard failures, and partial results. The examples help Java/Spring Data Elasticsearch applications distinguish between exact counts, lower bounds, timed-out results, and results with failed shards.
 
-## 1. Cấu trúc tổng thể của Search response
+## 1. Overall structure of a Search response
 
-Gọi Search API:
+Calling the Search API:
 
 ~~~http
 GET /products/_search
@@ -22,7 +22,7 @@ Content-Type: application/json
 }
 ~~~
 
-Response điển hình có cấu trúc:
+A typical response has the structure:
 
 ~~~json
 {
@@ -64,24 +64,24 @@ Response điển hình có cấu trúc:
 }
 ~~~
 
-Đây là response minh họa; số `took`, score, ID và số shard thực tế phụ thuộc dữ liệu, mapping và cluster.
+This is an illustrative response; actual `took` numbers, scores, IDs, and shard counts depend on your data, mapping, and cluster.
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `took` | Thời gian Elasticsearch xử lý search request, đơn vị millisecond |
-| `timed_out` | Cho biết search có vượt thời gian chờ và kết thúc sớm hay không |
-| `_shards` | Thống kê shard được truy vấn, shard thành công, bị bỏ qua và thất bại |
-| `hits.total` | Tổng số document khớp hoặc cận dưới theo chế độ đếm |
-| `hits.max_score` | Điểm cao nhất trong các hit được trả về, nếu score được tính |
-| `hits.hits` | Mảng document tìm được trong trang hiện tại |
+| `took` | Time Elasticsearch spent processing the search request, in milliseconds |
+| `timed_out` | Indicates whether the search exceeded the timeout and terminated early |
+| `_shards` | Statistics of queried, successful, skipped, and failed shards |
+| `hits.total` | Total matching documents or a lower bound depending on the counting mode |
+| `hits.max_score` | Highest score among the returned hits, if scores are computed |
+| `hits.hits` | Array of documents found in the current page |
 
-Response có thể có thêm `aggregations`, `suggest`, `profile`, `_clusters` khi dùng cross-cluster search, hoặc các metadata khác tùy request và phiên bản. Bài này tập trung vào những trường cần đọc ở hầu hết endpoint tìm kiếm.
+The response may also include `aggregations`, `suggest`, `profile`, `_clusters` when using cross-cluster search, or other metadata depending on the request and version. This lesson focuses on the fields you need to read in most search endpoints.
 
-## 2. hits.hits: các document trong trang hiện tại
+## 2. hits.hits: documents in the current page
 
-`hits.hits` là mảng những document Elasticsearch trả về cho request hiện tại. Mỗi phần tử là một **hit** với metadata và nội dung document.
+`hits.hits` is the array of documents Elasticsearch returns for the current request. Each element is a **hit** containing document metadata and content.
 
-Ví dụ một hit:
+Example of a hit:
 
 ~~~json
 {
@@ -97,22 +97,22 @@ Ví dụ một hit:
 }
 ~~~
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 | --- | --- |
-| `_index` | Index vật lý chứa document được trả về |
-| `_id` | ID document trong index |
-| `_score` | Điểm relevance của hit; có thể là `null` nếu không tính score |
-| `_source` | JSON nguồn của document, nếu được yêu cầu và khả dụng |
-| `sort` | Các giá trị sort của hit khi request dùng sort; cần giữ nguyên để phân trang bằng `search_after` |
-| `highlight` | Các fragment văn bản được đánh dấu nếu request bật highlight |
-| `fields` | Giá trị field được yêu cầu qua `fields` hoặc cơ chế tương ứng |
-| `matched_queries` | Tên các named query đã khớp nếu request đặt tên query |
+| `_index` | Physical index containing the returned document |
+| `_id` | Document ID within the index |
+| `_score` | Relevance score of the hit; may be `null` if scoring is not computed |
+| `_source` | Original JSON of the document, if requested and available |
+| `sort` | Sort values of the hit when the request uses sort; must be preserved for `search_after` pagination |
+| `highlight` | Highlighted text fragments if the request enables highlighting |
+| `fields` | Field values requested via `fields` or an equivalent mechanism |
+| `matched_queries` | Names of matched named queries if the request assigns query names |
 
-Không phải hit nào cũng có mọi trường trên. Ví dụ, `_source` có thể bị tắt hoặc lọc bằng `_source: false`, `includes` hay `excludes`; `sort` chỉ xuất hiện khi có sort; `highlight` chỉ xuất hiện khi request yêu cầu.
+Not every hit has all of the fields above. For example, `_source` can be disabled or filtered via `_source: false`, `includes`, or `excludes`; `sort` only appears when sorting is applied; `highlight` only appears when requested.
 
-### 2.1. hits.hits chỉ là một trang
+### 2.1. hits.hits is only one page
 
-Nếu request dùng:
+If the request uses:
 
 ~~~json
 {
@@ -121,23 +121,23 @@ Nếu request dùng:
 }
 ~~~
 
-thì `hits.hits` chứa tối đa 10 hit của trang đầu, không phải toàn bộ document khớp. `hits.total` có thể lớn hơn số phần tử trong mảng.
+then `hits.hits` contains at most 10 hits from the first page, not all matching documents. `hits.total` can be larger than the number of elements in the array.
 
-Ví dụ:
+For example:
 
 - `hits.total.value = 245`
 - `hits.total.relation = "eq"`
 - `hits.hits.length = 10`
 
-Điều đó có nghĩa có 245 document khớp, nhưng response chỉ mang 10 document của trang hiện tại.
+This means there are 245 matching documents, but the response only carries the 10 documents of the current page.
 
-Nếu `hits.hits` rỗng, chưa thể kết luận index không có document. Query có thể không match, filter có thể loại hết kết quả, `size` có thể bằng 0, shard có thể thất bại hoặc response có thể bị ảnh hưởng bởi timeout. Hãy đọc toàn bộ response trước khi đưa ra kết luận.
+If `hits.hits` is empty, you cannot immediately conclude the index has no documents. The query might not match, a filter might exclude all results, `size` might be 0, a shard might have failed, or the response might have been affected by a timeout. Read the entire response before drawing conclusions.
 
-### 2.2. _source không phải toàn bộ metadata
+### 2.2. _source is not all metadata
 
-`_source` là nội dung JSON nguồn được lưu cùng document theo cấu hình index. Các trường `_index`, `_id`, `_score` là metadata của hit và nằm bên ngoài `_source`.
+`_source` is the original JSON content stored with the document according to the index configuration. The fields `_index`, `_id`, and `_score` are hit metadata and sit outside `_source`.
 
-Ví dụ request chỉ lấy một phần source:
+Example request retrieving only part of the source:
 
 ~~~http
 GET /products/_search
@@ -153,11 +153,11 @@ Content-Type: application/json
 }
 ~~~
 
-Ứng dụng chỉ nhận `name` và `price` trong `_source`, nhưng vẫn có thể đọc `_index`, `_id` và các metadata khác của hit. Source filtering giúp giảm payload; nó không phải cơ chế phân quyền field.
+The application only receives `name` and `price` inside `_source`, yet it can still read `_index`, `_id`, and other hit metadata. Source filtering reduces payload size; it is not a field-level authorization mechanism.
 
-## 3. hits.total: tổng số document khớp
+## 3. hits.total: total matching documents
 
-Trong các phiên bản Elasticsearch hiện đại, `hits.total` thường là một object:
+In modern Elasticsearch versions, `hits.total` is typically an object:
 
 ~~~json
 {
@@ -166,17 +166,17 @@ Trong các phiên bản Elasticsearch hiện đại, `hits.total` thường là 
 }
 ~~~
 
-Hai thuộc tính có ý nghĩa khác nhau:
+The two properties have distinct meanings:
 
-- `value`: số lượng chính xác hoặc ngưỡng/cận dưới được báo cáo.
-- `relation`: quan hệ của giá trị với tổng thực tế.
+- `value`: the exact count or reported threshold/lower bound.
+- `relation`: the relationship of the value to the actual total.
 
-| relation | Ý nghĩa |
+| relation | Meaning |
 | --- | --- |
-| `eq` | Giá trị là tổng số hit chính xác |
-| `gte` | Tổng thực tế **lớn hơn hoặc bằng** giá trị được báo |
+| `eq` | The value is the exact hit count |
+| `gte` | The actual total is **greater than or equal to** the reported value |
 
-Ví dụ:
+For example:
 
 ~~~json
 {
@@ -185,24 +185,24 @@ Ví dụ:
 }
 ~~~
 
-Điều này có nghĩa có **ít nhất 10.000** document khớp; không thể nói tổng chính xác là 10.000.
+This means there are **at least 10,000** matching documents; you cannot say the exact total is 10,000.
 
-Một số phiên bản cũ có thể trả `hits.total` dưới dạng số nguyên thay vì object. Khi tích hợp nhiều phiên bản, hãy dùng client/model tương ứng với version và không giả định mọi cluster đều có cùng shape.
+Some older versions may return `hits.total` as an integer instead of an object. When integrating across multiple versions, use the client/model matching the version and do not assume every cluster returns the exact same shape.
 
-### 3.1. Vì sao total có thể chỉ là cận dưới?
+### 3.1. Why can total only be a lower bound?
 
-Đếm chính xác toàn bộ document khớp có thể tốn thêm công việc, đặc biệt khi query khớp rất nhiều document trên nhiều shard. Search API có tùy chọn `track_total_hits` để điều khiển mức độ đếm:
+Accurately counting every matching document can incur extra work, especially when a query matches very many documents across multiple shards. The Search API provides the `track_total_hits` option to control counting behavior:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 | --- | --- |
-| Bỏ qua tham số | Mặc định thường theo dõi chính xác đến ngưỡng 10.000 hit |
-| `true` | Theo dõi tổng số hit chính xác |
-| `false` | Không theo dõi tổng số hit; response có thể không có `hits.total` |
-| Số nguyên, ví dụ `1000` | Đếm chính xác đến ngưỡng đó; nếu vượt, báo cận dưới với `relation: "gte"` |
+| Parameter omitted | Default usually tracks accurately up to a threshold of 10,000 hits |
+| `true` | Tracks the exact total hit count |
+| `false` | Does not track total hits; the response may omit `hits.total` |
+| Integer, e.g. `1000` | Counts accurately up to that threshold; if exceeded, reports a lower bound with `relation: "gte"` |
 
-Mặc định và chi tiết có thể phụ thuộc phiên bản. Hãy kiểm tra tài liệu Search API của cluster đang dùng.
+Defaults and details may depend on the version. Check the Search API documentation for the cluster you are using.
 
-### 3.2. Yêu cầu đếm chính xác
+### 3.2. Requesting an exact count
 
 ~~~http
 GET /products/_search
@@ -219,7 +219,7 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu response trả:
+If the response returns:
 
 ~~~json
 {
@@ -232,9 +232,9 @@ Nếu response trả:
 }
 ~~~
 
-thì tổng 245.678 là chính xác theo kết quả của request đó. Tuy nhiên, đếm chính xác có thể tăng chi phí search; chỉ bật khi sản phẩm thật sự cần con số chính xác.
+then the total 245,678 is exact for the results of that request. However, exact counting can increase search cost; enable it only when the product truly requires an exact number.
 
-### 3.3. Giới hạn total để cải thiện hiệu năng
+### 3.3. Capping total to improve performance
 
 ~~~http
 GET /products/_search
@@ -251,32 +251,32 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu có 600 hit, response có thể trả `value: 600`, `relation: "eq"`. Nếu có 80.000 hit, response có thể trả `value: 1000`, `relation: "gte"`.
+If there are 600 hits, the response can return `value: 600`, `relation: "eq"`. If there are 80,000 hits, the response can return `value: 1000`, `relation: "gte"`.
 
-Ứng dụng nên hiển thị theo quan hệ:
+Applications should display the count according to the relation:
 
-- `eq`: “245 kết quả”.
-- `gte`: “Ít nhất 1.000 kết quả”.
-- Không có `hits.total`: không có số tổng đáng tin từ response; UI có thể chỉ hiển thị danh sách trang hiện tại.
+- `eq`: "245 results".
+- `gte`: "At least 1,000 results".
+- Missing `hits.total`: there is no reliable total count from the response; the UI can simply display the current page's list.
 
-Không hiển thị `gte` như số chính xác. Nếu API trả cận dưới 1.000, câu “Có 1.000 kết quả” là thông tin sai.
+Do not display `gte` as an exact count. If the API returns a lower bound of 1,000, saying "1,000 results" is inaccurate information.
 
-### 3.4. track_total_hits không phải size
+### 3.4. track_total_hits is not size
 
-Hai tham số này giải quyết hai nhu cầu khác nhau:
+These two parameters solve two different needs:
 
-| Tham số | Tác động |
+| Parameter | Impact |
 | --- | --- |
-| `size` | Số hit tối đa được trả về trong `hits.hits` |
-| `track_total_hits` | Mức độ Elasticsearch theo dõi số hit khớp |
+| `size` | Maximum number of hits returned in `hits.hits` |
+| `track_total_hits` | Extent to which Elasticsearch tracks matching hit counts |
 
-Ví dụ `size: 20` và `track_total_hits: true` có thể trả 20 hit cùng tổng chính xác 245.678. `size: 100` và `track_total_hits: 1000` có thể trả 100 hit nhưng chỉ báo tổng cận dưới nếu số hit vượt ngưỡng.
+For example, `size: 20` and `track_total_hits: true` can return 20 hits along with an exact total of 245,678. `size: 100` and `track_total_hits: 1000` can return 100 hits while reporting only a lower-bound total if matches exceed the threshold.
 
-## 4. _score và max_score: điểm relevance
+## 4. _score and max_score: relevance scoring
 
-`_score` là điểm Elasticsearch dùng để xếp hạng hit theo mức độ phù hợp với query. Với truy vấn full-text như `match`, score có thể phụ thuộc BM25, term frequency, độ hiếm của term, độ dài field và boost.
+`_score` is the score Elasticsearch uses to rank hits by how well they match the query. For full-text queries like `match`, the score can depend on BM25, term frequency, term rarity, field length, and boosts.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -296,15 +296,15 @@ Ví dụ:
 }
 ~~~
 
-Trong ví dụ này, `p-1001` có điểm cao hơn `p-1002` đối với query đang chạy. `_score` là **điểm xếp hạng**, không phải xác suất, phần trăm đúng hoặc điểm đánh giá tuyệt đối.
+In this example, `p-1001` has a higher score than `p-1002` for the executed query. `_score` is a **ranking score**, not a probability, match percentage, or absolute rating.
 
-### 4.1. Khi nào _score có giá trị?
+### 4.1. When does _score have a value?
 
-Nếu không khai báo sort, Search API thường sắp xếp theo `_score` giảm dần. Các query trong query context như `match`, `multi_match`, `must` và `should` có thể đóng góp vào score.
+If no sort is declared, the Search API usually sorts by `_score` descending. Queries in query context such as `match`, `multi_match`, `must`, and `should` can contribute to the score.
 
-Các điều kiện nằm trong filter context như `bool.filter` và `must_not` chỉ quyết định document được giữ lại hay không; chúng không đóng góp điểm relevance.
+Conditions placed in filter context such as `bool.filter` and `must_not` only decide whether a document is kept; they do not contribute relevance scores.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -322,11 +322,11 @@ Ví dụ:
 }
 ~~~
 
-Ở đây, query `match` có thể quyết định thứ tự relevance; category và stock chỉ giới hạn tập document.
+Here, the `match` query can determine the relevance order; category and stock only restrict the document set.
 
-### 4.2. Khi _score có thể là null?
+### 4.2. When can _score be null?
 
-Nếu request sort theo field:
+If the request sorts by a field:
 
 ~~~http
 GET /products/_search
@@ -344,9 +344,9 @@ Content-Type: application/json
 }
 ~~~
 
-Elasticsearch có thể không tính score vì thứ tự kết quả được quyết định bởi `price`. Khi đó `_score` của hit và `max_score` có thể là `null`.
+Elasticsearch may skip computing scores because result ordering is determined by `price`. In that case, a hit's `_score` and `max_score` can be `null`.
 
-Nếu muốn sort theo field nhưng vẫn yêu cầu tính score để đọc hoặc dùng ở nơi khác trong response, bật:
+If you want to sort by a field while still requesting score calculation for reading or other uses in the response, enable:
 
 ~~~json
 {
@@ -357,28 +357,28 @@ Nếu muốn sort theo field nhưng vẫn yêu cầu tính score để đọc ho
 }
 ~~~
 
-`track_scores: true` yêu cầu tính và trả score; nó **không thay đổi thứ tự sort**. Kết quả vẫn được sắp theo `price` trước. Nếu muốn `_score` là tiêu chí phụ, phải khai báo thêm `_score` trong danh sách sort theo đúng thứ tự ưu tiên.
+`track_scores: true` requests computing and returning scores; it **does not change the sort order**. Results are still sorted by `price` first. If you want `_score` as a secondary criterion, you must also declare `_score` in the sort list in the proper priority order.
 
-### 4.3. max_score không phải điểm tối đa của toàn index
+### 4.3. max_score is not the maximum score across the entire index
 
-`hits.max_score` biểu thị điểm cao nhất trong các hit của response hiện tại khi score được tính. Nó không phải:
+`hits.max_score` represents the highest score among the hits in the current response when scores are computed. It is not:
 
-- Điểm tối đa lý thuyết của Elasticsearch.
-- Điểm cao nhất của mọi document trong index.
-- Một ngưỡng relevance cố định có thể dùng để so sánh mọi query.
-- Xác suất document phù hợp.
+- A theoretical maximum score of Elasticsearch.
+- The highest score of all documents in the index.
+- A fixed relevance threshold usable for comparing arbitrary queries.
+- A probability that a document is relevant.
 
-Nếu `hits.hits` rỗng hoặc score không được tính, `max_score` có thể là `null`.
+If `hits.hits` is empty or scores are not computed, `max_score` can be `null`.
 
-### 4.4. Không so sánh score giữa các query độc lập
+### 4.4. Do not compare scores across independent queries
 
-Một document có `_score: 5.2` trong query A không nhất thiết phù hợp hơn document có `_score: 3.7` trong query B. Thống kê term, field, boost, analyzer, similarity và tập document khác nhau có thể làm thang điểm thay đổi.
+A document with `_score: 5.2` in query A is not necessarily more relevant than a document with `_score: 3.7` in query B. Different term statistics, fields, boosts, analyzers, similarities, and document sets can shift the scale.
 
-Nếu cần đánh giá chất lượng ranking, dùng tập truy vấn kiểm thử và relevance judgments, đo các chỉ số như precision/recall hoặc NDCG; không đặt một ngưỡng score chung mà không hiệu chỉnh.
+If you need to evaluate ranking quality, use a test query set and relevance judgments, measuring metrics such as precision/recall or NDCG; do not set a global score threshold without calibration.
 
-## 5. took: thời gian Elasticsearch xử lý search
+## 5. took: time Elasticsearch spent processing the search
 
-Trường `took` có đơn vị **millisecond**:
+The `took` field is measured in **milliseconds**:
 
 ~~~json
 {
@@ -386,57 +386,57 @@ Trường `took` có đơn vị **millisecond**:
 }
 ~~~
 
-Nó biểu thị thời gian Elasticsearch thực hiện search request trong cluster, từ lúc request được nhận đến khi response sẵn sàng gửi đi theo cách đo của Elasticsearch. Đây không phải toàn bộ thời gian mà người dùng trải nghiệm ở trình duyệt.
+It represents the time Elasticsearch spent executing the search request inside the cluster, from receiving the request until the response is ready to send as measured by Elasticsearch. This is not the entire end-to-end time a user experiences in the browser.
 
-Thời gian đầu cuối của ứng dụng còn có thể gồm:
+End-to-end application time may also include:
 
-- Thời gian client chờ connection pool.
-- Độ trễ mạng giữa ứng dụng và cluster.
-- Thời gian gateway/proxy.
-- Thời gian ứng dụng xây query và serialize request.
-- Thời gian deserialize response và xử lý kết quả.
-- Thời gian render UI.
+- Time the client waits for a connection from the connection pool.
+- Network latency between the application and the cluster.
+- Gateway/proxy overhead.
+- Time the application spends building the query and serializing the request.
+- Time spent deserializing the response and processing results.
+- UI rendering time.
 
-Vì vậy, `took: 18` không có nghĩa người dùng chắc chắn nhận được kết quả trong 18 ms.
+Therefore, `took: 18` does not guarantee that the user receives results in 18 ms.
 
-### 5.1. took không phải tổng thời gian cộng từng shard
+### 5.1. took is not the sum of individual shard times
 
-Các shard có thể xử lý song song. `took` là thời gian của search request theo góc nhìn điều phối, không phải phép cộng đơn giản thời gian của mọi shard. Một shard chậm có thể ảnh hưởng thời gian hoàn tất chung; nhiều shard chạy song song không đồng nghĩa `took` bằng tổng các thời gian riêng lẻ.
+Shards can process work in parallel. `took` is the duration of the search request from the coordinator's perspective, not a simple sum of every shard's duration. One slow shard can affect overall completion time; multiple shards running in parallel does not mean `took` equals the sum of individual times.
 
-### 5.2. Đo cả server time và client latency
+### 5.2. Measure both server time and client latency
 
-Ứng dụng nên ghi nhận ít nhất hai số:
+Applications should record at least two numbers:
 
-| Metric | Nguồn | Mục đích |
+| Metric | Source | Purpose |
 | --- | --- | --- |
-| Elasticsearch `took` | Search response | Quan sát thời gian xử lý trong cluster |
-| Client elapsed time | Đồng hồ monotonic ở ứng dụng | Đo thời gian end-to-end mà service chờ |
+| Elasticsearch `took` | Search response | Observe processing time inside the cluster |
+| Client elapsed time | Monotonic clock in the application | Measure end-to-end time the service waited |
 
-Ví dụ:
+Example:
 
 ~~~text
 client_elapsed_ms = 74
 elasticsearch_took_ms = 18
 ~~~
 
-Khoảng chênh không thể tự động quy về một nguyên nhân duy nhất, nhưng giúp xác định có đáng điều tra connection pool, mạng, gateway hoặc xử lý ứng dụng hay không.
+The gap cannot automatically be attributed to a single cause, but it indicates whether investigating the connection pool, network, gateway, or application processing is worthwhile.
 
-### 5.3. Dùng took để theo dõi xu hướng
+### 5.3. Use took to track trends
 
-Một response đơn lẻ không đủ để kết luận cluster nhanh hay chậm. Nên theo dõi:
+A single response is not enough to conclude whether a cluster is fast or slow. Track:
 
-- p50, p95, p99 của `took`.
-- p50, p95, p99 của client elapsed time.
-- Query profile/endpoint và kích thước request.
-- Số shard thành công/thất bại.
-- `timed_out`, 429/503 và tỷ lệ lỗi.
-- CPU, heap, GC, thread pool queue/rejected và I/O.
+- p50, p95, p99 of `took`.
+- p50, p95, p99 of client elapsed time.
+- Query profile/endpoint and request size.
+- Successful/failed shard counts.
+- `timed_out`, 429/503 responses, and error rates.
+- CPU, heap, GC, thread pool queue/rejected counts, and I/O.
 
-Không chỉ lấy trung bình; một số request rất chậm có thể bị che khuất bởi nhiều request nhanh.
+Do not rely only on averages; a few very slow requests can be masked by many fast ones.
 
-## 6. _shards: shard nào thành công hoặc thất bại?
+## 6. _shards: which shards succeeded or failed?
 
-Elasticsearch phân phối search tới các shard liên quan. Phần `_shards` cho biết tình trạng thực thi:
+Elasticsearch distributes a search to the relevant shards. The `_shards` section reports execution status:
 
 ~~~json
 {
@@ -449,18 +449,18 @@ Elasticsearch phân phối search tới các shard liên quan. Phần `_shards` 
 }
 ~~~
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `total` | Số shard được nhắm tới trong search request |
-| `successful` | Số shard hoàn thành thành công |
-| `skipped` | Số shard được bỏ qua nhờ tối ưu pre-filtering hoặc cơ chế phù hợp |
-| `failed` | Số shard thất bại |
+| `total` | Number of shards targeted by the search request |
+| `successful` | Number of shards that completed successfully |
+| `skipped` | Number of shards skipped due to pre-filtering optimizations or eligible mechanisms |
+| `failed` | Number of failed shards |
 
-`skipped` không đồng nghĩa với lỗi. Elasticsearch có thể xác định trước một shard không thể chứa kết quả phù hợp và bỏ qua nó. Ngược lại, `failed > 0` là tín hiệu cần xem chi tiết.
+`skipped` does not mean an error. Elasticsearch can determine upfront that a shard cannot contain matching results and skip it. Conversely, `failed > 0` is a signal that requires inspecting details.
 
-### 6.1. Chi tiết shard failure
+### 6.1. Shard failure details
 
-Khi shard thất bại, response có thể chứa mảng `failures`:
+When shards fail, the response may contain a `failures` array:
 
 ~~~json
 {
@@ -485,32 +485,32 @@ Khi shard thất bại, response có thể chứa mảng `failures`:
 }
 ~~~
 
-Đây là ví dụ rút gọn. Failure thực tế có thể chứa `index_uuid`, `node`, `status`, `reason.caused_by` và thông tin khác.
+This is an abbreviated example. Real failures may include `index_uuid`, `node`, `status`, `reason.caused_by`, and other details.
 
-Khi debug, ghi nhận:
+When debugging, record:
 
-- Index nào có shard lỗi.
-- Số shard và node liên quan.
-- HTTP status hoặc loại exception.
-- `reason.type`, `reason.reason` và `caused_by` nếu có.
-- Query/request ID tương ứng để đối chiếu log.
+- Which index had a shard failure.
+- The shard number and node involved.
+- HTTP status or exception type.
+- `reason.type`, `reason.reason`, and `caused_by` if present.
+- The corresponding query/request ID for log correlation.
 
-Không nên chỉ ghi một thông báo chung “Elasticsearch search failed” rồi bỏ chi tiết shard; thông tin này thường là đầu mối để phân biệt lỗi mapping/query, node unavailable, circuit breaker hoặc timeout.
+Do not just log a generic "Elasticsearch search failed" message and discard shard details; this information is often the key clue to distinguish mapping/query errors, unavailable nodes, circuit breakers, or timeouts.
 
-### 6.2. Shard failure có thể xảy ra dù có hit
+### 6.2. Shard failures can occur even when hits are returned
 
-Search có thể trả một phần kết quả từ các shard thành công trong khi shard khác thất bại, nếu partial results được cho phép. Khi đó:
+A search can return partial results from successful shards while other shards fail, if partial results are allowed. In that case:
 
-- `hits.hits` có thể chứa document.
-- `hits.total` có thể chỉ phản ánh phần shard đã hoàn thành.
-- `_shards.failed` lớn hơn 0.
-- Mảng `_shards.failures` mô tả shard lỗi.
+- `hits.hits` may contain documents.
+- `hits.total` may reflect only the shards that completed.
+- `_shards.failed` is greater than 0.
+- `_shards.failures` describes the failed shards.
 
-Không được diễn giải kết quả đó như kết quả đầy đủ của toàn index. Với nghiệp vụ báo cáo, thanh toán hoặc quyết định cần dữ liệu toàn vẹn, partial results có thể không được chấp nhận.
+Do not interpret those results as the complete results of the entire index. For reporting, billing, or decisions requiring data integrity, partial results may be unacceptable.
 
-## 7. Partial results và allow_partial_search_results
+## 7. Partial results and allow_partial_search_results
 
-Search API có tham số `allow_partial_search_results` để kiểm soát việc trả kết quả một phần khi shard không sẵn sàng hoặc gặp lỗi:
+The Search API has the `allow_partial_search_results` parameter to control returning partial results when shards are unavailable or fail:
 
 ~~~http
 GET /products/_search?allow_partial_search_results=true
@@ -523,9 +523,9 @@ Content-Type: application/json
 }
 ~~~
 
-Khi cho phép partial results, Elasticsearch có thể trả response chứa các hit từ shard thành công và thông tin lỗi trong `_shards`.
+When partial results are allowed, Elasticsearch can return a response containing hits from successful shards along with failure information in `_shards`.
 
-Nếu request đặt:
+If the request sets:
 
 ~~~http
 GET /products/_search?allow_partial_search_results=false
@@ -538,39 +538,39 @@ Content-Type: application/json
 }
 ~~~
 
-thì search request có thể thất bại thay vì trả kết quả một phần khi không thể thực hiện đầy đủ theo chính sách. Hãy kiểm tra HTTP status và error body ở client; không giả định luôn có `hits` để đọc.
+then the search request can fail instead of returning partial results when it cannot execute completely under that policy. Check the HTTP status and error body in the client; do not assume `hits` is always present to read.
 
-Giá trị mặc định thường cho phép partial search results, nhưng có thể được điều chỉnh bởi cấu hình cluster hoặc tham số request. Ứng dụng cần chọn chính sách theo nghiệp vụ thay vì phụ thuộc mặc định.
+The default usually allows partial search results, though it can be adjusted by cluster settings or request parameters. Applications should choose the policy based on business requirements rather than relying blindly on defaults.
 
-### 7.1. Khi nào chấp nhận partial results?
+### 7.1. When are partial results acceptable?
 
 | Use case | Partial results |
 | --- | --- |
-| Autocomplete/gợi ý nhanh | Có thể chấp nhận nếu UI thể hiện đây là kết quả best-effort |
-| Search sản phẩm tương tác | Tùy yêu cầu; cần hiển thị trạng thái nếu thiếu shard |
-| Dashboard phân tích | Thường phải cảnh báo hoặc không hiển thị như số liệu đầy đủ |
-| Đối soát, báo cáo tài chính, kiểm tra tuân thủ | Thường không chấp nhận kết quả thiếu |
-| Tìm document theo ID ở một index cụ thể | Xem xét semantics của API đọc; không áp dụng máy móc chính sách Search |
+| Autocomplete / quick suggestions | May be acceptable if the UI indicates best-effort results |
+| Interactive product search | Depends on requirements; should display a status if shards are missing |
+| Analytics dashboards | Usually must warn or avoid presenting numbers as complete metrics |
+| Reconciliation, financial reporting, compliance checks | Usually unacceptable to have missing results |
+| Fetching a document by ID in a specific index | Consider the read API's semantics; do not mechanically apply Search policy |
 
-Nếu chấp nhận partial results, API của ứng dụng nên đưa trạng thái rõ ràng như `complete: false` hoặc `partial: true` cùng thông tin lỗi đã chuẩn hóa. Không để người dùng nghĩ số lượng/bucket là đầy đủ.
+If partial results are accepted, the application API should expose a clear status such as `complete: false` or `partial: true` along with normalized error info. Do not let users assume counts or buckets are complete.
 
-### 7.2. Partial results không chỉ do shard failure
+### 7.2. Partial results are not caused solely by shard failures
 
-Có những tín hiệu khác cũng làm response không đầy đủ:
+Other signals also indicate an incomplete response:
 
-- `timed_out: true`: search đã vượt thời gian cho phép và có thể dừng trước khi hoàn tất.
-- `_shards.failed > 0`: một hoặc nhiều shard thất bại.
-- `terminated_early: true`: query execution đã kết thúc sớm do `terminate_after`.
-- `hits.total.relation: "gte"`: số hit chỉ là cận dưới, không phải tổng chính xác.
-- `track_total_hits: false`: tổng hit không được theo dõi.
+- `timed_out: true`: the search exceeded the allowed time and may have stopped before finishing.
+- `_shards.failed > 0`: one or more shards failed.
+- `terminated_early: true`: query execution stopped early due to `terminate_after`.
+- `hits.total.relation: "gte"`: the hit count is only a lower bound, not an exact total.
+- `track_total_hits: false`: total hits were not tracked.
 
-Các tín hiệu này có ý nghĩa khác nhau. Không gộp chúng thành một trạng thái “search success” duy nhất.
+These signals have different meanings. Do not collapse them into a single "search success" status.
 
-## 8. timed_out và terminated_early
+## 8. timed_out and terminated_early
 
 ### 8.1. timed_out
 
-Ví dụ response:
+Example response:
 
 ~~~json
 {
@@ -592,17 +592,17 @@ Ví dụ response:
 }
 ~~~
 
-Ví dụ này minh họa rằng `timed_out: true` có thể xuất hiện dù `failed` bằng 0. Timeout không đồng nghĩa một shard đã báo lỗi dạng exception; search có thể đã bị dừng theo deadline trong quá trình xử lý.
+This example illustrates that `timed_out: true` can occur even when `failed` is 0. A timeout does not mean a shard threw an exception-style error; the search may have been halted by its deadline during execution.
 
-Ứng dụng cần quyết định:
+The application needs to decide:
 
-- Nếu yêu cầu kết quả đầy đủ: đánh dấu request chưa hoàn tất và trả lỗi/thông báo phù hợp.
-- Nếu chấp nhận best-effort: trả trạng thái partial, không tuyên bố tổng chính xác.
-- Ghi nhận timeout theo endpoint và query profile để điều tra.
+- If complete results are required: mark the request incomplete and return an appropriate error/message.
+- If best-effort is acceptable: return a partial status, without claiming an exact total.
+- Record timeouts by endpoint and query profile for investigation.
 
-### 8.2. terminate_after và terminated_early
+### 8.2. terminate_after and terminated_early
 
-Tham số `terminate_after` giới hạn số document được thu thập cho mỗi shard trước khi dừng sớm:
+The `terminate_after` parameter limits the number of documents collected per shard before stopping early:
 
 ~~~http
 GET /products/_search?terminate_after=1000
@@ -617,7 +617,7 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu query dừng sớm theo giới hạn này, response có thể có:
+If the query stops early due to this limit, the response may contain:
 
 ~~~json
 {
@@ -625,23 +625,23 @@ Nếu query dừng sớm theo giới hạn này, response có thể có:
 }
 ~~~
 
-Đây là cơ chế tối ưu có chủ đích cho một số use case, nhưng không phù hợp khi cần toàn bộ kết quả hoặc tổng số chính xác. Hãy kiểm tra `terminated_early` và không trình bày dữ liệu như đã quét hết mọi document.
+This is an intentional optimization mechanism for certain use cases, but it is unsuitable when you need all results or exact totals. Check `terminated_early` and do not present the data as having scanned every document.
 
-## 9. Đọc các trường response cùng nhau
+## 9. Reading response fields together
 
-Không nên xem từng trường riêng lẻ. Một số tổ hợp thường gặp:
+Do not inspect individual fields in isolation. Some common combinations:
 
-| Tình huống | hits | total | _score | took | shards |
+| Scenario | hits | total | _score | took | shards |
 | --- | --- | --- | --- | --- | --- |
-| Search đầy đủ, có relevance | Có thể có hit | `eq` nếu đếm chính xác | Có giá trị | Bình thường | `failed: 0` |
-| Nhiều kết quả, total bị giới hạn | Có hit theo `size` | `gte` | Có giá trị nếu tính score | Bình thường | `failed: 0` |
-| Sort theo field, không track score | Có hit | Tùy `track_total_hits` | Có thể `null` | Bình thường | `failed: 0` |
-| Một shard thất bại nhưng cho phép partial | Có thể có hit | Có thể thiếu so với toàn index | Có thể có giá trị | Có thể tăng | `failed > 0` |
-| Search timeout | Có thể có hit hoặc rỗng | Có thể là cận dưới | Có thể có hoặc không | Gần deadline | Có thể `failed: 0` |
-| Không có document khớp | Rỗng | `0`, `eq` nếu đếm chính xác | `max_score: null` | Bình thường | `failed: 0` |
-| Không theo dõi total | Có hit | Có thể không có `hits.total` | Theo query/sort | Bình thường | Theo thực thi |
+| Complete search, with relevance | May have hits | `eq` if exact count | Has value | Normal | `failed: 0` |
+| Many results, total capped | Hits per `size` | `gte` | Has value if scored | Normal | `failed: 0` |
+| Field sort, no score tracking | Has hits | Depends on `track_total_hits` | May be `null` | Normal | `failed: 0` |
+| One shard fails, partial allowed | May have hits | May be missing relative to whole index | May have value | May increase | `failed > 0` |
+| Search timeout | May have hits or be empty | May be a lower bound | May or may not be present | Near deadline | May have `failed: 0` |
+| No matching documents | Empty | `0`, `eq` if exact count | `max_score: null` | Normal | `failed: 0` |
+| Total not tracked | Has hits | May omit `hits.total` | Per query/sort | Normal | Per execution |
 
-### 9.1. Ví dụ: response đầy đủ
+### 9.1. Example: complete response
 
 ~~~json
 {
@@ -677,15 +677,15 @@ Không nên xem từng trường riêng lẻ. Một số tổ hợp thường g�
 }
 ~~~
 
-Diễn giải:
+Interpretation:
 
-- Có hai document khớp chính xác theo `hits.total`.
-- Trang hiện tại chứa cả hai document.
-- Hit `p-1` có score cao hơn trong query này.
-- Elasticsearch mất 14 ms theo `took`.
-- Cả ba shard thành công; không có shard failure.
+- There are two matching documents accurately per `hits.total`.
+- The current page contains both documents.
+- Hit `p-1` has a higher score in this query.
+- Elasticsearch took 14 ms according to `took`.
+- All three shards succeeded; there are no shard failures.
 
-### 9.2. Ví dụ: partial results
+### 9.2. Example: partial results
 
 ~~~json
 {
@@ -726,9 +726,9 @@ Diễn giải:
 }
 ~~~
 
-Response trên chỉ để minh họa cách đọc metadata; `hits.total` trong response partial không thể được xem là tổng của toàn index. Dù `relation` hiển thị `eq`, ứng dụng vẫn phải xem `_shards.failed`: tổng chính xác chỉ có ý nghĩa trong phạm vi shard thực sự tham gia thành công, không bảo đảm toàn tập dữ liệu.
+The response above only illustrates how to read metadata; `hits.total` in a partial response cannot be treated as the total across the entire index. Even though `relation` displays `eq`, the application must still inspect `_shards.failed`: an exact total is only meaningful across the shards that actually succeeded, without guaranteeing the full dataset.
 
-### 9.3. Ví dụ: sort theo giá
+### 9.3. Example: sort by price
 
 ~~~json
 {
@@ -750,11 +750,11 @@ Response trên chỉ để minh họa cách đọc metadata; `hits.total` trong 
 }
 ~~~
 
-Đây là kết quả hợp lệ khi sort theo giá và không yêu cầu track score. Không nên coi `_score: null` là lỗi truy vấn.
+This is a valid result when sorting by price without requesting score tracking. Do not treat `_score: null` as a query error.
 
-## 10. Xử lý response ở tầng ứng dụng
+## 10. Handling responses at the application layer
 
-Một API backend nên chuẩn hóa Search response trước khi trả về UI. Có thể dùng cấu trúc như:
+A backend API should normalize the Search response before returning it to the UI. You can use a structure like:
 
 ~~~json
 {
@@ -775,18 +775,18 @@ Một API backend nên chuẩn hóa Search response trước khi trả về UI. 
 }
 ~~~
 
-Đây là DTO của **ứng dụng**, không phải response nguyên bản của Elasticsearch. Nó giúp UI hiểu:
+This is an **application DTO**, not the raw Elasticsearch response. It helps the UI understand:
 
-- `items`: hit đã được chuyển thành DTO.
-- `total.value` và `total.relation`: số lượng chính xác hay cận dưới.
-- `tookMs`: thời gian server Elasticsearch báo.
-- `complete`: ứng dụng đánh giá kết quả có đầy đủ theo chính sách hay không.
-- `timedOut`: search có timeout không.
-- `shards`: thông tin tổng hợp shard đã được chuẩn hóa.
+- `items`: hits mapped into DTOs.
+- `total.value` and `total.relation`: whether the count is exact or a lower bound.
+- `tookMs`: server time reported by Elasticsearch.
+- `complete`: whether the application considers the results complete per its policy.
+- `timedOut`: whether the search timed out.
+- `shards`: normalized shard summary information.
 
-### 10.1. Quy tắc xác định complete
+### 10.1. Rules for determining complete
 
-Một chính sách nghiêm ngặt có thể coi response đầy đủ khi:
+A strict policy may consider a response complete when:
 
 ~~~text
 complete =
@@ -796,16 +796,16 @@ complete =
     AND request-level response succeeded
 ~~~
 
-`hits.total.relation = "gte"` hoặc `track_total_hits=false` không nhất thiết có nghĩa danh sách hit bị thiếu; nó chỉ cho biết tổng không chính xác. Ứng dụng nên tách hai trạng thái:
+`hits.total.relation = "gte"` or `track_total_hits=false` does not necessarily mean the hit list is missing documents; it only indicates that the total is not exact. The application should separate two states:
 
-- **Completeness của tập hit trong request:** shard có lỗi, timeout hay kết thúc sớm không?
-- **Độ chính xác của total:** `eq`, `gte` hay không được theo dõi?
+- **Completeness of the hit set in the request:** were there shard errors, timeouts, or early termination?
+- **Accuracy of the total:** `eq`, `gte`, or untracked?
 
-Ví dụ, một response có tất cả shard thành công và 20 hit đầu trang, nhưng total là `gte 1000`, vẫn có thể là một trang kết quả hợp lệ; chỉ số tổng không chính xác.
+For example, a response with all shards successful and the first 20 hits on the page, but a total of `gte 1000`, can still be a valid result page; only the total number is not exact.
 
-### 10.2. Chuẩn hóa shard failure
+### 10.2. Normalizing shard failures
 
-Không nhất thiết phải gửi toàn bộ exception nội bộ xuống browser. Backend có thể trả:
+It is not necessary to send full internal exceptions down to the browser. The backend can return:
 
 ~~~json
 {
@@ -815,17 +815,17 @@ Không nhất thiết phải gửi toàn bộ exception nội bộ xuống brows
       "code": "SEARCH_SHARD_FAILED",
       "index": "products",
       "shard": 1,
-      "message": "Một phân vùng dữ liệu không thể tìm kiếm lúc này."
+      "message": "A data partition could not be searched right now."
     }
   ]
 }
 ~~~
 
-Chi tiết exception, node name và stack trace nên được ghi trong log có kiểm soát để đội vận hành điều tra. Không đưa thông tin nội bộ nhạy cảm ra client công khai.
+Exception details, node names, and stack traces should be recorded in controlled logs for operations teams to investigate. Do not expose sensitive internal details to public clients.
 
-## 11. Tích hợp Java API Client
+## 11. Java API Client integration
 
-Với Elasticsearch Java API Client, kết quả Search thường được biểu diễn qua `SearchResponse<T>`, `HitsMetadata<T>` và `Hit<T>`. Ví dụ:
+With the Elasticsearch Java API Client, search results are commonly represented via `SearchResponse<T>`, `HitsMetadata<T>`, and `Hit<T>`. Example:
 
 ~~~java
 SearchResponse<ProductDoc> response = client.search(
@@ -873,19 +873,19 @@ if (failedShards > 0) {
 }
 ~~~
 
-Ví dụ minh họa kiểu API của Java API Client hiện đại; import và chi tiết model có thể thay đổi theo phiên bản. Khi nâng phiên bản client, kiểm tra lại chữ ký `SearchResponse`, `ShardStatistics` và `ShardFailure`.
+This example illustrates the modern Java API Client style; imports and model details may vary across client versions. When upgrading the client version, re-check the signatures of `SearchResponse`, `ShardStatistics`, and `ShardFailure`.
 
-Điểm cần chú ý:
+Points to note:
 
-- `total` có thể null nếu request không theo dõi tổng.
-- `score` có thể null nếu request không tính score.
-- `source` có thể null nếu source bị tắt hoặc không trả.
-- Phải kiểm tra `timedOut()` và `shards().failed()` trước khi coi kết quả là đầy đủ.
-- Nếu request-level search thất bại, client có thể ném exception thay vì trả `SearchResponse`; cần xử lý cả hai nhánh.
+- `total` can be null if the request does not track totals.
+- `score` can be null if the request does not compute scores.
+- `source` can be null if source is disabled or not returned.
+- You must check `timedOut()` and `shards().failed()` before treating results as complete.
+- If a request-level search fails, the client may throw an exception instead of returning `SearchResponse`; handle both branches.
 
-### 11.1. Đo client elapsed time
+### 11.1. Measuring client elapsed time
 
-Java có thể dùng `System.nanoTime()` để đo thời gian trôi qua:
+Java can use `System.nanoTime()` to measure elapsed time:
 
 ~~~java
 long startedAt = System.nanoTime();
@@ -904,11 +904,11 @@ System.out.println("clientElapsedMs=" + clientElapsedMs);
 System.out.println("elasticsearchTookMs=" + elasticsearchTookMs);
 ~~~
 
-Đoạn code rút gọn bỏ qua phần query builder; trong ứng dụng thật, hãy ghi cả exception, timeout client và cancellation.
+This shortened snippet omits the query builder; in a real application, also record exceptions, client timeouts, and cancellations.
 
 ## 12. Spring Data Elasticsearch
 
-Spring Data Elasticsearch cung cấp abstraction `SearchHits<T>` và `SearchHit<T>` để đọc kết quả:
+Spring Data Elasticsearch provides the `SearchHits<T>` and `SearchHit<T>` abstractions to read results:
 
 ~~~java
 SearchHits<ProductDoc> searchHits =
@@ -924,31 +924,31 @@ for (SearchHit<ProductDoc> hit : searchHits.getSearchHits()) {
 }
 ~~~
 
-Các phương thức cụ thể và metadata được expose có thể khác theo phiên bản Spring Data Elasticsearch. `SearchHits` thường giúp đọc tổng hit, max score và danh sách hit; nếu cần toàn bộ chi tiết raw như `took`, shard failure, timeout hoặc response metadata mới của Elasticsearch, có thể cần dùng Elasticsearch Java API Client trực tiếp hoặc extension phù hợp của phiên bản.
+Specific methods and exposed metadata can differ by Spring Data Elasticsearch version. `SearchHits` generally helps read total hits, max score, and the hit list; if you need all raw details such as `took`, shard failures, timeouts, or newer Elasticsearch response metadata, you may need to use the Elasticsearch Java API Client directly or the appropriate extension for your version.
 
-**Không giả định abstraction nào cũng giữ nguyên mọi trường trong REST response.** Nếu nghiệp vụ cần phát hiện partial results, hãy xác minh Search API metadata có sẵn trong phiên bản Spring Data đang sử dụng và thiết kế lớp adapter phù hợp.
+**Do not assume every abstraction preserves all fields from the REST response.** If business requirements need partial result detection, verify which Search API metadata is available in your Spring Data version and design an appropriate adapter layer.
 
-## 13. Các lỗi thường gặp khi đọc Search response
+## 13. Common mistakes when reading Search responses
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 | --- | --- | --- |
-| Dùng `hits.hits.length` làm tổng kết quả | Chỉ đếm số hit trong trang hiện tại | Đọc `hits.total` và `relation` |
-| Hiển thị `gte 10000` thành đúng 10.000 | Báo sai số lượng | Hiển thị “ít nhất 10.000” |
-| Giả định `hits.total` luôn có | Lỗi khi `track_total_hits=false` hoặc API/version khác | Kiểm tra null/shape và relation |
-| Nghĩ `_score` là phần trăm | Diễn giải sai relevance | Xem score là thước đo xếp hạng |
-| Coi `_score: null` là lỗi | Báo lỗi sai khi sort theo field | Bật `track_scores` nếu cần score |
-| So sánh score của hai query khác nhau | Ranking không có cùng thang đo | Đánh giá trên cùng query/test set |
-| Dùng `took` làm client latency | Đo thiếu network/app overhead | Đo thêm elapsed time ở client |
-| Chỉ đọc `took`, bỏ qua timeout | Có thể dùng kết quả chưa hoàn tất | Kiểm tra `timed_out` |
-| Bỏ qua `_shards.failed` | Hiển thị partial results như đầy đủ | Đọc `failures[]`, đặt chính sách partial |
-| Coi `skipped` là lỗi | Báo cảnh báo sai | Phân biệt skipped và failed |
-| Thấy `failed=0` rồi kết luận đầy đủ | Có thể còn timeout hoặc terminated early | Kiểm tra mọi tín hiệu completeness |
-| Chỉ bắt exception, bỏ qua partial response | Không phát hiện shard lỗi trong HTTP 200 | Kiểm tra response metadata |
-| Gửi nguyên shard/node exception ra UI | Lộ chi tiết hạ tầng | Chuẩn hóa warning và giữ chi tiết trong log |
+| Using `hits.hits.length` as total results | Counts only hits on the current page | Read `hits.total` and `relation` |
+| Displaying `gte 10000` as exactly 10,000 | Reports an inaccurate count | Display "at least 10,000" |
+| Assuming `hits.total` is always present | Fails when `track_total_hits=false` or on different APIs/versions | Check null/shape and relation |
+| Thinking `_score` is a percentage | Misinterprets relevance | Treat score as a ranking measure |
+| Treating `_score: null` as an error | Falsely flags an error when sorting by field | Enable `track_scores` if scores are needed |
+| Comparing scores across two different queries | Rankings do not share the same scale | Evaluate on the same query/test set |
+| Using `took` as client latency | Misses network/app overhead | Also measure elapsed time on the client |
+| Reading only `took`, ignoring timeout | May use incomplete results | Check `timed_out` |
+| Ignoring `_shards.failed` | Displays partial results as complete | Read `failures[]` and set a partial policy |
+| Treating `skipped` as an error | Raises false alarms | Distinguish skipped from failed |
+| Concluding complete just from `failed=0` | There may still be timeouts or early termination | Check all completeness signals |
+| Catching only exceptions, ignoring partial responses | Misses shard errors inside HTTP 200 | Inspect response metadata |
+| Sending raw shard/node exceptions to the UI | Leaks infrastructure details | Normalize warnings and keep details in logs |
 
-## 14. Lab: đọc và diễn giải kết quả Search API
+## 14. Lab: reading and interpreting Search API results
 
-Tạo index thử nghiệm:
+Create a test index:
 
 ~~~http
 PUT /products-results-lab
@@ -966,7 +966,7 @@ Content-Type: application/json
 }
 ~~~
 
-Thêm dữ liệu:
+Insert data:
 
 ~~~http
 POST /products-results-lab/_bulk?refresh=wait_for
@@ -980,7 +980,7 @@ Content-Type: application/x-ndjson
 {"name":"Bàn phím không dây","category":"accessory","price":890000,"status":"active"}
 ~~~
 
-### Bước 1. Đọc hits, total và score
+### Step 1. Read hits, total, and score
 
 ~~~http
 GET /products-results-lab/_search
@@ -997,15 +997,15 @@ Content-Type: application/json
 }
 ~~~
 
-Quan sát:
+Observe:
 
-- `hits.total.value`: tổng hit chính xác.
-- `hits.total.relation`: phải là `eq` nếu đếm chính xác.
-- `hits.hits`: số document thực tế trong trang.
-- `_score`: điểm của từng hit.
-- `max_score`: điểm cao nhất trong trang.
+- `hits.total.value`: exact total hits.
+- `hits.total.relation`: should be `eq` when counting accurately.
+- `hits.hits`: actual documents in the page.
+- `_score`: score of each hit.
+- `max_score`: highest score on the page.
 
-### Bước 2. Thử giới hạn total
+### Step 2. Try capping total
 
 ~~~http
 GET /products-results-lab/_search
@@ -1020,9 +1020,9 @@ Content-Type: application/json
 }
 ~~~
 
-Với ba document lab, tổng vẫn có thể được đếm chính xác là 3 vì chưa vượt ngưỡng. Để quan sát `relation: "gte"`, hãy dùng index thử nghiệm có nhiều document hơn ngưỡng đã chọn hoặc đặt ngưỡng nhỏ hơn số document khớp.
+With three lab documents, the total might still be counted accurately as 3 if the threshold is not exceeded in the same way. To observe `relation: "gte"`, use a test index with more documents than the chosen threshold or set the threshold smaller than the matching document count.
 
-### Bước 3. Tắt theo dõi total
+### Step 3. Disable total tracking
 
 ~~~http
 GET /products-results-lab/_search
@@ -1037,11 +1037,11 @@ Content-Type: application/json
 }
 ~~~
 
-Quan sát response và cách client xử lý khi không có tổng hit được theo dõi. UI vẫn có thể hiển thị các hit của trang hiện tại, nhưng không được tự suy ra tổng từ độ dài mảng.
+Observe the response and how the client handles the absence of a tracked hit total. The UI can still display hits on the current page, but must not infer the total from array length.
 
-### Bước 4. Sort theo field và theo dõi score
+### Step 4. Sort by field and track score
 
-Không bật `track_scores`:
+Without `track_scores`:
 
 ~~~http
 GET /products-results-lab/_search
@@ -1059,7 +1059,7 @@ Content-Type: application/json
 }
 ~~~
 
-So sánh với:
+Compare with:
 
 ~~~http
 GET /products-results-lab/_search
@@ -1078,40 +1078,40 @@ Content-Type: application/json
 }
 ~~~
 
-Thứ tự vẫn theo giá tăng dần; request thứ hai yêu cầu Elasticsearch tính score để trả về.
+The order remains ascending by price; the second request asks Elasticsearch to compute scores to return.
 
-### Bước 5. Đọc took và shard stats
+### Step 5. Read took and shard stats
 
-Chạy cùng một query nhiều lần, ghi lại `took`, `_shards.total`, `successful`, `skipped`, `failed`. Không suy ra cluster ổn định chỉ từ một lần chạy; quan sát nhiều lần và so sánh với client elapsed time.
+Run the same query multiple times and record `took`, `_shards.total`, `successful`, `skipped`, and `failed`. Do not conclude a cluster is stable from a single run; observe multiple runs and compare against client elapsed time.
 
-### Bước 6. Kiểm tra timeout/partial policy
+### Step 6. Test timeout/partial policy
 
-Trong môi trường lab có workload đủ nặng, thử timeout ngắn và quan sát `timed_out`. Không cố tình làm hỏng shard production để tạo failure. Dùng response mẫu ở phần 9.2 để luyện cách đọc `_shards.failures`.
+In a lab environment with sufficient workload, test a short timeout and observe `timed_out`. Do not intentionally break production shards to create failures. Use the sample response in section 9.2 to practice reading `_shards.failures`.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-check exercises
 
-1. Vì sao `hits.hits.length = 10` không có nghĩa query chỉ tìm được 10 document?
-2. Phân biệt `hits.total.value` và `hits.total.relation`. `gte` có ý nghĩa gì với UI?
-3. `track_total_hits: true`, `false` và `1000` khác nhau thế nào?
-4. Khi nào `_score` có thể là `null` dù query `match` hợp lệ?
-5. `track_scores: true` có thay đổi thứ tự sort theo `price` không?
-6. Vì sao không thể so sánh trực tiếp `_score` của hai query độc lập?
-7. `took` khác client elapsed time ở những thành phần nào?
-8. Phân biệt `_shards.skipped` và `_shards.failed`.
-9. Một response HTTP 200 có `failed: 1` và vẫn có hits. Ứng dụng có thể kết luận gì, và không thể kết luận gì?
-10. Vì sao `timed_out: true` vẫn cần được xử lý ngay cả khi `_shards.failed = 0`?
-11. `terminated_early: true` ảnh hưởng thế nào đến việc diễn giải tổng kết quả?
-12. Thiết kế DTO ứng dụng để phân biệt completeness của hit list với độ chính xác của total.
+1. Why does `hits.hits.length = 10` not mean the query found only 10 documents?
+2. Distinguish `hits.total.value` and `hits.total.relation`. What does `gte` mean for the UI?
+3. How do `track_total_hits: true`, `false`, and `1000` differ?
+4. When can `_score` be `null` despite a valid `match` query?
+5. Does `track_scores: true` change the sort order by `price`?
+6. Why cannot `_score` values from two independent queries be compared directly?
+7. Which components differentiate `took` from client elapsed time?
+8. Distinguish `_shards.skipped` from `_shards.failed`.
+9. An HTTP 200 response has `failed: 1` and still returns hits. What can the application conclude, and what cannot it conclude?
+10. Why does `timed_out: true` still require handling even when `_shards.failed = 0`?
+11. How does `terminated_early: true` affect interpreting total results?
+12. Design an application DTO to separate hit list completeness from total accuracy.
 
-## 16. Tổng kết
+## 16. Summary
 
-Khi đọc Search response, hãy xem đồng thời **`hits.hits`, `hits.total`, `_score`, `max_score`, `took`, `timed_out` và `_shards`**. `hits.hits` là trang hiện tại; `hits.total` có thể chính xác (`eq`), chỉ là cận dưới (`gte`) hoặc không được theo dõi. `_score` là điểm relevance, có thể null khi không tính score; `took` là thời gian Elasticsearch xử lý, không phải latency đầu cuối của ứng dụng.
+When reading a Search response, inspect **`hits.hits`, `hits.total`, `_score`, `max_score`, `took`, `timed_out`, and `_shards`** together. `hits.hits` is the current page; `hits.total` may be exact (`eq`), only a lower bound (`gte`), or untracked. `_score` is a relevance score and may be null when scoring is skipped; `took` is Elasticsearch processing time, not end-to-end application latency.
 
-`_shards.failed`, mảng `failures`, `timed_out` và `terminated_early` cho biết response có thể chưa đầy đủ. HTTP 200 không tự bảo đảm tất cả shard thành công. Hãy đặt chính sách partial results theo nghiệp vụ, chuẩn hóa metadata trong API backend và log đủ thông tin để vận hành.
+`_shards.failed`, the `failures` array, `timed_out`, and `terminated_early` indicate that a response may be incomplete. HTTP 200 does not automatically guarantee all shards succeeded. Define a partial results policy based on business needs, normalize metadata in the backend API, and log enough details for operations.
 
-Khi ứng dụng đọc đúng những trường này, nó có thể hiển thị số lượng kết quả trung thực, giải thích relevance hợp lý, theo dõi hiệu năng và tránh đưa dữ liệu thiếu thành kết quả hoàn chỉnh. Đây là nền tảng cho phân trang, aggregation và các ứng dụng tìm kiếm Elasticsearch đáng tin cậy.
+When an application reads these fields properly, it can display honest result counts, explain relevance appropriately, monitor performance, and avoid presenting missing data as complete results. This forms the foundation for pagination, aggregations, and reliable Elasticsearch search applications.
 
-### Tài liệu tham khảo
+### References
 
 - [Elasticsearch – Search API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-search)
 - [Elasticsearch – Search response](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-search)

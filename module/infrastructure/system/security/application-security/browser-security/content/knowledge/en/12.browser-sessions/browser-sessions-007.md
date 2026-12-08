@@ -1,325 +1,325 @@
-# Concurrent session: quản lý nhiều phiên đăng nhập cùng lúc
+# Concurrent session: managing multiple simultaneous login sessions
 
-Người dùng có thể đăng nhập cùng một tài khoản trên laptop, điện thoại, máy tính bảng và nhiều trình duyệt. Họ cũng có thể mở nhiều tab của cùng ứng dụng. Mỗi trường hợp tạo ra những tương tác khác nhau giữa cookie, trình duyệt và trạng thái phiên ở máy chủ. Nếu ứng dụng không quản lý rõ các phiên đồng thời, người dùng khó biết tài khoản đang được sử dụng ở đâu, còn hệ thống có thể gặp lỗi khi đăng xuất, đổi mật khẩu, xoay vòng token hoặc thu hồi quyền truy cập.
+Users may log into the same account across a laptop, phone, tablet, and multiple browsers. They may also open multiple tabs of the same application. Each case creates different interactions between cookies, the browser, and server-side session state. If an application does not manage concurrent sessions cleanly, users struggle to see where their account is active, and the system can suffer bugs during logout, password changes, token rotation, or access revocation.
 
-**Concurrent session** (phiên đăng nhập đồng thời) là tình huống một tài khoản có nhiều phiên xác thực còn hiệu lực trong cùng một khoảng thời gian. Ứng dụng cần quyết định có cho phép nhiều phiên hay không, giới hạn số lượng ra sao, theo dõi từng phiên thế nào và thu hồi một hoặc tất cả phiên khi cần.
+**Concurrent sessions** refer to a situation where a single account has multiple valid authenticated sessions at the same time. An application must decide whether to permit multiple sessions, how to cap their count, how to track each session, and how to revoke one or all sessions when necessary.
 
-Bài học thuộc chương **Session trên browser**, trong phạm vi `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY`: phân tích ranh giới giữa trình duyệt, origin, cookie và ứng dụng web; hiểu Same-Origin Policy, CORS và các cơ chế cách ly; thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.
+This lesson belongs to the **Browser Sessions** chapter within `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY`: analyzing boundaries between the browser, origins, cookies, and web applications; understanding Same-Origin Policy, CORS, and isolation mechanisms; and practicing XSS, CSRF, and clickjacking defense with CSP, Trusted Types, security headers, and empirical verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt tab, browser profile, thiết bị và phiên xác thực phía máy chủ.
-2. Mô tả cách nhiều tab và nhiều trình duyệt dùng cookie/session khác nhau.
-3. Lựa chọn chính sách cho phép nhiều phiên, giới hạn số phiên hoặc chỉ cho một phiên hoạt động.
-4. Thiết kế session registry phía máy chủ để theo dõi, hết hạn và thu hồi từng phiên.
-5. Bảo vệ session ID, xoay vòng sau đăng nhập/nâng quyền và xử lý session fixation.
-6. Phân biệt đăng xuất thiết bị hiện tại với đăng xuất mọi thiết bị.
-7. Phân tích race condition khi nhiều tab đồng thời refresh token hoặc thay đổi trạng thái phiên.
-8. Kiểm thử các tình huống nhiều phiên bằng DevTools và các browser profile riêng.
+1. Distinguish between a tab, browser profile, device, and server-side authenticated session.
+2. Describe how multiple tabs and multiple browsers handle cookies/sessions differently.
+3. Choose policies permitting multiple sessions, capping session counts, or enforcing a single active session.
+4. Design a server-side session registry to track, expire, and revoke individual sessions.
+5. Protect session IDs, rotate after login/privilege elevation, and address session fixation.
+6. Distinguish logging out the current device from logging out all devices.
+7. Analyze race conditions when multiple tabs simultaneously refresh tokens or mutate session state.
+8. Test multi-session scenarios using DevTools and separate browser profiles.
 
-## 2. Tab không đồng nghĩa với một phiên đăng nhập
+## 2. A tab is not the same as a login session
 
-Một nhầm lẫn phổ biến là cho rằng mỗi tab trình duyệt tương ứng với một session riêng. Với ứng dụng xác thực bằng cookie, nhiều tab trong cùng browser profile thường chia sẻ cookie jar cho cùng host/domain và cùng origin phù hợp. Vì vậy, nếu tab A đăng nhập và server cập nhật cookie phiên, tab B có thể gửi cookie mới ở request tiếp theo.
+A common misconception is assuming each browser tab maps to a separate session. For cookie-authenticated apps, multiple tabs in the same browser profile typically share a cookie jar for matching hosts/domains and origins. Therefore, if tab A logs in and the server updates the session cookie, tab B can send the new cookie on its next request.
 
-| Ngữ cảnh | Cookie/storage thường dùng | Quan hệ với phiên xác thực |
+| Context | Typical cookies/storage used | Relationship to authenticated session |
 | --- | --- | --- |
-| Hai tab cùng profile, cùng origin | Chia sẻ cookie jar; localStorage và IndexedDB cùng origin cũng được chia sẻ | Thường dùng cùng cookie phiên và cùng server session. |
-| Hai cửa sổ cùng profile | Thường chia sẻ cookie jar như các tab | Không mặc nhiên là hai phiên đăng nhập độc lập. |
-| Hai browser profile riêng | Cookie jar và storage tách biệt | Có thể tạo hai phiên server độc lập cho cùng tài khoản. |
-| Hai trình duyệt khác nhau | Cookie jar riêng | Thường tạo hai phiên độc lập. |
-| Cửa sổ riêng tư/incognito | Storage riêng với profile thông thường; các cửa sổ riêng tư cùng phiên riêng tư có thể chia sẻ trạng thái theo trình duyệt | Có thể tạo phiên riêng; dữ liệu thường bị xóa khi toàn bộ phiên riêng tư kết thúc. |
-| Hai thiết bị khác nhau | Cookie jar riêng trên từng thiết bị | Thường là hai phiên độc lập. |
+| Two tabs, same profile, same origin | Shared cookie jar; same-origin `localStorage` and IndexedDB are also shared | Usually share the same session cookie and server session. |
+| Two windows, same profile | Usually share the cookie jar just like tabs | Not automatically two independent login sessions. |
+| Two separate browser profiles | Separate cookie jars and storage | Can establish two independent server sessions for the same account. |
+| Two different browsers | Separate cookie jars | Typically establish two independent sessions. |
+| Private/incognito window | Separate storage from normal profiles; private windows in the same private session may share state per browser | Can create a separate session; data is typically deleted when the entire private session ends. |
+| Two different devices | Separate cookie jar per device | Typically two independent sessions. |
 
-`sessionStorage` có phạm vi theo top-level browsing context (thường là tab), trong khi cookie, `localStorage` và IndexedDB có quy tắc chia sẻ khác. Không dùng `sessionStorage` để suy ra server đang có bao nhiêu phiên đăng nhập.
+`sessionStorage` is scoped per top-level browsing context (typically a tab), whereas cookies, `localStorage`, and IndexedDB follow different sharing rules. Never use `sessionStorage` to infer how many login sessions exist on the server.
 
-### Ví dụ: đăng nhập ở hai tab
+### Example: logging in across two tabs
 
-Giả sử tab A và tab B cùng mở `https://app.example.com` trong một profile:
+Suppose tab A and tab B both open `https://app.example.com` in one profile:
 
-1. Tab A gửi thông tin đăng nhập và server tạo session S1.
-2. Server trả `Set-Cookie` cho session S1.
-3. Cookie được lưu trong profile; tab B gửi request tiếp theo và trình duyệt cũng đính kèm cookie đó.
-4. Hai tab thường cùng hoạt động dưới session S1.
-5. Nếu tab A đăng xuất và server thu hồi S1, request tiếp theo của tab B phải bị từ chối dù tab B chưa đóng.
+1. Tab A submits login credentials and the server creates session S1.
+2. The server returns `Set-Cookie` for session S1.
+3. The cookie is stored in the profile; when tab B sends its next request, the browser attaches that cookie too.
+4. Both tabs typically operate under session S1.
+5. If tab A logs out and the server revokes S1, tab B's next request must be rejected even though tab B has not been closed.
 
-Ngược lại, nếu người dùng đăng nhập trên một profile khác, trình duyệt đó có cookie jar riêng. Server có thể tạo session S2 cho cùng user. Đây mới là ví dụ điển hình về hai phiên xác thực đồng thời.
+Conversely, if the user logs in using a different profile, that browser context has its own cookie jar. The server can create session S2 for the same user. That is the typical example of two concurrent authenticated sessions.
 
-### Một profile có thể chuyển tài khoản
+### A single profile can switch accounts
 
-Nếu người dùng đăng nhập tài khoản B trong cùng profile đang có tài khoản A, cookie cùng tên và cùng scope có thể bị thay thế. Các tab A đang mở có thể gửi cookie mới ở request tiếp theo và bất ngờ hoạt động dưới danh tính B. Đây là nguồn gốc của lỗi **account/session confusion**.
+If a user logs into account B in a profile already holding account A, a cookie with the same name and scope can be overwritten. Open tabs for account A may send the new cookie on their next request and unexpectedly act under identity B. This is a source of **account/session confusion**.
 
-Ứng dụng nên:
+Applications should:
 
-- Thông báo rõ khi đăng nhập hoặc chuyển tài khoản.
-- Xoay session ID khi xác thực thành công và khi thay đổi danh tính.
-- Làm mới trạng thái giao diện khi session thay đổi; không giả định tab cũ vẫn thuộc tài khoản trước.
-- Kiểm tra quyền ở server trên từng request, không tin dữ liệu user ID lưu trong JavaScript.
+- Clearly signal login or account-switching events.
+- Rotate the session ID upon successful authentication and identity changes.
+- Refresh UI state when the session changes; never assume an open tab still belongs to the previous account.
+- Enforce authorization on the server per request, never trusting user IDs stored in JavaScript.
 
-## 3. Mô hình phiên phía máy chủ
+## 3. Server-side session model
 
-Cookie nên chứa một mã phiên opaque, ngẫu nhiên và khó đoán. Server dùng mã đó để tra cứu record phiên, danh tính và trạng thái quyền truy cập.
+Cookies should hold an opaque, random, unpredictable session identifier. The server uses that ID to look up the session record, identity, and access state.
 
-Ví dụ cookie:
+Cookie example:
 
 ```http
 Set-Cookie: __Host-session=OPAQUE_RANDOM_SESSION_ID; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Không đặt user ID, role, email, thời hạn hay danh sách quyền dưới dạng dữ liệu có thể sửa trực tiếp trong cookie nếu không có thiết kế bảo vệ toàn vẹn phù hợp. Mẫu session opaque giữ trạng thái có thẩm quyền ở server.
+Never place user IDs, roles, emails, lifetimes, or permission lists in directly modifiable form inside cookies without proper cryptographic integrity design. The opaque session pattern keeps authoritative state on the server.
 
 ### Session registry
 
-Một bảng/collection session có thể lưu các trường:
+A session table/collection can store fields such as:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| session_id_hash | Hash của mã phiên; tránh lưu raw session ID khi không cần. |
-| user_id | Tài khoản sở hữu phiên. |
-| created_at | Thời điểm tạo phiên. |
-| last_seen_at | Lần hoạt động gần nhất, có thể cập nhật theo ngưỡng để giảm ghi liên tục. |
-| idle_expires_at | Thời điểm hết hạn do không hoạt động. |
-| absolute_expires_at | Thời điểm hết hạn tuyệt đối. |
-| revoked_at | Thời điểm thu hồi; null nếu chưa thu hồi. |
-| auth_time | Thời điểm người dùng xác thực gần nhất. |
-| auth_strength | Mức độ xác thực, ví dụ có MFA hoặc xác thực lại gần đây. |
-| device_label | Nhãn dễ hiểu cho người dùng, ví dụ “Chrome trên Windows”; không phải định danh đáng tin tuyệt đối. |
-| user_agent_summary | Thông tin trình duyệt rút gọn để hỗ trợ nhận diện. |
-| last_ip hoặc metadata mạng | Tín hiệu vận hành/rủi ro; có thể thay đổi và cần cân nhắc quyền riêng tư. |
-| token_family_id | Nhóm token liên quan nếu dùng refresh token rotation. |
+| `session_id_hash` | Hash of the session token; avoids storing raw session IDs unnecessarily. |
+| `user_id` | Account owning the session. |
+| `created_at` | Session creation timestamp. |
+| `last_seen_at` | Most recent activity, optionally throttled by a threshold to reduce constant writes. |
+| `idle_expires_at` | Inactivity expiration timestamp. |
+| `absolute_expires_at` | Absolute expiration timestamp. |
+| `revoked_at` | Revocation timestamp; null if unrevoked. |
+| `auth_time` | Timestamp of the user's most recent authentication. |
+| `auth_strength` | Authentication strength, e.g., MFA present or recent re-authentication. |
+| `device_label` | Human-readable label for the user, e.g., "Chrome on Windows"; not an authoritative identifier. |
+| `user_agent_summary` | Abbreviated browser details to aid recognition. |
+| `last_ip` or network metadata | Operational/risk signals; can change and require privacy consideration. |
+| `token_family_id` | Related token group if using refresh-token rotation. |
 
-Mỗi request xác thực cần kiểm tra phiên còn tồn tại, chưa bị thu hồi và chưa vượt thời hạn. Không chỉ kiểm tra cookie có mặt hay JWT có chữ ký hợp lệ; cần xác minh phiên/token còn được phép sử dụng theo chính sách hiện tại.
+Every authenticated request must verify that the session exists, has not been revoked, and has not exceeded its deadlines. Never check only cookie presence or JWT signature validity; verify the session/token remains permitted under current policy.
 
-### Mô hình vòng đời
+### Lifecycle model
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Created: Đăng nhập thành công
-    Created --> Active: Phát hành cookie
-    Active --> Active: Request hợp lệ / cập nhật last_seen
-    Active --> IdleExpired: Quá idle timeout
-    Active --> AbsoluteExpired: Quá absolute lifetime
-    Active --> Revoked: Logout / admin revoke / đổi mật khẩu
-    Active --> Rotated: Xoay vòng credential
-    Rotated --> Active: Credential mới được xác nhận
+    [*] --> Created: Login succeeds
+    Created --> Active: Issue cookie
+    Active --> Active: Valid request / update last_seen
+    Active --> IdleExpired: Exceeds idle timeout
+    Active --> AbsoluteExpired: Exceeds absolute lifetime
+    Active --> Revoked: Logout / admin revoke / password change
+    Active --> Rotated: Credential rotation
+    Rotated --> Active: New credential confirmed
     IdleExpired --> [*]
     AbsoluteExpired --> [*]
     Revoked --> [*]
 ```
 
-Trạng thái phiên ở server là nguồn quyết định cuối cùng. Cookie có thể còn trong trình duyệt nhưng session đã revoked; server phải từ chối request.
+Server-side session state is the final source of truth. A cookie may remain in the browser while the session is revoked; the server must reject the request.
 
-## 4. Chính sách cho phép phiên đồng thời
+## 4. Policies for allowing concurrent sessions
 
-Không có một chính sách phù hợp với mọi sản phẩm. Cần chọn dựa trên mức độ nhạy cảm của dữ liệu, cách người dùng làm việc và khả năng quản trị thiết bị.
+No single policy fits every product. Choose based on data sensitivity, user workflows, and device management capabilities.
 
-| Chính sách | Hành vi | Ưu điểm | Đánh đổi |
+| Policy | Behavior | Advantages | Trade-offs |
 | --- | --- | --- | --- |
-| Cho phép nhiều phiên | Mọi thiết bị có thể đăng nhập cùng tài khoản | Trải nghiệm thuận tiện, hỗ trợ làm việc đa thiết bị | Cần quản lý danh sách phiên và thu hồi tốt. |
-| Giới hạn tối đa N phiên | Chỉ giữ N phiên; khi vượt giới hạn áp dụng quy tắc đã định | Giảm số credential hoạt động | Cần quyết định phiên nào bị thu hồi và thông báo rõ. |
-| Một phiên hoạt động | Đăng nhập mới thu hồi phiên cũ | Hữu ích cho một số hệ thống rủi ro cao hoặc tài khoản dùng chung | Có thể làm gián đoạn người dùng; dễ gây xung đột khi đăng nhập đồng thời. |
-| Theo loại thiết bị/ứng dụng | Ví dụ một phiên mobile và một phiên desktop | Phù hợp sản phẩm có chính sách thiết bị riêng | Phân loại thiết bị không tuyệt đối và cần bảo trì. |
-| Theo tổ chức/tenant | Giới hạn theo workspace hoặc tenant | Hỗ trợ mô hình doanh nghiệp | Phải xác định rõ phạm vi chính sách và quyền quản trị. |
+| Allow multiple sessions | Any device can log into the same account | Convenient UX supporting multi-device work | Requires strong session listing and revocation controls. |
+| Cap at N sessions | Keep at most N sessions; apply defined rule when exceeded | Limits active credentials | Must decide which session gets revoked and notify clearly. |
+| Single active session | New login revokes the previous session | Useful for certain high-risk systems or shared-account prevention | Can disrupt users; prone to conflicts on concurrent logins. |
+| Per device/app type | E.g., one mobile session and one desktop session | Suits products with per-device policies | Device classification is imperfect and needs maintenance. |
+| Per organization/tenant | Limits scoped by workspace or tenant | Supports enterprise models | Must define policy boundaries and admin permissions clearly. |
 
-### Cho phép nhiều phiên
+### Allowing multiple sessions
 
-Đây là lựa chọn thường gặp cho ứng dụng tiêu dùng. Server tạo một session record mới cho mỗi lần đăng nhập độc lập. Người dùng có thể xem danh sách phiên đang hoạt động và thu hồi thiết bị lạ.
+This is the typical choice for consumer applications. The server creates a new session record for each independent login. Users can view active sessions and revoke unfamiliar devices.
 
-### Giới hạn N phiên
+### Capping at N sessions
 
-Khi tạo phiên mới và số phiên hợp lệ vượt N, server cần thực hiện một quy tắc nhất quán, ví dụ:
+When creating a new session pushes valid sessions past N, the server must apply a consistent rule, such as:
 
-- Thu hồi phiên ít hoạt động nhất.
-- Từ chối đăng nhập mới và yêu cầu người dùng tự thu hồi một phiên.
-- Thu hồi phiên cũ nhất sau khi thông báo.
+- Revoke the least recently active session.
+- Reject the new login and prompt the user to manually revoke a session.
+- Revoke the oldest session after notifying the user.
 
-Không nên chỉ đếm số phiên ở client. Hai lần đăng nhập gần như đồng thời có thể cùng đọc số lượng hiện tại rồi cùng tạo session, khiến vượt giới hạn. Việc kiểm tra và tạo/thu hồi cần được thực hiện bằng transaction, lock hoặc thao tác atomic phù hợp ở server.
+Never count sessions solely on the client. Two nearly simultaneous logins can both read the current count and both create sessions, exceeding the limit. Checks and creation/revocation must use server-side transactions, locks, or appropriate atomic operations.
 
-### Chỉ cho một phiên hoạt động
+### Single active session only
 
-Nếu chính sách yêu cầu một phiên duy nhất, khi đăng nhập mới:
+If policy mandates a single session, on a new login:
 
-1. Server xác thực thông tin đăng nhập.
-2. Trong thao tác nguyên tử, thu hồi session đang hoạt động của user.
-3. Tạo session mới và phát hành cookie mới.
-4. Request từ thiết bị cũ bị từ chối ở lần kiểm tra kế tiếp.
+1. The server authenticates credentials.
+2. In an atomic operation, revoke the user's active session.
+3. Create the new session and issue the new cookie.
+4. Requests from the old device are rejected on their next check.
 
-Nếu hai đăng nhập xảy ra đồng thời, server cần đảm bảo chỉ một thao tác cuối cùng được chấp nhận theo chính sách. Có thể dùng transaction/row lock hoặc version/session generation ở cấp user. Không dựa vào thứ tự request đến từ trình duyệt.
+If two logins happen concurrently, the server must ensure only one final winner survives per policy. Use transactions/row locks or user-level session versions/generations. Never rely on browser request arrival order.
 
-Không dùng “một session duy nhất” như biện pháp chống mọi hành vi chia sẻ tài khoản. Người dùng có thể đăng nhập lại liên tục, và kẻ tấn công có thể gây gián đoạn bằng cách tạo đăng nhập mới. Kết hợp rate limiting, MFA, cảnh báo và quy trình khôi phục tài khoản.
+Never treat "single session only" as a complete defense against account sharing. Users can keep logging back in, and attackers can cause disruption by triggering new logins. Combine rate limiting, MFA, alerts, and account recovery workflows.
 
-## 5. Tạo, xoay vòng và xác thực session ID
+## 5. Creating, rotating, and validating session IDs
 
-### Sinh session ID khó đoán
+### Generating unpredictable session IDs
 
-Session ID phải được tạo bằng CSPRNG, có entropy đủ lớn (ví dụ tối thiểu 128 bit ngẫu nhiên; 256 bit là lựa chọn phổ biến), không chứa thông tin nhận diện có thể đoán. Không tạo ID từ timestamp, user ID, email hoặc bộ đếm.
+Session IDs must be generated using a CSPRNG with high entropy (e.g., at least 128 random bits; 256 bits is a common choice), containing no guessable identifying info. Never generate IDs from timestamps, user IDs, emails, or counters.
 
-Server nên lưu hash của ID nếu kiến trúc cho phép. Khi request đến:
+The server should store a hash of the ID when architecture permits. When a request arrives:
 
-1. Đọc cookie session từ request.
-2. Hash/lookup ID trong session registry.
-3. Kiểm tra tồn tại, chưa revoked, chưa idle/absolute expired.
-4. Kiểm tra tài khoản còn hoạt động và phiên có quyền phù hợp.
-5. Chỉ sau đó mới gắn principal/session vào request context.
+1. Read the session cookie from the request.
+2. Hash/look up the ID in the session registry.
+3. Verify it exists, is unrevoked, and is neither idle- nor absolute-expired.
+4. Verify the account is active and the session holds appropriate privileges.
+5. Only then attach the principal/session to the request context.
 
-Không ghi raw session ID hoặc cookie value vào log. Nếu cần truy vết, dùng session record ID nội bộ hoặc mã tương quan không thể dùng làm credential.
+Never write raw session IDs or cookie values to logs. For tracing, use an internal session record ID or correlation ID that cannot serve as a credential.
 
-### Xoay vòng khi đăng nhập và nâng quyền
+### Rotating on login and privilege elevation
 
-Session ID phải được đổi khi:
+Session IDs must change when:
 
-- Người dùng đăng nhập thành công.
-- Người dùng hoàn tất MFA hoặc bước xác thực bổ sung.
-- Quyền hoặc mức độ xác thực của phiên tăng lên.
-- Người dùng đổi mật khẩu hoặc phục hồi tài khoản theo chính sách.
+- The user logs in successfully.
+- The user completes MFA or an additional verification step.
+- The session's privileges or authentication level increase.
+- The user changes their password or recovers their account per policy.
 
-Việc này giảm nguy cơ session fixation: kẻ tấn công cố khiến nạn nhân sử dụng một session ID mà kẻ tấn công đã biết trước khi nạn nhân đăng nhập. Sau khi xác thực, session cũ phải bị vô hiệu hóa và cookie mới được phát hành.
+This mitigates session fixation: an attacker trying to force a victim to use a session ID the attacker already knew prior to login. After authentication, the old session must be invalidated and a new cookie issued.
 
-### Không tin dấu hiệu thiết bị như bằng chứng danh tính
+### Do not trust device signals as proof of identity
 
-IP, User-Agent, vị trí gần đúng và tên thiết bị có thể hỗ trợ người dùng nhận ra phiên lạ, nhưng chúng không phải yếu tố xác thực mạnh:
+IP addresses, `User-Agent` strings, approximate location, and device names help users spot unfamiliar sessions, but they are not strong authentication factors:
 
-- IP có thể thay đổi do mạng di động, VPN hoặc NAT.
-- Nhiều người dùng có thể dùng chung IP.
-- User-Agent có thể bị giả mạo hoặc thay đổi sau cập nhật trình duyệt.
-- Fingerprinting quá chi tiết có thể tạo rủi ro quyền riêng tư và vẫn không đảm bảo nhận diện duy nhất.
+- IPs change across mobile networks, VPNs, or NAT.
+- Multiple users can share one IP.
+- `User-Agent` strings can be spoofed or change after browser updates.
+- Overly granular fingerprinting introduces privacy risks and still does not guarantee unique identification.
 
-Không tự động thu hồi phiên chỉ vì IP đổi nếu sản phẩm không có chính sách rủi ro phù hợp. Dùng các tín hiệu này để yêu cầu xác thực lại hoặc cảnh báo theo mô hình rủi ro đã đánh giá.
+Do not automatically revoke sessions solely because an IP changed unless the product has a tailored risk policy. Use these signals to trigger re-authentication or alerts per an evaluated risk model.
 
-## 6. Hết hạn phiên: idle timeout và absolute lifetime
+## 6. Session expiration: idle timeout and absolute lifetime
 
-Hai mốc thời gian cần được phân biệt:
+Two time bounds must be distinguished:
 
-- **Idle timeout:** phiên hết hạn nếu không có hoạt động hợp lệ trong một khoảng thời gian.
-- **Absolute lifetime:** phiên hết hạn sau một thời gian tối đa kể từ lúc tạo, dù người dùng vẫn hoạt động.
+- **Idle timeout:** the session expires if no valid activity occurs within a defined period.
+- **Absolute lifetime:** the session expires after a maximum total time since creation, even if the user remains active.
 
-Ví dụ chính sách:
+Policy examples:
 
-| Loại tài khoản/hành động | Idle timeout minh họa | Absolute lifetime minh họa |
+| Account/action type | Illustrative idle timeout | Illustrative absolute lifetime |
 | --- | --- | --- |
-| Ứng dụng nội dung thông thường | 30 phút | 7 ngày |
-| Ứng dụng quản trị | 15 phút | 8 giờ |
-| Hành động thanh toán/đổi thông tin xác thực | Yêu cầu xác thực lại theo thời điểm | Không chỉ dựa vào phiên đang mở |
+| Standard content application | 30 minutes | 7 days |
+| Administrative application | 15 minutes | 8 hours |
+| Payment/credential-change actions | Require timely re-authentication | Do not rely solely on an open session |
 
-Các con số chỉ là ví dụ; thời hạn thật cần dựa trên rủi ro, yêu cầu sản phẩm và chính sách tổ chức.
+These numbers are examples only; real lifetimes must reflect risk, product needs, and organizational policy.
 
-Không chỉ cập nhật last_seen_at vì một request nền vô nghĩa hoặc tab chạy polling vô hạn. Nên xác định loại hoạt động được tính là hoạt động của người dùng và cập nhật theo ngưỡng để giảm tải. Với thao tác nhạy cảm, yêu cầu xác thực lại gần đây (reauthentication) thay vì kéo dài mọi phiên.
+Never update `last_seen_at` for meaningless background requests or infinitely polling tabs. Define which requests count as user activity and throttle updates by a threshold to reduce load. For sensitive operations, require recent re-authentication rather than extending every session.
 
-Cookie Max-Age và session expiry ở server phải phối hợp. Nếu cookie sống lâu hơn server session, request có thể nhận 401/redirect đăng nhập dù cookie vẫn tồn tại. Đây là trạng thái hợp lệ nếu server đã thu hồi hoặc hết hạn session.
+Cookie `Max-Age` and server-side session expiry must work together. If the cookie outlives the server session, requests may receive `401`/login redirects even though the cookie persists. That is valid behavior when the server has revoked or expired the session.
 
-## 7. Đăng xuất một phiên và đăng xuất mọi phiên
+## 7. Logging out one session vs. logging out all sessions
 
-Đây là hai thao tác khác nhau:
+These are two distinct operations:
 
-### Logout thiết bị hiện tại
+### Logging out the current device
 
-Khi người dùng nhấn “Đăng xuất”:
+When the user clicks "Log out":
 
-1. Server xác thực session hiện tại.
-2. Server đánh dấu session hiện tại revoked hoặc xóa record theo chính sách.
-3. Server gửi cookie hết hạn với cùng tên và scope.
-4. Các thiết bị/phiên khác của user vẫn hoạt động.
+1. The server authenticates the current session.
+2. The server marks the current session revoked or deletes the record per policy.
+3. The server sends an expired cookie with matching name and scope.
+4. Other devices/sessions belonging to the user stay active.
 
-Ví dụ:
+Example:
 
 ```http
 Set-Cookie: __Host-session=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Xóa cookie chỉ tác động browser hiện tại. Thu hồi phía server mới làm credential đó mất hiệu lực nếu đã bị sao chép sang nơi khác.
+Deleting a cookie affects only the current browser. Server-side revocation invalidates the credential if copies exist elsewhere.
 
-### Logout all sessions
+### Logging out all sessions
 
-Khi người dùng chọn “Đăng xuất khỏi tất cả thiết bị” hoặc đổi mật khẩu theo chính sách:
+When the user selects "Log out of all devices" or changes their password per policy:
 
-1. Server thu hồi tất cả session active của user.
-2. Thu hồi refresh token family hoặc credential liên quan.
-3. Tăng session generation/version của user nếu kiến trúc sử dụng.
-4. Gửi thông báo hoặc ghi sự kiện bảo mật phù hợp.
-5. Phiên trên các thiết bị khác bị từ chối ở request tiếp theo hoặc khi nhận tín hiệu thu hồi.
+1. The server revokes all active sessions for the user.
+2. Revoke associated refresh-token families or related credentials.
+3. Increment the user's session generation/version if used by the architecture.
+4. Send notifications or log appropriate security events.
+5. Sessions on other devices are rejected on their next request or upon receiving revocation signals.
 
-Không thể xóa cookie từ xa trực tiếp khỏi một thiết bị offline. Server phải đảm bảo cookie cũ không còn được chấp nhận khi thiết bị kết nối lại.
+Cookies cannot be remotely deleted directly from an offline device. The server must ensure old cookies are no longer accepted when that device reconnects.
 
-### Danh sách thiết bị đang đăng nhập
+### Listing logged-in devices
 
-Giao diện quản lý phiên nên hiển thị thông tin vừa đủ:
+A session management UI should expose just enough information:
 
-- Tên trình duyệt/thiết bị đã chuẩn hóa.
-- Thời điểm đăng nhập và hoạt động gần nhất.
-- Vị trí gần đúng hoặc IP rút gọn nếu thật sự cần và có thông báo quyền riêng tư.
-- Nhãn “Phiên hiện tại”.
-- Nút thu hồi từng phiên và nút thu hồi tất cả phiên.
+- Normalized browser/device name.
+- Login timestamp and most recent activity timestamp.
+- Approximate location or masked IP only if genuinely needed and disclosed in privacy notices.
+- "Current session" label.
+- Individual session revoke buttons and a revoke-all button.
 
-Không hiển thị raw session ID, refresh token, cookie hoặc dữ liệu có thể dùng để chiếm phiên. API quản lý phiên phải xác thực user sở hữu và phân quyền server-side; thao tác revoke bằng cookie cần chống CSRF.
+Never expose raw session IDs, refresh tokens, cookies, or reusable identifiers. Session management APIs must authenticate the owning user and authorize server-side; cookie-authenticated revocation actions require CSRF protection.
 
-## 8. Refresh token rotation và các request đồng thời
+## 8. Refresh-token rotation and concurrent requests
 
-Ứng dụng có thể dùng access token ngắn hạn cùng refresh token dài hạn. Khi refresh token được sử dụng, server cấp token mới và vô hiệu hóa token cũ. Điều này giúp phát hiện token bị sao chép nếu token cũ được sử dụng lại.
+Applications may pair short-lived access tokens with longer-lived refresh tokens. When a refresh token is used, the server issues a new token and invalidates the old one. This helps detect copied tokens if an old token is reused.
 
-### Vấn đề khi nhiều tab refresh cùng lúc
+### Problem when multiple tabs refresh simultaneously
 
-Giả sử tab A và tab B cùng dùng refresh token R1:
+Suppose tab A and tab B both hold refresh token `R1`:
 
-1. Tab A gửi R1, server xác nhận và phát hành R2.
-2. Tab B gần như đồng thời gửi R1.
-3. Nếu server đã đánh dấu R1 đã dùng, request B có thể bị xem là reuse.
-4. Hệ thống có thể thu hồi cả token family, khiến người dùng bị đăng xuất dù không có kẻ tấn công.
+1. Tab A sends `R1`; the server validates it and issues `R2`.
+2. Tab B nearly simultaneously sends `R1`.
+3. If the server already marked `R1` used, request B may be flagged as reuse.
+4. The system may revoke the entire token family, logging the user out despite no attacker being present.
 
-Đây là race condition thực tế trong ứng dụng nhiều tab.
+This is a real-world race condition in multi-tab applications.
 
-### Cách giảm race condition
+### Reducing race conditions
 
-- Dùng cơ chế single-flight/lock ở client để chỉ một refresh đang diễn ra trong cùng một profile.
-- Các tab khác chờ kết quả refresh hoặc nhận tín hiệu đồng bộ qua BroadcastChannel/cơ chế phù hợp.
-- Server thực hiện rotation bằng transaction/atomic compare-and-swap.
-- Xác định chính sách cho request trùng lặp rất gần nhau; có thể hỗ trợ idempotency hoặc một khoảng xử lý hẹp theo thiết kế, nhưng không được vô hiệu hóa khả năng phát hiện reuse.
-- Khi phát hiện reuse thật, thu hồi token family và yêu cầu xác thực lại.
+- Use a client-side single-flight/lock mechanism so only one refresh runs per profile at a time.
+- Other tabs wait for the refresh result or receive synchronization signals via `BroadcastChannel`/an equivalent mechanism.
+- The server executes rotation using transactions or atomic compare-and-swap.
+- Define policy for nearly simultaneous duplicate requests; idempotency or a narrow grace window may be supported by design, without disabling reuse detection.
+- When true reuse is detected, revoke the token family and require re-authentication.
 
-Client-side lock không đủ làm ranh giới bảo mật vì client có thể bị sửa đổi hoặc request đến từ thiết bị khác. Server vẫn phải đảm bảo tính nguyên tử và trạng thái token chính xác.
+Client-side locks are not a sufficient security boundary because clients can be modified or requests can arrive from another device. The server must still guarantee atomicity and accurate token state.
 
-### JWT và khả năng thu hồi phiên
+### JWTs and session revocation capability
 
-JWT access token có chữ ký hợp lệ vẫn có thể còn được chấp nhận cho đến khi hết hạn nếu server không tra cứu trạng thái hoặc kiểm tra phiên. Vì vậy, “logout all” không tự động thu hồi JWT đã phát hành.
+A validly signed JWT access token can still be accepted until expiration if the server performs no state lookup or session check. Therefore, "logout all" does not automatically revoke already-issued JWTs.
 
-| Mô hình | Cách thu hồi | Đánh đổi |
+| Model | How revocation works | Trade-offs |
 | --- | --- | --- |
-| Opaque server-side session | Đánh dấu session record revoked | Cần tra cứu session store hoặc cache nhất quán khi xác thực request. |
-| Access JWT ngắn hạn + refresh token server-side | Thu hồi refresh token; access token hết hạn trong thời gian ngắn | Có một khoảng thời gian access token cũ còn hiệu lực. |
-| JWT + session/version check | So sánh claim version với trạng thái user/session ở server | Mất một phần tính stateless; cần thiết kế cache invalidation. |
-| JWT denylist | Tra cứu jti hoặc token identifier bị thu hồi | Danh sách cần lưu tới hết hạn token; phải kiểm soát dung lượng và consistency. |
+| Opaque server-side session | Mark session record revoked | Requires session store or consistent cache lookup on request authentication. |
+| Short-lived access JWT + server-side refresh token | Revoke refresh token; access token expires quickly | Window exists where old access token remains valid. |
+| JWT + session/version check | Compare version claim against server user/session state | Sacrifices partial statelessness; requires cache invalidation design. |
+| JWT denylist | Look up revoked `jti` or token identifier | List must be retained until token expiry; requires size and consistency control. |
 
-Không lưu refresh token trong localStorage chỉ vì muốn chia sẻ giữa các tab. Với ứng dụng browser dùng cookie, cân nhắc cookie HttpOnly; Secure; SameSite và bảo vệ CSRF phù hợp. Nếu dùng bearer token trong JavaScript, phải đánh giá rủi ro XSS và vòng đời token rất kỹ.
+Never store refresh tokens in `localStorage` merely to share them across tabs. For cookie-based browser apps, consider `HttpOnly; Secure; SameSite` cookies with proper CSRF protection. If using bearer tokens in JavaScript, carefully assess XSS risk and token lifetimes.
 
-## 9. Concurrent session và các rủi ro bảo mật
+## 9. Concurrent sessions and security risks
 
 ### Session fixation
 
-Nếu session ID không được xoay sau đăng nhập, kẻ tấn công có thể tìm cách khiến nạn nhân sử dụng ID đã biết trước. Xoay ID sau xác thực, MFA và nâng quyền; vô hiệu hóa ID cũ.
+If the session ID is not rotated after login, an attacker may try to make the victim use a pre-known ID. Rotate IDs after authentication, MFA, and privilege elevation; invalidate old IDs.
 
 ### Session hijacking
 
-Nếu cookie phiên bị đánh cắp qua malware, extension độc hại, XSS hoặc log, kẻ tấn công có thể sử dụng phiên độc lập với tab đang hoạt động của nạn nhân. Dùng HTTPS, Secure, HttpOnly, SameSite, thời hạn hợp lý, rotation và khả năng revoke.
+If a session cookie is stolen via malware, malicious extensions, XSS, or logs, an attacker can use the session independently of the victim's active tabs. Use HTTPS, `Secure`, `HttpOnly`, `SameSite`, sensible lifetimes, rotation, and revocation capability.
 
 ### XSS
 
-HttpOnly ngăn JavaScript đọc cookie trực tiếp, nhưng script XSS vẫn có thể gửi request trong phiên đang hoạt động. Bảo vệ DOM bằng output encoding, API an toàn, CSP và Trusted Types phù hợp; đồng thời kiểm tra authorization ở server.
+`HttpOnly` prevents JavaScript from directly reading cookies, yet XSS scripts can still issue requests within an active session. Protect the DOM with output encoding, safe APIs, CSP, and Trusted Types as appropriate; also enforce server-side authorization.
 
 ### CSRF
 
-Cookie được trình duyệt tự động gửi theo scope và chính sách. Mỗi phiên đồng thời đều có thể bị lợi dụng nếu endpoint thay đổi trạng thái không kiểm tra CSRF. Dùng token, kiểm tra Origin/Fetch Metadata và SameSite như lớp bổ sung; không dùng GET để thay đổi dữ liệu.
+Browsers automatically send cookies per scope and policy. Every concurrent session can be abused if state-changing endpoints skip CSRF checks. Use tokens, `Origin`/Fetch Metadata validation, and `SameSite` as defense-in-depth; never use `GET` for state changes.
 
-### Rò rỉ thông tin danh sách phiên
+### Session-listing information leaks
 
-Endpoint /sessions có thể tiết lộ thiết bị, địa chỉ IP, thời gian hoạt động hoặc metadata riêng tư. Chỉ cho user xem phiên của chính mình, không cho client tự truyền user ID tùy ý để truy vấn. Không trả credential hoặc định danh có thể dùng lại.
+A `/sessions` endpoint can reveal devices, IP addresses, activity times, or private metadata. Allow users to view only their own sessions, never accepting arbitrary user IDs from the client to query. Never return credentials or reusable identifiers.
 
-### Thu hồi không đồng bộ giữa nhiều node
+### Unsynchronized revocation across nodes
 
-Nếu session store/cache được sao chép trên nhiều node, một node có thể vẫn chấp nhận session vừa bị revoke do cache cũ. Cần xác định thời gian tối đa chấp nhận trạng thái cũ, cơ chế invalidation và mức consistency cho thao tác bảo mật. Với logout all hoặc revoke khẩn cấp, không nên dựa vào cache có TTL dài mà không có cơ chế truyền tín hiệu thu hồi.
+If session stores/caches are replicated across multiple nodes, one node may still accept a recently revoked session due to stale cache. Define maximum acceptable stale-state windows, invalidation mechanisms, and consistency levels for security operations. For "logout all" or emergency revocations, never rely on long-TTL caches without revocation propagation.
 
-## 10. Kiến trúc tham chiếu
+## 10. Reference architecture
 
-Một kiến trúc session registry có thể tổ chức như sau:
+A session registry architecture can be organized as follows:
 
 ```mermaid
 flowchart TD
@@ -334,9 +334,9 @@ flowchart TD
     UI -->|"Revoke one / revoke all"| API
 ```
 
-Mỗi lần đăng nhập độc lập tạo session record mới theo chính sách. API xác thực cookie bằng registry. Trang quản lý phiên truy vấn các record của user hiện tại và gửi yêu cầu revoke; server xác minh quyền sở hữu, cập nhật trạng thái nguyên tử và phát tín hiệu invalidation tới các node liên quan.
+Each independent login creates a new session record per policy. The API authenticates cookies against the registry. The session management page queries records for the current user and submits revoke requests; the server verifies ownership, updates state atomically, and publishes invalidation signals to relevant nodes.
 
-### Pseudo-code xác thực session
+### Session validation pseudocode
 
 ```js
 async function authenticateRequest(request) {
@@ -357,16 +357,16 @@ async function authenticateRequest(request) {
 }
 ```
 
-Đây là pseudo-code minh họa; cần xử lý clock source, atomic update, lỗi store, cache và việc cập nhật last_seen_at theo ngưỡng. Không gửi session object hoặc raw ID ra client.
+This is illustrative pseudocode; handle clock sources, atomic updates, store errors, caching, and threshold-based `last_seen_at` updates. Never send the session object or raw ID to the client.
 
-### Pseudo-code thu hồi một phiên
+### Single-session revocation pseudocode
 
 ```js
 async function revokeSession(currentUser, targetSessionRecordId) {
   const target = await sessionStore.findByRecordId(targetSessionRecordId);
 
   if (!target || target.userId !== currentUser.id) {
-    throw new Error('Session không tồn tại hoặc không được phép');
+    throw new Error('Session does not exist or is unauthorized');
   }
 
   await sessionStore.revokeAtomically(target.id, {
@@ -377,103 +377,103 @@ async function revokeSession(currentUser, targetSessionRecordId) {
 }
 ```
 
-Endpoint thực tế phải có authentication, authorization và CSRF protection nếu dùng cookie. Record ID dùng cho giao diện không phải session credential; server vẫn phải kiểm tra user sở hữu record trước khi revoke.
+Real endpoints must enforce authentication, authorization, and CSRF protection if cookie-based. The record ID exposed to the UI is not a session credential; the server must still verify the user owns that record before revoking.
 
-## 11. Thực hành: kiểm chứng nhiều phiên trong browser
+## 11. Practice: verifying multiple sessions in the browser
 
-Thực hành với tài khoản thử nghiệm trên môi trường local/staging do người học kiểm soát. Không dùng tài khoản production hoặc chia sẻ cookie/token thật.
+Practice with test accounts in a local/staging environment you control. Never use production accounts or share real cookies/tokens.
 
-### 11.1. Chuẩn bị hai browser context
+### 11.1. Prepare two browser contexts
 
-Mở cùng ứng dụng trong:
+Open the same application in:
 
-- Browser profile A (ví dụ profile chính).
-- Browser profile B hoặc một trình duyệt khác.
+- Browser profile A (e.g., primary profile).
+- Browser profile B or a different browser.
 
-Đăng nhập cùng tài khoản thử nghiệm ở cả hai profile. Mở DevTools → Application/Storage → Cookies và quan sát cookie phiên ở từng profile. Hai profile có cookie jar riêng; giá trị session ID thường khác nhau nếu server tạo phiên độc lập.
+Log into the same test account in both profiles. Open DevTools → **Application/Storage → Cookies** and observe the session cookie in each profile. The two profiles have separate cookie jars; session ID values generally differ when the server creates independent sessions.
 
-### 11.2. Kiểm tra nhiều tab cùng profile
+### 11.2. Test multiple tabs in the same profile
 
-1. Mở tab A và tab B cùng origin trong profile A.
-2. Đăng nhập ở tab A.
-3. Tải lại tab B và quan sát request Cookie trong Network.
-4. Kiểm tra server nhận cùng session record hay không.
-5. Đăng xuất ở tab A; thử request API từ tab B.
+1. Open tab A and tab B on the same origin in profile A.
+2. Log in on tab A.
+3. Reload tab B and inspect request `Cookie` headers in **Network**.
+4. Check whether the server resolves the same session record.
+5. Log out on tab A; attempt an API request from tab B.
 
-Kỳ vọng: hai tab thường dùng chung cookie jar và session. Sau khi server revoke session, request tiếp theo từ tab B bị từ chối dù giao diện cũ có thể chưa tự cập nhật.
+Expected: both tabs typically share the cookie jar and session. After the server revokes the session, subsequent requests from tab B are rejected even if the old UI has not updated yet.
 
-### 11.3. Kiểm tra revoke một phiên
+### 11.3. Test revoking a single session
 
-Nếu ứng dụng có trang quản lý phiên:
+If the application has a session management page:
 
-1. Đăng nhập ở profile A và B.
-2. Mở danh sách phiên trên profile A.
-3. Thu hồi phiên tương ứng profile B.
-4. Gửi request API từ profile B.
-5. Xác nhận server từ chối phiên B, trong khi profile A vẫn hoạt động.
+1. Log in on profile A and profile B.
+2. Open the session list in profile A.
+3. Revoke the session corresponding to profile B.
+4. Send an API request from profile B.
+5. Confirm the server rejects profile B's session while profile A continues working.
 
-Không nhận diện phiên chỉ dựa vào IP hoặc User-Agent; dùng nhãn thiết bị và metadata để hỗ trợ người dùng, còn thao tác revoke phải gắn với record session ở server.
+Do not identify sessions solely by IP or `User-Agent`; use device labels and metadata to help the user, while binding revocation to the server-side session record.
 
-### 11.4. Kiểm tra logout all
+### 11.4. Test logout all
 
-1. Đăng nhập ở ít nhất hai profile.
-2. Chọn “Đăng xuất khỏi tất cả thiết bị”.
-3. Gửi request mới từ cả hai profile.
-4. Xác nhận tất cả session record đã bị revoke hoặc generation/version không còn hợp lệ.
-5. Kiểm tra cookie cũ có thể còn trong browser nhưng server không chấp nhận.
+1. Log in on at least two profiles.
+2. Select "Log out of all devices".
+3. Send new requests from both profiles.
+4. Confirm all session records are revoked or their generation/version is no longer valid.
+5. Verify that old cookies may still sit in the browser yet are rejected by the server.
 
-### 11.5. Kiểm tra race condition refresh
+### 11.5. Test refresh race conditions
 
-Trong môi trường thử nghiệm có refresh token rotation:
+In a test environment with refresh-token rotation:
 
-1. Mở hai tab dùng chung profile.
-2. Kích hoạt refresh gần như đồng thời bằng cách hết hạn access token hoặc dùng công cụ test có kiểm soát.
-3. Quan sát request refresh, response và trạng thái token family.
-4. Xác định liệu một refresh hợp lệ có khiến tab còn lại bị logout nhầm không.
-5. Kiểm tra server xử lý atomic rotation, duplicate request và reuse detection.
+1. Open two tabs sharing a profile.
+2. Trigger refreshes nearly simultaneously by expiring the access token or using a controlled test tool.
+3. Observe refresh requests, responses, and token-family state.
+4. Determine whether a legitimate refresh accidentally logs out the other tab.
+5. Verify how the server handles atomic rotation, duplicate requests, and reuse detection.
 
-Không kết luận race chỉ từ hai request có timestamp gần nhau. Cần đối chiếu transaction/state transition ở server. Một request trùng do retry mạng cần được xử lý theo thiết kế idempotency, còn việc sử dụng lại token đã bị đánh cắp vẫn cần phát hiện.
+Never diagnose a race solely from two requests having close timestamps. Cross-reference server-side transactions/state transitions. Duplicate requests from network retries must be handled per idempotency design, while reuse of stolen tokens must still be detected.
 
-### 11.6. Bằng chứng cần lưu
+### 11.6. Evidence to record
 
-| Bằng chứng | Cần quan sát |
+| Evidence | What to observe |
 | --- | --- |
-| Cookie ở profile A/B | Cookie jar tách biệt và session cookie tương ứng. |
-| Request từ hai tab cùng profile | Cookie/session record thường giống nhau. |
-| Server session registry | Mỗi login độc lập tạo record; trạng thái active/revoked rõ ràng. |
-| Logout một phiên | Chỉ record mục tiêu bị revoke; phiên khác còn hoạt động. |
-| Logout all | Tất cả phiên thuộc user bị revoke; request tiếp theo bị từ chối. |
-| Refresh đồng thời | Rotation atomic, xử lý duplicate/race và reuse detection theo chính sách. |
+| Cookies in profile A/B | Separate cookie jars and corresponding session cookies. |
+| Requests from two tabs in the same profile | Cookies/session records typically match. |
+| Server session registry | Each independent login creates a record; active/revoked states are clear. |
+| Logout one session | Only the target record is revoked; other sessions remain active. |
+| Logout all | All sessions belonging to the user are revoked; subsequent requests are rejected. |
+| Concurrent refresh | Atomic rotation, duplicate/race handling, and reuse detection per policy. |
 
-## 12. Checklist thiết kế concurrent session
+## 12. Concurrent session design checklist
 
-| Hạng mục | Câu hỏi | Kết quả mong đợi |
+| Item | Question | Expected outcome |
 | --- | --- | --- |
-| Định nghĩa phiên | Tab, profile, thiết bị và server session đã được phân biệt? | Tài liệu sản phẩm nêu rõ mỗi login độc lập tạo/khôi phục phiên thế nào. |
-| Chính sách đồng thời | Cho phép nhiều phiên, giới hạn N hay một phiên? | Quy tắc rõ, có xử lý login đồng thời và thông báo người dùng. |
-| Session ID | ID có ngẫu nhiên và opaque không? | CSPRNG, entropy đủ, không chứa PII hoặc dữ liệu có thể đoán. |
-| Cookie | Cookie có Secure, HttpOnly, SameSite và scope phù hợp? | Ưu tiên host-only và __Host- cho cookie phiên phù hợp. |
-| Rotation | ID có đổi sau login/MFA/nâng quyền không? | Session cũ bị vô hiệu hóa, cookie mới được cấp. |
-| Expiry | Có idle timeout và absolute lifetime không? | Server kiểm tra cả hai trên request. |
-| Registry | Có record theo dõi phiên và trạng thái revoke không? | Server là nguồn quyết định hiệu lực. |
-| Logout | Logout hiện tại và logout all có khác nhau rõ không? | Revoke server-side, xóa cookie đúng scope, invalidation nhất quán. |
-| Refresh | Nhiều tab refresh đồng thời có race không? | Atomic rotation, đồng bộ client và reuse detection có kiểm soát. |
-| CSRF/XSS | Endpoint session management có bảo vệ không? | CSRF protection và XSS defense độc lập. |
-| Privacy | Metadata thiết bị/IP có thu thập quá mức không? | Chỉ thu thập cần thiết, hiển thị minh bạch và có thời hạn lưu. |
-| Distributed systems | Revoke có lan tới mọi node không? | Có cơ chế invalidation và giới hạn stale state rõ ràng. |
-| Audit | Có log đăng nhập, revoke và refresh bất thường không? | Log không chứa raw session ID/token. |
+| Session definition | Are tabs, profiles, devices, and server sessions clearly distinguished? | Product docs explicitly state how each independent login creates/restores sessions. |
+| Concurrency policy | Allow multiple, cap at N, or single session? | Clear rules, handling concurrent logins and user notifications. |
+| Session ID | Are IDs random and opaque? | CSPRNG, sufficient entropy, no PII or guessable data. |
+| Cookies | Do cookies have `Secure`, `HttpOnly`, `SameSite`, and proper scope? | Prefer host-only and `__Host-` for appropriate session cookies. |
+| Rotation | Do IDs rotate after login/MFA/privilege elevation? | Old session invalidated, new cookie issued. |
+| Expiry | Are idle timeout and absolute lifetime enforced? | Server validates both on requests. |
+| Registry | Do records track sessions and revocation status? | Server is the validity authority. |
+| Logout | Are current-session logout and logout-all clearly separated? | Server-side revocation, matching-scope cookie deletion, consistent invalidation. |
+| Refresh | Do concurrent multi-tab refreshes cause races? | Atomic rotation, client sync, and controlled reuse detection. |
+| CSRF/XSS | Are session management endpoints protected? | Independent CSRF protection and XSS defenses. |
+| Privacy | Is device/IP metadata over-collected? | Collect only what is necessary, display transparently, and enforce retention limits. |
+| Distributed systems | Do revocations propagate to all nodes? | Defined invalidation mechanism and bounded stale-state window. |
+| Audit | Are logins, revocations, and anomalous refreshes logged? | Logs contain no raw session IDs/tokens. |
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-1. Vì sao hai tab cùng browser profile thường dùng chung cookie phiên, trong khi hai browser profile riêng có thể có hai session độc lập?
-2. sessionStorage khác cookie và localStorage thế nào khi xét nhiều tab?
-3. Chính sách cho phép nhiều phiên và chính sách một phiên duy nhất có những đánh đổi nào?
-4. Vì sao phải xoay session ID sau đăng nhập và nâng quyền?
-5. Logout hiện tại khác logout all sessions ở điểm nào? Vì sao xóa cookie trên một trình duyệt không thu hồi bản sao ở thiết bị khác?
-6. Vì sao IP và User-Agent không phải định danh phiên đáng tin cậy?
-7. Hai tab cùng refresh một refresh token có thể tạo race condition như thế nào? Server cần bảo vệ thao tác rotation ra sao?
-8. Vì sao JWT có chữ ký hợp lệ vẫn có thể được chấp nhận sau khi người dùng chọn logout all?
-9. HttpOnly giảm rủi ro nào của XSS và không ngăn được hành vi nào?
-10. Làm thế nào để chứng minh một phiên đã bị revoke trên server dù cookie vẫn còn trong DevTools?
+1. Why do two tabs in the same browser profile typically share a session cookie, whereas two separate browser profiles can hold two independent sessions?
+2. How does `sessionStorage` differ from cookies and `localStorage` across multiple tabs?
+3. What are the trade-offs between a multi-session policy and a single-session policy?
+4. Why must session IDs be rotated after login and privilege elevation?
+5. How does logging out the current session differ from logging out all sessions? Why does deleting a cookie in one browser not revoke copies on other devices?
+6. Why are IP addresses and `User-Agent` strings not reliable session identifiers?
+7. How can two tabs refreshing the same refresh token create a race condition? How must the server protect rotation?
+8. Why can a validly signed JWT still be accepted after a user clicks "logout all"?
+9. What XSS risk does `HttpOnly` mitigate, and what actions does it fail to block?
+10. How do you prove a session has been revoked on the server even when the cookie remains visible in DevTools?
 
-**Tiêu chí hoàn thành:** người học có thể phân biệt tab/profile/device với server session, chọn chính sách concurrent session phù hợp, thiết kế registry và vòng đời thu hồi nhất quán, xử lý logout/refresh đồng thời an toàn, và cung cấp bằng chứng từ nhiều browser context cùng trạng thái phía máy chủ.
+**Completion criteria:** learners can distinguish tabs/profiles/devices from server sessions, choose appropriate concurrent-session policies, design consistent registries and revocation lifecycles, safely handle concurrent logout/refresh operations, and provide evidence from multiple browser contexts alongside server-side state.

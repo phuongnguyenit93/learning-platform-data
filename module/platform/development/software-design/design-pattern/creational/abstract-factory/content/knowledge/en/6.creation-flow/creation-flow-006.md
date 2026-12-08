@@ -1,59 +1,59 @@
-# Phân biệt trách nhiệm tạo sản phẩm với trách nhiệm điều phối nghiệp vụ
+# Separating Product Creation Responsibility from Business Orchestration Responsibility
 
-Trong **Abstract Factory**, client có thể yêu cầu nhiều loại sản phẩm thuộc cùng một họ mà không phụ thuộc vào lớp triển khai cụ thể. Tuy nhiên, một câu hỏi dễ gây nhầm lẫn là: **factory nên làm đến đâu, và phần điều phối quy trình nghiệp vụ phải nằm ở đâu?**
+In **Abstract Factory**, a client can request multiple types of products belonging to the same family without depending on concrete implementation classes. However, an easily confused question is: **how far should the factory go, and where should business workflow orchestration live?**
 
-Ví dụ, một hệ thống thanh toán hỗ trợ hai nhà cung cấp ACME và NOVA. Mỗi nhà cung cấp cần một bộ xử lý **thu tiền** và **hoàn tiền** phù hợp với nhau. Abstract Factory có nhiệm vụ cung cấp hai sản phẩm cùng nhà cung cấp. Còn việc **kiểm tra đơn hàng, quyết định khi nào thu tiền, lưu kết quả và xử lý yêu cầu hủy** là công việc của lớp điều phối nghiệp vụ.
+For example, consider a payment system supporting two providers, ACME and NOVA. Each provider requires a compatible pair of **charge** and **refund** processors. Abstract Factory is responsible for providing both products from the same provider. Meanwhile, **validating orders, deciding when to charge, persisting results, and handling cancellation requests** are the job of the business orchestration layer.
 
-Phân chia này giúp luồng khởi tạo rõ ràng: **chọn một factory → yêu cầu sản phẩm phù hợp → thực thi quy trình nghiệp vụ bằng các sản phẩm đó**. Nó cũng giúp thay nhà cung cấp mà không phải viết lại trình tự xử lý đơn hàng.
+This separation keeps the creation flow clear: **select a factory → request matching products → execute the business workflow using those products**. It also makes it possible to swap providers without rewriting the order-processing sequence.
 
-## 1. Hai trách nhiệm khác nhau ở chỗ nào?
+## 1. Where Do the Two Responsibilities Differ?
 
-| Câu hỏi | Trách nhiệm **tạo sản phẩm** | Trách nhiệm **điều phối nghiệp vụ** |
+| Question | **Product creation** responsibility | **Business orchestration** responsibility |
 | --- | --- | --- |
-| Đối tượng trung tâm | Abstract Factory và concrete factory | Application service, use case hoặc workflow |
-| Mục tiêu | Cung cấp **đúng loại** và **đúng họ** sản phẩm | Thực hiện **đúng thứ tự** và **đúng quy tắc nghiệp vụ** |
-| Quyết định chính | Dùng triển khai ACME hay NOVA? Đưa cấu hình nào vào adapter? | Đơn có hợp lệ không? Khi nào thu tiền, hoàn tiền, lưu trạng thái? |
-| Biết những gì? | Các interface sản phẩm, cấu hình cần để khởi tạo và cách lắp ghép chúng | Quy tắc nghiệp vụ và các interface mà quy trình cần gọi |
-| Trả về | Đối tượng sản phẩm, có thể đã được cấu hình | Kết quả tác vụ, trạng thái nghiệp vụ hoặc lỗi |
-| Thay đổi điển hình | Bổ sung nhà cung cấp, loại adapter hoặc cách tạo adapter | Bổ sung điều kiện hủy, chính sách hoàn tiền hoặc thứ tự bước xử lý |
-| Điều cần tránh | Thực hiện trọn quy trình đặt hàng bên trong `createChargeGateway()` | Viết `new AcmeChargeGateway()` ở giữa logic xử lý đơn hàng |
+| Central object | Abstract Factory and concrete factories | Application service, use case, or workflow |
+| Goal | Provide the **right product types** and **right product family** | Execute in the **right order** with the **right business rules** |
+| Key decisions | Use ACME or NOVA implementation? Which configuration goes into the adapter? | Is the order valid? When to charge, refund, or persist state? |
+| What does it know? | Product interfaces, configuration needed for initialization, and how to wire them | Business rules and the interfaces the workflow needs to call |
+| Returns | Product objects, possibly pre-configured | Task result, business state, or error |
+| Typical changes | Adding a provider, adapter type, or how an adapter is constructed | Adding cancellation rules, refund policies, or processing step order |
+| What to avoid | Running the entire order-placement workflow inside `createChargeGateway()` | Writing `new AcmeChargeGateway()` in the middle of order-processing logic |
 
-Một concrete factory **được phép thực hiện các bước kỹ thuật cần thiết để tạo sản phẩm**, chẳng hạn kiểm tra cấu hình, gắn dependency, khởi tạo client hoặc lấy đối tượng từ pool. Ranh giới không dựa vào việc factory “có logic hay không”, mà dựa vào **bản chất của logic**: tạo và cấu hình sản phẩm là trách nhiệm của factory; đưa ra quyết định nghiệp vụ và điều phối nhiều thao tác thuộc trách nhiệm của lớp điều phối.
+A concrete factory **is allowed to perform the technical steps needed to create a product**, such as validating configuration, attaching dependencies, initializing a client, or borrowing an object from a pool. The boundary is not based on whether the factory "contains logic or not," but on the **nature of that logic**: creating and configuring products belongs to the factory; making business decisions and orchestrating multiple operations belongs to the orchestration layer.
 
-Ví dụ:
+For example:
 
-- `PaymentFactory.createChargeGateway()` tạo adapter thu tiền theo nhà cung cấp đã chọn: **tạo sản phẩm**.
-- `OrderService.placeOrder()` xác minh số tiền, gọi adapter để thu, rồi ghi nhận đơn hàng: **điều phối nghiệp vụ**.
-- `OrderService.cancelOrder()` tìm giao dịch đã thu, gọi adapter hoàn tiền và cập nhật trạng thái nếu thành công: **điều phối nghiệp vụ**.
-- `PaymentFactory.createRefundGateway()` tạo adapter hoàn tiền cùng họ: **tạo sản phẩm**.
+- `PaymentFactory.createChargeGateway()` creates the charge adapter for the selected provider: **product creation**.
+- `OrderService.placeOrder()` validates the amount, calls the adapter to charge, then records the order: **business orchestration**.
+- `OrderService.cancelOrder()` looks up the charged transaction, calls the refund adapter, and updates state if successful: **business orchestration**.
+- `PaymentFactory.createRefundGateway()` creates the refund adapter of the same family: **product creation**.
 
-## 2. Đọc một luồng khởi tạo theo đúng thứ tự
+## 2. Reading a Creation Flow in the Right Order
 
-Giả sử ứng dụng chọn ACME khi khởi động một phiên thanh toán. Luồng phù hợp có thể diễn ra như sau:
+Suppose the application selects ACME when starting a payment session. An appropriate flow might proceed as follows:
 
-1. **Điểm lắp ghép đối tượng (*composition root*)** đọc cấu hình và chọn `AcmePaymentFactory`.
-2. Điểm lắp ghép truyền factory vào `OrderService` qua constructor.
-3. Khi người dùng đặt hàng, `OrderService` kiểm tra đầu vào và điều kiện nghiệp vụ.
-4. `OrderService` gọi `factory.createChargeGateway()` để lấy sản phẩm thu tiền.
-5. Concrete factory trả về `AcmeChargeGateway`. Service gọi `charge(...)` và xử lý kết quả.
-6. Khi cần hủy đơn, service lấy chứng từ thanh toán đã lưu, gọi `factory.createRefundGateway()` rồi gọi `refund(...)` theo chính sách nghiệp vụ.
+1. **The composition root** reads configuration and selects `AcmePaymentFactory`.
+2. The composition root passes the factory into `OrderService` via its constructor.
+3. When a user places an order, `OrderService` validates inputs and business rules.
+4. `OrderService` calls `factory.createChargeGateway()` to obtain the charge product.
+5. The concrete factory returns `AcmeChargeGateway`. The service calls `charge(...)` and handles the result.
+6. When an order needs to be canceled, the service retrieves the saved payment receipt, calls `factory.createRefundGateway()`, and calls `refund(...)` according to business policy.
 
 ```mermaid
 flowchart TB
-    Config[Cấu hình nhà cung cấp] --> Root[Composition root]
-    Root -->|chọn một họ| F[PaymentFactory]
-    Root -->|inject| S[OrderService]
-    F -. inject .-> S
-    S -->|createChargeGateway| C[ChargeGateway của cùng họ]
-    S -->|createRefundGateway| R[RefundGateway của cùng họ]
-    S -->|điều phối| O[Quy tắc đơn hàng và lưu trạng thái]
-    C -->|thu tiền theo yêu cầu từ service| O
-    R -->|hoàn tiền theo yêu cầu từ service| O
+    Config[Provider configuration] --> Root[Composition root]
+    Root -->|selects one family| F[PaymentFactory]
+    Root -->|injects| S[OrderService]
+    F -. injects .-> S
+    S -->|createChargeGateway| C[ChargeGateway of same family]
+    S -->|createRefundGateway| R[RefundGateway of same family]
+    S -->|orchestrates| O[Order rules and state persistence]
+    C -->|charges as requested by service| O
+    R -->|refunds as requested by service| O
 ```
 
-Điểm quan trọng là **client có thể yêu cầu sản phẩm ở thời điểm thật sự cần sử dụng**. Abstract Factory không bắt buộc phải tạo toàn bộ sản phẩm ngay khi factory được chọn. Cách tạo chủ động, tạo lười (*lazy*), chia sẻ instance hoặc tạo mới mỗi lần phụ thuộc vào hợp đồng và vòng đời của từng sản phẩm.
+The important point is that **the client can request products at the moment they are actually needed**. Abstract Factory does not require creating every product upfront as soon as the factory is selected. Eager creation, *lazy* creation, instance sharing, or creating fresh instances each time depends on each product's contract and lifecycle.
 
-### Sơ đồ tương tác của thao tác đặt hàng
+### Sequence Diagram of Order Placement
 
 ```mermaid
 sequenceDiagram
@@ -63,31 +63,31 @@ sequenceDiagram
     participant Charge as ChargeGateway
     participant Repo as OrderRepository
     Main->>Service: new OrderService(factory, repository)
-    Note over Main,Service: Factory đã được chọn theo cấu hình
+    Note over Main,Service: Factory already selected from config
     Main->>Service: placeOrder(id, amountMinor)
-    Service->>Service: Kiểm tra quy tắc nghiệp vụ
+    Service->>Service: Validate business rules
     Service->>Factory: createChargeGateway()
-    Factory-->>Service: ChargeGateway đúng họ
+    Factory-->>Service: ChargeGateway of matching family
     Service->>Charge: charge(id, amountMinor)
     Charge-->>Service: PaymentReceipt
     Service->>Repo: save(receipt)
     Service-->>Main: PaymentReceipt
 ```
 
-Sơ đồ cho thấy factory **chỉ tham gia vào đoạn tạo adapter**. Nó không quyết định đơn hàng có hợp lệ hay khi nào lưu trạng thái. Ngược lại, service biết cần gọi `charge()` nhưng không biết tên lớp adapter cụ thể.
+The diagram shows that the factory **only participates in the adapter-creation step**. It does not decide whether the order is valid or when to persist state. Conversely, the service knows it must call `charge()` without knowing concrete adapter class names.
 
-## 3. Xác định một họ sản phẩm trước khi viết code
+## 3. Defining a Product Family Before Writing Code
 
-Ta dùng hai loại sản phẩm trừu tượng:
+We use two abstract product types:
 
-| Vai trò | Interface | ACME | NOVA |
+| Role | Interface | ACME | NOVA |
 | --- | --- | --- | --- |
-| Thu tiền | `ChargeGateway` | `AcmeChargeGateway` | `NovaChargeGateway` |
-| Hoàn tiền | `RefundGateway` | `AcmeRefundGateway` | `NovaRefundGateway` |
+| Charging | `ChargeGateway` | `AcmeChargeGateway` | `NovaChargeGateway` |
+| Refunding | `RefundGateway` | `AcmeRefundGateway` | `NovaRefundGateway` |
 
-Hai sản phẩm phải cùng nhà cung cấp vì **chứng từ do adapter thu tiền tạo ra chỉ được adapter hoàn tiền tương ứng chấp nhận** trong ví dụ này.
+Both products must come from the same provider because **a receipt produced by the charge adapter is only accepted by the corresponding refund adapter** in this example.
 
-Từ ma trận trên suy ra:
+From the matrix above, we derive:
 
 ```java
 interface PaymentFactory {
@@ -96,19 +96,19 @@ interface PaymentFactory {
 }
 ```
 
-Đây là **hợp đồng khởi tạo**. Nó không chứa phương thức `placeOrder()`, `cancelOrder()` hay `approveRefund()` vì những thao tác đó mô tả **quy trình nghiệp vụ**, không mô tả loại sản phẩm cần được tạo.
+This is the **creation contract**. It does not contain `placeOrder()`, `cancelOrder()`, or `approveRefund()` methods because those operations describe **business workflows**, not product types to be created.
 
-### Tại sao không đưa toàn bộ nghiệp vụ vào factory?
+### Why Not Put All Business Logic Inside the Factory?
 
-Hãy tưởng tượng một factory có phương thức `placeOrderAndCharge(...)`, tự kiểm tra giỏ hàng, tính khuyến mãi, thu tiền và cập nhật database. Khi có yêu cầu thay chính sách tính khuyến mãi, factory phải thay đổi dù **cách tạo hai adapter thanh toán không đổi**. Khi thêm nhà cung cấp mới, mỗi concrete factory còn dễ phải lặp lại quy trình đặt hàng.
+Imagine a factory with a `placeOrderAndCharge(...)` method that validates the shopping cart, calculates promotions, charges payment, and updates the database itself. When a requirement changes the promotion-calculation policy, the factory must change even though **how the two payment adapters are created has not changed**. When adding a new provider, each concrete factory also risks duplicating the order-placement workflow.
 
-Cách tổ chức đó làm lẫn **hai lý do thay đổi**: thêm/sửa *họ sản phẩm* và thêm/sửa *quy tắc nghiệp vụ*. Một application service tách riêng giúp giữ quy trình nghiệp vụ chung và chỉ thay adapter thông qua factory.
+That organization mixes **two reasons to change**: adding/modifying a *product family* and adding/modifying *business rules*. A separate application service keeps the business workflow unified and swaps only the adapters through the factory.
 
-## 4. Ví dụ Java hoàn chỉnh: factory tạo, service điều phối
+## 4. Complete Java Example: Factory Creates, Service Orchestrates
 
-Chương trình sau mô phỏng ACME/NOVA bằng các lớp trong bộ nhớ. Nó cho thấy **một lượt đặt hàng và một lượt hủy**. Không có yêu cầu mạng hay kết nối hệ thống thanh toán thật; việc in thông báo chỉ để quan sát thứ tự gọi.
+The following program simulates ACME/NOVA using in-memory classes. It demonstrates **one order placement and one cancellation**. There are no network requests or real payment gateway connections; printed messages are solely for observing call order.
 
-Ví dụ sử dụng `long amountMinor` cho số tiền ở **đơn vị nhỏ nhất**, tránh dùng số thực trong minh họa. `PaymentReceipt` giữ nhà cung cấp đã thực hiện thu tiền để gateway hoàn tiền kiểm tra tính tương thích.
+The example uses `long amountMinor` for amounts in the **smallest currency unit**, avoiding floating-point numbers in the illustration. `PaymentReceipt` records the provider that performed the charge so the refund gateway can check compatibility.
 
 ```java
 import java.util.HashMap;
@@ -118,7 +118,7 @@ import java.util.Objects;
 public class CreationFlowDemo {
     enum Provider { ACME, NOVA }
 
-    // Dữ liệu nghiệp vụ được lưu sau khi thu tiền thành công.
+    // Business data saved after a successful charge.
     static final class PaymentReceipt {
         final Provider provider;
         final String orderId;
@@ -131,7 +131,7 @@ public class CreationFlowDemo {
         }
     }
 
-    // Abstract products: cách service sử dụng adapter.
+    // Abstract products: how the service uses the adapters.
     interface ChargeGateway {
         PaymentReceipt charge(String orderId, long amountMinor);
     }
@@ -140,16 +140,16 @@ public class CreationFlowDemo {
         void refund(PaymentReceipt receipt);
     }
 
-    // Abstract Factory: chỉ quy định cách tạo hai sản phẩm.
+    // Abstract Factory: specifies only how to create the two products.
     interface PaymentFactory {
         ChargeGateway createChargeGateway();
         RefundGateway createRefundGateway();
     }
 
-    // Các sản phẩm thuộc họ ACME.
+    // Products belonging to the ACME family.
     static final class AcmeChargeGateway implements ChargeGateway {
         public PaymentReceipt charge(String orderId, long amountMinor) {
-            System.out.println("ACME thu " + amountMinor);
+            System.out.println("ACME charges " + amountMinor);
             return new PaymentReceipt(Provider.ACME, orderId, amountMinor);
         }
     }
@@ -157,14 +157,14 @@ public class CreationFlowDemo {
     static final class AcmeRefundGateway implements RefundGateway {
         public void refund(PaymentReceipt receipt) {
             requireProvider(receipt, Provider.ACME);
-            System.out.println("ACME hoàn " + receipt.amountMinor);
+            System.out.println("ACME refunds " + receipt.amountMinor);
         }
     }
 
-    // Các sản phẩm thuộc họ NOVA.
+    // Products belonging to the NOVA family.
     static final class NovaChargeGateway implements ChargeGateway {
         public PaymentReceipt charge(String orderId, long amountMinor) {
-            System.out.println("NOVA thu " + amountMinor);
+            System.out.println("NOVA charges " + amountMinor);
             return new PaymentReceipt(Provider.NOVA, orderId, amountMinor);
         }
     }
@@ -172,7 +172,7 @@ public class CreationFlowDemo {
     static final class NovaRefundGateway implements RefundGateway {
         public void refund(PaymentReceipt receipt) {
             requireProvider(receipt, Provider.NOVA);
-            System.out.println("NOVA hoàn " + receipt.amountMinor);
+            System.out.println("NOVA refunds " + receipt.amountMinor);
         }
     }
 
@@ -180,11 +180,11 @@ public class CreationFlowDemo {
             PaymentReceipt receipt, Provider expected) {
         if (receipt == null || receipt.provider != expected) {
             throw new IllegalArgumentException(
-                    "Chứng từ không thuộc nhà cung cấp " + expected);
+                    "Receipt does not belong to provider " + expected);
         }
     }
 
-    // Concrete factories: mỗi lớp cung cấp một cột của ma trận.
+    // Concrete factories: each class provides one column of the matrix.
     static final class AcmePaymentFactory implements PaymentFactory {
         public ChargeGateway createChargeGateway() {
             return new AcmeChargeGateway();
@@ -205,7 +205,7 @@ public class CreationFlowDemo {
         }
     }
 
-    // Lưu trữ đơn hàng là một dependency khác, độc lập với họ payment.
+    // Order storage is another dependency, independent of the payment family.
     interface OrderRepository {
         PaymentReceipt find(String orderId);
         void save(PaymentReceipt receipt);
@@ -228,7 +228,7 @@ public class CreationFlowDemo {
         }
     }
 
-    // Điều phối nghiệp vụ: phụ thuộc interface, không biết tên adapter cụ thể.
+    // Business orchestration: depends on interfaces, unaware of concrete adapter names.
     static final class OrderService {
         private final PaymentFactory factory;
         private final OrderRepository repository;
@@ -239,43 +239,43 @@ public class CreationFlowDemo {
         }
 
         PaymentReceipt placeOrder(String orderId, long amountMinor) {
-            // Quy tắc nghiệp vụ nằm ở service.
+            // Business rules live in the service.
             if (orderId == null || orderId.trim().isEmpty()) {
-                throw new IllegalArgumentException("Thiếu mã đơn");
+                throw new IllegalArgumentException("Missing order ID");
             }
             if (amountMinor <= 0) {
-                throw new IllegalArgumentException("Số tiền phải dương");
+                throw new IllegalArgumentException("Amount must be positive");
             }
             if (repository.find(orderId) != null) {
-                throw new IllegalStateException("Đơn đã được ghi nhận");
+                throw new IllegalStateException("Order has already been recorded");
             }
 
-            // Factory chỉ tạo adapter; service quyết định khi nào gọi.
+            // Factory only creates the adapter; service decides when to call it.
             ChargeGateway charge = factory.createChargeGateway();
             PaymentReceipt receipt = charge.charge(orderId, amountMinor);
 
             repository.save(receipt);
-            System.out.println("Đã lưu đơn " + orderId);
+            System.out.println("Saved order " + orderId);
             return receipt;
         }
 
         void cancelOrder(String orderId) {
-            // Quy tắc: chỉ được hủy đơn đã có chứng từ.
+            // Rule: only orders with an existing receipt can be canceled.
             PaymentReceipt receipt = repository.find(orderId);
             if (receipt == null) {
-                throw new IllegalStateException("Không tìm thấy đơn");
+                throw new IllegalStateException("Order not found");
             }
 
             RefundGateway refund = factory.createRefundGateway();
             refund.refund(receipt);
 
-            // Chỉ xóa khi lời gọi refund kết thúc thành công.
+            // Only remove after the refund call finishes successfully.
             repository.remove(orderId);
-            System.out.println("Đã hủy đơn " + orderId);
+            System.out.println("Canceled order " + orderId);
         }
     }
 
-    // Composition root: nơi duy nhất ví dụ biết các concrete factory.
+    // Composition root: the only place in the example that knows concrete factories.
     static PaymentFactory selectPaymentFactory(String providerCode) {
         if ("ACME".equalsIgnoreCase(providerCode)) {
             return new AcmePaymentFactory();
@@ -284,7 +284,7 @@ public class CreationFlowDemo {
             return new NovaPaymentFactory();
         }
         throw new IllegalArgumentException(
-                "Không hỗ trợ nhà cung cấp: " + providerCode);
+                "Unsupported provider: " + providerCode);
     }
 
     public static void main(String[] args) {
@@ -299,40 +299,40 @@ public class CreationFlowDemo {
 }
 ```
 
-Lưu vào `CreationFlowDemo.java` rồi chạy với JDK:
+Save to `CreationFlowDemo.java` and run with the JDK:
 
 ```bash
 javac -encoding UTF-8 CreationFlowDemo.java
 java CreationFlowDemo
 ```
 
-Kết quả minh họa với ACME:
+Illustrative output with ACME:
 
 ```text
-ACME thu 125000
-Đã lưu đơn ORDER-001
-ACME hoàn 125000
-Đã hủy đơn ORDER-001
+ACME charges 125000
+Saved order ORDER-001
+ACME refunds 125000
+Canceled order ORDER-001
 ```
 
-Chạy `java CreationFlowDemo NOVA` để thay toàn bộ cặp xử lý thu/hoàn tiền sang NOVA. **Không cần thay một dòng nào trong `OrderService`**.
+Run `java CreationFlowDemo NOVA` to swap the entire charge/refund processor pair to NOVA. **Not a single line in `OrderService` needs to change**.
 
-Các điểm đáng quan sát:
+Key observations:
 
-1. **Lựa chọn họ** diễn ra tại `selectPaymentFactory(...)`, trước khi service thực hiện nghiệp vụ.
-2. **Concrete factory** chỉ tạo `ChargeGateway` và `RefundGateway` đúng nhà cung cấp.
-3. **OrderService** kiểm tra mã đơn, số tiền và sự tồn tại của đơn trước khi gọi sản phẩm.
-4. **OrderService** quyết định thứ tự **thu tiền → lưu chứng từ** và **hoàn tiền → cập nhật trạng thái**.
-5. **OrderRepository** là dependency độc lập; không có lý do đưa nó vào `PaymentFactory` nếu lựa chọn nhà cung cấp thanh toán không làm thay đổi loại repository.
+1. **Family selection** occurs in `selectPaymentFactory(...)`, before the service executes business logic.
+2. **The concrete factory** only creates `ChargeGateway` and `RefundGateway` for the right provider.
+3. **`OrderService`** validates the order ID, amount, and order existence before invoking products.
+4. **`OrderService`** dictates the sequence **charge → save receipt** and **refund → update state**.
+5. **`OrderRepository`** is an independent dependency; there is no reason to put it into `PaymentFactory` if choosing a payment provider does not change the repository type.
 
-**Giới hạn của ví dụ:** bộ nhớ `HashMap` chỉ để minh họa, không phải lưu trữ bền vững hoặc an toàn đồng thời. Các lời gọi thanh toán giả lập không thực hiện giao dịch mạng. Trong hệ thống thật, việc thanh toán thành công nhưng lưu đơn thất bại cần cơ chế phục hồi hoặc đối soát; không thể xem ba câu lệnh liên tiếp là một giao dịch nguyên tử.
+**Limitations of the example:** the in-memory `HashMap` is only for demonstration, not durable storage or concurrency-safe. Simulated payment calls do not execute network transactions. In a real system, succeeding on the charge while failing to save the order requires recovery or reconciliation mechanisms; three consecutive statements cannot be treated as an atomic transaction.
 
-## 5. Điều gì xảy ra khi đưa nhầm nghiệp vụ vào factory?
+## 5. What Happens When Business Logic Is Mistakenly Put in the Factory?
 
-Xét một thiết kế mang nhiều trách nhiệm:
+Consider a design carrying multiple responsibilities:
 
 ```java
-// Minh họa hướng thiết kế dễ gây lẫn trách nhiệm.
+// Illustrating a design direction prone to mixing responsibilities.
 interface OverloadedPaymentFactory {
     PaymentReceipt placeOrderAndCharge(
             String orderId, long amountMinor);
@@ -340,28 +340,28 @@ interface OverloadedPaymentFactory {
 }
 ```
 
-Nếu concrete factory ACME/NOVA cùng phải kiểm tra số tiền, truy vấn đơn, thu tiền, lưu trạng thái và áp dụng chính sách hủy, logic nghiệp vụ sẽ bị **sao chép giữa các nhà cung cấp**. Khi thêm luật “chỉ hủy trong vòng 24 giờ”, ta có nguy cơ sửa nhiều factory và nhận hành vi khác nhau ngoài ý muốn.
+If both ACME and NOVA concrete factories must validate amounts, query orders, charge, save state, and apply cancellation policies, business logic gets **duplicated across providers**. When adding a rule like "allow cancellation only within 24 hours," you risk editing multiple factories and ending up with unintended behavioral differences.
 
-Trong thiết kế có phân tách trách nhiệm:
+In a design with separated responsibilities:
 
-- **Thay nhà cung cấp:** thêm concrete factory và các adapter phù hợp; `OrderService` tiếp tục điều phối bằng interface cũ.
-- **Thay điều kiện hủy:** sửa chính sách trong `OrderService` hoặc một policy component mà service dùng; không cần sửa phương thức tạo sản phẩm.
-- **Thay cách khởi tạo adapter:** factory có thể chuyển từ `new` sang DI, prototype hoặc pool mà không đổi quy trình đặt hàng.
+- **Swap provider:** add a concrete factory and matching adapters; `OrderService` keeps orchestrating via the existing interfaces.
+- **Change cancellation rules:** update policy in `OrderService` or a policy component used by the service; no need to touch product creation methods.
+- **Change how adapters are instantiated:** the factory can switch from `new` to DI, prototype, or pooling without altering the order-placement workflow.
 
-Sự phân tách này gắn với **Single Responsibility Principle**: mỗi thành phần nên có lý do thay đổi chủ đạo và rõ ràng. Đây là nguyên tắc định hướng, không đồng nghĩa với việc mỗi class chỉ được có một phương thức.
+This separation aligns with the **Single Responsibility Principle**: each component should have a clear primary reason to change. This is a guiding principle, not a rule that every class may only have one method.
 
-## 6. Điều gì xảy ra khi service tự tạo lớp cụ thể?
+## 6. What Happens When the Service Instantiates Concrete Classes Itself?
 
-Một cách làm khác cũng dễ gây phụ thuộc quá mức:
+Another approach that also causes excessive coupling:
 
 ```java
-// Ví dụ minh họa anti-pattern trong tầng điều phối:
+// Anti-pattern example in the orchestration layer:
 // if (provider.equals("ACME")) {
 //     charge = new AcmeChargeGateway();
 // } else {
 //     charge = new NovaChargeGateway();
 // }
-// ... chạy nghiệp vụ ...
+// ... run business logic ...
 // if (provider.equals("ACME")) {
 //     refund = new AcmeRefundGateway();
 // } else {
@@ -369,117 +369,117 @@ Một cách làm khác cũng dễ gây phụ thuộc quá mức:
 // }
 ```
 
-Tầng điều phối vừa phải biết tên lớp concrete vừa có nguy cơ chọn sai họ ở hai chỗ. Khi thêm NOVA hoặc nhà cung cấp thứ ba, phải sửa logic xử lý đơn. Khi kiểm thử service, ta cũng khó thay adapter bằng giả lập theo interface.
+The orchestration layer has to know concrete class names and risks picking the wrong family in two places. When adding NOVA or a third provider, order-processing logic must be modified. When testing the service, it is also harder to swap adapters with interface-based test doubles.
 
-Thay vào đó, **chọn một factory tại điểm cấu hình** rồi inject vào service. Các phương thức điều phối gọi `createChargeGateway()`, `createRefundGateway()` mà không phân nhánh theo tên nhà cung cấp.
+Instead, **select one factory at the configuration point** and inject it into the service. Orchestration methods call `createChargeGateway()` and `createRefundGateway()` without branching on provider name.
 
-### Một factory nhưng có nhiều phương thức tạo thì có phải điều phối không?
+### Does Having Multiple Creation Methods Make a Factory an Orchestrator?
 
-Không. Abstract Factory vốn có thể khai báo nhiều phương thức tạo sản phẩm. Việc một factory cung cấp cả `createChargeGateway()` và `createRefundGateway()` **không có nghĩa** nó đang điều phối quy trình thu rồi hoàn tiền. Chỉ khi nó tự quyết định **khi nào thực hiện từng hành động nghiệp vụ**, quy tắc điều kiện và cập nhật trạng thái, trách nhiệm mới bị trộn.
+No. Abstract Factory inherently can declare multiple product-creation methods. The fact that a factory provides both `createChargeGateway()` and `createRefundGateway()` **does not mean** it is orchestrating the charge-then-refund workflow. Only when it decides **when to perform each business action**, conditional rules, and state updates are responsibilities mixed.
 
-Một concrete factory cũng có thể cần tạo các dependency theo thứ tự kỹ thuật, ví dụ tạo client HTTP trước rồi đưa client đó vào adapter. Đó là **lắp ghép sản phẩm**, không phải điều phối quy trình đơn hàng.
+A concrete factory might also need to build dependencies in a technical order—for example, creating an HTTP client first and passing that client into an adapter. That is **product assembly**, not order-workflow orchestration.
 
-## 7. Phạm vi sống của factory và trạng thái nghiệp vụ
+## 7. Factory Scope and Business State
 
-Không có quy tắc bắt buộc mỗi request phải tạo mới factory hoặc mỗi ứng dụng phải có một singleton factory. Phạm vi lựa chọn factory cần bám vào **phạm vi mà các sản phẩm phải tương thích**:
+There is no mandatory rule that every request must create a new factory or every application must have a singleton factory. The scope for selecting a factory should align with **the scope over which products must stay compatible**:
 
-| Bối cảnh | Phạm vi chọn factory phù hợp | Lưu ý |
+| Context | Appropriate factory-selection scope | Note |
 | --- | --- | --- |
-| Một hệ thống chỉ dùng ACME | Chọn khi lắp ghép ứng dụng | Có thể tái sử dụng factory nếu nó an toàn và cấu hình không đổi |
-| Các tenant dùng nhà cung cấp khác nhau | Chọn theo tenant hoặc request | Không ghi đè một biến factory dùng chung khi nhiều request đang chạy |
-| Một đơn hàng phải thu/hoàn qua cùng provider | Lưu provider trong chứng từ và dùng đúng họ lúc hoàn | Không đọc lại “provider mặc định hiện tại” nếu nó đã thay đổi |
-| Factory giữ connection pool hoặc HTTP client dùng chung | Gắn với vòng đời của chủ sở hữu tài nguyên | Xác định rõ ai đóng factory và khi nào |
-| Adapter có trạng thái theo giao dịch | Tạo hoặc quản lý adapter theo scope giao dịch | Không chia sẻ bừa một instance mutable giữa các giao dịch |
+| A system uses only ACME | Select at application wiring | Factory can be reused if thread-safe and configuration does not change |
+| Tenants use different providers | Select per tenant or per request | Do not overwrite a shared factory variable while concurrent requests run |
+| One order must charge/refund via the same provider | Store provider in the receipt and use the matching family on refund | Do not re-read "current default provider" if it may have changed |
+| Factory holds a shared connection pool or HTTP client | Tie to the lifecycle of the resource owner | Clearly define who closes the factory and when |
+| Adapter holds per-transaction state | Create or manage adapter per transaction scope | Do not carelessly share a mutable instance across transactions |
 
-Trong chương trình ví dụ, `OrderService` dùng **cùng factory** khi đặt và hủy một đơn. Trong hệ thống thực, yêu cầu hủy có thể diễn ra sau nhiều ngày, khi cấu hình nhà cung cấp mặc định đã đổi. Vì vậy, **chứng từ phải giữ nhà cung cấp đã thu tiền**, và điểm lắp ghép của luồng hủy phải chọn factory phù hợp dựa trên thông tin đã lưu. Đây là quyết định về **ngữ cảnh công việc**, không phải lý do để nhét toàn bộ quy trình hoàn tiền vào factory.
+In the sample program, `OrderService` uses the **same factory** when placing and canceling an order. In a real system, a cancellation request may happen days later, after the default provider configuration has changed. Therefore, **the receipt must record the provider that charged the payment**, and the cancellation flow's composition point must select the matching factory based on the stored data. That is a decision about **work context**, not a reason to stuff the entire refund workflow into the factory.
 
-## 8. Tạo thành công chưa đủ: ai xử lý lỗi và trạng thái?
+## 8. Successful Creation Is Not Enough: Who Handles Errors and State?
 
-Abstract Factory cung cấp sản phẩm đúng họ nhưng **không thay service quyết định cách xử lý lỗi nghiệp vụ**. Trong ví dụ:
+Abstract Factory provides matching-family products, **but does not decide how the service handles business errors**. In the example:
 
-| Tình huống | Bên xử lý chính | Lý do |
+| Situation | Primary handler | Reason |
 | --- | --- | --- |
-| Không tìm thấy cấu hình adapter hoặc thiếu thông tin xác thực khi tạo | Concrete factory / thành phần cấu hình | Vấn đề thuộc việc cung cấp sản phẩm sẵn sàng sử dụng |
-| Mã đơn trống, số tiền không hợp lệ | `OrderService` hoặc domain rule | Là quy tắc của tác vụ đặt hàng |
-| Adapter trả lỗi thu tiền | Gateway biểu diễn lỗi tích hợp; service quyết định bước tiếp theo | Adapter biết chi tiết giao thức, service biết trạng thái đơn |
-| Thu tiền thành công nhưng lưu đơn thất bại | Orchestrator / cơ chế phục hồi của ứng dụng | Cần đối soát, bù trừ, retry có kiểm soát hoặc xử lý giao dịch phân tán |
-| Hoàn tiền thất bại | Gateway mô tả lỗi; service giữ trạng thái và quyết định retry/đối soát | Không thể tự coi đơn đã hủy thành công |
-| Hai adapter được tạo từ hai họ khác nhau | Concrete factory và kiểm thử hợp đồng | Factory phải đáp ứng quy ước tương thích của họ |
+| Missing adapter configuration or missing credentials during creation | Concrete factory / configuration component | Problem belongs to supplying a ready-to-use product |
+| Empty order ID, invalid amount | `OrderService` or domain rule | It is a rule of the order-placement operation |
+| Adapter returns a charge error | Gateway represents integration error; service decides next step | Adapter knows protocol details; service knows order state |
+| Charge succeeds but saving order fails | Orchestrator / application recovery mechanism | Requires reconciliation, compensation, controlled retry, or distributed transaction handling |
+| Refund fails | Gateway describes error; service retains state and decides retry/reconciliation | Cannot assume the order was canceled successfully |
+| Two adapters are created from two different families | Concrete factory and contract tests | Factory must satisfy the family compatibility contract |
 
-Đặc biệt, **không nên tự động hoàn tiền ở mọi khối `catch`** nếu không biết trạng thái cuối cùng của lời gọi thu tiền. Trong hệ thống thanh toán thật, timeout có thể xảy ra sau khi nhà cung cấp đã xử lý giao dịch. Service cần một quy trình đáng tin cậy với **idempotency key**, truy vấn trạng thái, cơ chế đối soát hoặc bù trừ tùy đặc tả của nhà cung cấp.
+In particular, **do not automatically refund inside every `catch` block** without knowing the final outcome of the charge call. In real payment systems, a timeout can occur after the provider has already processed the transaction. The service needs a reliable workflow with **idempotency keys**, status queries, reconciliation, or compensation depending on the provider's specification.
 
-Một thiết kế có thể phân công như sau: gateway chuyển lỗi giao thức thành lỗi tích hợp có cấu trúc; service quyết định trạng thái đơn và chính sách retry; repository ghi lại trạng thái; job đối soát xử lý kết quả chưa chắc chắn. Factory chỉ chịu trách nhiệm tạo các gateway với cấu hình nhất quán.
+A design might divide duties like this: the gateway translates protocol errors into structured integration errors; the service decides order state and retry policy; the repository persists state; a reconciliation job resolves uncertain outcomes. The factory is only responsible for creating gateways with consistent configuration.
 
-## 9. Kiểm thử từng trách nhiệm theo cách khác nhau
+## 9. Testing Each Responsibility Differently
 
-Vì factory và service có mục tiêu khác nhau, **bài kiểm thử cũng cần tập trung vào các hợp đồng khác nhau**.
+Because the factory and the service have different goals, **tests also need to focus on different contracts**.
 
-### Kiểm thử factory và họ sản phẩm
+### Testing the Factory and Product Family
 
-Với mỗi concrete factory, xác minh:
+For each concrete factory, verify:
 
-1. `createChargeGateway()` và `createRefundGateway()` trả về đối tượng đáp ứng các interface yêu cầu.
-2. Các sản phẩm cùng factory dùng đúng ngữ cảnh cấu hình: nhà cung cấp, môi trường, merchant account hoặc phiên bản giao thức.
-3. Hai sản phẩm tương tác đúng: chứng từ do gateway thu tiền tạo ra được gateway hoàn tiền **cùng họ** chấp nhận.
-4. Các tình huống trộn sai họ bị phát hiện hoặc có quy tắc chuyển đổi rõ ràng nếu nghiệp vụ thực sự hỗ trợ.
+1. `createChargeGateway()` and `createRefundGateway()` return objects satisfying the required interfaces.
+2. Products from the same factory use the right configuration context: provider, environment, merchant account, or protocol version.
+3. The two products interoperate properly: a receipt created by the charge gateway is accepted by the refund gateway **of the same family**.
+4. Mixed-family cases are detected, or have explicit conversion rules if the business actually supports them.
 
-Với chương trình `CreationFlowDemo`, có thể thử một trường hợp sai họ:
+With `CreationFlowDemo`, you can test a mismatched-family case:
 
 ```java
-// Minh họa đoạn kiểm tra có thể đặt trong một method của CreationFlowDemo.
+// Illustrating a check that can be placed inside a method of CreationFlowDemo.
 PaymentReceipt fromAcme =
         new AcmeChargeGateway().charge("DEMO", 100L);
 
 try {
     new NovaRefundGateway().refund(fromAcme);
-    throw new AssertionError("Đã chấp nhận chứng từ sai provider");
+    throw new AssertionError("Accepted receipt from wrong provider");
 } catch (IllegalArgumentException expected) {
-    // Hợp đồng của ví dụ: NOVA từ chối chứng từ ACME.
+    // Contract of the example: NOVA rejects ACME receipts.
 }
 ```
 
-### Kiểm thử `OrderService`
+### Testing `OrderService`
 
-Đối với service, có thể thay factory và repository bằng **test double** để kiểm tra thứ tự gọi và điều kiện nghiệp vụ:
+For the service, you can replace the factory and repository with **test doubles** to verify call order and business conditions:
 
-- Mã đơn và số tiền không hợp lệ phải bị từ chối **trước khi gọi thu tiền**.
-- Nếu thu tiền thất bại, service không ghi nhận đơn là đã thanh toán.
-- Nếu hoàn tiền thất bại, service không xóa trạng thái còn cần để xử lý tiếp.
-- Khi đặt và hủy thành công, service gọi đúng gateway và repository theo thứ tự đã thiết kế.
-- Thay `AcmePaymentFactory` bằng `NovaPaymentFactory` không làm thay đổi mã `OrderService`.
+- Invalid order IDs and amounts must be rejected **before calling charge**.
+- If charging fails, the service does not record the order as paid.
+- If refunding fails, the service does not delete state still needed for follow-up handling.
+- When placement and cancellation succeed, the service calls the right gateways and repository in the designed order.
+- Swapping `AcmePaymentFactory` for `NovaPaymentFactory` requires no changes to `OrderService` code.
 
-Những test service này **không thay thế** test tích hợp cặp gateway thật. Test double kiểm tra **luồng điều phối**, còn kiểm thử sản phẩm thật kiểm tra **tính tương thích và cách tích hợp**.
+These service tests **do not replace** integration tests of the real gateway pair. Test doubles verify **orchestration flow**, while testing real products verifies **compatibility and integration behavior**.
 
-## 10. Những nhầm lẫn dễ gặp
+## 10. Common Misconceptions
 
-**“Factory tạo được sản phẩm thì nên tự gọi luôn phương thức nghiệp vụ.”** Việc factory tạo một `ChargeGateway` không đồng nghĩa nó nên tự thu tiền. Thao tác thu tiền cần được thực hiện khi workflow đã thỏa điều kiện nghiệp vụ.
+**"If a factory can create a product, it should invoke the business method right away."** Just because a factory creates a `ChargeGateway` does not mean it should charge immediately. Charging should happen only when the workflow has satisfied business preconditions.
 
-**“Mọi `new` đều phải nằm trong Abstract Factory.”** Không nhất thiết. DTO, value object hoặc các dependency độc lập có thể được tạo theo cách phù hợp với bối cảnh. Abstract Factory đặc biệt hữu ích khi **nhiều loại sản phẩm phải được chọn nhất quán theo một họ**.
+**"Every `new` must live inside Abstract Factory."** Not necessarily. DTOs, value objects, or independent dependencies can be created in whatever way fits their context. Abstract Factory is specifically useful when **multiple product types must be selected consistently as a family**.
 
-**“Điều phối nghiệp vụ chỉ là nối các lời gọi nên có thể đặt ở bất kỳ đâu.”** Thứ tự, điều kiện, lỗi, retry và cập nhật trạng thái là phần cốt lõi của một use case. Đặt nó trong factory làm thay đổi trọng tâm và khiến việc bảo trì khó hơn.
+**"Business orchestration is just chaining calls, so it can live anywhere."** Ordering, preconditions, errors, retries, and state updates are the core of a use case. Putting them inside the factory shifts its focus and makes maintenance harder.
 
-**“Dùng Abstract Factory sẽ tự xử lý lỗi transaction.”** Không. Factory tạo các adapter phù hợp; giao dịch, bù trừ, idempotency và đối soát là những vấn đề riêng cần được giải quyết theo hợp đồng của hệ thống.
+**"Using Abstract Factory automatically handles transaction errors."** No. The factory creates suitable adapters; transactions, compensation, idempotency, and reconciliation are separate concerns that must be solved according to the system's contract.
 
-**“Factory phải tạo mọi sản phẩm cùng lúc.”** Không. Các phương thức tạo có thể được gọi khi cần. Tuy nhiên, nếu sản phẩm cùng một giao dịch phụ thuộc cấu hình hoặc session chung, factory phải giữ nhất quán ngữ cảnh ấy.
+**"A factory must create all products at the same time."** No. Creation methods can be called when needed. However, if products in the same transaction depend on shared configuration or a shared session, the factory must keep that context consistent.
 
-**“Cùng loại factory thì mọi instance luôn tương thích.”** Chưa chắc. Hai factory cùng class nhưng khác tài khoản merchant, môi trường sandbox/production hoặc thông tin phiên vẫn có thể tạo sản phẩm không thể phối hợp. Cần định nghĩa đúng phạm vi cấu hình.
+**"Two instances of the same factory class are always compatible."** Not necessarily. Two factories of the same class configured with different merchant accounts, sandbox vs. production environments, or session info can still produce products that cannot work together. Configuration scope must be defined accurately.
 
-## 11. Bài tập vận dụng
+## 11. Applied Exercise
 
-Một ứng dụng hỗ trợ xuất báo cáo qua hai nhà cung cấp lưu trữ **Cloud A** và **Cloud B**. Mỗi nhà cung cấp cần một `FileUploader` và `ShareLinkGenerator` có khả năng làm việc trên cùng hệ thống lưu trữ. Quy trình nghiệp vụ yêu cầu kiểm tra quyền xuất báo cáo, sinh nội dung, tải file lên, lấy đường dẫn chia sẻ và ghi nhật ký.
+An application supports exporting reports to two storage providers, **Cloud A** and **Cloud B**. Each provider requires a `FileUploader` and a `ShareLinkGenerator` capable of working against the same storage system. The business workflow requires checking export permissions, generating content, uploading the file, obtaining a share link, and writing an audit log.
 
-Hãy xác định:
+Identify:
 
-1. **Những loại sản phẩm** nào nên nằm trong `StorageFactory` và tại sao chúng phải cùng họ?
-2. Các bước **kiểm tra quyền, sinh báo cáo, tải file, tạo link và ghi nhật ký** nên thuộc trách nhiệm của thành phần nào?
-3. Tại sao `StorageFactory.createUploader()` không nên tự động kiểm tra quyền người dùng và ghi nhật ký xuất báo cáo?
-4. Khi tải file thành công nhưng tạo link thất bại, thành phần nào quyết định retry, xóa file hoặc đánh dấu báo cáo cần xử lý tiếp?
-5. Nếu một báo cáo đã tải lên Cloud A nhưng cấu hình mặc định đổi sang Cloud B, quá trình tạo lại link nên dựa vào thông tin nào?
+1. **Which product types** should belong in `StorageFactory`, and why must they belong to the same family?
+2. Which component should own the steps **permission check, report generation, file upload, link creation, and audit logging**?
+3. Why shouldn't `StorageFactory.createUploader()` automatically check user permissions and write an export audit log?
+4. When uploading the file succeeds but generating the link fails, which component decides whether to retry, delete the file, or mark the report for follow-up?
+5. If a report was uploaded to Cloud A but the default configuration later switches to Cloud B, what information should regenerating the link rely on?
 
-**Hướng giải:** `StorageFactory` cung cấp `createUploader()` và `createShareLinkGenerator()` cùng provider; một `ExportReportService` điều phối điều kiện nghiệp vụ, thứ tự tải file, tạo link và cập nhật trạng thái. Kết quả upload cần lưu **provider và định danh file** để lần xử lý tiếp theo chọn đúng họ, ngay cả khi cấu hình mặc định đã thay đổi. Việc phục hồi lỗi thuộc workflow, còn mỗi adapter chịu trách nhiệm giao tiếp với provider cụ thể.
+**Solution guide:** `StorageFactory` provides `createUploader()` and `createShareLinkGenerator()` for the same provider; an `ExportReportService` orchestrates business conditions, upload order, link generation, and state updates. The upload result should store the **provider and file identifier** so subsequent processing selects the right family even if the default configuration has changed. Error recovery belongs to the workflow, while each adapter handles communicating with its concrete provider.
 
-## Tổng kết
+## Summary
 
-Trong Abstract Factory, **tạo sản phẩm** và **điều phối nghiệp vụ** là hai trách nhiệm liên quan nhưng khác nhau. Abstract Factory cung cấp các sản phẩm **đúng loại, đúng họ và đúng cấu hình**; application service quyết định **khi nào dùng sản phẩm, theo thứ tự nào, với điều kiện nghiệp vụ nào và xử lý kết quả ra sao**.
+In Abstract Factory, **product creation** and **business orchestration** are two related yet distinct responsibilities. Abstract Factory supplies products of the **right types, right family, and right configuration**; the application service decides **when to use products, in what order, under which business rules, and how to handle outcomes**.
 
-Luồng khởi tạo rõ ràng thường đi từ **composition root chọn concrete factory**, tới **service nhận factory qua abstraction**, rồi **service tạo và sử dụng sản phẩm trong từng bước nghiệp vụ**. Khi giữ được ranh giới đó, việc bổ sung một họ sản phẩm mới chủ yếu tác động đến phần khởi tạo và adapter, còn thay đổi quy trình nghiệp vụ tập trung ở lớp điều phối; cả hai có thể được kiểm thử riêng bằng những hợp đồng phù hợp.
+A clear creation flow typically runs from the **composition root selecting a concrete factory**, to the **service receiving the factory via its abstraction**, and then the **service creating and using products in each business step**. Maintaining that boundary ensures adding a new product family primarily affects startup wiring and adapters, while changes to business workflows stay focused in the orchestration layer; both can be tested separately against appropriate contracts.

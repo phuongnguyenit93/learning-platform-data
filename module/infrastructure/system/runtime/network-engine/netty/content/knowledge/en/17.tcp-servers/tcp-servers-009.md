@@ -1,40 +1,40 @@
-# Đặt giới hạn bộ nhớ và công việc theo kết nối
+# Setting Per-Connection Memory and Work Limits
 
-Trong chương **TCP server** của mô-đun **RUNTIME_NETWORK_ENGINE_NETTY**, server bất đồng bộ có thể phục vụ hàng nghìn `Channel` trên số lượng `EventLoop` nhỏ. Đây là lợi thế của Netty, nhưng cũng tạo ra một vấn đề vận hành: **mỗi kết nối không được phép giữ bộ nhớ hoặc tạo công việc không giới hạn**. Một peer đọc chậm, gửi request liên tục hoặc giữ frame chưa hoàn chỉnh có thể khiến tổng tài nguyên tăng nhanh dù code không hề có lỗi “quên release” rõ ràng.
+In the **TCP server** chapter of module **RUNTIME_NETWORK_ENGINE_NETTY**, an asynchronous server can serve thousands of `Channel`s using a small number of `EventLoop`s. This is Netty's strength, yet it also creates an operational problem: **no single connection may be allowed to hold unbounded memory or generate unbounded work**. A slow-reading peer, one flooding requests continuously, or one holding incomplete frames can cause total resource usage to spike even without any obvious "forgotten release" bug in the code.
 
-Ví dụ, server có 10.000 kết nối; nếu mỗi kết nối giữ 100 request đang chờ, mỗi request mang 64 KiB payload, riêng dữ liệu payload đã lên tới khoảng 61 GiB. Nếu chuyển toàn bộ việc xử lý sang một executor có queue không giới hạn, server chỉ đổi từ nghẽn EventLoop sang nghẽn hàng đợi. Nếu chỉ kiểm tra `Channel.isWritable()`, server cũng chưa giới hạn được inbound cumulation, dữ liệu trong task hoặc bộ nhớ của TLS.
+For instance, suppose a server has 10,000 connections; if each holds 100 pending requests carrying 64 KiB payloads each, payload data alone reaches roughly 61 GiB. Moving all processing onto an executor with an unbounded queue merely shifts the bottleneck from the EventLoop to the queue. Checking `Channel.isWritable()` alone also fails to bound inbound cumulation, task payloads, or TLS memory.
 
-**Mục tiêu** của bài này là thiết kế một cơ chế giới hạn theo hai chiều:
+The **goal** of this lesson is to design a two-dimensional bounding mechanism:
 
-- **Theo kết nối:** số request đang xử lý, tổng byte đang được application giữ, số byte response đang chờ ghi, tốc độ và thời gian hoàn thành mỗi request.
-- **Toàn server:** số Channel đang mở, tổng request/byte inflight, số worker và độ dài hàng đợi business executor, tổng direct/heap memory và headroom.
+- **Per connection:** in-flight request count, total bytes currently held by the application, pending outbound response bytes, request rate, and completion time per request.
+- **Server-wide:** open Channel count, total in-flight requests/bytes, worker count and business executor queue depth, total direct/heap memory, and headroom.
 
-> **Quy tắc quan trọng:** Đo byte ở ranh giới cấp phát hoặc chuyển ownership; giới hạn cả **số lượng** lẫn **dung lượng**; trả quota đúng lúc công việc kết thúc; dùng backpressure thay vì chặn EventLoop. `maxFrameLength`, `WriteBufferWaterMark` và `ReferenceCountUtil.release` đều cần thiết, nhưng **không cái nào một mình là hard limit cho toàn bộ memory**.
+> **Key rule:** Measure bytes at allocation or ownership-transfer boundaries; bound both **counts** and **sizes**; return quotas precisely when work finishes; use backpressure instead of blocking the EventLoop. `maxFrameLength`, `WriteBufferWaterMark`, and `ReferenceCountUtil.release` are all necessary, yet **none of them alone is a hard cap on total memory**.
 
-Bài sử dụng Java và Netty 4.1.x, giải thích cả TCP framing, `ByteBuf`, reference counting, bounded executor, `ChannelPipeline`, write futures và kiểm thử `EmbeddedChannel`. Đây là những thành phần cần thiết để xây server TCP có khả năng vận hành dưới tải bất đồng bộ, tránh giữ direct memory và tránh chạy blocking work trên EventLoop.
+The lesson uses Java and Netty 4.1.x, explaining TCP framing, `ByteBuf`, reference counting, bounded executors, `ChannelPipeline`, write futures, and `EmbeddedChannel` testing. These are the building blocks required for a TCP server capable of operating under asynchronous load while avoiding direct memory hoarding and blocking EventLoop work.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Liệt kê các nguồn tiêu thụ bộ nhớ của một TCP connection, từ codec cumulation đến outbound write queue.
-2. Phân biệt `maxFrameLength`, giới hạn byte đang xử lý, số task đang chạy và high/low write watermarks.
-3. Thiết kế quota **per-Channel** và quota **global** có thứ tự kiểm tra rõ ràng.
-4. Tránh executor có hàng đợi vô hạn và biết xử lý `RejectedExecutionException` an toàn.
-5. Chuyển dữ liệu từ `ByteBuf` sang snapshot chỉ khi đã được admission; không dùng buffer sau auto-release.
-6. Tạm dừng/khôi phục inbound read bằng `setAutoRead(false/true)` mà không block EventLoop.
-7. Phân biệt backpressure inbound với `isWritable()` cho outbound.
-8. Trả quota chính xác khi thành công, lỗi, từ chối, đóng Channel hoặc business task hoàn tất muộn.
-9. Viết một TCP server có frame cap, per-connection job/byte limit, global budget và bounded worker pool.
-10. Kiểm thử các đường success, reject, slow client, channel close và resource cleanup.
+1. List the memory consumers of a TCP connection, from codec cumulation to outbound write queues.
+2. Distinguish `maxFrameLength`, in-flight byte limits, running task counts, and high/low write watermarks.
+3. Design **per-Channel** and **global** quotas with a clear check ordering.
+4. Avoid executors with unbounded queues and safely handle `RejectedExecutionException`.
+5. Copy `ByteBuf` data into a snapshot only after admission; never access buffers after auto-release.
+6. Pause/resume inbound reads using `setAutoRead(false/true)` without blocking the EventLoop.
+7. Distinguish inbound backpressure from `isWritable()` for outbound backpressure.
+8. Return quotas accurately on success, error, rejection, Channel closure, or late business task completion.
+9. Write a TCP server with frame caps, per-connection job/byte limits, a global budget, and a bounded worker pool.
+10. Test success, rejection, slow client, channel closure, and resource cleanup paths.
 
-## 2. Hệ thống tài nguyên của một TCP connection
+## 2. Resource Anatomy of a TCP Connection
 
-Một Netty `Channel` có thể đi qua nhiều tầng trước khi response thật sự rời hệ thống:
+A Netty `Channel` can traverse multiple layers before a response truly leaves the system:
 
 ```mermaid
 flowchart LR
-    SOCKET["TCP socket / kernel buffers"] --> TLS["TLS record buffers<br/>nếu bật SslHandler"]
+    SOCKET["TCP socket / kernel buffers"] --> TLS["TLS record buffers<br/>if SslHandler enabled"]
     TLS --> DEC["Framing decoder<br/>cumulation"]
     DEC --> APP["Business handler<br/>ByteBuf / DTO / snapshots"]
     APP --> QUEUE["Business executor<br/>bounded queue + running tasks"]
@@ -45,81 +45,81 @@ flowchart LR
     OUT -. "isWritable / watermarks" .-> FLOW["Read backpressure"]
 ```
 
-Ngay cả khi mỗi handler cuối cùng đều gọi `release()`, memory vẫn có thể tăng vì quá nhiều message đang **được giữ hợp lệ** để chờ công việc. Vấn đề ở đây là **retention và độ sâu hàng đợi**, không chỉ memory leak.
+Even when every handler eventually calls `release()`, memory can still climb because too many messages are **validly retained** waiting for work. The issue here is **retention and queue depth**, not strictly a memory leak.
 
-### 2.1. Các nguồn bộ nhớ cần phân biệt
+### 2.1. Memory Sources to Distinguish
 
-| Nguồn tài nguyên | Đo lường | Ai thường chịu trách nhiệm |
+| Resource source | Measurement | Typical owner |
 | --- | --- | --- |
-| TCP/kernel receive/send buffers | Socket options, OS metrics | OS và cấu hình transport |
-| TLS handshake/record buffers | TLS active sessions, direct memory, RSS | `SslHandler` / TLS engine |
-| Framing decoder cumulation | Inbound frame size, incomplete frames, thời gian giữ | Decoder và connection timeout policy |
-| Inbound `ByteBuf` đã decode | `readableBytes()`, `refCnt()` | Handler đang sở hữu frame |
-| Application snapshot/DTO | Tổng byte đang giữ theo Channel | Business admission/owner |
-| Pending business tasks | Số job và số byte nằm trong queue + đang chạy | Business executor + application |
-| Outbound data chưa ghi xong | Bytes do handler đưa vào write, `isWritable()` | Outbound handler/Channel |
-| Pooled allocator reserved memory | `PooledByteBufAllocatorMetric` | Netty allocator; có thể cache để tái dùng |
-| Observability/metadata | Số map entry, timer, context và request | Session/application state |
+| TCP/kernel receive/send buffers | Socket options, OS metrics | OS and transport configuration |
+| TLS handshake/record buffers | Active TLS sessions, direct memory, RSS | `SslHandler` / TLS engine |
+| Framing decoder cumulation | Inbound frame size, incomplete frames, hold duration | Decoder and connection timeout policy |
+| Decoded inbound `ByteBuf` | `readableBytes()`, `refCnt()` | Handler currently owning the frame |
+| Application snapshot/DTO | Total bytes held per Channel | Business admission/owner |
+| Pending business tasks | Job count and bytes in queue + running | Business executor + application |
+| Unfinished outbound data | Bytes submitted by handler to write, `isWritable()` | Outbound handler/Channel |
+| Pooled allocator reserved memory | `PooledByteBufAllocatorMetric` | Netty allocator; may cache chunks for reuse |
+| Observability/metadata | Map entries, timers, contexts, and requests | Session/application state |
 
-Một con số như `readableBytes() == 20` không cho biết buffer có capacity 4 KiB hay đang giữ một `retainedSlice` từ backing allocation 4 MiB. Ngược lại, allocator pool giữ một chunk đã được release để tái dùng **không tự động** là leak.
+A metric like `readableBytes() == 20` does not reveal whether the buffer has a 4 KiB capacity or holds a `retainedSlice` pinning a 4 MiB backing allocation. Conversely, an allocator pool keeping a released chunk for reuse is **not automatically** a leak.
 
-### 2.2. Memory quota logic khác RSS hard cap
+### 2.2. Logical Memory Quotas Differ from Hard RSS Caps
 
-Giả sử bạn tự giới hạn snapshot của mỗi Channel không vượt 16 KiB. Đây là giới hạn **application-owned in-flight bytes**. Nó chưa bao gồm:
+Suppose you cap snapshots per Channel at 16 KiB. That is a limit on **application-owned in-flight bytes**. It excludes:
 
-- Bộ nhớ allocator làm tròn theo size classes.
-- `ByteToMessageDecoder` cumulation hoặc frame đã vào pipeline.
-- Outbound message được ghi qua handler khác.
-- JDK thread stacks và bộ nhớ native.
-- Buffer TLS và buffer kernel.
-- Java heap chứa queue entries, DTO, metadata.
+- Allocator memory rounded up by size classes.
+- `ByteToMessageDecoder` cumulation or frames already entering the pipeline.
+- Outbound messages written via other handlers.
+- JDK thread stacks and native memory.
+- TLS buffers and kernel buffers.
+- Java heap holding queue entries, DTOs, and metadata.
 
-Do vậy, quota ứng dụng là **một thành phần** của ngân sách memory. Kiểm tra tổng RSS/container limit vẫn bắt buộc; ngưỡng per-connection phải được chọn cùng admission limit toàn server.
+Hence, application quotas are **one component** of the memory budget. Monitoring total RSS/container limits remains mandatory; per-connection thresholds must be chosen alongside server-wide admission limits.
 
-## 3. Chọn những giới hạn cần có
+## 3. Selecting Necessary Limits
 
-Một server thực tế nên dùng **nhiều loại giới hạn kết hợp**, không chỉ một biến `MAX_BYTES`.
+A realistic server should combine **multiple types of limits**, not just a single `MAX_BYTES` variable.
 
-| Giới hạn | Ví dụ minh họa | Mục tiêu |
+| Limit | Illustrative example | Goal |
 | --- | ---: | --- |
-| Số Channel tối đa | Theo memory/FD capacity của host | Không mở vô hạn kết nối |
-| Kích thước một frame | 4 KiB payload | Tránh request đơn lẻ quá lớn |
-| Số job inflight mỗi Channel | 4 | Tránh một peer chiếm nhiều worker |
-| Snapshot inflight mỗi Channel | 16 KiB | Tránh giữ tổng payload lớn |
-| Tổng job inflight toàn server | 128 | Phân bổ công bằng giữa nhiều Channel |
-| Tổng snapshot bytes toàn server | 1 MiB | Hard budget cho snapshot đã được ứng dụng reserve |
-| Business executor threads | 4 | Không tạo thread theo connection |
-| Business executor queue | 64 | Giới hạn công việc đang chờ |
-| Pending response bytes mỗi Channel | 64 KiB | Không phát outbound vô hạn |
-| Write buffer watermarks | Low 8 KiB / high 32 KiB | Hỗ trợ `isWritable()` và inbound pause |
-| Deadline cho request | Tùy SLA, ví dụ 2 giây | Không giữ slot vô hạn |
-| Max malformed/overload violations | Theo policy | Chặn peer lặp lại yêu cầu không hợp lệ |
+| Max Channels | Based on host memory/FD capacity | Prevent unbounded connections |
+| Single frame size | 4 KiB payload | Prevent oversized individual requests |
+| In-flight jobs per Channel | 4 | Prevent one peer from hogging workers |
+| In-flight snapshots per Channel | 16 KiB | Prevent holding large aggregate payloads |
+| Total server-wide in-flight jobs | 128 | Fair distribution across Channels |
+| Total server-wide snapshot bytes | 1 MiB | Hard budget for application-reserved snapshots |
+| Business executor threads | 4 | Avoid thread-per-connection allocation |
+| Business executor queue | 64 | Bound waiting work |
+| Pending response bytes per Channel | 64 KiB | Avoid unbounded outbound generation |
+| Write buffer watermarks | Low 8 KiB / high 32 KiB | Drive `isWritable()` and inbound pauses |
+| Request deadline | Per SLA, e.g., 2 seconds | Avoid holding slots indefinitely |
+| Max malformed/overload violations | Per policy | Disconnect peers repeating invalid requests |
 
-**Các giá trị trong bảng chỉ là ví dụ**, không phải khuyến nghị chung. Một hệ thống game real-time có thể cần giới hạn khác hệ thống upload file hoặc RPC. Đo distribution của payload, concurrency, latency và throughput trước khi chọn ngưỡng production.
+**Values in the table are illustrative only**, not universal recommendations. A real-time game backend requires different thresholds than file uploads or RPC. Measure payload distributions, concurrency, latency, and throughput before picking production thresholds.
 
-### 3.1. Giới hạn số job và giới hạn byte không thay thế nhau
+### 3.1. Job Limits and Byte Limits Do Not Substitute for Each Other
 
-Nếu chỉ giới hạn **số job**, 4 job mỗi job 10 MiB vẫn giữ 40 MiB/connection. Nếu chỉ giới hạn **byte**, 100.000 request rỗng hoặc rất nhỏ vẫn có thể tạo hàng trăm nghìn task object và future.
+Bounding only **job count** lets 4 jobs of 10 MiB each still hold 40 MiB/connection. Bounding only **bytes** lets 100,000 empty or tiny requests allocate hundreds of thousands of task objects and futures.
 
-Do đó, admission phải kiểm tra đồng thời:
+Therefore, admission must check both simultaneously:
 
 ```text
 newJobCount      = currentJobs + 1
 newSnapshotBytes = currentBytes + incomingPayloadBytes
 
-ALLOW nếu:
+ALLOW if:
     newJobCount <= MAX_JOBS_PER_CHANNEL
-và newSnapshotBytes <= MAX_BYTES_PER_CHANNEL
-và globalJobCount + 1 <= MAX_GLOBAL_JOBS
-và globalBytes + incomingBytes <= MAX_GLOBAL_BYTES
-và executor có khả năng nhận công việc
+and newSnapshotBytes <= MAX_BYTES_PER_CHANNEL
+and globalJobCount + 1 <= MAX_GLOBAL_JOBS
+and globalBytes + incomingBytes <= MAX_GLOBAL_BYTES
+and executor can accept work
 ```
 
-Với concurrency, một phép “kiểm tra rồi tăng counter” ở nhiều thread có thể bị race. Các trường per-Channel nên được sở hữu bởi EventLoop tương ứng; các counter toàn server cần primitive đồng bộ hoặc một budget coordinator rõ ràng.
+Under concurrency, a naive "check-then-increment" across threads can race. Per-Channel fields should be owned by the respective EventLoop; server-wide counters need synchronization primitives or an explicit budget coordinator.
 
-### 3.2. Dùng phép trừ để tránh overflow
+### 3.2. Use Subtraction to Avoid Integer Overflow
 
-Thay vì tính:
+Instead of computing:
 
 ```java
 if (usedBytes + incomingBytes > maxBytes) {
@@ -127,7 +127,7 @@ if (usedBytes + incomingBytes > maxBytes) {
 }
 ```
 
-với dữ liệu không tin cậy và kiểu integer, biểu thức cộng có thể overflow. Khi đã xác nhận `incomingBytes >= 0` và `0 <= usedBytes <= maxBytes`, dùng:
+with untrusted input and integer arithmetic, addition can overflow. Once `incomingBytes >= 0` and `0 <= usedBytes <= maxBytes` are verified, use:
 
 ```java
 if (incomingBytes > maxBytes - usedBytes) {
@@ -135,68 +135,68 @@ if (incomingBytes > maxBytes - usedBytes) {
 }
 ```
 
-Các counter cũng phải được kiểm tra không âm trong test và release **đúng một lần** khi một reservation được hoàn tất.
+Counters must also be asserted non-negative in tests and released **exactly once** when a reservation completes.
 
-## 4. Thiết kế admission theo từng giai đoạn
+## 4. Designing Staged Admission
 
-Một đường nhận request nên có thứ tự:
+A request intake path should follow this sequence:
 
 ```mermaid
 flowchart TD
-    A["Inbound bytes"] --> B{"Framing đúng, dưới max?"}
-    B -->|"Không"| X["Reject/close theo protocol"]
-    B -->|"Có"| C{"Channel còn slot job và byte?"}
-    C -->|"Không"| R["BUSY / pause / close"]
-    C -->|"Có"| D{"Global budget còn?"}
-    D -->|"Không"| R
-    D -->|"Có"| E["Reserve quota"]
-    E --> F["Copy snapshot hoặc retain có owner"]
-    F --> G{"Bounded executor accept?"}
-    G -->|"Không"| H["Rollback reservation + reject"]
-    G -->|"Có"| I["Worker xử lý"]
-    I --> J["Completion trên EventLoop"]
-    J --> K["Trả quota, kiểm tra Channel và write có giới hạn"]
+    A["Inbound bytes"] --> B{"Valid framing, under max?"}
+    B -->|"No"| X["Reject/close per protocol"]
+    B -->|"Yes"| C{"Channel has job & byte slots?"}
+    C -->|"No"| R["BUSY / pause / close"]
+    C -->|"Yes"| D{"Global budget available?"}
+    D -->|"No"| R
+    D -->|"Yes"| E["Reserve quota"]
+    E --> F["Copy snapshot or retain with owner"]
+    F --> G{"Bounded executor accepts?"}
+    G -->|"No"| H["Rollback reservation + reject"]
+    G -->|"Yes"| I["Worker processes"]
+    I --> J["Completion on EventLoop"]
+    J --> K["Return quota, check Channel, bounded write"]
 ```
 
-Đây là admission **nhiều lớp**:
+This is **multi-layer** admission:
 
-1. **Framing:** giới hạn ngay tại decoder, trước khi message quá lớn được chuyển đến handler.
-2. **Per-Channel:** một kết nối không được dùng hết tài nguyên business.
-3. **Global:** 10.000 kết nối cùng đạt giới hạn riêng cũng không làm tổng vượt ngân sách cho task snapshots.
-4. **Executor:** kể cả quota còn, queue/worker pool vẫn có thể từ chối; phải rollback.
-5. **Completion:** trả quota một lần, kể cả lỗi nghiệp vụ hoặc Channel đã đóng.
+1. **Framing:** enforce limits right at the decoder before oversized messages reach handlers.
+2. **Per-Channel:** one connection cannot exhaust business resources.
+3. **Global:** 10,000 connections each hitting their local caps still cannot exceed the server-wide snapshot budget.
+4. **Executor:** even with quota remaining, the pool/queue can still reject; must roll back.
+5. **Completion:** return quota once, including on business errors or closed Channels.
 
-### 4.1. Đặt quota ở đâu trong pipeline?
+### 4.1. Where to Place Quotas in the Pipeline?
 
-Một pipeline TCP length-prefixed có thể là:
+A length-prefixed TCP pipeline can look like:
 
 ```text
 NioSocketChannel
   ├─ Optional SslHandler
   ├─ LengthFieldBasedFrameDecoder(MAX_FRAME)
   ├─ Quota-aware inbound handler
-  └─ Other application handlers (nếu có)
+  └─ Other application handlers (if any)
 ```
 
-Decoder chỉ bảo vệ **một frame**. Handler sau decoder chịu trách nhiệm admission theo tổng inflight. Nếu cần hard limit cả cumulation ngay từ các byte chưa thành frame, cần thêm deadline/rate policy và có thể custom decoder có hạch toán riêng.
+The decoder protects only **one frame**. The handler downstream of the decoder enforces admission on total in-flight work. If you need hard limits on cumulation even before a frame completes, add deadline/rate policies and potentially a custom decoder with its own accounting.
 
-### 4.2. Reserve trước khi tạo snapshot
+### 4.2. Reserve Before Allocating the Snapshot
 
-Nếu payload dài 4 KiB, hãy kiểm tra các ngân sách và reserve **trước khi gọi** `new byte[4096]` hoặc `ByteBuf.copy()`. Nếu copy thất bại, trả reservation. Nếu executor reject, trả reservation. Nếu worker được nhận, owner của reservation chuyển cho đường completion/cancellation được định nghĩa rõ.
+If a payload is 4 KiB long, check budgets and reserve **before calling** `new byte[4096]` or `ByteBuf.copy()`. If copying fails, release the reservation. If the executor rejects, release the reservation. If the worker accepts, ownership of the reservation moves to a clearly defined completion/cancellation path.
 
-Không dùng quy tắc “tạo tất cả công việc trước, kiểm tra queue sau” vì spike có thể xảy ra ngay giữa hai bước đó.
+Never follow "allocate all work first, check queue later" because spikes can hit right between those two steps.
 
-## 5. Reference counting và ownership của công việc đang chờ
+## 5. Reference Counting and Ownership of Pending Work
 
-Với Netty, inbound `ByteBuf` thường có `refCnt()`. Nếu handler nhận frame rồi đưa nó sang worker thread, cần hiểu lifetime:
+In Netty, inbound `ByteBuf`s typically carry `refCnt()`. If a handler receives a frame and hands it off to a worker thread, understand its lifetime:
 
-- `SimpleChannelInboundHandler<ByteBuf>` mặc định auto-release sau `channelRead0()`.
-- Đưa trực tiếp `ByteBuf` vào lambda async mà không `retain()` hoặc copy sẽ tạo nguy cơ **use-after-release**.
-- `retain()` giữ backing memory sống, nhưng không cô lập dữ liệu khỏi thread khác sửa.
-- `copy()` hoặc snapshot `byte[]` độc lập về byte storage, giảm rủi ro race nhưng tăng allocation.
-- `retainedSlice()` có thể pin backing allocation lớn chỉ để giữ một payload nhỏ.
+- `SimpleChannelInboundHandler<ByteBuf>` auto-releases after `channelRead0()` by default.
+- Passing a `ByteBuf` directly into an async lambda without `retain()` or copying risks **use-after-release**.
+- `retain()` keeps backing memory alive, but does not isolate data from concurrent mutations by other threads.
+- `copy()` or a `byte[]` snapshot isolates byte storage and reduces race risks at the cost of allocation.
+- `retainedSlice()` can pin a huge backing allocation just to keep a small payload.
 
-### 5.1. Lựa chọn cho ví dụ chính: snapshot có giới hạn
+### 5.1. Choice for the Main Example: Bounded Snapshot
 
 ```java
 @Override
@@ -204,43 +204,43 @@ protected void channelRead0(
         ChannelHandlerContext ctx, ByteBuf frame) {
     int n = frame.readableBytes();
 
-    // Đã kiểm tra quota trước khi làm việc này.
+    // Already verified quotas before doing this.
     byte[] snapshot = new byte[n];
     frame.getBytes(frame.readerIndex(), snapshot);
 
-    // Sau callback, base class có thể release frame.
-    // Worker chỉ dùng snapshot, không dùng frame.
+    // After the callback, the base class may release frame.
+    // The worker uses only snapshot, never frame.
     submitBounded(snapshot);
 }
 ```
 
-Đây là đoạn trích giải thích ownership, không phải handler đầy đủ; `submitBounded` phải kiểm tra reject và cleanup. Không giữ `frame` trong callback của executor. Nếu muốn zero-copy, phải thiết kế quyền sở hữu reference cho mọi nhánh success, reject, cancel, timeout và close.
+This snippet illustrates ownership, not a full handler; `submitBounded` must handle rejections and cleanup. Do not keep `frame` inside executor callbacks. If zero-copy is required, design reference ownership across every success, reject, cancel, timeout, and close branch.
 
-### 5.2. Hạch toán đúng vòng đời snapshot
+### 5.2. Accounting Properly for the Snapshot Lifecycle
 
-Một snapshot có thể ở một trong các trạng thái:
+A snapshot can sit in one of several states:
 
-| Trạng thái | Memory vẫn được giữ? | Ai trả quota? |
+| State | Memory still held? | Who returns the quota? |
 | --- | --- | --- |
-| Đã reserve, chưa tạo snapshot | Chỉ giữ reservation logic | Đường tạo snapshot nếu thất bại |
-| Đã tạo snapshot, chưa submit | Có | Đường submit nếu reject |
-| Đã vào executor queue | Có | Task/cancellation owner |
-| Task đang chạy | Có | Completion owner sau khi task không còn dùng |
-| Đã hoàn thành, callback trên EventLoop còn chờ | Có thể còn kết quả/state | Completion callback hoặc fallback khi EventLoop shutdown |
-| Channel đã đóng, task vẫn chạy | Có đến khi worker xong | Không release sớm tại `channelInactive` |
-| Đã release quota và không còn reference | Không còn application-owned snapshot hợp lệ | Không được release lần hai |
+| Reserved, snapshot not yet allocated | Logical reservation only | Allocation path on failure |
+| Snapshot allocated, not yet submitted | Yes | Submission path on rejection |
+| In executor queue | Yes | Task/cancellation owner |
+| Task currently running | Yes | Completion owner once task finishes using it |
+| Completed, EventLoop callback pending | Result/state may remain | Completion callback or EventLoop shutdown fallback |
+| Channel closed, task still running | Yes until worker finishes | Do not release early in `channelInactive` |
+| Quota released and no references left | No valid application-owned snapshot | Must never release a second time |
 
-**Đóng Channel không tự hủy một Runnable đã được worker pool nhận.** Nếu muốn cancel tasks, ứng dụng phải quản lý cả task chưa chạy lẫn task đã chạy; không được release buffer trong lúc task đang dùng.
+**Closing a Channel does not automatically cancel a Runnable already accepted by a worker pool.** To cancel tasks, the application must manage both queued and running tasks; never release buffers while a task is still reading them.
 
-### 5.3. Quota release và memory thực tế
+### 5.3. Quota Release vs. Actual Memory
 
-Với snapshot `byte[]`, trả quota chỉ có nghĩa ứng dụng không còn coi mảng là công việc đang xử lý. Java heap được thu hồi tùy GC, không nhất thiết giảm ngay. Với pooled `ByteBuf`, `release()` trả reference về allocator nhưng chunk có thể được cache để tái dùng. Đừng xem counter bằng 0 là bằng chứng RSS đã về 0.
+With `byte[]` snapshots, returning quota only means the application no longer counts the array as active work. Java heap is reclaimed depending on GC, not necessarily shrinking right away. With pooled `ByteBuf`s, `release()` returns the reference to the allocator, yet chunks may stay cached for reuse. Do not treat a zero counter as proof that RSS dropped to zero.
 
-## 6. EventLoop là chủ sở hữu trạng thái theo Channel
+## 6. EventLoop as the Owner of Per-Channel State
 
-Một `Channel` của Netty được gắn với một `EventLoop`; những callback I/O và task được dispatch qua executor của Channel thường được tuần tự hóa trên EventLoop đó.
+A Netty `Channel` is bound to one `EventLoop`; I/O callbacks and tasks dispatched through the Channel's executor are normally serialized on that EventLoop.
 
-Có thể đặt trạng thái sau trong một handler **tạo riêng cho mỗi Channel**:
+The following state can live in a handler **instantiated separately for each Channel**:
 
 ```java
 private int inflightJobs;
@@ -250,22 +250,22 @@ private boolean closing;
 private int rejections;
 ```
 
-Nếu mọi read callback, completion callback và writability callback cập nhật các biến trên cùng `ctx.executor()`, không cần dùng `synchronized` cho các biến đó trong ví dụ.
+If all read callbacks, completion callbacks, and writability callbacks update these variables on the same `ctx.executor()`, `synchronized` is unnecessary for those fields in this model.
 
-**Không chia sẻ cùng một handler có mutable per-Channel fields giữa nhiều Channel** trừ khi dùng `Channel.attr(...)` hoặc cơ chế state riêng. Không đánh dấu `@Sharable` cho handler có counter từng kết nối. Các global counters ngược lại cần synchronization vì nhiều EventLoop cùng sử dụng.
+**Never share a single handler with mutable per-Channel fields across multiple Channels** unless using `Channel.attr(...)` or isolated state storage. Never annotate a handler with `@Sharable` when it holds per-connection counters. Global counters, in contrast, require synchronization because multiple EventLoops access them.
 
-### 6.1. Completion từ worker phải quay về EventLoop
+### 6.1. Worker Completions Must Return to the EventLoop
 
-Sai:
+Incorrect:
 
 ```java
 businessPool.execute(() -> {
-    inflightJobs--;                  // Race: worker sửa state Channel.
+    inflightJobs--;                  // Race: worker mutates Channel state.
     ctx.channel().config().setAutoRead(true);
 });
 ```
 
-Hợp đồng đơn giản hơn:
+Cleaner contract:
 
 ```java
 businessPool.execute(() -> {
@@ -282,21 +282,21 @@ businessPool.execute(() -> {
 });
 ```
 
-Đoạn thứ hai là skeleton, chưa xử lý error, reject hoặc EventLoop đã shutdown; ví dụ đầy đủ ở phần 10 có các nhánh đó.
+The second snippet is a skeleton omitting error, rejection, and EventLoop shutdown branches; the complete example in Section 10 includes those paths.
 
-## 7. Bounded executor: giới hạn cả threads và queue
+## 7. Bounded Executor: Limit Both Threads and Queue
 
-Chuyển blocking database/file/remote call khỏi EventLoop là đúng, nhưng **offload không đồng nghĩa tạo task vô hạn**.
+Moving blocking database/file/remote calls off the EventLoop is right, yet **offloading does not mean creating unbounded tasks**.
 
-Không nên dùng:
+Do not use:
 
 ```java
 ExecutorService pool = Executors.newCachedThreadPool();
 ```
 
-cho business work không kiểm soát, vì số thread có thể tăng quá mức. Tương tự, `Executors.newFixedThreadPool(n)` có queue không giới hạn theo implementation JDK phổ biến, nên chỉ giới hạn số thread chưa đủ bảo vệ memory.
+for uncontrolled business work, as thread counts can explode. Similarly, `Executors.newFixedThreadPool(n)` uses an unbounded queue in standard JDK implementations, so bounding threads alone fails to protect memory.
 
-Một pool hữu hạn:
+A bounded pool:
 
 ```java
 ThreadPoolExecutor pool = new ThreadPoolExecutor(
@@ -307,29 +307,29 @@ ThreadPoolExecutor pool = new ThreadPoolExecutor(
 );
 ```
 
-- Tối đa 4 task đang chạy đồng thời trên 4 threads của pool.
-- Queue nhận thêm tối đa 64 task chờ.
-- Khi cả worker và queue đều đầy, `execute` ném `RejectedExecutionException`.
-- Caller phải rollback mọi reservation đã tạo trước khi submit.
-- Không dùng `CallerRunsPolicy` từ EventLoop cho công việc có thể blocking: policy này có thể khiến business task chạy ngay trên chính EventLoop, gây latency cho mọi Channel chia sẻ thread.
+- At most 4 tasks run concurrently on the pool's 4 threads.
+- The queue accepts at most 64 waiting tasks.
+- When both workers and queue are full, `execute` throws `RejectedExecutionException`.
+- Callers must roll back any reservations made before submission.
+- Do not use `CallerRunsPolicy` from the EventLoop for potentially blocking work: that policy can run the business task directly on the EventLoop itself, adding latency to every Channel sharing that thread.
 
-### 7.1. Executor queue phải đi cùng byte budget
+### 7.1. Executor Queues Must Pair with Byte Budgets
 
-64 job trong queue mỗi job 1 KiB khác rất xa 64 job mỗi job 10 MiB. Vì vậy global budget phải đếm **bytes** ngoài giới hạn queue slots.
+64 queued jobs of 1 KiB each differ drastically from 64 jobs of 10 MiB each. Therefore, the global budget must track **bytes** in addition to queue slots.
 
-Ngoài ra cần đo queue age và task duration. Một queue 64 task có thể vẫn gây độ trễ quá SLA nếu mỗi task chạy 2 giây. Khi thời gian chờ vượt deadline, việc retry/cancel phải nhất quán với idempotency của operation.
+Also monitor queue age and task duration. A queue of 64 tasks can still breach SLAs if each task takes 2 seconds. When wait times exceed deadlines, retries/cancellations must stay consistent with operation idempotency.
 
-### 7.2. CPU-bound và blocking I/O
+### 7.2. CPU-Bound vs. Blocking I/O
 
-Với công việc CPU-bound, số worker phù hợp thường được benchmark theo CPU cores, per-task cost và contention. Với blocking I/O, cần hạn mức concurrency theo dependency (connection pool, QPS, timeout), không tăng threads tùy ý để che latency downstream.
+For CPU-bound work, proper worker counts are benchmarked against CPU cores, per-task cost, and contention. For blocking I/O, size concurrency according to downstream dependencies (connection pools, QPS, timeouts), rather than blindly inflating threads to mask downstream latency.
 
-Netty EventLoop chỉ nên làm framing, validation nhẹ, admission và gửi response bất đồng bộ; không chờ `Future.get()`, `Thread.sleep()`, JDBC blocking, disk I/O blocking hoặc remote SDK đồng bộ trong `channelRead0()`.
+The Netty EventLoop should only perform framing, lightweight validation, admission, and asynchronous response writes; never wait on `Future.get()`, `Thread.sleep()`, blocking JDBC, blocking disk I/O, or synchronous remote SDKs inside `channelRead0()`.
 
-## 8. Outbound backpressure và giới hạn response
+## 8. Outbound Backpressure and Response Limits
 
-Inbound quota chưa bảo vệ khi peer **đọc chậm**. Netty có outbound write buffer và `Channel.isWritable()`; khi kích thước pending outbound vượt high watermark, Channel có thể trở nên unwritable cho đến khi lượng dữ liệu giảm xuống low watermark.
+Inbound quotas do not protect against peers that **read slowly**. Netty maintains an outbound write buffer and `Channel.isWritable()`; when pending outbound bytes exceed the high watermark, the Channel becomes unwritable until bytes drain down to the low watermark.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```java
 .childOption(
@@ -340,15 +340,15 @@ Ví dụ cấu hình:
 )
 ```
 
-**Watermark không phải hard cap.** Ứng dụng vẫn có thể gọi `writeAndFlush` tiếp tục khi Channel đang unwritable, làm pending bytes tăng hơn nữa. Vì vậy cần:
+**Watermarks are not a hard cap.** Applications can still keep calling `writeAndFlush` while a Channel is unwritable, pushing pending bytes even higher. Therefore, you must:
 
-1. Kiểm tra `isWritable()` trước khi tạo thêm response lớn.
-2. Đặt **pending outbound byte budget** theo Channel.
-3. Tạm dừng producer/inbound đọc khi outbound bị áp lực.
-4. Trả outbound budget khi write Future hoàn tất.
-5. Đặt deadline và chính sách đóng cho peer đọc quá chậm.
+1. Check `isWritable()` before generating more large responses.
+2. Enforce a **pending outbound byte budget** per Channel.
+3. Pause producers/inbound reads when outbound faces pressure.
+4. Return outbound budget when the write Future completes.
+5. Enforce deadlines and close policies for peers reading too slowly.
 
-### 8.1. Tự hạch toán số byte đã gửi nhưng Future chưa xong
+### 8.1. Self-Accounting Bytes Written Whose Futures Have Not Finished
 
 ```java
 int responseBytes = 4 + body.length; // Header length + payload.
@@ -364,24 +364,24 @@ ctx.writeAndFlush(encodedFrame)
     });
 ```
 
-Trong đó `encodedFrame` là `ByteBuf` đã chứa frame; sau `writeAndFlush`, ownership được bàn giao cho outbound pipeline, không `release()` lại ở caller. Số byte trong budget là **application estimate** cho message do handler này ghi, không phải số byte mà Netty/OS thực sự đã dành hoặc đã gửi cho peer.
+Here `encodedFrame` is a `ByteBuf` holding the frame; after `writeAndFlush`, ownership moves to the outbound pipeline, so the caller never calls `release()` on it again. The byte count in the budget is an **application estimate** for messages written by this handler, not the exact bytes Netty/OS actually allocated or sent to the peer.
 
-### 8.2. Vì sao không dùng isWritable làm quota duy nhất?
+### 8.2. Why Not Use isWritable as the Sole Quota?
 
-`isWritable()` phản ánh điều kiện write-buffer/writability của Channel. Nó không đo:
+`isWritable()` reflects the Channel's write-buffer writability condition. It does not measure:
 
-- ByteBuf đang chờ trong business executor.
+- ByteBufs waiting inside the business executor.
 - Decoder cumulation.
-- Memory của TLS.
-- Dữ liệu trong queue của service khác.
-- Số request đang chạy.
-- Pooled memory đang cached.
+- TLS memory.
+- Data queued in other services.
+- Number of in-flight requests.
+- Cached pooled memory.
 
-Ngay cả outbound, hãy nhớ watermark báo áp lực và giúp điều tiết, **không ngăn được** mọi call write vượt ngân sách nếu ứng dụng không tự kiểm tra.
+Even on outbound, remember watermarks signal pressure and aid throttling; they **cannot stop** callers from invoking write beyond budget unless the application checks explicitly.
 
-## 9. AutoRead, pause/resume và vấn đề fairness
+## 9. AutoRead, Pause/Resume, and Fairness
 
-`channel.config().setAutoRead(false)` là một cách giảm số đợt đọc tự động mới khi connection đang quá tải. Khi capacity trở lại, có thể `setAutoRead(true)` để tiếp tục.
+`channel.config().setAutoRead(false)` is one way to curb new automatic read cycles when a connection is overloaded. Once capacity returns, `setAutoRead(true)` resumes reading.
 
 ```mermaid
 stateDiagram-v2
@@ -394,23 +394,23 @@ stateDiagram-v2
     CLOSED --> [*]
 ```
 
-### 9.1. AutoRead không xóa dữ liệu đã đến
+### 9.1. AutoRead Does Not Erase Already-Arrived Data
 
-Đặt `autoRead=false` không:
+Setting `autoRead=false` does not:
 
-- Thu hồi những byte TCP đã nằm trong kernel socket receive buffer.
-- Loại bỏ inbound messages đã được decoder phát trong batch hiện tại.
-- Ngăn peer gửi tiếp ở ngay thời điểm đó.
-- Giải phóng snapshot và task đang nằm trong executor.
-- Thay thế protocol frame limit.
+- Evict TCP bytes already sitting in the kernel socket receive buffer.
+- Drop inbound messages already emitted by the decoder in the current batch.
+- Immediately stop the peer from sending more bytes.
+- Free snapshots and tasks already sitting in the executor.
+- Replace protocol frame limits.
 
-Khi nhiều frame đã có sẵn trong một lần read, callback xử lý có thể tiếp tục nhận thêm frame ngay cả sau khi bạn tắt auto-read. Vì vậy **mọi frame** vẫn phải qua admission và reject/close policy.
+When multiple frames arrive in a single read, processing callbacks can keep receiving further frames even after disabling auto-read. Thus, **every frame** must still go through admission and reject/close policies.
 
-### 9.2. Nhiều lý do pause phải có owner chung
+### 9.2. Multiple Pause Reasons Must Have a Shared Owner
 
-Nếu handler A pause do business quota và handler B pause do outbound pressure, handler A không được bật autoRead lại chỉ vì business slot đã trống khi Channel vẫn unwritable.
+If handler A pauses due to business quota and handler B pauses due to outbound pressure, handler A must not re-enable `autoRead` merely because a business slot freed up while the Channel is still unwritable.
 
-Một state function nên phối hợp tất cả lý do:
+A single state function should combine all reasons:
 
 ```java
 boolean allowRead =
@@ -423,49 +423,49 @@ boolean allowRead =
 ctx.channel().config().setAutoRead(allowRead);
 ```
 
-Code chỉ minh họa khi **một handler duy nhất** quản lý autoRead. Production có nhiều quota/decoder cần một flow-control coordinator rõ ràng; không để nhiều handler bật/tắt autoRead độc lập mà không chia sẻ trạng thái.
+This code only illustrates the case where **a single handler** owns `autoRead`. Production setups with multiple quotas/decoders need an explicit flow-control coordinator; never let multiple handlers toggle `autoRead` independently without shared state.
 
-### 9.3. Tránh starvation
+### 9.3. Avoiding Starvation
 
-Nếu một Channel gửi nhiều request nhỏ và server luôn ưu tiên nó, những Channel khác có thể không được xử lý công bằng. Per-Channel max jobs và bytes giúp hạn chế độc quyền, nhưng global scheduling còn cần:
+If one Channel sends floods of tiny requests and the server always prioritizes it, other Channels may starve. Per-Channel job and byte limits curb monopolization, while global scheduling also needs:
 
-- Quota theo client/account/tenant.
-- Rate limiter và admission priority có kiểm soát.
-- Deadline và giới hạn thời gian giữ slot.
-- Fair queue hoặc weighted scheduling nếu workload yêu cầu.
-- Metrics để phát hiện một nhóm nhỏ Channel dùng phần lớn capacity.
+- Quotas per client/account/tenant.
+- Rate limiters and controlled admission priority.
+- Deadlines and caps on slot hold time.
+- Fair queues or weighted scheduling if workloads demand it.
+- Metrics to detect a small group of Channels consuming most capacity.
 
-## 10. Ví dụ hoàn chỉnh: TCP server có per-connection quota
+## 10. Complete Example: TCP Server with Per-Connection Quotas
 
-Ví dụ Netty 4.1 dưới đây triển khai protocol:
+The Netty 4.1 example below implements the protocol:
 
 ```text
 Request:
-[4-byte length big-endian][1..4096 byte payload]
+[4-byte big-endian length][1..4096 byte payload]
 
 Response:
-[4-byte length big-endian][ASCII status payload]
+[4-byte big-endian length][ASCII status payload]
 
-Ví dụ response:
+Example responses:
 OK bytes=5 checksum=532\n
 ERR EMPTY\n
 ERR BUSY\n
 ```
 
-**Chính sách minh họa:**
+**Illustrative policies:**
 
-- Mỗi inbound frame tối đa 4096 byte payload.
-- Mỗi kết nối có tối đa 4 job và 16 KiB snapshot inflight.
-- Toàn server có tối đa 128 job và tổng 1 MiB snapshot inflight.
-- Business executor có 4 worker và queue 64 job.
-- Outbound do handler tạo có ngân sách pending 64 KiB mỗi Channel.
-- Nếu tạm quá tải, trả `ERR BUSY`; sau ba lần reject trong một phiên, đóng sau khi gửi lỗi cuối.
-- Nếu outbound không còn writable hoặc response budget không đủ, đóng thay vì xếp thêm response.
-- Dữ liệu chuyển sang worker là `byte[]` copy **sau khi reserve thành công**.
-- Mỗi child Channel có **một instance handler riêng**, không dùng `@Sharable`.
-- Business task ví dụ chỉ tính checksum để không cần JDBC/file/network; ở production hãy thay bằng service có timeout, bounded concurrency và cancellation policy tương ứng.
+- Each inbound frame is capped at 4096 payload bytes.
+- Each connection allows at most 4 jobs and 16 KiB of in-flight snapshots.
+- Server-wide limits allow at most 128 jobs and 1 MiB total of in-flight snapshots.
+- Business executor has 4 workers and a queue of 64 jobs.
+- Handler-generated outbound carries a 64 KiB pending budget per Channel.
+- On temporary overload, reply `ERR BUSY`; after three rejections in one session, close after sending the final error.
+- If outbound becomes non-writable or response budget is insufficient, close rather than queueing another response.
+- Data passed to workers is a `byte[]` copy **allocated only after reservation succeeds**.
+- Each child Channel gets **its own handler instance**, without `@Sharable`.
+- The example business task merely computes a checksum so no JDBC/file/network is needed; in production, substitute a service with proper timeouts, bounded concurrency, and cancellation policies.
 
-### 10.1. Code Java Netty 4.x
+### 10.1. Netty 4.x Java Code
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -531,14 +531,14 @@ public final class BudgetedTcpServer {
                     }
                 })
                 .bind("127.0.0.1", 9103)
-                .sync()  // Chỉ chờ ở main thread.
+                .sync()  // Wait only on the main thread.
                 .channel();
 
             System.out.println("Listening on 127.0.0.1:9103");
             server.closeFuture().sync();
         } finally {
-            // Chờ việc đã nhận hoàn tất trước khi tắt EventLoop.
-            // Production cần deadline và chính sách drain rõ ràng.
+            // Wait for accepted work to finish before shutting down EventLoops.
+            // Production needs explicit deadlines and draining policies.
             business.shutdown();
             if (!business.awaitTermination(
                     30, TimeUnit.SECONDS)) {
@@ -550,7 +550,7 @@ public final class BudgetedTcpServer {
         }
     }
 
-    // Thread-safe global quota cho nhiều EventLoop.
+    // Thread-safe global quota across multiple EventLoops.
     static final class GlobalReservations {
         private final int maxJobs;
         private final long maxBytes;
@@ -567,7 +567,7 @@ public final class BudgetedTcpServer {
                 return false;
             }
 
-            // Đếm số job trước để tránh vô hạn tác vụ nhỏ.
+            // Count jobs first to prevent unbounded tiny tasks.
             for (;;) {
                 int current = jobs.get();
                 if (current >= maxJobs) {
@@ -581,7 +581,7 @@ public final class BudgetedTcpServer {
             for (;;) {
                 long current = bytes.get();
                 if (n > maxBytes - current) {
-                    jobs.decrementAndGet(); // Rollback job slot.
+                    jobs.decrementAndGet(); // Roll back job slot.
                     return false;
                 }
                 if (bytes.compareAndSet(current, current + n)) {
@@ -604,7 +604,7 @@ public final class BudgetedTcpServer {
         }
     }
 
-    // Một instance RIÊNG cho mỗi TCP child Channel.
+    // SEPARATE instance for each TCP child Channel.
     static final class ConnectionQuotaHandler
             extends SimpleChannelInboundHandler<ByteBuf> {
         private static final int MAX_JOBS_PER_CHANNEL = 4;
@@ -615,7 +615,7 @@ public final class BudgetedTcpServer {
         private final ThreadPoolExecutor business;
         private final GlobalReservations global;
 
-        // Chỉ đọc/ghi trên EventLoop của Channel này.
+        // Read/write only on this Channel's EventLoop.
         private int inflightJobs;
         private long inflightBytes;
         private long pendingOutBytes;
@@ -633,7 +633,7 @@ public final class BudgetedTcpServer {
         protected void channelRead0(
                 ChannelHandlerContext ctx, ByteBuf frame) {
             if (closing || !ctx.channel().isActive()) {
-                return; // Base handler tự release inbound frame.
+                return; // Base handler auto-releases inbound frame.
             }
 
             int n = frame.readableBytes();
@@ -655,7 +655,7 @@ public final class BudgetedTcpServer {
                 return;
             }
 
-            // Chỉ cấp phát snapshot SAU KHI global reserve.
+            // Allocate snapshot only AFTER global reservation succeeds.
             byte[] snapshot;
             try {
                 snapshot = new byte[n];
@@ -669,13 +669,13 @@ public final class BudgetedTcpServer {
             inflightBytes += n;
 
             try {
-                // Tác vụ được chấp nhận thì worker/completion
-                // sở hữu trách nhiệm trả reservation.
+                // Once task is accepted, worker/completion owns
+                // responsibility for releasing the reservation.
                 business.execute(
                     () -> runBusiness(ctx, snapshot, n)
                 );
             } catch (RejectedExecutionException fullQueue) {
-                // Pool chưa nhận task: rollback ngay.
+                // Pool rejected task: roll back immediately.
                 inflightJobs--;
                 inflightBytes -= n;
                 global.release(n);
@@ -683,7 +683,7 @@ public final class BudgetedTcpServer {
             }
 
             refreshRead(ctx);
-            // Base class auto-release frame khi callback kết thúc.
+            // Base class auto-releases frame when callback returns.
         }
 
         private void runBusiness(
@@ -692,7 +692,7 @@ public final class BudgetedTcpServer {
                 int reservedBytes) {
             String result;
             try {
-                // Thay bằng nghiệp vụ có timeout/giới hạn thật.
+                // Replace with real business work having timeouts/bounds.
                 int checksum = 0;
                 for (byte b : snapshot) {
                     checksum = (checksum + (b & 0xff)) & 0xffff;
@@ -700,20 +700,20 @@ public final class BudgetedTcpServer {
                 result = "OK bytes=" + snapshot.length
                     + " checksum=" + checksum + "\n";
             } catch (RuntimeException failure) {
-                // Không trả exception nội bộ cho client.
+                // Do not expose internal exceptions to the client.
                 result = "ERR INTERNAL\n";
             }
 
             final String response = result;
             try {
-                // Serialization về EventLoop để cập nhật
-                // counters per-Channel và quyết định write.
+                // Serialize back to EventLoop to update per-Channel
+                // counters and decide whether to write.
                 ctx.executor().execute(
                     () -> complete(ctx, reservedBytes, response)
                 );
             } catch (RejectedExecutionException stopping) {
-                // EventLoop đã shutdown: không còn callback.
-                // Global reservation vẫn phải được trả.
+                // EventLoop shut down: no callback will run.
+                // Global reservation must still be returned.
                 global.release(reservedBytes);
             }
         }
@@ -753,7 +753,7 @@ public final class BudgetedTcpServer {
                 response.getBytes(StandardCharsets.US_ASCII);
             int wireBytes = HEADER_BYTES + payload.length;
 
-            // Không xếp thêm response khi peer đọc chậm.
+            // Do not queue another response when peer reads slowly.
             if (!ctx.channel().isWritable()
                     || wireBytes > MAX_PENDING_OUT - pendingOutBytes) {
                 closing = true;
@@ -772,7 +772,7 @@ public final class BudgetedTcpServer {
                 ctx.channel().config().setAutoRead(false);
             }
 
-            // Chuyển ownership out cho Netty outbound pipeline.
+            // Transfer ownership of out to Netty outbound pipeline.
             ChannelFuture future = ctx.writeAndFlush(out);
             future.addListener(done -> {
                 pendingOutBytes -= wireBytes;
@@ -792,7 +792,7 @@ public final class BudgetedTcpServer {
                 return;
             }
 
-            // Chỉ handler này điều phối autoRead trong demo.
+            // Only this handler coordinates autoRead in the demo.
             boolean allowed = !closing
                 && inflightJobs < MAX_JOBS_PER_CHANNEL
                 && inflightBytes < MAX_JOB_BYTES
@@ -814,18 +814,18 @@ public final class BudgetedTcpServer {
         @Override
         public void channelInactive(
                 ChannelHandlerContext ctx) {
-            // Không nhận request/response mới.
+            // Stop accepting new requests/responses.
             closing = true;
-            // Task đã vào pool vẫn cần tự hoàn tất,
-            // hoặc đi qua cancellation owner đã thiết kế.
+            // Tasks already in the pool still finish on their own,
+            // or go through a designed cancellation owner.
             ctx.fireChannelInactive();
         }
 
         @Override
         public void exceptionCaught(
                 ChannelHandlerContext ctx, Throwable cause) {
-            // Một lỗi framing/transport có thể làm stream
-            // không đáng tin; demo chọn đóng.
+            // Framing/transport errors can render the stream
+            // untrustworthy; demo chooses to close.
             System.err.println(
                 "TCP connection error: "
                     + cause.getClass().getSimpleName());
@@ -836,38 +836,38 @@ public final class BudgetedTcpServer {
 }
 ```
 
-### 10.2. Đường xử lý một frame trong code
+### 10.2. Frame Processing Path in the Code
 
-1. `LengthFieldBasedFrameDecoder` xác minh frame không vượt `MAX_FRAME`. Handler nhận `ByteBuf` chỉ chứa payload.
-2. `channelRead0` kiểm tra dữ liệu rỗng, per-Channel job count và inflight bytes.
-3. `GlobalReservations.tryReserve` dùng atomics để reserve cả số job và tổng byte. Nếu một điều kiện thất bại, rollback phần đã lấy.
-4. Sau khi reserve, handler tạo snapshot `byte[]` rồi giao cho `ThreadPoolExecutor`.
-5. Nếu pool reject, handler trừ counters per-Channel, trả global reservation và gửi `ERR BUSY` theo policy.
-6. Worker tính checksum trên snapshot, không truy cập inbound `ByteBuf` đã được auto-release.
-7. Worker dispatch một completion nhỏ về `ctx.executor()`. Nếu EventLoop đã dừng và không nhận task mới, worker trả global reservation ở nhánh fallback.
-8. Completion giảm counters, trả reservation và chỉ gửi response khi Channel còn mở, chưa closing.
-9. Khi outbound `writeAndFlush` hoàn tất, listener trả pending outbound byte budget; không release lại `out` đã bàn giao Netty.
-10. Khi Channel đóng, task đã được nhận **không được giải phóng snapshot sớm** trong `channelInactive`. Nó hoàn tất/cleanup độc lập, nên không có use-after-release với inbound buffer.
+1. `LengthFieldBasedFrameDecoder` ensures frames do not exceed `MAX_FRAME`. The handler receives a `ByteBuf` containing only the payload.
+2. `channelRead0` checks for empty data, per-Channel job count, and in-flight bytes.
+3. `GlobalReservations.tryReserve` uses atomics to reserve both job count and total bytes. If either check fails, it rolls back what was acquired.
+4. After reserving, the handler allocates a `byte[]` snapshot and submits it to `ThreadPoolExecutor`.
+5. If the pool rejects, the handler decrements per-Channel counters, returns the global reservation, and sends `ERR BUSY` per policy.
+6. The worker computes the checksum on the snapshot without touching the auto-released inbound `ByteBuf`.
+7. The worker dispatches a small completion task back to `ctx.executor()`. If the EventLoop has stopped and rejects new tasks, the worker returns the global reservation on the fallback branch.
+8. Completion decrements counters, returns the reservation, and sends the response only if the Channel is still open and not closing.
+9. When outbound `writeAndFlush` completes, the listener returns the pending outbound byte budget; it does not re-release `out` handed over to Netty.
+10. When the Channel closes, accepted tasks **do not have their snapshots freed early** in `channelInactive`. They complete/clean up independently, preventing use-after-release on inbound buffers.
 
-Đối với snapshot `byte[]`, worker không cần gọi `ReferenceCountUtil.release`; mảng được Java GC thu hồi khi không còn reference. Với `ByteBuf` retained thay cho snapshot, phải có đường `release` đúng một lần cho mọi success, reject, cancel và shutdown.
+For `byte[]` snapshots, workers do not need to call `ReferenceCountUtil.release`; Java GC reclaims the array once unreferenced. If using retained `ByteBuf`s instead of snapshots, ensure a single-release path across every success, reject, cancel, and shutdown branch.
 
-### 10.3. Những giới hạn còn lại của bản demo
+### 10.3. Remaining Limitations of the Demo
 
-Bản demo dành cho việc học ownership và admission, **không phải cơ chế hard cap RSS hoàn chỉnh**:
+This demo is for learning ownership and admission, **not a complete RSS hard-cap mechanism**:
 
-- Decoder cumulation, allocator chunks, TLS, JVM và kernel socket buffers nằm ngoài counters `GlobalReservations`.
-- Mọi byte payload được copy một lần; với payload lớn, cần so sánh streaming/retained buffer và áp ngân sách khác.
-- Worker pool thực hiện checksum nhanh; nếu thay bằng blocking I/O không có deadline, các job có thể giữ reservation lâu.
-- `refreshRead` giả định một handler sở hữu autoRead. Pipeline nhiều flow-control owners cần bộ điều phối chung.
-- Lệnh gửi error khi outbound bị nghẽn chọn **đóng Channel**, vì gửi thêm response sẽ làm queue nặng hơn.
-- Trong một batch inbound, decoder có thể đã phát thêm frame trước khi autoRead tắt; từng frame vẫn phải qua admission.
-- `ThreadPoolExecutor.shutdown()` ở ví dụ cố đợi work đã nhận, nhưng production cần shutdown/drain/cancel theo deadline và cơ chế giám sát tác vụ không hợp tác.
-- Nếu runtime gặp `OutOfMemoryError` hoặc fatal JVM error, cơ chế recovery phải do cấp vận hành quyết định; một quota cho snapshots không bảo vệ được mọi allocation.
-- Code giả định các hoạt động Netty thành công theo hợp đồng bất đồng bộ thông thường. Với encoder/handler tùy biến, cần kiểm thử thêm synchronous failure và ownership đường lỗi.
+- Decoder cumulation, allocator chunks, TLS, JVM, and kernel socket buffers sit outside `GlobalReservations` counters.
+- Every payload byte is copied once; for large payloads, compare streaming/retained buffers and apply different budgets.
+- The worker pool runs a fast checksum; if replaced with blocking I/O lacking deadlines, jobs can hold reservations for a long time.
+- `refreshRead` assumes one handler owns `autoRead`. Pipelines with multiple flow-control owners need a shared coordinator.
+- Error writes when outbound is congested choose to **close the Channel**, because queueing yet another response would worsen queue depth.
+- Within one inbound batch, the decoder may have emitted extra frames before `autoRead` turned off; every frame must still go through admission.
+- `ThreadPoolExecutor.shutdown()` in the example waits for accepted work, whereas production needs shutdown/drain/cancel with deadlines and monitoring of uncooperative tasks.
+- If the runtime hits `OutOfMemoryError` or fatal JVM errors, recovery belongs at the operational layer; a snapshot quota cannot protect against all allocations.
+- The code assumes standard asynchronous Netty operations succeed. With custom encoders/handlers, also test synchronous failures and error-path ownership.
 
-## 11. Java client kiểm tra protocol
+## 11. Java Client to Test the Protocol
 
-Client sau dùng JDK socket blocking **chỉ để minh họa wire format**, không chạy bên trong Netty EventLoop. Nó gửi length field big-endian và đọc response cùng định dạng.
+The client below uses blocking JDK sockets **only to illustrate the wire format**, never inside a Netty EventLoop. It writes big-endian length fields and reads responses in the same format.
 
 ```java
 import java.io.DataInputStream;
@@ -910,7 +910,7 @@ public final class BudgetedTcpClient {
 }
 ```
 
-Output ví dụ:
+Example output:
 
 ```text
 OK bytes=5 checksum=532
@@ -918,77 +918,77 @@ OK bytes=5 checksum=552
 OK bytes=5 checksum=532
 ```
 
-Các số checksum là tổng các byte ASCII modulo 65536. Client kiểm tra response length trước khi allocate array. Vì client gửi một request rồi chờ response, nó thường **không chạm quota inflight**; để thử overload cần thêm client gửi nhiều frame liên tiếp mà không đợi, hoặc sử dụng `EmbeddedChannel` và executor bị từ chối.
+Checksum values are the sum of ASCII bytes modulo 65536. The client validates response length before allocating the array. Because the client sends one request and awaits its response, it normally **does not hit the in-flight quota**; to test overload, add a client pipelining multiple frames without waiting, or use `EmbeddedChannel` with a rejecting executor.
 
-### 11.1. Thử một peer gửi nhanh hoặc đọc chậm
+### 11.1. Testing a Fast-Sending or Slow-Reading Peer
 
-Hai load pattern khác nhau cần được đo:
+Two distinct load patterns need measurement:
 
-- **Sender nhanh:** Client gửi hàng trăm frame pipelined. Quan sát số job mỗi Channel không vượt 4, snapshot inflight không vượt 16 KiB, executor có reject hay không và inbound `autoRead` có pause.
-- **Receiver chậm:** Client ngừng đọc response. Quan sát `isWritable`, pending response bytes, thời gian write Future và số Channel bị đóng theo timeout/policy.
+- **Fast sender:** Client sends hundreds of pipelined frames. Observe that per-Channel job count stays at most 4, in-flight snapshots stay within 16 KiB, whether the executor rejects, and whether inbound `autoRead` pauses.
+- **Slow receiver:** Client stops reading responses. Observe `isWritable`, pending response bytes, write Future durations, and Channels closed due to timeouts/policy.
 
-Để tạo áp lực thật, cần nhiều kết nối và tốc độ phù hợp; với checksum cực nhanh và response nhỏ trong demo, có thể khó đạt watermark trong môi trường loopback. Không suy kết luận “quota không hoạt động” chỉ vì một bài test đơn lẻ không tạo được backlog.
+To generate real pressure, use multiple connections and realistic rates; with tiny responses and ultra-fast checksums in the demo, loopback tests may rarely hit watermarks. Do not conclude "quotas don't work" merely because a single test run failed to build a backlog.
 
-## 12. Thời gian xử lý và deadline theo kết nối
+## 12. Processing Time and Per-Connection Deadlines
 
-Quota giới hạn **số lượng** công việc, nhưng một task có thể giữ slot rất lâu. Nếu mỗi Channel có 4 job bị treo, server vẫn có thể giữ hàng nghìn snapshot hợp lệ và không tiến triển.
+Quotas cap the **number** of active jobs, yet one task can hold a slot for a long time. If every Channel holds 4 hung jobs, the server can still pin thousands of valid snapshots without making progress.
 
-Nên đặt:
+Configure:
 
-- Deadline tổng cho từng request.
-- Timeout riêng cho database/remote dependency.
-- Giới hạn thời gian đứng trong executor queue.
-- Connection idle/read timeout và giới hạn thời gian hoàn thành frame.
-- Deadline drain khi shutdown.
+- Total deadline per request.
+- Dedicated timeouts for database/remote dependencies.
+- Limits on time spent waiting in the executor queue.
+- Connection idle/read timeouts and limits on time to finish a frame.
+- Drain deadlines during shutdown.
 
-### 12.1. Timeout không tự giải phóng memory
+### 12.1. Timeouts Do Not Automatically Free Memory
 
-Một `Future.cancel(true)` có thể đặt interrupt flag, nhưng không bảo đảm blocking I/O tùy thư viện sẽ dừng ngay. Nếu task đang đọc `ByteBuf` được retain, release ngay ở timeout handler có thể tạo use-after-release. Vì vậy:
+Calling `Future.cancel(true)` may set the interrupt flag, yet does not guarantee arbitrary blocking I/O libraries stop immediately. If a task is reading a retained `ByteBuf`, releasing it directly inside a timeout handler causes use-after-release. Therefore:
 
-1. Tách trạng thái request đã timeout với trạng thái worker thật sự kết thúc.
-2. Không gửi response thành công tới Channel sau khi deadline hết.
-3. Giữ reservation/buffer đến khi consumer ngừng sử dụng và hoàn tất cleanup.
-4. Nếu pending task bị loại khỏi queue trước khi chạy, có owner phải trả quota; `finally` bên trong Runnable **không chạy**.
-5. Dùng request ID/idempotency khi retry có thể gây tác dụng phụ.
+1. Separate a request's timed-out state from the worker actually finishing.
+2. Do not send a success response to the Channel after the deadline expires.
+3. Keep the reservation/buffer until the consumer stops using it and completes cleanup.
+4. If a pending task is evicted from the queue before running, an owner must return the quota; `finally` inside the Runnable **will not run**.
+5. Use request IDs/idempotency when retries can cause side effects.
 
-Bản demo không tự cancel task trong `channelInactive`, nên task đã nhận có thể chạy xong rồi trả quota dù connection đã đóng. Đây là trade-off đơn giản và có thể kiểm tra. Production nên có cancellation state machine nếu job nặng hoặc lâu.
+The demo does not cancel tasks inside `channelInactive`, so accepted tasks finish and return quota even after the connection closes. This is a simple, testable trade-off. Production should implement a cancellation state machine if jobs are heavy or long-running.
 
-### 12.2. Không đặt deadline chỉ bằng ReadTimeoutHandler
+### 12.2. Do Not Rely Solely on ReadTimeoutHandler for Deadlines
 
-Một peer gửi vài byte đều đặn có thể tránh timeout “không có read activity” nhưng vẫn giữ một frame chưa hoàn chỉnh. Nếu protocol chấp nhận upload lớn, cần **deadline hoàn thành frame** hoặc minimum progress rate, không chỉ idle timeout. Chỉ khi framing và quota đều được kiểm soát, mới có thể ước lượng memory residency hợp lý.
+A peer trickling a few bytes steadily can evade a "no read activity" timeout while keeping an incomplete frame open. If the protocol allows large uploads, enforce a **frame completion deadline** or minimum progress rate, not just idle timeouts. Only when both framing and quotas are bounded can memory residency be reasonably estimated.
 
-## 13. Giới hạn toàn server và tenant fairness
+## 13. Server-Wide Limits and Tenant Fairness
 
-Per-Channel quota chưa đủ khi attacker có thể mở nhiều kết nối.
+Per-Channel quotas are insufficient when an attacker can open many connections.
 
-Giả sử:
+Suppose:
 
 ```text
 MAX_JOBS_PER_CHANNEL = 4
 MAX_JOB_BYTES_PER_CHANNEL = 16 KiB
-ACTIVE_CHANNELS = 10.000
+ACTIVE_CHANNELS = 10,000
 
-Worst-case per-Channel tổng:
-10.000 × 16 KiB = 156,25 MiB
+Worst-case per-Channel aggregate:
+10,000 × 16 KiB = 156.25 MiB
 ```
 
-Nếu từng Channel được phép giữ outbound 64 KiB:
+If each Channel is also allowed 64 KiB outbound:
 
 ```text
-10.000 × 64 KiB = 625 MiB
+10,000 × 64 KiB = 625 MiB
 ```
 
-Và nếu có khoảng 4 KiB decoder cumulation/connection:
+And roughly 4 KiB decoder cumulation per connection:
 
 ```text
-10.000 × 4 KiB ≈ 39,1 MiB
+10,000 × 4 KiB ≈ 39.1 MiB
 ```
 
-Tổng ba khoản logic trong kịch bản đồng thời lên tới khoảng **820 MiB**, chưa tính allocator/heap/TLS/kernel. Trong demo, global budget 1 MiB giới hạn snapshot đang chạy, nên không phải toàn bộ 156 MiB snapshot có thể cùng xảy ra; nhưng nó **không giảm** các nguồn khác.
+The sum of these three logical portions under simultaneous load reaches roughly **820 MiB**, excluding allocator/heap/TLS/kernel overhead. In the demo, the 1 MiB global budget caps active snapshots so all 156 MiB of snapshots cannot coexist; however, it **does not shrink** the other sources.
 
-### 13.1. Hai cấp budget
+### 13.1. Two Budget Tiers
 
-Một hệ thống thực tế có thể dùng:
+A real system can enforce:
 
 ```text
 Channel-level:
@@ -1007,27 +1007,27 @@ Server-level:
   CPU / memory headroom
 ```
 
-Bổ sung quota theo **account/tenant/IP** nếu một người dùng có thể mở nhiều Channel. Chỉ giới hạn per-Channel không ngăn một attacker dùng hàng nghìn kết nối để chiếm tổng quota.
+Add **account/tenant/IP** quotas if a user can open multiple Channels. Per-Channel limits alone do not stop an attacker from opening thousands of connections to consume the global pool.
 
-### 13.2. Thiết kế quota toàn cục không tạo bottleneck
+### 13.2. Designing Global Quotas Without Bottlenecks
 
-Một `AtomicLong` hoặc `AtomicInteger` phù hợp cho ví dụ nhỏ. Với traffic cực cao, CAS contention có thể tăng; có thể dùng sharded budgets, admission coordinator hoặc token allocation theo EventLoop. Nhưng trước khi tối ưu, phải chứng minh atomic counter là bottleneck bằng profiling và bảo toàn invariant không vượt quota.
+An `AtomicLong` or `AtomicInteger` fits small examples. Under extreme traffic, CAS contention can climb; sharded budgets, admission coordinators, or per-EventLoop token allocations can help. Before optimizing, however, prove the atomic counter is a bottleneck via profiling and preserve the no-overshoot invariant.
 
-Đừng chọn `LongAdder` cho thao tác check-then-reserve cần **giới hạn cứng**, vì nó tối ưu cho thống kê chứ không tạo reservation nguyên tử theo điều kiện.
+Do not pick `LongAdder` for check-then-reserve **hard limits**, as it is optimized for statistics rather than atomic conditional reservations.
 
-## 14. Tài nguyên khi kết nối đóng
+## 14. Resources When a Connection Closes
 
-Đóng socket không đồng nghĩa mọi thứ trong ứng dụng tự biến mất. Có thể còn:
+Closing the socket does not magically vanish everything in the application. Remaining items may include:
 
-- Task đã submit nhưng chưa chạy.
-- Task đang chạy trên business executor.
-- ByteBuf retained dùng bởi async task.
-- Timer và scheduled retry.
-- Outbound response đang chờ write.
-- Session map, pending request futures và callbacks.
-- Các reservation toàn server.
+- Tasks submitted but not yet started.
+- Tasks currently running on the business executor.
+- Retained `ByteBuf`s used by async tasks.
+- Timers and scheduled retries.
+- Outbound responses awaiting write.
+- Session maps, pending request futures, and callbacks.
+- Server-wide reservations.
 
-Một quy trình cleanup:
+A cleanup flow:
 
 ```mermaid
 flowchart TD
@@ -1039,74 +1039,74 @@ flowchart TD
     LATE --> METRIC["Assert active jobs/bytes converge toward zero"]
 ```
 
-### 14.1. Release đúng một lần, không release sớm
+### 14.1. Release Exactly Once, Never Early
 
-Nếu worker đang dùng `snapshot` là `byte[]`, không có `refCnt`, nhưng quota vẫn chỉ được trả khi ownership hoàn tất. Nếu worker giữ `retainedDuplicate()`, cần release đúng một lần sau consumer ngừng dùng. Nếu worker bị cancel trước khi thực sự chạy, phải có đường cleanup riêng.
+If workers use `byte[]` snapshots, there is no `refCnt`, yet quotas must still be returned only when ownership ends. If workers hold `retainedDuplicate()`, release exactly once after the consumer stops using it. If a worker is canceled before running, provide an explicit cleanup path.
 
-**Không đặt `global.release(n)` vô điều kiện trong cả `channelInactive` và completion callback**, vì có thể trừ cùng reservation hai lần. Hãy chỉ định một owner duy nhất hoặc dùng state machine idempotent có kiểm thử race.
+**Never call `global.release(n)` unconditionally in both `channelInactive` and the completion callback**, as doing so decrements the same reservation twice. Designate a single owner or use an idempotent state machine tested for races.
 
-### 14.2. Close-after-flush cho lỗi giao thức
+### 14.2. Close-After-Flush for Protocol Errors
 
-Với một response lỗi cuối, có thể:
+For a final error response, you can write:
 
 ```java
 ctx.writeAndFlush(errorFrame)
     .addListener(ChannelFutureListener.CLOSE);
 ```
 
-Ví dụ main chọn đóng ngay nếu outbound đã unwritable, thay vì cố đưa thêm error frame vào queue. Nếu framing hoặc TLS đã hỏng, cũng cần cân nhắc không gửi application response để tránh làm tình hình tệ hơn.
+The main example chooses to close immediately if outbound is already unwritable rather than stuffing an error frame into a congested queue. If framing or TLS is broken, also consider skipping application responses to avoid worsening the state.
 
-### 14.3. Shutdown server
+### 14.3. Server Shutdown
 
-Shutdown có thứ tự tốt là dừng nhận connection mới, đánh dấu draining, từ chối admission mới, chờ accepted work trong deadline, đóng Channel còn lại và tắt EventLoop/workers. Nếu buộc phải stop đột ngột, phải có cleanup path cho tasks chưa chạy và resources đang được giữ. Bản demo shutdown pool với `shutdown()` để các task đã accept có cơ hội chạy, thay vì `shutdownNow()` xóa queue khi chưa có owner trả quota.
+Well-ordered shutdown stops accepting new connections, marks draining, rejects new admissions, awaits accepted work within a deadline, closes remaining Channels, and stops EventLoops/workers. If forced to stop abruptly, ensure cleanup paths exist for unstarted tasks and held resources. The demo shuts down the pool with `shutdown()` so accepted tasks get a chance to finish, rather than `shutdownNow()` wiping queues without a quota-returning owner.
 
-## 15. Đo lường và kiểm tra invariant
+## 15. Measurement and Invariant Verification
 
-Cần metrics của **ứng dụng**, không chỉ metrics JVM:
+You need **application** metrics, not only JVM metrics:
 
-| Metric | Tác dụng |
+| Metric | Purpose |
 | --- | --- |
-| Active Channels | Phát hiện connection growth/leak |
-| Inflight jobs per Channel (histogram) | Kiểm tra fairness và job cap |
-| Inflight bytes per Channel | Đo payload snapshots còn được giữ |
-| Global active jobs/bytes | Kiểm tra tổng admission budget |
-| Executor active threads / queue depth | Xác định worker bottleneck |
-| Executor rejected count | Đo quá tải và policy |
-| Pending outbound bytes | Phát hiện peer đọc chậm |
-| Channel writability / pause duration | Đo thời gian bị backpressure |
-| Frame too large / malformed count | Phân biệt traffic lỗi và abuse |
-| Request queue wait / execution latency | Xác định tail latency và deadline |
-| Late completions after close | Phát hiện timeout và cleanup logic |
-| Direct/heap allocator memory | Đánh giá memory pressure thật |
-| JVM RSS / native memory / GC | Quan sát footprint toàn tiến trình |
+| Active Channels | Detect connection growth/leaks |
+| In-flight jobs per Channel (histogram) | Verify fairness and job caps |
+| In-flight bytes per Channel | Measure retained payload snapshots |
+| Global active jobs/bytes | Verify total admission budgets |
+| Executor active threads / queue depth | Identify worker bottlenecks |
+| Executor rejected count | Measure overload and policy triggers |
+| Pending outbound bytes | Detect slow-reading peers |
+| Channel writability / pause duration | Measure time spent under backpressure |
+| Frame too large / malformed count | Distinguish faulty traffic and abuse |
+| Request queue wait / execution latency | Identify tail latency and deadlines |
+| Late completions after close | Spot timeout and cleanup logic behavior |
+| Direct/heap allocator memory | Assess real memory pressure |
+| JVM RSS / native memory / GC | Observe whole-process footprint |
 
-Các invariant quan trọng:
+Key invariants:
 
 ```text
 0 <= inflightJobs <= MAX_JOBS_PER_CHANNEL
 0 <= inflightBytes <= MAX_JOB_BYTES_PER_CHANNEL
 0 <= globalJobs <= MAX_GLOBAL_JOBS
 0 <= globalBytes <= MAX_GLOBAL_BYTES
-0 <= pendingOutBytes <= MAX_PENDING_OUT (của handler demo)
+0 <= pendingOutBytes <= MAX_PENDING_OUT (for demo handler)
 
-Sau khi không còn Channel/task và đã drain:
+After all Channels/tasks drain:
   globalJobs == 0
   globalBytes == 0
 ```
 
-Những invariant này áp dụng cho counters mà code chủ động quản lý. Không khẳng định `globalBytes == 0` nghĩa là direct memory hoặc RSS bằng 0.
+These invariants apply to counters managed by your code. Do not claim `globalBytes == 0` means direct memory or RSS is zero.
 
-### 15.1. Tránh telemetry có cardinality cao
+### 15.1. Avoid High-Cardinality Telemetry
 
-Không dùng mỗi Channel ID, request ID hoặc user ID làm label time-series metrics. Nên lưu aggregates/histogram theo service/operation/tenant class. Khi debug sự cố cụ thể, dùng structured log với correlation ID đã được kiểm soát và không ghi raw payload nhạy cảm.
+Do not use individual Channel IDs, request IDs, or user IDs as time-series metric labels. Store aggregates/histograms by service/operation/tenant class instead. When debugging specific incidents, use structured logs with controlled correlation IDs and never log raw sensitive payloads.
 
-## 16. Kiểm thử bằng EmbeddedChannel
+## 16. Testing with EmbeddedChannel
 
-`EmbeddedChannel` phù hợp kiểm thử handler admission, rejection và ownership mà không mở socket thật. Nó không tái hiện chính xác kernel receive buffer, TCP congestion, TLS latency hoặc direct memory fragmentation trên host.
+`EmbeddedChannel` is well-suited for testing handler admission, rejection, and ownership without opening real sockets. It does not reproduce exact kernel receive buffers, TCP congestion, TLS latency, or host direct memory fragmentation.
 
-### 16.1. Test executor từ chối công việc
+### 16.1. Testing Executor Task Rejection
 
-Một cách tạo nhánh reject **deterministic** là dùng `ThreadPoolExecutor` đã shutdown: `execute` sẽ ném `RejectedExecutionException`. Test dưới đây dùng các nested class từ `BudgetedTcpServer`; đặt cùng package hoặc chỉnh visibility cho test.
+A **deterministic** way to exercise the reject branch is passing an already shut-down `ThreadPoolExecutor`: `execute` throws `RejectedExecutionException`. The test below uses nested classes from `BudgetedTcpServer`; place it in the same package or adjust visibility for testing.
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -1124,7 +1124,7 @@ public final class BudgetedTcpEmbeddedTest {
         ThreadPoolExecutor rejectedPool = new ThreadPoolExecutor(
             1, 1, 0L, TimeUnit.MILLISECONDS,
             new ArrayBlockingQueue<Runnable>(1));
-        rejectedPool.shutdown(); // Bất kỳ submit mới đều bị reject.
+        rejectedPool.shutdown(); // Any new submission is rejected.
 
         BudgetedTcpServer.GlobalReservations global =
             new BudgetedTcpServer.GlobalReservations(
@@ -1180,152 +1180,152 @@ public final class BudgetedTcpEmbeddedTest {
 }
 ```
 
-**Vì sao test này quan trọng?** Đường code reserve quota rồi tạo snapshot nhưng pool reject. Nếu quên rollback, dù request chưa được xử lý, counters sẽ tăng vĩnh viễn làm Channel hoặc server báo quá tải giả. Test cũng giải phóng outbound `ByteBuf` sau khi lấy bằng `readOutbound()`.
+**Why does this test matter?** The code path reserves quota and allocates a snapshot before the pool rejects. If rollback is forgotten, even though the request never ran, counters stay permanently elevated until the Channel or server reports false overload. The test also releases the outbound `ByteBuf` retrieved via `readOutbound()`.
 
-### 16.2. Test per-Channel limit
+### 16.2. Testing Per-Channel Limits
 
-Để test khi đã có 4 job inflight, cần một business executor được kiểm soát để giữ task chưa hoàn tất. Với implementation production, nên inject một `Executor` hoặc scheduler fake có thể chạy task thủ công. Không dựa vào `Thread.sleep` ngẫu nhiên vì test dễ flaky.
+To test when 4 jobs are already in flight, use a controlled business executor that holds tasks unfinished. In production implementations, inject a fake `Executor` or scheduler that can be manually stepped. Never rely on arbitrary `Thread.sleep` calls that make tests flaky.
 
-Test cần chứng minh:
+Tests should prove:
 
-1. Khi 4 job đang giữ slot, request thứ năm không được submit.
-2. Inflight bytes không vượt `16 KiB`.
-3. Global budget không tăng do request bị từ chối.
-4. Sau một completion, slot được trả và Channel có thể nhận request mới.
-5. Nếu Channel đóng trước completion, task vẫn trả quota và không write response.
+1. With 4 jobs holding slots, the fifth request is not submitted.
+2. In-flight bytes never exceed `16 KiB`.
+3. Global budget does not increase for rejected requests.
+4. Once a completion runs, the slot returns and the Channel accepts new requests.
+5. If the Channel closes before completion, the task still returns quota and does not write a response.
 
-### 16.3. Test tổng byte
+### 16.3. Testing Byte Totals
 
-Cấp global budget nhỏ và tạo nhiều `EmbeddedChannel` dùng chung `GlobalReservations`. Tạo các frame mỗi frame gần max rồi giữ task đang chờ, xác nhận một Channel mới không được vượt tổng budget dù bản thân nó còn local quota.
+Give a small global budget and create multiple `EmbeddedChannel`s sharing `GlobalReservations`. Submit near-max frames and keep tasks pending, verifying a new Channel cannot exceed the global budget even while still having local quota left.
 
-Thử cả hai đường:
+Exercise both paths:
 
-- Không đủ global bytes.
-- Đủ global bytes nhưng hết global job slots.
+- Insufficient global bytes.
+- Sufficient global bytes, exhausted global job slots.
 
-Hai trường hợp phải từ chối và không tạo reservation âm hoặc vượt giới hạn.
+Both must reject without producing negative reservations or overshooting limits.
 
-### 16.4. Test inbound framing và ByteBuf lifecycle
+### 16.4. Testing Inbound Framing and ByteBuf Lifecycle
 
-Một bộ test nên kiểm tra:
+A test suite should verify:
 
-| Test | Điều cần assert |
+| Test | Assertion |
 | --- | --- |
-| Header length chưa đủ | Decoder không phát frame sớm |
-| Body chưa đủ | Decoder giữ cumulation trong giới hạn |
-| Frame vượt max | `TooLongFrameException` và close policy |
-| Frame hợp lệ | Business handler nhận đúng payload |
-| Inbound auto-release | Không giữ `ByteBuf` sau callback |
-| Business snapshot | Worker không đọc buffer đã release |
-| Executor reject | Cả local/global reservation được rollback |
-| Worker completion | Quota trả đúng một lần |
-| Close trước completion | Late result bị bỏ, global quota trở về 0 |
-| Outbound full/unwritable | Không queue response vô hạn |
-| autoRead paused | Không nhận đợt read mới cho đến khi resume |
-| Nhiều Channel | Quota riêng độc lập, global quota dùng chung |
-| Scheduler shutdown | Completion không làm leak global reservation |
-| Double completion/cancel | Không trả quota hai lần |
+| Incomplete header length | Decoder does not emit a frame prematurely |
+| Incomplete body | Decoder holds cumulation within limits |
+| Frame exceeds max | `TooLongFrameException` and close policy |
+| Valid frame | Business handler receives exact payload |
+| Inbound auto-release | `ByteBuf` not retained past callback |
+| Business snapshot | Worker never reads a released buffer |
+| Executor rejection | Both local/global reservations roll back |
+| Worker completion | Quota returned exactly once |
+| Close before completion | Late result dropped, global quota returns to 0 |
+| Outbound full/unwritable | Responses not queued infinitely |
+| `autoRead` paused | No new read cycles until resumed |
+| Multiple Channels | Local quotas independent, global quota shared |
+| Scheduler shutdown | Completion does not leak global reservations |
+| Double completion/cancel | Quota never returned twice |
 
-Đối với `EmbeddedChannel`, sau mỗi case nên gọi `finishAndReleaseAll()`, và release riêng mọi outbound/inbound `ByteBuf` đã được test lấy ra. Không dùng một pass leak detector làm bằng chứng duy nhất rằng tất cả ownership paths đều đúng.
+With `EmbeddedChannel`, call `finishAndReleaseAll()` after every case, and explicitly release any outbound/inbound `ByteBuf` pulled out by the test. Never rely on a passing leak detector run alone as proof that all ownership paths are correct.
 
-### 16.5. Integration test và tải thật
+### 16.5. Integration Tests and Real Load
 
-Sau unit test, chạy integration test trên loopback với nhiều client:
+After unit tests, run loopback integration tests with multiple clients:
 
-- Một client gửi frame lớn đúng giới hạn; một client gửi oversized header.
-- Một client gửi thật chậm và không hoàn thành frame.
-- Nhiều client pipelining request liên tục.
-- Một số client không đọc responses.
-- Ngắt kết nối khi task đang chạy.
-- Simulate dependency latency tăng đột biến.
-- Shutdown trong lúc queue có request.
-- Bật TLS và lặp lại để đo TLS-specific memory.
+- One client sends max-sized valid frames; another sends oversized headers.
+- One client sends very slowly without completing a frame.
+- Multiple clients pipeline requests continuously.
+- Several clients stop reading responses.
+- Clients disconnect while tasks are running.
+- Simulate sudden dependency latency spikes.
+- Trigger shutdown while tasks are queued.
+- Enable TLS and repeat to measure TLS-specific memory.
 
-Đo p95/p99 latency, worker queue age, RSS/direct memory, rejections, active Channel và thời gian pause. Thử nghiệm nên có giới hạn tài nguyên thực tế, không dùng host production để tạo memory exhaustion.
+Measure p95/p99 latency, worker queue age, RSS/direct memory, rejections, active Channels, and pause durations. Tests should impose realistic resource caps; never trigger memory exhaustion on a production host.
 
-## 17. Những lỗi thường gặp
+## 17. Common Pitfalls
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ giới hạn frame size | Nhiều frame/task vẫn tích tụ | Thêm inflight bytes/jobs theo Channel và global |
-| Chỉ giới hạn số task | Một vài task giữ payload cực lớn | Kết hợp per-job và aggregate byte quota |
-| Chỉ giới hạn byte | Rất nhiều request nhỏ/rỗng chiếm queue | Thêm job count |
-| Executor dùng queue vô hạn | OOM và latency khó đoán | Dùng bounded queue + reject policy |
-| `CallerRunsPolicy` chạy blocking task trên EventLoop | Toàn bộ Channel trên EventLoop chậm | Dùng AbortPolicy/rejection control |
-| Copy payload trước khi reserve | Memory spike trước admission | Reserve trước allocation |
-| Retain ByteBuf rồi quên release khi cancel | Direct memory retention/leak | Owner rõ và cleanup mọi trạng thái |
-| Release ByteBuf tại channelInactive khi worker còn dùng | Use-after-release | Chờ consumer hoàn tất hoặc snapshot |
-| Counter global không atomic | Hai Channel cùng vượt quota | Dùng CAS/reservation đồng bộ |
-| Dùng `LongAdder.sum()` như reservation hard-limit | Race vượt giới hạn | CAS/atomic permit acquisition |
-| Trừ quota ở cả close và completion | Counters âm, admit sai | Một completion owner hoặc state machine idempotent |
-| Không rollback khi pool reject | Capacity bị giữ dù không có task | Rollback local + global |
-| Gọi `sync()` trong handler để chờ worker | Block EventLoop | Callback/Future bất đồng bộ |
-| Chỉ kiểm tra `isWritable()` | Inbound/task memory vẫn tăng | Giới hạn từng tầng |
-| Xem watermark là hard cap | Vẫn có thể write quá nhiều | Pending response budget và producer control |
-| Pause autoRead ở nhiều handler độc lập | Resume sai lúc, leak pressure | Flow-control owner duy nhất |
-| Không giới hạn connection count | Nhiều Channel rỗng vẫn tốn memory/FD | Server-level admission |
-| Chỉ dùng idle timeout | Slow sender giữ frame bằng dữ liệu nhỏ giọt | Deadline tổng/rate floor |
-| Chỉ test success | Không thấy leak khi reject/cancel/shutdown | Test fault paths và invariants |
-| Đọc pool metric như direct memory “đang dùng” tuyệt đối | Chẩn đoán fragmentation sai | Kết hợp allocator, application và OS metrics |
+| Bounding only frame size | Many frames/tasks still accumulate | Add per-Channel and global in-flight byte/job caps |
+| Bounding only task count | A few tasks hold huge payloads | Combine per-job count and aggregate byte quotas |
+| Bounding only bytes | Floods of tiny/empty requests fill queues | Add job count limits |
+| Executor with unbounded queue | OOM and unpredictable latency | Bounded queue + rejection policy |
+| `CallerRunsPolicy` running blocking work on EventLoop | All Channels on that EventLoop stall | Use AbortPolicy/rejection control |
+| Copying payload before reserving | Memory spike prior to admission | Reserve before allocation |
+| Retaining `ByteBuf` and forgetting release on cancel | Direct memory retention/leak | Explicit owner and cleanup on all states |
+| Releasing `ByteBuf` in `channelInactive` while worker uses it | Use-after-release | Wait for consumer completion or use snapshots |
+| Non-atomic global counter | Two Channels overshoot quota together | Synchronized CAS/reservations |
+| Using `LongAdder.sum()` as a hard-limit reservation | Race overshooting the limit | CAS/atomic permit acquisition |
+| Subtracting quota in both close and completion | Negative counters, invalid admissions | Single completion owner or idempotent state machine |
+| Skipping rollback on pool rejection | Capacity leaked with no running task | Roll back local + global reservations |
+| Calling `sync()` in handler to wait for worker | Blocks EventLoop | Asynchronous callbacks/Futures |
+| Checking only `isWritable()` | Inbound/task memory still grows | Bound each layer |
+| Treating watermarks as a hard cap | Still possible to over-write | Pending response budget and producer control |
+| Toggling `autoRead` independently in multiple handlers | Premature resume, leaking pressure | Single flow-control owner |
+| Not capping connection counts | Many idle Channels consume memory/FDs | Server-level admission control |
+| Relying only on idle timeouts | Slow senders keep frames alive with trickle bytes | Overall frame deadlines / minimum rate floor |
+| Testing only success paths | Hidden leaks on reject/cancel/shutdown | Test fault paths and invariants |
+| Reading pool metrics as absolute "in-use" direct memory | Misdiagnosing fragmentation | Combine allocator, application, and OS metrics |
 
-## 18. Bài tập thực hành
+## 18. Practical Exercises
 
-**Bài 1 — Thiết kế ngân sách.** Với 20.000 Channel, mỗi Channel có 8 KiB decoder cumulation, 32 KiB inflight business snapshots và 64 KiB pending outbound, tính worst-case memory logic. Thêm headroom cho TLS, allocator, JVM và kernel.
+**Exercise 1 — Budget design.** With 20,000 Channels, each allowing 8 KiB decoder cumulation, 32 KiB in-flight business snapshots, and 64 KiB pending outbound, calculate worst-case logical memory. Add headroom for TLS, allocator, JVM, and kernel.
 
-**Bài 2 — Job limit.** Viết per-Channel counter tối đa 4 request chưa hoàn tất. Khi job thứ năm đến, trả BUSY hoặc pause theo policy. Đảm bảo job count không âm.
+**Exercise 2 — Job limit.** Write a per-Channel counter capped at 4 incomplete requests. When the fifth arrives, return BUSY or pause per policy. Ensure job count never goes negative.
 
-**Bài 3 — Byte limit.** Giữ tối đa 16 KiB snapshot trên mỗi Channel. Gửi lần lượt bốn frame 4 KiB và một frame 1 KiB trong khi các task chưa hoàn tất. Kiểm tra frame nào được nhận, frame nào bị từ chối.
+**Exercise 3 — Byte limit.** Cap snapshots at 16 KiB per Channel. Send four 4 KiB frames followed by one 1 KiB frame while tasks remain unfinished. Verify which frames are accepted and which are rejected.
 
-**Bài 4 — Global quota.** Dùng `AtomicLong` với CAS để reserve/release tổng snapshot bytes. Tạo nhiều EventLoop/Channel giả lập và kiểm tra tổng không vượt cap.
+**Exercise 4 — Global quota.** Use an `AtomicLong` with CAS to reserve/release total snapshot bytes. Simulate multiple EventLoops/Channels and verify the total never exceeds the cap.
 
-**Bài 5 — Executor rejection.** Thay pool bằng executor có queue 1 và worker cố ý giữ lâu. Xác nhận `RejectedExecutionException` không làm giữ slot hoặc byte reservation.
+**Exercise 5 — Executor rejection.** Swap the pool for an executor with queue size 1 and a deliberately slow worker. Verify `RejectedExecutionException` leaves no leaked slots or byte reservations.
 
-**Bài 6 — Copy so với retain.** Thay snapshot `byte[]` bằng `retainedDuplicate()`. Lập bảng ownership cho success, reject, Channel close, timeout và shutdown. Khi nào việc zero-copy khiến direct memory giữ lâu hơn?
+**Exercise 6 — Copy vs. retain.** Replace `byte[]` snapshots with `retainedDuplicate()`. Build an ownership matrix for success, rejection, Channel close, timeout, and shutdown. When does zero-copy retain direct memory longer?
 
-**Bài 7 — Outbound backpressure.** Tạo client không đọc response. Ghi lại `isWritable()`, pendingOutboundBytes, thời gian write Future và việc autoRead pause/resume.
+**Exercise 7 — Outbound backpressure.** Create a client that stops reading responses. Log `isWritable()`, `pendingOutboundBytes`, write Future durations, and `autoRead` pause/resume transitions.
 
-**Bài 8 — Inbound backpressure.** Cho một handler pause do job quota và một handler pause do outbound pressure. Thiết kế coordinator để chỉ resume khi **cả hai** điều kiện đã được giải quyết.
+**Exercise 8 — Inbound backpressure.** Have one handler pause for job quota and another pause for outbound pressure. Design a coordinator that resumes only when **both** conditions clear.
 
-**Bài 9 — Slow sender.** Client gửi 4-byte header khai báo 4096 byte, sau đó mỗi giây gửi thêm một byte. Bổ sung frame deadline để kết nối không giữ cumulation mãi.
+**Exercise 9 — Slow sender.** Client sends a 4-byte header declaring 4096 bytes, then trickles one byte per second. Add a frame deadline so connections cannot pin cumulation forever.
 
-**Bài 10 — Channel close giữa chừng.** Đóng Channel ngay sau khi executor nhận task. Xác nhận không có late response và global reservation trả về 0 sau task hoàn tất.
+**Exercise 10 — Mid-flight Channel close.** Close the Channel immediately after the executor accepts a task. Verify no late response is sent and global reservation returns to 0 after the task finishes.
 
-**Bài 11 — Fairness nhiều tenant.** Một tenant có 1.000 Channel, tenant khác có 10. Thiết kế quota per-tenant ngoài quota per-Channel để tránh độc quyền global worker pool.
+**Exercise 11 — Multi-tenant fairness.** One tenant opens 1,000 Channels while another opens 10. Design per-tenant quotas alongside per-Channel quotas to prevent monopolizing the global worker pool.
 
-**Bài 12 — Shutdown.** Thử gọi shutdown khi worker pool còn 64 queued tasks. Trình bày vì sao `shutdownNow()` làm mất Runnable chưa chạy có thể khiến các reservation không được trả nếu ứng dụng không có cancellation owner.
+**Exercise 12 — Shutdown.** Trigger shutdown while 64 tasks sit in the worker queue. Explain why `shutdownNow()` discarding unstarted Runnables can leak reservations unless the application has a cancellation owner.
 
-**Bài 13 — Fault injection.** Làm cho worker ném exception; làm EventLoop reject completion khi shutdown; kiểm tra counters không âm và bytes không bị leak.
+**Exercise 13 — Fault injection.** Make a worker throw an exception; make the EventLoop reject completion during shutdown; verify counters never go negative and bytes never leak.
 
-**Bài 14 — Metrics.** Xây dashboard đơn giản gồm active channels, in-flight jobs/bytes, queue depth, rejections, channel pause time, direct memory, RSS và p99 latency. Nêu tín hiệu nào giúp phân biệt leak với overload.
+**Exercise 14 — Metrics.** Build a simple dashboard tracking active channels, in-flight jobs/bytes, queue depth, rejections, channel pause time, direct memory, RSS, and p99 latency. Explain which signals distinguish a leak from overload.
 
-**Bài 15 — Production budget.** Chọn giới hạn theo throughput thực tế của hệ thống học tập, giải thích cách đo max connections, frame sizes, tail latency và memory headroom thay vì dùng số cấu hình từ một blog.
+**Exercise 15 — Production budget.** Pick limits matching a realistic learning-system throughput, explaining how to measure max connections, frame sizes, tail latency, and memory headroom instead of copying numbers from a blog post.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao một frame cap không giới hạn được tổng memory của TCP server?
-2. Vì sao phải giới hạn cả số task lẫn tổng byte task đang giữ?
-3. Nên reserve quota trước hay sau khi copy payload?
-4. Trong Netty, sự khác nhau giữa inbound buffer ownership và snapshot `byte[]` là gì?
-5. `SimpleChannelInboundHandler<ByteBuf>` auto-release vào thời điểm nào?
-6. Nếu executor reject, những counter nào cần rollback?
-7. Vì sao `CallerRunsPolicy` nguy hiểm trên EventLoop khi task có thể blocking?
-8. `isWritable()` phản ánh tài nguyên nào, và không phản ánh tài nguyên nào?
-9. `WriteBufferWaterMark` có ngăn gọi thêm `writeAndFlush()` không?
-10. Đặt `autoRead=false` có làm biến mất inbound frame đã trong decoder không?
-11. Vì sao per-Channel counters có thể chỉ cần EventLoop serialization, còn global counters cần synchronization?
-12. Nếu Channel đóng trong lúc task chạy, có nên release buffer mà task đang dùng ngay không?
-13. Vì sao `LongAdder` không phù hợp làm bộ cấp quota hard-limit?
-14. Một queue hữu hạn nhưng task latency tăng cao có thể gây hệ quả gì?
-15. Deadline khác read-idle timeout ở điểm nào?
-16. Vì sao quota global không thay thế quota per-tenant?
-17. Khi worker hoàn tất nhưng EventLoop đã shutdown, cần xử lý reservation như thế nào?
-18. Những hạn chế nào của `EmbeddedChannel` khi kiểm thử backpressure TCP thật?
-19. Tại sao `PooledByteBufAllocator` vẫn có thể giữ memory sau `release()`?
-20. Khi shutdown có queued work, vì sao không thể chỉ gọi `shutdownNow()` rồi xem như mọi resource đã được cleanup?
+1. Why does a single-frame cap fail to bound total TCP server memory?
+2. Why must both task count and aggregate bytes held by tasks be bounded?
+3. Should quota be reserved before or after copying the payload?
+4. In Netty, what is the difference between inbound buffer ownership and a `byte[]` snapshot?
+5. When does `SimpleChannelInboundHandler<ByteBuf>` perform auto-release?
+6. If the executor rejects, which counters must roll back?
+7. Why is `CallerRunsPolicy` dangerous on an EventLoop when tasks may block?
+8. Which resources does `isWritable()` reflect, and which does it not reflect?
+9. Does `WriteBufferWaterMark` block subsequent `writeAndFlush()` calls?
+10. Does setting `autoRead=false` discard inbound frames already inside the decoder?
+11. Why can per-Channel counters rely on EventLoop serialization, whereas global counters need synchronization?
+12. If a Channel closes while a task is running, should the buffer used by that task be released immediately?
+13. Why is `LongAdder` unsuitable as a hard-limit quota allocator?
+14. What happens if a queue is bounded yet task latency spikes?
+15. How does a deadline differ from a read-idle timeout?
+16. Why do global quotas not replace per-tenant quotas?
+17. When a worker completes after the EventLoop has shut down, how must reservations be handled?
+18. What are the limitations of `EmbeddedChannel` when testing real TCP backpressure?
+19. Why can `PooledByteBufAllocator` still hold memory after `release()`?
+20. When shutting down with queued work, why can you not just call `shutdownNow()` and assume all resources are cleaned up?
 
-**Kết luận:** Một TCP server Netty đáng tin cậy phải quản lý **bộ nhớ và công việc theo vòng đời kết nối**, không chỉ dựa vào việc release ByteBuf đúng. Giới hạn từng frame, số job, snapshot bytes, outbound pending bytes và thời gian xử lý cần được phối hợp với quota toàn server, executor có hàng đợi hữu hạn, backpressure và cleanup có ownership rõ. Server nên làm admission nhẹ trên EventLoop, chuyển công việc chậm ra worker, gửi kết quả bằng callback bất đồng bộ và kiểm tra đóng kết nối trước khi trả lời. Đo đủ application counters, allocator metrics và RSS để biết hệ thống đang quá tải, giữ bộ nhớ hợp lệ hay thực sự rò rỉ.
+**Conclusion:** A reliable Netty TCP server must manage **memory and work along the connection lifecycle**, not rely solely on calling `ByteBuf.release()` correctly. Per-frame caps, job counts, snapshot bytes, outbound pending bytes, and processing deadlines must work together with server-wide quotas, bounded executor queues, backpressure, and explicit-ownership cleanup. Servers should keep admission lightweight on the EventLoop, offload slow work to workers, dispatch results via asynchronous callbacks, and check connection liveness before replying. Measure application counters, allocator metrics, and RSS to tell overload, legitimate retention, and actual leaks apart.
 
-## Tài liệu tham khảo
+## References
 
 - [Netty 4.x — User Guide](https://netty.io/wiki/user-guide-for-4.x.html)
 - [Netty 4.1 API — ServerBootstrap](https://netty.io/4.1/api/io/netty/bootstrap/ServerBootstrap.html)

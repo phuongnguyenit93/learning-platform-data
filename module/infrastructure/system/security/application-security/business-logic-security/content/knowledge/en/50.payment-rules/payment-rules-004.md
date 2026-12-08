@@ -1,38 +1,38 @@
-# Chuyển trạng thái thanh toán (Payment state transitions)
+# Payment state transitions
 
-Một giao dịch thanh toán không trở thành hợp lệ chỉ vì request có chữ ký đúng hoặc API trả về thành công. Hệ thống còn phải bảo đảm rằng **đúng đối tượng, đúng số tiền và đúng điều kiện nghiệp vụ** được chuyển sang trạng thái tiếp theo. Nếu các bước này bị bỏ qua, một đơn có thể được giao khi chưa thu tiền, bị thu hai lần hoặc được hoàn nhiều hơn số đã thu.
+A payment transaction does not become valid merely because the request has a valid signature or an API returned success. The system must also ensure that **the right object, the right amount, and the right business conditions** transition to the next state. If these steps are skipped, an order can be shipped without collecting funds, charged twice, or refunded more than was collected.
 
-Trong chương **Payment Rules**, bài học này tập trung vào state machine của thanh toán và các bất biến bảo vệ nó. Nội dung liên kết quyền theo đối tượng, transaction, idempotency và kiểm thử các tình huống lạm dụng logic. Các trạng thái và mã giả dưới đây là mô hình nghiệp vụ minh họa; khi tích hợp thực tế phải ánh xạ rõ với hợp đồng của phương thức và nhà cung cấp đang dùng.
+In the **Payment Rules** chapter, this lesson focuses on the payment state machine and the invariants protecting it. The content connects object-level authorization, transactions, idempotency, and testing for business logic abuse. The states and pseudocode below are an illustrative business model; in real integrations, they must be explicitly mapped to the contract of the payment method and provider in use.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt ý định thanh toán, lần thử, authorization, capture và refund.
-- Xác định tiền điều kiện, bằng chứng và tác động của mỗi chuyển trạng thái.
-- Xử lý trạng thái chưa biết kết quả mà không tự tạo thu hoặc hoàn trùng.
-- Đồng bộ API response, webhook và đối soát theo cùng bất biến.
-- Thiết kế việc giao hàng dựa trên kết quả thanh toán đã được xác nhận.
+- Distinguish payment intent, attempt, authorization, capture, and refund.
+- Identify the preconditions, evidence, and effects of each state transition.
+- Handle unknown-outcome states without automatically creating duplicate collections or refunds.
+- Synchronize API responses, webhooks, and reconciliation under the same invariants.
+- Design fulfillment based on confirmed payment outcomes.
 
-## 1. Đừng gộp mọi thứ vào một cột status
+## 1. Do not cram everything into a single status column
 
-### 1.1. Các đối tượng có vòng đời khác nhau
+### 1.1. Objects have different lifecycles
 
-| Đối tượng | Vai trò | Điểm cần phân biệt |
+| Object | Role | Key distinctions |
 | --- | --- | --- |
-| Payment intent | Ý định thanh toán một nghĩa vụ tiền cụ thể | Gắn với đơn/hóa đơn, phiên bản giá, số tiền và tiền tệ |
-| Payment attempt | Một lần thử thực hiện ý định qua một phương thức | Một intent có thể có nhiều lần thử, nhưng không được thu vượt nghĩa vụ |
-| Authorization | Quyền hoặc hạn mức được chấp thuận để có thể thu sau | Được chấp thuận authorization chưa có nghĩa đã capture |
-| Capture | Thao tác thu một phần hoặc toàn bộ số tiền được phép | Có định danh và kết quả riêng |
-| Void | Hủy phần authorization chưa sử dụng theo khả năng của tích hợp | Không phải refund số tiền đã capture |
-| Refund | Hoàn một phần hoặc toàn bộ khoản đã thu đủ điều kiện | Không xóa lịch sử capture |
-| Dispute/reversal | Tranh chấp hoặc điều chỉnh do cơ chế thanh toán | Cần mô hình và căn cứ riêng, không giả làm một refund tùy ý |
+| Payment intent | Intent to pay a specific monetary obligation | Bound to order/invoice, pricing version, amount, and currency |
+| Payment attempt | One try at executing the intent via a method | One intent can have multiple attempts, but must not collect beyond the obligation |
+| Authorization | Approved permission or limit for potential later capture | Being authorized does not mean captured |
+| Capture | Operation collecting part or all of an allowed amount | Has its own identifier and outcome |
+| Void | Canceling the unused portion of an authorization per integration capability | Not a refund of captured funds |
+| Refund | Returning part or all of an eligible collected amount | Does not erase capture history |
+| Dispute/reversal | Dispute or adjustment imposed by payment scheme mechanisms | Requires its own model and basis; do not fake as an arbitrary refund |
 
-Một attempt loại `AUTHORIZE_ONLY` có thể thành công trong khi đơn vẫn chưa đủ điều kiện giao vì chưa thu tiền. Một attempt khác của cùng intent có thể thất bại mà không làm mất kết quả thu đã thành công trước đó.
+An `AUTHORIZE_ONLY` attempt can succeed while the order is still ineligible for shipping because funds have not been collected. Another attempt on the same intent can fail without erasing a previously succeeded collection.
 
-Authorization, capture và refund không phải các tên đồng nghĩa cho “thanh toán xong”. Các phương thức thu ngay có thể không cung cấp một authorization tách biệt cho ứng dụng; mô hình phải phản ánh đúng phương thức thực tế.
+Authorization, capture, and refund are not synonyms for "payment finished." Immediate-collection methods might not expose a separate authorization to the application; the model must accurately reflect the actual method.
 
-### 1.2. Một trạng thái tổng hợp không thay được các con số
+### 1.2. One summary status cannot replace numbers
 
-Một khoản có thể đồng thời:
+An obligation can simultaneously have:
 
 ```text
 captured_amount = 1.000.000
@@ -41,27 +41,27 @@ refund_pending_amount = 100.000
 dispute_status = OPEN
 ```
 
-Chỉ lưu `status = REFUNDED` sẽ làm mất khác biệt giữa hoàn toàn bộ, hoàn một phần và hoàn đang xử lý.
+Storing only `status = REFUNDED` loses the distinction between full refund, partial refund, and in-progress refund.
 
-Nên tách dữ kiện tiền, trạng thái từng operation và trạng thái hiển thị. Các trạng thái như `PARTIALLY_CAPTURED` hoặc `PARTIALLY_REFUNDED` thường được suy ra từ những số liệu và điều kiện đã xác nhận.
+Separate monetary facts, per-operation states, and display states. Statuses like `PARTIALLY_CAPTURED` or `PARTIALLY_REFUNDED` are typically derived from confirmed figures and conditions.
 
-### 1.3. Xác định nguồn bằng chứng đáng tin cậy
+### 1.3. Define trusted sources of evidence
 
-Không dùng các dữ liệu sau làm bằng chứng tiền đã thu:
+Do not use the following data as evidence that funds were collected:
 
-- Query parameter trên trang return, như `success=true`.
-- Giá trị `paymentStatus` hoặc `amountPaid` client gửi.
-- Việc người dùng đã qua màn hình xác thực.
-- Một HTTP `2xx` chỉ xác nhận tiếp nhận tác vụ.
-- Webhook có nội dung đúng định dạng nhưng chưa được xác minh và đối chiếu.
+- Query parameters on the return page, such as `success=true`.
+- `paymentStatus` or `amountPaid` values sent by the client.
+- The fact that the user passed an authentication screen.
+- An HTTP `2xx` that only acknowledges task acceptance.
+- A well-formed webhook that has not been verified and cross-checked.
 
-Bằng chứng cần đến từ kết quả đã xác thực của nguồn thanh toán có thẩm quyền, được gắn đúng operation, tài khoản merchant, môi trường, số tiền và tiền tệ. Giao diện chỉ hiển thị trạng thái do backend xác định.
+Evidence must come from a verified outcome of an authoritative payment source, bound to the exact operation, merchant account, environment, amount, and currency. The UI only displays states determined by the backend.
 
-## 2. Bất biến tiền và quyền chuyển trạng thái
+## 2. Monetary invariants and transition permissions
 
-### 2.1. Định danh và nội dung tài chính phải được cố định
+### 2.1. Financial identifiers and contents must be fixed
 
-Một operation tối thiểu cần biết:
+An operation must know at minimum:
 
 ```text
 tenant_id
@@ -77,76 +77,76 @@ idempotency_scope + idempotency_key
 request_fingerprint
 ```
 
-Số tiền và tiền tệ được server xác định từ nghĩa vụ tiền đã chốt. Nếu giỏ hàng hoặc giá thay đổi, cần một quy trình cập nhật intent có kiểm soát hoặc tạo phiên bản mới; không sửa âm thầm số tiền của operation đã gửi.
+Amount and currency are determined by the server from the finalized monetary obligation. If the cart or pricing changes, use a controlled intent update workflow or create a new version; never silently mutate the amount of an already-sent operation.
 
-Dùng số nguyên theo đơn vị nhỏ nhất của tiền tệ hoặc kiểu thập phân chính xác với quy tắc đã xác định. Không dùng số thực dấu phẩy động. Kiểm tra số dương, phạm vi giá trị và tràn số trước khi tính hoặc ghi dữ liệu.
+Use integers in the currency's smallest unit or an exact decimal type with defined rules. Do not use floating-point numbers. Check positivity, value range, and overflow before calculating or writing data.
 
-ID của provider phải được ánh xạ trong phạm vi đúng provider, merchant account và môi trường. Không để một kết quả test hoặc một giao dịch ở merchant khác làm đơn thật được đánh dấu đã trả.
+Provider IDs must be mapped within the right provider, merchant account, and environment scope. Never let a test outcome or a transaction in a different merchant mark a live order paid.
 
-### 2.2. Capture không vượt quyền thu còn hiệu lực
+### 2.2. Captures must not exceed active collection authority
 
-Với một authorization trong mô hình hỗ trợ capture từng phần, đặt:
+For an authorization in a model supporting partial captures, let:
 
 ```text
-A   = tổng hạn mức capture đã được chấp thuận cho authorization
-C_a = tổng capture thành công thuộc authorization đó
-K_a = tổng quyền capture đang được giữ bởi các operation chưa rõ kết quả cuối
+A   = total capture limit approved for the authorization
+C_a = total succeeded captures belonging to that authorization
+K_a = total capture authority currently held by operations without a final outcome
 
-Điều kiện khi claim capture mới số tiền x:
+Conditions when claiming a new capture of amount x:
     x > 0
     C_a + K_a + x <= A
-    authorization còn cho phép capture
+    authorization still permits capture
 ```
 
-Điều kiện cuối bao gồm hiệu lực thời gian, trạng thái void, giới hạn số lần capture và quy tắc của tích hợp. Công thức số học không biến một authorization đã hết hạn thành còn dùng được.
+The final condition includes time validity, void status, capture count limits, and integration rules. Arithmetic does not turn an expired authorization back into a usable one.
 
-Không phải nhà cung cấp nào cũng cho capture nhiều lần. Một capture cuối có thể làm phần authorization còn lại không tiếp tục sử dụng được. Hệ thống phải biết lúc nào phần quyền còn lại đã bị đóng, thay vì chỉ lấy `A - C_a` để quyết định.
+Not every provider allows multiple captures. A final capture may close the remaining portion of the authorization so it can no longer be used. The system must know when remaining authority has been closed, rather than deciding solely from `A - C_a`.
 
-Refund không tự khôi phục quyền capture cũ. Nếu đã capture 1.000.000 rồi refund 200.000, không mặc nhiên được capture thêm 200.000 trên authorization đã dùng hết.
+Refunds do not automatically restore old capture authority. If 1,000,000 was captured and 200,000 was refunded, you cannot automatically capture another 200,000 on the exhausted authorization.
 
-### 2.3. Refund không vượt phần tiền được phép hoàn
+### 2.3. Refunds must not exceed refundable funds
 
-Với một khoản capture trong mô hình cơ bản chưa xét tranh chấp:
+For a capture in a basic model without disputes yet:
 
 ```text
-C_t = số tiền capture đã thành công của khoản đó
-R_t = tổng refund đã thành công
-K_r = tổng tiền đã claim cho các refund chưa có kết quả cuối
+C_t = succeeded capture amount of that transaction
+R_t = total succeeded refunds
+K_r = total amounts claimed by refunds without a final outcome
 
-Điều kiện khi claim refund mới số tiền y:
+Conditions when claiming a new refund of amount y:
     y > 0
     R_t + K_r + y <= C_t
 ```
 
-Các giới hạn nghiệp vụ có thể chặt hơn, chẳng hạn chỉ được hoàn phần của dòng hàng đã hủy hoặc trả hợp lệ. Khi có tranh chấp, reversal, điều chỉnh hoặc hạn chế của phương thức, phải kết hợp các quy tắc liên quan thay vì chỉ dùng công thức cơ bản.
+Business limits can be stricter, such as only refunding the portion of canceled or validly returned line items. When disputes, reversals, adjustments, or method restrictions exist, incorporate the relevant rules rather than relying only on the basic formula.
 
-Khoản đang `PENDING` hoặc `UNKNOWN` vẫn giữ ngân sách hoàn. Timeout không phải lý do để giải phóng ngân sách rồi tạo một khoản khác có thể được hoàn thêm lần nữa.
+Refunds in `PENDING` or `UNKNOWN` still hold refund budget. A timeout is not a reason to release budget and create another refund that could result in an extra payout.
 
-### 2.4. Ngăn thu trùng ở cấp nghĩa vụ tiền
+### 2.4. Prevent duplicate collection at the monetary-obligation level
 
-Unique trên idempotency key chỉ chặn retry dùng lại cùng key. Nếu người dùng đổi key, đổi phương thức hoặc đổi provider trong khi lần thu cũ chưa rõ kết quả, hệ thống vẫn có nguy cơ thu hai lần.
+A unique constraint on the idempotency key only blocks retries using the same key. If a user changes keys, switches methods, or switches providers while the previous collection's outcome is unknown, the system still risks double collection.
 
-Cần quản lý quyền thu ở cấp payment intent hoặc hóa đơn, có kiểm tra số đã thu và các cam kết thu chưa được giải quyết. Không cho mỗi attempt tự xét số tiền còn thiếu từ một bản sao cũ.
+Collection authority must be managed at the payment intent or invoice level, checking amounts already collected and unresolved collection commitments. Do not let each attempt determine the remaining balance from a stale copy.
 
-Một thiết kế có thể chỉ cho một luồng thu chưa giải quyết tại một thời điểm. Nếu cho phép nhiều luồng, phải cấp phát ngân sách thu dùng chung và xử lý nguy cơ thành công muộn. Khi chuyển quyền từ attempt sang capture, không cộng trùng cùng một quyền thu ở hai cấp.
+One design allows only one unresolved collection flow at a time. If multiple flows are permitted, allocate a shared collection budget and handle late-success risks. When transitioning authority from an attempt to a capture, do not double-count the same collection authority at both levels.
 
-### 2.5. Quyền theo đối tượng luôn đi cùng state machine
+### 2.5. Object-level permissions always accompany the state machine
 
-Được đăng nhập không đồng nghĩa được capture hoặc refund mọi giao dịch.
+Being logged in does not mean permission to capture or refund every transaction.
 
-- Người mua có thể được tạo lần thử cho đơn thuộc quyền của mình.
-- Service được phép capture cần có phạm vi merchant, tenant và căn cứ phù hợp.
-- Nhân viên refund phải có quyền trên giao dịch và hạn mức tương ứng.
-- Ngoại lệ có thể cần phê duyệt; approval phải gắn đúng số tiền, tiền tệ và đối tượng.
-- Endpoint đọc trạng thái và replay kết quả vẫn phải kiểm tra quyền.
+- Buyers may create attempts for orders under their ownership/rights.
+- Services permitted to capture must have appropriate merchant, tenant, and basis scope.
+- Refund staff must hold permission on the transaction and within corresponding limits.
+- Exceptions may require approval; the approval must bind to the exact amount, currency, and object.
+- Status-read and result-replay endpoints must still enforce permissions.
 
-Không tin `tenantId`, `approved=true` hoặc `actorId` do client khai. Tham chiếu tới authorization, capture hoặc order khác phải được kiểm tra quan hệ đầy đủ.
+Do not trust `tenantId`, `approved=true`, or `actorId` supplied by the client. References to other authorizations, captures, or orders must undergo full relationship checks.
 
-## 3. Xây dựng state machine theo từng đối tượng
+## 3. Build per-object state machines
 
-### 3.1. Vòng đời của một operation bất đồng bộ
+### 3.1. Lifecycle of an asynchronous operation
 
-Capture, refund hoặc void có thể dùng khung trạng thái minh họa:
+Capture, refund, or void can use an illustrative state framework:
 
 ```text
 CREATED -> PROCESSING -> PENDING -> SUCCEEDED
@@ -158,72 +158,72 @@ CREATED -> PROCESSING -> PENDING -> SUCCEEDED
                 +-----------> SUCCEEDED / FAILED_FINAL
 ```
 
-| Trạng thái | Ý nghĩa | Có được tạo tác động tiền lần nữa không? |
+| State | Meaning | May a new monetary effect be created again? |
 | --- | --- | --- |
-| `CREATED` | Đã lưu operation và các claim cục bộ cần thiết | Worker thực thi đúng operation đó |
-| `PROCESSING` | Đang cố gắng gửi hoặc xử lý; chưa có kết luận cuối | Không tạo operation mới để thay thế tùy tiện |
-| `PENDING` | Có bằng chứng nguồn ngoài còn đang xử lý | Tiếp tục theo dõi cùng định danh |
-| `UNKNOWN` | Chưa xác định được request đã được áp dụng hay chưa | Retry/tra cứu theo cơ chế chống trùng, giữ claim |
-| `SUCCEEDED` | Có bằng chứng hiệu ứng yêu cầu đã thành công | Không áp dụng lại cùng hiệu ứng |
-| `FAILED_FINAL` | Có bằng chứng cuối rằng operation đó không tạo hiệu ứng thành công | Chỉ giải phóng claim theo quyết định đã xác minh |
+| `CREATED` | Operation and necessary local claims persisted | Worker executes that exact operation |
+| `PROCESSING` | Attempting to send or process; no final conclusion yet | Do not arbitrarily create a new replacement operation |
+| `PENDING` | External source confirmed processing is underway | Continue tracking the same identifier |
+| `UNKNOWN` | Unable to determine whether the request was applied | Retry/query per deduplication mechanism, keep claim |
+| `SUCCEEDED` | Evidence confirms requested effect succeeded | Do not re-apply the same effect |
+| `FAILED_FINAL` | Final evidence shows that operation produced no successful effect | Release claim only upon verified decision |
 
-`PROCESSING` không chứng minh request đã tới provider. Một tiến trình có thể chết sau khi gửi nhưng trước khi lưu response. Cần cơ chế phát hiện operation treo và xác minh kết quả, không dựa vào việc worker cũ còn chạy hay không.
+`PROCESSING` does not prove the request reached the provider. A process can crash after sending but before saving the response. Mechanisms to detect stuck operations and verify outcomes are needed, without relying on whether the old worker is still alive.
 
-Lỗi validation trước khi gửi, lỗi bị từ chối có kết quả cuối và lỗi timeout là các loại khác nhau. Đừng gom tất cả thành `FAILED`.
+Pre-send validation errors, definite declines with final outcomes, and timeouts are distinct categories. Do not lump them all into `FAILED`.
 
-### 3.2. Authorization cần quản lý hiệu lực và phần quyền còn lại
+### 3.2. Authorizations must manage validity and remaining authority
 
-Một authorization có thể đang còn hiệu lực, đã sử dụng một phần, đã đóng sau capture cuối, đã void hoặc đã hết hạn. Các trạng thái cụ thể phải phù hợp với nguồn thanh toán.
+An authorization may be active, partially used, closed after a final capture, voided, or expired. Concrete states must match the payment source.
 
-| Sự kiện hoặc quyết định | Thay đổi cần mô hình hóa |
+| Event or decision | Change to model |
 | --- | --- |
-| Authorization được chấp thuận | Ghi quyền thu, tiền tệ, nguồn và điều kiện hiệu lực |
-| Capture một phần thành công | Tăng số đã capture; cập nhật phần còn được phép theo chính sách |
-| Capture cuối hoặc quyền bị tiêu thụ hết | Đóng quyền capture tiếp theo |
-| Void thành công | Đóng phần quyền chưa sử dụng theo kết quả có thẩm quyền |
-| Hết hiệu lực | Không cấp capture mới dựa trên quyền đã hết |
-| Capture/void chưa rõ kết quả | Giữ trạng thái operation chờ; không suy ra một kết quả đối nghịch |
+| Authorization approved | Record collection authority, currency, source, and validity conditions |
+| Partial capture succeeded | Increase captured total; update remaining permitted portion per policy |
+| Final capture or authority exhausted | Close further capture authority |
+| Void succeeded | Close unused authority per authoritative outcome |
+| Expired | Do not issue new captures based on expired authority |
+| Capture/void outcome unknown | Hold pending operation state; do not infer an opposite outcome |
 
-Void authorization không xóa một capture đã thành công. Nếu đã thu tiền và cần trả lại, dùng quy trình refund hoặc điều chỉnh phù hợp, không chuyển capture thành “chưa từng thu”.
+Voiding an authorization does not erase a succeeded capture. If funds were collected and must be returned, use an appropriate refund or adjustment workflow instead of turning the capture into "never collected."
 
-### 3.3. Những trạng thái cuối thuộc đúng operation
+### 3.3. Final states belong to the specific operation
 
-Một attempt thất bại không được làm cả intent trở thành chưa thu tiền nếu attempt khác đã capture thành công.
+One failed attempt must not turn the entire intent into unpaid if another attempt already captured successfully.
 
-Một capture thành công được giữ như sự kiện tài chính đã xảy ra. Nếu có reversal hoặc điều chỉnh sau đó, ghi nhận bằng sự kiện/operation phù hợp và cập nhật trạng thái tổng hợp theo mô hình; không xóa capture cũ.
+A succeeded capture is preserved as a financial event that occurred. If a subsequent reversal or adjustment happens, record it via the corresponding event/operation and update summary state per model; do not delete the old capture.
 
-Nếu bằng chứng mới mâu thuẫn với một kết luận từng được coi là cuối, cần giữ bằng chứng, đối soát và xử lý ngoại lệ. Không bỏ qua một kết quả thu thật chỉ vì cột local đang là `FAILED_FINAL`; cũng không tự tin nhận mọi event đến sau là đúng hơn.
+If new evidence conflicts with a conclusion previously considered final, retain the evidence, reconcile, and handle the exception. Do not discard a real collection result just because a local column says `FAILED_FINAL`; nor blindly assume every later event is more accurate.
 
-### 3.4. Trạng thái hiển thị cần phản ánh đúng nghiệp vụ
+### 3.4. Display states must accurately reflect business reality
 
-Các nhãn “chờ xác thực”, “đang xử lý”, “đã giữ hạn mức”, “đã thu một phần”, “đã thu đủ” và “đã hoàn một phần” nên được suy ra từ mô hình trên.
+Labels such as "awaiting verification," "processing," "limit held," "partially collected," "paid in full," and "partially refunded" should be derived from the model above.
 
-Không đặt một thứ tự số nguyên kiểu `CREATED=1, PAID=2, FAILED=3` rồi lấy trạng thái có số lớn nhất. Trạng thái tiền không phải một thang tuyến tính, và kết quả của các operation khác nhau không được ghi đè lên nhau.
+Do not assign an integer ordering like `CREATED=1, PAID=2, FAILED=3` and simply take the largest number. Monetary state is not a linear scale, and outcomes of different operations must not overwrite each other.
 
-## 4. Đặc tả mỗi chuyển trạng thái như một quyết định nghiệp vụ
+## 4. Specify each state transition as a business decision
 
-Một đặc tả chuyển trạng thái nên có: đối tượng, trạng thái trước, chủ thể được phép, điều kiện tiền, bằng chứng, trạng thái sau và tác động cần commit.
+A state transition specification should include: target object, before-state, authorized principal, preconditions, evidence, after-state, and effects to commit.
 
-| Quyết định | Tiền điều kiện chính | Tác động hợp lệ |
+| Decision | Key preconditions | Valid effect |
 | --- | --- | --- |
-| Tạo capture | Đúng quyền, authorization còn dùng được, đủ ngân sách thu ở các cấp liên quan | Tạo operation và giữ quyền thu; chưa ghi là tiền đã thu |
-| Xác nhận capture thành công | Bằng chứng đúng nguồn, đúng operation, đúng tiền và tiền tệ | Ghi nhận hiệu ứng thu một lần; chuyển claim tương ứng thành số đã thu |
-| Xác nhận capture thất bại cuối | Có kết quả cuối, xác định không có hiệu ứng thu của operation đó | Đóng operation và giải phóng claim đúng một lần |
-| Tạo refund | Capture có thật, căn cứ hoàn hợp lệ, đủ ngân sách hoàn, đúng quyền | Tạo nghĩa vụ/operation hoàn và giữ ngân sách |
-| Xác nhận refund thành công | Đúng operation, capture nguồn và kết quả có thẩm quyền | Tăng số đã hoàn một lần, tiêu thụ claim |
-| Yêu cầu void | Đúng authorization và phần còn có thể hủy, đã phân xử capture cạnh tranh | Tạo operation void; chưa coi đã void chỉ vì gửi request |
-| Hủy đơn | Quyền và state machine của đơn cho phép | Ngăn ý định thu mới theo chính sách; giải quyết các operation đang chạy |
-| Authorization hết hiệu lực | Căn cứ hiệu lực phù hợp với tích hợp | Chặn capture mới; vẫn đối soát capture đang chờ kết quả |
+| Create capture | Valid permissions, authorization still usable, sufficient collection budget at all relevant levels | Create operation and reserve collection authority; do not record as collected funds yet |
+| Confirm capture success | Evidence from right source, right operation, right amount and currency | Record collection effect once; convert corresponding claim to collected total |
+| Confirm capture final failure | Final outcome confirming that operation produced no collection effect | Close operation and release claim exactly once |
+| Create refund | Real capture exists, valid refund basis, sufficient refund budget, valid permissions | Create refund obligation/operation and reserve budget |
+| Confirm refund success | Right operation, source capture, and authoritative outcome | Increase refunded total once, consume claim |
+| Request void | Right authorization and cancelable remainder, competing captures arbitrated | Create void operation; do not consider voided just by sending request |
+| Cancel order | Order permissions and state machine allow it | Block new collection intents per policy; resolve in-flight operations |
+| Authorization expired | Validity basis matching integration | Block new captures; still reconcile captures awaiting outcomes |
 
-Bảng này ngăn những đường tắt như `POST /payments/{id}/status` với body `{"status":"CAPTURED"}`. Client được gửi ý định hợp lệ, còn server kiểm tra và thực thi chuyển trạng thái.
+This table prevents shortcuts like `POST /payments/{id}/status` with body `{"status":"CAPTURED"}`. Clients may submit valid intents, while the server validates and executes state transitions.
 
-Một lệnh hủy đơn không có quyền tuyên bố rằng request capture đã gửi ra ngoài chưa từng xảy ra. Cần điều phối đóng luồng mới, xác minh luồng cũ và tạo bù trừ nếu phát sinh khoản thu không còn phục vụ đơn.
+An order cancellation command has no authority to declare that an already-sent external capture request never happened. Coordinate closing new flows, verifying old flows, and creating compensation if a collection occurs that no longer serves the order.
 
-## 5. Transaction tạo operation: giữ quyền trước, thu thật sau
+## 5. Operation creation transaction: reserve authority first, collect for real afterward
 
-### 5.1. Luồng capture minh họa
+### 5.1. Illustrative capture flow
 
-Đoạn dưới là **mã giả**, không phải một API Java có thể chạy trực tiếp:
+Below is **pseudocode**, not a directly runnable Java API:
 
 ```text
 requestCapture(context, command, idempotencyKey):
@@ -281,91 +281,91 @@ requestCapture(context, command, idempotencyKey):
     return response after successful commit
 ```
 
-Nội dung operation sau khi tạo phải đủ để retry mà không lấy lại giá hiện tại từ client. Nếu cần capture số khác, tạo quyết định mới theo quy tắc và ngân sách còn lại; không sửa request của operation đang `UNKNOWN`.
+Once created, the operation's contents must suffice for retries without re-fetching current prices from the client. If a different amount must be captured, make a new decision per rules and remaining budget; do not edit the request of an `UNKNOWN` operation.
 
-Khi nhiều đối tượng cần khóa, các đường capture, void và điều chỉnh phải theo thứ tự khóa thống nhất. Nếu dùng cập nhật có điều kiện hoặc optimistic locking, phải kiểm tra conflict và đánh giá lại, không tiếp tục trên trạng thái cũ.
+When multiple objects must be locked, capture, void, and adjustment paths must follow a uniform lock order. When using conditional updates or optimistic locking, check conflicts and re-evaluate rather than proceeding on stale state.
 
-### 5.2. Ràng buộc lưu trữ hỗ trợ logic
+### 5.2. Storage constraints supporting logic
 
-Các ràng buộc hữu ích gồm:
+Useful constraints include:
 
 ```text
 UNIQUE (tenant_id, caller_id, idempotency_key)
 UNIQUE (provider, environment, merchant_account, provider_operation_id)
-UNIQUE (operation_id, financial_effect_type) cho hiệu ứng cuối phù hợp
-FOREIGN KEY operation -> intent / authorization / capture nguồn
-CHECK amount > 0 và các số dư không âm theo mô hình
+UNIQUE (operation_id, financial_effect_type) for appropriate final effects
+FOREIGN KEY operation -> intent / authorization / source capture
+CHECK amount > 0 and non-negative balances per model
 ```
 
-Các dòng trên mô tả ý tưởng ràng buộc, không phải DDL hoàn chỉnh. Nếu provider có nhiều lớp ID hoặc operation tạo nhiều hiệu ứng thành phần, khóa duy nhất phải phản ánh đúng phạm vi của chúng.
+These lines illustrate constraint concepts, not complete DDL. If a provider has multiple ID layers or an operation produces multiple component effects, unique keys must reflect their exact scopes.
 
-Unique constraint không tự giữ được tổng capture hoặc refund trên nhiều hàng. Các tổng và claim cần được bảo vệ bằng transaction, khóa hoặc cập nhật nguyên tử phù hợp.
+Unique constraints alone do not enforce total capture or refund sums across multiple rows. Totals and claims must be protected via transactions, locks, or appropriate atomic updates.
 
-Dấu idempotency, operation, claim và outbox phải commit cùng nhau. Nếu ghi outbox lỗi, không để lại một operation đã giữ ngân sách nhưng không có đường thực thi hay phục hồi được thiết kế.
+Idempotency records, operations, claims, and outbox entries must commit together. If writing the outbox fails, do not leave behind an operation holding budget without a designed execution or recovery path.
 
-## 6. Gọi nhà cung cấp và xử lý kết quả chưa chắc chắn
+## 6. Calling the provider and handling uncertain outcomes
 
-### 6.1. Không giữ transaction database trong lúc gọi mạng
+### 6.1. Do not hold database transactions during network calls
 
-Worker lấy công việc đã lưu, đọc operation bất biến và gửi request ra ngoài. Khóa/lease của worker phục vụ điều phối thực thi; nó không thay thế idempotency của tác động tiền.
+The worker picks up saved work, reads the immutable operation, and sends the external request. Worker locks/leases coordinate execution; they do not replace monetary-effect idempotency.
 
-Một chu trình minh họa:
+An illustrative cycle:
 
 ```text
-1. Đọc operation đã được tạo và claim hợp lệ.
-2. Gửi request với provider idempotency key ổn định của operation.
-3. Nhận kết quả hoặc lỗi liên lạc.
-4. Lưu kết quả qua cùng bộ xử lý chuyển trạng thái.
-5. Nếu chưa rõ kết quả, tiếp tục retry/tra cứu/đối soát cùng operation.
+1. Read created operation and valid claim.
+2. Send request with the operation's stable provider idempotency key.
+3. Receive outcome or communication error.
+4. Persist outcome through the unified state-transition handler.
+5. If outcome is unknown, continue retry/query/reconciliation on the same operation.
 ```
 
-Provider key phải gắn với operation, không sinh mới mỗi lần worker chạy. Retry giữ nguyên nội dung có ý nghĩa nghiệp vụ và tuân theo hợp đồng chống trùng của tích hợp.
+The provider key must be bound to the operation, not generated anew on each worker run. Retries preserve business-meaningful content and obey the integration's deduplication contract.
 
-Nếu cơ chế chống trùng bên ngoài có thời hạn, sau thời hạn đó không được mù quáng gửi lại một request chưa rõ kết quả như thể nó chắc chắn sẽ được deduplicate. Cần tra cứu, đối soát hoặc xử lý ngoại lệ theo khả năng thực tế.
+If external deduplication has a retention window, after that window expires do not blindly resend an unknown-outcome request as if it is guaranteed to be deduplicated. Query, reconcile, or handle as an exception per actual capabilities.
 
-### 6.2. Phân loại kết quả theo ý nghĩa, không chỉ mã HTTP
+### 6.2. Classify results by meaning, not only HTTP status codes
 
-| Kết quả quan sát | Cách xử lý |
+| Observed outcome | Handling |
 | --- | --- |
-| Bằng chứng operation đã thành công | Áp dụng chuyển thành công và hiệu ứng đúng một lần |
-| Provider xác nhận đang xử lý | Ghi `PENDING`, tiếp tục theo dõi |
-| Từ chối cuối có nghĩa rõ theo hợp đồng | Ghi thất bại cuối và giải phóng claim phù hợp |
-| Timeout hoặc mất kết nối | `UNKNOWN` nếu chưa có bằng chứng cuối; giữ claim |
-| Lỗi máy chủ hoặc response không rõ | Xác định có thể đã áp dụng hay chưa; không tự kết luận thất bại |
-| Payload không khớp operation | Giữ bằng chứng, chặn tác động tự động và mở đối soát |
+| Evidence operation succeeded | Apply success transition and effect exactly once |
+| Provider confirms processing | Record `PENDING`, continue tracking |
+| Final decline with clear contract meaning | Record final failure and release claim appropriately |
+| Timeout or lost connection | `UNKNOWN` if no final evidence; keep claim |
+| Server error or unclear response | Determine whether it may have been applied; do not assume failure |
+| Payload mismatches operation | Retain evidence, block automatic effect, and open reconciliation |
 
-Không quy định cứng rằng mọi `4xx` là thất bại cuối và mọi `5xx` đều có thể retry như request mới. Phải xét ý nghĩa của response theo hợp đồng tích hợp và operation đã được gửi.
+Do not hardcode that every `4xx` is a final failure and every `5xx` can be retried as a new request. Evaluate the response's meaning under the integration contract and the sent operation.
 
-Thông báo “không nhận được phản hồi” là sự thật về liên lạc, không phải sự thật rằng chưa thu tiền.
+A "no response received" message is a fact about communication, not a fact that funds were not collected.
 
-### 6.3. Luồng xác thực bổ sung vẫn không trao quyền cho client
+### 6.3. Additional authentication flows still do not grant authority to the client
 
-Nếu một attempt yêu cầu người dùng xác thực bổ sung, backend có thể trả bước tiếp theo được phép. Sau khi người dùng quay lại, backend phải xác minh kết quả qua nguồn thanh toán.
+If an attempt requires additional user authentication, the backend can return the allowed next step. After the user returns, the backend must verify the result through the payment source.
 
-Không nhận một token hoặc cờ hoàn tất bất kỳ rồi cập nhật intent thành đã trả. Bước xác thực phải gắn với đúng attempt, nội dung tiền và phạm vi truy cập; nó cũng không tự cho phép sửa số tiền của operation đang xử lý.
+Do not accept an arbitrary token or completion flag and update the intent to paid. The authentication step must bind to the exact attempt, monetary contents, and access scope; nor does it permit changing the amount of an in-flight operation.
 
-Trang return có thể hiển thị “đang xác nhận thanh toán” trong khi backend chờ kết quả. Việc đóng tab không phải hủy một khoản đã được provider chấp nhận.
+The return page can display "confirming payment" while the backend waits for results. Closing a tab does not cancel a charge already accepted by the provider.
 
-## 7. Webhook: xác thực nguồn rồi mới xét quyền chuyển trạng thái
+## 7. Webhooks: verify origin before evaluating state-transition rights
 
-### 7.1. Chữ ký hợp lệ chưa đủ để đánh dấu đã trả
+### 7.1. A valid signature is not enough to mark paid
 
-Một webhook cần được kiểm tra theo nhiều lớp:
+A webhook must be verified across multiple layers:
 
-1. Xác minh nguồn theo hợp đồng tích hợp, trên dữ liệu nguyên gốc cần thiết cho việc kiểm tra chữ ký.
-2. Kiểm tra ngữ cảnh endpoint, provider, merchant account và môi trường.
-3. Tìm operation hoặc đối tượng nguồn bằng ánh xạ server quản lý.
-4. Đối chiếu loại hiệu ứng, số tiền, tiền tệ và quan hệ tới intent.
-5. Áp dụng tiền điều kiện state machine và ràng buộc chống trùng.
-6. Ghi hiệu ứng, thay đổi tổng và outbox trong transaction phù hợp.
+1. Verify origin per the integration contract, on the exact raw data needed for signature checking.
+2. Verify endpoint context, provider, merchant account, and environment.
+3. Locate the operation or source object via server-managed mappings.
+4. Cross-check effect type, amount, currency, and relationship to the intent.
+5. Enforce state machine preconditions and deduplication constraints.
+6. Write effects, total updates, and outbox within the appropriate transaction.
 
-Nếu cơ chế chữ ký có thời hạn chống replay, áp dụng đúng cơ chế đó. Thời gian của lần delivery và thời gian nghiệp vụ xảy ra là hai thông tin khác nhau; event hợp lệ đến muộn không được bị biến thành một trạng thái cũ hơn chỉ dựa vào timestamp.
+If the signature scheme has a replay-protection window, apply that mechanism properly. Delivery time and business occurrence time are two different pieces of information; valid late events must not be turned into stale states solely based on timestamp.
 
-Một payload đã được ký vẫn có thể thuộc một giao dịch khác, chỉ phản ánh authorization hoặc chứa metadata không đủ để xác lập quan hệ tài chính. Không dùng riêng `metadata.orderId` làm bằng chứng thanh toán cho đơn.
+A signed payload can still belong to another transaction, reflect only an authorization, or contain metadata insufficient to establish a financial relationship. Never use `metadata.orderId` alone as proof of order payment.
 
-### 7.2. Tiếp nhận bền vững và xử lý đúng một hiệu ứng
+### 7.2. Durable acceptance and applying exactly one effect
 
-Một thiết kế có thể xác minh và ghi inbox trước, rồi xử lý bất đồng bộ:
+A design can verify and write to the inbox first, then process asynchronously:
 
 ```text
 Webhook ingress:
@@ -389,235 +389,235 @@ Inbox processor:
             append outbox for downstream decisions
 ```
 
-Khóa chống trùng delivery có thể theo `(provider, environment, merchant_account, event_id)`. Ngoài ra cần chống trùng theo hiệu ứng tài chính của operation: API response và webhook có thể cùng báo một capture thành công, hoặc cùng hiệu ứng có thể xuất hiện trong các event khác ID.
+Delivery deduplication keys can use `(provider, environment, merchant_account, event_id)`. Deduplication by an operation's financial effect is also required: an API response and a webhook may both report the same capture succeeded, or the same effect may appear in events with different IDs.
 
-Đánh dấu inbox đã xử lý phải nhất quán với việc áp dụng hiệu ứng. Nếu consumer chết sau khi cập nhật tiền nhưng trước khi ack, lần giao lại không được cộng tiền thêm.
+Marking the inbox processed must be consistent with applying the effect. If the consumer crashes after updating funds but before acking, redelivery must not add funds again.
 
-Không gửi ack thành công rồi mới lưu event vào một nơi không bền vững. Ngược lại, ack việc đã tiếp nhận không nhất thiết đồng nghĩa mọi xử lý nghiệp vụ đã hoàn tất, nếu hệ thống đã có inbox và cơ chế phục hồi rõ ràng.
+Never send a success ack before saving the event durably. Conversely, acking durable acceptance does not necessarily mean all business processing is complete, provided the system has an inbox and clear recovery mechanisms.
 
-### 7.3. Khi chưa ánh xạ được provider ID
+### 7.3. When the provider ID cannot be mapped yet
 
-Response có thể bị mất trước khi ứng dụng lưu provider operation ID, trong khi webhook đã tới.
+The response may be lost before the application saves the provider operation ID, while the webhook has already arrived.
 
-Cần giữ operation reference do server tạo và dùng cơ chế tra cứu/đối chiếu thích hợp. Metadata có thể là gợi ý để tìm, nhưng phải kiểm tra lại qua thông tin có thẩm quyền và nội dung operation.
+Keep a server-generated operation reference and use an appropriate lookup/reconciliation mechanism. Metadata can serve as a hint for lookup, but must be re-verified via authoritative information and operation contents.
 
-Nếu chưa khớp được, lưu event vào luồng đối soát. Không tự tạo một intent đã trả dựa vào ID đơn do payload gợi ý.
+If still unmatched, route the event to a reconciliation flow. Never auto-create a paid intent from an order ID suggested in the payload.
 
-Khi event cho thấy có khoản thu thật nhưng số tiền hoặc tiền tệ không khớp nghĩa vụ dự kiến, cần ghi nhận và điều tra khoản thu đó đúng bản chất. Chặn giao hàng sai không đồng nghĩa được bỏ mất bằng chứng tiền đã di chuyển.
+When an event reveals an actual collection whose amount or currency mismatches the expected obligation, record and investigate that collection as it truly occurred. Blocking wrong delivery does not mean discarding evidence that money moved.
 
-### 7.4. Sự kiện đến muộn không được ghi đè dữ kiện mới
+### 7.4. Late events must not overwrite newer facts
 
-Ví dụ:
-
-```text
-Event 1: capture thành công.
-Event 2 đến sau: attempt trước đó từng ở trạng thái processing.
-```
-
-Event 2 không làm số đã capture trở về 0. Các event thuộc đối tượng khác nhau phải được áp dụng vào đúng đối tượng.
-
-Không dùng “webhook nhận sau cùng thắng”. Nếu provider có revision hoặc trình tự có ý nghĩa, ánh xạ đúng vào reducer; nếu không đủ thứ tự hoặc bằng chứng mâu thuẫn, tra cứu trạng thái có thẩm quyền hoặc đối soát.
-
-Không gọi mạng trong lúc đang giữ transaction khóa tiền kéo dài. Có thể tách bước lấy bằng chứng từ provider, rồi mở transaction để kiểm tra lại version và áp dụng quyết định.
-
-## 8. Các cuộc đua cần được phân xử
-
-### 8.1. Timeout rồi đổi key để thử thu lại
+Example:
 
 ```text
-T1: Tạo capture C1 = 600.000 và claim quyền thu.
-T2: Provider nhận request nhưng response bị mất.
-T3: C1 ở UNKNOWN; claim 600.000 vẫn còn.
-T4: Client đổi key và yêu cầu thu lại cùng nghĩa vụ.
-T5: Provider báo C1 thành công qua webhook.
+Event 1: capture succeeded.
+Event 2 arrives later: previous attempt was in processing state.
 ```
 
-Nếu T4 bỏ qua C1 và tạo một khoản thu thay thế không được kiểm soát, hai khoản có thể cùng thành công. Idempotency ở T1 không bảo vệ được T4 vì key đã thay đổi.
+Event 2 must not reset the captured amount to 0. Events belonging to different objects must be applied to their exact respective objects.
 
-Phải kiểm tra quyền thu chưa giải quyết ở cấp nghĩa vụ tiền. Có thể yêu cầu chờ hoặc đối soát C1 trước khi cho attempt thay thế. Nếu tích hợp cho phép thay thế trong một cơ chế đặc biệt, phải có chính sách kiểm soát rủi ro thu vượt và bù trừ rõ ràng; không giả định khoản cũ chắc chắn thất bại.
+Do not use "last webhook wins." If the provider supplies meaningful revisions or sequences, map them properly in the reducer; if ordering is insufficient or evidence conflicts, query authoritative state or reconcile.
 
-### 8.2. Capture cạnh tranh với void hoặc hủy đơn
+Do not make network calls while holding long-running monetary-lock transactions. Separate the step of fetching provider evidence, then open a transaction to re-check versions and apply decisions.
 
-Capture và void cần phân xử trên cùng authorization và các operation đang chờ. Một lệnh void mới không được tự xóa claim của capture đã gửi ra ngoài.
+## 8. Races that must be arbitrated
 
-Nếu provider xác nhận capture đã thành công trước khi void có hiệu lực, phải giữ sự thật đã thu và xử lý phần tiền đó bằng quy trình thích hợp. Không đặt authorization thành `VOIDED` rồi suy ra toàn bộ số đã capture bằng 0.
+### 8.1. Timing out and switching keys to retry collection
 
-Tương tự, nếu đơn đã hủy cục bộ nhưng capture thành công muộn, hệ thống phải ghi khoản thu thật. Có thể cần tạo nghĩa vụ hoàn theo quy trình hủy, nhưng không tự cho đơn đã hủy quay lại giao hàng chỉ vì nhận event capture thành công.
+```text
+T1: Create capture C1 = 600.000 and claim collection authority.
+T2: Provider receives request, but response is lost.
+T3: C1 is UNKNOWN; the 600.000 claim remains active.
+T4: Client changes key and requests collecting the same obligation again.
+T5: Provider reports C1 succeeded via webhook.
+```
 
-### 8.3. Hai refund cùng đọc một số dư cũ
+If T4 ignores C1 and creates an uncontrolled replacement collection, both could succeed. Idempotency at T1 cannot protect T4 because the key changed.
 
-Giả sử còn 600.000 được phép hoàn. Hai worker mỗi bên đọc 600.000 rồi yêu cầu hoàn 400.000.
+Unresolved collection authority must be checked at the monetary-obligation level. Waiting or reconciling C1 may be required before allowing a replacement attempt. If the integration allows replacement under a special mechanism, explicit over-collection risk controls and compensation policies are required; never assume the old charge definitely failed.
 
-Nếu kiểm tra và claim không nguyên tử, tổng 800.000 có thể vượt giới hạn. Đúng ra một bên claim 400.000 trước, bên sau chỉ còn 200.000 và không được gửi request 400.000.
+### 8.2. Capture racing with void or order cancellation
 
-Không tự giảm số tiền của request sau mà vẫn trả như đã thực hiện đủ. Việc hoàn một phần khác yêu cầu phải được thể hiện theo hợp đồng và phê duyệt phù hợp.
+Capture and void must arbitrate on the same authorization and pending operations. A new void command must not erase the claim of an already-dispatched capture.
 
-### 8.4. API response và webhook cùng báo thành công
+If the provider confirms capture succeeded before void took effect, retain the collected fact and handle those funds through an appropriate workflow. Never set the authorization to `VOIDED` and deduce the total captured is 0.
 
-Cả hai đường vào phải dùng cùng bộ xử lý hiệu ứng hoặc cùng ràng buộc lưu trữ:
+Similarly, if the order was canceled locally but capture succeeded late, the system must record the actual collection. Creating a refund obligation per the cancellation workflow may be necessary, but do not automatically send a canceled order back to shipping just because a capture-succeeded event arrived.
+
+### 8.3. Two refunds reading the same stale balance
+
+Suppose 600,000 remains refundable. Two workers each read 600,000 and request refunding 400,000.
+
+If checking and claiming are not atomic, the 800,000 total can exceed the limit. Properly, one side claims 400,000 first, leaving the second side with only 200,000 and unable to dispatch a 400,000 request.
+
+Do not silently reduce the second request's amount and return as if it executed in full. A different partial refund requires compliance with the contract and appropriate approvals.
+
+### 8.4. API response and webhook both report success
+
+Both entry paths must go through the same effect handler or the same storage constraints:
 
 ```text
 operation C1 -> financial effect CAPTURE_SUCCEEDED
 ```
 
-Một đường ghi trước, đường còn lại nhận ra hiệu ứng đã tồn tại. Kết quả không phải hai dòng capture nghiệp vụ, không giảm claim hai lần và không phát hai lệnh giao hàng độc lập.
+Whichever path writes first commits; the other sees the effect already exists. The result is not two business capture rows, not decrementing the claim twice, and not emitting two independent shipping commands.
 
-## 9. Ví dụ số: capture từng phần và refund
+## 9. Numeric example: partial captures and refunds
 
-Giả sử phương thức đang dùng cho phép nhiều capture, authorization còn hiệu lực và hai capture dưới đây chưa đóng phần quyền còn lại. Hạn mức được chấp thuận là 1.000.000 đồng.
+Suppose the method in use allows multiple captures, the authorization remains valid, and the two captures below do not close the remaining authority. The approved limit is 1,000,000 VND.
 
-| Bước | Capture đã thành công | Claim capture chưa giải quyết | Refund đã thành công | Claim refund chưa giải quyết |
+| Step | Succeeded captures | Unresolved capture claim | Succeeded refunds | Unresolved refund claim |
 | --- | ---: | ---: | ---: | ---: |
-| Authorization được chấp thuận | 0 | 0 | 0 | 0 |
-| Tạo C1 = 600.000 | 0 | 600.000 | 0 | 0 |
-| C1 thành công | 600.000 | 0 | 0 | 0 |
-| Tạo C2 = 300.000, response timeout | 600.000 | 300.000 | 0 | 0 |
-| Xác nhận C2 thành công | 900.000 | 0 | 0 | 0 |
-| Tạo refund R1 = 200.000 từ C1 | 900.000 | 0 | 0 | 200.000 |
-| R1 thành công | 900.000 | 0 | 200.000 | 0 |
+| Authorization approved | 0 | 0 | 0 | 0 |
+| Create C1 = 600.000 | 0 | 600.000 | 0 | 0 |
+| C1 succeeded | 600.000 | 0 | 0 | 0 |
+| Create C2 = 300.000, response timeout | 600.000 | 300.000 | 0 | 0 |
+| C2 confirmed succeeded | 900.000 | 0 | 0 | 0 |
+| Create refund R1 = 200.000 from C1 | 900.000 | 0 | 0 | 200.000 |
+| R1 succeeded | 900.000 | 0 | 200.000 | 0 |
 
-Các tổng refund trong bảng phục vụ quan sát toàn ví dụ; giới hạn claim thực tế vẫn được kiểm tra trên từng capture nguồn và căn cứ hoàn tương ứng.
+The refund totals in the table illustrate the whole example; actual claim limits are still checked on each source capture and its corresponding refund basis.
 
-Sau cùng:
+At the end:
 
 ```text
-Tổng capture đã xảy ra = 900.000
-Tổng refund đã xảy ra = 200.000
-Chênh lệch thu trừ hoàn = 700.000
+Total captures occurred = 900.000
+Total refunds occurred  = 200.000
+Net collected minus refunded = 700.000
 
-Phần hạn mức authorization chưa dùng tối đa:
+Maximum unused authorization limit:
     1.000.000 - 900.000 = 100.000
-    chỉ dùng được nếu các điều kiện hiệu lực khác vẫn cho phép
+    usable only if other validity conditions still permit
 ```
 
-Không tính quyền capture tiếp thành 300.000 bằng cách trừ refund khỏi tổng đã capture. Refund trả lại tiền đã thu, không phục hồi authorization đã tiêu thụ.
+Do not calculate remaining capture authority as 300,000 by subtracting refunds from total captured. Refunds return collected money; they do not restore consumed authorization.
 
-Cũng không dùng chênh lệch 700.000 để tự kết luận cần thu thêm. Nghĩa vụ tiền hiện tại phụ thuộc chứng từ và các điều chỉnh nghiệp vụ đã được chấp nhận. Nếu refund xuất phát từ hủy hàng, việc thu lại phần vừa hoàn có thể trái với chính nghĩa vụ đã thay đổi.
+Nor use the 700,000 net difference to automatically conclude more funds must be collected. The current monetary obligation depends on documents and accepted business adjustments. If the refund stemmed from item cancellation, re-collecting the refunded portion would contradict the modified obligation itself.
 
-Khi đối soát, phải phân biệt số liệu lịch sử gộp, khoản tiền đang xử lý và nghĩa vụ còn phải thu. Chúng trả lời các câu hỏi khác nhau.
+When reconciling, distinguish aggregate historical figures, in-flight amounts, and remaining payable obligations. They answer different questions.
 
-## 10. Kích hoạt nghiệp vụ sau thanh toán
+## 10. Triggering downstream business actions after payment
 
-### 10.1. Không giao hàng theo trạng thái do client yêu cầu
+### 10.1. Do not ship based on client-requested status
 
-Một điều kiện giao minh họa có thể gồm:
+An illustrative shipping condition might comprise:
 
 ```text
-Đơn ở trạng thái được thực hiện
-+ nghĩa vụ tiền đúng phiên bản đã được đáp ứng
-+ phương thức thu thỏa chính sách giao hàng
-+ không có điều kiện chặn nghiệp vụ liên quan
+Order is in a fulfillable state
++ monetary obligation for the exact version is satisfied
++ collection method satisfies shipping policy
++ no blocking business conditions apply
 ```
 
-Chính sách có thể cho phép giao sau capture, cho phép một số phương thức trả sau hoặc yêu cầu điều kiện khác. Không mặc định `AUTHORIZED` luôn đủ để giao cho mọi đơn.
+Policy may allow shipping after capture, allow certain pay-later methods, or require other conditions. Do not assume `AUTHORIZED` is always enough to ship every order.
 
-Với thanh toán một phần, chỉ phần được phép theo chính sách mới được thực hiện. Không để một capture nhỏ làm toàn bộ đơn lớn được đánh dấu đã thanh toán đủ.
+With partial payments, only the portion allowed by policy may be fulfilled. Do not let one small capture mark a large entire order as paid in full.
 
-### 10.2. Ghi kết quả và phát sự kiện cùng transaction
+### 10.2. Record outcome and emit event in the same transaction
 
-Khi áp dụng capture thành công, ghi dữ kiện thu, cập nhật tổng, tiêu thụ claim và ghi outbox trong một transaction cục bộ. Consumer phía order/fulfillment cần chống trùng và kiểm tra trạng thái đơn trước khi tác động.
+When applying a succeeded capture, record the collection fact, update totals, consume the claim, and write the outbox within a single local transaction. Order/fulfillment consumers must deduplicate and check order state before acting.
 
-Delivery ít nhất một lần có thể khiến cùng event tới nhiều lần. Cần ràng buộc nghiệp vụ để không tạo nhiều fulfillment hoặc giao lại chỉ vì payment event bị gửi lại.
+At-least-once delivery can cause the same event to arrive multiple times. Business constraints are needed so duplicate payment deliveries do not create multiple fulfillments or re-shipments.
 
-Một lần thất bại của attempt cũ không được kéo đơn đã được thanh toán hợp lệ trở lại `UNPAID`. Ngược lại, một event thành công cho phiên bản hóa đơn cũ không tự đáp ứng hóa đơn mới có số tiền khác.
+A failure of an old attempt must not drag a validly paid order back to `UNPAID`. Conversely, a succeeded event for an old invoice version does not automatically satisfy a new invoice with a different amount.
 
-### 10.3. Không coi thanh toán là transaction phân tán tự có
+### 10.3. Do not treat payment as an automatic distributed transaction
 
-Database của ứng dụng không rollback được một khoản thu đã được provider chấp nhận. Hệ thống thường cần điều phối các bước với trạng thái bền vững, retry và bù trừ có điều kiện.
+The application database cannot roll back a collection already accepted by a provider. Systems typically need to orchestrate steps with durable states, retries, and conditional compensation.
 
-Nếu ghi nhận tiền thành công nhưng dịch vụ giao hàng chưa xử lý được, giữ dữ kiện đã thu và retry công việc giao theo chính sách. Nếu đơn không thể tiếp tục, mở quy trình giải quyết hoặc hoàn tiền phù hợp. Không sửa capture thành thất bại để làm các bảng trông đồng nhất.
+If funds are recorded successfully but the shipping service is temporarily unable to process, preserve the collected fact and retry the shipping job per policy. If the order cannot proceed, open an appropriate resolution or refund workflow. Never flip a capture to failed just to make tables look consistent.
 
-## 11. Audit, đối soát và vận hành
+## 11. Audit, reconciliation, and operations
 
-### 11.1. Ghi lại quyết định, không chỉ ghi request
+### 11.1. Log decisions, not just requests
 
-Một chuyển trạng thái nên có:
+A state transition should record:
 
-| Nhóm | Dữ liệu cần thiết |
+| Group | Needed data |
 | --- | --- |
-| Đối tượng | Tenant, intent, attempt, authorization/capture/refund nguồn |
-| Operation | ID, loại, số tiền, tiền tệ, nội dung bất biến |
-| Chủ thể | Người khởi tạo, service thực thi, người duyệt nếu có |
-| Quyết định | Trạng thái trước/sau, version, lý do và chính sách |
-| Bằng chứng | Provider reference, event ID, loại nguồn bằng chứng, thời điểm ghi nhận |
-| Chống trùng | Liên kết request key, fingerprint và hiệu ứng đã áp dụng |
-| Nhân quả | Correlation ID, causation ID, liên kết tới tác động xuống order/fulfillment |
+| Object | Tenant, intent, attempt, source authorization/capture/refund |
+| Operation | ID, type, amount, currency, immutable contents |
+| Principal | Initiator, executing service, approver if any |
+| Decision | Before/after state, version, reason, and policy |
+| Evidence | Provider reference, event ID, evidence source type, recorded time |
+| Deduplication | Request key link, fingerprint, and applied effect |
+| Causality | Correlation ID, causation ID, link to downstream order/fulfillment effects |
 
-Không ghi thông tin thẻ nhạy cảm, mã xác thực hoặc bí mật ký webhook vào audit. Lưu bằng chứng đủ cho điều tra trong phạm vi quyền và chính sách dữ liệu thích hợp.
+Do not log sensitive card data, authentication codes, or webhook signing secrets in audits. Retain sufficient evidence for investigation within appropriate permissions and data policies.
 
-Ghi nhận attempt bị từ chối, request lỗi và hiệu ứng tiền đã thành công như các loại sự kiện khác nhau. Một dòng log `request sent` không được cộng vào số đã thu.
+Record declined attempts, errored requests, and succeeded monetary effects as distinct event types. A `request sent` log line must never be counted toward collected totals.
 
-### 11.2. Đối soát các trạng thái chưa kết thúc
+### 11.2. Reconcile unfinished states
 
-Cần có luồng kiểm tra:
+Checks are needed for:
 
-- Operation `PROCESSING` quá lâu hoặc không còn worker thực thi.
-- Operation `PENDING`/`UNKNOWN` vượt thời gian dự kiến.
-- Provider có capture/refund nhưng local chưa có ánh xạ hoặc chưa áp dụng.
-- Tổng đã thu/hoàn không khớp các hiệu ứng đã được ghi nhận.
-- Claim còn giữ sau kết quả cuối hoặc bị giải phóng trong khi kết quả còn chưa rõ.
-- Outbox chưa gửi, inbox chưa xử lý và event có ngữ cảnh tiền không khớp.
-- Đơn bị hủy nhưng còn khoản thu cần giải quyết, hoặc đơn đã giao chưa đáp ứng chính sách tiền.
+- Operations in `PROCESSING` too long or with no remaining executing worker.
+- Operations in `PENDING`/`UNKNOWN` exceeding expected durations.
+- Provider has a capture/refund without a local mapping or application.
+- Collected/refunded totals mismatching recorded effects.
+- Claims still held after a final outcome or released while the outcome remains unknown.
+- Unsent outbox entries, unprocessed inbox items, and events with mismatched monetary contexts.
+- Canceled orders with unresolved collections, or shipped orders not yet meeting payment policy.
 
-Đối soát phải so cùng phạm vi tài khoản, tiền tệ và mốc dữ liệu; báo cáo hoặc replica chậm có thể chưa phản ánh kết quả mới. Thời điểm nhận webhook không thay thế thời điểm hiệu ứng tài chính xảy ra.
+Reconciliation must compare within the same account scope, currency, and data cutoff; slow reports or replicas may not yet reflect new results. Webhook reception time does not replace the time a financial effect occurred.
 
-Đối soát không phải tác vụ tạo mới capture/refund mỗi khi nhìn thấy trạng thái treo. Nó cần tìm lại cùng operation, bằng chứng và kết quả trước khi quyết định hành động.
+Reconciliation is not a job that creates a new capture/refund whenever it sees a stuck state. It must locate the same operation, evidence, and outcome before deciding on action.
 
-### 11.3. Sửa sai có căn cứ và không che lịch sử
+### 11.3. Justified remediation without hiding history
 
-Công cụ hỗ trợ không nên cho phép gán `CAPTURED` chỉ để “mở khóa đơn”. Nếu khoản thu nằm ngoài luồng tự động, cần quy trình xác minh, liên kết bằng chứng và phê duyệt theo phạm vi được cấp.
+Support tools should not allow assigning `CAPTURED` merely to "unlock an order." If a collection happened outside automated flows, require a verification workflow, evidence linking, and approval within granted scope.
 
-Nếu kết luận cũ sai, giữ lịch sử quyết định và ghi sửa sai có lý do. Các fact đã ghi phải được bảo vệ khỏi sửa/xóa tùy ý bởi tài khoản ứng dụng.
+If an old conclusion was wrong, keep the decision history and record a justified correction. Recorded facts must be protected from arbitrary updates/deletes by application accounts.
 
-Cảnh báo nên ưu tiên sai lệch có ý nghĩa: số tiền bất thường, merchant/môi trường không khớp, claim âm, thu vượt nghĩa vụ, hoàn vượt nguồn hoặc nhiều lần đổi key trong khi operation cũ chưa rõ. Retry mạng hợp lệ không tự là dấu hiệu gian lận.
+Alerts should prioritize meaningful anomalies: abnormal amounts, merchant/environment mismatches, negative claims, over-collections, over-refunds, or repeated key changes while an old operation remains unknown. Legitimate network retries are not by themselves indicators of fraud.
 
-## 12. Kiểm thử tình huống tấn công logic
+## 12. Testing business logic attack scenarios
 
-Mỗi ca cần kiểm tra response, trạng thái, claim, dữ kiện thu/hoàn, audit và tác động tới đơn. Chỉ kiểm tra mã HTTP là chưa đủ.
+Each test case must verify responses, states, claims, collection/refund facts, audits, and order effects. Checking only HTTP status codes is insufficient.
 
-| Tình huống | Kết quả cần đạt |
+| Scenario | Required outcome |
 | --- | --- |
-| Client tự gửi `status=CAPTURED` hoặc sửa return URL thành thành công | Không có quyền xác nhận tiền đã thu |
-| Đổi tenant, intent hoặc authorization sang đối tượng ngoài quyền | Bị chặn; replay và API đọc trạng thái không làm lộ kết quả |
-| Trộn intent hợp lệ với capture/authorization không thuộc nó | Từ chối quan hệ đối tượng sai |
-| Sửa amount, currency hoặc invoice version sau khi tạo operation | Không thay nội dung operation đã gửi |
-| Cùng key, cùng payload, gửi đồng thời hoặc retry sau mất response | Một operation và một hiệu ứng nghiệp vụ |
-| Cùng key nhưng đổi tiền, tiền tệ hoặc nguồn capture | Xung đột, không áp dụng nội dung mới |
-| Đổi key/phương thức khi khoản thu cũ còn `UNKNOWN` | Không bỏ qua quyền thu chưa giải quyết |
-| Hai capture cùng tranh hạn mức còn lại | Tổng đã thu và claim không vượt giới hạn hợp lệ |
-| Capture cạnh tranh với void hoặc hủy đơn | Quyết định theo nguồn có thẩm quyền, không xóa hiệu ứng đã xảy ra |
-| Hai refund đồng thời vượt ngân sách còn được hoàn | Chỉ claim phần hợp lệ; không gửi cả hai như đã đủ điều kiện |
-| Refund timeout rồi retry với worker khác | Giữ nghĩa vụ và định danh cũ; không hoàn thêm lần nữa |
-| API response và webhook cùng báo thành công | Ghi hiệu ứng đúng một lần, không giảm claim hai lần |
-| Event trùng ID hoặc cùng hiệu ứng khác event ID | Không cộng tiền hoặc phát công việc nghiệp vụ trùng |
-| Webhook chữ ký sai, đúng chữ ký nhưng sai merchant hoặc môi trường | Không làm intent thật chuyển thành đã trả |
-| Event chỉ xác nhận authorization | Không được hiểu như capture thành công |
-| Event cũ hoặc attempt thất bại đến sau capture thành công | Không làm lùi kết quả tiền đã xác nhận |
-| Payload tiền không khớp operation | Chặn áp dụng sai, giữ bằng chứng và đưa vào đối soát |
-| Consumer chết sau commit trước ack | Delivery lại không tái áp dụng hiệu ứng |
-| Provider đã thu nhưng đơn local vừa hủy | Ghi sự thật đã thu; giải quyết tiền theo quy trình, không tự giao lại |
-| Capture một phần nhỏ của đơn | Không tự mở giao toàn bộ nếu chính sách chưa cho phép |
+| Client sends `status=CAPTURED` or alters return URL to success | No authority to confirm collected funds |
+| Switching tenant, intent, or authorization to an unauthorized object | Blocked; replay and status-read APIs leak no results |
+| Mixing a valid intent with a capture/authorization not belonging to it | Invalid object relationship rejected |
+| Changing amount, currency, or invoice version after creating operation | Does not alter already-sent operation contents |
+| Same key, same payload, sent concurrently or retried after lost response | One operation and one business effect |
+| Same key, changed amount, currency, or capture source | Conflict; new content not applied |
+| Changing key/method while prior collection is still `UNKNOWN` | Does not bypass unresolved collection authority |
+| Two captures contending for remaining limit | Total collected and claims never exceed valid limit |
+| Capture racing with void or order cancellation | Decided per authoritative source; already-occurred effect is not erased |
+| Two concurrent refunds exceeding remaining refundable budget | Only valid portion claimed; both are not sent as fully eligible |
+| Refund times out then retries on another worker | Keeps obligation and old identifier; does not refund a second time |
+| API response and webhook both report success | Effect recorded once; claim not decremented twice |
+| Duplicate event ID or different event ID for same effect | No duplicate crediting or duplicate business tasks |
+| Webhook with invalid signature, or valid signature with wrong merchant or environment | Does not transition live intent to paid |
+| Event confirming authorization only | Not interpreted as a succeeded capture |
+| Old event or failed attempt arriving after capture success | Does not regress confirmed monetary outcome |
+| Payload amount mismatches operation | Blocked from misapplication; evidence retained and routed to reconciliation |
+| Consumer crashes after commit before ack | Redelivery does not re-apply the effect |
+| Provider collected while local order just canceled | Collected fact recorded; funds resolved per workflow, not auto-shipped |
+| Small partial capture of an order | Does not auto-unlock full shipment if policy does not permit |
 
-Các ca cạnh tranh phải đưa các tác vụ tới cùng điểm quyết định, không chỉ gọi tuần tự. Cần chèn lỗi trước khi gửi, sau khi provider có thể đã nhận, sau local commit và trước ack/response.
+Concurrency cases must bring tasks to the same decision point, not just invoke them sequentially. Inject failures before sending, after the provider may have received it, after local commit, and before ack/response.
 
-Kiểm tra cả các đường hợp lệ như nhiều capture khi tích hợp hỗ trợ, refund từng phần và retry sau lỗi mạng. Một cơ chế chống trùng quá rộng có thể chặn công việc hợp lệ hoặc khiến nhân viên phải xử lý ngoài luồng chuẩn.
+Also test legitimate paths such as multiple captures when supported by the integration, partial refunds, and retries after network errors. An overly broad deduplication mechanism can block legitimate work or force staff into off-system workarounds.
 
-## 13. Bài tập áp dụng
+## 13. Practice exercises
 
-### Bài tập 1: Timeout có cho phép thử thu mới không?
+### Exercise 1: Does a timeout allow trying a new collection?
 
-Một capture 500.000 đã được lưu và gửi tới provider. Request timeout, local chuyển operation thành `FAILED`, giải phóng quyền thu và cho người dùng đổi phương thức để trả lại 500.000. Sau đó webhook báo capture đầu thành công.
+A 500,000 capture was saved and sent to the provider. The request timed out, local code transitioned the operation to `FAILED`, released collection authority, and let the user switch payment methods to pay 500,000 again. Later, a webhook reported the first capture succeeded.
 
-Hãy xác định lỗi mô hình và cách xử lý đúng.
+Identify the modeling flaw and the correct handling.
 
-**Gợi ý giải:** Hệ thống đã biến lỗi liên lạc thành bằng chứng không thu. Operation cần ở `UNKNOWN` khi chưa có kết quả cuối, giữ quyền thu và được retry/tra cứu theo cùng định danh. Không cho attempt thay thế vượt qua claim đang tồn tại. Nếu đã có hai khoản thu thực tế, phải ghi nhận cả sự thật và giải quyết khoản vượt theo quy trình; không xóa một fact hoặc bỏ qua webhook để làm số liệu trông hợp lệ.
+**Solution hint:** The system turned a communication error into proof of non-collection. The operation must stay in `UNKNOWN` while lacking a final outcome, hold collection authority, and be retried/queried using the same identifier. Do not allow replacement attempts past an existing claim. If two actual collections occurred, record both facts and resolve the excess per workflow; never delete a fact or ignore webhooks to make numbers look valid.
 
-### Bài tập 2: Tính ngân sách hoàn trong lúc còn request chờ
+### Exercise 2: Calculating refund budget while a request is pending
 
-Một capture thành công 700.000. Đã hoàn thành công 200.000; còn một refund 100.000 chưa rõ kết quả. Hai worker cùng đề nghị tạo hai refund mới, mỗi khoản 300.000.
+A succeeded capture is 700,000. 200,000 has already been refunded successfully; another 100,000 refund has an unknown outcome. Two workers simultaneously propose creating two new refunds of 300,000 each.
 
-Hãy tính ngân sách có thể claim và kết quả của hai request nếu chạy đồng thời.
+Calculate the claimable budget and the outcome of the two requests if run concurrently.
 
-**Gợi ý giải:** Ngân sách chưa claim là `700.000 - 200.000 - 100.000 = 400.000`. Nếu một worker claim 300.000 trước, phần chưa claim chỉ còn 100.000. Worker sau không được gửi khoản 300.000 nguyên vẹn. Khoản 100.000 chưa rõ kết quả vẫn phải giữ chỗ; việc nó timeout không làm ngân sách tăng.
+**Solution hint:** Unclaimed budget is `700.000 - 200.000 - 100.000 = 400.000`. If one worker claims 300,000 first, only 100,000 remains unclaimed. The second worker must not send an intact 300,000 request. The 100,000 with an unknown outcome must keep its reservation; timing out does not increase the budget.
 
-Một state machine thanh toán an toàn cần giữ đúng sự thật tài chính, quyền trên đối tượng và các claim đang chờ trong mọi đường vào. Mỗi chuyển trạng thái phải có căn cứ và tác động được ghi nhất quán; những kết quả chưa biết phải tiếp tục được xử lý như chưa biết, thay vì bị ép thành thành công hoặc thất bại để kết thúc request.
+A safe payment state machine must preserve financial truth, object-level permissions, and pending claims across every entry path. Every state transition must have a valid basis and consistently recorded effects; unknown outcomes must continue to be handled as unknown rather than forced into success or failure to end a request.

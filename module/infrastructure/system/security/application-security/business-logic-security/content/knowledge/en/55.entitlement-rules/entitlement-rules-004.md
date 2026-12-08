@@ -1,102 +1,102 @@
-# Entitlement revocation — Thu hồi quyền sử dụng theo nghiệp vụ
+# Entitlement revocation — Revoking usage rights according to business rules
 
-## 1. Entitlement revocation là gì?
+## 1. What is entitlement revocation?
 
-**Entitlement** là quyền sử dụng một tính năng, tài nguyên hoặc hạn mức được cấp theo một căn cứ nghiệp vụ: gói thuê bao, giao dịch mua, chương trình dùng thử, tư cách thành viên hoặc quyết định cấp quyền thủ công. **Entitlement revocation** là việc làm mất hiệu lực của một quyền đã cấp, theo phạm vi và thời điểm được chính sách cho phép.
+An **entitlement** is the right to use a feature, resource, or quota granted on a business basis: a subscription plan, a purchase transaction, a trial program, membership status, or a manual grant decision. **Entitlement revocation** is the invalidation of a previously granted right, according to the scope and effective time permitted by policy.
 
-Ví dụ, gói Pro cho phép xuất báo cáo. Khi gói kết thúc hoặc bị thu hồi hợp lệ, người dùng không được tạo báo cáo mới bằng quyền của gói đó. Nhưng nếu họ còn một quyền xuất báo cáo độc lập do hợp đồng doanh nghiệp cấp, việc thu hồi quyền từ gói Pro chưa chắc làm mất toàn bộ khả năng xuất báo cáo.
+For example, the Pro plan allows exporting reports. When the plan ends or is validly revoked, the user may no longer generate new reports under that plan's entitlement. However, if they also hold an independent report-export entitlement granted by an enterprise contract, revoking the Pro plan's entitlement might not remove all report-export capability.
 
-Trong chương **Entitlement Rules** của module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, thu hồi quyền được xem là một bài toán bảo vệ bất biến nghiệp vụ. Các nguy cơ chính gồm thu hồi sai đối tượng, bỏ qua phê duyệt, tiếp tục dùng quyền qua token hoặc cache cũ, phát lại sự kiện cấp quyền và gửi thao tác trùng gây tác dụng phụ nhiều lần.
+In the **Entitlement Rules** chapter of the `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY` module, entitlement revocation is treated as a problem of protecting business invariants. Primary risks include revoking the wrong target, bypassing approvals, continuing to use rights via stale tokens or caches, replaying issuance events, and sending duplicate operations causing repeated side effects.
 
-Thu hồi quyền cũng không đồng nghĩa với đăng xuất, xóa tài khoản, ngừng thu phí hoặc hoàn tiền. Những hành vi này có thể được điều phối cùng nhau, nhưng mỗi hành vi cần căn cứ, phạm vi và quy tắc riêng.
+Revoking an entitlement is also not synonymous with logging out, deleting an account, stopping billing, or issuing a refund. These actions may be orchestrated together, but each requires its own grounds, scope, and rules.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt nguồn cấp quyền với quyền sử dụng hiệu lực tại thời điểm truy cập.
-- Xác định bất biến về đối tượng, thời gian, trạng thái và tính chống trùng.
-- Thiết kế thu hồi quyền có transaction, idempotency và lịch sử kiểm toán.
-- Hiểu giới hạn của token, cache và sự kiện bất đồng bộ khi cần thu hồi nhanh.
-- Kiểm thử các tình huống tấn công logic trước, trong và sau khi thu hồi.
+- Distinguish grant sources from effective usage rights at the time of access.
+- Define invariants regarding target objects, time, state, and deduplication.
+- Design entitlement revocation with transactions, idempotency, and audit history.
+- Understand the limits of tokens, caches, and asynchronous events when fast revocation is required.
+- Test logic attack scenarios before, during, and after revocation.
 
-## 2. Phân biệt grant với quyền hiệu lực
+## 2. Distinguishing grants from effective entitlements
 
-### 2.1. Một tính năng có thể được cấp từ nhiều nguồn
+### 2.1. One feature may be granted from multiple sources
 
-Một **grant** là một lần cấp quyền có định danh, phạm vi, nguồn và thời hạn riêng. Một người dùng có thể có nhiều grant cho cùng một tính năng:
+A **grant** is a single issuance of rights with its own identifier, scope, source, and validity period. A user may hold multiple grants for the same feature:
 
-| Grant | Nguồn | Tính năng | Phạm vi | Hạn dùng |
+| Grant | Source | Feature | Scope | Validity |
 |---|---|---|---|---|
-| G1 | Thuê bao Pro | `REPORT_EXPORT` | Dự án P trong tenant T | Đến 01/01/2027 |
-| G2 | Quyết định hỗ trợ | `REPORT_EXPORT` | Dự án P trong tenant T | Đến 03/01/2027 |
-| G3 | Hợp đồng doanh nghiệp | `REPORT_EXPORT` | Dự án Q trong tenant T | Theo hợp đồng |
+| G1 | Pro subscription | `REPORT_EXPORT` | Project P in tenant T | Until 2027-01-01 |
+| G2 | Support decision | `REPORT_EXPORT` | Project P in tenant T | Until 2027-01-03 |
+| G3 | Enterprise contract | `REPORT_EXPORT` | Project Q in tenant T | Per contract |
 
-Nếu G1 bị thu hồi, G2 có thể vẫn cho phép xuất báo cáo trong P nếu đó là nguồn độc lập hợp lệ. G3 không cho phép xuất báo cáo trong P chỉ vì cùng tenant và cùng tên tính năng.
+If G1 is revoked, G2 may still permit exporting reports in P if it is a valid independent source. G3 does not allow exporting reports in P merely because it is in the same tenant and has the same feature name.
 
-Với mô hình các grant được phép kết hợp theo quan hệ “hoặc”, quyền hiệu lực có thể được diễn đạt:
-
-```text
-ALLOW khi:
-  chủ thể được phép truy cập đối tượng
-  AND không có lệnh cấm ưu tiên áp dụng
-  AND tồn tại grant còn hiệu lực, đúng nguồn và đúng phạm vi
-```
-
-Một số sản phẩm yêu cầu nhiều điều kiện đồng thời, như vừa có gói phù hợp vừa có giấy phép theo chỗ ngồi. Khi đó không được dùng phép “hoặc” đơn giản cho mọi nguồn. Quy tắc kết hợp phải là một phần của chính sách.
-
-### 2.2. Thu hồi một nguồn khác với cấm toàn bộ
-
-Hai quyết định sau có ý nghĩa khác nhau:
+In a model where grants combine via an "or" relationship, the effective entitlement can be expressed as:
 
 ```text
-Thu hồi G1 vì gói thuê bao kết thúc.
-Cấm REPORT_EXPORT của chủ thể U trong tenant T vì sự cố bảo mật.
+ALLOW when:
+  subject is permitted to access the object
+  AND no higher-priority ban applies
+  AND there exists a valid grant, with valid source and matching scope
 ```
 
-Quyết định đầu chỉ vô hiệu hóa căn cứ G1. Quyết định sau có thể cần một lệnh cấm có ưu tiên cao hơn các grant còn lại, nếu chính sách cho phép. Không tự mở rộng một yêu cầu thu hồi nguồn thành cấm mọi tính năng của người dùng.
+Some products require multiple simultaneous conditions, such as both an eligible plan and a seat license. In that case, a simple "or" across all sources must not be used. Combination rules must be part of the policy.
 
-Ngược lại, nếu mục đích là khóa khẩn cấp toàn bộ quyền xuất dữ liệu, chỉ thu hồi một grant trong khi vẫn còn nguồn khác có thể không đạt yêu cầu. API và giao diện quản trị cần biểu đạt rõ phạm vi quyết định.
+### 2.2. Revoking one source differs from a total ban
 
-### 2.3. Vai trò và phiên đăng nhập chưa đủ
+The following two decisions carry different meanings:
 
-Một người có vai trò `ADMIN` có thể quản lý dự án nhưng không được sử dụng tính năng chỉ có trong gói trả phí. Một người đã đăng nhập hợp lệ vẫn có thể bị thu hồi entitlement.
+```text
+Revoke G1 because the subscription ended.
+Ban REPORT_EXPORT for subject U in tenant T due to a security incident.
+```
 
-Do đó, kiểm tra quyền theo vai trò, quyền theo đối tượng và entitlement cần phối hợp. Xác thực thành công không chứng minh quyền sử dụng sản phẩm còn hiệu lực.
+The first decision only invalidates the grounds of G1. The second decision may require a ban with higher precedence than remaining grants, if policy allows. Do not automatically expand a source revocation request into banning all of a user's features.
 
-## 3. Các bất biến cần bảo vệ
+Conversely, if the intent is an emergency lock on all data export rights, revoking only one grant while other sources remain may fall short. APIs and admin UIs must express decision scope clearly.
 
-### 3.1. Đúng đối tượng, nguồn và phạm vi
+### 2.3. Roles and login sessions are not enough
 
-- Chỉ chủ thể được cấp quyền thu hồi mới được tác động đến grant hoặc phạm vi tương ứng.
-- Grant bị thu hồi phải thuộc đúng tenant, chủ thể, tài nguyên và nguồn nghiệp vụ.
-- Thu hồi một grant không được vô hiệu hóa nhầm grant mới hoặc grant độc lập khác.
-- Lệnh cấm rộng chỉ được tạo bằng thao tác có quyền và chính sách tương ứng.
-- Yêu cầu cần phê duyệt không được bỏ qua bằng cờ do client gửi.
+Someone with an `ADMIN` role can manage a project yet still not be allowed to use features restricted to paid plans. Someone validly logged in can still have an entitlement revoked.
 
-### 3.2. Đúng thời gian và trạng thái
+Therefore, role-based checks, object-level checks, and entitlement checks must work together. Successful authentication does not prove product usage rights remain valid.
 
-- Grant không được cấp quyền sau thời điểm thu hồi có hiệu lực.
-- Thu hồi đã lên lịch không được làm mất quyền sớm hơn chính sách.
-- Worker chậm không được kéo dài quyền qua mốc đã xác lập.
-- Sự kiện cấp quyền cũ không được làm sống lại grant đã thu hồi.
-- Việc cấp lại hợp lệ phải có định danh hoặc thế hệ mới và bằng chứng mới.
+## 3. Invariants to protect
 
-### 3.3. Một thao tác có một hiệu lực nghiệp vụ
+### 3.1. Correct target, source, and scope
 
-- Retry không tạo thêm lần thu hồi hoặc lặp các tác dụng phụ như hoàn phí hay gửi lệnh bên ngoài.
-- Hai request đồng thời không được cùng chuyển một grant từ trạng thái đã kết thúc sang các kết quả mâu thuẫn.
-- Thay đổi trạng thái, lịch sử thu hồi và dữ liệu phát sự kiện phải được ghi nhất quán.
+- Only subjects authorized to revoke may affect the corresponding grant or scope.
+- The revoked grant must belong to the exact tenant, subject, resource, and business source.
+- Revoking one grant must not mistakenly invalidate a new grant or another independent grant.
+- Broad bans may only be created via operations with matching authority and policy.
+- Requests requiring approval must not be bypassed via client-sent flags.
 
-### 3.4. “Ngay lập tức” cần một bảo đảm thực thi cụ thể
+### 3.2. Correct time and state
 
-Trong một transaction cục bộ, có thể quy định mọi thao tác được phân xử sau khi thu hồi commit phải đọc trạng thái mới. Trong hệ thống phân tán, các cache, token và phiên kết nối có thể còn giữ quyết định cũ.
+- A grant must not confer rights after the revocation effective time.
+- A scheduled revocation must not remove rights earlier than policy allows.
+- Slow workers must not extend rights past the established cutoff.
+- Old granting events must not resurrect a revoked grant.
+- Valid re-granting must have a new identifier or generation and new evidence.
 
-Vì vậy cần xác định **độ trễ thu hồi tối đa** theo từng đường truy cập. Ví dụ, thao tác nhạy cảm có thể phải kiểm tra trực tuyến tại điểm thực thi, còn một chức năng ít rủi ro có thể chấp nhận độ trễ được giới hạn rõ.
+### 3.3. One operation produces one business effect
 
-Không cam kết ngừng quyền ngay trên mọi dịch vụ chỉ từ việc một hàng cơ sở dữ liệu đã chuyển sang `REVOKED`. Cần kiểm chứng cả những nơi đang thực sự cho phép người dùng làm việc.
+- Retries must not create extra revocations or repeat side effects like refunds or external calls.
+- Two concurrent requests must not transition the same grant from a terminal state to conflicting outcomes.
+- State changes, revocation history, and event emission data must be recorded consistently.
 
-## 4. Mối đe dọa và dữ liệu không đáng tin cậy
+### 3.4. "Immediate" requires concrete enforcement guarantees
 
-Một request nguy hiểm nếu backend tin toàn bộ nội dung có thể là:
+Within a local database transaction, you can dictate that every operation arbitrated after revocation commits must read the new state. In distributed systems, caches, tokens, and open connections may still hold stale decisions.
+
+Therefore, define the **maximum revocation latency** per access path. For example, sensitive operations may require online checks at the execution point, whereas lower-risk capabilities may accept a clearly bounded lag.
+
+Do not promise immediate revocation across all services merely because one database row flipped to `REVOKED`. Verify every place that actually allows the user to perform work.
+
+## 4. Threats and untrusted inputs
+
+A dangerous request if the backend trusts all contents might look like:
 
 ```json
 {
@@ -109,25 +109,25 @@ Một request nguy hiểm nếu backend tin toàn bộ nội dung có thể là:
 }
 ```
 
-Các trường này có thể dẫn đến thu hồi sai người, mở rộng phạm vi, lùi ngày để xin hoàn hoặc vượt phê duyệt. Việc gọi endpoint quản trị cũng chưa đủ: máy chủ vẫn phải kiểm tra người gọi có quyền quản trị đúng tenant và đúng loại quyền hay không.
+These fields can lead to revoking the wrong person, widening scope, backdating to claim a refund, or bypassing approvals. Calling an admin endpoint is also insufficient: the server must still verify the caller has administrative rights for the exact tenant and permission type.
 
-| Tình huống | Lạm dụng có thể xảy ra | Quy tắc cần bảo vệ |
+| Scenario | Potential abuse | Rule to protect |
 |---|---|---|
-| Đổi `grantId` | Thu hồi quyền của đối tượng khác | Kiểm tra quyền theo đối tượng và tenant |
-| Tự chọn `effectiveAt` | Lùi ngày hoặc trì hoãn thu hồi ngoài chính sách | Máy chủ xác lập thời gian theo quyền và chính sách |
-| Đổi cờ phạm vi | Thu hồi toàn tài khoản thay vì một nguồn | Chỉ cho phép phạm vi đã được cấp quyền |
-| Gửi lại sự kiện cấp quyền | Khôi phục quyền đã bị thu hồi | Kiểm tra trạng thái, phiên bản và định danh grant |
-| Dùng token cũ | Tiếp tục gọi API sau thu hồi | Cơ chế kiểm tra độ mới của quyền tại nơi thực thi |
-| Giữ kết nối lâu | Dùng quyền qua phiên đã mở | Chính sách kiểm tra lại hoặc kết thúc phiên |
-| Thu hồi rồi cấp lại liên tục | Tái nhận hạn mức hoặc ưu đãi | Tách quyền truy cập khỏi quy tắc cấp lợi ích |
+| Tamper with `grantId` | Revoke another party's right | Check object-level and tenant permissions |
+| Self-select `effectiveAt` | Backdate or delay revocation outside policy | Server establishes timestamps per authority and policy |
+| Flip scope flags | Revoke entire account instead of one source | Permit only the authorized scope |
+| Replay granting event | Restore a revoked right | Check state, version, and grant identifier |
+| Use stale token | Continue calling APIs after revocation | Mechanisms checking right freshness at point of execution |
+| Hold long-lived connection | Use rights through an already-open session | Re-checking or session termination policies |
+| Repeatedly revoke then re-grant | Re-claim quotas or promotional benefits | Decouple feature access from benefit issuance rules |
 
-Thu hồi entitlement không được tự động đặt lại số lần dùng thử hoặc xóa nghĩa vụ đã phát sinh. Nếu các hành vi đó được gắn vào cùng luồng mà không có bất biến riêng, người dùng có thể lợi dụng chu kỳ cấp–thu hồi để nhận lợi ích nhiều lần.
+Revoking an entitlement must not automatically reset trial counts or erase accrued obligations. If those behaviors are coupled into the same flow without dedicated invariants, users can exploit grant–revoke cycles to receive benefits repeatedly.
 
-## 5. Mô hình dữ liệu và state machine
+## 5. Data model and state machine
 
-### 5.1. Dữ liệu của grant và quyết định thu hồi
+### 5.1. Grant and revocation decision data
 
-Một mô hình tham khảo:
+A reference model:
 
 ```text
 entitlement_grant
@@ -152,46 +152,46 @@ outbox_event
   event_type, payload
 ```
 
-`resource_scope` phải có cấu trúc và ý nghĩa rõ ràng, chẳng hạn một dự án cụ thể hoặc tập tài nguyên theo chính sách. Không coi một chuỗi tự do do client gửi là phạm vi đã được kiểm tra.
+`resource_scope` must have explicit structure and semantics, such as a specific project or policy-defined resource set. Never treat a free-form string sent by the client as a verified scope.
 
-Đối với lệnh cấm ưu tiên, có thể dùng cấu trúc chính sách riêng thay vì giả làm một grant âm. Quan trọng là định nghĩa được phạm vi, hiệu lực, ưu tiên và quyền tạo hoặc gỡ lệnh cấm.
+For priority bans, use a separate policy structure rather than faking a negative grant. Crucially, define the scope, validity, precedence, and authority to create or lift the ban.
 
-### 5.2. Trạng thái kết thúc không được hồi sinh bởi sự kiện cũ
+### 5.2. Terminal states must not be resurrected by old events
 
 ```mermaid
 stateDiagram-v2
-    [*] --> ACTIVE: Cấp hợp lệ
-    ACTIVE --> REVOKE_SCHEDULED: Chấp nhận thu hồi theo lịch
-    ACTIVE --> REVOKED: Thu hồi ngay
-    ACTIVE --> EXPIRED: Hết thời hạn
-    REVOKE_SCHEDULED --> REVOKED: Đến mốc thu hồi
-    REVOKE_SCHEDULED --> EXPIRED: Hết hạn trước mốc thu hồi
+    [*] --> ACTIVE: Validly granted
+    ACTIVE --> REVOKE_SCHEDULED: Scheduled revocation accepted
+    ACTIVE --> REVOKED: Immediate revocation
+    ACTIVE --> EXPIRED: Validity period ended
+    REVOKE_SCHEDULED --> REVOKED: Reached revocation time
+    REVOKE_SCHEDULED --> EXPIRED: Expired prior to revocation time
     REVOKED --> [*]
     EXPIRED --> [*]
 ```
 
-Đây là mô hình không rút lại lịch thu hồi. Nếu sản phẩm cho phép rút lại, phải bổ sung thao tác và chuyển trạng thái có kiểm soát, tăng phiên bản để vô hiệu hóa timer cũ. Không tự thêm đường quay lại `ACTIVE` chỉ vì nhận một message cấp quyền.
+This is a non-cancellable revocation schedule model. If the product allows cancelling a scheduled revocation, add a controlled operation and transition, incrementing the version to invalidate old timers. Do not add a path back to `ACTIVE` merely upon receiving a grant message.
 
-Grant đã kết thúc được giữ để kiểm toán. Cấp lại bằng grant mới hoặc thế hệ mới theo thiết kế, với nguồn hợp lệ và thời hạn được tính lại đúng chính sách.
+Ended grants are retained for audit. Re-granting creates a new grant or new generation per design, with valid sources and validity periods recomputed per policy.
 
-### 5.3. Thời gian hiệu lực độc lập với tốc độ worker
+### 5.3. Effective time is independent of worker speed
 
-Nếu đã lên lịch thu hồi lúc `2027-01-01T00:00:00Z`, quyết định quyền phải chặn từ mốc đó dù worker cập nhật trạng thái lúc 00:05. Cột `revocation_effective_at` có ý nghĩa thực thi, không chỉ là thông tin để hiển thị.
+If revocation is scheduled for `2027-01-01T00:00:00Z`, authorization decisions must block starting at that timestamp even if the worker updates the status row at 00:05. The `revocation_effective_at` column is an enforcement field, not merely display metadata.
 
-Tương tự, `valid_until` đã qua thì grant không còn cho phép truy cập dù trạng thái còn là `ACTIVE`. Mô hình thường dùng khoảng nửa mở:
+Similarly, once `valid_until` passes, the grant no longer allows access even if state is still `ACTIVE`. Models typically use half-open intervals:
 
 ```text
 valid_from <= now < valid_until
-now < revocation_effective_at, nếu đã có mốc thu hồi
+now < revocation_effective_at, if a revocation timestamp is set
 ```
 
-Thời gian do nguồn máy chủ có thẩm quyền cung cấp. Không dùng giờ trình duyệt để quyết định grant còn hiệu lực.
+Time comes from an authoritative server source. Never use browser time to decide whether a grant remains valid.
 
-## 6. Quyết định quyền tại nơi thực thi
+## 6. Authorization decisions at the enforcement point
 
-### 6.1. Kiểm tra thời gian chỉ là một phần của authorization
+### 6.1. Time checks are only part of authorization
 
-Ví dụ Java sau chỉ minh họa kiểm tra trạng thái và thời gian của một grant:
+The following Java example illustrates checking only state and time of a single grant:
 
 ```java
 enum GrantState {
@@ -225,13 +225,13 @@ boolean isGrantEffective(Grant grant, java.time.Instant now) {
 }
 ```
 
-Ví dụ giả định dữ liệu đã hợp lệ, như `validFrom` không rỗng và `REVOKE_SCHEDULED` phải có thời điểm thu hồi. Trường `validUntil = null` chỉ hợp lệ nếu chính sách thực sự hỗ trợ quyền không có hạn.
+The example assumes valid data, such as non-null `validFrom` and `REVOKE_SCHEDULED` having a revocation timestamp. `validUntil = null` is only valid if policy truly supports non-expiring entitlements.
 
-Hàm này chưa kiểm tra tenant, chủ thể, tính năng, tài nguyên, nguồn cấp hay lệnh cấm. Không dùng nó riêng lẻ làm quyết định cho phép một request.
+This function does not check tenant, subject, feature, resource, grant source, or bans. Do not use it alone to decide whether to allow a request.
 
-### 6.2. Kiểm tra toàn bộ ngữ cảnh nghiệp vụ
+### 6.2. Checking the full business context
 
-Một luồng quyết định đầy đủ hơn:
+A more complete decision flow:
 
 ```text
 authenticate caller
@@ -244,21 +244,21 @@ combine grants according to product policy
 authorize the specific operation
 ```
 
-Nguồn cấp có thể kèm điều kiện, chẳng hạn người dùng còn là thành viên của tổ chức hoặc còn được gán một giấy phép. Thu hồi tư cách thành viên phải ảnh hưởng đến quyền suy ra từ tư cách đó, không chỉ những grant gắn trực tiếp với user.
+Grant sources may carry conditions, such as the user still being an organization member or still assigned a license. Revoking membership must affect rights derived from that membership, not just grants attached directly to the user.
 
-Nếu dịch vụ kiểm tra nguồn và grant từ nhiều bản sao có độ trễ khác nhau, cần quy tắc độ mới phù hợp. Một biểu thức đúng trên giấy vẫn có thể cho phép sai nếu dữ liệu đầu vào không còn phản ánh quyết định thu hồi.
+If services check sources and grants from replicas with differing lag, appropriate freshness rules are needed. A formula that is right on paper can still misauthorize if input data no longer reflects a revocation decision.
 
-### 6.3. Kiểm tra ở backend, trên mọi đường vào liên quan
+### 6.3. Enforce on the backend across all relevant entry points
 
-Ẩn nút tải xuống hoặc xóa menu không ngăn người dùng gọi thẳng API. Cùng quyền cần được thực thi ở endpoint thường, API batch, luồng GraphQL nếu có, worker xử lý thay người dùng và các đường truy cập tài nguyên khác.
+Hiding a download button or removing a menu item does not stop users from calling the API directly. The same permissions must be enforced at regular endpoints, batch APIs, GraphQL flows if any, workers acting on behalf of users, and other resource access paths.
 
-Điểm thực thi cuối cùng cần biết thao tác nào đang được cấp quyền. Một gateway chỉ kiểm tra “đã đăng nhập” không thể thay backend quyết định được phép xuất dữ liệu của dự án nào.
+The final enforcement point needs to know which operation is being authorized. A gateway checking only "is logged in" cannot substitute for the backend deciding which project's data may be exported.
 
-## 7. Transaction và idempotency cho thao tác thu hồi
+## 7. Transactions and idempotency for revocation operations
 
-### 7.1. API phải thu hồi một mục tiêu rõ ràng
+### 7.1. APIs must revoke a clear target
 
-Ví dụ request:
+Example request:
 
 ```http
 POST /entitlement-grants/grant-420/revocations
@@ -272,13 +272,13 @@ Content-Type: application/json
 }
 ```
 
-Máy chủ xác định tenant, quyền trên grant, nguồn, trạng thái và thời điểm hiệu lực. Nếu có chế độ lên lịch, chỉ những lựa chọn ngày giờ mà chính sách và quyền người gọi cho phép mới được chấp nhận.
+The server determines tenant, permissions on the grant, source, state, and effective time. If scheduled mode exists, only date/time choices permitted by policy and caller authority are accepted.
 
-Không tự chuyển request thu hồi `grant-420` thành thu hồi mọi grant của tài khoản. Endpoint cho phạm vi rộng hơn phải có hợp đồng và quyền tương ứng.
+Do not turn a request to revoke `grant-420` into revoking all grants on the account. Broader-scope endpoints must have their own contracts and corresponding permissions.
 
-### 7.2. Lưu trạng thái và bằng chứng nguyên tử
+### 7.2. Atomically persisting state and evidence
 
-Mã giả cho nguồn dữ liệu nằm trong cùng một cơ sở dữ liệu:
+Pseudocode when data sources reside in the same database:
 
 ```text
 BEGIN
@@ -305,73 +305,73 @@ BEGIN
 COMMIT
 ```
 
-Ràng buộc duy nhất tại nơi lưu có thẩm quyền phải ngăn hai request đồng thời cùng sử dụng một key. Kiểm tra số phiên bản hoặc khóa hàng phải thực sự bảo vệ chuyển trạng thái, không chỉ xuất hiện như một trường không được kiểm tra.
+A unique constraint at the authoritative store must prevent two concurrent requests from claiming the same key. Version checks or row locks must genuinely guard state transitions rather than appearing as unchecked fields.
 
-Nếu một bước ghi lỗi, các thay đổi liên quan phải rollback. Không được cập nhật grant trước rồi mới cố gắng ghi lịch sử ở transaction khác, vì lỗi ở bước sau sẽ làm mất bằng chứng hoặc thông báo cần thiết.
+If any write step fails, related changes must roll back. Never update the grant first and try writing history in a separate transaction, because a failure in the later step loses necessary evidence or notifications.
 
-### 7.3. Retry không áp dụng lại vào quyền mới
+### 7.3. Retries must not apply to new grants
 
-Fingerprint cần bao gồm mục tiêu, chế độ và các lựa chọn có ảnh hưởng đến nghiệp vụ. Cùng key nhưng đổi grant hoặc ngày thu hồi là xung đột.
+The fingerprint must include target, mode, and business-significant options. Same key with a different grant or revocation date is a conflict.
 
-Nếu retry đến sau khi grant mới đã được cấp, kết quả vẫn phải gắn với thao tác gốc, không chuyển sang thu hồi grant mới. Tra cứu kết quả cũ cần diễn ra trước các kiểm tra dành cho yêu cầu mới, nhưng vẫn sau kiểm tra quyền truy cập kết quả.
+If a retry arrives after a new grant has been issued, the result must still tie to the original operation rather than switching to revoke the new grant. Looking up old results must occur before checks meant for new requests, yet still after checking permission to access the result.
 
-Với key khác nhưng cùng mục tiêu đã thu hồi, có thể trả trạng thái hiện hành mà không tạo lại tác dụng phụ. Các công việc phụ như hoàn tiền hoặc ngừng dịch vụ bên ngoài vẫn cần khóa chống trùng theo nghiệp vụ riêng.
+With a different key targeting an already-revoked grant, you can return the current state without repeating side effects. Secondary tasks like refunds or stopping external services still require their own business deduplication locks.
 
-## 8. Token, cache và độ mới của quyền
+## 8. Tokens, caches, and entitlement freshness
 
-### 8.1. Token hợp lệ về mật mã vẫn có thể mang quyền cũ
+### 8.1. Cryptographically valid tokens can carry stale rights
 
-Một token có chữ ký hợp lệ, đúng người dùng và chưa hết hạn có thể chứa entitlement đã bị thu hồi sau lúc token được cấp. Kiểm tra chữ ký không tự phát hiện sự thay đổi đó.
+A token with a valid signature, right user, and unexpired lifetime may contain entitlements revoked after the token was issued. Signature verification does not detect that change.
 
-Nếu backend tin một claim như `features: ["REPORT_EXPORT"]` đến khi token hết hạn, thời gian sống của token trở thành một phần của độ trễ thu hồi. Hủy phiên ở máy chủ cũng không có tác dụng với nơi xác thực token hoàn toàn độc lập nếu nơi đó không kiểm tra thông tin thu hồi.
+If the backend trusts a claim like `features: ["REPORT_EXPORT"]` until the token expires, token lifetime becomes part of revocation latency. Invalidating sessions on the server also has no effect on an independent token verifier if it checks no revocation data.
 
-Các hướng thiết kế có thể gồm:
+Design approaches may include:
 
-| Cơ chế | Cách hỗ trợ thu hồi | Giới hạn cần tính |
+| Mechanism | How it supports revocation | Limits to account for |
 |---|---|---|
-| Kiểm tra quyền trực tuyến | Đọc trạng thái có thẩm quyền tại điểm sử dụng | Độ sẵn sàng, độ trễ và tính nhất quán của nguồn đọc |
-| Token sống ngắn | Giới hạn thời gian tiếp tục dùng claim cũ | Không bảo đảm thu hồi trước thời điểm token hết hạn |
-| Phiên bản quyền hoặc epoch | So phiên bản trong token với phiên bản hiện hành | Giá trị hiện hành phải đủ mới và được bảo vệ |
-| Danh sách thu hồi | Từ chối token hoặc grant đã bị đánh dấu | Phân phối, lưu giữ và tra cứu danh sách phải đáng tin |
-| Sự kiện vô hiệu hóa cache | Đẩy thay đổi tới nơi đang giữ quyết định | Có thể trễ hoặc mất, cần cơ chế bắt kịp và giới hạn thời gian |
+| Online authorization check | Read authoritative state at point of use | Availability, latency, and read-source consistency |
+| Short-lived tokens | Limit duration stale claims can be reused | Does not guarantee revocation before token expiry |
+| Entitlement version or epoch | Compare version in token against current version | Current value must be sufficiently fresh and protected |
+| Revocation list | Reject flagged tokens or grants | Distribution, retention, and lookup must be reliable |
+| Cache invalidation events | Push changes to holders of decisions | May arrive late or be lost; needs catch-up and time bounds |
 
-Không có cơ chế nào chỉ cần được đặt tên là đã tạo ra bảo đảm. Phải xem đường truy cập thực tế có thực hiện nó hay không.
+Naming a mechanism does not create a guarantee. Verify whether the actual access path enforces it.
 
-### 8.2. Epoch không tự giải quyết tính nhất quán
+### 8.2. Epochs do not solve consistency by themselves
 
-Ví dụ, token được cấp với `entitlement_epoch = 12`. Khi thu hồi, nguồn có thẩm quyền tăng epoch thành 13. Nếu backend đọc được 13, nó có thể từ chối quyết định cũ hoặc yêu cầu đánh giá lại.
+For example, a token is issued with `entitlement_epoch = 12`. Upon revocation, the authoritative source increments the epoch to 13. If the backend reads 13, it can reject the stale decision or require re-evaluation.
 
-Nhưng nếu backend lấy “epoch hiện hành” từ cache vẫn là 12, phép so sánh vẫn cho qua. Cần quy định độ mới của nơi đọc epoch, cách xử lý lỗi và cơ chế cập nhật.
+However, if the backend reads "current epoch" from a cache still holding 12, the comparison still passes. You must define the freshness of the epoch read source, error handling, and update mechanism.
 
-Phạm vi epoch cũng quan trọng:
+Epoch granularity also matters:
 
-- Epoch theo toàn tài khoản có thể làm mọi token của tài khoản phải đánh giá lại khi một grant thay đổi.
-- Epoch theo tenant hoặc nhóm tính năng có thể giảm phạm vi ảnh hưởng nhưng phức tạp hơn.
-- Phiên bản theo grant phù hợp khi quyết định truy cập biết chính xác các grant đã dùng.
+- Account-wide epochs may force all tokens for the account to re-evaluate whenever one grant changes.
+- Tenant- or feature-group-scoped epochs shrink blast radius but add complexity.
+- Grant-level versions work well when access decisions know the exact grants used.
 
-Token mới cũng không được cấp tiếp từ một bản sao quyền cũ mà không kiểm soát độ mới. Nếu quá trình làm mới liên tục gia hạn claim đã thu hồi, token sống ngắn vẫn có thể kéo dài quyền ngoài dự kiến.
+New tokens also must not be issued from stale entitlement copies without freshness control. If a refresh flow continuously re-issues revoked claims, short-lived tokens can still prolong access unexpectedly.
 
-### 8.3. Cache phải có đúng khóa và thời hạn
+### 8.3. Caches must have proper keys and lifetimes
 
-Khóa cache quyết định quyền cần bao phủ các chiều ảnh hưởng, chẳng hạn tenant, chủ thể, tính năng, phạm vi tài nguyên và phiên bản chính sách liên quan. Cache chỉ theo `user_id` có thể vô tình dùng quyền của tenant này cho tenant khác.
+Authorization decision cache keys must cover all influencing dimensions, such as tenant, subject, feature, resource scope, and relevant policy version. Caching solely by `user_id` may accidentally apply one tenant's rights to another tenant.
 
-Thời hạn cache không nên vượt các mốc hiệu lực đã biết như `valid_until` hoặc `revocation_effective_at`. Dù cache chưa hết TTL, điểm thực thi vẫn có thể cần so thời gian hiện tại với mốc đã lưu.
+Cache lifetimes should not exceed known effective boundaries like `valid_until` or `revocation_effective_at`. Even before a cache entry's TTL expires, enforcement points may still need to compare current time against stored bounds.
 
-Sự kiện xóa cache là đường cập nhật nhanh, nhưng không nên là bảo vệ duy nhất nếu sản phẩm cam kết độ trễ thu hồi hữu hạn. Cần thời hạn tối đa, đồng bộ lại hoặc kiểm tra phiên bản đủ mới để trường hợp mất sự kiện không giữ quyền vĩnh viễn.
+Cache-eviction events are a fast-path update, not the sole protection if the product promises bounded revocation latency. Maximum lifetimes, re-synchronization, or fresh version checks are needed so lost events do not retain rights forever.
 
-Không mặc định độ trễ tối đa bằng một TTL đơn lẻ. Hãy kiểm tra toàn bộ đường có thể trả `ALLOW`: cache nhiều tầng, độ trễ bản sao, chu kỳ làm mới, token, phiên dài và cơ chế gia hạn quyết định. Một phiên không kiểm tra lại có thể làm mất mọi giới hạn thời gian mà cache API đang có.
+Never assume maximum latency equals a single TTL. Inspect every path that can return `ALLOW`: multi-tier caches, replica lag, refresh cycles, tokens, long-lived sessions, and decision-renewal mechanisms. One session that never re-checks can defeat all time bounds on API caches.
 
-### 8.4. Khi dịch vụ quyền không truy cập được
+### 8.4. When the authorization service is unreachable
 
-Với thao tác nhạy cảm, không có bằng chứng quyền đủ mới thường cần từ chối hoặc trì hoãn thay vì tự cho phép. Nếu sản phẩm chấp nhận dùng quyết định cũ cho một nhóm chức năng, phải xác định phạm vi và thời gian tối đa rõ ràng.
+For sensitive operations, lacking sufficiently fresh entitlement evidence typically requires denying or deferring rather than auto-allowing. If the product accepts serving stale decisions for a subset of functionality, define explicit scope and maximum duration bounds.
 
-Không âm thầm biến lỗi tra cứu quyền thành `ALLOW`. Cũng không phục vụ một quyết định quá cũ rồi gia hạn TTL như thể vừa kiểm tra nguồn thành công.
+Never silently turn an authorization lookup error into `ALLOW`. Also never serve an overly stale decision and extend its TTL as if the source had just been verified successfully.
 
-## 9. Phân phối thu hồi bằng sự kiện
+## 9. Distributing revocations via events
 
-### 9.1. Outbox và consumer chống trùng
+### 9.1. Outbox and idempotent consumers
 
-Sự kiện thu hồi có thể mang:
+A revocation event may carry:
 
 ```json
 {
@@ -385,193 +385,193 @@ Sự kiện thu hồi có thể mang:
 }
 ```
 
-Grant, lịch sử và outbox được ghi cùng transaction giúp tránh trường hợp thu hồi đã commit nhưng ý định phát sự kiện bị mất do tiến trình chết. Việc phát vẫn có thể lặp, nên consumer cần chống trùng theo mã sự kiện hoặc áp dụng trạng thái có điều kiện tương đương.
+Writing grants, history, and outbox in the same transaction prevents situations where revocation commits but the intent to publish an event is lost due to process crash. Delivery can still duplicate, so consumers must deduplicate by event ID or apply equivalent conditional state updates.
 
-Nếu dùng inbox để đánh dấu sự kiện đã xử lý, việc cập nhật projection cục bộ và đánh dấu inbox cần nguyên tử khi cùng cơ sở dữ liệu. Không đánh dấu xong trước rồi lỗi cập nhật quyền, vì retry có thể bị bỏ qua.
+If using an inbox to mark processed events, updating the local projection and marking the inbox must be atomic when sharing a database. Do not mark done first and then fail the entitlement update, or retries may be skipped.
 
-### 9.2. Đến sau không có nghĩa là mới hơn
+### 9.2. Arriving later does not mean newer
 
-Giả sử consumer nhận:
+Suppose a consumer receives:
 
 ```text
-version 8: thu hồi grant G
-version 7: cấp hoặc cập nhật grant G, được giao đến muộn
+version 8: revoke grant G
+version 7: grant or update grant G, delivered late
 ```
 
-Consumer không được áp dụng version 7 để hồi sinh G. Cần dùng phiên bản theo đối tượng mà nguồn thực sự bảo đảm, không sắp thứ tự chỉ bằng thời gian nhận message.
+The consumer must not apply version 7 to resurrect G. Use object-level versions genuinely guaranteed by the source, rather than ordering solely by message arrival time.
 
-Nếu nguồn không cung cấp thứ tự đáng tin, consumer cần đối soát lại trạng thái có thẩm quyền hoặc dùng hợp đồng sự kiện đủ rõ để không đảo ngược trạng thái kết thúc. Mã sự kiện duy nhất hỗ trợ chống phát lại, nhưng không tự cung cấp thứ tự.
+If the source provides no reliable ordering, the consumer must reconcile against authoritative state or use an event contract explicit enough never to reverse terminal states. Unique event IDs aid replay prevention, but do not by themselves establish ordering.
 
-### 9.3. Sự kiện thu hồi cũ không được xóa quyền mới
+### 9.3. Old revocation events must not wipe out new rights
 
-Giả sử G1 từ lần mua cũ bị thu hồi, sau đó người dùng mua lại hợp lệ và nhận G2. Một consumer nhận sự kiện G1 đến muộn mà chỉ thực hiện:
+Suppose G1 from an old purchase is revoked, then the user validly repurchases and receives G2. A consumer receiving G1's event late that merely executes:
 
 ```text
 DELETE all feature access for user U
 ```
 
-có thể xóa nhầm cả quyền từ G2 hoặc từ nguồn hỗ trợ khác.
+could accidentally delete rights from G2 or from another support source.
 
-Projection nên giữ nguồn gốc grant để xóa hoặc đánh dấu đúng phần đóng góp. Khi quyền hiệu lực được lưu như một giá trị tổng hợp, cần tính lại từ các nguồn còn hợp lệ theo chính sách, không mặc định mọi sự kiện thu hồi đều có nghĩa là tổng quyền bằng không.
+Projections should preserve grant provenance so only the exact contribution is removed or marked. When effective entitlements are stored as an aggregate value, recompute from remaining valid sources per policy rather than assuming every revocation event means total rights equal zero.
 
-Sự kiện từ nguồn bên ngoài cũng phải được xác thực và liên kết đúng tenant, chủ thể, nguồn và thế hệ. Một chữ ký hợp lệ không chứng minh sự kiện cũ còn được phép tác động vào grant mới.
+Events from external sources must also be authenticated and linked to the exact tenant, subject, source, and generation. A valid signature does not prove an old event is allowed to affect a new grant.
 
-### 9.4. Xác nhận lan truyền là trạng thái vận hành riêng
+### 9.4. Propagation confirmation is a separate operational state
 
-Nguồn có thẩm quyền có thể đã thu hồi trong khi một dịch vụ ngoài chưa xác nhận. Cần phân biệt quyết định nghiệp vụ đã commit với trạng thái thực thi hoặc xác nhận ở các hệ thống phụ thuộc.
+The authoritative source may have revoked while an external service has not yet acknowledged. Separate the committed business decision from enforcement or acknowledgment states in dependent systems.
 
-Có thể theo dõi điểm đã xử lý, consumer chậm và lỗi đồng bộ để biết độ trễ thực tế. Không đổi grant về `ACTIVE` chỉ vì gửi thông báo thu hồi thất bại; giữ quyết định đúng và phục hồi phần phân phối.
+Track processed watermarks, consumer lag, and sync errors to know actual latency. Do not flip a grant back to `ACTIVE` simply because sending a revocation notification failed; preserve the right decision and recover propagation.
 
-## 10. Thu hồi khi thao tác đang diễn ra
+## 10. Revocation during in-flight operations
 
-### 10.1. Chọn điểm phân xử rõ ràng
+### 10.1. Choosing a clear arbitration point
 
-Một request có thể kiểm tra quyền trước khi thu hồi rồi chỉ ghi dữ liệu sau khi thu hồi đã commit. Đây là khoảng cách giữa lúc kiểm tra và lúc sử dụng quyết định.
+A request may check permissions before revocation and only write data after revocation commits. This is the gap between checking and using the decision.
 
-Sản phẩm cần xác định một trong các quy tắc, theo loại thao tác:
+Products must choose one rule per operation type:
 
-- Thao tác đã được chấp nhận trước điểm thu hồi được phép hoàn tất.
-- Phải còn quyền tại thời điểm commit thay đổi quan trọng.
-- Với công việc dài, phải còn quyền tại các checkpoint hoặc trước từng phần có tác dụng không thể đảo ngược.
+- Operations accepted before the revocation point are allowed to finish.
+- Rights must still be valid at the time significant changes commit.
+- For long jobs, rights must still hold at checkpoints or before each irreversible step.
 
-Không có một quy tắc chung đúng cho mọi hoạt động. Điều cần tránh là mỗi dịch vụ tự chọn một ý nghĩa khác nhau mà không có chủ đích.
+No single rule fits every activity. Avoid letting each service invent a different interpretation unintentionally.
 
-### 10.2. Kiểm tra lại chưa đủ nếu vẫn còn khoảng đua
+### 10.2. Re-checking is insufficient if race windows remain
 
-Với dữ liệu và quyền trong cùng cơ sở dữ liệu, có thể phối hợp bằng transaction, khóa hàng hoặc phiên bản được kiểm tra theo một giao thức đồng bộ chung. Thu hồi và thao tác sử dụng quyền phải tham gia cùng cơ chế phân xử.
+When data and permissions reside in the same database, coordinate using transactions, row locks, or version checks under a shared synchronization protocol. Revocation and entitlement-using operations must participate in the same arbitration mechanism.
 
-Chỉ đọc lại `grant.state` rồi thực hiện một câu lệnh khác không được bảo vệ vẫn có thể bị xen kẽ bởi thu hồi. Cần chứng minh thao tác commit trước hay sau thu hồi theo thứ tự mà thiết kế bảo đảm.
+Simply re-reading `grant.state` and running another unprotected statement can still be interleaved by a revocation. You must prove whether the operation commits before or after revocation according to the order guaranteed by the design.
 
-Nếu việc thực thi ở một hệ thống ngoài, transaction cục bộ không tự rollback được tác dụng đã xảy ra. Có thể cần lệnh công việc có định danh, ngân sách hoặc giấy phép thực thi có hạn, xác minh tại nơi nhận, checkpoint và cơ chế dừng hoặc bù phù hợp.
+If execution occurs in an external system, local transactions cannot roll back external effects. You may need identified work commands, bounded execution budgets or permits, verification at the recipient, checkpoints, and appropriate stop or compensation mechanisms.
 
-Một lần gọi mạng đã ra ngoài không được coi là đã bị thu hồi chỉ vì cờ trong hệ thống chính vừa đổi. Phải quản lý trạng thái đang chạy và kết quả chưa rõ theo hợp đồng của công việc.
+An outbound network call already made cannot be treated as revoked simply because a flag in the primary system just flipped. Manage in-flight states and uncertain outcomes per the job's contract.
 
-### 10.3. Worker, kết nối dài và tải dữ liệu
+### 10.3. Workers, long-lived connections, and data downloads
 
-| Đường sử dụng | Nguy cơ sau thu hồi | Cách tổ chức cần xem xét |
+| Usage path | Post-revocation risk | Organization to consider |
 |---|---|---|
-| Job còn nằm trong hàng đợi | Chạy bằng quyết định quyền cũ | Kiểm tra grant, thế hệ và trạng thái khi nhận việc |
-| Job đang chạy | Tiếp tục xử lý hoặc công bố kết quả | Checkpoint, hủy hợp tác và quy tắc cho phần đã chấp nhận |
-| WebSocket hoặc luồng dữ liệu | Phiên mở trước vẫn nhận dữ liệu mới | Kiểm tra lại, đóng phiên hoặc dừng phân phối theo phạm vi |
-| URL tải có chữ ký | Link đã cấp vẫn dùng được đến hết hạn | Thời hạn ngắn, kiểm tra trực tuyến hoặc cơ chế thu hồi phù hợp |
-| API batch | Một quyết định đầu batch bao phủ quá nhiều việc | Chốt phạm vi và kiểm tra tại điểm cần thiết theo chính sách |
+| Job still in queue | Runs using stale authorization decision | Check grant, generation, and state upon claiming work |
+| Job currently running | Continues processing or publishes result | Checkpoints, cooperative cancellation, and rules for accepted work |
+| WebSocket or data stream | Previously opened session continues receiving new data | Re-check, close session, or stop scoped delivery |
+| Pre-signed download URL | Already-issued link works until expiry | Short lifetime, online check, or suitable revocation mechanism |
+| Batch API | Single head-of-batch decision covers too much work | Pin scope and check at required points per policy |
 
-Đường tải đi thẳng đến kho lưu trữ có thể không qua API entitlement nữa. Nếu link không hỗ trợ thu hồi trước hạn, phải tính thời gian còn dùng được của link vào bảo đảm thực tế, hoặc thay thiết kế phân phối cho tài nguyên nhạy cảm.
+Download paths going straight to object storage may bypass the entitlement API. If links do not support early revocation, factor the link's remaining lifetime into actual guarantees, or change the delivery architecture for sensitive resources.
 
-Thu hồi quyền truy cập tương lai không thể tự xóa các bản sao dữ liệu người dùng đã tải về. Cần phân biệt kiểm soát truy cập hệ thống với những nghĩa vụ và biện pháp quản lý bản sao bên ngoài.
+Revoking future access cannot delete copies of data the user has already downloaded. Separate system access control from external copy governance obligations and controls.
 
-## 11. Cấp lại, điều chỉnh phạm vi và lợi ích đi kèm
+## 11. Re-issuance, scope adjustments, and associated benefits
 
-### 11.1. Cấp lại cần căn cứ mới hoặc căn cứ đã được xác minh
+### 11.1. Re-issuance requires new or verified grounds
 
-Sau khi thu hồi, không khôi phục grant chỉ vì một job retry lại bước cấp quyền. Cấp lại hợp lệ cần kiểm tra nguồn còn hiệu lực, quyền của người thực hiện và chính sách hiện hành.
+After revocation, never restore a grant simply because a job retries the issuance step. Valid re-issuance requires checking an active source, the operator's authority, and current policy.
 
-Một lựa chọn dễ truy vết là tạo grant mới có tham chiếu đến quyết định cấp lại. Nếu dùng chung định danh qua nhiều thế hệ, mọi thao tác và sự kiện phải mang đúng thế hệ để thu hồi cũ không tác động vào lần cấp mới.
+A traceable option is creating a new grant referencing the re-issuance decision. If sharing an identifier across generations, all operations and events must carry the exact generation so old revocations do not affect new issuances.
 
-Không xóa lịch sử thu hồi để làm như quyền luôn tồn tại. Lịch sử cần giải thích được khoảng nào bị thu hồi, khi nào được cấp lại và dựa trên căn cứ gì.
+Never delete revocation history to make it look as if the right always existed. History must explain which intervals were revoked, when rights were re-issued, and on what basis.
 
-### 11.2. Thu hẹp phạm vi khác với xóa mọi quyền
+### 11.2. Narrowing scope differs from deleting all rights
 
-Khi hạ gói hoặc bỏ một tài nguyên, chỉ những tính năng và phạm vi liên quan cần bị thay đổi. Cách triển khai có thể là kết thúc grant cũ rồi cấp tập grant mới, hoặc cập nhật theo mô hình có phiên bản và lịch sử rõ ràng.
+When downgrading a plan or removing a resource, only the relevant features and scopes should change. Implementation can terminate old grants and issue a new set, or update under a model with explicit versions and history.
 
-Không dùng một phép cập nhật toàn bộ entity từ dữ liệu cũ làm mất một lệnh thu hồi mới. Các luồng cấp, đổi phạm vi và thu hồi phải cùng bảo vệ phiên bản hoặc trạng thái nguồn theo giao thức đã chọn.
+Never perform a full entity overwrite from stale data that wipes out a new revocation command. Issuance, scope change, and revocation flows must all guard versions or source state under the chosen protocol.
 
-### 11.3. Không tự tái cấp hạn mức và ưu đãi
+### 11.3. Do not auto-regrant quotas and promotional benefits
 
-Entitlement cho phép sử dụng tính năng khác với số dư credit, hạn mức theo kỳ hoặc quyền nhận khuyến mại. Thu hồi rồi cấp lại tính năng không mặc nhiên được đặt lại tất cả các lợi ích đó.
+An entitlement enabling a feature differs from credit balances, periodic quotas, or promotional eligibility. Revoking then re-granting a feature must not automatically reset all of those benefits.
 
-Ví dụ, nếu dùng thử chỉ được nhận một lần theo chính sách, việc cấp lại quyền xuất báo cáo không được tự tạo thêm một kỳ dùng thử. Nếu quyền kết thúc nhưng còn một khoản phí hợp lệ chưa xử lý, thu hồi không xóa nghĩa vụ ấy.
+For example, if a trial is one-time per policy, re-granting report export must not automatically create another trial period. If access ends while a valid unprocessed charge remains, revocation does not erase that obligation.
 
-## 12. Kiểm toán và đối soát kết quả thu hồi
+## 12. Auditing and reconciling revocation outcomes
 
-Một operation cần truy vết được mục tiêu, nguồn, phạm vi, lý do, chủ thể khởi tạo, dịch vụ thực thi, chính sách, phê duyệt nếu có, thời điểm hiệu lực và phiên bản kết quả.
+An operation must be traceable by target, source, scope, reason, initiating subject, executing service, policy, approval if any, effective time, and resulting version.
 
-Quyết định truy cập quan trọng nên có mã liên kết giúp giải thích vì sao được cho phép hoặc bị từ chối. Không cần ghi mọi dữ liệu nhạy cảm; cần đủ căn cứ về grant, lệnh cấm, phiên bản và độ mới của dữ liệu khi điều tra.
+Important access decisions should have a correlation ID explaining why they were allowed or denied. Recording every piece of sensitive data is unnecessary; record sufficient evidence regarding grants, bans, versions, and data freshness for investigation.
 
-Các kiểm tra đối soát hữu ích gồm:
+Useful reconciliation checks include:
 
-- Nguồn cấp đã chấm dứt nhưng grant liên quan vẫn được dùng ngoài chính sách.
-- Grant đã bị thu hồi nhưng projection cục bộ còn cho phép quá thời gian cam kết.
-- Sự kiện cũ làm giảm phiên bản hoặc hồi sinh trạng thái đã kết thúc.
-- Grant mới bị mất quyền do consumer áp dụng một lệnh thu hồi nguồn cũ quá rộng.
-- Truy cập thành công sau mốc thu hồi mà không có grant độc lập hợp lệ khác.
-- Thao tác thu hồi thiếu quyền, thiếu phê duyệt hoặc tham chiếu sai tenant.
-- Dịch vụ phụ thuộc chậm xác nhận, mất sự kiện hoặc không thể bắt kịp trạng thái nguồn.
+- Grant source terminated yet linked grants remain usable outside policy.
+- Grant revoked yet local projections still allow beyond committed latency.
+- Old events lowering versions or resurrecting terminal states.
+- New grants losing rights because a consumer applied an overly broad old source revocation.
+- Access succeeding after revocation timestamp without another valid independent grant.
+- Revocation lacking authority, missing approval, or referencing the wrong tenant.
+- Dependent services slow to acknowledge, losing events, or unable to catch up to source state.
 
-Một truy cập thành công sau khi G1 bị thu hồi không tự chứng minh lỗi nếu G2 vẫn cho phép đúng phạm vi. Audit phải xem căn cứ thực sự của quyết định, không chỉ tìm theo tên tính năng.
+A successful access after G1 is revoked does not prove a bug if G2 still authorizes the exact scope. Audits must examine the actual basis of the decision rather than searching only by feature name.
 
-Ngược lại, số lượng sự kiện thu hồi đã phát không chứng minh mọi nơi thực thi đã ngừng quyền. Cần đo độ trễ từ mốc hiệu lực đến điểm cuối cùng còn chấp nhận quyết định cũ, theo từng đường truy cập liên quan.
+Conversely, the count of emitted revocation events does not prove every enforcement point stopped allowing access. Measure latency from effective time to the last point accepting a stale decision, per relevant access path.
 
-Nếu phát hiện sai lệch, xác định nguồn sự thật và phạm vi trước khi sửa. Projection lỗi có thể được dựng lại từ nguồn hợp lệ; grant bị thu hồi nhầm cần thao tác cấp lại được phép. Công cụ phục hồi phải có chống trùng và lịch sử, tránh biến sửa sai thành đường cấp quyền không kiểm soát.
+When discrepancies are found, establish source of truth and scope before fixing. Corrupted projections can be rebuilt from valid sources; mistakenly revoked grants need an authorized re-issuance operation. Recovery tools require deduplication and history to avoid turning fixes into uncontrolled granting paths.
 
-## 13. Các tình huống kiểm thử tấn công logic
+## 13. Logic attack test scenarios
 
-Các tình huống dưới đây là thiết kế kiểm thử cho bài học, chưa phải kết quả chạy trên một hệ thống cụ thể. Kiểm tra cả response, trạng thái nguồn, projection, token, cache, công việc và lịch sử kiểm toán.
+The scenarios below are test designs for this lesson, not test results on a specific system. Inspect responses, source state, projections, tokens, caches, jobs, and audit history alike.
 
-| Tình huống | Cách tạo điều kiện | Kết quả cần bảo đảm |
+| Scenario | Setup | Result to guarantee |
 |---|---|---|
-| Đổi grant của tenant khác | Gửi mã mục tiêu không thuộc phạm vi người gọi | Từ chối, không thay đổi đối tượng đích |
-| Mở rộng phạm vi qua request | Gửi cờ thu hồi mọi tính năng hoặc mọi user | Không vượt phạm vi được cấp quyền |
-| Bỏ qua phê duyệt | Gửi `approved: true` hoặc gọi thẳng API nội bộ lộ ra | Không chấp nhận thiếu bằng chứng phê duyệt hợp lệ |
-| Lùi ngày thu hồi | Gửi thời gian quá khứ để tác động quyền lợi | Áp dụng đúng chính sách thời gian của máy chủ |
-| Retry cùng key | Commit xong nhưng làm mất response | Trả thao tác gốc, không lặp tác dụng phụ |
-| Cùng key khác mục tiêu | Đổi grant hoặc chế độ | Xung đột, không tạo hiệu lực mới |
-| Hai request thu hồi đồng thời | Cho hai luồng cùng đọc trạng thái cũ | Một chuyển trạng thái hợp lệ và kết quả nhất quán |
-| Thu hồi G1 còn G2 | Hai grant độc lập cho cùng tài nguyên | Chỉ mất đóng góp G1; quyền còn lại theo đúng chính sách |
-| Lệnh cấm ưu tiên | G2 còn hiệu lực nhưng có lệnh cấm đúng phạm vi | Quyết định từ chối theo thứ tự ưu tiên đã định |
-| Sự kiện cấp cũ đến muộn | Giao version cũ sau sự kiện thu hồi | Không hồi sinh grant đã kết thúc |
-| Thu hồi cũ đến sau cấp lại | G1 bị thu hồi, G2 được cấp rồi phát lại sự kiện G1 | Không xóa hoặc thu hồi nhầm G2 |
-| Token còn hạn | Dùng token phát hành trước thu hồi | Bị chặn trong bảo đảm thời gian của đường truy cập |
-| Cache và epoch cũ | Trì hoãn cập nhật ở nơi kiểm tra quyền | Không kéo dài quyền vượt giới hạn đã cam kết |
-| Làm mới token từ dữ liệu cũ | Liên tục xin token mới sau thu hồi | Không gia hạn quyền cũ vô thời hạn |
-| Worker lịch bị dừng | Cho thời gian qua `revocation_effective_at` | Quyết định quyền chặn đúng mốc dù trạng thái chưa được dọn |
-| Job hoặc phiên dài | Thu hồi khi job đang chạy hoặc kết nối đang mở | Dừng hoặc hoàn tất theo chính sách đã định, không tự cấp việc mới |
-| Nguồn quyền không truy cập được | Giả lập timeout tra cứu | Không tự cho phép ngoài quy tắc dùng dữ liệu cũ đã định |
-| Lỗi giữa transaction | Gây lỗi sau đổi grant, trước ghi outbox | Rollback toàn bộ phần thay đổi cần nguyên tử |
+| Swap in another tenant's grant | Send target ID outside caller's scope | Rejected; target object unchanged |
+| Expand scope via request | Send flags to revoke all features or all users | Does not exceed authorized scope |
+| Bypass approval | Send `approved: true` or call exposed internal API | Rejected without valid approval evidence |
+| Backdate revocation | Send past timestamp to manipulate benefits | Applies server's exact time policy |
+| Retry with same key | Commit succeeded but response lost | Returns original operation; no repeated side effects |
+| Same key different target | Change grant or mode | Conflict; no new effect produced |
+| Two concurrent revocations | Let two flows read stale state together | One valid state transition and consistent outcome |
+| Revoke G1 while G2 remains | Two independent grants for the same resource | Only G1's contribution removed; remaining rights follow policy |
+| Priority ban | G2 valid but scoped ban exists | Denies per defined precedence order |
+| Late old grant event | Deliver old version after revocation event | Does not resurrect ended grant |
+| Old revocation after re-grant | G1 revoked, G2 granted, replay G1 event | Does not delete or wrongly revoke G2 |
+| Unexpired token | Use token issued prior to revocation | Blocked within the access path's time guarantee |
+| Stale cache and epoch | Delay updates at authorization checker | Does not extend rights beyond committed bound |
+| Refresh token from stale data | Repeatedly request new tokens after revocation | Does not prolong old rights indefinitely |
+| Scheduled worker stopped | Advance time past `revocation_effective_at` | Decision blocks on time even though state not yet cleaned |
+| Long job or open session | Revoke while job runs or connection open | Stops or finishes per policy; spawns no new work |
+| Authorization source unreachable | Simulate lookup timeout | Does not auto-allow outside defined stale-use rules |
+| Mid-transaction failure | Inject failure after updating grant, before writing outbox | Entire atomic change rolls back |
 
-Kiểm thử ranh giới thời gian nên dùng đồng hồ có thể điều khiển và kiểm tra ngay trước, đúng tại, ngay sau mốc hiệu lực. Kiểm thử cạnh tranh cần điểm đồng bộ để các luồng thật sự chồng lấn tại bước quyết định.
+Time-boundary tests should use controllable clocks and verify right before, exactly at, and right after the effective timestamp. Concurrency tests need synchronization barriers so threads genuinely overlap at the decision step.
 
-Đối với khóa, transaction và ràng buộc, cần kiểm thử tích hợp trên hệ quản trị thực tế. Đối với hệ thống phân tán, phải mô phỏng được mất sự kiện, phát lại, sai thứ tự, cache cũ và khởi động lại consumer; chỉ kiểm tra hàm đổi trạng thái trong bộ nhớ không chứng minh được bảo đảm thu hồi.
+For locks, transactions, and constraints, run integration tests against a real DBMS. For distributed systems, simulate dropped events, replays, reordering, stale caches, and consumer restarts; testing state-transition functions in memory alone does not prove revocation guarantees.
 
-## 14. Bài tập áp dụng và tiêu chí thiết kế
+## 14. Applied exercise and design criteria
 
-Một người dùng U trong tenant T có:
+User U in tenant T holds:
 
 ```text
-G1: REPORT_EXPORT, dự án P, nguồn thuê bao S, generation 3
-G2: REPORT_EXPORT, dự án P, nguồn hỗ trợ M, còn hạn độc lập
-G3: REPORT_EXPORT, dự án Q, nguồn hợp đồng C
+G1: REPORT_EXPORT, project P, subscription source S, generation 3
+G2: REPORT_EXPORT, project P, support source M, independently unexpired
+G3: REPORT_EXPORT, project Q, contract source C
 
-G1 được thu hồi hiệu lực từ 2027-01-01T00:00:00Z.
+G1 is revoked effective 2027-01-01T00:00:00Z.
 ```
 
-Giả sử các grant được kết hợp theo quan hệ “hoặc” và không có điều kiện bổ sung, hãy phân tích:
+Assuming grants combine via "or" with no extra conditions, analyze:
 
-1. U gọi xuất báo cáo P ngay sau khi G1 bị thu hồi.
-2. Một lệnh cấm bảo mật cho `REPORT_EXPORT` của U trong P có hiệu lực, ưu tiên hơn grant.
-3. Consumer nhận sự kiện cấp G1 phiên bản cũ sau sự kiện thu hồi.
-4. Người dùng nhận G4 từ lần mua mới, rồi sự kiện thu hồi G1 được phát lại.
-5. API đã xóa cache nhưng URL tải đã cấp trước đó vẫn còn hiệu lực.
+1. U triggers report export for P immediately after G1 is revoked.
+2. A security ban on `REPORT_EXPORT` for U in P takes effect, taking precedence over grants.
+3. Consumer receives an old-version grant event for G1 after the revocation event.
+4. User receives G4 from a new purchase, then G1's revocation event is replayed.
+5. API clears cache, yet a previously issued download URL remains valid.
 
-Ở tình huống 1, G2 vẫn có thể cho phép truy cập P; G3 chỉ liên quan đến Q. Audit cần ghi nhận căn cứ G2, không kết luận thu hồi G1 thất bại chỉ vì API trả thành công.
+In scenario 1, G2 may still permit access to P; G3 pertains only to Q. Audit must record G2 as the basis, rather than concluding G1 revocation failed simply because the API succeeded.
 
-Ở tình huống 2, lệnh cấm đúng phạm vi phải chặn P dù G2 còn hiệu lực. Nó không tự cấm Q nếu phạm vi quyết định chỉ là P.
+In scenario 2, the properly scoped ban must block P even though G2 remains valid. It does not automatically ban Q if the decision scope is only P.
 
-Ở tình huống 3 và 4, trạng thái, phiên bản và định danh nguồn phải ngăn hồi sinh G1 hoặc vô hiệu hóa nhầm G4. Retry của thao tác cũ vẫn gắn với grant cũ.
+In scenarios 3 and 4, states, versions, and source identifiers must prevent resurrecting G1 or wrongly invalidating G4. Retries of old operations still tie to the old grant.
 
-Ở tình huống 5, xóa cache API không thu hồi được một đường tải độc lập không kiểm tra lại entitlement. Nếu link tiếp tục dùng được trong thời gian chính sách không cho phép, cần thay thời hạn hoặc kiến trúc phân phối, không chỉ thêm một sự kiện xóa cache nữa.
+In scenario 5, clearing API caches cannot revoke an independent download path that does not re-check entitlements. If links remain usable longer than policy permits, change link lifetimes or delivery architecture rather than just emitting another cache-eviction event.
 
-Một thiết kế thu hồi có thể được đánh giá bằng chuỗi câu hỏi:
+A revocation design can be evaluated via a chain of questions:
 
 ```text
-Ai được phép thu hồi đối tượng này?
-    -> Đang thu hồi grant, nguồn hay tạo lệnh cấm phạm vi nào?
-    -> Thời điểm có hiệu lực và thứ tự trạng thái được xác lập ở đâu?
-    -> Những grant độc lập nào vẫn còn được phép áp dụng?
-    -> Retry và sự kiện cũ được nhận diện bằng gì?
-    -> Mọi nơi thực thi đọc trạng thái đủ mới bằng cách nào?
-    -> Công việc đang chạy và đường tải đã cấp xử lý ra sao?
-    -> Bằng chứng nào chứng minh độ trễ và kết quả thực tế?
+Who is permitted to revoke this object?
+    -> Is it revoking a grant, a source, or creating a scoped ban?
+    -> Where are effective time and state ordering established?
+    -> Which independent grants remain permitted to apply?
+    -> How are retries and old events identified?
+    -> How do all enforcement points read sufficiently fresh state?
+    -> How are in-flight jobs and issued download paths handled?
+    -> What evidence proves actual latency and real-world outcomes?
 ```
 
-Thu hồi quyền chỉ đạt mục tiêu khi quyết định đúng ở nguồn được thực thi đúng phạm vi tại nơi sử dụng tài nguyên. Trạng thái dữ liệu, chính sách kết hợp grant, token, cache, worker và lịch sử kiểm toán phải cùng bảo vệ các bất biến đó.
+Revocation achieves its goal only when right decisions at the source are enforced within the exact scope where resources are used. Data state, grant combination policy, tokens, caches, workers, and audit history must protect those invariants together.

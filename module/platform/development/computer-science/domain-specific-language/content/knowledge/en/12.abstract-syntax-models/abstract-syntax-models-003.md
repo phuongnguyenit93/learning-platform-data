@@ -1,23 +1,23 @@
-# Tham chiếu và containment
+# References and Containment
 
-## Vai trò của quan hệ trong mô hình trừu tượng
+## Role of Relationships in Abstract Models
 
-Một ngôn ngữ chuyên miền (domain-specific language, DSL) không chỉ có từ khóa và quy tắc cú pháp. Để phân tích, kiểm tra và thực thi chương trình, hệ thống thường chuyển văn bản nguồn thành một mô hình trừu tượng gồm các đối tượng có cấu trúc và các quan hệ giữa chúng. Mô hình này có thể là Abstract Syntax Tree (AST), mô hình miền, mô hình đối tượng hoặc một dạng biểu diễn trung gian.
+A domain-specific language (DSL) consists of more than keywords and syntax rules. To analyze, validate, and execute programs, a system usually transforms source text into an abstract model made up of structured objects and relationships among them. This model can be an Abstract Syntax Tree (AST), a domain model, an object model, or an intermediate representation.
 
-Khi xây dựng mô hình, hai loại quan hệ xuất hiện thường xuyên là **containment** và **reference**:
+When building a model, two types of relationships appear frequently: **containment** and **reference**:
 
-- **Containment (quan hệ chứa hoặc sở hữu)** biểu thị một phần tử là thành phần cấu trúc của một phần tử khác. Phần tử chứa quản lý cấu trúc và thường quản lý vòng đời của phần tử được chứa.
-- **Reference (quan hệ tham chiếu)** biểu thị một phần tử liên kết đến một phần tử khác có danh tính trong mô hình. Tham chiếu tạo kết nối giữa các phần tử nhưng không nhất thiết sở hữu hoặc quản lý vòng đời của phần tử đích.
+- **Containment (ownership or composition relationship)** indicates that one element is a structural part of another element. The containing element manages the structure and typically manages the lifecycle of the contained element.
+- **Reference** indicates that one element links to another element that has its own identity in the model. A reference creates a connection between elements without necessarily owning or managing the target element's lifecycle.
 
-Hai quan hệ này có thể cùng xuất hiện trong một mô hình. Chẳng hạn, một module chứa các khai báo rule; một biểu thức điều kiện chứa các node toán tử và literal; một lời gọi hàm chứa danh sách đối số nhưng tham chiếu đến khai báo hàm được định nghĩa ở nơi khác.
+Both relationships can appear together in the same model. For instance, a module contains rule declarations; a conditional expression contains operator and literal nodes; a function call contains an argument list while referencing a function declaration defined elsewhere.
 
-Phân biệt đúng containment và reference rất quan trọng. Nó ảnh hưởng đến cách xây AST, quản lý danh tính, điều hướng mô hình, kiểm tra tính hợp lệ, tuần tự hóa, tải và lưu tài nguyên, phát hiện chu trình, tái sử dụng thành phần và tạo thông báo lỗi.
+Properly distinguishing containment from reference is critical. It affects AST construction, identity management, model traversal, validation, serialization, resource loading and saving, cycle detection, component reuse, and error reporting.
 
-## Containment là gì?
+## What Is Containment?
 
-Containment là quan hệ cấu trúc trong đó một phần tử đóng vai trò container và một hoặc nhiều phần tử khác là nội dung của nó. Phần tử con tồn tại như một phần của cấu trúc cha trong mô hình.
+Containment is a structural relationship in which one element acts as a container and one or more other elements form its contents. Child elements exist as part of the parent structure within the model.
 
-Ví dụ trong một AST:
+Example in an AST:
 
     Rule
       condition
@@ -33,24 +33,24 @@ Ví dụ trong một AST:
           PropertyAccess(shipment.fee)
           NumberLiteral(0)
 
-Trong mô hình này, node Rule chứa node điều kiện và hành động. AndExpression chứa hai biểu thức con. GreaterThanExpression chứa toán hạng trái và phải. Các node con là thành phần cấu trúc của biểu thức cha.
+In this model, the `Rule` node contains condition and action nodes. `AndExpression` contains two child expressions. `GreaterThanExpression` contains left and right operands. Child nodes are structural parts of the parent expression.
 
-Một quan hệ containment thường có các đặc điểm:
+A containment relationship typically has the following characteristics:
 
-- Phần tử con thuộc về một container xác định trong mô hình.
-- Container chịu trách nhiệm tổ chức phần tử con trong cấu trúc của nó.
-- Phần tử con thường không được chia sẻ trực tiếp bởi nhiều container.
-- Khi container bị loại bỏ khỏi mô hình, phần tử con thường cũng bị loại bỏ khỏi cấu trúc đó.
-- Có thể điều hướng từ container đến các phần tử con và thường có thể truy ngược từ con đến container.
-- Cấu trúc containment thường tạo thành một cây hoặc một rừng cây, dù mô hình tổng thể có thể chứa thêm các reference tạo thành đồ thị.
+- A child element belongs to a specific container in the model.
+- The container is responsible for organizing child elements within its structure.
+- A child element is generally not directly shared by multiple containers.
+- When a container is removed from the model, its child elements are usually removed from that structure as well.
+- Navigation is possible from the container to its child elements, and usually back from a child to its container.
+- Containment structures typically form a tree or a forest, even though the overall model may include additional references that form a graph.
 
-Containment là một quan hệ về cấu trúc và quyền sở hữu trong mô hình. Nó không nhất thiết có nghĩa đối tượng con phải được cấp phát hoặc giải phóng bộ nhớ cùng thời điểm trong mọi ngôn ngữ lập trình. Ý nghĩa vòng đời cụ thể phụ thuộc framework và cách triển khai.
+Containment is a relationship of structure and ownership in the model. It does not necessarily mean child objects must be allocated or deallocated in memory at the same time in every programming language. Specific lifecycle semantics depend on the framework and implementation.
 
-## Reference là gì?
+## What Is a Reference?
 
-Reference là liên kết từ một phần tử nguồn đến một phần tử đích. Phần tử nguồn lưu thông tin đủ để xác định hoặc tìm ra đích, nhưng không sở hữu đích theo nghĩa containment.
+A reference is a link from a source element to a target element. The source element holds enough information to identify or locate the target, but does not own the target in the sense of containment.
 
-Ví dụ, một rule có thể gọi một hàm được khai báo trong module khác:
+For example, a rule may call a function declared in another module:
 
     Module "orders"
       FunctionDeclaration "calculateDiscount"
@@ -62,40 +62,40 @@ Ví dụ, một rule có thể gọi một hàm được khai báo trong module 
             name: "calculateDiscount"
             targetReference: FunctionDeclaration "calculateDiscount"
 
-FunctionCall thuộc containment của Action hoặc Rule. Nhưng tham chiếu từ FunctionCall đến FunctionDeclaration là reference. Khai báo hàm không trở thành con của lời gọi hàm; nó vẫn thuộc module nơi nó được định nghĩa.
+`FunctionCall` is contained by `Action` or `Rule`. However, the link from `FunctionCall` to `FunctionDeclaration` is a reference. The function declaration does not become a child of the function call; it remains owned by the module where it was defined.
 
-Reference thường có các đặc điểm:
+References typically have the following characteristics:
 
-- Đích có thể nằm ở nơi khác trong cùng mô hình hoặc trong một tài nguyên khác.
-- Nhiều phần tử nguồn có thể tham chiếu cùng một đích.
-- Xóa phần tử nguồn không nhất thiết xóa đích.
-- Di chuyển phần tử đích có thể không làm thay đổi danh tính của nó, nếu hệ thống dùng ID ổn định.
-- Reference có thể tạo quan hệ nhiều-nhiều và chu trình trong đồ thị mô hình.
-- Reference có thể cần được phân giải (resolve) trước khi dùng để kiểm tra kiểu hoặc thực thi.
+- The target can reside elsewhere in the same model or in another resource.
+- Multiple source elements can reference the same target.
+- Deleting a source element does not necessarily delete the target.
+- Moving a target element may not change its identity if the system uses stable IDs.
+- References can form many-to-many relationships and cycles in the model graph.
+- A reference may need to be resolved before being used for type checking or execution.
 
-Reference có thể được biểu diễn bằng con trỏ đối tượng, ID, URI, tên có namespace, khóa trong cơ sở dữ liệu hoặc một đối tượng proxy. Cách biểu diễn phụ thuộc yêu cầu lưu trữ, tải lười, phân tán và quản lý phiên bản.
+A reference can be represented as an object pointer, ID, URI, namespaced name, database key, or proxy object. The representation depends on storage, lazy loading, distribution, and versioning requirements.
 
-## So sánh containment và reference
+## Comparing Containment and Reference
 
-| Khía cạnh | Containment | Reference |
+| Aspect | Containment | Reference |
 |---|---|---|
-| Ý nghĩa | Quan hệ cấu trúc, chứa và sở hữu | Quan hệ liên kết đến phần tử khác |
-| Vòng đời | Thường gắn với container | Độc lập với phần tử nguồn |
-| Chia sẻ đích | Thông thường một phần tử con có một container | Nhiều nguồn có thể cùng tham chiếu một đích |
-| Điều hướng | Từ cha đến con, thường có đường đi ngược | Từ nguồn đến đích; có thể có nhiều đường liên kết |
-| Hình dạng mô hình | Tạo cấu trúc cây hoặc rừng cây | Tạo đồ thị liên kết |
-| Xóa phần tử nguồn | Xóa container thường loại bỏ các phần tử con | Xóa nguồn không xóa đích |
-| Di chuyển phần tử | Là thay đổi vị trí cấu trúc và container | Có thể giữ nguyên reference nếu danh tính đích ổn định |
-| Tuần tự hóa | Thường ghi lồng nhau trong container | Thường ghi ID, URI hoặc khóa tham chiếu |
-| Ví dụ DSL | Rule chứa condition và action | FunctionCall tham chiếu FunctionDeclaration |
+| Meaning | Structural, containing, and owning relationship | Linking relationship to another element |
+| Lifecycle | Typically tied to the container | Independent of the source element |
+| Target sharing | Normally one child element has one container | Many sources can reference one target |
+| Navigation | Parent to child, usually with a reverse path | Source to target; multiple links possible |
+| Model shape | Forms a tree or forest structure | Forms a link graph |
+| Deleting source | Deleting container usually removes child elements | Deleting source does not delete target |
+| Moving elements | Changes structural position and container | Reference can remain intact if target identity is stable |
+| Serialization | Usually nested inside the container | Usually written as ID, URI, or reference key |
+| DSL example | `Rule` contains `condition` and `action` | `FunctionCall` references `FunctionDeclaration` |
 
-Một cách ghi nhớ là: containment trả lời câu hỏi “phần tử này nằm trong cấu trúc nào và ai sở hữu nó?”, còn reference trả lời “phần tử này liên kết đến đối tượng nào?”.
+A useful rule of thumb is: containment answers "which structure does this element belong to and who owns it?", whereas reference answers "which object does this element link to?".
 
-Không nên chỉ dựa vào hình thức dữ liệu để phân loại. Một thuộc tính có kiểu đối tượng chưa chắc là containment; nó có thể là reference. Cần xác định ý nghĩa miền và vòng đời của quan hệ.
+Do not classify solely by data shape. An attribute with an object type is not automatically containment; it may be a reference. You must determine the domain meaning and lifecycle of the relationship.
 
-## Mô hình ví dụ cho DSL quy tắc
+## Example Model for a Rule DSL
 
-Giả sử DSL hỗ trợ module, rule, biểu thức, khai báo hàm và lời gọi hàm. Một mô hình trừu tượng có thể được tổ chức như sau:
+Suppose a DSL supports modules, rules, expressions, function declarations, and function calls. An abstract model might be organized as follows:
 
     Model
       modules: Module[*]
@@ -118,24 +118,24 @@ Giả sử DSL hỗ trợ module, rule, biểu thức, khai báo hàm và lời 
       arguments: Expression[*]
       target: FunctionDeclaration [reference]
 
-Trong ví dụ:
+In this example:
 
-- Model chứa các Module.
-- Module chứa các Declaration.
-- Rule chứa Expression điều kiện và các Action.
-- FunctionDeclaration chứa Parameter và biểu thức thân hàm.
-- FunctionCall chứa các biểu thức đối số.
-- FunctionCall tham chiếu đến FunctionDeclaration.
+- `Model` contains `Module` elements.
+- `Module` contains `Declaration` elements.
+- `Rule` contains the condition `Expression` and `Action` elements.
+- `FunctionDeclaration` contains `Parameter` elements and the body expression.
+- `FunctionCall` contains argument expressions.
+- `FunctionCall` references `FunctionDeclaration`.
 
-Các quan hệ đầu tiên là containment. Quan hệ target từ FunctionCall đến FunctionDeclaration là reference.
+The first relationships are containment. The `target` relationship from `FunctionCall` to `FunctionDeclaration` is a reference.
 
-Một mô hình như vậy giúp tách hai câu hỏi: “cấu trúc chương trình được tổ chức ra sao?” và “các phần tử trong chương trình liên kết với nhau như thế nào?”.
+Such a model separates two questions: "how is the program structure organized?" and "how do elements in the program link to one another?".
 
-## Vì sao không thể biểu diễn mọi quan hệ bằng containment?
+## Why Can't Every Relationship Be Represented as Containment?
 
-Nếu mọi liên kết đều được mô hình hóa thành containment, một phần tử sẽ bị sao chép hoặc bị đặt sai vị trí cấu trúc khi được dùng ở nhiều nơi.
+If every link were modeled as containment, an element would be duplicated or placed in the wrong structural location whenever used in multiple places.
 
-Giả sử hai rule cùng gọi một hàm:
+Suppose two rules call the same function:
 
     Module "shared"
       FunctionDeclaration "isEligible"
@@ -148,60 +148,60 @@ Giả sử hai rule cùng gọi một hàm:
       Rule "Free shipping"
         FunctionCall "isEligible"
 
-FunctionDeclaration chỉ nên được khai báo một lần trong module shared. Hai FunctionCall có thể tham chiếu đến cùng khai báo đó. Nếu coi khai báo hàm là containment của từng lời gọi, mô hình phải tạo bản sao của FunctionDeclaration dưới mỗi FunctionCall. Khi sửa hàm, các bản sao có thể lệch nhau; danh tính của khai báo cũng bị mất.
+`FunctionDeclaration` should only be declared once in the `shared` module. Both `FunctionCall` nodes can reference that same declaration. If the function declaration were treated as containment under each call, the model would have to duplicate `FunctionDeclaration` under every `FunctionCall`. When editing the function, copies could drift apart, and the declaration's identity would be lost.
 
-Reference giải quyết vấn đề này bằng cách giữ một đích dùng chung. Nó cho phép nhiều nguồn liên kết đến một đối tượng duy nhất mà không thay đổi quyền sở hữu cấu trúc.
+References solve this problem by maintaining a shared target. They allow many sources to link to a single object without altering structural ownership.
 
-## Vì sao không thể biểu diễn mọi quan hệ bằng reference?
+## Why Can't Every Relationship Be Represented as Reference?
 
-Nếu mọi quan hệ đều là reference, mô hình sẽ mất cấu trúc sở hữu rõ ràng. Các node AST có thể tồn tại rời rạc, khó xác định một phần tử thuộc rule, biểu thức hay module nào.
+If every relationship were a reference, the model would lose clear ownership structure. AST nodes would exist disconnectedly, making it hard to tell which rule, expression, or module an element belongs to.
 
-Ví dụ, nếu Rule chỉ tham chiếu đến condition và action mà không chứa chúng, hệ thống phải tìm một nơi khác để quản lý vòng đời và vị trí của các node đó. Việc xóa rule, sao chép rule hoặc tuần tự hóa rule trở nên phức tạp vì không có quan hệ cấu trúc rõ.
+For instance, if `Rule` only referenced `condition` and `action` without containing them, the system would have to find another place to manage the lifecycle and location of those nodes. Deleting, copying, or serializing a rule becomes complex without clear structural relationships.
 
-Containment cho biết thành phần nào tạo nên một đối tượng lớn hơn. Nó hỗ trợ duyệt cây, sao chép nhánh, xóa nhánh, định dạng và tuần tự hóa cấu trúc theo cách tự nhiên.
+Containment tells us which parts make up a larger object. It supports tree traversal, branch copying, branch deletion, formatting, and natural structural serialization.
 
-Do đó, mô hình thường dùng containment cho cấu trúc sở hữu và reference cho liên kết giữa các cấu trúc độc lập.
+Therefore, models generally use containment for ownership structure and references for links between independent structures.
 
-## Quan hệ một-một, một-nhiều và nhiều-nhiều
+## One-to-One, One-to-Many, and Many-to-Many Relationships
 
-Containment và reference đều có thể có bội số (multiplicity) khác nhau. Bội số mô tả số lượng phần tử có thể tham gia vào một quan hệ.
+Both containment and references can have different multiplicities. Multiplicity describes how many elements may participate in a relationship.
 
-Một số ký hiệu thường gặp:
+Common notations:
 
-| Ký hiệu | Ý nghĩa |
+| Notation | Meaning |
 |---|---|
-| 1 | Chính xác một |
-| 0..1 | Không hoặc một |
-| 0..* | Không hoặc nhiều |
-| 1..* | Ít nhất một |
-| m..n | Từ m đến n phần tử |
+| 1 | Exactly one |
+| 0..1 | Zero or one |
+| 0..* | Zero or more |
+| 1..* | At least one |
+| m..n | From m to n elements |
 
-Ví dụ:
+Example:
 
     Rule
       condition: Expression [1]
       actions: Action [1..*]
       parentGroup: RuleGroup [0..1 reference]
 
-Một Rule phải có đúng một condition, có ít nhất một action và có thể tham chiếu đến một RuleGroup. Quan hệ condition và actions là containment; parentGroup là reference nếu RuleGroup quản lý rule theo một cấu trúc độc lập.
+A `Rule` must have exactly one `condition`, at least one `action`, and may reference one `RuleGroup`. The `condition` and `actions` relationships are containment; `parentGroup` is a reference if `RuleGroup` manages rules via an independent structure.
 
-Bội số phải được xác định theo nghiệp vụ. Nếu một rule có thể không có action trong lúc người dùng đang soạn thảo nhưng phải có action trước khi chạy, mô hình có thể cho phép trạng thái chưa hoàn chỉnh và semantic validation sẽ báo lỗi ở giai đoạn phù hợp. Không nên nhầm bội số trong mô hình chỉnh sửa với điều kiện hợp lệ khi thực thi.
+Multiplicity should be determined by business rules. If a rule may have no actions while the user is drafting it but must have actions before running, the model can permit the incomplete state and let semantic validation report errors at the appropriate stage. Do not confuse multiplicity in an editing model with validity conditions at execution time.
 
-## Quy tắc sở hữu và tính duy nhất của containment
+## Ownership Rules and Uniqueness of Containment
 
-Trong nhiều mô hình đối tượng, một phần tử chỉ có một container trực tiếp tại một thời điểm. Điều này giúp cấu trúc containment không có nhiều cha và giữ được một đường đi duy nhất từ gốc đến node.
+In many object models, an element has at most one direct container at a time. This keeps the containment structure free of multiple parents and preserves a unique path from the root to each node.
 
-Ví dụ, một NumberLiteral không nên đồng thời là con của hai biểu thức khác nhau nếu mô hình coi mỗi node AST là một vị trí cú pháp cụ thể. Nếu cùng một giá trị xuất hiện trong hai biểu thức, parser nên tạo hai node literal riêng hoặc dùng một đối tượng giá trị bất biến được chia sẻ theo một cơ chế khác.
+For example, a `NumberLiteral` should not simultaneously be a child of two different expressions if the model treats each AST node as a specific syntactic position. If the same value appears in two expressions, the parser should create two separate literal nodes or use an immutable value object shared via another mechanism.
 
-Khi di chuyển node từ container này sang container khác, framework có thể tự động gỡ node khỏi container cũ hoặc từ chối thao tác. Cần quy định hành vi này để tránh một node xuất hiện hai lần trong cấu trúc.
+When moving a node from one container to another, a framework may automatically detach the node from the old container or reject the operation. This behavior must be defined to prevent a node from appearing twice in the structure.
 
-Một số mô hình cho phép chia sẻ các đối tượng bất biến, chẳng hạn kiểu dữ liệu hoặc metadata. Những đối tượng đó thường được liên kết bằng reference thay vì containment. Việc chia sẻ cần được phân biệt với quyền sở hữu cấu trúc.
+Some models allow sharing immutable objects, such as data types or metadata. Such objects are usually linked via references rather than containment. Sharing must be distinguished from structural ownership.
 
-## Reference có thể tạo chu trình
+## References Can Form Cycles
 
-Containment thường được thiết kế để tạo cây không chu trình. Reference thì có thể tạo chu trình vì các phần tử độc lập có thể liên kết lẫn nhau.
+Containment is typically designed to form an acyclic tree. References, on the other hand, can form cycles because independent elements can link to one another.
 
-Ví dụ, hai khai báo hàm có thể tham chiếu qua lại:
+For example, two function declarations can reference each other:
 
     Function A
       calls -> Function B
@@ -209,64 +209,64 @@ Ví dụ, hai khai báo hàm có thể tham chiếu qua lại:
     Function B
       calls -> Function A
 
-Đây có thể là đệ quy hợp lệ nếu DSL cho phép. Một chu trình khác có thể là lỗi, chẳng hạn hai module import nhau trong khi ngữ nghĩa module không cho phép phụ thuộc vòng.
+This may be valid recursion if allowed by the DSL. Another cycle might be an error, such as two modules importing each other when module semantics forbid circular dependencies.
 
-Vì reference có thể tạo đồ thị, các thuật toán xử lý cần lưu ý:
+Because references can form graphs, processing algorithms must account for them:
 
-- Duyệt đồ thị cần tập hợp visited để tránh lặp vô hạn.
-- Phát hiện chu trình cần thuật toán đồ thị phù hợp.
-- Tuần tự hóa phải tránh mở rộng đệ quy vô hạn.
-- Xóa đích cần xác định cách xử lý các reference đang trỏ đến nó.
-- Phân giải reference cần xử lý trường hợp phụ thuộc chưa được tải.
-- Trình bày mô hình cần tránh lặp lại toàn bộ đối tượng đích ở mọi vị trí tham chiếu.
+- Graph traversal requires a visited set to avoid infinite loops.
+- Cycle detection requires an appropriate graph algorithm.
+- Serialization must avoid infinite recursive expansion.
+- Deleting a target requires defining how incoming references are handled.
+- Reference resolution must handle dependencies that have not yet been loaded.
+- Model presentation must avoid repeating the full target object at every reference site.
 
-Không phải chu trình nào cũng sai. Cần xác định chu trình nào được phép theo ngữ nghĩa DSL và chu trình nào phải báo lỗi.
+Not every cycle is an error. It is necessary to specify which cycles are permitted by DSL semantics and which must be reported as errors.
 
-## Reference theo tên, ID và URI
+## References by Name, ID, and URI
 
-Một reference cần cách xác định đích. Có một số chiến lược phổ biến.
+A reference needs a way to identify its target. Several common strategies exist.
 
-### Reference theo tên
+### Reference by Name
 
-Một phần tử nguồn lưu tên của phần tử đích:
+A source element stores the name of the target element:
 
     CALL calculateDiscount(order)
 
-Ưu điểm là dễ đọc và gần với cú pháp DSL. Tuy nhiên, tên có thể trùng trong các module khác nhau, đổi tên có thể làm reference bị hỏng và việc phân giải cần biết scope hoặc namespace.
+The advantage is readability and proximity to DSL syntax. However, names may collide across different modules, renaming can break references, and resolution requires knowledge of scope or namespaces.
 
-### Reference theo tên có namespace
+### Reference by Namespaced Name
 
-Có thể thêm đường dẫn namespace để làm rõ đích:
+A namespace path can be added to disambiguate the target:
 
     CALL shared.discount.calculateDiscount(order)
 
-Cách này giảm mơ hồ nhưng phụ thuộc quy tắc namespace và import. Khi module được di chuyển hoặc đổi tên, reference có thể cần cập nhật.
+This reduces ambiguity but depends on namespace and import rules. When a module is moved or renamed, references may need to be updated.
 
-### Reference theo ID ổn định
+### Reference by Stable ID
 
-Mô hình có thể lưu ID duy nhất:
+The model can store a unique ID:
 
     targetId: "fn-7d2a..."
 
-ID ổn định giúp đổi tên hoặc di chuyển phần tử mà không nhất thiết làm hỏng liên kết. Nhược điểm là ID không thân thiện khi đọc bằng mắt; công cụ thường cần hiển thị tên đã resolve thay cho ID.
+Stable IDs allow renaming or moving elements without necessarily breaking links. The downside is that IDs are not human-friendly to read; tools typically need to display resolved names instead of raw IDs.
 
-### Reference theo URI hoặc đường dẫn tài nguyên
+### Reference by URI or Resource Path
 
-Khi mô hình được chia thành nhiều tệp hoặc tài nguyên, reference có thể dùng URI:
+When a model is split across multiple files or resources, references can use URIs:
 
     targetURI: "project:/modules/shared.dsl#calculateDiscount"
 
-URI cho phép tham chiếu xuyên tệp hoặc xuyên tài nguyên. Cần quy định cách phân giải URI, thư mục gốc, phiên bản tài nguyên, quyền truy cập và hành vi khi đích không tồn tại.
+URIs enable cross-file or cross-resource references. It is necessary to specify URI resolution rules, root directories, resource versions, access permissions, and behavior when the target does not exist.
 
-### Kết hợp tên và ID
+### Combining Name and ID
 
-Một mô hình có thể lưu ID làm định danh chính và tên làm thông tin hiển thị. Khi tải tài nguyên, hệ thống tìm đích bằng ID rồi kiểm tra tên hoặc metadata nếu cần. Cách này hỗ trợ đổi tên mà vẫn giữ được khả năng đọc và chẩn đoán.
+A model can store an ID as the primary identifier and a name for display. When loading resources, the system locates the target by ID and checks the name or metadata if needed. This supports renaming while preserving readability and diagnostics.
 
-## Phân giải reference (reference resolution)
+## Reference Resolution
 
-Trong văn bản DSL, người dùng thường viết tên thay vì một con trỏ trực tiếp đến đối tượng trong bộ nhớ. Frontend cần phân giải tên đó thành phần tử đích trong mô hình.
+In DSL text, users typically write names rather than direct pointers to in-memory objects. The frontend must resolve those names into target elements in the model.
 
-Ví dụ:
+Example:
 
     MODULE checkout
 
@@ -279,42 +279,42 @@ Ví dụ:
     FUNCTION applyDiscount(order)
       ...
 
-Khi parser gặp applyDiscount, nó có thể tạo một node FunctionCall chứa tên chưa được phân giải. Semantic analyzer tìm khai báo phù hợp dựa trên scope, namespace và các module được import.
+When the parser encounters `applyDiscount`, it may create a `FunctionCall` node holding an unresolved name. The semantic analyzer finds the matching declaration based on scope, namespaces, and imported modules.
 
-Quá trình phân giải thường gồm:
+Resolution typically consists of:
 
-1. Xác định phạm vi hiện tại của tham chiếu.
-2. Tìm các khai báo có tên phù hợp trong scope.
-3. Áp dụng quy tắc namespace, import và visibility.
-4. Kiểm tra overload hoặc kiểu tham số nếu có nhiều ứng viên.
-5. Gắn reference đến đích nếu tìm được duy nhất một ứng viên.
-6. Báo lỗi nếu không tìm thấy hoặc có nhiều ứng viên không phân biệt được.
+1. Determining the current scope of the reference.
+2. Searching for declarations with a matching name in scope.
+3. Applying namespace, import, and visibility rules.
+4. Checking overloads or parameter types if multiple candidates exist.
+5. Binding the reference to the target if a unique candidate is found.
+6. Reporting an error if no candidate is found or multiple indistinguishable candidates exist.
 
-Một reference chưa resolve có thể được giữ lại trong mô hình chỉnh sửa, chẳng hạn khi người dùng đang gõ dở hoặc module đích chưa tải. Trước khi thực thi hoặc triển khai, hệ thống thường phải xác nhận mọi reference bắt buộc đã được resolve.
+An unresolved reference can be retained in an editing model, for instance while the user is still typing or when a target module is not yet loaded. Before execution or deployment, the system usually has to verify that all required references are resolved.
 
-## Reference tĩnh và reference động
+## Static and Dynamic References
 
-**Reference tĩnh** được xác định trong quá trình phân tích hoặc biên dịch. Ví dụ, lời gọi hàm trong DSL được liên kết với một FunctionDeclaration cụ thể. Việc kiểm tra chữ ký và kiểu có thể thực hiện trước khi chạy.
+**Static references** are determined during analysis or compilation. For example, a function call in a DSL is linked to a specific `FunctionDeclaration`. Signature and type checks can be performed before running.
 
-**Reference động** được xác định khi thực thi dựa trên dữ liệu hoặc môi trường hiện tại. Ví dụ, tên workflow được lấy từ cấu hình runtime rồi tra cứu trong registry.
+**Dynamic references** are determined at execution time based on current data or environment. For example, a workflow name is read from runtime configuration and looked up in a registry.
 
-Reference tĩnh hỗ trợ kiểm tra sớm và điều hướng mã nguồn tốt hơn. Reference động linh hoạt khi hệ thống cần chọn đối tượng theo dữ liệu, nhưng lỗi thiếu đích có thể chỉ xuất hiện lúc chạy.
+Static references support early checking and better source navigation. Dynamic references provide flexibility when the system must select objects based on data, though missing-target errors may only surface at runtime.
 
-Một DSL có thể kết hợp cả hai. Ví dụ, tên hàm được resolve tĩnh, còn một resource key được tra cứu động từ môi trường triển khai. Đặc tả cần chỉ rõ reference nào phải resolve ở giai đoạn nào.
+A DSL can combine both. For example, a function name is resolved statically while a resource key is looked up dynamically from the deployment environment. The specification must clarify which references must resolve at which stage.
 
-## Scope và namespace ảnh hưởng đến reference
+## How Scope and Namespace Affect References
 
-Reference theo tên chỉ có thể được resolve đúng khi ngôn ngữ định nghĩa rõ phạm vi tên.
+Name-based references can only be resolved accurately when the language clearly defines name scopes.
 
-Các mô hình scope thường gặp:
+Common scope models:
 
-- Global scope: tên có thể được nhìn thấy từ toàn bộ chương trình.
-- Module scope: tên chỉ được nhìn thấy trong module hoặc qua import.
-- Rule scope: biến và alias chỉ có hiệu lực trong một rule.
-- Block scope: tên được khai báo trong một khối chỉ có hiệu lực trong khối đó và các khối con theo quy tắc.
-- Local scope: tham số và biến cục bộ trong một biểu thức hoặc hàm.
+- Global scope: names are visible throughout the entire program.
+- Module scope: names are visible only within a module or via imports.
+- Rule scope: variables and aliases are valid only within one rule.
+- Block scope: names declared in a block are valid within that block and nested blocks according to language rules.
+- Local scope: parameters and local variables inside an expression or function.
 
-Ví dụ:
+Example:
 
     MODULE sales
       FUNCTION calculateTax(amount)
@@ -326,17 +326,17 @@ Ví dụ:
       RULE "Checkout"
       THEN sales.calculateTax(order.total)
 
-Reference đến calculateTax có thể được resolve qua namespace sales nếu module checkout import hoặc có quyền truy cập module đó.
+A reference to `calculateTax` can be resolved through the `sales` namespace if the `checkout` module imports or has access to that module.
 
-Nếu hai module cùng định nghĩa calculateTax, tên không có namespace có thể mơ hồ. DSL cần quy định cách ưu tiên: local trước imported, explicit namespace bắt buộc, hoặc báo lỗi khi có nhiều ứng viên.
+If two modules both define `calculateTax`, an unqualified name can be ambiguous. The DSL must specify precedence rules: local before imported, explicit namespace required, or error when multiple candidates exist.
 
-Không nên để thứ tự tải tệp hoặc thứ tự duyệt danh sách quyết định reference được resolve đến đâu. Quy tắc scope phải ổn định và có thể dự đoán.
+File load order or list traversal order should never determine where a reference resolves. Scope rules must be stable and predictable.
 
-## Quan hệ containment và reference trong AST
+## Containment and Reference in the AST
 
-AST thường sử dụng containment cho các node biểu diễn vị trí cú pháp. Mỗi node có thể chứa các node con theo cấu trúc của biểu thức hoặc câu lệnh.
+An AST typically uses containment for nodes representing syntactic positions. Each node can contain child nodes following the structure of an expression or statement.
 
-Ví dụ:
+Example:
 
     BinaryExpression
       operator: AND
@@ -353,25 +353,25 @@ Ví dụ:
           right
             EnumLiteral(VIP)
 
-Trong AST này, BinaryExpression chứa hai biểu thức con. PropertyAccess có thể chứa một chuỗi thành phần tên hoặc một node receiver. Những quan hệ đó là containment vì chúng tạo nên cấu trúc của biểu thức.
+In this AST, `BinaryExpression` contains two child expressions. `PropertyAccess` may contain a chain of name components or a receiver node. Those relationships are containment because they make up the structure of the expression.
 
-Tuy nhiên, khi PropertyAccess(customer.segment) được resolve đến thuộc tính segment của kiểu Customer, liên kết đến khai báo thuộc tính là reference. Node truy cập thuộc tính vẫn nằm ở vị trí cú pháp ban đầu; khai báo thuộc tính có thể được định nghĩa trong mô hình kiểu hoặc module khác.
+However, when `PropertyAccess(customer.segment)` is resolved to the `segment` attribute of type `Customer`, the link to the attribute declaration is a reference. The property-access node stays at its original syntactic position; the attribute declaration may be defined in a type model or another module.
 
-Một node AST sau semantic analysis có thể chứa cả:
+After semantic analysis, an AST node may contain:
 
-- Node con qua containment.
-- Thông tin kiểu đã suy ra.
-- Reference đến symbol hoặc declaration.
-- Source span trỏ về văn bản gốc.
-- Metadata phục vụ tối ưu hóa hoặc backend.
+- Child nodes via containment.
+- Inferred type information.
+- References to symbols or declarations.
+- A source span pointing back to the original text.
+- Metadata for optimization or the backend.
 
-Cần tránh đặt reference và containment chung vào một danh sách con mà không phân biệt. Nếu traversal coi mọi reference là con, nó có thể đi ra ngoài cây AST và duyệt lặp nhiều lần qua các khai báo dùng chung.
+Avoid putting references and containment together into a single undifferentiated child list. If traversal treats every reference as a child, it may wander outside the AST and repeatedly traverse shared declarations.
 
-## Mô hình miền và quan hệ giữa thực thể
+## Domain Models and Entity Relationships
 
-Trong mô hình miền (domain model), containment và reference giúp thể hiện quan hệ giữa các khái niệm nghiệp vụ.
+In a domain model, containment and reference help express relationships among business concepts.
 
-Ví dụ trong thương mại điện tử:
+Example in e-commerce:
 
     Order
       lines: OrderLine[*] [containment]
@@ -386,17 +386,17 @@ Ví dụ trong thương mại điện tử:
       id
       amount
 
-Order chứa các OrderLine vì dòng hàng là thành phần cấu trúc của đơn hàng. Order tham chiếu Customer và Payment vì khách hàng và khoản thanh toán có danh tính, vòng đời và khả năng được dùng bởi nhiều đối tượng khác.
+`Order` contains `OrderLine` instances because line items are structural parts of an order. `Order` references `Customer` and `Payment` because customers and payments have independent identities, lifecycles, and potential reuse by other objects.
 
-Tuy nhiên, đây không phải quy tắc cố định cho mọi miền. Một hệ thống có thể coi Payment là thành phần sở hữu của Order nếu khoản thanh toán chỉ tồn tại trong phạm vi đơn hàng và không được quản lý độc lập. Một hệ thống kế toán có thể quản lý Payment như một thực thể độc lập, còn Order chỉ tham chiếu đến nó. Cần dựa vào ý nghĩa nghiệp vụ và vòng đời thực tế để chọn quan hệ.
+However, this is not a fixed rule for every domain. One system might treat `Payment` as an owned part of `Order` if a payment exists only within an order's scope and is not managed independently. An accounting system might manage `Payment` as an independent entity while `Order` merely references it. Choose the relationship based on real business meaning and lifecycle.
 
-### Aggregate và ranh giới sở hữu
+### Aggregates and Ownership Boundaries
 
-Trong Domain-Driven Design, aggregate là một nhóm đối tượng được quản lý thông qua một aggregate root. Các đối tượng bên trong aggregate thường được truy cập qua root và tuân theo các invariant chung.
+In Domain-Driven Design, an aggregate is a cluster of objects managed through an aggregate root. Objects inside the aggregate are usually accessed through the root and obey shared invariants.
 
-Containment có thể phù hợp để biểu diễn cấu trúc nội bộ của aggregate, nhưng containment không đồng nghĩa hoàn toàn với aggregate boundary. Một framework mô hình hóa có thể có quan hệ containment trong khi nghiệp vụ vẫn cần xác định ranh giới giao dịch và quyền cập nhật.
+Containment can be well suited to represent the internal structure of an aggregate, though containment is not strictly synonymous with an aggregate boundary. A modeling framework may have containment relationships while business logic still needs to define transactional boundaries and update permissions.
 
-Ví dụ:
+Example:
 
     Order (aggregate root)
       OrderLine[*] (owned parts)
@@ -406,52 +406,52 @@ Ví dụ:
 
     Order.customer -> Customer (reference)
 
-Order sở hữu các OrderLine nhưng tham chiếu Customer. Thao tác cập nhật OrderLine có thể đi qua Order root để giữ các quy tắc nhất quán. Việc thay đổi Customer được quản lý trong ranh giới riêng.
+`Order` owns `OrderLine` items but references `Customer`. Operations updating `OrderLine` can go through the `Order` root to preserve consistency rules. Changes to `Customer` are managed within its own boundary.
 
-## Xóa, di chuyển và sao chép phần tử
+## Deleting, Moving, and Copying Elements
 
-Các thao tác chỉnh sửa mô hình cần có quy tắc rõ cho cả hai loại quan hệ.
+Model-editing operations require clear rules for both relationship types.
 
-### Xóa container
+### Deleting a Container
 
-Khi xóa một container, các phần tử containment thường bị xóa khỏi cấu trúc cùng với container. Ví dụ xóa Rule khỏi Module sẽ loại bỏ condition và action thuộc rule đó.
+When deleting a container, contained elements are typically deleted from the structure along with the container. For example, deleting a `Rule` from a `Module` removes the condition and actions belonging to that rule.
 
-Nhưng các đối tượng được Rule tham chiếu, chẳng hạn FunctionDeclaration hoặc CustomerType, không bị xóa theo. Chúng có thể vẫn được dùng ở nơi khác.
+However, objects referenced by the `Rule`, such as `FunctionDeclaration` or `CustomerType`, are not deleted alongside it. They may still be used elsewhere.
 
-Nếu xóa một phần tử đích đang có reference, hệ thống cần chính sách:
+If deleting a target element that still has incoming references, the system needs a policy:
 
-- Từ chối xóa khi còn reference bắt buộc.
-- Cho phép xóa nhưng đánh dấu reference là unresolved.
-- Tìm và cập nhật các nguồn tham chiếu.
-- Thay thế đích bằng một phần tử khác tương thích.
-- Giữ tombstone hoặc định danh đã xóa để phục vụ đồng bộ và chẩn đoán.
+- Reject deletion while required references remain.
+- Allow deletion but mark references as unresolved.
+- Find and update referencing sources.
+- Replace the target with another compatible element.
+- Keep a tombstone or deleted identifier for synchronization and diagnostics.
 
-Lựa chọn phụ thuộc môi trường chỉnh sửa và yêu cầu dữ liệu. Trong công cụ IDE, cho phép trạng thái chưa hoàn chỉnh có thể hữu ích; trong pipeline triển khai, reference bắt buộc thường phải hợp lệ.
+The choice depends on the editing environment and data requirements. In an IDE tool, allowing incomplete states can be helpful; in a deployment pipeline, required references must normally be valid.
 
-### Di chuyển phần tử
+### Moving an Element
 
-Di chuyển một node containment từ container này sang container khác thay đổi vị trí cấu trúc. Nếu reference đến node đó dựa trên ID ổn định, các liên kết có thể tiếp tục hợp lệ. Nếu reference dựa trên đường dẫn hoặc tên có namespace, việc di chuyển có thể yêu cầu resolve lại.
+Moving a containment node from one container to another changes its structural position. If references to that node rely on a stable ID, links can remain valid. If references rely on a path or namespaced name, moving may require re-resolution.
 
-Một công cụ refactoring cần phân biệt đổi vị trí cấu trúc với đổi danh tính. Di chuyển một khai báo giữa các module có thể giữ ID nhưng làm thay đổi visibility và namespace.
+A refactoring tool must distinguish changing structural location from changing identity. Moving a declaration between modules can preserve its ID while changing its visibility and namespace.
 
-### Sao chép phần tử
+### Copying an Element
 
-Sao chép một container thường tạo bản sao mới của các phần tử containment bên dưới. Các reference trong bản sao cần chính sách riêng:
+Copying a container usually creates new copies of the contained elements underneath it. References within the copy need their own policy:
 
-- Giữ reference đến cùng các đích bên ngoài.
-- Chuyển reference nội bộ sang bản sao tương ứng.
-- Tạo bản sao độc lập của một số đích nếu ngữ nghĩa yêu cầu.
-- Yêu cầu người dùng chọn cách xử lý khi có mơ hồ.
+- Keep references to the same external targets.
+- Re-target internal references to the corresponding copied elements.
+- Create independent copies of certain targets if semantics require it.
+- Prompt the user to choose when ambiguity arises.
 
-Ví dụ, sao chép một Rule có thể tạo condition và action mới nhưng vẫn tham chiếu đến cùng FunctionDeclaration. Nếu rule chứa một khai báo cục bộ được tham chiếu bởi node khác trong cùng rule, reference nội bộ nên được ánh xạ sang khai báo bản sao để tránh trỏ ngược về bản gốc.
+For example, copying a `Rule` can create new condition and action nodes while continuing to reference the same `FunctionDeclaration`. If the rule contains a local declaration referenced by another node inside the same rule, the internal reference should be remapped to the copied declaration to avoid pointing back into the original.
 
-## Tuần tự hóa mô hình
+## Model Serialization
 
-Tuần tự hóa (serialization) chuyển mô hình trong bộ nhớ thành dạng lưu trữ như JSON, XML, YAML hoặc định dạng nhị phân. Containment và reference thường được tuần tự hóa khác nhau.
+Serialization converts an in-memory model into a storage format such as JSON, XML, YAML, or a binary format. Containment and references are usually serialized differently.
 
-### Tuần tự hóa containment
+### Serializing Containment
 
-Containment có thể được ghi lồng nhau:
+Containment can be written in nested form:
 
     {
       "type": "Rule",
@@ -470,11 +470,11 @@ Containment có thể được ghi lồng nhau:
       }
     }
 
-Cấu trúc lồng nhau thể hiện rõ cây sở hữu. Khi đọc lại, deserializer tạo các node con và gắn chúng vào container tương ứng.
+Nested structure clearly reflects the ownership tree. When reading back, the deserializer creates child nodes and attaches them to their corresponding container.
 
-### Tuần tự hóa reference
+### Serializing References
 
-Reference thường được ghi dưới dạng ID hoặc URI thay vì mở rộng toàn bộ đối tượng đích:
+References are usually written as an ID or URI rather than expanding the entire target object:
 
     {
       "type": "FunctionCall",
@@ -482,58 +482,58 @@ Reference thường được ghi dưới dạng ID hoặc URI thay vì mở rộ
       "targetId": "function-42"
     }
 
-Deserializer cần một bước liên kết sau khi các đối tượng có danh tính đã được tạo. Nếu đích chưa được tải, reference có thể được giữ dưới dạng proxy hoặc unresolved handle.
+The deserializer needs a linking step after objects with identity have been created. If the target has not yet been loaded, the reference can be held as a proxy or an unresolved handle.
 
-### Tránh vòng lặp tuần tự hóa
+### Avoiding Serialization Loops
 
-Nếu serializer đi theo cả containment lẫn reference và mở rộng toàn bộ đối tượng đích, reference vòng có thể gây đệ quy vô hạn hoặc lặp dữ liệu. Một chiến lược phổ biến là:
+If a serializer follows both containment and references and expands every target object in full, circular references can cause infinite recursion or duplicated data. A common strategy is:
 
-1. Ghi cấu trúc containment lồng nhau.
-2. Ghi danh tính ổn định cho các phần tử có thể được tham chiếu.
-3. Ghi reference bằng ID/URI.
-4. Khi đọc, tạo các đối tượng trước rồi resolve reference sau.
+1. Write containment structures in nested form.
+2. Write stable identities for elements that can be referenced.
+3. Write references using ID/URI.
+4. On load, create the objects first and resolve references afterward.
 
-Cách này giúp tách cấu trúc sở hữu khỏi đồ thị liên kết.
+This approach separates the ownership structure from the link graph.
 
-## Tải lười và proxy reference
+## Lazy Loading and Proxy References
 
-Với mô hình lớn được chia thành nhiều tài nguyên, không phải lúc nào cũng cần tải toàn bộ đích tham chiếu vào bộ nhớ. Hệ thống có thể dùng proxy chứa URI hoặc ID. Khi người dùng truy cập reference, hệ thống mới tải tài nguyên đích.
+For large models split across multiple resources, it is not always necessary to load every referenced target into memory. The system can use a proxy containing a URI or ID. When a user accesses the reference, the system loads the target resource on demand.
 
-Lợi ích:
+Benefits:
 
-- Giảm lượng dữ liệu tải ban đầu.
-- Hỗ trợ mô hình phân tán hoặc nhiều tệp.
-- Cho phép duyệt một phần mô hình.
-- Giữ ranh giới giữa tài nguyên và tránh nhân bản dữ liệu.
+- Reduces initial data load.
+- Supports distributed or multi-file models.
+- Allows partial model traversal.
+- Preserves resource boundaries and avoids duplicating data.
 
-Các vấn đề cần xử lý:
+Issues to handle:
 
-- URI không tồn tại hoặc không truy cập được.
-- Đích đã bị đổi tên hoặc di chuyển.
-- Phiên bản tài nguyên không tương thích.
-- Nhiều yêu cầu cùng tải một đích.
-- Reference chưa resolve nhưng giao diện cần hiển thị.
-- Quyền truy cập đích khác với quyền truy cập nguồn.
+- The URI does not exist or is inaccessible.
+- The target has been renamed or moved.
+- Incompatible resource versions.
+- Concurrent requests loading the same target.
+- Unresolved references that the UI still needs to display.
+- Target access permissions differing from source access permissions.
 
-Proxy cần thể hiện trạng thái rõ ràng: chưa tải, đang tải, đã resolve hoặc lỗi. Không nên âm thầm trả về giá trị null cho mọi trường hợp vì null có thể mang ý nghĩa nghiệp vụ khác.
+A proxy must represent its state clearly: unloaded, loading, resolved, or error. Do not silently return `null` for all cases because `null` can carry a different business meaning.
 
-## Tích hợp với framework mô hình hóa
+## Integration with Modeling Frameworks
 
-Một số framework mô hình hóa cung cấp khái niệm containment và reference trực tiếp. Ví dụ, trong Eclipse Modeling Framework (EMF), EReference có thể được đánh dấu containment để biểu thị quan hệ sở hữu; EReference thông thường biểu diễn liên kết. Framework có thể cung cấp container/opposite, notification, resource URI, proxy resolution và serialization thông qua XMI.
+Some modeling frameworks provide containment and reference concepts directly. For instance, in the Eclipse Modeling Framework (EMF), an `EReference` can be marked `containment` to indicate ownership, while an ordinary `EReference` represents a link. The framework can provide container/opposite links, notifications, resource URIs, proxy resolution, and serialization via XMI.
 
-Khi dùng framework, cần hiểu đúng metadata của quan hệ:
+When using a framework, make sure you understand the relationship metadata accurately:
 
-- EReference nào có cờ containment.
-- Bội số và tính tùy chọn của mỗi reference.
-- Quan hệ ngược (opposite) có được khai báo không.
-- Phần tử có container trực tiếp nào.
-- Reference có được resolve tự động không.
-- Resource nào sở hữu phần tử gốc.
-- Xóa hoặc di chuyển phần tử tác động đến liên kết ra sao.
+- Which `EReference` has the containment flag set.
+- The multiplicity and optionality of each reference.
+- Whether an opposite relationship is declared.
+- Which direct container an element has.
+- Whether references are resolved automatically.
+- Which resource owns the root element.
+- How deleting or moving an element affects links.
 
-Không nên chỉ dựa vào tên thuộc tính để đoán framework xem đó là containment hay reference. Metadata mô hình mới là căn cứ.
+Do not guess from an attribute's name whether the framework treats it as containment or reference. Model metadata is the authoritative source.
 
-Trong một mô hình tự xây bằng Java, các khái niệm này vẫn có thể được thể hiện bằng API rõ ràng, dù không dùng framework chuyên biệt:
+In a custom Java model, these concepts can still be expressed through clear APIs even without a specialized framework:
 
     class Rule {
         private Expression condition;        // containment
@@ -541,87 +541,87 @@ Trong một mô hình tự xây bằng Java, các khái niệm này vẫn có th
         private FunctionDeclaration target; // reference
     }
 
-Đây là cách minh họa. Nếu cần hỗ trợ di chuyển, xóa, tuần tự hóa và truy vết, implementation có thể cần thêm parent/container link, stable ID, source span và cơ chế resolve reference.
+This is an illustrative approach. If moving, deleting, serialization, and traceability need to be supported, the implementation may need parent/container links, stable IDs, source spans, and reference resolution mechanisms.
 
-## Điều hướng và truy vấn mô hình
+## Model Navigation and Querying
 
-Containment hỗ trợ duyệt cấu trúc theo chiều sâu hoặc chiều rộng. Reference hỗ trợ đi theo các liên kết ngữ nghĩa.
+Containment supports depth-first or breadth-first structural traversal. References support following semantic links.
 
-Ví dụ:
+Examples:
 
-- Từ Model, duyệt containment để lấy tất cả Rule.
-- Từ Rule, đi theo containment để lấy các biểu thức và action.
-- Từ FunctionCall, đi theo reference để tìm FunctionDeclaration.
-- Từ FunctionDeclaration, tìm các nguồn đang tham chiếu đến nó bằng một chỉ mục ngược (cross-reference index).
+- From `Model`, traverse containment to retrieve all `Rule` elements.
+- From `Rule`, follow containment to retrieve expressions and actions.
+- From `FunctionCall`, follow the reference to find `FunctionDeclaration`.
+- From `FunctionDeclaration`, find all sources referencing it using a cross-reference index.
 
-Hai kiểu traversal cần được tách biệt. Một hàm duyệt toàn bộ nội dung (all contents) có thể chỉ duyệt containment để trả về mọi phần tử thuộc cấu trúc. Một hàm duyệt mọi phần tử có thể tiếp cận (all reachable) có thể đi theo cả reference, nhưng phải xử lý visited set và chu trình.
+These two traversal modes must be kept separate. An `allContents` traversal may walk only containment to return every structural element. An `allReachable` traversal may follow references as well, but it must manage a visited set and cycles.
 
-Chỉ mục ngược có ích khi cần:
+A reverse/cross-reference index is useful when you need to:
 
-- Tìm mọi nơi sử dụng một khai báo.
-- Cảnh báo khai báo không được tham chiếu.
-- Ngăn xóa phần tử đang được dùng.
-- Cập nhật reference khi đổi tên hoặc di chuyển.
-- Hiển thị call hierarchy hoặc dependency graph.
+- Find all usages of a declaration.
+- Warn about unreferenced declarations.
+- Prevent deletion of an element currently in use.
+- Update references when renaming or moving.
+- Display a call hierarchy or dependency graph.
 
-Không nên tính chỉ mục ngược bằng cách quét toàn bộ mô hình ở mọi thao tác nếu mô hình lớn. Có thể xây và cập nhật index khi mô hình thay đổi.
+Avoid computing the cross-reference index by scanning the entire model on every operation if the model is large. The index can be built and updated incrementally as the model changes.
 
-## Ảnh hưởng đến refactoring và chỉnh sửa mô hình
+## Impact on Refactoring and Model Editing
 
-Refactoring là thay đổi cấu trúc mà vẫn giữ ý nghĩa chương trình theo một mục tiêu đã xác định. Containment và reference cung cấp thông tin cần thiết để thực hiện refactoring an toàn.
+Refactoring means changing structure while preserving program meaning according to a defined goal. Containment and references supply the information needed to refactor safely.
 
-### Đổi tên phần tử được tham chiếu
+### Renaming a Referenced Element
 
-Nếu một FunctionDeclaration đổi tên, các FunctionCall tham chiếu đến nó cần được cập nhật khi cú pháp dùng tên. Nếu reference được lưu bằng ID, liên kết trong mô hình có thể không đổi nhưng văn bản nguồn vẫn cần được sinh lại hoặc cập nhật.
+If a `FunctionDeclaration` is renamed, `FunctionCall` nodes referencing it need to be updated when syntax uses names. If references are stored by ID, links in the model may stay unchanged, yet source text still needs to be regenerated or updated.
 
-### Di chuyển khai báo
+### Moving a Declaration
 
-Di chuyển khai báo sang module khác có thể thay đổi scope và visibility. Công cụ cần resolve lại reference, thêm import hoặc báo lỗi nếu nguồn không còn quyền truy cập.
+Moving a declaration to another module can alter scope and visibility. Tools need to re-resolve references, add imports, or report errors if a source no longer has access rights.
 
-### Trích xuất biểu thức
+### Extracting an Expression
 
-Một biểu thức containment có thể được chuyển thành một FunctionDeclaration mới. Các vị trí sử dụng có thể được thay bằng FunctionCall reference đến khai báo vừa tạo. Thao tác này thay đổi cấu trúc containment và tạo reference mới.
+A contained expression can be turned into a new `FunctionDeclaration`. Usage sites can be replaced with `FunctionCall` references to the newly created declaration. This operation changes containment structure and creates new references.
 
-### Xóa mã không dùng
+### Removing Unused Code
 
-Một khai báo không có reference ngược có thể là ứng viên xóa, nhưng không nên kết luận chỉ dựa trên số lượng reference. Một DSL có thể hỗ trợ entry point được gọi từ cấu hình ngoài, plugin hoặc hệ thống runtime. Công cụ cần tính đến các điểm vào động.
+A declaration with no incoming references may be a candidate for removal, though you should not rely solely on reference counts. A DSL may support entry points invoked from external configuration, plugins, or runtime systems. Tools must account for dynamic entry points.
 
-## Ràng buộc và kiểm tra tính hợp lệ
+## Constraints and Validity Checking
 
-Mô hình nên định nghĩa invariant cho containment và reference.
+A model should define invariants for containment and references.
 
-Các invariant containment có thể gồm:
+Containment invariants may include:
 
-- Mỗi node con chỉ có tối đa một container trực tiếp.
-- Không có chu trình containment.
-- Node con có đúng loại mà thuộc tính container yêu cầu.
-- Bội số của quan hệ được thỏa mãn khi mô hình ở trạng thái hoàn chỉnh.
-- Node không bị gắn đồng thời vào hai vị trí trong cùng cây AST.
+- Each child node has at most one direct container.
+- No containment cycles exist.
+- Child nodes have the exact type required by the container attribute.
+- Relationship multiplicities are satisfied when the model is in a complete state.
+- A node is not attached at two positions simultaneously in the same AST.
 
-Các invariant reference có thể gồm:
+Reference invariants may include:
 
-- Reference bắt buộc phải resolve trước khi thực thi.
-- Đích có đúng kiểu hoặc thuộc lớp tương thích.
-- Đích nằm trong phạm vi truy cập được phép.
-- Reference không trỏ đến tài nguyên đã xóa hoặc phiên bản không tương thích.
-- Các chu trình reference tuân theo chính sách của DSL.
-- Reference không tạo ra phụ thuộc module bị cấm.
+- Required references must resolve before execution.
+- The target has the right type or belongs to a compatible class.
+- The target lies within permitted access scope.
+- References do not point to deleted resources or incompatible versions.
+- Reference cycles obey the DSL's policies.
+- References do not introduce forbidden module dependencies.
 
-Có thể chia kiểm tra thành các giai đoạn:
+Checks can be divided into phases:
 
-| Giai đoạn | Kiểm tra điển hình |
+| Phase | Typical checks |
 |---|---|
-| Parse | Cấu trúc containment được tạo theo grammar |
-| Model validation | Bội số, loại node và quy tắc container |
-| Name resolution | Resolve tên và reference |
-| Semantic validation | Kiểu, scope, visibility và invariant miền |
-| Deployment/runtime | Reference bên ngoài, quyền, tài nguyên và trạng thái thực tế |
+| Parse | Containment structure built according to grammar |
+| Model validation | Multiplicities, node types, and container rules |
+| Name resolution | Resolving names and references |
+| Semantic validation | Types, scopes, visibility, and domain invariants |
+| Deployment/runtime | External references, permissions, resources, and live state |
 
-Một mô hình có thể tạm thời không hợp lệ trong lúc người dùng chỉnh sửa. Ví dụ, FunctionCall có tên nhưng chưa tìm thấy khai báo vì người dùng chưa hoàn tất tệp. IDE có thể hiển thị unresolved diagnostic mà vẫn giữ node để tiếp tục chỉnh sửa. Khi build hoặc triển khai, chính sách có thể yêu cầu mọi reference bắt buộc phải hợp lệ.
+A model may be temporarily invalid while the user is editing. For example, a `FunctionCall` has a name whose declaration is not yet found because the user has not finished editing the file. An IDE can display an unresolved diagnostic while keeping the node so editing can continue. At build or deployment time, policy may require all mandatory references to be valid.
 
-## Ví dụ xuyên suốt: module, rule và hàm dùng chung
+## End-to-End Example: Modules, Rules, and Shared Functions
 
-Giả sử có ba module:
+Suppose there are three modules:
 
     MODULE common
       FUNCTION isVip(customer)
@@ -646,73 +646,73 @@ Giả sử có ba module:
 
 Containment:
 
-- Model chứa ba Module.
-- Module common chứa hai FunctionDeclaration.
-- Module sales và shipping mỗi module chứa một Rule.
-- Mỗi Rule chứa condition và action.
-- FunctionCall chứa các đối số của lời gọi.
+- `Model` contains three `Module`s.
+- Module `common` contains two `FunctionDeclaration`s.
+- Modules `sales` and `shipping` each contain one `Rule`.
+- Each `Rule` contains a condition and an action.
+- `FunctionCall` contains call arguments.
 
-Reference:
+References:
 
-- Module sales và shipping tham chiếu module common thông qua import.
-- FunctionCall trong hai rule tham chiếu đến FunctionDeclaration tương ứng.
-- Các tham chiếu đến kiểu Customer, Order hoặc Shipment có thể trỏ đến khai báo kiểu trong một module khác.
+- Modules `sales` and `shipping` reference module `common` through `IMPORT`.
+- `FunctionCall` nodes in both rules reference the corresponding `FunctionDeclaration`.
+- References to types `Customer`, `Order`, or `Shipment` may point to type declarations in another module.
 
-Khi xóa Rule VIP discount, các node condition, action và FunctionCall thuộc rule bị xóa theo containment. Các FunctionDeclaration trong common vẫn tồn tại vì chúng không thuộc rule. Rule VIP shipping tiếp tục sử dụng isVip và calculateDiscount nếu có reference đến chúng.
+When deleting `Rule "VIP discount"`, the condition, action, and `FunctionCall` nodes belonging to the rule are removed via containment. The `FunctionDeclaration`s in `common` remain because they do not belong to the rule. `Rule "VIP shipping"` continues using `isVip` and `calculateDiscount` if it references them.
 
-Nếu đổi tên calculateDiscount thành computeDiscount, hệ thống có thể cập nhật các reference và biểu thức nguồn. Nếu chuyển hàm sang module khác, hệ thống cần kiểm tra import và visibility. Ví dụ này cho thấy containment quản lý cấu trúc nội bộ, còn reference kết nối các phần độc lập của mô hình.
+If `calculateDiscount` is renamed to `computeDiscount`, the system can update references and source expressions. If the function is moved to another module, the system must check imports and visibility. This example shows that containment manages internal structure while references connect independent parts of the model.
 
-## Những lỗi thiết kế thường gặp
+## Common Design Mistakes
 
-### Dùng containment cho đối tượng dùng chung
+### Using Containment for Shared Objects
 
-Khi một khai báo được nhiều phần tử sử dụng, đặt nó làm con của từng phần tử nguồn có thể tạo bản sao và làm mất danh tính. Hãy cân nhắc reference đến một khai báo có vòng đời độc lập.
+When a declaration is used by multiple elements, placing it as a child of each source element creates duplicates and loses identity. Consider using references to a declaration with an independent lifecycle.
 
-### Dùng reference cho cấu trúc con thông thường
+### Using References for Ordinary Substructures
 
-Nếu condition và action của Rule chỉ được tạo để thuộc Rule đó, dùng reference có thể khiến chúng bị rời khỏi cây cấu trúc. Hãy dùng containment để mô tả thành phần sở hữu.
+If the condition and action of a `Rule` are created solely to belong to that `Rule`, using references can leave them detached from the structural tree. Use containment to express owned components.
 
-### Không định nghĩa chính sách khi xóa đích
+### Failing to Define Deletion Policies for Targets
 
-Xóa một khai báo đang được tham chiếu có thể để lại reference hỏng. Cần quy định từ chối, cập nhật, unresolved state hoặc thay thế.
+Deleting a declaration that is still referenced can leave broken references behind. Define whether to reject, update, keep an unresolved state, or replace.
 
-### Đi theo reference trong mọi phép duyệt cây
+### Following References in Every Tree Traversal
 
-Traversal không phân biệt containment và reference có thể lặp vô hạn khi gặp chu trình hoặc xử lý cùng một phần tử nhiều lần. Cần tách duyệt cây containment và duyệt đồ thị reference.
+Traversal that fails to distinguish containment from reference can loop infinitely on cycles or process the same element multiple times. Separate containment tree traversal from reference graph traversal.
 
-### Dùng tên làm định danh duy nhất ở mọi nơi
+### Using Names as Unique Identifiers Everywhere
 
-Tên có thể trùng trong các module hoặc thay đổi khi refactoring. Với mô hình lớn, stable ID kết hợp scope và namespace thường đáng tin cậy hơn.
+Names can collide across modules or change during refactoring. For large models, stable IDs combined with scopes and namespaces are usually more reliable.
 
-### Tuần tự hóa bằng cách mở rộng mọi liên kết
+### Serializing by Expanding Every Link
 
-Mở rộng cả containment lẫn reference có thể lặp dữ liệu và gây đệ quy vô hạn. Nên serialize containment theo cấu trúc và reference theo ID/URI.
+Expanding both containment and references can duplicate data and cause infinite recursion. Serialize containment structurally and references by ID/URI.
 
-### Nhầm unresolved với null
+### Confusing Unresolved with Null
 
-Một reference chưa được resolve, một reference tùy chọn không có giá trị và một reference bị hỏng là ba trạng thái khác nhau. Mô hình nên biểu diễn đủ rõ để diagnostics và runtime xử lý đúng.
+An unresolved reference, an optional reference with no value, and a broken reference are three different states. The model should represent them clearly enough for diagnostics and runtime handling to behave properly.
 
-## Quy trình thiết kế quan hệ cho mô hình DSL
+## Process for Designing Relationships in a DSL Model
 
-Khi xây dựng một mô hình trừu tượng, có thể xác định containment và reference theo trình tự sau:
+When constructing an abstract model, containment and references can be designed in the following order:
 
-1. **Liệt kê các khái niệm:** xác định node, thực thể, giá trị, khai báo, biểu thức và hành động của miền.
-2. **Xác định cấu trúc sở hữu:** hỏi phần tử nào là thành phần cấu trúc của phần tử nào; phần tử nào có vòng đời gắn với container.
-3. **Xác định liên kết ngữ nghĩa:** tìm các quan hệ dùng chung, lời gọi, import, kiểu, kế thừa hoặc phụ thuộc giữa các phần tử độc lập.
-4. **Đặt bội số:** xác định quan hệ bắt buộc, tùy chọn, một-nhiều hoặc nhiều-nhiều.
-5. **Xác định danh tính:** quyết định phần tử nào cần ID ổn định và phạm vi duy nhất của ID.
-6. **Thiết kế resolve:** quy định scope, namespace, import, overload và cách xử lý reference chưa tìm thấy.
-7. **Định nghĩa vòng đời:** xác định hành vi xóa, di chuyển, sao chép và thay thế đích.
-8. **Định nghĩa lưu trữ:** chọn cách serialize containment và reference, xử lý proxy và chu trình.
-9. **Thiết kế traversal:** tách duyệt cây containment khỏi duyệt đồ thị reference và xây cross-reference index khi cần.
-10. **Kiểm tra invariant:** xác nhận mô hình hợp lệ trước khi thực thi hoặc triển khai.
+1. **List concepts:** identify nodes, entities, values, declarations, expressions, and actions of the domain.
+2. **Determine ownership structure:** ask which element is a structural part of which element, and which elements have lifecycles tied to a container.
+3. **Determine semantic links:** find shared usages, calls, imports, types, inheritance, or dependencies among independent elements.
+4. **Set multiplicities:** determine required, optional, one-to-many, or many-to-many relationships.
+5. **Define identity:** decide which elements need stable IDs and the uniqueness scope of those IDs.
+6. **Design resolution:** specify scopes, namespaces, imports, overloading, and handling for missing references.
+7. **Define lifecycle:** specify deletion, move, copy, and target replacement behavior.
+8. **Define persistence:** choose how to serialize containment and references, and handle proxies and cycles.
+9. **Design traversal:** separate containment tree traversal from reference graph traversal and build a cross-reference index when needed.
+10. **Validate invariants:** verify model validity before execution or deployment.
 
-Với mỗi quan hệ, nên ghi lại tên, kiểu nguồn, kiểu đích, loại quan hệ, bội số, khả năng điều hướng ngược, quy tắc resolve và chính sách vòng đời. Bảng quan hệ này giúp nhóm thống nhất mô hình trước khi triển khai class hoặc schema.
+For each relationship, document its name, source type, target type, relationship kind, multiplicity, reverse navigability, resolution rules, and lifecycle policy. This relationship table helps the team align on the model before implementing classes or schemas.
 
-## Kết luận
+## Conclusion
 
-Containment và reference là hai loại quan hệ nền tảng trong mô hình trừu tượng DSL. Containment thể hiện cấu trúc và quyền sở hữu: một phần tử chứa các thành phần tạo nên nó. Reference thể hiện liên kết: một phần tử trỏ đến đối tượng có danh tính và vòng đời riêng.
+Containment and reference are two foundational relationship kinds in DSL abstract models. Containment expresses structure and ownership: one element contains the parts that compose it. Reference expresses linkage: one element points to an object with its own identity and lifecycle.
 
-Mô hình thường dùng containment để tạo cây cấu trúc như Model, Module, Rule và các node biểu thức; dùng reference cho lời gọi hàm, import, kiểu dữ liệu, khai báo và các quan hệ giữa những phần độc lập. Phân biệt hai loại quan hệ giúp quản lý vòng đời, resolve tên, kiểm tra tính hợp lệ, tuần tự hóa, điều hướng, refactoring và xử lý chu trình chính xác hơn.
+Models typically use containment to form structural trees such as `Model`, `Module`, `Rule`, and expression nodes, and use references for function calls, imports, data types, declarations, and relationships among independent components. Distinguishing the two relationship kinds enables accurate lifecycle management, name resolution, validity checking, serialization, navigation, refactoring, and cycle handling.
 
-Khi thiết kế, hãy bắt đầu từ ý nghĩa miền và quyền sở hữu thực tế, sau đó xác định bội số, danh tính, scope, chính sách xóa và cách lưu trữ. Một mô hình rõ ràng về containment và reference tạo nền tảng ổn định cho frontend, semantic analyzer, công cụ phát triển và backend của DSL.
+When designing, start from domain meaning and actual ownership, then determine multiplicities, identity, scopes, deletion policies, and storage. A clear model of containment and references lays a stable foundation for the frontend, semantic analyzer, development tools, and backend of a DSL.

@@ -1,36 +1,36 @@
-# Đặt dịch vụ ứng dụng, kho lưu trữ và bộ chuyển đổi
+# Placing Application Services, Repositories, and Adapters
 
-Trong ứng dụng MVC, Controller tiếp nhận request và điều phối tương tác, Model biểu diễn trạng thái cùng quy tắc nghiệp vụ, còn View trình bày kết quả. Khi ứng dụng lớn dần, Controller không nên trực tiếp thực hiện mọi bước nghiệp vụ, truy vấn cơ sở dữ liệu hoặc gọi dịch vụ bên ngoài. Cần tổ chức thêm các thành phần có trách nhiệm rõ ràng: **dịch vụ ứng dụng (application service)** điều phối một use case, **kho lưu trữ (repository)** cung cấp hợp đồng đọc và ghi dữ liệu miền, và **bộ chuyển đổi (adapter)** nối các hợp đồng bên trong với framework, cơ sở dữ liệu hoặc hệ thống bên ngoài.
+In an MVC application, the Controller receives requests and coordinates interactions, the Model represents state and business rules, and the View presents results. As the application grows, the Controller should not directly execute every business step, query the database, or call external services. Additional components with clear responsibilities should be organized: an **application service** orchestrates a use case, a **repository** provides contracts for reading and writing domain data, and an **adapter** connects internal contracts to frameworks, databases, or external systems.
 
-Ví dụ, chức năng tạo công việc có thể đi qua `TaskController`, `CreateTaskService`, `TaskRepository` và `JpaTaskRepositoryAdapter`. Controller đọc request và tạo command; dịch vụ ứng dụng thực hiện use case; repository cung cấp khả năng lưu công việc; adapter dùng JPA để ghi dữ liệu. Mỗi thành phần tập trung vào một phần của luồng, nên có thể thay đổi cách lưu trữ hoặc giao tiếp mà ít ảnh hưởng đến phần nghiệp vụ.
+For example, a task creation feature might flow through `TaskController`, `CreateTaskService`, `TaskRepository`, and `JpaTaskRepositoryAdapter`. The Controller reads the request and creates a command; the application service executes the use case; the repository provides the ability to save the task; the adapter uses JPA to write data. Each component focuses on one part of the flow, so storage or communication mechanisms can change with minimal impact on business logic.
 
-## Ba loại thành phần giải quyết ba trách nhiệm
+## Three Component Types Solving Three Responsibilities
 
-| Thành phần | Câu hỏi chính | Trách nhiệm điển hình | Không nên làm |
+| Component | Key Question | Typical Responsibilities | Should Not Do |
 |---|---|---|---|
-| Application service | Use case này cần phối hợp những bước nào? | Điều phối nghiệp vụ, quản lý transaction, gọi Model và các port | Dựng HTML, xử lý chi tiết SQL hoặc chứa mọi quy tắc miền |
-| Repository | Làm thế nào để tìm và lưu đối tượng nghiệp vụ? | Cung cấp hợp đồng truy xuất/lưu dữ liệu | Quyết định luồng giao diện hoặc điều phối toàn bộ use case |
-| Adapter | Làm thế nào để nối hợp đồng bên trong với công nghệ bên ngoài? | Chuyển đổi request/response, ánh xạ dữ liệu, gọi framework hoặc hệ thống ngoài | Đưa quy tắc miền cốt lõi vào chi tiết công nghệ |
+| Application service | Which steps does this use case need to coordinate? | Business orchestration, transaction management, calling the Model and ports | Build HTML, handle SQL details, or hold all domain rules |
+| Repository | How do we find and save business objects? | Provide data retrieval/persistence contracts | Decide UI flow or orchestrate the entire use case |
+| Adapter | How do we connect internal contracts to external technology? | Transform requests/responses, map data, call frameworks or external systems | Place core domain rules inside technology details |
 
-Ba thành phần có thể nằm trong cùng một ứng dụng và giao tiếp qua interface. Chúng không phải ba tầng bắt buộc phải có trong mọi dự án. Với chức năng rất nhỏ, có thể dùng ít lớp hơn; khi cần thay thế công nghệ, kiểm thử độc lập hoặc điều phối nhiều bước, việc tách rõ sẽ có lợi.
+These three component types can live in the same application and communicate via interfaces. They are not three mandatory layers for every project. For a very small feature, fewer classes can be used; when technology replacement, independent testing, or multi-step orchestration is needed, clear separation is beneficial.
 
-## Dịch vụ ứng dụng điều phối một use case
+## Application Services Orchestrate a Use Case
 
-Application service biểu diễn một hành động mà ứng dụng cung cấp, chẳng hạn tạo công việc, hoàn thành công việc, tìm danh sách công việc hoặc phê duyệt yêu cầu. Nó nhận dữ liệu đã được chuyển thành kiểu phù hợp, phối hợp các đối tượng miền và các cổng truy cập dữ liệu, rồi trả kết quả cho lớp gọi.
+An application service represents an action provided by the application, such as creating a task, completing a task, listing tasks, or approving a request. It accepts data converted into an appropriate type, coordinates domain objects and data access ports, and returns a result to the caller.
 
-Các trách nhiệm thường thuộc application service:
+Responsibilities typically belonging to an application service:
 
-- xác định trình tự các bước của một use case;
-- tải những đối tượng cần thiết qua repository;
-- gọi hành vi trên entity hoặc domain service để thực thi quy tắc;
-- phối hợp nhiều repository hoặc port khi một use case cần nhiều nguồn dữ liệu;
-- xác định ranh giới transaction cho thao tác đọc/ghi;
-- gọi port cho các tác động bên ngoài như gửi thông báo hoặc phát sự kiện;
-- trả kết quả có ý nghĩa cho Controller hoặc adapter khác.
+- defining the sequence of steps in a use case;
+- loading required objects through repositories;
+- invoking behaviors on entities or domain services to enforce rules;
+- coordinating multiple repositories or ports when a use case requires multiple data sources;
+- defining transaction boundaries for read/write operations;
+- calling ports for external side effects such as sending notifications or emitting events;
+- returning a meaningful result to the Controller or another adapter.
 
-Application service thường không tự chứa quy tắc trạng thái chi tiết của entity. Ví dụ, dịch vụ có thể tải một `Task` rồi gọi `task.complete()`. Entity `Task` chịu trách nhiệm quyết định trạng thái hiện tại có cho phép hoàn thành hay không. Dịch vụ điều phối việc tải, gọi hành vi và lưu thay đổi.
+An application service typically does not contain detailed state rules of an entity. For example, the service might load a `Task` and call `task.complete()`. The `Task` entity is responsible for deciding whether the current state allows completion. The service orchestrates loading, invoking behavior, and saving changes.
 
-### Ví dụ Model giữ quy tắc, service điều phối
+### Example: Model Holds Rules, Service Orchestrates
 
 ```java
 public final class Task {
@@ -46,7 +46,7 @@ public final class Task {
 
     public static Task create(TaskId id, String title) {
         if (title == null || title.isBlank()) {
-            throw new IllegalArgumentException("Tiêu đề không được để trống");
+            throw new IllegalArgumentException("Title must not be blank");
         }
         return new Task(id, title.trim(), TaskStatus.OPEN);
     }
@@ -54,7 +54,7 @@ public final class Task {
     public void complete() {
         if (status != TaskStatus.IN_PROGRESS) {
             throw new IllegalStateException(
-                    "Chỉ công việc đang thực hiện mới có thể hoàn thành");
+                    "Only an in-progress task can be completed");
         }
         status = TaskStatus.COMPLETED;
     }
@@ -73,9 +73,9 @@ public final class Task {
 }
 ```
 
-`Task` bảo vệ quy tắc của chính nó. Nó không biết HTTP request, tên template, transaction của Spring hay cấu trúc bảng dữ liệu.
+`Task` protects its own rules. It knows nothing about HTTP requests, template names, Spring transactions, or database table structures.
 
-Một application service có thể điều phối thao tác tạo:
+An application service can orchestrate the creation operation:
 
 ```java
 public interface CreateTaskUseCase {
@@ -107,22 +107,22 @@ public class CreateTaskService implements CreateTaskUseCase {
 }
 ```
 
-Đây là ví dụ rút gọn: `CreateTaskCommand`, `TaskId`, `TaskIdGenerator`, `TaskRepository` và `TaskStatus` là các kiểu thuộc ứng dụng/miền cần được định nghĩa. `@Transactional` đặt ranh giới transaction quanh use case trong ứng dụng Spring; nếu dùng framework khác, có thể dùng cơ chế transaction tương ứng.
+This is an abridged example: `CreateTaskCommand`, `TaskId`, `TaskIdGenerator`, `TaskRepository`, and `TaskStatus` are application/domain types that need to be defined. `@Transactional` places a transaction boundary around the use case in a Spring application; if using another framework, the corresponding transaction mechanism can be used.
 
-### Application service khác Domain service thế nào?
+### How Does an Application Service Differ from a Domain Service?
 
-Hai loại service có mục đích khác nhau:
+The two types of services serve different purposes:
 
-- **Application service** điều phối use case ở cấp ứng dụng: nhận command, tải đối tượng, gọi hành vi, lưu thay đổi và quản lý transaction.
-- **Domain service** biểu diễn một quy tắc nghiệp vụ không tự nhiên thuộc về một entity hoặc value object cụ thể. Nó thường làm việc với các khái niệm miền, không điều phối HTTP hay chọn View.
+- **Application service** orchestrates a use case at the application level: receiving commands, loading objects, invoking behaviors, saving changes, and managing transactions.
+- **Domain service** expresses a business rule that does not naturally belong to a specific entity or value object. It typically works with domain concepts and does not coordinate HTTP or choose Views.
 
-Ví dụ, `CompleteTaskService` có thể tải công việc, kiểm tra ngữ cảnh người dùng, gọi `task.complete()` và lưu lại. Một `TaskAssignmentPolicy` có thể là domain service nếu quy tắc phân công cần phối hợp năng lực người nhận và trạng thái dự án, không thuộc riêng một entity nào.
+For example, `CompleteTaskService` may load the task, verify user context, call `task.complete()`, and save it. A `TaskAssignmentPolicy` could be a domain service if the assignment rule must coordinate assignee capacity and project status without belonging solely to any single entity.
 
-Không nên tạo một service chỉ để chuyển tiếp một lời gọi mà không có lý do về hợp đồng, điều phối hoặc ranh giới. Ngược lại, nếu Controller chứa nhiều bước và được nhiều kênh gọi cần tái sử dụng, một application service riêng thường là lựa chọn phù hợp.
+Do not create a service merely to forward a single call without a reason involving contracts, orchestration, or boundaries. Conversely, if a Controller contains multiple steps and needs to be reused by multiple entry channels, a dedicated application service is usually the right choice.
 
-## Repository cung cấp hợp đồng truy cập dữ liệu
+## Repositories Provide Data Access Contracts
 
-Repository che giấu cách lưu trữ và cung cấp các thao tác gần với nhu cầu của nghiệp vụ. Thay vì để application service viết SQL hoặc gọi trực tiếp API ORM, service phụ thuộc vào một interface như `TaskRepository`.
+A repository hides storage mechanisms and provides operations close to business needs. Instead of letting an application service write SQL or call ORM APIs directly, the service depends on an interface such as `TaskRepository`.
 
 ```java
 import java.util.Optional;
@@ -133,30 +133,30 @@ public interface TaskRepository {
 }
 ```
 
-Hợp đồng này mô tả những gì use case cần: tìm một công việc theo định danh và lưu công việc. Nó không tiết lộ bảng, câu SQL, `EntityManager` hay thư viện persistence.
+This contract describes what the use case needs: finding a task by identifier and saving a task. It does not reveal tables, SQL queries, `EntityManager`, or the persistence library.
 
-### Interface repository đặt ở đâu?
+### Where Should Repository Interfaces Live?
 
-Vị trí interface phụ thuộc vào cách tổ chức kiến trúc:
+The interface location depends on architectural organization:
 
-- Trong kiến trúc phân lớp đơn giản, interface có thể nằm cùng module Model hoặc module data access nếu ranh giới phụ thuộc đã rõ.
-- Trong Hexagonal Architecture hoặc Clean Architecture, interface thường được xem là output port và đặt ở phía trong, gần application/domain layer đang cần nó. Adapter lưu trữ ở phía ngoài triển khai interface đó.
-- Một số dự án đặt repository interface trong domain vì nó diễn tả tập hợp đối tượng miền; dự án khác đặt trong application vì truy vấn phục vụ riêng một use case. Chọn nơi đặt dựa trên chủ sở hữu hợp đồng và kiểu dữ liệu mà hợp đồng trả về.
+- In a simple layered architecture, the interface can live alongside the Model module or data access module if dependency boundaries are already clear.
+- In Hexagonal Architecture or Clean Architecture, the interface is typically treated as an output port and placed on the inside, near the application/domain layer that needs it. The storage adapter on the outside implements that interface.
+- Some projects place repository interfaces in domain because they represent collections of domain objects; others place them in application because queries serve a specific use case. Choose the placement based on contract ownership and the data types the contract returns.
 
-Điểm quan trọng là phần nghiệp vụ không phụ thuộc vào lớp triển khai persistence. Nếu interface trả thẳng `JpaTaskEntity`, `Page` của một framework hoặc kiểu đặc thù của ORM, chi tiết hạ tầng đã rò rỉ qua hợp đồng. Khi đó, cân nhắc dùng kiểu miền, projection hoặc kiểu kết quả thuộc ứng dụng.
+The key point is that business logic does not depend on the persistence implementation class. If the interface directly returns `JpaTaskEntity`, a framework's `Page`, or an ORM-specific type, infrastructure details have leaked through the contract. In that case, consider using domain types, projections, or application result types.
 
-### Repository không phải nơi đặt mọi truy vấn
+### Repositories Are Not Where Every Query Belongs
 
-Repository thường cung cấp các thao tác đọc/ghi theo aggregate hoặc theo nhu cầu nghiệp vụ. Với màn hình báo cáo hoặc truy vấn chỉ đọc phức tạp, có thể dùng query service hoặc read model riêng thay vì ép mọi truy vấn vào repository của entity. Cần tránh hai thái cực: một repository tổng quát chứa mọi câu truy vấn của toàn hệ thống, hoặc một interface riêng cho từng câu SQL nhỏ mà không tạo ra hợp đồng có ý nghĩa.
+Repositories typically provide read/write operations by aggregate or business need. For reporting screens or complex read-only queries, a dedicated query service or read model can be used instead of forcing every query into an entity's repository. Avoid two extremes: a single catch-all repository containing every query in the entire system, or a separate interface for every small SQL query without creating a meaningful contract.
 
-## Adapter nối port nội bộ với công nghệ bên ngoài
+## Adapters Connect Internal Ports to External Technology
 
-Adapter chuyển đổi giữa hợp đồng mà ứng dụng muốn sử dụng và giao thức hoặc API mà một thành phần bên ngoài cung cấp. Ý tưởng này thường xuất hiện trong kiến trúc Ports and Adapters (Hexagonal Architecture): lõi ứng dụng định nghĩa port; adapter ở ranh giới triển khai port hoặc gọi port từ bên ngoài.
+An adapter translates between the contract an application wants to use and the protocol or API provided by an external component. This idea commonly appears in Ports and Adapters (Hexagonal Architecture): the application core defines ports; adapters at the boundary implement ports or invoke ports from outside.
 
-Có hai hướng adapter thường gặp:
+There are two common adapter directions:
 
-- **Inbound adapter (adapter đầu vào):** nhận tương tác từ bên ngoài và gọi use case. Controller MVC, REST endpoint, command-line handler hoặc message consumer có thể đóng vai trò này.
-- **Outbound adapter (adapter đầu ra):** được ứng dụng gọi thông qua port để tương tác với bên ngoài. Ví dụ adapter JPA lưu dữ liệu, adapter gọi dịch vụ email, adapter gửi message hoặc adapter truy cập API đối tác.
+- **Inbound adapter:** receives external interactions and calls use cases. MVC Controllers, REST endpoints, command-line handlers, or message consumers can play this role.
+- **Outbound adapter:** called by the application through a port to interact with the outside. Examples include a JPA adapter saving data, an adapter calling an email service, an adapter sending messages, or an adapter accessing a partner API.
 
 ```mermaid
 flowchart LR
@@ -172,11 +172,11 @@ flowchart LR
     MAIL --> EMAIL[Email Provider]
 ```
 
-Trong sơ đồ, Controller là adapter đầu vào gọi use case. Application service phụ thuộc các port đầu ra. Adapter JPA và adapter email triển khai những port đó để kết nối với công nghệ bên ngoài. Hướng phụ thuộc mã nguồn nên đi từ adapter vào hợp đồng phía trong; lõi nghiệp vụ không cần import lớp JPA hoặc SDK email.
+In the diagram, the Controller is an inbound adapter calling a use case. The application service depends on outbound ports. The JPA adapter and email adapter implement those ports to connect with external technologies. Source code dependency direction should point from adapters inward toward contracts; the business core does not need to import JPA classes or an email SDK.
 
-### Ví dụ adapter lưu trữ bằng Spring Data JPA
+### Example Persistence Adapter with Spring Data JPA
 
-Một interface Spring Data chỉ thuộc về phần triển khai hạ tầng:
+A Spring Data interface belongs solely to infrastructure implementation:
 
 ```java
 interface SpringDataTaskRepository
@@ -184,7 +184,7 @@ interface SpringDataTaskRepository
 }
 ```
 
-Adapter triển khai port `TaskRepository` và chuyển đổi giữa entity miền với entity persistence:
+The adapter implements the `TaskRepository` port and converts between domain entities and persistence entities:
 
 ```java
 @Repository
@@ -213,11 +213,11 @@ public class JpaTaskRepositoryAdapter implements TaskRepository {
 }
 ```
 
-`TaskJpaEntity` mô tả cách lưu trữ; `Task` biểu diễn khái niệm miền. `TaskPersistenceMapper` chuyển đổi giữa hai dạng. Với ứng dụng đơn giản, có thể dùng cùng một class cho entity và model nếu điều đó không làm rò rỉ persistence vào quy tắc nghiệp vụ. Khi cần tách, adapter là nơi phù hợp để giữ phần ánh xạ.
+`TaskJpaEntity` describes how data is stored; `Task` represents the domain concept. `TaskPersistenceMapper` converts between the two forms. In simple applications, the same class can be used for both entity and model if doing so does not leak persistence into business rules. When separation is needed, the adapter is the proper place to keep mapping logic.
 
-### Adapter cho dịch vụ bên ngoài
+### Adapter for External Services
 
-Giả sử khi tạo công việc, ứng dụng cần yêu cầu một dịch vụ thông báo gửi email. Application layer định nghĩa port theo ngôn ngữ của ứng dụng:
+Suppose when creating a task, the application needs to ask a notification service to send an email. The application layer defines a port in the application's language:
 
 ```java
 public interface TaskNotificationPort {
@@ -225,7 +225,7 @@ public interface TaskNotificationPort {
 }
 ```
 
-Adapter bên ngoài chuyển lời gọi này thành request của nhà cung cấp email:
+An external adapter translates this call into the email provider's request:
 
 ```java
 @Component
@@ -244,13 +244,13 @@ public class EmailTaskNotificationAdapter implements TaskNotificationPort {
 }
 ```
 
-Application service chỉ biết `TaskNotificationPort`, không biết SDK, endpoint hay cấu trúc request của nhà cung cấp. Adapter chịu trách nhiệm chuyển đổi và xử lý lỗi giao tiếp theo chính sách tích hợp.
+The application service only knows `TaskNotificationPort`, not the provider's SDK, endpoints, or request structure. The adapter is responsible for translation and handling communication errors according to integration policies.
 
-Nếu gửi email không được phép làm thất bại thao tác tạo công việc, không nên tùy tiện gọi dịch vụ email đồng bộ bên trong transaction cơ sở dữ liệu rồi giả định hai hệ thống cùng rollback. Có thể ghi sự kiện vào outbox trong cùng transaction và để worker gửi thông báo sau khi commit. Cách triển khai cụ thể tùy yêu cầu nhất quán và độ tin cậy của hệ thống.
+If email sending is not allowed to fail the task creation operation, do not arbitrarily call the email service synchronously inside the database transaction and assume both systems roll back together. An event can be written to an outbox within the same transaction and a worker can send the notification after commit. The exact implementation depends on system consistency and reliability requirements.
 
-## Adapter đầu vào trong MVC
+## Inbound Adapters in MVC
 
-Controller MVC cũng là adapter. Nó chuyển giao thức HTTP thành lời gọi use case và chuyển kết quả use case thành response web.
+An MVC Controller is also an adapter. It translates the HTTP protocol into use case calls and translates use case results into web responses.
 
 ```java
 public record CreateTaskRequest(
@@ -285,13 +285,13 @@ public class TaskController {
 }
 ```
 
-Controller chuyển `CreateTaskRequest` thành `CreateTaskCommand`, gọi use case và chuyển `TaskId` thành response DTO. Lõi ứng dụng không cần biết tên JSON field, HTTP status hoặc annotation Spring. Với ứng dụng render HTML, adapter có thể trả về tên View và dữ liệu cho template thay vì JSON; vai trò chuyển đổi ở ranh giới vẫn tương tự.
+The Controller converts `CreateTaskRequest` into `CreateTaskCommand`, calls the use case, and converts `TaskId` into a response DTO. The application core does not need to know JSON field names, HTTP statuses, or Spring annotations. For HTML-rendered applications, the adapter can return a View name and template data instead of JSON; the translation role at the boundary remains similar.
 
-## Đặt các thành phần trong cấu trúc package
+## Placing Components in the Package Structure
 
-Có hai cách tổ chức phổ biến: theo tầng kỹ thuật hoặc theo tính năng. Cả hai đều có thể giữ ranh giới MVC và adapter nếu dependency được kiểm soát.
+There are two common organization approaches: by technical layer or by feature. Both can maintain MVC and adapter boundaries if dependencies are controlled.
 
-### Tổ chức theo tầng
+### Package by Layer
 
 ```text
 com.example.app
@@ -317,9 +317,9 @@ com.example.app
         └── TaskPersistenceMapper.java
 ```
 
-Cấu trúc theo tầng dễ nhận biết trong dự án nhỏ và vừa. Tuy nhiên, khi có nhiều tính năng, các package `controller`, `service` và `repository` có thể trở thành nơi chứa hàng trăm class không liên quan.
+Layer-based structure is easy to recognize in small and medium projects. However, when there are many features, `controller`, `service`, and `repository` packages can become containers for hundreds of unrelated classes.
 
-### Tổ chức theo tính năng với ranh giới bên trong
+### Package by Feature with Internal Boundaries
 
 ```text
 com.example.app
@@ -347,82 +347,82 @@ com.example.app
             └── TaskPersistenceMapper.java
 ```
 
-Tổ chức theo tính năng giúp các thành phần của `task` ở gần nhau, trong khi các package con vẫn thể hiện ranh giới. Khi module lớn, có thể tách tính năng thành module riêng và chỉ công khai các hợp đồng cần thiết.
+Feature-based organization keeps `task` components close together, while subpackages still express boundaries. When modules grow large, a feature can be extracted into a separate module exposing only necessary contracts.
 
-Không có một cấu trúc thư mục duy nhất đúng cho mọi dự án. Hãy chọn cấu trúc giúp nhóm tìm được nơi đặt code, giới hạn phụ thuộc và tránh tạo package chung quá lớn.
+There is no single directory structure that is right for every project. Choose a structure that helps the team locate where code belongs, restricts dependencies, and avoids creating overly large shared packages.
 
-## Hướng phụ thuộc và Dependency Injection
+## Dependency Direction and Dependency Injection
 
-Nếu application service import trực tiếp `JpaTaskRepositoryAdapter`, phần nghiệp vụ bị gắn với JPA. Khi đổi sang JDBC, MongoDB hoặc nguồn dữ liệu giả trong kiểm thử, application service cũng phải thay đổi.
+If an application service directly imports `JpaTaskRepositoryAdapter`, business logic becomes coupled to JPA. Switching to JDBC, MongoDB, or a fake data source in tests also requires modifying the application service.
 
-Với Dependency Inversion, application service phụ thuộc vào interface `TaskRepository`; adapter lưu trữ triển khai interface đó. Dependency Injection của framework cung cấp implementation khi tạo đối tượng.
+With Dependency Inversion, the application service depends on the `TaskRepository` interface; the persistence adapter implements that interface. The framework's Dependency Injection provides the implementation when constructing objects.
 
 ```mermaid
 flowchart TD
     A[TaskController] --> B[CreateTaskUseCase]
-    B -. triển khai .-> C[CreateTaskService]
+    B -. implemented by .-> C[CreateTaskService]
     C --> D[TaskRepository port]
     E[JpaTaskRepositoryAdapter] -. implements .-> D
     F[Spring configuration / DI] --> C
     F --> E
 ```
 
-Sơ đồ nhấn mạnh hai điều: interface là hợp đồng mà use case cần; framework wiring các implementation tại composition root hoặc cấu hình ứng dụng. Mũi tên phụ thuộc mã nguồn cần hướng về abstraction phía trong, dù lúc chạy đối tượng service nhận được adapter cụ thể.
+The diagram emphasizes two things: the interface is the contract the use case needs; the framework wires implementations at the composition root or application configuration. Source code dependency arrows should point inward toward abstractions, even though at runtime the service object receives a concrete adapter.
 
-Ví dụ, Spring có thể tự inject `JpaTaskRepositoryAdapter` vì nó là bean triển khai `TaskRepository`. Nếu có nhiều implementation, cần cấu hình `@Primary`, `@Qualifier` hoặc khai báo bean tường minh để tránh lựa chọn mơ hồ. Không nên để application service tự gọi `new JpaTaskRepositoryAdapter(...)`; việc khởi tạo và kết nối implementation thuộc cấu hình ứng dụng.
+For example, Spring can automatically inject `JpaTaskRepositoryAdapter` because it is a bean implementing `TaskRepository`. If multiple implementations exist, configure `@Primary`, `@Qualifier`, or explicit bean declarations to avoid ambiguous selection. Do not let an application service call `new JpaTaskRepositoryAdapter(...)` itself; instantiating and wiring implementations belongs to application configuration.
 
-## Transaction và ranh giới use case
+## Transactions and Use Case Boundaries
 
-Application service thường là nơi phù hợp để đặt ranh giới transaction vì nó biểu diễn một use case có thể gồm nhiều thao tác đọc/ghi cần nhất quán cùng nhau.
+An application service is usually the appropriate place to establish transaction boundaries because it represents a use case that may consist of multiple read/write operations needing to stay consistent together.
 
-Ví dụ, chuyển công việc sang dự án khác có thể cần:
+For example, moving a task to another project might require:
 
-1. tải công việc và dự án đích;
-2. kiểm tra chính sách chuyển dự án;
-3. cập nhật quan hệ của công việc;
-4. lưu thay đổi;
-5. ghi một sự kiện nghiệp vụ hoặc outbox để xử lý tiếp.
+1. loading the task and target project;
+2. checking project transfer policies;
+3. updating the task's relationship;
+4. saving changes;
+5. recording a business event or outbox entry for further processing.
 
-Nếu các bước lưu dữ liệu cần nguyên tử, application service có thể mở transaction bao quanh chúng. Repository không nên tự tạo transaction độc lập cho từng câu lệnh nếu điều đó làm use case bị chia thành nhiều transaction không mong muốn. Chiến lược transaction còn phụ thuộc framework, propagation, isolation và yêu cầu của hệ thống.
+If persistence steps must be atomic, the application service can open a transaction spanning them. Repositories should not open independent transactions per statement if doing so splits the use case into unintended separate transactions. Transaction strategy also depends on the framework, propagation, isolation, and system requirements.
 
-Không phải mọi thao tác bên ngoài đều tham gia được transaction cơ sở dữ liệu. Gọi API đối tác, gửi email hoặc publish message có thể không rollback cùng database. Với tác động quan trọng, cần cân nhắc outbox, retry, idempotency hoặc saga tùy quy trình.
+Not every external operation can participate in a database transaction. Calling a partner API, sending an email, or publishing a message may not roll back along with the database. For critical side effects, consider outbox, retry, idempotency, or sagas depending on the workflow.
 
-## Kiểm thử từng phần qua hợp đồng
+## Testing Each Part Through Contracts
 
-Việc tách service, repository và adapter giúp kiểm thử ở những mức khác nhau:
+Separating services, repositories, and adapters enables testing at different levels:
 
-- **Kiểm thử application service:** dùng repository giả hoặc mock để kiểm tra thứ tự điều phối, command và kết quả. Có thể kiểm tra service gọi hành vi Model và lưu khi thành công.
-- **Kiểm thử Model:** gọi trực tiếp entity/domain service để xác minh bất biến và chuyển trạng thái, không cần Spring hoặc database.
-- **Kiểm thử repository adapter:** dùng database thử nghiệm hoặc container phù hợp để xác minh mapping, truy vấn và transaction.
-- **Kiểm thử web adapter:** dùng MockMvc hoặc công cụ tương đương để xác minh route, binding, validation, response và ánh xạ DTO.
-- **Kiểm thử adapter tích hợp:** dùng stub server hoặc fake provider để xác minh chuyển đổi request/response và xử lý lỗi của hệ thống bên ngoài.
-- **Kiểm thử tích hợp use case:** xác minh toàn bộ luồng từ Controller qua service, repository adapter đến database khi rủi ro yêu cầu.
+- **Application service tests:** use fake or mock repositories to verify orchestration order, commands, and results. Can verify the service calls Model behaviors and saves on success.
+- **Model tests:** invoke entities/domain services directly to verify invariants and state transitions, without needing Spring or a database.
+- **Repository adapter tests:** use a test database or appropriate container to verify mapping, queries, and transactions.
+- **Web adapter tests:** use MockMvc or equivalent tools to verify routes, binding, validation, responses, and DTO mapping.
+- **Integration adapter tests:** use stub servers or fake providers to verify request/response translation and error handling for external systems.
+- **Use case integration tests:** verify the full flow from Controller through service and repository adapter to database when risk demands it.
 
-Một interface có ích khi nó tạo ranh giới có ý nghĩa và cho phép thay implementation trong kiểm thử hoặc môi trường chạy. Không cần mock mọi class hoặc tạo interface cho từng getter; kiểm thử nên tập trung vào hợp đồng và hành vi có thể quan sát.
+An interface is useful when it creates a meaningful boundary and allows swapping implementations in tests or runtime environments. There is no need to mock every class or create interfaces for every getter; testing should focus on contracts and observable behavior.
 
-## Những lỗi tổ chức thường gặp
+## Common Organizational Mistakes
 
-- **Application service trở thành “God Service”:** một lớp điều phối mọi chức năng và chứa quá nhiều quy tắc. Hãy chia theo use case hoặc nhóm trách nhiệm.
-- **Repository chứa nghiệp vụ:** phương thức như `approveIfEligibleAndNotify()` trộn truy vấn, quyết định và tác động bên ngoài. Hãy để service phối hợp, Model/policy quyết định quy tắc và repository tập trung vào lưu trữ.
-- **Controller gọi repository trực tiếp cho mọi thao tác:** luồng nghiệp vụ bị phân tán giữa các endpoint. Hãy đưa use case cần tái sử dụng vào application service.
-- **Adapter rò rỉ kiểu framework vào lõi:** application service nhận `HttpServletRequest`, `JpaRepository`, SDK email hoặc `ResponseEntity`. Hãy chuyển sang command, result và port thuộc ứng dụng.
-- **Repository trả entity persistence:** lớp nghiệp vụ bị phụ thuộc vào annotation và vòng đời ORM. Cân nhắc mapper và domain model riêng khi sự phụ thuộc gây khó khăn.
-- **Tạo interface không có giá trị:** một interface chỉ có một implementation và không tạo ranh giới hữu ích có thể làm mã dài hơn mà không cải thiện khả năng thay đổi. Hãy tạo abstraction khi nó thể hiện port, hợp đồng hoặc nhu cầu kiểm thử thực sự.
-- **Đặt mọi thứ trong package chung:** các lớp của nhiều tính năng bị trộn lẫn. Hãy nhóm theo tính năng hoặc phân hệ khi quy mô yêu cầu.
-- **Gọi dịch vụ ngoài trong transaction dài:** làm giữ khóa lâu và tạo rủi ro không nhất quán giữa hệ thống. Cân nhắc outbox hoặc xử lý bất đồng bộ khi phù hợp.
-- **Adapter chứa quy tắc miền:** logic quyết định giá, quyền hoặc trạng thái nằm trong mapper hay lớp gọi API. Hãy chuyển quy tắc về Model hoặc dịch vụ nghiệp vụ.
+- **Application service becomes a "God Service":** a single class orchestrating every feature and holding too many rules. Split by use case or responsibility group.
+- **Repository contains business logic:** methods like `approveIfEligibleAndNotify()` mix queries, decisions, and external side effects. Let the service coordinate, Model/policy decide rules, and the repository focus on storage.
+- **Controller calls repositories directly for everything:** business flows become scattered across endpoints. Move reusable use cases into application services.
+- **Adapter leaks framework types into the core:** application services accept `HttpServletRequest`, `JpaRepository`, email SDKs, or `ResponseEntity`. Convert to application-owned commands, results, and ports.
+- **Repository returns persistence entities:** business classes depend on ORM annotations and lifecycle. Consider mappers and separate domain models when that dependency causes friction.
+- **Creating valueless interfaces:** an interface with a single implementation that establishes no useful boundary can lengthen code without improving modifiability. Create abstractions when they represent genuine ports, contracts, or testing needs.
+- **Putting everything in a shared package:** classes from multiple features get mixed together. Group by feature or subsystem when scale requires.
+- **Calling external services inside long transactions:** holds locks longer and creates cross-system inconsistency risks. Consider outbox or asynchronous processing where appropriate.
+- **Adapter contains domain rules:** logic deciding prices, permissions, or states sits in a mapper or API client class. Move rules back to the Model or domain services.
 
-## Checklist khi đặt một class mới
+## Checklist When Placing a New Class
 
-Trước khi tạo class hoặc package, hãy tự hỏi:
+Before creating a class or package, ask yourself:
 
-1. Class này đang điều phối một use case, biểu diễn quy tắc miền, truy xuất dữ liệu hay chuyển đổi giao thức?
-2. Ai sở hữu hợp đồng mà class cần sử dụng? Hợp đồng nên nằm ở phía trong hay phía hạ tầng?
-3. Application service có phụ thuộc abstraction thay vì implementation của framework không?
-4. Repository trả kiểu dữ liệu có ý nghĩa với ứng dụng hay làm lộ chi tiết ORM?
-5. Adapter có giới hạn ở chuyển đổi và giao tiếp tại ranh giới không?
-6. Transaction được đặt ở nơi bao phủ đúng use case chưa?
-7. Có thể kiểm thử từng hợp đồng mà không cần khởi chạy toàn bộ hệ thống không?
-8. Package mới có giúp nhóm code theo tính năng và trách nhiệm rõ hơn không?
+1. Is this class orchestrating a use case, expressing a domain rule, accessing data, or translating a protocol?
+2. Who owns the contract the class needs to use? Should the contract sit on the inside or on the infrastructure side?
+3. Does the application service depend on abstractions rather than framework implementations?
+4. Does the repository return data types meaningful to the application or expose ORM details?
+5. Is the adapter limited to translation and boundary communication?
+6. Is the transaction placed where it covers the right use case?
+7. Can each contract be tested without booting the entire system?
+8. Does the new package help group code more clearly by feature and responsibility?
 
-Khi tổ chức đúng, Controller tiếp nhận và chuyển đổi request; application service điều phối use case; Model bảo vệ quy tắc miền; repository cung cấp hợp đồng lưu trữ; adapter kết nối hợp đồng với công nghệ bên ngoài. Cấu trúc này giúp ứng dụng MVC dễ thay đổi, kiểm thử và mở rộng mà không làm ranh giới nghiệp vụ phụ thuộc vào chi tiết web hoặc persistence.
+When organized properly, the Controller receives and converts requests; the application service orchestrates the use case; the Model protects domain rules; the repository provides storage contracts; adapters connect contracts to external technology. This structure makes an MVC application easy to change, test, and extend without making business boundaries depend on web or persistence details.

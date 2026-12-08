@@ -1,121 +1,121 @@
-# Phân tích lỗi AccessDenied và đánh giá quyền hiệu lực
+# Troubleshooting AccessDenied errors and evaluating effective permissions
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and objectives
 
-Trong một ứng dụng chạy trên **Alibaba Cloud**, một RAM user có thể mở được danh sách ECS nhưng không thể khởi động instance; một pipeline có quyền OSS ghi object ở tài khoản thử nghiệm nhưng nhận **AccessDenied** trên production; hoặc một RAM role đã được cấp quyền rộng vẫn bị từ chối sau khi tổ chức bật **Resource Directory Control Policy**. Những triệu chứng giống nhau ở giao diện có thể đến từ những lớp phân quyền rất khác nhau.
+In an application running on **Alibaba Cloud**, a RAM user may be able to open the ECS list yet cannot start an instance; a pipeline may have OSS write permissions in a test account yet receive **AccessDenied** in production; or a RAM role granted broad permissions may still be denied after the organization enables a **Resource Directory Control Policy**. Identical UI symptoms can stem from very different authorization layers.
 
-Bài học thuộc chương **Danh tính và phân quyền RAM**, trong module **CLOUD_PROVIDERS_ALIBABA**. Người học đang xây dựng và vận hành hệ thống có tài khoản, RAM, VPC, ECS, OSS, database, container, serverless và tích hợp sự kiện; vì thế cần xác định đúng quyền hiệu lực để khắc phục lỗi mà vẫn giữ nguyên tắc **least privilege**, giám sát và kiểm soát chi phí.
+This lesson belongs to the **RAM Identity and Access Management** chapter in the **CLOUD_PROVIDERS_ALIBABA** module. Learners are building and operating systems with accounts, RAM, VPC, ECS, OSS, databases, containers, serverless, and event integrations; therefore accurately determining effective permissions is essential to fix errors while preserving **least privilege**, observability, and cost control.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **authentication** (xác thực danh tính) và **authorization** (quyết định quyền truy cập).
-- Đọc lỗi **NoPermission**, **Forbidden.RAM**, **NotAuthorized**, **AccessDenied** cùng các trường chẩn đoán nếu API trả về.
-- Phân biệt **implicit deny** (không có Allow hợp lệ) và **explicit deny** (có Deny khớp).
-- Phân tích quyền hiệu lực của RAM user, RAM role, STS session và tài nguyên có bucket/resource policy.
-- Tìm nguyên nhân bằng **RequestId**, **AccessDeniedDetail**, **EncodedDiagnosticMessage** và **RAM Permission Diagnosis**.
-- Tạo bản sửa quyền nhỏ nhất cho đúng principal, Action, Resource và Condition; xác minh cả trường hợp được phép và bị chặn.
+- Distinguish **authentication** (identity verification) from **authorization** (access permission decision).
+- Read **NoPermission**, **Forbidden.RAM**, **NotAuthorized**, and **AccessDenied** errors along with diagnostic fields if returned by the API.
+- Distinguish **implicit deny** (no valid Allow) from **explicit deny** (matching Deny exists).
+- Analyze effective permissions of a RAM user, RAM role, STS session, and resources with bucket/resource policies.
+- Find root causes using **RequestId**, **AccessDeniedDetail**, **EncodedDiagnosticMessage**, and **RAM Permission Diagnosis**.
+- Craft the smallest permission fix for the exact principal, Action, Resource, and Condition; verify both permitted and blocked cases.
 
-**Nguyên tắc điều tra:** lỗi hiển thị cho người dùng là điểm khởi đầu. Kết luận nguyên nhân cần dựa trên danh tính thực thi, hành động API thực tế, tài nguyên đích, lớp policy gây từ chối và bằng chứng của request.
+**Investigation principle:** the error shown to the user is only the starting point. Root-cause conclusions must rely on the executing identity, actual API action, target resource, denying policy layer, and request evidence.
 
-## 2. AccessDenied nghĩa là gì?
+## 2. What does AccessDenied mean?
 
-Một request tới Alibaba Cloud trải qua ít nhất hai nhóm kiểm tra:
+A request to Alibaba Cloud goes through at least two groups of checks:
 
-1. **Xác thực:** hệ thống có nhận biết được người gửi hay không? AccessKey, STS token, chữ ký và thời hạn token có hợp lệ không?
-2. **Phân quyền:** danh tính đã xác thực có quyền làm **Action** trên **Resource** tại thời điểm và điều kiện request đó hay không?
+1. **Authentication:** does the system recognize the sender? Are the AccessKey, STS token, signature, and token validity valid?
+2. **Authorization:** does the authenticated identity have permission to perform **Action** on **Resource** at that request's timestamp and conditions?
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng / console / CLI gọi Alibaba Cloud API"] --> B{"Xác thực thành công?"}
-    B -->|Không| AUTH["Lỗi xác thực / chữ ký / token"]
-    B -->|Có| C{"Vượt qua các kiểm tra phân quyền?"}
-    C -->|Không| DENY["AccessDenied / NoPermission / Forbidden.RAM ..."]
-    C -->|Có| D{"Quy tắc nghiệp vụ và trạng thái dịch vụ hợp lệ?"}
-    D -->|Không| OTHER["Lỗi quota, tài nguyên, tham số, trạng thái ..."]
-    D -->|Có| OK["Thực hiện thao tác"]
+    A["App / console / CLI calls Alibaba Cloud API"] --> B{"Authentication succeeds?"}
+    B -->|No| AUTH["Auth / signature / token error"]
+    B -->|Yes| C{"Passes authorization checks?"}
+    C -->|No| DENY["AccessDenied / NoPermission / Forbidden.RAM ..."]
+    C -->|Yes| D{"Business rules & service state valid?"}
+    D -->|No| OTHER["Quota, resource, parameter, state error ..."]
+    D -->|Yes| OK["Execute operation"]
 ~~~
 
-| Dấu hiệu | Nhóm vấn đề thường gặp | Bước kiểm tra đầu tiên |
+| Symptom | Common issue category | First verification step |
 | --- | --- | --- |
-| **InvalidAccessKeyId.NotFound**, chữ ký sai, token hết hạn | Xác thực | Credential đang dùng, STS expiry, lệch đồng hồ, profile và endpoint |
-| HTTP 401 | Thường liên quan xác thực, nhưng phải đọc mã lỗi sản phẩm | Mã lỗi cụ thể và response body |
-| **NoPermission**, **Forbidden.RAM**, **NotAuthorized** | Phân quyền RAM hoặc giới hạn hỗ trợ RAM của API | AuthAction, PolicyType và loại deny |
-| **AccessDenied**, HTTP 403 của OSS | Phân quyền OSS hoặc chính sách/tầng bảo vệ riêng | RAM, bucket policy, ACL, VPC endpoint, Referer, token |
-| **QuotaExceeded**, **InvalidParameter**, tài nguyên không tồn tại | Có thể không phải lỗi phân quyền | Mã lỗi dịch vụ và cấu hình request |
+| **InvalidAccessKeyId.NotFound**, invalid signature, expired token | Authentication | Active credential, STS expiry, clock skew, profile, and endpoint |
+| HTTP 401 | Usually authentication-related, yet read product error code | Specific error code and response body |
+| **NoPermission**, **Forbidden.RAM**, **NotAuthorized** | RAM authorization or API RAM-support limit | AuthAction, PolicyType, and deny type |
+| **AccessDenied**, OSS HTTP 403 | OSS authorization or dedicated protection policy/layer | RAM, bucket policy, ACL, VPC endpoint, Referer, token |
+| **QuotaExceeded**, **InvalidParameter**, resource not found | Possibly not an authorization error | Service error code and request parameters |
 
-Không coi **mọi HTTP 403 đều do thiếu RAM Allow**. Trong OSS, ví dụ, một bucket policy, object ACL, VPC endpoint policy hoặc chính sách chống hotlink cũng có thể chặn request. Ngược lại, lỗi 401 do token hết hạn không được khắc phục bằng cách cấp thêm quyền.
+Do not treat **every HTTP 403 as a missing RAM Allow**. In OSS, for instance, a bucket policy, object ACL, VPC endpoint policy, or anti-hotlink policy can also block requests. Conversely, a 401 caused by an expired token cannot be fixed by granting more permissions.
 
-## 3. Quyền hiệu lực là quyền nào?
+## 3. What are effective permissions?
 
-Một RAM user hoặc RAM role có thể được gắn nhiều policy: policy hệ thống, policy tự định nghĩa, policy từ user group, quyền theo resource group, policy áp dụng cho một phiên STS và guardrail từ Resource Directory. Một số dịch vụ như OSS còn hỗ trợ **resource-based policy** gắn vào tài nguyên.
+A RAM user or RAM role may have multiple policies attached: system policies, custom policies, user group policies, resource-group permissions, policies applied to an STS session, and Resource Directory guardrails. Some services like OSS also support **resource-based policies** attached to resources.
 
-**Quyền hiệu lực** không phải danh sách gộp tất cả câu lệnh **Allow**. Đó là kết quả sau khi hệ thống đánh giá request cụ thể:
+**Effective permissions** are not merely the union of all **Allow** statements. They are the result after the system evaluates a specific request:
 
 ~~~text
 Request = Principal + Action + Resource + Context
 
 Principal: RAM user, RAM role session, SSO identity ...
-Action:    mã thao tác được dịch vụ dùng để kiểm tra quyền
-Resource:  ARN tài nguyên đích (hoặc "*" khi API không hỗ trợ resource-level)
-Context:   thời gian, IP nguồn, MFA, tags, resource group, session ...
+Action:    operation code used by the service for permission checks
+Resource:  target resource ARN (or "*" when API does not support resource-level)
+Context:   timestamp, source IP, MFA, tags, resource group, session ...
 
-Quyết định:
-  1) Xác thực principal
-  2) Kiểm tra Control Policy nếu thuộc phạm vi Resource Directory
-  3) Kiểm tra STS session policy nếu có
-  4) Đánh giá identity-based policy và resource-based policy liên quan
-  5) Áp dụng các kiểm tra riêng của sản phẩm nếu có
-  => ALLOW hoặc DENY cho request này
+Decision:
+  1) Authenticate principal
+  2) Check Control Policy if within Resource Directory scope
+  3) Check STS session policy if present
+  4) Evaluate relevant identity-based policies and resource-based policies
+  5) Apply product-specific checks if any
+  => ALLOW or DENY for this request
 ~~~
 
-Hai nguyên tắc nền tảng của RAM:
+Two foundational principles of RAM:
 
-- **Default deny:** RAM principal mới không có quyền truy cập mặc định. Nếu không có Allow phù hợp thì request bị **implicit deny**.
-- **Explicit deny overrides allow:** chỉ cần một câu lệnh Deny khớp ở lớp policy áp dụng là request bị từ chối, ngay cả khi policy khác có Allow.
+- **Default deny:** a new RAM principal has no default access permissions. Without a matching Allow, the request suffers an **implicit deny**.
+- **Explicit deny overrides allow:** a single matching Deny statement in an applicable policy layer denies the request, even if another policy has an Allow.
 
-Với **RAM policy**, hệ thống xét các statement có Action, Resource và Condition phù hợp; Allow từ identity-based hoặc resource-based policy có thể cho phép request theo cơ chế của sản phẩm, miễn không có Deny và các lớp bắt buộc trước đó đã qua. Riêng **AssumeRole** có quy tắc chặt hơn: cần quyền gọi **sts:AssumeRole** của bên gọi **và** sự tin cậy từ role đích. Vì vậy, không thể dùng một công thức cộng/trừ permission đơn giản cho mọi tình huống.
+With **RAM policies**, the system evaluates statements with matching Action, Resource, and Condition; an Allow from an identity-based or resource-based policy can permit the request per the product's mechanism, provided no Deny exists and preceding mandatory layers pass. **AssumeRole** specifically has stricter rules: it requires **sts:AssumeRole** permission on the caller side **and** trust from the target role. Thus, no single simple add/subtract permission formula fits every scenario.
 
-### 3.1. Bảng kết quả cơ bản
+### 3.1. Basic outcome table
 
-| Điều kiện của request | Kết quả | Lý do |
+| Request conditions | Outcome | Reason |
 | --- | --- | --- |
-| Có RAM Allow, không Deny; các lớp khác đều thông qua | Có thể **ALLOW** | Quyền được cấp cho Action/Resource/Context |
-| Không có Allow phù hợp ở lớp cấp quyền | **DENY** | Implicit deny |
-| Có Allow nhưng một policy áp dụng chứa Deny khớp | **DENY** | Explicit deny ưu tiên |
-| RAM Allow nhưng Control Policy không cho Action | **DENY** | Guardrail của tổ chức chặn |
-| Role Allow nhưng session policy không cho Action | **DENY** | Phiên STS đã thu hẹp quyền |
-| RAM Allow nhưng OSS bucket policy chứa Deny khớp | **DENY** | Chính sách tại tài nguyên chặn |
-| Quyền đã đủ nhưng API yêu cầu quota/cấu hình khác | API vẫn có thể lỗi | Không nhất thiết là vấn đề phân quyền |
+| RAM Allow exists, no Deny; all other layers pass | May **ALLOW** | Permission granted for Action/Resource/Context |
+| No matching Allow at permission-granting layer | **DENY** | Implicit deny |
+| Allow exists yet an applicable policy contains a matching Deny | **DENY** | Explicit deny takes precedence |
+| RAM Allow exists yet Control Policy forbids Action | **DENY** | Organization guardrail blocks |
+| Role Allow exists yet session policy forbids Action | **DENY** | STS session narrowed permissions |
+| RAM Allow exists yet OSS bucket policy has matching Deny | **DENY** | Resource-side policy blocks |
+| Permissions suffice yet API requires other quota/settings | API can still fail | Not necessarily an authorization issue |
 
-**Ví dụ:** role vận hành có quyền **ecs:StartInstance** với một ECS cụ thể nhưng request được gửi từ endpoint/configuration dùng sai Region hoặc chỉ định sai instance ID. Việc gắn thêm **AliyunECSFullAccess** không giải quyết nguyên nhân cấu hình đó; phải kiểm tra mã lỗi và tham số request.
+**Example:** an operations role has **ecs:StartInstance** permission for a specific ECS instance, yet the request is sent from an endpoint/configuration targeting the wrong Region or specifying the wrong instance ID. Attaching **AliyunECSFullAccess** does not solve that configuration error; inspect the error code and request parameters.
 
-## 4. Những lớp policy cần kiểm tra
+## 4. Policy layers to inspect
 
-| Lớp | Nơi kiểm tra | Dấu hiệu dễ gặp |
+| Layer | Where to inspect | Common symptoms |
 | --- | --- | --- |
-| **Resource Directory Control Policy** | Folder/member chứa account trong Resource Directory | RAM Allow nhưng API bị chặn theo guardrail tổ chức |
-| **STS session policy** | Policy truyền khi gọi **AssumeRole** | Cùng role hoạt động ở phiên này nhưng không hoạt động ở phiên khác |
-| **RAM identity-based policy** | RAM user/role, user group, quyền theo account/resource group | Thiếu Allow, Deny khớp, ARN/Condition không khớp |
-| **Role trust policy** | Trust policy của role đích | Không thể assume role dù bên gọi có quyền sts:AssumeRole |
-| **Resource-based policy** | OSS bucket policy hoặc policy tài nguyên được dịch vụ hỗ trợ | Đọc/ghi tài nguyên này được nhưng tài nguyên khác bị chặn |
-| **Kiểm soát riêng dịch vụ** | OSS ACL, VPC endpoint, chính sách Referer, yêu cầu dịch vụ | RAM policy hợp lệ nhưng lớp truy cập tài nguyên khác từ chối |
+| **Resource Directory Control Policy** | Folder/member holding the account in Resource Directory | RAM Allow present yet API blocked by org guardrail |
+| **STS session policy** | Policy passed when calling **AssumeRole** | Same role works in one session yet fails in another |
+| **RAM identity-based policy** | RAM user/role, user group, account/resource group permissions | Missing Allow, matching Deny, ARN/Condition mismatch |
+| **Role trust policy** | Target role's trust policy | Cannot assume role even though caller has sts:AssumeRole |
+| **Resource-based policy** | OSS bucket policy or service-supported resource policy | Can read/write one resource yet another is blocked |
+| **Service-specific controls** | OSS ACL, VPC endpoint, Referer policy, service requirements | Valid RAM policy yet another resource access layer denies |
 
-**Control Policy** thường áp dụng cho RAM user và RAM role của **member account**, không áp dụng cho principal trong **management account** hoặc chủ sở hữu/root của member; **service-linked role** cũng là ngoại lệ được Alibaba Cloud nêu. Vì thế, test bằng danh tính đặc biệt có thể không phản ánh quyền của RAM role ứng dụng. Control Policy là giới hạn quyền tối đa, **không tự cấp RAM Allow**.
+**Control Policies** normally apply to RAM users and RAM roles of **member accounts**, not to principals in the **management account** or member account owners/root; **service-linked roles** are also an exception noted by Alibaba Cloud. Therefore, testing with special identities may not reflect an application RAM role's permissions. A Control Policy acts as a maximum permission ceiling and **does not grant RAM Allow by itself**.
 
-**Identity-based policy** được gắn cho principal; **resource-based policy** được gắn cho tài nguyên. Một số quyền đi qua **resource group** nên phải kiểm tra policy ở đúng phạm vi được cấp. Đối với sản phẩm không hỗ trợ RAM authorization trên một số API, Permission Diagnosis có thể không cung cấp kết luận đầy đủ; không suy ra rằng cứ thêm policy là có thể gọi được.
+**Identity-based policies** attach to principals; **resource-based policies** attach to resources. Some permissions are granted via **resource groups**, so check policies at the right granted scope. For products lacking RAM authorization on certain APIs, Permission Diagnosis may not give complete conclusions; do not assume adding policies enables calling them.
 
-## 5. Bước đầu tiên: xác định danh tính thật đang gọi API
+## 5. First step: identify the real identity calling the API
 
-Lỗi thường xảy ra vì kỹ sư đang nhìn quyền của **một danh tính khác** với danh tính thực thi. Ví dụ CLI dùng profile cá nhân, IDE dùng AccessKey môi trường, pod ACK lấy role từ cơ chế credential, còn CI/CD đã assume một role khác.
+Errors often happen because an engineer inspects permissions of **a different identity** from the one actually executing. For example, the CLI uses a personal profile, the IDE uses an environment AccessKey, an ACK pod gets a role from a credential mechanism, while CI/CD assumed another role.
 
-Trên máy có Alibaba Cloud CLI đã được cấu hình cho **đúng profile cần kiểm tra**, dùng API STS đọc danh tính:
+On a machine with Alibaba Cloud CLI configured for the **exact profile under test**, call the STS identity API:
 
 ~~~bash
-# Lệnh chỉ đọc; không hiển thị AccessKey Secret hoặc STS token.
+# Read-only command; does not display AccessKey Secret or STS token.
 aliyun sts GetCallerIdentity
 ~~~
 
-Output thực tế có thể chứa các trường:
+Real output may include fields such as:
 
 ~~~json
 {
@@ -127,38 +127,38 @@ Output thực tế có thể chứa các trường:
 }
 ~~~
 
-**Đây là dữ liệu minh họa**, không phải kết quả của một lệnh đã chạy. Các trường response thực tế phụ thuộc identity type và phiên bản API. Đối chiếu tối thiểu:
+**This is illustrative data**, not output from a live command. Actual response fields depend on identity type and API version. Check at minimum:
 
-- **AccountId:** account thực thi có đúng production, sandbox hay account dùng chung?
-- **IdentityType:** Account, RAMUser hoặc AssumedRoleUser?
-- **RoleId/Role ARN, PrincipalId, session name:** có đúng role/pipeline không?
-- **CLI profile và nguồn credentials:** cấu hình chọn đúng profile, biến môi trường, ECS instance role, ACK workload identity hoặc credential provider đang dùng?
-- **Thời hạn STS:** token còn hiệu lực và được làm mới đúng cách?
+- **AccountId:** does the executing account match production, sandbox, or shared account?
+- **IdentityType:** Account, RAMUser, or AssumedRoleUser?
+- **RoleId/Role ARN, PrincipalId, session name:** do they match the right role/pipeline?
+- **CLI profile and credential source:** did configuration pick the right profile, env vars, ECS instance role, ACK workload identity, or active credential provider?
+- **STS expiration:** is the token still valid and refreshed properly?
 
-Không ghi **AccessKey Secret**, token phiên STS, cookie đăng nhập hay toàn bộ biến môi trường vào ticket/log. Những trường này là bí mật; chỉ ghi ARN/ID và metadata được phép chia sẻ.
+Never paste **AccessKey Secret**, STS session tokens, login cookies, or full environment variables into tickets/logs. Those fields are secrets; record only ARNs/IDs and shareable metadata.
 
-### Ví dụ nhầm danh tính
+### Identity confusion example
 
-Một kỹ sư cấp **AliyunOSSReadOnlyAccess** cho RAM user **alice**, nhưng ứng dụng trên ECS sử dụng **role app-runtime** qua STS. Quyền của Alice không ảnh hưởng đến request đang được ký bởi app-runtime. Cách sửa là xác minh caller của ứng dụng, sau đó gắn quyền tối thiểu vào đúng role hoặc sửa đường lấy credential.
+An engineer grants **AliyunOSSReadOnlyAccess** to RAM user **alice**, yet the application on ECS uses **role app-runtime** via STS. Alice's permissions have no effect on requests signed by app-runtime. The fix is confirming the application's caller, then attaching least-privilege permissions to the right role or fixing the credential retrieval path.
 
-## 6. Thu thập bằng chứng cho một AccessDenied
+## 6. Collecting evidence for an AccessDenied
 
-Với lỗi phân quyền, thu thập gói dữ kiện tối thiểu:
+For an authorization error, gather this minimal evidence bundle:
 
-| Dữ kiện | Cách sử dụng |
+| Data point | How to use |
 | --- | --- |
-| **Thời điểm UTC**, Region và endpoint | Khoanh vùng sự kiện, kiểm tra tài nguyên/đường đi |
-| **Product, API, HTTP status, Code, Message** | Phân biệt RAM authorization và lỗi sản phẩm |
-| **RequestId** | Tra OpenAPI Troubleshoot, log dịch vụ, ActionTrail khi có |
-| **AccessDeniedDetail.AuthAction** | Action cần quyền thực sự |
-| **AccessDeniedDetail.PolicyType** | Lớp policy liên quan đến từ chối |
-| **AccessDeniedDetail.NoPermissionType** | ImplicitDeny hay ExplicitDeny |
-| **AuthPrincipalType/OwnerId/DisplayName** | Danh tính thực thi |
-| **EncodedDiagnosticMessage** | Dùng Permission Diagnosis giải mã khi sản phẩm hỗ trợ |
-| **Resource ARN và request context** | So Action, Resource, Condition, IP/MFA/resource group |
-| **Bản policy đang áp dụng** | Chứng minh được nguyên nhân và sửa đúng chỗ |
+| **UTC timestamp**, Region, and endpoint | Pinpoint event, verify resource/path |
+| **Product, API, HTTP status, Code, Message** | Distinguish RAM authorization from product errors |
+| **RequestId** | Look up OpenAPI Troubleshoot, service logs, ActionTrail when available |
+| **AccessDeniedDetail.AuthAction** | Exact action requiring permission |
+| **AccessDeniedDetail.PolicyType** | Policy layer associated with the denial |
+| **AccessDeniedDetail.NoPermissionType** | ImplicitDeny or ExplicitDeny |
+| **AuthPrincipalType/OwnerId/DisplayName** | Executing identity |
+| **EncodedDiagnosticMessage** | Decode via Permission Diagnosis when supported by the product |
+| **Resource ARN and request context** | Compare Action, Resource, Condition, IP/MFA/resource group |
+| **Currently effective policies** | Prove root cause and fix in the right place |
 
-Một response **minh họa** có thể trông như sau:
+An **illustrative** response might look like:
 
 ~~~json
 {
@@ -177,79 +177,79 @@ Một response **minh họa** có thể trông như sau:
 }
 ~~~
 
-Ví dụ trên chỉ minh họa **hình dạng** một số trường thường gặp, không phải response đầy đủ từ dịch vụ thật; RequestId và diagnostic message không thể dùng để giải mã. Không phải API nào cũng trả tất cả trường. Khi thông tin thiếu, lấy từ error SDK, OpenAPI Explorer, logs hoặc ticket hỗ trợ có giới hạn chia sẻ.
+The example above illustrates only the **shape** of common fields, not a full live service response; fictional RequestId and diagnostic messages cannot be decoded. Not every API returns all fields. When details are missing, obtain them from SDK errors, OpenAPI Explorer, logs, or controlled support tickets.
 
-**Cách đọc:** **PolicyType=ControlPolicy** hướng đến quản trị viên Resource Directory, thay vì chỉnh RAM policy trong member. **AuthAction=ecs:DeleteInstance** cho biết thao tác mà RAM kiểm tra; **NoPermissionType=ExplicitDeny** báo có giới hạn được diễn giải là từ chối. Nếu nghi do Control Policy dạng allowlist, cần lưu ý cơ chế chẩn đoán có thể báo **ExplicitDeny** cả khi không có Allow khớp ở lớp đó.
+**How to read it:** **PolicyType=ControlPolicy** points to Resource Directory administrators rather than editing RAM policies inside the member account. **AuthAction=ecs:DeleteInstance** shows the operation RAM checked; **NoPermissionType=ExplicitDeny** reports a restriction interpreted as denial. If an allowlist-style Control Policy is suspected, note that diagnostics may report **ExplicitDeny** even when no matching Allow exists at that layer.
 
-### 6.1. Các loại PolicyType thường gặp
+### 6.1. Common PolicyType values
 
-| PolicyType trong thông tin chẩn đoán | Phần cần điều tra | Chủ thể thường xử lý |
+| PolicyType in diagnostic info | What to investigate | Who typically handles it |
 | --- | --- | --- |
-| **ControlPolicy** | Policy gắn tại member/folder tổ tiên trong Resource Directory | Management account / nhóm quản trị tổ chức |
-| **SessionPolicy** | Session policy của **AssumeRole** | Nhóm phát token hoặc pipeline |
-| **AssumeRolePolicy** | Trust policy của role đích | Chủ role và nhóm bảo mật |
-| **AccountLevelIdentityBasedPolicy** | Policy của RAM user/role ở phạm vi account | Quản trị RAM |
-| **ResourceGroupLevelIdentityBasedPolicy** | Policy được cấp theo resource group | Quản trị RAM/resource group |
+| **ControlPolicy** | Policy attached to member/ancestor folder in Resource Directory | Management account / org governance team |
+| **SessionPolicy** | Session policy of **AssumeRole** | Token issuer or pipeline team |
+| **AssumeRolePolicy** | Target role's trust policy | Role owner and security team |
+| **AccountLevelIdentityBasedPolicy** | RAM user/role policy at account scope | RAM administrator |
+| **ResourceGroupLevelIdentityBasedPolicy** | Policy granted by resource group | RAM/resource group administrator |
 
-Tên trường và nhóm lỗi là chi tiết cụ thể của API chẩn đoán; hãy đọc từ response thực tế, không dò bằng cách đoán tên policy.
+Exact field names and error categories are specific to diagnostic APIs; read from real responses rather than guessing policy names.
 
-## 7. Dùng RAM Permission Diagnosis đúng cách
+## 7. Using RAM Permission Diagnosis properly
 
-Alibaba Cloud hỗ trợ công cụ **Permission Diagnosis** cho nhiều sản phẩm có tích hợp RAM:
+Alibaba Cloud supports **Permission Diagnosis** for many RAM-integrated products:
 
-1. Tái hiện **một request thất bại an toàn** hoặc lấy **RequestId/EncodedDiagnosticMessage** từ lỗi đã xảy ra.
-2. Mở **RAM console → Permissions → Permission Diagnosis** (tên mục giao diện có thể thay đổi).
-3. Dán **RequestId** hoặc **EncodedDiagnosticMessage** theo hỗ trợ của giao diện và chạy chẩn đoán.
-4. Đọc danh tính, Action, loại policy, loại từ chối và gợi ý xử lý; đối chiếu với source policy thực tế.
-5. Ghi lại kết quả và người phê duyệt thay đổi. Sau khi sửa, kiểm thử lại **đúng request/context** hoặc một phép thử an toàn tương đương.
+1. Reproduce a **safe failing request** or capture **RequestId/EncodedDiagnosticMessage** from an actual error.
+2. Open **RAM console → Permissions → Permission Diagnosis** (UI menu names may change).
+3. Paste the **RequestId** or **EncodedDiagnosticMessage** as supported by the UI and run diagnosis.
+4. Read the identity, Action, policy type, deny type, and suggested fix; compare against actual source policies.
+5. Record the result and change approver. After fixing, re-test the **exact request/context** or a safe equivalent test.
 
-Đối với API lỗi có **EncodedDiagnosticMessage**, một quản trị viên có quyền **ram:DecodeDiagnosticMessage** có thể dùng API **DecodeDiagnosticMessage**. Gửi chuỗi này theo kênh bảo mật nội bộ thích hợp; đừng công khai cả token hay dữ liệu khách hàng chỉ để chẩn đoán.
+For error APIs returning **EncodedDiagnosticMessage**, an administrator with **ram:DecodeDiagnosticMessage** permission can call the **DecodeDiagnosticMessage** API. Send this string through appropriate internal secure channels; never expose tokens or customer data publicly just to diagnose.
 
-**Giới hạn quan trọng:** Permission Diagnosis là công cụ **hậu kiểm sau khi có lỗi**, cần dữ liệu từ request đã thất bại. Nó không phải trình mô phỏng toàn bộ quyền hiệu lực của mọi tài nguyên, nhất là đối với resource group. Nếu dịch vụ chưa tích hợp hoặc không có thông tin chẩn đoán, phải phân tích thủ công dựa trên request và policy.
+**Important limitation:** Permission Diagnosis is a **post-hoc diagnostic tool after a failure**, requiring data from a failed request. It is not a full effective-permission simulator for all resources, especially regarding resource groups. If a service is not integrated or lacks diagnostic info, analyze manually using the request and policies.
 
-**Đối với console:** lỗi Permission denied thường cung cấp hộp thoại ghi **Auth subject**, **Action**, **Policy type** và loại deny. Tác vụ nhìn như chỉ đọc trên giao diện có thể gọi API ở **sản phẩm khác**; cần tìm **AuthAction** thật thay vì cấp quyền theo tên nút bấm.
+**For the console:** Permission denied errors often show a dialog listing **Auth subject**, **Action**, **Policy type**, and deny type. An operation that looks read-only in the UI might call APIs in **another product**; find the actual **AuthAction** instead of granting permissions based on button labels.
 
-## 8. Quy trình điều tra theo nhánh quyết định
+## 8. Decision-tree investigation workflow
 
 ~~~mermaid
 flowchart TD
-    A["Ghi request: caller, API, resource, RequestId"] --> B{"Lỗi xác thực hay phân quyền?"}
-    B -->|Xác thực| C["Kiểm tra profile, khóa, chữ ký, STS expiry"]
-    B -->|Phân quyền| D["Đọc AuthAction, PolicyType, NoPermissionType"]
-    D --> E{"PolicyType xác định được?"}
-    E -->|ControlPolicy| F["Kiểm tra folder/member và guardrail"]
-    E -->|SessionPolicy| G["Kiểm tra session policy khi AssumeRole"]
-    E -->|AssumeRolePolicy| H["Kiểm tra trust và quyền sts:AssumeRole"]
-    E -->|IdentityBased| I["Kiểm tra RAM policy / user group / resource group"]
-    E -->|Khác hoặc thiếu| J["Kiểm tra resource policy, ACL và API sản phẩm"]
-    F --> K["Đối chiếu Action / Resource / Condition / Deny"]
+    A["Record request: caller, API, resource, RequestId"] --> B{"Authentication or authorization error?"}
+    B -->|Authentication| C["Check profile, keys, signature, STS expiry"]
+    B -->|Authorization| D["Read AuthAction, PolicyType, NoPermissionType"]
+    D --> E{"PolicyType identified?"}
+    E -->|ControlPolicy| F["Check folder/member and guardrails"]
+    E -->|SessionPolicy| G["Check session policy in AssumeRole"]
+    E -->|AssumeRolePolicy| H["Check trust and sts:AssumeRole permission"]
+    E -->|IdentityBased| I["Check RAM policy / user group / resource group"]
+    E -->|Other or missing| J["Check resource policy, ACL, and product API"]
+    F --> K["Compare Action / Resource / Condition / Deny"]
     G --> K
     H --> K
     I --> K
     J --> K
-    K --> L["Sửa phạm vi nhỏ nhất, có review"]
-    L --> M["Test lại request hợp lệ + request phải bị chặn"]
+    K --> L["Apply minimal fix with review"]
+    L --> M["Re-test valid request + request that must stay blocked"]
 ~~~
 
-Một quy trình gọn để trao đổi trong ca trực:
+A concise workflow to coordinate during an on-call shift:
 
-1. **Đúng caller chưa?** Xác nhận profile/account/role bằng STS GetCallerIdentity hoặc metadata IAM từ request.
-2. **Đúng Action chưa?** Dùng **AuthAction** hoặc authorization reference của API; không phỏng đoán từ tên màn hình.
-3. **Đúng Resource chưa?** ARN cụ thể, owner account, bucket/object, Region, resource group; Action có hỗ trợ ARN cụ thể không?
-4. **Đúng context chưa?** IP, MFA, SecureTransport, thời gian, STS session, tag và điều kiện của sản phẩm.
-5. **Lớp nào chặn?** Diagnosis và toàn bộ policy áp dụng. Tìm Deny trước, rồi tìm thiếu Allow.
-6. **Sửa tối thiểu:** chỉ đổi đúng policy, Action, Resource, Condition cần thiết và có người chịu trách nhiệm.
-7. **Xác minh kép:** tác vụ hợp lệ chạy được, tác vụ cần cấm vẫn bị chặn; ghi bằng chứng và thời điểm thay đổi.
+1. **Right caller?** Confirm profile/account/role with STS GetCallerIdentity or IAM metadata from the request.
+2. **Right Action?** Use **AuthAction** or the API's authorization reference; do not guess from UI screen names.
+3. **Right Resource?** Specific ARN, owner account, bucket/object, Region, resource group; does the Action support specific ARNs?
+4. **Right context?** IP, MFA, SecureTransport, time, STS session, tags, and product conditions.
+5. **Which layer blocks?** Diagnosis and all applicable policies. Look for Deny first, then missing Allow.
+6. **Minimal fix:** modify only the needed policy, Action, Resource, and Condition with an accountable owner.
+7. **Dual verification:** valid operation works, restricted operation remains blocked; record evidence and change timestamp.
 
-## 9. Đọc JSON policy và giải thích Allow/Deny
+## 9. Reading JSON policies and explaining Allow/Deny
 
-RAM policy thường có **Version**, **Statement**, **Effect**, **Action/NotAction**, **Resource** và **Condition**. Khi phân tích, cần kiểm tra **độ khớp của cả bốn chiều**: Action, Resource, Condition và principal/scope đang gắn policy.
+RAM policies typically contain **Version**, **Statement**, **Effect**, **Action/NotAction**, **Resource**, and **Condition**. During analysis, check **alignment across all four dimensions**: Action, Resource, Condition, and the attached principal/scope.
 
-### 9.1. Case: có Allow nhưng Deny vẫn thắng
+### 9.1. Case: Allow exists yet Deny still wins
 
-Giả sử role được gắn hai policy độc lập.
+Suppose a role has two independent policies attached.
 
-Policy A, cho phép đọc ECS:
+Policy A, allowing ECS reads:
 
 ~~~json
 {
@@ -267,7 +267,7 @@ Policy A, cho phép đọc ECS:
 }
 ~~~
 
-Policy B, chặn toàn bộ Action của ECS:
+Policy B, blocking all ECS actions:
 
 ~~~json
 {
@@ -282,11 +282,11 @@ Policy B, chặn toàn bộ Action của ECS:
 }
 ~~~
 
-Kết quả: **ecs:DescribeInstances** vẫn bị từ chối vì Deny ở policy B. Sửa theo yêu cầu thực tế: xác định vì sao tồn tại Deny **ecs:\***, thu hẹp phạm vi của rule nếu quá rộng hoặc áp dụng role riêng cho tác vụ được duyệt; **không** khắc phục bằng cách thêm policy FullAccess khác.
+Outcome: **ecs:DescribeInstances** is still denied due to the Deny in Policy B. Fix according to real requirements: identify why **ecs:\*** Deny exists, narrow that rule's scope if overly broad, or use a separate role for approved tasks; **do not** fix by adding another FullAccess policy.
 
-### 9.2. Case: Allow sai Resource ARN
+### 9.2. Case: Allow has wrong Resource ARN
 
-Ứng dụng được phép tải object chỉ trong bucket **shop-assets-demo**:
+The application is permitted to download objects only in bucket **shop-assets-demo**:
 
 ~~~json
 {
@@ -301,18 +301,18 @@ Kết quả: **ecs:DescribeInstances** vẫn bị từ chối vì Deny ở polic
 }
 ~~~
 
-| Request | Policy trên có khớp? | Kết quả nếu không có quyền khác |
+| Request | Does policy above match? | Outcome if no other permissions exist |
 | --- | --- | --- |
-| GetObject trên **shop-assets-demo/images/a.png** | Có | Có thể được phép nếu các lớp khác thông qua |
-| GetObject trên **shop-private-demo/orders.csv** | Không | Implicit deny |
-| ListObjects trên **shop-assets-demo** | Không | Thiếu Action **oss:ListObjects**, và Action này dùng resource bucket |
-| PutObject trên **shop-assets-demo/images/a.png** | Không | Thiếu **oss:PutObject** |
+| GetObject on **shop-assets-demo/images/a.png** | Yes | May be permitted if other layers pass |
+| GetObject on **shop-private-demo/orders.csv** | No | Implicit deny |
+| ListObjects on **shop-assets-demo** | No | Missing **oss:ListObjects** Action, and this Action uses bucket resource |
+| PutObject on **shop-assets-demo/images/a.png** | No | Missing **oss:PutObject** |
 
-**Không sửa bằng Resource="*"** khi chỉ cần một bucket hoặc prefix; cần phân biệt ARN bucket với ARN object và tra tài liệu OSS cho từng API. Các Action như ListObjects và GetObject có yêu cầu Resource khác nhau.
+**Do not fix with Resource="*"** when only one bucket or prefix is needed; distinguish bucket ARNs from object ARNs and look up OSS docs for each API. Actions such as ListObjects and GetObject have different Resource requirements.
 
-### 9.3. Case: Condition không khớp
+### 9.3. Case: Condition does not match
 
-Một rule minh họa yêu cầu HTTPS:
+An illustrative rule requiring HTTPS:
 
 ~~~json
 {
@@ -332,24 +332,24 @@ Một rule minh họa yêu cầu HTTPS:
 }
 ~~~
 
-Nếu request không dùng kết nối an toàn và dịch vụ cung cấp condition context tương ứng, Deny này sẽ khớp. Nhưng HTTPS **không tự cấp quyền đọc**: request HTTPS vẫn cần Allow thích hợp. Với **acs:SourceIp**, hãy xem IP thực tế mà sản phẩm dùng để đánh giá, nhất là khi có NAT, proxy, private endpoint hoặc mạng container; đừng giả định IP laptop cũng là IP nguồn của workload.
+If a request does not use a secure connection and the service supplies the corresponding condition context, this Deny matches. Yet HTTPS **does not grant read permission by itself**: an HTTPS request still needs an appropriate Allow. With **acs:SourceIp**, check the actual IP evaluated by the product, especially behind NAT, proxies, private endpoints, or container networks; do not assume a laptop's IP is the workload's source IP.
 
-## 10. STS và AssumeRole: hai thời điểm kiểm tra quyền khác nhau
+## 10. STS and AssumeRole: two different permission-checking moments
 
-Với RAM role, cần phân biệt:
+With a RAM role, distinguish:
 
-**A. Lấy credential bằng AssumeRole**
+**A. Obtaining credentials via AssumeRole**
 
-- Bên gọi phải có quyền **sts:AssumeRole** tới role đích, khi dùng API AssumeRole thông thường.
-- **Trust policy** của role đích phải cho phép danh tính đang gọi.
-- Nếu không đáp ứng một trong hai, request lấy token thất bại; chưa tới bước gọi ECS/OSS/RDS bằng role session.
-- Với **AssumeRoleWithSAML** hoặc **AssumeRoleWithOIDC**, cơ chế tin cậy và quyền cho danh tính liên kết có khác biệt; kiểm tra đúng phương thức liên kết danh tính.
+- Caller must have **sts:AssumeRole** permission toward the target role when using the standard AssumeRole API.
+- The target role's **trust policy** must allow the calling identity.
+- If either is unmet, the token request fails; it never reaches calling ECS/OSS/RDS with a role session.
+- With **AssumeRoleWithSAML** or **AssumeRoleWithOIDC**, trust and permission mechanisms for federated identities differ; inspect the exact identity federation method.
 
-**B. Dùng credential STS gọi dịch vụ**
+**B. Using STS credentials to call services**
 
-- Quyền chính là policy của role đã assume, không tự động là toàn bộ quyền của RAM user gốc.
-- **Session policy** truyền qua tham số **Policy** khi AssumeRole có thể **thu hẹp**, không mở rộng quyền của role.
-- Token hết hạn dẫn đến vấn đề xác thực. Khi thay role policy, phải phân biệt hiệu lực của policy với cache credential và cơ chế cấp lại token.
+- Primary permissions are the assumed role's policies, not automatically all permissions of the original RAM user.
+- A **session policy** passed via the **Policy** parameter during AssumeRole can **narrow**, never expand, the role's permissions.
+- Expired tokens cause authentication failures. When changing role policies, distinguish policy propagation from credential caches and token re-issuance mechanisms.
 
 ~~~mermaid
 sequenceDiagram
@@ -358,20 +358,20 @@ sequenceDiagram
     participant R as RAM role / trust
     participant OSS as OSS
     C->>STS: AssumeRole(RoleArn, RoleSessionName, Policy?)
-    STS->>R: Kiểm tra sts:AssumeRole + trust policy
-    alt Không đạt
+    STS->>R: Check sts:AssumeRole + trust policy
+    alt Unmet
         STS-->>C: AccessDenied / NoPermission
-    else Đạt
+    else Met
         STS-->>C: Temporary credentials
-        C->>OSS: PutObject bằng STS credentials
+        C->>OSS: PutObject with STS credentials
         OSS->>OSS: Role policy ∩ session policy + resource checks
-        OSS-->>C: Cho phép hoặc AccessDenied
+        OSS-->>C: Allow or AccessDenied
     end
 ~~~
 
-### 10.1. Ví dụ session policy giới hạn chỉ đọc OSS
+### 10.1. Example of a session policy restricting to OSS read-only
 
-Role **artifact-role** có RAM policy cho cả **oss:GetObject** và **oss:PutObject** trong một bucket. Nhưng pipeline gọi AssumeRole với session policy sau:
+Role **artifact-role** has a RAM policy granting both **oss:GetObject** and **oss:PutObject** in a bucket. Yet the pipeline calls AssumeRole with the following session policy:
 
 ~~~json
 {
@@ -386,11 +386,11 @@ Role **artifact-role** có RAM policy cho cả **oss:GetObject** và **oss:PutOb
 }
 ~~~
 
-Phiên STS đó không được **PutObject** dù RAM policy của role cho phép. Nếu một phiên khác không truyền session policy thì kết quả có thể khác. Cách sửa là rà soát yêu cầu thật của job và **session policy tại nơi cấp token**, rồi thêm Action/Resource cần thiết trong phạm vi của role; không nên cấp **AliyunOSSFullAccess** cho RAM user gốc.
+That STS session cannot call **PutObject** even though the role's RAM policy allows it. If another session omits the session policy, the outcome can differ. Fix by reviewing the job's real requirements and the **session policy where tokens are issued**, then adding needed Action/Resource within the role's scope; do not grant **AliyunOSSFullAccess** to the source RAM user.
 
-### 10.2. Ví dụ trust policy
+### 10.2. Trust policy example
 
-Trust policy sau **chỉ là mẫu với account ID giả định** cho một role đích chấp nhận principal role cụ thể:
+The following trust policy is **only a template with a fictional account ID** for a target role accepting a specific principal role:
 
 ~~~json
 {
@@ -409,55 +409,55 @@ Trust policy sau **chỉ là mẫu với account ID giả định** cho một ro
 }
 ~~~
 
-Trong mô hình này, principal **ci-caller** cũng phải có **sts:AssumeRole** trong identity-based policy của nó. Trust cho một principal cụ thể giúp tránh mặc định tin cậy toàn bộ account. Đối với chain role và SSO, còn phải đối chiếu cơ chế assume mà Alibaba Cloud hỗ trợ, account ID thật và hạn chế của từng luồng.
+In this model, principal **ci-caller** must also hold **sts:AssumeRole** in its identity-based policy. Trusting a specific principal avoids trusting an entire account by default. For role chaining and SSO, also check Alibaba Cloud-supported assumption mechanisms, real account IDs, and flow-specific limits.
 
-## 11. Case đa lớp: OSS AccessDenied dù RAM có Allow
+## 11. Multi-layer case: OSS AccessDenied even though RAM Allows
 
-Một ứng dụng upload ảnh lên OSS bằng STS. RAM role đã có **oss:PutObject** trong bucket được chọn, nhưng hệ thống nhận HTTP 403 **AccessDenied**.
+An application uploads images to OSS using STS. The RAM role already has **oss:PutObject** in the chosen bucket, yet the system gets HTTP 403 **AccessDenied**.
 
-Kiểm tra theo thứ tự thực tế:
+Check in practical order:
 
-1. **Caller:** token có phải của role dự kiến không, còn hạn và đúng account không?
-2. **API/action:** request có thực sự là PutObject? Multipart upload có thể dùng các Action khác; tra authorization API tương ứng.
-3. **ARN và bucket:** bucket tên gì, object key nào, Region/endpoint có đúng không?
-4. **STS session policy:** có bị giới hạn chỉ **oss:GetObject** hoặc prefix khác không?
-5. **Control Policy:** folder/member thuộc Resource Directory có policy chặn thao tác liên quan OSS không?
-6. **Bucket policy:** có explicit Deny theo principal, prefix, IP/VPC hay điều kiện khác không?
-7. **Bucket/object ACL và kiểm soát dịch vụ:** ACL private, VPC endpoint policy, Referer, encryption/KMS hoặc các điều kiện upload có tác động không?
-8. **Kết quả cuối:** lưu RequestId, Code và các điều kiện để tái hiện an toàn.
+1. **Caller:** does the token belong to the expected role, is it unexpired, and in the right account?
+2. **API/action:** is the request really PutObject? Multipart upload can invoke other Actions; look up the corresponding API authorization.
+3. **ARN and bucket:** what is the bucket name, which object key, are Region/endpoint right?
+4. **STS session policy:** is it restricted to **oss:GetObject** only or another prefix?
+5. **Control Policy:** does the Resource Directory folder/member have a policy blocking OSS-related actions?
+6. **Bucket policy:** is there an explicit Deny by principal, prefix, IP/VPC, or another condition?
+7. **Bucket/object ACL and service controls:** do private ACL, VPC endpoint policy, Referer, encryption/KMS, or upload conditions take effect?
+8. **Final capture:** save RequestId, Code, and conditions for safe reproduction.
 
-| Phát hiện | Kết luận khả dĩ | Cách sửa phù hợp |
+| Finding | Likely conclusion | Appropriate fix |
 | --- | --- | --- |
-| Role Allow **GetObject**, thiếu **PutObject** | Implicit deny ở identity policy | Thêm PutObject đúng prefix/ARN |
-| Role Allow PutObject, session policy chỉ cho GetObject | Session policy chặn | Sửa phạm vi session theo yêu cầu job |
-| Role Allow PutObject, bucket policy Deny principal | Resource-based explicit deny | Điều chỉnh rule bucket có review |
-| Request qua VPC endpoint bị endpoint policy từ chối | Lớp endpoint | Sửa endpoint policy, không mở rộng RAM |
-| STS hết hạn | Xác thực | Cấp token mới đúng quy trình |
-| URL dùng sai bucket hoặc object key | Request/resource sai | Sửa cấu hình; không cần thay policy |
+| Role Allows **GetObject**, lacks **PutObject** | Implicit deny in identity policy | Add PutObject on exact prefix/ARN |
+| Role Allows PutObject, session policy allows only GetObject | Session policy blocks | Adjust session scope to job needs |
+| Role Allows PutObject, bucket policy Denies principal | Resource-based explicit deny | Adjust bucket rule with review |
+| Request over VPC endpoint rejected by endpoint policy | Endpoint layer | Fix endpoint policy, do not widen RAM |
+| STS expired | Authentication | Issue fresh token per workflow |
+| URL uses wrong bucket or object key | Wrong request/resource | Fix configuration; no policy change needed |
 
-**Không đổi bucket ACL sang public-read hoặc public-read-write chỉ để loại bỏ 403.** Đây có thể là lỗ hổng công khai dữ liệu. Trong hệ thống thương mại điện tử, tách ảnh sản phẩm công khai khỏi dữ liệu khách hàng nhạy cảm và cấp đúng prefix.
+**Never change a bucket ACL to public-read or public-read-write just to eliminate a 403.** That can create a public data exposure vulnerability. In e-commerce systems, separate public product images from sensitive customer data and grant exact prefixes.
 
-## 12. Case thao tác trên console gọi API của sản phẩm khác
+## 12. Case where a console operation calls another product's API
 
-Người dùng có **ReadOnlyAccess** trong ECS console nhưng nhấn **Export Instance List** lại nhận **User.NoPermission**. Theo tài liệu Alibaba Cloud, một luồng xuất danh sách ECS có thể thực hiện CloudOps Orchestration Service (OOS), yêu cầu các action **oos:StartExecution** và **oos:ListExecutions**. Một role chỉ đọc có thể thiếu các action này.
+A user has **ReadOnlyAccess** in the ECS console yet clicking **Export Instance List** receives **User.NoPermission**. Per Alibaba Cloud documentation, an ECS list export flow can execute CloudOps Orchestration Service (OOS), requiring actions **oos:StartExecution** and **oos:ListExecutions**. A read-only role may lack these actions.
 
-Điều tra:
+Investigation:
 
-1. Lấy **AuthAction** từ thông báo lỗi; nếu là **oos:StartExecution**, lỗi liên quan OOS chứ không phải chỉ ECS.
-2. Kiểm tra sản phẩm đó có được chấp nhận trong chính sách vận hành không. **oos:StartExecution** có tính chất thực thi, nên không tự coi là read-only.
-3. Nếu nghiệp vụ cần xuất danh sách, tạo custom policy chỉ cho các Action OOS cần thiết và phạm vi tài nguyên hỗ trợ; cần thử tính năng an toàn và rà soát API phụ thuộc.
-4. Nếu policy tổ chức cấm OOS trên môi trường đó, tìm phương án xuất danh sách được phê duyệt thay vì bypass Control Policy.
+1. Grab **AuthAction** from the error message; if it is **oos:StartExecution**, the error involves OOS rather than only ECS.
+2. Check whether that product is accepted under operational policy. **oos:StartExecution** is an execution action, so do not automatically classify it as read-only.
+3. If business workflows need list export, create a custom policy granting only the required OOS Actions and supported resource scope; test safely and review dependent APIs.
+4. If organizational policy forbids OOS in that environment, find an approved export alternative instead of bypassing the Control Policy.
 
-Đây là lý do cần **AuthAction thực tế**: tên màn hình hoặc tên nút không phản ánh đầy đủ request được gửi ở backend.
+This illustrates why the **actual AuthAction** matters: screen titles or button labels do not fully reflect requests sent on the backend.
 
-## 13. Case phân quyền xuyên account và Resource Directory
+## 13. Cross-account authorization and Resource Directory case
 
-Giả sử công ty tách account:
+Suppose a company separates accounts:
 
-- **shared-ci** chứa pipeline build/deploy.
-- **shop-prod** chứa ECS, ACK, RDS, OSS của ứng dụng.
-- **shop-dev** chứa môi trường thử nghiệm.
-- Cả shop-prod và shop-dev là member của Resource Directory; production có Control Policy cấm xóa một nhóm tài nguyên trọng yếu.
+- **shared-ci** hosts build/deploy pipelines.
+- **shop-prod** hosts the application's ECS, ACK, RDS, and OSS.
+- **shop-dev** hosts the testing environment.
+- Both shop-prod and shop-dev are members of Resource Directory; production has a Control Policy prohibiting deletion of a critical group of resources.
 
 ~~~mermaid
 flowchart LR
@@ -465,77 +465,77 @@ flowchart LR
     STS --> TRUST["Account shop-prod: role deploy-prod<br/>trust policy"]
     TRUST --> CP["Resource Directory Control Policy"]
     CP --> RP["RAM role permissions + session policy"]
-    RP --> E["API ECS/OSS/RDS"]
+    RP --> E["ECS/OSS/RDS API"]
 ~~~
 
-Nếu **AssumeRole thất bại**: kiểm tra nguồn là ai, sts:AssumeRole, ARN role đích, trust policy và điều kiện của luồng SSO/role. Nếu **AssumeRole thành công nhưng ECS/OSS thất bại**: xem danh tính role session trong shop-prod, session policy, Control Policy, RAM permission và policy tài nguyên. Việc gắn FullAccess cho **ci-caller** ở shared-ci không tự cấp quyền cho **deploy-prod** ở shop-prod.
+If **AssumeRole fails**: check who the source is, sts:AssumeRole, target role ARN, trust policy, and SSO/role flow conditions. If **AssumeRole succeeds yet ECS/OSS fails**: inspect the role session identity in shop-prod, session policy, Control Policy, RAM permissions, and resource policies. Attaching FullAccess to **ci-caller** in shared-ci does not grant permissions to **deploy-prod** in shop-prod.
 
-**Lưu ý:** Guardrail áp dụng cho RAM principal trong member account theo phạm vi được mô tả trong tài liệu Resource Directory. Management account và một số danh tính đặc biệt có ngoại lệ; không dùng account owner để kiểm thử quyền của role ứng dụng.
+**Note:** Guardrails apply to RAM principals in member accounts within the scope described in Resource Directory documentation. Management accounts and certain special identities have exceptions; do not use the account owner to test application role permissions.
 
-## 14. Runbook xử lý sự cố trong đội vận hành
+## 14. Operations team incident troubleshooting runbook
 
-Trong một incident quyền truy cập, mục tiêu là khôi phục chức năng hợp lệ nhưng giữ ranh giới an toàn.
+During an access-permission incident, the goal is restoring legitimate functionality while preserving security boundaries.
 
-### Giai đoạn 1 — Thu thập
+### Phase 1 — Collect
 
-- Ghi **timestamp UTC**, môi trường, mức ảnh hưởng tới người dùng.
-- Thu **RequestId**, mã lỗi, AuthAction, loại deny, principal, account, Resource ARN.
-- Xác định thao tác thất bại có **mutating** không (tạo/sửa/xóa) và có thể tái hiện an toàn không.
-- Chụp cấu hình hiện hành của các policy liên quan bằng kênh kiểm toán nội bộ; không đưa secret vào ticket.
+- Record **UTC timestamp**, environment, and user impact level.
+- Capture **RequestId**, error code, AuthAction, deny type, principal, account, and Resource ARN.
+- Determine whether the failing operation is **mutating** (create/modify/delete) and can be reproduced safely.
+- Snapshot current configurations of relevant policies via internal audit channels; never put secrets into tickets.
 
-### Giai đoạn 2 — Khoanh vùng
+### Phase 2 — Isolate
 
-- Phân loại **authentication** hay **authorization** bằng error code.
-- Xác nhận caller bằng STS GetCallerIdentity hoặc từ log request.
-- Tra Permission Diagnosis nếu có; với nhiều lớp policy, xác định **PolicyType** và explicit/implicit deny.
-- Đối chiếu Action, Resource, Condition, session policy, resource group, folder/member path và resource policy.
-- So sánh với request **tương đương nhưng thành công**, giữ càng nhiều điều kiện giống nhau càng tốt.
+- Classify **authentication** vs. **authorization** via error code.
+- Confirm caller via STS GetCallerIdentity or request logs.
+- Look up Permission Diagnosis if available; with multiple policy layers, identify **PolicyType** and explicit/implicit deny.
+- Cross-check Action, Resource, Condition, session policy, resource group, folder/member path, and resource policy.
+- Compare against an **equivalent succeeding** request, keeping as many conditions identical as possible.
 
-### Giai đoạn 3 — Sửa đúng nguồn
+### Phase 3 — Fix the right source
 
-| Nguồn | Ví dụ chỉnh sửa | Người chịu trách nhiệm |
+| Source | Example fix | Accountable owner |
 | --- | --- | --- |
-| Thiếu RAM Allow | Thêm Action tối thiểu vào đúng RAM user/role hoặc group | Quản trị RAM |
-| RAM Deny quá rộng | Thu hẹp Action/Resource/Condition Deny có phê duyệt | Security/RAM owner |
-| Control Policy | Sửa guardrail tại đúng folder/member, có đánh giá tác động nhánh con | Quản trị Resource Directory |
-| STS session policy | Chỉnh JSON của phiên do pipeline phát hành | Chủ pipeline / chủ role |
-| Role trust | Bổ sung đúng principal tin cậy và giới hạn assume | Chủ role + security |
-| OSS bucket policy / ACL | Chỉnh rule phạm vi bucket/object, giữ private theo mặc định | Chủ dữ liệu / OSS admin |
-| Credentials hết hạn | Refresh token, sửa credential provider | Chủ workload |
+| Missing RAM Allow | Add minimal Action to exact RAM user/role or group | RAM administrator |
+| Overly broad RAM Deny | Narrow Deny Action/Resource/Condition with approval | Security/RAM owner |
+| Control Policy | Edit guardrail at exact folder/member, assessing child branch impact | Resource Directory administrator |
+| STS session policy | Edit JSON of pipeline-issued session | Pipeline owner / role owner |
+| Role trust | Add exact trusted principal and restrict assumption | Role owner + security |
+| OSS bucket policy / ACL | Edit bucket/object rule, keep private by default | Data owner / OSS admin |
+| Expired credentials | Refresh token, fix credential provider | Workload owner |
 
-### Giai đoạn 4 — Kiểm thử và ghi nhận
+### Phase 4 — Verify and document
 
-1. Kiểm thử lại **request đúng nghiệp vụ** với cùng principal và context đã được cho phép.
-2. Kiểm tra một request **ngoài phạm vi cần cấp** vẫn bị Deny.
-3. Theo dõi ActionTrail, log ứng dụng, số lỗi 403 và metric chức năng liên quan trong cửa sổ rollout.
-4. Ghi thay đổi policy dưới dạng diff và ai phê duyệt; nếu có regression, rollback **policy cụ thể** đã thay đổi.
-5. Khi đã khôi phục, cập nhật tài liệu quyền và template IaC để tránh lỗi tái diễn.
+1. Re-test the **exact business request** with the same permitted principal and context.
+2. Verify an **out-of-scope** request remains Denied.
+3. Monitor ActionTrail, application logs, 403 counts, and related functional metrics during the rollout window.
+4. Record policy changes as diffs along with the approver; if regression occurs, roll back the **specific policy** changed.
+5. Once restored, update permission documentation and IaC templates to prevent recurrence.
 
-**Không nên sửa nhanh bằng cách cấp Aliyun*FullAccess cho toàn bộ role, dùng account root trong ứng dụng, tắt Control Policy hoặc mở bucket công khai.** Những cách đó mở rộng quyền ngoài phạm vi sự cố và gây khó khăn cho kiểm toán.
+**Never quick-fix by granting Aliyun*FullAccess to all roles, using the root account in apps, disabling Control Policies, or making buckets public.** Such shortcuts widen access beyond the incident scope and complicate audits.
 
-## 15. Những nhầm lẫn thường gặp
+## 15. Common misconceptions
 
-| Nhận định sai | Vì sao sai | Thao tác đúng |
+| Wrong statement | Why it is wrong | Correct action |
 | --- | --- | --- |
-| “Đã có một Allow nên chắc chắn được phép” | Deny, session policy và guardrail có thể chặn | Kiểm tra tất cả lớp áp dụng |
-| “Deny implicit cần tìm câu lệnh Deny” | Implicit deny nghĩa là thiếu Allow phù hợp | Tìm Action, Resource, Condition không được Allow |
-| “CLI lỗi thì cấp quyền cho user đang đăng nhập console” | CLI có thể dùng profile/role khác | Xác minh caller của CLI bằng STS |
-| “Role có quyền nên token STS cũng có hết” | Session policy có thể thu hẹp quyền | So sánh role policy với session policy |
-| “Đã trust role thì tự gọi được tài nguyên” | Trust chỉ liên quan AssumeRole | Kiểm tra role permissions sau khi assume |
-| “403 OSS chỉ do RAM” | Bucket policy, ACL, endpoint, Referer có thể chặn | Đọc mã lỗi OSS và lớp bảo vệ thực tế |
-| “Bật FullAccess sửa được mọi thứ” | Control Policy hoặc explicit Deny vẫn thắng | Sửa đúng nguồn gây deny |
-| “Xóa tất cả Deny để debug” | Dễ làm mất bảo vệ tổ chức | Thử đúng phạm vi, review và rollback |
-| “Permission Diagnosis là simulator” | Công cụ hậu kiểm cần request từ chối trước đó | Thu RequestId/diagnostic message |
-| “RequestId đủ để gửi công khai” | Log/diagnostic có thể gắn thông tin nội bộ | Chia sẻ qua kênh hỗ trợ được duyệt |
-| “Nếu vẫn lỗi, cứ thêm thêm action” | Có thể lỗi xác thực, quota, Region hoặc API không hỗ trợ RAM | Chốt nguyên nhân bằng error code và policy |
+| "An Allow exists so it is guaranteed permitted" | Deny, session policy, and guardrails can block | Inspect all applicable layers |
+| "Implicit deny means look for a Deny statement" | Implicit deny means no matching Allow exists | Find unpermitted Action, Resource, or Condition |
+| "CLI fails so grant permissions to the console-logged user" | CLI may use a different profile/role | Verify CLI caller via STS |
+| "Role has permissions so STS token gets all of them" | Session policy can narrow permissions | Compare role policy with session policy |
+| "Trusting a role automatically grants resource calls" | Trust relates only to AssumeRole | Check role permissions after assuming |
+| "OSS 403 is only caused by RAM" | Bucket policy, ACL, endpoint, Referer can block | Read OSS error code and actual protection layer |
+| "Turning on FullAccess fixes everything" | Control Policy or explicit Deny still wins | Fix the actual denying source |
+| "Delete all Denies to debug" | Easily strips organizational protections | Test narrowly with review and rollback |
+| "Permission Diagnosis is a simulator" | Post-hoc tool requiring a prior denied request | Capture RequestId/diagnostic message |
+| "RequestId is safe to share publicly" | Logs/diagnostics can tie to internal metadata | Share only via approved support channels |
+| "If it still errors, keep adding more actions" | Could be auth, quota, Region, or non-RAM API | Pinpoint cause via error code and policy |
 
-## 16. Thực hành: phân tích ba lỗi AccessDenied
+## 16. Practice: analyzing three AccessDenied errors
 
-Một tổ chức bán hàng triển khai **shop-dev** và **shop-prod**. Frontend đưa ảnh lên OSS; backend dùng ECS/ACK kết nối RDS. CI/CD dùng STS AssumeRole vào production. Tất cả member được quản lý trong Resource Directory.
+A retail organization deploys **shop-dev** and **shop-prod**. Frontend uploads images to OSS; backend uses ECS/ACK connecting to RDS. CI/CD uses STS AssumeRole into production. All members are managed in Resource Directory.
 
-### Bài A — RAM Allow nhưng ECS vẫn từ chối
+### Exercise A — RAM Allows yet ECS still denies
 
-Dữ kiện giả định:
+Given hypothetical data:
 
 ~~~json
 {
@@ -547,17 +547,17 @@ Dữ kiện giả định:
 }
 ~~~
 
-**Yêu cầu:** (1) Chỉ ra loại deny; (2) giải thích tại sao RAM Allow không đủ; (3) đề xuất cách vận hành khi cần xóa ECS hợp lệ; (4) chỉ ra ai có quyền chỉnh policy và cách kiểm thử không làm mất tài nguyên thật.
+**Tasks:** (1) Identify the deny type; (2) explain why RAM Allow is insufficient; (3) propose an operational workflow when legitimate ECS deletion is needed; (4) state who has authority to edit the policy and how to test without losing real resources.
 
-**Hướng phân tích:** explicit deny từ Control Policy thắng RAM Allow. Cần thực hiện quy trình phê duyệt thay đổi guardrail hoặc dùng workflow được tổ chức cho phép, không thêm FullAccess vào role.
+**Analysis direction:** explicit deny from Control Policy overrides RAM Allow. Follow the organization's guardrail change-approval workflow or an approved workflow rather than adding FullAccess to the role.
 
-### Bài B — STS có GetObject nhưng upload thất bại
+### Exercise B — STS has GetObject yet upload fails
 
-Dữ kiện giả định: RAM role cho **oss:GetObject** và **oss:PutObject** trong bucket **shop-assets-demo**. Session policy của CI/CD chỉ cho **oss:GetObject** trên cùng prefix. Request **oss:PutObject** trả AccessDenied.
+Given hypothetical data: RAM role grants **oss:GetObject** and **oss:PutObject** in bucket **shop-assets-demo**. CI/CD's session policy grants only **oss:GetObject** on the same prefix. Request **oss:PutObject** returns AccessDenied.
 
-**Yêu cầu:** xác định lớp policy chặn, viết session policy bổ sung quyền cho upload vào prefix **releases/** nhưng vẫn không cấp quyền xóa object.
+**Tasks:** identify the blocking policy layer, write a session policy adding permission to upload into prefix **releases/** while still withholding object deletion permissions.
 
-Một đáp án tối thiểu có thể là:
+A minimal answer can be:
 
 ~~~json
 {
@@ -577,48 +577,48 @@ Một đáp án tối thiểu có thể là:
 }
 ~~~
 
-Policy này chỉ **thu hẹp hoặc giữ trong quyền role gốc**; nếu role không có PutObject phù hợp thì việc bổ sung vào session không cấp thêm quyền. Ngoài ra, bucket policy hoặc các lớp kiểm soát OSS có thể tiếp tục giới hạn upload.
+This policy only **narrows or stays within the original role's permissions**; if the role lacks matching PutObject, adding it to the session grants no extra permission. Furthermore, bucket policies or OSS controls can continue restricting uploads.
 
-### Bài C — AssumeRole bị từ chối
+### Exercise C — AssumeRole is denied
 
-Dữ kiện giả định: pipeline gọi **sts:AssumeRole** tới role trong shop-prod. Caller có RAM Allow **sts:AssumeRole**, nhưng trust policy của role chỉ tin cậy một principal khác.
+Given hypothetical data: pipeline calls **sts:AssumeRole** toward a role in shop-prod. Caller has RAM Allow **sts:AssumeRole**, yet the role's trust policy trusts only another principal.
 
-**Yêu cầu:** xác định vì sao chưa thể kiểm tra được quyền ECS/OSS của role; chỉnh trust theo principal cần dùng và ghi bằng chứng của caller. Sau khi assume thành công, còn những lớp nào cần kiểm tra trước khi gọi ECS?
+**Tasks:** explain why the role's ECS/OSS permissions cannot even be tested yet; adjust trust to the needed principal and record caller evidence. After assumption succeeds, which layers must still be checked before calling ECS?
 
-**Hướng phân tích:** cần cả Allow của caller và trust policy đích. Sau khi nhận STS, xem Control Policy của shop-prod, RAM role permissions, session policy và policy/điều kiện theo tài nguyên.
+**Analysis direction:** both caller Allow and target trust policy are required. After obtaining STS, check shop-prod's Control Policy, RAM role permissions, session policy, and resource-level policies/conditions.
 
-### Tiêu chí hoàn thành bài thực hành
+### Practice completion criteria
 
-Một báo cáo đạt yêu cầu phải ghi đầy đủ **Principal – Action – Resource – Context – PolicyType – Deny reason – Fix – Verification**. Bản sửa phải có phạm vi nhỏ nhất, nêu rõ chủ sở hữu policy và chứng minh nghiệp vụ hợp lệ hoạt động trong khi request ngoài phạm vi vẫn bị chặn.
+A passing report must completely document **Principal – Action – Resource – Context – PolicyType – Deny reason – Fix – Verification**. Fixes must have minimal scope, state the policy owner, and prove legitimate business workflows function while out-of-scope requests remain blocked.
 
-## 17. Checklist xử lý nhanh trong production
+## 17. Production quick-triage checklist
 
-- [ ] Có RequestId, API/Code/Message và thời gian xảy ra lỗi.
-- [ ] Xác nhận đúng account và caller bằng chứng cứ độc lập.
-- [ ] Phân loại xác thực và phân quyền; token, profile, endpoint đều hợp lệ.
-- [ ] Xác định AuthAction và Resource ARN theo API thực tế.
-- [ ] Kiểm tra Condition: IP, MFA, thời gian, resource group, session và context sản phẩm.
-- [ ] Đọc PolicyType/NoPermissionType hoặc kết quả Permission Diagnosis, nếu hỗ trợ.
-- [ ] Tìm explicit Deny trước, rồi kiểm tra Allow thiếu/sai phạm vi.
-- [ ] Kiểm tra Role trust, session policy, Control Policy, RAM policy và resource policy đúng trường hợp.
-- [ ] Sửa đúng nơi với phạm vi tối thiểu, có review và kế hoạch rollback.
-- [ ] Test lại hành động hợp lệ và hành động bị cấm; ghi log và cập nhật tài liệu.
+- [ ] Have RequestId, API/Code/Message, and error timestamp.
+- [ ] Confirmed right account and caller via independent evidence.
+- [ ] Classified authentication vs. authorization; token, profile, and endpoint are valid.
+- [ ] Identified AuthAction and Resource ARN per actual API.
+- [ ] Checked Conditions: IP, MFA, time, resource group, session, and product context.
+- [ ] Read PolicyType/NoPermissionType or Permission Diagnosis output, if supported.
+- [ ] Searched for explicit Deny first, then checked missing/mis-scoped Allow.
+- [ ] Checked Role trust, session policy, Control Policy, RAM policy, and resource policy as applicable.
+- [ ] Fixed in the exact right place with minimal scope, review, and rollback plan.
+- [ ] Re-tested allowed actions and prohibited actions; recorded logs and updated docs.
 
-## 18. Tài liệu tham khảo chính thức
+## 18. Official reference documentation
 
-Những nguồn sau mô tả cơ chế tính quyền và cách chẩn đoán; khi áp dụng vào tài khoản thật, đối chiếu phiên bản API, tính năng Region và tài liệu authorization của **đúng sản phẩm**:
+The following sources describe permission evaluation mechanics and troubleshooting; when applying to a real account, verify API version, Region features, and authorization docs of the **exact product**:
 
-1. [Resource Access Management – Troubleshoot access denied errors](https://www.alibabacloud.com/help/en/ram/support/how-to-troubleshoot-an-access-denied-error): mã lỗi, các trường **AccessDeniedDetail**, implicit/explicit deny và Permission Diagnosis.
-2. [Resource Access Management – How RAM evaluates policies](https://www.alibabacloud.com/help/en/ram/policy-evaluation-process): thứ tự đánh giá Control Policy, session policy, identity/resource policy.
-3. [RAM – Policy evaluation process of assuming a RAM role](https://www.alibabacloud.com/help/en/ram/policy-evaluation-process-of-assuming-a-ram-role): hai bên kiểm tra quyền khi AssumeRole.
-4. [RAM – Assume a RAM role](https://www.alibabacloud.com/help/en/ram/user-guide/assume-a-ram-role): role, STS, session policy, quyền caller.
-5. [RAM – FAQ about RAM roles and STS tokens](https://www.alibabacloud.com/help/en/ram/support/faq-about-ram-roles-and-sts-tokens): xử lý lỗi AssumeRole và hiệu lực token.
-6. [RAM – GetCallerIdentity](https://www.alibabacloud.com/help/en/ram/developer-reference/api-sts-2015-04-01-getcalleridentity): xác định caller hiện tại.
-7. [RAM – DecodeDiagnosticMessage](https://www.alibabacloud.com/help/en/ram/developer-reference/api-ram-2015-05-01-decodediagnosticmessage): giải mã thông tin chẩn đoán khi có quyền.
-8. [RAM – Policy structure and syntax](https://www.alibabacloud.com/help/en/ram/policy-structure-and-syntax): phiên bản JSON, Effect, Action, Resource, Condition.
-9. [Resource Directory – Overview of Control Policy](https://www.alibabacloud.com/help/en/resource-management/resource-directory/user-guide/control-policy-overview): phạm vi member/folder và guardrail.
-10. [OSS – HTTP 403 errors](https://www.alibabacloud.com/help/en/oss/user-guide/http-403-error-code): lớp từ chối ở OSS.
-11. [OSS – RAM policy authorization](https://www.alibabacloud.com/help/en/oss/user-guide/ram-policy/): ARN, RAM Deny và Bucket Policy.
-12. [OpenAPI – Get RequestId and troubleshoot errors](https://www.alibabacloud.com/help/en/openapi/support/how-to-get-requestid): dùng RequestId trong công cụ chẩn đoán.
+1. [Resource Access Management – Troubleshoot access denied errors](https://www.alibabacloud.com/help/en/ram/support/how-to-troubleshoot-an-access-denied-error): error codes, **AccessDeniedDetail** fields, implicit/explicit deny, and Permission Diagnosis.
+2. [Resource Access Management – How RAM evaluates policies](https://www.alibabacloud.com/help/en/ram/policy-evaluation-process): evaluation order of Control Policy, session policy, identity/resource policies.
+3. [RAM – Policy evaluation process of assuming a RAM role](https://www.alibabacloud.com/help/en/ram/policy-evaluation-process-of-assuming-a-ram-role): two-sided permission check during AssumeRole.
+4. [RAM – Assume a RAM role](https://www.alibabacloud.com/help/en/ram/user-guide/assume-a-ram-role): roles, STS, session policies, caller permissions.
+5. [RAM – FAQ about RAM roles and STS tokens](https://www.alibabacloud.com/help/en/ram/support/faq-about-ram-roles-and-sts-tokens): troubleshooting AssumeRole and token validity.
+6. [RAM – GetCallerIdentity](https://www.alibabacloud.com/help/en/ram/developer-reference/api-sts-2015-04-01-getcalleridentity): identifying current caller.
+7. [RAM – DecodeDiagnosticMessage](https://www.alibabacloud.com/help/en/ram/developer-reference/api-ram-2015-05-01-decodediagnosticmessage): decoding diagnostic info when authorized.
+8. [RAM – Policy structure and syntax](https://www.alibabacloud.com/help/en/ram/policy-structure-and-syntax): JSON version, Effect, Action, Resource, Condition.
+9. [Resource Directory – Overview of Control Policy](https://www.alibabacloud.com/help/en/resource-management/resource-directory/user-guide/control-policy-overview): member/folder scope and guardrails.
+10. [OSS – HTTP 403 errors](https://www.alibabacloud.com/help/en/oss/user-guide/http-403-error-code): denial layers in OSS.
+11. [OSS – RAM policy authorization](https://www.alibabacloud.com/help/en/oss/user-guide/ram-policy/): ARN, RAM Deny, and Bucket Policy.
+12. [OpenAPI – Get RequestId and troubleshoot errors](https://www.alibabacloud.com/help/en/openapi/support/how-to-get-requestid): using RequestId in diagnostic tools.
 
-**Ghi nhớ:** để giải quyết AccessDenied một cách an toàn, bắt đầu từ **request cụ thể** và xác định **lớp nào chặn**. Chỉ khi biết chính xác principal, action, resource và context, nhóm vận hành mới nên chỉnh policy. Kết quả thành công cần được chứng minh bằng cả quyền vừa sửa và những giới hạn vẫn được giữ.
+**Remember:** to resolve AccessDenied safely, start from the **specific request** and pinpoint **which layer is blocking**. Only after confirming the exact principal, action, resource, and context should operations modify a policy. A successful fix must be proven by both the restored permission and the boundaries that remain enforced.

@@ -1,16 +1,16 @@
-# Đồng bộ tài liệu
+# Document Synchronization
 
-Language Server là tiến trình cung cấp các khả năng ngôn ngữ cho editor như phân tích cú pháp, hoàn thành mã, hover, điều hướng đến khai báo, rename và diagnostics. Để những khả năng đó phản ánh đúng nội dung người dùng đang nhìn thấy, client (editor) và server phải duy trì một bản biểu diễn nhất quán của từng tài liệu đang mở. **Đồng bộ tài liệu (document synchronization)** là cơ chế trao đổi những thay đổi của văn bản giữa client và language server, quản lý vòng đời tài liệu, phiên bản nội dung và cách biểu diễn vị trí.
+A Language Server is a process that provides language capabilities to an editor, such as parsing, code completion, hover, go to declaration, rename, and diagnostics. For those capabilities to accurately reflect the content the user is seeing, the client (editor) and server must maintain a consistent representation of every open document. **Document synchronization** is the mechanism for exchanging text changes between the client and the language server, managing document lifecycle, content versions, and position representations.
 
-Đồng bộ tài liệu là nền tảng của Language Server Protocol (LSP). Khi người dùng gõ một ký tự, editor cập nhật buffer cục bộ trước rồi gửi thông báo thay đổi cho server. Server áp dụng thay đổi vào bản sao trong bộ nhớ, cập nhật lexer/parser và các chỉ mục liên quan, sau đó trả diagnostics hoặc phục vụ yêu cầu completion, hover và các thao tác khác. Nếu hai phía hiểu khác nhau về phiên bản, offset, newline hoặc thứ tự chỉnh sửa, kết quả có thể trỏ sai vị trí, phân tích nội dung cũ hoặc ghi đè thay đổi chưa lưu.
+Document synchronization is the foundation of the Language Server Protocol (LSP). When a user types a character, the editor updates its local buffer first and then sends a change notification to the server. The server applies the change to its in-memory copy, updates the lexer/parser and relevant indexes, and then returns diagnostics or serves requests for completion, hover, and other operations. If the two sides disagree on versions, offsets, newlines, or edit ordering, results can point to the wrong positions, analyze stale content, or overwrite unsaved changes.
 
-Một thiết kế tốt cần xác định rõ client và server giữ bản nào, thông báo nào đánh dấu mở/sửa/lưu/đóng, cách truyền thay đổi toàn văn bản hay từng vùng, cách xử lý phiên bản và tác vụ bất đồng bộ, cùng cơ chế khôi phục khi kết nối hoặc trạng thái đồng bộ bị gián đoạn.
+A sound design must clearly define which copy the client and server hold, which notifications mark open/edit/save/close, whether changes are transmitted as full text or per-range edits, how versions and asynchronous tasks are handled, and how to recover when the connection or synchronization state is disrupted.
 
-## 1. Hai bản tài liệu và nguồn sự thật
+## 1. Two copies of the document and the source of truth
 
-Trong editor, tài liệu đang mở thường có một buffer trong bộ nhớ. Buffer này có thể chứa những thay đổi chưa được lưu xuống đĩa. Language server duy trì một bản sao trong bộ nhớ để phân tích và trả kết quả.
+In an editor, an open document typically has an in-memory buffer. This buffer may contain changes that have not been saved to disk. The language server maintains an in-memory copy to analyze and return results.
 
-Có thể hình dung:
+This can be visualized as:
 
 ~~~mermaid
 flowchart LR
@@ -22,44 +22,44 @@ flowchart LR
     A -->|Save| F[File on disk]
 ~~~
 
-Trong lúc tài liệu đang mở, buffer của editor thường là nguồn sự thật cho nội dung hiện tại. Tệp trên đĩa có thể cũ hơn vì người dùng chưa lưu. Server không nên tự đọc lại tệp từ đĩa rồi ghi đè bản trong bộ nhớ bằng nội dung cũ khi nhận yêu cầu completion hoặc diagnostics.
+While a document is open, the editor's buffer is normally the source of truth for its current content. The file on disk may be older because the user has not saved yet. The server must not re-read the file from disk and overwrite its in-memory copy with older content when receiving completion or diagnostic requests.
 
-Ví dụ, tệp trên đĩa có:
+For example, the file on disk contains:
 
 ~~~text
 replicas = 2
 ~~~
 
-Người dùng đổi trong editor thành:
+The user changes it in the editor to:
 
 ~~~text
 replicas = 3
 ~~~
 
-Trước khi nhấn Save, server phải phân tích giá trị 3 nếu client đã gửi thay đổi. Đọc lại tệp trên đĩa sẽ làm server quay về giá trị 2 và khiến kết quả không khớp với nội dung người dùng nhìn thấy.
+Before the user presses Save, the server must analyze the value `3` if the client has sent the change. Re-reading the file from disk would revert the server back to `2` and cause results to mismatch what the user sees.
 
-Cần phân biệt ba trạng thái:
+Three states must be distinguished:
 
-- **Editor buffer:** nội dung đang hiển thị và có thể chưa lưu.
-- **Server document snapshot:** bản nội dung server đã nhận và đang dùng cho phân tích.
-- **Disk content:** nội dung đã được ghi xuống hệ thống tệp.
+- **Editor buffer:** content currently displayed and potentially unsaved.
+- **Server document snapshot:** content snapshot the server has received and is using for analysis.
+- **Disk content:** content written to the filesystem.
 
-Đồng bộ tài liệu bảo đảm server tiến gần và duy trì nhất quán với buffer theo các thông báo LSP. Việc lưu xuống đĩa là một thao tác riêng.
+Document synchronization ensures the server tracks and stays consistent with the buffer according to LSP notifications. Writing to disk is a separate operation.
 
-## 2. Vòng đời tài liệu trong LSP
+## 2. Document lifecycle in LSP
 
-LSP xác định các thông báo chính để quản lý vòng đời tài liệu:
+LSP defines the primary notifications for managing the document lifecycle:
 
-| Thông báo | Hướng | Ý nghĩa |
+| Notification | Direction | Meaning |
 |---|---|---|
-| textDocument/didOpen | Client → Server | Tài liệu được mở; gửi URI, languageId, version và toàn bộ text |
-| textDocument/didChange | Client → Server | Nội dung buffer thay đổi |
-| textDocument/willSave | Client → Server | Client sắp lưu tài liệu, nếu tính năng này được hỗ trợ |
-| textDocument/willSaveWaitUntil | Client → Server | Client yêu cầu server trả các thay đổi cần áp dụng trước khi lưu, nếu được hỗ trợ |
-| textDocument/didSave | Client → Server | Tài liệu đã được lưu |
-| textDocument/didClose | Client → Server | Tài liệu được đóng |
+| `textDocument/didOpen` | Client → Server | Document is opened; sends URI, `languageId`, `version`, and full text |
+| `textDocument/didChange` | Client → Server | Buffer content changed |
+| `textDocument/willSave` | Client → Server | Client is about to save the document, if supported |
+| `textDocument/willSaveWaitUntil` | Client → Server | Client requests edits from the server to apply before saving, if supported |
+| `textDocument/didSave` | Client → Server | Document has been saved |
+| `textDocument/didClose` | Client → Server | Document is closed |
 
-Một chu trình đơn giản:
+A simple lifecycle sequence:
 
 ~~~mermaid
 sequenceDiagram
@@ -76,9 +76,9 @@ sequenceDiagram
 
 ### 2.1. didOpen
 
-Khi mở tài liệu, client gửi toàn bộ nội dung hiện tại cùng URI, language ID và version. Server tạo document state trong bộ nhớ, khởi tạo line index, lexer/parser hoặc các cấu trúc cần thiết.
+When a document is opened, the client sends the entire current content along with the URI, language ID, and version. The server creates document state in memory and initializes the line index, lexer/parser, or necessary structures.
 
-Một thông báo minh họa:
+Illustrative notification:
 
 ~~~json
 {
@@ -95,65 +95,65 @@ Một thông báo minh họa:
 }
 ~~~
 
-Server nên xử lý mở lặp lại theo đúng vòng đời client và quy tắc LSP. Một URI đang mở thường tương ứng với một document state đang hoạt động. Nếu nhận trạng thái không hợp lệ, cần ghi log và phục hồi có kiểm soát thay vì tạo nhiều bản sao không liên kết.
+The server should handle repeated opens according to the client lifecycle and LSP rules. An open URI typically corresponds to one active document state. If an invalid state transition is received, log it and recover gracefully rather than creating multiple unlinked copies.
 
 ### 2.2. didChange
 
-Khi buffer thay đổi, client gửi thông báo didChange. Nội dung có thể là toàn bộ văn bản mới hoặc một hay nhiều edit theo vùng, tùy khả năng đồng bộ đã thương lượng khi khởi tạo.
+When the buffer changes, the client sends a `didChange` notification. The payload can be the entire new text or one or more ranged edits, depending on the synchronization capability negotiated during initialization.
 
-Server phải áp dụng các thay đổi theo đúng thứ tự và cập nhật version. Sau đó, nó có thể lên lịch phân tích lại và cập nhật diagnostics.
+The server must apply changes in the exact order and update the version. Afterward, it can schedule re-analysis and update diagnostics.
 
 ### 2.3. didSave
 
-didSave thông báo tài liệu đã được lưu. Nếu client và server đã thương lượng capability phù hợp, thông báo có thể kèm toàn bộ nội dung. Server có thể dùng sự kiện này để chạy kiểm tra tốn kém, ghi cache hoặc đồng bộ trạng thái với công cụ build.
+`didSave` notifies that the document has been saved. If the client and server negotiated the appropriate capability, the notification may include the full text. The server can use this event to run expensive checks, write caches, or synchronize state with build tools.
 
-Không nên giả định didSave luôn có nội dung văn bản. Hành vi phụ thuộc capability và cách client gửi thông báo.
+Do not assume `didSave` always includes the text content. Behavior depends on capabilities and how the client sends the notification.
 
 ### 2.4. didClose
 
-Khi tài liệu đóng, server giải phóng trạng thái buffer đang mở, hủy tác vụ phân tích không còn cần thiết và xóa cache gắn với phiên mở nếu phù hợp. Tài liệu vẫn có thể tồn tại trên đĩa; didClose không có nghĩa là xóa tệp.
+When a document closes, the server releases the open buffer state, cancels analysis tasks that are no longer needed, and clears open-session caches if appropriate. The document may still exist on disk; `didClose` does not mean deleting the file.
 
-Nếu server giữ workspace index hoặc cache toàn dự án, nó có thể tiếp tục giữ mô hình đã phân tích ở mức workspace. Cần phân biệt cache dự án với trạng thái buffer của một tài liệu đang mở.
+If the server maintains a workspace index or project-wide cache, it may continue keeping the analyzed model at the workspace level. Distinguish between project caches and the buffer state of an open document.
 
-## 3. Thương lượng chế độ đồng bộ
+## 3. Negotiating synchronization mode
 
-Client công bố capability và server công bố khả năng đồng bộ trong kết quả initialize. Một phần capability của server là text document synchronization.
+The client advertises its capabilities and the server advertises its synchronization capability in the initialize result. Part of the server capabilities is text document synchronization.
 
-LSP hỗ trợ các chế độ chính:
+LSP supports the following primary modes:
 
-| Chế độ | Giá trị khái niệm | Hành vi |
+| Mode | Conceptual value | Behavior |
 |---|---|---|
-| None | Không đồng bộ thay đổi văn bản | Server không nhận didChange theo cơ chế này |
-| Full | Toàn bộ nội dung | Mỗi lần thay đổi gửi toàn văn bản hiện tại |
-| Incremental | Thay đổi theo vùng | Gửi các đoạn văn bản được chèn, xóa hoặc thay thế |
+| None | No text change synchronization | Server does not receive `didChange` via this mechanism |
+| Full | Entire content | Every change sends the full current text |
+| Incremental | Ranged changes | Sends inserted, deleted, or replaced text spans |
 
-Server cũng có thể khai báo có nhận open/close và save notification hay không. Client cần tuân theo capability đã thương lượng, không tự giả định server hỗ trợ mọi kiểu thông báo.
+The server can also declare whether it receives open/close and save notifications. The client must respect the negotiated capabilities and not assume the server supports every notification type.
 
 ### 3.1. Full synchronization
 
-Ở chế độ Full, mỗi didChange mang toàn bộ nội dung buffer mới. Cách này đơn giản: server thay văn bản hiện tại bằng văn bản nhận được.
+In Full mode, each `didChange` carries the entire new buffer content. This approach is straightforward: the server replaces the current text with the received text.
 
-Ưu điểm:
+Advantages:
 
-- Logic áp dụng thay đổi dễ triển khai.
-- Ít rủi ro sai offset khi xử lý nhiều edit nhỏ.
-- Phục hồi trạng thái tương đối dễ vì mỗi thông báo là một snapshot đầy đủ.
-- Phù hợp với DSL nhỏ hoặc tài liệu không thường xuyên thay đổi.
+- Change-application logic is easy to implement.
+- Low risk of offset errors when handling many small edits.
+- State recovery is relatively easy because every notification is a full snapshot.
+- Suitable for small DSLs or infrequently modified documents.
 
-Hạn chế:
+Limitations:
 
-- Mỗi lần gõ có thể truyền toàn bộ tệp.
-- Tốn băng thông với tài liệu lớn.
-- Server phải giải mã và cập nhật nhiều nội dung không thay đổi.
-- Có thể tạo áp lực cấp phát bộ nhớ và phân tích lặp lại.
+- Every keystroke may transmit the entire file.
+- High bandwidth usage for large documents.
+- Server has to decode and update large amounts of unchanged content.
+- Can create memory allocation pressure and repeated analysis overhead.
 
-Full sync là lựa chọn hợp lý khi tính đơn giản quan trọng hơn chi phí truyền dữ liệu, hoặc khi tài liệu nhỏ. Nó không nhất thiết có nghĩa server phải parse toàn bộ từ đầu cho mọi lần thay đổi; server vẫn có thể so sánh snapshot và dùng phân tích gia tăng nội bộ.
+Full sync is a reasonable choice when simplicity outweighs transmission cost, or when documents are small. It does not necessarily mean the server must parse from scratch on every change; the server can still diff snapshots and use incremental analysis internally.
 
 ### 3.2. Incremental synchronization
 
-Ở chế độ Incremental, client gửi một danh sách thay đổi gồm range và text mới. Server áp dụng edit vào snapshot hiện tại.
+In Incremental mode, the client sends a list of changes containing ranges and new text. The server applies edits to its current snapshot.
 
-Ví dụ, người dùng thay số 2 thành số 3:
+For example, the user changes `2` to `3`:
 
 ~~~json
 {
@@ -173,144 +173,144 @@ Ví dụ, người dùng thay số 2 thành số 3:
 }
 ~~~
 
-Range có điểm bắt đầu được tính bao gồm và điểm kết thúc không bao gồm. Tọa độ line và character dùng quy ước của LSP và position encoding đã thương lượng.
+A range has an inclusive start and an exclusive end. `line` and `character` coordinates follow LSP conventions and the negotiated position encoding.
 
-Ưu điểm:
+Advantages:
 
-- Chỉ truyền phần thay đổi.
-- Giảm dữ liệu qua giao thức khi người dùng sửa ít ký tự.
-- Có thể tận dụng để cập nhật line index, token và cây cú pháp theo vùng.
+- Only transmits changed parts.
+- Reduces protocol data when the user edits a few characters.
+- Can be leveraged to update the line index, tokens, and syntax tree locally.
 
-Hạn chế:
+Limitations:
 
-- Server phải áp dụng range chính xác.
-- Sai position encoding hoặc line index sẽ làm hỏng toàn bộ edit tiếp theo.
-- Các thay đổi trong cùng một thông báo cần được áp dụng đúng thứ tự.
-- Khó phục hồi nếu server mất một thông báo incremental.
+- The server must apply ranges accurately.
+- Wrong position encoding or line index will corrupt all subsequent edits.
+- Changes in the same notification must be applied in order.
+- Hard to recover if the server misses an incremental notification.
 
-Với tài liệu lớn và editor tương tác, incremental sync thường hữu ích. Nhưng nó đòi hỏi quản lý version và vị trí nghiêm ngặt.
+For large documents and interactive editors, incremental sync is often beneficial. However, it requires strict version and position management.
 
-## 4. Cấu trúc contentChanges
+## 4. Structure of contentChanges
 
-Một didChange chứa một danh sách contentChanges. Mỗi phần tử có thể biểu diễn toàn bộ văn bản hoặc một edit theo vùng.
+A `didChange` contains a `contentChanges` list. Each element can represent the full text or a ranged edit.
 
-Edit theo vùng thường có:
+A ranged edit typically has:
 
-- **range.start:** vị trí bắt đầu.
-- **range.end:** vị trí kết thúc.
-- **text:** nội dung thay thế.
+- **range.start:** start position.
+- **range.end:** end position.
+- **text:** replacement text.
 
-Nếu range không được cung cấp, phần tử biểu diễn thay đổi toàn bộ tài liệu. Client và server phải tuân theo dạng đã thương lượng.
+If `range` is not provided, the element represents a full-document replacement. Client and server must adhere to the negotiated format.
 
-Ví dụ thay một thuộc tính:
+Example modifying a property:
 
 ~~~text
 replicas = 2
 port = 8080
 ~~~
 
-Người dùng sửa thành:
+The user edits it to:
 
 ~~~text
 replicas = 3
 port = 8080
 ~~~
 
-Một edit có thể chỉ thay ký tự số. Server giữ nguyên phần văn bản còn lại và thay đúng range.
+An edit may replace just the digit character. The server preserves the rest of the text and replaces that exact range.
 
-### 4.1. Thứ tự áp dụng nhiều edit
+### 4.1. Order of applying multiple edits
 
-Các edit trong contentChanges được áp dụng theo thứ tự xuất hiện trong mảng. Mỗi edit tiếp theo được tính trên trạng thái văn bản sau khi các edit trước đó đã được áp dụng.
+Edits in `contentChanges` are applied in the order they appear in the array. Each subsequent edit is evaluated against the text state produced after all preceding edits have been applied.
 
-Ví dụ, edit thứ nhất chèn một dòng ở đầu tài liệu. Edit thứ hai có range theo nội dung sau lần chèn đó, không phải luôn theo snapshot ban đầu. Server không nên gom mọi range rồi áp dụng đồng thời trên một phiên bản văn bản cũ trừ khi nó có phép chuyển đổi tọa độ đúng.
+For example, the first edit inserts a line at the top of the document. The second edit's range refers to the content after that insertion, not always the initial snapshot. The server must not collect all ranges and apply them simultaneously against an old text version unless it performs proper coordinate transformations.
 
-### 4.2. Edit toàn văn bản xen với edit theo vùng
+### 4.2. Mixing full-text edits with ranged edits
 
-Nếu một phần tử không có range, nó thay thế toàn bộ nội dung tại thời điểm phần tử đó được áp dụng. Các phần tử tiếp theo, nếu có, phải được áp dụng trên văn bản mới này.
+If an element has no `range`, it replaces the entire content at the point that element is applied. Any subsequent elements, if present, must be applied to this new text.
 
-Client thông thường không cần trộn nhiều cách biểu diễn trong một thông báo nếu không có lý do. Server vẫn cần xử lý theo đặc tả và không được giả định mọi phần tử đều có range.
+Normal clients do not need to mix representations in a single notification without reason. Still, the server must handle this per specification and not assume every element has a `range`.
 
-### 4.3. Không áp dụng edit theo thứ tự ngược tùy tiện
+### 4.3. Do not arbitrarily apply edits in reverse order
 
-Một số API chỉnh sửa nội bộ có quy tắc áp dụng edit theo offset giảm dần để tránh dịch chuyển vị trí. Đó là một chiến lược khác với cách LSP yêu cầu áp dụng danh sách contentChanges theo thứ tự. Nếu chuyển các edit LSP sang một batch API nội bộ, adapter phải chuyển đổi thứ tự và tọa độ một cách đúng đắn.
+Some internal editing APIs apply edits in descending offset order to avoid shifting positions. That strategy differs from LSP's requirement to apply the `contentChanges` list sequentially. When translating LSP edits to an internal batch API, the adapter must correctly transform ordering and coordinates.
 
-## 5. Version của tài liệu
+## 5. Document version
 
-Mỗi tài liệu đang mở có version do client quản lý và gửi trong didOpen/didChange. Version là số nguyên được dùng để phân biệt các trạng thái nội dung theo thời gian.
+Every open document has a version managed by the client and sent in `didOpen`/`didChange`. The version is an integer used to distinguish content states over time.
 
-Ví dụ:
+Example:
 
-| Sự kiện | Version | Nội dung |
+| Event | Version | Content |
 |---|---:|---|
-| didOpen | 1 | Tài liệu ban đầu |
-| didChange | 2 | Sửa tên service |
-| didChange | 3 | Thêm thuộc tính replicas |
-| didChange | 4 | Sửa giá trị replicas |
-| didSave | Có thể không mang version mới | Báo đã lưu trạng thái hiện tại |
+| `didOpen` | 1 | Initial document |
+| `didChange` | 2 | Edit service name |
+| `didChange` | 3 | Add `replicas` attribute |
+| `didChange` | 4 | Edit `replicas` value |
+| `didSave` | May not carry a new version | Notifies that current state was saved |
 
-Version thường tăng khi nội dung thay đổi. Server nên lưu version cùng snapshot và dùng nó để nhận diện kết quả cũ hoặc thông báo đến muộn.
+Versions normally increase as content changes. The server should store the version alongside the snapshot and use it to identify stale results or late notifications.
 
-### 5.1. Version không phải timestamp
+### 5.1. Version is not a timestamp
 
-Không nên xem version là thời gian thực hoặc dùng nó để so sánh giữa các tài liệu khác nhau. Version thuộc về một tài liệu và một vòng đời mở cụ thể. Nó có thể bắt đầu từ một giá trị tùy ý và chỉ có ý nghĩa theo thứ tự client gửi.
+Do not treat the version as wall-clock time or use it to compare across different documents. A version belongs to a specific document and a specific open lifecycle. It can start from an arbitrary value and is meaningful only in the sequence sent by the client.
 
-### 5.2. Bỏ qua kết quả cũ
+### 5.2. Discarding stale results
 
-Giả sử server bắt đầu phân tích version 10. Trước khi hoàn tất, client gửi version 11. Phân tích version 10 có thể kết thúc sau version 11. Nếu server công bố diagnostics cũ sau kết quả mới, editor sẽ hiển thị lỗi không còn tồn tại.
+Suppose the server starts analyzing version 10. Before it finishes, the client sends version 11. Analysis of version 10 may finish after version 11. If the server publishes stale diagnostics after newer results, the editor will show errors that no longer exist.
 
-Trước khi công bố kết quả, server cần so sánh version của snapshot đã phân tích với version hiện tại. Nếu không còn khớp, bỏ kết quả cũ hoặc chỉ dùng nó cho cache không ảnh hưởng giao diện.
+Before publishing results, the server must compare the analyzed snapshot's version with the current version. If they no longer match, discard the stale result or use it only for non-UI caches.
 
-### 5.3. Version không hợp lệ hoặc bị lặp
+### 5.3. Invalid or duplicate versions
 
-Nếu nhận version thấp hơn trạng thái hiện tại, server cần tránh áp dụng một cách mù quáng. Tùy vòng đời và client, đây có thể là thông báo đến muộn, trạng thái khởi động lại hoặc lỗi đồng bộ. Server nên ghi nhận bất thường, bỏ dữ liệu stale khi phù hợp và yêu cầu đồng bộ lại nếu không thể tin cậy trạng thái hiện tại.
+If a version lower than the current state is received, the server must avoid applying it blindly. Depending on the lifecycle and client, this could be a late notification, a restarted state, or a synchronization error. The server should log the anomaly, drop stale data as appropriate, and request resynchronization if the current state cannot be trusted.
 
-Không nên tự tăng version thay client. Server lưu version được gửi và dùng nó để gắn kết quả với snapshot tương ứng.
+Never increment the version on behalf of the client. The server stores the version sent by the client and uses it to tag results with the corresponding snapshot.
 
-## 6. Position encoding và tọa độ văn bản
+## 6. Position encoding and text coordinates
 
-LSP biểu diễn vị trí bằng line và character. Cả hai là số nguyên bắt đầu từ 0. Line 0 là dòng đầu tiên; character 0 là vị trí đầu dòng.
+LSP represents positions using `line` and `character`. Both are 0-based integers. Line 0 is the first line; character 0 is the start of the line.
 
-Đơn vị của character phụ thuộc position encoding. Trong LSP hiện đại, client và server có thể thương lượng encoding như UTF-8, UTF-16 hoặc UTF-32. Nếu không thương lượng encoding khác, UTF-16 là giá trị mặc định theo quy tắc LSP.
+The unit of `character` depends on the position encoding. In modern LSP, client and server can negotiate encodings such as UTF-8, UTF-16, or UTF-32. If no other encoding is negotiated, UTF-16 is the default under LSP rules.
 
-Đây là điểm quan trọng với Unicode. Một ký tự nhìn thấy không nhất thiết tương ứng với một đơn vị UTF-16 hoặc UTF-8.
+This matters for Unicode. A visible character does not necessarily correspond to a single UTF-16 or UTF-8 unit.
 
-Ví dụ, chuỗi:
+For example, the string:
 
 ~~~text
 A😀B
 ~~~
 
-Có ba Unicode code point, nhưng ký tự emoji nằm ngoài BMP nên chiếm hai UTF-16 code unit và bốn byte UTF-8. Vị trí của B vì thế khác nhau tùy encoding:
+has three Unicode code points, but the emoji lies outside the BMP and therefore takes two UTF-16 code units and four UTF-8 bytes. Consequently, the position of `B` differs by encoding:
 
-| Encoding | Character index của B |
+| Encoding | Character index of `B` |
 |---|---:|
-| UTF-8 | 5 byte |
-| UTF-16 | 3 code unit |
-| UTF-32 | 2 code point |
+| UTF-8 | 5 bytes |
+| UTF-16 | 3 code units |
+| UTF-32 | 2 code points |
 
-Ví dụ trên đếm từ đầu dòng và không tính newline. Server phải dùng đúng encoding đã thương lượng khi chuyển line/character thành offset nội bộ.
+This example counts from the start of the line and excludes newlines. The server must use the negotiated encoding when converting `line`/`character` to internal offsets.
 
-### 6.1. Không trộn offset nội bộ với LSP character
+### 6.1. Do not mix internal offsets with LSP characters
 
-Java String thường dùng UTF-16 code unit làm chỉ số. Điều này thuận tiện nếu server chọn UTF-16. Nếu server dùng UTF-8 hoặc UTF-32, cần chuyển đổi giữa character index của LSP và offset của chuỗi nội bộ.
+Java `String`s use UTF-16 code units for indexing. This is convenient if the server selects UTF-16. If the server uses UTF-8 or UTF-32, it must convert between LSP character indices and internal string offsets.
 
-Không nên dùng trực tiếp một con số LSP làm offset byte hoặc index Java String khi encoding không khớp.
+Never use an LSP number directly as a byte offset or Java `String` index when encodings do not match.
 
-### 6.2. Range nửa mở
+### 6.2. Half-open ranges
 
-Một range LSP gồm start và end. Start được tính vào vùng; end nằm ngay sau vùng. Range rỗng có start bằng end, thường dùng để chèn văn bản.
+An LSP range has `start` and `end`. `start` is inclusive; `end` sits immediately after the region. An empty range has `start` equal to `end` and is commonly used for text insertion.
 
-Ví dụ, thay từ ký tự thứ 4 đến ngay trước ký tự thứ 7 nghĩa là ba đơn vị vị trí theo encoding đã chọn sẽ bị thay thế. Cần nhớ character ở đây không nhất thiết là grapheme cluster mà người dùng nhìn thấy.
+For example, replacing from character 4 to just before character 7 means three position units in the chosen encoding will be replaced. Keep in mind `character` here is not necessarily a user-perceived grapheme cluster.
 
-### 6.3. Line ending
+### 6.3. Line endings
 
-Server cần xử lý LF, CRLF và các quy ước newline khác mà parser hỗ trợ. Line/character của LSP được tính theo dòng văn bản, không nên tính CR và LF của cùng một CRLF thành hai dòng. Khi xây line index, cần ghi nhận ranh giới dòng theo cách nhất quán với văn bản buffer.
+The server must handle LF, CRLF, and other newline conventions supported by the parser. LSP `line`/`character` counts are based on text lines and must not treat the CR and LF of a single CRLF as two separate lines. When building a line index, record line boundaries consistently with the buffer text.
 
-## 7. Chuyển LSP position thành offset
+## 7. Converting LSP positions to offsets
 
-Parser thường thao tác trên offset tuyến tính, trong khi LSP gửi line/character. Server cần một line index để chuyển đổi.
+Parsers typically operate on linear offsets, while LSP sends `line`/`character`. The server needs a line index to convert between them.
 
-Một cấu trúc đơn giản có thể lưu offset bắt đầu của từng dòng:
+A simple structure can store the starting offset of each line:
 
 ~~~java
 record LineIndex(int[] lineStartOffsets) {
@@ -333,30 +333,30 @@ record LineIndex(int[] lineStartOffsets) {
 }
 ~~~
 
-Đây là ví dụ giản lược cho trường hợp character và offset cùng đơn vị UTF-16. Một implementation đầy đủ phải:
+This is a simplified example for the case where `character` and offsets both use UTF-16 units. A complete implementation must:
 
-- Dùng position encoding đã thương lượng.
-- Loại trừ ký tự newline khỏi giới hạn character của dòng theo quy tắc vị trí.
-- Xử lý CRLF.
-- Xử lý surrogate pair nếu dùng UTF-16.
-- Từ chối hoặc clamp range không hợp lệ theo policy đã chọn.
-- Cập nhật line index sau mỗi edit.
-- Tránh chuyển đổi lặp lại toàn bộ văn bản nếu tài liệu lớn.
+- Use the negotiated position encoding.
+- Exclude newline characters from the line's character limit according to position rules.
+- Handle CRLF.
+- Handle surrogate pairs when using UTF-16.
+- Reject or clamp invalid ranges according to the chosen policy.
+- Update the line index after each edit.
+- Avoid repeatedly converting the entire text if the document is large.
 
-Một line index có thể dùng mảng offset cho tài liệu nhỏ. Với tài liệu lớn và nhiều edit, có thể dùng cấu trúc dữ liệu hỗ trợ cập nhật theo vùng như rope, piece table hoặc balanced tree.
+A line index can use an offset array for small documents. For large documents with frequent edits, data structures supporting localized updates such as a rope, piece table, or balanced tree can be used.
 
-## 8. Áp dụng incremental edit chính xác
+## 8. Applying incremental edits accurately
 
-Server có thể lưu document text cùng line index và version. Khi nhận một edit:
+The server can store the document text alongside its line index and version. When receiving an edit:
 
-1. Xác nhận URI đang có document state.
-2. Kiểm tra version mới theo chính sách.
-3. Chuyển range từ LSP position sang offset.
-4. Xác nhận start không vượt end và nằm trong giới hạn.
-5. Thay đoạn văn bản bằng text mới.
-6. Cập nhật line index và version.
-7. Đánh dấu vùng phân tích bị ảnh hưởng.
-8. Lên lịch cập nhật diagnostics và semantic model.
+1. Verify that the URI has an active document state.
+2. Check the new version according to policy.
+3. Convert the range from LSP positions to offsets.
+4. Verify `start` does not exceed `end` and lies within bounds.
+5. Replace the text slice with the new text.
+6. Update the line index and version.
+7. Mark the affected analysis region.
+8. Schedule updates for diagnostics and the semantic model.
 
 Pseudocode:
 
@@ -398,46 +398,46 @@ void applyChange(
 }
 ~~~
 
-Đây là pseudocode minh họa; một server thực tế cần đồng bộ thread, xử lý encoding và tránh dựng lại toàn bộ line index sau mỗi edit nếu chi phí quá lớn.
+This is illustrative pseudocode; a real server needs thread synchronization, encoding handling, and to avoid rebuilding the entire line index on every edit when the cost is too high.
 
-### 8.1. Kiểm tra range
+### 8.1. Validating ranges
 
-Range sai có thể xuất hiện do lỗi client, sai position encoding, trạng thái server đã lệch hoặc lỗi triển khai. Server không nên âm thầm cắt range vào giới hạn văn bản nếu điều đó có thể làm nội dung sai. Cần ghi log, từ chối edit không thể áp dụng và có cơ chế yêu cầu đồng bộ lại hoặc tái mở tài liệu.
+Invalid ranges can arise from client bugs, mismatched position encodings, drifted server state, or implementation bugs. The server must not silently clamp ranges to text bounds if doing so could corrupt the content. Log the error, reject unapplicable edits, and provide a mechanism to request resynchronization or re-open the document.
 
-### 8.2. Thay đổi nhiều dòng
+### 8.2. Multi-line changes
 
-Một edit có thể xóa nhiều dòng rồi chèn một đoạn mới chứa newline. Line index phải cập nhật cả số dòng và offset của các dòng phía sau. Nếu chỉ điều chỉnh cột hiện tại mà không cập nhật dòng, các edit tiếp theo sẽ bị lệch.
+An edit can delete multiple lines and insert a new block containing newlines. The line index must update both the line count and the offsets of all subsequent lines. Adjusting only the current column without updating line offsets will shift all future edits.
 
-## 9. Đồng bộ với parser và semantic model
+## 9. Synchronizing with the parser and semantic model
 
-Sau khi server cập nhật text snapshot, các cấu trúc phân tích cần được cập nhật theo snapshot đó:
+After the server updates the text snapshot, analysis structures must be updated for that snapshot:
 
-- Token stream hoặc lexer state.
+- Token stream or lexer state.
 - CST/AST.
 - Symbol table.
 - Reference index.
 - Type information.
 - Diagnostics.
-- Cache completion và hover.
-- Source map hoặc các liên kết vị trí nếu DSL có sinh mã.
+- Completion and hover caches.
+- Source maps or location mappings if the DSL generates code.
 
-Không phải mọi thay đổi đều cần phân tích lại toàn bộ dự án. Một edit trong literal có thể chỉ ảnh hưởng một biểu thức; đổi tên khai báo có thể ảnh hưởng mọi tham chiếu trong module hoặc workspace.
+Not every change requires re-analyzing the entire project. An edit inside a literal might affect only one expression; renaming a declaration might affect every reference across a module or workspace.
 
-Server có thể bắt đầu với full reparse để đơn giản và chính xác. Khi hiệu năng yêu cầu, nó có thể dùng incremental parsing và dependency tracking. Dù dùng cách nào, kết quả phải gắn với version của document snapshot mà nó được tạo từ đó.
+The server can start with a full reparse for simplicity and correctness. When performance demands it, incremental parsing and dependency tracking can be introduced. Either way, results must be tagged with the version of the document snapshot from which they were derived.
 
-## 10. Đồng bộ và xử lý bất đồng bộ
+## 10. Synchronization and asynchronous processing
 
-Language server thường xử lý nhiều request đồng thời. Completion, hover, diagnostics và indexing có thể chạy trên các executor khác nhau. Nếu không gắn snapshot/version, một request có thể đọc một phần trạng thái cũ và một phần trạng thái mới.
+Language servers commonly process multiple requests concurrently. Completion, hover, diagnostics, and indexing may run on separate executors. Without tying state to snapshots/versions, a request might read part of an old state and part of a new state.
 
-Ví dụ:
+Example:
 
-1. Request hover bắt đầu ở version 20.
-2. Người dùng sửa tài liệu; server nhận version 21.
-3. Parser tạo AST version 21.
-4. Hover cũ tiếp tục đọc symbol table mới nhưng offset từ văn bản version 20.
-5. Kết quả có thể trỏ nhầm symbol hoặc range.
+1. A hover request starts at version 20.
+2. The user edits the document; the server receives version 21.
+3. The parser produces the version 21 AST.
+4. The older hover reads the new symbol table using offsets from version 20 text.
+5. The result may point to the wrong symbol or range.
 
-Một cách thiết kế là tạo immutable document snapshot:
+One design pattern is creating immutable document snapshots:
 
 ~~~java
 record DocumentSnapshot(
@@ -449,27 +449,27 @@ record DocumentSnapshot(
 ) {}
 ~~~
 
-Mỗi request lấy một snapshot nhất quán tại thời điểm bắt đầu. Nếu snapshot chưa có AST mới nhất, server có thể đợi phân tích, dùng kết quả gần nhất theo policy hoặc trả kết quả rỗng/partial phù hợp. Không nên trộn dữ liệu từ nhiều revision.
+Each request acquires a consistent snapshot when it begins. If the snapshot does not yet have the latest AST, the server can wait for analysis, use the latest available result per policy, or return an appropriate empty/partial result. Never mix data from multiple revisions.
 
-### 10.1. Hủy tác vụ cũ
+### 10.1. Cancelling stale tasks
 
-Khi tài liệu thay đổi, tác vụ phân tích cũ có thể không còn cần thiết. Server có thể dùng cancellation token hoặc generation ID để dừng công việc tốn kém. Tuy nhiên, hủy tác vụ cần được thực hiện hợp tác; một tác vụ đang chạy phải kiểm tra cancellation ở các điểm phù hợp.
+When a document changes, older analysis tasks may no longer be needed. The server can use cancellation tokens or generation IDs to stop expensive work. However, cancellation must be cooperative; running tasks must check cancellation at appropriate points.
 
-### 10.2. Kiểm tra version trước khi publish
+### 10.2. Checking version before publishing
 
-Trước khi gửi publishDiagnostics, server nên xác nhận kết quả vẫn thuộc version hiện tại. Nếu không, bỏ kết quả stale. Tương tự, cache completion hoặc semantic token cần được gắn với document version hoặc invalidation key phù hợp.
+Before sending `publishDiagnostics`, the server should confirm that the results still belong to the current version. If not, discard the stale results. Similarly, completion or semantic token caches must be keyed by document version or an appropriate invalidation key.
 
-### 10.3. Debounce và throttle
+### 10.3. Debouncing and throttling
 
-Không nhất thiết phải parse lại sau từng ký tự ngay lập tức. Server có thể debounce diagnostics trong một khoảng ngắn để gộp các thay đổi liên tiếp. Nhưng completion hoặc hover cần phản hồi nhanh hơn và có thể dùng snapshot mới nhất ngay khi nhận được.
+Re-parsing immediately after every single keystroke is not always necessary. The server can debounce diagnostics over a short interval to coalesce consecutive changes. However, completion or hover needs faster responsiveness and can use the latest snapshot as soon as it arrives.
 
-Debounce không được làm mất edit. Mọi didChange vẫn phải được áp dụng theo thứ tự; chỉ việc phân tích hoặc publish kết quả mới có thể được gộp.
+Debouncing must never drop edits. Every `didChange` must still be applied in order; only analysis or result publication may be coalesced.
 
-## 11. Diagnostics gắn với phiên bản tài liệu
+## 11. Diagnostics tied to document versions
 
-Server thường gửi diagnostics bằng notification publishDiagnostics. Kết quả có thể chứa URI, version và danh sách lỗi/cảnh báo.
+The server typically sends diagnostics via the `publishDiagnostics` notification. The payload can include the URI, version, and list of errors/warnings.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -492,81 +492,81 @@ Ví dụ:
 }
 ~~~
 
-Version giúp client nhận biết diagnostics thuộc nội dung nào. Nếu server phát kết quả của version cũ sau khi editor đã có version mới, client có thể bỏ qua hoặc hiển thị không đúng. Server vẫn nên tránh gửi kết quả stale thay vì phụ thuộc hoàn toàn vào client.
+The `version` helps the client know which content the diagnostics belong to. If the server emits results for an older version after the editor has moved to a newer version, the client may ignore them or display incorrect markers. Even so, the server should avoid sending stale results rather than relying solely on the client.
 
-Khi lỗi được sửa, server cần publish danh sách diagnostics mới, kể cả danh sách rỗng, để xóa lỗi cũ. Khi tài liệu đóng, client thường loại bỏ diagnostics gắn với buffer đó; server nên tuân theo hành vi LSP và không tiếp tục phát kết quả cho phiên tài liệu đã đóng.
+When errors are fixed, the server must publish a new diagnostics list, including an empty list, to clear old markers. When a document closes, the client usually removes diagnostics tied to that buffer; the server should follow LSP behavior and stop emitting results for closed document sessions.
 
-## 12. Đồng bộ tài liệu đang mở với file system
+## 12. Synchronizing open documents with the filesystem
 
-LSP có thêm các cơ chế liên quan đến thay đổi file trong workspace, chẳng hạn watched files. Chúng không thay thế didChange của tài liệu đang mở.
+LSP provides additional mechanisms for file changes in the workspace, such as watched files. These do not replace `didChange` for open documents.
 
-Cần phân biệt:
+Distinguish between:
 
-- **didChange:** buffer trong editor thay đổi.
-- **didSave:** buffer được lưu.
-- **workspace/didChangeWatchedFiles:** file system báo tệp được tạo, sửa hoặc xóa.
-- **workspace/didChangeWorkspaceFolders:** tập thư mục workspace thay đổi.
+- **didChange:** editor buffer changed.
+- **didSave:** buffer was saved.
+- **workspace/didChangeWatchedFiles:** filesystem reported a file was created, modified, or deleted.
+- **workspace/didChangeWorkspaceFolders:** the set of workspace folders changed.
 
-Một file watcher có thể báo một tệp thay đổi do Git checkout, build tool hoặc editor khác. Nếu URI đó đang mở trong editor, server phải quyết định cách phối hợp với buffer chưa lưu.
+A file watcher may report that a file changed due to a Git checkout, build tool, or another editor. If that URI is currently open in the editor, the server must decide how to coordinate with the unsaved buffer.
 
-Không nên để file watcher ghi đè nội dung buffer đang mở. Có thể cập nhật disk snapshot riêng, đánh dấu xung đột hoặc dùng thay đổi đó để làm mới workspace index. Buffer hiện tại vẫn cần được đồng bộ theo thông báo của client.
+Never let a file watcher overwrite the content of an open buffer. You can update a separate disk snapshot, flag a conflict, or use the change to refresh the workspace index. The active buffer must still stay synchronized with client notifications.
 
-## 13. Tài liệu chưa lưu và thay đổi bên ngoài
+## 13. Unsaved documents and external changes
 
-Một trường hợp phức tạp:
+A tricky scenario:
 
-1. Người dùng mở file và sửa nhưng chưa lưu.
-2. Một tiến trình bên ngoài sửa cùng file trên đĩa.
-3. File watcher báo thay đổi.
-4. Buffer editor vẫn chứa nội dung riêng.
+1. The user opens a file and edits it without saving.
+2. An external process modifies the same file on disk.
+3. The file watcher reports the change.
+4. The editor buffer still holds its own content.
 
-Server cần giữ rõ hai revision: nội dung editor và nội dung disk. Tùy tính năng, server có thể:
+The server needs to keep both revisions clear: editor content and disk content. Depending on the feature, the server can:
 
-- Dùng buffer editor cho language features của tài liệu đang mở.
-- Cập nhật workspace index từ file khác không mở.
-- Gửi thông tin hoặc diagnostics về xung đột nếu ứng dụng hỗ trợ.
-- Chờ editor xử lý reload/merge và gửi didChange tương ứng.
-- Tránh tự chọn một phiên bản rồi ghi đè phiên bản còn lại.
+- Use the editor buffer for language features on the open document.
+- Update the workspace index from other unopened files.
+- Emit information or diagnostics about conflicts if the application supports it.
+- Wait for the editor to handle reload/merge and send a corresponding `didChange`.
+- Avoid arbitrarily picking one version and overwriting the other.
 
-Đây là vấn đề đồng bộ trạng thái, không chỉ là đọc lại file. Cần tránh cập nhật âm thầm vì có thể làm mất thay đổi chưa lưu.
+This is a state-synchronization problem, not simply re-reading a file. Avoid silent overwrites that could discard unsaved changes.
 
-## 14. URI và định danh tài liệu
+## 14. URIs and document identifiers
 
-LSP dùng URI để định danh tài liệu. Với tệp cục bộ, URI thường có dạng file URI; tài liệu ảo có thể dùng scheme riêng như untitled hoặc scheme do extension cung cấp.
+LSP uses URIs to identify documents. For local files, URIs typically take the `file` URI form; virtual documents may use custom schemes like `untitled` or an extension-provided scheme.
 
-Server cần dùng URI một cách nhất quán:
+The server must handle URIs consistently:
 
-- Chuẩn hóa URI theo quy tắc phù hợp.
-- Không tự chuyển URI thành đường dẫn bằng cách cắt chuỗi.
-- Xử lý percent encoding.
-- Phân biệt chữ hoa/chữ thường theo quy tắc URI và filesystem.
-- Không giả định mọi tài liệu đều là file cục bộ.
-- Giữ scheme và authority khi định danh.
-- Xử lý rename/move theo thông báo hoặc cơ chế workspace phù hợp.
+- Normalize URIs according to appropriate rules.
+- Do not convert URIs to paths by naive string slicing.
+- Handle percent encoding.
+- Handle case sensitivity according to URI and filesystem rules.
+- Do not assume every document is a local file.
+- Preserve scheme and authority when identifying documents.
+- Handle renames/moves according to appropriate notifications or workspace mechanisms.
 
-Hai URI có thể trỏ đến cùng một file theo cách biểu diễn khác nhau. Nếu server không chuẩn hóa phù hợp, nó có thể tạo hai document state cho cùng một tài liệu. Ngược lại, chuẩn hóa quá mạnh có thể gộp nhầm URI vốn khác nhau trên filesystem phân biệt case hoặc trên remote workspace.
+Two differently formatted URIs can point to the same file. If the server does not normalize appropriately, it may create two document states for the same document. Conversely, overly aggressive normalization can erroneously merge distinct URIs on case-sensitive filesystems or remote workspaces.
 
-## 15. Khởi động lại server và khôi phục đồng bộ
+## 15. Server restarts and synchronization recovery
 
-Language server có thể bị crash, được restart sau khi đổi cấu hình hoặc được client khởi động lại. Server mới thường không có document state trong bộ nhớ.
+A language server may crash, be restarted after a configuration change, or be restarted by the client. A fresh server normally has no in-memory document state.
 
-Client cần gửi lại trạng thái mở theo lifecycle phù hợp, bao gồm didOpen với toàn bộ nội dung hiện tại. Không nên kỳ vọng server có thể khôi phục buffer chưa lưu chỉ bằng cách đọc file trên đĩa.
+The client must resend open state according to the lifecycle, including `didOpen` with the full current content. Do not expect the server to recover unsaved buffers merely by reading files from disk.
 
-Khi khởi động lại:
+Upon restart:
 
-1. Client initialize lại và thương lượng capability.
-2. Client thông báo các tài liệu đang mở theo trạng thái hiện tại.
-3. Server tạo snapshot mới từ nội dung client gửi.
-4. Server khởi tạo phân tích và diagnostics.
-5. Các request tiếp theo dùng snapshot mới.
+1. The client re-initializes and negotiates capabilities.
+2. The client announces currently open documents with their current state.
+3. The server creates fresh snapshots from the client-sent content.
+4. The server kicks off analysis and diagnostics.
+5. Subsequent requests use the new snapshots.
 
-Nếu server có cache bền vững, cache đó chỉ là dữ liệu tăng tốc. Nó cần được xác nhận theo URI, version hoặc content hash; không được thay thế nội dung buffer mới mà client gửi.
+If the server maintains a persistent cache, that cache is purely an acceleration layer. It must be validated against the URI, version, or content hash; it must never replace fresh buffer content sent by the client.
 
-## 16. Đồng bộ workspace và nhiều tài liệu
+## 16. Workspace synchronization and multiple documents
 
-Một DSL có thể có nhiều module liên kết với nhau. Mỗi tài liệu có version riêng, nhưng semantic model của workspace có thể phụ thuộc vào nhiều tài liệu.
+A DSL can have multiple interconnected modules. Each document has its own version, while the workspace semantic model may depend on multiple documents.
 
-Ví dụ:
+Example:
 
 ~~~text
 # services.dsl
@@ -580,75 +580,75 @@ deploy "main" {
 }
 ~~~
 
-Khi services.dsl thay đổi, diagnostics của deployment.dsl có thể cần được cập nhật vì tham chiếu hoặc kiểu của service đã đổi.
+When `services.dsl` changes, diagnostics in `deployment.dsl` may need updating because the service reference or type changed.
 
-Server cần phân biệt:
+The server must distinguish:
 
-- Version riêng của từng document.
-- Revision hoặc generation của workspace index.
-- Snapshot của dependency graph.
-- Kết quả phân tích phụ thuộc nhiều tài liệu.
+- Individual document versions.
+- Workspace index revision or generation.
+- Snapshot of the dependency graph.
+- Multi-document analysis results.
 
-Có thể dùng workspace generation ID để gắn một lượt indexing với tập revision cụ thể. Khi một tài liệu thay đổi, server đánh dấu các phụ thuộc bị ảnh hưởng và lên lịch cập nhật. Kết quả chỉ được publish nếu vẫn phù hợp với trạng thái workspace hiện tại.
+A workspace generation ID can be used to tie an indexing pass to a specific set of revisions. When a document changes, the server marks affected dependents and schedules updates. Results are published only if they still match the current workspace state.
 
-## 17. Đồng bộ và các tính năng ngôn ngữ
+## 17. Synchronization and language features
 
-Nhiều tính năng LSP phụ thuộc vào nội dung đúng version:
+Many LSP features depend on content at the right version:
 
-| Tính năng | Dữ liệu cần đồng bộ |
+| Feature | Data needing synchronization |
 |---|---|
-| Completion | Buffer, vị trí con trỏ, AST và symbol index |
-| Hover | Token tại vị trí và semantic model |
-| Go to definition | Tham chiếu và symbol table |
-| Find references | Chỉ mục tham chiếu theo workspace revision |
-| Rename | Symbol identity và vị trí mọi occurrence |
-| Formatting | Snapshot nguồn và quy tắc formatter |
-| Semantic tokens | Token classification theo document version |
-| Code actions | Diagnostics và source ranges hiện tại |
-| Inlay hints | Kiểu, giá trị suy ra và vị trí hiện tại |
-| Diagnostics | Parser/semantic result của snapshot tương ứng |
+| Completion | Buffer, cursor position, AST, and symbol index |
+| Hover | Token at position and semantic model |
+| Go to definition | References and symbol table |
+| Find references | Reference index at workspace revision |
+| Rename | Symbol identity and positions of all occurrences |
+| Formatting | Source snapshot and formatter rules |
+| Semantic tokens | Token classification per document version |
+| Code actions | Current diagnostics and source ranges |
+| Inlay hints | Inferred types/values and current positions |
+| Diagnostics | Parser/semantic results for the corresponding snapshot |
 
-Một request thường chỉ mang URI và position, không nhất thiết mang version tường minh như didChange. Server phải xử lý request trên snapshot nhất quán mà nó có tại thời điểm xử lý. Nếu request đến ngay sau didChange trên cùng kết nối, thứ tự thông điệp LSP là cơ sở để server cập nhật trạng thái trước khi xử lý request; kiến trúc bất đồng bộ bên trong vẫn phải giữ đúng thứ tự và snapshot.
+A request typically carries only a URI and position, not necessarily an explicit version like `didChange`. The server must evaluate the request against the consistent snapshot it holds at processing time. If a request arrives right after `didChange` on the same connection, LSP message ordering requires the server to update state before handling the request; internal asynchronous architectures must preserve that ordering and snapshot consistency.
 
-## 18. Hiệu năng của đồng bộ tài liệu
+## 18. Performance of document synchronization
 
-Với tài liệu nhỏ, lưu một String và parse lại toàn bộ có thể đủ đơn giản. Với tài liệu lớn hoặc thay đổi liên tục, cần tối ưu có đo lường.
+For small documents, storing a `String` and re-parsing everything may be simple enough. For large documents or rapid edits, optimization guided by measurement is needed.
 
-Các kỹ thuật có thể dùng:
+Techniques that can be used:
 
-- Incremental sync để giảm payload.
-- Line index cập nhật theo vùng.
-- Rope hoặc piece table để chỉnh sửa văn bản hiệu quả.
-- Incremental lexer/parser để tái sử dụng phần không đổi.
-- Debounce diagnostics và semantic analysis.
-- Hủy tác vụ phân tích cũ.
-- Cache theo version hoặc content hash.
-- Chỉ cập nhật dependency graph bị ảnh hưởng.
-- Giới hạn số diagnostics hoặc chi phí phân tích cho buffer lỗi nặng.
+- Incremental sync to reduce payload size.
+- Locally updated line index.
+- Rope or piece table for efficient text editing.
+- Incremental lexer/parser to reuse unchanged portions.
+- Debouncing diagnostics and semantic analysis.
+- Cancelling stale analysis tasks.
+- Caching by version or content hash.
+- Updating only affected parts of the dependency graph.
+- Capping diagnostic counts or analysis cost for heavily broken buffers.
 
-Không nên thêm incremental parsing quá sớm nếu full parse vẫn đáp ứng độ trễ. Nhưng ngay cả khi parse lại toàn bộ, server vẫn cần incremental document synchronization chính xác nếu client đã thương lượng chế độ đó.
+Do not introduce incremental parsing prematurely if full parses still meet latency targets. However, even when re-parsing fully, the server still needs accurate incremental document synchronization if the client negotiated that mode.
 
-## 19. Xử lý lỗi đồng bộ và phục hồi
+## 19. Synchronization error handling and recovery
 
-Một server cần có chính sách cho các trường hợp bất thường:
+A server needs policies for abnormal situations:
 
-| Tình huống | Rủi ro | Hành động phù hợp |
+| Situation | Risk | Appropriate action |
 |---|---|---|
-| didChange đến khi chưa didOpen | Không có snapshot nền | Ghi log, bỏ hoặc yêu cầu lifecycle được khôi phục |
-| Version cũ | Áp dụng edit lên snapshot mới hơn | Bỏ stale change và đồng bộ lại nếu cần |
-| Range vượt giới hạn | Cắt sai văn bản | Từ chối edit, ghi log và phục hồi snapshot |
-| Position encoding không khớp | Lệch offset sau Unicode | Kiểm tra negotiation và chuyển đổi đúng |
-| Bỏ lỡ một edit | Server lệch buffer | Yêu cầu client gửi full text hoặc tái mở tài liệu |
-| Tác vụ parse cũ hoàn tất muộn | Diagnostics stale | Kiểm tra version trước khi publish |
-| didClose khi tác vụ đang chạy | Kết quả cho tài liệu đã đóng | Hủy hoặc bỏ kết quả |
-| Server restart | Mất buffer trong bộ nhớ | Client gửi didOpen với text hiện tại |
-| File watcher báo thay đổi | Xung đột với unsaved buffer | Giữ buffer editor và quản lý disk snapshot riêng |
+| `didChange` arrives before `didOpen` | No baseline snapshot | Log, ignore, or request lifecycle recovery |
+| Stale version | Applying edit to a newer snapshot | Drop stale change and resync if needed |
+| Range out of bounds | Corrupts text slicing | Reject edit, log, and recover snapshot |
+| Mismatched position encoding | Offset drift after Unicode | Verify negotiation and convert accurately |
+| Missed edit | Server drifts from buffer | Request full text from client or reopen document |
+| Stale parse task finishes late | Stale diagnostics | Check version before publishing |
+| `didClose` while task is running | Results for closed document | Cancel or discard results |
+| Server restart | In-memory buffers lost | Client sends `didOpen` with current text |
+| File watcher reports change | Conflict with unsaved buffer | Keep editor buffer and manage disk snapshot separately |
 
-LSP notification không có response riêng như request. Vì vậy, server cần logging, telemetry và cơ chế phục hồi để phát hiện trạng thái không nhất quán. Nếu server không thể xác định nội dung hiện tại, việc nhận lại toàn văn bản từ client là cách khôi phục đáng tin cậy hơn việc tự đoán các edit đã mất.
+LSP notifications do not have individual responses like requests. Therefore, the server needs logging, telemetry, and recovery mechanisms to detect inconsistent states. If the server cannot determine the current content, receiving full text again from the client is far more reliable than guessing missing edits.
 
-## 20. Thiết kế DocumentStore trong server
+## 20. Designing DocumentStore in the server
 
-Một DocumentStore có thể quản lý trạng thái từng URI:
+A `DocumentStore` can manage state per URI:
 
 ~~~java
 record OpenDocument(
@@ -667,28 +667,28 @@ interface DocumentStore {
 }
 ~~~
 
-Trong hệ thống thực tế, snapshot nên bất biến hoặc được thay thế nguyên tử sau khi áp dụng xong toàn bộ thông báo. Request đang chạy có thể giữ tham chiếu đến snapshot cũ mà không bị sửa giữa chừng.
+In a real system, snapshots should be immutable or replaced atomically after applying an entire notification. Running requests can hold a reference to an older snapshot without it being mutated mid-flight.
 
-DocumentStore cần xử lý thread safety. Có thể dùng lock theo URI, actor/mailbox riêng cho từng tài liệu hoặc một hàng đợi tuần tự. Mục tiêu là hai didChange của cùng một tài liệu không áp dụng đồng thời theo thứ tự sai, trong khi tài liệu khác vẫn có thể được xử lý song song.
+`DocumentStore` must handle thread safety. Per-URI locks, per-document actors/mailboxes, or a sequential queue can be used. The goal is that two `didChange` events for the same document are never applied concurrently out of order, while different documents can still be processed in parallel.
 
-## 21. Quy tắc phối hợp giữa document store và workspace index
+## 21. Coordinating between DocumentStore and the workspace index
 
-DocumentStore giữ buffer của tài liệu đang mở. Workspace index thường giữ thông tin toàn dự án như symbol, module và tham chiếu. Hai thành phần có vòng đời khác nhau.
+`DocumentStore` holds buffers of open documents. The workspace index typically holds project-wide information such as symbols, modules, and references. Both components have different lifecycles.
 
-Một thay đổi trong buffer có thể:
+A buffer change can:
 
-1. Cập nhật DocumentStore ngay.
-2. Đánh dấu document version mới.
-3. Phân tích tài liệu và tạo AST.
-4. Cập nhật workspace index nếu AST đủ ổn định.
-5. Đánh dấu các tài liệu phụ thuộc cần kiểm tra lại.
-6. Publish diagnostics khi kết quả phù hợp với revision hiện tại.
+1. Update `DocumentStore` immediately.
+2. Mark the new document version.
+3. Parse the document and produce an AST.
+4. Update the workspace index if the AST is sufficiently stable.
+5. Mark dependent documents as needing re-checking.
+6. Publish diagnostics when results match the current revision.
 
-Không nên cập nhật workspace index bằng một AST cũ sau khi AST mới hơn đã được công bố. Có thể gắn mỗi index update với document version và workspace generation để từ chối kết quả đến muộn.
+Do not update the workspace index with an older AST after a newer AST has already been published. Index updates can be tagged with document version and workspace generation to reject late results.
 
-## 22. Ví dụ xử lý một chuỗi thay đổi
+## 22. Example processing a sequence of changes
 
-Giả sử tài liệu ban đầu:
+Suppose the initial document is:
 
 ~~~text
 service "catalog" {
@@ -696,9 +696,9 @@ service "catalog" {
 }
 ~~~
 
-Client mở tài liệu với version 1. Người dùng đổi số 2 thành 3, sau đó thêm một thuộc tính port.
+The client opens the document at version 1. The user changes `2` to `3`, then adds a `port` attribute.
 
-Một chuỗi thông báo có thể là:
+A notification sequence might look like:
 
 ~~~text
 didOpen(version=1, full text)
@@ -707,97 +707,96 @@ didChange(version=3, insert "    port = 8080\n" before closing brace)
 didSave
 ~~~
 
-Server thực hiện:
+The server executes:
 
-1. Tạo snapshot version 1.
-2. Áp dụng edit version 2 lên snapshot 1.
-3. Áp dụng edit version 3 lên snapshot 2.
-4. Lên lịch phân tích snapshot version 3.
-5. Publish diagnostics cho version 3 nếu kết quả vẫn còn hiện hành.
-6. Nhận didSave và cập nhật trạng thái lưu nếu cần.
+1. Create snapshot version 1.
+2. Apply version 2 edit onto snapshot 1.
+3. Apply version 3 edit onto snapshot 2.
+4. Schedule analysis of snapshot version 3.
+5. Publish diagnostics for version 3 if the result is still current.
+6. Receive `didSave` and update saved state if needed.
 
-Nếu phân tích version 2 kết thúc sau version 3, kết quả version 2 phải bị bỏ qua. Nếu người dùng đóng tài liệu trước khi phân tích version 3 hoàn tất, server không nên publish diagnostics cho document state đã đóng.
+If version 2 analysis completes after version 3, version 2's results must be discarded. If the user closes the document before version 3 analysis completes, the server must not publish diagnostics for the closed document state.
 
-## 23. Kiểm thử document synchronization
+## 23. Testing document synchronization
 
-Kiểm thử cần xác nhận cả văn bản cuối cùng lẫn trạng thái phiên bản và kết quả ngôn ngữ.
+Testing must verify both the final text and version state/language results.
 
-### 23.1. Kiểm thử lifecycle
+### 23.1. Lifecycle tests
 
-- didOpen tạo document state đúng URI và text.
-- didChange cập nhật nội dung và version.
-- didSave được xử lý dù không có text kèm theo.
-- didClose giải phóng trạng thái mở.
-- Mở lại tài liệu tạo snapshot từ nội dung client gửi.
+- `didOpen` creates document state with the right URI and text.
+- `didChange` updates content and version.
+- `didSave` is handled even without attached text.
+- `didClose` releases open state.
+- Reopening a document creates a snapshot from client-sent content.
 
-### 23.2. Kiểm thử full và incremental sync
+### 23.2. Full and incremental sync tests
 
-- Full change thay thế toàn bộ nội dung.
-- Incremental change thay đúng range.
-- Nhiều change trong một thông báo được áp dụng theo thứ tự.
-- Insert, delete và replace hoạt động đúng.
-- Range rỗng chèn văn bản đúng vị trí.
-- Thay đổi nhiều dòng cập nhật line index.
+- Full change replaces the entire content.
+- Incremental change replaces the exact range.
+- Multiple changes in one notification are applied sequentially.
+- Insert, delete, and replace work properly.
+- Empty ranges insert text at the exact position.
+- Multi-line changes update the line index.
 
-### 23.3. Kiểm thử Unicode và newline
+### 23.3. Unicode and newline tests
 
 - ASCII.
-- Ký tự ngoài BMP.
+- Characters outside the BMP.
 - Combining marks.
-- Tab.
-- LF và CRLF.
-- Vị trí ở cuối dòng và EOF.
-- Chuyển đổi UTF-8/UTF-16/UTF-32 theo encoding đã thương lượng.
+- Tabs.
+- LF and CRLF.
+- Positions at end of line and EOF.
+- UTF-8/UTF-16/UTF-32 conversions according to negotiated encoding.
 
-### 23.4. Kiểm thử version và concurrency
+### 23.4. Version and concurrency tests
 
-- Version tăng liên tiếp.
-- Thông báo stale.
-- Parse version cũ hoàn tất muộn.
-- didClose trong khi parse đang chạy.
-- Hai tài liệu thay đổi đồng thời.
-- Request hover/completion cùng lúc với didChange.
-- Server restart và client mở lại tài liệu.
+- Consecutively increasing versions.
+- Stale notifications.
+- Stale-version parses finishing late.
+- `didClose` while parsing is running.
+- Two documents changing concurrently.
+- Hover/completion requests concurrent with `didChange`.
+- Server restart and client reopening documents.
 
-### 23.5. Kiểm thử đồng bộ file system
+### 23.5. Filesystem synchronization tests
 
-- File watcher báo file không mở thay đổi.
-- File watcher báo file đang mở thay đổi bên ngoài.
-- Buffer chưa lưu không bị ghi đè.
-- Workspace folder được thêm hoặc bỏ.
-- URI có percent encoding hoặc scheme không phải file.
+- File watcher reports an unopened file changed.
+- File watcher reports an open file changed externally.
+- Unsaved buffers are not overwritten.
+- Workspace folders added or removed.
+- URIs with percent encoding or non-`file` schemes.
 
-## 24. Quy trình triển khai document synchronization
+## 24. Workflow for implementing document synchronization
 
-Có thể triển khai theo trình tự:
+You can implement this in sequence:
 
-1. **Thương lượng capability:** đọc client capabilities và công bố chế độ đồng bộ server hỗ trợ.
-2. **Tạo DocumentStore:** lưu URI, language ID, version, text và line index.
-3. **Xử lý didOpen:** tạo snapshot từ toàn bộ nội dung client gửi.
-4. **Xử lý didChange:** áp dụng full hoặc incremental change đúng thứ tự.
-5. **Chuyển đổi position:** dùng position encoding đã thương lượng.
-6. **Cập nhật snapshot nguyên tử:** không để request đọc trạng thái nửa cũ nửa mới.
-7. **Lên lịch phân tích:** gắn AST, semantic model và diagnostics với version.
-8. **Bỏ kết quả stale:** kiểm tra version trước khi publish hoặc cập nhật index.
-9. **Xử lý save/close:** cập nhật trạng thái lưu và giải phóng buffer khi đóng.
-10. **Phối hợp file watcher:** tách disk changes khỏi buffer changes.
-11. **Khôi phục trạng thái:** nhận lại full text sau restart hoặc khi mất đồng bộ.
-12. **Kiểm thử concurrency và Unicode:** xác nhận vị trí và thứ tự edit chính xác.
+1. **Negotiate capabilities:** read client capabilities and advertise supported sync modes.
+2. **Create DocumentStore:** store URI, language ID, version, text, and line index.
+3. **Handle didOpen:** create a snapshot from full client-sent content.
+4. **Handle didChange:** apply full or incremental changes in exact order.
+5. **Convert positions:** use the negotiated position encoding.
+6. **Update snapshots atomically:** prevent requests from reading half-old, half-new state.
+7. **Schedule analysis:** tie AST, semantic model, and diagnostics to the version.
+8. **Discard stale results:** verify version before publishing or updating indexes.
+9. **Handle save/close:** update saved state and release buffers upon close.
+10. **Coordinate file watchers:** separate disk changes from buffer changes.
+11. **Recover state:** accept full text again after restarts or desynchronization.
+12. **Test concurrency and Unicode:** confirm exact positions and edit ordering.
 
-## 25. Nguyên tắc thiết kế
+## 25. Design principles
 
-- **Buffer editor là nguồn nội dung đang mở:** không thay nó bằng dữ liệu cũ trên đĩa.
-- **Tuân thủ capability đã thương lượng:** chỉ dùng chế độ full/incremental mà hai bên hỗ trợ.
-- **Áp dụng edit theo đúng thứ tự:** các range tiếp theo được hiểu trên trạng thái sau edit trước.
-- **Version gắn với snapshot:** không dùng kết quả phân tích cũ cho tài liệu mới.
-- **Dùng đúng position encoding:** UTF-8, UTF-16 hoặc UTF-32 phải được chuyển đổi nhất quán.
-- **Range nửa mở và line index rõ ràng:** tránh lệch vị trí ở cuối dòng, newline và Unicode.
-- **Snapshot nhất quán cho request:** không trộn AST, text và symbol table của các revision khác nhau.
-- **Hủy hoặc bỏ tác vụ cũ:** ngăn diagnostics và cache stale.
-- **Tách buffer khỏi disk state:** file watcher không được ghi đè thay đổi chưa lưu.
-- **Quản lý URI đúng chuẩn:** hỗ trợ file và tài liệu ảo mà không tạo document state trùng.
-- **Khôi phục bằng snapshot đầy đủ:** khi mất một incremental edit, không đoán nội dung.
-- **Kiểm thử lifecycle, concurrency và trường hợp biên:** đồng bộ đúng là điều kiện nền cho mọi language feature.
+- **The editor buffer is the source of truth for open content:** never replace it with stale disk data.
+- **Honor negotiated capabilities:** only use full/incremental modes supported by both sides.
+- **Apply edits in exact order:** subsequent ranges are evaluated on the state after previous edits.
+- **Tie versions to snapshots:** never use stale analysis results for a newer document.
+- **Use the right position encoding:** UTF-8, UTF-16, or UTF-32 must be converted consistently.
+- **Clear half-open ranges and line indexes:** avoid drift at line endings, newlines, and Unicode.
+- **Consistent snapshots per request:** never mix AST, text, and symbol tables from different revisions.
+- **Cancel or discard stale tasks:** prevent stale diagnostics and caches.
+- **Separate buffers from disk state:** file watchers must not overwrite unsaved changes.
+- **Standardize URI handling:** support files and virtual documents without creating duplicate states.
+- **Recover with full snapshots:** when an incremental edit is lost, never guess content.
+- **Test lifecycle, concurrency, and edge cases:** accurate sync is the foundation for every language feature.
 
-Đồng bộ tài liệu giữ cho language server phân tích đúng nội dung mà người dùng đang chỉnh sửa. Khi lifecycle open/change/save/close được quản lý rõ, edit toàn phần hoặc gia tăng được áp dụng theo đúng thứ tự, version và position encoding được tôn trọng, cùng với snapshot bất biến và kiểm tra kết quả bất đồng bộ, server có thể cung cấp diagnostics và tính năng ngôn ngữ nhất quán ngay cả khi tài liệu thay đổi liên tục, chưa lưu hoặc có nhiều module phụ thuộc.
-
+Document synchronization ensures the language server analyzes the exact content the user is editing. When the open/change/save/close lifecycle is managed cleanly, full or incremental edits are applied in order, versions and position encodings are respected, and immutable snapshots and async result checks are in place, the server can deliver consistent diagnostics and language features even when documents change continuously, remain unsaved, or span dependent modules.

@@ -1,74 +1,74 @@
-# Phân biệt lựa chọn phong cách với vấn đề đúng đắn
+# Distinguishing Style Choices From Correctness Issues
 
-> **Chương:** Quy ước và nhất quán  
-> **Học phần:** CODE_QUALITY_FUNDAMENTALS — Hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không.
+> **Chapter:** Conventions and Consistency  
+> **Module:** CODE_QUALITY_FUNDAMENTALS — Understanding the properties that determine whether source code is reliable, understandable, and changeable.
 
-Trong một buổi review Java, có người đề nghị đổi dấu ngoặc nhọn, người khác muốn đổi tên biến, và một người phát hiện điều kiện miễn phí giao hàng dùng `>` thay vì `>=`. Cả ba đều là nhận xét về mã, nhưng **không cùng loại vấn đề**. Hai nhận xét đầu chủ yếu liên quan đến khả năng đọc và quy ước; nhận xét cuối có thể khiến khách hàng bị tính sai phí ngay tại ngưỡng nghiệp vụ.
+During a Java review, one person suggests changing curly brace placement, another wants to rename a variable, and a third spots that the free-shipping condition uses `>` instead of `>=`. All three are comments about code, yet they are **not the same kind of problem**. The first two mainly relate to readability and conventions; the last one can cause customers to be charged the wrong fee right at the business threshold.
 
-Phân biệt được **lựa chọn phong cách** (*style*) và **vấn đề đúng đắn** (*correctness*) giúp nhóm đánh giá mức độ ưu tiên hợp lý. Nhóm vẫn cần nhất quán trong cách viết, nhưng không nên tranh luận về dấu cách với mức khẩn cấp như lỗi phân quyền, lỗi tính tiền hoặc làm mất dữ liệu. Ngược lại, cũng không được gọi một thay đổi là “chỉ chỉnh code style” khi nó làm đổi giá trị trả về, ngoại lệ, tác dụng phụ hoặc hợp đồng của API.
+Being able to distinguish **style choices** (*style*) from **correctness issues** (*correctness*) helps a team prioritize appropriately. A team still needs consistency in how code is written, but it should not debate whitespace with the same urgency as authorization flaws, pricing bugs, or data loss. Conversely, a change must never be dismissed as "just code style" when it alters return values, exceptions, side effects, or an API contract.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Nhận diện vấn đề về định dạng, đặt tên, quy ước, cấu trúc, tính đúng đắn và bảo mật.
-- Dùng **hợp đồng hành vi quan sát được** để đánh giá một thay đổi có thật sự chỉ thuộc phong cách không.
-- Phân biệt refactor giữ hành vi với sửa lỗi nghiệp vụ, dù cả hai cùng làm mã dễ hiểu hơn.
-- Đưa ra nhận xét review rõ mức độ ảnh hưởng và ưu tiên kiểm tra đúng phần có rủi ro.
-- Thiết lập quy ước và công cụ tự động để giảm tranh luận không cần thiết, không nhầm kết quả kiểm tra style với bằng chứng chương trình đúng.
+- Identify issues related to formatting, naming, conventions, structure, correctness, and security.
+- Use the **observable behavioral contract** to evaluate whether a change is genuinely style-only.
+- Distinguish a behavior-preserving refactor from a business bug fix, even when both make code easier to understand.
+- Write review comments that state impact clearly and prioritize testing the parts with real risk.
+- Establish conventions and automated tools to reduce unnecessary debate without confusing passing style checks with proof that a program is correct.
 
-## 1. Vì sao cần tách phong cách khỏi tính đúng đắn?
+## 1. Why Separate Style From Correctness?
 
-Xét hai câu nhận xét:
+Consider two review comments:
 
-> “Nên xuống dòng trước toán tử để phù hợp quy ước nhóm.”
+> "We should wrap before the operator to match the team's convention."
 
-> “Điều kiện này khiến đơn đúng 500.000 VND không được miễn phí dù đặc tả nói **từ 500.000 VND trở lên**.”
+> "This condition denies free shipping to an order of exactly 500,000 VND even though the specification says **500,000 VND or more**."
 
-Nhận xét đầu có thể giúp codebase nhất quán, dễ quét bằng mắt và ít tạo xung đột định dạng. Nhưng nếu chỉ đổi cách xuống dòng mà không thay câu lệnh Java, hành vi chương trình về cơ bản không thay đổi.
+The first comment can help keep the codebase consistent, easy to scan visually, and less prone to formatting conflicts. However, changing line breaks without altering Java statements fundamentally leaves program behavior unchanged.
 
-Nhận xét thứ hai nói về **sai khác giữa cài đặt và yêu cầu**. Nó cần được xử lý bằng cách hiểu hợp đồng, kiểm thử giá trị biên và sửa quy tắc, không chỉ đổi định dạng.
+The second comment addresses a **mismatch between implementation and requirements**. It must be handled by understanding the contract, testing boundary values, and fixing the rule—not merely reformatting.
 
-Nếu nhóm không phân biệt hai loại:
+If a team fails to distinguish the two types:
 
-- Review có thể mất nhiều thời gian tranh luận lựa chọn cá nhân trong khi lỗi quan trọng chưa được phát hiện.
-- Một thay đổi có rủi ro bị gắn nhãn “cleanup” và được bỏ qua kiểm thử phù hợp.
-- Người mới khó biết điều gì **bắt buộc** để chương trình đúng và điều gì là **quy ước chung** để cộng tác.
-- Công cụ kiểm tra định dạng có thể tạo cảm giác sai rằng một pull request “đã đạt chất lượng” dù chưa có bằng chứng về hành vi.
+- Reviews can spend excessive time debating personal preferences while critical bugs go unnoticed.
+- A risky change gets labeled "cleanup" and skips proper testing.
+- Newcomers struggle to tell what is **mandatory** for the program to be right from what is a **shared convention** for collaboration.
+- Formatting checks can create a false impression that a pull request is "high quality" despite lacking behavioral evidence.
 
-Mục tiêu không phải hạ thấp style. **Quy ước nhất quán giúp giảm chi phí đọc và sửa mã**, đặc biệt khi nhiều người cùng bảo trì. Nhưng mỗi vấn đề cần được giải quyết bằng loại bằng chứng và mức ưu tiên tương ứng.
+The goal is not to downplay style. **Consistent conventions reduce the cost of reading and editing code**, especially when multiple people maintain it. But each kind of problem needs its corresponding evidence and priority.
 
-## 2. Các tầng vấn đề trong một đoạn mã
+## 2. Layers of Issues in a Code Snippet
 
-Một thay đổi có thể liên quan đến nhiều thuộc tính chất lượng. Bảng sau là khung thảo luận, không phải cách phân loại cứng áp dụng cho mọi dự án.
+A single change can involve multiple quality properties. The table below is a discussion framework, not a rigid classification for every project.
 
-| Loại vấn đề | Câu hỏi chính | Ví dụ Java | Cách đánh giá |
+| Issue category | Core question | Java example | How to evaluate |
 | --- | --- | --- | --- |
-| **Định dạng** (*formatting*) | Có trình bày nhất quán, dễ đọc không? | Khoảng trắng, xuống dòng, dấu ngoặc nhọn | So với quy ước đã thống nhất; dùng formatter |
-| **Đặt tên và diễn đạt** | Người đọc có hiểu ý định không? | `x` thay vì `subtotalAfterDiscountVnd` | So với nghĩa dữ liệu và ngữ cảnh người dùng |
-| **Cấu trúc và khả năng bảo trì** | Có khó thay đổi hoặc nhiều phụ thuộc không cần thiết không? | Lồng `if` sâu, lặp cùng quy tắc ở nhiều nơi | Đánh giá luồng, trách nhiệm, khả năng kiểm thử |
-| **Tính đúng đắn** | Hành vi có đáp ứng hợp đồng không? | `>` thay cho `>=` tại ngưỡng | Đặc tả, ca biên, kiểm thử và review hành vi |
-| **Bảo mật** | Có cho phép hành vi không được phép hoặc làm lộ dữ liệu không? | Bỏ kiểm tra quyền sở hữu đơn hàng | Phân tích đe dọa, kiểm thử phân quyền và kiểm soát ranh giới |
-| **Độ tin cậy** | Hệ thống có phản ánh và xử lý thất bại đúng không? | Nuốt lỗi truy vấn rồi trả danh sách rỗng | Kiểm thử lỗi, trạng thái sau lỗi và khả năng phục hồi |
-| **Hiệu năng/tài nguyên** | Có đáp ứng giới hạn vận hành đã công bố không? | Lặp truy vấn nặng cho mỗi phần tử | Đo đạc với tải và cấu hình phù hợp |
+| **Formatting** | Is it presented consistently and readably? | Whitespace, line breaks, curly braces | Against agreed conventions; use a formatter |
+| **Naming and expression** | Can readers understand the intent? | `x` instead of `subtotalAfterDiscountVnd` | Against data meaning and consumer context |
+| **Structure and maintainability** | Is it hard to change or unnecessarily coupled? | Deeply nested `if`, same rule duplicated across places | Assess control flow, responsibilities, testability |
+| **Correctness** | Does behavior satisfy the contract? | `>` instead of `>=` at a threshold | Specification, boundary cases, tests, behavioral review |
+| **Security** | Does it allow unauthorized actions or leak data? | Missing order ownership check | Threat analysis, authorization tests, boundary controls |
+| **Reliability** | Does the system report and handle failures properly? | Swallowing query errors and returning an empty list | Error testing, post-error state, recoverability |
+| **Performance/resources** | Does it meet published operational limits? | Heavy query repeated inside a loop per item | Measure under representative load and configuration |
 
-Một vấn đề **có thể thuộc nhiều hàng**. Ví dụ, tên `total` không nói rõ đơn vị tiền là vấn đề khả năng đọc; nếu vì thế người gọi truyền USD thay cho VND, hậu quả đã thành vấn đề đúng đắn. Một thay đổi bỏ `null` check có thể đồng thời ảnh hưởng ngoại lệ, độ tin cậy và bảo mật tùy ngữ cảnh.
+A single issue **can span multiple rows**. For example, a name `total` that omits currency unit is a readability problem; if a caller passes USD instead of VND as a result, the consequence becomes a correctness issue. Removing a `null` check can simultaneously affect exceptions, reliability, and security depending on context.
 
-**Quy tắc ưu tiên:** không kết luận một đề xuất chỉ thuộc style từ hình thức của đoạn diff; hãy xem liệu điều mà người dùng hoặc bên gọi có thể quan sát có thay đổi hay không.
+**Prioritization rule:** do not conclude a suggestion is purely style from how the diff looks; inspect whether what users or callers can observe changes.
 
-## 3. Hợp đồng hành vi là ranh giới để phân biệt
+## 3. The Behavioral Contract Is the Boundary
 
-Trong bài này, *hợp đồng hành vi quan sát được* bao gồm những điều bên sử dụng có quyền dựa vào:
+In this lesson, the *observable behavioral contract* covers everything consumers are entitled to rely on:
 
-1. **Đầu vào và tiền điều kiện:** giá trị nào hợp lệ, kiểu dữ liệu có nghĩa gì, đơn vị ra sao.
-2. **Giá trị trả về:** kết quả nào được bảo đảm và trong những trường hợp nào.
-3. **Ngoại lệ và thất bại:** lúc nào ném lỗi, loại lỗi nào có ý nghĩa với người gọi.
-4. **Tác dụng phụ:** ghi dữ liệu, phát sự kiện, gửi email, gọi dịch vụ hoặc thay đổi trạng thái nào.
-5. **Thứ tự và số lần tác động:** lệnh nào xảy ra trước, thao tác có lặp lại an toàn không.
-6. **Tính chất dữ liệu trả về:** thứ tự phần tử, khả năng chỉnh sửa, tính nhất quán nếu thuộc hợp đồng.
-7. **Các cam kết khác nếu có:** thời hạn phản hồi, điều kiện đồng thời, tính nguyên tử, quyền truy cập, tính tương thích API.
+1. **Inputs and preconditions:** which values are valid, what data types mean, and what units apply.
+2. **Return values:** what results are guaranteed and under which conditions.
+3. **Exceptions and failures:** when errors are thrown and which error types are meaningful to callers.
+4. **Side effects:** data writes, emitted events, emails sent, service calls, or state mutations.
+5. **Ordering and invocation count:** which action happens first, and whether repeating an operation is safe.
+6. **Properties of returned data:** element order, mutability, consistency if part of the contract.
+7. **Other commitments if applicable:** response time limits, concurrency semantics, atomicity, access control, API compatibility.
 
-Một sửa đổi được xem là **chỉ thay phong cách** khi những cam kết cần giữ không đổi trong phạm vi đã xác định. Điều này cần kiểm chứng khi thay đổi đủ phức tạp, không thể suy ra chỉ bằng nhãn “refactor”.
+An edit is considered **style-only** when the commitments that must be preserved remain unchanged within the defined scope. This requires verification when changes are non-trivial—it cannot be assumed merely from a "refactor" label.
 
-### Ví dụ cùng kết quả nhưng khác hợp đồng
+### Example: Same Elements, Different Contract
 
 ```java
 List<String> findSupportedRegions() {
@@ -76,7 +76,7 @@ List<String> findSupportedRegions() {
 }
 ```
 
-và:
+and:
 
 ```java
 List<String> findSupportedRegions() {
@@ -84,20 +84,20 @@ List<String> findSupportedRegions() {
 }
 ```
 
-Hai phương thức có thể trả **các phần tử giống nhau**, nhưng đoạn đầu trả danh sách có thể sửa qua tham chiếu được trả; đoạn sau trả danh sách không hỗ trợ thay đổi cấu trúc. `List.copyOf` còn không chấp nhận phần tử `null`, trong khi `new ArrayList<>(regions)` có thể chứa `null`. Vì vậy, thay một dòng cho “gọn” **không mặc nhiên chỉ là style**.
+Both methods may return **the same elements**, yet the first returns a list modifiable through the returned reference, while the second returns a list that does not support structural mutation. `List.copyOf` also rejects `null` elements, whereas `new ArrayList<>(regions)` can contain `null`. Therefore, changing one line to look "cleaner" **is not automatically style-only**.
 
-Nếu hợp đồng đã quy định danh sách kết quả là bất biến và không chứa `null`, thay đổi có thể phù hợp; vẫn cần xác minh điều kiện và nơi gọi thực tế.
+If the contract already specifies that the returned list is immutable and contains no `null`, the change may be appropriate; conditions and actual callers still need verification.
 
-## 4. Ví dụ Java: refactor phong cách khác với sửa lỗi
+## 4. Java Example: Style Refactor Differs From Bug Fix
 
-Giả sử quy tắc minh họa cho giao hàng tiêu chuẩn:
+Suppose an illustrative rule for standard shipping:
 
-- Tổng tiền hàng **sau giảm giá**, tính bằng VND, phải không âm.
-- Phí tiêu chuẩn là **30.000 VND**.
-- Được miễn phí giao hàng khi tổng tiền **từ 500.000 VND trở lên**, bao gồm đúng 500.000.
-- Phương thức không ghi dữ liệu hoặc gọi hệ thống bên ngoài.
+- Order subtotal **after discount**, in VND, must be non-negative.
+- Standard fee is **30,000 VND**.
+- Free shipping applies when subtotal is **500,000 VND or more**, including exactly 500,000.
+- The method writes no data and calls no external systems.
 
-### 4.1. Phiên bản ban đầu: khó đọc và có lỗi điều kiện biên
+### 4.1. Initial Version: Hard to Read and Has a Boundary Bug
 
 ```java
 public final class StandardShipping {
@@ -117,14 +117,14 @@ public final class StandardShipping {
 }
 ```
 
-Ở đây tồn tại **hai loại nhận xét**:
+Two distinct types of feedback apply here:
 
-- **Khả năng đọc/phong cách:** tham số `x` khó diễn đạt nghĩa; các hằng số nghiệp vụ chưa có tên; có thể bỏ `else` sau nhánh `return`.
-- **Tính đúng đắn:** điều kiện `x > 500000L` không miễn phí tại **đúng ngưỡng 500.000 VND**. Đặc tả yêu cầu `>=`.
+- **Readability/style:** parameter `x` poorly conveys meaning; business constants lack names; `else` after `return` can be dropped.
+- **Correctness:** the condition `x > 500000L` fails to grant free shipping at **exactly 500,000 VND**. The specification requires `>=`.
 
-Nếu chỉ trộn mọi chỉnh sửa vào một thao tác “dọn code”, reviewer khó phân biệt đâu là làm rõ cách diễn đạt và đâu là thay đổi quy tắc.
+If all edits are blended into a single "code cleanup" change, reviewers struggle to tell clarifying expression apart from changing the business rule.
 
-### 4.2. Bước A — làm rõ cách viết nhưng **giữ nguyên hành vi**, kể cả lỗi cũ
+### 4.2. Step A — Clarify Writing While **Preserving Behavior**, Including the Old Bug
 
 ```java
 public final class StandardShipping {
@@ -146,15 +146,15 @@ public final class StandardShipping {
 }
 ```
 
-Sau bước này, tên tham số và hằng số đã rõ hơn, điều kiện trả về cũng ngắn gọn hơn. Nhưng **dấu `>` vẫn còn nguyên**. Với mọi giá trị `long` hợp lệ mà phương thức cho phép, nhánh trả về vẫn có cùng ý nghĩa như phiên bản trước.
+After this step, parameter and constant names are clearer and the return condition is shorter. Yet **the `>` operator remains intact**. For every valid `long` value the method accepts, the returned branch has the exact same behavior as the previous version.
 
-Đây là một **refactor nhằm cải thiện khả năng đọc, không phải bản sửa lỗi**. Nó vẫn trả **30.000 VND** tại 500.000 VND — một hành vi sai theo đặc tả của ví dụ.
+This is a **readability refactor, not a bug fix**. It still returns **30,000 VND** at 500,000 VND—incorrect behavior according to the example's specification.
 
-Lưu ý: đổi tên tham số của một phương thức `public` không làm đổi chữ ký gọi thông thường trong Java, nhưng tên tham số có thể được phản ánh trong tài liệu, metadata hoặc một số cơ chế binding dựa trên tên. Khi API dùng những cơ chế đó, vẫn phải kiểm tra tác động tương thích.
+Note: renaming a parameter on a `public` method does not alter normal call signatures in Java, though parameter names can appear in documentation, metadata, or certain name-based binding mechanisms. When an API uses those mechanisms, compatibility impact must still be checked.
 
-### 4.3. Bước B — sửa **quy tắc nghiệp vụ** và ghi nhận là thay đổi hành vi
+### 4.3. Step B — Fix the **Business Rule** and Record It as a Behavioral Change
 
-Sửa đúng một toán tử trong phiên bản dễ đọc:
+Change a single operator in the readable version:
 
 ```java
 return subtotalAfterDiscountVnd >= FREE_SHIPPING_THRESHOLD_VND
@@ -162,20 +162,20 @@ return subtotalAfterDiscountVnd >= FREE_SHIPPING_THRESHOLD_VND
         : STANDARD_FEE_VND;
 ```
 
-Sự khác biệt chỉ một ký tự, nhưng làm thay đổi kết quả tại **500.000 VND**:
+The difference is one character, yet it changes the outcome at **500,000 VND**:
 
-| Tổng tiền sau giảm giá | Bước A: dùng `>` | Bước B: dùng `>=` | Theo đặc tả |
+| Subtotal after discount | Step A: using `>` | Step B: using `>=` | Per specification |
 | --- | ---: | ---: | ---: |
-| 499.999 VND | 30.000 | 30.000 | 30.000 |
-| **500.000 VND** | **30.000** | **0** | **0** |
-| 500.001 VND | 0 | 0 | 0 |
-| -1 VND | Ngoại lệ | Ngoại lệ | Ngoại lệ |
+| 499,999 VND | 30,000 | 30,000 | 30,000 |
+| **500,000 VND** | **30,000** | **0** | **0** |
+| 500,001 VND | 0 | 0 | 0 |
+| -1 VND | Exception | Exception | Exception |
 
-Vì vậy, một thay đổi làm mã **ngắn hơn** vẫn có thể là bug fix, còn một thay đổi làm mã **dài hơn** vẫn có thể chỉ nhằm đọc dễ hơn. Không thể phân loại bằng số dòng hoặc mức độ “đẹp” của diff.
+Thus, a change that makes code **shorter** can still be a bug fix, while a change that makes code **longer** can still be solely for readability. Changes cannot be classified by line count or how "tidy" a diff looks.
 
-### 4.4. Kiểm thử phân biệt hai bước
+### 4.4. Tests Distinguish the Two Steps
 
-Với JUnit 5, bộ kiểm thử cho hành vi nghiệp vụ mong muốn có thể là:
+With JUnit 5, tests for the intended business behavior can look like:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -208,39 +208,39 @@ class StandardShippingTest {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- Với **bước A**, test tại đúng ngưỡng sẽ **thất bại** — điều này phát hiện **lỗi đã có từ trước**, không chứng minh refactor đổi hành vi.
-- Với **bước B**, test tại ngưỡng sẽ đạt, phù hợp đặc tả.
-- Các test còn lại giúp bảo vệ những trường hợp liền kề và chính sách đầu vào.
+- With **Step A**, the test at the exact threshold will **fail**—exposing a **pre-existing bug**, not proving the refactor changed behavior.
+- With **Step B**, the threshold test passes, matching the specification.
+- The remaining tests protect adjacent values and the input validation policy.
 
-Muốn đánh giá một refactor có giữ nguyên hành vi cũ hay không, cần so sánh trước/sau trên phạm vi liên quan. Muốn đánh giá hành vi có **đúng** hay không, phải so với **đặc tả độc lập**. Hai câu hỏi liên quan nhưng khác nhau.
+To assess whether a refactor preserved prior behavior, compare before and after within the relevant scope. To assess whether behavior is **correct**, compare against an **independent specification**. The two questions are related but distinct.
 
-**Ghi chú thực hành:** các đoạn mã và kết quả test ở đây được phân tích theo logic của ví dụ, không phải kết quả chạy JUnit hoặc build trong dự án.
+**Practice note:** the code snippets and test outcomes here are analyzed from the example's logic, not from actual JUnit or build executions in a project.
 
-## 5. Những chỉnh sửa trông giống style nhưng có thể đổi hành vi
+## 5. Edits That Look Like Style Yet Can Alter Behavior
 
-### 5.1. Đổi thứ tự điều kiện và cơ chế *short-circuit*
+### 5.1. Reordering Conditions and *Short-Circuiting*
 
 ```java
-// Có bảo vệ null:
+// Null-guarded:
 if (customer != null && customer.isActive()) {
     showDiscount();
 }
 ```
 
-So với:
+Compared to:
 
 ```java
-// Có thể ném NullPointerException:
+// Can throw NullPointerException:
 if (customer.isActive() && customer != null) {
     showDiscount();
 }
 ```
 
-Với toán tử `&&`, Java đánh giá từ trái qua phải và dừng sớm khi vế trái là `false`. Hoán đổi hai vế chỉ để “đọc tự nhiên hơn” đã làm thay đổi khả năng phát sinh ngoại lệ khi `customer == null`.
+With the `&&` operator, Java evaluates left-to-right and stops early when the left operand is `false`. Swapping the two sides just so it "reads more naturally" changes whether an exception is thrown when `customer == null`.
 
-Một ví dụ về tác dụng phụ:
+An example involving side effects:
 
 ```java
 if (isEligible(order) && reserveInventory(order)) {
@@ -248,36 +248,36 @@ if (isEligible(order) && reserveInventory(order)) {
 }
 ```
 
-Nếu đổi thành `reserveInventory(order) && isEligible(order)`, hệ thống có thể **giữ hàng trước khi kiểm tra đủ điều kiện**. Dù hai biểu thức có thể tương đương về bảng chân trị khi các hàm thuần và ổn định, chương trình thực tế còn phụ thuộc **thứ tự gọi và trạng thái**.
+Reordering to `reserveInventory(order) && isEligible(order)` could cause the system to **reserve inventory before verifying eligibility**. Even if two expressions have identical truth tables for pure, deterministic functions, real programs also depend on **call order and state**.
 
-### 5.2. Đổi cách xử lý `Boolean` và `null`
+### 5.2. Changing How `Boolean` and `null` Are Handled
 
 ```java
 Boolean enabled = null;
 
 boolean safeDefaultFalse = Boolean.TRUE.equals(enabled); // false
-boolean directUnboxing = enabled; // Ném NullPointerException.
+boolean directUnboxing = enabled; // Throws NullPointerException.
 ```
 
-Không nên gọi việc thay `Boolean.TRUE.equals(enabled)` bằng `enabled` là “rút gọn biểu thức” thuần style nếu `null` có thể xuất hiện. Hai cách có hợp đồng khác nhau. Phải quyết định rõ trường hợp `null` được phép và nên xử lý thế nào.
+Replacing `Boolean.TRUE.equals(enabled)` with `enabled` must not be called a purely style "expression simplification" if `null` can occur. The two approaches have different contracts. You must explicitly decide whether `null` is allowed and how it should be handled.
 
-### 5.3. Đổi phép tính tiền hoặc kiểu số
+### 5.3. Changing Monetary Arithmetic or Numeric Types
 
 ```java
 long totalVnd = subtotalVnd + feeVnd;
 ```
 
-So với:
+Compared to:
 
 ```java
 long totalVnd = Math.addExact(subtotalVnd, feeVnd);
 ```
 
-`Math.addExact` ném `ArithmeticException` khi cộng tràn số; phép `+` với `long` có thể tạo kết quả tràn theo quy tắc số nguyên Java. Việc thay đổi này cải thiện khả năng phát hiện lỗi tràn nếu hợp đồng yêu cầu, nhưng **không chỉ là phong cách**.
+`Math.addExact` throws `ArithmeticException` on overflow; `+` on `long` wraps around according to Java integer rules. This change improves overflow detection if required by the contract, yet it is **not just style**.
 
-Tương tự, với tiền tệ cần độ chính xác thập phân, đổi `BigDecimal` sang `double` để ít code hơn có thể đổi ngữ nghĩa làm tròn và biểu diễn. Việc chọn kiểu số là quyết định **mô hình dữ liệu và tính đúng đắn**, không nên được áp đặt chỉ vì sở thích cú pháp.
+Similarly, for currency requiring decimal precision, switching `BigDecimal` to `double` for shorter code can alter rounding and representation semantics. Choosing numeric types is a **data-modeling and correctness** decision and should not be driven by syntax preference.
 
-### 5.4. Đổi cách so sánh đối tượng
+### 5.4. Changing How Objects Are Compared
 
 ```java
 if (status == "PAID") {
@@ -285,7 +285,7 @@ if (status == "PAID") {
 }
 ```
 
-và:
+and:
 
 ```java
 if ("PAID".equals(status)) {
@@ -293,27 +293,27 @@ if ("PAID".equals(status)) {
 }
 ```
 
-Với `String`, `==` kiểm tra danh tính tham chiếu, còn `equals` kiểm tra nội dung theo hợp đồng của `String`. Sửa `==` thành `equals` thường là **sửa lỗi đúng đắn** khi yêu cầu là so sánh chuỗi ký tự. Dù chỉ đổi một toán tử, ý nghĩa đã khác.
+For `String`, `==` compares reference identity, whereas `equals` checks content under the `String` contract. Changing `==` to `equals` is usually a **correctness fix** when character-string comparison is required. Even though only one operator changed, the meaning changed.
 
-Với `enum`, ngược lại, `==` là cách so sánh danh tính hằng enum thích hợp. Không nên áp một quy tắc “luôn dùng equals” cho mọi kiểu đối tượng.
+For `enum`, conversely, `==` is the appropriate way to compare enum constant identity. Do not apply an unthinking "always use equals" rule to every object type.
 
-### 5.5. Đổi collection, thứ tự và khả năng thay đổi
+### 5.5. Changing Collections, Ordering, and Mutability
 
 ```java
 Map<String, Integer> counts = new LinkedHashMap<>();
 ```
 
-và:
+and:
 
 ```java
 Map<String, Integer> counts = new HashMap<>();
 ```
 
-`LinkedHashMap` duy trì thứ tự duyệt xác định theo quy tắc của lớp (mặc định theo thứ tự chèn); `HashMap` không cam kết cùng thứ tự duyệt. Nếu API hoặc file xuất báo cáo yêu cầu thứ tự, đổi một tên lớp **không còn là style**.
+`LinkedHashMap` maintains a deterministic iteration order per the class rules (insertion order by default); `HashMap` makes no guarantee of iteration order. If an API or exported report depends on ordering, changing a single class name **is no longer style**.
 
-Tương tự, thay `new ArrayList<>(items)` bằng `List.copyOf(items)` có thể đổi khả năng sửa danh sách và cách xử lý phần tử `null`. Khi đánh giá, hãy xem **người gọi được quyền quan sát và làm gì với dữ liệu trả về**.
+Likewise, replacing `new ArrayList<>(items)` with `List.copyOf(items)` can change list mutability and `null`-element handling. When evaluating, examine **what callers are allowed to observe and do with the returned data**.
 
-### 5.6. Đổi câu lệnh bắt ngoại lệ
+### 5.6. Changing Exception Catch Blocks
 
 ```java
 try {
@@ -323,7 +323,7 @@ try {
 }
 ```
 
-Nếu “đơn giản hóa” thành:
+If "simplified" to:
 
 ```java
 try {
@@ -333,47 +333,47 @@ try {
 }
 ```
 
-thì lỗi truy vấn đã biến thành **danh sách rỗng hợp lệ**. Đây là một thay đổi trong hợp đồng thất bại, có thể khiến người dùng tưởng không có đơn. Nó không phải chuyện chọn kiểu viết `catch`.
+then a query failure has been turned into a **valid empty list**. That alters the failure contract, potentially misleading users into thinking no orders exist. It is not a matter of `catch`-block style.
 
-Trong hai ví dụ, `DataAccessException`, `OrderLookupUnavailableException` và `repository` là các thành phần minh họa của ứng dụng, không phải một ví dụ Java độc lập có thể biên dịch nguyên tệp.
+In both snippets, `DataAccessException`, `OrderLookupUnavailableException`, and `repository` are illustrative application components rather than a standalone compilable Java file.
 
-## 6. Đặt tên: thường là khả năng đọc, đôi khi ảnh hưởng hợp đồng
+## 6. Naming: Usually Readability, Sometimes Affects Contracts
 
-Đổi `x` thành `subtotalAfterDiscountVnd` thường giúp làm rõ nghĩa mà không đổi phép tính. Nhưng việc đặt tên không phải lúc nào cũng thuần mỹ thuật.
+Renaming `x` to `subtotalAfterDiscountVnd` usually clarifies meaning without changing calculations. Yet naming is not always purely cosmetic.
 
-| Tình huống | Có thể là thay đổi phong cách? | Điều cần kiểm tra |
+| Situation | Possibly a style change? | What to check |
 | --- | --- | --- |
-| Đổi tên biến cục bộ mà không đổi nơi dùng | Thường có | Có giữ đúng phạm vi và mọi tham chiếu không? |
-| Đổi tên tham số trong phương thức Java nội bộ | Thường có với lời gọi theo vị trí | Javadoc, reflection và framework binding có dựa vào tên không? |
-| Đổi tên phương thức `public` | **Không thuần style với nơi sử dụng** | Caller có còn biên dịch hoặc liên kết được không? |
-| Đổi trường JSON `customerId` thành `clientId` | Là thay đổi hợp đồng dữ liệu | Client cũ, serializer và schema có còn tương thích không? |
-| Đổi tên cột dữ liệu do ứng dụng khác sử dụng | Có thể phá hợp đồng lưu trữ | Migration, query và tích hợp liên quan |
-| Sửa tên nhầm đơn vị `amountUsd` thành `amountVnd` | Có thể là sửa diễn đạt hoặc ngữ nghĩa | Dữ liệu thực sự là đơn vị nào; có chuyển đổi giá trị không? |
+| Renaming a local variable without changing usages | Usually yes | Are scope and all references preserved? |
+| Renaming a parameter in an internal Java method | Usually yes for positional calls | Do Javadoc, reflection, or framework binding depend on the name? |
+| Renaming a `public` method | **Not purely style for callers** | Do callers still compile or link? |
+| Renaming JSON field `customerId` to `clientId` | A data contract change | Are legacy clients, serializers, and schemas still compatible? |
+| Renaming a database column used by another app | Can break the storage contract | Migrations, queries, and related integrations |
+| Fixing a misnamed unit `amountUsd` to `amountVnd` | May be an expression or semantic fix | What unit is the data really in; is value conversion needed? |
 
-Tên tốt giảm khả năng lập trình viên **dùng sai dữ liệu**. Chẳng hạn `total` không nói rõ tổng gì, trong khi `subtotalAfterDiscountVnd` nói rõ đơn vị và bước tính. Nhưng sửa tên có thể làm phát sinh yêu cầu cập nhật tài liệu và những thành phần dùng API; cần xác định phạm vi thay đổi.
+Good names reduce the chance that developers **misuse data**. For instance, `total` leaves unclear which total it is, while `subtotalAfterDiscountVnd` states both unit and calculation step. Still, renaming may require updating documentation and API consumers; scope the change carefully.
 
-**Không nên dùng tên đẹp để che mô hình sai.** Đổi tên `amount` thành `amountVnd` không làm giá trị vốn đang tính theo USD tự trở thành VND.
+**Do not use nice names to disguise a broken model.** Renaming `amount` to `amountVnd` does not convert a value computed in USD into VND.
 
-## 7. Quy ước có giá trị khi được dùng nhất quán
+## 7. Conventions Have Value When Applied Consistently
 
-Một codebase Java có thể quy định:
+A Java codebase may specify:
 
-- Quy tắc đặt tên lớp, phương thức, hằng số và biến.
-- Khoảng trắng, xuống dòng, độ dài dòng và cách đặt dấu ngoặc.
-- Cách sắp xếp `import` và cấu trúc tệp.
-- Cách viết Javadoc cho API công khai.
-- Quy tắc về tính bất biến, xử lý `null`, giới hạn phương thức và cách báo lỗi.
-- Cách tổ chức test và tên test phản ánh hành vi.
+- Naming rules for classes, methods, constants, and variables.
+- Whitespace, line breaks, line length, and brace placement.
+- How `import` statements are ordered and file layout.
+- How Javadoc is written for public APIs.
+- Rules around immutability, `null` handling, method boundaries, and error reporting.
+- How tests are organized and named to reflect behavior.
 
-Một số mục ở trên chỉ là **style**; một số mang **hàm ý thiết kế hoặc hợp đồng**. Cần phân biệt khi chọn cách kiểm tra.
+Some of the items above are purely **style**; some carry **design or contract implications**. Distinguish them when choosing how to verify.
 
-### 7.1. Ví dụ lựa chọn định dạng thường không đổi hành vi
+### 7.1. Examples of Formatting Choices That Usually Do Not Change Behavior
 
 ```java
 if (eligible) { return 0L; }
 ```
 
-và:
+and:
 
 ```java
 if (eligible) {
@@ -381,9 +381,9 @@ if (eligible) {
 }
 ```
 
-Giả sử các token Java và ngữ cảnh khác không đổi, hai cách trình bày thực hiện cùng câu lệnh. Nhóm có thể chọn một phong cách để codebase nhất quán. Đó là **quy ước hợp tác**, không phải yêu cầu nghiệp vụ.
+Assuming all other Java tokens and context remain identical, the two presentations execute the same statement. The team can pick one style to keep the codebase consistent. That is a **collaboration convention**, not a business requirement.
 
-Trong khi đó:
+Meanwhile:
 
 ```java
 if (eligible)
@@ -391,7 +391,7 @@ if (eligible)
     markComplete();
 ```
 
-chỉ `sendEmail()` thuộc nhánh `if`; `markComplete()` được thực hiện vô điều kiện. Thêm dấu ngoặc bao cả hai lệnh:
+only `sendEmail()` belongs to the `if` branch; `markComplete()` runs unconditionally. Adding braces around both statements:
 
 ```java
 if (eligible) {
@@ -400,80 +400,80 @@ if (eligible) {
 }
 ```
 
-**làm thay đổi hành vi**, vì `markComplete()` nay chỉ chạy khi `eligible` đúng. Đây có thể là bản sửa lỗi tốt, nhưng không được mô tả là “chỉ thêm ngoặc cho đẹp” nếu trước đó nhánh điều kiện thật sự khác.
+**changes behavior**, because `markComplete()` now runs only when `eligible` is true. This may be a great bug fix, but it must not be described as "just adding braces to look neat" if the conditional branch previously differed.
 
-### 7.2. Quy ước giảm tải nhận thức, không thay thế suy luận
+### 7.2. Conventions Reduce Cognitive Load, Not Reasoning
 
-Khi mọi file dùng cùng cách định dạng, người đọc ít phải dành chú ý để đoán cấu trúc. Khi các kiểu tên nhất quán, người đọc có thể nhanh chóng nhận ra một lớp, hằng số hay hành động. Nhưng **công cụ format không biết tiền có được thu đúng hoặc quyền có được kiểm tra đúng**.
+When every file uses the same formatting, readers spend less attention guessing structure. When naming patterns are consistent, readers quickly recognize classes, constants, or actions. Yet **formatting tools do not know whether money is calculated accurately or permissions are checked properly**.
 
-Một mục tiêu hợp lý là tự động hóa những gì có thể thống nhất bằng công cụ, để review của con người tập trung vào **ý định, bất biến, tác dụng phụ, lỗi và đánh đổi**.
+A sensible goal is automating whatever can be standardized by tools so human review can focus on **intent, invariants, side effects, errors, and trade-offs**.
 
-## 8. Phân biệt công cụ kiểm tra quy ước với bằng chứng đúng đắn
+## 8. Distinguishing Convention Checkers From Proof of Correctness
 
-Các công cụ thường được dùng ở những lớp khác nhau:
+Tools typically operate at different layers:
 
-| Nhóm kiểm tra | Loại tín hiệu chính | Điều không nên suy ra |
+| Check category | Primary signal | What not to infer |
 | --- | --- | --- |
-| **Formatter** | Mã có tuân định dạng đã chọn không? | Các quy tắc nghiệp vụ có đúng không |
-| **Linter/style checker** | Tên gọi, bố cục hoặc mẫu viết có vi phạm quy ước không? | Mọi cảnh báo đều là lỗi runtime |
-| **Static analyzer** | Có dấu hiệu của lỗi tiềm tàng, mẫu code nguy hiểm hoặc vấn đề tài nguyên không? | Không có cảnh báo đồng nghĩa không còn lỗi |
-| **Compiler / type checker** | Mã có hợp lệ theo ngôn ngữ và kiểu dữ liệu không? | Một phép tính hợp lệ cú pháp là đúng nghiệp vụ |
-| **Unit/integration test** | Hành vi có khớp kỳ vọng đã kiểm tra không? | Các tình huống chưa được mô tả đều đúng |
-| **Security review / threat analysis** | Có đường đi lạm dụng, bỏ kiểm soát hoặc rủi ro bên ngoài không? | Các phép kiểm tra tự động có thể bao phủ mọi mô hình đe dọa |
+| **Formatter** | Does the code follow the chosen format? | Whether business rules are right |
+| **Linter/style checker** | Do names, layout, or coding patterns violate conventions? | That every warning is a runtime bug |
+| **Static analyzer** | Are there signs of potential bugs, dangerous patterns, or resource issues? | That zero warnings means zero bugs |
+| **Compiler / type checker** | Is code valid per language and type rules? | That a syntactically valid calculation is business-correct |
+| **Unit/integration tests** | Does behavior match tested expectations? | That untested scenarios are also correct |
+| **Security review / threat analysis** | Are there abuse paths, missing controls, or external risks? | That automated checks cover every threat model |
 
-Trong Java, các nhóm có thể cân nhắc công cụ định dạng, Checkstyle/PMD cho một số quy ước, hoặc các công cụ phân tích lỗi như SpotBugs hay Error Prone tùy môi trường. **Tên công cụ không quyết định bản chất lỗi**: một cảnh báo từ linter có thể chỉ về bố cục, hoặc cũng có thể phát hiện mẫu code dễ gây sai hành vi. Cần xem **quy tắc và lý do** của từng cảnh báo.
+In Java, teams may consider formatters, Checkstyle/PMD for certain conventions, or bug-finding tools like SpotBugs or Error Prone depending on their environment. **The tool's name does not determine the nature of an issue**: a linter warning might concern layout, or it might catch a pattern likely to cause wrong behavior. Inspect the **rule and rationale** behind each warning.
 
-Không nên đặt một chỉ tiêu “0 cảnh báo style” ngang với bằng chứng “không còn lỗi phân quyền”. Cả hai có thể quan trọng cho chất lượng, nhưng chúng phục vụ những mục tiêu khác nhau.
+Never equate a "0 style warnings" metric with proof of "no authorization bugs". Both can matter for quality, yet they serve different goals.
 
-### 8.1. Khi formatter giúp tránh lỗi review
+### 8.1. When a Formatter Helps Prevent Review Mistakes
 
-Một formatter thống nhất giúp hạn chế diff chỉ chứa thay đổi khoảng trắng, giảm tranh luận về sở thích và có thể giúp reviewer nhìn rõ những dòng thực sự đổi logic.
+A uniform formatter reduces whitespace-only diffs, curbs preference debates, and helps reviewers see lines where logic genuinely changed.
 
-Tuy nhiên, nếu chạy formatter cho toàn bộ dự án trong cùng pull request đang sửa một lỗi tính tiền, diff có thể rất lớn và che mất phần thay đổi quan trọng. Nên cân nhắc **tách commit hoặc pull request chỉ định dạng** khỏi thay đổi hành vi, nhất là ở codebase đang được nhiều người sửa.
+However, running a formatter across an entire project inside a pull request fixing a billing bug can create a massive diff that hides the critical change. Consider **separating formatting-only commits or pull requests** from behavioral changes, especially in codebases edited by many people.
 
-### 8.2. Static analysis không phải một dấu xác nhận tuyệt đối
+### 8.2. Static Analysis Is Not an Absolute Stamp of Approval
 
-Một đoạn mã có thể vượt mọi rule style nhưng trả sai tại biên `500_000L`. Ngược lại, một đoạn code vi phạm độ dài dòng chưa chắc sai nghiệp vụ. Đánh giá chất lượng cần kết hợp **bằng chứng đúng loại**, phù hợp với rủi ro của thay đổi.
+Code can pass every style rule while returning the wrong result at the `500_000L` boundary. Conversely, code violating a line-length rule is not necessarily wrong in business logic. Quality assessment requires combining **the right kind of evidence** matched to the risk of the change.
 
-## 9. Review: làm rõ mức độ và đưa ra đề xuất có thể hành động
+## 9. Review: Clarify Severity and Make Actionable Suggestions
 
-Một nhận xét review hữu ích nên nêu:
+A helpful review comment should state:
 
-1. **Điều quan sát được:** dòng nào, hành vi hoặc quy ước nào.
-2. **Lý do:** vì sao đó là vấn đề đọc hiểu, nhất quán, đúng đắn, bảo mật hoặc rủi ro.
-3. **Độ ưu tiên:** cần sửa trước khi gộp hay có thể cải thiện sau?
-4. **Bằng chứng hoặc cách kiểm chứng:** quy ước đã thống nhất, ví dụ đầu vào gây lỗi, test nên bổ sung.
+1. **What is observed:** which line, behavior, or convention.
+2. **Why:** why it is a readability, consistency, correctness, security, or risk issue.
+3. **Priority:** must it be fixed before merging, or can it be improved later?
+4. **Evidence or verification:** agreed convention, example failing input, or test to add.
 
-Ví dụ:
+Examples:
 
-| Nhận xét | Cách diễn đạt hữu ích |
+| Feedback type | Helpful phrasing |
 | --- | --- |
-| Phong cách | “Theo quy ước định dạng của module, có thể để formatter chỉnh phần này.” |
-| Đặt tên | “`amount` đang là tổng tiền sau giảm giá tính bằng VND; đổi tên để người gọi không nhầm với tổng trước giảm giá.” |
-| Khả năng bảo trì | “Điều kiện miễn phí đang được viết ở hai nơi; hãy xác định chúng có cùng chính sách và cùng lý do thay đổi không.” |
-| Đúng đắn | “Đặc tả ghi miễn phí từ 500.000 VND, nhưng `>` bỏ sót đúng 500.000. Cần test biên và đổi thành `>=`.” |
-| Bảo mật | “Endpoint đọc đơn hàng từ `orderId` nhưng chưa xác minh quyền của người gọi đối với đơn. Cần chặn đường truy cập không được phép và kiểm thử âm tính.” |
-| Độ tin cậy | “Nhánh `catch` trả danh sách rỗng khi database lỗi, khiến caller hiểu nhầm là không có đơn. Cần báo trạng thái thất bại đúng hợp đồng.” |
+| Style | "Per the module's formatting convention, we can let the formatter adjust this part." |
+| Naming | "`amount` is the post-discount total in VND; rename it so callers don't confuse it with the pre-discount total." |
+| Maintainability | "The free-shipping condition appears in two places; please confirm whether they share the same policy and reason to change." |
+| Correctness | "The spec states free shipping starts at 500,000 VND, but `>` misses exactly 500,000. We need a boundary test and `>=`." |
+| Security | "This endpoint fetches the order from `orderId` without verifying the caller's ownership of the order. We must block unauthorized access and add negative tests." |
+| Reliability | "The `catch` block returns an empty list on database error, misleading callers into assuming no orders exist. Propagate or report failure per contract." |
 
-Không cần dùng một hệ thống nhãn bắt buộc. Nhưng trong thực tế, có thể phân biệt:
+A rigid labeling system is not required. In practice, you can distinguish:
 
-- **Bắt buộc trước khi gộp:** lỗi làm sai hợp đồng, vi phạm bảo mật, phá API hoặc không đáp ứng điều kiện kiểm soát đã thống nhất.
-- **Nên cải thiện:** cấu trúc gây khó đọc hoặc rủi ro bảo trì đáng kể, nhưng chưa làm sai hành vi đã xác định.
-- **Gợi ý nhỏ:** định dạng hoặc tên gọi không gây hiểu sai nghiêm trọng; ưu tiên tự động hóa hoặc sửa cùng thay đổi liên quan.
+- **Must fix before merge:** contract-breaking bugs, security violations, broken APIs, or unmet agreed quality gates.
+- **Should improve:** structures causing significant readability or maintenance risk without yet breaking specified behavior.
+- **Minor suggestion:** formatting or naming issues that do not cause serious misinterpretation; prefer automation or addressing alongside related edits.
 
-Một vấn đề style cũng có thể **bắt buộc** nếu dự án đã chọn quy ước và CI yêu cầu tuân thủ. “Bắt buộc theo quy trình” không đồng nghĩa “có lỗi nghiệp vụ”; cần giữ rõ lý do để reviewer và tác giả cùng hiểu.
+A style issue can also be **mandatory** if the project chose a convention and CI enforces compliance. "Mandatory by process" does not mean "business bug"; keep the reason clear so both reviewer and author stay aligned.
 
-### 9.1. Đừng biến sở thích cá nhân thành tiêu chuẩn không rõ nguồn
+### 9.1. Do Not Turn Personal Preference Into an Unsourced Standard
 
-Nhận xét “mình thích viết `if/else` hơn toán tử ba ngôi” có thể là sở thích. Nếu nhóm đã có quy ước cho những biểu thức đơn giản, hãy dẫn quy ước đó. Nếu chưa, hãy nói rõ mục tiêu dễ đọc thay vì áp đặt một cú pháp là chân lý.
+A comment like "I prefer `if/else` over the ternary operator" may be personal preference. If the team has an agreed convention for simple expressions, cite it. If not, state the readability goal rather than imposing one syntax as universal truth.
 
-Ví dụ, hai cách:
+For example, the two forms:
 
 ```java
 return active && !blocked;
 ```
 
-và:
+and:
 
 ```java
 if (active && !blocked) {
@@ -482,108 +482,108 @@ if (active && !blocked) {
 return false;
 ```
 
-với các biến Boolean nguyên thủy ổn định, không có tác dụng phụ, cho cùng kết quả. Cách đầu thường ngắn và rõ, nhưng việc chọn vẫn phải xét ngữ cảnh, mức độ phức tạp và quy ước nhóm.
+with stable primitive boolean variables and no side effects, produce the same result. The first is usually shorter and clearer, yet choosing still depends on context, complexity, and team conventions.
 
-## 10. Thực hiện refactor phong cách mà không lẫn với sửa lỗi
+## 10. Refactoring Style Without Mixing It With Bug Fixes
 
-Một quy trình thận trọng:
+A careful workflow:
 
-### Bước 1 — Nêu rõ mục tiêu của thay đổi
+### Step 1 — State the Goal of the Change Clearly
 
-Ví dụ: “Đổi tên biến và format để đọc mạch tính phí dễ hơn, **không đổi hành vi**.” Hoặc: “Sửa điều kiện miễn phí tại đúng ngưỡng 500.000 VND.” Hai mục tiêu có thể đi cùng một đợt công việc nhưng cần **được tách trong giải thích và bằng chứng**.
+For example: "Rename variables and format to make the fee-calculation flow easier to read, **no behavioral changes**." Or: "Fix the free-shipping condition at the exact 500,000 VND threshold." Both goals may appear in the same batch of work, yet they must **be separated in explanation and evidence**.
 
-### Bước 2 — Xác định hợp đồng cần giữ
+### Step 2 — Identify the Contract to Preserve
 
-Liệt kê giá trị trả về, ngoại lệ, thứ tự tác dụng phụ và những trường hợp biên có ý nghĩa. Với phương thức công khai, xét cả tên API, dữ liệu được tuần tự hóa và cách các client sử dụng.
+List return values, exceptions, side-effect order, and meaningful boundary cases. For public methods, also consider API names, serialized payloads, and how clients consume them.
 
-### Bước 3 — Làm thay đổi nhỏ, dễ đọc diff
+### Step 3 — Make Small Changes With Readable Diffs
 
-Định dạng bằng công cụ, cải thiện tên và ranh giới phương thức khi phù hợp. Tránh đồng thời đổi thư viện, đổi kiến trúc, thêm tác dụng phụ và sửa logic không liên quan trong một patch khó review.
+Format with tools, and improve names and method boundaries where appropriate. Avoid simultaneously changing libraries, architecture, adding side effects, and altering unrelated logic in a hard-to-review patch.
 
-### Bước 4 — Xác minh hành vi trước và sau
+### Step 4 — Verify Behavior Before and After
 
-Chạy các kiểm thử liên quan khi được phép, bổ sung trường hợp biên và xem những nơi gọi bị ảnh hưởng. Với tính toán thuần, có thể so sánh đầu ra trên tập dữ liệu đại diện; với thao tác có tác dụng phụ, cần kiểm tra thêm ngoại lệ, dữ liệu ghi và số lần/thứ tự gọi.
+Run relevant tests when permitted, add boundary cases, and inspect affected call sites. For pure calculations, compare outputs on representative inputs; for side-effecting operations, also verify exceptions, written data, and call counts/ordering.
 
-### Bước 5 — Ghi nhận riêng thay đổi có chủ đích về hành vi
+### Step 5 — Record Intentional Behavioral Changes Separately
 
-Nếu phát hiện lỗi trong lúc làm sạch mã, nên mô tả rõ bug fix và test chứng minh. Có thể tách thành các commit:
+If you discover a bug while cleaning up code, describe the bug fix and proving tests clearly. You can split commits:
 
 ```text
-Commit A: format và đặt tên để đọc dễ hơn (giữ hành vi).
-Commit B: sửa ngưỡng >= 500.000 VND (có test hồi quy).
+Commit A: format and rename for readability (behavior-preserving).
+Commit B: fix >= 500,000 VND threshold (with regression test).
 ```
 
-Đây là một **gợi ý tổ chức lịch sử thay đổi**, không phải quy tắc cứng. Với thay đổi rất nhỏ, nhóm có thể gộp nếu diff và test vẫn đủ rõ để reviewer phân biệt.
+This is a **suggestion for organizing change history**, not a rigid rule. For tiny changes, a team may keep them together if the diff and tests remain clear enough for reviewers to distinguish.
 
-### Bước 6 — Không coi test xanh là bằng chứng tuyệt đối
+### Step 6 — Do Not Treat Passing Tests as Absolute Proof
 
-Một bộ test không có giá trị 500.000 VND sẽ không phát hiện lỗi `>` so với `>=` trong ví dụ. Tương tự, test có thể không kiểm tra trạng thái khi ngoại lệ hoặc dữ liệu phía dịch vụ ngoài. Refactor giữ hành vi và xác minh tính đúng đắn đều cần **bằng chứng phù hợp với hợp đồng**, không chỉ một dấu xanh chung.
+A test suite missing the 500,000 VND value will not detect `>` versus `>=` in the example. Similarly, tests might not check state on exceptions or behavior against external services. Both behavior-preserving refactors and correctness verification require **evidence suited to the contract**, not just a generic green checkmark.
 
-## 11. Các trường hợp dễ tranh luận trong nhóm
+## 11. Frequently Debated Cases in Teams
 
-### “Luôn dùng một `return` ở cuối phương thức”
+### "Always use a single `return` at the end of a method"
 
-Đây có thể là quy ước hoặc sở thích. Guard clause đôi khi làm rõ đường lỗi và giảm lồng nhau; ngược lại, nhiều điểm thoát sau tác dụng phụ có thể khiến trạng thái khó theo dõi. Không nên đánh giá đúng/sai chỉ bằng số lượng `return`.
+This can be a convention or preference. Guard clauses sometimes clarify error paths and reduce nesting; conversely, multiple exit points after side effects can make state harder to track. Do not judge right or wrong solely by counting `return` statements.
 
-### “Phương thức phải ngắn hơn N dòng”
+### "Methods must be shorter than N lines"
 
-Độ dài là một tín hiệu về khả năng đọc, không tự chứng minh hành vi đúng. Một phương thức dài có thể biểu diễn tuần tự rõ ràng; một biểu thức ngắn chứa nhiều phủ định và side effect có thể khó bảo trì hơn.
+Length is a readability signal, not proof of correctness. A long method can express a clear sequence; a short expression packed with negations and side effects can be harder to maintain.
 
-### “Thêm `final` lúc nào cũng tốt”
+### "Adding `final` is always good"
 
-`final` trên biến cục bộ ngăn gán lại biến, có thể làm rõ ý định. Nhưng `final` trên tham chiếu không làm đối tượng được tham chiếu bất biến. Đánh giá cần xét mục tiêu: giảm tái gán, quản lý dữ liệu chia sẻ hay bảo vệ trạng thái? Những mục tiêu khác nhau đòi hỏi biện pháp khác nhau.
+`final` on local variables prevents reassignment and can clarify intent. However, `final` on a reference does not make the referenced object immutable. Evaluation should consider the goal: preventing reassignment, managing shared data, or protecting state? Different goals require different mechanisms.
 
-### “Đổi `HashMap` sang `LinkedHashMap` chỉ là sở thích”
+### "Switching `HashMap` to `LinkedHashMap` is just preference"
 
-Nếu bên sử dụng dựa vào thứ tự duyệt, đây là thay đổi hành vi. Nếu hợp đồng không công bố thứ tự và không nơi nào sử dụng nó, sự khác biệt có thể không quan trọng với nghiệp vụ, nhưng vẫn cần xem hệ quả hiệu năng/bộ nhớ.
+If consumers rely on iteration order, this is a behavioral change. If the contract does not publish ordering and nothing uses it, the difference may not matter to business logic, yet performance/memory consequences still warrant consideration.
 
-### “Đặt tên API đẹp hơn chắc chắn không phá tương thích”
+### "Nicer API naming definitely doesn't break compatibility"
 
-Đổi tên phương thức hay trường dữ liệu công khai có thể phá caller hoặc định dạng truyền qua mạng. Không nên lẫn một thay đổi ngữ nghĩa giao tiếp với việc đổi tên biến nội bộ.
+Renaming public methods or data fields can break callers or wire formats. Do not confuse an interface-semantics change with renaming an internal variable.
 
-### “Linter báo lỗi nghĩa là chương trình sai”
+### "A linter warning means the program is wrong"
 
-Một cảnh báo định dạng có thể chỉ yêu cầu theo quy ước; một cảnh báo null dereference có thể là lỗi runtime thực sự. Hãy đọc **quy tắc, ngữ cảnh và đường thực thi** trước khi quyết định mức độ.
+A formatting warning may only ask for convention compliance; a null-dereference warning might be a real runtime bug. Read **the rule, context, and execution path** before deciding severity.
 
-### “Mã chạy đúng thì không cần nhất quán”
+### "Working code doesn't need consistency"
 
-Mã có thể đúng hôm nay nhưng khó hiểu, khiến lần sửa sau dễ sai. Nhất quán giúp bảo trì, review và hướng dẫn người mới. Nó là một thuộc tính chất lượng có giá trị, dù khác với bằng chứng đúng đắn của một phép tính.
+Code can work today yet be hard to understand, making future edits error-prone. Consistency aids maintenance, reviews, and onboarding. It is a valuable quality attribute even though it differs from correctness proof for a calculation.
 
-## 12. Sơ đồ quyết định cho một nhận xét về code
+## 12. Decision Diagram for a Code Review Comment
 
 ```mermaid
 flowchart TD
-    A["Nhận đề xuất sửa mã"] --> B{"Có thể thay đổi hành vi hoặc hợp đồng?"}
-    B -->|Có| C["Phân tích đúng đắn, API, bảo mật, tác dụng phụ"]
-    B -->|Chưa rõ| D["Đọc hợp đồng và kiểm tra với ca biên"]
+    A["Receive code change proposal"] --> B{"Could it change behavior or contract?"}
+    B -->|Yes| C["Analyze correctness, API, security, side effects"]
+    B -->|Unclear| D["Read contract and test boundary cases"]
     D --> B
-    B -->|Không| E{"Có vấn đề đọc hiểu hoặc quy ước?"}
-    E -->|Có| F["Cải thiện theo chuẩn nhóm; dùng formatter khi phù hợp"]
-    E -->|Không| G["Cân nhắc chi phí và lợi ích; có thể giữ nguyên"]
-    C --> H["Bổ sung bằng chứng và mô tả thay đổi hành vi"]
-    F --> I["Xác minh refactor không đổi hành vi"]
+    B -->|No| E{"Is there a readability or convention issue?"}
+    E -->|Yes| F["Improve per team standard; use formatter when appropriate"]
+    E -->|No| G["Weigh cost and benefit; may leave as-is"]
+    C --> H["Add evidence and describe behavioral change"]
+    F --> I["Verify refactor preserves behavior"]
 ```
 
-Sơ đồ là một cách **đặt câu hỏi**, không phải bộ phân loại tự động. Nhiều thay đổi cần cả hai nhánh: vừa làm rõ tên, vừa sửa điều kiện sai. Khi đó, reviewer nên tách phần **cải thiện khả năng đọc** khỏi phần **chứng minh tính đúng đắn** trong nhận xét và kiểm thử.
+The diagram is a way of **asking questions**, not an automatic classifier. Many changes involve both branches: clarifying names while also fixing a wrong condition. In such cases, reviewers should separate **readability improvements** from **correctness proofs** in both comments and tests.
 
-## 13. Checklist khi review “phong cách hay đúng đắn?”
+## 13. Checklist When Reviewing "Style or Correctness?"
 
-| Câu hỏi | Nếu chưa trả lời được |
+| Question | If you cannot answer yet |
 | --- | --- |
-| Có yêu cầu nghiệp vụ hoặc hợp đồng nào liên quan đến dòng này không? | Chưa thể kết luận chỉ là style |
-| Có đầu vào biên khiến hai cách viết cho kết quả khác không? | Tạo ca 499.999 / 500.000 / 500.001 hoặc ca tương đương |
-| Thứ tự đánh giá điều kiện có đổi không? | Xem `&&`, `||`, `null` và tác dụng phụ |
-| Loại ngoại lệ hoặc thời điểm ném ngoại lệ có thay không? | Kiểm thử nhánh lỗi và trạng thái sau lỗi |
-| Có thay đổi số lần/thứ tự gọi dịch vụ không? | Xem khả năng ghi trùng, thất bại giữa chừng và tính idempotent |
-| Kiểu dữ liệu có đổi khả năng sửa hoặc thứ tự phần tử không? | Kiểm tra hợp đồng collection và những nơi gọi |
-| Tên mới có là phần API công khai hoặc schema không? | Kiểm tra tương thích compile/runtime/serialization |
-| Quy ước style đã được thống nhất và tự động hóa chưa? | Tránh tranh luận cảm tính, bổ sung chuẩn rõ ràng nếu hữu ích |
-| Có thể tách chỉnh style khỏi bug fix không? | Giảm diff, giúp reviewer hiểu chính xác hành vi nào thay đổi |
-| Bằng chứng kiểm thử có đủ cho nhận xét quan trọng nhất không? | Ưu tiên ca biên, lỗi, bảo mật và tích hợp liên quan |
+| Is there a business requirement or contract tied to this line? | Cannot conclude it is style-only yet |
+| Is there a boundary input where the two versions give different outputs? | Create cases for 499,999 / 500,000 / 500,001 or equivalents |
+| Does condition evaluation order change? | Check `&&`, `||`, `null`, and side effects |
+| Do exception type or throw timing change? | Test failure paths and post-error state |
+| Does the number or order of service calls change? | Check duplicate writes, partial failures, and idempotency |
+| Does the data type change mutability or element ordering? | Check collection contract and call sites |
+| Is the new name part of a public API or schema? | Check compile/runtime/serialization compatibility |
+| Are style conventions agreed and automated? | Avoid subjective arguments; add clear standards if helpful |
+| Can style edits be separated from the bug fix? | Shrink the diff so reviewers see which behavior changed |
+| Is test evidence sufficient for the most critical comment? | Prioritize boundary, error, security, and relevant integration cases |
 
-## 14. Bài tập thực hành: phân loại nhận xét trong một pull request
+## 14. Practice Exercise: Classifying Comments in a Pull Request
 
-Một nhóm xây dựng chức năng cho phép gửi đơn hàng đi khi **đã thanh toán**, **chưa hủy** và **thuộc người dùng có quyền thao tác**. Mã hiện tại:
+A team is building a feature allowing an order to ship when **paid**, **not cancelled**, and **belonging to an authorized user**. Current code:
 
 ```java
 boolean canShip(Order order, User user) {
@@ -598,30 +598,30 @@ boolean canShip(Order order, User user) {
 }
 ```
 
-Giả sử `Order` và `User` là các kiểu miền nghiệp vụ; getter chỉ đọc trạng thái ổn định trong lần gọi này. Quy tắc nghiệp vụ yêu cầu **cả ba điều kiện đều đúng**, nhưng biểu thức hiện dùng `||` ở giữa `isPaid()` và `!isCancelled()`.
+Assume `Order` and `User` are domain types; getters only read stable state during this call. The business rule requires **all three conditions to be true**, yet the expression currently uses `||` between `isPaid()` and `!isCancelled()`.
 
-Các nhận xét đề xuất:
+Proposed review comments:
 
-1. Đổi cách xuống dòng và dùng formatter của nhóm.
-2. Đổi tên `canShip` thành `isOrderEligibleForShipping`.
-3. Đổi `order.isPaid() || !order.isCancelled()` thành `order.isPaid() && !order.isCancelled()`.
-4. Đảo thứ tự `order != null` và `order.isPaid()` để biểu thức ngắn hơn.
-5. Thay kiểm tra `order.getOwnerId().equals(user.getId())` bằng `Objects.equals(order.getOwnerId(), user.getId())`.
-6. Tách điều kiện kiểm tra quyền thành `hasShippingPermission(order, user)`.
-7. Cho phép trả `true` nếu `user == null` để “đỡ lỗi trong demo”.
+1. Change line wrapping and apply the team formatter.
+2. Rename `canShip` to `isOrderEligibleForShipping`.
+3. Change `order.isPaid() || !order.isCancelled()` to `order.isPaid() && !order.isCancelled()`.
+4. Swap `order != null` and `order.isPaid()` to shorten the expression.
+5. Replace `order.getOwnerId().equals(user.getId())` with `Objects.equals(order.getOwnerId(), user.getId())`.
+6. Extract permission checking into `hasShippingPermission(order, user)`.
+7. Allow returning `true` when `user == null` to "avoid errors during demo".
 
-Hãy thực hiện:
+Tasks to complete:
 
-- **Phân loại từng đề xuất:** phong cách/khả năng đọc, refactor cần kiểm chứng, sửa lỗi đúng đắn hoặc thay đổi có rủi ro bảo mật. Một đề xuất có thể thuộc nhiều nhóm.
-- **Chỉ ra lỗi rõ nhất:** với một đơn đã thanh toán **nhưng đã hủy**, mã hiện tại có thể cho gửi đi không? Với đơn **chưa thanh toán nhưng chưa hủy**, kết quả ra sao khi đúng chủ đơn?
-- **Giải thích `Objects.equals`:** nếu cả hai ID đều `null`, `Objects.equals(null, null)` trả `true` trong khi lời gọi `equals` trên tham chiếu `null` sẽ ném `NullPointerException`. Đề xuất số 5 có còn là style nếu ID có thể `null`? Hợp đồng nên xử lý thế nào?
-- **Đánh giá đề xuất số 2:** việc đổi tên phương thức có thể ảnh hưởng caller, tài liệu hoặc API công khai không?
-- **Đề xuất phiên bản dễ đọc hơn** nhưng phải ghi rõ phần nào là refactor giữ hành vi và phần nào là sửa điều kiện nghiệp vụ.
-- **Viết bộ kiểm thử tối thiểu:** đơn đã thanh toán/chưa hủy/đúng chủ; đơn chưa thanh toán; đơn đã hủy; sai chủ; đầu vào `null`. Nêu kết quả mong đợi và lý do.
-- **Phân loại mức ưu tiên review:** nhận xét nào cần giải quyết trước khi gộp vì ảnh hưởng quyền và trạng thái đơn; nhận xét nào có thể được formatter xử lý?
+- **Classify each proposal:** style/readability, refactor needing verification, correctness bug fix, or security-risk change. A proposal may belong to multiple categories.
+- **Identify the clearest bug:** for a paid **yet cancelled** order, could the current code allow shipping? For an **unpaid yet uncancelled** order, what happens for the rightful owner?
+- **Explain `Objects.equals`:** if both IDs are `null`, `Objects.equals(null, null)` returns `true` whereas calling `equals` on a `null` reference throws `NullPointerException`. Is proposal 5 still style if IDs can be `null`? How should the contract handle this?
+- **Evaluate proposal 2:** can renaming the method affect callers, documentation, or public APIs?
+- **Propose a more readable version** while explicitly stating which part is a behavior-preserving refactor and which part fixes the business condition.
+- **Write a minimal test suite:** paid/uncancelled/rightful owner; unpaid; cancelled; wrong owner; `null` inputs. State expected results and reasons.
+- **Prioritize review items:** which comments must be resolved before merge because they affect permissions and order state; which can be handled by a formatter?
 
-**Gợi ý:** lỗi `||` thay `&&` ở điều kiện nghiệp vụ có thể cho phép gửi đơn không hợp lệ. Đây không phải một sở thích cú pháp. Với kiểm tra chủ sở hữu, lựa chọn xử lý `null` cũng không nên dựa vào mong muốn “mã ít ném lỗi”, mà phải dựa vào hợp đồng danh tính và quyền truy cập của ứng dụng.
+**Hint:** using `||` instead of `&&` in the business condition can allow invalid orders to ship. This is not a syntax preference. For the ownership check, deciding how to handle `null` must also rely on the application's identity and authorization contract rather than a desire for "code that throws fewer errors".
 
-## Ghi nhớ
+## Key Takeaways
 
-**Phong cách** giúp mã nhất quán và dễ hiểu; **tính đúng đắn** yêu cầu hành vi thỏa hợp đồng. Hai thuộc tính đều quan trọng nhưng cần cách đánh giá khác nhau. Khi review Java, hãy hỏi sự thay đổi có ảnh hưởng **kết quả, ngoại lệ, tác dụng phụ, thứ tự xử lý, dữ liệu hoặc API** không. Nếu có, phải xem là thay đổi hành vi hoặc ít nhất cần chứng minh tính tương đương. Nếu không, hãy áp dụng quy ước chung và công cụ tự động để tránh tranh luận cảm tính. Phân biệt đúng hai loại giúp nhóm vừa giữ codebase dễ đọc, vừa tập trung bằng chứng vào những sai sót có thể thật sự ảnh hưởng người dùng.
+**Style** keeps code consistent and understandable; **correctness** requires behavior to satisfy the contract. Both properties matter, yet they demand different evaluations. When reviewing Java code, ask whether a change affects **results, exceptions, side effects, processing order, data, or APIs**. If it does, treat it as a behavioral change or at least prove equivalence. If it does not, apply shared conventions and automated tools to avoid subjective debates. Distinguishing the two properly helps a team keep the codebase readable while focusing evidence on defects that can truly affect users.

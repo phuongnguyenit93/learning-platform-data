@@ -1,92 +1,92 @@
-# Cross-tenant access test cho mọi endpoint
+# Cross-Tenant Access Tests for Every Endpoint
 
-Trong chương **Tenant isolation** của module `SECURITY_API_SECURITY`, kiểm thử cross-tenant xác minh rằng một principal thuộc tenant này không thể đọc, sửa, xóa, suy ra hoặc gây tác động lên dữ liệu của tenant khác. Kiểm thử phải bao phủ mọi endpoint và mọi đường truy cập dữ liệu, không chỉ endpoint xem chi tiết một bản ghi. Một API có thể bảo vệ tốt `GET /orders/{id}` nhưng vẫn làm lộ dữ liệu qua danh sách, tìm kiếm, export, nested resource, GraphQL resolver, file download hoặc background job.
+In the **Tenant isolation** chapter of the `SECURITY_API_SECURITY` module, cross-tenant testing verifies that a principal belonging to one tenant cannot read, modify, delete, infer, or cause side effects on another tenant's data. Testing must cover every endpoint and every data access path, not merely single-record detail endpoints. An API might properly protect `GET /orders/{id}` while still leaking data through lists, search, exports, nested resources, GraphQL resolvers, file downloads, or background jobs.
 
-Mục tiêu là biến tenant boundary thành một thuộc tính có thể kiểm chứng tự động: với mỗi thao tác, server chỉ trả dữ liệu và thực hiện side effect trong phạm vi tenant cùng quan hệ được phép của principal. Bài viết trình bày cách lập danh mục endpoint, tạo fixture nhiều tenant, xây dựng ma trận test, kiểm tra cả response lẫn trạng thái hệ thống, và đưa kiểm thử vào CI.
+The goal is to turn the tenant boundary into an automatically verifiable property: for every operation, the server returns data and performs side effects strictly within the principal's allowed tenant and relationships. This article explains how to inventory endpoints, create multi-tenant fixtures, construct a test matrix, verify both responses and system state, and integrate tests into CI.
 
-## 1. Xác định điều gì cần được chứng minh
+## 1. Defining What Must Be Proven
 
-Cross-tenant access test kiểm tra ranh giới giữa các tenant trong toàn bộ luồng request. Một request bị từ chối đúng khi đồng thời thỏa mãn các điều kiện sau:
+Cross-tenant access tests verify boundaries between tenants across the entire request lifecycle. A request is properly rejected only when all of the following conditions hold simultaneously:
 
-- Không trả dữ liệu của tenant ngoài phạm vi, kể cả field lồng nhau, metadata, count, facet, snippet hoặc trạng thái tồn tại của tài nguyên nếu chính sách yêu cầu che giấu.
-- Không trả nội dung tài nguyên ngoài phạm vi và không thực hiện hành động thay đổi hoặc side effect trên tài nguyên đó.
-- Không tạo message, job, file, giao dịch hoặc lời gọi dịch vụ ngoài ý muốn.
-- Không dùng tenant ID do client tự khai báo làm căn cứ cấp quyền.
-- Không để cache, cursor, token, file URL hoặc tác vụ nền mang quyền từ tenant khác sang request hiện tại.
-- Không làm rò dữ liệu qua log, error response, header, trace hoặc kênh truy cập gián tiếp.
+- No out-of-scope tenant data is returned, including nested fields, metadata, counts, facets, snippets, or resource existence status if policy requires hiding it.
+- No out-of-scope resource content is returned, and no modifying action or side effect occurs on that resource.
+- No unintended messages, jobs, files, transactions, or external service calls are created.
+- Client-declared tenant IDs are never used as a basis for granting permissions.
+- Caches, cursors, tokens, file URLs, or background tasks do not carry permissions from another tenant into the current request.
+- No data leaks through logs, error responses, headers, traces, or indirect access channels.
 
-Không đồng nhất “response là `403` hoặc `404`” với “tenant isolation đã được bảo đảm”. Response code chỉ là một phần của kết quả. Một endpoint có thể trả `404` nhưng vẫn tạo bản ghi, phát event hoặc gửi email trước khi từ chối. Test cần xác minh cả trạng thái dữ liệu và các tác động phụ.
+Do not equate "response is `403` or `404`" with "tenant isolation is guaranteed." The response code is only part of the outcome. An endpoint might return `404` while still creating a record, emitting an event, or sending an email before rejecting. Tests must verify both persisted data state and side effects.
 
-### 1.1. Phân biệt tenant isolation với quyền truy cập trong tenant
+### 1.1. Distinguishing Tenant Isolation from Intra-Tenant Access
 
-Hai loại kiểm tra cần được bao phủ riêng:
+Two types of checks must be covered separately:
 
-| Loại kiểm tra | Câu hỏi | Ví dụ |
+| Check Type | Question | Example |
 |---|---|---|
-| Cross-tenant | Principal của tenant A có chạm được dữ liệu tenant B không? | User A thử đọc đơn hàng thuộc B |
-| Intra-tenant authorization | Principal trong cùng tenant có đúng quyền trên đối tượng không? | Viewer của A thử xóa project chỉ owner được xóa |
+| Cross-tenant | Can a principal of tenant A touch tenant B's data? | User A attempts to read an order belonging to B |
+| Intra-tenant authorization | Does a principal within the same tenant hold the right permission on the object? | Viewer of A attempts to delete a project only an owner may delete |
 
-Một user có thể là thành viên của nhiều tenant. Trong trường hợp đó, membership ở tenant B không tự động mở rộng quyền ở tenant A. Test phải xác minh quyền theo tenant đang hoạt động và quan hệ cụ thể với đối tượng.
+A user may be a member of multiple tenants. In that case, membership in tenant B does not automatically expand permissions in tenant A. Tests must verify permissions according to the active tenant and specific object relationships.
 
-### 1.2. Xác định endpoint toàn cục có chủ đích
+### 1.2. Identifying Intentionally Global Endpoints
 
-Không phải mọi endpoint đều thuộc một tenant. Ví dụ, trang trạng thái dịch vụ, danh mục quốc gia hoặc tài liệu API có thể là tài nguyên toàn cục. Với mỗi endpoint như vậy, ghi rõ lý do không áp dụng tenant filter, dữ liệu được phép công khai và quyền cần có nếu endpoint không dành cho mọi người.
+Not every endpoint belongs to a tenant. For example, a service status page, country directory, or API documentation may be global resources. For each such endpoint, document why tenant filtering does not apply, which data is allowed to be public, and which permissions are required if the endpoint is not open to everyone.
 
-Không để endpoint bị bỏ qua chỉ vì chưa xác định được tenant. Trạng thái “global” phải là quyết định thiết kế được review và có test tương ứng, không phải mặc định cho route không nằm trong danh mục.
+Never leave an endpoint untested simply because its tenant has not been determined. Being "global" must be a reviewed design decision with corresponding tests, not a default fallback for uncategorized routes.
 
-## 2. Lập danh mục endpoint và đường truy cập
+## 2. Inventorying Endpoints and Access Paths
 
-Muốn test mọi endpoint, trước tiên phải có danh sách đầy đủ. Dùng OpenAPI, router/controller mapping và danh sách handler thực tế để tạo inventory. OpenAPI là nguồn tốt để bắt đầu nhưng có thể bỏ sót endpoint nội bộ, GraphQL, websocket, webhook, actuator, download route hoặc consumer xử lý job.
+To test every endpoint, you must first maintain a complete inventory. Use OpenAPI specifications, router/controller mappings, and actual handler lists to build the inventory. OpenAPI is a good starting point, though it can miss internal endpoints, GraphQL, websockets, webhooks, actuators, download routes, or job consumers.
 
-Với mỗi operation, ghi các thông tin:
+For each operation, record the following information:
 
-| Trường | Nội dung cần ghi |
+| Field | Details to Record |
 |---|---|
-| Operation ID | Định danh ổn định trong OpenAPI hoặc router |
-| Method và path | Ví dụ `GET /v1/tenants/{tenantId}/orders/{orderId}` |
-| Tài nguyên | Order, invoice, project, file, report... |
-| Tenant source | Claim đã xác minh, tenant context, hoặc membership được tra cứu |
-| Authorization | Quyền chức năng, membership, ownership, relationship |
-| Dữ liệu đầu vào | Path, query, header, body, file, cursor, webhook payload |
-| Tác động | Đọc, ghi, xóa, phát event, gọi dịch vụ ngoài, tạo job |
-| Kênh gián tiếp | Cache, search, export, signed URL, queue, GraphQL... |
-| Kết quả từ chối | `403`, `404` hoặc mã lỗi theo contract |
-| Test ID | Tên test hoặc nhóm test chứng minh tenant boundary |
+| Operation ID | Stable identifier in OpenAPI or router |
+| Method and path | E.g., `GET /v1/tenants/{tenantId}/orders/{orderId}` |
+| Resource | Order, invoice, project, file, report... |
+| Tenant source | Verified claim, tenant context, or looked-up membership |
+| Authorization | Functional permissions, membership, ownership, relationship |
+| Inputs | Path, query, header, body, file, cursor, webhook payload |
+| Effects | Read, write, delete, emit event, call external service, create job |
+| Indirect channels | Cache, search, export, signed URL, queue, GraphQL... |
+| Rejection result | `403`, `404`, or error code per contract |
+| Test ID | Test name or test group proving the tenant boundary |
 
-Phân loại operation theo hành vi để chọn kiểm thử phù hợp:
+Classify operations by behavior to choose appropriate tests:
 
-- **Read detail:** đọc một tài nguyên theo ID.
-- **Read collection:** danh sách, pagination, search, filter, count, autocomplete.
-- **Write:** tạo mới, cập nhật, xóa, chuyển trạng thái, upload.
-- **Bulk:** thao tác với nhiều ID trong một request.
-- **Nested:** tài nguyên con được truy cập qua tài nguyên cha.
-- **Async:** export, import, báo cáo, job hoặc message xử lý sau.
-- **Indirect:** file download, cache, GraphQL, websocket, webhook callback hoặc endpoint phụ.
+- **Read detail:** read a single resource by ID.
+- **Read collection:** lists, pagination, search, filters, counts, autocomplete.
+- **Write:** create, update, delete, state transitions, upload.
+- **Bulk:** operate on multiple IDs in a single request.
+- **Nested:** child resource accessed via parent resource.
+- **Async:** exports, imports, reports, jobs, or deferred message processing.
+- **Indirect:** file downloads, caches, GraphQL, websockets, webhook callbacks, or auxiliary endpoints.
 
-Một operation có thể thuộc nhiều nhóm. Ví dụ tạo export là write ở bước tạo job và read ở bước worker thu thập dữ liệu; cần kiểm tra cả hai thời điểm.
+An operation can belong to multiple categories. For instance, creating an export is a write when creating the job and a read when the worker gathers data; both phases must be tested.
 
-### 2.1. Đừng chỉ quét controller công khai
+### 2.1. Do Not Scan Only Public Controllers
 
-Inventory cần bao gồm các route và luồng xử lý có thể truy cập dữ liệu tenant:
+The inventory must include all routes and processing flows capable of accessing tenant data:
 
-- REST controller và endpoint quản trị.
-- GraphQL query, mutation, field resolver và subscription.
-- Websocket message handler và channel subscription.
-- Webhook nhận từ đối tác và callback gửi sang đối tác.
-- Download/upload file và signed URL.
-- Export/import, scheduled task và background worker.
-- Search, reporting, analytics và endpoint thống kê.
-- Internal API giữa các service.
+- REST controllers and administrative endpoints.
+- GraphQL queries, mutations, field resolvers, and subscriptions.
+- Websocket message handlers and channel subscriptions.
+- Inbound webhooks from partners and outbound callbacks to partners.
+- File downloads/uploads and signed URLs.
+- Exports/imports, scheduled tasks, and background workers.
+- Search, reporting, analytics, and statistics endpoints.
+- Internal service-to-service APIs.
 
-Với mỗi kênh, xác định danh tính và tenant context được truyền bằng cách nào. Một message nội bộ vẫn cần được xác minh nguồn và phạm vi; việc nó đi qua queue hoặc mạng riêng không làm dữ liệu tự động đáng tin.
+For every channel, identify how identity and tenant context are propagated. An internal message still requires source and scope verification; passing through a queue or private network does not automatically make data trustworthy.
 
-## 3. Tạo fixture có ít nhất hai tenant độc lập
+## 3. Creating Fixtures with at Least Two Independent Tenants
 
-Fixture là dữ liệu nền mà test sử dụng. Một fixture tốt phải tạo ra những trường hợp có thể phân biệt rõ tenant, membership và ownership.
+Fixtures are the baseline data used by tests. A good fixture must clearly distinguish tenants, memberships, and ownership.
 
-Ví dụ bộ dữ liệu:
+Example dataset:
 
-| Thành phần | Tenant A (`acme`) | Tenant B (`globex`) |
+| Component | Tenant A (`acme`) | Tenant B (`globex`) |
 |---|---|---|
 | User owner | `alice-a` | `bob-b` |
 | User viewer | `viewer-a` | `viewer-b` |
@@ -95,221 +95,221 @@ Ví dụ bộ dữ liệu:
 | File | `file-a` | `file-b` |
 | Membership | Active | Active |
 
-Thêm một số trường hợp biên:
+Add edge cases:
 
-- User có membership active ở cả A và B nhưng role khác nhau theo từng tenant.
-- User đã bị thu hồi membership ở A nhưng còn giữ token hoặc cursor cũ.
-- User không thuộc tenant nào trong hai tenant.
-- Service principal chỉ được cấp quyền trên một tenant.
-- Đối tượng con có ID hợp lệ nhưng thuộc parent hoặc tenant khác.
-- Hai tenant có tài nguyên cùng tên; nếu hệ thống cho phép ID giống nhau trong namespace tenant, tạo dữ liệu có cùng ID ở hai tenant để kiểm tra khóa ghép.
-- Đối tượng đã chuyển tenant hoặc đã bị xóa theo trạng thái nghiệp vụ.
+- User with active memberships in both A and B, holding different roles in each tenant.
+- User whose membership in A was revoked, while still holding an old token or cursor.
+- User belonging to neither tenant.
+- Service principal granted access to only one tenant.
+- Child object with a valid ID belonging to a different parent or tenant.
+- Two tenants having resources with the same name; if the system allows identical IDs across tenant namespaces, seed matching IDs in both tenants to test composite keys.
+- Objects transferred across tenants or logically deleted per business state.
 
-Không tái sử dụng fixture một cách khiến test phụ thuộc thứ tự chạy. Mỗi test hoặc test class cần dữ liệu cô lập, reset trạng thái rõ ràng và không dùng ID ngẫu nhiên không thể truy vết trong failure output.
+Do not reuse fixtures in a way that creates test order dependencies. Each test or test class needs isolated data, clean state resets, and traceable IDs rather than untraceable random IDs in failure output.
 
-### 3.1. Gắn tenant context với principal
+### 3.1. Binding Tenant Context to Principals
 
-Tạo token/session test tương ứng với từng principal. Claim tenant trong token chỉ được sử dụng sau khi test security layer xác minh token. Nếu API cho phép chọn tenant qua path hoặc header, hãy kiểm tra server xác minh membership của principal trong tenant được yêu cầu.
+Create test tokens/sessions corresponding to each principal. Tenant claims in tokens should only be relied upon after testing that the security layer validates the token. If the API permits selecting a tenant via path or header, test that the server verifies the principal's membership in the requested tenant.
 
-Ít nhất cần các cặp sau:
+Include at least the following pairs:
 
-| Principal đã xác thực | Tenant được request | Mục tiêu |
+| Authenticated Principal | Requested Tenant | Objective |
 |---|---|---|
-| User A | A | Luồng hợp lệ trong tenant của mình |
-| User A | B | Thử đổi tenant sang phạm vi khác |
-| User B | A | Thử truy cập ngược lại |
-| User A và B | A rồi B | Xác minh quyền được tính riêng theo tenant đang chọn |
-| User đã bị thu hồi membership A | A | Xác minh quyền cũ hết hiệu lực theo policy |
-| Service A | B | Xác minh service không được mở rộng phạm vi |
+| User A | A | Valid flow within own tenant |
+| User A | B | Attempt to switch tenant to another scope |
+| User B | A | Attempt reverse cross-tenant access |
+| User A and B | A then B | Verify permissions are evaluated per active tenant |
+| User with revoked membership A | A | Verify old permissions expire per policy |
+| Service A | B | Verify service cannot expand its scope |
 
-Nếu token chỉ đại diện một tenant, việc gửi tenant khác trong path/header phải bị từ chối. Nếu principal có thể chọn tenant, server cần tra cứu membership và tạo tenant context mới sau khi xác minh. Test phải phản ánh đúng semantics của hệ thống.
+If a token represents only a single tenant, sending a different tenant in the path/header must be rejected. If a principal can choose a tenant, the server must look up membership and build a new tenant context after verification. Tests must accurately reflect the system's semantics.
 
-## 4. Ma trận test cross-tenant cho từng operation
+## 4. Cross-Tenant Test Matrix per Operation
 
-Không có một payload duy nhất phù hợp cho mọi endpoint. Hãy kết hợp loại operation, vị trí dữ liệu đầu vào, quan hệ tài nguyên và side effect để tạo test case. Mục tiêu là ít nhất có một test tenant isolation phù hợp cho mỗi operation và mở rộng thêm khi endpoint có nhiều đường truy cập.
+No single payload fits every endpoint. Combine operation type, input data location, resource relationships, and side effects to design test cases. The goal is at least one tailored tenant isolation test per operation, expanding further when an endpoint has multiple access paths.
 
-### 4.1. Ma trận cơ bản theo hành vi
+### 4.1. Baseline Matrix by Behavior
 
-| Loại operation | Test hợp lệ | Test cross-tenant bắt buộc | Điều cần xác minh |
+| Operation Type | Valid Test | Mandatory Cross-Tenant Test | What to Verify |
 |---|---|---|---|
-| GET detail | User A đọc object A | User A yêu cầu object B | Không có dữ liệu B trong response hoặc metadata |
-| GET list | User A xem collection A | Collection có dữ liệu A và B | Chỉ trả bản ghi được phép; count/cursor cũng đúng |
-| Search/filter | Tìm object A | Query khớp cả object A và B | Không lộ hit, snippet, facet hoặc total của B |
-| POST create | User A tạo object trong A | Gửi `tenantId=B` hoặc parent ID thuộc B | Object không được tạo trong B |
-| PUT/PATCH | User A cập nhật object A | User A cập nhật object B | Dữ liệu B không đổi; không có side effect |
-| DELETE | User A xóa object A | User A xóa object B | Object B còn nguyên và không phát event xóa |
-| Nested resource | User A thao tác child A thuộc parent A | Ghép parent A với child B hoặc parent B với child A | Quan hệ cha-con và tenant đều được kiểm tra |
-| Bulk | User A thao tác danh sách ID A | Trộn ID A và B | Kết quả đúng semantics all-or-nothing/partial |
-| Export | User A tạo export A | Thử filter, ID hoặc job scope B | File chỉ chứa dữ liệu được phép |
-| File download | User A tải file A | Dùng file ID hoặc signed URL của B | Không tải được nội dung B |
-| Async job | User A tạo job A | Job tham chiếu tài nguyên B hoặc membership bị thu hồi | Worker kiểm tra lại tenant và grant theo policy |
+| GET detail | User A reads object A | User A requests object B | No B data in response or metadata |
+| GET list | User A views collection A | Collection contains A and B data | Only allowed records returned; counts/cursors also accurate |
+| Search/filter | Search object A | Query matches both A and B objects | No hits, snippets, facets, or totals leaked from B |
+| POST create | User A creates object in A | Send `tenantId=B` or parent ID belonging to B | Object is not created in B |
+| PUT/PATCH | User A updates object A | User A updates object B | B's data unchanged; no side effects |
+| DELETE | User A deletes object A | User A deletes object B | Object B intact and no delete event emitted |
+| Nested resource | User A acts on child A under parent A | Pair parent A with child B or parent B with child A | Both parent-child relationship and tenant checked |
+| Bulk | User A acts on list of A IDs | Mix A and B IDs | Result obeys all-or-nothing/partial semantics |
+| Export | User A creates export A | Try filter, ID, or job scope B | File contains only allowed data |
+| File download | User A downloads file A | Use file ID or signed URL of B | Cannot download B's content |
+| Async job | User A creates job A | Job references B's resource or membership revoked | Worker re-verifies tenant and grants per policy |
 
-### 4.2. Biến đổi request có hệ thống
+### 4.2. Systematic Request Mutations
 
-Với endpoint có tenant context, thay đổi từng nguồn dữ liệu có thể ảnh hưởng đến phạm vi:
+For endpoints with a tenant context, mutate each data source that can influence scope:
 
-- Path tenant ID: đổi A thành B.
-- Path resource ID: giữ tenant A nhưng thay ID bằng object B.
-- Parent/child ID: dùng parent A cùng child B.
-- Query parameter: thêm `tenantId=B`, `ownerId` hoặc filter khác nếu endpoint hỗ trợ.
-- Header: thử tenant header, organization header hoặc custom scope header.
-- JSON body: thêm hoặc sửa `tenantId`, `ownerId`, `createdBy`, `accountId`.
-- Bulk array: trộn ID A, B và ID không tồn tại.
-- Cursor/page token: tái sử dụng cursor được phát hành trong tenant A ở tenant B.
-- File metadata: thay object key, storage path hoặc resource reference.
-- Webhook/job payload: thay tenant/resource reference và xác minh chữ ký hoặc danh tính producer.
+- Path tenant ID: swap A to B.
+- Path resource ID: keep tenant A while replacing ID with object B.
+- Parent/child ID: combine parent A with child B.
+- Query parameter: inject `tenantId=B`, `ownerId`, or other supported filters.
+- Header: tamper with tenant header, organization header, or custom scope header.
+- JSON body: add or modify `tenantId`, `ownerId`, `createdBy`, `accountId`.
+- Bulk array: mix IDs from A, B, and nonexistent IDs.
+- Cursor/page token: reuse a cursor issued in tenant A within tenant B.
+- File metadata: swap object key, storage path, or resource reference.
+- Webhook/job payload: swap tenant/resource references and verify signatures or producer identity.
 
-Chỉ thử các trường có liên quan đến contract và kiến trúc endpoint. Nếu một trường không được hỗ trợ, test nên xác minh request bị từ chối hoặc trường bị bỏ qua đúng theo contract. Không mặc định mọi endpoint phải nhận `tenantId` trong body.
+Test only fields relevant to the endpoint's contract and architecture. If a field is unsupported, the test should verify that the request is rejected or the field is ignored strictly per contract. Do not assume every endpoint must accept `tenantId` in the body.
 
-### 4.3. Thử cả ID hợp lệ và ID không tồn tại
+### 4.3. Test Both Valid and Nonexistent IDs
 
-Một test chỉ dùng ID ngẫu nhiên không tồn tại có thể không phát hiện BOLA. Luôn có trường hợp dùng ID thật của tenant khác, vì đó là điều kiện kiểm tra quan trọng nhất. Đồng thời thử ID không tồn tại để xác minh API không tạo ra khác biệt phản hồi làm lộ sự tồn tại của tài nguyên nếu chính sách yêu cầu che giấu.
+A test using only random nonexistent IDs may miss BOLA. Always include cases using real IDs from another tenant, as that is the most critical check. Simultaneously test nonexistent IDs to confirm the API does not produce differing responses that leak resource existence when policy requires hiding it.
 
-Nếu ID toàn cục và không thể trùng giữa tenant, vẫn phải kiểm tra tenant predicate. Tính khó đoán hoặc duy nhất của UUID không thay thế authorization.
+Even when IDs are global and cannot collide across tenants, the tenant predicate must still be enforced. UUID unpredictability or uniqueness does not replace authorization.
 
-## 5. Kiểm thử đọc dữ liệu: detail, list, search và metadata
+## 5. Testing Reads: Detail, List, Search, and Metadata
 
-Đọc dữ liệu không chỉ là lấy nội dung một bản ghi. Các thông tin phụ có thể tiết lộ sự tồn tại hoặc quy mô dữ liệu của tenant khác.
+Reading data is not limited to retrieving a single record's contents. Auxiliary fields can reveal the existence or scale of another tenant's data.
 
-### 5.1. Detail endpoint
+### 5.1. Detail Endpoints
 
-Với `GET /orders/{orderId}`, thực hiện ít nhất hai request: user A đọc `order-a` thành công và user A thử đọc `order-b`. Kết quả từ chối phải theo contract, ví dụ `404` để che giấu tài nguyên hoặc `403` khi chính sách cho phép công bố sự tồn tại. Kiểm tra response không chứa customer name, amount, trạng thái, tenant ID hoặc error detail của order B.
+For `GET /orders/{orderId}`, execute at least two requests: user A reads `order-a` successfully and user A attempts to read `order-b`. Rejection must match the contract, e.g., `404` to conceal resource existence or `403` when policy allows disclosing existence. Verify the response contains no customer name, amount, status, tenant ID, or error details from order B.
 
-Nếu endpoint trả object có quan hệ lồng nhau, kiểm tra cả nested customer, payment, attachment, comment và audit metadata. Đối tượng cha thuộc A không cho phép serializer trả nested object thuộc B do quan hệ dữ liệu sai.
+If the endpoint returns objects with nested relationships, inspect nested customer, payment, attachment, comment, and audit metadata as well. A parent object belonging to A must never allow serializers to return nested objects belonging to B due to corrupted data links.
 
-### 5.2. Collection và pagination
+### 5.2. Collections and Pagination
 
-Seed dữ liệu xen kẽ A và B, sau đó gọi list bằng principal A. Kiểm tra mọi phần tử thuộc tập được phép của A. Không chỉ kiểm tra trang đầu: chạy qua nhiều trang và xác minh không có bản ghi B xuất hiện ở page tiếp theo.
+Seed interleaved A and B data, then call the list endpoint as principal A. Verify every returned element belongs to A's allowed set. Do not check only the first page: iterate across multiple pages and ensure no record from B appears on subsequent pages.
 
-Kiểm tra:
+Verify:
 
-- `totalElements`, `totalCount` hoặc tổng kết quả chỉ tính dữ liệu caller được phép xem.
-- `nextCursor` và `previousCursor` không mã hóa hoặc tham chiếu dữ liệu B theo cách có thể khai thác.
-- Cursor phát hành ở A không thể bỏ qua filter khi dùng trong B.
-- Sorting, grouping và pagination được thực hiện trên tập dữ liệu đã lọc theo quyền.
-- Không trả tên tenant, owner, ID hoặc metadata của B trong page summary.
+- `totalElements`, `totalCount`, or total result counts include only data the caller is allowed to see.
+- `nextCursor` and `previousCursor` do not encode or reference B's data in an exploitable way.
+- Cursors issued in A cannot bypass filters when used in B.
+- Sorting, grouping, and pagination execute over the permission-filtered dataset.
+- No tenant names, owners, IDs, or metadata from B appear in page summaries.
 
-Một implementation lọc dữ liệu sau khi truy vấn toàn bộ collection có thể trả đúng các phần tử nhưng vẫn lộ count, tốn tài nguyên và tạo race. Kiểm thử integration cần xác minh query/repository scope hoặc kết quả database phù hợp, không chỉ dựa vào UI.
+An implementation that filters data after querying the entire collection might return the right items yet still leak counts, waste resources, and introduce races. Integration tests must verify proper query/repository scoping or database results, not rely solely on UI checks.
 
-### 5.3. Search, filter, autocomplete và aggregate
+### 5.3. Search, Filters, Autocomplete, and Aggregations
 
-Search index và reporting store phải áp dụng tenant filter ở phía server. Test query có từ khóa khớp dữ liệu ở cả A và B, sau đó kiểm tra:
+Search indexes and reporting stores must apply tenant filters server-side. Test queries whose keywords match records in both A and B, then verify:
 
-- Hits chỉ chứa tài liệu caller được phép xem.
-- Snippet và highlight không chứa nội dung B.
-- Facet, bucket, group count và total không tiết lộ dữ liệu ngoài phạm vi.
-- Autocomplete không gợi ý tên khách hàng, project hoặc tài liệu B.
-- Bộ lọc `owner`, `status`, `createdBy` không thể mở rộng phạm vi.
-- Export kết quả search dùng cùng policy với endpoint search.
+- Hits contain only documents the caller is allowed to see.
+- Snippets and highlights contain no content from B.
+- Facets, buckets, group counts, and totals disclose no out-of-scope data.
+- Autocomplete never suggests customer names, projects, or documents from B.
+- Filters such as `owner`, `status`, and `createdBy` cannot broaden the scope.
+- Exporting search results uses the same policy as the search endpoint.
 
-Aggregate có thể làm lộ thông tin ngay cả khi không trả từng bản ghi. Nếu một báo cáo cho biết số giao dịch hoặc doanh thu của tenant B, đó vẫn là rò rỉ cross-tenant.
+Aggregations can leak information even without returning individual records. If a report reveals tenant B's transaction count or revenue, that is still a cross-tenant leak.
 
-## 6. Kiểm thử ghi dữ liệu và side effect
+## 6. Testing Writes and Side Effects
 
-Với endpoint tạo, cập nhật, xóa hoặc chuyển trạng thái, response từ chối chưa đủ. Cần chụp trạng thái trước request và so sánh sau request.
+For create, update, delete, or state transition endpoints, a rejection response is not enough. Capture state before the request and compare it afterward.
 
 ### 6.1. Create
 
-Gửi request tạo tài nguyên trong tenant A nhưng chèn `tenantId=B`, `ownerId` thuộc B hoặc parent ID thuộc B. Kiểm tra server lấy tenant và actor từ security context, không tin các trường do client tự khai báo.
+Send a resource creation request in tenant A while injecting `tenantId=B`, `ownerId` belonging to B, or a parent ID belonging to B. Verify the server takes tenant and actor from the security context rather than trusting client-supplied fields.
 
-Kết quả mong đợi có thể là từ chối trường lạ, bỏ qua trường server-managed hoặc từ chối quan hệ parent ngoài phạm vi theo contract. Dù chọn semantics nào, object mới không được tạo trong B và không được gắn với tài nguyên B.
+The expected outcome may be rejecting unknown fields, ignoring server-managed fields, or rejecting out-of-scope parent relationships per contract. Regardless of the chosen semantics, the new object must never be created in B or linked to B's resources.
 
-### 6.2. Update và delete
+### 6.2. Update and Delete
 
-Với object B, user A thử đổi field bình thường, field nhạy cảm và trạng thái. Kiểm tra:
+Against object B, user A attempts to modify normal fields, sensitive fields, and states. Verify:
 
-- Giá trị lưu trữ không thay đổi.
-- `updatedAt`, version hoặc audit row không bị thay đổi ngoài ý muốn.
-- Không phát event `OrderUpdated`, `ResourceDeleted` hoặc message tương đương.
-- Không gọi dịch vụ ngoài, gửi thông báo hoặc tạo tác vụ nền.
-- Response không trả representation của object B.
+- Stored values remain unchanged.
+- `updatedAt`, version, or audit rows are not unexpectedly modified.
+- No `OrderUpdated`, `ResourceDeleted`, or equivalent events are emitted.
+- No external service calls, notifications, or background tasks are triggered.
+- The response does not return a representation of object B.
 
-Nếu endpoint có optimistic locking, test cả version hợp lệ và version cũ để bảo đảm conflict không bỏ qua tenant predicate.
+If the endpoint uses optimistic locking, test both valid and stale versions to ensure conflict handling does not bypass the tenant predicate.
 
-### 6.3. Bulk operations
+### 6.3. Bulk Operations
 
-Với danh sách `[objectA1, objectB1]`, contract cần quy định all-or-nothing hay partial success.
+With a list `[objectA1, objectB1]`, the contract must specify all-or-nothing or partial success.
 
-- **All-or-nothing:** nếu có một ID ngoài phạm vi, không đối tượng nào bị thay đổi.
-- **Partial success:** chỉ đối tượng caller được phép mới được xử lý; response liệt kê kết quả theo cách không tiết lộ thông tin của ID ngoài phạm vi.
+- **All-or-nothing:** if any ID is out of scope, zero objects are modified.
+- **Partial success:** only objects authorized for the caller are processed; the response reports per-item outcomes without leaking details about out-of-scope IDs.
 
-Không chấp nhận hành vi ngẫu nhiên phụ thuộc thứ tự ID hoặc transaction. Test thêm danh sách trùng ID, ID không tồn tại và danh sách lớn sát giới hạn.
+Random behavior depending on ID order or transaction boundaries is unacceptable. Also test duplicate IDs, nonexistent IDs, and large lists near size limits.
 
-### 6.4. Side effect phải được kiểm tra riêng
+### 6.4. Side Effects Must Be Verified Explicitly
 
-Theo loại nghiệp vụ, kiểm tra số lượng hoặc nội dung của:
+Depending on the business domain, check counts or contents of:
 
-- Outbox event và message trong queue.
-- Email, SMS, push notification hoặc webhook đã gửi.
-- Payment/refund, inventory reservation hoặc shipment request.
-- File được tạo, thay thế hoặc xóa.
-- Audit record và trạng thái workflow.
-- Background job hoặc scheduled task.
+- Outbox events and queued messages.
+- Emails, SMS, push notifications, or webhooks dispatched.
+- Payments/refunds, inventory reservations, or shipment requests.
+- Files created, replaced, or deleted.
+- Audit records and workflow states.
+- Background jobs or scheduled tasks.
 
-Nếu một request bị từ chối nhưng đã phát message trước khi transaction rollback, hệ thống vẫn có thể tạo side effect ngoài ý muốn. Với external service, dùng mock hoặc sandbox trong test và xác minh không có request được gửi.
+If a rejected request already emitted a message before transaction rollback, the system can still trigger unintended side effects. For external services, use mocks or sandboxes in tests and verify zero calls occurred.
 
-## 7. Kiểm thử tenant context, membership và thu hồi quyền
+## 7. Testing Tenant Context, Membership, and Revocation
 
-Tenant context thường được hình thành từ token, session hoặc tenant selector. Test phải xác minh nguồn context và thời điểm quyền có hiệu lực.
+Tenant context is typically derived from tokens, sessions, or tenant selectors. Tests must verify both the context source and when permissions take effect.
 
-Các trường hợp cần có:
+Required scenarios:
 
-1. Token A truy cập object A: được phép theo role/relationship.
-2. Token A đổi tenant path/header thành B: bị từ chối nếu token không có membership B.
-3. User có membership A và B: quyền được tính theo tenant đang hoạt động, không dùng role của tenant còn lại.
-4. Membership A bị thu hồi: request mới bị từ chối theo thời hạn hiệu lực đã công bố.
-5. Token được phát hành trước khi thu hồi: hệ thống xử lý theo cơ chế revocation, token lifetime hoặc membership revalidation đã chọn.
-6. Role hạ từ admin xuống viewer: các thao tác ghi không tiếp tục được phép bởi cache hoặc claim cũ ngoài thời hạn được chấp nhận.
-7. Service principal A gọi service B: audience, scope và tenant grant không cho phép mở rộng quyền.
-8. Tenant bị khóa hoặc suspended: endpoint dữ liệu áp dụng cùng policy cho request đồng bộ và tác vụ nền.
+1. Token A accesses object A: allowed per role/relationship.
+2. Token A switches path/header tenant to B: rejected if token lacks membership in B.
+3. User holds memberships in A and B: permissions are computed per active tenant, never using the other tenant's role.
+4. Membership A is revoked: new requests are rejected within the published effective window.
+5. Token issued before revocation: system behaves according to the chosen revocation, token lifetime, or membership revalidation mechanism.
+6. Role downgraded from admin to viewer: write operations do not remain allowed due to stale caches or claims beyond acceptable windows.
+7. Service principal A calls service B: audience, scope, and tenant grants do not permit privilege escalation.
+8. Tenant is locked or suspended: data endpoints apply the same policy to synchronous requests and background tasks.
 
-Nếu hệ thống cho phép chọn tenant ở mỗi request, test chuyển qua lại A/B trong cùng session. Đảm bảo request tenant B không kế thừa context, cache hoặc transaction state của request A.
+If the system lets users select a tenant per request, test switching back and forth between A and B within the same session. Ensure tenant B requests never inherit context, cache, or transaction state from A requests.
 
-## 8. Kiểm thử các kênh gián tiếp
+## 8. Testing Indirect Channels
 
-Cross-tenant bug thường xuất hiện khi dữ liệu đi qua thành phần khác với REST controller chính.
+Cross-tenant bugs frequently appear when data flows through components outside the main REST controller.
 
-### 8.1. File upload, download và signed URL
+### 8.1. File Uploads, Downloads, and Signed URLs
 
-- User A không thể tải file B bằng cách thay file ID hoặc storage key.
-- Endpoint cấp signed URL xác minh quyền trước khi ký.
-- Signed URL chỉ cho phép object và method dự kiến, có thời hạn phù hợp.
-- URL của B không được trả trong response hoặc log của A.
-- Upload không thể ghi đè object key thuộc B.
-- Metadata file, thumbnail, preview và OCR output cũng giữ tenant scope.
+- User A cannot download B's file by swapping the file ID or storage key.
+- Signed URL issuance endpoints verify permissions before signing.
+- Signed URLs permit only the intended object and method, with an appropriate expiration.
+- B's URLs are never returned in A's responses or logs.
+- Uploads cannot overwrite object keys belonging to B.
+- File metadata, thumbnails, previews, and OCR output also preserve tenant scope.
 
-Test signed URL cần phân biệt quyền tại thời điểm cấp URL với quyền khi sử dụng URL. Signed URL thường là bearer capability có thể tiếp tục hoạt động đến khi hết hạn; thiết kế phải chọn thời hạn và cơ chế thu hồi phù hợp với độ nhạy cảm.
+Signed URL tests must distinguish permissions at issuance time from permissions at usage time. Signed URLs are typically bearer capabilities that remain usable until expiration; the design must choose lifetimes and revocation mechanisms matching data sensitivity.
 
-### 8.2. Export, import và background job
+### 8.2. Exports, Imports, and Background Jobs
 
-Khi user A yêu cầu export, job cần giữ tenant context và actor identity đã xác minh. Worker phải truy vấn dữ liệu theo tenant và policy, không nhận danh sách ID tùy ý rồi đọc bằng quyền service rộng.
+When user A requests an export, the job must preserve the verified tenant context and actor identity. Workers must query data scoped by tenant and policy rather than accepting arbitrary ID lists and reading them with broad service privileges.
 
-Test các tình huống:
+Test scenarios:
 
-- A tạo export chỉ chứa dữ liệu A.
-- A thay filter hoặc resource ID để yêu cầu dữ liệu B.
-- A xem job status hoặc download file export của B.
-- Membership A bị thu hồi trước khi worker chạy hoặc trước khi download.
-- Retry job không làm mất tenant context hoặc dùng lại context từ job trước.
-- Import không thể gán record vào tenant B bằng field trong file CSV/JSON.
+- A creates an export containing only A's data.
+- A alters filters or resource IDs to request B's data.
+- A views B's job status or downloads B's export file.
+- A's membership is revoked before the worker runs or before download.
+- Job retries do not lose tenant context or reuse context from a prior job.
+- Imports cannot assign records into tenant B via fields inside CSV/JSON files.
 
-Với job chạy lâu, contract cần quy định quyền được chốt lúc enqueue hay được kiểm tra lại lúc thực thi/download. Test phải phản ánh semantics đó.
+For long-running jobs, the contract must specify whether permissions are frozen at enqueue time or re-checked at execution/download time. Tests must reflect those semantics.
 
-### 8.3. GraphQL và websocket
+### 8.3. GraphQL and Websockets
 
-GraphQL có thể kiểm tra quyền ở resolver gốc nhưng bỏ sót field resolver hoặc nested relation. Test query yêu cầu nhiều tenant-aware field trong cùng một request, alias, fragment, batch và pagination. Kiểm tra cả error path không trả dữ liệu một phần của tenant B.
+GraphQL may check permissions in the root resolver while missing field resolvers or nested relations. Test queries requesting multiple tenant-aware fields in one request, aliases, fragments, batching, and pagination. Verify error paths do not return partial data belonging to tenant B.
 
-Với websocket, xác minh tenant context ở thời điểm handshake và khi subscribe vào channel. User A không được subscribe topic B bằng cách thay tenant ID hoặc resource ID. Khi membership bị thu hồi, kết nối/subscription phải bị đóng hoặc quyền được đánh giá lại theo policy.
+For websockets, verify tenant context during handshake and when subscribing to channels. User A must not subscribe to topic B by swapping tenant ID or resource ID. When membership is revoked, close connections/subscriptions or re-evaluate permissions per policy.
 
-### 8.4. Webhook và service-to-service
+### 8.4. Webhooks and Service-to-Service Calls
 
-Webhook cần xác minh chữ ký hoặc cơ chế xác thực producer, chống replay và ánh xạ external account sang tenant phía server. Không tin `tenantId` trong payload chỉ vì chữ ký hợp lệ; chữ ký chứng minh nguồn gửi, còn mapping tenant vẫn phải được xác minh.
+Webhooks must verify signatures or producer authentication, defend against replay, and map external accounts to tenants server-side. Never trust `tenantId` in the payload solely because the signature is valid; the signature proves the sender, while the tenant mapping must still be verified.
 
-Với service-to-service, kiểm thử audience, scope, workload identity và delegation. Một service có quyền tenant A không được dùng token của nó để truy cập B. Nếu có cross-tenant grant hợp lệ, kiểm thử đúng phạm vi grant, thời hạn và audit.
+For service-to-service calls, test audience, scope, workload identity, and delegation. A service authorized for tenant A must not use its token to access B. Where valid cross-tenant grants exist, test grant boundaries, expiration, and auditing.
 
-## 9. Ví dụ kiểm thử integration với Spring Boot
+## 9. Spring Boot Integration Test Example
 
-Ví dụ dưới đây minh họa hai tenant có dữ liệu riêng và dùng JWT test principal. Route và repository là ví dụ; cần điều chỉnh theo API thực tế. Helper `seedTenantsAndOrders()` cần reset hoặc tạo fixture cô lập cho từng test, gồm tenant A/B, user A/B và order tương ứng; không để dữ liệu từ lần chạy trước làm test phụ thuộc thứ tự.
+The example below illustrates two tenants with separate data using test JWT principals. Routes and repositories are illustrative; adapt them to your actual API. The `seedTenantsAndOrders()` helper must reset or create isolated fixtures per test, including tenants A/B, users A/B, and corresponding orders; do not let data from previous runs make tests order-dependent.
 
 ```java
 @SpringBootTest
@@ -371,11 +371,11 @@ class OrderTenantIsolationIT {
 }
 ```
 
-Đoạn test giả định contract che giấu tài nguyên ngoài phạm vi bằng `404`; nếu API công bố `403`, hãy assert theo contract đã chọn. Có thể bổ sung assertion để response không chứa marker nhạy cảm được seed trong order B. `jwt()` là post-processor của Spring Security Test tạo một principal đã xác thực cho test; nó không kiểm tra chữ ký JWT, issuer hoặc audience. Các điều kiện xác minh token cần có integration test riêng cho decoder/resource server. Test ở đây cần giữ security chain và authorization thực tế của ứng dụng, không mock phần tenant authorization, để kiểm tra cả filter, context resolver, service và repository.
+This test assumes the contract conceals out-of-scope resources with `404`; if the API returns `403`, assert according to your chosen contract. Additional assertions can verify that the response contains no sensitive markers seeded into order B. `jwt()` is a Spring Security Test post-processor that builds an authenticated principal for testing; it does not verify JWT signatures, issuer, or audience. Token verification rules need separate integration tests for the decoder/resource server. Tests here should keep the real application security chain and authorization rather than mocking tenant authorization, so filters, context resolvers, services, and repositories are all exercised.
 
-### 9.1. Kiểm tra cập nhật không tạo side effect
+### 9.1. Verifying Updates Create No Side Effects
 
-Với endpoint ghi, chụp giá trị trước request, số event/outbox và số job. Sau request bị từ chối, xác minh tất cả giữ nguyên:
+For write endpoints, capture values, outbox/event counts, and job counts before the request. After the rejected request, verify everything remains unchanged:
 
 ```java
 @Test
@@ -410,45 +410,45 @@ void tenantAUserCannotChangeTenantBOrder() throws Exception {
 }
 ```
 
-Đây là minh họa cho một side effect được lưu trong database. Nếu ứng dụng gửi email, gọi payment gateway hoặc publish message trực tiếp, hãy dùng fake server, mock transport hoặc test broker để xác minh không có lời gọi nào xảy ra. Với outbox, cần kiểm tra đúng transaction và trạng thái commit/rollback của ứng dụng.
+This illustrates a database-persisted side effect. If the application sends emails, calls payment gateways, or publishes messages directly, use fake servers, mock transports, or test brokers to verify zero invocations occurred. For outboxes, verify the real transaction and commit/rollback behavior of the application.
 
-### 9.2. Test helper không được tạo lỗ hổng
+### 9.2. Test Helpers Must Not Introduce Blind Spots
 
-Test helper nên tạo token qua cơ chế test của framework nhưng vẫn giữ các claim cần kiểm tra. Không viết helper luôn gắn tenant ID từ path vào JWT vì như vậy test sẽ vô tình hợp thức hóa tenant do client yêu cầu. Principal và tenant claim cần là hai đầu vào độc lập để có thể thử mismatch.
+Test helpers should construct tokens via the framework's test mechanism while preserving the claims under test. Never write a helper that automatically copies the path's tenant ID into the JWT, as doing so will inadvertently validate the client-requested tenant. Principal and tenant claims must be independent inputs so mismatches can be tested.
 
-## 10. Kiểm thử ở các tầng khác nhau
+## 10. Testing Across Different Layers
 
-Mỗi tầng bắt được một loại lỗi. Chỉ dùng unit test policy không chứng minh controller đã gọi policy; chỉ dùng API test không luôn phát hiện constraint dữ liệu sai hoặc RLS bị cấu hình nhầm.
+Each layer catches different classes of bugs. Unit testing policies alone does not prove controllers invoke them; API tests alone do not always expose faulty data constraints or misconfigured RLS.
 
-| Tầng | Nội dung | Ví dụ |
+| Layer | Scope | Example |
 |---|---|---|
-| Unit | Policy, tenant resolver, ownership rule | Principal A không có membership B |
-| Repository/integration | Tenant predicate, join, update/delete scope | Query không trả object B cho context A |
-| API integration | Security filter, controller, serialization, error mapping | JWT A gọi endpoint với ID B |
-| Data integrity | Foreign key, unique key, RLS, transaction | Child A không thể tham chiếu parent B |
-| Async integration | Queue consumer, export worker, retry | Job A không đọc dữ liệu B |
-| End-to-end | Gateway, cache, search, storage và service thật | Request qua đường triển khai không rò dữ liệu |
-| Security regression | IDOR/BOLA, tenant switching, metadata leak | Bộ test lặp lại cho mọi release |
+| Unit | Policy, tenant resolver, ownership rules | Principal A lacks membership in B |
+| Repository/integration | Tenant predicates, joins, update/delete scopes | Query returns no B objects for context A |
+| API integration | Security filters, controllers, serialization, error mapping | JWT A calls endpoint with ID B |
+| Data integrity | Foreign keys, unique keys, RLS, transactions | Child A cannot reference parent B |
+| Async integration | Queue consumers, export workers, retries | Job A does not read B's data |
+| End-to-end | Real gateway, cache, search, storage, and services | Requests through deployment path leak no data |
+| Security regression | IDOR/BOLA, tenant switching, metadata leaks | Repeatable suite run for every release |
 
-Không cần chạy toàn bộ E2E cho mọi biến thể ở mỗi commit. Có thể chạy unit và integration trong mỗi pull request, sau đó chạy một bộ E2E đại diện trong pipeline release. Tuy nhiên, mọi operation phải có test tự động ở ít nhất tầng phù hợp và được truy vết trong inventory.
+You do not need to run full E2E variants on every commit. Run unit and integration tests on every pull request, and a representative E2E suite in release pipelines. However, every operation must have automated tests at an appropriate layer and be traceable in the inventory.
 
-## 11. Tự động hóa coverage cho mọi endpoint
+## 11. Automating Coverage for Every Endpoint
 
-Một bộ test tốt cần chứng minh độ bao phủ, không chỉ có nhiều test case. Tạo bảng coverage với một dòng cho mỗi operation:
+A strong test suite must demonstrate coverage, not merely contain many test cases. Maintain a coverage table with one row per operation:
 
-| Operation ID | Tenant-aware? | Cross-tenant test | Side-effect test | Kênh phụ | Trạng thái |
+| Operation ID | Tenant-Aware? | Cross-Tenant Test | Side-Effect Test | Secondary Channel | Status |
 |---|---|---|---|---|---|
-| `getOrder` | Có | `getOrder_deniesOtherTenant` | Không áp dụng | Cache | Có test |
-| `listOrders` | Có | `listOrders_filtersOtherTenant` | Không áp dụng | Cursor/search | Có test |
-| `updateOrder` | Có | `updateOrder_doesNotChangeOtherTenant` | Outbox | Event | Có test |
-| `deleteProject` | Có | `deleteProject_deniesOtherTenant` | Event/job | Audit | Có test |
-| `getServiceStatus` | Global | `status_isPublicAndTenantIndependent` | Không áp dụng | CDN | Có test |
+| `getOrder` | Yes | `getOrder_deniesOtherTenant` | N/A | Cache | Covered |
+| `listOrders` | Yes | `listOrders_filtersOtherTenant` | N/A | Cursor/search | Covered |
+| `updateOrder` | Yes | `updateOrder_doesNotChangeOtherTenant` | Outbox | Event | Covered |
+| `deleteProject` | Yes | `deleteProject_deniesOtherTenant` | Event/job | Audit | Covered |
+| `getServiceStatus` | Global | `status_isPublicAndTenantIndependent` | N/A | CDN | Covered |
 
-Tên operation trong bảng chỉ là ví dụ. Trong dự án, có thể sinh danh sách operation từ OpenAPI rồi đối chiếu với test ID hoặc metadata tùy chỉnh. Build nên cảnh báo khi có operation mới chưa được phân loại tenant-aware/global hoặc chưa có test tương ứng.
+Operation names in this table are examples. In real projects, generate the operation list from OpenAPI and cross-reference it with test IDs or custom metadata. The build should warn whenever a new operation has not been classified as tenant-aware/global or lacks corresponding tests.
 
-### 11.1. Dùng contract metadata để đánh dấu phạm vi
+### 11.1. Using Contract Metadata to Mark Scope
 
-OpenAPI có thể dùng extension nội bộ như `x-tenant-scope` để khai báo operation cần tenant isolation:
+OpenAPI can use an internal extension such as `x-tenant-scope` to declare operations requiring tenant isolation:
 
 ```yaml
 paths:
@@ -463,78 +463,78 @@ paths:
           description: Order not found in the active tenant
 ```
 
-Extension này chỉ là metadata phục vụ review và tooling; nó không tự enforce authorization. CI có thể so sánh danh sách operation mang `x-tenant-scope: required` với danh sách test. Mọi ngoại lệ `global` cần có lý do, người review và test chứng minh hành vi công khai/độc lập tenant là có chủ đích.
+This extension is purely metadata for review and tooling; it does not enforce authorization by itself. CI can compare the list of operations marked `x-tenant-scope: required` against the test inventory. Every `global` exception needs justification, a reviewer, and tests proving that public/tenant-independent behavior is intentional.
 
-### 11.2. Không dùng coverage theo số lượng test làm bằng chứng duy nhất
+### 11.2. Do Not Use Test Count Coverage as Sole Proof
 
-Một operation có thể có mười test nhưng tất cả chỉ kiểm tra user A truy cập dữ liệu A. Coverage theo dòng code cũng không chứng minh policy đúng. Đo coverage theo tình huống: principal, tenant, object relation, operation, input mutation và side effect. Báo cáo cần chỉ ra operation nào thiếu tình huống cross-tenant, thay vì chỉ đếm tổng số test.
+An operation might have ten tests that all verify user A accessing A's data. Line-of-code coverage also fails to prove policies are correct. Measure scenario coverage: principal, tenant, object relationship, operation, input mutations, and side effects. Reports should highlight which operations lack cross-tenant scenarios rather than merely counting total tests.
 
-## 12. Cross-tenant access hợp lệ và cách test ngoại lệ
+## 12. Valid Cross-Tenant Access and Testing Exceptions
 
-Một số chức năng cần truy cập nhiều tenant, chẳng hạn support agent, billing platform, migration hoặc báo cáo tổng hợp. Không nên làm cho test suite coi mọi cross-tenant access đều là lỗi nếu hệ thống có grant đặc biệt được thiết kế.
+Some features legitimately require multi-tenant access, such as support agents, platform billing, migrations, or aggregate reporting. Do not make the test suite treat every cross-tenant access as an error if the system supports explicitly designed special grants.
 
-Với mỗi ngoại lệ, xác định:
+For each exception, define:
 
-- Principal hoặc workload nào được cấp quyền.
-- Tenant, loại tài nguyên và operation được phép.
-- Grant có thời hạn, điều kiện phê duyệt hoặc ticket tham chiếu hay không.
-- Field nào được xem và dữ liệu nào phải mask.
-- Audit event nào được tạo và ai có quyền xem.
-- Cách thu hồi grant và hành vi sau khi hết hạn.
+- Which principal or workload is granted access.
+- Which tenants, resource types, and operations are permitted.
+- Whether the grant has an expiration, approval condition, or ticket reference.
+- Which fields are visible and which data must be masked.
+- Which audit events are generated and who may view them.
+- How grants are revoked and how the system behaves after expiration.
 
-Test cần có cả trường hợp grant hợp lệ và grant không hợp lệ: đúng tenant/đúng object/đúng action được phép; sai tenant, sai resource, sai action, hết hạn hoặc đã thu hồi đều bị từ chối. Một `support:read` chung không nên tự động mở quyền đọc mọi loại dữ liệu.
+Tests must cover both valid and invalid grants: right tenant/right object/right action allowed; wrong tenant, wrong resource, wrong action, expired, or revoked grants rejected. A broad `support:read` grant should never automatically unlock reading every data type.
 
-## 13. Quan sát và điều tra khi test phát hiện lỗi
+## 13. Observability and Investigation When Tests Fail
 
-Khi test thất bại, cần đủ thông tin để xác định operation, principal, tenant context và resource bị tác động mà không làm lộ dữ liệu thật.
+When a test fails, capture enough information to identify the operation, principal, tenant context, and affected resource without exposing real data.
 
-Nên ghi trong kết quả test:
+Record in test output:
 
-- Operation ID và test case.
-- Principal test và tenant được xác minh.
-- Tenant của tài nguyên mục tiêu.
-- Mã response và correlation ID.
-- Snapshot trước/sau của dữ liệu liên quan.
-- Số lượng event, job, file hoặc external call.
-- Policy decision code nếu hệ thống có ghi nhận.
+- Operation ID and test case.
+- Test principal and verified tenant.
+- Target resource's tenant.
+- Response status code and correlation ID.
+- Before/after snapshots of relevant data.
+- Counts of events, jobs, files, or external calls.
+- Policy decision code if recorded by the system.
 
-Không đưa token thật, secret, dữ liệu cá nhân production hoặc toàn bộ payload nhạy cảm vào log CI. Dùng fixture giả lập và giá trị dễ nhận biết. Nếu phát hiện rò rỉ, giữ response body trong artifact bảo mật có giới hạn truy cập; tránh phát tán dữ liệu nhạy cảm qua log công khai.
+Never put real tokens, secrets, production personal data, or full sensitive payloads into CI logs. Use synthetic fixtures and recognizable marker values. If a leak is detected, store response bodies in access-restricted secure artifacts; avoid spreading sensitive data in public logs.
 
-Trong môi trường production, có thể theo dõi các tín hiệu như số lần truy cập chéo tenant bị từ chối, mẫu thử ID tuần tự, tăng đột biến `403/404`, query bất thường và thao tác support cross-tenant. Log sự kiện cần ghi actor, tenant context, resource type, action, decision và correlation ID ở mức tối thiểu.
+In production, monitor signals such as denied cross-tenant access attempts, sequential ID probing patterns, spikes in `403/404` responses, anomalous queries, and cross-tenant support actions. Event logs should record actor, tenant context, resource type, action, decision, and correlation ID at minimum.
 
-## 14. Lỗi kiểm thử thường gặp
+## 14. Common Testing Mistakes
 
-| Cách test chưa đủ | Vì sao bỏ sót lỗi | Cách cải thiện |
+| Insufficient Test | Why Bugs Slip Through | How to Improve |
 |---|---|---|
-| Chỉ kiểm tra `403/404` | Request có thể đã tạo side effect | So sánh database, event, job và external call |
-| Chỉ dùng ID không tồn tại | Không thử truy cập object B thật | Dùng ID hợp lệ từ tenant khác |
-| Chỉ test detail endpoint | List, search, export hoặc file có thể rò | Inventory mọi operation và kênh phụ |
-| Chỉ kiểm tra response items | Count, facet, cursor vẫn có thể lộ | Assert cả metadata và mọi trang |
-| Mock policy trong API test | Bỏ qua lỗi wiring và repository | Dùng security chain và persistence thật trong integration test |
-| Dùng token và tenant path cùng nguồn | Không tạo được mismatch | Tạo principal claim và requested tenant độc lập |
-| Chỉ test một user mỗi tenant | Bỏ sót role, membership và share | Dùng nhiều principal với quan hệ khác nhau |
-| Test job chỉ ở enqueue | Worker có thể chạy sai tenant | Kiểm tra cả thực thi, retry, status và download |
-| Bỏ qua endpoint global | Ngoại lệ không có lý do hoặc test | Phân loại rõ và kiểm thử hành vi global |
-| Đếm số test thay cho coverage | Test có thể lặp lại cùng happy path | Map test case theo operation và tình huống |
+| Checking only `403/404` | Request may already have created side effects | Compare database, events, jobs, and external calls |
+| Using only nonexistent IDs | Fails to attempt accessing real object B | Use valid IDs from another tenant |
+| Testing only detail endpoints | Lists, search, exports, or files may leak | Inventory all operations and secondary channels |
+| Checking only response items | Counts, facets, and cursors can still leak | Assert metadata and all pages |
+| Mocking policy in API tests | Skips wiring and repository errors | Use real security chain and persistence in integration tests |
+| Deriving token and path tenant from the same source | Fails to create a mismatch | Pass principal claims and requested tenant independently |
+| Testing only one user per tenant | Misses role, membership, and sharing issues | Use multiple principals with distinct relationships |
+| Testing jobs only at enqueue | Workers may execute under wrong tenant | Verify execution, retries, status, and downloads |
+| Ignoring global endpoints | Exceptions lack justification or tests | Explicitly classify and test global behavior |
+| Counting tests instead of coverage | Tests may repeat the same happy path | Map test cases by operation and scenario |
 
-## 15. Checklist release tenant isolation
+## 15. Tenant Isolation Release Checklist
 
-- [ ] Inventory bao gồm REST, GraphQL, websocket, webhook, internal API và async worker.
-- [ ] Mỗi operation được đánh dấu tenant-aware hoặc global có lý do.
-- [ ] Fixture có ít nhất hai tenant độc lập và nhiều principal/role.
-- [ ] Có test dùng ID thật của tenant khác cho mọi operation đọc/ghi tài nguyên.
-- [ ] Path, query, header, body, nested ID, bulk ID và cursor được kiểm tra theo contract.
-- [ ] List, pagination, search, count, facet, autocomplete và export không lộ metadata tenant khác.
-- [ ] Create/update/delete không tạo dữ liệu hoặc side effect ngoài tenant.
-- [ ] Nested resource xác minh quan hệ parent-child và tenant.
-- [ ] File, signed URL, cache, queue, job và retry giữ tenant context.
-- [ ] Membership, role, token và grant bị thu hồi có hiệu lực theo semantics đã công bố.
-- [ ] Cross-tenant privilege có test grant hợp lệ, sai phạm vi, hết hạn và thu hồi.
-- [ ] Request bị từ chối không phát event, gửi thông báo hoặc gọi external service.
-- [ ] Response, error, log và trace không làm lộ dữ liệu hoặc metadata ngoài phạm vi.
-- [ ] Coverage được truy vết theo operation ID và là điều kiện trong CI.
-- [ ] Test chạy độc lập, dữ liệu fixture được cô lập và không phụ thuộc thứ tự.
+- [ ] Inventory includes REST, GraphQL, websockets, webhooks, internal APIs, and async workers.
+- [ ] Every operation is classified as tenant-aware or justified global.
+- [ ] Fixtures contain at least two independent tenants and multiple principals/roles.
+- [ ] Tests use real IDs from another tenant for every resource read/write operation.
+- [ ] Path, query, header, body, nested IDs, bulk IDs, and cursors are tested per contract.
+- [ ] Lists, pagination, search, counts, facets, autocomplete, and exports do not leak other tenants' metadata.
+- [ ] Creates/updates/deletes create no data or side effects outside the tenant.
+- [ ] Nested resources verify parent-child relationships and tenant membership.
+- [ ] Files, signed URLs, caches, queues, jobs, and retries preserve tenant context.
+- [ ] Revoked memberships, roles, tokens, and grants take effect per published semantics.
+- [ ] Cross-tenant privileges have tests for valid grants, out-of-scope, expired, and revoked cases.
+- [ ] Rejected requests emit no events, send no notifications, and make no external service calls.
+- [ ] Responses, errors, logs, and traces do not leak out-of-scope data or metadata.
+- [ ] Coverage is traceable by operation ID and enforced in CI.
+- [ ] Tests run independently with isolated fixtures and no order dependency.
 
-## Kết luận
+## Conclusion
 
-Cross-tenant access test phải được thiết kế theo inventory operation và đường dữ liệu thực tế. Fixture nhiều tenant cùng principal có quan hệ khác nhau giúp phát hiện lỗi ở detail, collection, nested resource, bulk, search và tác vụ nền. Với mỗi request trái phép, hãy kiểm tra cả response, dữ liệu lưu trữ, metadata và side effect. Khi mọi operation được phân loại, có test ID truy vết và coverage được kiểm soát trong CI, tenant boundary trở thành một thuộc tính có thể kiểm chứng qua từng lần thay đổi API.
+Cross-tenant access tests must be designed around the real operation inventory and data paths. Multi-tenant fixtures with principals holding distinct relationships catch bugs across detail endpoints, collections, nested resources, bulk operations, search, and background tasks. For every unauthorized request, verify the response, persisted data, metadata, and side effects. When every operation is classified, linked to traceable test IDs, and gated by coverage checks in CI, the tenant boundary becomes a continuously verifiable property across every API change.

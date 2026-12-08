@@ -1,70 +1,70 @@
-# Tránh sao chép tham số Connector cũ không còn hiệu lực
+# Avoiding Copying Obsolete Connector Parameters
 
-Khi nâng cấp Apache Tomcat, việc sao chép nguyên khối `server.xml` từ phiên bản cũ có thể khiến Connector nhận cấu hình đã deprecated, tham số đã bị loại bỏ hoặc giá trị mặc định đã thay đổi. Hậu quả có thể là Tomcat không khởi động, cấu hình bị bỏ qua, TLS không dùng chứng thư mong muốn, hoặc hành vi request khác với môi trường trước khi nâng cấp.
+When upgrading Apache Tomcat, copying `server.xml` wholesale from an older version can feed a Connector deprecated settings, removed parameters, or altered default values. As a result, Tomcat may fail to start, settings may be silently ignored, TLS may not serve the expected certificate, or request handling may diverge from pre-upgrade behavior.
 
-Connector là ranh giới tiếp nhận kết nối và chuyển giao thức HTTP/AJP vào servlet container. Vì vậy, một thuộc tính không còn hiệu lực có thể ảnh hưởng trực tiếp tới TLS, encoding URI, giới hạn header, xử lý request và khả năng chịu tải. Với module học Apache Tomcat từ cấu hình đến vận hành production, bạn cần biết cách kiểm tra từng tham số theo đúng phiên bản thay vì dựa vào một mẫu `server.xml` cũ.
+The Connector is the boundary accepting connections and passing HTTP/AJP traffic into the servlet container. Consequently, an invalid or obsolete attribute can directly affect TLS, URI encoding, header limits, request handling, and load capacity. In this module covering Apache Tomcat from configuration to production operations, you need to verify each parameter against the exact version rather than relying on an old `server.xml` template.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt thuộc tính còn hỗ trợ, deprecated, removed, alias và thuộc tính bị bỏ qua trong một cấu hình cụ thể.
-- Nhận diện các nhóm tham số Connector đã thay đổi giữa Tomcat 8.5, 9, 10.0, 10.1 và 11.
-- Chuyển cấu hình SSL cũ sang `SSLHostConfig` và `Certificate`.
-- Thay APR/Native Connector bằng NIO hoặc NIO2 khi nâng cấp lên phiên bản đã loại bỏ APR Connector.
-- Phân biệt thuộc tính đã bị loại bỏ với thuộc tính vẫn hợp lệ nhưng có mặc định mới hoặc chỉ có tác dụng trong một điều kiện.
-- Lập quy trình kiểm tra, thử nghiệm và xác nhận cấu hình Connector sau khi nâng cấp.
+- Distinguish supported, deprecated, removed, aliased, and ignored attributes within a given configuration.
+- Recognize Connector parameter groups that changed across Tomcat 8.5, 9, 10.0, 10.1, and 11.
+- Migrate legacy SSL settings to `SSLHostConfig` and `Certificate`.
+- Replace APR/Native Connectors with NIO or NIO2 when upgrading to versions that removed the APR Connector.
+- Distinguish removed attributes from attributes that remain valid with changed defaults or conditional effects.
+- Establish a workflow to audit, test, and verify Connector configurations after an upgrade.
 
-## 1. Vì sao không nên sao chép nguyên `server.xml` cũ?
+## 1. Why shouldn't you copy an old `server.xml` wholesale?
 
-`server.xml` chứa nhiều cấu hình gắn với implementation và phiên bản Tomcat: Connector, ProtocolHandler, TLS, giới hạn kết nối, timeout và các thuộc tính xử lý HTTP. Qua các major release, Tomcat có thể:
+`server.xml` holds many settings tied to Tomcat's implementation and version: Connectors, ProtocolHandlers, TLS, connection limits, timeouts, and HTTP processing attributes. Across major releases, Tomcat may:
 
-- Đổi cách tổ chức cấu hình, chuyển một thuộc tính thành phần tử con hoặc chuyển nó sang một thành phần khác.
-- Giữ một tên cũ trong một số phiên bản dưới dạng deprecated alias, sau đó loại bỏ alias ở major release tiếp theo.
-- Loại bỏ một implementation Connector, trong khi vẫn giữ một phần thư viện hoặc khả năng TLS liên quan.
-- Chốt một hành vi bảo mật thành giá trị cố định và loại bỏ thuộc tính từng cho phép nới lỏng hành vi đó.
-- Giữ nguyên tên thuộc tính nhưng thay đổi giá trị mặc định hoặc cách diễn giải.
+- Reorganize config structure, moving an attribute into a child element or another component.
+- Retain an old name across some releases as a deprecated alias, then remove the alias in a subsequent major release.
+- Remove a Connector implementation while retaining part of its underlying native library or TLS capability.
+- Hardcode a security behavior to a fixed value and remove the attribute that once allowed relaxing it.
+- Keep an attribute name while changing its default value or interpretation.
 
-Apache Tomcat khuyến nghị khi chuyển giữa các major version, hãy bắt đầu từ cấu hình mặc định của phiên bản mới rồi áp dụng lại những thiết lập thực sự cần thiết. Khi nâng cấp giữa các minor release trong cùng major version, cấu hình cũ thường có thể giữ lại nhưng vẫn cần kiểm tra các mặc định và phần tử mới. <https://tomcat.apache.org/migration>
+Apache Tomcat recommends starting from the new version's default configuration when moving between major versions, then re-applying only the settings genuinely needed. When upgrading across minor releases within the same major version, existing configs can usually be kept while still checking new defaults and elements. <https://tomcat.apache.org/migration>
 
-## 2. Hiểu đúng trạng thái của một tham số
+## 2. Understanding the exact status of a parameter
 
-Không phải mọi thuộc tính cũ đều thuộc cùng một loại. Trước khi sửa `server.xml`, hãy xác định trạng thái của từng thuộc tính trong tài liệu Connector đúng phiên bản.
+Not every old attribute falls into the same category. Before editing `server.xml`, check each attribute's status in the Connector documentation for your exact version.
 
-| Trạng thái | Ý nghĩa | Cách xử lý |
+| Status | Meaning | How to handle |
 |---|---|---|
-| Supported | Thuộc tính vẫn được hỗ trợ | Giữ nếu đáp ứng yêu cầu và giá trị vẫn phù hợp |
-| Deprecated | Vẫn được chấp nhận ở phiên bản hiện tại nhưng đã có cách mới | Chuyển sang cách mới trước lần nâng cấp tiếp theo |
-| Removed | Thuộc tính không còn được nhận diện hoặc không còn tác dụng | Xóa và cấu hình bằng cơ chế thay thế nếu có |
-| Alias | Tên cũ ánh xạ sang thuộc tính mới trong một số phiên bản | Dùng tên mới và đúng vị trí cấu hình mới |
-| Ignored in context | Thuộc tính có thể hợp lệ nhưng không có tác dụng trong điều kiện đang dùng | Sửa cấu hình theo đúng điều kiện hoặc bỏ thuộc tính thừa |
-| Default changed | Thuộc tính còn hỗ trợ nhưng giá trị mặc định thay đổi | Đánh giá lại hành vi ứng dụng trước khi giữ hoặc bỏ giá trị tường minh |
+| Supported | Attribute remains supported | Keep if needed and value remains appropriate |
+| Deprecated | Still accepted in the current version, but a newer approach exists | Migrate to the new style before the next upgrade |
+| Removed | Attribute is no longer recognized or has no effect | Remove and configure the replacement mechanism if any |
+| Alias | Old name maps to a new attribute in certain versions | Use the new name and updated config location |
+| Ignored in context | Attribute may be valid, yet has no effect under active conditions | Adjust config to match conditions or remove redundant attribute |
+| Default changed | Attribute remains supported, but its default value changed | Re-evaluate application behavior before keeping or omitting explicit values |
 
-Một cấu hình có thể vẫn parse thành công nhưng không có nghĩa mọi thuộc tính đều có tác dụng như mong đợi. Ngược lại, một thuộc tính bị deprecated ở Tomcat 8.5 vẫn có thể chạy được ở phiên bản đó. Phải kiểm tra đúng tài liệu của phiên bản đích và log khởi động.
+A configuration that parses cleanly does not guarantee every attribute takes effect as expected. Conversely, an attribute deprecated in Tomcat 8.5 may still run on 8.5. Always verify against the target version's documentation and startup logs.
 
-## 3. Những thay đổi đáng chú ý qua các phiên bản
+## 3. Notable changes across versions
 
-Bảng dưới đây tóm tắt một số thay đổi có ảnh hưởng trực tiếp đến Connector HTTP. Đây là các ví dụ quan trọng để rà soát khi chuyển cấu hình; không phải danh sách đầy đủ mọi thuộc tính đã thay đổi.
+The table below summarizes several changes with direct impact on HTTP Connectors. These are key examples to review during configuration migration, not an exhaustive list of every changed attribute.
 
-| Thuộc tính hoặc implementation cũ | Mốc thay đổi được tài liệu Tomcat ghi nhận | Hướng xử lý |
+| Legacy attribute or implementation | Change milestone noted in Tomcat docs | How to handle |
 |---|---|---|
-| SSL attributes đặt trực tiếp trên Connector như `keystoreFile`, `keystorePass`, `clientAuth`, `sslProtocol` | Phần lớn đã deprecated từ Tomcat 8.5; cấu hình hiện đại dùng `SSLHostConfig` và `Certificate`; tài liệu Tomcat 10.1 không còn liệt kê các alias SSL cũ trên Connector | Chuyển cấu hình TLS vào phần tử con phù hợp |
-| `Http11AprProtocol` / APR/Native HTTP Connector | Deprecated trong Tomcat 10.0 và bị loại bỏ từ Tomcat 10.1 | Chọn NIO hoặc NIO2; nếu cần OpenSSL, đánh giá cấu hình OpenSSL cho NIO/NIO2 |
-| `noCompressionStrongETag` | Deprecated ở Tomcat 8.5, bị loại bỏ từ Tomcat 10; hành vi được cố định để không nén tài nguyên có strong ETag | Xóa thuộc tính cũ; kiểm tra ETag và cache behavior của ứng dụng |
-| `rejectIllegalHeaderName` | Deprecated ở Tomcat 8.5, bị loại bỏ từ Tomcat 10; chức năng được hợp nhất vào `rejectIllegalHeader` | Dùng `rejectIllegalHeader` trong phiên bản còn hỗ trợ thuộc tính này |
-| `sendReasonPhrase` | Deprecated và được lên kế hoạch loại bỏ ở Tomcat 9; reason phrase không còn được gửi | Xóa thuộc tính và không dựa vào reason phrase trong client hoặc test |
-| `allowHostHeaderMismatch` | Có trong Tomcat 10.1 nhưng bị loại bỏ từ Tomcat 11; Tomcat 11 cố định hành vi từ chối mismatch | Xóa thuộc tính và sửa client/proxy gửi Host nhất quán |
-| `rejectIllegalHeader` | Có trong Tomcat 10.1 nhưng bị loại bỏ từ Tomcat 11; hành vi từ chối header sai định dạng được cố định | Xóa thuộc tính khỏi Tomcat 11; sửa header không hợp lệ ở client/proxy |
+| SSL attributes placed directly on Connector such as `keystoreFile`, `keystorePass`, `clientAuth`, `sslProtocol` | Mostly deprecated since Tomcat 8.5; modern config uses `SSLHostConfig` and `Certificate`; Tomcat 10.1 docs no longer list old Connector SSL aliases | Move TLS settings into the appropriate child elements |
+| `Http11AprProtocol` / APR/Native HTTP Connector | Deprecated in Tomcat 10.0 and removed starting in Tomcat 10.1 | Choose NIO or NIO2; if OpenSSL is needed, evaluate OpenSSL config for NIO/NIO2 |
+| `noCompressionStrongETag` | Deprecated in Tomcat 8.5, removed in Tomcat 10; fixed behavior does not compress resources with strong ETags | Remove old attribute; verify ETag and caching behavior in the app |
+| `rejectIllegalHeaderName` | Deprecated in Tomcat 8.5, removed in Tomcat 10; merged into `rejectIllegalHeader` | Use `rejectIllegalHeader` in versions that still support that attribute |
+| `sendReasonPhrase` | Deprecated and scheduled for removal in Tomcat 9; reason phrases are no longer sent | Remove attribute and do not rely on reason phrases in clients or tests |
+| `allowHostHeaderMismatch` | Present in Tomcat 10.1, removed in Tomcat 11; Tomcat 11 permanently rejects mismatches | Remove attribute and fix clients/proxies to send consistent `Host` |
+| `rejectIllegalHeader` | Present in Tomcat 10.1, removed in Tomcat 11; rejecting malformed headers is fixed behavior | Remove attribute in Tomcat 11; fix invalid headers at client/proxy |
 
-Các mốc trên cần được đọc cùng tài liệu nhánh cụ thể. Đừng suy ra rằng một thuộc tính bị loại bỏ trong Tomcat 11 cũng đã bị loại bỏ ở Tomcat 10.1, hoặc ngược lại. <https://tomcat.apache.org/tomcat-8.5-doc/config/http.html> <https://tomcat.apache.org/tomcat-10.0-doc/config/http.html> <https://tomcat.apache.org/tomcat-10.1-doc/config/http.html> <https://tomcat.apache.org/tomcat-11.0-doc/config/http.html>
+These milestones should be read alongside the exact branch documentation. Do not assume an attribute removed in Tomcat 11 was already removed in Tomcat 10.1, or vice versa. <https://tomcat.apache.org/tomcat-8.5-doc/config/http.html> <https://tomcat.apache.org/tomcat-10.0-doc/config/http.html> <https://tomcat.apache.org/tomcat-10.1-doc/config/http.html> <https://tomcat.apache.org/tomcat-11.0-doc/config/http.html>
 
-## 4. Chuyển SSL attributes cũ sang SSLHostConfig và Certificate
+## 4. Migrating legacy SSL attributes to SSLHostConfig and Certificate
 
-Đây là nhóm thay đổi thường gặp nhất trong các file Connector được sao chép từ cấu hình Tomcat cũ. Từ Tomcat 8.5, phần lớn thuộc tính SSL đặt trực tiếp trên Connector đã deprecated. Chúng từng được ánh xạ vào `SSLHostConfig` mặc định và phần tử `Certificate`. Cách cấu hình hiện đại thể hiện rõ cấu hình TLS theo virtual host/SNI và certificate.
+This is the most common change needed in Connector snippets copied from older Tomcat configs. Starting in Tomcat 8.5, most SSL attributes placed directly on the Connector were deprecated. They used to map onto a default `SSLHostConfig` and `Certificate` element. The modern syntax explicitly expresses TLS settings per virtual host/SNI and certificate.
 
-### 4.1. Ví dụ cấu hình kiểu cũ
+### 4.1. Legacy style example
 
-Một cấu hình NIO cũ có thể trông như sau:
+An older NIO configuration might look like:
 
 ```xml
 <Connector
@@ -79,11 +79,11 @@ Một cấu hình NIO cũ có thể trông như sau:
     sslProtocol="TLS" />
 ```
 
-Trong Tomcat 8.5, nhiều thuộc tính trên Connector được giữ lại như alias deprecated để ánh xạ sang cấu trúc mới. Tài liệu phiên bản 8.5 liệt kê các alias như `keystoreFile`, `keystorePass`, `keyAlias`, `clientAuth`, `sslEnabledProtocols` và `sslProtocol`. Khi nâng cấp lên phiên bản mới, không nên dựa vào các alias này tiếp tục tồn tại.
+In Tomcat 8.5, many Connector-level attributes remained as deprecated aliases mapping onto the new structure. Version 8.5 docs listed aliases such as `keystoreFile`, `keystorePass`, `keyAlias`, `clientAuth`, `sslEnabledProtocols`, and `sslProtocol`. When upgrading to newer releases, do not rely on those aliases continuing to exist.
 
-### 4.2. Ví dụ cấu hình theo cấu trúc mới
+### 4.2. Modern structure example
 
-Chuyển thông tin certificate vào `Certificate` nằm trong `SSLHostConfig`:
+Move certificate details into `Certificate` inside `SSLHostConfig`:
 
 ```xml
 <Connector
@@ -100,11 +100,11 @@ Chuyển thông tin certificate vào `Certificate` nằm trong `SSLHostConfig`:
 </Connector>
 ```
 
-Đường dẫn, mật khẩu, loại keystore và alias trong ví dụ chỉ minh họa. Hãy thay bằng thông tin của môi trường; mật khẩu production cần được quản lý qua cơ chế secret và quyền file thích hợp. Nếu có nhiều hostname/certificate, khai báo nhiều `SSLHostConfig` hoặc `Certificate` theo mô hình SNI thay vì dồn mọi thiết lập vào thuộc tính Connector.
+The paths, passwords, keystore types, and aliases above are illustrative. Substitute your environment's values; production passwords must be managed through secret mechanisms and appropriate file permissions. When serving multiple hostnames/certificates, declare multiple `SSLHostConfig` or `Certificate` elements per SNI rather than cramming everything into Connector attributes.
 
-### 4.3. Bảng ánh xạ SSL thường gặp
+### 4.3. Common SSL attribute mapping table
 
-| Tên cũ trên Connector | Vị trí/thuộc tính mới |
+| Legacy attribute on Connector | New element/attribute location |
 |---|---|
 | `keystoreFile` | `Certificate.certificateKeystoreFile` |
 | `keystorePass` | `Certificate.certificateKeystorePassword` |
@@ -120,19 +120,19 @@ Chuyển thông tin certificate vào `Certificate` nằm trong `SSLHostConfig`:
 | `truststorePass` | `SSLHostConfig.truststorePassword` |
 | `truststoreType` | `SSLHostConfig.truststoreType` |
 
-Một số thuộc tính trust và certificate có thể nằm ở các phần tử khác nhau. Hãy đối chiếu bảng thuộc tính `SSLHostConfig` và `Certificate` của phiên bản đích trước khi di chuyển; không phải mọi thuộc tính SSL đều thuộc cùng một phần tử.
+Trust and certificate attributes can reside on different elements. Check the `SSLHostConfig` and `Certificate` attribute tables for your target version before migrating; not all SSL attributes belong to the same element.
 
-### 4.4. Chú ý khi chuyển APR/Native SSL
+### 4.4. Notes when migrating APR/Native SSL
 
-Cấu hình APR/Native cũ có thể dùng tên như `SSLCertificateFile`, `SSLCertificateKeyFile`, `SSLCACertificateFile` hoặc `SSLCARevocationFile`. Các tên này được tài liệu Tomcat 8.5 liệt kê trong nhóm APR/Native deprecated và ánh xạ sang thuộc tính của `SSLHostConfig`/`Certificate`.
+Legacy APR/Native configurations may use names like `SSLCertificateFile`, `SSLCertificateKeyFile`, `SSLCACertificateFile`, or `SSLCARevocationFile`. Tomcat 8.5 docs list these under deprecated APR/Native aliases mapping onto `SSLHostConfig`/`Certificate` attributes.
 
-Tomcat 10.1 không còn APR/Native HTTP Connector. Tuy vậy, điều đó không có nghĩa Tomcat Native/OpenSSL không còn vai trò. NIO và NIO2 vẫn có thể dùng JSSE hoặc OpenSSL tùy runtime và cấu hình. Cần phân biệt **APR Connector** với **OpenSSL TLS implementation dùng cùng NIO/NIO2**; đây là hai vấn đề khác nhau.
+Tomcat 10.1 no longer has an APR/Native HTTP Connector. However, that does not mean Tomcat Native/OpenSSL plays no role. NIO and NIO2 can still use JSSE or OpenSSL depending on runtime and configuration. Distinguish the **APR Connector** from the **OpenSSL TLS implementation used with NIO/NIO2**; they are two different things.
 
-## 5. Thay APR/Native Connector bằng NIO hoặc NIO2
+## 5. Replacing the APR/Native Connector with NIO or NIO2
 
-Trong Tomcat 8.5 và 10.0, cấu hình có thể dùng `Http11AprProtocol` nếu APR/Native được cài và bật. Tài liệu Tomcat 10.0 đánh dấu APR/Native HTTP Connector deprecated và nêu rõ sẽ bị loại bỏ từ Tomcat 10.1.
+In Tomcat 8.5 and 10.0, configs may use `Http11AprProtocol` if APR/Native is installed and enabled. Tomcat 10.0 docs mark the APR/Native HTTP Connector deprecated and state it will be removed in Tomcat 10.1.
 
-Ví dụ cấu hình cũ:
+Legacy configuration example:
 
 ```xml
 <Connector
@@ -143,7 +143,7 @@ Ví dụ cấu hình cũ:
     acceptCount="100" />
 ```
 
-Với Tomcat 10.1 trở lên, chọn một Java Connector:
+For Tomcat 10.1 and later, select a Java Connector:
 
 ```xml
 <Connector
@@ -154,7 +154,7 @@ Với Tomcat 10.1 trở lên, chọn một Java Connector:
     acceptCount="100" />
 ```
 
-Hoặc dùng NIO2 nếu đã kiểm thử:
+Or use NIO2 if tested:
 
 ```xml
 <Connector
@@ -165,26 +165,26 @@ Hoặc dùng NIO2 nếu đã kiểm thử:
     acceptCount="100" />
 ```
 
-Không sao chép các tham số đặc thù APR sang NIO/NIO2. Ví dụ `deferAccept` và `ipv6v6only` thuộc nhóm APR/Native trong tài liệu Tomcat 8.5; chúng không phải các thiết lập chung có thể áp dụng cho Java Connector. Nếu cần hành vi tương đương, phải tìm cơ chế tương ứng của NIO/NIO2, hệ điều hành hoặc kiến trúc proxy.
+Do not copy APR-specific parameters over to NIO/NIO2. For example, `deferAccept` and `ipv6v6only` belong to the APR/Native group in Tomcat 8.5 docs; they are not general settings applicable to Java Connectors. If equivalent behavior is needed, look for the corresponding NIO/NIO2, OS, or proxy mechanism.
 
-Một khác biệt khác là ánh xạ `protocol="HTTP/1.1"`. Trong Tomcat 8.5, giá trị mặc định có cơ chế auto-switch có thể chọn NIO hoặc APR/Native tùy thư viện native và cấu hình APR. Trong Tomcat 10.1, mặc định `HTTP/1.1` sử dụng Java NIO. Nếu cần xác định rõ implementation sau nâng cấp, khai báo lớp ProtocolHandler tường minh và kiểm tra log startup.
+Another difference is how `protocol="HTTP/1.1"` maps. In Tomcat 8.5, the default had an auto-switch mechanism that could pick NIO or APR/Native depending on native libraries and APR configuration. In Tomcat 10.1, `HTTP/1.1` defaults to Java NIO. If you want an explicit implementation after upgrading, declare the ProtocolHandler class explicitly and check startup logs.
 
-## 6. Phân biệt tham số bị loại bỏ với tham số còn hiệu lực
+## 6. Distinguishing removed parameters from still-valid ones
 
-Một sai lầm phổ biến là xóa mọi thuộc tính có vẻ cũ hoặc đổi tên một thuộc tính vẫn còn được hỗ trợ. Ví dụ, `maxHttpHeaderSize` vẫn được tài liệu Tomcat 10.1 liệt kê. Thuộc tính này đặt giá trị mặc định cho cả `maxHttpRequestHeaderSize` và `maxHttpResponseHeaderSize`; nếu cần giới hạn request và response riêng, hãy dùng hai thuộc tính cụ thể.
+A common mistake is deleting every attribute that looks old or renaming an attribute that is still supported. For example, `maxHttpHeaderSize` is still listed in Tomcat 10.1 documentation. It sets the default for both `maxHttpRequestHeaderSize` and `maxHttpResponseHeaderSize`; if you need separate request and response limits, use the two specific attributes.
 
-| Thuộc tính | Trạng thái cần hiểu | Cách sử dụng |
+| Attribute | Status to understand | How to use |
 |---|---|---|
-| `maxHttpHeaderSize` | Vẫn được hỗ trợ trong Tomcat 10.1; làm giá trị mặc định cho hai giới hạn request/response | Có thể giữ nếu muốn cùng một giới hạn; dùng thuộc tính riêng nếu cần tách |
-| `maxHttpRequestHeaderSize` | Thuộc tính hiện hành | Giới hạn request line và request headers |
-| `maxHttpResponseHeaderSize` | Thuộc tính hiện hành | Giới hạn status line và response headers |
-| `URIEncoding` | Vẫn được hỗ trợ; mặc định hiện hành là UTF-8 | Chỉ đặt tường minh khi ứng dụng cần encoding khác mặc định và đã kiểm thử |
-| `scheme`, `secure` | Vẫn có ý nghĩa trong một số cấu hình; bị bỏ qua khi `SSLEnabled="true"` theo tài liệu hiện hành | Không dùng chúng để ghi đè trạng thái HTTPS của SSL Connector |
-| `maxThreads` | Vẫn được hỗ trợ, nhưng bị bỏ qua nếu Connector dùng Executor bên ngoài | Nếu dùng shared Executor, chỉnh thread pool tại Executor |
+| `maxHttpHeaderSize` | Still supported in Tomcat 10.1; provides default for both request/response limits | Keep if you want a shared limit; use separate attributes if splitting them |
+| `maxHttpRequestHeaderSize` | Current attribute | Limits request line and request headers |
+| `maxHttpResponseHeaderSize` | Current attribute | Limits status line and response headers |
+| `URIEncoding` | Still supported; current default is UTF-8 | Set explicitly only when the app requires a non-default encoding and is tested |
+| `scheme`, `secure` | Still meaningful in certain configs; ignored when `SSLEnabled="true"` per current docs | Do not use them to override HTTPS state on SSL Connectors |
+| `maxThreads` | Still supported, yet ignored if Connector uses an external Executor | When using a shared Executor, configure the thread pool on the Executor |
 
-### 6.1. Ví dụ về giới hạn header
+### 6.1. Header limit example
 
-Không cần thay `maxHttpHeaderSize` chỉ vì thấy nó có chữ `HeaderSize`. Nếu muốn giới hạn request 16 KiB nhưng response 8 KiB, cấu hình rõ:
+There is no need to replace `maxHttpHeaderSize` merely because its name contains `HeaderSize`. To cap requests at 16 KiB and responses at 8 KiB, configure explicitly:
 
 ```xml
 <Connector
@@ -194,151 +194,151 @@ Không cần thay `maxHttpHeaderSize` chỉ vì thấy nó có chữ `HeaderSize
     maxHttpResponseHeaderSize="8192" />
 ```
 
-Trước khi tăng giới hạn header, hãy tính ảnh hưởng bộ nhớ. Tomcat có thể cấp phát vùng đệm theo giới hạn cấu hình cho mỗi request processor; giới hạn quá lớn kết hợp nhiều request đồng thời có thể tiêu thụ heap đáng kể.
+Before increasing header limits, consider memory impact. Tomcat can allocate buffers sized to configured limits per request processor; oversized limits combined with high concurrency can consume substantial heap.
 
-### 6.2. Ví dụ về `maxThreads`
+### 6.2. `maxThreads` example
 
-Nếu Connector khai báo `executor="tomcatExecutor"`, các thuộc tính thread pool như `maxThreads` và `minSpareThreads` trên Connector không quyết định số worker được dùng. Thread pool phải được cấu hình trong phần tử `Executor`. Vì thế, thấy `maxThreads="500"` trong Connector không có nghĩa thực tế có 500 worker nếu connector đang dùng Executor khác.
+If a Connector declares `executor="tomcatExecutor"`, thread pool attributes like `maxThreads` and `minSpareThreads` on the Connector do not govern active workers. The thread pool must be configured inside the `Executor` element. Therefore, seeing `maxThreads="500"` on a Connector does not mean 500 workers are actually available if the connector points to another Executor.
 
-## 7. Các thuộc tính đã bị loại bỏ và hành vi được cố định
+## 7. Removed attributes and hardcoded behaviors
 
-Một số thuộc tính không còn cần thiết vì Tomcat đã cố định hành vi theo hướng nhất quán hoặc an toàn hơn.
+Some attributes are no longer needed because Tomcat fixed the behavior to be more consistent or secure.
 
-### 7.1. `rejectIllegalHeaderName` và `rejectIllegalHeader`
+### 7.1. `rejectIllegalHeaderName` and `rejectIllegalHeader`
 
-Trong Tomcat 8.5, `rejectIllegalHeaderName` được đánh dấu deprecated và là alias của `rejectIllegalHeader`. Khi chuyển lên Tomcat 10, hãy dùng tên `rejectIllegalHeader` nếu cần cấu hình hành vi và phiên bản đích còn hỗ trợ.
+In Tomcat 8.5, `rejectIllegalHeaderName` was marked deprecated as an alias for `rejectIllegalHeader`. When moving to Tomcat 10, use `rejectIllegalHeader` if you need to configure this behavior and the target version still supports it.
 
-Trong Tomcat 11, `rejectIllegalHeader` đã bị loại bỏ và hành vi từ chối header sai định dạng được cố định. Nếu client hoặc reverse proxy gửi header không hợp lệ, hãy sửa nguồn gửi header thay vì tìm một tham số Connector cũ để nới lỏng.
+In Tomcat 11, `rejectIllegalHeader` was removed and rejecting malformed headers became fixed behavior. If a client or reverse proxy sends invalid headers, fix the sender rather than searching for an old Connector attribute to relax validation.
 
 ### 7.2. `allowHostHeaderMismatch`
 
-Tomcat 10.1 có thuộc tính `allowHostHeaderMismatch`, mặc định `false`, để từ chối trường hợp host trong request line khác host trong header `Host`. Tomcat 11 loại bỏ thuộc tính và cố định hành vi từ chối mismatch. Nếu nâng cấp làm request bị từ chối, hãy kiểm tra proxy, client và cách chúng tạo request target/Host header.
+Tomcat 10.1 had `allowHostHeaderMismatch`, defaulting to `false`, to reject requests where the host in the request line differed from the `Host` header. Tomcat 11 removes the attribute and permanently rejects mismatches. If upgrading causes requests to be rejected, inspect proxies, clients, and how they construct request targets/`Host` headers.
 
 ### 7.3. `sendReasonPhrase`
 
-Thuộc tính `sendReasonPhrase` từng cho phép gửi reason phrase trong status line HTTP. Tài liệu Tomcat 8.5 đánh dấu thuộc tính này deprecated và ghi rõ sẽ bị loại bỏ ở Tomcat 9. Client và test nên dựa vào status code, không dựa vào chuỗi reason phrase tùy biến.
+`sendReasonPhrase` previously allowed sending a reason phrase in the HTTP status line. Tomcat 8.5 docs marked it deprecated and noted its removal in Tomcat 9. Clients and tests should rely on numeric status codes rather than custom reason phrase strings.
 
 ### 7.4. `noCompressionStrongETag`
 
-Thuộc tính này từng điều khiển việc nén response có strong ETag. Tài liệu Tomcat 8.5 đánh dấu deprecated và nêu rằng từ Tomcat 10 hành vi sẽ được cố định: tài nguyên có strong ETag không được nén. Khi nâng cấp, kiểm tra cache validator, ETag và response compression của ứng dụng thay vì giữ tham số đã bị loại bỏ.
+This attribute previously controlled whether responses with strong ETags were compressed. Tomcat 8.5 docs marked it deprecated and stated that starting in Tomcat 10 the behavior would be fixed: resources with strong ETags are not compressed. When upgrading, inspect cache validators, ETags, and application response compression rather than keeping the removed parameter.
 
-## 8. Mặc định có thể thay đổi dù tên thuộc tính vẫn còn
+## 8. Defaults can change even when the attribute name remains
 
-Một tham số có thể vẫn hợp lệ nhưng thay đổi giá trị mặc định giữa các phiên bản. Nếu cấu hình cũ không khai báo thuộc tính, ứng dụng thực tế có thể nhận hành vi mới sau nâng cấp.
+A parameter can remain valid while its default value changes across versions. If an old config omitted the attribute, the application may receive new runtime behavior after upgrading.
 
-Ví dụ:
+Examples:
 
-- `maxConnections` của NIO/NIO2 trong tài liệu Tomcat 8.5 có mặc định 10.000; tài liệu Tomcat 10.1 ghi mặc định 8.192.
-- `maxParameterCount` trong tài liệu Tomcat 10.1 có mặc định 10.000; tài liệu Tomcat 11 ghi mặc định 1.000.
-- `URIEncoding` có mặc định UTF-8 trong tài liệu hiện hành; cấu hình cũ có thể đã đặt tường minh ISO-8859-1 để duy trì hành vi ứng dụng trước đây.
+- `maxConnections` for NIO/NIO2 defaulted to 10,000 in Tomcat 8.5 docs; Tomcat 10.1 docs list a default of 8,192.
+- `maxParameterCount` defaulted to 10,000 in Tomcat 10.1 docs; Tomcat 11 docs list a default of 1,000.
+- `URIEncoding` defaults to UTF-8 in current docs; legacy configs may have explicitly set `ISO-8859-1` to preserve older app behavior.
 
-Các thay đổi mặc định này có thể tác động đến kết nối đồng thời, request chứa nhiều parameter hoặc URL có ký tự ngoài ASCII. Đừng tự động thay đổi giá trị tường minh trước khi hiểu tại sao cấu hình cũ được đặt như vậy. Hãy đo và kiểm thử hành vi trước/sau nâng cấp.
+These default changes can affect concurrent connections, requests carrying many parameters, or URLs with non-ASCII characters. Do not automatically change explicit values before understanding why the legacy config set them. Measure and test before/after behavior on upgrades.
 
-## 9. Quy trình rà soát `server.xml` trước khi nâng cấp
+## 9. Auditing `server.xml` before an upgrade
 
-Thực hiện theo trình tự sau cho từng Connector:
+Follow this sequence for each Connector:
 
-1. **Ghi nhận phiên bản nguồn và đích:** xác định chính xác Tomcat minor/major, Java runtime và Connector implementation đang chạy.
-2. **Sao lưu cấu hình nguồn:** giữ nguyên `server.xml`, Context descriptor và các file TLS liên quan để có thể đối chiếu/rollback.
-3. **Tạo cấu hình từ bản mặc định mới:** lấy cấu hình đi kèm đúng phiên bản đích làm cơ sở.
-4. **Lập danh sách thuộc tính đang dùng:** ghi tên, giá trị, lý do nghiệp vụ, Connector type và nơi khai báo.
-5. **Tra tài liệu đúng phiên bản:** phân loại từng thuộc tính thành supported, deprecated, removed, alias, ignored hoặc changed default.
-6. **Chuyển cấu trúc:** di chuyển SSL sang `SSLHostConfig`/`Certificate`, đổi APR sang NIO/NIO2 và loại bỏ thuộc tính đã bị loại bỏ.
-7. **So sánh khác biệt mặc định:** đặc biệt kiểm tra timeout, maxConnections, encoding, header/parameter limits và compression.
-8. **Chạy kiểm tra cấu hình:** dùng `configtest` và đọc toàn bộ log startup để phát hiện thuộc tính không hợp lệ, cảnh báo deprecated, lỗi keystore hoặc lỗi bind cổng.
-9. **Kiểm thử staging:** xác minh TLS handshake, SNI/certificate, URI encoding, request header, upload, keep-alive, compression và proxy behavior.
-10. **Xác nhận cấu hình hiệu lực:** kiểm tra log, JMX và hành vi request thực tế; chỉ triển khai production sau khi kết quả phù hợp.
+1. **Record source and target versions:** pinpoint exact minor/major Tomcat versions, Java runtime, and active Connector implementation.
+2. **Back up source config:** preserve `server.xml`, Context descriptors, and related TLS files for comparison/rollback.
+3. **Build config from new defaults:** start from the default config bundled with the exact target version as a base.
+4. **Inventory active attributes:** list names, values, business rationale, Connector type, and declaration location.
+5. **Consult exact target version docs:** classify each attribute as supported, deprecated, removed, alias, ignored, or changed default.
+6. **Convert structures:** move SSL into `SSLHostConfig`/`Certificate`, switch APR to NIO/NIO2, and drop removed attributes.
+7. **Compare default differences:** pay special attention to timeouts, `maxConnections`, encoding, header/parameter limits, and compression.
+8. **Run config validation:** run `configtest` and read full startup logs for invalid attributes, deprecation warnings, keystore errors, or port bind failures.
+9. **Test in staging:** verify TLS handshakes, SNI/certificates, URI encoding, request headers, uploads, keep-alive, compression, and proxy behavior.
+10. **Confirm live config:** inspect logs, JMX, and actual request behavior; roll out to production only once verified.
 
-Ví dụ kiểm tra cấu hình trên Linux:
+Linux config check example:
 
 ```bash
 "$CATALINA_HOME/bin/catalina.sh" configtest
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 & "$env:CATALINA_HOME\bin\catalina.bat" configtest
 ```
 
-`configtest` là bước kiểm tra ban đầu. Nó không thay thế khởi động thử, xác minh TLS và kiểm thử request thật. Hãy đọc log để nhận biết cảnh báo về thuộc tính deprecated/không được nhận diện; một số thay đổi có thể không làm tiến trình dừng ngay nhưng khiến cấu hình mong muốn không được áp dụng.
+`configtest` is an initial check. It does not replace a test startup, TLS verification, or real request testing. Read logs for warnings about deprecated or unrecognized attributes; some changes may not halt startup immediately yet still prevent the intended configuration from taking effect.
 
-## 10. Kiểm tra hành vi sau khi sửa Connector
+## 10. Verifying behavior after modifying a Connector
 
-Sau khi Tomcat khởi động thành công, kiểm tra theo chức năng thay vì chỉ kiểm tra process Java.
+Once Tomcat starts cleanly, verify functionality rather than merely checking the Java process.
 
-| Nhóm | Kiểm tra |
+| Group | Checks |
 |---|---|
-| ProtocolHandler | Log startup cho biết đúng NIO/NIO2 hoặc implementation dự kiến |
-| Cổng và địa chỉ | Socket lắng nghe trên đúng IP/port; firewall và proxy kết nối được |
-| TLS | Certificate chain, hostname, SNI, TLS version và cipher được thương lượng đúng |
-| HTTP | Status code, request line, Host header, header limits và keep-alive hoạt động như mong muốn |
-| Encoding | URL có ký tự tiếng Việt và query string được giải mã đúng |
-| Upload | Request multipart, maxPostSize, maxSwallowSize và timeout phù hợp |
-| Concurrency | maxThreads, Executor, maxConnections và acceptCount phản ánh năng lực thực tế |
-| Proxy | Scheme, secure, proxyName/proxyPort hoặc forwarded headers không tạo URL/redirect sai |
-| Compression/cache | Content-Encoding, ETag và cache behavior đúng với client |
+| ProtocolHandler | Startup logs confirm expected NIO/NIO2 or intended implementation |
+| Port and address | Socket listens on expected IP/port; firewall and proxy can connect |
+| TLS | Certificate chain, hostname, SNI, TLS version, and ciphers negotiate cleanly |
+| HTTP | Status codes, request line, `Host` header, header limits, and keep-alive behave as expected |
+| Encoding | URLs with Vietnamese/non-ASCII characters and query strings decode accurately |
+| Uploads | Multipart requests, `maxPostSize`, `maxSwallowSize`, and timeouts align |
+| Concurrency | `maxThreads`, Executor, `maxConnections`, and `acceptCount` reflect real capacity |
+| Proxy | `scheme`, `secure`, `proxyName`/`proxyPort`, or forwarded headers produce accurate URLs/redirects |
+| Compression/cache | `Content-Encoding`, `ETag`, and caching behavior match client expectations |
 
-Nếu TLS kết thúc tại reverse proxy, kiểm tra giao thức và header ở cả hai chặng. Ví dụ, client dùng HTTPS tới proxy nhưng proxy kết nối HTTP tới Tomcat; trong tình huống đó cần cấu hình proxy metadata/forwarded headers đúng thay vì giả định Connector backend đang trực tiếp xử lý TLS.
+If TLS terminates at a reverse proxy, verify protocols and headers across both hops. For example, clients use HTTPS to the proxy while the proxy connects over HTTP to Tomcat; configure proxy metadata/forwarded headers properly instead of assuming the backend Connector terminates TLS directly.
 
-## 11. Các lỗi thường gặp khi sao chép cấu hình cũ
+## 11. Common errors from copying old configurations
 
-**Tomcat không khởi động sau nâng cấp:** tìm thuộc tính không được nhận diện, class ProtocolHandler không tồn tại, APR Connector đã bị loại bỏ, lỗi keystore hoặc cấu trúc XML không phù hợp.
+**Tomcat fails to start after upgrade:** look for unrecognized attributes, missing ProtocolHandler classes, removed APR Connectors, keystore errors, or invalid XML structure.
 
-**HTTPS không còn dùng đúng certificate:** cấu hình vẫn đặt `keystoreFile`/`keystorePass` trên Connector cũ hoặc `SSLHostConfig` và alias cũ cùng khai báo gây xung đột. Chuyển sang `Certificate` và xác định SSLHostConfig được dùng cho hostname/SNI.
+**HTTPS stops serving the expected certificate:** config still uses legacy `keystoreFile`/`keystorePass` on the Connector or mixes `SSLHostConfig` with old aliases, causing conflicts. Move to `Certificate` and verify which `SSLHostConfig` matches hostname/SNI.
 
-**Cổng HTTP hoạt động nhưng HTTPS không hoạt động:** kiểm tra `SSLEnabled`, nested `SSLHostConfig`, Certificate, quyền đọc keystore, mật khẩu, TLS provider và log handshake.
+**HTTP port works while HTTPS fails:** check `SSLEnabled`, nested `SSLHostConfig`, `Certificate`, keystore read permissions, password, TLS provider, and handshake logs.
 
-**Request có Host header bị từ chối:** kiểm tra request line, `Host` header và reverse proxy. Tomcat 11 cố định việc từ chối mismatch; không tìm cách khôi phục thuộc tính cũ.
+**Requests with Host headers rejected:** inspect request line, `Host` header, and reverse proxy. Tomcat 11 permanently rejects mismatches; do not look for an old attribute to re-enable them.
 
-**Header không hợp lệ bị trả 400:** kiểm tra header do client/proxy gửi. Trong các phiên bản mới, hành vi strict có thể được cố định và không còn thuộc tính để nới lỏng.
+**Invalid headers return 400:** check headers sent by clients/proxies. In newer releases, strict enforcement may be hardcoded with no attribute left to relax it.
 
-**Ứng dụng nhận URL tiếng Việt sai:** so sánh `URIEncoding`, cấu hình proxy, cách percent-encode và encoding của ứng dụng. Không thay `URIEncoding` một cách ngẫu nhiên để xử lý lỗi chỉ xuất hiện ở query string hoặc request body.
+**App decodes Vietnamese/non-ASCII URLs incorrectly:** compare `URIEncoding`, proxy configuration, percent-encoding, and application encoding. Do not change `URIEncoding` blindly to fix an issue that actually resides in query strings or request bodies.
 
-**Số kết nối hoặc tải thay đổi sau nâng cấp:** so sánh giá trị mặc định `maxConnections`, `maxThreads`, `acceptCount`, Executor và timeout. Một tham số không được khai báo trong file cũ vẫn có thể nhận default mới ở phiên bản đích.
+**Connection counts or load behavior shifts after upgrade:** compare default `maxConnections`, `maxThreads`, `acceptCount`, Executor, and timeouts. An attribute omitted in the old file may pick up a new default in the target version.
 
-**Nén hoặc ETag khác trước:** rà soát `noCompressionStrongETag`, `compression`, `compressibleMimeType`, sendfile và cache headers. Không giữ một thuộc tính đã bị loại bỏ với hy vọng nó còn điều khiển hành vi.
+**Compression or ETag behaves differently:** review `noCompressionStrongETag`, `compression`, `compressibleMimeType`, sendfile, and cache headers. Do not retain a removed attribute expecting it to still control behavior.
 
-## 12. Bài thực hành: chuyển Connector từ Tomcat 8.5 lên 10.1
+## 12. Lab exercise: migrating a Connector from Tomcat 8.5 to 10.1
 
-Giả sử hệ thống cũ dùng Tomcat 8.5 với APR/Native Connector và TLS attributes đặt trực tiếp trên Connector. Mục tiêu là chuyển sang Tomcat 10.1 dùng NIO và cấu trúc TLS mới.
+Suppose a legacy system runs Tomcat 8.5 with an APR/Native Connector and TLS attributes set directly on the Connector. The goal is migrating to Tomcat 10.1 using NIO and the new TLS structure.
 
-Thực hiện trong môi trường lab:
+In a lab environment:
 
-1. Lưu `server.xml` cũ và ghi nhận ProtocolHandler, cổng, TLS certificate, cipher, truststore, client authentication, timeout và giới hạn tải.
-2. Đối chiếu Connector cũ với tài liệu Tomcat 8.5 để nhận diện SSL aliases deprecated và thuộc tính APR-only.
-3. Tạo cấu hình mới dựa trên `server.xml` mặc định của Tomcat 10.1.
-4. Thay `Http11AprProtocol` bằng `Http11NioProtocol` hoặc `Http11Nio2Protocol`.
-5. Chuyển keystore, key alias, truststore, protocols và client certificate policy sang `SSLHostConfig`/`Certificate`.
-6. Loại bỏ thuộc tính APR-only và các tham số đã bị loại bỏ; xác định lại giá trị cho maxConnections, maxThreads và acceptCount.
-7. Chạy `configtest`, khởi động staging và kiểm tra log Connector/TLS.
-8. Dùng trình duyệt hoặc `curl -v` xác minh certificate, hostname, TLS handshake và response.
-9. Kiểm tra URL tiếng Việt, upload, header lớn, keep-alive, compression và request qua reverse proxy.
-10. So sánh throughput, p95/p99 latency, error rate, CPU, heap và số kết nối với baseline trước nâng cấp.
+1. Save the old `server.xml` and document ProtocolHandler, ports, TLS certificates, ciphers, truststore, client authentication, timeouts, and load limits.
+2. Compare the old Connector against Tomcat 8.5 docs to identify deprecated SSL aliases and APR-only attributes.
+3. Build a new config starting from Tomcat 10.1's default `server.xml`.
+4. Replace `Http11AprProtocol` with `Http11NioProtocol` or `Http11Nio2Protocol`.
+5. Move keystore, key alias, truststore, protocols, and client certificate policy into `SSLHostConfig`/`Certificate`.
+6. Remove APR-only and removed parameters; re-evaluate `maxConnections`, `maxThreads`, and `acceptCount`.
+7. Run `configtest`, start staging, and inspect Connector/TLS logs.
+8. Use a browser or `curl -v` to verify certificate, hostname, TLS handshake, and responses.
+9. Test Vietnamese/non-ASCII URLs, uploads, large headers, keep-alive, compression, and requests via reverse proxy.
+10. Compare throughput, p95/p99 latency, error rate, CPU, heap, and connections against the pre-upgrade baseline.
 
-Kết quả thực hành cần có bảng mapping thuộc tính cũ → vị trí mới, danh sách thuộc tính đã xóa, giá trị mặc định đã thay đổi và bằng chứng test của Connector mới.
+The lab output should include an old-attribute → new-location mapping table, a list of removed attributes, changed defaults, and test evidence for the new Connector.
 
-## 13. Checklist rà soát Connector
+## 13. Connector audit checklist
 
-- [ ] Đã xác định chính xác phiên bản Tomcat nguồn và đích.
-- [ ] Đã dùng tài liệu HTTP Connector đúng phiên bản đích.
-- [ ] Đã kiểm tra từng thuộc tính: supported, deprecated, removed, alias, ignored hoặc changed default.
-- [ ] Đã thay SSL attributes cũ bằng `SSLHostConfig` và `Certificate`.
-- [ ] Đã thay APR/Native Connector nếu phiên bản đích không còn hỗ trợ.
-- [ ] Đã xóa tham số bị loại bỏ như `sendReasonPhrase`, `noCompressionStrongETag` hoặc các thuộc tính bị hard-code ở phiên bản đích.
-- [ ] Đã xác minh `maxHttpHeaderSize` và các giới hạn request/response header theo nhu cầu thực tế.
-- [ ] Đã kiểm tra `URIEncoding`, parameter limit, upload limit và timeout.
-- [ ] Đã xác minh Executor, `maxThreads`, `maxConnections` và `acceptCount`.
-- [ ] Đã chạy `configtest`, đọc log startup và kiểm thử request/TLS ở staging.
-- [ ] Đã có cấu hình rollback và kết quả benchmark/functional test trước khi triển khai production.
+- [ ] Confirmed exact source and target Tomcat versions.
+- [ ] Consulted HTTP Connector docs for the exact target version.
+- [ ] Checked every attribute: supported, deprecated, removed, alias, ignored, or changed default.
+- [ ] Replaced legacy SSL attributes with `SSLHostConfig` and `Certificate`.
+- [ ] Replaced APR/Native Connectors if unsupported in the target version.
+- [ ] Removed obsolete parameters such as `sendReasonPhrase`, `noCompressionStrongETag`, or behaviors hardcoded in the target version.
+- [ ] Verified `maxHttpHeaderSize` and request/response header limits against real requirements.
+- [ ] Checked `URIEncoding`, parameter limits, upload limits, and timeouts.
+- [ ] Verified Executor, `maxThreads`, `maxConnections`, and `acceptCount`.
+- [ ] Ran `configtest`, read startup logs, and tested requests/TLS in staging.
+- [ ] Prepared rollback config and benchmark/functional test results before production deployment.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Một tham số Connector cũ có thể đã bị deprecated, bị loại bỏ, trở thành alias, bị bỏ qua trong một điều kiện cụ thể hoặc vẫn còn hiệu lực với default mới. Vì vậy, không thể đánh giá cấu hình chỉ bằng cách nhìn tên thuộc tính hoặc việc Tomcat có khởi động thành công hay không.
+An old Connector parameter may have been deprecated, removed, turned into an alias, ignored under specific conditions, or remained valid with a changed default. Consequently, you cannot validate a configuration merely by recognizing attribute names or seeing Tomcat start successfully.
 
-Khi nâng cấp Tomcat, hãy bắt đầu từ cấu hình mặc định của phiên bản đích, chuyển các cấu hình TLS sang `SSLHostConfig`/`Certificate`, thay APR Connector bằng NIO/NIO2 khi cần và kiểm tra từng thuộc tính theo tài liệu đúng nhánh. Sau đó xác minh log, TLS, HTTP behavior, encoding, giới hạn tài nguyên và hiệu năng trong staging. Cách làm này giúp Connector tiếp tục phục vụ ứng dụng Java web đúng như thiết kế sau mỗi lần nâng cấp.
+When upgrading Tomcat, start from the target version's default configuration, migrate TLS settings to `SSLHostConfig`/`Certificate`, replace APR Connectors with NIO/NIO2 where needed, and verify each attribute against the exact branch documentation. Then confirm logs, TLS, HTTP behavior, encoding, resource limits, and performance in staging. This discipline ensures Connectors continue serving Java web applications as designed after every upgrade.
 
-## Tài liệu tham khảo
+## References
 
 - [Tomcat 8.5 HTTP Connector](https://tomcat.apache.org/tomcat-8.5-doc/config/http.html)
 - [Tomcat 9 HTTP Connector](https://tomcat.apache.org/tomcat-9.0-doc/config/http.html)

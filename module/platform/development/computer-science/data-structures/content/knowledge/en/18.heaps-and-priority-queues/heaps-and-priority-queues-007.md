@@ -1,35 +1,35 @@
-# Thay đổi khóa, xóa phần tử và nhu cầu biết vị trí
+# Changing Keys, Removing Elements, and the Need to Track Positions
 
-Một hàng đợi ưu tiên thường hỗ trợ lấy phần tử có độ ưu tiên cao nhất hoặc thấp nhất rất nhanh. Nhưng trong ứng dụng thực tế, ưu tiên của một phần tử có thể thay đổi sau khi nó đã được đưa vào hàng đợi: một công việc được đẩy lên mức khẩn cấp, một tuyến đường tìm được chi phí tốt hơn, hoặc một sự kiện bị hủy trước thời điểm thực thi. Ta cũng có thể cần xóa một phần tử cụ thể đang nằm giữa heap. Những thao tác này đặt ra một câu hỏi quan trọng: **làm sao tìm đúng phần tử trong heap để cập nhật hoặc xóa nó?**
+A priority queue typically retrieves the highest- or lowest-priority element very quickly. In real applications, however, an element's priority can change after it has entered the queue: a job is escalated to urgent, a route discovers a better cost, or an event is canceled before execution time. We may also need to delete a specific element sitting in the middle of the heap. These operations raise an important question: **how do we locate the exact element in the heap to update or delete it?**
 
-Heap nhị phân lưu phần tử trong mảng và chỉ bảo đảm quan hệ thứ tự giữa cha với các con. Nó không sắp xếp toàn bộ mảng. Vì vậy, nếu chỉ biết giá trị hoặc ID của một phần tử mà không biết vị trí, tìm phần tử bất kỳ có thể mất **O(n)**. Sau khi tìm được vị trí, việc sửa cấu trúc chỉ cần đi dọc một đường bằng **sift-up** hoặc **sift-down**, tốn O(log n). Muốn cả bước định vị cũng nhanh, ta cần lưu thêm thông tin vị trí — thường là một bảng băm ánh xạ ID ổn định sang chỉ số hiện tại trong mảng heap.
+A binary heap stores elements in an array and guarantees only parent–child ordering. It does not sort the entire array. Therefore, if we know only an element's value or ID without knowing its position, finding an arbitrary element can take **O(n)**. Once the position is found, repairing the structure requires traversing only one path via **sift-up** or **sift-down**, taking O(log n). To make the locating step fast as well, we must store extra position information — typically a hash table mapping a stable ID to its current index in the heap array.
 
-Bài thuộc chương **Heap và hàng đợi ưu tiên** của mô-đun **COMPUTER_SCIENCE_DATA_STRUCTURES**. Mô-đun xây dựng nền tảng qua **mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị**, tập trung vào bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này giải thích cách thay đổi khóa, xóa phần tử tùy ý, lý do cần biết vị trí, và cách xây dựng indexed priority queue để duy trì ánh xạ vị trí đúng sau mỗi lần hoán đổi.
+This lesson belongs to the **Heaps and Priority Queues** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations across **arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs**, focusing on invariants, operations, and time/space complexity to select appropriate structures. This lesson explains how to change keys, remove arbitrary elements, why tracking positions is needed, and how to build an indexed priority queue that keeps the position map accurate across every swap.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Nhắc lại bất biến của min-heap và max-heap, cùng cách biểu diễn heap nhị phân bằng mảng.
-2. Giải thích vì sao tìm phần tử tùy ý trong heap thường cần O(n), dù lấy phần tử cực trị chỉ O(1).
-3. Phân biệt thay đổi khóa theo hướng cần sift-up hay sift-down.
-4. Xóa một phần tử ở vị trí bất kỳ bằng cách thay nó bằng phần tử cuối rồi khôi phục heap.
-5. Phát biểu bất biến của bảng vị trí: ID nào cũng ánh xạ tới đúng chỉ số hiện tại của phần tử trong heap.
-6. Cài đặt indexed min-heap hỗ trợ push, peek, pop, change-priority và remove theo ID.
-7. Cập nhật bảng vị trí trong mọi phép swap để không lưu chỉ số lỗi thời.
-8. Xử lý khóa ưu tiên trùng nhau bằng ID duy nhất và quy tắc phá hòa rõ ràng.
-9. Phân tích thời gian O(log n), tra cứu ID kỳ vọng O(1) và bộ nhớ phụ O(n).
-10. So sánh indexed heap với heapq/lazy deletion và lựa chọn cách làm theo workload.
+1. Recall min-heap and max-heap invariants along with the array representation of binary heaps.
+2. Explain why finding an arbitrary element in a heap usually takes O(n), even though peeking the extremum is O(1).
+3. Distinguish key changes that require sift-up versus sift-down.
+4. Remove an element at an arbitrary position by replacing it with the last element and restoring heap order.
+5. State the position-table invariant: every ID maps to the element's exact current index in the heap.
+6. Implement an indexed min-heap supporting push, peek, pop, change-priority, and remove by ID.
+7. Update the position table during every swap so stale indices are never retained.
+8. Handle duplicate priority keys using unique IDs and clear tie-breaking rules.
+9. Analyze O(log n) operation times, expected O(1) ID lookup, and O(n) auxiliary space.
+10. Compare indexed heaps with `heapq`/lazy deletion and choose an approach based on workload.
 
-## 2. Ôn lại heap nhị phân và bất biến thứ tự
+## 2. Review of Binary Heaps and Ordering Invariants
 
-### 2.1. Min-heap
+### 2.1. Min-Heap
 
-Min-heap là cây nhị phân hoàn chỉnh thỏa mãn:
+A min-heap is a complete binary tree satisfying:
 
-> Khóa của mỗi nút cha nhỏ hơn hoặc bằng khóa của từng nút con.
+> Each parent node's key is less than or equal to each child's key.
 
-Nút gốc chứa khóa nhỏ nhất. Các nút ở những nhánh khác nhau không nhất thiết được sắp thứ tự với nhau.
+The root holds the smallest key. Nodes in different branches are not necessarily ordered relative to one another.
 
 ~~~text
                  2
@@ -38,22 +38,22 @@ Nút gốc chứa khóa nhỏ nhất. Các nút ở những nhánh khác nhau kh
              / \   /
             9   7 8
 
-Mảng theo thứ tự tầng: [2, 5, 3, 9, 7, 8]
+Level-order array: [2, 5, 3, 9, 7, 8]
 ~~~
 
-Ở đây 2 ≤ 5 và 2 ≤ 3; 5 ≤ 9 và 5 ≤ 7; 3 ≤ 8. Nhưng không có yêu cầu 5 phải nhỏ hơn 3, cũng không có yêu cầu mảng phải tăng dần.
+Here 2 ≤ 5 and 2 ≤ 3; 5 ≤ 9 and 5 ≤ 7; 3 ≤ 8. Yet there is no requirement that 5 be smaller than 3, nor that the array be ascending.
 
-### 2.2. Max-heap
+### 2.2. Max-Heap
 
-Max-heap đảo chiều quan hệ:
+A max-heap reverses the relationship:
 
-> Khóa của mỗi nút cha lớn hơn hoặc bằng khóa của từng nút con.
+> Each parent node's key is greater than or equal to each child's key.
 
-Gốc chứa khóa lớn nhất. Các thao tác thay đổi khóa và xóa phần tử vẫn có cấu trúc tương tự, chỉ đảo chiều so sánh.
+The root holds the largest key. Key-update and element-removal operations follow the same structure, with comparisons inverted.
 
-### 2.3. Công thức chỉ số trong mảng
+### 2.3. Array Index Formulas
 
-Với mảng đánh chỉ số từ 0, nút ở vị trí i có:
+With a 0-based array, a node at position i has:
 
 \[
 parent(i)=\left\lfloor\frac{i-1}{2}\right\rfloor
@@ -63,20 +63,20 @@ parent(i)=\left\lfloor\frac{i-1}{2}\right\rfloor
 left(i)=2i+1,\qquad right(i)=2i+2.
 \]
 
-Các vị trí con chỉ tồn tại nếu chỉ số nhỏ hơn kích thước heap. Nhờ cây hoàn chỉnh, heap không cần lưu con trỏ trái/phải riêng cho từng nút; một mảng là đủ.
+Child positions exist only if their index is less than the heap size. Thanks to completeness, a heap needs no per-node left/right pointers; a single array suffices.
 
-### 2.4. Hai bất biến cần giữ
+### 2.4. Two Invariants to Preserve
 
-Mỗi thao tác cập nhật heap phải bảo toàn:
+Every heap update operation must preserve:
 
-1. **Shape invariant:** các nút chiếm liên tục từ đầu mảng, tương ứng cây nhị phân hoàn chỉnh.
-2. **Heap-order invariant:** mỗi nút cha thỏa thứ tự với các nút con.
+1. **Shape invariant:** nodes occupy contiguous slots from the start of the array, corresponding to a complete binary tree.
+2. **Heap-order invariant:** every parent satisfies the order relation with its children.
 
-Thêm phần tử vào cuối mảng giữ shape invariant nhưng có thể phá heap order ở đường từ nút mới lên gốc. Xóa phần tử giữa mảng cần lấp chỗ trống bằng phần tử cuối để giữ hình dạng hoàn chỉnh, rồi sửa heap order.
+Inserting at the end of the array preserves the shape invariant but may break heap order along the path from the new node to the root. Removing an element in the middle requires filling the gap with the last element to preserve complete shape, then repairing heap order.
 
-## 3. Vì sao heap không tìm phần tử bất kỳ trong O(log n)?
+## 3. Why Can't a Heap Find an Arbitrary Element in O(log n)?
 
-Heap chỉ bảo đảm quan hệ cha–con. Ví dụ trong min-heap:
+A heap guarantees only parent–child ordering. For instance, in the min-heap:
 
 ~~~text
                  2
@@ -86,57 +86,57 @@ Heap chỉ bảo đảm quan hệ cha–con. Ví dụ trong min-heap:
             9   7 8
 ~~~
 
-Muốn tìm phần tử có khóa 7, ta không thể kết luận rằng nếu 7 nhỏ hơn hay lớn hơn nút hiện tại thì chỉ cần đi một nhánh như BST:
+To find the element with key 7, we cannot conclude from 7 being smaller or larger than the current node that we need to follow only one branch like a BST:
 
-- 7 lớn hơn 2, nhưng 7 có thể nằm ở cả hai cây con.
-- 7 lớn hơn 5, song heap không cho biết nó phải ở nhánh trái hay nhánh phải của 5.
-- Heap không có quy tắc sắp thứ tự giữa các cây con.
+- 7 is larger than 2, yet 7 could reside in either subtree.
+- 7 is larger than 5, yet the heap does not tell us whether it sits in 5's left or right branch.
+- A heap has no ordering rule across subtrees.
 
-Trong trường hợp xấu, phải kiểm tra mọi phần tử:
+In the worst case, all elements must be checked:
 
 \[
 T_{find\ arbitrary}=O(n).
 \]
 
-Ngược lại, phần tử nhỏ nhất của min-heap luôn ở gốc nên peek-min là O(1). Đây là sự khác biệt giữa **truy vấn cực trị** và **truy vấn theo định danh**.
+By contrast, the smallest element of a min-heap is always at the root, so peek-min is O(1). This is the difference between an **extremum query** and an **identity-based lookup**.
 
-### 3.1. Biết chỉ số làm thay đổi chi phí
+### 3.1. Knowing the Index Changes the Cost
 
-Nếu caller đã biết phần tử ở chỉ số i:
+If the caller already knows the element is at index i:
 
-- Đọc phần tử: O(1).
-- Thay khóa rồi sửa heap: O(log n).
-- Xóa phần tử rồi sửa heap: O(log n).
+- Read the element: O(1).
+- Change key and repair heap: O(log n).
+- Delete element and repair heap: O(log n).
 
-Như vậy, vấn đề chính không nằm ở việc khôi phục heap order; vấn đề là **làm sao biết chỉ số i hiện tại**.
+Thus, the bottleneck is not restoring heap order; the bottleneck is **knowing the current index i**.
 
-### 3.2. Chỉ số không ổn định sau swap
+### 3.2. Indices Are Unstable Across Swaps
 
-Giả sử phần tử X đang ở chỉ số 5. Một thao tác sift-up có thể hoán đổi X với cha ở chỉ số 2 rồi tiếp tục lên chỉ số 0. Chỉ số cũ 5 không còn trỏ tới X.
+Suppose element X is at index 5. A sift-up operation may swap X with its parent at index 2 and then move it to index 0. The old index 5 no longer points to X.
 
-Vì vậy, caller không thể giữ một chỉ số cũ lâu dài nếu heap có thể thay đổi. Ta cần một handle ổn định hoặc một cấu trúc theo dõi vị trí được cập nhật sau mỗi swap.
+Consequently, callers cannot hold onto a raw index over time if the heap mutates. We need a stable handle or a position-tracking structure updated on every swap.
 
-## 4. Thay đổi khóa: khi nào sift-up, khi nào sift-down?
+## 4. Changing a Key: When to Sift-Up, When to Sift-Down?
 
-Trong phần này, xét **min-heap**.
+In this section, consider a **min-heap**.
 
-Giả sử một phần tử đang ở vị trí i có khóa cũ k và được đổi thành khóa mới k'.
+Suppose an element at position i has old key k and is changed to new key k'.
 
-### 4.1. Giảm khóa: sift-up
+### 4.1. Decreasing a Key: Sift-Up
 
-Nếu k' < k, phần tử trở nên nhỏ hơn. Quan hệ với các con vẫn hợp lệ vì trước đó:
+If k' < k, the element becomes smaller. Relationships with its children stay valid because previously:
 
 \[
 k \le key(left),\quad k \le key(right).
 \]
 
-Giảm k chỉ làm phần tử nhỏ hơn so với các con. Vi phạm có thể xảy ra với cha, vì cha có thể lớn hơn k'. Ta liên tục đổi phần tử với cha khi nó nhỏ hơn cha cho đến khi:
+Decreasing k only makes the element smaller relative to its children. A violation can occur with its parent, since the parent might exceed k'. We repeatedly swap the element with its parent while it is smaller than its parent until:
 
-- Nó trở thành gốc, hoặc
-- Cha có khóa nhỏ hơn hoặc bằng nó.
+- It becomes the root, or
+- Its parent has a key less than or equal to it.
 
 ~~~text
-Trước khi giảm khóa 9 thành 1:
+Before decreasing key 9 to 1:
 
              2
            /   \
@@ -144,9 +144,9 @@ Trước khi giảm khóa 9 thành 1:
          / \   /
         9   7 8
 
-Mảng: [2, 5, 3, 9, 7, 8]
+Array: [2, 5, 3, 9, 7, 8]
 
-Đổi 9 -> 1:
+Change 9 -> 1:
 
              2
            /   \
@@ -154,9 +154,9 @@ Mảng: [2, 5, 3, 9, 7, 8]
          / \   /
         1   7 8
 
-Sift-up: đổi 1 với 5, rồi đổi 1 với 2.
+Sift-up: swap 1 with 5, then swap 1 with 2.
 
-Kết quả:
+Result:
 
              1
            /   \
@@ -164,22 +164,22 @@ Kết quả:
          / \   /
         5   7 8
 
-Mảng: [1, 2, 3, 5, 7, 8]
+Array: [1, 2, 3, 5, 7, 8]
 ~~~
 
-### 4.2. Tăng khóa: sift-down
+### 4.2. Increasing a Key: Sift-Down
 
-Nếu k' > k, phần tử trở nên lớn hơn. Quan hệ với cha vẫn hợp lệ vì trước đó cha ≤ k; tăng k chỉ làm nó lớn hơn. Vi phạm có thể xảy ra với một hoặc cả hai con.
+If k' > k, the element becomes larger. Its relationship with its parent stays valid because previously parent ≤ k; increasing k only makes it larger. A violation can occur with one or both children.
 
-Ta đổi phần tử với **con nhỏ hơn** nếu con ấy nhỏ hơn phần tử hiện tại. Lặp lại cho đến khi:
+We swap the element with the **smaller child** if that child is smaller than the current element. Repeat until:
 
-- Không còn con nhỏ hơn, hoặc
-- Phần tử đi tới lá.
+- No smaller child exists, or
+- The element reaches a leaf.
 
-Phải chọn con nhỏ hơn trong hai con. Nếu chọn con lớn hơn, phần tử sau swap có thể vẫn lớn hơn con còn lại và heap order vẫn bị vi phạm.
+You must choose the smaller of the two children. Choosing the larger child can leave the swapped element still larger than the other child, leaving heap order violated.
 
 ~~~text
-Trước khi tăng khóa gốc 2 thành 10:
+Before increasing root key 2 to 10:
 
              2
            /   \
@@ -187,7 +187,7 @@ Trước khi tăng khóa gốc 2 thành 10:
          / \   /
         9   7 8
 
-Thay 2 -> 10, rồi sift-down:
+Replace 2 -> 10, then sift-down:
 
              10
            /    \
@@ -195,7 +195,7 @@ Thay 2 -> 10, rồi sift-down:
          / \    /
         9   7  8
 
-Đổi 10 với con nhỏ hơn là 3:
+Swap 10 with smaller child 3:
 
               3
             /   \
@@ -203,7 +203,7 @@ Thay 2 -> 10, rồi sift-down:
           / \    /
          9   7  8
 
-Đổi tiếp 10 với con 8:
+Swap 10 again with child 8:
 
               3
             /   \
@@ -211,34 +211,34 @@ Thay 2 -> 10, rồi sift-down:
           / \   /
          9   7 10
 
-Mảng: [3, 5, 8, 9, 7, 10]
+Array: [3, 5, 8, 9, 7, 10]
 ~~~
 
-### 4.3. Khóa mới có thể tăng hoặc giảm
+### 4.3. The New Key May Increase or Decrease
 
-Nếu API cho phép đổi sang một giá trị bất kỳ, hãy so sánh khóa mới với khóa cũ:
+If an API permits changing to an arbitrary value, compare the new key with the old key:
 
-- Với min-heap, khóa mới nhỏ hơn → sift-up.
-- Khóa mới lớn hơn → sift-down.
-- Khóa không đổi → không cần sửa.
+- In a min-heap, smaller new key → sift-up.
+- Larger new key → sift-down.
+- Unchanged key → no repair needed.
 
-Với max-heap, chiều xử lý đảo lại:
+In a max-heap, the directions reverse:
 
-- Tăng khóa → sift-up.
-- Giảm khóa → sift-down.
+- Increasing key → sift-up.
+- Decreasing key → sift-down.
 
-Không nên luôn gọi cả hai thao tác một cách máy móc. Chọn đúng hướng giúp code dễ kiểm tra và chỉ đi một đường.
+Do not blindly invoke both operations unconditionally. Picking the right direction keeps code easy to inspect and traverses only one path.
 
-## 5. Xóa phần tử ở vị trí bất kỳ
+## 5. Deleting an Element at an Arbitrary Position
 
-Xóa gốc trong min-heap chính là pop-min. Nhưng xóa một phần tử ở giữa mảng cần giữ cây hoàn chỉnh.
+Deleting the root in a min-heap is pop-min. Deleting an element in the middle of the array must preserve tree completeness.
 
-### 5.1. Chiến lược thay bằng phần tử cuối
+### 5.1. Replace-with-Last Strategy
 
-Giả sử cần xóa khóa 5 ở chỉ số 1:
+Suppose we want to delete key 5 at index 1:
 
 ~~~text
-Heap ban đầu:
+Initial heap:
 
              2
            /   \
@@ -246,21 +246,21 @@ Heap ban đầu:
          / \   /
         9   7 8
 
-Mảng: [2, 5, 3, 9, 7, 8]
+Array: [2, 5, 3, 9, 7, 8]
 ~~~
 
-Quy trình:
+Procedure:
 
-1. Lưu phần tử cần xóa.
-2. Lấy phần tử cuối mảng.
-3. Đưa phần tử cuối vào vị trí vừa xóa.
-4. Bỏ phần tử cuối khỏi mảng.
-5. Nếu phần tử thay thế vi phạm với cha, sift-up; nếu không, kiểm tra và sift-down.
+1. Save the element to delete.
+2. Pop the last element of the array.
+3. Place the last element at the deleted slot.
+4. Remove the last slot from the array.
+5. If the replacement element violates order with its parent, sift-up; otherwise check and sift-down.
 
-Ví dụ:
+Example:
 
 ~~~text
-Xóa 5 ở chỉ số 1, đưa 8 vào chỗ trống:
+Delete 5 at index 1, move 8 into the gap:
 
              2
            /   \
@@ -268,9 +268,9 @@ Xóa 5 ở chỉ số 1, đưa 8 vào chỗ trống:
          / \
         9   7
 
-Mảng: [2, 8, 3, 9, 7]
+Array: [2, 8, 3, 9, 7]
 
-8 > con nhỏ hơn 3, nên sift-down:
+8 > smaller child 3, so sift-down:
 
              2
            /   \
@@ -278,77 +278,77 @@ Mảng: [2, 8, 3, 9, 7]
          / \
         9   7
 
-Mảng: [2, 3, 8, 9, 7]
+Array: [2, 3, 8, 9, 7]
 ~~~
 
-### 5.2. Vì sao chỉ cần chọn một hướng sửa?
+### 5.2. Why Does Choosing One Repair Direction Suffice?
 
-Gọi x là phần tử cuối được đưa tới vị trí i; y là phần tử cũ tại vị trí i.
+Let x be the last element moved into position i, and y be the old element at position i.
 
-Trước khi xóa, heap hợp lệ nên:
+Before deletion, the heap was valid, so:
 
 \[
 parent(i)\le y\le child(i)
 \]
 
-cho mọi con hiện có (nếu có).
+for any existing children.
 
-- Nếu x nhỏ hơn cha mới, ta có thể vi phạm quan hệ với cha. Khi đó x cũng nhỏ hơn y, mà y không lớn hơn các con; do đó x không lớn hơn các con và hướng cần sửa là **sift-up**.
-- Nếu x không nhỏ hơn cha, quan hệ với cha vẫn hợp lệ. Vi phạm chỉ có thể nằm ở quan hệ với các con; hướng cần sửa là **sift-down**.
-- Nếu i là gốc, không có cha nên chỉ cần sift-down.
-- Nếu i là lá, không có con; có thể không cần sift-down.
+- If x is smaller than the new parent, it may violate order with the parent. Then x is also smaller than y, and y was no greater than the children; hence x is no greater than the children and the needed repair direction is **sift-up**.
+- If x is not smaller than the parent, the parent relation holds. Any violation can lie only with the children; the needed direction is **sift-down**.
+- If i is the root, there is no parent so only sift-down is needed.
+- If i is a leaf, there are no children; no sift-down may be needed.
 
-Vì thế, so sánh phần tử thay thế với cha giúp chọn đúng một hướng.
+Comparing the replacement element with its parent thus selects the single right direction.
 
-### 5.3. Xóa gốc, xóa lá và xóa nút giữa
+### 5.3. Deleting Root, Leaf, and Middle Nodes
 
-- **Xóa gốc:** thay bằng phần tử cuối rồi sift-down.
-- **Xóa lá cuối cùng:** chỉ pop khỏi mảng; không cần sửa heap order.
-- **Xóa nút lá không ở cuối:** thay bằng phần tử cuối rồi kiểm tra hướng sửa; vị trí ấy có thể không còn là lá sau khi phần tử cuối được đưa tới.
-- **Xóa nút giữa:** áp dụng quy tắc thay bằng phần tử cuối và sửa một đường.
+- **Delete root:** replace with last element then sift-down.
+- **Delete last leaf:** simply pop from array; no heap-order repair needed.
+- **Delete non-last leaf:** replace with last element and check repair direction; that slot might no longer be a leaf after replacement.
+- **Delete middle node:** apply replace-with-last and repair along one path.
 
-Tất cả trường hợp đều giữ shape invariant vì sau khi pop, mảng vẫn liên tục và biểu diễn một cây nhị phân hoàn chỉnh.
+All cases preserve the shape invariant because after popping, the array remains contiguous and represents a complete binary tree.
 
-## 6. Bảng độ phức tạp khi biết và không biết vị trí
+## 6. Complexity Table With and Without Known Position
 
-Gọi n là số phần tử heap.
+Let n be the number of elements in the heap.
 
-| Thao tác | Không biết vị trí | Đã biết chỉ số hiện tại |
+| Operation | Without Position | With Known Current Index |
 | --- | --- | --- |
-| Peek cực trị | O(1) | O(1) |
+| Peek extremum | O(1) | O(1) |
 | Push | O(log n) | O(log n) |
-| Pop cực trị | O(log n) | O(log n) |
-| Tìm phần tử tùy ý | O(n) | O(1) để truy cập |
-| Đổi khóa | O(n) tìm + O(log n) sửa | O(log n) |
-| Xóa phần tử tùy ý | O(n) tìm + O(log n) sửa | O(log n) |
+| Pop extremum | O(log n) | O(log n) |
+| Find arbitrary element | O(n) | O(1) to access |
+| Change key | O(n) find + O(log n) repair | O(log n) |
+| Delete arbitrary element | O(n) find + O(log n) repair | O(log n) |
 
-Biết chỉ số giúp giảm chi phí định vị từ O(n) xuống O(1), nhưng chỉ số phải là chỉ số **hiện tại**, không phải một con số lưu từ trước khi heap thay đổi.
+Knowing the index lowers lookup cost from O(n) to O(1), provided the index is **current**, not a stale number saved before the heap changed.
 
-### 6.1. Nếu có ID ổn định thì sao?
+### 6.1. What If Elements Have Stable IDs?
 
-Trong ứng dụng, mỗi phần tử thường có một ID không đổi:
+In applications, each element often has an unchanging ID:
 
-- job_id trong bộ lập lịch.
-- vertex_id trong thuật toán đường đi ngắn.
-- event_id trong hàng đợi sự kiện.
-- request_id trong hệ thống xử lý tác vụ.
+- `job_id` in a scheduler.
+- `vertex_id` in a shortest-path algorithm.
+- `event_id` in an event queue.
+- `request_id` in a request-processing system.
 
-Ta có thể duy trì:
+We can maintain:
 
 \[
 position[id]=index\_in\_heap.
 \]
 
-Khi biết ID, tra dictionary để lấy chỉ số kỳ vọng O(1), rồi cập nhật/xóa trong O(log n).
+Given an ID, look up the index in expected O(1) via a dictionary, then update or delete in O(log n).
 
-## 7. Indexed priority queue: heap đi kèm bảng vị trí
+## 7. Indexed Priority Queue: A Heap Paired with a Position Table
 
-Một **indexed priority queue** kết hợp:
+An **indexed priority queue** combines:
 
-1. Mảng heap lưu các cặp (priority, item_id).
-2. Bảng băm position ánh xạ item_id → chỉ số hiện tại trong heap.
+1. A heap array storing `(priority, item_id)` pairs.
+2. A hash map `position` mapping `item_id` → current index in the heap.
 
-Ví dụ:
+Example:
 
 ~~~text
 heap:
@@ -362,54 +362,54 @@ C -> 2
 D -> 3
 ~~~
 
-Nếu đổi khóa của C, ta tra position[C] để tìm đúng vị trí. Nếu swap C với cha, hàm swap phải cập nhật cả hai mục trong bảng position.
+To change C's key, look up `position[C]` to find its exact slot. If C swaps with its parent, the swap helper must update both entries in `position`.
 
-### 7.1. Bất biến của bảng vị trí
+### 7.1. Position-Table Invariant
 
-Sau mọi thao tác công khai và trong mọi bước swap:
+After every public operation and during every swap step:
 
-> Với mọi phần tử heap[i] có ID là id, position[id] phải bằng i.
+> For every element `heap[i]` with ID `id`, `position[id]` must equal `i`.
 
-Có thể viết theo hai chiều:
+Stated bidirectionally:
 
-- Mỗi ID trong heap xuất hiện đúng một lần trong position.
-- Với mỗi cặp (id, i) trong position, heap[i] phải chứa đúng ID đó.
+- Every ID in the heap appears exactly once in `position`.
+- For every `(id, i)` pair in `position`, `heap[i]` must hold that exact ID.
 
-Nếu heap có khóa ưu tiên trùng, ID vẫn phải duy nhất. Không dùng priority làm khóa của bảng vị trí vì nhiều phần tử có thể cùng priority.
+Even if the heap has duplicate priority keys, IDs must remain unique. Do not use `priority` as the key of the position table because multiple elements can share the same priority.
 
-### 7.2. Vì sao phải cập nhật map ở mỗi swap?
+### 7.2. Why Update the Map on Every Swap?
 
-Giả sử heap đổi chỗ phần tử tại i và j:
+Suppose the heap swaps elements at indices i and j:
 
 ~~~text
-Trước:
+Before:
 heap[i] = (5, A)      position[A] = i
 heap[j] = (9, B)      position[B] = j
 
-Sau swap:
+After swap:
 heap[i] = (9, B)      position[B] = i
 heap[j] = (5, A)      position[A] = j
 ~~~
 
-Nếu chỉ đổi chỗ trong mảng mà quên cập nhật position, lần đổi khóa tiếp theo theo ID A hoặc B sẽ sửa nhầm phần tử. Lỗi này thường khó phát hiện vì heap array vẫn có thể trông hợp lệ sau thao tác swap, nhưng bảng vị trí đã sai.
+If you swap inside the array while forgetting to update `position`, the next key update by ID A or B will modify the wrong element. This bug is often hard to spot because the heap array itself may still look valid after the swap while the position table is corrupted.
 
-### 7.3. Không lưu chỉ số thô ở caller
+### 7.3. Never Store Raw Indices in Callers
 
-Caller nên giữ item_id hoặc handle ổn định, rồi hỏi heap vị trí hiện tại. Nếu caller giữ số nguyên index từ trước, mọi swap có thể làm index đó trỏ sang phần tử khác.
+Callers should retain a stable `item_id` or handle, then ask the heap for the current position. If a caller stores a raw integer index from earlier, any swap can cause that index to point to an entirely different element.
 
-Một handle có thể là ID nghiệp vụ duy nhất hoặc object token do heap cấp. Điều quan trọng là handle không đổi khi phần tử di chuyển trong mảng.
+A handle can be a unique business ID or an opaque token issued by the heap. What matters is that the handle does not change as elements move within the array.
 
-## 8. Cài đặt indexed min-heap bằng Python
+## 8. Implementing an Indexed Min-Heap in Python
 
-Đoạn mã sau triển khai min-heap với:
+The code below implements a min-heap with:
 
-- ID chuỗi duy nhất.
-- Priority là số nguyên.
-- Bảng position được cập nhật ở mọi swap.
-- Hỗ trợ push, peek-min, pop-min, đổi priority và xóa theo ID.
-- Khi hai priority bằng nhau, ID được dùng làm tiêu chí phụ để tạo thứ tự toàn phần ổn định theo giá trị ID.
+- Unique string IDs.
+- Integer priorities.
+- A `position` table updated on every swap.
+- Support for push, peek-min, pop-min, priority change, and removal by ID.
+- When two priorities match, ID acts as a secondary tie-breaker to establish a deterministic total order by ID value.
 
-### 8.1. Lớp IndexedMinHeap
+### 8.1. IndexedMinHeap Class
 
 ~~~python
 class IndexedMinHeap:
@@ -429,7 +429,7 @@ class IndexedMinHeap:
 
         self.heap[i], self.heap[j] = self.heap[j], self.heap[i]
 
-        # Cập nhật vị trí của cả hai phần tử sau swap.
+        # Update positions of both swapped elements.
         self.position[self.heap[i][1]] = i
         self.position[self.heap[j][1]] = j
 
@@ -465,7 +465,7 @@ class IndexedMinHeap:
 
     def push(self, item_id, priority):
         if item_id in self.position:
-            raise ValueError("item_id đã tồn tại")
+            raise ValueError("item_id already exists")
 
         index = len(self.heap)
         self.heap.append((priority, item_id))
@@ -474,7 +474,7 @@ class IndexedMinHeap:
 
     def peek_min(self):
         if not self.heap:
-            raise IndexError("peek từ heap rỗng")
+            raise IndexError("peek from empty heap")
 
         return self.heap[0]
 
@@ -501,7 +501,7 @@ class IndexedMinHeap:
 
     def pop_min(self):
         if not self.heap:
-            raise IndexError("pop từ heap rỗng")
+            raise IndexError("pop from empty heap")
 
         return self._remove_at(0)
 
@@ -531,7 +531,7 @@ class IndexedMinHeap:
         return self._remove_at(index)
 
     def validate(self):
-        """Kiểm tra heap order và ánh xạ position hai chiều."""
+        """Verify heap order and bidirectional position mapping."""
         if len(self.heap) != len(self.position):
             return False
 
@@ -553,7 +553,7 @@ class IndexedMinHeap:
         return True
 ~~~
 
-### 8.2. Ví dụ thay đổi khóa và xóa
+### 8.2. Key-Change and Removal Example
 
 ~~~python
 pq = IndexedMinHeap()
@@ -566,13 +566,13 @@ pq.push("job-D", 10)
 assert pq.validate()
 assert pq.peek_min() == (3, "job-B")
 
-# job-A trở nên khẩn cấp hơn: priority giảm từ 8 xuống 2.
+# job-A becomes more urgent: priority drops from 8 to 2.
 pq.change_priority("job-A", 2)
 
 assert pq.validate()
 assert pq.peek_min() == (2, "job-A")
 
-# Xóa job-C dù nó không ở gốc.
+# Delete job-C even though it is not at the root.
 removed = pq.remove("job-C")
 
 assert removed == (5, "job-C")
@@ -585,9 +585,9 @@ assert pq.pop_min() == (10, "job-D")
 assert len(pq) == 0
 ~~~
 
-Ví dụ này minh họa rằng caller chỉ cần giữ ID. Vị trí thật của phần tử có thể thay đổi sau mỗi lần sift, nhưng bảng position luôn trỏ tới vị trí hiện tại.
+This example illustrates that callers only need to retain IDs. Actual positions change across sift operations, while the `position` table always points to the current slot.
 
-### 8.3. Trường hợp priority tăng
+### 8.3. Priority-Increase Case
 
 ~~~python
 pq = IndexedMinHeap()
@@ -597,18 +597,18 @@ pq.push("C", 2)
 pq.push("D", 8)
 pq.push("E", 6)
 
-# A không còn ưu tiên cao nhất: tăng priority từ 1 lên 9.
+# A is no longer highest priority: increase priority from 1 to 9.
 pq.change_priority("A", 9)
 
 assert pq.validate()
 assert pq.peek_min() == (2, "C")
 ~~~
 
-Vì đây là min-heap và priority của A tăng, A phải sift-down. Nếu dùng sift-up, heap có thể vẫn vi phạm với con.
+Because this is a min-heap and A's priority increased, A must sift-down. Calling sift-up would leave the heap violating order with its children.
 
-### 8.4. Kiểm tra sau từng thao tác
+### 8.4. Checking After Each Operation
 
-Trong code thực tế, có thể gọi validate trong test hoặc debug sau mỗi thao tác:
+In practice, `validate` can be called in tests or debugging after every operation:
 
 ~~~python
 pq.push("new-job", 7)
@@ -621,129 +621,129 @@ pq.remove("job-B")
 assert pq.validate()
 ~~~
 
-Validator chạy O(n), nên không gọi sau mọi thao tác trong đường chạy production nếu cần hiệu năng cao. Nó hữu ích để phát hiện lỗi cập nhật map và heap order trong quá trình phát triển.
+The validator runs in O(n), so avoid calling it after every operation on hot production paths where high performance is needed. It is valuable for catching map-update and heap-order bugs during development.
 
-## 9. Chứng minh tính đúng đắn của thao tác
+## 9. Proof of Operation Correctness
 
-### 9.1. Sift-up
+### 9.1. Sift-Up
 
-Giả sử trước khi đổi khóa, heap hợp lệ. Khi khóa tại i giảm, quan hệ với các con vẫn hợp lệ vì phần tử chỉ nhỏ hơn. Quan hệ có thể bị vi phạm với cha.
+Assume the heap is valid before changing a key. When the key at i decreases, relationships with children remain valid because the element only became smaller. Its relationship with its parent may be violated.
 
-Mỗi lần swap với cha:
+On each swap with the parent:
 
-- Phần tử đang đi lên trở nên không nhỏ hơn cha mới phía trên nếu điều kiện dừng đúng.
-- Nút bị đẩy xuống vị trí con vẫn không nhỏ hơn cha cũ vì trước swap nó là cha của phần tử nhỏ hơn.
-- Các cây con không bị thay đổi nội bộ.
+- The rising element ends up no smaller than its new parent above once the stopping condition holds.
+- The node pushed down to the child position remains no smaller than its old parent's parent/children because before the swap it was the parent of a smaller element.
+- Subtrees outside the path are unchanged internally.
 
-Khi dừng tại gốc hoặc khi cha ≤ phần tử, mọi quan hệ trên đường đi được khôi phục; các nhánh ngoài đường không đổi.
+Upon stopping at the root or when `parent ≤ element`, all relationships along the path are restored; off-path branches are unchanged.
 
-### 9.2. Sift-down
+### 9.2. Sift-Down
 
-Khi khóa tại i tăng, quan hệ với cha vẫn hợp lệ. Chỉ quan hệ với các con có thể bị vi phạm.
+When the key at i increases, the relationship with its parent stays valid. Only relationships with children can be violated.
 
-Chọn con nhỏ hơn và swap:
+Pick the smaller child and swap:
 
-- Nút được đẩy lên có khóa nhỏ nhất trong hai con, nên nó không lớn hơn con còn lại.
-- Nút bị đẩy xuống tiếp tục được so sánh với các con ở mức kế tiếp.
-- Các cây con không nằm trên đường đi không đổi.
+- The promoted node has the smaller key of the two children, so it is no larger than the remaining child.
+- The pushed-down node continues being compared with children at the next level.
+- Subtrees off the path are unchanged.
 
-Khi không còn con nhỏ hơn, heap order được khôi phục.
+When no smaller child remains, heap order is restored.
 
-### 9.3. Xóa tùy ý
+### 9.3. Arbitrary Removal
 
-Xóa tại i rồi đưa phần tử cuối vào i giữ hình dạng cây hoàn chỉnh vì chỉ bỏ phần tử cuối cùng của mảng.
+Deleting at i and moving the last element into i preserves complete tree shape because only the last array slot is dropped.
 
-Phần tử thay thế có thể vi phạm với cha hoặc với con:
+The replacement element can violate order either with its parent or with its children:
 
-- Nếu nó nhỏ hơn cha, sift-up sửa quan hệ theo hướng lên.
-- Nếu nó không nhỏ hơn cha, quan hệ với cha hợp lệ; nếu có vi phạm, nó nằm với con và sift-down sửa hướng xuống.
+- If smaller than its parent, sift-up repairs upward.
+- If not smaller than its parent, the parent relation holds; any violation lies with children and sift-down repairs downward.
 
-Chỉ một trong hai hướng cần thiết. Mỗi bước swap cập nhật position nên sau khi sửa xong, cả heap order lẫn bảng vị trí đều đúng.
+Only one direction is ever needed. Every swap updates `position`, so after repair finishes, both heap order and the position table are accurate.
 
-### 9.4. Bất biến position
+### 9.4. Position Invariant
 
-Ban đầu, push thêm phần tử vào cuối và ghi position tương ứng. Mỗi swap đổi hai phần tử và ghi lại đúng hai vị trí. Xóa loại ID khỏi map; nếu phần tử cuối thay thế phần tử bị xóa, map của ID thay thế được cập nhật sang chỉ số mới.
+Initially, `push` appends at the end and records the corresponding position. Every swap exchanges two elements and writes back both positions. Deletion removes the ID from the map; if the last element replaces the deleted slot, the replacement ID's map entry is updated to its new index.
 
-Theo quy nạp qua các thao tác, với mọi ID còn trong heap, position[id] luôn là chỉ số chính xác của phần tử ấy.
+By induction across operations, for every ID currently in the heap, `position[id]` is always that element's exact index.
 
-## 10. Khóa ưu tiên trùng nhau và danh tính phần tử
+## 10. Duplicate Priority Keys and Element Identity
 
-Priority có thể trùng. Ví dụ hai công việc cùng mức ưu tiên 5. Điều đó không có nghĩa chúng là cùng một phần tử.
+Priorities can collide—for example, two jobs sharing priority 5. That does not make them the same element.
 
-### 10.1. Không dùng priority làm khóa vị trí
+### 10.1. Do Not Use Priority as the Position Key
 
-Nếu position là:
+If `position` were:
 
 ~~~python
 position[priority] = index
 ~~~
 
-thì phần tử thứ hai có cùng priority sẽ ghi đè vị trí phần tử thứ nhất. Xóa hoặc cập nhật một phần tử có thể tác động nhầm phần tử còn lại.
+then a second element with the same priority would overwrite the first element's position. Deleting or updating one element could hit the wrong element.
 
-Bảng vị trí phải dùng **ID duy nhất**, không dùng priority có thể trùng.
+The position table must use a **unique ID**, never a potentially duplicate priority.
 
-### 10.2. ID là tie-breaker
+### 10.2. ID as Tie-Breaker
 
-Trong cài đặt ở mục 8, mỗi entry là tuple:
+In the implementation in section 8, each entry is a tuple:
 
 ~~~python
 (priority, item_id)
 ~~~
 
-Python so sánh tuple theo thứ tự từ điển:
+Python compares tuples lexicographically:
 
-1. So priority.
-2. Nếu bằng nhau, so item_id.
+1. Compare `priority`.
+2. If equal, compare `item_id`.
 
-Điều này tạo thứ tự toàn phần miễn item_id có thể so sánh. Nó không bảo đảm FIFO giữa các phần tử cùng priority; nó chỉ quy định thứ tự phụ theo ID.
+This creates a total order provided `item_id` is comparable. It does not guarantee FIFO order among equal-priority elements; it defines a secondary ordering by ID.
 
-Nếu cần FIFO khi priority bằng nhau, dùng tuple:
+If FIFO order on equal priorities is required, use the tuple:
 
 ~~~text
 (priority, insertion_sequence, item_id)
 ~~~
 
-Sequence tăng theo mỗi lần push; ID vẫn dùng để định vị và xóa. Không được tái sử dụng sequence theo cách làm mất thứ tự mong muốn.
+`sequence` increases on each push; `item_id` is still used for locating and deleting. Never reuse sequences in a way that disrupts desired ordering.
 
-### 10.3. Giá trị dữ liệu có thể trùng
+### 10.3. Data Values Can Duplicate
 
-Nếu hai tác vụ có cùng payload, vẫn có thể gán hai ID khác nhau:
+If two tasks carry identical payloads, they can still receive distinct IDs:
 
 ~~~text
 ("task-101", priority=4, payload="send-email")
 ("task-205", priority=4, payload="send-email")
 ~~~
 
-ID biểu diễn danh tính tác vụ; payload là nội dung. Tách hai khái niệm này giúp update/remove đúng một tác vụ mà không phải xóa tất cả phần tử có cùng giá trị.
+ID represents task identity; payload is the content. Separating these two concepts lets you update or remove a single task without deleting all entries sharing the same value.
 
-## 11. Handle, index map và các chiến lược biết vị trí
+## 11. Handles, Index Maps, and Position-Tracking Strategies
 
-Có nhiều cách để giữ tham chiếu tới phần tử trong heap.
+There are several ways to maintain references to elements inside a heap.
 
-### 11.1. Caller truyền index
+### 11.1. Caller Passes Index
 
-Caller có thể truyền chỉ số hiện tại vào update/remove. Cách này đơn giản nhưng dễ lỗi:
+Callers can pass the current index into update/remove. This is simple yet error-prone:
 
-- Index có thể trở nên cũ sau swap.
-- Caller phải nhận thông báo mỗi khi phần tử di chuyển.
-- Một index cũ có thể trỏ sang một phần tử hoàn toàn khác.
+- Indices go stale after swaps.
+- Callers must be notified whenever elements move.
+- A stale index can point to a completely different element.
 
-Chỉ dùng nếu cấu trúc quản lý index và caller có giao thức cập nhật rõ ràng.
+Use this only if the structure manages indices and callers follow a strict update protocol.
 
-### 11.2. Bảng băm ID → index
+### 11.2. Hash Map ID → Index
 
-Đây là cách trong indexed heap:
+This is the indexed heap approach:
 
-- ID ổn định.
-- Tra vị trí kỳ vọng O(1).
-- Mỗi swap cập nhật hai entry.
-- Update/remove hoàn tất O(log n).
+- Stable ID.
+- Expected O(1) position lookup.
+- Every swap updates two entries.
+- Update/remove finishes in O(log n).
 
-Đổi lại, cần O(n) bộ nhớ phụ cho bảng map và phải duy trì invariant chặt chẽ.
+In exchange, it requires O(n) auxiliary space for the map and strict invariant maintenance.
 
-### 11.3. Handle object
+### 11.3. Handle Object
 
-Một API có thể trả về handle khi push:
+An API can return a handle on push:
 
 ~~~python
 handle = queue.push(priority=5, payload=job)
@@ -751,29 +751,29 @@ queue.change_priority(handle, 1)
 queue.remove(handle)
 ~~~
 
-Handle có thể chứa ID nội bộ hoặc token không thể đoán. Caller không cần biết index. Bên trong queue vẫn có thể dùng position map.
+A handle can hold an internal ID or opaque token. Callers do not need to know indices. Inside, the queue can still use a position map.
 
-Nếu handle được tái sử dụng sau khi phần tử đã xóa, cần generation/version để tránh handle cũ vô tình trỏ tới phần tử mới có cùng slot.
+If handles are reused after deletion, add a generation/version number so stale handles do not accidentally reference a newer element in the same slot.
 
-### 11.4. Danh sách các index cho duplicate key
+### 11.4. List of Indices for Duplicate Keys
 
-Nếu API bắt buộc định vị bằng một khóa không duy nhất, map có thể ánh xạ key tới tập các index. Nhưng khi phần tử swap, mọi cấu trúc index phụ phải được cập nhật. Việc chọn một phần tử cụ thể trong nhóm trùng cũng cần quy tắc rõ.
+If an API requires locating by a non-unique key, a map can map keys to sets of indices. However, whenever elements swap, every secondary index structure must be updated. Picking a specific element within a duplicate group also requires clear rules.
 
-Trong đa số ứng dụng, ID duy nhất đơn giản và an toàn hơn việc dùng priority hoặc payload làm định danh.
+In most applications, unique IDs are simpler and safer than using priorities or payloads as identifiers.
 
-## 12. Dùng heapq trong Python: lazy deletion
+## 12. Using heapq in Python: Lazy Deletion
 
-Thư viện heapq cung cấp các thao tác heap trên list, nhưng không có API built-in để tìm nhanh vị trí một item tùy ý và đổi priority tại chỗ.
+The `heapq` library provides heap operations on lists, but has no built-in API to quickly locate an arbitrary item and change its priority in place.
 
-Một cách thực tế là **lazy deletion**:
+A practical pattern is **lazy deletion**:
 
-1. Giữ dictionary active ánh xạ ID tới phiên bản hiện hành.
-2. Khi đổi priority, ghi phiên bản mới vào active và push entry mới vào heap.
-3. Entry cũ vẫn nằm trong heap nhưng được đánh dấu stale vì không còn khớp active.
-4. Khi pop, bỏ qua các entry stale cho tới khi gặp entry hiện hành.
-5. Khi xóa, loại ID khỏi active; entry cũ sẽ bị bỏ qua khi tới lượt pop.
+1. Keep an `active` dictionary mapping ID to its current active version.
+2. When changing priority, record the new version in `active` and push a new entry into the heap.
+3. The old entry stays in the heap but becomes stale because it no longer matches `active`.
+4. On pop, skip stale entries until reaching a current entry.
+5. On deletion, remove the ID from `active`; old entries will be skipped when popped.
 
-### 12.1. Ví dụ lazy invalidation
+### 12.1. Lazy Invalidation Example
 
 ~~~python
 import heapq
@@ -808,78 +808,78 @@ class LazyPriorityQueue:
                 del self.active[item_id]
                 return priority, item_id
 
-        raise IndexError("pop từ priority queue rỗng")
+        raise IndexError("pop from empty priority queue")
 ~~~
 
-Sequence làm cho tuple có thứ tự xác định ngay cả khi priority bằng nhau; item_id không cần được dùng để phá hòa khi sequence đã khác.
+`sequence` gives tuples deterministic order even when priorities match; `item_id` does not even need to break ties when sequences already differ.
 
-### 12.2. Ưu và nhược điểm
+### 12.2. Pros and Cons
 
-| Cách làm | Ưu điểm | Hạn chế |
+| Approach | Advantages | Limitations |
 | --- | --- | --- |
-| Indexed heap | Update/remove O(log n) sau tra ID; heap chỉ chứa phần tử hiện hành | Phải cập nhật map mỗi swap |
-| Lazy deletion | Code ngắn; dùng trực tiếp heapq; không cần sửa vị trí trong heap | Entry cũ chiếm bộ nhớ và bị bỏ qua khi pop |
-| Tìm tuyến tính rồi sửa | Dễ cài đặt | Update/remove O(n) do tìm phần tử |
-| Cấu trúc có handle chuyên dụng | API tiện cho caller | Phụ thuộc thư viện và semantics handle |
+| Indexed heap | O(log n) update/remove after ID lookup; heap contains only live elements | Must update map on every swap |
+| Lazy deletion | Short code; uses `heapq` directly; no in-heap repositioning | Stale entries occupy memory and are skipped on pop |
+| Linear search then repair | Easy to implement | O(n) update/remove due to linear search |
+| Dedicated handle structure | Clean caller API | Depends on library and handle semantics |
 
-Lazy deletion phù hợp khi số lần cập nhật không quá lớn hoặc việc cài indexed heap không đáng chi phí. Nếu một ID bị update liên tục mà không được pop, heap có thể tích tụ nhiều entry cũ. Có thể cần chiến lược rebuild/compaction khi tỷ lệ entry stale vượt ngưỡng.
+Lazy deletion works well when updates are moderate or implementing an indexed heap is not worth the overhead. If one ID is updated repeatedly without being popped, the heap can accumulate many stale entries. A rebuild/compaction strategy may be needed once the stale ratio exceeds a threshold.
 
-### 12.3. Tránh tuple so sánh payload
+### 12.3. Avoid Tuples Comparing Payloads
 
-Trong Python, nếu heap entry là (priority, payload) và hai priority bằng nhau, heapq sẽ thử so sánh payload. Nếu payload không hỗ trợ thứ tự, có thể phát sinh TypeError.
+In Python, if a heap entry is `(priority, payload)` and two priorities are equal, `heapq` will attempt to compare `payload`. If `payload` does not support ordering, `TypeError` can be raised.
 
-Thêm sequence duy nhất hoặc ID có thể so sánh vào tuple để bảo đảm các entry luôn có thứ tự xác định; không để phép so sánh rơi xuống một object payload tùy ý.
+Add a unique `sequence` or comparable ID to the tuple so entries always have deterministic ordering; never let comparison fall through to an arbitrary payload object.
 
-## 13. Các lỗi triển khai thường gặp
+## 13. Common Implementation Mistakes
 
-**Lỗi 1 — Nghĩ heap tìm phần tử tùy ý O(log n).** Heap không có bất biến thứ tự toàn cục; nếu không biết vị trí, phải tìm O(n).
+**Mistake 1 — Thinking a heap finds arbitrary elements in O(log n).** A heap lacks a global order invariant; without knowing position, search takes O(n).
 
-**Lỗi 2 — Luôn sift-up sau khi đổi khóa.** Trong min-heap, tăng priority cần sift-down; chọn hướng dựa trên khóa mới so với khóa cũ.
+**Mistake 2 — Always sifting up after changing a key.** In a min-heap, increasing priority needs sift-down; choose direction by comparing the new key against the old key.
 
-**Lỗi 3 — Luôn sift-down sau khi đổi khóa.** Giảm priority có thể vi phạm với cha và cần sift-up.
+**Mistake 3 — Always sifting down after changing a key.** Decreasing priority can violate parent order and requires sift-up.
 
-**Lỗi 4 — Khi sift-down chọn con trái mặc định.** Phải chọn con nhỏ hơn trong hai con để sau swap, quan hệ với con còn lại vẫn hợp lệ.
+**Mistake 4 — Picking left child by default during sift-down.** Pick the smaller of the two children so the relationship with the other child holds after swapping.
 
-**Lỗi 5 — Xóa phần tử giữa mảng bằng list.remove rồi bỏ qua sửa heap.** Cách xóa theo giá trị có thể O(n), và xóa trực tiếp làm hỏng shape/heap order nếu không thay bằng phần tử cuối và repair.
+**Mistake 5 — Deleting a middle element with `list.remove` and skipping repair.** Value-based deletion can take O(n), and direct removal breaks shape/heap order if not replaced by the last element and repaired.
 
-**Lỗi 6 — Thay bằng phần tử cuối nhưng không sửa heap order.** Phần tử thay thế có thể vi phạm với cha hoặc con.
+**Mistake 6 — Replacing with the last element without repairing heap order.** The replacement element can violate order with its parent or children.
 
-**Lỗi 7 — Chỉ cập nhật một phía của position map.** Sau swap phải cập nhật vị trí của cả hai ID.
+**Mistake 7 — Updating only one side of the position map.** After swapping, update positions for both IDs.
 
-**Lỗi 8 — Không xóa ID khỏi map khi pop/remove.** Map giữ entry mồ côi; lần update sau có thể truy cập index không còn hợp lệ.
+**Mistake 8 — Not removing the ID from the map on pop/remove.** The map retains orphaned entries; future updates may access invalid indices.
 
-**Lỗi 9 — Dùng priority làm định danh.** Priority trùng là bình thường; cần ID riêng cho từng phần tử.
+**Mistake 9 — Using priority as the identifier.** Duplicate priorities are normal; each element needs a separate ID.
 
-**Lỗi 10 — Caller giữ index cũ.** Index thay đổi sau sift; hãy giữ handle ổn định và tra vị trí hiện tại.
+**Mistake 10 — Letting callers hold raw indices.** Indices shift after sifts; retain stable handles and look up current positions.
 
-**Lỗi 11 — Cho phép cùng ID xuất hiện hai lần.** Map chỉ có thể ánh xạ một ID tới một vị trí; push phải từ chối ID đang tồn tại hoặc định nghĩa rõ semantics thay thế.
+**Mistake 11 — Allowing the same ID to appear twice.** A map can map one ID to only one position; push must reject existing IDs or define clear replacement semantics.
 
-**Lỗi 12 — Lazy deletion không lọc entry stale.** Nếu pop trả entry cũ, queue có thể thực thi một tác vụ đã bị xóa hoặc đã đổi priority.
+**Mistake 12 — Lazy deletion failing to filter stale entries.** If pop returns stale entries, the queue may execute a canceled or outdated task.
 
-**Lỗi 13 — Không có tie-breaker.** Các entry cùng priority có thể khiến runtime cố so sánh payload không hỗ trợ thứ tự.
+**Mistake 13 — Missing a tie-breaker.** Equal-priority entries can cause the runtime to compare non-orderable payloads.
 
-**Lỗi 14 — Không kiểm thử bảng vị trí.** Heap order có thể đúng nhưng map sai; cần kiểm tra cả hai bất biến độc lập.
+**Mistake 14 — Not testing the position table.** Heap order can be valid while the map is broken; test both invariants independently.
 
-## 14. Kiểm thử các tình huống biên
+## 14. Testing Edge Cases
 
-Với indexed heap, nên kiểm tra:
+For an indexed heap, test:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Peek/pop heap rỗng | Báo lỗi rõ ràng |
-| Push ID đã tồn tại | Từ chối hoặc áp dụng semantics update đã công bố |
-| Update ID không tồn tại | Báo KeyError |
-| Remove ID không tồn tại | Báo KeyError |
-| Update giảm priority | Phần tử có thể sift-up nhiều mức |
-| Update tăng priority | Phần tử có thể sift-down nhiều mức |
-| Update giữ nguyên priority | Heap và map không đổi |
-| Remove root | Thay bằng cuối và sift-down |
-| Remove leaf cuối | Chỉ pop và xóa map |
-| Remove nút giữa | Thay bằng cuối, chọn hướng repair |
-| Nhiều phần tử cùng priority | Vẫn định vị riêng bằng ID |
-| Chỉ còn một phần tử | Pop xóa cả heap và map |
+| Peek/pop empty heap | Raises clear error |
+| Push existing ID | Rejected or follows documented update semantics |
+| Update missing ID | Raises `KeyError` |
+| Remove missing ID | Raises `KeyError` |
+| Update decreasing priority | Element can sift up multiple levels |
+| Update increasing priority | Element can sift down multiple levels |
+| Update keeping same priority | Heap and map unchanged |
+| Remove root | Replace with last and sift-down |
+| Remove last leaf | Just pop and delete from map |
+| Remove middle node | Replace with last, pick repair direction |
+| Multiple items sharing priority | Still addressed individually by ID |
+| Single remaining element | Pop clears both heap and map |
 
-Một đoạn kiểm tra thêm:
+An additional test snippet:
 
 ~~~python
 pq = IndexedMinHeap()
@@ -897,80 +897,80 @@ assert pq.validate()
 assert pq.remove("same-B") == (7, "same-B")
 assert pq.validate()
 
-pq.change_priority("same-A", 7)  # Không đổi khóa.
+pq.change_priority("same-A", 7)  # Key unchanged.
 assert pq.validate()
 ~~~
 
-Trong test lớn hơn, nên sinh chuỗi thao tác ngẫu nhiên gồm push, update, remove và pop; sau mỗi thao tác, kiểm tra:
+In larger tests, generate random sequences of push, update, remove, and pop; after each operation, verify:
 
 - Heap order.
-- position map khớp mảng.
-- Tập ID trong heap đúng bằng tập ID đang hoạt động.
-- Kết quả pop-min không giảm theo thứ tự priority (và tie-breaker nếu có).
+- Position map matches array.
+- Set of IDs in heap equals set of active IDs.
+- Pop-min outputs are non-decreasing by priority (and tie-breaker if any).
 
-## 15. Độ phức tạp và bộ nhớ
+## 15. Complexity and Memory
 
-Với indexed min-heap gồm n phần tử:
+For an indexed min-heap of n elements:
 
-| Thao tác | Chi phí |
+| Operation | Cost |
 | --- | --- |
 | Peek min | O(1) |
 | Push | O(log n) |
 | Pop min | O(log n) |
-| Tra vị trí theo ID | O(1) kỳ vọng |
-| Change priority theo ID | O(log n) kỳ vọng tổng thể |
-| Remove theo ID | O(log n) kỳ vọng tổng thể |
-| Validate toàn bộ | O(n) |
-| Bộ nhớ heap | O(n) |
-| Bộ nhớ position map | O(n) |
+| Position lookup by ID | O(1) expected |
+| Change priority by ID | O(log n) expected overall |
+| Remove by ID | O(log n) expected overall |
+| Full validate | O(n) |
+| Heap memory | O(n) |
+| Position map memory | O(n) |
 
-Tra ID bằng dictionary có O(1) kỳ vọng; phần sift đi qua tối đa chiều cao heap là O(log n). Vì vậy update/remove theo ID có O(log n) kỳ vọng tổng thể, ngoài giả định về hash và equality của ID.
+Dictionary ID lookup is O(1) expected; sifting traverses at most heap height O(log n). Thus update/remove by ID is O(log n) expected overall, under standard hashing and equality assumptions for IDs.
 
-Nếu không có map hoặc handle, tìm ID trong mảng là O(n), nên update/remove tùy ý vẫn O(n) tổng thể dù bước repair chỉ O(log n).
+Without a map or handle, locating an ID in the array is O(n), keeping arbitrary update/remove O(n) overall even though repair is O(log n).
 
-## 16. Khi nào cần indexed heap?
+## 16. When Is an Indexed Heap Needed?
 
-Indexed heap hữu ích khi phần tử thường xuyên thay đổi priority hoặc bị hủy trước khi tới đầu hàng đợi:
+An indexed heap shines when elements frequently change priority or get canceled before reaching the front of the queue:
 
-- **Dijkstra:** khi tìm được đường đi tốt hơn tới một đỉnh, giảm distance và đưa đỉnh lên gần gốc heap. Indexed heap cho phép decrease-key theo vertex ID.
-- **Lập lịch công việc:** tăng/giảm độ ưu tiên job theo trạng thái; hủy job cụ thể bằng job ID.
-- **Mô phỏng sự kiện:** cập nhật thời điểm xảy ra hoặc hủy event theo event ID.
-- **Hệ thống retry:** một tác vụ đổi thời điểm retry; cần tìm đúng tác vụ đang nằm trong queue.
-- **Quản lý request:** cập nhật priority hoặc hủy request đang chờ.
+- **Dijkstra:** when a better path to a vertex is found, decrease distance and move the vertex closer to the heap root. An indexed heap supports decrease-key by vertex ID.
+- **Job scheduling:** raise or lower job priority based on state; cancel specific jobs by job ID.
+- **Event simulation:** reschedule timestamps or cancel events by event ID.
+- **Retry systems:** a task changes its retry timestamp; must find that exact task in the queue.
+- **Request management:** update priorities or cancel queued requests.
 
-Nếu ứng dụng chỉ thêm phần tử và liên tục lấy cực trị, heap thông thường là đủ. Nếu update/remove theo ID xảy ra thường xuyên, chi phí bảng vị trí thường đáng để đổi lấy thao tác O(log n).
+If the application only inserts elements and repeatedly extracts extrema, a standard heap suffices. If updates/removals by ID occur often, the position-table overhead is usually worth trading for O(log n) operations.
 
-## 17. Quy trình chọn cách cài đặt
+## 17. Choosing an Implementation Strategy
 
-Trước khi chọn heap thông thường, indexed heap hay lazy deletion, hãy trả lời:
+Before choosing a plain heap, indexed heap, or lazy deletion, answer:
 
-1. **Có cần update priority sau khi push không?** Nếu không, heap thường là đủ.
-2. **Có cần xóa một phần tử không ở gốc không?** Nếu có, cần biết vị trí hoặc chấp nhận tìm O(n).
-3. **Mỗi phần tử có ID duy nhất không?** Nếu chưa, cấp ID/handle riêng.
-4. **Caller có thể giữ handle ổn định không?** Ưu tiên handle thay cho index thô.
-5. **Update/remove xảy ra thường xuyên đến mức nào?** Nhiều thao tác tùy ý thường phù hợp indexed heap.
-6. **Có chấp nhận entry stale không?** Nếu có, lazy deletion với heapq có thể đơn giản hơn.
-7. **Priority trùng được xử lý ra sao?** Chọn tie-breaker theo ID hoặc sequence.
-8. **Có cần thứ tự FIFO khi hòa không?** Nếu có, đưa insertion sequence vào khóa so sánh.
-9. **Bảng vị trí được cập nhật ở đâu?** Mọi swap phải đi qua một hàm chung có cập nhật map.
-10. **Kiểm tra bất biến thế nào?** Test cả heap order lẫn position map sau từng thao tác.
+1. **Do priorities need to update after push?** If not, a plain heap is enough.
+2. **Do non-root elements need deletion?** If yes, track positions or accept O(n) search.
+3. **Does every element have a unique ID?** If not, assign dedicated IDs/handles.
+4. **Can callers keep stable handles?** Prefer handles over raw indices.
+5. **How frequent are updates/removals?** Frequent arbitrary operations favor an indexed heap.
+6. **Are stale entries acceptable?** If yes, lazy deletion with `heapq` may be simpler.
+7. **How are duplicate priorities handled?** Pick a tie-breaker by ID or sequence.
+8. **Is FIFO order required on ties?** If yes, include insertion sequence in the comparison key.
+9. **Where is the position table updated?** Every swap must route through one shared helper that updates the map.
+10. **How are invariants verified?** Test both heap order and the position map after every operation.
 
-Quy tắc lựa chọn:
+Selection guidelines:
 
-- **Heap thường:** push và pop cực trị là chủ yếu.
-- **Indexed heap:** cần update/remove theo ID với độ trễ O(log n).
-- **Lazy deletion:** muốn tận dụng heapq và chấp nhận entry cũ được bỏ qua khi pop.
-- **Tìm tuyến tính:** chỉ phù hợp dữ liệu nhỏ hoặc update/remove hiếm tới mức độ đơn giản quan trọng hơn hiệu năng.
+- **Plain heap:** mainly push and extremum pop.
+- **Indexed heap:** need O(log n) update/remove by ID.
+- **Lazy deletion:** leverage `heapq` and tolerate stale entries skipped on pop.
+- **Linear search:** suitable only for tiny data or rare updates/removals where simplicity outweighs speed.
 
-## 18. Tổng kết
+## 18. Summary
 
-Heap nhị phân rất hiệu quả để lấy phần tử cực trị, nhưng không sắp xếp toàn bộ phần tử. Vì thế, **biết vị trí** là điều kiện quan trọng khi cần thay đổi khóa hoặc xóa phần tử tùy ý:
+Binary heaps excel at extracting extrema, yet they do not sort all elements. Therefore, **knowing positions** is crucial whenever keys change or arbitrary elements are removed:
 
-- Trong min-heap, giảm khóa cần **sift-up**; tăng khóa cần **sift-down**. Max-heap đảo chiều hai quy tắc này.
-- Xóa phần tử ở vị trí i bằng cách thay nó bằng phần tử cuối, pop mảng, rồi chọn sift-up hoặc sift-down để khôi phục heap order.
-- Nếu không biết vị trí, tìm phần tử tùy ý có thể tốn O(n), dù bước repair chỉ O(log n).
-- Indexed heap duy trì bảng băm **ID → chỉ số hiện tại**. Mọi swap phải cập nhật cả hai vị trí; nhờ đó change/remove theo ID có O(log n) kỳ vọng tổng thể.
-- ID phải duy nhất ngay cả khi nhiều phần tử có cùng priority. Tie-breaker cần được định nghĩa nếu ứng dụng yêu cầu thứ tự ổn định.
-- Lazy deletion với heapq là phương án đơn giản hơn khi chấp nhận entry cũ nằm trong heap cho tới khi được bỏ qua.
+- In a min-heap, decreasing a key requires **sift-up**; increasing a key requires **sift-down**. Max-heaps invert both rules.
+- Deleting an element at position i replaces it with the last element, pops the array, and selects sift-up or sift-down to restore heap order.
+- Without knowing the position, finding an arbitrary element can cost O(n), even though repair is only O(log n).
+- An indexed heap maintains an **ID → current index** hash map. Every swap must update both positions; consequently change/remove by ID runs in O(log n) expected overall time.
+- IDs must be unique even when multiple elements share a priority. Define tie-breakers if the application requires stable order.
+- Lazy deletion with `heapq` is a simpler alternative when stale entries sitting in the heap until skipped are acceptable.
 
-Khi thiết kế hàng đợi ưu tiên, hãy xác định từ đầu liệu phần tử có cần được cập nhật hoặc hủy giữa chừng không. Nếu có, hãy chọn cách định danh và theo dõi vị trí phù hợp; một heap đúng thứ tự nhưng bảng vị trí sai vẫn có thể cập nhật nhầm phần tử và làm hỏng toàn bộ hàng đợi.
+When designing a priority queue, decide upfront whether entries need mid-flight updates or cancellations. If so, pick an appropriate identification and position-tracking mechanism; a heap with valid key order yet a broken position table can still update the wrong element and corrupt the entire queue.

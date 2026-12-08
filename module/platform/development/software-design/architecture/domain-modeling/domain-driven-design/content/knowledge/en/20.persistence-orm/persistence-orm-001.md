@@ -1,70 +1,70 @@
-# Mô hình miền và mô hình lưu trữ: khi nào dùng chung hoặc tách riêng
+# Domain Model and Persistence Model: When to Share or Separate
 
-Trong Domain-Driven Design (DDD), **domain model** diễn đạt khái niệm, hành vi và quy tắc nghiệp vụ; **persistence model** diễn đạt cách dữ liệu được tổ chức để lưu và truy vấn trong một cơ chế lưu trữ cụ thể. Hai mô hình có thể dùng chung lớp khi miền đơn giản và cách lưu trữ không gây ảnh hưởng đáng kể đến thiết kế. Khi quy tắc nghiệp vụ phong phú, ranh giới Aggregate cần được bảo vệ hoặc schema có nhiều yêu cầu riêng, tách chúng thường giúp mô hình miền rõ ràng và dễ thay đổi hơn.
+In Domain-Driven Design (DDD), the **domain model** expresses business concepts, behaviors, and rules; the **persistence model** expresses how data is organized for storage and querying in a specific persistence mechanism. The two models can share classes when the domain is simple and persistence does not significantly affect the design. When business rules are rich, Aggregate boundaries need protection, or the schema has many specific requirements, separating them often makes the domain model clearer and easier to change.
 
-Không có quy tắc rằng mọi ứng dụng DDD đều phải có hai bộ class riêng. Tách mô hình cũng tạo chi phí mapping, chuyển đổi và bảo trì. Quyết định nên dựa trên mức độ khác nhau giữa hai trách nhiệm, độ phức tạp của miền, đặc điểm ORM và tốc độ thay đổi của schema.
+There is no rule that every DDD application must have two separate sets of classes. Separating models also introduces mapping, conversion, and maintenance costs. The decision should be based on how much the two responsibilities differ, domain complexity, ORM characteristics, and how fast the schema changes.
 
-## 1. Hai mô hình phục vụ hai mục tiêu khác nhau
+## 1. The Two Models Serve Two Different Goals
 
-Domain model trả lời những câu hỏi thuộc nghiệp vụ:
+The domain model answers business questions:
 
-- Đơn hàng có thể được xác nhận trong điều kiện nào?
-- Khách hàng có được thay đổi địa chỉ sau khi đơn đã gửi không?
-- Tổng tiền được tính theo quy tắc nào?
-- Aggregate nào sở hữu một bất biến?
-- Một hành động tạo ra Domain Event nào?
+- Under what conditions can an order be confirmed?
+- Is a customer allowed to change the shipping address after the order has been shipped?
+- What rules govern how the total amount is calculated?
+- Which Aggregate owns an invariant?
+- Which Domain Event does an action produce?
 
-Persistence model trả lời những câu hỏi thuộc lưu trữ:
+The persistence model answers storage questions:
 
-- Dữ liệu được ánh xạ vào bảng, cột và khóa nào?
-- Quan hệ được biểu diễn bằng foreign key hay bảng liên kết?
-- Cột nào cần index, unique constraint hoặc version?
-- ORM nạp quan hệ theo chiến lược nào?
-- Dữ liệu cũ được migrate sang schema mới ra sao?
+- Which tables, columns, and keys is the data mapped to?
+- Are relationships represented by foreign keys or join tables?
+- Which columns need indexes, unique constraints, or a version?
+- Which strategy does the ORM use to load relationships?
+- How is legacy data migrated to a new schema?
 
-Ví dụ, domain model có thể biểu diễn `Order` như một Aggregate Root với hành vi `confirm()`. Persistence model có thể lưu đơn vào bảng `orders`, các dòng hàng vào `order_lines`, liên kết bằng `order_id`, và dùng cột `version` để optimistic locking.
+For example, the domain model might represent `Order` as an Aggregate Root with a `confirm()` behavior. The persistence model might store orders in the `orders` table, order lines in `order_lines`, link them with `order_id`, and use a `version` column for optimistic locking.
 
 ```mermaid
 flowchart LR
-    A["Domain Model\nOrder, OrderLine, Money\nHành vi và bất biến"]
-    B["Repository / Mapper\nChuyển đổi và điều phối"]
-    C["Persistence Model\nOrderRecord, OrderLineRecord\nBảng, cột, quan hệ, version"]
+    A["Domain Model\nOrder, OrderLine, Money\nBehavior and invariants"]
+    B["Repository / Mapper\nConversion and coordination"]
+    C["Persistence Model\nOrderRecord, OrderLineRecord\nTables, columns, relations, version"]
     D[("Database")]
     A <--> B
     B <--> C
     C <--> D
 ```
 
-Hai mô hình có thể trùng nhau về cấu trúc trong một số ứng dụng, nhưng mục tiêu thiết kế của chúng vẫn khác nhau.
+The two models may overlap structurally in some applications, but their design goals remain different.
 
-## 2. Domain Model không phải bản sao của schema
+## 2. A Domain Model Is Not a Copy of the Schema
 
-Một domain model tốt sử dụng ngôn ngữ của nghiệp vụ và đặt hành vi ở nơi có thể bảo vệ quy tắc. Nó không nên được thiết kế chỉ để phản chiếu từng bảng hoặc từng cột.
+A good domain model uses the business language and places behavior where rules can be protected. It should not be designed merely to mirror each table or column.
 
-Ví dụ, bảng `orders` có thể chứa `status`, `customer_id`, `shipping_address` và `total_amount`. Nhưng domain model có thể cần:
+For example, the `orders` table might contain `status`, `customer_id`, `shipping_address`, and `total_amount`. However, the domain model might need:
 
-- `OrderId` thay vì UUID trần.
-- `Money` thay vì hai giá trị rời rạc `total_amount` và `currency_code`.
-- `ShippingAddress` là Value Object.
-- Các phương thức `addLine()`, `changeShippingAddress()` và `confirm()` để bảo vệ vòng đời.
-- Một tập hợp `OrderLine` chỉ có thể thay đổi thông qua Aggregate Root.
+- `OrderId` instead of a bare UUID.
+- `Money` instead of two separate values `total_amount` and `currency_code`.
+- `ShippingAddress` as a Value Object.
+- Methods such as `addLine()`, `changeShippingAddress()`, and `confirm()` to protect the lifecycle.
+- A collection of `OrderLine` items that can only be modified through the Aggregate Root.
 
-Ngược lại, persistence model có thể cần `@Version`, cột kỹ thuật, khóa ngoại, trường audit, tên cột tương thích hệ thống cũ hoặc cấu trúc phục vụ truy vấn. Những chi tiết đó không nhất thiết là khái niệm nghiệp vụ.
+Conversely, the persistence model might need `@Version`, technical columns, foreign keys, audit fields, column names compatible with legacy systems, or structures optimized for querying. Those details are not necessarily business concepts.
 
-Một bảng cũng không đồng nghĩa với một Entity. Một Entity có thể được lưu qua nhiều bảng; nhiều khái niệm miền có thể được lưu chung trong một bảng; Value Object có thể được nhúng vào bản ghi của Entity sở hữu nó. Cấu trúc lưu trữ là quyết định kỹ thuật dựa trên yêu cầu truy vấn, nhất quán và vận hành.
+A table is also not synonymous with an Entity. One Entity can be stored across multiple tables; multiple domain concepts can be stored together in one table; a Value Object can be embedded in the record of its owning Entity. Storage structure is a technical decision based on querying, consistency, and operational requirements.
 
-## 3. Khi nào có thể dùng chung domain model và persistence model?
+## 3. When Can the Domain Model and Persistence Model Share Classes?
 
-Dùng chung class có thể là lựa chọn hợp lý khi:
+Sharing classes can be a reasonable choice when:
 
-- Ứng dụng chủ yếu là CRUD với quy tắc nghiệp vụ đơn giản.
-- Đối tượng dữ liệu gần như trùng với khái niệm nghiệp vụ.
-- ORM không buộc class phải có các hành vi hoặc quan hệ làm suy yếu mô hình.
-- Schema ít thay đổi và không có nhiều nhu cầu lưu trữ đặc thù.
-- Đội ngũ chấp nhận mức phụ thuộc vào ORM để giảm số lớp và mapping.
-- Lợi ích của việc tách riêng chưa đủ lớn so với chi phí duy trì hai mô hình.
+- The application is primarily CRUD with simple business rules.
+- Data objects nearly coincide with business concepts.
+- The ORM does not force classes to have behaviors or relationships that weaken the model.
+- The schema changes infrequently and has few special persistence needs.
+- The team accepts a level of dependency on the ORM to reduce the number of classes and mappings.
+- The benefit of separation is not yet large enough to justify the cost of maintaining two models.
 
-Ví dụ, một ứng dụng quản lý danh mục nội bộ có đối tượng `Category` với tên, mô tả và trạng thái kích hoạt. Nếu quy tắc chỉ gồm kiểm tra tên bắt buộc và bật/tắt danh mục, một class vừa mang hành vi đơn giản vừa được JPA ánh xạ có thể đủ rõ.
+For example, an internal catalog management application has a `Category` object with a name, description, and active status. If the rules only consist of validating a required name and enabling/disabling the category, a single class that both carries simple behavior and is mapped by JPA can be clear enough.
 
 ```java
 @Entity
@@ -80,7 +80,7 @@ public class Category {
     private boolean active;
 
     protected Category() {
-        // Dành cho ORM.
+        // For ORM.
     }
 
     public Category(UUID id, String name) {
@@ -102,26 +102,26 @@ public class Category {
 }
 ```
 
-Đây là lựa chọn có chủ ý: class vừa là domain object vừa là JPA entity. Các annotation và constructor dành cho ORM là phụ thuộc persistence được chấp nhận vì lợi ích đơn giản hóa. Nếu sau này quy tắc hoặc nhu cầu lưu trữ phức tạp hơn, có thể tách mô hình.
+This is a deliberate choice: the class is both a domain object and a JPA entity. The annotations and the ORM constructor are persistence dependencies accepted for the sake of simplicity. If rules or storage needs become more complex later, the models can be separated.
 
-## 4. Khi nào nên tách hai mô hình?
+## 4. When Should the Two Models Be Separated?
 
-Tách domain model và persistence model thường hữu ích khi có một hoặc nhiều dấu hiệu:
+Separating the domain model and persistence model is often useful when one or more of the following signs appear:
 
-- Domain model có hành vi và bất biến phong phú, trong khi ORM yêu cầu constructor, setter hoặc quan hệ mutable không phù hợp.
-- Aggregate cần kiểm soát truy cập chặt, nhưng persistence cần thao tác collection hoặc quan hệ theo cách khác.
-- Schema phải tương thích hệ thống cũ, tên cột hoặc cấu trúc bảng không phản ánh ngôn ngữ nghiệp vụ.
-- Cần lưu một domain object qua nhiều bảng hoặc kết hợp dữ liệu từ nhiều nguồn.
-- Một mô hình đọc cần denormalize hoặc join nhiều bảng để tối ưu truy vấn.
-- Ứng dụng có nhiều cách lưu trữ hoặc cần thay đổi database độc lập với mô hình miền.
-- ORM proxy, lazy loading hoặc cascade làm rò rỉ hành vi persistence vào domain model.
-- Mô hình API, báo cáo và mô hình miền có hình dạng khác nhau rõ rệt.
+- The domain model has rich behavior and invariants, while the ORM requires unsuitable constructors, setters, or mutable relationships.
+- The Aggregate needs strict access control, whereas persistence needs to manipulate collections or relationships differently.
+- The schema must remain compatible with legacy systems, and column names or table structures do not reflect the business language.
+- A domain object needs to be stored across multiple tables or combine data from multiple sources.
+- A read model needs denormalization or joining multiple tables to optimize queries.
+- The application has multiple storage mechanisms or needs to evolve the database independently from the domain model.
+- ORM proxies, lazy loading, or cascades leak persistence behavior into the domain model.
+- The API model, reporting model, and domain model have markedly different shapes.
 
-Ví dụ, `Order` là Aggregate Root có các bất biến về dòng hàng và trạng thái. JPA lại cần quản lý quan hệ `@OneToMany`, constructor không tham số, khóa ngoại, cascade và version. Nếu các yêu cầu này làm domain class khó giữ encapsulation, có thể dùng `OrderRecord` và `OrderLineRecord` riêng trong infrastructure.
+For example, `Order` is an Aggregate Root with invariants regarding order lines and status. JPA, however, needs to manage `@OneToMany` relationships, a no-argument constructor, foreign keys, cascades, and a version. If these requirements make it difficult for the domain class to preserve encapsulation, separate `OrderRecord` and `OrderLineRecord` classes can be used in infrastructure.
 
-## 5. Ví dụ domain model độc lập với JPA
+## 5. Example of a JPA-Independent Domain Model
 
-Domain model tập trung vào ý nghĩa nghiệp vụ và không mang annotation ORM:
+The domain model focuses on business meaning and carries no ORM annotations:
 
 ```java
 public final class Order {
@@ -180,13 +180,13 @@ public final class Order {
 }
 ```
 
-Đoạn mã là ví dụ rút gọn; `OrderLine`, `OrderId`, `OrderStatus` và các exception được định nghĩa riêng. Factory `reconstitute()` dành cho việc dựng lại Aggregate từ dữ liệu đã lưu. Nó cần kiểm tra dữ liệu được khôi phục có đáp ứng các bất biến cần thiết; không nên tạo một đường khôi phục tùy tiện cho phép nạp trạng thái không hợp lệ.
+This snippet is a simplified example; `OrderLine`, `OrderId`, `OrderStatus`, and the exceptions are defined separately. The `reconstitute()` factory is intended for reconstructing the Aggregate from persisted data. It should verify that the restored data satisfies the required invariants; you should not create an arbitrary restoration path that allows invalid state to be loaded.
 
-Domain model không biết JPA dùng bảng nào, collection được cascade ra sao hoặc version được lưu ở cột nào. Nó chỉ biết các hành vi và quy tắc của đơn hàng.
+The domain model does not know which table JPA uses, how collections are cascaded, or which column stores the version. It only knows the behaviors and rules of an order.
 
-## 6. Persistence Model phản ánh nhu cầu của ORM và schema
+## 6. The Persistence Model Reflects ORM and Schema Needs
 
-Các lớp persistence có thể mang cấu trúc phù hợp với JPA:
+Persistence classes can have a structure tailored to JPA:
 
 ```java
 @Entity
@@ -228,13 +228,13 @@ class OrderLineRecord {
 }
 ```
 
-`OrderRecord` và `OrderLineRecord` là cấu trúc lưu trữ. Chúng có thể có collection mutable và quan hệ hai chiều để phục vụ ORM. `version` là chi tiết concurrency; `mappedBy`, `cascade` và `orphanRemoval` là cấu hình persistence. Domain model không cần biết các chi tiết này.
+`OrderRecord` and `OrderLineRecord` are persistence structures. They can have mutable collections and bidirectional relationships to serve the ORM. `version` is a concurrency detail; `mappedBy`, `cascade`, and `orphanRemoval` are persistence configurations. The domain model does not need to know about these details.
 
-Trong một thiết kế tách riêng, không nên trả `OrderRecord` ra application layer hoặc API. Infrastructure dùng nó để đọc/ghi dữ liệu rồi chuyển sang domain model.
+In a separated design, `OrderRecord` should not be returned to the application layer or API. Infrastructure uses it to read/write data and then converts it to the domain model.
 
-## 7. Mapping giữa hai mô hình
+## 7. Mapping Between the Two Models
 
-Khi tách riêng, cần có mapper hoặc persistence adapter chịu trách nhiệm chuyển đổi. Ví dụ đơn giản:
+When separated, a mapper or persistence adapter is needed to handle conversion. Simple example:
 
 ```java
 final class OrderMapper {
@@ -258,16 +258,16 @@ final class OrderMapper {
         target.id = order.id().value();
         target.status = order.status().name();
 
-        // Đồng bộ các dòng theo identity, không thay toàn bộ collection một cách mù quáng.
+        // Synchronize lines by identity; do not blindly replace the entire collection.
         synchronizeLines(target, order.lines());
         return target;
     }
 }
 ```
 
-Đoạn mapper minh họa trách nhiệm và cố ý lược bỏ phần `synchronizeLines()`. Trong hệ thống thật, việc đồng bộ collection cần xử lý thêm dòng mới, dòng bị xóa, dòng đã thay đổi, quan hệ cha-con và orphan removal. Không nên đơn giản xóa toàn bộ dòng cũ rồi tạo lại nếu các dòng có định danh hoặc lịch sử riêng.
+The mapper snippet illustrates the responsibility and intentionally omits `synchronizeLines()`. In a real system, collection synchronization must handle added lines, removed lines, modified lines, parent-child relationships, and orphan removal. Do not simply delete all old lines and recreate them if the lines have distinct identities or history.
 
-Mapping có thể nằm trong adapter triển khai Repository. Domain layer chỉ định nghĩa giao diện repository làm việc với Aggregate Root:
+Mapping can reside in the adapter implementing the Repository. The domain layer only defines the repository interface working with the Aggregate Root:
 
 ```java
 public interface OrderRepository {
@@ -276,55 +276,55 @@ public interface OrderRepository {
 }
 ```
 
-Infrastructure có thể triển khai bằng JPA, JDBC hoặc một nguồn lưu trữ khác. Application service gọi repository theo ngôn ngữ miền mà không phụ thuộc vào `OrderRecord`.
+Infrastructure can implement it using JPA, JDBC, or another storage mechanism. The application service calls the repository in the domain language without depending on `OrderRecord`.
 
-## 8. Repository không phải DAO của từng bảng
+## 8. A Repository Is Not a Per-Table DAO
 
-Trong DDD, Repository thường được định nghĩa theo Aggregate Root. Nó cung cấp cách nạp và lưu Aggregate như một đơn vị nhất quán. Repository không nhất thiết phải phơi ra mọi thao tác CRUD của từng bảng.
+In DDD, a Repository is typically defined per Aggregate Root. It provides a way to load and save the Aggregate as a consistent unit. A Repository does not necessarily expose every CRUD operation of every table.
 
-Ví dụ, `OrderRepository` làm việc với `Order`. Việc nạp `OrderLineRecord` và đồng bộ các dòng thuộc trách nhiệm của adapter. Không cần tạo `OrderLineRepository` cho phép application service sửa dòng hàng độc lập nếu `OrderLine` thuộc Aggregate `Order`.
+For example, `OrderRepository` works with `Order`. Loading `OrderLineRecord` and synchronizing the lines is the adapter's responsibility. There is no need to create an `OrderLineRepository` that lets the application service modify order lines independently if `OrderLine` belongs to the `Order` Aggregate.
 
-Đối với truy vấn chỉ đọc, có thể dùng query service hoặc read model riêng thay vì nạp toàn bộ Aggregate. Ví dụ, màn hình danh sách đơn có thể cần mã đơn, tên khách hàng, tổng tiền và ngày tạo; nó không cần khôi phục đầy đủ mọi hành vi của `Order`.
+For read-only queries, a dedicated query service or read model can be used instead of loading the entire Aggregate. For example, an order list screen may need the order number, customer name, total amount, and creation date; it does not need to reconstitute every behavior of `Order`.
 
-## 9. ORM có thể tác động đến Domain Model như thế nào?
+## 9. How Can an ORM Affect the Domain Model?
 
-Khi dùng chung class, cần hiểu các đặc điểm của ORM có thể ảnh hưởng đến mô hình:
+When sharing classes, you must understand how ORM characteristics can affect the model:
 
-### Constructor và field access
+### Constructors and field access
 
-JPA thường yêu cầu constructor không tham số có phạm vi `public` hoặc `protected`. Điều này có thể làm domain class có một constructor chỉ dành cho ORM. Field access giúp tránh setter công khai, nhưng class vẫn mang annotation và quy tắc mapping.
+JPA typically requires a no-argument constructor with `public` or `protected` visibility. This can leave the domain class with a constructor solely for the ORM. Field access helps avoid public setters, yet the class still carries mapping annotations and rules.
 
-### Lazy loading và proxy
+### Lazy loading and proxies
 
-ORM có thể tạo proxy hoặc truy cập database khi một quan hệ lazy được đọc. Nếu domain method vô tình duyệt một collection lazy ngoài transaction, có thể phát sinh lỗi hoặc truy vấn không mong muốn. Domain model bị ảnh hưởng bởi thời điểm và môi trường persistence.
+The ORM may generate proxies or access the database when a lazy relationship is read. If a domain method accidentally traverses a lazy collection outside a transaction, errors or unintended queries may occur. The domain model becomes affected by persistence timing and environment.
 
-### Quan hệ hai chiều
+### Bidirectional relationships
 
-JPA có thể cần tham chiếu hai chiều như `OrderRecord.lines` và `OrderLineRecord.order`. Quan hệ này phục vụ lưu trữ nhưng có thể làm object graph phức tạp, gây vòng lặp khi serialize và làm khó giữ encapsulation.
+JPA may require bidirectional references such as `OrderRecord.lines` and `OrderLineRecord.order`. This relationship serves persistence but can complicate the object graph, cause cycles during serialization, and make encapsulation harder to maintain.
 
-### Collection và cascade
+### Collections and cascades
 
-ORM quản lý collection, dirty checking, cascade và orphan removal. Cách ORM theo dõi collection có thể hạn chế việc thay thế collection bằng immutable collection hoặc defensive copy. Nếu domain cần kiểm soát thay đổi chặt, tách persistence model có thể đơn giản hơn.
+The ORM manages collections, dirty checking, cascades, and orphan removal. The way the ORM tracks collections can restrict replacing collections with immutable collections or defensive copies. If the domain needs strict change control, separating the persistence model can be simpler.
 
-### Equality và identity
+### Equality and identity
 
-Entity trong domain thường so sánh theo domain identity. ORM proxy, ID được sinh khi persist và lifecycle của entity có thể khiến `equals()`/`hashCode()` khó cài đặt. Không nên đưa các thuộc tính mutable hoặc collection vào equality của Entity.
+Domain entities are typically compared by domain identity. ORM proxies, IDs generated upon persist, and entity lifecycles can make `equals()`/`hashCode()` difficult to implement. Mutable attributes or collections should not be included in Entity equality.
 
-Những vấn đề này không có nghĩa JPA không thể dùng với domain model. Chúng là các đánh đổi cần được xem xét theo cách tổ chức class và ORM cụ thể.
+These issues do not mean JPA cannot be used with a domain model. They are trade-offs to weigh based on class organization and the specific ORM.
 
-## 10. Value Object và cách ánh xạ lưu trữ
+## 10. Value Objects and Persistence Mapping
 
-Value Object được nhận diện bằng giá trị, không phải identity lưu trữ. Một `Money` có thể được ánh xạ thành hai cột `amount` và `currency_code`; một `Address` có thể được nhúng vào bảng khách hàng hoặc đơn hàng.
+A Value Object is identified by its values, not by persistence identity. A `Money` can be mapped to two columns `amount` and `currency_code`; an `Address` can be embedded into the customer or order table.
 
-Với JPA, có thể dùng `@Embeddable` và `@Embedded` nếu chấp nhận annotation trong domain class. Nếu muốn domain model độc lập ORM, tạo `MoneyRecord` hoặc các cột tương ứng trong persistence model rồi mapper chuyển đổi.
+With JPA, `@Embeddable` and `@Embedded` can be used if annotations in domain classes are acceptable. If you want an ORM-independent domain model, create a `MoneyRecord` or corresponding columns in the persistence model and let the mapper convert them.
 
-Không nên tạo bảng riêng cho mọi Value Object chỉ vì nó là một class. Cũng không nên coi Value Object thành Entity chỉ vì persistence cần một khóa kỹ thuật. Quyết định mapping dựa trên cách lưu trữ và truy vấn; identity vẫn do nghiệp vụ quyết định.
+Do not create a separate table for every Value Object just because it is a class. Likewise, do not treat a Value Object as an Entity just because persistence needs a technical key. Mapping decisions depend on storage and querying needs; identity is still determined by the business.
 
-## 11. Read Model và CQRS: không phải mọi dữ liệu đọc đều là Domain Entity
+## 11. Read Models and CQRS: Not All Read Data Is a Domain Entity
 
-Màn hình, báo cáo và tìm kiếm thường cần dữ liệu đã join hoặc tổng hợp từ nhiều Aggregate. Nạp các Aggregate chỉ để hiển thị có thể tốn kém và tạo áp lực không cần thiết lên domain model.
+Screens, reports, and searches often need joined or aggregated data from multiple Aggregates. Loading Aggregates solely for display can be expensive and place unnecessary pressure on the domain model.
 
-Có thể tạo read model riêng:
+A dedicated read model can be created:
 
 ```java
 public record OrderListItem(
@@ -337,81 +337,81 @@ public record OrderListItem(
 ) {}
 ```
 
-Query service có thể ánh xạ trực tiếp kết quả SQL vào `OrderListItem`. Đây là mô hình phục vụ đọc, không phải Aggregate Root và không nên được dùng để cập nhật trạng thái đơn hàng.
+A query service can map SQL results directly into `OrderListItem`. This is a model for reading, not an Aggregate Root, and should not be used to update order status.
 
-Trong CQRS, write model và read model có thể có cấu trúc khác nhau. Write model bảo vệ hành vi và bất biến; read model tối ưu cho truy vấn. Hai mô hình có thể cập nhật đồng bộ hoặc bất đồng bộ tùy yêu cầu nhất quán và kiến trúc.
+In CQRS, the write model and read model can have different structures. The write model protects behavior and invariants; the read model is optimized for querying. The two models can be updated synchronously or asynchronously depending on consistency and architectural requirements.
 
-## 12. Tách mô hình không có nghĩa mapping càng nhiều càng tốt
+## 12. Separating Models Does Not Mean More Mapping Is Better
 
-Mỗi lớp chuyển đổi đều có chi phí:
+Every conversion layer has a cost:
 
-- Thêm code mapper và kiểm thử.
-- Có nguy cơ mất dữ liệu hoặc chuyển đổi sai.
-- Phải đồng bộ thay đổi giữa domain model và persistence model.
-- Cần xử lý identity, collection, quan hệ và dữ liệu null.
-- Tăng thời gian đọc code khi một thao tác đi qua nhiều lớp.
+- Additional mapper code and tests.
+- Risk of data loss or incorrect conversion.
+- Having to synchronize changes between the domain model and persistence model.
+- Handling identity, collections, relationships, and null data.
+- Increased code-reading time when an operation passes through multiple layers.
 
-Nếu hai mô hình gần như giống hệt và không có lý do độc lập để thay đổi, tách riêng có thể chỉ tạo thêm boilerplate. Mục tiêu là tách khi hai mô hình thực sự có áp lực khác nhau, không phải tạo thêm lớp để tuân theo một công thức kiến trúc.
+If the two models are nearly identical and have no independent reasons to change, separating them may only add boilerplate. The goal is to separate when the two models genuinely face different pressures, not to add extra layers to follow an architectural recipe.
 
-## 13. Một số chiến lược triển khai
+## 13. Implementation Strategies
 
-| Chiến lược | Đặc điểm | Phù hợp khi |
+| Strategy | Characteristics | Suitable When |
 | --- | --- | --- |
-| Dùng chung class | Domain class mang annotation ORM và được lưu trực tiếp | CRUD hoặc miền đơn giản, ít xung đột giữa quy tắc và mapping |
-| Domain model + persistence model riêng | Mapper chuyển đổi giữa Aggregate và record/entity lưu trữ | Miền giàu hành vi, schema hoặc ORM có yêu cầu riêng |
-| Domain model + read model riêng | Write model bảo vệ quy tắc; query model tối ưu đọc | Màn hình và báo cáo có nhu cầu truy vấn khác mô hình ghi |
-| Dùng chung một phần | Một số Value Object hoặc kiểu đơn giản được ánh xạ trực tiếp, Aggregate phức tạp được tách | Hệ thống có độ phức tạp không đồng đều |
+| Shared classes | Domain classes carry ORM annotations and are persisted directly | CRUD or simple domains with little conflict between rules and mapping |
+| Separate domain model + persistence model | Mapper converts between Aggregates and persistence records/entities | Rich behavioral domains, or schemas/ORMs with distinct requirements |
+| Domain model + separate read model | Write model protects rules; query model optimizes reads | Screens and reports have query needs different from the write model |
+| Partial sharing | Some Value Objects or simple types are mapped directly; complex Aggregates are separated | Systems with uneven complexity |
 
-Có thể bắt đầu với một chiến lược đơn giản rồi tách ở những nơi có áp lực thực tế. Không nhất thiết toàn bộ module phải dùng cùng một mức tách biệt.
+You can start with a simple strategy and split where real pressure exists. Not every module has to use the exact same level of separation.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-**Thiết kế domain model theo bảng.** Mỗi bảng thành một class với getter/setter và không có hành vi. Mô hình khi đó phản ánh schema hơn là ngôn ngữ và quy tắc nghiệp vụ.
+**Designing the domain model around tables.** Every table becomes a class with getters/setters and no behavior. The model then reflects the schema rather than the business language and rules.
 
-**Đưa mọi annotation ORM vào miền mà không cân nhắc.** Điều này tạo phụ thuộc persistence và có thể buộc domain class chấp nhận constructor, proxy hoặc quan hệ không phù hợp. Dùng chung chỉ khi đánh đổi đó chấp nhận được.
+**Putting all ORM annotations into the domain without consideration.** This creates persistence coupling and can force domain classes to accept unsuitable constructors, proxies, or relationships. Share only when those trade-offs are acceptable.
 
-**Tách mọi class thành hai bản sao.** Nếu domain và persistence model giống nhau và thay đổi cùng nhau, mapper chỉ làm tăng mã. Hãy xác định lợi ích cụ thể trước khi tách.
+**Splitting every class into two duplicates.** If the domain and persistence models are identical and change together, mappers only add code. Identify concrete benefits before separating.
 
-**Để persistence entity đi xuyên lên application/API.** API khi đó phụ thuộc schema, lazy loading và cấu trúc ORM. Hãy trả domain result hoặc DTO/read model phù hợp.
+**Letting persistence entities leak up into the application/API.** The API then depends on the schema, lazy loading, and ORM structure. Return domain results or appropriate DTOs/read models.
 
-**Dùng read model để cập nhật Aggregate.** Read model thường thiếu hành vi và bất biến. Thay đổi nghiệp vụ phải đi qua write model hoặc Aggregate Root.
+**Using a read model to update an Aggregate.** Read models typically lack behavior and invariants. Business changes must go through the write model or Aggregate Root.
 
-**Mapping collection bằng cách xóa và tạo lại tất cả.** Có thể làm mất identity dòng con, lịch sử, khóa ngoại hoặc audit. Hãy đồng bộ theo định danh và quy tắc của Aggregate.
+**Mapping collections by deleting and recreating everything.** This can lose child line identities, history, foreign keys, or audit trails. Synchronize by identity and Aggregate rules.
 
-**Để mapper tự quyết định quy tắc nghiệp vụ.** Mapper chuyển đổi dữ liệu; nó không nên quyết định đơn có được xác nhận hay giá nào hợp lệ. Quy tắc thuộc domain model hoặc domain service.
+**Letting mappers decide business rules.** Mappers convert data; they should not decide whether an order can be confirmed or which price is valid. Rules belong to the domain model or domain service.
 
-**Nhầm transaction ORM với ranh giới Aggregate.** Một transaction có thể cập nhật nhiều bảng, nhưng điều đó không tự chứng minh các đối tượng thuộc cùng một Aggregate. Ranh giới Aggregate được xác định bởi bất biến và nhất quán nghiệp vụ.
+**Confusing ORM transactions with Aggregate boundaries.** A transaction can update multiple tables, but that alone does not prove the objects belong to the same Aggregate. Aggregate boundaries are defined by invariants and business consistency.
 
-## 15. Quy trình quyết định dùng chung hay tách riêng
+## 15. Process for Deciding Between Sharing or Separating
 
-Khi thiết kế một module, có thể đi theo các bước:
+When designing a module, you can follow these steps:
 
-1. **Xác định khái niệm miền:** liệt kê Entity, Value Object, Aggregate và hành vi cần bảo vệ.
-2. **Xác định áp lực lưu trữ:** tìm yêu cầu về schema, khóa, index, legacy, ORM, truy vấn và concurrency.
-3. **So sánh cấu trúc:** kiểm tra domain model có bị ép thêm setter, quan hệ hoặc constructor chỉ để ORM hoạt động không.
-4. **Đánh giá thay đổi độc lập:** domain rule và schema có thường thay đổi vì các lý do khác nhau không?
-5. **Chọn mức tách tối thiểu:** dùng chung ở phần đơn giản; tách Aggregate hoặc read model ở phần có khác biệt rõ.
-6. **Định nghĩa repository:** domain layer làm việc với Aggregate Root; infrastructure triển khai lưu trữ và mapping.
-7. **Thiết kế transaction và version:** bảo vệ bất biến khi ghi, đồng thời kiểm soát xung đột cập nhật.
-8. **Kiểm thử mapping:** xác nhận dữ liệu round-trip không làm mất identity, trạng thái hoặc Value Object.
-9. **Kiểm thử hành vi miền độc lập:** các unit test domain không cần khởi động ORM hoặc database.
-10. **Đánh giá chi phí:** nếu mapping không tạo ranh giới hữu ích, cân nhắc dùng chung class để giảm độ phức tạp.
+1. **Identify domain concepts:** list Entities, Value Objects, Aggregates, and behaviors to protect.
+2. **Identify persistence pressures:** look for requirements regarding schema, keys, indexes, legacy compatibility, ORM, queries, and concurrency.
+3. **Compare structures:** check whether the domain model is forced to add setters, relationships, or constructors solely so the ORM can work.
+4. **Assess independent change:** do domain rules and the schema often change for different reasons?
+5. **Choose the minimal separation:** share in simple areas; separate Aggregates or read models where clear differences exist.
+6. **Define repositories:** the domain layer works with Aggregate Roots; infrastructure implements persistence and mapping.
+7. **Design transactions and versioning:** protect invariants during writes while controlling update conflicts.
+8. **Test mappings:** verify round-trip data does not lose identity, state, or Value Objects.
+9. **Test domain behavior independently:** domain unit tests should not need to start the ORM or database.
+10. **Evaluate costs:** if mapping does not establish a useful boundary, consider sharing classes to reduce complexity.
 
-## 16. Checklist đánh giá thiết kế
+## 16. Design Review Checklist
 
-- Domain class có diễn đạt thuật ngữ và hành vi nghiệp vụ không?
-- ORM có buộc domain class mở setter hoặc công khai collection mutable không?
-- Domain model có bị phụ thuộc vào tên bảng, cột hoặc chi tiết schema không?
-- Có lý do cụ thể để domain và persistence model thay đổi độc lập không?
-- Aggregate Root có thể bảo vệ bất biến mà không bị ORM bypass không?
-- Repository làm việc với Aggregate Root hay để application layer thao tác trực tiếp từng bảng?
-- Mapping có giữ nguyên identity, quan hệ và trạng thái không?
-- Read model có được tách khỏi write model khi nhu cầu truy vấn khác biệt không?
-- Unit test domain có thể chạy mà không cần database không?
-- Chi phí mapper và bảo trì hai mô hình có xứng đáng với lợi ích tách biệt không?
+- Do domain classes express business terminology and behavior?
+- Does the ORM force domain classes to expose setters or public mutable collections?
+- Does the domain model depend on table names, column names, or schema details?
+- Are there concrete reasons for the domain and persistence models to evolve independently?
+- Can the Aggregate Root protect invariants without being bypassed by the ORM?
+- Do repositories work with Aggregate Roots rather than letting the application layer manipulate individual tables directly?
+- Does mapping preserve identity, relationships, and state?
+- Are read models separated from the write model when query needs differ?
+- Can domain unit tests run without a database?
+- Is the cost of mappers and maintaining two models justified by the benefits of separation?
 
-## 17. Nguyên tắc cần ghi nhớ
+## 17. Key Principles to Remember
 
-Domain model diễn đạt nghiệp vụ; persistence model diễn đạt cách lưu trữ. Dùng chung class phù hợp khi miền đơn giản và ORM không làm méo hành vi hoặc ranh giới Aggregate. Tách riêng phù hợp khi domain có nhiều bất biến, schema/ORM tạo áp lực khác biệt, cần read model riêng hoặc muốn thay đổi lưu trữ độc lập.
+The domain model expresses the business; the persistence model expresses how data is stored. Sharing classes is appropriate when the domain is simple and the ORM does not distort behavior or Aggregate boundaries. Separating is appropriate when the domain has many invariants, the schema/ORM creates distinct pressures, separate read models are needed, or persistence must change independently.
 
-Hãy quyết định theo áp lực thực tế và chọn mức tách vừa đủ. Khi tách, đặt mapping trong infrastructure, để Repository làm việc với Aggregate Root và giữ read model cho truy vấn. Khi dùng chung, hiểu rõ phụ thuộc ORM và bảo vệ hành vi miền bằng encapsulation. Mục tiêu cuối cùng là mô hình dễ hiểu, dữ liệu được lưu đúng và chi phí thay đổi được kiểm soát.
+Decide based on real pressures and choose just enough separation. When separating, place mapping in infrastructure, have Repositories work with Aggregate Roots, and keep read models for queries. When sharing, understand ORM dependencies clearly and protect domain behavior through encapsulation. The ultimate goal is an understandable model, accurately stored data, and controlled cost of change.

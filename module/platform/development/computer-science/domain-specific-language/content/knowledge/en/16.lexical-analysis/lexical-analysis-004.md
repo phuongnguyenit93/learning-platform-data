@@ -1,18 +1,18 @@
-# Kênh token
+# Token Channels
 
-Trong quá trình phân tích từ vựng của ngôn ngữ chuyên biệt miền (Domain-Specific Language, DSL), lexer đọc chuỗi ký tự nguồn và tạo ra một dãy token. Mỗi token biểu diễn một đơn vị từ vựng như từ khóa, tên định danh, số, chuỗi, toán tử, dấu phân cách hoặc chú thích. Tuy nhiên, không phải token nào cũng phục vụ cùng một mục đích. Parser cần nhìn thấy những token cấu thành cú pháp, trong khi formatter, IDE, công cụ tài liệu hóa hoặc bộ xử lý chú thích có thể cần giữ lại cả những token mà parser không sử dụng.
+During lexical analysis of a Domain-Specific Language (DSL), the lexer reads the source character stream and produces a sequence of tokens. Each token represents a lexical unit such as a keyword, identifier, number, string, operator, delimiter, or comment. However, not all tokens serve the same purpose. The parser needs to see the tokens that constitute syntax, whereas formatters, IDEs, documentation tools, or comment processors may need to retain tokens that the parser does not use.
 
-**Kênh token (token channel)** là thông tin phân loại gắn với token để xác định token đó thuộc luồng xử lý nào hoặc được thành phần nào quan tâm. Trong các lexer hỗ trợ channel, token vẫn được tạo và giữ trong token stream, nhưng parser có thể chỉ quan sát một kênh nhất định, thường là kênh mặc định. Những token như khoảng trắng và chú thích có thể được đặt vào kênh ẩn để không ảnh hưởng đến cú pháp nhưng vẫn còn sẵn cho công cụ khác.
+A **token channel** is classification metadata attached to a token to determine which processing stream it belongs to or which component cares about it. In lexers that support channels, the token is still created and retained in the token stream, while the parser can observe only a specific channel, usually the default channel. Tokens such as whitespace and comments can be placed on a hidden channel so they do not affect syntax while remaining available to other tools.
 
-Kênh token đặc biệt hữu ích khi DSL cần đồng thời hỗ trợ phân tích cú pháp và các công cụ làm việc trên văn bản gốc. Nếu lexer loại bỏ mọi khoảng trắng và chú thích ngay từ đầu, parser vẫn có thể hoạt động nhưng formatter hoặc IDE sẽ mất thông tin cần thiết để bảo toàn cách trình bày và chú giải của người viết.
+Token channels are especially useful when a DSL needs to support both parsing and tools operating on the original text. If the lexer discards all whitespace and comments right from the start, the parser can still work, but formatters or IDEs lose the information needed to preserve the author's layout and annotations.
 
-## 1. Kênh token là gì?
+## 1. What is a Token Channel?
 
-Một token thường có các thông tin như loại token, nội dung văn bản, vị trí trong tệp và kênh mà token thuộc về. **Loại token (token type)** trả lời câu hỏi “đây là loại đơn vị từ vựng nào?”, còn **kênh (channel)** trả lời câu hỏi “token này được phân loại vào luồng nào?”. Hai thông tin này phục vụ những mục đích khác nhau.
+A token typically carries information such as token type, text content, file position, and the channel to which it belongs. The **token type** answers the question "what kind of lexical unit is this?", whereas the **channel** answers "which stream is this token routed into?". These two pieces of information serve different purposes.
 
-Ví dụ, lexer có thể nhận diện một token `IDENTIFIER` chứa văn bản `tong_tien`. Token này thường thuộc kênh mặc định vì parser cần nó để phân tích biểu thức. Một token `LINE_COMMENT` chứa văn bản `// mức phí ưu đãi` có thể thuộc kênh `COMMENTS`: parser không cần dùng nó để xác định cấu trúc, nhưng trình soạn thảo hoặc công cụ tài liệu hóa vẫn có thể đọc.
+For example, a lexer may recognize an `IDENTIFIER` token containing the text `tong_tien`. This token normally belongs to the default channel because the parser needs it to parse expressions. A `LINE_COMMENT` token containing `// mức phí ưu đãi` may belong to the `COMMENTS` channel: the parser does not need it to determine structure, yet an editor or documentation tool can still read it.
 
-Một dãy token minh họa:
+An illustrative token sequence:
 
 ```text
 policy giao_hang {
@@ -21,54 +21,54 @@ policy giao_hang {
 }
 ```
 
-Lexer có thể tạo ra các token như sau:
+The lexer may produce the following tokens:
 
-| Nội dung token | Loại token | Kênh minh họa | Mục đích |
+| Token text | Token type | Illustrative channel | Purpose |
 |---|---|---|---|
-| `policy` | `POLICY` | Default | Từ khóa mở đầu khai báo |
-| `giao_hang` | `IDENTIFIER` | Default | Tên chính sách |
-| `{` | `LBRACE` | Default | Dấu mở khối |
-| `\n    ` | `WS` | Hidden | Khoảng trắng và xuống dòng |
-| `// chính sách...` | `LINE_COMMENT` | `COMMENTS` | Chú thích cho người đọc |
-| `phi_co_ban` | `IDENTIFIER` | Default | Tên thuộc tính |
-| `=` | `ASSIGN` | Default | Toán tử gán |
-| `30000` | `NUMBER` | Default | Giá trị số |
-| `VND` | `CURRENCY` | Default | Mã tiền tệ |
-| `}` | `RBRACE` | Default | Dấu đóng khối |
+| `policy` | `POLICY` | Default | Keyword starting a declaration |
+| `giao_hang` | `IDENTIFIER` | Default | Policy name |
+| `{` | `LBRACE` | Default | Block opening brace |
+| `\n    ` | `WS` | Hidden | Whitespace and newline |
+| `// chính sách...` | `LINE_COMMENT` | `COMMENTS` | Comment for human readers |
+| `phi_co_ban` | `IDENTIFIER` | Default | Property name |
+| `=` | `ASSIGN` | Default | Assignment operator |
+| `30000` | `NUMBER` | Default | Numeric value |
+| `VND` | `CURRENCY` | Default | Currency code |
+| `}` | `RBRACE` | Default | Block closing brace |
 
-Kênh trong bảng chỉ là ví dụ thiết kế. Một DSL có thể đặt chú thích và khoảng trắng cùng vào kênh ẩn, hoặc tách chúng thành các kênh riêng nếu công cụ cần xử lý khác nhau.
+The channels in the table are just a design example. A DSL can place both comments and whitespace on the hidden channel, or separate them into distinct channels if tools need to handle them differently.
 
-### 1.1. Kênh là metadata của token
+### 1.1. A channel is token metadata
 
-Kênh thường là một giá trị số nguyên hoặc một định danh được lexer/runtime ánh xạ sang số. Token không mất đi chỉ vì nó nằm ngoài kênh parser đang quan sát. Nó vẫn có thể nằm trong bộ đệm token, giữ nguyên nội dung và vị trí nguồn.
+A channel is typically an integer value or an identifier mapped to a number by the lexer/runtime. A token is not lost merely because it sits outside the channel the parser is observing. It can still remain in the token buffer, preserving its text and source position.
 
-Kênh không thay đổi nội dung token. Ví dụ, token chú thích vẫn chứa văn bản `// ghi chú`; việc đặt nó vào `COMMENTS` chỉ thay đổi cách các thành phần phía sau lọc hoặc sử dụng token.
+The channel does not alter token content. For instance, a comment token still holds the text `// ghi chú`; placing it on `COMMENTS` only changes how downstream components filter or consume the token.
 
-### 1.2. Kênh mặc định
+### 1.2. Default channel
 
-Kênh mặc định (default channel) thường chứa các token cần thiết để parser nhận diện cấu trúc chương trình: từ khóa, identifier, literal, toán tử và dấu phân cách.
+The default channel typically contains tokens needed by the parser to recognize program structure: keywords, identifiers, literals, operators, and delimiters.
 
-Trong ANTLR, kênh mặc định có hằng `DEFAULT_TOKEN_CHANNEL`, thường có giá trị số 0. Parser dùng token stream mặc định sẽ nhìn thấy các token trên kênh này khi thực hiện lookahead và tiêu thụ token.
+In ANTLR, the default channel has the constant `DEFAULT_TOKEN_CHANNEL`, usually with numeric value 0. A parser using the default token stream sees tokens on this channel during lookahead and token consumption.
 
-### 1.3. Kênh ẩn
+### 1.3. Hidden channel
 
-Kênh ẩn (hidden channel) thường dùng cho token mà parser không cần xét khi phân tích cú pháp, nhưng hệ thống vẫn muốn lưu giữ. Khoảng trắng và chú thích là hai ví dụ phổ biến.
+The hidden channel is normally used for tokens that the parser does not need to inspect while parsing, yet the system still wants to retain. Whitespace and comments are two common examples.
 
-Trong ANTLR, hằng `HIDDEN` hoặc `HIDDEN_CHANNEL` biểu thị kênh ẩn chuẩn. Một `CommonTokenStream` thông thường lọc các token ngoài kênh được chọn khỏi thao tác lookahead của parser, nhưng vẫn giữ chúng trong bộ đệm để có thể truy xuất.
+In ANTLR, the constant `HIDDEN` or `HIDDEN_CHANNEL` represents the standard hidden channel. A typical `CommonTokenStream` filters out tokens not on the selected channel from parser lookahead operations, while keeping them in the buffer for retrieval.
 
-### 1.4. Kênh tùy chỉnh
+### 1.4. Custom channels
 
-Một DSL có thể định nghĩa các kênh riêng như `COMMENTS`, `DOC_COMMENTS`, `DIRECTIVES` hoặc `WHITESPACE`. Kênh tùy chỉnh hữu ích khi nhiều nhóm công cụ cần lấy một loại token riêng mà không phải tự phân loại lại toàn bộ token stream.
+A DSL may define custom channels such as `COMMENTS`, `DOC_COMMENTS`, `DIRECTIVES`, or `WHITESPACE`. Custom channels are useful when multiple tool groups need to fetch a specific token category without having to re-classify the entire token stream themselves.
 
-Không nên tạo quá nhiều kênh nếu các thành phần sử dụng chúng không có nhu cầu khác nhau. Một thiết kế đơn giản thường chỉ cần kênh mặc định và kênh ẩn; các kênh tùy chỉnh nên xuất hiện khi có người tiêu thụ cụ thể.
+Do not create too many channels if their consumers do not have distinct needs. A simple design usually only needs the default channel and a hidden channel; custom channels should appear when there is a specific consumer.
 
-## 2. Vì sao cần kênh token?
+## 2. Why Are Token Channels Needed?
 
-Kênh token giải quyết vấn đề một luồng token có thể phục vụ nhiều mục đích. Parser cần cấu trúc cú pháp; công cụ biên tập cần thông tin trình bày; công cụ tài liệu hóa cần chú thích; bộ tiền xử lý có thể cần chỉ thị đặc biệt.
+Token channels solve the problem of a single token stream serving multiple purposes. The parser needs syntactic structure; editing tools need layout information; documentation tools need comments; preprocessors may need special directives.
 
-### 2.1. Giữ chú thích mà không làm rối parser
+### 2.1. Keeping comments without cluttering the parser
 
-Chú thích thường không làm thay đổi ý nghĩa cú pháp của chương trình. Ví dụ:
+Comments usually do not alter the syntactic meaning of a program. Example:
 
 ```text
 policy giao_hang {
@@ -77,102 +77,102 @@ policy giao_hang {
 }
 ```
 
-Parser chỉ cần nhận `policy`, tên, dấu ngoặc, từ khóa và biểu thức. Chú thích có thể nằm ở kênh riêng để parser bỏ qua, trong khi IDE vẫn hiển thị, tìm kiếm hoặc trích xuất nó.
+The parser only needs `policy`, name, braces, keywords, and expressions. Comments can sit on a separate channel for the parser to ignore, while the IDE still displays, searches, or extracts them.
 
-### 2.2. Bảo toàn khoảng trắng và định dạng
+### 2.2. Preserving whitespace and formatting
 
-Khoảng trắng, tab, xuống dòng và comment thường bị bỏ qua khi xác định cấu trúc. Nhưng chúng quan trọng khi định dạng lại mã hoặc hiển thị văn bản gần giống bản gốc.
+Spaces, tabs, newlines, and comments are usually ignored when determining structure. However, they matter when reformatting code or rendering text close to the original.
 
-Nếu lexer bỏ các token này, formatter có thể phải tự tái tạo khoảng trắng theo quy tắc riêng. Nếu giữ chúng trong kênh ẩn, công cụ có thể bảo toàn định dạng ban đầu hoặc thực hiện thay đổi cục bộ mà không làm mất những phần văn bản không liên quan.
+If the lexer drops these tokens, a formatter may have to reconstruct whitespace from scratch using its own rules. Keeping them on a hidden channel lets tools preserve the original formatting or perform localized edits without losing unrelated text.
 
-### 2.3. Hỗ trợ IDE và công cụ biên tập
+### 2.3. Supporting IDEs and editing tools
 
-IDE có thể dùng các kênh khác nhau để:
+An IDE can use different channels to:
 
-- Hiển thị chú thích với màu sắc riêng.
-- Phân biệt chú thích tài liệu với chú thích thông thường.
-- Giữ khoảng trắng và xuống dòng khi người dùng sửa một vùng mã.
-- Tìm token gần vị trí con trỏ mà không làm thay đổi cách parser hoạt động.
-- Cung cấp chức năng chọn, ẩn hoặc thu gọn một số loại chú thích.
+- Render comments with distinct syntax colors.
+- Distinguish documentation comments from ordinary comments.
+- Preserve whitespace and newlines when a user edits a code region.
+- Find tokens near the cursor without changing how the parser operates.
+- Provide features to select, hide, or fold certain comment types.
 
-### 2.4. Xử lý chỉ thị hoặc metadata trong nguồn
+### 2.4. Processing source directives or metadata
 
-Một DSL có thể có chỉ thị dành cho công cụ, ví dụ khai báo vùng mã được sinh tự động, đánh dấu mã không được formatter thay đổi hoặc gắn metadata cho tài liệu.
+A DSL may have directives meant for tooling, such as marking auto-generated code regions, marking code that formatters must not alter, or attaching documentation metadata.
 
-Những chỉ thị này có thể được đưa vào kênh riêng nếu chúng không phải cú pháp thực thi của DSL nhưng vẫn cần được một thành phần khác xử lý.
+These directives can be routed to a separate channel if they are not executable DSL syntax yet still need to be handled by another component.
 
-### 2.5. Phân tách trách nhiệm giữa các thành phần
+### 2.5. Separating responsibilities across components
 
-Kênh token tạo ra ranh giới rõ: parser xử lý kênh cú pháp, bộ xử lý comment xử lý kênh chú thích, formatter xử lý token trình bày và công cụ tài liệu hóa xử lý chú thích tài liệu. Các thành phần không cần tự đoán loại token từ văn bản nếu lexer đã phân loại chính xác.
+Token channels establish clear boundaries: the parser handles the syntax channel, a comment processor handles the comment channel, a formatter handles layout tokens, and a documentation tool handles doc comments. Components do not have to guess token kinds from raw text when the lexer has already classified them accurately.
 
-## 3. Phân biệt channel, token type và skip
+## 3. Distinguishing Channel, Token Type, and Skip
 
-Đây là ba khái niệm dễ nhầm khi thiết kế lexer.
+These three concepts are easy to confuse when designing a lexer.
 
-| Cơ chế | Điều nó xác định | Token có được tạo không? | Có thể truy xuất sau lexing không? |
+| Mechanism | What it determines | Is a token created? | Accessible after lexing? |
 |---|---|---:|---:|
-| Token type | Loại đơn vị từ vựng | Có | Có |
-| Token channel | Nhóm/luồng mà token thuộc về | Có | Có, nếu token stream giữ lại |
-| `skip` | Không tạo token cho đoạn khớp | Không | Không qua token stream thông thường |
+| Token type | Kind of lexical unit | Yes | Yes |
+| Token channel | Group/stream the token belongs to | Yes | Yes, if retained by the token stream |
+| `skip` | Do not create a token for the match | No | Not via the normal token stream |
 
 ### 3.1. Token type
 
-Token type là danh mục loại token như `IDENTIFIER`, `NUMBER`, `STRING`, `COMMENT` hoặc `PLUS`. Hai token có thể cùng type nhưng nằm ở channel khác nhau nếu lexer hoặc kiến trúc cho phép phân loại theo ngữ cảnh.
+Token type is the category of token such as `IDENTIFIER`, `NUMBER`, `STRING`, `COMMENT`, or `PLUS`. Two tokens can have the same type yet sit on different channels if the lexer or architecture allows context-based classification.
 
-Thông thường, mỗi lexer rule sinh ra một loại token xác định. Token type giúp parser nhận diện cấu trúc cú pháp.
+Usually, each lexer rule produces a specific token type. Token types help the parser recognize syntactic constructs.
 
 ### 3.2. Channel
 
-Channel là nhãn phân luồng gắn với token đã được tạo. Token vẫn tồn tại trong token stream, nhưng một consumer có thể chỉ quan sát các token thuộc channel mà nó quan tâm.
+Channel is a routing label attached to an already-created token. The token still exists in the token stream, though a consumer may observe only tokens on channels it cares about.
 
-Ví dụ, `LINE_COMMENT` vẫn là token type của chú thích; `COMMENTS` là channel của token đó. Công cụ có thể lọc theo type để phân biệt comment dòng và comment khối, hoặc lọc theo channel để lấy toàn bộ chú thích.
+For example, `LINE_COMMENT` remains the token type of a line comment; `COMMENTS` is that token's channel. Tools can filter by type to tell line comments apart from block comments, or filter by channel to collect all comments.
 
 ### 3.3. Skip
 
-Lệnh `skip` yêu cầu lexer bỏ qua đoạn ký tự khớp mà không phát ra token. Nó phù hợp khi thông tin đó không cần thiết cho bất kỳ thành phần nào ở phía sau.
+The `skip` command tells the lexer to discard the matched characters without emitting a token. It is suitable when that information is unnecessary for any downstream component.
 
-Ví dụ, nếu DSL không cần bảo toàn khoảng trắng và không có formatter cần dùng token gốc, lexer có thể bỏ qua whitespace. Nhưng nếu cần giữ comment hoặc khoảng trắng, dùng channel thường phù hợp hơn.
+For instance, if the DSL does not need to preserve whitespace and no formatter requires original layout tokens, the lexer can skip whitespace. However, if comments or whitespace need to be retained, using a channel is usually better.
 
-### 3.4. Khi nào chọn skip, hidden hay custom channel?
+### 3.4. When to choose skip, hidden, or a custom channel?
 
-- Dùng `skip` khi đoạn văn bản không cần xuất hiện trong token stream.
-- Dùng kênh ẩn khi parser không cần token nhưng công cụ khác cần giữ lại.
-- Dùng kênh tùy chỉnh khi một nhóm token cần được một consumer riêng xử lý hoặc phân biệt với các token ẩn khác.
+- Use `skip` when the text does not need to appear in the token stream at all.
+- Use the hidden channel when the parser does not need the token but other tools need to keep it.
+- Use a custom channel when a group of tokens must be processed by a dedicated consumer or distinguished from other hidden tokens.
 
-Quyết định nên dựa trên vòng đời dữ liệu. Nếu sau lexing còn cần formatter, IDE hoặc công cụ tài liệu hóa, việc bỏ token sớm có thể khiến hệ thống phải phân tích lại văn bản hoặc mất thông tin nguồn.
+Base the decision on data lifecycle. If a formatter, IDE, or documentation tool is needed after lexing, discarding tokens early may force the system to re-parse the text or lose source information.
 
-## 4. Cấu trúc token stream có nhiều kênh
+## 4. Structure of a Multi-Channel Token Stream
 
-Một token stream có thể chứa token trên nhiều kênh theo đúng thứ tự xuất hiện trong văn bản nguồn. Parser thường đọc một kênh được chọn, còn các công cụ khác có thể truy xuất toàn bộ dãy.
+A token stream can contain tokens across multiple channels in their exact order of appearance in the source text. The parser usually reads one selected channel, while other tools can access the full sequence.
 
-### 4.1. Minh họa luồng xử lý
+### 4.1. Processing flow illustration
 
 ```mermaid
 flowchart TD
-    A[Văn bản DSL] --> B[Lexer]
+    A[DSL Text] --> B[Lexer]
     B --> C[Token stream]
-    C --> D[Kênh mặc định]
-    C --> E[Kênh ẩn]
-    C --> F[Kênh tùy chỉnh]
+    C --> D[Default channel]
+    C --> E[Hidden channel]
+    C --> F[Custom channels]
     D --> G[Parser]
     E --> H[Formatter / IDE]
     F --> I[Comment / Directive processor]
     G --> J[AST]
 ```
 
-Sơ đồ mô tả luồng khái niệm. Một triển khai có thể dùng chung một token buffer và lọc theo channel khi consumer đọc, thay vì tạo ba token stream vật lý riêng biệt.
+The diagram depicts the conceptual flow. An implementation may share a single token buffer and filter by channel when a consumer reads, rather than creating three physically separate token streams.
 
-### 4.2. Token vẫn giữ thứ tự nguồn
+### 4.2. Tokens still preserve source order
 
-Giả sử nguồn có các đoạn:
+Suppose the source contains:
 
 ```text
 name = "Lan" // tên người nhận
 ```
 
-Token stream có thể chứa:
+The token stream may contain:
 
-| Thứ tự | Token | Channel |
+| Index | Token | Channel |
 |---:|---|---|
 | 0 | `name` | Default |
 | 1 | ` ` | Hidden |
@@ -180,26 +180,26 @@ Token stream có thể chứa:
 | 3 | ` ` | Hidden |
 | 4 | `"Lan"` | Default |
 | 5 | ` ` | Hidden |
-| 6 | `// tên người nhận` | COMMENTS |
+| 6 | `// tên người nhận` | `COMMENTS` |
 | 7 | `\n` | Hidden |
 
-Parser trên kênh mặc định nhìn thấy `name`, `=`, `"Lan"` và các token cú pháp khác. Formatter hoặc comment processor có thể dùng các token ở channel khác để tái tạo hoặc phân tích phần trình bày.
+The parser on the default channel sees `name`, `=`, `"Lan"`, and other syntactic tokens. A formatter or comment processor can use tokens on other channels to reconstruct or analyze formatting.
 
-### 4.3. Chỉ số token và vị trí nguồn
+### 4.3. Token index and source position
 
-Một token thường có chỉ số trong token stream, vị trí bắt đầu/kết thúc trong nguồn, số dòng và cột. Các chỉ số này hữu ích khi lấy comment ở trước hoặc sau một node AST, xác định khoảng văn bản cần định dạng hoặc đưa ra chẩn đoán.
+A token usually carries an index in the token stream, start/end offsets in the source, line number, and column. These indices are useful when retrieving comments before or after an AST node, determining text ranges to format, or reporting diagnostics.
 
-Nếu một token bị `skip`, nó không có chỉ số token trong stream thông thường. Nếu token nằm trên kênh ẩn, nó vẫn có thể chiếm một vị trí trong dãy token và giúp duy trì liên hệ với văn bản gốc.
+If a token is skipped (`skip`), it has no token index in the normal stream. If a token is on a hidden channel, it still occupies a position in the token sequence and helps maintain alignment with the original text.
 
-## 5. Kênh mặc định và kênh ẩn trong ANTLR
+## 5. Default and Hidden Channels in ANTLR
 
-ANTLR là một công cụ phổ biến để xây dựng lexer và parser. Cơ chế channel của ANTLR minh họa rõ cách giữ token không dành cho parser.
+ANTLR is a popular tool for building lexers and parsers. ANTLR's channel mechanism clearly illustrates how to retain tokens not intended for the parser.
 
-### 5.1. Kênh mặc định
+### 5.1. Default channel
 
-Các lexer rule thông thường phát token trên kênh mặc định nếu không chỉ định channel khác. Parser dùng `CommonTokenStream` thường đọc kênh mặc định.
+Ordinary lexer rules emit tokens on the default channel unless another channel is specified. A parser using `CommonTokenStream` normally reads the default channel.
 
-Ví dụ grammar:
+Example grammar:
 
 ```antlr
 lexer grammar PolicyLexer;
@@ -212,11 +212,11 @@ LBRACE    : '{';
 RBRACE    : '}';
 ```
 
-Các token trên thuộc default channel. Parser có thể dùng chúng để nhận diện khai báo chính sách.
+These tokens belong to the default channel. The parser can use them to recognize policy declarations.
 
-### 5.2. Đưa whitespace vào hidden channel
+### 5.2. Routing whitespace to the hidden channel
 
-Thay vì bỏ khoảng trắng bằng `skip`, có thể giữ chúng:
+Instead of discarding whitespace with `skip`, it can be kept:
 
 ```antlr
 WS
@@ -224,11 +224,11 @@ WS
     ;
 ```
 
-Parser mặc định không phải xử lý token `WS`, nhưng token vẫn được giữ trong buffer. Formatter có thể đọc để bảo toàn khoảng trắng và xuống dòng.
+By default, the parser does not have to deal with `WS` tokens, yet the tokens remain in the buffer. A formatter can read them to preserve spaces and line breaks.
 
-### 5.3. Đưa comment vào hidden channel
+### 5.3. Routing comments to the hidden channel
 
-Một comment đơn giản có thể được viết:
+Simple comments can be written as:
 
 ```antlr
 LINE_COMMENT
@@ -240,15 +240,15 @@ BLOCK_COMMENT
     ;
 ```
 
-Với cách này, parser không nhìn thấy comment khi phân tích cú pháp. Công cụ vẫn có thể lấy token comment từ token stream để hiển thị hoặc xử lý.
+This way, the parser does not see comments while parsing. Tools can still pull comment tokens from the token stream for display or processing.
 
-### 5.4. Khi comment có nhiều mục đích
+### 5.4. When comments serve multiple purposes
 
-Nếu cần phân biệt comment tài liệu và comment thông thường, có thể dùng channel tùy chỉnh thay vì đưa cả hai vào `HIDDEN`. Cách đó được trình bày ở phần tiếp theo.
+If documentation comments need to be distinguished from regular comments, custom channels can be used instead of putting both into `HIDDEN`. That approach is covered in the next section.
 
-### 5.5. Parser grammar dùng token mặc định
+### 5.5. Parser grammar using default tokens
 
-Ví dụ parser grammar:
+Example parser grammar:
 
 ```antlr
 parser grammar PolicyParser;
@@ -256,7 +256,7 @@ parser grammar PolicyParser;
 options { tokenVocab = PolicyLexer; }
 
 policyFile
-    : POLICY IDENTIFIER LBRACE assignment* RBRACE EOF
+    : policyDeclaration* EOF
     ;
 
 assignment
@@ -264,15 +264,15 @@ assignment
     ;
 ```
 
-Các token whitespace và comment ở kênh ẩn không xuất hiện trong các production parser. Parser vẫn có thể phân tích văn bản có khoảng trắng và comment xen giữa các token cú pháp.
+Whitespace and comment tokens on the hidden channel do not appear in the parser productions. The parser can still parse text containing whitespace and comments interspersed between syntactic tokens.
 
-## 6. Định nghĩa kênh tùy chỉnh trong ANTLR
+## 6. Defining Custom Channels in ANTLR
 
-Khi cần phân loại token thành các nhóm riêng, lexer grammar có thể khai báo channel tùy chỉnh.
+When tokens need to be categorized into distinct groups, a lexer grammar can declare custom channels.
 
-### 6.1. Khai báo channel
+### 6.1. Declaring channels
 
-Ví dụ:
+Example:
 
 ```antlr
 lexer grammar PolicyLexer;
@@ -284,9 +284,9 @@ channels {
 }
 ```
 
-Các tên trong khối `channels` tạo ra các định danh channel để lexer rule sử dụng. Trong mã sinh, công cụ cung cấp hằng tương ứng để consumer tham chiếu.
+Names inside the `channels` block create channel identifiers for lexer rules to use. In generated code, the tool provides corresponding constants for consumers to reference.
 
-### 6.2. Gán token vào channel
+### 6.2. Assigning tokens to channels
 
 ```antlr
 DOC_COMMENT
@@ -306,27 +306,27 @@ WS
     ;
 ```
 
-Trong ví dụ này, comment tài liệu được tách khỏi comment thông thường. Chỉ thị bắt đầu bằng `#@` được giữ trong một channel riêng để công cụ build hoặc tài liệu hóa xử lý.
+In this example, documentation comments are separated from regular comments. Directives starting with `#@` are kept in a dedicated channel for build or documentation tools to process.
 
-### 6.3. Thứ tự lexer rule
+### 6.3. Lexer rule ordering
 
-Khi nhiều rule có thể khớp cùng một đoạn, lexer áp dụng quy tắc chọn token của công cụ, thường xét độ dài khớp và thứ tự rule khi độ dài bằng nhau. Vì vậy, rule `DOC_COMMENT` bắt đầu bằng `///` nên được đặt trước `LINE_COMMENT` bắt đầu bằng `//` để ý định được thể hiện rõ.
+When multiple rules can match the same slice, the lexer applies the tool's token-selection rules, usually checking match length and rule order on ties. Thus, the `DOC_COMMENT` rule starting with `///` should be placed before `LINE_COMMENT` starting with `//` to make the intent explicit.
 
-Đối với các mẫu chồng lấn phức tạp, cần kiểm tra hành vi thực tế của lexer và tạo test riêng. Không nên dựa vào thứ tự khai báo một cách mơ hồ.
+For complex overlapping patterns, verify the actual lexer behavior and write dedicated tests. Do not rely on ambiguous declaration ordering.
 
-### 6.4. Kênh tùy chỉnh không tự làm parser hiểu cú pháp mới
+### 6.4. Custom channels do not automatically teach the parser new syntax
 
-Đưa token vào channel `DIRECTIVES` không có nghĩa parser sẽ tự xử lý chỉ thị đó. Parser mặc định bỏ qua token ngoài channel đang đọc. Một thành phần riêng cần truy xuất token trên channel này và định nghĩa cách sử dụng chúng.
+Routing a token to the `DIRECTIVES` channel does not mean the parser will automatically handle that directive. By default, the parser ignores tokens outside the channel it reads. A separate component must fetch tokens from this channel and define how they are used.
 
-Nếu một chỉ thị thực sự là thành phần cú pháp bắt buộc, có thể nó nên nằm trên default channel và được khai báo trong parser grammar thay vì bị tách ra.
+If a directive is truly a mandatory syntactic element, it should probably stay on the default channel and be declared in the parser grammar rather than separated out.
 
-## 7. Truy cập token theo channel
+## 7. Accessing Tokens by Channel
 
-Khi lexer đã tạo token stream, các thành phần có thể lấy token theo channel tùy nhu cầu.
+Once the lexer has produced a token stream, components can retrieve tokens by channel as needed.
 
-### 7.1. Token stream mặc định cho parser
+### 7.1. Default token stream for the parser
 
-Trong ANTLR Java, cách dùng thường gặp:
+In ANTLR Java, typical usage is:
 
 ```java
 PolicyLexer lexer = new PolicyLexer(CharStreams.fromString(source));
@@ -336,11 +336,11 @@ PolicyParser parser = new PolicyParser(tokens);
 var tree = parser.policyFile();
 ```
 
-`CommonTokenStream` mặc định lọc token cho thao tác lookahead theo `DEFAULT_CHANNEL`. Token ở hidden hoặc custom channel vẫn được buffer giữ lại.
+`CommonTokenStream` filters tokens for lookahead operations by `DEFAULT_CHANNEL` by default. Tokens on hidden or custom channels remain retained in the buffer.
 
-### 7.2. Lấy toàn bộ token
+### 7.2. Retrieving all tokens
 
-Sau khi token stream được nạp, có thể duyệt token để xem type, text, channel và vị trí nguồn. Ví dụ minh họa:
+Once the token stream is loaded, you can iterate over tokens to inspect type, text, channel, and source position. Illustrative example:
 
 ```java
 tokens.fill();
@@ -357,11 +357,11 @@ for (Token token : tokens.getTokens()) {
 }
 ```
 
-`fill()` yêu cầu token stream nạp hết token từ lexer. Trong ứng dụng lớn, chỉ nên nạp toàn bộ khi cần; parser thông thường có thể tiêu thụ token theo nhu cầu.
+`fill()` instructs the token stream to load all tokens from the lexer. In large applications, load everything only when needed; a regular parser can consume tokens on demand.
 
-### 7.3. Lấy token ẩn gần một token cú pháp
+### 7.3. Retrieving hidden tokens near a syntactic token
 
-ANTLR cung cấp các phương thức trên `CommonTokenStream` để lấy token ở channel ẩn nằm trước hoặc sau một token khác. Ví dụ:
+ANTLR provides methods on `CommonTokenStream` to fetch hidden-channel tokens preceding or following another token. Example:
 
 ```java
 List<Token> commentsBefore = tokens.getHiddenTokensToLeft(
@@ -370,23 +370,23 @@ List<Token> commentsBefore = tokens.getHiddenTokensToLeft(
 );
 ```
 
-Ví dụ này lấy các token trên channel `COMMENTS` ở phía trước token mục tiêu theo phạm vi mà API quy định. Một số phiên bản hoặc cấu hình có thể dùng tên hằng channel được sinh khác nhau; hãy tham chiếu hằng từ lexer đã sinh.
+This example fetches tokens on the `COMMENTS` channel ahead of the target token within the scope defined by the API. Some versions or configurations may generate slightly different channel constant names; reference the constants from your generated lexer.
 
-### 7.4. Tạo stream chỉ đọc một channel
+### 7.4. Creating a stream reading a single channel
 
-`CommonTokenStream` có thể được cấu hình để lọc một channel cụ thể cho thao tác lookahead. Điều này hữu ích cho consumer chuyên biệt, nhưng cần bảo đảm consumer đó thực sự muốn đọc riêng kênh ấy.
+`CommonTokenStream` can be configured to filter a specific channel for lookahead operations. This is handy for specialized consumers, provided you ensure that consumer truly wants to read only that channel.
 
-Ví dụ, một công cụ phân tích comment có thể duyệt token stream và lọc `COMMENTS` hoặc `DOC_COMMENTS`; parser của chương trình vẫn nên dùng stream phù hợp với default channel.
+For instance, a comment analysis tool can scan the token stream and filter `COMMENTS` or `DOC_COMMENTS`; the main program parser should still use a stream configured for the default channel.
 
-### 7.5. Phân biệt token không được nhìn thấy và token không tồn tại
+### 7.5. Distinguishing invisible tokens from nonexistent tokens
 
-Khi parser không nhìn thấy comment, không thể kết luận lexer đã bỏ comment. Token có thể đang nằm trên hidden channel. Muốn biết chính xác, cần xem toàn bộ token buffer hoặc truy vấn channel tương ứng.
+When the parser does not see comments, you cannot conclude the lexer discarded them. The tokens may simply be sitting on a hidden channel. To know for sure, inspect the full token buffer or query the corresponding channel.
 
-## 8. Kênh token trong pipeline phân tích DSL
+## 8. Token Channels in a DSL Processing Pipeline
 
-Kênh token tạo ra một điểm phân chia giữa lexer và các thành phần tiêu thụ token.
+Token channels create a clean split between the lexer and token consumers.
 
-### 8.1. Luồng xử lý tổng quát
+### 8.1. Overall processing flow
 
 ```text
 Source text
@@ -412,82 +412,82 @@ Semantic analysis and runtime
 
 ### 8.2. Parser
 
-Parser chủ yếu tiêu thụ token cú pháp trên default channel. Việc ẩn comment và whitespace giúp grammar tập trung vào cấu trúc ngôn ngữ thay vì phải viết quy tắc cho mọi khoảng trắng hoặc comment xen giữa.
+The parser primarily consumes syntactic tokens on the default channel. Hiding comments and whitespace lets the grammar focus on language structure instead of writing rules for interleaved whitespace or comments everywhere.
 
 ### 8.3. Formatter
 
-Formatter có thể sử dụng token hidden để biết người viết đã xuống dòng, thụt lề hoặc đặt comment ở đâu. Nó có thể tạo định dạng mới theo quy tắc chuẩn, đồng thời giữ comment gắn với node thích hợp.
+A formatter can use hidden tokens to see where the author put line breaks, indentation, or comments. It can generate new formatting according to standard rules while keeping comments attached to appropriate nodes.
 
-### 8.4. IDE và syntax highlighting
+### 8.4. IDE and syntax highlighting
 
-IDE có thể tô màu token theo type và channel. Ví dụ, `DOC_COMMENTS` được hiển thị như chú thích tài liệu, `COMMENTS` như chú thích thường, còn token mặc định được tô màu theo từ khóa, chuỗi và toán tử.
+An IDE can highlight tokens by type and channel. For example, `DOC_COMMENTS` render as documentation comments, `COMMENTS` as regular comments, and default tokens are colored by keyword, string, and operator.
 
-### 8.5. Công cụ tài liệu hóa
+### 8.5. Documentation tools
 
-Một bộ sinh tài liệu có thể đọc `DOC_COMMENTS` để lấy mô tả gắn với khai báo. Nó cần quy tắc xác định comment nào thuộc về khai báo tiếp theo, comment nào là comment nội tuyến và cách xử lý comment cách xa khai báo.
+A documentation generator can read `DOC_COMMENTS` to extract descriptions attached to declarations. It needs rules deciding which comment belongs to the next declaration, which comments are inline, and how to handle comments separated from declarations.
 
-### 8.6. Bộ tiền xử lý
+### 8.6. Preprocessor
 
-Nếu DSL hỗ trợ chỉ thị như `#include`, `#region` hoặc annotation dành riêng cho build, một channel riêng có thể giúp bộ tiền xử lý tìm chúng mà không đưa chúng vào grammar thực thi. Tuy nhiên, nếu chỉ thị thay đổi cấu trúc chương trình, thứ tự xử lý giữa tiền xử lý và parser phải được xác định rõ.
+If the DSL supports directives like `#include`, `#region`, or build-specific annotations, a separate channel helps a preprocessor find them without putting them into the executable grammar. However, if a directive alters program structure, the processing order between the preprocessor and parser must be explicitly defined.
 
-## 9. Kênh token và bảo toàn văn bản gốc
+## 9. Token Channels and Source Text Preservation
 
-Một mục tiêu quan trọng của kênh ẩn là giữ những phần văn bản không ảnh hưởng đến cú pháp nhưng cần cho công cụ phát triển.
+A major goal of hidden channels is retaining parts of text that do not affect syntax yet are needed by developer tooling.
 
 ### 9.1. Trivia
 
-Trong nhiều hệ thống compiler, khoảng trắng, comment và một số dấu phân cách trình bày được gọi chung là **trivia**: thông tin không ảnh hưởng trực tiếp đến ngữ nghĩa cú pháp nhưng có giá trị khi hiển thị hoặc chỉnh sửa mã.
+In many compiler systems, whitespace, comments, and certain layout delimiters are collectively called **trivia**: information that does not directly affect syntactic semantics yet has value when displaying or editing code.
 
-Kênh ẩn là một cách giữ trivia trong token stream. Một số kiến trúc khác lưu trivia gắn trước hoặc sau token chính, hoặc dùng concrete syntax tree để giữ toàn bộ chi tiết nguồn.
+Hidden channels are one way to keep trivia in the token stream. Other architectures store trivia attached before or after main tokens, or use a concrete syntax tree to preserve all source details.
 
-### 9.2. Concrete syntax tree và abstract syntax tree
+### 9.2. Concrete syntax trees vs. abstract syntax trees
 
-AST tập trung vào cấu trúc trừu tượng có ý nghĩa đối với compiler. Nó thường bỏ qua khoảng trắng và comment. CST giữ lại nhiều chi tiết cú pháp cụ thể hơn, bao gồm token trình bày.
+An AST focuses on abstract structure meaningful to the compiler. It usually omits whitespace and comments. A CST retains more concrete syntactic details, including layout tokens.
 
-Kênh token có thể hỗ trợ xây dựng CST hoặc liên kết token trivia với node AST. Tuy nhiên, việc có channel không tự động tạo ra CST; ứng dụng cần có cơ chế lưu và liên kết token.
+Token channels can support building a CST or associating trivia tokens with AST nodes. However, having channels does not automatically create a CST; the application needs mechanisms to store and link tokens.
 
-### 9.3. Giữ comment khi formatter chạy
+### 9.3. Preserving comments when the formatter runs
 
-Một formatter tốt thường cần bảo toàn comment và liên kết chúng với khai báo hoặc biểu thức phù hợp. Nếu chỉ giữ AST, comment có thể đã biến mất. Nếu giữ token trên hidden/custom channel, formatter có thể xác định comment nằm trước, sau hoặc bên trong vùng mã nào.
+A good formatter typically needs to preserve comments and associate them with the right declarations or expressions. If only an AST is kept, comments may already be gone. Retaining tokens on hidden/custom channels lets the formatter determine whether a comment sits before, after, or inside a code region.
 
-### 9.4. Chỉnh sửa cục bộ
+### 9.4. Localized edits
 
-Khi IDE chỉ sửa một biểu thức, nó có thể giữ nguyên các token trivia bên ngoài vùng thay đổi. Điều này giúp tránh việc một chỉnh sửa nhỏ làm toàn bộ tệp đổi định dạng hoặc mất comment.
+When an IDE edits only a single expression, it can leave trivia tokens outside the changed region untouched. This avoids having a tiny edit reformat the whole file or lose comments.
 
 ### 9.5. Source mapping
 
-Token trên mọi channel nên giữ vị trí nguồn nhất quán. Khi công cụ tạo lỗi hoặc chỉnh sửa, vị trí token giúp ánh xạ trở lại văn bản gốc. Nếu lexer chuẩn hóa hoặc biến đổi đầu vào, cần giữ mapping giữa vị trí sau biến đổi và vị trí nguồn ban đầu.
+Tokens on every channel should preserve consistent source positions. When tools generate errors or edits, token positions map back to the original text. If the lexer normalizes or transforms input, keep a mapping between transformed positions and original source positions.
 
-## 10. Thiết kế các channel cho DSL
+## 10. Designing Channels for a DSL
 
-Không có số lượng channel cố định. Cách thiết kế tốt phụ thuộc vào những consumer thực tế và thông tin mà chúng cần.
+There is no fixed number of channels. A good design depends on actual consumers and the information they require.
 
-### 10.1. Bắt đầu từ nhu cầu sử dụng
+### 10.1. Start from usage needs
 
-Trước khi tạo channel mới, hãy xác định thành phần nào sẽ đọc token đó và thực hiện việc gì. Nếu không có consumer riêng, một channel mới có thể chỉ làm tăng độ phức tạp.
+Before creating a new channel, identify which component will read those tokens and what it will do. If there is no dedicated consumer, a new channel may just add complexity.
 
-Ví dụ, nếu formatter chỉ cần mọi comment, có thể đưa comment vào một channel `COMMENTS`. Nếu công cụ sinh tài liệu cần phân biệt comment tài liệu, việc tách `DOC_COMMENTS` có thể hợp lý.
+For example, if the formatter only needs all comments, routing comments to a single `COMMENTS` channel suffices. If a doc generator needs to tell documentation comments apart, splitting out `DOC_COMMENTS` makes sense.
 
-### 10.2. Quy ước tên channel
+### 10.2. Channel naming conventions
 
-Tên channel nên mô tả mục đích hoặc loại token được phân luồng, chẳng hạn:
+Channel names should describe the purpose or kind of routed tokens, such as:
 
-- `COMMENTS`: chú thích thông thường.
-- `DOC_COMMENTS`: chú thích dùng để sinh tài liệu.
-- `DIRECTIVES`: chỉ thị cho công cụ build hoặc biên tập.
-- `WHITESPACE`: khoảng trắng nếu cần phân biệt riêng.
+- `COMMENTS`: regular comments.
+- `DOC_COMMENTS`: comments used to generate documentation.
+- `DIRECTIVES`: directives for build or editing tools.
+- `WHITESPACE`: whitespace if it needs to be distinguished separately.
 
-Tránh tên mơ hồ như `OTHER`, `MISC` hoặc `CHANNEL_2` vì chúng không cho biết consumer cần làm gì.
+Avoid vague names like `OTHER`, `MISC`, or `CHANNEL_2`, because they do not indicate what consumers should do with them.
 
-### 10.3. Có nên tách whitespace khỏi comment?
+### 10.3. Should whitespace be separated from comments?
 
-Nếu parser bỏ cả hai và formatter chỉ cần đọc lại toàn bộ trivia, có thể để cả hai trong `HIDDEN`. Nếu công cụ cần xử lý comment riêng, có thể đặt comment vào `COMMENTS` và whitespace vào `HIDDEN` hoặc `WHITESPACE`.
+If the parser skips both and the formatter just reads all trivia back, both can live in `HIDDEN`. If a tool needs to process comments separately, put comments in `COMMENTS` and whitespace in `HIDDEN` or `WHITESPACE`.
 
-Không có quy tắc rằng mọi comment phải nằm trên hidden channel. Một số công cụ cần channel riêng để truy xuất nhanh hoặc để phân biệt comment tài liệu.
+There is no rule saying every comment must sit on the hidden channel. Some tools need a separate channel for quick retrieval or to distinguish doc comments.
 
-### 10.4. Phân biệt comment tài liệu
+### 10.4. Distinguishing documentation comments
 
-Comment tài liệu thường gắn với khai báo kế tiếp và có cú pháp hoặc quy ước riêng. Ví dụ:
+Documentation comments are typically attached to the following declaration and have their own syntax or convention. Example:
 
 ```text
 /// Tính phí giao hàng theo khu vực.
@@ -496,95 +496,95 @@ policy giao_hang {
 }
 ```
 
-Nếu `///` có ý nghĩa khác `//`, lexer có thể tạo token type `DOC_COMMENT` và đặt vào `DOC_COMMENTS`. Công cụ tài liệu hóa sẽ đọc channel này để tạo mô tả cho `policy`.
+If `///` differs in meaning from `//`, the lexer can create a `DOC_COMMENT` token type and place it on `DOC_COMMENTS`. The doc tool reads this channel to build descriptions for `policy`.
 
-### 10.5. Hạn chế channel phụ thuộc ngữ cảnh quá rộng
+### 10.5. Avoid overly broad context-dependent channels
 
-Một token có thể cần được hiểu khác nhau trong lexer mode khác nhau. Không nên dùng channel để thay thế cơ chế nhận diện ngữ cảnh của lexer. Channel phân loại token sau khi rule đã khớp; nó không quyết định tập rule nào đang hoạt động.
+A token may need to be interpreted differently in different lexer modes. Do not use channels as a substitute for context-aware lexer recognition. Channels classify tokens after a rule has matched; they do not decide which rule set is active.
 
-## 11. Phân biệt channel với lexer mode
+## 11. Distinguishing Channels from Lexer Modes
 
-Channel và mode đều liên quan đến lexer nhưng giải quyết hai vấn đề khác nhau.
+Both channels and modes relate to the lexer, yet they solve two different problems.
 
-| Khái niệm | Câu hỏi được giải quyết | Tác động |
+| Concept | Question solved | Effect |
 |---|---|---|
-| Lexer mode | Hiện tại lexer dùng tập rule nào để nhận diện ký tự? | Thay đổi cách lexer nhận diện token tiếp theo |
-| Token channel | Token vừa nhận diện được phân vào nhóm nào? | Phân loại token cho các consumer |
+| Lexer mode | Which rule set is the lexer currently using to recognize characters? | Changes how the lexer recognizes the next token |
+| Token channel | Which group is the just-recognized token routed into? | Classifies tokens for consumers |
 
-### 11.1. Ví dụ về mode
+### 11.1. Mode example
 
-Một DSL có chuỗi nội suy như:
+A DSL has interpolated strings such as:
 
 ```text
 "Xin chào ${khach_hang.ten}"
 ```
 
-Lexer có thể chuyển sang mode nội suy khi gặp `${`, dùng các rule biểu thức trong mode đó, rồi quay về mode chuỗi khi gặp `}`. Mode quyết định rule nào hoạt động tại từng thời điểm.
+The lexer can switch to an interpolation mode upon encountering `${`, apply expression rules in that mode, and return to string mode on `}`. Modes determine which rules are active at any given moment.
 
-### 11.2. Ví dụ về channel
+### 11.2. Channel example
 
-Sau khi lexer nhận diện một comment, nó có thể đưa token comment vào `COMMENTS`. Việc đó không làm thay đổi tập rule lexer sử dụng để đọc ký tự tiếp theo.
+After recognizing a comment, the lexer can place the comment token onto `COMMENTS`. That does not change which rule set the lexer uses to read subsequent characters.
 
-### 11.3. Có thể dùng đồng thời
+### 11.3. Both can be used together
 
-Một lexer có thể dùng mode để nhận diện nội dung trong chuỗi hoặc khối đặc biệt, đồng thời gán token được tạo ra vào các channel phù hợp. Hai cơ chế độc lập và có thể phối hợp.
+A lexer can use modes to recognize content inside strings or special blocks while assigning the produced tokens to appropriate channels. The two mechanisms are orthogonal and can work together.
 
-## 12. Kênh token và xử lý lỗi từ vựng
+## 12. Token Channels and Lexical Error Handling
 
-Token channel không phải cơ chế báo lỗi. Một đoạn ký tự không khớp rule hợp lệ không nên được đưa vào hidden channel để che đi lỗi.
+Token channels are not an error-reporting mechanism. A character sequence matching no valid rule should not be placed onto a hidden channel to hide the error.
 
-### 12.1. Ký tự không hợp lệ
+### 12.1. Invalid characters
 
-Nếu DSL không cho phép ký tự `@` ở vị trí hiện tại, lexer nên phát sinh chẩn đoán từ vựng hoặc tạo token lỗi theo chính sách đã định nghĩa. Đưa ký tự đó vào một channel ẩn có thể khiến lỗi biến mất khỏi parser mà không có thông báo phù hợp.
+If the DSL disallows `@` at the current position, the lexer should emit a lexical diagnostic or create an error token per its defined policy. Putting that character on a hidden channel can make the error vanish from the parser without a proper message.
 
-### 12.2. Token lỗi riêng
+### 12.2. Dedicated error tokens
 
-Một số lexer có thể tạo token loại `INVALID` để phục vụ phục hồi hoặc IDE. Nếu làm vậy, cần quy định channel của token lỗi và bảo đảm parser hoặc diagnostic collector có thể nhìn thấy nó.
+Some lexers may create an `INVALID` token type for recovery or IDE support. If doing so, define the error token's channel and ensure the parser or diagnostic collector can see it.
 
-### 12.3. Comment chưa đóng
+### 12.3. Unclosed comments
 
-Một comment khối bắt đầu bằng `/*` nhưng không có `*/` là lỗi từ vựng nếu DSL yêu cầu comment phải đóng. Không nên đưa phần còn lại của tệp vào channel comment như thể đó là một comment hợp lệ mà không phát cảnh báo.
+A block comment starting with `/*` without a closing `*/` is a lexical error if the DSL requires comments to be closed. Do not dump the rest of the file onto a comment channel as if it were a valid comment without raising a warning or error.
 
-### 12.4. Chẩn đoán giữ vị trí nguồn
+### 12.4. Diagnostics keep source positions
 
-Lỗi từ vựng nên gắn với vị trí ký tự bắt đầu và đoạn văn bản liên quan. Kênh token không thay thế thông tin dòng, cột hoặc offset.
+Lexical errors should attach to the starting character position and relevant text slice. Token channels do not replace line, column, or offset data.
 
-## 13. Kênh token trong formatter và IDE
+## 13. Token Channels in Formatters and IDEs
 
-Các công cụ biên tập thường cần thông tin nhiều hơn parser. Channel giúp chúng truy cập dữ liệu mà không phải đưa mọi chi tiết vào grammar.
+Editing tools typically need more information than the parser. Channels give them access to data without forcing every detail into the grammar.
 
 ### 13.1. Syntax highlighting
 
-IDE có thể dùng token type để tô màu từ khóa, chuỗi và toán tử. Channel bổ sung khả năng phân biệt comment tài liệu, comment thường và chỉ thị.
+An IDE can use token types to color keywords, strings, and operators. Channels add the ability to differentiate doc comments, regular comments, and directives.
 
 ### 13.2. Code folding
 
-Comment hoặc chỉ thị vùng như `#region` và `#endregion` có thể nằm trên channel riêng. IDE đọc chúng để tạo vùng thu gọn mà không yêu cầu parser hiểu chúng như câu lệnh DSL.
+Comments or region directives like `#region` and `#endregion` can live on a separate channel. The IDE reads them to create foldable regions without requiring the parser to understand them as DSL statements.
 
-### 13.3. Comment gắn với node
+### 13.3. Comments attached to nodes
 
-Một công cụ có thể tìm token `DOC_COMMENTS` gần trước khai báo và gắn nội dung vào node AST tương ứng. Cần định nghĩa khoảng cách tối đa, xử lý dòng trống và cách phân biệt comment nội tuyến với comment mô tả khai báo.
+A tool can locate `DOC_COMMENTS` tokens immediately preceding a declaration and attach their text to the corresponding AST node. Define maximum distance, blank line handling, and how to distinguish inline comments from declaration-describing comments.
 
 ### 13.4. Refactoring
 
-Khi đổi tên identifier, IDE cần sửa đúng token định danh mà vẫn giữ comment và khoảng trắng. Token stream đầy đủ hỗ trợ xác định vùng văn bản cần thay đổi và tránh ghi đè trivia không liên quan.
+When renaming an identifier, the IDE needs to update the right identifier tokens while keeping comments and whitespace intact. A complete token stream helps locate text ranges to modify without overwriting unrelated trivia.
 
-### 13.5. Formatter bảo toàn định dạng
+### 13.5. Format-preserving formatters
 
-Formatter có thể chọn hai chiến lược:
+A formatter can choose between two strategies:
 
-- **Canonical formatting:** Tạo lại khoảng trắng và xuống dòng theo một chuẩn chung.
-- **Minimal formatting:** Chỉ thay đổi phần cần thiết, giữ các token trivia khác càng nhiều càng tốt.
+- **Canonical formatting:** Regenerates whitespace and newlines according to a unified standard.
+- **Minimal formatting:** Modifies only what is necessary, preserving other trivia tokens as much as possible.
 
-Kênh hidden và custom có ích đặc biệt cho chiến lược thứ hai.
+Hidden and custom channels are particularly helpful for the second strategy.
 
-## 14. Kênh token và công cụ tài liệu hóa
+## 14. Token Channels and Documentation Tools
 
-DSL thường dùng comment tài liệu để giải thích mục đích của chính sách, biến, tài nguyên hoặc hàm.
+DSLs often use doc comments to explain the purpose of policies, variables, resources, or functions.
 
-### 14.1. Cú pháp comment tài liệu
+### 14.1. Documentation comment syntax
 
-Ví dụ:
+Example:
 
 ```text
 /// Chính sách miễn phí giao hàng cho khách hàng thành viên.
@@ -593,29 +593,29 @@ policy mien_phi_thanh_vien {
 }
 ```
 
-Lexer có thể nhận `///...` thành `DOC_COMMENT` trên channel `DOC_COMMENTS`. Bộ sinh tài liệu đọc token này và liên kết với khai báo `policy` tiếp theo.
+The lexer can recognize `///...` as `DOC_COMMENT` on the `DOC_COMMENTS` channel. The doc generator reads this token and associates it with the following `policy` declaration.
 
-### 14.2. Liên kết comment với khai báo
+### 14.2. Associating comments with declarations
 
-Không nên giả định comment gần nhất luôn thuộc về khai báo kế tiếp. Cần quy định:
+Do not assume the nearest comment always belongs to the next declaration. Specify:
 
-- Comment phải liền kề hay được phép có dòng trống?
-- Có cho phép nhiều dòng comment liên tiếp không?
-- Comment nằm cuối dòng khai báo thuộc node nào?
-- Một nhóm comment có thể mô tả nhiều khai báo không?
-- Comment trong thân khối có phạm vi liên kết ra sao?
+- Must the comment be adjacent, or are blank lines allowed?
+- Are multiple consecutive comment lines allowed?
+- Which node does a trailing end-of-line comment on a declaration belong to?
+- Can one comment group describe multiple declarations?
+- How do comments inside a block body bind to scopes?
 
-### 14.3. Phân tích nội dung tài liệu
+### 14.3. Parsing documentation content
 
-Sau khi lấy token comment, công cụ có thể loại bỏ dấu `///`, chuẩn hóa phần đầu dòng và xử lý cú pháp Markdown hoặc tag tài liệu. Việc này thuộc comment processor, không phải parser cú pháp chính của DSL trừ khi ngôn ngữ quy định khác.
+After retrieving comment tokens, a tool can strip `///`, normalize leading prefixes, and parse Markdown or doc tags. This belongs to the comment processor, not the DSL's main syntax parser, unless specified otherwise by the language.
 
-## 15. Kênh token và chỉ thị tiền xử lý
+## 15. Token Channels and Preprocessing Directives
 
-Một DSL có thể hỗ trợ các chỉ thị không trực tiếp thuộc chương trình thực thi nhưng ảnh hưởng đến cách công cụ xử lý tệp.
+A DSL may support directives that do not directly belong to the executable program yet affect how tools process the file.
 
-### 15.1. Chỉ thị vùng
+### 15.1. Region directives
 
-Ví dụ:
+Example:
 
 ```text
 #@region Thông tin vận chuyển
@@ -625,72 +625,72 @@ policy giao_hang {
 #@endregion
 ```
 
-Lexer có thể nhận các dòng `#@...` thành token `DIRECTIVE` trên channel riêng. IDE dùng chúng để tạo vùng thu gọn.
+The lexer can recognize `#@...` lines as `DIRECTIVE` tokens on a separate channel. IDEs use them to construct collapsible regions.
 
-### 15.2. Chỉ thị include hoặc import
+### 15.2. Include or import directives
 
-Nếu chỉ thị có tác động đến tập chương trình được phân tích, cần xác định nó thuộc cú pháp DSL hay tiền xử lý. Nếu parser cần hiểu quan hệ module, import nên được biểu diễn trên default channel. Nếu chỉ thị dành riêng cho công cụ ngoài, channel riêng có thể phù hợp.
+If a directive affects the set of programs being parsed, determine whether it belongs to DSL syntax or preprocessing. If the parser needs to understand module relationships, imports should reside on the default channel. If a directive is strictly for external tooling, a separate channel may fit.
 
-### 15.3. Thứ tự xử lý
+### 15.3. Processing order
 
-Nếu bộ tiền xử lý thay đổi văn bản trước khi parser chạy, cần xác định token channel được tạo trước hay sau bước đó. Nếu lexer và preprocessor cùng xử lý nguồn, cần tránh việc một chỉ thị bị tiêu thụ hai lần hoặc bị bỏ qua ngoài ý muốn.
+If a preprocessor modifies text before the parser runs, clarify whether token channels are created before or after that step. If both the lexer and preprocessor inspect the source, avoid having a directive consumed twice or skipped unintentionally.
 
-## 16. Kênh token và hiệu năng
+## 16. Token Channels and Performance
 
-Giữ thêm token có thể tăng bộ nhớ và chi phí xử lý, nhưng mức ảnh hưởng phụ thuộc kích thước nguồn và cách sử dụng token stream.
+Keeping extra tokens can increase memory and processing cost, though the impact depends on source size and how the token stream is used.
 
-### 16.1. Chi phí bộ nhớ
+### 16.1. Memory overhead
 
-Nếu giữ whitespace và comment, token stream chứa nhiều token hơn so với việc dùng `skip`. Với tệp lớn hoặc xử lý hàng loạt, số lượng token có thể tăng đáng kể.
+Retaining whitespace and comments produces more tokens in the stream than using `skip`. For large files or batch processing, token counts can grow significantly.
 
-### 16.2. Nạp token theo nhu cầu
+### 16.2. Lazy token loading
 
-Một parser stream có thể nạp token khi cần. Nếu gọi `fill()` để lấy toàn bộ token cho formatter hoặc comment processor, hệ thống phải giữ toàn bộ token trong bộ nhớ. Nên cân nhắc giữa khả năng truy cập ngược và mức tiêu thụ tài nguyên.
+A parser stream can load tokens on demand. Calling `fill()` to materialize all tokens for a formatter or comment processor forces the system to keep all tokens in memory. Balance backward-access capabilities against resource consumption.
 
-### 16.3. Tối ưu channel
+### 16.3. Optimizing channels
 
-Không nên tạo channel riêng cho từng loại token nhỏ nếu consumer không cần phân biệt. Có thể dùng token type để phân loại chi tiết trong cùng một channel.
+Do not create separate channels for every minor token type if consumers do not need to distinguish them. Use token types for fine-grained classification within the same channel.
 
-Ví dụ, `LINE_COMMENT` và `BLOCK_COMMENT` có thể cùng nằm trên `COMMENTS`; consumer dùng token type để biết loại comment. Chỉ tách channel khi chúng có luồng xử lý khác nhau.
+For instance, `LINE_COMMENT` and `BLOCK_COMMENT` can share `COMMENTS`; consumers inspect token type to distinguish comment style. Split channels only when they follow different processing pipelines.
 
-### 16.4. Xử lý nguồn lớn
+### 16.4. Handling large sources
 
-Với DSL có tệp rất lớn, công cụ có thể lưu token trivia theo vùng hoặc dùng cấu trúc syntax tree tối ưu. Tuy nhiên, nếu cần chỉnh sửa chính xác và bảo toàn văn bản, cần giữ đủ offset và nội dung gốc.
+For DSLs with very large files, tools can store trivia by region or use an optimized syntax tree structure. However, if exact editing and text preservation are needed, retain sufficient offsets and original text.
 
-## 17. Bảo đảm tính nhất quán của token channel
+## 17. Ensuring Token Channel Consistency
 
-Kênh token là một phần của hợp đồng giữa lexer và consumer. Thay đổi channel có thể làm hỏng parser hoặc công cụ biên tập dù token type không đổi.
+Token channels are part of the contract between the lexer and its consumers. Changing a channel can break the parser or editor tools even when token types stay unchanged.
 
-### 17.1. Tài liệu hóa channel
+### 17.1. Documenting channels
 
-Với mỗi channel, nên ghi:
+For each channel, document:
 
-- Tên và định danh.
-- Loại token được phép xuất hiện.
-- Consumer dự kiến.
-- Token có được parser sử dụng không.
-- Cách truy xuất token.
-- Quy tắc vị trí và liên kết với node AST.
+- Name and identifier.
+- Allowed token types.
+- Intended consumers.
+- Whether the parser consumes its tokens.
+- How to retrieve its tokens.
+- Position rules and AST node association rules.
 
-### 17.2. Kiểm thử phân loại
+### 17.2. Testing classification
 
-Với từng lexer rule, kiểm tra token type, channel, text và vị trí nguồn. Một rule comment có thể vẫn nhận đúng type nhưng vô tình bị đưa về default channel, khiến parser gặp token ngoài dự kiến.
+For each lexer rule, verify token type, channel, text, and source position. A comment rule might still get the right type yet accidentally land on the default channel, feeding unexpected tokens to the parser.
 
-### 17.3. Kiểm thử parser
+### 17.3. Testing the parser
 
-Đảm bảo parser phân tích đúng khi comment và whitespace xuất hiện ở những vị trí hợp lệ. Kiểm tra rằng token hidden/custom không làm thay đổi cấu trúc AST.
+Verify the parser parses properly when comments and whitespace appear in valid positions. Verify that hidden/custom tokens do not alter AST structure.
 
-### 17.4. Kiểm thử công cụ phụ trợ
+### 17.4. Testing auxiliary tools
 
-Kiểm tra formatter, IDE hoặc document generator có thể lấy token từ channel tương ứng. Một thay đổi lexer có thể không làm parser thất bại nhưng khiến comment tài liệu biến mất khỏi đầu ra.
+Verify that formatters, IDEs, or doc generators can retrieve tokens from their respective channels. A lexer change might not break the parser yet silently cause doc comments to vanish from output.
 
-### 17.5. Tương thích phiên bản
+### 17.5. Version compatibility
 
-Nếu plugin hoặc công cụ bên ngoài phụ thuộc vào tên channel, việc đổi tên hoặc gộp channel có thể phá vỡ tích hợp. Nên xem tên channel công khai như một phần API và quản lý thay đổi có phiên bản.
+If plugins or external tools depend on channel names, renaming or merging channels can break integrations. Treat public channel names as part of the API and version changes accordingly.
 
-## 18. Ví dụ hoàn chỉnh: lexer có nhiều channel cho DSL chính sách
+## 18. Complete Example: Multi-Channel Lexer for a Policy DSL
 
-Ví dụ sau minh họa một lexer ANTLR có default channel, hidden channel và các channel tùy chỉnh cho comment cùng directive.
+The following example illustrates an ANTLR lexer with a default channel, a hidden channel, and custom channels for comments and directives.
 
 ```antlr
 lexer grammar ShippingPolicyLexer;
@@ -728,7 +728,7 @@ WS
     ;
 ```
 
-Parser grammar có thể chỉ sử dụng token trên default channel:
+The parser grammar can use only tokens on the default channel:
 
 ```antlr
 parser grammar ShippingPolicyParser;
@@ -753,7 +753,7 @@ expression
     ;
 ```
 
-Chương trình nguồn:
+Source program:
 
 ```text
 /// Miễn phí khi tổng tiền đạt ngưỡng.
@@ -763,67 +763,67 @@ policy giao_hang {
 }
 ```
 
-Parser nhìn thấy các token cấu trúc như `POLICY`, `IDENTIFIER`, `LBRACE`, `FREE_WHEN`, `GE`, `NUMBER`, `CURRENCY` và `RBRACE`. Các token `DOC_COMMENT`, `LINE_COMMENT`, `DIRECTIVE` và `WS` vẫn có thể được truy xuất từ token stream bởi công cụ tương ứng.
+The parser sees structural tokens such as `POLICY`, `IDENTIFIER`, `LBRACE`, `FREE_WHEN`, `GE`, `NUMBER`, `CURRENCY`, and `RBRACE`. The `DOC_COMMENT`, `LINE_COMMENT`, `DIRECTIVE`, and `WS` tokens remain retrievable from the token stream by their respective tools.
 
-Ví dụ này chỉ minh họa cơ chế channel. Một DSL hoàn chỉnh có thể cần thêm rule cho dấu chấm, biểu thức, số âm, chuỗi, comment khối, escape, lỗi từ vựng và các kiểu literal miền.
+This example only demonstrates the channel mechanism. A complete DSL may require additional rules for dots, expressions, negative numbers, strings, block comments, escapes, lexical errors, and domain literal types.
 
-## 19. Những sai lầm thường gặp
+## 19. Common Mistakes
 
-### 19.1. Nhầm channel với token type
+### 19.1. Confusing channels with token types
 
-Token type nhận diện loại từ vựng; channel phân loại luồng sử dụng. Dùng channel để biểu diễn mọi loại token sẽ làm mất sự phân biệt cần thiết cho parser.
+Token types identify lexical kind; channels classify consumer streams. Using channels to represent every token kind erases distinctions the parser needs.
 
-### 19.2. Dùng `skip` cho comment khi cần sinh tài liệu
+### 19.2. Using `skip` for comments when documentation is needed
 
-Nếu lexer bỏ comment, công cụ phía sau không còn token để truy xuất. Hãy giữ comment trên hidden hoặc custom channel khi có nhu cầu.
+If the lexer drops comments, downstream tools have no tokens left to fetch. Keep comments on hidden or custom channels when needed.
 
-### 19.3. Nghĩ rằng hidden token đã bị xóa
+### 19.3. Assuming hidden tokens were deleted
 
-Hidden chỉ có nghĩa parser stream mặc định không xét token đó khi lookahead. Token vẫn có thể nằm trong buffer và được truy xuất.
+Hidden simply means the default parser stream ignores those tokens during lookahead. The tokens can still remain in the buffer and be accessed.
 
-### 19.4. Đưa token cú pháp vào channel ẩn
+### 19.4. Routing syntactic tokens to a hidden channel
 
-Nếu một token cần parser để hiểu chương trình, đưa nó vào hidden channel sẽ khiến parser không nhìn thấy nó. Chỉ phân luồng token khi vai trò của nó đã rõ.
+If the parser needs a token to understand the program, putting it on a hidden channel hides it from the parser. Route tokens only after their roles are clear.
 
-### 19.5. Tạo quá nhiều channel
+### 19.5. Creating too many channels
 
-Mỗi channel mới làm tăng hợp đồng giữa lexer và consumer. Nếu chỉ cần phân biệt loại token, token type có thể đã đủ; không nhất thiết phải có channel riêng.
+Every new channel expands the contract between the lexer and consumers. If you only need to differentiate token kinds, token types may already suffice; a separate channel is not always needed.
 
-### 19.6. Không kiểm tra thứ tự rule chồng lấn
+### 19.6. Failing to check overlapping rule order
 
-Comment tài liệu và comment thường có tiền tố chung. Nếu lexer nhận sai rule, token có thể đi vào channel không mong muốn. Cần test các dạng đầu vào chồng lấn.
+Doc comments and regular comments share a common prefix. If the lexer matches the wrong rule, tokens can go to the wrong channel. Test overlapping inputs.
 
-### 19.7. Coi channel là lexer mode
+### 19.7. Treating channels as lexer modes
 
-Mode chọn tập rule đang hoạt động; channel phân loại token sau khi nhận diện. Dùng nhầm hai cơ chế sẽ khiến lexer khó hiểu và có thể nhận sai nội dung.
+Modes select active rule sets; channels classify tokens after recognition. Confusing the two makes the lexer hard to follow and can misread input.
 
-### 19.8. Không giữ vị trí nguồn
+### 19.8. Failing to preserve source positions
 
-Token được giữ nhưng thiếu offset, dòng hoặc cột sẽ khó dùng cho formatter, IDE và diagnostic. Cần bảo toàn source location cho mọi channel cần thiết.
+Tokens retained without offsets, lines, or columns are difficult for formatters, IDEs, and diagnostics to use. Preserve source locations for all required channels.
 
-### 19.9. Giả định parser tự xử lý custom channel
+### 19.9. Assuming the parser handles custom channels automatically
 
-Khai báo channel không tự động tạo hành vi. Một consumer phải chủ động đọc token trên channel đó và xác định cách sử dụng.
+Declaring a channel creates no automatic behavior. A consumer must explicitly read tokens on that channel and define how they are used.
 
-## 20. Thuật ngữ cần nhớ
+## 20. Key Terms
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Token | Đơn vị từ vựng được lexer tạo ra |
-| Token Type | Loại token như identifier, number hoặc comment |
-| Token Channel | Nhãn phân loại token theo luồng sử dụng |
-| Default Channel | Kênh chứa token mà parser thông thường tiêu thụ |
-| Hidden Channel | Kênh giữ token mà parser mặc định bỏ qua khi lookahead |
-| Custom Channel | Kênh do DSL hoặc lexer khai báo cho consumer riêng |
-| Token Stream | Dãy token theo thứ tự nguồn |
-| Lexer | Thành phần chuyển ký tự nguồn thành token |
-| Parser | Thành phần kết hợp token thành cấu trúc cú pháp |
-| `skip` | Lexer bỏ đoạn ký tự mà không tạo token |
-| Trivia | Khoảng trắng, comment và chi tiết trình bày không ảnh hưởng trực tiếp đến cú pháp |
-| Lexer Mode | Chế độ xác định tập rule lexer đang hoạt động |
-| AST | Cây biểu diễn cấu trúc trừu tượng của chương trình |
-| CST | Cây cú pháp cụ thể giữ nhiều chi tiết văn bản hơn AST |
-| Source Span | Khoảng vị trí của một token hoặc node trong nguồn |
-| ANTLR `CommonTokenStream` | Token stream hỗ trợ lọc token theo channel cho parser |
+| Token | Lexical unit produced by the lexer |
+| Token Type | Kind of token such as identifier, number, or comment |
+| Token Channel | Label classifying a token by consumer stream |
+| Default Channel | Channel containing tokens normally consumed by the parser |
+| Hidden Channel | Channel holding tokens skipped by default during parser lookahead |
+| Custom Channel | Channel declared by a DSL or lexer for a dedicated consumer |
+| Token Stream | Sequence of tokens in source order |
+| Lexer | Component converting source characters into tokens |
+| Parser | Component combining tokens into syntactic structures |
+| `skip` | Lexer action discarding matched characters without creating a token |
+| Trivia | Whitespace, comments, and layout details not directly affecting syntax |
+| Lexer Mode | Mode determining which lexer rule set is active |
+| AST | Tree representing the abstract structure of a program |
+| CST | Concrete syntax tree preserving more textual detail than an AST |
+| Source Span | Position range of a token or node in the source |
+| ANTLR `CommonTokenStream` | Token stream supporting channel-based token filtering for a parser |
 
-Kênh token cho phép một lexer phục vụ đồng thời parser và các công cụ làm việc trên văn bản gốc. Kênh mặc định giữ token cú pháp, kênh ẩn giữ những token parser không cần nhưng công cụ khác vẫn cần, còn kênh tùy chỉnh phân loại các nhóm token có consumer riêng. Khi phân biệt đúng channel với token type, `skip` và lexer mode, đồng thời bảo toàn vị trí nguồn và kiểm thử hợp đồng giữa các thành phần, DSL có thể vừa phân tích cú pháp hiệu quả vừa hỗ trợ formatter, IDE và tài liệu hóa mà không đánh mất chú thích hay cấu trúc trình bày của người viết.
+Token channels allow a single lexer to serve both the parser and tools operating on the original text. The default channel carries syntactic tokens, the hidden channel preserves tokens the parser does not need yet other tools require, and custom channels categorize groups of tokens that have dedicated consumers. By clearly distinguishing channels from token types, `skip`, and lexer modes—while preserving source locations and testing inter-component contracts—a DSL can parse efficiently while supporting formatters, IDEs, and documentation without losing comments or the author's layout.

@@ -1,52 +1,52 @@
-# Dùng công cụ hỗ trợ nâng cấp Maven và kiểm tra từng thay đổi được tạo
+# Using Maven Upgrade Tools and Inspecting Every Generated Change
 
-## 1. Tại sao “nâng cấp bằng công cụ” vẫn phải được kiểm tra?
+## 1. Why Must "Tool-Assisted Upgrades" Still Be Verified?
 
-Một dự án Java/Maven thường có nhiều lớp phiên bản: **Apache Maven runtime**, Maven Wrapper, JDK dùng để chạy Maven, Java target bytecode, parent POM, BOM, dependency versions, build/reporting plugins, extensions và cấu hình CI. Một công cụ có thể đề xuất hoặc thay đổi một vài lớp mà **không hiểu hết hợp đồng ứng dụng, giới hạn môi trường hay quy trình release**.
+A Java/Maven project typically spans multiple version layers: **Apache Maven runtime**, Maven Wrapper, JDK running Maven, Java target bytecode, parent POM, BOM, dependency versions, build/reporting plugins, extensions, and CI configuration. A tool may suggest or modify a few layers while **not fully understanding the application's contracts, environmental constraints, or release workflow**.
 
-Ví dụ, nâng version `maven-compiler-plugin` trong `pom.xml` không đồng nghĩa đã nâng Apache Maven được chạy ở CI. Ngược lại, sửa `.mvn/wrapper/maven-wrapper.properties` để dùng Maven 4 không tự cập nhật các plugin chỉ tương thích Maven 3. Một thư viện có version mới nhất cũng chưa chắc phù hợp API, license, chính sách bảo mật hoặc JDK hiện tại.
+For example, bumping the `maven-compiler-plugin` version in `pom.xml` does not mean you upgraded the Apache Maven running in CI. Conversely, editing `.mvn/wrapper/maven-wrapper.properties` to use Maven 4 does not automatically update plugins compatible only with Maven 3. Even a library's newest version may not match your API, license, security policy, or current JDK.
 
-**Mục tiêu bài này:** biết chọn đúng công cụ hỗ trợ nâng cấp, phân biệt lệnh **chỉ đọc/đề xuất** với lệnh **sửa file**, chuẩn bị baseline, chạy từng phép biến đổi có phạm vi hẹp, đọc mọi `git diff`, xác minh effective POM/dependency graph, chạy test và giữ khả năng rollback. Phần cuối có đường đi riêng khi muốn chuyển từ Maven 3 sang Maven 4.
+**Goal of this lesson:** know how to select the right upgrade tool, distinguish **read-only/suggestion** commands from **file-modifying** commands, prepare a baseline, apply one narrowly scoped transformation at a time, read every `git diff`, verify effective POM/dependency graph, run tests, and preserve rollback. The final sections cover a dedicated path for migrating from Maven 3 to Maven 4.
 
-Bài dùng Maven 3.9.x, Java 17 và một project chạy được làm ví dụ. Version trong lệnh/POM được pin để minh họa chứ không khẳng định là bản mới nhất hoặc bản vá bảo mật tại mọi thời điểm. Một số công cụ như `mvnup` thuộc Maven 4, **không** có sẵn trong Maven 3.
+This lesson uses Maven 3.9.x, Java 17, and a runnable project as examples. Versions in commands/POMs are pinned for illustration, not claimed to be the latest or security-patched at all times. Some tools like `mvnup` belong to Maven 4 and are **not** available in Maven 3.
 
-## 2. Phân biệt chính xác thứ cần nâng
+## 2. Precisely Distinguish What Needs Upgrading
 
-| Thành phần | Thường nằm ở đâu? | Ví dụ thay đổi | Ai phải xác minh? |
+| Component | Usually Lives In? | Example Change | Who Must Verify? |
 | --- | --- | --- | --- |
 | Maven distribution | `mvn -version`, Wrapper `distributionUrl`, runner image | Maven 3.9.x → Maven 4.x | Build/CI owners, plugin compatibility. |
-| JDK chạy Maven | `JAVA_HOME`, runner image, `java -version` | JDK 11 → 17 | Toolchain/CI/runtime owners. |
+| JDK running Maven | `JAVA_HOME`, runner image, `java -version` | JDK 11 → 17 | Toolchain/CI/runtime owners. |
 | Java release target | `maven.compiler.release`, Compiler Plugin | 11 → 17 | Java source/consumer compatibility. |
 | Parent POM | `<parent>` | Platform parent version | Parent inheritance/effective model. |
-| BOM | `<dependencyManagement><scope>import</scope>` | Platform library set | Resolved graph và toàn reactor. |
-| Direct dependencies | `<dependencies>` | commons-lang3 version | Source/API, runtime, security. |
+| BOM | `<dependencyManagement><scope>import</scope>` | Platform library set | Resolved graph and full reactor. |
+| Direct dependencies | `<dependencies>` | `commons-lang3` version | Source/API, runtime, security. |
 | Build plugins | `<build><plugins>`, `<pluginManagement>` | Compiler/Surefire/JAR/Deploy | Goal parameters/lifecycle, minimum Maven. |
 | Reporting plugins | `<reporting>` | Javadoc/Site | Report output, CI/docs. |
 | Maven extensions | `.mvn/extensions.xml`, build extensions | Resolver/extension | Build startup, API/permissions. |
 | Wrapper files | `mvnw`, `mvnw.cmd`, `.mvn/wrapper/*` | Distribution & wrapper script | Supply-chain, checksum, CI. |
 | CI workflow | GitHub Actions/Jenkins/GitLab files | Matrix JDK/Maven, cache, secrets | Jobs/permissions/release gates. |
 
-Không gộp các hàng trên thành “upgrade Maven version”. Mỗi loại có **đầu vào, kết quả và tiêu chí hoàn tất khác nhau**. Nên lập một ticket/PR theo từng nhóm rủi ro; ví dụ nâng một dependency ít ảnh hưởng trước, rồi đến parent/BOM, sau cùng mới đổi runtime Maven major.
+Never lump all these rows under "upgrade Maven version". Each has **different inputs, outputs, and completion criteria**. Open one ticket/PR per risk group; for instance, bump a low-impact dependency first, then parent/BOM, and finally the major Maven runtime.
 
-## 3. Nhóm công cụ và phạm vi của từng công cụ
+## 3. Tool Categories and Each Tool's Scope
 
-| Công cụ | Vai trò chính | Có tự sửa source không? |
+| Tool | Primary Role | Modifies Source Automatically? |
 | --- | --- | --- |
-| **MojoHaus Versions Maven Plugin** | Liệt kê và cập nhật versions trong POM/parent/properties. | `display-*` không; `set-property`/`update-*`/`use-*` có. |
-| **Apache Maven Wrapper Plugin** | Tạo/cập nhật wrapper scripts/config để pin Maven runtime. | **Có** trên `mvnw`, `mvnw.cmd`, `.mvn/wrapper/*`. |
-| **Maven Upgrade Tool (`mvnup`)** | Kiểm và chuyển đổi POM khi nâng lên Maven 4. | `check` không; `apply` có. |
-| **OpenRewrite Maven Plugin** | Recipe-based refactor POM/Java/XML/source ở phạm vi recipe. | `dryRun` tạo patch; `run` áp dụng sửa đổi. |
-| **Maven Dependency Plugin** | Đọc graph, resolved versions, transitive paths. | `dependency:tree` là chẩn đoán, không sửa POM. |
-| **Maven Help Plugin** | Xem `effective-pom`/`effective-settings`/profiles. | Không sửa source POM. |
-| **Maven Enforcer Plugin** | Chặn build khi toolchain/dependency policies không đạt. | Thường kiểm/chặn, không nâng POM. |
-| **Git** | So sánh, review, chia commit, rollback. | Lệnh inspect chỉ đọc; `restore`/`reset` có thể phá thay đổi. |
-| **CI/test/security scanners** | Xác minh compile/test/runtime/security/compatibility. | Phụ thuộc công cụ, không được thay kết luận review. |
+| **MojoHaus Versions Maven Plugin** | Lists and updates versions in POM/parent/properties. | `display-*` no; `set-property`/`update-*`/`use-*` yes. |
+| **Apache Maven Wrapper Plugin** | Generates/updates wrapper scripts/config to pin Maven runtime. | **Yes**, on `mvnw`, `mvnw.cmd`, `.mvn/wrapper/*`. |
+| **Maven Upgrade Tool (`mvnup`)** | Checks and transforms POMs when upgrading to Maven 4. | `check` no; `apply` yes. |
+| **OpenRewrite Maven Plugin** | Recipe-based refactoring of POM/Java/XML/source within recipe scope. | `dryRun` generates patch; `run` applies edits. |
+| **Maven Dependency Plugin** | Inspects graph, resolved versions, transitive paths. | `dependency:tree` is diagnostic, does not edit POM. |
+| **Maven Help Plugin** | Inspects `effective-pom`/`effective-settings`/profiles. | Does not edit source POM. |
+| **Maven Enforcer Plugin** | Fails build when toolchain/dependency policies are unmet. | Checks/blocks, does not upgrade POM. |
+| **Git** | Compares, reviews, splits commits, rolls back. | Inspect commands read-only; `restore`/`reset` can discard edits. |
+| **CI/test/security scanners** | Verifies compile/test/runtime/security/compatibility. | Depends on tool; cannot replace human review conclusions. |
 
-**Nguyên tắc kiểm soát:** công cụ nâng cấp chỉ **đề xuất và sửa phần cấu hình**; nhiệm vụ đánh giá đúng/sai, hợp đồng tương thích và quyết định merge thuộc người quản lý project.
+**Control principle:** upgrade tools only **propose and rewrite configuration**; judging correctness, compatibility contracts, and merge approval belong to the project maintainers.
 
-## 4. Chuẩn bị nhánh làm việc sạch và ghi baseline
+## 4. Prepare a Clean Working Branch and Record Baseline
 
-Trước khi chạy bất cứ lệnh `update`/`apply` nào:
+Before running any `update`/`apply` command:
 
 ~~~bash
 git status --short
@@ -56,24 +56,24 @@ java -version
 mvn -B -ntp clean verify
 ~~~
 
-Trong project thật, cần ghi lại các mốc: source commit, Maven/JDK version, test pass/fail baseline, modules, profiles, active repositories, supported deployment platforms, dependency/security findings hiện tại.
+In a real project, record checkpoints: source commit, Maven/JDK versions, baseline test pass/fail, modules, profiles, active repositories, supported deployment platforms, and current dependency/security findings.
 
-**Nếu baseline đang fail**, phải ghi lỗi tồn tại trước upgrade, không gán mọi lỗi sau này cho công cụ. Đừng chạy một recipe lớn trên working tree có thay đổi chưa commit; trước tiên tạo branch/commit tách biệt hoặc một working copy chuyên dụng.
+**If the baseline is already failing**, document the pre-existing failure rather than blaming the upgrade tool later. Never run a broad recipe on a working tree with uncommitted edits; first create a separate branch/commit or a dedicated working copy.
 
-Chỉ nên tiếp tục khi biết:
+Proceed only when you know:
 
-- Lệnh build chuẩn là gì: `mvn verify` hay `./mvnw verify`?
-- Các profiles quan trọng của CI/prod là gì?
-- Có private repositories hoặc build plugins cần credentials không?
-- Có parent/BOM controlling versions từ nhiều modules không?
-- Có generated sources, shading, test fixtures, native dependencies, source compatibility đặc biệt không?
-- Maven major nào đang được support và phiên bản mục tiêu có được tổ chức chấp thuận không?
+- What is the standard build command: `mvn verify` or `./mvnw verify`?
+- Which CI/prod profiles matter?
+- Are there private repositories or build plugins needing credentials?
+- Does a parent/BOM control versions across multiple modules?
+- Are there generated sources, shading, test fixtures, native dependencies, or special source compatibility constraints?
+- Which Maven major is supported, and is the target version organization-approved?
 
-**Đừng lưu credentials** trong bản baseline, debug dump hoặc patch review. Khi cần effective settings, ẩn/redact server details theo security policy.
+**Never store credentials** in baseline records, debug dumps, or patch reviews. When inspecting effective settings, redact server details per security policy.
 
-## 5. Tách ba giai đoạn: đề xuất, áp dụng, xác minh
+## 5. Separate Three Stages: Propose, Apply, Verify
 
-Một workflow an toàn:
+A safe workflow:
 
 ~~~text
 Baseline green on approved Maven/JDK
@@ -106,13 +106,13 @@ that change       resolved graph, tests, runtime
 Repeat for next intentional upgrade
 ~~~
 
-Điều quan trọng là **không gộp 50 upgrades rồi chỉ nhìn BUILD SUCCESS**. Khi có regression, sẽ khó tìm thủ phạm; khi tool sửa thêm parent, plugin management hoặc formatting, reviewer có thể bỏ sót thay đổi có tác động rộng.
+Critically, **never bundle 50 upgrades and look only at `BUILD SUCCESS`**. When a regression occurs, finding the culprit becomes hard; when a tool also edits parent, `pluginManagement`, or formatting, reviewers can miss broad-impact changes.
 
-Một report “all newer versions available” là danh sách **candidates**, không phải lệnh phải cài tất cả. Một PR nhỏ tăng tốc review, triage và rollback.
+A "newer versions available" report is a list of **candidates**, not an order to install everything. Small PRs accelerate review, triage, and rollback.
 
-## 6. Ví dụ Java 17: ứng dụng minh họa có dependency thật
+## 6. Java 17 Example: Demo App with a Real Dependency
 
-Cấu trúc:
+Structure:
 
 ~~~text
 maven-upgrade-review/
@@ -125,13 +125,13 @@ maven-upgrade-review/
         └── GreetingTest.java
 ~~~
 
-Mã sử dụng `org.apache.commons:commons-lang3` thật, để việc nâng dependency version có ý nghĩa. JUnit Jupiter là test-only. POM được viết cho **Maven 3.9.x và JDK 17**.
+The code uses real `org.apache.commons:commons-lang3` so bumping a dependency version is meaningful. JUnit Jupiter is test-only. The POM targets **Maven 3.9.x and JDK 17**.
 
-Dùng `commons-lang3.version=3.14.0` ở trạng thái baseline để minh họa nâng lên một version khác đã chọn; **không** gọi 3.14.0 “đang có CVE”, cũng không khẳng định một version mục tiêu là “fix” nếu không có vendor advisory.
+Use `commons-lang3.version=3.14.0` as the baseline to illustrate upgrading to another chosen version; **do not** claim 3.14.0 "has a CVE", nor claim a target version "is a fix" without a vendor advisory.
 
-## 7. pom.xml baseline hoàn chỉnh
+## 7. Complete Baseline `pom.xml`
 
-Tệp `maven-upgrade-review/pom.xml`:
+File `maven-upgrade-review/pom.xml`:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -211,20 +211,20 @@ Tệp `maven-upgrade-review/pom.xml`:
 </project>
 ~~~
 
-**Vì sao POM này là baseline hữu ích?**
+**Why is this POM a useful baseline?**
 
-- `commons-lang3.version` đặt tại property duy nhất, giúp công cụ thay một mốc phiên bản và review dễ.
-- `junit-jupiter.version` độc lập; không nâng nhầm JUnit trong PR chỉ nâng Commons Lang.
-- Các build plugins được pin; không tự chọn version dựa trên metadata tại mỗi build.
-- Enforcer yêu cầu Maven **3.9.x** và JDK **17+**. Khi muốn chạy Maven 4 test, chính rule này **sẽ chặn**, nên việc chuyển toolchain phải review/update rule có chủ đích.
-- POM không thêm `repositories` không đáng tin; dùng Maven Central/mirror đã được quản trị.
-- Packaging JAR tạo artifact `target/maven-upgrade-review-1.0.0-SNAPSHOT.jar`, nhưng không có executable manifest/fat-JAR. Phần chạy Java dùng classpath rõ ràng.
+- `commons-lang3.version` sits in a single property, making tool-based single-version bumps and review straightforward.
+- `junit-jupiter.version` is independent, preventing accidental JUnit upgrades inside a Commons Lang PR.
+- Build plugins are pinned rather than resolved dynamically from metadata on each build.
+- Enforcer requires Maven **3.9.x** and JDK **17+**. When running a Maven 4 test, this rule **will block**, forcing deliberate review/update of the rule when changing toolchains.
+- The POM adds no untrusted `repositories`; it relies on managed Maven Central/mirrors.
+- JAR packaging produces `target/maven-upgrade-review-1.0.0-SNAPSHOT.jar` without an executable manifest/fat-JAR. Java execution passes an explicit classpath.
 
-**Lưu ý:** `requireJavaVersion` so Maven runtime JDK version, còn `maven.compiler.release` điều khiển target/source API. Tăng Java release trong POM không tự cài JDK mới cho CI.
+**Note:** `requireJavaVersion` checks the Maven runtime JDK version, whereas `maven.compiler.release` governs source/target APIs. Raising Java release in the POM does not install a newer JDK in CI.
 
-## 8. Greeting.java và Main.java đầy đủ
+## 8. Complete `Greeting.java` and `Main.java`
 
-Tệp `src/main/java/org/example/upgrade/Greeting.java`:
+File `src/main/java/org/example/upgrade/Greeting.java`:
 
 ~~~java
 package org.example.upgrade;
@@ -243,7 +243,7 @@ public final class Greeting {
 }
 ~~~
 
-Tệp `src/main/java/org/example/upgrade/Main.java`:
+File `src/main/java/org/example/upgrade/Main.java`:
 
 ~~~java
 package org.example.upgrade;
@@ -259,19 +259,19 @@ public final class Main {
 }
 ~~~
 
-Cả hai class nằm trong package `org.example.upgrade`, path thư mục phải khớp package. `StringUtils.isBlank` và `StringUtils.upperCase(String, Locale)` là các API có trên cả baseline và version nâng ví dụ, nhưng **điều này không thay thế regression test** khi thư viện được dùng ở nhiều chỗ thực tế.
+Both classes belong to package `org.example.upgrade`, and directory paths must match the package. `StringUtils.isBlank` and `StringUtils.upperCase(String, Locale)` are APIs available on both the baseline and example target versions, though **this does not replace regression testing** where the library is used broadly in practice.
 
-Khi không truyền args, output riêng của Java program sẽ là:
+With no arguments passed, output from the Java program alone is:
 
 ~~~text
 Hello, MAVEN!
 ~~~
 
-Đây là stdout **của `Main`**, không phải tất cả log Maven.
+This is stdout **from `Main`**, not full Maven logs.
 
-## 9. GreetingTest.java và lệnh kiểm baseline
+## 9. `GreetingTest.java` and Baseline Verification Commands
 
-Tệp `src/test/java/org/example/upgrade/GreetingTest.java`:
+File `src/test/java/org/example/upgrade/GreetingTest.java`:
 
 ~~~java
 package org.example.upgrade;
@@ -293,16 +293,16 @@ class GreetingTest {
 }
 ~~~
 
-Tại thư mục có POM:
+In the directory containing the POM:
 
 ~~~bash
 mvn -B -ntp clean verify
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree
 ~~~
 
-Test có hai methods, ba assertions. Baseline test pass nếu Maven/JDK/repositories đáp ứng các điều kiện. Đừng tuyên bố “tests đã pass thực tế” khi chỉ soạn bài: chưa có chạy Maven tại máy của người đọc.
+The test class has two methods and three assertions. Baseline tests pass if Maven/JDK/repositories satisfy prerequisites. Never claim "tests actually passed" merely when authoring the lesson before running Maven on the reader's machine.
 
-Để chạy chương trình khi đã build, tải runtime dependencies:
+To run the program after building, copy runtime dependencies:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy-dependencies -DincludeScope=runtime
@@ -320,17 +320,17 @@ Windows PowerShell/CMD:
 java -cp "target\classes;target\dependency\*" org.example.upgrade.Main
 ~~~
 
-Stdout chính xác của đoạn Java mẫu khi không có đối số:
+Exact stdout of the sample Java program with no arguments:
 
 ~~~text
 Hello, MAVEN!
 ~~~
 
-**Không dùng `java -jar`** với POM hiện tại: JAR chưa được cấu hình `Main-Class` và runtime classpath không tự nhét Commons Lang vào file JAR chính.
+**Do not run `java -jar`** with the current POM: the JAR has no `Main-Class` configured, and the runtime classpath does not bundle Commons Lang inside the main JAR.
 
-## 10. Đầu tiên dùng Versions Plugin để khảo sát, chưa sửa
+## 10. Start with Versions Plugin to Survey—Without Editing Yet
 
-MojoHaus Versions Maven Plugin hiện có trang docs mô tả các goals `display-dependency-updates`, `display-plugin-updates`, `display-property-updates` và `display-parent-updates`. Với phiên bản được pin trong bài là `2.25.1`:
+MojoHaus Versions Maven Plugin documents goals `display-dependency-updates`, `display-plugin-updates`, `display-property-updates`, and `display-parent-updates`. Using version `2.25.1` pinned in this lesson:
 
 ~~~bash
 mvn -B -ntp org.codehaus.mojo:versions-maven-plugin:2.25.1:display-dependency-updates
@@ -339,15 +339,15 @@ mvn -B -ntp org.codehaus.mojo:versions-maven-plugin:2.25.1:display-plugin-update
 mvn -B -ntp org.codehaus.mojo:versions-maven-plugin:2.25.1:display-parent-updates
 ~~~
 
-Các goal `display-*` **không tự sửa `pom.xml`**; chúng hỏi repository metadata và báo candidate updates. Output thay đổi theo thời điểm, mirror, available versions, version rules và selected profiles. Vì thế **không bịa danh sách “3.14.0 → X mới nhất”** trong tài liệu.
+These `display-*` goals **do not edit `pom.xml`**; they query repository metadata and report candidate updates. Output changes over time depending on mirrors, available versions, version rules, and selected profiles. Therefore, **never fabricate a "3.14.0 → latest X" list** in documentation.
 
-Với project demo, property `commons-lang3.version` điều khiển thư viện và có thể xuất hiện trong `display-property-updates`; `display-plugin-updates` giúp xem Maven Compiler/Surefire/JAR/Enforcer. Dự án demo không có parent khai báo nên `display-parent-updates` có thể không đưa ra update parent nào.
+In the demo project, `commons-lang3.version` controls the library and may appear in `display-property-updates`; `display-plugin-updates` inspects Maven Compiler/Surefire/JAR/Enforcer. Because the demo declares no parent, `display-parent-updates` will report no parent update.
 
-**Tách biệt:** phiên bản mới nhất được repository báo **không chứng minh** phù hợp với Maven/JDK đang dùng hay khắc phục CVE. Cần đối chiếu changelog, release notes, Maven Plugin minimum requirements, licensing và security advisory.
+**Separate concerns:** a latest version reported by a repository **does not prove** compatibility with your Maven/JDK or remediation of a CVE. Cross-check changelogs, release notes, Maven Plugin minimum requirements, licensing, and security advisories.
 
-## 11. Chọn mục tiêu nâng cấp trước khi cho tool sửa file
+## 11. Choose the Upgrade Target Before Letting Tools Edit Files
 
-Một ticket upgrade nên có:
+An upgrade ticket should include:
 
 ~~~text
 Scope:     org.apache.commons:commons-lang3
@@ -361,24 +361,24 @@ Checks:    compile, JUnit, dependency tree, runtime smoke, security scan
 Rollback:  revert this isolated Git commit if regression occurs
 ~~~
 
-**Đây là tình huống minh họa**, không có kết luận bảo mật rằng 3.14.0 bị lỗi hay 3.17.0 là phiên bản mới nhất/đã fix. Nếu một upgrade được kích hoạt do CVE, phải lấy **affected/fixed range từ advisory thật** chứ không đoán số phiên bản từ bảng candidates.
+**This is an illustrative scenario**, making no security claim that 3.14.0 is vulnerable or that 3.17.0 is the latest/fixed version. When an upgrade is triggered by a CVE, obtain **the affected/fixed range from a real advisory** rather than guessing version numbers from candidate tables.
 
-Cần trả lời bốn câu hỏi trước khi cập nhật:
+Answer four questions before updating:
 
-1. **Điều gì buộc phải thay?** Security, Maven compatibility, EOL, performance, bugfix?
-2. **Có thể nâng nhỏ hơn không?** Patch/minor thường có phạm vi nhỏ hơn major nhưng vẫn cần test.
-3. **Ai khác bị ảnh hưởng?** Parent POM/BOM, multi-module, transitive consumers, plugins?
-4. **Dấu hiệu thành công là gì?** Effective resolved graph đúng, tests, runtime smoke và release artifacts không đổi ngoài chủ đích.
+1. **What forces the change?** Security, Maven compatibility, EOL, performance, bugfix?
+2. **Can a smaller bump work?** Patch/minor bumps usually have narrower scope than majors, though they still require testing.
+3. **Who else is affected?** Parent POM/BOM, multi-module builds, transitive consumers, plugins?
+4. **What defines success?** Effective resolved graph matches, tests, runtime smoke, and release artifacts have no unintended changes.
 
-## 12. versions:set-property cập nhật một property cụ thể
+## 12. `versions:set-property` Updates One Specific Property
 
-Với POM demo, dùng `versions:set-property` để thay **một** property:
+With the demo POM, use `versions:set-property` to update **one** property:
 
 ~~~bash
 mvn -B -ntp org.codehaus.mojo:versions-maven-plugin:2.25.1:set-property -Dproperty=commons-lang3.version -DnewVersion=3.17.0
 ~~~
 
-Theo tài liệu MojoHaus, goal `set-property` **đặt giá trị property mà không có sanity check bảo đảm build thành công**. Nó không tự chứng minh Java code tương thích. Vì vậy ngay sau lệnh:
+Per MojoHaus docs, `set-property` **sets a property value without sanity checks guaranteeing the build succeeds**. It does not prove Java code compatibility. Right after running the command:
 
 ~~~bash
 git status --short
@@ -386,34 +386,34 @@ git diff --check
 git diff -- pom.xml
 ~~~
 
-Nếu đúng phạm vi, thay đổi ngữ nghĩa mong đợi chỉ là:
+When scoped properly, the expected semantic diff is solely:
 
 ~~~diff
 -        <commons-lang3.version>3.14.0</commons-lang3.version>
 +        <commons-lang3.version>3.17.0</commons-lang3.version>
 ~~~
 
-Đoạn diff là **expected illustration**, không phải kết quả Git đã chạy. Nếu công cụ sửa thêm parent, BOM, versions của JUnit, plugin khác hoặc đổi cả encoding/formatting, phải giải thích từng thay đổi hoặc rollback những hunk ngoài mục tiêu.
+This diff is an **expected illustration**, not real Git output. If the tool also edited parent, BOM, JUnit, other plugins, or encoding/formatting, explain every change or roll back out-of-scope hunks.
 
-**Lưu ý backup:** các goal Versions Plugin có thể tạo file `pom.xml.versionsBackup` theo tùy chọn `generateBackupPoms` mặc định. File này **không phải** POM mới cần commit như source; kiểm `git status --short`, giữ/loại đúng policy. Không sử dụng `git clean -fdx` bừa bãi chỉ để xóa một file backup.
+**Backup note:** Versions Plugin goals may create `pom.xml.versionsBackup` under the default `generateBackupPoms` option. This file is **not** a new source POM to commit; check `git status --short` and retain/discard per policy. Never run `git clean -fdx` indiscriminately just to delete a backup file.
 
-## 13. Tại sao không chạy ngay use-latest-releases cho cả dự án?
+## 13. Why Not Immediately Run `use-latest-releases` Across the Whole Project?
 
-`versions:use-latest-releases` hoặc `update-properties` có thể sửa **nhiều tọa độ** cùng lúc, bao gồm dependencies bạn chưa đánh giá. Một số candidates có thể thay đổi API hoặc minimum JDK, license, transitive dependencies. Các rules version ranges/SNAPSHOT handling cũng có thể khác nhóm tưởng.
+`versions:use-latest-releases` or `update-properties` can rewrite **many coordinates** simultaneously, including dependencies you have not evaluated. Some candidates may change APIs, minimum JDK, licenses, or transitive dependencies. Version range/SNAPSHOT rules can also behave differently than the team expects.
 
-Cách an toàn hơn:
+Safer workflow:
 
-- Lấy danh sách candidates qua `display-*`.
-- Chọn một GAV hoặc một bộ phiên bản **phải nâng cùng nhau** theo platform/BOM.
-- Dùng `set-property`/goal tương ứng cho phạm vi rõ, hoặc sửa thủ công một diff nhỏ.
-- Review và test trước khi chạy lượt tiếp theo.
-- Với parent/BOM lớn, dùng **một PR riêng**, kiểm tất cả effective child modules.
+- Gather candidates with `display-*`.
+- Select one GAV or one version set **that must move together** under a platform/BOM.
+- Run `set-property`/the scoped goal, or hand-edit a minimal diff.
+- Review and test before starting the next step.
+- For large parent/BOMs, use **a dedicated PR** checking effective models of all child modules.
 
-Không chạy goal **sửa POM** cùng một invocation Maven với lifecycle `clean verify` rồi mặc định lifecycle sẽ đọc lại cấu hình vừa sửa. Tài liệu Versions Plugin lưu ý các goal thay POM nên chạy **riêng**, sau đó dùng **một Maven invocation mới** để test build.
+Do not chain a **POM-modifying goal** in the same Maven invocation as `clean verify` assuming the lifecycle reloads the newly written config. Versions Plugin documentation notes that POM-modifying goals should run **separately**, followed by **a new Maven invocation** to test the build.
 
-## 14. Kiểm từng thay đổi qua Git diff: thứ tự có ý nghĩa
+## 14. Inspect Every Change via Git Diff: Order Matters
 
-Sau mỗi tool apply/update:
+After each tool apply/update:
 
 ~~~bash
 git status --short
@@ -422,7 +422,7 @@ git diff --check
 git diff -- pom.xml
 ~~~
 
-Với project lớn:
+In larger projects:
 
 ~~~bash
 git diff -- .mvn/wrapper/maven-wrapper.properties
@@ -430,47 +430,47 @@ git diff -- .github/workflows
 git diff -- '**/pom.xml'
 ~~~
 
-Những lệnh này **chỉ xem** thay đổi. Pattern quote có thể khác giữa shells/Git versions, nên trong review thực tế hãy chọn đường dẫn chính xác cho project nếu glob không hoạt động như mong đợi.
+These commands are **read-only**. Pattern quoting varies across shells/Git versions, so in real reviews specify exact project paths if globs behave unexpectedly.
 
-Đọc từng hunk và hỏi:
+Read every hunk and ask:
 
-| Thay đổi | Câu hỏi kiểm tra |
+| Change | Review Question |
 | --- | --- |
-| Dependency version | Có đúng artifact/version, scope/type/classifier không? |
-| Parent/BOM version | Có làm thay effective graph của tất cả modules không? |
-| Build plugin version | Maven/JDK minimum, goal params/default behavior có đổi không? |
-| `modelVersion` | Có làm POM không còn build trên Maven 3 không? |
-| `distributionManagement`/`repositories` | Tool có đổi deploy target/mirror/credentials boundary không? |
-| `.mvn/wrapper/*` | Version, checksum, download URL, script provenance có tin cậy không? |
-| CI workflow | Java/Maven, permissions, triggers, secrets và cache có đổi không? |
-| Format-only changes | Có che khuất semantic changes không? Cần tách commit? |
-| Removed config | Nó có thực sự redundant hay là business requirement? |
-| Added generated files | Có chứa secrets, binaries hoặc files không nên commit không? |
+| Dependency version | Exact expected artifact/version, scope/type/classifier? |
+| Parent/BOM version | Does it alter effective graphs across all modules? |
+| Build plugin version | Did Maven/JDK minimum, goal params, or default behavior change? |
+| `modelVersion` | Does it stop the POM from building on Maven 3? |
+| `distributionManagement`/`repositories` | Did the tool alter deploy targets/mirrors/credential boundaries? |
+| `.mvn/wrapper/*` | Are version, checksum, download URL, and script provenance trusted? |
+| CI workflow | Did Java/Maven, permissions, triggers, secrets, or cache change? |
+| Format-only changes | Do they obscure semantic changes? Should they be split into another commit? |
+| Removed config | Was it truly redundant or a business requirement? |
+| Added generated files | Do they contain secrets, binaries, or files that must not be committed? |
 
-**Không chấp nhận “tool tự sửa nên chắc đúng”.** Một thay đổi thuộc files không dự kiến (ví dụ `settings.xml` có credentials) là dấu hiệu phải dừng và điều tra.
+**Never accept "the tool changed it so it must be right".** An edit in unexpected files (e.g., `settings.xml` containing credentials) is a signal to stop and investigate.
 
-## 15. Xác minh effective model và resolved dependency graph
+## 15. Verify Effective Model and Resolved Dependency Graph
 
-Sau khi nâng property, Maven POM nhìn bằng mắt chưa đủ. Trên một project có parent/BOM, phiên bản được resolve có thể chịu ảnh hưởng `dependencyManagement`/dependency mediation. Dùng:
+After bumping a property, reading the raw POM by eye is insufficient. In projects with parents/BOMs, resolved versions can be governed by `dependencyManagement`/dependency mediation. Run:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.1:effective-pom
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree
 ~~~
 
-Chú ý các tình huống:
+Watch for these cases:
 
-- Direct dependency dùng property vừa sửa nhưng một BOM/parent có thể quản lý dependency khác theo phiên bản riêng.
-- Một thư viện **bắc cầu** có thể bị đổi theo BOM mà không có dòng diff trực tiếp trong child POM.
-- Plugin dependencies/classpath riêng **không nhất thiết** hiện trong project `dependency:tree`.
-- Source POM có thể build nhưng published POM cho consumer vẫn có cấu hình ngoài ý muốn; nên kiểm artifact phát hành sau cùng.
-- Một classifier/type/native artifact có thể dùng platform-specific resolution; cần test các platform theo thực tế.
+- Direct dependency uses the updated property, yet a BOM/parent manages another dependency at its own version.
+- A **transitive** library shifts via a BOM without any diff line in the child POM.
+- Plugin dependencies/classpaths are separate and **do not necessarily appear** in project `dependency:tree`.
+- Source POM builds cleanly while the published consumer POM carries unintended config; verify the final published artifact.
+- Classifiers/types/native artifacts may use platform-specific resolution; test across target platforms.
 
-Với demo, sau khi sửa property sang 3.17.0, `dependency:tree` phải thể hiện direct `org.apache.commons:commons-lang3:jar:3.17.0:compile` nếu không có config khác ghi đè. Nếu tree vẫn 3.14.0, **đừng tự tuyên bố nâng thành công**: tìm project đang chạy, profile/parent/BOM, effective version và CLI options.
+In the demo, after setting the property to `3.17.0`, `dependency:tree` must show direct `org.apache.commons:commons-lang3:jar:3.17.0:compile` unless overridden elsewhere. If the tree still shows `3.14.0`, **do not claim the upgrade succeeded**: check which project ran, active profiles/parent/BOM, effective version, and CLI options.
 
-## 16. Build + unit tests + runtime smoke sau MỖI thay đổi
+## 16. Build + Unit Tests + Runtime Smoke After EVERY Change
 
-Từ root project:
+From project root:
 
 ~~~bash
 mvn -B -ntp clean verify
@@ -478,7 +478,7 @@ mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy-dependencies -DincludeScope=runtime
 ~~~
 
-Rồi chạy ứng dụng Java 17 theo OS:
+Then run the Java 17 app per OS:
 
 ~~~bash
 java -cp "target/classes:target/dependency/*" org.example.upgrade.Main
@@ -490,40 +490,40 @@ Windows:
 java -cp "target\classes;target\dependency\*" org.example.upgrade.Main
 ~~~
 
-Stdout riêng của program:
+Program-only stdout:
 
 ~~~text
 Hello, MAVEN!
 ~~~
 
-Đó là **expected output do code Java**, không phải một log Maven thực tế đã được chạy. Nếu test fail sau upgrade, so sánh với baseline, lấy stack trace và dependency graph; ví dụ `NoSuchMethodError` có thể là binary incompatibility do transitive version mediation.
+This is **expected output from Java code**, not an observed Maven log. If tests fail after an upgrade, compare against baseline, inspect stack traces and dependency graphs; for example, `NoSuchMethodError` may stem from binary incompatibility via transitive version mediation.
 
-Với production, thêm integration/contract tests, container smoke, serialization/database compatibility, license checks, SCA, performance và deployment canary theo hệ thống; hai unit tests demo không đủ chứng minh mọi đường chạy tương thích.
+In production, add integration/contract tests, container smoke tests, serialization/database compatibility, license checks, SCA, performance, and deployment canaries per system; two demo unit tests cannot prove every production path compatible.
 
-## 17. Kiểm Security/License không thể được thay bằng “latest”
+## 17. Security/License Checks Cannot Be Replaced by "Latest"
 
-Versions Plugin hỏi repository versions, **không tự kết luận CVE đã được xử lý**. Khi nâng security dependency:
+Versions Plugin queries repository versions; **it does not determine whether a CVE is resolved**. When upgrading for security:
 
-1. Xác minh CVE/advisory có ảnh hưởng GAV/version thật hay không.
-2. Tìm fixed range từ vendor maintainer/GitHub Security Advisory/OSV/NVD hoặc nguồn được phê duyệt.
-3. Đối chiếu dependency graph, scopes và đường code có thể bị khai thác.
-4. Kiểm license, transitive dependencies, API/Java compatibility của candidate.
-5. Chạy SCA/SBOM và tests ở release candidate.
-6. Document risk acceptance nếu chưa thể patch; không gọi false positive một lỗ hổng thật.
+1. Verify whether the CVE/advisory affects your real GAV/version.
+2. Locate the fixed range from the vendor maintainer/GitHub Security Advisory/OSV/NVD or approved feed.
+3. Inspect the dependency graph, scopes, and reachable code paths.
+4. Check license, transitive dependencies, and API/Java compatibility of the candidate.
+5. Run SCA/SBOM and tests on the release candidate.
+6. Document risk acceptance if unpatchable yet; never label a real vulnerability a false positive.
 
-Một thư viện có số version lớn hơn **không nhất thiết** mới hơn theo semantics tùy ecosystem, và không mặc định không có regression. Security gate cần **dữ liệu mới**, không lấy “scan pass tuần trước” làm bằng chứng CVE không tồn tại hôm nay.
+A higher version number **is not necessarily** newer under every ecosystem's semantics, nor guaranteed regression-free. Security gates require **fresh data**, never relying on "last week's passing scan" as proof no CVE exists today.
 
-Đối với Maven plugins, chúng chạy code trên CI/dev máy với quyền Maven process; khi upgrade phải kiểm plugin dependencies/permissions như supply-chain risk, không chỉ runtime app dependencies.
+As for Maven plugins, they execute on CI/dev machines with the Maven process's privileges; when upgrading, audit plugin dependencies/permissions as a supply-chain risk, not only runtime app dependencies.
 
-## 18. Maven Wrapper Plugin: nâng runtime Maven có kiểm soát
+## 18. Maven Wrapper Plugin: Controlled Maven Runtime Upgrades
 
-Maven Wrapper giúp thống nhất Maven version giữa developer và CI, thay cho phụ thuộc `mvn` bất kỳ trên `PATH`. Apache Maven Wrapper Plugin `3.3.4` có goal `wrapper`. Trong **một nhánh riêng**, nếu mục tiêu là pin Maven **3.9.11** (một bản ví dụ, không khẳng định mới nhất):
+Maven Wrapper standardizes Maven versions across developers and CI instead of relying on whatever `mvn` sits on `PATH`. Apache Maven Wrapper Plugin `3.3.4` provides goal `wrapper`. On a **dedicated branch**, if the target is pinning Maven **3.9.11** (an illustrative version, not claimed to be latest):
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-wrapper-plugin:3.3.4:wrapper -Dmaven=3.9.11
 ~~~
 
-Lệnh này **thực sự tạo/chỉnh** wrapper scripts/config như `mvnw`, `mvnw.cmd`, `.mvn/wrapper/maven-wrapper.properties`. Do đó phải inspect:
+This command **creates/edits** wrapper scripts/config such as `mvnw`, `mvnw.cmd`, `.mvn/wrapper/maven-wrapper.properties`. Therefore, inspect:
 
 ~~~bash
 git status --short
@@ -531,7 +531,7 @@ git diff -- .mvn/wrapper/maven-wrapper.properties
 git diff -- mvnw mvnw.cmd
 ~~~
 
-Khi wrapper đã tạo và được review, sử dụng:
+Once the wrapper is generated and reviewed, run:
 
 ~~~bash
 ./mvnw -version
@@ -545,60 +545,60 @@ Windows:
 .\mvnw.cmd -B -ntp clean verify
 ~~~
 
-**Đừng cho rằng `mvnw` tồn tại trước khi chạy goal tạo wrapper.** Nó cũng có thể tải Maven distribution từ `distributionUrl`; doanh nghiệp cần xác minh URL/HTTPS/provenance, SHA-256 checksum khi áp dụng, network allowlist và version pin. **Không tạo checksum giả** bằng cách đoán hash.
+**Do not assume `mvnw` exists prior to running the wrapper generation goal.** It can also download Maven distributions from `distributionUrl`; organizations must verify URL/HTTPS/provenance, SHA-256 checksums where applied, network allowlists, and version pins. **Never fabricate checksums** by guessing hashes.
 
-Nâng Wrapper Plugin version **khác** với nâng Maven distribution version: một cái điều khiển bộ script/downloader, cái còn lại quyết định Maven CLI runtime được wrapper tải và thực thi.
+Upgrading the Wrapper Plugin version **differs** from upgrading the Maven distribution version: one controls the script/downloader tooling, while the other determines the Maven CLI runtime fetched and executed by the wrapper.
 
-## 19. Review chính xác file .mvn/wrapper/maven-wrapper.properties
+## 19. Inspect `.mvn/wrapper/maven-wrapper.properties` Carefully
 
-Một cấu hình wrapper thông dụng có `distributionUrl` trỏ tới Maven binary distribution, ví dụ dạng:
+A common wrapper config sets `distributionUrl` pointing to a Maven binary distribution, e.g.:
 
 ~~~properties
 distributionUrl=https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.9.11/apache-maven-3.9.11-bin.zip
 ~~~
 
-Đây là **ví dụ URL cấu trúc**, không tuyên bố file của project hiện đang mang giá trị ấy. Wrapper có thể còn `wrapperUrl`, `distributionSha256Sum` hoặc các properties khác tùy loại wrapper/plugin version.
+This is an **illustrative URL structure**, not asserting any project's file currently holds this value. Wrapper configs may also include `wrapperUrl`, `distributionSha256Sum`, or other properties depending on wrapper type/plugin version.
 
-Review:
+Review checklist:
 
-- Host có trong danh sách nguồn tin cậy, HTTPS và đường dẫn Maven release đúng?
-- Version trong URL có khớp target và CI matrix không?
-- Có `distributionSha256Sum` đã lấy từ nguồn chính thức/được quản lý không?
-- Wrapper scripts có diff không mong đợi thêm remote commands?
-- File mới được commit dưới Git với line endings/permissions đúng?
-- Có bí mật bị nhúng vào URL `user:password@host` không? **Không chấp nhận**.
-- Trên Windows/Linux đã kiểm chạy đúng Maven version?
-- Khi công ty dùng internal mirror cho distribution, registry có quyền hạn/trust đúng?
+- Is the host on the trusted list, using HTTPS, with a valid Maven release path?
+- Does the version in the URL match the target and CI matrix?
+- Is `distributionSha256Sum` obtained from an official/managed source?
+- Do wrapper scripts have unexpected diffs adding remote commands?
+- Are new files committed in Git with proper line endings/permissions?
+- Are secrets embedded in the URL (`user:password@host`)? **Unacceptable.**
+- Have both Windows and Linux been tested to verify the right Maven version runs?
+- If the company uses an internal mirror for distributions, does that registry have proper access controls/trust?
 
-Nếu tool thay cả wrapper scripts, **đọc diff của tất cả files đã tạo**, không chỉ mỗi file properties. Tùy policy, pin wrapper action hoặc kiểm nguồn script/binary trước khi cho nó chạy trong CI có secrets.
+If a tool modifies wrapper scripts too, **read diffs of all generated files**, not just properties. Per policy, pin wrapper actions or verify script/binary provenance before running in CI with secrets.
 
-## 20. Nâng plugin versions: kiểm Maven/JDK compatibility
+## 20. Upgrading Plugin Versions: Check Maven/JDK Compatibility
 
-Không phải plugin version cao nhất dùng được cho Maven runtime hiện tại. Một plugin có thể tăng minimum Maven/JDK, đổi default behavior, deprecated parameters hoặc lifecycle phases.
+The highest plugin version may not work on your current Maven runtime. A plugin can raise minimum Maven/JDK, alter default behavior, deprecate parameters, or change lifecycle phases.
 
-Dùng:
+Run:
 
 ~~~bash
 mvn -B -ntp org.codehaus.mojo:versions-maven-plugin:2.25.1:display-plugin-updates
 ~~~
 
-Sau đó, với mỗi plugin candidate, đọc:
+Then, for each candidate plugin, read:
 
-1. Plugin documentation, **System Requirements** và release notes.
-2. Maven CLI version `mvn -version` và JDK runtime trên tất cả CI jobs.
-3. Plugin parameter names, goals và lifecycle bindings; có tham số bị removed/renamed?
-4. Parent `pluginManagement`/child inheritance; effective plugin version thực ở từng module.
-5. Plugin dependencies và security advisories.
-6. Output artifacts/bytecode/test discovery/report paths trước và sau.
-7. Maven 4 compatibility nếu đang có kế hoạch migration.
+1. Plugin documentation, **System Requirements**, and release notes.
+2. `mvn -version` Maven CLI version and JDK runtime across all CI jobs.
+3. Plugin parameter names, goals, and lifecycle bindings; were parameters removed/renamed?
+4. Parent `pluginManagement`/child inheritance; actual effective plugin version per module.
+5. Plugin dependencies and security advisories.
+6. Before/after output artifacts/bytecode/test discovery/report paths.
+7. Maven 4 compatibility if planning a migration.
 
-Ví dụ đặc biệt: **Maven Compiler Plugin version mới có thể yêu cầu Maven major mới**. Apache Maven 4 migration guide khuyên nâng plugins lên **bản phù hợp Maven 3** trước, không lập tức chọn plugin bản Maven 4-only khi project chưa nâng runtime.
+Special example: **newer Maven Compiler Plugin versions can require a newer Maven major**. Apache's Maven 4 migration guide advises upgrading plugins to **Maven 3-compatible versions** first rather than picking Maven 4-only plugin releases before upgrading the runtime.
 
-Không đổi Compiler/Surefire/Deploy/Release/Shade trong một PR chung trừ khi lý do kỹ thuật buộc chúng liên quan; những plugin này có thể làm thay đổi artifact packaging hoặc release workflow.
+Do not bundle Compiler/Surefire/Deploy/Release/Shade changes into one PR unless technically coupled; these plugins can alter artifact packaging or release workflows.
 
-## 21. Parent POM và BOM: một dòng thay đổi có tác động hàng chục module
+## 21. Parent POM and BOM: One Line Change Impacts Dozens of Modules
 
-Một project đa module có thể có:
+A multi-module project might look like:
 
 ~~~text
 parent/
@@ -608,9 +608,9 @@ parent/
 └── batch/pom.xml
 ~~~
 
-Nếu dùng `versions:update-parent`, phiên bản parent có thể tăng và thay đổi **tất cả inheritance**: versions, plugins, profiles, repositories, Enforcer rules, property defaults và release metadata.
+Running `versions:update-parent` can bump the parent version and alter **all inherited configuration**: versions, plugins, profiles, repositories, Enforcer rules, property defaults, and release metadata.
 
-Nếu dùng BOM import:
+When using a BOM import:
 
 ~~~xml
 <dependencyManagement>
@@ -626,9 +626,9 @@ Nếu dùng BOM import:
 </dependencyManagement>
 ~~~
 
-Đây là **mảnh minh họa với artifact giả**, không thuộc POM runnable. Chỉ đổi BOM `2.0.0` → `2.1.0` (giả định) có thể nâng nhiều thư viện transitively mà child POM không có diff.
+This is an **illustrative snippet with a placeholder artifact**, not part of the runnable POM. Changing only BOM `2.0.0` → `2.1.0` (hypothetical) can upgrade dozens of libraries transitively with zero diff lines in child POMs.
 
-Kiểm cả reactor:
+Verify the full reactor:
 
 ~~~bash
 mvn -B -ntp -pl :api -am verify
@@ -637,13 +637,13 @@ mvn -B -ntp -pl :batch -am verify
 mvn -B -ntp verify
 ~~~
 
-Các lệnh `-pl` giả định project thật có modules với artifactIds tương ứng; chúng **không chạy trên demo đơn module** ở mục 7. Với multi-module nên có automated test matrix, dependency tree per module và hiệu lực profiles CI/prod.
+`-pl` commands assume a real project with matching module artifactIds; they **do not run on Section 7's single-module demo**. For multi-module repos, maintain an automated test matrix, per-module dependency trees, and effective CI/prod profiles.
 
-Không đánh đồng một change parent/BOM “chỉ một dòng XML” với một change tác động nhỏ; **độ rộng ảnh hưởng là hiệu lực ở consumer modules**.
+Never equate a "one-line XML" parent/BOM change with a small-impact change; **blast radius is measured across all consuming modules**.
 
-## 22. Dùng Maven Enforcer để chặn nâng runtime vô tình
+## 22. Using Maven Enforcer to Prevent Accidental Runtime Bumps
 
-POM demo đang có:
+The demo POM currently includes:
 
 ~~~xml
 <requireMavenVersion>
@@ -654,55 +654,55 @@ POM demo đang có:
 </requireJavaVersion>
 ~~~
 
-Khi build với Maven 4, rule đầu sẽ fail. Đó là **policy chủ đích**, không phải Maven 4 nhất định bị lỗi. Trước khi điều chỉnh rule, kiểm các Maven 4 compatibility issues thực tế.
+When building with Maven 4, the first rule fails. That is **intentional policy**, not necessarily a Maven 4 bug. Before adjusting the rule, inspect real Maven 4 compatibility issues.
 
-Các bước nâng:
+Upgrade steps:
 
-1. Chạy baseline Maven 3 green.
-2. Kiểm plugin versions phù hợp Maven 3.
-3. Xây một test lane Maven 4 trên **trusted branch**, tạm dùng rule phù hợp hoặc test profile riêng theo policy.
-4. Chỉ sau khi test green mới cập nhật Enforcer version range để phản ánh Maven versions được hỗ trợ.
-5. Nếu bỏ hỗ trợ Maven 3, ghi rõ trong README/CI/release notes; không mở range `[3.9,)` không có kiểm chứng.
+1. Keep the Maven 3 baseline green.
+2. Verify plugins have Maven 3-compatible versions.
+3. Set up a Maven 4 test lane on a **trusted branch**, temporarily adjusting the rule or using a dedicated test profile per policy.
+4. Only after tests are green, update the Enforcer range to reflect supported Maven versions.
+5. If dropping Maven 3 support, document clearly in README/CI/release notes; never open `[3.9,)` without verification.
 
-Cấu hình Enforcer có thể theo Maven plugin `3.6.3` như demo, nhưng plugin version cũng có thể cần đổi khi có guideline mới. Đừng disable Enforcer toàn bộ để “build xanh”; nó có thể còn chứa những rules khác về dependencies/Java/duplicate classes.
+Enforcer config can follow plugin `3.6.3` as in the demo, though plugin versions may change under newer guidelines. Never disable Enforcer altogether just for a "green build"; it may enforce other rules on dependencies, Java, or duplicate classes.
 
-## 23. Chuyển từ Maven 3 sang Maven 4 theo ba pha
+## 23. Migrating Maven 3 to Maven 4 in Three Phases
 
-Theo Apache Maven hướng dẫn “Starting with Maven 4”:
+Per Apache Maven's "Starting with Maven 4" guide:
 
-**Pha 1 — Prepare:** chạy bản Maven 3.9 được hỗ trợ, JDK 17 đủ điều kiện, nâng plugins lên versions tương thích Maven 3, sửa warnings/duplicates/điểm cấu hình đã lỗi.
+**Phase 1 — Prepare:** run a supported Maven 3.9 release, satisfy JDK 17, upgrade plugins to Maven 3-compatible versions, and fix warnings/duplicates/broken configs.
 
-**Pha 2 — Test in parallel:** dùng Maven 4 trong một CI lane riêng trên cùng project, với **những sửa đổi POM tối thiểu vẫn tương thích Maven 3** nếu mục tiêu là giữ hai runtime. So sánh effective configuration, tests và artifacts.
+**Phase 2 — Test in parallel:** run Maven 4 in a separate CI lane on the same project with **minimal POM edits that remain Maven 3-compatible** while preserving both runtimes. Compare effective configurations, tests, and artifacts.
 
-**Pha 3 — Migrate optional features:** khi sẵn sàng bỏ Maven 3, cân nhắc modelVersion `4.1.0`, cấu trúc subprojects/new lifecycle và Maven 4-only features. Đây là thay đổi **khả năng đọc/build POM**: Maven 3 không hiểu đầy đủ mô hình mới.
+**Phase 3 — Migrate optional features:** once ready to drop Maven 3, evaluate `modelVersion` `4.1.0`, `<subprojects>`/new lifecycle structures, and Maven 4-only features. This changes **POM readability/buildability**: Maven 3 cannot parse the full new model.
 
-Maven 4 cần JDK 17 để chạy. **Đừng nâng `<modelVersion>4.1.0</modelVersion>` khi nhóm còn có nghĩa vụ hỗ trợ Maven 3** chỉ vì tool tự đề xuất. Khi dùng Maven 4, kiểm các thay đổi default behavior như `installAtEnd`/`deployAtEnd`, lifecycle names, plugin compatibility và metadata publishing.
+Maven 4 requires JDK 17 to run. **Do not bump `<modelVersion>4.1.0</modelVersion>` while still obligated to support Maven 3** just because a tool suggests it. When adopting Maven 4, check changed defaults such as `installAtEnd`/`deployAtEnd`, lifecycle phase names, plugin compatibility, and metadata publishing.
 
-Không nên gộp migration Maven 3→4 với nâng toàn bộ application dependencies cùng lúc. Hai lớp lỗi là khác nhau và có test matrix riêng.
+Do not bundle a Maven 3→4 migration with upgrading all application dependencies at once. Those are two separate failure classes with different test matrices.
 
-## 24. Maven Upgrade Tool (mvnup): check trước, apply sau
+## 24. Maven Upgrade Tool (`mvnup`): Check First, Apply Later
 
-Apache Maven 4 (từ `4.0.0-rc-4`) tích hợp công cụ `mvnup`. **Nó không phải một goal có sẵn trong Maven 3.9.x** và không thay thế hoàn toàn quá trình review người dùng.
+Apache Maven 4 (starting in `4.0.0-rc-4`) ships `mvnup`. **It is not available in Maven 3.9.x** and does not replace human review.
 
-Trong một project checkout **đang sạch** với Maven 4 distribution đã cài, xem khả năng chuyển đổi mà chưa sửa POM:
+In a **clean** project checkout with an installed Maven 4 distribution, inspect possible conversions without editing POMs:
 
 ~~~bash
 mvnup check --model-version 4.0.0 --all
 ~~~
 
-`--model-version 4.0.0` giữ POM model version ở dạng Maven 3 còn có thể đọc (vẫn phải kiểm các changes khác). Nếu nhóm đã chấp nhận bỏ Maven 3, có thể kiểm:
+`--model-version 4.0.0` keeps the POM model readable by Maven 3 (other changes still require inspection). Once the team agrees to drop Maven 3, inspect:
 
 ~~~bash
 mvnup check --model-version 4.1.0 --all
 ~~~
 
-Khi chọn nâng và đã review plan, tool có lệnh **sửa thực tế**:
+Once ready and the plan is reviewed, the tool provides the **actual edit** command:
 
 ~~~bash
 mvnup apply --model-version 4.1.0 --all
 ~~~
 
-**Không chạy dòng `apply` trên project đang có thay đổi chưa commit**. Sau apply:
+**Never run `apply` on a project with uncommitted changes**. After applying:
 
 ~~~bash
 git status --short
@@ -710,98 +710,98 @@ git diff --check
 git diff -- '**/pom.xml'
 ~~~
 
-Theo tài liệu Maven, tool hỗ trợ `--plugins`, `--model`, `--infer`, `--directory`. Nếu mục đích chỉ xem/cập nhật plugin compatibility, chọn **scope hẹp**:
+Per Maven docs, the tool supports `--plugins`, `--model`, `--infer`, and `--directory`. If the goal is checking/updating plugin compatibility only, pick a **narrow scope**:
 
 ~~~bash
 mvnup check --plugins
 ~~~
 
-Chỉ sau review mới cân nhắc `mvnup apply --plugins`. Các thay đổi tạo ra có thể gồm plugin versions, loại bỏ cấu hình trùng, sửa parent relativePath, deprecated phases và Maven4-specific model features.
+Consider `mvnup apply --plugins` only after review. Generated edits may include plugin versions, duplicate config cleanup, parent `relativePath` fixes, deprecated phases, and Maven 4-specific model features.
 
-**Quan trọng:** `mvnup check` nói *công cụ có thể sửa gì*, không chứng minh build/test/runtime/CI sẽ pass; `apply` cũng không tự đảm bảo Maven 3 vẫn hỗ trợ khi model target là 4.1.0. Mỗi hunk cần owner và reason.
+**Important:** `mvnup check` tells you *what the tool can change*, not whether build/tests/runtime/CI will pass; `apply` does not preserve Maven 3 support if target model is 4.1.0. Every hunk needs an owner and a rationale.
 
-## 25. OpenRewrite: dùng dryRun để xem recipe trước khi sửa
+## 25. OpenRewrite: Use `dryRun` to Preview Recipes Before Editing
 
-OpenRewrite có Maven plugin hỗ trợ các goals:
+OpenRewrite's Maven plugin supports goals:
 
 ~~~text
-rewrite:dryRun    -> phân tích và tạo patch/warnings, không áp source edits
-rewrite:run       -> áp recipes và sửa source files/POM
-rewrite:runNoFork -> biến thể không fork lifecycle
+rewrite:dryRun    -> analyzes and generates patch/warnings without editing sources
+rewrite:run       -> applies recipes and modifies source files/POMs
+rewrite:runNoFork -> non-forking lifecycle variant
 ~~~
 
-Một recipe chính thức cho Maven là:
+An official Maven recipe is:
 
 ~~~text
 org.openrewrite.maven.MigrateToMaven4
 ~~~
 
-Recipe gồm nhiều phép biến đổi như đổi expressions/lifecycle phases, dọn duplicate dependencies/plugins, HTTPS repositories và nâng plugins không tương thích Maven 4. **Nó có thể sửa nhiều file/hunks**, nên không nên chạy trước khi review recipe và source commit.
+This recipe bundles many transformations, such as updating expressions/lifecycle phases, cleaning duplicate dependencies/plugins, HTTPS repositories, and upgrading Maven 4-incompatible plugins. **It can modify many files/hunks**, so never run it before reviewing the recipe and committing baseline source.
 
-Workflow an toàn:
+Safe workflow:
 
-1. Pin **rewrite-maven-plugin version** và recipe artifact/version theo tài liệu/approved build tool policy.
-2. Cấu hình recipe đã chọn trong build **trên một nhánh riêng**.
-3. Chạy `mvn rewrite:dryRun`, xem patch trong `target/rewrite` và log warnings.
-4. Review recipe nào tác động file nào, có đổi model/lifecycle hoặc repository URL không.
-5. Chỉ sau đó chạy `mvn rewrite:run` để áp sửa đổi, rồi `git diff --check` và inspect từng hunk.
-6. Chạy Maven/JDK/CI compatibility matrix sau apply, đối chiếu artifacts và dependency graph.
-7. Nếu patch có thay đổi không hiểu, **không merge**; tinh chỉnh recipe hoặc chia thành recipes nhỏ.
+1. Pin **`rewrite-maven-plugin` version** and recipe artifact/version per docs/approved build tool policy.
+2. Configure the chosen recipe **on a dedicated branch**.
+3. Run `mvn rewrite:dryRun`, inspecting patches under `target/rewrite` and warning logs.
+4. Review which recipes touch which files, and whether model/lifecycle or repository URLs change.
+5. Only then run `mvn rewrite:run` to apply edits, followed by `git diff --check` and hunk-by-hunk inspection.
+6. Run the Maven/JDK/CI compatibility matrix after applying, cross-checking artifacts and dependency graphs.
+7. If the patch contains unexplained edits, **do not merge**; refine the recipe or split into smaller recipes.
 
-**Các lệnh ngắn ở trên chỉ hoạt động khi OpenRewrite plugin và recipes đã được cài/cấu hình**. Chúng không phải một lệnh “chạy ngay trên mọi POM” mà không cần dependencies. Không dùng wildcard `LATEST` cho plugin recipe trên release pipeline chưa review.
+**The short commands above work only when the OpenRewrite plugin and recipes are configured/installed.** They do not run out-of-the-box on any POM without dependencies. Never use `LATEST` wildcards for plugin recipes on unreviewed release pipelines.
 
-Dry run còn có thể ghi patch files dưới `target/rewrite`, nhưng **không đồng nghĩa không có file tạm/report nào**. Phân biệt “không đổi source” với “không tạo output phụ”.
+Dry runs may also write patch files under `target/rewrite`, so **"does not edit source" is not the same as "produces zero temporary/report files"**.
 
-## 26. So sánh mvnup và OpenRewrite cho Maven 4
+## 26. Comparing `mvnup` vs OpenRewrite for Maven 4
 
-| Tiêu chí | `mvnup` | OpenRewrite |
+| Criterion | `mvnup` | OpenRewrite |
 | --- | --- | --- |
-| Nơi có công cụ | Đi kèm Maven 4 từ rc-4. | Maven plugin + recipe dependencies. |
-| Đầu vào | Maven POMs/subprojects. | Java/XML/POM, các file được recipe hỗ trợ. |
-| Khảo sát | `mvnup check`. | `rewrite:dryRun`. |
-| Áp dụng | `mvnup apply`. | `rewrite:run`/`runNoFork`. |
-| Phạm vi chọn | `--model`, `--plugins`, `--infer`. | Một hoặc nhiều named recipes. |
-| Rủi ro | Đổi POM model/plugins/inference. | Batch refactor code/POM có thể rộng. |
-| Giới hạn | Không thay tests/business logic review. | Recipe không hiểu mọi custom build flow. |
-| Thao tác sau | Git diff, full builds, CI matrix. | Git diff, full builds, CI matrix. |
+| Availability | Bundled with Maven 4 from rc-4. | Maven plugin + recipe dependencies. |
+| Inputs | Maven POMs/subprojects. | Java/XML/POM, any files supported by recipes. |
+| Inspection | `mvnup check`. | `rewrite:dryRun`. |
+| Application | `mvnup apply`. | `rewrite:run`/`runNoFork`. |
+| Scope selection | `--model`, `--plugins`, `--infer`. | One or more named recipes. |
+| Risk | Alters POM model/plugins/inference. | Broad batch refactoring across code/POMs. |
+| Limits | Does not replace tests/business logic review. | Recipes cannot understand every custom build flow. |
+| Follow-up | Git diff, full builds, CI matrix. | Git diff, full builds, CI matrix. |
 
-Không nhất thiết chạy **cả hai** trên cùng checkout rồi merge toàn bộ output. Mỗi công cụ có thể chạm cùng POM và tạo những diff khác nhau; nên chạy **trong branches riêng** để so sánh, chọn strategy, hoặc chạy tuần tự chỉ khi biết rõ phép biến đổi bổ sung.
+Do not necessarily run **both** on the same checkout and merge everything together. Each tool can touch the same POM and yield different diffs; run them **on separate branches** to compare, choose a strategy, or sequence them only when you understand the incremental transformations.
 
-Với Maven 3.9.x và mục tiêu nâng một thư viện, `mvnup` là **không phù hợp**: dùng Versions Plugin và tests. Với Maven 4 migration, `mvnup` là lựa chọn từ chính Apache Maven; OpenRewrite hữu ích khi muốn recipes rộng hơn hoặc xử lý nhiều project cùng chuẩn.
+For Maven 3.9.x when bumping a single library, `mvnup` is **inappropriate**: use Versions Plugin and tests. For Maven 4 migration, `mvnup` is Apache Maven's native tool; OpenRewrite helps when broader recipes or standardized multi-repo transformations are needed.
 
-## 27. Kiểm thay đổi modelVersion và Maven 4-only features
+## 27. Reviewing `modelVersion` and Maven 4-Only Edits
 
-Hai POM model versions:
+Two POM model versions:
 
 ~~~xml
 <modelVersion>4.0.0</modelVersion>
 ~~~
 
-và:
+and:
 
 ~~~xml
 <modelVersion>4.1.0</modelVersion>
 ~~~
 
-**Không chỉ là tăng số**. Apache Maven 4 hướng dẫn model version `4.1.0` cho các POM features mới như root/subprojects/BOM packaging/inference. Maven 3 không hỗ trợ model mới như Maven 4.
+**It is more than bumping a number.** Apache Maven 4 introduces model version `4.1.0` for new POM features like root/subprojects/BOM packaging/inference. Maven 3 does not support the new model like Maven 4.
 
-Review các hunk sau upgrade tool:
+Inspect these hunks after upgrade tools run:
 
 - `<modelVersion>`, XML namespace/schema location.
-- `<modules>`/`<subprojects>` và root project markers.
-- Parent `groupId`/`version` inference; dependency version removal.
-- Duplicate plugin/dependency declarations được dọn: có làm thay effective model không?
-- Removed/deprecated phase names và executions binding.
-- Plugin versions/parameters và Maven 4 minimum versions.
-- Lifecycle default `installAtEnd`/`deployAtEnd`, ảnh hưởng artifact promotion.
-- Repository URLs/HTTPS, relativePath và profile activation.
-- CI Wrapper runtime/JDK Enforcer ranges và published consumer POM.
+- `<modules>`/`<subprojects>` and root project markers.
+- Parent `groupId`/`version` inference; omitted dependency versions.
+- Cleaned-up duplicate plugin/dependency declarations: did the effective model change?
+- Removed/deprecated phase names and execution bindings.
+- Plugin versions/parameters and Maven 4 minimum versions.
+- Lifecycle defaults `installAtEnd`/`deployAtEnd`, affecting artifact promotion.
+- Repository URLs/HTTPS, `relativePath`, and profile activation.
+- CI Wrapper runtime/JDK Enforcer ranges and published consumer POMs.
 
-Với mỗi hunk, ghi lý do “Maven 4 required compatibility fix” hoặc “optional cleanup”, rồi kiểm diff bằng tests. **Một phép loại bỏ POM version** có thể làm module nội bộ vẫn build nhưng consumer bên ngoài resolve sai nếu không có consumer POM phù hợp; cần kiểm artifact sau publish.
+For each hunk, note "Maven 4 required compatibility fix" or "optional cleanup", then verify the diff with tests. **Omitting a POM version** can allow internal modules to build while breaking external consumers if no valid consumer POM is emitted; verify the published artifact.
 
-## 28. CI matrix: thử runtime cũ và mới khi còn support cả hai
+## 28. CI Matrix: Testing Old and New Runtimes While Supporting Both
 
-Một migration Maven runtime nên có ít nhất hai lanes:
+A Maven runtime migration should have at least two lanes:
 
 ~~~text
 Lane A: approved Maven 3.9.x + JDK17 -> clean verify, report/test artifacts
@@ -812,17 +812,17 @@ Lane B: chosen Maven 4.x + JDK17    -> clean verify, report/test artifacts
                          build plugin behavior, resulting JAR/POM
 ~~~
 
-**Lưu ý demo:** POM Enforcer hiện có rule `[3.9,4.0)` nên Maven 4 lane **sẽ fail** nếu không cập nhật range. Đây là **policy phải được review** trong migration branch, không là lý do tự disable validation.
+**Demo note:** the Enforcer POM currently sets `[3.9,4.0)`, so the Maven 4 lane **will fail** unless the range is updated. That is a **policy to review** on the migration branch, never an excuse to disable validation.
 
-CI có thể dùng separate Maven installations hoặc Wrapper distributions trong các jobs, nhưng kiểm `mvn -version`/`./mvnw -version` thật; một job matrix chỉ đổi tên biến `MAVEN_VERSION` chưa đảm bảo runtime thay.
+CI can use separate Maven installations or Wrapper distributions across jobs, yet verify real `mvn -version`/`./mvnw -version`; a matrix changing only a `MAVEN_VERSION` variable name does not prove the runtime actually changed.
 
-Các test bổ sung: Java compiler output, Surefire test discovery, Failsafe/integration, Shade/Assembly packaging, source/Javadoc/manifest, installed POM, deployment repository metadata, signing/certificates, runtime container smoke. Với multi-module, kiểm reactor order, parent/BOM inheritance và artifacts từ từng module.
+Additional checks: Java compiler output, Surefire test discovery, Failsafe/integration, Shade/Assembly packaging, source/Javadoc/manifest, installed POM, deployment repository metadata, signing/certificates, and runtime container smoke tests. In multi-module builds, check reactor ordering, parent/BOM inheritance, and artifacts per module.
 
-Không publish release thẳng từ lane thử nghiệm; chỉ sau khi compatibility và approvals hoàn tất mới chuyển pipeline production.
+Never publish releases straight from a trial lane; move production pipelines only after compatibility verification and approvals complete.
 
-## 29. Xem từng hunk của công cụ, kể cả thay đổi không mong đợi
+## 29. Inspect Every Tool Hunk, Including Unexpected Edits
 
-Ví dụ phiên bản plugin được tool tự cập nhật:
+Example plugin version bumped automatically by a tool:
 
 ~~~diff
  <plugin>
@@ -832,39 +832,39 @@ Ví dụ phiên bản plugin được tool tự cập nhật:
  </plugin>
 ~~~
 
-Đây là **diff mô phỏng**, không khẳng định 3.5.3 là version phù hợp hoặc đã xuất hiện trong project. Reviewer cần kiểm:
+This is a **simulated diff**, not claiming 3.5.3 is appropriate or present in your project. Reviewers must check:
 
-- Release này có tồn tại ở trusted repository, đủ Maven/JDK requirement?
-- JUnit engine/test discovery có thay behavior?
-- Có parameters deprecated hoặc default mới?
-- Unit/integration tests có bị “0 tests run” trong khi exit 0?
-- Test reports trong `target/surefire-reports` có hợp lệ?
-- License/security advisories của plugin dependencies có đổi?
+- Does this release exist in a trusted repository, meeting Maven/JDK requirements?
+- Did JUnit engine/test discovery behavior change?
+- Are any parameters deprecated or defaults changed?
+- Did unit/integration tests drop to "0 tests run" while returning exit 0?
+- Are test reports in `target/surefire-reports` valid?
+- Did licenses/security advisories for plugin dependencies change?
 
-Một diff `<version>` nhỏ nhưng **tác động runtime** có thể lớn. Sau khi cập nhật, so số tests trước/sau, không chỉ nhìn BUILD SUCCESS.
+A tiny `<version>` diff can carry **major runtime impact**. After updating, compare before/after test counts—never just look at `BUILD SUCCESS`.
 
-**Đối với config tool tự xóa:** ghi bằng chứng nó thật sự redundant theo effective POM/official migration docs. Nếu không hiểu lý do, rollback hunk hoặc tách ticket. Công cụ không thể biết mọi custom CI release contract của tổ chức.
+**For configs auto-deleted by tools:** document proof of redundancy from effective POM/official migration docs. If unsure why a line was removed, revert that hunk or split it into a separate ticket. A tool cannot know every custom CI release contract in an organization.
 
-## 30. Cách ghi nhận change ledger để review có thể kiểm toán
+## 30. Recording a Change Ledger for Auditable Review
 
-Tạo một change ledger trong PR description (không cần file bắt buộc):
+Create a change ledger in the PR description (no extra file required):
 
-| # | File/hunk | Công cụ | Vì sao cần | Validation | Quyết định |
+| # | File/Hunk | Tool | Why Needed | Validation | Decision |
 | --- | --- | --- | --- | --- | --- |
-| 1 | `pom.xml` commons property 3.14→3.17 | Versions set-property | Scheduled upgrade demo | tree, JUnit, smoke | Giữ nếu pass. |
-| 2 | `pom.xml` Enforcer Maven range | Manual/review | Cho Maven 4 lane | Maven3/4 matrix | Giữ sau approve. |
-| 3 | `.mvn/wrapper/*` | Wrapper Plugin | Pin distribution | SHA, Unix/Windows wrapper | Giữ nếu trusted. |
-| 4 | POM duplicate plugin removal | `mvnup` hoặc Rewrite | Maven4 compatibility | effective POM diff, full test | Chỉ giữ khi tương đương. |
+| 1 | `pom.xml` commons prop 3.14→3.17 | Versions `set-property` | Scheduled upgrade demo | tree, JUnit, smoke | Keep if pass. |
+| 2 | `pom.xml` Enforcer Maven range | Manual/review | Allow Maven 4 lane | Maven 3/4 matrix | Keep after approve. |
+| 3 | `.mvn/wrapper/*` | Wrapper Plugin | Pin distribution | SHA, Unix/Windows wrapper | Keep if trusted. |
+| 4 | POM duplicate plugin removal | `mvnup` or Rewrite | Maven 4 compatibility | effective POM diff, full tests | Keep only if equivalent. |
 
-**Mẫu ledger** không phải lịch sử thay đổi đã thực hiện. Mỗi thay đổi cần liên kết tới hunk cụ thể và test evidence, thay vì một mô tả “upgraded dependencies” quá chung.
+**This sample ledger** is not a record of executed changes. Every edit should link to its exact hunk and test evidence rather than a vague "upgraded dependencies" summary.
 
-Khi tool tạo hàng trăm hunk, cần chia theo loại: API compatibility, repository/security, plugin migration, formatting. Nếu không thể giải thích hết thay đổi, PR **chưa đạt điều kiện review**, dù build green.
+When a tool produces hundreds of hunks, group them by category: API compatibility, repository/security, plugin migration, formatting. If any change cannot be explained, the PR **is not ready for review**, even if the build is green.
 
-## 31. Rollback đúng và không phá công việc người khác
+## 31. Safe Rollback Without Disrupting Others' Work
 
-Khi thay đổi vừa áp dụng gây lỗi, cách an toàn nhất là **revert commit riêng cho upgrade** hoặc restore **chỉ files/hunks của upgrade** sau khi xác nhận không có thay đổi khác.
+When a freshly applied edit causes failures, the safest rollback is **reverting the dedicated upgrade commit** or restoring **only the upgrade's files/hunks** after confirming no unrelated edits exist.
 
-Lệnh xem commit/working tree:
+Commands to inspect commits/working tree:
 
 ~~~bash
 git status --short
@@ -872,47 +872,47 @@ git diff -- pom.xml
 git log --oneline -5
 ~~~
 
-Nếu một file trong dedicated demo branch **không có thay đổi người khác cần giữ**, có thể rollback chỉ file đó:
+If a file on a dedicated demo branch **holds no unrelated edits to preserve**, you can roll back just that file:
 
 ~~~bash
 git restore -- pom.xml
 ~~~
 
-**Cảnh báo:** `git restore` bỏ **mọi thay đổi chưa commit của file chỉ định**, bao gồm công việc không liên quan. Chỉ dùng khi có chủ đích và đã giữ lại bản cần thiết. Với commit đã merge, quy trình review là `git revert <commit-sha>` hoặc PR rollback thay vì rewrite shared history.
+**Warning:** `git restore` discards **all uncommitted edits in the specified file**, including unrelated work. Use only deliberately after preserving anything needed. For already-merged commits, standard review practice is `git revert <commit-sha>` or a rollback PR rather than rewriting shared history.
 
-MojoHaus Versions Plugin có ``versions:revert` và `versions:commit` để quản lý files backup của chính plugin, nhưng **`versions:commit` không tạo Git commit**. Nếu đã chuyển sang Git-managed commit workflow, không dùng `versions:revert` mù quáng sau nhiều edits khác hoặc khi backup thuộc lần trước.
+MojoHaus Versions Plugin provides `versions:revert` and `versions:commit` to manage its own backup files, yet **`versions:commit` does not create a Git commit**. Once following a Git-managed commit workflow, never run `versions:revert` blindly after other edits or when backups are left over from an earlier run.
 
-Không chạy `git reset --hard`, `git clean -fdx` hoặc xóa `target`/backup toàn repo trên workspace đang chia sẻ chỉ để “hoàn nguyên tool upgrade”.
+Never run `git reset --hard`, `git clean -fdx`, or wipe `target`/backups across a shared workspace just to "undo a tool upgrade".
 
-## 32. Các lỗi thường gặp khi dùng công cụ nâng cấp
+## 32. Common Errors When Using Upgrade Tools
 
-| Triệu chứng | Nguyên nhân cần xét | Hướng giải quyết |
+| Symptom | Causes to Check | Resolution |
 | --- | --- | --- |
-| `display-*` không thấy bản mới | Repo metadata, mirror, filter, profile, version rules | Kiểm release thực và tool config. |
-| `set-property` sửa version nhưng build fail | API/binary incompatibility hoặc JDK minimum | Đọc changelog, test, rollback target. |
-| `-DnewVersion` không tác động đúng property | Sai tên property hoặc POM ở module khác | Kiểm effective POM và `git diff`. |
-| Tool đổi nhiều POM ngoài dự kiến | Parent/aggregator/reactor behavior | Xem từng hunk, chọn scope nhỏ hơn. |
-| Có `pom.xml.versionsBackup` | Versions Plugin backup mặc định | Review, không commit backup như source. |
-| `mvnup` command not found | Đang dùng Maven 3 hoặc distribution thiếu tool | Dùng Maven 4 phù hợp, không gọi như Maven 3 goal. |
-| Maven 4 không chạy POM 4.1 bằng Maven 3 | Model 4.1 là Maven4-only | Giữ 4.0.0 trong giai đoạn dual-support. |
-| Maven 4 lane fail Enforcer | Rule Maven3-only vẫn hoạt động | Review và điều chỉnh version policy. |
-| Plugin goal biến mất | Version/plugin API/lifecycle thay đổi | Kiểm plugin release notes và effective bindings. |
-| CI tests pass nhưng ít tests hơn | Surefire/Failsafe discovery/config thay đổi | So số tests và reports, không chỉ exit code. |
-| Wrapper có URL lạ | Tool/scripts bị chỉnh ngoài policy | Dừng, kiểm SCM source và checksum. |
-| CI dùng Maven cũ dù Wrapper đã đổi | Job gọi `mvn` thay `./mvnw` hoặc cache sai | Kiểm command và Maven version log. |
-| OpenRewrite dryRun chỉ báo patch | Goal không sửa source | Review patch, chỉ run khi đã duyệt. |
-| Recipe sửa repositories HTTP→HTTPS | Security/migration fix có thể đổi endpoint | Kiểm internal TLS/proxy/mirror policy. |
-| Parent/BOM đổi một dòng kéo nhiều artifacts | Managed versions thay đổi | So dependency trees toàn reactor. |
-| “Latest plugin” yêu cầu Maven 4 | Minimum Maven tăng | Chọn bản Maven3-compatible trước. |
-| Native/image smoke test fail | JDK/native lib/container mismatch | Test actual target image/runtime. |
-| Security scan pass nhưng CVE xuất hiện sau | Feed thay đổi theo thời gian | Scan định kỳ/release SBOM. |
-| Generated Java source không được compiler thấy | Plugins/phase/source roots thay đổi | Kiểm generate-sources và compile inputs. |
-| Changed output JAR nhưng tests pass | Packaging/plugins/manifest đã đổi | So artifact content/checksums/provenance. |
-| Quá nhiều unrelated formatting diffs | Formatter/recipe reflow | Tách formatting commit để review semantics. |
+| `display-*` shows no new versions | Repo metadata, mirror, filter, profile, version rules | Verify real releases and tool config. |
+| `set-property` edits version but build fails | API/binary incompatibility or JDK minimum | Read changelog, test, roll back target. |
+| `-DnewVersion` misses intended property | Wrong property name or POM in another module | Check effective POM and `git diff`. |
+| Tool edits unexpected POMs | Parent/aggregator/reactor behavior | Inspect per hunk, narrow scope. |
+| `pom.xml.versionsBackup` appears | Default Versions Plugin backup | Review, never commit backup as source. |
+| `mvnup` command not found | Running Maven 3 or distribution lacks tool | Use compatible Maven 4, don't invoke as Maven 3 goal. |
+| Maven 4 POM 4.1 fails on Maven 3 | Model 4.1 is Maven 4-only | Keep 4.0.0 during dual-support. |
+| Maven 4 lane fails Enforcer | Maven 3-only rule still active | Review and adjust version policy. |
+| Plugin goal disappears | Changed version/plugin API/lifecycle | Check plugin release notes and effective bindings. |
+| CI tests pass yet fewer tests run | Surefire/Failsafe discovery/config changed | Compare test counts and reports, not just exit code. |
+| Wrapper has unfamiliar URL | Scripts/URL modified outside policy | Stop, verify SCM source and checksums. |
+| CI runs old Maven despite Wrapper edit | Job invokes `mvn` instead of `./mvnw` or stale cache | Check command and Maven version log. |
+| OpenRewrite `dryRun` only prints patch | Goal does not edit source | Review patch, run `rewrite:run` only after approval. |
+| Recipe rewrites HTTP→HTTPS repos | Security/migration fix alters endpoints | Verify internal TLS/proxy/mirror policy. |
+| One-line parent/BOM edit shifts many artifacts | Managed versions changed | Compare dependency trees across full reactor. |
+| "Latest plugin" requires Maven 4 | Minimum Maven raised | Pick a Maven 3-compatible release first. |
+| Native/image smoke test fails | JDK/native lib/container mismatch | Test actual target image/runtime. |
+| Security scan passed earlier yet CVE appears later | Advisory feed updates over time | Scan periodically and on release SBOM. |
+| Generated Java source unseen by compiler | Changed plugins/phase/source roots | Check `generate-sources` and compile inputs. |
+| Output JAR changed while tests pass | Packaging/plugins/manifest changed | Compare artifact contents/checksums/provenance. |
+| Too many unrelated formatting diffs | Formatter/recipe reflow | Split formatting commit so semantics are reviewable. |
 
-## 33. Một PR nâng cấp tốt cần bằng chứng gì?
+## 33. What Evidence Should a Good Upgrade PR Include?
 
-Một pull request nên có:
+A pull request should contain:
 
 ~~~text
 Purpose: [specific dependency/plugin/Maven runtime change]
@@ -929,80 +929,80 @@ Rollback: revert isolated commit/restore approved artifact
 Approval: owners for affected platform/modules
 ~~~
 
-Đây là **template PR description**, không phải tự tạo log bằng chứng khi chưa chạy commands. Link tới CI run và artifacts **thực tế** sau khi người vận hành chạy, không gán “PASS” theo trí nhớ.
+This is a **PR description template**, never a license to fabricate evidence logs without running commands. Link to **actual** CI runs and artifacts after execution—never mark "PASS" from memory.
 
-Chỉ khi có thể giải thích **từng file/hunk**, đã chạy tests phù hợp và có rollback path, mới coi upgrade đủ an toàn để merge.
+Only when you can explain **every file/hunk**, have executed the right tests, and have a rollback path should an upgrade be considered safe to merge.
 
-## 34. Checklist vận hành từng bước
+## 34. Step-by-Step Operational Checklist
 
-- [ ] Đã định nghĩa chính xác mục tiêu: Maven runtime, JDK, wrapper, BOM, dependency, plugin hay CI.
-- [ ] Đã đọc official migration guide/changelog cho target version.
-- [ ] Có clean baseline trong branch riêng, source commit đã ghi.
-- [ ] Maven/JDK versions và baseline tests được ghi nhận thực tế.
-- [ ] `versions:display-*` được dùng trước các goals sửa POM nếu thích hợp.
-- [ ] Chọn một target version có rationale, không “latest mọi thứ” mù quáng.
-- [ ] Lệnh write được pin tool version và chạy tách khỏi lifecycle verify.
-- [ ] Sau mỗi write có `git status --short` và `git diff --check`.
-- [ ] Đã đọc mọi changed hunk, kể cả POM/CI/wrapper ngoài scope mong đợi.
-- [ ] Không có URLs/secrets/permissions thay đổi không được phê duyệt.
-- [ ] Đã kiểm `help:effective-pom`, resolved dependency tree, profiles cần thiết.
-- [ ] Đã kiểm transitive changes từ parent/BOM ở tất cả modules bị ảnh hưởng.
-- [ ] Đã chạy compile/unit/integration/contract/runtime tests theo risk.
-- [ ] Đã so test counts, test reports và artifact outputs trước/sau.
-- [ ] Maven 3→4 có lane compatibility riêng, JDK17, Enforcer rule review.
-- [ ] `mvnup check` hoặc `rewrite:dryRun` có patch được review trước `apply/run`.
-- [ ] POM model 4.1.0 chỉ áp dụng khi chấp nhận Maven4-only.
-- [ ] Wrapper distribution URL và checksum từ trusted source được kiểm.
-- [ ] Không commit `pom.xml.versionsBackup`/temp patch hoặc generated cache ngoài policy.
-- [ ] CVE/license/security alerts được kiểm theo data hiện tại.
-- [ ] Có owner/approval/commit tách biệt/rollback plan.
-- [ ] CI không lấy untrusted build inputs trong privileged release job.
-- [ ] README/CI/release notes mô tả Maven/JDK minimum sau migration.
+- [ ] Target precisely defined: Maven runtime, JDK, wrapper, BOM, dependency, plugin, or CI.
+- [ ] Official migration guide/changelog read for the target version.
+- [ ] Clean baseline on a dedicated branch, with source commit recorded.
+- [ ] Actual Maven/JDK versions and baseline tests recorded.
+- [ ] `versions:display-*` run prior to POM-modifying goals where appropriate.
+- [ ] One target version chosen with rationale, not blindly "latest everything".
+- [ ] Write commands use pinned tool versions and run separately from lifecycle `verify`.
+- [ ] `git status --short` and `git diff --check` run after every write.
+- [ ] Every changed hunk read, including unexpected POM/CI/wrapper edits.
+- [ ] No unapproved changes to URLs/secrets/permissions.
+- [ ] `help:effective-pom`, resolved dependency tree, and required profiles verified.
+- [ ] Transitive changes from parent/BOM checked across all affected modules.
+- [ ] Compile/unit/integration/contract/runtime tests run per risk.
+- [ ] Test counts, test reports, and artifact outputs compared before/after.
+- [ ] Maven 3→4 has its own compatibility lane, JDK 17, and Enforcer rule review.
+- [ ] `mvnup check` or `rewrite:dryRun` patches reviewed before `apply`/`run`.
+- [ ] POM model 4.1.0 adopted only once Maven 4-only builds are accepted.
+- [ ] Wrapper distribution URL and checksum verified against trusted sources.
+- [ ] No `pom.xml.versionsBackup`/temp patches or generated caches committed outside policy.
+- [ ] CVE/license/security alerts verified against current feeds.
+- [ ] Owner/approval/isolated commit/rollback plan in place.
+- [ ] CI does not accept untrusted build inputs in privileged release jobs.
+- [ ] README/CI/release notes document minimum Maven/JDK post-migration.
 
-## 35. Câu hỏi tự kiểm tra
+## 35. Self-Check Questions
 
-1. **Versions Plugin `display-dependency-updates` có sửa POM không?** Không; nó báo candidates.
-2. **`set-property` có tự xác nhận version mới tương thích không?** Không; nó đặt property, cần test.
-3. **`versions:commit` có tạo Git commit không?** Không; nó quản lý backup files của Versions Plugin.
-4. **Tại sao phải nhìn `git status --short` sau update?** Để phát hiện cả backup/new/edited files.
-5. **BOM nâng một dòng có thể kéo nhiều dependencies không?** Có; phải so effective graph.
-6. **Nâng Compiler Plugin có tự nâng Maven distribution không?** Không.
-7. **Thay `maven.compiler.release` có tự cài JDK mới không?** Không.
-8. **`mvnup` có sẵn trên Maven 3.9.x không?** Không; nó nằm trong Maven 4 từ 4.0.0-rc-4.
-9. **`mvnup check` và `apply` khác gì?** Check khảo sát; apply thay POM.
-10. **`modelVersion 4.1.0` có còn build bằng Maven 3 không?** Không theo hướng dẫn Maven 4.
-11. **OpenRewrite `dryRun` có sửa source không?** Không, nó tạo report/patch; `run` áp dụng.
-12. **Nên chạy OpenRewrite và mvnup cùng lúc trên checkout bẩn không?** Không; tách branches/changes.
-13. **Maven Wrapper Plugin có thể tạo nhiều files không?** Có; phải đọc diff cả scripts/config.
-14. **Một plugin version mới nhất có luôn chạy Maven 3 không?** Không; kiểm minimum requirements.
-15. **Build success có bảo đảm Surefire đã chạy đúng test suite không?** Không; so test counts/reports.
-16. **Có thể rollback bằng `git restore -- pom.xml` mọi lúc không?** Không; nó bỏ mọi uncommitted edits trong file.
-17. **Vì sao phải so artifact JAR/POM sau nâng build plugin?** Output packaging/metadata có thể đổi dù tests pass.
-18. **Được thay toàn bộ security review bằng “latest dependency” không?** Không.
-19. **CI Maven 4 lane fail Enforcer Maven3-only có phải Maven 4 bug?** Không nhất thiết; đó là rule policy.
-20. **Khi nào chấp nhận thay đổi từ automation?** Khi biết lý do từng hunk, tests và compatibility pass, có rollback.
+1. **Does Versions Plugin `display-dependency-updates` edit the POM?** No; it reports candidates.
+2. **Does `set-property` verify the new version is compatible?** No; it sets the property and requires testing.
+3. **Does `versions:commit` create a Git commit?** No; it manages Versions Plugin backup files.
+4. **Why inspect `git status --short` after an update?** To spot backup, newly created, and edited files.
+5. **Can a one-line BOM upgrade pull in many dependencies?** Yes; compare the effective graph.
+6. **Does bumping Compiler Plugin upgrade the Maven distribution?** No.
+7. **Does changing `maven.compiler.release` install a new JDK?** No.
+8. **Is `mvnup` available in Maven 3.9.x?** No; it ships in Maven 4 starting with `4.0.0-rc-4`.
+9. **How do `mvnup check` and `apply` differ?** `check` inspects; `apply` edits POMs.
+10. **Can `modelVersion 4.1.0` still build with Maven 3?** No, per Maven 4 guidance.
+11. **Does OpenRewrite `dryRun` modify source?** No, it produces reports/patches; `run` applies edits.
+12. **Should you run OpenRewrite and `mvnup` together on a dirty checkout?** No; isolate branches/changes.
+13. **Can Maven Wrapper Plugin generate multiple files?** Yes; read diffs for both scripts and config.
+14. **Does the latest plugin version always run on Maven 3?** No; verify minimum requirements.
+15. **Does `BUILD SUCCESS` guarantee Surefire ran the intended test suite?** No; compare test counts and reports.
+16. **Can you always roll back using `git restore -- pom.xml`?** No; it discards all uncommitted edits in the file.
+17. **Why compare JAR/POM artifacts after bumping a build plugin?** Packaging/metadata outputs can change even when tests pass.
+18. **Can "latest dependency" replace full security review?** No.
+19. **Is a Maven 4 CI lane failing a Maven 3-only Enforcer rule a Maven 4 bug?** Not necessarily; it is enforced policy.
+20. **When should automated tool changes be accepted?** When every hunk is understood, tests and compatibility pass, and rollback exists.
 
-## 36. Tài liệu chính thức và nguồn hướng dẫn
+## 36. Official Documentation and Guidance Sources
 
-- [Apache Maven — Starting with Maven 4](https://maven.apache.org/guides/mini/guide-migration-to-mvn4): trình tự prepare → test → migrate, JDK17, plugin compatibility và model 4.1.0.
-- [Apache Maven — Maven Upgrade Tool (mvnup)](https://maven.apache.org/tools/mvnup.html): `check`/`apply`, `--model-version`, `--model`/`--plugins`/`--infer`.
-- [Apache Maven — What's new in Maven 4](https://maven.apache.org/whatsnewinmaven4.html): Maven 4 features và compatibility changes.
-- [Apache Maven — Maven Wrapper](https://maven.apache.org/tools/wrapper/): `mvnw`, `mvnw.cmd` và distribution pin.
-- [Apache Maven Wrapper Plugin — wrapper:wrapper](https://maven.apache.org/tools/wrapper/maven-wrapper-plugin/wrapper-mojo.html): parameters, generated files và checksum support.
-- [MojoHaus — Versions Maven Plugin](https://www.mojohaus.org/versions/versions-maven-plugin/): goals và version management.
+- [Apache Maven — Starting with Maven 4](https://maven.apache.org/guides/mini/guide-migration-to-mvn4): prepare → test → migrate sequence, JDK 17, plugin compatibility, and model 4.1.0.
+- [Apache Maven — Maven Upgrade Tool (`mvnup`)](https://maven.apache.org/tools/mvnup.html): `check`/`apply`, `--model-version`, `--model`/`--plugins`/`--infer`.
+- [Apache Maven — What's new in Maven 4](https://maven.apache.org/whatsnewinmaven4.html): Maven 4 features and compatibility changes.
+- [Apache Maven — Maven Wrapper](https://maven.apache.org/tools/wrapper/): `mvnw`, `mvnw.cmd`, and distribution pinning.
+- [Apache Maven Wrapper Plugin — `wrapper:wrapper`](https://maven.apache.org/tools/wrapper/maven-wrapper-plugin/wrapper-mojo.html): parameters, generated files, and checksum support.
+- [MojoHaus — Versions Maven Plugin](https://www.mojohaus.org/versions/versions-maven-plugin/): goals and version management.
 - [MojoHaus — Versions Maven Plugin usage](https://www.mojohaus.org/versions/versions-maven-plugin/usage.html): read-only vs write goals, backup/commit/revert.
-- [MojoHaus — versions:set-property](https://www.mojohaus.org/versions/versions-maven-plugin/set-property-mojo.html): `property`, `newVersion` và không tự sanity check.
-- [MojoHaus — display-plugin-updates](https://www.mojohaus.org/versions/versions-maven-plugin/display-plugin-updates-mojo.html): available plugin versions và Maven version requirements.
-- [OpenRewrite — Maven Plugin Configuration](https://docs.openrewrite.org/reference/rewrite-maven-plugin): `dryRun`/`run` và plugin setup.
-- [OpenRewrite — Migrate to Maven 4 recipe](https://docs.openrewrite.org/recipes/maven/migratetomaven4): named recipe và biến đổi POM.
-- [Apache Maven — Enforcer requireMavenVersion](https://maven.apache.org/enforcer/enforcer-rules/requireMavenVersion.html): range version gating.
-- [Apache Maven — Enforcer requireJavaVersion](https://maven.apache.org/enforcer/enforcer-rules/requireJavaVersion.html): kiểm JDK chạy Maven.
-- [Apache Maven — Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): transitive dependencies, BOM và management.
-- [Apache Maven Dependency Plugin — dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html): resolved graph.
-- [Apache Maven Help Plugin — effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html): effective configuration.
-- [Apache Maven — Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): phases và plugin executions.
+- [MojoHaus — `versions:set-property`](https://www.mojohaus.org/versions/versions-maven-plugin/set-property-mojo.html): `property`, `newVersion`, and absence of sanity checks.
+- [MojoHaus — `display-plugin-updates`](https://www.mojohaus.org/versions/versions-maven-plugin/display-plugin-updates-mojo.html): available plugin versions and Maven version requirements.
+- [OpenRewrite — Maven Plugin Configuration](https://docs.openrewrite.org/reference/rewrite-maven-plugin): `dryRun`/`run` and plugin setup.
+- [OpenRewrite — Migrate to Maven 4 recipe](https://docs.openrewrite.org/recipes/maven/migratetomaven4): named recipe and POM transformations.
+- [Apache Maven — Enforcer `requireMavenVersion`](https://maven.apache.org/enforcer/enforcer-rules/requireMavenVersion.html): version range gating.
+- [Apache Maven — Enforcer `requireJavaVersion`](https://maven.apache.org/enforcer/enforcer-rules/requireJavaVersion.html): checks JDK running Maven.
+- [Apache Maven — Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): transitive dependencies, BOM, and management.
+- [Apache Maven Dependency Plugin — `dependency:tree`](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html): resolved graph.
+- [Apache Maven Help Plugin — `effective-pom`](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html): effective configuration.
+- [Apache Maven — Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): phases and plugin executions.
 - [Apache Maven — Maven POM Reference](https://maven.apache.org/pom.html): model/repositories/plugins/properties.
-- [Git — git diff documentation](https://git-scm.com/docs/git-diff): diff options và patch review.
-- [Git — git restore documentation](https://git-scm.com/docs/git-restore): khi nào restore gây mất uncommitted changes.
+- [Git — `git diff` documentation](https://git-scm.com/docs/git-diff): diff options and patch review.
+- [Git — `git restore` documentation](https://git-scm.com/docs/git-restore): when restore discards uncommitted changes.
 
-**Kết luận:** Công cụ hỗ trợ nâng cấp làm giảm thao tác thủ công, nhưng **không chịu trách nhiệm thay người review**. Bắt đầu từ baseline green, dùng Versions Plugin để đọc candidates, nâng một mục tiêu có lý do, review mọi Git hunk, kiểm effective POM/resolved graph/tests/artifact, rồi mới commit. Khi chuyển Maven 3→4, chuẩn bị JDK 17 và plugin compatibility, test song song rồi dùng `mvnup check/apply` hoặc OpenRewrite recipe có kiểm soát; chỉ áp model 4.1.0 khi chấp nhận Maven4-only. **Không merge bất kỳ thay đổi được tạo tự động nào mà không thể giải thích và xác minh.**
+**Conclusion:** Upgrade tools reduce manual toil, **yet never assume responsibility for review**. Start from a green baseline, use Versions Plugin to inspect candidates, bump one justified target, review every Git hunk, verify effective POM/resolved graph/tests/artifacts, and only then commit. When migrating Maven 3→4, prepare JDK 17 and plugin compatibility, test in parallel, and apply `mvnup check/apply` or OpenRewrite recipes with control; adopt model 4.1.0 only when accepting Maven 4-only builds. **Never merge any auto-generated change that you cannot explain and verify.**

@@ -1,44 +1,44 @@
-# Phân biệt API cốt lõi Gradle với khả năng do plugin của từng hệ sinh thái cung cấp
+# Distinguishing Gradle Core APIs from Capabilities Provided by Ecosystem Plugins
 
-## Mục tiêu và bức tranh tổng thể
+## Objectives and Overall Picture
 
-Gradle không phải một bộ lệnh cố định chỉ biết `compileJava`, `compileKotlin`, `assembleDebug`, `bootJar` hoặc `shadowJar`. Gradle trước hết là **build engine có mô hình Project, Task, dependency resolution, configuration, Provider, build lifecycle và plugin mechanism**. Những công việc đặc thù cho Java, Kotlin, Android, Spring Boot, publishing hoặc đóng gói fat JAR thường được một **plugin** đưa vào project.
+Gradle is not a fixed set of commands that only knows `compileJava`, `compileKotlin`, `assembleDebug`, `bootJar`, or `shadowJar`. Above all, Gradle is a **build engine providing a model for `Project`, `Task`, dependency resolution, configurations, `Provider`, build lifecycle, and a plugin mechanism**. Capabilities specific to Java, Kotlin, Android, Spring Boot, publishing, or fat-JAR packaging are typically contributed to a project by a **plugin**.
 
-Điểm quan trọng là có **hai chữ “core” dễ bị nhầm**:
+A crucial distinction is that there are **two uses of the word "core" that are easily confused**:
 
-1. **Gradle core API / infrastructure**: các interface, services và cơ chế engine như `Project`, `Settings`, `Task`, `TaskContainer`, `Provider`, `Property`, `Configuration`, `DependencyHandler`, `PluginManager` và task graph. Chúng dùng để **diễn tả, cấu hình, lập lịch, thực thi và cache** công việc.
-2. **Gradle core plugins**: những plugin **đi kèm Gradle distribution**, ví dụ `java`, `java-library`, `application`, `base`, `maven-publish`, `signing`, `jacoco`. Tuy plugin có sẵn không cần tải từ Plugin Portal, **khả năng của plugin vẫn phải được áp dụng vào project phù hợp**.
+1. **Gradle core API / infrastructure**: the interfaces, services, and engine mechanisms such as `Project`, `Settings`, `Task`, `TaskContainer`, `Provider`, `Property`, `Configuration`, `DependencyHandler`, `PluginManager`, and the task graph. These are used to **express, configure, schedule, execute, and cache** work.
+2. **Gradle core plugins**: plugins **bundled inside the Gradle distribution**, such as `java`, `java-library`, `application`, `base`, `maven-publish`, `signing`, and `jacoco`. Even though built-in plugins do not need downloading from the Plugin Portal, **a plugin's capabilities still must be applied to the appropriate project**.
 
-Ngoài ra còn **external/community plugins** như JetBrains Kotlin Gradle Plugin, Android Gradle Plugin, Spring Boot plugin, Spotless/Shadow và **custom/convention plugins** do đội phát triển tạo ra. Chúng đều dựa trên Gradle plugin mechanism nhưng đóng góp domain model, task types, tasks, configurations, extensions và conventions khác nhau.
+Beyond those, there are **external/community plugins** such as JetBrains Kotlin Gradle Plugin, Android Gradle Plugin, Spring Boot plugin, Spotless/Shadow, and **custom/convention plugins** written by development teams. All of them build on Gradle's plugin mechanism, yet each contributes its own domain model, task types, tasks, configurations, extensions, and conventions.
 
-Sau bài này bạn có thể:
-- Xác định một tên trong build.gradle thuộc **Gradle API**, **core plugin**, **external plugin**, **project code** hay **convention plugin**.
-- Giải thích vì sao `tasks.register` dùng được trong build script nhưng `compileJava`, `implementation`, `java {}`, `android {}` hoặc `bootJar` không tồn tại trên mọi project.
-- Hiểu việc **có class trong Gradle API** khác với **có instance/task/extension được đăng ký trong project**.
-- Đọc `plugins {}`, `pluginManagement {}`, `repositories {}`, `dependencies {}`, extension DSL và tasks đúng vai trò.
-- Điều tra lỗi “Could not find method”, “Task not found”, unresolved plugin id và version compatibility.
-- Tạo lab **Java 17 multi-project** có root task được đăng ký bằng core APIs, thư viện `java-library` và ứng dụng `application`.
-- Bổ sung một **custom binary plugin trong buildSrc** và xác nhận task mới chỉ tồn tại sau khi plugin được áp dụng.
-- Thao tác đúng với `PluginManager`, `TaskProvider`, lazy configuration, plugin callbacks, scope và multi-project builds.
-- Đọc bảng đối chiếu Java/Kotlin/Android/Spring/publishing và chọn plugin phù hợp.
-- Vận dụng checklist khi thiết kế project hoặc chuyển build từ một hệ sinh thái khác sang Gradle.
+After this lesson, you will be able to:
+- Identify whether a name in `build.gradle` belongs to the **Gradle API**, a **core plugin**, an **external plugin**, **project code**, or a **convention plugin**.
+- Explain why `tasks.register` works in any build script while `compileJava`, `implementation`, `java {}`, `android {}`, or `bootJar` do not exist on every project.
+- Understand how **having a class in the Gradle API** differs from **having an instance/task/extension registered in a project**.
+- Read `plugins {}`, `pluginManagement {}`, `repositories {}`, `dependencies {}`, extension DSLs, and tasks in their proper roles.
+- Investigate "Could not find method", "Task not found", unresolved plugin IDs, and version compatibility errors.
+- Build a **Java 17 multi-project lab** with a root task registered via core APIs, a `java-library` library, and an `application` app.
+- Add a **custom binary plugin in `buildSrc`** and verify the new task exists only after the plugin is applied.
+- Work properly with `PluginManager`, `TaskProvider`, lazy configuration, plugin callbacks, scopes, and multi-project builds.
+- Read the comparison matrix across Java/Kotlin/Android/Spring/publishing and select the right plugins.
+- Apply a checklist when designing projects or migrating builds from another ecosystem to Gradle.
 
-Bài dùng **Groovy DSL** cho lab chính, có Kotlin DSL và mã Java 17. Các ví dụ liên quan Android/Kotlin/Spring có thể là **fragment minh họa**, vì để chạy thật cần SDK, plugin version, repository và compatibility riêng. Lab Java chính không đòi Maven dependencies ngoài Gradle Wrapper/JDK.
+This lesson uses **Groovy DSL** for the main lab, alongside Kotlin DSL and Java 17 code. Examples involving Android/Kotlin/Spring may be **illustrative fragments**, because running them for real requires their own SDKs, plugin versions, repositories, and compatibility setups. The main Java lab requires no Maven dependencies outside the Gradle Wrapper and JDK.
 
 ---
 
-## 1. Tư duy kiến trúc: engine là nền, plugin định nghĩa nghiệp vụ build
+## 1. Architectural Mindset: The Engine Is the Foundation; Plugins Define Build Domain Logic
 
-Hình dung Gradle như một bộ máy tổ chức công việc:
+Picture Gradle as a machine for organizing work:
 
 ~~~text
                            Gradle Build Engine
           +--------------------------------------------------+
-          | Project / Settings / Gradle / Task graph          |
-          | Providers / Properties / dependency resolution     |
-          | Repositories / Configurations / execution          |
-          | Incremental build / Build Cache / lifecycle       |
-          | PluginManager / ExtensionContainer / logging      |
+          | Project / Settings / Gradle / Task graph         |
+          | Providers / Properties / dependency resolution   |
+          | Repositories / Configurations / execution        |
+          | Incremental build / Build Cache / lifecycle      |
+          | PluginManager / ExtensionContainer / logging     |
           +------------------------+-------------------------+
                                    |
                  plugin mechanism: apply plugin
@@ -48,7 +48,7 @@ Hình dung Gradle như một bộ máy tổ chức công việc:
            Core Plugins      External Plugins    Team Plugins
            java, base,       Kotlin, AGP,        convention,
            application,      Spring, Shadow      custom binary
-           maven-publish     Spotless, etc.     or script
+           maven-publish     Spotless, etc.      or script
                  |                 |                   |
                  +-----------------+-------------------+
                                    |
@@ -57,56 +57,56 @@ Hình dung Gradle như một bộ máy tổ chức công việc:
                          conventions / outputs
 ~~~
 
-Gradle cung cấp **cơ chế đăng ký một task**. Nhưng task `compileJava` thường do Java plugin đăng ký; `bootJar` do Spring Boot plugin tạo/cấu hình; `assembleDebug` phát sinh từ mô hình Android variants của Android Gradle Plugin (AGP) khi app/variant phù hợp.
+Gradle provides **the mechanism to register a task**. However, `compileJava` is typically registered by the Java plugin; `bootJar` is created/configured by the Spring Boot plugin; `assembleDebug` arises from the Android variants model of the Android Gradle Plugin (AGP) when the app/variant fits.
 
-Vì vậy:
+Therefore:
 
-- **“Gradle có API Task”** không đồng nghĩa **“mọi project có task compileJava”**.
-- **“Gradle distribution có Java plugin”** không đồng nghĩa **“project không cần apply Java plugin”**.
-- **“Gradle hiểu dependency configurations”** không đồng nghĩa **“mọi project có configuration implementation”**.
-- **“Build file dùng Groovy/Kotlin DSL”** không đồng nghĩa **“project đang compile Groovy/Kotlin source”**.
-- **“Có plugin ID trong catalog”** không đồng nghĩa **“plugin đã được apply”**.
+- **"Gradle has a Task API"** does not mean **"every project has `compileJava`"**.
+- **"The Gradle distribution includes the Java plugin"** does not mean **"a project does not need to apply the Java plugin"**.
+- **"Gradle understands dependency configurations"** does not mean **"every project has an `implementation` configuration"**.
+- **"The build file uses Groovy/Kotlin DSL"** does not mean **"the project compiles Groovy/Kotlin sources"**.
+- **"A plugin ID is in the catalog"** does not mean **"the plugin has been applied"**.
 
-### 1.1. Cách xác định nguồn gốc một khả năng
+### 1.1. How to Trace the Origin of a Capability
 
-Với bất kỳ biểu thức nào, hãy hỏi:
+For any expression, ask:
 
-1. Nó là **API có sẵn trên `Project`/`Settings`/`Task`** hay extension/task được plugin đăng ký?
-2. Plugin nào **áp dụng trực tiếp hoặc gián tiếp** tạo ra nó?
-3. Plugin đó là **core bundled** hay external có version phải resolve?
-4. Plugin được apply **ở project nào**?
-5. Capability là một **task instance**, **task type**, **configuration**, **extension** hay **convention**?
-6. Nó xuất hiện trong **configuration phase** hay chỉ chạy action ở **execution phase**?
-7. Nếu thay plugin/version, tên hoặc hành vi có đổi không?
+1. Is it an **API already on `Project`/`Settings`/`Task`** or an extension/task registered by a plugin?
+2. Which plugin **directly or transitively** creates it?
+3. Is that plugin **core bundled** or an external one with a version to resolve?
+4. In **which project** was the plugin applied?
+5. Is the capability a **task instance**, **task type**, **configuration**, **extension**, or **convention**?
+6. Does it take effect during the **configuration phase** or run an action only during the **execution phase**?
+7. If the plugin or its version changes, could its name or behavior change?
 
 ---
 
-## 2. Gradle core API: những đối tượng quan trọng
+## 2. Gradle Core APIs: Key Objects
 
-| API hoặc cơ chế | Trách nhiệm | Ví dụ |
+| API or Mechanism | Responsibility | Example |
 | --- | --- | --- |
-| `Project` | Mô hình một build project và các containers/services | `project.name`, `project.path`, `project.layout` |
-| `Settings` | Xác định build layout, subprojects, plugin management | `include 'app'`, `pluginManagement {}` |
-| `Gradle` | Truy cập build runtime/lifecycle services | `gradle.gradleVersion` |
-| `Task` | Đơn vị công việc, actions, inputs/outputs, dependencies | `doLast`, `dependsOn` |
-| `TaskContainer` | Đăng ký/tìm/cấu hình tasks của project | `tasks.register('hello')` |
-| `TaskProvider<T>` | Handle lazy để cấu hình/truy cập task | `tasks.named('jar')`, `dependsOn` |
-| `Provider<T>` | Giá trị tính lazy có dependency semantics | `providers.gradleProperty('mode')` |
-| `Property<T>` | Mutable lazy property có conventions và finalization | `Property<String>` |
-| `ProjectLayout` | File/Directory Providers, đường dẫn build | `layout.buildDirectory.file('x.txt')` |
-| `ConfigurationContainer` | Quản lý dependency configurations | `configurations.create('myBucket')` |
-| `DependencyHandler` | Tuyên bố dependencies giữa modules/artifacts | `dependencies { ... }` |
-| `RepositoryHandler` | Khai báo sources để resolve dependencies | `repositories { mavenCentral() }` |
-| `PluginManager` | Apply/kiểm tra/phản ứng khi plugin xuất hiện | `pluginManager.hasPlugin('java')` |
-| `ExtensionContainer` | Chứa extension objects được plugin/project tạo | `extensions.findByName('java')` |
-| `ObjectFactory` | Tạo Gradle managed objects/Property | `objects.property(String)` |
+| `Project` | Models a single build project and its containers/services | `project.name`, `project.path`, `project.layout` |
+| `Settings` | Defines build layout, subprojects, plugin management | `include 'app'`, `pluginManagement {}` |
+| `Gradle` | Accesses build runtime/lifecycle services | `gradle.gradleVersion` |
+| `Task` | Unit of work, actions, inputs/outputs, dependencies | `doLast`, `dependsOn` |
+| `TaskContainer` | Registers/finds/configures project tasks | `tasks.register('hello')` |
+| `TaskProvider<T>` | Lazy handle to configure/reference a task | `tasks.named('jar')`, `dependsOn` |
+| `Provider<T>` | Lazily computed value with dependency semantics | `providers.gradleProperty('mode')` |
+| `Property<T>` | Mutable lazy property with conventions and finalization | `Property<String>` |
+| `ProjectLayout` | File/Directory Providers and build paths | `layout.buildDirectory.file('x.txt')` |
+| `ConfigurationContainer` | Manages dependency configurations | `configurations.create('myBucket')` |
+| `DependencyHandler` | Declares dependencies between modules/artifacts | `dependencies { ... }` |
+| `RepositoryHandler` | Declares sources for resolving dependencies | `repositories { mavenCentral() }` |
+| `PluginManager` | Applies/checks/reacts when plugins are present | `pluginManager.hasPlugin('java')` |
+| `ExtensionContainer` | Holds extension objects created by plugins/projects | `extensions.findByName('java')` |
+| `ObjectFactory` | Instantiates Gradle managed objects/`Property` | `objects.property(String)` |
 | Gradle build lifecycle | Initialization, configuration, execution | tasks registered then executed |
 
-Các API này tạo **khả năng mô hình hóa** build. Ví dụ `tasks.register('hello')` hoạt động trên một project thông thường, ngay cả khi không có plugin Java. Nhưng để build Java với các conventions như `src/main/java`, `compileJava`, `test`, `jar`, bạn cần plugin phù hợp.
+These APIs provide **build modeling capabilities**. For instance, `tasks.register('hello')` works on a plain project even without the Java plugin. Yet to build Java with conventions like `src/main/java`, `compileJava`, `test`, and `jar`, you need the corresponding plugin.
 
-### 2.1. Root Project khác Settings
+### 2.1. Root Project Differs from Settings
 
-`settings.gradle` hoặc `settings.gradle.kts` chứa `rootProject.name`, `include`, `pluginManagement`. `build.gradle` hoặc `.kts` cấu hình **Project** và tasks. Không thể chép trực tiếp `settings { include(...) }` vào mọi `build.gradle` như một extension plugin.
+`settings.gradle` or `settings.gradle.kts` holds `rootProject.name`, `include`, and `pluginManagement`. `build.gradle` or `.kts` configures a **Project** and its tasks. You cannot copy `settings { include(...) }` directly into `build.gradle` like a plugin extension.
 
 `settings.gradle`:
 
@@ -125,9 +125,9 @@ tasks.register('coreHello') {
 }
 ~~~
 
-`include` là của Settings, còn `tasks` là TaskContainer của Project. Cả hai thuộc Gradle core model, nhưng ở **scope khác nhau**.
+`include` belongs to `Settings`, whereas `tasks` is `TaskContainer` on `Project`. Both belong to the Gradle core model, but in **different scopes**.
 
-### 2.2. Task registration khác task execution
+### 2.2. Task Registration Differs from Task Execution
 
 ~~~groovy
 tasks.register('hello') {
@@ -140,15 +140,15 @@ tasks.register('hello') {
 }
 ~~~
 
-- `tasks.register` **đăng ký** một task (thường lazy).
-- Trong configuration phase Gradle tạo mô hình cần thiết.
-- `doLast` là action thực thi khi task được chọn vào task graph và chạy.
-- Chỉ `./gradlew hello` mới yêu cầu action chạy; `./gradlew help` không tự thực thi hello.
-- Task có thể bị skip/UP-TO-DATE tùy inputs/outputs và build semantics.
+- `tasks.register` **registers** a task (usually lazily).
+- During the configuration phase, Gradle builds the needed model.
+- `doLast` is an action executed when the task is selected into the task graph and runs.
+- Only `./gradlew hello` requests that action to run; `./gradlew help` does not execute `hello`.
+- A task can be skipped/`UP-TO-DATE` depending on inputs/outputs and build semantics.
 
-**Task là API core; tên task hello là do chính build author đăng ký.**
+**`Task` is a core API; the task name `hello` is registered by the build author.**
 
-### 2.3. Provider và Property không chỉ dành cho Java plugin
+### 2.3. `Provider` and `Property` Are Not Just for the Java Plugin
 
 ~~~groovy
 def mode = providers.gradleProperty('mode')
@@ -162,23 +162,23 @@ tasks.register('showMode') {
 }
 ~~~
 
-Trong Groovy script, `providers` là service của Gradle Project. Đoạn này không cần Java plugin. Tuy nhiên, khi dùng configuration cache, cần tránh capture Project/script objects trong task actions; một convention plugin với typed task input là cấu trúc vững hơn cho công việc production. Đoạn trên chỉ giải thích khái niệm Provider.
+In a Groovy script, `providers` is a service on Gradle `Project`. This snippet needs no Java plugin. However, with configuration cache enabled, avoid capturing `Project`/script objects inside task actions; a convention plugin with a typed task input is a more solid structure for production. The snippet above solely illustrates the `Provider` concept.
 
-### 2.4. Dependency resolution core không quyết định tên configuration
+### 2.4. Core Dependency Resolution Does Not Dictate Configuration Names
 
-Gradle biết cách tạo và resolve `Configuration` objects. Nhưng `implementation`, `api`, `testImplementation` không phải “các biến cố định toàn cục” của Gradle:
-- `java` tạo configurations theo conventions Java.
-- `java-library` bổ sung `api` và tách API vs implementation.
-- Kotlin plugin bổ sung model/configurations phù hợp targets.
-- Android plugin thiết kế thêm build types, flavors/variants và classpaths.
+Gradle knows how to create and resolve `Configuration` objects. However, `implementation`, `api`, and `testImplementation` are not "global built-in constants" of Gradle:
+- `java` creates configurations per Java conventions.
+- `java-library` adds `api` and separates API vs implementation.
+- The Kotlin plugin adds models/configurations per targets.
+- The Android plugin designs build types, flavors/variants, and classpaths.
 
-**Configuration là cơ chế; tên và nghĩa của nhiều configurations là do plugin.**
+**`Configuration` is the mechanism; the names and semantics of most configurations come from plugins.**
 
 ---
 
-## 3. Core plugins là plugin, không phải toàn bộ core API
+## 3. Core Plugins Are Plugins, Not the Whole Core API
 
-“Core plugin” trong tài liệu Gradle nghĩa là plugin **được đóng gói sẵn trong Gradle distribution**, thường apply bằng ID không có version trong `plugins {}`:
+"Core plugin" in Gradle docs means a plugin **bundled inside the Gradle distribution**, normally applied by ID without a version in `plugins {}`:
 
 ~~~groovy
 plugins {
@@ -186,67 +186,67 @@ plugins {
 }
 ~~~
 
-Không cần khai `version` vì plugin này đi kèm Gradle Wrapper. Điều đó **không** làm `java-library` trở thành global API tự động áp vào mọi project.
+No `version` is needed because the plugin ships with the Gradle Wrapper. That **does not** turn `java-library` into a global API automatically active in every project.
 
-### 3.1. Một số core plugin nổi bật
+### 3.1. Notable Core Plugins
 
-| Plugin ID | Đóng góp tiêu biểu | Lưu ý |
+| Plugin ID | Typical Contributions | Notes |
 | --- | --- | --- |
-| `base` | `clean`, `assemble`, `check`, `build` lifecycle tasks | Lifecycle conventions do plugin tạo |
-| `java` | Source sets, JavaCompile/Test/Jar tasks, Java dependency configurations | `compileJava`, `test`, `jar`, `java {}` |
-| `java-library` | Mở rộng Java với `api` vs `implementation` | Dành cho reusable Java libraries |
-| `application` | `run`, `startScripts`, `installDist`, `distZip`, `distTar`, `application {}` | Áp dụng Java/Distribution tương ứng |
-| `maven-publish` | `publishing {}`, MavenPublication và publish tasks | Không phải mọi project đều có publish |
-| `signing` | `signing {}`, sign tasks và signature artifacts | Không tự cấp key |
-| `jacoco` | Coverage-related tasks và report integrations | Coverage verification gate cần cấu hình |
-| `java-platform` | Platform/constraints/BOM-style publishing | Không compile Java sources |
-| `groovy` | Compile Groovy, Groovydoc, Groovy configurations | Là core plugin, khác Groovy DSL script |
-| `java-gradle-plugin` | Hỗ trợ author/publish Gradle plugins và descriptors | Dùng trong plugin development |
+| `base` | `clean`, `assemble`, `check`, `build` lifecycle tasks | Lifecycle conventions created by plugin |
+| `java` | Source sets, `JavaCompile`/`Test`/`Jar` tasks, Java dependency configurations | `compileJava`, `test`, `jar`, `java {}` |
+| `java-library` | Extends `java` with `api` vs `implementation` | For reusable Java libraries |
+| `application` | `run`, `startScripts`, `installDist`, `distZip`, `distTar`, `application {}` | Applies Java/Distribution support |
+| `maven-publish` | `publishing {}`, `MavenPublication`, and publish tasks | Not every project publishes |
+| `signing` | `signing {}`, sign tasks, and signature artifacts | Does not supply keys automatically |
+| `jacoco` | Coverage tasks and report integrations | Coverage verification gates need setup |
+| `java-platform` | Platform/constraints/BOM-style publishing | Does not compile Java sources |
+| `groovy` | Compiles Groovy, Groovydoc, Groovy configurations | Core plugin, distinct from Groovy DSL scripts |
+| `java-gradle-plugin` | Aids authoring/publishing Gradle plugins and descriptors | Used in plugin development |
 
-**Quan trọng:** `java`/`java-library` là plugins có sẵn, nhưng `implementation` chỉ có khi JVM Java model tương ứng được apply. `maven-publish` là core plugin nhưng `publishing {}` không phải Project method mặc định cho mọi project.
+**Important:** `java`/`java-library` are built-in plugins, yet `implementation` exists only when the corresponding JVM Java model is applied. `maven-publish` is a core plugin, yet `publishing {}` is not a default `Project` method in every project.
 
-### 3.2. `assemble` và `build` cũng có nguồn gốc plugin
+### 3.2. `assemble` and `build` Also Come from a Plugin
 
-Các lifecycle tasks này được đưa vào bởi `base` plugin, thường được các JVM/application plugins apply transitively. Một root Project **không apply plugin nào** vẫn có thể đăng ký task thủ công nhưng không nên giả định mọi lifecycle task đều tồn tại ở đó.
+These lifecycle tasks are introduced by the `base` plugin, commonly applied transitively by JVM/application plugins. A root `Project` **applying no plugins** can still register tasks manually, but must not assume those lifecycle tasks exist there.
 
-### 3.3. `java-library` khác `java`
+### 3.3. `java-library` Differs from `java`
 
-`java-library` áp Java functionality và bổ sung API/implementation separation:
-- `api` cho dependencies được phơi vào compile classpath của consumers.
-- `implementation` cho dependencies nội bộ của library.
-- Compilation/test/JAR conventions từ Java model.
+`java-library` applies Java functionality and adds API/implementation separation:
+- `api` for dependencies exposed on consumers' compile classpaths.
+- `implementation` for internal library dependencies.
+- Compilation/test/JAR conventions from the Java model.
 
-Không nhầm `api` Gradle **core API** (nhóm interface của Gradle) với `api` **dependency configuration** do Java Library plugin đưa vào. Hai từ trùng tên nhưng không cùng khái niệm.
+Do not confuse Gradle's **core API** (Gradle's set of interfaces) with the **`api` dependency configuration** introduced by the Java Library plugin. The two share a name but are unrelated concepts.
 
-### 3.4. `application` khác `java`
+### 3.4. `application` Differs from `java`
 
-`java` cung cấp Java compilation/test/JAR. `application` bổ sung khả năng **chạy application**, chỉ định mainClass và tạo distributions có start scripts/dependencies. Nếu project chỉ apply `java`, `:app:run` và `:app:distZip` không mặc định có; cần `application` hoặc plugin tương đương.
+`java` provides Java compilation, tests, and JAR packaging. `application` adds the ability to **run the application**, specify `mainClass`, and build distributions with start scripts/dependencies. If a project applies only `java`, `:app:run` and `:app:distZip` do not exist by default; `application` or an equivalent plugin is needed.
 
 ---
 
-## 4. External plugins: mỗi hệ sinh thái bổ sung một mô hình
+## 4. External Plugins: Each Ecosystem Adds Its Own Model
 
-External/community plugin được publish ngoài Gradle distribution, thường cần plugin ID **và version**, cùng plugin repository tương ứng.
+External/community plugins are published outside the Gradle distribution, usually requiring both a plugin ID **and a version**, plus an appropriate plugin repository.
 
-### 4.1. Ma trận hệ sinh thái
+### 4.1. Ecosystem Matrix
 
-| Hệ sinh thái | Plugin ví dụ | DSL/task tiêu biểu | Không phải Gradle core mặc định |
+| Ecosystem | Example Plugin | Typical DSL/Tasks | Not Gradle Core Default |
 | --- | --- | --- | --- |
 | Kotlin JVM | `org.jetbrains.kotlin.jvm` | `kotlin {}`, `compileKotlin`, `compileTestKotlin`, Kotlin compiler options | Kotlin compilation |
-| Kotlin Multiplatform | `org.jetbrains.kotlin.multiplatform` | `kotlin { targets/sourceSets }`, tasks theo target | KMP targets/variants |
+| Kotlin Multiplatform | `org.jetbrains.kotlin.multiplatform` | `kotlin { targets/sourceSets }`, per-target tasks | KMP targets/variants |
 | Android application | `com.android.application` | `android {}`, `assembleDebug`, Android variant tasks | Android SDK model |
 | Android library | `com.android.library` | Android library variants/AAR packaging | AAR model |
-| Spring Boot | `org.springframework.boot` | `bootJar`, `bootRun` khi plugin/Java context phù hợp | Spring Boot packaging |
+| Spring Boot | `org.springframework.boot` | `bootJar`, `bootRun` when plugin/Java context fits | Spring Boot packaging |
 | Shadow | Shadow plugin | `shadowJar`, dependency bundling | Fat/uber-JAR conventions |
 | Spotless | `com.diffplug.spotless` | `spotlessApply`, `spotlessCheck` | Formatting policies |
-| Protobuf | Protobuf Gradle plugin | Proto source sets/generation/compile wiring | protoc integration |
-| Other frameworks | Plugin phù hợp | Custom extension/tasks/variants | Framework-specific work |
+| Protobuf | Protobuf Gradle plugin | Proto source sets/generation/compile wiring | `protoc` integration |
+| Other frameworks | Appropriate plugin | Custom extensions/tasks/variants | Framework-specific work |
 
-Các tasks trong bảng là **điển hình**, không bảo đảm cùng tên ở mọi plugin version và cấu hình. Android tasks thay đổi theo build variants; Spring Boot plugin có tương tác với Java/War/application plugins; Shadow plugin ID đã thay đổi giữa các thế hệ. Luôn kiểm documentation và **phiên bản plugin thực tế**.
+The tasks in the table are **typical**, not guaranteed to have identical names across every plugin version and setup. Android tasks vary with build variants; the Spring Boot plugin interacts with Java/War/application plugins; the Shadow plugin ID has changed across generations. Always verify documentation and the **actual plugin version**.
 
-### 4.2. Kotlin JVM là external plugin
+### 4.2. Kotlin JVM Is an External Plugin
 
-Một ví dụ Kotlin JVM build script fragment:
+Example Kotlin JVM build script fragment:
 
 ~~~groovy
 plugins {
@@ -254,11 +254,11 @@ plugins {
 }
 ~~~
 
-Plugin JetBrains Kotlin được resolve theo plugin repositories và compatibility. Khi áp dụng, nó cung cấp Kotlin compilation tasks và DSL/model riêng. **Gradle có thể dùng Kotlin DSL để viết `build.gradle.kts` mà không cần apply Kotlin JVM plugin**; Kotlin DSL là ngôn ngữ build script, còn KGP là compiler/build integration cho nguồn `.kt` trong dự án.
+The JetBrains Kotlin plugin is resolved via plugin repositories and compatibility rules. When applied, it supplies Kotlin compilation tasks and its own DSL/model. **Gradle can use Kotlin DSL to write `build.gradle.kts` without applying the Kotlin JVM plugin**; Kotlin DSL is the build script language, whereas KGP is the compiler/build integration for `.kt` sources in the project.
 
 ### 4.3. Android Gradle Plugin (AGP)
 
-Ví dụ fragment ở Android app project (không phải lab Java17 này):
+Example fragment in an Android app project (not this Java 17 lab):
 
 ~~~groovy
 plugins {
@@ -277,15 +277,15 @@ android {
 }
 ~~~
 
-Đây là **minh họa DSL**, cần Android SDK đúng, AGP/Gradle/JDK compatibility và repository plugin resolution (thường có Google Maven). Không thể chạy bằng JDK + Gradle Wrapper đơn thuần nếu thiếu Android SDK. **`android {}` do AGP đóng góp**, không phải built-in Gradle Project extension. Android build variants/task graph cũng do AGP model, không phải tên global task của Gradle.
+This is **DSL illustration**, requiring the right Android SDK, AGP/Gradle/JDK compatibility, and plugin resolution repositories (typically Google Maven). It cannot run with just a JDK and Gradle Wrapper if the Android SDK is absent. **`android {}` is contributed by AGP**, not a built-in Gradle `Project` extension. Android build variants and the task graph also come from AGP's model, not global Gradle task names.
 
 ### 4.4. Spring Boot
 
-Plugin Spring Boot có thể bổ sung `bootJar`, `bootRun`, configuration for executable archives và build image integrations theo version và các plugins cùng được áp dụng. Một Java project **chỉ apply `java`** không tự có `bootJar`; một project có `spring-boot-starter` **dependency** cũng không tương đương với **áp Spring Boot Gradle plugin**.
+The Spring Boot plugin can contribute `bootJar`, `bootRun`, executable archive configurations, and build image integrations depending on version and co-applied plugins. A Java project **applying only `java`** does not automatically get `bootJar`; having a `spring-boot-starter` **dependency** is also not the same as **applying the Spring Boot Gradle plugin**.
 
-### 4.5. Dependency không phải plugin
+### 4.5. A Dependency Is Not a Plugin
 
-So sánh:
+Compare:
 
 ~~~groovy
 plugins {
@@ -297,17 +297,17 @@ dependencies {
 }
 ~~~
 
-Dòng `plugins` **thực thi plugin code cấu hình build**. Dòng `implementation` **thêm library artifact vào classpath/runtime graph** qua configuration do plugin Java tạo. Thêm Maven dependency vào `implementation` không có nghĩa áp plugin Gradle, trừ khi một plugin khác có logic đọc dependency đó.
+The `plugins` line **executes plugin code that configures the build**. The `implementation` line **adds a library artifact to the classpath/runtime graph** through the configuration created by the Java plugin. Adding a Maven dependency to `implementation` never applies a Gradle plugin, unless another plugin explicitly inspects that configuration.
 
-### 4.6. Không copy DSL từ project khác mà không copy plugin
+### 4.6. Do Not Copy DSL from Another Project Without Copying Its Plugin
 
-Một snippet `android { compileSdk 36 }` chỉ có nghĩa trong project có Android plugin. `kotlin { jvmToolchain(17) }` yêu cầu Kotlin plugin thích hợp. `publishing {}` yêu cầu maven-publish; `application {}` yêu cầu application. Trước khi sử dụng DSL, hãy xác định **plugin ID, version, scope và source repository**.
+An `android { compileSdk 36 }` block only makes sense in a project with an Android plugin. `kotlin { jvmToolchain(17) }` requires an appropriate Kotlin plugin. `publishing {}` requires `maven-publish`; `application {}` requires `application`. Before using any DSL block, identify the **plugin ID, version, scope, and source repository**.
 
 ---
 
-## 5. Plugin được áp dụng như thế nào?
+## 5. How Are Plugins Applied?
 
-### 5.1. Project plugins trong `plugins {}`
+### 5.1. Project Plugins in `plugins {}`
 
 Groovy DSL:
 
@@ -325,7 +325,7 @@ plugins {
 }
 ~~~
 
-Core plugin ID có sẵn trong Gradle distribution. External plugin thường khai version:
+Core plugin IDs are bundled in the Gradle distribution. External plugins normally declare a version:
 
 ~~~groovy
 plugins {
@@ -333,13 +333,13 @@ plugins {
 }
 ~~~
 
-Không dùng version chỉ vì thấy trên một bài blog cũ; cần compatibility matrix cho Gradle Wrapper/JDK/plugin version thực tế.
+Do not pick a version just from an old blog post; consult the compatibility matrix for your actual Gradle Wrapper/JDK/plugin versions.
 
-### 5.2. `pluginManagement` khác `repositories`
+### 5.2. `pluginManagement` Differs from `repositories`
 
-`pluginManagement { repositories { ... } }` trong **settings.gradle** định nghĩa nơi tìm **plugin marker/artifacts** khi dùng plugins DSL; `repositories { ... }` trong Project định nghĩa nơi resolve **project dependencies**.
+`pluginManagement { repositories { ... } }` in **`settings.gradle`** defines where to look up **plugin markers/artifacts** for the `plugins` DSL; `repositories { ... }` in a `Project` defines where to resolve **project dependencies**.
 
-Ví dụ settings fragment:
+Example settings fragment:
 
 ~~~groovy
 pluginManagement {
@@ -351,11 +351,11 @@ pluginManagement {
 }
 ~~~
 
-Với Android có thể cần Google Maven; với enterprise có thể dùng approved internal mirror. Đừng nghĩ đã thêm `mavenCentral()` vào Project dependencies là chắc chắn plugin resolution được.
+Android may need Google Maven; enterprises may use approved internal mirrors. Do not assume adding `mavenCentral()` to project dependencies guarantees plugin resolution works.
 
-### 5.3. `apply false` chỉ resolve/declare, chưa áp plugin vào project
+### 5.3. `apply false` Resolves/Declares Without Applying the Plugin to the Project
 
-Trong multi-project root build:
+In a multi-project root build:
 
 ~~~groovy
 plugins {
@@ -363,7 +363,7 @@ plugins {
 }
 ~~~
 
-Ý nghĩa thường là đưa plugin vào cơ chế resolution/classpath phù hợp mà **không apply** vào root project. Root không tự có `compileKotlin`. Subproject cần:
+This brings the plugin into the resolution mechanism/classpath without **applying** it to the root project. Root does not gain `compileKotlin`. Subprojects apply:
 
 ~~~groovy
 plugins {
@@ -371,9 +371,9 @@ plugins {
 }
 ~~~
 
-Cách khai báo này phụ thuộc Gradle/plugin management setup; không cần dùng cho core Java plugin lab. Đặc biệt với `alias(libs.plugins.example) apply false`, catalog alias **không tự apply plugin**.
+This style depends on your Gradle/plugin management setup and is unnecessary for the core Java plugin lab. In particular, with `alias(libs.plugins.example) apply false`, the catalog alias **does not automatically apply the plugin**.
 
-### 5.4. Plugin apply scope là theo Project
+### 5.4. Plugin Application Scope Is Per-Project
 
 ~~~text
 rootProject
@@ -383,39 +383,39 @@ rootProject
   +-- :app (application)
 ~~~
 
-`:library` và `:app` có plugin sets khác nhau. Việc root biết đến `:app` không tự làm root có `application {}` hay `run`. Một plugin được apply ở `:app` không mặc nhiên apply vào `:library`.
+`:library` and `:app` have different sets of plugins. Root knowing about `:app` does not give root `application {}` or `run`. A plugin applied to `:app` is not automatically applied to `:library`.
 
-### 5.5. Plugins có thể apply plugins khác
+### 5.5. Plugins Can Apply Other Plugins
 
-`application` áp Java/Distribution functionality; `java-library` áp Java model. Vì vậy:
+`application` applies Java/Distribution functionality; `java-library` applies the Java model. Thus:
 
-- Một plugin có thể là **nguyên nhân gián tiếp** tạo task.
-- `plugins.hasPlugin('java')` có thể true dù build script chỉ ghi `id 'application'`.
-- Không chỉ đọc một dòng `plugins {}` để suy ra toàn bộ plugin graph.
+- One plugin can be the **indirect creator** of a task.
+- `plugins.hasPlugin('java')` can be `true` even if the build script only says `id 'application'`.
+- Do not infer the entire plugin graph by reading only a single line in `plugins {}`.
 
-### 5.6. Plugin order và callbacks
+### 5.6. Plugin Order and Callbacks
 
-Khi một convention plugin cần cấu hình Java chỉ khi Java plugin đã có, dùng:
+When a convention plugin needs to configure Java only if the Java plugin is present, use:
 
 ~~~groovy
 pluginManager.withPlugin('java') {
     tasks.named('compileJava') {
-        // Cấu hình Java task khi plugin đã hiện diện.
+        // Configure the Java task once the plugin is present.
     }
 }
 ~~~
 
-Đây là **configuration fragment** bên trong Project build logic/convention plugin; không đặt `withPlugin` trong task action. Callback giúp tránh truy cập task/extension quá sớm, nhưng phải review behavior của plugin/Gradle version và không dùng `afterEvaluate` như giải pháp mặc định cho mọi thứ.
+This is a **configuration fragment** inside project build logic/convention plugins; never put `withPlugin` inside a task action. Callbacks prevent accessing tasks/extensions too early, though you should verify behavior for your plugin/Gradle version and avoid using `afterEvaluate` as a catch-all hammer.
 
 ---
 
-## 6. Task type và task instance khác nhau
+## 6. Task Types and Task Instances Differ
 
-### 6.1. Task type là kiểu, task name là instance
+### 6.1. Task Type Is the Class; Task Name Is the Instance
 
-Gradle có API `Task` và nhiều task types. Một plugin có thể dùng `JavaCompile` làm type cho task `compileJava`, dùng `Test` cho task `test`, `Jar` cho `jar`. **Có class type được hỗ trợ** không nghĩa **task với name đó đã được đăng ký**.
+Gradle has a `Task` API and many task types. A plugin might use `JavaCompile` as the type for task `compileJava`, `Test` for task `test`, and `Jar` for `jar`. **Having a supported class type** does not mean **a task instance with that name is registered**.
 
-Ví dụ `tasks.register('customArchive', Zip)` tự đăng ký một Zip task bằng Gradle task class/API:
+For instance, `tasks.register('customArchive', Zip)` registers a `Zip` task using Gradle's task class/API:
 
 ~~~groovy
 tasks.register('customArchive', Zip) {
@@ -425,19 +425,19 @@ tasks.register('customArchive', Zip) {
 }
 ~~~
 
-**Chỉ là fragment**: `public-files` cần tồn tại nếu bạn muốn archive có contents. Task do bạn đăng ký, không phải `distZip` của Application plugin. Hai task đều có thể dùng Zip technology nhưng nguồn task khác.
+**Fragment only**: `public-files` must exist if you want content in the archive. This task is registered by you, not `distZip` from the Application plugin. Both tasks use Zip technology, yet their origins differ.
 
-### 6.2. `tasks.named` chỉ đúng khi task đã được đăng ký
+### 6.2. `tasks.named` Succeeds Only When the Task Is Already Registered
 
 ~~~groovy
 tasks.named('compileJava') {
-    // Chỉ hợp lệ khi plugin tạo compileJava trong project.
+    // Valid only when a plugin creates compileJava in this project.
 }
 ~~~
 
-Nếu chưa apply Java-related plugin, đoạn này có thể thất bại ngay trong configuration với unknown task. Hãy apply plugin trước hoặc dùng plugin callback để cấu hình khi task xuất hiện.
+If no Java-related plugin has been applied, this fails immediately during configuration with an unknown task error. Apply the plugin first or use a plugin callback to configure the task when it appears.
 
-### 6.3. `tasks.register` và `tasks.named` giúp configuration avoidance
+### 6.3. `tasks.register` and `tasks.named` Enable Configuration Avoidance
 
 ~~~groovy
 def reportTask = tasks.register('makeReport') {
@@ -454,45 +454,45 @@ tasks.register('verifyReport') {
 }
 ~~~
 
-TaskProvider giúp nối dependencies mà không cần `get()` ngay. Với production, tốt hơn khai báo inputs/outputs bằng typed task properties để Gradle incremental build/cache hoạt động đúng. Ví dụ trên chỉ minh họa relationship.
+`TaskProvider` lets you wire dependencies without calling `get()` eagerly. In production, prefer declaring inputs/outputs via typed task properties so Gradle incremental builds/caching work properly. The snippet above only illustrates the relationship.
 
-### 6.4. Không dùng `tasks.all` và eager realization tùy tiện
+### 6.4. Avoid `tasks.all` and Eager Realization
 
-Một plugin eager-configure hàng nghìn tasks có thể làm `help` chậm. Ưu tiên `tasks.register`, `tasks.named`, `tasks.withType(...).configureEach` thay cho pattern eager khi áp dụng được. Lazy configuration là cơ chế Gradle core; plugin tác động trực tiếp tới lượng cấu hình phải xử lý.
+A plugin eagerly configuring thousands of tasks can slow down even `help`. Prefer `tasks.register`, `tasks.named`, and `tasks.withType(...).configureEach` over eager patterns whenever possible. Lazy configuration is a Gradle core mechanism; plugins directly affect how much configuration work is performed.
 
 ---
 
-## 7. Configuration, extension và convention: ba thứ dễ lẫn
+## 7. Configuration, Extension, and Convention: Three Easily Confused Concepts
 
 ### 7.1. Configuration
 
-Configuration tổ chức dependencies/variants; ví dụ Java Library plugin tạo `api`, `implementation`, `compileClasspath`, `runtimeClasspath` theo vai trò declarable/resolvable/consumable. Không tự resolve mọi configuration như nhau; nhiều configurations chỉ dùng khai báo bucket hoặc publication.
+A `Configuration` organizes dependencies/variants; for example, the Java Library plugin creates `api`, `implementation`, `compileClasspath`, and `runtimeClasspath` in declarable/resolvable/consumable roles. Never try resolving every configuration alike; many exist strictly as dependency declaration buckets or consumable publications.
 
 ### 7.2. Extension
 
-Plugin có thể đăng ký một object trong `ExtensionContainer`. Ví dụ:
-- Java plugin đăng ký Java model cho `java {}`.
-- Application plugin đăng ký application model cho `application {}`.
-- Maven Publish plugin đăng ký publishing model cho `publishing {}`.
-- Android Gradle Plugin đăng ký Android model cho `android {}`.
-- Kotlin Gradle Plugin đăng ký Kotlin model cho `kotlin {}`.
+Plugins can register an object in `ExtensionContainer`. For example:
+- Java plugin registers the Java model for `java {}`.
+- Application plugin registers the application model for `application {}`.
+- Maven Publish plugin registers the publishing model for `publishing {}`.
+- Android Gradle Plugin registers the Android model for `android {}`.
+- Kotlin Gradle Plugin registers the Kotlin model for `kotlin {}`.
 
-Không hiểu `java {}` là function built-in trên Gradle base Project. DSL block này được Groovy/Kotlin script accessors biểu diễn **extension được plugin cung cấp**.
+Do not think `java {}` is a built-in function on Gradle's base `Project`. That DSL block is exposed via Groovy/Kotlin script accessors for the **extension provided by the plugin**.
 
 ### 7.3. Convention
 
-Convention là **giá trị/mẫu mặc định** của plugin, không phải luật vĩnh viễn của engine:
-- Java plugin mặc định `src/main/java` và `src/test/java`.
-- JAR task theo convention từ Java plugin.
-- Application plugin tạo start scripts và distributions.
-- Android plugin định nghĩa variant graph theo build types/flavors.
-- Kotlin plugin có conventions riêng cho Kotlin source sets/compilation.
+A convention is a plugin's **default value or pattern**, not an immutable law of the engine:
+- The Java plugin defaults to `src/main/java` and `src/test/java`.
+- The `jar` task follows Java plugin conventions.
+- The Application plugin creates start scripts and distributions.
+- The Android plugin defines a variant graph from build types/flavors.
+- The Kotlin plugin defines conventions for Kotlin source sets/compilations.
 
-Bạn có thể override conventions khi được API cho phép, nhưng phải bảo toàn task inputs/outputs, dependency graphs và configuration-cache compatibility.
+You can override conventions when APIs permit, while preserving task inputs/outputs, dependency graphs, and configuration-cache compatibility.
 
-### 7.4. `implementation` không phải extension
+### 7.4. `implementation` Is Not an Extension
 
-Trong:
+In:
 
 ~~~groovy
 dependencies {
@@ -500,15 +500,15 @@ dependencies {
 }
 ~~~
 
-`implementation` là một **dependency configuration name** đã được Java model tạo, không phải method mọi Project đều có. Groovy DSL khiến nó trông như method, còn Kotlin DSL sinh type-safe accessors theo plugin model. Cần đọc tài liệu configuration tương ứng, đừng suy diễn từ cú pháp giống nhau.
+`implementation` is a **dependency configuration name** created by the Java model, not a method every `Project` has. Groovy DSL makes it look like a method call, while Kotlin DSL generates type-safe accessors from the plugin model. Consult the relevant configuration docs rather than guessing from similar syntax.
 
 ---
 
-## 8. Lab Java 17: cùng engine, hai plugin sets
+## 8. Java 17 Lab: Same Engine, Two Plugin Sets
 
-Lab có một root Project tạo task bằng core Task API, subproject `:library` dùng core **java-library plugin**, subproject `:app` dùng core **application plugin**. Không cần Kotlin/Android SDK, Maven dependencies hoặc third-party plugin.
+The lab has a root `Project` registering a task via the core Task API, subproject `:library` using the core **java-library plugin**, and subproject `:app` using the core **application plugin**. No Kotlin/Android SDK, Maven dependencies, or third-party plugins are needed.
 
-### 8.1. Cấu trúc project
+### 8.1. Project Structure
 
 ~~~text
 gradle-capability-lab/
@@ -528,18 +528,18 @@ gradle-capability-lab/
     └── src/main/java/lab/app/Main.java
 ~~~
 
-Gradle Wrapper phải được tạo từ Gradle distribution tin cậy hoặc dùng Wrapper đã được commit từ một project đúng version. Không tự tạo gradle-wrapper.jar. Cần **JDK 17** và Gradle Wrapper tương thích Java 17.
+The Gradle Wrapper must be generated from a trusted Gradle distribution or copied from a committed project of the right version. Never hand-craft `gradle-wrapper.jar`. **JDK 17** and a Java 17-compatible Gradle Wrapper are required.
 
-### 8.2. settings.gradle
+### 8.2. `settings.gradle`
 
 ~~~groovy
 rootProject.name = 'gradle-capability-lab'
 include 'library', 'app'
 ~~~
 
-Settings API định nghĩa root và hai subprojects. Nó **không** apply Java plugin cho toàn build.
+The Settings API defines the root and two subprojects. It **does not** apply the Java plugin to the entire build.
 
-### 8.3. Root build.gradle — chỉ dùng core Task API
+### 8.3. Root `build.gradle` — Using Only the Core Task API
 
 ~~~groovy
 tasks.register('coreHello') {
@@ -552,9 +552,9 @@ tasks.register('coreHello') {
 }
 ~~~
 
-**Không có plugins block** trong root. Vẫn có thể đăng ký task vì `TaskContainer` thuộc core Project API. Không suy ra root tự có Java's `compileJava` hoặc Application's `distZip`.
+**There is no `plugins` block** in root. Registering a task still works because `TaskContainer` is part of the core `Project` API. Do not assume root automatically has Java's `compileJava` or Application's `distZip`.
 
-### 8.4. library/build.gradle
+### 8.4. `library/build.gradle`
 
 ~~~groovy
 plugins {
@@ -573,9 +573,9 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-`java {}` và `JavaCompile` configuration có nghĩa vì `java-library` áp Java plugin. `java-library` thêm `api`/`implementation` configuration semantics cho Java library consumers.
+`java {}` and `JavaCompile` configuration are valid because `java-library` applies the Java plugin. `java-library` adds `api`/`implementation` configuration semantics for Java library consumers.
 
-### 8.5. library/src/main/java/lab/library/Message.java
+### 8.5. `library/src/main/java/lab/library/Message.java`
 
 ~~~java
 package lab.library;
@@ -590,9 +590,9 @@ public final class Message {
 }
 ~~~
 
-Java17 class không cần external libraries. `compileJava` của `:library` được plugin tạo, không phải một task đã viết thủ công trong build.gradle.
+Java 17 class needing no external libraries. `:library`'s `compileJava` is created by the plugin, not written manually in `build.gradle`.
 
-### 8.6. app/build.gradle
+### 8.6. `app/build.gradle`
 
 ~~~groovy
 plugins {
@@ -619,12 +619,12 @@ application {
 }
 ~~~
 
-- `application` plugin đóng góp `run`, `startScripts`, `distZip` và `application {}`.
-- Plugin này áp Java model transitively, nên có `java {}` và `implementation`.
-- `implementation project(':library')` dùng Gradle project dependency mechanism cùng configuration do Java plugin model đăng ký.
-- Không cần một task shell thủ công để build :library trước :app; Gradle tính task dependencies từ Project dependency.
+- The `application` plugin contributes `run`, `startScripts`, `distZip`, and `application {}`.
+- This plugin applies the Java model transitively, giving you `java {}` and `implementation`.
+- `implementation project(':library')` uses Gradle's project dependency mechanism with the configuration registered by the Java plugin model.
+- You do not need a manual shell task to build `:library` before `:app`; Gradle infers task dependencies from the `Project` dependency.
 
-### 8.7. app/src/main/java/lab/app/Main.java
+### 8.7. `app/src/main/java/lab/app/Main.java`
 
 ~~~java
 package lab.app;
@@ -643,7 +643,7 @@ public final class Main {
 }
 ~~~
 
-### 8.8. Chạy root task
+### 8.8. Running the Root Task
 
 Linux/macOS:
 
@@ -657,15 +657,15 @@ Windows PowerShell:
 .\gradlew.bat :coreHello
 ~~~
 
-Dòng stdout **do task in chính xác**:
+**Exact stdout line printed by the task:**
 
 ~~~text
 CORE_TASK_OK
 ~~~
 
-Gradle còn task logs và BUILD SUCCESSFUL. Đây là task tự đăng ký từ core Task API, không cần Java/Application plugin ở root.
+Gradle also prints task logs and `BUILD SUCCESSFUL`. This task is registered directly via the core Task API without needing Java or Application plugins at root.
 
-### 8.9. Chạy application plugin task
+### 8.9. Running the Application Plugin Task
 
 Linux/macOS:
 
@@ -679,32 +679,32 @@ PowerShell:
 .\gradlew.bat :app:run
 ~~~
 
-Dòng stdout **do Java main in chính xác**:
+**Exact stdout line printed by Java `main`:**
 
 ~~~text
 PLUGIN_APP_OK: LIBRARY_READY
 ~~~
 
-Điều này chứng minh `:app:run` do application plugin cung cấp và `:library` được build qua project dependency graph.
+This proves `:app:run` is supplied by the `application` plugin and `:library` is built through the project dependency graph.
 
-### 8.10. Build hai modules
+### 8.10. Building Both Modules
 
 ~~~bash
 ./gradlew :library:jar :app:distZip
 ~~~
 
-`:library:jar` là task từ Java plugin model được `java-library` áp dụng; `:app:distZip` do application/distribution model đóng góp. Gradle sẽ sinh JAR và distribution archive theo plugin conventions.
+`:library:jar` comes from the Java plugin model applied by `java-library`; `:app:distZip` is contributed by the application/distribution model. Gradle produces the JAR and distribution archive per plugin conventions.
 
-Kết quả thường có:
+Typical outputs:
 
 ~~~text
 library/build/libs/library.jar
 app/build/distributions/app.zip
 ~~~
 
-Tên archive thực tế có thể bao gồm project version tùy config; ở lab chưa set version explicit, filename conventions có thể thay theo Gradle version. Không hardcode artifact name cho production nếu cần provenance/versioning.
+Actual archive names can include a project version depending on config; because the lab omits an explicit `version`, filename conventions may vary across Gradle versions. Never hardcode artifact names in production when provenance/versioning is needed.
 
-### 8.11. So danh sách tasks
+### 8.11. Comparing Task Lists
 
 ~~~bash
 ./gradlew :tasks --all
@@ -712,25 +712,25 @@ Tên archive thực tế có thể bao gồm project version tùy config; ở la
 ./gradlew :app:tasks --all
 ~~~
 
-Quan sát:
-- Root có `coreHello`, không có `:app:run` như task của root.
-- `:library` có `compileJava`, `jar`, `test` và related Java lifecycle tasks.
-- `:app` ngoài Java tasks còn có `run`, `startScripts`, `distZip`.
-- Root `:tasks --all` có thể hiển thị tasks subprojects tùy CLI/view; dùng **fully qualified task paths** để tránh hiểu nhầm nguồn task.
+Observations:
+- Root has `coreHello`, not `:app:run` as a root task.
+- `:library` has `compileJava`, `jar`, `test`, and related Java lifecycle tasks.
+- `:app` has `run`, `startScripts`, and `distZip` in addition to Java tasks.
+- Root `:tasks --all` may show subproject tasks depending on CLI/view; use **fully qualified task paths** to avoid misattributing task origin.
 
-**Quan trọng:** Khi Java project không có test sources/framework, task `test` có thể `NO-SOURCE` hoặc không chạy tests. Việc có `test` task không chứng minh có một unit test thực sự chạy thành công.
+**Important:** When a Java project has no test sources/framework, the `test` task can report `NO-SOURCE` or execute zero tests. Having a `test` task does not prove unit tests actually ran and passed.
 
-### 8.12. Chạy thử task không tồn tại đúng scope
+### 8.12. Testing a Task Outside Its Scope
 
 ~~~bash
 ./gradlew :library:distZip
 ~~~
 
-Với đúng lab trên, `java-library` không tạo `distZip`, nên lệnh này được kỳ vọng **thất bại do task không tồn tại**. Đây là negative test có chủ đích: source Gradle core API vẫn có thể biết `Zip` type, nhưng `distZip` là task instance do plugin mô hình phân phối tạo.
+With the exact lab above, `java-library` does not create `distZip`, so this command is expected to **fail because the task does not exist**. This is an intentional negative test: Gradle's core API knows the `Zip` type, while `distZip` is a task instance created by the distribution plugin model.
 
-Không dùng lệnh này trong normal CI success path. Nếu Gradle báo task khác được gợi ý, xem task path cụ thể chứ không giả sử `distZip` là global feature.
+Do not put this command in normal CI success paths. If Gradle suggests another task, check the specific task path rather than assuming `distZip` is a global feature.
 
-### 8.13. Chạy Java độc lập không dùng Gradle
+### 8.13. Running Java Standalone Without Gradle
 
 Linux/macOS:
 
@@ -749,7 +749,7 @@ javac --release 17 -encoding UTF-8 \
 java -cp out/app:out/lib lab.app.Main
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 PLUGIN_APP_OK: LIBRARY_READY
@@ -767,15 +767,15 @@ javac --release 17 -encoding UTF-8 -cp out\lib -d out\app app\src\main\java\lab\
 java -cp "out\app;out\lib" lab.app.Main
 ~~~
 
-Dùng javac chứng minh Java program hoạt động độc lập. Nó **không tái tạo Gradle source set/task/model**, và không thay thế CI Gradle tests.
+Using `javac` proves the Java program works independently. It **does not recreate Gradle's source sets, tasks, or model**, nor does it replace CI Gradle tests.
 
 ---
 
-## 9. Mở rộng lab: custom plugin trong buildSrc
+## 9. Extending the Lab: Custom Plugin in `buildSrc`
 
-Một Gradle plugin có thể do **team tự tạo** và vẫn dựa trên core APIs. Để chứng minh plugin thực sự **đóng góp task**, tạo optional buildSrc plugin. Phần này là một **bước mở rộng sau khi lab 8 đã chạy**, không cần cho ứng dụng Java hoạt động.
+A Gradle plugin can be **authored by your team** while still relying on core APIs. To prove plugins genuinely **contribute tasks**, add an optional `buildSrc` plugin. This is an **extension step after Lab 8 already runs**, unnecessary for the Java app itself to work.
 
-### 9.1. Cây thư mục bổ sung
+### 9.1. Additional Directory Tree
 
 ~~~text
 gradle-capability-lab/
@@ -784,9 +784,9 @@ gradle-capability-lab/
     └── src/main/java/lab/build/GreetingPlugin.java
 ~~~
 
-BuildSrc là một auxiliary build được Gradle xử lý để đưa build logic lên classpath của main build. Nó có build.gradle riêng; apply `java-gradle-plugin` là dùng **core Gradle plugin dành cho plugin authoring**.
+`buildSrc` is an auxiliary build processed by Gradle to put build logic onto the main build's classpath. It has its own `build.gradle`; applying `java-gradle-plugin` uses a **core Gradle plugin dedicated to plugin authoring**.
 
-### 9.2. buildSrc/build.gradle
+### 9.2. `buildSrc/build.gradle`
 
 ~~~groovy
 plugins {
@@ -803,9 +803,9 @@ gradlePlugin {
 }
 ~~~
 
-`gradlePlugin {}` không phải global Gradle DSL. Nó xuất hiện vì **java-gradle-plugin**. Khối này định nghĩa **plugin ID** và **implementation class** được đóng gói.
+`gradlePlugin {}` is not a global Gradle DSL. It exists because of **`java-gradle-plugin`**. This block defines the **plugin ID** and **implementation class** being packaged.
 
-### 9.3. buildSrc/src/main/java/lab/build/GreetingPlugin.java
+### 9.3. `buildSrc/src/main/java/lab/build/GreetingPlugin.java`
 
 ~~~java
 package lab.build;
@@ -834,11 +834,11 @@ public final class GreetingPlugin
 }
 ~~~
 
-Mã dùng **Gradle Plugin<Project> API** và `project.getTasks().register`, không cần Kotlin/Android/Spring internals. `@Override apply` được gọi khi plugin apply vào Project; task action chỉ in khi task được thực thi.
+The code uses the **Gradle `Plugin<Project>` API** and `project.getTasks().register`, needing no Kotlin/Android/Spring internals. `@Override apply` runs when the plugin is applied to a `Project`; the task action prints only when the task executes.
 
-### 9.4. Thay root build.gradle để apply custom plugin
+### 9.4. Updating Root `build.gradle` to Apply the Custom Plugin
 
-Sau khi đã tạo buildSrc files, dùng **toàn bộ** root build.gradle sau (thay cho bản root ở mục 8.3):
+Once `buildSrc` files are created, use the following **complete** root `build.gradle` (replacing the root file in Section 8.3):
 
 ~~~groovy
 plugins {
@@ -855,50 +855,50 @@ tasks.register('coreHello') {
 }
 ~~~
 
-Hai tasks nay có **nguồn gốc khác nhau**:
-- `coreHello`: chính build.gradle root đăng ký bằng core API.
-- `pluginGreeting`: `lab.greeting` plugin đăng ký trong `apply(Project)`.
+These two tasks have **different origins**:
+- `coreHello`: registered directly by root `build.gradle` via the core API.
+- `pluginGreeting`: registered by the `lab.greeting` plugin inside `apply(Project)`.
 
-### 9.5. Chạy kiểm chứng
+### 9.5. Verification Run
 
 ~~~bash
 ./gradlew :coreHello :pluginGreeting
 ~~~
 
-Hai dòng do actions in (Gradle còn task logs):
+Two lines printed by the actions (Gradle also prints task logs):
 
 ~~~text
 CORE_TASK_OK
 CUSTOM_PLUGIN_OK
 ~~~
 
-**Nếu bạn bỏ `id 'lab.greeting'` khỏi plugins block**, project không có `:pluginGreeting`, dù class GreetingPlugin nằm trong buildSrc. Đây là bằng chứng plugin implementation **có trên build classpath** không đồng nghĩa plugin **đã apply**.
+**If you remove `id 'lab.greeting'` from the `plugins` block**, the project loses `:pluginGreeting` even though `GreetingPlugin` still exists in `buildSrc`. That proves a plugin implementation **being on the build classpath** does not mean the plugin **has been applied**.
 
-### 9.6. Vì sao buildSrc không phải nơi duy nhất viết plugin?
+### 9.6. Why `buildSrc` Is Not the Only Place to Author Plugins
 
-Có thể dùng:
-- `buildSrc` cho build logic cục bộ.
-- Included build `build-logic` qua `pluginManagement.includeBuild(...)` cho convention plugins.
-- Binary plugin publish ra plugin repository.
-- Precompiled script plugin (`.gradle(.kts)`) cho conventions.
+You can use:
+- `buildSrc` for local build logic.
+- An included build `build-logic` via `pluginManagement.includeBuild(...)` for convention plugins.
+- Binary plugins published to a plugin repository.
+- Precompiled script plugins (`.gradle(.kts)`) for conventions.
 
-Các cách này dùng cùng Gradle plugin model nhưng khác source resolution, compilation, isolation và reuse. Với monorepo lớn, convention plugin trong dedicated included build thường giúp quản lý build logic rõ ràng hơn.
+All use the same Gradle plugin model while differing in source resolution, compilation, isolation, and reuse. In large monorepos, convention plugins in a dedicated included build typically manage build logic more cleanly.
 
 ---
 
-## 10. Plugin không chỉ đăng ký task: extension và configuration
+## 10. Plugins Do More Than Register Tasks: Extensions and Configurations
 
-Một plugin có thể:
-- Đăng ký tasks.
-- Tạo `Extension` để exposed DSL.
-- Tạo dependency `Configuration`.
-- Áp plugin khác.
-- Thêm conventions cho file paths, compiler options, source sets.
-- Đăng ký artifact variants/attributes.
-- Nối task dependencies, inputs/outputs.
-- Thêm services/transforms/build lifecycle listeners.
+A plugin can:
+- Register tasks.
+- Create an `Extension` exposing DSL blocks.
+- Create dependency `Configuration`s.
+- Apply other plugins.
+- Add conventions for file paths, compiler options, and source sets.
+- Register artifact variants/attributes.
+- Wire task dependencies, inputs, and outputs.
+- Add services, artifact transforms, and build lifecycle listeners.
 
-### 10.1. Custom extension ví dụ Java plugin code (fragment)
+### 10.1. Custom Extension Example in Java Plugin Code (Fragment)
 
 ~~~java
 import org.gradle.api.Plugin;
@@ -929,39 +929,39 @@ public final class ExampleExtensionPlugin
 }
 ~~~
 
-Đây là **code fragment minh họa**, chưa khai plugin ID/descriptor nên không standalone. Nó chứng minh `ExtensionContainer` là API core, còn object `exampleInfo` do plugin thêm vào Project; trước apply không có `exampleInfo` DSL.
+This is an **illustrative code fragment**, lacking a plugin ID/descriptor and therefore not standalone. It demonstrates that `ExtensionContainer` is a core API, whereas the `exampleInfo` object is added to the `Project` by the plugin; before applying it, there is no `exampleInfo` DSL.
 
-Trong production nên dùng Gradle managed objects, `Property<T>` và `ObjectFactory` để hỗ trợ lazy conventions và configuration cache đúng.
+In production, use Gradle managed objects, `Property<T>`, and `ObjectFactory` to support lazy conventions and the configuration cache properly.
 
-### 10.2. Plugin conventions khác public API
+### 10.2. Plugin Conventions Differ from Public APIs
 
-Ví dụ Java plugin mặc định code ở `src/main/java`; nhưng `SourceSet` là một domain model do JVM plugin đưa vào. Gradle engine không bắt mọi project phải có thư mục src/main/java; Android/Kotlin/native plugins có layout khác.
+For instance, the Java plugin defaults to code in `src/main/java`; yet `SourceSet` is a domain model introduced by the JVM plugin. The Gradle engine does not require every project to have `src/main/java`; Android/Kotlin/native plugins use different layouts.
 
-### 10.3. Task graph được tạo từ declarations
+### 10.3. The Task Graph Is Built from Declarations
 
-Khi :app phụ thuộc :library, `compileJava`/classes/jar producer tasks có thể được kết nối theo variant/project dependency. Không cần viết shell `cd library && gradle jar` rồi `cd app && gradle compileJava`. Gradle core graph execution + plugin model cộng lại tạo đúng build behavior.
+When `:app` depends on `:library`, producer tasks like `compileJava`/`classes`/`jar` are connected automatically via variant/project dependencies. You never need shell scripts like `cd library && gradle jar` then `cd app && gradle compileJava`. Gradle's core graph execution combined with the plugin model produces the right build behavior.
 
 ---
 
-## 11. Source, plugin ID, plugin version và repository là bốn thứ khác nhau
+## 11. Source, Plugin ID, Plugin Version, and Repository Are Four Different Things
 
 ### 11.1. Plugin ID
 
-`java-library` là core plugin ID. `org.jetbrains.kotlin.jvm` là external plugin ID. `lab.greeting` là local custom ID trong lab. Chúng không phải Maven dependency coordinates.
+`java-library` is a core plugin ID. `org.jetbrains.kotlin.jvm` is an external plugin ID. `lab.greeting` is a local custom ID in the lab. They are not Maven dependency coordinates.
 
-### 11.2. Plugin version
+### 11.2. Plugin Version
 
-Core plugins được version theo Gradle distribution, không cần `version '...'` ở plugins DSL. External plugins thường cần version qua block, settings pluginManagement, version catalog hoặc plugin resolution strategy.
+Core plugins are versioned with the Gradle distribution and need no `version '...'` in the `plugins` DSL. External plugins typically require a version via the `plugins` block, `settings` `pluginManagement`, a version catalog, or a plugin resolution strategy.
 
-### 11.3. Plugin repository
+### 11.3. Plugin Repository
 
-Gradle Plugin Portal, Google Maven, Maven Central hoặc internal mirror có thể là nơi resolve plugin marker/artifacts. `repositories` trong Project dùng cho project libraries, không tự đảm bảo plugin resolution.
+Gradle Plugin Portal, Google Maven, Maven Central, or an internal mirror can resolve plugin markers/artifacts. `repositories` in a `Project` serve project libraries and do not automatically cover plugin resolution.
 
-### 11.4. Dependency coordinates
+### 11.4. Dependency Coordinates
 
-`org.example:utility:1.0.0` trong `implementation` là library dependency coordinate. Nó không apply Gradle plugin. Plugin marker resolution và project dependency resolution là hai graph có thể dùng repositories khác nhau.
+`org.example:utility:1.0.0` in `implementation` is a library dependency coordinate. It does not apply a Gradle plugin. Plugin marker resolution and project dependency resolution are two separate graphs that can use different repositories.
 
-### 11.5. Version catalog aliases không áp plugin tự động
+### 11.5. Version Catalog Aliases Do Not Apply Plugins Automatically
 
 TOML plugin alias:
 
@@ -970,7 +970,7 @@ TOML plugin alias:
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version = "2.4.21" }
 ~~~
 
-Đây là **metadata**. Chỉ khi sử dụng:
+This is **metadata**. Only when used inside a `Project` `plugins` block:
 
 ~~~kotlin
 plugins {
@@ -978,62 +978,62 @@ plugins {
 }
 ~~~
 
-trong một Project plugin block phù hợp mới apply plugin. Ngoài ra `apply false` vẫn không apply vào project hiện tại.
+is the plugin applied. Furthermore, `apply false` still does not apply it to the current project.
 
-**TOML không tự thêm `compileKotlin`, không tự lập source set, không tự sinh `kotlin {}` extension.**
-
----
-
-## 12. Troubleshooting: đọc lỗi theo đúng lớp
-
-### 12.1. “Could not find method implementation()”
-
-Khả năng:
-- Project chưa apply Java/Kotlin/Android plugin có configuration `implementation`.
-- Đặt `implementation` ngoài `dependencies {}`.
-- Sai project scope/root vs subproject.
-- Cú pháp Groovy/Kotlin DSL hoặc dependency configuration khác theo plugin.
-
-Kiểm `plugins {}`, task/dependency configurations và project path, không thêm Maven repository ngẫu nhiên.
-
-### 12.2. “Could not find method android()”
-
-`android {}` là extension do Android Gradle Plugin cung cấp. Kiểm:
-- Project `com.android.application` hoặc `com.android.library` được apply?
-- AGP version và Gradle/JDK/SDK compatibility?
-- Plugin repositories có Google Maven?
-- Đang sửa đúng module Android chứ không phải root Java project?
-
-Đừng giả định Gradle core có `android {}`.
-
-### 12.3. “Unresolved reference: kotlin” trong Kotlin DSL
-
-Kotlin DSL script language và Kotlin source plugin khác nhau. Có thể chưa apply KGP, đang ở sai project scope hoặc type-safe DSL accessor chưa được tạo. Kiểm plugin ID, version, source repositories và DSL APIs theo KGP version.
-
-### 12.4. “Task bootJar not found”
-
-Spring Boot plugin/Java plugin interplay chưa được cấu hình; `bootJar` không phải task của Java core plugin. Kiểm plugin ID, version, các điều kiện tạo task, task path và docs phù hợp.
-
-### 12.5. “Task assembleDebug not found”
-
-`assembleDebug` là Android variant task điển hình, không phải Gradle generic. Kiểm Android module, build types/flavors, AGP version, Android SDK và đúng variant. Java-only project không có task này.
-
-### 12.6. “Task shadowJar not found”
-
-Có thể Shadow plugin chưa được apply, ID/version đã thay, project không đúng scope, hoặc plugin không tương thích. Đừng tự tạo task tên shadowJar rồi hy vọng có logic shaded JAR; cần plugin hoặc custom archive implementation đúng.
-
-### 12.7. “Plugin not found” khác “Task not found”
-
-- **Plugin not found**: thất bại ở plugin resolution/apply; kiểm plugin ID/version/repositories, network, marker artifacts.
-- **Task not found**: plugin có thể resolved nhưng chưa apply ở Project cần, hoặc version/feature không tạo task.
-- **Extension not found**: DSL block chưa tồn tại, sai scope/timing hoặc plugin apply.
-- **No matching variant**: variant attributes/capabilities/toolchain/configuration mismatch, không chỉ thiếu repository URL.
+**TOML does not automatically add `compileKotlin`, create source sets, or generate the `kotlin {}` extension.**
 
 ---
 
-## 13. Cách khám phá build đang có những khả năng nào
+## 12. Troubleshooting: Reading Errors at the Right Layer
 
-Chạy trong đúng project root:
+### 12.1. "Could not find method `implementation()`"
+
+Possibilities:
+- Project has not applied a Java/Kotlin/Android plugin defining `implementation`.
+- `implementation` was placed outside `dependencies {}`.
+- Wrong project scope (root vs subproject).
+- Groovy/Kotlin DSL syntax error or different dependency configuration name for the plugin.
+
+Check `plugins {}`, task/dependency configurations, and project path rather than adding random Maven repositories.
+
+### 12.2. "Could not find method `android()`"
+
+`android {}` is an extension contributed by the Android Gradle Plugin. Check:
+- Is `com.android.application` or `com.android.library` applied?
+- AGP version and Gradle/JDK/SDK compatibility?
+- Do plugin repositories include Google Maven?
+- Are you editing the Android module rather than the root Java project?
+
+Never assume Gradle core includes `android {}`.
+
+### 12.3. "Unresolved reference: `kotlin`" in Kotlin DSL
+
+The Kotlin DSL script language and the Kotlin source plugin are separate. You may not have applied KGP, may be in the wrong project scope, or the type-safe DSL accessor was not generated. Check plugin ID, version, source repositories, and DSL APIs for your KGP version.
+
+### 12.4. "Task `bootJar` not found"
+
+The Spring Boot plugin / Java plugin interplay is not configured; `bootJar` is not a core Java plugin task. Check plugin ID, version, task-creation conditions, task path, and docs.
+
+### 12.5. "Task `assembleDebug` not found"
+
+`assembleDebug` is a typical Android variant task, not a generic Gradle task. Check the Android module, build types/flavors, AGP version, Android SDK, and exact variant. Java-only projects do not have this task.
+
+### 12.6. "Task `shadowJar` not found"
+
+The Shadow plugin may not be applied, its ID/version may have changed, the project scope may be wrong, or the plugin may be incompatible. Never manually create a task named `shadowJar` hoping for shaded-JAR logic; use the real plugin or a proper custom archive implementation.
+
+### 12.7. "Plugin not found" Differs from "Task not found"
+
+- **Plugin not found**: fails during plugin resolution/application; check plugin ID/version/repositories, network, marker artifacts.
+- **Task not found**: plugin may have resolved yet was not applied to the target `Project`, or the version/feature does not create that task.
+- **Extension not found**: DSL block does not exist yet, wrong scope/timing, or plugin not applied.
+- **No matching variant**: mismatch in variant attributes/capabilities/toolchain/configurations, not merely a missing repository URL.
+
+---
+
+## 13. How to Discover What Capabilities a Build Actually Has
+
+Run in the right project root:
 
 ~~~bash
 ./gradlew projects
@@ -1045,37 +1045,37 @@ Chạy trong đúng project root:
 ./gradlew :app:properties
 ~~~
 
-Ý nghĩa:
-- `projects` cho cấu trúc build.
-- `tasks --all` liệt kê tasks registered/available theo view.
-- `dependencies` hiển thị dependency graph/configurations phù hợp.
-- `properties` hiển thị project properties (cẩn thận nếu environment có secret).
-- `help` giúp xác minh build configuration cơ bản.
-- `--dry-run` kiểm task selection/dependency ordering mà không chạy task actions.
+Meaning:
+- `projects` shows the build structure.
+- `tasks --all` lists registered/available tasks in view.
+- `dependencies` displays the dependency graph/configurations.
+- `properties` displays project properties (be careful if environment variables contain secrets).
+- `help` checks basic build configuration.
+- `--dry-run` checks task selection and dependency ordering without executing task actions.
 
-**An toàn thông tin:** Không chạy `properties`/`--debug` và chia sẻ log công khai khi build có credentials thật; Gradle diagnostics có thể bao gồm thông tin nhạy cảm tùy plugin.
+**Security note:** Do not run `properties`/`--debug` and share logs publicly when the build holds real credentials; Gradle diagnostics can expose sensitive info depending on plugins.
 
-### 13.1. Fully qualified task paths
+### 13.1. Fully Qualified Task Paths
 
-Dùng `:app:run`, `:library:jar`, `:coreHello` thay vì task name ngắn khi monorepo có nhiều modules. Lệnh `./gradlew test` có thể match tasks ở nhiều projects theo Gradle task selection semantics; không suy ra tất cả đều đến từ cùng plugin.
+Use `:app:run`, `:library:jar`, `:coreHello` instead of short task names in multi-module monorepos. Bare `./gradlew test` can match tasks across multiple projects via Gradle task name selection; do not assume all matched tasks come from the same plugin.
 
-### 13.2. Đọc task type, group, description
+### 13.2. Reading Task Type, Group, and Description
 
-`tasks --all` thường cho group/description, nhưng không luôn hiển thị plugin ID “đã tạo task”. Muốn xác định nguồn cần đối chiếu applied plugin IDs/Gradle docs và Gradle plugin code, hoặc dùng build diagnostic task nội bộ đã được review.
+`tasks --all` usually displays group/description, yet does not always show which plugin ID "created the task". To trace origin, cross-check applied plugin IDs, Gradle docs, and plugin source code, or use a reviewed internal build diagnostic task.
 
-### 13.3. Đừng kiểm chứng bằng số task đơn giản
+### 13.3. Do Not Validate by Simple Task Count
 
-Một plugin có thể chỉ tạo tasks khi extension/configuration/variant đúng. Plugin khác có thể tạo nhiều tasks ở module lớn. **Task count** không đo trực tiếp build correctness, performance hoặc plugin compatibility.
+A plugin might register tasks only when a matching extension/configuration/variant exists. Another plugin might register dozens of tasks on a large module. **Task count** does not directly measure build correctness, performance, or plugin compatibility.
 
 ---
 
-## 14. Multi-project và convention plugins
+## 14. Multi-Project Builds and Convention Plugins
 
-### 14.1. Áp plugin ở đâu?
+### 14.1. Where to Apply Plugins?
 
-Một team có 100 JVM modules có thể dùng **convention plugin** để thống nhất Java toolchain/test configuration, thay vì copy lặp 100 khối `java {}`. Convention plugin có thể apply Java plugin rồi configure tasks lazily.
+A team with 100 JVM modules can use a **convention plugin** to standardize Java toolchain/test configs rather than repeating 100 `java {}` blocks. A convention plugin can apply the Java plugin and lazily configure tasks.
 
-Ví dụ precompiled script convention plugin Groovy fragment:
+Example Groovy precompiled script convention plugin fragment:
 
 ~~~groovy
 plugins {
@@ -1093,15 +1093,15 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-Nếu đặt trong convention build thích hợp, plugin này đóng gói conventions. Đây là **fragment**, không tự chạy ở lab nếu chưa có plugin build setup.
+Placed in an appropriate convention build, this plugin encapsulates shared conventions. This is a **fragment** and will not run standalone in the lab without a plugin build setup.
 
-### 14.2. Vì sao không cấu hình bằng `allprojects` bừa bãi?
+### 14.2. Why Avoid Blanket `allprojects` Configuration?
 
-Eager cross-project configuration làm tăng configuration overhead và giảm tính độc lập của projects, có thể ảnh hưởng configuration cache/isolated projects. Ưu tiên per-project plugins/conventions và lazy `tasks.register`/`configureEach`.
+Eager cross-project configuration increases configuration overhead, reduces project isolation, and can interfere with configuration cache / isolated projects. Prefer per-project plugins/conventions and lazy `tasks.register`/`configureEach`.
 
-### 14.3. `withPlugin` để tương thích thứ tự apply
+### 14.3. `withPlugin` for Application-Order Compatibility
 
-Một plugin company có thể chỉ bổ sung Java options khi project áp Java plugin:
+A company plugin can add Java options only when a project applies the Java plugin:
 
 ~~~groovy
 pluginManager.withPlugin('java') {
@@ -1111,23 +1111,23 @@ pluginManager.withPlugin('java') {
 }
 ~~~
 
-Với implementation trong Java binary plugin, dùng `project.getPluginManager().withPlugin("java", applied -> { ... })`, kết hợp Gradle APIs phù hợp. Không cần dùng `afterEvaluate` cho mọi thứ.
+Inside a Java binary plugin implementation, use `project.getPluginManager().withPlugin("java", applied -> { ... })` alongside appropriate Gradle APIs. Avoid reaching for `afterEvaluate` for everything.
 
-### 14.4. Plugin IDs không đồng nghĩa “tính năng toàn hệ thống”
+### 14.4. Plugin IDs Do Not Mean "System-Wide Features"
 
-Một convention plugin chỉ ảnh hưởng Projects được apply. Root apply convention plugin không mặc nhiên làm subprojects nhận nó trừ khi code/plugin management cấu hình như vậy. Hãy xác định **phạm vi** từng plugin và task path.
+A convention plugin affects only the `Project`s where it is applied. Applying a convention plugin at root does not automatically push it to subprojects unless explicit build logic or plugin management does so. Always check **the scope** of every plugin and task path.
 
 ---
 
-## 15. Build lifecycle: plugin code chạy ở giai đoạn nào?
+## 15. Build Lifecycle: When Does Plugin Code Run?
 
-Gradle có ba phase khái niệm:
+Gradle has three conceptual phases:
 
-1. **Initialization:** xử lý settings, xác định build/project structure và plugin management.
-2. **Configuration:** đánh giá build scripts, apply plugins, đăng ký/configure tasks, extension/conventions.
-3. **Execution:** chạy actions của tasks trong selected task graph.
+1. **Initialization:** evaluates settings, determines build/project structure and plugin management.
+2. **Configuration:** evaluates build scripts, applies plugins, registers/configures tasks, extensions, and conventions.
+3. **Execution:** runs actions of tasks in the selected task graph.
 
-Khi apply một plugin:
+When applying a plugin:
 
 ~~~groovy
 plugins {
@@ -1135,31 +1135,31 @@ plugins {
 }
 ~~~
 
-Gradle phải resolve/load plugin rồi thực thi plugin configuration logic đúng thời điểm, thường ở **configuration phase** cho Project plugin. Nhưng **`run` task không thực thi ngay khi plugin được áp dụng**. Nó chỉ là task được đăng ký; `./gradlew :app:run` mới thực thi action tương ứng.
+Gradle resolves/loads the plugin and executes its configuration logic at the appropriate point, typically during the **configuration phase** for a `Project` plugin. However, **the `run` task does not execute simply because the plugin was applied**. It is only registered; `./gradlew :app:run` executes its action.
 
-### 15.1. Hiệu năng: plugin apply cũng có chi phí
+### 15.1. Performance: Applying Plugins Also Has a Cost
 
-Một plugin có thể đăng ký hàng trăm tasks lazily, resolve dependencies quá sớm hoặc thực hiện I/O trong apply. Điều này ảnh hưởng mọi command, kể cả `help`. Gradle core cung cấp configuration avoidance, Providers và Configuration Cache; plugin tác động tới mức tận dụng được chúng.
+A plugin can register hundreds of tasks lazily, resolve dependencies eagerly, or perform I/O during `apply`. That affects every invocation, including `help`. Gradle core provides configuration avoidance, Providers, and Configuration Cache; plugins determine how well a build takes advantage of them.
 
-### 15.2. Configuration Cache compatibility
+### 15.2. Configuration Cache Compatibility
 
-Custom plugin phải tránh giữ Project/Gradle instances trong task actions serialized khi configuration cache, khai báo inputs/outputs đúng, sử dụng Provider API và Services thích hợp. Một plugin tạo task chạy đúng mà không tương thích Configuration Cache vẫn cần cải thiện nếu team bật cache.
+Custom plugins must avoid capturing `Project`/`Gradle` instances inside serialized task actions under Configuration Cache, declare inputs/outputs cleanly, and use the Provider API and Services properly. A plugin whose tasks run correctly yet breaks Configuration Cache still needs improvement if the team enables caching.
 
-### 15.3. Task API và TestKit
+### 15.3. Task API and TestKit
 
-`java-gradle-plugin` core plugin hỗ trợ plugin development và testing. **Gradle TestKit** cho phép thử plugin trên một build fixture thật bằng `GradleRunner` thay vì chỉ unit-test method apply. Khi viết plugin production, nên test:
-- Plugin apply có đăng ký task/extension đúng không?
-- Task chạy ra output chính xác?
-- Missing configuration có diagnostic rõ?
-- Gradle Wrapper/JDK/plugin version compatibility?
-- Configuration Cache và incremental outputs?
-- Build failure có propagated?
+The core `java-gradle-plugin` plugin assists with plugin development and testing. **Gradle TestKit** lets you test plugins against a real build fixture using `GradleRunner` rather than only unit-testing `apply`. Production plugins should test:
+- Does applying the plugin register the expected tasks/extensions?
+- Does running the task produce exact expected outputs?
+- Does missing configuration yield clear diagnostics?
+- Compatibility across Gradle Wrapper/JDK/plugin versions?
+- Configuration Cache and incremental outputs?
+- Are build failures propagated properly?
 
 ---
 
-## 16. So sánh ba cách viết cùng một khả năng
+## 16. Comparing Three Ways to Implement the Same Capability
 
-### 16.1. Script tự đăng ký task bằng Gradle API
+### 16.1. Script Registers a Task Directly with the Gradle API
 
 ~~~groovy
 tasks.register('generateReport') {
@@ -1169,9 +1169,9 @@ tasks.register('generateReport') {
 }
 ~~~
 
-Đây là project-local logic, không cần plugin domain cụ thể. Dùng cho tác vụ đơn giản.
+This is project-local logic requiring no domain-specific plugin. Best for simple, one-off tasks.
 
-### 16.2. Core plugin cung cấp task domain
+### 16.2. Core Plugin Provides the Domain Tasks
 
 ~~~groovy
 plugins {
@@ -1179,9 +1179,9 @@ plugins {
 }
 ~~~
 
-Plugin đăng ký `compileJava`, `jar`, `test`, configurations và sourceSet conventions. Bạn không phải tự viết compiler invocation và task dependency graph.
+The plugin registers `compileJava`, `jar`, `test`, configurations, and `sourceSet` conventions. You do not manually script compiler invocations or task dependency graphs.
 
-### 16.3. Custom/external plugin cung cấp task domain
+### 16.3. Custom/External Plugin Provides the Domain Tasks
 
 ~~~groovy
 plugins {
@@ -1189,289 +1189,289 @@ plugins {
 }
 ~~~
 
-Với `buildSrc` plugin đã định nghĩa ở lab 9, ID này tạo `pluginGreeting`. Plugin có thể được tái sử dụng và versioned, không cần copy source Java plugin implementation vào từng build.gradle.
+With the `buildSrc` plugin defined in Section 9, this ID contributes `pluginGreeting`. The plugin can be reused and versioned without copy-pasting Java plugin implementations into every `build.gradle`.
 
-### 16.4. Khi nào chọn cách nào?
+### 16.4. Which One to Choose?
 
-| Nhu cầu | Lựa chọn |
+| Need | Choice |
 | --- | --- |
-| Một task nhỏ đặc thù project | `tasks.register` trực tiếp |
+| Small project-specific task | Direct `tasks.register` |
 | Java library | Core `java-library` plugin |
-| Java command-line application | Core `application` plugin |
+| Java CLI application | Core `application` plugin |
 | Maven publication | Core `maven-publish` plugin |
 | Kotlin JVM compilation | Kotlin Gradle Plugin |
 | Android variants/APK/AAB | Android Gradle Plugin |
 | Spring Boot executable archive | Spring Boot Gradle Plugin |
-| Quy ước chung nhiều modules | Convention plugin |
-| Reusable build integration tổ chức | Binary plugin |
+| Shared multi-module conventions | Convention plugin |
+| Reusable organizational build integration | Binary plugin |
 
-Đừng viết lại một plugin domain lớn bằng nhiều `Exec` tasks nếu đã có plugin uy tín có model inputs/outputs, variants và caching phù hợp. Nhưng cũng đừng áp plugin ngoài chỉ để tạo một dòng println; hãy cân nhắc scope, bảo trì và trust.
+Do not reinvent a major domain plugin using a pile of `Exec` tasks when a reputable plugin already models inputs/outputs, variants, and caching cleanly. Equally, do not apply an external plugin just to print one line; weigh scope, maintenance, and trust.
 
 ---
 
-## 17. Bảo mật và khả năng tương thích plugin
+## 17. Plugin Security and Compatibility
 
-### 17.1. Plugins là executable build code
+### 17.1. Plugins Are Executable Build Code
 
-External plugin có thể đọc filesystem/network và CI secrets theo quyền build process. Cần:
-- Tin nguồn plugin.
-- Pin versions/checksums và plugin repositories.
-- Review permissions/trust boundary.
-- Không cấp production signing keys cho untrusted PR build logic.
-- Sử dụng dependency verification và repository policy phù hợp.
-- Test plugin upgrades trước khi release.
+External plugins can access the filesystem, network, and CI secrets with the build process's privileges. Ensure you:
+- Trust the plugin source.
+- Pin versions/checksums and plugin repositories.
+- Review permissions and trust boundaries.
+- Never grant production signing keys to untrusted PR build logic.
+- Use dependency verification and appropriate repository policies.
+- Test plugin upgrades before releasing.
 
-### 17.2. Gradle plugin ABI/API compatibility
+### 17.2. Gradle Plugin ABI/API Compatibility
 
-Một plugin build cho Gradle version khác có thể gọi API deprecated/removed. Compatibility cần xem:
+A plugin built for a different Gradle version may call deprecated/removed APIs. Compatibility requires checking:
 - Gradle Wrapper version.
-- JDK chạy Gradle.
+- JDK running Gradle.
 - Java toolchains.
 - Kotlin Gradle Plugin version.
-- Android Gradle Plugin version và Android SDK.
+- Android Gradle Plugin version and Android SDK.
 - Spring Boot plugin version.
-- Included build/convention plugin APIs.
+- Included build / convention plugin APIs.
 
-**Lỗi “No such method” không luôn do thiếu plugin**: có thể API đã đổi giữa versions hoặc DSL đang sai scope.
+**"No such method" does not always mean a missing plugin**: APIs may have changed between versions or the DSL may be in the wrong scope.
 
-### 17.3. Nâng cấp từng lớp
+### 17.3. Upgrading Layer by Layer
 
-Khi đổi Gradle version/plugin version:
-1. Chụp baseline tasks/plugins.
-2. Pin Wrapper distribution/checksum.
-3. Kiểm compatibility matrix.
-4. Nâng một biến có kiểm soát.
-5. Chạy tests, packaging và reports.
-6. Kiểm task names/extension model thay đổi.
-7. Đo configuration/task performance.
-8. Review deprecations, warnings và Configuration Cache.
+When changing Gradle or plugin versions:
+1. Capture a baseline of tasks/plugins.
+2. Pin the Wrapper distribution and checksum.
+3. Check compatibility matrices.
+4. Bump one variable in a controlled way.
+5. Run tests, packaging, and reports.
+6. Check for changed task names or extension models.
+7. Measure configuration and task performance.
+8. Review deprecations, warnings, and Configuration Cache behavior.
 
 ---
 
-## 18. Bẫy phổ biến
+## 18. Common Traps
 
-| Nhầm lẫn | Sửa cách hiểu |
+| Misconception | Corrected Understanding |
 | --- | --- |
-| Gradle biết Task API nên có `compileJava` mọi nơi | Java plugin đăng ký compileJava ở project áp dụng |
-| `java-library` là Gradle API cốt lõi | Đây là core **plugin**, khác core API |
-| Kotlin DSL nghĩa là compile Kotlin code | DSL script language khác Kotlin JVM plugin |
-| `implementation` là method global | Configuration do JVM/Android plugin tạo |
-| `api` dependency configuration = Gradle API | Hai nghĩa khác nhau |
-| `android {}` là Gradle builtin | Do AGP tạo |
-| `assembleDebug` là Gradle core task | Android variant task |
-| Có Spring dependency thì có bootJar | Boot plugin cần apply/configure |
-| `maven-publish` là external vì publish Maven | Đây là core plugin bundled, nhưng phải apply |
-| Có plugin artifact trong classpath tức task đã được tạo | Plugin phải apply vào đúng Project |
-| `apply false` nghĩa plugin đã hoạt động | Chưa apply vào project hiện tại |
-| `alias(libs.plugins.foo)` trong TOML tự apply | Phải dùng alias trong plugins block |
-| `repositories` luôn giải quyết plugin resolution | settings pluginManagement.repositories khác |
-| Một root Project có `run` vì :app có `run` | Task scope theo Project |
-| `tasks.register` chạy action ngay | Registration ở configuration, action ở execution |
-| `tasks.named('x')` tạo task x | Nó tìm task đã đăng ký |
-| KGP/AGP/Spring mọi version tạo cùng task names | Tasks có thể khác theo plugin/version/variants |
-| Một plugin tạo nhiều tasks nên build phải chậm | Lazy registration; đo phase/timeline trước |
-| Task `test` hiện diện chứng minh tests đã chạy | Có thể NO-SOURCE, UP-TO-DATE hoặc không có tests |
-| Plugin version catalog quyết định selected dependency version | Plugin/dependency graphs có semantics riêng |
-| `compileJava` là một Java CLI command do Gradle tự gọi thủ công | Là task/plugin model với inputs/classpath/toolchain |
-| Project có `Zip` type nên mặc định có distZip | Type có thể tồn tại, task instance do plugin đăng ký |
+| Gradle has a Task API so `compileJava` exists everywhere | The Java plugin registers `compileJava` on projects that apply it |
+| `java-library` is a Gradle core API | It is a core **plugin**, distinct from core APIs |
+| Kotlin DSL means compiling Kotlin code | Build script DSL language differs from the Kotlin JVM plugin |
+| `implementation` is a global method | Configuration created by JVM/Android plugins |
+| `api` dependency configuration = Gradle API | Two completely different meanings |
+| `android {}` is a Gradle built-in | Created by AGP |
+| `assembleDebug` is a Gradle core task | Android variant task |
+| Having a Spring dependency gives you `bootJar` | The Boot plugin must be applied/configured |
+| `maven-publish` is external because it publishes to Maven | It is a bundled core plugin, yet must be applied |
+| Having a plugin artifact on classpath means tasks exist | The plugin must be applied to the target `Project` |
+| `apply false` means the plugin is active | Not applied to the current project |
+| `alias(libs.plugins.foo)` in TOML applies it automatically | Must be invoked via `alias` inside a `plugins` block |
+| `repositories` always handles plugin resolution | `settings` `pluginManagement.repositories` is separate |
+| Root `Project` has `run` because `:app` has `run` | Task scope is per `Project` |
+| `tasks.register` runs the action immediately | Registration happens in configuration; actions run in execution |
+| `tasks.named('x')` creates task `x` | It looks up an already-registered task |
+| Every version of KGP/AGP/Spring emits identical task names | Tasks vary by plugin/version/variants |
+| A plugin creating many tasks must make builds slow | Lazy registration; measure phase/timeline first |
+| Having a `test` task proves tests executed | Could be `NO-SOURCE`, `UP-TO-DATE`, or lack tests |
+| Plugin version catalog decides selected dependency version | Plugin and dependency graphs have separate semantics |
+| `compileJava` is a manual Java CLI command Gradle runs blindly | It is a task/plugin model with inputs/classpath/toolchain |
+| Project knows `Zip` type so `distZip` exists by default | The type can exist while the `distZip` instance is registered by a plugin |
 
 ---
 
-## 19. Bài tập có đáp án
+## 19. Exercises with Answers
 
-### Bài 1. `tasks.register('hello')` thuộc loại nào?
+### Exercise 1. What category does `tasks.register('hello')` belong to?
 
-**Đáp án:** Dùng core `TaskContainer` API; task hello do build author đăng ký, không do Java plugin.
+**Answer:** Uses the core `TaskContainer` API; the `hello` task is registered by the build author, not the Java plugin.
 
-### Bài 2. `java { toolchain { ... } }` là Gradle global method?
+### Exercise 2. Is `java { toolchain { ... } }` a global Gradle method?
 
-**Đáp án:** Không. `java` extension được Java-related plugin tạo.
+**Answer:** No. The `java` extension is created by Java-related plugins.
 
-### Bài 3. Gradle core API và Gradle core plugin có giống nhau?
+### Exercise 3. Are Gradle core APIs and Gradle core plugins the same?
 
-**Đáp án:** Không. API là engine/interface; core plugin là plugin bundled cần apply đúng project.
+**Answer:** No. APIs are the engine/interfaces; core plugins are bundled plugins that must still be applied to the right project.
 
-### Bài 4. `plugins { id 'java-library' }` cần version không?
+### Exercise 4. Does `plugins { id 'java-library' }` require a `version`?
 
-**Đáp án:** Không, core plugin đi kèm Gradle distribution và version theo Wrapper.
+**Answer:** No; core plugins ship with the Gradle distribution and match the Wrapper version.
 
-### Bài 5. `implementation` xuất hiện trước khi apply Java plugin?
+### Exercise 5. Does `implementation` exist before applying the Java plugin?
 
-**Đáp án:** Không được giả định. Configuration này do plugin domain thích hợp tạo.
+**Answer:** Never assume so. That configuration is created by the appropriate domain plugin.
 
-### Bài 6. `api` dependency configuration nghĩa Gradle API?
+### Exercise 6. Does the `api` dependency configuration mean Gradle API?
 
-**Đáp án:** Không. `api` là configuration của Java Library plugin.
+**Answer:** No. `api` is a configuration provided by the Java Library plugin.
 
-### Bài 7. `build.gradle.kts` có tự tạo compileKotlin?
+### Exercise 7. Does `build.gradle.kts` automatically create `compileKotlin`?
 
-**Đáp án:** Không. Kotlin DSL là ngôn ngữ script; compileKotlin do Kotlin Gradle Plugin.
+**Answer:** No. Kotlin DSL is the script language; `compileKotlin` comes from the Kotlin Gradle Plugin.
 
-### Bài 8. `android {}` đến từ đâu?
+### Exercise 8. Where does `android {}` come from?
 
-**Đáp án:** Android Gradle Plugin.
+**Answer:** The Android Gradle Plugin.
 
-### Bài 9. `assembleDebug` là một task Java project có sẵn?
+### Exercise 9. Is `assembleDebug` a built-in task on Java projects?
 
-**Đáp án:** Không. Nó thuộc Android variant/task model khi AGP có variant phù hợp.
+**Answer:** No. It belongs to the Android variant/task model when AGP configures matching variants.
 
-### Bài 10. `bootJar` do plugin nào?
+### Exercise 10. Which plugin creates `bootJar`?
 
-**Đáp án:** Spring Boot Gradle Plugin với Java-related integration thích hợp.
+**Answer:** The Spring Boot Gradle Plugin together with compatible Java integration.
 
-### Bài 11. `distZip` trong lab đến từ đâu?
+### Exercise 11. Where does `distZip` in the lab come from?
 
-**Đáp án:** Application plugin, qua distribution model áp dụng vào :app.
+**Answer:** The `application` plugin, via the distribution model applied to `:app`.
 
-### Bài 12. Vì sao :library:distZip fail?
+### Exercise 12. Why does `:library:distZip` fail?
 
-**Đáp án:** java-library không tạo distribution task đó. Task type Zip có sẵn không đồng nghĩa distZip instance tồn tại.
+**Answer:** `java-library` does not create that distribution task. Having the `Zip` task type available does not mean a `distZip` instance exists.
 
-### Bài 13. Root `coreHello` có cần Java plugin?
+### Exercise 13. Does root `coreHello` need the Java plugin?
 
-**Đáp án:** Không. Root đăng ký bằng core API.
+**Answer:** No. Root registers it using core APIs.
 
-### Bài 14. `:app:run` in gì?
+### Exercise 14. What does `:app:run` print?
 
-**Đáp án:** Dòng Java output `PLUGIN_APP_OK: LIBRARY_READY`.
+**Answer:** The Java output line `PLUGIN_APP_OK: LIBRARY_READY`.
 
-### Bài 15. `:coreHello` in gì?
+### Exercise 15. What does `:coreHello` print?
 
-**Đáp án:** `CORE_TASK_OK`.
+**Answer:** `CORE_TASK_OK`.
 
-### Bài 16. Custom plugin lab apply rồi có task nào?
+### Exercise 16. After applying the custom lab plugin, which task exists?
 
-**Đáp án:** `:pluginGreeting`, in `CUSTOM_PLUGIN_OK`.
+**Answer:** `:pluginGreeting`, printing `CUSTOM_PLUGIN_OK`.
 
-### Bài 17. Bỏ `id 'lab.greeting'` nhưng giữ buildSrc JAR, task còn không?
+### Exercise 17. If you remove `id 'lab.greeting'` while keeping the `buildSrc` JAR, does the task remain?
 
-**Đáp án:** Không, plugin code tồn tại trên classpath không tự áp plugin.
+**Answer:** No; plugin code being on the classpath does not apply the plugin.
 
-### Bài 18. Plugin ID và Maven dependency coordinate có giống nhau?
+### Exercise 18. Are a plugin ID and a Maven dependency coordinate the same?
 
-**Đáp án:** Không. Plugin ID dùng plugin resolution/apply; library coordinate dùng dependency graph.
+**Answer:** No. A plugin ID is for plugin resolution/application; a library coordinate is for the dependency graph.
 
-### Bài 19. `pluginManagement.repositories` để làm gì?
+### Exercise 19. What is `pluginManagement.repositories` for?
 
-**Đáp án:** Quy định nơi resolve plugin marker/artifacts cho plugins DSL.
+**Answer:** Specifies where to resolve plugin markers/artifacts for the `plugins` DSL.
 
-### Bài 20. `repositories { mavenCentral() }` trong Project luôn resolve plugins?
+### Exercise 20. Does `repositories { mavenCentral() }` in a `Project` always resolve plugins?
 
-**Đáp án:** Không. Nó chủ yếu dùng project dependencies; plugin resolution có settings pluginManagement.
+**Answer:** No. It primarily serves project dependencies; plugin resolution uses `settings` `pluginManagement`.
 
-### Bài 21. `apply false` có tạo task compileKotlin ở root?
+### Exercise 21. Does `apply false` create `compileKotlin` at root?
 
-**Đáp án:** Không.
+**Answer:** No.
 
-### Bài 22. `TaskProvider` có lợi gì?
+### Exercise 22. What is the benefit of `TaskProvider`?
 
-**Đáp án:** Lazy registration/configuration và wiring dependencies không cần eagerly realize tasks.
+**Answer:** Lazy registration/configuration and wiring dependencies without eagerly realizing tasks.
 
-### Bài 23. `tasks.named` có tự tạo task?
+### Exercise 23. Does `tasks.named` create a task?
 
-**Đáp án:** Không, chỉ lookup/configure task đã registered.
+**Answer:** No; it only looks up and configures an already-registered task.
 
-### Bài 24. Java application có cùng model Android application?
+### Exercise 24. Do Java applications and Android applications share the same model?
 
-**Đáp án:** Không. Application plugin tạo JVM distribution, AGP tạo Android variants/APK/AAB model.
+**Answer:** No. The Application plugin builds JVM distributions; AGP builds Android variants and APK/AAB models.
 
-### Bài 25. Plugin có thể apply plugin khác không?
+### Exercise 25. Can a plugin apply other plugins?
 
-**Đáp án:** Có. Application plugin áp Java/Distribution functionality, java-library áp Java model.
+**Answer:** Yes. The `application` plugin applies Java/Distribution functionality, and `java-library` applies the Java model.
 
-### Bài 26. `java-gradle-plugin` có phải external?
+### Exercise 26. Is `java-gradle-plugin` external?
 
-**Đáp án:** Không. Đây là Gradle core plugin để xây plugin, có trong distribution.
+**Answer:** No. It is a Gradle core plugin for authoring plugins, included in the distribution.
 
-### Bài 27. `gradlePlugin {}` có xuất hiện toàn cục?
+### Exercise 27. Is `gradlePlugin {}` available globally?
 
-**Đáp án:** Không, được plugin authoring tạo khi apply java-gradle-plugin.
+**Answer:** No; it is contributed when applying `java-gradle-plugin`.
 
-### Bài 28. Plugin scope trong multi-project?
+### Exercise 28. What is a plugin's scope in a multi-project build?
 
-**Đáp án:** Scope theo từng Project/Settings/Gradle tùy plugin; root apply không tự apply vào mọi subproject.
+**Answer:** Scoped to the individual `Project`/`Settings`/`Gradle` where applied; applying at root does not automatically apply to all subprojects.
 
-### Bài 29. `test` task xuất hiện chứng minh có test cases?
+### Exercise 29. Does having a `test` task prove test cases exist?
 
-**Đáp án:** Không. Có thể NO-SOURCE, skip hoặc không có framework/cases.
+**Answer:** No. It may be `NO-SOURCE`, skipped, or lack a framework/cases.
 
-### Bài 30. Vì sao không dùng `afterEvaluate` để chữa mọi lỗi task missing?
+### Exercise 30. Why shouldn't you use `afterEvaluate` to fix every missing-task error?
 
-**Đáp án:** Nó tạo coupling về lifecycle/timing; thường nên apply đúng plugin, dùng `withPlugin`, `tasks.named`, Provider API.
+**Answer:** It creates lifecycle/timing coupling; usually you should apply the right plugin and use `withPlugin`, `tasks.named`, and the Provider API.
 
-### Bài 31. Plugin ID trong version catalog đã apply?
+### Exercise 31. Is a plugin ID listed in a version catalog already applied?
 
-**Đáp án:** Chưa; cần dùng alias trong `plugins {}` tại Project cụ thể.
+**Answer:** No; it must be referenced via `alias` in `plugins {}` on the target `Project`.
 
-### Bài 32. Một plugin được tải từ Portal có an toàn tuyệt đối?
+### Exercise 32. Is a plugin downloaded from the Portal automatically safe?
 
-**Đáp án:** Không. Plugin chạy executable build code; cần tin nguồn, pin versions và giới hạn CI secrets.
+**Answer:** No. Plugins execute arbitrary build code; trust sources, pin versions, and restrict CI secrets.
 
-### Bài 33. Nếu lỗi Kotlin plugin compatibility?
+### Exercise 33. What should you do on a Kotlin plugin compatibility error?
 
-**Đáp án:** Đối chiếu Kotlin Gradle Plugin, Gradle Wrapper, JDK và target versions; không chỉ sửa syntax tùy ý.
+**Answer:** Cross-check Kotlin Gradle Plugin, Gradle Wrapper, JDK, and target versions rather than randomly editing syntax.
 
-### Bài 34. Task names có được giữ ổn định qua mọi AGP version?
+### Exercise 34. Are task names guaranteed identical across every AGP version?
 
-**Đáp án:** Không; còn phụ thuộc build variants và plugin APIs.
+**Answer:** No; they also depend on build variants and plugin APIs.
 
-### Bài 35. Kotlin DSL compile Java được không?
+### Exercise 35. Can Kotlin DSL compile Java?
 
-**Đáp án:** Có nếu project apply Java plugin; DSL build script language độc lập với source programming language.
+**Answer:** Yes, if the project applies the Java plugin; the build script DSL language is independent of the source programming language.
 
-### Bài 36. Tại sao phải phân biệt `JavaCompile` class và `compileJava` task?
+### Exercise 36. Why must you distinguish the `JavaCompile` class from the `compileJava` task?
 
-**Đáp án:** Class/type có sẵn không quyết định task instance đã được đăng ký vào đúng Project.
+**Answer:** Having a class/type available does not mean a task instance has been registered in the target `Project`.
 
 ---
 
-## 20. Checklist khi đọc một Gradle project lạ
+## 20. Checklist When Reading an Unfamiliar Gradle Project
 
-- [ ] Đã xác định root Settings và tất cả included projects?
-- [ ] Đã phân biệt root build.gradle với subproject build.gradle?
-- [ ] Đã ghi plugin IDs được apply trực tiếp và transitively?
-- [ ] Đã phân loại core plugin, external plugin và custom plugin?
-- [ ] Đã kiểm plugin version và repository nơi resolve?
-- [ ] Đã xác minh Gradle Wrapper, JDK và plugin compatibility?
-- [ ] Không nhầm Kotlin DSL với Kotlin compilation plugin?
-- [ ] Không nhầm Java Plugin với core Gradle Task API?
-- [ ] Không nhầm dependency library với Gradle plugin?
-- [ ] Đã xem sourceSets, configurations và extensions do plugin tạo?
-- [ ] Đã xác định `implementation`, `api` và classpath semantics đúng plugin?
-- [ ] Đã kiểm `tasks --all` và fully qualified task paths?
-- [ ] Có biết task nào do project author tự `tasks.register`?
-- [ ] Có biết task nào do plugin apply đăng ký?
-- [ ] Có phân biệt task type với task instance?
-- [ ] Đã kiểm plugin callbacks thay vì gọi `tasks.named` quá sớm?
-- [ ] Không dùng `afterEvaluate` không cần thiết?
-- [ ] Đã hiểu `apply false` và version catalog aliases?
-- [ ] Đã phân biệt pluginManagement.repositories với Project repositories?
-- [ ] Android tasks/DSL không bị áp vào Java-only project?
-- [ ] Spring Boot packaging không bị nhầm với Java JAR?
-- [ ] Test task tồn tại đã được kiểm thực sự chạy tests?
-- [ ] Có dùng Provider/TaskProvider và lazy configuration phù hợp?
-- [ ] Build plugins được kiểm nguồn, version, secrets access và security?
-- [ ] Có kiểm Configuration Cache và task inputs/outputs khi phát triển custom plugin?
-- [ ] CI gọi đúng tasks trong đúng modules/variants?
-- [ ] Có tài liệu rõ task ownership, plugin boundaries và lifecycle?
+- [ ] Have you identified root `Settings` and all included projects?
+- [ ] Have you distinguished root `build.gradle` from subproject `build.gradle`?
+- [ ] Have you listed plugin IDs applied directly and transitively?
+- [ ] Have you classified core plugins, external plugins, and custom plugins?
+- [ ] Have you checked plugin versions and the repositories resolving them?
+- [ ] Have you verified Gradle Wrapper, JDK, and plugin compatibility?
+- [ ] Did you avoid confusing Kotlin DSL with the Kotlin compilation plugin?
+- [ ] Did you avoid confusing the Java plugin with Gradle's core Task API?
+- [ ] Did you avoid confusing library dependencies with Gradle plugins?
+- [ ] Have you inspected `sourceSets`, configurations, and extensions created by plugins?
+- [ ] Have you checked `implementation`, `api`, and classpath semantics per plugin?
+- [ ] Have you run `tasks --all` and checked fully qualified task paths?
+- [ ] Do you know which tasks were manually registered via `tasks.register`?
+- [ ] Do you know which tasks were registered by applied plugins?
+- [ ] Did you distinguish task types from task instances?
+- [ ] Did you check plugin callbacks instead of calling `tasks.named` too early?
+- [ ] Did you avoid unnecessary `afterEvaluate`?
+- [ ] Do you understand `apply false` and version catalog aliases?
+- [ ] Did you distinguish `pluginManagement.repositories` from `Project` `repositories`?
+- [ ] Are Android tasks/DSLs kept out of Java-only projects?
+- [ ] Is Spring Boot packaging kept distinct from ordinary Java JARs?
+- [ ] Have you verified that existing `test` tasks actually execute real tests?
+- [ ] Are `Provider`/`TaskProvider` and lazy configuration used appropriately?
+- [ ] Are build plugins vetted for source trust, pinned versions, secrets access, and security?
+- [ ] Are Configuration Cache and task inputs/outputs checked when authoring custom plugins?
+- [ ] Does CI invoke the right tasks in the right modules/variants?
+- [ ] Is task ownership, plugin boundaries, and lifecycle clearly documented?
 
-## Tài liệu tham khảo
+## References
 
 - [Gradle — Plugin Basics](https://docs.gradle.org/current/userguide/plugin_basics.html): core infrastructure vs plugin-contributed tasks/configurations/DSL.
-- [Gradle — Introduction to Plugins](https://docs.gradle.org/current/userguide/plugins.html): core/community/local plugins và plugin scopes.
-- [Gradle — Working with Plugins](https://docs.gradle.org/current/userguide/plugins_intermediate.html): applying plugins và đóng góp domain objects.
-- [Gradle — Plugin Reference](https://docs.gradle.org/current/userguide/plugin_reference.html): danh mục core plugins.
+- [Gradle — Introduction to Plugins](https://docs.gradle.org/current/userguide/plugins.html): core/community/local plugins and plugin scopes.
+- [Gradle — Working with Plugins](https://docs.gradle.org/current/userguide/plugins_intermediate.html): applying plugins and contributing domain objects.
+- [Gradle — Plugin Reference](https://docs.gradle.org/current/userguide/plugin_reference.html): catalog of core plugins.
 - [Gradle — Build Lifecycle](https://docs.gradle.org/current/userguide/build_lifecycle.html): initialization/configuration/execution.
 - [Gradle — Build File Basics](https://docs.gradle.org/current/userguide/build_file_basics.html): plugins, dependencies, DSL.
-- [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): api/implementation configurations.
-- [Gradle — Java & JVM Projects](https://docs.gradle.org/current/userguide/building_java_projects.html): source sets, compileJava, test, jar.
-- [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): run, startScripts, distZip.
-- [Gradle — Java Testing](https://docs.gradle.org/current/userguide/java_testing.html): Test tasks và framework integration.
-- [Gradle — Custom Plugins](https://docs.gradle.org/current/userguide/custom_plugins.html): Plugin<Project>, buildSrc và plugin implementation.
-- [Gradle — Lazy Configuration](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): TaskProvider, tasks.register/configureEach.
+- [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): `api`/`implementation` configurations.
+- [Gradle — Java & JVM Projects](https://docs.gradle.org/current/userguide/building_java_projects.html): source sets, `compileJava`, `test`, `jar`.
+- [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): `run`, `startScripts`, `distZip`.
+- [Gradle — Java Testing](https://docs.gradle.org/current/userguide/java_testing.html): `Test` tasks and framework integration.
+- [Gradle — Custom Plugins](https://docs.gradle.org/current/userguide/custom_plugins.html): `Plugin<Project>`, `buildSrc`, and plugin implementation.
+- [Gradle — Lazy Configuration](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): `TaskProvider`, `tasks.register`/`configureEach`.
 - [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): plugin compatibility.
-- [Kotlin — Configure a Gradle Project](https://kotlinlang.org/docs/gradle-configure-project.html): Kotlin Gradle Plugin và compileKotlin.
-- [Android — Configure your build](https://developer.android.com/build): Android Gradle Plugin và build variants.
+- [Kotlin — Configure a Gradle Project](https://kotlinlang.org/docs/gradle-configure-project.html): Kotlin Gradle Plugin and `compileKotlin`.
+- [Android — Configure your build](https://developer.android.com/build): Android Gradle Plugin and build variants.
 - [Spring Boot — Gradle Plugin](https://docs.spring.io/spring-boot/gradle-plugin/): Boot plugin tasks/packaging.
 
-**Kết luận:** Gradle core cung cấp **engine và API để mô tả build**; **core plugins** là các plugin đã có sẵn trong Gradle distribution, còn **external/custom plugins** bổ sung mô hình của từng hệ sinh thái. `tasks.register` có thể dùng với core Project API, nhưng `compileJava`, `application {}`, `android {}`, `compileKotlin`, `bootJar`, `shadowJar` chỉ có khi plugin tương ứng đã áp dụng vào **đúng Project** và đáp ứng version/configuration conditions. Đọc đúng nguồn gốc của task, extension và configuration giúp bạn sửa lỗi nhanh, viết build logic tái sử dụng, giảm coupling và bảo đảm build đúng trên mọi môi trường.
+**Conclusion:** Gradle core provides **the engine and APIs to describe a build**; **core plugins** are plugins bundled inside the Gradle distribution, while **external/custom plugins** supply each ecosystem's domain model. `tasks.register` works directly via the core `Project` API, whereas `compileJava`, `application {}`, `android {}`, `compileKotlin`, `bootJar`, and `shadowJar` exist only when the matching plugin is applied to **the right `Project`** and satisfies version/configuration conditions. Tracing the true origin of every task, extension, and configuration lets you debug faster, write reusable build logic, reduce coupling, and keep builds reliable across every environment.

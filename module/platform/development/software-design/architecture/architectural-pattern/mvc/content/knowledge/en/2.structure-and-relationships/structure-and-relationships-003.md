@@ -1,93 +1,93 @@
-# Luồng dữ liệu, luồng điều khiển và hướng phụ thuộc trong MVC
+# Data Flow, Control Flow, and Dependency Direction in MVC
 
-Trong module **MODEL_VIEW_CONTROLLER**, người học cần hiểu cách một ứng dụng web tổ chức trạng thái và nghiệp vụ, trình bày dữ liệu, tiếp nhận tương tác, rồi xử lý request xuyên suốt các thành phần. Chủ đề này thuộc chương **Cấu trúc và quan hệ**: nó giải thích ba mối quan hệ thường bị nhầm lẫn trong MVC — dữ liệu đi đâu, quyền điều khiển chuyển cho ai, và mã nguồn được phép phụ thuộc vào thành phần nào.
+In the **MODEL_VIEW_CONTROLLER** module, learners need to understand how a web application organizes state and business logic, presents data, receives interactions, and processes requests across components. This topic belongs to the **Structure and Relationships** chapter: it explains three relationships that are often confused in MVC—where data goes, who receives control, and which components source code is allowed to depend on.
 
-MVC (Model–View–Controller) chia trách nhiệm thành Model, View và Controller. Tuy vậy, chỉ chia lớp theo ba tên gọi chưa đủ để tạo ra kiến trúc rõ ràng. Ta còn phải xác định hợp đồng dữ liệu giữa các thành phần, ranh giới xử lý biểu mẫu và lỗi, vị trí kiểm tra bảo mật, cũng như cách kiểm thử từng phần.
+MVC (Model–View–Controller) separates responsibilities into Model, View, and Controller. However, simply dividing classes under those three names is not enough to produce a clear architecture. We must also define data contracts between components, boundaries for handling forms and errors, locations for security checks, and how each part is tested.
 
-## 1. Ba khái niệm cần phân biệt
+## 1. Three Concepts to Distinguish
 
-**Luồng dữ liệu (data flow)** mô tả dữ liệu được tạo ra, đọc, biến đổi và chuyển giao như thế nào. Ví dụ: dữ liệu từ biểu mẫu HTTP được chuyển thành lệnh tạo sách, được dùng để cập nhật Model, sau đó kết quả được chuyển thành dữ liệu hiển thị.
+**Data flow** describes how data is created, read, transformed, and handed off. For example: data from an HTTP form is converted into a create-book command, used to update the Model, and then the result is converted into display data.
 
-**Luồng điều khiển (control flow)** mô tả thành phần nào gọi thành phần nào, tại thời điểm nào và theo điều kiện nào. Ví dụ: bộ định tuyến chuyển request đến Controller; Controller gọi một ca sử dụng; sau khi ca sử dụng hoàn tất, Controller chọn kết quả phản hồi.
+**Control flow** describes which component invokes which, at what time, and under what condition. For example: the router dispatches a request to the Controller; the Controller invokes a use case; once the use case completes, the Controller selects the response result.
 
-**Hướng phụ thuộc (dependency direction)** mô tả mã nguồn của một thành phần cần biết hoặc tham chiếu đến hợp đồng của thành phần nào. Đây là quan hệ ở mức thiết kế và biên dịch. Nó không nhất thiết trùng với chiều gọi hàm khi ứng dụng đang chạy.
+**Dependency direction** describes which component's contracts another component's source code must know or reference. This is a design-time and compile-time relationship. It does not necessarily match the function-call direction at runtime.
 
-| Góc nhìn | Câu hỏi chính | Ví dụ trong MVC |
+| Perspective | Key question | Example in MVC |
 |---|---|---|
-| Luồng dữ liệu | Dữ liệu đi từ đâu đến đâu? | Form request → request DTO → command → Model → view model |
-| Luồng điều khiển | Ai chuyển bước xử lý tiếp theo? | Router → Controller → application service → repository |
-| Hướng phụ thuộc | Mã nguồn phụ thuộc vào hợp đồng nào? | Controller phụ thuộc vào interface của application service |
+| Data flow | Where does data travel from and to? | Form request → request DTO → command → Model → view model |
+| Control flow | Who hands off the next processing step? | Router → Controller → application service → repository |
+| Dependency direction | Which contract does source code depend on? | Controller depends on the application service interface |
 
-Ba góc nhìn có liên quan nhưng không thể thay thế cho nhau. Một lời gọi có thể đi từ Controller vào Model trong lúc chạy, trong khi Controller chỉ phụ thuộc vào một interface được định nghĩa ở tầng ứng dụng. Kết quả dữ liệu có thể đi ngược lại qua các lời gọi trả về mà không làm thay đổi hướng phụ thuộc của mã nguồn.
+These three perspectives are related but not interchangeable. A call can go from Controller into Model at runtime, while the Controller depends only on an interface defined in the application layer. Result data can travel back through return values without reversing the source-code dependency direction.
 
-## 2. Vai trò của Model, View và Controller
+## 2. Roles of Model, View, and Controller
 
-| Thành phần | Trách nhiệm chính | Không nên gánh |
+| Component | Primary responsibility | Should not take on |
 |---|---|---|
-| **Model** | Biểu diễn trạng thái và quy tắc nghiệp vụ của ứng dụng; cung cấp thao tác đọc, thay đổi và bảo toàn tính hợp lệ của dữ liệu | Nhận biết route HTTP, dựng HTML hoặc xử lý chi tiết giao diện |
-| **View** | Trình bày dữ liệu cho người dùng hoặc bên tiêu thụ; hiển thị trạng thái và lỗi theo hợp đồng được cung cấp | Tự quyết định quy tắc nghiệp vụ, quyền truy cập hoặc truy vấn cơ sở dữ liệu tùy tiện |
-| **Controller** | Tiếp nhận tương tác/request, chuyển dữ liệu đầu vào thành lời gọi phù hợp, phối hợp xử lý và chọn kết quả phản hồi | Chứa toàn bộ nghiệp vụ, tự quản lý truy vấn phức tạp hoặc trở thành nơi lưu trạng thái lâu dài |
+| **Model** | Represent application state and business rules; provide operations to read, mutate, and preserve data validity | Knowing HTTP routes, building HTML, or handling UI details |
+| **View** | Present data to the user or consumer; display statuses and errors according to the provided contract | Deciding business rules, access permissions, or arbitrarily querying the database |
+| **Controller** | Receive interactions/requests, turn input data into appropriate calls, coordinate processing, and choose response results | Holding all business logic, managing complex queries directly, or becoming a place for long-lived state |
 
-### 2.1. Model không đồng nghĩa với cơ sở dữ liệu
+### 2.1. Model Is Not Synonymous with the Database
 
-Model là phần mô tả dữ liệu và hành vi có ý nghĩa đối với ứng dụng. Tùy cách tổ chức, Model có thể bao gồm đối tượng miền (domain object), quy tắc nghiệp vụ, dịch vụ miền, hợp đồng truy cập dữ liệu và các mô hình đọc.
+The Model is the part that describes data and behavior meaningful to the application. Depending on organization, the Model can include domain objects, business rules, domain services, data access contracts, and read models.
 
-Cơ sở dữ liệu chỉ là một nơi lưu trữ. Bảng SQL, ORM entity hoặc bản ghi trả về từ truy vấn không tự động đại diện đầy đủ cho Model. Chẳng hạn, quy tắc “một cuốn sách đã phát hành không được xóa khi còn giao dịch mượn đang mở” là quy tắc nghiệp vụ; nó cần được bảo vệ trong miền hoặc ca sử dụng, chứ không thể chỉ dựa vào nút Xóa bị ẩn trên giao diện.
+The database is merely a storage mechanism. SQL tables, ORM entities, or query result rows do not automatically represent the full Model. For instance, the rule "a published book cannot be deleted while an open loan transaction exists" is a business rule; it needs to be protected in the domain or use case, rather than relying solely on hiding the Delete button in the UI.
 
-Trong một ứng dụng nhỏ, Model có thể được triển khai bằng các lớp đơn giản cùng DAO hoặc repository. Khi ứng dụng lớn hơn, nên tách ca sử dụng và cổng truy cập dữ liệu để nghiệp vụ không bị gắn chặt với framework hoặc hệ quản trị cơ sở dữ liệu.
+In a small application, the Model can be implemented with simple classes alongside DAOs or repositories. As the application grows, use cases and data access ports should be separated so business logic is not tightly coupled to a framework or database management system.
 
-### 2.2. View trình bày theo hợp đồng
+### 2.2. View Presents According to a Contract
 
-View có thể là trang HTML phía máy chủ, giao diện phía trình duyệt, màn hình desktop hoặc bộ tuần tự hóa phản hồi JSON. Điểm chung là View nhận dữ liệu đã được chuẩn bị theo một hợp đồng phù hợp với việc trình bày.
+A View can be a server-side HTML page, a browser-side UI, a desktop screen, or a JSON response serializer. What they share is that the View receives prepared data according to a contract tailored for presentation.
 
-Trong web MVC, Controller thường cung cấp một view model hoặc response DTO. View có thể định dạng ngày tháng, sắp xếp cách hiển thị nhãn và trình bày thông báo; nó không nên tự thực hiện quy tắc như tính giá bán hợp lệ hay quyết định người dùng có quyền sửa bản ghi hay không.
+In web MVC, the Controller usually provides a view model or response DTO. The View can format dates, arrange how labels are displayed, and present messages; it should not perform rules such as calculating valid sale prices or deciding whether the user has permission to edit a record.
 
-### 2.3. Controller điều phối request
+### 2.3. Controller Coordinates Requests
 
-Controller là điểm tiếp nhận tương tác. Với ứng dụng web, framework thường đảm nhiệm việc ánh xạ URL và HTTP method đến action của Controller, binding dữ liệu request, gọi bộ kiểm tra đầu vào và áp dụng các bộ lọc phù hợp.
+The Controller is the entry point for interactions. For web applications, the framework usually handles mapping URLs and HTTP methods to Controller actions, binding request data, invoking input validators, and applying appropriate filters.
 
-Controller nên giữ phần điều phối ngắn gọn: xác định đầu vào, gọi đúng ca sử dụng, chuyển kết quả sang dạng phản hồi. Quy tắc nghiệp vụ nên nằm ở Model hoặc ca sử dụng mà Controller gọi đến. Cách tổ chức này giúp cùng một nghiệp vụ có thể được gọi từ HTTP API, tác vụ nền hoặc giao diện khác mà không phải sao chép logic.
+The Controller should keep its coordination concise: extract inputs, call the right use case, and convert the result into a response. Business rules should live in the Model or use case invoked by the Controller. This organization allows the same business logic to be invoked from an HTTP API, a background job, or another interface without duplicating logic.
 
-## 3. Luồng dữ liệu qua một request web
+## 3. Data Flow Through a Web Request
 
-Hãy xét chức năng quản lý sách. Người dùng mở danh sách sách, sau đó gửi biểu mẫu để tạo một cuốn sách mới.
+Consider a book management feature. The user opens the book list, and then submits a form to create a new book.
 
-### 3.1. Đọc dữ liệu
+### 3.1. Reading Data
 
-Một request đọc thường đi qua các bước sau:
+A read request typically passes through the following steps:
 
-1. Trình duyệt gửi request, ví dụ **GET /books?page=2**.
-2. Router xác định Controller và action tương ứng.
-3. Controller đọc tham số đã được binding, kiểm tra quyền truy cập và gọi ca sử dụng truy vấn danh sách.
-4. Ca sử dụng lấy dữ liệu qua repository hoặc cổng truy vấn.
-5. Kết quả được chuyển thành DTO dành cho việc đọc hoặc view model.
-6. Controller trả về view/result; framework dựng HTML hoặc tuần tự hóa JSON.
-7. Trình duyệt hiển thị kết quả.
+1. The browser sends a request, for example **GET /books?page=2**.
+2. The router identifies the corresponding Controller and action.
+3. The Controller reads bound parameters, checks access permissions, and calls the list-query use case.
+4. The use case fetches data through a repository or query port.
+5. The result is mapped into a read DTO or view model.
+6. The Controller returns the view/result; the framework renders HTML or serializes JSON.
+7. The browser displays the result.
 
-Dữ liệu thường đi từ nơi lưu trữ về phía View. Nhưng luồng điều khiển đi theo các lời gọi từ Router đến Controller, rồi đến ca sử dụng và repository. Đây là lý do không nên dùng từ “luồng” mà không nói rõ đang đề cập đến dữ liệu hay điều khiển.
+Data typically travels from storage toward the View. Control flow, however, follows calls from the Router to the Controller, and then to the use case and repository. This is why you should not use the word "flow" without specifying whether you mean data or control.
 
-### 3.2. Ghi dữ liệu từ biểu mẫu
+### 3.2. Writing Data from a Form
 
-Với request ghi, dữ liệu đầu vào cần được xem là không đáng tin cậy, kể cả khi giao diện đã có kiểm tra JavaScript.
+For write requests, input data must be treated as untrusted, even when the UI already performs JavaScript validation.
 
-1. View gửi **POST /books** cùng các trường của biểu mẫu.
-2. Framework binding request thành request DTO. Dữ liệu sai định dạng hoặc thiếu trường bắt buộc có thể bị từ chối ở bước này.
-3. Controller kiểm tra trạng thái đăng nhập, quyền thực hiện và tính hợp lệ ở mức đầu vào.
-4. Controller chuyển dữ liệu thành command thể hiện ý định nghiệp vụ, chẳng hạn **CreateBookCommand**.
-5. Ca sử dụng kiểm tra quy tắc nghiệp vụ, tạo hoặc thay đổi đối tượng miền và yêu cầu lưu qua repository.
-6. Repository adapter thực hiện thao tác với cơ sở dữ liệu trong phạm vi giao dịch thích hợp.
-7. Ca sử dụng trả kết quả; Controller quyết định phản hồi thành công, chuyển hướng hoặc trả lỗi.
-8. View hiển thị danh sách mới hoặc biểu mẫu kèm thông báo lỗi.
+1. The View sends **POST /books** with the form fields.
+2. The framework binds the request into a request DTO. Malformed data or missing required fields can be rejected at this step.
+3. The Controller checks authentication status, execution permissions, and input-level validity.
+4. The Controller turns the data into a command expressing business intent, such as **CreateBookCommand**.
+5. The use case enforces business rules, creates or mutates domain objects, and requests persistence via a repository.
+6. The repository adapter executes the database operation within an appropriate transaction scope.
+7. The use case returns a result; the Controller decides on a success response, redirect, or error response.
+8. The View displays the updated list or the form along with error messages.
 
-Với form HTML, mô hình **Post/Redirect/Get (PRG)** thường phù hợp: sau khi POST thành công, server trả redirect đến trang GET. Cách này giảm nguy cơ người dùng tải lại trang rồi gửi lại cùng biểu mẫu. Với API, phản hồi có thể là **201 Created** kèm địa chỉ tài nguyên vừa tạo. Hình thức cụ thể tùy hợp đồng HTTP của ứng dụng.
+For HTML forms, the **Post/Redirect/Get (PRG)** pattern is often suitable: after a successful POST, the server returns a redirect to a GET page. This reduces the risk of users reloading the page and resubmitting the same form. For APIs, the response might be **201 Created** along with the location of the newly created resource. The exact shape depends on the application's HTTP contract.
 
-### 3.3. Sơ đồ dữ liệu
+### 3.3. Data Diagram
 
-Sơ đồ dưới đây mô tả dữ liệu đi qua các bước chính. Mũi tên thể hiện hướng chuyển giao hoặc biến đổi dữ liệu, không phải quy tắc phụ thuộc mã nguồn.
+The diagram below depicts data moving through the main steps. Arrows indicate the direction of data transfer or transformation, not source-code dependency rules.
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"] --> V["View / Form"]
+    U["User"] --> V["View / Form"]
     V --> R["HTTP Request"]
     R --> C["Controller"]
     C --> I["Request DTO / Command"]
@@ -97,24 +97,24 @@ flowchart LR
     P --> DB[("Database")]
     DB --> P
     P --> A
-    A --> O["Kết quả / Read DTO"]
+    A --> O["Result / Read DTO"]
     O --> C
     C --> VM["View Model / Response DTO"]
     VM --> V2["View / Serializer"]
     V2 --> U
 ~~~
 
-Trong thực tế, dữ liệu không nhất thiết phải đi qua mọi kiểu đối tượng trên. Một truy vấn đơn giản có thể trả thẳng một read DTO; một ứng dụng nhỏ có thể chưa cần tách application service. Điều quan trọng là mỗi hợp đồng có mục đích rõ ràng và không làm lộ chi tiết nội bộ không cần thiết.
+In practice, data does not have to pass through every single object type above. A simple query can return a read DTO directly; a small application might not need a separate application service yet. What matters is that each contract has a clear purpose and does not expose unnecessary internal details.
 
-## 4. Luồng điều khiển và các điểm quyết định
+## 4. Control Flow and Decision Points
 
-Luồng điều khiển thường được khởi đầu bởi một sự kiện: request HTTP, thao tác trên giao diện hoặc thông điệp từ hệ thống khác. Với web MVC đồng bộ, trình tự phổ biến là:
+Control flow is usually initiated by an event: an HTTP request, a UI interaction, or a message from another system. In synchronous web MVC, the common sequence is:
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor User as Người dùng
-    participant Browser as Trình duyệt / View
+    actor User as User
+    participant Browser as Browser / View
     participant Router as Router
     participant C as Controller
     participant A as Application Service
@@ -122,108 +122,108 @@ sequenceDiagram
     participant Repo as Repository Port
     participant DB as Database
 
-    User->>Browser: Gửi biểu mẫu tạo sách
+    User->>Browser: Submit create-book form
     Browser->>Router: POST /books
-    Router->>C: Chuyển request đến action
-    C->>C: Binding, kiểm tra đầu vào và quyền
+    Router->>C: Dispatch request to action
+    C->>C: Bind, validate input, and check permissions
     C->>A: create(CreateBookCommand)
-    A->>Repo: Kiểm tra dữ liệu cần thiết
-    Repo->>DB: Truy vấn
-    DB-->>Repo: Kết quả
-    Repo-->>A: Dữ liệu miền
-    A->>D: Thực thi quy tắc nghiệp vụ
-    D-->>A: Trạng thái hợp lệ hoặc lỗi nghiệp vụ
-    A->>Repo: Lưu thay đổi
-    Repo->>DB: Ghi trong giao dịch
-    DB-->>Repo: Kết quả lưu
-    Repo-->>A: Hoàn tất
-    A-->>C: Kết quả ca sử dụng
-    C-->>Browser: Redirect hoặc HTTP response
-    Browser-->>User: Hiển thị kết quả
+    A->>Repo: Check required data
+    Repo->>DB: Query
+    DB-->>Repo: Result
+    Repo-->>A: Domain data
+    A->>D: Enforce business rules
+    D-->>A: Valid state or business error
+    A->>Repo: Save changes
+    Repo->>DB: Write in transaction
+    DB-->>Repo: Save result
+    Repo-->>A: Done
+    A-->>C: Use case result
+    C-->>Browser: Redirect or HTTP response
+    Browser-->>User: Display result
 ~~~
 
-Các điểm quyết định quan trọng trong chuỗi này gồm:
+Important decision points in this sequence include:
 
-- **Route có hợp lệ không?** Nếu không có route phù hợp, request kết thúc bằng phản hồi không tìm thấy.
-- **Người gửi đã xác thực chưa?** Nếu chưa, ứng dụng có thể yêu cầu đăng nhập.
-- **Người gửi có quyền thao tác trên tài nguyên cụ thể không?** Quyền cần được kiểm tra theo người dùng và tài nguyên, không chỉ dựa trên việc giao diện có hiển thị nút thao tác.
-- **Dữ liệu đầu vào có đúng cấu trúc không?** Lỗi binding hoặc validation được trả về theo hợp đồng của form/API.
-- **Quy tắc nghiệp vụ có được thỏa mãn không?** Model hoặc ca sử dụng có thể từ chối thao tác dù request đúng định dạng.
-- **Lưu trữ có thành công không?** Lỗi hạ tầng cần được xử lý ở ranh giới phù hợp và chuyển thành phản hồi an toàn.
+- **Is the route valid?** If no matching route exists, the request ends with a not-found response.
+- **Is the sender authenticated?** If not, the application may require login.
+- **Does the sender have permission to act on this specific resource?** Permissions must be checked against the user and the resource, not merely based on whether the UI displays an action button.
+- **Is the input data structurally valid?** Binding or validation errors are returned according to the form/API contract.
+- **Are business rules satisfied?** The Model or use case may reject the operation even when the request is well-formed.
+- **Did persistence succeed?** Infrastructure errors need to be handled at the appropriate boundary and translated into safe responses.
 
-Không phải request nào cũng chạy qua cùng một nhánh. Middleware, filter, interceptor hoặc bộ xử lý ngoại lệ có thể chạy trước, sau hoặc bao quanh action. Các cơ chế này thường dùng cho xác thực, ghi log, đo thời gian, xử lý giao dịch hoặc ánh xạ lỗi. Chúng bổ sung cho MVC, không thay thế trách nhiệm của Model, View và Controller.
+Not every request runs through the exact same branch. Middleware, filters, interceptors, or exception handlers can run before, after, or around an action. These mechanisms are commonly used for authentication, logging, timing, transaction management, or error mapping. They complement MVC rather than replacing the responsibilities of Model, View, and Controller.
 
-### 4.1. Phân biệt lời gọi đồng bộ và sự kiện bất đồng bộ
+### 4.1. Distinguishing Synchronous Calls and Asynchronous Events
 
-Trong ví dụ trên, Controller gọi ca sử dụng và chờ kết quả. Một số ứng dụng dùng sự kiện hoặc hàng đợi cho công việc kéo dài, chẳng hạn gửi email sau khi tạo đơn hàng. Khi đó, ca sử dụng có thể ghi dữ liệu và phát một sự kiện; worker xử lý email sau đó.
+In the example above, the Controller calls the use case and waits for the result. Some applications use events or queues for long-running work, such as sending an email after creating an order. In that case, the use case can persist the data and publish an event; a worker processes the email afterward.
 
-Sự kiện bất đồng bộ làm thay đổi thời điểm hoàn tất và cách báo lỗi. Phản hồi HTTP có thể chỉ xác nhận yêu cầu đã được tiếp nhận, trong khi công việc nền vẫn đang chạy. Cần thiết kế trạng thái xử lý, retry và tính lặp an toàn (idempotency) rõ ràng; không nên khiến View giả định rằng mọi tác vụ nền đã hoàn thành ngay khi nhận phản hồi.
+Asynchronous events change completion timing and how errors are reported. The HTTP response may only confirm that the request has been accepted while background work is still running. Processing states, retries, and idempotency must be designed clearly; the View should not be led to assume that all background tasks have completed as soon as a response arrives.
 
-## 5. Hướng phụ thuộc giữa các thành phần
+## 5. Dependency Direction Between Components
 
-Luồng điều khiển khi chạy không tự động quyết định hướng phụ thuộc của mã nguồn. Ví dụ, framework gọi Controller thông qua route và cơ chế khởi tạo đối tượng. Controller có thể gọi một interface của tầng ứng dụng; lúc chạy, dependency injection cung cấp một lớp triển khai cụ thể. Vì thế, thành phần gọi ở runtime và thành phần mà mã nguồn tham chiếu không nhất thiết là một.
+Runtime control flow does not automatically dictate source-code dependency direction. For example, the framework invokes the Controller through routing and object instantiation. The Controller can call an application-layer interface; at runtime, dependency injection provides a concrete implementation class. Thus, the caller at runtime and the component referenced in source code are not necessarily the same.
 
-Trong một ứng dụng web MVC có tách tầng, có thể tổ chức quan hệ phụ thuộc như sau:
+In a layered MVC web application, dependency relationships can be organized as follows:
 
 ~~~mermaid
 flowchart TB
-    subgraph Presentation["Tầng trình bày"]
+    subgraph Presentation["Presentation Layer"]
         Router["Framework / Router"] --> Controller["Controller"]
         Controller --> AppContract["Application Service Interface"]
         Controller --> VM["View Model"]
         View["View / Template"] --> VM
     end
 
-    subgraph Application["Tầng ứng dụng và miền"]
+    subgraph Application["Application and Domain Layer"]
         AppService["Application Service"] --> Domain["Domain Model"]
         AppService --> RepoPort["Repository Interface"]
         AppService -. "implements" .-> AppContract
     end
 
-    subgraph Infrastructure["Tầng hạ tầng"]
+    subgraph Infrastructure["Infrastructure Layer"]
         RepoAdapter["Repository Adapter"] -. "implements" .-> RepoPort
         RepoAdapter --> Database[("Database")]
     end
 ~~~
 
-Trong sơ đồ này, mũi tên liền biểu diễn mã nguồn tham chiếu đến một hợp đồng hoặc thành phần; mũi tên nét đứt biểu diễn quan hệ triển khai interface. Đây là một cách tổ chức phổ biến, không phải cấu trúc bắt buộc của mọi biến thể MVC.
+In this diagram, solid arrows represent source code referencing a contract or component; dashed arrows represent interface implementation relationships. This is a common organization, not a mandatory structure for every MVC variant.
 
-### 5.1. Các quy tắc phụ thuộc hữu ích
+### 5.1. Useful Dependency Rules
 
-- Controller có thể phụ thuộc vào hợp đồng của ca sử dụng hoặc dịch vụ ứng dụng để yêu cầu thực hiện một hành động.
-- View phụ thuộc vào hợp đồng dữ liệu trình bày, chẳng hạn view model. View không cần biết dữ liệu được lấy từ bảng nào hoặc repository nào.
-- Ca sử dụng có thể phụ thuộc vào Model và interface repository. Adapter cụ thể chịu trách nhiệm giao tiếp với database hoặc dịch vụ bên ngoài.
-- Model miền không nên import Controller, View, route HTTP hoặc lớp giao diện. Quy tắc nghiệp vụ cần tồn tại được ngay cả khi thay giao diện web bằng một giao diện khác.
-- Chi tiết framework nên được giữ ở ranh giới tích hợp. Nếu đối tượng miền phải kế thừa lớp Controller hoặc sử dụng kiểu request HTTP để thực hiện quy tắc nghiệp vụ, ranh giới đã bị đảo lộn.
+- The Controller can depend on a use case or application service contract to request executing an action.
+- The View depends on a presentation data contract, such as a view model. The View does not need to know which table or repository the data came from.
+- A use case can depend on the Model and repository interfaces. Concrete adapters are responsible for communicating with the database or external services.
+- The domain Model should not import Controllers, Views, HTTP routes, or UI classes. Business rules must remain viable even if the web UI is replaced with another interface.
+- Framework details should stay at the integration boundary. If a domain object must extend a Controller class or use HTTP request types to enforce business rules, the boundaries have been inverted.
 
-Với MVC cổ điển, View có thể đọc Model trực tiếp hoặc đăng ký nhận thông báo khi Model thay đổi. Trong một số framework web, Controller chuẩn bị dữ liệu rồi chuyển cho template. Những biến thể này khác nhau về cách phối hợp runtime, nhưng vẫn nên giữ nguyên tắc: nghiệp vụ không phụ thuộc vào cách trình bày.
+In classic MVC, the View may read the Model directly or subscribe to notifications when the Model changes. In some web frameworks, the Controller prepares data and passes it to a template. These variants differ in runtime coordination, but should still preserve the principle: business logic does not depend on presentation.
 
-### 5.2. Không nhầm hướng phụ thuộc với chiều dữ liệu trả về
+### 5.2. Do Not Confuse Dependency Direction with Return Data Direction
 
-Giả sử Controller gọi **books.findAll()** trên interface **BookApplicationService**. Kết quả danh sách được trả từ tầng ứng dụng về Controller rồi được chuyển cho View. Dữ liệu đi theo chiều trả về của lời gọi.
+Suppose the Controller calls **books.findAll()** on the **BookApplicationService** interface. The list result is returned from the application layer to the Controller and then passed to the View. Data travels in the return direction of the call.
 
-Tuy nhiên, mã nguồn Controller chỉ cần biết interface **BookApplicationService**. Nếu interface này thuộc tầng ứng dụng và lớp triển khai được đăng ký qua dependency injection, Controller không cần tham chiếu trực tiếp đến repository adapter hoặc database driver. Chiều dữ liệu trả về không làm Controller phụ thuộc ngược vào hạ tầng.
+However, the Controller's source code only needs to know the **BookApplicationService** interface. If this interface belongs to the application layer and the implementation class is registered via dependency injection, the Controller does not need to reference the repository adapter or database driver directly. The return direction of data does not make the Controller depend back on infrastructure.
 
-Tương tự, repository adapter có thể phụ thuộc vào interface repository để triển khai nó. Tầng ứng dụng gọi interface; tại runtime, đối tượng được inject là adapter cụ thể. Đây là cách giữ cho chính sách nghiệp vụ ổn định khi thay công nghệ lưu trữ.
+Similarly, a repository adapter can depend on the repository interface in order to implement it. The application layer invokes the interface; at runtime, the injected object is the concrete adapter. This is how business policies stay stable when storage technologies change.
 
-## 6. Thiết kế hợp đồng dữ liệu
+## 6. Designing Data Contracts
 
-Mỗi ranh giới nên có kiểu dữ liệu phù hợp với mục đích. Trong ứng dụng quản lý sách, có thể phân biệt:
+Each boundary should have data types suited to its purpose. In a book management application, we can distinguish:
 
-| Hợp đồng | Vai trò | Ví dụ trường |
+| Contract | Role | Example fields |
 |---|---|---|
-| Request DTO | Nhận dữ liệu từ HTTP; phản ánh cấu trúc đầu vào bên ngoài | **title**, **author** |
-| Command | Diễn đạt ý định nghiệp vụ cần thực hiện | **title**, **author** |
-| Domain object | Giữ trạng thái và bảo vệ bất biến nghiệp vụ | **Book**, **BookId**, trạng thái phát hành |
-| Read DTO | Trả dữ liệu tối ưu cho một truy vấn | **id**, **title**, **author** |
-| View model | Cung cấp dữ liệu và trạng thái mà một View cần để trình bày | **books**, **pageTitle**, **message** |
-| Response DTO | Định dạng dữ liệu công khai cho API | **id**, **title**, **links** |
+| Request DTO | Receives data from HTTP; reflects external input structure | **title**, **author** |
+| Command | Expresses the business intent to execute | **title**, **author** |
+| Domain object | Holds state and protects business invariants | **Book**, **BookId**, publication status |
+| Read DTO | Returns data optimized for a query | **id**, **title**, **author** |
+| View model | Supplies data and state a View needs to present | **books**, **pageTitle**, **message** |
+| Response DTO | Formats public data for an API | **id**, **title**, **links** |
 
-Các kiểu này có thể trùng một phần trường, nhưng không nên gộp chúng chỉ vì cấu trúc hiện tại giống nhau. Request DTO là dữ liệu đến từ bên ngoài; domain object phải bảo vệ quy tắc; view model có thể chứa thông tin trình bày; response DTO là cam kết công khai của API. Khi một yêu cầu thay đổi, mỗi hợp đồng có thể thay đổi theo lý do riêng.
+These types may share some fields, but should not be merged merely because their current shapes look alike. A Request DTO is data coming from outside; a domain object must protect rules; a view model may carry presentation info; a response DTO is a public API commitment. When requirements change, each contract can evolve for its own reasons.
 
-### 6.1. Ví dụ Java minh họa
+### 6.1. Illustrative Java Example
 
-Đoạn mã sau minh họa một Controller mỏng. Các kiểu phản hồi và lớp ứng dụng được rút gọn để tập trung vào ranh giới dữ liệu; import và chi tiết tích hợp framework được lược bỏ.
+The following code illustrates a thin Controller. Response types and application classes are simplified to focus on data boundaries; imports and framework integration details are omitted.
 
 ~~~java
 public record CreateBookRequest(String title, String author) {}
@@ -263,96 +263,96 @@ public final class BookController {
 }
 ~~~
 
-Ở ví dụ này:
+In this example:
 
-- Framework nhận HTTP request và chuyển dữ liệu đã binding thành **CreateBookRequest**.
-- Controller chuyển request DTO thành **CreateBookCommand**, rồi gọi interface **BookApplicationService**.
-- Application service thực thi quy tắc nghiệp vụ và làm việc với Model/repository.
-- **BookRow** là dữ liệu đọc dành cho danh sách; nó không cần là ORM entity.
-- **BookListView** là hợp đồng mà View sử dụng để hiển thị trang.
+- The framework receives the HTTP request and binds the data into **CreateBookRequest**.
+- The Controller converts the request DTO into **CreateBookCommand**, then calls the **BookApplicationService** interface.
+- The application service enforces business rules and works with the Model/repository.
+- **BookRow** is read data meant for the list; it does not need to be an ORM entity.
+- **BookListView** is the contract the View uses to display the page.
 
-Trong mã thực tế, cần xử lý trường hợp request không hợp lệ, quyền truy cập, lỗi nghiệp vụ và lỗi hạ tầng. Có thể dùng Bean Validation ở biên HTTP, nhưng ca sử dụng vẫn phải bảo vệ quy tắc nghiệp vụ vì nó có thể được gọi từ nhiều điểm vào khác nhau. Không nên tin rằng mọi lời gọi đều đi qua một biểu mẫu đã được kiểm tra.
+In real code, invalid requests, access permissions, business errors, and infrastructure errors must be handled. Bean Validation can be used at the HTTP boundary, yet the use case must still protect business rules because it can be invoked from multiple entry points. Never assume every call arrives through an already validated form.
 
-### 6.2. Chọn mức chuyển đổi vừa đủ
+### 6.2. Choosing Just Enough Conversion
 
-Chuyển đổi giữa request DTO, command, domain object và view model giúp ranh giới rõ ràng, nhưng mỗi lớp chuyển đổi cũng có chi phí. Không cần tạo một kiểu mới cho mọi bước nếu hai hợp đồng thực sự có cùng vòng đời và cùng ý nghĩa.
+Converting between request DTO, command, domain object, and view model keeps boundaries clear, but every mapping layer also has a cost. There is no need to create a new type for every step if two contracts genuinely share the same lifecycle and meaning.
 
-Nên tách kiểu dữ liệu khi có ít nhất một khác biệt có ý nghĩa: mức độ tin cậy, quyền sở hữu, quy tắc validation, khả năng thay đổi, mức độ công khai hoặc mục đích trình bày. Tránh cả hai cực đoan: dùng một ORM entity cho mọi tầng, hoặc tạo nhiều DTO giống hệt nhau mà không có lý do.
+Separate data types when there is at least one meaningful difference: trust level, ownership, validation rules, rate of change, public visibility, or presentation purpose. Avoid both extremes: using a single ORM entity across all layers, or creating multiple identical DTOs without a reason.
 
-## 7. Biểu mẫu, lỗi và bảo mật ở đúng ranh giới
+## 7. Forms, Errors, and Security at the Right Boundary
 
-Luồng request cần xử lý dữ liệu không hợp lệ và truy cập trái phép một cách nhất quán.
+The request flow must handle invalid data and unauthorized access consistently.
 
-### 7.1. Kiểm tra dữ liệu ở nhiều mức
+### 7.1. Multi-Level Data Checks
 
-- **Binding và validation đầu vào:** kiểm tra kiểu, định dạng, trường bắt buộc, giới hạn độ dài và cấu trúc request. Ví dụ, trang tạo sách yêu cầu tiêu đề không rỗng.
-- **Quy tắc nghiệp vụ:** kiểm tra điều kiện phụ thuộc trạng thái miền. Ví dụ, không cho phép tạo mã ISBN đã tồn tại nếu nghiệp vụ yêu cầu duy nhất.
-- **Ràng buộc lưu trữ:** database có thể bảo vệ tính duy nhất, khóa ngoại và các ràng buộc đồng thời. Đây là lớp bảo vệ cuối cùng cho tính toàn vẹn dữ liệu, không thay thế validation và quy tắc miền.
+- **Binding and input validation:** check types, formats, required fields, length limits, and request structure. For example, the create-book page requires a non-empty title.
+- **Business rules:** check conditions that depend on domain state. For example, disallow creating an ISBN that already exists if business rules require uniqueness.
+- **Storage constraints:** the database can enforce uniqueness, foreign keys, and concurrency constraints. This is the last line of defense for data integrity, not a replacement for validation and domain rules.
 
-Khi dữ liệu không hợp lệ, phản hồi nên chỉ rõ trường hoặc điều kiện bị từ chối theo cách người dùng có thể xử lý. Không trả stack trace, câu lệnh SQL hoặc thông tin nhạy cảm ra View.
+When data is invalid, the response should indicate the rejected field or condition in a way the user can act on. Do not return stack traces, SQL statements, or sensitive information to the View.
 
-### 7.2. Kiểm tra xác thực và phân quyền
+### 7.2. Authentication and Authorization Checks
 
-Xác thực trả lời câu hỏi “ai đang gửi request?”. Phân quyền trả lời “người này có được thực hiện hành động trên tài nguyên này không?”. Kiểm tra quyền phải dựa trên danh tính và tài nguyên thực tế. Việc ẩn nút sửa hoặc xóa trong View chỉ cải thiện trải nghiệm; người dùng vẫn có thể gửi HTTP request trực tiếp.
+Authentication answers "who is sending the request?". Authorization answers "is this person allowed to perform this action on this resource?". Permission checks must rely on verified identity and the actual resource. Hiding an edit or delete button in the View only improves UX; users can still send HTTP requests directly.
 
-Với thao tác thay đổi dữ liệu qua cookie session, cần áp dụng biện pháp chống CSRF phù hợp với framework. Khi hiển thị dữ liệu do người dùng nhập, View phải escape đầu ra theo ngữ cảnh để hạn chế XSS. Không đưa bí mật, token hoặc dữ liệu cá nhân không cần thiết vào view model hay log.
+For state-changing operations via session cookies, apply framework-appropriate CSRF protection. When displaying user-entered data, the View must escape output contextually to mitigate XSS. Do not put secrets, tokens, or unnecessary personal data into view models or logs.
 
-### 7.3. Giao dịch và lỗi
+### 7.3. Transactions and Errors
 
-Một ca sử dụng ghi dữ liệu thường là ranh giới thích hợp để xác định giao dịch: hoặc toàn bộ thay đổi cần thiết được lưu thành công, hoặc trạng thái được rollback theo chính sách. Không nên mở giao dịch quá rộng rồi giữ nó trong lúc chờ người dùng hoặc gọi dịch vụ ngoài chậm.
+A data-writing use case is usually the right boundary for defining a transaction: either all necessary changes are saved successfully, or the state is rolled back according to policy. Do not open overly broad transactions and hold them open while waiting for users or calling slow external services.
 
-Lỗi cần được ánh xạ tại ranh giới phù hợp. Lỗi đầu vào có thể quay lại form cùng thông báo; lỗi không tìm thấy có thể thành HTTP 404; xung đột nghiệp vụ có thể được biểu diễn bằng HTTP 409 hoặc mã lỗi miền theo hợp đồng API. Lỗi hệ thống cần được ghi nhận với mã tương quan để điều tra, trong khi phản hồi công khai chỉ cung cấp thông tin an toàn.
+Errors should be mapped at the appropriate boundary. Input errors can return to the form with messages; not-found errors can become HTTP 404; business conflicts can be represented by HTTP 409 or domain error codes per the API contract. System errors should be logged with a correlation ID for investigation, while public responses only provide safe information.
 
-## 8. Trạng thái và vòng đời dữ liệu
+## 8. State and Data Lifecycle
 
-Không phải mọi dữ liệu đều có cùng vòng đời. Phân biệt rõ các loại trạng thái giúp tránh rò rỉ dữ liệu giữa người dùng và lỗi đồng thời.
+Not all data shares the same lifecycle. Clearly distinguishing kinds of state helps avoid data leaks between users and concurrency bugs.
 
-- **Trạng thái miền bền vững:** dữ liệu nghiệp vụ cần được lưu, ví dụ sách và trạng thái phát hành.
-- **Trạng thái theo request:** dữ liệu chỉ cần trong một lần xử lý, ví dụ request DTO, kết quả validation và view model.
-- **Trạng thái phiên hoặc người dùng:** dữ liệu gắn với phiên đăng nhập hoặc người dùng, ví dụ lựa chọn ngôn ngữ; cần kiểm soát thời hạn và quyền truy cập.
-- **Trạng thái giao diện:** dữ liệu tạm thời như tab đang chọn hoặc nội dung chưa lưu, có thể tồn tại ở trình duyệt.
+- **Persistent domain state:** business data that must be stored, such as books and publication status.
+- **Per-request state:** data needed only during a single processing cycle, such as request DTOs, validation results, and view models.
+- **Session or user state:** data tied to a login session or user, such as language preference; requires lifetime and access control.
+- **UI state:** temporary data such as the active tab or unsaved draft content, which can live in the browser.
 
-Không lưu dữ liệu riêng của một request vào field mutable dùng chung của Controller hoặc service singleton. Trong server xử lý đồng thời, nhiều request có thể dùng cùng một instance; trạng thái dùng chung không được cô lập có thể làm lẫn dữ liệu giữa người dùng. Nếu cần trạng thái lâu dài, hãy chọn nơi lưu trữ và khóa đồng bộ phù hợp với vòng đời của dữ liệu.
+Do not store request-specific data in shared mutable fields of a Controller or singleton service. In a concurrent server, multiple requests may share the same instance; unisolated shared state can mix data across users. When long-lived state is needed, choose storage and synchronization matching the data's lifecycle.
 
-## 9. Những lỗi thiết kế thường gặp
+## 9. Common Design Mistakes
 
-| Dấu hiệu | Hệ quả | Hướng xử lý |
+| Sign | Consequence | Remedy |
 |---|---|---|
-| Controller chứa truy vấn và quy tắc nghiệp vụ dài | Khó kiểm thử, khó tái sử dụng nghiệp vụ | Chuyển hành vi vào ca sử dụng hoặc Model phù hợp |
-| View tự truy cập database | Trộn trình bày với truy cập dữ liệu, dễ phát sinh truy vấn khó kiểm soát | Cung cấp read DTO hoặc view model từ tầng xử lý |
-| Model import kiểu HTTP hoặc lớp giao diện | Nghiệp vụ bị khóa vào một cách trình bày | Đưa kiểu HTTP về biên; dùng kiểu miền hoặc hợp đồng ứng dụng |
-| Trả ORM entity trực tiếp ra API/View | Lộ cấu trúc lưu trữ, có thể lộ trường nhạy cảm hoặc gây tải dữ liệu ngoài ý muốn | Dùng response DTO hoặc view model có chủ đích |
-| Dùng một DTO cho mọi tầng | Thay đổi API có thể làm ảnh hưởng miền và giao diện | Tách hợp đồng khi ý nghĩa hoặc vòng đời khác nhau |
-| Chỉ kiểm tra quyền bằng cách ẩn nút trên View | Request trực tiếp có thể vượt qua giao diện | Kiểm tra quyền ở phía server cho từng tài nguyên và hành động |
-| Lưu trạng thái request trong field dùng chung | Request đồng thời có thể ghi đè dữ liệu của nhau | Dùng biến cục bộ, đối tượng theo request hoặc kho trạng thái có kiểm soát |
-| Controller gọi trực tiếp nhiều adapter cụ thể | Phụ thuộc hạ tầng lan vào tầng trình bày | Gom thao tác theo ca sử dụng và phụ thuộc vào interface phù hợp |
+| Controller contains long queries and business rules | Hard to test, hard to reuse business logic | Move behavior into the appropriate use case or Model |
+| View accesses the database directly | Mixes presentation with data access, easily causes uncontrolled queries | Provide a read DTO or view model from the processing layer |
+| Model imports HTTP types or UI classes | Business logic is locked to one presentation mechanism | Keep HTTP types at the boundary; use domain types or application contracts |
+| Returning ORM entities directly to API/View | Exposes storage structure, may leak sensitive fields or trigger unintended data loading | Use intentional response DTOs or view models |
+| Using one DTO for every layer | API changes can impact domain and UI | Separate contracts when meaning or lifecycles differ |
+| Checking permissions only by hiding buttons in the View | Direct requests can bypass the UI | Enforce permissions on the server side for each resource and action |
+| Storing request state in shared fields | Concurrent requests can overwrite each other's data | Use local variables, request-scoped objects, or controlled state stores |
+| Controller calls multiple concrete adapters directly | Infrastructure dependencies leak into presentation layer | Group operations by use case and depend on appropriate interfaces |
 
-Một dấu hiệu cần xem xét là **fat controller**: action có nhiều nhánh nghiệp vụ, tự phối hợp nhiều repository, quản lý giao dịch và định dạng kết quả cùng lúc. Có thể bắt đầu bằng cách xác định phần nào là kiểm tra giao thức HTTP, phần nào là quy tắc nghiệp vụ, phần nào là truy cập dữ liệu và phần nào là trình bày; sau đó đặt từng trách nhiệm vào đúng ranh giới.
+A sign worth examining is a **fat controller**: an action with many business branches, coordinating multiple repositories, managing transactions, and formatting results all at once. Start by identifying which parts are HTTP protocol checks, which are business rules, which are data access, and which are presentation; then place each responsibility behind the right boundary.
 
-## 10. Kiểm thử theo luồng và theo hướng phụ thuộc
+## 10. Testing by Flow and by Dependency Direction
 
-Có thể kiểm thử MVC ở nhiều mức, mỗi mức xác nhận một loại hợp đồng:
+MVC can be tested at multiple levels, each verifying one kind of contract:
 
-1. **Unit test cho Model/domain:** kiểm tra bất biến và quy tắc nghiệp vụ mà không cần HTTP hoặc database thật.
-2. **Test cho application service:** kiểm tra một ca sử dụng gọi đúng cổng cần thiết, xử lý kết quả và lỗi; repository giả có thể được dùng để kiểm soát dữ liệu.
-3. **Test cho Controller:** kiểm tra request được binding, validation và quyền được áp dụng, command được tạo đúng, kết quả HTTP hoặc view được chọn phù hợp.
-4. **Test cho View:** kiểm tra dữ liệu được trình bày đúng, thông báo lỗi xuất hiện và nội dung đầu vào được escape.
-5. **Integration test:** gửi request qua router/framework đến tầng lưu trữ thử nghiệm để xác nhận các hợp đồng hoạt động cùng nhau.
+1. **Unit tests for Model/domain:** verify invariants and business rules without needing HTTP or a real database.
+2. **Tests for application service:** verify a use case calls the required ports and handles results and errors; fake repositories can be used to control data.
+3. **Tests for Controller:** verify request binding, validation and permission enforcement, proper command creation, and appropriate HTTP result or view selection.
+4. **Tests for View:** verify data is presented properly, error messages appear, and user input is escaped.
+5. **Integration tests:** send requests through the router/framework to a test storage layer to confirm contracts work together.
 
-Ngoài test hành vi, có thể kiểm tra quy tắc phụ thuộc bằng công cụ phân tích kiến trúc hoặc kiểm tra package. Ví dụ, package domain không được import package controller, template hoặc adapter cơ sở dữ liệu cụ thể. Loại kiểm tra này giúp ngăn một thay đổi nhỏ vô tình làm đảo chiều phụ thuộc.
+Beyond behavioral tests, dependency rules can be checked with architecture analysis tools or package checks. For example, the domain package must not import controller, template, or specific database adapter packages. This kind of check prevents a small change from accidentally inverting dependency direction.
 
-Khi điều tra một lỗi, hãy lần theo ba câu hỏi riêng: dữ liệu sai ở bước nào, quyền điều khiển đi vào nhánh nào, và thành phần nào đang phụ thuộc trực tiếp vào chi tiết gây ra lỗi. Cách phân tích này giúp xác định đúng ranh giới cần sửa thay vì chỉ thêm điều kiện vào action hiện tại.
+When investigating a bug, trace three separate questions: at which step did the data become wrong, which branch did control flow take, and which component directly depends on the detail causing the bug. This analysis pinpoints the exact boundary to fix instead of merely adding another condition to the current action.
 
-## 11. Checklist khi thiết kế một luồng MVC
+## 11. Checklist When Designing an MVC Flow
 
-- [ ] Mỗi request có route và Controller/action chịu trách nhiệm rõ ràng.
-- [ ] Dữ liệu đầu vào có hợp đồng riêng và được kiểm tra ở biên.
-- [ ] Quy tắc nghiệp vụ được bảo vệ trong Model hoặc ca sử dụng, kể cả khi có nhiều điểm gọi.
-- [ ] Controller điều phối và chọn phản hồi; không ôm toàn bộ nghiệp vụ.
-- [ ] View nhận dữ liệu trình bày có chủ đích và không tự truy cập lưu trữ.
-- [ ] Hướng phụ thuộc của mã nguồn đi về các hợp đồng ổn định; miền không phụ thuộc vào giao diện hoặc framework web.
-- [ ] Phân quyền được kiểm tra ở phía server trên tài nguyên cụ thể.
-- [ ] Giao dịch, lỗi và trạng thái được đặt đúng theo vòng đời của ca sử dụng.
-- [ ] Có kiểm thử cho quy tắc miền, Controller, View và ít nhất các luồng tích hợp quan trọng.
+- [ ] Every request has a clear route and responsible Controller/action.
+- [ ] Input data has its own contract and is validated at the boundary.
+- [ ] Business rules are protected in the Model or use case, even when there are multiple entry points.
+- [ ] The Controller coordinates and selects responses; it does not hoard all business logic.
+- [ ] The View receives intentional presentation data and does not access storage directly.
+- [ ] Source-code dependency direction points toward stable contracts; the domain does not depend on UI or web frameworks.
+- [ ] Authorization is checked on the server side against the specific resource.
+- [ ] Transactions, errors, and state are scoped properly to the use case lifecycle.
+- [ ] Tests exist for domain rules, Controllers, Views, and at least key integration flows.
 
-Khi ba khái niệm được tách bạch, MVC trở thành một cấu trúc có thể giải thích và kiểm tra: luồng dữ liệu cho biết thông tin được chuyển đổi ra sao, luồng điều khiển cho biết request được điều phối thế nào, còn hướng phụ thuộc cho biết mã nguồn có thể thay đổi mà không kéo theo những thành phần nào.
+When these three concepts are separated, MVC becomes an explainable and verifiable structure: data flow shows how information is transformed, control flow shows how requests are coordinated, and dependency direction shows which components can change without dragging others along.

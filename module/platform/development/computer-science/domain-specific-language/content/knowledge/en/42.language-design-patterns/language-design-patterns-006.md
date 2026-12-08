@@ -1,121 +1,121 @@
-# Mẫu thiết kế lõi ổn định và plugin cho DSL
+# Stable Core and Plugins Pattern for DSLs
 
-Một ngôn ngữ đặc tả miền (Domain-Specific Language, DSL) thường bắt đầu với một lõi nhỏ: grammar, type system, parser, compiler hoặc interpreter và một runtime tối thiểu. Khi DSL được dùng trong nhiều miền nghiệp vụ, mỗi nhóm có thể cần thêm kiểu dữ liệu, hàm, validator, backend, connector hoặc công cụ riêng. Nếu mọi nhu cầu đều được đưa thẳng vào lõi, ngôn ngữ sẽ phình to, khó kiểm thử và khó giữ tương thích. Nếu mỗi nhóm tự sửa lõi hoặc fork riêng, hệ sinh thái lại bị phân mảnh.
+A Domain-Specific Language (DSL) usually starts with a small core: grammar, type system, parser, compiler or interpreter, and a minimal runtime. When the DSL is used across multiple business domains, each team may need additional data types, functions, validators, backends, connectors, or dedicated tools. If every requirement goes straight into the core, the language bloats, becomes hard to test, and becomes difficult to keep compatible. If each team modifies or forks the core independently, the ecosystem fractures.
 
-Mẫu thiết kế **lõi ổn định và plugin** (*stable core and plugins*) giải quyết bài toán này bằng cách giữ một phần nền tảng nhỏ, có hợp đồng rõ và thay đổi có kiểm soát, đồng thời cung cấp các điểm mở rộng để plugin bổ sung năng lực theo miền. Lõi sở hữu semantics chung và vòng đời thực thi; plugin sở hữu những khả năng chuyên biệt, được đăng ký qua API công khai.
+The **stable core and plugins** pattern solves this problem by keeping a small foundational core with clear contracts and controlled evolution, while providing extension points for plugins to add domain-specific capabilities. The core owns shared semantics and the execution lifecycle; plugins own specialized capabilities registered through public APIs.
 
-Mục tiêu không phải làm cho lõi bất biến. Lõi vẫn cần phát triển, nhưng thay đổi phải có chủ đích và có chính sách tương thích. Plugin cũng không phải nơi chứa mọi thứ. Một chức năng chỉ nên trở thành plugin khi nó thực sự là phần mở rộng có ranh giới, dependency và vòng đời riêng. Thiết kế tốt giúp DSL vừa có nền tảng nhất quán, vừa có thể thích ứng với nhiều use case mà không buộc mọi người dùng phải mang theo mọi tính năng.
+The goal is not to make the core immutable. The core still needs to evolve, but changes must be deliberate and backed by a compatibility policy. Nor should plugins become a dumping ground for everything. A feature should only become a plugin when it truly is an extension with its own boundaries, dependencies, and lifecycle. Good design gives the DSL a consistent foundation while adapting to many use cases without forcing every user to carry every feature.
 
-## 1. Ý tưởng của stable core and plugins
+## 1. The Idea of Stable Core and Plugins
 
-### 1.1. Lõi ổn định
+### 1.1. Stable Core
 
-Stable core là tập thành phần tối thiểu định nghĩa bản chất của DSL:
-- Lexical grammar và parser contract.
-- AST hoặc IR cơ bản.
-- Type system và semantics chung.
+The stable core is the minimal set of components that define the essence of the DSL:
+- Lexical grammar and parser contract.
+- Basic AST or IR.
+- Type system and shared semantics.
 - Evaluation model.
 - Diagnostic model.
-- Extension API và lifecycle contract.
-- Cơ chế cấu hình và capability chung.
+- Extension API and lifecycle contract.
+- Shared configuration and capability mechanisms.
 
-Lõi cần nhỏ đủ để hiểu, kiểm thử và duy trì. Nó chứa những quy tắc mà mọi chương trình DSL cần dựa vào.
+The core must be small enough to understand, test, and maintain. It holds the rules that every DSL program relies on.
 
 ### 1.2. Plugin
 
-Plugin là đơn vị mở rộng được host phát hiện và nạp qua một hợp đồng. Plugin có thể bổ sung:
-- Domain type và function.
-- Validator.
-- Data connector.
-- Compiler backend.
-- Code generator.
-- Editor feature.
-- Runtime action.
-- Formatter hoặc linter rule.
-- CLI command.
+A plugin is an extension unit discovered and loaded by the host under a contract. A plugin can add:
+- Domain types and functions.
+- Validators.
+- Data connectors.
+- Compiler backends.
+- Code generators.
+- Editor features.
+- Runtime actions.
+- Formatter or linter rules.
+- CLI commands.
 
-Plugin không nên thay đổi semantics lõi một cách ngầm định. Nếu muốn thay đổi behavior chung, cần đề xuất sửa core hoặc cung cấp một extension point được thiết kế rõ.
+Plugins should not implicitly alter core semantics. If general behavior needs changing, propose a core change or provide a well-designed extension point.
 
-### 1.3. Vì sao cần tách?
+### 1.3. Why Separate Them?
 
-Tách core và plugin giúp:
-- Giảm số dependency bắt buộc.
-- Cho phép cài capability theo nhu cầu.
-- Giảm ảnh hưởng khi plugin lỗi.
-- Dễ phát triển và phát hành độc lập.
-- Hạn chế xung đột giữa các miền.
-- Giữ semantics chung nhất quán.
-- Tạo ranh giới để kiểm soát quyền và version.
+Separating core and plugins helps:
+- Reduce mandatory dependencies.
+- Allow installing capabilities on demand.
+- Limit blast radius when a plugin fails.
+- Support independent development and release cycles.
+- Reduce conflicts across domains.
+- Keep shared semantics consistent.
+- Establish clear boundaries for permissions and versioning.
 
-### 1.4. Lõi ổn định không có nghĩa là ít thay đổi bằng mọi giá
+### 1.4. Stable Core Does Not Mean Avoiding Change at All Costs
 
-Nếu một thiết kế core sai, cần sửa. Nhưng thay đổi phải dựa trên use case rộng, compatibility impact và chi phí bảo trì. Không nên thêm abstraction chỉ để tránh mọi thay đổi; abstraction quá mức cũng làm core phức tạp.
+If a core design is flawed, fix it. However, changes must be justified by broad use cases, compatibility impact, and maintenance cost. Do not add abstractions merely to avoid any change; excessive abstraction also complicates the core.
 
-### 1.5. Plugin không phải fork
+### 1.5. Plugins Are Not Forks
 
-Fork sao chép và duy trì một phiên bản riêng của core. Plugin mở rộng core qua public API. Plugin thường có thể nâng cấp độc lập hơn, nhưng chỉ trong phạm vi extension point mà core hỗ trợ.
+Forking duplicates and maintains a separate copy of the core. A plugin extends the core through public APIs. Plugins can usually upgrade more independently, though only within the extension points supported by the core.
 
-## 2. Xác định ranh giới giữa core và plugin
+## 2. Defining the Boundary Between Core and Plugins
 
-### 2.1. Câu hỏi phân loại
+### 2.1. Classification Questions
 
-Khi một tính năng mới được đề xuất, hãy hỏi:
-1. Tính năng có cần thiết cho mọi chương trình DSL không?
-2. Nó định nghĩa semantics chung hay chỉ một domain capability?
-3. Nó có dependency đặc thù như database driver hoặc cloud SDK không?
-4. Nó có thể được cài hoặc bỏ mà không làm thay đổi ý nghĩa chương trình hiện có không?
-5. Nó có cần release cadence riêng không?
-6. Nó có yêu cầu quyền hoặc tài nguyên riêng không?
-7. Nhiều plugin có thể cung cấp cùng một loại capability không?
+When a new feature is proposed, ask:
+1. Is this feature necessary for every DSL program?
+2. Does it define shared semantics or only a domain capability?
+3. Does it have specialized dependencies such as a database driver or cloud SDK?
+4. Can it be installed or removed without changing the meaning of existing programs?
+5. Does it need its own release cadence?
+6. Does it require separate permissions or resources?
+7. Can multiple plugins provide the same category of capability?
 
-### 2.2. Đưa vào core khi
+### 2.2. Put It in the Core When
 
-Một chức năng thường thuộc core nếu:
-- Là nền tảng để parse, type-check hoặc evaluate mọi chương trình.
-- Là một phần không thể tách khỏi semantics chính thức.
-- Cần được hỗ trợ đồng nhất trên mọi backend.
-- Không thể mô hình hóa hợp lý qua extension API.
-- Có dependency tối thiểu và ổn định.
+A feature usually belongs in the core if:
+- It is foundational to parsing, type-checking, or evaluating all programs.
+- It is an inseparable part of official semantics.
+- It must be supported uniformly across all backends.
+- It cannot be modeled cleanly through an extension API.
+- It has minimal and stable dependencies.
 
-Ví dụ: source span trong diagnostic, kiểu Boolean cơ bản hoặc quy tắc precedence của operator cốt lõi.
+Examples: source spans in diagnostics, the basic Boolean type, or precedence rules for core operators.
 
-### 2.3. Đưa vào plugin khi
+### 2.3. Put It in a Plugin When
 
-Một chức năng thường phù hợp với plugin nếu:
-- Chỉ phục vụ một miền hoặc một nhóm người dùng.
-- Có dependency riêng.
-- Có thể được bật/tắt độc lập.
-- Có lifecycle hoặc release cycle riêng.
-- Có thể mô tả qua contract ổn định.
-- Không cần thay đổi grammar hoặc semantics chung.
+A feature usually fits a plugin if:
+- It serves only one domain or user group.
+- It carries its own dependencies.
+- It can be enabled or disabled independently.
+- It has an independent lifecycle or release cycle.
+- It can be expressed through a stable contract.
+- It does not need to alter the grammar or shared semantics.
 
-Ví dụ: connector PostgreSQL, hàm tính thuế theo một thị trường hoặc backend sinh cấu hình cho một nền tảng.
+Examples: a PostgreSQL connector, tax calculation functions for a specific market, or a backend generating configuration for a particular platform.
 
-### 2.4. Vùng trung gian
+### 2.4. The Middle Ground
 
-Một số khả năng được nhiều người dùng cần nhưng không phải semantics bắt buộc. Có thể cung cấp plugin chính thức do cùng nhóm duy trì, hoặc một package chuẩn được phát hành cùng core nhưng vẫn giữ ranh giới module.
+Some capabilities are needed by many users yet are not mandatory semantics. You can provide official plugins maintained by the same team, or a standard package released alongside the core while preserving module boundaries.
 
-### 2.5. Không biến mọi function thành plugin
+### 2.5. Do Not Turn Every Function into a Plugin
 
-Nếu một helper nhỏ không có dependency, không cần lifecycle và được dùng rộng rãi, việc tách thành plugin có thể tạo overhead không cần thiết. Mục tiêu là ranh giới có ý nghĩa, không phải tối đa số plugin.
+If a small helper has no dependencies, needs no lifecycle, and is widely used, splitting it into a plugin adds unnecessary overhead. The goal is meaningful boundaries, not maximizing plugin count.
 
-## 3. Kiến trúc tổng thể
+## 3. Overall Architecture
 
-### 3.1. Host và plugin
+### 3.1. Host and Plugin
 
-Host là ứng dụng DSL chịu trách nhiệm:
-- Đọc manifest.
-- Kiểm tra version và dependency.
-- Cấp context và capability.
-- Nạp plugin.
-- Quản lý lifecycle.
-- Tiếp nhận extension registration.
-- Gọi extension khi cần.
-- Thu diagnostic và telemetry.
+The host is the DSL application responsible for:
+- Reading manifests.
+- Checking versions and dependencies.
+- Providing contexts and capabilities.
+- Loading plugins.
+- Managing lifecycles.
+- Accepting extension registrations.
+- Invoking extensions when needed.
+- Collecting diagnostics and telemetry.
 
-Plugin triển khai capability đã công bố và tuân thủ contract.
+Plugins implement declared capabilities and adhere to contracts.
 
-### 3.2. Sơ đồ kiến trúc
+### 3.2. Architecture Diagram
 
 ~~~mermaid
 flowchart TD
@@ -134,9 +134,9 @@ flowchart TD
     J --> K
 ~~~
 
-### 3.3. Dependency direction
+### 3.3. Dependency Direction
 
-Core định nghĩa abstraction và contract. Plugin phụ thuộc vào contract của core. Core không import implementation cụ thể của plugin.
+The core defines abstractions and contracts. Plugins depend on core contracts. The core does not import concrete plugin implementations.
 
 ~~~text
 Core API <---- Plugin A
@@ -144,92 +144,92 @@ Core API <---- Plugin B
 Core API <---- Plugin C
 ~~~
 
-Nếu core cần gọi một plugin, nó gọi qua interface/registry đã công bố, không phụ thuộc class implementation của plugin.
+When the core needs to call a plugin, it calls through published interfaces or registries rather than depending on concrete plugin classes.
 
-### 3.4. Plugin manager
+### 3.4. Plugin Manager
 
-Plugin manager quản lý discovery, validation, dependency resolution, loading, activation, deactivation và disposal. Nó không nên chứa logic nghiệp vụ riêng của từng plugin.
+The plugin manager handles discovery, validation, dependency resolution, loading, activation, deactivation, and disposal. It should not contain business logic specific to individual plugins.
 
-### 3.5. Extension registry
+### 3.5. Extension Registry
 
-Registry lưu capability được đăng ký theo extension point. Registry cần kiểm tra tên trùng, chữ ký, version, priority và quyền.
+The registry stores capabilities registered per extension point. It must check duplicate names, signatures, versions, priorities, and permissions.
 
-### 3.6. Runtime boundary
+### 3.6. Runtime Boundaries
 
-Plugin có thể chạy in-process, process riêng hoặc sandbox. Mô hình thực thi cần dựa trên trust level, hiệu năng và quyền cần thiết.
+Plugins can run in-process, out-of-process, or in a sandbox. The execution model should depend on trust level, performance, and required privileges.
 
-## 4. Thiết kế core nhỏ và ổn định
+## 4. Designing a Small and Stable Core
 
-### 4.1. Trách nhiệm cốt lõi
+### 4.1. Core Responsibilities
 
-Core nên tập trung vào:
-- Đọc và parse source.
-- Tạo AST/IR chuẩn.
-- Kiểm tra kiểu và semantics chung.
-- Quản lý symbol và scope.
-- Tạo diagnostic chuẩn.
-- Xây dựng execution plan.
-- Điều phối extension qua API.
-- Quản lý cancellation và resource budget.
+The core should focus on:
+- Reading and parsing source.
+- Producing canonical AST/IR.
+- Type checking and shared semantics.
+- Managing symbols and scopes.
+- Producing standard diagnostics.
+- Building execution plans.
+- Orchestrating extensions through APIs.
+- Managing cancellation and resource budgets.
 
-### 4.2. Tránh domain logic trong core
+### 4.2. Avoid Domain Logic in the Core
 
-Không đưa quy tắc thuế, shipping, thanh toán hoặc schema của một khách hàng vào core nếu chúng không thuộc semantics chung. Những phần này nên nằm trong plugin hoặc domain module.
+Do not place tax rules, shipping, payments, or customer-specific schemas into the core if they are not part of shared semantics. Those belong in plugins or domain modules.
 
-### 4.3. Public API và internal API
+### 4.3. Public API vs. Internal API
 
-Phân biệt:
-- Public extension API: có tài liệu và compatibility policy.
-- Internal implementation: có thể thay đổi trong release theo quy trình nội bộ.
+Distinguish:
+- Public extension API: documented and covered by a compatibility policy.
+- Internal implementation: free to change between releases under internal processes.
 
-Plugin chỉ nên dùng public API. Nếu plugin phải truy cập private class hoặc field nội bộ, ranh giới core chưa tốt.
+Plugins should only use public APIs. If a plugin must access private classes or internal fields, the core boundary needs improvement.
 
-### 4.4. Minimal stable interfaces
+### 4.4. Minimal Stable Interfaces
 
-Interface nên nhỏ và có mục đích. Một interface khổng lồ chứa mọi service khiến plugin phụ thuộc quá sâu và khó tương thích.
+Interfaces should be small and purposeful. A giant interface exposing every service couples plugins deeply and breaks compatibility easily.
 
-### 4.5. Immutable model
+### 4.5. Immutable Models
 
-AST, type descriptor và execution plan có thể được giữ immutable sau khi compile. Plugin nhận view hoặc context thay vì sửa cấu trúc đang dùng chung.
+ASTs, type descriptors, and execution plans can be kept immutable after compilation. Plugins receive views or contexts rather than mutating shared structures.
 
-### 4.6. Core compatibility
+### 4.6. Core Compatibility
 
-Core cần định nghĩa version API, IR và lifecycle. Thay đổi interface hoặc semantics phải đi qua review và migration policy.
+The core must version its API, IR, and lifecycle. Changes to interfaces or semantics must go through review and a migration policy.
 
-### 4.7. Core không nên biết plugin cụ thể
+### 4.7. Core Should Not Know Specific Plugins
 
-Nếu code core có điều kiện kiểu if pluginId == "vendor.database", đó là dấu hiệu dependency ngược. Hãy dùng capability interface hoặc provider registration.
+If core code contains checks like `if pluginId == "vendor.database"`, that indicates inverted dependency. Use capability interfaces or provider registration instead.
 
-## 5. Extension point
+## 5. Extension Points
 
-### 5.1. Extension point là gì?
+### 5.1. What Is an Extension Point?
 
-Extension point là vị trí được thiết kế để plugin bổ sung hành vi. Ví dụ:
-- FunctionProvider.
-- TypeProvider.
-- Validator.
-- CodeGenerator.
-- DataSourceProvider.
-- CompletionProvider.
-- FormatterRule.
-- RuntimeAction.
+An extension point is a designed slot where plugins add behavior. Examples:
+- `FunctionProvider`.
+- `TypeProvider`.
+- `Validator`.
+- `CodeGenerator`.
+- `DataSourceProvider`.
+- `CompletionProvider`.
+- `FormatterRule`.
+- `RuntimeAction`.
 
 ### 5.2. Contract
 
-Mỗi extension point cần xác định:
-- Input và output type.
+Every extension point must define:
+- Input and output types.
 - Lifecycle.
 - Thread safety.
 - Error behavior.
-- Timeout và cancellation.
-- Capability yêu cầu.
+- Timeouts and cancellation.
+- Required capabilities.
 - Version compatibility.
-- Thứ tự hoặc priority.
-- Quy tắc conflict.
+- Ordering or priority.
+- Conflict rules.
 
 ### 5.3. Registration
 
-Plugin đăng ký extension qua registry được host cấp:
+Plugins register extensions with a host-provided registry:
 
 ~~~java
 public interface DslPlugin {
@@ -240,79 +240,79 @@ public interface DslPlugin {
 }
 ~~~
 
-Đây là interface minh họa. API thực tế cần quy định exception và concurrency semantics.
+This is an illustrative interface. A real API must specify exception and concurrency semantics.
 
-### 5.4. Không cho registration tùy tiện
+### 5.4. No Arbitrary Registration
 
-Host có thể chỉ cho phép đăng ký trong giai đoạn initialize hoặc register. Sau khi registry được đóng băng, plugin không được thay đổi extension giữa một lần evaluation trừ khi host hỗ trợ dynamic update có kiểm soát.
+The host can restrict registration to the `initialize` or `register` phases. Once the registry is frozen, plugins must not alter extensions mid-evaluation unless the host supports controlled dynamic updates.
 
-### 5.5. Extension metadata
+### 5.5. Extension Metadata
 
-Mỗi extension có thể công bố:
+Each extension can declare:
 - ID.
 - Version.
-- Tên hiển thị.
-- Chữ ký.
-- Capability.
-- Tính chất pure/side effect.
-- Target hoặc language version.
+- Display name.
+- Signature.
+- Capabilities.
+- Pure vs. side-effecting nature.
+- Target or language version.
 - Documentation reference.
 
-### 5.6. Version hóa extension point
+### 5.6. Versioning Extension Points
 
-Extension point cũng là API công khai. Nếu thay đổi input/output hoặc lifecycle, cần deprecation và version compatibility tương ứng.
+Extension points are public APIs too. Changing inputs/outputs or lifecycle requires deprecation and corresponding version compatibility rules.
 
-## 6. Các loại extension phổ biến
+## 6. Common Types of Extensions
 
-### 6.1. Function provider
+### 6.1. Function Providers
 
-Bổ sung function DSL:
+Add DSL functions:
 ~~~text
 commerce.calculateTax(order)
 money.convert(amount, targetCurrency)
 ~~~
 
-Provider công bố chữ ký và semantics để compiler type-check, runtime dispatch.
+Providers publish signatures and semantics so the compiler type-checks and the runtime dispatches.
 
-### 6.2. Type provider
+### 6.2. Type Providers
 
-Bổ sung domain type như Money, CustomerId hoặc Address. Type provider cần định nghĩa equality, serialization, operator và constraint nếu được hỗ trợ.
+Add domain types such as `Money`, `CustomerId`, or `Address`. Type providers must define equality, serialization, operators, and constraints if supported.
 
-### 6.3. Validator
+### 6.3. Validators
 
-Kiểm tra quy tắc miền:
-- Workflow có trạng thái kết thúc.
-- Order không chứa item trùng.
-- Một field bắt buộc phải được khai báo.
-- Policy không có nhánh unreachable.
+Verify domain rules:
+- Workflows have a terminal state.
+- Orders contain no duplicate items.
+- Required fields are declared.
+- Policies have no unreachable branches.
 
-Validator trả diagnostic theo schema chung.
+Validators emit diagnostics conforming to the shared schema.
 
-### 6.4. Data connector
+### 6.4. Data Connectors
 
-Kết nối database, API hoặc message broker. Connector công bố schema, capability query, transaction, pagination và authentication.
+Connect to databases, APIs, or message brokers. Connectors publish schemas, query capabilities, transactions, pagination, and authentication.
 
-### 6.5. Backend
+### 6.5. Backends
 
-Chuyển IR sang SQL, Java, bytecode hoặc target khác. Backend công bố capability và báo lỗi nếu gặp node không hỗ trợ.
+Transform IR into SQL, Java, bytecode, or another target. Backends publish capabilities and report errors if they encounter unsupported nodes.
 
-### 6.6. Editor extension
+### 6.6. Editor Extensions
 
-Bổ sung completion, hover, code action, formatter hoặc semantic token cho domain-specific construct.
+Add completion, hover, code actions, formatting, or semantic tokens for domain-specific constructs.
 
-### 6.7. CLI extension
+### 6.7. CLI Extensions
 
-Thêm lệnh kiểm tra, export, migration hoặc deploy. Lệnh cần dùng chung cấu hình và diagnostic model của host.
+Add check, export, migration, or deployment commands. Commands should share the host's configuration and diagnostic model.
 
-### 6.8. Observability extension
+### 6.8. Observability Extensions
 
-Cung cấp metrics, trace hoặc audit adapter. Plugin cần tuân thủ data minimization và không log secret.
+Provide metrics, tracing, or audit adapters. Plugins must follow data minimization and never log secrets.
 
-## 7. Ports and adapters và dependency inversion
+## 7. Ports and Adapters and Dependency Inversion
 
-### 7.1. Ports and adapters
+### 7.1. Ports and Adapters
 
-Ports and adapters (còn gọi là Hexagonal Architecture) đặt abstraction ở ranh giới core. Core định nghĩa port; plugin hoặc adapter triển khai port để kết nối hệ thống ngoài.
+Ports and adapters (also called Hexagonal Architecture) place abstractions at the core boundary. The core defines ports; plugins or adapters implement ports to connect external systems.
 
 ~~~text
           Database Plugin
@@ -328,41 +328,41 @@ Ports and adapters (còn gọi là Hexagonal Architecture) đặt abstraction �
        +-------------------+
 ~~~
 
-### 7.2. Input port
+### 7.2. Input Ports
 
-Input port cho phép host hoặc ứng dụng gọi core:
+Input ports allow the host or application to invoke the core:
 - Parse source.
 - Compile model.
 - Evaluate rule.
 - Validate document.
 
-### 7.3. Output port
+### 7.3. Output Ports
 
-Output port cho phép core sử dụng dịch vụ bên ngoài:
+Output ports allow the core to use external services:
 - Data access.
 - Clock.
 - Logging.
 - Secret provider.
-- External function.
+- External functions.
 - Artifact storage.
 
-### 7.4. Dependency inversion
+### 7.4. Dependency Inversion
 
-Module cấp cao không phụ thuộc trực tiếp module cấp thấp. Cả hai phụ thuộc abstraction. Core không cần biết connector cụ thể là PostgreSQL hay HTTP.
+High-level modules do not depend directly on low-level modules. Both depend on abstractions. The core does not need to know whether a concrete connector uses PostgreSQL or HTTP.
 
-### 7.5. Adapter
+### 7.5. Adapters
 
-Adapter chuyển contract chung thành API cụ thể của hệ thống ngoài. Ví dụ SQL adapter chuyển QueryPlan thành prepared statement và parameter binding.
+Adapters translate shared contracts into concrete external system APIs. For example, a SQL adapter converts a `QueryPlan` into prepared statements and parameter bindings.
 
-### 7.6. Không trừu tượng hóa quá sớm
+### 7.6. Avoid Premature Abstraction
 
-Chỉ tạo port khi có ranh giới thực sự cần thay đổi hoặc nhiều implementation. Interface không có consumer thứ hai và không có nhu cầu thay thế có thể chỉ làm tăng độ phức tạp.
+Only create a port when a boundary genuinely needs swapping or multiple implementations. An interface with no second consumer and no replacement need can just add complexity.
 
-## 8. Dependency và plugin manifest
+## 8. Dependencies and Plugin Manifests
 
 ### 8.1. Manifest
 
-Manifest mô tả plugin mà không cần thực thi code:
+A manifest describes a plugin without executing code:
 
 ~~~yaml
 id: com.example.dsl.commerce
@@ -380,31 +380,31 @@ capabilities:
   - dsl.validators.register
 ~~~
 
-### 8.2. Dependency graph
+### 8.2. Dependency Graph
 
-Plugin có thể phụ thuộc plugin khác. Manager xây dependency graph, phát hiện cycle và xác định thứ tự khởi tạo.
+Plugins can depend on other plugins. The manager constructs a dependency graph, detects cycles, and determines initialization order.
 
-### 8.3. Optional dependency
+### 8.3. Optional Dependencies
 
-Một capability có thể chỉ hoạt động khi plugin tùy chọn có mặt. Plugin cần kiểm tra capability trước khi dùng thay vì giả định dependency luôn được cài.
+A capability may work only when an optional plugin is present. Plugins must check capability availability before use instead of assuming the dependency is always installed.
 
-### 8.4. Conflict resolution
+### 8.4. Conflict Resolution
 
-Nếu hai plugin yêu cầu hai version không tương thích, manager cần từ chối, cô lập classloader/process hoặc áp dụng policy rõ. Không nạp tùy tiện theo thứ tự tìm thấy.
+If two plugins require incompatible versions, the manager must reject them, isolate classloaders/processes, or apply a clear policy. Never load arbitrarily based on discovery order.
 
-### 8.5. Lockfile
+### 8.5. Lockfiles
 
-Project có thể khóa plugin version và checksum để build và runtime tái lập. Không tự động resolve latest trong production.
+Projects can lock plugin versions and checksums so builds and runtimes are reproducible. Never auto-resolve `latest` in production.
 
-### 8.6. Plugin discovery
+### 8.6. Plugin Discovery
 
-Discovery tìm manifest trong nguồn được cấu hình. Discovery không đồng nghĩa loading; cần kiểm tra signature, compatibility và trust policy trước khi thực thi.
+Discovery searches configured sources for manifests. Discovery is not loading; verify signatures, compatibility, and trust policies before executing code.
 
-## 9. Lifecycle và trạng thái plugin
+## 9. Plugin Lifecycle and States
 
-### 9.1. Các trạng thái
+### 9.1. States
 
-Một lifecycle có thể gồm:
+A lifecycle may include:
 1. Discovered.
 2. Validated.
 3. Resolved.
@@ -417,71 +417,71 @@ Một lifecycle có thể gồm:
 
 ### 9.2. Initialize
 
-Host truyền PluginContext chứa logger, config, service facade, capability, cancellation token và API version.
+The host passes a `PluginContext` containing logger, config, service facades, capabilities, cancellation tokens, and API version.
 
 ### 9.3. Register
 
-Plugin đăng ký extension theo contract. Host kiểm tra duplicate ID, signature, capability và priority.
+The plugin registers extensions per contract. The host checks duplicate IDs, signatures, capabilities, and priorities.
 
 ### 9.4. Activate
 
-Plugin có thể mở connection pool hoặc khởi tạo index. Chỉ tạo resource cần thiết khi plugin thực sự được dùng.
+The plugin can open connection pools or initialize indexes. Only allocate heavy resources when the plugin is actually used.
 
 ### 9.5. Deactivate
 
-Ngừng nhận request mới, chờ hoặc hủy task đang chạy theo policy, đóng resource và gỡ extension nếu an toàn.
+Stop accepting new requests, drain or cancel in-flight tasks per policy, close resources, and unregister extensions if safe.
 
 ### 9.6. Dispose
 
-Giải phóng connection, thread, file handle và cache do plugin sở hữu. Dispose cần idempotent nếu host có thể gọi lại sau lỗi.
+Release connections, threads, file handles, and caches owned by the plugin. `dispose` should be idempotent in case the host retries after an error.
 
-### 9.7. Lifecycle failure
+### 9.7. Lifecycle Failures
 
-Nếu initialize thất bại, plugin không được đánh dấu active. Host cần giải phóng resource đã tạo và báo diagnostic có plugin ID cùng giai đoạn lỗi.
+If initialization fails, the plugin must not be marked active. The host must clean up allocated resources and report a diagnostic identifying the plugin ID and failure stage.
 
-## 10. Cô lập và bảo mật plugin
+## 10. Plugin Isolation and Security
 
-### 10.1. In-process
+### 10.1. In-Process
 
-Plugin chạy cùng tiến trình:
-- Gọi API nhanh.
-- Dễ chia sẻ object.
-- Lỗi hoặc memory corruption có thể ảnh hưởng host.
-- Quyền của plugin gần với quyền process.
+Plugins run inside the host process:
+- Fast API calls.
+- Easy object sharing.
+- Bugs or memory corruption can crash the host.
+- Plugin privileges approximate process privileges.
 
-### 10.2. Out-of-process
+### 10.2. Out-of-Process
 
-Plugin chạy process riêng:
-- Có ranh giới crash và resource tốt hơn.
-- Có thể dùng ngôn ngữ khác.
-- Cần IPC, serialization và timeout.
-- Phải xác thực peer và kiểm tra message.
+Plugins run in separate processes:
+- Stronger crash and resource boundaries.
+- Can use different programming languages.
+- Requires IPC, serialization, and timeouts.
+- Must authenticate peers and validate messages.
 
-### 10.3. Sandbox
+### 10.3. Sandboxing
 
-WebAssembly hoặc restricted runtime có thể giới hạn host imports, memory và execution time. Chỉ cấp capability cần thiết.
+WebAssembly or restricted runtimes can constrain host imports, memory, and execution time. Grant only required capabilities.
 
-### 10.4. Least privilege
+### 10.4. Least Privilege
 
-Plugin formatter không cần quyền database; validator không cần quyền gửi email. Cấp quyền theo capability cụ thể.
+A formatter plugin needs no database access; a validator needs no permission to send email. Grant privileges by specific capability.
 
-### 10.5. Plugin supply chain
+### 10.5. Plugin Supply Chain
 
-Xác minh package source, checksum, signature, dependency và SBOM. Chỉ activate plugin từ nguồn tin cậy.
+Verify package origin, checksums, signatures, dependencies, and SBOMs. Only activate plugins from trusted sources.
 
-### 10.6. Secret handling
+### 10.6. Secret Handling
 
-Không nhúng secret vào manifest hoặc plugin package. Truyền secret qua provider do host quản lý và chỉ khi plugin được cấp quyền.
+Never embed secrets in manifests or plugin packages. Pass secrets via host-managed providers and only when the plugin holds explicit permission.
 
-### 10.7. Error boundary
+### 10.7. Error Boundaries
 
-Exception của plugin cần được chuyển thành error có cấu trúc. Không để lỗi plugin làm hỏng toàn bộ host nếu có thể cách ly.
+Plugin exceptions must be converted into structured errors. Never let one plugin failure bring down the entire host if isolation is possible.
 
-## 11. Tương thích giữa core và plugin
+## 11. Compatibility Between Core and Plugins
 
-### 11.1. Nhiều version
+### 11.1. Multiple Versions
 
-Có thể có:
+There may be:
 - Product version.
 - Core API version.
 - DSL language version.
@@ -489,69 +489,69 @@ Có thể có:
 - Plugin version.
 - Plugin API version.
 
-Không giả định chúng tăng cùng nhau.
+Do not assume they advance in lockstep.
 
-### 11.2. Compatibility range
+### 11.2. Compatibility Ranges
 
-Manifest khai báo host và API version được hỗ trợ. Plugin manager kiểm tra trước khi nạp.
+Manifests declare supported host and API versions. The plugin manager checks these before loading.
 
-### 11.3. Semantic compatibility
+### 11.3. Semantic Compatibility
 
-Plugin có thể compile với API mới nhưng vẫn hoạt động sai nếu semantics thay đổi. Contract test cần kiểm tra behavior, không chỉ method signature.
+A plugin may compile against a new API yet misbehave if semantics changed. Contract tests must verify behavior, not merely method signatures.
 
 ### 11.4. Deprecation
 
-Khi extension API sắp bị loại bỏ:
-1. Đánh dấu deprecated.
-2. Cung cấp API thay thế.
-3. Ghi migration guide.
-4. Cảnh báo khi plugin cũ được nạp.
-5. Chờ support window.
-6. Loại bỏ theo major version hoặc policy.
+When an extension API is scheduled for removal:
+1. Mark it deprecated.
+2. Provide a replacement API.
+3. Publish a migration guide.
+4. Warn when legacy plugins load.
+5. Observe a support window.
+6. Remove in a major version or per policy.
 
-### 11.5. Core evolution
+### 11.5. Core Evolution
 
-Core nên giữ API ổn định trong phạm vi cam kết. Nếu cần thay đổi breaking, cần adapter hoặc migration layer trong thời gian chuyển tiếp.
+The core should keep APIs stable within committed bounds. When breaking changes are required, provide adapters or a migration layer during the transition window.
 
-### 11.6. Conformance tests
+### 11.6. Conformance Tests
 
-Host có thể cung cấp test kit để plugin xác minh manifest, lifecycle, registration, cancellation, errors và disposal.
+The host can supply a test kit so plugins verify manifests, lifecycles, registration, cancellation, errors, and disposal.
 
-## 12. Registry, namespace và conflict
+## 12. Registry, Namespaces, and Conflicts
 
-### 12.1. Namespace
+### 12.1. Namespaces
 
-Namespace tránh trùng tên:
+Namespaces avoid name collisions:
 ~~~text
 commerce.calculateTax(order)
 finance.calculateTax(invoice)
 ~~~
 
-### 12.2. Stable extension ID
+### 12.2. Stable Extension IDs
 
-Extension ID nên ổn định và không phụ thuộc display name. Rename không nên làm mất dependency hoặc config.
+Extension IDs should be stable and independent of display names. Renaming a display label should not break dependencies or config.
 
-### 12.3. Duplicate registration
+### 12.3. Duplicate Registration
 
-Nếu hai plugin đăng ký cùng ID hoặc cùng function signature, host cần từ chối hoặc yêu cầu cấu hình tường minh.
+If two plugins register the same ID or identical function signature, the host must reject it or require explicit configuration.
 
-### 12.4. Priority
+### 12.4. Priorities
 
-Một số extension point như completion provider có thể kết hợp nhiều kết quả. Priority cần được xác định và có thể tái lập.
+Some extension points like completion providers can combine multiple results. Priorities must be deterministic and reproducible.
 
-### 12.5. Override
+### 12.5. Overrides
 
-Không cho plugin override built-in âm thầm. Nếu hỗ trợ override, cần khai báo capability, policy và diagnostics rõ.
+Do not let plugins silently override built-ins. If overrides are supported, require explicit capabilities, policies, and diagnostics.
 
-### 12.6. Registry freeze
+### 12.6. Registry Freeze
 
-Sau giai đoạn registration, host có thể đóng băng registry để execution plan ổn định. Dynamic registration cần cơ chế version và invalidation cache.
+After the registration phase, the host can freeze the registry so execution plans remain stable. Dynamic registration requires versioning and cache invalidation.
 
-## 13. Cấu hình và khả năng bật/tắt
+## 13. Configuration and Toggleability
 
-### 13.1. Plugin configuration
+### 13.1. Plugin Configuration
 
-Mỗi plugin có schema cấu hình riêng:
+Each plugin has its own configuration schema:
 ~~~yaml
 plugins:
   com.example.dsl.sql:
@@ -559,102 +559,102 @@ plugins:
     batchSize: 500
 ~~~
 
-### 13.2. Configuration validation
+### 13.2. Configuration Validation
 
-Host validate cấu hình theo schema plugin công bố. Trường không biết có thể bị từ chối hoặc cảnh báo theo policy.
+The host validates configuration against the schema published by the plugin. Unknown fields can be rejected or warned on per policy.
 
-### 13.3. Global và project scope
+### 13.3. Global vs. Project Scope
 
-Plugin có thể được cài toàn cục nhưng chỉ bật trong workspace cụ thể. Project configuration và lockfile giúp tái tạo tập plugin.
+A plugin can be installed globally while enabled only in specific workspaces. Project configurations and lockfiles keep the plugin set reproducible.
 
-### 13.4. Feature flag
+### 13.4. Feature Flags
 
-Feature flag có thể bật capability thử nghiệm mà không thay toàn bộ plugin package. Cần phân biệt feature flag với quyền bảo mật; flag không thay authorization.
+Feature flags can enable experimental capabilities without swapping the entire plugin package. Distinguish feature flags from security permissions; flags do not replace authorization.
 
-### 13.5. Disable behavior
+### 13.5. Disable Behavior
 
-Khi plugin bị tắt, host cần xác định:
-- Query phụ thuộc plugin có bị từ chối không?
-- Có fallback không?
-- Artifact cũ có còn chạy không?
-- Có cần restart runtime không?
+When a plugin is disabled, the host must decide:
+- Are queries depending on the plugin rejected?
+- Is there a fallback?
+- Do existing artifacts still run?
+- Does the runtime need a restart?
 
-Không nên âm thầm bỏ qua dependency bắt buộc.
+Never silently ignore a required dependency.
 
-## 14. Testing cho stable core và plugin
+## 14. Testing Stable Core and Plugins
 
-### 14.1. Core tests
+### 14.1. Core Tests
 
-Kiểm tra grammar, type system, semantics, AST/IR contract, lifecycle manager và extension registry.
+Test grammar, type system, semantics, AST/IR contracts, lifecycle manager, and extension registry.
 
-### 14.2. Plugin contract tests
+### 14.2. Plugin Contract Tests
 
-Kiểm tra:
+Test:
 - Manifest schema.
 - API compatibility.
 - Initialize/register/dispose.
 - Error handling.
 - Thread safety.
-- Cancellation và timeout.
+- Cancellation and timeouts.
 - Capability enforcement.
 
-### 14.3. Integration tests
+### 14.3. Integration Tests
 
-Nạp plugin vào host thật và chạy một DSL program sử dụng extension. Xác nhận compile, runtime và diagnostics.
+Load real plugins into a real host and run a DSL program using extensions. Verify compilation, runtime behavior, and diagnostics.
 
-### 14.4. Compatibility matrix
+### 14.4. Compatibility Matrix
 
-Test các tổ hợp host version, plugin API version và plugin version được công bố hỗ trợ.
+Test published supported combinations of host version, plugin API version, and plugin version.
 
-### 14.5. Conflict tests
+### 14.5. Conflict Tests
 
-Nạp hai plugin cùng đăng ký tên hoặc extension point để xác nhận conflict policy.
+Load two plugins registering the same name or extension point to verify conflict policies.
 
-### 14.6. Isolation tests
+### 14.6. Isolation Tests
 
-Mô phỏng plugin crash, timeout hoặc vượt resource. Kiểm tra host và plugin khác vẫn hoạt động theo policy.
+Simulate plugin crashes, timeouts, or resource exhaustion. Verify the host and other plugins behave according to policy.
 
-### 14.7. Reproducibility tests
+### 14.7. Reproducibility Tests
 
-Cùng lockfile phải nạp cùng plugin set và tạo cùng execution behavior.
+Identical lockfiles must load the same plugin set and produce identical execution behavior.
 
-### 14.8. Core regression
+### 14.8. Core Regressions
 
-Thêm plugin không nên làm thay đổi behavior của chương trình chỉ dùng core. Giữ regression suite cho core-only use case.
+Adding plugins must not alter behavior of programs using only the core. Maintain a regression suite for core-only use cases.
 
-## 15. Observability và vận hành
+## 15. Observability and Operations
 
-### 15.1. Plugin identity
+### 15.1. Plugin Identity
 
-Log cần ghi plugin ID, version, host version và operation. Điều này giúp xác định nguồn lỗi.
+Logs should record plugin ID, version, host version, and operation. This helps pinpoint failure sources.
 
 ### 15.2. Metrics
 
-Có thể theo dõi:
+Track:
 - Initialize/dispose duration.
 - Request count.
 - Latency.
-- Error và timeout.
-- Restart.
-- Memory/CPU nếu đo được.
+- Errors and timeouts.
+- Restarts.
+- Memory/CPU if measurable.
 
-### 15.3. Health check
+### 15.3. Health Checks
 
-Plugin connector hoặc service có thể cung cấp health check nhẹ. Health check không nên tạo side effect.
+Connector or service plugins can provide lightweight health checks. Health checks must not cause side effects.
 
-### 15.4. Audit
+### 15.4. Auditing
 
-Ghi lại install, enable, disable, upgrade và capability grant. Không log secret hoặc raw payload nhạy cảm.
+Record installations, enables, disables, upgrades, and capability grants. Never log secrets or sensitive raw payloads.
 
-### 15.5. Degraded mode
+### 15.5. Degraded Mode
 
-Nếu plugin optional bị lỗi, host có thể tiếp tục với core capability và báo rõ phần nào không khả dụng. Nếu plugin bắt buộc, từ chối tác vụ phụ thuộc.
+If an optional plugin fails, the host can continue with core capabilities and clearly report which parts are unavailable. If a required plugin fails, reject dependent tasks.
 
-## 16. Ví dụ: core ổn định với plugin function
+## 16. Example: Stable Core with a Function Plugin
 
-### 16.1. Core contract
+### 16.1. Core Contract
 
-Core định nghĩa function provider interface:
+The core defines a function provider interface:
 
 ~~~java
 public interface DslFunction {
@@ -663,9 +663,9 @@ public interface DslFunction {
 }
 ~~~
 
-Interface này mô tả cách gọi function, không biết logic thuế hay shipping.
+This interface describes how to invoke a function without knowing tax or shipping logic.
 
-### 16.2. Plugin implementation
+### 16.2. Plugin Implementation
 
 ~~~java
 public final class TaxFunctionPlugin implements DslPlugin {
@@ -689,14 +689,14 @@ public final class TaxFunctionPlugin implements DslPlugin {
 
     @Override
     public void dispose() {
-        // Giải phóng resource do plugin sở hữu.
+        // Release resources owned by the plugin.
     }
 }
 ~~~
 
-Mã chỉ minh họa một API giả định. Host cần kiểm soát capability, exception và cancellation.
+This code illustrates a hypothetical API. The host must control capabilities, exceptions, and cancellation.
 
-### 16.3. DSL usage
+### 16.3. DSL Usage
 
 ~~~text
 rule OrderTax {
@@ -705,15 +705,15 @@ rule OrderTax {
 }
 ~~~
 
-Compiler lấy chữ ký từ registry. Runtime dispatch đến implementation đã đăng ký.
+The compiler retrieves the signature from the registry. The runtime dispatches to the registered implementation.
 
-### 16.4. Lợi ích ranh giới
+### 16.4. Boundary Benefits
 
-Core không cần import TaxService hoặc biết cách tính thuế. Plugin có thể được nâng cấp riêng nếu vẫn tương thích với function contract.
+The core never needs to import `TaxService` or know how taxes are calculated. The plugin can upgrade independently as long as it remains compatible with the function contract.
 
-## 17. Ví dụ: plugin backend
+## 17. Example: Backend Plugin
 
-### 17.1. Backend contract
+### 17.1. Backend Contract
 
 ~~~text
 CodeGenerator.generate(
@@ -723,97 +723,97 @@ CodeGenerator.generate(
 ) -> GenerationResult
 ~~~
 
-### 17.2. Capability declaration
+### 17.2. Capability Declarations
 
-Backend công bố node IR và feature được hỗ trợ. Nếu gặp node không hỗ trợ, nó trả diagnostic thay vì bỏ qua.
+Backends publish supported IR nodes and features. If an unsupported node is encountered, it emits a diagnostic rather than skipping it.
 
-### 17.3. Đăng ký backend
+### 17.3. Backend Registration
 
-Host registry backend theo target ID như sql, java hoặc wasm. CLI chọn backend từ danh sách được cài và được phép.
+The host registers backends by target ID such as `sql`, `java`, or `wasm`. The CLI selects a backend from those installed and permitted.
 
-### 17.4. Tương thích IR
+### 17.4. IR Compatibility
 
-Backend cần khai báo IR version range. Core không nên thay đổi IR mà không có migration hoặc compatibility policy.
+Backends must declare their supported IR version range. The core should not change IR without a migration or compatibility policy.
 
-## 18. Những anti-pattern thường gặp
+## 18. Common Anti-Patterns
 
-### 18.1. Fat core
+### 18.1. Fat Core
 
-Đưa mọi domain function và connector vào core làm tăng dependency, kích thước và chi phí release. Hãy tách phần chuyên biệt thành plugin.
+Putting every domain function and connector into the core increases dependencies, binary size, and release overhead. Extract specialized parts into plugins.
 
-### 18.2. Leaky abstraction
+### 18.2. Leaky Abstractions
 
-Plugin phải truy cập internal class để làm việc cho thấy extension API chưa đủ hoặc ranh giới không rõ. Cần bổ sung public contract thay vì để plugin phụ thuộc nội bộ.
+Plugins needing internal classes to work indicates an insufficient extension API or unclear boundaries. Add public contracts instead of letting plugins depend on internals.
 
-### 18.3. Core imports plugin
+### 18.3. Core Imports Plugin
 
-Core import implementation của plugin tạo dependency ngược và khiến plugin không thể được bỏ độc lập. Dùng registry và interface do core sở hữu.
+The core importing plugin implementations creates inverted dependencies and prevents removing plugins cleanly. Use registries and interfaces owned by the core.
 
 ### 18.4. God Plugin API
 
-Một context chứa toàn bộ host services làm plugin có quyền quá rộng và phụ thuộc nhiều chi tiết. Chia service facade và capability nhỏ.
+A single context containing all host services gives plugins excessive privileges and couples them to many details. Split into small service facades and capabilities.
 
-### 18.5. Dynamic behavior không version hóa
+### 18.5. Unversioned Dynamic Behavior
 
-Cho phép plugin thay đổi registry giữa runtime mà không có version hoặc cache invalidation có thể làm execution không tái lập.
+Allowing plugins to mutate the registry mid-runtime without versioning or cache invalidation makes execution non-reproducible.
 
-### 18.6. Silent override
+### 18.6. Silent Overrides
 
-Plugin ghi đè built-in hoặc plugin khác theo thứ tự load tạo behavior khó đoán. Conflict phải được phát hiện và giải quyết tường minh.
+A plugin overwriting built-ins or another plugin based on load order causes unpredictable behavior. Conflicts must be detected and resolved explicitly.
 
-### 18.7. Optional dependency bị coi là bắt buộc
+### 18.7. Optional Dependencies Treated as Required
 
-Plugin có thể hoạt động khi dependency có mặt trên máy developer nhưng thất bại ở production. Manifest và capability check cần phân biệt optional/required.
+A plugin works on developer machines where the dependency happens to be present but fails in production. Manifests and capability checks must distinguish optional from required dependencies.
 
-### 18.8. Không có contract test
+### 18.8. Missing Contract Tests
 
-Plugin có thể compile nhưng vi phạm lifecycle hoặc error contract. Cần test kit và compatibility matrix.
+A plugin may compile yet violate lifecycle or error contracts. Use conformance test kits and compatibility matrices.
 
-### 18.9. Chia plugin quá nhỏ
+### 18.9. Splitting Plugins Too Finely
 
-Mỗi helper thành một plugin làm tăng dependency graph và overhead. Nhóm các capability có cohesion và lifecycle chung.
+Making every helper a separate plugin bloats the dependency graph and runtime overhead. Group capabilities with shared cohesion and lifecycle.
 
-### 18.10. Chia plugin quá lớn
+### 18.10. Splitting Plugins Too Broadly
 
-Một plugin chứa nhiều domain không liên quan sẽ khó release và cấp quyền. Tách theo capability và ownership thực tế.
+One plugin bundling unrelated domains becomes hard to release and permission cleanly. Split along real capabilities and ownership.
 
-## 19. Quy trình thiết kế stable core và plugin
+## 19. Process for Designing Stable Core and Plugins
 
-Một quy trình có thể gồm:
-1. **Xác định semantics bắt buộc:** những gì mọi chương trình DSL cần.
-2. **Lập ranh giới core:** grammar, type system, AST/IR, runtime contract và diagnostics.
-3. **Liệt kê nhu cầu mở rộng:** function, type, validator, connector, backend và editor feature.
-4. **Chọn extension point:** chỉ tạo điểm mở rộng có use case và contract rõ.
-5. **Định nghĩa dependency direction:** plugin phụ thuộc core API; core không phụ thuộc implementation plugin.
-6. **Thiết kế registry và manifest:** ID, version, dependency, capability và entry point.
-7. **Thiết kế lifecycle:** initialize, register, activate, deactivate và dispose.
-8. **Chọn isolation model:** in-process, process riêng hoặc sandbox theo trust.
-9. **Định nghĩa conflict policy:** namespace, duplicate ID, priority và override.
-10. **Định nghĩa compatibility:** core API, IR, plugin API và version range.
-11. **Xây contract test:** lifecycle, errors, cancellation, resource và behavior.
-12. **Tích hợp observability:** log, metrics, audit và health.
-13. **Tài liệu hóa:** plugin guide, sample và migration policy.
-14. **Phát hành và quản trị:** registry, signing, lockfile, deprecation và support.
+A process may include:
+1. **Define mandatory semantics:** what every DSL program needs.
+2. **Establish core boundaries:** grammar, type system, AST/IR, runtime contract, and diagnostics.
+3. **List extension needs:** functions, types, validators, connectors, backends, and editor features.
+4. **Choose extension points:** create extension points only where use cases and contracts are clear.
+5. **Define dependency direction:** plugins depend on core APIs; core does not depend on plugin implementations.
+6. **Design registry and manifest:** IDs, versions, dependencies, capabilities, and entrypoints.
+7. **Design lifecycle:** initialize, register, activate, deactivate, and dispose.
+8. **Choose isolation model:** in-process, out-of-process, or sandbox according to trust.
+9. **Define conflict policies:** namespaces, duplicate IDs, priorities, and overrides.
+10. **Define compatibility:** core API, IR, plugin API, and version ranges.
+11. **Build contract tests:** lifecycle, errors, cancellation, resources, and behavior.
+12. **Integrate observability:** logs, metrics, audits, and health checks.
+13. **Document:** plugin guide, samples, and migration policies.
+14. **Release and govern:** registries, signing, lockfiles, deprecation, and support.
 
-## 20. Câu hỏi tự đánh giá
+## 20. Self-Assessment Questions
 
-1. Stable core and plugins giải quyết vấn đề gì trong DSL?
-2. Làm thế nào quyết định một tính năng thuộc core hay plugin?
-3. Vì sao core không nên import implementation của plugin?
-4. Extension point cần mô tả những thành phần nào?
-5. Ports and adapters giúp tách DSL runtime khỏi hệ thống ngoài ra sao?
-6. Plugin manager và extension registry có trách nhiệm gì?
-7. Manifest và lockfile giúp quản lý dependency như thế nào?
-8. In-process và out-of-process plugin khác nhau ra sao?
-9. Capability security giới hạn quyền plugin như thế nào?
-10. Vì sao cần version riêng cho core API, IR và plugin API?
-11. Conflict resolution cần xử lý những trường hợp nào?
-12. Contract tests xác nhận điều gì ngoài việc plugin compile?
-13. Làm thế nào bảo đảm plugin mới không làm thay đổi core-only behavior?
-14. Những anti-pattern nào khiến core hoặc plugin khó duy trì?
+1. What problem does the stable core and plugins pattern solve in a DSL?
+2. How do you decide whether a feature belongs in the core or in a plugin?
+3. Why should the core not import plugin implementations?
+4. What elements must an extension point contract specify?
+5. How do ports and adapters decouple the DSL runtime from external systems?
+6. What are the responsibilities of the plugin manager and extension registry?
+7. How do manifests and lockfiles help manage dependencies?
+8. How do in-process and out-of-process plugins differ?
+9. How does capability security restrict plugin permissions?
+10. Why are separate versions needed for core API, IR, and plugin API?
+11. What cases must conflict resolution handle?
+12. What do contract tests verify beyond whether a plugin compiles?
+13. How do you ensure new plugins do not alter core-only behavior?
+14. Which anti-patterns make the core or plugins difficult to maintain?
 
-## Kết luận
+## Conclusion
 
-Mẫu thiết kế lõi ổn định và plugin tạo một nền tảng DSL có semantics chung, API mở rộng rõ và dependency direction có kiểm soát. Core giữ grammar, type system, AST/IR, evaluation model, diagnostics và lifecycle contract. Plugin bổ sung capability chuyên biệt qua extension point, registry và manifest mà không buộc core biết implementation cụ thể.
+The stable core and plugins pattern creates a DSL foundation with shared semantics, clean extension APIs, and controlled dependency direction. The core holds the grammar, type system, AST/IR, evaluation model, diagnostics, and lifecycle contracts. Plugins add specialized capabilities through extension points, registries, and manifests without forcing the core to know concrete implementations.
 
-Thiết kế bền vững cần public API nhỏ, dependency inversion, version compatibility, conflict policy, lifecycle rõ, least privilege và contract tests. Plugin có thể chạy trong process, process riêng hoặc sandbox tùy mức tin cậy. Core vẫn được phép phát triển nhưng thay đổi phải có versioning và migration policy. Khi ranh giới được xác định đúng, DSL có thể hỗ trợ nhiều miền và backend mà vẫn giữ nền tảng dễ hiểu, dễ kiểm thử và dễ duy trì.
+A sustainable design requires small public APIs, dependency inversion, version compatibility, conflict policies, explicit lifecycles, least privilege, and contract tests. Plugins can run in-process, out-of-process, or sandboxed depending on trust levels. The core is still allowed to evolve, provided changes carry versioning and migration policies. With well-defined boundaries, a DSL can serve many domains and backends while keeping its foundation understandable, testable, and maintainable.

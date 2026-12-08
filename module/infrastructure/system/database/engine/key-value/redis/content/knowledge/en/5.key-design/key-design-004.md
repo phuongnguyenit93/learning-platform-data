@@ -1,61 +1,61 @@
-# DEL, UNLINK và lựa chọn cách xóa dữ liệu lớn trong Redis
+# DEL, UNLINK, and Choosing How to Delete Large Data in Redis
 
-> **Chương:** Thiết kế khóa  
-> **Phạm vi:** Xóa key và dữ liệu có kích thước lớn trên Redis Open Source; mối quan hệ giữa cấu trúc dữ liệu, độ trễ lệnh, giải phóng bộ nhớ, TTL, xóa theo lô, Redis Cluster và Java client.
+> **Chapter:** Key Design  
+> **Scope:** Deleting keys and large datasets in Redis Open Source; relationships between data structures, command latency, memory reclamation, TTL, batch deletion, Redis Cluster, and Java clients.
 
-Trong Redis, xóa một key không chỉ là loại bỏ tên khỏi không gian khóa. Nếu key chứa một Hash hàng triệu field, một Set lớn hoặc một Sorted Set có rất nhiều member, Redis còn phải thu hồi bộ nhớ của cấu trúc dữ liệu đó. Việc chọn sai cách xóa có thể làm tăng độ trễ của các yêu cầu đọc cache, cập nhật session hay xử lý hàng đợi trên cùng instance.
+In Redis, deleting a key is not just removing a name from the keyspace. If a key holds a Hash with millions of fields, a large Set, or a Sorted Set with many members, Redis must also reclaim the memory of that data structure. Choosing the wrong deletion method can increase latency for cache reads, session updates, or queue processing on the same instance.
 
-Hai lệnh chủ đạo là **`DEL`** và **`UNLINK`**. Chúng đều khiến key không còn tồn tại với các lệnh truy cập tiếp theo sau khi thao tác hoàn tất, nhưng khác nhau ở cách Redis xử lý công việc giải phóng tài nguyên. Bài này giải thích lúc nào dùng từng lệnh, lúc nào nên để TTL tự hết hạn, và cách tổ chức công việc xóa hàng loạt mà vẫn kiểm soát được tải hệ thống.
+The two primary commands are **`DEL`** and **`UNLINK`**. Both ensure the key no longer exists for subsequent access commands once the operation completes, but they differ in how Redis handles resource reclamation. This lesson explains when to use each command, when to let TTL expire naturally, and how to organize bulk deletion jobs while keeping system load under control.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt xóa key khỏi keyspace với thu hồi các vùng nhớ của giá trị.
-- Giải thích độ phức tạp của `DEL` và `UNLINK` đối với String, Hash, List, Set và Sorted Set.
-- Chọn cách dọn cache, dữ liệu tạm, tập dữ liệu lớn và namespace đã hết hạn sử dụng.
-- Thiết kế quy trình quét key bằng `SCAN` và xóa theo lô có giới hạn.
-- Đánh giá tác động đến p95/p99, bộ nhớ, luồng dọn nền, TTL và Redis Cluster.
-- Dùng Jedis thực hiện xóa có kiểm soát và xác định các tình huống xóa nhầm do cạnh tranh với thao tác ghi.
+- Distinguish removing a key from the keyspace from reclaiming value memory regions.
+- Explain the complexity of `DEL` and `UNLINK` for Strings, Hashes, Lists, Sets, and Sorted Sets.
+- Choose cleanup approaches for caches, temporary data, large datasets, and retired namespaces.
+- Design a key-scanning workflow with `SCAN` and bounded batch deletion.
+- Evaluate impacts on p95/p99 latency, memory, background freeing threads, TTL, and Redis Cluster.
+- Use Jedis to perform controlled deletions and identify accidental deletion races with concurrent writes.
 
-## 1. Xóa logic và giải phóng bộ nhớ là hai việc khác nhau
+## 1. Logical Deletion and Memory Reclamation Are Two Different Steps
 
-Giả sử Redis lưu:
+Suppose Redis stores:
 
 ```text
-cache:catalog:v4:product:17  -> String JSON vài KB
-index:tags:shoes             -> Set có 300.000 member
-ranking:season:2026          -> Sorted Set có 2.000.000 member
-cart:user:17                 -> Hash có 30 field
+cache:catalog:v4:product:17  -> String JSON of a few KB
+index:tags:shoes             -> Set with 300,000 members
+ranking:season:2026          -> Sorted Set with 2,000,000 members
+cart:user:17                 -> Hash with 30 fields
 ```
 
-Về mặt ứng dụng, thao tác xóa phải làm cho Redis không trả lại dữ liệu cũ khi client truy cập key. Nhưng phía server còn có nhiệm vụ giải phóng các cấu trúc nội bộ đang chiếm RAM. Tách hai giai đoạn giúp hiểu khác biệt giữa `DEL` và `UNLINK`:
+From the application's perspective, a delete operation must prevent Redis from returning stale data when clients access the key. On the server side, however, Redis must also free the internal structures occupying RAM. Separating these two stages clarifies the difference between `DEL` and `UNLINK`:
 
 ```mermaid
 flowchart LR
-    A[Key đang tồn tại trong keyspace] --> B[Loại bỏ key khỏi keyspace]
-    B --> C[Key không còn truy cập được]
-    B --> D[Giải phóng cấu trúc dữ liệu]
-    D --> E[Bộ nhớ có thể được tái sử dụng]
+    A[Key exists in keyspace] --> B[Remove key from keyspace]
+    B --> C[Key is no longer accessible]
+    B --> D[Free data structures]
+    D --> E[Memory can be reused]
 ```
 
-Với `DEL`, việc giải phóng cấu trúc phức tạp thường diễn ra đồng bộ trong quá trình thực thi lệnh. Với `UNLINK`, Redis tách key khỏi keyspace ngay trong lệnh và có thể chuyển việc giải phóng giá trị tốn chi phí sang tác vụ nền. Sau `UNLINK` thành công, một `GET`, `EXISTS`, `HGET` hoặc `ZSCORE` tiếp theo sẽ thấy key không tồn tại, dù RAM có thể chưa được thu hồi hết.
+With `DEL`, freeing complex structures typically happens synchronously during command execution. With `UNLINK`, Redis detaches the key from the keyspace immediately inside the command and can offload expensive value deallocation to background tasks. After a successful `UNLINK`, a subsequent `GET`, `EXISTS`, `HGET`, or `ZSCORE` sees that the key does not exist, even though RAM may not yet be fully reclaimed.
 
-**Phân biệt ba sự kiện:**
+**Distinguish three events:**
 
-1. **Key đã bị xóa logic:** các lệnh sau không thể đọc giá trị cũ bằng tên key đó.
-2. **Đối tượng cũ đã được giải phóng:** bộ nhớ cấu trúc dữ liệu được trả về cho allocator Redis.
-3. **RSS của tiến trình giảm:** hệ điều hành thật sự nhận lại trang bộ nhớ. Sự kiện thứ ba có thể xảy ra muộn hoặc không xảy ra ngay vì allocator giữ bộ nhớ để tái sử dụng và do phân mảnh.
+1. **Key is logically deleted:** subsequent commands cannot read the old value using that key name.
+2. **Old object is freed:** data structure memory is returned to Redis's allocator.
+3. **Process RSS drops:** the operating system actually reclaims memory pages. This third event may happen later or not immediately because the allocator retains memory for reuse and due to fragmentation.
 
-Do đó không thể lấy việc `EXISTS key` trả `0` hoặc `UNLINK` trả `1` làm bằng chứng rằng hệ điều hành đã nhận lại toàn bộ RAM.
+Therefore, `EXISTS key` returning `0` or `UNLINK` returning `1` cannot be taken as proof that the operating system has reclaimed all RAM.
 
-## 2. `DEL`: xóa key và thu hồi giá trị đồng bộ
+## 2. `DEL`: Synchronous Key Removal and Value Reclamation
 
-Cú pháp:
+Syntax:
 
 ```redis
 DEL key [key ...]
 ```
 
-Ví dụ:
+Example:
 
 ```redis
 SET lab:delete:flag ready
@@ -63,180 +63,180 @@ DEL lab:delete:flag
 EXISTS lab:delete:flag
 ```
 
-Kết quả của `DEL` là **số key thực sự tồn tại và bị xóa**. Key không tồn tại không được tính. Vì vậy `DEL lab:delete:missing` trả `0` là kết quả hợp lệ, không phải lỗi của Redis. Có thể truyền nhiều key vào một lệnh:
+The return value of `DEL` is **the number of keys that existed and were removed**. Nonexistent keys are not counted. Thus `DEL lab:delete:missing` returning `0` is a valid result, not a Redis error. Multiple keys can be passed in a single command:
 
 ```redis
 DEL cache:user:17 cache:user:18 cache:user:19
 ```
 
-Với key nhỏ, `DEL` thường đủ nhanh và dễ hiểu. Vấn đề xuất hiện khi giá trị chứa nhiều cấu trúc con cần giải phóng. Tài liệu Redis mô tả độ phức tạp của `DEL` theo hai chiều: số key được truyền vào và công việc xóa giá trị của từng key.
+For small keys, `DEL` is usually fast enough and straightforward. Problems arise when values contain many nested structures to free. Redis command documentation describes `DEL` complexity along two dimensions: the number of keys passed and the work required to free each key's value.
 
-| Dữ liệu bị xóa | Chi phí thuật toán thường được mô tả | Ý nghĩa |
+| Deleted Data | Commonly Described Algorithmic Cost | Meaning |
 | --- | --- | --- |
-| Một key String | `O(1)` theo mô tả lệnh | Dù giá trị String có thể rất lớn, vẫn cần xem chi phí bộ nhớ thực tế |
-| Một key Hash | `O(M)` với `M` là số field | Nhiều phần tử có thể cần nhiều công việc thu hồi |
-| Một key List | `O(M)` với `M` là số phần tử | Danh sách rất dài có thể gây chậm |
-| Một key Set | `O(M)` với `M` là số member | Có thể ảnh hưởng thời gian phản hồi của client khác |
-| Một key Sorted Set | `O(M)` với `M` là số member | Phải giải phóng các cấu trúc nội bộ liên quan |
-| `DEL` nhiều key | Phụ thuộc số key và tổng chi phí giải phóng | Một lệnh có 10.000 key không được coi là một công việc `O(1)` |
+| One String key | `O(1)` per command docs | Even though a String value can be very large, actual memory cost still matters |
+| One Hash key | `O(M)` where `M` is field count | Many elements can require substantial deallocation work |
+| One List key | `O(M)` where `M` is element count | Very long lists can cause slowdowns |
+| One Set key | `O(M)` where `M` is member count | Can affect response times for other clients |
+| One Sorted Set key | `O(M)` where `M` is member count | Must free associated internal structures |
+| Multi-key `DEL` | Depends on key count and total freeing cost | A command with 10,000 keys must not be treated as `O(1)` work |
 
-Ký hiệu `M` ở đây là số phần tử **bên trong một key**; khác với số key truyền vào lệnh. Không thể kết luận một `DEL` luôn rẻ chỉ vì câu lệnh có đúng một tên key.
+Here `M` is the number of elements **inside a single key**, distinct from the number of keys passed to the command. You cannot assume a `DEL` is cheap merely because the command names only one key.
 
-### 2.1. Tại sao `DEL` có thể kéo dài độ trễ?
+### 2.1. Why Can `DEL` Spike Latency?
 
-Redis xử lý logic của phần lớn lệnh trên luồng thực thi chính. Nếu một lệnh đồng bộ cần duyệt và giải phóng rất nhiều phần tử, các yêu cầu khác trên cùng Redis node có thể phải chờ. Ví dụ một service dùng `DEL huge:hash` trong lúc các ứng dụng đang gọi `GET cache:session:*` liên tục; một thao tác dọn dữ liệu lớn có thể kéo dài thời gian phục vụ những lệnh vốn rất nhanh.
+Redis processes the logic of most commands on the main execution thread. If a synchronous command must traverse and free a huge number of elements, other requests on the same Redis node may have to wait. For example, a service calls `DEL huge:hash` while applications are continuously issuing `GET cache:session:*`; one large cleanup operation can stretch response times for normally fast commands.
 
-Điểm quan trọng là **độ trễ p95/p99**: vài lần xóa dữ liệu lớn trong một phút có thể ít ảnh hưởng đến trung bình nhưng vẫn tạo ra nhiều request chậm bất thường. Độ phức tạp Big-O là công cụ nhận diện rủi ro; thời gian thực tế phụ thuộc số phần tử, biểu diễn nội bộ, allocator, CPU và tải Redis.
+The critical metric is **p95/p99 latency**: a few large deletions per minute may barely move the average while still causing noticeable slow-request spikes. Big-O complexity helps spot risk; actual duration depends on element count, internal representation, allocator, CPU, and Redis load.
 
-### 2.2. Khi nào `DEL` phù hợp?
+### 2.2. When Is `DEL` Appropriate?
 
-`DEL` thường là lựa chọn rõ ràng nếu:
+`DEL` is usually the clear choice if:
 
-- Key nhỏ, ví dụ một flag, một chuỗi ngắn, một Hash vài trường.
-- Số key cần xóa ít và đã đánh giá độ lớn của mỗi giá trị.
-- Bài toán ưu tiên thao tác đơn giản, công việc thu hồi rất nhỏ, có thể quan sát và kiểm soát thời gian thực thi.
-- Ứng dụng cần loại bỏ key ngay và không cần cơ chế dọn nền riêng cho dữ liệu lớn.
+- Keys are small, such as a flag, a short string, or a Hash with a few fields.
+- Few keys need deletion and each value's size has been evaluated.
+- Simplicity is preferred, reclamation work is negligible, and execution time can be observed and controlled.
+- The application needs immediate key removal and does not require separate background cleanup for large data.
 
-`DEL` không sai cho mọi key lớn. Tuy nhiên, với collection có cardinality cao hoặc xóa hàng loạt trong giờ cao điểm, nên cân nhắc `UNLINK` và kiểm soát tốc độ xóa.
+`DEL` is not wrong for every large key. However, for high-cardinality collections or bulk deletions during peak hours, consider `UNLINK` and deletion rate control.
 
-## 3. `UNLINK`: loại bỏ key nhanh, dọn bộ nhớ có thể bất đồng bộ
+## 3. `UNLINK`: Fast Key Removal with Potentially Asynchronous Memory Freeing
 
-Cú pháp:
+Syntax:
 
 ```redis
 UNLINK key [key ...]
 ```
 
-`UNLINK` có từ Redis 4.0. Nó loại key khỏi keyspace trong phần xử lý lệnh, còn công việc giải phóng những đối tượng tốn kém có thể chuyển sang **lazy freeing** ở các luồng nền. Theo tài liệu lệnh, chi phí tách key khỏi keyspace khoảng `O(1)` cho mỗi key, trong khi công việc giải phóng dữ liệu ở phía sau vẫn phụ thuộc kích thước đối tượng.
+`UNLINK` has been available since Redis 4.0. It removes keys from the keyspace during command processing, while freeing costly objects can be handed off to **lazy freeing** on background threads. Per the command documentation, detaching a key from the keyspace is roughly `O(1)` per key, while the actual background freeing work still scales with object size.
 
 ```mermaid
 sequenceDiagram
-    participant Client as Ứng dụng
-    participant Redis as Redis xử lý lệnh
-    participant Worker as Lazyfree worker
+    participant Client as Application
+    participant Redis as Redis Command Handler
+    participant Worker as Lazyfree Worker
     Client->>Redis: UNLINK huge:hash
-    Redis->>Redis: Loại key khỏi keyspace
-    Redis-->>Client: 1 (key đã được loại bỏ)
-    Redis->>Worker: Chuyển việc dọn giá trị lớn nếu phù hợp
-    Worker->>Worker: Giải phóng bộ nhớ của cấu trúc cũ
-    Note over Client,Worker: Phản hồi thành công có thể tới trước khi bộ nhớ được thu hồi xong
+    Redis->>Redis: Remove key from keyspace
+    Redis-->>Client: 1 (key removed)
+    Redis->>Worker: Offload large value cleanup if eligible
+    Worker->>Worker: Free memory of old structure
+    Note over Client,Worker: Success response can arrive before memory is fully reclaimed
 ```
 
-**Không phải mọi đối tượng đều chắc chắn được chuyển sang background.** Redis có thể giải phóng trực tiếp những giá trị rẻ, trong khi đối tượng phức tạp được lên lịch dọn nền theo cơ chế và phiên bản. Nhưng với một collection cực lớn, `UNLINK` thường là lựa chọn giảm thời gian đồng bộ đáng cân nhắc.
+**Not every object is guaranteed to be offloaded to the background.** Redis may free cheap values directly inline, while complex objects are scheduled for background cleanup depending on thresholds and Redis version. Still, for very large collections, `UNLINK` is typically worth considering to reduce synchronous blocking time.
 
-Ví dụ:
+Example:
 
 ```redis
 UNLINK index:tags:shoes
 EXISTS index:tags:shoes
 ```
 
-Sau khi `UNLINK` thành công, `EXISTS` trả `0` dù `used_memory_rss` có thể chưa giảm. Giá trị trả về của `UNLINK` cũng là **số key được loại bỏ**, không phải số field/member được giải phóng hoặc số byte RAM thu hồi.
+After a successful `UNLINK`, `EXISTS` returns `0` even though `used_memory_rss` may not have dropped yet. The return value of `UNLINK` is also **the number of keys removed**, not the count of freed fields/members or reclaimed RAM bytes.
 
-### 3.1. `UNLINK` không làm công việc trở thành miễn phí
+### 3.1. `UNLINK` Does Not Make the Work Free
 
-Xóa một Set có hàng triệu member vẫn phải giải phóng các đối tượng cuối cùng. `UNLINK` chủ yếu chuyển thời điểm và nơi thực hiện phần việc nặng để giảm chặn luồng lệnh chính. Nếu ứng dụng liên tục `UNLINK` nhiều key khổng lồ, hàng đợi dọn nền có thể phình to và làm tăng tải CPU, bộ nhớ giữ tạm, cạnh tranh tài nguyên và độ trễ thu hồi RAM.
+Deleting a Set with millions of members still requires freeing those objects eventually. `UNLINK` mainly shifts *when* and *where* the heavy work happens to avoid blocking the main command thread. If an application continuously `UNLINK`s many giant keys, the background cleanup queue can grow, increasing CPU load, temporarily retained memory, resource contention, and RAM reclamation lag.
 
-Đặc biệt khi Redis gần giới hạn `maxmemory`, việc xóa logic nhiều key rồi chờ dọn nền có thể khiến bộ nhớ thực tế chưa hạ ngay. Không nên giả định `UNLINK` giải quyết tức thời nguy cơ cạn RAM. Cần kiểm tra tải, cơ chế eviction, lượng memory còn lại và khả năng các job dọn nền theo kịp.
+Especially when Redis approaches `maxmemory`, logically deleting many keys and waiting on background freeing may mean actual memory does not drop immediately. Do not assume `UNLINK` instantly resolves out-of-memory risk. Monitor load, eviction behavior, memory headroom, and whether background workers are keeping up.
 
-### 3.2. So sánh trực tiếp `DEL` và `UNLINK`
+### 3.2. Direct Comparison of `DEL` and `UNLINK`
 
-| Tiêu chí | `DEL` | `UNLINK` |
+| Criterion | `DEL` | `UNLINK` |
 | --- | --- | --- |
-| Key biến mất khỏi keyspace | Trong lúc xử lý lệnh | Trong lúc xử lý lệnh |
-| Khi lệnh trả thành công | Key đã xóa, phần giải phóng đồng bộ theo đường thực thi `DEL` đã hoàn tất | Key đã tách khỏi keyspace; dọn giá trị lớn có thể còn ở nền |
-| Kết quả trả về | Số key đã xóa | Số key đã loại khỏi keyspace |
-| Key String/giá trị nhỏ | Thường nhanh | Thường cũng nhanh, lợi ích bất đồng bộ có thể không đáng kể |
-| Hash/Set/ZSet/List rất lớn | Có thể giữ luồng xử lý lệnh lâu | Thường giảm thời gian đồng bộ của phần giải phóng lớn |
-| Tác động tài nguyên nền | Chủ yếu thực hiện trong quá trình lệnh | Có thể tạo công việc lazyfree ở nền |
-| Khi chạy hàng loạt | Phải giới hạn số key và chi phí mỗi key | Vẫn cần batch/rate limit và theo dõi backlog |
-| Tính giao dịch của nhiều lệnh xóa | Mỗi lời gọi là lệnh Redis; nhiều batch khác nhau không tự thành một transaction | Tương tự; một batch `UNLINK` không làm toàn bộ chương trình dọn trở nên nguyên tử |
+| Key disappears from keyspace | During command execution | During command execution |
+| When command returns success | Key is deleted; synchronous reclamation along `DEL`'s execution path is complete | Key is detached from keyspace; large-value freeing may continue in the background |
+| Return value | Number of keys deleted | Number of keys removed from keyspace |
+| Small String/value keys | Usually fast | Usually fast too; async benefit may be negligible |
+| Very large Hash/Set/ZSet/List | Can hold the command thread for a long time | Typically reduces synchronous time of large deallocations |
+| Background resource impact | Executed primarily inline during command | Can generate lazyfree background work |
+| When run in bulk | Must cap key count and per-key cost | Still requires batching, rate limiting, and backlog monitoring |
+| Transaction semantics across deletes | Each call is one Redis command; separate batches do not form one transaction | Same; a batch of `UNLINK` calls does not make the whole cleanup program atomic |
 
-Khi chỉ cần xóa một Hash nhỏ, lựa chọn `DEL` thường không thành vấn đề. Khi cần xóa một Sorted Set vài triệu member để thay thế mùa giải, `UNLINK` thường phù hợp hơn vì giúp Redis tiếp tục phục vụ các lệnh bình thường trong khi dọn dữ liệu cũ.
+When deleting a single small Hash, `DEL` is usually fine. When deleting a Sorted Set of several million members to rotate a season, `UNLINK` is typically better suited because Redis can continue serving normal commands while cleaning up the old data.
 
-## 4. Quy tắc chọn lệnh theo mục tiêu nghiệp vụ
+## 4. Rules for Choosing Commands by Business Goal
 
-| Tình huống | Cách tiếp cận gợi ý | Lý do và điểm cần kiểm tra |
+| Scenario | Suggested Approach | Rationale and What to Check |
 | --- | --- | --- |
-| Xóa một key cache String nhỏ | `DEL` hoặc `UNLINK` | Chi phí ít; chọn theo quy ước hệ thống |
-| Xóa một Hash/Set/Sorted Set có cardinality rất lớn | Ưu tiên xem xét `UNLINK` | Giảm nguy cơ giải phóng đồng bộ lâu |
-| Xóa 500.000 key nhỏ | `SCAN` + xóa theo từng lô có giới hạn | Tổng số key vẫn rất lớn; cần giới hạn băng thông/lệnh |
-| Dữ liệu session hoặc cache tự hết hạn | Đặt TTL ngay khi ghi | Giảm nhu cầu chạy job quét thủ công; vẫn cần đánh giá tốc độ hết hạn |
-| Cần bỏ cả một phiên bản cache/index | Chuyển ứng dụng sang namespace phiên bản mới rồi dọn phiên bản cũ có kiểm soát | Tránh xóa nhầm dữ liệu mới được tạo lại |
-| Dọn một database thử nghiệm riêng hoàn toàn | Có thể cân nhắc `FLUSHDB ASYNC` nếu đúng mục tiêu và có quyền | Xóa **toàn DB**, không phù hợp dọn prefix trong DB dùng chung |
-| Redis Cluster có key trải trên nhiều node | Duyệt/xóa theo từng node hoặc API cluster-aware | `SCAN` cục bộ mỗi node; nhiều key cross-slot cần xử lý đúng |
-| Memory đã gần giới hạn | Theo dõi `INFO memory`, tốc độ lazyfree và chính sách maxmemory trước/sau | `UNLINK` không bảo đảm RSS giảm ngay |
+| Delete one small String cache key | `DEL` or `UNLINK` | Minimal cost; follow system convention |
+| Delete a very high-cardinality Hash/Set/Sorted Set | Prefer evaluating `UNLINK` | Reduces risk of long synchronous deallocation |
+| Delete 500,000 small keys | `SCAN` + bounded-batch deletion | Total key count is still huge; must throttle bandwidth/commands |
+| Auto-expiring session or cache data | Set TTL on write | Reduces need for manual scan jobs; still evaluate expiration rate |
+| Retire an entire cache/index version | Switch app to a new versioned namespace, then clean up old version in a controlled way | Avoids accidentally deleting newly recreated data |
+| Clear a completely dedicated test database | Consider `FLUSHDB ASYNC` if exact target and authorized | Deletes **the entire DB**; unsuitable for prefix cleanup in a shared DB |
+| Redis Cluster with keys spread across nodes | Iterate/delete per node or use cluster-aware APIs | `SCAN` is local per node; cross-slot multi-key calls must be handled properly |
+| Memory is near limit | Watch `INFO memory`, lazyfree rate, and maxmemory policy before/after | `UNLINK` does not guarantee immediate RSS reduction |
 
-Quy trình quyết định đơn giản:
+Simple decision flow:
 
 ```mermaid
 flowchart TD
-    A[Cần xóa dữ liệu] --> B{Dữ liệu có TTL tự nhiên?}
-    B -->|Có| C[Đặt TTL khi tạo dữ liệu]
-    B -->|Không / cần xóa ngay| D{Một key hay nhiều key?}
-    D -->|Một key| E{Giá trị rất lớn / nhiều phần tử?}
-    E -->|Không| F[DEL hoặc UNLINK]
-    E -->|Có| G[Ưu tiên UNLINK và theo dõi memory]
-    D -->|Nhiều key| H[SCAN đúng phạm vi + xóa theo batch]
-    H --> I{Key có thể được ghi lại khi đang quét?}
-    I -->|Có| J[Namespace phiên bản hoặc phối hợp vòng đời]
-    I -->|Không| K[Giới hạn tốc độ và đo latency]
+    A[Need to delete data] --> B{Does data have a natural TTL?}
+    B -->|Yes| C[Set TTL at creation time]
+    B -->|No / need immediate delete| D{Single key or many keys?}
+    D -->|Single key| E{Very large value / many elements?}
+    E -->|No| F[DEL or UNLINK]
+    E -->|Yes| G[Prefer UNLINK and monitor memory]
+    D -->|Many keys| H[SCAN right scope + delete in batches]
+    H --> I{Can keys be rewritten while scanning?}
+    I -->|Yes| J[Versioned namespace or lifecycle coordination]
+    I -->|No| K[Rate-limit and measure latency]
 ```
 
-TTL và xóa chủ động không hoàn toàn thay thế nhau. Nếu dữ liệu phải biến mất ngay do yêu cầu ứng dụng, cần xóa logic ngay. Nếu chỉ cần cache hết hạn sau một khoảng thời gian, cấu hình TTL thường đơn giản và ít phải quản lý hơn so với một job gọi `SCAN` mỗi phút.
+TTL and active deletion are not complete substitutes for one another. If data must vanish immediately due to an application event, it must be logically deleted immediately. If cache entries only need to expire after an interval, configuring a TTL is usually simpler and requires less management than running a `SCAN` job every minute.
 
-## 5. TTL, expiration và các kiểu xóa khác
+## 5. TTL, Expiration, and Other Deletion Paths
 
-### 5.1. Dữ liệu có vòng đời hữu hạn: dùng TTL từ lúc ghi
+### 5.1. Finite-Lifetime Data: Set TTL at Write Time
 
-Redis hỗ trợ TTL cho các key. Ví dụ đặt cache String tồn tại tối đa 300 giây:
+Redis supports per-key TTLs. For example, setting a String cache to live at most 300 seconds:
 
 ```redis
 SET cache:article:17 "{...}" EX 300
 TTL cache:article:17
 ```
 
-TTL là đặc tính của **key**, không phải tùy ý áp dụng cho từng field của Hash trong mọi phiên bản Redis. Với Redis mới có những tính năng field expiration riêng, cần kiểm tra phiên bản và mô hình dữ liệu; không mặc định mọi Hash đều hỗ trợ cùng API TTL cấp field.
+TTL is a property of the **key**, not arbitrarily applicable to individual Hash fields across all Redis versions. Newer Redis releases offer separate field-expiration features, so verify your version and data model; never assume all Hashes share the same field-level TTL API.
 
-Redis kiểm tra hết hạn cả khi key được truy cập và qua cơ chế dọn chủ động. Vì vậy một key có TTL về mặt logic đã hết hạn có thể chưa được dọn vật lý đúng tại mili giây hết hạn, đặc biệt khi tải và số key hết hạn đồng thời lớn. Các tùy chọn lazyfree liên quan đến expiration cũng có thể ảnh hưởng chi phí thu hồi.
+Redis checks expiration both on key access and via active background sampling. Thus a logically expired key might not be physically freed at the exact millisecond of expiration, especially under load or when many keys expire simultaneously. Server lazyfree settings for expiration can also affect reclamation cost.
 
-### 5.2. `EXPIRE key 0` và `DEL` không giống việc đợi TTL
+### 5.2. `EXPIRE key 0` and `DEL` Are Not Like Waiting for TTL
 
-Ví dụ:
+Example:
 
 ```redis
 EXPIRE cache:article:17 0
 ```
 
-Với timeout không dương, Redis xóa key ngay theo ngữ nghĩa hết hạn tức thời. Đây không phải cách để dàn trải tải dọn dữ liệu trong tương lai. Việc xóa có thể chịu ảnh hưởng các thiết lập lazyfree của server theo phiên bản; khi mục tiêu là kiểm soát xóa collection lớn, gọi `UNLINK` rõ ràng thường dễ truyền đạt ý định hơn.
+With a non-positive timeout, Redis deletes the key immediately under instant-expiration semantics. This is not a way to spread cleanup load into the future. Deletion behavior may depend on server lazyfree settings per version; when the goal is controlled deletion of a large collection, calling `UNLINK` explicitly communicates intent more clearly.
 
-Đặt rất nhiều key hết hạn cùng một thời điểm cũng có thể tạo đợt công việc expiration mạnh. Với cache số lượng lớn, cân nhắc phân tán TTL một khoảng jitter có kiểm soát để giảm hiện tượng hết hạn đồng loạt, miễn vẫn đáp ứng yêu cầu nghiệp vụ.
+Setting many keys to expire at the exact same timestamp can also trigger a heavy spike of expiration work. For large caches, consider adding controlled TTL jitter to reduce simultaneous expirations, provided business requirements allow it.
 
-### 5.3. Eviction không phải kế hoạch dọn dữ liệu
+### 5.3. Eviction Is Not a Data Cleanup Plan
 
-Nếu đã thiết lập `maxmemory`, Redis có thể áp dụng chính sách loại bỏ key khi đạt ngưỡng. Eviction phụ thuộc cấu hình chính sách, ví dụ `allkeys-lru` hoặc một biến thể khác. Đó là cơ chế bảo vệ bộ nhớ cho workload phù hợp, **không thay thế** việc quản lý vòng đời hoặc xóa theo namespace. Không được kỳ vọng Redis tự quyết định đúng key nghiệp vụ phải xóa khi đạt giới hạn RAM.
+If `maxmemory` is configured, Redis can apply an eviction policy when reaching the threshold. Eviction depends on policy configuration, such as `allkeys-lru` or another variant. It is a memory-protection mechanism for suitable workloads, **not a substitute** for lifecycle management or namespace cleanup. Do not expect Redis to choose the exact right business keys to remove when RAM hits its limit.
 
-## 6. Xóa nhiều key: vì sao không dùng `KEYS` rồi `DEL` một lần?
+## 6. Deleting Many Keys: Why Not `KEYS` Followed by One Big `DEL`?
 
-Một cách làm dễ nghĩ đến là:
+An intuitive approach is:
 
 ```redis
 KEYS cache:old:*
 ```
 
-rồi lấy danh sách trả về để xóa toàn bộ. Vấn đề là `KEYS` quét keyspace trong **một lần thực thi** và có thể trả lượng dữ liệu rất lớn; thao tác có thể ảnh hưởng độ trễ client khác. Chuyển sang `SCAN` giúp trải công việc duyệt qua nhiều lần gọi:
+and then deleting the entire returned list at once. The problem is that `KEYS` scans the keyspace in **a single execution** and can return a huge payload, degrading latency for other clients. Switching to `SCAN` spreads traversal across multiple calls:
 
 ```redis
 SCAN 0 MATCH cache:old:* COUNT 200
 ```
 
-Redis trả về một **cursor mới** và một danh sách key tìm được. Client tiếp tục gọi `SCAN` với cursor mới cho đến khi cursor trả về là `0`. `COUNT 200` chỉ là gợi ý lượng công việc của Redis trên một lượt; không đảm bảo đúng 200 key kết quả. Với `MATCH`, một lượt có thể không trả key nào mà cursor vẫn chưa về `0`.
+Redis returns a **new cursor** and a list of discovered keys. The client keeps calling `SCAN` with the new cursor until `0` is returned. `COUNT 200` is only a work hint for Redis per step; it does not guarantee exactly 200 keys. With `MATCH`, an iteration may return zero keys even while the cursor is not yet `0`.
 
-Độ phức tạp tổng thể để duyệt hết keyspace vẫn tỷ lệ số key cần kiểm tra, khoảng `O(N)` cho vòng scan đầy đủ. Lợi ích là bạn có thể **chia nhỏ, quan sát, dừng và điều tiết tốc độ**, thay vì ép Redis làm tất cả trong một lệnh dài.
+Overall complexity to traverse the entire keyspace remains proportional to the keys inspected, roughly `O(N)` for a full scan pass. The benefit is that you can **chunk, observe, pause, and throttle** instead of forcing Redis to do everything in one long command.
 
-### 6.1. Ví dụ quy trình quét và xóa theo lô
+### 6.1. Example Scan-and-Batch-Delete Workflow
 
-Giả sử dịch vụ đã ngừng ghi vào namespace `cache:old-v4:*` và muốn thu hồi key cũ:
+Suppose a service has stopped writing to the `cache:old-v4:*` namespace and wants to reclaim old keys:
 
 ```text
 cursor = 0
@@ -249,92 +249,92 @@ repeat:
 until cursor == 0
 ```
 
-Đây là **mã giả thuật toán**, không phải cú pháp để dán thẳng vào `redis-cli`.
+This is **algorithmic pseudocode**, not syntax to paste straight into `redis-cli`.
 
-Những điều kiện để tác vụ an toàn và kiểm soát được:
+Conditions to keep the job safe and controllable:
 
-1. **Xác định đúng database/node và prefix**; thử nghiệm bằng cách chỉ đọc một vài batch trước khi cho phép xóa.
-2. **Giới hạn số key mỗi `UNLINK`**, ví dụ bắt đầu với một batch nhỏ rồi đo, thay vì truyền hàng trăm nghìn tên key vào một lệnh.
-3. **Giới hạn số batch/giây hoặc số byte/s** để dành tài nguyên cho traffic sản xuất.
-4. **Chấp nhận key trùng lặp từ `SCAN`**: `UNLINK` key đã xóa sẽ trả `0`; đếm số key thực tế xóa theo kết quả lệnh, không chỉ theo số key scan thấy.
-5. **Không xem SCAN là snapshot**: key được thêm, đổi hoặc xóa trong thời gian quét có thể ảnh hưởng tập kết quả.
-6. **Có cơ chế dừng/tiếp tục, audit và giám sát**: số key tìm thấy, số key bị xóa, thời gian mỗi batch, độ trễ Redis và memory.
+1. **Verify the exact database/node and prefix;** dry-run by reading only a few batches before enabling deletion.
+2. **Bound the key count per `UNLINK`**, starting with a small batch size and measuring rather than passing hundreds of thousands of keys in one command.
+3. **Cap batches/second or bytes/second** to preserve headroom for production traffic.
+4. **Tolerate duplicate keys from `SCAN`**: `UNLINK` on an already-deleted key returns `0`; count actually deleted keys from command results rather than scanned key counts.
+5. **Do not treat SCAN as a snapshot**: keys added, modified, or deleted during the scan can affect results.
+6. **Support stop/resume, auditing, and monitoring**: keys discovered, keys deleted, per-batch duration, Redis latency, and memory.
 
-### 6.2. Cạnh tranh với thao tác ghi: rủi ro xóa nhầm dữ liệu mới
+### 6.2. Racing with Writes: Risk of Deleting New Data by Mistake
 
-`SCAN` chỉ trả tên key tại thời điểm nó quan sát. Giữa lúc scan thấy `cache:product:17` và lúc job thực hiện `UNLINK cache:product:17`, một request khác có thể **ghi đè key đó bằng dữ liệu mới**. Lệnh xóa sau đó loại cả giá trị mới.
+`SCAN` only reports key names as observed at that moment. Between when the scan sees `cache:product:17` and when the job executes `UNLINK cache:product:17`, another request may **overwrite that key with fresh data**. The subsequent delete then wipes out the new value as well.
 
 ```mermaid
 sequenceDiagram
     participant Cleanup as Cleanup worker
     participant App as Application
     participant Redis as Redis
-    Cleanup->>Redis: SCAN tìm cache:product:17
+    Cleanup->>Redis: SCAN finds cache:product:17
     Redis-->>Cleanup: cache:product:17
     App->>Redis: SET cache:product:17 new-value
     Redis-->>App: OK
     Cleanup->>Redis: UNLINK cache:product:17
     Redis-->>Cleanup: 1
-    Note over App,Redis: Giá trị vừa ghi cũng bị xóa
+    Note over App,Redis: The newly written value was deleted too
 ```
 
-`UNLINK` giải quyết chi phí dọn bộ nhớ chứ **không giải quyết race condition**. Với những dữ liệu quan trọng hoặc cache nóng đang ghi đồng thời, cần giải pháp theo vòng đời:
+`UNLINK` addresses memory freeing cost, **not race conditions**. For critical data or hot caches experiencing concurrent writes, use lifecycle-level solutions:
 
-- Dùng **namespace có phiên bản**, ví dụ `cache:v4:*` và `cache:v5:*`; cập nhật ứng dụng sang `v5`, ngừng mọi writer tới `v4`, rồi mới quét xóa `v4`.
-- Đánh dấu lô dữ liệu cũ không còn được phục vụ và áp dụng TTL phù hợp, để dữ liệu tự hết hạn sau thời gian chuyển đổi.
-- Khi phải xóa một key chỉ nếu giá trị/phiên bản vẫn khớp, dùng thao tác so sánh và xóa nguyên tử bằng script/function hoặc cơ chế điều kiện phù hợp; xử lý cụ thể cần kiểm tra quyền, schema và độ phức tạp.
+- Use **versioned namespaces**, such as `cache:v4:*` and `cache:v5:*`; upgrade the application to `v5`, stop all writers to `v4`, and only then scan and delete `v4`.
+- Mark the old dataset as retired and apply an appropriate TTL so it expires naturally after the transition window.
+- When you must delete a key only if its value/version still matches, use an atomic compare-and-delete via script/function or an appropriate conditional mechanism; exact handling requires checking permissions, schema, and complexity.
 
-Tuyệt đối không coi prefix `cache:*` là phạm vi an toàn nếu còn nhiều dịch vụ cùng ghi vào đó. **Thiết kế tên key và quyền sở hữu namespace quyết định sự an toàn của tác vụ dọn dữ liệu.**
+Never treat a shared prefix like `cache:*` as safe to wipe if multiple services write into it. **Key naming design and namespace ownership determine cleanup safety.**
 
-### 6.3. Vì sao chia batch vẫn cần thiết với `UNLINK`?
+### 6.3. Why Is Batching Still Needed with `UNLINK`?
 
-Một lệnh `UNLINK` có thể nhận nhiều key, và việc tách khỏi keyspace có chi phí theo số key. Hàng trăm nghìn key trong một lệnh vẫn là công việc lớn, kèm overhead xử lý protocol/input, quản lý metadata và hàng đợi dọn nền. Batch theo giới hạn giúp Redis có cơ hội phục vụ client khác giữa các đợt; tốc độ dọn được điều chỉnh theo số liệu p99 và memory thực tế.
+A single `UNLINK` command can take many keys, and detaching from the keyspace still has per-key cost. Passing hundreds of thousands of keys in one command remains heavy work, adding protocol/input parsing overhead, metadata handling, and background queue pressure. Bounded batches give Redis room to serve other clients between steps; cleanup speed is tuned according to observed p99 latency and memory.
 
-## 7. Redis Cluster, keyspace và phạm vi xóa
+## 7. Redis Cluster, Keyspace, and Deletion Scope
 
-Trong Redis Cluster, key phân phối theo **hash slot** trên nhiều node. `SCAN` thực hiện trên kết nối đến một node chỉ duyệt phạm vi key của node đó; không thể quét toàn cluster chỉ với một vòng `SCAN` trên một endpoint bất kỳ.
+In Redis Cluster, keys are distributed by **hash slot** across multiple nodes. Running `SCAN` on a connection to one node only traverses that node's key range; you cannot scan the entire cluster with a single `SCAN` loop against one arbitrary endpoint.
 
-Khi xóa key trải trên nhiều slot, lệnh nhiều key như `DEL key1 key2` hoặc `UNLINK key1 key2` có thể bị từ chối với lỗi `CROSSSLOT` nếu các key không cùng slot, tùy đường đi và giao thức cluster. Ứng dụng cluster-aware nên nhóm key theo node/slot hoặc dùng lệnh xóa từng key thông qua client có khả năng định tuyến phù hợp. Đừng dùng cú pháp một lệnh nhiều key từ Redis standalone rồi giả định nó chạy trên mọi cụm.
+When deleting keys across multiple slots, multi-key commands like `DEL key1 key2` or `UNLINK key1 key2` can be rejected with a `CROSSSLOT` error if the keys do not share a slot, depending on routing and cluster protocol. Cluster-aware applications should group keys by node/slot or issue per-key deletes through a properly routing client. Do not take single-command multi-key syntax from standalone Redis and assume it works across every cluster setup.
 
-Ví dụ hai key có **hash tag** giống nhau:
+Example of two keys with the same **hash tag**:
 
 ```text
 cache:{tenant17}:profile:1
 cache:{tenant17}:profile:2
 ```
 
-Chúng thường được hash vào cùng slot, cho phép một số lệnh nhiều key áp dụng cùng nhóm. Tuy nhiên, cố tình đặt **mọi key** vào cùng một hash tag để dễ xóa có thể tạo hot slot và làm giảm phân tán tải. Thiết kế shard/slot cần cân bằng nhu cầu truy cập nhiều key, phân phối bộ nhớ và chiến lược dọn dữ liệu.
+They hash to the same slot, allowing certain multi-key commands across that group. However, intentionally forcing **all keys** under one hash tag just to simplify deletion creates hot slots and defeats load distribution. Shard/slot design must balance multi-key access needs, memory distribution, and cleanup strategy.
 
-Trong quá trình reshard/failover, danh sách key của từng node có thể thay đổi. Một job quét cluster cần có cơ chế phát hiện thay đổi topology, chạy lại vùng còn thiếu và đảm bảo việc xóa lặp là an toàn. Nếu nhiệm vụ yêu cầu tính đầy đủ tuyệt đối, một vòng `SCAN` chạy song song với migration/ghi dữ liệu sẽ không tự đáp ứng yêu cầu đó.
+During resharding or failover, the set of keys on each node can change. A cluster scan job needs topology-change detection, re-scanning of missed ranges, and idempotent deletion. If absolute completeness is required, a `SCAN` pass running concurrently with migrations and writes will not guarantee it on its own.
 
-## 8. Các lệnh xóa phạm vi rộng: `FLUSHDB`, `FLUSHALL`
+## 8. Broad-Scope Deletion Commands: `FLUSHDB` and `FLUSHALL`
 
-Redis hỗ trợ:
+Redis supports:
 
 ```redis
 FLUSHDB ASYNC
 FLUSHALL ASYNC
 ```
 
-`FLUSHDB` xóa mọi key trong **database hiện được chọn** trên instance đó; `FLUSHALL` xóa dữ liệu trên **mọi database** của instance. Tùy chọn `ASYNC` cho phép thu hồi bộ nhớ bất đồng bộ đối với dữ liệu đã có ở thời điểm bắt đầu. Tùy chọn `SYNC` yêu cầu dọn đồng bộ; mặc định còn chịu ảnh hưởng cấu hình lazyfree của phiên bản Redis.
+`FLUSHDB` removes every key in the **currently selected database** on that instance; `FLUSHALL` removes data across **every database** on the instance. The `ASYNC` option allows asynchronous memory reclamation for data present when the command starts. The `SYNC` option requests synchronous cleanup; the default also depends on the Redis version's lazyfree configuration.
 
-Hai lệnh này có phạm vi ảnh hưởng rộng, không phù hợp với công việc xóa prefix cache trên database dùng chung. Redis Cluster chỉ hỗ trợ database logic mặc định, và thao tác trên một node không đồng nghĩa thao tác mọi node của cluster. Ngay cả `FLUSHDB ASYNC` cũng không phải giải pháp để xóa một tập key được chọn bằng điều kiện nghiệp vụ.
+These two commands have broad blast radii and are unsuitable for deleting a cache prefix in a shared database. Redis Cluster only supports the default logical database, and running on one node does not automatically flush every node in the cluster. Even `FLUSHDB ASYNC` is not a solution for deleting a business-filtered subset of keys.
 
-Chỉ chọn `FLUSHDB`/`FLUSHALL` khi **toàn bộ phạm vi dữ liệu** thực sự được phép xóa và đã có quy trình vận hành được phê duyệt; không đưa vào script vệ sinh định kỳ chỉ vì nó nhanh. Trong bài thực hành ở cuối, không sử dụng các lệnh này.
+Choose `FLUSHDB`/`FLUSHALL` only when **the entire scope of data** is genuinely authorized for wiping under an approved operational procedure; never put them in periodic cleanup scripts simply because they are fast. In the practice lab at the end, do not use these commands.
 
-## 9. Cấu hình lazyfree và tác động khi ghi đè/hết hạn
+## 9. Lazyfree Configuration and Impact on Overwrites/Expirations
 
-Ngoài `UNLINK`, Redis có các tùy chọn lazy freeing liên quan một số đường xóa tự động hoặc gián tiếp. Các tham số thường gặp:
+Beyond `UNLINK`, Redis offers lazy freeing options for several automatic or indirect deletion paths. Common parameters:
 
-| Tham số | Tác động thường gặp | Lưu ý |
+| Parameter | Typical Effect | Notes |
 | --- | --- | --- |
-| `lazyfree-lazy-user-del` | Cho phép một số lệnh `DEL` do người dùng gọi dùng cơ chế xóa lazy | Phụ thuộc phiên bản; không coi `DEL` luôn đồng bộ nếu cờ này bật |
-| `lazyfree-lazy-expire` | Dọn giá trị của key hết hạn theo cơ chế lazy | Không thay đổi việc key đã hết hạn về mặt logic |
-| `lazyfree-lazy-eviction` | Dọn giá trị khi Redis evict key theo cơ chế lazy | Vẫn chịu chính sách `maxmemory` và áp lực RAM |
-| `lazyfree-lazy-server-del` | Xử lý một số trường hợp server ngầm xóa/ghi đè key bằng lazy freeing | Cần đo khi workload thay thế giá trị lớn |
-| `lazyfree-lazy-user-flush` | Ảnh hưởng lựa chọn mặc định của các lệnh flush không chỉ định `ASYNC`/`SYNC` | Cấu hình/phiên bản quyết định hành vi thực tế |
+| `lazyfree-lazy-user-del` | Lets user-issued `DEL` commands use lazy deletion where applicable | Version-dependent; do not assume `DEL` is always synchronous if enabled |
+| `lazyfree-lazy-expire` | Frees expired key values lazily | Does not change when a key becomes logically expired |
+| `lazyfree-lazy-eviction` | Frees evicted key values lazily | Still governed by `maxmemory` policy and RAM pressure |
+| `lazyfree-lazy-server-del` | Uses lazy freeing for certain implicit server deletes/overwrites | Measure when workloads overwrite large values |
+| `lazyfree-lazy-user-flush` | Affects default behavior of flush commands without explicit `ASYNC`/`SYNC` | Version and configuration determine actual behavior |
 
-Để đọc cấu hình đang dùng (với tài khoản có quyền quản trị):
+To inspect active settings (with an administrative account):
 
 ```redis
 CONFIG GET lazyfree-*
@@ -342,15 +342,15 @@ CONFIG GET maxmemory
 CONFIG GET maxmemory-policy
 ```
 
-**Không tự động bật tất cả cờ lazyfree.** Bật xử lý nền có thể giảm thời gian lệnh nhưng đẩy công việc sang thread nền và trì hoãn thu hồi memory, ảnh hưởng khả năng vận hành khi batch xóa rất lớn. Cần hiểu mục tiêu latency, memory headroom, tốc độ các worker theo kịp và phiên bản Redis trước khi quyết định.
+**Do not blindly enable every lazyfree flag.** Offloading to background threads can shorten command execution time while shifting work to background threads and delaying memory reclamation, affecting operations under very large deletion batches. Understand latency targets, memory headroom, background worker throughput, and Redis version before deciding.
 
-### 9.1. Một trường hợp không gọi `DEL` nhưng vẫn tạo công việc dọn
+### 9.1. Generating Cleanup Work Without Calling `DEL`
 
-Ứng dụng có thể liên tục `SET` cùng một key với giá trị lớn, khiến giá trị cũ được thay thế. Tùy biểu diễn và cấu hình lazyfree, việc giải phóng giá trị cũ có thể làm tăng thời gian xử lý hay backlog dọn nền. Vì vậy giám sát key lớn không chỉ áp dụng khi có `DEL`, mà cả lúc ghi đè, TTL expiration và eviction.
+An application might repeatedly `SET` the same key with large values, replacing the old value each time. Depending on internal representation and lazyfree settings, freeing the old value can increase command latency or background cleanup backlogs. Therefore, monitor large keys not only around `DEL`, but also during overwrites, TTL expirations, and evictions.
 
-## 10. Ví dụ Java với Jedis: xóa một key hoặc một batch
+## 10. Java Example with Jedis: Deleting a Key or a Batch
 
-Với ứng dụng Java dùng Jedis, phương thức `unlink` có thể được gọi trực tiếp nếu phiên bản thư viện hỗ trợ. Ví dụ này giả định `JedisPool` đã được tạo khi ứng dụng khởi động và Redis endpoint/ACL/TLS đã được cấu hình ở nơi khác.
+In Java applications using Jedis, `unlink` can be called directly if supported by the library version. This example assumes `JedisPool` was initialized at application startup and Redis endpoints/ACL/TLS are configured elsewhere.
 
 ```java
 import java.util.List;
@@ -367,7 +367,7 @@ public class CacheCleanup {
     public long evictOneLargeKey(String key) {
         try (Jedis jedis = pool.getResource()) {
             return jedis.unlink(key);
-        } // Trả connection lại pool.
+        } // Return connection to pool.
     }
 
     public long evictSmallBatch(List<String> ownedKeys) {
@@ -384,11 +384,11 @@ public class CacheCleanup {
 }
 ```
 
-Ví dụ cho thấy cần **giới hạn kích thước batch ngay tại ranh giới API**. Đây là mã minh họa trên một Redis standalone, không có tác vụ scan, xác thực quyền sở hữu prefix, retry hay điều phối distributed job. Trong code thật, chỉ cho phép key thuộc namespace mà dịch vụ chịu trách nhiệm; không dùng phương thức xóa nhận tên key tùy ý từ input không tin cậy.
+This example highlights the need to **enforce batch size limits at the API boundary**. It is illustrative code for standalone Redis without scanning, prefix-ownership validation, retries, or distributed job coordination. In production code, allow only keys within namespaces owned by the service; never pass arbitrary untrusted user input as key names to a delete method.
 
-### 10.1. Quét và dọn namespace cũ bằng Jedis trên một Redis standalone
+### 10.1. Scanning and Cleaning an Old Namespace with Jedis on Standalone Redis
 
-Mẫu sau hữu ích khi dữ liệu **đã ngừng ghi** vào prefix phiên bản cũ. Nó dùng `SCAN`, giới hạn batch và thu thập số key đã xóa. Phần trì hoãn/rate limit và checkpoint giữa các lần chạy sẽ tùy hệ thống job thực tế.
+The following pattern is useful when writes have **stopped** to an old versioned prefix. It uses `SCAN`, caps batch sizes, and counts deleted keys. Pacing/rate limiting and checkpointing across runs depend on the actual job framework.
 
 ```java
 import java.util.List;
@@ -414,7 +414,7 @@ public class OldNamespaceCleanup {
                 ScanResult<String> page = jedis.scan(cursor, params);
                 List<String> keys = page.getResult();
 
-                // COUNT chỉ là gợi ý: cắt thành lô <= 100 dù một lượt trả nhiều key.
+                // COUNT is only a hint: slice into chunks <= 100 even if one page returns more.
                 for (int from = 0; from < keys.size(); from += 100) {
                     int to = Math.min(from + 100, keys.size());
                     List<String> chunk = keys.subList(from, to);
@@ -430,24 +430,24 @@ public class OldNamespaceCleanup {
 }
 ```
 
-Trong triển khai thật, không nên giữ một borrowed connection xuyên suốt job dọn kéo dài hàng giờ nếu pool đang phục vụ request nhạy latency; cân nhắc một connection/job riêng hoặc tách worker. Cần thêm rate limiting, kiểm tra cờ dừng, metric, timeout, retries có giới hạn và quản lý cursor theo từng instance. Vì `SCAN` không có snapshot nhất quán, số `removed` là tổng các lần xóa thành công, **không phải báo cáo chính xác số key trong namespace ở một thời điểm cố định**. Đối với Redis Cluster, ví dụ trên cần thay đổi về cách quét từng node và nhóm key cùng slot trước khi dùng.
+In real deployments, avoid holding a borrowed connection across a multi-hour cleanup job if the pool serves latency-sensitive traffic; consider a dedicated connection/job pool or worker. Add rate limiting, stop flags, metrics, timeouts, bounded retries, and per-instance cursor management. Because `SCAN` is not a consistent snapshot, `removed` is the sum of successful removals, **not an exact inventory count of the namespace at a fixed instant**. For Redis Cluster, this example must be adapted to scan each node and group keys by slot before deleting.
 
-## 11. Đo tác động thay vì chỉ suy ra từ Big-O
+## 11. Measure Impact Rather Than Inferring from Big-O Alone
 
-Để biết `UNLINK` thực sự có lợi cho hệ thống, hãy so sánh với dữ liệu và tải gần sản xuất trên một Redis thử nghiệm. Không benchmark bằng cách xóa dữ liệu người dùng hay chạy `KEYS *` trên Redis đang phục vụ production.
+To verify whether `UNLINK` truly benefits your system, test with production-like data and load on a staging/test Redis instance. Never benchmark by deleting user data or running `KEYS *` on production Redis.
 
-| Câu hỏi | Lệnh/chỉ số có ích | Giới hạn |
+| Question | Useful Command/Metric | Limitation |
 | --- | --- | --- |
-| Key có cấu trúc gì? | `TYPE key` | Chỉ trả kiểu dữ liệu |
-| Cardinality của key? | `HLEN`, `SCARD`, `ZCARD`, `LLEN`, `XLEN` | Đếm phần tử; không cho biết byte bộ nhớ chính xác |
-| Key đang dùng bao nhiêu memory? | `MEMORY USAGE key` | Giá trị ước lượng với aggregate mặc định lấy mẫu; `SAMPLES 0` có thể đắt |
-| Redis sử dụng bao nhiêu RAM? | `INFO memory` | Phân biệt `used_memory` và `used_memory_rss` |
-| Có backlog lazyfree không? | Trường như `lazyfree_pending_objects` trong `INFO memory` nếu phiên bản hỗ trợ | Giá trị có thể thay đổi và chỉ là snapshot |
-| Có lệnh chậm không? | `SLOWLOG GET` | Không bao gồm network I/O |
-| Độ trễ phát sinh khi xóa? | `LATENCY DOCTOR`, p95/p99 từ client | Cần bật các cơ chế đo phù hợp và tạo workload đại diện |
-| Dữ liệu tự hết hạn/bị evict? | `INFO stats` | Thống kê tích lũy; phải so theo khoảng thời gian |
+| What structure is the key? | `TYPE key` | Returns data type only |
+| What is the key's cardinality? | `HLEN`, `SCARD`, `ZCARD`, `LLEN`, `XLEN` | Counts elements; does not report exact memory bytes |
+| How much memory does a key use? | `MEMORY USAGE key` | Estimated for aggregates with default sampling; `SAMPLES 0` can be expensive |
+| How much RAM is Redis using? | `INFO memory` | Distinguish `used_memory` from `used_memory_rss` |
+| Is there a lazyfree backlog? | Fields like `lazyfree_pending_objects` in `INFO memory` if supported | Value fluctuates and is only a snapshot |
+| Are there slow commands? | `SLOWLOG GET` | Excludes network I/O |
+| Latency spike during deletion? | `LATENCY DOCTOR`, client-side p95/p99 | Requires appropriate monitoring enabled and representative workload |
+| Is data expiring or being evicted? | `INFO stats` | Cumulative counters; compare across intervals |
 
-Ví dụ các lệnh đọc trên môi trường thử nghiệm:
+Example read-only inspection commands in a test environment:
 
 ```redis
 TYPE lab:delete:bigset
@@ -458,20 +458,20 @@ INFO stats
 SLOWLOG GET 10
 ```
 
-Để so sánh `DEL` và `UNLINK`, tạo **hai collection tương đương** trên instance test, mỗi collection có cùng kiểu, cardinality và kích thước phần tử. Dùng tải đọc/ghi chạy song song để theo dõi latency của client khác, rồi xóa một collection bằng `DEL`, collection còn lại bằng `UNLINK` trong các lượt thử riêng biệt. Thu thập:
+To compare `DEL` and `UNLINK`, create **two equivalent collections** on a test instance with identical type, cardinality, and element sizes. Run concurrent read/write traffic to observe other clients' latency, then delete one collection with `DEL` and the other with `UNLINK` in separate runs. Collect:
 
-1. Thời gian phản hồi của lệnh xóa và p95/p99 của workload bên cạnh.
-2. `used_memory`, `used_memory_rss`, mức CPU và các chỉ số lazyfree nếu có.
-3. Độ trễ để hoàn thành thu hồi memory sau `UNLINK`, không chỉ thời gian trả phản hồi.
-4. Tình trạng sau nhiều batch xóa: hàng đợi có tăng lâu dài hay không, Redis có gần `maxmemory` không.
+1. Delete command response time and p95/p99 latency of the concurrent workload.
+2. `used_memory`, `used_memory_rss`, CPU usage, and lazyfree metrics if available.
+3. Time until memory reclamation finishes after `UNLINK`, not just command response time.
+4. Behavior across multiple deletion batches: whether queues grow persistently or Redis nears `maxmemory`.
 
-Kết luận chỉ có giá trị cho phiên bản Redis, hệ điều hành, allocator và workload đã thử; không lấy một phép đo đơn lẻ để tuyên bố `UNLINK` nhanh hơn `DEL` theo tỷ lệ cố định.
+Conclusions apply only to the tested Redis version, OS, allocator, and workload; never generalize a single measurement into a fixed speedup ratio for `UNLINK` over `DEL`.
 
-## 12. Bài thực hành ngắn trên Redis test
+## 12. Short Hands-On Lab on Test Redis
 
-Mục tiêu là quan sát tính chất xóa logic và kết quả lệnh, sau đó mở rộng thử nghiệm với collection lớn trên instance riêng nếu có môi trường phù hợp. Mọi key đều dùng prefix `lab:delete:`.
+The goal is to observe logical deletion semantics and command outputs, then expand testing to large collections on a dedicated instance if an appropriate environment is available. All keys use the `lab:delete:` prefix.
 
-### 12.1. `DEL` trên key nhỏ
+### 12.1. `DEL` on a Small Key
 
 ```redis
 SET lab:delete:flag ready
@@ -481,9 +481,9 @@ EXISTS lab:delete:flag
 DEL lab:delete:flag
 ```
 
-Kỳ vọng: `EXISTS` trước xóa trả `1`; `DEL` đầu trả `1`; sau xóa `EXISTS` trả `0`; gọi `DEL` lần nữa trả `0`.
+Expected: `EXISTS` before deletion returns `1`; first `DEL` returns `1`; `EXISTS` afterward returns `0`; calling `DEL` again returns `0`.
 
-### 12.2. `UNLINK` trên collection mẫu
+### 12.2. `UNLINK` on a Sample Collection
 
 ```redis
 SADD lab:delete:bigset a b c d e f g h i j
@@ -493,9 +493,9 @@ EXISTS lab:delete:bigset
 UNLINK lab:delete:bigset
 ```
 
-Với 10 member, không nên mong đợi quan sát khác biệt latency rõ rệt giữa `DEL` và `UNLINK`; ví dụ chỉ giúp xác nhận cùng một ngữ nghĩa xóa key. Sự khác biệt về dọn nền thường đáng quan tâm hơn với những aggregate lớn.
+With 10 members, do not expect a noticeable latency difference between `DEL` and `UNLINK`; the example simply confirms identical key-deletion semantics. Background-freeing differences matter primarily for large aggregates.
 
-### 12.3. Quan sát TTL và SCAN
+### 12.3. Observing TTL and SCAN
 
 ```redis
 SET lab:delete:ttl-item data EX 120
@@ -503,79 +503,79 @@ TTL lab:delete:ttl-item
 SCAN 0 MATCH lab:delete:* COUNT 10
 ```
 
-`SCAN` trả cursor mới. Tiếp tục duyệt theo cursor nếu cần; một lần gọi không đảm bảo thấy hết key. Kiểm tra xem `TTL` được cập nhật theo thời gian trong khi key còn tồn tại.
+`SCAN` returns a new cursor. Keep iterating with the cursor if needed; one call is not guaranteed to show all keys. Observe `TTL` counting down over time while the key still exists.
 
-### 12.4. Các câu hỏi cần tự trả lời
+### 12.4. Self-Check Questions
 
-- Nếu `UNLINK` trả `1`, có đảm bảo RSS giảm ngay chưa? Vì sao?
-- Tại sao `DEL` một Set lớn có thể làm chậm `GET` trên key khác?
-- Một vòng `SCAN MATCH lab:delete:*` có đảm bảo trả mỗi key đúng một lần không?
-- Nếu ứng dụng tạo lại key vừa được `SCAN` tìm thấy, job xóa có thể xóa nhầm gì?
-- Việc đặt TTL có thay thế yêu cầu xóa key ngay khi người dùng yêu cầu không?
+- If `UNLINK` returns `1`, is process RSS guaranteed to drop immediately? Why or why not?
+- Why can `DEL` on a large Set slow down `GET` on another key?
+- Does a single `SCAN MATCH lab:delete:*` pass guarantee returning each key exactly once?
+- If the application recreates a key just found by `SCAN`, what can the cleanup job accidentally delete?
+- Does setting a TTL replace the requirement to delete a key immediately when requested by a user?
 
-Khi kết thúc, chỉ xóa các key còn lại của bài thực hành:
+When finished, delete only the remaining lab keys:
 
 ```redis
 UNLINK lab:delete:flag lab:delete:bigset lab:delete:ttl-item
 ```
 
-Không chạy `FLUSHALL`, `FLUSHDB` hay `KEYS *` để dọn bài trên instance dùng chung.
+Do not run `FLUSHALL`, `FLUSHDB`, or `KEYS *` to clean up on a shared instance.
 
-## 13. Các sai lầm cần tránh
+## 13. Mistakes to Avoid
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | How to Fix |
 | --- | --- | --- |
-| Dùng `DEL` cho một Hash hàng triệu field giữa giờ cao điểm | Lệnh đồng bộ có thể gây spike latency | Cân nhắc `UNLINK`, thử nghiệm và điều tiết lịch dọn |
-| Tin rằng `UNLINK` đã giải phóng hết RAM khi trả `1` | Kế hoạch memory headroom sai | Quan sát lazyfree và `INFO memory` theo thời gian |
-| `KEYS prefix:*` rồi gửi một `DEL` khổng lồ | Quét và xóa làm việc lâu trong một vài lệnh lớn | Duyệt `SCAN`, batch và rate limit |
-| Chỉ dựa vào `COUNT 100` của `SCAN` để giới hạn batch | Lượt scan vẫn có thể trả nhiều hơn 100 key | Tự chia danh sách kết quả thành những chunk nhỏ |
-| Dọn prefix cache đang có writer ghi dữ liệu mới | Xóa nhầm key vừa được tạo lại | Namespace theo version, dừng writer cũ hoặc so sánh điều kiện |
-| Xóa nhiều key cross-slot trong Redis Cluster | Lỗi `CROSSSLOT` hoặc thiếu node | Duyệt theo node/slot và nhóm lệnh phù hợp |
-| Coi `maxmemory` eviction là cơ chế dọn lifecycle | Key nghiệp vụ cần giữ có thể bị loại | Thiết kế TTL, key namespace, quota và chiến lược lưu dữ liệu |
-| Dùng `FLUSHALL` để xóa một namespace nhỏ | Mất toàn bộ dữ liệu instance | Chỉ xóa prefix được sở hữu bằng quy trình hạn chế phạm vi |
-| Chạy dọn nền không giới hạn tốc độ | CPU/memory pressure, backlog, p99 xấu | Có limit theo batch, rate, thời gian và metric |
+| Using `DEL` on a multi-million-field Hash during peak hours | Synchronous command can cause latency spikes | Consider `UNLINK`, test first, and schedule/throttle cleanup |
+| Assuming `UNLINK` freed all RAM upon returning `1` | Flawed memory headroom planning | Monitor lazyfree metrics and `INFO memory` over time |
+| `KEYS prefix:*` followed by one giant `DEL` | Scanning and freeing run heavily in a few huge commands | Iterate with `SCAN`, batch, and rate-limit |
+| Relying solely on `SCAN`'s `COUNT 100` to bound batches | A scan page can still return more than 100 keys | Slice returned results into small chunks yourself |
+| Cleaning a cache prefix while writers still write new data | Accidentally deletes newly recreated keys | Use versioned namespaces, stop old writers, or compare conditionally |
+| Deleting cross-slot keys in a single command on Redis Cluster | `CROSSSLOT` errors or missing nodes | Scan per node/slot and group commands appropriately |
+| Treating `maxmemory` eviction as lifecycle cleanup | Required business keys may be evicted | Design TTLs, key namespaces, quotas, and storage strategy |
+| Running `FLUSHALL` to delete a small namespace | Wipes all instance data | Delete only owned prefixes with scope-restricted workflows |
+| Running background cleanup without rate limits | CPU/memory pressure, backlogs, poor p99 | Enforce batch, rate, time, and metric limits |
 
-## 14. Quy trình vận hành an toàn với dữ liệu lớn
+## 14. Safe Operational Workflow for Large Data
 
-1. **Xác định phạm vi dữ liệu:** instance, database, node/cluster, prefix, kiểu dữ liệu, chủ sở hữu key và thời điểm dữ liệu hết giá trị.
-2. **Đo trước khi xóa:** dùng lệnh đếm cardinality, lấy mẫu memory và xem tải hiện tại; ước lượng tổng số key và khả năng có collection đặc biệt lớn.
-3. **Chọn ngữ nghĩa:** cần xóa ngay một key lớn thì cân nhắc `UNLINK`; có TTL tự nhiên thì để expiration; xóa nhiều key thì `SCAN` + batch.
-4. **Chặn dữ liệu cũ được ghi lại:** chuyển prefix theo phiên bản, dừng writer hoặc áp dụng cơ chế kiểm tra điều kiện xóa.
-5. **Giới hạn khối lượng công việc:** số key/batch, tần suất batch, connection/job và deadline; tránh cạn pool hoặc dồn mọi việc vào một request HTTP.
-6. **Theo dõi cả trong và sau khi xóa:** p95/p99, `INFO memory`, CPU, lazyfree backlog, error rate, `SLOWLOG` và lượng key đã được xóa thực tế.
-7. **Kiểm tra kết quả nghiệp vụ:** key cũ không còn được tham chiếu, ứng dụng không tái tạo prefix cũ, dữ liệu mới vẫn đúng; lưu audit kết quả dọn.
-8. **Đảm bảo có phương án phục hồi:** dữ liệu quan trọng phải có backup hoặc có thể tái tạo; không mặc định Redis hỗ trợ khôi phục một key đã bị `DEL`/`UNLINK` chỉ bằng một thao tác đảo ngược.
+1. **Define the data scope:** instance, database, node/cluster, prefix, data type, key owner, and when data becomes obsolete.
+2. **Measure before deleting:** use cardinality commands, sample memory usage, and check current load; estimate total key count and potential outlier large collections.
+3. **Choose the right semantics:** for immediate removal of one large key, consider `UNLINK`; for natural lifetimes, use TTL expiration; for many keys, use `SCAN` + batching.
+4. **Prevent old data from being rewritten:** switch to a versioned prefix, stop old writers, or apply conditional deletion checks.
+5. **Bound the workload:** keys per batch, batch frequency, connections/jobs, and deadlines; avoid exhausting connection pools or running bulk cleanup inside an HTTP request.
+6. **Monitor during and after deletion:** p95/p99 latency, `INFO memory`, CPU, lazyfree backlog, error rates, `SLOWLOG`, and actual deleted key counts.
+7. **Verify business outcome:** old keys are no longer referenced, the app does not recreate the old prefix, new data remains intact; record cleanup audit logs.
+8. **Ensure a recovery plan:** critical data must have backups or be reconstructible; never assume Redis provides a single undo operation for a key removed by `DEL`/`UNLINK`.
 
-Với cache, xóa được dữ liệu không đồng nghĩa an toàn về hiệu năng: khi nhiều key bị xóa cùng lúc, yêu cầu có thể đồng loạt cache miss và dồn tải sang cơ sở dữ liệu gốc. Cân nhắc warm-up, TTL jitter, giới hạn rebuild/concurrency và rollout dần khi thay phiên bản cache quy mô lớn.
+For caches, safely deleting keys does not automatically mean performance safety: when many keys are deleted simultaneously, requests can suffer simultaneous cache misses and slam the underlying database. Consider warm-up, TTL jitter, rebuild concurrency limits, and gradual rollout when replacing a cache version at scale.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1.** `DEL` và `UNLINK` giống nhau ở ngữ nghĩa keyspace như thế nào? Khác nhau ở phần giải phóng cấu trúc dữ liệu ra sao?
+**Question 1.** How are `DEL` and `UNLINK` similar in keyspace semantics, and how do they differ in data structure reclamation?
 
-**Câu 2.** Xóa một key String nhỏ và một Sorted Set có 2 triệu member đều là xóa một key. Vì sao chi phí của `DEL` có thể khác nhau rõ rệt?
+**Question 2.** Deleting a small String key and a 2-million-member Sorted Set are both deleting one key. Why can the cost of `DEL` differ dramatically?
 
-**Câu 3.** Sau `UNLINK`, `EXISTS key` trả `0` nhưng RSS tiến trình chưa giảm. Điều này có mâu thuẫn không? Nêu hai nguyên nhân.
+**Question 3.** After `UNLINK`, `EXISTS key` returns `0` yet process RSS has not dropped. Is this a contradiction? Name two reasons.
 
-**Câu 4.** Vì sao `SCAN` tốt hơn `KEYS` cho job dọn keyspace lớn, nhưng vẫn phải giới hạn batch `UNLINK` và không thể coi kết quả scan là snapshot?
+**Question 4.** Why is `SCAN` better than `KEYS` for large keyspace cleanup jobs, yet you still must limit `UNLINK` batch sizes and cannot treat scan results as a snapshot?
 
-**Câu 5.** Một job đã `SCAN` thấy `cache:profile:17`, ứng dụng ghi giá trị mới vào key đó, rồi job gọi `UNLINK`. Điều gì xảy ra và thiết kế namespace nào giúp tránh lỗi?
+**Question 5.** A job `SCAN`s and finds `cache:profile:17`, the application writes a new value to that key, and then the job calls `UNLINK`. What happens, and what namespace design prevents this bug?
 
-**Câu 6.** Trong Redis Cluster, tại sao một chương trình dùng `SCAN` trên một node rồi xóa 100 key bất kỳ có thể vừa thiếu key vừa gặp `CROSSSLOT`?
+**Question 6.** In Redis Cluster, why can a program running `SCAN` on one node and deleting 100 arbitrary keys both miss keys and hit `CROSSSLOT`?
 
-**Câu 7.** Khi nào nên đặt TTL từ lúc tạo key thay vì chạy job xóa, và vì sao `EXPIRE key 0` không phải cách làm giảm tải dọn dữ liệu theo thời gian?
+**Question 7.** When should TTL be set at key creation instead of running a cleanup job, and why is `EXPIRE key 0` not a way to spread cleanup load over time?
 
-**Gợi ý đáp án:** (1) Cả hai loại key khỏi keyspace; `DEL` thường giải phóng đồng bộ, `UNLINK` có thể dọn đối tượng lớn ở nền. (2) Độ phức tạp thu hồi collection phụ thuộc số phần tử. (3) Dọn lazyfree còn chờ, hoặc allocator giữ memory nên RSS chưa giảm. (4) `SCAN` chia công việc thành nhiều lượt, vẫn quét tổng thể, trả trùng và không bảo đảm snapshot; xóa batch cần giới hạn riêng. (5) Key mới cũng có thể bị xóa; dùng versioned namespace và ngừng writer cũ. (6) Scan cục bộ node, multi-key cross-slot bị hạn chế. (7) TTL phù hợp dữ liệu hữu hạn; `EXPIRE 0` xóa ngay theo ngữ nghĩa lệnh.
+**Suggested answers:** (1) Both remove the key from the keyspace; `DEL` typically frees synchronously, while `UNLINK` can offload large objects to background freeing. (2) Collection reclamation complexity scales with element count. (3) Background lazyfree work may still be queued, or the allocator retains freed memory so RSS does not drop immediately. (4) `SCAN` splits traversal across calls, still scans overall, may return duplicates, and is not a snapshot; batch deletions need separate limits. (5) The newly written key can be deleted too; use versioned namespaces and stop old writers first. (6) Scan is node-local and multi-key cross-slot operations are restricted. (7) TTL fits finite-lifetime data; `EXPIRE 0` deletes immediately by command semantics.
 
-## Tài liệu tham khảo
+## References
 
-- [Redis `DEL` — cú pháp, độ phức tạp và kết quả trả về](https://redis.io/docs/latest/commands/del/)
-- [Redis `UNLINK` — xóa key và giải phóng dữ liệu bất đồng bộ](https://redis.io/docs/latest/commands/unlink/)
-- [Redis `SCAN` — cursor, COUNT, MATCH và bảo đảm của vòng quét](https://redis.io/docs/latest/commands/scan/)
-- [Redis `EXPIRE` — TTL và xóa key khi hết hạn](https://redis.io/docs/latest/commands/expire/)
-- [Redis `FLUSHDB` — tùy chọn ASYNC và SYNC](https://redis.io/docs/latest/commands/flushdb/)
-- [Redis `MEMORY USAGE` — kích thước và lấy mẫu cấu trúc aggregate](https://redis.io/docs/latest/commands/memory-usage/)
-- [Redis `INFO` — giám sát memory, CPU và thống kê](https://redis.io/docs/latest/commands/info/)
-- [Redis Key eviction — maxmemory và chính sách loại key](https://redis.io/docs/latest/develop/reference/eviction/)
-- [Redis Cluster specification — hash slots và các ràng buộc multi-key](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/)
+- [Redis `DEL` — syntax, complexity, and return value](https://redis.io/docs/latest/commands/del/)
+- [Redis `UNLINK` — key removal and asynchronous data freeing](https://redis.io/docs/latest/commands/unlink/)
+- [Redis `SCAN` — cursor, COUNT, MATCH, and scan guarantees](https://redis.io/docs/latest/commands/scan/)
+- [Redis `EXPIRE` — TTL and key deletion upon expiration](https://redis.io/docs/latest/commands/expire/)
+- [Redis `FLUSHDB` — ASYNC and SYNC options](https://redis.io/docs/latest/commands/flushdb/)
+- [Redis `MEMORY USAGE` — sizing and sampling aggregate structures](https://redis.io/docs/latest/commands/memory-usage/)
+- [Redis `INFO` — monitoring memory, CPU, and statistics](https://redis.io/docs/latest/commands/info/)
+- [Redis Key eviction — maxmemory and key eviction policies](https://redis.io/docs/latest/develop/reference/eviction/)
+- [Redis Cluster specification — hash slots and multi-key constraints](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/)
 
-Các lựa chọn tối ưu phải dựa trên **phiên bản Redis**, cấu hình lazyfree, biểu diễn dữ liệu thực tế và yêu cầu nghiệp vụ. `UNLINK` thường hữu ích với collection lớn, nhưng không thay thế việc thiết kế key namespace, TTL, giới hạn khối lượng xóa và đo tải trên môi trường tương đương production.
+Optimal choices must reflect your **Redis version**, lazyfree configuration, actual data representations, and business requirements. `UNLINK` is often helpful for large collections, but it does not replace proper key namespace design, TTLs, bounded deletion volume, and load testing in a production-like environment.

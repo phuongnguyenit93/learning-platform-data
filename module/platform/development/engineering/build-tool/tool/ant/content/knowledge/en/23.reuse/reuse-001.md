@@ -1,22 +1,22 @@
-# Định nghĩa chuỗi task tái sử dụng bằng macrodef trong Apache Ant
+# Defining Reusable Task Sequences with macrodef in Apache Ant
 
-Khi nhiều target trong một build file cần thực hiện cùng một nhóm thao tác, bạn có thể gặp tình trạng lặp lại các task như tạo thư mục, biên dịch, sao chép tài nguyên, chạy kiểm thử và ghi log. Nếu mỗi nơi tự khai báo một bản gần giống nhau, việc sửa quy trình sẽ tốn công và dễ tạo ra hành vi không nhất quán.
+When multiple targets in a build file need to perform the same group of operations, you may end up repeating tasks such as creating directories, compiling, copying resources, running tests, and logging. If each place declares a nearly identical copy, modifying the workflow becomes tedious and can easily produce inconsistent behavior.
 
-Apache Ant cung cấp task **macrodef** để định nghĩa một task mới từ một chuỗi task có sẵn. Macro có thể nhận tham số, nhận các task lồng từ nơi gọi và chèn chúng vào đúng vị trí trong phần thân. Sau khi định nghĩa, bạn gọi macro như một task Ant thông thường.
+Apache Ant provides the **macrodef** task to define a new task from an existing sequence of tasks. A macro can accept parameters, receive nested tasks from the caller, and insert them at the appropriate position in its body. Once defined, you invoke the macro like a regular Ant task.
 
-Ví dụ, thay vì viết cùng một khối javac ở nhiều target, có thể định nghĩa macro compile-java một lần rồi truyền thư mục nguồn và thư mục đầu ra ở mỗi lần gọi.
+For example, instead of writing the same `javac` block in multiple targets, you can define a `compile-java` macro once and pass the source directory and output directory on each invocation.
 
-## 1. macrodef là gì?
+## 1. What is macrodef?
 
-macrodef là task dùng để tạo một task tùy chỉnh từ các task Ant khác. Macro không yêu cầu viết Java class hoặc tạo plugin riêng. Bạn mô tả chuỗi thao tác bằng XML, khai báo những giá trị mà chuỗi thao tác cần nhận, rồi gọi tên macro ở những nơi phù hợp.
+`macrodef` is a task used to create a custom task from other Ant tasks. Macros do not require writing a Java class or creating a separate plugin. You describe the sequence of operations in XML, declare the values that the sequence needs to receive, and then invoke the macro name wherever appropriate.
 
-Một macro cơ bản có ba phần:
+A basic macro has three parts:
 
-1. Tên task mới.
-2. Các attribute và element mà nơi gọi được phép truyền vào.
-3. Phần sequential chứa các task sẽ được thực thi.
+1. The new task name.
+2. The attributes and elements that the caller is allowed to pass in.
+3. The `sequential` section containing the tasks to be executed.
 
-Cấu trúc tổng quát:
+General structure:
 
 ~~~xml
 <macrodef name="task-name">
@@ -30,7 +30,7 @@ Cấu trúc tổng quát:
 </macrodef>
 ~~~
 
-Sau khi định nghĩa, có thể gọi macro:
+Once defined, the macro can be invoked:
 
 ~~~xml
 <task-name input="sample">
@@ -40,11 +40,11 @@ Sau khi định nghĩa, có thể gọi macro:
 </task-name>
 ~~~
 
-Khi Ant thực thi lời gọi, giá trị input được thay vào vị trí @{input}; nội dung bên trong extra-tasks được đưa vào vị trí placeholder tương ứng. Các task trong sequential được chạy theo thứ tự xuất hiện.
+When Ant executes the invocation, the `input` value is substituted into the `@{input}` position; the content inside `extra-tasks` is placed at the corresponding placeholder position. The tasks inside `sequential` run in the order they appear.
 
-### 1.1. macrodef phải được định nghĩa trước khi sử dụng
+### 1.1. macrodef must be defined before use
 
-Thông thường, khai báo macrodef ở cấp project, bên ngoài các target:
+Typically, `macrodef` is declared at the project level, outside of targets:
 
 ~~~xml
 <project name="macro-demo" default="build" basedir=".">
@@ -63,27 +63,27 @@ Thông thường, khai báo macrodef ở cấp project, bên ngoài các target:
 </project>
 ~~~
 
-Định nghĩa macro là một phần của cấu hình project. Lời gọi macro có thể nằm trong target và được thực thi khi target đó chạy.
+A macro definition is part of the project configuration. Macro invocations can reside inside a target and execute when that target runs.
 
-Không đặt định nghĩa macrodef bên trong một target như thể đó là một thao tác runtime. Hãy định nghĩa task trước, rồi gọi task trong target cần sử dụng.
+Do not place a `macrodef` definition inside a target as if it were a runtime operation. Define the task first, then invoke the task inside the targets that need it.
 
-### 1.2. Macro không phải target mới
+### 1.2. A macro is not a new target
 
-Macro tạo ra một task mới, không tạo target mới. Do đó:
+A macro creates a new task, not a new target. Therefore:
 
-- Macro có thể được gọi từ nhiều target.
-- Lời gọi macro chạy các task trong phần thân sequential.
-- Macro không tự có thuộc tính depends như target.
-- Macro không tạo một project độc lập hay một phạm vi property riêng.
-- Các property, path reference và tài nguyên của project hiện tại vẫn được sử dụng theo quy tắc thông thường của Ant.
+- A macro can be invoked from multiple targets.
+- A macro invocation runs the tasks inside its `sequential` body.
+- A macro does not have a `depends` attribute like a target.
+- A macro does not create an independent project or a separate property scope.
+- Properties, path references, and resources of the current project are still used according to standard Ant rules.
 
-Nếu cần quản lý thứ tự phụ thuộc giữa các giai đoạn lớn của build, hãy dùng target và depends. Nếu cần đóng gói một chuỗi thao tác nhỏ để gọi lại, macrodef là lựa chọn phù hợp.
+If you need to manage dependency ordering between major build phases, use `target` and `depends`. If you need to encapsulate a small sequence of operations for reuse, `macrodef` is the right choice.
 
-## 2. Khai báo và sử dụng attribute
+## 2. Declaring and using attributes
 
-Attribute là tham số dạng chuỗi được truyền vào macro khi gọi. Trong phần thân macro, tham chiếu đến attribute bằng cú pháp @{tên}.
+An attribute is a string parameter passed into a macro when invoked. Inside the macro body, an attribute is referenced using the `@{name}` syntax.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <macrodef name="make-dir">
@@ -101,11 +101,11 @@ Ví dụ:
 </target>
 ~~~
 
-Hai lần gọi dùng cùng một quy trình nhưng truyền giá trị path khác nhau. Khi cần thay đổi cách tạo thư mục hoặc cách ghi log, bạn chỉ cần sửa phần định nghĩa macro.
+Both invocations use the same procedure while passing different `path` values. When you need to change how directories are created or how logging is formatted, you only need to edit the macro definition.
 
-### 2.1. Attribute bắt buộc
+### 2.1. Required attributes
 
-Khi khai báo attribute mà không có default, nơi gọi phải truyền giá trị:
+When an attribute is declared without `default`, the caller must pass a value:
 
 ~~~xml
 <macrodef name="compile-source">
@@ -122,17 +122,17 @@ Khi khai báo attribute mà không có default, nơi gọi phải truyền giá 
 </macrodef>
 ~~~
 
-Lời gọi hợp lệ:
+Valid invocation:
 
 ~~~xml
 <compile-source src="src/main/java" dest="build/classes"/>
 ~~~
 
-Nếu bỏ src hoặc dest, Ant báo lỗi vì macro thiếu attribute bắt buộc. Cách khai báo này hữu ích khi thiếu tham số sẽ làm thao tác không thể thực hiện đúng.
+If `src` or `dest` is omitted, Ant reports an error because the macro is missing a required attribute. This declaration style is useful when omitting a parameter would prevent the operation from executing properly.
 
-### 2.2. Attribute có giá trị mặc định
+### 2.2. Attributes with default values
 
-Có thể dùng thuộc tính default để cung cấp giá trị khi nơi gọi không truyền attribute đó:
+You can use the `default` attribute to provide a value when the caller omits that attribute:
 
 ~~~xml
 <macrodef name="compile-source">
@@ -153,13 +153,13 @@ Có thể dùng thuộc tính default để cung cấp giá trị khi nơi gọi
 </macrodef>
 ~~~
 
-Có thể gọi mà không cần khai báo encoding và debug:
+You can invoke it without declaring `encoding` and `debug`:
 
 ~~~xml
 <compile-source src="src/main/java" dest="build/classes"/>
 ~~~
 
-Hoặc ghi đè giá trị mặc định ở một lần gọi cụ thể:
+Or override the default values on a specific invocation:
 
 ~~~xml
 <compile-source
@@ -169,34 +169,34 @@ Hoặc ghi đè giá trị mặc định ở một lần gọi cụ thể:
     debug="false"/>
 ~~~
 
-Giá trị mặc định giúp macro dễ sử dụng khi đa số lời gọi cùng dùng một cấu hình. Chỉ đưa vào default những giá trị thực sự có thể dùng an toàn cho các trường hợp gọi khác nhau.
+Default values make a macro easier to use when most invocations share the same configuration. Only put values into `default` that can genuinely be used safely across different call sites.
 
-### 2.3. Mô tả attribute
+### 2.3. Describing attributes
 
-Có thể thêm description để giải thích ý nghĩa tham số ngay trong định nghĩa:
+You can add `description` to explain the meaning of a parameter directly in the definition:
 
 ~~~xml
 <macrodef name="copy-resource">
-    <attribute name="source" description="File nguồn cần sao chép"/>
-    <attribute name="destination" description="Thư mục nhận file"/>
+    <attribute name="source" description="Source file to copy"/>
+    <attribute name="destination" description="Target directory to receive the file"/>
     <sequential>
         <copy file="@{source}" todir="@{destination}"/>
     </sequential>
 </macrodef>
 ~~~
 
-Description không thay đổi cách macro chạy. Nó giúp người đọc build file hiểu ý nghĩa của attribute mà không cần lần theo mọi lần gọi.
+`description` does not change how the macro runs. It helps readers of the build file understand the meaning of each attribute without tracing every invocation.
 
-### 2.4. Attribute khác property của Ant
+### 2.4. Attributes differ from Ant properties
 
-Cú pháp @{name} là placeholder của macrodef. Nó khác cú pháp property của Ant:
+The `@{name}` syntax is a `macrodef` placeholder. It differs from Ant property syntax:
 
-| Cú pháp | Mục đích |
+| Syntax | Purpose |
 |---|---|
-| Dollar-brace property reference | Đọc giá trị property của Ant. |
-| @{attribute} | Chèn giá trị attribute của lần gọi macro hiện tại. |
+| Dollar-brace property reference | Reads the value of an Ant property. |
+| `@{attribute}` | Inserts the attribute value of the current macro invocation. |
 
-Ví dụ:
+Example:
 
 ~~~xml
 <property name="build.root" location="build"/>
@@ -217,17 +217,17 @@ Ví dụ:
 </target>
 ~~~
 
-Property build.root là cấu hình chung của project. Attribute module thay đổi theo từng lần gọi. Kết hợp hai loại này giúp tách cấu hình dùng chung khỏi tham số riêng của thao tác.
+The `build.root` property is a shared project configuration. The `module` attribute varies per invocation. Combining both separates shared configuration from operation-specific parameters.
 
-## 3. Nhận task lồng bằng element
+## 3. Accepting nested tasks with element
 
-Attribute phù hợp với các giá trị đơn như đường dẫn, tên module, encoding hoặc cờ boolean. Khi muốn nơi gọi truyền vào một nhóm task hoặc cấu hình XML có cấu trúc, hãy khai báo element.
+Attributes are suitable for single values such as paths, module names, encodings, or boolean flags. When you want the caller to pass in a group of tasks or structured XML configuration, declare an `element`.
 
-Element được khai báo bằng phần tử element bên trong macrodef. Trong phần thân macro, dùng một phần tử cùng tên làm vị trí chèn nội dung.
+An element is declared using the `<element>` tag inside `macrodef`. Inside the macro body, use a tag with the same name as the insertion placeholder.
 
-### 3.1. Element bắt buộc
+### 3.1. Required elements
 
-Ví dụ macro nhận một nhóm task để chạy sau khi tạo thư mục:
+Example of a macro that accepts a group of tasks to run after creating a directory:
 
 ~~~xml
 <macrodef name="prepare-and-run">
@@ -241,7 +241,7 @@ Ví dụ macro nhận một nhóm task để chạy sau khi tạo thư mục:
 </macrodef>
 ~~~
 
-Khi gọi macro, phải cung cấp element steps:
+When invoking the macro, the `steps` element must be provided:
 
 ~~~xml
 <prepare-and-run workdir="build/generated">
@@ -254,13 +254,13 @@ Khi gọi macro, phải cung cấp element steps:
 </prepare-and-run>
 ~~~
 
-Nội dung bên trong steps được chèn vào vị trí <steps/> trong sequential. Macro thực hiện mkdir trước, sau đó mới chạy echo và copy.
+The content inside `steps` is inserted at the `<steps/>` position in `sequential`. The macro executes `mkdir` first, and then runs `echo` and `copy`.
 
-Element cho phép nơi gọi truyền cấu trúc task linh hoạt mà không cần tạo attribute riêng cho từng tùy chọn.
+Elements allow callers to pass flexible task structures without creating separate attributes for every option.
 
-### 3.2. Element tùy chọn
+### 3.2. Optional elements
 
-Nếu một số lần gọi không cần task bổ sung, khai báo optional="true":
+If some invocations do not need additional tasks, declare `optional="true"`:
 
 ~~~xml
 <macrodef name="compile-with-options">
@@ -280,13 +280,13 @@ Nếu một số lần gọi không cần task bổ sung, khai báo optional="tr
 </macrodef>
 ~~~
 
-Lời gọi không truyền compiler-options:
+Invocation without `compiler-options`:
 
 ~~~xml
 <compile-with-options src="src/main/java" dest="build/classes"/>
 ~~~
 
-Lời gọi có truyền compiler-options:
+Invocation with `compiler-options`:
 
 ~~~xml
 <compile-with-options src="src/main/java" dest="build/classes">
@@ -297,13 +297,13 @@ Lời gọi có truyền compiler-options:
 </compile-with-options>
 ~~~
 
-Trong ví dụ, các compilerarg được đặt vào bên trong javac tại vị trí compiler-options. Element tùy chọn giúp macro hỗ trợ trường hợp đơn giản mà không buộc mọi lời gọi phải cung cấp một khối rỗng.
+In this example, the `compilerarg` elements are placed inside `javac` at the `compiler-options` position. Optional elements allow a macro to support simple cases without forcing every caller to provide an empty block.
 
-Tên placeholder trong macrodef phải khớp với tên element khai báo. Nếu khai báo element tên compiler-options nhưng trong sequential lại dùng một tên khác, Ant không thể thay nội dung đúng vị trí.
+The placeholder name in `macrodef` must match the declared element name. If you declare an element named `compiler-options` but use a different name inside `sequential`, Ant cannot substitute the content into the right place.
 
-### 3.3. Dùng nhiều element
+### 3.3. Using multiple elements
 
-Một macro có thể khai báo nhiều element để nhận các nhóm nội dung khác nhau:
+A macro can declare multiple elements to receive different groups of content:
 
 ~~~xml
 <macrodef name="copy-and-verify">
@@ -321,7 +321,7 @@ Một macro có thể khai báo nhiều element để nhận các nhóm nội du
 </macrodef>
 ~~~
 
-Lời gọi:
+Invocation:
 
 ~~~xml
 <copy-and-verify
@@ -338,13 +338,13 @@ Lời gọi:
 </copy-and-verify>
 ~~~
 
-Nhóm copy-options cấu hình task copy. Nhóm after-copy chạy sau khi copy hoàn thành. Tách các nhóm element theo vai trò giúp lời gọi dễ đọc hơn khi macro có nhiều điểm mở rộng.
+The `copy-options` group configures the `copy` task. The `after-copy` group runs after the copy finishes. Separating element groups by role makes invocations easier to read when a macro has multiple extension points.
 
-## 4. Element implicit để nhận các task trực tiếp
+## 4. Implicit elements for accepting tasks directly
 
-Trong một số macro, bạn muốn nơi gọi đặt các task con trực tiếp bên trong lời gọi mà không cần bọc trong một element có tên riêng. Khi đó có thể khai báo một element với implicit="true".
+In some macros, you want the caller to place child tasks directly inside the macro invocation without wrapping them in a separately named element. In that case, you can declare an element with `implicit="true"`.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <macrodef name="with-build-log">
@@ -359,7 +359,7 @@ Ví dụ:
 </macrodef>
 ~~~
 
-Gọi macro:
+Invoking the macro:
 
 ~~~xml
 <with-build-log label="copy resources">
@@ -370,17 +370,17 @@ Gọi macro:
 </with-build-log>
 ~~~
 
-Các task con trực tiếp của with-build-log được nhận bởi element implicit body và được chèn vào vị trí <body/>.
+The direct child tasks of `with-build-log` are captured by the implicit element `body` and inserted at `<body/>`.
 
-Cách này làm lời gọi gọn, đặc biệt khi macro có ý nghĩa như một wrapper: ghi log trước và sau, thiết lập môi trường hoặc thực hiện thao tác dọn dẹp quanh một nhóm task.
+This makes invocations concise, especially when the macro acts as a wrapper: logging before and after, setting up an environment, or performing cleanup around a group of tasks.
 
-Một macro chỉ nên có một element implicit. Nếu cần nhiều nhóm nội dung có tên và vị trí riêng, hãy khai báo các element thông thường để người gọi phân biệt được chúng.
+A macro should have only one implicit element. If you need multiple content groups with distinct names and positions, declare regular elements so callers can distinguish them.
 
-## 5. Nhận văn bản bằng text
+## 5. Accepting text content with text
 
-Khi nội dung truyền vào là văn bản thuần thay vì task XML, macrodef có thể khai báo phần tử text.
+When the input is plain text rather than XML tasks, `macrodef` can declare a `text` element.
 
-Ví dụ tạo macro ghi thông báo:
+Example creating a message-logging macro:
 
 ~~~xml
 <macrodef name="build-message">
@@ -393,30 +393,30 @@ Ví dụ tạo macro ghi thông báo:
 </macrodef>
 ~~~
 
-Gọi macro:
+Invoking the macro:
 
 ~~~xml
 <build-message level="INFO">Compiling application</build-message>
 <build-message level="WARN">Optional configuration was not found</build-message>
 ~~~
 
-Giá trị văn bản giữa thẻ mở và thẻ đóng được đưa vào placeholder @{message}. Thuộc tính trim="true" loại bỏ khoảng trắng ở đầu và cuối văn bản trước khi thay thế.
+The text between the opening and closing tags is placed into the `@{message}` placeholder. The `trim="true"` attribute removes leading and trailing whitespace before substitution.
 
-Nếu không cần trim, bỏ thuộc tính này để giữ nguyên khoảng trắng theo nội dung truyền vào. Văn bản phù hợp với thông báo, tên mô tả hoặc một đoạn nội dung đơn giản; nếu cần truyền task Ant hoặc cấu trúc XML, hãy dùng element.
+If trimming is not needed, omit this attribute to preserve whitespace as passed. Text is suitable for messages, descriptive labels, or simple content snippets; if you need to pass Ant tasks or XML structures, use `element`.
 
-## 6. Quy tắc thay thế và mở rộng giá trị
+## 6. Substitution and expansion rules
 
-Khi dùng macrodef, cần phân biệt ba giai đoạn:
+When using `macrodef`, distinguish between three stages:
 
-1. Ant đọc build file và xử lý property theo cơ chế cấu hình.
-2. Khi gọi macro, các attribute và element được nhận từ lời gọi.
-3. Macro thay placeholder trong phần thân rồi thực thi chuỗi task đã tạo.
+1. Ant parses the build file and processes properties according to the configuration mechanism.
+2. When a macro is invoked, attributes and elements are received from the call site.
+3. The macro substitutes placeholders in its body and executes the resulting task sequence.
 
-Hiểu quy tắc thay thế giúp tránh lỗi khi giá trị truyền vào có chứa cú pháp giống placeholder hoặc property.
+Understanding substitution rules helps avoid errors when passed values contain syntax resembling placeholders or properties.
 
-### 6.1. Dùng @{...} đúng vị trí
+### 6.1. Using @{...} in the right place
 
-Ví dụ:
+Example:
 
 ~~~xml
 <macrodef name="show-path">
@@ -427,19 +427,19 @@ Ví dụ:
 </macrodef>
 ~~~
 
-Trong phần thân macro, @{directory} là placeholder. Khi gọi:
+Inside the macro body, `@{directory}` is a placeholder. When invoked:
 
 ~~~xml
 <show-path directory="build/classes"/>
 ~~~
 
-Ant thay placeholder bằng build/classes.
+Ant replaces the placeholder with `build/classes`.
 
-Nếu viết nhầm dollar-brace reference cho directory, Ant sẽ tìm property có tên directory. Property đó không tự được tạo bởi attribute của macro. Hãy dùng đúng cú pháp cho đúng loại dữ liệu.
+If you mistakenly write a dollar-brace reference for `directory`, Ant will look for a property named `directory`. That property is not automatically created by a macro attribute. Use the right syntax for the right data type.
 
-### 6.2. Escape cú pháp placeholder bằng @@{
+### 6.2. Escaping placeholder syntax with @@{
 
-Nếu phần thân macro cần in ra chuỗi có dạng @{name} theo nghĩa văn bản, bạn có thể escape ký tự mở đầu bằng cách viết @@{:
+If the macro body needs to output a literal string shaped like `@{name}`, you can escape the leading character by writing `@@{`:
 
 ~~~xml
 <macrodef name="show-syntax">
@@ -449,13 +449,13 @@ Nếu phần thân macro cần in ra chuỗi có dạng @{name} theo nghĩa văn
 </macrodef>
 ~~~
 
-Cách viết này giúp macro xuất ra cú pháp placeholder như văn bản thay vì coi đó là một attribute cần thay thế.
+This syntax lets the macro emit placeholder syntax as literal text instead of treating it as an attribute to be substituted.
 
-### 6.3. doubleexpanding của attribute
+### 6.3. doubleexpanding on attributes
 
-Attribute trong macrodef có thể có thuộc tính doubleexpanding. Mặc định, giá trị attribute được mở rộng property lần nữa khi macro được mở rộng. Đặt doubleexpanding="false" nếu muốn tránh lần mở rộng thứ hai đối với giá trị attribute đó.
+An attribute in `macrodef` can have the `doubleexpanding` attribute. By default, an attribute value undergoes property expansion a second time when the macro is expanded. Set `doubleexpanding="false"` if you want to prevent that second expansion for the attribute value.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <property name="release.name" value="stable"/>
@@ -468,15 +468,15 @@ Ví dụ:
 </macrodef>
 ~~~
 
-Thuộc tính này hữu ích khi giá trị truyền vào có chứa chuỗi giống cú pháp property và bạn cần giữ nguyên chuỗi đó trong quá trình macro expansion.
+This attribute is useful when a passed value contains a string resembling property syntax and you need to preserve that string during macro expansion.
 
-Chỉ tắt doubleexpanding khi đã hiểu dữ liệu truyền vào. Nếu macro cần tiếp tục mở rộng property tham chiếu trong giá trị attribute, hãy giữ mặc định.
+Only disable `doubleexpanding` when you understand the passed data. If the macro needs to continue expanding property references inside the attribute value, keep the default.
 
-## 7. Ví dụ thực tế: macro biên dịch Java có thể tái sử dụng
+## 7. Practical example: reusable Java compilation macro
 
-Một build file thường biên dịch nhiều phần của ứng dụng. Các bước cơ bản giống nhau: tạo thư mục đầu ra, gọi javac, đặt encoding, giữ thông tin debug và thêm classpath nếu cần.
+A build file often compiles multiple parts of an application. The basic steps are the same: create the output directory, invoke `javac`, set encoding, keep debug information, and add a classpath if needed.
 
-Có thể định nghĩa macro nhận source, destination và một element tùy chọn chứa dependency:
+You can define a macro that accepts source, destination, and an optional element containing dependencies:
 
 ~~~xml
 <macrodef name="compile-java">
@@ -501,7 +501,7 @@ Có thể định nghĩa macro nhận source, destination và một element tùy
 </macrodef>
 ~~~
 
-Khai báo path dùng chung:
+Declare a shared path:
 
 ~~~xml
 <path id="main.compile.classpath">
@@ -511,7 +511,7 @@ Khai báo path dùng chung:
 </path>
 ~~~
 
-Gọi macro cho mã nguồn chính:
+Invoke the macro for main source code:
 
 ~~~xml
 <compile-java
@@ -519,7 +519,7 @@ Gọi macro cho mã nguồn chính:
     dest="build/classes"/>
 ~~~
 
-Gọi macro cho mã nguồn cần thư viện:
+Invoke the macro for source code requiring libraries:
 
 ~~~xml
 <compile-java
@@ -532,11 +532,11 @@ Gọi macro cho mã nguồn cần thư viện:
 </compile-java>
 ~~~
 
-Cả hai lời gọi sử dụng cùng một quy trình biên dịch. Lời gọi thứ hai truyền thêm classpath qua element dependencies; lời gọi đầu tiên bỏ qua element này.
+Both invocations use the same compilation workflow. The second invocation passes an additional classpath via the `dependencies` element; the first invocation omits this element.
 
-## 8. Ví dụ thực tế: macro chạy test với cấu hình tùy chọn
+## 8. Practical example: test-running macro with optional configuration
 
-Có thể dùng macrodef để chuẩn hóa cách chạy test ở nhiều module. Ví dụ, tất cả module đều cần fork JVM, dừng build khi test thất bại và lưu báo cáo vào thư mục riêng.
+You can use `macrodef` to standardize how tests are executed across modules. For example, all modules need to fork the JVM, halt the build on test failure, and save reports to a dedicated directory.
 
 ~~~xml
 <macrodef name="run-junit-tests">
@@ -564,7 +564,7 @@ Có thể dùng macrodef để chuẩn hóa cách chạy test ở nhiều module
 </macrodef>
 ~~~
 
-Khai báo classpath test:
+Declare the test classpath:
 
 ~~~xml
 <path id="core.test.classpath">
@@ -576,7 +576,7 @@ Khai báo classpath test:
 </path>
 ~~~
 
-Gọi macro:
+Invoke the macro:
 
 ~~~xml
 <target name="test-core">
@@ -590,13 +590,13 @@ Gọi macro:
 </target>
 ~~~
 
-Ở đây element test-classpath là điểm mở rộng để caller cung cấp classpath thích hợp. Nếu module khác có bộ thư viện riêng, chỉ cần khai báo path khác rồi truyền vào cùng macro.
+Here the `test-classpath` element serves as an extension point for the caller to supply the appropriate classpath. If another module has its own set of libraries, simply declare a different path and pass it to the same macro.
 
-Ví dụ dùng task junit của Ant cần có thư viện JUnit và thành phần Ant JUnit tương ứng trên classpath của Ant. Macro chỉ đóng gói cách gọi task, không tự cài đặt các thư viện kiểm thử.
+Examples using Ant's `junit` task require the JUnit library and the corresponding Ant JUnit component on Ant's classpath. The macro only encapsulates the task invocation; it does not install test libraries on its own.
 
-## 9. Ví dụ hoàn chỉnh: build nhiều module bằng macrodef
+## 9. Complete example: multi-module build using macrodef
 
-Giả sử ứng dụng có hai module độc lập:
+Suppose an application has two independent modules:
 
 ~~~text
 project/
@@ -609,7 +609,7 @@ project/
 └── build/
 ~~~
 
-Định nghĩa macro compile-java ở cấp project và gọi từ các target:
+Define the `compile-java` macro at the project level and invoke it from targets:
 
 ~~~xml
 <project name="macro-multi-module" default="compile-all" basedir=".">
@@ -666,10 +666,10 @@ project/
 </project>
 ~~~
 
-Luồng thực thi:
+Execution flow:
 
 ~~~text
-clean (nếu được gọi riêng)
+clean (if invoked separately)
         |
         v
 compile-core
@@ -681,22 +681,22 @@ compile-cli
 compile-all
 ~~~
 
-Target compile-cli phụ thuộc compile-core vì mã CLI cần lớp đã biên dịch của core. Macro chỉ chuẩn hóa thao tác javac; dependency giữa các giai đoạn vẫn được mô tả bằng depends của target.
+The `compile-cli` target depends on `compile-core` because CLI code needs the compiled classes of `core`. The macro only standardizes the `javac` operation; dependencies between stages are still expressed through target `depends`.
 
-Chạy build:
+Running the build:
 
 ~~~bash
 ant clean
 ant compile-all
 ~~~
 
-Có thể thêm module mới bằng một target gọi compile-java với src và dest tương ứng. Nếu module đó cần classpath, truyền element dependencies.
+You can add a new module by adding a target that calls `compile-java` with the corresponding `src` and `dest`. If that module needs a classpath, pass the `dependencies` element.
 
-## 10. Kết hợp macrodef với file build dùng chung
+## 10. Combining macrodef with shared build files
 
-Khi nhiều build file trong cùng dự án cần dùng một nhóm macro, bạn có thể đặt các định nghĩa vào một file XML riêng và nạp file đó bằng import.
+When multiple build files in the same project need to use a group of macros, you can place the definitions in a separate XML file and load that file with `import`.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 project/
@@ -706,7 +706,7 @@ project/
 └── src/
 ~~~
 
-File build/macros.xml:
+File `build/macros.xml`:
 
 ~~~xml
 <project name="shared-macros">
@@ -730,7 +730,7 @@ File build/macros.xml:
 </project>
 ~~~
 
-File build.xml chính:
+Main `build.xml` file:
 
 ~~~xml
 <project name="application" default="prepare" basedir=".">
@@ -745,21 +745,21 @@ File build.xml chính:
 </project>
 ~~~
 
-Import giúp nạp các định nghĩa macro và target từ file khác vào project hiện tại. Với thư viện macro dùng chung, nên đặt tên rõ nghĩa và tránh trùng tên task giữa các file được import.
+`import` loads macro and target definitions from another file into the current project. For shared macro libraries, use descriptive names and avoid task name collisions across imported files.
 
-Khi tách file, đường dẫn tương đối trong các task cần được xác định cẩn thận. Dùng property hoặc location phù hợp để build có thể chạy ổn định dù được gọi từ thư mục làm việc khác.
+When splitting files, relative paths inside tasks must be resolved carefully. Use appropriate properties or `location` so the build runs reliably even when invoked from a different working directory.
 
-## 11. macrodef, presetdef và antcall khác nhau thế nào?
+## 11. How do macrodef, presetdef, and antcall differ?
 
-Ba cơ chế này đều giúp tái sử dụng cấu hình hoặc thao tác, nhưng giải quyết các vấn đề khác nhau.
+All three mechanisms help reuse configuration or operations, but they solve different problems.
 
-| Cơ chế | Mục đích chính | Khi nên dùng |
+| Mechanism | Primary purpose | When to use |
 |---|---|---|
-| macrodef | Định nghĩa task mới gồm một chuỗi task, có tham số và element lồng. | Khi nhiều nơi cần thực hiện cùng một quy trình task. |
-| presetdef | Tạo một phiên bản task có sẵn với một số thuộc tính hoặc cấu hình mặc định. | Khi chỉ cần chuẩn hóa cách cấu hình một task hiện có. |
-| antcall | Gọi một target khác trong cùng build theo cơ chế gọi target của Ant. | Khi muốn thực thi một giai đoạn build đã được mô hình hóa thành target. |
+| `macrodef` | Defines a new task consisting of a task sequence, with parameters and nested elements. | When multiple places need to execute the same task workflow. |
+| `presetdef` | Creates a version of an existing task with some default attributes or configuration pre-set. | When you only need to standardize how an existing task is configured. |
+| `antcall` | Calls another target in the same build using Ant's target invocation mechanism. | When you want to execute a build stage already modeled as a target. |
 
-Ví dụ presetdef:
+`presetdef` example:
 
 ~~~xml
 <presetdef name="project-echo">
@@ -771,9 +771,9 @@ Ví dụ presetdef:
 </target>
 ~~~
 
-presetdef tạo một cấu hình đặt trước cho task echo. Nó không đóng gói chuỗi nhiều task như macrodef.
+`presetdef` creates a pre-configured version of the `echo` task. It does not encapsulate a sequence of multiple tasks like `macrodef`.
 
-Ví dụ antcall:
+`antcall` example:
 
 ~~~xml
 <target name="prepare">
@@ -786,21 +786,21 @@ Ví dụ antcall:
 </target>
 ~~~
 
-Trong trường hợp chỉ cần gọi target phụ thuộc, dùng depends thường rõ ràng hơn antcall. Macrodef thích hợp khi muốn đóng gói một chuỗi thao tác nhỏ thành một task có tham số, để gọi lại tại nhiều vị trí.
+When you only need to invoke a prerequisite target, using `depends` is usually clearer than `antcall`. `macrodef` is suitable when you want to encapsulate a small sequence of operations into a parameterized task for reuse in many places.
 
-## 12. Các giới hạn và lưu ý khi thiết kế macro
+## 12. Limitations and considerations when designing macros
 
-### 12.1. Macro không tạo phạm vi property riêng
+### 12.1. Macros do not create a separate property scope
 
-Các task trong macro chạy trong project hiện tại. Property được đặt trong macro vẫn tuân theo quy tắc property của Ant, bao gồm nguyên tắc property thông thường chỉ được đặt một lần.
+Tasks inside a macro run within the current project. Properties set inside a macro still obey Ant's property rules, including the rule that regular properties can only be set once.
 
-Không nên xem attribute của macro như biến cục bộ có thể ghi đè property toàn cục. Attribute chỉ là giá trị được thay vào nội dung macro khi gọi.
+Do not treat macro attributes as local variables that can override global properties. Attributes are simply values substituted into the macro body upon invocation.
 
-### 12.2. Tránh ID cố định có thể bị trùng
+### 12.2. Avoid fixed IDs that may collide
 
-Nếu macro khai báo task có id cố định, nhiều lần gọi có thể tạo ra xung đột ID hoặc reference khó quản lý.
+If a macro declares a task with a fixed `id`, multiple invocations can cause ID collisions or hard-to-manage references.
 
-Ví dụ không nên lặp lại một ID cố định trong macro:
+Example of why you should not repeat a fixed ID inside a macro:
 
 ~~~xml
 <macrodef name="create-path">
@@ -812,7 +812,7 @@ Ví dụ không nên lặp lại một ID cố định trong macro:
 </macrodef>
 ~~~
 
-Nếu cần ID, hãy truyền ID qua attribute:
+If an ID is needed, pass the ID through an attribute:
 
 ~~~xml
 <macrodef name="create-path">
@@ -826,63 +826,62 @@ Nếu cần ID, hãy truyền ID qua attribute:
 </macrodef>
 ~~~
 
-Lời gọi:
+Invocation:
 
 ~~~xml
 <create-path path-id="core.path" location="build/core"/>
 <create-path path-id="web.path" location="build/web"/>
 ~~~
 
-Hãy bảo đảm mỗi ID được tạo là duy nhất trong project.
+Ensure every generated ID is unique within the project.
 
-### 12.3. Không lạm dụng macro cho một thao tác đơn giản
+### 12.3. Do not overuse macros for a single simple operation
 
-Nếu chỉ cần gọi mkdir một lần, macro có thể khiến build file dài và khó theo dõi hơn. Macro có giá trị khi cùng một quy trình được sử dụng nhiều lần hoặc khi muốn cung cấp một giao diện ổn định cho các bước phức tạp.
+If you only need to call `mkdir` once, a macro can make the build file longer and harder to follow. Macros are valuable when the same workflow is used repeatedly or when you want to provide a stable interface over complex steps.
 
-### 12.4. Đặt tên attribute và element theo vai trò
+### 12.4. Name attributes and elements by role
 
-Tên như arg1, arg2, item hoặc extra không giúp người đọc hiểu dữ liệu. Nên dùng tên có nghĩa như source, destination, classpath, compiler-options hoặc after-copy.
+Names like `arg1`, `arg2`, `item`, or `extra` do not help readers understand the data. Use meaningful names such as `source`, `destination`, `classpath`, `compiler-options`, or `after-copy`.
 
-Tên element cũng nên thể hiện nhóm task được chèn vào. Ví dụ test-setup và test-cleanup dễ hiểu hơn task1 và task2.
+Element names should also reflect the group of tasks being inserted. For example, `test-setup` and `test-cleanup` are clearer than `task1` and `task2`.
 
-### 12.5. Giữ macro ngắn và có một trách nhiệm rõ
+### 12.5. Keep macros short with a clear single responsibility
 
-Một macro vừa biên dịch, đóng gói, chạy test, triển khai và gửi thông báo sẽ khó tái sử dụng. Nên chia thành các macro nhỏ như compile-java, copy-resources, run-tests và package-jar. Target chịu trách nhiệm ghép chúng thành quy trình lớn.
+A macro that simultaneously compiles, packages, runs tests, deploys, and sends notifications will be difficult to reuse. Split it into smaller macros such as `compile-java`, `copy-resources`, `run-tests`, and `package-jar`. Targets are responsible for composing them into the larger workflow.
 
-### 12.6. Không thay thế dependency graph bằng các task lồng tùy tiện
+### 12.6. Do not replace the dependency graph with arbitrary nested tasks
 
-Macro giúp tái sử dụng chuỗi task bên trong một target. Nó không thay thế mô hình dependency của Ant. Nếu compile-cli cần compile-core, hãy thể hiện điều đó bằng depends để người đọc thấy được thứ tự build.
+Macros help reuse task sequences inside a target. They do not replace Ant's dependency model. If `compile-cli` requires `compile-core`, express that with `depends` so readers can see the build order.
 
-## 13. Cách xây dựng macrodef dễ bảo trì
+## 13. How to build maintainable macrodefs
 
-Khi cần trừu tượng hóa một nhóm task, có thể làm theo trình tự:
+When abstracting a group of tasks, you can follow this sequence:
 
-1. Tìm các đoạn task lặp lại và xác định phần nào giống nhau.
-2. Tách các giá trị thay đổi thành attribute, ví dụ source, destination, encoding hoặc module.
-3. Tách cấu hình XML linh hoạt thành element bắt buộc hoặc tùy chọn.
-4. Dùng element implicit nếu macro chỉ cần bọc một nhóm task do nơi gọi cung cấp.
-5. Dùng text khi đầu vào là văn bản thuần, không phải task XML.
-6. Đặt giá trị default cho những tùy chọn phổ biến và an toàn.
-7. Giữ logic theo thứ tự rõ ràng trong sequential.
-8. Gọi macro từ target và giữ dependency giữa các target bằng depends.
-9. Tránh ID cố định, tên chung chung và macro làm quá nhiều việc.
-10. Nếu nhiều build file dùng chung macro, đặt định nghĩa vào file riêng và import một cách có tổ chức.
+1. Find repeated task blocks and identify what stays the same.
+2. Extract varying values into attributes, such as `source`, `destination`, `encoding`, or `module`.
+3. Extract flexible XML configuration into required or optional elements.
+4. Use an implicit element if the macro only wraps a group of tasks provided by the caller.
+5. Use `text` when the input is plain text rather than XML tasks.
+6. Set `default` values for common, safe options.
+7. Keep the logic in a clear order inside `sequential`.
+8. Invoke macros from targets and maintain dependencies between targets using `depends`.
+9. Avoid fixed IDs, generic names, and macros that do too many things.
+10. If multiple build files share macros, place the definitions in a separate file and import it in an organized manner.
 
-Khi thiết kế giao diện macro, hãy nghĩ về người sẽ gọi nó: họ cần truyền gì, có thể bỏ qua phần nào, và cần nhìn thấy những bước nào trong build file. Một macro tốt giúp lời gọi ngắn hơn nhưng vẫn thể hiện rõ ý định.
+When designing a macro's interface, think about the callers: what must they pass, what can they omit, and which steps do they need to see in the build file? A good macro makes invocations shorter while still clearly expressing intent.
 
-## 14. Ghi nhớ
+## 14. Key takeaways
 
-- **macrodef** định nghĩa task mới từ một chuỗi task Ant.
-- **attribute** truyền giá trị đơn; trong thân macro, dùng cú pháp @{name} để tham chiếu.
-- **default** cung cấp giá trị mặc định cho attribute khi nơi gọi bỏ qua.
-- **element** nhận task hoặc cấu trúc XML lồng; placeholder cùng tên được đặt trong phần thân macro.
-- **optional="true"** cho phép bỏ qua element.
-- **implicit="true"** nhận các task con trực tiếp của lời gọi macro.
-- **text** nhận văn bản thuần và có thể dùng trim để bỏ khoảng trắng đầu/cuối.
-- **doubleexpanding** điều khiển việc mở rộng property lần thứ hai đối với giá trị attribute.
-- Macro chạy trong project hiện tại và không tạo phạm vi property riêng.
-- Dùng **presetdef** để chuẩn hóa một task có sẵn, **antcall/depends** để điều phối target và **macrodef** để tái sử dụng chuỗi task.
-- Macro nên có một trách nhiệm rõ, tên tham số có nghĩa và không tạo ID trùng lặp.
+- **macrodef** defines a new task from a sequence of Ant tasks.
+- **attribute** passes single values; inside the macro body, use the `@{name}` syntax to reference them.
+- **default** supplies a fallback value for an attribute when omitted by the caller.
+- **element** accepts nested tasks or XML structures; a placeholder with the same name is placed in the macro body.
+- **optional="true"** allows omitting an element.
+- **implicit="true"** captures direct child tasks of the macro invocation.
+- **text** captures plain text and can use `trim` to strip leading/trailing whitespace.
+- **doubleexpanding** controls whether property expansion runs a second time on attribute values.
+- Macros run in the current project and do not create a separate property scope.
+- Use **presetdef** to standardize an existing task, **antcall/depends** to coordinate targets, and **macrodef** to reuse task sequences.
+- A macro should have one clear responsibility, meaningful parameter names, and no duplicate IDs.
 
-Với macrodef, bạn có thể biến các chuỗi task lặp lại thành những task có giao diện rõ ràng, giúp build file Apache Ant ngắn gọn hơn, nhất quán hơn và dễ thay đổi khi quy trình phát triển mở rộng.
-
+With `macrodef`, you can turn repetitive task sequences into tasks with clear interfaces, making Apache Ant build files shorter, more consistent, and easier to change as development workflows grow.

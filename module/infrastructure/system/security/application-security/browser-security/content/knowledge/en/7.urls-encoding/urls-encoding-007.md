@@ -1,47 +1,47 @@
-# Query parameter: cấu trúc, encoding và bảo mật
+# Query parameters: structure, encoding, and security
 
-## 1. Query parameter là gì?
+## 1. What is a query parameter?
 
-**Query parameter** là cặp tên/giá trị hoặc dữ liệu được đặt trong phần query của URL, bắt đầu sau dấu `?`. Ví dụ:
+A **query parameter** is a name/value pair or piece of data placed in the query section of a URL, starting after the `?` character. For example:
 
 ~~~text
 https://shop.example.test/products?category=books&page=2&sort=price
 ~~~
 
-Trong URL này:
+In this URL:
 
 - Scheme: `https`
 - Host: `shop.example.test`
 - Path: `/products`
 - Query: `category=books&page=2&sort=price`
-- Fragment: không có
+- Fragment: none
 
-Query thường dùng để truyền bộ lọc, tìm kiếm, phân trang, thứ tự sắp xếp, tùy chọn hiển thị hoặc tham số nghiệp vụ. Khi trình duyệt gửi HTTP request tới tài nguyên đó, query thường xuất hiện trong request-target:
+Queries are typically used to pass filters, search terms, pagination, sort order, display options, or business parameters. When a browser sends an HTTP request to that resource, the query usually appears in the request-target:
 
 ~~~http
 GET /products?category=books&page=2&sort=price HTTP/1.1
 Host: shop.example.test
 ~~~
 
-Khác với **fragment** bắt đầu bằng `#`, query thường được gửi tới server. Vì vậy nó có thể xuất hiện trong access log, proxy log, hệ thống giám sát, lịch sử trình duyệt, cache key và một số header điều hướng như `Referer` tùy chính sách.
+Unlike a **fragment** starting with `#`, a query is normally sent to the server. Consequently, it can appear in access logs, proxy logs, monitoring systems, browser history, cache keys, and certain navigation headers such as `Referer` depending on policy.
 
-Bài học này thuộc chương **URL và encoding** của module `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY`. Mục tiêu là hiểu cách đọc, tạo, mã hóa và kiểm tra query parameter để tránh sai lệch giữa trình duyệt, proxy, framework và backend; đồng thời phòng vệ những lỗi như XSS, SQL injection, open redirect, SSRF, parameter pollution và rò rỉ dữ liệu nhạy cảm.
+This lesson belongs to the **URLs and Encoding** chapter of the `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY` module. The goal is to understand how to read, build, encode, and validate query parameters to avoid discrepancies across browsers, proxies, frameworks, and backends; while defending against XSS, SQL injection, open redirects, SSRF, parameter pollution, and sensitive data leakage.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân tích query trong URL và phân biệt query với path, fragment, origin.
-2. Dùng `URL` và `URLSearchParams` để tạo, đọc, sửa và mã hóa query đúng cách.
-3. Hiểu percent-encoding, dấu `+`, Unicode, giá trị rỗng, tham số lặp và thứ tự tham số.
-4. Nhận diện khác biệt parser/canonicalization có thể tạo parameter pollution hoặc bypass validation.
-5. Kiểm tra query parameter ở server theo schema, kiểu dữ liệu, allowlist, giới hạn độ dài và quyền nghiệp vụ.
-6. Nhận diện query có thể dẫn đến XSS, SQL injection, open redirect, SSRF, cache poisoning hoặc rò rỉ bí mật.
-7. Kiểm chứng hành vi bằng DevTools, Network, URL parser và một endpoint thử nghiệm.
+1. Parse queries in URLs and distinguish queries from paths, fragments, and origins.
+2. Use `URL` and `URLSearchParams` to create, read, modify, and encode queries properly.
+3. Understand percent-encoding, `+` signs, Unicode, empty values, repeated parameters, and parameter ordering.
+4. Identify parser/canonicalization discrepancies that can create parameter pollution or validation bypasses.
+5. Validate query parameters on the server against schemas, data types, allowlists, length limits, and business permissions.
+6. Recognize how queries can lead to XSS, SQL injection, open redirects, SSRF, cache poisoning, or secret leakage.
+7. Verify behavior using DevTools, Network, URL parsers, and a test endpoint.
 
-## 2. Cấu trúc query trong URL
+## 2. Query structure in a URL
 
-Ví dụ:
+Example:
 
 ~~~text
 https://api.example.test/v1/products?category=books&page=2&tag=security#results
@@ -49,39 +49,39 @@ https://api.example.test/v1/products?category=books&page=2&tag=security#results
                                                          query
 ~~~
 
-Một URL tổng quát có thể gồm:
+A general URL can consist of:
 
 ~~~text
 scheme://host[:port]/path?query#fragment
 ~~~
 
-| Thành phần | Ví dụ | Có được gửi trong request-target HTTP thông thường? | Vai trò |
+| Component | Example | Sent in normal HTTP request-target? | Role |
 | --- | --- | --- | --- |
-| Scheme | `https` | Không phải phần request-target | Chọn giao thức. |
-| Host | `api.example.test` | Thường truyền qua Host/:authority | Đích máy chủ. |
-| Path | `/v1/products` | Có | Chọn resource/route. |
-| Query | `category=books&page=2` | Có | Tham số của resource hoặc ứng dụng. |
-| Fragment | `results` | **Không** | Điều hướng/trạng thái phía client. |
+| Scheme | `https` | Not part of request-target | Selects protocol. |
+| Host | `api.example.test` | Typically passed via Host/:authority | Target server. |
+| Path | `/v1/products` | Yes | Selects resource/route. |
+| Query | `category=books&page=2` | Yes | Parameters for the resource or application. |
+| Fragment | `results` | **No** | Client-side navigation/state. |
 
-Query bắt đầu ở dấu `?` đầu tiên trước fragment. Dấu `#` kết thúc phần query trong cú pháp URL và mở đầu fragment. Nếu query chứa ký tự `#` như dữ liệu, ký tự đó cần được percent-encode thành `%23`.
+The query starts at the first `?` before the fragment. The `#` character ends the query in URL syntax and begins the fragment. If a query contains `#` as data, that character must be percent-encoded as `%23`.
 
-Ví dụ:
+Example:
 
 ~~~text
 /search?q=red%23blue
 ~~~
 
-Ở đây `%23` là dữ liệu bên trong giá trị `q`, không phải fragment delimiter.
+Here `%23` is data inside the `q` value, not a fragment delimiter.
 
-### 2.1. Query không có một cấu trúc duy nhất bắt buộc cho mọi ứng dụng
+### 2.1. Queries do not have a single mandatory structure for every application
 
-Nhiều ứng dụng sử dụng định dạng phổ biến:
+Many applications use the common format:
 
 ~~~text
 ?name=value&name2=value2
 ~~~
 
-Đây là cách biểu diễn thường gặp của `application/x-www-form-urlencoded` và `URLSearchParams`. Tuy nhiên, server và framework có thể hỗ trợ các quy ước khác nhau:
+This is the common representation of `application/x-www-form-urlencoded` and `URLSearchParams`. However, servers and frameworks may support different conventions:
 
 ~~~text
 ?tag=security&tag=browser
@@ -91,28 +91,28 @@ Nhiều ứng dụng sử dụng định dạng phổ biến:
 ?ids=12,15,18
 ~~~
 
-Không được giả định mọi server đều hiểu các dạng trên như nhau. Dữ liệu lặp có thể được parse thành mảng, lấy giá trị đầu tiên, lấy giá trị cuối cùng hoặc bị từ chối. Cần xác định hợp đồng API cụ thể và kiểm tra parser thực tế.
+Never assume every server interprets the forms above identically. Repeated data can be parsed as an array, take the first value, take the last value, or be rejected. Define the exact API contract and test the actual parser.
 
-## 3. Query parameter và URL encoding
+## 3. Query parameters and URL encoding
 
-URL có một tập ký tự được phép xuất hiện trực tiếp và các ký tự có ý nghĩa phân cách cấu trúc. Khi một giá trị chứa ký tự đặc biệt, nó thường được biểu diễn bằng **percent-encoding**: dấu `%` theo sau bởi hai chữ số hexadecimal biểu diễn byte.
+A URL has a set of characters allowed to appear directly and characters with structural delimiter meaning. When a value contains special characters, it is usually represented via **percent-encoding**: a `%` sign followed by two hexadecimal digits representing the byte.
 
-Ví dụ:
+Examples:
 
-| Ký tự dữ liệu | Biểu diễn percent-encoded thường gặp |
+| Data character | Common percent-encoded representation |
 | --- | --- |
-| Dấu cách | `%20` hoặc `+` trong form encoding |
+| Space | `%20` or `+` in form encoding |
 | `&` | `%26` |
 | `=` | `%3D` |
 | `?` | `%3F` |
 | `#` | `%23` |
 | `+` | `%2B` |
 | `%` | `%25` |
-| `/` | `%2F` khi cần encode trong component |
+| `/` | `%2F` when encoding inside a component is needed |
 
-Ví dụ giá trị tìm kiếm là `C++ & web security?`. Nếu tự ghép chuỗi không encode, các ký tự `+`, `&` và `?` có thể bị hiểu sai theo cú pháp URL.
+For example, suppose a search value is `C++ & web security?`. If concatenated unencoded, `+`, `&`, and `?` can be misinterpreted under URL syntax.
 
-Không nên tự viết hàm mã hóa bằng cách thay vài ký tự. Cách an toàn hơn là để API URL chuẩn xử lý component:
+Do not write custom encoding functions that replace only a few characters. A safer approach is letting standard URL APIs handle the component:
 
 ~~~js
 const url = new URL("https://shop.example.test/search");
@@ -122,24 +122,24 @@ console.log(url.href);
 // https://shop.example.test/search?q=C%2B%2B+%26+web+security%3F
 ~~~
 
-Trong ví dụ trên, `URLSearchParams` dùng quy tắc form URL encoding: dấu cách được biểu diễn bằng `+`, dấu cộng dữ liệu được mã hóa thành `%2B`.
+In the example above, `URLSearchParams` applies form URL encoding rules: spaces are represented as `+`, and literal plus characters are encoded as `%2B`.
 
-### 3.1. Dấu cộng có thể có hai ý nghĩa
+### 3.1. Plus signs can have two meanings
 
-Đây là nguồn lỗi phổ biến:
+This is a common source of bugs:
 
-- Trong `application/x-www-form-urlencoded`, dấu `+` biểu diễn dấu cách khi parse.
-- Nếu muốn truyền ký tự cộng thật, nó phải được encode thành `%2B`.
-- Trong một số ngữ cảnh URL khác, dấu `+` có thể là ký tự literal; không được áp dụng quy tắc form encoding một cách tùy tiện cho mọi phần URL.
+- In `application/x-www-form-urlencoded`, `+` represents a space when parsed.
+- To pass a literal plus character, it must be encoded as `%2B`.
+- In some other URL contexts, `+` can be a literal character; do not blindly apply form encoding rules to every part of a URL.
 
-Ví dụ:
+Example:
 
 ~~~js
 const params = new URLSearchParams("q=C++");
 console.log(params.get("q")); // "C  "
 ~~~
 
-Hai dấu cộng được parse thành hai dấu cách theo quy tắc `URLSearchParams`. Nếu muốn giá trị `C++`:
+The two plus signs are parsed into two spaces per `URLSearchParams` rules. If you want the value `C++`:
 
 ~~~js
 const params = new URLSearchParams();
@@ -147,9 +147,9 @@ params.set("q", "C++");
 console.log(params.toString()); // "q=C%2B%2B"
 ~~~
 
-### 3.2. Unicode và percent-encoding
+### 3.2. Unicode and percent-encoding
 
-Giá trị tiếng Việt hoặc ký tự ngoài ASCII được encode qua byte UTF-8 rồi biểu diễn bằng percent-encoding:
+Vietnamese values or non-ASCII characters are encoded via UTF-8 bytes and then percent-encoded:
 
 ~~~js
 const params = new URLSearchParams();
@@ -159,7 +159,7 @@ console.log(params.toString());
 // q=b%E1%BA%A3o+m%E1%BA%ADt+tr%C3%ACnh+duy%E1%BB%87t
 ~~~
 
-Khi parse bằng `URLSearchParams`, dữ liệu sẽ được giải mã về chuỗi Unicode:
+When parsed with `URLSearchParams`, the data is decoded back into a Unicode string:
 
 ~~~js
 const parsed = new URLSearchParams(
@@ -168,11 +168,11 @@ const parsed = new URLSearchParams(
 console.log(parsed.get("q")); // "bảo mật"
 ~~~
 
-Đừng decode nhiều lần chỉ vì thấy dữ liệu còn `%xx`. Nếu một giá trị hợp lệ có chứa chuỗi literal `%2F`, decode lặp có thể biến nó thành dấu `/` và làm thay đổi ý nghĩa.
+Do not decode multiple times simply because data still contains `%xx`. If a valid value contains the literal string `%2F`, repeated decoding can turn it into `/` and alter its meaning.
 
-### 3.3. Encode component, không encode toàn bộ URL
+### 3.3. Encode components, not the entire URL
 
-`encodeURIComponent` phù hợp để encode một giá trị riêng lẻ khi cần xây URL thủ công:
+`encodeURIComponent` is suitable for encoding a single value when constructing a URL manually:
 
 ~~~js
 const query = "C++ & web security?";
@@ -182,7 +182,7 @@ console.log(url);
 // /search?q=C%2B%2B%20%26%20web%20security%3F
 ~~~
 
-Nhưng với query gồm nhiều tham số, `URLSearchParams` dễ đọc và ít lỗi hơn:
+However, for queries with multiple parameters, `URLSearchParams` is cleaner and less error-prone:
 
 ~~~js
 const url = new URL("/search", location.origin);
@@ -190,11 +190,11 @@ url.searchParams.set("q", query);
 url.searchParams.set("page", "1");
 ~~~
 
-Không dùng `encodeURIComponent` trên **toàn bộ URL** sau khi đã ghép scheme, host, path và dấu phân cách. Làm vậy sẽ mã hóa cả `:`, `/`, `?`, `&` và khiến URL không còn giữ cấu trúc mong muốn.
+Do not run `encodeURIComponent` on the **entire URL** after assembling scheme, host, path, and delimiters. Doing so encodes `:`, `/`, `?`, and `&`, breaking the intended URL structure.
 
-## 4. Đọc và tạo query bằng Web API chuẩn
+## 4. Reading and building queries with standard Web APIs
 
-### 4.1. `URL` và `URLSearchParams`
+### 4.1. `URL` and `URLSearchParams`
 
 ~~~js
 const url = new URL(
@@ -209,9 +209,9 @@ console.log(url.searchParams.get("category")); // "books"
 console.log(url.searchParams.get("page"));     // "2"
 ~~~
 
-Dùng `URL` để parse và giữ các phần URL riêng biệt; dùng `URLSearchParams` để thao tác query.
+Use `URL` to parse and keep URL parts separate; use `URLSearchParams` to manipulate the query.
 
-Tạo URL mới:
+Creating a new URL:
 
 ~~~js
 const endpoint = new URL(
@@ -227,22 +227,22 @@ console.log(endpoint.href);
 // https://api.example.test/v1/products?category=books&page=2&sort=price
 ~~~
 
-Cách này tránh nhầm lẫn khi giá trị chứa dấu phân cách hoặc Unicode.
+This avoids errors when values contain delimiters or Unicode.
 
-### 4.2. Các phương thức quan trọng
+### 4.2. Key methods
 
-| API | Hành vi | Ví dụ |
+| API | Behavior | Example |
 | --- | --- | --- |
-| `get(name)` | Lấy giá trị đầu tiên có tên đó, hoặc `null` nếu không có | `params.get("page")` |
-| `getAll(name)` | Lấy tất cả giá trị cùng tên theo thứ tự | `params.getAll("tag")` |
-| `has(name)` | Kiểm tra có key hay không | `params.has("sort")` |
-| `set(name, value)` | Đặt giá trị; xóa các giá trị trùng tên còn lại | `params.set("page", "2")` |
-| `append(name, value)` | Thêm một cặp mới, kể cả khi key đã tồn tại | `params.append("tag", "browser")` |
-| `delete(name)` | Xóa mọi cặp có key đó | `params.delete("debug")` |
-| `toString()` | Serialize query, không có dấu `?` ở đầu | `params.toString()` |
-| `sort()` | Sắp xếp cặp theo tên key theo thứ tự UTF-16 | `params.sort()` |
+| `get(name)` | Returns the first value with that name, or `null` if absent | `params.get("page")` |
+| `getAll(name)` | Returns all values with that name in order | `params.getAll("tag")` |
+| `has(name)` | Checks whether the key exists | `params.has("sort")` |
+| `set(name, value)` | Sets the value; deletes any other duplicate-named entries | `params.set("page", "2")` |
+| `append(name, value)` | Appends a new pair, even if the key already exists | `params.append("tag", "browser")` |
+| `delete(name)` | Removes all pairs with that key | `params.delete("debug")` |
+| `toString()` | Serializes the query without a leading `?` | `params.toString()` |
+| `sort()` | Sorts pairs by key name in UTF-16 order | `params.sort()` |
 
-Ví dụ:
+Example:
 
 ~~~js
 const params = new URLSearchParams();
@@ -256,9 +256,9 @@ params.set("tag", "web");
 console.log(params.getAll("tag")); // ["web"]
 ~~~
 
-`set` thay thế toàn bộ các cặp có cùng tên bằng một giá trị; `append` thêm một cặp mới. Chọn sai phương thức có thể làm mất dữ liệu hoặc vô tình tạo tham số lặp.
+`set` replaces all pairs with the same name with a single value; `append` adds a new pair. Picking the wrong method can drop data or accidentally create duplicate parameters.
 
-### 4.3. Đọc query hiện tại
+### 4.3. Reading the current query
 
 ~~~js
 const params = new URLSearchParams(window.location.search);
@@ -267,20 +267,20 @@ const searchTerm = params.get("q") ?? "";
 const pageText = params.get("page") ?? "1";
 ~~~
 
-`location.search` có dấu `?` ở đầu nếu có query. `URLSearchParams` có thể nhận trực tiếp chuỗi đó.
+`location.search` includes the leading `?` if a query is present. `URLSearchParams` accepts that string directly.
 
-Không nên parse bằng:
+Avoid parsing with:
 
 ~~~js
-// Không nên: dễ sai với encoding, dấu &, dấu =, Unicode và giá trị rỗng.
+// Avoid: error-prone with encoding, &, =, Unicode, and empty values.
 const pairs = location.search.slice(1).split("&");
 ~~~
 
-Tự tách chuỗi thường bỏ qua percent-encoding, key lặp, dấu bằng nằm trong giá trị, dấu cộng và các trường hợp biên. Dùng API chuẩn và validate kết quả.
+Manual string splitting typically mishandles percent-encoding, repeated keys, equals signs inside values, plus signs, and edge cases. Use standard APIs and validate the results.
 
-## 5. Các trạng thái query phải được phân biệt
+## 5. Query states that must be distinguished
 
-Những URL dưới đây không nhất thiết có cùng ý nghĩa:
+The following URLs do not necessarily have the same meaning:
 
 ~~~text
 /search
@@ -291,30 +291,30 @@ Những URL dưới đây không nhất thiết có cùng ý nghĩa:
 /search?Q=books
 ~~~
 
-| Dạng | Cách đọc phổ biến bằng `URLSearchParams` | Điểm cần lưu ý |
+| Form | Common reading via `URLSearchParams` | Point to note |
 | --- | --- | --- |
-| Không có key `q` | `get("q") === null` | Không được gửi tham số. |
-| `?q` | `get("q") === ""` | Key có mặt, giá trị rỗng. |
-| `?q=` | `get("q") === ""` | Giá trị rỗng được viết tường minh. |
-| `?q=books` | `get("q") === "books"` | Một giá trị. |
-| `?q=books&q=security` | `get("q") === "books"`; `getAll` trả cả hai | Parser backend có thể khác. |
-| `?Q=books` | `get("q") === null` | Tên key phân biệt hoa/thường theo API. |
+| No key `q` | `get("q") === null` | Parameter was not sent. |
+| `?q` | `get("q") === ""` | Key is present with an empty value. |
+| `?q=` | `get("q") === ""` | Empty value is written explicitly. |
+| `?q=books` | `get("q") === "books"` | Single value. |
+| `?q=books&q=security` | `get("q") === "books"`; `getAll` returns both | Backend parser may differ. |
+| `?Q=books` | `get("q") === null` | Key names are case-sensitive in the API. |
 
-Nếu API cần đúng một giá trị cho `page` hoặc `sort`, đừng dùng `get` rồi bỏ qua giá trị lặp. Hãy xác định rõ chính sách: từ chối duplicate, nhận duy nhất một giá trị, hoặc định nghĩa mảng có chủ đích.
+If an API requires exactly one value for `page` or `sort`, do not call `get` and silently ignore repeated values. Define an explicit policy: reject duplicates, accept strictly one value, or explicitly define an array.
 
-### 5.1. Query parameter lặp và HTTP Parameter Pollution
+### 5.1. Repeated query parameters and HTTP Parameter Pollution
 
-**HTTP Parameter Pollution (HPP)** xảy ra khi cùng một tên tham số xuất hiện nhiều lần nhưng các thành phần trong hệ thống hiểu khác nhau.
+**HTTP Parameter Pollution (HPP)** occurs when the same parameter name appears multiple times and different system components interpret it differently.
 
-Ví dụ:
+Example:
 
 ~~~text
 /transfer?amount=10&amount=1000
 ~~~
 
-Một reverse proxy có thể lấy giá trị đầu, framework lấy giá trị cuối, một lớp validation chỉ kiểm tra giá trị đầu nhưng code nghiệp vụ lại dùng giá trị cuối. Khi đó kẻ tấn công có thể tạo **parser differential**: các tầng cùng nhìn một URL nhưng không cùng hiểu một yêu cầu.
+A reverse proxy might take the first value, a framework might take the last value, or a validation layer might check only the first value while business code uses the last value. An attacker can thus induce a **parser differential**: layers look at the same URL yet do not understand the same request.
 
-Các dạng khác:
+Other forms:
 
 ~~~text
 ?role=user&role=admin
@@ -322,32 +322,32 @@ Các dạng khác:
 ?filter[status]=active&filter[status]=all
 ~~~
 
-Không có một cách xử lý duplicate universal. Tùy hợp đồng API, server có thể:
+There is no single universal way to handle duplicates. Depending on the API contract, the server can:
 
-- Từ chối key đơn trị nếu xuất hiện nhiều lần.
-- Khai báo rõ key đa trị và parse thành danh sách.
-- Chuẩn hóa đúng một lần ở ranh giới đầu vào rồi chuyển cấu trúc đã validate xuống tầng sau.
-- Bảo đảm validation, authorization và xử lý nghiệp vụ dùng **cùng một giá trị đã chuẩn hóa**.
+- Reject single-value keys if they appear multiple times.
+- Explicitly declare multi-value keys and parse them into a list.
+- Normalize exactly once at the input boundary and pass the validated structure downstream.
+- Ensure validation, authorization, and business logic use **the exact same normalized value**.
 
-Không dựa vào thứ tự tham số hoặc giả định framework luôn lấy first/last nếu chưa kiểm chứng phiên bản và cấu hình thực tế.
+Do not rely on parameter ordering or assume a framework always picks first/last without verifying the actual version and configuration.
 
-## 6. Validate query ở phía server
+## 6. Validating queries on the server
 
-Query parameter là dữ liệu do client kiểm soát. Kể cả frontend tạo URL bằng form hoặc code của chính ứng dụng, người dùng có thể sửa request bằng address bar, DevTools, proxy hoặc HTTP client khác.
+Query parameters are client-controlled data. Even if the frontend constructs URLs via forms or application code, users can modify requests via the address bar, DevTools, proxies, or other HTTP clients.
 
-Một quy trình validation nên gồm:
+A validation workflow should include:
 
-1. Xác định danh sách key được phép cho endpoint.
-2. Xác định key nào đơn trị, key nào đa trị; từ chối duplicate ngoài hợp đồng.
-3. Kiểm tra kiểu dữ liệu, cú pháp, miền giá trị và giới hạn độ dài.
-4. Chuẩn hóa một cách nhất quán; tránh decode nhiều lần hoặc thay đổi ý nghĩa giữa các tầng.
-5. Kiểm tra quyền của user đối với tài nguyên được tham chiếu.
-6. Dùng query parameter như **đầu vào**, không dùng nó làm bằng chứng quyền hoặc danh tính.
-7. Áp dụng giới hạn tần suất, pagination và chi phí truy vấn để tránh lạm dụng tài nguyên.
+1. Defining the allowlist of permitted keys for the endpoint.
+2. Defining which keys are single-valued and which are multi-valued; rejecting out-of-contract duplicates.
+3. Checking data types, syntax, value ranges, and length limits.
+4. Normalizing consistently; avoiding multiple decodes or meaning changes across layers.
+5. Verifying the user's permission for the referenced resource.
+6. Using query parameters as **inputs**, never as proof of privilege or identity.
+7. Applying rate limits, pagination caps, and query cost limits to prevent resource abuse.
 
-### 6.1. Ví dụ validate phân trang
+### 6.1. Pagination validation example
 
-Không dùng trực tiếp giá trị query làm số hoặc đưa thẳng vào database:
+Do not blindly treat query values as numbers or pass them straight into a database:
 
 ~~~js
 const params = new URLSearchParams(location.search);
@@ -365,13 +365,13 @@ function parsePage(value) {
 const page = parsePage(rawPage);
 
 if (page === null) {
-  throw new Error("Tham số page không hợp lệ");
+  throw new Error("Invalid page parameter");
 }
 ~~~
 
-Ví dụ này đặt giới hạn trang tối đa để tránh request truy xuất quá nhiều dữ liệu. API thực tế cần xác định giá trị mặc định, phản hồi lỗi nhất quán và giới hạn kích thước page size riêng.
+This example caps the maximum page number to prevent requests that retrieve excessive data. Real APIs must define defaults, consistent error responses, and separate page size limits.
 
-### 6.2. Allowlist cho sort/filter
+### 6.2. Allowlist for sort/filter
 
 ~~~js
 const allowedSorts = new Set([
@@ -386,85 +386,85 @@ const sort = allowedSorts.has(requestedSort)
   : "createdAt";
 ~~~
 
-Nếu query được dùng để chọn tên cột hoặc biểu thức SQL, **không** đưa chuỗi do người dùng gửi trực tiếp vào câu SQL. Parameterized query thường bind được **giá trị**, nhưng tên cột/order direction thường phải được map từ allowlist sang identifier cố định do server kiểm soát.
+If a query is used to select column names or SQL expressions, **never** interpolate user-supplied strings directly into SQL statements. Parameterized queries typically bind **values**, whereas column names/order directions must be mapped from an allowlist to server-controlled constant identifiers.
 
-### 6.3. Validation không thay thế authorization
+### 6.3. Validation does not replace authorization
 
-Ví dụ:
+Example:
 
 ~~~text
 GET /api/invoices?id=INV-1002
 ~~~
 
-Kiểm tra `id` đúng định dạng chỉ chứng minh chuỗi có hình thức hợp lệ. Backend còn phải xác minh user hiện tại có quyền đọc hóa đơn `INV-1002` hay không. Nếu API chỉ kiểm tra ID mà không kiểm tra ownership, có thể xảy ra **Insecure Direct Object Reference (IDOR)** hoặc broken access control.
+Checking that `id` matches a format only proves the string is well-formed. The backend must still verify whether the current user is authorized to read invoice `INV-1002`. If an API checks only the ID format without checking ownership, **Insecure Direct Object Reference (IDOR)** or broken access control can occur.
 
-## 7. Query parameter và XSS
+## 7. Query parameters and XSS
 
-Query có thể chứa dữ liệu phản chiếu lên trang. Nếu ứng dụng chèn trực tiếp giá trị vào HTML mà không encode/sanitize theo ngữ cảnh, có thể phát sinh **reflected XSS** hoặc DOM XSS.
+Queries can carry data reflected onto a page. If an application injects the value directly into HTML without context-appropriate encoding/sanitization, **reflected XSS** or DOM XSS can occur.
 
-Ví dụ đầu vào:
+Example input:
 
 ~~~text
 /search?q=browser
 ~~~
 
-Code dễ lỗi:
+Vulnerable code:
 
 ~~~js
 const q = new URLSearchParams(location.search).get("q") ?? "";
-document.querySelector("#result").innerHTML = "Bạn tìm: " + q;
+document.querySelector("#result").innerHTML = "You searched: " + q;
 ~~~
 
-`URLSearchParams` giải mã query, nhưng **không sanitize HTML**. Giá trị nhận được vẫn là input không tin cậy.
+`URLSearchParams` decodes the query, but it **does not sanitize HTML**. The retrieved value remains untrusted input.
 
-Nếu chỉ hiển thị văn bản:
+If displaying plain text only:
 
 ~~~js
 const q = new URLSearchParams(location.search).get("q") ?? "";
-document.querySelector("#result").textContent = "Bạn tìm: " + q;
+document.querySelector("#result").textContent = "You searched: " + q;
 ~~~
 
-Các nguyên tắc:
+Principles:
 
-- Dùng `textContent` khi muốn hiển thị chữ.
-- Nếu render HTML, encode đúng context hoặc dùng HTML sanitizer đáng tin cậy.
-- Tránh `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `eval` và tạo script từ chuỗi đầu vào.
-- CSP `script-src` giúp giới hạn nguồn thực thi; không thay thế sửa sink.
-- Trusted Types có thể kiểm soát một số DOM injection sinks trên trình duyệt hỗ trợ; policy phải sanitize thật, không chỉ gắn nhãn chuỗi.
+- Use `textContent` when displaying text.
+- If rendering HTML, encode for the exact context or use a trusted HTML sanitizer.
+- Avoid `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `eval`, and constructing scripts from input strings.
+- CSP `script-src` helps restrict execution sources; it does not replace fixing the sink.
+- Trusted Types can guard certain DOM injection sinks in supporting browsers; policies must actually sanitize, not merely label strings.
 
-Ví dụ CSP minh họa:
+Illustrative CSP example:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-{RANDOM_PER_RESPONSE}'; object-src 'none'; base-uri 'none'
 ~~~
 
-Nonce phải được tạo an toàn cho từng response HTML và chỉ cấp cho script hợp lệ. Cần kiểm tra chính sách với tài nguyên thực tế.
+Nonces must be securely generated per HTML response and granted only to legitimate scripts. Policies must be tested against real resources.
 
-## 8. Query parameter và SQL injection
+## 8. Query parameters and SQL injection
 
-Query thường mang dữ liệu tìm kiếm, lọc và sắp xếp. Nếu server ghép chuỗi query trực tiếp vào câu SQL, dữ liệu có thể thay đổi cấu trúc câu lệnh.
+Queries often carry search, filter, and sort data. If the server concatenates query strings directly into SQL queries, data can alter statement structure.
 
-**Mẫu nguy hiểm:**
+**Dangerous pattern:**
 
 ~~~js
-// Minh họa anti-pattern: ghép trực tiếp dữ liệu client vào SQL.
+// Anti-pattern illustration: directly concatenating client data into SQL.
 const sql =
   "SELECT * FROM products WHERE category = '" +
   request.query.category +
   "'";
 ~~~
 
-Cách tiếp cận an toàn là **parameterized query**:
+The safe approach is **parameterized queries**:
 
 ~~~js
-// API giả định theo phong cách prepared statement.
+// Pseudocode API following prepared statement style.
 const rows = await db.query(
   "SELECT * FROM products WHERE category = ?",
   [category]
 );
 ~~~
 
-Placeholder và cú pháp cụ thể phụ thuộc database driver. Với tên cột hoặc chiều sắp xếp, dùng map allowlist:
+Exact placeholders and syntax depend on the database driver. For column names or sort directions, use an allowlist map:
 
 ~~~js
 const sortColumns = {
@@ -477,34 +477,34 @@ const column = sortColumns[requestedSort] ?? "created_at";
 const sql = "SELECT * FROM products ORDER BY " + column;
 ~~~
 
-Giá trị được bind qua parameter; identifier chỉ lấy từ tập hằng do server kiểm soát. Không tin rằng URL encoding có thể ngăn SQL injection: encoding chỉ biểu diễn dữ liệu trong URL, **không thay thế parameterized query**.
+Values are bound via parameters; identifiers come strictly from server-controlled constants. Never believe URL encoding prevents SQL injection: encoding only represents data in a URL and **does not replace parameterized queries**.
 
-## 9. Query parameter và open redirect
+## 9. Query parameters and open redirects
 
-Ứng dụng đôi khi nhận URL đích trong query:
+Applications sometimes accept a destination URL in a query:
 
 ~~~text
 /login?next=/account
 ~~~
 
-Đây có thể là chức năng hợp lệ sau khi đăng nhập. Nhưng nếu server hoặc frontend chấp nhận tùy ý:
+This can be a valid post-login feature. However, if the server or frontend accepts arbitrary values:
 
 ~~~text
 /login?next=https://outside.test/fake-login
 ~~~
 
-kẻ tấn công có thể gửi liên kết dùng domain tin cậy để chuyển người dùng sang trang giả mạo. Đây là **open redirect**.
+an attacker can send a link using a trusted domain to redirect users to a phishing page. This is an **open redirect**.
 
-Không kiểm tra URL đích bằng substring:
+Do not validate target URLs using substrings:
 
 ~~~js
-// Không an toàn: host độc hại có thể chứa chuỗi này ở một phần khác.
+// Unsafe: a malicious host can contain this string elsewhere.
 if (next.includes("shop.example.test")) {
   location.assign(next);
 }
 ~~~
 
-Thiết kế an toàn hơn nếu chỉ cần điều hướng nội bộ: dùng route key hoặc allowlist path:
+Safer design when only internal navigation is needed: use route keys or path allowlists:
 
 ~~~js
 const destinations = new Map([
@@ -519,142 +519,142 @@ const target = destinations.get(key) ?? "/";
 location.assign(target);
 ~~~
 
-Nếu yêu cầu hỗ trợ URL tuyệt đối, parse bằng `new URL(value, base)`, kiểm tra scheme, host, port/origin chính xác theo allowlist, loại bỏ các scheme không được phép và xử lý đường dẫn tương đối rõ ràng. Redirect nhạy cảm cần thiết kế luồng xác nhận phù hợp; không chỉ dựa vào kiểm tra phía client.
+If absolute URLs must be supported, parse with `new URL(value, base)`, validate scheme, host, and port/origin strictly against an allowlist, reject disallowed schemes, and handle relative paths explicitly. Sensitive redirects require appropriate confirmation flows; do not rely solely on client-side checks.
 
-## 10. Query parameter và SSRF
+## 10. Query parameters and SSRF
 
-Một API có thể nhận URL để tải ảnh, import feed hoặc tạo preview:
+An API might accept a URL to fetch images, import feeds, or generate previews:
 
 ~~~text
 GET /preview?url=https%3A%2F%2Fcdn.example.test%2Fimage.png
 ~~~
 
-Nếu server lấy tham số `url` rồi tự kết nối tới địa chỉ đó, chức năng có thể tạo **Server-Side Request Forgery (SSRF)**. Kẻ tấn công có thể tìm cách khiến backend truy cập dịch vụ nội bộ, loopback, metadata endpoint hoặc mạng không được phép.
+If the server reads the `url` parameter and connects to that address itself, the feature can create **Server-Side Request Forgery (SSRF)**. Attackers may try to make the backend access internal services, loopback, metadata endpoints, or unauthorized networks.
 
-Query parameter được percent-encode không làm URL đích đáng tin. Phòng vệ cần ở server:
+A percent-encoded query parameter does not make the target URL trustworthy. Defenses belong on the server:
 
-- Ưu tiên nhận **ID/tên tài nguyên** rồi ánh xạ sang URL cố định, thay vì nhận URL tùy ý.
-- Nếu nghiệp vụ cần URL, chỉ cho phép scheme phù hợp (thường `https`), host/port nằm trong allowlist và kiểm tra sau khi parse.
-- Kiểm tra DNS và địa chỉ IP đã resolve; chặn loopback, private, link-local, địa chỉ đặc biệt và các dải không được phép theo chính sách.
-- Chống DNS rebinding và redirect chain: kiểm tra lại từng đích sau redirect, giới hạn số redirect.
-- Áp dụng egress firewall, timeout, giới hạn dung lượng và giao thức; không gửi cookie hoặc credentials nội bộ tới đích.
-- Không chỉ dựa vào validation frontend hoặc regex trên URL thô.
+- Prefer accepting a **resource ID/name** mapped to a fixed URL rather than accepting arbitrary URLs.
+- If the business requirement needs a URL, permit only appropriate schemes (usually `https`), allowlisted hosts/ports, and validate after parsing.
+- Validate DNS and resolved IP addresses; block loopback, private, link-local, special-use, and policy-disallowed ranges.
+- Mitigate DNS rebinding and redirect chains: re-validate every destination after redirects and cap redirect counts.
+- Enforce egress firewalls, timeouts, size limits, and protocol restrictions; do not send internal cookies or credentials to external targets.
+- Do not rely solely on frontend validation or regex on raw URLs.
 
-Nếu URL được backend fetch, cần xem đây là một **quyền mạng của server** chứ không chỉ là tham số tìm kiếm.
+If a URL is fetched by the backend, treat it as a **server network capability**, not merely a search parameter.
 
-## 11. Query parameter và cache poisoning / cache confusion
+## 11. Query parameters and cache poisoning / cache confusion
 
-Cache có thể dùng URL (bao gồm query hoặc một phần query) làm cache key. Nếu cache và origin server hiểu query khác nhau, hoặc cache bỏ qua tham số có ảnh hưởng nội dung, có thể xảy ra **cache poisoning** hay **cache confusion**.
+Caches may use the URL (including the query or part of the query) as a cache key. If the cache and origin server interpret queries differently, or if the cache ignores a parameter that affects content, **cache poisoning** or **cache confusion** can happen.
 
-Ví dụ mô hình:
+Example model:
 
-- Backend dùng `?role=...` để quyết định nội dung.
-- CDN cấu hình bỏ qua key `role` khi tạo cache key.
-- Một response được tạo theo giá trị của một request có thể bị phục vụ cho request khác nếu các điều kiện cache phù hợp.
+- The backend uses `?role=...` to decide response content.
+- The CDN is configured to ignore the `role` key when computing the cache key.
+- A response generated for one request's parameter value can be served to another request if caching conditions align.
 
-Không phải mọi tham số lạ đều tạo cache poisoning. Cần hiểu chính xác cache key, quy tắc normalize, header `Vary`, trạng thái cacheability và logic backend.
+Not every unkeyed parameter causes cache poisoning. You must understand the exact cache key, normalization rules, `Vary` headers, cacheability state, and backend logic.
 
-Biện pháp:
+Measures:
 
-1. Xác định rõ query key nào ảnh hưởng representation.
-2. Đảm bảo cache key bao gồm mọi tham số có ảnh hưởng nội dung hoặc không cache response nhạy cảm.
-3. Không dùng query do người dùng kiểm soát để thay đổi quyền hoặc nội dung riêng tư mà không phân tách cache phù hợp.
-4. Cấu hình cache theo endpoint; dùng `Cache-Control: private` hoặc `no-store` cho dữ liệu nhạy cảm khi phù hợp.
-5. Kiểm thử qua đúng CDN/proxy đang triển khai, không chỉ gọi trực tiếp origin server.
+1. Explicitly identify which query keys affect the representation.
+2. Ensure the cache key includes all content-affecting parameters, or do not cache sensitive responses.
+3. Never use user-controlled queries to alter privileges or private content without proper cache isolation.
+4. Configure caching per endpoint; use `Cache-Control: private` or `no-store` for sensitive data where appropriate.
+5. Test through the actual deployed CDN/proxy, not just directly against the origin server.
 
-## 12. Query parameter và chữ ký URL
+## 12. Query parameters and signed URLs
 
-Một số hệ thống dùng **signed URL** để cấp quyền truy cập tạm thời vào tài nguyên:
+Some systems use **signed URLs** to grant temporary access to resources:
 
 ~~~text
 /download/report.pdf?expires=...&signature=...
 ~~~
 
-Chữ ký có thể phụ thuộc path, query, expiry, HTTP method, host hoặc các thành phần khác theo giao thức riêng. Nếu bên ký và bên xác minh chuẩn hóa khác nhau, có thể phát sinh lỗi xác thực hoặc bypass.
+The signature may depend on path, query, expiry, HTTP method, host, or other components under a custom protocol. If the signer and verifier normalize differently, authentication errors or bypasses can occur.
 
-Các điểm cần thống nhất:
+Points to align:
 
-- Quy tắc encode/decode, Unicode normalization và thứ tự tham số.
-- Xử lý tham số trùng tên: từ chối hay ký toàn bộ danh sách theo thứ tự.
-- Tham số nào nằm trong canonical request và tham số nào bị loại.
-- Quy tắc percent-encoding chữ hoa/thường, dấu cộng, dấu cách và ký tự reserved.
-- Hạn dùng, audience/resource, method, scope và chống replay nếu cần.
+- Encode/decode rules, Unicode normalization, and parameter ordering.
+- Handling duplicate parameter names: reject or sign the entire list in order.
+- Which parameters belong in the canonical request and which are excluded.
+- Percent-encoding case rules, plus signs, spaces, and reserved characters.
+- Expiration, audience/resource, method, scope, and replay protection if needed.
 
-Không tự ý gọi `URLSearchParams.sort()` trước khi xác minh chữ ký nếu thuật toán ký yêu cầu một dạng canonicalization khác. Tương tự, không decode rồi encode lại query đã ký theo quy tắc khác với phía phát hành.
+Do not arbitrarily call `URLSearchParams.sort()` before verifying a signature if the signing algorithm requires a different canonicalization format. Likewise, do not decode and re-encode a signed query using rules different from the issuer's.
 
-**Nguyên tắc:** Cả bên tạo chữ ký và bên kiểm tra phải dùng cùng một đặc tả canonicalization đã được kiểm thử. Không tự thiết kế thuật toán chữ ký URL từ việc nối chuỗi rồi hash; dùng thư viện/giao thức đã được xem xét bảo mật.
+**Principle:** Both signer and verifier must use the exact same tested canonicalization specification. Do not invent a URL signing algorithm by concatenating strings and hashing; use security-reviewed libraries/protocols.
 
-## 13. Query parameter và dữ liệu nhạy cảm
+## 13. Query parameters and sensitive data
 
-Query thường bị lưu ở nhiều nơi hơn người phát triển dự kiến:
+Queries are often stored in more places than developers expect:
 
-- Thanh địa chỉ và browser history.
-- Access log của web server, reverse proxy, CDN, WAF và APM.
-- Công cụ analytics, error reporting hoặc session replay nếu thu thập URL.
-- Liên kết được copy, gửi qua chat/email hoặc lưu bookmark.
-- Cache key và hệ thống giám sát.
-- `Referer` trong một số điều kiện điều hướng/request, tùy `Referrer-Policy` và quan hệ origin.
+- The address bar and browser history.
+- Access logs of web servers, reverse proxies, CDNs, WAFs, and APMs.
+- Analytics, error reporting, or session replay tools if they collect URLs.
+- Links copied, sent via chat/email, or bookmarked.
+- Cache keys and monitoring systems.
+- `Referer` headers under certain navigation/request conditions, depending on `Referrer-Policy` and origin relationships.
 
-Do đó, **không đặt mật khẩu, access token, session identifier, API key, dữ liệu thanh toán hoặc thông tin cá nhân nhạy cảm trong query** nếu có phương án phù hợp hơn.
+Therefore, **do not put passwords, access tokens, session identifiers, API keys, payment data, or sensitive personal information in queries** when better alternatives exist.
 
-Dùng HTTPS để bảo vệ dữ liệu trên đường truyền nhưng HTTPS **không ngăn URL xuất hiện trong log ở hai đầu, browser history hoặc hệ thống analytics**.
+Use HTTPS to protect data in transit, but HTTPS **does not prevent URLs from appearing in logs at either end, browser history, or analytics systems**.
 
-Ví dụ header giảm thông tin referrer:
+Example header reducing referrer leakage:
 
 ~~~http
 Referrer-Policy: strict-origin-when-cross-origin
 ~~~
 
-Chính sách này là mặc định phổ biến trên các trình duyệt hiện đại, nhưng ứng dụng có thể chọn chính sách khác. Khi chuyển cross-origin, thường chỉ gửi origin thay vì full path/query; cùng-origin có thể gửi URL đầy đủ hơn. Nếu URL có dữ liệu nhạy cảm, cách tốt nhất vẫn là **không đưa dữ liệu đó vào URL**.
+This policy is a common default in modern browsers, though applications may choose another policy. On cross-origin navigations, it normally sends only the origin rather than the full path/query; same-origin requests may send a fuller URL. If a URL contains sensitive data, the best approach remains **not putting that data in the URL**.
 
-### 13.1. Vì sao fragment và query có rủi ro khác nhau?
+### 13.1. Why do fragments and queries have different risks?
 
-| Thuộc tính | Query | Fragment |
+| Property | Query | Fragment |
 | --- | --- | --- |
-| Bắt đầu bằng | `?` | `#` |
-| Có trong request-target HTTP thông thường? | **Có** | **Không** |
-| Server nhận trực tiếp trong navigation request? | Thường có | Không |
-| JavaScript trên trang đọc được? | Có | Có |
-| Có thể vào browser history/URL được chia sẻ? | Có | Có |
-| Có thể bị ghi vào server/proxy access log qua URL? | Có | Không trực tiếp qua request-target |
-| Có thể bị code client gửi tiếp sang server? | Có | Có |
+| Starts with | `?` | `#` |
+| Present in normal HTTP request-target? | **Yes** | **No** |
+| Directly received by server in navigation requests? | Usually yes | No |
+| Readable by JavaScript on the page? | Yes | Yes |
+| Can enter browser history / shared URLs? | Yes | Yes |
+| Can be written to server/proxy access logs via URL? | Yes | Not directly via request-target |
+| Can be forwarded to the server by client code? | Yes | Yes |
 
-Query thường được server và proxy tiếp nhận trực tiếp nên cần quan tâm log, cache, analytics và server-side validation. Fragment thường nằm phía client nên cần chú ý DOM XSS, hash routing và script có quyền đọc URL. **Cả hai đều không phải nơi an toàn để cất bí mật.**
+Queries are typically received directly by servers and proxies, so logs, caches, analytics, and server-side validation matter. Fragments remain client-side, so DOM XSS, hash routing, and scripts with URL read access matter. **Neither is a safe place to store secrets.**
 
-## 14. Giới hạn kích thước, hiệu năng và từ chối dịch vụ
+## 14. Size limits, performance, and denial of service
 
-Không có một giới hạn độ dài URL duy nhất áp dụng cho mọi browser, proxy và server. Request line, header, CDN, framework và application server có các giới hạn cấu hình riêng. Query quá dài có thể bị từ chối, bị cắt hoặc làm tăng chi phí parse/log/cache.
+There is no single URL length limit across all browsers, proxies, and servers. Request lines, headers, CDNs, frameworks, and application servers each have their own configurable limits. Overly long queries can be rejected, truncated, or increase parse/log/cache overhead.
 
-Các biện pháp:
+Measures:
 
-- Đặt giới hạn độ dài URL và từng giá trị query ở edge và backend.
-- Giới hạn số lượng tham số, số giá trị lặp và độ sâu cấu trúc nếu framework hỗ trợ nested query.
-- Giới hạn page size, số filter và độ phức tạp của biểu thức tìm kiếm.
-- Dùng POST/body cho payload lớn hoặc dữ liệu có cấu trúc khi hợp đồng API phù hợp; body vẫn phải validate và bảo vệ.
-- Giới hạn chi phí truy vấn database và áp dụng rate limit.
-- Trả lỗi rõ ràng khi query vượt giới hạn, không âm thầm diễn giải theo cách khác nhau ở từng tầng.
+- Enforce URL length and individual query value length limits at the edge and backend.
+- Limit parameter counts, repeated value counts, and nesting depth if the framework supports nested queries.
+- Limit page size, filter count, and search expression complexity.
+- Use POST/body for large payloads or structured data when the API contract fits; bodies still require validation and protection.
+- Bound database query cost and enforce rate limits.
+- Return clear errors when queries exceed limits rather than silently interpreting them differently at each layer.
 
-Không coi chuyển dữ liệu từ query sang body là giải pháp bảo mật tự động: dữ liệu trong body cũng là input không tin cậy và vẫn có thể được log nếu hệ thống cấu hình như vậy.
+Do not treat moving data from query to body as an automatic security solution: body data is also untrusted input and can still be logged if the system is configured to capture it.
 
-## 15. Ví dụ thiết kế endpoint tìm kiếm an toàn
+## 15. Example of designing a secure search endpoint
 
-Giả sử API hỗ trợ:
+Suppose an API supports:
 
 ~~~text
 GET /v1/products?q=keyboard&category=computer&page=2&sort=price
 ~~~
 
-Một hợp đồng hợp lý có thể định nghĩa:
+A reasonable contract might define:
 
-| Key | Kiểu | Quy tắc |
+| Key | Type | Rules |
 | --- | --- | --- |
-| `q` | String tùy chọn | Tối đa 100 ký tự; không dùng làm HTML; chuẩn hóa theo quy tắc tìm kiếm. |
-| `category` | Enum tùy chọn | Chỉ nhận các category server hỗ trợ. |
-| `page` | Integer | Mặc định 1; từ 1 đến giới hạn đã định. |
-| `sort` | Enum | `name`, `price` hoặc `createdAt`. |
-| `tag` | Multi-value | Cho phép lặp có chủ đích; giới hạn số tag và validate từng giá trị. |
+| `q` | Optional string | Max 100 chars; not rendered as HTML; normalized per search rules. |
+| `category` | Optional enum | Accepts only server-supported categories. |
+| `page` | Integer | Default 1; from 1 up to a defined limit. |
+| `sort` | Enum | `name`, `price`, or `createdAt`. |
+| `tag` | Multi-value | Explicitly permits repetition; caps tag count and validates each value. |
 
-Ví dụ kiểm tra ở frontend để cải thiện UX:
+Frontend validation example to improve UX:
 
 ~~~js
 const url = new URL("/v1/products", "https://api.example.test");
@@ -669,18 +669,18 @@ url.searchParams.append("tag", "compact");
 console.log(url.href);
 ~~~
 
-Nhưng frontend validation chỉ cải thiện trải nghiệm. Backend phải parse request, từ chối key/giá trị sai, áp dụng query parameterized, kiểm tra quyền nếu dữ liệu cá nhân, giới hạn page size và đảm bảo response cache đúng.
+However, frontend validation only improves user experience. The backend must parse the request, reject invalid keys/values, apply parameterized queries, enforce permissions if data is private, cap page sizes, and ensure proper response caching.
 
-### 15.1. Pseudocode backend minh họa
+### 15.1. Illustrative backend pseudocode
 
 ~~~js
 async function listProducts(request, currentUser) {
   const params = request.query;
 
-  // Hợp đồng đơn trị: từ chối nếu parser cung cấp nhiều giá trị.
+  // Single-value contract: reject if parser yields multiple values.
   const pageValues = getAllQueryValues(request, "page");
   if (pageValues.length > 1) {
-    throw badRequest("page chỉ được xuất hiện một lần");
+    throw badRequest("page must appear only once");
   }
 
   const page = parseBoundedInteger(pageValues[0] ?? "1", {
@@ -690,13 +690,13 @@ async function listProducts(request, currentUser) {
 
   const sortInput = getSingleQueryValue(request, "sort", "createdAt");
   const sortColumn = SORT_ALLOWLIST[sortInput];
-  if (!sortColumn) throw badRequest("sort không hợp lệ");
+  if (!sortColumn) throw badRequest("Invalid sort");
 
   const category = validateCategory(
     getSingleQueryValue(request, "category", "")
   );
 
-  // Query values được bind; identifier được map từ allowlist.
+  // Query values are bound; identifier is mapped from allowlist.
   return database.query(
     "SELECT id, name, price FROM products WHERE category = ? ORDER BY " +
       sortColumn +
@@ -706,35 +706,35 @@ async function listProducts(request, currentUser) {
 }
 ~~~
 
-Đây là pseudocode minh họa, các hàm parse và driver cần được triển khai theo framework/database cụ thể. Điểm quan trọng là **không dùng raw query string làm logic quyền**, và không ghép giá trị client vào SQL.
+This is illustrative pseudocode; parsing helpers and drivers must be implemented per the specific framework/database. The key point is **never using raw query strings for permission logic**, and never concatenating client values into SQL.
 
-## 16. Thực hành A — Quan sát query trong Network
+## 16. Hands-on A — Observing queries in Network
 
-Dùng trang local/staging bạn kiểm soát. Mở DevTools → **Network**, bật Preserve log nếu cần và truy cập:
+Use a local/staging page you control. Open DevTools → **Network**, enable Preserve log if needed, and visit:
 
 ~~~text
 http://localhost:3000/search?q=browser&page=2#results
 ~~~
 
-Quan sát request document:
+Inspect the document request:
 
 ~~~http
 GET /search?q=browser&page=2 HTTP/1.1
 Host: localhost:3000
 ~~~
 
-Ghi lại:
+Record:
 
-1. Query xuất hiện trong request URL.
-2. Fragment `#results` không nằm trong request-target.
-3. Nếu thay `q` hoặc `page`, request URL và cache key có thể thay đổi.
-4. Nếu chỉ đổi fragment trên cùng tài liệu, browser thường không gửi lại request document.
+1. The query appears in the request URL.
+2. The fragment `#results` is not in the request-target.
+3. If `q` or `page` changes, the request URL and cache key can change.
+4. If only the fragment changes on the same document, the browser typically does not resend a document request.
 
-**Kết luận:** Query và fragment có vai trò khác nhau trong navigation và request.
+**Conclusion:** Query and fragment serve different roles in navigation and requests.
 
-## 17. Thực hành B — Percent-encoding và dấu cộng
+## 17. Hands-on B — Percent-encoding and plus signs
 
-Mở Console:
+Open Console:
 
 ~~~js
 const params = new URLSearchParams();
@@ -748,24 +748,24 @@ console.log(parsed.get("q"));
 console.log(parsed.get("note"));
 ~~~
 
-Đối chiếu với:
+Compare with:
 
 ~~~js
 new URLSearchParams("q=C++").get("q");   // "C  "
 new URLSearchParams("q=C%2B%2B").get("q"); // "C++"
 ~~~
 
-Thử nhập các giá trị có `&`, `=`, `#`, dấu cách, dấu `+` và chữ Việt. Kiểm tra serialize/parse trả lại đúng chuỗi gốc. Không tự decode thêm nếu API đã parse.
+Try entering values with `&`, `=`, `#`, spaces, `+`, and Vietnamese letters. Verify serialization/parsing returns the exact original string. Do not decode again manually if the API has already parsed it.
 
-## 18. Thực hành C — Duplicate parameter và parser differential
+## 18. Hands-on C — Duplicate parameters and parser differentials
 
-Tạo request thử nghiệm:
+Create a test request:
 
 ~~~text
 http://localhost:3000/demo?role=user&role=admin
 ~~~
 
-Trong Console:
+In Console:
 
 ~~~js
 const params = new URLSearchParams(location.search);
@@ -774,31 +774,31 @@ console.log(params.get("role"));
 console.log(params.getAll("role"));
 ~~~
 
-Sau đó gửi cùng URL tới một endpoint local có log kết quả parse theo framework đang dùng. So sánh:
+Then send the same URL to a local endpoint that logs how your framework parses it. Compare:
 
-- Framework có trả string hay array?
-- Nó lấy giá trị đầu, cuối hay tất cả?
-- Middleware validation và handler nghiệp vụ có nhận cùng cách parse không?
-- Reverse proxy hoặc cache có normalize/loại bỏ duplicate không?
+- Does the framework return a string or an array?
+- Does it take the first value, the last value, or all values?
+- Do validation middleware and the business handler receive the same parsed representation?
+- Does a reverse proxy or cache normalize or drop duplicates?
 
-Không thử trên hệ thống không được phép. **Kết luận:** API phải định nghĩa duplicate key một cách rõ ràng và mọi tầng phải dùng cùng một cách diễn giải.
+Do not test on unauthorized systems. **Conclusion:** APIs must define duplicate keys explicitly and every layer must share the same interpretation.
 
-## 19. Thực hành D — DOM XSS source/sink từ query
+## 19. Hands-on D — DOM XSS source/sink from queries
 
-Tạo một trang test có:
+Create a test page with:
 
 ~~~html
 <div id="unsafe"></div>
 <div id="safe"></div>
 ~~~
 
-Mở trang với query chứa markup vô hại đã encode:
+Open the page with a query containing harmless encoded markup:
 
 ~~~text
 http://localhost:3000/demo?q=%3Cb%3Ehello%3C%2Fb%3E
 ~~~
 
-Trong Console:
+In Console:
 
 ~~~js
 const q = new URLSearchParams(location.search).get("q") ?? "";
@@ -807,23 +807,23 @@ document.querySelector("#unsafe").innerHTML = q;
 document.querySelector("#safe").textContent = q;
 ~~~
 
-Quan sát tab Elements:
+Inspect the Elements tab:
 
-- Vùng `unsafe` tạo node `<b>`.
-- Vùng `safe` giữ chuỗi như text, không tạo element từ input.
+- The `unsafe` container creates a `<b>` node.
+- The `safe` container preserves the string as text without creating elements from input.
 
-Đây là phép thử minh họa ranh giới **data → HTML parser**, không cần chạy payload script. Trong code production, không đưa input không tin cậy vào `innerHTML`.
+This test demonstrates the **data → HTML parser** boundary without running script payloads. In production code, never pass untrusted input into `innerHTML`.
 
-## 20. Thực hành E — Open redirect và allowlist
+## 20. Hands-on E — Open redirects and allowlists
 
-Tạo một trang demo có query `next`. Đầu tiên chỉ hiển thị giá trị bằng `textContent`:
+Create a demo page with a `next` query. First, simply display the value with `textContent`:
 
 ~~~js
 const next = new URLSearchParams(location.search).get("next") ?? "";
 document.querySelector("#next-value").textContent = next;
 ~~~
 
-Thử các giá trị:
+Test these values:
 
 ~~~text
 ?next=account
@@ -832,7 +832,7 @@ Thử các giá trị:
 ?next=%2F%2Foutside.test
 ~~~
 
-Sau đó triển khai route-key allowlist:
+Then implement a route-key allowlist:
 
 ~~~js
 const allowed = {
@@ -846,51 +846,51 @@ const target = allowed[key] ?? "/";
 console.log(target);
 ~~~
 
-Không điều hướng tới URL tùy ý trong bài thử. Ghi nhận rằng route key hợp lệ được ánh xạ thành path cố định; các giá trị khác trở về trang mặc định.
+Do not navigate to arbitrary URLs during the exercise. Note that valid route keys map to fixed paths; all other values fall back to the default page.
 
-## 21. Checklist review query parameter
+## 21. Query parameter review checklist
 
-- [ ] Dùng `URL` và `URLSearchParams` thay vì tự tách chuỗi.
-- [ ] Xác định schema: key cho phép, kiểu, bắt buộc/tùy chọn, giá trị mặc định và độ dài tối đa.
-- [ ] Định nghĩa chính sách duplicate key cho từng endpoint; kiểm tra cách parser ở proxy, middleware và handler.
-- [ ] Phân biệt key vắng mặt, key rỗng, key lặp và tên key khác chữ hoa/thường.
-- [ ] Xử lý percent-encoding, UTF-8 và dấu `+` nhất quán; tránh double-decoding.
-- [ ] Validate ở server; frontend validation chỉ hỗ trợ UX.
-- [ ] Dùng parameterized query cho giá trị SQL và allowlist cho identifier/sort.
-- [ ] Không chèn query vào HTML bằng sink nguy hiểm; dùng text sink, encode/sanitize đúng ngữ cảnh, CSP và Trusted Types khi phù hợp.
-- [ ] Với `redirect` hoặc `next`, dùng route allowlist hoặc kiểm tra URL đích chính xác.
-- [ ] Với query chứa URL để server fetch, đánh giá SSRF và giới hạn egress/redirect/DNS.
-- [ ] Kiểm tra cache key có bao gồm mọi tham số ảnh hưởng response; không cache dữ liệu nhạy cảm sai phạm vi.
-- [ ] Không đưa bí mật vào query; rà soát history, logs, analytics, referrer và URL được chia sẻ.
-- [ ] Giới hạn tổng độ dài URL, số key, số giá trị lặp, page size và chi phí truy vấn.
-- [ ] Với signed URL, thống nhất canonicalization và xử lý duplicate/encoding giữa bên ký và xác minh.
-- [ ] Kiểm tra authorization/ownership độc lập với giá trị query.
+- [ ] Use `URL` and `URLSearchParams` instead of manual string splitting.
+- [ ] Define the schema: allowed keys, types, required/optional, default values, and maximum lengths.
+- [ ] Define duplicate key policies per endpoint; verify how proxy, middleware, and handler parsers behave.
+- [ ] Distinguish absent keys, empty keys, repeated keys, and key name casing.
+- [ ] Handle percent-encoding, UTF-8, and `+` consistently; avoid double-decoding.
+- [ ] Validate on the server; frontend validation only aids UX.
+- [ ] Use parameterized queries for SQL values and allowlists for identifiers/sort columns.
+- [ ] Do not insert queries into HTML via dangerous sinks; use text sinks, context-aware encoding/sanitization, CSP, and Trusted Types where appropriate.
+- [ ] For `redirect` or `next`, use route allowlists or strict target URL checks.
+- [ ] For queries containing URLs fetched by the server, evaluate SSRF and restrict egress/redirects/DNS.
+- [ ] Verify cache keys include all response-affecting parameters; do not cache sensitive data out of scope.
+- [ ] Never put secrets in queries; audit history, logs, analytics, referrers, and shared URLs.
+- [ ] Cap total URL length, key counts, duplicate value counts, page sizes, and query cost.
+- [ ] For signed URLs, align canonicalization and duplicate/encoding handling between signer and verifier.
+- [ ] Enforce authorization/ownership independently of query values.
 
-## 22. Những ngộ nhận thường gặp
+## 22. Common misconceptions
 
-| Nhận định | Đánh giá | Giải thích |
+| Statement | Assessment | Explanation |
 | --- | --- | --- |
-| “Query parameter không được gửi tới server.” | **Sai** | Query thường có trong HTTP request-target. |
-| “Query và fragment giống nhau.” | **Sai** | Query thường gửi tới server; fragment không nằm trong request-target thông thường. |
-| “Percent-encoding ngăn XSS hoặc SQL injection.” | **Sai** | Encoding biểu diễn dữ liệu; không thay validation, output encoding hay parameterized query. |
-| “`URLSearchParams.get` trả tất cả giá trị.” | **Sai** | Nó trả giá trị đầu tiên; dùng `getAll` để lấy danh sách. |
-| “Key lặp luôn lấy giá trị cuối.” | **Sai** | Hành vi phụ thuộc parser/framework; phải kiểm chứng. |
-| “Dấu `+` luôn là dấu cộng.” | **Sai** | Trong form URL encoding, `+` thường decode thành dấu cách. |
-| “Đã validate ở frontend thì backend có thể tin.” | **Sai** | Client có thể bị sửa hoặc bỏ qua hoàn toàn. |
-| “Query ID hợp lệ nghĩa là user được quyền truy cập.” | **Sai** | Cần authorization và kiểm tra ownership. |
-| “Dùng query để redirect là vô hại.” | **Sai** | Có thể tạo open redirect và phishing. |
-| “HTTPS khiến query không xuất hiện trong log.” | **Sai** | HTTPS bảo vệ trên đường truyền; endpoint/proxy vẫn có thể log URL. |
-| “Đưa URL đích vào query rồi encode là chống SSRF.” | **Sai** | Backend vẫn cần allowlist, kiểm tra IP/DNS, redirect và egress. |
-| “Sắp xếp query trước khi ký luôn đúng.” | **Sai** | Canonicalization phải theo đúng đặc tả chữ ký. |
+| “Query parameters are not sent to the server.” | **False** | Queries are normally included in the HTTP request-target. |
+| “Queries and fragments are the same.” | **False** | Queries are normally sent to the server; fragments are not part of a normal request-target. |
+| “Percent-encoding prevents XSS or SQL injection.” | **False** | Encoding represents data; it does not replace validation, output encoding, or parameterized queries. |
+| “`URLSearchParams.get` returns all values.” | **False** | It returns the first value; use `getAll` to retrieve the list. |
+| “Repeated keys always take the last value.” | **False** | Behavior depends on the parser/framework; it must be verified. |
+| “`+` is always a literal plus sign.” | **False** | In form URL encoding, `+` usually decodes to a space. |
+| “If validated on the frontend, the backend can trust it.” | **False** | Clients can be modified or bypassed completely. |
+| “A valid query ID means the user has access.” | **False** | Authorization and ownership checks are required. |
+| “Using queries for redirects is harmless.” | **False** | Can create open redirects and phishing. |
+| “HTTPS keeps queries out of logs.” | **False** | HTTPS protects data in transit; endpoints/proxies can still log URLs. |
+| “Putting a target URL in a query and encoding it stops SSRF.” | **False** | The backend still needs allowlists, IP/DNS checks, redirect checks, and egress rules. |
+| “Sorting query params before signing is always right.” | **False** | Canonicalization must follow the exact signature specification. |
 
-## 23. Tổng kết
+## 23. Summary
 
-Query parameter là một phần của URL thường được dùng để chuyển dữ liệu từ client tới server. Vì query thường nằm trong HTTP request-target, nó có thể đi qua nhiều tầng: browser, proxy, CDN, web server, framework, application và database. Mỗi tầng có thể parse, normalize, cache hoặc log theo cách khác nhau.
+Query parameters are a part of URLs commonly used to pass data from client to server. Because queries usually appear in the HTTP request-target, they can traverse many layers: browser, proxy, CDN, web server, framework, application, and database. Each layer may parse, normalize, cache, or log them differently.
 
-Hãy giữ ba nguyên tắc:
+Keep three principles in mind:
 
-1. **Dùng parser và encoder chuẩn:** `URL` và `URLSearchParams` xử lý cấu trúc, percent-encoding và duplicate key rõ ràng hơn việc tự ghép chuỗi. Nhưng parse thành công không đồng nghĩa dữ liệu hợp lệ.
-2. **Validate và authorize ở server:** xác định schema, giới hạn, duplicate policy, parameterized query, allowlist redirect và SSRF defense. Query không phải bằng chứng danh tính hoặc quyền truy cập.
-3. **Đánh giá toàn bộ vòng đời dữ liệu:** query có thể vào DOM, SQL, URL fetch, cache, log, history và referrer. Dùng sink an toàn, không lưu bí mật trong URL và kiểm thử các tầng có cùng cách diễn giải.
+1. **Use standard parsers and encoders:** `URL` and `URLSearchParams` handle structure, percent-encoding, and duplicate keys far more cleanly than string concatenation. However, parsing successfully does not mean the data is valid.
+2. **Validate and authorize on the server:** define schemas, limits, duplicate policies, parameterized queries, redirect allowlists, and SSRF defenses. Queries are not proof of identity or access rights.
+3. **Evaluate the full data lifecycle:** queries can flow into the DOM, SQL, URL fetches, caches, logs, history, and referrers. Use safe sinks, keep secrets out of URLs, and test that all layers share the same interpretation.
 
-Khi review một endpoint, hãy tự hỏi: **query này được ai tạo, được parse ở bao nhiêu tầng, mỗi key có kiểu và miền giá trị nào, nó ảnh hưởng tài nguyên hoặc quyền gì, và có thể bị ghi lại hoặc chuyển tiếp tới đâu?** Trả lời được những câu hỏi này giúp ứng dụng xử lý URL đúng và giảm đáng kể các lỗi bảo mật do encoding và input không tin cậy.
+When reviewing an endpoint, ask yourself: **who generates this query, how many layers parse it, what type and value range does each key have, what resources or permissions does it affect, and where might it be logged or forwarded?** Answering these questions helps applications handle URLs correctly and greatly reduces security bugs caused by encoding and untrusted input.

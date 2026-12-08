@@ -1,14 +1,14 @@
-# BITOP và kết hợp nhiều bitmap trong Redis
+# BITOP and Combining Multiple Bitmaps in Redis
 
-Bitmap trong Redis là cách dùng các **bit của một giá trị String** để biểu diễn trạng thái nhị phân. Thay vì tạo một khóa riêng cho từng học viên và từng ngày, hệ thống có thể dùng bit tại một vị trí xác định để ghi nhận “đã hoạt động”, “đã hoàn thành bài” hoặc “đang thuộc nhóm được xét”. Khi cần kết hợp các tập trạng thái này, **`BITOP`** thực hiện những phép toán bit **AND, OR, XOR, NOT** trực tiếp trên Redis.
+A Bitmap in Redis is a way of using the **bits of a String value** to represent binary states. Instead of creating a separate key for each student and each day, a system can use a bit at a designated position to record "was active", "completed the lesson", or "belongs to the target group". When these state sets need to be combined, **`BITOP`** performs bitwise **AND, OR, XOR, and NOT** operations directly on Redis.
 
-Ví dụ, hệ thống học trực tuyến muốn trả lời: “Bao nhiêu học viên vừa đăng nhập **và** hoàn thành bài học?”, “Có bao nhiêu học viên có **ít nhất một** trong hai hoạt động?”, hay “Ai chỉ xuất hiện trong **một** tập?”. Nếu các bitmap dùng cùng một cách ánh xạ học viên thành vị trí bit, những câu hỏi đó có thể được giải bằng `BITOP` rồi `BITCOUNT` mà không cần truyền toàn bộ danh sách học viên về Java.
+For example, an online learning platform wants to answer: "How many students both logged in **and** completed the lesson?", "How many students had **at least one** of the two activities?", or "Who appeared in **only one** set?". If the bitmaps use the same mapping from students to bit positions, those questions can be answered with `BITOP` followed by `BITCOUNT` without transferring the entire student list to Java.
 
-Bài thuộc chương **Bitmap và Bitfield** của mô-đun `DATABASE_ENGINE_KEY_VALUE_REDIS`. Trọng tâm là cách kết hợp nhiều bitmap, hiểu chiều dài kết quả, dữ liệu bị thiếu, TTL, hiệu năng, Redis Cluster và lựa chọn kiến trúc phù hợp. Các phép tính ở đây tạo dữ liệu trên những khóa String; chúng **không** tự giải quyết vấn đề ánh xạ ID, tính nhất quán giữa Redis và database, persistence, replication hoặc cache invalidation.
+This lesson belongs to the **Bitmaps and Bitfields** chapter of module `DATABASE_ENGINE_KEY_VALUE_REDIS`. It focuses on combining multiple bitmaps, understanding result length, missing data, TTL, performance, Redis Cluster, and architectural trade-offs. These operations write data to String keys; they **do not** automatically solve ID mapping, consistency between Redis and a database, persistence, replication, or cache invalidation.
 
-## 1. Ôn tập: Redis bitmap là String được nhìn theo bit
+## 1. Review: A Redis Bitmap Is a String Viewed as Bits
 
-Redis không có kiểu `bitmap` độc lập. Bitmap được lưu bên trong **String**, và các lệnh như `SETBIT`, `GETBIT`, `BITCOUNT`, `BITFIELD`, `BITOP` thao tác với những byte của String đó. Vì vậy:
+Redis has no standalone `bitmap` type. Bitmaps are stored inside **Strings**, and commands such as `SETBIT`, `GETBIT`, `BITCOUNT`, `BITFIELD`, and `BITOP` operate on the bytes of that String. Thus:
 
 ```redis
 SETBIT lab:bitmap:intro 0 1
@@ -20,33 +20,33 @@ GETBIT lab:bitmap:intro 0
 GETBIT lab:bitmap:intro 3
 ```
 
-Kết quả dự kiến:
+Expected output:
 
-- `TYPE` trả `string`, không phải `bitmap`.
-- `STRLEN` trả **1 byte** vì bit cao nhất đã dùng là offset 3, nằm trong byte đầu.
-- `BITCOUNT` trả **2** vì có đúng hai bit bằng 1.
-- `GETBIT ... 0` và `GETBIT ... 3` đều trả `1`.
+- `TYPE` returns `string`, not `bitmap`.
+- `STRLEN` returns **1 byte** because the highest used bit is offset 3, which fits inside the first byte.
+- `BITCOUNT` returns **2** because exactly two bits equal 1.
+- `GETBIT ... 0` and `GETBIT ... 3` both return `1`.
 
-### Bit offset không phải byte offset
+### Bit Offsets Are Not Byte Offsets
 
-Redis đánh số bit từ **0**. Trong mỗi byte, bit ở vị trí **cao nhất** (most significant bit) được đánh số trước:
+Redis numbers bits starting from **0**. Within each byte, the **highest-order** bit (most significant bit) is numbered first:
 
 ```text
-Offset bit:     0 1 2 3 4 5 6 7 | 8 9 10 11 12 13 14 15
+Bit offset:     0 1 2 3 4 5 6 7 | 8 9 10 11 12 13 14 15
 Byte index:     0 0 0 0 0 0 0 0 | 1 1  1  1  1  1  1  1
 
-SETBIT key 0 1 -> byte đầu có dạng 10000000 (0x80)
-SETBIT key 7 1 -> byte đầu có dạng 00000001 (0x01)
-SETBIT key 8 1 -> byte thứ hai có dạng 10000000
+SETBIT key 0 1 -> first byte is 10000000 (0x80)
+SETBIT key 7 1 -> first byte is 00000001 (0x01)
+SETBIT key 8 1 -> second byte is 10000000
 ```
 
-Một byte chứa 8 bit; khoảng 8 vị trí là offset `0..7`, tiếp theo `8..15`. Nếu ghi `SETBIT key 1000000 1`, Redis phải tạo giá trị String đủ dài để chứa offset đó, kể cả phần lớn các bit ở giữa bằng 0. **ID học viên rất lớn nhưng thưa thớt có thể làm bộ nhớ tăng bất thường**; không nên dùng trực tiếp ID database làm offset nếu chưa đánh giá độ phân bố.
+One byte holds 8 bits; the first 8 positions are offsets `0..7`, followed by `8..15`. If you run `SETBIT key 1000000 1`, Redis must create a String value long enough to cover that offset, even if most bits in between are 0. **Very large yet sparse student IDs can cause abnormal memory growth**; do not use database IDs directly as offsets without evaluating their distribution.
 
-Với tất cả các bitmap cần kết hợp, **cùng một offset phải mang cùng ý nghĩa**. Nếu offset 7 trong bitmap hoạt động đại diện học viên 42 nhưng trong bitmap hoàn thành lại đại diện học viên 99, kết quả `AND` hay `OR` vẫn hợp lệ ở mức byte nhưng **sai ở mức nghiệp vụ**.
+Across all bitmaps being combined, **the same offset must carry the same meaning**. If offset 7 in the activity bitmap represents student 42 while in the completion bitmap it represents student 99, the `AND` or `OR` result is still valid at the byte level yet **wrong at the business level**.
 
-## 2. BITOP làm gì và trả về gì?
+## 2. What Does BITOP Do and Return?
 
-Cú pháp:
+Syntax:
 
 ```text
 BITOP AND destkey srckey [srckey ...]
@@ -55,30 +55,30 @@ BITOP XOR destkey srckey [srckey ...]
 BITOP NOT destkey srckey
 ```
 
-| Phép toán | Quy tắc cho từng vị trí bit | Ví dụ nhu cầu |
+| Operation | Rule at each bit position | Example need |
 | --- | --- | --- |
-| **AND** | Kết quả là 1 **chỉ khi mọi nguồn** có bit 1 | Học viên vừa online **và** hoàn thành |
-| **OR** | Kết quả là 1 khi **ít nhất một nguồn** có bit 1 | Có hoạt động online **hoặc** hoàn thành |
-| **XOR** | Kết quả là 1 khi số nguồn có bit 1 là **lẻ** | Với hai tập: chỉ thuộc đúng một tập |
-| **NOT** | Đảo mọi bit 0 ↔ 1 của **một nguồn duy nhất** | Tạo mặt nạ bù trong phạm vi các byte nguồn |
+| **AND** | Result is 1 **only when every source** has bit 1 | Students both online **and** completed |
+| **OR** | Result is 1 when **at least one source** has bit 1 | Had online activity **or** completed |
+| **XOR** | Result is 1 when the number of sources with bit 1 is **odd** | For two sets: belongs to **exactly one** set |
+| **NOT** | Flips every bit 0 ↔ 1 of **a single source** | Build a complement mask within the source's byte range |
 
-**`BITOP` không trả về số bit bằng 1.** Nó ghi kết quả vào `destkey` và trả về **số byte của String kết quả**. Muốn đếm thành viên thỏa điều kiện, gọi `BITCOUNT destkey`; muốn xem một offset cụ thể, gọi `GETBIT destkey offset`.
+**`BITOP` does not return the count of 1 bits.** It writes the result to `destkey` and returns the **byte length of the resulting String**. To count matching members, call `BITCOUNT destkey`; to inspect a specific offset, call `GETBIT destkey offset`.
 
-Các đặc tính khác:
+Additional properties:
 
-1. Nguồn và đích đều là **Redis String**. Nếu một khóa nguồn có kiểu Hash, Set, List hoặc Sorted Set, lệnh có thể trả `WRONGTYPE`.
-2. `AND`, `OR`, `XOR` nhận một hoặc nhiều khóa nguồn; `NOT` yêu cầu **đúng một** nguồn vì là phép phủ định đơn ngôi.
-3. `BITOP` **ghi đè** giá trị cũ của đích. Không nên chọn đích là khóa nguồn quan trọng hoặc một khóa đang chứa dữ liệu khác mà chưa có kế hoạch thay thế.
-4. Khi nguồn có chiều dài khác nhau, Redis tính kết quả trên chiều dài **nguồn dài nhất** với các bit thiếu của nguồn ngắn hơn được coi là **0**. Với `NOT`, kết quả dài đúng bằng chiều dài của nguồn duy nhất.
-5. Nguồn **không tồn tại** được coi như có những bit 0 trong phép tính. Khi sử dụng nhiều nguồn, cần phân biệt “không có dữ liệu vì chưa khởi tạo” với “mọi bit thật sự bằng 0” ở tầng nghiệp vụ.
+1. Sources and destination are all **Redis Strings**. If a source key is a Hash, Set, List, or Sorted Set, the command returns `WRONGTYPE`.
+2. `AND`, `OR`, and `XOR` accept one or more source keys; `NOT` requires **exactly one** source because it is a unary negation.
+3. `BITOP` **overwrites** the previous value of the destination. Never pick an important source key or a key holding unrelated data as the destination without a replacement plan.
+4. When sources have different lengths, Redis computes the result over the length of **the longest source**, treating missing bits of shorter sources as **0**. For `NOT`, the result length equals the length of the single source.
+5. A **nonexistent** source is treated as having 0 bits during the operation. When combining multiple sources, your business logic must distinguish "missing data because uninitialized" from "every bit genuinely equal to 0".
 
-Trong Redis Cluster, các khóa nguồn và đích của một `BITOP` nhiều khóa phải được định tuyến sao cho thỏa quy tắc **cùng hash slot**. Phần 10 trình bày cách chọn hash tag và đánh đổi khi phân vùng.
+In Redis Cluster, all source and destination keys of a multi-key `BITOP` must be routed to satisfy the **same hash slot** rule. Section 10 explains choosing hash tags and partitioning trade-offs.
 
-## 3. Ví dụ chính: hai bitmap có chung bảng ánh xạ
+## 3. Main Example: Two Bitmaps Sharing a Mapping Table
 
-Một hệ thống lớp học có thể giữ bảng ánh xạ ổn định từ chỉ số bit sang ID học viên:
+A classroom system can maintain a stable mapping table from bit index to student ID:
 
-| Bit offset | ID học viên minh họa |
+| Bit offset | Illustrative student ID |
 | ---: | --- |
 | 0 | `student:7` |
 | 2 | `student:8` |
@@ -86,14 +86,14 @@ Một hệ thống lớp học có thể giữ bảng ánh xạ ổn định t�
 | 5 | `student:15` |
 | 6 | `student:20` |
 
-Các offset khác trong byte đầu hiện **chưa có người học tương ứng**. Cần quản lý bảng ánh xạ này ở nơi có độ bền phù hợp; Redis không tự tạo hay bảo vệ quan hệ “offset ↔ ID”.
+Other offsets in the first byte currently **have no assigned student**. This mapping table must be managed in a store with appropriate durability; Redis does not create or protect the "offset ↔ ID" relationship automatically.
 
-Ta đặt:
+Let:
 
-- Bitmap **A = active**: các offset `0, 2, 4, 6` bằng 1.
-- Bitmap **B = completed**: các offset `2, 4, 5` bằng 1.
+- Bitmap **A = active**: offsets `0, 2, 4, 6` equal 1.
+- Bitmap **B = completed**: offsets `2, 4, 5` equal 1.
 
-Tạo hai String bitmap từ Redis CLI trên môi trường thực hành riêng:
+Create both bitmap Strings via Redis CLI in a dedicated practice environment:
 
 ```redis
 DEL lab:bitmap:active lab:bitmap:completed
@@ -112,7 +112,7 @@ STRLEN lab:bitmap:active
 STRLEN lab:bitmap:completed
 ```
 
-`BITCOUNT` lần lượt trả **4** và **3**; mỗi String dài **1 byte**. Các byte là:
+`BITCOUNT` returns **4** and **3** respectively; each String is **1 byte** long. The bytes are:
 
 ```text
 Offset             0 1 2 3 4 5 6 7
@@ -120,18 +120,18 @@ Active      (A)    1 0 1 0 1 0 1 0  = 10101010 = 0xAA = 170
 Completed   (B)    0 0 1 0 1 1 0 0  = 00101100 = 0x2C =  44
 ```
 
-Có thể quan sát số nguyên của một byte đầu bằng lệnh Bitfield:
+You can inspect the integer value of the first byte with Bitfield:
 
 ```redis
 BITFIELD lab:bitmap:active GET u8 0
 BITFIELD lab:bitmap:completed GET u8 0
 ```
 
-`BITFIELD ... GET u8 0` giải nghĩa 8 bit tại offset 0 dưới dạng số nguyên không dấu; kết quả là **170** và **44**. Khi `GET` trả dữ liệu nhị phân, đừng dùng khả năng hiển thị ký tự của terminal để suy đoán byte.
+`BITFIELD ... GET u8 0` interprets the 8 bits at offset 0 as an unsigned integer; the results are **170** and **44**. When `GET` returns raw binary data, do not rely on terminal character rendering to guess bytes.
 
-## 4. BITOP AND — giao của các tập trạng thái
+## 4. BITOP AND — Intersection of State Sets
 
-Nếu API cần biết những người **vừa active vừa completed**:
+If an API needs those who are **both active and completed**:
 
 ```redis
 BITOP AND lab:bitmap:both lab:bitmap:active lab:bitmap:completed
@@ -141,7 +141,7 @@ GETBIT lab:bitmap:both 5
 BITFIELD lab:bitmap:both GET u8 0
 ```
 
-Kết quả:
+Result:
 
 ```text
 A             10101010
@@ -150,19 +150,19 @@ A AND B       00101000 = 0x28 = 40
 Offset = 1:         2, 4
 ```
 
-`BITOP` trả **1** vì chuỗi kết quả dài 1 byte; `BITCOUNT` trả **2** vì chỉ offset **2 và 4** cùng bằng 1 ở cả hai nguồn. `GETBIT ... 2` trả 1, còn `GETBIT ... 5` trả 0. `BITFIELD` trả số nguyên **40**.
+`BITOP` returns **1** because the result String is 1 byte long; `BITCOUNT` returns **2** because only offsets **2 and 4** are 1 in both sources. `GETBIT ... 2` returns 1, while `GETBIT ... 5` returns 0. `BITFIELD` returns the integer **40**.
 
-Phép AND đặc biệt hữu ích khi có **nhiều** nhóm điều kiện cùng ánh xạ offset, ví dụ người học vừa mở bài, đã đạt bài quiz và có quyền truy cập:
+`AND` is especially useful when **multiple** condition groups share the same offset mapping—for example, learners who opened the lesson, passed the quiz, and hold access permission:
 
 ```text
 BITOP AND result key:opened key:passed key:authorized
 ```
 
-Đây là ví dụ cú pháp, không phải một thiết kế phân quyền đã hoàn chỉnh: thông tin phân quyền quan trọng cần được cập nhật nhất quán và có nguồn dữ liệu có thẩm quyền. **Một bitmap cache lỗi thời không tự trở thành bằng chứng cấp quyền an toàn.**
+This is a syntax illustration, not a complete authorization design: critical permission data must be updated consistently from an authoritative source. **A stale cached bitmap does not by itself constitute safe authorization proof.**
 
-## 5. BITOP OR — hợp của các tập
+## 5. BITOP OR — Union of Sets
 
-Để tìm những người đã thực hiện **ít nhất một** trong hai hành động:
+To find those who performed **at least one** of the two actions:
 
 ```redis
 BITOP OR lab:bitmap:either lab:bitmap:active lab:bitmap:completed
@@ -178,17 +178,17 @@ A OR B        10101110 = 0xAE = 174
 Offset = 1:   0, 2, 4, 5, 6
 ```
 
-Kết quả `BITOP` dài **1 byte**, `BITCOUNT` bằng **5** và `BITFIELD ... GET u8 0` bằng **174**. Đây là công thức tập hợp:
+The `BITOP` result is **1 byte** long, `BITCOUNT` equals **5**, and `BITFIELD ... GET u8 0` equals **174**. This matches the set identity:
 
 \[
 |A \cup B| = |A| + |B| - |A \cap B| = 4 + 3 - 2 = 5
 \]
 
-Một ứng dụng có thể dùng OR để hợp nhất bitmap hoạt động của nhiều ngày, nhưng cần xác định rõ thời gian, tenant, lớp học và phiên bản bảng ánh xạ. Nếu các bitmap không cùng bộ ID, kết quả hợp nhất sẽ sai dù số học bit vẫn chạy.
+An application can use `OR` to merge activity bitmaps across multiple days, provided time window, tenant, cohort, and mapping-table version are clearly defined. If bitmaps do not share the same ID set, the merged result is wrong even though bitwise arithmetic still runs.
 
-## 6. BITOP XOR — các vị trí khác nhau
+## 6. BITOP XOR — Differing Positions
 
-Với **hai** bitmap, XOR biểu diễn phần tử có trong **đúng một** tập:
+With **two** bitmaps, `XOR` represents elements present in **exactly one** set:
 
 ```redis
 BITOP XOR lab:bitmap:only-one lab:bitmap:active lab:bitmap:completed
@@ -203,15 +203,15 @@ A XOR B       10000110 = 0x86 = 134
 Offset = 1:   0, 5, 6
 ```
 
-`BITCOUNT` trả **3**. Các offset 2, 4 xuất hiện trong cả A và B nên bị loại khỏi XOR.
+`BITCOUNT` returns **3**. Offsets 2 and 4 appear in both A and B, so they are excluded by `XOR`.
 
-**Chú ý khi có ba bitmap trở lên:** XOR không còn nghĩa là “thuộc đúng một tập”. Với ba nguồn, một offset bằng 1 trong **cả ba** tập vẫn cho kết quả 1 (ba là số lẻ). Với nhiều nguồn, XOR phù hợp khi cần kiểm tra **tính chẵn lẻ (parity)**, không phải phép “chọn những người chỉ có một loại hoạt động” theo nghĩa tổng quát.
+**Caution with three or more bitmaps:** `XOR` no longer means "belongs to exactly one set". With three sources, an offset equal to 1 in **all three** sets still evaluates to 1 (three is odd). With multiple sources, `XOR` is suited for checking **parity**, not "select users with only one activity type" in general.
 
-Muốn kiểm tra “chính xác một trong ba điều kiện”, bạn phải xây logic phù hợp, ví dụ kết hợp những phép giao/phủ định có giới hạn hoặc xử lý đếm điều kiện theo từng offset. Không thể suy trực tiếp từ một kết quả XOR nhiều nguồn.
+To check "exactly one of three conditions", you must build appropriate logic—such as bounded combinations of intersections and complements, or counting conditions per offset. You cannot infer it directly from a multi-source `XOR`.
 
-## 7. BITOP NOT — đảo bit và bẫy phần không sử dụng
+## 7. BITOP NOT — Bit Inversion and the Unused-Bit Trap
 
-`NOT` là phép đảo từng bit **trong số byte thực sự đang có** của một nguồn. Nó **không** biết bitmap có bao nhiêu ID hợp lệ.
+`NOT` performs bitwise inversion **across the bytes actually present** in a single source. It does **not** know how many valid IDs the bitmap represents.
 
 ```redis
 BITOP NOT lab:bitmap:not-active lab:bitmap:active
@@ -225,17 +225,17 @@ NOT A         01010101 = 0x55 = 85
 Offset = 1:   1, 3, 5, 7
 ```
 
-Kết quả dài 1 byte, `BITCOUNT` = **4**. Nhưng trong bảng ánh xạ của phần 3, offset 1, 3 và 7 **chưa chắc đại diện cho học viên nào**. Nếu đọc “NOT active” là “bốn học viên vắng mặt”, bạn đã đếm cả những offset **không thuộc tập học viên hợp lệ**.
+The result is 1 byte long, and `BITCOUNT` = **4**. However, in Section 3's mapping table, offsets 1, 3, and 7 **do not even correspond to any student**. Reading "NOT active" as "four absent students" would count offsets **outside the valid student set**.
 
-### Muốn đếm người không active, cần mặt nạ universe
+### Counting Inactive Users Requires a Universe Mask
 
-Đặt **U** là bitmap các offset có người học hợp lệ trong phạm vi đang xét. Muốn tính người hợp lệ nhưng không active:
+Let **U** be the bitmap of valid student offsets within the target scope. To compute valid yet inactive users:
 
 \[
 U \setminus A = U \land \neg A
 \]
 
-Nếu bitmap U và A cùng chiều dài, có thể dùng `NOT` trên A rồi `AND` với U. Tuy nhiên, nếu chiều dài khác nhau, cách này dễ gây lỗi padding. Một cách khác dựa trên giao và XOR, không phụ thuộc việc đảo những byte chưa tồn tại:
+If bitmaps U and A have the same length, you can take `NOT` on A and `AND` with U. However, if their lengths differ, that approach easily causes padding bugs. An alternative using intersection and `XOR`, which does not rely on inverting nonexistent bytes, is:
 
 \[
 U \setminus A = U \oplus (U \land A)
@@ -247,15 +247,15 @@ BITOP XOR lab:bitmap:universe-not-active lab:bitmap:universe lab:bitmap:intersec
 BITCOUNT lab:bitmap:universe-not-active
 ```
 
-Hai lệnh trên minh họa **công thức**; phải tạo `lab:bitmap:universe` với đúng các offset hợp lệ trước khi chạy để có kết quả nghiệp vụ. Nếu nguồn không tồn tại, Redis coi như toàn bit 0, và kết quả có thể không như mong đợi. Hai lệnh là hai thao tác riêng, nên nếu nguồn thay đổi giữa chúng, kết quả cũng có thể không nhất quán; phần 10 giải thích cách xử lý.
+These commands illustrate the **formula**; you must populate `lab:bitmap:universe` with the exact valid offsets first to get a meaningful business result. If a source is missing, Redis treats it as all 0 bits, which may yield unexpected results. Since these are two separate commands, concurrent writes between them can cause inconsistency; Section 10 explains how to handle this.
 
-Không nhầm `NOT` với thao tác “đảo toàn bộ một bitmap 2³² bit”. Nó chỉ đảo bit trong **chuỗi byte nguồn hiện có**, không tự mở rộng tới mọi offset có thể tồn tại.
+Do not mistake `NOT` for "inverting an entire 2³²-bit bitmap". It only flips bits in **the existing source byte string**, without expanding to every possible offset.
 
-## 8. Độ dài khác nhau, khóa thiếu và phép hiệu tập hợp
+## 8. Different Lengths, Missing Keys, and Set Difference
 
-### 8.1. BITOP xử lý nguồn có chiều dài khác nhau thế nào?
+### 8.1. How Does BITOP Handle Sources of Different Lengths?
 
-Giả sử:
+Suppose:
 
 ```redis
 DEL lab:bitmap:long lab:bitmap:short
@@ -266,7 +266,7 @@ STRLEN lab:bitmap:long
 STRLEN lab:bitmap:short
 ```
 
-`long` có **2 byte** (vị trí 0 và 15 bằng 1), còn `short` có **1 byte** (chỉ vị trí 0 bằng 1).
+`long` is **2 bytes** (positions 0 and 15 equal 1), while `short` is **1 byte** (only position 0 equals 1).
 
 ```redis
 BITOP AND lab:bitmap:long-and-short lab:bitmap:long lab:bitmap:short
@@ -276,13 +276,13 @@ GETBIT lab:bitmap:long-and-short 0
 GETBIT lab:bitmap:long-and-short 15
 ```
 
-`BITOP` trả **2** (số byte kết quả), `STRLEN` trả **2**, `BITCOUNT` trả **1**, bit 0 bằng 1 và bit 15 bằng 0. Với `AND`, byte thứ hai bị coi là 0 từ `short` nên bit 15 không còn.
+`BITOP` returns **2** (result byte count), `STRLEN` returns **2**, `BITCOUNT` returns **1**, bit 0 is 1, and bit 15 is 0. Under `AND`, the second byte is treated as 0 from `short`, so bit 15 disappears.
 
-Lệnh `OR` trên hai nguồn trên sẽ giữ các bit 0 và 15 (count 2), còn `XOR` chỉ còn bit 15 (count 1). **Độ dài kết quả không phản ánh số bit 1**; ngay cả một chuỗi kết quả toàn byte 0 cũng có thể chiếm nhiều byte.
+Running `OR` on those two sources preserves bits 0 and 15 (count 2), whereas `XOR` leaves only bit 15 (count 1). **Result length does not reflect the number of 1 bits**; even a result filled entirely with zero bytes can span many bytes.
 
-### 8.2. Nguồn không tồn tại
+### 8.2. Nonexistent Sources
 
-Nếu một khóa nguồn không tồn tại, Redis xử lý các bit của nó như 0:
+If a source key does not exist, Redis treats all its bits as 0:
 
 ```redis
 DEL lab:bitmap:missing
@@ -292,19 +292,19 @@ BITOP OR lab:bitmap:or-missing lab:bitmap:active lab:bitmap:missing
 BITCOUNT lab:bitmap:or-missing
 ```
 
-`AND` có `BITCOUNT` = **0**, còn `OR` giữ bốn bit của `active`, có `BITCOUNT` = **4**. Điều này hữu ích khi một bitmap ngày chưa được tạo, nhưng cũng có thể **che giấu lỗi cập nhật dữ liệu** nếu hệ thống coi “không có key” là “không ai hoạt động”.
+`AND` gives `BITCOUNT` = **0**, while `OR` preserves the four bits of `active`, giving `BITCOUNT` = **4**. This is convenient when a daily bitmap has not been created yet, but it can **mask data-ingestion failures** if the system treats "no key" as "nobody was active".
 
-### 8.3. Lấy hiệu A trừ B, tránh bẫy độ dài NOT
+### 8.3. Computing Difference A Minus B Without the NOT Length Trap
 
-Để lấy những người **active nhưng chưa completed**, ta muốn:
+To find users who are **active but not completed**, we want:
 
 \[
 A \setminus B = A \land \neg B
 \]
 
-Tuy nhiên `NOT B` chỉ đảo **những byte đang có của B**. Nếu A dài 2 byte còn B dài 1 byte, `NOT B` vẫn chỉ dài 1 byte. `AND A (NOT B)` sẽ xem phần byte còn thiếu ở toán hạng thứ hai là 0, vô tình loại những người của A nằm ngoài chiều dài B.
+However, `NOT B` only flips **the existing bytes of B**. If A is 2 bytes long and B is 1 byte long, `NOT B` is still only 1 byte long. `AND A (NOT B)` treats the missing byte of the second operand as 0, accidentally dropping A's users beyond B's length.
 
-Công thức an toàn hơn khi hai bitmap có thể dài khác nhau:
+A safer formula when two bitmaps may differ in length:
 
 \[
 A \setminus B = A \oplus (A \land B)
@@ -318,13 +318,13 @@ GETBIT lab:bitmap:active-only 0
 GETBIT lab:bitmap:active-only 6
 ```
 
-Trong dữ liệu phần 3, kết quả là hai offset **0 và 6**; `BITCOUNT` trả **2**. Phép XOR thứ hai không đổi những bit của A không có trong B, đồng thời loại bit chung. Nếu bạn cần một ảnh chụp nhất quán trong khi nguồn có thể bị ghi đồng thời, phải phối hợp hai phép tính như một giao dịch/script phù hợp; đừng cho rằng **hai** lệnh `BITOP` riêng đã tạo thành một phép toán nguyên tử ở cấp quy trình.
+With Section 3's data, the result has offsets **0 and 6**; `BITCOUNT` returns **2**. The second `XOR` leaves A's bits not in B untouched while clearing shared bits. If you need a consistent snapshot while sources may be written concurrently, coordinate the two operations inside an appropriate transaction or script; do not assume **two** separate `BITOP` commands are atomic at the workflow level.
 
-## 9. Phạm vi khóa, TTL và dữ liệu đích
+## 9. Key Scope, TTL, and Destination Data
 
-### 9.1. BITOP tạo hoặc ghi đè khóa đích
+### 9.1. BITOP Creates or Overwrites the Destination Key
 
-`BITOP` không chỉ “trả một bitmap tạm thời”. Nó **ghi kết quả vào key đích**, là String có thể được đọc bằng `GETBIT`, `BITCOUNT`, `STRLEN` hoặc kết hợp thêm với một `BITOP` khác:
+`BITOP` does not merely "return a temporary bitmap". It **writes the result into the destination key**, a String readable via `GETBIT`, `BITCOUNT`, `STRLEN`, or usable in another `BITOP`:
 
 ```redis
 BITOP AND lab:bitmap:report:both lab:bitmap:active lab:bitmap:completed
@@ -333,11 +333,11 @@ STRLEN lab:bitmap:report:both
 BITCOUNT lab:bitmap:report:both
 ```
 
-Nếu key đích đã có dữ liệu, lệnh thay thế giá trị của đích. Dữ liệu cũ **không được nối thêm**; `BITOP` không tạo quan hệ động giữa nguồn và đích. Khi nguồn được cập nhật sau đó, đích **không tự cập nhật**. Ứng dụng phải tính lại bitmap kết quả khi cần dữ liệu mới.
+If the destination key already holds data, the command replaces its value. Old data is **not appended**; `BITOP` creates no live link between sources and destination. When sources are subsequently updated, the destination **does not update automatically**. The application must recompute the result bitmap when fresh data is needed.
 
-### 9.2. TTL của nguồn và đích
+### 9.2. TTL of Sources and Destination
 
-`BITOP` đọc dữ liệu nguồn tại thời điểm lệnh thực thi; nó **không gia hạn TTL** của nguồn. Khóa đích được ghi đè giống một kết quả mới: **không trông chờ TTL cũ của đích được giữ lại**. Nếu cần kết quả chỉ sống trong một khoảng thời gian, hãy chủ động đặt TTL sau khi tính:
+`BITOP` reads source data at command execution time; it **does not refresh TTL** on sources. The destination key is overwritten as a fresh result: **do not expect the destination's previous TTL to be preserved**. If a result should only live temporarily, explicitly set a TTL after computing it:
 
 ```redis
 BITOP OR lab:bitmap:report:any lab:bitmap:active lab:bitmap:completed
@@ -345,45 +345,45 @@ EXPIRE lab:bitmap:report:any 300
 TTL lab:bitmap:report:any
 ```
 
-Ví dụ này đặt TTL 300 giây cho **bản kết quả**, không thay TTL của hai bitmap nguồn. `BITCOUNT` chỉ đọc kết quả và không gia hạn TTL. Nếu tính lại `BITOP` lên cùng key đích, hãy đặt hạn mới theo chính sách ứng dụng, kể cả trong trường hợp lệnh đang chạy trên cùng một key đã có TTL.
+This example sets a 300-second TTL on **the computed result**, without altering either source bitmap's TTL. `BITCOUNT` only reads the result and does not extend its TTL. When recomputing `BITOP` into the same destination key, apply a fresh expiration according to application policy, even if the key previously had a TTL.
 
-**Cẩn thận với cửa sổ thời gian giữa `BITOP` và `EXPIRE`**: đây là hai lệnh riêng. Nếu client lỗi sau lệnh đầu, key kết quả có thể tồn tại không có hạn. Nếu đó là ràng buộc vận hành quan trọng, cân nhắc giao dịch Redis `MULTI`/`EXEC` hoặc script để gộp các thao tác trên **các key hợp lệ cùng slot** ở Redis Cluster; việc này không thay thế yêu cầu xử lý lỗi và khôi phục.
+**Beware of the time window between `BITOP` and `EXPIRE`**: these are two separate commands. If the client fails after the first command, the destination key may persist with no expiration. If this is a critical operational constraint, consider a Redis `MULTI`/`EXEC` transaction or script over **same-slot keys** in Redis Cluster; this still does not replace error handling and recovery.
 
-### 9.3. Không lấy key kết quả đặt trùng nguồn nếu muốn giữ nguồn
+### 9.3. Do Not Reuse a Source Key as the Destination If You Want to Keep the Source
 
-`BITOP` có thể dùng key đích trùng tên một nguồn trong những tình huống Redis cho phép, nhưng sau phép toán giá trị nguồn đó đã trở thành **kết quả**. Để dễ kiểm chứng và tránh mất bitmap gốc, nên đặt các key kết quả theo namespace riêng, ví dụ `lab:bitmap:report:*` hoặc `lab:bitmap:tmp:*`, và dọn chúng sau khi dùng.
+`BITOP` allows naming one of the sources as the destination in supported Redis contexts, after which that source's value becomes **the result**. To simplify debugging and avoid losing original bitmaps, place derived keys in a separate namespace such as `lab:bitmap:report:*` or `lab:bitmap:tmp:*`, and clean them up after use.
 
-## 10. Tính nguyên tử, nhiều nguồn và Redis Cluster
+## 10. Atomicity, Multiple Sources, and Redis Cluster
 
-### 10.1. Một BITOP là một lệnh nguyên tử
+### 10.1. One BITOP Is One Atomic Command
 
-Trên một Redis primary, lệnh:
+On a Redis primary, the command:
 
 ```redis
 BITOP AND lab:bitmap:both lab:bitmap:active lab:bitmap:completed
 ```
 
-được xử lý như **một lệnh Redis**, không bị các lệnh client khác xen vào giữa trong lúc Redis thực hiện phép toán. Nhưng nếu ứng dụng ghi vào hai bitmap nguồn bằng hai lệnh riêng, có thể xuất hiện khoảng thời gian A đã cập nhật mà B chưa cập nhật. Một lần `BITOP` chạy ở thời điểm đó phản ánh **trạng thái các khóa nguồn đang có**, không tự bảo đảm một transaction nghiệp vụ đã hoàn tất ở cả hai phía.
+executes as **a single Redis command**, with no other client commands interleaved while Redis computes the result. However, if the application writes to two source bitmaps using two separate commands, there can be a window where A is updated while B is not yet updated. A `BITOP` running in that window reflects **the current state of the source keys**, not a guarantee that a business transaction finished on both sides.
 
 ```mermaid
 sequenceDiagram
     participant J as Java service
     participant R as Redis
     J->>R: SETBIT active offset 1
-    Note over J,R: completed chưa kịp được cập nhật
+    Note over J,R: completed has not been updated yet
     J->>R: BITOP AND result active completed
-    R-->>J: Số byte được ghi
+    R-->>J: Number of bytes written
     J->>R: SETBIT completed offset 1
-    Note over J,R: result cũ không tự thay đổi
+    Note over J,R: old result does not auto-update
 ```
 
-Nếu cần snapshot nhất quán của **nhiều lần ghi** thuộc một nghiệp vụ, phải thiết kế cách công bố kết quả sau commit, version dữ liệu, giao dịch hoặc script tùy mục đích. `MULTI`/`EXEC` không tạo giao dịch phân tán với PostgreSQL và không tự rollback những lệnh đã chạy thành công khi một lệnh khác lỗi lúc thực thi.
+If you need a consistent snapshot across **multiple writes** belonging to one business action, design post-commit publishing, data versioning, transactions, or scripts as appropriate. `MULTI`/`EXEC` does not create a distributed transaction with PostgreSQL and does not roll back earlier succeeded commands if a later command fails during execution.
 
-### 10.2. Cluster yêu cầu các key cùng hash slot
+### 10.2. Cluster Requires Keys to Share the Same Hash Slot
 
-Redis Cluster phân phối key theo các **hash slot**. `BITOP` vừa đọc nhiều source vừa ghi một destination, nên tất cả key của lệnh phải được định tuyến vào **cùng slot**. Với các key đặt tên tùy ý, một cluster có thể trả lỗi `CROSSSLOT Keys in request don't hash to the same slot`.
+Redis Cluster distributes keys across **hash slots**. Because `BITOP` reads multiple sources and writes one destination, all keys in the command must route to the **same slot**. With arbitrary key names, a cluster can return `CROSSSLOT Keys in request don't hash to the same slot`.
 
-Một cách gom các bitmap liên quan là dùng chung **hash tag**:
+One way to co-locate related bitmaps is a shared **hash tag**:
 
 ```text
 edu:v1:bitmap:{course42:20261129}:active
@@ -391,30 +391,30 @@ edu:v1:bitmap:{course42:20261129}:completed
 edu:v1:bitmap:{course42:20261129}:both
 ```
 
-Vì phần nằm trong `{...}` giống nhau, ba key ở cùng hash slot. Lệnh ví dụ:
+Because the `{...}` substring is identical, all three keys land in the same hash slot. Example command:
 
 ```redis
 BITOP AND edu:v1:bitmap:{course42:20261129}:both edu:v1:bitmap:{course42:20261129}:active edu:v1:bitmap:{course42:20261129}:completed
 ```
 
-Nếu muốn kết hợp bitmap **nhiều ngày**, các key có tag theo từng ngày sẽ nằm ở slot khác nhau; cần cân nhắc thiết kế tag cho nhóm phép toán hoặc thực hiện tổng hợp ở tầng ứng dụng. **Không gom toàn bộ dữ liệu của tất cả tenant/ngày vào một tag duy nhất**: một slot nóng khiến Redis Cluster không phân phối tải đều.
+If you need to combine bitmaps across **multiple days**, keys tagged per day will live in different slots; design tags around the operational grouping or aggregate at the application layer. **Never force all data for every tenant and every day into one hash tag**: a single hot slot defeats load distribution across Redis Cluster.
 
-## 11. Độ phức tạp, bộ nhớ và khả năng mở rộng
+## 11. Complexity, Memory, and Scalability
 
-`BITOP` là phép toán trên dữ liệu dạng byte, không phải chỉ số phần tử của Set. Thời gian xử lý phụ thuộc kích thước byte của bitmap lớn nhất và số lượng nguồn cần kết hợp; Redis thường mô tả nó là **O(N)** theo chiều dài nguồn lớn nhất trong một phép toán với số lượng nguồn cố định. Trong thực tế, càng nhiều nguồn, càng nhiều byte phải đọc và xử lý.
+`BITOP` operates on raw byte arrays, not Set element counts. Execution time depends on the byte size of the largest bitmap and the number of source keys combined; Redis generally describes it as **O(N)** in the length of the longest source for a fixed number of sources. In practice, more sources mean more bytes read and processed.
 
-| Vấn đề | Tác động | Cách giảm rủi ro |
+| Issue | Impact | Risk mitigation |
 | --- | --- | --- |
-| Offset học viên rất lớn, thưa | String phải mở rộng để chứa offset, lấp nhiều bit 0 | Dùng ID nội bộ dày đặc/bảng ánh xạ ổn định, giới hạn offset |
-| Một nguồn dài bất thường | Đích kết quả có thể dài theo nguồn lớn nhất, cả khi số bit 1 ít | Quan sát `STRLEN` và kiểm tra giới hạn dữ liệu đầu vào |
-| Nhiều nguồn hoặc bitmap rất lớn | Lệnh `BITOP` có thể chiếm thời gian xử lý và làm tăng độ trễ các request khác | Chia nhóm dữ liệu, tính theo lô, chạy benchmark với tải thực |
-| Tạo nhiều key kết quả không TTL | RAM tăng do các báo cáo trung gian không được dọn | Chính sách đặt tên, TTL, `UNLINK` đúng key kết quả |
-| Đọc lại danh sách từng offset bằng GETBIT | Nhiều network round trip | Dùng `BITCOUNT` cho đếm; tính toán tổng hợp/batch ở tầng phù hợp |
-| Một bitmap được truy cập quá thường xuyên | Hot key trên một primary/slot | Chia dữ liệu theo ngày/nhóm/tenant với trade-off tổng hợp |
+| Very large, sparse student offsets | String expands to cover offset, padded with 0 bits | Use dense internal IDs / stable mapping table, bound offsets |
+| One abnormally long source | Result grows to longest source length even if few 1 bits exist | Monitor `STRLEN` and validate input bounds |
+| Many sources or huge bitmaps | `BITOP` occupies CPU time and increases latency for other requests | Partition data, batch compute, benchmark under realistic load |
+| Creating many result keys without TTL | RAM grows from uncollected intermediate reports | Naming policies, TTLs, and `UNLINK` on result keys |
+| Reading back offsets one by one via `GETBIT` | Many network round trips | Use `BITCOUNT` for counts; aggregate/batch at appropriate layer |
+| One bitmap accessed too frequently | Hot key on one primary/slot | Shard by day/cohort/tenant while weighing aggregation trade-offs |
 
-Redis String có thể đạt tới **512 MiB** ở nhiều cấu hình phổ biến; bitmap thường có giới hạn offset tương ứng với không gian bit của String. Đừng xem mức tối đa lý thuyết là kích thước mục tiêu: một vài bitmap lớn kèm các key kết quả có thể tăng đáng kể RAM, chi phí AOF/RDB, replication, mạng và thời gian failover.
+A Redis String can reach **512 MiB** in many standard configurations, with bitmap offset limits matching the String bit space. Never treat that theoretical ceiling as a target size: a handful of huge bitmaps plus result keys can sharply increase RAM, AOF/RDB cost, replication traffic, network load, and failover time.
 
-Một vài lệnh chẩn đoán cho bitmap lab:
+Useful diagnostic commands on lab bitmaps:
 
 ```redis
 TYPE lab:bitmap:active
@@ -425,65 +425,65 @@ INFO memory
 INFO stats
 ```
 
-`BITCOUNT` trên toàn bitmap có chi phí quét theo chiều dài dữ liệu, nên không liên tục gọi nó với key rất lớn nếu không có chỉ tiêu đo và phương án cache kết quả. `MEMORY USAGE` ước lượng bộ nhớ của một key; nó không phản ánh đầy đủ toàn bộ chi phí bộ nhớ hệ thống. Đo thêm p95/p99 và số byte truyền từ Redis tới Java ở tầng client.
+`BITCOUNT` across an entire bitmap scans according to byte length, so avoid calling it continuously on very large keys without measurement and result caching. `MEMORY USAGE` estimates a single key's footprint; it does not reflect total system memory overhead. Also measure p95/p99 latency and bytes transferred between Redis and Java on the client side.
 
-## 12. Chọn Bitmap/BITOP hay Set, Sorted Set và database?
+## 12. Choosing Bitmap/BITOP vs. Set, Sorted Set, and Database
 
-Bitmap đặc biệt hợp lý khi phần tử có thể ánh xạ sang **offset nguyên, ổn định và tương đối dày đặc**, còn nhu cầu chủ yếu là trạng thái có/không và phép hợp/giao/XOR.
+Bitmaps are especially sensible when items map to **integer, stable, relatively dense offsets**, and the workload centers on yes/no states and union/intersection/XOR operations.
 
-| Nhu cầu | Công cụ gợi ý | Lý do |
+| Requirement | Suggested tool | Reason |
 | --- | --- | --- |
-| Đếm những người thỏa đồng thời hai điều kiện | Bitmap + `BITOP AND` + `BITCOUNT` | Phép toán bit gọn khi ID ánh xạ hợp lệ |
-| Đếm người thuộc ít nhất một trong nhiều nhóm | Bitmap + `BITOP OR` | Không cần trả toàn bộ ID về ứng dụng |
-| Kiểm tra một ID là thành viên nhóm | `GETBIT` nếu có offset, hoặc `SISMEMBER` nếu có ID String | Cân nhắc chi phí quản lý ánh xạ offset |
-| Danh sách ID không liên tục, có thêm/xóa tùy ý | Redis Set | Không đòi ánh xạ offset nhỏ và liên tiếp |
-| Xếp hạng theo điểm hoặc timestamp | Redis Sorted Set | Có score và truy vấn theo rank/score |
-| Lưu nhật ký sự kiện có ID và consumer | Redis Streams | Có cấu trúc bản ghi và cách đọc sự kiện |
-| Báo cáo phức tạp, nhiều điều kiện join, cần giao dịch nguồn | Database/search engine phù hợp | Có truy vấn và ràng buộc ngoài bitmap |
+| Count users meeting two conditions simultaneously | Bitmap + `BITOP AND` + `BITCOUNT` | Compact bitwise operations when ID mapping is valid |
+| Count users belonging to at least one of several groups | Bitmap + `BITOP OR` | Avoids returning full ID lists to the application |
+| Check whether one ID belongs to a group | `GETBIT` if offset is known, or `SISMEMBER` for String IDs | Weigh the cost of managing offset mappings |
+| Non-contiguous ID lists with arbitrary additions/removals | Redis Set | Does not require small contiguous offset mapping |
+| Ranking by score or timestamp | Redis Sorted Set | Supports scores and rank/score queries |
+| Storing event logs with IDs and consumers | Redis Streams | Structured entries and consumer delivery |
+| Complex reporting, multi-table joins, transactional source of truth | Appropriate database / search engine | Querying and constraints beyond bitmaps |
 
-**BITOP không phải công cụ tạo danh sách ID tự động.** Muốn giải mã từng bit 1 thành học viên, phải duyệt các offset có bit 1 và dùng bảng ánh xạ để tìm lại ID. Nếu số lượng phần tử nhỏ hoặc cần trả danh sách ID thường xuyên, Set có thể đơn giản hơn nhiều.
+**BITOP does not automatically produce a list of IDs.** To resolve each 1 bit back to a student, you must scan the set offsets and look up the IDs in your mapping table. If element counts are small or ID lists are frequently returned, a Set is often far simpler.
 
-Nếu bitmap chỉ là **chỉ mục đọc nhanh** của dữ liệu đăng ký/điểm danh đang lưu trong database, hãy xác định cách rebuild khi Redis mất dữ liệu, hết hạn hoặc failover. Một kết quả bitmap có thể đúng ở mức bit nhưng vẫn **cũ so với nghiệp vụ**.
+If the bitmap is only a **fast read index** over enrollment/attendance stored in a database, define how to rebuild it after Redis data loss, expiration, or failover. A bitmap result can be bitwise-accurate yet still **stale relative to business state**.
 
-## 13. Ví dụ tích hợp trong ứng dụng Java
+## 13. Java Application Integration Example
 
-Giả sử API cần tính số người vừa active vừa completed trong một ngày. Quy trình ở tầng Java:
+Suppose an API needs to count users who are both active and completed on a given day. Java-side workflow:
 
 ```text
-1. Xác định course/day/tenant.
-2. Dùng cùng bảng ánh xạ stable studentId -> bitOffset.
-3. Đọc/ghi hai bitmap theo đúng các offset.
-4. Gọi BITOP AND để tạo key kết quả ở cùng slot (nếu dùng Redis Cluster).
-5. Gọi BITCOUNT trên key kết quả để lấy số lượng.
-6. Gắn TTL cho key kết quả hoặc xóa key tạm khi hoàn tất.
-7. Ghi nhận metric và xử lý lỗi Redis.
+1. Identify course/day/tenant.
+2. Use the shared stable studentId -> bitOffset mapping.
+3. Read/write both bitmaps at the same offsets.
+4. Run BITOP AND to write the destination key in the same slot (for Redis Cluster).
+5. Run BITCOUNT on the destination key to get the count.
+6. Attach a TTL to the destination key or delete the temporary key when done.
+7. Record metrics and handle Redis errors.
 ```
 
-Mã **giả lập** cho tầng Java (tên API khác nhau giữa Jedis, Lettuce và Spring Data Redis):
+**Pseudocode** for the Java layer (API names differ across Jedis, Lettuce, and Spring Data Redis):
 
 ```java
-// Pseudocode: ánh xạ tên hàm theo client Java đang dùng.
+// Pseudocode: adapt method names to your Java Redis client.
 String active = "edu:bitmap:{course42:day29}:active";
 String completed = "edu:bitmap:{course42:day29}:completed";
 String both = "edu:bitmap:{course42:day29}:both";
 
-long studentOffset = offsetRegistry.lookup(7L); // ánh xạ ổn định, có kiểm tra giới hạn
+long studentOffset = offsetRegistry.lookup(7L); // stable mapping with bounds check
 redis.setbit(active, studentOffset, true);
 
 long outputBytes = redis.bitop(AND, both, active, completed);
 long count = redis.bitcount(both);
 redis.expire(both, 300);
 
-// outputBytes là số byte; count mới là số bit bằng 1.
+// outputBytes is byte length; count is the number of 1 bits.
 ```
 
-**Không sao chép mã giả lập này như một chương trình Java có thể biên dịch ngay.** Jedis/Lettuce/Spring Data Redis có tên class, enum, kiểu offset, khả năng pipeline và phương thức `BITOP` khác nhau theo phiên bản; hãy dùng tài liệu đúng phiên bản client đang triển khai. Quan trọng hơn, ánh xạ `studentOffset` phải ổn định trên các instance Java và trên **mọi bitmap được ghép**. Đừng dùng `hashCode()` của String hay vị trí trong một danh sách thay đổi thứ tự làm offset nghiệp vụ.
+**Do not copy this pseudocode expecting a compilable Java program as-is.** Jedis, Lettuce, and Spring Data Redis differ in class names, enums, offset types, pipelining APIs, and `BITOP` method signatures across versions; consult the official docs for your exact client version. More importantly, `studentOffset` mapping must stay consistent across all Java instances and **all bitmaps being combined**. Never use String `hashCode()` or positions in a mutable list as business offsets.
 
-Các tác vụ ghi `SETBIT`, tính `BITOP` và đặt TTL là những bước riêng; timeout có thể xảy ra sau khi một bước đã chạy. Nếu có retry, cần xác định trạng thái trung gian có thể tồn tại, giới hạn key tạm, và cách tái tính báo cáo mà không làm sai lệch dữ liệu nguồn. `BITOP` có thể tái tính từ nguồn nhưng báo cáo không tự có snapshot khi các nguồn tiếp tục thay đổi.
+Calling `SETBIT`, `BITOP`, and `EXPIRE` are separate steps; timeouts can happen after one step has already executed. On retries, account for intermediate state, cap temporary keys, and ensure reports can be recomputed without corrupting source data. `BITOP` can recompute from sources, though reports do not form a frozen snapshot while sources keep changing.
 
-## 14. Bài lab tự kiểm tra
+## 14. Self-Check Lab
 
-Chỉ chạy trên **Redis thực hành riêng**. Ví dụ khởi tạo một container Redis bằng Docker (không mở cổng ra host):
+Run only on a **dedicated practice Redis instance**. Example spinning up a Redis container with Docker (without exposing ports on the host):
 
 ```bash
 docker pull redis:7.4
@@ -492,9 +492,9 @@ docker exec redis-bitop-lab redis-cli PING
 docker exec -it redis-bitop-lab redis-cli
 ```
 
-Các khối `redis` dưới đây được nhập trong phiên `redis-cli` tương tác. Redis 7.4 hỗ trợ `BITOP` và các lệnh cơ bản trong bài. Nếu đã có container tên này, cần xác nhận đó là lab của mình trước khi dừng hoặc xóa. Không chạy trên Redis đang phục vụ sản xuất.
+The `redis` blocks below are entered inside an interactive `redis-cli` session. Redis 7.4 supports `BITOP` and all basic commands in this lesson. If a container with that name already exists, confirm it is your lab before stopping or removing it. Never run against production Redis.
 
-### Bài A — Tạo hai nguồn và đo bằng byte
+### Exercise A — Creating Two Sources and Measuring in Bytes
 
 ```redis
 DEL lab:bitmap:exercise:a lab:bitmap:exercise:b
@@ -509,9 +509,9 @@ BITFIELD lab:bitmap:exercise:a GET u8 0
 BITFIELD lab:bitmap:exercise:b GET u8 0
 ```
 
-Dự kiến hai số nguyên lần lượt **170** và **44**.
+Expected integers are **170** and **44** respectively.
 
-### Bài B — Tính giao, hợp, XOR và NOT
+### Exercise B — Computing Intersection, Union, XOR, and NOT
 
 ```redis
 BITOP AND lab:bitmap:exercise:and lab:bitmap:exercise:a lab:bitmap:exercise:b
@@ -524,9 +524,9 @@ BITCOUNT lab:bitmap:exercise:xor
 BITCOUNT lab:bitmap:exercise:not
 ```
 
-Mỗi `BITOP` trả **1 byte**. Bốn lệnh `BITCOUNT` trả lần lượt **2, 5, 3, 4**. Giải thích tại sao bốn kết quả BITCOUNT khác nhau nhưng độ dài byte kết quả bằng nhau.
+Each `BITOP` returns **1 byte**. The four `BITCOUNT` commands return **2, 5, 3, and 4** respectively. Explain why the four `BITCOUNT` outputs differ while the resulting byte lengths are equal.
 
-### Bài C — So sánh nguồn ngắn và nguồn dài
+### Exercise C — Comparing Short and Long Sources
 
 ```redis
 DEL lab:bitmap:exercise:long lab:bitmap:exercise:short
@@ -539,9 +539,9 @@ BITCOUNT lab:bitmap:exercise:mixed
 GETBIT lab:bitmap:exercise:mixed 15
 ```
 
-`STRLEN` bằng **2** (dựa vào nguồn dài), `BITCOUNT` bằng **1**, bit 15 bằng **0** vì nguồn ngắn không có byte thứ hai. Thử `BITOP OR` và `BITOP XOR` với hai nguồn đó để kiểm tra suy luận trước khi đọc kết quả.
+`STRLEN` is **2** (matching the longer source), `BITCOUNT` is **1**, and bit 15 is **0** because the shorter source lacks a second byte. Try `BITOP OR` and `BITOP XOR` on those same two sources to test your predictions before checking the output.
 
-### Bài D — Tái tính báo cáo khi nguồn đổi
+### Exercise D — Recomputing Reports When Sources Change
 
 ```redis
 BITOP AND lab:bitmap:exercise:snapshot lab:bitmap:exercise:a lab:bitmap:exercise:b
@@ -552,42 +552,42 @@ BITOP AND lab:bitmap:exercise:snapshot lab:bitmap:exercise:a lab:bitmap:exercise
 BITCOUNT lab:bitmap:exercise:snapshot
 ```
 
-Kỳ vọng: `BITCOUNT` của snapshot ban đầu là **2**; ngay sau khi A đổi, snapshot **vẫn bằng 2**; sau khi `BITOP` tính lại, snapshot thành **3** (offset 2, 4, 5). Điều này chứng minh kết quả `BITOP` là **giá trị đã được ghi**, không phải quan hệ động tự đồng bộ.
+Expected: the initial snapshot's `BITCOUNT` is **2**; right after A changes, the snapshot **is still 2**; after recomputing `BITOP`, the snapshot becomes **3** (offsets 2, 4, 5). This proves a `BITOP` result is **a materialized value at execution time**, not a dynamically syncing view.
 
-### Dọn đúng dữ liệu đã tạo
+### Cleaning Up Exactly the Created Data
 
 ```redis
 UNLINK lab:bitmap:intro lab:bitmap:active lab:bitmap:completed lab:bitmap:both lab:bitmap:either lab:bitmap:only-one lab:bitmap:not-active lab:bitmap:universe lab:bitmap:intersect lab:bitmap:universe-not-active lab:bitmap:long lab:bitmap:short lab:bitmap:long-and-short lab:bitmap:missing lab:bitmap:and-missing lab:bitmap:or-missing lab:bitmap:common lab:bitmap:active-only lab:bitmap:report:both lab:bitmap:report:any lab:bitmap:exercise:a lab:bitmap:exercise:b lab:bitmap:exercise:and lab:bitmap:exercise:or lab:bitmap:exercise:xor lab:bitmap:exercise:not lab:bitmap:exercise:long lab:bitmap:exercise:short lab:bitmap:exercise:mixed lab:bitmap:exercise:snapshot
 ```
 
-`UNLINK` chỉ gỡ những khóa được chỉ định; số trả về có thể thấp hơn số tên trong danh sách vì nhiều khóa chỉ được dùng làm ví dụ hoặc đã không tồn tại. Không dùng `FLUSHDB`/`FLUSHALL` với Redis dùng chung. Gõ `exit` để rời CLI rồi dùng `docker stop redis-bitop-lab` từ terminal host nếu bạn đã tạo container lab.
+`UNLINK` deletes only the named keys; its return count may be lower than the number of names listed because some were illustrative or already nonexistent. Never run `FLUSHDB`/`FLUSHALL` on a shared Redis instance. Type `exit` to leave CLI, then run `docker stop redis-bitop-lab` on the host terminal if you started the lab container.
 
-## 15. Lỗi thường gặp và câu hỏi tự kiểm tra
+## 15. Common Pitfalls and Self-Check Questions
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm chứng |
+| Symptom | Possible cause | How to verify |
 | --- | --- | --- |
-| `BITOP AND` trả 1 nhưng `BITCOUNT` trả 2 | Nhầm byte được ghi với số bit bằng 1 | `STRLEN`, `BITCOUNT` và bảng bit |
-| `AND` cho quá ít người | Một nguồn chưa được tạo, TTL hết hoặc ánh xạ offset khác nhau | `EXISTS`, `STRLEN`, `TTL` và bảng ánh xạ |
-| `NOT` đếm cả ID “không tồn tại” | Đảo bit 0 ở những offset chưa gán | Tạo mặt nạ universe hoặc dùng phép hiệu có kiểm soát |
-| `AND NOT` trên nguồn khác chiều dài cho sai kết quả | `NOT` chỉ tạo số byte bằng nguồn bị đảo, thiếu byte cao hơn | Dùng `A XOR (A AND B)` hoặc padding/masking hợp lệ |
-| `BITOP` trả `CROSSSLOT` | Nguồn và đích nằm ở các slot khác nhau | Dùng hash tag hợp lý cho nhóm key cần tính |
-| `WRONGTYPE` | Nguồn hoặc đích không đúng kiểu mong đợi | Kiểm tra `TYPE` và quy ước tên key |
-| Key kết quả không tự đổi khi nguồn đổi | `BITOP` ghi ảnh chụp tại thời điểm tính | Gọi lại phép toán hoặc tổ chức cập nhật báo cáo |
-| Báo cáo cũ tồn tại quá lâu | Key kết quả không có TTL/không được dọn | `TTL dest` và quy trình `EXPIRE`/`UNLINK` |
-| Bộ nhớ tăng đột biến | Offset rất lớn, nhiều bitmap tạm, nguồn không cân kích thước | `STRLEN`, `MEMORY USAGE` và metric RAM |
-| Độ trễ Redis tăng khi tổng hợp | `BITOP` trên String rất dài hoặc nhiều nguồn | Benchmark dữ liệu thật, chia workload, quan sát p95/p99 |
+| `BITOP AND` returns 1 while `BITCOUNT` returns 2 | Confusing bytes written with count of 1 bits | Check `STRLEN`, `BITCOUNT`, and bit diagram |
+| `AND` yields too few users | One source missing, expired TTL, or mismatched offset mapping | Check `EXISTS`, `STRLEN`, `TTL`, and mapping table |
+| `NOT` counts "nonexistent" IDs | Inverted 0 bits at unassigned offsets | Use a universe mask or controlled set difference |
+| `AND NOT` on mismatched lengths yields wrong result | `NOT` produces only the negated source's byte length, missing higher bytes | Use `A XOR (A AND B)` or proper padding/masking |
+| `BITOP` returns `CROSSSLOT` | Sources and destination reside in different slots | Use sensible hash tags for the co-computed key group |
+| `WRONGTYPE` | Source or destination has unexpected type | Check `TYPE` and key naming conventions |
+| Result key does not change when sources change | `BITOP` materializes a point-in-time snapshot | Re-run the operation or schedule report refreshes |
+| Stale reports linger too long | Destination key lacks TTL or cleanup | Check `TTL dest` and `EXPIRE`/`UNLINK` workflow |
+| Sudden memory spike | Huge offsets, many temporary bitmaps, unbalanced source sizes | Check `STRLEN`, `MEMORY USAGE`, and RAM metrics |
+| Redis latency increases during aggregation | `BITOP` on very long Strings or many sources | Benchmark realistic data, partition workload, track p95/p99 |
 
-Tự trả lời các câu hỏi sau:
+Answer the following questions yourself:
 
-1. `BITOP` trả giá trị gì? Nếu nguồn dài 2 byte nhưng chỉ có 1 bit bằng 1, kết quả `BITOP` và `BITCOUNT` khác nhau thế nào?
-2. Với A = `10101010` và B = `00101100`, hãy tính bằng tay A AND B, A OR B, A XOR B và NOT A; xác định số bit 1 của từng kết quả.
-3. Vì sao `BITOP NOT` có đúng **một** nguồn? Phép toán này có tự biết các offset nào tương ứng với học viên hợp lệ không?
-4. Với A dài hai byte, B dài một byte, Redis xử lý các bit bị thiếu ở B như thế nào? Công thức `A XOR (A AND B)` có lợi điểm nào khi lấy hiệu tập hợp?
-5. Nếu một source key chưa tồn tại, `AND` và `OR` cho kết quả gì? Có thể từ đó kết luận chắc chắn “không ai hoạt động” không?
-6. Tại sao bitmap online và bitmap completed phải dùng **cùng bảng ánh xạ bit offset → student ID**?
-7. `BITOP` trên Redis Cluster cần lưu ý điều gì về hash slot? Vì sao không nên gom tất cả bitmap của mọi tenant vào một slot?
-8. Tại sao kết quả `BITOP` không tự thay đổi khi có thêm `SETBIT` trên nguồn? Cần thiết kế lại quy trình báo cáo thế nào?
-9. Nếu dùng `NOT active` để đếm học viên vắng mặt, cần xác định tập hợp universe ra sao để không đếm offset không có học viên?
-10. Khi bitmap có hàng triệu byte nhưng chỉ vài bit 1, vấn đề bộ nhớ, latency và phương án thay bằng Set nên được cân nhắc thế nào?
+1. What does `BITOP` return? If a source is 2 bytes long with only 1 bit set, how do `BITOP` and `BITCOUNT` results differ?
+2. Given A = `10101010` and B = `00101100`, compute by hand A AND B, A OR B, A XOR B, and NOT A; find the number of 1 bits for each.
+3. Why does `BITOP NOT` take **exactly one** source? Does it inherently know which offsets belong to valid students?
+4. When A is two bytes and B is one byte, how does Redis treat B's missing bits? What advantage does `A XOR (A AND B)` offer for set difference?
+5. If a source key does not exist, what do `AND` and `OR` yield? Can you conclude with certainty from that alone that "nobody was active"?
+6. Why must the online bitmap and completed bitmap use **the exact same bit offset → student ID mapping**?
+7. What hash-slot requirement applies to `BITOP` in Redis Cluster? Why should you avoid placing all bitmaps for every tenant in one slot?
+8. Why does a `BITOP` result not update automatically after new `SETBIT` calls on a source? How should reporting workflows be designed?
+9. If using `NOT active` to count absent students, how must the universe set be defined so unassigned offsets are excluded?
+10. When a bitmap spans millions of bytes with only a few 1 bits, how should memory, latency, and switching to a Set be evaluated?
 
-**Ghi nhớ:** `BITOP` kết hợp các **String bitmap** theo từng bit với `AND` (giao), `OR` (hợp), `XOR` (khác nhau theo tính chẵn lẻ) và `NOT` (đảo). Kết quả được **ghi vào một khóa đích**; giá trị `BITOP` trả về là **số byte**, còn `BITCOUNT` mới đếm số bit 1. Nguồn thiếu được xem là bit 0, nguồn ngắn được đệm 0 cho phép tính, `NOT` chỉ đảo số byte của nguồn, và các offset chỉ có ý nghĩa khi mọi bitmap dùng **cùng ánh xạ ID**. Muốn vận hành hiệu quả phải tính thêm TTL, bộ nhớ, tính nhất quán của dữ liệu nguồn và yêu cầu cùng hash slot trong Redis Cluster.
+**Key takeaway:** `BITOP` combines **bitmap Strings** bitwise with `AND` (intersection), `OR` (union), `XOR` (parity difference), and `NOT` (inversion). Results are **written to a destination key**; `BITOP`'s return value is **byte length**, while `BITCOUNT` counts 1 bits. Missing sources are treated as 0 bits, shorter sources are 0-padded during operations, `NOT` only flips the source's bytes, and offsets are only valid when all bitmaps share **the same ID mapping**. Effective operation also requires managing TTL, memory, source consistency, and Redis Cluster hash-slot co-location.

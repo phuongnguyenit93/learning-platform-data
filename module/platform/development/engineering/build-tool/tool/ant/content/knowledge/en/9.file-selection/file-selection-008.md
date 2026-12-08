@@ -1,12 +1,12 @@
-# Chọn tệp theo nội dung hoặc trạng thái thay đổi
+# Selecting Files by Content or Change Status
 
-Trong Apache Ant, `fileset` thường được dùng để chọn file theo đường dẫn và tên file thông qua `include` và `exclude`. Khi cần lọc sâu hơn, Ant cung cấp **file selectors**: các bộ chọn có thể kiểm tra nội dung, thời điểm sửa đổi, kích thước hoặc sự khác biệt giữa file nguồn với một bản tham chiếu.
+In Apache Ant, `fileset` is commonly used to select files by path and filename using `include` and `exclude`. When deeper filtering is needed, Ant provides **file selectors**: selectors capable of checking file contents, modification times, sizes, or differences between source files and a reference copy.
 
-Nhờ selectors, một target có thể chỉ xử lý những file thực sự cần thiết. Ví dụ, ta có thể copy các file cấu hình chứa token cần rà soát, chọn file mới hơn bản đã phát hành hoặc chỉ đóng gói những file có nội dung thay đổi.
+With selectors, a target can process only the files that truly require attention. For example, you can copy configuration files containing a token that needs review, select files newer than an already released version, or package only files whose contents have changed.
 
-## 1. Fileset và selector phối hợp với nhau
+## 1. Fileset and Selectors Working Together
 
-`fileset` xác định thư mục gốc và tập file ứng viên. Các mẫu `include` và `exclude` lọc theo đường dẫn tương đối; selectors tiếp tục kiểm tra từng file ứng viên theo điều kiện cụ thể.
+`fileset` defines the root directory and the candidate file set. `include` and `exclude` patterns filter by relative path; selectors further inspect each candidate file against specific criteria.
 
 ```xml
 <fileset dir="src">
@@ -16,20 +16,20 @@ Nhờ selectors, một target có thể chỉ xử lý những file thực sự 
 </fileset>
 ```
 
-Đọc cấu hình theo thứ tự ý nghĩa:
+Reading this configuration in semantic order:
 
-1. Bắt đầu từ thư mục `src`.
-2. Chỉ xét các file Java ở mọi cấp thư mục.
-3. Loại các file nằm trong cây thư mục `generated`.
-4. Trong số file còn lại, chỉ chọn file có nội dung chứa chuỗi `TODO`.
+1. Start from the `src` directory.
+2. Consider only Java files at all directory levels.
+3. Exclude files located in the `generated` directory tree.
+4. Among the remaining files, select only files whose contents contain the string `TODO`.
 
-Như vậy, `include` và `exclude` chọn theo tên/đường dẫn, còn `<contains>` chọn theo nội dung file. Nếu có nhiều selector độc lập trong một fileset, các điều kiện selector được kết hợp theo AND; dùng selector container như `<or>` hoặc `<not>` khi muốn biểu diễn logic khác.
+Thus, `include` and `exclude` select by name/path, whereas `<contains>` selects by file content. If there are multiple independent selectors inside a fileset, selector conditions are combined with AND; use selector containers such as `<or>` or `<not>` when you want to express different logic.
 
-Selector không tự copy, xóa hay đóng gói file. Nó chỉ quyết định file nào được đưa vào tập tài nguyên mà task đang xử lý. Task như `<copy>`, `<delete>`, `<jar>` hoặc `<zip>` mới thực hiện hành động.
+A selector does not copy, delete, or package files on its own. It only decides which files are included in the resource collection processed by the task. Tasks such as `<copy>`, `<delete>`, `<jar>`, or `<zip>` perform the action.
 
-## 2. Chọn file theo nội dung bằng contains
+## 2. Selecting Files by Content with `contains`
 
-`<contains>` chọn file có chứa một chuỗi văn bản. Đây là lựa chọn phù hợp khi muốn tìm các file có marker, TODO, tên thuộc tính hoặc một đoạn cấu hình cụ thể.
+`<contains>` selects files containing a text string. This is a good choice when searching for files with markers, TODOs, property names, or a specific configuration snippet.
 
 ```xml
 <fileset dir="src/main">
@@ -38,17 +38,17 @@ Selector không tự copy, xóa hay đóng gói file. Nó chỉ quyết định 
 </fileset>
 ```
 
-Các thuộc tính thường dùng:
+Common attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `text` | Chuỗi cần tìm trong nội dung file |
-| `casesensitive` | Có phân biệt chữ hoa/chữ thường hay không; mặc định là phân biệt |
-| `ignorewhitespace` | Có bỏ qua khác biệt về khoảng trắng khi so sánh hay không |
+| `text` | String to search for in file contents |
+| `casesensitive` | Whether matching is case-sensitive; defaults to case-sensitive |
+| `ignorewhitespace` | Whether to ignore whitespace differences when comparing |
 
-Ví dụ trên chọn file có chuỗi `TODO` đúng kiểu chữ. Nếu đặt `casesensitive="false"`, các cách viết `TODO`, `Todo` hoặc `todo` đều có thể khớp.
+The example above selects files containing `TODO` with exact casing. If you set `casesensitive="false"`, variations like `TODO`, `Todo`, or `todo` can match.
 
-Có thể dùng selector trong một task:
+You can use the selector inside a task:
 
 ```xml
 <target name="collect-todo-files">
@@ -61,13 +61,13 @@ Có thể dùng selector trong một task:
 </target>
 ```
 
-Khi chạy `ant collect-todo-files`, Ant copy các file Java có chứa marker TODO vào `build/review`, giữ cấu trúc thư mục tương đối của tập nguồn.
+When running `ant collect-todo-files`, Ant copies Java files containing the TODO marker into `build/review`, preserving the relative directory structure of the source set.
 
-`contains` đọc nội dung file, vì vậy nên áp dụng cho file văn bản có encoding phù hợp. Không dùng nó để lọc ảnh, JAR hoặc file nhị phân. Với file rất lớn hoặc số lượng file nhiều, việc đọc nội dung để kiểm tra có thể tốn thời gian hơn lọc tên file.
+`contains` reads file contents, so apply it to text files with an appropriate encoding. Do not use it to filter images, JARs, or binary files. With very large files or a large number of files, reading contents to inspect them can be slower than filtering by filename.
 
-## 3. Chọn file theo thời điểm sửa đổi bằng date
+## 3. Selecting Files by Modification Time with `date`
 
-`<date>` chọn file dựa trên thời điểm sửa đổi cuối cùng (last modified time). Selector này hữu ích khi muốn xử lý file được cập nhật sau một mốc thời gian, hoặc giới hạn một đợt rà soát theo ngày.
+`<date>` selects files based on their last modified time. This selector is useful when processing files updated after a given point in time, or scoping a review pass by date.
 
 ```xml
 <fileset dir="src/main/resources">
@@ -76,9 +76,9 @@ Khi chạy `ant collect-todo-files`, Ant copy các file Java có chứa marker T
 </fileset>
 ```
 
-Thuộc tính `datetime` xác định mốc thời gian để so sánh. `when` cho biết quan hệ cần chọn, thường là `before`, `after` hoặc `equal`. Ant hỗ trợ thêm `granularity` để tính đến độ chính xác timestamp của hệ thống file; điều này hữu ích khi so sánh file giữa các hệ điều hành hoặc môi trường có độ phân giải thời gian khác nhau.
+The `datetime` attribute specifies the time threshold to compare against. `when` indicates the desired relation, typically `before`, `after`, or `equal`. Ant also supports `granularity` to account for filesystem timestamp precision; this is useful when comparing files across operating systems or environments with different time resolutions.
 
-Ví dụ chọn file được sửa trước một mốc:
+Example selecting files modified before a threshold:
 
 ```xml
 <fileset dir="incoming">
@@ -87,13 +87,13 @@ Ví dụ chọn file được sửa trước một mốc:
 </fileset>
 ```
 
-`date` chỉ xét timestamp của file. Nó không đọc nội dung để xác định thay đổi thực sự. Nếu một file được chạm timestamp nhưng nội dung không đổi, selector vẫn có thể xem nó là file mới hơn mốc thời gian. Ngược lại, nếu nội dung đổi nhưng timestamp được giữ nguyên, selector có thể không nhận ra.
+`date` only inspects a file's timestamp. It does not read contents to determine whether an actual change occurred. If a file's timestamp is touched while its contents remain unchanged, the selector may still treat it as newer than the threshold. Conversely, if contents change while the timestamp is preserved, the selector may miss it.
 
-Định dạng chuỗi ngày giờ cần phù hợp với quy tắc parse của Ant. Trong môi trường build nhiều vùng địa phương, nên thống nhất định dạng và timezone của mốc thời gian để kết quả không phụ thuộc cấu hình máy.
+The date-time string format must match Ant's parsing rules. In build environments spanning multiple locales, standardize the format and timezone of the threshold so results do not depend on machine settings.
 
-## 4. Chọn file theo kích thước bằng size
+## 4. Selecting Files by Size with `size`
 
-`<size>` chọn file dựa trên dung lượng. Selector này hữu ích khi cần tìm file lớn, bỏ qua file rỗng hoặc giới hạn đầu vào của một bước xử lý.
+`<size>` selects files based on byte size. This selector is useful when finding large files, skipping empty files, or bounding inputs to a processing step.
 
 ```xml
 <fileset dir="uploads">
@@ -102,17 +102,17 @@ Ví dụ chọn file được sửa trước một mốc:
 </fileset>
 ```
 
-Ví dụ chọn các file có kích thước lớn hơn 10 MB theo đơn vị mà selector hỗ trợ. Các thuộc tính chính:
+This example selects files larger than 10 MB according to the units supported by the selector. Key attributes:
 
-- `value`: ngưỡng kích thước.
-- `units`: đơn vị như byte, kilobyte, megabyte hoặc đơn vị lớn hơn theo hỗ trợ của Ant.
-- `when`: chọn file có kích thước `less`, `equal` hoặc `more` so với ngưỡng.
+- `value`: size threshold.
+- `units`: unit such as bytes, kilobytes, megabytes, or larger units as supported by Ant.
+- `when`: selects files whose size is `less`, `equal`, or `more` relative to the threshold.
 
-Kích thước file là metadata, không phản ánh nội dung có thay đổi hay không. Một file có thể giữ nguyên dung lượng nhưng nội dung đã đổi; ngược lại, file có thể lớn hơn mà không liên quan đến việc nó mới được sửa.
+File size is metadata and does not indicate whether contents have changed. A file can keep the same size while its contents change; conversely, a file can be larger without having been recently edited.
 
-## 5. Chọn file mới hơn bản tương ứng bằng depend
+## 5. Selecting Files Newer Than Their Counterparts with `depend`
 
-`<depend>` so sánh file trong fileset nguồn với file tương ứng trong một thư mục đích. Selector chọn file nguồn khi file tương ứng không tồn tại hoặc file nguồn mới hơn file đích theo timestamp, có tính đến `granularity`.
+`<depend>` compares files in a source fileset against corresponding files in a target directory. The selector picks a source file when its counterpart does not exist or when the source file is newer than the target file by timestamp, taking `granularity` into account.
 
 ```xml
 <fileset dir="src/resources">
@@ -121,7 +121,7 @@ Kích thước file là metadata, không phản ánh nội dung có thay đổi 
 </fileset>
 ```
 
-Giả sử hai thư mục có cùng cấu trúc tương đối:
+Suppose both directories share the same relative structure:
 
 ```text
 src/resources/
@@ -133,9 +133,9 @@ build/resources/
 └── messages.properties
 ```
 
-Nếu `app.properties` trong source mới hơn bản tương ứng trong `build/resources`, file nguồn được chọn. Nếu `messages.properties` không thay đổi và bản đích đã tồn tại với timestamp mới hơn hoặc bằng theo độ phân giải được xét, file đó không được chọn.
+If `app.properties` in source is newer than its counterpart in `build/resources`, the source file is selected. If `messages.properties` has not changed and the target already exists with a newer or equal timestamp within the considered resolution, it is not selected.
 
-`depend` hữu ích trong các bước copy tài nguyên tăng dần:
+`depend` is useful in incremental resource copy steps:
 
 ```xml
 <target name="copy-changed-resources">
@@ -148,13 +148,13 @@ Nếu `app.properties` trong source mới hơn bản tương ứng trong `build/
 </target>
 ```
 
-Task copy chỉ nhận các file được selector chọn. Các file nguồn mới hoặc mới hơn bản đích sẽ được sao chép. Hãy bảo đảm cấu trúc đường dẫn nguồn và đích tương ứng; nếu tên file được đổi trong quá trình build, cần cấu hình mapper phù hợp cho task và kiểm tra khả năng ánh xạ tương ứng của selector.
+The `copy` task receives only files picked by the selector. New source files or those newer than the target will be copied. Make sure source and target path structures match; if filenames are transformed during the build, configure an appropriate mapper on the task and check the selector's mapping capability.
 
-Vì `depend` dựa vào thời gian sửa đổi, nó không phải phép so sánh nội dung. Nếu cần xác định nội dung khác nhau ngay cả khi timestamp không phản ánh thay đổi, hãy xem selector `different`.
+Because `depend` relies on modification times, it is not a content comparison. If you need to detect content differences even when timestamps do not reflect changes, check the `different` selector.
 
-## 6. Chọn file khác nội dung với bản tham chiếu bằng different
+## 6. Selecting Files Differing in Content from a Reference Copy with `different`
 
-`<different>` chọn file khi file tương ứng trong một thư mục khác không giống file nguồn. Nó phù hợp khi cần đồng bộ nội dung hoặc chỉ copy những file khác với một bản baseline.
+`<different>` selects a file when the corresponding file in another directory is not identical to the source file. It is suitable when synchronizing content or copying only files that differ from a baseline.
 
 ```xml
 <fileset dir="src/config">
@@ -163,18 +163,18 @@ Vì `depend` dựa vào thời gian sửa đổi, nó không phải phép so sá
 </fileset>
 ```
 
-`targetdir` là thư mục chứa các file dùng làm bản tham chiếu. `ignoreFileTimes="true"` yêu cầu bỏ qua khác biệt về timestamp để tập trung vào nội dung file. Khi đó, file có timestamp khác nhưng byte nội dung giống nhau không bị xem là khác chỉ vì thời gian sửa đổi.
+`targetdir` is the directory containing the files used as reference copies. `ignoreFileTimes="true"` tells it to ignore timestamp differences and focus on file content. With that, a file having a different timestamp but identical content bytes is not treated as different solely due to modification time.
 
-Ví dụ:
+Example:
 
 ```text
-src/config/app.properties       Nội dung: mode=prod
-release/config/app.properties   Nội dung: mode=dev
+src/config/app.properties       Content: mode=prod
+release/config/app.properties   Content: mode=dev
 ```
 
-File nguồn được chọn vì nội dung khác với file tương ứng trong `release/config`. Nếu hai file có cùng nội dung, selector không cần chọn file chỉ vì timestamp khác khi `ignoreFileTimes` bật.
+The source file is selected because its content differs from the corresponding file in `release/config`. If both files have identical contents, the selector does not select the file merely for a timestamp difference when `ignoreFileTimes` is enabled.
 
-Có thể dùng selector này với task copy:
+You can use this selector with the `copy` task:
 
 ```xml
 <target name="sync-config">
@@ -187,11 +187,11 @@ Có thể dùng selector này với task copy:
 </target>
 ```
 
-Nếu file tương ứng trong target chưa tồn tại, file nguồn được xem là khác và được chọn để copy. `different` có thể phải đọc/so sánh nội dung, do đó chi phí có thể cao hơn kiểm tra timestamp. Chọn selector theo yêu cầu chính xác của bước build.
+If the corresponding file does not yet exist in target, the source file is considered different and selected for copying. `different` may have to read/compare file contents, so its cost can be higher than timestamp checks. Choose the selector based on the exact requirement of the build step.
 
-## 7. Chọn file đã thay đổi kể từ lần chạy trước bằng modified
+## 7. Selecting Files Changed Since the Previous Run with `modified`
 
-`<modified>` là selector dành cho trường hợp cần biết file có thay đổi so với lần kiểm tra trước hay không. Nó sử dụng cache để lưu dấu vết của file, chẳng hạn thông tin checksum hoặc digest, rồi so sánh ở lần chạy sau.
+`<modified>` is a selector for cases where you need to know whether a file changed compared to a previous check. It uses a cache to store file fingerprints, such as checksum or digest information, and compares against them on subsequent runs.
 
 ```xml
 <fileset dir="src/main/resources">
@@ -200,11 +200,11 @@ Nếu file tương ứng trong target chưa tồn tại, file nguồn được x
 </fileset>
 ```
 
-Khi lần đầu chưa có cache, Ant chưa có baseline để so sánh nên các file mới được ghi nhận như dữ liệu ban đầu. Ở các lần chạy sau, selector có thể nhận ra file đã thay đổi so với thông tin đã lưu.
+On the first run when no cache exists yet, Ant has no baseline to compare against, so new files are recorded as initial data. On later runs, the selector can recognize files that changed relative to the stored information.
 
-Với build thực tế, cần chú ý cấu hình cache của modified selector. Cache nên nằm ở vị trí ổn định giữa các lần chạy nếu mục tiêu là phát hiện thay đổi xuyên suốt nhiều lần build. Không đặt cache trong thư mục output bị `clean` xóa nếu muốn giữ lịch sử. Ngược lại, nếu cache được tạo lại từ đầu mỗi lần chạy, selector sẽ mất khả năng so sánh với lần trước.
+In real builds, pay attention to the modified selector's cache configuration. The cache should live in a stable location across runs if the goal is detecting changes across multiple builds. Do not store the cache inside an output directory wiped by `clean` if you want to keep history. Conversely, if the cache is recreated from scratch on every run, the selector loses the ability to compare against the previous run.
 
-Ví dụ cấu hình cache file riêng thông qua tham số của selector:
+Example configuring a dedicated cache file through selector parameters:
 
 ```xml
 <fileset dir="src/main/resources">
@@ -215,23 +215,23 @@ Ví dụ cấu hình cache file riêng thông qua tham số của selector:
 </fileset>
 ```
 
-Thư mục `.ant` cần tồn tại hoặc được chuẩn bị trước nếu cấu hình cache yêu cầu đường dẫn cha có sẵn. Hãy chọn cache riêng cho mỗi dự án hoặc tập dữ liệu, tránh để nhiều build độc lập ghi đè cùng một file cache.
+The `.ant` directory needs to exist or be prepared beforehand if the cache configuration expects the parent path to exist. Choose a separate cache per project or dataset, and avoid letting independent builds overwrite the same cache file.
 
-`modified` khác `different` ở baseline so sánh:
+`modified` differs from `different` in its comparison baseline:
 
-- `different` so sánh file hiện tại với file tương ứng trong một thư mục tham chiếu.
-- `modified` so sánh file hiện tại với dấu vết đã lưu trong cache từ lần kiểm tra trước.
-- `depend` so sánh timestamp của file nguồn với file tương ứng trong thư mục đích.
+- `different` compares the current file with a corresponding file in a reference directory.
+- `modified` compares the current file with a fingerprint stored in a cache from the previous check.
+- `depend` compares the source file's timestamp with the corresponding file in a target directory.
 
-Vì cache là một phần trạng thái của build, hãy bảo vệ nó khỏi ghi đồng thời từ nhiều tiến trình và cân nhắc cách lưu cache trong CI nếu các job chạy trên máy tạm thời.
+Because the cache is part of build state, protect it from concurrent writes by multiple processes and consider how to persist the cache in CI if jobs run on ephemeral machines.
 
-## 8. Kết hợp selector bằng and, or và not
+## 8. Combining Selectors with `and`, `or`, and `not`
 
-Khi một file phải thỏa nhiều điều kiện hoặc chỉ cần thỏa một trong nhiều điều kiện, dùng selector container để biểu diễn logic rõ ràng.
+When a file must satisfy multiple conditions or only needs to satisfy one of several conditions, use selector containers to express the logic clearly.
 
-### 8.1. AND: tất cả điều kiện đều phải đúng
+### 8.1. AND: All Conditions Must Be True
 
-Ví dụ chọn file Java vừa chứa `TODO`, vừa được sửa sau một mốc thời gian:
+Example selecting Java files that both contain `TODO` and were modified after a timestamp:
 
 ```xml
 <fileset dir="src/main/java">
@@ -243,11 +243,11 @@ Ví dụ chọn file Java vừa chứa `TODO`, vừa được sửa sau một m�
 </fileset>
 ```
 
-Chỉ file thỏa cả hai điều kiện mới được chọn. Nếu file chứa TODO nhưng cũ hơn mốc ngày, file không được chọn.
+Only files satisfying both conditions are selected. If a file contains TODO but is older than the date threshold, it is not selected.
 
-### 8.2. OR: chỉ cần một điều kiện đúng
+### 8.2. OR: Only One Condition Needs to Be True
 
-Ví dụ chọn file có chứa marker `TODO` hoặc `FIXME`:
+Example selecting files containing either the `TODO` or `FIXME` marker:
 
 ```xml
 <fileset dir="src">
@@ -259,11 +259,11 @@ Ví dụ chọn file có chứa marker `TODO` hoặc `FIXME`:
 </fileset>
 ```
 
-File có một trong hai marker đều được chọn. Nếu một file chứa cả hai marker, nó vẫn chỉ là một phần tử của tập tài nguyên.
+A file having either marker is selected. If a file contains both markers, it still appears only once in the resource collection.
 
-### 8.3. NOT: đảo ngược kết quả của một selector
+### 8.3. NOT: Inverting the Result of a Selector
 
-Ví dụ chọn file cấu hình không chứa token `LOCAL_ONLY`:
+Example selecting configuration files that do not contain the token `LOCAL_ONLY`:
 
 ```xml
 <fileset dir="config">
@@ -274,35 +274,35 @@ Ví dụ chọn file cấu hình không chứa token `LOCAL_ONLY`:
 </fileset>
 ```
 
-`<not>` nhận một selector con và đảo kết quả của selector đó. Hãy dùng dấu ngoặc logic bằng các container khi biểu thức có nhiều điều kiện, để người đọc không phải suy luận cách kết hợp từ nhiều phần tử XML rời rạc.
+`<not>` takes one child selector and inverts its result. Use explicit logical grouping with containers when an expression has multiple conditions, so readers do not have to infer how scattered XML elements combine.
 
-## 9. Phân biệt các selector theo trạng thái thay đổi
+## 9. Distinguishing Selectors by Change Status
 
-Các selector sau có mục đích gần nhau nhưng dùng loại thông tin khác nhau:
+The following selectors serve related purposes but use different kinds of information:
 
-| Selector | Dữ liệu so sánh | Chọn file khi |
+| Selector | Comparison Data | Selects File When |
 |---|---|---|
-| `date` | Timestamp của file và một mốc thời gian | File trước/sau/đúng mốc theo `when` |
-| `depend` | Timestamp file nguồn và file tương ứng trong `targetdir` | File nguồn mới hơn hoặc file đích chưa có |
-| `different` | File nguồn và file tương ứng trong `targetdir` | Hai file khác nhau theo cấu hình so sánh |
-| `modified` | Nội dung/dấu vết file và cache từ lần trước | File thay đổi so với trạng thái đã lưu |
-| `size` | Kích thước file và một ngưỡng | Kích thước nhỏ hơn, bằng hoặc lớn hơn ngưỡng |
-| `contains` | Nội dung file và chuỗi cần tìm | File chứa chuỗi được chỉ định |
+| `date` | File timestamp and a time threshold | File is before/after/equal to threshold per `when` |
+| `depend` | Source file timestamp and counterpart in `targetdir` | Source file is newer or target file does not exist |
+| `different` | Source file and counterpart in `targetdir` | The two files differ according to comparison configuration |
+| `modified` | File content/fingerprint and cache from prior run | File changed compared to stored state |
+| `size` | File size and a threshold | Size is less than, equal to, or greater than threshold |
+| `contains` | File content and search string | File contains the specified string |
 
-Chọn selector theo câu hỏi cần trả lời:
+Choose the selector according to the question you need to answer:
 
-- “File có chứa chuỗi này không?” → `contains`.
-- “File được sửa sau ngày nào?” → `date`.
-- “File nguồn mới hơn bản đích không?” → `depend`.
-- “Nội dung file có khác bản phát hành không?” → `different`.
-- “File có đổi kể từ lần build trước không?” → `modified`.
-- “File có lớn hơn một ngưỡng không?” → `size`.
+- "Does the file contain this string?" → `contains`.
+- "Was the file modified after what date?" → `date`.
+- "Is the source file newer than the destination copy?" → `depend`.
+- "Does the file content differ from the release copy?" → `different`.
+- "Did the file change since the last build?" → `modified`.
+- "Is the file larger than a threshold?" → `size`.
 
-Không nên thay thế mọi phép kiểm tra bằng `date`. Timestamp có thể bị thay đổi khi copy, checkout từ version control hoặc giải nén archive. Nếu yêu cầu là so sánh nội dung, hãy dùng selector có cơ chế so sánh nội dung hoặc checksum.
+Do not replace every check with `date`. Timestamps can change during copying, checking out from version control, or extracting archives. When the requirement is content comparison, use a selector with content or checksum comparison.
 
-## 10. Một ví dụ tổng hợp: copy file cấu hình cần cập nhật
+## 10. A Combined Example: Copying Configuration Files That Need Updating
 
-Giả sử dự án có cấu trúc:
+Suppose a project has this layout:
 
 ```text
 project/
@@ -315,7 +315,7 @@ project/
 └── build/review/
 ```
 
-Ta muốn copy các file properties có nội dung chứa `endpoint=`, bỏ file local và chỉ copy khi khác bản phát hành:
+We want to copy properties files containing `endpoint=`, omit local files, and copy only when they differ from the release copy:
 
 ```xml
 <project name="config-sync" default="sync-config" basedir=".">
@@ -340,37 +340,37 @@ Ta muốn copy các file properties có nội dung chứa `endpoint=`, bỏ file
 </project>
 ```
 
-Trong ví dụ, fileset giới hạn đầu vào theo tên, loại file local, kiểm tra nội dung và so sánh với bản phát hành. Chỉ file vừa có `endpoint=` vừa khác file tương ứng trong `release/config` mới được copy.
+In this example, the fileset restricts inputs by name, excludes the local file, checks contents, and compares against the release copy. Only files that both contain `endpoint=` and differ from the counterpart in `release/config` are copied.
 
-Nếu file cấu hình không tồn tại trong `release/config`, selector `different` coi nó là file cần đưa vào. Nếu file có nội dung giống nhau, selector không chọn nó dù timestamp khác vì `ignoreFileTimes` đang bật.
+If the config file does not exist in `release/config`, the `different` selector treats it as needing inclusion. If the files have identical contents, the selector skips it even if timestamps differ because `ignoreFileTimes` is enabled.
 
-Lưu ý: target `init` tạo thư mục release trước khi copy. Nếu build có bước khác xóa thư mục release, cần bảo đảm bước đó không chạy sau `init` và trước khi selector so sánh.
+Note: the `init` target creates the release directory before copying. If the build has another step that deletes the release directory, make sure it does not run after `init` and before the selector compares.
 
-## 11. Lưu ý về hiệu năng và tính ổn định
+## 11. Performance and Stability Notes
 
-Selector càng cần đọc hoặc so sánh nhiều dữ liệu thì chi phí chọn file càng lớn. Lọc theo tên bằng `include`/`exclude` thường rẻ hơn đọc nội dung bằng `contains` hoặc so sánh nội dung bằng `different`.
+The more data a selector must read or compare, the higher the file selection cost. Filtering by name using `include`/`exclude` is generally cheaper than reading contents with `contains` or comparing contents with `different`.
 
-Một số nguyên tắc thực tế:
+Some practical guidelines:
 
-1. Thu hẹp tập ứng viên bằng `include` và `exclude` trước khi áp dụng selector đọc nội dung.
-2. Chọn `depend` khi chỉ cần kiểm tra file nguồn có mới hơn output tương ứng theo timestamp hay không.
-3. Chọn `different` khi yêu cầu so sánh nội dung với thư mục tham chiếu.
-4. Chọn `modified` khi cần theo dõi thay đổi qua nhiều lần chạy và có thể duy trì cache.
-5. Đặt cache ở vị trí có vòng đời phù hợp; không để `clean` xóa cache nếu cần so sánh xuyên các lần build.
-6. Tránh cho nhiều build đồng thời ghi chung một cache file nếu cơ chế cache không được thiết kế cho truy cập đồng thời.
-7. Thử selector với một tập file nhỏ và quan sát danh sách được chọn trước khi dùng nó cho thao tác xóa hoặc phát hành.
+1. Narrow the candidate set using `include` and `exclude` before applying content-reading selectors.
+2. Choose `depend` when you only need to check whether source files are newer than corresponding outputs by timestamp.
+3. Choose `different` when content comparison against a reference directory is required.
+4. Choose `modified` when you need to track changes across multiple runs and can maintain a cache.
+5. Place the cache in a location with an appropriate lifecycle; do not let `clean` delete the cache if cross-build comparison is needed.
+6. Avoid having concurrent builds write to the same cache file if the cache mechanism is not designed for concurrent access.
+7. Test selectors against a small set of files and inspect the selected list before using them for deletion or release steps.
 
-Với thao tác có tính phá hủy như `<delete>`, nên bắt đầu bằng cách dùng cùng fileset cho một task chỉ in danh sách file hoặc copy sang thư mục tạm để xác nhận phạm vi. Chỉ đưa selector vào bước xóa khi đã hiểu chính xác tập file mà nó chọn.
+For destructive operations like `<delete>`, start by using the same fileset in a task that only prints the file list or copies to a temporary directory to verify scope. Only put the selector into the delete step once you understand the exact set of files it selects.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-1. Tạo thư mục `src/messages` chứa một số file `.properties`, trong đó chỉ một vài file có chuỗi `TODO`.
-2. Dùng `contains` để copy riêng các file có TODO sang `build/review`.
-3. Thêm `date` để chỉ chọn file được sửa sau một mốc đã cho.
-4. Tạo bản sao thư mục `release/messages`, thay đổi nội dung một file và dùng `different` để chọn file khác biệt.
-5. Dùng `depend` để chỉ chọn file nguồn mới hơn bản đích.
-6. Dùng `modified` với cache để chạy hai lần: lần đầu tạo baseline, lần sau sửa một file rồi quan sát kết quả chọn.
-7. Kết hợp `contains` và `date` trong `<and>`, sau đó đổi sang `<or>` và so sánh tập file.
-8. Viết một target copy các file đã chọn và giải thích selector nào kiểm tra tên, selector nào kiểm tra nội dung, selector nào so sánh trạng thái.
+1. Create a `src/messages` directory containing several `.properties` files, where only a few contain the string `TODO`.
+2. Use `contains` to copy only the files with TODO into `build/review`.
+3. Add `date` to select only files modified after a given threshold.
+4. Create a copy directory `release/messages`, modify the contents of one file, and use `different` to select the differing file.
+5. Use `depend` to select only source files newer than destination copies.
+6. Use `modified` with a cache across two runs: the first builds the baseline, then edit one file and observe selection results.
+7. Combine `contains` and `date` inside `<and>`, then switch to `<or>` and compare the selected sets.
+8. Write a target that copies the selected files and explain which selector checks names, which checks content, and which compares state.
 
-Khi hoàn thành, người học cần chọn được đúng selector cho từng nhu cầu và hiểu rằng selector chỉ lọc tập file đầu vào. Task vẫn là thành phần thực hiện copy, đóng gói, xóa hoặc xử lý các file được chọn.
+Upon completion, learners should be able to choose the right selector for each need and understand that selectors only filter the input file collection. Tasks remain the components that copy, package, delete, or process the selected files.

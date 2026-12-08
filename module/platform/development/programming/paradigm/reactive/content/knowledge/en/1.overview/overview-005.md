@@ -1,77 +1,77 @@
-# Phân biệt lập trình phản ứng, hệ thống phản ứng và Reactive Streams
+# Distinguishing Reactive Programming, Reactive Systems, and Reactive Streams
 
-Ba thuật ngữ này thường xuất hiện cạnh nhau trong hệ sinh thái Java vì chúng cùng nói về khả năng phản hồi trước dữ liệu và sự kiện. Tuy nhiên, chúng mô tả ba vấn đề ở ba cấp độ khác nhau:
+These three terms often appear alongside each other in the Java ecosystem because they all address responsiveness to data and events. However, they describe three problems at three different levels:
 
-- **Lập trình phản ứng (reactive programming)** là cách tổ chức mã để mô tả và kết hợp các luồng dữ liệu hoặc sự kiện, thường theo hướng khai báo và bất đồng bộ.
-- **Hệ thống phản ứng (reactive systems)** là cách thiết kế toàn bộ hệ thống để hệ thống phản hồi nhanh, có khả năng chịu lỗi và mở rộng khi tải thay đổi.
-- **Reactive Streams** là một đặc tả giao tiếp giữa bên phát và bên nhận dữ liệu theo luồng, có cơ chế điều tiết nhu cầu (backpressure).
+- **Reactive programming** is a way of organizing code to describe and compose data or event streams, typically in a declarative and asynchronous manner.
+- **Reactive systems** is a way of designing an entire system so that the system responds quickly, is fault-tolerant, and scales when load changes.
+- **Reactive Streams** is a communication specification between a stream data producer and consumer, with a demand regulation mechanism (backpressure).
 
-Hiểu đúng ranh giới này giúp chọn công cụ phù hợp và tránh kết luận rằng chỉ cần dùng `Mono` hoặc `Flux` là ứng dụng đã trở thành một reactive system.
+Understanding this boundary correctly helps choose the right tool and avoid concluding that simply using `Mono` or `Flux` makes an application a reactive system.
 
-## 1. Lập trình phản ứng: cách viết và kết hợp luồng dữ liệu
+## 1. Reactive Programming: How to Write and Compose Data Streams
 
-Lập trình phản ứng là một mô hình lập trình trong đó chương trình phản ứng với sự thay đổi của dữ liệu hoặc với các sự kiện đến theo thời gian. Thay vì chỉ viết một chuỗi lệnh tuần tự để lấy dữ liệu, xử lý rồi trả kết quả, ta mô tả cách dữ liệu đi qua các bước biến đổi và cách xử lý khi có giá trị mới, lỗi hoặc kết thúc.
+Reactive programming is a programming paradigm in which a program reacts to changes in data or to events arriving over time. Instead of only writing a sequential chain of instructions to fetch data, process it, and return a result, we describe how data flows through transformation steps and how to handle new values, errors, or completion.
 
-Ví dụ, một ứng dụng theo dõi nhiệt độ có thể nhận các phép đo liên tục. Pipeline phản ứng có thể lọc những giá trị hợp lệ, đổi đơn vị và phát cảnh báo khi nhiệt độ vượt ngưỡng. Khi có phép đo mới, pipeline tiếp tục xử lý mà không cần viết lại toàn bộ chuỗi thao tác.
+For example, a temperature monitoring application may receive continuous measurements. A reactive pipeline can filter valid values, convert units, and emit alerts when the temperature exceeds a threshold. When a new measurement arrives, the pipeline continues processing without needing to rewrite the entire chain of operations.
 
-Trong Java, một pipeline với Project Reactor có thể được viết như sau:
+In Java, a pipeline with Project Reactor can be written as follows:
 
 ```java
 Flux<Integer> temperatures = Flux.just(24, 27, 31, 29, 35);
 
 Flux<String> alerts = temperatures
     .filter(value -> value >= 30)
-    .map(value -> "Cảnh báo: " + value + "°C");
+    .map(value -> "Alert: " + value + "°C");
 ```
 
-Đoạn mã mô tả các bước lọc và biến đổi dữ liệu. Nó chưa tự tạo ra một luồng chạy song song: `Flux.just` phát các giá trị theo cách đồng bộ khi được đăng ký. Tính bất đồng bộ và việc chạy trên luồng nào phụ thuộc vào nguồn dữ liệu, scheduler và các toán tử được dùng.
+The code snippet describes the filtering and transformation steps for the data. It does not by itself create a thread running in parallel: `Flux.just` emits values synchronously when subscribed to. Asynchrony and which thread it runs on depend on the data source, scheduler, and operators used.
 
-Lập trình phản ứng thường có những đặc điểm sau:
+Reactive programming typically has the following characteristics:
 
-- **Khai báo pipeline:** mô tả dữ liệu cần được lọc, biến đổi hoặc kết hợp như thế nào.
-- **Xử lý theo sự kiện hoặc dữ liệu đến:** pipeline có thể tiếp tục nhận và xử lý nhiều giá trị theo thời gian.
-- **Kết hợp các bước xử lý:** các toán tử giúp ghép lọc, ánh xạ, kết hợp, xử lý lỗi và các thao tác bất đồng bộ.
-- **Quản lý vòng đời luồng:** luồng có thể phát giá trị, kết thúc bình thường hoặc kết thúc bằng lỗi; bên nhận cũng có thể hủy đăng ký.
+- **Declarative pipeline:** describes how data should be filtered, transformed, or combined.
+- **Event-driven or incoming-data processing:** the pipeline can continue receiving and processing multiple values over time.
+- **Composition of processing steps:** operators help chain filtering, mapping, combining, error handling, and asynchronous operations.
+- **Stream lifecycle management:** a stream can emit values, complete normally, or terminate with an error; the consumer can also cancel the subscription.
 
-Lập trình phản ứng là một lựa chọn ở cấp độ mã nguồn và thành phần. Một chương trình có thể dùng phong cách phản ứng trong một vài phần mà kiến trúc tổng thể vẫn chưa có các đặc tính của reactive system.
+Reactive programming is a choice at the source-code and component level. A program can use the reactive style in a few parts while the overall architecture still does not have the characteristics of a reactive system.
 
-## 2. Hệ thống phản ứng: đặc tính của toàn bộ kiến trúc
+## 2. Reactive Systems: Characteristics of the Overall Architecture
 
-Hệ thống phản ứng là một hệ thống được thiết kế để duy trì khả năng phản hồi khi gặp tải cao, sự cố hoặc thay đổi về quy mô. Khái niệm này thường được diễn giải qua bốn đặc tính trong Reactive Manifesto:
+A reactive system is a system designed to maintain responsiveness when facing high load, failures, or changes in scale. This concept is commonly explained through the four traits in the Reactive Manifesto:
 
-| Đặc tính | Ý nghĩa | Ví dụ |
+| Trait | Meaning | Example |
 |---|---|---|
-| **Responsive — phản hồi nhanh** | Trả lời trong thời gian có thể dự đoán và phát hiện vấn đề rõ ràng. | API trả kết quả hoặc thông báo lỗi trong thời hạn xác định. |
-| **Resilient — chịu lỗi** | Tiếp tục cung cấp dịch vụ khi một thành phần gặp sự cố. | Một instance lỗi được cô lập; yêu cầu được chuyển sang instance còn hoạt động. |
-| **Elastic — co giãn** | Điều chỉnh tài nguyên theo biến động tải để duy trì khả năng phản hồi. | Tăng số worker khi lượng sự kiện tăng và giảm khi tải hạ. |
-| **Message-driven — hướng thông điệp** | Các thành phần giao tiếp qua thông điệp bất đồng bộ, có ranh giới và mức độ phụ thuộc thấp. | Dịch vụ đơn hàng gửi sự kiện `OrderCreated` để dịch vụ kho xử lý độc lập. |
+| **Responsive** | Responds within a predictable time and detects problems clearly. | An API returns a result or an error message within a defined deadline. |
+| **Resilient** | Continues providing service when a component encounters a failure. | A failing instance is isolated; requests are routed to remaining healthy instances. |
+| **Elastic** | Adjusts resources according to load variations to maintain responsiveness. | Increases the number of workers when event volume rises and decreases them when load drops. |
+| **Message-driven** | Components communicate via asynchronous messages, with boundaries and loose coupling. | The order service sends an `OrderCreated` event for the inventory service to process independently. |
 
-Bốn đặc tính có quan hệ với nhau. Giao tiếp qua thông điệp bất đồng bộ giúp các thành phần không phải chờ nhau trực tiếp và hỗ trợ cô lập lỗi. Khi các thành phần được tách biệt và có thể xử lý độc lập, hệ thống dễ phân phối tải hơn. Những cơ chế này góp phần duy trì khả năng phản hồi.
+The four traits are interrelated. Communicating via asynchronous messages prevents components from having to wait for each other directly and supports fault isolation. When components are decoupled and can process independently, the system can distribute load more easily. These mechanisms contribute to maintaining responsiveness.
 
-Một hệ thống không trở thành reactive system chỉ vì dùng message broker, WebFlux hoặc một thư viện reactive. Kiến trúc còn cần có chiến lược xử lý lỗi, cô lập thành phần, giới hạn tài nguyên, quan sát hệ thống và mở rộng phù hợp. Ngược lại, một hệ thống có thể đạt các đặc tính phản ứng bằng nhiều công nghệ khác nhau; Reactive Streams không phải điều kiện bắt buộc cho mọi reactive system.
+A system does not become a reactive system merely by using a message broker, WebFlux, or a reactive library. The architecture also needs appropriate strategies for error handling, component isolation, resource limiting, system observability, and scaling. Conversely, a system can achieve reactive traits using many different technologies; Reactive Streams is not a mandatory requirement for every reactive system.
 
-## 3. Reactive Streams: hợp đồng trao đổi dữ liệu theo luồng
+## 3. Reactive Streams: The Contract for Streaming Data Exchange
 
-Reactive Streams là một đặc tả cho việc xử lý luồng dữ liệu bất đồng bộ với cơ chế backpressure không chặn. Mục tiêu của đặc tả là giúp bên phát dữ liệu và bên nhận dữ liệu phối hợp nhu cầu, tránh việc bên phát liên tục đẩy dữ liệu nhanh hơn khả năng xử lý của bên nhận.
+Reactive Streams is a specification for asynchronous stream processing with non-blocking backpressure. The goal of the specification is to help the data producer and data consumer coordinate demand, avoiding the producer continuously pushing data faster than the consumer can process.
 
-Trong đặc tả Reactive Streams dành cho Java, bốn thành phần cốt lõi là:
+In the Reactive Streams specification for Java, the four core components are:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `Publisher<T>` | Phát các phần tử kiểu `T` đến một subscriber. |
-| `Subscriber<T>` | Nhận các phần tử, lỗi và tín hiệu hoàn tất. |
-| `Subscription` | Đại diện cho quan hệ đăng ký; cho phép yêu cầu số phần tử và hủy đăng ký. |
-| `Processor<T, R>` | Vừa là subscriber nhận `T`, vừa là publisher phát `R`. |
+| `Publisher<T>` | Emits elements of type `T` to a subscriber. |
+| `Subscriber<T>` | Receives elements, errors, and completion signals. |
+| `Subscription` | Represents the subscription relationship; allows requesting a number of elements and canceling the subscription. |
+| `Processor<T, R>` | Acts as both a subscriber receiving `T` and a publisher emitting `R`. |
 
-Vòng đời cơ bản của một subscription diễn ra như sau:
+The basic lifecycle of a subscription proceeds as follows:
 
-1. Subscriber đăng ký với Publisher.
-2. Publisher gọi `onSubscribe(subscription)` để cung cấp Subscription.
-3. Subscriber gọi `request(n)` để báo rằng mình có thể nhận thêm `n` phần tử; nhu cầu này được cộng vào lượng demand chưa được đáp ứng.
-4. Publisher phát các phần tử bằng `onNext(value)` theo nhu cầu đã nhận.
-5. Luồng kết thúc bằng đúng một tín hiệu terminal: `onComplete()` hoặc `onError(error)`. Subscriber cũng có thể gọi `cancel()` để hủy việc nhận thêm dữ liệu.
+1. The Subscriber subscribes to the Publisher.
+2. The Publisher calls `onSubscribe(subscription)` to provide the Subscription.
+3. The Subscriber calls `request(n)` to signal that it can receive `n` more elements; this demand is added to the unfulfilled demand.
+4. The Publisher emits elements using `onNext(value)` according to the received demand.
+5. The stream ends with exactly one terminal signal: `onComplete()` or `onError(error)`. The Subscriber can also call `cancel()` to cancel receiving more data.
 
-Sơ đồ rút gọn:
+Simplified diagram:
 
 ```mermaid
 sequenceDiagram
@@ -87,22 +87,22 @@ sequenceDiagram
     P->>S: onComplete()
 ```
 
-Trong ví dụ, subscriber yêu cầu hai phần tử trước, sau đó yêu cầu thêm một phần tử. Publisher dựa vào nhu cầu đó để điều tiết lượng dữ liệu phát ra. Đây là **backpressure**: bên nhận chủ động báo lượng dữ liệu mình sẵn sàng xử lý.
+In the example, the subscriber requests two elements first, then requests one more element. The publisher relies on that demand to regulate the amount of data emitted. This is **backpressure**: the consumer proactively signals the amount of data it is ready to process.
 
-Backpressure không đồng nghĩa với rate limiting. Backpressure là tín hiệu phối hợp nhu cầu giữa subscriber và publisher trong một luồng. Rate limiting thường giới hạn tốc độ hoặc số yêu cầu trong một khoảng thời gian ở một ranh giới hệ thống. Tùy pipeline, khi nhu cầu không theo kịp nguồn, một thành phần có thể lưu đệm, bỏ phần tử, phát lỗi hoặc áp dụng chính sách khác. Vì vậy, có backpressure không có nghĩa là bộ nhớ không thể tăng hoặc dữ liệu không bao giờ bị mất; cần hiểu chính sách cụ thể của từng toán tử và nguồn dữ liệu.
+Backpressure is not synonymous with rate limiting. Backpressure is a demand coordination signal between a subscriber and a publisher within a stream. Rate limiting typically limits the rate or number of requests over a time window at a system boundary. Depending on the pipeline, when demand cannot keep up with the source, a component may buffer, drop elements, emit an error, or apply another policy. Therefore, having backpressure does not mean memory cannot grow or data can never be lost; it is necessary to understand the specific policy of each operator and data source.
 
-Reactive Streams định nghĩa hợp đồng và giao thức tín hiệu. Đặc tả không quy định toàn bộ bộ toán tử biến đổi dữ liệu, cách chọn thread hay kiến trúc triển khai ứng dụng.
+Reactive Streams defines the contract and signaling protocol. The specification does not prescribe the full set of data transformation operators, how threads are chosen, or the application deployment architecture.
 
-## 4. Reactive Streams liên hệ với Mono, Flux và Project Reactor như thế nào?
+## 4. How Does Reactive Streams Relate to Mono, Flux, and Project Reactor?
 
-Project Reactor là một thư viện reactive dành cho Java, cung cấp các kiểu dữ liệu và toán tử để xây dựng pipeline. Hai kiểu thường dùng nhất là:
+Project Reactor is a reactive library for Java that provides data types and operators for building pipelines. The two most commonly used types are:
 
-- **`Mono<T>`:** biểu diễn một kết quả bất đồng bộ có thể có không hoặc một phần tử.
-- **`Flux<T>`:** biểu diễn một luồng bất đồng bộ có thể có không, một hoặc nhiều phần tử.
+- **`Mono<T>`:** represents an asynchronous result that can have zero or one element.
+- **`Flux<T>`:** represents an asynchronous stream that can have zero, one, or many elements.
 
-Cả `Mono` và `Flux` đều triển khai hợp đồng Publisher của Reactive Streams thông qua các kiểu nền tảng của Reactor. Vì vậy, chúng có thể tham gia vào cơ chế đăng ký, yêu cầu dữ liệu, hủy đăng ký và tín hiệu kết thúc của Reactive Streams, đồng thời cung cấp nhiều toán tử tiện dụng.
+Both `Mono` and `Flux` implement the Reactive Streams Publisher contract through Reactor's foundational types. Therefore, they can participate in Reactive Streams subscription, data request, cancellation, and termination signaling mechanisms, while also providing many convenient operators.
 
-Ví dụ về hai loại kết quả:
+Example of the two result types:
 
 ```java
 Mono<User> user = userRepository.findById(userId);
@@ -110,9 +110,9 @@ Mono<User> user = userRepository.findById(userId);
 Flux<Order> orders = orderRepository.findByUserId(userId);
 ```
 
-Lệnh tìm một người dùng phù hợp với `Mono`, vì kết quả có tối đa một người dùng. Lệnh tìm các đơn hàng phù hợp với `Flux`, vì kết quả có thể gồm nhiều đơn hàng. Việc truy vấn có thật sự bất đồng bộ và không chặn hay không còn phụ thuộc vào cách repository và driver được triển khai.
+The query to find a user fits `Mono`, because the result has at most one user. The query to find orders fits `Flux`, because the result may consist of multiple orders. Whether the query is truly asynchronous and non-blocking also depends on how the repository and driver are implemented.
 
-Khi kết hợp các toán tử, ta có thể mô tả chuỗi xử lý:
+When combining operators, we can describe a processing chain:
 
 ```java
 Mono<Receipt> receipt =
@@ -123,50 +123,50 @@ Mono<Receipt> receipt =
         .onErrorMap(error -> new CheckoutException(error));
 ```
 
-Pipeline trên thể hiện cách kết hợp kết quả, chuyển sang thao tác bất đồng bộ tiếp theo và ánh xạ lỗi. Trong ứng dụng thực tế, cần chọn cách xử lý lỗi phù hợp với từng loại lỗi và quy tắc nghiệp vụ. Các toán tử như `publishOn` và `subscribeOn` còn cho phép kiểm soát scheduler tại những ranh giới thực thi phù hợp.
+The pipeline above demonstrates how to combine results, transition to the next asynchronous operation, and map errors. In real-world applications, it is necessary to choose error handling approaches appropriate to each error type and business rule. Operators such as `publishOn` and `subscribeOn` also allow controlling the scheduler at appropriate execution boundaries.
 
-## 5. So sánh ba khái niệm
+## 5. Comparing the Three Concepts
 
-| Tiêu chí | Lập trình phản ứng | Hệ thống phản ứng | Reactive Streams |
+| Criterion | Reactive Programming | Reactive Systems | Reactive Streams |
 |---|---|---|---|
-| Cấp độ | Mã nguồn và thành phần | Toàn bộ hệ thống, kiến trúc | Hợp đồng giao tiếp luồng |
-| Câu hỏi chính | Tổ chức xử lý dữ liệu và sự kiện ra sao? | Làm sao hệ thống phản hồi, chịu lỗi và co giãn? | Publisher và Subscriber phối hợp phát, nhận dữ liệu thế nào? |
-| Trọng tâm | Pipeline, sự kiện, toán tử, kết quả bất đồng bộ | Responsiveness, resilience, elasticity, message-driven | Subscription, demand, backpressure, tín hiệu kết thúc |
-| Ví dụ | Kết hợp `Mono` và `Flux` để xử lý đơn hàng | Dịch vụ đơn hàng tiếp tục hoạt động khi một instance kho bị lỗi | Subscriber yêu cầu 10 phần tử bằng `request(10)` |
-| Có bắt buộc dùng nhau không? | Không bắt buộc phải dùng Reactive Streams | Không bắt buộc phải dùng Reactive Streams hoặc một thư viện cụ thể | Có thể được thư viện reactive dùng làm hợp đồng |
+| Level | Source code and components | Entire system, architecture | Stream communication contract |
+| Main question | How to organize data and event processing? | How does the system stay responsive, resilient, and elastic? | How do Publisher and Subscriber coordinate emitting and receiving data? |
+| Focus | Pipelines, events, operators, asynchronous results | Responsiveness, resilience, elasticity, message-driven | Subscription, demand, backpressure, terminal signals |
+| Example | Composing `Mono` and `Flux` to process orders | The order service continues operating when an inventory instance fails | Subscriber requests 10 elements with `request(10)` |
+| Must they be used together? | Does not require using Reactive Streams | Does not require using Reactive Streams or a specific library | Can be used by a reactive library as a contract |
 
-Có thể ghi nhớ mối quan hệ theo cách sau:
+The relationship can be remembered as follows:
 
-- Lập trình phản ứng cung cấp cách xây dựng logic xử lý ở cấp thành phần.
-- Reactive Streams chuẩn hóa cách các thành phần trao đổi luồng dữ liệu và điều tiết nhu cầu khi thư viện triển khai đặc tả này.
-- Reactive system là mục tiêu kiến trúc ở cấp toàn hệ thống; các thành phần và giao thức phù hợp có thể hỗ trợ đạt mục tiêu đó.
+- Reactive programming provides a way to build processing logic at the component level.
+- Reactive Streams standardizes how components exchange data streams and regulate demand when a library implements this specification.
+- A reactive system is an architectural goal at the whole-system level; appropriate components and protocols can help achieve that goal.
 
-## 6. Ví dụ xuyên suốt: xử lý đơn hàng
+## 6. End-to-End Example: Order Processing
 
-Giả sử một hệ thống thương mại điện tử nhận yêu cầu đặt hàng. Có ba góc nhìn tương ứng:
+Suppose an e-commerce system receives an order placement request. There are three corresponding perspectives:
 
-**Ở góc nhìn lập trình phản ứng:** dịch vụ đơn hàng kết hợp các thao tác tìm đơn, kiểm tra tồn kho và thanh toán thành một pipeline. Mỗi thao tác có thể trả về `Mono`; danh sách mặt hàng hoặc sự kiện có thể được biểu diễn bằng `Flux`. Các toán tử kết hợp kết quả, xử lý trường hợp không có dữ liệu và chuyển lỗi thành lỗi nghiệp vụ.
+**From the reactive programming perspective:** the order service composes the operations of finding the order, checking inventory, and charging payment into a pipeline. Each operation can return a `Mono`; lists of items or events can be represented by a `Flux`. Operators combine results, handle missing-data cases, and transform errors into business errors.
 
-**Ở góc nhìn Reactive Streams:** khi một pipeline tiêu thụ một luồng sự kiện đơn hàng, subscriber có thể yêu cầu số phần tử phù hợp với năng lực xử lý. Nếu tốc độ phát sự kiện cao hơn tốc độ tiêu thụ, backpressure giúp truyền nhu cầu ngược về phía publisher theo hợp đồng của luồng.
+**From the Reactive Streams perspective:** when a pipeline consumes a stream of order events, the subscriber can request a number of elements matching its processing capacity. If the event emission rate exceeds the consumption rate, backpressure helps propagate demand back toward the publisher according to the stream contract.
 
-**Ở góc nhìn hệ thống phản ứng:** dịch vụ đơn hàng, kho và thanh toán giao tiếp qua thông điệp. Nếu dịch vụ kho tạm thời không hoạt động, hệ thống có thể lưu thông điệp, thử lại theo chính sách, cô lập lỗi và tiếp tục phục vụ những chức năng khác. Khi lưu lượng đặt hàng tăng, hệ thống có thể bổ sung worker để xử lý tải. Các cơ chế này cần được thiết kế ở cấp kiến trúc và vận hành.
+**From the reactive system perspective:** the order, inventory, and payment services communicate via messages. If the inventory service is temporarily unavailable, the system can store messages, retry according to a policy, isolate the failure, and continue serving other functions. When order traffic increases, the system can add workers to handle the load. These mechanisms need to be designed at the architectural and operational levels.
 
-Ba góc nhìn bổ sung cho nhau nhưng không thay thế nhau. Một pipeline Reactor có thể xử lý dữ liệu tốt trong một dịch vụ; điều đó chưa chứng minh toàn bộ quy trình đặt hàng có khả năng chịu lỗi hoặc co giãn.
+The three perspectives complement each other but do not replace one another. A Reactor pipeline may process data well within a service; that does not prove the entire order workflow is fault-tolerant or elastic.
 
-## 7. Những nhầm lẫn thường gặp
+## 7. Common Misconceptions
 
-- **“Dùng Flux là hệ thống đã reactive.”** `Flux` là kiểu dữ liệu và API trong Project Reactor. Nó hỗ trợ xây dựng thành phần phản ứng, nhưng không tự tạo ra khả năng chịu lỗi, co giãn hay giao tiếp thông điệp cho toàn hệ thống.
-- **“Reactive programming luôn chạy đa luồng.”** Pipeline có thể chạy đồng bộ. Cần hiểu nguồn dữ liệu và cách cấu hình scheduler; không nên suy ra mô hình thread chỉ từ tên `Mono` hoặc `Flux`.
-- **“Bất đồng bộ đồng nghĩa với backpressure.”** Một API bất đồng bộ có thể không cung cấp cơ chế điều tiết nhu cầu theo Reactive Streams. Backpressure đòi hỏi giao thức phối hợp demand giữa publisher và subscriber.
-- **“Reactive Streams là một thư viện.”** Đây là đặc tả giao diện và quy tắc tín hiệu. Project Reactor là một trong những thư viện triển khai hợp đồng đó.
-- **“Reactive system bắt buộc phải dùng Project Reactor.”** Các đặc tính của reactive system là mục tiêu kiến trúc và có thể được triển khai bằng nhiều công nghệ, bao gồm các hệ thống thông điệp và nền tảng phân tán khác.
+- **"Using Flux means the system is already reactive."** `Flux` is a data type and API in Project Reactor. It helps build reactive components, but does not by itself create fault tolerance, elasticity, or message-driven communication for the entire system.
+- **"Reactive programming always runs multi-threaded."** A pipeline can run synchronously. It is necessary to understand the data source and how schedulers are configured; one should not infer the thread model solely from the names `Mono` or `Flux`.
+- **"Asynchronous is synonymous with backpressure."** An asynchronous API may not provide a demand regulation mechanism according to Reactive Streams. Backpressure requires a demand coordination protocol between the publisher and subscriber.
+- **"Reactive Streams is a library."** It is a specification of interfaces and signaling rules. Project Reactor is one of the libraries that implement that contract.
+- **"A reactive system must use Project Reactor."** The traits of a reactive system are architectural goals and can be implemented using many technologies, including other messaging systems and distributed platforms.
 
-## 8. Cách xác định khái niệm đang được nói đến
+## 8. How to Identify Which Concept Is Being Discussed
 
-Khi đọc tài liệu hoặc thiết kế một ứng dụng Java, hãy nhìn vào vấn đề đang được giải quyết:
+When reading documentation or designing a Java application, look at the problem being solved:
 
-- Nếu đang bàn về cách kết hợp dữ liệu, sự kiện, toán tử, `Mono` hoặc `Flux`, đó là góc nhìn **lập trình phản ứng**.
-- Nếu đang bàn về thời gian phản hồi, cô lập lỗi, phục hồi, mở rộng và giao tiếp giữa các dịch vụ, đó là góc nhìn **hệ thống phản ứng**.
-- Nếu đang bàn về `Publisher`, `Subscriber`, `Subscription`, `request(n)`, `cancel()` hoặc backpressure, đó là góc nhìn **Reactive Streams**.
+- If discussing how to combine data, events, operators, `Mono`, or `Flux`, that is the **reactive programming** perspective.
+- If discussing response time, fault isolation, recovery, scaling, and inter-service communication, that is the **reactive systems** perspective.
+- If discussing `Publisher`, `Subscriber`, `Subscription`, `request(n)`, `cancel()`, or backpressure, that is the **Reactive Streams** perspective.
 
-Nắm rõ ba cấp độ này là nền tảng để học tiếp cách dùng Mono và Flux, kết hợp toán tử, điều khiển scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java.
+Mastering these three levels is the foundation for continuing to learn how to use Mono and Flux, compose operators, control schedulers, handle errors, and test pipelines in the Java ecosystem.

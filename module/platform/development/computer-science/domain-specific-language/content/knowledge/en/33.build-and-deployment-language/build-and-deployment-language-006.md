@@ -1,10 +1,10 @@
-# Artifact
+# Artifacts
 
-Trong quy trình xây dựng và triển khai phần mềm, **artifact** là sản phẩm được tạo ra từ source code, cấu hình, dependency và các bước build. Artifact có thể là file thực thi, thư viện, package, container image, bundle frontend, manifest triển khai, tài liệu được sinh tự động hoặc một gói dữ liệu khác mà hệ thống tiếp theo có thể sử dụng.
+In software build and deployment workflows, an **artifact** is a product created from source code, configuration, dependencies, and build steps. An artifact can be an executable file, library, package, container image, frontend bundle, deployment manifest, auto-generated documentation, or another data bundle consumable by downstream systems.
 
-Với một DSL xây dựng và triển khai (*build and deployment DSL*), artifact là một khái niệm trung tâm. DSL mô tả source đầu vào, build engine thực hiện các task, sau đó tạo artifact có tên, loại, vị trí lưu trữ và metadata xác định. Các bước kiểm thử, ký số, publish và deploy có thể tham chiếu artifact đó.
+For a **build and deployment DSL**, the artifact is a central concept. The DSL describes input sources, the build engine executes tasks, and then creates artifacts with well-defined names, types, storage locations, and metadata. Subsequent testing, signing, publishing, and deployment steps can reference those artifacts.
 
-Ví dụ:
+Example:
 
 ~~~text
 project "catalog-service" {
@@ -22,41 +22,41 @@ project "catalog-service" {
 }
 ~~~
 
-Đây là cú pháp minh họa. Ý tưởng chính là build engine tạo ra một sản phẩm có identity rõ ràng, sau đó các task khác dùng đúng sản phẩm đó. Artifact giúp tách kết quả build khỏi máy đã build và giúp kiểm thử, lưu trữ, chia sẻ, triển khai cũng như rollback có thể tái hiện.
+This is illustrative syntax. The main idea is that the build engine produces a product with a clear identity, and other tasks use that exact product. Artifacts decouple build results from the machine that built them and make testing, storage, sharing, deployment, and rollbacks reproducible.
 
-## 1. Artifact là gì?
+## 1. What Is an Artifact?
 
-Artifact là một đầu ra có thể nhận diện được của một hoạt động build hoặc packaging. Artifact thường được lưu dưới dạng file, tập file, image hoặc đối tượng trong artifact repository.
+An artifact is an identifiable output of a build or packaging activity. Artifacts are typically stored as files, file sets, images, or objects in an artifact repository.
 
-Một artifact có thể là:
+An artifact can be:
 
-- File thực thi như executable hoặc binary.
-- Thư viện như JAR, DLL, shared library hoặc package.
-- Gói ứng dụng như ZIP, TAR, WAR hoặc package native.
-- Container image.
-- Frontend bundle gồm HTML, CSS, JavaScript và asset.
-- Bộ manifest hoặc chart phục vụ triển khai.
-- Tài liệu API, schema hoặc code được sinh tự động.
-- Test report, coverage report hoặc SBOM.
-- Gói plugin, extension hoặc module DSL.
+- An executable file or binary.
+- A library such as a JAR, DLL, shared library, or package.
+- An application package such as a ZIP, TAR, WAR, or native package.
+- A container image.
+- A frontend bundle containing HTML, CSS, JavaScript, and assets.
+- A set of deployment manifests or charts.
+- Auto-generated API documentation, schemas, or code.
+- A test report, coverage report, or SBOM.
+- A plugin, extension, or DSL module package.
 
-Artifact không nhất thiết phải là thứ được deploy trực tiếp. Một test report cũng là artifact của task kiểm thử; một SBOM là artifact mô tả thành phần của phần mềm; một deployment package có thể chứa manifest và tham chiếu đến container image.
+An artifact does not have to be directly deployable. A test report is also an artifact of a testing task; an SBOM is an artifact describing software components; a deployment package can contain manifests and references to container images.
 
-### 1.1. Source, build output và artifact
+### 1.1. Source, Build Output, and Artifact
 
-Ba khái niệm này liên quan nhưng không giống nhau:
+These three concepts are related but distinct:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Source | Đầu vào mà người phát triển duy trì | File Java, DSL, TypeScript |
-| Build output | Dữ liệu được tạo bởi một bước build | Class file, bundle, generated source |
-| Artifact | Sản phẩm được định danh và quản lý để dùng tiếp | JAR đã đóng gói, image, package |
+| Source | Input maintained by developers | Java, DSL, TypeScript files |
+| Build output | Data produced by a build step | Class files, bundles, generated source |
+| Artifact | Identified and managed product for downstream use | Packaged JAR, image, package |
 
-Một build output có thể là file trung gian và chưa được coi là artifact phát hành. Ví dụ, các file object trong thư mục tạm là output của compiler, còn binary được đóng gói, gắn metadata và lưu trong repository là artifact có thể phân phối.
+A build output may be an intermediate file not yet considered a releasable artifact. For instance, object files in a temporary directory are compiler outputs, whereas a packaged binary with attached metadata stored in a repository is a distributable artifact.
 
-### 1.2. Artifact và release
+### 1.2. Artifacts and Releases
 
-Artifact là sản phẩm kỹ thuật. Release là một đơn vị phát hành có ý nghĩa với người dùng hoặc vận hành. Một release có thể chứa nhiều artifact:
+An artifact is a technical output. A release is a distribution unit meaningful to users or operations. One release can contain multiple artifacts:
 
 ~~~text
 Release 2.4.0
@@ -68,17 +68,17 @@ Release 2.4.0
 └── SBOM
 ~~~
 
-Release còn có thể kèm release notes, policy, migration script và thông tin tương thích.
+A release can also include release notes, policies, migration scripts, and compatibility information.
 
-### 1.3. Artifact và deployment
+### 1.3. Artifacts and Deployment
 
-Deployment là quá trình đưa một phiên bản ứng dụng hoặc cấu hình vào môi trường đích. Artifact là đầu vào của quá trình đó.
+Deployment is the process of placing an application version or configuration into a target environment. An artifact is the input to that process.
 
-Ví dụ, cùng một container image có thể được deploy ở staging và production với các cấu hình môi trường khác nhau. Image mô tả phần mềm đã build; cấu hình triển khai xác định cách chạy phần mềm trong một môi trường cụ thể.
+For example, the exact same container image can be deployed to staging and production with different environment configurations. The image describes the built software; deployment configuration specifies how to run that software in a particular environment.
 
-## 2. Vai trò của artifact trong build pipeline
+## 2. Role of Artifacts in Build Pipelines
 
-Một build pipeline thường chuyển source thành một hoặc nhiều artifact qua các bước:
+A build pipeline typically transforms source into one or more artifacts through steps:
 
 ~~~text
 Source + Configuration + Dependencies
@@ -106,23 +106,23 @@ Source + Configuration + Dependencies
                Deploy
 ~~~
 
-Artifact là ranh giới rõ giữa giai đoạn tạo phần mềm và giai đoạn sử dụng phần mềm. Khi artifact đã được tạo và định danh, các môi trường sau có thể dùng cùng một nội dung thay vì build lại từ source.
+Artifacts provide a clear boundary between software creation and software consumption. Once an artifact is created and identified, downstream environments can use the exact same contents rather than rebuilding from source.
 
-### 2.1. Tách build khỏi deploy
+### 2.1. Separating Build from Deploy
 
-Build tập trung tạo sản phẩm. Deploy tập trung cấu hình và đưa sản phẩm vào môi trường.
+Building focuses on producing outputs. Deploying focuses on configuring and delivering outputs into environments.
 
-Tách hai giai đoạn giúp:
+Separating the two phases helps:
 
-- Kiểm thử đúng binary sẽ được phát hành.
-- Không phụ thuộc compiler hoặc toolchain trên máy production.
-- Dùng cùng artifact cho staging và production.
-- Dễ rollback về artifact đã biết.
-- Quản lý quyền build và quyền deploy riêng.
+- Test the exact binary that will be released.
+- Avoid needing compilers or toolchains on production machines.
+- Use the same artifact for staging and production.
+- Roll back easily to known artifacts.
+- Manage build permissions and deploy permissions separately.
 
-### 2.2. Artifact là đầu ra của task
+### 2.2. Artifacts as Task Outputs
 
-Trong build graph, một task có thể tạo artifact và task khác phụ thuộc vào artifact đó:
+In a build graph, one task can produce an artifact while other tasks depend on it:
 
 ~~~text
 compile
@@ -141,11 +141,11 @@ package-jar
             deploy
 ~~~
 
-Build engine cần biết task nào tạo artifact, task nào tiêu thụ artifact và điều kiện để artifact được xem là hợp lệ.
+The build engine needs to know which task creates the artifact, which tasks consume it, and the criteria for considering the artifact valid.
 
-### 2.3. Một task có thể tạo nhiều artifact
+### 2.3. One Task Can Produce Multiple Artifacts
 
-Một task packaging có thể tạo file archive, checksum và manifest:
+A packaging task can produce an archive file, a checksum, and a manifest:
 
 ~~~text
 packageRelease
@@ -155,17 +155,17 @@ packageRelease
     - artifact-manifest.json
 ~~~
 
-Các output có quan hệ với nhau và cần được ghi nhận trong metadata hoặc output collection.
+These outputs are interrelated and should be recorded in metadata or an output collection.
 
-## 3. Các loại artifact phổ biến
+## 3. Common Artifact Types
 
-Loại artifact phụ thuộc ngôn ngữ, nền tảng và mục đích phân phối.
+Artifact types depend on language, platform, and distribution purpose.
 
-### 3.1. Binary và executable
+### 3.1. Binaries and Executables
 
-Binary là file thực thi được tạo bởi compiler hoặc linker. Nó có thể phụ thuộc hệ điều hành, kiến trúc CPU, runtime hoặc thư viện native.
+A binary is an executable file created by a compiler or linker. It may depend on operating system, CPU architecture, runtime, or native libraries.
 
-Ví dụ tên file:
+Filename examples:
 
 ~~~text
 catalog-server
@@ -174,23 +174,23 @@ libcatalog.so
 catalog.dll
 ~~~
 
-Artifact binary cần ghi target platform và kiến trúc để tránh phân phối nhầm cho môi trường không tương thích.
+Binary artifacts must record target platform and architecture to avoid distribution to incompatible environments.
 
-### 3.2. Library và package
+### 3.2. Libraries and Packages
 
-Library được các ứng dụng hoặc module khác sử dụng. Package thường gồm binary, metadata, dependency declaration và tài nguyên cần thiết.
+Libraries are consumed by other applications or modules. Packages typically include binaries, metadata, dependency declarations, and required resources.
 
-Ví dụ:
+Examples:
 
-- JAR hoặc WAR trong hệ sinh thái Java.
-- NuGet package trong .NET.
-- Wheel hoặc source distribution trong Python.
-- npm package trong JavaScript.
-- Native package như DEB hoặc RPM.
+- JAR or WAR in the Java ecosystem.
+- NuGet packages in .NET.
+- Wheels or source distributions in Python.
+- npm packages in JavaScript.
+- Native packages such as DEB or RPM.
 
-### 3.3. Archive
+### 3.3. Archives
 
-Archive gom nhiều file thành một đối tượng:
+Archives bundle multiple files into a single object:
 
 ~~~text
 catalog-release/
@@ -200,21 +200,21 @@ catalog-release/
 └── README.txt
 ~~~
 
-Archive có thể dùng để phân phối ứng dụng hoặc chuyển giao cho một hệ thống triển khai.
+Archives can be used to distribute applications or hand off artifacts to a deployment system.
 
-### 3.4. Container image
+### 3.4. Container Images
 
-Container image đóng gói filesystem, application binary, runtime và metadata cần để tạo container.
+Container images package a filesystem, application binary, runtime, and metadata needed to instantiate containers.
 
 ~~~text
 registry.example.com/catalog-service:2.4.0
 ~~~
 
-Image có thể gồm nhiều layer. Tag thường dễ đọc nhưng có thể được di chuyển sang nội dung khác; digest mới là định danh nội dung cụ thể.
+Images can consist of multiple layers. Tags are human-readable but can move to different contents; digests identify specific immutable contents.
 
-### 3.5. Frontend bundle
+### 3.5. Frontend Bundles
 
-Frontend build có thể tạo:
+Frontend builds can produce:
 
 ~~~text
 web-dist/
@@ -225,30 +225,30 @@ web-dist/
 └── favicon.ico
 ~~~
 
-Bundle có thể được lưu trong archive hoặc publish trực tiếp lên static hosting.
+Bundles can be stored inside archives or published directly to static hosting.
 
-### 3.6. Deployment artifact
+### 3.6. Deployment Artifacts
 
-Deployment artifact mô tả cách triển khai một hoặc nhiều sản phẩm:
+Deployment artifacts describe how to deploy one or more products:
 
 - Kubernetes manifests.
-- Helm chart.
-- Terraform module hoặc plan.
-- Deployment descriptor.
-- Service definition.
-- Environment template.
+- Helm charts.
+- Terraform modules or plans.
+- Deployment descriptors.
+- Service definitions.
+- Environment templates.
 
-Deployment artifact có thể tham chiếu container image bằng digest thay vì chỉ bằng tag.
+Deployment artifacts can reference container images by digest rather than solely by tag.
 
-### 3.7. Documentation và report
+### 3.7. Documentation and Reports
 
-Build pipeline có thể tạo tài liệu API, schema reference, test report, coverage report, license report và SBOM. Những file này là artifact vì chúng có nguồn gốc, version và vòng đời riêng.
+Build pipelines can generate API documentation, schema references, test reports, coverage reports, license reports, and SBOMs. These files are artifacts because they have their own origin, version, and lifecycle.
 
-## 4. Khai báo artifact trong DSL
+## 4. Declaring Artifacts in a DSL
 
-DSL có thể cung cấp một construct để định nghĩa artifact, hoặc cho phép task khai báo output rồi build engine tự tạo artifact record.
+A DSL can provide a construct to define artifacts, or allow tasks to declare outputs and have the build engine automatically create artifact records.
 
-Một cách khai báo khái niệm:
+One conceptual declaration approach:
 
 ~~~text
 artifact "server" {
@@ -259,7 +259,7 @@ artifact "server" {
 }
 ~~~
 
-Một cách khác là định nghĩa output trong task:
+Another approach is defining outputs inside tasks:
 
 ~~~text
 task compileServer {
@@ -274,11 +274,11 @@ task packageServer {
 }
 ~~~
 
-### 4.1. Artifact identity
+### 4.1. Artifact Identity
 
-Artifact cần có định danh ổn định trong build graph. Identity có thể là tên logic, coordinates, URI hoặc một ID nội bộ.
+Artifacts need a stable identifier in the build graph. Identity can be a logical name, coordinates, URI, or internal ID.
 
-Ví dụ:
+Example:
 
 ~~~text
 group = "com.example"
@@ -288,19 +288,19 @@ classifier = "sources"
 extension = "jar"
 ~~~
 
-Các trường này tạo thành coordinates để phân biệt artifact với các sản phẩm khác trong repository.
+These fields form coordinates distinguishing the artifact from other products in a repository.
 
-### 4.2. Artifact type
+### 4.2. Artifact Type
 
-Type cho biết artifact là JAR, image, archive, package, report hay một định dạng riêng. Type giúp task consumer biết cách đọc hoặc xử lý artifact.
+Type indicates whether the artifact is a JAR, image, archive, package, report, or custom format. Type tells consumer tasks how to read or handle the artifact.
 
-### 4.3. Output path
+### 4.3. Output Paths
 
-DSL cần quy định output path là tương đối với project root, build directory hay working directory. Output path cũng cần được kiểm soát để tránh ghi ra ngoài phạm vi cho phép.
+The DSL must specify whether output paths are relative to the project root, build directory, or working directory. Output paths must also be constrained to avoid writing outside permitted scopes.
 
-### 4.4. Một artifact có nhiều file
+### 4.4. Multi-File Artifacts
 
-Một artifact có thể là collection:
+An artifact can be a collection:
 
 ~~~text
 artifact "web-bundle" {
@@ -309,42 +309,42 @@ artifact "web-bundle" {
 }
 ~~~
 
-Khi publish, collection có thể được đóng gói thành archive hoặc upload theo từng object. Cần xác định cách giữ cấu trúc thư mục và file permission.
+When published, collections can be packaged into an archive or uploaded object-by-object. Specify how directory structure and file permissions are preserved.
 
-### 4.5. Artifact declaration và generated output
+### 4.5. Artifact Declarations and Generated Outputs
 
-Build engine có thể tạo output path tự động, nhưng DSL vẫn nên định nghĩa output logic. Khi path vật lý thay đổi, các task downstream không phải sửa mọi tham chiếu nếu chúng dùng artifact identity.
+The build engine can generate physical output paths automatically, yet the DSL should still define logical outputs. When physical paths change, downstream tasks do not need every reference rewritten if they use artifact identities.
 
-## 5. Artifact metadata
+## 5. Artifact Metadata
 
-Metadata mô tả artifact và giúp hệ thống nhận diện, tìm kiếm, xác minh, triển khai hoặc phân tích nó.
+Metadata describes the artifact and helps systems identify, search, verify, deploy, or analyze it.
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Name | Tên artifact |
-| Group/namespace | Nhóm hoặc tổ chức |
-| Version | Phiên bản logic |
-| Type | Loại artifact |
-| Classifier | Biến thể, ví dụ sources hoặc javadoc |
-| Extension | Định dạng file |
-| Digest | Hash của nội dung |
-| Size | Kích thước |
-| Build ID | Lần build tạo artifact |
-| Source revision | Commit hoặc revision nguồn |
-| Created at | Thời điểm tạo |
-| Builder | Công cụ hoặc pipeline tạo artifact |
-| Target | OS, CPU, runtime hoặc platform |
-| Dependencies | Thành phần phụ thuộc |
+| Name | Artifact name |
+| Group/namespace | Group or organization |
+| Version | Logical version |
+| Type | Artifact type |
+| Classifier | Variant, e.g., `sources` or `javadoc` |
+| Extension | File format |
+| Digest | Content hash |
+| Size | Size |
+| Build ID | Build run that created the artifact |
+| Source revision | Source commit or revision |
+| Created at | Creation timestamp |
+| Builder | Tool or pipeline that created the artifact |
+| Target | OS, CPU, runtime, or platform |
+| Dependencies | Dependent components |
 
-### 5.1. Metadata logic và metadata vật lý
+### 5.1. Logical Metadata vs. Physical Metadata
 
-Metadata logic mô tả tên, version, type và coordinates. Metadata vật lý mô tả path, size, digest, media type và storage location.
+Logical metadata describes name, version, type, and coordinates. Physical metadata describes path, size, digest, media type, and storage location.
 
-Không nên dùng một path tạm trên máy build làm identity duy nhất vì path đó có thể không tồn tại ở máy khác.
+Do not use a temporary path on the build machine as the sole identity because that path may not exist on other machines.
 
-### 5.2. Metadata tự mô tả
+### 5.2. Self-Describing Metadata
 
-Một artifact manifest có thể được lưu cạnh artifact:
+An artifact manifest can be stored alongside the artifact:
 
 ~~~json
 {
@@ -359,23 +359,23 @@ Một artifact manifest có thể được lưu cạnh artifact:
 }
 ~~~
 
-Manifest giúp hệ thống tiếp theo xác định sản phẩm và đối chiếu nội dung.
+Manifests help downstream systems identify products and verify contents.
 
-### 5.3. Metadata schema
+### 5.3. Metadata Schemas
 
-Metadata cần có schema và version. Nếu mỗi pipeline tự thêm field không có quy ước, consumer sẽ khó hiểu hoặc xử lý sai. Có thể định nghĩa required fields, optional fields và extension namespace.
+Metadata needs a schema and version. If each pipeline adds ad-hoc fields without convention, consumers will struggle to parse or misinterpret them. Define required fields, optional fields, and extension namespaces.
 
-### 5.4. Metadata không thay thế nội dung
+### 5.4. Metadata Does Not Replace Content Verification
 
-Một manifest có thể nói artifact version là 2.4.0, nhưng không chứng minh nội dung file thực sự tương ứng với version đó. Cần digest hoặc signature để xác minh nội dung.
+A manifest might claim an artifact's version is `2.4.0`, yet this does not prove the file contents actually correspond to that version. Digests or signatures are needed to verify contents.
 
-## 6. Versioning và coordinates
+## 6. Versioning and Coordinates
 
-Version giúp phân biệt các lần phát hành hoặc biến thể của artifact.
+Versions distinguish releases or variants of an artifact.
 
-### 6.1. Version logic
+### 6.1. Logical Versions
 
-Ví dụ:
+Example:
 
 ~~~text
 catalog-service:2.4.0
@@ -383,49 +383,49 @@ catalog-service:2.5.0-rc.1
 catalog-service:2.5.0
 ~~~
 
-Version có thể tuân theo Semantic Versioning hoặc quy tắc riêng của tổ chức. DSL cần xác định cách xử lý prerelease, build metadata và version range.
+Versions can follow Semantic Versioning or organization-specific rules. The DSL must define how pre-releases, build metadata, and version ranges are handled.
 
 ### 6.2. Coordinates
 
-Một package repository thường định danh artifact bằng nhiều thành phần:
+Package repositories typically identify artifacts with multiple components:
 
 ~~~text
 group:name:version:classifier@extension
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 com.example:catalog-service:2.4.0:sources@jar
 ~~~
 
-Coordinates giúp phân biệt cùng tên nhưng khác group, version hoặc classifier.
+Coordinates distinguish artifacts sharing a name but differing in group, version, or classifier.
 
-### 6.3. Version và digest
+### 6.3. Version vs. Digest
 
-Version trả lời “đây là release nào?” Digest trả lời “nội dung chính xác là gì?” Hai artifact có thể có cùng version string nhưng digest khác nhau nếu pipeline cho phép ghi đè hoặc build không tái lập.
+Version answers "which release is this?" Digest answers "what is the exact content?" Two artifacts can share the same version string yet have different digests if the pipeline allows overwriting or builds are non-reproducible.
 
-### 6.4. Không ghi đè version đã publish
+### 6.4. Never Overwrite Published Versions
 
-Artifact đã publish nên được xem là immutable. Nếu cần sửa, tạo version mới hoặc build ID mới. Ghi đè nội dung dưới cùng coordinates làm mất khả năng tin cậy của lịch sử và cache.
+Published artifacts should be treated as immutable. If fixes are required, create a new version or new build ID. Overwriting content under the same coordinates breaks trust in history and caches.
 
-## 7. Digest và content-addressed artifact
+## 7. Digests and Content-Addressed Artifacts
 
-Digest là hash được tính từ nội dung artifact, thường dùng SHA-256 hoặc thuật toán mạnh tương đương.
+A digest is a hash calculated from artifact contents, typically using SHA-256 or an equivalent strong algorithm.
 
-Ví dụ:
+Example:
 
 ~~~text
 sha256:4f2c9a...
 ~~~
 
-### 7.1. Xác minh nội dung
+### 7.1. Content Verification
 
-Khi tải artifact, consumer tính lại digest và so sánh với digest đã công bố. Nếu khác nhau, artifact có thể bị hỏng, bị thay đổi hoặc tải nhầm.
+When downloading an artifact, consumers recompute the digest and compare it against the published digest. If they differ, the artifact may be corrupted, tampered with, or mis-downloaded.
 
-### 7.2. Content-addressed storage
+### 7.2. Content-Addressed Storage
 
-Trong content-addressed storage, nội dung được định danh bằng digest:
+In content-addressed storage, content is identified by its digest:
 
 ~~~text
 objects/
@@ -433,58 +433,58 @@ objects/
     └── 4f2c9a...
 ~~~
 
-Hai build tạo nội dung byte-for-byte giống nhau có thể tham chiếu cùng object. Cách này hỗ trợ deduplication và cache.
+Two builds producing byte-for-byte identical contents can reference the same object. This enables deduplication and caching.
 
-### 7.3. Hash không chứng minh nguồn gốc
+### 7.3. Hashes Do Not Prove Origin
 
-Digest chứng minh nội dung có khớp với digest được tham chiếu hay không. Nó không tự chứng minh ai tạo artifact hoặc artifact có được build từ source đáng tin cậy hay không. Muốn chứng minh nguồn gốc cần provenance và chữ ký đáng tin cậy.
+A digest proves contents match the referenced digest. It does not by itself prove who created the artifact or whether it was built from trusted sources. Proving origin requires provenance and trusted signatures.
 
-### 7.4. Canonical representation
+### 7.4. Canonical Representation
 
-Nếu digest được tính trên manifest hoặc cấu trúc nhiều file, cần định nghĩa canonicalization: thứ tự file, encoding, path separator, metadata permission và cách xử lý timestamp. Nếu không, cùng nội dung logic có thể tạo hash khác nhau.
+If a digest is computed over a manifest or multi-file structure, define canonicalization: file ordering, encoding, path separators, permission metadata, and timestamp handling. Otherwise, logically identical contents can yield different hashes.
 
-## 8. Tính bất biến của artifact
+## 8. Artifact Immutability
 
-Artifact được publish nên bất biến. Một khi đã định danh và phân phối, nội dung không được thay đổi tại chỗ.
+Published artifacts should be immutable. Once identified and distributed, contents must not be altered in place.
 
-### 8.1. Lợi ích của immutability
+### 8.1. Benefits of Immutability
 
-- Mọi môi trường có thể dùng đúng một nội dung.
-- Cache không bị stale do ghi đè.
-- Rollback có thể trỏ về digest đã biết.
-- Audit và provenance có thể xác định chính xác sản phẩm.
-- Incident investigation có thể lấy lại đúng artifact lịch sử.
+- Every environment can use the exact same contents.
+- Caches do not go stale from overwrites.
+- Rollbacks can point to known digests.
+- Audits and provenance can pinpoint exact products.
+- Incident investigations can retrieve exact historical artifacts.
 
-### 8.2. Mutable tag và immutable digest
+### 8.2. Mutable Tags vs. Immutable Digests
 
-Container tag như latest hoặc 2.4 có thể được cập nhật để trỏ sang image khác. Digest định danh chính xác image content.
+Container tags like `latest` or `2.4` can be updated to point to different images. Digests identify exact image contents.
 
 ~~~text
 registry.example.com/catalog:2.4.0
 registry.example.com/catalog@sha256:4f2c...
 ~~~
 
-Tag thuận tiện cho con người; digest phù hợp để pin deployment và xác minh.
+Tags are convenient for humans; digests are suitable for pinning deployments and verification.
 
-### 8.3. Không tái sử dụng coordinates
+### 8.3. Do Not Reuse Coordinates
 
-Nếu một artifact đã phát hành với 2.4.0, không nên upload nội dung mới dưới cùng coordinates. Cần phát hành version mới hoặc artifact identity mới.
+If an artifact was released as `2.4.0`, never upload new contents under the same coordinates. Release a new version or new artifact identity.
 
-### 8.4. Immutable storage
+### 8.4. Immutable Storage
 
-Repository có thể hỗ trợ policy cấm overwrite, retention lock hoặc object versioning. Build DSL và publish task cần tôn trọng policy đó.
+Repositories can enforce overwrite-prohibition policies, retention locks, or object versioning. Build DSLs and publish tasks must respect those policies.
 
-## 9. Reproducible build
+## 9. Reproducible Builds
 
-Reproducible build là khả năng tạo cùng một artifact từ cùng source và các điều kiện build đã xác định. Đây là nền tảng để kiểm chứng artifact và giảm sự phụ thuộc vào máy build.
+A reproducible build is the ability to produce the exact same artifact from the same sources and defined build conditions. This underpins artifact verification and reduces dependence on build machines.
 
-### 9.1. Các yếu tố ảnh hưởng
+### 9.1. Influencing Factors
 
-Artifact có thể khác nhau do dependency version thay đổi, compiler hoặc plugin version khác, environment variable khác, timestamp được nhúng vào file, thứ tự file trong archive không ổn định, locale hoặc timezone khác, path tuyệt đối của workspace được nhúng vào output, random value hoặc network response, toolchain và platform khác.
+Artifacts can vary due to changing dependency versions, different compiler or plugin versions, different environment variables, embedded file timestamps, non-deterministic archive file order, different locales or timezones, embedded workspace absolute paths, random values or network responses, and different toolchains or platforms.
 
-### 9.2. Pin dependency
+### 9.2. Pinning Dependencies
 
-Không nên chỉ khai báo version range rộng cho build phát hành. Lockfile hoặc dependency lock giúp cố định chính xác dependency resolution.
+Do not declare only wide version ranges for release builds. Lockfiles or dependency locking fix exact dependency resolution.
 
 ~~~text
 dependencies {
@@ -496,41 +496,41 @@ dependencyLocking {
 }
 ~~~
 
-Cú pháp tùy DSL, nhưng mục tiêu là build sau dùng cùng dependency graph.
+Syntax varies by DSL, but the goal is that subsequent builds resolve the exact same dependency graph.
 
-### 9.3. Pin toolchain
+### 9.3. Pinning the Toolchain
 
-Compiler, linker, formatter, packager và plugin có thể ảnh hưởng byte output. Cần khai báo hoặc ghi nhận version của toolchain.
+Compilers, linkers, formatters, packagers, and plugins can affect output bytes. Declare or record toolchain versions.
 
-### 9.4. Hermetic build
+### 9.4. Hermetic Builds
 
-Hermetic build hạn chế phụ thuộc không khai báo vào máy hoặc mạng. Input của task cần được xác định; tool không nên đọc file tùy ý ngoài build graph.
+Hermetic builds restrict undeclared machine or network dependencies. Task inputs must be explicitly specified; tools must not read arbitrary files outside the build graph.
 
-### 9.5. Deterministic packaging
+### 9.5. Deterministic Packaging
 
-Để archive tái lập, cần ổn định thứ tự file, timestamp, permission và compression settings. Một số format hỗ trợ normalized timestamp để tránh thời gian build làm thay đổi digest.
+For reproducible archives, stabilize file ordering, timestamps, permissions, and compression settings. Some formats support normalized timestamps so build times do not alter digests.
 
-### 9.6. Kiểm chứng reproducibility
+### 9.6. Verifying Reproducibility
 
-Có thể build hai lần trong môi trường độc lập rồi so sánh digest. Nếu digest khác, cần xác định nguồn khác biệt trước khi kết luận build không reproducible.
+Build twice in independent environments and compare digests. If digests differ, identify the source of variation before concluding the build is non-reproducible.
 
-## 10. Dependency closure và self-contained artifact
+## 10. Dependency Closure and Self-Contained Artifacts
 
-Artifact có thể cần các dependency để chạy. Dependency closure là tập hợp đầy đủ thành phần cần thiết để tạo hoặc sử dụng artifact theo cách đã định nghĩa.
+Artifacts may require dependencies to run. A dependency closure is the complete set of components needed to create or use an artifact as defined.
 
-### 10.1. Thin artifact
+### 10.1. Thin Artifacts
 
-Thin JAR hoặc package nhỏ có thể chỉ chứa code của ứng dụng và khai báo dependency bên ngoài. Runtime cần tải hoặc cung cấp dependency tương ứng.
+Thin JARs or small packages may contain only application code and declare external dependencies. The runtime must download or supply the corresponding dependencies.
 
-### 10.2. Fat artifact
+### 10.2. Fat Artifacts
 
-Fat JAR hoặc bundle có thể đóng gói nhiều dependency vào cùng một file. Cách này thuận tiện triển khai nhưng có thể làm tăng kích thước và gây xung đột tài nguyên.
+Fat JARs or bundles package many dependencies into one file. This simplifies deployment but can increase size and cause resource conflicts.
 
-### 10.3. Runtime dependency
+### 10.3. Runtime Dependencies
 
-Build dependency và runtime dependency khác nhau. Compiler plugin có thể cần trong build nhưng không cần trong production. Artifact metadata cần phân biệt scope.
+Build dependencies and runtime dependencies differ. A compiler plugin may be needed during build but not in production. Artifact metadata must distinguish scopes.
 
-### 10.4. Dependency graph
+### 10.4. Dependency Graphs
 
 ~~~text
 catalog-service
@@ -540,19 +540,19 @@ catalog-service
 └── json-library
 ~~~
 
-Dependency graph giúp xác định những package nào cần được resolve, package nào được đóng gói và package nào chỉ dùng trong build.
+Dependency graphs identify which packages need resolution, which are bundled, and which are build-only.
 
-### 10.5. Dependency conflict
+### 10.5. Dependency Conflicts
 
-Hai dependency có thể yêu cầu các version khác nhau của cùng thư viện. Build system cần có resolution strategy và ghi lại kết quả cuối cùng trong metadata hoặc lockfile.
+Two dependencies may require different versions of the same library. The build system needs a resolution strategy and should record the final result in metadata or a lockfile.
 
-## 11. Packaging và cấu trúc artifact
+## 11. Packaging and Artifact Structure
 
-Packaging biến build outputs thành sản phẩm có thể phân phối.
+Packaging turns build outputs into distributable products.
 
-### 11.1. File layout
+### 11.1. File Layout
 
-Một package cần cấu trúc dễ hiểu và ổn định:
+A package needs a clear, stable layout:
 
 ~~~text
 catalog-release/
@@ -563,60 +563,60 @@ catalog-release/
 └── manifest.json
 ~~~
 
-### 11.2. File permissions
+### 11.2. File Permissions
 
-Archive có thể mang permission và executable bit. Build cần đặt permission đúng cho script và binary, tránh để file cấu hình chứa secret có quyền đọc quá rộng.
+Archives can carry permissions and executable bits. Builds should set proper permissions for scripts and binaries, while avoiding overly permissive read access on config files referencing secrets.
 
-### 11.3. Symbolic links
+### 11.3. Symbolic Links
 
-Nếu archive chứa symlink, extractor cần xử lý an toàn. Symlink trỏ ra ngoài thư mục giải nén có thể tạo path traversal.
+If an archive contains symlinks, extractors must handle them safely. Symlinks pointing outside the extraction directory can enable path traversal.
 
-### 11.4. Path traversal khi giải nén
+### 11.4. Path Traversal on Extraction
 
-Một archive không tin cậy có thể chứa path như ../../outside/file. Tool giải nén cần chuẩn hóa path và bảo đảm mọi file được ghi trong destination root.
+Untrusted archives may contain paths like `../../outside/file`. Extraction tools must normalize paths and ensure every file is written inside the destination root.
 
-### 11.5. Archive ordering và metadata
+### 11.5. Archive Ordering and Metadata
 
-Thứ tự file, timestamp và owner metadata có thể làm thay đổi digest. Build reproducible cần chuẩn hóa các thuộc tính này.
+File ordering, timestamps, and owner metadata can change digests. Reproducible builds must normalize these attributes.
 
-### 11.6. Package manifest
+### 11.6. Package Manifests
 
-Manifest có thể mô tả file, digest, version, license, target và entry point. Nó giúp installer hoặc deploy tool hiểu package mà không phải đoán từ tên file.
+Manifests can describe files, digests, versions, licenses, targets, and entry points. They help installers or deploy tools understand packages without guessing from filenames.
 
-## 12. Artifact registry và repository
+## 12. Artifact Registries and Repositories
 
-Artifact registry là nơi lưu và phân phối artifact. Repository có thể là package repository, container registry, object storage hoặc dịch vụ quản lý build artifact.
+An artifact registry stores and distributes artifacts. Repositories can be package repositories, container registries, object storage, or build artifact management services.
 
-### 12.1. Coordinates và repository URL
+### 12.1. Coordinates and Repository URLs
 
-Một artifact có thể được tham chiếu bằng coordinates hoặc URI:
+An artifact can be referenced by coordinates or URI:
 
 ~~~text
 artifact("com.example:catalog-service:2.4.0")
 ~~~
 
-Hoặc:
+Or:
 
 ~~~text
 oci://registry.example.com/catalog-service@sha256:4f2c...
 ~~~
 
-### 12.2. Repository types
+### 12.2. Repository Types
 
-- Maven-compatible repository cho package Java.
-- npm registry cho package JavaScript.
-- NuGet feed cho .NET.
-- Python package index.
-- OCI registry cho container image và OCI artifact.
-- Generic artifact store cho file archive và report.
+- Maven-compatible repositories for Java packages.
+- npm registries for JavaScript packages.
+- NuGet feeds for .NET.
+- Python package indexes.
+- OCI registries for container images and OCI artifacts.
+- Generic artifact stores for archives and reports.
 
-### 12.3. Local repository và remote repository
+### 12.3. Local vs. Remote Repositories
 
-Local repository hoặc cache giúp build nhanh và hỗ trợ offline. Remote repository chia sẻ artifact giữa nhóm và pipeline.
+Local repositories or caches speed up builds and support offline work. Remote repositories share artifacts across teams and pipelines.
 
-### 12.4. Repository configuration
+### 12.4. Repository Configuration
 
-DSL có thể khai báo repository:
+A DSL can declare repositories:
 
 ~~~text
 repositories {
@@ -625,105 +625,105 @@ repositories {
 }
 ~~~
 
-Credential cần được lấy từ secret store hoặc credential provider, không hardcode vào source DSL.
+Credentials must be retrieved from secret stores or credential providers, never hardcoded in DSL sources.
 
-### 12.5. Repository trust
+### 12.5. Repository Trust
 
-Không phải repository nào cũng đáng tin. Có thể cần allowlist, TLS, credential scope, package signature verification và kiểm tra namespace để tránh dependency confusion.
+Not every repository is trustworthy. Allowlists, TLS, scoped credentials, package signature verification, and namespace checks may be needed to prevent dependency confusion.
 
-## 13. Publish artifact
+## 13. Publishing Artifacts
 
-Publish là đưa artifact vào repository để consumer khác có thể tải hoặc tham chiếu.
+Publishing pushes an artifact to a repository so other consumers can download or reference it.
 
-Một task publish có thể:
+A publish task can:
 
-1. Xác định artifact và metadata.
-2. Kiểm tra version và repository policy.
-3. Tính digest.
-4. Tạo hoặc đính kèm manifest.
-5. Ký artifact hoặc attestation nếu policy yêu cầu.
-6. Upload nội dung.
-7. Xác minh upload.
-8. Ghi publish event.
+1. Identify the artifact and metadata.
+2. Check version and repository policies.
+3. Compute the digest.
+4. Create or attach the manifest.
+5. Sign the artifact or attestation if required by policy.
+6. Upload contents.
+7. Verify the upload.
+8. Record a publish event.
 
-### 13.1. Publish không phải build
+### 13.1. Publish Is Not Build
 
-Build tạo nội dung. Publish phân phối nội dung đã tạo. Tách hai việc giúp build một lần, kiểm thử và phê duyệt, sau đó publish cùng artifact.
+Building creates content. Publishing distributes created content. Separating the two allows building once, testing and approving, and then publishing the same artifact.
 
-### 13.2. Publish idempotency
+### 13.2. Publish Idempotency
 
-Nếu pipeline retry publish, cần xác định hành vi khi artifact đã tồn tại. Với immutable coordinates, cùng digest có thể được xác nhận là đã publish; digest khác phải gây conflict.
+If a pipeline retries a publish, define behavior when the artifact already exists. For immutable coordinates, an identical digest can be confirmed as already published; a different digest must trigger a conflict.
 
-### 13.3. Partial publish
+### 13.3. Partial Publishes
 
-Release nhiều artifact có thể thất bại giữa chừng. Cần manifest release hoặc trạng thái transaction để consumer không hiểu nhầm một tập artifact chưa đầy đủ là release hoàn chỉnh.
+Multi-artifact releases can fail mid-way. A release manifest or transactional status is needed so consumers do not mistake an incomplete set of artifacts for a complete release.
 
-### 13.4. Access control
+### 13.4. Access Control
 
-Quyền upload, download, delete và promote nên được phân tách. Build job không nhất thiết có quyền xóa artifact đã phát hành.
+Upload, download, delete, and promote permissions should be separated. Build jobs do not necessarily need permission to delete released artifacts.
 
-## 14. Provenance và software supply chain
+## 14. Provenance and the Software Supply Chain
 
-Provenance mô tả artifact được tạo ra như thế nào và từ những đầu vào nào.
+Provenance describes how an artifact was created and from which inputs.
 
-Một provenance record có thể gồm source repository và revision, build definition hoặc pipeline revision, builder identity, build environment, dependency materials, build parameters, output artifact digest và thời điểm build.
+A provenance record may contain source repository and revision, build definition or pipeline revision, builder identity, build environment, dependency materials, build parameters, output artifact digest, and build timestamp.
 
-### 14.1. Source revision
+### 14.1. Source Revision
 
-Ghi commit ID giúp liên kết artifact với source. Branch name một mình không đủ vì branch có thể di chuyển.
+Recording the commit ID links an artifact to source. A branch name alone is insufficient because branches move.
 
-### 14.2. Builder identity
+### 14.2. Builder Identity
 
-Builder identity cho biết pipeline hoặc service nào tạo artifact. Với build quan trọng, cần xác định builder đáng tin và quyền của builder.
+Builder identity identifies which pipeline or service created the artifact. For critical builds, define trusted builders and their permissions.
 
-### 14.3. Build attestation
+### 14.3. Build Attestations
 
-Attestation là tuyên bố có cấu trúc về một artifact hoặc hoạt động build, có thể được ký để consumer xác minh nguồn gốc.
+An attestation is a structured statement about an artifact or build activity, signable so consumers can verify origin.
 
 ### 14.4. SBOM
 
-SBOM (*Software Bill of Materials*) liệt kê các thành phần phần mềm trong artifact, ví dụ package, version, license và dependency relationship.
+An SBOM (*Software Bill of Materials*) lists software components inside an artifact, such as packages, versions, licenses, and dependency relationships.
 
-SBOM hỗ trợ tìm artifact có chứa thư viện bị ảnh hưởng bởi lỗ hổng, theo dõi license, hiểu dependency bắc cầu và hỗ trợ inventory khi có security advisory.
+SBOMs help locate artifacts containing vulnerable libraries, track licenses, understand transitive dependencies, and support inventory during security advisories.
 
-### 14.5. Vulnerability scanning
+### 14.5. Vulnerability Scanning
 
-Scanner có thể phân tích package, binary hoặc image. Kết quả scan cũng có thể là artifact liên kết với digest của đối tượng được quét.
+Scanners can analyze packages, binaries, or images. Scan results can also be artifacts linked to the scanned object's digest.
 
-Khi artifact thay đổi digest, kết quả scan cũ không tự động chứng minh artifact mới an toàn.
+When an artifact's digest changes, old scan results do not automatically certify the new artifact as safe.
 
-## 15. Signing và xác minh artifact
+## 15. Signing and Verifying Artifacts
 
-Chữ ký số giúp consumer xác minh artifact hoặc attestation được tạo bởi một identity có quyền.
+Digital signatures allow consumers to verify an artifact or attestation was created by an authorized identity.
 
-### 15.1. Sign
+### 15.1. Signing
 
-Quy trình ký có thể:
+A signing workflow can:
 
-1. Tính digest artifact.
-2. Tạo statement chứa digest và metadata.
-3. Ký statement bằng key của builder hoặc release service.
-4. Lưu chữ ký và certificate/reference tương ứng.
+1. Compute the artifact digest.
+2. Create a statement containing the digest and metadata.
+3. Sign the statement using the builder or release service key.
+4. Store the signature and corresponding certificate/reference.
 
-### 15.2. Verify
+### 15.2. Verification
 
-Consumer kiểm tra chữ ký có hợp lệ không, key hoặc certificate có thuộc identity được tin cậy không, chữ ký có còn hiệu lực theo policy không, digest trong statement có khớp artifact tải về không và provenance có đáp ứng yêu cầu builder/source không.
+Consumers verify whether the signature is valid, whether the key or certificate belongs to a trusted identity, whether the signature remains valid under policy, whether the digest in the statement matches the downloaded artifact, and whether provenance meets builder/source requirements.
 
-### 15.3. Signing key
+### 15.3. Signing Keys
 
-Private key cần được bảo vệ trong KMS, HSM hoặc dịch vụ ký chuyên dụng. Không nên lưu private key trong repository hoặc build script.
+Private keys must be protected in a KMS, HSM, or dedicated signing service. Never store private keys in repositories or build scripts.
 
-### 15.4. Key rotation và revocation
+### 15.4. Key Rotation and Revocation
 
-Key có thể hết hạn, bị lộ hoặc bị thu hồi. Hệ thống cần quản lý lịch sử key để xác minh artifact cũ và xác định policy khi key bị compromise.
+Keys can expire, leak, or be revoked. Systems must maintain key history to verify older artifacts and define policies when keys are compromised.
 
-### 15.5. Signature không sửa artifact
+### 15.5. Signatures Do Not Alter Artifacts
 
-Chữ ký thường được lưu như metadata hoặc một object liên kết. Không nên thay đổi byte của artifact sau khi tính digest và ký.
+Signatures are usually stored as metadata or linked objects. Do not modify artifact bytes after computing digests and signing.
 
-## 16. Artifact promotion giữa môi trường
+## 16. Artifact Promotion Across Environments
 
-Promotion là quá trình đưa cùng một artifact qua các giai đoạn như development, test, staging và production.
+Promotion is advancing the exact same artifact across stages such as development, test, staging, and production.
 
 ~~~text
 Build once
@@ -744,31 +744,31 @@ Staging
 Production
 ~~~
 
-### 16.1. Build once, promote many
+### 16.1. Build Once, Promote Many
 
-Một nguyên tắc phổ biến là build artifact một lần, sau đó promote cùng digest qua các môi trường. Nếu build lại cho production, sản phẩm có thể khác với sản phẩm đã kiểm thử ở staging.
+A common principle is building an artifact once, then promoting the same digest across environments. If rebuilt for production, the output may differ from what was tested in staging.
 
-### 16.2. Environment configuration
+### 16.2. Environment Configuration
 
-Endpoint, replica count, secret reference và feature flags thường là cấu hình triển khai, không nên nhúng trực tiếp vào artifact nếu chúng thay đổi theo môi trường.
+Endpoints, replica counts, secret references, and feature flags are typically deployment configuration and should not be baked directly into artifacts if they vary by environment.
 
-### 16.3. Approval gate
+### 16.3. Approval Gates
 
-Promotion có thể yêu cầu test pass, security scan, manual approval hoặc policy check. Approval nên gắn với artifact digest để không phê duyệt nhầm nội dung khác.
+Promotion can require passing tests, security scans, manual approvals, or policy checks. Approvals should bind to artifact digests so different contents cannot be approved by mistake.
 
-### 16.4. Promotion record
+### 16.4. Promotion Records
 
-Ghi nhận artifact digest, môi trường nguồn/đích, actor, thời điểm, approval ID và kết quả promotion.
+Record artifact digest, source/target environments, actor, timestamp, approval ID, and promotion outcome.
 
-### 16.5. Không rebuild khi promote
+### 16.5. Do Not Rebuild During Promotion
 
-Nếu phải thay đổi artifact để phù hợp production, cần phân biệt đó là configuration injection hợp lệ hay một artifact mới. Nếu nội dung thay đổi, digest cũng thay đổi và phải được xác minh lại.
+If an artifact must change for production, distinguish valid configuration injection from creating a new artifact. If contents change, the digest also changes and must be re-verified.
 
-## 17. Artifact và deployment configuration
+## 17. Artifacts and Deployment Configuration
 
-Artifact và cấu hình triển khai có vòng đời khác nhau.
+Artifacts and deployment configurations have distinct lifecycles.
 
-Ví dụ:
+Example:
 
 ~~~text
 artifact:
@@ -781,27 +781,27 @@ deployment:
     databaseSecret = secretRef("catalog-db")
 ~~~
 
-Image chứa code và runtime dependencies. Deployment config mô tả cách chạy image trong một môi trường.
+The image contains code and runtime dependencies. Deployment config describes how to run the image in an environment.
 
-### 17.1. Externalize configuration
+### 17.1. Externalizing Configuration
 
-Thông tin thay đổi theo môi trường nên được truyền qua config, environment hoặc secret reference. Điều này cho phép cùng artifact chạy ở nhiều môi trường.
+Values varying by environment should be supplied via config, environment, or secret references. This enables the same artifact to run across environments.
 
 ### 17.2. Secrets
 
-Secret không nên được đóng gói trong artifact hoặc manifest công khai. Nên lưu secret ở secret manager và chỉ tham chiếu đến key hoặc resource identity.
+Secrets must not be packaged inside artifacts or public manifests. Store secrets in a secret manager and reference only keys or resource identities.
 
-### 17.3. Config compatibility
+### 17.3. Config Compatibility
 
-Artifact version mới có thể yêu cầu config schema mới. Deployment pipeline cần validate config tương ứng trước khi rollout.
+A new artifact version may require a new config schema. Build/deploy pipelines should validate matching configs before rollout.
 
-### 17.4. Artifact không phải trạng thái đang chạy
+### 17.4. Artifacts Are Not Running State
 
-Artifact mô tả sản phẩm đã tạo. Runtime state như số replica hiện tại, pod health hoặc active traffic là trạng thái của môi trường triển khai.
+Artifacts describe produced software. Runtime state such as current replica count, pod health, or active traffic belongs to the deployment environment.
 
-## 18. Multi-platform artifact
+## 18. Multi-Platform Artifacts
 
-Một project có thể tạo artifact cho nhiều OS, CPU architecture hoặc runtime.
+A project can produce artifacts for multiple OSes, CPU architectures, or runtimes.
 
 ~~~text
 artifacts/
@@ -811,77 +811,77 @@ artifacts/
 └── catalog-macos-arm64
 ~~~
 
-### 18.1. Target triple
+### 18.1. Target Triples
 
-Một target có thể bao gồm architecture, vendor, operating system và ABI. Build DSL nên mô tả target rõ thay vì chỉ dùng tên chung như linux.
+A target can specify architecture, vendor, operating system, and ABI. Build DSLs should describe targets explicitly instead of using generic labels like `linux`.
 
-### 18.2. Cross-compilation
+### 18.2. Cross-Compilation
 
-Cross-compilation tạo binary cho target khác với host build. Toolchain, sysroot và native dependency cần tương thích target.
+Cross-compilation creates binaries for a target different from the build host. Toolchains, sysroots, and native dependencies must be compatible with the target.
 
-### 18.3. Platform-specific dependency
+### 18.3. Platform-Specific Dependencies
 
-Dependency native có thể khác theo platform. Artifact metadata cần ghi target để consumer chọn đúng variant.
+Native dependencies can differ across platforms. Artifact metadata must record targets so consumers pick the right variant.
 
-### 18.4. Universal package
+### 18.4. Universal Packages
 
-Một package có thể chứa nhiều variant hoặc manifest trỏ đến từng variant. Cần xác định resolver chọn artifact nào theo môi trường.
+A package can hold multiple variants or a manifest pointing to each variant. Specify how resolvers select artifacts by environment.
 
-## 19. Artifact caching
+## 19. Artifact Caching
 
-Artifact cache lưu kết quả build để tránh tính toán lại khi input không thay đổi.
+Artifact caches store build outputs to avoid recomputation when inputs do not change.
 
-### 19.1. Cache key
+### 19.1. Cache Keys
 
-Cache key có thể phụ thuộc source files, build script, compiler và plugin version, dependency lock, build options, target platform và environment inputs đã khai báo.
+Cache keys can depend on source files, build scripts, compiler and plugin versions, dependency locks, build options, target platforms, and declared environment inputs.
 
-Nếu một input ảnh hưởng output nhưng không có trong cache key, hệ thống có thể dùng nhầm artifact cũ.
+If an output-affecting input is omitted from the cache key, the system may erroneously reuse stale artifacts.
 
-### 19.2. Local cache và remote cache
+### 19.2. Local vs. Remote Caches
 
-Local cache phục vụ một máy. Remote cache cho phép nhiều máy hoặc CI worker chia sẻ kết quả.
+Local caches serve a single machine. Remote caches allow multiple machines or CI workers to share results.
 
-### 19.3. Cache correctness
+### 19.3. Cache Correctness
 
-Cache hit chỉ an toàn khi key đại diện đầy đủ cho mọi input có ảnh hưởng. Không nên cache task có side effect không được mô hình hóa như một task thuần.
+Cache hits are safe only when keys fully capture every influencing input. Do not cache tasks with unmodeled side effects as if they were pure tasks.
 
-### 19.4. Cache artifact theo digest
+### 19.4. Caching Artifacts by Digest
 
-Content-addressed artifact hỗ trợ cache và deduplication. Cùng digest có thể tham chiếu cùng nội dung ở nhiều build.
+Content-addressed artifacts support caching and deduplication. The same digest can reference identical content across multiple builds.
 
-### 19.5. Cache eviction
+### 19.5. Cache Eviction
 
-Cache cần policy giới hạn dung lượng và tuổi. Eviction xóa bản cache, không nên xóa nhầm artifact phát hành đang được release hoặc deployment tham chiếu.
+Caches need policies limiting size and age. Eviction deletes cached entries and must never accidentally delete released artifacts referenced by releases or deployments.
 
-## 20. Artifact retention và cleanup
+## 20. Artifact Retention and Cleanup
 
-Artifact có thể tiêu tốn dung lượng đáng kể. Cần policy lưu giữ theo loại, version và trạng thái sử dụng.
+Artifacts can consume significant storage. Retention policies are needed by type, version, and usage status.
 
-### 20.1. Retention policy
+### 20.1. Retention Policies
 
-Có thể giữ release artifact theo thời hạn dài, snapshot build theo số lượng hoặc số ngày, nightly build theo retention ngắn hơn, temporary output chỉ trong thời gian task hoặc pipeline, và security evidence theo yêu cầu kiểm toán.
+Release artifacts can be retained long-term, snapshot builds by count or age, nightly builds with shorter retention, temporary outputs only for task or pipeline duration, and security evidence per audit requirements.
 
-### 20.2. Không xóa artifact đang được tham chiếu
+### 20.2. Do Not Delete Referenced Artifacts
 
-Trước khi cleanup, hệ thống cần biết artifact có đang được release, deployment, rollback plan hoặc audit record tham chiếu không.
+Before cleanup, check whether an artifact is referenced by releases, deployments, rollback plans, or audit records.
 
-### 20.3. Garbage collection
+### 20.3. Garbage Collection
 
-Với content-addressed storage, garbage collector có thể tìm object không còn reachable từ bất kỳ reference hợp lệ nào. Quá trình cần có grace period để tránh xóa object vừa upload nhưng chưa được liên kết.
+With content-addressed storage, garbage collectors find objects no longer reachable from any valid reference. The process needs a grace period to avoid deleting newly uploaded objects before references are linked.
 
-### 20.4. Legal hold và compliance
+### 20.4. Legal Hold and Compliance
 
-Một số artifact cần được giữ do điều tra, quy định hoặc release record. Retention policy cần hỗ trợ hold và audit việc xóa.
+Some artifacts must be retained for investigations, regulations, or release records. Retention policies should support holds and deletion audits.
 
-### 20.5. Artifact deletion
+### 20.5. Artifact Deletion
 
-Delete quyền cao có thể bị giới hạn cho administrator hoặc repository owner. Nên ghi lại actor, lý do, artifact identity và thời điểm.
+High-privilege deletion can be restricted to administrators or repository owners. Record actor, reason, artifact identity, and timestamp.
 
-## 21. Artifact trong DSL build graph
+## 21. Artifacts in DSL Build Graphs
 
-Build DSL có thể mô hình hóa artifact như một node hoặc output type trong task graph.
+A build DSL can model artifacts as nodes or output types in the task graph.
 
-Ví dụ:
+Example:
 
 ~~~text
 task compile {
@@ -907,39 +907,39 @@ task publish {
 }
 ~~~
 
-### 21.1. Producer và consumer
+### 21.1. Producers and Consumers
 
-Producer tạo artifact; consumer đọc artifact. Build engine cần kiểm tra artifact reference đã được producer khai báo và dependency graph có bảo đảm producer chạy trước consumer không.
+Producers create artifacts; consumers read artifacts. The build engine must verify that referenced artifacts are declared by producers and that the dependency graph ensures producers run before consumers.
 
-### 21.2. Typed artifact reference
+### 21.2. Typed Artifact References
 
-Một task có thể yêu cầu artifact loại JAR. Truyền một directory hoặc test report vào task đó cần bị từ chối hoặc yêu cầu adapter rõ.
+A task may require a JAR artifact. Passing a directory or test report to that task should be rejected or require an explicit adapter.
 
-### 21.3. Lazy artifact provider
+### 21.3. Lazy Artifact Providers
 
-Một artifact provider có thể trì hoãn việc resolve path đến khi task thực sự cần. Điều này giúp build graph được cấu hình mà không phải thực hiện build ngay trong giai đoạn configuration.
+An artifact provider can defer path resolution until a task actually needs it. This lets the build graph be configured without executing builds during the configuration phase.
 
-### 21.4. Artifact collection
+### 21.4. Artifact Collections
 
-Một task có thể tiêu thụ nhiều artifact:
+A task can consume multiple artifacts:
 
 ~~~text
 inputs = artifactCollection("runtimeLibraries")
 ~~~
 
-Collection cần quy định thứ tự, xử lý duplicate và cách giữ metadata của từng phần tử.
+Collections need rules for ordering, duplicate handling, and preserving metadata for each element.
 
-### 21.5. Optional output
+### 21.5. Optional Outputs
 
-Task có thể chỉ tạo artifact trong một điều kiện. Consumer cần biết output optional và xử lý trường hợp không có artifact thay vì giả định file luôn tồn tại.
+A task may produce an artifact only under certain conditions. Consumers must know an output is optional and handle missing artifacts instead of assuming files always exist.
 
-### 21.6. Output validation
+### 21.6. Output Validation
 
-Sau task, build engine có thể xác nhận output tồn tại, đúng loại, không rỗng khi yêu cầu và nằm trong output directory được khai báo.
+After a task finishes, the build engine can verify outputs exist, match the expected type, are non-empty when required, and stay within declared output directories.
 
-## 22. Artifact manifest và SBOM
+## 22. Artifact Manifests and SBOMs
 
-Manifest mô tả artifact cụ thể. SBOM mô tả thành phần bên trong artifact.
+Manifests describe a specific artifact. SBOMs describe components inside the artifact.
 
 ### 22.1. Manifest
 
@@ -961,163 +961,163 @@ Manifest mô tả artifact cụ thể. SBOM mô tả thành phần bên trong ar
 
 ### 22.2. SBOM
 
-SBOM có thể liệt kê:
+An SBOM can list:
 
-| Thành phần | Version | Loại |
+| Component | Version | Type |
 |---|---|---|
-| http-runtime | 4.2.1 | Direct dependency |
-| json-core | 2.8.0 | Transitive dependency |
-| crypto-provider | 1.9.3 | Runtime library |
+| `http-runtime` | `4.2.1` | Direct dependency |
+| `json-core` | `2.8.0` | Transitive dependency |
+| `crypto-provider` | `1.9.3` | Runtime library |
 
-SBOM cần liên kết với digest artifact để biết chính xác inventory đang mô tả đối tượng nào.
+SBOMs must link to the artifact digest so readers know exactly which object the inventory describes.
 
-### 22.3. SBOM format
+### 22.3. SBOM Formats
 
-Các định dạng phổ biến gồm SPDX và CycloneDX. Tooling cần ghi rõ format/version để consumer parse đúng.
+Common formats include SPDX and CycloneDX. Tooling must specify format/version so consumers parse accurately.
 
-### 22.4. Scan result
+### 22.4. Scan Results
 
-Security scan report cũng nên ghi digest của artifact đã scan, scanner version, database snapshot hoặc thời điểm scan và policy threshold. Một scan result cho image digest cũ không tự động áp dụng cho image mới.
+Security scan reports should also record the scanned artifact's digest, scanner version, database snapshot or scan timestamp, and policy thresholds. A scan result for an older image digest does not automatically apply to a newer image.
 
-## 23. Artifact và rollback
+## 23. Artifacts and Rollback
 
-Rollback là đưa môi trường về một artifact version đã được biết là hoạt động.
+Rollback restores an environment to a previously known working artifact version.
 
-### 23.1. Giữ artifact lịch sử
+### 23.1. Retaining Historical Artifacts
 
-Rollback chỉ khả thi nếu artifact cũ còn tồn tại và có thể tải lại. Retention policy cần tính đến khoảng thời gian rollback được hỗ trợ.
+Rollback is only feasible if older artifacts still exist and can be re-downloaded. Retention policies must cover the supported rollback window.
 
-### 23.2. Deploy theo digest
+### 23.2. Deploying by Digest
 
-Dùng digest giúp bảo đảm rollback về đúng image content, ngay cả khi tag đã được cập nhật.
+Using digests ensures rollback reverts to exact image contents even if tags have been updated.
 
-### 23.3. Database migration
+### 23.3. Database Migrations
 
-Rollback application artifact không nhất thiết đảo ngược được database migration. Cần quản lý compatibility giữa application version và schema version.
+Rolling back an application artifact does not necessarily reverse database migrations. Manage compatibility between application versions and schema versions.
 
-### 23.4. Rollback record
+### 23.4. Rollback Records
 
-Ghi artifact trước và sau rollback, actor, thời điểm, lý do, deployment ID và kết quả health check.
+Record before/after artifacts, actor, timestamp, reason, deployment ID, and health check results.
 
-### 23.5. Forward fix
+### 23.5. Forward Fixes
 
-Trong một số trường hợp, forward fix an toàn hơn rollback. Hệ thống vẫn cần giữ artifact cũ để điều tra và đối chiếu.
+In some situations, a forward fix is safer than a rollback. Systems still need historical artifacts for investigation and comparison.
 
-## 24. Tính tương thích của artifact
+## 24. Artifact Compatibility
 
-Artifact có thể phụ thuộc vào runtime, API, schema hoặc môi trường đích.
+Artifacts can depend on target runtimes, APIs, schemas, or environments.
 
-### 24.1. Runtime compatibility
+### 24.1. Runtime Compatibility
 
-Một JAR có thể yêu cầu Java 21. Metadata nên ghi minimum runtime hoặc target bytecode version.
+A JAR may require Java 21. Metadata should record minimum runtime or target bytecode versions.
 
-### 24.2. API compatibility
+### 24.2. API Compatibility
 
-Library mới có thể thay đổi public API. Package metadata hoặc release notes có thể mô tả compatibility range.
+Newer libraries may change public APIs. Package metadata or release notes can document compatibility ranges.
 
-### 24.3. Config schema compatibility
+### 24.3. Config Schema Compatibility
 
-Application version mới có thể yêu cầu field config mới. Build/deploy pipeline nên validate cấu hình cho từng artifact version.
+Newer application versions may require new config fields. Build/deploy pipelines should validate configs per artifact version.
 
-### 24.4. OS và architecture
+### 24.4. OS and Architecture
 
-Binary native cần đúng OS, architecture và ABI. Không nên dùng một artifact identity chung cho các binary không tương thích nếu consumer không thể phân biệt variant.
+Native binaries require matching OS, architecture, and ABI. Never share one artifact identity across incompatible binaries if consumers cannot distinguish variants.
 
-### 24.5. Artifact contract
+### 24.5. Artifact Contracts
 
-Consumer cần biết artifact cung cấp entry point nào, port nào, file nào, protocol nào hoặc schema nào. Có thể mô tả contract trong metadata hoặc deployment descriptor.
+Consumers need to know which entry points, ports, files, protocols, or schemas an artifact provides. Contracts can be documented in metadata or deployment descriptors.
 
-## 25. Bảo mật khi tạo và phân phối artifact
+## 25. Security When Creating and Distributing Artifacts
 
-Artifact là một phần của software supply chain. Build và publish pipeline cần bảo vệ cả nội dung lẫn nguồn gốc.
+Artifacts are part of the software supply chain. Build and publish pipelines must protect both contents and origin.
 
-### 25.1. Không đóng gói secret
+### 25.1. Do Not Package Secrets
 
-Secret trong source, environment hoặc build log có thể vô tình được copy vào archive, image layer hoặc metadata. Cần loại trừ file nhạy cảm và kiểm tra artifact trước publish.
+Secrets from sources, environments, or build logs can accidentally be copied into archives, image layers, or metadata. Exclude sensitive files and scan artifacts before publishing.
 
-### 25.2. Build isolation
+### 25.2. Build Isolation
 
-Build script và dependency có thể chạy mã. Runner cần quyền tối thiểu, workspace isolation và credential scope phù hợp.
+Build scripts and dependencies can execute arbitrary code. Runners need least-privilege permissions, workspace isolation, and scoped credentials.
 
-### 25.3. Dependency verification
+### 25.3. Dependency Verification
 
-Có thể xác minh checksum hoặc signature của dependency trước khi dùng. Lockfile chỉ cố định tọa độ/version; nó không tự chứng minh package là đáng tin.
+Checksums or signatures of dependencies can be verified before use. Lockfiles only fix coordinates/versions; they do not by themselves prove a package is trustworthy.
 
-### 25.4. Artifact scanning
+### 25.4. Artifact Scanning
 
-Quét malware, vulnerability, license và secret trước khi publish hoặc promote. Kết quả cần liên kết với digest.
+Scan for malware, vulnerabilities, licenses, and secrets prior to publishing or promoting. Link results to digests.
 
-### 25.5. Trusted publisher
+### 25.5. Trusted Publishers
 
-Chỉ identity được cấp quyền mới được publish vào release repository. Cần bảo vệ token, dùng short-lived credential khi có thể và ghi audit event.
+Only authorized identities may publish to release repositories. Protect tokens, prefer short-lived credentials, and log audit events.
 
-### 25.6. Archive extraction
+### 25.6. Archive Extraction
 
-Consumer cần bảo vệ trước path traversal, symlink escape, decompression bomb và file permission nguy hiểm khi giải nén artifact không tin cậy.
+Consumers must guard against path traversal, symlink escapes, decompression bombs, and dangerous file permissions when extracting untrusted artifacts.
 
-### 25.7. Verify before deploy
+### 25.7. Verify Before Deploy
 
-Deployment controller có thể yêu cầu digest, signature, provenance và scan policy đạt yêu cầu trước khi cho phép triển khai.
+Deployment controllers can require digests, signatures, provenance, and scan policies to pass before permitting deployment.
 
-## 26. Hiệu năng và kích thước artifact
+## 26. Artifact Performance and Size
 
-Artifact lớn làm tăng thời gian upload, download, lưu trữ và triển khai.
+Large artifacts increase upload, download, storage, and deployment times.
 
-### 26.1. Loại bỏ file không cần thiết
+### 26.1. Removing Unnecessary Files
 
-Không đóng gói source map, test fixture, temporary file hoặc tài liệu nội bộ nếu runtime không cần chúng. Một số file có thể được phát hành riêng dưới classifier khác.
+Do not bundle source maps, test fixtures, temporary files, or internal docs if the runtime does not need them. Certain files can be published separately under different classifiers.
 
 ### 26.2. Compression
 
-Compression giảm dung lượng nhưng tăng CPU khi đóng gói và giải nén. Cần chọn mức nén phù hợp với loại nội dung và môi trường.
+Compression reduces storage at the cost of CPU during packaging and extraction. Pick compression levels suited to content types and environments.
 
-### 26.3. Container layers
+### 26.3. Container Layers
 
-Layer có thể được cache và chia sẻ. Thay đổi thứ tự layer hoặc copy quá nhiều file có thể làm mất hiệu quả cache.
+Layers can be cached and shared. Reordering layers or copying too many volatile files breaks cache efficiency.
 
 ### 26.4. Deduplication
 
-Content-addressed storage có thể lưu một lần nội dung trùng nhau và cho nhiều artifact tham chiếu. Cần cân nhắc chi phí index và garbage collection.
+Content-addressed storage stores duplicate content once and lets multiple artifacts reference it. Balance indexing and garbage collection costs.
 
-### 26.5. Split artifact
+### 26.5. Splitting Artifacts
 
-Có thể tách debug symbols, source archive hoặc optional plugin thành artifact riêng để runtime package nhỏ hơn.
+Debug symbols, source archives, or optional plugins can be split into separate artifacts to keep runtime packages small.
 
-## 27. Quan sát và chẩn đoán artifact
+## 27. Observing and Diagnosing Artifacts
 
-Khi artifact thiếu, sai hoặc không triển khai được, metadata và build record giúp tìm nguyên nhân.
+When an artifact is missing, wrong, or fails to deploy, metadata and build records help trace root causes.
 
-Thông tin nên có:
+Useful information includes:
 
-- Build ID và task tạo output.
-- Artifact identity và digest.
+- Build ID and producing task.
+- Artifact identity and digest.
 - Source revision.
 - Dependency lock state.
-- Toolchain version.
+- Toolchain versions.
 - Build parameters.
 - Upload/publish status.
-- Scan/signature result.
+- Scan/signature results.
 - Deployment references.
 
-### 27.1. Build failure và missing artifact
+### 27.1. Build Failures and Missing Artifacts
 
-Nếu task compile thất bại, task package không nên publish artifact cũ còn sót trong output directory. Build engine cần phân biệt output của lần chạy hiện tại với output stale.
+If a compile task fails, the package task must not publish a stale artifact left in the output directory. The build engine must separate current-run outputs from stale outputs.
 
-### 27.2. Artifact mismatch
+### 27.2. Artifact Mismatches
 
-Nếu manifest digest không khớp file, cần dừng promotion và điều tra. Không nên cập nhật manifest tự động để che mismatch.
+If a manifest digest does not match the file, halt promotion and investigate. Never automatically update manifests to mask mismatches.
 
-### 27.3. Artifact unavailable
+### 27.3. Unavailable Artifacts
 
-Nếu repository không tìm thấy artifact theo coordinates, cần kiểm tra version, repository, permission, retention và publish result.
+If a repository cannot find an artifact by coordinates, check version, repository, permissions, retention, and publish outcomes.
 
 ### 27.4. Traceability
 
-Từ deployment có thể truy ngược đến digest, release, build ID, source revision và policy phê duyệt. Từ source revision có thể tìm các artifact được tạo ra từ revision đó.
+From a deployment, trace back to digest, release, build ID, source revision, and approval policies. From a source revision, find all artifacts built from that revision.
 
-## 28. Ví dụ tổng hợp: DSL tạo và publish artifact
+## 28. Comprehensive Example: DSL Building and Publishing Artifacts
 
-Một project có thể mô tả:
+A project might declare:
 
 ~~~text
 project "catalog-service" {
@@ -1170,18 +1170,18 @@ project "catalog-service" {
 }
 ~~~
 
-Quy trình khái niệm:
+Conceptual workflow:
 
-1. Resolve toolchain và dependency.
-2. Compile source thành class files.
-3. Package class files và resources thành JAR.
-4. Tạo SBOM cho artifact.
-5. Chạy test và security verification.
-6. Tính digest và tạo metadata.
-7. Publish artifact và SBOM vào release repository.
-8. Ghi build provenance và publish record.
+1. Resolve toolchain and dependencies.
+2. Compile sources into class files.
+3. Package class files and resources into a JAR.
+4. Generate an SBOM for the artifact.
+5. Run tests and security verification.
+6. Compute digest and create metadata.
+7. Publish artifact and SBOM to the release repository.
+8. Record build provenance and publish records.
 
-Artifact sau publish có thể được dùng bởi deployment project:
+Published artifacts can then be referenced by a deployment project:
 
 ~~~text
 deployment "catalog-production" {
@@ -1195,88 +1195,88 @@ deployment "catalog-production" {
 }
 ~~~
 
-Trong một pipeline thực tế, deployment nên pin digest đã xác minh để bảo đảm nội dung không thay đổi nếu tag hoặc version alias được di chuyển.
+In a real pipeline, deployments should pin verified digests so contents cannot change if tags or version aliases move.
 
-## 29. Các nguyên tắc thiết kế artifact trong DSL
+## 29. Artifact Design Principles in a DSL
 
-Khi thiết kế artifact model và build DSL, nên xác định rõ:
+When designing an artifact model and build DSL, clearly define:
 
-1. Artifact identity và coordinates.
-2. Artifact type và target platform.
-3. Producer task và consumer task.
-4. Input, output path và output collection.
-5. Metadata schema và version.
-6. Digest và content verification.
-7. Immutability sau publish.
-8. Dependency closure và lock state.
-9. Build reproducibility và toolchain provenance.
-10. Repository, publish policy và access control.
-11. Signature, attestation và SBOM.
-12. Promotion, deployment reference và rollback.
-13. Retention, archive và garbage collection.
-14. Security checks trước khi phân phối.
+1. Artifact identity and coordinates.
+2. Artifact type and target platform.
+3. Producer tasks and consumer tasks.
+4. Inputs, output paths, and output collections.
+5. Metadata schema and versioning.
+6. Digests and content verification.
+7. Immutability after publishing.
+8. Dependency closure and lock state.
+9. Build reproducibility and toolchain provenance.
+10. Repositories, publish policies, and access control.
+11. Signatures, attestations, and SBOMs.
+12. Promotion, deployment references, and rollbacks.
+13. Retention, archiving, and garbage collection.
+14. Security checks before distribution.
 
-Một artifact model rõ ràng giúp build engine kiểm tra dependency graph, cache đúng, publish có kiểm soát và cung cấp traceability cho toàn bộ vòng đời phần mềm.
+A clear artifact model enables build engines to validate dependency graphs, cache accurately, publish controllably, and provide traceability across the software lifecycle.
 
-## 30. Những sai lầm thường gặp
+## 30. Common Mistakes
 
-**Đồng nhất source với artifact.** Source là đầu vào; artifact là sản phẩm được tạo và quản lý để dùng tiếp.
+**Equating source with artifacts.** Source is input; an artifact is a created and managed output for downstream use.
 
-**Dùng path tạm làm identity.** Path trên máy build không phải định danh bền vững cho hệ thống khác.
+**Using temporary paths as identity.** Paths on build machines are not durable identifiers for other systems.
 
-**Ghi đè artifact đã publish.** Việc này làm mất tính bất biến, gây sai cache và phá khả năng tái dựng release.
+**Overwriting published artifacts.** This breaks immutability, corrupts caches, and prevents rebuilding releases.
 
-**Chỉ dùng tag để pin container.** Tag có thể thay đổi; digest xác định nội dung cụ thể.
+**Pinning containers by tag alone.** Tags can change; digests identify exact contents.
 
-**Không ghi dependency và toolchain version.** Build sau có thể tạo kết quả khác mà không rõ nguyên nhân.
+**Not recording dependency and toolchain versions.** Subsequent builds can produce different results without obvious causes.
 
-**Build lại khi promote.** Artifact ở production có thể khác artifact đã được test ở staging.
+**Rebuilding during promotion.** Production artifacts may differ from artifacts tested in staging.
 
-**Đưa environment secret vào package.** Secret có thể tồn tại trong image layer hoặc archive lâu hơn dự kiến.
+**Putting environment secrets into packages.** Secrets can linger in image layers or archives longer than intended.
 
-**Không kiểm tra archive path.** Artifact không tin cậy có thể ghi file ra ngoài destination khi giải nén.
+**Not validating archive paths.** Untrusted artifacts can write files outside destinations during extraction.
 
-**Coi hash là bằng chứng nguồn gốc.** Hash xác minh nội dung; provenance và signature mới giúp xác minh builder và nguồn phát hành.
+**Treating hashes as proof of origin.** Hashes verify content; provenance and signatures verify builders and publishers.
 
-**Không liên kết scan result với digest.** Báo cáo scan của artifact cũ không chứng minh artifact mới an toàn.
+**Not binding scan results to digests.** Scan reports from old artifacts do not prove new artifacts are safe.
 
-**Cleanup theo tuổi mà không xét reference.** Artifact vẫn được release hoặc rollback tham chiếu có thể bị xóa.
+**Age-based cleanup ignoring references.** Artifacts still referenced by releases or rollbacks may be deleted.
 
-**Không giữ schema metadata cũ.** Hệ thống có thể không đọc được manifest của artifact lịch sử.
+**Dropping old metadata schemas.** Systems may fail to read manifests of historical artifacts.
 
-## 31. Ghi nhớ
+## 31. Key Takeaways
 
-- Artifact là sản phẩm được định danh từ build hoặc packaging, có thể là binary, library, archive, container image, deployment package, documentation hoặc report.
-- Artifact khác source, build output trung gian, release và deployment.
-- Build graph cần mô tả producer, consumer, input và output artifact.
-- Metadata, coordinates, version và target giúp nhận diện và phân phối đúng artifact.
-- Digest xác minh nội dung; provenance và signature giúp xác minh nguồn gốc.
-- Artifact đã publish nên bất biến; dùng digest để tham chiếu nội dung chính xác.
-- Reproducible build cần dependency lock, toolchain cố định và môi trường build được kiểm soát.
-- Dependency closure xác định thành phần cần để tạo hoặc chạy sản phẩm.
-- Registry lưu và phân phối artifact; publish cần policy, quyền và xử lý retry.
-- SBOM và scan result cần liên kết với digest artifact cụ thể.
-- Promotion nên dùng cùng artifact qua các môi trường; cấu hình môi trường được quản lý riêng.
-- Retention và garbage collection phải xét đến release, deployment và rollback reference.
-- Deployment cần xác minh artifact trước khi chạy và ghi lại digest đã triển khai.
+- An artifact is an identified product of building or packaging, such as a binary, library, archive, container image, deployment package, documentation, or report.
+- Artifacts differ from source, intermediate build outputs, releases, and deployments.
+- Build graphs must describe producers, consumers, inputs, and artifact outputs.
+- Metadata, coordinates, versions, and targets identify and distribute the right artifacts.
+- Digests verify content; provenance and signatures verify origin.
+- Published artifacts should be immutable; use digests to reference exact contents.
+- Reproducible builds need dependency locks, pinned toolchains, and controlled build environments.
+- Dependency closures define components required to build or run products.
+- Registries store and distribute artifacts; publishing needs policies, permissions, and retry handling.
+- SBOMs and scan results must link to specific artifact digests.
+- Promotion should carry the exact same artifact across environments; environment configuration is managed separately.
+- Retention and garbage collection must respect release, deployment, and rollback references.
+- Deployments must verify artifacts before running and record deployed digests.
 
-## 32. Câu hỏi tự kiểm tra
+## 32. Self-Assessment Questions
 
-1. Artifact là gì và khác source code, build output, release và deployment như thế nào?
-2. Nêu năm loại artifact có thể được tạo trong một build pipeline.
-3. Vì sao artifact cần identity và metadata ổn định?
-4. Coordinates thường gồm những thành phần nào?
-5. Version và digest trả lời hai câu hỏi khác nhau nào?
-6. Vì sao artifact đã publish nên bất biến?
-7. Reproducible build là gì? Những yếu tố nào làm output không tái lập?
-8. Phân biệt thin artifact, fat artifact và dependency closure.
-9. Artifact registry có vai trò gì trong quá trình phân phối?
-10. Provenance và SBOM cung cấp thông tin gì?
-11. Hash khác digital signature như thế nào?
-12. Vì sao nên build một lần rồi promote cùng digest qua các môi trường?
-13. Artifact và deployment configuration nên được tách ra như thế nào?
-14. Cache key cần chứa những input nào để tránh dùng nhầm output cũ?
-15. Làm thế nào để cleanup không xóa artifact còn được release hoặc deployment tham chiếu?
-16. Vì sao scan result phải gắn với digest artifact?
-17. Hãy thiết kế một build DSL tạo JAR, SBOM, test report và publish record.
-18. Khi rollback một ứng dụng có database migration, những artifact và compatibility information nào cần được giữ?
+1. What is an artifact and how does it differ from source code, build output, release, and deployment?
+2. Name five types of artifacts a build pipeline can produce.
+3. Why do artifacts need stable identities and metadata?
+4. Which components usually make up coordinates?
+5. What two different questions do version and digest answer?
+6. Why should published artifacts be immutable?
+7. What is a reproducible build? Which factors make outputs non-reproducible?
+8. Distinguish thin artifacts, fat artifacts, and dependency closures.
+9. What role do artifact registries play in distribution?
+10. What information do provenance and SBOMs provide?
+11. How does a hash differ from a digital signature?
+12. Why should you build once and promote the same digest across environments?
+13. How should artifacts and deployment configuration be separated?
+14. Which inputs must a cache key contain to avoid reusing wrong stale outputs?
+15. How can cleanup avoid deleting artifacts still referenced by releases or deployments?
+16. Why must scan results be attached to artifact digests?
+17. Design a build DSL creating a JAR, SBOM, test report, and publish record.
+18. When rolling back an application with database migrations, which artifacts and compatibility information must be retained?

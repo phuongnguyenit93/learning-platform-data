@@ -1,70 +1,70 @@
-# Tổ chức chiến lược phiên bản cho hệ thống nhiều module trong Gradle
+# Organizing a Version Strategy for Multi-Module Systems in Gradle
 
-Một dự án chỉ có một module thường có vài chục dependency, nên việc ghi phiên bản trực tiếp vào `build.gradle` vẫn tương đối dễ theo dõi. Khi hệ thống phát triển thành hàng chục module (`:core`, `:api`, `:data`, `:service`, `:web`, các module test, các plugin build logic), chiến lược “mỗi module tự khai báo một version” nhanh chóng tạo ra các vấn đề: hai module dùng hai bản của cùng thư viện, một dependency bắc cầu nâng version ngoài ý muốn, plugin version trôi khác với thư viện, và CI không giải quyết được cùng một đồ thị dependency như máy cá nhân.
+A single-module project usually has a few dozen dependencies, so writing versions directly in `build.gradle` remains relatively easy to follow. When a system grows to dozens of modules (`:core`, `:api`, `:data`, `:service`, `:web`, test modules, build-logic plugins), a “let each module declare its own version” strategy quickly causes trouble: two modules use two versions of the same library, a transitive dependency unexpectedly bumps a version, plugin versions drift away from libraries, and CI fails to resolve the same dependency graph as a developer's laptop.
 
-**Chiến lược phiên bản cho hệ thống nhiều module** không đơn thuần là chuyển toàn bộ chuỗi version vào một biến `ext`. Một thiết kế tốt phải trả lời những câu hỏi khác nhau:
+A **version strategy for multi-module systems** is not merely moving every version string into an `ext` map. A sound design must answer distinct questions:
 
-- **Khai báo ở đâu?** Dùng **version catalog** (`gradle/libs.versions.toml`) để thống nhất tên thư viện, tọa độ và phiên bản đề xuất.
-- **Giải quyết theo quy tắc nào?** Dùng **platform/BOM** và **dependency constraints** để định hướng những version được chọn trên dependency graph, kể cả dependency bắc cầu.
-- **Khi nào cần đúng một phiên bản đã kiểm thử?** Dùng **dependency locking**, strict constraints hoặc chính sách phát hành có kiểm soát.
-- **Ai quản lý plugin và kho tải?** Dùng `pluginManagement`, plugin aliases và `dependencyResolutionManagement.repositories` đúng phạm vi.
-- **Làm sao nâng version an toàn?** Phân loại thay đổi, kiểm tra graph, test đa module, review lockfile và có cơ chế rollback.
+- **Where are declarations kept?** Use a **version catalog** (`gradle/libs.versions.toml`) to standardize library names, coordinates, and requested versions.
+- **By what rules are versions resolved?** Use **platforms/BOMs** and **dependency constraints** to guide which versions are selected across the dependency graph, including transitive dependencies.
+- **When is a single tested version required?** Use **dependency locking**, strict constraints, or controlled release policies.
+- **Who governs plugins and repositories?** Use `pluginManagement`, plugin aliases, and `dependencyResolutionManagement.repositories` in their proper scopes.
+- **How are versions upgraded safely?** Classify changes, inspect graphs, run multi-module tests, review lockfiles, and maintain rollback paths.
 
-Bài này thuộc nhóm **Catalog và platform** của **Build Tool Gradle**. Nội dung trình bày mô hình từ cơ bản đến thực hành **Gradle Wrapper + Java 17**, một hệ thống ba module có **version catalog làm nguồn khai báo** và **Java platform làm nguồn constraints**. Các ví dụ Groovy DSL là bản chạy chính; Kotlin DSL và các tình huống nâng cao được tách rõ.
+This lesson belongs to **Catalogs and platforms** in **Build Tool Gradle**. It walks from fundamentals to a hands-on **Gradle Wrapper + Java 17** lab featuring a three-module system with a **version catalog as the declaration source** and a **Java platform as the constraint source**. Groovy DSL examples serve as the main runnable version; Kotlin DSL and advanced scenarios are clearly separated.
 
-## 1. Trước hết, phân biệt năm đối tượng thường bị gọi chung là “quản lý version”
+## 1. First, Distinguish Five Mechanisms Often Lumped Together as “Version Management”
 
-| Cơ chế | Nhiệm vụ | Có ảnh hưởng dependency resolution không? | Có đủ để bảo đảm build tái lập không? |
+| Mechanism | Responsibility | Affects Dependency Resolution? | Enough on Its Own for Reproducible Builds? |
 | --- | --- | --- | --- |
-| **Version catalog** | Đặt tên alias, tập trung tọa độ và phiên bản *được yêu cầu* | Chỉ khi alias được dùng trong `dependencies`; bản thân catalog không ép selected version | **Không**: conflict resolution vẫn có thể chọn bản khác. |
-| **Platform/BOM** | Công bố các dependency constraints cho một nhóm module | **Có**, khi platform được đưa vào graph bằng `platform(...)` | Chưa tuyệt đối nếu constraints mềm hoặc artifact có thể bị publish lại. |
-| **Rich version constraints** | Diễn đạt `prefer`, `require`, `strictly`, `reject` | **Có**; điều chỉnh bản được phép/ưu tiên | Chỉ khóa một phần chính sách, không khóa toàn graph hay byte artifact. |
-| **Dependency locking** | Lưu các module/version đã resolve theo configuration | **Có**, kiểm soát kết quả resolution về sau | Giúp cố định version, nhưng không khóa byte của changing/SNAPSHOT artifact. |
-| **Dependency verification** | Kiểm tra checksum/chữ ký của artifact đã tải | Không phải công cụ chọn version | Bảo vệ tính toàn vẹn theo metadata tin cậy, không thay thế locking. |
+| **Version catalog** | Names aliases, centralizes coordinates and *requested* versions | Only when an alias is used in `dependencies`; the catalog itself does not force selected versions | **No**: conflict resolution can still select another version. |
+| **Platform/BOM** | Publishes dependency constraints for a group of modules | **Yes**, once the platform enters the graph via `platform(...)` | Not completely if constraints are soft or artifacts can be republished. |
+| **Rich version constraints** | Expresses `prefer`, `require`, `strictly`, `reject` | **Yes**; adjusts permitted/preferred versions | Bounds only part of the policy; does not lock the whole graph or artifact bytes. |
+| **Dependency locking** | Saves resolved modules/versions per configuration | **Yes**, controls subsequent resolution results | Fixes versions, yet does not lock bytes of changing/SNAPSHOT artifacts. |
+| **Dependency verification** | Verifies checksums/signatures of downloaded artifacts | Not a version-selection tool | Protects integrity against trusted metadata; does not replace locking. |
 
-Một điểm then chốt: **requested version** và **selected version** có thể khác nhau.
+A key insight: **requested version** and **selected version** can differ.
 
 ```text
-Module :app yêu cầu  com.example:client:1.0
-  └── transitive yêu cầu org.example:codec:2.5
+Module :app requests     com.example:client:1.0
+  └── transitively asks  org.example:codec:2.5
 
-Module :service yêu cầu org.example:codec:2.6
+Module :service requests org.example:codec:2.6
 
-Gradle resolve graph có thể chọn codec:2.6
-(nếu không có constraints/rules khác ngăn cản)
+Gradle graph resolution may pick codec:2.6
+(unless other constraints/rules prevent it)
 ```
 
-Ngay cả khi catalog ghi `codec = "2.5"`, nếu có yêu cầu `2.6` trong cùng graph, catalog **không tự thắng**. Trường hợp này cần đọc `dependencyInsight`, quyết định chính sách version và đặt platform/constraint nếu cần.
+Even if the catalog says `codec = "2.5"`, when `2.6` is requested in the same graph, the catalog **does not automatically win**. In that case, run `dependencyInsight`, decide the version policy, and add a platform/constraint if needed.
 
-## 2. Ba cấp quản trị: nguồn khai báo, quy tắc graph, trạng thái phát hành
+## 2. Three Governance Layers: Declaration Source, Graph Rules, Release State
 
-Một kiến trúc dễ bảo trì có ba lớp riêng:
+A maintainable architecture separates three distinct layers:
 
 ```mermaid
 flowchart TD
-    A["Catalog: tên alias + requested versions"] --> B["Module declarations"]
+    A["Catalog: alias names + requested versions"] --> B["Module declarations"]
     P["Platform / BOM: constraints"] --> R["Gradle dependency resolution"]
     B --> R
-    R --> L["Resolved graph theo configuration"]
+    R --> L["Resolved graph per configuration"]
     L --> K["Dependency locking"]
     L --> V["Dependency verification"]
-    K --> C["CI: kiểm thử và phát hành"]
+    K --> C["CI: testing and release"]
     V --> C
 ```
 
-**Lớp khai báo** trả lời “module nào cần thư viện nào?”. Nơi đặt alias là version catalog; nơi khai báo sử dụng là `dependencies` của module.
+The **declaration layer** answers “which module needs which library?”. Aliases live in the version catalog; usage declarations live in each module's `dependencies`.
 
-**Lớp chính sách** trả lời “các modules cùng hệ thống cần dùng phiên bản nào và bản nào được chấp nhận?”. Nơi đặt có thể là platform project `java-platform`, external BOM hoặc convention plugin với constraints.
+The **policy layer** answers “which versions should modules across the system use and which are acceptable?”. Policies live in a `java-platform` project, an external BOM, or a convention plugin with constraints.
 
-**Lớp kết quả/phát hành** trả lời “lần build này thực sự đã dùng những version/byte nào?”. Lockfile, verification metadata, CI evidence và quy trình publish giải quyết câu hỏi đó.
+The **outcome/release layer** answers “which exact versions and bytes did this build actually use?”. Lockfiles, verification metadata, CI evidence, and publishing workflows answer that question.
 
-Một lỗi thường gặp là trộn cả ba thành một file `ext.versions` rồi nghĩ mọi module và transitive dependency sẽ tự động được khóa. Một map version chỉ là **dữ liệu**, không có tác động lên dependency graph cho tới khi bạn sử dụng dữ liệu ấy trong API Gradle phù hợp.
+A common mistake is merging all three into an `ext.versions` file and assuming every module and transitive dependency is automatically locked. A version map is merely **data**; it has zero effect on the dependency graph until fed into appropriate Gradle APIs.
 
-## 3. Version catalog: một ngôn ngữ chung cho các module
+## 3. Version Catalog: A Shared Language Across Modules
 
-Gradle tự nhận file **`gradle/libs.versions.toml`** ở root của một build và tạo accessor **`libs`** cho các project trong build đó. Không phải khai báo thêm `versionCatalogs { create('libs') ... }` cho chính file mặc định ấy.
+Gradle auto-detects **`gradle/libs.versions.toml`** at the root of a build and exposes the **`libs`** accessor to projects in that build. You do not need to declare `versionCatalogs { create('libs') ... }` for that default file.
 
-Ví dụ:
+Example:
 
 ```toml
 [versions]
@@ -82,14 +82,14 @@ junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
 core-utils = ["commons-lang3", "guava"]
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `[versions]`: tên logic cho số version. Có thể dùng nhiều aliases cùng một `version.ref` khi các module bắt buộc nâng theo một đợt.
-- `[libraries]`: group/name và version selector. `junit-jupiter` không ghi version vì dự định lấy constraint từ JUnit BOM.
-- `[bundles]`: viết ngắn gọn nhóm dependencies được khai báo cùng nhau. **Bundle không phải BOM**, không mang quy tắc alignment.
-- `[plugins]` (chưa dùng ở ví dụ): quản lý plugin IDs/versions riêng, để gọi bằng `alias(libs.plugins.xyz)` từ build scripts thích hợp.
+- `[versions]`: logical names for version numbers. Multiple aliases can share one `version.ref` when modules must upgrade together.
+- `[libraries]`: group/name and version selector. `junit-jupiter` omits a version because it expects constraints from the JUnit BOM.
+- `[bundles]`: shorthand for a group of dependencies declared together. **A bundle is not a BOM** and carries no alignment rules.
+- `[plugins]` (unused in this snippet): manages plugin IDs/versions separately for use via `alias(libs.plugins.xyz)` in appropriate build scripts.
 
-Dùng trong Groovy DSL:
+In Groovy DSL:
 
 ```groovy
 dependencies {
@@ -99,7 +99,7 @@ dependencies {
 }
 ```
 
-Dùng trong Kotlin DSL:
+In Kotlin DSL:
 
 ```kotlin
 dependencies {
@@ -109,13 +109,13 @@ dependencies {
 }
 ```
 
-Alias `commons-lang3` được accessor phân tách thành `libs.commons.lang3`. Với alias có nhiều dấu phân tách, cách viết accessor do Gradle sinh ra; hãy kiểm tra IDE hoặc tài liệu thay vì tùy tiện đổi từ `-` sang dấu chấm.
+Alias `commons-lang3` splits in the generated accessor into `libs.commons.lang3`. For aliases with multiple separators, check IDE autocomplete or documentation for the exact generated accessor rather than blindly swapping `-` for `.`.
 
-### 3.1. Catalog không tự thêm thư viện vào classpath
+### 3.1. Catalogs Do Not Auto-Add Libraries to the Classpath
 
-Có một entry `guava` trong TOML **không làm mọi module phụ thuộc Guava**. Chỉ module khai báo `implementation(libs.guava)`, `api(libs.guava)` hoặc một API dependency thích hợp mới đưa module đó vào graph.
+Having a `guava` entry in TOML **does not make every module depend on Guava**. Only modules declaring `implementation(libs.guava)`, `api(libs.guava)`, or an appropriate dependency API bring that module into their graph.
 
-Cũng vậy, có alias trong `[bundles]` không tự thêm bundle vào tất cả subprojects. Khi sử dụng:
+Likewise, having an alias in `[bundles]` does not add that bundle to all subprojects. When using:
 
 ```groovy
 dependencies {
@@ -123,9 +123,9 @@ dependencies {
 }
 ```
 
-bạn thêm các dependency của bundle đó vào configuration thích hợp. Đừng dùng bundle như cơ chế buộc mọi thư viện trong bundle cùng một số version.
+you add the bundle's dependencies to that specific configuration. Do not treat a bundle as a way to force all libraries inside it to share the same version number.
 
-### 3.2. Requested version không phải hard pin
+### 3.2. Requested Versions Are Not Hard Pins
 
 ```toml
 [versions]
@@ -135,9 +135,9 @@ codec = "2.5.0"
 codec = { module = "org.example:codec", version.ref = "codec" }
 ```
 
-Với đoạn TOML minh họa trên, `implementation(libs.codec)` tương đương một **dependency request** cho `codec:2.5.0`. Một transitive dependency khác có thể yêu cầu `codec:2.6.0`; Gradle có thể chọn `2.6.0` nếu chính sách graph cho phép.
+With the illustrative TOML snippet above, `implementation(libs.codec)` equals a **dependency request** for `codec:2.5.0`. Another transitive dependency can request `codec:2.6.0`; Gradle may select `2.6.0` if graph policies allow it.
 
-Khi review bug, đừng chỉ tìm `2.5.0` trong catalog; phải kiểm tra **selected version**:
+When investigating a bug, do not stop at `2.5.0` in the catalog; inspect the **selected version**:
 
 ```bash
 ./gradlew :app:dependencyInsight \
@@ -145,11 +145,11 @@ Khi review bug, đừng chỉ tìm `2.5.0` trong catalog; phải kiểm tra **se
   --configuration runtimeClasspath
 ```
 
-Nếu dùng Windows, chạy một dòng hoặc dùng ký tự nối dòng phù hợp shell; dấu `\\` ở đây chỉ cách xuống dòng trong Bash.
+On Windows, run on one line or use your shell's line-continuation character; `\` here is simply Bash line continuation.
 
-## 4. Java platform: nơi công bố constraints cho cả dependency graph
+## 4. Java Platform: Where Graph-Wide Constraints Are Published
 
-Gradle có core plugin **`java-platform`**. Một project sử dụng plugin này công bố tập constraints thay vì source code Java thông thường. Consumer import bằng `platform(project(':versions-platform'))`.
+Gradle includes the core **`java-platform`** plugin. A project applying this plugin publishes a set of constraints rather than ordinary Java source code. Consumers import it with `platform(project(':versions-platform'))`.
 
 **`versions-platform/build.gradle`:**
 
@@ -166,7 +166,7 @@ dependencies {
 }
 ```
 
-**Một consumer:**
+**A consumer:**
 
 ```groovy
 dependencies {
@@ -175,18 +175,18 @@ dependencies {
 }
 ```
 
-Ở đây, consumer **không cần viết version cho Guava** vì platform cung cấp constraint. Nhưng phải nhớ:
+Here, the consumer **omits Guava's version** because the platform provides the constraint. Remember:
 
-1. **Constraint không tự thêm module**. Chỉ import platform không khiến Guava xuất hiện trong classpath nếu không có dependency nào yêu cầu nó.
-2. **Constraint thông thường không nhất thiết ép selected version chính xác**. Nếu graph có yêu cầu cao hơn, conflict resolution có thể chọn version khác.
-3. **Platform là một thành phần trong dependency graph**: constraints có thể được áp dụng cho cả dependency trực tiếp và bắc cầu phù hợp.
-4. **Version catalog chỉ là nơi khai báo**, còn platform là chính sách thực sự được tiêu thụ trong graph.
+1. **Constraints do not auto-add modules.** Merely importing the platform does not put Guava on the classpath if no dependency requests it.
+2. **Regular constraints do not necessarily force an exact selected version.** When the graph contains higher requests, conflict resolution can pick another version.
+3. **A platform is a component in the dependency graph:** constraints apply to both direct and matching transitive dependencies.
+4. **A version catalog is just where declarations live**, while a platform is the actual policy consumed in the graph.
 
-### 4.1. Làm thế nào tránh khai báo cùng version ở hai nơi?
+### 4.1. How to Avoid Declaring the Same Version in Two Places?
 
-Ví dụ platform phía trên viết version trực tiếp, còn catalog cũng có `guava = "33.2.1-jre"`. Nếu duy trì cả hai thủ công, bạn tạo **hai nguồn sự thật**.
+In the platform snippet above, versions were written inline while the catalog also held `guava = "33.2.1-jre"`. Maintaining both manually creates **two sources of truth**.
 
-Với bản Gradle hỗ trợ catalog provider notation trong constraints (Gradle 8.x phù hợp), hãy nối platform vào alias:
+On Gradle versions supporting catalog provider notation inside constraints (such as Gradle 8.x), connect the platform to the aliases:
 
 ```groovy
 plugins {
@@ -201,11 +201,11 @@ dependencies {
 }
 ```
 
-Khi đó số version chỉ cần thay trong `gradle/libs.versions.toml`; platform lấy dependency coordinates và requested versions từ cùng catalog. Consumer có thể dùng alias có version hoặc dependency không ghi version; platform vẫn là phần đưa constraints vào graph.
+Now the version only needs updating in `gradle/libs.versions.toml`; the platform draws dependency coordinates and requested versions from the same catalog. Consumers can use versioned aliases or versionless dependencies; the platform remains the component injecting constraints into the graph.
 
-**Đừng coi alias là một đối tượng được áp dụng tự động lên tất cả graph**: câu lệnh `api(libs.guava)` chỉ tác động vì nằm trong **`constraints` của platform được import**.
+**Do not treat an alias as an object applied automatically to every graph:** `api(libs.guava)` takes effect only because it sits inside **`constraints` of an imported platform**.
 
-### 4.2. `platform(...)` khác `enforcedPlatform(...)`
+### 4.2. `platform(...)` vs `enforcedPlatform(...)`
 
 ```groovy
 dependencies {
@@ -213,7 +213,7 @@ dependencies {
 }
 ```
 
-Dùng platform thường: constraints tham gia conflict resolution và có thể bị tác động bởi các yêu cầu/constraints khác.
+Using a regular platform: constraints participate in conflict resolution and can be influenced by other requests/constraints.
 
 ```groovy
 dependencies {
@@ -221,13 +221,13 @@ dependencies {
 }
 ```
 
-Dùng enforced platform: có tác động **cưỡng chế version** mạnh hơn, có thể ghi đè các yêu cầu khác trong graph. Nếu một thư viện được publish cùng dependency enforced platform, nó có thể áp quy tắc cưỡng chế **lên các consumer phía sau**, khiến việc sử dụng thư viện khó tương thích.
+Using an enforced platform: applies **stronger version coercion**, capable of overriding other requests in the graph. If a published library depends on an enforced platform, it can impose coercive rules **onto downstream consumers**, hurting compatibility.
 
-**Khuyến nghị:** ưu tiên `platform` và constraints có chủ đích. Chỉ dùng `enforcedPlatform` khi thực sự kiểm soát toàn bộ graph, đã hiểu tác động phát hành và muốn một tập version bị ép chặt. Không dùng chỉ vì thấy hai phiên bản đang xung đột mà chưa phân tích nguyên nhân.
+**Recommendation:** prefer `platform` and intentional constraints. Use `enforcedPlatform` only when you truly control the full graph, understand publishing effects, and want a tightly pinned version set. Never reach for it merely because two versions conflict before analyzing why.
 
-## 5. BOM ngoài hệ thống: tái sử dụng tập version được publisher quản lý
+## 5. External BOMs: Reusing Publisher-Maintained Version Sets
 
-Nhiều nhóm thư viện publish **Maven BOM**. Ví dụ JUnit phát hành BOM cho các module thuộc hệ sinh thái JUnit.
+Many library suites publish **Maven BOMs**. For example, JUnit publishes a BOM for modules in the JUnit ecosystem.
 
 Groovy DSL:
 
@@ -247,7 +247,7 @@ dependencies {
 }
 ```
 
-Nhờ BOM, `junit-jupiter` không phải ghi version riêng. Trong catalog có thể cấu hình:
+Thanks to the BOM, `junit-jupiter` does not need a separate version. In a catalog, you can configure:
 
 ```toml
 [versions]
@@ -258,7 +258,7 @@ junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
 ```
 
-Và:
+And:
 
 ```groovy
 dependencies {
@@ -267,69 +267,69 @@ dependencies {
 }
 ```
 
-Đây là **mảnh cấu hình**, không phải full test project. Muốn chạy JUnit 5 với Java plugin còn phải có test classes và cấu hình `tasks.withType(Test).configureEach { useJUnitPlatform() }` phù hợp.
+This is a **configuration snippet**, not a full test project. Running JUnit 5 with the Java plugin also requires test classes and appropriate `tasks.withType(Test).configureEach { useJUnitPlatform() }`.
 
-### Khi nào nên chọn BOM có sẵn?
+### When Should You Choose an Existing BOM?
 
-- Nhiều module thuộc một hệ sinh thái (JUnit, Jackson, Spring) cần được publisher xác nhận tương thích với nhau.
-- Bạn không muốn tự duy trì danh sách hàng chục version con có liên hệ.
-- BOM được publish đúng cách và bạn tin cậy nguồn, phiên bản, metadata của BOM đó.
+- Multiple modules of an ecosystem (JUnit, Jackson, Spring) must be confirmed compatible by the publisher.
+- You do not want to manually maintain dozens of interrelated sub-versions.
+- The BOM is properly published and you trust its source, versions, and metadata.
 
-**Không nên tạo platform nội bộ chỉ để lặp lại mọi version đã được một BOM chính thức quản lý tốt**, trừ khi bạn cần thêm chính sách doanh nghiệp (ràng buộc chung, dải được chấp nhận, bắt buộc phiên bản được phê duyệt).
+**Do not build an internal platform just to copy every version already well-managed by an official BOM**, unless you need to layer corporate policy on top (shared bounds, allowed ranges, mandatory approved versions).
 
-### Platform của Gradle và Maven BOM khác nhau ra sao?
+### How Do Gradle Platforms Differ From Maven BOMs?
 
-| Tiêu chí | Gradle `java-platform` | External Maven BOM |
+| Criterion | Gradle `java-platform` | External Maven BOM |
 | --- | --- | --- |
-| Nơi quản lý | Một project trong build hoặc artifact platform được publish | Artifact BOM của publisher trên Maven repository |
-| Cách sử dụng | `platform(project(':versions-platform'))` hoặc module GAV | `platform('group:bom:version')` |
-| Thành phần chính | Dependency constraints, có thể dùng rich constraints | Dependency management được Gradle diễn giải thành constraints |
-| Mô hình Gradle metadata | Có thể công bố metadata phong phú khi publish | Maven POM/BOM có biểu diễn ít tính năng Gradle hơn |
-| Khi nên dùng | Quy tắc version của tổ chức/nhiều module nội bộ | Đồng bộ hệ thư viện đã có BOM chính thức |
+| Where managed | A project in the build or a published platform artifact | Publisher's BOM artifact in a Maven repository |
+| Usage | `platform(project(':versions-platform'))` or module GAV | `platform('group:bom:version')` |
+| Core contents | Dependency constraints, supporting rich constraints | Dependency management translated by Gradle into constraints |
+| Gradle metadata model | Can publish rich metadata when published | Maven POM/BOM represents fewer Gradle features |
+| When to use | Organizational/multi-module internal version rules | Aligning a library suite that ships an official BOM |
 
-Khi một build dùng **nhiều BOM/platform**, các constraints có thể tương tác, chứ không phải “BOM nào khai báo sau sẽ luôn thắng”. Luôn xem selected version bằng `dependencyInsight`.
+When a build uses **multiple BOMs/platforms**, constraints interact rather than following “the BOM declared last always wins”. Always verify selected versions with `dependencyInsight`.
 
-## 6. Chiến lược xây hệ thống nhiều module: đặt ranh giới trách nhiệm
+## 6. Strategy for Multi-Module Systems: Defining Responsibility Boundaries
 
-Một mô hình phổ biến:
+A common architecture:
 
 ```text
 Root Gradle build
 ├── settings.gradle                # include modules, repos/policy
-├── gradle/libs.versions.toml      # thư viện / plugin aliases
-├── versions-platform/             # policy về dependency versions
+├── gradle/libs.versions.toml      # library / plugin aliases
+├── versions-platform/             # dependency version policy
 │   └── build.gradle
-├── lib/                           # Java library có API
+├── lib/                           # Java library with API
 │   ├── build.gradle
 │   └── src/main/java/...
-├── app/                           # Java application sử dụng lib
+├── app/                           # Java application using lib
 │   ├── build.gradle
 │   └── src/main/java/...
-└── build-logic/                    # optional: convention plugins riêng
+└── build-logic/                   # optional: custom convention plugins
 ```
 
-Chúng ta giữ **ba nguồn có vai trò khác nhau**, không trộn lẫn:
+We keep **three distinct sources** separate without mixing them:
 
-- **Settings:** danh sách modules và repository policy, quy tắc tìm plugins.
-- **Catalog:** danh mục tên/tọa độ và requested version.
-- **Platform:** chính sách constraints thực sự ảnh hưởng quá trình chọn version.
+- **Settings:** module list, repository policy, plugin lookup rules.
+- **Catalog:** directory of names/coordinates and requested versions.
+- **Platform:** constraint policy that actually participates in version selection.
 
-Những module `lib` và `app` chỉ khai báo **nhu cầu thực tế**; không giữ bản sao version cho cùng thư viện trong từng file.
+Modules `lib` and `app` declare only **what they genuinely need**; no duplicate version copies sit in individual module scripts.
 
-Cấu trúc này phù hợp khi hệ thống phát triển từ 2–3 modules lên vài chục modules. Với ít module và dependency rất đơn giản, có thể bắt đầu bằng catalog mà chưa cần một platform riêng; chỉ thêm lớp policy khi thực sự cần quản lý graph/alignment.
+This structure scales from 2–3 modules to dozens of modules. For a few modules with very simple dependencies, you can start with a catalog alone before adding a separate platform; introduce the policy layer once graph management/alignment is actually needed.
 
-## 7. Thực hành runnable: Gradle Wrapper + Java 17 + catalog + platform
+## 7. Runnable Lab: Gradle Wrapper + Java 17 + Catalog + Platform
 
-Đây là **một dự án đầy đủ**, khác những mảnh minh họa trước. Nó cho thấy catalog định nghĩa Guava và Commons Lang, platform chuyển chúng thành constraints, `:lib` dùng Commons Lang, còn `:app` dùng Guava và gọi `:lib`.
+This is a **complete project**, unlike the earlier illustrative snippets. It shows the catalog defining Guava and Commons Lang, the platform turning them into constraints, `:lib` using Commons Lang, and `:app` using Guava and calling `:lib`.
 
-Yêu cầu:
+Requirements:
 
-- JDK 17 hoặc Java toolchain 17 được cấp cho Gradle.
-- Gradle Wrapper 8.10.2 (hoặc bản 8.x/9.x tương thích).
-- Mạng để tải thư viện từ Maven Central trong lần chạy đầu, hoặc cache đã có artifact đúng.
-- Không cần plugin ngoài: `java-library`, `application`, `java-platform` đều là **core Gradle plugins**.
+- JDK 17 or Java 17 toolchain available to Gradle.
+- Gradle Wrapper 8.10.2 (or compatible 8.x/9.x).
+- Network access to fetch libraries from Maven Central on the first run, or a cache already containing those artifacts.
+- No external plugins required: `java-library`, `application`, and `java-platform` are **core Gradle plugins**.
 
-### 7.1. Tạo cây thư mục
+### 7.1. Creating the Directory Tree
 
 ```text
 version-strategy-lab/
@@ -351,15 +351,15 @@ version-strategy-lab/
     └── src/main/java/example/app/Main.java
 ```
 
-Các file Wrapper là file thực do Gradle sinh; không tự tạo một `gradle-wrapper.jar` rỗng. Nếu máy đã cài Gradle tương thích, trong root có thể chạy:
+Wrapper files are real artifacts generated by Gradle; do not create an empty `gradle-wrapper.jar` manually. If a compatible Gradle is already installed locally, run in root:
 
 ```bash
 gradle wrapper --gradle-version 8.10.2
 ```
 
-Sau đó dùng `./gradlew` (Linux/macOS) hoặc `gradlew.bat` (Windows). Với dự án nhóm đang có Wrapper, không tự ý thay version mà chưa chạy kiểm thử tương thích.
+Then use `./gradlew` (Linux/macOS) or `gradlew.bat` (Windows). On a team project that already has a Wrapper, do not change its version arbitrarily without running compatibility tests.
 
-### 7.2. `settings.gradle`: tập trung module và nơi tìm thư viện
+### 7.2. `settings.gradle`: Centralizing Modules and Repositories
 
 ```groovy
 pluginManagement {
@@ -379,11 +379,11 @@ rootProject.name = 'version-strategy-lab'
 include 'versions-platform', 'lib', 'app'
 ```
 
-Chọn `FAIL_ON_PROJECT_REPOS` vì ở đây **mọi project dùng chung Maven Central**. Do đó **không đặt block `repositories { mavenCentral() }` vào các `build.gradle` con**; khai báo ấy sẽ vi phạm policy, kể cả khi URL giống nhau.
+We choose `FAIL_ON_PROJECT_REPOS` because **every project shares Maven Central** here. Therefore **do not place `repositories { mavenCentral() }` blocks inside subproject `build.gradle` files**; doing so violates the policy, even when the URL matches.
 
-`pluginManagement.repositories` chỉ điều khiển kho tìm **plugin qua `plugins {}`**. Core plugins của lab có sẵn cùng Gradle distribution nên không cần tải từ Plugin Portal. `dependencyResolutionManagement.repositories` là kho cho **application/library dependency**.
+`pluginManagement.repositories` governs only where Gradle looks for **plugins via `plugins {}`**. Core plugins in this lab ship with the Gradle distribution and need no Plugin Portal download. `dependencyResolutionManagement.repositories` is the repository for **application/library dependencies**.
 
-### 7.3. `gradle/libs.versions.toml`: nguồn phiên bản duy nhất
+### 7.3. `gradle/libs.versions.toml`: Single Source of Versions
 
 ```toml
 [versions]
@@ -395,9 +395,9 @@ commons-lang3 = { module = "org.apache.commons:commons-lang3", version.ref = "co
 guava = { module = "com.google.guava:guava", version.ref = "guava" }
 ```
 
-Gradle tự sinh `libs.commons.lang3` và `libs.guava`. Không cần khai báo lại catalog trong settings.
+Gradle automatically generates `libs.commons.lang3` and `libs.guava`. No manual catalog declaration is needed in settings.
 
-### 7.4. `versions-platform/build.gradle`: tập constraints
+### 7.4. `versions-platform/build.gradle`: Constraint Set
 
 ```groovy
 plugins {
@@ -406,18 +406,18 @@ plugins {
 
 dependencies {
     constraints {
-        // Cả hai constraints lấy version từ catalog.
+        // Both constraints pull versions from the catalog.
         api(libs.commons.lang3)
         api(libs.guava)
     }
 }
 ```
 
-`java-platform` chỉ công bố **constraints**; nó không tạo classes Java hay tự thêm Commons/Guava vào runtime nếu một consumer không cần chúng. `api` trong platform công bố các constraints cho consumer.
+`java-platform` publishes only **constraints**; it creates no Java classes and does not auto-add Commons or Guava to runtime when a consumer does not need them. `api` inside the platform exports constraints to consumers.
 
-**Tại sao không khai báo version cố định thêm một lần ở đây?** Vì các alias đã mang version. Khi nâng Guava trong TOML, constraint ở platform cũng đổi theo; tránh phải sửa hai nơi.
+**Why not repeat fixed version strings here?** Because the aliases already carry versions. Upgrading Guava in TOML updates the platform's constraint automatically, avoiding two places to edit.
 
-### 7.5. `lib/build.gradle`: library dùng version thống nhất
+### 7.5. `lib/build.gradle`: Library Using Aligned Versions
 
 ```groovy
 plugins {
@@ -431,17 +431,17 @@ java {
 }
 
 dependencies {
-    // api để consumers của lib cũng nhận platform constraints.
+    // api so consumers of lib also receive platform constraints.
     api platform(project(':versions-platform'))
 
-    // implementation vì Commons Lang chỉ dùng trong phần triển khai.
+    // implementation since Commons Lang is used only internally.
     implementation libs.commons.lang3
 }
 ```
 
-`java-library` cung cấp các configuration `api` và `implementation`. `api platform(...)` để platform trở thành một phần chính sách dependencies mà `:lib` công bố khi được tiêu thụ; nếu platform chỉ là chi tiết nội bộ, cần cân nhắc dùng `implementation platform(...)` thay vì `api`.
+`java-library` provides `api` and `implementation` configurations. `api platform(...)` makes the platform part of the dependency policy `:lib` exposes to its consumers; if the platform were purely internal, consider `implementation platform(...)` instead of `api`.
 
-`implementation libs.commons.lang3` đưa Commons Lang vào compile/runtime classpath của `:lib` nhưng không tuyên bố các lớp Commons là API công khai của `:lib`. Ở ví dụ, public method chỉ trả về `String`, nên `implementation` là lựa chọn phù hợp.
+`implementation libs.commons.lang3` places Commons Lang on `:lib`'s compile/runtime classpaths without exposing Commons classes in `:lib`'s public API. Here, the public method only returns `String`, so `implementation` is appropriate.
 
 ### 7.6. `lib/src/main/java/example/lib/Text.java`
 
@@ -460,9 +460,9 @@ public final class Text {
 }
 ```
 
-`Text.greeting("gradle")` trả về `"Hello, Gradle!"`. Lớp được compile bằng Java 17 và gọi phương thức `StringUtils` từ Commons Lang đã resolve qua dependency của module `:lib`.
+`Text.greeting("gradle")` returns `"Hello, Gradle!"`. The class compiles under Java 17 and invokes `StringUtils` from Commons Lang resolved through `:lib`'s dependency.
 
-### 7.7. `app/build.gradle`: application phụ thuộc library và platform
+### 7.7. `app/build.gradle`: Application Depending on Library and Platform
 
 ```groovy
 plugins {
@@ -476,13 +476,13 @@ java {
 }
 
 dependencies {
-    // Chính sách version rõ ràng trên classpath của app.
+    // Explicit version policy on app's classpath.
     implementation platform(project(':versions-platform'))
 
-    // Source dependency là project trong cùng build.
+    // Source dependency is a project in the same build.
     implementation project(':lib')
 
-    // Requested version đến từ catalog; platform cung cấp constraint.
+    // Requested version comes from catalog; platform supplies the constraint.
     implementation libs.guava
 }
 
@@ -490,14 +490,14 @@ application {
     mainClass = 'example.app.Main'
 }
 
-// Chỉ phục vụ ví dụ chạy javac/java thủ công ở mục 7.10.
+// Used solely for the manual javac/java walkthrough in section 7.10.
 tasks.register('exportRuntimeLibraries', Copy) {
     from(configurations.runtimeClasspath)
     into(layout.buildDirectory.dir('runtime-libraries'))
 }
 ```
 
-Tại sao `:app` cũng import platform dù `:lib` đã dùng `api platform`? Vì việc mỗi consumer khai báo rõ policy giúp dễ hiểu và không phụ thuộc ngầm vào việc project trung gian export constraints. Trong nhiều hệ thống, convention plugin có thể tự thêm platform cho các project Java để giảm lặp; ở lab, viết tường minh để người học thấy rõ.
+Why does `:app` also import the platform even though `:lib` already used `api platform`? Because having each consumer declare policy explicitly keeps intent clear and avoids hidden reliance on an intermediate project exporting constraints. Many systems use a convention plugin to add the platform across Java projects to avoid repetition; in this lab it is written explicitly for clarity.
 
 ### 7.8. `app/src/main/java/example/app/Main.java`
 
@@ -520,31 +520,31 @@ public final class Main {
 }
 ```
 
-Ở đây:
+Here:
 
-- `example.lib.Text` đến từ project dependency `:lib`.
-- `org.apache.commons.lang3.StringUtils` được `:lib` dùng trong triển khai.
-- `com.google.common.base.Joiner` đến từ Guava được `:app` khai báo.
-- Hai version library đến từ catalog và được mô hình hóa thành platform constraints.
+- `example.lib.Text` comes from project dependency `:lib`.
+- `org.apache.commons.lang3.StringUtils` is used internally by `:lib`.
+- `com.google.common.base.Joiner` comes from Guava declared by `:app`.
+- Both library versions originate from the catalog and are modeled as platform constraints.
 
-### 7.9. Chạy bằng Gradle
+### 7.9. Running With Gradle
 
-Từ root của project:
+From the project root:
 
 ```bash
 ./gradlew -q :app:run
 ```
 
-Khi môi trường/Gradle/JDK/repository đáp ứng, stdout **do chương trình Java in** là:
+When environment/Gradle/JDK/repositories are satisfied, stdout **printed by the Java program** is:
 
 ```text
 Hello, Gradle!
 catalog | platform | java17
 ```
 
-Đây là output của `Main.main`, không phải toàn bộ log Gradle. `-q` giảm bớt log nhưng vẫn hiển thị thông báo lỗi nếu dependency chưa resolve hoặc Java toolchain không có.
+This is `Main.main`'s output, not full Gradle logs. `-q` reduces logging while still displaying errors if dependencies fail to resolve or the Java toolchain is missing.
 
-Chạy kiểm tra graph:
+Run graph checks:
 
 ```bash
 ./gradlew :app:dependencies --configuration runtimeClasspath
@@ -554,19 +554,19 @@ Chạy kiểm tra graph:
   --configuration compileClasspath
 ```
 
-Trong graph lab không có yêu cầu xung đột ngoài ý muốn, bạn kỳ vọng Guava `33.2.1-jre` và Commons Lang `3.14.0`. Nhưng **đừng lấy expectation thay cho inspection**: platform constraints thông thường vẫn tham gia conflict resolution, và transitive dependencies có thể ảnh hưởng kết quả.
+With no unexpected conflicting requests in the lab graph, you expect Guava `33.2.1-jre` and Commons Lang `3.14.0`. Yet **never substitute expectation for inspection**: regular platform constraints still participate in conflict resolution, and transitive dependencies can alter outcomes.
 
-### 7.10. Tự biên dịch/chạy Java 17 bằng `javac` và `java`
+### 7.10. Manually Compiling and Running Java 17 With `javac` and `java`
 
-Nếu bạn muốn xác nhận Java code độc lập với task `run`, đầu tiên yêu cầu Gradle giải quyết dependency và copy JAR runtime:
+If you want to verify the Java code independently of the `run` task, first ask Gradle to resolve dependencies and copy runtime JARs:
 
 ```bash
 ./gradlew :app:exportRuntimeLibraries
 ```
 
-Task Copy nhận `runtimeClasspath`, gồm các JAR của library project `:lib`, Guava, Commons Lang và các dependency runtime khác cần thiết. Nó không copy source Java và không bắt người học tự tìm thư mục cache của Gradle.
+The Copy task consumes `runtimeClasspath`, which includes `:lib`'s JAR, Guava, Commons Lang, and any other required runtime dependencies. It copies no Java sources and saves you from digging through Gradle's cache directories manually.
 
-Từ root trên Linux/macOS:
+From root on Linux/macOS:
 
 ```bash
 mkdir -p manual-classes
@@ -577,14 +577,14 @@ javac -cp "app/build/runtime-libraries/*" \
 java -cp "manual-classes:app/build/runtime-libraries/*" example.app.Main
 ```
 
-Kết quả chính xác:
+Exact output:
 
 ```text
 Hello, Gradle!
 catalog | platform | java17
 ```
 
-Trên Windows, dùng `gradlew.bat` và dấu **`;`** giữa các phần của classpath:
+On Windows, use `gradlew.bat` and **`;`** between classpath entries:
 
 ```powershell
 .\gradlew.bat :app:exportRuntimeLibraries
@@ -593,11 +593,11 @@ javac -cp "app/build/runtime-libraries/*" -d manual-classes lib/src/main/java/ex
 java -cp "manual-classes;app/build/runtime-libraries/*" example.app.Main
 ```
 
-Nếu thư mục `manual-classes` đã có, không cần tạo lại; trên shell khác, cú pháp tiếp tục dòng có thể khác. **Đừng gọi `javac Main.java` mà không có classpath**, vì `Main` cần cả `Text` và `Joiner`.
+If `manual-classes` already exists, you do not need to recreate it; line-continuation syntax differs on other shells. **Never run `javac Main.java` without a classpath**, since `Main` requires both `Text` and `Joiner`.
 
-## 8. Cùng nguyên tắc bằng Kotlin DSL
+## 8. Same Principles in Kotlin DSL
 
-Bạn có thể thay Groovy scripts bằng các file `.kts` tương đương. Các file source Java và TOML giữ nguyên, nhưng không nên đặt cả `settings.gradle` và `settings.gradle.kts` cùng vai trò trong một lab rồi mong cả hai cùng chạy.
+You can replace the Groovy scripts with equivalent `.kts` files. Java sources and TOML stay unchanged, though you must never place both `settings.gradle` and `settings.gradle.kts` in the same lab expecting both to run.
 
 **`settings.gradle.kts`:**
 
@@ -677,25 +677,25 @@ application {
 }
 ```
 
-Ở bản Kotlin, bạn có thể thêm `tasks.register<Copy>("exportRuntimeLibraries") { from(configurations.runtimeClasspath); into(layout.buildDirectory.dir("runtime-libraries")) }` nếu muốn chạy phần `javac` thủ công. Không có block này, lệnh `:app:exportRuntimeLibraries` của bản Groovy **không tồn tại**.
+In the Kotlin version, you can add `tasks.register<Copy>("exportRuntimeLibraries") { from(configurations.runtimeClasspath); into(layout.buildDirectory.dir("runtime-libraries")) }` if you want to run the manual `javac` steps. Without that block, the `:app:exportRuntimeLibraries` task from the Groovy version **does not exist**.
 
-Khác biệt chính nằm ở cú pháp DSL: `api(platform(...))`, `languageVersion.set(...)`, plugin accessor ``java-library`` và generic typed tasks. Mô hình **catalog cung cấp requests, platform cung cấp constraints, Gradle giải quyết graph** không đổi.
+The main differences are DSL syntax: `api(platform(...))`, `languageVersion.set(...)`, backticked plugin accessor `` `java-library` ``, and generic typed tasks. The model — **catalog supplies requests, platform supplies constraints, Gradle resolves the graph** — remains identical.
 
-## 9. Phân biệt phiên bản thư viện, phiên bản plugin và phiên bản Gradle
+## 9. Distinguishing Library Versions, Plugin Versions, and Gradle Versions
 
-Một hệ thống nhiều module có **ít nhất ba loại version** không nên trộn chung:
+A multi-module system has **at least three kinds of versions** that should never be conflated:
 
-| Version | Ví dụ | Đặt ở đâu? | Ảnh hưởng |
+| Version | Example | Where Placed? | Impact |
 | --- | --- | --- | --- |
 | **Library dependency version** | `guava 33.2.1-jre` | `libs.versions.toml`, platform/BOM, constraints | Compile/runtime/test graph. |
-| **Build plugin version** | Plugin kiểm tra style, Kotlin/Android plugin | `[plugins]` của catalog, `pluginManagement.plugins`, plugin request | Logic xây dựng dự án. |
-| **Gradle distribution version** | `8.10.2` trong Wrapper | `gradle/wrapper/gradle-wrapper.properties` | Hành vi/API của Gradle chạy build. |
+| **Build plugin version** | Style checker, Kotlin/Android plugin | Catalog `[plugins]`, `pluginManagement.plugins`, plugin request | Project build logic. |
+| **Gradle distribution version** | `8.10.2` in Wrapper | `gradle/wrapper/gradle-wrapper.properties` | Behavior/API of Gradle executing the build. |
 
-Không có chuyện thêm `gradle = "8.10.2"` trong catalog là Wrapper tự nâng. Cần chủ động cập nhật Wrapper bằng cơ chế chính thức, kiểm tra plugin tương thích và commit các file Wrapper liên quan.
+Adding `gradle = "8.10.2"` to the catalog will never upgrade the Wrapper automatically. Update the Wrapper explicitly via official tooling, verify plugin compatibility, and commit Wrapper files.
 
-### 9.1. Plugin versions trong catalog
+### 9.1. Plugin Versions in the Catalog
 
-Một ví dụ minh họa **ngoài lab**:
+An illustrative example **outside the lab**:
 
 ```toml
 [versions]
@@ -705,7 +705,7 @@ spotless = "6.25.0"
 spotless = { id = "com.diffplug.spotless", version.ref = "spotless" }
 ```
 
-Trong `build.gradle` một module thật:
+In a real module's `build.gradle`:
 
 ```groovy
 plugins {
@@ -713,7 +713,7 @@ plugins {
 }
 ```
 
-Ở Kotlin DSL:
+In Kotlin DSL:
 
 ```kotlin
 plugins {
@@ -721,30 +721,30 @@ plugins {
 }
 ```
 
-Ví dụ này chỉ minh họa cú pháp, không bắt bạn thêm Spotless vào lab và không cam kết mọi plugin version phù hợp mọi Gradle version. Plugin alias được khai báo ở catalog **không làm plugin tự áp dụng**. Nếu module cần plugin, nó phải khai báo trong `plugins {}` hoặc được convention plugin áp dụng.
+This example only shows syntax; it does not require adding Spotless to the lab or imply every plugin version works with every Gradle version. Declaring a plugin alias in the catalog **does not automatically apply the plugin**. A module needing the plugin must declare it in `plugins {}` or receive it from a convention plugin.
 
-### 9.2. `pluginManagement` và catalog cùng tồn tại nhưng khác vai trò
+### 9.2. `pluginManagement` and Catalogs Coexist With Different Roles
 
-`pluginManagement.repositories` trong settings quyết định **nơi tìm plugin**, còn `[plugins]` trong catalog diễn đạt **plugin request ID/version** cho build scripts. Không coi `dependencyResolutionManagement.repositories` là nơi tìm plugin ngoài. Không coi plugin alias trong TOML là tương đương một repository.
+`pluginManagement.repositories` in settings decides **where plugins are found**, whereas `[plugins]` in the catalog expresses **plugin request IDs/versions** for build scripts. Do not treat `dependencyResolutionManagement.repositories` as the place to resolve external plugins. Do not treat a plugin alias in TOML as equivalent to a repository.
 
-Một plugin có thể được yêu cầu bởi convention plugin hoặc plugin phát triển nội bộ trong included build, khi đó cần hiểu riêng **plugin resolution scope** của build đó. Một số settings scripts chạy trước khi catalog accessor sẵn sàng; vì vậy không mặc định `libs.plugins` có thể sử dụng trực tiếp trong mọi block settings/`pluginManagement`.
+A plugin may be requested by a convention plugin or internal plugin in an included build, in which case you must understand that build's own **plugin resolution scope**. Certain settings scripts execute before catalog accessors are available; therefore never assume `libs.plugins` works directly inside all settings/`pluginManagement` blocks.
 
-## 10. `api`, `implementation`, `runtimeOnly` và `testImplementation`: version chung không có nghĩa mọi module có cùng dependency
+## 10. `api`, `implementation`, `runtimeOnly`, and `testImplementation`: Shared Versions Do Not Mean Every Module Has the Same Dependencies
 
-Trong nhiều module Java, **chỉ khai báo dependency ở module thật sự dùng nó**. Version alignment nói rằng “nếu một thư viện được yêu cầu trong graph, nó phải tuân theo chính sách version”, không phải “mọi module đều phải tải JAR đó”.
+Across multiple Java modules, **declare dependencies only in modules that actually use them**. Version alignment means “if a library is requested in the graph, it follows the version policy”, not “every module must download that JAR”.
 
-Ví dụ:
+For example:
 
-- `:lib` dùng Commons Lang để xử lý chuỗi, nhưng public API chỉ trả `String`: dùng `implementation(libs.commons.lang3)`.
-- `:app` trực tiếp dùng Guava: dùng `implementation(libs.guava)`.
-- Một library công khai kiểu của Guava trong public API: có thể phải dùng `api(libs.guava)`, nếu module áp dụng `java-library`, để consumer compile được chữ ký method.
-- Thư viện chỉ cần lúc chạy: dùng `runtimeOnly`.
-- Thư viện test: dùng `testImplementation` hoặc `testRuntimeOnly` theo nhu cầu.
+- `:lib` uses Commons Lang for string processing, yet its public API only returns `String`: use `implementation(libs.commons.lang3)`.
+- `:app` directly uses Guava: use `implementation(libs.guava)`.
+- A library exposing Guava types in its public API: may need `api(libs.guava)` if applying `java-library`, so consumers can compile method signatures.
+- Libraries needed only at execution time: use `runtimeOnly`.
+- Test libraries: use `testImplementation` or `testRuntimeOnly` as needed.
 
-Đừng giảm số dòng bằng cách đặt vào root:
+Do not try to save lines by putting dependencies in root:
 
 ```groovy
-// Anti-pattern — không nên ép dependency lên mọi module.
+// Anti-pattern — never force a dependency onto every module.
 subprojects {
     dependencies {
         implementation 'com.google.guava:guava:33.2.1-jre'
@@ -752,15 +752,15 @@ subprojects {
 }
 ```
 
-Không phải project con nào cũng có configuration `implementation`; platform module cũng không giống Java module. Mô hình root ép dependency hàng loạt có thể khiến module không dùng thư viện vẫn mang dependency, tăng chi phí build và làm rối graph.
+Not every subproject even has an `implementation` configuration; platform modules differ from Java modules. Injecting dependencies wholesale from root forces unused dependencies onto modules, slows down builds, and bloats graphs.
 
-**Phân biệt “phổ cập chính sách” với “phổ cập sử dụng”.** Convention plugin có thể đảm bảo mọi Java project import platform; nhưng bản thân dependency chỉ nên được thêm khi module thực sự cần.
+**Distinguish “standardizing policy” from “standardizing usage”.** A convention plugin can ensure every Java project imports the platform; the dependency itself should still be added only where the module genuinely needs it.
 
-## 11. Rich version constraints: `prefer`, `require`, `strictly` dùng khi nào?
+## 11. Rich Version Constraints: When to Use `prefer`, `require`, `strictly`?
 
-Platform tiêu chuẩn chứa những constraints như `api 'module:1.2.3'`. Gradle còn hỗ trợ **rich versions** để thể hiện yêu cầu chính xác hơn.
+A standard platform contains constraints like `api 'module:1.2.3'`. Gradle also supports **rich versions** to express requirements more precisely.
 
-Ví dụ **snippet** trong một `java-platform` project:
+Example **snippet** inside a `java-platform` project:
 
 ```groovy
 dependencies {
@@ -769,38 +769,38 @@ dependencies {
             version {
                 strictly '3.14.0'
             }
-            because 'Version này đã qua kiểm thử API/ABI của hệ thống'
+            because 'This version passed system API/ABI verification'
         }
     }
 }
 ```
 
-Cần thay một constraint tương ứng trong platform; **không cộng thêm hai constraints khác nhau cho cùng module chỉ để thử** nếu chưa hiểu xung đột. `strictly` hạn chế lựa chọn version chặt chẽ hơn, nhưng nếu graph yêu cầu version không thể tương thích thì build có thể **thất bại** — đây thường là hành vi đúng khi có policy không được vi phạm.
+Replace the corresponding constraint in the platform; **do not add two conflicting constraints for the same module just to experiment** without understanding how they interact. `strictly` narrows version choices much more tightly, and if the graph requests an incompatible version the build will **fail** — which is often the intended behavior when a policy must not be violated.
 
-Ý nghĩa khái quát:
+General semantics:
 
-| Cơ chế | Tư duy sử dụng |
+| Mechanism | Usage Mindset |
 | --- | --- |
-| `prefer('1.2.3')` | Ưa thích version này khi có lựa chọn và không bị yêu cầu mạnh khác phủ định. |
-| `require('1.2.3')` | Đưa ra yêu cầu version mạnh hơn `prefer` nhưng không nhất thiết là exact pin chống mọi nâng version. |
-| `strictly('1.2.3')` | Chỉ chấp nhận version đáp ứng strict constraint; có thể fail khi conflict không hòa giải được. |
-| `reject('1.2.4')` | Loại bỏ một version không được phép theo rich constraints. |
+| `prefer('1.2.3')` | Prefers this version when choices exist and no stronger requirement overrides it. |
+| `require('1.2.3')` | Sets a version requirement stronger than `prefer`, though not an exact pin blocking all upgrades. |
+| `strictly('1.2.3')` | Accepts only versions satisfying the strict constraint; can fail on irreconcilable conflicts. |
+| `reject('1.2.4')` | Disallows a specific version per rich constraint rules. |
 
-**Không dùng strict chỉ để im lặng hóa lỗi version conflict.** Cần xác định vì sao một transitive dependency yêu cầu version khác; ép bản thấp hơn có thể gây lỗi `NoSuchMethodError`, còn ép bản cao hơn có thể phá tương thích.
+**Do not use `strictly` just to silence version conflict warnings.** Investigate why a transitive dependency requests another version; forcing an older version can cause `NoSuchMethodError`, while forcing a newer one can break compatibility.
 
-### `enforcedPlatform` và `strictly` không phải cùng một công cụ
+### `enforcedPlatform` and `strictly` Are Not the Same Tool
 
-- `strictly` biểu đạt constraint cho một hoặc nhiều module, có thể tạo conflict fail.
-- `enforcedPlatform` cưỡng chế các versions platform cung cấp đối với graph và có tác động transitive mạnh hơn.
-- Normal `platform` cho phép resolution điều hòa constraints theo rules.
+- `strictly` expresses a constraint for one or more modules and can trigger conflict failures.
+- `enforcedPlatform` coerces all versions provided by the platform across the graph with stronger transitive impact.
+- Regular `platform` allows resolution to reconcile constraints per rules.
 
-Ưu tiên **giải quyết khác biệt có căn cứ**: review API, changelog, test integration. Không nên tạo một rule `force` toàn bộ module chỉ vì muốn file graph trông gọn.
+Prefer **evidence-based conflict resolution**: review APIs, changelogs, and integration tests. Never introduce a global `force` rule just to make a dependency graph look tidy.
 
-## 12. Dependency locking cho release: đóng băng resolved versions theo configuration
+## 12. Dependency Locking for Releases: Freezing Resolved Versions per Configuration
 
-Một catalog có thể khai báo `guava 33.2.1-jre`, platform cũng constrain số version này, nhưng **đồ thị còn có các dependency bắc cầu**. Locking lưu kết quả resolution để những lần build sau không âm thầm đổi version đã được chọn.
+A catalog may declare `guava 33.2.1-jre` and a platform may constrain it, yet **the graph also contains transitive dependencies**. Locking records resolution outcomes so future builds do not silently pick different versions.
 
-Ví dụ **snippet** thêm vào module Java muốn lock:
+Example **snippet** added to a Java module to lock:
 
 ```groovy
 dependencyLocking {
@@ -808,7 +808,7 @@ dependencyLocking {
 }
 ```
 
-Kotlin DSL tương đương:
+Kotlin DSL equivalent:
 
 ```kotlin
 dependencyLocking {
@@ -816,34 +816,34 @@ dependencyLocking {
 }
 ```
 
-`lockAllConfigurations()` kích hoạt locking đối với các configurations có thể resolve của **project áp dụng block đó**. Nó không tự khóa mọi project khác nếu bạn chỉ thêm vào `:app`.
+`lockAllConfigurations()` activates locking for resolvable configurations of **the project applying that block**. Adding it to `:app` does not lock other projects automatically.
 
-Trong multi-project build, bạn có thể triển khai block tương tự bằng convention plugin cho những module cần lock hoặc thêm rõ từng project. Không cần khóa `java-platform` như một task runtime Java nếu nó không có resolvable configuration tương ứng.
+In multi-project builds, you can apply a similar block via a convention plugin to modules requiring locks, or add it explicitly per project. You do not need to lock `java-platform` like a Java runtime task if it lacks corresponding resolvable configurations.
 
-### 12.1. Tạo lockfile đúng chỗ
+### 12.1. Generating the Lockfile in the Right Place
 
-Với `:app` đã bật locking, chạy:
+With `:app` locking enabled, run:
 
 ```bash
 ./gradlew :app:dependencies --configuration runtimeClasspath --write-locks
 ```
 
-Gradle tạo/cập nhật lock state cho **configurations thực sự được resolve** trong invocation, thường ở `app/gradle.lockfile`. Hãy kiểm tra file kết quả và commit vào version control.
+Gradle creates/updates lock state for **configurations actually resolved** during that invocation, typically at `app/gradle.lockfile`. Inspect the generated file and commit it to version control.
 
-Chỉ gọi `./gradlew dependencies --write-locks` ở root không tự đảm bảo lock state của mọi module đã được viết: task `dependencies` có scope theo project. Muốn lock hết `:lib` và `:app`, kích hoạt locking và resolve các configurations có liên quan ở từng project.
+Running `./gradlew dependencies --write-locks` only on root does not guarantee lock states were written for every module: the `dependencies` task is project-scoped. To lock both `:lib` and `:app`, enable locking and resolve relevant configurations in each project.
 
-### 12.2. Nâng một dependency có kiểm soát
+### 12.2. Controlled Dependency Upgrades
 
-Sau khi muốn cập nhật một số thư viện:
+When you need to update libraries:
 
-1. Thay version trong catalog hoặc cập nhật BOM/platform tương ứng.
-2. Chạy resolution và xem version được chọn.
-3. Với locking, cập nhật state bằng `--write-locks` hoặc `--update-locks group:name` theo chiến lược của nhóm.
-4. Review diff lockfile: cả dependency trực tiếp và bắc cầu có thể đổi.
-5. Chạy test, integration test, static analysis và kiểm tra tương thích Java.
-6. Chỉ merge khi graph mới được phê duyệt.
+1. Update the version in the catalog or the corresponding BOM/platform.
+2. Run resolution and inspect selected versions.
+3. With locking, update state via `--write-locks` or `--update-locks group:name` per team workflow.
+4. Review the lockfile diff: both direct and transitive dependencies may change.
+5. Run unit tests, integration tests, static analysis, and Java compatibility checks.
+6. Merge only once the new graph is approved.
 
-Ví dụ selective update trong `:app`:
+Example selective update in `:app`:
 
 ```bash
 ./gradlew :app:dependencies \
@@ -851,77 +851,77 @@ Ví dụ selective update trong `:app`:
   --update-locks com.google.guava:guava
 ```
 
-Đây là thao tác nâng version có kiểm soát; nó không có nghĩa cứ đổi catalog là mọi lockfile tự cập nhật. Nếu Gradle báo mismatch với lock state cũ, xử lý bằng quy trình update chính thức, không xóa lockfile hàng loạt theo phản xạ.
+This is a controlled version bump; editing the catalog does not update every lockfile automatically. When Gradle reports a mismatch against old lock state, follow the formal update procedure rather than deleting lockfiles en masse as a reflex.
 
-### 12.3. Không dùng locking để “đóng băng” SNAPSHOT
+### 12.3. Do Not Use Locking to “Freeze” SNAPSHOTs
 
-Một module như `com.example:client:1.0-SNAPSHOT` có thể đổi artifact mà vẫn giữ logical version. Lockfile chốt tọa độ/version nhưng **không đảm bảo byte artifact bất biến**. Gradle cảnh báo về changing dependencies trong lock state. Đối với release, ưu tiên artifact bất biến; có thể dùng dependency verification để tăng bảo vệ checksum/chữ ký.
+A module like `com.example:client:1.0-SNAPSHOT` can change its artifact while keeping the same logical version. A lockfile pins coordinates/versions yet **does not guarantee immutable artifact bytes**. Gradle warns about changing dependencies in lock state. For releases, prefer immutable artifacts; use dependency verification to add checksum/signature protection.
 
-## 13. Dependency verification bổ sung sự tin cậy, không phải bộ chọn phiên bản
+## 13. Dependency Verification Adds Trust, Not Version Selection
 
-**Dependency verification** kiểm tra checksum hoặc chữ ký của artifacts được resolve theo metadata được tin cậy. Khi nhiều module tải nhiều thư viện bắc cầu, cơ chế này giúp phát hiện artifact bị thay đổi ngoài dự kiến hoặc không khớp bằng chứng đã được review.
+**Dependency verification** validates checksums or signatures of resolved artifacts against trusted metadata. When multiple modules fetch many transitive libraries, this detects unexpectedly altered artifacts or unreviewed changes.
 
-Đừng nhầm:
+Do not confuse them:
 
-- **Catalog:** muốn yêu cầu version nào?
-- **Platform/constraints:** version nào được phép/ưu tiên trong graph?
-- **Lockfile:** lần build phát hành đã chọn những module/version nào?
-- **Verification:** artifact nhận được có khớp checksum/signature đã được chấp nhận không?
+- **Catalog:** which version do we want to request?
+- **Platform/constraints:** which versions are allowed/preferred in the graph?
+- **Lockfile:** which modules/versions did the release build select?
+- **Verification:** do the received artifacts match approved checksums/signatures?
 
-Một dự án có thể dùng tất cả vì chúng giải quyết những bài toán khác nhau. Metadata verification cần được tạo và review từ nguồn tin cậy; **không vô điều kiện phê duyệt checksum mới chỉ vì build fail**. Khi dependency được cập nhật, nhóm review cả version và thay đổi verification metadata.
+A project can use all of them because they solve different problems. Verification metadata must be generated and reviewed from trusted sources; **never blindly approve a new checksum just because a build failed**. When updating a dependency, review both the version bump and verification metadata diff.
 
-Cũng phải xác định scope: cơ chế kiểm tra Gradle không thay thế kiểm tra tính toàn vẹn của chính Gradle Wrapper, repository credentials hoặc nguồn code.
+Also recognize scope: Gradle's verification checks do not replace verifying the Gradle Wrapper itself, repository credentials, or source code.
 
-## 14. Version catalog và platform trong hệ thống có nhiều nhóm phát triển
+## 14. Version Catalogs and Platforms in Multi-Team Systems
 
-Một hệ thống lớn có thể chia thành:
+A large system may divide responsibilities like:
 
 ```text
 platform-team:
-    quản lý catalog, dependency policy, Gradle Wrapper
+    manages catalog, dependency policy, Gradle Wrapper
 
 feature-teams:
-    khai báo dependencies cho các module của mình
+    declare dependencies for their own modules
 
 security-team:
-    theo dõi CVE, xác nhận upgrades, duy trì policies
+    tracks CVEs, validates upgrades, maintains policies
 
 CI/release:
-    xác nhận resolved graph, lock state, build/test và artifact
+    verifies resolved graph, lock state, builds/tests, and artifacts
 ```
 
-Không nhất thiết mỗi nhóm là một người/đội độc lập. Ý nghĩa là **trách nhiệm được ghi rõ**:
+Each role does not have to be a separate person or team. The point is **clear ownership**:
 
-- Ai được nâng phiên bản Maven/JUnit/Spring/Android plugin?
-- Khi dependency bắc cầu đổi, ai review?
-- Khi hai modules yêu cầu các versions xung đột, ai có quyền thay platform?
-- Release artifacts được publish ở kho nào và version có bất biến không?
-- CI nào xác nhận Java toolchain, compile và integration tests trước khi merge?
+- Who is authorized to bump Maven/JUnit/Spring/Android plugin versions?
+- When transitive dependencies change, who reviews them?
+- When two modules request conflicting versions, who owns updating the platform?
+- Which repository hosts release artifacts, and are versions immutable?
+- Which CI checks verify Java toolchains, compilation, and integration tests before merge?
 
-Nên dùng PR chuyên trách cho cập nhật dependency, có diff dễ xem, changelog, test report và cơ chế rollback. Nếu cập nhật 30 thư viện độc lập cùng một PR, rất khó tìm nguyên nhân của lỗi phát sinh.
+Use dedicated PRs for dependency updates with clean diffs, changelogs, test reports, and rollback plans. Updating 30 unrelated libraries in a single PR makes root-causing regressions very difficult.
 
-### 14.1. Gom version theo nhóm nâng cùng nhau, không gom chỉ vì cùng chữ
+### 14.1. Group Versions by Upgrade Cadence, Not Just Language
 
-Không nên khai báo một version variable tên `javaLibsVersion` cho Guava, Commons Lang và JUnit chỉ vì tất cả đều là Java libraries. Chúng có lifecycle khác nhau.
+Avoid declaring a single `javaLibsVersion` variable for Guava, Commons Lang, and JUnit merely because all three are Java libraries. They have independent lifecycles.
 
-Nên nhóm có chủ đích:
+Group intentionally:
 
-- Các modules của một platform/BOM có chính sách nâng cùng nhau.
-- Một bộ plugin có ràng buộc tương thích chặt với Gradle Wrapper.
-- Các artifacts nội bộ được phát hành cùng release train.
-- Những thư viện không liên quan giữ version riêng dù cùng xuất hiện trong `:app`.
+- Modules belonging to a platform/BOM with a unified upgrade policy.
+- A plugin suite tightly coupled to the Gradle Wrapper.
+- Internal artifacts released on the same release train.
+- Unrelated libraries keep separate versions even if they sit together in `:app`.
 
-Mục tiêu **không phải tối thiểu hóa số khóa version bằng mọi giá**; mục tiêu là khóa nào đại diện đúng một quyết định nâng cấp.
+The goal **is not to minimize the number of version keys at all costs**; the goal is for each key to represent a coherent upgrade decision.
 
-### 14.2. Semantic versioning là tín hiệu, không phải đảm bảo
+### 14.2. Semantic Versioning Is a Signal, Not a Guarantee
 
-Nếu dependency đi từ `1.4.0` lên `1.5.0`, đó có thể là minor theo SemVer. Nhưng nhà phát hành có thể không tuân thủ SemVer chặt chẽ, thay đổi binary compatibility hoặc nâng yêu cầu JDK. Không tự động merge chỉ dựa vào ba con số.
+If a dependency moves from `1.4.0` to `1.5.0`, SemVer calls that a minor bump. Yet a publisher might not adhere strictly to SemVer, might alter binary compatibility, or might raise the required JDK. Never auto-merge solely based on three digits.
 
-Một checklist kiểm tra thực tế gồm Java toolchain, binary/API compatibility, transitive dependencies, thay đổi annotation processors, security issues và backward compatibility của data formats.
+A practical verification checklist covers Java toolchain, binary/API compatibility, transitive dependencies, annotation processor changes, security issues, and backward compatibility of data formats.
 
-## 15. Quản lý module nội bộ: project dependency không phải GAV publish
+## 15. Managing Internal Modules: Project Dependencies Are Not Published GAVs
 
-Trong lab:
+In the lab:
 
 ```groovy
 dependencies {
@@ -929,37 +929,37 @@ dependencies {
 }
 ```
 
-Đây là **project dependency** trong cùng build. Gradle sử dụng các outgoing variants của `:lib`, không phải tải `demo:lib:1.0.0` từ Maven Central. Dù project `:lib` có `version='1.0.0'`, version của project không tự quyết định một dependency được tải từ remote.
+This is a **project dependency** within the same build. Gradle consumes `:lib`'s outgoing variants rather than downloading `demo:lib:1.0.0` from Maven Central. Even if `:lib` has `version='1.0.0'`, the project version does not trigger a remote repository download.
 
-Khi publish `:lib` dưới GAV:
+When publishing `:lib` under a GAV:
 
 ```text
 com.example.platform:shared-lib:1.0.0
 ```
 
-consumer bên ngoài lại cần một repository và version selector hoặc platform/BOM phù hợp. Điều đó tạo ra **hai bối cảnh khác nhau**:
+external consumers need a repository and a version selector or appropriate platform/BOM. This creates **two distinct contexts**:
 
-1. **Mono-repo/multi-project:** modules có thể tiêu thụ nhau qua `project(':name')`, Gradle biết quan hệ source/build output.
-2. **Đa repository/độc lập triển khai:** services/libraries được publish, consumer khai báo external GAV và cần version policy, metadata và compatibility rõ ràng.
+1. **Monorepo/multi-project:** modules consume one another via `project(':name')`, where Gradle tracks source/build output relationships.
+2. **Multi-repository/independent deployment:** services/libraries are published, and consumers declare external GAVs requiring clear version policies, metadata, and compatibility contracts.
 
-Không nên chuyển toàn bộ project dependencies sang string GAV chỉ để “chuẩn hóa version” khi nhóm thực sự muốn build các modules cùng source. Ngược lại, nếu nhiều sản phẩm tiêu thụ library đã publish, cần **công bố platform/BOM hoặc version policy có thể tái sử dụng**, chứ không chỉ giữ TOML cục bộ.
+Do not convert all project dependencies into GAV strings just to “standardize versions” when the team wants modules built together from source. Conversely, when many products consume published libraries, **publish a reusable platform/BOM or version policy** rather than relying only on a local TOML.
 
-### 15.1. Đồng bộ version của các module phát hành cùng một release train
+### 15.1. Aligning Versions of Modules Released on the Same Release Train
 
-Giả sử `core`, `api`, `client` là ba artifacts phát hành chung `2.4.0`. Bạn có thể:
+Suppose `core`, `api`, and `client` are three artifacts released together as `2.4.0`. You can:
 
-- Đặt version của **producer projects** theo một release property đã thống nhất.
-- Công bố một **platform/BOM nội bộ** mô tả những versions phù hợp cho các consumers bên ngoài.
-- Tạo CI kiểm tra việc publish đúng version, metadata và các kiểm thử tích hợp.
-- Khi phải hỗ trợ nhiều major lines, dùng platform/BOM khác nhau hoặc compatibility policy được ghi rõ.
+- Set the version of **producer projects** from a single agreed release property.
+- Publish an **internal platform/BOM** describing the aligned versions for external consumers.
+- Set up CI to verify publishing the exact version, metadata, and integration tests.
+- When supporting multiple major lines, maintain separate platforms/BOMs or documented compatibility policies.
 
-Đừng dùng một root `allprojects { version = ... }` như toàn bộ chiến lược. Nó có thể hữu ích để gán version publish chung nhưng **không tự căn chỉnh mọi third-party transitive dependency**.
+Do not treat a root `allprojects { version = ... }` as an entire strategy. It helps assign a shared publication version, yet **does not align third-party transitive dependencies**.
 
-## 16. Platform khi publish ra Maven repository
+## 16. Publishing a Platform to a Maven Repository
 
-Nếu một tổ chức muốn người dùng ngoài build nhập cùng tập version policy, nó có thể publish project `java-platform` như Maven BOM.
+If an organization wants external builds to import the same version policy, it can publish the `java-platform` project as a Maven BOM.
 
-**Mảnh cấu hình bổ sung** cho platform project (không phải file `build.gradle` độc lập nếu chưa có constraints):
+**Additional configuration snippet** for the platform project (not a standalone `build.gradle` without constraints):
 
 ```groovy
 plugins {
@@ -986,9 +986,9 @@ publishing {
 }
 ```
 
-Đây là ví dụ **minh họa về publishing**. Nó chưa cấu hình endpoint, credentials hoặc task publish thực tế; bạn cần khai báo `publishing.repositories` theo chính sách và có quyền phát hành. `components.javaPlatform` cho Gradle tạo publication từ model Java platform.
+This is an **illustrative publishing example**. It omits repository endpoints, credentials, and real publish execution; configure `publishing.repositories` per policy with proper release permissions. `components.javaPlatform` tells Gradle to create the publication from the Java platform model.
 
-Consumer bên ngoài có thể dùng:
+External consumers can use:
 
 ```groovy
 dependencies {
@@ -997,11 +997,11 @@ dependencies {
 }
 ```
 
-Điều này chỉ resolve được nếu BOM/platform thật sự đã được publish với GAV khớp và repository consumer chứa nó. Cần phân biệt **publishing.repository** (đích upload) với **dependencyResolutionManagement.repositories** (nguồn tải).
+This resolves only when the BOM/platform has actually been published under matching GAV coordinates and the consumer's repository hosts it. Distinguish **`publishing.repositories`** (upload destination) from **`dependencyResolutionManagement.repositories`** (download source).
 
-### 16.1. Khi nào `javaPlatform { allowDependencies() }` cần thiết?
+### 16.1. When Is `javaPlatform { allowDependencies() }` Needed?
 
-Java platform thông thường khai báo **constraints** mà không phụ thuộc một platform khác. Nếu platform nội bộ cần **import/compose** một platform/BOM khác như dependency, Gradle yêu cầu bật hỗ trợ dependencies cho platform:
+A Java platform normally declares **constraints** without depending on another platform. When an internal platform needs to **import/compose** another platform/BOM as a dependency, Gradle requires enabling dependency support on the platform:
 
 ```groovy
 javaPlatform {
@@ -1009,15 +1009,15 @@ javaPlatform {
 }
 ```
 
-Sau đó có thể khai báo `api platform('org.junit:junit-bom:5.10.2')` bên trong project platform theo API phù hợp. **Không cần `allowDependencies()` chỉ để viết `constraints { api(...) }`** như trong lab ở mục 7.
+You can then declare `api platform('org.junit:junit-bom:5.10.2')` inside the platform project using the proper API. **You do not need `allowDependencies()` simply to write `constraints { api(...) }`** as in the lab in section 7.
 
-## 17. Multi-project và composite builds: catalog không tự chảy qua ranh giới build
+## 17. Multi-Project and Composite Builds: Catalogs Do Not Flow Across Build Boundaries
 
-Trong một **multi-project build** có cùng `settings.gradle`, catalog mặc định `libs` được các subprojects dùng chung.
+Inside a **multi-project build** sharing one `settings.gradle`, the default `libs` catalog is shared across subprojects.
 
-Nhưng **included build** qua `includeBuild('build-logic')`, `buildSrc` và những build độc lập có **settings và vòng đời catalog riêng**. Đừng mặc định file `gradle/libs.versions.toml` của root tự được import qua mọi ranh giới ấy.
+However, **included builds** via `includeBuild('build-logic')`, `buildSrc`, and separate builds have **independent settings and catalog lifecycles**. Do not assume root's `gradle/libs.versions.toml` is auto-imported across those boundaries.
 
-Ví dụ, nếu `build-logic` là included build riêng và bạn muốn dùng cùng TOML, trong **`build-logic/settings.gradle`** có thể khai báo:
+For example, if `build-logic` is a separate included build and you want to share the same TOML, in **`build-logic/settings.gradle`** you can declare:
 
 ```groovy
 dependencyResolutionManagement {
@@ -1029,233 +1029,233 @@ dependencyResolutionManagement {
 }
 ```
 
-Đây là **snippet** chỉ có ý nghĩa khi đường dẫn `../gradle/libs.versions.toml` tồn tại theo cấu trúc dự án của bạn. Included build là build riêng, không phải project được `include 'build-logic'` như subproject bình thường.
+This **snippet** only makes sense when `../gradle/libs.versions.toml` exists in your directory layout. An included build is a separate build, not a regular subproject included via `include 'build-logic'`.
 
-**Điểm cần cân nhắc:** không phải version nào của application runtime cũng nên dùng cho build logic. Build logic có toolchain/plugin dependencies riêng và phải tương thích với Gradle/Java đang chạy build. Chia sẻ catalog giúp giảm lặp nhưng có thể khiến bạn vô tình ghép vòng đời dependency không liên quan.
+**Consideration:** not every application runtime version belongs in build logic. Build logic has its own toolchain/plugin dependencies and must match the Gradle/Java runtime executing the build. Sharing a catalog reduces duplication yet can accidentally couple unrelated dependency lifecycles.
 
-### Convention plugins giúp tránh copy policy ở từng module
+### Convention Plugins Prevent Copying Policy Into Every Module
 
-Một convention plugin có thể:
+A convention plugin can:
 
-- Áp dụng `java-library` hoặc `application` cho module thích hợp.
-- Cấu hình Java toolchain, compiler flags và test conventions.
-- Tự thêm dependency vào platform version chung cho Java projects.
-- Cấu hình dependency locking hoặc verification workflow theo chuẩn tổ chức.
+- Apply `java-library` or `application` to matching modules.
+- Configure Java toolchains, compiler flags, and test conventions.
+- Automatically add a dependency on the shared version platform for Java projects.
+- Configure dependency locking or verification workflows per organizational standards.
 
-Nhờ đó mỗi module chủ yếu khai báo **dependency thực sự sử dụng**, không copy 20 dòng setup. Tuy nhiên convention plugin nên được kiểm thử và tránh truy cập configuration sớm gây chậm build. Không cần viết một convention plugin phức tạp cho lab ba module chỉ để chứng minh nguyên tắc.
+Each module then mainly declares **dependencies it actually uses**, instead of copying 20 lines of boilerplate. Keep convention plugins tested and avoid eager configuration lookups that slow down builds. You do not need a complex convention plugin for a three-module lab just to prove the principle.
 
-## 18. Phân loại cập nhật: phiên bản nào được nâng theo nhịp nào?
+## 18. Categorizing Updates: Which Versions Move at What Cadence?
 
-Một quy trình bền vững thường chia việc nâng dependency thành các nhóm:
+A sustainable workflow groups dependency upgrades by risk:
 
-| Loại thay đổi | Ví dụ | Độ rủi ro điển hình | Kiểm thử cần ưu tiên |
+| Change Type | Example | Typical Risk | Priority Verification |
 | --- | --- | --- | --- |
-| Security fix | Thư viện có lỗ hổng đã xác nhận | Cao nếu không nâng, vẫn có thể có breaking changes khi nâng | SCA/CVE review, integration/regression, runtime. |
-| Patch release | `1.4.2` → `1.4.3` | Thường thấp hơn major nhưng không bằng 0 | Unit/integration, API/ABI smoke tests. |
-| Minor release | `1.4` → `1.5` | Tùy publisher và SemVer | Contract/integration tests, Java target. |
-| Major release | `1.x` → `2.x` | Thường cần migration | Migration guide, compile/API, data formats, E2E. |
-| Plugin/Gradle Wrapper | Bản Gradle/plugin mới | Có thể ảnh hưởng toàn build | Configuration cache, task graph, CI build, Android/Kotlin compatibility. |
-| Release train/BOM | Nhiều modules của cùng hệ sinh thái | Có thể tác động hàng loạt transitive dependencies | Graph diff, smoke/integration, variant matching. |
+| Security fix | Library has a confirmed vulnerability | High if delayed; upgrades can still introduce breaking changes | SCA/CVE review, integration/regression, runtime. |
+| Patch release | `1.4.2` → `1.4.3` | Generally lower than major, never zero | Unit/integration, API/ABI smoke tests. |
+| Minor release | `1.4` → `1.5` | Depends on publisher and SemVer discipline | Contract/integration tests, Java target. |
+| Major release | `1.x` → `2.x` | Usually requires migration | Migration guide, compile/API, data formats, E2E. |
+| Plugin/Gradle Wrapper | Newer Gradle/plugin release | Can affect the entire build | Configuration cache, task graph, CI build, Android/Kotlin compatibility. |
+| Release train/BOM | Multiple modules from one ecosystem | Can impact many transitive dependencies | Graph diff, smoke/integration, variant matching. |
 
-Không nên đặt một cron nâng tất cả major versions rồi auto-merge. Tự động hóa hữu ích khi tạo PR có giải thích version, changelog, security context và test results; quyết định merge cần phản ánh khả năng khôi phục.
+Never schedule a cron job that upgrades all major versions and auto-merges. Automation helps when opening PRs containing version diffs, changelogs, security context, and test results; merge decisions must reflect rollback readiness.
 
-### 18.1. Một “quy trình thay version” cụ thể
+### 18.1. A Concrete “Version-Change Workflow”
 
-Giả sử bạn muốn nâng Guava trong lab từ `33.2.1-jre` lên một bản đã xác minh:
+Suppose you want to upgrade Guava in the lab from `33.2.1-jre` to a verified release:
 
-1. Sửa đúng **một** giá trị `guava` ở `[versions]` trong TOML.
-2. `:versions-platform` tự nhận constraint mới từ `api(libs.guava)`.
-3. `:app` vẫn dùng `implementation(libs.guava)`, không sửa tọa độ.
-4. Chạy `./gradlew :app:dependencyInsight --dependency guava --configuration runtimeClasspath`.
-5. So sánh các transitive dependencies trước/sau; Guava có thể nâng các module như `failureaccess`, annotations...
-6. Chạy `./gradlew :lib:build :app:build :app:run` và integration checks.
-7. Nếu khóa dependencies, cập nhật/review lockfile của cấu hình liên quan.
-8. Commit TOML, lock state, verification metadata nếu cần và evidence test trong cùng PR.
+1. Edit **one** `guava` value in `[versions]` in TOML.
+2. `:versions-platform` picks up the new constraint via `api(libs.guava)`.
+3. `:app` still uses `implementation(libs.guava)` with no coordinate edits.
+4. Run `./gradlew :app:dependencyInsight --dependency guava --configuration runtimeClasspath`.
+5. Compare transitive dependencies before and after; Guava may bump modules like `failureaccess`, annotations, etc.
+6. Run `./gradlew :lib:build :app:build :app:run` and integration checks.
+7. If dependencies are locked, update and review the lockfile for relevant configurations.
+8. Commit TOML, lock state, verification metadata if used, and test evidence in the same PR.
 
-Đây là **thay đổi có kiểm soát, dễ review**, không cần search/replace version Guava trong mười lăm file build.
+This is a **controlled, reviewable change**, with no need to search/replace Guava versions across fifteen build files.
 
-### 18.2. Tránh hai thái cực
+### 18.2. Avoiding Both Extremes
 
-- **Thả nổi toàn bộ bằng `+` hoặc `latest.release`:** build có thể chọn version khác khi cache hết TTL hoặc CI dùng repository metadata mới, làm khó tái lập.
-- **Không nâng bất kỳ thư viện nào trong nhiều năm:** tăng rủi ro bảo mật và chi phí migration tích lũy.
+- **Floating everything with `+` or `latest.release`:** builds can resolve different versions when caches expire or CI sees newer repo metadata, hurting reproducibility.
+- **Never upgrading any library for years:** accumulates security exposure and painful migration debt.
 
-Chiến lược tốt là **pin có chủ đích, cập nhật đều, kiểm thử trước merge**. Những pipeline chuyên theo dõi tương thích có thể dùng dynamic selector riêng, nhưng không nên làm thay release graph đã phê duyệt.
+The healthy strategy is **intentional pinning, regular updates, and pre-merge testing**. Dedicated compatibility-monitoring pipelines may use dynamic selectors separately, yet should never replace approved release graphs.
 
-## 19. Chẩn đoán lệch version giữa module bằng công cụ Gradle
+## 19. Diagnosing Version Drift Across Modules With Gradle Tools
 
-Khi một module `:app` chạy tốt nhưng `:service` thất bại, trước hết xác định **configuration thật sự liên quan**.
+When `:app` runs cleanly while `:service` fails, first identify the **exact configuration involved**.
 
 ```bash
-# Resolved graph của runtime app.
+# Resolved graph of app runtime.
 ./gradlew :app:dependencies --configuration runtimeClasspath
 
-# Xem thư viện cụ thể và lý do chọn version.
+# Inspect a specific library and selection rationale.
 ./gradlew :app:dependencyInsight \
   --dependency guava \
   --configuration runtimeClasspath
 
-# Xem graph compile của library.
+# Inspect compile graph of library.
 ./gradlew :lib:dependencies --configuration compileClasspath
 
-# Kiểm tra cấu hình/version Gradle đang chạy.
+# Check active Gradle configuration/version.
 ./gradlew --version
 ```
 
-Đọc kết quả theo từng tầng:
+Read results layer by layer:
 
-- `requested`: version đến từ catalog/đoạn declaration/transitive dependency.
-- `selected`: version Gradle cuối cùng chọn trong configuration.
-- `constraint`: platform/BOM/rich constraint đang ảnh hưởng.
-- `selection reason`: conflict resolution, constraint, forced version, lock state hoặc rule.
-- `artifact`: file thực tế đã resolve; không suy ra byte bất biến chỉ từ version.
+- `requested`: version from catalog/declaration/transitive dependency.
+- `selected`: final version picked by Gradle in that configuration.
+- `constraint`: influencing platform/BOM/rich constraint.
+- `selection reason`: conflict resolution, constraint, forced version, lock state, or rule.
+- `artifact`: actual resolved file; do not assume immutable bytes from version string alone.
 
-Các dòng có dấu `->` trong report thường cho thấy requested version bị thay bằng selected version. Đừng chỉ nhìn version catalog rồi khẳng định module đang dùng đúng số ghi trong TOML.
+Lines with `->` in reports show a requested version replaced by a selected version. Never look solely at the version catalog and claim a module runs the number written in TOML.
 
-### 19.1. Lỗi `No matching variant` không nhất thiết là lỗi version
+### 19.1. `No matching variant` Is Not Necessarily a Version Error
 
-Nếu một thư viện được build cho Java 21 mà consumer cần Java 17, Gradle có thể báo **no matching variant** vì `org.gradle.jvm.version` hoặc attributes khác, dù platform yêu cầu đúng GAV.
+If a library targets Java 21 while the consumer requires Java 17, Gradle can fail with **no matching variant** due to `org.gradle.jvm.version` or other attributes, even when the platform requests the exact GAV.
 
-Không sửa bằng cách ép version nhưng bỏ qua Java compatibility. Kiểm tra JVM target thực tế, metadata producer và các attributes mà consumer yêu cầu. Version policy phải đi kèm **compatibility policy**.
+Do not attempt to fix it by forcing a version while ignoring Java compatibility. Inspect actual JVM targets, producer metadata, and consumer-requested attributes. Version policy must go hand in hand with **compatibility policy**.
 
-### 19.2. Thông báo không có version cho dependency
+### 19.2. Missing Version Error for a Dependency
 
-Ví dụ:
+Example:
 
 ```text
 Could not find org.apache.commons:commons-lang3:.
 ```
 
-Nếu consumer viết `implementation 'org.apache.commons:commons-lang3'` mà **quên import platform** hoặc không có constraint tương ứng trong graph, Gradle có thể không biết cần version nào. Hãy thêm platform vào configuration liên quan, hoặc đưa version qua catalog alias; không sửa bằng `mavenLocal()` hay xóa cache.
+If a consumer writes `implementation 'org.apache.commons:commons-lang3'` yet **forgets to import the platform** or has no matching constraint in the graph, Gradle cannot determine which version to fetch. Add the platform to the relevant configuration or supply the version via a catalog alias; do not try to patch it with `mavenLocal()` or clearing caches.
 
-### 19.3. Platform có constraint nhưng không thấy trong app
+### 19.3. Platform Has a Constraint Yet It Is Missing in App
 
-Kiểm tra:
+Check:
 
-1. Platform project có áp dụng `java-platform` không?
-2. `constraints { api(...) }` có khai báo module đúng group:name không?
-3. Consumer có `implementation platform(project(':versions-platform'))` ở đúng configuration không?
-4. Có phải bạn đang xem `testRuntimeClasspath` thay vì `runtimeClasspath` hoặc ngược lại?
-5. Version từ alias được thay trong TOML thật chưa?
-6. Có một BOM/enforced platform khác đang tác động không?
-7. Có lockfile cũ từ configuration được xem không?
-8. Có thay đổi Gradle Module Metadata/variant khi module được publish không?
+1. Does the platform project apply `java-platform`?
+2. Does `constraints { api(...) }` specify the exact `group:name`?
+3. Does the consumer declare `implementation platform(project(':versions-platform'))` in the proper configuration?
+4. Are you inspecting `testRuntimeClasspath` instead of `runtimeClasspath`, or vice versa?
+5. Was the alias version actually updated in TOML?
+6. Is another BOM/enforced platform interfering?
+7. Is a stale lockfile active for the inspected configuration?
+8. Did Gradle Module Metadata/variants change when the module was published?
 
-Đừng dựa vào việc “platform file có text đúng” rồi kết luận constraint đã được đưa vào graph. Dependency **phải thực sự được tiêu thụ**.
+Never see “the text in the platform file looks right” and assume the constraint entered the graph. The dependency **must actually be consumed**.
 
-## 20. Những sai lầm phổ biến trong chiến lược phiên bản đa module
+## 20. Common Mistakes in Multi-Module Version Strategies
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Ghi version riêng trong mỗi `build.gradle` | Drift khi một module quên nâng. | Tập trung tọa độ/version vào catalog. |
-| Nghĩ catalog “ép” selected version | Transitive conflict có thể chọn bản khác. | Dùng platform/constraints và kiểm tra graph. |
-| Nghĩ bundle có chức năng BOM | Bundle chỉ là danh sách dependencies được thêm. | Dùng `platform(...)` để công bố version constraints. |
-| Tạo platform nhưng không import | Constraints không tham gia resolution. | Thêm dependency `platform(project(...))` đúng module/configuration. |
-| Viết version ở catalog và platform độc lập | Hai nguồn sự thật, nâng version thiếu đồng bộ. | Dùng alias trong platform constraints hoặc chọn một nguồn policy rõ ràng. |
-| Dùng `enforcedPlatform` cho mọi build | Có thể ép version trái yêu cầu downstream, gây incompatibility. | Ưu tiên `platform` trừ khi cần cưỡng chế có kiểm chứng. |
-| Đặt mọi dependency trong root `subprojects` | Module nào cũng mang lib không dùng; configuration có thể không tồn tại. | Module tự khai báo nhu cầu, convention plugin chia sẻ policy. |
-| Không phân biệt `api` và `implementation` | Lộ dependency nội bộ hoặc thiếu type trong public API. | Chọn configuration theo hợp đồng API. |
-| Dùng `latest.release` trong release CI | Graph đổi theo repository metadata/TTL. | Pin, lock và review nâng version. |
-| Nghĩ version catalog là lockfile | Không khóa transitive dependencies. | Dùng dependency locking. |
-| Nghĩ lockfile khóa byte SNAPSHOT | Artifact có thể bị publish lại cùng version. | Dùng immutable releases và verification. |
-| Bật locking chỉ ở root, nghĩ áp cho mọi subproject | Một số module vẫn resolve không khóa. | Bật và resolve từng project/config cần khóa. |
-| Thêm `repositories` ở module khi settings có `FAIL_ON_PROJECT_REPOS` | Build lỗi dù repository URL giống nhau. | Khai báo kho ở settings. |
-| Gộp plugin và library versions vào một quy tắc force | Khác classpath và lifecycle, khó chẩn đoán. | Quản lý plugin aliases, dependency policy, Wrapper riêng. |
-| Mong `buildSrc`/included build tự thấy catalog root | Scope build riêng. | Import/share catalog có chủ đích. |
-| Một PR nâng hàng chục thư viện không liên quan | Khó tìm nguyên nhân regression/rollback. | Chia đợt theo hệ sinh thái và mức rủi ro. |
+| Writing versions separately in each `build.gradle` | Drift when one module is missed during bumps. | Centralize coordinates/versions in a catalog. |
+| Thinking a catalog “enforces” selected versions | Transitive conflicts can pick another version. | Use platforms/constraints and inspect graphs. |
+| Thinking bundles act like BOMs | Bundles are just lists of added dependencies. | Use `platform(...)` to publish version constraints. |
+| Creating a platform without importing it | Constraints never enter resolution. | Add `platform(project(...))` to proper modules/configurations. |
+| Maintaining independent versions in both catalog and platform | Two sources of truth; bumps fall out of sync. | Reference catalog aliases in platform constraints or establish one policy source. |
+| Using `enforcedPlatform` across every build | Can force versions against downstream needs, causing incompatibility. | Prefer `platform` unless verified coercion is required. |
+| Putting all dependencies in root `subprojects` | Modules carry unused libs; configurations may not exist. | Let modules declare their own needs; share policy via convention plugins. |
+| Failing to distinguish `api` and `implementation` | Leaks internal dependencies or misses types on consumer compile. | Choose configurations per API contract. |
+| Using `latest.release` in release CI | Graph shifts with repo metadata/TTL. | Pin, lock, and review upgrades. |
+| Mistaking version catalogs for lockfiles | Does not lock transitive dependencies. | Use dependency locking. |
+| Thinking lockfiles lock SNAPSHOT bytes | Artifact can be republished under the same version. | Use immutable releases and verification. |
+| Enabling locking only in root, expecting all subprojects locked | Subprojects still resolve unlocked. | Enable and resolve per project/configuration needing locks. |
+| Adding `repositories` in modules when settings sets `FAIL_ON_PROJECT_REPOS` | Build fails even when repo URLs match. | Declare repositories in settings. |
+| Merging plugin and library versions into one force rule | Different classpaths and lifecycles, hard to debug. | Manage plugin aliases, dependency policies, and Wrapper separately. |
+| Expecting `buildSrc`/included builds to inherit root catalog | Separate build scopes. | Intentionally import/share the catalog. |
+| One PR bumping dozens of unrelated libraries | Hard to isolate regressions/rollbacks. | Split updates by ecosystem and risk level. |
 
-## 21. Bài tập tự kiểm tra có lời giải
+## 21. Self-Check Exercises With Answers
 
-**Câu 1.** `libs.versions.toml` đã ghi `guava=33.2.1-jre`. Liệu mọi module trong build tự có dependency Guava không?
+**Question 1.** `libs.versions.toml` specifies `guava=33.2.1-jre`. Does every module in the build automatically receive Guava as a dependency?
 
-**Đáp án:** Không. Catalog chỉ khai báo alias/version; module phải thêm dependency ở configuration phù hợp hoặc có dependency bắc cầu thực sự.
+**Answer:** No. A catalog only declares aliases/versions; a module must declare the dependency in an appropriate configuration or pull it transitively.
 
-**Câu 2.** Alias `guava` yêu cầu `33.2.1-jre`, nhưng một transitive dependency yêu cầu phiên bản mới hơn. Gradle có chắc luôn dùng version ghi trong catalog không?
+**Question 2.** Alias `guava` requests `33.2.1-jre`, while a transitive dependency requests a newer release. Is Gradle guaranteed to always use the version in the catalog?
 
-**Đáp án:** Không. Catalog không ép conflict resolution. Xem `dependencyInsight` và chính sách platform/constraints.
+**Answer:** No. Catalogs do not override conflict resolution. Check `dependencyInsight` and platform/constraint policies.
 
-**Câu 3.** `constraints { api 'com.google.guava:guava:33.2.1-jre' }` trong platform có làm Guava tự xuất hiện trong mọi consumer không?
+**Question 3.** Does `constraints { api 'com.google.guava:guava:33.2.1-jre' }` inside a platform automatically add Guava to every consumer?
 
-**Đáp án:** Không. Constraint cung cấp version policy khi module được yêu cầu; không tự thêm module.
+**Answer:** No. Constraints supply version policies when the module is requested; they do not add modules on their own.
 
-**Câu 4.** Tại sao nên viết `api(libs.guava)` trong platform thay vì lặp version thủ công?
+**Question 4.** Why write `api(libs.guava)` in the platform instead of repeating manual versions?
 
-**Đáp án:** Để giữ một nguồn version trong catalog và tránh lệch version giữa TOML và platform constraints.
+**Answer:** To keep a single version source in the catalog and prevent drift between TOML and platform constraints.
 
-**Câu 5.** `implementation platform(project(':versions-platform'))` khác `implementation project(':versions-platform')` ở đâu?
+**Question 5.** How does `implementation platform(project(':versions-platform'))` differ from `implementation project(':versions-platform')`?
 
-**Đáp án:** `platform(...)` yêu cầu tiêu thụ platform variant và áp constraints; một dependency project thông thường không biểu diễn đúng mục tiêu ấy.
+**Answer:** `platform(...)` requests consuming the platform variant and applying constraints; an ordinary project dependency does not express that intent properly.
 
-**Câu 6.** Khi consumer dùng JUnit 5, có thể import `platform('org.junit:junit-bom:5.10.2')` rồi không ghi version trên `junit-jupiter` không?
+**Question 6.** When a consumer uses JUnit 5, can it import `platform('org.junit:junit-bom:5.10.2')` and omit the version on `junit-jupiter`?
 
-**Đáp án:** Có nếu BOM hợp lệ cung cấp constraint tương ứng, repository truy cập được và consumer đã khai báo JUnit dependency.
+**Answer:** Yes, provided a valid BOM supplies the matching constraint, repositories are reachable, and the consumer declares the JUnit dependency.
 
-**Câu 7.** `enforcedPlatform` có phải lựa chọn mặc định tốt nhất vì “bắt buộc cùng version” không?
+**Question 7.** Is `enforcedPlatform` the best default because it “forces matching versions”?
 
-**Đáp án:** Không. Nó có tác động cưỡng chế mạnh, có thể ảnh hưởng downstream consumers; cần lý do rõ và kiểm thử.
+**Answer:** No. It carries strong coercive behavior that can affect downstream consumers; require a clear rationale and thorough testing.
 
-**Câu 8.** `dependencyLocking { lockAllConfigurations() }` trong `:app` có tự sinh lockfile cho mọi module không?
+**Question 8.** Does `dependencyLocking { lockAllConfigurations() }` inside `:app` automatically generate lockfiles for all modules?
 
-**Đáp án:** Không. Locking theo project và những configurations được resolve; phải áp dụng/resolve đúng từng module.
+**Answer:** No. Locking is scoped per project and resolved configurations; it must be enabled and resolved per module.
 
-**Câu 9.** Version catalog có khóa toàn bộ dependency graph như lockfile không?
+**Question 9.** Does a version catalog lock the entire dependency graph like a lockfile?
 
-**Đáp án:** Không. Catalog lưu requested coordinates/versions; lockfile lưu selected versions của graph/configuration được khóa.
+**Answer:** No. Catalogs hold requested coordinates/versions; lockfiles record selected versions of locked configurations/graphs.
 
-**Câu 10.** Vì sao không thể tái lập byte artifact `1.0-SNAPSHOT` chỉ bằng lockfile?
+**Question 10.** Why can you not reproduce exact bytes of a `1.0-SNAPSHOT` artifact using a lockfile alone?
 
-**Đáp án:** Vì cùng logical version có thể publish lại artifact khác; cần immutable releases/verification phù hợp.
+**Answer:** Because different artifacts can be republished under the same logical version; use immutable releases and appropriate verification.
 
-**Câu 11.** Khi `:lib` trả về `String` nhưng dùng Commons Lang nội bộ để xử lý, dùng `api` hay `implementation`?
+**Question 11.** When `:lib` returns `String` while using Commons Lang internally, should it use `api` or `implementation`?
 
-**Đáp án:** `implementation`, vì thư viện không xuất hiện trong public API types và chỉ cần để compile/run nội bộ.
+**Answer:** `implementation`, because the library does not appear in public API types and is needed only internally at compile/run time.
 
-**Câu 12.** Nếu một module public API trả về kiểu từ Guava, `implementation` có luôn phù hợp không?
+**Question 12.** If a module's public API returns a type from Guava, is `implementation` always sufficient?
 
-**Đáp án:** Không. Với `java-library`, có thể cần `api(libs.guava)` để consumer compile được public method signature.
+**Answer:** No. With `java-library`, `api(libs.guava)` may be required so consumers can compile against the public method signature.
 
-**Câu 13.** Root build có catalog, vậy `build-logic` là included build có chắc tự nhận `libs` không?
+**Question 13.** The root build has a catalog; will an included build `build-logic` automatically see `libs`?
 
-**Đáp án:** Không. Included build có settings/catalog riêng; cần import/share bằng cấu hình rõ ràng.
+**Answer:** No. Included builds have their own settings/catalogs; explicit import/sharing configuration is needed.
 
-**Câu 14.** `plugins { alias(libs.plugins.spotless) }` có tự nâng Gradle Wrapper không?
+**Question 14.** Does `plugins { alias(libs.plugins.spotless) }` automatically upgrade the Gradle Wrapper?
 
-**Đáp án:** Không. Plugin alias/version và Gradle distribution version là hai phạm vi.
+**Answer:** No. Plugin aliases/versions and Gradle distribution versions are separate concerns.
 
-**Câu 15.** Một số dependency được thay đổi sau khi nâng BOM. Nên kiểm tra bằng lệnh gì?
+**Question 15.** Some dependencies changed after bumping a BOM. Which commands should you run to inspect?
 
-**Đáp án:** `dependencies` để xem graph và `dependencyInsight --dependency ... --configuration ...` để thấy requested/selected version và nguyên nhân.
+**Answer:** `dependencies` to view the graph and `dependencyInsight --dependency ... --configuration ...` to see requested/selected versions and reasons.
 
-**Câu 16.** Có nên ghi cùng một version variable cho Guava, JUnit và Commons Lang chỉ vì đều là thư viện Java?
+**Question 16.** Should Guava, JUnit, and Commons Lang share a single version variable merely because all are Java libraries?
 
-**Đáp án:** Không. Chỉ chia sẻ version khi các artifacts thực sự thuộc cùng release train/compatibility policy.
+**Answer:** No. Only share version variables when artifacts genuinely belong to the same release train or compatibility policy.
 
-**Câu 17.** Consumer dùng Java 17, thư viện đòi Java 21. Thay platform version có chắc giải được `No matching variant`?
+**Question 17.** The consumer uses Java 17 while a library requires Java 21. Will changing the platform version necessarily fix `No matching variant`?
 
-**Đáp án:** Không. Phải xem metadata JVM/bytecode thật, chọn một bản tương thích hoặc điều chỉnh môi trường chạy.
+**Answer:** No. Check actual JVM/bytecode metadata, pick a compatible library version, or adjust the runtime target.
 
-**Câu 18.** Trong lab, vì sao dùng `implementation platform(project(':versions-platform'))` ở `:app` dù `:lib` đã dùng `api platform`?
+**Question 18.** In the lab, why does `:app` use `implementation platform(project(':versions-platform'))` even though `:lib` already used `api platform`?
 
-**Đáp án:** Để policy của app được thể hiện rõ trên runtime graph, không phụ thuộc việc thư viện trung gian export platform; nhiều dự án dùng convention plugin để thực hiện việc này nhất quán.
+**Answer:** To keep app's policy explicit in its runtime graph without relying on an intermediate library exporting the platform; many projects apply this consistently via convention plugins.
 
-**Câu 19.** Sau khi thay version TOML, tại sao CI vẫn có thể fail do lock state?
+**Question 19.** After editing a version in TOML, why can CI still fail due to lock state?
 
-**Đáp án:** Lockfile đang giữ selected versions trước đó; cần chủ động cập nhật, review và commit lock state cho các configurations liên quan.
+**Answer:** The lockfile retains previously selected versions; lock states for affected configurations must be intentionally updated, reviewed, and committed.
 
-**Câu 20.** Một thư viện ngoài không tồn tại trong Maven Central nhưng có alias trong catalog, Gradle có thể tải được không?
+**Question 20.** An external library does not exist in Maven Central, yet has an alias in the catalog. Can Gradle download it?
 
-**Đáp án:** Không. Alias không thay thế repository. Cần nguồn có artifact thật và policy repository phù hợp.
+**Answer:** No. Aliases do not replace repositories. You need a source hosting the real artifact and a matching repository policy.
 
-## 22. Tài liệu Gradle chính thức
+## 22. Official Gradle Documentation
 
-- [Gradle — Version Catalogs](https://docs.gradle.org/current/userguide/version_catalogs.html): cấu trúc `libs.versions.toml`, aliases, bundles, plugin aliases và phạm vi build.
-- [Gradle — Using Catalogs with Platforms](https://docs.gradle.org/current/userguide/centralizing_catalog_platform.html): khác biệt giữa catalog và platform, cách sử dụng kết hợp.
-- [Gradle — Platforms](https://docs.gradle.org/current/userguide/platforms.html): `java-platform`, BOM, dependency constraints, `platform` và `enforcedPlatform`.
+- [Gradle — Version Catalogs](https://docs.gradle.org/current/userguide/version_catalogs.html): structure of `libs.versions.toml`, aliases, bundles, plugin aliases, and build scopes.
+- [Gradle — Using Catalogs with Platforms](https://docs.gradle.org/current/userguide/centralizing_catalog_platform.html): differences between catalogs and platforms and how to combine them.
+- [Gradle — Platforms](https://docs.gradle.org/current/userguide/platforms.html): `java-platform`, BOMs, dependency constraints, `platform`, and `enforcedPlatform`.
 - [Gradle — Rich Version Constraints](https://docs.gradle.org/current/userguide/rich_versions.html): `prefer`, `require`, `strictly`, `reject`.
-- [Gradle — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html): tạo/cập nhật lockfile, scope configuration, giới hạn với changing dependencies.
-- [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html): kiểm tra checksum và chữ ký.
-- [Gradle — Aligning Dependency Versions](https://docs.gradle.org/current/userguide/how_to_align_dependency_versions.html): alignment bằng published/virtual/custom platform.
-- [Gradle — Centralizing Repository Declarations](https://docs.gradle.org/current/userguide/centralizing_repositories.html): `dependencyResolutionManagement` và repository modes.
-- [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): phân biệt `api`/`implementation`, compile/runtime variants.
-- [Gradle — Viewing Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): `dependencies` và `dependencyInsight`.
+- [Gradle — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html): creating/updating lockfiles, configuration scopes, limitations with changing dependencies.
+- [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html): verifying checksums and signatures.
+- [Gradle — Aligning Dependency Versions](https://docs.gradle.org/current/userguide/how_to_align_dependency_versions.html): alignment via published/virtual/custom platforms.
+- [Gradle — Centralizing Repository Declarations](https://docs.gradle.org/current/userguide/centralizing_repositories.html): `dependencyResolutionManagement` and repository modes.
+- [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): distinguishing `api`/`implementation`, compile/runtime variants.
+- [Gradle — Viewing Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): `dependencies` and `dependencyInsight`.
 
-**Ghi nhớ:** một **version catalog** giúp các modules **khai báo cùng ngôn ngữ và cùng nguồn version**, một **platform/BOM** đưa **constraints vào dependency graph** để kiểm soát version được chọn, còn **locking/verification và CI** giúp phát hành một tập dependencies có thể kiểm chứng. Tổ chức tốt chiến lược phiên bản nghĩa là đặt đúng trách nhiệm vào từng lớp, tránh version drift và nâng cấp theo quy trình có kiểm thử — không chỉ đưa các số version vào cùng một file.
+**Takeaway:** a **version catalog** helps modules **speak the same naming language and share a version declaration source**, a **platform/BOM** injects **constraints into the dependency graph** to govern selected versions, and **locking/verification/CI** help ship a verifiable set of dependencies. Organizing a solid version strategy means placing each responsibility in the right layer, avoiding version drift, and upgrading through tested workflows — not merely dumping version numbers into a single file.

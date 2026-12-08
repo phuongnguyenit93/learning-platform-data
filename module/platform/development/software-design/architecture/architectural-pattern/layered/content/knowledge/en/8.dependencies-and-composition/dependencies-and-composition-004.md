@@ -1,14 +1,14 @@
-# Áp dụng nguyên lý đảo ngược phụ thuộc để bảo vệ nghiệp vụ khi cần thiết
+# Applying the Dependency Inversion Principle to Protect Business Logic When Necessary
 
-> Chương: **Tổ chức phụ thuộc và lắp ráp ứng dụng**
+> Chapter: **Dependency Organization and Application Composition**
 
-Trong module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED**, chúng ta học cách tổ chức phần mềm theo kiến trúc phân tầng. Bài này giải thích cách dùng **Dependency Inversion Principle (DIP)** để phần nghiệp vụ ít phụ thuộc vào công nghệ cụ thể như cơ sở dữ liệu, cổng thanh toán hoặc dịch vụ bên ngoài. Trọng tâm là xác định đúng hợp đồng, đặt nó ở phía cần khả năng đó, để phần triển khai phụ thuộc vào hợp đồng và lắp ráp các thành phần tại composition root.
+In the **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** module, we learn how to organize software using layered architecture. This lesson explains how to use the **Dependency Inversion Principle (DIP)** so business logic depends less on concrete technologies such as databases, payment gateways, or external services. The focus is on defining the right contract, placing it on the side that needs the capability, having implementations depend on the contract, and wiring components at the composition root.
 
-DIP hữu ích khi một chi tiết kỹ thuật có khả năng thay đổi hoặc cần được cô lập khỏi nghiệp vụ. Không phải mọi lời gọi giữa hai class đều cần thêm interface. Hãy dùng nguyên lý này ở ranh giới có ý nghĩa, nơi việc đảo hướng phụ thuộc giúp giảm chi phí thay đổi, kiểm thử hoặc tích hợp.
+DIP is useful when a technical detail is likely to change or needs to be isolated from business logic. Not every call between two classes requires an added interface. Apply this principle at meaningful boundaries where inverting dependency direction reduces the cost of change, testing, or integration.
 
-## 1. Vấn đề khi nghiệp vụ phụ thuộc trực tiếp vào chi tiết kỹ thuật
+## 1. The Problem When Business Logic Depends Directly on Technical Details
 
-Giả sử một ứng dụng bán hàng có ca sử dụng thanh toán đơn hàng. Nếu `CheckoutService` trực tiếp tạo đối tượng SDK của một nhà cung cấp thanh toán, nó sẽ biết cách cấu hình SDK, định dạng request riêng, mã lỗi và cách gọi mạng:
+Suppose a sales application has an order payment use case. If `CheckoutService` directly instantiates the SDK object of a payment provider, it learns how to configure the SDK, format specific requests, handle error codes, and make network calls:
 
 ```java
 @Service
@@ -22,24 +22,24 @@ public class CheckoutService {
 }
 ```
 
-Đây là ví dụ rút gọn để minh họa sự phụ thuộc. `CheckoutService` đang phụ thuộc vào API cụ thể của `AcmePayClient`. Nếu thay nhà cung cấp, đổi SDK hoặc muốn kiểm thử mà không gọi mạng, phần điều phối nghiệp vụ phải biết và xử lý những chi tiết đó.
+This is a condensed example to illustrate the dependency. `CheckoutService` depends on the concrete API of `AcmePayClient`. When switching providers, changing SDKs, or wanting to test without making network calls, business orchestration must know and handle those details.
 
-Vấn đề không nằm ở việc sử dụng SDK. Hệ thống cần một adapter để giao tiếp với nhà cung cấp. Vấn đề nằm ở chỗ phần nghiệp vụ phải phụ thuộc trực tiếp vào chi tiết triển khai đó. Một thành phần điều phối ổn định sẽ khó thay đổi nếu mọi công nghệ bên dưới đều được import và sử dụng trực tiếp.
+The issue is not using an SDK. The system needs an adapter to communicate with the provider. The issue lies in business logic having to depend directly on that implementation detail. A stable orchestration component becomes hard to change if every underlying technology is imported and used directly.
 
-## 2. Dependency Inversion Principle là gì?
+## 2. What Is the Dependency Inversion Principle?
 
-**Dependency Inversion Principle (DIP)** là nguyên lý trong SOLID, nói rằng:
+The **Dependency Inversion Principle (DIP)** is a principle in SOLID stating that:
 
-- Các thành phần cấp cao chứa chính sách hoặc quy trình quan trọng không nên phụ thuộc trực tiếp vào các thành phần cấp thấp chứa chi tiết triển khai; cả hai nên phụ thuộc vào abstraction.
-- Abstraction không nên phụ thuộc vào chi tiết; chi tiết nên phụ thuộc vào abstraction.
+- High-level modules containing important policies or processes should not depend directly on low-level modules containing implementation details; both should depend on abstractions.
+- Abstractions should not depend on details; details should depend on abstractions.
 
-Trong ví dụ thanh toán:
+In the payment example:
 
-- `CheckoutService` là thành phần cấp cao vì nó điều phối ca sử dụng thanh toán.
-- `AcmePayClient` là chi tiết cấp thấp vì nó đại diện cho một SDK cụ thể.
-- `PaymentGateway` có thể là abstraction mô tả khả năng mà ca sử dụng cần.
+- `CheckoutService` is the high-level component because it orchestrates the checkout use case.
+- `AcmePayClient` is the low-level detail because it represents a specific SDK.
+- `PaymentGateway` can be the abstraction describing the capability the use case needs.
 
-Khi áp dụng DIP, `CheckoutService` chỉ biết `PaymentGateway`. Adapter sử dụng SDK sẽ triển khai interface đó. Nhờ vậy, mã nghiệp vụ không cần biết nhà cung cấp nào đang được dùng.
+When applying DIP, `CheckoutService` only knows `PaymentGateway`. An adapter using the SDK implements that interface. As a result, business code does not need to know which provider is being used.
 
 ```mermaid
 flowchart TD
@@ -49,11 +49,11 @@ flowchart TD
     S --> X[Payment Provider]
 ```
 
-Mũi tên nét đứt thể hiện adapter triển khai hợp đồng. `CheckoutService` gọi qua interface; adapter nhận lời gọi tại thời điểm chạy và chuyển thành thao tác của SDK.
+The dashed arrow shows the adapter implementing the contract. `CheckoutService` calls through the interface; the adapter receives the call at runtime and translates it into SDK operations.
 
-## 3. Đặt abstraction ở phía cần khả năng đó
+## 3. Placing Abstractions on the Side That Needs the Capability
 
-Một cách áp dụng thường gặp là để Application định nghĩa port (cổng) mô tả khả năng mà ca sử dụng cần. Interface nên dùng thuật ngữ của ứng dụng, không để lộ kiểu dữ liệu riêng của SDK.
+A common application is having Application define a port describing the capability the use case needs. The interface should use application terminology, without leaking SDK-specific data types.
 
 ```java
 package com.example.shop.application.port.out;
@@ -81,9 +81,9 @@ public enum PaymentStatus {
 }
 ```
 
-Hợp đồng thể hiện điều Application cần: yêu cầu thanh toán với mã tham chiếu, số tiền và loại tiền; nhận lại mã giao dịch cùng trạng thái. Nó không chứa `AcmePayRequest`, `AcmePayResponse` hay class của SDK.
+The contract expresses what Application needs: request payment with an order reference, amount, and currency; receive back a transaction ID and status. It does not contain `AcmePayRequest`, `AcmePayResponse`, or SDK classes.
 
-Application service sử dụng port:
+The application service uses the port:
 
 ```java
 package com.example.shop.application;
@@ -120,9 +120,9 @@ public class CheckoutService {
 }
 ```
 
-`CheckoutService` điều phối ca sử dụng và gọi hành vi nghiệp vụ như `ensurePayable()` hoặc `markPaid(...)`. Nó chỉ biết hợp đồng `PaymentGateway`. Ví dụ lược bỏ một số vấn đề như xử lý timeout, xác nhận thanh toán bất đồng bộ và idempotency; trong hệ thống thật, các tình huống này cần được thiết kế theo giao thức của nhà cung cấp và yêu cầu nghiệp vụ.
+`CheckoutService` orchestrates the use case and invokes business behavior such as `ensurePayable()` or `markPaid(...)`. It only knows the `PaymentGateway` contract. The example omits several concerns such as timeout handling, asynchronous payment confirmation, and idempotency; in a real system, these scenarios must be designed around the provider's protocol and business requirements.
 
-Adapter Infrastructure triển khai hợp đồng bằng SDK cụ thể:
+The Infrastructure adapter implements the contract using the concrete SDK:
 
 ```java
 package com.example.shop.infrastructure.payment;
@@ -151,31 +151,31 @@ public class AcmePaymentAdapter implements PaymentGateway {
 }
 ```
 
-Adapter chuyển đổi từ kiểu dữ liệu của hợp đồng sang kiểu của SDK và ngược lại. Nếu SDK ném exception riêng, adapter có thể chuyển chúng thành lỗi tích hợp mà Application hiểu được, hoặc biểu diễn kết quả thất bại theo hợp đồng đã chọn. Không nên để exception và kiểu dữ liệu đặc thù của nhà cung cấp lan sâu vào Domain.
+The adapter converts from contract types to SDK types and back. If the SDK throws proprietary exceptions, the adapter can translate them into integration errors understood by Application, or represent failure results per the chosen contract. Provider-specific exceptions and data types should not propagate deep into Domain.
 
-Trong cách bố trí này, mã nguồn của Application định nghĩa `PaymentGateway`; mã nguồn của Infrastructure import interface để triển khai nó. Như vậy, dependency compile-time hướng từ adapter vào abstraction. Tại thời điểm chạy, Application gọi interface và đối tượng adapter thực hiện lời gọi thực tế.
+In this arrangement, Application's source code defines `PaymentGateway`; Infrastructure's source code imports the interface to implement it. Thus, the compile-time dependency points from the adapter inward to the abstraction. At runtime, Application calls the interface and the adapter object performs the actual call.
 
-## 4. Phân biệt chiều phụ thuộc mã nguồn với luồng gọi lúc chạy
+## 4. Distinguishing Source-Code Dependency Direction from Runtime Call Flow
 
-Khi mới nhìn sơ đồ, có thể thấy Application gọi Infrastructure nên nghĩ rằng Application vẫn phụ thuộc Infrastructure. Cần phân biệt hai khía cạnh:
+When first looking at a diagram, one may see Application calling Infrastructure and assume Application still depends on Infrastructure. Two aspects must be distinguished:
 
-| Khía cạnh | Trong ví dụ thanh toán |
+| Aspect | In the Payment Example |
 |---|---|
-| Phụ thuộc mã nguồn (compile-time) | `AcmePaymentAdapter` import và triển khai `PaymentGateway`; `CheckoutService` chỉ import `PaymentGateway` |
-| Luồng gọi lúc chạy (runtime) | `CheckoutService` gọi `PaymentGateway.charge(...)`; đối tượng `AcmePaymentAdapter` nhận lời gọi và gọi SDK |
+| Source-code dependency (compile-time) | `AcmePaymentAdapter` imports and implements `PaymentGateway`; `CheckoutService` only imports `PaymentGateway` |
+| Runtime call flow (runtime) | `CheckoutService` calls `PaymentGateway.charge(...)`; the `AcmePaymentAdapter` object receives the call and invokes the SDK |
 
-Luồng thực thi có thể đi từ phần nghiệp vụ ra adapter, trong khi hướng phụ thuộc mã nguồn vẫn hướng vào abstraction ở phía trong. Đây là ý nghĩa quan trọng của việc đảo ngược phụ thuộc.
+Execution flow can travel outward from business logic to the adapter, while source-code dependency direction still points inward toward the abstraction. This is the key meaning of inverting dependencies.
 
-Nếu Application import `AcmePaymentAdapter` hoặc `AcmePayClient`, ranh giới đã bị phá vỡ dù trong code vẫn có một interface khác. Interface chỉ hữu ích khi bên cấp cao thực sự phụ thuộc vào nó và không cần biết class triển khai cụ thể.
+If Application imports `AcmePaymentAdapter` or `AcmePayClient`, the boundary is broken even if another interface exists in the code. An interface is only useful when the high-level side genuinely depends on it and does not need to know the concrete implementation class.
 
-## 5. DIP khác Dependency Injection như thế nào?
+## 5. How DIP Differs from Dependency Injection?
 
-Hai khái niệm liên quan nhưng không đồng nghĩa:
+The two concepts are related but not synonymous:
 
-- **Dependency Inversion Principle (DIP):** nguyên lý thiết kế về hướng phụ thuộc giữa thành phần cấp cao, chi tiết và abstraction.
-- **Dependency Injection (DI):** kỹ thuật cung cấp dependency cho một đối tượng từ bên ngoài, thay vì để đối tượng tự tạo dependency đó.
+- **Dependency Inversion Principle (DIP):** a design principle concerning dependency direction among high-level components, details, and abstractions.
+- **Dependency Injection (DI):** a technique for supplying a dependency to an object from outside, rather than having the object instantiate that dependency itself.
 
-Ví dụ, constructor injection trong Spring là một cách thực hiện DI:
+For example, constructor injection in Spring is one way of performing DI:
 
 ```java
 public CheckoutService(PaymentGateway paymentGateway,
@@ -185,15 +185,15 @@ public CheckoutService(PaymentGateway paymentGateway,
 }
 ```
 
-Spring tìm bean phù hợp với kiểu `PaymentGateway` rồi truyền vào constructor khi tạo `CheckoutService`. Điều này giúp service không phải tự gọi `new AcmePaymentAdapter(...)`.
+Spring finds a bean matching the `PaymentGateway` type and passes it into the constructor when creating `CheckoutService`. This saves the service from calling `new AcmePaymentAdapter(...)` itself.
 
-Tuy nhiên, DI không tự động bảo đảm DIP. Nếu constructor nhận trực tiếp `AcmePaymentAdapter`, đối tượng vẫn được inject nhưng mã cấp cao vẫn phụ thuộc vào chi tiết. Ngược lại, một ứng dụng có thể áp dụng DIP và tự lắp ráp dependency bằng code mà không dùng framework DI.
+However, DI does not automatically guarantee DIP. If a constructor accepts `AcmePaymentAdapter` directly, the object is still injected, yet high-level code still depends on the detail. Conversely, an application can apply DIP and wire dependencies manually in code without using a DI framework.
 
-## 6. Lắp ráp dependency tại composition root
+## 6. Wiring Dependencies at the Composition Root
 
-**Composition root** là vị trí của ứng dụng chịu trách nhiệm tạo và kết nối các thành phần. Với Spring, composition root thường được thể hiện qua cấu hình ứng dụng, component scanning và các bean do container quản lý.
+The **composition root** is the place in an application responsible for creating and connecting components. With Spring, the composition root is typically expressed through application configuration, component scanning, and container-managed beans.
 
-Nếu adapter được đánh dấu `@Component`, service được đánh dấu `@Service` và các dependency đều có một bean phù hợp, Spring có thể tự động lắp ráp chúng qua constructor:
+If the adapter is annotated `@Component`, the service is annotated `@Service`, and each dependency has a matching bean, Spring can wire them automatically via constructors:
 
 ```java
 @SpringBootApplication
@@ -204,7 +204,7 @@ public class ShopApplication {
 }
 ```
 
-Khi có nhiều implementation hoặc cần lựa chọn theo cấu hình, có thể khai báo bean rõ ràng:
+When multiple implementations exist or selection by configuration is needed, beans can be declared explicitly:
 
 ```java
 @Configuration
@@ -216,15 +216,15 @@ public class PaymentConfiguration {
 }
 ```
 
-Nếu đồng thời có nhiều bean cùng triển khai `PaymentGateway`, cần chỉ định lựa chọn bằng `@Primary`, `@Qualifier` hoặc cấu hình có điều kiện phù hợp. Ví dụ, có thể dùng adapter sandbox trong môi trường thử nghiệm và adapter thật trong môi trường production. Bí mật như API key nên được lấy từ cấu hình an toàn, không ghi cứng trong source code.
+If multiple beans simultaneously implement `PaymentGateway`, the choice must be specified via `@Primary`, `@Qualifier`, or appropriate conditional configuration. For example, a sandbox adapter may be used in staging environments and a real adapter in production. Secrets like API keys should be retrieved from secure configuration, not hardcoded in source code.
 
-Việc lắp ráp tập trung giúp `CheckoutService` không phải biết adapter nào được chọn. Cấu hình triển khai quyết định kết nối cụ thể, còn service chỉ dựa trên hợp đồng.
+Centralized wiring prevents `CheckoutService` from needing to know which adapter is chosen. Deployment configuration decides the concrete wiring, while the service relies only on the contract.
 
-## 7. Dùng abstraction để kiểm thử nghiệp vụ
+## 7. Using Abstractions to Test Business Logic
 
-Khi Application phụ thuộc vào interface, kiểm thử có thể cung cấp một fake hoặc mock thay thế cho adapter thật. Nhờ đó, bài kiểm thử không cần kết nối nhà cung cấp thanh toán hoặc thực hiện giao dịch mạng.
+When Application depends on an interface, tests can supply a fake or mock in place of the real adapter. Consequently, tests do not need to connect to the payment provider or perform network transactions.
 
-Ví dụ một fake đơn giản:
+Example of a simple fake:
 
 ```java
 class FakePaymentGateway implements PaymentGateway {
@@ -241,33 +241,33 @@ class FakePaymentGateway implements PaymentGateway {
 }
 ```
 
-Trong unit test, truyền fake vào `CheckoutService` và kiểm tra:
+In unit tests, pass the fake into `CheckoutService` and verify:
 
-- Khi cổng thanh toán trả `APPROVED`, đơn được chuyển sang trạng thái đã thanh toán và lưu lại.
-- Khi cổng thanh toán trả `DECLINED`, đơn không được đánh dấu đã thanh toán.
-- Khi đơn không ở trạng thái có thể thanh toán, hành vi nghiệp vụ từ chối trước khi gọi cổng thanh toán.
+- When the payment gateway returns `APPROVED`, the order transitions to paid status and is saved.
+- When the payment gateway returns `DECLINED`, the order is not marked as paid.
+- When the order is not in a payable state, business behavior rejects before calling the payment gateway.
 
-Các bài kiểm thử này xác minh cách Application phối hợp nghiệp vụ mà không cần SDK thật. Adapter vẫn cần kiểm thử tích hợp riêng để xác minh mapping request/response, xác thực, timeout và cách chuyển lỗi của nhà cung cấp.
+These tests verify how Application coordinates business logic without needing the real SDK. The adapter still needs separate integration tests to verify request/response mapping, authentication, timeouts, and provider error translation.
 
-## 8. Không phải dependency nào cũng cần interface
+## 8. Not Every Dependency Needs an Interface
 
-DIP không có nghĩa phải tạo một interface cho mọi class hoặc mọi method. Nếu một service chỉ dùng một class tiện ích nội bộ ổn định, việc thêm interface và một implementation duy nhất có thể làm tăng số file, tăng cấu hình và khiến người đọc khó theo dõi mà không tạo ra ranh giới có ích.
+DIP does not mean creating an interface for every class or every method. If a service only uses a stable internal utility class, adding an interface and a single implementation can increase file count, increase configuration, and make code harder for readers to follow without creating a useful boundary.
 
-Nên cân nhắc abstraction khi có một hoặc nhiều lý do:
+Consider an abstraction when one or more reasons apply:
 
-- Phần nghiệp vụ đang phụ thuộc vào công nghệ hoặc nhà cung cấp dễ thay đổi.
-- Cần nhiều implementation cho các môi trường hoặc chính sách khác nhau.
-- Muốn kiểm thử phần nghiệp vụ mà không khởi động hạ tầng thật.
-- Có một hợp đồng rõ ràng giữa module hoặc ranh giới triển khai.
-- Chi tiết kỹ thuật có thể được thay thế mà không làm thay đổi mục tiêu nghiệp vụ.
+- Business logic currently depends on a volatile technology or provider.
+- Multiple implementations are needed for different environments or policies.
+- You want to test business logic without spinning up real infrastructure.
+- There is an explicit contract between modules or deployment boundaries.
+- A technical detail can be replaced without changing business goals.
 
-Không nên tạo interface chỉ vì “mỗi class phải có interface”, hoặc vì nghĩ rằng abstraction tự động làm code tốt hơn. Nếu không có khả năng thay thế, không có ranh giới rõ và chi tiết không gây khó khăn cho kiểm thử hay thay đổi, phụ thuộc trực tiếp có thể đơn giản và phù hợp hơn.
+Do not create interfaces merely because "every class must have an interface," or assuming abstractions automatically make code better. If there is no substitutability, no clear boundary, and the detail creates no friction for testing or change, a direct dependency can be simpler and more appropriate.
 
-## 9. Thiết kế port nhỏ và ổn định
+## 9. Designing Small and Stable Ports
 
-Một port tốt biểu diễn nhu cầu của bên sử dụng. Tránh đưa toàn bộ API của SDK hoặc một repository tổng quát có hàng chục method ra làm hợp đồng cho ca sử dụng.
+A good port represents the consumer's needs. Avoid exposing the entire SDK API or a generic repository with dozens of methods as the contract for a use case.
 
-Ví dụ, `PaymentGateway.charge(...)` là một hợp đồng có mục đích. Nếu ứng dụng còn cần hoàn tiền, có thể bổ sung một port hoặc một thao tác riêng với kiểu dữ liệu và kết quả rõ ràng:
+For example, `PaymentGateway.charge(...)` is a purposeful contract. If the application also needs refunds, a separate port or operation with clear data types and results can be added:
 
 ```java
 public interface RefundGateway {
@@ -275,55 +275,55 @@ public interface RefundGateway {
 }
 ```
 
-Việc tách interface theo khả năng giúp adapter và bên sử dụng chỉ phụ thuộc vào phần hợp đồng liên quan. Tuy nhiên, cũng không nên chia nhỏ đến mức mỗi method có một interface riêng mà không có lý do thực tế.
+Splitting interfaces by capability ensures adapters and consumers depend only on the relevant part of the contract. However, also avoid splitting so finely that every method has its own interface without practical reason.
 
-Hợp đồng nên dùng các kiểu dữ liệu thuộc về ứng dụng hoặc domain, xác định rõ đơn vị tiền tệ, định danh tham chiếu và các kết quả có thể xảy ra. Cần tránh các kiểu mơ hồ như `Object`, `Map<String, Object>` hoặc trả nguyên response của SDK vì chúng làm abstraction rò rỉ chi tiết triển khai.
+Contracts should use application or domain data types, clearly defining currencies, reference identifiers, and possible outcomes. Ambiguous types like `Object`, `Map<String, Object>`, or returning raw SDK responses should be avoided because they cause the abstraction to leak implementation details.
 
-## 10. Áp dụng DIP ở đâu trong kiến trúc phân tầng?
+## 10. Where to Apply DIP in Layered Architecture?
 
-Các ranh giới thường có ích để đảo hướng phụ thuộc gồm:
+Boundaries where inverting dependency direction is often useful include:
 
-| Ranh giới | Abstraction có thể đặt ở phía | Adapter/implementation có thể đặt ở |
+| Boundary | Abstraction May Live On | Adapter/Implementation May Live In |
 |---|---|---|
-| Truy cập dữ liệu | Application hoặc Domain, tùy vai trò repository | Infrastructure persistence: JPA, JDBC, SQL |
-| Gửi thông báo | Application: `NotificationSender` | Infrastructure: SMTP, SMS provider, message broker |
-| Thanh toán | Application: `PaymentGateway` | Infrastructure: SDK của nhà cung cấp |
-| Lưu tệp | Application: `DocumentStorage` | Infrastructure: local disk hoặc object storage |
-| Đọc thời gian hệ thống | Application/Domain: `Clock` hoặc abstraction tương đương | Adapter cung cấp system clock hoặc clock giả cho kiểm thử |
+| Data access | Application or Domain, depending on repository role | Infrastructure persistence: JPA, JDBC, SQL |
+| Sending notifications | Application: `NotificationSender` | Infrastructure: SMTP, SMS provider, message broker |
+| Payments | Application: `PaymentGateway` | Infrastructure: provider SDK |
+| File storage | Application: `DocumentStorage` | Infrastructure: local disk or object storage |
+| Reading system time | Application/Domain: `Clock` or equivalent abstraction | Adapter providing system clock or fake clock for tests |
 
-Vị trí chính xác của interface phụ thuộc mô hình module và quy ước của dự án. Một quy tắc hữu ích là đặt hợp đồng gần thành phần cần khả năng đó, để hợp đồng diễn đạt nhu cầu của bên sử dụng. Adapter phụ thuộc vào hợp đồng và chuyển nó thành thao tác kỹ thuật.
+The exact location of interfaces depends on the project's module structure and conventions. A helpful rule is placing the contract near the component that needs the capability, so the contract expresses the consumer's needs. The adapter depends on the contract and translates it into technical operations.
 
-Trong kiến trúc phân tầng truyền thống, tầng trên có thể gọi API của tầng dưới. Khi tầng dưới là chi tiết hạ tầng mà nghiệp vụ cần sử dụng, DIP cho phép đặt port ở phía trong và để adapter bên ngoài triển khai port. Cách này thường được dùng trong kiến trúc Hexagonal hoặc Clean Architecture, nhưng cũng có thể áp dụng từng phần trong một ứng dụng phân tầng thông thường.
+In traditional layered architecture, upper layers may call lower-layer APIs. When the lower layer is an infrastructure detail that business logic needs to use, DIP allows placing a port on the inside and having the outer adapter implement the port. This approach is commonly used in Hexagonal or Clean Architecture, yet can also be applied partially in a standard layered application.
 
-## 11. Những lỗi thường gặp khi áp dụng DIP
+## 11. Common Mistakes When Applying DIP
 
-- **Tạo interface nhưng vẫn phụ thuộc implementation:** Application khai báo field hoặc constructor bằng class adapter thay vì kiểu interface.
-- **Để abstraction phụ thuộc framework:** interface nghiệp vụ nhận `HttpServletRequest`, `EntityManager` hoặc kiểu response của SDK.
-- **Đặt hợp đồng sai phía:** module nghiệp vụ phải import package Infrastructure chỉ để sử dụng interface do Infrastructure sở hữu, khiến hướng phụ thuộc không được đảo.
-- **Để adapter chứa quy tắc nghiệp vụ:** adapter chỉ nên chuyển đổi và giao tiếp kỹ thuật; quyết định về trạng thái đơn hoặc quyền thanh toán thuộc Domain/Application.
-- **Dùng service locator hoặc gọi container trực tiếp:** thành phần tự tìm bean làm dependency trở nên ẩn và khó kiểm thử hơn constructor injection.
-- **Trừu tượng hóa quá mức:** quá nhiều interface một phương thức làm tăng chi phí điều hướng mà không bảo vệ ranh giới nào đáng kể.
+- **Creating an interface yet still depending on the implementation:** Application declares fields or constructors with the adapter class rather than the interface type.
+- **Letting the abstraction depend on a framework:** a business interface accepts `HttpServletRequest`, `EntityManager`, or SDK response types.
+- **Placing the contract on the wrong side:** the business module has to import an Infrastructure package merely to use an interface owned by Infrastructure, leaving the dependency direction uninverted.
+- **Putting business rules inside adapters:** adapters should only translate and handle technical communication; decisions about order status or payment eligibility belong in Domain/Application.
+- **Using a service locator or calling the container directly:** components looking up beans themselves hide dependencies and are harder to test than constructor injection.
+- **Over-abstraction:** too many single-method interfaces increase navigation cost without protecting any meaningful boundary.
 
-Khi review, hãy lần theo import và kiểu của constructor để xem thành phần cấp cao đang phụ thuộc vào điều gì. Sau đó kiểm tra interface có mô tả nhu cầu thực sự của bên gọi không, adapter có phụ thuộc vào interface không và thành phần nào chịu trách nhiệm lắp ráp implementation.
+When reviewing, trace imports and constructor types to see what high-level components depend on. Then verify whether interfaces describe the caller's real needs, whether adapters depend on interfaces, and which component is responsible for wiring implementations.
 
-## 12. Cách quyết định có nên đảo ngược phụ thuộc
+## 12. How to Decide Whether to Invert a Dependency
 
-Trước khi thêm port hoặc interface, hãy tự hỏi:
+Before adding a port or interface, ask yourself:
 
-1. Thành phần cấp cao đang phụ thuộc vào chi tiết nào? Chi tiết đó có khả năng thay đổi hoặc gây khó khăn cho kiểm thử không?
-2. Có thể mô tả nhu cầu bằng một hợp đồng nhỏ dùng thuật ngữ nghiệp vụ không?
-3. Hợp đồng nên thuộc về module nào đang cần khả năng đó?
-4. Adapter nào sẽ triển khai hợp đồng và ai sẽ lắp ráp nó?
-5. Có thể kiểm thử thành phần cấp cao bằng fake mà không phải dùng hạ tầng thật không?
-6. Chi phí interface, mapping và cấu hình có xứng đáng với lợi ích của ranh giới này không?
+1. Which detail does the high-level component currently depend on? Is that detail likely to change or hinder testing?
+2. Can the need be described with a small contract using business terminology?
+3. Which module needing the capability should own the contract?
+4. Which adapter will implement the contract, and who will wire it?
+5. Can the high-level component be tested with a fake without using real infrastructure?
+6. Are the interface, mapping, and configuration costs worth the benefits of this boundary?
 
-Nếu câu trả lời cho thấy một ranh giới thực sự cần được bảo vệ, DIP giúp mã nghiệp vụ ổn định hơn khi công nghệ thay đổi. Nếu dependency đã đơn giản, ổn định và không tạo khó khăn đáng kể, giữ cấu trúc trực tiếp có thể là quyết định hợp lý.
+If the answers indicate a boundary genuinely needs protection, DIP helps keep business code more stable when technology changes. If the dependency is already simple, stable, and creates no significant friction, keeping a direct structure may be a reasonable decision.
 
-## Ghi nhớ
+## Key Takeaways
 
-- DIP yêu cầu thành phần cấp cao và cấp thấp phụ thuộc vào abstraction; chi tiết triển khai phụ thuộc vào abstraction.
-- Đặt port gần phía cần khả năng đó, dùng kiểu dữ liệu thuộc về ứng dụng và để adapter Infrastructure hiện thực hợp đồng.
-- Phân biệt hướng phụ thuộc mã nguồn với luồng gọi lúc chạy: Application gọi interface, adapter nhận lời gọi qua cơ chế dispatch.
-- Dependency Injection là kỹ thuật cung cấp dependency; nó hỗ trợ DIP nhưng không tự bảo đảm thiết kế đã đảo hướng phụ thuộc.
-- Spring có thể lắp ráp implementation qua constructor injection, component scanning hoặc `@Bean` tại composition root.
-- Dùng abstraction khi nó bảo vệ một ranh giới có ý nghĩa; không cần tạo interface cho mọi class.
+- DIP requires high-level and low-level components to depend on abstractions; implementation details depend on abstractions.
+- Place ports near the side needing the capability, use application-owned data types, and let Infrastructure adapters implement the contract.
+- Distinguish source-code dependency direction from runtime call flow: Application calls the interface, and the adapter receives the call via dispatch.
+- Dependency Injection is a technique for supplying dependencies; it supports DIP but does not by itself guarantee the design has inverted dependency direction.
+- Spring can wire implementations via constructor injection, component scanning, or `@Bean` at the composition root.
+- Use abstractions when they protect a meaningful boundary; there is no need to create an interface for every class.

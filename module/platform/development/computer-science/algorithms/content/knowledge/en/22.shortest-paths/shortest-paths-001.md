@@ -1,62 +1,62 @@
-# Phép nới lỏng cạnh và điều kiện duy trì khoảng cách
+# Edge Relaxation and Distance Maintenance Conditions
 
-> **Chủ đề:** Computer Science Algorithms → Đường đi ngắn nhất (*Shortest Paths*).  
-> **Mục tiêu:** Hiểu chính xác phép **nới lỏng cạnh** (*edge relaxation*), bất biến “khoảng cách đang lưu có một đường đi làm chứng”, điều kiện duy trì/cải thiện `dist`, quan hệ bất đẳng thức tam giác, trạng thái chưa tới được, truy vết `parent`, điểm dừng và điều kiện đúng của BFS, Dijkstra, Bellman–Ford, DAG shortest path và 0-1 BFS. Có sáu chương trình Java 17+ độc lập với lệnh chạy và stdout, cùng kiểm thử, phản ví dụ và bài tập.
+> **Topic:** Computer Science Algorithms → Shortest Paths.  
+> **Goal:** Understand **edge relaxation** accurately, the invariant “a stored distance has a witnessing path”, the conditions for maintaining/improving `dist`, the triangle inequality relationship, unreachable state, `parent` backtracking, termination conditions, and the correctness conditions of BFS, Dijkstra, Bellman–Ford, DAG shortest path, and 0-1 BFS. Includes six standalone Java 17+ programs with run commands and stdout, along with tests, counterexamples, and exercises.
 
-## 1. Đường đi ngắn nhất là đại lượng nào?
+## 1. What Quantity Is the Shortest Path?
 
-Cho đồ thị có hướng `G=(V,E)`; mỗi cạnh `(u,v)` có trọng số `w(u,v)` (âm, bằng 0 hoặc dương tùy bài toán). Một **đường đi** từ nguồn `s` đến đỉnh `v` là dãy đỉnh bắt đầu ở s, kết thúc ở v, các cặp liên tiếp đều là cạnh hợp lệ. Tổng trọng số là tổng trọng số các cạnh trên đường đi.
+Given a directed graph `G=(V,E)`; each edge `(u,v)` has weight `w(u,v)` (negative, zero, or positive depending on the problem). A **path** from source `s` to vertex `v` is a sequence of vertices starting at `s` and ending at `v` such that every consecutive pair is a valid edge. The total weight is the sum of the weights of the edges along the path.
 
-Ta ký hiệu:
+We denote:
 
-`δ(s,v) = trọng số nhỏ nhất của một đường đi từ s tới v`.
+`δ(s,v) = minimum weight of a path from s to v`.
 
-Một số quy ước quan trọng:
+Some important conventions:
 
-- `δ(s,s)=0` nếu không có **chu trình âm tới được từ s rồi quay lại s**; đường đi rỗng dài 0 luôn là ứng viên.
-- Nếu **không có đường đi** từ s đến v: `δ(s,v)=+∞` theo quy ước toán học.
-- Nếu từ s có thể tới một chu trình có **tổng trọng số âm**, và từ chu trình đó có thể tiếp tục tới v, thì có thể đi vòng chu trình âm tùy nhiều lần trước khi tới v. Khi ấy không tồn tại khoảng cách ngắn nhất hữu hạn: infimum là `−∞`.
-- Đường có trọng số bằng nhau có thể không duy nhất. Một thuật toán có thể trả **bất kỳ** đường đi ngắn nhất nào nếu đề không yêu cầu quy tắc phá hòa.
+- `δ(s,s)=0` if there is no **negative cycle reachable from s and returning to s**; the empty path of length 0 is always a candidate.
+- If there is **no path** from `s` to `v`: `δ(s,v)=+∞` by mathematical convention.
+- If from `s` one can reach a cycle with **negative total weight**, and from that cycle one can continue to `v`, then one can traverse the negative cycle arbitrarily many times before reaching `v`. In that case no finite shortest distance exists: the infimum is `−∞`.
+- Paths of equal weight may not be unique. An algorithm may return **any** shortest path if the problem does not require a tie-breaking rule.
 
-### 1.1. Tại sao dùng ký hiệu `dist` thay vì gọi ngay là khoảng cách thật?
+### 1.1. Why Use the Notation `dist` Instead of Calling It the True Distance Immediately?
 
-Thuật toán thường lưu `dist[v]`: **giá trị tốt nhất đã biết cho tới thời điểm hiện tại**, không phải lúc nào cũng bằng `δ(s,v)`.
+Algorithms typically store `dist[v]`: **the best value known so far**, which is not always equal to `δ(s,v)`.
 
-Ví dụ nguồn `S` có cạnh trực tiếp đến A trọng số 10, nhưng còn đường `S→B→A` với tổng trọng số `3+4=7`.
+For example, source `S` has a direct edge to `A` of weight 10, but there is also a path `S→B→A` with total weight `3+4=7`.
 
-Ngay sau khi thấy cạnh `S→A`, ta có thể gán `dist[A]=10`. Đây là **một đường khả thi** từ S tới A, nhưng chưa phải đường ngắn nhất. Khi khám phá `S→B→A`, ta thay bằng 7.
+Immediately after seeing edge `S→A`, we may assign `dist[A]=10`. This is **a feasible path** from `S` to `A`, but not yet the shortest path. When `S→B→A` is explored, we replace it with 7.
 
-Cần phân biệt:
+We must distinguish:
 
-- **Giá trị ứng viên:** `candidate=dist[u]+w(u,v)`.
-- **Giá trị tốt nhất đang lưu:** `dist[v]`.
-- **Khoảng cách ngắn nhất thật:** `δ(s,v)`.
+- **Candidate value:** `candidate=dist[u]+w(u,v)`.
+- **Best currently stored value:** `dist[v]`.
+- **True shortest distance:** `δ(s,v)`.
 
-Trong giai đoạn chưa hoàn tất, thường:
+During an incomplete stage, typically:
 
 `dist[v] >= δ(s,v)`
 
-với những đỉnh có khoảng cách ngắn nhất hữu hạn và `dist[v]` là độ dài một **walk** (hành trình có thể lặp đỉnh) đã thực sự được tìm thấy. Vì đường ngắn nhất không thể dài hơn một hành trình hợp lệ, `dist` là một **cận trên có nhân chứng**, không phải một cận dưới.
+for vertices with finite shortest distances, and `dist[v]` is the length of a **walk** (a traversal that may repeat vertices) that has actually been found. Because a shortest path cannot be longer than a valid walk, `dist` is a **witnessed upper bound**, not a lower bound.
 
-### 1.2. Cạnh có hướng và vô hướng
+### 1.2. Directed and Undirected Edges
 
-Với cạnh có hướng `u→v`, phép nới lỏng này chỉ giúp đi **từ u sang v**. Không được tự động nới lỏng ngược `v→u` nếu đồ thị không cho cạnh đó.
+For a directed edge `u→v`, this relaxation only helps travel **from u to v**. You must not automatically relax the reverse `v→u` if the graph does not provide that edge.
 
-Với cạnh vô hướng `{u,v}` trọng số w, biểu diễn bằng **hai hướng** `u→v` và `v→u` khi chạy thuật toán trên danh sách cạnh có hướng.
+For an undirected edge `{u,v}` of weight `w`, represent it using **both directions** `u→v` and `v→u` when running algorithms on a directed edge list.
 
-**Cảnh báo đặc biệt:** một cạnh vô hướng trọng số âm tạo thành một vòng đi-về có tổng âm `2w`. Nếu cho phép lặp cạnh, bài shortest-walk sẽ có chu trình âm; không được áp dụng Dijkstra.
+**Special warning:** an undirected edge with negative weight forms a back-and-forth loop with negative total `2w`. If edge repetition is allowed, the shortest-walk problem will have a negative cycle; Dijkstra must not be applied.
 
-## 2. Phép nới lỏng cạnh — công thức nền tảng
+## 2. Edge Relaxation — The Fundamental Formula
 
-Cho một cạnh có hướng `(u,v)` trọng số `w`. Nếu đã biết một đường đi từ s tới u dài `dist[u]`, ta có thể nối thêm `(u,v)` để được một đường đi từ s tới v với độ dài:
+Given a directed edge `(u,v)` of weight `w`. If a path from `s` to `u` of length `dist[u]` is already known, we can append `(u,v)` to obtain a path from `s` to `v` of length:
 
 `candidate = dist[u] + w`.
 
-Nếu `candidate` **nhỏ hơn** giá trị tốt nhất hiện có ở v, ta cập nhật:
+If `candidate` is **smaller** than the best value currently at `v`, we update:
 
 `dist[v] = candidate`.
 
-Đồng thời, nếu cần khôi phục đường đi:
+At the same time, if path reconstruction is needed:
 
 `parent[v] = u`.
 
@@ -64,132 +64,132 @@ Pseudocode:
 
 ```text
 relax(u, v, w):
-    if u chưa tới được:
+    if u is not reachable yet:
         return false
 
-    candidate = dist[u] + w  // cộng có kiểm tra tràn số
+    candidate = dist[u] + w  // addition with overflow check
 
-    if v chưa tới được OR candidate < dist[v]:
+    if v is not reachable yet OR candidate < dist[v]:
         dist[v] = candidate
         parent[v] = u
-        đánh dấu v đã tới được
+        mark v as reachable
         return true
 
     return false
 ```
 
-**Phép nới lỏng chỉ có tác dụng khi tìm được đường đi tốt hơn.** Cạnh đã được xét trước vẫn có thể trở nên hữu ích sau khi `dist[u]` giảm. Vì vậy, số lần xét cạnh và thứ tự xét cạnh tùy thuộc thuật toán.
+**Relaxation only takes effect when a better path is found.** An edge examined earlier can still become useful after `dist[u]` decreases. Therefore, the number of times edges are examined and the order of edge examination depend on the algorithm.
 
-### 2.1. “Nới lỏng” không có nghĩa là tăng khoảng cách
+### 2.1. “Relaxation” Does Not Mean Increasing Distance
 
-Từ *relaxation* có thể gây nhầm. Trong thuật toán tìm đường đi ngắn nhất, phép nới lỏng làm **giảm** giá trị `dist[v]` khi có một đường tốt hơn, hoặc giữ nguyên. Không có bước nới lỏng chuẩn nào tăng một khoảng cách hữu hạn đã lưu.
+The term *relaxation* can be misleading. In shortest-path algorithms, relaxation **decreases** `dist[v]` when a better path exists, or leaves it unchanged. No standard relaxation step increases a finite stored distance.
 
-Bất biến sau mỗi thao tác:
+Invariant after each operation:
 
 `dist_new[v] <= dist_old[v]`
 
-nếu xem trạng thái chưa tới được là `+∞`. Các đỉnh khác không đổi.
+if the unreachable state is treated as `+∞`. Other vertices remain unchanged.
 
-### 2.2. Không nới lỏng từ đỉnh chưa tới được
+### 2.2. Do Not Relax from an Unreachable Vertex
 
-Nếu `dist[u]=+∞` theo toán học, biểu thức `+∞ + w` không phải một đường đi được phát hiện từ s tới v. Trong mã số nguyên, dùng giá trị sentinel `INF` rồi cộng w có thể gây tràn hoặc tạo ra một ứng viên **giả**.
+If `dist[u]=+∞` mathematically, the expression `+∞ + w` is not a discovered path from `s` to `v`. In integer code, using a sentinel value `INF` and adding `w` can cause overflow or create a **spurious** candidate.
 
-Vì thế **kiểm tra u đã tới được** trước. Trong các chương trình Java dưới đây, ta dùng `boolean[] reachable` riêng, tránh việc một số `long` đặc biệt bị nhầm với `+∞`.
+Therefore, **check whether u is reachable** first. In the Java programs below, we use a separate `boolean[] reachable`, avoiding any special `long` number being confused with `+∞`.
 
-### 2.3. Khi bằng nhau, thường không cập nhật
+### 2.3. On Equality, Typically Do Not Update
 
-Nếu `candidate == dist[v]`, ta đã có một đường đi cùng độ dài. Khi chỉ cần **một** đường ngắn nhất, quy tắc:
+If `candidate == dist[v]`, we already have a path of the same length. When only **one** shortest path is needed, the rule:
 
 `candidate < dist[v]`
 
-giữ `parent[v]` cũ, làm kết quả ổn định theo thứ tự xét cạnh.
+keeps the old `parent[v]`, making the result deterministic with respect to edge processing order.
 
-Nếu dùng `<=` và luôn cập nhật parent khi hòa, trên đồ thị có **cạnh trọng số 0** có thể tạo chu trình trong quan hệ parent. Nếu cần liệt kê **mọi** đường ngắn nhất, phải thiết kế cấu trúc riêng, ví dụ các cạnh thỏa `dist[u]+w=dist[v]`, và chú ý chu trình trọng số 0 có thể khiến số **walk** ngắn nhất không hữu hạn.
+If you use `<=` and always update `parent` on ties, on a graph with **zero-weight edges** this can create cycles in the `parent` relation. If you need to enumerate **all** shortest paths, you must design a dedicated structure, such as edges satisfying `dist[u]+w=dist[v]`, and note that zero-weight cycles can make the number of shortest **walks** infinite.
 
-### 2.4. Relaxation không tự quyết định thứ tự thăm
+### 2.4. Relaxation Does Not Decide Visitation Order by Itself
 
-Một hàm `relax` không phải một thuật toán hoàn chỉnh. Bài shortest path cần chính sách:
+A `relax` function is not a complete algorithm. A shortest-path problem needs a policy:
 
-- **Cạnh nào được nới lỏng khi nào?**
-- **Có cần nới lỏng lặp lại không?**
-- **Khi nào một `dist[v]` được khẳng định đã tối ưu?**
-- **Khi nào được kết luận không có đường hoặc có chu trình âm?**
+- **Which edge is relaxed when?**
+- **Is repeated relaxation needed?**
+- **When is a `dist[v]` confirmed to be optimal?**
+- **When can we conclude there is no path or there is a negative cycle?**
 
-BFS, Dijkstra, Bellman–Ford, DAG shortest path và 0-1 BFS khác nhau chủ yếu ở **lịch xét cạnh / trạng thái** và điều kiện đảm bảo kết quả.
+BFS, Dijkstra, Bellman–Ford, DAG shortest path, and 0-1 BFS differ mainly in their **edge/state processing schedule** and the conditions guaranteeing correctness.
 
-## 3. Bất biến quan trọng: mỗi `dist` hữu hạn có nhân chứng
+## 3. Crucial Invariant: Every Finite `dist` Has a Witness
 
-Đặt `reachable[s]=true`, `dist[s]=0`, các đỉnh khác `reachable=false`.
+Set `reachable[s]=true`, `dist[s]=0`, and all other vertices `reachable=false`.
 
-**Bất biến A — tính khả thi:** nếu `reachable[v]=true`, tồn tại một **walk từ s tới v** có tổng trọng số bằng `dist[v]`.
+**Invariant A — feasibility:** if `reachable[v]=true`, there exists a **walk from s to v** with total weight equal to `dist[v]`.
 
-**Chứng minh quy nạp:**
+**Proof by induction:**
 
-1. Ban đầu s có đường rỗng trọng số 0; các đỉnh khác chưa gán nên bất biến đúng.
-2. Giả sử `dist[u]` là độ dài một walk từ s tới u.
-3. Khi nới lỏng `u→v` bằng `dist[u]+w(u,v)`, nối thêm cạnh `(u,v)` tạo walk thực sự từ s tới v với trọng số đúng bằng ứng viên.
-4. Nếu ứng viên tốt hơn thì cập nhật. Vì vậy giá trị mới ở v vẫn có một walk làm chứng.
+1. Initially `s` has the empty path of weight 0; other vertices are unassigned, so the invariant holds.
+2. Suppose `dist[u]` is the length of a walk from `s` to `u`.
+3. When relaxing `u→v` using `dist[u]+w(u,v)`, appending edge `(u,v)` forms an actual walk from `s` to `v` with weight equal to `candidate`.
+4. If `candidate` is better, we update. Thus the new value at `v` still has a witnessing walk.
 
-Nếu không có chu trình âm ảnh hưởng tới v, mọi walk hợp lệ không thể có trọng số nhỏ hơn khoảng cách ngắn nhất `δ(s,v)`. Vậy với mọi đỉnh reachable có khoảng cách hữu hạn:
+If no negative cycle affects `v`, no valid walk can have weight smaller than the shortest distance `δ(s,v)`. Thus for every reachable vertex with finite distance:
 
 `dist[v] >= δ(s,v)`.
 
-Nếu thuật toán chỉ cắt nhánh/đánh dấu theo đúng điều kiện, invariant này không phụ thuộc việc các cạnh đã xét theo thứ tự tốt hay chưa.
+Provided the algorithm only prunes/marks under valid conditions, this invariant does not depend on whether edges have been examined in a good order yet.
 
-### 3.1. Đường đi thực sự và mảng `parent`
+### 3.1. Actual Paths and the `parent` Array
 
-Khi cập nhật `parent[v]=u` cùng với `dist[v]`, ta ghi lại cách ứng viên được tạo. Tuy nhiên, trong thuật toán cho phép **cải thiện lại** các đỉnh, việc một tiền nhiệm `parent[u]` thay đổi sau đó có thể khiến tổng trọng số của **chuỗi parent hiện tại** không còn khớp tạm thời với `dist[v]`.
+When updating `parent[v]=u` together with `dist[v]`, we record how the candidate was formed. However, in algorithms that allow vertices to be **improved again**, a predecessor `parent[u]` changing later can cause the total weight of the **current parent chain** to temporarily no longer match `dist[v]`.
 
-Vì thế nên phân biệt:
+Therefore, one should distinguish:
 
-- **Bất biến khoảng cách có nhân chứng:** giá trị `dist[v]` từng được tạo từ một walk hợp lệ; đúng sau từng relax.
-- **Tính hợp lệ của cây parent cuối cùng:** thường được bảo đảm sau khi thuật toán hoàn tất đúng và không có chu trình âm ảnh hưởng. Trong lúc còn chạy, không nên sử dụng parent hiện tại như một chứng chỉ độc lập cho mọi đỉnh mà chưa kiểm tra.
+- **Witnessed distance invariant:** the value `dist[v]` was once produced by a valid walk; holds after every `relax`.
+- **Validity of the final parent tree:** typically guaranteed after the algorithm completes properly and no negative cycle affects it. While still running, one should not treat the current `parent` pointers as an independent certificate for every vertex without verification.
 
-Với Dijkstra trọng số không âm và quy tắc chỉ cập nhật khi **nhỏ hơn nghiêm ngặt**, các parent cuối cùng mô tả đường đi ngắn nhất. Với Bellman–Ford có chu trình âm tới được, không được mặc nhiên dùng parent để dựng một “đường ngắn nhất”, vì khoảng cách hữu hạn có thể không tồn tại.
+For Dijkstra with nonnegative weights and the **strictly less** update rule, the final `parent` pointers describe shortest paths. For Bellman–Ford with a reachable negative cycle, you must not blindly use `parent` to construct a “shortest path”, because a finite distance may not exist.
 
-### 3.2. Giá trị chưa tới được không giống khoảng cách bằng 0
+### 3.2. Unreachable Is Not the Same as Distance 0
 
-`reachable[v]=false` nghĩa là thuật toán **chưa tìm ra** walk từ s tới v. Sau khi thuật toán kết thúc và đã xét đầy đủ, đó mới là kết luận **không tồn tại đường đi**.
+`reachable[v]=false` means the algorithm **has not yet found** a walk from `s` to `v`. Only after the algorithm finishes and has examined everything thoroughly does this represent the conclusion **no path exists**.
 
-Trái lại `reachable[v]=true`, `dist[v]=0` hoàn toàn có thể hợp lệ, ví dụ nguồn, cạnh trọng số 0, hoặc tổng đường đi gồm các cạnh dương/âm triệt tiêu nhau.
+Conversely, `reachable[v]=true`, `dist[v]=0` can be completely valid—for instance, the source, zero-weight edges, or a path sum where positive and negative edges cancel out.
 
-Không dùng `0` làm sentinel “chưa tới được” nếu 0 có thể là khoảng cách thật.
+Do not use `0` as a sentinel for “unreachable” if 0 can be an actual distance.
 
-## 4. Ví dụ từng phép nới lỏng
+## 4. Step-by-Step Relaxation Example
 
-Ta có các cạnh xét **theo thứ tự cố ý chọn** sau, nguồn đỉnh 0:
+Suppose we examine edges **in the deliberately chosen order** below, with source vertex 0:
 
-| Lượt | Cạnh | Kết quả |
+| Step | Edge | Result |
 |---:|---|---|
 | 1 | `0→1 (10)` | `dist[1]: ∞→10` |
 | 2 | `0→2 (3)` | `dist[2]: ∞→3` |
 | 3 | `2→1 (4)` | `dist[1]: 10→7` |
 | 4 | `1→3 (2)` | `dist[3]: ∞→9` |
-| 5 | `2→3 (9)` | Ứng viên `3+9=12`, **không** hơn 9 |
+| 5 | `2→3 (9)` | Candidate `3+9=12`, **not** better than 9 |
 | 6 | `3→4 (1)` | `dist[4]: ∞→10` |
-| 7 | `0→4 (50)` | Ứng viên 50, không hơn 10 |
-| 8 | `1→3 (2)` | Bằng 9; giữ parent cũ |
-| 9 | `5→2 (−100)` | Đỉnh 5 chưa tới được; **bỏ qua** |
+| 7 | `0→4 (50)` | Candidate 50, not better than 10 |
+| 8 | `1→3 (2)` | Equal to 9; keep old parent |
+| 9 | `5→2 (−100)` | Vertex 5 is unreachable; **skip** |
 
-Kết quả:
+Result:
 
 `dist=[0,7,3,9,10,∞]`.
 
 `parent=[-1,2,0,1,3,-1]`.
 
-Đường đi từ 0 tới 4 lần theo parent là:
+The path from 0 to 4 traced via `parent` is:
 
 `0→2→1→3→4`,
 
-trọng số `3+4+2+1=10`.
+with weight `3+4+2+1=10`.
 
-Đỉnh 5 chưa được phát hiện; cạnh `5→2` có trọng số rất âm cũng **không** làm giảm khoảng cách từ nguồn 0 nếu không có đường nào từ 0 tới 5.
+Vertex 5 has not been discovered; even a heavily negative edge `5→2` **does not** decrease distances from source 0 if there is no path from 0 to 5.
 
-Đây là minh họa **thao tác**, chưa phải chứng minh rằng một lần xét các cạnh theo thứ tự bất kỳ đủ để tính ngắn nhất trên **mọi** đồ thị. Ở ví dụ này, thứ tự xét may mắn lan truyền được các cải thiện cần thiết.
+This illustrates the **operation**, not a proof that a single pass over edges in an arbitrary order suffices to compute shortest paths on **every** graph. In this example, the processing order happened to propagate the necessary improvements.
 
-## 5. Java 17 — chương trình quan sát từng lần relax
+## 5. Java 17 — Program to Observe Each Relaxation
 
-Lưu thành **EdgeRelaxationTraceDemo.java**:
+Save as **EdgeRelaxationTraceDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -266,7 +266,7 @@ public class EdgeRelaxationTraceDemo {
 }
 ```
 
-Biên dịch/chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 EdgeRelaxationTraceDemo.java
@@ -289,103 +289,103 @@ Distances: [0, 7, 3, 9, 10, INF]
 Parents: [-1, 2, 0, 1, 3, -1]
 ```
 
-### 5.1. Những chi tiết có tính đúng cao
+### 5.1. Key Details Ensuring Correctness
 
-- Dùng `boolean[] reachable`: số 0 hay số âm vẫn có thể là khoảng cách hợp lệ.
-- Dùng `Math.addExact`: nếu tổng vượt giới hạn `long`, chương trình ném `ArithmeticException` thay vì âm thầm tràn.
-- `parent[v]` chỉ đổi khi ứng viên **nhỏ hơn**.
-- Khi `reachable[u]==false`, **không cộng** trọng số vào dist[u], vì dist[u] mặc định bằng 0 trong mảng Java nhưng **không mang ý nghĩa đường từ nguồn**.
-- Đoạn code là **bộ mô phỏng các lần relax được chỉ định**, không tự dò mọi cạnh cho tới hội tụ; muốn giải đồ thị tổng quát phải dùng lịch thuật toán thích hợp.
+- Uses `boolean[] reachable`: zero or negative numbers can still be valid distances.
+- Uses `Math.addExact`: if the sum exceeds `long` bounds, the program throws `ArithmeticException` instead of silently overflowing.
+- `parent[v]` only changes when `candidate` is **strictly smaller**.
+- When `reachable[u]==false`, **do not add** the weight to `dist[u]`, because `dist[u]` defaults to 0 in a Java array yet **does not represent a path from the source**.
+- This snippet is a **simulator of specified relaxation steps**, not an algorithm that scans all edges until convergence; solving general graphs requires an appropriate algorithmic schedule.
 
-## 6. Điều kiện tối ưu sau khi hội tụ: bất đẳng thức tam giác
+## 6. Optimality Condition After Convergence: Triangle Inequality
 
-Với một đồ thị không có chu trình âm tới được từ s làm vô hạn dưới khoảng cách đang xét, khoảng cách ngắn nhất thật thỏa với mọi cạnh `(u,v)`:
+For a graph without a negative cycle reachable from `s` that makes the distance unbounded below, the true shortest distances satisfy, for every edge `(u,v)`:
 
 `δ(s,v) <= δ(s,u) + w(u,v)`,
 
-nếu u tới được. Đây là **bất đẳng thức tam giác trên cạnh** (*edge triangle inequality*): đi tới u theo đường ngắn nhất rồi đi qua `(u,v)` là một phương án tới v; đường ngắn nhất tới v không thể đắt hơn phương án ấy.
+if `u` is reachable. This is the **edge triangle inequality**: going to `u` via a shortest path and then taking `(u,v)` is one way to reach `v`; the shortest path to `v` cannot be more expensive than that option.
 
-Tại một thời điểm, một cạnh **còn nới lỏng được** nếu:
+At a given point, an edge is **still relaxable** if:
 
 `reachable[u] && (!reachable[v] || dist[v] > dist[u] + w)`.
 
-Khi **không còn cạnh nào nới lỏng được**, `dist` thỏa các điều kiện:
+When **no edge can be relaxed anymore**, `dist` satisfies the conditions:
 
-`dist[v] <= dist[u] + w(u,v)` cho mọi cạnh có u tới được.
+`dist[v] <= dist[u] + w(u,v)` for every edge whose `u` is reachable.
 
-Kết hợp với bất biến có nhân chứng và nguồn `dist[s]=0`, có thể chứng minh `dist=δ` tại các đỉnh tới được, **nếu** không có chu trình âm tới được và các trạng thái/giá trị đã duy trì hợp lệ.
+Combined with the witness invariant and source `dist[s]=0`, one can prove `dist=δ` at reachable vertices, **provided** there is no reachable negative cycle and states/values were maintained validly.
 
-### 6.1. Chứng minh bằng một đường đi tối ưu
+### 6.1. Proof via an Optimal Path
 
-Chọn đỉnh v tới được và một đường đi ngắn nhất:
+Pick a reachable vertex `v` and a shortest path:
 
 `P: s=v0→v1→...→vk=v`.
 
-Vì không còn cạnh nào có thể cải thiện:
+Since no edge can improve anymore:
 
 `dist[v1] <= dist[v0]+w(v0,v1)`.
 
-Tiếp tục dọc đường:
+Continuing along the path:
 
-`dist[vk] <= dist[s] + Σ cạnh trên P = δ(s,v)`.
+`dist[vk] <= dist[s] + Σ edges on P = δ(s,v)`.
 
-Mặt khác, bất biến mỗi `dist[v]` có một walk từ s tới v cho biết:
+On the other hand, the invariant that every `dist[v]` has a walk from `s` to `v` tells us:
 
 `dist[v] >= δ(s,v)`.
 
-Do đó:
+Therefore:
 
 `dist[v] = δ(s,v)`.
 
-Với đỉnh hoàn toàn không tới được, không có phép relax nào có thể tạo walk giả từ nguồn; khi đã duyệt đầy đủ, `reachable=false` tương ứng `+∞`.
+For completely unreachable vertices, no relaxation can fabricate a fake walk from the source; once thoroughly explored, `reachable=false` corresponds to `+∞`.
 
-### 6.2. Vì sao trạng thái “hội tụ” không đủ khi có chu trình âm?
+### 6.2. Why a “Converged” State Is Not Possible When a Negative Cycle Exists
 
-Giả sử chu trình tới được có tổng trọng số âm. Nếu mọi cạnh trên chu trình đều thỏa:
+Suppose a reachable cycle has negative total weight. If every edge on the cycle satisfied:
 
 `dist[next] <= dist[current]+w`,
 
-cộng các bất đẳng thức quanh chu trình sẽ suy ra:
+summing the inequalities around the cycle would yield:
 
-`0 <= tổng trọng số chu trình`.
+`0 <= total cycle weight`.
 
-Điều này mâu thuẫn khi tổng là số âm. Bởi vậy không thể có một nghiệm khoảng cách hữu hạn thỏa tất cả bất đẳng thức cạnh trên chu trình âm tới được.
+This is a contradiction when the sum is negative. Therefore, there cannot exist a finite distance assignment satisfying all edge inequalities on a reachable negative cycle.
 
-Trong trường hợp đó Bellman–Ford phát hiện một cạnh vẫn cải thiện sau `|V|−1` lượt quét toàn bộ cạnh (với số học chính xác và triển khai đúng), báo **chu trình âm tới được**. Không được coi các dist khi ấy là khoảng cách ngắn nhất hữu hạn của mọi đỉnh.
+In that case, Bellman–Ford detects an edge that still improves after `|V|−1` full passes over all edges (with exact arithmetic and proper implementation), reporting a **reachable negative cycle**. The `dist` values at that point must not be treated as finite shortest distances for all vertices.
 
-## 7. BFS: phép gán khoảng cách khi cạnh đều giá 1
+## 7. BFS: Distance Assignment When All Edges Cost 1
 
-Nếu mọi cạnh có cùng trọng số 1, BFS theo **FIFO queue** là một cơ chế nới lỏng đặc biệt:
+If every edge has the same weight 1, BFS with a **FIFO queue** is a special case of relaxation:
 
-`dist[v] = dist[u] + 1` khi v được phát hiện **lần đầu**.
+`dist[v] = dist[u] + 1` when `v` is discovered **for the first time**.
 
-Tại sao chỉ cần lần đầu? Vì BFS mở rộng theo lớp:
+Why is only the first time needed? Because BFS expands level by level:
 
-- Nguồn có khoảng cách 0.
-- Mọi đỉnh cách 1 cạnh được phát hiện trước những đỉnh cách 2 cạnh.
-- Tương tự, toàn bộ lớp d xuất hiện trước lớp d+1.
+- The source has distance 0.
+- All vertices 1 edge away are discovered before vertices 2 edges away.
+- Similarly, the entire layer `d` appears before layer `d+1`.
 
-Khi `v` lần đầu được enqueue từ `u` ở lớp d, không thể tồn tại đường ít cạnh hơn tới v chưa được khám phá. Vì vậy **không cần cập nhật v thêm lần nữa**.
+When `v` is first enqueued from `u` at layer `d`, there cannot exist an unexplored path to `v` with fewer edges. Therefore, **there is no need to update v again**.
 
-### 7.1. Bất biến queue
+### 7.1. Queue Invariant
 
-Đánh dấu v đã thăm **ngay khi enqueue**, không đợi dequeue. Khi đó:
+Mark `v` visited **immediately upon enqueuing**, without waiting for dequeuing. Then:
 
-- Mỗi đỉnh được thêm vào queue tối đa một lần.
-- `dist[v]` sau lần đầu gán là khoảng cách ngắn nhất tính bằng **số cạnh**.
-- `parent[v]=u` ở lúc phát hiện ghi nhận một đường ngắn nhất.
+- Each vertex is added to the queue at most once.
+- `dist[v]` after its initial assignment is the shortest distance measured in **number of edges**.
+- `parent[v]=u` at discovery records a shortest path.
 
-Nếu chỉ cần số bước, không cần tính `parent`. Nếu cần in đường, giữ `parent` và đi ngược từ đích.
+If only the step count is needed, computing `parent` is unnecessary. If the path must be printed, maintain `parent` and trace backward from the target.
 
-### 7.2. Tại sao BFS không dùng được cho trọng số 2 hoặc −1?
+### 7.2. Why BFS Cannot Be Used for Weights 2 or −1
 
-BFS mặc định tối ưu **số cạnh**, không tối ưu tổng trọng số khác nhau. Một đường hai cạnh phí 100 mỗi cạnh có thể đắt hơn đường năm cạnh phí 1 mỗi cạnh.
+By default, BFS optimizes **edge count**, not the sum of varying weights. A two-edge path costing 100 per edge can be more expensive than a five-edge path costing 1 per edge.
 
-Khi có trọng số khác nhau, không được giữ chính sách “khóa đỉnh mãi sau lần phát hiện đầu”. Ta có thể cần **nới lỏng lại** cùng đỉnh nếu xuất hiện đường có tổng phí tốt hơn, theo thuật toán phù hợp.
+When weights vary, you must not keep the policy “lock a vertex forever after its first discovery”. You may need to **re-relax** the same vertex if a path with a better total cost appears, according to the appropriate algorithm.
 
-## 8. Java 17 — BFS với `dist=-1` biểu diễn chưa phát hiện
+## 8. Java 17 — BFS with `dist=-1` Representing Undiscovered
 
-Lưu thành **BfsUnitDistanceDemo.java**:
+Save as **BfsUnitDistanceDemo.java**:
 
 ```java
 import java.util.ArrayDeque;
@@ -447,7 +447,7 @@ public class BfsUnitDistanceDemo {
             List.of(1, 3),  // 2
             List.of(4),     // 3
             List.of(),      // 4
-            List.of()       // 5, không thể tới từ 0
+            List.of()       // 5, unreachable from 0
         );
 
         Result r = bfs(graph, 0);
@@ -460,7 +460,7 @@ public class BfsUnitDistanceDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 BfsUnitDistanceDemo.java
@@ -475,39 +475,39 @@ Path to 4: [0, 1, 3, 4]
 Unreachable 5: -1
 ```
 
-**Chi phí:** `O(V+E)` thời gian, `O(V)` bộ nhớ phụ cho `dist`, `parent` và queue, chưa tính danh sách kề đầu vào.
+**Cost:** `O(V+E)` time, `O(V)` auxiliary memory for `dist`, `parent`, and the queue, excluding the input adjacency list.
 
-Đây là một trường hợp mạnh hơn việc “cứ relax mãi đến khi ổn định”: hàng đợi theo lớp đảm bảo dist **đúng ngay khi được phát hiện**.
+This is a stronger case than “keep relaxing until stable”: a level-order queue guarantees `dist` is **correct as soon as it is discovered**.
 
-## 9. Dijkstra: chọn đỉnh có khoảng cách tạm thời nhỏ nhất
+## 9. Dijkstra: Selecting the Vertex with the Smallest Tentative Distance
 
-Dijkstra dùng cho cạnh có trọng số **không âm**. Nó duy trì các ước lượng `dist`; lần lượt **chốt** (*finalize/settle*) đỉnh chưa chốt có dist nhỏ nhất, rồi nới lỏng các cạnh đi ra của đỉnh đó.
+Dijkstra applies to edges with **nonnegative** weights. It maintains estimates `dist`; repeatedly **settles** (*finalizes*) the unsettled vertex with the smallest `dist`, then relaxes its outgoing edges.
 
-### 9.1. Bất biến hai lớp
+### 9.1. Two-Layer Invariant
 
-Đặt tập `S` gồm các đỉnh đã chốt.
+Let `S` be the set of settled vertices.
 
-- Với mọi `u∈S`, `dist[u]=δ(s,u)` (đã được chứng minh ngắn nhất).
-- Với các đỉnh chưa chốt nhưng đã phát hiện, `dist[v]` là độ dài một đường từ s tới v tìm được trong quá trình mở rộng; nó chưa chắc tối ưu.
+- For every `u∈S`, `dist[u]=δ(s,u)` (proven shortest).
+- For unsettled yet discovered vertices, `dist[v]` is the length of a path from `s` to `v` found during expansion; it is not necessarily optimal yet.
 
-**Chứng minh chốt an toàn:** giả sử u có khoảng cách tạm thời nhỏ nhất trong các đỉnh chưa chốt. Nếu có một đường ngắn hơn tới u, xét đỉnh đầu tiên của đường đó nằm ngoài S và đỉnh ngay trước nó thuộc S. Khi chốt đỉnh trước, nới lỏng cạnh đi ra đã cung cấp một ước lượng không lớn hơn tiền tố của đường ngắn đó. Vì mọi trọng số không âm, phần còn lại không thể làm đường ngắn hơn tiền tố. Điều này mâu thuẫn với u là đỉnh chưa chốt nhỏ nhất.
+**Proof of safe settling:** suppose `u` has the smallest tentative distance among unsettled vertices. If there were a shorter path to `u`, consider the first vertex on that path outside `S` and the vertex immediately preceding it in `S`. When the preceding vertex was settled, relaxing its outgoing edge provided an estimate no greater than the prefix of that shorter path. Since all weights are nonnegative, the remainder cannot make the path shorter than the prefix. This contradicts `u` being the smallest unsettled vertex.
 
-Điều kiện **không âm** là then chốt. Với cạnh âm, một đỉnh đã chốt có thể được cải thiện qua một đường đi khám phá muộn, phá chứng minh.
+The **nonnegativity** condition is crucial. With negative edges, a settled vertex could be improved later via a path discovered afterward, breaking the proof.
 
-### 9.2. PriorityQueue và entry cũ
+### 9.2. PriorityQueue and Stale Entries
 
-Trong Java, `PriorityQueue` không có thao tác giảm khóa (*decrease-key*) trực tiếp cho một phần tử đang nằm trong heap. Cách phổ biến:
+In Java, `PriorityQueue` does not provide a direct *decrease-key* operation for an element already in the heap. The common approach:
 
-1. Khi `dist[v]` giảm, **thêm một entry mới** `(newDist,v)` vào queue.
-2. Khi pop `(d,u)`, nếu `d != dist[u]`, đó là **entry cũ** (*stale*); bỏ qua.
-3. Nếu u đã chốt, bỏ qua entry lặp.
-4. Ngược lại chốt u và nới lỏng các cạnh đi ra.
+1. When `dist[v]` decreases, **insert a new entry** `(newDist,v)` into the queue.
+2. When popping `(d,u)`, if `d != dist[u]`, it is a **stale entry**; skip it.
+3. If `u` is already settled, skip duplicate entries.
+4. Otherwise settle `u` and relax its outgoing edges.
 
-Không được chốt mọi entry ngay lần được thêm queue: chỉ chốt khi **lấy ra với khóa nhỏ nhất hiện thời**.
+Do not settle an entry the moment it is added to the queue: only settle when **popped with the current minimum key**.
 
-### 9.3. Ví dụ đường đi tối ưu qua nhiều bước cải thiện
+### 9.3. Example of an Optimal Path Through Multiple Improvements
 
-Các cạnh của đồ thị có hướng:
+Edges of the directed graph:
 
 ```text
 S(0) -> A(1) : 4
@@ -520,19 +520,19 @@ B(2) -> D(4) : 10
 C(3) -> D(4) : 1
 ```
 
-Ban đầu A có giá trị 4 qua cạnh trực tiếp từ S. Khi xử lý B với dist 2, relax `B→A (1)` tạo ứng viên `2+1=3`, giảm A xuống 3. Khi xử lý A, C giảm thành 6; từ C, D giảm thành 7.
+Initially `A` has value 4 via the direct edge from `S`. When processing `B` at `dist` 2, relaxing `B→A (1)` produces candidate `2+1=3`, lowering `A` to 3. When processing `A`, `C` decreases to 6; from `C`, `D` decreases to 7.
 
-Kết quả:
+Result:
 
 `dist[S,A,B,C,D] = [0,3,2,6,7]`.
 
-Một đường tối ưu tới D:
+An optimal path to `D`:
 
-`S→B→A→C→D`, trọng số `2+1+3+1=7`.
+`S→B→A→C→D`, weight `2+1+3+1=7`.
 
-## 10. Java 17 — Dijkstra có kiểm tra entry cũ và parent
+## 10. Java 17 — Dijkstra with Stale Entry Check and `parent`
 
-Lưu thành **DijkstraRelaxationDemo.java**:
+Save as **DijkstraRelaxationDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -664,7 +664,7 @@ public class DijkstraRelaxationDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 DijkstraRelaxationDemo.java
@@ -681,22 +681,22 @@ Improving relaxations: 8
 Stale entries skipped: 4
 ```
 
-### 10.1. Diễn giải kết quả
+### 10.1. Interpreting the Results
 
-- A từng có dist 4 rồi giảm còn 3; C từng có 9 rồi giảm thành 6; D từng có 20 và 12 rồi giảm thành 7.
-- Queue chứa các entry cũ của A, C và D. `staleSkipped=4` cho dữ liệu này, phản ánh cơ chế heap không decrease-key.
-- Mỗi khi nới lỏng **cải thiện thật**, `parent` được cập nhật cùng `dist`.
-- `NAMES` là bảng tên minh họa cho đồ thị năm đỉnh cố định. Nếu chuyển thành thư viện xử lý đồ thị tùy ý, không để một danh sách tên năm phần tử áp cho đồ thị số đỉnh khác.
+- `A` once had `dist` 4 and then decreased to 3; `C` once had 9 and then decreased to 6; `D` once had 20 and 12 and then decreased to 7.
+- The queue contained stale entries for `A`, `C`, and `D`. `staleSkipped=4` for this dataset, reflecting the heap mechanism without decrease-key.
+- Whenever relaxation **genuinely improves**, `parent` is updated together with `dist`.
+- `NAMES` is a display table for the fixed five-vertex graph. If adapted into a general graph library, do not apply a five-element name list to graphs with a different vertex count.
 
-### 10.2. Trọng số bằng 0 có dùng Dijkstra được không?
+### 10.2. Can Dijkstra Be Used with Weight 0?
 
-**Có.** Điều kiện là `w>=0`, không phải `w>0`.
+**Yes.** The condition is `w>=0`, not `w>0`.
 
-Với cạnh 0, hai đỉnh có thể có khoảng cách bằng nhau. Comparator và quy tắc cập nhật strict `<` tránh cập nhật parent vô ích khi hòa; Dijkstra vẫn chốt an toàn vì trọng số không âm.
+With zero-weight edges, two vertices can have equal distances. The comparator and strict `<` update rule avoid futile `parent` updates on ties; Dijkstra still settles safely because weights are nonnegative.
 
-### 10.3. Không được dùng Dijkstra khi có cạnh âm tùy ý
+### 10.3. Do Not Use Dijkstra with Arbitrary Negative Edges
 
-Một phản ví dụ kinh điển:
+A classic counterexample:
 
 ```text
 S -> A: 2
@@ -704,36 +704,36 @@ S -> B: 5
 B -> A: -10
 ```
 
-Đường `S→B→A` có tổng `5−10=−5`, nhỏ hơn đường trực tiếp `S→A` có trọng số 2.
+The path `S→B→A` has total `5−10=−5`, smaller than the direct path `S→A` of weight 2.
 
-Nếu Dijkstra chốt A ở khoảng cách 2 trước B, nó sẽ **không** còn xem xét cải thiện qua cạnh âm về A theo bất biến chốt. Phải dùng Bellman–Ford, DAG shortest path nếu đồ thị không chu trình, hoặc kỹ thuật chuyên biệt có chứng minh.
+If Dijkstra settles `A` at distance 2 before `B`, it will **never** reconsider improving `A` via the negative edge according to the settling invariant. You must use Bellman–Ford, DAG shortest path if the graph is acyclic, or a specialized technique with a proof.
 
-**Không** chữa bằng cách “vẫn cho weight âm và để priority queue tự xử lý”, vì điều kiện chứng minh Dijkstra đã bị phá.
+**Do not** patch this by “still allowing negative weights and letting the priority queue handle it”, because Dijkstra's proof condition has already been violated.
 
-## 11. Bellman–Ford: lặp relax để lan truyền qua cạnh âm
+## 11. Bellman–Ford: Repeated Relaxation to Propagate Across Negative Edges
 
-Bellman–Ford cho phép cạnh trọng số âm và phát hiện **chu trình âm tới được từ nguồn**.
+Bellman–Ford allows negative edge weights and detects **negative cycles reachable from the source**.
 
-Ý tưởng:
+Idea:
 
-1. `dist[s]=0`, các đỉnh khác chưa tới được.
-2. Lặp tối đa `|V|−1` lượt; mỗi lượt quét **toàn bộ cạnh**, nới lỏng nếu tốt hơn.
-3. Có thể dừng sớm nếu một lượt **không có cập nhật**.
-4. Sau các lượt, quét thêm toàn bộ cạnh: nếu vẫn có thể cải thiện từ một đỉnh tới được, có **chu trình âm tới được**.
+1. `dist[s]=0`, other vertices unreachable.
+2. Repeat up to `|V|−1` passes; each pass scans **all edges**, relaxing if better.
+3. Can stop early if a pass produces **no updates**.
+4. After the passes, scan all edges once more: if an edge from a reachable vertex can still improve, there is a **reachable negative cycle**.
 
-### 11.1. Vì sao cần tới `|V|−1` lượt?
+### 11.1. Why Are Up to `|V|−1` Passes Needed?
 
-Nếu không có chu trình âm ảnh hưởng tới nguồn, một đường đi ngắn nhất đơn giản có nhiều nhất `|V|−1` cạnh: nếu chứa chu trình với tổng không âm, có thể bỏ chu trình mà không làm trọng số tăng.
+If no negative cycle affects the source, a simple shortest path has at most `|V|−1` edges: if it contained a cycle of nonnegative total weight, the cycle could be removed without increasing the weight.
 
-Xét một đường ngắn nhất có k cạnh. Dù quét cạnh theo thứ tự bất lợi, sau **mỗi lượt quét toàn bộ cạnh** ta có thể đảm bảo thông tin đường tối ưu lan thêm ít nhất một cạnh dọc đường đó. Vì `k<=|V|−1`, sau đủ `|V|−1` lượt các đường ngắn nhất đơn giản đều được xét đủ.
+Consider a shortest path with `k` edges. Even when edges are scanned in an unfavorable order, after **each full pass over all edges** we can guarantee that optimal path information propagates at least one more edge along that path. Because `k<=|V|−1`, after `|V|−1` passes all simple shortest paths have been sufficiently processed.
 
-Một số cạnh có thể được nới lỏng nhiều bước **ngay trong cùng lượt** nếu thứ tự thuận lợi; đó là lý do vòng lặp có thể dừng sớm.
+Some edges may relax multiple steps **within the same pass** if the order is favorable; that is why the loop can stop early.
 
-### 11.2. Cạnh âm không đồng nghĩa chu trình âm
+### 11.2. A Negative Edge Does Not Mean a Negative Cycle
 
-Một cạnh `u→v` có weight -2 hoàn toàn có thể xuất hiện trong một đồ thị **không có chu trình âm**. Khi ấy đường ngắn nhất vẫn xác định.
+An edge `u→v` of weight `-2` can perfectly well appear in a graph **with no negative cycles**. In that case shortest paths are still well-defined.
 
-Ví dụ:
+Example:
 
 ```text
 0 -> 1: 4
@@ -743,27 +743,27 @@ Ví dụ:
 0 -> 2: 7
 ```
 
-Đường ngắn nhất từ 0 tới 4 là `0→1→2→3→4` trọng số:
+The shortest path from 0 to 4 is `0→1→2→3→4` with weight:
 
 `4−2+3+1 = 6`.
 
-Bellman–Ford xử lý được cạnh âm mà không cần sửa công thức relax.
+Bellman–Ford handles negative edges without modifying the relaxation formula.
 
-### 11.3. Phát hiện chu trình âm phải xét khả năng tới được
+### 11.3. Negative-Cycle Detection Must Consider Reachability
 
-Nếu một chu trình âm nằm trong **thành phần không thể tới từ s**, nó không ảnh hưởng đường đi ngắn nhất xuất phát từ s. Kiểm tra vòng extra pass phải chỉ xét cạnh có **đầu u tới được**.
+If a negative cycle lies in a **component unreachable from s**, it does not affect shortest paths starting from `s`. The extra check pass must only inspect edges whose **start u is reachable**.
 
-Nếu có chu trình âm tới được, không có khoảng cách hữu hạn cho những đỉnh có thể tới **sau** chu trình ấy. Việc Bellman–Ford báo `negativeCycle=true` không có nghĩa mọi đỉnh của đồ thị đều có khoảng cách `−∞`: những đỉnh không bị ảnh hưởng vẫn có thể có khoảng cách hữu hạn.
+If a reachable negative cycle exists, there is no finite distance for vertices reachable **after** that cycle. Bellman–Ford reporting `negativeCycle=true` does not mean every vertex in the graph has distance `−∞`: unaffected vertices can still have finite distances.
 
-### 11.4. Tại sao cạnh cập nhật sau `|V|−1` lượt chứng minh được chu trình âm?
+### 11.4. Why Does an Edge Updating After `|V|−1` Passes Prove a Negative Cycle?
 
-Nếu mọi đường tối ưu hữu hạn có thể chọn là đường đơn với tối đa `|V|−1` cạnh, sau các lượt Bellman–Ford toàn bộ các giá trị sẽ đúng và không còn cạnh cải thiện. Nếu vẫn có cạnh cải thiện từ phần reachable, tồn tại một walk tốt hơn khi đi qua số cạnh nhiều hơn, đòi hỏi tận dụng chu trình giảm tổng trọng số; đó là một chu trình âm reachable.
+If every finite optimal path could be chosen as a simple path with at most `|V|−1` edges, then after the Bellman–Ford passes all values would be exact and no edge would improve anymore. If an edge from the reachable portion still improves, there exists a better walk using more edges, which requires exploiting a cycle that reduces total weight; that is a reachable negative cycle.
 
-Điều này giả sử đồ thị hữu hạn và không có **tràn số**, sai số hay lược bỏ cạnh.
+This assumes a finite graph and no **overflow**, precision loss, or omitted edges.
 
-## 12. Java 17 — Bellman–Ford với cạnh âm và phát hiện chu trình
+## 12. Java 17 — Bellman–Ford with Negative Edges and Cycle Detection
 
-Lưu thành **BellmanFordRelaxationDemo.java**:
+Save as **BellmanFordRelaxationDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -862,7 +862,7 @@ public class BellmanFordRelaxationDemo {
     }
 
     public static void main(String[] args) {
-        // Thứ tự cạnh bất lợi, cần tới bốn lượt lan truyền.
+        // Unfavorable edge order, requiring four propagation passes.
         Edge[] normal = {
             new Edge(3, 4, 1),
             new Edge(2, 3, 3),
@@ -898,7 +898,7 @@ public class BellmanFordRelaxationDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 BellmanFordRelaxationDemo.java
@@ -916,56 +916,56 @@ Reachable cycle detected: true
 Unreachable cycle detected: false
 ```
 
-### 12.1. Vì sao số lần cải thiện là `[2,2,2,1]`?
+### 12.1. Why Are the Improvement Counts `[2,2,2,1]`?
 
-Lượt đầu cạnh từ 0 nằm **cuối danh sách**, nên chỉ gán được đỉnh 1 và đỉnh 2 (lần lượt 4 và 7). Lượt hai, cạnh `2→3` tạo 10 trước khi `1→2` giảm đỉnh 2 từ 7 xuống 2. Lượt ba, cải thiện được 4 rồi 3; lượt bốn cập nhật đỉnh 4 xuống 6.
+In pass 1, the edges from 0 are at the **end of the list**, so only vertices 1 and 2 are assigned (4 and 7 respectively). In pass 2, edge `2→3` sets 10 before `1→2` lowers vertex 2 from 7 to 2. In pass 3, 4 and then 3 are improved; pass 4 updates vertex 4 down to 6.
 
-Ví dụ cho thấy **một lượt quét cạnh không luôn đủ**, và thứ tự cạnh có thể ảnh hưởng số lượt cập nhật trung gian, nhưng không đổi đáp án khi thuật toán hoàn tất đúng.
+The example shows that **a single pass over edges is not always enough**, and edge ordering can affect intermediate update counts, while not changing the final answer when the algorithm finishes properly.
 
-### 12.2. Tính đúng về `pathTo` và chu trình âm
+### 12.2. Correctness Regarding `pathTo` and Negative Cycles
 
-Hàm `pathTo` mẫu chỉ trả đường khi **không có bất kỳ chu trình âm reachable nào**. Đây là chính sách bảo thủ: một đồ thị có chu trình âm reachable vẫn có thể có những đỉnh **không bị ảnh hưởng** với đường ngắn nhất hữu hạn, nhưng demo không phân loại chi tiết những đỉnh đó.
+The sample `pathTo` method only returns a path when **there is no reachable negative cycle at all**. This is a conservative policy: a graph with a reachable negative cycle can still have **unaffected** vertices with finite shortest paths, though the demo does not classify those vertices in detail.
 
-Với bài tổng quát, cần xác định tập đỉnh bị ảnh hưởng bằng cách đánh dấu các đỉnh có thể cải thiện sau `n−1` lượt và lan truyền khả năng tới được từ chúng. **Không** dùng parent của một đỉnh bị ảnh hưởng để khôi phục một đường “ngắn nhất”.
+For the general problem, one must determine the affected set by marking vertices that can still improve after `n−1` passes and propagating reachability from them. **Do not** use the `parent` pointers of an affected vertex to reconstruct a “shortest” path.
 
-### 12.3. Chi phí Bellman–Ford
+### 12.3. Cost of Bellman–Ford
 
-- Mỗi lượt quét `E` cạnh.
-- Tối đa `V−1` lượt, cộng một lượt kiểm chu trình âm.
-- Thời gian `O(VE)`.
-- Bộ nhớ phụ `O(V)` cho dist, reached, parent và danh sách số lần cải thiện.
+- Each pass scans `E` edges.
+- At most `V−1` passes, plus one pass to check for negative cycles.
+- Time `O(VE)`.
+- Auxiliary memory `O(V)` for `dist`, `reached`, `parent`, and the improvement counts list.
 
-Với n rất lớn và nhiều cạnh, Bellman–Ford có thể chậm hơn Dijkstra; đổi lại nó hỗ trợ cạnh âm và cung cấp khả năng nhận diện chu trình âm reachable.
+When `n` is very large and there are many edges, Bellman–Ford can be slower than Dijkstra; in return, it supports negative edges and provides the ability to detect reachable negative cycles.
 
-## 13. Đường đi ngắn nhất trên DAG: relax đúng thứ tự topo
+## 13. Shortest Path on a DAG: Relax in Topological Order
 
-**DAG** (*directed acyclic graph*) là đồ thị có hướng **không có chu trình**. Trên DAG, có thể tính đường đi ngắn nhất từ s bằng cách duyệt các đỉnh theo **thứ tự topo** và nới lỏng toàn bộ cạnh đi ra của từng đỉnh.
+A **DAG** (*directed acyclic graph*) is a directed graph **with no cycles**. On a DAG, shortest paths from `s` can be computed by visiting vertices in **topological order** and relaxing all outgoing edges of each vertex.
 
-Điểm quan trọng: trên DAG, cách này đúng **kể cả khi một số cạnh có trọng số âm**, vì không có chu trình để lặp nhằm giảm đường đi vô hạn.
+Key point: on a DAG, this approach is correct **even when some edges have negative weights**, because there are no cycles to repeat in order to decrease path cost infinitely.
 
-### 13.1. Vì sao chỉ một lượt theo topo đủ?
+### 13.1. Why Is a Single Pass in Topological Order Enough?
 
-Trong một thứ tự topo, với mọi cạnh `u→v`, u xuất hiện trước v. Do đó khi đến lượt xét v, tất cả **tiền nhiệm** có thể cung cấp một đường tốt hơn tới v đã được xét và đã nới lỏng cạnh sang v.
+In a topological order, for every edge `u→v`, `u` appears before `v`. Therefore, when it is `v`'s turn to be processed, all **predecessors** that can provide a better path to `v` have already been processed and have already relaxed their edges to `v`.
 
-Bằng quy nạp theo thứ tự topo, khi xử lý v, `dist[v]` đã bằng đường ngắn nhất từ s tới v. Sau đó relax các cạnh đi ra của v là đủ; không cần quay lại v lần nữa.
+By induction along the topological order, when `v` is processed, `dist[v]` already equals the shortest path from `s` to `v`. Relaxing `v`'s outgoing edges afterward suffices; there is no need to revisit `v`.
 
-Điều này khác với Bellman–Ford, nơi thứ tự cạnh bất kỳ có thể phải quét nhiều lượt để đẩy một cải thiện đi xa.
+This differs from Bellman–Ford, where an arbitrary edge order may require multiple passes to push an improvement far along.
 
-### 13.2. Thứ tự topo không phải thứ tự theo ID trong mọi đồ thị
+### 13.2. Topological Order Is Not Vertex ID Order in Every Graph
 
-Một input DAG có thể có cạnh từ đỉnh ID lớn đến ID nhỏ. Không được mặc định duyệt `0,1,2,...` là topo nếu chưa kiểm tra.
+A DAG input may have edges from higher-ID vertices to lower-ID vertices. Never assume visiting `0,1,2,...` is a topological order without checking.
 
-Có thể tạo thứ tự bằng thuật toán Kahn:
+An order can be generated with Kahn's algorithm:
 
-1. Đếm indegree của mỗi đỉnh.
-2. Đưa các đỉnh có indegree 0 vào queue.
-3. Lấy một đỉnh, đưa vào thứ tự; giảm indegree các đỉnh nhận cạnh từ nó.
-4. Đỉnh nào vừa về 0 thì enqueue.
-5. Nếu không lấy đủ V đỉnh, đồ thị **có chu trình**, không được chạy DAG shortest path.
+1. Count the indegree of each vertex.
+2. Push vertices with indegree 0 into a queue.
+3. Pop a vertex, append it to the order; decrement the indegree of vertices receiving edges from it.
+4. Enqueue any vertex whose indegree just became 0.
+5. If fewer than `V` vertices are popped, the graph **has a cycle**, and DAG shortest path must not be run.
 
-### 13.3. Ví dụ
+### 13.3. Example
 
-Đồ thị sáu đỉnh:
+Six-vertex graph:
 
 ```text
 0→1 (+2), 0→2 (+4)
@@ -975,21 +975,21 @@ Có thể tạo thứ tự bằng thuật toán Kahn:
 4→5 (+2)
 ```
 
-Thứ tự topo `[0,1,2,3,4,5]` hợp lệ. Từ 0:
+Topological order `[0,1,2,3,4,5]` is valid. From 0:
 
 `dist = [0,2,-1,1,0,2]`.
 
-Đường tới 5:
+Path to 5:
 
 `0→1→2→3→4→5`
 
-có tổng trọng số:
+with total weight:
 
 `2−3+2−1+2=2`.
 
-## 14. Java 17 — relax theo topo trên DAG có cạnh âm
+## 14. Java 17 — Topological Relaxation on a DAG with Negative Edges
 
-Lưu thành **DagShortestPathRelaxationDemo.java**:
+Save as **DagShortestPathRelaxationDemo.java**:
 
 ```java
 import java.util.ArrayDeque;
@@ -1121,7 +1121,7 @@ public class DagShortestPathRelaxationDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 DagShortestPathRelaxationDemo.java
@@ -1137,44 +1137,44 @@ Path to 5: [0, 1, 2, 3, 4, 5]
 Cycle rejected: true
 ```
 
-### 14.1. Vì sao topo của ví dụ là thứ tự đã in?
+### 14.1. Why Is the Example's Topological Order the Printed Sequence?
 
-Indegree ban đầu của đỉnh 0 bằng 0, các đỉnh khác đều có cạnh đi vào từ một đỉnh trước đó. Khi loại 0, đỉnh 1 trở thành indegree 0; tiếp theo 2,3,4,5. Vì queue chứa các đỉnh mới indegree 0 theo thứ tự phát hiện, kết quả là `[0,1,2,3,4,5]`.
+Vertex 0's initial indegree is 0, while every other vertex has incoming edges from an earlier vertex. Once 0 is removed, vertex 1 reaches indegree 0; then 2, 3, 4, 5. Since the queue holds newly zero-indegree vertices in order of discovery, the result is `[0,1,2,3,4,5]`.
 
-Mã **không tin** input là DAG: nếu Kahn không sắp được hết V đỉnh thì ném ngoại lệ.
+The code **does not trust** the input to be a DAG: if Kahn's algorithm cannot order all `V` vertices, it throws an exception.
 
-### 14.2. Chi phí
+### 14.2. Cost
 
-Tính indegree, topo rồi nới lỏng mỗi cạnh đúng một lần:
+Computing indegrees, topological order, and relaxing each edge exactly once:
 
-- Thời gian **`O(V+E)`**.
-- Bộ nhớ phụ **`O(V+E)`** cho adjacency, indegree, queue, topo, dist và parent.
+- Time **`O(V+E)`**.
+- Auxiliary memory **`O(V+E)`** for adjacency, indegree, queue, topo, `dist`, and `parent`.
 
-Thật sự cho phép trọng số âm vì **không có chu trình**. Đây là một lý do nên nhận diện cấu trúc đặc biệt của đồ thị trước khi chọn Bellman–Ford chỉ vì thấy weight âm.
+Negative weights are genuinely allowed because **there are no cycles**. This is one reason to identify special graph structure before choosing Bellman–Ford solely upon seeing negative weights.
 
-## 15. 0-1 BFS: khi trọng số chỉ có 0 và 1
+## 15. 0-1 BFS: When Weights Are Only 0 and 1
 
-**0-1 BFS** xử lý đồ thị có trọng số mỗi cạnh thuộc `{0,1}` bằng một **deque**:
+**0-1 BFS** handles graphs where every edge weight belongs to `{0,1}` using a **deque**:
 
-- Khi `dist[v]` giảm qua cạnh trọng số 0, đưa v vào **đầu deque**.
-- Khi `dist[v]` giảm qua cạnh trọng số 1, đưa v vào **cuối deque**.
-- Nếu có entry cũ trong deque, bỏ qua khi thấy khoảng cách snapshot khác `dist[v]`.
+- When `dist[v]` decreases via a weight-0 edge, push `v` to the **front of the deque**.
+- When `dist[v]` decreases via a weight-1 edge, push `v` to the **back of the deque**.
+- If there is a stale entry in the deque, skip it when its snapshot distance differs from `dist[v]`.
 
-Đây là trường hợp đặc biệt có thể xem như Dijkstra với cấu trúc queue tối ưu cho hai giá trị trọng số, thay vì dùng heap tổng quát.
+This is a special case that can be viewed as Dijkstra with a queue structure optimized for two weight values instead of using a general heap.
 
-### 15.1. Bất biến của deque
+### 15.1. Deque Invariant
 
-Khi lấy một entry có khoảng cách d ở đầu deque:
+When popping an entry with distance `d` from the front of the deque:
 
-- Cạnh chi phí 0 tạo ứng viên cũng là d, nên state mới cần được xét sớm.
-- Cạnh chi phí 1 tạo ứng viên d+1, nên state mới vào cuối.
-- Các giá trị khoảng cách đang chờ được giữ theo các mức liền kề phù hợp cơ chế xử lý.
+- A weight-0 edge produces a candidate also equal to `d`, so the new state must be processed promptly.
+- A weight-1 edge produces a candidate `d+1`, so the new state goes to the back.
+- Pending distance values are kept across adjacent levels fitting the processing mechanism.
 
-Mỗi lần cải thiện `dist[v]`, ta **phải có thể xử lý lại v**. Không dùng một `visited[v]=true` vĩnh viễn ngay lúc v được đưa vào queue lần đầu, như BFS trọng số đơn vị.
+Whenever `dist[v]` improves, we **must be able to reprocess v**. Do not set a permanent `visited[v]=true` the first time `v` is pushed into the queue, as in unit-weight BFS.
 
-### 15.2. Phản ví dụ “đã tới rồi không sửa nữa”
+### 15.2. Counterexample to “Once Reached, Never Update Again”
 
-Đồ thị:
+Graph:
 
 ```text
 0→1 (1)
@@ -1184,15 +1184,15 @@ Mỗi lần cải thiện `dist[v]`, ta **phải có thể xử lý lại v**. K
 1→3 (1)
 ```
 
-Nếu duyệt cạnh `0→1 (1)` trước, ban đầu có `dist[1]=1`. Nhưng qua `0→2→1` ta có `0+0=0`, tốt hơn. Một thuật toán khóa đỉnh 1 ở lần gặp đầu sẽ giữ khoảng cách sai.
+If edge `0→1 (1)` is examined first, initially `dist[1]=1`. However, via `0→2→1` we get `0+0=0`, which is better. An algorithm that locks vertex 1 on first encounter will keep the wrong distance.
 
-Kết quả đúng:
+Correct result:
 
 `dist[0,1,2,3] = [0,0,0,1]`.
 
-### 15.3. Java 17 — 0-1 BFS với deque và relax thật
+### 15.3. Java 17 — 0-1 BFS with Deque and True Relaxation
 
-Lưu thành **ZeroOneBfsRelaxationDemo.java**:
+Save as **ZeroOneBfsRelaxationDemo.java**:
 
 ```java
 import java.util.ArrayDeque;
@@ -1241,7 +1241,7 @@ public class ZeroOneBfsRelaxationDemo {
             int u = entry.vertex();
 
             if (entry.distance() != dist[u]) {
-                continue; // Entry cũ đã bị một cải thiện khác thay thế.
+                continue; // Stale entry already superseded by another improvement.
             }
 
             for (Edge edge : graph.get(u)) {
@@ -1302,7 +1302,7 @@ public class ZeroOneBfsRelaxationDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 ZeroOneBfsRelaxationDemo.java
@@ -1317,68 +1317,68 @@ Path to 3: [0, 2, 3]
 Zero-cost edge: 0
 ```
 
-**Chi phí:** với 0-1 BFS chuẩn, `O(V+E)` thời gian trong mô hình thao tác queue hằng số, bộ nhớ `O(V+E)` theo cách lưu các entry snapshot lặp trong deque (trên đồ thị hữu hạn), cùng `O(V)` mảng khoảng cách/parent.
+**Cost:** with standard 0-1 BFS, `O(V+E)` time under constant-time deque operations, `O(V+E)` memory when storing duplicate snapshot entries in the deque (on finite graphs), along with `O(V)` distance/parent arrays.
 
-**Không áp dụng trực tiếp** quy tắc đưa đầu/cuối deque khi trọng số có thể là 2, 5 hay số âm. Với trọng số không âm bất kỳ, dùng Dijkstra; với cạnh âm có chu trình, cân nhắc Bellman–Ford; với DAG, topo một lượt.
+**Do not directly apply** the front/back deque rule when weights can be 2, 5, or negative. For arbitrary nonnegative weights, use Dijkstra; for negative edges with cycles, consider Bellman–Ford; for a DAG, one topological pass.
 
-## 16. So sánh điều kiện duy trì khoảng cách giữa các thuật toán
+## 16. Comparing Distance Maintenance Conditions Across Algorithms
 
-| Thuật toán | Trọng số được phép | Chính sách chọn trạng thái | Khi nào dist được coi là tối ưu? | Thời gian chuẩn |
+| Algorithm | Allowed Weights | State Selection Policy | When Is `dist` Considered Optimal? | Standard Time |
 |---|---|---|---|---|
-| BFS | Mọi cạnh phí 1 | Queue FIFO theo lớp | Khi lần đầu enqueue | `O(V+E)` |
-| 0-1 BFS | Chỉ 0/1 | Deque, phí 0 vào đầu | Khi các nới lỏng trước nó được xử lý theo thứ tự khoảng cách; không khóa lúc đầu thấy | `O(V+E)` |
-| Dijkstra | Không âm | Min-priority queue | Khi pop tối thiểu và chốt u | `O((V+E)log V)` với heap nhị phân, tùy biểu diễn |
-| Bellman–Ford | Có thể âm | Quét toàn bộ cạnh nhiều lượt | Sau tối đa V−1 lượt nếu không có chu trình âm reachable | `O(VE)` |
-| DAG shortest path | Có thể âm, đồ thị DAG | Theo thứ tự topo | Khi xử lý đỉnh theo topo | `O(V+E)` |
+| BFS | All edges cost 1 | Level-order FIFO queue | Upon first enqueue | `O(V+E)` |
+| 0-1 BFS | Only 0/1 | Deque, cost 0 to front | When prior relaxations have been processed in distance order; not locked on first sight | `O(V+E)` |
+| Dijkstra | Nonnegative | Min-priority queue | When popped as minimum and `u` is settled | `O((V+E)log V)` with binary heap, representation-dependent |
+| Bellman–Ford | May be negative | Scan all edges repeatedly | After at most `V−1` passes if no reachable negative cycle | `O(VE)` |
+| DAG shortest path | May be negative, DAG | Topological order | When vertex is processed in topological order | `O(V+E)` |
 
-**Tất cả** cùng sử dụng nguyên tắc ứng viên `dist[u]+w`. Không phải tất cả đều có cùng **quyền chốt dist**. Đây là lý do quan trọng nhất phải chọn thuật toán theo đặc điểm cạnh và cấu trúc đồ thị.
+**All of them** share the candidate principle `dist[u]+w`. Not all of them have the same **right to settle dist**. This is the single most important reason to choose an algorithm according to edge properties and graph structure.
 
-### 16.1. Quy tắc ưu tiên các điều kiện bài
+### 16.1. Priority Rules for Problem Conditions
 
-1. **Đồ thị là DAG** và cần single-source shortest paths? Topological DP xử lý cả cạnh âm.
-2. **Mọi cạnh giá 1**? BFS đơn giản và nhanh.
-3. **Trọng số chỉ 0/1**? 0-1 BFS.
-4. **Trọng số không âm tổng quát**? Dijkstra.
-5. **Có cạnh âm và có thể có chu trình**? Bellman–Ford hoặc thuật toán được chứng minh phù hợp.
-6. **Có chu trình âm tới được**? Khoảng cách hữu hạn không tồn tại cho các đỉnh chịu ảnh hưởng, cần báo/đánh dấu riêng.
+1. **Is the graph a DAG** and single-source shortest paths needed? Topological DP handles negative edges too.
+2. **Do all edges cost 1**? BFS is simple and fast.
+3. **Are weights only 0/1**? 0-1 BFS.
+4. **General nonnegative weights**? Dijkstra.
+5. **Negative edges and possible cycles**? Bellman–Ford or a proven-appropriate algorithm.
+6. **Reachable negative cycle exists**? Finite distances do not exist for affected vertices; they must be reported/marked separately.
 
-Một nhãn thuật toán không thay thế điều kiện chứng minh. Ví dụ dùng Dijkstra “vì đồ thị thưa” nhưng trọng số âm thì vẫn sai.
+An algorithm label does not replace its proof conditions. For example, using Dijkstra “because the graph is sparse” when weights are negative is still wrong.
 
-## 17. Phân biệt điều kiện cập nhật, điều kiện chốt và điều kiện dừng
+## 17. Distinguishing Update, Finalization, and Termination Conditions
 
-Ba câu hỏi khác nhau thường bị trộn lẫn:
+Three different questions are often conflated:
 
-### 17.1. Điều kiện cập nhật (*relaxation*)
+### 17.1. Update Condition (*relaxation*)
 
 `candidate < dist[v]`.
 
-Nó chỉ phát biểu “vừa tìm được một walk rẻ hơn tới v”. Một giá trị cập nhật vẫn có thể tiếp tục giảm.
+It merely states “a cheaper walk to `v` was just found”. An updated value can still decrease further.
 
-### 17.2. Điều kiện chốt (*finalization*)
+### 17.2. Finalization Condition (*finalization*)
 
-Dijkstra chốt u khi u được **lấy khỏi min-heap với khóa tốt nhất hiện thời** và mọi cạnh không âm.
+Dijkstra settles `u` when `u` is **popped from the min-heap with the best current key** and all edges are nonnegative.
 
-BFS không trọng số chốt độ dài ngay lúc **phát hiện** theo từng lớp.
+Unweighted BFS settles length immediately upon **discovery** layer by layer.
 
-Bellman–Ford **không chốt từng đỉnh theo thứ tự tăng dist**; nó tiếp tục quét cạnh cho tới khi chắc chắn đường ngắn nhất có đủ bước hoặc phát hiện chu trình âm.
+Bellman–Ford **does not settle vertices in increasing order of dist**; it keeps scanning edges until shortest paths have enough steps or a negative cycle is detected.
 
-DAG duyệt theo topo, nhờ mọi tiền nhiệm đều đã được xử lý trước.
+DAG traverses in topological order, relying on all predecessors having already been processed.
 
-### 17.3. Điều kiện dừng (*termination*)
+### 17.3. Termination Condition (*termination*)
 
-- BFS có thể dừng khi pop đích nếu chỉ cần khoảng cách từ một nguồn tới một đích.
-- Dijkstra có thể dừng khi **chốt đích** nếu chỉ cần một đích, không phải khi đích được enqueue lần đầu.
-- Bellman–Ford có thể dừng sớm khi một lượt quét **không có cập nhật**; nếu cần phát hiện chu trình âm reachable, kiểm tra đúng chính sách để không bỏ sót.
-- DAG shortest path cần xử lý đúng thứ tự topo (có thể bỏ qua đỉnh chưa tới được).
-- Với 0-1 BFS có entry cũ, cần cẩn thận điều kiện dừng và tính chất deque; không dừng chỉ vì **lần đầu thấy đích**.
+- BFS can stop when popping the target if only the distance from one source to one target is needed.
+- Dijkstra can stop when **settling the target** if only one target is needed, not when the target is first enqueued.
+- Bellman–Ford can stop early when a scan pass makes **no updates**; if reachable negative-cycle detection is required, apply the right check policy so nothing is missed.
+- DAG shortest path must process according to topological order (unreachable vertices can be skipped).
+- For 0-1 BFS with stale entries, be careful with termination conditions and deque invariants; do not stop simply on **first seeing the target**.
 
-**Không được lấy “đã có đường tới đích” làm điều kiện kết luận đường ngắn nhất** khi thuật toán còn có thể cải thiện.
+**Never treat “a path to the target exists” as the condition to conclude shortest path** while the algorithm can still make improvements.
 
-## 18. Số học an toàn: INF, tràn số và số thực
+## 18. Numeric Safety: INF, Overflow, and Floating Point
 
-### 18.1. Vì sao sentinel `INF` có thể gây lỗi?
+### 18.1. Why Can an `INF` Sentinel Cause Bugs?
 
-Cách thường gặp:
+A common pattern:
 
 ```java
 long INF = Long.MAX_VALUE;
@@ -1387,47 +1387,47 @@ Arrays.fill(dist, INF);
 dist[source] = 0L;
 ```
 
-Nếu viết:
+If you write:
 
 ```text
 candidate = dist[u] + weight
 ```
 
-mà `dist[u]==INF`, cộng với số dương có thể tràn xuống âm, tạo ứng viên “rất tốt” giả.
+when `dist[u]==INF`, adding a positive number can overflow to negative, creating a spurious “very good” candidate.
 
-**Cách an toàn:** kiểm tra `dist[u]!=INF` trước; dùng `Math.addExact` hoặc kiểm tra chặn trước phép cộng. Các chương trình ở trên dùng **`reachable[]` tách biệt**, tránh nhầm khoảng cách số nguyên hợp lệ với sentinel.
+**Safe approach:** check `dist[u]!=INF` first; use `Math.addExact` or check bounds before addition. The programs above use a **separate `reachable[]`**, avoiding confusion between valid integer distances and a sentinel.
 
-### 18.2. Kể cả hai số hữu hạn vẫn có thể tràn
+### 18.2. Even Two Finite Numbers Can Overflow
 
-Nếu `dist[u]=Long.MAX_VALUE−5` và cạnh có trọng số 10, tổng vượt `long`. Java mặc định với số nguyên **tràn vòng**, có thể biến thành số âm lớn, khiến một cạnh dương tạo “đường rẻ nhất” giả.
+If `dist[u]=Long.MAX_VALUE−5` and an edge has weight 10, the sum exceeds `long`. Java's default integer arithmetic **wraps around**, potentially turning into a large negative number, making a positive edge produce a fake “cheapest path”.
 
-`Math.addExact` ném `ArithmeticException`; nếu đề đảm bảo tổng nằm trong miền `long`, ngoại lệ không xảy ra. Nếu cần hỗ trợ tổng lớn hơn, thiết kế với `BigInteger` và cân nhắc chi phí bộ nhớ/thời gian.
+`Math.addExact` throws `ArithmeticException`; if the problem guarantees sums stay within `long`, the exception does not occur. If larger sums must be supported, design with `BigInteger` and account for memory/time cost.
 
-### 18.3. Trọng số âm
+### 18.3. Negative Weights
 
-Trọng số âm tự nó **không phải** lỗi số học và Bellman–Ford xử lý được. Nhưng nếu có chu trình âm reachable, giá trị tối ưu không hữu hạn ở những đỉnh bị ảnh hưởng; một số vòng relax có thể tiếp tục giảm cho tới khi kiểu số tràn nếu không dừng theo thuật toán.
+Negative weights themselves are **not** an arithmetic error, and Bellman–Ford handles them. However, if there is a reachable negative cycle, the optimal value is not finite at affected vertices; repeated relaxation rounds can keep decreasing until the numeric type overflows if not stopped by the algorithm.
 
-### 18.4. Số thực và so sánh
+### 18.4. Floating-Point Numbers and Comparisons
 
-Khi trọng số là `double`, cộng dồn có thể gây sai số:
+When weights are `double`, accumulation can introduce precision error:
 
 `candidate < dist[v]`
 
-vẫn có thể dùng trong nhiều ứng dụng nếu thiết kế độ chính xác phù hợp, nhưng không được tùy tiện sửa thành `candidate+epsilon<dist[v]` khi cần chứng minh đường tối ưu tuyệt đối: epsilon có thể **bỏ mất cải thiện thật**.
+can still work in many applications if precision is designed appropriately, but you must not arbitrarily change it to `candidate+epsilon<dist[v]` when absolute path optimality needs to be proven: epsilon can **drop a genuine improvement**.
 
-Nếu đề dùng trọng số nguyên, ưu tiên dùng `long`/`BigInteger` đủ miền để có so sánh chính xác. Nếu dùng `double`, cần chính sách xử lý NaN, ±Infinity và so sánh số thực có chủ đích.
+If the problem uses integer weights, prefer `long`/`BigInteger` with sufficient range for exact comparisons. If using `double`, establish deliberate policies for `NaN`, `±Infinity`, and floating-point comparisons.
 
-### 18.5. Về trọng số rất lớn và nhiều cạnh
+### 18.5. Very Large Weights and Many Edges
 
-Đường đơn có tối đa `V−1` cạnh. Nếu trọng số mỗi cạnh có độ lớn tối đa B, tổng có thể cần cỡ `O(VB)` về biên trị tuyệt đối. Phải kiểm tra **tổng đường** chứ không chỉ từng weight có vừa `int` hay không.
+A simple path has at most `V−1` edges. If each edge weight has magnitude at most `B`, the sum can require on the order of `O(VB)` in absolute bound. You must check the **path sum**, not merely whether each individual `weight` fits in `int`.
 
-Dùng `int` cho dist trong đồ thị lớn có thể sai dù từng cạnh chỉ tốn vài triệu. Dùng `long` là một cải thiện nhưng vẫn hữu hạn.
+Using `int` for `dist` in large graphs can fail even if each edge costs only a few million. Using `long` is an improvement, though still finite.
 
-## 19. Truy vết `parent`, nhiều đường hòa và chu trình
+## 19. `parent` Backtracking, Tied Paths, and Cycles
 
-### 19.1. Khi nào cập nhật parent?
+### 19.1. When to Update `parent`?
 
-Với mỗi cập nhật khoảng cách:
+On each distance update:
 
 ```text
 if candidate < dist[v]:
@@ -1435,344 +1435,344 @@ if candidate < dist[v]:
     parent[v] = u
 ```
 
-Khoảng cách và parent phải cập nhật **đồng bộ**. Nếu chỉ cập nhật dist nhưng quên parent, đường in ra có thể không đạt đúng giá trị đã báo.
+Distance and `parent` must be updated **in sync**. If you update `dist` yet forget `parent`, the printed path may fail to achieve the reported value.
 
-### 19.2. Cách dựng đường sau khi thuật toán kết thúc
+### 19.2. How to Reconstruct the Path After Termination
 
-Nếu đích t đã tới được và **không bị chu trình âm ảnh hưởng**:
+If target `t` is reachable and **not affected by a negative cycle**:
 
-1. Đặt `current=t`.
-2. Ghi current vào danh sách.
-3. Thay current bằng `parent[current]` cho tới nguồn hoặc sentinel.
-4. Đảo danh sách để có nguồn → đích.
-5. Kiểm tra mọi cạnh trên đường có thật và tổng trọng số đúng bằng dist[t].
+1. Set `current=t`.
+2. Record `current` into a list.
+3. Replace `current` with `parent[current]` until reaching the source or sentinel.
+4. Reverse the list to obtain source → target.
+5. Verify every edge on the path exists and the total weight equals `dist[t]`.
 
-Trong mã demo, nguồn có parent = −1 và đường xây kết thúc ở đó. Trong một thư viện tổng quát, nên có bộ bảo vệ số bước `<=V` và báo lỗi nếu gặp chu trình parent bất thường.
+In the demo code, the source has `parent = −1` and path construction stops there. In a general library, keep a step-count guard `<=V` and report an error if an unexpected `parent` cycle occurs.
 
-### 19.3. Nhiều đường ngắn nhất
+### 19.3. Multiple Shortest Paths
 
-Nếu hai đường đều có tổng bằng 7, strict relaxation `<` chỉ ghi nhận **đường được phát hiện trước** ở cùng độ dài; thuật toán không cần lưu mọi parent.
+If two paths both sum to 7, strict `<` relaxation only records **the path discovered first** at that length; the algorithm does not need to store every parent.
 
-Nếu đề yêu cầu:
+If a problem requires:
 
-- **Đếm số đường ngắn nhất:** thường phải xử lý các cạnh “tight” và xét chu trình 0, đặc biệt trong đồ thị có trọng số 0.
-- **Lấy đường từ điển nhỏ nhất:** cần quy tắc lựa chọn đường rõ ràng, không tự mặc định parent đầu tiên theo thứ tự input là tối ưu từ điển.
-- **Liệt kê tất cả đường ngắn nhất đơn giản:** là bài khác, có thể có số lượng nghiệm rất lớn.
-- **Đếm số walk ngắn nhất:** có thể vô hạn nếu một chu trình tổng trọng số 0 nằm trên các walk ngắn nhất và được phép lặp.
+- **Counting shortest paths:** typically requires handling “tight” edges and accounting for 0-cycles, especially in graphs with weight 0.
+- **Finding the lexicographically smallest path:** requires an explicit path-selection rule; do not assume the first parent in input order is lexicographically optimal.
+- **Listing all simple shortest paths:** is a different problem and can have an enormous number of solutions.
+- **Counting shortest walks:** can be infinite if a zero-weight cycle lies on shortest walks and repetition is allowed.
 
-### 19.4. Multi-source shortest paths
+### 19.4. Multi-Source Shortest Paths
 
-Nếu có tập nguồn `S0`, ta có thể đặt `dist[s]=0` cho **tất cả nguồn** rồi chạy BFS (mọi cạnh 1), Dijkstra (cạnh không âm) hoặc phương pháp phù hợp.
+Given a set of sources `S0`, we can set `dist[s]=0` for **all sources** and run BFS (all edges 1), Dijkstra (nonnegative edges), or the appropriate method.
 
-Bất biến khi ấy là: `dist[v]` tương ứng độ dài một đường từ **một nguồn thuộc S0** tới v. Truy vết có thể kết thúc tại **bất kỳ nguồn nào**, không nhất thiết nguồn được liệt kê đầu tiên.
+The invariant then becomes: `dist[v]` corresponds to the length of a path from **one of the sources in `S0`** to `v`. Backtracking can terminate at **any source**, not necessarily the first listed one.
 
-Với Dijkstra, mọi nguồn được đưa vào heap với khóa 0. Với Bellman–Ford, có thể dùng một **siêu nguồn** nối tới từng nguồn bằng cạnh trọng số 0.
+With Dijkstra, all sources are pushed into the heap with key 0. With Bellman–Ford, one can use a **super-source** connected to each source via a weight-0 edge.
 
-## 20. Đồ thị được sinh ngầm và cấu trúc trạng thái
+## 20. Implicit Graphs and State Structures
 
-Phép relax không phụ thuộc dữ liệu có được lưu dưới dạng edge list hay sinh trực tiếp.
+Relaxation does not depend on whether data is stored as an edge list or generated on the fly.
 
-Ví dụ trong lưới có ô tốn chi phí khi **đi vào**, ta có trạng thái `u=(r,c)` và với mỗi hướng hợp lệ sinh `v=(nr,nc)`, trọng số cạnh `w(u,v)=cost[nr][nc]`. Sau đó áp:
+For example, in a grid where cells incur cost upon **entering**, we have state `u=(r,c)` and for each valid direction generate `v=(nr,nc)` with edge weight `w(u,v)=cost[nr][nc]`. Then apply:
 
 `candidate=dist[r][c]+cost[nr][nc]`.
 
-Nhưng nếu ô có chìa khóa, hướng quay hoặc thời gian chẵn/lẻ quyết định chuyển tiếp hợp lệ, trạng thái cần bao gồm chúng, ví dụ `(r,c,mask)` hoặc `(r,c,parity)`. Dùng `dist[r][c]` cho hai trạng thái có lựa chọn tương lai khác nhau có thể **gộp nhầm đỉnh** và làm sai đường tối ưu.
+However, if cells have keys, facing directions, or even/odd time deciding valid transitions, the state must include them—for example `(r,c,mask)` or `(r,c,parity)`. Sharing `dist[r][c]` between two states that have different future options can **erroneously merge vertices** and produce the wrong optimal path.
 
-Với lưới R×C và k chìa khóa, trạng thái `(r,c,mask)` có thể có tới `R*C*2^k` cấu hình. Bài có cạnh sinh ngầm không có nghĩa số trạng thái nhỏ.
+On an `R×C` grid with `k` keys, state `(r,c,mask)` can have up to `R*C*2^k` configurations. Having implicitly generated edges does not mean the state space is small.
 
-## 21. Các sai lầm thường gặp
+## 21. Common Mistakes
 
-### Lỗi 1 — Nới lỏng từ INF
+### Mistake 1 — Relaxing from INF
 
-Cộng `INF + weight` có thể tràn hoặc tạo ứng viên giả. **Sửa:** kiểm tra khả năng tới được trước khi cộng.
+Adding `INF + weight` can overflow or produce spurious candidates. **Fix:** check reachability before adding.
 
-### Lỗi 2 — Dùng dấu `>` ngược hướng
+### Mistake 2 — Reversing the `>` Comparison
 
-Bài đường đi ngắn nhất cập nhật khi `candidate < dist[v]`, không phải `candidate > dist[v]` (đó là dạng tối đa hóa, ví dụ longest path trên DAG).
+Shortest-path problems update when `candidate < dist[v]`, not `candidate > dist[v]` (that is for maximization, such as longest path in a DAG).
 
-### Lỗi 3 — Không cập nhật parent theo dist
+### Mistake 3 — Not Updating `parent` Alongside `dist`
 
-Nếu dist của v cải thiện qua u, `parent[v]` cũng cần thành u nếu muốn khôi phục đường tương ứng.
+If `dist` of `v` improves via `u`, `parent[v]` must also become `u` if you want to reconstruct the corresponding path.
 
-### Lỗi 4 — Dùng `<=` và tạo chu trình parent ở cạnh 0
+### Mistake 4 — Using `<=` and Creating Parent Cycles on Zero-Weight Edges
 
-Nếu cứ đổi parent khi hòa, hai đỉnh với các cạnh phí 0 có thể trở thành cha của nhau. **Sửa:** strict `<` khi chỉ cần một đường.
+If you keep changing `parent` on ties, two vertices connected by zero-cost edges can become each other's parent. **Fix:** strict `<` when only one path is needed.
 
-### Lỗi 5 — Xem giá trị đầu tiên là tối ưu
+### Mistake 5 — Treating the First Value as Optimal
 
-Dijkstra không chốt khi enqueue; Bellman–Ford có thể giảm một đỉnh sau nhiều lượt. Đừng dừng ở lần đầu tìm được đích nếu chính sách thuật toán chưa đảm bảo tối ưu.
+Dijkstra does not settle upon enqueuing; Bellman–Ford can lower a vertex after several passes. Do not stop on first reaching the target if the algorithm's policy does not yet guarantee optimality.
 
-### Lỗi 6 — Dùng BFS cho trọng số khác nhau
+### Mistake 6 — Using BFS for Varying Weights
 
-BFS tìm ít cạnh nhất, không nhất thiết min tổng trọng số. **Sửa:** xác định loại weight trước.
+BFS finds the fewest edges, not necessarily the minimum total weight. **Fix:** identify weight types first.
 
-### Lỗi 7 — Dùng Dijkstra cho cạnh âm
+### Mistake 7 — Using Dijkstra on Negative Edges
 
-Không âm là điều kiện thiết yếu cho lập luận chốt đỉnh. Với cạnh âm có thể phải dùng Bellman–Ford hoặc topo nếu DAG.
+Nonnegativity is essential for the vertex-settling argument. With negative edges, Bellman–Ford or topological order (if DAG) may be required.
 
-### Lỗi 8 — Nhầm cạnh âm với chu trình âm
+### Mistake 8 — Confusing Negative Edges with Negative Cycles
 
-Một cạnh âm không đủ chứng minh không có đường ngắn nhất. Điều kiện phá tối ưu hữu hạn là **chu trình âm reachable có thể dẫn tới đỉnh đang xét**.
+A negative edge alone does not prove no shortest path exists. What breaks finite optimality is a **reachable negative cycle that can lead to the vertex in question**.
 
-### Lỗi 9 — Phát hiện chu trình âm không tới được rồi kết luận sai
+### Mistake 9 — Detecting an Unreachable Negative Cycle and Concluding Wrongly
 
-Một chu trình âm ở thành phần không thể tới từ nguồn không ảnh hưởng shortest paths từ nguồn. Bellman–Ford phải kiểm tra cạnh chỉ từ u đã tới được.
+A negative cycle in a component unreachable from the source does not affect shortest paths from the source. Bellman–Ford must inspect edges only from already reachable `u`.
 
-### Lỗi 10 — Bellman–Ford chỉ quét cạnh một lần
+### Mistake 10 — Running Only One Edge Pass in Bellman–Ford
 
-Cải thiện có thể cần lan truyền ngược theo thứ tự cạnh, phải lặp tới `V−1` lượt hoặc dừng khi không còn cập nhật.
+Improvements may need to propagate against edge list order, requiring up to `V−1` passes or stopping when no updates occur.
 
-### Lỗi 11 — Bỏ qua lượt kiểm tra chu trình âm
+### Mistake 11 — Skipping the Negative-Cycle Check Pass
 
-Sau `V−1` lượt, nếu còn cạnh có thể relax, có thể tồn tại chu trình âm reachable. Nếu đề yêu cầu phát hiện, cần lượt kiểm tra này.
+After `V−1` passes, if an edge can still relax, a reachable negative cycle may exist. If the problem requires detection, that check pass is necessary.
 
-### Lỗi 12 — Sai thứ tự topo
+### Mistake 12 — Wrong Topological Order
 
-Không duyệt đỉnh theo ID tăng nếu ID không phải topo. Dùng Kahn/DFS topo, xác nhận đồ thị không có chu trình.
+Do not iterate vertices by increasing ID if IDs are not a topological order. Use Kahn/DFS topological sort and confirm the graph is acyclic.
 
-### Lỗi 13 — 0-1 BFS khóa visited khi enqueue lần đầu
+### Mistake 13 — 0-1 BFS Locking `visited` on First Enqueue
 
-Một cạnh phí 0 có thể cải thiện đỉnh đã phát hiện trước với phí 1. Cần nới lỏng khi có ứng viên nhỏ hơn.
+A cost-0 edge can improve a vertex previously discovered with cost 1. Relaxation must occur whenever a smaller candidate is found.
 
-### Lỗi 14 — Cho phép trọng số 2 ở 0-1 BFS
+### Mistake 14 — Allowing Weight 2 in 0-1 BFS
 
-Deque quy tắc đầu/cuối chỉ được chứng minh cho weight 0 hoặc 1. Với trọng số bất kỳ không âm, Dijkstra tổng quát phù hợp hơn.
+The front/back deque rule is only proven for weights 0 or 1. For arbitrary nonnegative weights, general Dijkstra is appropriate.
 
-### Lỗi 15 — Không bỏ entry cũ trong heap/deque
+### Mistake 15 — Not Skipping Stale Entries in Heap/Deque
 
-Nếu một đỉnh có nhiều entry với dist khác nhau, mở rộng cả entry đã lỗi thời gây thừa việc; và nếu chốt sai, có thể phá tính đúng. Kiểm tra khóa entry với `dist[vertex]`.
+If a vertex has multiple entries with different `dist` values, expanding stale entries wastes work; and if settling logic is wrong, it can break correctness. Check the entry's key against `dist[vertex]`.
 
-### Lỗi 16 — Tràn khi cộng trọng số
+### Mistake 16 — Overflow When Adding Weights
 
-`long` vẫn có thể tràn. Dùng `Math.addExact` hoặc kiểm tra phạm vi, với input lớn có thể dùng số nguyên độ chính xác tùy ý.
+`long` can still overflow. Use `Math.addExact` or range checks; for large inputs, arbitrary-precision integers can be used.
 
-### Lỗi 17 — Dùng giá trị 0 để biểu diễn chưa tới
+### Mistake 17 — Using Value 0 to Represent Unreachable
 
-Trọng số bằng 0 và đường có tổng 0 hoàn toàn hợp lệ. Dùng `reachable[]` hoặc sentinel riêng đã được xử lý đúng.
+Weight 0 and paths totaling 0 are completely valid. Use `reachable[]` or a properly handled dedicated sentinel.
 
-### Lỗi 18 — Quên cạnh ngược cho đồ thị vô hướng
+### Mistake 18 — Forgetting Reverse Edges for Undirected Graphs
 
-Nếu bài định nghĩa đường hai chiều nhưng bạn chỉ thêm `u→v`, kết quả có thể báo vô nghiệm chiều ngược. Thêm cả hai hướng khi mô hình thực sự vô hướng.
+If the problem defines bidirectional roads yet you only add `u→v`, the result can falsely report no path in the reverse direction. Add both directions when the model is truly undirected.
 
-### Lỗi 19 — Gộp nhầm trạng thái khác nhau
+### Mistake 19 — Merging Distinct States
 
-Đường tới cùng tọa độ nhưng tập chìa khóa khác nhau có thể có tương lai khác. Dùng state đầy đủ để đánh dấu và lưu dist.
+Paths reaching the same coordinates with different key sets can have different futures. Use the full state to mark visited and store `dist`.
 
-### Lỗi 20 — Không kiểm tra parent cuối
+### Mistake 20 — Not Verifying the Final `parent` Pointers
 
-Nếu parent không trỏ về nguồn hoặc tổng weight của parent path không khớp dist, có lỗi đồng bộ trạng thái, đặc biệt khi có cạnh âm/chu trình.
+If `parent` does not lead back to the source or the total weight of the parent path does not match `dist`, there is a state-synchronization bug, especially with negative edges/cycles.
 
-### Lỗi 21 — Đánh đồng “không relax được” với “đã chạy đúng”
+### Mistake 21 — Equating “No Edge Can Relax” with “Ran Correctly”
 
-Điều kiện hội tụ chỉ là chứng chỉ mạnh nếu dist có nhân chứng hợp lệ, nguồn đặt 0 và không có chu trình âm reachable. Một mảng dist ngẫu nhiên thỏa vài bất đẳng thức chưa là lời giải đúng.
+The convergence condition is only a strong certificate if `dist` has valid witnesses, the source is set to 0, and there are no reachable negative cycles. A random `dist` array satisfying a few inequalities is not a valid solution.
 
-### Lỗi 22 — Đo độ phức tạp chỉ theo số đỉnh
+### Mistake 22 — Measuring Complexity by Vertex Count Alone
 
-BFS/Dijkstra/Bellman–Ford còn phụ thuộc số cạnh, cấu trúc adjacency và số lần relax. Với đồ thị sinh ngầm, tính cả chi phí **sinh neighbors**.
+BFS/Dijkstra/Bellman–Ford also depend on edge count, adjacency representation, and relaxation counts. For implicit graphs, include the cost of **generating neighbors**.
 
-## 22. Kiểm thử và oracle độc lập
+## 22. Testing and Independent Oracles
 
-### 22.1. Các điều kiện QA cho một kết quả shortest-path
+### 22.1. QA Conditions for a Shortest-Path Result
 
-Với mỗi v có `reachable[v]=true` và kết quả xác định:
+For every `v` with `reachable[v]=true` and a well-defined result:
 
-1. Có một walk hợp lệ từ s tới v có tổng bằng dist[v].
-2. Nếu dùng parent, chuỗi parent phải về tới nguồn và mọi cạnh nằm trong đồ thị.
-3. Tổng trọng số trên parent path phải bằng dist[v].
-4. Với mọi cạnh `u→v` reachable và không có chu trình âm ảnh hưởng, bất đẳng thức:
+1. There exists a valid walk from `s` to `v` totaling `dist[v]`.
+2. If `parent` is used, the parent chain must reach the source and every edge must be in the graph.
+3. The total weight along the parent path must equal `dist[v]`.
+4. For every reachable edge `u→v` without an affecting negative cycle, the inequality:
 
    `dist[v] <= dist[u] + w(u,v)`
 
-   phải thỏa.
-5. Đỉnh unreachable phải được báo đúng, không dùng dist mặc định 0 làm kết quả.
-6. Khi thuật toán tuyên bố “hoàn tất”, cần đúng điều kiện trọng số/cấu trúc mà thuật toán yêu cầu.
+   must hold.
+5. Unreachable vertices must be reported clearly, never using a default `dist` of 0 as the result.
+6. When an algorithm declares “done”, the weight/structure assumptions required by that algorithm must hold.
 
-Nếu chỉ kiểm tra `dist` mà không kiểm tra parent, có thể bỏ sót lỗi truy vết. Nếu chỉ kiểm tra parent mà không kiểm tra optimum, có thể in một đường hợp lệ nhưng chưa ngắn nhất.
+Checking only `dist` without checking `parent` can miss backtracking bugs. Checking only `parent` without checking optimality can print a valid path that is not shortest.
 
-### 22.2. So sánh thuật toán trên miền giao nhau
+### 22.2. Comparing Algorithms on Overlapping Domains
 
-- Trọng số **toàn không âm**: đối chiếu Dijkstra với Bellman–Ford; nếu đều có đường đi, khoảng cách phải bằng nhau.
-- Trọng số **chỉ 0/1**: đối chiếu 0-1 BFS với Dijkstra.
-- DAG có trọng số **âm hoặc dương**: đối chiếu topo shortest path với Bellman–Ford.
-- Mọi cạnh **giá 1**: đối chiếu BFS với Dijkstra/Bellman–Ford.
-- Đồ thị rất nhỏ: có thể xây ma trận và dùng **Floyd–Warshall** làm oracle tất cả cặp; cần kiểm tra chu trình âm nếu có.
+- **All nonnegative weights**: compare Dijkstra against Bellman–Ford; if both find a path, distances must match.
+- **Only 0/1 weights**: compare 0-1 BFS against Dijkstra.
+- **DAG with negative or positive weights**: compare topological shortest path against Bellman–Ford.
+- **All edges cost 1**: compare BFS against Dijkstra/Bellman–Ford.
+- **Very small graphs**: build a matrix and use **Floyd–Warshall** as an all-pairs oracle; check for negative cycles if present.
 
-### 22.3. Test biên có giá trị phân loại lỗi
+### 22.3. High-Value Edge Tests for Catching Bugs
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 |---|---|
-| Một đỉnh, không cạnh, nguồn chính nó | dist[source]=0 |
-| Một đỉnh khác hoàn toàn không tới được | `INF` hoặc trạng thái unreachable |
-| Cạnh phí 0 từ nguồn | Đỉnh đích có thể có dist 0 |
-| Hai đường cùng phí | Cùng optimum; parent có thể tùy thứ tự duyệt |
-| Cạnh âm, đồ thị DAG | Topo/Bellman–Ford đúng; Dijkstra không được dùng không điều kiện |
-| Chu trình âm tới được | Bellman–Ford báo chu trình |
-| Chu trình âm không tới được | Không làm hỏng shortest paths từ nguồn |
-| Thứ tự cạnh Bellman–Ford bị đảo | Cần nhiều lượt; kết quả cuối không đổi |
-| Một cạnh tạo ứng viên lớn hơn | Không cập nhật dist/parent |
-| Một cạnh tạo ứng viên bằng | Với strict `<`, không đổi parent |
-| Nhiều cập nhật tới cùng đỉnh | Chỉ lưu ứng viên tốt nhất |
-| Tích lũy vượt miền `long` | Phải xử lý/trả lỗi, không chấp nhận wraparound |
-| Đồ thị vô hướng | Mô hình đúng hai cạnh hướng mỗi cạnh vô hướng |
-| Đồ thị trạng thái có chìa khóa | Dist/visited theo state đầy đủ |
-| Đồ thị có trọng số 0/1 | 0-1 BFS hoặc Dijkstra đúng |
-| Đồ thị có trọng số 2 | Không dùng 0-1 BFS nguyên xi |
+| Single vertex, no edges, source is itself | `dist[source]=0` |
+| Another vertex completely unreachable | `INF` or unreachable state |
+| Weight-0 edge from source | Target vertex can have `dist` 0 |
+| Two equal-cost paths | Same optimum; `parent` may depend on traversal order |
+| Negative edges, DAG | Topo/Bellman–Ford correct; Dijkstra must not be used unconditionally |
+| Reachable negative cycle | Bellman–Ford reports cycle |
+| Unreachable negative cycle | Does not corrupt shortest paths from source |
+| Bellman–Ford edge order reversed | Needs more passes; final result unchanged |
+| Edge producing larger candidate | Does not update `dist`/`parent` |
+| Edge producing equal candidate | With strict `<`, does not change `parent` |
+| Multiple updates to same vertex | Only best candidate kept |
+| Accumulation exceeding `long` bounds | Must handle/error, never accept wraparound |
+| Undirected graph | Correctly model two directed edges per undirected edge |
+| State graph with keys | `dist`/`visited` indexed by full state |
+| Graph with 0/1 weights | 0-1 BFS or Dijkstra correct |
+| Graph with weight 2 | Do not use 0-1 BFS verbatim |
 
-### 22.4. Kiểm tra hội tụ trực tiếp
+### 22.4. Direct Convergence Check
 
-Sau Bellman–Ford thành công, duyệt mọi cạnh reachable và xác nhận không còn cạnh cải thiện. Nếu còn, đó có thể là chu trình âm reachable hoặc một lỗi cài đặt/quá ít lượt.
+After Bellman–Ford succeeds, scan all reachable edges and confirm no edge can improve anymore. If one can, either there is a reachable negative cycle or an implementation bug/too few passes.
 
-Sau Dijkstra thành công với trọng số không âm, cũng có thể kiểm điều kiện tam giác trên toàn bộ các cạnh reachable.
+After Dijkstra succeeds with nonnegative weights, you can also verify the triangle condition on all reachable edges.
 
-Khi thử input ngẫu nhiên nhỏ, hãy so **từng đỉnh**, không chỉ một đích mẫu. Có thể tạo graph với một đỉnh hoàn toàn rời để kiểm tra sentinel.
+When testing small random inputs, compare **every vertex**, not just one sample target. You can include a completely isolated vertex to test sentinel handling.
 
-## 23. Bài tập tự luyện kèm đáp án
+## 23. Self-Practice Exercises with Answers
 
-### Bài 1 — Relax đơn giản
+### Exercise 1 — Simple Relax
 
-`dist[u]=7`, cạnh `u→v` trọng số 4, `dist[v]=15`. Có cập nhật không?
+`dist[u]=7`, edge `u→v` weight 4, `dist[v]=15`. Does it update?
 
-**Đáp án:** có. Ứng viên `7+4=11 <15`, nên `dist[v]=11` và `parent[v]=u`.
+**Answer:** Yes. Candidate `7+4=11 <15`, so `dist[v]=11` and `parent[v]=u`.
 
-### Bài 2 — Không cập nhật khi bằng
+### Exercise 2 — No Update on Equality
 
-`dist[u]=3`, `w(u,v)=5`, `dist[v]=8`. Với phép relax strict `<`, có đổi parent[v] không?
+`dist[u]=3`, `w(u,v)=5`, `dist[v]=8`. With strict `<` relaxation, does `parent[v]` change?
 
-**Đáp án:** không. Ứng viên 8 bằng dist[v], đường hiện tại đã đạt cùng giá trị.
+**Answer:** No. Candidate 8 equals `dist[v]`; the current path already achieves the same value.
 
-### Bài 3 — Đỉnh chưa tới được
+### Exercise 3 — Unreachable Vertex
 
-`reachable[u]=false`, dù cạnh `u→v` trọng số `−1000`, có được dùng nó để giảm dist[v] không?
+`reachable[u]=false`, even if edge `u→v` has weight `−1000`, can it be used to decrease `dist[v]`?
 
-**Đáp án:** không. Chưa có đường từ nguồn tới u, nên không có walk hợp lệ nguồn→u→v để làm chứng.
+**Answer:** No. There is no path from the source to `u` yet, so there is no valid walk `source→u→v` to witness it.
 
-### Bài 4 — Khoảng cách tạm thời có thể lớn hơn thật
+### Exercise 4 — Tentative Distance Can Exceed True Distance
 
-Từ s tới A có cạnh trực tiếp 10 và đường s→B→A có phí `3+4=7`. Sau khi mới xét cạnh trực tiếp, dist[A] là bao nhiêu? Sau khi xét đủ đường qua B?
+From `s` to `A` there is a direct edge of 10 and a path `s→B→A` costing `3+4=7`. After examining only the direct edge, what is `dist[A]`? After examining the path through `B`?
 
-**Đáp án:** đầu tiên 10, sau đó giảm thành 7.
+**Answer:** First 10, then reduced to 7.
 
-### Bài 5 — Bất đẳng thức tam giác
+### Exercise 5 — Triangle Inequality
 
-Nếu các dist đã tối ưu, có cạnh `u→v` trọng số 6, `δ(s,u)=4`, thì `δ(s,v)` bị chặn trên bởi số nào qua cạnh đó?
+If `dist` values are optimal, edge `u→v` has weight 6, and `δ(s,u)=4`, what upper bound on `δ(s,v)` follows from that edge?
 
-**Đáp án:** `δ(s,v) <= 4+6=10`. Có thể có đường khác còn ngắn hơn.
+**Answer:** `δ(s,v) <= 4+6=10`. Another path could still be shorter.
 
-### Bài 6 — Phản ví dụ Dijkstra
+### Exercise 6 — Dijkstra Counterexample
 
-`S→A=2`, `S→B=5`, `B→A=−10`. Đường ngắn nhất tới A là bao nhiêu?
+`S→A=2`, `S→B=5`, `B→A=−10`. What is the shortest distance to `A`?
 
-**Đáp án:** `−5` qua S→B→A, không phải 2. Dijkstra không được dùng cho trọng số âm tổng quát.
+**Answer:** `−5` via `S→B→A`, not 2. Dijkstra must not be used for general negative weights.
 
-### Bài 7 — Bellman–Ford số lượt
+### Exercise 7 — Bellman–Ford Pass Count
 
-Đồ thị có V đỉnh, không có chu trình âm reachable. Cần tối đa bao nhiêu lượt quét E cạnh để có các dist đúng?
+A graph has `V` vertices and no reachable negative cycle. At most how many passes scanning `E` edges are needed to obtain exact `dist` values?
 
-**Đáp án:** `V−1` lượt, cộng một lượt kiểm chu trình âm nếu bài cần phát hiện.
+**Answer:** `V−1` passes, plus one pass to check for negative cycles if detection is required.
 
-### Bài 8 — Chu trình âm
+### Exercise 8 — Negative Cycle
 
-Có chu trình reachable `1→2` trọng số −3, `2→1` trọng số 1. Tổng chu trình?
+There is a reachable cycle `1→2` weight `−3`, `2→1` weight `1`. Cycle total?
 
-**Đáp án:** `−3+1=−2`. Có thể lặp để giảm không giới hạn tổng phí tới các đỉnh đi được sau chu trình; cần phát hiện ảnh hưởng.
+**Answer:** `−3+1=−2`. It can be repeated to lower total cost unboundedly to vertices reachable after the cycle; impact must be detected.
 
-### Bài 9 — Chu trình âm không reachable
+### Exercise 9 — Unreachable Negative Cycle
 
-Nguồn s nằm trong thành phần khác; một chu trình âm tồn tại nhưng s không tới được chu trình. Bellman–Ford từ s có cần báo chu trình âm reachable không?
+Source `s` lies in another component; a negative cycle exists, but `s` cannot reach it. Should Bellman–Ford from `s` report a reachable negative cycle?
 
-**Đáp án:** không. Chu trình không ảnh hưởng khoảng cách từ s.
+**Answer:** No. The cycle does not affect distances from `s`.
 
-### Bài 10 — DAG có cạnh âm
+### Exercise 10 — DAG with Negative Edges
 
-DAG có cạnh âm và không có chu trình. Có thể dùng thuật toán nào chạy `O(V+E)`?
+A DAG has negative edges and no cycles. Which algorithm runs in `O(V+E)`?
 
-**Đáp án:** xử lý đỉnh theo thứ tự topo, nới lỏng các cạnh đi ra một lần.
+**Answer:** Process vertices in topological order, relaxing outgoing edges once.
 
-### Bài 11 — 0-1 BFS
+### Exercise 11 — 0-1 BFS
 
-Khi nới lỏng thành công cạnh trọng số 0 trong 0-1 BFS, đưa đỉnh vào đâu?
+When successfully relaxing a weight-0 edge in 0-1 BFS, where is the vertex placed?
 
-**Đáp án:** vào **đầu deque**. Cạnh trọng số 1 thì vào cuối.
+**Answer:** At the **front of the deque**. Weight-1 edges go to the back.
 
-### Bài 12 — BFS và số cạnh
+### Exercise 12 — BFS and Edge Count
 
-Mọi cạnh trọng số 1, một đường từ nguồn tới v gồm 5 cạnh. `dist[v]` tính theo BFS bằng bao nhiêu nếu đó là đường ngắn nhất?
+All edges have weight 1, and a path from source to `v` consists of 5 edges. What is `dist[v]` computed by BFS if that is a shortest path?
 
-**Đáp án:** 5, không phải 6 (6 là số đỉnh của đường).
+**Answer:** 5, not 6 (6 is the number of vertices on the path).
 
-### Bài 13 — Entry heap lỗi thời
+### Exercise 13 — Stale Heap Entry
 
-Dijkstra đã từng enqueue `(A,10)` rồi cải thiện `dist[A]=7` và enqueue `(A,7)`. Khi pop entry `(A,10)` nên làm gì?
+Dijkstra previously enqueued `(A,10)`, then improved `dist[A]=7` and enqueued `(A,7)`. When popping entry `(A,10)`, what should be done?
 
-**Đáp án:** bỏ qua vì khóa entry 10 khác `dist[A]=7`; không chốt hoặc nới lỏng dựa trên entry cũ.
+**Answer:** Skip it because the entry's key 10 differs from `dist[A]=7`; do not settle or relax using the stale entry.
 
-### Bài 14 — Truy vết
+### Exercise 14 — Backtracking
 
-Nếu `parent[4]=3`, `parent[3]=1`, `parent[1]=2`, `parent[2]=0`, `parent[0]=-1`, đường từ 0 tới 4 là gì?
+If `parent[4]=3`, `parent[3]=1`, `parent[1]=2`, `parent[2]=0`, `parent[0]=-1`, what is the path from 0 to 4?
 
-**Đáp án:** `[0,2,1,3,4]` sau khi đi ngược parent từ 4 và đảo.
+**Answer:** `[0,2,1,3,4]` after tracing `parent` backward from 4 and reversing.
 
-### Bài 15 — Cộng tràn
+### Exercise 15 — Overflow on Addition
 
-`dist[u]=Long.MAX_VALUE−3`, `w=10`. Nếu dùng phép cộng `long` thường, có thể gặp gì?
+`dist[u]=Long.MAX_VALUE−3`, `w=10`. With standard `long` addition, what can happen?
 
-**Đáp án:** tràn xuống số âm, gây cập nhật sai. Dùng `Math.addExact`, kiểm tra biên hoặc `BigInteger`.
+**Answer:** Wraparound to a negative number, causing erroneous updates. Use `Math.addExact`, bounds checks, or `BigInteger`.
 
-### Bài 16 — Dừng sớm
+### Exercise 16 — Early Stopping
 
-Dijkstra đã **enqueue** đích ở dist 20, queue vẫn còn các đỉnh khác. Có chắc dist đích tối ưu chưa?
+Dijkstra has **enqueued** the target at `dist` 20, while other vertices remain in the queue. Is the target's `dist` guaranteed optimal yet?
 
-**Đáp án:** chưa. Chỉ khi đích được **pop và chốt** theo quy tắc min-heap với trọng số không âm, ta mới có bảo đảm.
+**Answer:** Not yet. Only when the target is **popped and settled** under the min-heap rule with nonnegative weights do we have the guarantee.
 
-### Bài 17 — Mảng dist và mask
+### Exercise 17 — `dist` Array and Mask
 
-Trong lưới có cửa cần chìa khóa, hai lần đến cùng ô với hai tập chìa khác nhau có gộp vào một dist[r][c] không?
+In a grid with locked doors requiring keys, can two arrivals at the same cell with different key sets share one `dist[r][c]`?
 
-**Đáp án:** không nói chung. State cần `(r,c,mask)` vì các chuyển tiếp tương lai khác nhau.
+**Answer:** Not in general. The state needs `(r,c,mask)` because future transitions differ.
 
-### Bài 18 — Đếm nhiều đường ngắn nhất
+### Exercise 18 — Counting Multiple Shortest Paths
 
-Đồ thị có chu trình trọng số 0 trên một đường đạt optimum. Có thể có bao nhiêu **walk** cùng chi phí ngắn nhất?
+A graph has a zero-weight cycle on a path achieving the optimum. How many **walks** can share the shortest cost?
 
-**Đáp án:** có thể **vô hạn** nếu được lặp chu trình 0 tùy nhiều lần. Đếm đường đơn là bài khác và cần mô hình rõ.
+**Answer:** Potentially **infinite** if the zero-weight cycle may be repeated arbitrarily many times. Counting simple paths is a different problem and requires clear modeling.
 
-### Bài 19 — Kiểm chứng hội tụ
+### Exercise 19 — Verifying Convergence
 
-Sau một thuật toán, tìm thấy cạnh `u→v` có `dist[u]=8`, `w=−2`, `dist[v]=9` và u reachable. Hệ dist hiện tại đã tối ưu chưa?
+After an algorithm finishes, an edge `u→v` is found with `dist[u]=8`, `w=−2`, `dist[v]=9`, and `u` reachable. Is the current `dist` assignment optimal?
 
-**Đáp án:** chưa, vì ứng viên `8−2=6 <9`, cạnh còn nới lỏng được.
+**Answer:** Not yet, because candidate `8−2=6 <9`; the edge can still be relaxed.
 
-### Bài 20 — Nhiều nguồn
+### Exercise 20 — Multiple Sources
 
-Nếu có ba nguồn đều khởi tạo dist 0, dist[v] đang biểu diễn điều gì?
+If three sources are all initialized with `dist` 0, what does `dist[v]` represent?
 
-**Đáp án:** khoảng cách ngắn nhất **từ một trong ba nguồn** tới v (với thuật toán/trọng số thích hợp), tương đương nguồn ảo nối tới ba nguồn bằng cạnh phí 0.
+**Answer:** The shortest distance **from one of the three sources** to `v` (under the appropriate algorithm/weights), equivalent to a virtual source connected to the three sources with cost-0 edges.
 
-## 24. Checklist trước khi nộp giải thuật đường đi ngắn nhất
+## 24. Pre-Submission Checklist for Shortest-Path Algorithms
 
-1. **Đỉnh và cạnh được định nghĩa đúng?** Có hướng/vô hướng, một chiều/hai chiều?
-2. **Trọng số thuộc loại nào?** Tất cả 1, 0/1, không âm, âm, hay DAG?
-3. **Có chu trình âm reachable không?** Nếu có, đỉnh chịu ảnh hưởng không có shortest distance hữu hạn.
-4. **`dist[source]` đã khởi tạo 0?** Các đỉnh khác là unreachable/INF?
-5. **Mọi relax đều kiểm tra `reachable[u]` trước khi cộng?**
-6. **Điều kiện cập nhật là strict `<` khi chỉ cần một đường?**
-7. **Khi dist cải thiện, parent có cập nhật cùng?**
-8. **Phép cộng `dist[u]+w` có bảo vệ tràn số?**
-9. **Đã chọn thuật toán theo loại cạnh?** BFS, 0-1 BFS, Dijkstra, Bellman–Ford hay DAG?
-10. **Với Dijkstra, chỉ chốt khi pop min hợp lệ?** Không chốt khi enqueue.
-11. **Với Dijkstra, đã bỏ entry heap cũ?**
-12. **Với Bellman–Ford, quét đủ tối đa V−1 lượt?**
-13. **Nếu cần phát hiện negative cycle, đã kiểm tra extra pass từ đỉnh reachable?**
-14. **Với DAG, thứ tự topo có thực sự hợp lệ và kiểm tra chu trình?**
-15. **Với 0-1 BFS, relax có thể cập nhật lại một đỉnh?** Cạnh 0 vào đầu, 1 vào cuối?
-16. **Nếu dùng `visited`, nó có đúng nghĩa cho thuật toán không?** Không khóa quá sớm với cạnh không đồng trọng số.
-17. **Mọi đường truy vết có thật, tổng weight bằng dist, và kết thúc ở nguồn?**
-18. **Đỉnh unreachable được báo rõ, không nhầm với khoảng cách 0?**
-19. **Nếu có nhiều nguồn hoặc state mở rộng, mọi dist/visited có chỉ số đủ thông tin?**
-20. **Đã thử phản ví dụ cạnh âm, trọng số 0, equal paths, queue stale, unreachable và overflow?**
-21. **Sau khi hoàn tất không có cạnh reachable nào còn relax được nếu không có chu trình âm?**
-22. **Đã đối chiếu với một oracle độc lập trên đồ thị nhỏ?** Dijkstra so Bellman–Ford/Floyd–Warshall; 0-1 BFS so Dijkstra; DAG so Bellman–Ford.
-23. **Có đo đúng chi phí V/E, heap/deque và sinh hàng xóm ngầm không?**
-24. **Đề có yêu cầu đường từ điển nhỏ nhất hoặc tất cả đường cùng tối ưu không?** Khi ấy strict parent và tie-break mặc định có thể chưa đủ.
+1. **Are vertices and edges properly defined?** Directed/undirected, one-way/two-way?
+2. **What kind of weights?** All 1, 0/1, nonnegative, negative, or DAG?
+3. **Is there a reachable negative cycle?** If so, affected vertices have no finite shortest distance.
+4. **Is `dist[source]` initialized to 0?** Are other vertices unreachable/INF?
+5. **Does every `relax` check `reachable[u]` before adding?**
+6. **Is the update condition strict `<` when only one path is needed?**
+7. **When `dist` improves, is `parent` updated alongside it?**
+8. **Is `dist[u]+w` protected against arithmetic overflow?**
+9. **Was the algorithm chosen by edge type?** BFS, 0-1 BFS, Dijkstra, Bellman–Ford, or DAG?
+10. **For Dijkstra, do you only settle upon popping a valid minimum?** Never settle on enqueue.
+11. **For Dijkstra, are stale heap entries skipped?**
+12. **For Bellman–Ford, are up to `V−1` passes scanned?**
+13. **If negative-cycle detection is needed, is the extra pass checked only from reachable vertices?**
+14. **For a DAG, is the topological order truly valid and cycle-checked?**
+15. **For 0-1 BFS, can `relax` re-update a vertex?** Cost-0 to front, cost-1 to back?
+16. **If `visited` is used, does it match the algorithm's semantics?** Do not lock prematurely with nonuniform edge weights.
+17. **Does every traced path actually exist, sum to `dist`, and end at the source?**
+18. **Are unreachable vertices clearly reported, not confused with distance 0?**
+19. **With multiple sources or expanded states, are all `dist`/`visited` indexed with full state info?**
+20. **Have you tested negative-edge counterexamples, weight 0, equal paths, stale queue entries, unreachable vertices, and overflow?**
+21. **Upon completion, is no reachable edge still relaxable when there is no negative cycle?**
+22. **Have you cross-checked against an independent oracle on small graphs?** Dijkstra vs Bellman–Ford/Floyd–Warshall; 0-1 BFS vs Dijkstra; DAG vs Bellman–Ford.
+23. **Did you account properly for V/E, heap/deque overhead, and implicit neighbor generation?**
+24. **Does the problem require the lexicographically smallest path or all optimal paths?** In that case, strict `parent` and default tie-breaking may not suffice.
 
-**Ghi nhớ:** phép nới lỏng cạnh `u→v` đề xuất một đường mới tới v bằng `dist[u]+w`; chỉ cập nhật khi v chưa tới được hoặc ứng viên **nhỏ hơn** dist[v]. Mỗi cập nhật phải có **walk hợp lệ làm chứng**, nên dist hữu hạn là một **cận trên cho khoảng cách thật**, không phải một ước đoán tùy ý. Khi không còn cạnh cải thiện và không có chu trình âm tới được, các bất đẳng thức tam giác cùng bất biến nhân chứng chứng minh khoảng cách đã đúng. Sự khác nhau giữa BFS, Dijkstra, Bellman–Ford, DAG shortest path và 0-1 BFS nằm ở **lịch xử lý các cạnh** và **thời điểm được phép chốt khoảng cách**.
+**Takeaway:** relaxing edge `u→v` proposes a new path to `v` of cost `dist[u]+w`; update only if `v` is not yet reachable or the candidate is **strictly smaller** than `dist[v]`. Each update must have a **valid witnessing walk**, so a finite `dist` is an **upper bound on the true distance**, not an arbitrary guess. When no edge can improve and no reachable negative cycle exists, the triangle inequalities together with the witness invariant prove the distances are exact. The differences among BFS, Dijkstra, Bellman–Ford, DAG shortest path, and 0-1 BFS lie in **edge processing order** and **when a distance may be finalized**.

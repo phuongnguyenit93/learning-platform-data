@@ -1,96 +1,96 @@
-# Áp lực ngược, tồn đọng và giới hạn bộ nhớ
+# Backpressure, Backlog, and Memory Limits
 
-## 1. Hàng đợi hấp thụ dao động, không tạo thêm năng lực xử lý
+## 1. Queues Absorb Bursts, Not Capacity Deficits
 
-Một dịch vụ nhận 2.000 công việc mỗi giây nhưng các worker chỉ hoàn tất được 1.500 công việc mỗi giây. Redis có thể tiếp tục nhận thông điệp trong một thời gian và làm phía nhận trông vẫn nhanh. Tuy nhiên, mỗi giây có thêm khoảng 500 công việc chưa hoàn tất. Độ trễ và bộ nhớ sẽ tiếp tục tăng nếu không có thay đổi.
+A service receives 2,000 jobs per second while workers complete only 1,500 jobs per second. Redis can keep accepting messages for a while, making ingestion appear fast. Yet every second adds roughly 500 unfinished jobs. Latency and memory will continue climbing unless something changes.
 
-**Tồn đọng**, hay backlog, là khối lượng công việc đã nhận nhưng chưa đạt kết quả cuối theo hợp đồng. **Áp lực ngược**, hay backpressure, là cơ chế đưa tín hiệu thiếu năng lực từ phía xử lý về phía tạo việc để giảm tốc độ nhận thêm. **Giới hạn bộ nhớ** là ranh giới tài nguyên phải được bảo vệ trước khi máy chủ hoặc tiến trình ứng dụng bị đẩy vào trạng thái không phục hồi được.
+**Backlog** is the volume of accepted jobs that have not yet reached a terminal outcome per contract. **Backpressure** is the mechanism sending low-capacity signals from processing back to intake to slow down acceptance. **Memory limits** are resource boundaries that must be protected before servers or application processes enter unrecoverable states.
 
-Trong Redis, vấn đề này liên quan đồng thời tới Streams, consumer groups, PEL, lịch retry, retention, cấu hình bộ nhớ và hàng đợi bên trong Java client. Chỉ đặt một con số `MAXLEN` hoặc tăng số worker chưa đủ tạo thành một hệ thống có kiểm soát.
+In Redis, this touches Streams, consumer groups, PEL, retry schedules, retention, memory configuration, and queues inside Java clients simultaneously. Setting a `MAXLEN` number or adding workers alone does not make a controlled system.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Tính tốc độ tăng backlog và thời gian còn lại trước khi hết ngân sách bộ nhớ.
-- Phân biệt chiều dài Stream, thông điệp chưa giao và thông điệp đã giao nhưng chưa ACK.
-- Giới hạn việc nhận mới, mức xử lý song song và dữ liệu đang chờ ở từng tầng.
-- Chọn retention phù hợp với trách nhiệm xử lý của các consumer group.
-- Giải thích vì sao eviction hoặc trimming không thay thế admission control cho công việc cần giữ.
-- Xây dựng phản ứng khi tải vượt năng lực mà không âm thầm mất thông điệp.
+- Calculate backlog growth rate and time remaining before memory budgets run out.
+- Distinguish Stream length, undelivered messages, and delivered-but-unacked messages.
+- Bound new intake, concurrency, and waiting data at every layer.
+- Choose retention aligned with consumer groups' processing responsibilities.
+- Explain why eviction or trimming does not replace admission control for work that must be kept.
+- Respond when load exceeds capacity without silently losing messages.
 
-## 2. Mô hình tốc độ vào và tốc độ hoàn tất
+## 2. Modeling Ingress Rate and Completion Rate
 
-Đặt:
+Let:
 
-| Ký hiệu | Ý nghĩa |
+| Symbol | Meaning |
 | --- | --- |
-| `λ` | Số công việc mới được chấp nhận mỗi giây |
-| `μ` | Số công việc đạt kết quả cuối mỗi giây |
-| `B(t)` | Số công việc còn tồn đọng tại thời điểm `t` |
-| `b` | Bộ nhớ tăng thêm trung bình cho một đơn vị tồn đọng, đo trong điều kiện cụ thể |
+| `λ` | New jobs accepted per second |
+| `μ` | Jobs reaching terminal outcomes per second |
+| `B(t)` | Remaining backlog jobs at time `t` |
+| `b` | Average incremental memory per backlogged unit, measured under specific conditions |
 
-Trong một khoảng đo đủ ngắn và tốc độ tương đối ổn định:
+Over a sufficiently short interval with relatively steady rates:
 
 ```text
 B(t + Δt) ≈ max(0, B(t) + (λ - μ) × Δt)
 ```
 
-Nếu `λ > μ`, backlog tăng. Nếu `λ = μ`, hệ thống không có phần năng lực dư để xóa backlog đã hình thành. Muốn giảm tồn đọng, cần có khoảng thời gian `μ > λ`.
+If `λ > μ`, backlog grows. If `λ = μ`, the system has zero spare capacity to drain existing backlog. To shrink backlog, you need a period where `μ > λ`.
 
-Với `λ = 2.000`, `μ = 1.500` công việc/giây:
-
-```text
-tăng backlog = 500 công việc/giây
-             = 30.000 công việc/phút
-```
-
-Giả sử đo thực nghiệm cho thấy mỗi công việc tồn thêm tương ứng khoảng 2.048 byte và còn 256 MiB ngân sách phù hợp cho phần tăng này:
+With `λ = 2,000`, `μ = 1,500` jobs/sec:
 
 ```text
-tăng bộ nhớ ≈ 500 × 2.048 = 1.024.000 byte/giây
-thời gian còn lại ≈ 268.435.456 / 1.024.000
-                 ≈ 262 giây, khoảng 4,4 phút
+backlog growth = 500 jobs/sec
+               = 30,000 jobs/minute
 ```
 
-Đây là ước lượng vận hành với tốc độ và kích thước đã giả định, không phải thời điểm OOM được bảo đảm. Payload thay đổi, PEL tăng, buffer hoặc persistence có thể làm thực tế xấu hơn.
-
-Nếu đang có 300.000 công việc và giảm tốc độ nhận xuống 1.000/giây trong khi hoàn tất 1.500/giây:
+Suppose empirical measurement shows each backlogged job adds roughly 2,048 bytes and 256 MiB of budget remains for this growth:
 
 ```text
-thời gian xóa backlog ≈ 300.000 / (1.500 - 1.000)
-                     = 600 giây
+memory growth ≈ 500 × 2,048 = 1,024,000 bytes/sec
+time remaining ≈ 268,435,456 / 1,024,000
+               ≈ 262 seconds, about 4.4 minutes
 ```
 
-Không lấy `B / μ` khi vẫn tiếp tục nhận công việc mới; phần năng lực thực sự dùng để rút backlog là `μ - λ`.
+This is an operational estimate under assumed rates and sizes, not a guaranteed OOM timestamp. Varying payloads, PEL growth, buffers, or persistence can make reality worse.
 
-## 3. Đo tồn đọng ở đúng trạng thái
+If 300,000 jobs are backlogged and intake drops to 1,000/sec while completion stays 1,500/sec:
 
-Một hệ thống xử lý thông điệp có thể chứa công việc ở nhiều nơi:
+```text
+drain time ≈ 300,000 / (1,500 - 1,000)
+           = 600 seconds
+```
+
+Do not divide `B / μ` while new jobs keep arriving; the capacity actually draining backlog is `μ - λ`.
+
+## 3. Measure Backlog in the Right States
+
+A message-processing system can hold work in multiple places:
 
 ```text
 Producer/outbox
       ↓
-Stream chưa giao
+Undelivered in Stream
       ↓
-Đã giao, chưa ACK trong PEL
+Delivered, unacked in PEL
       ↓
-Worker đang chạy hoặc đợi trong JVM
-      ├── Hoàn tất
-      ├── Lịch retry đang chờ
-      └── Hàng chờ xử lý lỗi/đối soát
+Running or waiting in JVM worker
+      ├── Completed
+      ├── Waiting retry schedule
+      └── Error/reconciliation queue
 ```
 
-Nếu worker ACK thông điệp gốc sau khi bàn giao thành công vào lịch retry, công việc không còn trong PEL nhưng nghiệp vụ vẫn chưa hoàn tất. Vì vậy, backlog nghiệp vụ không thể được suy ra chỉ từ một bộ đếm Redis.
+If a worker ACKs the source message after handing off to a retry schedule, the job leaves the PEL while business processing remains unfinished. Thus, business backlog cannot be inferred from a single Redis counter.
 
-| Số đo | Thể hiện điều gì? | Không trực tiếp thể hiện điều gì? |
+| Metric | What It Shows | What It Does Not Directly Show |
 | --- | --- | --- |
-| `XLEN` | Số entry đang được giữ trong Stream | Số công việc chưa hoàn tất |
-| Group `lag` | Số entry ước lượng chưa giao cho group | Số entry đã giao nhưng xử lý chậm |
-| Group `pending` hoặc PEL | Entry đã giao nhưng chưa ACK | Số tác dụng phụ nghiệp vụ thành công |
-| Số member retry | Lịch chờ chạy lại | Công việc mới chưa được giao |
-| Queue của executor | Việc chờ trong tiến trình worker | Tất cả công việc còn lại ở Redis |
-| Tuổi công việc lâu nhất | Một công việc đã chờ lâu tới đâu | Nguyên nhân chính xác của sự chậm trễ |
+| `XLEN` | Entries currently retained in Stream | Unfinished jobs count |
+| Group `lag` | Estimated undelivered entries for group | Delivered entries processing slowly |
+| Group `pending` or PEL | Entries delivered but not yet ACKed | Succeeded business side effects |
+| Retry member count | Jobs waiting to rerun | New undelivered jobs |
+| Executor queue | Work waiting inside worker process | All remaining work in Redis |
+| Oldest job age | How long a job has waited | Exact root cause of delay |
 
-Các lệnh đọc trạng thái cơ bản:
+Basic status inspection commands:
 
 ```redis
 XLEN jobs:{invoice:p07}:ready
@@ -100,17 +100,17 @@ XPENDING jobs:{invoice:p07}:ready invoice-workers - + 10
 XINFO CONSUMERS jobs:{invoice:p07}:ready invoice-workers
 ```
 
-Ở Redis 7.0 trở lên, `XINFO GROUPS` có các field `entries-read` và `lag`. Lag có thể là `NULL` khi Redis chưa xác định được do lịch sử tạo/đặt lại group hoặc xóa entry. Không chuyển `NULL` thành 0 trong dashboard. Xem cách diễn giải tại [XINFO GROUPS](https://redis.io/docs/latest/commands/xinfo-groups/).
+In Redis 7.0 and later, `XINFO GROUPS` includes `entries-read` and `lag`. Lag can be `NULL` when Redis cannot determine it due to group creation/reset history or entry deletion. Never convert `NULL` to 0 on dashboards. See interpretation details in [XINFO GROUPS](https://redis.io/docs/latest/commands/xinfo-groups/).
 
-Một group có lag bằng 0 nhưng pending bằng 100.000 vẫn có thể đang xử lý rất chậm: worker đã kéo công việc ra khỏi vùng “chưa giao” mà chưa hoàn tất. Nếu chỉ autoscale theo lag, hệ thống có thể bỏ sót tình huống này.
+A group with lag 0 and pending 100,000 can still be processing very slowly: workers pulled work out of "undelivered" without finishing it. Autoscaling solely on lag can miss this scenario.
 
-Một Stream có nhiều group cũng làm phép cộng khó hơn. Cùng một entry có thể là công việc chưa hoàn tất đối với hai group nhưng chỉ là một sự kiện nguồn. Cần tách “khối lượng xử lý theo group” và “số nghiệp vụ duy nhất” thay vì cộng tất cả rồi gọi là cùng một chỉ số.
+Multiple groups on one Stream also complicate addition. One entry can represent unfinished work for two groups yet only one source event. Separate "per-group processing volume" from "unique business items" instead of summing everything under one metric.
 
-## 4. Tuổi công việc thường quan trọng hơn số lượng
+## 4. Job Age Often Matters More Than Count
 
-Backlog 10.000 tác vụ có thời gian xử lý 1 mili giây khác xa 10.000 tác vụ cần gọi API mất 2 giây. Tương tự, một hàng đợi có số lượng nhỏ vẫn có thể chứa một công việc bị kẹt suốt nhiều giờ.
+A backlog of 10,000 tasks taking 1 millisecond each differs vastly from 10,000 tasks calling a 2-second API. Similarly, a small queue count can still hide one job stuck for hours.
 
-Nên lưu các mốc có ý nghĩa trong envelope hoặc trạng thái:
+Store meaningful timestamps in the envelope or state:
 
 ```json
 {
@@ -122,78 +122,78 @@ Nên lưu các mốc có ý nghĩa trong envelope hoặc trạng thái:
 }
 ```
 
-Có thể tính tuổi từ lúc tạo hoặc từ lúc hệ thống chấp nhận; phải ghi rõ đang dùng mốc nào. Stream ID tự sinh phản ánh thứ tự/mốc thêm vào Redis, không tự chứng minh thời điểm nghiệp vụ được tạo ở nguồn.
+Age can be measured from creation or from system acceptance; state explicitly which anchor is used. Auto-generated Stream IDs reflect Redis insertion order/time, not when the business event originated at the source.
 
-Các chỉ số bổ sung:
+Additional metrics:
 
-- Tuổi entry chưa giao lâu nhất của từng group.
-- Tuổi pending lâu nhất và thời gian kể từ khi giao gần nhất.
-- Phân vị thời gian từ chấp nhận tới kết quả cuối.
-- Độ trễ lịch retry so với `dueAt`.
-- Tỷ lệ công việc đã quá deadline.
+- Oldest undelivered entry age per group.
+- Oldest pending age and time since last delivery.
+- Percentile latencies from acceptance to terminal outcome.
+- Retry schedule lag relative to `dueAt`.
+- Rate of jobs exceeding deadlines.
 
-Không dùng entry đầu tiên còn giữ trong Stream làm tuổi backlog nếu entry đó đã được mọi group xử lý xong và chỉ còn vì retention. Cũng không đồng nhất thời gian idle trong PEL với tổng tuổi nghiệp vụ.
+Never use the oldest entry retained in the Stream as backlog age if every group already finished it and it remains solely for retention. Also do not equate PEL idle time with total business age.
 
-Trong trạng thái ổn định với các giả định phù hợp, định luật Little liên hệ số việc trung bình đang ở hệ thống, tốc độ hoàn tất và thời gian lưu trung bình: `L = λ × W`. Quan hệ đó giúp kiểm tra số đo, nhưng không biến một hệ thống đang tăng backlog không giới hạn thành hệ thống ổn định.
+In steady state under valid assumptions, Little's Law relates average items in system, completion rate, and average residence time: `L = λ × W`. That relationship sanity-checks metrics, yet does not turn a system with unbounded backlog growth into a steady-state system.
 
-## 5. Backpressure phải truyền được về phía tạo việc
+## 5. Backpressure Must Propagate to Intake
 
-Nếu consumer giảm tốc độ đọc mà producer vẫn ghi vô hạn, áp lực chỉ chuyển sang Redis. Nếu Redis từ chối ghi nhưng producer tiếp tục giữ request trong một hàng đợi JVM vô hạn, áp lực lại chuyển sang bộ nhớ producer.
+If consumers slow down reads while producers keep writing without bound, pressure simply shifts to Redis. If Redis rejects writes while producers buffer requests in an unbounded JVM queue, pressure shifts to producer memory.
 
-Một đường phản hồi khép kín có thể là:
+A closed-loop feedback path can look like:
 
 ```text
-Worker chậm / backlog tăng / bộ nhớ giảm
+Slow workers / growing backlog / falling memory
                  ↓
-Admission controller giảm ngân sách nhận
+Admission controller lowers intake budget
                  ↓
-Producer giảm tốc, chờ có giới hạn hoặc bị từ chối
+Producer throttles, waits boundedly, or rejects
                  ↓
-Client nhận trạng thái rõ ràng và chính sách gửi lại
+Client receives explicit status and retry policy
 ```
 
-Các lựa chọn khi không còn khả năng nhận thêm:
+Options when no capacity remains to accept more:
 
-| Lựa chọn | Phù hợp khi | Điều kiện cần làm rõ |
+| Option | Appropriate When | Condition to Clarify |
 | --- | --- | --- |
-| Từ chối sớm | Nguồn có thể gửi lại | Có phản hồi quá tải và không báo đã nhận |
-| Chờ có giới hạn | Request còn ngân sách thời gian | Có timeout và giới hạn số request đang chờ |
-| Ghi vào outbox/kho bền khác | Đã cam kết tiếp nhận cần giữ lại | Kho đó cũng có quota, giám sát và quy tắc bàn giao |
-| Gộp cập nhật | Chỉ trạng thái mới nhất có ý nghĩa | Không làm mất sự kiện bắt buộc xử lý từng lần |
-| Bỏ mẫu hoặc loại tải ưu tiên thấp | Hợp đồng cho phép mất một phần | Có chính sách và số đo dữ liệu bị loại |
+| Reject early | Source can retry later | Overload response returned without claiming acceptance |
+| Bounded wait | Request has time budget | Timeout and limit on waiting requests enforced |
+| Write to outbox/other durable store | Accepted commitment must be kept | That store also has quotas, monitoring, and handoff rules |
+| Coalesce updates | Only latest state matters | Must not drop events required to process individually |
+| Sample or shed low-priority load | Contract allows partial loss | Explicit policy and metrics for dropped data |
 
-Một phản hồi thành công phải phù hợp với trách nhiệm đã nhận. Không trả “đã xếp hàng” rồi âm thầm bỏ công việc khi executor hoặc `XADD` lỗi. Nếu response ghi Redis bị mất, kết quả có thể chưa biết; cần định danh công việc ổn định và cơ chế chống xử lý trùng khi producer gửi lại.
+A success response must match the responsibility assumed. Never return "queued" and silently drop the job when the executor or `XADD` fails. If a Redis write response is lost, the outcome may be unknown; stable job IDs and deduplication handle producer retries.
 
-Outbox giúp giữ trách nhiệm ở nguồn, nhưng không xóa bài toán dung lượng. Khi Redis bị chặn, outbox sẽ tích tụ; cần dự báo thời gian đầy cho cả nguồn này.
+An outbox preserves responsibility at the source, without erasing capacity limits. When Redis is blocked, the outbox accumulates; forecast fill times for that store too.
 
-## 6. Dùng nhiều ngưỡng để tránh đóng mở liên tục
+## 6. Use Hysteresis Thresholds to Avoid Rapid Flapping
 
-Chờ tới khi Redis chạm `maxmemory` mới giảm tải thường là quá muộn. Cần chừa thời gian cho số đo cập nhật, tín hiệu truyền về producer và các request đã bay đi.
+Waiting until Redis hits `maxmemory` to shed load is usually too late. Leave time for metrics to update, signals to reach producers, and in-flight requests to drain.
 
-Ví dụ các ngưỡng backlog theo partition:
+Example per-partition backlog thresholds:
 
-| Mốc minh họa | Hành vi |
+| Illustrative Level | Behavior |
 | --- | --- |
-| Dưới 400.000 việc | Nhận theo ngân sách bình thường |
-| Từ 600.000 việc | Giảm tốc độ nhận, ưu tiên việc quan trọng |
-| Từ 800.000 việc | Dừng nhận mới cho partition hoặc chuyển theo hợp đồng |
-| Sau khi đã giảm tải, xuống dưới 400.000 | Mở dần ngân sách nhận |
+| Below 400,000 jobs | Accept under normal budget |
+| From 600,000 jobs | Throttle intake, prioritize critical jobs |
+| From 800,000 jobs | Halt new intake for partition or transition per contract |
+| After draining below 400,000 | Gradually reopen intake budget |
 
-Khoảng cách giữa ngưỡng đóng và ngưỡng mở gọi là hysteresis. Nó giúp tránh bật/tắt admission liên tục khi số đo dao động sát một ngưỡng.
+The gap between closing and reopening thresholds is called hysteresis. It prevents admission from oscillating rapidly when metrics fluctuate near one boundary.
 
-Các con số trên chỉ minh họa. Ngưỡng thực cần dựa trên kích thước thông điệp, năng lực xử lý, thời hạn, tốc độ tăng backlog và ngân sách bộ nhớ. Có thể phải giảm nhận vì tuổi công việc vượt SLO ngay cả khi vẫn còn nhiều RAM.
+These numbers are illustrative. Real thresholds must depend on message size, processing capacity, deadlines, backlog growth rate, and memory budgets. Intake may need throttling because job age breaches SLOs even while plenty of RAM remains.
 
-Admission theo số đo lấy mẫu có độ trễ và có thể vượt ngưỡng trong thời gian ngắn. Nếu cần một giới hạn cứng cho một tài nguyên cụ thể, phải có kiểm tra nguyên tử tại điểm cấp quyền sử dụng tài nguyên đó, thay vì chỉ đọc dashboard rồi quyết định độc lập ở từng producer.
+Sampling-based admission lags and can briefly overshoot thresholds. When a hard limit on a specific resource is required, enforce an atomic check at the point granting access to that resource rather than having each producer independently read a dashboard and decide.
 
-## 7. Ví dụ giới hạn nguyên tử số entry được giữ trong một Stream
+## 7. Example Atomically Capping Entries Retained in a Stream
 
-Ví dụ sau kiểm tra số entry trước `XADD`. Khi đã đạt giới hạn, nó từ chối entry mới; nó không trim entry cũ để lấy chỗ.
+The example below checks entry count before `XADD`. At the limit, it rejects new entries rather than trimming old entries to make room.
 
 ```lua
 -- KEYS[1]: jobs:{invoice:p07}:ready
--- ARGV[1]: giới hạn entry do backend cấu hình, ví dụ 100000
--- ARGV[2]: giới hạn byte của envelope, ví dụ 16384
--- ARGV[3]: envelope đã mã hóa
+-- ARGV[1]: backend-configured entry limit, e.g. 100000
+-- ARGV[2]: envelope byte limit, e.g. 16384
+-- ARGV[3]: encoded envelope
 
 local maxEntries = tonumber(ARGV[1])
 local maxPayloadBytes = tonumber(ARGV[2])
@@ -223,32 +223,32 @@ local entryId = redis.call('XADD', KEYS[1], '*', 'envelope', envelope)
 return {1, entryId}
 ```
 
-Kiểm tra và thêm entry nằm trong cùng Lua script nên hai producer không cùng vượt qua kiểm tra trên một chiều dài cũ. Tính chất này chỉ bảo vệ giới hạn khi mọi đường ghi vào Stream tuân theo cùng cổng nhận; một `XADD` trực tiếp ở đường khác có thể phá hợp đồng.
+Checking and adding reside in the same Lua script so two producers cannot both pass the check against a stale length. This protects the limit only when all write paths to the Stream follow the same intake gate; a direct `XADD` elsewhere breaks the contract.
 
-Giới hạn của ví dụ cần được hiểu đúng:
+Understand the snippet's limitations accurately:
 
-- Nó giới hạn **entry đang giữ**, gồm cả entry đã ACK nhưng chưa được dọn.
-- Nó không đo trực tiếp công việc chưa hoàn tất hoặc mọi bộ nhớ liên quan.
-- Giới hạn byte chỉ áp dụng cho chuỗi envelope, chưa gồm overhead Redis, PEL và buffer.
-- Nó chưa có chống ghi lặp theo `jobId` khi producer retry sau khi mất response.
-- `XADD` vẫn có thể lỗi vì hết bộ nhớ hoặc lỗi vận hành; ứng dụng phải xử lý lỗi đó.
+- It limits **retained entries**, including ACKed entries not yet trimmed.
+- It does not directly measure unfinished jobs or all associated memory.
+- The byte cap applies only to the envelope string, excluding Redis, PEL, and buffer overhead.
+- It does not deduplicate by `jobId` when a producer retries after a lost response.
+- `XADD` can still fail from memory exhaustion or operational errors; applications must handle those errors.
 
-Muốn giới hạn số công việc nghiệp vụ chưa hoàn tất, cần một sổ quota được tăng khi chấp nhận và giảm đúng một lần khi hoàn tất hoặc bàn giao trách nhiệm cuối theo hợp đồng. Sổ đó phải chịu được duplicate, crash và nhiều group. Một biến đếm tăng/giảm tùy ý rất dễ bị lệch rồi làm admission sai.
+To cap unfinished business jobs, maintain a quota ledger incremented on acceptance and decremented exactly once upon completion or terminal handoff per contract. That ledger must withstand duplicates, crashes, and multiple groups. Arbitrary increment/decrement counters easily drift and corrupt admission.
 
-Theo partition, các khóa quota và Stream có thể dùng cùng hash tag để cập nhật cùng slot. Một quota toàn cục xuyên nhiều slot đòi hỏi cơ chế phối hợp riêng hoặc phân ngân sách trước cho các partition; không tự có tính nguyên tử từ nhiều Lua script độc lập.
+Per partition, quota keys and the Stream can share a hash tag to update in one slot. A global quota spanning multiple slots requires dedicated coordination or pre-allocating budgets across partitions; it does not magically become atomic from independent Lua scripts.
 
-## 8. Giới hạn phía consumer: không kéo hết việc vào JVM
+## 8. Consumer-Side Limits: Do Not Pull Everything into the JVM
 
-Một consumer có thể gọi `XREADGROUP COUNT 10000` liên tục, đẩy tất cả thông điệp vào executor rồi nghĩ rằng Redis lag đã giảm. Thực tế pending và heap JVM có thể tăng mạnh trong khi số công việc hoàn tất không đổi.
+A consumer calling `XREADGROUP COUNT 10000` continuously can dump every message into an executor and think Redis lag dropped. In reality, pending counts and JVM heap can spike while actual job completion stays flat.
 
-Cần giới hạn đồng thời:
+Bound concurrently:
 
-1. Số tác vụ đang thực thi.
-2. Số tác vụ chờ trong tiến trình.
-3. Số entry đã nhận nhưng chưa giải quyết trách nhiệm ACK.
-4. Số byte dữ liệu được giữ, đặc biệt khi kích thước payload biến động.
+1. Currently executing tasks.
+2. Tasks queued inside the process.
+3. Entries fetched whose ACK responsibility is unresolved.
+4. Retained data bytes, especially when payload sizes vary.
 
-Một executor Java có hàng đợi hữu hạn:
+A Java executor with a bounded queue:
 
 ```java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -265,83 +265,83 @@ ThreadPoolExecutor workers = new ThreadPoolExecutor(
 );
 ```
 
-Ví dụ có tối đa 16 tác vụ trong các luồng worker và 48 tác vụ chờ trong queue của executor. Nó không tự giới hạn thông điệp đang được reader giữ, công việc claim ở luồng khác hay bộ đệm của client Redis.
+The example permits up to 16 tasks in worker threads and 48 waiting in the executor queue. It does not by itself limit messages held by the reader, tasks claimed on other threads, or Redis client buffers.
 
-Reader nên dự trữ slot xử lý trước khi đọc và đặt `COUNT` không vượt số slot đã dự trữ. Nếu Redis trả ít entry hơn, trả lại slot thừa; nếu đọc lỗi, giải phóng phần đã dự trữ chưa được dùng. Mỗi entry chỉ trả lại slot sau khi tác vụ đã kết thúc xử lý hoặc đã được bàn giao an toàn theo giao thức.
+The reader should reserve processing slots before reading and set `COUNT` no higher than reserved slots. If Redis returns fewer entries, release unused slots; if reading fails, release reserved slots not used. Each entry releases its slot only after task completion or safe protocol handoff.
 
 ```text
-còn slot → dự trữ một số slot nhỏ → XREADGROUP COUNT theo số đã dự trữ
-        → giao tác vụ → xử lý/ghi kết quả/bàn giao → trả slot
-hết slot → tạm dừng đọc mới, không quay vòng bận
+slots available → reserve small batch of slots → XREADGROUP COUNT up to reserved count
+                → dispatch tasks → process/record outcome/handoff → release slot
+no slots left   → pause new reads without busy-looping
 ```
 
-Nếu executor từ chối một entry đã được giao vào PEL, không ACK như thể đã hoàn tất. Cần giữ đường phục hồi pending và tránh tiếp tục đọc thêm trong khi tiến trình không còn chỗ. Những tình huống này vẫn cần kiểm thử dù đã có semaphore, vì shutdown hoặc lỗi điều phối có thể xảy ra.
+If the executor rejects an entry already delivered to the PEL, never ACK it as completed. Keep the pending recovery path and avoid fetching more while the process lacks room. Test these edge cases even with semaphores present, as shutdown or scheduling errors can still happen.
 
-ACK sớm ngay khi đưa vào queue JVM làm mất khả năng phục hồi nếu JVM chết trước khi xử lý. ACK muộn tới sau điểm hoàn tất/bàn giao phù hợp giữ được trách nhiệm phục hồi, nhưng vẫn cần idempotency cho trường hợp tác dụng phụ đã thành công rồi worker chết trước ACK.
+Early ACKing upon enqueueing to a JVM queue destroys recovery if the JVM dies before processing. Late ACKing after completion/handoff preserves recovery responsibility, while still needing idempotency if side effects succeeded before a worker died prior to ACK.
 
-`BLOCK` trên lệnh đọc chỉ giảm poll khi không có công việc mới. Nó không tự giới hạn producer, executor hoặc tổng số entry đang chờ xử lý.
+`BLOCK` on read commands only reduces polling when no new work exists. It does not bound producers, executors, or total in-flight entries.
 
-## 9. Retention và backlog là hai chính sách khác nhau
+## 9. Retention and Backlog Are Two Different Policies
 
-Retention quyết định entry được giữ bao lâu hoặc bao nhiêu. Backlog quyết định công việc nào còn trách nhiệm xử lý. Hai tập dữ liệu này không trùng hoàn toàn.
+Retention dictates how long or how many entries are kept. Backlog dictates which jobs still carry processing responsibility. These two sets do not completely overlap.
 
-Ví dụ cấu hình cắt theo số lượng:
+Example length-capped write:
 
 ```redis
 XADD events:{telemetry:p07}:raw MAXLEN ~ 100000 * device d-18 value 42
 ```
 
-Đây là một lựa chọn cho luồng được phép chỉ giữ lịch sử gần nhất. Khi thêm entry mới, Redis có thể loại entry cũ theo ngưỡng. Nó không có nghĩa “đợi consumer xử lý xong rồi mới nhận entry mới”.
+This suits streams allowed to keep only recent history. When adding new entries, Redis may drop old ones at the threshold. It does not mean "wait for consumers to finish before accepting new entries".
 
-`~` là trimming gần đúng nhằm giảm chi phí và có thể giữ quá ngưỡng. `=` cắt chính xác hơn về số entry nhưng vẫn là xóa lịch sử, không phải từ chối công việc mới. Cơ chế được mô tả trong [XTRIM](https://redis.io/docs/latest/commands/xtrim/).
+`~` specifies approximate trimming to lower overhead and may keep above the threshold. `=` trims more strictly by entry count, yet still deletes history rather than rejecting new work. Mechanics are described in [XTRIM](https://redis.io/docs/latest/commands/xtrim/).
 
-Trong các hành vi mặc định phổ biến, trimming có thể xóa payload của entry còn được group cần tới. PEL có thể còn tham chiếu tới entry mà nội dung đã bị xóa. Vì vậy, không coi một entry còn trong pending là bảo đảm payload vẫn tồn tại.
+Under common default behavior, trimming can erase payloads of entries still needed by groups. The PEL can still reference an entry whose content was deleted. Never treat a pending entry as proof its payload still exists.
 
-Ở Redis 8.2 trở lên, các tùy chọn xử lý tham chiếu như `KEEPREF`, `DELREF` và `ACKED` cho phép kiểm soát vòng đời chi tiết hơn. `ACKED` chỉ xóa entry đã được tất cả group liên quan đọc và xác nhận; một group chậm có thể khiến dữ liệu được giữ vượt mục tiêu số lượng. Không dùng tùy chọn này trên phiên bản chưa hỗ trợ. Xem [các thay đổi Streams trong Redis 8.2](https://redis.io/docs/latest/develop/whats-new/8-2/).
+In Redis 8.2 and later, reference-handling options like `KEEPREF`, `DELREF`, and `ACKED` give finer lifecycle control. `ACKED` deletes only entries read and acknowledged by all relevant groups; one slow group can keep data beyond target counts. Do not use these options on unsupported versions. See [Streams changes in Redis 8.2](https://redis.io/docs/latest/develop/whats-new/8-2/).
 
-Điều đó dẫn tới một ràng buộc căn bản: khi nguồn gửi vô hạn nhanh hơn khả năng xử lý, không thể đồng thời nhận mọi việc, giữ mọi việc chưa hoàn tất và dùng bộ nhớ hữu hạn mãi mãi. Hệ thống phải giảm nhận, chuyển trách nhiệm lưu trữ hoặc chấp nhận mất dữ liệu theo hợp đồng rõ ràng.
+This leads to a fundamental constraint: when unbounded ingress outpaces processing, you cannot simultaneously accept everything, retain all unfinished work, and use finite memory forever. The system must throttle intake, offload storage responsibility, or drop data under an explicit contract.
 
-Với nhiều group, cần xác định nhóm nào có quyền giữ retention. Một group thử nghiệm bị bỏ quên không nên làm lịch sử sản xuất bị giữ vô hạn ngoài chủ đích. Việc loại bỏ group hoặc giảm retention là quyết định thay đổi trách nhiệm replay, không chỉ là dọn RAM.
+With multiple groups, specify which groups are allowed to anchor retention. An abandoned test group should not unintentionally hold production history forever. Removing a group or shrinking retention changes replay responsibility, not just RAM cleanup.
 
-## 10. `maxmemory` và eviction không phải admission nghiệp vụ
+## 10. `maxmemory` and Eviction Are Not Business Admission
 
-Một cấu hình minh họa cho instance dành riêng cho hàng đợi:
+An illustrative configuration for a queue-dedicated instance:
 
 ```text
 maxmemory 2gb
 maxmemory-policy noeviction
 ```
 
-Đây là đoạn cấu hình để thảo luận, không phải lệnh nên tự áp dụng vào hệ thống đang chạy. Dung lượng phải được tính từ tài nguyên và tải thực tế.
+This snippet is for discussion, not a setting to copy blindly onto live systems. Size capacity from real resources and traffic.
 
-Với `noeviction`, Redis không giải phóng chỗ bằng cách chọn khóa để eviction; các lệnh cần thêm dữ liệu có thể bị từ chối khi vượt giới hạn, trong khi lệnh chỉ đọc vẫn có thể hoạt động. Với chính sách `allkeys-*`, cả khóa Stream có thể là ứng viên bị loại, kéo theo mất một khối dữ liệu lớn. Xem [chính sách eviction](https://redis.io/docs/latest/develop/reference/eviction/).
+Under `noeviction`, Redis does not free space by choosing keys to evict; commands needing more memory can be rejected when limits are exceeded, while read-only commands may still run. Under `allkeys-*` policies, whole Stream keys become eviction candidates, dropping large blocks of data. See [eviction policies](https://redis.io/docs/latest/develop/reference/eviction/).
 
-`noeviction` không có nghĩa producer có thể ghi vô hạn hoặc dữ liệu không bao giờ mất. Nó chuyển tình huống thiếu chỗ thành lỗi cần được xử lý. Nó cũng không thay thế replication, persistence và phục hồi sau sự cố.
+`noeviction` does not mean producers can write endlessly or data is never lost. It turns out-of-space conditions into errors that must be handled. Nor does it replace replication, persistence, and incident recovery.
 
-Không dùng TTL trên cả Stream như cách giữ hàng đợi quan trọng trong dung lượng. Khi khóa hết hạn, toàn bộ Stream và trạng thái gắn với nó có thể biến mất, kể cả công việc chưa xử lý. TTL phù hợp với dữ liệu có hợp đồng hết hiệu lực, không phải một chính sách tự động giữ an toàn công việc.
+Never use a key-level TTL across an entire Stream to keep critical queues within capacity. When the key expires, the entire Stream and its attached state vanish, including unprocessed work. TTL suits data with an expiration contract, not an automatic safety mechanism for work.
 
-Nên đánh giá việc tách instance cho cache và xử lý thông điệp khi chúng có chính sách mất dữ liệu khác nhau. Các logical database bằng `SELECT` không tạo ngân sách RAM hay chính sách eviction độc lập trong cùng tiến trình.
+Consider separating instances for cache and message processing when their loss tolerances differ. Logical databases via `SELECT` do not create separate RAM budgets or eviction policies inside the same process.
 
-Khi đầy bộ nhớ, không giả định chỉ producer chịu lỗi. Những đường xử lý còn cần ghi trạng thái, ghi retry hoặc ghi dead cũng có thể bị ảnh hưởng. Cần chừa ngân sách cho các chuyển trạng thái phục hồi; không giải quyết tắc nghẽn bằng cách ACK công việc chưa được xử lý hoặc bàn giao an toàn.
+When memory fills, never assume only producers fail. Processing paths needing to write state, retry schedules, or dead letters can also fail. Reserve headroom for recovery transitions; never clear congestion by ACKing work neither processed nor safely handed off.
 
-## 11. Tính bộ nhớ ở nhiều lớp
+## 11. Account for Memory Across Layers
 
-Một mô hình dung lượng sơ bộ:
+A preliminary capacity model:
 
 ```text
-bộ nhớ dữ liệu ≈ payload được giữ trong Streams
-               + cấu trúc nội bộ và tên khóa
-               + metadata của các consumer group và PEL
-               + dữ liệu retry, dead, idempotency, quota
+data memory ≈ payloads retained in Streams
+            + internal structures and key names
+            + consumer group and PEL metadata
+            + retry, dead, idempotency, and quota data
 
-bộ nhớ cần dự phòng thêm ≈ buffer client và replication
-                         + chi phí allocator/fragmentation
-                         + nhu cầu persistence và các tiến trình liên quan
+extra memory headroom ≈ client and replication buffers
+                      + allocator/fragmentation overhead
+                      + persistence needs and related processes
 ```
 
-Các thành phần không nhất thiết là những field độc lập có thể cộng trực tiếp từ `INFO`; cần tránh cộng hai lần. Mô hình dùng để liệt kê nguồn tiêu thụ và tổ chức phép đo.
+Components are not necessarily disjoint fields you can simply add from `INFO`; avoid double counting. The model serves to enumerate consumers and structure measurements.
 
-`MEMORY USAGE` giúp ước lượng bộ nhớ của một khóa, gồm overhead liên quan, nhưng có cơ chế lấy mẫu với cấu trúc lồng nhau. Không chạy phép đo toàn bộ cực tốn kém liên tục trên khóa rất lớn. Xem [MEMORY USAGE](https://redis.io/docs/latest/commands/memory-usage/).
+`MEMORY USAGE` estimates memory of a key including overhead, though it uses sampling for nested structures. Avoid running heavy full-scan measurements continuously on huge keys. See [MEMORY USAGE](https://redis.io/docs/latest/commands/memory-usage/).
 
 ```redis
 MEMORY USAGE jobs:{invoice:p07}:ready
@@ -350,91 +350,91 @@ INFO stats
 INFO clients
 ```
 
-Có thể đo mức tăng bộ nhớ khi thêm một lô dữ liệu đại diện, rồi lặp lại với số group, tỷ lệ pending và phân bố payload tương ứng. Một phép đo khi mọi entry đều đã ACK không đại diện cho sự cố mà pending tăng mạnh.
+Measure memory growth while adding a representative batch, then repeat with matching group counts, pending ratios, and payload distributions. Measuring when all entries are ACKed does not represent an incident where pending spikes.
 
-Đừng lấy dung lượng payload trung bình nhân số entry rồi coi đó là dung lượng RAM cần mua. Cần đo cả phân vị kích thước lớn, độ nén/encoding thực tế, metadata và biên an toàn. Đưa payload lớn sang kho phù hợp rồi chỉ giữ tham chiếu có thể giảm RAM, nhưng kho payload phải còn dữ liệu tới khi mọi người đọc cần nó đã xong.
+Do not multiply average payload size by entry count and treat that as required RAM. Measure large percentiles, actual encoding/compression, metadata, and safety margins. Moving large payloads to a suitable store and keeping references saves RAM, provided the payload store retains data until every reader needing it finishes.
 
-### 11.1. Phân biệt bộ nhớ logic và tài nguyên tiến trình
+### 11.1. Distinguish Logical Memory from Process Resources
 
-`used_memory` phản ánh bộ nhớ do Redis cấp phát theo số đo của nó; `used_memory_rss` phản ánh RAM cư trú của tiến trình. `mem_not_counted_for_evict` cho biết phần bộ nhớ không dùng trong phép so sánh eviction tương ứng. Các field này và những field bộ nhớ khác được mô tả trong [INFO](https://redis.io/docs/latest/commands/info/).
+`used_memory` reflects memory allocated by Redis per its own accounting; `used_memory_rss` reflects resident process RAM. `mem_not_counted_for_evict` shows memory excluded from corresponding eviction comparisons. These and other memory fields are described in [INFO](https://redis.io/docs/latest/commands/info/).
 
-Vì vậy `maxmemory` không phải một trần tuyệt đối của RSS hay toàn bộ bộ nhớ hệ điều hành/container. Cần chừa chỗ cho hoạt động nền và kiểm tra giới hạn triển khai, nếu không tiến trình vẫn có thể bị hệ điều hành kết thúc trước khi cơ chế kiểm soát ở ứng dụng hoạt động như dự kiến.
+Hence `maxmemory` is not a hard cap on RSS or total OS/container memory. Leave headroom for background work and check deployment limits, or the OS may kill the process before application controls trigger as intended.
 
-## 12. Buffer và kết nối cũng có thể trở thành backlog
+## 12. Buffers and Connections Can Also Become Backlog
 
-Một producer dùng pipeline khổng lồ có thể chuyển backlog từ danh sách công việc sang buffer lệnh. Một client đọc kết quả chậm có thể khiến Redis giữ output buffer. Pub/Sub không có lịch sử pending như Streams, nhưng subscriber chậm vẫn có thể tạo áp lực buffer và bị ngắt kết nối khi vượt chính sách.
+A producer using huge pipelines can shift backlog from job lists into command buffers. A client reading results slowly can force Redis to hold output buffers. Pub/Sub lacks Streams' pending history, yet slow subscribers still build buffer pressure and get disconnected when limits are exceeded.
 
-Cần giới hạn kích thước batch, số request đang bay, độ lớn response và hàng chờ phía client. Những giới hạn buffer, kết nối và cơ chế quản lý client được mô tả tại [Redis client handling](https://redis.io/docs/latest/develop/reference/clients/).
+Bound batch sizes, in-flight requests, response sizes, and client-side queues. Buffer limits, connections, and client management are detailed in [Redis client handling](https://redis.io/docs/latest/develop/reference/clients/).
 
-Một kết nối đang `BLOCK` để đọc Stream cũng là tài nguyên cần quản lý. Không tạo vô hạn reader chỉ vì lệnh chờ không tiêu thụ CPU liên tục. Số kết nối, pool, luồng ứng dụng và khả năng xử lý kết quả vẫn có giới hạn.
+A connection running `BLOCK` to read a Stream is also a managed resource. Never spawn unlimited readers simply because waiting commands do not burn continuous CPU. Connection counts, pools, app threads, and result-handling capacity remain bounded.
 
-Giảm `COUNT` quá thấp có thể làm tăng overhead và giảm throughput; tăng quá cao làm mỗi response lớn và tăng prefetch. Cần tìm điểm phù hợp bằng phép đo thay vì coi `COUNT` là số worker hoặc một giới hạn toàn cục.
+Lowering `COUNT` too much increases overhead and lowers throughput; raising it too high inflates responses and prefetching. Find the right balance via measurement instead of treating `COUNT` as worker count or a global limit.
 
-## 13. Tăng worker chỉ giúp khi có năng lực thật sự ở phía sau
+## 13. Adding Workers Helps Only When Downstream Has Real Capacity
 
-Giả sử mỗi worker dành nhiều thời gian đợi API đối tác. Thêm worker có thể tăng throughput nếu còn ngân sách kết nối và đối tác còn năng lực. Nhưng khi đối tác đã giới hạn tốc độ, thêm worker chỉ tăng timeout, retry và pending.
+Suppose each worker spends most of its time waiting on a partner API. Adding workers can increase throughput if connection budgets and partner capacity allow. Yet once the partner rate-limits, adding workers only increases timeouts, retries, and pending counts.
 
-Một vòng phản hồi xấu thường là:
+A common negative feedback loop:
 
 ```text
-Đối tác chậm → worker lâu hoàn tất → backlog tăng
-     → tăng mạnh số worker → đối tác quá tải hơn
-     → timeout và retry tăng → backlog tăng nhanh hơn
+Slow partner → workers finish slowly → backlog rises
+     → aggressively scale workers → partner more overloaded
+     → timeouts and retries rise → backlog grows faster
 ```
 
-Autoscaling nên nhìn vào cả thời gian hoàn tất, tỷ lệ lỗi, độ trễ đối tác, mức song song và ngân sách tài nguyên. Mục tiêu là tăng `μ` có ích, không chỉ tăng số lần thử hoặc số entry đã đọc.
+Autoscaling should inspect completion times, error rates, partner latency, concurrency, and resource budgets together. The goal is increasing useful `μ`, not merely attempts or reads.
 
-Partitioning cũng không tự giải quyết mọi điểm nóng. Một partition bị một khách hàng lớn chiếm dụng có thể đầy trong khi partition khác còn trống. Cần quan sát và có quota theo khách hàng hoặc loại công việc; nếu có yêu cầu thứ tự, việc chia thêm partition phải giữ đúng hợp đồng thứ tự đó.
+Partitioning also does not fix every hot spot. One partition dominated by one large customer can fill up while other partitions sit idle. Monitor and enforce per-customer or per-job-type quotas; if ordering is required, adding partitions must preserve that ordering contract.
 
-## 14. Quy trình ứng phó khi tồn đọng tăng nhanh
+## 14. Incident Response Runbook for Rapid Backlog Growth
 
-Một phản ứng vận hành có thứ tự:
+An orderly operational response:
 
-1. **Xác nhận vùng đang tích tụ:** chưa giao, pending, retry, JVM hay kho nguồn.
-2. **Giảm nhận trước khi hết chỗ:** áp quota, tạm dừng tải ưu tiên thấp hoặc trả quá tải theo hợp đồng.
-3. **Kiểm tra năng lực hoàn tất:** lỗi đối tác, worker chết, khóa tranh chấp, GC, kết nối hoặc một loại payload chậm.
-4. **Chừa đường phục hồi:** bảo đảm còn tài nguyên ghi kết quả, ACK/bàn giao và quan sát hệ thống.
-5. **Tăng năng lực có giới hạn:** mở dần, theo dõi tỷ lệ hoàn tất và tải xuống hệ phụ thuộc.
-6. **Dọn theo retention đã thống nhất:** không trim công việc cần xử lý chỉ để dashboard bộ nhớ đẹp hơn.
-7. **Mở nhận trở lại từng bước:** theo dõi tốc độ rút backlog và tuổi công việc, dùng ngưỡng mở thấp hơn ngưỡng đóng.
+1. **Confirm where backlog accumulates:** undelivered, pending, retry, JVM, or source store.
+2. **Shed intake before space runs out:** apply quotas, pause low-priority load, or return overload per contract.
+3. **Inspect completion capacity:** partner errors, dead workers, lock contention, GC, connections, or a slow payload type.
+4. **Preserve recovery room:** ensure resources remain to write results, ACK/handoff, and observe the system.
+5. **Scale capacity within limits:** ramp up gradually while watching completion rates and downstream load.
+6. **Clean up per agreed retention:** never trim active work solely to make memory dashboards look better.
+7. **Reopen intake in steps:** track drain speed and job age, using a lower reopen threshold than the closing threshold.
 
-Không dùng `FLUSHDB`, xóa cả Stream hoặc ACK hàng loạt như cách xử lý mặc định. Những thao tác đó thay đổi trách nhiệm nghiệp vụ, có thể biến lỗi quá tải thành mất dữ liệu đã cam kết.
+Never use `FLUSHDB`, full Stream deletion, or mass ACKing as default remediation. Those actions alter business responsibility and can turn overload into loss of committed data.
 
-Nếu cần bỏ công việc đã quá hạn, phải có định nghĩa hết hạn và lưu vết cần thiết. Một công việc được loại vì deadline là một kết quả theo hợp đồng; một công việc biến mất vì eviction không được coi là đã xử lý thành công.
+If expired jobs must be discarded, define expiration and required audit trails explicitly. Dropping a job due to deadline is a contract outcome; losing a job to eviction does not count as processed.
 
-## 15. Thực hành: tạo quá tải có kiểm soát
+## 15. Practice: Create Controlled Overload
 
-Trong môi trường thử nghiệm, dùng payload có phân bố kích thước xác định, một Stream, một group và worker có tốc độ giới hạn. Các số dưới đây là tham số bài tập, không phải cấu hình khuyến nghị cho sản xuất.
+In a test environment, use payloads with a known size distribution, one Stream, one group, and rate-limited workers. Numbers below are exercise parameters, not production recommendations.
 
-| Giai đoạn | Tốc độ vào | Năng lực hoàn tất | Điều cần quan sát |
+| Phase | Ingress Rate | Completion Capacity | What to Observe |
 | --- | --- | --- | --- |
-| Ổn định | 800/giây | 1.000/giây | Backlog thấp, độ trễ ổn định |
-| Quá tải | 1.300/giây | 1.000/giây | Tăng khoảng 300 việc/giây |
-| Giảm nhận | 600/giây | 1.000/giây | Backlog rút khoảng 400 việc/giây |
-| Đối tác chậm | 600/giây | Giảm còn 300/giây | Chính sách cần phản ứng với năng lực mới |
+| Steady | 800/sec | 1,000/sec | Low backlog, stable latency |
+| Overload | 1,300/sec | 1,000/sec | Growth ~300 jobs/sec |
+| Throttled intake | 600/sec | 1,000/sec | Backlog drains ~400 jobs/sec |
+| Slow partner | 600/sec | Drops to 300/sec | Policy must react to lower capacity |
 
-Thực hiện thêm các trường hợp:
+Also run these scenarios:
 
-- Giữ payload chưa đổi nhưng thêm group chậm để thấy retention và metadata tăng.
-- Đọc nhanh vào executor chậm để thấy lag giảm nhưng pending/heap tăng.
-- Áp admission theo chiều dài Stream, xác nhận producer nhận kết quả từ chối khi đạt giới hạn.
-- ACK xong nhưng chưa trim, xác nhận `XLEN` không tự về 0.
-- Thử retention ngắn trên dữ liệu thử và kiểm tra entry pending có thể mất payload.
-- Giảm dung lượng thử nghiệm để kiểm tra đường xử lý lỗi ghi, không chỉ đường thành công.
-- Dừng consumer rồi mở lại, đo thời gian rút backlog khi producer vẫn hoạt động.
-- Cho producer retry sau response không xác định, kiểm tra cơ chế nhận diện công việc trùng.
+- Keep payloads unchanged while adding a slow group to observe retention and metadata growth.
+- Read fast into a slow executor to observe lag dropping while pending/heap rise.
+- Enforce Stream-length admission and verify producers receive rejections at the cap.
+- ACK without trimming to verify `XLEN` does not drop to 0 by itself.
+- Test short retention on test data and verify pending entries can lose payloads.
+- Lower test memory limits to exercise write-error handling, not only the happy path.
+- Stop then restart consumers, measuring drain time while producers stay active.
+- Have producers retry after unknown responses and verify duplicate detection.
 
-Ghi cả tốc độ chấp nhận, tốc độ hoàn tất nghiệp vụ, số lượng theo từng trạng thái, tuổi công việc, bộ nhớ Redis và heap JVM. Một hệ thống xử lý hết dữ liệu sau khi bài thử kết thúc vẫn có thể đã vi phạm SLO hoặc làm mất trách nhiệm phục hồi trong thời gian quá tải.
+Record acceptance rate, business completion rate, counts per state, job age, Redis memory, and JVM heap. A system that clears data after the test ends may still have breached SLOs or lost recovery responsibility during overload.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Vì sao hàng đợi không thể hấp thụ mãi lưu lượng vào lớn hơn năng lực hoàn tất?
-2. Một group có lag bằng 0 nhưng pending rất lớn cho biết điều gì?
-3. Vì sao ACK không tự làm `XLEN` giảm?
-4. Với backlog 300.000, tốc độ nhận 1.000/giây và hoàn tất 1.500/giây, cần khoảng bao lâu để xóa backlog nếu tốc độ giữ nguyên?
-5. `MAXLEN ~ 100000` khác một cổng từ chối ghi khi đạt 100.000 entry như thế nào?
-6. Vì sao chọn `noeviction` vẫn cần xử lý lỗi ghi và admission từ trước?
-7. Tại sao queue JVM hữu hạn chưa đủ nếu reader vẫn đọc Redis không giới hạn?
-8. Trước khi giảm retention hoặc bỏ một group chậm, cần xác định lại trách nhiệm gì?
+1. Why can a queue not absorb ingress higher than completion capacity forever?
+2. What does a group with lag 0 and a huge pending count indicate?
+3. Why does ACKing not automatically reduce `XLEN`?
+4. With a backlog of 300,000, intake 1,000/sec, and completion 1,500/sec, roughly how long does draining take if rates stay constant?
+5. How does `MAXLEN ~ 100000` differ from an intake gate rejecting writes at 100,000 entries?
+6. Why does choosing `noeviction` still require write-error handling and upfront admission control?
+7. Why is a bounded JVM queue insufficient if the reader still reads Redis unboundedly?
+8. Before shrinking retention or removing a slow group, what responsibility must be re-established?
 
-Một hệ thống có backpressure cần biết lượng việc đã nhận, thời gian còn lại, nơi đang giữ trách nhiệm và cách từ chối khi không còn năng lực. Khi các giới hạn đó được nối từ worker về producer, Redis mới đóng vai trò một phần của hệ thống có kiểm soát thay vì một vùng đệm tăng mãi tới lúc hết RAM.
+A system with backpressure must know accepted work volume, remaining time, where responsibility resides, and how to reject when capacity is exhausted. Only when those limits link workers back to producers does Redis act as part of a controlled system rather than a buffer growing until RAM runs out.

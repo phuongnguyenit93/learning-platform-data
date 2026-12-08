@@ -1,46 +1,46 @@
-# Tạo lỗi trộn họ có chủ đích rồi bổ sung cơ chế phát hiện và kiểm thử
+# Intentionally Introducing a Family-Mixing Bug, Then Adding Detection and Tests
 
-Trong **Abstract Factory**, một concrete factory có trách nhiệm tạo các sản phẩm thuộc **cùng một họ**. Ví dụ, `WindowsWidgetFactory` tạo `WindowsButton` và `WindowsCheckbox`; `MacWidgetFactory` tạo `MacButton` và `MacCheckbox`. Client làm việc qua các interface `Button`, `Checkbox` và `WidgetFactory`, nên không cần biết lớp cụ thể.
+In **Abstract Factory**, a concrete factory is responsible for creating products belonging to **the same family**. For example, `WindowsWidgetFactory` creates `WindowsButton` and `WindowsCheckbox`; `MacWidgetFactory` creates `MacButton` and `MacCheckbox`. The client works through the `Button`, `Checkbox`, and `WidgetFactory` interfaces, so it does not need to know concrete classes.
 
-Tuy nhiên, Java chỉ kiểm tra rằng `createButton()` trả về một `Button` và `createCheckbox()` trả về một `Checkbox`. Nếu lập trình viên vô ý để factory Windows trả về một checkbox macOS, chương trình **vẫn có thể biên dịch**. Lỗi trộn họ có thể chỉ xuất hiện khi render giao diện, kết nối tài nguyên hoặc chạy một luồng nghiệp vụ.
+However, Java only checks that `createButton()` returns a `Button` and `createCheckbox()` returns a `Checkbox`. If a developer accidentally lets the Windows factory return a macOS checkbox, the program **can still compile**. A family-mixing bug may surface only when rendering the UI, wiring resources, or executing a business flow.
 
-Bài thuộc chương **Bài tập thực hành** của module **Học về abstract factory trong design pattern**. Bạn sẽ **cố ý tạo lỗi trộn họ**, quan sát vì sao interface chung không tự phát hiện lỗi, sau đó bổ sung **cơ chế kiểm tra ở ranh giới tạo bộ sản phẩm** và viết **kiểm thử tự động** chứng minh lỗi bị bắt. Bài học hướng tới người đã biết cơ bản về interface và lớp trong Java, có thể đọc mã Java 17.
+This lesson belongs to the **Practice Exercises** chapter of the module **Learning about the Abstract Factory design pattern**. You will **intentionally create a family-mixing bug**, observe why shared interfaces do not catch it on their own, then add **a validation check at the product-set creation boundary**, and write **automated tests** proving the bug is caught. The lesson is aimed at learners who know Java interface and class basics and can read Java 17 code.
 
-## 1. Mục tiêu và kết quả cần nộp
+## 1. Objectives and Deliverables
 
-Sau bài thực hành, bạn cần làm được các việc sau:
+After completing this exercise, you should be able to:
 
-1. Giải thích khác biệt giữa **đúng kiểu interface** và **tương thích trong cùng họ sản phẩm**.
-2. Tạo một `BrokenWidgetFactory` trả về `WindowsButton` cùng `MacCheckbox` mà vẫn tuân thủ chữ ký `WidgetFactory`.
-3. Thiết kế một điểm kiểm tra trước khi Client bắt đầu sử dụng bộ sản phẩm; từ chối cặp không cùng họ bằng thông báo dễ hiểu.
-4. Viết test chứng minh **hai factory hợp lệ được chấp nhận** và **factory trộn họ bị từ chối**.
-5. Phân biệt một ràng buộc được **kiểm tra trong lúc chạy** với một ràng buộc được **bảo đảm ngay từ thiết kế API**.
+1. Explain the difference between **interface type conformance** and **compatibility within the same product family**.
+2. Create a `BrokenWidgetFactory` returning `WindowsButton` together with `MacCheckbox` while still conforming to the `WidgetFactory` signature.
+3. Design a checkpoint before the Client begins using the product set; reject mismatched pairs with a clear error message.
+4. Write tests proving **both valid factories are accepted** and **the family-mixing factory is rejected**.
+5. Distinguish a constraint **enforced at runtime** from a constraint **guaranteed directly by API design**.
 
-Sản phẩm bàn giao là mã Java 17 mô phỏng factory và widget, bộ test JUnit 5, bảng kết quả thử nghiệm và một đoạn giải thích lựa chọn cơ chế phát hiện.
+Deliverables are Java 17 code simulating factories and widgets, a JUnit 5 test suite, a test result table, and a short explanation of the chosen detection mechanism.
 
-### Điều kiện hoàn thành
+### Completion Criteria
 
-| Trường hợp | Kết quả mong muốn |
+| Case | Expected Result |
 | --- | --- |
-| `WindowsWidgetFactory` tạo nút + checkbox Windows | Được chấp nhận |
-| `MacWidgetFactory` tạo nút + checkbox macOS | Được chấp nhận |
-| `BrokenWidgetFactory` tạo nút Windows + checkbox macOS | Bị từ chối trước khi màn hình được dùng |
-| Factory trả về một sản phẩm `null` | Bị từ chối với lỗi rõ ràng |
-| Sản phẩm thiếu thông tin cần thiết để kiểm tra họ | Bị từ chối theo chính sách ví dụ |
-| Hai màn hình cùng dùng factory hợp lệ | Không vô tình chia sẻ trạng thái checkbox nếu yêu cầu mỗi màn hình độc lập |
+| `WindowsWidgetFactory` creates Windows button + checkbox | Accepted |
+| `MacWidgetFactory` creates macOS button + checkbox | Accepted |
+| `BrokenWidgetFactory` creates Windows button + macOS checkbox | Rejected before the screen is used |
+| Factory returns a `null` product | Rejected with a clear error |
+| Product lacks required family verification info | Rejected per the example policy |
+| Two screens share the same valid factory | Do not accidentally share checkbox state when each screen must be independent |
 
-> **Lưu ý an toàn của bài thực hành:** Factory lỗi chỉ dùng trong mã thử nghiệm và kiểm thử. Không biến nó thành một cấu hình được chọn mặc định trong ứng dụng.
+> **Exercise safety note:** The broken factory is solely for experimentation and testing. Do not make it a selectable default configuration in an application.
 
-## 2. Ôn lại mô hình Abstract Factory trước khi gây lỗi
+## 2. Reviewing the Abstract Factory Model Before Introducing the Bug
 
-Ta sử dụng hai **loại sản phẩm** và hai **họ sản phẩm**:
+We use two **product types** and two **product families**:
 
-| Họ | Loại `Button` | Loại `Checkbox` |
+| Family | `Button` Type | `Checkbox` Type |
 | --- | --- | --- |
 | Windows | `WindowsButton` | `WindowsCheckbox` |
 | macOS | `MacButton` | `MacCheckbox` |
 
-Client `SettingsScreen` cần hiển thị nút Lưu, bật/tắt thông báo và thực hiện hành động Lưu. Client chỉ biết:
+The client `SettingsScreen` needs to display a Save button, toggle notifications, and trigger the Save action. The client knows only:
 
 ```java
 interface Button {
@@ -61,7 +61,7 @@ interface WidgetFactory {
 }
 ```
 
-Không có chữ ký nào trong ba interface trên nói rằng một `Button` và một `Checkbox` phải cùng Windows hay cùng macOS. Đó là **bất biến ở mức tập hợp sản phẩm**, thường được kỳ vọng từ một concrete factory.
+None of the signatures in those three interfaces state that a `Button` and a `Checkbox` must both be Windows or both be macOS. That is a **product-set invariant**, normally expected from a concrete factory.
 
 ```mermaid
 flowchart TD
@@ -79,13 +79,13 @@ flowchart TD
     E --> MX
 ```
 
-Đường đi từ `BrokenWidgetFactory` tới `WindowsButton` và `MacCheckbox` là lỗi cố ý. Mỗi giá trị trả về vẫn có kiểu hợp lệ; vấn đề nằm ở **sự kết hợp**.
+The paths from `BrokenWidgetFactory` to `WindowsButton` and `MacCheckbox` represent the intentional bug. Each return value still has a valid type; the problem lies in **the combination**.
 
-## 3. Phần A — Cố ý tạo lỗi và quan sát
+## 3. Part A — Intentionally Creating and Observing the Bug
 
-### A1. Viết một factory sai
+### A1. Write a Broken Factory
 
-Giả sử đã có bốn concrete product như bảng trên. Ta cố tình viết:
+Suppose the four concrete products from the table already exist. We intentionally write:
 
 ```java
 final class BrokenWidgetFactory implements WidgetFactory {
@@ -96,21 +96,21 @@ final class BrokenWidgetFactory implements WidgetFactory {
 
     @Override
     public Checkbox createCheckbox() {
-        return new MacCheckbox(); // Cố ý sai họ
+        return new MacCheckbox(); // Intentionally wrong family
     }
 }
 ```
 
-Đoạn mã vẫn thỏa mãn hai quy tắc của trình biên dịch:
+The code still satisfies both compiler rules:
 
-- `WindowsButton` triển khai `Button`, nên có thể trả về dưới kiểu `Button`.
-- `MacCheckbox` triển khai `Checkbox`, nên có thể trả về dưới kiểu `Checkbox`.
+- `WindowsButton` implements `Button`, so it can be returned as `Button`.
+- `MacCheckbox` implements `Checkbox`, so it can be returned as `Checkbox`.
 
-**Câu hỏi A:** Có phải `implements WidgetFactory` tự bảo đảm `createButton()` và `createCheckbox()` cùng họ? Vì sao?
+**Question A:** Does `implements WidgetFactory` automatically guarantee that `createButton()` and `createCheckbox()` share the same family? Why or why not?
 
-### A2. Quan sát khi chưa có guard
+### A2. Observing Without a Guard
 
-Một client chưa có cơ chế phát hiện có thể làm:
+A client lacking detection might do:
 
 ```java
 WidgetFactory factory = new BrokenWidgetFactory();
@@ -120,19 +120,19 @@ Checkbox checkbox = factory.createCheckbox();
 System.out.println(button.render() + " / " + checkbox.render());
 ```
 
-Kết quả minh họa:
+Sample output:
 
 ```text
 WindowsButton / MacCheckbox
 ```
 
-Ví dụ này dùng chuỗi `render()` để lỗi dễ thấy. Trong UI thật, sự khác biệt có thể tinh vi hơn như font, phím tắt, event loop hoặc native context. Trong các hệ thống khác, trộn một `Transaction` với một `Statement` thuộc kết nối khác có thể gây sai hành vi mà không hề có nhãn trực quan.
+This example uses `render()` strings so the bug is obvious. In real UIs, the mismatch can be subtler, such as fonts, keyboard shortcuts, event loops, or native contexts. In other systems, mixing a `Transaction` with a `Statement` from a different connection can cause incorrect behavior without any visible label at all.
 
-**Câu hỏi B:** Nếu cả hai lớp đều trả về chuỗi `"Widget"`, lỗi có biến mất không? Hãy phân biệt *không nhìn thấy lỗi* với *bộ sản phẩm đã tương thích*.
+**Question B:** If both classes returned the string `"Widget"`, would the bug disappear? Distinguish *not seeing the bug* from *having a compatible product set*.
 
-## 4. Phần B — Thiết kế cơ chế phát hiện tại ranh giới
+## 4. Part B — Designing a Boundary Detection Mechanism
 
-Trong bài tập này, ta giả định tập concrete product do chính thư viện kiểm soát. Mỗi sản phẩm mang một dấu nhận diện họ **ở lớp nội bộ**. Client không được biết `WindowsButton` hay `MacCheckbox`; thay vào đó, một hàm kiểm tra nội bộ xác nhận:
+In this exercise, we assume the library controls the set of concrete products. Each product carries a family identifier **at an internal layer**. The client must not know `WindowsButton` or `MacCheckbox`; instead, an internal check confirms:
 
 \[
 \operatorname{family}(\text{button})
@@ -142,11 +142,11 @@ Trong bài tập này, ta giả định tập concrete product do chính thư vi
 \operatorname{family}(\text{factory})
 \]
 
-Kiểm tra này chỉ mang ý nghĩa nếu các nhãn họ được cài đặt trung thực và nhất quán. Nó bắt được lỗi phối hợp do nhầm triển khai; nó **không chứng minh mọi quy tắc tương thích về hành vi, phiên bản hay tài nguyên**.
+This check is meaningful only if family tags are implemented honestly and consistently. It catches accidental wiring mistakes in implementations; it **does not prove all compatibility rules regarding behavior, versions, or resources**.
 
-### B1. Dữ liệu nhận diện họ
+### B1. Family Identification Metadata
 
-Ta dùng một enum chỉ chứa **mã họ logic**, không chứa native widget:
+We use an enum holding only **logical family codes**, not native widgets:
 
 ```java
 enum Family {
@@ -154,7 +154,7 @@ enum Family {
 }
 ```
 
-Factory có thể thông báo họ dự kiến:
+The factory can advertise its expected family:
 
 ```java
 interface WidgetFactory {
@@ -164,7 +164,7 @@ interface WidgetFactory {
 }
 ```
 
-Mỗi concrete product thực hiện thêm một interface nội bộ `FamilyTagged`, ví dụ:
+Each concrete product additionally implements an internal `FamilyTagged` interface, for example:
 
 ```java
 private interface FamilyTagged {
@@ -172,11 +172,11 @@ private interface FamilyTagged {
 }
 ```
 
-`FamilyTagged` trong mã đầy đủ là **kiểu lồng private** của lớp `Demo`, không phải phương thức bắt buộc nằm trong `Button` hay `Checkbox` public. Cách tổ chức này tránh khiến Client thông thường phải hỏi sản phẩm có phải Windows hay macOS.
+In the complete code, `FamilyTagged` is a **private nested type** inside `Demo`, rather than a required method on the public `Button` or `Checkbox` interfaces. This avoids forcing ordinary clients to ask whether a product is Windows or macOS.
 
-### B2. Kiểm tra khi nhận sản phẩm
+### B2. Checking Products Upon Receipt
 
-Trước khi đưa widget cho logic màn hình sử dụng, chạy kiểm tra:
+Before handing widgets to screen logic, run the check:
 
 ```java
 private static void requireFamily(
@@ -184,37 +184,37 @@ private static void requireFamily(
 ) {
     if (!(product instanceof FamilyTagged tagged)) {
         throw new IllegalArgumentException(
-            role + " không có nhãn họ do thư viện quản lý"
+            role + " lacks a library-managed family tag"
         );
     }
     if (tagged.familyTag() != expected) {
         throw new IllegalArgumentException(
-            role + " khác họ: expected=" + expected
+            role + " family mismatch: expected=" + expected
                 + ", actual=" + tagged.familyTag()
         );
     }
 }
 ```
 
-`SettingsScreen` gọi guard sau khi factory tạo cả hai widget nhưng **trước khi lưu chúng thành trạng thái sử dụng được**. Nếu factory khai báo `WINDOWS` và checkbox gắn `MAC`, constructor thất bại ngay với thông báo có bối cảnh.
+`SettingsScreen` calls the guard after the factory creates both widgets, yet **before storing them as usable state**. If the factory declares `WINDOWS` and the checkbox carries `MAC`, the constructor fails immediately with a contextual error message.
 
-### B3. Vì sao nên kiểm tra ở một ranh giới?
+### B3. Why Check at a Single Boundary?
 
-Không nên viết `if (button instanceof WindowsButton)` trong từng event handler. Điều đó làm Client phụ thuộc các lớp cụ thể và khiến việc thêm họ mới phải sửa mọi màn hình.
+Do not write `if (button instanceof WindowsButton)` inside every event handler. That couples the client to concrete classes and forces edits to every screen whenever a new family is added.
 
-Một điểm kiểm tra tập trung (ví dụ nơi lắp `WidgetSet` hoặc khởi tạo màn hình) giúp:
+A centralized checkpoint (such as assembling a `WidgetSet` or constructing a screen) helps:
 
-- Phát hiện lỗi **sớm**, trước khi có tương tác người dùng.
-- Ghi nhận **loại sản phẩm nào sai** và **họ mong đợi là gì**.
-- Giữ các lời gọi nghiệp vụ như `click()`, `setChecked()`, `isChecked()` độc lập nền tảng.
+- Detect errors **early**, before any user interaction occurs.
+- Report **which product type failed** and **what family was expected**.
+- Keep business calls like `click()`, `setChecked()`, and `isChecked()` platform-independent.
 
-Với sản phẩm có tài nguyên thật, nếu quá trình tạo một phần của bộ sản phẩm thất bại, cần giải phóng phần đã tạo theo hợp đồng vòng đời. Ví dụ console bên dưới không có native resource nên tập trung vào quy tắc phát hiện họ.
+For products holding real resources, if partial creation of a product set fails, already-created parts must be released per lifecycle contracts. The console example below has no native resources, so it focuses on the family-detection rule.
 
-## 5. Lời giải tham khảo Java 17 chạy độc lập
+## 5. Standalone Java 17 Reference Solution
 
-Trước khi xem lời giải, hãy thử tự triển khai các bước A và B. Mã dưới đây có cả factory hợp lệ, factory cố ý sai và guard. Các concrete product là lớp `private` để mã ngoài thư viện không tự ý lắp sản phẩm bằng constructor của chúng.
+Before reading the solution, try implementing parts A and B yourself. The code below includes valid factories, the intentionally broken factory, and the guard. Concrete products are `private` classes so code outside the library cannot casually construct products directly via their constructors.
 
-Tạo tệp `Demo.java` với nội dung:
+Create `Demo.java` with the following contents:
 
 ```java
 import java.util.Objects;
@@ -226,7 +226,7 @@ public final class Demo {
         WINDOWS, MAC
     }
 
-    // 1. Product contracts: Client chỉ dùng hành vi chung.
+    // 1. Product contracts: Client uses shared behavior only.
     public interface Button {
         String render();
         void setOnClick(Runnable action);
@@ -245,7 +245,7 @@ public final class Demo {
         Checkbox createCheckbox();
     }
 
-    // 2. Metadata để kiểm tra, ẩn khỏi public product API.
+    // 2. Metadata for verification, hidden from the public product API.
     private interface FamilyTagged {
         Family familyTag();
     }
@@ -350,7 +350,7 @@ public final class Demo {
         }
     }
 
-    // 3. Concrete factories đúng: mỗi factory tạo một họ.
+    // 3. Valid concrete factories: each creates one family.
     private static final class WindowsWidgetFactory
             implements WidgetFactory {
         @Override
@@ -387,7 +387,7 @@ public final class Demo {
         }
     }
 
-    // 4. Factory sai có chủ đích, vẫn đúng kiểu Java.
+    // 4. Intentionally broken factory, still valid in Java's type system.
     private static final class BrokenWidgetFactory
             implements WidgetFactory {
         @Override
@@ -402,11 +402,11 @@ public final class Demo {
 
         @Override
         public Checkbox createCheckbox() {
-            return new MacCheckbox(); // Sai họ.
+            return new MacCheckbox(); // Wrong family.
         }
     }
 
-    // Factory access: caller dùng interface, không biết concrete class.
+    // Factory access: caller uses interface without knowing concrete classes.
     public static WidgetFactory windowsFactory() {
         return new WindowsWidgetFactory();
     }
@@ -415,29 +415,29 @@ public final class Demo {
         return new MacWidgetFactory();
     }
 
-    // Chỉ dành cho bài tập và test, không dùng làm mặc định.
+    // For exercise and tests only, never use as default.
     public static WidgetFactory brokenFactoryForExercise() {
         return new BrokenWidgetFactory();
     }
 
-    // 5. Guard chạy ở ranh giới tạo bộ sản phẩm.
+    // 5. Guard running at the product-set creation boundary.
     private static void requireFamily(
         Family expected, Object product, String role
     ) {
         if (!(product instanceof FamilyTagged tagged)) {
             throw new IllegalArgumentException(
-                role + " không có nhãn họ do thư viện quản lý"
+                role + " lacks a library-managed family tag"
             );
         }
         if (tagged.familyTag() != expected) {
             throw new IllegalArgumentException(
-                role + " khác họ: expected=" + expected
+                role + " family mismatch: expected=" + expected
                     + ", actual=" + tagged.familyTag()
             );
         }
     }
 
-    // 6. Client vận hành sản phẩm qua abstraction.
+    // 6. Client operates products through abstractions.
     public static final class SettingsScreen {
         private final Button saveButton;
         private final Checkbox notifications;
@@ -484,7 +484,7 @@ public final class Demo {
         }
     }
 
-    // Mô phỏng điều gì xảy ra khi bỏ qua kiểm tra tương thích.
+    // Simulates what happens when compatibility validation is skipped.
     private static String previewWithoutGuard(WidgetFactory factory) {
         return factory.createButton().render()
             + " / " + factory.createCheckbox().render();
@@ -493,7 +493,7 @@ public final class Demo {
     public static void main(String[] args) {
         WidgetFactory broken = brokenFactoryForExercise();
         System.out.println(
-            "Khong co guard: " + previewWithoutGuard(broken)
+            "Without guard: " + previewWithoutGuard(broken)
         );
 
         for (WidgetFactory valid : new WidgetFactory[] {
@@ -511,35 +511,35 @@ public final class Demo {
 
         try {
             new SettingsScreen(broken);
-            throw new AssertionError("Factory sai phai bi tu choi");
+            throw new AssertionError("Broken factory must be rejected");
         } catch (IllegalArgumentException expected) {
-            System.out.println("Guard tu choi: " + expected.getMessage());
+            System.out.println("Guard rejected: " + expected.getMessage());
         }
     }
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 hoặc mới hơn:
+Compile and run with JDK 17 or newer:
 
 ```bash
 javac -encoding UTF-8 Demo.java
 java Demo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
-Khong co guard: WindowsButton / MacCheckbox
+Without guard: WindowsButton / MacCheckbox
 WINDOWS: WindowsButton / WindowsCheckbox; checked=true; saves=1
 MAC: MacButton / MacCheckbox; checked=true; saves=1
-Guard tu choi: Checkbox khác họ: expected=WINDOWS, actual=MAC
+Guard rejected: Checkbox family mismatch: expected=WINDOWS, actual=MAC
 ```
 
-Ở dòng cuối, factory vẫn được truyền như `WidgetFactory` và sản phẩm vẫn có kiểu `Checkbox`. Chính guard nội bộ đã kiểm tra được thông tin **không có trong chữ ký của product interface**.
+On the last line, the factory was still passed as `WidgetFactory` and the product still had type `Checkbox`. It was the internal guard that verified information **not present in the product interface signatures**.
 
-## 6. Phần C — Viết kiểm thử tự động
+## 6. Part C — Writing Automated Tests
 
-Với mã `Demo.java` ở trên, tạo `DemoTest.java` trong nguồn test của một dự án đã cấu hình **JUnit Jupiter 5**. Ví dụ dưới đây dùng `@ParameterizedTest` và `@MethodSource`, vì vậy cần cả thành phần `junit-jupiter-params` trong dependencies test.
+With `Demo.java` above, create `DemoTest.java` in the test source folder of a project configured with **JUnit Jupiter 5**. The example below uses `@ParameterizedTest` and `@MethodSource`, so `junit-jupiter-params` is required in test dependencies.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -567,7 +567,7 @@ class DemoTest {
         );
     }
 
-    @ParameterizedTest(name = "{0}: tao bo san pham dung ho")
+    @ParameterizedTest(name = "{0}: creates product set of matching family")
     @MethodSource("validFactories")
     void acceptsValidFamilies(
         String name, Demo.WidgetFactory factory, String expectedPreview
@@ -685,86 +685,86 @@ class DemoTest {
 }
 ```
 
-### C1. Vì sao cần cả test tốt và test xấu?
+### C1. Why Both Positive and Negative Tests Are Needed
 
-- **Positive tests** với Windows/macOS đảm bảo guard không từ chối những bộ sản phẩm hợp lệ; hệ thống vẫn thực hiện đúng các hành vi `setChecked()`, `click()`.
-- **Negative test** với factory trộn họ chứng minh cơ chế mới thực sự phát hiện lỗi chính đang học; việc test chỉ kiểm tra hai factory đúng là chưa đủ.
-- **Null test** xác nhận xử lý một đầu ra factory không hợp lệ ngay tại ranh giới.
-- **Unknown-product test** xác nhận chính sách từ chối sản phẩm không có dấu nhận diện nội bộ. Đây là chính sách của ví dụ với tập triển khai đóng, không phải quy tắc bắt buộc của mọi Abstract Factory.
-- **Isolation test** bảo vệ vòng đời sản phẩm: cùng một factory có thể tạo nhiều bộ mới mà không làm các màn hình chia sẻ trạng thái ngoài ý muốn.
+- **Positive tests** with Windows/macOS ensure the guard does not reject valid product sets; the system still performs `setChecked()` and `click()` behaviors properly.
+- **Negative test** with the family-mixing factory proves the new mechanism actually catches the target bug; testing only the two valid factories is insufficient.
+- **Null test** confirms handling of an invalid factory output right at the boundary.
+- **Unknown-product test** confirms the policy rejecting products lacking an internal identifier. This is a policy of the closed-implementation example, not a mandatory rule for every Abstract Factory.
+- **Isolation test** protects product lifecycle: the same factory can create multiple fresh sets without screens unexpectedly sharing state.
 
-Thông báo lỗi cũng cần cân nhắc. Kiểm tra một phần thông điệp như `expected=WINDOWS` giúp chẩn đoán chính xác, nhưng trong dự án lớn có thể dùng **exception type** hoặc **mã lỗi ổn định** thay vì khóa mọi test vào nguyên văn chuỗi.
+Error messages require care as well. Asserting partial message fragments such as `expected=WINDOWS` aids diagnostics, though in larger projects you can use **exception types** or **stable error codes** instead of coupling tests to exact message text.
 
-### C2. Ma trận test tối thiểu
+### C2. Minimum Test Matrix
 
-| ID | Factory đầu vào | Dữ liệu tạo ra | Kết quả mong đợi |
+| ID | Input Factory | Generated Data | Expected Outcome |
 | --- | --- | --- | --- |
-| TC01 | Windows đúng | WindowsButton + WindowsCheckbox | PASS |
-| TC02 | macOS đúng | MacButton + MacCheckbox | PASS |
-| TC03 | Broken (khai báo Windows) | WindowsButton + MacCheckbox | Ném `IllegalArgumentException`, xác định Checkbox sai |
-| TC04 | Factory trả `null` | Button là `null` | Ném `NullPointerException` sớm |
-| TC05 | Factory tự tạo product không có tag | Button ngoài bộ triển khai quản lý | Từ chối theo chính sách ví dụ |
-| TC06 | macOS tạo hai màn hình | Mỗi lần tạo widget mới | State giữa hai màn hình độc lập |
+| TC01 | Valid Windows | WindowsButton + WindowsCheckbox | PASS |
+| TC02 | Valid macOS | MacButton + MacCheckbox | PASS |
+| TC03 | Broken (declares Windows) | WindowsButton + MacCheckbox | Throws `IllegalArgumentException`, identifies wrong Checkbox |
+| TC04 | Factory returns `null` | Button is `null` | Throws `NullPointerException` early |
+| TC05 | Factory builds untagged product | Button outside managed implementations | Rejected per example policy |
+| TC06 | macOS creates two screens | New widgets created each time | State between screens is independent |
 
-**Yêu cầu thực hành:** đừng chỉ đọc test rồi giả định nó sẽ chạy xanh. Hãy chạy chúng với JUnit 5 trong môi trường học của bạn, quan sát test đỏ nếu bỏ guard và xanh sau khi khôi phục guard.
+**Practice requirement:** do not merely read the tests and assume they pass. Run them with JUnit 5 in your learning environment, observe the test turn red when the guard is removed, and turn green once the guard is restored.
 
-## 7. Phần D — Thử nghiệm đột biến để kiểm tra chất lượng test
+## 7. Part D — Mutation Experiments to Verify Test Quality
 
-Để chắc chắn test không chỉ xanh do may mắn, hãy thực hiện từng thay đổi có chủ đích, chạy test tương ứng, rồi **hoàn tác thay đổi đó** trước khi làm bước tiếp theo.
+To make sure tests are not passing by sheer luck, apply each intentional change one at a time, run the corresponding test, and **revert that change** before moving to the next step.
 
-| Đột biến cố ý | Test nào cần đỏ? | Điều được kiểm chứng |
+| Intentional Mutation | Which Test Should Fail? | What Is Verified |
 | --- | --- | --- |
-| `BrokenWidgetFactory.createCheckbox()` trả về `MacCheckbox` và bỏ guard | `rejectsIntentionallyMixedFamilyBeforeUse` | Test bắt được lỗi trộn họ |
-| `WindowsWidgetFactory.createCheckbox()` trả `MacCheckbox` | `acceptsValidFamilies` của Windows | Factory “tên đúng” vẫn có thể cài đặt sai |
-| `MacWidgetFactory.createButton()` trả `WindowsButton` | `acceptsValidFamilies` của macOS | Guard kiểm tra cả hai loại sản phẩm |
-| `MacWidgetFactory.createCheckbox()` trả singleton `MacCheckbox` | `twoScreensFromSameFactoryHaveIndependentState` | Kiểm tra vòng đời / state độc lập |
-| `WindowsButton.click()` không gọi callback | `acceptsValidFamilies` của Windows | Test kiểm tra hành vi ngoài nhãn họ |
-| Bỏ kiểm tra `Objects.requireNonNull` cho button | `rejectsNullProductBeforeUse` có thể đổi loại/thời điểm lỗi | Phát hiện thay đổi hợp đồng lỗi |
+| `BrokenWidgetFactory.createCheckbox()` returns `MacCheckbox` and guard is removed | `rejectsIntentionallyMixedFamilyBeforeUse` | Test catches family-mixing bug |
+| `WindowsWidgetFactory.createCheckbox()` returns `MacCheckbox` | Windows case of `acceptsValidFamilies` | A “correctly named” factory can still be implemented wrong |
+| `MacWidgetFactory.createButton()` returns `WindowsButton` | macOS case of `acceptsValidFamilies` | Guard checks both product types |
+| `MacWidgetFactory.createCheckbox()` returns a singleton `MacCheckbox` | `twoScreensFromSameFactoryHaveIndependentState` | Lifecycle / independent state check |
+| `WindowsButton.click()` skips invoking callback | Windows case of `acceptsValidFamilies` | Tests verify behavior beyond family tags |
+| Remove `Objects.requireNonNull` check for button | `rejectsNullProductBeforeUse` may change error type/timing | Detects error-contract regressions |
 
-**Chú ý:** Với mutation về `null`, nếu vẫn có một `NullPointerException` phát sinh ở nơi khác, chỉ assert kiểu ngoại lệ chưa đủ phân biệt lỗi sớm với lỗi muộn. Khi cần bảo vệ hợp đồng báo lỗi chặt chẽ, kiểm tra cả thông điệp hoặc gọi đúng điểm khởi tạo và xác nhận không có side effect ngoài ý muốn.
+**Note:** For the `null` mutation, if a `NullPointerException` still gets thrown elsewhere later, asserting only the exception class cannot distinguish an early error from a late one. When protecting a strict error contract, also verify the message or exact construction failure point and confirm no unintended side effects occur.
 
-## 8. Phần E — Cải tiến kiến trúc sau khi phát hiện lỗi
+## 8. Part E — Architectural Improvements After Bug Detection
 
-Cơ chế `FamilyTagged` ở ví dụ cung cấp một **guard runtime** khi thư viện sở hữu toàn bộ các concrete product. Nó hữu ích để học nguyên tắc nhưng có giới hạn:
+The `FamilyTagged` mechanism in the example provides a **runtime guard** when the library owns all concrete products. It is useful for learning the principle, yet has limitations:
 
-1. **Tag không chứng minh tính đúng tuyệt đối.** Một `MacCheckbox` bị cài nhầm `familyTag() = WINDOWS` sẽ vượt guard dù hành vi vẫn không phù hợp. Cần test contract và integration.
-2. **Tập triển khai bị đóng.** `FamilyTagged` là interface `private`, nên product từ plugin bên ngoài không thể khai báo triển khai nó theo cách thông thường. Vì thế ví dụ chủ động **từ chối** product ngoài thư viện.
-3. **Kiểm tra lúc chạy.** Bug đã qua bước biên dịch và chỉ bị phát hiện khi lắp màn hình. Đó là điểm tốt hơn việc lỗi tới lúc người dùng nhấn nút, nhưng chưa mạnh bằng API hạn chế hẳn đường tạo bộ sai.
-4. **Bảo đảm còn phụ thuộc vòng đời và môi trường.** Hai product cùng `WINDOWS` có thể vẫn dùng các context khác nhau không tương thích, hoặc đòi hỏi các phiên bản API khác nhau.
+1. **A tag does not prove absolute correctness.** A `MacCheckbox` mistakenly given `familyTag() = WINDOWS` will pass the guard even though its behavior remains wrong. Contract and integration tests are still needed.
+2. **Closed implementation set.** `FamilyTagged` is a `private` interface, so external plugin products cannot implement it through normal means. Hence the example proactively **rejects** external products.
+3. **Runtime checking.** The bug passes compilation and is caught only when assembling the screen. That beats failing when the user clicks a button, though it is weaker than an API that forbids creating mismatched sets altogether.
+4. **Guarantees also depend on lifecycle and environment.** Two products both tagged `WINDOWS` might still rely on incompatible contexts or require different API versions.
 
-Nếu cần kiến trúc sản xuất, cân nhắc các hướng bổ sung:
+For production architecture, consider these additional directions:
 
-### E1. Hạn chế constructor để caller không trộn hai sản phẩm
+### E1. Restrict Constructors So Callers Cannot Mix Two Products
 
-Thiết kế Client nhận **một factory** hoặc một **family handle**:
+Design the Client to receive **one factory** or one **family handle**:
 
 ```java
 SettingsScreen(WidgetFactory factory)
 ```
 
-Tránh mở constructor công khai sau nếu nghiệp vụ không thực sự cần ghép product tùy ý:
+Avoid exposing the following public constructor unless business requirements genuinely need arbitrary product mixing:
 
 ```java
 SettingsScreen(Button button, Checkbox checkbox)
 ```
 
-Constructor thứ hai cho phép caller lấy button từ Windows và checkbox từ macOS rồi truyền vào mà không qua factory. Khi có nhiều nơi tiêu thụ sản phẩm, hãy tập trung việc lắp bộ tương thích tại một nơi.
+The second constructor allows callers to grab a button from Windows and a checkbox from macOS and pass them in while bypassing the factory. When multiple places consume products, centralize compatible set assembly in one place.
 
-### E2. Chọn họ tại composition root
+### E2. Select the Family at the Composition Root
 
-Ứng dụng quyết định một `WidgetFactory` cho màn hình tại điểm cấu hình, chẳng hạn theo hệ điều hành hoặc theme. Các event handler không cần tự `new WindowsButton()` hoặc phân nhánh theo kiểu concrete.
+The application decides on a single `WidgetFactory` for the screen at its configuration point, for example based on OS or theme. Event handlers never call `new WindowsButton()` or branch on concrete types.
 
-### E3. Nếu cần plugin, phải có giao thức xác thực công khai
+### E3. If Plugins Are Needed, Provide a Public Validation Protocol
 
-Không thể đồng thời yêu cầu plugin bên ngoài cài `FamilyTagged` mà lại giữ interface đó `private`. Khi cần third-party factory, hãy thiết kế một **extension contract** rõ ràng: chẳng hạn `ProductDescriptor` chứa family ID, version, context/capability, registry chỉ chấp nhận bộ sản phẩm đầy đủ. Cần thêm integration tests để xác minh hành vi; chỉ so khớp family ID là chưa đủ.
+You cannot simultaneously require third-party plugins to implement `FamilyTagged` while keeping that interface `private`. When third-party factories are needed, design an explicit **extension contract**: such as a `ProductDescriptor` holding family ID, version, and context/capabilities, with a registry accepting only complete product sets. Add integration tests to verify behavior; matching family IDs alone is insufficient.
 
-### E4. Dùng generic hoặc sealed types khi cần bảo vệ ở compile time
+### E4. Use Generics or Sealed Types When Compile-Time Protection Is Needed
 
-Với tập họ đóng, có thể thiết kế các kiểu marker theo họ hoặc mô hình `sealed` để giảm tổ hợp không hợp lệ. Nhưng đây là lựa chọn nâng cao: Java có type erasure và các unchecked cast vẫn có thể làm suy yếu ràng buộc. Đừng thêm tầng generic phức tạp nếu factory/constructor đã bảo vệ đủ trường hợp thực tế.
+With a closed set of families, you can design family-typed markers or `sealed` models to reduce invalid combinations. However, this is an advanced option: Java's type erasure and unchecked casts can still weaken guarantees. Avoid adding complex generic layers if factories and constructors already protect practical cases adequately.
 
-### E5. Gộp khâu lắp ráp và xác thực thành một đơn vị
+### E5. Combine Assembly and Validation Into a Single Unit
 
-Một hướng khác là factory cấp một `WidgetSet` đã được xác thực:
+Another approach is having the factory hand out an already-validated `WidgetSet`:
 
 ```java
 record WidgetSet(Button button, Checkbox checkbox) {
@@ -775,61 +775,61 @@ record WidgetSet(Button button, Checkbox checkbox) {
 }
 ```
 
-`WidgetSet` trên **chỉ kiểm tra khác null**, chưa tự kiểm tra cùng họ. Nếu dùng cách này, cần đặt guard tại **điểm tạo `WidgetSet` được kiểm soát** và tránh công khai constructor cho phép caller lắp cặp tùy ý. Một record public với constructor public như ví dụ nhỏ này không tự chống được việc trộn họ.
+`WidgetSet` above **only checks for non-null**, and does not automatically check same-family membership. If using this approach, place the guard at a **controlled `WidgetSet` creation point** and avoid exposing a public constructor that lets callers pair arbitrary instances. A public record with a public constructor like this small snippet does not prevent family mixing on its own.
 
-## 9. Hướng dẫn suy luận nguyên nhân khi test thất bại
+## 9. Troubleshooting Guide When Tests Fail
 
-| Hiện tượng | Nơi kiểm tra đầu tiên | Hướng xử lý |
+| Symptom | First Place to Check | Resolution |
 | --- | --- | --- |
-| Test BrokenFactory vẫn tạo được màn hình | Guard có được gọi trước khi gán sản phẩm vào Client? | Đặt kiểm tra tại ranh giới nhận bộ sản phẩm |
-| Test Windows thất bại với `actual=MAC` | `WindowsWidgetFactory.createCheckbox()` | Kiểm tra nó đã trả đúng concrete product |
-| Test đúng bị từ chối vì “không có nhãn” | Product có triển khai `FamilyTagged` nội bộ không? | Cập nhật giao thức xác thực hoặc làm rõ chính sách plugin |
-| Test state giữa hai màn hình thất bại | Factory trả singleton có state không? | Tạo widget mới hoặc quy định scope đúng |
-| Test click thất bại nhưng guard vẫn pass | Callback `setOnClick()` và `click()` có đúng hợp đồng không? | Sửa hành vi concrete product; family tag không thay thế contract test |
-| Ngoại lệ chỉ xuất hiện khi người dùng thao tác | Kiểm tra có đang thực hiện sau khi UI đã hiển thị không | Chuyển kiểm tra sớm hơn, cân nhắc cleanup khi tạo một phần |
+| BrokenFactory test still creates the screen | Is the guard called before assigning products to Client fields? | Place check at the product-set receipt boundary |
+| Windows test fails with `actual=MAC` | `WindowsWidgetFactory.createCheckbox()` | Check that it returns the right concrete product |
+| Valid test rejected for “lacking tag” | Do products implement the internal `FamilyTagged`? | Update validation protocol or clarify plugin policy |
+| Cross-screen state test fails | Is the factory returning a stateful singleton? | Create new widgets or define proper scoping |
+| Click test fails even though guard passes | Are `setOnClick()` and `click()` implemented per contract? | Fix concrete product behavior; family tags do not replace contract tests |
+| Exception occurs only on user interaction | Is validation happening after UI is already displayed? | Move validation earlier; consider cleanup on partial creation |
 
-Một guard có ích phải giải quyết **nguyên nhân cần phát hiện** mà không che lỗi bằng fallback âm thầm như “nếu checkbox macOS thì đổi thành Windows”. Fallback như vậy có thể làm mất trạng thái hoặc che sai cấu hình, khiến sự cố khó truy ra.
+A useful guard must address the **root defect to be caught** without masking bugs through silent fallbacks like “if the checkbox is macOS, swap it to Windows.” Such fallbacks can discard state or hide misconfigurations, making incidents hard to trace.
 
-## 10. Câu hỏi tự đánh giá
+## 10. Self-Assessment Questions
 
-**1. Vì sao đoạn mã sai vẫn biên dịch?**
+**1. Why does the broken code still compile?**
 
-Vì Java chỉ kiểm tra kiểu trả về ở từng phương thức: `WindowsButton` là `Button` và `MacCheckbox` là `Checkbox`. Interface `WidgetFactory` chưa biểu diễn mối quan hệ cùng họ giữa hai giá trị đó.
+Because Java checks return types per method: `WindowsButton` is a `Button` and `MacCheckbox` is a `Checkbox`. The `WidgetFactory` interface does not express the same-family relationship between those two return values.
 
-**2. Nếu `BrokenWidgetFactory.family()` trả `MAC` thay vì `WINDOWS`, guard còn phát hiện không?**
+**2. If `BrokenWidgetFactory.family()` returned `MAC` instead of `WINDOWS`, would the guard still catch it?**
 
-Có, trong ví dụ hiện tại. `WindowsButton` gắn `WINDOWS`, khác `MAC`; guard sẽ từ chối ở sản phẩm `Button`.
+Yes, in the current example. `WindowsButton` is tagged `WINDOWS`, differing from `MAC`; the guard will reject it at the `Button` product.
 
-**3. Nếu cả `Button` và `Checkbox` đều khai tag `WINDOWS` nhưng một sản phẩm thực chất dùng native context macOS, guard có đủ không?**
+**3. If both `Button` and `Checkbox` declare the `WINDOWS` tag while one product actually uses a macOS native context, is the guard enough?**
 
-Không. Tag chỉ là metadata do implementation cung cấp; cần kiểm thử hành vi, context và kiểm tra tích hợp thích hợp.
+No. The tag is merely metadata supplied by the implementation; proper behavioral, context, and integration tests are still required.
 
-**4. Vì sao Client không nên dùng `instanceof WindowsButton` để kiểm tra mọi nơi?**
+**4. Why shouldn't the Client use `instanceof WindowsButton` everywhere to check?**
 
-Vì Client sẽ phải biết tên các concrete class, khó thêm họ mới và dễ rải logic phụ thuộc nền tảng. Nên đặt kiểm tra ở ranh giới cấu hình/lắp ráp.
+Because the Client would then depend on concrete class names, making new families hard to add and scattering platform-dependent logic. Keep checks at the configuration/assembly boundary.
 
-**5. Có bắt buộc mọi dự án Abstract Factory phải thêm `family()` hay `FamilyTagged` không?**
+**5. Must every Abstract Factory project add `family()` or `FamilyTagged`?**
 
-Không. Đây là một lựa chọn cho bài tập phát hiện lỗi runtime. Với thiết kế factory đóng, constructor hạn chế và contract/integration tests đủ mạnh, có thể không cần đưa family metadata vào sản phẩm.
+No. That is one choice for a runtime bug-detection exercise. With closed factory designs, restricted constructors, and strong contract/integration tests, putting family metadata on products may be unnecessary.
 
-## 11. Bài tập mở rộng
+## 11. Extension Exercises
 
-**Mức 1 — Thay lỗi tại vị trí khác.** Sửa `BrokenWidgetFactory` để tạo `MacButton` và `WindowsCheckbox`, vẫn khai báo họ `WINDOWS`. Viết test xác nhận guard từ chối ngay ở `Button` và thông báo gồm `expected=WINDOWS`, `actual=MAC`.
+**Level 1 — Move the bug to a different product.** Modify `BrokenWidgetFactory` to create `MacButton` and `WindowsCheckbox`, still declaring family `WINDOWS`. Write a test confirming the guard rejects right at `Button` with a message containing `expected=WINDOWS`, `actual=MAC`.
 
-**Mức 2 — Giải quyết lỗi ở cấu hình.** Xây dựng một `WidgetFactoryRegistry` chọn đúng factory theo `Family`. Chỉ cho Client nhận factory từ registry; giữ các concrete factory ở phạm vi nội bộ. Viết test chứng minh hai lựa chọn hợp lệ và trường hợp đầu vào `null` được xử lý rõ ràng.
+**Level 2 — Solve the bug at configuration.** Build a `WidgetFactoryRegistry` that selects the right factory by `Family`. Allow the Client to obtain factories only from the registry; keep concrete factories internal. Write tests proving both valid selections work and `null` input is handled clearly.
 
-**Mức 3 — Thêm loại sản phẩm.** Tạo `Dialog` và hai triển khai `WindowsDialog`, `MacDialog`; thêm `createDialog()` vào `WidgetFactory`. Tạo một factory lỗi trả về dialog khác họ, bổ sung guard/test để tránh việc chỉ kiểm tra `Button` và `Checkbox`.
+**Level 3 — Add a product type.** Create `Dialog` and two implementations, `WindowsDialog` and `MacDialog`; add `createDialog()` to `WidgetFactory`. Create a broken factory returning a dialog from the wrong family, and add guards/tests so checks do not stop at `Button` and `Checkbox`.
 
-**Mức 4 — Phân tích rủi ro thật.** Thay bối cảnh UI bằng báo cáo: một factory tạo `Formatter` và `Exporter` của cùng định dạng PDF/HTML. Mô tả trường hợp formatter PDF được ghép với exporter HTML; thiết kế cơ chế kiểm tra phù hợp với version và protocol. Trình bày lý do vì sao chỉ một trường `familyId` có thể chưa đủ.
+**Level 4 — Real-world risk analysis.** Replace the UI context with reporting: a factory creates `Formatter` and `Exporter` for the same PDF/HTML format. Describe a case where a PDF formatter is paired with an HTML exporter; design a validation mechanism covering version and protocol. Explain why a single `familyId` field alone can fall short.
 
-## 12. Tiêu chí tự chấm
+## 12. Self-Grading Criteria
 
-| Tiêu chí | Tỷ trọng | Bằng chứng cần có |
+| Criterion | Weight | Required Evidence |
 | --- | ---: | --- |
-| Tạo được lỗi trộn họ đúng mục tiêu | 20% | Factory sai vẫn biên dịch; quan sát cặp Windows/Mac |
-| Guard chạy đúng ranh giới và báo lỗi rõ | 25% | Không cho tạo `SettingsScreen` với factory sai |
-| Positive/negative tests có ý nghĩa | 25% | Test đúng cho hai họ, test đỏ khi bỏ guard |
-| Không làm Client phụ thuộc concrete class | 15% | Client giữ `Button`, `Checkbox`, `WidgetFactory` |
-| Phân tích giới hạn và cải tiến | 15% | Giải thích tag không đủ, constructor/factory lifecycle và plugin |
+| Successfully introduce targeted family-mixing bug | 20% | Broken factory compiles; Windows/Mac pair observed |
+| Guard runs at right boundary with clear error | 25% | Prevents constructing `SettingsScreen` with broken factory |
+| Meaningful positive/negative tests | 25% | Valid tests pass for both families; test fails when guard is removed |
+| Client not coupled to concrete classes | 15% | Client keeps `Button`, `Checkbox`, `WidgetFactory` only |
+| Analysis of limitations and improvements | 15% | Explains why tags are insufficient, constructor/factory lifecycle, and plugins |
 
-**Ghi nhớ:** Abstract Factory giúp tạo sản phẩm theo **họ**, nhưng việc cùng thực hiện các product interface không tự bảo đảm các sản phẩm được ghép **đúng họ**. Hãy tạo lỗi trộn họ một cách có kiểm soát để hiểu giới hạn đó, thêm cơ chế phát hiện tại điểm lắp ráp, và viết cả test chấp nhận bộ đúng lẫn test từ chối bộ sai. Khi áp dụng vào dự án thật, hãy kết hợp kiểm soát API, vòng đời và kiểm thử hợp đồng để bảo vệ tính tương thích của cả họ sản phẩm.
+**Remember:** Abstract Factory helps create products by **family**, yet merely implementing shared product interfaces does not guarantee products are paired **within the right family**. Intentionally introduce a family-mixing bug in a controlled way to understand that limit, add detection at the assembly boundary, and write tests that both accept valid sets and reject mismatched ones. When applying this to real projects, combine API control, lifecycle management, and contract testing to safeguard full-family compatibility.

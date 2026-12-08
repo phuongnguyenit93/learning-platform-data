@@ -1,96 +1,96 @@
-# Giữ và khôi phục ngữ cảnh quan sát trong xử lý bất đồng bộ (AOP)
+# Preserving and Restoring Observation Context in Asynchronous Processing (AOP)
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Khi một lời gọi được quan sát bằng **Aspect-Oriented Programming (AOP)** chuyển công việc sang một luồng hoặc tác vụ khác, thông tin dùng để liên kết log, trace và phép đo rất dễ bị mất, dùng nhầm hoặc tồn tại quá lâu. Bài này trình bày cách **chụp (capture), truyền (propagate), gắn (install), khôi phục (restore) và kết thúc (finish)** ngữ cảnh quan sát qua các ranh giới bất đồng bộ.
+When a call observed by **Aspect-Oriented Programming (AOP)** hands off work to another thread or task, information used to correlate logs, traces, and metrics is easily lost, misused, or kept alive too long. This lesson presents how to **capture, propagate, install, restore, and finish** observation context across asynchronous boundaries.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vì sao advice bao quanh một lời gọi không tự động bao quanh toàn bộ thời gian chạy bất đồng bộ.
-- Truyền ngữ cảnh đúng cách qua executor, tác vụ và callback; tránh lẫn ngữ cảnh giữa những request dùng chung luồng.
-- Phân biệt **khôi phục trạng thái cục bộ của luồng** với **kết thúc span hoặc observation**.
-- Thiết kế advice ghi nhận kết quả khi tác vụ *thực sự hoàn tất*, bao gồm lỗi và hủy.
-- Kiểm tra tính đúng đắn và rủi ro về hiệu năng, bảo mật của việc lan truyền ngữ cảnh.
+- Explain why advice wrapping a call does not automatically wrap the entire asynchronous runtime duration.
+- Propagate context properly across executors, tasks, and callbacks; avoid mixing context between requests sharing a thread.
+- Distinguish **restoring thread-local state** from **finishing a span or observation**.
+- Design advice that records outcomes when the task *actually completes*, including errors and cancellations.
+- Verify correctness and evaluate performance and security risks of context propagation.
 
-Đây là AOP ở mức khái niệm và kỹ thuật chung. Ví dụ chạy bằng Java 17, sử dụng JDK dynamic proxy làm cơ chế chặn lời gọi; mô hình có thể áp dụng tương tự cho các kiểu weaving/interception khác nếu chúng hỗ trợ join point tương ứng.
+This covers AOP at a general conceptual and technical level. Examples run on Java 17 using JDK dynamic proxies as the interception mechanism; the model applies similarly to other weaving/interception styles that support corresponding join points.
 
-## 2. Ngữ cảnh quan sát là gì?
+## 2. What Is Observation Context?
 
-**Ngữ cảnh quan sát (observation context)** là tập dữ liệu đi kèm một đơn vị công việc để các tín hiệu quan sát có thể được liên kết với nhau. Một ngữ cảnh thường chứa:
+**Observation context** is the set of data accompanying a unit of work so that observability signals can be correlated. A context typically contains:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Trace ID | Liên kết các span thuộc cùng một hành trình xử lý |
-| Span ID và parent span ID | Biểu diễn quan hệ cha–con giữa các bước |
-| Correlation/request ID | Ghép các dòng log hoặc sự kiện có liên quan |
-| Baggage/thuộc tính truyền kèm | Mang một số thông tin cần thiết giữa các ranh giới, có kiểm soát |
-| Trạng thái lấy mẫu và các cờ trace | Hỗ trợ quyết định thu thập dữ liệu quan sát |
+| Trace ID | Links spans belonging to the same processing journey |
+| Span ID and parent span ID | Represents parent–child relationships between steps |
+| Correlation/request ID | Connects related log lines or events |
+| Baggage/propagated attributes | Carries selected necessary information across boundaries in a controlled way |
+| Sampling state and trace flags | Supports observability collection decisions |
 
-**Ngữ cảnh** khác với **span**: ngữ cảnh mang danh tính và quan hệ cần thiết để tiếp tục công việc; span là bản ghi một hoạt động có thời điểm bắt đầu/kết thúc, trạng thái, thuộc tính và sự kiện. Một span có thể kết thúc trong khi bản chụp ngữ cảnh vẫn tồn tại ở nơi khác; giữ bản chụp không có nghĩa là span còn chạy.
+**Context** differs from a **span**: context carries the identity and relationships needed to continue work; a span is a record of an activity with start/end times, status, attributes, and events. A span can finish while a snapshot of the context still exists elsewhere; holding a snapshot does not mean the span is still running.
 
-**Ngữ cảnh** cũng khác với nơi lưu trữ nó. Một `ThreadLocal` hoặc ngữ cảnh log kiểu MDC chỉ là cách đặt dữ liệu vào *luồng hiện tại*; nó không tự gửi dữ liệu sang luồng khác. Trong hệ thống phân tán, sự truyền tiếp thường dùng các trường của giao thức, chẳng hạn `traceparent` và `tracestate` theo W3C Trace Context; đó là ranh giới mạng, khác với việc chuyển task trong cùng JVM.
+**Context** also differs from where it is stored. A `ThreadLocal` or MDC-style logging context is merely a way to place data on the *current thread*; it does not automatically send data to another thread. In distributed systems, propagation commonly uses protocol fields such as `traceparent` and `tracestate` per W3C Trace Context; that is a network boundary, distinct from handing off a task within the same JVM.
 
-Không nên mặc định mang theo cả đối tượng request, dữ liệu cá nhân, token hoặc quyền truy cập. Dữ liệu phục vụ quan sát cần tối thiểu, bất biến khi có thể, và có chính sách vòng đời rõ ràng.
+You should not by default carry entire request objects, personal data, tokens, or access credentials. Data serving observability should be minimal, immutable where possible, and governed by a clear lifecycle policy.
 
-## 3. Vì sao advice đồng bộ chưa đủ?
+## 3. Why Is Synchronous Advice Not Enough?
 
-Xét một phương thức:
+Consider a method:
 
 ```java
 CompletableFuture<Result> loadAsync(String id);
 ```
 
-Một `around advice` thông thường thực hiện:
+A typical `around advice` performs:
 
-1. Ghi nhận thời điểm bắt đầu.
-2. Gọi `proceed()` (hoặc phương thức đích qua interceptor).
-3. Nhận ngay một `CompletableFuture<Result>` **chưa hoàn tất**.
-4. Chạy `finally` và trả kết quả là future.
-5. Sau đó, ở một luồng khác, tác vụ mới thành công hoặc thất bại.
+1. Record the start timestamp.
+2. Call `proceed()` (or the target method through an interceptor).
+3. Immediately receive an **incomplete** `CompletableFuture<Result>`.
+4. Run `finally` and return the future.
+5. Later, on another thread, the task succeeds or fails.
 
-Nếu đóng span ngay tại bước 4, phép đo phản ánh **thời gian lập lịch/trả future**, không phản ánh **thời gian hoàn tất tác vụ**. Nếu chỉ đặt trace ID vào `ThreadLocal` trước bước 2, bước 5 trên một worker thread chưa chắc thấy trace ID. Hai vấn đề độc lập cần xử lý:
+If you close the span at step 4, the measurement reflects **scheduling/future-return time**, not **task completion time**. If you only put the trace ID into `ThreadLocal` before step 2, step 5 on a worker thread is not guaranteed to see that trace ID. Two independent problems must be solved:
 
-- **Vấn đề truyền ngữ cảnh:** công việc ở phía sau ranh giới có đúng trace/span cha hay không?
-- **Vấn đề vòng đời quan sát:** hoạt động được kết thúc lúc trả future hay lúc future hoàn tất?
+- **Context propagation problem:** does the work beyond the boundary have the right parent trace/span?
+- **Observation lifecycle problem:** does the activity end when the future is returned or when the future completes?
 
-Dòng thời gian:
+Timeline:
 
 ```text
-Luồng gọi:    [advice mở] -- [proceed -> trả future] -- [advice trả] ---- ...
-                                             |
-Executor:                                     +--> [task chạy] --> [complete]
-Callback:                                                        +--> [record/end]
+Calling thread: [advice opens] -- [proceed -> return future] -- [advice returns] ---- ...
+                                              |
+Executor:                                     +--> [task runs] --> [complete]
+Callback:                                                         +--> [record/end]
 ```
 
-Ở lời gọi đồng bộ, `finally` thường có thể kết thúc observation. Ở lời gọi trả về một kết quả bất đồng bộ, advice cần gắn cơ chế hoàn tất thích hợp, đồng thời vẫn dọn sạch ngữ cảnh đã gắn lên luồng gọi ngay khi rời khỏi lời gọi.
+In a synchronous call, `finally` can usually finish the observation. In a call returning an asynchronous result, the advice must attach an appropriate completion mechanism while still clearing the context installed on the calling thread as soon as it leaves the invocation.
 
-## 4. Quy tắc bất biến: capture → install → execute → restore
+## 4. Invariant Rule: capture → install → execute → restore
 
-Tại mỗi ranh giới bất đồng bộ, thực hiện bốn bước:
+At every asynchronous boundary, execute four steps:
 
-1. **Capture:** chụp ngữ cảnh của công việc *tại thời điểm đăng ký/gửi việc*, trước khi rời luồng gọi. Một bản chụp bất biến thường an toàn hơn tham chiếu tới đối tượng trạng thái có thể bị sửa.
-2. **Install:** trên luồng thực thi, lưu ngữ cảnh đang có ở luồng ấy và gắn bản chụp vào phạm vi chạy tác vụ.
-3. **Execute:** chạy công việc, phát log/tạo span con hoặc thu thập sự kiện theo ngữ cảnh vừa gắn.
-4. **Restore:** trong `finally`, trả ngữ cảnh trước đó về đúng trạng thái; nếu trước đó không có thì xóa giá trị của luồng.
+1. **Capture:** snapshot the work's context *at task registration/submission time*, before leaving the calling thread. An immutable snapshot is generally safer than a reference to a mutable state object.
+2. **Install:** on the execution thread, save the context currently present on that thread and install the snapshot for the task's execution scope.
+3. **Execute:** run the work, emit logs, create child spans, or collect events under the newly installed context.
+4. **Restore:** in `finally`, return the previous context to its exact prior state; if there was none previously, clear the thread's value.
 
-Bất biến quan trọng:
+Key invariant:
 
-> Sau khi task hoặc callback kết thúc (thành công hay ném lỗi), luồng thực thi phải có **đúng ngữ cảnh nó có trước lúc install**.
+> After a task or callback finishes (successfully or by throwing an error), the execution thread must have the **exact context it had before install**.
 
-Vì vậy, **restore không có nghĩa là luôn gọi remove**: khi các scope lồng nhau, xóa thẳng sẽ làm mất ngữ cảnh bên ngoài. Ngược lại, chỉ `set` mà không restore sẽ để ngữ cảnh request A rò sang request B trên cùng worker của thread pool.
+Therefore, **restore does not mean always calling `remove`**: with nested scopes, unconditionally clearing loses the outer context. Conversely, calling `set` without restoring leaks request A's context into request B on the same thread pool worker.
 
-Đối với một luồng nhận nhiều tác vụ, mỗi lần submit phải có **snapshot riêng**. Chụp một lần khi tạo executor, rồi dùng lại mãi, sẽ làm mọi tác vụ kế tiếp nhận cùng ngữ cảnh cũ.
+For a thread accepting multiple tasks, each submission must have **its own snapshot**. Capturing once when creating an executor and reusing it forever causes all subsequent tasks to receive the same stale context.
 
-## 5. Ví dụ Java 17 hoàn chỉnh: proxy AOP và executor có truyền ngữ cảnh
+## 5. Complete Java 17 Example: AOP Proxy and Context-Propagating Executor
 
-Ví dụ sau dùng:
+The following example uses:
 
-- `Context`: giá trị quan sát bất biến (trace ID, span ID).
-- `install(...)`/`Scope`: lưu–gắn–khôi phục ngữ cảnh, kể cả khi có lỗi.
-- `contextAware(...)`: bộ trang trí `Executor`, chụp ngữ cảnh khi submit và gắn lại khi worker chạy.
-- `traced(...)`: interceptor dạng dynamic proxy. Nó gắn ngữ cảnh con khi gọi phương thức và dùng `whenComplete` để ghi nhận **lúc future hoàn tất**.
+- `Context`: immutable observation value (trace ID, span ID).
+- `install(...)`/`Scope`: save–install–restore context, even when errors occur.
+- `contextAware(...)`: `Executor` decorator capturing context on submit and reinstalling it when the worker runs.
+- `traced(...)`: dynamic proxy interceptor. It installs a child context on method invocation and uses `whenComplete` to record **when the future completes**.
 
-Lưu nguyên mã vào **AsyncObservationDemo.java**:
+Save verbatim to **`AsyncObservationDemo.java`**:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -124,7 +124,7 @@ public class AsyncObservationDemo {
 
     static Executor contextAware(Executor delegate) {
         return command -> {
-            Context captured = CURRENT.get(); // chụp lúc submit
+            Context captured = CURRENT.get(); // capture at submit time
             delegate.execute(() -> {
                 try (Scope ignored = install(captured)) {
                     command.run();
@@ -196,14 +196,14 @@ public class AsyncObservationDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 AsyncObservationDemo.java
 java AsyncObservationDemo
 ```
 
-Kết quả chuẩn:
+Expected output:
 
 ```text
 HELLO | trace-42
@@ -212,24 +212,24 @@ request-1
 true
 ```
 
-Diễn giải:
+Interpretation:
 
-- `trace-42` được chụp trong `contextAware` khi `supplyAsync` gửi việc, nên worker đọc đúng trace ID.
-- Khi `traced` rời `proceed` và trả future, scope của luồng gọi trở lại `request-1`; nó không giữ `work-1` treo trên luồng gọi trong thời gian chờ.
-- Callback `whenComplete` cài lại ngữ cảnh của hoạt động để ghi kết quả rồi khôi phục giá trị vốn có trên luồng callback.
-- `join()` chờ future *đã được gắn callback hoàn tất*, nên dòng `complete ...` đã được ghi trước khi in.
-- Sau khi đóng `requestScope`, `CURRENT` của main không còn dữ liệu (`true`).
+- `trace-42` is captured in `contextAware` when `supplyAsync` submits the work, so the worker reads the right trace ID.
+- When `traced` exits `proceed` and returns the future, the calling thread's scope returns to `request-1`; it does not leave `work-1` hanging on the calling thread while waiting.
+- The `whenComplete` callback reinstalls the activity's context to record the outcome and then restores whatever value was originally on the callback thread.
+- `join()` waits for the future *already attached with the completion callback*, so the `complete ...` line has been recorded before printing.
+- After closing `requestScope`, `main`'s `CURRENT` holds no data (`true`).
 
-**Giới hạn cố ý của demo:** `work-1` và `new-trace` là mã cố định để dễ theo dõi; trong thực tế cần sinh ID phù hợp và duy nhất. `AtomicReference` mô phỏng bộ ghi trạng thái chứ không phải hệ thống trace thực; một interceptor tổng quát phải xét nhiều kiểu phương thức, lời gọi `Object`, giá trị trả về khác `CompletableFuture`, lỗi trong phép ghi quan sát và các chính sách hủy. Ví dụ này minh họa một phương thức của giao diện `Job`, không phải bộ AOP production.
+**Intentional limitations of the demo:** `work-1` and `new-trace` are fixed IDs for readability; in practice you must generate appropriate, unique IDs. `AtomicReference` simulates a status recorder rather than a real tracing system; a general-purpose interceptor must handle multiple method signatures, `Object` methods, return types other than `CompletableFuture`, errors in observation recording, and cancellation policies. This example illustrates one method of the `Job` interface, not a production AOP framework.
 
-## 6. Bao phủ các ranh giới bất đồng bộ phổ biến
+## 6. Covering Common Asynchronous Boundaries
 
-### 6.1. Executor, Runnable và Callable
+### 6.1. Executor, Runnable, and Callable
 
-Đối với `Executor.execute(Runnable)`, wrapper ở ví dụ là điểm chèn phù hợp: chụp lúc gửi tác vụ, gắn lúc thực thi, khôi phục khi xong. Với `ExecutorService.submit(Callable<T>)`, nguyên tắc tương tự, nhưng wrapper phải trả kết quả và ném lại ngoại lệ từ `call()`:
+For `Executor.execute(Runnable)`, the wrapper in the example is an appropriate insertion point: capture at task submission, install at execution, restore upon completion. For `ExecutorService.submit(Callable<T>)`, the principle is identical, except the wrapper must return the result and rethrow exceptions from `call()`:
 
 ```java
-// Đoạn minh họa đặt trong lớp đã có CURRENT, Context và Scope.
+// Illustrative snippet placed inside a class that already has CURRENT, Context, and Scope.
 static <T> java.util.concurrent.Callable<T> wrap(
         java.util.concurrent.Callable<T> task) {
     Context captured = CURRENT.get();
@@ -241,22 +241,22 @@ static <T> java.util.concurrent.Callable<T> wrap(
 }
 ```
 
-Lưu ý: không chỉ bọc phần `submit` ở luồng gọi; việc cần làm là bọc **thân tác vụ** sẽ chạy ở luồng nhận. Khi một task tiếp tục sinh task con, task con phải chụp ngữ cảnh của nơi nó được sinh ra.
+Note: do not wrap only the `submit` call on the calling thread; what needs wrapping is **the task body** that will run on the receiving thread. When a task spawns child tasks, each child task must capture the context of where it was spawned.
 
-### 6.2. CompletableFuture và chuỗi callback
+### 6.2. CompletableFuture and Callback Chains
 
-Một chuỗi gồm `supplyAsync`, `thenApply`, `thenCompose`, `handle`, `whenComplete` có thể chạy qua nhiều ranh giới:
+A chain consisting of `supplyAsync`, `thenApply`, `thenCompose`, `handle`, and `whenComplete` can cross multiple boundaries:
 
-- Các phương thức *Async* có executor tường minh có thể dùng executor được trang trí. Không khai báo executor thường dẫn đến việc chạy trên cơ chế thực thi mặc định; không nên giả định có ngữ cảnh đã được gắn.
-- Callback **không có hậu tố Async** có thể chạy trên luồng hoàn thành stage trước đó hoặc ngay tại luồng đăng ký khi stage đã hoàn tất. Không thể đoán luồng callback chỉ từ tên phương thức.
-- Nếu cần bảo đảm callback nhận ngữ cảnh **tại lúc đăng ký**, hãy chụp và bọc **chính callback**. Đây là điểm khác với chỉ bọc executor, vì người submit thực tế có thể là luồng hoàn thành khác ngữ cảnh.
+- *Async* methods with an explicit executor can use a decorated executor. Omitting the executor usually causes execution on the default execution mechanism; do not assume a context is installed there.
+- Callbacks **without the Async suffix** may run on the thread completing the previous stage or immediately on the registering thread if the stage is already completed. You cannot deduce the callback thread from the method name alone.
+- If you need to ensure a callback receives the context **at registration time**, capture and wrap **the callback itself**. This differs from wrapping only the executor, because the actual submitter may be a completing thread with a different context.
 
-Ví dụ hàm bọc callback, dùng chung các thành phần của lớp demo:
+Example callback wrapper function sharing the demo class's components:
 
 ```java
 static <T, R> java.util.function.Function<T, R> wrap(
         java.util.function.Function<T, R> callback) {
-    Context captured = CURRENT.get(); // thời điểm đăng ký callback
+    Context captured = CURRENT.get(); // callback registration time
     return value -> {
         try (Scope ignored = install(captured)) {
             return callback.apply(value);
@@ -264,32 +264,32 @@ static <T, R> java.util.function.Function<T, R> wrap(
     };
 }
 
-// Ví dụ sử dụng bên trong phạm vi có ngữ cảnh:
+// Usage example inside a scoped context:
 // CompletableFuture<String> normalized =
 //     source.thenApply(wrap(value -> value.trim()));
 ```
 
-Nếu callback trả về một `CompletionStage` khác (ví dụ `thenCompose`), gắn ngữ cảnh vào lúc gọi callback **không bảo đảm** công việc sâu bên trong stage mới được truyền tiếp. Các ranh giới do stage đó sử dụng vẫn phải có cơ chế propagation riêng.
+If the callback returns another `CompletionStage` (e.g., `thenCompose`), installing context during callback invocation **does not guarantee** propagation into deeper work inside the new stage. The boundaries used by that stage must still have their own propagation mechanisms.
 
-### 6.3. Queue, event loop và bộ lập lịch
+### 6.3. Queues, Event Loops, and Schedulers
 
-Với hàng đợi, cơ chế enqueue/dequeue có thể diễn ra trên hai luồng khác nhau. Chụp ngữ cảnh vào một envelope chứa task/message ở lúc enqueue, gắn quanh handler khi dequeue, rồi restore. Tác vụ định kỳ cần một chính sách riêng: kế thừa ngữ cảnh lúc đăng ký lịch hay bắt đầu trace mới cho mỗi lần kích hoạt? Không tự mặc định mang trace của request ban đầu vào một công việc sẽ lặp nhiều giờ.
+With queues, enqueue and dequeue can happen on two different threads. Capture context into an envelope holding the task/message at enqueue time, install it around the handler on dequeue, and then restore. Periodic tasks need a separate policy: inherit the context at schedule registration time or start a new trace on each trigger? Do not blindly carry the initial request's trace into a job repeating for hours.
 
-Trong event loop, thời gian giữ scope phải ngắn và đúng đoạn thực sự chạy. Không giữ `ThreadLocal` của request qua một thao tác `await` giả định; khi event loop xử lý nhiều request xen kẽ, dữ liệu của một request có thể lây sang request khác.
+In an event loop, the duration a scope is held must be short and tightly bound to the actually executing segment. Do not keep a request's `ThreadLocal` across an assumed `await` operation; when an event loop multiplexes multiple requests, one request's data can bleed into another.
 
-### 6.4. Qua mạng và tiến trình
+### 6.4. Across Networks and Processes
 
-Truyền ngữ cảnh nội bộ JVM không tự tạo ra header mạng. Tại phía gửi, serialize các trường propagation được cho phép; tại phía nhận, parse và validate chúng, tạo ngữ cảnh cục bộ phù hợp rồi chạy handler trong scope. Trace ID và quan hệ span có thể nối tiếp xuyên tiến trình, nhưng **ngữ cảnh bảo mật/ủy quyền không nên được tin chỉ vì có mặt trong trace header**. Cần giới hạn kích thước, định dạng và mức độ tin cậy của baggage từ bên ngoài.
+In-JVM context propagation does not automatically generate network headers. On the sender side, serialize permitted propagation fields; on the receiver side, parse and validate them, construct an appropriate local context, and run the handler inside a scope. Trace IDs and span relationships can continue across processes, but **security/authorization context must not be trusted merely because it appears in trace headers**. Limit the size, format, and trust level of external baggage.
 
-## 7. Thiết kế advice theo vòng đời bất đồng bộ
+## 7. Designing Advice Along the Asynchronous Lifecycle
 
-Một around advice quan sát thường có hai phạm vi khác nhau:
+An observing around advice typically has two distinct scopes:
 
-**Phạm vi gắn ngữ cảnh trên luồng gọi:** bắt đầu trước khi gọi phương thức đích và đóng trong `finally`/try-with-resources, bất kể phương thức trả đồng bộ, trả future hay ném lỗi ngay.
+**Context installation scope on the calling thread:** starts before calling the target method and closes in `finally`/try-with-resources, regardless of whether the method returns synchronously, returns a future, or throws immediately.
 
-**Vòng đời observation/span:** bắt đầu tại lúc chặn lời gọi; đối với thao tác trả kết quả bất đồng bộ, kết thúc khi completion tương ứng báo thành công, lỗi hoặc hủy theo hợp đồng của kiểu trả về.
+**Observation/span lifecycle:** starts when intercepting the call; for operations returning an asynchronous result, ends when the corresponding completion signals success, error, or cancellation per the return type's contract.
 
-Một khung tư duy:
+A conceptual skeleton:
 
 ```text
 around(joinPoint):
@@ -303,7 +303,7 @@ around(joinPoint):
             throw immediateError
 
         if result is supportedAsyncHandle:
-            return observeCompletion(result, span)  // callback kết thúc span
+            return observeCompletion(result, span)  // callback finishes the span
         else:
             recordSuccessAndEnd(span)
             return result
@@ -311,58 +311,58 @@ around(joinPoint):
         restoreCallerThreadContext()
 ```
 
-Đây là **pseudocode**, không phải Java hoàn chỉnh. Trong triển khai thực, tránh ghi kết thúc hai lần khi có đua tranh giữa callback hoàn thành, hủy và timeout. Một bộ ghi kết thúc span nên được bảo vệ bằng trạng thái hoàn tất một lần (ví dụ `AtomicBoolean.compareAndSet(false, true)`), nếu nhiều con đường có thể gọi `end`.
+This is **pseudocode**, not complete Java. In a real implementation, avoid ending twice when completion, cancellation, and timeout callbacks race. A span finisher should be guarded by a once-only completion flag (e.g., `AtomicBoolean.compareAndSet(false, true)`) if multiple paths can call `end`.
 
-**Lưu ý về kiểu trả về:** gắn `whenComplete` sinh ra một stage *mới*; nếu hợp đồng yêu cầu đúng instance future gốc, cách gắn lời quan sát có thể phải khác. Đối với `CompletionStage`, không được giả định mọi implementation có thể ép về `CompletableFuture`. Đối với publisher/stream lười, thời điểm gọi phương thức có thể chỉ tạo mô tả pipeline: quan sát cần theo **subscription, signal, termination và cancel**, tùy hợp đồng, thay vì đóng tại lúc trả publisher.
+**Return type considerations:** attaching `whenComplete` produces a *new* stage; if the contract requires the exact original future instance, attaching the observation may have to work differently. For `CompletionStage`, never assume every implementation can be cast to `CompletableFuture`. For lazy publishers/streams, the method call time may only construct a pipeline description: observation must follow **subscription, signals, termination, and cancel**, per contract, rather than closing when the publisher is returned.
 
-**Lỗi và hủy:** phân biệt ba tình huống: (1) `proceed` ném lỗi ngay, (2) future hoàn thành exceptionally, (3) future bị cancel. Trong `CompletableFuture`, hủy được biểu diễn bằng hoàn thành ngoại lệ với `CancellationException`; callback nên phân loại rõ trạng thái hủy nếu công cụ quan sát cần một nhãn riêng. `whenComplete` có thể gặp `CompletionException` ở các tầng bao, vì vậy chỉ unwrap khi đã hiểu hợp đồng và vẫn phải giữ nguyên nguyên nhân phục vụ chẩn đoán.
+**Errors and cancellation:** distinguish three cases: (1) `proceed` throws immediately, (2) the future completes exceptionally, (3) the future is cancelled. In `CompletableFuture`, cancellation is represented as exceptional completion with `CancellationException`; the callback should classify cancelled state distinctly if observability tools require a separate label. `whenComplete` may encounter `CompletionException` wrapper layers, so unwrap only when the contract is understood and always retain the cause for diagnostics.
 
-**Lỗi của chính interceptor:** lỗi khi xuất log/metric/trace không nên làm một tính toán nghiệp vụ đang thành công trở thành thất bại ngoài ý muốn. Chọn chính sách rõ ràng (cách ly lỗi telemetry, ghi nhận ở kênh chẩn đoán khác và không che lỗi gốc); luôn restore ngữ cảnh, kể cả khi recorder lỗi.
+**Errors in the interceptor itself:** errors while exporting logs/metrics/traces must not turn a succeeding business computation into an unintended failure. Choose an explicit policy (isolate telemetry errors, report on a separate diagnostic channel, and do not mask the original error); always restore context, even if the recorder throws.
 
-## 8. Những lỗi thường gặp và cách nhận diện
+## 8. Common Mistakes and How to Recognize Them
 
-| Dấu hiệu | Nguyên nhân điển hình | Cách sửa |
+| Symptom | Typical cause | Fix |
 |---|---|---|
-| Log trong worker thiếu trace ID | Chỉ gắn `ThreadLocal` ở luồng gọi | Chụp lúc submit/đăng ký và cài lại quanh task hoặc callback |
-| Request B mang trace ID của A | Không restore/clear ngữ cảnh ở worker tái sử dụng | Lưu ngữ cảnh cũ, restore trong `finally` |
-| Span kết thúc quá sớm | Advice đo tới lúc trả future | Quan sát completion của thao tác bất đồng bộ |
-| Span không bao giờ kết thúc | Chỉ nghe success, bỏ qua exceptional/cancel | Gắn handler cho mọi trạng thái kết thúc có liên quan |
-| Callback đọc sai parent span | Chỉ bọc executor, snapshot được lấy trên luồng hoàn thành | Chụp ngữ cảnh tại lúc đăng ký callback nếu đó là ngữ nghĩa mong muốn |
-| Scope ngoài biến mất sau callback lồng nhau | Luôn `remove()` khi đóng scope | Restore giá trị trước lúc install |
-| Tăng memory/cost đáng kể | Chụp đối tượng request lớn, gắn thuộc tính quá nhiều | Snapshot tối thiểu, bất biến; giới hạn cardinality và baggage |
-| Method nội bộ không được quan sát | Một cơ chế proxy chỉ intercept lời gọi đi **qua proxy** | Xác định rõ phạm vi join point, đường gọi nội bộ và khả năng weaving |
+| Worker logs lack trace ID | `ThreadLocal` set only on the calling thread | Capture at submit/registration and reinstall around task or callback |
+| Request B carries A's trace ID | Context not restored/cleared on reused worker thread | Save previous context, restore in `finally` |
+| Span ends too early | Advice measures up to future return | Observe completion of the async operation |
+| Span never ends | Only listening for success, ignoring exceptional/cancel | Attach handlers for all relevant terminal states |
+| Callback reads wrong parent span | Only wrapped executor; snapshot taken on completing thread | Capture context at callback registration time if that is the desired semantics |
+| Outer scope vanishes after nested callback | Always calling `remove()` when closing scope | Restore the value saved before `install` |
+| Significant memory/cost growth | Capturing large request objects, attaching too many attributes | Minimal, immutable snapshots; bound cardinality and baggage |
+| Internal methods not observed | A proxy mechanism only intercepts calls passing **through the proxy** | Clarify join point scope, internal call paths, and weaving capabilities |
 
-`InheritableThreadLocal` không phải lời giải phổ quát cho thread pool: nó kế thừa trạng thái khi **tạo thread**, không phản ánh ngữ cảnh của từng lần submit, có thể giữ dữ liệu cũ lâu dài. Không dựa vào kế thừa ngầm để thay cho propagation có kiểm soát. Với virtual thread, vẫn cần xét ngữ cảnh tại nơi task được tạo và tất cả callback/luồng chuyển tiếp; khác biệt mô hình thread không tự giải quyết vòng đời span.
+`InheritableThreadLocal` is not a universal solution for thread pools: it inherits state when **creating a thread**, does not reflect per-submission context, and can retain stale data indefinitely. Do not rely on implicit inheritance instead of controlled propagation. Even with virtual threads, you still must handle context where tasks are created and across all callbacks/handoffs; differences in threading models do not solve span lifecycle by themselves.
 
-## 9. Kiểm thử hành vi quan sát
+## 9. Testing Observation Behavior
 
-Nên kiểm thử bằng các tình huống có khả năng bắt lỗi ngữ cảnh, thay vì chỉ kiểm tra output nghiệp vụ:
+Test using scenarios capable of catching context bugs rather than checking only business output:
 
-1. **Luồng worker tái sử dụng:** dùng pool một luồng, lần lượt xử lý request A và B với trace khác nhau; B tuyệt đối không thấy trace của A.
-2. **Task lỗi:** body ném ngoại lệ; kiểm tra ngoại lệ gốc vẫn được trả, completion được ghi là lỗi, ngữ cảnh worker được restore.
-3. **Callback hoàn thành ngay:** stage đã hoàn tất trước khi đăng ký callback; callback có thể chạy ngay trên luồng đăng ký nhưng phải thấy đúng snapshot.
-4. **Scope lồng nhau:** cài parent rồi child; đóng child phải trở lại parent, đóng parent phải trở lại trạng thái ban đầu.
-5. **Fan-out/fan-in:** một lời gọi sinh nhiều nhánh song song; mọi nhánh cùng trace nhưng có span ID riêng; mỗi nhánh kết thúc độc lập và không ảnh hưởng nhau.
-6. **Hủy và timeout:** xác nhận span/observation có trạng thái đúng theo hợp đồng và không bị end hai lần.
-7. **Không có ngữ cảnh ban đầu:** tác vụ không kế thừa ngẫu nhiên dữ liệu từ worker; chính sách tạo root trace hoặc không tạo trace cần rõ ràng.
-8. **Lỗi telemetry:** giả lập recorder ném lỗi; ngữ cảnh vẫn được dọn sạch, kết quả nghiệp vụ giữ đúng chính sách đã chọn.
+1. **Reused worker thread:** use a single-thread pool, sequentially process requests A and B with different traces; B must never see A's trace.
+2. **Failing task:** body throws an exception; verify the original exception is still returned, completion is recorded as an error, and worker context is restored.
+3. **Immediately completed callback:** stage already completed before registering callback; callback may run immediately on the registering thread but must see the right snapshot.
+4. **Nested scopes:** install parent then child; closing child must revert to parent, closing parent must revert to initial state.
+5. **Fan-out/fan-in:** one call spawns multiple parallel branches; all branches share the trace but have distinct span IDs; each branch completes independently without interfering with others.
+6. **Cancellation and timeout:** confirm the span/observation has the contract-defined status and is never ended twice.
+7. **No initial context:** task does not accidentally inherit data from the worker; policy on creating a root trace vs. no trace must be explicit.
+8. **Telemetry failure:** simulate the recorder throwing an error; context is still cleaned up, and business result follows the chosen policy.
 
-Trong kiểm thử có cạnh tranh, nên dùng `CountDownLatch` hoặc barrier điều khiển thứ tự chạy, tránh dùng `Thread.sleep` làm bằng chứng chắc chắn. Đối chiếu trace ID/span ID và trạng thái scope trực tiếp tại mỗi điểm chặn thay vì chỉ suy từ vị trí log.
+In tests with concurrency, use `CountDownLatch` or barriers to control execution order, avoiding `Thread.sleep` as reliable proof. Assert trace ID/span ID and scope state directly at each checkpoint rather than inferring solely from log positions.
 
-## 10. Hiệu năng và quyết định thiết kế
+## 10. Performance and Design Decisions
 
-Propagation tạo chi phí capture, phân bổ wrapper, install/restore và thao tác với bộ ghi quan sát. Với tác vụ rất nhỏ, chi phí này có thể thấy rõ; hãy đo bằng workload thực tế trước khi tối ưu. Không truyền mọi thuộc tính và không sinh span con cho mọi phép biến đổi vụn vặt: xác định granularity theo giá trị chẩn đoán.
+Propagation incurs costs for capturing, wrapper allocation, install/restore, and recording operations. For very small tasks, this overhead can be noticeable; measure with realistic workloads before optimizing. Do not propagate every attribute and do not spawn child spans for every trivial transformation: choose granularity based on diagnostic value.
 
-Cần xác định **ranh giới mà instrumentation sở hữu**: bọc tại executor, tại API đăng ký callback, tại message handler, hoặc phối hợp nhiều nơi. Bọc hai lần cùng một ranh giới có thể tạo scope thừa hoặc span trùng; ngược lại, chỉ bọc lời gọi vào phương thức ban đầu sẽ bỏ sót các continuation phát sinh phía sau.
+Clarify **which boundaries instrumentation owns**: wrapping at the executor, at callback registration APIs, at message handlers, or coordinating across multiple points. Wrapping the same boundary twice can create redundant scopes or duplicate spans; conversely, wrapping only the initial method call misses downstream continuations.
 
-Một chính sách tốt cần trả lời rõ:
+A good policy clearly answers:
 
-- Snapshot lấy ở thời điểm **gọi**, **submit**, **đăng ký callback**, hay **subscription**?
-- Span đại diện thời gian xếp hàng cộng thực thi, chỉ thời gian thực thi, hay toàn bộ kết quả end-to-end?
-- Khi parent span đã kết thúc mà child vẫn chạy, quan hệ được biểu diễn thế nào?
-- Ai sở hữu việc kết thúc observation, và làm sao bảo đảm kết thúc đúng một lần?
-- Ngữ cảnh nào được truyền qua mạng và thuộc tính nào phải loại bỏ vì nhạy cảm hoặc quá nhiều giá trị khác nhau?
+- Is the snapshot taken at **call**, **submit**, **callback registration**, or **subscription** time?
+- Does the span represent queue time plus execution, execution only, or full end-to-end outcome?
+- When a parent span ends while a child is still running, how is the relationship represented?
+- Who owns ending the observation, and how is exactly-once completion guaranteed?
+- Which context crosses the network and which attributes must be stripped due to sensitivity or high cardinality?
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-**AOP quan sát một lời gọi không đồng nghĩa với quan sát trọn công việc bất đồng bộ.** Để trace và log đáng tin, phải truyền snapshot qua đúng ranh giới thực thi; để tránh rò ngữ cảnh, phải khôi phục trạng thái cũ của từng luồng trong `finally`; để đo đúng vòng đời, phải chờ tín hiệu hoàn tất thích hợp và ghi nhận success, error hoặc cancel. Ba thao tác **propagate, restore, finish** bổ sung cho nhau, nhưng không thể thay thế nhau.
+**AOP observing a call is not synonymous with observing the whole asynchronous job.** To make traces and logs trustworthy, you must propagate a snapshot across the proper execution boundaries; to prevent context leaks, restore each thread's prior state in `finally`; to measure the lifecycle accurately, wait for the appropriate completion signal and record success, error, or cancellation. The three operations—**propagate, restore, finish**—complement each other, and none can replace the others.

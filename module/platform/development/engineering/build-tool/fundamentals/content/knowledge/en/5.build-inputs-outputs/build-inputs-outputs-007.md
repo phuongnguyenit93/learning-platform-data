@@ -1,53 +1,53 @@
-# Quyền sở hữu đầu ra: tránh nhiều tác vụ cùng ghi một tệp
+# Output Ownership: Avoiding Multiple Tasks Writing the Same File
 
-Trong một build, nhiều tác vụ có thể cùng tham gia tạo ra một sản phẩm: một tác vụ sinh cấu hình, một tác vụ tạo mã nguồn, một tác vụ sao chép tài nguyên và một tác vụ đóng gói. Việc chia công việc thành nhiều tác vụ giúp build dễ tổ chức và có thể chạy song song. Tuy nhiên, mỗi tác vụ cần có ranh giới đầu ra rõ ràng.
+In a build, several tasks may collaborate to produce a product: one task generates configuration, another generates source code, another copies resources, and another packages the archive. Breaking work into multiple tasks keeps builds organized and enables parallel execution. However, every task needs clear output boundaries.
 
-Một nguyên tắc quan trọng là **mỗi tệp đầu ra được quản lý bởi một tác vụ ghi duy nhất**. Nếu hai tác vụ độc lập cùng ghi vào một đường dẫn, kết quả phụ thuộc vào thứ tự thực thi và thời điểm ghi. Khi build chạy song song, một tác vụ có thể ghi đè kết quả của tác vụ kia, hai lần ghi có thể xen kẽ, hoặc tác vụ đọc có thể nhìn thấy tệp chưa được ghi hoàn chỉnh. Những lỗi này thường khó tái hiện vì build có thể thành công ở lần chạy này và thất bại ở lần chạy khác.
+A critical rule is that **each output file must be managed by a single writing task**. If two independent tasks write to the same path, the outcome depends on execution order and write timing. Under parallel execution, one task can overwrite the other's work, two writes can interleave, or a reading task can observe a partially written file. These bugs are notoriously hard to reproduce because one build may succeed while the next fails.
 
-Quyền sở hữu đầu ra giúp build tool hiểu tác vụ nào tạo ra dữ liệu, tác vụ nào tiêu thụ dữ liệu, khi nào cần chạy lại và phần nào có thể được lưu cache. Đây là nền tảng của build có thể dự đoán, chạy song song an toàn và tái sử dụng kết quả đáng tin cậy.
+Output ownership helps the build tool understand which task creates data, which task consumes it, when re-execution is needed, and what can be cached. It is the foundation of predictable builds, safe parallelism, and reliable result reuse.
 
-## 1. Đầu ra của một tác vụ là gì?
+## 1. What Is a Task's Output?
 
-Một tác vụ build nhận đầu vào, thực hiện một công việc và có thể tạo ra đầu ra.
+A build task receives inputs, performs work, and may produce outputs.
 
 ```text
-Đầu vào
+Inputs
   |
   v
-Tác vụ build
+Build task
   |
   v
-Đầu ra
+Outputs
 ```
 
-Ví dụ:
+Examples:
 
-| Tác vụ | Đầu vào | Đầu ra |
+| Task | Inputs | Outputs |
 |---|---|---|
-| Biên dịch Java | Tệp `.java`, classpath, tùy chọn compiler | Tệp `.class` |
-| Xử lý tài nguyên | `src/main/resources`, bộ lọc và cấu hình | Tài nguyên đã xử lý |
-| Sinh mã nguồn | Schema, template, cấu hình generator | Tệp `.java` được sinh |
-| Sinh cấu hình | Tham số môi trường, template | Tệp `.properties` hoặc `.yml` |
-| Đóng gói JAR | Lớp đã biên dịch và tài nguyên | Tệp `.jar` |
-| Tạo báo cáo | Kết quả kiểm thử hoặc dữ liệu phân tích | HTML, XML hoặc JSON report |
+| Java compilation | `.java` files, classpath, compiler options | `.class` files |
+| Resource processing | `src/main/resources`, filters, configuration | Processed resources |
+| Code generation | Schemas, templates, generator config | Generated `.java` files |
+| Config generation | Environment parameters, templates | `.properties` or `.yml` files |
+| JAR packaging | Compiled classes and resources | `.jar` file |
+| Report generation | Test results or analysis data | HTML, XML, or JSON reports |
 
-Đầu ra có thể là một tệp, một nhóm tệp hoặc cả một thư mục. Ví dụ, tác vụ biên dịch Java tạo ra nhiều tệp `.class` theo cấu trúc package; tác vụ đóng gói thường tạo một tệp JAR.
+An output can be a single file, a group of files, or an entire directory. For instance, Java compilation produces multiple `.class` files organized by package hierarchy; packaging typically produces a single JAR file.
 
-Trong Gradle, một task có thể khai báo đầu ra bằng `outputs.file(...)` hoặc `outputs.dir(...)`. Với custom task có kiểu thuộc tính, các annotation như `@OutputFile` và `@OutputDirectory` biểu diễn cùng loại thông tin ở cấp property. Khai báo này cho Gradle biết những vị trí mà task chịu trách nhiệm tạo hoặc cập nhật.
+In Gradle, a task can declare outputs via `outputs.file(...)` or `outputs.dir(...)`. In typed custom tasks, annotations such as `@OutputFile` and `@OutputDirectory` express the same contract at the property level. These declarations tell Gradle which locations the task is responsible for creating or updating.
 
-## 2. Quyền sở hữu đầu ra nghĩa là gì?
+## 2. What Does Output Ownership Mean?
 
-Quyền sở hữu đầu ra (*output ownership*) là việc xác định rõ tác vụ nào có trách nhiệm ghi và duy trì một đầu ra cụ thể. Tác vụ sở hữu đầu ra có trách nhiệm:
+**Output ownership** is the clear assignment of which task is responsible for writing and maintaining a specific output. The owning task is responsible for:
 
-- Tạo đầu ra khi tác vụ cần thực thi.
-- Cập nhật đầu ra khi đầu vào hoặc cấu hình liên quan thay đổi.
-- Khai báo chính xác đường dẫn đầu ra cho build tool.
-- Xử lý trường hợp đầu ra cũ không còn phù hợp theo hợp đồng của tác vụ.
-- Tạo kết quả xác định được từ các đầu vào đã khai báo.
+- Creating the output when the task needs to run.
+- Updating the output when relevant inputs or configuration change.
+- Accurately declaring the output path to the build tool.
+- Handling stale outputs that are no longer valid under the task's contract.
+- Producing deterministic results from its declared inputs.
 
-Các tác vụ khác có thể đọc, sao chép hoặc sử dụng đầu ra đó. Chúng không nên tự ý ghi lại cùng tệp. Nếu cần thay đổi nội dung, hãy chuyển trách nhiệm ghi sang tác vụ sở hữu hoặc thiết kế một tác vụ mới làm chủ đầu ra cuối cùng.
+Other tasks may read, copy, or consume that output. They should never arbitrarily overwrite the same file. If the content needs modification, either move that responsibility into the owning task or introduce a new downstream task that owns the final output.
 
-Ví dụ một pipeline hợp lý:
+Example of a clean pipeline:
 
 ```text
 schema.json
@@ -70,11 +70,11 @@ jar
 build/libs/application.jar
 ```
 
-Trong sơ đồ này, `generateModel` sở hữu tệp Java được sinh. `compileJava` đọc tệp đó và sở hữu các lớp đã biên dịch. `jar` đọc các lớp và tài nguyên để tạo JAR. Mỗi bước có một vùng đầu ra riêng, nên có thể xác định tác vụ chịu trách nhiệm khi một sản phẩm bị sai.
+In this diagram, `generateModel` owns the generated Java file. `compileJava` reads that file and owns the compiled classes. `jar` reads compiled classes and resources to build the JAR. Because each step has its own output area, you can immediately identify which task is responsible if an artifact is wrong.
 
-## 3. Điều gì xảy ra khi nhiều tác vụ cùng ghi một tệp?
+## 3. What Happens When Multiple Tasks Write to the Same File?
 
-Giả sử hai tác vụ cùng ghi `build/generated/config/app.properties`:
+Suppose two tasks both write to `build/generated/config/app.properties`:
 
 ```text
 generateForDev  ----+
@@ -82,45 +82,45 @@ generateForDev  ----+
 generateForProd ----+
 ```
 
-Tác vụ thứ nhất muốn ghi:
+The first task wants to write:
 
 ```properties
 environment=dev
 endpoint=https://dev.example.test
 ```
 
-Tác vụ thứ hai muốn ghi:
+The second task wants to write:
 
 ```properties
 environment=prod
 endpoint=https://prod.example.test
 ```
 
-Hai kết quả có ý nghĩa khác nhau, nhưng chúng lại dùng chung một đường dẫn. Build không có cách tự suy ra nội dung nào là kết quả đúng.
+The two results have different meanings, yet they share a single path. The build has no way to deduce which content is right.
 
-### Ghi đè theo thứ tự thực thi
+### Execution-Order Overwrites
 
-Nếu tác vụ A ghi trước và tác vụ B ghi sau, nội dung cuối cùng là của B. Nếu thứ tự thay đổi, nội dung cuối cùng có thể là của A. Khi thứ tự chạy không được xác định rõ, kết quả build cũng không ổn định.
+If task A writes first and task B writes second, the final content comes from B. If the order reverses, the final content comes from A. Whenever execution order is not strictly determined, build results become unstable.
 
-Ngay cả khi hiện tại hai tác vụ thường chạy tuần tự, việc phụ thuộc vào thứ tự tình cờ vẫn tạo ra lỗi thiết kế. Sau này thêm dependency, bật parallel execution hoặc thay đổi cấu trúc task graph có thể làm kết quả đổi khác.
+Even if the two tasks currently happen to run sequentially, relying on accidental order is a design flaw. Later adding a dependency, enabling parallel execution, or refactoring the task graph can change the outcome.
 
-### Ghi xen kẽ hoặc đọc dữ liệu chưa hoàn chỉnh
+### Interleaved Writes or Reading Incomplete Data
 
-Một tác vụ có thể mở tệp và ghi nội dung trong khi tác vụ khác cũng mở cùng tệp. Tùy cách ghi, hệ điều hành và thư viện được sử dụng, kết quả có thể bị ghi đè từng phần, bị cắt cụt hoặc chứa dữ liệu không thuộc một kết quả hoàn chỉnh nào.
+One task may open the file and write contents while another task opens the same file. Depending on write behavior, the OS, and libraries used, the result can be partially overwritten, truncated, or contain a mixture belonging to no valid result.
 
-Một tác vụ tiêu thụ cũng có thể đọc tệp đúng lúc tác vụ sản xuất đang cập nhật nó. Khi đó, tác vụ tiêu thụ có thể nhận dữ liệu cũ, dữ liệu mới một phần hoặc kết quả không nhất quán.
+A consuming task might also read the file just as the producing task is updating it. When that happens, the consumer may receive stale data, partial updates, or inconsistent state.
 
-### Build cache và incremental build mất độ tin cậy
+### Build Cache and Incremental Builds Lose Reliability
 
-Build tool cần biết đầu ra nào thuộc về tác vụ nào để xác định tác vụ có thể được bỏ qua, chạy lại hoặc khôi phục từ cache. Nếu một tác vụ khác âm thầm sửa cùng đường dẫn, trạng thái đầu ra được ghi nhận cho mỗi task có thể không còn khớp với nội dung mà task đó dự kiến tạo ra.
+The build tool must know which outputs belong to which task in order to decide what can be skipped, re-run, or restored from cache. If another task quietly modifies the same path, recorded output state for each task can fall out of sync with what that task expects to produce.
 
-Gradle kiểm tra cả đầu vào lẫn trạng thái đầu ra khi xét một task có up-to-date hay không. Vì vậy, khi task khác thay đổi tệp dùng chung, task đầu tiên có thể bị chạy lại do output snapshot đã thay đổi. Vấn đề là hai task vẫn đang tranh quyền ghi cùng một sản phẩm: kết quả cuối phụ thuộc vào task nào ghi sau cùng, và việc chạy lại hoặc khôi phục cache của một task có thể thay thế nội dung mà task kia cần. Đây là trạng thái khó dự đoán và khó bảo đảm đúng qua các lần build.
+Gradle checks both inputs and output state when evaluating whether a task is up-to-date. Consequently, when another task modifies a shared file, the first task may re-run because its output snapshot changed. The problem is that two tasks are still fighting for write control over a single product: the final content depends on whichever task wrote last, and re-running or restoring cache for one task can replace contents needed by the other. This is an unpredictable state that is difficult to keep correct across builds.
 
-Đầu ra chồng lấn cũng làm giảm khả năng suy luận về cache và tính song song. Việc khai báo output không chính xác hoặc nhiều task cùng sở hữu một vùng tệp khiến build khó xác định tác vụ nào chịu trách nhiệm đối với nội dung hiện có.
+Overlapping outputs also degrade reasoning about caching and parallelism. Inaccurate output declarations or multiple tasks sharing ownership of a file region make it hard for the build to tell which task is responsible for current contents.
 
-## 4. Ví dụ thiết kế sai trong Gradle
+## 4. Example of a Flawed Design in Gradle
 
-Đoạn build script dưới đây minh họa hai task cùng khai báo và ghi một tệp:
+The build script below illustrates two tasks declaring and writing the exact same file:
 
 ```groovy
 def sharedConfig = layout.buildDirectory.file('generated/config/app.properties')
@@ -146,13 +146,13 @@ tasks.register('generateProdConfig') {
 }
 ```
 
-`generateDevConfig` và `generateProdConfig` cùng nhận quyền ghi `app.properties`. Chạy riêng từng task có thể cho kết quả có vẻ đúng. Khi cả hai được đưa vào cùng một build, kết quả phụ thuộc vào thứ tự và cách thực thi.
+`generateDevConfig` and `generateProdConfig` both claim write ownership of `app.properties`. Running either task alone appears to work. When both run in the same build, the outcome depends on execution order and timing.
 
-Thêm `dependsOn` hoặc `mustRunAfter` giữa hai task chỉ có thể làm rõ một phần quan hệ thực thi; nó không giải quyết mâu thuẫn về nội dung. Nếu hai tác vụ đều được thiết kế để tạo ra hai cấu hình khác nhau, chúng cần hai đường dẫn đầu ra khác nhau.
+Adding `dependsOn` or `mustRunAfter` between the two tasks only partially clarifies execution ordering; it does not resolve the content conflict. If two tasks are designed to produce two distinct configurations, they need two distinct output paths.
 
-## 5. Cách 1: mỗi tác vụ sở hữu một đầu ra riêng
+## 5. Approach 1: Each Task Owns a Separate Output
 
-Giải pháp trực tiếp là cấp cho từng task một tệp hoặc thư mục riêng.
+The most direct solution is to give each task its own file or directory.
 
 ```groovy
 def devConfig = layout.buildDirectory.file('generated/config/dev.properties')
@@ -181,7 +181,7 @@ tasks.register('generateProdConfig') {
 }
 ```
 
-Kết quả:
+Result:
 
 ```text
 build/
@@ -191,13 +191,13 @@ build/
         └── prod.properties
 ```
 
-Hai task không còn ghi cùng một tệp. Chúng có thể được thực thi độc lập hoặc song song nếu không có quan hệ phụ thuộc nào khác. Gradle cũng có thể theo dõi riêng đầu ra của từng task.
+The two tasks no longer write to the same file. They can execute independently or in parallel if no other dependencies constrain them. Gradle can also track each task's output separately.
 
-Trong ví dụ này, `inputs.property(...)` khai báo giá trị môi trường ảnh hưởng đến kết quả. Nếu giá trị đó thay đổi, Gradle có thông tin để xem xét chạy lại task. Với một task thực tế, cần khai báo tất cả đầu vào ảnh hưởng đến nội dung, chẳng hạn template, schema, phiên bản generator hoặc tùy chọn build.
+In this example, `inputs.property(...)` declares the environment value affecting the result. If that value changes, Gradle has the information needed to consider re-running the task. In a real task, declare all inputs affecting the content, such as templates, schemas, generator versions, or build options.
 
-## 6. Cách 2: dùng một tác vụ duy nhất để tạo tệp dùng chung
+## 6. Approach 2: Use a Single Task to Create the Shared File
 
-Đôi khi nhiều bước cần đóng góp dữ liệu vào cùng một tệp cuối cùng. Nếu sản phẩm cuối là một tệp duy nhất, hãy tập trung quyền ghi vào một task tổng hợp.
+Sometimes multiple steps must contribute data into one final file. When the final product is a single file, centralize write ownership in an aggregating task.
 
 ```text
 generateDevConfig  ---> dev.properties --+
@@ -208,7 +208,7 @@ generateProdConfig ---> prod.properties -+---> collectConfigs
                                          distribution/config/...
 ```
 
-Hai task tạo dữ liệu riêng. Task `collectConfigs` chỉ đọc các tệp đó và sở hữu thư mục kết quả tổng hợp.
+The two tasks generate separate data. The `collectConfigs` task only reads those files and owns the aggregated output directory.
 
 ```groovy
 def devConfig = layout.buildDirectory.file('generated/config/dev.properties')
@@ -241,13 +241,13 @@ tasks.register('collectConfigs', Sync) {
 }
 ```
 
-`collectConfigs` là tác vụ duy nhất ghi vào `build/distribution/config`. Nó không sửa hai tệp nguồn mà các task sinh cấu hình đã tạo. Nếu cần biến đổi nội dung hoặc hợp nhất chúng thành một tệp, có thể dùng một custom task thay cho `Sync`; custom task đó sẽ khai báo hai tệp nguồn là input và tệp hợp nhất là output.
+`collectConfigs` is the only task writing to `build/distribution/config`. It does not modify the two source files created by the generator tasks. If you need to transform contents or merge them into one file, use a custom task instead of `Sync`; that custom task declares the two source files as inputs and the merged file as its output.
 
-Điểm quan trọng là quyền ghi được tập trung ở đúng bước tạo sản phẩm cuối. Các task thành phần chỉ tạo đầu ra riêng, còn task tổng hợp có trách nhiệm kết hợp chúng.
+The key point is that write ownership is concentrated at the step that creates the final product. Component tasks produce separate outputs, while the aggregator task is responsible for combining them.
 
-## 7. Cách 3: chia thư mục đầu ra theo tác vụ
+## 7. Approach 3: Partition Output Directories by Task
 
-Với task sinh nhiều tệp, khai báo một thư mục đầu ra riêng cho từng task thường dễ quản lý hơn việc đặt mọi tệp vào cùng một thư mục chung.
+For tasks that generate many files, declaring a separate output directory per task is usually much easier to manage than dumping all files into one shared directory.
 
 ```text
 build/generated/
@@ -259,7 +259,7 @@ build/generated/
     └── java/...
 ```
 
-Ví dụ:
+Example:
 
 ```groovy
 def openApiOutput = layout.buildDirectory.dir('generated/openApiClient')
@@ -267,24 +267,24 @@ def modelOutput = layout.buildDirectory.dir('generated/databaseModel')
 
 tasks.register('generateOpenApiClient') {
     outputs.dir(openApiOutput)
-    // Generator chỉ ghi tệp thuộc openApiOutput.
+    // Generator only writes files inside openApiOutput.
 }
 
 tasks.register('generateDatabaseModel') {
     outputs.dir(modelOutput)
-    // Generator chỉ ghi tệp thuộc modelOutput.
+    // Generator only writes files inside modelOutput.
 }
 ```
 
-Mỗi task sở hữu một cây thư mục riêng. Điều này làm cho việc dọn đầu ra cũ, kiểm tra kết quả, cache và đăng ký source directory rõ ràng hơn.
+Each task owns an isolated directory tree. This makes cleaning stale outputs, verifying results, caching, and registering source directories much clearer.
 
-Không nên khai báo cả `build/generated` là output directory của nhiều task chỉ vì chúng đều ghi một vài tệp con bên trong. Một output directory là một vùng đầu ra mà task chịu trách nhiệm quản lý. Nếu hai task cùng khai báo thư mục cha hoặc các vùng thư mục chồng lấn, ranh giới sở hữu trở nên mơ hồ.
+Do not declare the entire `build/generated` directory as the output directory for multiple tasks simply because they each write some nested files inside it. An output directory is an output region the task is responsible for managing. If two tasks declare the same parent directory or overlapping directory regions, ownership boundaries become blurred.
 
-## 8. Đầu ra được sinh và tác vụ tiêu thụ
+## 8. Generated Outputs and Consuming Tasks
 
-Một task tiêu thụ nên nhận đầu ra thông qua quan hệ dữ liệu được khai báo trong build model. Điều này giúp build tool biết task nào phải chạy trước task nào.
+A consuming task should receive outputs through data relationships declared in the build model. This allows the build tool to know which task must run before which.
 
-Ví dụ, task sinh mã Java tạo ra thư mục riêng:
+For example, a Java code-generation task produces its own directory:
 
 ```groovy
 def generatedJava = layout.buildDirectory.dir('generated/sources/model')
@@ -313,15 +313,15 @@ tasks.named('compileJava') {
 }
 ```
 
-`generateModel` sở hữu cây thư mục `build/generated/sources/model`. `compileJava` sử dụng thư mục đó làm một source directory và phụ thuộc vào task sinh mã. Khi biên dịch, Gradle biết cần chạy generator trước.
+`generateModel` owns the `build/generated/sources/model` directory tree. `compileJava` uses that directory as a source directory and depends on the generator task. During compilation, Gradle knows it must run the generator first.
 
-Đối với các build logic phức tạp hơn, nên dùng `Provider`, `Property`, `DirectoryProperty`, `RegularFileProperty` và `TaskProvider` để nối đầu ra của task sản xuất với đầu vào của task tiêu thụ. Cách nối provider giúp giữ thông tin về nguồn gốc dữ liệu và tránh tự ghép đường dẫn rời rạc trong nhiều nơi.
+For more complex build logic, use `Provider`, `Property`, `DirectoryProperty`, `RegularFileProperty`, and `TaskProvider` to wire a producer's output to a consumer's input. Provider wiring preserves data provenance and avoids duplicating raw path strings across multiple places.
 
-Một task tiêu thụ thường chỉ cần khai báo hoặc nhận input từ đầu ra của producer. Nó không nên sửa trực tiếp tệp mà producer tạo. Nếu cần một biến thể đã biến đổi, hãy tạo một output path mới do task biến đổi sở hữu.
+A consuming task typically only needs to declare or receive inputs from the producer's output. It should not directly modify files created by the producer. If a transformed variant is needed, write to a new output path owned by the transforming task.
 
-## 9. Phân biệt dependsOn và các quy tắc thứ tự
+## 9. Distinguishing `dependsOn` from Ordering Rules
 
-Trong Gradle, cần hiểu rõ các quan hệ task:
+In Gradle, understand the task relationship options clearly:
 
 ### `dependsOn`
 
@@ -331,9 +331,9 @@ tasks.register('packageApplication') {
 }
 ```
 
-`dependsOn` đưa task phụ thuộc vào task graph. Khi `packageApplication` được yêu cầu, Gradle cũng cần thực thi `compileJava` nếu task đó chưa có kết quả phù hợp.
+`dependsOn` pulls the dependency into the task graph. When `packageApplication` is requested, Gradle also executes `compileJava` if it does not yet have valid results.
 
-Đây là quan hệ phù hợp khi task B cần đầu ra do task A tạo ra. Tuy nhiên, nếu hai task A và B cùng ghi một tệp, chỉ thêm dependency giữa chúng không làm cho thiết kế trở nên đúng. Nó chỉ quy định thứ tự; tác vụ chạy sau vẫn có thể ghi đè kết quả của tác vụ trước.
+This is the right relationship when task B needs output produced by task A. However, if two tasks A and B write to the same file, merely adding a dependency between them does not make the design right. It only specifies ordering; the task running second can still overwrite the first task's output.
 
 ### `mustRunAfter`
 
@@ -343,26 +343,26 @@ tasks.named('taskB') {
 }
 ```
 
-`mustRunAfter` quy định thứ tự nếu cả hai task đều đã được đưa vào task graph. Nó không tự đưa `taskA` vào graph khi chỉ yêu cầu `taskB`.
+`mustRunAfter` enforces ordering only if both tasks are already in the task graph. It does not pull `taskA` into the graph when only `taskB` is requested.
 
-Quy tắc thứ tự có thể hữu ích khi hai công việc độc lập cần chạy theo trình tự vì lý do khác, nhưng không nên dùng nó để che giấu việc nhiều task cùng sở hữu một output. Nếu output cần được tạo một lần, hãy thiết kế một producer duy nhất.
+Ordering rules can be useful when two independent pieces of work need to run sequentially for another reason, but they should never be used to paper over two tasks sharing ownership of one output. If an output should be generated once, design a single producer.
 
-### `shouldRunAfter` và `finalizedBy`
+### `shouldRunAfter` and `finalizedBy`
 
-`shouldRunAfter` là quy tắc thứ tự mềm; Gradle có thể không tuân theo trong một số tình huống cần phá vỡ chu trình hoặc tối ưu thực thi. `finalizedBy` chỉ định task finalizer chạy sau task được finalize trong những điều kiện phù hợp. Cả hai đều không chuyển quyền sở hữu output từ task này sang task khác.
+`shouldRunAfter` is a soft ordering rule; Gradle may ignore it in certain situations to break cycles or optimize execution. `finalizedBy` specifies a finalizer task to run after the finalized task under appropriate conditions. Neither transfers output ownership from one task to another.
 
-Hãy chọn quan hệ theo đúng ý nghĩa: dependency biểu diễn dữ liệu cần có, ordering biểu diễn thứ tự, còn output declaration biểu diễn trách nhiệm tạo dữ liệu.
+Choose relationships matching their actual meaning: dependencies express required data, ordering expresses sequence, and output declarations express responsibility for creating data.
 
-## 10. Tác vụ tổng hợp và hợp nhất dữ liệu
+## 10. Aggregation Tasks and Merging Data
 
-Không phải lúc nào cũng có thể tránh việc nhiều nguồn đóng góp vào một kết quả. Ví dụ:
+It is not always avoidable for multiple sources to contribute to a single result. Examples:
 
-- Nhiều module tạo metadata để ghép thành catalog.
-- Nhiều file schema được chuyển thành một tài liệu tổng hợp.
-- Nhiều báo cáo kiểm thử được ghép thành một báo cáo duy nhất.
-- Nhiều tệp cấu hình thành phần được kết hợp thành cấu hình phát hành.
+- Multiple modules emit metadata to be combined into one catalog.
+- Multiple schema files are compiled into a unified document.
+- Multiple test reports are merged into a single report.
+- Multiple component configuration files are combined into a release configuration.
 
-Mô hình an toàn là **nhiều producer, nhiều đầu ra riêng, một aggregator sở hữu kết quả hợp nhất**.
+The safe pattern is **multiple producers, separate outputs, one aggregator owning the merged result**.
 
 ```text
 producer A ---> output/A.json --+
@@ -372,41 +372,41 @@ producer B ---> output/B.json --+---> aggregateCatalog ---> catalog.json
 producer C ---> output/C.json --+
 ```
 
-Aggregator cần khai báo tất cả đầu ra thành phần là input và khai báo tệp kết quả cuối là output. Quy tắc hợp nhất phải xác định được:
+The aggregator must declare all component outputs as inputs and declare the final merged file as its output. Merge rules must be deterministic:
 
-1. Thứ tự đọc các nguồn.
-2. Cách xử lý bản ghi trùng khóa.
-3. Cách xử lý dữ liệu thiếu hoặc không hợp lệ.
-4. Cách mã hóa và định dạng đầu ra.
-5. Cách bảo đảm kết quả giống nhau khi đầu vào giống nhau.
+1. Read order across sources.
+2. How duplicate keys are handled.
+3. How missing or invalid data is handled.
+4. Output encoding and formatting.
+5. Guaranteeing identical outputs for identical inputs.
 
-Nếu không quy định các điểm này, aggregator có thể tạo ra kết quả khác nhau theo thứ tự duyệt tệp hoặc thứ tự hoàn thành của các producer.
+Without specifying these rules, an aggregator can produce different outputs depending on filesystem traversal order or the completion order of producers.
 
-Ví dụ, nếu ba file JSON chứa các module, aggregator nên sắp xếp module theo khóa ổn định trước khi serialize. Nếu hai nguồn cùng định nghĩa một module id, phải có quy tắc rõ ràng: báo lỗi, chọn nguồn ưu tiên đã được cấu hình, hoặc hợp nhất theo schema. Không nên để bản ghi được đọc cuối cùng thắng một cách ngẫu nhiên.
+For example, if three JSON files describe modules, the aggregator should sort modules by a stable key before serializing. If two sources define the same module ID, define an explicit rule: fail the build, pick a configured priority source, or merge according to a schema. Never let whichever record happens to be read last win arbitrarily.
 
-## 11. Khai báo output phải khớp với hành vi ghi thực tế
+## 11. Output Declarations Must Match Actual Write Behavior
 
-Khai báo output không chỉ là thông tin để Gradle hiển thị. Nó là hợp đồng giữa task và build tool.
+An output declaration is not just metadata for Gradle to display. It is a contract between the task and the build tool.
 
-Nếu task ghi `build/generated/config/app.properties` nhưng lại khai báo output là `build/generated/config/other.properties`, Gradle theo dõi sai tệp. Khi đầu ra thật thay đổi, trạng thái up-to-date hoặc cache có thể không phản ánh đúng.
+If a task writes `build/generated/config/app.properties` yet declares its output as `build/generated/config/other.properties`, Gradle tracks the wrong file. When the real output changes, up-to-date or cache status will not reflect reality.
 
-Nếu task khai báo cả thư mục lớn nhưng chỉ thực sự quản lý một tệp nhỏ, task có thể vô tình nhận quyền sở hữu một vùng chứa đầu ra của task khác. Ngược lại, nếu task ghi nhiều tệp nhưng chỉ khai báo một tệp, các tệp phụ có thể bị bỏ sót khỏi quá trình theo dõi.
+If a task declares a broad directory yet actually manages only one small file inside it, the task may inadvertently claim ownership over a region holding other tasks' outputs. Conversely, if a task writes multiple files yet declares only one, the extra files are left untracked.
 
-Khi thiết kế task, hãy xác định rõ:
+When designing a task, determine clearly:
 
-- Đầu ra là một file hay một directory?
-- Đường dẫn có ổn định giữa các lần chạy không?
-- Task có ghi thêm tệp phụ, marker, log hoặc metadata không?
-- Tệp nào là output thật, tệp nào chỉ là file tạm?
-- Có task khác đang khai báo cùng file hoặc directory không?
+- Is the output a file or a directory?
+- Are the paths stable across runs?
+- Does the task write extra auxiliary files, markers, logs, or metadata?
+- Which files are real outputs, and which are merely temporary files?
+- Is any other task declaring the same file or directory?
 
-Với custom task Gradle, các property `@OutputFile`, `@OutputDirectory` và các property input tương ứng giúp hợp đồng được thể hiện rõ trong lớp task. Chỉ khai báo những đầu ra mà task thực sự chịu trách nhiệm quản lý.
+In Gradle custom tasks, `@OutputFile`, `@OutputDirectory`, and corresponding input properties make the contract explicit in the task class. Declare only outputs that the task truly owns and manages.
 
-## 12. Không ghi đầu ra build vào thư mục mã nguồn
+## 12. Do Not Write Build Outputs into Source Directories
 
-Một nguồn xung đột khác là để task ghi trực tiếp vào `src/main/java`, `src/main/resources` hoặc các thư mục chứa nội dung do con người quản lý.
+Another source of conflict is letting a task write directly into `src/main/java`, `src/main/resources`, or directories holding human-maintained content.
 
-Ví dụ không nên làm:
+Example of what not to do:
 
 ```groovy
 tasks.register('generateVersionInfo') {
@@ -416,14 +416,14 @@ tasks.register('generateVersionInfo') {
 }
 ```
 
-Task này thay đổi một tệp nằm trong cây mã nguồn. Hậu quả có thể gồm:
+This task modifies a file inside the source tree. Consequences can include:
 
-- Build làm thay đổi working tree dù người dùng chỉ muốn biên dịch.
-- Tệp được sinh ghi đè nội dung do lập trình viên chỉnh sửa.
-- Hai build hoặc hai cấu hình môi trường cùng cập nhật một tệp nguồn.
-- Kết quả phụ thuộc vào lần build trước và khó tái tạo từ repository sạch.
+- The build dirties the working tree even when the user only wants to compile.
+- Generated files overwrite developer edits.
+- Two builds or environment configurations mutate the same source file.
+- Results depend on previous builds and are hard to reproduce from a clean repository.
 
-Nên đưa tệp được sinh vào `build/`:
+Place generated files in `build/`:
 
 ```groovy
 def versionFile = layout.buildDirectory.file('generated/resources/version.properties')
@@ -440,13 +440,13 @@ tasks.register('generateVersionInfo') {
 }
 ```
 
-Sau đó đăng ký thư mục hoặc tệp sinh làm resource input của source set, đồng thời nối quan hệ task để xử lý tài nguyên sau khi generator hoàn thành. Cây `src/` tiếp tục là nơi chứa nội dung nguồn được quản lý; cây `build/` là nơi chứa đầu ra được tạo trong quá trình build.
+Then register the generated directory or file as a resource input on the source set, while wiring task dependencies so resource processing runs after the generator completes. The `src/` tree remains dedicated to managed source content; the `build/` tree holds outputs created during the build.
 
-## 13. Xóa đầu ra cũ và tránh để lại dữ liệu mồ côi
+## 13. Cleaning Stale Outputs and Avoiding Orphaned Data
 
-Một task có thể tạo nhiều tệp theo dữ liệu đầu vào. Ở lần chạy sau, số lượng tệp có thể giảm. Nếu task chỉ ghi các tệp mới mà không dọn những tệp cũ đã lỗi thời, thư mục output sẽ chứa dữ liệu mồ côi.
+A task may generate multiple files based on input data. On a later run, the number of files may shrink. If the task only writes new files without cleaning up obsolete ones, the output directory will accumulate orphaned files.
 
-Ví dụ lần đầu generator tạo:
+For example, on the first run a generator produces:
 
 ```text
 generated/
@@ -455,91 +455,91 @@ generated/
 └── C.java
 ```
 
-Sau khi schema thay đổi, chỉ còn A và B. Nếu task không loại bỏ C, compiler vẫn có thể nhìn thấy C và biên dịch một lớp không còn hợp lệ.
+After a schema change, only A and B remain. If the task does not remove C, the compiler still sees C and compiles a class that is no longer valid.
 
-Task sở hữu một output directory cần có chính sách quản lý nội dung của directory đó. Một số cách thường dùng:
+A task owning an output directory needs a policy for managing its contents. Common approaches:
 
-- Dùng output directory riêng cho task và xóa/tạo lại directory đó trước khi sinh nội dung, nếu toàn bộ directory thực sự thuộc task.
-- Dùng API copy/sync có quy tắc đồng bộ rõ ràng để loại bỏ tệp đích không còn trong nguồn.
-- Ghi đầu ra vào thư mục phiên bản hóa theo input fingerprint, sau đó cập nhật một bước chọn phiên bản đang hoạt động.
+- Give the task an exclusive output directory and delete/recreate it before generating content, provided the entire directory belongs to that task.
+- Use copy/sync APIs with explicit synchronization rules to prune target files no longer present in the source.
+- Write outputs into a directory versioned by input fingerprint, then update a step selecting the active version.
 
-Không được xóa thư mục dùng chung nếu bên trong có đầu ra do task khác sở hữu. Việc dọn output chỉ an toàn khi ranh giới ownership được xác định đúng.
+Never delete a shared directory if it contains outputs owned by other tasks. Cleaning outputs is safe only when ownership boundaries are properly defined.
 
-## 14. Ghi tệp an toàn: atomic write không thay thế ownership
+## 14. Safe File Writes: Atomic Writes Do Not Replace Ownership
 
-Với tệp cấu hình hoặc metadata được đọc bởi tiến trình khác, có thể cần tránh để người đọc nhìn thấy nội dung đang ghi dở. Một kỹ thuật là ghi vào tệp tạm nằm cạnh tệp đích, sau đó đổi tên hoặc di chuyển tệp tạm thành tệp chính khi đã ghi xong.
+For configuration or metadata files read by other processes, you may want to prevent readers from observing half-written content. One technique is to write to a temporary file alongside the target file, then rename or move the temporary file onto the target once writing finishes.
 
 ```text
-app.properties.tmp  -- ghi hoàn chỉnh -->  app.properties
+app.properties.tmp  -- write completes -->  app.properties
 ```
 
-Nếu filesystem hỗ trợ thao tác rename/replace nguyên tử trong cùng filesystem, người đọc thường sẽ thấy phiên bản cũ hoặc phiên bản mới hoàn chỉnh thay vì một phần nội dung đang được ghi. Cách triển khai cần xử lý trường hợp tệp tạm còn sót, lỗi ghi, quyền truy cập và khả năng atomic move của filesystem.
+If the filesystem supports atomic rename/replace within the same filesystem, readers normally observe either the old complete version or the new complete version rather than partial writes. Implementations must handle leftover temp files, write failures, permissions, and filesystem atomic-move support.
 
-Tuy nhiên, atomic write chỉ giảm nguy cơ đọc phải tệp chưa hoàn chỉnh. Nó **không giải quyết xung đột giữa hai writer**. Nếu A và B cùng tạo hai tệp tạm rồi lần lượt thay thế `app.properties`, kết quả cuối vẫn phụ thuộc vào writer nào thay thế sau cùng. Quyền sở hữu một writer vẫn cần được bảo đảm.
+However, atomic writes only reduce the risk of reading incomplete files. They **do not resolve conflicts between two writers**. If A and B each create temporary files and sequentially replace `app.properties`, the final content still depends on whichever writer replaces last. Single-writer ownership must still be enforced.
 
-Không nên dùng cơ chế lock như giải pháp mặc định cho task nội bộ nếu có thể thiết kế output riêng. Lock làm tăng độ phức tạp, có thể gây chờ hoặc deadlock, và vẫn cần quy tắc xác định nội dung nào được ghi. Chỉ cân nhắc lock khi nhiều tiến trình độc lập thực sự phải cập nhật một tài nguyên dùng chung mà không thể tách quyền sở hữu.
+Do not reach for locking as a default solution for internal tasks when separate outputs can be designed instead. Locks add complexity, can cause contention or deadlocks, and still require rules determining which content wins. Consider locking only when independent processes genuinely must update a shared resource whose ownership cannot be split.
 
-## 15. Nhiều build cùng chạy trên một workspace
+## 15. Multiple Builds Running Concurrently on One Workspace
 
-Task graph của một lần chạy Gradle chỉ điều phối các task trong build đó. Hai tiến trình build độc lập chạy đồng thời trên cùng workspace có thể không chia sẻ một task graph. Nếu cả hai cùng ghi vào `build/generated/shared.json`, chúng vẫn có thể xung đột dù từng build riêng lẻ đã thiết kế một writer cho file đó.
+The task graph of a single Gradle invocation coordinates only tasks within that build. Two independent build processes running concurrently on the same workspace do not share a task graph. If both write to `build/generated/shared.json`, they can still collide even though each build individually assigns a single writer for that file.
 
-Các biện pháp thường dùng:
+Common mitigations:
 
-- Mỗi build hoặc mỗi job CI sử dụng workspace riêng.
-- Không đặt đầu ra tạm của build vào một thư mục dùng chung giữa nhiều checkout.
-- Nếu cần chia sẻ artifact, publish artifact sau khi build hoàn tất và để build khác tiêu thụ một phiên bản bất biến.
-- Với tài nguyên bên ngoài thật sự dùng chung, xác định giao thức đồng bộ, quyền cập nhật và chính sách xử lý lỗi rõ ràng.
+- Give each build or CI job its own isolated workspace.
+- Never place temporary build outputs into a directory shared across checkouts.
+- When sharing artifacts, publish the artifact after the build completes and have other builds consume an immutable version.
+- For genuinely shared external resources, define clear synchronization protocols, update permissions, and error handling policies.
 
-Đối với Gradle, parallel project execution có thể làm lộ các xung đột vốn đã tồn tại, đặc biệt khi task thuộc những project khác nhau cùng ghi vào một thư mục dùng chung. Hai tiến trình build độc lập cũng có thể tranh chấp cùng workspace. Không nên tắt song song như cách sửa lâu dài cho hai task cùng ghi một tệp. Hãy làm rõ ownership và dependency trước; sau đó build có thể tận dụng song song ở những nhánh độc lập.
+In Gradle, parallel project execution often exposes pre-existing conflicts, especially when tasks across different projects write into a shared directory. Two independent build processes can also contend over the same workspace. Never disable parallelism as a long-term fix for two tasks writing the same file. Fix ownership and dependencies first; then the build can safely exploit parallelism across independent branches.
 
-## 16. Áp dụng nguyên tắc ownership trong Maven
+## 16. Applying Ownership Principles in Maven
 
-Maven tổ chức build theo lifecycle và các plugin goal. Mỗi plugin goal có thể đọc đầu vào và ghi ra một thư mục hoặc tệp. Cùng một nguyên tắc vẫn áp dụng: mỗi đường dẫn đầu ra nên có một goal chịu trách nhiệm tạo và cập nhật.
+Maven organizes builds via lifecycles and plugin goals. Each plugin goal can read inputs and write to a directory or file. The same principle applies: each output path should have one goal responsible for creating and updating it.
 
-Ví dụ, hai lần chạy generator cho hai môi trường không nên cùng ghi:
+For instance, two generator executions for two environments should not both write to:
 
 ```text
 target/generated-config/application.properties
 ```
 
-Hãy cấu hình output directory hoặc tên tệp riêng:
+Configure separate output directories or filenames:
 
 ```text
 target/generated-config/dev/application.properties
 target/generated-config/prod/application.properties
 ```
 
-Nếu cần tạo một tệp phát hành tổng hợp, dùng một goal hoặc plugin execution riêng làm bước tổng hợp và ghi vào đường dẫn cuối cùng. Các goal trước đó tạo đầu ra riêng và được khai báo trong lifecycle hoặc cấu hình để bước tổng hợp chạy sau chúng.
+If a unified release file is needed, use a dedicated goal or plugin execution as an aggregation step writing to the final path. Earlier goals produce separate outputs and are ordered in the lifecycle or configuration so the aggregation step runs after them.
 
-Thứ tự các plugin execution trong lifecycle có thể giúp xác định giai đoạn chạy, nhưng không thay thế việc thiết kế đầu ra không chồng lấn. Hai goal ghi cùng một tệp vẫn tạo ra phụ thuộc vào thứ tự và trạng thái trước đó.
+Ordering plugin executions in the lifecycle helps establish execution phases, but it does not replace designing non-overlapping outputs. Two goals writing the same file still introduce order and state dependencies.
 
-## 17. Những lỗi thiết kế thường gặp
+## 17. Common Design Mistakes
 
-| Thiết kế | Rủi ro | Cách tổ chức tốt hơn |
+| Design mistake | Risk | Better organization |
 |---|---|---|
-| Hai task cùng ghi một file cấu hình | Ghi đè hoặc kết quả không xác định | Mỗi task ghi một file riêng; một task tổng hợp tạo file cuối |
-| Nhiều generator ghi vào cùng output directory | Xóa nhầm hoặc ghi đè tệp của nhau | Tách directory theo generator |
-| Task đọc file do task khác tạo nhưng không khai báo dependency | Có thể đọc khi producer chưa chạy hoặc đọc dữ liệu cũ | Nối output provider và dependency rõ ràng |
-| Task ghi vào `src/` | Làm bẩn source tree và có thể ghi đè nội dung người dùng | Ghi vào `build/` rồi đăng ký làm input |
-| Dùng `mustRunAfter` để xử lý hai writer | Chỉ sắp xếp, không giải quyết quyền sở hữu | Chuyển thành một writer hoặc các output riêng |
-| Khai báo output không đúng đường dẫn thật | Up-to-date/cache không phản ánh đúng dữ liệu | Khai báo toàn bộ output thực tế và chỉ output task quản lý |
-| Xóa thư mục output dùng chung | Xóa dữ liệu do task khác tạo | Mỗi task sở hữu một vùng riêng trước khi dọn |
-| Dùng append vào cùng tệp ở mỗi lần build | Dữ liệu bị lặp, phụ thuộc lần chạy trước | Tạo nội dung xác định từ input và ghi thay thế |
-| Dựa vào atomic rename để cho nhiều writer | Vẫn có writer thắng cuối cùng | Một writer; atomic write chỉ là bảo vệ bổ sung |
+| Two tasks write the same config file | Overwrites or non-deterministic results | Each task writes its own file; one aggregator writes the final file |
+| Multiple generators write to the same output directory | Accidental deletion or overwriting each other's files | Separate output directories per generator |
+| Task reads another task's file without declaring a dependency | May read before producer runs or read stale data | Wire output providers and explicit dependencies |
+| Task writes into `src/` | Pollutes source tree and may overwrite user content | Write to `build/` and register as an input |
+| Using `mustRunAfter` to manage two writers | Enforces order only; does not resolve ownership | Switch to a single writer or separate outputs |
+| Output declaration does not match actual written path | Up-to-date/cache fails to reflect real data | Declare all actual outputs and only outputs managed by the task |
+| Deleting a shared output directory | Wipes out data produced by other tasks | Ensure each task owns an isolated area before cleaning |
+| Appending to the same file on every build | Duplicate entries, depends on prior runs | Generate deterministic content from inputs and overwrite |
+| Relying on atomic rename to allow multiple writers | Last writer still wins arbitrarily | Single writer; atomic writes are only extra protection |
 
-## 18. Cách thiết kế một task có quyền sở hữu đầu ra rõ ràng
+## 18. Designing a Task with Clear Output Ownership
 
-Khi tạo custom task, hãy xác định hợp đồng trước khi viết phần xử lý:
+When creating a custom task, define the contract before writing implementation code:
 
-1. **Đầu vào:** những tệp, thuộc tính và tùy chọn nào ảnh hưởng đến kết quả?
-2. **Đầu ra:** task tạo chính xác tệp hoặc thư mục nào?
-3. **Chủ sở hữu:** có task hoặc tiến trình nào khác ghi vào cùng vùng đầu ra không?
-4. **Dependency:** task nào phải chạy trước để cung cấp input?
-5. **Tính xác định:** cùng đầu vào có tạo cùng nội dung không?
-6. **Dọn dữ liệu cũ:** khi input giảm hoặc thay đổi, tệp lỗi thời được xử lý thế nào?
-7. **Lỗi giữa chừng:** lần chạy thất bại có để lại tệp dở dang hoặc trạng thái khiến lần sau hiểu sai không?
+1. **Inputs:** which files, properties, and options affect the output?
+2. **Outputs:** which exact files or directories does the task create?
+3. **Owner:** does any other task or process write to the same output region?
+4. **Dependencies:** which tasks must run first to provide inputs?
+5. **Determinism:** do identical inputs produce identical contents?
+6. **Stale data cleanup:** when inputs shrink or change, how are obsolete files handled?
+7. **Mid-run failure:** can a failed run leave behind partial files or state that misleads the next run?
 
-Với Gradle, một custom task có thể biểu diễn hợp đồng qua property được đánh dấu input/output. Ví dụ khung task:
+In Gradle, a custom task can express this contract via input/output annotated properties. Skeleton example:
 
 ```groovy
 abstract class GenerateNotice extends DefaultTask {
@@ -563,45 +563,45 @@ tasks.register('generateNotice', GenerateNotice) {
 }
 ```
 
-Task `generateNotice` khai báo một input property và một output file. Đường dẫn output được cấu hình từ build directory. Task chỉ ghi tệp `notice.txt` mà nó sở hữu.
+The `generateNotice` task declares one input property and one output file. The output path is configured under the build directory. The task writes solely to `notice.txt`, which it owns.
 
-Trong dự án lớn, nên đặt lớp task trong build logic hoặc convention plugin dùng chung thay vì khai báo nhiều class phức tạp trong build file của từng module. Dù cách tổ chức code khác nhau, hợp đồng input/output và nguyên tắc một writer vẫn giữ nguyên.
+In large projects, place task classes inside shared build logic or convention plugins instead of cluttering per-module build files with complex class definitions. Regardless of code organization, the input/output contract and single-writer rule remain the same.
 
-## 19. Ví dụ lần theo một lỗi output bị ghi đè
+## 19. Example: Tracing an Overwritten Output Bug
 
-Giả sử build đôi khi đóng gói cấu hình `dev`, đôi khi lại đóng gói cấu hình `prod`, dù lệnh build không thay đổi.
+Suppose a build sometimes packages the `dev` configuration and sometimes packages the `prod` configuration, even though the build command never changes.
 
-Một cách điều tra hợp lý:
+A sound investigation workflow:
 
-**Bước 1: tìm đường dẫn tệp cuối.** Xác định chính xác JAR đang chứa tệp nào và tệp đó được lấy từ thư mục trung gian nào.
+**Step 1: Locate the final file path.** Identify exactly which file the JAR contains and which intermediate directory it came from.
 
-**Bước 2: tìm mọi nơi ghi tệp.** Tìm các task, plugin execution hoặc script có thao tác ghi vào đường dẫn đó. Bao gồm cả task ghi cả thư mục cha chứa tệp.
+**Step 2: Find every writer.** Locate all tasks, plugin executions, or scripts that write to that path, including tasks writing to parent directories containing that file.
 
-**Bước 3: đối chiếu khai báo output.** Xem task nào khai báo `outputs.file`, `outputs.dir`, `@OutputFile` hoặc `@OutputDirectory` trỏ đến cùng vùng.
+**Step 3: Cross-check output declarations.** Check which tasks declare `outputs.file`, `outputs.dir`, `@OutputFile`, or `@OutputDirectory` pointing to the same region.
 
-**Bước 4: xem task graph.** Xác định các writer có thể chạy cùng build, quan hệ `dependsOn` và quy tắc thứ tự hiện tại. Nếu hai task không có dependency, chúng có thể được xem là độc lập.
+**Step 4: Inspect the task graph.** Identify which writers can run in the same build, along with existing `dependsOn` and ordering rules. If two tasks have no dependency between them, they may be treated as independent.
 
-**Bước 5: xác định ý nghĩa dữ liệu.** Nếu hai task đại diện cho hai môi trường, chúng cần hai output riêng. Nếu cả hai là nguồn của một file cuối, cần task tổng hợp với quy tắc hợp nhất.
+**Step 5: Clarify data semantics.** If two tasks represent two environments, they need two distinct outputs. If both feed one final file, introduce an aggregator task with clear merge rules.
 
-**Bước 6: sửa ownership.** Chuyển mỗi producer về thư mục riêng, khai báo output chính xác và để một task duy nhất tạo artifact cuối.
+**Step 6: Fix ownership.** Move each producer to its own directory, declare outputs accurately, and let a single task build the final artifact.
 
-**Bước 7: kiểm tra từ trạng thái sạch và incremental.** Chạy build sau khi xóa output theo đúng phạm vi, sau đó chạy lại không thay đổi input. Kết quả cần ổn định ở cả lần đầu và lần chạy tiếp theo.
+**Step 7: Verify from clean and incremental states.** Run the build after cleaning outputs in the proper scope, then run again without changing inputs. Results should be consistent on both the initial run and subsequent runs.
 
-Không nên chỉ thêm một khoảng chờ hoặc sắp xếp task theo thứ tự đang cho kết quả đúng. Cách đó có thể làm lỗi khó tái hiện hơn mà không sửa nguyên nhân là nhiều writer cùng sở hữu một tệp.
+Do not merely insert a sleep delay or order tasks in whatever sequence happens to produce the right result right now. That only makes the bug harder to reproduce without fixing the root cause: multiple writers owning one file.
 
-## 20. Checklist khi đọc hoặc thiết kế task graph
+## 20. Checklist for Reviewing or Designing a Task Graph
 
-Khi xem một build có nhiều tác vụ tạo đầu ra, hãy đặt các câu hỏi sau:
+When reviewing a build with multiple output-producing tasks, ask these questions:
 
-- Mỗi output file hoặc output directory có một owner rõ ràng không?
-- Có hai task khai báo cùng một file hoặc các directory chồng lấn không?
-- Task tiêu thụ có dependency tới producer không?
-- Output provider có được truyền trực tiếp giữa các task hay đường dẫn bị sao chép thủ công ở nhiều nơi?
-- Tác vụ tổng hợp có phải writer duy nhất của sản phẩm cuối không?
-- Task có ghi vào source tree hoặc thư mục dùng chung ngoài phạm vi của nó không?
-- Output declaration có khớp toàn bộ tệp thực tế được tạo không?
-- Dữ liệu cũ có được dọn trong phạm vi ownership của task không?
-- Hai build độc lập có thể cùng ghi vào workspace hoặc thư mục dùng chung không?
-- Kết quả có xác định và ổn định khi bật parallel execution hoặc chạy incremental không?
+- Does every output file or output directory have a single clear owner?
+- Do any two tasks declare the same file or overlapping directories?
+- Do consuming tasks declare dependencies on producers?
+- Are output providers wired directly between tasks rather than manually duplicating path strings?
+- Is an aggregation task the sole writer of its final product?
+- Do any tasks write into the source tree or shared directories outside their scope?
+- Do output declarations match all files actually generated?
+- Is stale data cleaned strictly within each task's ownership boundary?
+- Can two independent builds write concurrently to the same workspace or shared directory?
+- Are results deterministic and stable with parallel execution and incremental builds enabled?
 
-Một build được thiết kế tốt có thể cho biết đầu ra nào đến từ tác vụ nào, tác vụ nào cần chạy trước, và ai chịu trách nhiệm cập nhật tệp khi đầu vào thay đổi. Khi mỗi đầu ra có một chủ sở hữu rõ ràng, các tác vụ độc lập có thể chạy song song mà không tranh chấp tệp, còn các bước tổng hợp có thể kết hợp dữ liệu theo một quy tắc duy nhất và có thể tái tạo.
+A well-designed build can tell you which task produced any output, which tasks must run beforehand, and who is responsible for updating a file when inputs change. When every output has one clear owner, independent tasks can run in parallel without file contention, and aggregation steps can combine data according to a single reproducible rule.
